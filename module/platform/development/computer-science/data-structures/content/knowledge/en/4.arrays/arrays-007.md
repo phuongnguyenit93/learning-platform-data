@@ -1,73 +1,73 @@
-# Mảng nhiều chiều và cách trải phẳng theo hàng hoặc theo cột
+# Multidimensional Arrays and Row-Major vs. Column-Major Flattening
 
-Khi nhìn một bảng điểm, hình ảnh hay ma trận, ta thường hình dung dữ liệu gồm **hàng** và **cột**. Tuy nhiên, một vùng bộ nhớ liên tiếp có địa chỉ tăng theo một chiều. Để lưu mảng nhiều chiều vào vùng nhớ đó, chương trình cần quy tắc chuyển tọa độ như `(hàng, cột)` thành **vị trí tuyến tính**. Hai quy tắc kinh điển là **trải phẳng theo hàng (row-major order)** và **trải phẳng theo cột (column-major order)**.
+When looking at a scoreboard, image, or matrix, we usually picture data arranged in **rows** and **columns**. However, a contiguous region of memory has addresses increasing in a single dimension. To store a multidimensional array in that memory, a program needs a rule converting coordinates such as `(row, column)` into a **linear position**. Two classic rules are **row-major order** and **column-major order**.
 
-Bài học thuộc chương **Mảng** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần cung cấp nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; nhấn mạnh bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để chọn cấu trúc phù hợp. Ở đây, chúng ta tìm hiểu cách biểu diễn mảng nhiều chiều, tính chính xác vị trí và địa chỉ, đồng thời hiểu vì sao **thứ tự duyệt dữ liệu** ảnh hưởng đến hiệu năng dù độ phức tạp Big-O không đổi.
+This lesson belongs to the **Arrays** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** course. The course provides foundations in arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; emphasizing invariants, operations, and time/space complexity to choose the right structure. Here, we examine how multidimensional arrays are represented, compute positions and addresses accurately, and understand why **traversal order** affects performance even when Big-O complexity stays the same.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác nhau giữa **hình dạng logic (shape)** và **thứ tự lưu trữ vật lý (memory layout)**.
-2. Tính vị trí của phần tử `A[i][j]` khi lưu theo hàng và theo cột, kể cả khi chỉ số không bắt đầu từ `0`.
-3. Tính ngược từ vị trí tuyến tính về tọa độ hàng/cột và mở rộng sang mảng ba hoặc nhiều chiều.
-4. Sử dụng **stride/bước nhảy** để mô tả mảng liên tiếp, mảng có padding và lát cắt (view).
-5. Phân biệt mảng chữ nhật liên tiếp với mảng các hàng có độ dài khác nhau và mảng con trỏ.
-6. Giải thích vai trò của **tính cục bộ bộ nhớ (cache locality)** khi chọn thứ tự vòng lặp.
-7. Viết các hàm trải phẳng/khôi phục mảng mà vẫn giữ đúng giá trị, hình dạng và giới hạn truy cập.
+1. Explain the difference between **logical shape** and **physical memory layout**.
+2. Compute the position of element `A[i][j]` under row-major and column-major storage, including when indices do not start at `0`.
+3. Convert backward from a linear position to row/column coordinates and generalize to three or more dimensions.
+4. Use **strides** to describe contiguous arrays, padded arrays, and sliced views.
+5. Distinguish contiguous rectangular arrays from arrays of variable-length rows and pointer arrays.
+6. Explain the role of **cache locality** when choosing loop order.
+7. Write flattening and unflattening functions while preserving values, shape, and access bounds.
 
-## 2. Mảng nhiều chiều là gì?
+## 2. What Is a Multidimensional Array?
 
-**Mảng một chiều** dùng một chỉ số, ví dụ `a[k]`. **Mảng hai chiều** dùng hai chỉ số, ví dụ `A[i][j]`, với `i` là hàng và `j` là cột. **Mảng ba chiều** dùng `T[i][j][k]`; nhiều chiều hơn cũng tuân theo cùng nguyên tắc.
+A **one-dimensional array** uses one index, such as `a[k]`. A **two-dimensional array** uses two indices, such as `A[i][j]`, with `i` as row and `j` as column. A **three-dimensional array** uses `T[i][j][k]`; higher dimensions follow the same principle.
 
-Ví dụ, ma trận có **2 hàng và 3 cột**:
+For example, a matrix with **2 rows and 3 columns**:
 
 ```text
-          cột j
+          column j
           0    1    2
        ┌────┬────┬────┐
-hàng 0 │ 10 │ 11 │ 12 │
+row 0  │ 10 │ 11 │ 12 │
   i    ├────┼────┼────┤
-     1 │ 20 │ 21 │ 22 │
+    1  │ 20 │ 21 │ 22 │
        └────┴────┴────┘
 
-Shape = (2, 3); tổng số phần tử = 2 × 3 = 6
+Shape = (2, 3); total elements = 2 × 3 = 6
 ```
 
-Đối với mảng chữ nhật (*rectangular array*), mọi hàng có cùng số cột. Khi ký hiệu `R` là số hàng, `C` là số cột và các chỉ số bắt đầu từ `0`, chỉ số hợp lệ phải thỏa:
+For a *rectangular array*, every row has the same number of columns. Letting `R` denote row count, `C` denote column count, and indices start at `0`, valid indices must satisfy:
 
 \[
 0\le i<R,\qquad 0\le j<C.
 \]
 
-**Shape `(R, C)`** là mô tả logic về số chiều và kích thước từng chiều. **Layout** cho biết phần tử nào được đặt kế tiếp phần tử nào trong bộ nhớ. Hai mảng có cùng shape và giá trị hoàn toàn có thể có layout khác nhau.
+**Shape `(R, C)`** is the logical description of dimensions and their sizes. **Layout** specifies which element is placed next to which in memory. Two arrays with the exact same shape and values can have completely different layouts.
 
-> Quy ước xuyên suốt bài: dùng chỉ số bắt đầu từ `0`, lưu các phần tử có kích thước cố định, và trước hết giả sử bộ đệm **liên tiếp, không có khoảng đệm**. Các biến thể có chỉ số gốc khác, padding hoặc view sẽ được xét riêng.
+> Convention throughout this lesson: 0-based indexing, fixed-size elements, and initially assuming a **contiguous buffer without padding**. Variants with other base indices, padding, or views are examined separately.
 
-## 3. Vì sao phải trải phẳng?
+## 3. Why Flatten?
 
-Một vùng nhớ liên tiếp chứa các phần tử dưới dạng một dãy tuyến tính:
+A contiguous memory region holds elements as a linear sequence:
 
 ```text
-vị trí tuyến tính p:   0    1    2    3    4    5
+linear position p:    0    1    2    3    4    5
                     ┌────┬────┬────┬────┬────┬────┐
-bộ nhớ liên tiếp:   │    │    │    │    │    │    │
+contiguous memory:  │    │    │    │    │    │    │
                     └────┴────┴────┴────┴────┴────┘
 ```
 
-**Trải phẳng (flattening)** có hai ý nghĩa liên quan:
+**Flattening** has two related meanings:
 
-- **Ánh xạ chỉ số:** tính `p` từ `(i, j)` để biết phần tử nằm ở đâu trong bộ đệm. Việc này có thể chỉ cần phép nhân/cộng và **không tạo bản sao dữ liệu**.
-- **Tạo dãy một chiều:** đọc các phần tử theo một quy tắc và tạo một danh sách/bộ đệm 1D mới. Nếu sao chép toàn bộ `R × C` phần tử thì thời gian là `Θ(RC)` và bộ nhớ mới thường là `Θ(RC)`.
+- **Index mapping:** computing `p` from `(i, j)` to locate where an element sits in the buffer. This requires only multiplication/addition and **makes no copy of the data**.
+- **Creating a 1D sequence:** reading elements according to a rule and building a new 1D list/buffer. Copying all `R × C` elements takes `Θ(RC)` time and typically `Θ(RC)` new space.
 
-Một số API cho phép tạo **view** một chiều dùng chung bộ nhớ với mảng gốc khi layout thích hợp; một số trường hợp phải sao chép. Vì vậy, từ “flatten” **không tự nói lên** liệu dữ liệu có được cấp phát mới hay không.
+Some APIs can return a 1D **view** sharing memory with the original array when layout permits; other cases must copy. Thus, the word "flatten" does **not by itself imply** whether new memory is allocated.
 
-## 4. Trải phẳng theo hàng — row-major
+## 4. Flattening by Row — Row-Major Order
 
-**Row-major** đặt toàn bộ phần tử hàng `0` trước, rồi đến hàng `1`, tiếp tục đến hàng cuối. Trong mỗi hàng, phần tử được lưu từ trái sang phải.
+**Row-major** places all elements of row `0` first, then row `1`, continuing to the last row. Within each row, elements are stored left to right.
 
 ```text
-Mảng 2 × 3:               Bộ đệm row-major:
+2 × 3 Array:              Row-major buffer:
 ┌────┬────┬────┐          ┌────┬────┬────┬────┬────┬────┐
 │ 10 │ 11 │ 12 │     →    │ 10 │ 11 │ 12 │ 20 │ 21 │ 22 │
 ├────┼────┼────┤          └────┴────┴────┴────┴────┴────┘
@@ -75,42 +75,42 @@ Mảng 2 × 3:               Bộ đệm row-major:
 └────┴────┴────┘
 ```
 
-Vì mỗi hàng có đúng `C` phần tử, để đến hàng `i` phải đi qua `i × C` phần tử. Sau đó đi thêm `j` phần tử trong hàng. Công thức:
+Since each row has `C` elements, reaching row `i` skips `i × C` elements. Then we advance `j` elements inside the row. Formula:
 
 \[
 \boxed{p_{\mathrm{row}}(i,j)=iC+j}.
 \]
 
-Ví dụ với `R = 2`, `C = 3`:
+Example with `R = 2`, `C = 3`:
 
-- `A[0][2] = 12` nằm ở `0 × 3 + 2 = 2`.
-- `A[1][0] = 20` nằm ở `1 × 3 + 0 = 3`.
-- `A[1][2] = 22` nằm ở `1 × 3 + 2 = 5`.
+- `A[0][2] = 12` sits at `0 × 3 + 2 = 2`.
+- `A[1][0] = 20` sits at `1 × 3 + 0 = 3`.
+- `A[1][2] = 22` sits at `1 × 3 + 2 = 5`.
 
-Nếu mỗi phần tử chiếm `s` byte và địa chỉ đầu tiên là `base`, địa chỉ phần tử là:
+If each element occupies `s` bytes and the first address is `base`, the element address is:
 
 \[
 \boxed{\mathrm{addr}_{\mathrm{row}}(i,j)=\mathrm{base}+(iC+j)s}.
 \]
 
-Với số nguyên 4 byte và `base = 1000` (đơn vị byte), `A[1][2]` ở địa chỉ `1000 + 5 × 4 = 1020`. Địa chỉ này là ví dụ số học về offset, không phải địa chỉ thật của chương trình.
+With 4-byte integers and `base = 1000` (in bytes), `A[1][2]` is at address `1000 + 5 × 4 = 1020`. This address is an arithmetic offset example, not a real program address.
 
-### Tính ngược từ vị trí tuyến tính
+### Recovering Coordinates from Linear Position
 
-Khi biết `p` trong khoảng `0 ≤ p < R × C` và `C > 0`:
+Given `p` in `0 ≤ p < R × C` and `C > 0`:
 
 \[
 i=\left\lfloor\frac{p}{C}\right\rfloor,\qquad j=p\bmod C.
 \]
 
-Ví dụ, trong mảng 2 × 3, `p = 4` tương ứng `i = 4 // 3 = 1`, `j = 4 % 3 = 1`, tức `A[1][1]`.
+For example, in a 2 × 3 array, `p = 4` corresponds to `i = 4 // 3 = 1`, `j = 4 % 3 = 1`, i.e., `A[1][1]`.
 
-## 5. Trải phẳng theo cột — column-major
+## 5. Flattening by Column — Column-Major Order
 
-**Column-major** đặt toàn bộ phần tử cột `0` trước, rồi đến cột `1`, tiếp tục đến cột cuối. Trong mỗi cột, phần tử được lưu từ trên xuống dưới.
+**Column-major** places all elements of column `0` first, then column `1`, continuing to the last column. Within each column, elements are stored top to bottom.
 
 ```text
-Mảng 2 × 3:               Bộ đệm column-major:
+2 × 3 Array:              Column-major buffer:
 ┌────┬────┬────┐          ┌────┬────┬────┬────┬────┬────┐
 │ 10 │ 11 │ 12 │     →    │ 10 │ 20 │ 11 │ 21 │ 12 │ 22 │
 ├────┼────┼────┤          └────┴────┴────┴────┴────┴────┘
@@ -118,37 +118,37 @@ Mảng 2 × 3:               Bộ đệm column-major:
 └────┴────┴────┘
 ```
 
-Vì mỗi cột có `R` phần tử, để đến cột `j` phải đi qua `j × R` phần tử. Sau đó đi thêm `i` phần tử trong cột. Công thức:
+Since each column has `R` elements, reaching column `j` skips `j × R` elements. Then we advance `i` elements down the column. Formula:
 
 \[
 \boxed{p_{\mathrm{col}}(i,j)=jR+i}.
 \]
 
-Ví dụ với `R = 2`, `C = 3`:
+Example with `R = 2`, `C = 3`:
 
-- `A[1][0] = 20` nằm ở `0 × 2 + 1 = 1`.
-- `A[0][2] = 12` nằm ở `2 × 2 + 0 = 4`.
-- `A[1][2] = 22` nằm ở `2 × 2 + 1 = 5`.
+- `A[1][0] = 20` sits at `0 × 2 + 1 = 1`.
+- `A[0][2] = 12` sits at `2 × 2 + 0 = 4`.
+- `A[1][2] = 22` sits at `2 × 2 + 1 = 5`.
 
-Địa chỉ byte khi kích thước phần tử là `s`:
+Byte address when element size is `s`:
 
 \[
 \boxed{\mathrm{addr}_{\mathrm{col}}(i,j)=\mathrm{base}+(jR+i)s}.
 \]
 
-### Tính ngược từ vị trí tuyến tính
+### Recovering Coordinates from Linear Position
 
-Khi biết `p` trong khoảng `0 ≤ p < R × C` và `R > 0`:
+Given `p` in `0 ≤ p < R × C` and `R > 0`:
 
 \[
 i=p\bmod R,\qquad j=\left\lfloor\frac{p}{R}\right\rfloor.
 \]
 
-Với bộ đệm column-major ở trên, `p = 4` tương ứng `(i, j) = (0, 2)`, tức `A[0][2]`.
+In the column-major buffer above, `p = 4` corresponds to `(i, j) = (0, 2)`, i.e., `A[0][2]`.
 
-### Đặt hai cách cạnh nhau
+### Side-by-Side Comparison
 
-| Tọa độ | Giá trị | Vị trí row-major | Vị trí column-major |
+| Coordinate | Value | Row-major Position | Column-major Position |
 |---|---:|---:|---:|
 | `(0, 0)` | `10` | `0` | `0` |
 | `(0, 1)` | `11` | `1` | `2` |
@@ -157,22 +157,22 @@ Với bộ đệm column-major ở trên, `p = 4` tương ứng `(i, j) = (0, 2)
 | `(1, 1)` | `21` | `4` | `3` |
 | `(1, 2)` | `22` | `5` | `5` |
 
-**Kết luận quan trọng:** cả hai cách lưu trữ đều chứa **đủ sáu giá trị** và có thể biểu diễn **cùng một ma trận logic**. Điều thay đổi là **thứ tự các giá trị trong bộ nhớ**, nên công thức truy cập phải khớp với layout thực tế.
+**Key conclusion:** both storage orders hold **all six values** and represent the **exact same logical matrix**. What changes is the **ordering of values in memory**, so access formulas must match the actual layout.
 
-## 6. Viết hàm ánh xạ và khôi phục mảng hai chiều
+## 6. Writing Mapping and Unflattening Functions for 2D Arrays
 
-Ví dụ Python dưới đây chủ động phân biệt hai thứ tự. Nó kiểm tra mảng chữ nhật, chỉ số hợp lệ và kích thước cần khôi phục.
+The Python example below explicitly distinguishes the two orders. It validates rectangular shape, index bounds, and dimensions for recovery.
 
 ```python
 def row_major_offset(i, j, rows, cols):
     if not (0 <= i < rows and 0 <= j < cols):
-        raise IndexError("Chỉ số ngoài phạm vi")
+        raise IndexError("Index out of range")
     return i * cols + j
 
 
 def column_major_offset(i, j, rows, cols):
     if not (0 <= i < rows and 0 <= j < cols):
-        raise IndexError("Chỉ số ngoài phạm vi")
+        raise IndexError("Index out of range")
     return j * rows + i
 
 
@@ -180,20 +180,20 @@ def flatten_2d(matrix, order="row"):
     rows = len(matrix)
     cols = len(matrix[0]) if rows else 0
     if any(len(row) != cols for row in matrix):
-        raise ValueError("Các hàng phải có cùng độ dài")
+        raise ValueError("All rows must have the same length")
 
     if order == "row":
         return [matrix[i][j] for i in range(rows) for j in range(cols)]
     if order == "column":
         return [matrix[i][j] for j in range(cols) for i in range(rows)]
-    raise ValueError("order phải là 'row' hoặc 'column'")
+    raise ValueError("order must be 'row' or 'column'")
 
 
 def unflatten_2d(flat, rows, cols, order="row"):
     if rows < 0 or cols < 0 or len(flat) != rows * cols:
-        raise ValueError("Kích thước không khớp dữ liệu")
+        raise ValueError("Dimensions do not match data")
     if order not in ("row", "column"):
-        raise ValueError("order không hợp lệ")
+        raise ValueError("Invalid order")
 
     result = [[None for _ in range(cols)] for _ in range(rows)]
     for i in range(rows):
@@ -213,51 +213,51 @@ print(unflatten_2d(column_flat, 2, 3, "column"))
 # [[10, 11, 12], [20, 21, 22]]
 ```
 
-**Bất biến của phép trải phẳng/khôi phục:** với mọi chỉ số hợp lệ `(i, j)`, phần tử tại `flat[offset(i,j)]` phải bằng `matrix[i][j]`. Đổi `order` khi khôi phục mà không đổi dữ liệu trong `flat` sẽ làm sai cách hiểu các vị trí, dù số phần tử vẫn đúng.
+**Invariant of flatten/unflatten:** for every valid `(i, j)`, the element at `flat[offset(i,j)]` must equal `matrix[i][j]`. Changing `order` during unflattening without rearranging the data in `flat` misinterprets element positions even though the element count matches.
 
-Các hàm tạo danh sách mới ở trên thực hiện `R × C` lần truy cập/ghi, nên có **thời gian `Θ(RC)`** và **bộ nhớ phụ `Θ(RC)`** cho danh sách kết quả. Riêng phép tính `offset(i,j)` chỉ tốn `O(1)` phép toán số học dưới giả định kích thước chỉ số vừa trong từ máy. Với mảng chứa các đối tượng Python, dãy mới chứa **tham chiếu** tới các đối tượng phần tử; nó không tự thực hiện sao chép sâu các đối tượng lồng nhau.
+The new-list functions above perform `R × C` reads/writes, taking **`Θ(RC)` time** and **`Θ(RC)` auxiliary space** for the output list. Computing `offset(i,j)` alone takes `O(1)` arithmetic operations assuming indices fit in a machine word. For arrays holding Python objects, the new sequence holds **references** to element objects; it does not deep-copy nested objects.
 
-**Trường hợp có chiều bằng 0:** nếu `R = 0` hoặc `C = 0`, tổng số phần tử bằng 0 và kết quả trải phẳng là dãy rỗng. Từ dãy rỗng không thể tự suy ra shape là `(0, 5)`, `(3, 0)` hay `(0, 0)`. Muốn khôi phục chính xác phải **lưu shape riêng**. Hàm Python trên trả một mảng rỗng cho `R = 0`, và có thể tạo `R` hàng rỗng khi `C = 0`.
+**Zero-sized dimensions:** if `R = 0` or `C = 0`, the total element count is 0 and the flattened result is an empty sequence. From an empty sequence alone, you cannot infer whether the shape was `(0, 5)`, `(3, 0)`, or `(0, 0)`. Accurate recovery requires **storing the shape separately**. The Python function above returns an empty array for `R = 0`, and can produce `R` empty rows when `C = 0`.
 
-## 7. Mảng ba chiều và công thức tổng quát N chiều
+## 7. Three-Dimensional Arrays and the General N-Dimensional Formula
 
-Mảng ba chiều có shape `(D₀, D₁, D₂)` và phần tử `T[i₀][i₁][i₂]`. Có thể hình dung nó như `D₀` lớp, mỗi lớp chứa ma trận `D₁ × D₂`. Một cách trải phẳng phải quy định chiều nào thay đổi nhanh nhất trong bộ nhớ.
+A 3D array has shape `(D₀, D₁, D₂)` and elements `T[i₀][i₁][i₂]`. Picture it as `D₀` slices, each containing a `D₁ × D₂` matrix. A flattening convention must specify which dimension varies fastest in memory.
 
-### Row-major trong 3 chiều
+### Row-Major in 3 Dimensions
 
-Chiều **cuối cùng** `i₂` thay đổi nhanh nhất, tiếp theo là `i₁`, cuối cùng là `i₀`:
+The **last** dimension `i₂` varies fastest, followed by `i₁`, and finally `i₀`:
 
 \[
 \boxed{p_{\mathrm{row}}=i_0(D_1D_2)+i_1D_2+i_2
 =((i_0D_1)+i_1)D_2+i_2}.
 \]
 
-Nếu shape là `(2, 3, 4)`, tọa độ `(1, 0, 2)` có vị trí:
+If shape is `(2, 3, 4)`, coordinate `(1, 0, 2)` has position:
 
 \[
 p_{\mathrm{row}}=1(3\times4)+0\times4+2=14.
 \]
 
-### Column-major trong 3 chiều
+### Column-Major in 3 Dimensions
 
-Chiều **đầu tiên** `i₀` thay đổi nhanh nhất, tiếp theo là `i₁`, cuối cùng là `i₂`:
+The **first** dimension `i₀` varies fastest, followed by `i₁`, and finally `i₂`:
 
 \[
 \boxed{p_{\mathrm{col}}=i_0+D_0i_1+(D_0D_1)i_2
 =i_0+D_0(i_1+D_1i_2)}.
 \]
 
-Với cùng shape `(2, 3, 4)` và tọa độ `(1, 0, 2)`:
+With the same shape `(2, 3, 4)` and coordinate `(1, 0, 2)`:
 
 \[
 p_{\mathrm{col}}=1+2\times0+(2\times3)\times2=13.
 \]
 
-Cùng tọa độ logic nhưng nằm ở hai vị trí khác nhau trong hai cách trải phẳng.
+The same logical coordinate sits at two different positions under the two flattening conventions.
 
-### Tổng quát hóa
+### Generalization
 
-Với shape `D = (D₀, D₁, …, Dₖ₋₁)`, tọa độ `i = (i₀, i₁, …, iₖ₋₁)`, và mọi `Dₜ > 0`, ta có:
+For shape `D = (D₀, D₁, …, Dₖ₋₁)`, coordinate `i = (i₀, i₁, …, iₖ₋₁)`, and all `Dₜ > 0`:
 
 \[
 \boxed{p_{\mathrm{row}}=\sum_{t=0}^{k-1}i_t\prod_{u=t+1}^{k-1}D_u},
@@ -267,16 +267,16 @@ Với shape `D = (D₀, D₁, …, Dₖ₋₁)`, tọa độ `i = (i₀, i₁, �
 \boxed{p_{\mathrm{col}}=\sum_{t=0}^{k-1}i_t\prod_{u=0}^{t-1}D_u}.
 \]
 
-Tích trên tập chỉ số rỗng được quy ước là `1`. Số phần tử là tích `N = D₀ × D₁ × … × Dₖ₋₁`. Với mảng nhiều chiều, **không cần khởi tạo bảng ánh xạ sẵn**; có thể tính vị trí bằng các phép nhân và cộng.
+An empty product is taken as `1`. Total element count is `N = D₀ × D₁ × … × Dₖ₋₁`. For multidimensional arrays, **there is no need to prebuild a lookup table**; positions can be computed via multiplications and additions.
 
 ```python
 def flat_offset(indices, shape, order="row"):
     if len(indices) != len(shape) or not shape:
-        raise ValueError("Cần chỉ số cho từng chiều")
+        raise ValueError("One index per dimension is required")
     if any(d <= 0 for d in shape):
-        raise ValueError("Ví dụ này yêu cầu kích thước mỗi chiều > 0")
+        raise ValueError("This example requires every dimension size > 0")
     if any(i < 0 or i >= d for i, d in zip(indices, shape)):
-        raise IndexError("Chỉ số ngoài shape")
+        raise IndexError("Index outside shape")
 
     if order == "row":
         offset = 0
@@ -292,66 +292,66 @@ def flat_offset(indices, shape, order="row"):
             stride *= d
         return offset
 
-    raise ValueError("order phải là 'row' hoặc 'column'")
+    raise ValueError("order must be 'row' or 'column'")
 
 
 print(flat_offset((1, 0, 2), (2, 3, 4), "row"))     # 14
 print(flat_offset((1, 0, 2), (2, 3, 4), "column"))  # 13
 ```
 
-Với `k` chiều, tính vị trí từ đầu bằng vòng lặp cần `O(k)` phép toán. Trong đa số ứng dụng thực tế, `k` nhỏ và cố định, nên thường được xem là **chi phí hằng số theo số phần tử N**. Các phép tính chỉ số phải được kiểm tra tràn số trong ngôn ngữ dùng số nguyên có kích thước cố định.
+With `k` dimensions, computing the offset from scratch with a loop takes `O(k)` arithmetic operations. In most practical applications, `k` is small and fixed, so this is usually treated as **constant cost with respect to total elements N**. Index calculations must be checked for overflow in languages with fixed-width integers.
 
-## 8. Stride: cách mô tả layout linh hoạt hơn
+## 8. Stride: A More Flexible Layout Description
 
-**Stride** hay **bước nhảy** của một chiều là độ dời trong bộ nhớ khi tăng chỉ số của chiều đó lên `1` và giữ nguyên các chiều còn lại. Stride có thể đo bằng **số phần tử** hoặc **số byte**; cần ghi rõ đơn vị.
+The **stride** of a dimension is the displacement in memory when that dimension's index increments by `1` while all other indices stay fixed. Strides can be measured in **elements** or **bytes**; always state the unit.
 
-Với mảng `R × C` liên tiếp, không padding:
+For a contiguous, unpadded `R × C` array:
 
-| Layout | Stride hàng, tính theo phần tử | Stride cột, tính theo phần tử | Offset phần tử `(i,j)` |
+| Layout | Row stride, in elements | Column stride, in elements | Offset of `(i,j)` |
 |---|---:|---:|---|
 | Row-major | `C` | `1` | `i × C + j` |
 | Column-major | `1` | `R` | `i + j × R` |
 
-Cách diễn đạt tổng quát cho mảng `k` chiều là:
+The general expression for a `k`-dimensional array is:
 
 \[
 \boxed{\mathrm{offset}=\sum_{t=0}^{k-1}i_tS_t},
 \]
 
-trong đó `Sₜ` là stride của chiều `t` tính theo phần tử. Nếu stride tính theo byte là `Bₜ` thì địa chỉ:
+where `Sₜ` is the stride of dimension `t` in elements. If strides are measured in bytes as `Bₜ`, the address is:
 
 \[
 \boxed{\mathrm{addr}=\mathrm{base}+\sum_{t=0}^{k-1}i_tB_t}.
 \]
 
-Đối với row-major ba chiều `(D₀,D₁,D₂)`, vector stride theo phần tử là `(D₁D₂, D₂, 1)`. Với column-major, vector stride là `(1, D₀, D₀D₁)`.
+For 3D row-major `(D₀,D₁,D₂)`, the element stride vector is `(D₁D₂, D₂, 1)`. For column-major, it is `(1, D₀, D₀D₁)`.
 
-### Khi mỗi hàng có padding
+### When Rows Have Padding
 
-Giả sử mỗi hàng logic có `3` số `int` bốn byte, nhưng vùng đệm cấp phát dành **16 byte cho mỗi hàng** (12 byte dữ liệu và 4 byte padding). Khi đó:
+Suppose each logical row has `3` four-byte `int`s, yet the allocated buffer reserves **16 bytes per row** (12 bytes of data and 4 bytes of padding). Then:
 
 ```text
-hàng 0: [a00][a01][a02][pad]   16 byte
-hàng 1: [a10][a11][a12][pad]   16 byte
+row 0: [a00][a01][a02][pad]   16 bytes
+row 1: [a10][a11][a12][pad]   16 bytes
 ```
 
-Stride theo byte có thể là `(16, 4)`; địa chỉ `A[i][j] = base + 16i + 4j`. Sử dụng công thức row-major chặt `base + (i × 3 + j) × 4` sẽ **sai** cho hàng thứ hai vì công thức này bỏ qua padding.
+Byte strides can be `(16, 4)`; address `A[i][j] = base + 16i + 4j`. Using the tight row-major formula `base + (i × 3 + j) × 4` will be **wrong** for the second row because it ignores padding.
 
-Padding thường xuất hiện trong đệm ảnh với *row pitch*, dữ liệu theo yêu cầu căn chỉnh bộ nhớ, hay vùng nhớ do thư viện/hardware cấp phát. Vì thế, khi nhận dữ liệu từ API ngoài, hãy sử dụng **stride/pitch do API cung cấp**, không tự giả định `số cột × kích thước phần tử`.
+Padding commonly appears in image buffers with *row pitch*, memory-aligned data, or buffers allocated by libraries/hardware. Therefore, when receiving data from external APIs, use the **stride/pitch provided by the API** instead of assuming `columns × element_size`.
 
-### Khi cắt lát hoặc chuyển vị
+### Slicing or Transposing
 
-Một **view** có thể đổi cách diễn giải vùng nhớ mà không sao chép các phần tử. Ví dụ:
+A **view** can reinterpret memory without copying elements. For example:
 
-- Lát cắt lấy cách một cột có stride theo cột lớn hơn `1`.
-- Lát cắt theo thứ tự đảo ngược có thể có stride **âm** trong thư viện hỗ trợ.
-- Phép **chuyển vị (transpose)** có thể chỉ hoán đổi shape và stride của hai trục, tạo view với cách truy cập khác.
+- Slicing every other column yields a column stride greater than `1`.
+- Reversed slicing can have a **negative** stride in libraries that support it.
+- A **transpose** may simply swap the shape and strides of two axes, producing a view with a different access pattern.
 
-Do đó, **mảng hai chiều không nhất thiết liên tiếp về mặt logic của view**. Đọc `view[i,j]` vẫn có thể dùng phép tính offset, nhưng thao tác làm phẳng thành một dãy liên tiếp theo thứ tự mới đôi khi cần **cấp phát và sao chép**. Một view có stride âm phải dùng đúng điểm gốc của view; không thể luôn dùng địa chỉ đầu của bộ đệm gốc làm `base`.
+Hence, **a 2D array is not necessarily contiguous from a view's logical perspective**. Reading `view[i,j]` still uses the offset calculation, yet flattening into a contiguous sequence in the new order sometimes requires **allocation and copying**. A view with negative strides must use the view's proper origin; you cannot always use the start of the backing buffer as `base`.
 
-## 9. Ví dụ trong C: mảng hai chiều và mảng một chiều
+## 9. C Example: 2D Arrays and 1D Arrays
 
-Trong C, khai báo mảng chữ nhật `int grid[2][3]` tạo **mảng 2 phần tử**, mỗi phần tử lại là **mảng 3 số nguyên**. Các mảng con được lưu liên tiếp theo thứ tự hàng: `grid[0][0]`, `grid[0][1]`, `grid[0][2]`, rồi hàng kế tiếp. Mảng C như vậy dùng **row-major**.
+In C, declaring rectangular array `int grid[2][3]` creates an **array of 2 elements**, where each element is an **array of 3 integers**. Subarrays are stored contiguously in row order: `grid[0][0]`, `grid[0][1]`, `grid[0][2]`, then the next row. Such C arrays use **row-major** layout.
 
 ```c
 #include <stdio.h>
@@ -363,24 +363,24 @@ int main(void) {
         {20, 21, 22}
     };
 
-    // Truy cập đúng theo cú pháp mảng hai chiều C.
+    // Access properly using C 2D array syntax.
     for (size_t i = 0; i < 2; ++i) {
         for (size_t j = 0; j < 3; ++j) {
             printf("%d ", grid[i][j]);
         }
     }
-    // In: 10 11 12 20 21 22
+    // Prints: 10 11 12 20 21 22
     return 0;
 }
 ```
 
-Nếu quản lý **một bộ đệm phẳng** trong C và muốn tùy chọn layout, có thể dùng cách truy cập sau:
+If managing **a flat buffer** in C and wanting a selectable layout, you can access it like this:
 
 ```c
 #include <stddef.h>
 
 size_t index_row(size_t i, size_t j, size_t rows, size_t cols) {
-    (void)rows;              // Đã kiểm tra i < rows, j < cols ở nơi gọi.
+    (void)rows;              // Caller already validated i < rows, j < cols.
     return i * cols + j;
 }
 
@@ -389,33 +389,33 @@ size_t index_col(size_t i, size_t j, size_t rows, size_t cols) {
     return j * rows + i;
 }
 
-// Ví dụ một vùng nhớ phẳng chứa hai hàng và ba cột:
+// Example flat regions holding two rows and three columns:
 int row_flat[6] = {10, 11, 12, 20, 21, 22};
 int col_flat[6] = {10, 20, 11, 21, 12, 22};
 
-// Cùng giá trị logic A[1][0] = 20 ở hai cách lưu:
+// Same logical value A[1][0] = 20 under both layouts:
 // row_flat[index_row(1, 0, 2, 3)] == 20;  // index = 3
 // col_flat[index_col(1, 0, 2, 3)] == 20;  // index = 1
 ```
 
-Hai hàm trên **giả định nơi gọi đã kiểm tra chỉ số và kích thước**, đồng thời các phép nhân/cộng không tràn `size_t`. Để cấp phát an toàn cho `R × C` phần tử có kích thước `s`, chương trình phải kiểm tra `R × C × s` có vượt `SIZE_MAX` không trước khi nhân/cấp phát. Công thức chính xác không ngăn lỗi truy cập ngoài biên nếu dữ liệu `i,j` không hợp lệ.
+Both functions above **assume the caller validated indices and dimensions**, and that multiplications/additions do not overflow `size_t`. To allocate safely for `R × C` elements of size `s`, check whether `R × C × s` exceeds `SIZE_MAX` before multiplying/allocating. A correct formula does not prevent out-of-bounds access if `i,j` are invalid.
 
-**Phân biệt kiểu con trỏ:** `int grid[2][3]` khi truyền vào hàm thường suy biến thành con trỏ đến **mảng 3 số nguyên**, tức `int (*)[3]`, chứ không phải `int **`. Trong khi đó, một cấu trúc `int **` thường là bảng các con trỏ tới những hàng được cấp phát riêng; các hàng **không bắt buộc** nằm liên tiếp trong bộ nhớ. Không ép kiểu một cách tùy tiện giữa hai biểu diễn này.
+**Distinguishing pointer types:** `int grid[2][3]` when passed to a function usually decays to a pointer to an **array of 3 integers**, i.e., `int (*)[3]`, not `int **`. By contrast, an `int **` structure is typically a table of pointers to separately allocated rows; rows **do not have to** lie contiguously in memory. Do not cast arbitrarily between these two representations.
 
-### Mảng chữ nhật và mảng răng cưa (jagged array)
+### Rectangular Arrays vs. Jagged Arrays
 
 ```text
-Chữ nhật:               Răng cưa:
+Rectangular:            Jagged:
 row 0: [1][2][3]        row 0: [1][2][3]
 row 1: [4][5][6]        row 1: [4]
 row 2: [7][8][9]        row 2: [5][6]
 ```
 
-Với mảng răng cưa, không có một số `C` cố định cho tất cả hàng. Công thức `iC + j` **không áp dụng trực tiếp**. Nếu vẫn muốn lưu dữ liệu thành một dãy phẳng, có thể dùng **mảng độ dài hàng** hoặc **mảng offset bắt đầu từng hàng**. Ví dụ các hàng có độ dài `[3,1,2]` thì offset đầu hàng lần lượt `[0,3,4]`, phần tử thứ `j` ở hàng `i` nằm tại `start[i] + j`, với điều kiện `j < length[i]`. Cách biểu diễn này rất gần với nguyên tắc *compressed sparse row* (CSR) trong lưu đồ thị/ma trận thưa, nhưng bài toán lưu thưa còn cần quản lý các chỉ số phù hợp.
+For a jagged array, there is no single fixed `C` across all rows. The formula `iC + j` **does not apply directly**. If you still want to pack the data into a flat sequence, you can use a **row-length array** or a **row-start offset array**. For instance, rows of lengths `[3,1,2]` have start offsets `[0,3,4]`, and element `j` of row `i` sits at `start[i] + j`, provided `j < length[i]`. This representation is very close to *compressed sparse row* (CSR) used for graphs/sparse matrices, though sparse storage also tracks column indices appropriately.
 
-## 10. Ví dụ với NumPy: order và stride có thể quan sát được
+## 10. NumPy Example: Observable Orders and Strides
 
-NumPy giúp trực quan hóa shape, stride và việc nhìn dữ liệu theo các thứ tự khác nhau. Trong NumPy, `order="C"` thường chỉ cách duyệt trong đó **chỉ số cuối thay đổi nhanh nhất**; `order="F"` là cách duyệt **chỉ số đầu thay đổi nhanh nhất**, theo quy ước từ C và Fortran.
+NumPy makes shapes, strides, and viewing data in different orders observable. In NumPy, `order="C"` typically denotes traversal where the **last index varies fastest**; `order="F"` denotes traversal where the **first index varies fastest**, following C and Fortran conventions.
 
 ```python
 import numpy as np
@@ -423,79 +423,79 @@ import numpy as np
 a = np.array([[10, 11, 12], [20, 21, 22]], dtype=np.int32)
 
 print(a.shape)               # (2, 3)
-print(a.strides)             # Thường là (12, 4) byte với mảng C-contiguous.
+print(a.strides)             # Typically (12, 4) bytes for a C-contiguous array.
 print(a.ravel(order="C"))   # [10 11 12 20 21 22]
 print(a.ravel(order="F"))   # [10 20 11 21 12 22]
 
-b = np.array(a, order="F")  # Tạo mảng với bố trí Fortran-contiguous.
+b = np.array(a, order="F")  # Create array with Fortran-contiguous layout.
 print(b.shape)               # (2, 3)
-print(b.strides)             # Thường là (4, 8) byte với int32.
-print(b[1, 0])               # 20: tọa độ logic không đổi.
+print(b.strides)             # Typically (4, 8) bytes for int32.
+print(b[1, 0])               # 20: logical coordinates unchanged.
 
-t = a.T                      # Chuyển vị: thường là view có đổi shape/strides.
+t = a.T                      # Transpose: usually a view swapping shape/strides.
 print(t.shape)               # (3, 2)
-print(t.strides)             # Thường là (4, 12) byte.
+print(t.strides)             # Typically (4, 12) bytes.
 ```
 
-Các con số stride trên giả định phần tử `int32` 4 byte và mảng gốc được cấp phát **C-contiguous** như trong ví dụ; không phải mọi mảng NumPy đều có cùng stride. Có thể kiểm tra bằng `a.flags.c_contiguous`, `b.flags.f_contiguous` và xem `array.strides`.
+The stride numbers above assume 4-byte `int32` elements and that `a` was allocated **C-contiguous** as shown; not every NumPy array has the same strides. You can inspect `a.flags.c_contiguous`, `b.flags.f_contiguous`, and `array.strides`.
 
-Cần tách ba khái niệm:
+Separate three concepts:
 
-1. **Layout vật lý:** các phần tử thực sự nằm đâu, được thể hiện qua stride và vùng nhớ chứa dữ liệu.
-2. **Thứ tự duyệt:** tham số `order` trong một thao tác như `ravel` quy định thứ tự lấy các phần tử theo chỉ số; kết quả có thể là view hoặc bản sao tùy layout.
-3. **Shape logic:** cách diễn giải thành `(R,C)`, vẫn giữ nguyên giá trị `a[i,j]` khi tạo bản sao với một layout khác.
+1. **Physical layout:** where elements actually sit, expressed via strides and backing storage.
+2. **Traversal order:** the `order` argument in an operation like `ravel` specifies the order in which elements are read by index; the result may be a view or a copy depending on layout.
+3. **Logical shape:** interpretation as `(R,C)`, keeping the same values `a[i,j]` when copied into another layout.
 
-Tham số `order` trong `reshape` liên quan đến **quy tắc đọc/điền phần tử theo chỉ số**, nên **không nên mặc định** rằng chỉ định `order="F"` sẽ luôn bảo đảm bộ nhớ của mọi kết quả là Fortran-contiguous. Nếu cần yêu cầu layout vật lý cụ thể cho thư viện bên ngoài, phải kiểm tra hoặc chuyển đổi mảng theo API tương ứng.
+The `order` parameter in `reshape` governs the **element read/fill order by index**, so **do not assume** specifying `order="F"` always guarantees Fortran-contiguous memory for every result. If an external library requires a specific physical layout, check or convert the array via the appropriate API.
 
-## 11. Thứ tự truy cập và tính cục bộ bộ nhớ
+## 11. Access Order and Memory Locality
 
-**Cache locality** mô tả lợi ích khi chương trình truy cập những địa chỉ gần nhau trong khoảng thời gian ngắn. Bộ xử lý thường tải dữ liệu từ RAM vào cache theo **khối (cache line)**, nên truy cập tuần tự thường có lợi hơn việc nhảy qua khoảng cách lớn. Hiệu quả thực tế còn tùy kích thước mảng, cách triển khai, trình biên dịch, tiền nạp dữ liệu, kiến trúc máy và thứ tự xử lý.
+**Cache locality** describes the benefit when a program accesses nearby addresses within a short span of time. Processors typically load data from RAM into cache in **blocks (cache lines)**, so sequential access tends to be more favorable than jumping across large distances. Actual performance still depends on array size, implementation, compiler, hardware prefetching, machine architecture, and processing order.
 
-Với mảng **row-major** `R × C`, các phần tử `A[i][j]` và `A[i][j+1]` thường nằm kế nhau. Do đó kiểu duyệt *hàng ngoài, cột trong* đi theo các địa chỉ liên tiếp:
+For a **row-major** `R × C` array, `A[i][j]` and `A[i][j+1]` usually sit next to each other. Hence a *row-outer, column-inner* traversal steps through contiguous addresses:
 
 ```python
-# Tư duy duyệt tuần tự cho vùng lưu row-major.
+# Sequential traversal pattern for row-major storage.
 for i in range(rows):
     for j in range(cols):
         process(a[i][j])
 ```
 
-Ngược lại, nếu duyệt *cột ngoài, hàng trong*, một bước tăng `i` có thể nhảy `C` phần tử, làm giảm tính cục bộ với mảng đủ lớn:
+Conversely, if iterating *column-outer, row-inner*, incrementing `i` may jump by `C` elements, reducing locality for sufficiently large arrays:
 
 ```python
-# Với row-major, tăng i thường nhảy qua C phần tử.
+# Under row-major, incrementing i typically jumps across C elements.
 for j in range(cols):
     for i in range(rows):
         process(a[i][j])
 ```
 
-Với mảng **column-major**, thứ tự thân thiện hơn thường là **cột ngoài, hàng trong** bởi chiều hàng có stride `1`.
+For a **column-major** array, the friendlier order is usually **column-outer, row-inner** because the row dimension has stride `1`.
 
-| Layout bộ nhớ | Chiều có stride `1` | Thứ tự duyệt thường thuận lợi |
+| Memory Layout | Dimension with Stride `1` | Usually Favorable Traversal Order |
 |---|---|---|
-| Row-major | Cột `j` | `for i` bên ngoài, `for j` bên trong |
-| Column-major | Hàng `i` | `for j` bên ngoài, `for i` bên trong |
+| Row-major | Column `j` | `for i` outer, `for j` inner |
+| Column-major | Row `i` | `for j` outer, `for i` inner |
 
-Ví dụ, một mảng 2D có 1024 cột, mỗi phần tử 8 byte: trong row-major, tăng `j` đi thêm **8 byte**, còn tăng `i` khi giữ nguyên `j` đi thêm **8192 byte**. Khoảng cách này giải thích vì sao thứ tự vòng lặp có thể tác động lớn đến số lần nạp dữ liệu vào cache.
+For example, in a 2D array with 1024 columns and 8-byte elements: under row-major, incrementing `j` advances **8 bytes**, whereas incrementing `i` with `j` fixed advances **8192 bytes**. This stride gap explains why loop order can strongly impact cache loads.
 
-**Big-O vẫn có thể giống nhau:** cả hai cách duyệt đều thăm `R × C` phần tử, nên thời gian trên mô hình mỗi lần truy cập có chi phí hằng số vẫn là `Θ(RC)`. Khác biệt là chi phí thực tế mỗi truy cập, đặc biệt khi mảng lớn hơn các mức cache. Không thể kết luận một thứ tự vòng lặp luôn nhanh hơn trong mọi ngôn ngữ và mọi bài toán: ví dụ danh sách lồng nhau của Python vốn không tương đương mảng số liên tiếp như C/NumPy.
+**Big-O may still be identical:** both traversals visit `R × C` elements, so under a constant-access-cost model both run in `Θ(RC)`. The difference lies in the real cost per access, especially when the array exceeds cache sizes. You cannot conclude one loop order is always faster in every language and problem: for example, Python nested lists are not equivalent to contiguous numeric arrays like C/NumPy.
 
-### Duyệt theo khối (tiling/blocking)
+### Tiling / Blocking Traversal
 
-Một số thuật toán như **nhân ma trận** truy cập dữ liệu theo nhiều chiều và thường cần tái sử dụng các phần tử. Chia ma trận thành các **khối nhỏ** giúp tăng khả năng dữ liệu đang xử lý vẫn nằm trong cache. Cách tối ưu này thường gọi là **blocking/tiling**. Tuy nhiên, kích thước khối hiệu quả phụ thuộc phần cứng và layout; cần đo thực nghiệm, đồng thời bảo toàn thứ tự phép toán nếu ứng dụng yêu cầu tính toán số học với ràng buộc riêng.
+Some algorithms like **matrix multiplication** access data along multiple dimensions and repeatedly reuse elements. Partitioning matrices into small **blocks** helps keep active data in cache. This optimization is commonly called **blocking/tiling**. However, effective block sizes depend on hardware and layout; measure empirically, and preserve operation order if arithmetic constraints require it.
 
-## 12. Khi nào cần chuyển đổi layout?
+## 12. When Should You Convert Layout?
 
-Một hệ thống có thể đọc dữ liệu row-major nhưng thư viện tính toán khác mong đợi column-major. Có hai lựa chọn:
+A system might read row-major data while a compute library expects column-major. Two choices exist:
 
-**Lựa chọn A — giữ nguyên bộ nhớ, thay công thức/stride truy cập.** Phù hợp nếu thư viện hỗ trợ truyền shape và stride hoặc chấp nhận view. Việc tạo view thường có chi phí nhỏ, nhưng các phép toán sau đó phải hiểu layout không liên tiếp.
+**Option A — Keep memory unchanged, change access formula/strides.** Suitable if the library accepts shape and strides or views. Creating a view is typically cheap, though subsequent operations must handle non-contiguous layouts.
 
-**Lựa chọn B — sao chép/sắp xếp lại dữ liệu sang bộ đệm khác.** Nếu cần bộ nhớ liên tiếp theo layout đích, phải chuyển mỗi phần tử đến đúng offset mới:
+**Option B — Copy/rearrange data into another buffer.** If contiguous memory in the target layout is required, move each element to its new offset:
 
 ```python
 def row_buffer_to_column_buffer(row_flat, rows, cols):
     if rows < 0 or cols < 0 or len(row_flat) != rows * cols:
-        raise ValueError("Shape không hợp lệ")
+        raise ValueError("Invalid shape")
 
     column_flat = [None] * (rows * cols)
     for i in range(rows):
@@ -508,77 +508,77 @@ print(row_buffer_to_column_buffer([10, 11, 12, 20, 21, 22], 2, 3))
 # [10, 20, 11, 21, 12, 22]
 ```
 
-Với dữ liệu có `N = R × C` phần tử, phép chuyển bộ đệm như trên mất **`Θ(N)` thời gian** và tạo **`Θ(N)` bộ nhớ** cho bộ đệm mới; chưa tính kích thước nội dung của từng đối tượng nếu cần sao chép sâu. Nếu chỉ chuyển một lần để thực hiện rất nhiều phép toán liên tiếp theo layout đích, chi phí chuyển có thể được bù lại. Nếu chỉ cần truy cập vài phần tử, **không nhất thiết** phải sao chép toàn bộ.
+With `N = R × C` elements, this buffer conversion takes **`Θ(N)` time** and allocates **`Θ(N)` space** for the new buffer, excluding nested object sizes if deep copying is needed. If converting once before performing many consecutive operations in the target layout, conversion cost can pay off. If only accessing a few elements, **copying the whole buffer is unnecessary**.
 
-### Chuyển vị không đồng nghĩa đổi layout
+### Transpose Is Not the Same as Changing Layout
 
-**Chuyển vị ma trận (transpose)** biến shape `(R,C)` thành `(C,R)` với `T[j,i] = A[i,j]`. **Đổi row-major sang column-major** có thể vẫn giữ shape `(R,C)` và **giữ nguyên `A[i,j]`**, chỉ thay vị trí vật lý của phần tử. Cả hai có thể liên quan đến việc đổi stride, nhưng yêu cầu logic khác nhau.
+**Matrix transpose** turns shape `(R,C)` into `(C,R)` with `T[j,i] = A[i,j]`. **Converting row-major to column-major** keeps shape `(R,C)` and **keeps `A[i,j]` unchanged**, changing only physical element placement. Both may involve changing strides, yet their logical specifications differ.
 
-Ví dụ, ma trận ban đầu `[[10,11,12],[20,21,22]]` có chuyển vị là `[[10,20],[11,21],[12,22]]` với shape `(3,2)`. Trong khi đó, **cùng ma trận ban đầu nhưng lưu column-major** vẫn có shape `(2,3)` và `A[1,0]` vẫn bằng `20`. Đừng nhầm các chuỗi byte sau chuyển đổi với shape và cách diễn giải chúng.
+For example, `[[10,11,12],[20,21,22]]` has transpose `[[10,20],[11,21],[12,22]]` with shape `(3,2)`. By contrast, **the same original matrix stored column-major** still has shape `(2,3)` and `A[1,0]` still equals `20`. Do not confuse the resulting byte sequences with shape and logical interpretation.
 
-## 13. Các lỗi thường gặp khi dùng mảng nhiều chiều
+## 13. Common Mistakes with Multidimensional Arrays
 
-| Lỗi | Vì sao sai? | Cách phòng tránh |
+| Mistake | Why Is It Wrong? | Prevention |
 |---|---|---|
-| Dùng `iR+j` cho row-major | Bước nhảy hàng phải bằng **số cột `C`** | Dùng `iC+j` |
-| Dùng `jC+i` cho column-major | Bước nhảy cột phải bằng **số hàng `R`** | Dùng `jR+i` |
-| Hiểu dữ liệu column-major bằng công thức row-major | Các byte bị diễn giải thành giá trị ở tọa độ khác | Truyền kèm layout/stride và shape |
-| Quên kiểm tra chỉ số | Offset có thể vượt bộ đệm | Xác minh `0≤i<R`, `0≤j<C` |
-| Quên kiểm tra tràn số | `R×C×s` có thể vượt giới hạn số nguyên | Kiểm tra trước cấp phát và trước tính offset |
-| Mặc định mọi hàng nằm liên tiếp | Mảng con trỏ/jagged có thể cấp phát riêng | Xác định cách biểu diễn thực tế |
-| Bỏ qua padding/row pitch | `iC+j` không phản ánh bước nhảy byte của hàng | Dùng stride/pitch do API cung cấp |
-| Nhầm transpose với đổi order | Transpose đổi shape logic; đổi layout giữ nguyên shape | Viết rõ phép biến đổi và kiểm tra `A[i,j]` |
-| Mất shape khi flatten | Một dãy `N` phần tử có thể thuộc nhiều shape | Lưu shape và order cùng bộ đệm |
-| Giả định flatten luôn rẻ `O(1)` | Một số API phải tạo bản sao `Θ(N)` | Kiểm tra view/copy và bộ nhớ phụ |
+| Using `iR+j` for row-major | Row step must equal **column count `C`** | Use `iC+j` |
+| Using `jC+i` for column-major | Column step must equal **row count `R`** | Use `jR+i` |
+| Interpreting column-major data with row-major formula | Bytes are mapped to wrong coordinates | Pass layout/stride and shape together |
+| Skipping index bounds checks | Offset can exceed buffer bounds | Verify `0≤i<R`, `0≤j<C` |
+| Skipping overflow checks | `R×C×s` may exceed integer limits | Check before allocation and before offset math |
+| Assuming all rows are contiguous | Pointer/jagged arrays can allocate rows separately | Verify actual representation |
+| Ignoring padding/row pitch | `iC+j` misses byte stride of a row | Use stride/pitch provided by API |
+| Confusing transpose with order conversion | Transpose changes logical shape; layout change preserves shape | Write transformation explicitly and check `A[i,j]` |
+| Losing shape when flattening | A 1D sequence of `N` elements can belong to many shapes | Store shape and order alongside buffer |
+| Assuming flatten is always cheap `O(1)` | Some APIs must make a `Θ(N)` copy | Check view/copy semantics and auxiliary space |
 
-Lưu ý thêm: khi truy cập mảng trong môi trường có kiểm tra biên, chỉ số âm hoặc ngoài phạm vi có thể gây exception; trong C/C++, truy cập ngoài biên thường dẫn đến **hành vi không xác định**, không được trông chờ luôn có thông báo lỗi. Khi dùng GPU, SIMD hoặc vùng nhớ chia sẻ, còn phải tuân thủ yêu cầu căn chỉnh, thứ tự luồng và quy tắc truy cập của nền tảng đó.
+Additional note: when accessing arrays in bounds-checked environments, negative or out-of-range indices raise exceptions; in C/C++, out-of-bounds access typically causes **undefined behavior**, so do not expect an error message. When using GPUs, SIMD, or shared memory, platform alignment, thread ordering, and access rules must also be respected.
 
-## 14. Lựa chọn cách biểu diễn theo nhu cầu
+## 14. Choosing a Representation Based on Needs
 
-Việc chọn row-major hoặc column-major nên dựa trên **cách dữ liệu sẽ được truy cập chủ yếu**, khả năng tương thích với thư viện và chi phí chuyển đổi:
+Choosing row-major or column-major should depend on **how data is primarily accessed**, library compatibility, and conversion costs:
 
-- **Xử lý ảnh theo từng hàng:** row-major có thể thuận lợi cho nhiều thuật toán quét ảnh và các định dạng đệm theo hàng; nhưng cần kiểm tra `row pitch` vì ảnh có thể có padding.
-- **Tính toán tuyến tính với thư viện kỳ vọng dữ liệu Fortran-style:** column-major có thể giúp tránh sao chép khi giao tiếp với API tương ứng.
-- **Mảng nhiều chiều dùng trong học máy:** ngoài layout, cần phân biệt **thứ tự các trục** như `(N,C,H,W)` và `(N,H,W,C)`. Thay đổi thứ tự trục logic và thay đổi thứ tự lưu vật lý là hai quyết định khác nhau.
-- **Dữ liệu từng hàng có độ dài khác nhau:** mảng răng cưa hoặc bộ đệm phẳng kèm offset có thể hợp lý hơn một mảng chữ nhật đầy các ô rỗng.
-- **Truy cập qua nhiều trục với tần suất cân bằng:** cân nhắc tiling, cấu trúc theo khối hoặc bố trí chuyên dụng; không có layout tuyến tính đơn giản nào tối ưu mọi kiểu truy cập.
+- **Row-by-row image processing:** row-major suits many row-scanning algorithms and row-buffered formats; however, check `row pitch` since images can have padding.
+- **Linear algebra with libraries expecting Fortran-style data:** column-major can avoid copies when interfacing with those APIs.
+- **Multidimensional arrays in machine learning:** beyond layout, distinguish **axis order** such as `(N,C,H,W)` vs. `(N,H,W,C)`. Reordering logical axes and changing physical storage order are two separate decisions.
+- **Variable-length rows:** a jagged array or flat buffer with offsets may beat a rectangular array full of empty slots.
+- **Balanced multi-axis access:** consider tiling, block-based layouts, or specialized layouts; no single simple linear layout optimizes every access pattern.
 
-Khi thiết kế API mảng, nên ghi rõ **shape**, **kiểu phần tử**, **stride (theo byte hay theo phần tử)**, **layout liên tiếp hay view**, **quyền sở hữu bộ đệm** và **cách xử lý biên**. Đây là những bất biến của biểu diễn dữ liệu mà thuật toán cần dựa vào.
+When designing an array API, document **shape**, **element type**, **strides (in bytes or elements)**, **contiguous layout vs. view**, **buffer ownership**, and **boundary handling**. These are the representation invariants algorithms rely upon.
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-**Bài 1 — Tính vị trí 2D.** Mảng `A` có `R = 3` hàng, `C = 4` cột. Tính offset của `A[2][1]` theo row-major và column-major. Nếu mỗi phần tử 8 byte, offset byte là bao nhiêu?
+**Exercise 1 — 2D Offset Calculation.** Array `A` has `R = 3` rows, `C = 4` columns. Compute the offset of `A[2][1]` in row-major and column-major. If each element is 8 bytes, what is the byte offset?
 
-**Đáp án gợi ý:** Row-major `2×4+1=9` phần tử, tức `72` byte. Column-major `1×3+2=5` phần tử, tức `40` byte.
+**Suggested Answer:** Row-major `2×4+1=9` elements, i.e., `72` bytes. Column-major `1×3+2=5` elements, i.e., `40` bytes.
 
-**Bài 2 — Khôi phục tọa độ.** Một mảng `4 × 5` lưu row-major. Phần tử ở `p = 13` có tọa độ nào? Nếu bộ đệm ấy lưu column-major thì tọa độ nào?
+**Exercise 2 — Recovering Coordinates.** A `4 × 5` array is stored row-major. What coordinate corresponds to `p = 13`? If that buffer were stored column-major, what would the coordinate be?
 
-**Đáp án gợi ý:** Row-major `(13//5, 13%5) = (2,3)`. Column-major `(13%4, 13//4) = (1,3)`.
+**Suggested Answer:** Row-major `(13//5, 13%5) = (2,3)`. Column-major `(13%4, 13//4) = (1,3)`.
 
-**Bài 3 — Mảng 3D.** Với shape `(2,3,4)` và tọa độ `(1,0,2)`, tính offset theo hai layout.
+**Exercise 3 — 3D Array.** Given shape `(2,3,4)` and coordinate `(1,0,2)`, compute the offset under both layouts.
 
-**Đáp án gợi ý:** Row-major `14`; column-major `13`. Đây là hai vị trí của cùng tọa độ logic trong hai bộ đệm khác layout.
+**Suggested Answer:** Row-major `14`; column-major `13`. These are two positions of the same logical coordinate in two differently laid-out buffers.
 
-**Bài 4 — Bước nhảy và padding.** Một hình ảnh có `100` hàng, `3` kênh byte mỗi pixel và `200` pixel mỗi hàng. Mỗi hàng được căn chỉnh để chiếm `640` byte. Địa chỉ pixel tại hàng `i`, cột `j` tính thế nào, nếu các kênh của mỗi pixel được lưu liền nhau?
+**Exercise 4 — Stride and Padding.** An image has `100` rows, `3` byte channels per pixel, and `200` pixels per row. Each row is aligned to occupy `640` bytes. How is the address of pixel `(i, j)` computed if a pixel's channels are stored contiguously?
 
-**Đáp án gợi ý:** `base + 640i + 3j` là địa chỉ byte của kênh đầu tiên của pixel `(i,j)`, với `0≤i<100`, `0≤j<200`. Công thức `base + (200i+j)×3` sai nếu bỏ qua `40` byte padding mỗi hàng.
+**Suggested Answer:** `base + 640i + 3j` is the byte address of the first channel of pixel `(i,j)`, for `0≤i<100`, `0≤j<200`. Using `base + (200i+j)×3` would be wrong because it skips `40` padding bytes per row.
 
-**Bài 5 — Duyệt và độ phức tạp.** Hai vòng lặp cùng đọc `R×C` phần tử trên một mảng row-major, một cách duyệt theo hàng và một cách duyệt theo cột. Big-O có khác không? Vì sao thời gian chạy có thể khác?
+**Exercise 5 — Traversal and Complexity.** Two loops both read all `R×C` elements of a row-major array, one by row and one by column. Does Big-O differ? Why can runtime differ?
 
-**Đáp án gợi ý:** Đều thăm `RC` phần tử nên `Θ(RC)` theo mô hình truy cập hằng số. Duyệt theo hàng thường truy cập địa chỉ liên tiếp, tận dụng cache tốt hơn; duyệt theo cột có thể nhảy `C` phần tử mỗi lần khi hàng thay đổi.
+**Suggested Answer:** Both visit `RC` elements, so `Θ(RC)` under the constant-access model. Row traversal typically accesses contiguous addresses with better cache utilization; column traversal may jump `C` elements on each step when the row changes.
 
-**Bài 6 — Chuyển vị hay đổi layout?** Cho `[[1,2,3],[4,5,6]]`. Viết: (a) bộ đệm column-major giữ nguyên shape `(2,3)`, (b) ma trận chuyển vị và shape của nó.
+**Exercise 6 — Transpose or Layout Change?** Given `[[1,2,3],[4,5,6]]`. Write: (a) the column-major buffer preserving shape `(2,3)`, (b) the transposed matrix and its shape.
 
-**Đáp án gợi ý:** (a) bộ đệm `[1,4,2,5,3,6]`, vẫn là ma trận logic `2×3`; (b) ma trận `[[1,4],[2,5],[3,6]]`, shape `(3,2)`.
+**Suggested Answer:** (a) buffer `[1,4,2,5,3,6]`, still a `2×3` logical matrix; (b) matrix `[[1,4],[2,5],[3,6]]`, shape `(3,2)`.
 
-## 16. Tổng kết
+## 16. Summary
 
-Mảng nhiều chiều có **tọa độ logic** nhưng bộ nhớ liên tiếp được đánh địa chỉ **một chiều**. Với mảng `R×C` và chỉ số từ `0`, công thức cốt lõi là:
+Multidimensional arrays have **logical coordinates**, whereas contiguous memory is **one-dimensionally** addressed. For a 0-indexed `R×C` array, the core formulas are:
 
 \[
 \boxed{\text{row-major: }p=iC+j\qquad\text{column-major: }p=jR+i}.
 \]
 
-Với nhiều chiều hơn, row-major cho **chiều cuối** thay đổi nhanh nhất; column-major cho **chiều đầu** thay đổi nhanh nhất. **Stride** mở rộng công thức để diễn tả padding, lát cắt, chuyển vị và các view không liên tiếp. Việc tạo một bộ đệm phẳng mới thường phải chạm tới toàn bộ phần tử, trong khi chỉ **tính offset** là thao tác số học đơn giản.
+In higher dimensions, row-major makes the **last dimension** vary fastest; column-major makes the **first dimension** vary fastest. **Strides** generalize the formula to express padding, slices, transposes, and non-contiguous views. Creating a new flat buffer usually touches every element, while merely **computing an offset** is simple arithmetic.
 
-Chọn layout phù hợp giúp thuật toán khai thác tính cục bộ bộ nhớ và tránh những lần chuyển đổi không cần thiết. Quan trọng nhất là luôn giữ nhất quán **shape, stride, thứ tự lưu trữ, giới hạn chỉ số và quyền sở hữu vùng nhớ**: đó là các điều kiện để thao tác trên mảng vừa **đúng về kết quả** vừa **hiệu quả về thời gian và bộ nhớ**.
+Choosing the right layout lets algorithms exploit memory locality and avoid unnecessary conversions. Most importantly, always keep **shape, strides, storage order, index bounds, and buffer ownership** consistent: those are the conditions ensuring array operations are both **correct in result** and **efficient in time and memory**.

@@ -1,47 +1,47 @@
-# Truy vấn, kế hoạch thực thi và tài nguyên CPU, bộ nhớ, I/O
+# Queries, Execution Plans, and CPU, Memory, and I/O Resources
 
-Một câu lệnh SQL mô tả dữ liệu mà ứng dụng muốn nhận hoặc thay đổi. Để trả lời yêu cầu đó, hệ quản trị cơ sở dữ liệu (DBMS) phải phân tích câu lệnh, tìm cách thực hiện, đọc các trang dữ liệu, so sánh và kết hợp bản ghi, tính toán kết quả rồi trả dữ liệu về cho ứng dụng. Cùng một câu truy vấn có thể được thực hiện bằng nhiều kế hoạch khác nhau, với mức tiêu thụ CPU, bộ nhớ và I/O rất khác nhau.
+An SQL statement describes the data an application wants to retrieve or modify. To answer that request, the database management system (DBMS) must parse the statement, find an execution strategy, read data pages, compare and join records, compute results, and return data to the application. The same query can be executed using multiple different plans, with vastly different CPU, memory, and I/O consumption.
 
-Ví dụ, để tìm các đơn hàng gần đây của một khách hàng, DBMS có thể quét toàn bộ bảng đơn hàng, đi qua một chỉ mục theo mã khách hàng, hoặc đọc một phân vùng chỉ chứa dữ liệu của một khoảng thời gian. Cách nào nhanh hơn phụ thuộc vào số dòng cần tìm, kích thước bảng, cấu trúc chỉ mục, dữ liệu đang nằm trong bộ nhớ đệm hay phải đọc từ thiết bị lưu trữ, và tải đồng thời của hệ thống.
+For instance, to find recent orders for a customer, a DBMS might scan the entire orders table, traverse an index on customer ID, or read a partition containing only data from a given time window. Which approach is faster depends on how many rows match, table size, index layout, whether data resides in cache or must be read from storage, and the system's concurrent load.
 
-Hiểu đường đi từ SQL đến kế hoạch thực thi giúp người phát triển đọc kết quả `EXPLAIN`, nhận ra nút thắt tài nguyên và tối ưu truy vấn dựa trên bằng chứng. Đây là phần kiến thức của hệ quản trị dữ liệu trong nền tảng hệ thống máy tính: truy vấn là một chương trình được DBMS lập kế hoạch và thực thi, đồng thời chịu các giới hạn của CPU, bộ nhớ, lưu trữ và đồng thời.
+Understanding the path from SQL to an execution plan helps developers read `EXPLAIN` output, spot resource bottlenecks, and optimize queries based on evidence. This is part of Data Management in computer science system foundations: a query is a program planned and executed by the DBMS under CPU, memory, storage, and concurrency constraints.
 
-## 1. Từ câu SQL đến kết quả
+## 1. From SQL statement to result
 
-Một DBMS thường xử lý truy vấn qua các giai đoạn sau. Chi tiết và tên gọi có thể khác nhau giữa PostgreSQL, MySQL, SQL Server, Oracle và các hệ quản trị khác, nhưng các ý tưởng chính tương tự nhau.
+A DBMS typically processes queries through the following stages. Specific details and names vary across PostgreSQL, MySQL, SQL Server, Oracle, and others, though the core ideas are similar.
 
-1. **Phân tích cú pháp:** kiểm tra cấu trúc SQL và tạo cây cú pháp.
-2. **Phân tích ngữ nghĩa:** xác định bảng, cột, hàm, kiểu dữ liệu và quyền truy cập; kiểm tra tên và tính hợp lệ của biểu thức.
-3. **Viết lại truy vấn:** chuẩn hóa hoặc biến đổi biểu thức để đưa về dạng dễ tối ưu, chẳng hạn đẩy điều kiện lọc qua một phép nối khi phép biến đổi vẫn giữ nguyên ngữ nghĩa.
-4. **Tối ưu hóa:** ước lượng số dòng và chi phí của các phương án, chọn thứ tự nối bảng, cách truy cập dữ liệu và thuật toán thực hiện.
-5. **Thực thi:** chạy các toán tử trong kế hoạch, lấy trang dữ liệu từ bộ nhớ đệm hoặc thiết bị lưu trữ, xử lý bản ghi và tạo kết quả.
-6. **Trả kết quả:** chuyển các dòng cho ứng dụng hoặc ghi thay đổi theo giao dịch.
+1. **Parsing:** checks SQL syntax and builds a syntax tree.
+2. **Semantic analysis:** resolves tables, columns, functions, data types, and permissions; validates identifiers and expressions.
+3. **Query rewriting:** normalizes or transforms expressions into forms easier to optimize, such as pushing filter predicates across a join when semantics remain unchanged.
+4. **Optimization:** estimates row counts and costs across candidate plans, selecting join order, data access methods, and execution algorithms.
+5. **Execution:** runs operators in the plan, fetches pages from buffers or storage, processes records, and produces results.
+6. **Result delivery:** streams rows to the application or applies transactional changes.
 
 ```mermaid
 flowchart TD
-    A[SQL từ ứng dụng] --> B[Phân tích cú pháp và ngữ nghĩa]
-    B --> C[Viết lại truy vấn]
-    C --> D[Ước lượng và tối ưu hóa]
-    D --> E[Kế hoạch thực thi vật lý]
-    E --> F[Đọc trang và chạy toán tử]
-    F --> G[Kết quả cho ứng dụng]
-    H[Thống kê và chỉ mục] --> D
-    I[Bộ đệm và lưu trữ] <--> F
+    A[SQL from application] --> B[Syntax and semantic analysis]
+    B --> C[Query rewrite]
+    C --> D[Estimation and optimization]
+    D --> E[Physical execution plan]
+    E --> F[Read pages and run operators]
+    F --> G[Results to application]
+    H[Statistics and indexes] --> D
+    I[Buffer and storage] <--> F
 ```
 
-DBMS có thể lưu hoặc tái sử dụng kế hoạch đã biên dịch. Dù vậy, kế hoạch vẫn có thể thay đổi khi thống kê được cập nhật, chỉ mục thay đổi, tham số truy vấn khác đi hoặc cấu hình và phiên bản hệ quản trị thay đổi.
+A DBMS may cache or reuse compiled plans. Even so, plans can change when statistics are updated, indexes change, query parameters differ, or DBMS settings and versions change.
 
-## 2. Cách đọc truy vấn theo quan hệ dữ liệu
+## 2. Reading queries in terms of relational operations
 
-SQL là ngôn ngữ khai báo: người viết nêu kết quả mong muốn, còn DBMS quyết định thứ tự và thuật toán thực hiện. Có thể hình dung truy vấn qua các phép toán quan hệ:
+SQL is a declarative language: the author states the desired outcome while the DBMS chooses the order and algorithms of execution. You can view a query through relational operations:
 
-- **Lọc (selection):** giữ lại các dòng thỏa điều kiện `WHERE`.
-- **Chiếu (projection):** giữ lại các cột cần thiết trong `SELECT`.
-- **Nối (join):** ghép các dòng từ nhiều quan hệ theo điều kiện.
-- **Nhóm và tổng hợp:** gom dòng theo khóa rồi tính `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`.
-- **Sắp xếp và giới hạn:** sắp thứ tự bằng `ORDER BY`, sau đó có thể lấy một phần bằng `LIMIT` hoặc cú pháp tương đương.
+- **Selection:** keeps rows matching the `WHERE` condition.
+- **Projection:** keeps only required columns in `SELECT`.
+- **Join:** combines rows from multiple relations according to a condition.
+- **Grouping and aggregation:** groups rows by key and computes `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`.
+- **Sorting and limiting:** orders rows via `ORDER BY`, then optionally takes a subset via `LIMIT` or equivalent syntax.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT customer_id, SUM(total_amount) AS revenue
@@ -53,76 +53,76 @@ ORDER BY revenue DESC
 LIMIT 20;
 ```
 
-Về mặt logic, DBMS cần lọc các đơn hàng đã thanh toán từ thời điểm quy định, nhóm theo khách hàng, tính tổng tiền, sắp xếp doanh thu giảm dần và lấy 20 nhóm đầu. DBMS có quyền thực hiện những bước vật lý theo thứ tự khác nếu kết quả cuối cùng vẫn tương đương.
+Logically, the DBMS must filter paid orders from the specified timestamp, group by customer, sum amounts, sort revenue descending, and take the top 20 groups. The DBMS may execute physical steps in a different order as long as the final result remains equivalent.
 
-Một cách viết lại có thể đẩy phép lọc xuống gần nơi đọc dữ liệu nhất để giảm số dòng đi qua các bước sau. Tuy nhiên, không thể tùy tiện đổi thứ tự mọi phép toán. Ví dụ, đẩy điều kiện qua phía bên phải của `LEFT JOIN` có thể làm thay đổi việc giữ lại dòng không khớp. Người tối ưu truy vấn cần bảo toàn ngữ nghĩa của `NULL`, phép nối ngoài, hàm tổng hợp và thứ tự khi có yêu cầu tương ứng.
+One rewrite pushes filters as close as possible to where data is read to cut rows flowing into later steps. However, operations cannot be reordered arbitrarily. For instance, pushing a filter onto the right side of a `LEFT JOIN` can alter how unmatched rows are preserved. The query optimizer must preserve the semantics of `NULL`, outer joins, aggregates, and ordering when required.
 
-## 3. Kế hoạch logic và kế hoạch vật lý
+## 3. Logical plans and physical plans
 
-**Kế hoạch logic** mô tả những phép toán cần thực hiện, chẳng hạn lọc, nối, nhóm và sắp xếp. **Kế hoạch vật lý** xác định DBMS thực hiện từng phép toán bằng cách nào: quét tuần tự hay dùng chỉ mục, nối lồng nhau hay nối băm, sắp xếp trong bộ nhớ hay trên đĩa.
+A **logical plan** describes which operations must occur, such as filtering, joining, grouping, and sorting. A **physical plan** specifies how the DBMS executes each operation: sequential scan vs. index scan, nested loop join vs. hash join, in-memory sort vs. disk sort.
 
-Ví dụ một kế hoạch logic đơn giản:
+Example of a simple logical plan:
 
 ```mermaid
 flowchart TD
-    A[Orders] --> B[Lọc status = paid]
-    B --> C[Nhóm theo customer_id]
-    C --> D[Tính SUM total_amount]
-    D --> E[Sắp xếp revenue giảm dần]
-    E --> F[Lấy 20 dòng]
+    A[Orders] --> B[Filter status = paid]
+    B --> C[Group by customer_id]
+    C --> D[Compute SUM total_amount]
+    D --> E[Sort revenue descending]
+    E --> F[Take 20 rows]
 ```
 
-Kế hoạch vật lý có thể thay thế nút đọc `Orders` bằng quét tuần tự hoặc quét chỉ mục; phép nhóm có thể dùng hash aggregation hoặc sort-based aggregation; phép sắp xếp có thể giữ trong RAM hoặc tràn ra tệp tạm. Một truy vấn vì vậy không chỉ có một cách thực thi duy nhất.
+A physical plan might replace reading `Orders` with a sequential scan or index scan; grouping might use hash aggregation or sort-based aggregation; sorting might stay in RAM or spill to temporary files. A single query therefore has no single fixed execution strategy.
 
-Trong nhiều DBMS, kế hoạch được biểu diễn như một cây toán tử. Các nút lá đọc dữ liệu từ bảng hoặc chỉ mục. Các nút phía trên nhận dòng từ nút con, xử lý rồi chuyển tiếp dòng hoặc tạo kết quả tổng hợp. Một số hệ thống dùng mô hình iterator, trong đó nút cha yêu cầu nút con cung cấp dòng tiếp theo. Một số hệ thống xử lý theo lô (vectorized execution), đưa nhiều dòng qua một toán tử cùng lúc để giảm chi phí gọi hàm và tận dụng CPU tốt hơn.
+In many DBMSs, a plan is represented as an operator tree. Leaf nodes read from tables or indexes. Upper nodes pull rows from child nodes, process them, and pass rows upward or produce aggregates. Some systems use an iterator model where parent nodes ask child nodes for the next row. Others use batch processing (vectorized execution), passing many rows through an operator at once to reduce function call overhead and improve CPU utilization.
 
-## 4. Bộ tối ưu hóa chọn kế hoạch như thế nào?
+## 4. How does the optimizer choose a plan?
 
-Bộ tối ưu hóa thường xây dựng nhiều phương án hợp lệ, ước lượng chi phí rồi chọn phương án có chi phí dự đoán thấp. Tìm kiếm toàn bộ kế hoạch có thể quá tốn kém khi truy vấn nối nhiều bảng, nên DBMS sử dụng các quy tắc, thuật toán tìm kiếm và giới hạn tìm kiếm riêng.
+The optimizer typically generates multiple valid candidate plans, estimates their costs, and selects the plan with the lowest predicted cost. Exhaustively searching every plan can be too expensive when joining many tables, so DBMSs apply heuristics, search algorithms, and search bounds.
 
-### 4.1. Thống kê và ước lượng số dòng
+### 4.1. Statistics and cardinality estimation
 
-Một phần quan trọng của tối ưu hóa là dự đoán **cardinality**: số dòng mà mỗi toán tử sẽ đọc hoặc tạo ra. DBMS có thể duy trì các thông tin như:
+A crucial part of optimization is predicting **cardinality**: how many rows each operator will read or produce. A DBMS may maintain statistics such as:
 
-- Số dòng và số trang ước lượng của bảng.
-- Số giá trị phân biệt của một cột (distinct count).
-- Giá trị nhỏ nhất, lớn nhất và histogram mô tả phân bố.
-- Tỷ lệ `NULL`, tần suất của một số giá trị phổ biến và thống kê trên chỉ mục.
-- Thống kê mở rộng về tương quan giữa các cột, nếu hệ quản trị hỗ trợ.
+- Estimated row and page counts of tables.
+- Number of distinct values in a column (distinct count).
+- Minimum, maximum values, and histograms describing distribution.
+- `NULL` ratios, frequencies of most common values, and index statistics.
+- Extended statistics on correlations between columns, if supported by the DBMS.
 
-Giả sử bảng `orders` có 10 triệu dòng. Nếu điều kiện lọc được ước lượng giữ lại 1% số dòng, DBMS dự đoán khoảng 100.000 dòng đi tiếp. Nếu tỷ lệ thực tế là 40%, kế hoạch dựa trên ước lượng cũ có thể chọn thuật toán nối hoặc cấp phát bộ nhớ không phù hợp.
+Suppose the `orders` table has 10 million rows. If a filter is estimated to retain 1% of rows, the DBMS predicts roughly 100,000 rows moving forward. If the actual selectivity is 40%, a plan built on stale estimates may pick an unsuitable join algorithm or memory allocation.
 
-Ước lượng có thể sai khi dữ liệu lệch (skew), hai cột có tương quan, giá trị mới xuất hiện nhiều, thống kê đã cũ hoặc điều kiện dùng biểu thức mà bộ tối ưu không mô hình hóa tốt. Ví dụ `country = 'VN'` và `currency = 'VND'` có thể tương quan mạnh; giả định hai điều kiện độc lập sẽ đánh giá sai số dòng.
+Estimates can be inaccurate when data is skewed, two columns are correlated, new values appear heavily, statistics are stale, or filters use expressions poorly modeled by the optimizer. For example, `country = 'VN'` and `currency = 'VND'` may be strongly correlated; assuming independence misestimates row counts.
 
-### 4.2. Mô hình chi phí
+### 4.2. Cost model
 
-Chi phí kế hoạch thường kết hợp nhiều thành phần:
+Plan cost typically combines several components:
 
 \[
 C \approx C_{CPU} + C_{memory} + C_{I/O} + C_{network}
 \]
 
-Với DBMS chạy trên một máy, I/O và CPU thường chi phối nhiều quyết định. Trong hệ phân tán, chi phí truyền dữ liệu giữa các nút cũng có thể rất lớn. Công thức trên chỉ là mô hình tư duy; mỗi DBMS có mô hình chi phí, đơn vị và trọng số riêng.
+For a single-node DBMS, I/O and CPU typically dominate decisions. In distributed systems, data transfer costs between nodes can also be substantial. The formula above is a conceptual model; every DBMS has its own cost model, units, and weights.
 
-Chi phí hiển thị bởi `EXPLAIN` thường là điểm ước lượng tương đối của bộ tối ưu, không phải số mili giây cam kết. Không nên so sánh trực tiếp con số cost giữa hai DBMS hoặc giữa các cấu hình khác nhau nếu không hiểu đơn vị và mô hình của chúng.
+Costs shown by `EXPLAIN` are generally relative optimizer estimates, not guaranteed milliseconds. Do not directly compare cost numbers across different DBMSs or configurations without understanding their units and cost models.
 
-### 4.3. Vì sao số dòng ước lượng quan trọng?
+### 4.3. Why do estimated row counts matter?
 
-Nếu đầu vào của một phép nối chỉ có vài dòng, nested loop có thể rất hiệu quả. Nếu đầu vào có hàng triệu dòng, hash join hoặc merge join có thể tốt hơn. Nếu bộ tối ưu dự đoán sai số dòng nhiều bậc độ lớn, nó có thể chọn sai thứ tự nối, dùng chỉ mục không phù hợp hoặc yêu cầu quá ít bộ nhớ.
+If an input to a join has only a few rows, a nested loop can be very efficient. If the input has millions of rows, a hash join or merge join may be superior. If the optimizer misestimates row counts by orders of magnitude, it can choose a bad join order, misuse indexes, or allocate far too little memory.
 
-Vì vậy, khi đọc kế hoạch, hãy so sánh `estimated rows` với `actual rows` ở các nút quan trọng. Chênh lệch lớn thường là dấu hiệu cần xem lại thống kê, phân bố dữ liệu, biểu thức lọc hoặc giả định tương quan giữa các điều kiện.
+Therefore, when reading plans, compare `estimated rows` against `actual rows` at key nodes. Large discrepancies are a signal to check statistics, data skew, filter expressions, or correlation assumptions between conditions.
 
-## 5. Các phương pháp truy cập bảng và chỉ mục
+## 5. Table and index access methods
 
-### 5.1. Quét tuần tự
+### 5.1. Sequential scan
 
-**Sequential scan** đọc lần lượt các trang của bảng và kiểm tra điều kiện trên từng dòng. Quét tuần tự phù hợp khi truy vấn cần phần lớn dữ liệu, bảng nhỏ, hoặc việc đọc liên tục hiệu quả hơn việc nhảy qua nhiều vị trí trên đĩa.
+A **sequential scan** reads table pages in order and checks conditions on every row. Sequential scans fit well when a query needs most of the data, the table is small, or continuous reads outperform jumping across many scattered disk locations.
 
-Quét tuần tự không mặc nhiên là kế hoạch xấu. Nếu điều kiện trả về 70% số dòng, dùng chỉ mục có thể phải đọc nhiều trang dữ liệu rời rạc và tốn nhiều thao tác hơn quét bảng một lượt. Bộ nhớ đệm cũng có thể khiến quét bảng nhanh hơn dự đoán nếu trang đã nằm trong RAM.
+A sequential scan is not inherently a bad plan. If a filter matches 70% of rows, using an index could require reading many scattered data pages and doing more work than scanning the table in one pass. Caching can also make table scans faster than expected if pages are already in RAM.
 
-### 5.2. Quét chỉ mục
+### 5.2. Index scan
 
-Chỉ mục là cấu trúc phụ giúp tìm dòng theo khóa. Chỉ mục B+ tree thường hỗ trợ tìm kiếm bằng phép so sánh và quét theo khoảng. Với chỉ mục, DBMS có thể đi từ nút gốc qua các nút trung gian đến vùng lá, sau đó lấy địa chỉ dòng hoặc khóa chính để đọc dữ liệu bảng.
+An index is an auxiliary structure for locating rows by key. B+ tree indexes typically support equality comparisons and range scans. Using an index, the DBMS traverses from root through intermediate nodes to leaves, then retrieves row locations or primary keys to read table data.
 
 ```sql
 CREATE INDEX idx_orders_customer_created
@@ -134,51 +134,51 @@ WHERE customer_id = 42
   AND created_at >= TIMESTAMP '2026-01-01 00:00:00';
 ```
 
-Chỉ mục ghép trên `(customer_id, created_at)` có thể hỗ trợ điều kiện bằng trên cột đầu và điều kiện khoảng trên cột tiếp theo. Khả năng tận dụng các cột phụ thuộc quy tắc của loại chỉ mục và DBMS. Với B+ tree truyền thống, thứ tự cột trong chỉ mục ghép có ý nghĩa; chỉ mục `(customer_id, created_at)` thường không tương đương với `(created_at, customer_id)`.
+A composite index on `(customer_id, created_at)` can support equality on the leading column and a range condition on the next column. Column usability depends on index type and DBMS rules. In traditional B+ trees, column order in a composite index matters; `(customer_id, created_at)` is generally not equivalent to `(created_at, customer_id)`.
 
-**Index scan** có thể phải đọc từng dòng dữ liệu từ bảng sau khi tìm được khóa. Nếu nhiều dòng khớp và các dòng nằm rải rác, việc đọc ngẫu nhiên có thể tốn kém. **Index-only scan** có thể trả kết quả từ chính chỉ mục khi chỉ mục chứa đủ cột cần thiết và các điều kiện hiển thị dữ liệu của DBMS cho phép.
+An **index scan** may need to fetch individual table rows after finding keys. If many rows match and are scattered across pages, random reads can be costly. An **index-only scan** can return results straight from the index when it contains all needed columns and the DBMS's visibility conditions allow it.
 
-Một số hệ quản trị có cặp toán tử **Bitmap Index Scan** và **Bitmap Heap Scan**: DBMS kết hợp các vị trí dòng thỏa điều kiện thành bitmap, rồi đọc trang bảng theo nhóm để giảm số lần truy cập rời rạc. Cách này hữu ích khi điều kiện chọn ra một tỷ lệ trung bình của bảng hoặc kết hợp nhiều chỉ mục.
+Some DBMSs offer a **Bitmap Index Scan** paired with a **Bitmap Heap Scan**: the DBMS combines matching row locations into a bitmap and reads table pages in grouped order to reduce scattered random accesses. This helps when predicates match a moderate fraction of a table or combine multiple indexes.
 
-### 5.3. Chi phí của chỉ mục
+### 5.3. Costs of indexes
 
-Chỉ mục tăng tốc một số truy vấn đọc nhưng có chi phí:
+Indexes speed up certain read queries but have costs:
 
-- Tốn dung lượng lưu trữ và bộ nhớ đệm.
-- Làm thao tác `INSERT`, `UPDATE`, `DELETE` phải cập nhật thêm cấu trúc chỉ mục.
-- Có thể gây phân mảnh hoặc tăng công việc bảo trì.
-- Một chỉ mục ít được dùng vẫn chiếm tài nguyên và làm chậm ghi.
+- Consume storage space and buffer cache memory.
+- Force `INSERT`, `UPDATE`, and `DELETE` operations to update extra index structures.
+- Can cause fragmentation or extra maintenance work.
+- Rarely used indexes still consume resources and slow down writes.
 
-Không nên tạo chỉ mục cho mọi cột theo thói quen. Hãy dựa trên truy vấn thực tế, độ chọn lọc, thứ tự cột, tần suất ghi và dung lượng lưu trữ.
+Do not index every column out of habit. Base index choices on real queries, selectivity, column order, write frequency, and storage capacity.
 
-### 5.4. Điều kiện có thể sử dụng chỉ mục
+### 5.4. Index-friendly predicates
 
-Điều kiện lọc có dạng đơn giản trên cột thường dễ dùng chỉ mục hơn điều kiện bọc cột trong hàm hoặc phép tính. Ví dụ:
+Simple conditions on raw columns use indexes more easily than conditions wrapping columns in functions or expressions. For example:
 
 ```sql
--- Có thể tận dụng chỉ mục trên created_at.
+-- Can leverage an index on created_at.
 WHERE created_at >= TIMESTAMP '2026-01-01 00:00:00'
 
--- Có thể không dùng được chỉ mục B+ tree thông thường trên created_at.
+-- May not use a standard B+ tree index on created_at.
 WHERE DATE(created_at) = DATE '2026-01-01'
 ```
 
-Với truy vấn thứ hai, có thể viết lại thành khoảng thời gian nửa mở để giữ ngữ nghĩa chính xác:
+The second query can be rewritten as a half-open time interval preserving exact semantics:
 
 ```sql
 WHERE created_at >= TIMESTAMP '2026-01-01 00:00:00'
   AND created_at <  TIMESTAMP '2026-01-02 00:00:00'
 ```
 
-Đây là ví dụ về điều kiện **SARGable**: biểu thức lọc được viết theo cách cho phép bộ tối ưu tìm kiếm bằng chỉ mục. Tuy nhiên, hàm trên cột vẫn có thể dùng chỉ mục biểu thức nếu DBMS hỗ trợ và chỉ mục phù hợp đã được tạo. Chuyển kiểu ngầm định, ký tự đại diện ở đầu chuỗi như `LIKE '%abc'`, hoặc phép toán không phù hợp với cấu trúc chỉ mục cũng có thể hạn chế khả năng sử dụng chỉ mục.
+This is an example of a **SARGable** predicate: a filter expression written so the optimizer can search via an index. However, functions on columns can still use expression indexes if the DBMS supports them and a matching index exists. Implicit type casts, leading wildcards like `LIKE '%abc'`, or operators incompatible with the index type can also prevent index usage.
 
-## 6. Các thuật toán nối bảng
+## 6. Join algorithms
 
-Phép nối thường là phần tốn kém của truy vấn vì DBMS phải kết hợp các dòng từ hai đầu vào. Thuật toán phù hợp phụ thuộc vào kích thước đầu vào, thứ tự dữ liệu, chỉ mục và bộ nhớ sẵn có.
+Joins are often the most expensive part of a query because the DBMS must match rows from two inputs. The best algorithm depends on input sizes, data ordering, indexes, and available memory.
 
 ### 6.1. Nested loop join
 
-Nested loop duyệt từng dòng ở đầu vào ngoài, rồi tìm các dòng khớp ở đầu vào trong. Nếu đầu vào trong có chỉ mục trên khóa nối, DBMS có thể tra cứu nhanh cho mỗi dòng ngoài.
+A nested loop iterates over each row of the outer input and searches for matching rows in the inner input. If the inner input has an index on the join key, the DBMS can perform fast lookups per outer row.
 
 ```text
 for each row in outer_input:
@@ -186,11 +186,11 @@ for each row in outer_input:
     emit joined rows
 ```
 
-Độ phức tạp trực giác là số dòng ngoài nhân với chi phí tìm khớp ở đầu vào trong. Với hai bảng lớn không có chỉ mục phù hợp, nested loop có thể tạo ra rất nhiều phép so sánh và I/O. Với một bảng ngoài rất nhỏ và chỉ mục tốt ở bảng trong, nó lại có thể là lựa chọn tối ưu.
+Intuitive complexity is outer row count multiplied by inner lookup cost. For two large tables without suitable indexes, nested loops can generate huge comparison counts and I/O. With a tiny outer input and a good index on the inner table, it can be optimal.
 
 ### 6.2. Hash join
 
-Hash join thường xây dựng bảng băm từ một đầu vào (build side), sau đó duyệt đầu vào còn lại (probe side) để tìm khóa khớp. Nó phù hợp với phép nối bằng (`=`) và thường hiệu quả khi một đầu vào có thể được giữ trong bộ nhớ.
+A hash join typically builds a hash table from one input (the build side) and scans the other input (the probe side) to find matching keys. It suits equality joins (`=`) and works well when one input fits in memory.
 
 ```text
 hash_table = build_hash_table(build_input, join_key)
@@ -199,129 +199,129 @@ for each row in probe_input:
         emit joined row
 ```
 
-Nếu bảng băm lớn hơn bộ nhớ được cấp, DBMS có thể chia dữ liệu thành các phân vùng và ghi một phần ra tệp tạm. Việc này gọi là **spill**. Hash join vẫn có thể hoàn tất, nhưng I/O bổ sung khiến thời gian tăng mạnh.
+If the hash table exceeds allocated memory, the DBMS partitions data and writes part of it to temporary files. This is called **spill**. The hash join can still finish, though extra I/O slows it down sharply.
 
 ### 6.3. Merge join
 
-Merge join cần hai đầu vào được sắp theo khóa nối. DBMS tiến đồng thời qua hai luồng đã sắp xếp, ghép các khóa bằng nhau. Nếu đầu vào đã có thứ tự thích hợp từ chỉ mục hoặc bước trước, merge join có thể tránh một lần sắp xếp lớn. Nếu chưa có thứ tự, chi phí sort hai đầu vào có thể đáng kể.
+A merge join requires both inputs to be sorted on the join key. The DBMS advances through both sorted streams in parallel, matching equal keys. If inputs are already ordered by an index or earlier step, merge join avoids a large sort. If unsorted, sorting both inputs can be costly.
 
-| Thuật toán | Thích hợp khi | Rủi ro chi phí |
+| Algorithm | Well suited when | Cost risks |
 |---|---|---|
-| Nested loop | Một đầu vào nhỏ; đầu vào kia có chỉ mục tra cứu phù hợp | Số lần tra cứu tăng theo số dòng ngoài |
-| Hash join | Nối bằng trên hai tập dữ liệu tương đối lớn; có đủ bộ nhớ cho build side | Bảng băm tràn bộ nhớ và phải dùng tệp tạm |
-| Merge join | Hai đầu vào đã được sắp theo khóa nối hoặc việc sắp xếp có ích cho các bước khác | Chi phí sắp xếp và xử lý dữ liệu lớn |
+| Nested loop | One input is small; the other has a matching lookup index | Lookup count scales with outer row count |
+| Hash join | Equality join on two relatively large sets; enough RAM for build side | Hash table spills to memory/disk temp files |
+| Merge join | Both inputs are already sorted by join key or sorting aids later steps | Cost of sorting and processing large datasets |
 
-Không có thuật toán nối nào luôn tốt nhất. Khi đọc kế hoạch, hãy xem số dòng thực tế ở hai đầu vào, điều kiện nối, thứ tự dữ liệu, bộ nhớ và dấu hiệu spill.
+No join algorithm is universally best. When inspecting plans, check actual row counts on both inputs, join conditions, data order, memory usage, and spill indicators.
 
-## 7. Nhóm, sắp xếp và các toán tử trung gian
+## 7. Grouping, sorting, and intermediate operators
 
-### 7.1. Hash aggregation và sort aggregation
+### 7.1. Hash aggregation and sort aggregation
 
-Với `GROUP BY`, DBMS có thể dùng hash aggregation: băm khóa nhóm và cập nhật bộ tổng hợp cho từng nhóm. Cách này tránh phải sắp xếp toàn bộ dữ liệu trước, nhưng cần bộ nhớ cho các nhóm. Nếu số nhóm quá lớn, cấu trúc băm có thể tràn ra đĩa.
+For `GROUP BY`, a DBMS can use hash aggregation: hashing group keys and updating aggregates per group. This avoids sorting all data upfront, though it needs memory for groups. If group counts grow too large, the hash structure can spill to disk.
 
-Sort aggregation sắp xếp dòng theo khóa nhóm rồi xử lý các dòng cùng khóa liên tiếp. Nếu dữ liệu đã có thứ tự phù hợp, DBMS có thể tiết kiệm chi phí sort. Nếu phải sắp xếp lượng dữ liệu lớn, bộ nhớ và I/O trở thành yếu tố quan trọng.
+Sort aggregation sorts rows by grouping keys and processes consecutive rows with the same key. If data is already ordered appropriately, the DBMS saves sort work. When sorting large datasets, memory and I/O become critical factors.
 
-### 7.2. Sắp xếp trong RAM và sắp xếp ngoài
+### 7.2. In-memory vs. external sorting
 
-Nếu dữ liệu cần sắp xếp vừa trong vùng nhớ được cấp, DBMS có thể hoàn tất sort trong RAM. Nếu không vừa, DBMS chia dữ liệu thành các đoạn nhỏ, sắp xếp từng đoạn rồi ghi ra tệp tạm và trộn các đoạn. Đây là external merge sort.
+If data to sort fits in allocated memory, the DBMS completes the sort in RAM. If not, the DBMS splits data into smaller chunks, sorts each chunk, writes them to temporary files, and merges them. This is external merge sort.
 
-Sắp xếp ngoài giúp xử lý tập dữ liệu lớn hơn RAM, nhưng đọc và ghi tệp tạm làm tăng I/O. Truy vấn có `ORDER BY` trên nhiều dòng, `DISTINCT`, `GROUP BY` hoặc phép nối cần thứ tự đều có thể kích hoạt thao tác sort.
+External sorting handles datasets larger than RAM, yet reading and writing temp files increases I/O. Queries with `ORDER BY` over many rows, `DISTINCT`, `GROUP BY`, or order-dependent joins can trigger sorting.
 
-### 7.3. Pipeline và materialization
+### 7.3. Pipelining and materialization
 
-Trong mô hình pipeline, toán tử phía dưới chuyển dòng sang toán tử phía trên ngay khi dòng sẵn sàng. Điều này có thể giảm nhu cầu lưu toàn bộ kết quả trung gian. Một số thao tác như sort, hash build hoặc aggregate vẫn cần thu thập nhiều dòng trước khi phát kết quả.
+In a pipelined model, lower operators stream rows upward as soon as each row is ready. This reduces the need to store full intermediate results. Some operations like sorting, hash building, or aggregation still must collect many rows before emitting output.
 
-**Materialization** lưu kết quả trung gian vào bộ nhớ hoặc vùng lưu trữ tạm. Nó có thể hữu ích khi kết quả được dùng nhiều lần hoặc cần tạo ranh giới thực thi, nhưng cũng làm tăng mức dùng bộ nhớ và I/O. Khi đọc kế hoạch, hãy để ý các nút sort, spool, materialize hoặc temporary table tùy tên gọi của DBMS.
+**Materialization** saves intermediate results in memory or temporary storage. It helps when results are reused multiple times or execution boundaries are needed, yet increases memory and I/O usage. When reading plans, watch for sort, spool, materialize, or temporary table nodes depending on DBMS terminology.
 
-## 8. CPU: chi phí xử lý từng dòng
+## 8. CPU: per-row processing cost
 
-CPU thực hiện các phép so sánh, tính toán biểu thức, giải mã kiểu dữ liệu, kiểm tra điều kiện, băm khóa, cập nhật bộ tổng hợp và điều khiển luồng thực thi. Một truy vấn có thể bị giới hạn bởi CPU dù không đọc nhiều dữ liệu từ thiết bị lưu trữ.
+The CPU executes comparisons, expression evaluation, type decoding, predicate checks, key hashing, aggregate updates, and execution control flow. A query can be CPU-bound even without reading much from storage devices.
 
-Các nguyên nhân phổ biến làm tăng chi phí CPU gồm:
+Common causes of high CPU cost include:
 
-- Xử lý quá nhiều dòng do điều kiện lọc yếu hoặc được áp dụng quá muộn.
-- Nhiều phép tính trên từng dòng, biểu thức phức tạp hoặc hàm tốn kém.
-- So sánh chuỗi dài, chuyển đổi kiểu lặp lại hoặc xử lý JSON/XML lớn.
-- Hash join, hash aggregation hoặc sort trên tập dữ liệu lớn.
-- Nhiều lần gọi toán tử theo từng dòng thay vì xử lý theo lô.
-- Tranh chấp khóa hoặc lập lịch luồng khi có nhiều truy vấn đồng thời.
+- Processing too many rows due to weak or late-applied filters.
+- Heavy per-row calculations, complex expressions, or expensive functions.
+- Long string comparisons, repeated type conversions, or parsing large JSON/XML payloads.
+- Hash joins, hash aggregations, or sorts over massive datasets.
+- High per-row operator call overhead instead of batched execution.
+- Lock contention or thread scheduling overhead under high query concurrency.
 
-Một cách giảm CPU thường là giảm số dòng và số cột cần xử lý càng sớm càng tốt. Tránh `SELECT *` nếu ứng dụng chỉ cần một vài cột. Điều kiện lọc có thể được đẩy xuống gần nguồn dữ liệu nếu việc biến đổi bảo toàn kết quả.
+A common way to reduce CPU usage is shrinking row and column counts as early as possible. Avoid `SELECT *` when the application only needs a few columns. Filters can be pushed down near data sources whenever transformations preserve results.
 
-DBMS có thể dùng vectorized execution, SIMD và các đường xử lý tối ưu cho kiểu dữ liệu phổ biến. Những kỹ thuật này cải thiện hiệu quả thực thi nhưng không thay thế việc chọn kế hoạch hợp lý: xử lý nhanh từng dòng vẫn tốn kém nếu truy vấn phải xử lý hàng tỷ dòng không cần thiết.
+DBMSs may use vectorized execution, SIMD, and optimized type paths. These improve execution efficiency but do not replace choosing a sound plan: processing rows quickly is still expensive if a query unnecessarily scans billions of rows.
 
-## 9. Bộ nhớ: buffer pool, vùng làm việc và spill
+## 9. Memory: buffer pools, work memory, and spills
 
-### 9.1. Buffer pool và bộ nhớ đệm trang
+### 9.1. Buffer pool and page caching
 
-DBMS thường duy trì một vùng bộ nhớ đệm để giữ các trang dữ liệu và chỉ mục đã đọc từ lưu trữ. Khi truy vấn cần một trang:
+DBMSs typically maintain a buffer pool to retain data and index pages read from storage. When a query needs a page:
 
-1. DBMS kiểm tra trang có trong buffer pool hay không.
-2. Nếu có, truy vấn đọc trang từ RAM (buffer hit).
-3. Nếu không, DBMS yêu cầu hệ thống lưu trữ đọc trang vào bộ nhớ (buffer miss), sau đó tiếp tục xử lý.
+1. The DBMS checks whether the page is in the buffer pool.
+2. If present, the query reads from RAM (buffer hit).
+3. If absent, the DBMS reads the page from storage into memory (buffer miss) and continues.
 
-RAM nhanh hơn lưu trữ bền vững rất nhiều, vì vậy cùng một truy vấn có thể nhanh hơn đáng kể khi dữ liệu nằm trong cache. Cần phân biệt buffer pool của DBMS với page cache của hệ điều hành; một số hệ quản trị dùng I/O trực tiếp hoặc cơ chế khác nên quan hệ giữa hai lớp cache không giống nhau trong mọi hệ thống.
+RAM is vastly faster than persistent storage, so the same query can run dramatically faster when data is cached. Distinguish the DBMS buffer pool from the OS page cache; some DBMSs use direct I/O or other mechanisms so the relationship between the two cache layers varies by system.
 
-### 9.2. Bộ nhớ làm việc cho sort và hash
+### 9.2. Working memory for sorting and hashing
 
-Ngoài buffer pool, DBMS cần bộ nhớ tạm cho các toán tử như sort, hash join và hash aggregation. Mức bộ nhớ có thể được cấp theo truy vấn, theo toán tử hoặc theo chính sách của hệ thống.
+Beyond the buffer pool, the DBMS needs temporary memory for operators such as sorts, hash joins, and hash aggregations. Memory grants may be configured per query, per operator, or by system policy.
 
-Nếu vùng nhớ quá nhỏ, DBMS có thể spill dữ liệu trung gian ra đĩa. Nếu cấp quá nhiều bộ nhớ cho từng truy vấn, nhiều truy vấn chạy đồng thời có thể cạnh tranh RAM, làm hệ điều hành swap hoặc khiến hệ thống thiếu bộ nhớ.
+If working memory is too small, the DBMS spills intermediate data to disk. If too much memory is granted per query, many concurrent queries can contend for RAM, causing OS swapping or out-of-memory failures.
 
-Vì vậy, tăng cấu hình bộ nhớ làm việc không phải lúc nào cũng cải thiện hiệu năng. Cần xét cả kích thước mỗi truy vấn, số truy vấn đồng thời, số toán tử chạy song song và tổng RAM khả dụng.
+Therefore, increasing working memory does not always improve performance. Account for per-query memory usage, concurrent query counts, parallel workers, and total available RAM.
 
-### 9.3. Vì sao giữ quá nhiều dữ liệu cũng tốn bộ nhớ?
+### 9.3. Why can returning little data still use lots of memory?
 
-Một truy vấn chỉ trả về 20 dòng vẫn có thể cần sắp xếp hàng triệu dòng trước khi xác định 20 dòng đứng đầu. Nếu DBMS không thể dùng chỉ mục phù hợp để đọc theo thứ tự và dừng sớm, vùng nhớ tạm có thể rất lớn. Tương tự, `DISTINCT` hoặc `GROUP BY` có thể cần lưu trạng thái cho nhiều giá trị phân biệt dù kết quả cuối cùng nhỏ.
+A query returning only 20 rows may still need to sort millions of rows before picking the top 20. If the DBMS cannot use an index to read in order and stop early, temporary memory can be large. Similarly, `DISTINCT` or `GROUP BY` may maintain state for many distinct values even when the final output is small.
 
-Khi tối ưu, hãy tìm hiểu số dòng đi vào từng toán tử chứ không chỉ số dòng trả về cho ứng dụng.
+When optimizing, inspect how many rows enter each operator, not just how many rows return to the application.
 
-## 10. I/O: trang dữ liệu, lưu trữ và tệp tạm
+## 10. I/O: data pages, storage, and temporary files
 
-### 10.1. Đọc trang và tính cục bộ
+### 10.1. Page reads and locality
 
-DBMS thường đọc dữ liệu theo trang hoặc khối thay vì đọc từng trường riêng lẻ. Kích thước trang và cấu trúc lưu trữ phụ thuộc hệ quản trị. Một truy vấn quét tuần tự có thể đọc nhiều trang liên tiếp, tận dụng read-ahead và băng thông thiết bị. Một index scan có thể nhảy đến nhiều trang khác nhau, tạo I/O ngẫu nhiên.
+DBMSs usually read data in pages or blocks rather than reading individual fields. Page sizes and storage layouts depend on the DBMS. A sequential scan can read contiguous pages, leveraging read-ahead and device bandwidth. An index scan may jump across disparate pages, generating random I/O.
 
-I/O ngẫu nhiên thường có độ trễ cao hơn đọc tuần tự, đặc biệt với thiết bị có chi phí truy cập vị trí lớn. SSD giảm chênh lệch so với ổ đĩa quay, nhưng vẫn có giới hạn về độ trễ, thông lượng, hàng đợi và số thao tác I/O. Khi phần lớn trang đã nằm trong RAM, chi phí thiết bị có thể không còn là nút thắt chính.
+Random I/O typically has higher latency than sequential reads, especially on devices with high seek costs. SSDs narrow the gap compared to spinning disks, though they remain bounded by latency, throughput, queue depth, and IOPS limits. Once most pages reside in RAM, device costs may no longer be the primary bottleneck.
 
-### 10.2. Đọc nhiều hơn mức cần thiết
+### 10.2. Reading more than necessary
 
-Một truy vấn có thể gây **read amplification** nếu phải đọc nhiều trang để lấy một lượng nhỏ dữ liệu hữu ích. Ví dụ, chỉ mục có thể tìm được nhiều dòng nhưng mỗi dòng lại nằm trên trang khác nhau. Chỉ mục không bao phủ đủ cột cũng khiến DBMS phải quay lại bảng để đọc thêm dữ liệu.
+A query can trigger **read amplification** if it reads many pages to extract small amounts of useful data. For instance, an index may find many rows that sit on different pages. An index that does not cover all needed columns also forces the DBMS back to the table for additional reads.
 
-Các cách giảm lượng đọc gồm:
+Ways to reduce reads include:
 
-- Lọc theo khóa có chỉ mục phù hợp.
-- Chỉ chọn các cột thực sự cần thiết.
-- Dùng chỉ mục bao phủ khi lợi ích đọc lớn hơn chi phí duy trì.
-- Chia phân vùng để loại bỏ vùng dữ liệu không liên quan.
-- Giữ truy vấn có điều kiện giới hạn rõ ràng và kiểu dữ liệu phù hợp.
+- Filtering on appropriately indexed keys.
+- Selecting only needed columns.
+- Using covering indexes when read savings outweigh maintenance costs.
+- Partitioning to prune irrelevant data regions.
+- Keeping query bounds clear and data types properly matched.
 
-### 10.3. Phân vùng và partition pruning
+### 10.3. Partitioning and partition pruning
 
-Partitioning chia một bảng lớn thành nhiều phân vùng theo khóa hoặc quy tắc. Nếu truy vấn có điều kiện tương thích với khóa phân vùng, DBMS có thể loại bỏ các phân vùng không liên quan (partition pruning), giảm số trang phải đọc.
+Partitioning splits a large table into multiple partitions by key or rule. When a query's predicate aligns with the partition key, the DBMS can skip irrelevant partitions (**partition pruning**), reducing pages read.
 
-Ví dụ, bảng sự kiện được phân vùng theo tháng có thể chỉ cần đọc các phân vùng trong khoảng thời gian truy vấn. Nếu điều kiện không thể suy ra từ khóa phân vùng, DBMS vẫn có thể phải đọc nhiều hoặc tất cả phân vùng. Phân vùng cũng làm tăng độ phức tạp quản trị và không thay thế chỉ mục cho các truy vấn cần tìm kiếm bên trong từng phân vùng.
+For example, an events table partitioned by month may only read partitions within the queried time window. If conditions cannot be inferred from the partition key, the DBMS may still scan many or all partitions. Partitioning also adds administrative complexity and does not replace indexes for lookups inside each partition.
 
-### 10.4. I/O ghi và cập nhật dữ liệu
+### 10.4. Write I/O and data updates
 
-Truy vấn đọc có thể tạo I/O ghi gián tiếp khi DBMS phải ghi các kết quả sort hoặc hash spill ra tệp tạm. Với truy vấn thay đổi dữ liệu, một lệnh `UPDATE` có thể phải cập nhật bảng, nhiều chỉ mục và nhật ký giao dịch; do đó chi phí ghi phụ thuộc số cấu trúc bị ảnh hưởng và cơ chế bảo đảm độ bền. Truy vấn đọc dài cũng có thể giữ phiên bản dữ liệu cũ hoặc ảnh hưởng công việc bảo trì trong hệ thống dùng MVCC.
+Read queries can generate indirect write I/O when the DBMS writes sort or hash spills to temporary files. For write queries, an `UPDATE` statement may update the table, multiple indexes, and the transaction log; write cost depends on affected structures and durability settings. Long read queries can also pin old data versions or hinder maintenance in MVCC systems.
 
-## 11. Một truy vấn có thể nghẽn ở đâu?
+## 11. Where can a query bottleneck occur?
 
-| Dấu hiệu | Nút thắt có thể có | Hướng kiểm tra |
+| Symptom | Possible bottleneck | What to check |
 |---|---|---|
-| CPU cao, I/O thấp | Nhiều dòng, biểu thức đắt, hash/sort hoặc chuyển đổi kiểu | Số dòng thực tế, thời gian toán tử, điều kiện lọc và phép tính |
-| I/O đọc cao | Quét nhiều trang, cache miss, truy cập ngẫu nhiên | Số trang đọc, buffer hit/read, chỉ mục và partition pruning |
-| RAM tăng, có tệp tạm | Sort/hash vượt vùng nhớ làm việc | Spill, số nhóm, kích thước build side, truy vấn đồng thời |
-| Trả ít dòng nhưng chạy lâu | Nhiều dòng trung gian hoặc sắp xếp trước `LIMIT` | Rows ở từng nút, thứ tự thực thi và khả năng dùng chỉ mục |
-| Thời gian thay đổi mạnh giữa các lần chạy | Cache nóng/lạnh, tải đồng thời, thống kê hoặc tham số khác nhau | Lặp lại phép đo, trạng thái cache, kế hoạch và tải hệ thống |
-| Truy vấn chờ dù CPU và I/O thấp | Chờ khóa, kết nối, tài nguyên hoặc mạng | Wait events, lock, pool kết nối và trạng thái giao dịch |
+| High CPU, low I/O | Many rows, expensive expressions, hash/sort, or type casts | Actual rows, operator timing, filter conditions, and expressions |
+| High read I/O | Scanning many pages, cache misses, random accesses | Pages read, buffer hits/reads, indexes, and partition pruning |
+| Rising RAM, temp files | Sort/hash exceeding work memory | Spills, group counts, build-side size, concurrent queries |
+| Returns few rows yet slow | Many intermediate rows or sorting before `LIMIT` | Per-node row counts, execution order, and index usability |
+| Wide timing variance across runs | Warm vs. cold cache, concurrent load, shifting stats/plans | Repeat runs, cache state, plans, and system load |
+| Waiting despite low CPU and I/O | Waiting on locks, connections, resources, or network | Wait events, locks, connection pools, and transaction state |
 
-Thời gian truy vấn quan sát được có thể gồm thời gian CPU, thời gian chờ I/O, chờ khóa, chờ tài nguyên, truyền kết quả qua mạng và thời gian ứng dụng tiêu thụ kết quả. Một kế hoạch có thời gian thực thi phía máy chủ thấp vẫn có thể khiến ứng dụng chậm nếu trả quá nhiều dữ liệu hoặc mạng bị giới hạn.
+Observed query duration can include CPU time, I/O wait, lock wait, resource wait, network transfer, and application consumption time. A plan with fast server-side execution can still feel slow if it returns huge payloads or faces network constraints.
 
-## 12. Đọc và diễn giải EXPLAIN
+## 12. Reading and interpreting EXPLAIN
 
-`EXPLAIN` yêu cầu DBMS trình bày kế hoạch thực thi. Cú pháp và các cột kết quả khác nhau giữa các hệ quản trị. Trong PostgreSQL, có thể dùng:
+`EXPLAIN` asks the DBMS to display its execution plan. Exact syntax and output columns vary by DBMS. In PostgreSQL, you can run:
 
 ```sql
 EXPLAIN
@@ -331,7 +331,7 @@ WHERE customer_id = 42
   AND created_at >= TIMESTAMP '2026-01-01 00:00:00';
 ```
 
-`EXPLAIN ANALYZE` thực thi câu truy vấn rồi báo số liệu thực tế:
+`EXPLAIN ANALYZE` actually executes the query and reports observed metrics:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -341,20 +341,20 @@ WHERE customer_id = 42
   AND created_at >= TIMESTAMP '2026-01-01 00:00:00';
 ```
 
-Với `EXPLAIN ANALYZE`, hãy nhớ câu lệnh được chạy thật. Khi phân tích `INSERT`, `UPDATE` hoặc `DELETE`, dùng môi trường thử nghiệm hoặc giao dịch có thể rollback theo đúng đặc tính của hệ quản trị; một số tác động phụ hoặc lệnh ngoài giao dịch có thể không được hoàn tác như mong đợi.
+With `EXPLAIN ANALYZE`, remember the statement actually runs. When analyzing `INSERT`, `UPDATE`, or `DELETE`, use a test environment or a rollbackable transaction per DBMS behavior; certain side effects or non-transactional commands may not roll back as expected.
 
-### 12.1. Những trường cần quan sát
+### 12.1. Fields to inspect
 
-- **Node type:** toán tử đang chạy, chẳng hạn Seq Scan, Index Scan, Hash Join, Sort hoặc Aggregate.
-- **Estimated rows:** số dòng bộ tối ưu dự đoán.
-- **Actual rows:** số dòng thực tế được tạo ra ở mỗi lần chạy nút.
-- **Loops:** số lần nút được thực thi. Khi có nhiều vòng lặp, cần đọc `actual rows` cùng `loops` để hiểu tổng lượng dòng xử lý.
-- **Startup/total cost:** chi phí ước lượng để bắt đầu và hoàn tất nút; không phải thời gian thực.
-- **Actual time:** thời gian thực tế trong lần chạy được đo, chịu ảnh hưởng cache và tải tại thời điểm đó.
-- **Buffers:** số trang được tìm thấy trong cache hoặc phải đọc, tùy định dạng của hệ quản trị.
-- **Sort method / memory / disk:** thuật toán sort, bộ nhớ sử dụng và dấu hiệu ghi tệp tạm.
+- **Node type:** running operator, such as Seq Scan, Index Scan, Hash Join, Sort, or Aggregate.
+- **Estimated rows:** row count predicted by the optimizer.
+- **Actual rows:** actual rows produced per node execution.
+- **Loops:** how many times the node executed. With multiple loops, interpret `actual rows` together with `loops` to gauge total rows processed.
+- **Startup/total cost:** estimated cost to start and finish the node; not wall-clock time.
+- **Actual time:** observed execution time during that run, affected by caching and current load.
+- **Buffers:** pages found in cache vs. read from disk, depending on DBMS formatting.
+- **Sort method / memory / disk:** sorting algorithm, memory used, and temporary disk spill indicators.
 
-Ví dụ giản lược:
+Simplified example:
 
 ```text
 Hash Join  (cost=120.00..950.00 rows=5000 width=32)
@@ -369,22 +369,22 @@ Hash Join  (cost=120.00..950.00 rows=5000 width=32)
        -> Seq Scan on customers c
 ```
 
-Trong ví dụ, đầu vào `orders` thực tế có 620.000 dòng trong khi ước lượng chỉ 50.000. Đầu ra join là 62.000 dòng nhưng ước lượng 5.000. Chênh lệch này gợi ý cần xem lại thống kê hoặc điều kiện nối. Chưa thể kết luận hash join là sai chỉ từ một đoạn kế hoạch: cần xem toàn bộ cây, thời gian, buffers, phân bố dữ liệu và các phương án khả thi.
+In this example, the `orders` input actually had 620,000 rows while estimated rows were only 50,000. Join output was 62,000 rows vs. 5,000 estimated. That gap suggests reviewing statistics or join conditions. You cannot conclude hash join is wrong from a snippet alone: inspect the full tree, timings, buffers, data skew, and alternative plans.
 
-### 12.2. Quy trình phân tích có hệ thống
+### 12.2. Systematic analysis workflow
 
-1. Chạy truy vấn với cùng tham số và điều kiện gần với tải thật.
-2. Xác định nút có nhiều dòng nhất và các nút tiêu tốn thời gian hoặc I/O đáng kể.
-3. So sánh estimated rows với actual rows để tìm sai lệch cardinality.
-4. Kiểm tra số trang đọc, cache hit, sort/hash spill và số vòng lặp.
-5. Xem điều kiện lọc có dùng được chỉ mục hay phân vùng không.
-6. Thay đổi một yếu tố, chạy lại trong điều kiện đo tương đương và so sánh kết quả.
+1. Run the query with parameters and conditions close to production load.
+2. Identify nodes with the highest row counts and significant time or I/O.
+3. Compare estimated rows with actual rows to spot cardinality errors.
+4. Inspect pages read, cache hits, sort/hash spills, and loop counts.
+5. Check whether filters can leverage indexes or partitions.
+6. Change one factor, re-run under comparable measurement conditions, and compare results.
 
-Không nên chỉ nhìn nút có `actual time` lớn nhất rồi kết luận đó là nguyên nhân gốc. Thời gian ở nút cha có thể bao gồm thời gian chờ hoặc thời gian của các nút con, tùy cách DBMS đo và hiển thị. Cần đọc cấu trúc cây và hiểu cách cộng thời gian của hệ quản trị.
+Do not simply look at the node with the largest `actual time` and blame it as the root cause. Parent node timings often include wait times or child node execution times depending on how the DBMS measures and displays them. Read the tree structure and know how your DBMS aggregates timings.
 
-## 13. Tối ưu truy vấn từ ví dụ thực tế
+## 13. Optimizing queries from a practical example
 
-Giả sử ứng dụng hiển thị 20 đơn hàng gần đây nhất của một khách hàng:
+Suppose an application displays a customer's 20 most recent orders:
 
 ```sql
 SELECT *
@@ -394,14 +394,14 @@ ORDER BY created_at DESC
 LIMIT 20;
 ```
 
-Nếu bảng có hàng chục triệu dòng và chưa có chỉ mục phù hợp, DBMS có thể quét nhiều dòng, sắp xếp kết quả rồi lấy 20 dòng. Ta có thể kiểm tra kế hoạch và cân nhắc chỉ mục ghép:
+If the table has tens of millions of rows and no suitable index, the DBMS might scan many rows, sort results, and pick 20 rows. We can inspect the plan and consider a composite index:
 
 ```sql
 CREATE INDEX idx_orders_customer_created_desc
     ON orders (customer_id, created_at DESC);
 ```
 
-Sau đó truy vấn chỉ lấy các cột ứng dụng cần:
+Then query only the columns the application needs:
 
 ```sql
 SELECT order_id, created_at, total_amount, status
@@ -411,11 +411,11 @@ ORDER BY created_at DESC
 LIMIT 20;
 ```
 
-Với chỉ mục phù hợp, DBMS có thể tìm vùng khóa của khách hàng, đọc theo thứ tự thời gian và dừng sau 20 dòng. Nhưng cần đo thực tế: nếu khách hàng có ít đơn, quét bảng nhỏ có thể vẫn nhanh; nếu chỉ mục làm tăng chi phí ghi quá nhiều, lợi ích tổng thể có thể không đáng.
+With an appropriate index, the DBMS can locate the customer's key range, read in timestamp order, and stop after 20 rows. Still measure in practice: if a customer has very few orders, scanning a small table can already be fast; if the index inflates write costs too much, the overall trade-off might not pay off.
 
-### 13.1. Phân trang sâu
+### 13.1. Deep pagination
 
-Phân trang bằng `OFFSET` lớn có thể buộc DBMS đi qua nhiều dòng trước khi trả trang tiếp theo:
+Paginating with large `OFFSET` forces the DBMS to walk past many rows before returning the next page:
 
 ```sql
 SELECT order_id, created_at
@@ -425,7 +425,7 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 20 OFFSET 100000;
 ```
 
-Với giao diện cuộn liên tục, **keyset pagination** có thể hiệu quả hơn bằng cách dùng khóa của dòng cuối trang trước:
+For infinite scrolling interfaces, **keyset pagination** can be much more efficient by filtering from the last row's key on the previous page:
 
 ```sql
 SELECT order_id, created_at
@@ -436,76 +436,76 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 20;
 ```
 
-Cú pháp so sánh bộ giá trị cần được điều chỉnh theo DBMS. Cần có thứ tự ổn định, thường bằng cách thêm khóa duy nhất vào `ORDER BY`, để các dòng có cùng `created_at` không bị bỏ sót hoặc lặp lại giữa các trang.
+Tuple comparison syntax must match the DBMS. Stable ordering is required, usually by appending a unique key to `ORDER BY`, so rows sharing the same `created_at` are neither skipped nor duplicated across pages.
 
-## 14. Tải đồng thời và giới hạn tài nguyên
+## 14. Concurrent load and resource limits
 
-Một truy vấn riêng lẻ có thể chạy nhanh nhưng hệ thống vẫn chậm khi hàng trăm truy vấn cùng hoạt động. Các truy vấn cạnh tranh CPU, RAM, băng thông lưu trữ, bộ đệm, khóa và kết nối.
+An individual query may run fast, yet the system can still bog down when hundreds of queries run concurrently. Queries compete for CPU, RAM, storage bandwidth, buffers, locks, and connections.
 
-Nếu mỗi truy vấn được cấp 256 MB bộ nhớ làm việc và 100 truy vấn đồng thời đều dùng mức tối đa, nhu cầu lý thuyết có thể lên tới 25 GB, chưa tính buffer pool, tiến trình DBMS, hệ điều hành và các dịch vụ khác. Đây là lý do cấu hình bộ nhớ cần được đánh giá theo tải đồng thời chứ không chỉ theo một truy vấn mẫu.
+If each query is granted 256 MB of working memory and 100 concurrent queries use the maximum, theoretical demand reaches 25 GB—excluding the buffer pool, DBMS processes, OS, and other services. That is why memory configuration must be evaluated under concurrent load rather than on a single sample query.
 
-Một số DBMS cung cấp giới hạn bộ nhớ theo truy vấn, theo người dùng hoặc theo nhóm workload. Connection pool giúp hạn chế số kết nối hoạt động cùng lúc, nhưng giới hạn quá thấp có thể tạo hàng đợi ở ứng dụng. Cần quan sát cả thời gian truy vấn trong DBMS lẫn thời gian chờ lấy kết nối.
+Some DBMSs enforce memory limits per query, per user, or per workload group. Connection pools cap active concurrent connections, though setting limits too low can queue requests in the application. Monitor both query execution time in the DBMS and wait time acquiring connections.
 
-Giao dịch dài có thể giữ khóa hoặc phiên bản dữ liệu lâu hơn, làm tăng xung đột và cản trở công việc dọn dẹp. Trong hệ thống MVCC, truy vấn đọc dài có thể khiến các phiên bản cũ phải được giữ lại lâu hơn. Vì vậy, thời gian chạy, thời gian giữ giao dịch và thời gian chờ khóa là những yếu tố khác nhau cần được theo dõi.
+Long transactions can hold locks or data versions longer, increasing contention and blocking cleanup. In MVCC systems, long read queries force older versions to be retained longer. Thus, execution time, transaction duration, and lock wait time are distinct metrics to track.
 
-## 15. Các kỹ thuật thực hành hữu ích
+## 15. Useful practical techniques
 
-- Viết điều kiện lọc rõ ràng, có kiểu dữ liệu phù hợp và có thể tận dụng chỉ mục.
-- Chỉ lấy các cột cần thiết; tránh truyền dữ liệu thừa qua mạng.
-- Chọn chỉ mục dựa trên truy vấn, thứ tự lọc/sắp xếp và tần suất cập nhật.
-- Cập nhật thống kê theo cơ chế phù hợp để bộ tối ưu có ước lượng gần thực tế.
-- Dùng phân vùng khi mẫu truy vấn có thể loại bỏ phần lớn dữ liệu theo khóa phân vùng.
-- Giới hạn kích thước tập kết quả và dùng phân trang ổn định.
-- Đo trên dữ liệu có phân bố và quy mô gần với môi trường thực tế.
-- So sánh kế hoạch và số liệu thực tế trước, sau khi thay đổi.
-- Theo dõi truy vấn chậm, truy vấn tiêu thụ nhiều I/O, spill và thời gian chờ tài nguyên.
+- Write clear filter predicates with matching data types that can utilize indexes.
+- Fetch only required columns; avoid shipping excess data over the network.
+- Choose indexes based on queries, filter/sort order, and update frequency.
+- Keep statistics updated appropriately so the optimizer has realistic estimates.
+- Use partitioning when query patterns prune most data by partition key.
+- Bound result set sizes and use stable pagination.
+- Benchmark on datasets whose skew and scale match production environments.
+- Compare execution plans and observed metrics before and after changes.
+- Monitor slow queries, high-I/O queries, spills, and resource wait times.
 
-Không nên ép DBMS dùng một chỉ mục hoặc thuật toán nối chỉ vì một lần thử nghiệm có vẻ nhanh hơn. Hint có thể hữu ích trong trường hợp đặc biệt, nhưng thường làm kế hoạch kém linh hoạt khi dữ liệu và tải thay đổi. Trước khi dùng hint, hãy kiểm tra thống kê, truy vấn, chỉ mục và phiên bản DBMS.
+Do not force the DBMS to use a specific index or join algorithm just because one test run looked faster. Hints can help in special cases, but often make plans brittle as data and load evolve. Before reaching for hints, check statistics, query phrasing, indexes, and DBMS version.
 
-## 16. Những hiểu lầm thường gặp
+## 16. Common misconceptions
 
-| Hiểu lầm | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 |---|---|
-| Quét tuần tự luôn chậm | Quét tuần tự có thể tốt nhất khi cần phần lớn bảng hoặc bảng nhỏ |
-| Có chỉ mục là truy vấn sẽ nhanh | Chỉ mục có chi phí duy trì; DBMS chỉ dùng khi ước lượng thấy có lợi |
-| `LIMIT 20` nghĩa là chỉ xử lý 20 dòng | DBMS có thể phải đọc, lọc hoặc sắp xếp rất nhiều dòng trước đó |
-| Kết quả truy vấn ít thì cần ít bộ nhớ | Sort, hash và aggregate có thể giữ lượng dữ liệu trung gian lớn |
-| CPU thấp chứng minh truy vấn tối ưu | Truy vấn có thể đang chờ I/O, khóa, kết nối hoặc tài nguyên khác |
-| Cost trong EXPLAIN là mili giây | Cost thường là đơn vị ước lượng nội bộ, không phải thời gian thực |
-| Tăng bộ nhớ làm mọi truy vấn nhanh hơn | Cấp phát quá nhiều có thể làm các truy vấn đồng thời tranh chấp RAM |
+| Sequential scans are always slow | Sequential scans can be optimal when most of a table is needed or the table is small |
+| Adding an index guarantees fast queries | Indexes incur write overhead; the DBMS uses them only when estimated beneficial |
+| `LIMIT 20` means only 20 rows are processed | The DBMS may still read, filter, or sort huge row sets beforehand |
+| Small query results mean low memory usage | Sorts, hashes, and aggregates can buffer massive intermediate data |
+| Low CPU proves a query is optimal | The query may be stalled waiting on I/O, locks, connections, or other resources |
+| Cost in `EXPLAIN` is milliseconds | Cost is usually an internal relative estimate, not wall-clock time |
+| Increasing memory speeds up every query | Over-allocating memory can cause concurrent queries to thrash RAM |
 
-## 17. Tình huống tổng hợp: báo cáo doanh thu theo khách hàng
+## 17. Synthesis scenario: customer revenue report
 
-Một báo cáo tổng hợp doanh thu theo khách hàng trong quý gần nhất đang chạy chậm. Trước khi thêm chỉ mục, cần trả lời các câu hỏi:
+A report aggregating customer revenue for the latest quarter is running slowly. Before adding indexes, answer these questions:
 
-1. Truy vấn đang đọc bao nhiêu dòng từ `orders`? Bộ tối ưu ước lượng bao nhiêu dòng?
-2. Điều kiện thời gian có thể loại bỏ phân vùng hoặc dùng chỉ mục không?
-3. Bảng `customers` có được nối bằng khóa phù hợp và có kích thước nhỏ hơn nhiều không?
-4. Phép nối đang dùng nested loop, hash join hay merge join? Đầu vào build side có vừa RAM không?
-5. Phép nhóm và sắp xếp có spill ra tệp tạm không?
-6. Thời gian chủ yếu nằm ở CPU, đọc trang, ghi tệp tạm hay chờ tài nguyên?
+1. How many rows is the query reading from `orders`? How many did the optimizer estimate?
+2. Can the time condition prune partitions or use an index?
+3. Is `customers` joined on a suitable key and much smaller in size?
+4. Is the join using nested loop, hash join, or merge join? Does the build side fit in RAM?
+5. Are grouping and sorting spilling to temporary files?
+6. Is time spent primarily in CPU, page reads, temp file writes, or resource waits?
 
-Một quy trình cải thiện có thể là:
+An improvement workflow might look like:
 
-- Xác minh truy vấn và kết quả đúng với yêu cầu nghiệp vụ.
-- Đọc `EXPLAIN ANALYZE` và số liệu buffers để xác định lượng đọc thực tế.
-- Cập nhật thống kê nếu cardinality sai lệch rõ rệt.
-- Đánh giá chỉ mục hoặc phân vùng theo điều kiện lọc thực tế.
-- Giảm cột trung gian, lọc sớm và kiểm tra thứ tự nối.
-- Kiểm tra memory grant và spill dưới tải đồng thời đại diện.
-- Đo lại cùng tập dữ liệu, cùng tham số và điều kiện cache tương đương.
+- Verify the query and output match business requirements.
+- Read `EXPLAIN ANALYZE` and buffer metrics to identify actual read volume.
+- Refresh statistics if cardinality estimates are markedly off.
+- Evaluate indexes or partitioning against real filter predicates.
+- Trim intermediate columns, filter early, and check join ordering.
+- Inspect memory grants and spills under representative concurrent load.
+- Re-measure on the same dataset, parameters, and comparable cache state.
 
-Mục tiêu là giảm tổng công việc mà DBMS phải làm để tạo ra kết quả đúng. Một kế hoạch có ít dòng trung gian hơn, ít trang đọc hơn và không spill thường có tiềm năng tốt hơn, nhưng kết luận cuối cùng phải dựa trên phép đo và yêu cầu tải thực tế.
+The goal is reducing the total work the DBMS must perform to produce accurate results. A plan processing fewer intermediate rows, reading fewer pages, and avoiding spills generally has better potential, though final conclusions must rest on measurements and real load requirements.
 
-## 18. Những điểm cần ghi nhớ
+## 18. Key takeaways
 
-- SQL mô tả kết quả mong muốn; bộ tối ưu chọn kế hoạch vật lý để tạo kết quả đó.
-- Cardinality và thống kê ảnh hưởng mạnh đến lựa chọn quét bảng, chỉ mục, thứ tự nối và thuật toán nối.
-- CPU xử lý biểu thức và từng dòng; RAM giữ trang, cấu trúc hash, nhóm và dữ liệu sắp xếp; I/O đọc trang và ghi dữ liệu hoặc tệp tạm.
-- Chỉ mục giúp tìm dữ liệu có chọn lọc nhưng làm tăng dung lượng và chi phí ghi.
-- Nested loop, hash join và merge join phù hợp với các hình dạng dữ liệu và điều kiện khác nhau.
-- Sort/hash spill là dấu hiệu toán tử vượt vùng nhớ được cấp; tăng bộ nhớ cần xét cả tải đồng thời.
-- `EXPLAIN ANALYZE` giúp đối chiếu dự đoán với thực tế, nhưng cần đọc cả số dòng, loops, buffers, thời gian và cấu trúc cây.
-- Tối ưu truy vấn phải được đo trên dữ liệu và tải đại diện, đồng thời giữ nguyên ngữ nghĩa của câu SQL.
+- SQL describes desired results; the optimizer selects a physical plan to produce them.
+- Cardinality and statistics strongly sway choices between table scans, indexes, join orders, and join algorithms.
+- CPU evaluates expressions and processes rows; RAM holds pages, hash tables, groups, and sort buffers; I/O reads pages and writes data or temp files.
+- Indexes accelerate selective lookups while increasing storage and write costs.
+- Nested loop, hash join, and merge join suit different data shapes and predicates.
+- Sort/hash spills indicate operators exceeded allocated memory; memory tuning must consider concurrency.
+- `EXPLAIN ANALYZE` compares predictions to reality, requiring inspection of row counts, loops, buffers, timings, and tree structure.
+- Query optimization must be measured on representative data and load while preserving SQL semantics.
 
-Khi một truy vấn chậm, hãy lần theo dữ liệu từ nguồn đọc đến từng toán tử trung gian và kết quả cuối. Xác định bao nhiêu dòng được đọc, giữ trong bộ nhớ, ghi tạm và truyền đi; sau đó mới chọn thay đổi phù hợp. Cách tiếp cận này nối được câu SQL với cách DBMS sử dụng CPU, bộ nhớ và I/O trong hệ thống thực tế.
+When a query is slow, trace data from the read source through each intermediate operator to the final output. Determine how many rows are read, buffered in memory, spilled temporarily, and transmitted; only then choose targeted changes. This connects SQL syntax to how the DBMS consumes CPU, memory, and I/O in real systems.

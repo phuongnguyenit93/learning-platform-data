@@ -1,47 +1,47 @@
-# Truyền đối tượng lưu trữ trực tiếp ra giao diện không kiểm soát
+# Passing Persistence Objects Directly to the UI Without Control
 
-Trong ứng dụng **Model–View–Controller (MVC)**, dữ liệu từ database thường đi qua repository, service hoặc use case trước khi được trình bày cho người dùng. Một lỗi thiết kế phổ biến là đưa thẳng đối tượng lưu trữ (chẳng hạn JPA entity) vào template hoặc trả entity trực tiếp từ REST endpoint. Cách làm này có vẻ nhanh vì không cần tạo lớp chuyển đổi, nhưng nó khiến cấu trúc database vô tình trở thành hợp đồng giao diện và có thể làm lộ dữ liệu nội bộ, mở đường cho cập nhật ngoài ý muốn, phát sinh truy vấn ORM khó kiểm soát hoặc tạo phụ thuộc vòng giữa các lớp.
+In a **Model–View–Controller (MVC)** application, data from the database typically passes through a repository, service, or use case before being presented to the user. A common design mistake is passing persistence objects (such as JPA entities) straight into templates or returning entities directly from REST endpoints. This looks fast because no conversion classes are needed, yet it accidentally turns the database structure into the UI contract and can leak internal data, open the door to unintended updates, trigger hard-to-control ORM queries, or create circular dependencies between classes.
 
-Bài học thuộc chương **Sai lầm thường gặp**. Trọng tâm là nhận diện và khắc phục việc truyền đối tượng lưu trữ trực tiếp ra giao diện mà không kiểm soát. Ta sẽ phân biệt persistence entity với domain model, request DTO, response DTO và ViewModel; phân tích các rủi ro về bảo mật, binding, serialization, lazy loading, N+1 query, hiệu năng và coupling; sau đó xây dựng ranh giới dữ liệu rõ ràng bằng projection, DTO và mapping. Ví dụ sử dụng Java, Spring MVC, Spring Data JPA và Jackson.
+This lesson belongs to the **Common Pitfalls** chapter. Its focus is identifying and fixing the uncontrolled passing of persistence objects directly to the UI. We will distinguish persistence entities from domain models, request DTOs, response DTOs, and ViewModels; analyze risks around security, binding, serialization, lazy loading, N+1 queries, performance, and coupling; and build clear data boundaries using projections, DTOs, and mapping. Examples use Java, Spring MVC, Spring Data JPA, and Jackson.
 
-## 1. Phân biệt đối tượng lưu trữ với dữ liệu trình bày
+## 1. Distinguishing Persistence Objects from Presentation Data
 
-Một đối tượng lưu trữ được thiết kế để biểu diễn dữ liệu theo cách persistence layer cần. Với JPA, entity thường có:
+A persistence object is designed to represent data in the way the persistence layer needs. With JPA, an entity usually has:
 
-- Khóa định danh và các thuộc tính được ánh xạ vào cột.
-- Quan hệ OneToMany, ManyToOne, OneToOne hoặc ManyToMany.
-- Trạng thái quản lý bởi persistence context.
-- Annotation và quy tắc vòng đời phục vụ ORM.
-- Những trường chỉ dùng nội bộ như tenant ID, audit fields hoặc trạng thái xử lý.
+- An identifier key and properties mapped to columns.
+- `OneToMany`, `ManyToOne`, `OneToOne`, or `ManyToMany` relationships.
+- State managed by a persistence context.
+- Annotations and lifecycle rules serving the ORM.
+- Internal-only fields such as tenant ID, audit fields, or processing states.
 
-Giao diện có mục đích khác. Một màn hình chi tiết sách có thể chỉ cần tên, tác giả, mô tả và ngày xuất bản. API công khai có thể cần mã sách, tên, giá và trạng thái có thể mua. Form cập nhật có thể chỉ cho phép thay đổi tiêu đề và mô tả. Những hợp đồng này không nhất thiết trùng với cấu trúc entity.
+The UI has a different purpose. A book detail screen might only need title, author, description, and publication date. A public API might need book code, title, price, and purchasable status. An update form might only allow editing the title and description. These contracts do not necessarily match the entity structure.
 
-| Kiểu dữ liệu | Mục đích | Ví dụ |
+| Data Type | Purpose | Example |
 |---|---|---|
-| Persistence Entity | Ánh xạ và quản lý dữ liệu lưu trữ | BookEntity |
-| Domain Model | Biểu diễn khái niệm và quy tắc nghiệp vụ | Book, Money, ISBN |
-| Request DTO | Nhận dữ liệu từ form hoặc API | UpdateBookRequest |
-| Response DTO | Công bố dữ liệu qua API | BookResponse |
-| ViewModel | Cung cấp dữ liệu cho một màn hình | BookDetailViewModel |
-| Projection | Chỉ đọc một tập trường cần thiết từ query | BookSummary |
+| Persistence Entity | Map and manage stored data | `BookEntity` |
+| Domain Model | Express business concepts and rules | `Book`, `Money`, `ISBN` |
+| Request DTO | Receive data from a form or API | `UpdateBookRequest` |
+| Response DTO | Expose data via an API | `BookResponse` |
+| ViewModel | Provide data for a single screen | `BookDetailViewModel` |
+| Projection | Read only a subset of required fields from a query | `BookSummary` |
 
-Các kiểu này có thể chia sẻ một số giá trị, nhưng chúng có vòng đời và trách nhiệm khác nhau. Không nên mặc định rằng một entity có thể đồng thời làm request, response và ViewModel mà không tạo ra rủi ro.
+These types may share some values, yet they have different lifecycles and responsibilities. You should not assume one entity can simultaneously act as request, response, and ViewModel without introducing risk.
 
-### 1.1. Model của Spring MVC không phải JPA Entity
+### 1.1. Spring MVC's Model Is Not a JPA Entity
 
-Spring MVC có đối tượng org.springframework.ui.Model để Controller đưa dữ liệu cho View:
+Spring MVC provides `org.springframework.ui.Model` for Controllers to pass data to Views:
 
 ~~~java
 model.addAttribute("book", book);
 ~~~
 
-Ở đây, Model là một vùng chứa attribute của request render. book là giá trị được đặt vào đó; nó có thể là entity, DTO hoặc ViewModel.
+Here, `Model` is an attribute container for the render request. `book` is the value placed inside it; it could be an entity, a DTO, or a ViewModel.
 
-Việc Spring gọi vùng chứa này là Model không có nghĩa entity được truyền vào tự động trở thành một mô hình trình bày an toàn. Cần xem kiểu dữ liệu cụ thể và những trường View có thể truy cập.
+The fact that Spring calls this container `Model` does not mean an entity passed into it automatically becomes a safe presentation model. You must consider the concrete data type and which fields the View can access.
 
-## 2. Vì sao truyền entity thẳng ra giao diện có vẻ tiện?
+## 2. Why Does Passing Entities Straight to the UI Seem Convenient?
 
-Một Controller có thể viết rất ngắn:
+A Controller can be written very concisely:
 
 ~~~java
 @GetMapping("/books/{id}")
@@ -54,7 +54,7 @@ public String detail(@PathVariable UUID id, Model model) {
 }
 ~~~
 
-Template có thể truy cập trực tiếp các thuộc tính:
+The template can access properties directly:
 
 ~~~html
 <h1>BOOK_TITLE</h1>
@@ -62,9 +62,9 @@ Template có thể truy cập trực tiếp các thuộc tính:
 <p>BOOK_PRICE</p>
 ~~~
 
-Các placeholder trên đại diện cho giá trị được template bind từ object. Với cách truyền entity, template biết cấu trúc entity và quan hệ ORM. Nếu entity thay đổi, template có thể phải sửa theo. Nếu template truy cập một quan hệ lazy, việc render có thể kích hoạt truy vấn database. Nếu entity có thêm trường nội bộ, dữ liệu đó có thể trở nên truy cập được từ View hoặc serializer.
+The placeholders above represent values bound by the template from the object. By passing the entity, the template knows the entity structure and ORM relationships. If the entity changes, the template may have to change with it. If the template accesses a lazy relationship, rendering can trigger database queries. If the entity gains an internal field, that data can become accessible from the View or serializer.
 
-Tương tự, REST Controller trả entity trực tiếp:
+Similarly, a REST Controller returning an entity directly:
 
 ~~~java
 @GetMapping("/api/books/{id}")
@@ -74,13 +74,13 @@ public BookEntity getBook(@PathVariable UUID id) {
 }
 ~~~
 
-Jackson có thể serialize các thuộc tính mà nó nhìn thấy. Hợp đồng API khi đó bị gắn chặt với entity và mapping ORM.
+Jackson can serialize the properties it sees. The API contract then becomes tightly coupled to the entity and ORM mappings.
 
-Vấn đề cốt lõi không phải là số dòng code. Vấn đề là **ranh giới dữ liệu giữa persistence và presentation không được định nghĩa rõ**.
+The core issue is not line count. The issue is that **the data boundary between persistence and presentation is not clearly defined**.
 
-## 3. Rủi ro lộ dữ liệu nội bộ
+## 3. Risk of Leaking Internal Data
 
-Entity thường chứa nhiều thuộc tính hơn giao diện cần. Một ví dụ:
+Entities often hold more attributes than the UI needs. An example:
 
 ~~~java
 @Entity
@@ -102,22 +102,22 @@ public class BookEntity {
 }
 ~~~
 
-Màn hình người mua chỉ cần id, title, description, price và published. Nếu trả toàn bộ entity, các trường nội bộ có thể bị đưa vào HTML hoặc JSON khi template/serializer truy cập chúng.
+A buyer screen only needs `id`, `title`, `description`, `price`, and `published`. If the entire entity is returned, internal fields can end up in HTML or JSON when the template or serializer accesses them.
 
-Các trường dễ bị lộ gồm:
+Fields prone to leakage include:
 
-- Ghi chú nội bộ hoặc nội dung kiểm duyệt.
-- ID tenant, owner hoặc thông tin phân quyền.
-- Mã tham chiếu nhà cung cấp.
-- Trạng thái xử lý nội bộ.
-- Dữ liệu audit không dành cho người dùng.
-- Thông tin xác thực hoặc dữ liệu nhạy cảm nếu entity thiết kế sai.
+- Internal notes or moderation comments.
+- Tenant ID, owner ID, or authorization metadata.
+- Supplier reference codes.
+- Internal processing statuses.
+- Audit data not meant for users.
+- Credentials or sensitive data if the entity is poorly designed.
 
-Không phải mọi trường đều tự động xuất hiện trong HTML. Rủi ro phụ thuộc template, serializer, getter, cấu hình và cách dữ liệu được truyền. Nhưng đưa entity qua ranh giới làm tăng bề mặt có thể bị truy cập và khiến việc kiểm soát field trở nên phụ thuộc vào từng nơi sử dụng.
+Not every field appears automatically in HTML. The risk depends on the template, serializer, getters, configuration, and how data is passed. Still, passing entities across the boundary enlarges the accessible surface and makes field control dependent on each call site.
 
-### 3.1. Nguyên tắc allowlist dữ liệu đầu ra
+### 3.1. Output Data Allowlist Principle
 
-Hãy xác định trước màn hình hoặc API được phép công bố trường nào. Ví dụ:
+Decide upfront which fields a screen or API is permitted to expose. For example:
 
 ~~~java
 public record BookDetailViewModel(
@@ -129,15 +129,15 @@ public record BookDetailViewModel(
 ) {}
 ~~~
 
-ViewModel chỉ có các thuộc tính cần thiết. Trường tenantId, internalReviewNote và supplierReference không nằm trong hợp đồng nên không thể vô tình được render qua object này.
+The ViewModel has only the needed attributes. `tenantId`, `internalReviewNote`, and `supplierReference` are not in the contract, so they cannot be accidentally rendered through this object.
 
-Cách tiếp cận allowlist an toàn hơn việc cố gắng chặn từng trường nhạy cảm trong một entity ngày càng lớn.
+An allowlist approach is safer than trying to block individual sensitive fields on a growing entity.
 
-## 4. Rủi ro mass assignment và cập nhật ngoài ý muốn
+## 4. Risk of Mass Assignment and Unintended Updates
 
-Truyền entity trực tiếp vào View đã là coupling; nhận dữ liệu form trực tiếp vào entity còn tạo thêm rủi ro **mass assignment** (binding quá nhiều trường).
+Passing entities directly to the View already creates coupling; binding form input directly into an entity adds the risk of **mass assignment** (over-posting).
 
-Ví dụ không nên dùng:
+An example to avoid:
 
 ~~~java
 @PostMapping("/books/{id}")
@@ -150,7 +150,7 @@ public String update(
 }
 ~~~
 
-Client có thể gửi thêm các field mà form không hiển thị, nếu binder cho phép bind chúng:
+A client can submit extra fields that the form does not display, if the binder allows binding them:
 
 ~~~text
 title=Java
@@ -159,9 +159,9 @@ tenantId=another-tenant
 internalReviewNote=approved
 ~~~
 
-Khi đó, dữ liệu do người dùng kiểm soát có thể ghi đè trạng thái nội bộ hoặc thuộc tính không thuộc quyền cập nhật của họ. Ẩn một input bằng CSS hoặc không render nó trong form không phải biện pháp phân quyền.
+User-controlled data can then overwrite internal state or attributes they are not authorized to update. Hiding an input with CSS or omitting it from the form is not an authorization measure.
 
-### 4.1. Dùng request DTO chỉ chứa trường được phép sửa
+### 4.1. Using a Request DTO Containing Only Editable Fields
 
 ~~~java
 public record UpdateBookRequest(
@@ -174,7 +174,7 @@ public record UpdateBookRequest(
 ) {}
 ~~~
 
-Controller nhận DTO:
+The Controller receives the DTO:
 
 ~~~java
 @PostMapping("/books/{id}")
@@ -192,12 +192,12 @@ public String update(
         new UpdateBookCommand(id, form.title(), form.description())
     );
 
-    redirectAttributes.addFlashAttribute("message", "Đã cập nhật sách.");
+    redirectAttributes.addFlashAttribute("message", "Book has been updated.");
     return "redirect:/books/" + id;
 }
 ~~~
 
-Use case tải đối tượng hiện có, kiểm tra quyền và chỉ cập nhật các thuộc tính được phép:
+The use case loads the existing object, verifies permissions, and updates only permitted attributes:
 
 ~~~java
 public record UpdateBookCommand(
@@ -217,25 +217,25 @@ public void update(UpdateBookCommand command) {
 }
 ~~~
 
-Ví dụ minh họa ý tưởng. Entity không được tạo mới từ toàn bộ request và lưu đè. Server quyết định tenant, owner, trạng thái xuất bản và các field được bảo vệ.
+This example illustrates the concept. The entity is not constructed anew from the entire request and saved over the existing record. The server determines the tenant, owner, publication status, and protected fields.
 
-### 4.2. DTO không thay thế authorization
+### 4.2. DTOs Do Not Replace Authorization
 
-Một DTO chỉ loại bỏ những field không được nhận. Nó không tự xác nhận người dùng có quyền sửa tài nguyên.
+A DTO only excludes unaccepted fields. It does not prove that the user has permission to edit the resource.
 
-Use case vẫn cần:
+The use case still needs to:
 
-- Xác thực danh tính và vai trò.
-- Kiểm tra người dùng có quyền trên đúng bản ghi hay không.
-- Kiểm tra tenant hoặc phạm vi dữ liệu.
-- Kiểm tra trạng thái nghiệp vụ có cho phép cập nhật không.
-- Thực hiện thay đổi qua hành vi/domain method phù hợp.
+- Verify identity and roles.
+- Verify the user has permission on the specific record.
+- Check tenant or data scope.
+- Check whether business state permits the update.
+- Apply changes through an appropriate behavior/domain method.
 
-Không dựa vào việc người dùng không thấy nút hoặc field trên form để bảo vệ endpoint.
+Do not rely on the user not seeing a button or field on the form to protect an endpoint.
 
-## 5. Quan hệ ORM có thể tạo vòng lặp serialization
+## 5. ORM Relationships Can Cause Serialization Loops
 
-Entity thường có quan hệ hai chiều:
+Entities often have bidirectional relationships:
 
 ~~~java
 @Entity
@@ -251,19 +251,19 @@ public class BookEntity {
 }
 ~~~
 
-Khi serializer duyệt AuthorEntity, nó có thể đi đến books, mỗi BookEntity lại đi ngược về author, rồi tiếp tục lặp. Kết quả có thể là:
+When the serializer traverses `AuthorEntity`, it can follow `books`, each `BookEntity` points back to `author`, and the cycle continues. Outcomes can include:
 
-- Lỗi phát hiện vòng tham chiếu.
-- JSON lồng quá sâu hoặc payload rất lớn.
-- Tải dữ liệu không cần thiết.
-- Hợp đồng API thay đổi theo quan hệ ORM.
-- Thông tin của các đối tượng liên quan bị lộ ngoài dự kiến.
+- Reference cycle detection errors.
+- Deeply nested JSON or huge payloads.
+- Loading unnecessary data.
+- API contracts changing whenever ORM relationships change.
+- Unintended leakage of related objects' information.
 
-Các annotation như JsonManagedReference, JsonBackReference hoặc JsonIgnore có thể điều chỉnh hành vi Jackson trong một trường hợp cụ thể. Chúng không giải quyết triệt để việc entity đang đóng vai trò API contract. Thêm hoặc đổi quan hệ có thể làm thay đổi JSON theo cách khó lường.
+Annotations like `JsonManagedReference`, `JsonBackReference`, or `JsonIgnore` can adjust Jackson's behavior in a specific case. They do not fundamentally solve the issue of an entity serving as an API contract. Adding or altering relationships can still change JSON output in unpredictable ways.
 
-### 5.1. Chọn hình dạng response có chủ đích
+### 5.1. Designing Intentional Response Shapes
 
-Thay vì trả toàn bộ Author và Book entity, API có thể trả cấu trúc rõ ràng:
+Instead of returning full `Author` and `Book` entities, the API can return a clear structure:
 
 ~~~java
 public record AuthorSummaryResponse(
@@ -278,13 +278,13 @@ public record BookDetailResponse(
 ) {}
 ~~~
 
-Nếu màn hình chỉ cần tên tác giả, không cần trả danh sách sách của tác giả. Response chỉ chứa dữ liệu mà client cần cho use case đó.
+If the screen only needs the author's name, there is no need to return the author's list of books. The response includes only the data the client needs for that use case.
 
-## 6. Lazy loading và truy vấn phát sinh khi render
+## 6. Lazy Loading and Queries Triggered During Rendering
 
-JPA/Hibernate có thể tải quan hệ theo kiểu lazy. Khi entity đi ra khỏi repository, một thuộc tính quan hệ có thể chưa được tải. Nếu template hoặc serializer đọc thuộc tính đó, ORM có thể thực hiện truy vấn bổ sung.
+JPA/Hibernate can load relationships lazily. When an entity leaves the repository, a relationship property may not yet be loaded. If the template or serializer reads that property, the ORM may execute an extra query.
 
-Ví dụ template duyệt danh sách sách và đọc tên tác giả:
+For example, a template iterating over books and reading author names:
 
 ~~~html
 <ul>
@@ -295,25 +295,25 @@ Ví dụ template duyệt danh sách sách và đọc tên tác giả:
 </ul>
 ~~~
 
-Nếu author là quan hệ lazy và mỗi sách có một tác giả khác nhau, quá trình render có thể kích hoạt nhiều truy vấn. Đây là một dạng N+1 query: một truy vấn lấy danh sách và thêm nhiều truy vấn để lấy dữ liệu liên quan.
+If `author` is a lazy relationship and each book has a different author, rendering can trigger many queries. This is a form of the N+1 query problem: one query to fetch the list and many additional queries to fetch related data.
 
-### 6.1. Open Session in View không làm rủi ro biến mất
+### 6.1. Open Session in View Does Not Eliminate the Risk
 
-Một số ứng dụng bật Open Session in View (OSIV), giữ persistence context mở trong suốt quá trình render response. Điều này có thể giúp template truy cập lazy relation mà không gặp LazyInitializationException, nhưng nó cũng cho phép truy vấn database phát sinh trong giai đoạn trình bày.
+Some applications enable Open Session in View (OSIV), keeping the persistence context open throughout response rendering. This can allow templates to access lazy relationships without hitting `LazyInitializationException`, yet it also permits database queries to fire during presentation.
 
-Hệ quả:
+Consequences:
 
-- Số query phụ thuộc vào template và cách serializer duyệt object.
-- Thời gian phản hồi khó dự đoán.
-- N+1 có thể chỉ xuất hiện với một dữ liệu hoặc màn hình cụ thể.
-- View vô tình trở thành nơi kích hoạt persistence.
-- Lỗi database có thể xảy ra muộn trong lúc render.
+- Query count depends on templates and how serializers traverse objects.
+- Response times become hard to predict.
+- N+1 queries may appear only for specific data or screens.
+- The View inadvertently becomes a trigger for persistence calls.
+- Database errors can happen late during rendering.
 
-Tắt OSIV có thể làm lộ những truy cập lazy chưa được thiết kế, nhưng không tự động giải quyết mọi vấn đề. Cần xác định dữ liệu nào được tải trong use case/query layer và trả về cấu trúc đã sẵn sàng cho presentation.
+Disabling OSIV can surface unplanned lazy accesses, though it does not automatically solve everything. You must define what data is loaded in the use case/query layer and return a structure ready for presentation.
 
-### 6.2. Dùng projection hoặc fetch plan rõ ràng
+### 6.2. Using Projections or Explicit Fetch Plans
 
-Nếu màn hình cần tên sách và tên tác giả, query có thể chọn đúng hai nhóm trường:
+If a screen needs book titles and author names, the query can select just those fields:
 
 ~~~java
 public record BookRow(
@@ -338,26 +338,26 @@ public record BookRow(
 List<BookRow> findPublishedBookRows();
 ~~~
 
-Query trả về projection thay vì entity có quan hệ lazy. View không thể vô tình kích hoạt việc tải toàn bộ graph của entity.
+The query returns a projection rather than an entity with lazy relationships. The View cannot accidentally trigger loading the entire entity graph.
 
-Khi cần entity để thực hiện cập nhật nghiệp vụ, có thể dùng repository/entity trong transaction rồi chuyển kết quả sang DTO trước khi rời application boundary.
+When an entity is needed to perform business updates, you can use the repository/entity inside a transaction and convert the result into a DTO before leaving the application boundary.
 
-## 7. Coupling giữa schema database và giao diện
+## 7. Coupling Between Database Schema and UI
 
-Nếu template truy cập trực tiếp book.author.name, giao diện phụ thuộc vào cấu trúc quan hệ entity. Khi thay đổi cách lưu tác giả, tách bảng, đổi tên thuộc tính hoặc thay ORM, template có thể phải sửa theo dù yêu cầu nghiệp vụ không thay đổi.
+If a template accesses `book.author.name` directly, the UI depends on the entity's relationship structure. When changing how authors are stored, splitting tables, renaming attributes, or changing ORMs, templates may have to change even though business requirements did not.
 
-Tương tự, nếu REST API serialize entity trực tiếp, thay đổi persistence có thể vô tình làm thay đổi:
+Similarly, if a REST API serializes entities directly, persistence changes can inadvertently alter:
 
-- Tên field JSON.
-- Kiểu dữ liệu.
-- Quan hệ lồng nhau.
-- Giá trị null hoặc cách biểu diễn ngày giờ.
-- Số lượng dữ liệu trả về.
-- Hành vi khi thêm quan hệ mới.
+- JSON field names.
+- Data types.
+- Nested relationships.
+- Null values or date/time representations.
+- The amount of data returned.
+- Behavior when new relationships are added.
 
-### 7.1. DTO tạo hợp đồng ổn định
+### 7.1. DTOs Establish a Stable Contract
 
-ViewModel và response DTO cho phép giao diện giữ tên và cấu trúc theo ngữ nghĩa của use case:
+ViewModels and response DTOs let the UI keep names and structures aligned with use case semantics:
 
 ~~~java
 public record BookDetailViewModel(
@@ -369,19 +369,19 @@ public record BookDetailViewModel(
 ) {}
 ~~~
 
-Persistence có thể đổi từ một bảng sang nhiều bảng hoặc từ JPA sang một nguồn dữ liệu khác. Nếu mapping vẫn tạo ra ViewModel tương thích, template không cần biết chi tiết đó.
+Persistence can change from one table to multiple tables or from JPA to another data source. As long as mapping still produces a compatible ViewModel, the template does not need to know those details.
 
-Không nên đưa mọi format hiển thị vào domain model. Chuỗi tiền tệ đã định dạng có thể thuộc ViewModel; giá trị tiền tệ chuẩn vẫn nên giữ dạng số và currency code ở tầng nghiệp vụ.
+Do not put all display formatting into the domain model. Formatted currency strings can belong in the ViewModel; canonical monetary values should remain numeric amounts with currency codes in the business layer.
 
-## 8. Phân biệt input model và output model
+## 8. Distinguishing Input Models and Output Models
 
-Một sai lầm khác là dùng chung một DTO cho cả request và response. Input và output có mục đích khác nhau:
+Another mistake is sharing one DTO for both requests and responses. Input and output serve different purposes:
 
-- Input mô tả những gì client được phép yêu cầu hoặc thay đổi.
-- Output mô tả những gì server quyết định công bố.
-- ViewModel mô tả dữ liệu một màn hình cần để render.
+- Input describes what the client is permitted to request or change.
+- Output describes what the server decides to expose.
+- ViewModel describes the data a screen needs in order to render.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record CreateBookRequest(
@@ -404,11 +404,11 @@ public record BookEditViewModel(
 ) {}
 ~~~
 
-CreateBookRequest không có id, tenantId, createdAt hoặc status vì server quyết định các giá trị đó. BookResponse có thể công bố trạng thái theo hợp đồng API. BookEditViewModel có thể bổ sung dữ liệu phục vụ form.
+`CreateBookRequest` has no `id`, `tenantId`, `createdAt`, or `status` because the server decides those values. `BookResponse` can expose status per the API contract. `BookEditViewModel` can include extra data to support the form.
 
-### 8.1. Vì sao không dùng một DTO chung?
+### 8.1. Why Not Use One Shared DTO?
 
-Một DTO chung thường tích lũy field tùy chọn:
+A shared DTO tends to accumulate optional fields:
 
 ~~~java
 public class BookDto {
@@ -423,28 +423,28 @@ public class BookDto {
 }
 ~~~
 
-Cùng một lớp có thể được dùng ở create, update, detail, list và admin. Theo thời gian, khó biết field nào được phép gửi, field nào được phép nhận và field nào chỉ dành cho vai trò quản trị.
+The same class gets reused across create, update, detail, list, and admin flows. Over time, it becomes hard to tell which fields are allowed on input, which on output, and which are restricted to admin roles.
 
-Tách DTO theo use case giúp hợp đồng nhỏ, rõ và dễ kiểm thử hơn. Không cần tạo class mới cho mọi endpoint nếu ngữ nghĩa thực sự giống nhau; nhưng cần tránh một kiểu dữ liệu khổng lồ đại diện cho tất cả các luồng.
+Splitting DTOs by use case keeps contracts small, clear, and easier to test. You do not need a new class for every endpoint if semantics truly match, but avoid one giant data type representing every flow.
 
-## 9. Mapping dữ liệu tại đúng ranh giới
+## 9. Mapping Data at the Right Boundary
 
-Mapping chuyển dữ liệu từ mô hình này sang mô hình khác. Vị trí mapping nên phản ánh trách nhiệm:
+Mapping converts data from one model to another. The mapping location should reflect responsibility:
 
-| Chuyển đổi | Vị trí phù hợp |
+| Conversion | Appropriate Location |
 |---|---|
 | HTTP request → Request DTO | Web adapter / binding |
-| Request DTO → Command | Controller hoặc request mapper |
+| Request DTO → Command | Controller or request mapper |
 | Command → Domain behavior | Application service |
-| Persistence Entity → Projection/DTO | Query adapter hoặc repository |
-| Use case result → ViewModel | Presentation adapter hoặc mapper |
+| Persistence Entity → Projection/DTO | Query adapter or repository |
+| Use case result → ViewModel | Presentation adapter or mapper |
 | Use case result → Response DTO | REST adapter |
 
-Không để template tự chuyển entity thành response hoặc tự gọi repository. Cũng không để domain entity biết cách render HTML, JSON hay format theo locale.
+Do not let templates turn entities into responses or call repositories themselves. Likewise, do not let domain entities know how to render HTML, JSON, or locale-specific formats.
 
-### 9.1. Mapping thủ công
+### 9.1. Manual Mapping
 
-Với số trường ít, mapping thủ công thường dễ đọc:
+With a small number of fields, manual mapping is usually easy to read:
 
 ~~~java
 BookDetailViewModel toViewModel(BookEntity book, boolean canEdit) {
@@ -458,11 +458,11 @@ BookDetailViewModel toViewModel(BookEntity book, boolean canEdit) {
 }
 ~~~
 
-Hàm này nên chạy khi dữ liệu cần thiết đã được tải và trong phạm vi transaction phù hợp nếu còn truy cập entity managed. Tốt hơn nữa, query có thể trả projection để không cần duyệt quan hệ lazy trong mapper.
+This function should run when needed data is already loaded and within an appropriate transaction if still accessing managed entities. Better yet, the query can return a projection so the mapper never needs to traverse lazy relationships.
 
-### 9.2. Dùng MapStruct khi mapping lặp lại
+### 9.2. Using MapStruct When Mapping Is Repetitive
 
-MapStruct có thể sinh code mapping ở compile time. Nó hữu ích khi nhiều DTO có cấu trúc tương tự và mapping có quy tắc rõ.
+MapStruct can generate mapping code at compile time. It is helpful when many DTOs share similar structures and mapping rules are clear.
 
 ~~~java
 @Mapper(componentModel = "spring")
@@ -471,11 +471,11 @@ public interface BookResponseMapper {
 }
 ~~~
 
-Không nên cho mapper tự động copy tất cả field nhạy cảm chỉ vì tên thuộc tính trùng nhau. Hãy cấu hình field được phép ánh xạ rõ ràng và review generated behavior. Với field quyền hạn, tenant hoặc trạng thái nghiệp vụ, mapping tự động không thay thế authorization.
+Do not let a mapper automatically copy sensitive fields just because property names match. Explicitly configure which fields are mapped and review the generated behavior. For permissions, tenant, or business state fields, automatic mapping does not replace authorization.
 
-## 10. Ví dụ hoàn chỉnh: HTML MVC với ViewModel
+## 10. Complete Example: HTML MVC with a ViewModel
 
-Một query service có thể trả projection cho màn hình:
+A query service can return a projection for a screen:
 
 ~~~java
 public record BookDetailData(
@@ -489,7 +489,7 @@ public record BookDetailData(
 ) {}
 ~~~
 
-Repository lấy các trường cần thiết:
+The repository fetches the required fields:
 
 ~~~java
 public interface BookQueryRepository extends Repository<BookEntity, UUID> {
@@ -510,7 +510,7 @@ public interface BookQueryRepository extends Repository<BookEntity, UUID> {
 }
 ~~~
 
-Application service kiểm tra phạm vi dữ liệu và tạo kết quả:
+The application service checks data scope and produces the result:
 
 ~~~java
 @Service
@@ -534,7 +534,7 @@ public class GetBookDetailService {
 }
 ~~~
 
-Controller chỉ điều phối và chuẩn bị dữ liệu cho View:
+The Controller simply orchestrates and prepares data for the View:
 
 ~~~java
 @Controller
@@ -555,7 +555,7 @@ public class BookController {
 }
 ~~~
 
-Template dùng đúng những trường đã công bố:
+The template uses only the exposed fields:
 
 ~~~html
 <article>
@@ -566,13 +566,13 @@ Template dùng đúng những trường đã công bố:
 </article>
 ~~~
 
-Các placeholder đại diện cho binding trong template thật. Trong ví dụ này, BookDetailData là projection/DTO chỉ đọc. Nó không phải entity được quản lý bởi JPA. Template không thể duyệt các quan hệ persistence ngoài hợp đồng.
+The placeholders represent bindings in a real template. In this example, `BookDetailData` is a read-only projection/DTO. It is not a JPA-managed entity. The template cannot traverse persistence relationships outside the contract.
 
-Transactional(readOnly = true) được đặt ở use case/query service theo chính sách transaction của ứng dụng. Nếu repository trả projection hoàn chỉnh, việc render không cần persistence context mở để tải thêm quan hệ.
+`Transactional(readOnly = true)` is placed on the use case/query service according to the application's transaction policy. If the repository returns a complete projection, rendering does not require an open persistence context to load further relationships.
 
-## 11. Ví dụ REST API với response DTO
+## 11. REST API Example with a Response DTO
 
-REST adapter cũng cần hợp đồng đầu ra riêng:
+A REST adapter also needs its own output contract:
 
 ~~~java
 public record BookResponse(
@@ -613,19 +613,19 @@ public class BookApiController {
 }
 ~~~
 
-Ví dụ minh họa cách chuyển dữ liệu. Trong ứng dụng thực tế, currency phải đến từ dữ liệu nghiệp vụ hoặc cấu hình hợp lệ; không hardcode một currency nếu sản phẩm hỗ trợ nhiều loại tiền. Trạng thái published cũng cần phản ánh quy tắc nghiệp vụ thực tế thay vì đồng nhất máy móc với khả năng mua.
+This example illustrates data transformation. In a real application, currency must come from business data or valid configuration; do not hardcode a currency if products support multiple currencies. The `published` state must also reflect real business rules rather than mechanically equating it with purchasability.
 
-Response DTO tạo hợp đồng JSON có chủ đích. Có thể version API hoặc bổ sung field mà không buộc thay đổi entity và schema database.
+A Response DTO establishes an intentional JSON contract. You can version the API or add fields without forcing changes to entities or database schemas.
 
-## 12. Bảo mật ở ranh giới presentation
+## 12. Security at the Presentation Boundary
 
-DTO giúp giới hạn field, nhưng an toàn dữ liệu còn phụ thuộc vào cách query và authorization được áp dụng.
+DTOs help restrict fields, yet data safety still depends on how queries and authorization are applied.
 
-### 12.1. Lọc theo quyền trước khi trả dữ liệu
+### 12.1. Filtering by Permissions Before Returning Data
 
-Không truy vấn một entity bất kỳ rồi chỉ ẩn một số field ở template nếu người dùng không được phép xem bản ghi đó. Use case cần kiểm tra quyền truy cập bản ghi hoặc thêm scope vào query.
+Do not fetch an arbitrary entity and merely hide a few fields in the template if the user is not allowed to view that record. The use case must check record access permissions or scope the query.
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT id, title, description
@@ -634,106 +634,106 @@ WHERE id = :book_id
   AND tenant_id = :current_tenant;
 ~~~
 
-current_tenant phải lấy từ ngữ cảnh xác thực phía server. Không dùng tenant ID do client gửi làm căn cứ duy nhất. Với tài nguyên không tồn tại hoặc không thuộc quyền, ứng dụng áp dụng chính sách 403/404 nhất quán.
+`current_tenant` must come from the server-side authenticated context. Do not use a tenant ID sent by the client as the sole authority. For missing or unauthorized resources, apply a consistent 403/404 policy.
 
-### 12.2. Phân quyền ở mức field
+### 12.2. Field-Level Authorization
 
-Một số màn hình admin có thể được phép xem dữ liệu nội bộ mà màn hình người dùng thường không được phép xem. Có thể tạo các response/ViewModel riêng theo use case hoặc role thay vì đưa toàn bộ entity ra rồi hy vọng template không hiển thị field nhạy cảm.
+Some admin screens may be permitted to see internal data that regular user screens are not. You can create separate response/ViewModels per use case or role instead of passing the entire entity and hoping the template omits sensitive fields.
 
-Nếu field nhạy cảm không được query hoặc không có trong DTO, nguy cơ vô tình render sẽ giảm. Tuy vậy, quyền xem vẫn cần được kiểm tra ở server.
+If sensitive fields are never queried or included in the DTO, the risk of accidental rendering drops. Even so, viewing permissions still must be checked on the server.
 
-### 12.3. Escape output và chống XSS
+### 12.3. Output Escaping and XSS Prevention
 
-Dùng DTO không tự động chống Cross-Site Scripting (XSS). Dữ liệu do người dùng nhập vẫn cần được encode theo ngữ cảnh khi render HTML.
+Using DTOs does not automatically prevent Cross-Site Scripting (XSS). User-entered data still needs context-appropriate encoding when rendered into HTML.
 
-Với Thymeleaf, ưu tiên th:text cho nội dung văn bản thông thường; tránh th:utext nếu chưa sanitize HTML theo một chính sách rõ ràng. Không coi việc dữ liệu nằm trong entity hoặc DTO là bằng chứng nó an toàn để đưa vào HTML, JavaScript hay URL.
+With Thymeleaf, prefer `th:text` for plain text content; avoid `th:utext` unless HTML has been sanitized under a clear policy. Never treat the fact that data came from an entity or DTO as proof that it is safe to inject into HTML, JavaScript, or URLs.
 
-## 13. Hiệu năng và lượng dữ liệu trả về
+## 13. Performance and Payload Size
 
-Truyền entity đầy đủ có thể làm payload lớn, kéo theo quan hệ không cần thiết và tăng chi phí serialization. DTO/projection giúp chọn đúng trường, nhưng cần thiết kế query phù hợp.
+Passing full entities can bloat payloads, pull in unnecessary relationships, and increase serialization overhead. DTOs/projections help select the right fields, provided queries are designed appropriately.
 
-Các nguyên tắc:
+Guidelines:
 
-- Chỉ select các cột màn hình cần.
-- Dùng pagination cho danh sách lớn.
-- Tránh fetch toàn bộ collection chỉ để hiển thị số lượng.
-- Dùng aggregate query khi chỉ cần count hoặc tổng.
-- Xác định fetch plan rõ ràng cho use case.
-- Đo số query và phát hiện N+1.
-- Không trả blob hoặc nội dung lớn nếu giao diện không cần.
-- Tránh serialize entity graph sâu.
+- Select only the columns the screen needs.
+- Use pagination for large lists.
+- Avoid fetching an entire collection just to display a count.
+- Use aggregate queries when only a count or sum is needed.
+- Define clear fetch plans per use case.
+- Measure query counts and detect N+1 issues.
+- Do not return blobs or large content unless the UI needs them.
+- Avoid serializing deep entity graphs.
 
-Ví dụ, nếu màn hình chỉ cần số lượng sách của một tác giả, có thể truy vấn COUNT thay vì tải toàn bộ danh sách sách rồi gọi size().
+For example, if a screen only needs the number of books by an author, query `COUNT` instead of loading the entire book list and calling `size()`.
 
-### 13.1. Projection không có nghĩa query luôn nhanh
+### 13.1. A Projection Does Not Automatically Mean a Fast Query
 
-Một DTO được map từ entity sau khi tải toàn bộ graph vẫn có thể tốn chi phí tương tự. Muốn giảm I/O, cần projection ngay ở query layer hoặc fetch plan được đo và kiểm soát.
+A DTO mapped from an entity after loading the full graph can still incur similar costs. To reduce I/O, project at the query layer or use a measured, controlled fetch plan.
 
-Hãy xem SQL được sinh ra, số query, số dòng đọc và thời gian thực thi. Không đánh giá hiệu năng chỉ từ số field trong DTO.
+Inspect the generated SQL, query count, rows read, and execution time. Do not judge performance solely by the number of fields in the DTO.
 
-## 14. Cache và hợp đồng dữ liệu
+## 14. Caching and Data Contracts
 
-Nếu cache response hoặc ViewModel, cache key cần chứa các yếu tố ảnh hưởng đến dữ liệu được công bố:
+If caching responses or ViewModels, the cache key needs to include all factors affecting the published data:
 
-- ID tài nguyên.
-- Tenant hoặc phạm vi quyền.
-- Locale nếu dữ liệu đã được dịch/định dạng.
-- Role hoặc nhóm quyền nếu output khác nhau theo quyền.
-- Phiên bản representation khi hợp đồng thay đổi.
+- Resource ID.
+- Tenant or permission scope.
+- Locale if data is translated or formatted.
+- Role or permission group if output differs by permission.
+- Representation version when the contract changes.
 
-Không cache cùng một response nhạy cảm cho nhiều người dùng nếu nội dung phụ thuộc quyền. DTO không tự làm cache an toàn; cache vẫn phải tôn trọng authorization và chính sách dữ liệu riêng tư.
+Never cache a sensitive response across multiple users if content depends on permissions. DTOs do not automatically make caching safe; caching must still respect authorization and data privacy policies.
 
-## 15. Những cách khắc phục không đủ
+## 15. Insufficient Workarounds
 
-Một số giải pháp có thể giảm triệu chứng nhưng không thay thế việc định nghĩa hợp đồng dữ liệu.
+Some workarounds reduce symptoms without replacing the need for defined data contracts.
 
-| Cách làm | Vì sao chưa đủ | Hướng xử lý |
+| Approach | Why It Falls Short | Better Fix |
 |---|---|---|
-| Thêm JsonIgnore cho từng field | Dễ bỏ sót field mới và gắn cấu hình API vào entity | Dùng response DTO allowlist |
-| Dùng JsonManagedReference/JsonBackReference | Chỉ xử lý một phần vòng tham chiếu | Thiết kế response graph rõ ràng |
-| Bật OSIV để template đọc lazy relation | Có thể che N+1 và query phát sinh khi render | Query projection/fetch plan trước khi render |
-| Ẩn field bằng CSS hoặc không đặt input trong form | Client vẫn có thể gửi field trực tiếp | Request DTO và authorization server-side |
-| Chỉ dùng Valid trên entity | Validation không quyết định field nào client được phép thay đổi | Input DTO theo use case |
-| Copy entity sang DTO sau khi tải toàn bộ graph | Vẫn có thể phát sinh nhiều query và payload lớn | Projection hoặc fetch đúng dữ liệu |
-| Dùng một DTO cho mọi endpoint | Field và quyền input/output bị trộn | DTO theo hợp đồng và use case |
-| Dùng mapper tự động không cấu hình | Có thể copy field nhạy cảm hoặc field ngoài ý muốn | Allowlist mapping và test |
+| Adding `JsonIgnore` field by field | Easy to miss new fields and couples API config to entity | Use an allowlist Response DTO |
+| Using `JsonManagedReference`/`JsonBackReference` | Solves only part of reference cycles | Design an explicit response graph |
+| Enabling OSIV so templates read lazy relations | Can mask N+1 and trigger queries during render | Query projection/fetch plan before rendering |
+| Hiding fields with CSS or omitting form inputs | Clients can still submit fields directly | Request DTO and server-side authorization |
+| Using only `@Valid` on the entity | Validation does not decide which fields clients may change | Use-case-specific input DTO |
+| Copying entity to DTO after loading full graph | Can still trigger many queries and large payloads | Projection or fetching only needed data |
+| Using one DTO for every endpoint | Input/output fields and permissions get mixed | Contract- and use-case-specific DTOs |
+| Using an unconfigured automatic mapper | Can copy sensitive or unintended fields | Allowlist mapping and tests |
 
-## 16. Kiểm thử ranh giới persistence và presentation
+## 16. Testing the Persistence-Presentation Boundary
 
-Test nên xác nhận những field nào được nhận, những field nào được trả và việc render không kích hoạt truy vấn ngoài dự kiến.
+Tests should verify which fields are accepted, which fields are returned, and that rendering does not trigger unexpected queries.
 
-### 16.1. Kiểm thử request DTO và mass assignment
+### 16.1. Testing Request DTOs and Mass Assignment
 
-- Gửi request có tenantId, ownerId, published hoặc field nội bộ ngoài DTO.
-- Xác nhận field ngoài hợp đồng không thể cập nhật trạng thái entity.
-- Xác nhận người dùng không có quyền không thể sửa bản ghi.
-- Xác nhận validation field hợp lệ và thông báo lỗi phù hợp.
-- Xác nhận giá trị server quản lý được tạo hoặc giữ ở server.
+- Send requests with `tenantId`, `ownerId`, `published`, or internal fields outside the DTO.
+- Verify that out-of-contract fields cannot alter entity state.
+- Verify that unauthorized users cannot edit the record.
+- Verify field validation and appropriate error messages.
+- Verify that server-managed values are generated or preserved on the server.
 
-Không chỉ test form HTML; gửi request trực tiếp bằng HTTP client để mô phỏng client độc hại.
+Do not test only HTML forms; send direct HTTP requests with an HTTP client to simulate malicious clients.
 
-### 16.2. Kiểm thử response DTO và data exposure
+### 16.2. Testing Response DTOs and Data Exposure
 
-- Xác nhận JSON chỉ có field công khai.
-- Xác nhận không có password hash, internal note, tenant secret hoặc audit data.
-- Xác nhận ViewModel chỉ chứa field màn hình cần.
-- Xác nhận response không vô tình serialize quan hệ entity.
-- Xác nhận dữ liệu giữa hai tenant không bị trộn.
-- Xác nhận field nhạy cảm được loại bỏ ở query/mapping layer.
+- Verify JSON contains only public fields.
+- Verify there are no password hashes, internal notes, tenant secrets, or audit data.
+- Verify the ViewModel contains only fields needed by the screen.
+- Verify the response does not inadvertently serialize entity relationships.
+- Verify data from two tenants is never mixed.
+- Verify sensitive fields are excluded at the query/mapping layer.
 
-Có thể dùng JSONPath hoặc so sánh schema để kiểm tra allowlist. Test nên kiểm tra cả việc field nhạy cảm không xuất hiện, không chỉ xác nhận field mong đợi có mặt.
+You can use JSONPath or schema assertions to verify the allowlist. Tests should check both that sensitive fields are absent and that expected fields are present.
 
-### 16.3. Kiểm thử ORM và hiệu năng
+### 16.3. Testing ORM Behavior and Performance
 
-- Đếm số query cho màn hình danh sách.
-- Phát hiện N+1 khi render thuộc tính liên quan.
-- Kiểm tra query projection chỉ select các cột cần thiết.
-- Kiểm tra template không truy cập repository hoặc lazy relation.
-- Kiểm tra response lớn không tải toàn bộ collection.
-- Kiểm tra hành vi khi OSIV bật/tắt theo cấu hình triển khai.
-- Dùng dữ liệu đại diện để đo query plan và thời gian phản hồi.
+- Count queries for list screens.
+- Detect N+1 queries when rendering related properties.
+- Verify query projections select only needed columns.
+- Verify templates do not access repositories or lazy relationships.
+- Verify large responses do not load entire collections.
+- Verify behavior with OSIV enabled/disabled matching deployment configuration.
+- Use representative data to measure query plans and response times.
 
-### 16.4. Ví dụ test không lộ field nội bộ
+### 16.4. Example Test Ensuring No Internal Fields Leak
 
 ~~~java
 @Test
@@ -747,41 +747,41 @@ void responseDoesNotExposeInternalFields() throws Exception {
 }
 ~~~
 
-Test minh họa kiểm tra hợp đồng JSON. Cần cấu hình fixture có các field nội bộ thực sự tồn tại trong entity để test bảo đảm response không làm lộ chúng.
+This illustrative test verifies the JSON contract. The fixture must be configured so those internal fields actually exist on the entity, ensuring the test confirms the response does not leak them.
 
-## 17. Khi nào có thể dùng entity trực tiếp?
+## 17. When Can an Entity Be Used Directly?
 
-Không phải mọi lần truyền entity đều nguy hiểm như nhau. Trong một công cụ nội bộ nhỏ, màn hình chỉ đọc, dữ liệu không nhạy cảm và entity được thiết kế đúng cho phạm vi đó, việc dùng entity trực tiếp có thể là một lựa chọn tạm thời có chủ đích.
+Not every direct entity pass carries the same risk. In a small internal tool, on a read-only screen with non-sensitive data and an entity tailored for that scope, using the entity directly can be a deliberate temporary choice.
 
-Tuy nhiên, trước khi chọn cách này cần xác nhận:
+However, before choosing this option, confirm that:
 
-- Entity không chứa field nhạy cảm hoặc field ngoài quyền người dùng.
-- View không kích hoạt lazy loading ngoài dự kiến.
-- Không có quan hệ vòng hoặc graph lớn khi serialize.
-- Không bind request vào entity để cập nhật.
-- Giao diện không trở thành hợp đồng công khai phụ thuộc schema.
-- Có test bảo vệ nếu entity thay đổi.
-- Chi phí bảo trì thấp hơn lợi ích của việc tạo DTO riêng.
+- The entity contains no sensitive fields or fields outside the user's permissions.
+- The View does not trigger unexpected lazy loading.
+- There are no circular relationships or large graphs during serialization.
+- Requests are never bound directly into the entity for updates.
+- The UI does not become a public contract dependent on the schema.
+- Tests exist to protect against entity changes.
+- Maintenance cost is lower than the benefit of creating dedicated DTOs.
 
-Với API công khai, dữ liệu nhiều tenant, màn hình có phân quyền field, form cập nhật hoặc hệ thống có nhiều loại client, DTO/ViewModel/projection thường là lựa chọn rõ ràng và an toàn hơn.
+For public APIs, multi-tenant data, screens with field-level authorization, update forms, or systems with multiple client types, DTOs/ViewModels/projections are usually the clearer and safer choice.
 
-Không cần tạo DTO cho mọi object nội bộ. Hãy tạo ranh giới nơi dữ liệu đi qua một hợp đồng bên ngoài: HTTP request/response, template, message hoặc cache dùng chung.
+You do not need to create DTOs for every internal object. Create boundaries where data crosses an external contract: HTTP requests/responses, templates, messages, or shared caches.
 
-## 18. Checklist trước khi đưa dữ liệu ra giao diện
+## 18. Checklist Before Sending Data to the UI
 
-- [ ] Xác định kiểu dữ liệu đang truyền là entity, domain object, DTO hay ViewModel.
-- [ ] Chỉ công bố những field cần thiết cho màn hình hoặc API.
-- [ ] Không đưa password, token, tenant secret, internal note hoặc audit field ra output.
-- [ ] Không binding trực tiếp request vào persistence entity.
-- [ ] Tách input DTO và output DTO theo hợp đồng.
-- [ ] Kiểm tra authorization trên tài nguyên và field nhạy cảm ở server.
-- [ ] Không để template hoặc serializer duyệt entity graph không kiểm soát.
-- [ ] Tránh lazy loading và N+1 trong lúc render.
-- [ ] Dùng projection/fetch plan phù hợp với query.
-- [ ] Mapping đặt ở ranh giới web, application hoặc persistence tương ứng.
-- [ ] Output được encode đúng ngữ cảnh để giảm nguy cơ XSS.
-- [ ] Cache key tôn trọng tenant, role, locale và phiên bản representation.
-- [ ] Có test cho mass assignment, data exposure, quan hệ vòng và số query.
-- [ ] Review hợp đồng DTO khi schema hoặc giao diện thay đổi.
+- [ ] Identify whether the data being passed is an entity, domain object, DTO, or ViewModel.
+- [ ] Expose only the fields required by the screen or API.
+- [ ] Never output passwords, tokens, tenant secrets, internal notes, or audit fields.
+- [ ] Never bind requests directly into a persistence entity.
+- [ ] Separate input DTOs and output DTOs according to their contracts.
+- [ ] Enforce resource and sensitive-field authorization on the server.
+- [ ] Never let templates or serializers traverse an uncontrolled entity graph.
+- [ ] Avoid lazy loading and N+1 queries during rendering.
+- [ ] Use query-appropriate projections/fetch plans.
+- [ ] Place mapping at the respective web, application, or persistence boundary.
+- [ ] Context-encode output to reduce XSS risk.
+- [ ] Ensure cache keys respect tenant, role, locale, and representation version.
+- [ ] Include tests for mass assignment, data exposure, circular relationships, and query counts.
+- [ ] Review DTO contracts whenever schemas or UIs change.
 
-Truyền đối tượng lưu trữ trực tiếp ra giao diện không kiểm soát làm mờ ranh giới giữa database và presentation. Nó có thể khiến dữ liệu nội bộ bị lộ, cho phép client cập nhật field ngoài ý muốn, tạo truy vấn ORM khi render và khóa giao diện vào cấu trúc persistence. Bằng cách dùng request DTO, response DTO, ViewModel và projection theo đúng use case, ứng dụng MVC giữ được hợp đồng dữ liệu nhỏ, rõ và có thể kiểm thử. Entity vẫn phục vụ persistence và domain behavior ở phía server; View chỉ nhận dữ liệu mà nó cần để trình bày.
+Passing persistence objects directly to the UI without control blurs the boundary between the database and presentation. It can leak internal data, let clients update unintended fields, trigger ORM queries during rendering, and lock the UI to persistence structure. By using request DTOs, response DTOs, ViewModels, and projections tailored to each use case, an MVC application keeps data contracts small, clear, and testable. Entities continue serving persistence and domain behavior on the server; the View receives only the data it needs for presentation.

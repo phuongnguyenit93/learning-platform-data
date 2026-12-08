@@ -1,572 +1,572 @@
-# Khảo sát quy trình, tác nhân và ngôn ngữ của miền
+# Surveying Domain Processes, Actors, and Language
 
-## 1. Vì sao cần khảo sát miền trước khi phân rã Microservices?
+## 1. Why Survey the Domain Before Decomposing Microservices?
 
-Trong thiết kế Microservices, việc phân rã nghiệp vụ bắt đầu từ **cách doanh nghiệp tạo ra giá trị, ra quyết định và phối hợp công việc**. Những thứ thấy ngay trong code như controller, bảng dữ liệu, endpoint và màn hình chỉ là biểu hiện kỹ thuật của một mô hình nghiệp vụ nào đó. Nếu dùng chúng làm cơ sở chia dịch vụ quá sớm, hệ thống dễ rơi vào tình trạng nhiều service nhưng các tính năng vẫn phải sửa, kiểm thử và triển khai đồng loạt.
+In Microservices design, business decomposition begins with **how the enterprise creates value, makes decisions, and coordinates work**. Artifacts immediately visible in code—such as controllers, database tables, endpoints, and screens—are merely technical manifestations of an underlying business model. Using them prematurely as the basis for splitting services easily leads to a system with many services where features still have to be modified, tested, and deployed together.
 
-Bước **khảo sát quy trình, tác nhân và ngôn ngữ của miền** là hoạt động tìm hiểu có cấu trúc nhằm trả lời ba câu hỏi:
+**Surveying domain processes, actors, and language** is a structured discovery activity aimed at answering three questions:
 
-1. **Quy trình:** Một kết quả nghiệp vụ được tạo ra qua những bước, quyết định và ngoại lệ nào?
-2. **Tác nhân:** Ai khởi xướng, thực hiện, phê duyệt, chịu trách nhiệm hoặc nhận kết quả của từng bước?
-3. **Ngôn ngữ miền:** Người trong nghiệp vụ dùng những khái niệm, trạng thái và quy tắc nào, và mỗi khái niệm có ý nghĩa chính xác ở đâu?
+1. **Processes:** Through which steps, decisions, and exceptions is a business outcome produced?
+2. **Actors:** Who initiates, executes, approves, bears responsibility for, or receives the result of each step?
+3. **Domain language:** What concepts, states, and rules do domain practitioners use, and where does each concept have an exact meaning?
 
-Ba góc nhìn bổ sung cho nhau. Quy trình cho thấy công việc và điểm chuyển giao; tác nhân cho thấy quyền hạn và trách nhiệm; ngôn ngữ cho thấy mô hình tri thức ẩn sau từng quyết định. Kết quả khảo sát là đầu vào để nhận diện **subdomain**, **bounded context**, chủ sở hữu dữ liệu và các ứng viên ranh giới dịch vụ. Không phải mỗi bước quy trình, mỗi vai trò hay mỗi danh từ đều trở thành một microservice.
+These three perspectives complement one another. Processes reveal work and handoff points; actors reveal authority and accountability; language reveals the knowledge model behind each decision. Survey findings provide inputs for identifying **subdomains**, **bounded contexts**, data owners, and candidate service boundaries. Not every process step, role, or noun should become a microservice.
 
-### 1.1. Phân biệt một số thuật ngữ nền tảng
+### 1.1. Distinguishing Foundational Terms
 
-- **Domain (miền nghiệp vụ):** lĩnh vực vấn đề mà phần mềm phục vụ, chẳng hạn thương mại điện tử, ngân hàng hoặc quản lý vận tải.
-- **Business process (quy trình nghiệp vụ):** chuỗi hoạt động và quyết định hướng tới một kết quả, ví dụ từ khi khách đặt hàng đến khi giao hàng thành công.
-- **Business capability (năng lực nghiệp vụ):** khả năng tương đối bền vững mà tổ chức cần có, ví dụ quản lý đơn hàng, giữ tồn kho, thu tiền hoặc giao vận.
-- **Subdomain (miền con):** phần vấn đề chuyên biệt trong domain, có tri thức và quy tắc riêng. Có thể xem xét phân loại core, supporting hoặc generic subdomain theo giá trị cạnh tranh và đặc tính miền.
-- **Bounded context:** ranh giới mà bên trong đó thuật ngữ, mô hình và quy tắc nghiệp vụ được hiểu nhất quán. Một từ có thể có nghĩa khác khi bước qua ranh giới này.
-- **Microservice:** đơn vị triển khai/vận hành có trách nhiệm nghiệp vụ rõ; có thể triển khai một bounded context hoặc một phần phù hợp của nó, nhưng không có quy tắc bắt buộc ánh xạ một-một.
+- **Domain:** the problem area that the software serves, such as e-commerce, banking, or fleet management.
+- **Business process:** a sequence of activities and decisions aimed at an outcome, such as from when a customer places an order until successful delivery.
+- **Business capability:** a relatively enduring ability an organization needs, such as order management, inventory reservation, payment collection, or shipping.
+- **Subdomain:** a specialized problem area within a domain, with distinct knowledge and rules. It can be classified as a core, supporting, or generic subdomain depending on competitive value and domain characteristics.
+- **Bounded context:** a boundary within which domain terms, models, and business rules are understood consistently. A word can carry a different meaning when crossing this boundary.
+- **Microservice:** a deployment/operational unit with clear business responsibility; it may implement one bounded context or an appropriate portion of it, with no mandatory one-to-one mapping rule.
 
-Các khái niệm thuộc những mức trừu tượng khác nhau. Quy trình thường **đi xuyên qua nhiều năng lực**; bounded context xác định nơi mô hình có ý nghĩa; service là một lựa chọn triển khai. Cần giữ sự phân biệt này khi khảo sát.
+These concepts sit at different levels of abstraction. A process often **cuts across multiple capabilities**; a bounded context defines where a model has meaning; a service is a deployment choice. Keep this distinction clear during discovery.
 
-## 2. Xác định phạm vi khảo sát và câu hỏi cần giải quyết
+## 2. Defining Survey Scope and Questions to Resolve
 
-Một buổi khảo sát hiệu quả bắt đầu từ **kết quả nghiệp vụ cụ thể**, thay vì câu hỏi “chúng ta nên tách bao nhiêu service?”. Ví dụ:
+An effective survey starts with a **concrete business outcome**, rather than the question "how many services should we split into?". For example:
 
-> Tìm hiểu quy trình đặt hàng và xử lý thanh toán từ khi khách xác nhận giỏ hàng đến khi đơn được chấp nhận hoặc hủy, bao gồm giữ hàng, thanh toán thất bại và hết hạn giữ hàng.
+> Understand the order placement and payment processing workflow from the moment the customer confirms the cart until the order is accepted or cancelled, including inventory reservation, payment failure, and reservation expiration.
 
-Phạm vi này có điểm bắt đầu, kết thúc và những tình huống cần quan sát. Nó có thể mở rộng khi phát hiện phụ thuộc quan trọng, nhưng phải ghi rõ giới hạn để buổi làm việc không biến thành thảo luận toàn bộ doanh nghiệp.
+This scope has a starting point, an ending point, and scenarios to observe. It can expand when major dependencies surface, but boundaries must be written down so the session does not turn into a discussion about the entire enterprise.
 
-### 2.1. Đầu vào nên thu thập
+### 2.1. Inputs to Gather
 
-- Mục tiêu nghiệp vụ, kết quả mong đợi và các chỉ số như thời gian xử lý, tỉ lệ thành công, lỗi đơn hàng hoặc tỉ lệ hoàn tiền.
-- Nhóm người tham gia: chuyên gia nghiệp vụ, người vận hành trực tiếp, product owner, hỗ trợ khách hàng, kỹ thuật và đại diện các hệ thống tích hợp.
-- Tài liệu hiện có: quy trình vận hành, chính sách kinh doanh, hợp đồng đối tác, form nhập liệu, báo cáo, hướng dẫn xử lý sự cố và mẫu giao dịch thực.
-- Dữ liệu tình huống: hồ sơ mẫu thành công, thất bại, hủy, trễ, sửa hoặc phát sinh tranh chấp.
-- Các ràng buộc: thời gian phản hồi, pháp lý, phân quyền, giờ làm việc, điều kiện phê duyệt, phụ thuộc đối tác và yêu cầu kiểm toán.
+- Business objectives, expected outcomes, and metrics such as processing time, success rate, order failure rate, or refund rate.
+- Participants: domain experts, front-line operators, product owners, customer support, engineers, and representatives of integrated systems.
+- Existing documentation: operating procedures, business policies, partner contracts, input forms, reports, incident runbooks, and real transaction samples.
+- Case data: sample records of successful, failed, cancelled, delayed, amended, or disputed cases.
+- Constraints: response times, regulations, authorization rules, operating hours, approval thresholds, partner dependencies, and audit requirements.
 
-Tài liệu và phần mềm hiện hành hữu ích nhưng có thể phản ánh **cách đang triển khai**, không phải cách nghiệp vụ thật sự nên vận hành. Luôn hỏi điều gì là quy tắc bắt buộc, điều gì là cách làm tạm thời và điều gì chỉ tồn tại vì hạn chế của hệ thống cũ.
+Existing documentation and software are useful, but may reflect **how it is currently implemented**, not how the business truly ought to operate. Always ask what is a mandatory rule, what is a temporary workaround, and what only exists due to legacy system limitations.
 
-### 2.2. Khảo sát cả hiện tại và mục tiêu
+### 2.2. Surveying Both Current State and Target State
 
-Cần phân biệt:
+Distinguish between:
 
-- **As-is:** thực tế người dùng và hệ thống đang làm gì, kể cả thao tác thủ công và đường vòng khi lỗi.
-- **To-be:** điều doanh nghiệp muốn thay đổi hoặc tối ưu.
-- **Domain invariant:** quy tắc phải luôn được giữ, dù thao tác hay giao diện thay đổi.
-- **Implementation constraint:** giới hạn kỹ thuật/hạ tầng hiện tại, có thể thay đổi trong tương lai.
+- **As-is:** what users and systems actually do today, including manual steps and workarounds when errors happen.
+- **To-be:** what the business wants to change or optimize.
+- **Domain invariant:** a rule that must always hold, even if workflows or UIs change.
+- **Implementation constraint:** current technical/infrastructure limitations that may change in the future.
 
-Ví dụ: “Nhân viên kế toán đang tải CSV rồi đánh dấu đơn đã thanh toán” là cách vận hành hiện tại. “Không xác nhận đã thu tiền nếu chưa có chứng cứ thanh toán hợp lệ” mới là bất biến nghiệp vụ đáng giữ khi thiết kế hệ thống mới.
+For example: "Accounting staff downloads a CSV and then marks orders as paid" is a current operational procedure. "Do not confirm payment collected without valid payment evidence" is the domain invariant worth preserving when designing the new system.
 
-## 3. Khảo sát tác nhân: nhận diện vai trò, quyền hạn và trách nhiệm
+## 3. Surveying Actors: Identifying Roles, Authority, and Accountability
 
-**Tác nhân (actor)** là người, nhóm vai trò, hệ thống bên ngoài hoặc tác nhân tự động tương tác với quy trình để tạo ra hành động, quyết định hay thông tin. Tác nhân không đồng nghĩa với tài khoản người dùng, phòng ban hay tên một service.
+An **actor** is a person, role group, external system, or automated agent that interacts with a process to trigger an action, decision, or piece of information. An actor is not synonymous with a user account, department, or service name.
 
-Một người có thể đóng nhiều vai trò; một vai trò có thể được thực hiện bởi nhiều người; một hệ thống có thể đại diện cho nhiều bên nghiệp vụ khác nhau.
+One person may play multiple roles; one role may be fulfilled by multiple people; one system may represent multiple business parties.
 
-### 3.1. Các loại tác nhân thường gặp
+### 3.1. Common Types of Actors
 
-| Loại tác nhân | Ví dụ trong bán hàng | Điều cần khảo sát |
+| Actor type | Example in e-commerce | What to survey |
 | --- | --- | --- |
-| Người khởi xướng | Khách hàng đặt mua | Mục tiêu, dữ liệu cung cấp, quyền hủy/sửa |
-| Người thực hiện nghiệp vụ | Nhân viên kho, nhân viên giao hàng | Thao tác thực tế, quyền quyết định, quy tắc kiểm tra |
-| Người phê duyệt | Quản lý duyệt hoàn tiền giá trị lớn | Điều kiện phê duyệt, bằng chứng, vết kiểm toán |
-| Người giám sát | Nhân viên chăm sóc khách hàng | Thông tin cần xem, hành động được phép thực hiện |
-| Hệ thống đối tác | Cổng thanh toán, đơn vị vận chuyển | Hợp đồng, độ tin cậy, độ trễ, thông báo bất đồng bộ |
-| Tác nhân tự động | Job hết hạn giữ hàng, bộ phát hiện gian lận | Điều kiện kích hoạt, thời gian, khả năng chạy lặp |
-| Tác nhân nhận kết quả | Khách nhận thông báo, hệ thống báo cáo | Dữ liệu cần nhận, thời điểm và mức cập nhật cho phép |
+| Initiator | Customer placing an order | Goals, data provided, rights to cancel/edit |
+| Business executor | Warehouse staff, delivery courier | Actual actions, decision authority, verification rules |
+| Approver | Manager approving high-value refunds | Approval criteria, evidence, audit trail |
+| Supervisor / monitor | Customer support agent | Information needed to view, permitted actions |
+| Partner system | Payment gateway, shipping carrier | Contracts, reliability, latency, asynchronous notifications |
+| Automated agent | Reservation expiry job, fraud detector | Trigger conditions, timing, repeatability |
+| Outcome recipient | Customer receiving notifications, reporting system | Data needed, timing, allowed staleness |
 
-Với mỗi tác nhân, ghi rõ **điều họ muốn đạt được**, **hành động được phép**, **dữ liệu họ cung cấp/tiêu thụ**, **quyết định họ có quyền đưa ra** và **ai chịu trách nhiệm cuối cùng**. Các câu hỏi này thường bộc lộ những ranh giới bảo mật và quyền sở hữu nghiệp vụ quan trọng.
+For each actor, document **what they want to achieve**, **permitted actions**, **data they supply/consume**, **decisions they have authority to make**, and **who holds final accountability**. These questions often expose critical security and business ownership boundaries.
 
-### 3.2. Vai trò nghiệp vụ và quyền truy cập là hai lớp khác nhau
+### 3.2. Business Roles and Access Permissions Are Two Different Layers
 
-“Nhân viên hỗ trợ” là một vai trò; “được hoàn tiền tới một hạn mức nhất định” là một chính sách quyền hạn. Không suy luận toàn bộ quyền từ tên vai trò mà chưa hỏi quy tắc ngoại lệ, ủy quyền, cấp phê duyệt và tình huống khẩn cấp.
+"Support agent" is a role; "permitted to issue refunds up to a given threshold" is an authorization policy. Do not infer full permissions from a role title without asking about exception rules, delegation, approval tiers, and emergency scenarios.
 
-Ví dụ, bộ phận chăm sóc khách hàng có thể **khởi tạo yêu cầu hoàn tiền**, nhưng chỉ Payment/Refund domain mới thực hiện quy tắc xác định số tiền hoàn được phép và ghi nhận giao dịch. Người quản lý có thể phê duyệt ngoại lệ; việc phê duyệt đó nên có dấu vết và trạng thái nghiệp vụ riêng.
+For example, customer support may **initiate a refund request**, while only the Payment/Refund domain executes the rules determining the allowed refund amount and records the transaction. A manager may approve exceptions; that approval should carry its own audit trail and business state.
 
-### 3.3. Bảng tác nhân minh họa
+### 3.3. Illustrative Actor Table
 
-| Tác nhân | Kích hoạt hoặc tham gia | Quyền quyết định quan trọng | Kết quả quan tâm |
+| Actor | Triggers or participates in | Key decision authority | Outcome of interest |
 | --- | --- | --- | --- |
-| Khách hàng | Đặt, theo dõi, hủy đơn | Chấp nhận giá, địa chỉ và phương thức thanh toán | Đơn hợp lệ, thông tin trạng thái rõ |
-| Nhân viên kho | Xử lý yêu cầu xuất/giữ hàng | Xác nhận tình trạng hàng vật lý trong phạm vi được giao | Độ chính xác tồn kho |
-| Payment provider | Xử lý hoặc thông báo kết quả giao dịch | Chấp nhận/từ chối giao dịch theo hợp đồng đối tác | Trạng thái thanh toán có chứng cứ |
-| Chăm sóc khách hàng | Tiếp nhận yêu cầu sửa/hủy | Quyết định trong giới hạn chính sách được cấp | Giải quyết vấn đề của khách |
-| Bộ lập lịch | Phát hiện reservation quá hạn | Kích hoạt xử lý theo chính sách hết hạn | Hàng không bị giữ vô thời hạn |
+| Customer | Placing, tracking, cancelling orders | Accepting price, address, and payment method | Valid order, clear status updates |
+| Warehouse staff | Processing pick/reservation requests | Confirming physical stock condition within assigned scope | Inventory accuracy |
+| Payment provider | Processing or notifying transaction results | Approving/declining transactions under partner contract | Evidenced payment state |
+| Customer support | Handling modification/cancellation requests | Deciding within granted policy limits | Resolving customer issue |
+| Scheduler | Detecting expired reservations | Triggering handling per expiration policy | Stock not held indefinitely |
 
-Một bảng như vậy giúp thảo luận quyền hạn, nhưng chưa đủ để chia dịch vụ: cần đối chiếu tiếp các quy trình và mô hình dữ liệu.
+Such a table facilitates discussions about authority, though it is not yet sufficient to split services: processes and data models must also be cross-checked.
 
-## 4. Khảo sát quy trình: từ hành động đến sự kiện nghiệp vụ
+## 4. Surveying Processes: From Actions to Domain Events
 
-Một quy trình là chuỗi **kích hoạt → hoạt động/quyết định → kết quả → chuyển giao hoặc kết thúc**. Người khảo sát cần thấy cả luồng bình thường lẫn luồng bất thường. Quy trình thường dài hơn một giao dịch cơ sở dữ liệu và có thể kéo qua nhiều bounded context.
+A process is a chain of **trigger → activity/decision → outcome → handoff or completion**. Surveyors must capture both the normal flow and exceptional flows. A process typically spans longer than a single database transaction and may cross multiple bounded contexts.
 
-### 4.1. Cấu trúc tối thiểu của một bước quy trình
+### 4.1. Minimum Structure of a Process Step
 
-| Trường khảo sát | Câu hỏi cần trả lời |
+| Survey field | Question to answer |
 | --- | --- |
-| Mục tiêu | Bước này tạo giá trị hoặc loại bỏ rủi ro gì? |
-| Trigger | Sự kiện, yêu cầu hoặc mốc thời gian nào kích hoạt? |
-| Actor | Ai yêu cầu, ai thực hiện, ai được quyết định? |
-| Input | Điều kiện tiên quyết, thông tin và bằng chứng nào cần có? |
-| Command/Action | Ai yêu cầu hệ thống làm điều gì? |
-| Policy/Invariant | Quy tắc nào cho phép, từ chối hoặc thay đổi kết quả? |
-| Outcome/Event | Điều gì đã xảy ra và có thể xác nhận được? |
-| Owner | Ai giữ dữ liệu và chịu trách nhiệm về kết quả? |
-| Failure/Alternative | Có thể trễ, trùng, lỗi, hủy, hoàn tác hoặc cần phê duyệt không? |
-| Timing | Phải trả kết quả ngay, trong vài phút hay có thể xử lý sau? |
+| Goal | What value does this step create or what risk does it eliminate? |
+| Trigger | Which event, request, or point in time triggers it? |
+| Actor | Who requests, who executes, who decides? |
+| Input | Which preconditions, data, and evidence are required? |
+| Command/Action | Who asks the system to do what? |
+| Policy/Invariant | Which rules allow, reject, or alter the outcome? |
+| Outcome/Event | What has happened and can be confirmed? |
+| Owner | Who holds the data and is accountable for the result? |
+| Failure/Alternative | Can it be delayed, duplicated, fail, cancel, undo, or require approval? |
+| Timing | Must the result return immediately, within minutes, or can it run later? |
 
-Ví dụ, “giữ hàng” có đầu vào là mã đơn và danh sách SKU/số lượng, chính sách kiểm tra tồn khả dụng, kết quả là **Hàng đã được giữ** hoặc **Yêu cầu giữ hàng bị từ chối**. Người sử dụng màn hình đặt hàng không nên tự quyết định tồn kho bằng cách đọc và sửa trực tiếp bảng của kho.
+For instance, "reserve stock" takes an order ID and a list of SKUs/quantities as input, applies the policy checking available stock, and results in **InventoryReserved** or **InventoryReservationRejected**. Someone using the order entry screen should not decide inventory status by directly reading and modifying warehouse tables.
 
-### 4.2. Phân biệt hành động, sự kiện và trạng thái
+### 4.2. Distinguishing Actions, Events, and States
 
-- **Command (lệnh/yêu cầu):** mong muốn thực hiện việc gì, ví dụ **ReserveInventory**, **CapturePayment**, **CancelOrder**. Lệnh có thể thất bại.
-- **Domain event (sự kiện miền):** một sự thật nghiệp vụ đã xảy ra, ví dụ **InventoryReserved**, **PaymentCaptured**, **OrderCancelled**. Đặt tên ở thì quá khứ giúp phân biệt với yêu cầu.
-- **State (trạng thái):** tình trạng đang có của một đối tượng hoặc quy trình, ví dụ **PENDING_PAYMENT**, **RESERVED**, **CANCELLED**.
-- **Policy (chính sách):** quy tắc quyết định phản ứng với sự kiện, ví dụ “sau 15 phút chưa thanh toán thì giải phóng hàng đã giữ”, nếu đây thực sự là quy tắc của doanh nghiệp.
+- **Command:** an intent to perform something, e.g., **ReserveInventory**, **CapturePayment**, **CancelOrder**. A command can fail.
+- **Domain event:** a business fact that has occurred, e.g., **InventoryReserved**, **PaymentCaptured**, **OrderCancelled**. Past-tense naming separates it from a request.
+- **State:** the current condition of an object or process, e.g., **PENDING_PAYMENT**, **RESERVED**, **CANCELLED**.
+- **Policy:** a rule deciding the reaction to an event, e.g., "after 15 minutes without payment, release reserved stock", if this is genuinely a business rule.
 
-Từ “đã thanh toán” đặc biệt cần làm rõ: khách đã bấm thanh toán, cổng thanh toán đã ủy quyền, giao dịch đã thu tiền hay kế toán đã đối soát? Những mốc này có hậu quả nghiệp vụ khác nhau. Khảo sát có giá trị khi phát hiện các chỗ tưởng như “ai cũng hiểu” nhưng đang mang nhiều nghĩa.
+The phrase "paid" requires special clarification: has the customer clicked pay, has the payment gateway authorized it, has the transaction been captured, or has accounting reconciled it? Each milestone carries different business consequences. Discovery adds value when it uncovers places assumed "everyone understands" that actually carry multiple meanings.
 
-### 4.3. Vẽ luồng chính và luồng ngoại lệ
+### 4.3. Mapping Main Flows and Exception Flows
 
-Có thể bắt đầu bằng bản đồ đơn giản:
+You can begin with a simple map:
 
 ~~~text
-Khách đặt hàng
-  -> Kiểm tra đơn hợp lệ?
-      | Không -> Từ chối / yêu cầu sửa
-      | Có
-  -> Yêu cầu giữ hàng
-      | Hết hàng -> Thông báo không thể đáp ứng / kết thúc
-      | Giữ thành công
-  -> Yêu cầu thanh toán
-      | Thành công -> Xác nhận đơn -> Chuyển giao vận
-      | Thất bại -> Hủy hoặc cho phép thử lại -> Giải phóng hàng
-      | Chưa rõ -> Chờ xác minh -> Đối soát / hết hạn
+Customer places order
+  -> Check order validity?
+      | No -> Reject / request correction
+      | Yes
+  -> Request inventory reservation
+      | Out of stock -> Notify cannot fulfill / end
+      | Reserved successfully
+  -> Request payment
+      | Succeeded -> Confirm order -> Hand off to shipping
+      | Failed -> Cancel or allow retry -> Release inventory
+      | Unknown -> Await verification -> Reconcile / expire
 ~~~
 
-Mỗi nhánh phải có chủ thể chịu trách nhiệm, trạng thái rõ và điều kiện kết thúc. Đặc biệt ghi nhận những trường hợp bị bỏ qua khi chỉ hỏi “luồng bình thường”: request lặp, khách đóng trình duyệt, webhook đến trễ, hàng thay đổi giữa hai lần kiểm tra, người vận hành sửa thủ công, đối tác không trả lời, tác vụ chạy lại sau sự cố.
+Every branch must have an accountable party, explicit states, and termination conditions. Pay particular attention to cases often missed when only asking about the "happy path": duplicate requests, customer closing the browser, late webhooks, stock changing between checks, manual operator overrides, unresponsive partners, and tasks re-running after an outage.
 
-### 4.4. Dùng swimlane để nhìn điểm chuyển giao
+### 4.4. Using Swimlanes to Expose Handoff Points
 
-Swimlane đặt từng hoạt động trong làn của một actor hoặc năng lực nghiệp vụ. Nó làm lộ các **handoff**: ai chuyển giao cho ai, thông tin nào được chuyển, thời gian chờ và trách nhiệm xử lý lỗi. Khi một bước cần người thứ hai phê duyệt hoặc một hệ thống đối tác xác nhận, điểm chuyển giao thường đáng xem xét như hợp đồng giao tiếp hoặc ranh giới quyền hạn.
+Swimlanes place each activity inside the lane of an actor or business capability. They expose **handoffs**: who hands off to whom, what information passes across, wait times, and error-handling responsibility. Whenever a step requires a second person's approval or confirmation from a partner system, that handoff is often worth examining as a communication contract or authority boundary.
 
-Không diễn giải “mỗi làn = một microservice”. Làn thể hiện trách nhiệm ở cấp đang khảo sát. Một phòng ban có thể vận hành nhiều năng lực; một năng lực có thể có nhiều tác nhân; và một quy trình xuyên nhiều làn có thể vẫn chạy trong một hệ thống triển khai chung.
+Do not interpret "one lane = one microservice". Lanes depict responsibilities at the level being surveyed. One department may operate multiple capabilities; one capability may involve multiple actors; and a process spanning multiple lanes may still execute within a single deployable system.
 
-## 5. Khai thác tri thức miền từ chuyên gia và người vận hành
+## 5. Eliciting Domain Knowledge from Experts and Operators
 
-Thông tin quan trọng thường không xuất hiện trong sơ đồ chính thức. Nó nằm trong lời giải thích của nhân viên khi xử lý ngoại lệ, quy tắc ngầm của người duyệt hoặc các trường hợp khách hàng phàn nàn.
+Critical knowledge rarely appears in official diagrams. It lives in how staff explain exception handling, unwritten rules used by approvers, or patterns in customer complaints.
 
-### 5.1. Các nguồn thông tin bổ sung cho nhau
+### 5.1. Complementary Information Sources
 
-**Phỏng vấn có cấu trúc:** hỏi một chuyên gia giải thích một tình huống thực tế từ đầu đến cuối, ai quyết định, căn cứ nào được dùng và kết quả được ghi nhận ở đâu.
+**Structured interviews:** ask a domain expert to walk through a real case end-to-end, who decides, what evidence is used, and where the outcome is recorded.
 
-**Quan sát công việc:** xem trực tiếp thao tác một giao dịch thành công và một giao dịch bất thường. Ghi các bước chuyển ngoài hệ thống như gọi điện, file Excel, email hoặc chờ phê duyệt.
+**Job shadowing / observation:** directly observe how one normal transaction and one abnormal transaction are handled. Note off-system steps such as phone calls, Excel spreadsheets, emails, or waiting for approvals.
 
-**Phân tích tài liệu và dữ liệu:** so sánh quy định chính thức với log giao dịch, báo cáo thống kê, danh sách lỗi và các mẫu ticket hỗ trợ. Những khác biệt phải được mang trở lại trao đổi với chuyên gia.
+**Document and data analysis:** compare official policies against transaction logs, summary reports, error lists, and sample support tickets. Discrepancies must be brought back to discuss with domain experts.
 
-**Workshop liên vai trò:** đưa người bán hàng, vận hành, tài chính, sản phẩm và kỹ thuật vào cùng một bàn để thống nhất thuật ngữ và tìm điểm giao nhau giữa quy trình.
+**Cross-role workshops:** bring sales, operations, finance, product, and engineering to the same table to align terminology and locate cross-process intersections.
 
-**Event Storming:** khám phá chuỗi domain event và quyết định nghiệp vụ theo thời gian; phù hợp khi quy trình có nhiều tác nhân, ngoại lệ và sự phụ thuộc giữa các năng lực.
+**Event Storming:** explore timelines of domain events and business decisions; well-suited when processes involve multiple actors, exceptions, and cross-capability dependencies.
 
-Mỗi phương pháp bù cho sự thiếu hụt của phương pháp khác. Chỉ phỏng vấn người quản lý có thể bỏ sót cách nhân viên xử lý khi công cụ không đáp ứng; chỉ đọc code có thể nhầm quy tắc kinh doanh với giới hạn kỹ thuật hiện tại.
+Each method compensates for the blind spots of others. Interviewing managers alone can miss how staff improvise when tools fall short; reading code alone can mistake current technical workarounds for business rules.
 
-### 5.2. Bộ câu hỏi dùng khi phỏng vấn
+### 5.2. Interview Question Sets
 
-Với người thực hiện quy trình:
+For process operators:
 
-1. Điều gì khiến công việc này bắt đầu? Ai thông báo cho bạn?
-2. Một trường hợp gần đây diễn ra chính xác như thế nào?
-3. Bạn cần thông tin nào trước khi có thể quyết định?
-4. Khi nào bạn từ chối yêu cầu hoặc chuyển cho người khác?
-5. Trường hợp nào khó nhất, mất nhiều thời gian nhất hoặc phải xử lý thủ công?
-6. Nếu đối tác/hệ thống trả lời chậm hoặc hai người thao tác cùng lúc thì sao?
-7. Khi nào coi công việc hoàn thành? Ai xác nhận điều đó?
-8. Những từ nào người mới thường hiểu nhầm?
+1. What triggers this work? Who notifies you?
+2. How did a recent case unfold step by step?
+3. What information do you need before making a decision?
+4. When do you reject a request or escalate it to someone else?
+5. Which cases are hardest, take the longest, or require manual intervention?
+6. What happens if a partner/system responds slowly or two people act simultaneously?
+7. When is the work considered done? Who confirms that?
+8. Which terms do newcomers commonly misunderstand?
 
-Với người chịu trách nhiệm nghiệp vụ:
+For business owners:
 
-1. Quy tắc nào tuyệt đối không được vi phạm?
-2. Quy tắc nào thay đổi thường xuyên theo chiến dịch, sản phẩm hay thị trường?
-3. Điều kiện nào cần phê duyệt và ai có quyền phê duyệt?
-4. Hậu quả của việc làm sai, làm trễ hoặc thực hiện hai lần là gì?
-5. Cần bằng chứng gì để kiểm toán, đối soát hoặc giải quyết tranh chấp?
-6. Công việc nào làm nên lợi thế của doanh nghiệp, công việc nào có thể chuẩn hóa?
+1. Which rules must never be violated?
+2. Which rules change frequently by campaign, product, or market?
+3. What conditions require approval, and who has approval authority?
+4. What is the consequence of doing something wrong, late, or twice?
+5. What evidence is required for auditing, reconciliation, or dispute resolution?
+6. Which activities create competitive advantage, and which can be standardized?
 
-Với đội kỹ thuật và tích hợp:
+For engineering and integration teams:
 
-1. Hiện tại hệ thống nào là nguồn sự thật của từng dữ liệu quan trọng?
-2. Có ai truy cập trực tiếp database hay sử dụng file export của hệ thống khác?
-3. Những thay đổi nào thường buộc nhiều đội phát hành đồng thời?
-4. Hợp đồng tích hợp có bảo đảm thứ tự, thời điểm, duy nhất hay chỉ giao ít nhất một lần?
-5. Có trạng thái tạm thời, cơ chế thử lại và cách khôi phục sau sự cố không?
+1. Which system is currently the source of truth for each key piece of data?
+2. Does anyone access another system's database directly or rely on exported files?
+3. Which changes typically force multiple teams to release simultaneously?
+4. Do integration contracts guarantee ordering, timing, uniqueness, or only at-least-once delivery?
+5. Are there intermediate states, retry mechanisms, and post-incident recovery procedures?
 
-Ghi câu trả lời gắn với **tình huống và nguồn thông tin**. Khi hai người đưa ra hai cách hiểu khác nhau, đó là phát hiện cần làm rõ, không phải lỗi phải xóa bỏ ngay khỏi bản khảo sát.
+Record answers tied to **specific scenarios and sources**. When two people offer different interpretations, treat it as a finding to clarify, not a discrepancy to scrub from survey notes.
 
-## 6. Ngôn ngữ của miền: xây dựng Ubiquitous Language
+## 6. Domain Language: Building a Ubiquitous Language
 
-**Ubiquitous Language** là bộ thuật ngữ nghiệp vụ được chuyên gia miền và đội xây dựng phần mềm cùng sử dụng khi thảo luận, mô hình hóa, viết ví dụ và thiết kế giao diện. Mục đích là tránh tình trạng một từ có nhiều nghĩa không được nhận diện, hoặc cùng một khái niệm bị gọi bằng các tên khác nhau.
+**Ubiquitous Language** is the set of business terms shared by domain experts and software builders when discussing, modeling, writing examples, and designing interfaces. Its purpose is to prevent unrecognized ambiguity where one word has multiple meanings, or one concept goes by multiple names.
 
-Ngôn ngữ chung không bắt buộc toàn doanh nghiệp dùng **một mô hình dữ liệu toàn cục**. Trong DDD, một thuật ngữ có thể khác nhau hợp lệ giữa các bounded context. Điều cần có là định nghĩa chính xác **bên trong từng bối cảnh**, cùng cách chuyển đổi ý nghĩa khi đi qua bối cảnh khác.
+A shared language does not force the entire enterprise into **one global data model**. In DDD, a term may legitimately differ across bounded contexts. What is needed is a precise definition **inside each context**, along with explicit translation rules when crossing into another context.
 
-### 6.1. Ghi thuật ngữ theo tình huống
+### 6.1. Recording Terminology by Scenario
 
-| Thuật ngữ | Định nghĩa cần xác minh | Ví dụ câu hỏi làm rõ |
+| Term | Definition to verify | Example clarifying questions |
 | --- | --- | --- |
-| Đơn hàng | Yêu cầu mua đã được ghi nhận; trạng thái và hiệu lực do nghiệp vụ quy định | Có đơn trước khi thanh toán không? |
-| Giữ hàng | Tạm dành một lượng tồn cho yêu cầu cụ thể | Giữ bao lâu? Có gia hạn không? |
-| Hàng khả dụng | Số lượng có thể cam kết theo chính sách kho | Có trừ hàng đang được giữ? |
-| Thanh toán thành công | Một mốc xử lý giao dịch theo quy tắc Payment | Thành công nghĩa là ủy quyền, thu tiền hay đối soát? |
-| Hủy đơn | Kết thúc hoặc đảo một yêu cầu mua | Sau khi giao cho vận chuyển còn “hủy” được không? |
-| Hoàn tiền | Trả lại một phần/toàn bộ số tiền đã thu | Trả tiền thành công có đồng nghĩa hoàn tất yêu cầu đổi trả? |
+| Order | A recorded purchase request; status and validity governed by business rules | Does an order exist before payment? |
+| Stock reservation | Temporarily setting aside stock for a specific request | How long is it held? Can it be extended? |
+| Available stock | Quantity that can be committed under warehouse policy | Does it subtract stock currently reserved? |
+| Payment succeeded | A transaction milestone under Payment rules | Does success mean authorized, captured, or settled? |
+| Cancel order | Terminating or reversing a purchase request | Can it still be "cancelled" after handoff to shipping? |
+| Refund | Returning part or all of a captured amount | Does refund completion mean the return request is closed? |
 
-Bảng trên là ví dụ những câu hỏi cần hỏi, không phải định nghĩa mặc định áp dụng cho mọi doanh nghiệp.
+This table illustrates questions to ask, not default definitions applicable to every business.
 
-### 6.2. Mỗi thuật ngữ nên có hồ sơ ngắn
+### 6.2. Keeping a Short Profile per Term
 
-Với những khái niệm quan trọng, ghi:
+For key concepts, record:
 
-- **Tên chính thức và tên thường gọi:** có thể có thuật ngữ tiếng Việt/tiếng Anh cùng ý nghĩa.
-- **Bối cảnh sử dụng:** nhóm nào dùng, trong bước quy trình nào.
-- **Định nghĩa và ví dụ:** một trường hợp thuộc khái niệm, một trường hợp không thuộc.
-- **Trạng thái và chuyển trạng thái:** đặc biệt với đơn hàng, thanh toán, hoàn tiền và giữ tồn.
-- **Quy tắc/bất biến liên quan:** điều kiện nào phải đúng trước/sau thay đổi.
-- **Nguồn sự thật:** ai có quyền xác nhận hoặc thay đổi giá trị.
-- **Thuật ngữ dễ nhầm:** những từ trông tương tự nhưng khác nghĩa ở bối cảnh khác.
+- **Official name and common aliases:** including bilingual or local/English equivalents if used interchangeably.
+- **Usage context:** which team uses it and in which process step.
+- **Definition and examples:** one case that fits the concept and one counterexample.
+- **States and transitions:** especially for orders, payments, refunds, and inventory holds.
+- **Related rules/invariants:** conditions that must hold before/after state changes.
+- **Source of truth:** who has authority to confirm or mutate the value.
+- **Easily confused terms:** similar-looking words with different meanings in another context.
 
-Ví dụ, **Đơn đã xác nhận** trong Order Context có thể nghĩa là người bán đồng ý đáp ứng yêu cầu, còn **Giao dịch đã xác nhận** trong Payment Context là một trạng thái của tiền. Nếu hệ thống dùng một enum chung **CONFIRMED** cho cả hai mà không ghi rõ ngữ cảnh, đội ngũ dễ thiết kế API và báo cáo sai.
+For example, **Confirmed Order** in the Order Context may mean the seller agrees to fulfill the request, whereas **Confirmed Transaction** in the Payment Context represents a monetary state. If a system shares a single **CONFIRMED** enum for both without specifying context, teams easily misdesign APIs and reports.
 
-### 6.3. Nhận diện ngôn ngữ khác nhau giữa các context
+### 6.3. Recognizing Divergent Language Across Contexts
 
-Cùng từ “khách hàng” có thể mang các khía cạnh khác nhau:
+The same word "customer" can take on distinct aspects:
 
-- Trong **Sales/Order**, khách hàng là chủ thể đặt mua, có địa chỉ liên hệ và lịch sử đơn.
-- Trong **Billing**, khách hàng có thể là bên chịu trách nhiệm thanh toán, với thông tin xuất hóa đơn.
-- Trong **Support**, khách hàng là người yêu cầu hỗ trợ, với quyền xác minh và lịch sử tương tác.
+- In **Sales/Order**, the customer is the purchasing party with contact details and order history.
+- In **Billing**, the customer may be the party liable for payment, with invoicing details.
+- In **Support**, the customer is the requester seeking help, with verification status and interaction history.
 
-Không nên gộp mọi nghĩa vào một đối tượng **Customer** khổng lồ rồi bắt tất cả service cập nhật cùng schema. Mỗi bounded context có thể sở hữu mô hình phù hợp với mục đích riêng; khi giao tiếp, phải chỉ rõ định danh và ý nghĩa của dữ liệu truyền qua hợp đồng.
+Do not cram every meaning into one giant **Customer** object and force all services to update the same schema. Each bounded context can own a model tailored to its purpose; when communicating, specify the identifiers and exact semantics of data crossing contracts.
 
-### 6.4. Dùng ngôn ngữ miền trong ví dụ và hợp đồng
+### 6.4. Using Domain Language in Examples and Contracts
 
-Tên use case, event và endpoint nên thể hiện **hành vi nghiệp vụ** thay vì chỉ công việc CRUD. Ví dụ:
+Use case, event, and endpoint names should express **business behavior** rather than mere CRUD operations. For example:
 
-- **ReserveInventory** diễn tả ý định giữ hàng; **InventoryReserved** cho biết việc đó đã xảy ra.
-- **RequestRefund** khác với **RefundApproved**, **RefundSubmitted** hoặc **RefundSettled**.
-- **CancelOrder** là một yêu cầu có thể bị từ chối nếu đơn đã vượt mốc cho phép; **OrderCancelled** là kết quả được xác nhận.
+- **ReserveInventory** expresses the intent to hold stock; **InventoryReserved** states that it happened.
+- **RequestRefund** differs from **RefundApproved**, **RefundSubmitted**, or **RefundSettled**.
+- **CancelOrder** is a request that can be rejected if the order has passed an allowed cutoff; **OrderCancelled** is the confirmed outcome.
 
-Thời điểm phát sự kiện và điều kiện khiến nó đúng cần thống nhất. Không phát **PaymentCaptured** chỉ vì đã gửi yêu cầu thu tiền, nếu chưa nhận chứng cứ thu tiền thực sự.
+Event emission timing and truth conditions must be agreed upon. Do not emit **PaymentCaptured** merely because a capture request was sent, before actual capture evidence arrives.
 
-## 7. Workshop Event Storming để khám phá quy trình liên miền
+## 7. Event Storming Workshops to Discover Cross-Domain Processes
 
-Event Storming là cách trực quan hóa những gì xảy ra trong domain bằng cách xếp các sự kiện nghiệp vụ trên một trục thời gian, sau đó tìm tác nhân, lệnh, chính sách và các điểm khó hiểu. Không cần công cụ chuyên biệt; bảng lớn và giấy ghi chú hoặc bảng trực tuyến đều có thể dùng.
+Event Storming visualizes what happens in a domain by placing business events along a timeline, then identifying actors, commands, policies, and hotspots. No specialized tools are required; a long wall with sticky notes or an online whiteboard works equally well.
 
-### 7.1. Cách tiến hành
+### 7.1. How to Facilitate
 
-**Bước 1 — Chọn một câu chuyện thực:** ví dụ “khách đặt hàng hai sản phẩm, thanh toán thành công và hàng được giao”; thống nhất điểm bắt đầu, kết thúc.
+**Step 1 — Pick a real story:** e.g., "a customer orders two products, pays successfully, and receives delivery"; agree on start and end points.
 
-**Bước 2 — Ghi các domain event:** đặt tên cho sự thật đã xảy ra, chẳng hạn **OrderPlaced**, **InventoryReserved**, **PaymentAuthorized**, **OrderConfirmed**, **ShipmentCreated**. Xếp theo thứ tự thời gian; chưa cần quyết định service hay database.
+**Step 2 — Write domain events:** name facts that happened, such as **OrderPlaced**, **InventoryReserved**, **PaymentAuthorized**, **OrderConfirmed**, **ShipmentCreated**. Arrange chronologically; do not decide services or databases yet.
 
-**Bước 3 — Điền khoảng trống:** ai yêu cầu sự kiện xảy ra, bằng lệnh nào, theo quy tắc nào, dựa trên thông tin gì? Đánh dấu những bước chỉ “có thể” xảy ra.
+**Step 3 — Fill in the gaps:** who requested the event, with which command, under which policy, using what information? Mark steps that only "might" happen.
 
-**Bước 4 — Thêm nhánh ngoại lệ:** hết hàng, bị từ chối thanh toán, thanh toán đến trễ, yêu cầu hủy sau khi giữ hàng, hai yêu cầu cạnh tranh một lượng tồn, sự kiện đến trùng.
+**Step 4 — Add exception branches:** out of stock, payment declined, delayed payment, cancellation request after stock hold, concurrent requests competing for the same stock, duplicate events.
 
-**Bước 5 — Xác định điểm quyết định và điểm nóng:** nơi chuyên gia không thống nhất từ ngữ, nơi rủi ro nghiệp vụ cao, nơi phải đồng bộ dữ liệu hoặc chờ hệ thống khác.
+**Step 5 — Identify decision points and hotspots:** where experts disagree on terminology, where business risk is high, where data synchronization or external waits occur.
 
-**Bước 6 — Gom các cụm có mô hình nhất quán:** tìm những nhóm sự kiện, chính sách và dữ liệu có cùng ngôn ngữ/chủ sở hữu; từ đó hình thành ứng viên bounded context.
+**Step 6 — Group clusters with consistent models:** locate groups of events, policies, and data sharing language and ownership; these form candidate bounded contexts.
 
-**Bước 7 — Ghi câu hỏi mở:** ai sẽ xác minh, bằng chứng nào cần lấy và quyết định thiết kế nào đang phụ thuộc câu trả lời.
+**Step 7 — Capture open questions:** who will verify, what evidence is needed, and which design decisions depend on the answer.
 
-### 7.2. Kết quả sơ bộ minh họa
+### 7.2. Illustrative Preliminary Output
 
 ~~~text
-Khách hàng
+Customer
   |
   v
-[Đặt đơn] --OrderPlaced-->
+[Place Order] --OrderPlaced-->
   |
   v
-[Giữ tồn] --InventoryReserved / InventoryReservationRejected-->
+[Reserve Stock] --InventoryReserved / InventoryReservationRejected-->
   |
   v
-[Yêu cầu thanh toán] --PaymentAuthorized / PaymentDeclined-->
+[Request Payment] --PaymentAuthorized / PaymentDeclined-->
   |
   v
-[Xác nhận đơn] --OrderConfirmed-->
+[Confirm Order] --OrderConfirmed-->
   |
   v
-[Tạo yêu cầu giao] --ShipmentRequested-->
+[Request Delivery] --ShipmentRequested-->
 
-Ngoại lệ:
-- ReservationExpired -> giải phóng tồn -> xem xét hủy đơn
-- PaymentDeclined -> cho phép thử lại hoặc hủy
-- PaymentCallbackReceived nhiều lần -> xử lý idempotent
-- ShipmentFailed -> báo lỗi và chuyển quy trình xử lý
+Exceptions:
+- ReservationExpired -> release stock -> evaluate order cancellation
+- PaymentDeclined -> allow retry or cancel
+- PaymentCallbackReceived multiple times -> handle idempotently
+- ShipmentFailed -> report error and route to exception workflow
 ~~~
 
-Đây là bản đồ **sự kiện và tương tác nghiệp vụ**, chưa phải lời khẳng định rằng từng ô chữ trên hình tương ứng với một service. Tên sự kiện, thứ tự và quyền quyết định cần được xác minh qua tình huống thực tế.
+This is a map of **business events and interactions**, not a claim that every box corresponds to a service. Event names, ordering, and decision authority must be validated against real cases.
 
-### 7.3. Những điều nên ghi lại trong workshop
+### 7.3. What to Capture During the Workshop
 
-- **Điểm chưa thống nhất:** hai nhóm hiểu khác nhau về “đơn hoàn tất”.
-- **Hotspot rủi ro:** có thể thu tiền nhưng chưa ghi nhận đơn vì callback trễ.
-- **Quy tắc chưa rõ:** giữ hàng bao lâu và ai được gia hạn?
-- **Tích hợp bên ngoài:** cổng thanh toán không bảo đảm phản hồi ngay.
-- **Điểm nhất quán mạnh:** hai giao dịch cùng cố giữ đơn vị hàng cuối cùng.
-- **Phụ thuộc thời gian:** sau bao lâu hệ thống phải đối soát?
-- **Cơ hội tách trách nhiệm:** Payment có quy tắc và dữ liệu riêng biệt với Order.
+- **Disagreements:** two teams interpret "completed order" differently.
+- **Risk hotspots:** money could be captured without recording the order due to a late callback.
+- **Unclear rules:** how long is stock held and who can extend the hold?
+- **External integrations:** the payment gateway does not guarantee immediate responses.
+- **Strong consistency points:** two transactions attempting to reserve the last unit in stock.
+- **Time dependencies:** after how long must the system reconcile?
+- **Separation opportunities:** Payment has distinct rules and data from Order.
 
-Không bỏ qua câu hỏi khó để tạo ra sơ đồ “đẹp”. Chính các mâu thuẫn thường là nơi cần ranh giới ngôn ngữ hoặc quy tắc mới.
+Do not gloss over hard questions just to produce a "clean" diagram. Conflicts are precisely where new language boundaries or explicit rules are needed.
 
-## 8. Ví dụ xuyên suốt: khảo sát quy trình đặt hàng trực tuyến
+## 8. End-to-End Example: Surveying an Online Ordering Process
 
-Giả sử doanh nghiệp bán hàng đang có một ứng dụng lớn xử lý đặt hàng, quản lý kho, thanh toán và giao hàng. Mục tiêu là hiểu nghiệp vụ để xem phần nào có thể tự chủ hơn, chứ chưa quyết định số lượng microservice.
+Suppose a retail company operates a large application handling ordering, inventory, payments, and shipping. The goal is to understand the domain to identify which parts can operate more autonomously, without yet deciding microservice count.
 
-### 8.1. Xác định câu chuyện và tác nhân
+### 8.1. Defining the Story and Actors
 
-**Tình huống chính:** khách chọn sản phẩm, xác nhận địa chỉ, đặt hàng, hệ thống giữ tồn, thu tiền và chuyển giao hàng.
+**Main scenario:** a customer selects products, confirms the address, places an order, the system reserves stock, collects payment, and hands off to shipping.
 
-**Tác nhân liên quan:** khách hàng, nhân viên hỗ trợ, nhân viên kho, bên thanh toán, bên vận chuyển, hệ thống xử lý hết hạn và người quản lý có thẩm quyền xử lý ngoại lệ.
+**Involved actors:** customer, support agent, warehouse staff, payment provider, shipping carrier, expiration scheduler, and a manager authorized to handle exceptions.
 
-**Kết quả mong đợi:** một yêu cầu mua có trạng thái xác thực; tồn kho không bị cam kết vượt khả năng; tiền thu được ghi nhận đúng; đơn đủ điều kiện mới được gửi giao.
+**Expected outcomes:** a purchase request with a verified state; inventory is not over-committed; collected funds are accurately recorded; only eligible orders are dispatched for delivery.
 
-### 8.2. Chuỗi hành vi cần khảo sát
+### 8.2. Sequence of Behaviors to Survey
 
-| Chặng | Actor/yêu cầu | Sự kiện hoặc kết quả có thể xảy ra | Quy tắc cần xác minh |
+| Stage | Actor/request | Possible events or outcomes | Rules to verify |
 | --- | --- | --- | --- |
-| Đặt hàng | Khách gửi yêu cầu | OrderPlaced / OrderRejected | Giá tại thời điểm đặt, địa chỉ, giới hạn mua |
-| Giữ hàng | Quy trình đơn yêu cầu kho | InventoryReserved / ReservationRejected | Số tồn khả dụng, thời hạn giữ, cạnh tranh đồng thời |
-| Thanh toán | Quy trình đơn yêu cầu thanh toán | PaymentAuthorized / PaymentDeclined / Unknown | Chống gửi trùng, xác thực nguồn callback, thời gian chờ |
-| Xác nhận đơn | Quy trình đánh giá các điều kiện | OrderConfirmed | Có cần vừa giữ hàng vừa xác nhận thu tiền? |
-| Chuyển giao | Quy trình yêu cầu giao vận | ShipmentRequested / ShipmentRejected | Hàng đủ điều kiện xuất kho, địa chỉ và thời gian |
-| Hủy/ngoại lệ | Khách, hỗ trợ hoặc job | OrderCancelled / CompensationRequested | Điều kiện hủy, hoàn tiền, giải phóng tồn |
+| Order placement | Customer submits request | OrderPlaced / OrderRejected | Price at placement time, address, purchase limits |
+| Stock reservation | Order flow requests warehouse | InventoryReserved / ReservationRejected | Available stock, hold duration, concurrency contention |
+| Payment | Order flow requests payment | PaymentAuthorized / PaymentDeclined / Unknown | Deduplication, callback authentication, timeout window |
+| Order confirmation | Flow evaluates conditions | OrderConfirmed | Are both stock hold and payment confirmation required? |
+| Handoff | Flow requests shipping | ShipmentRequested / ShipmentRejected | Dispatch eligibility, address, and schedule |
+| Cancel/exception | Customer, support, or job | OrderCancelled / CompensationRequested | Cancellation eligibility, refunds, stock release |
 
-Điều cần giữ là ngôn ngữ và quy tắc do doanh nghiệp xác nhận. Ví dụ, một mô hình có thể cho phép đặt trước khi có hàng, một mô hình khác chỉ chấp nhận đơn nếu đã giữ hàng. Không áp quy trình minh họa thành luật chung.
+What matters is capturing the language and rules confirmed by the business. For example, one model may allow ordering before stock is available, while another accepts orders only after reserving stock. Do not treat an illustrative flow as a universal rule.
 
-### 8.3. Đi sâu vào ngoại lệ để phát hiện ranh giới
+### 8.3. Digging into Exceptions to Uncover Boundaries
 
-**Hai khách mua đơn vị hàng cuối cùng.** Ai có quyền quyết định yêu cầu nào được giữ hàng? Câu trả lời thường nằm tại mô hình tồn kho có quyền cập nhật số lượng khả dụng. Nếu Order tự đọc tồn và tự trừ số lượng, nó đang thực hiện quy tắc của miền kho và dễ gây oversell khi có nhiều yêu cầu song song.
+**Two customers buy the last unit.** Who has authority to decide which request gets the reservation? The answer usually sits in the inventory model holding update authority over available quantities. If Order reads stock and decrements it directly, it is executing warehouse domain logic and risks overselling under concurrent requests.
 
-**Khách bị trừ tiền nhưng Order chưa nhận thông báo.** Payment và Order đang giữ hai loại sự thật khác nhau. Cần khảo sát trạng thái “đang xác minh”, nguyên tắc đối soát và cách xử lý callback đến trễ. Không thể mặc định “không nhận phản hồi = thanh toán thất bại”.
+**Customer is charged, but Order has not received notification.** Payment and Order hold two different kinds of truth. You must survey the "verifying" state, reconciliation rules, and handling of delayed callbacks. You cannot assume "no response received = payment failed".
 
-**Khách hủy trong thời gian đang giao.** “Hủy đơn” có thể khác “yêu cầu hoàn hàng”. Cần hỏi điểm nào không thể đảo trực tiếp thao tác giao hàng, ai có quyền cho phép hoàn, ai ra quyết định hoàn tiền. Tình huống này có thể làm lộ bối cảnh **Return/Refund** riêng so với trạng thái Order.
+**Customer cancels while in transit.** "Cancel order" may differ from "return request". Ask at what point shipping can no longer be directly reversed, who authorizes returns, and who decides refunds. This scenario may reveal a separate **Return/Refund** context distinct from Order status.
 
-**Webhook gửi lại.** Nếu nhà cung cấp thanh toán giao cùng thông báo nhiều lần, hệ thống phải nhận diện giao dịch trùng và không cộng tiền hoặc xác nhận đơn nhiều lần. Chính sách idempotency là một phần nghĩa vụ nghiệp vụ và tích hợp, cần ghi rõ.
+**Duplicate webhooks.** If a payment provider delivers the same notification multiple times, the system must recognize duplicate transactions and avoid crediting payment or confirming the order repeatedly. An idempotency policy is part of business and integration obligations and must be documented.
 
-**Giữ hàng đã hết hạn nhưng thanh toán vừa hoàn tất.** Không đủ để vẽ đường thẳng “giữ hàng rồi thanh toán”. Cần xác định chính sách ưu tiên, người chịu trách nhiệm đối soát và các hành động bù nếu không thể xác nhận đơn.
+**Reservation expired just as payment completed.** Drawing a straight line "reserve stock then pay" is insufficient. Define priority policies, reconciliation owners, and compensating actions when the order cannot be confirmed.
 
-Các tình huống bất thường thường tiết lộ **ai là chủ sở hữu sự thật** rõ hơn luồng bình thường.
+Abnormal scenarios often expose **who owns the truth** more clearly than normal flows.
 
-### 8.4. Thuật ngữ nảy sinh trong tình huống
+### 8.4. Terms Emerging from the Scenario
 
-| Khái niệm | Nơi xuất hiện | Phân biệt cần làm rõ |
+| Concept | Where it appears | Distinction to clarify |
 | --- | --- | --- |
-| Order | Xác lập ý định mua và vòng đời đơn | Khác giao dịch thu tiền |
-| Reservation | Ghi nhận phần tồn tạm dành cho một yêu cầu | Khác xuất hàng vật lý |
-| Available Stock | Số lượng có thể nhận cam kết theo chính sách | Khác số tồn thực tế trên kệ |
-| Payment Attempt | Một lần thử thanh toán | Khác payment cuối cùng của đơn |
-| Settlement | Hoàn tất một mốc đối soát/chuyển tiền theo đối tác | Khác xác nhận yêu cầu thanh toán |
-| Shipment | Nghiệp vụ giao vận | Khác trạng thái đơn tổng hợp |
-| Refund | Giao dịch trả lại tiền | Khác việc khách trả hàng vật lý |
+| Order | Establishing purchase intent and order lifecycle | Distinct from payment collection transactions |
+| Reservation | Recording stock temporarily allocated to a request | Distinct from physical goods issue |
+| Available Stock | Quantity commitable under policy | Distinct from physical shelf count |
+| Payment Attempt | A single attempt to pay | Distinct from the final payment of an order |
+| Settlement | Completing a reconciliation/payout milestone per partner | Distinct from payment request authorization |
+| Shipment | Delivery operations | Distinct from overall order status |
+| Refund | Transaction returning money | Distinct from physical customer goods return |
 
-Sau khi thống nhất từ ngữ, có thể dùng chúng trong use case, event và tài liệu API; từng context vẫn có quyền dùng mô hình phù hợp của mình.
+Once terms are aligned, they can be used across use cases, events, and API documentation; each context retains the right to use its own tailored model.
 
-### 8.5. Phác thảo ứng viên bounded context
+### 8.5. Sketching Candidate Bounded Contexts
 
-Từ quy trình và ngôn ngữ trên, có thể nêu các ứng viên ban đầu:
+From the process and language above, initial candidates can be outlined:
 
-- **Order Context:** ý định mua, dòng hàng đã đặt, điều kiện xác nhận và vòng đời đơn.
-- **Inventory Context:** tồn khả dụng, giữ hàng, giải phóng tồn, chính sách giới hạn cam kết.
-- **Payment Context:** lần thử, giao dịch, trạng thái thanh toán và đối soát kết quả.
-- **Shipping Context:** lệnh giao, vận đơn và trạng thái vận chuyển.
-- **Return/Refund Context (cần khảo sát thêm):** yêu cầu trả hàng, điều kiện chấp nhận, xử lý hoàn tiền tùy quy mô nghiệp vụ.
+- **Order Context:** purchase intent, ordered line items, confirmation criteria, and order lifecycle.
+- **Inventory Context:** available stock, reservations, stock release, and commitment-limit policies.
+- **Payment Context:** payment attempts, transactions, payment states, and result reconciliation.
+- **Shipping Context:** delivery orders, waybills, and transit statuses.
+- **Return/Refund Context (needs further survey):** return requests, acceptance criteria, and refund processing depending on business scale.
 
-Đây chỉ là **giả thuyết ranh giới** cần tiếp tục kiểm chứng bằng mức độ nhất quán nghiệp vụ, tần suất thay đổi, ownership và chi phí vận hành. Một tổ chức nhỏ có thể giữ các context này trong cùng một modular monolith; tổ chức khác có thể có lý do triển khai một số context thành microservice.
+These are merely **boundary hypotheses** to validate against business consistency needs, change frequency, ownership, and operational cost. A small organization can keep these contexts inside one modular monolith; another organization may have good reasons to deploy some contexts as microservices.
 
-## 9. Từ kết quả khảo sát đến giả thuyết phân rã nghiệp vụ
+## 9. From Survey Findings to Business Decomposition Hypotheses
 
-Sau khi có sơ đồ quy trình, bảng tác nhân và glossary, nhiệm vụ kế tiếp là tìm các cụm có **tính gắn kết nội tại cao** và **phụ thuộc thay đổi ra ngoài thấp**. Không quyết định theo số bảng, số API hoặc số bước trong một quy trình.
+Once you have process diagrams, actor tables, and a glossary, the next task is finding clusters with **high internal cohesion** and **low external change coupling**. Do not decide based on table counts, API counts, or the number of steps in a process.
 
-### 9.1. Dấu hiệu của một ranh giới tốt
+### 9.1. Signs of a Good Boundary
 
-1. **Một nhóm quy tắc cùng thay đổi:** các bất biến và trạng thái có lý do nghiệp vụ để ở gần nhau.
-2. **Ngôn ngữ nhất quán:** cùng thuật ngữ có ý nghĩa ổn định trong ranh giới.
-3. **Quyền sở hữu dữ liệu xác định:** có một nơi có quyền ghi và diễn giải sự thật chính.
-4. **Hợp đồng trao đổi tự nhiên:** bên ngoài có thể yêu cầu năng lực hoặc nhận sự kiện mà không cần biết bảng/nội bộ.
-5. **Trách nhiệm đội ngũ rõ:** có nhóm đủ hiểu miền để phát triển, vận hành và chịu trách nhiệm về kết quả.
-6. **Phù hợp yêu cầu nhất quán:** dữ liệu cần giao dịch cục bộ đặt trong ranh giới hợp lý; tương tác liên miền có cơ chế phối hợp rõ.
-7. **Có giá trị triển khai độc lập:** những thay đổi quan trọng có thể được thực hiện theo nhịp riêng với chi phí chấp nhận được.
+1. **A cohesive rule group changing together:** invariants and states have business reasons to sit close together.
+2. **Consistent language:** the same term has a stable meaning inside the boundary.
+3. **Defined data ownership:** one authoritative place holds write and interpretation rights for the primary truth.
+4. **Natural exchange contracts:** external callers can request capabilities or subscribe to events without knowing internal tables.
+5. **Clear team accountability:** a team has sufficient domain knowledge to build, operate, and own outcomes.
+6. **Alignment with consistency requirements:** data needing local transactions sits inside a sensible boundary; cross-domain interactions have explicit coordination mechanisms.
+7. **Independent deployment value:** important changes can proceed on their own cadence at acceptable cost.
 
-Ví dụ, quy tắc “không giữ quá tồn kho khả dụng” nên nằm cùng nơi quản lý reservation và tồn khả dụng. Nếu mỗi lần thay đổi thuật toán giữ hàng phải thay đổi Order, Checkout và Inventory đồng thời, cần xem lại cách phân quyền quyết định.
+For instance, the rule "do not reserve beyond available stock" should live with reservation and available stock management. If every change to reservation logic requires modifying Order, Checkout, and Inventory simultaneously, revisit how decision authority is allocated.
 
-### 9.2. Context map: làm rõ quan hệ giữa các miền
+### 9.2. Context Map: Clarifying Relationships Between Domains
 
-Khi hai bounded context cần hợp tác, ghi rõ **thông tin nào chuyển qua ranh giới, ai là nguồn sự thật và thuật ngữ được dịch như thế nào**.
+When two bounded contexts must collaborate, specify **what information crosses the boundary, who is the source of truth, and how terms are translated**.
 
-Ví dụ:
+Example:
 
 ~~~text
 Order Context
-  | yêu cầu giữ hàng: orderId, SKU, quantity
+  | request reservation: orderId, SKU, quantity
   v
 Inventory Context
-  | kết quả: reservationId, RESERVED / REJECTED
+  | result: reservationId, RESERVED / REJECTED
   v
 Order Context
 
 Payment Context
-  | thông báo giao dịch: paymentId, orderId, trạng thái đã xác minh
+  | transaction notice: paymentId, orderId, verified status
   v
 Order Context
 ~~~
 
-Order cần biết **kết quả giữ hàng**; không cần ghi cột **available_quantity** của Inventory. Order cần biết **trạng thái thanh toán đủ để quyết định đơn**; không nhất thiết phải giữ toàn bộ mô hình đối soát nội bộ của Payment. Khi các context dùng tên hoặc định dạng khác nhau, có thể có lớp chuyển đổi dữ liệu và thuật ngữ ở ranh giới tích hợp.
+Order needs to know the **reservation outcome**; it does not need to write to Inventory's **available_quantity** column. Order needs to know **payment status sufficient to decide the order**; it does not need to retain Payment's entire internal reconciliation model. When contexts use different names or formats, a data and term translation layer can sit at the integration boundary.
 
-### 9.3. Những điều chưa nên quyết định trong lúc khảo sát
+### 9.3. Decisions to Defer During Discovery
 
-- Số lượng container, tên repository hoặc cấu trúc package cuối cùng.
-- Công nghệ message broker, framework, database engine.
-- Quy tắc “mỗi danh từ = một service” hoặc “mỗi actor = một service”.
-- Việc mọi tác vụ đều phải bất đồng bộ.
-- Mức tách vật lý ngay lập tức khi chưa có nhu cầu deploy độc lập hoặc khả năng vận hành tương ứng.
+- Final container count, repository names, or package structure.
+- Message broker, framework, or database engine choices.
+- Rigid rules like "one noun = one service" or "one actor = one service".
+- Making every task asynchronous.
+- Immediate physical extraction before independent deployment needs or operational readiness exist.
 
-Có thể ghi những yếu tố kỹ thuật như ràng buộc, nhưng không để chúng thay thế việc hiểu domain.
+Technical factors can be noted as constraints, without letting them replace domain understanding.
 
-## 10. Bộ hiện vật nên có sau một vòng khảo sát
+## 10. Artifacts to Produce After a Discovery Cycle
 
-Một vòng khảo sát hữu ích tạo ra những đầu ra giúp người khác kiểm chứng lại lời giải thích, thay vì chỉ giữ hình vẽ không chú giải.
+A useful survey produces outputs that allow others to verify explanations, rather than leaving behind unannotated diagrams.
 
-### 10.1. Bản mô tả phạm vi
+### 10.1. Scope Statement
 
 ~~~text
-Quy trình: Đặt hàng và xác nhận thanh toán
-Bắt đầu: Khách gửi yêu cầu đặt mua
-Kết thúc: Đơn được xác nhận, từ chối hoặc hủy có lý do
-Kết quả nghiệp vụ: Trạng thái đơn đáng tin cậy;
-                   không cam kết tồn vượt khả năng;
-                   thanh toán được đối soát
-Ngoài phạm vi phiên khảo sát: Tối ưu tuyến giao hàng
-Các ngoại lệ cần phân tích: Hết hàng, thanh toán chậm,
-                            callback lặp, hết hạn giữ hàng
+Process: Order placement and payment confirmation
+Start: Customer submits purchase request
+End: Order is confirmed, rejected, or cancelled with reason
+Business outcomes: Reliable order state;
+                   no over-commitment of inventory;
+                   payments are reconciled
+Out of scope for this survey: Delivery route optimization
+Exceptions to analyze: Out of stock, slow payment,
+                       duplicate callbacks, reservation expiry
 ~~~
 
-### 10.2. Bản đồ tác nhân và quyết định
+### 10.2. Actor and Decision Map
 
-Đối với mỗi vai trò, có mô tả công việc, trigger, hành động, quyền phê duyệt, dữ liệu truy cập, kết quả mong đợi và đầu mối xác minh. Đối với hệ thống đối tác, thêm giới hạn giao thức, độ trễ và cách nhận biết kết quả cuối cùng.
+For each role, include job description, triggers, actions, approval authority, data accessed, expected outcomes, and verification contact. For partner systems, add protocol limits, latency, and how final outcomes are determined.
 
-### 10.3. Bản đồ quy trình có nhánh
+### 10.3. Branched Process Map
 
-Sơ đồ hoặc bảng cần chỉ ra trạng thái đầu/cuối, sự kiện, lệnh, người chịu trách nhiệm, quy tắc phân nhánh, đường thất bại, xử lý bù và timeout. Có thể dùng BPMN, swimlane, Event Storming hoặc bảng theo trình tự; công cụ nào thể hiện đủ nghĩa thì dùng công cụ đó.
+Diagrams or tables should show start/end states, events, commands, accountable roles, branching rules, failure paths, compensating actions, and timeouts. Use BPMN, swimlanes, Event Storming, or sequence tables—whichever conveys full meaning clearly.
 
-### 10.4. Glossary theo context
+### 10.4. Context-Scoped Glossary
 
-Mỗi thuật ngữ chính có định nghĩa, ví dụ, chủ sở hữu, trạng thái liên quan và những nghĩa dễ nhầm. Tên gọi chưa thống nhất được đánh dấu kèm câu hỏi và người có quyền chốt định nghĩa; không tự đồng nhất hai nghĩa khi chưa có bằng chứng.
+Each key term has a definition, example, owner, related states, and easily confused meanings. Unresolved terms are marked with open questions and the authority responsible for finalizing the definition; never force two meanings together without evidence.
 
-### 10.5. Sổ quyết định và câu hỏi mở
+### 10.5. Decision Log and Open Questions
 
-Ví dụ:
+Example:
 
-| Vấn đề | Tác động | Người cần xác nhận | Cách xác minh |
+| Issue | Impact | Who needs to confirm | How to verify |
 | --- | --- | --- | --- |
-| Thời hạn giữ hàng | Quy trình hết hạn và xử lý thanh toán trễ | Vận hành kho + sản phẩm | Xem chính sách thực tế, mẫu đơn quá hạn |
-| “Thanh toán thành công” nghĩa gì? | Trạng thái Order và tích hợp Payment | Tài chính + tích hợp thanh toán | Đọc hợp đồng đối tác, trường trạng thái |
-| Ai có quyền hoàn tiền một phần? | Phân quyền và quy tắc Refund | CS + tài chính | Xem quy trình phê duyệt, tình huống thực |
-| Có cho phép đặt vượt tồn? | Ranh giới nhất quán của Inventory | Kinh doanh + kho | Kiểm tra sản phẩm đặt trước và ưu tiên khách |
+| Stock hold duration | Expiry flow and late-payment handling | Warehouse ops + product | Review current policy, sample expired orders |
+| What does "payment succeeded" mean? | Order state and Payment integration | Finance + payments integration | Read partner contracts, status fields |
+| Who can authorize partial refunds? | Authorization and Refund rules | Support + finance | Review approval flows, real cases |
+| Are backorders allowed? | Inventory consistency boundary | Business + warehouse | Check pre-order products and customer priority |
 
-Danh sách này giúp các giả thuyết phân rã có **nguồn gốc từ nhu cầu nghiệp vụ**, tránh biến một suy đoán kỹ thuật thành quy tắc không ai chịu trách nhiệm.
+This log ensures decomposition hypotheses remain **grounded in business needs**, avoiding technical guesses turning into unowned rules.
 
-### 10.6. Bảng ứng viên context và dữ liệu sở hữu
+### 10.6. Candidate Context and Data Ownership Table
 
-| Ứng viên context | Năng lực | Dữ liệu nguồn sự thật | Hợp tác quan trọng |
+| Candidate context | Capability | Source-of-truth data | Key collaborations |
 | --- | --- | --- | --- |
-| Order | Quản lý vòng đời đơn | Order, order line, các quyết định xác nhận/hủy | Inventory, Payment, Shipping |
-| Inventory | Quản lý tồn và reservation | Stock, reservation | Order, Warehouse |
-| Payment | Quản lý giao dịch thanh toán | Payment attempt, transaction, kết quả đối soát | Order, Payment provider |
-| Shipping | Quản lý chuyển giao và vận chuyển | Shipment, tracking state | Order, nhà vận chuyển |
+| Order | Order lifecycle management | Order, order lines, confirm/cancel decisions | Inventory, Payment, Shipping |
+| Inventory | Stock and reservation management | Stock, reservations | Order, Warehouse |
+| Payment | Payment transaction management | Payment attempts, transactions, reconciliation results | Order, Payment provider |
+| Shipping | Handoff and delivery management | Shipments, tracking state | Order, shipping carriers |
 
-Chủ sở hữu xác định theo **ý nghĩa nghiệp vụ và quyền ghi**, không chỉ theo nơi lưu bản sao dữ liệu. Ví dụ Order có thể lưu bản chiếu trạng thái thanh toán để hiển thị, nhưng nguồn sự thật thanh toán thuộc Payment.
+Ownership is determined by **business meaning and write authority**, not merely where cached copies live. For example, Order may store a projection of payment status for display, while Payment owns the payment source of truth.
 
-## 11. Một quy trình khảo sát mẫu cho nhóm thiết kế
+## 11. A Sample Survey Workflow for Design Teams
 
-Có thể tổ chức một chuỗi làm việc ngắn, lặp lại theo từng quy trình có giá trị cao:
+A short, iterative series of sessions can be organized per high-value process:
 
-**Phiên 1 — Xác định tình huống và tác nhân.** Chọn một business outcome rõ, liệt kê ai tham gia, mỗi người muốn gì, thu thập ca thực và quyết định phạm vi.
+**Session 1 — Define scenarios and actors.** Pick a clear business outcome, list participants, what each wants, gather real cases, and agree on scope.
 
-**Phiên 2 — Đi theo luồng thực tế.** Vẽ hành động/sự kiện từ trigger đến kết quả; quan sát nơi phê duyệt, chuyển giao, chờ đợi và xử lý thủ công. Bổ sung các nhánh ngoại lệ.
+**Session 2 — Walk the real flow.** Map actions/events from trigger to outcome; observe approvals, handoffs, waits, and manual steps. Add exception branches.
 
-**Phiên 3 — Làm rõ ngôn ngữ và quy tắc.** Đối chiếu các thuật ngữ gây tranh cãi, xác định trạng thái, bất biến và nguồn sự thật. Viết ví dụ nghiệp vụ có thể kiểm chứng cho từng quy tắc quan trọng.
+**Session 3 — Clarify language and rules.** Cross-check contested terms, determine states, invariants, and sources of truth. Write verifiable business examples for each critical rule.
 
-**Phiên 4 — Gom nhóm và nêu giả thuyết ranh giới.** Tìm các cụm có mô hình và trách nhiệm nhất quán; ghi phụ thuộc, hợp đồng, chỗ cần nhất quán mạnh và chỗ có thể chấp nhận xử lý trễ.
+**Session 4 — Cluster and propose boundary hypotheses.** Find clusters with consistent models and responsibilities; record dependencies, contracts, strong-consistency needs, and areas tolerating delayed processing.
 
-**Phiên 5 — Xác nhận với người sở hữu miền.** Dùng một trường hợp thành công và một trường hợp lỗi để kiểm tra rằng sơ đồ mô tả đúng ý nghĩa. Ghi quyết định, câu hỏi chưa trả lời và dữ liệu cần điều tra tiếp.
+**Session 5 — Validate with domain owners.** Walk through one successful case and one failure case to confirm diagrams accurately capture intent. Record decisions, unanswered questions, and data needing further investigation.
 
-Đây là trình tự tham khảo, có thể gộp hoặc tách phiên theo mức độ phức tạp. Khi phát hiện câu trả lời mới, quay lại cập nhật process map và glossary. Khảo sát miền là quá trình học và điều chỉnh mô hình, không phải một buổi họp duy nhất.
+This sequence is for reference; sessions can be merged or split depending on complexity. When new answers emerge, revisit and update the process map and glossary. Domain discovery is an iterative learning and refinement process, not a one-off meeting.
 
-## 12. Sai lầm phổ biến và cách tránh
+## 12. Common Pitfalls and How to Avoid Them
 
-### 12.1. Xem màn hình hoặc database như bản đồ miền
+### 12.1. Treating Screens or Databases as the Domain Map
 
-Một màn hình “Quản lý đơn” có thể hiển thị cả thanh toán, kho và vận chuyển. Nó là một góc nhìn hỗ trợ người dùng, không chứng minh mọi dữ liệu trên màn hình thuộc cùng một context. Tương tự, một bảng có nhiều cột không đồng nghĩa một miền duy nhất sở hữu mọi quy tắc trên các cột đó.
+An "Order Management" screen might show payment, inventory, and shipping details. It is a user-facing view, not proof that all displayed data belongs to one context. Likewise, a wide table with many columns does not mean a single domain owns all rules governing those columns.
 
-**Cách làm:** hỏi nguồn sự thật, hành vi nghiệp vụ và ai có quyền thay đổi; tách projection hiển thị khỏi dữ liệu sở hữu.
+**Remedy:** ask for the source of truth, business behavior, and who holds write authority; separate display projections from owned data.
 
-### 12.2. Chỉ mô tả happy path
+### 12.2. Describing Only the Happy Path
 
-Nếu bỏ qua thanh toán không rõ kết quả, giữ hàng hết hạn, yêu cầu lặp hay hủy sau khi giao vận bắt đầu, mô hình sẽ thiếu phần chứa nhiều quy tắc quan trọng nhất.
+Ignoring ambiguous payment outcomes, expired holds, duplicate requests, or cancellations after shipping starts leaves out the parts containing the most critical business rules.
 
-**Cách làm:** luôn lấy ít nhất một ca thành công, một ca thất bại, một ca trễ, một ca trùng lặp và một ca cần xử lý thủ công để làm rõ các đường thay thế.
+**Remedy:** always capture at least one success case, one failure case, one delayed case, one duplicate case, and one manual-intervention case to clarify alternative paths.
 
-### 12.3. Đánh đồng tên phòng ban với bounded context
+### 12.3. Equating Department Names with Bounded Contexts
 
-Sơ đồ tổ chức phản ánh cách quản lý con người; một phòng ban có thể làm nhiều năng lực và một năng lực có thể đi qua nhiều phòng ban. Ranh giới có thể trùng khi phản ánh ownership thực tế, nhưng không nên suy ra một cách máy móc.
+Org charts reflect people management; one department may run multiple capabilities, and one capability may span multiple departments. Boundaries may align when reflecting true ownership, but should not be derived mechanically.
 
-**Cách làm:** kiểm tra thuật ngữ, bất biến, dữ liệu và nhịp thay đổi trước khi đề xuất context.
+**Remedy:** verify terminology, invariants, data, and rate of change before proposing contexts.
 
-### 12.4. Áp một định nghĩa cho mọi bối cảnh
+### 12.4. Enforcing One Definition Across All Contexts
 
-Từ “khách hàng”, “xác nhận” hay “đã hoàn thành” có thể khác nghĩa hợp lệ ở Sales, Payment và Shipping. Ép dùng một entity hoặc enum chung thường tạo phụ thuộc sâu và gây hiểu lầm khi tích hợp.
+Terms like "customer", "confirmed", or "completed" can legitimately mean different things in Sales, Payment, and Shipping. Forcing a shared entity or enum typically creates deep coupling and integration misunderstandings.
 
-**Cách làm:** gắn thuật ngữ với context; ghi mapping và chuyển đổi ngữ nghĩa khi dữ liệu đi qua ranh giới.
+**Remedy:** scope terms to contexts; document mappings and semantic translations wherever data crosses boundaries.
 
-### 12.5. Đặt tên sự kiện trước khi hiểu kết quả
+### 12.5. Naming Events Before Understanding Outcomes
 
-“ProcessPayment” không nói thanh toán đã thành công, đang chạy hay thất bại. Phát event quá sớm hoặc dùng từ quá chung làm consumer quyết định sai.
+"ProcessPayment" does not state whether payment succeeded, is in flight, or failed. Emitting events prematurely or using vague wording causes consumers to make wrong decisions.
 
-**Cách làm:** phân biệt yêu cầu với sự thật đã hoàn tất; làm rõ nguồn xác minh, điều kiện phát và ngữ nghĩa của từng trạng thái.
+**Remedy:** separate requests from completed facts; clarify the verification source, emission conditions, and exact semantics of each state.
 
-### 12.6. Chia service ngay trong workshop
+### 12.6. Splitting Services Inside the Workshop
 
-Nếu cứ mỗi event, bảng hoặc actor lại vẽ một microservice, thiết kế dễ bị chia vụn, tăng độ trễ và giao tiếp mạng. Mục đích workshop là học miền và tìm ứng viên ranh giới, chưa phải quyết định deployment topology.
+Turning every event, table, or actor into a microservice produces fragmented designs with inflated latency and network chatter. Workshops aim to learn the domain and identify candidate boundaries, not finalize deployment topology.
 
-**Cách làm:** gom theo mô hình, quyền sở hữu, ranh giới nhất quán và giá trị thay đổi độc lập. Có thể giữ các context dưới dạng module trước khi cần triển khai tách.
+**Remedy:** group by model, ownership, consistency boundaries, and independent change value. Contexts can remain modules before separate deployment is warranted.
 
-### 12.7. Biến tài liệu khảo sát thành một “sự thật” không được xác nhận
+### 12.7. Treating Unverified Survey Docs as "Truth"
 
-Một mô hình do riêng đội kỹ thuật vẽ có thể có vẻ hợp lý nhưng bỏ sót chính sách thật hoặc khác với từ ngữ người vận hành dùng.
+A model drawn solely by engineers may look tidy while missing real policies or diverging from operator terminology.
 
-**Cách làm:** lưu nguồn ví dụ, người xác nhận và các câu hỏi mở; diễn giải lại bằng trường hợp thực cho chuyên gia miền kiểm tra.
+**Remedy:** record example sources, confirming stakeholders, and open questions; walk real cases back past domain experts for verification.
 
-## 13. Bài thực hành: khảo sát miền đặt vé
+## 13. Practice Exercise: Surveying the Ticket Booking Domain
 
-Hãy hình dung một nền tảng bán vé sự kiện đang có ba màn hình: **Đặt vé**, **Thanh toán** và **Quản lý ghế**. Người quản lý nói “vé được giữ 10 phút”, nhân viên hỗ trợ nói “vé đã khóa”, còn nhà cung cấp thanh toán trả trạng thái “đang xử lý”.
+Imagine an event ticketing platform with three screens: **Book Tickets**, **Payment**, and **Seat Management**. Managers say "tickets are held for 10 minutes", support staff say "tickets are locked", and the payment provider returns status "processing".
 
-### Phần A — Xác định tác nhân
+### Part A — Identify Actors
 
-Liệt kê khách mua, người tổ chức sự kiện, nhân viên hỗ trợ, cổng thanh toán và bộ xử lý quá hạn. Với từng tác nhân, ghi mục tiêu, quyền quyết định, dữ liệu họ cần và điều họ không được tự làm.
+List buyers, event organizers, support staff, payment gateway, and expiration processor. For each actor, record their goal, decision authority, data needed, and what they must not do on their own.
 
-### Phần B — Vẽ quy trình
+### Part B — Map the Process
 
-Lập một luồng từ chọn ghế đến phát hành vé. Thêm ít nhất bốn trường hợp: hai khách chọn cùng ghế; hết thời hạn giữ; cổng thanh toán phản hồi trễ; khách hủy khi đã thu tiền.
+Outline a flow from seat selection to ticket issuance. Add at least four cases: two buyers selecting the same seat; hold expiration; delayed payment gateway response; customer cancelling after funds are captured.
 
-Đối với từng bước, ghi trigger, command, event, trạng thái, chính sách và người chịu trách nhiệm giải quyết ngoại lệ.
+For each step, document trigger, command, event, state, policy, and who handles exceptions.
 
-### Phần C — Làm rõ ngôn ngữ
+### Part C — Clarify Language
 
-Viết định nghĩa có ví dụ cho **Ghế khả dụng**, **Giữ ghế**, **Khóa ghế**, **Vé được phát hành**, **Thanh toán thành công** và **Hủy vé**. Chỉ ra chỗ nào hai thuật ngữ đang bị dùng thay cho nhau nhưng thật ra có nghĩa khác.
+Write definitions with examples for **Available Seat**, **Seat Hold**, **Seat Lock**, **Ticket Issued**, **Payment Succeeded**, and **Ticket Cancelled**. Point out where two terms are currently used interchangeably despite having different meanings.
 
-### Phần D — Nêu giả thuyết bounded context
+### Part D — Propose Bounded Context Hypotheses
 
-Tìm những năng lực có quyền sở hữu và dữ liệu riêng, chẳng hạn Booking, Seat Inventory và Payment; mô tả dữ liệu nguồn sự thật của mỗi bên và hai hợp đồng tương tác quan trọng. Trình bày một thay đổi nghiệp vụ có thể thực hiện trong một context và một thay đổi phải phối hợp nhiều context.
+Identify capabilities with distinct ownership and data, such as Booking, Seat Inventory, and Payment; describe each side's source-of-truth data and two key interaction contracts. Present one business change executable within a single context and one requiring coordination across multiple contexts.
 
-Bài tập hoàn thành khi có thể dùng **một tình huống thành công và một tình huống lỗi** để giải thích rõ ai quyết định, dữ liệu nào chứng minh kết quả và thuật ngữ nào có nghĩa trong từng bối cảnh. Không cần quyết định sẽ chạy bao nhiêu container.
+The exercise is complete when you can use **one success scenario and one failure scenario** to clearly explain who decides, which data proves the outcome, and what each term means in its context. You do not need to decide how many containers to run.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- **Khảo sát quy trình** giúp thấy hành vi, quyết định, ngoại lệ, thời gian chờ và điểm chuyển giao tạo ra giá trị nghiệp vụ.
-- **Khảo sát tác nhân** giúp phân biệt người/hệ thống khởi xướng, người có quyền quyết định và người chịu trách nhiệm về kết quả.
-- **Khảo sát ngôn ngữ miền** giúp thống nhất định nghĩa trong từng bối cảnh và phát hiện nơi một từ mang nhiều nghĩa khác nhau.
-- **Event Storming, phỏng vấn, quan sát và đối chiếu ca thực** là những cách bổ sung cho nhau để khám phá tri thức miền.
-- **Bounded context và ứng viên microservice** được suy ra sau khi hiểu quy tắc, ownership, dữ liệu và nhịp thay đổi; quy trình, actor hay entity riêng lẻ không quyết định sẵn ranh giới triển khai.
-- Một bản khảo sát hữu ích cho phép người khác truy nguyên từ **tình huống nghiệp vụ → quy tắc và thuật ngữ → chủ sở hữu → giả thuyết ranh giới**, rồi tiếp tục kiểm chứng trước khi triển khai kiến trúc.
+- **Process surveying** exposes behaviors, decisions, exceptions, wait times, and handoffs that create business value.
+- **Actor surveying** distinguishes initiators, decision authorities, and outcome owners.
+- **Domain language surveying** aligns definitions per context and reveals where one word carries different meanings.
+- **Event Storming, interviews, observation, and real-case verification** complement one another in uncovering domain knowledge.
+- **Bounded contexts and microservice candidates** emerge after understanding rules, ownership, data, and rates of change; individual processes, actors, or entities do not predetermine deployment boundaries.
+- A useful survey enables traceability from **business scenario → rules and terms → owners → boundary hypotheses**, followed by ongoing validation before implementing architecture.

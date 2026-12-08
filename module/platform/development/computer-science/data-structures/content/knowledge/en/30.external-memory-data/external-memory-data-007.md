@@ -1,47 +1,47 @@
-# SSTable, chỉ mục khối và bộ lọc khóa
+# SSTable, Block Index, and Key Filters
 
-Khi dữ liệu lớn hơn RAM, một lần đọc ngẫu nhiên từ SSD hoặc đĩa có thể đắt hơn rất nhiều phép so sánh trong CPU. Cấu trúc dữ liệu ngoài bộ nhớ vì thế phải giảm số lần I/O, gom nhiều bản ghi vào block và tránh đọc block khi có thể kết luận khóa không tồn tại. **SSTable (Sorted String Table)** là một tệp dữ liệu bất biến chứa các bản ghi đã sắp xếp; chỉ mục khối giúp tìm vùng chứa khóa, còn **Bloom filter** giúp loại nhanh những tệp chắc chắn không có khóa đó.
+When data is larger than RAM, a random read from an SSD or disk can be far more expensive than many CPU comparisons. External-memory data structures must therefore reduce I/O counts, group many records into blocks, and avoid reading blocks when it can be concluded that a key does not exist. An **SSTable (Sorted String Table)** is an immutable data file containing sorted records; a block index helps locate the region containing a key, and a **Bloom filter** quickly eliminates files guaranteed not to contain that key.
 
-Một SSTable thường được tạo bằng cách sắp xếp dữ liệu trong bộ nhớ rồi ghi thành các block liên tiếp. Mỗi block chứa nhiều bản ghi, chỉ mục thưa ánh xạ khóa đại diện sang vị trí block, và bộ lọc Bloom trả lời câu hỏi “chắc chắn không có” hoặc “có thể có”. Khi nhiều SSTable cùng tồn tại trong một LSM-tree, thứ tự phiên bản, tombstone và compaction quyết định cách tìm giá trị mới nhất.
+An SSTable is typically built by sorting data in memory and writing it out as consecutive blocks. Each block contains multiple records, a sparse index maps a representative key to a block location, and a Bloom filter answers "definitely absent" or "possibly present." When multiple SSTables coexist in an LSM-tree, version ordering, tombstones, and compaction determine how the latest value is found.
 
-Bài thuộc chương **Dữ liệu ngoài bộ nhớ** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **SSTable, chỉ mục khối và bộ lọc khóa**, gồm bố cục tệp, đường đọc/ghi, sparse index, Bloom filter, range scan và compaction.
+This lesson belongs to the **External-Memory Data** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations in data structures through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while teaching invariants, operations, and time/space complexity to choose the right structure. This lesson focuses on **SSTable, block index, and key filters**, covering file layout, read/write paths, sparse indexes, Bloom filters, range scans, and compaction.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao dữ liệu ngoài bộ nhớ cần tối ưu số lần I/O.
-2. Mô tả SSTable như một tệp bất biến chứa bản ghi đã sắp xếp.
-3. Phân biệt data block, block index, filter block và footer.
-4. Tìm block ứng viên bằng sparse index.
-5. Giải thích Bloom filter và phân biệt false positive với false negative.
-6. Tính số bit và số hash tối ưu của Bloom filter.
-7. Mô tả đường đọc point lookup qua nhiều SSTable.
-8. Hiểu tombstone và quy tắc chọn phiên bản mới nhất.
-9. Thực hiện range scan trên một hoặc nhiều SSTable.
-10. Giải thích compaction và tác động của nó tới I/O, dung lượng và write amplification.
-11. Cài đặt mô hình SSTable nhỏ với block index và Bloom filter trong Python.
-12. Chọn block size, filter false-positive rate và chính sách cache theo workload.
+1. Explain why external-memory data requires optimizing I/O counts.
+2. Describe an SSTable as an immutable file containing sorted records.
+3. Distinguish between data blocks, block indexes, filter blocks, and footers.
+4. Locate candidate blocks using a sparse index.
+5. Explain Bloom filters and distinguish false positives from false negatives.
+6. Calculate the optimal number of bits and hash functions for a Bloom filter.
+7. Describe the point-lookup read path across multiple SSTables.
+8. Understand tombstones and rules for selecting the newest version.
+9. Perform range scans across one or multiple SSTables.
+10. Explain compaction and its impact on I/O, storage space, and write amplification.
+11. Implement a small SSTable model with a block index and Bloom filter in Python.
+12. Choose block size, filter false-positive rate, and cache policy based on workload.
 
-## 2. Vì sao cần cấu trúc dữ liệu ngoài bộ nhớ?
+## 2. Why Are External-Memory Data Structures Needed?
 
-Nếu toàn bộ dữ liệu nằm trong RAM, truy cập một phần tử thường là thao tác bộ nhớ. Khi dữ liệu nằm trên SSD hoặc đĩa, chương trình phải đọc một block từ thiết bị lưu trữ. Một lần I/O ngẫu nhiên có độ trễ lớn hơn nhiều so với phép so sánh khóa trong RAM.
+If all data fits in RAM, accessing an element is simply a memory operation. When data sits on an SSD or disk, the program must read a block from the storage device. A single random I/O has much higher latency than comparing keys in RAM.
 
-Mục tiêu của cấu trúc ngoài bộ nhớ là:
+The goals of external-memory structures are:
 
-- Đọc nhiều bản ghi trong một lần I/O bằng cách gom chúng vào block.
-- Giữ chỉ mục đủ nhỏ để có thể ở trong RAM.
-- Tránh I/O chắc chắn không cần thiết bằng filter.
-- Ghi dữ liệu theo vùng lớn, tuần tự để tận dụng băng thông thiết bị.
-- Duy trì khả năng tìm kiếm và quét theo thứ tự.
+- Read many records in a single I/O by packing them into blocks.
+- Keep the index small enough to fit in RAM.
+- Avoid provably unnecessary I/O using filters.
+- Write data in large sequential regions to utilize device bandwidth.
+- Maintain ordered search and scan capabilities.
 
-Một thiết kế tốt tối ưu số block phải đọc, không chỉ số phép so sánh CPU.
+A good design optimizes the number of blocks read, not merely the number of CPU comparisons.
 
-## 3. SSTable là gì?
+## 3. What Is an SSTable?
 
-**SSTable** là tệp dữ liệu bất biến, trong đó các bản ghi được sắp xếp theo khóa. SSTable thường được tạo bằng cách flush một memtable đã sắp xếp ra đĩa. Sau khi hoàn tất, tệp không được sửa tại chỗ; cập nhật tiếp theo tạo dữ liệu mới ở memtable hoặc SSTable khác.
+An **SSTable** is an immutable data file in which records are sorted by key. An SSTable is usually created by flushing a sorted memtable to disk. Once finalized, the file is not modified in place; subsequent updates create new data in a memtable or another SSTable.
 
-Ví dụ:
+Example:
 
 ```text
 SSTable A
@@ -52,13 +52,13 @@ grape  ->  4
 orange ->  9
 ```
 
-Vì khóa có thứ tự, ta có thể dùng binary search trên chỉ mục, tìm block chứa một khoảng khóa, hoặc quét tuần tự các bản ghi trong một khoảng.
+Because keys are ordered, we can use binary search on the index, locate blocks covering a key range, or sequentially scan records within a range.
 
-SSTable thường là thành phần của **LSM-tree (Log-Structured Merge-tree)**. LSM-tree gom ghi vào RAM, flush thành các tệp SSTable bất biến rồi định kỳ merge các tệp để kiểm soát số lượng phiên bản và chi phí đọc.
+SSTables are typically components of an **LSM-tree (Log-Structured Merge-tree)**. An LSM-tree buffers writes in RAM, flushes them into immutable SSTable files, and periodically merges files to control version counts and read costs.
 
-## 4. Một SSTable thường gồm những phần nào?
+## 4. What Parts Does an SSTable Usually Contain?
 
-Bố cục logic phổ biến:
+A common logical layout:
 
 ```text
 +--------------------------------------------------+
@@ -82,21 +82,21 @@ Bố cục logic phổ biến:
 +--------------------------------------------------+
 ```
 
-Các phần chính:
+Main components:
 
-- **Data blocks:** chứa bản ghi key-value đã sắp xếp.
-- **Block index:** chỉ ra block có thể chứa một khóa hoặc khoảng khóa.
-- **Filter block:** lưu Bloom filter hoặc filter theo partition.
-- **Metaindex/properties:** lưu metadata như số entry, comparator, min/max key, thống kê.
-- **Footer:** chứa vị trí và độ dài các block metadata cùng thông tin nhận dạng định dạng.
+- **Data blocks:** hold sorted key-value records.
+- **Block index:** points to the block that may contain a key or key range.
+- **Filter block:** stores Bloom filter(s) or partitioned filters.
+- **Metaindex/properties:** stores metadata such as entry count, comparator, min/max key, and statistics.
+- **Footer:** holds offsets and lengths of metadata blocks along with format identification information.
 
-Đây là bố cục khái niệm. Định dạng thực tế khác nhau giữa RocksDB, LevelDB và các storage engine khác; checksum, compression type và block trailer có thể được đặt theo cách riêng.
+This is a conceptual layout. Actual formats vary across RocksDB, LevelDB, and other storage engines; checksums, compression types, and block trailers may be arranged in their own ways.
 
-## 5. Data block và kích thước block
+## 5. Data Blocks and Block Size
 
-Data block gom nhiều bản ghi liên tiếp theo thứ tự khóa. Khi block đạt ngưỡng kích thước mục tiêu, writer kết thúc block hiện tại và bắt đầu block mới.
+A data block packs many consecutive records in key order. When a block reaches its target size threshold, the writer finishes the current block and starts a new one.
 
-Ví dụ:
+Example:
 
 ```text
 Block 0: apple, apricot, avocado
@@ -105,49 +105,49 @@ Block 2: cherry, coconut, cranberry
 Block 3: grape, kiwi, orange
 ```
 
-Kích thước block là một tham số thiết kế. Block lớn:
+Block size is a design parameter. Large blocks:
 
-- Giảm số entry trong index.
-- Có thể tăng hiệu quả nén.
-- Đọc range scan hiệu quả hơn vì mỗi I/O mang nhiều dữ liệu.
-- Nhưng point lookup có thể đọc nhiều byte không cần thiết.
+- Reduce the number of entries in the index.
+- Can improve compression ratio.
+- Scan ranges more efficiently because each I/O carries more data.
+- However, point lookups may read many unnecessary bytes.
 
-Block nhỏ:
+Small blocks:
 
-- Giảm lượng dữ liệu đọc thừa khi tìm một khóa.
-- Tăng số entry trong index và số lần I/O khi quét dài.
-- Có thể làm tăng metadata và overhead mỗi block.
+- Reduce wasted bytes read when looking up a single key.
+- Increase the number of index entries and I/O count during long scans.
+- Can increase metadata and per-block overhead.
 
-Các hệ thống thường chọn block vài KiB tới vài chục KiB tùy thiết bị, compression và workload; không có một kích thước tối ưu cho mọi trường hợp.
+Systems typically pick blocks from a few KiB to tens of KiB depending on device, compression, and workload; there is no single size optimal for every case.
 
-## 6. Sparse block index
+## 6. Sparse Block Index
 
-Không cần lưu một entry index cho mọi bản ghi. **Sparse index** lưu khóa đại diện cho mỗi block, thường là khóa đầu tiên hoặc một separator key, cùng block handle (offset và length).
+There is no need to store an index entry for every record. A **sparse index** stores a representative key for each block—usually the first key or a separator key—along with a block handle (offset and length).
 
-Ví dụ:
+Example:
 
 ```text
-Index trong RAM:
+Index in RAM:
 apple  -> block 0, offset 0
 banana -> block 1, offset 4096
 cherry -> block 2, offset 8192
 grape  -> block 3, offset 12288
 ```
 
-Khi tìm khóa blueberry, ta tìm entry lớn nhất có separator key không vượt quá blueberry. Entry đó dẫn tới block 1. Sau đó đọc block và tìm chính xác khóa trong block.
+When searching for key `blueberry`, we find the largest entry whose separator key does not exceed `blueberry`. That entry points to block 1. Then we read the block and search for the exact key inside it.
 
-Nếu mỗi block có trung bình b bản ghi và SSTable có N bản ghi, index có khoảng N/b entry thay vì N entry. Index nhỏ hơn nhiều và thường có thể giữ trong RAM.
+If each block averages b records and the SSTable has N records, the index has roughly N/b entries instead of N entries. The index is much smaller and can usually be kept in RAM.
 
-## 7. Tìm block bằng binary search
+## 7. Finding a Block via Binary Search
 
-Giả sử index lưu khóa đầu tiên của mỗi block theo thứ tự tăng. Với khóa q:
+Suppose the index stores the first key of each block in ascending order. Given query key q:
 
-1. Tìm vị trí i = upper_bound(first_keys, q) - 1.
-2. Nếu i âm, q nhỏ hơn khóa đầu tiên; chắc chắn không có.
-3. Đọc block i.
-4. Tìm chính xác q trong block bằng scan hoặc binary search nếu block có index nội bộ.
+1. Find position i = upper_bound(first_keys, q) - 1.
+2. If i is negative, q is smaller than the first key; definitely absent.
+3. Read block i.
+4. Search for exact q inside the block via scan or binary search if the block has an internal index.
 
-Mã giả:
+Pseudocode:
 
 ```text
 FIND_BLOCK(q):
@@ -157,13 +157,13 @@ FIND_BLOCK(q):
     return index.block_handle[i]
 ```
 
-Nếu index đã nằm trong RAM, bước tìm block tốn O(log(N/b)) phép so sánh CPU và không cần I/O cho index. Sau đó thường cần một data-block I/O để kiểm tra khóa.
+If the index is already in RAM, finding the block takes O(log(N/b)) CPU comparisons and zero I/O for the index. Afterward, usually one data-block I/O is needed to inspect the key.
 
-Trong format thực tế, separator key có thể là khóa lớn nhất của block trước hoặc một khóa rút gọn nằm giữa hai block. Điều quan trọng là quy tắc separator phải bảo đảm không bỏ sót block có thể chứa q.
+In real formats, a separator key may be the largest key of the preceding block or a shortened key lying between two blocks. What matters is that the separator rule guarantees no block that could contain q is skipped.
 
-## 8. Point lookup trong một SSTable
+## 8. Point Lookup in a Single SSTable
 
-Đường đọc một khóa trong một SSTable:
+Read path for a key in a single SSTable:
 
 ```text
 query key
@@ -185,36 +185,36 @@ ABSENT      v
        value / absent
 ```
 
-Bloom filter được kiểm tra trước để tránh đọc block khi khóa chắc chắn không tồn tại. Nếu filter trả về MAYBE, sparse index xác định block ứng viên. Cuối cùng, data block được đọc và kiểm tra khóa chính xác.
+The Bloom filter is checked first to avoid reading a block when the key definitely does not exist. If the filter returns MAYBE, the sparse index identifies the candidate block. Finally, the data block is read and checked for the exact key.
 
-Bloom filter không thay thế index: filter không cho biết khóa nằm ở đâu. Index cũng không thay thế filter: index vẫn có thể dẫn tới một block phải đọc dù khóa không tồn tại trong tệp.
+A Bloom filter does not replace the index: the filter does not tell you where the key is located. Nor does the index replace the filter: the index can still direct you to read a block even when the key does not exist in the file.
 
-## 9. Bloom filter là gì?
+## 9. What Is a Bloom Filter?
 
-**Bloom filter** là cấu trúc xác suất dùng để kiểm tra membership. Với một khóa q, nó trả lời:
+A **Bloom filter** is a probabilistic data structure used for membership testing. Given a key q, it answers:
 
-- **Definitely absent:** khóa chắc chắn không được thêm vào filter.
-- **Possibly present:** khóa có thể đã được thêm; cần kiểm tra dữ liệu thật.
+- **Definitely absent:** the key was definitely never added to the filter.
+- **Possibly present:** the key may have been added; real data must be checked.
 
-Bloom filter có thể trả false positive: báo MAYBE cho khóa không tồn tại. Với filter được xây dựng và đọc đúng, nó không trả false negative: khóa đã được thêm phải được báo MAYBE.
+A Bloom filter can return false positives: reporting MAYBE for a nonexistent key. When built and queried properly, it never returns false negatives: a key that was added must report MAYBE.
 
-Bloom filter không lưu khóa gốc và không thể liệt kê các khóa. Nó chỉ dùng một bit array cùng một số hàm hash.
+A Bloom filter does not store original keys and cannot enumerate keys. It uses only a bit array and several hash functions.
 
-## 10. Cách Bloom filter hoạt động
+## 10. How a Bloom Filter Works
 
-Giả sử bit array có m bit, ban đầu tất cả bằng 0. Ta dùng k hàm hash:
+Suppose the bit array has m bits, initially all 0. We use k hash functions:
 
 \[
 h_1(x),h_2(x),\ldots,h_k(x)
 \]
 
-Mỗi hash trả về vị trí trong [0,m). Khi thêm khóa x, đặt tất cả các bit tại những vị trí đó thành 1.
+Each hash returns a position in [0, m). When adding key x, set all bits at those positions to 1.
 
-Khi kiểm tra q:
+When checking q:
 
-1. Tính cùng k vị trí hash.
-2. Nếu có ít nhất một bit bằng 0, q chắc chắn chưa được thêm.
-3. Nếu tất cả bit đều bằng 1, q có thể đã được thêm.
+1. Compute the same k hash positions.
+2. If at least one bit is 0, q was definitely not added.
+3. If all bits are 1, q may have been added.
 
 ```text
 Add(key):
@@ -230,95 +230,95 @@ Check(other):
   bit[4] is 0 -> DEFINITELY ABSENT
 ```
 
-Nhiều khóa có thể dùng chung một bit. Vì vậy, việc tất cả bit bằng 1 không chứng minh khóa đã được thêm; các khóa khác có thể đã đặt những bit đó.
+Multiple keys can share a bit. Therefore, all bits being 1 does not prove the key was added; other keys may have set those bits.
 
-## 11. False positive và false negative
+## 11. False Positives and False Negatives
 
-| Kết quả filter | Khóa thực sự có | Ý nghĩa |
+| Filter result | Key actually present | Meaning |
 |---|---|---|
-| MAYBE | Có | True positive |
-| ABSENT | Không | True negative |
-| MAYBE | Không | False positive |
-| ABSENT | Có | False negative, không được xảy ra với filter hợp lệ |
+| MAYBE | Yes | True positive |
+| ABSENT | No | True negative |
+| MAYBE | No | False positive |
+| ABSENT | Yes | False negative, must not occur in a valid filter |
 
-False positive chỉ gây thêm một lần tra index/data block. Nó không làm sai giá trị trả về vì SSTable vẫn phải kiểm tra khóa chính xác.
+A false positive only causes one extra index/data block lookup. It does not corrupt the returned value because the SSTable still checks for the exact key.
 
-False negative nguy hiểm hơn: hệ thống có thể bỏ qua một SSTable đang chứa giá trị mới nhất và trả về dữ liệu cũ. Do đó, filter cần được xây từ đúng tập key, serialize/deserialize nhất quán, kiểm tra checksum và gắn với đúng SSTable hoặc partition.
+A false negative is far more dangerous: the system could skip an SSTable holding the newest version and return stale data. Thus, the filter must be built from the right key set, serialized/deserialized consistently, checksummed, and tied to the right SSTable or partition.
 
-## 12. Xác suất false positive
+## 12. False-Positive Probability
 
-Với n khóa được thêm, m bit và k hàm hash độc lập, xác suất một bit vẫn bằng 0 sau khi thêm n khóa xấp xỉ:
+With n added keys, m bits, and k independent hash functions, the probability a specific bit remains 0 after adding n keys is approximately:
 
 \[
 \left(1-\frac{1}{m}\right)^{kn}
 \approx e^{-kn/m}.
 \]
 
-Xác suất false positive xấp xỉ:
+The approximate false-positive probability is:
 
 \[
 p\approx\left(1-e^{-kn/m}\right)^k.
 \]
 
-Khi chọn k tối ưu:
+When choosing optimal k:
 
 \[
 k\approx\frac{m}{n}\ln 2.
 \]
 
-Số bit tối ưu cho xác suất false positive mục tiêu p:
+The optimal number of bits for a target false-positive probability p:
 
 \[
 m\approx-\frac{n\ln p}{(\ln 2)^2}.
 \]
 
-Đây là mô hình xấp xỉ với giả định hash phân bố tốt. Triển khai thực tế có thể dùng double hashing để sinh k vị trí từ hai hash nền thay vì gọi k hàm hash độc lập.
+This is an approximate model assuming well-distributed hashes. Real implementations may use double hashing to generate k positions from two base hashes instead of invoking k independent hash functions.
 
-## 13. Ví dụ chọn Bloom filter
+## 13. Bloom Filter Sizing Example
 
-Giả sử một SSTable có n=1.000.000 khóa và muốn false-positive rate p=1%:
+Suppose an SSTable has n=1,000,000 keys and targets a false-positive rate p=1%:
 
 \[
 m\approx-\frac{10^6\ln(0.01)}{(\ln2)^2}
-\approx9.585.058\text{ bits}.
+\approx9{,}585{,}058\text{ bits}.
 \]
 
-Tương đương khoảng 1,20 MB theo đơn vị thập phân, chưa tính header và metadata. Số hash tối ưu:
+That is roughly 1.20 MB in decimal units, excluding headers and metadata. Optimal hash count:
 
 \[
-k\approx\frac{m}{n}\ln2\approx6,64,
+k\approx\frac{m}{n}\ln2\approx6.64,
 \]
 
-nên có thể chọn k=7.
+so k=7 can be chosen.
 
-Nếu muốn false-positive rate thấp hơn, cần nhiều bit hơn cho mỗi khóa. Đổi lại, filter lớn hơn chiếm RAM/cache và tốn thời gian hash hơn.
+Lower false-positive rates require more bits per key. In exchange, larger filters consume more RAM/cache and spend more time hashing.
 
-## 14. Chọn false-positive rate theo workload
+## 14. Choosing False-Positive Rate by Workload
 
-Bloom filter đặc biệt hữu ích khi có nhiều point lookup thất bại, ví dụ kiểm tra một khóa có tồn tại trong nhiều SSTable hay không.
+Bloom filters are especially useful when there are many failed point lookups—for example, checking whether a key exists across many SSTables.
 
-- Nếu workload có nhiều miss, filter tốt giúp tránh nhiều random I/O.
-- Nếu hầu hết lookup đều hit, filter ít giúp tiết kiệm I/O vì hệ thống vẫn phải đọc dữ liệu.
-- Nếu RAM hạn chế, filter quá lớn có thể đẩy block index hoặc block cache ra khỏi cache.
-- Nếu storage có độ trễ cao, giảm false positive có thể đáng giá hơn chi phí RAM.
+- If the workload has many misses, a good filter avoids many random I/Os.
+- If most lookups hit, filters save less I/O because the system still has to read the data.
+- If RAM is constrained, overly large filters can evict block indexes or block cache entries from memory.
+- If storage latency is high, reducing false positives can be worth the RAM cost.
 
-Không nên chọn p chỉ theo một con số mặc định. Hãy đo tỷ lệ hit/miss, số SSTable được kiểm tra trên mỗi lookup, chi phí I/O và dung lượng RAM dành cho filter.
+Do not pick p solely from a default number. Measure hit/miss ratio, SSTables checked per lookup, I/O cost, and RAM allocated to filters.
 
-## 15. Bloom filter không hỗ trợ xóa trực tiếp
+## 15. Bloom Filters Do Not Support Direct Deletion
 
-Bloom filter chuẩn chỉ bật bit từ 0 lên 1. Khi xóa một khóa, không thể tắt các bit của khóa đó vì chúng có thể đang được khóa khác dùng chung. Tắt bit sẽ tạo false negative.
+A standard Bloom filter only flips bits from 0 to 1. When deleting a key, its bits cannot be cleared because they may be shared with other keys. Clearing bits would introduce false negatives.
 
-Các lựa chọn:
+Options:
 
-- Với SSTable bất biến, không xóa từng khóa khỏi filter; tạo filter mới khi tạo SSTable mới.
-- Dùng Counting Bloom filter nếu cần xóa động; mỗi vị trí lưu bộ đếm thay vì một bit, nhưng tốn bộ nhớ hơn và cần tránh counter overflow.
-- Dùng Cuckoo filter hoặc cấu trúc approximate membership khác nếu workload cần insert/delete.
+- For immutable SSTables, do not delete individual keys from the filter; build a new filter when creating a new SSTable.
+- Use a Counting Bloom filter if dynamic deletion is needed; each slot stores a counter instead of a single bit, at higher memory cost and requiring overflow protection.
+- Use a Cuckoo filter or another approximate membership structure if the workload needs insert/delete.
 
-Trong LSM-tree, xóa thường được ghi thành tombstone trong memtable/SSTable mới. Bloom filter của SSTable cũ vẫn phản ánh các key vật lý trong tệp cũ cho tới khi compaction loại chúng.
+In an LSM-tree, deletions are usually written as tombstones in the new memtable/SSTable. An older SSTable's Bloom filter continues to reflect the physical keys present in that old file until compaction removes them.
 
-## 16. Nhiều SSTable trong LSM-tree
+## 16. Multiple SSTables in an LSM-Tree
 
-Một key có thể xuất hiện trong nhiều SSTable vì dữ liệu được ghi nhiều lần theo thời gian. Hệ thống phải tìm phiên bản mới nhất:
+A key may appear in multiple SSTables because data is written repeatedly over time. The system must find the newest version:
 
 ```text
 Memtable (newest)
@@ -335,80 +335,80 @@ L1 SSTable D
 Older levels
 ```
 
-Đường đọc thường kiểm tra memtable trước, sau đó các immutable memtable và SSTable theo thứ tự có khả năng chứa phiên bản mới nhất. Bloom filter giúp bỏ qua các SSTable chắc chắn không có key.
+The read path usually checks the active memtable first, then immutable memtables and SSTables in an order likely to hold the newest version. Bloom filters help skip SSTables guaranteed not to contain the key.
 
-Trong L0, các tệp có thể chồng lấn key range nên một lookup có thể phải kiểm tra nhiều tệp. Ở level được tổ chức không chồng lấn, key range giúp chọn tối đa một SSTable ứng viên cho mỗi level.
+In L0, files can have overlapping key ranges, so a lookup may need to check several files. In levels organized without overlap, key ranges narrow candidates to at most one SSTable per level.
 
-## 17. Internal key và thứ tự phiên bản
+## 17. Internal Keys and Version Ordering
 
-Storage engine thường không chỉ lưu user key. Nó lưu **internal key** gồm user key, sequence number và loại record:
+Storage engines typically do not store user keys alone. They store an **internal key** comprising the user key, sequence number, and record type:
 
 ```text
 internal_key = (user_key, sequence_number, value_type)
 
-Ví dụ:
+Example:
 ("account:7", 105, VALUE)
 ("account:7",  98, VALUE)
 ("account:7",  91, DELETION)
 ```
 
-Với cùng user key, sequence number lớn hơn là phiên bản mới hơn. Comparator thường sắp user key tăng dần và sequence number giảm dần để các phiên bản mới xuất hiện trước trong nhóm khóa.
+For the same user key, a higher sequence number is a newer version. Comparators usually sort user keys ascending and sequence numbers descending so newer versions appear first within a key group.
 
-Bloom filter có thể được xây theo user key hoặc internal key tùy thiết kế. Nếu filter dùng user key, nó phù hợp cho câu hỏi “tệp có bất kỳ phiên bản nào của key này không?”. Nếu dùng internal key, quy tắc tạo filter và truy vấn phải khớp chính xác với comparator.
+Bloom filters may be constructed over user keys or internal keys depending on design. If a filter uses user keys, it fits the question "does this file hold any version of this key?" If it uses internal keys, filter construction and query rules must match the comparator exactly.
 
-## 18. Tombstone và xóa khóa
+## 18. Tombstones and Key Deletion
 
-Trong LSM-tree, xóa thường được biểu diễn bằng một tombstone thay vì sửa/xóa bản ghi ở các tệp cũ:
+In an LSM-tree, deletion is usually represented by a tombstone instead of modifying/removing records in older files:
 
 ```text
-SSTable mới:
+Newer SSTable:
 ("user:42", seq=120, DELETION)
 
-SSTable cũ:
+Older SSTable:
 ("user:42", seq=105, VALUE, "Lan")
 ```
 
-Khi đọc user:42, tombstone có sequence mới hơn thắng giá trị cũ. Hệ thống phải dừng việc tìm giá trị cũ và trả về “không tồn tại”.
+When reading `user:42`, the tombstone with the newer sequence wins over the old value. The system must stop looking for older values and return "not found."
 
-Không thể bỏ tombstone ngay khi compact hai tệp nếu vẫn có SSTable cũ hơn ở level khác chứa giá trị. Chỉ có thể loại tombstone khi hệ thống chứng minh không còn bản ghi cũ nào có thể làm sống lại khóa, đồng thời các snapshot/transaction cần lịch sử đó đã an toàn.
+A tombstone cannot be dropped immediately when compacting two files if an even older SSTable in another level still contains the value. A tombstone can only be purged once the system proves no older record could resurrect the key, and any snapshots/transactions needing that history are already safe.
 
 ## 19. Compaction
 
-**Compaction** merge nhiều SSTable đã sắp xếp thành một hoặc nhiều SSTable mới. Quá trình thường dùng k-way merge:
+**Compaction** merges multiple sorted SSTables into one or more new SSTables. The process usually uses k-way merge:
 
-1. Mở iterator của từng tệp đầu vào.
-2. Dùng min-heap chọn internal key nhỏ nhất tiếp theo.
-3. Gộp các bản ghi theo comparator.
-4. Xử lý phiên bản cũ và tombstone theo sequence/policy.
-5. Ghi dữ liệu đầu ra thành các block mới.
-6. Tạo lại block index, Bloom filter và metadata.
-7. Sau khi output hoàn tất và được công bố, bỏ các input file theo quy trình an toàn.
+1. Open an iterator for each input file.
+2. Use a min-heap to select the next smallest internal key.
+3. Combine records according to the comparator.
+4. Process old versions and tombstones according to sequence/policy.
+5. Write output data into new blocks.
+6. Rebuild the block index, Bloom filter, and metadata.
+7. Once outputs are complete and published, drop input files safely.
 
-Compaction giảm số tệp cần kiểm tra khi đọc và loại dữ liệu cũ không còn cần thiết. Đổi lại, nó đọc và ghi lại dữ liệu, tạo **write amplification** và tiêu thụ I/O nền.
+Compaction reduces the number of files checked during reads and purges obsolete data. In exchange, it reads and rewrites data, causing **write amplification** and consuming background I/O.
 
-## 20. Block index và filter block trong LSM
+## 20. Block Indexes and Filter Blocks in LSMs
 
-Block index và Bloom filter giải quyết hai câu hỏi khác nhau:
+Block indexes and Bloom filters answer two different questions:
 
-| Thành phần | Câu hỏi | Kết quả |
+| Component | Question | Result |
 |---|---|---|
-| Bloom filter | Tệp/partition có thể chứa key không? | Absent hoặc Maybe |
-| Sparse block index | Nếu có thể chứa, block nào cần đọc? | Block handle |
-| Data block | Bản ghi chính xác có tồn tại không? | Value, tombstone hoặc absent |
+| Bloom filter | Could this file/partition contain the key? | Absent or Maybe |
+| Sparse block index | If possibly present, which block should be read? | Block handle |
+| Data block | Does the exact record exist? | Value, tombstone, or absent |
 
-Trong tệp lớn, filter có thể được chia theo partition để chỉ tải filter của vùng khóa cần tìm. Một top-level index tìm partition; filter cục bộ và index khối bên trong partition tiếp tục thu hẹp phạm vi.
+In large files, filters may be partitioned so only the filter for the relevant key range is loaded. A top-level index locates the partition; the local filter and block index inside that partition narrow the scope further.
 
-Nếu toàn bộ filter block hoặc index quá lớn, chúng cũng cần tổ chức phân cấp và cache. Không thể giả định mọi metadata luôn nằm trong RAM.
+If the entire filter block or index is too large, it too requires hierarchical organization and caching. One cannot assume all metadata always fits in RAM.
 
-## 21. Prefix compression và restart points
+## 21. Prefix Compression and Restart Points
 
-Các khóa liền kề trong block thường có chung tiền tố. Thay vì lưu lại toàn bộ khóa, format có thể lưu:
+Adjacent keys in a block often share a common prefix. Instead of storing every key in full, a format can store:
 
-- Độ dài tiền tố chung với khóa trước.
-- Phần hậu tố khác biệt.
-- Value và metadata của entry.
+- Shared prefix length with the previous key.
+- The differing suffix.
+- Entry value and metadata.
 
-Ví dụ:
+Example:
 
 ```text
 account:1001
@@ -421,40 +421,40 @@ Prefix length + suffix:
 11 "3"
 ```
 
-Prefix compression giảm dung lượng, nhưng muốn giải mã entry ở giữa block phải biết khóa trước đó. Vì vậy, block thường chèn **restart point** định kỳ: tại restart point, khóa được lưu đầy đủ. Khi tìm kiếm, hệ thống binary search restart keys rồi decode một đoạn ngắn tới entry mục tiêu.
+Prefix compression saves space, yet decoding an entry mid-block requires knowing the preceding key. Therefore, blocks usually insert periodic **restart points**: at a restart point, the full key is stored. When searching, the system binary-searches restart keys and then decodes a short run up to the target entry.
 
-Restart interval nhỏ giúp tìm nhanh hơn nhưng tăng dung lượng. Interval lớn nén tốt hơn nhưng phải decode nhiều entry hơn.
+A smaller restart interval speeds up searches but increases space usage. A larger interval compresses better but must decode more entries.
 
-## 22. Compression, checksum và block cache
+## 22. Compression, Checksums, and Block Cache
 
-Data block có thể được nén bằng codec như Snappy, LZ4 hoặc Zstandard tùy hệ thống. Nén giảm I/O và dung lượng, nhưng tăng CPU decode. Block trailer thường chứa compression type và checksum để phát hiện dữ liệu hỏng.
+Data blocks can be compressed with codecs such as Snappy, LZ4, or Zstandard depending on the system. Compression reduces I/O and storage space while increasing CPU decoding cost. Block trailers typically hold the compression type and a checksum to detect corruption.
 
-Block cache giữ các block đã đọc trong RAM:
+A block cache retains recently read blocks in RAM:
 
-- Bloom filter giảm lần đọc block chắc chắn không có key.
-- Block cache giảm I/O lặp lại cho block đã được đọc.
-- Sparse index giúp tìm block nhanh.
+- Bloom filters reduce block reads that definitely lack the key.
+- The block cache reduces repeated I/O for blocks already read.
+- The sparse index helps locate blocks quickly.
 
-Filter và cache bổ trợ nhau. Filter không thay thế cache; cache không loại được lần đọc đầu tiên của block chưa có trong cache.
+Filters and caches complement each other. Filters do not replace caches; caches cannot eliminate the first read of an uncached block.
 
-Checksum phải được kiểm tra theo đúng format trước khi tin dữ liệu. Nếu block hoặc filter hỏng, hệ thống cần báo lỗi corruption hoặc khôi phục theo cơ chế storage; không được âm thầm coi một filter lỗi là “absent” vì có thể bỏ sót dữ liệu.
+Checksums must be verified according to format rules before trusting data. If a block or filter is corrupted, the system must report corruption or recover via storage mechanisms; a corrupted filter must never be silently treated as "absent," as that would drop data.
 
-## 23. Range scan qua một SSTable
+## 23. Range Scan Across a Single SSTable
 
-Vì SSTable đã sắp xếp, range scan [a,b) có thể:
+Because an SSTable is sorted, a range scan [a, b) can:
 
-1. Dùng sparse index tìm block chứa a.
-2. Đọc block đó và các block tiếp theo.
-3. Bỏ qua key nhỏ hơn a trong block đầu.
-4. Dừng khi gặp key lớn hơn hoặc bằng b.
+1. Use the sparse index to locate the block containing a.
+2. Read that block and subsequent blocks.
+3. Skip keys smaller than a in the first block.
+4. Stop upon encountering a key greater than or equal to b.
 
-Nếu có k kết quả và block chứa dữ liệu liên tục, chi phí gồm một lần tìm index trong RAM, số I/O tỷ lệ với số block kết quả và chi phí decode các entry được đọc.
+If there are k results and blocks contain contiguous data, cost includes one in-RAM index lookup, I/O proportional to result blocks, and decoding cost for read entries.
 
-Bloom filter thường ít hữu ích cho range scan lớn vì hệ thống đã phải đọc các block trong khoảng. Nó hữu ích hơn cho point lookup hoặc kiểm tra các key rời rạc.
+Bloom filters are usually less helpful for large range scans because the system already has to read blocks across the interval. They are more useful for point lookups or probing scattered keys.
 
-## 24. Range scan qua nhiều SSTable
+## 24. Range Scan Across Multiple SSTables
 
-Khi nhiều SSTable chứa các đoạn khóa chồng lấn, mỗi tệp cung cấp một iterator đã sắp xếp. Hệ thống dùng min-heap để lấy key kế tiếp nhỏ nhất từ các iterator:
+When multiple SSTables cover overlapping key ranges, each file exposes a sorted iterator. The system uses a min-heap to pick the next smallest key across iterators:
 
 ```text
 Iterator A: a, d, g, k
@@ -465,57 +465,57 @@ Min-heap merge:
 a, b, c, d, d, f, g, h, i, k, m, n
 ```
 
-Trong LSM có versioning, khi nhiều iterator trả cùng user key, hệ thống cần chọn sequence mới nhất và áp dụng tombstone. Các bản ghi cũ hơn không được phát ra như kết quả độc lập.
+In versioned LSMs, when multiple iterators yield the same user key, the system must pick the newest sequence and apply tombstones. Older records must not be emitted as independent results.
 
-Với f iterator đầu vào và k bản ghi đầu ra, merge heap thường tốn O(k log f) phép so sánh, ngoài chi phí I/O và decode block.
+With f input iterators and k output records, the merge heap typically takes O(k log f) comparisons, in addition to block I/O and decoding costs.
 
-## 25. Phân tích chi phí I/O
+## 25. I/O Cost Analysis
 
-Gọi:
+Let:
 
-- N là số bản ghi trong SSTable.
-- b là số bản ghi trung bình mỗi block.
-- M≈N/b là số block.
-- P là kích thước một block trên thiết bị.
+- N be the number of records in the SSTable.
+- b be the average number of records per block.
+- M≈N/b be the number of blocks.
+- P be the block size on the device.
 
-Nếu sparse index nằm trong RAM:
+If the sparse index sits in RAM:
 
-- Tìm block: O(log M) phép so sánh CPU.
-- Point lookup sau filter positive: thường một data-block I/O.
-- Bloom negative: có thể kết luận absent mà không đọc data block.
-- Range scan k bản ghi: đọc các block liên tiếp chứa kết quả, xấp xỉ O(1+k/b) block I/O khi dữ liệu nằm liên tục.
+- Locating a block: O(log M) CPU comparisons.
+- Point lookup after a filter positive: typically one data-block I/O.
+- Bloom negative: can conclude absent without reading any data block.
+- Range scan of k records: read consecutive blocks covering results, roughly O(1+k/b) block I/Os when data is contiguous.
 
-Nếu index không nằm trong RAM, cần thêm I/O để đọc index hoặc các tầng index. Đây là lý do các hệ thống có thể dùng index phân cấp, cache và partitioning.
+If the index does not fit in RAM, additional I/Os are needed to read index blocks or index levels. This is why systems use multi-level indexes, caching, and partitioning.
 
-Trong mô hình external-memory với block chứa B phần tử, tìm kiếm trên B-tree thường cần O(log_B N) I/O. SSTable dùng index thưa nằm trong RAM có thể tìm block ứng viên với ít I/O, nhưng phải tính số SSTable cần kiểm tra và chi phí compaction.
+In the external-memory model with blocks of B elements, searching a B-tree typically takes O(log_B N) I/Os. An SSTable with an in-RAM sparse index finds the candidate block with little I/O, though one must account for the number of SSTables checked and compaction costs.
 
-## 26. Bloom filter giúp giảm point-read như thế nào?
+## 26. How Do Bloom Filters Reduce Point Reads?
 
-Giả sử một point lookup phải xét T SSTable có key range phù hợp. Không có filter, hệ thống có thể phải đọc tới T data block để xác minh miss. Với Bloom filter false-positive rate p, mỗi tệp thực sự không chứa khóa chỉ gây một lần đọc giả với xác suất xấp xỉ p.
+Suppose a point lookup must check T SSTables with matching key ranges. Without filters, the system may have to read up to T data blocks to confirm a miss. With a Bloom filter false-positive rate p, each file lacking the key causes a spurious read with probability roughly p.
 
-Nếu tất cả T tệp đều không có khóa và filter độc lập gần đúng, số block đọc giả kỳ vọng là:
+If all T files lack the key and filters are roughly independent, the expected number of false reads is:
 
 \[
 E[\text{false reads}]\approx T\cdot p.
 \]
 
-Ví dụ T=20 và p=1%, số false read kỳ vọng là 0,2 block thay vì 20 block nếu không có filter. Đây là mô hình đơn giản; cache, partition filters, key-range pruning và tương quan hash làm chi phí thực tế khác đi.
+For example, with T=20 and p=1%, expected false reads are 0.2 blocks instead of 20 blocks without filters. This is a simplified model; caching, partition filters, key-range pruning, and hash correlations affect real costs.
 
-Nếu lookup là hit, ít nhất một SSTable thực sự chứa key và filter của tệp đó phải trả MAYBE. Các tệp cũ hơn có thể được bỏ qua nếu đã tìm được phiên bản mới nhất và quy tắc version cho phép dừng.
+If the lookup is a hit, at least one SSTable truly contains the key and its filter must return MAYBE. Older files can be skipped once the newest version is found and version rules allow stopping.
 
-## 27. Bloom filter theo SSTable hay theo partition?
+## 27. Per-SSTable vs. Partitioned Bloom Filters
 
-| Thiết kế | Ưu điểm | Đánh đổi |
+| Design | Pros | Trade-offs |
 |---|---|---|
-| Một filter cho toàn SSTable | Đơn giản, dễ quản lý | Có thể phải tải filter lớn |
-| Filter theo partition | Chỉ đọc filter vùng cần thiết | Cần top-level index và nhiều metadata |
-| Filter theo block | Loại miss chi tiết hơn | Metadata/filter overhead lớn hơn |
+| One filter per SSTable | Simple, easy to manage | May need to load a large filter |
+| Partitioned filters | Reads only the filter for the target key region | Requires top-level index and more metadata |
+| Per-block filters | Finer-grained miss filtering | Higher metadata/filter overhead |
 
-Filter theo partition phù hợp khi SSTable rất lớn và truy vấn tập trung vào một vùng key. Filter theo block có thể hữu ích với block rất lớn hoặc dữ liệu phân bố đặc biệt, nhưng cần tính tổng overhead để tránh filter chiếm quá nhiều dung lượng.
+Partitioned filters suit very large SSTables when queries focus on localized key ranges. Per-block filters can help with very large blocks or skewed data, though total overhead must be budgeted so filters do not consume excessive space.
 
-## 28. Thiết kế định dạng block đơn giản
+## 28. Simple Block Format Design
 
-Một định dạng minh họa cho mỗi record:
+An illustrative format per record:
 
 ```text
 key_length   : uint32 big-endian
@@ -524,13 +524,13 @@ key_bytes    : key_length bytes
 value_bytes  : value_length bytes
 ```
 
-Các record được nối tiếp nhau trong block. Block handle gồm offset và length trong data section. Sparse index lưu first_key của block và handle tương ứng.
+Records are concatenated inside a block. A block handle consists of an offset and length in the data section. The sparse index stores the block's `first_key` and corresponding handle.
 
-Đây là format giáo dục dễ đọc. Production format thường bổ sung prefix compression, restart array, varint length, compression, checksum, version và comparator metadata.
+This is an easy-to-read educational format. Production formats usually add prefix compression, restart arrays, varint lengths, compression, checksums, versions, and comparator metadata.
 
-## 29. Cài đặt Python tham khảo: Bloom filter
+## 29. Reference Python Implementation: Bloom Filter
 
-Đoạn code dùng BLAKE2b để tạo hai hash nền, sau đó double hashing sinh k vị trí. Số bit được làm tròn tới số nguyên tố kế tiếp để bước hash thứ hai khác 0 có thể đi qua toàn bộ vị trí của filter. Đây là implementation tham khảo để hiểu false positive và cách dùng filter; production system cần format ổn định, hash seed/version rõ ràng và kiểm tra checksum khi lưu filter xuống đĩa.
+The snippet below uses BLAKE2b to generate two base hashes, then double hashing to produce k positions. The bit count is rounded up to the next prime so a non-zero second hash step cycles across all filter positions. This is a reference implementation for understanding false positives and filter usage; production systems need stable formats, explicit hash seeds/versions, and checksum verification when storing filters to disk.
 
 ```python
 import hashlib
@@ -615,11 +615,11 @@ print(filter_.might_contain(b"user:42"))
 # True
 ```
 
-Kết quả True có nghĩa là “có thể có”; cần kiểm tra SSTable. Kết quả False có nghĩa là “chắc chắn không có”, với điều kiện filter được xây và đọc đúng.
+A `True` result means "possibly present"; the SSTable must be checked. A `False` result means "definitely absent," provided the filter was built and read properly.
 
-## 30. Cài đặt Python tham khảo: SSTable có block index
+## 30. Reference Python Implementation: SSTable with Block Index
 
-Ví dụ sau xây một data section dạng bytes, chia record vào các block theo ngưỡng byte, tạo sparse index và Bloom filter. Index được giữ trong RAM để tập trung vào thuật toán; bài không triển khai serialization footer hoặc I/O hệ điều hành thực tế.
+The following example builds a byte-backed data section, splits records into blocks by a byte threshold, and constructs a sparse index and Bloom filter. The index is kept in RAM to focus on the algorithm; this lesson does not implement footer serialization or actual OS file I/O.
 
 ```python
 from bisect import bisect_right
@@ -773,130 +773,130 @@ print(list(table.range_scan(b"berry", b"orange")))
 # [(b"berry", b"8"), (b"cherry", b"17"), (b"grape", b"4")]
 ```
 
-Đây là mô hình tham khảo, không phải định dạng SSTable tương thích với một storage engine cụ thể. Builder giữ toàn bộ input trong list để đơn giản hóa validation; writer sản xuất thường stream dữ liệu đã sắp xếp, ghi block trực tiếp ra file và serialize index/filter/footer.
+This is a reference model, not an SSTable format compatible with any specific storage engine. The builder holds all inputs in a list to simplify validation; production writers typically stream sorted data, write blocks directly to files, and serialize indexes/filters/footers.
 
-## 31. Mở rộng lookup qua nhiều SSTable
+## 31. Extending Lookups Across Multiple SSTables
 
-Nếu các tệp được truyền theo thứ tự mới nhất trước, point lookup có thể kiểm tra từng tệp:
+If files are passed newest-first, a point lookup can check each file:
 
 ```text
 GET(key):
-    kiểm tra memtable mới nhất
-    nếu có kết quả:
-        trả kết quả
+    check newest memtable
+    if result found:
+        return result
 
-    cho mỗi SSTable theo thứ tự mới -> cũ:
-        nếu key range không thể chứa key:
-            tiếp tục
-        nếu Bloom filter báo ABSENT:
-            tiếp tục
-        đọc block ứng viên và tìm key chính xác
-        nếu tìm thấy VALUE:
-            trả value
-        nếu tìm thấy TOMBSTONE:
-            trả NOT_FOUND và dừng
+    for each SSTable in order newest -> oldest:
+        if key range cannot contain key:
+            continue
+        if Bloom filter reports ABSENT:
+            continue
+        read candidate block and search for exact key
+        if VALUE found:
+            return value
+        if TOMBSTONE found:
+            return NOT_FOUND and stop
 
-    trả NOT_FOUND
+    return NOT_FOUND
 ```
 
-Đây là pseudocode giản lược. Hệ thống thực tế phải xét sequence number, internal-key comparator, snapshot sequence, level overlap và khả năng một tệp chứa phiên bản mới hơn. Không được chỉ dựa vào thứ tự tên file nếu metadata version không bảo đảm thứ tự đó.
+This is simplified pseudocode. Real systems must consider sequence numbers, internal-key comparators, snapshot sequences, level overlap, and the possibility that a file holds a newer version. Do not rely solely on filename order if version metadata does not guarantee that ordering.
 
-## 32. Những lỗi thường gặp
+## 32. Common Mistakes
 
-| Lỗi | Hậu quả | Cách đúng |
+| Mistake | Consequence | Correct approach |
 |---|---|---|
-| Coi SSTable là tệp có thể sửa tại chỗ | Phá snapshot và index/filter | Tạo tệp mới rồi publish |
-| Lưu index cho mọi entry | Index chiếm nhiều RAM | Dùng sparse block index |
-| Dùng Bloom filter để xác định vị trí | Không biết block chứa key | Dùng index sau filter MAYBE |
-| Coi MAYBE là chắc chắn tồn tại | Trả nhầm kết quả | Đọc block và so sánh key chính xác |
-| Cho phép false negative | Bỏ qua SSTable chứa phiên bản mới | Xây/serialize filter nhất quán và kiểm tra checksum |
-| Xóa bit Bloom filter khi xóa key | Có thể tạo false negative cho key khác | Dùng tombstone và tạo filter mới khi flush |
-| Chọn block quá lớn | Point lookup đọc thừa nhiều byte | Đo workload và điều chỉnh block size |
-| Chọn block quá nhỏ | Index lớn, range scan nhiều I/O | Cân bằng point read và sequential scan |
-| Quên xử lý tombstone | Giá trị cũ sống lại | Dừng khi gặp deletion mới nhất |
-| Loại tombstone quá sớm | Bản ghi cũ ở level khác xuất hiện lại | Chỉ purge khi chứng minh an toàn |
-| Bỏ qua compaction write amplification | Thiết bị ghi quá nhiều | Chọn compaction policy và theo dõi write bytes |
-| Tuyên bố O(1) khi select/index không ở RAM | Đánh giá sai I/O | Tính cả metadata I/O và cache |
-| Không xác thực thứ tự input | Binary search trả kết quả sai | Kiểm tra comparator và ordering |
-| Không checksum block/filter | Dữ liệu lỗi bị diễn giải sai | Kiểm tra checksum trước khi dùng |
+| Treating SSTables as mutable in place | Breaks snapshots, indexes, and filters | Write a new file and publish it |
+| Indexing every single entry | Index consumes excessive RAM | Use a sparse block index |
+| Using Bloom filters to locate positions | Does not tell which block contains the key | Use the index after a filter MAYBE |
+| Treating MAYBE as definitely present | Returns wrong results | Read the block and compare exact keys |
+| Allowing false negatives | Skips an SSTable holding a newer version | Build/serialize filters consistently and verify checksums |
+| Clearing Bloom filter bits on delete | Can cause false negatives for other keys | Use tombstones and build fresh filters on flush |
+| Choosing blocks that are too large | Point lookups read many excess bytes | Measure workload and tune block size |
+| Choosing blocks that are too small | Large index, many I/Os during range scans | Balance point reads and sequential scans |
+| Forgetting tombstone handling | Old values resurrect | Stop on encountering the newest deletion |
+| Purging tombstones too early | Old records at other levels reappear | Purge only when proven safe |
+| Ignoring compaction write amplification | Device wears or writes excessively | Pick compaction policy and track write bytes |
+| Claiming O(1) when indexes aren't in RAM | Underestimates I/O | Account for metadata I/O and caching |
+| Not validating input sort order | Binary search returns wrong results | Enforce comparator and ordering |
+| Skipping block/filter checksums | Corrupted data is misinterpreted | Verify checksums before use |
 
-## 33. Bài tập vận dụng
+## 33. Practice Exercises
 
-**Bài 1 — SSTable.** Vì sao SSTable thường bất biến sau khi được tạo?
+**Exercise 1 — SSTable.** Why are SSTables usually immutable once created?
 
-**Gợi ý:** Bất biến giúp block index, filter và offset không bị lỗi khi dữ liệu thay đổi; update được ghi vào tệp mới.
+**Hint:** Immutability keeps block indexes, filters, and offsets valid without in-place shifts; updates are written to new files.
 
-**Bài 2 — Sparse index.** Với N=1.000.000 bản ghi và trung bình 100 bản ghi mỗi block, index có khoảng bao nhiêu entry?
+**Exercise 2 — Sparse index.** With N=1,000,000 records and an average of 100 records per block, roughly how many entries does the index have?
 
-**Gợi ý:** Khoảng 10.000 entry.
+**Hint:** About 10,000 entries.
 
-**Bài 3 — Block lookup.** Nếu first keys là [apple, banana, cherry, grape], khóa blueberry thuộc block nào?
+**Exercise 3 — Block lookup.** If first keys are `[apple, banana, cherry, grape]`, which block does key `blueberry` belong to?
 
-**Gợi ý:** Block bắt đầu bằng banana, tức entry lớn nhất không vượt quá blueberry.
+**Hint:** The block starting with `banana`, i.e., the largest entry not exceeding `blueberry`.
 
-**Bài 4 — Bloom.** Bloom filter trả ABSENT có ý nghĩa gì?
+**Exercise 4 — Bloom.** What does a Bloom filter returning ABSENT mean?
 
-**Gợi ý:** Khóa chắc chắn chưa được thêm, nếu filter hợp lệ.
+**Hint:** The key was definitely never added, assuming a valid filter.
 
-**Bài 5 — False positive.** Bloom filter trả MAYBE cho một khóa không tồn tại gây hậu quả gì?
+**Exercise 5 — False positive.** What is the consequence when a Bloom filter returns MAYBE for a nonexistent key?
 
-**Gợi ý:** Chỉ gây thêm một lần kiểm tra index/data block; kết quả cuối vẫn chính xác.
+**Hint:** It only causes one extra index/data block check; the final result remains accurate.
 
-**Bài 6 — False negative.** Vì sao false negative có thể làm hệ thống trả về dữ liệu cũ?
+**Exercise 6 — False negative.** Why can a false negative cause a system to return stale data?
 
-**Gợi ý:** SSTable chứa phiên bản mới có thể bị bỏ qua.
+**Hint:** An SSTable holding the newest version could be skipped.
 
-**Bài 7 — Bloom sizing.** Với n=100.000 và p=1%, công thức m xấp xỉ bao nhiêu bit?
+**Exercise 7 — Bloom sizing.** With n=100,000 and p=1%, roughly how many bits m does the formula give?
 
-**Gợi ý:** Khoảng 958.506 bit.
+**Hint:** About 958,506 bits.
 
-**Bài 8 — Tombstone.** Vì sao tombstone mới phải che giá trị cũ trong SSTable khác?
+**Exercise 8 — Tombstone.** Why must a newer tombstone shadow an older value in another SSTable?
 
-**Gợi ý:** Nếu không, thao tác xóa bị đảo ngược bởi phiên bản cũ.
+**Hint:** Otherwise, the deletion is undone by the older version.
 
-**Bài 9 — Compaction.** Vì sao compaction giảm read amplification nhưng tạo write amplification?
+**Exercise 9 — Compaction.** Why does compaction reduce read amplification while creating write amplification?
 
-**Gợi ý:** Nó giảm số tệp cần tìm nhưng phải đọc và ghi lại nhiều dữ liệu.
+**Hint:** It lowers the number of files to search, yet must read and rewrite a lot of data.
 
-**Bài 10 — Range scan.** Bloom filter có giúp nhiều cho range scan dài không?
+**Exercise 10 — Range scan.** Do Bloom filters help much for long range scans?
 
-**Gợi ý:** Thường ít hơn point lookup vì các block trong khoảng vốn phải được đọc.
+**Hint:** Usually less than for point lookups because blocks across the range must be read anyway.
 
-**Bài 11 — Prefix compression.** Vì sao block cần restart points?
+**Exercise 11 — Prefix compression.** Why do blocks need restart points?
 
-**Gợi ý:** Cho phép bắt đầu decode ở vị trí gần mục tiêu mà không giải mã từ đầu block.
+**Hint:** They allow decoding to start near the target without decoding from the start of the block.
 
-**Bài 12 — Thiết kế.** Một workload có nhiều point miss trên hàng chục SSTable. Thành phần nào giúp giảm random I/O?
+**Exercise 12 — Design.** A workload has many point misses across dozens of SSTables. Which components help reduce random I/O?
 
-**Gợi ý:** Bloom filter với false-positive rate phù hợp, kết hợp key-range pruning và block cache.
+**Hint:** Bloom filters with a suitable false-positive rate, combined with key-range pruning and block caching.
 
-## 34. Checklist thiết kế SSTable
+## 34. SSTable Design Checklist
 
-Trước khi triển khai, hãy kiểm tra:
+Before implementation, verify:
 
-1. **Ordering:** comparator và quy tắc sắp xếp key có rõ ràng?
-2. **Immutability:** file được publish sau khi ghi hoàn tất?
-3. **Block size:** có đo point-read và range-scan workload?
-4. **Record encoding:** length, byte order và giới hạn kích thước có rõ?
-5. **Block index:** separator key có định vị đúng block?
-6. **Index residency:** index có nằm trong RAM hay cần index phân cấp?
-7. **Bloom sizing:** n và false-positive rate có được ước lượng đúng?
-8. **Hashing:** seed, hash algorithm và format version có ổn định?
-9. **No false negatives:** filter có bao phủ mọi key vật lý cần tra?
-10. **Checksums:** data, index và filter có được kiểm tra?
-11. **Compression:** codec và block trailer có được xác định?
-12. **Prefix compression:** restart interval có phù hợp?
-13. **Versioning:** internal key và sequence order có đúng?
-14. **Tombstones:** quy tắc che giá trị cũ và purge có an toàn?
-15. **Compaction:** có theo dõi read/write amplification?
-16. **Range scan:** iterator merge có xử lý duplicate version?
-17. **Cache:** block cache và filter cache có ngân sách?
-18. **Observability:** có đo Bloom false-positive, block reads, cache hit và compaction bytes?
+1. **Ordering:** are the comparator and key sort rules unambiguous?
+2. **Immutability:** are files published only after writes complete?
+3. **Block size:** have both point-read and range-scan workloads been measured?
+4. **Record encoding:** are length, byte order, and size limits defined?
+5. **Block index:** do separator keys accurately route to blocks?
+6. **Index residency:** does the index fit in RAM, or is a hierarchical index needed?
+7. **Bloom sizing:** are n and target false-positive rate estimated accurately?
+8. **Hashing:** are seed, hash algorithm, and format version stable?
+9. **No false negatives:** does the filter cover every physical key queried?
+10. **Checksums:** are data, index, and filter checksummed?
+11. **Compression:** are codecs and block trailers specified?
+12. **Prefix compression:** is the restart interval appropriate?
+13. **Versioning:** are internal keys and sequence ordering correct?
+14. **Tombstones:** are shadowing and safe purge rules airtight?
+15. **Compaction:** are read/write amplification tracked?
+16. **Range scan:** does the merge iterator handle duplicate versions?
+17. **Cache:** are block cache and filter cache budgeted?
+18. **Observability:** are Bloom false positives, block reads, cache hits, and compaction bytes measured?
 
-## 35. Tổng kết
+## 35. Summary
 
-**SSTable là tệp bất biến chứa các bản ghi đã sắp xếp, được chia thành data block để đọc theo đơn vị I/O.** Sparse block index ánh xạ separator key tới block handle, giúp tìm block ứng viên bằng binary search. Bloom filter trả lời nhanh “chắc chắn không có” hoặc “có thể có”; false positive chỉ gây thêm một lần đọc, còn false negative phải được ngăn chặn vì có thể làm bỏ sót phiên bản mới.
+**An SSTable is an immutable file containing sorted records, partitioned into data blocks for I/O-unit reads.** A sparse block index maps separator keys to block handles, locating candidate blocks via binary search. Bloom filters quickly answer "definitely absent" or "possibly present"; false positives only add an extra read, whereas false negatives must be prevented because they can skip newer versions.
 
-Trong LSM-tree, point lookup đi qua memtable và các SSTable có khả năng chứa key. Internal key, sequence number và tombstone quyết định phiên bản nào thắng. Compaction merge các tệp, loại phiên bản cũ khi an toàn và tạo lại block index/filter, đổi lại bằng write amplification. Prefix compression, restart points, checksum và block cache tiếp tục giảm dung lượng hoặc I/O.
+In an LSM-tree, point lookups check the memtable and SSTables that could contain the key. Internal keys, sequence numbers, and tombstones decide which version wins. Compaction merges files, purges obsolete versions when safe, and rebuilds block indexes/filters in exchange for write amplification. Prefix compression, restart points, checksums, and block caches further reduce storage footprint or I/O.
 
-Hãy chọn block size và false-positive rate theo tỷ lệ point hit/miss, range scan, RAM và độ trễ thiết bị. **Index cho biết nên đọc ở đâu; Bloom filter cho biết có đáng đọc hay không; data block mới xác nhận giá trị thực.**
+Choose block sizes and false-positive rates based on point hit/miss ratios, range scans, RAM, and device latency. **The index tells you where to read; the Bloom filter tells you whether it is worth reading; the data block confirms the actual value.**

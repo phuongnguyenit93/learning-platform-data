@@ -1,103 +1,103 @@
-# Email action audit — Truy vết hành động nghiệp vụ qua liên kết email
+# Email action audit — Tracing Business Actions via Email Links
 
-## 1. Audit phải giải thích được hành động, không chỉ ghi một lần click
+## 1. Audits Must Explain the Action, Not Just Log a Click
 
-Một đề nghị chi được phê duyệt từ liên kết email. Khi điều tra, hệ thống cần trả lời: ai thực sự thực hiện, dựa trên quyền nào, phê duyệt nội dung gì, token có đúng mục đích không và quyết định đã commit hay chỉ được gửi lên server?
+An expense request is approved from an email link. During an investigation, the system must answer: who actually performed it, under what authority, what content was approved, whether the token matched the intended purpose, and whether the decision committed or was merely sent to the server?
 
-Dòng log `email clicked: success` không trả lời được những câu hỏi đó. Người mở link có thể là trình quét email, người được chuyển tiếp thư hoặc một người đang đăng nhập bằng tài khoản khác. HTTP 200 có thể chỉ có nghĩa trang xác nhận đã tải được.
+A log line `email clicked: success` answers none of those questions. The link opener could be an email scanner, a person forwarded the email, or someone signed into a different account. HTTP 200 might only mean the confirmation page loaded.
 
-Trong chương Email Business Rules của module bảo vệ logic nghiệp vụ, **email action audit** là việc ghi nhận bằng chứng có cấu trúc về vòng đời và quyết định của hành động được khởi tạo qua email. Audit giúp kiểm tra business invariants, quyền theo đối tượng, state machine, transaction và idempotency; nó không thay thế các cơ chế ngăn hành động sai.
+In the Email Business Rules chapter of the business logic security module, **email action audit** is the structured recording of evidence across the lifecycle and decisions of actions initiated via email. Auditing helps verify business invariants, object-level permissions, state machines, transactions, and idempotency; it does not replace controls that prevent invalid actions.
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt bằng chứng giao nhận email, truy cập link, gửi lệnh và quyết định nghiệp vụ.
-- Ghi đúng chủ thể, phạm vi quyền, tài nguyên và nội dung được xác nhận.
-- Lưu bằng chứng thành công nhất quán với transaction, đồng thời ghi nhận từ chối sau rollback.
-- Nối các sự kiện qua retry, outbox, worker và tác dụng bên ngoài.
-- Bảo vệ audit khỏi lộ bí mật, giả mạo metadata và sửa đổi không được phép.
+- Distinguish email delivery evidence, link access, command submission, and business decisions.
+- Record the exact actor, permission scope, resource, and confirmed content.
+- Persist success evidence consistently with transactions while still recording rejections after rollbacks.
+- Link events across retries, outboxes, workers, and external side effects.
+- Protect audits against secret leakage, metadata spoofing, and unauthorized modification.
 
-## 2. Những sự kiện khác nhau không được gọi chung là “thành công”
+## 2. Distinct Events Must Not All Be Called "Success"
 
-| Sự kiện | Điều có thể kết luận | Điều không được suy ra |
-|---|---|---|
-| Ticket hành động được phát hành | Hệ thống tạo một quyền hẹp theo policy | Người nhận đã nhận hoặc đã dùng link |
-| Provider tiếp nhận email | Kênh đã nhận yêu cầu gửi theo hợp đồng | Người nhận đã đọc hoặc đồng ý |
-| Có delivery receipt | Có bằng chứng giao nhận ở mức kênh | Đúng cá nhân đã hiểu nội dung |
-| Trang hành động được truy cập | Có request tới trang | Có ý định phê duyệt hoặc danh tính đã xác thực |
-| Lệnh xác nhận được gửi | Server nhận yêu cầu thay đổi | Lệnh hợp lệ hoặc đã commit |
-| Quyền và invariant được kiểm tra | Có một kết quả đánh giá | Thay đổi đã lưu bền vững nếu transaction còn chưa commit |
-| Quyết định đã commit | Domain chấp nhận và lưu quyết định | Mọi tác dụng ngoài đã hoàn thành |
-| Kết quả ngoài được xác nhận | Có bằng chứng cho thao tác ngoài tương ứng | Một thao tác khác cũng thành công |
+| Event | What Can Be Concluded | What Must Not Be Inferred |
+| --- | --- | --- |
+| Action ticket issued | System created a narrow right per policy | Recipient received or used the link |
+| Provider accepted email | Channel accepted send request per contract | Recipient read or agreed |
+| Delivery receipt received | Delivery evidence exists at channel level | The right individual understood the content |
+| Action page accessed | A request hit the page | Approval intent or authenticated identity |
+| Confirmation command submitted | Server received a change request | Command is valid or committed |
+| Permissions and invariants checked | An evaluation outcome occurred | Changes persisted if transaction has not committed |
+| Decision committed | Domain accepted and saved decision | All external side effects completed |
+| External outcome confirmed | Evidence exists for that external step | Another step also succeeded |
 
-Ví dụ, phê duyệt đề nghị chi và thực hiện thanh toán là hai bước khác nhau. Audit của bước phê duyệt không được ghi `payment_completed` nếu chưa có bằng chứng thanh toán.
+For example, approving an expense request and executing payment are two distinct steps. The approval step's audit must not record `payment_completed` without payment evidence.
 
-Các loại sự kiện cần có ý nghĩa ổn định. Không để một hệ thống dùng `SUCCESS` cho “đã hiển thị trang”, còn hệ thống khác dùng cùng giá trị cho “đã chuyển tiền”.
+Event types need stable semantics. Never let one system use `SUCCESS` for "page displayed" while another uses the same value for "money transferred."
 
-## 3. Invariant của audit cho email action
+## 3. Audit Invariants for Email Actions
 
-1. Mỗi hành động nghiệp vụ thành công cần có bằng chứng tương ứng theo mức bắt buộc của chính sách.
-2. Bản ghi quyết định đã commit phải nhất quán với quyết định, việc tiêu thụ ticket và tham chiếu kết quả.
-3. Chủ thể thực hiện được lấy từ ngữ cảnh xác thực có thẩm quyền, không từ trường client tự khai.
-4. Ticket, tenant, purpose và tài nguyên trong audit phải đúng với đối tượng thực sự được xử lý.
-5. Retry được nhận diện là retry, không bị đếm thành một quyết định mới.
-6. Bản ghi từ chối không được biến thành bằng chứng đã thực hiện hành động.
-7. Audit không chứa token thô, mật khẩu, OTP hoặc bí mật phiên.
-8. Người được đọc audit không tự có quyền thực hiện lại hành động hoặc xem mọi dữ liệu liên quan.
-9. Việc thiếu audit bắt buộc không được xử lý bằng cách bỏ ghi rồi tiếp tục hành động rủi ro.
+1. Every successful business action requires corresponding evidence matching policy mandates.
+2. Committed decision records must remain consistent with the decision, ticket consumption, and result reference.
+3. The acting principal comes from an authoritative authentication context, never from client-supplied fields.
+4. Ticket, tenant, purpose, and resource in the audit must match the exact object processed.
+5. Retries are recognized as retries, not counted as new decisions.
+6. Denial records never turn into evidence that the action executed.
+7. Audits never contain raw tokens, passwords, OTPs, or session secrets.
+8. Permission to read audits does not automatically grant authority to re-execute the action or view all related data.
+9. Failing to write mandatory audits must never be handled by skipping logging and proceeding with a risky action.
 
-Audit giúp giải thích hệ thống đã quan sát và quyết định điều gì. Nó không tự chứng minh người dùng đã đọc từng câu trên màn hình, cũng không biến dữ liệu do người gọi tự khai thành sự thật đáng tin.
+Audits explain what the system observed and decided. They do not prove the user read every sentence on screen, nor turn caller-submitted claims into trusted truth.
 
-## 4. Mô hình chủ thể: ai nhận thư, ai mở và ai quyết định?
+## 4. Principal Model: Who Received, Who Opened, and Who Decided?
 
-### 4.1. Tách các vai trò trong bằng chứng
+### 4.1. Separating Roles in Evidence
 
-| Thuộc tính | Ý nghĩa |
-|---|---|
-| `ticketIssuer` | Chủ thể/dịch vụ có thẩm quyền phát hành ticket |
-| `intendedRecipientSubjectId` | Người được chọn nhận thông báo theo policy |
-| `ticketBoundSubjectId` | Chủ thể mà quyền trong ticket ràng buộc, nếu có |
-| `authenticatedActorSubjectId` | Người đã được server xác thực khi gửi lệnh |
-| `onBehalfOfSubjectId` | Chủ thể được đại diện nếu có ủy quyền hợp lệ |
-| `delegationGrantId` | Bằng chứng ủy quyền cụ thể, không suy ra từ việc chuyển tiếp email |
-| `executorServiceId` | Dịch vụ thực thi bước bất đồng bộ sau khi lệnh được chấp nhận |
+| Attribute | Meaning |
+| --- | --- |
+| `ticketIssuer` | Principal/service authorized to issue the ticket |
+| `intendedRecipientSubjectId` | Person selected to receive the notification per policy |
+| `ticketBoundSubjectId` | Principal to whom the ticket's authority is bound, if any |
+| `authenticatedActorSubjectId` | Person authenticated by the server when submitting the command |
+| `onBehalfOfSubjectId` | Represented principal if valid delegation exists |
+| `delegationGrantId` | Specific delegation evidence, never inferred from email forwarding |
+| `executorServiceId` | Service executing asynchronous steps after command acceptance |
 
-Một số luồng có thể không có đủ mọi vai trò. Ví dụ, một bearer link hẹp cho thao tác ít rủi ro có thể không xác thực danh tính cá nhân. Khi đó audit phải ghi đúng mô hình bằng chứng, không tự gán người mở là chủ hộp thư.
+Some flows may not include all roles. For example, a narrow bearer link for a low-risk operation might not authenticate individual identity. In that case, the audit must record the true evidence model rather than labeling the opener as the mailbox owner.
 
-### 4.2. Ví dụ chuyển tiếp email phê duyệt
+### 4.2. Approval Email Forwarding Example
 
-Người quản lý A nhận link cho đề nghị chi, rồi chuyển tiếp cho B. Nếu endpoint yêu cầu đúng A, B phải bị từ chối khi đăng nhập bằng B. Audit ghi actor thực tế là B và lý do không khớp chủ thể, thay vì ghi A chỉ vì ticket chứa ID của A.
+Manager A receives an expense-approval link and forwards it to B. If the endpoint requires A specifically, B must be rejected when signed in as B. The audit records the actual actor B and the subject-mismatch reason, instead of recording A merely because the ticket holds A's ID.
 
-Nếu hệ thống hỗ trợ B phê duyệt thay A, cần có grant ủy quyền còn hiệu lực, đúng tenant, đối tượng, hành động và hạn mức. Audit giữ cả actor B, quan hệ đại diện và grant đã dùng. Email được chuyển tiếp không tự tạo ra grant.
+If the system allows B to approve on A's behalf, a valid delegation grant matching tenant, object, action, and limits is required. The audit preserves actor B, the delegation relationship, and the grant used. Forwarding an email never creates a grant.
 
-Trong xử lý nền, tài khoản dịch vụ là executor. Không thay actor khởi tạo bằng tên worker rồi làm mất nguồn thẩm quyền của yêu cầu; cũng không coi quyền rộng của worker là quyền của người dùng.
+In background processing, a service account is the executor. Never replace the initiating actor with the worker's name and lose the request's authority origin; nor equate the worker's broad service permissions with the user's permissions.
 
-## 5. Ghi phạm vi quyền và nội dung được quyết định
+## 5. Recording Permission Scope and Decided Content
 
-### 5.1. Các câu hỏi một bản ghi quyết định cần trả lời
+### 5.1. Questions a Decision Record Must Answer
 
-- Hành động cụ thể là gì: xem, xác minh, đặt lại, chấp nhận lời mời hay phê duyệt?
-- Ticket có đúng purpose, audience và môi trường không?
-- Người thực hiện có quyền hiện tại trên đúng tenant và đối tượng không?
-- Policy, grant, membership hoặc delegation revision nào đã được đánh giá?
-- Đối tượng ở trạng thái và business version nào khi quyết định?
-- Nội dung được quyết định có khớp nội dung được ràng buộc trong ticket không?
-- Ticket được tiêu thụ, bị từ chối, hết hạn hay chỉ trả lại kết quả cũ?
+- What was the exact action: view, verify, reset, accept invitation, or approve?
+- Did the ticket match the right purpose, audience, and environment?
+- Did the actor hold current permissions on the exact tenant and object?
+- Which policy, grant, membership, or delegation revision was evaluated?
+- What state and business version was the object in at the decision point?
+- Did the decided content match the content bound in the ticket?
+- Was the ticket consumed, rejected, expired, or merely returning an old result?
 
-Một claim `role=manager` trong token không đủ để ghi “đã kiểm tra quyền hiện tại”. Audit phải phản ánh cơ chế thực sự đã dùng, chẳng hạn kết quả từ nguồn grant có thẩm quyền và revision đã quan sát.
+A `role=manager` claim in a token is insufficient to log "current permissions checked." The audit must reflect the mechanism actually used, such as the result from an authoritative grant source and the observed revision.
 
-### 5.2. Giữ bằng chứng về nội dung
+### 5.2. Preserving Evidence About Content
 
-Với đề nghị chi, có thể cần tham chiếu đến snapshot bất biến chứa số tiền, tiền tệ, bên nhận và các điều kiện quan trọng. Nếu chỉ lưu `expenseId`, sau khi đề nghị thay đổi sẽ khó xác định chính xác phiên bản đã được duyệt.
+For an expense request, referencing an immutable snapshot containing amount, currency, beneficiary, and critical conditions may be required. Recording only `expenseId` makes it hard to identify the exact approved version after later edits.
 
-Có thể lưu business version, snapshot reference và digest của biểu diễn chuẩn. Digest chỉ hữu ích khi biết nó bao phủ những trường nào, bằng thuật toán/phiên bản chuẩn hóa nào và dữ liệu nguồn còn được bảo toàn theo chính sách.
+You can store business version, snapshot reference, and a digest of a canonical representation. Digests are useful only when you know which fields they cover, under which algorithm/canonicalization version, and while source data remains preserved per policy.
 
-Digest không tự tái dựng được nội dung. Template revision cũng không đủ nếu dữ liệu đầu vào đã bị ghi đè. Nếu cần giải thích trang xác nhận mà server đã phục vụ, phải giữ các tham chiếu cần thiết; vẫn không nên khẳng định điều đó chứng minh người dùng đã thực sự đọc hoặc hiểu trang.
+A digest cannot reconstruct content on its own. Template revision is also insufficient if input data was overwritten. If explaining the confirmation page served by the server is needed, keep necessary references; still, never claim that proves the user read or understood the page.
 
-Không sao chép toàn bộ hồ sơ, chứng từ nhạy cảm hoặc thông tin thanh toán vào mọi audit event. Dùng tập dữ liệu tối thiểu và tham chiếu tới kho bằng chứng được kiểm soát quyền.
+Never copy entire records, sensitive documents, or payment details into every audit event. Use a minimal dataset and reference an access-controlled evidence store.
 
-## 6. Schema sự kiện audit có cấu trúc
+## 6. Structured Audit Event Schema
 
-Ví dụ dưới là bản ghi khái niệm cho một quyết định phê duyệt đã commit. Các định danh và thời gian chỉ dùng minh họa.
+The example below is a conceptual record for a committed approval decision. Identifiers and timestamps are illustrative only.
 
 ```json
 {
@@ -144,70 +144,70 @@ Ví dụ dưới là bản ghi khái niệm cho một quyết định phê duy�
 }
 ```
 
-`STEP_UP_VERIFIED` chỉ được ghi nếu thực tế đã xác minh điều kiện đó, không phải vì endpoint mang tên “secure approval”. `evidenceReference` là tham chiếu audit an toàn, không phải session cookie hoặc credential có thể dùng để đăng nhập.
+`STEP_UP_VERIFIED` may be recorded only if that condition was actually verified, not because the endpoint is named "secure approval." `evidenceReference` is a safe audit reference, not a session cookie or reusable login credential.
 
-Các trường tùy chọn như địa chỉ mạng, thiết bị hoặc user agent chỉ là tín hiệu hỗ trợ có nguồn và độ tin cậy riêng. User agent do client kiểm soát; một địa chỉ IP không chứng minh danh tính cá nhân.
+Optional fields such as IP address, device, or user agent are supporting signals with their own sources and trustworthiness. User agents are client-controlled; an IP address does not prove personal identity.
 
-Phân biệt `recordedAtUtc` của ứng dụng với thời điểm collector nhận sự kiện. Timestamp được tạo trong transaction không nhất thiết là timestamp commit chính xác của database. Ý nghĩa “đã commit” đến từ việc bản ghi và quyết định chỉ cùng hiện hữu sau transaction thành công.
+Distinguish the application's `recordedAtUtc` from when a collector receives the event. A timestamp generated inside a transaction is not necessarily the database's exact commit timestamp. The meaning of "committed" comes from the record and the decision existing together only after transaction success.
 
-## 7. Taxonomy sự kiện giúp tránh suy diễn sai
+## 7. Event Taxonomy to Prevent Misinterpretation
 
-Một bộ loại sự kiện có thể gồm:
+An event-type set can include:
 
-| Event type | Ý nghĩa |
-|---|---|
-| `EMAIL_ACTION_TICKET_ISSUED` | Phát hành quyền hẹp theo một generation/policy |
-| `EMAIL_DISPATCH_ACCEPTED` | Provider đã tiếp nhận thao tác gửi email |
-| `EMAIL_ACTION_LANDING_REQUESTED` | Có truy cập trang hành động, chưa khẳng định ý định thực hiện |
-| `EMAIL_ACTION_SUBMITTED` | Nhận một lần gửi lệnh xác nhận |
-| `EMAIL_ACTION_DENIED` | Lần gửi lệnh bị từ chối, không có tác dụng được chấp nhận |
-| `EMAIL_ACTION_COMMITTED` | Quyết định domain và các cập nhật liên quan đã commit |
-| `EMAIL_ACTION_RESULT_REPLAYED` | Trả lại biên nhận cũ cho lần gọi lại đủ quyền |
-| `EMAIL_ACTION_TICKET_REVOKED` | Thu hồi ticket theo một quyết định có thẩm quyền |
-| `EMAIL_ACTION_EXPIRATION_OBSERVED` | Hệ thống quan sát ticket đã hết hạn |
-| `DOMAIN_EFFECT_REQUESTED` | Đã ghi ý định thực hiện bước ngoài tương ứng |
-| `DOMAIN_EFFECT_CONFIRMED` | Có bằng chứng xác nhận kết quả ngoài |
-| `DOMAIN_EFFECT_OUTCOME_UNKNOWN` | Tác dụng ngoài có thể đã xảy ra nhưng chưa rõ kết quả |
+| Event Type | Meaning |
+| --- | --- |
+| `EMAIL_ACTION_TICKET_ISSUED` | Narrow authority issued under a generation/policy |
+| `EMAIL_DISPATCH_ACCEPTED` | Provider accepted the email send operation |
+| `EMAIL_ACTION_LANDING_REQUESTED` | Action page visited; execution intent not yet asserted |
+| `EMAIL_ACTION_SUBMITTED` | Confirmation command submission received |
+| `EMAIL_ACTION_DENIED` | Command submission rejected; no accepted effect |
+| `EMAIL_ACTION_COMMITTED` | Domain decision and related updates committed |
+| `EMAIL_ACTION_RESULT_REPLAYED` | Prior receipt returned for authorized replay |
+| `EMAIL_ACTION_TICKET_REVOKED` | Ticket revoked by authoritative decision |
+| `EMAIL_ACTION_EXPIRATION_OBSERVED` | System observed ticket expiration |
+| `DOMAIN_EFFECT_REQUESTED` | Intent recorded to execute corresponding external step |
+| `DOMAIN_EFFECT_CONFIRMED` | Evidence confirming external outcome |
+| `DOMAIN_EFFECT_OUTCOME_UNKNOWN` | External effect may have occurred with unknown outcome |
 
-Không nhất thiết lưu mọi loại sự kiện cho mọi luồng. Cần chọn theo mục tiêu kiểm soát và mức rủi ro, đồng thời giữ ý nghĩa nhất quán.
+Not every flow needs to store every event type. Select based on control goals and risk while preserving consistent semantics.
 
-Với hết hạn, `expiresAt` là thời điểm hiệu lực kết thúc theo policy; job quan sát có thể chạy muộn hơn. Không ghi thời điểm job chạy như thể đó là thời điểm ticket bắt đầu hết hiệu lực.
+For expiration, `expiresAt` is when validity ended per policy; observer jobs may run later. Never record the job's run time as if it were when the ticket first expired.
 
-Với request bị từ chối, dùng mã lý do ổn định như `PURPOSE_MISMATCH`, `SUBJECT_MISMATCH`, `RESOURCE_OUT_OF_SCOPE`, `TICKET_EXPIRED`, `BUSINESS_SNAPSHOT_CHANGED` hoặc `SEPARATION_OF_DUTIES_REQUIRED`. Chi tiết nội bộ không nhất thiết được trả nguyên vẹn cho người gọi.
+For rejected requests, use stable reason codes such as `PURPOSE_MISMATCH`, `SUBJECT_MISMATCH`, `RESOURCE_OUT_OF_SCOPE`, `TICKET_EXPIRED`, `BUSINESS_SNAPSHOT_CHANGED`, or `SEPARATION_OF_DUTIES_REQUIRED`. Internal details need not be returned verbatim to callers.
 
-## 8. Ghi audit thành công cùng transaction nghiệp vụ
+## 8. Writing Success Audits Inside the Business Transaction
 
-### 8.1. Ranh giới nhất quán
+### 8.1. Consistency Boundary
 
-Với các bản ghi trong cùng database:
+For records in the same database:
 
 ```text
 Transaction:
-  khóa và kiểm tra ticket/tài nguyên
-  xác thực scope, quyền hiện tại và invariant
-  ghi quyết định nghiệp vụ
-  tiêu thụ ticket
-  lưu biên nhận kết quả
-  ghi audit quyết định và audit outbox
-  ghi domain outbox nếu có
+  lock and verify ticket/resource
+  validate scope, current permissions, and invariants
+  write business decision
+  consume ticket
+  store result receipt
+  write decision audit and audit outbox
+  write domain outbox if applicable
   commit
 ```
 
-Nếu ghi audit bắt buộc thất bại trước commit, transaction không được âm thầm giữ quyết định còn bỏ bằng chứng. Chính sách có thể yêu cầu từ chối hành động đó cho đến khi có thể ghi bền vững.
+If writing a mandatory audit fails before commit, the transaction must not silently keep the decision while dropping evidence. Policy may require rejecting that action until durable recording is possible.
 
-Không gọi collector từ xa trong khi giữ transaction rồi coi response của collector là bảo đảm hai hệ thống cùng commit. Có thể ghi audit cục bộ và outbox cùng quyết định, sau đó chuyển sang collector bằng cơ chế retry/idempotency.
+Do not call a remote collector while holding the transaction and treat the collector's response as guaranteeing two-system commit atomicity. Write local audit and outbox alongside the decision, then ship to the collector using retries and idempotency.
 
-### 8.2. Audit của lần từ chối cần một đường khác
+### 8.2. Rejection Audits Need a Separate Path
 
-Nếu kiểm tra quyền ném lỗi và transaction rollback, một audit event được ghi trong chính transaction đó cũng rollback. Vì vậy cần một đường ghi nhận từ chối sau rollback hoặc một cơ chế bền vững độc lập được thiết kế cho loại sự kiện đó.
+If authorization checks throw an exception and the transaction rolls back, an audit event written inside that same transaction also rolls back. Therefore, you need a post-rollback rejection recording path or an independent durable mechanism designed for that event class.
 
-Đường ghi từ chối phải dùng dữ liệu đã được làm an toàn. Không chép nguyên request chứa token hoặc mật khẩu vào một message chung vì “để điều tra”. Cũng không gắn resource/actor từ payload chưa xác thực như dữ kiện đã được xác minh.
+The rejection path must use sanitized data. Never copy raw requests containing tokens or passwords into a generic message "for investigation." Nor attach resource/actor from unverified payloads as verified facts.
 
-Nếu hệ thống ghi từ chối đang lỗi, yêu cầu trái quyền vẫn phải bị chặn. Ghi nhận sự cố audit theo cơ chế dự phòng và giới hạn vận hành đã định; không đổi quyết định thành cho phép để tránh thiếu log.
+If the rejection-logging system fails, unauthorized requests must still be blocked. Record the audit failure via a fallback mechanism and defined operational limits; never flip the decision to allow just to avoid missing a log.
 
-## 9. Luồng Java minh họa
+## 9. Illustrative Java Flow
 
-Đây là mã giả theo phong cách Java. Repository, khóa, transaction và audit sink là giao diện khái niệm cần được triển khai theo hạ tầng thực tế.
+This is Java-style pseudocode. Repositories, locks, transactions, and audit sinks are conceptual interfaces to be implemented against real infrastructure.
 
 ```java
 ApprovalReceipt approveFromEmail(
@@ -253,7 +253,7 @@ ApprovalReceipt approveFromEmail(
             return receipt;
         });
     } catch (EmailActionRejected rejection) {
-        // Chạy sau khi transaction phía trên đã rollback, nếu có.
+        // Runs after the transaction above has rolled back, if any.
         denialAudit.recordSeparately(
                 requestContext.safeReference(),
                 actor.safeAuditIdentity(),
@@ -263,174 +263,174 @@ ApprovalReceipt approveFromEmail(
 }
 ```
 
-Điều kiện cần giữ khi triển khai:
+Conditions to maintain during implementation:
 
-- `ServerRequestContext` được tạo và kiểm soát ở phía server. Metadata do client gửi chỉ có thể được lưu như dữ liệu chưa tin cậy, có giới hạn.
-- `requireScope` bao gồm đúng purpose, audience, môi trường, tenant và đối tượng; không chỉ kiểm tra token tồn tại.
-- `requireAllInvariants` kiểm tra trạng thái, snapshot và phân tách nhiệm vụ. Grant, policy và generation liên quan phải được bảo vệ trước thay đổi đồng thời theo yêu cầu.
-- `AuthorizationEvidence` phản ánh kiểm tra đã thực hiện, không do client tự khai.
-- Nhánh replay không tạo quyết định mới. Nếu audit replay cần chuyển collector, cơ chế append/outbox của nhánh đó cũng phải được triển khai nhất quán.
-- Mọi trường hợp từ chối được ánh xạ vào lỗi có kiểu và dữ liệu an toàn. Lỗi hạ tầng hoặc lập trình cần đường xử lý riêng, không bị gắn nhầm thành người dùng cố tình vi phạm.
-- Lỗi ghi audit bắt buộc phải được xử lý theo policy; không bắt mọi exception rồi bỏ qua.
+- `ServerRequestContext` is created and controlled server-side. Client-sent metadata may only be stored as untrusted, bounded data.
+- `requireScope` covers exact purpose, audience, environment, tenant, and object—not merely checking token existence.
+- `requireAllInvariants` checks state, snapshot, and separation of duties. Related grants, policies, and generations must be protected against concurrent changes as required.
+- `AuthorizationEvidence` reflects checks actually performed, never self-asserted by the client.
+- The replay branch creates no new decision. If replay audits must reach a collector, that branch's append/outbox mechanism must also be implemented consistently.
+- All rejections map to typed errors with safe data. Infrastructure or programming errors need separate handling rather than being mislabeled as intentional user violations.
+- Mandatory audit write failures must be handled per policy; never catch all exceptions and ignore them.
 
-Thứ tự lấy khóa phải nhất quán với luồng sửa đối tượng, thu hồi và phát hành lại. Một dòng audit chính xác không khắc phục được invariant đã bị race condition làm sai.
+Lock ordering must stay consistent with object editing, revocation, and re-issuance flows. An accurate audit row cannot fix an invariant already broken by a race condition.
 
-## 10. Retry, request ID và business operation ID
+## 10. Retries, Request IDs, and Business Operation IDs
 
-### 10.1. Không dùng một ID cho mọi mục đích
+### 10.1. Do Not Use One ID for Every Purpose
 
-| Định danh | Phạm vi sử dụng |
-|---|---|
-| `requestId` / `invocationId` | Một lần request hoặc lần thực thi cụ thể |
-| `ticketId` | Quyền hẹp của liên kết email |
-| `businessOperationId` | Một ý định/thao tác nghiệp vụ có kết quả ổn định |
-| `decisionId` | Quyết định được domain ghi nhận |
-| `auditEventId` | Một sự kiện audit cụ thể, dùng chống trùng khi chuyển collector |
-| `causationId` | Sự kiện/lệnh trực tiếp gây ra sự kiện này |
-| `providerOperationId` | Tác dụng ngoài cần theo dõi và đối soát |
+| Identifier | Scope of Use |
+| --- | --- |
+| `requestId` / `invocationId` | One specific HTTP request or execution attempt |
+| `ticketId` | Narrow authority of an email link |
+| `businessOperationId` | One business intent/operation with a stable outcome |
+| `decisionId` | Decision recorded by the domain |
+| `auditEventId` | One specific audit event, used for deduplication when shipping to collectors |
+| `causationId` | Event/command that directly caused this event |
+| `providerOperationId` | External side effect requiring tracking and reconciliation |
 
-Hai request retry có thể có `requestId` khác nhau nhưng cùng `businessOperationId` và `decisionId`. Collector nhận cùng một audit event hai lần phải nhận diện theo `auditEventId`, trong khi hai lần cố dùng sai token vẫn là hai lần thử cần phân biệt.
+Two retried requests may have distinct `requestId` values while sharing `businessOperationId` and `decisionId`. A collector receiving the same audit event twice deduplicates by `auditEventId`, whereas two attempts with wrong tokens remain two distinct attempts.
 
-Không deduplicate mọi audit theo `ticketId`, vì sẽ làm mất các lần từ chối và replay. Ngược lại, không đếm mỗi invocation thành một hành động nghiệp vụ mới.
+Never deduplicate all audits by `ticketId`, as that hides rejections and replays. Conversely, never count each invocation as a new business action.
 
-### 10.2. Kết quả đến muộn và bước ngoài
+### 10.2. Late Outcomes and External Steps
 
-Sau commit phê duyệt, worker có thể thực hiện một bước ngoài. Nếu timeout, ghi `OUTCOME_UNKNOWN` gắn với đúng thao tác, không sửa audit phê duyệt thành “chưa xảy ra”.
+After an approval commits, a worker may execute an external step. On timeout, record `OUTCOME_UNKNOWN` linked to that exact operation rather than editing the approval audit to "did not happen."
 
-Khi đối soát xác nhận thành công hoặc thất bại, ghi bằng chứng mới có quan hệ nhân quả. Không ghi đè lịch sử để làm biến mất giai đoạn chưa rõ hoặc thay `decisionId` bằng một ID mới chỉ vì retry.
+When reconciliation confirms success or failure, record new evidence with causal links. Never overwrite history to erase the unknown phase or swap `decisionId` for a new ID merely due to a retry.
 
-## 11. Dựng timeline theo quan hệ nhân quả
+## 11. Reconstructing Timelines by Causal Relationships
 
 ```mermaid
 flowchart LR
-    A[Phát hành ticket] --> B[Phát yêu cầu gửi email]
-    B --> C[Truy cập trang]
-    C --> D[Gửi lệnh xác nhận]
-    D --> E[Từ chối]
-    D --> F[Quyết định commit]
-    F --> G[Retry trả biên nhận cũ]
-    F --> H[Worker thực hiện bước tiếp]
-    H --> I[Kết quả ngoài được xác nhận hoặc chưa rõ]
+    A[Issue ticket] --> B[Request email send]
+    B --> C[Access page]
+    C --> D[Submit confirmation command]
+    D --> E[Denied]
+    D --> F[Decision committed]
+    F --> G[Retry returns prior receipt]
+    F --> H[Worker executes next step]
+    H --> I[External outcome confirmed or unknown]
 ```
 
-Sơ đồ mô tả quan hệ có thể có, không khẳng định mọi lần truy cập trang đều đến từ email hoặc mọi email đã được đọc. Một người có thể mở link nhiều lần; một trình quét có thể truy cập trước người nhận.
+The diagram shows possible causal relationships; it does not assert every page visit came from the email or every email was read. A user may open a link multiple times; a scanner may visit before the recipient.
 
-Timestamp ở nhiều dịch vụ có thể lệch, sự kiện có thể tới collector sai thứ tự. Nên dùng thêm ticket, operation, decision, causation ID và business version để dựng timeline. Nếu có sequence của một đối tượng từ nguồn có thẩm quyền, ghi rõ phạm vi sequence đó; không biến nó thành thứ tự tuyệt đối của mọi hệ thống.
+Timestamps across services can drift, and events may arrive at collectors out of order. Also use ticket, operation, decision, causation IDs, and business versions to reconstruct timelines. If an object has a sequence from an authoritative source, specify that sequence's scope rather than turning it into a global ordering across all systems.
 
-Để trả lời “vì sao lệnh này được phép”, nối sự kiện commit với bằng chứng grant/policy và snapshot. Để trả lời “đã tạo tác dụng gì”, nối sang domain decision, outbox và kết quả ngoài. Chỉ sắp xếp dòng log theo thời gian không đủ để chứng minh cả hai.
+To answer "why was this command allowed," join the commit event to grant/policy evidence and the snapshot. To answer "what effects occurred," join forward to domain decisions, outbox, and external results. Sorting log lines by time alone proves neither.
 
-## 12. Bảo vệ audit khỏi giả mạo, sửa đổi và lộ bí mật
+## 12. Protecting Audits from Spoofing, Tampering, and Secret Leakage
 
-### 12.1. Tin nguồn và phân quyền ghi
+### 12.1. Trusting Sources and Write Permissions
 
-Ứng dụng cần tự tạo hoặc xác nhận các ID, actor và outcome có thẩm quyền. Một header `X-Actor-Id` hoặc body `auditOutcome=APPROVED` không được quyết định nội dung bằng chứng.
+The application must generate or verify authoritative IDs, actors, and outcomes. An `X-Actor-Id` header or body `auditOutcome=APPROVED` must never dictate evidence contents.
 
-Giới hạn trường tự do, ký tự điều khiển và độ dài để tránh dữ liệu người dùng làm giả cấu trúc dòng log. Ưu tiên event có schema thay vì nối chuỗi không kiểm soát.
+Bound free-form fields, control characters, and lengths so user input cannot forge log structures. Prefer schema-enforced events over uncontrolled string concatenation.
 
-Quyền append audit, đọc audit và quản trị kho audit nên được phân tách phù hợp. Tránh để cùng một credential vận hành thông thường có thể tùy ý xóa hoặc sửa lịch sử. Theo dõi chính các thao tác quản trị và export quan trọng.
+Permissions to append audits, read audits, and administer audit stores should be separated appropriately. Avoid letting routine operational credentials arbitrarily delete or alter history. Monitor key administrative and export actions themselves.
 
-### 12.2. Chỉ bổ sung và cơ chế phát hiện sửa đổi
+### 12.2. Append-Only Design and Tamper Detection
 
-Mô hình chỉ bổ sung giúp giữ sự kiện gốc; sửa sai bằng một sự kiện đính chính có liên kết. Cơ chế lưu trữ chống sửa hoặc kiểm tra toàn vẹn có thể tăng khả năng phát hiện thay đổi, nhưng phải có phân quyền, nguồn tin cậy và cách vận hành thực sự.
+An append-only model preserves original events; corrections happen via linked compensating/correction events. Tamper-evident storage or integrity verification can increase detection of changes, provided permissions, trust roots, and operations are genuinely enforced.
 
-Một hash chain không tự chứng minh mọi sự kiện cần ghi đều đã được ghi, cũng không chứng minh đúng người đã thực hiện. Nếu người có đặc quyền có thể viết lại toàn bộ dữ liệu và gốc kiểm chứng, lời hứa về tính toàn vẹn cần được xem xét lại.
+A hash chain alone does not prove every required event was written, nor who actually performed an action. If a privileged party can rewrite both all data and verification roots, integrity promises must be re-evaluated.
 
-### 12.3. Bảo vệ bí mật ở mọi lớp log
+### 12.3. Protecting Secrets Across Every Logging Layer
 
-Không chỉ kiểm tra bảng audit. Token URL có thể xuất hiện trong reverse proxy log, trace, công cụ phân tích, thông báo lỗi hoặc support export.
+Do not inspect only the audit table. URL tokens can appear in reverse proxy logs, traces, analytics tools, error messages, or support exports.
 
-Không lưu token thô, OTP, mật khẩu mới, session cookie hoặc link còn mang quyền. Dùng ticket ID và tham chiếu bằng chứng để điều tra. Thông tin mạng, thiết bị và dữ liệu snapshot cũng cần phạm vi đọc và thời hạn lưu phù hợp.
+Never store raw tokens, OTPs, new passwords, session cookies, or still-active capability links. Use ticket IDs and evidence references for investigations. Network info, device info, and snapshot data also require scoped read permissions and retention limits.
 
-Nếu dùng dữ liệu giả lập để tái hiện sự cố, không sao chép nguyên link production vào test hoặc trao đổi vận hành. Bản audit không nên trở thành một nguồn lấy capability để thực hiện lại hành động.
+When using synthetic data to reproduce incidents, never copy live production links into tests or ops chats. Audits must never become a source for harvesting capabilities to replay actions.
 
-## 13. Sự cố audit và khả năng đối soát
+## 13. Audit Outages and Reconciliation Capability
 
-### 13.1. Collector từ xa gián đoạn
+### 13.1. Remote Collector Outage
 
-Nếu policy cho phép lưu bền vững cục bộ cùng transaction, collector tạm lỗi có thể được xử lý bằng outbox và retry. Cần theo dõi backlog, tuổi sự kiện cũ nhất, dung lượng và khả năng mất dữ liệu; không tiếp tục vô hạn khi kho cục bộ sắp đầy.
+If policy permits local durable storage within the transaction, temporary collector outages can be absorbed via outbox and retries. Monitor backlog size, oldest event age, storage capacity, and data-loss risk; never keep running unbounded when local storage nears exhaustion.
 
-Nếu không thể lưu bằng chứng bắt buộc cho một hành động rủi ro, cần chặn trước tác dụng hoặc đưa vào trạng thái chờ theo thiết kế. Việc collector lỗi không cấp quyền bỏ bước kiểm tra hay ghi “audit đã thành công” giả.
+If mandatory evidence for a risky action cannot be stored, block before the effect or enter a pending state per design. A collector outage grants no authority to skip checks or write fake "audit succeeded" entries.
 
-### 13.2. Traffic từ chối và giới hạn sức chứa
+### 13.2. Denial Traffic and Capacity Limits
 
-Một đợt dò token có thể tạo nhiều sự kiện từ chối. Cần cơ chế tiếp nhận và giới hạn phù hợp để audit không trở thành cách làm cạn tài nguyên toàn hệ thống.
+A token-guessing wave can generate large volumes of denial events. Appropriate intake and rate-limiting mechanisms are needed so auditing does not become a system-wide resource-exhaustion vector.
 
-Có thể tổng hợp hoặc lấy mẫu một số tín hiệu kỹ thuật ít rủi ro theo policy, nhưng không được mặc định dùng cách đó cho bằng chứng của quyết định nhạy cảm đã commit. Mức đầy đủ, loại sự kiện và giới hạn phải rõ ràng; không âm thầm bỏ mất dữ liệu rồi coi audit hoàn chỉnh.
+Some low-risk technical signals may be aggregated or sampled per policy, but this must never become the default for evidence of sensitive committed decisions. Coverage, event types, and bounds must be explicit; never silently drop data and claim complete audits.
 
-### 13.3. Đối soát với nguồn nghiệp vụ
+### 13.3. Reconciling Against Business Sources
 
-Kiểm tra định kỳ hoặc theo sự cố:
+Check periodically or during incidents:
 
-- Quyết định domain đã commit có audit và receipt liên kết không?
-- Ticket đã tiêu thụ có tham chiếu kết quả hợp lệ không?
-- Audit `COMMITTED` có quyết định domain tương ứng không?
-- Outbox đã chuyển collector đến đâu, có event bị trùng hoặc thiếu không?
-- Các bước ngoài chưa rõ có kết quả đối soát hoặc người chịu trách nhiệm không?
+- Does every committed domain decision have a linked audit and receipt?
+- Does every consumed ticket have a valid result reference?
+- Does every `COMMITTED` audit have a corresponding domain decision?
+- How far has the outbox shipped to the collector, and are events duplicated or missing?
+- Do unknown external steps have reconciliation outcomes or assigned owners?
 
-Đối soát cần xét đúng taxonomy: sự kiện `DENIED` hợp lệ sẽ không có quyết định thay đổi domain. Không coi đó là bản ghi mồ côi chỉ vì không tìm thấy một lần phê duyệt.
+Reconciliation must respect the taxonomy: valid `DENIED` events have no domain-mutation decision. Never flag them as orphaned records merely because no approval exists.
 
-## 14. Đọc audit, export và điều tra theo quyền
+## 14. Reading Audits, Exporting, and Authorized Investigation
 
-Audit có thể chứa lịch sử tài chính, quan hệ tổ chức và tín hiệu bảo mật. Quyền xem một đề nghị không mặc nhiên cho phép xem toàn bộ audit của tenant hoặc export dữ liệu khôi phục tài khoản.
+Audits can contain financial history, organizational relationships, and security signals. Permission to view a single request does not implicitly permit viewing the entire tenant's audit log or exporting account recovery data.
 
-Cần quyền riêng theo tenant, mục đích điều tra, loại sự kiện và mức dữ liệu. Người vận hành có thể chỉ được xem mã lỗi và tham chiếu; người điều tra được ủy quyền mới có thể truy cập thêm snapshot hoặc bằng chứng xác thực.
+Separate permissions by tenant, investigative purpose, event class, and data sensitivity. Operations staff may see only error codes and references; authorized investigators may access snapshots or authentication evidence.
 
-Việc một người từng là approver không tự quyết định quyền đọc lịch sử sau này. Chính sách audit phải quy định quyền xem lịch sử hiện tại, thay vì lấy quyền hành động cũ hoặc một ticket đã dùng làm credential đọc.
+Having once been an approver does not automatically decide future history-read access. Audit policy must govern current read permissions rather than treating past action authority or a used ticket as a read credential.
 
-Truy vấn và export cũng cần kiểm soát dữ liệu, giới hạn và audit phù hợp. Không tạo link tải công khai chứa toàn bộ hồ sơ hoặc đưa token còn hiệu lực vào tệp điều tra.
+Queries and exports also require data controls, bounds, and auditing. Never generate public download links containing full records or include still-valid tokens in investigative bundles.
 
-Một quá trình điều tra điển hình:
+A typical investigation flow:
 
-1. Bắt đầu từ business operation/decision, không dùng token thô làm khóa trao đổi.
-2. Xác định actor thực tế, ticket, purpose và tenant.
-3. Đối chiếu snapshot với nội dung được phê duyệt.
-4. Kiểm tra quyền, policy và trạng thái tại điểm quyết định.
-5. Phân biệt request đầu, retry, replay và bước thực thi ngoài.
-6. Đối chiếu kết quả domain với outbox, collector và bằng chứng ngoài.
-7. Ghi kết luận cùng giới hạn của bằng chứng, không suy diễn việc đọc/đồng ý từ delivery receipt.
+1. Start from the business operation/decision, never using raw tokens as chat keys.
+2. Identify the actual actor, ticket, purpose, and tenant.
+3. Compare the snapshot against the approved content.
+4. Check permissions, policy, and state at the decision point.
+5. Distinguish the initial request, retries, replays, and external execution steps.
+6. Reconcile domain results with outbox, collector, and external evidence.
+7. Document conclusions alongside evidence limits without inferring reading/consent from delivery receipts.
 
-## 15. Kiểm thử audit bằng tình huống tấn công logic
+## 15. Testing Audits with Logic-Abuse Scenarios
 
-| Tình huống | Kết quả cần chứng minh |
-|---|---|
-| Phê duyệt hợp lệ | Quyết định, ticket, receipt và audit cùng commit |
-| Ghi audit bắt buộc lỗi trước commit | Không có quyết định nghiệp vụ bị commit thiếu bằng chứng |
-| Kiểm tra quyền bị từ chối rồi rollback | Vẫn có đường ghi từ chối phù hợp, không ghi thành đã thực hiện |
-| Collector ngừng nhưng kho cục bộ đủ điều kiện | Bằng chứng vẫn bền vững, outbox được retry và có cảnh báo backlog |
-| Provider báo email đã giao | Không xuất hiện audit phê duyệt chỉ từ receipt |
-| Trình quét email GET link | Chỉ ghi truy cập theo policy, không ghi quyết định người dùng |
-| Người khác dùng link được chuyển tiếp | Actor là người thực tế đã xác thực, không bị gán thành người nhận thư |
-| Client giả actor, tenant hoặc outcome | Metadata không ghi đè dữ kiện server đã xác minh |
-| Token đúng chữ ký nhưng sai purpose | Từ chối có mã lý do, không có thay đổi domain |
-| Đề nghị đổi số tiền trước xác nhận | Bằng chứng phản ánh mismatch; không phê duyệt snapshot mới bằng ticket cũ |
-| Mất vai trò hoặc vi phạm phân tách nhiệm vụ | Audit phản ánh kiểm tra hiện tại và kết quả từ chối |
-| Hai request đồng thời cùng ticket | Một quyết định; các invocation/replay vẫn phân biệt được |
-| Response mất sau commit rồi retry | Trả biên nhận cũ theo quyền hiện tại, không thêm một quyết định mới |
-| Collector nhận lặp cùng audit event | Một sự kiện logic theo event ID, không làm tăng số quyết định |
-| Hai lần thử sai cùng ticket | Không bị deduplicate thành mất một lần thử chỉ vì cùng ticket ID |
-| Worker thực thi sau phê duyệt | Giữ actor khởi tạo và executor riêng, liên kết cùng operation |
-| Tác dụng ngoài timeout | Audit ghi chưa rõ, không khẳng định chắc chắn thất bại hoặc thành công |
-| Log/export được kiểm tra bí mật | Không có token thô, OTP, mật khẩu hoặc cookie có thể dùng lại |
-| Người không có quyền audit tenant khác | Không đọc được lịch sử hoặc snapshot ngoài phạm vi |
-| Event đến collector sai thứ tự | Timeline vẫn dựng được bằng quan hệ nhân quả và phiên bản |
+| Scenario | Result to Prove |
+| --- | --- |
+| Valid approval | Decision, ticket, receipt, and audit commit together |
+| Mandatory audit write fails before commit | No business decision commits without evidence |
+| Permission check denied then rollback | Rejection recording path still works; never logged as executed |
+| Collector down while local store eligible | Evidence remains durable; outbox retries and backlog alerts fire |
+| Provider reports email delivered | No approval audit appears from receipt alone |
+| Email scanner sends GET to link | Logged only as access per policy; no user decision recorded |
+| Someone else uses forwarded link | Actor is actual authenticated user, not attributed to mail recipient |
+| Client spoofs actor, tenant, or outcome | Metadata does not overwrite server-verified facts |
+| Validly signed token with wrong purpose | Rejected with reason code; no domain mutation |
+| Request amount edited before confirmation | Evidence reflects mismatch; old ticket cannot approve new snapshot |
+| Lost role or separation-of-duties violation | Audit reflects current checks and denial outcome |
+| Two concurrent requests with same ticket | One decision; invocations/replays remain distinguishable |
+| Response lost after commit then retry | Returns old receipt per current permissions; no new decision added |
+| Collector receives duplicate audit event | One logical event per event ID; decision count unchanged |
+| Two failed attempts on same ticket | Not deduplicated into losing an attempt merely due to shared ticket ID |
+| Post-approval execution worker | Keeps initiating actor and executor distinct, linked to same operation |
+| External side effect times out | Audit records unknown outcome without claiming definitive success or failure |
+| Logs/exports inspected for secrets | No raw tokens, OTPs, passwords, or reusable cookies |
+| User without cross-tenant audit permission | Cannot read out-of-scope history or snapshots |
+| Events arrive at collector out of order | Timeline still reconstructible via causal links and versions |
 
-Kiểm tra cơ sở dữ liệu, outbox và collector, không chỉ xác nhận một hàm logger đã được gọi. Một logger mock trả thành công không chứng minh audit được commit nguyên tử hoặc vẫn còn sau crash.
+Inspect the database, outbox, and collector—not merely whether a logger function was called. A mocked logger returning success does not prove atomic commit or crash survival.
 
-Các thử nghiệm tranh chấp phải bao phủ ticket, quyền và tài nguyên liên quan. Sau mỗi phép thử, đối chiếu số quyết định thực tế, audit outcome và trạng thái ticket để phát hiện trường hợp log có vẻ đúng nhưng domain đã thay đổi sai.
+Contention tests must cover tickets, permissions, and related resources. After each test, compare actual domain decision count, audit outcomes, and ticket state to catch cases where logs look right while the domain mutated wrongly.
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-- [ ] Taxonomy phân biệt gửi email, mở link, gửi lệnh, từ chối, commit và kết quả ngoài.
-- [ ] Actor xác thực, người nhận thư, subject trong ticket và executor được biểu diễn đúng vai trò.
-- [ ] Audit ghi purpose, tenant, tài nguyên và revision quyền/policy thực sự được kiểm tra.
-- [ ] Có bằng chứng về nội dung và business version đã được quyết định.
-- [ ] Quyết định nhạy cảm và audit bắt buộc được lưu nhất quán.
-- [ ] Từ chối có đường ghi nhận không biến mất cùng transaction rollback.
-- [ ] Request ID, operation ID và audit event ID phục vụ đúng mục đích.
-- [ ] Retry/replay không tạo thêm quyết định và không làm mất các lần thử cần theo dõi.
-- [ ] Dữ liệu client tự khai không trở thành actor hoặc outcome có thẩm quyền.
-- [ ] Kho audit có quyền đọc/ghi/quản trị và kiểm soát toàn vẹn phù hợp.
-- [ ] Mọi lớp log/export đều tránh token thô và bí mật xác thực.
-- [ ] Có cảnh báo backlog, đối soát với domain và kiểm thử crash/rollback/collector outage.
+- [ ] Taxonomy distinguishes email sending, link opening, command submission, denial, commit, and external outcomes.
+- [ ] Authenticated actor, mail recipient, ticket-bound subject, and executor are represented accurately by role.
+- [ ] Audits capture purpose, tenant, resource, and the permission/policy revisions actually checked.
+- [ ] Evidence exists for the confirmed content and business version.
+- [ ] Sensitive decisions and mandatory audits persist consistently.
+- [ ] Rejections have a recording path that survives transaction rollbacks.
+- [ ] Request IDs, operation IDs, and audit event IDs each serve their proper purpose.
+- [ ] Retries/replays create no extra decisions and do not drop trackable attempts.
+- [ ] Client-asserted data never becomes an authoritative actor or outcome.
+- [ ] Audit stores have appropriate read/write/admin segregation and integrity controls.
+- [ ] Every logging/export layer avoids raw tokens and authentication secrets.
+- [ ] Backlog alerting, domain reconciliation, and crash/rollback/collector-outage tests exist.
 
-Audit hành động qua email có giá trị khi nó nối được danh tính, phạm vi quyền, nội dung được xác nhận và kết quả bền vững của cùng một ý định nghiệp vụ. Bằng chứng đó phải phản ánh đúng điều hệ thống đã biết và đã thực hiện, đồng thời giữ rõ ranh giới giữa một email được mở, một lệnh được gửi và một quyết định thực sự được phép commit.
+Email-action audits are valuable when they connect identity, permission scope, confirmed content, and the durable outcome of a single business intent. That evidence must faithfully reflect what the system knew and executed while keeping a clear boundary between an opened email, a submitted command, and a decision genuinely authorized to commit.

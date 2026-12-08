@@ -1,16 +1,16 @@
-# Xử lý trường không xác định trong đầu vào nghiệp vụ (Unknown field handling)
+# Unknown Field Handling in Business Input
 
-Một request có thể đúng cú pháp JSON nhưng chứa những trường mà thao tác nghiệp vụ không được phép nhận. Người dùng thêm `status=APPROVED`, `ownerId` của người khác hoặc `unitPrice=1` vào body; nếu tầng ánh xạ chép chúng vào entity, ứng dụng có thể bỏ qua phê duyệt, thay quyền sở hữu hoặc làm sai giá.
+A request can be syntactically valid JSON while containing fields that the business operation is not permitted to accept. A user adds `status=APPROVED`, someone else's `ownerId`, or `unitPrice=1` to the request body; if the mapping layer copies them into the entity, the application may bypass approval, alter ownership, or corrupt pricing.
 
-Trường ngoài hợp đồng cũng có thể là lỗi vô ý: client viết sai `quantity` thành `quanity`, hoặc một phiên bản client gửi cấu trúc mà server chưa hiểu. Nếu server âm thầm bỏ qua rồi thực hiện phần còn lại, kết quả có thể khác ý định người dùng.
+Out-of-contract fields can also be unintentional mistakes: a client misspells `quantity` as `quanity`, or a client version sends a structure the server does not yet understand. If the server silently ignores it and executes the rest, the outcome may differ from the user's intent.
 
-Bài học thuộc chương **Business Input Rules** trong bảo mật logic nghiệp vụ. Trọng tâm là xác định trường nào được nhận cho từng lệnh, xử lý trường thừa một cách tường minh và giữ cùng ngữ nghĩa qua parser, DTO, validation, transaction và idempotency.
+This lesson belongs to the **Business Input Rules** chapter in business logic security. Its focus is defining which fields each command accepts, handling extra fields explicitly, and preserving consistent semantics across the parser, DTO, validation, transaction, and idempotency.
 
-## 1. Trường không xác định là gì?
+## 1. What Is an Unknown Field?
 
-Một trường là không xác định đối với **hợp đồng của thao tác đang xử lý**, không phải chỉ vì nó không tồn tại trong cơ sở dữ liệu.
+A field is unknown relative to **the contract of the operation being processed**, not merely because it does not exist in the database.
 
-Ví dụ endpoint sửa nội dung đơn nháp cho phép:
+For example, a draft order content editing endpoint allows:
 
 ```http
 PATCH /purchase-requests/PR-410/draft-content
@@ -18,139 +18,139 @@ Content-Type: application/json
 
 {
   "expectedVersion": 17,
-  "purpose": "Thiết bị cho nhóm triển khai",
+  "purpose": "Equipment for deployment team",
   "lines": [
     { "productId": "PRD-10", "quantity": 2 }
   ]
 }
 ```
 
-Trong hợp đồng này:
+In this contract:
 
-- `purpose`, `lines` và `expectedVersion` là các trường được nhận.
-- `status` có thể tồn tại trên entity nhưng không thuộc lệnh sửa nội dung.
-- `tenantId` được xác định từ ngữ cảnh có thẩm quyền, không lấy tùy ý từ body.
-- `unitPrice` có thể là dữ liệu máy chủ tính theo danh mục và chính sách của ví dụ.
-- `quanity` là một tên không có trong hợp đồng.
+- `purpose`, `lines`, and `expectedVersion` are accepted fields.
+- `status` may exist on the entity, yet it does not belong to the content-editing command.
+- `tenantId` is determined from authoritative context, never taken arbitrarily from the body.
+- `unitPrice` may be server-computed data derived from catalog and policy in the example.
+- `quanity` is a name absent from the contract.
 
-Không nên dùng danh sách cột entity làm danh sách trường người gọi được thay đổi.
+Do not use the entity's column list as the list of fields a caller is allowed to modify.
 
-### 1.1. Những trường hợp cần phân biệt
+### 1.1. Cases to Distinguish
 
-| Trường hợp | Ví dụ | Ý nghĩa |
+| Case | Example | Meaning |
 |---|---|---|
-| Trường không xác định | `quanity` thay vì `quantity` | Không có trong hợp đồng thao tác |
-| Trường có trên mô hình nhưng không được nhận | `approvedBy` trong lệnh sửa nháp | Thuộc dữ liệu phía máy chủ hoặc lệnh khác |
-| Trường được nhận nhưng người gọi không có quyền thay | Một giá thương lượng trong luồng chỉ cho vai trò riêng | Cần kiểm tra quyền theo trường hoặc action |
-| Trường thiếu | Không có `lines` dù hợp đồng yêu cầu | Vi phạm tính bắt buộc |
-| Giá trị null | Có `lines: null` | Không đồng nghĩa vắng mặt hoặc danh sách rỗng |
-| Trường trùng | Hai thành viên cùng tên trong một object | Có thể gây diễn giải khác nhau giữa các tầng |
-| Alias được hỗ trợ | Hai tên hợp đồng cùng ánh xạ tới một thuộc tính | Cần chính sách chuẩn hóa và xung đột rõ |
-| Vùng mở rộng được khai báo | `displayMetadata` theo schema riêng | Không phải quyền chèn thuộc tính nghiệp vụ tùy ý |
+| Unknown field | `quanity` instead of `quantity` | Not in the operation's contract |
+| Model field not accepted here | `approvedBy` in a draft-edit command | Belongs to server-side data or another command |
+| Accepted field caller lacks permission to change | A negotiated price in a role-restricted flow | Requires field-level or action-level authorization |
+| Missing field | Omitting `lines` even though contract requires it | Violates requiredness |
+| Null value | `lines: null` present | Not equivalent to absent or an empty list |
+| Duplicate field | Two members with the same name in one object | Can cause differing interpretations across layers |
+| Supported alias | Two contract names mapping to one attribute | Requires explicit normalization and conflict policy |
+| Declared extension area | `displayMetadata` under a separate schema | Not permission to inject arbitrary business attributes |
 
-Việc xử lý lỗi có thể dùng các mã khác nhau. Điều quan trọng là mọi trường hợp đều có ngữ nghĩa được định nghĩa và không tự biến thành dữ liệu được tin cậy.
+Error handling may use different codes. What matters is that every case has defined semantics and never silently turns into trusted data.
 
-## 2. Vì sao trường thừa có thể phá vỡ logic nghiệp vụ?
+## 2. Why Can Extra Fields Break Business Logic?
 
-### 2.1. Gán hàng loạt vào entity
+### 2.1. Mass Assignment into Entities
 
-Một luồng nguy hiểm:
+A dangerous flow:
 
 ```text
-nhận JSON
-    → ánh xạ trực tiếp vào entity
-    → lưu entity
+receive JSON
+    → map directly into entity
+    → save entity
 ```
 
-Nếu entity có setter cho owner, trạng thái hoặc hạn mức, request có thể tác động nhiều hơn mục đích endpoint.
+If the entity has setters for owner, status, or limits, a request can affect far more than the endpoint's intended scope.
 
-Ví dụ:
+Example:
 
 ```json
 {
-  "purpose": "Thiết bị văn phòng",
+  "purpose": "Office equipment",
   "status": "APPROVED",
   "ownerSubjectId": "person-B",
   "approvedBy": "director-01"
 }
 ```
 
-Chỉ kiểm tra người gọi được sửa bản nháp chưa đủ nếu mapper cho họ thay cả các thuộc tính xác định quyền và vòng đời.
+Checking only that the caller may edit a draft is insufficient if the mapper lets them change attributes governing permissions and lifecycle.
 
-Nên dùng DTO hoặc command riêng, sau đó cập nhật tường minh những thuộc tính mà lệnh được phép thay. Thêm một field mới vào entity không được tự mở thêm khả năng từ API.
+Use dedicated DTOs or commands, then explicitly update only the attributes the command is allowed to change. Adding a new field to an entity must never automatically expose new API capabilities.
 
-### 2.2. Giá và các dữ kiện có nguồn máy chủ
+### 2.2. Prices and Server-Sourced Facts
 
-Trong ví dụ, dòng hàng chỉ nhận sản phẩm và số lượng. Nếu client thêm giá hoặc tỷ lệ giảm giá mà server không được phép nhận, chúng phải được xử lý theo hợp đồng.
+In the example, order lines accept only product and quantity. If the client adds a price or discount rate that the server is not permitted to accept, it must be handled per contract.
 
-Ngay cả khi một trường giá được khai báo hợp lệ trong nghiệp vụ khác, nó vẫn cần quyền, hạn mức và cách tính phù hợp. “Tên trường đã biết” không đồng nghĩa “giá trị do client gửi là đúng”.
+Even when a price field is validly declared in another workflow, it still requires appropriate permissions, limits, and calculation rules. "Known field name" does not mean "client-supplied value is trustworthy."
 
-### 2.3. Bỏ qua trường thừa nhưng vẫn thực hiện
+### 2.3. Ignoring Extra Fields While Still Executing
 
-Client gửi:
+The client sends:
 
 ```json
 {
   "expectedVersion": 17,
-  "purpose": "Đổi thiết bị",
+  "purpose": "Replace equipment",
   "lines": [
     { "productId": "PRD-10", "quantity": 2, "unitPrice": 1 }
   ]
 }
 ```
 
-Nếu server bỏ `unitPrice` và dùng giá danh mục, nghiệp vụ có thể vẫn giữ đúng giá. Tuy nhiên, client có thể tưởng giá 1 đã được chấp nhận nếu phản hồi không rõ.
+If the server drops `unitPrice` and uses the catalog price, the business may still preserve the right price. However, the client might think a price of 1 was accepted if the response is unclear.
 
-Nếu phần còn lại còn có thay đổi nhạy cảm, xử lý không tường minh làm khó phát hiện sai hợp đồng hoặc lần thử lạm dụng. Một chính sách nghiêm với lệnh thay đổi trạng thái thường chọn từ chối toàn bộ đầu vào không đúng hợp đồng trước khi tạo thay đổi nghiệp vụ.
+If the remainder also contains sensitive changes, implicit handling makes contract errors or abuse attempts harder to detect. A strict policy for state-changing commands usually rejects the entire non-conforming input before making business changes.
 
-### 2.4. Read-only cũng cần ngữ nghĩa
+### 2.4. Read-Only Also Needs Explicit Semantics
 
-Một trường được coi là chỉ đọc phải có hành vi đầu vào rõ: bị từ chối, bị bỏ qua theo hợp đồng hoặc không có trong DTO nhận.
+A field designated read-only must have explicit input behavior: rejected, ignored per contract, or absent from the inbound DTO.
 
-Không giả định rằng gắn nhãn “read-only” ở tài liệu hoặc một tầng hiển thị sẽ tự ngăn mọi mapper ghi trường đó. Cần kiểm chứng hành vi thực tế của đường xử lý.
+Do not assume that labeling a field "read-only" in documentation or a display layer automatically prevents mappers from writing it. Verify the actual runtime behavior of the processing pipeline.
 
-## 3. Chọn chính sách: từ chối, bỏ qua hay vùng mở rộng
+## 3. Choosing a Policy: Reject, Ignore, or Extension Area
 
-| Chính sách | Khi có thể phù hợp | Điều cần bảo vệ |
+| Policy | When it may fit | What must be protected |
 |---|---|---|
-| Từ chối trường ngoài hợp đồng | Lệnh nghiệp vụ cần ý định rõ và ít chấp nhận nhập nhằng | Từ chối trước thay đổi; lỗi an toàn và có thể sửa |
-| Bỏ qua trường ngoài hợp đồng | Một giao diện được thiết kế có chủ đích để dung nạp mở rộng | Trường bị bỏ qua không ảnh hưởng quyền hoặc tác dụng qua đường khác |
-| Thu nhận vào vùng mở rộng | Có nhu cầu metadata tùy biến được khai báo | Schema, giới hạn và cách dùng riêng; không trộn vào thuộc tính có thẩm quyền |
+| Reject out-of-contract fields | Business commands needing clear intent with low ambiguity tolerance | Reject before mutations; safe and actionable errors |
+| Ignore out-of-contract fields | An interface intentionally designed for forward extensibility | Ignored fields must not affect permissions or side effects via another path |
+| Capture into extension area | Need for declared custom metadata | Separate schema, limits, and consumption; never mixed into authoritative attributes |
 
-Không có một lựa chọn mặc định đúng cho mọi giao thức. Cần chọn theo loại thao tác và hợp đồng phiên bản.
+There is no single default right for every protocol. Choose according to operation type and versioning contract.
 
-Trong bài này, endpoint sửa nội dung đơn nháp dùng chính sách **từ chối trường ngoài hợp đồng ở mọi object được khai báo**.
+In this lesson, the draft order content editing endpoint adopts the policy of **rejecting out-of-contract fields in every declared object**.
 
-### 3.1. Bỏ qua có chủ đích không phải bỏ qua vì không biết
+### 3.1. Intentional Ignoring Is Not Ignorance
 
-Nếu chọn dung nạp, phải xác định rõ phạm vi và bảo đảm:
+If choosing tolerance, define the scope clearly and ensure:
 
-- Một trường bị bỏ qua không được một tầng khác đọc để đổi quyền, tenant hoặc trạng thái.
-- Không mapper nào vẫn giữ nó trong entity hoặc một map rồi hợp nhất về sau.
-- Phản hồi và idempotency có ngữ nghĩa thống nhất với lệnh thực sự được thực hiện.
-- Có giới hạn kích thước, độ sâu và số trường, kể cả phần không dùng.
-- Các phiên bản và producer được kiểm thử theo hợp đồng đó.
+- An ignored field is never read by another layer to alter permissions, tenant, or state.
+- No mapper retains it on the entity or in a map that gets merged later.
+- Responses and idempotency share consistent semantics with the command actually executed.
+- Size, depth, and field count limits cover even unused portions.
+- Versions and producers are tested against that contract.
 
-Một request đọc hoặc tìm kiếm cũng có thể bị sai ý nghĩa khi bỏ qua tên bộ lọc viết sai. “Không ghi dữ liệu” không có nghĩa mọi trường lạ đều vô hại, nhất là với báo cáo hoặc xuất dữ liệu.
+A read or search request can also lose its intended meaning if a misspelled filter name is ignored. "Does not write data" does not mean every unknown field is harmless, especially for reports or data exports.
 
-### 3.2. Vùng mở rộng phải tách khỏi dữ liệu điều khiển
+### 3.2. Extension Areas Must Be Isolated from Control Data
 
-Nếu cho phép metadata, hãy xác định nơi và kiểu dữ liệu cụ thể. Ví dụ metadata phục vụ nhãn hiển thị không được trở thành nguồn để tính tenant, owner, giá hoặc quyền phê duyệt.
+If metadata is permitted, specify its exact location and data types. For instance, metadata for display labels must never become a source for determining tenant, owner, pricing, or approval rights.
 
-Một key có tiền tố đặc biệt không tự an toàn. Cần giới hạn tên, kiểu giá trị, số lượng và cách tiêu thụ theo hợp đồng.
+A key with a special prefix is not automatically safe. Restrict allowed names, value types, counts, and consumption per contract.
 
-Không hợp nhất vùng mở rộng vào root bằng thao tác sao chép map. Một khóa `status` nằm trong metadata không được vô tình ghi đè status của entity.
+Never merge an extension area into the root via a map-copy operation. A `status` key inside metadata must never accidentally overwrite the entity's `status`.
 
-## 4. Kiểm tra cấu trúc đầy đủ trước khi bind
+## 4. Validate the Full Structure Before Binding
 
-### 4.1. Kiểm tra ở từng tầng lồng nhau
+### 4.1. Validate at Every Nested Level
 
-Chỉ kiểm tra các key root là chưa đủ:
+Checking only root keys is insufficient:
 
 ```json
 {
   "expectedVersion": 17,
-  "purpose": "Mua thiết bị",
+  "purpose": "Purchase equipment",
   "lines": [
     {
       "productId": "PRD-10",
@@ -161,13 +161,13 @@ Chỉ kiểm tra các key root là chưa đủ:
 }
 ```
 
-`lines` là trường đã biết nhưng phần tử chứa dữ liệu ngoài hợp đồng. Mỗi object và phần tử mảng phải được kiểm tra theo schema tương ứng.
+`lines` is a known field, yet its element contains out-of-contract data. Every object and array element must be validated against its respective schema.
 
-Kiểm tra cả kiểu: `lines` phải là danh sách theo hợp đồng, mỗi phần tử phải là object dòng hàng. Không ép object, chuỗi hoặc giá trị null thành kiểu phù hợp mà không có quy ước rõ.
+Check types too: `lines` must be a list per contract, and each element must be a line-item object. Do not coerce objects, strings, or `null` into compatible types without an explicit rule.
 
-### 4.2. Tên trùng và cách giải mã tên
+### 4.2. Duplicate Names and Name Decoding
 
-Một object có thể chứa hai thành viên cùng tên:
+An object can contain two members with the same name:
 
 ```json
 {
@@ -176,25 +176,25 @@ Một object có thể chứa hai thành viên cùng tên:
 }
 ```
 
-Nếu các tầng chọn giá trị khác nhau, validator có thể thấy 1 còn tầng thực hiện thấy 100. Với hợp đồng nghiêm, cần phát hiện trùng trước khi thông tin bị mất trong một map chỉ giữ một giá trị.
+If layers pick different values, the validator may see `1` while the execution layer sees `100`. Under a strict contract, detect duplicates before information is lost inside a map holding only one entry.
 
-Tên cần được so sau bước giải mã cú pháp tương ứng. Một tên viết bằng escape không được tạo đường vòng để trở thành một thuộc tính có thẩm quyền mà tầng kiểm tra không nhận ra.
+Names must be compared after the corresponding syntactic decoding step. An escaped name must never create a bypass that becomes an authoritative attribute unrecognized by the validation layer.
 
-Không tùy ý trim, đổi chữ hoa thường hoặc chuẩn hóa mọi tên thành tên gần nhất. Tập alias và quy tắc khớp tên cần được khai báo, tránh việc sửa một lỗi chính tả thành thay đổi nghiệp vụ khác.
+Do not arbitrarily trim, change letter case, or normalize names to the closest match. Declare aliases and matching rules explicitly to avoid turning a typo into a different business mutation.
 
-### 4.3. Giới hạn trước khi cấp phát không kiểm soát
+### 4.3. Bound Before Uncontrolled Allocation
 
-Cần giới hạn kích thước request, độ sâu, số phần tử, số field và độ dài tên theo yêu cầu của endpoint.
+Limit request size, depth, element count, field count, and key length as required by the endpoint.
 
-Nếu chỉ đếm sau khi đã đọc toàn bộ một cấu trúc rất lớn vào bộ nhớ, giới hạn có thể đến quá muộn. Lớp đọc và các tầng phía trước cần phối hợp thực thi giới hạn thích hợp.
+If counting occurs only after loading a massive structure into memory, the limit may arrive too late. The reader layer and upstream layers must coordinate to enforce appropriate limits.
 
-Từ chối trường ngoài hợp đồng giúp giữ đúng ngữ nghĩa, nhưng không tự thay thế các giới hạn tài nguyên.
+Rejecting out-of-contract fields preserves semantics, but it does not by itself replace resource limits.
 
-## 5. Ví dụ Java: kiểm tra key trước khi bind sang command
+## 5. Java Example: Validating Keys Before Binding to a Command
 
-Đoạn mã dùng các kiểu parser và path trừu tượng để thể hiện hợp đồng. Đây không phải API của một thư viện JSON cụ thể; phần triển khai phải bảo đảm những đặc tính được mô tả.
+The snippet uses abstract parser and path types to express the contract. It is not a specific JSON library's API; an implementation must guarantee the described properties.
 
-Giả sử `RawJsonObject` giữ danh sách thành viên với tên đã giải mã, chưa gộp thành map làm mất tên trùng.
+Assume `RawJsonObject` preserves the list of members with decoded names rather than collapsing into a map that discards duplicates.
 
 ```java
 void requireExactFields(
@@ -228,11 +228,11 @@ void requireExactFields(
 }
 ```
 
-Tập required phải là tập con của allowed trong định nghĩa hợp đồng. Lỗi cấu hình schema cần được nhận diện như lỗi phía hệ thống, không quy hết cho người gửi.
+The `required` set must be a subset of `allowed` in the contract definition. Schema configuration bugs must be identified as system errors rather than blamed on the sender.
 
-Hàm mới kiểm tra tên và sự hiện diện. Nó chưa xác nhận giá trị khác null, đúng kiểu, đúng phạm vi hoặc có quyền sử dụng tham chiếu.
+This function checks only field names and presence. It does not yet confirm values are non-null, properly typed, within range, or authorized for reference usage.
 
-### 5.1. Kiểm tra root và từng dòng hàng
+### 5.1. Validating the Root and Each Order Line
 
 ```java
 UpdateDraftCommand decodeUpdateDraft(
@@ -272,192 +272,192 @@ UpdateDraftCommand decodeUpdateDraft(
 }
 ```
 
-Các hợp đồng cần giữ:
+Contracts to uphold:
 
-- Reader kiểm tra cú pháp, giới hạn tài nguyên và giải mã tên đúng trước khi trả cấu trúc.
-- Cấu trúc trung gian giữ được mọi thành viên cần thiết để phát hiện tên trùng.
-- `asArrayStrict`, `asObjectStrict` và decoder không tự ép những kiểu ngoài hợp đồng thành đầu vào hợp lệ.
-- `inputRules` kiểm tra null, chuỗi bắt buộc, số lượng hợp lệ, giới hạn số và các ràng buộc đầu vào cục bộ.
-- `InputPath` được định dạng an toàn, có giới hạn khi đưa ra lỗi; không nối tên lạ nguyên dạng vào log hoặc thông báo.
-- RequestId được lấy từ đường dẫn theo hợp đồng. Body không được ngầm thay đối tượng mà handler sẽ cập nhật.
-- Entity không được tạo bằng cách chép tất cả thuộc tính của cấu trúc JSON.
+- The reader enforces syntax, resource limits, and accurate key decoding before returning the structure.
+- The intermediate structure preserves all members needed to detect duplicate keys.
+- `asArrayStrict`, `asObjectStrict`, and the decoder never coerce out-of-contract types into valid inputs.
+- `inputRules` checks nulls, required strings, valid quantities, numeric bounds, and local input constraints.
+- `InputPath` is safely formatted and bounded when emitted in errors; never concatenate raw unknown names directly into logs or messages.
+- `requestId` comes from the path per contract. The body must never silently switch which object the handler updates.
+- Entities are never constructed by copying all properties from the JSON structure.
 
-Hợp đồng ví dụ không hỗ trợ alias hoặc vùng mở rộng. Nếu cần chúng, phải mở rộng schema và cách phát hiện xung đột có chủ đích, không chỉ bật một cơ chế bỏ qua lỗi tổng quát.
+The example contract does not support aliases or extension areas. If needed, extend the schema and conflict detection intentionally rather than enabling a blanket error-ignoring toggle.
 
-### 5.2. Vì sao kiểm tra sau khi tạo map có thể quá muộn?
+### 5.2. Why Validating After Map Creation Can Be Too Late
 
-Nếu parser chỉ giữ một giá trị khi gặp tên trùng, hàm kiểm tra map không còn thấy đủ dữ kiện để biết request ban đầu nhập nhằng.
+If the parser keeps only one value upon encountering duplicate names, a map-checking function no longer has the data to detect that the original request was ambiguous.
 
-Cần cấu hình hoặc chọn đường đọc có thể phát hiện tên trùng trước khi mất thông tin, hoặc giữ cấu trúc như mã giả. Không khẳng định một thư viện có hành vi này chỉ vì nó trả về một object tree; phải kiểm chứng đường cấu hình thực tế.
+Configure or select a reading path capable of detecting duplicate names before information is lost, or preserve a structure like the pseudocode. Never assume a library behaves this way merely because it returns an object tree; verify the actual configuration path.
 
-Tương tự, nếu một tầng đã bỏ trường ngoài hợp đồng trước khi validator chạy, validator không thể báo lại tên đã bị loại nếu không còn dữ kiện. Thứ tự parse, kiểm tra và bind là một phần của thiết kế.
+Similarly, if an earlier layer strips out-of-contract fields before the validator runs, the validator can no longer report the rejected names because the evidence is gone. The order of parsing, validating, and binding is part of the design.
 
-## 6. Hợp đồng đầu vào không thay thế quyền và bất biến nghiệp vụ
+## 6. Input Contracts Do Not Replace Permissions and Business Invariants
 
-Sau khi cấu trúc đã hợp lệ, handler vẫn cần:
+Once the structure is valid, the handler still needs to:
 
-1. Xác thực và xác định tenant có thẩm quyền.
-2. Tải đúng đối tượng trong scope.
-3. Kiểm tra quyền sửa bản nháp trên chính đối tượng đó.
-4. Kiểm tra version, trạng thái và các điều kiện liên quan.
-5. Xác minh sản phẩm, số lượng và các tham chiếu thuộc phạm vi được phép.
-6. Tính giá, tổng tiền và dữ liệu dẫn xuất bằng nguồn có thẩm quyền.
-7. Cập nhật tường minh những trường mà command được phép thay.
-8. Lưu dữ liệu cùng audit, kết quả idempotency và outbox nếu áp dụng trong ranh giới transaction phù hợp.
+1. Authenticate and determine the authoritative tenant.
+2. Load the right object within scope.
+3. Check permission to edit the draft on that specific object.
+4. Check version, state, and related conditions.
+5. Verify products, quantities, and references belong to permitted scope.
+6. Compute prices, totals, and derived data from authoritative sources.
+7. Explicitly update only the fields the command is permitted to change.
+8. Save data alongside audit, idempotency result, and outbox if applicable within an appropriate transaction boundary.
 
-Một `productId` đúng kiểu không chứng minh người gọi được sử dụng sản phẩm thuộc tenant khác. Một `quantity` là số nguyên dương vẫn có thể vượt hạn mức mua hoặc gây tràn trong cách tính nếu các ràng buộc liên quan không được bảo vệ.
+A well-typed `productId` does not prove the caller may use a product from another tenant. A positive integer `quantity` can still exceed purchase limits or overflow calculations if related constraints are unprotected.
 
-### 6.1. Phân biệt nguồn của từng trường
+### 6.1. Distinguish the Source of Each Field
 
-| Dữ kiện | Nguồn trong ví dụ |
+| Fact | Source in example |
 |---|---|
-| purpose, productId, quantity | Đầu vào được phép, vẫn cần validation và kiểm tra tham chiếu |
-| requestId | Đường dẫn đã được xử lý theo hợp đồng |
-| tenant và danh tính thực | Ngữ cảnh xác thực, phân quyền có thẩm quyền |
-| owner hiện tại, state, version hiện tại | Dữ liệu máy chủ đã tải |
-| đơn giá và chính sách giảm giá | Nguồn giá cùng quy tắc nghiệp vụ |
-| trạng thái sau hành động | Handler hoặc miền xác định theo lệnh |
-| approvedBy và approvedAt | Chỉ được tạo bởi luồng quyết định có thẩm quyền |
+| `purpose`, `productId`, `quantity` | Permitted inputs, still requiring validation and reference checks |
+| `requestId` | Path processed per contract |
+| Tenant and true identity | Authoritative authentication and authorization context |
+| Current owner, state, current version | Loaded server data |
+| Unit prices and discount policy | Pricing source with business rules |
+| Post-action state | Determined by handler or domain per command |
+| `approvedBy` and `approvedAt` | Created solely by an authoritative decision flow |
 
-Không nên coi tất cả dữ liệu sau khi deserialize là cùng mức tin cậy.
+Do not treat all data after deserialization as having the same level of trust.
 
-### 6.2. Không tạo thay đổi một phần trước khi phát hiện trường lạ
+### 6.2. Do Not Make Partial Changes Before Detecting Unknown Fields
 
-Nếu dòng đầu hợp lệ nhưng dòng cuối có `status` ngoài hợp đồng, lệnh nghiêm phải bị từ chối mà không giữ những thay đổi của dòng đầu.
+If the first line is valid while the last line contains an out-of-contract `status`, a strict command must be rejected without preserving edits from the first line.
 
-Nên hoàn tất kiểm tra cấu trúc cần thiết trước tác dụng nghiệp vụ. Nếu nhập dữ liệu lớn phải đọc theo luồng, cần staging hoặc transaction theo hợp đồng để không biến việc kiểm tra muộn thành cập nhật dở dang.
+Complete necessary structural checks before business side effects. If large imports require streaming, use staging or transactions per contract so late checks do not become half-finished updates.
 
-Một response lỗi không đủ nếu cơ sở dữ liệu, kho tệp hoặc hệ thống ngoài đã bị tác động trước đó. Tác dụng không thể rollback cục bộ phải được điều phối ở đúng thời điểm.
+An error response is insufficient if the database, file store, or external systems were already mutated beforehand. Effects that cannot roll back locally must be orchestrated at the right stage.
 
-### 6.3. Không nhận cả entity rồi khôi phục vài trường
+### 6.3. Do Not Bind the Whole Entity and Then Restore a Few Fields
 
-Một cách dễ sai là bind toàn entity, sau đó gán lại owner hoặc status vì nghĩ những trường khác đã an toàn.
+An error-prone approach is binding the entire entity and then resetting `owner` or `status`, thinking other fields are harmless.
 
-Cách đó có thể bỏ sót thuộc tính mới, quan hệ con hoặc một trường như hạn mức, revision hay người thụ hưởng. DTO riêng và cập nhật theo ý định làm phạm vi nhận rõ ràng hơn.
+That approach can miss newly added attributes, child relationships, or fields like limits, revisions, or beneficiaries. Dedicated DTOs and intent-based updates make the accepted scope explicit.
 
-Ngay cả với DTO, không tự sao chép tất cả trường vào domain nếu DTO có cả dữ liệu chỉ để kiểm tra hoặc hiển thị. Mỗi trường cần vai trò cụ thể.
+Even with a DTO, do not copy all fields blindly into the domain if the DTO contains fields meant only for validation or display. Each field needs a concrete role.
 
-## 7. Alias, phân biệt tên và các kiểu cập nhật
+## 7. Aliases, Name Sensitivity, and Update Styles
 
-### 7.1. Tên chính xác và alias khai báo
+### 7.1. Exact Names vs. Declared Aliases
 
-Nếu hợp đồng phân biệt tên chính xác, `quantity`, `Quantity` và `QUANTITY` không tự là một trường.
+If the contract is case-sensitive, `quantity`, `Quantity`, and `QUANTITY` are not automatically the same field.
 
-Nếu hỗ trợ alias để chuyển phiên bản, cần ánh xạ về một thuộc tính chuẩn và phát hiện trường hợp hai tên cùng xuất hiện. Chính sách nghiêm có thể từ chối ngay cả khi hai giá trị giống nhau để không tạo quy tắc chọn giá trị nhập nhằng.
+If supporting aliases for version migration, map them to a canonical attribute and detect when both names appear simultaneously. A strict policy can reject even when both values match so no ambiguous selection rule is introduced.
 
-Tên viết bằng escape cần được giải mã trước kiểm tra tên trùng. Việc kiểm tra một chuỗi JSON thô bằng tìm từ khóa không thay thế parser hiểu cấu trúc và cách giải mã.
+Escaped names must be decoded before checking duplicates. Scanning a raw JSON string for keywords does not replace a parser that understands structure and decoding.
 
-Không dùng cơ chế đoán tên gần đúng để biến mọi field lạ thành field đã biết trong lệnh nhạy cảm.
+Never use fuzzy name matching to convert unknown fields into known fields in sensitive commands.
 
-### 7.2. Thiếu, null, rỗng và giá trị mặc định
+### 7.2. Missing, Null, Empty, and Default Values
 
-Với lệnh cập nhật từng phần, cần xác định:
+For partial update commands, specify:
 
-| Đầu vào | Câu hỏi hợp đồng phải trả lời |
+| Input | Contract question to answer |
 |---|---|
-| Không có trường | Giữ giá trị cũ hay thiếu dữ kiện bắt buộc? |
-| Có trường với null | Xóa giá trị, giá trị không hợp lệ hay một ý nghĩa được định nghĩa khác? |
-| Chuỗi rỗng | Giá trị hợp lệ, xóa nội dung hay bị chặn? |
-| Danh sách rỗng | Xóa mọi dòng hay vi phạm yêu cầu tối thiểu? |
-| Giá trị mặc định | Do người dùng chọn hay do server tự áp dụng? |
+| Field omitted | Keep old value or missing required fact? |
+| Field with `null` | Clear value, invalid value, or another defined meaning? |
+| Empty string | Valid value, clear content, or blocked? |
+| Empty list | Clear all lines or violate minimum requirement? |
+| Default value | User-chosen or server-applied? |
 
-Không đánh đồng những trường hợp này bằng một phép kiểm tra `value != null`. Một thao tác có thể vô tình xóa dữ liệu hoặc giữ dữ liệu cũ trái ý định.
+Do not equate all these cases with a single `value != null` check. An operation could accidentally wipe data or keep stale data against intent.
 
-Quy tắc cụ thể còn phụ thuộc định dạng cập nhật mà API chọn. Cần kiểm tra đúng hợp đồng thay vì áp một mapper chung cho mọi endpoint.
+Exact rules also depend on the update format chosen by the API. Check against the exact contract instead of applying one generic mapper to every endpoint.
 
-### 7.3. Lệnh patch theo đường dẫn
+### 7.3. Path-Based Patch Commands
 
-Nếu endpoint nhận danh sách thao tác patch, các trường của thao tác và các đường dẫn đích đều cần validation.
+If an endpoint accepts a list of patch operations, both operation fields and target paths need validation.
 
-Một path tới owner, tenant hoặc trạng thái không được cho phép chỉ vì payload có các key hợp lệ như `op`, `path` và `value`.
+A path to `owner`, `tenant`, or `status` must not be allowed merely because the payload uses valid keys like `op`, `path`, and `value`.
 
-Cần xử lý path theo đúng cú pháp của định dạng, chuẩn hóa theo hợp đồng rồi kiểm tra thao tác, trường và kiểu giá trị được phép. Với thao tác có nguồn và đích, cả hai phía đều phải đáp ứng quyền và cấu trúc tương ứng.
+Parse paths strictly per the format's syntax, canonicalize per contract, and validate allowed operations, fields, and value types. For operations with a source and target (`move`/`copy`), both sides must meet corresponding permissions and structure.
 
-Không dùng một phép kiểm tra tiền tố đơn giản để biến mọi đường dẫn dưới một object thành quyền sửa toàn bộ thuộc tính bên trong.
+Do not use a naive prefix check that turns any path under an object into permission to edit every internal property.
 
-### 7.4. Query, form và các đường nhập khác
+### 7.4. Query, Form, and Other Entry Channels
 
-Cùng lệnh nghiệp vụ có thể được nhận qua JSON, query, form, import hoặc message. Mỗi đường cần chuyển về command có cùng giới hạn.
+The same business command may arrive via JSON, query parameters, forms, imports, or messages. Every channel must map to a command with the same bounds.
 
-Tên query lặp, trường form trùng hoặc cột import ngoài hợp đồng cần chính sách rõ. Không bảo vệ JSON rồi để đường nhập khác ghi trực tiếp entity.
+Duplicate query names, duplicate form fields, or out-of-contract import columns need explicit policies. Do not guard JSON while letting another entry channel bind straight to entities.
 
-Một consumer không nên mặc định mọi key trong message đều là dữ kiện hệ thống có thẩm quyền chỉ vì message đến từ mạng nội bộ.
+A consumer must never assume every key in a message is an authoritative system fact merely because the message arrived over an internal network.
 
-## 8. Tương thích phiên bản cần được thiết kế
+## 8. Version Compatibility Must Be Designed
 
-Một client mới có thể gửi thêm field mà server cũ chưa biết. Từ chối có thể làm lộ vấn đề tương thích sớm; bỏ qua có thể khiến client tưởng một ý định đã được thực hiện dù server không hiểu.
+A newer client might send an additional field unknown to an older server. Rejecting surfaces compatibility issues early; ignoring may leave the client thinking an intent succeeded even though the server did not understand it.
 
-Cần xác định:
+Determine:
 
-- Phiên bản hợp đồng được chọn bằng cách nào.
-- Trường nào được thêm và ở đâu.
-- Server cũ xử lý phiên bản hoặc khả năng chưa hỗ trợ ra sao.
-- Client có được gửi một field mới trước khi server hỗ trợ không.
-- Có vùng mở rộng được khai báo hay cần một phiên bản command mới.
+- How the contract version is selected.
+- Which fields are added and where.
+- How older servers handle unsupported versions or capabilities.
+- Whether clients may send a new field before the server supports it.
+- Whether a declared extension area exists or a new command version is required.
 
-Không suy ra rằng thêm field luôn tương thích chỉ vì nó là optional trong một schema mới. Server cũ dùng chính sách nghiêm vẫn có thể từ chối tên đó theo đúng hợp đồng của nó.
+Never infer that adding a field is always backward-compatible just because it is optional in a newer schema. An older server running a strict policy will still reject that name per its own contract.
 
-### 8.1. Request nghiệp vụ và response có thể có chính sách khác nhau
+### 8.1. Business Requests and Responses Can Have Different Policies
 
-Một client đọc response có thể được thiết kế để bỏ qua thuộc tính mới. Điều đó không tự chứng minh một server nên chấp nhận trường mới trong lệnh thay đổi trạng thái.
+A client reading responses may be designed to ignore new properties. That does not mean a server should accept new fields in state-changing commands.
 
-Hai phía có trách nhiệm khác nhau: response mô tả kết quả; command có thể tạo tác dụng, thay giá hoặc đi qua phê duyệt. Phải chọn chính sách cho từng chiều và từng loại giao diện.
+The two sides have different responsibilities: responses describe outcomes; commands can trigger side effects, alter prices, or pass through approvals. Choose policies per direction and interface type.
 
-Tương tự, một luồng telemetry dung nạp mở rộng không phải lý do để tắt kiểm tra trường lạ cho endpoint phê duyệt.
+Likewise, an extension-tolerant telemetry stream is no reason to disable unknown-field checks on an approval endpoint.
 
-### 8.2. Message và callback từ hệ thống khác
+### 8.2. Messages and Callbacks from External Systems
 
-Producer có thể phát thêm thuộc tính theo thỏa thuận. Consumer cần schema và version phù hợp, không mặc định mọi dữ liệu thêm đều là giá trị nghiệp vụ nên chép vào đối tượng.
+Producers may emit additional attributes by agreement. Consumers need appropriate schemas and versions, rather than assuming all extra data is business values to copy onto objects.
 
-Có thể tách envelope, phần dữ liệu được hiểu và vùng mở rộng. Các trường quyết định tenant, đối tượng, giao dịch hoặc kết quả vẫn cần kiểm chứng nguồn và mối liên hệ nghiệp vụ.
+Separate the envelope, understood payload, and extension area. Fields determining tenant, object, transaction, or outcome still require source verification and business relationship checks.
 
-Một nguồn đã xác thực không đồng nghĩa mọi thuộc tính của nguồn đó có quyền quyết định owner, role hoặc trạng thái nội bộ của ứng dụng.
+An authenticated source does not mean every attribute from that source has authority to dictate the application's owner, roles, or internal state.
 
-Nếu chọn dung nạp phần mở rộng, phần đó không được trở thành nhánh điều khiển ở một tầng khác mà schema không biết.
+If choosing to tolerate extensions, those extensions must never become control branches in another layer unknown to the schema.
 
-### 8.3. Không chữa tương thích bằng cấu hình rộng ngoài ý muốn
+### 8.3. Do Not Fix Compatibility via Unintended Global Configuration
 
-Một thay đổi bỏ qua field lạ ở mức toàn ứng dụng có thể ảnh hưởng nhiều endpoint, consumer và DTO khác.
+A change ignoring unknown fields application-wide can silently affect many other endpoints, consumers, and DTOs.
 
-Nên giới hạn theo hợp đồng cụ thể và kiểm chứng cấu hình hiệu lực trên đường chạy thật. Không giả định một annotation, bộ lọc hoặc cấu hình cục bộ sẽ có cùng tác dụng trong mọi cơ chế bind.
+Scope settings to specific contracts and verify the effective configuration on actual execution paths. Never assume an annotation, filter, or local setting behaves identically across all binding mechanisms.
 
-Khi nâng phiên bản framework hoặc thay mapper, cần xác nhận hành vi parse và unknown field vẫn phù hợp. Tên DTO và tài liệu mô tả không tự bảo đảm hành vi runtime.
+When upgrading framework versions or swapping mappers, verify that parsing and unknown-field behavior still hold. DTO names and documentation alone do not guarantee runtime behavior.
 
-## 9. Chuẩn hóa, fingerprint và idempotency
+## 9. Normalization, Fingerprints, and Idempotency
 
-Thứ tự xử lý rất quan trọng với hợp đồng nghiêm:
+Processing order matters under a strict contract:
 
 ```text
-kiểm tra cú pháp và giới hạn
-    → phát hiện trường ngoài hợp đồng, tên trùng và xung đột alias
-    → kiểm tra kiểu, sự hiện diện và giá trị theo schema
-    → dựng command có ngữ nghĩa rõ
-    → tính fingerprint và xử lý idempotency
-    → kiểm tra quyền, dữ liệu hiện tại và thực hiện nghiệp vụ
+check syntax and bounds
+    → detect out-of-contract fields, duplicate names, and alias conflicts
+    → check types, presence, and values against schema
+    → construct command with unambiguous semantics
+    → compute fingerprint and handle idempotency
+    → verify permissions, current data, and execute business logic
 ```
 
-Đây là thứ tự cho phần diễn giải đầu vào. Xác thực người gọi, giới hạn request và bảo vệ quyền đọc kết quả vẫn phải được bố trí phù hợp ở ranh giới API.
+This is the ordering for input interpretation. Caller authentication, request limits, and read-permission protection for stored results must still be arranged properly at the API boundary.
 
-### 9.1. Không xóa field lạ trước khi quyết định có chấp nhận không
+### 9.1. Do Not Strip Unknown Fields Before Deciding Acceptance
 
-Giả sử lần đầu:
+Suppose the first call is:
 
 ```json
 {
   "expectedVersion": 17,
-  "purpose": "Thiết bị",
+  "purpose": "Equipment",
   "lines": [
     { "productId": "PRD-10", "quantity": 2 }
   ]
 }
 ```
 
-Lần sau dùng cùng idempotency key nhưng thêm:
+The next call reuses the same idempotency key but adds:
 
 ```json
 {
   "expectedVersion": 17,
-  "purpose": "Thiết bị",
+  "purpose": "Equipment",
   "lines": [
     { "productId": "PRD-10", "quantity": 2 }
   ],
@@ -465,45 +465,45 @@ Lần sau dùng cùng idempotency key nhưng thêm:
 }
 ```
 
-Với chính sách nghiêm, lần sau phải bị từ chối theo hợp đồng đầu vào. Không bỏ `status`, tính lại fingerprint trên phần còn lại rồi trả thành công như thể request mới vẫn hợp lệ.
+Under a strict policy, the second call must be rejected per the input contract. Never drop `status`, recompute the fingerprint over the remainder, and return success as though the new request were valid.
 
-Điều này không có nghĩa thực hiện lại lệnh đầu hoặc xóa kết quả cũ. Lệnh thành công trước vẫn giữ nguyên; đầu vào mới bị chặn.
+This does not mean re-executing the first command or deleting the old outcome. The earlier successful command stands; the new invalid input is blocked.
 
-### 9.2. Fingerprint phải phản ánh command thực sự
+### 9.2. Fingerprints Must Reflect the Actual Command
 
-Fingerprint cần bao phủ các thành phần ảnh hưởng ngữ nghĩa, ví dụ:
+Fingerprints must cover components that affect semantics, such as:
 
-- Loại action và đối tượng đích từ đường dẫn.
-- Tenant hoặc phạm vi có thẩm quyền theo thiết kế scope của khóa.
-- Version kỳ vọng và các precondition.
-- Nội dung được nhận và các lựa chọn có tác dụng.
-- Quan hệ đại diện hoặc đích phân phối nếu thuộc ý nghĩa lệnh.
+- Action type and target object from the path.
+- Authoritative tenant or scope per key-scoping design.
+- Expected version and preconditions.
+- Accepted content and effective options.
+- Delegation relationships or distribution targets if part of command meaning.
 
-Không chỉ băm vài trường rồi bỏ một tham số làm thay đổi hành động.
+Do not hash only a few fields while omitting a parameter that alters behavior.
 
-Việc chuẩn hóa thứ tự key hoặc cách biểu diễn có thể phù hợp khi ngữ nghĩa thực sự không đổi. Nhưng thiếu và null, danh sách có thứ tự và tập không thứ tự, hoặc số theo các kiểu được chấp nhận có thể mang nghĩa khác nhau. Không chuẩn hóa chúng thành một cách tùy ý.
+Normalizing key order or representations can be appropriate when semantics truly do not change. Yet absent vs. null, ordered lists vs. unordered sets, or numbers across accepted types may carry different meanings. Never normalize them into one form arbitrarily.
 
-Xung đột alias và tên trùng cần được xử lý trước khi tính một biểu diễn chuẩn, nếu không thao tác chuẩn hóa có thể che mất sự nhập nhằng.
+Alias conflicts and duplicate names must be resolved before computing a canonical representation; otherwise normalization can mask ambiguity.
 
-### 9.3. Trường bị bỏ qua trong hợp đồng dung nạp
+### 9.3. Ignored Fields in Tolerant Contracts
 
-Nếu một giao diện được thiết kế để bỏ qua field ngoài hợp đồng, cần định nghĩa fingerprint theo dữ liệu thô hay command có hiệu lực.
+If an interface is designed to ignore out-of-contract fields, define whether the fingerprint hashes raw data or the effective command.
 
-Hai cách có thể cho kết quả khác nhau khi client thêm một trường bị bỏ qua. Hợp đồng phải nhất quán và bảo đảm phần bị bỏ qua thật sự không tác động qua log, metadata, mapper hoặc các tầng khác.
+The two approaches yield different results when a client adds an ignored field. The contract must be consistent and guarantee ignored parts genuinely have zero impact via logs, metadata, mappers, or other layers.
 
-Không áp dụng một quy tắc fingerprint chung để hợp thức hóa hành vi bỏ qua ở những endpoint đã cam kết nghiêm.
+Never apply a single blanket fingerprint rule to legitimize ignoring fields on endpoints committed to strictness.
 
-### 9.4. Chữ ký payload và chuẩn hóa ứng dụng
+### 9.4. Payload Signatures and Application Normalization
 
-Nếu có chữ ký hoặc cơ chế xác minh nội dung từ producer, bước xác minh phải tuân theo hợp đồng ký: dữ liệu thô hoặc biểu diễn chuẩn mà giao thức quy định.
+If a producer supplies a signature or content verification mechanism, verification must follow the signing contract: raw bytes or the canonical representation specified by the protocol.
 
-Không xóa field lạ rồi xác minh một payload đã thay đổi như thể đó là thông điệp nguồn đã gửi. Ngược lại, chữ ký hợp lệ cũng không thay thế validation và quyền dùng dữ kiện trong nghiệp vụ.
+Never strip unknown fields and then verify a modified payload as if it were the original sent message. Conversely, a valid signature does not replace validation and business authorization to use those facts.
 
-Chỉ giữ và truy cập dữ liệu thô theo nhu cầu cùng chính sách bảo vệ; không ghi nguyên request vào log chỉ vì cần chẩn đoán chữ ký.
+Retain and access raw data only as needed with protective policies; never dump full raw requests into logs merely for signature diagnostics.
 
-## 10. Phản hồi lỗi và dấu vết an toàn
+## 10. Error Responses and Safe Audit Trails
 
-Một phản hồi có thể là:
+A response might be:
 
 ```json
 {
@@ -518,182 +518,182 @@ Một phản hồi có thể là:
 }
 ```
 
-Mã HTTP phụ thuộc hợp đồng API. Điều quan trọng là lỗi thể hiện đầu vào chưa được chấp nhận và không khiến client hiểu phần còn lại đã được thực hiện.
+The HTTP status code depends on the API contract. What matters is that the error conveys the input was not accepted and never misleads the client into thinking the rest executed.
 
-### 10.1. Đường dẫn lỗi cần đủ dùng và có giới hạn
+### 10.1. Error Paths Should Be Useful and Bounded
 
-Có thể chỉ ra đường dẫn field thay vì lặp giá trị. Tên do người dùng kiểm soát có thể dài, chứa ký tự điều khiển hoặc nội dung gây hiểu nhầm; formatter cần escape và giới hạn phù hợp.
+Point out the field path rather than echoing values. User-controlled field names can be long, contain control characters, or carry misleading content; formatters must escape and bound them properly.
 
-Không liệt kê mọi thuộc tính nội bộ của entity để gợi ý các field được phép. Thông tin phản hồi nên dựa trên hợp đồng công khai của endpoint.
+Do not list every internal entity property to suggest permitted fields. Feedback should rely strictly on the endpoint's public contract.
 
-Số lỗi trả về cũng cần giới hạn. Một payload cố tình tạo nhiều lỗi không nên làm phản hồi hoặc log tăng không kiểm soát.
+The number of returned errors must also be capped. A payload crafted to trigger thousands of errors must not cause responses or logs to grow unbounded.
 
-### 10.2. Không ghi nguyên phần không hiểu vào log
+### 10.2. Do Not Log Raw Unrecognized Data Verbatim
 
-Field lạ có thể chứa token, dữ liệu cá nhân hoặc một payload rất lớn. Thu gom mọi giá trị ngoài schema vào log có thể tạo một đường rò rỉ mới.
+Unknown fields can contain tokens, personal data, or huge payloads. Sweeping every out-of-schema value into logs can create a new data leak.
 
-Có thể ghi mã lỗi, endpoint, phiên bản hợp đồng, đường dẫn đã xử lý an toàn, producer có thẩm quyền nếu biết và correlationId. Dữ liệu điều tra chi tiết cần chính sách riêng.
+Log the error code, endpoint, contract version, safely formatted path, authoritative producer if known, and `correlationId`. Detailed investigative logging requires its own policy.
 
-Nhiều lần thêm owner, trạng thái hoặc thuộc tính quyền có thể là tín hiệu lạm dụng. Một field viết sai hoặc client cũ cũng có thể là lỗi tích hợp. Cần xét chuỗi hành vi và ngữ cảnh thay vì coi mọi lỗi unknown field là tấn công.
+Repeatedly injecting `owner`, `status`, or privilege attributes can signal abuse. A misspelled field or old client can also be an integration bug. Consider behavioral sequences and context rather than treating every `UNKNOWN_FIELD` error as an attack.
 
-### 10.3. Không đổi lỗi cấu trúc thành thực hiện một phần
+### 10.3. Do Not Turn Structural Errors into Partial Execution
 
-Một khối bắt lỗi không nên làm như sau:
+A catch block must never behave like this:
 
 ```text
-validator báo trường lạ
-    → ghi warning
-    → tiếp tục handler với phần dữ liệu còn lại
+validator reports unknown field
+    → log warning
+    → continue handler with remaining data
 ```
 
-Nếu hợp đồng nghiêm, đây là thay đổi ngữ nghĩa. Lệnh phải kết thúc trước tác dụng nghiệp vụ hoặc rollback theo ranh giới đã xác định.
+Under a strict contract, that changes semantics. The command must terminate prior to business side effects or roll back within the defined boundary.
 
-Dấu vết từ chối có thể còn tồn tại, nhưng không có audit giả rằng đơn đã được sửa thành công.
+Rejection traces may persist, but there must be no fake audit claiming the order was updated successfully.
 
-## 11. Duy trì hợp đồng khi mô hình thay đổi
+## 11. Maintaining the Contract as the Model Evolves
 
-Mỗi field đầu vào nên được phân loại theo mục đích:
+Every input field should be classified by purpose:
 
-| Loại | Ví dụ | Cách xử lý |
+| Category | Examples | How to handle |
 |---|---|---|
-| Nội dung người dùng được nhập | purpose, quantity | Kiểm tra cấu trúc, giá trị, quyền và ngữ cảnh |
-| Precondition | expectedVersion | So với nguồn hiện tại; không dùng làm nguồn chân lý |
-| Dữ liệu máy chủ sinh | trạng thái quyết định, thời điểm phê duyệt | Không nhận như quyền tự ghi của client |
-| Dữ liệu dẫn xuất | tổng tiền theo chính sách | Tính hoặc xác minh theo nguồn có thẩm quyền |
-| Tham chiếu | productId, attachmentId | Kiểm tra tồn tại, tenant và quyền dùng |
-| Phần mở rộng | metadata đã khai báo | Cô lập và giới hạn theo schema riêng |
+| User-entered content | `purpose`, `quantity` | Validate structure, values, permissions, and context |
+| Precondition | `expectedVersion` | Compare against current source; never treat as truth source |
+| Server-generated data | decision state, approval timestamp | Never accept as client write authority |
+| Derived data | policy-computed totals | Compute or verify from authoritative sources |
+| Reference | `productId`, `attachmentId` | Check existence, tenant, and usage permission |
+| Extension area | declared metadata | Isolate and constrain under separate schema |
 
-Khi thêm trường vào DTO, cần xem nó thuộc loại nào và endpoint nào được phép nhận. Không chỉ thêm thuộc tính để đáp ứng một response rồi vô tình mở input cùng tên.
+When adding a field to a DTO, check which category it belongs to and which endpoints may accept it. Never add a property solely to serve a response and inadvertently open an inbound field with the same name.
 
-Các schema, decoder và mapper cần thống nhất. Một schema từ chối nhưng một đường bind khác vẫn nhận entity là một đường vòng có thể bị bỏ sót.
+Schemas, decoders, and mappers must align. A schema rejecting a field while another binding path still populates the entity leaves an overlooked bypass.
 
-### 11.1. Các cách triển khai dễ sai
+### 11.1. Error-Prone Implementation Patterns
 
-| Cách làm | Rủi ro |
+| Practice | Risk |
 |---|---|
-| Nhận entity trực tiếp | Mở các thuộc tính không thuộc lệnh |
-| Chỉ kiểm tra key root | Bỏ sót trường lạ trong object con hoặc mảng |
-| Dùng blacklist vài field nhạy cảm | Field mới có thể được nhận ngoài ý muốn |
-| Tạo map trước rồi kiểm tra tên trùng | Thông tin trùng có thể đã mất |
-| Dùng cơ chế sửa tên gần đúng | Ánh xạ sang một ý định không được gửi rõ |
-| Lọc hoặc xóa dữ liệu trước validation nghiêm | Che mất trường thừa và xung đột |
-| Thu nhận vào extras rồi merge vào domain | Khôi phục đường gán hàng loạt qua cửa sau |
-| Chỉ có validation giá trị trên DTO | Field lạ có thể đã bị bỏ trước khi validator nhìn thấy |
-| Bắt lỗi rồi tiếp tục xử lý | Lệnh không hợp lệ vẫn tạo tác dụng |
-| Tắt kiểm tra toàn ứng dụng để hỗ trợ một client | Đổi hành vi nhiều hợp đồng ngoài phạm vi cần thiết |
+| Binding entities directly | Exposes attributes outside the command |
+| Checking only root keys | Misses unknown fields inside child objects or arrays |
+| Blocklisting a few sensitive fields | Newly added fields can be accepted unintentionally |
+| Building a map before checking duplicate names | Duplicate information may already be lost |
+| Using fuzzy name correction | Maps to an intent never explicitly sent |
+| Filtering or stripping data before strict validation | Hides extra fields and conflicts |
+| Capturing into `extras` and merging into domain | Reopens mass assignment through a back door |
+| Validating only values on a DTO | Extra fields may be silently dropped before validator sees them |
+| Catching errors and continuing execution | Invalid commands still produce side effects |
+| Disabling checks globally to support one client | Changes behavior of many contracts beyond intended scope |
 
-Các kiểm thử hợp đồng nên chạy qua đường nhận request thực, không chỉ gọi hàm kiểm tra DTO đã được tạo sẵn. Cần nhìn được parser, alias, cấu hình bind và hành vi lỗi đang có hiệu lực.
+Contract tests should run through the real request-ingestion path rather than merely invoking a validator on a pre-built DTO. You need to observe the active parser, aliases, binding configuration, and error behavior.
 
-## 12. Kiểm thử trường ngoài hợp đồng và sự nhập nhằng
+## 12. Testing Out-of-Contract Fields and Ambiguity
 
-### 12.1. Ma trận tối thiểu
+### 12.1. Minimum Test Matrix
 
-| Tình huống | Kết quả cần kiểm chứng trong hợp đồng nghiêm |
+| Scenario | Result to verify under strict contract |
 |---|---|
-| Root có field viết sai | Từ chối, không âm thầm thay bằng giá trị mặc định |
-| Root có status hoặc owner không thuộc lệnh | Không ghi vào entity |
-| Phần tử dòng hàng có unitPrice ngoài schema | Từ chối dù root hợp lệ |
-| Field lạ nằm ở phần tử cuối của mảng | Không giữ cập nhật của phần tử trước |
-| Field lạ có giá trị null hoặc bằng giá trị hiện tại | Vẫn xử lý theo hợp đồng trường, không vì giá trị có vẻ vô hại mà cho qua |
-| Tên trùng tại root | Phát hiện trước khi mất thông tin |
-| Tên trùng trong object con | Không chỉ kiểm tra trùng ở root |
-| Hai cách viết escape giải mã thành cùng tên | Không tạo hai cách diễn giải khác nhau |
-| Hai alias cùng trỏ một thuộc tính | Áp dụng quy tắc xung đột rõ, không tùy tầng chọn |
-| Khác chữ hoa thường ngoài alias được hỗ trợ | Không tự đoán tên field |
-| Trường bắt buộc vắng hoặc có null | Phân biệt đúng hai trường hợp |
-| quantity sai kiểu, vượt phạm vi hoặc không hợp lệ | Không ép kiểu rồi tiếp tục ngoài hợp đồng |
-| productId đúng cấu trúc nhưng ngoài tenant | Kiểm tra quyền và tham chiếu vẫn chặn |
-| Thêm field mới vào entity nhưng không đổi command | Field đó không tự được nhận từ API |
-| Patch có op hợp lệ nhưng path tới owner | Không vượt qua quyền theo trường |
-| Field được khai báo trong metadata mở rộng | Chỉ có tác dụng trong vùng được định nghĩa, không ghi đè domain |
-| Cùng key của lệnh cũ nhưng thêm status lạ | Từ chối đầu vào mới, không tạo thêm tác dụng và không xóa kết quả trước |
-| Client mới gửi phiên bản chưa được hỗ trợ | Phản hồi đúng hợp đồng tương thích, không giả vờ đã hiểu ý định |
-| Query hoặc form có tên lạ, tên trùng | Cùng lệnh không có đường bind rộng hơn ngoài ý muốn |
-| Payload vượt độ sâu hoặc kích thước | Bị giới hạn trước khi gây tiêu tốn không kiểm soát |
+| Root contains misspelled field | Rejected; never silently defaulted |
+| Root contains `status` or `owner` outside command | Not written to entity |
+| Line item contains out-of-schema `unitPrice` | Rejected even if root is valid |
+| Unknown field sits in the last array element | Updates from earlier elements are not retained |
+| Unknown field has `null` or matches current value | Still handled per field contract; never bypassed as seemingly harmless |
+| Duplicate key at root | Detected before information is lost |
+| Duplicate key in child object | Not checked solely at root |
+| Two escape forms decoding to the same name | Never create two different interpretations |
+| Two aliases pointing to the same attribute | Applies clear conflict rule; never layer-dependent |
+| Different letter casing outside supported aliases | Never guesses field names |
+| Required field omitted vs. `null` | Two cases distinguished properly |
+| `quantity` wrong type, out of range, or invalid | Not coerced to proceed outside contract |
+| Structurally valid `productId` outside tenant | Permission and reference checks still block |
+| Adding a new field to entity without changing command | Field is not automatically accepted by the API |
+| Patch with valid `op` targeting `owner` | Cannot bypass field-level permissions |
+| Field declared in extension metadata | Effective only in defined area; never overrides domain |
+| Same key as old command plus extra `status` | Rejects new input; neither creates new effects nor erases prior result |
+| New client sends unsupported version | Responds per compatibility contract; never pretends to understand intent |
+| Query or form has unknown or duplicate names | Same command has no unintentionally broader bind path |
+| Payload exceeds depth or size | Bounded before uncontrolled resource consumption |
 
-Cần thêm các trường hợp producer và consumer có cấu hình riêng nếu cùng nghiệp vụ đi qua nhiều kênh.
+Add producer- and consumer-specific cases if the same business workflow spans multiple channels.
 
-### 12.2. Gửi dữ liệu thô khi kiểm thử tên trùng
+### 12.2. Send Raw Data When Testing Duplicate Names
 
-Không chỉ tạo một map rồi serialize để test duplicate field, vì map có thể không giữ được hai thành viên cùng tên.
+Do not merely build a map and serialize it to test duplicate fields, because a map may not retain two members with the same name.
 
-Ví dụ payload thô để kiểm tra:
+Example raw payload for testing:
 
 ```json
 {
   "expectedVersion": 17,
-  "purpose": "Giá trị thứ nhất",
-  "\u0070urpose": "Giá trị thứ hai",
+  "purpose": "First value",
+  "\u0070urpose": "Second value",
   "lines": [
     { "productId": "PRD-10", "quantity": 2 }
   ]
 }
 ```
 
-Hai tên purpose phải được hiểu theo kết quả giải mã cú pháp trước khi xác định trùng. Test cần đi qua parser và binder thực tế.
+Both `purpose` keys must be evaluated according to syntactic decoding results before detecting duplicates. Tests must exercise the real parser and binder.
 
-Cũng cần kiểm tra trường hợp một tầng nhận map, một tầng nhận DTO và một consumer nhận message để phát hiện khác biệt cấu hình. Không suy ra tất cả đều nghiêm chỉ vì một helper trả lỗi đúng.
+Also test setups where one layer accepts a map, another accepts a DTO, and a consumer accepts a message to spot configuration drift. Never assume all paths are strict just because one helper throws the right error.
 
-### 12.3. Kiểm tra không có thay đổi nghiệp vụ
+### 12.3. Verify Zero Business Mutations
 
-Sau khi từ chối vì field lạ hoặc cấu trúc nhập nhằng:
+After rejecting for unknown fields or ambiguous structure:
 
 ```text
-nội dung, giá và tổng tiền không bị sửa bởi lệnh thất bại
-owner, tenant và trạng thái không bị thay
-version và revision không tăng dở dang
-không có dòng hàng được ghi một phần
-không có quyết định phê duyệt hoặc execution mới
-không tạo outbox báo đã chấp nhận lệnh
-không gọi hệ thống ngoài từ nhánh bị chặn
-không ghi kết quả idempotency như một lần thành công mới
-không ghi audit nghiệp vụ thành công giả
+content, prices, and totals are unchanged by the failed command
+owner, tenant, and state are unchanged
+version and revision are not partially incremented
+no order lines are partially persisted
+no new approval decision or execution exists
+no outbox entry emitted claiming command acceptance
+no external system calls from the blocked branch
+no idempotency record written as a new success
+no fake business-success audit recorded
 ```
 
-Bộ đếm bảo vệ, log từ chối hoặc telemetry có thể thay đổi theo chính sách. Chúng cần được phân biệt với dữ liệu nghiệp vụ đã được chấp nhận.
+Security counters, rejection logs, or telemetry may change per policy. Distinguish them clearly from accepted business data.
 
-Với lệnh thành công đã có từ trước, một payload mới bị từ chối không được làm mất hoặc sửa kết quả cũ.
+For an already-existing successful command, a newly rejected payload must never erase or alter the old outcome.
 
-### 12.4. Kiểm thử thông báo lỗi
+### 12.4. Testing Error Messages
 
-Gửi tên field có ký tự điều khiển, tên dài và nhiều lỗi cùng lúc để kiểm tra:
+Send field names with control characters, long names, and many simultaneous errors to verify:
 
-- Đường dẫn lỗi được định dạng an toàn.
-- Không lặp giá trị nhạy cảm.
-- Không lộ thuộc tính nội bộ ngoài hợp đồng công khai.
-- Kích thước và số lỗi được giới hạn.
-- Log không bị tách thành các bản ghi giả.
-- CorrelationId và mã lỗi đủ để điều tra theo quyền truy cập.
+- Error paths are safely formatted.
+- Sensitive values are not echoed.
+- Internal attributes outside the public contract are not exposed.
+- Error payload size and error count are bounded.
+- Logs cannot be forged into split fake records.
+- `correlationId` and error codes suffice for investigation per access rights.
 
-Không dùng dữ liệu bí mật thật trong fixture chỉ để kiểm tra cơ chế không ghi log.
+Never put real secrets in test fixtures merely to test log redaction.
 
-### 12.5. Kiểm thử hồi quy của hợp đồng
+### 12.5. Contract Regression Testing
 
-Khi thêm field hoặc thay mapper, cần xác nhận:
+When adding fields or changing mappers, confirm:
 
-1. Field mới chỉ được nhận ở những command đã cho phép.
-2. Những field máy chủ quản lý vẫn bị chặn.
-3. Object con và phần tử mảng vẫn có schema đúng.
-4. Alias cũ không tạo xung đột với tên mới.
-5. Quy tắc thiếu, null, rỗng và mặc định không đổi ngoài ý định.
-6. Fingerprint giữ đúng ngữ nghĩa lệnh sau thay đổi.
-7. Endpoint, import và consumer không có đường cập nhật entity rộng hơn.
-8. Chính sách tương thích được giữ khi các phiên bản khác nhau cùng hoạt động.
+1. New fields are accepted only in authorized commands.
+2. Server-managed fields remain blocked.
+3. Child objects and array elements retain proper schemas.
+4. Old aliases do not conflict with new names.
+5. Missing, null, empty, and default rules do not shift unintentionally.
+6. Fingerprints preserve exact command semantics after changes.
+7. Endpoints, imports, and consumers gain no broader entity update paths.
+8. Compatibility policies hold when multiple versions operate concurrently.
 
-Các ca này kiểm tra ý nghĩa và ranh giới dữ liệu, thay vì chỉ kiểm tra một tùy chọn cấu hình mang tên “strict” đã được bật.
+These cases verify data meaning and boundaries rather than just asserting that a configuration option named "strict" is turned on.
 
-## 13. Bài tập áp dụng
+## 13. Applied Exercise
 
-Thiết kế đầu vào sửa đơn mua hàng nháp, chỉ nhận mục đích, dòng hàng và version kỳ vọng.
+Design the input for editing a draft purchase order, accepting only purpose, order lines, and expected version.
 
-1. Liệt kê trường được nhận ở root, dòng hàng và mọi object con.
-2. Phân loại owner, tenant, status, đơn giá, tổng tiền và thông tin phê duyệt theo nguồn có thẩm quyền.
-3. Chọn chính sách với field lạ, field chỉ đọc, tên trùng, alias và null.
-4. Vẽ thứ tự đọc payload, kiểm tra cấu trúc, bind, fingerprint, phân quyền và ghi dữ liệu.
-5. Thiết kế lỗi đủ rõ mà không lộ payload hoặc thuộc tính nội bộ.
-6. Mô tả cách thay đổi schema khi client mới cần một trường bổ sung.
-7. Chỉ ra cách một vùng metadata có thể tồn tại mà không trở thành đường gán hàng loạt.
-8. Viết ca trường lạ ở dòng cuối, tên trùng sau giải mã và replay có thêm status.
-9. Xác định dữ liệu và tác dụng nào phải vắng mặt sau mỗi lần từ chối.
+1. List accepted fields at the root, order lines, and any nested objects.
+2. Classify owner, tenant, status, unit price, total amount, and approval info by authoritative source.
+3. Choose policies for unknown fields, read-only fields, duplicate names, aliases, and null.
+4. Sketch the order of reading payload, structural checks, binding, fingerprinting, authorization, and persistence.
+5. Design errors that are clear without leaking payloads or internal attributes.
+6. Describe how to evolve the schema when new clients need an additional field.
+7. Show how a metadata area can exist without becoming a mass-assignment path.
+8. Write test cases for an unknown field on the last line, duplicate keys after decoding, and replay with an added `status`.
+9. Identify which data and side effects must be absent after each rejection.
 
-Một hợp đồng đầu vào an toàn cần cho biết chính xác người gọi được diễn đạt ý định gì, bằng những trường nào và theo cách hiểu nào. Những dữ kiện quyết định quyền, trạng thái và giá trị nghiệp vụ phải tiếp tục có nguồn cùng kiểm soát phù hợp, kể cả sau khi payload đã vượt qua kiểm tra cấu trúc.
+A secure input contract must specify precisely what intent the caller may express, through which fields, and under what interpretation. Facts determining permissions, state, and business values must continue to rely on authoritative sources and appropriate controls even after the payload passes structural checks.

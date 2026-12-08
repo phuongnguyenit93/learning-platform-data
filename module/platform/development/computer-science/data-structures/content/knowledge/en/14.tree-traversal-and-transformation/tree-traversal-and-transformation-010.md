@@ -1,39 +1,39 @@
-# Sao chép, giải phóng và duyệt cây có độ sâu lớn
+# Deep Tree Copying, Freeing, and Traversal
 
-> **Chương:** Duyệt và biến đổi cây  
-> **Học phần:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
+> **Chapter:** Tree Traversal and Transformation  
+> **Module:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
 
-Cây thư mục, cây cú pháp và cây phân cấp dữ liệu có thể rất sâu. Một cây cân bằng với hàng triệu nút có thể chỉ cao vài chục mức, nhưng một cây suy biến thành **chuỗi** có chiều cao gần bằng số nút. Nếu dùng đệ quy để duyệt, sao chép hoặc giải phóng một cây như vậy, chương trình có thể vượt giới hạn call stack dù tổng số nút vẫn nằm trong bộ nhớ cho phép.
+Directory trees, syntax trees, and hierarchical data structures can grow very deep. A balanced tree with millions of nodes may only be a few dozen levels tall, yet a tree degenerated into a **chain** has height nearly equal to its node count. If you use recursion to traverse, copy, or free such a tree, the program can exceed the call-stack limit even though the total number of nodes fits comfortably in memory.
 
-Khi làm việc với cây lớn, cần hiểu ba nhóm thao tác có liên hệ chặt chẽ:
+When working with large trees, you need to understand three closely connected groups of operations:
 
-- **Duyệt** (*traversal*): thăm các nút theo thứ tự như preorder, postorder hoặc level-order.
-- **Sao chép** (*copy/clone*): tạo cây mới có cấu trúc tương đương và chính sách sao chép dữ liệu rõ ràng.
-- **Giải phóng** (*release/destruction*): bỏ quyền sở hữu hoặc tháo liên kết để bộ nhớ được thu hồi đúng cách.
+- **Traversal:** visiting nodes in an order such as preorder, postorder, or level-order.
+- **Copying (copy/clone):** creating a new tree with equivalent structure and an explicit data-copying policy.
+- **Freeing (release/destruction):** relinquishing ownership or detaching links so memory is reclaimed properly.
 
-Bài học tập trung vào cách chuyển thao tác đệ quy thành **vòng lặp với stack hoặc queue tường minh**, cách bảo toàn quan hệ cha–con khi clone, và cách giải phóng cây sâu mà không tạo chuỗi hủy đệ quy quá dài. Nội dung kết nối với phạm vi `COMPUTER_SCIENCE_DATA_STRUCTURES`: hiểu bất biến, thao tác, thời gian và bộ nhớ của mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị để chọn cấu trúc phù hợp.
+This lesson focuses on turning recursive operations into **loops with explicit stacks or queues**, preserving parent–child relationships when cloning, and releasing deep trees without triggering an overly deep recursive destruction chain. The material connects to the scope of `COMPUTER_SCIENCE_DATA_STRUCTURES`: understanding invariants, operations, time, and memory across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs to pick the right structure.
 
-## 1. Cây sâu gây áp lực lên call stack như thế nào?
+## 1. How Do Deep Trees Pressure the Call Stack?
 
-Với một cây có gốc, gọi:
+For a rooted tree, let:
 
-- `n` là số nút.
-- `h` là chiều cao tính theo số cạnh từ gốc tới lá sâu nhất.
-- `w` là độ rộng lớn nhất của một mức.
-- `degree(v)` là số con trực tiếp của nút `v`.
+- `n` be the number of nodes.
+- `h` be the height measured in edges from the root to the deepest leaf.
+- `w` be the maximum width of any level.
+- `degree(v)` be the number of direct children of node `v`.
 
-Một phép DFS đệ quy thường có thời gian `O(n)` vì mỗi nút và cạnh được xử lý số lần hằng số. Tuy nhiên, **bộ nhớ call stack** phụ thuộc vào chiều cao `h`, không chỉ tổng số nút:
+A recursive DFS typically takes `O(n)` time because each node and edge is handled a constant number of times. However, **call-stack memory** depends on height `h`, not solely on total node count:
 
 \[
 T(n)=O(n),\qquad S_{\mathrm{call}}(n)=O(h).
 \]
 
-### 1.1. Cây cân bằng và cây dạng chuỗi
+### 1.1. Balanced Trees vs. Chain Trees
 
-Cây gần cân bằng có chiều cao khoảng `O(log n)`. Cây dạng chuỗi có chiều cao `n-1`:
+A near-balanced tree has height around `O(log n)`. A chain-like tree has height `n-1`:
 
 ```text
-Cây gần cân bằng:            Cây dạng chuỗi:
+Near-balanced tree:          Chain-like tree:
 
           A                         A
         /   \                       |
@@ -46,31 +46,31 @@ Cây gần cân bằng:            Cây dạng chuỗi:
                                     ...
 ```
 
-Với cây chuỗi, lời gọi đệ quy `visit(child)` lồng sâu gần `n` lần. Nếu mỗi lời gọi cần một frame, call stack tăng theo `O(n)`. Một giới hạn độ sâu nhỏ của ngôn ngữ/runtime có thể bị chạm tới trước khi chương trình hết heap.
+On the chain tree, `visit(child)` calls nest nearly `n` levels deep. If each call needs a frame, the call stack grows as `O(n)`. A modest language/runtime depth limit can be reached well before running out of heap memory.
 
-### 1.2. Đệ quy và stack tường minh
+### 1.2. Recursion vs. Explicit Stack
 
-Đệ quy để runtime quản lý các frame. Phiên bản lặp dùng cấu trúc dữ liệu do chương trình quản lý:
+Recursion lets the runtime manage call frames. Iterative versions use program-managed data structures:
 
-- **Stack** cho DFS và thao tác cần quay lại trạng thái cha.
-- **Queue** cho BFS/level-order.
-- **Frame** chứa nút hiện tại cùng vị trí con tiếp theo nếu cần mô phỏng sát một lời gọi đệ quy.
+- **Stack** for DFS and operations needing to return to parent state.
+- **Queue** for BFS/level-order.
+- **Frame** storing the current node alongside the next child position when closely simulating a recursive call.
 
-Chuyển sang stack tường minh **không tự giảm số nút phải thăm** và cũng không làm biến mất nhu cầu lưu công việc đang chờ. Nó giúp tránh giới hạn call stack của một số môi trường và cho phép kiểm soát thứ tự, hủy thao tác hoặc lưu trạng thái duyệt.
+Switching to an explicit stack **does not reduce the number of nodes visited** and does not eliminate the need to store pending work. It avoids runtime call-stack limits and enables explicit order control, cancellation, or saving traversal state.
 
-## 2. Thứ tự duyệt quyết định cấu trúc công việc cần lưu
+## 2. Traversal Order Determines the Work Structure to Store
 
-Với cây nhiều nhánh có thứ tự, ba kiểu duyệt thường dùng là:
+For ordered multi-way trees, three common traversal orders are:
 
-| Thứ tự | Khi xử lý nút | Cấu trúc phụ thường dùng |
+| Order | When node is processed | Typical auxiliary structure |
 |---|---|---|
-| **Preorder** | Trước khi đi vào các con | Stack hoặc frame DFS |
-| **Postorder** | Sau khi mọi cây con hoàn tất | Stack có trạng thái/phase |
-| **Level-order** | Theo từng mức từ gần gốc tới xa | Queue |
+| **Preorder** | Before descending into children | Stack or DFS frames |
+| **Postorder** | After all subtrees finish | Stack with state/phase |
+| **Level-order** | Level by level from root outward | Queue |
 
-### 2.1. Preorder: nút trước, con sau
+### 2.1. Preorder: Node First, Children After
 
-Với cây:
+For the tree:
 
 ```text
           A
@@ -80,13 +80,13 @@ Với cây:
      E   F G
 ```
 
-Preorder theo thứ tự con trái sang phải là:
+Left-to-right preorder is:
 
 ```text
 A, B, E, F, C, G, D
 ```
 
-Cài đặt đệ quy tự nhiên:
+Natural recursive implementation:
 
 ```python
 def preorder_recursive(node):
@@ -97,7 +97,7 @@ def preorder_recursive(node):
         preorder_recursive(child)
 ```
 
-Có thể thay bằng stack. Vì stack là LIFO, nếu muốn thăm con trái trước thì phải push các con **theo thứ tự ngược**:
+We can replace this with a stack. Because a stack is LIFO, to visit the left child first you must push children **in reverse order**:
 
 ```python
 def preorder_stack(root):
@@ -115,11 +115,11 @@ def preorder_stack(root):
     return result
 ```
 
-Cách này đúng thứ tự nhưng cần lưu tất cả các con đang chờ của nút vừa lấy ra. Với cây hình sao có một gốc và `n-1` lá, stack có thể chứa `O(n)` nút cùng lúc.
+This produces the right order, yet holds all waiting children of the popped node at once. On a star tree with one root and `n-1` leaves, the stack can hold `O(n)` nodes simultaneously.
 
-### 2.2. Frame DFS: giữ iterator để chỉ lưu đường đi hiện tại
+### 2.2. DFS Frames: Keeping an Iterator to Store Only the Current Path
 
-Nếu muốn mô phỏng tiến trình đệ quy và chỉ giữ một frame cho mỗi nút trên đường đi hiện tại, hãy lưu **iterator con tiếp theo**:
+If you want to mirror recursive progress and keep only one frame per node along the active path, store a **next-child iterator**:
 
 ```python
 def preorder_frames(root):
@@ -142,23 +142,23 @@ def preorder_frames(root):
     return result
 ```
 
-Bất biến của stack: mỗi frame đại diện một nút đã được vào nhưng chưa xử lý hết các con; iterator của frame cho biết **con kế tiếp cần xét**. Khi một cây con kết thúc, frame của nó bị pop và cha tiếp tục từ iterator đã lưu.
+Stack invariant: each frame represents a node already entered whose children have not all been processed; the frame's iterator indicates the **next child to consider**. Once a subtree finishes, its frame is popped and the parent resumes from its saved iterator.
 
-- Thời gian: `O(n)` nếu mỗi nút/cạnh được xét một lần.
-- Stack phụ: `O(h)` frame.
-- Danh sách kết quả trong ví dụ: thêm `O(n)` bộ nhớ; nếu chỉ gọi callback/stream kết quả, có thể không cần giữ toàn bộ output.
+- Time: `O(n)` if each node/edge is examined once.
+- Auxiliary stack: `O(h)` frames.
+- The result list in the example adds `O(n)` memory; if streaming via a callback, retaining the whole output is unnecessary.
 
-Không được sửa danh sách con trong lúc iterator đang được dùng, trừ khi API duyệt có quy định cụ thể về việc đó.
+Never modify the child list while its iterator is active unless the traversal API explicitly defines rules for it.
 
-### 2.3. Postorder: phải nhớ thời điểm xử lý nút
+### 2.3. Postorder: Remembering When to Process the Node
 
-Postorder của cây trên là:
+Postorder of the tree above is:
 
 ```text
 E, F, B, G, C, D, A
 ```
 
-Một frame phải biết các con đã hoàn tất trước khi xử lý cha. Cách mô phỏng bằng trạng thái `expanded`:
+A frame must know all children finished before processing the parent. Simulating with an `expanded` state:
 
 ```python
 def postorder_events(root):
@@ -180,7 +180,7 @@ def postorder_events(root):
     return result
 ```
 
-Thuật toán này đơn giản, nhưng với một nút có rất nhiều con, nó push toàn bộ con vào stack; stack có thể là `O(n)`. Nếu muốn `O(h)` frame, có thể dùng iterator giống preorder và chỉ append giá trị khi iterator của nút đã cạn:
+This is simple, yet on a high-degree node it pushes all children onto the stack, making stack size potentially `O(n)`. To stay at `O(h)` frames, use an iterator like in preorder and append the value only when the node's iterator is exhausted:
 
 ```python
 def postorder_frames(root):
@@ -203,9 +203,9 @@ def postorder_frames(root):
     return result
 ```
 
-### 2.4. Level-order: queue theo từng mức
+### 2.4. Level-Order: Queue Level by Level
 
-BFS dùng queue để thăm gốc trước, rồi lần lượt tới các con, cháu:
+BFS uses a queue to visit the root first, then children, then grandchildren:
 
 ```python
 from collections import deque
@@ -226,27 +226,27 @@ def level_order(root):
     return result
 ```
 
-Thời gian `O(n)`. Queue phụ có thể lên tới `O(w)`, với `w` là số nút lớn nhất trên một mức; trong trường hợp xấu nhất `w=O(n)`.
+Time `O(n)`. The auxiliary queue can grow up to `O(w)`, where `w` is the largest number of nodes on any level; in the worst case `w=O(n)`.
 
-### 2.5. Chọn stack hay queue
+### 2.5. Choosing Stack vs. Queue
 
-- Cần đi sâu một nhánh rồi quay lui: DFS/stack.
-- Cần xử lý theo khoảng cách cạnh từ gốc: BFS/queue.
-- Cần xử lý con trước cha để tính kích thước cây con, giải phóng hoặc tổng hợp giá trị: postorder.
-- Cần tránh call stack trên cây rất sâu: dùng vòng lặp tường minh, và tính cả bộ nhớ stack/queue phụ.
+- Need to go deep down one branch and backtrack: DFS/stack.
+- Need to process by edge distance from root: BFS/queue.
+- Need children processed before parent for subtree sizes, freeing, or value aggregation: postorder.
+- Need to avoid the call stack on very deep trees: use an explicit loop, and account for auxiliary stack/queue space.
 
-## 3. Sao chép nông và sao chép sâu
+## 3. Shallow Copy vs. Deep Copy
 
-Hai thao tác cùng được gọi là “copy” nhưng có ý nghĩa khác nhau.
+Both operations are called "copy," yet mean very different things.
 
-**Sao chép nông** (*shallow copy*) tạo một đối tượng gốc mới nhưng những liên kết tới các nút con vẫn trỏ về các đối tượng cũ. Hai cây nhìn có thể giống nhau lúc đầu nhưng **chia sẻ trạng thái**.
+A **shallow copy** creates a new root object while its child links still point to the original objects. Two trees may look identical initially, yet **share state**.
 
-**Sao chép sâu** (*deep copy/clone*) tạo nút mới cho mỗi nút trong cây, giữ cấu trúc và thứ tự con; các liên kết cha–con trong cây mới phải trỏ tới **các nút mới**.
+A **deep copy (clone)** allocates a new node for every node in the tree, preserving structure and child order; parent–child links in the new tree must point to the **new nodes**.
 
-### 3.1. Hình dung shallow copy
+### 3.1. Visualizing a Shallow Copy
 
 ```text
-Cây gốc:                 Bản sao nông:
+Original tree:           Shallow copy:
 
     A                         A'
    / \                       / \
@@ -254,13 +254,13 @@ Cây gốc:                 Bản sao nông:
    \                         \
     D                         D
 
-A' là đối tượng mới,
-nhưng A'.children vẫn trỏ tới B và C cũ.
+A' is a new object,
+but A'.children still points to the old B and C.
 ```
 
-Nếu sửa `B.value` qua một trong hai biến tham chiếu, bên kia cũng thấy thay đổi. Nếu sửa danh sách con dùng chung, cả hai cấu trúc bị ảnh hưởng.
+If you mutate `B.value` through either reference, the other sees the change. If you modify the shared `children` list, both structures are affected.
 
-Trong Python:
+In Python:
 
 ```python
 import copy
@@ -270,24 +270,24 @@ assert shallow is not root
 assert shallow.children is root.children
 ```
 
-Đây không phải clone độc lập của cây.
+This is not an independent clone of the tree.
 
-### 3.2. Deep copy cần bảo toàn cấu trúc
+### 3.2. Deep Copy Must Preserve Structure
 
-Với một cây có gốc hợp lệ, clone sâu cần đảm bảo:
+For a valid rooted tree, a deep clone must guarantee:
 
-1. Mỗi nút nguồn có đúng một nút đích tương ứng.
-2. Giá trị/nội dung được sao chép theo chính sách đã chọn.
-3. Thứ tự các con được giữ nguyên.
-4. `clone_root.parent` là `None` nếu clone thành cây độc lập.
-5. Nếu `child` là con của `parent` trong nguồn, `clone_child.parent` phải là `clone_parent`.
-6. Không liên kết nút nguồn vào cây mới và không chia sẻ danh sách `children`.
+1. Each source node has a unique corresponding target node.
+2. Values/contents are copied under the chosen policy.
+3. Child order is preserved.
+4. `clone_root.parent` is `None` when cloning into a standalone tree.
+5. If `child` is a child of `parent` in the source, `clone_child.parent` must be `clone_parent`.
+6. No source nodes are linked into the new tree, and no `children` lists are shared.
 
-Với một cây con được clone độc lập, gốc bản sao thường **không giữ cha bên ngoài** của gốc nguồn. Nếu muốn clone cả ngữ cảnh cha, cần định nghĩa một thao tác khác.
+For an independently cloned subtree, the clone's root usually **does not keep the external parent** of the source root. If you want to clone the surrounding parent context too, define a different operation.
 
-### 3.3. Clone đệ quy đơn giản và giới hạn độ sâu
+### 3.3. Simple Recursive Clone and Depth Limits
 
-Mã đệ quy thường dễ hiểu:
+Recursive code is easy to read:
 
 ```python
 def clone_recursive(node):
@@ -303,11 +303,11 @@ def clone_recursive(node):
     return cloned
 ```
 
-Thời gian `O(n)` và call stack `O(h)`, chưa tính chi phí sao chép từng giá trị. Với cây chuỗi sâu, hàm có thể vượt giới hạn đệ quy. Phiên bản lặp ở phần tiếp theo giữ các frame trên heap thay vì call stack.
+Time is `O(n)` and call stack is `O(h)`, excluding the cost of copying each value. On deep chain trees, it can hit the recursion limit. The iterative version below keeps frames on the heap instead of the call stack.
 
-## 4. Clone cây sâu bằng stack tường minh
+## 4. Deep-Cloning Deep Trees Using an Explicit Stack
 
-Giả sử nút Python có dạng:
+Suppose Python nodes have the form:
 
 ```python
 from __future__ import annotations
@@ -323,7 +323,7 @@ class TreeNode:
     children: list[TreeNode] = field(default_factory=list)
 ```
 
-Dùng `eq=False` để so sánh danh tính nút thay vì chỉ so giá trị. Hàm clone dưới đây dùng iterator trong mỗi frame, giữ bộ nhớ stack phụ theo chiều cao. Một tập `seen` phát hiện chu trình hoặc nút bị dùng chung bởi nhiều cha — hai trường hợp không hợp lệ đối với cây thông thường.
+Using `eq=False` compares node identity rather than value equality. The clone function below stores an iterator per frame, keeping auxiliary stack space bounded by height. A `seen` set detects cycles or nodes shared by multiple parents—both invalid for standard trees.
 
 ```python
 def clone_tree_iterative(root: TreeNode | None) -> TreeNode | None:
@@ -333,7 +333,7 @@ def clone_tree_iterative(root: TreeNode | None) -> TreeNode | None:
     cloned_root = TreeNode(copy.deepcopy(root.value))
     seen = {id(root)}
 
-    # Mỗi frame: (nút nguồn, nút đích, iterator các con nguồn).
+    # Each frame: (source node, target node, iterator over source children).
     stack = [(root, cloned_root, iter(root.children))]
 
     while stack:
@@ -364,18 +364,18 @@ def clone_tree_iterative(root: TreeNode | None) -> TreeNode | None:
     return cloned_root
 ```
 
-### 4.1. Vì sao liên kết cha trong bản sao phải trỏ tới nút mới?
+### 4.1. Why Must Parent Links in the Clone Point to New Nodes?
 
-Trong lúc xử lý một frame gồm `(source, target, iterator)`, `target` là bản sao của `source`. Khi gặp `child`:
+While processing a frame `(source, target, iterator)`, `target` is the copy of `source`. Upon encountering `child`:
 
-- Tạo `child_copy` mới.
-- Đặt `child_copy.parent = target`.
-- Thêm `child_copy` vào `target.children`.
-- Push frame cho cặp `(child, child_copy)` để tiếp tục clone các hậu duệ.
+- Create a new `child_copy`.
+- Set `child_copy.parent = target`.
+- Append `child_copy` to `target.children`.
+- Push a frame for `(child, child_copy)` to continue cloning descendants.
 
-Không được viết `child_copy.parent = source`, vì như vậy cây mới sẽ có liên kết quay ngược sang cây gốc. Đó là lỗi **trộn hai đồ thị đối tượng**.
+Never write `child_copy.parent = source`, because then the new tree links back into the source tree. That is a **cross-linked object graph bug**.
 
-### 4.2. Kiểm thử các bất biến của clone
+### 4.2. Testing Clone Invariants
 
 ```python
 root = TreeNode("A")
@@ -395,104 +395,104 @@ assert cloned.children[0] is not b
 assert cloned.children[0].parent is cloned
 assert cloned.children[0].children[0].parent is cloned.children[0]
 
-# Giá trị mutable cũng đã được deep-copy trong ví dụ.
+# Mutable values were also deep-copied in this example.
 cloned.children[0].children[0].value.append("new")
 assert d.value == ["payload"]
 assert cloned.children[0].children[0].value == ["payload", "new"]
 ```
 
-### 4.3. Chính sách sao chép giá trị
+### 4.3. Value-Copying Policy
 
-Ví dụ dùng `copy.deepcopy` cho từng `node.value`. Điều đó phù hợp khi giá trị là dữ liệu có thể sao chép độc lập. Nhưng ứng dụng thực tế có thể cần:
+The example applies `copy.deepcopy` to each `node.value`. That works when values are self-contained copyable data. Real applications may instead need:
 
-- Sao chép giá trị bất biến như số/chuỗi mà không cần tạo đối tượng độc lập.
-- Dùng callback `clone_value(value)` để định nghĩa cách clone một kiểu dữ liệu riêng.
-- Giữ lại tham chiếu tới một tài nguyên dùng chung (ví dụ đối tượng dịch vụ) thay vì sao chép sâu.
-- Dùng một `memo` chung nếu nhiều giá trị nút có chủ đích chia sẻ cùng một đối tượng và bản sao cần giữ quan hệ chia sẻ đó.
+- Copying immutable values like numbers/strings without creating fresh objects.
+- Using a `clone_value(value)` callback to define cloning for a custom type.
+- Keeping a reference to a shared resource (such as a service object) instead of deep-copying it.
+- Sharing a single `memo` across values if multiple nodes intentionally share an object whose aliasing must be preserved in the copy.
 
-Nếu giá trị chứa file handle, socket, khóa đồng bộ hoặc tài nguyên bên ngoài, `deepcopy` có thể không hợp lệ hoặc không mang ý nghĩa mong muốn. **Clone cấu trúc cây** và **clone ngữ nghĩa của dữ liệu trong nút** là hai chính sách cần xác định riêng.
+If a value contains a file handle, socket, lock, or external resource, `deepcopy` may fail or have undesirable semantics. **Cloning tree structure** and **cloning node payload semantics** are two separate policies to specify explicitly.
 
-### 4.4. Độ phức tạp
+### 4.4. Complexity
 
-Với `n` nút, `h` chiều cao:
+With `n` nodes and height `h`:
 
-| Thành phần | Chi phí |
+| Component | Cost |
 |---|---|
-| Tạo một nút đích cho mỗi nút nguồn | `O(n)` thời gian |
-| Xét mọi cạnh cha–con | `O(n)` |
-| Stack frame dùng iterator | `O(h)` phụ |
-| Tập `seen` kiểm tra danh tính | `O(n)` phụ |
-| Toàn bộ cây đích | `O(n)` bộ nhớ |
-| Sao chép giá trị | Cộng thêm tổng chi phí clone các giá trị |
+| Creating one target node per source node | `O(n)` time |
+| Inspecting every parent–child edge | `O(n)` |
+| Iterator stack frames | `O(h)` auxiliary |
+| `seen` set checking identity | `O(n)` auxiliary |
+| Entire target tree | `O(n)` memory |
+| Value copying | Plus total cost of cloning node values |
 
-Nếu đầu vào được tin cậy và đã được xác minh là cây, có thể bỏ `seen` để giảm bộ nhớ phụ xuống `O(h)`. Nhưng nếu không có kiểm tra chu trình/nút dùng chung, dữ liệu lỗi có thể khiến thuật toán lặp vô hạn hoặc clone sai. Khi xử lý dữ liệu ngoài, chi phí bảo vệ thường đáng được tính rõ.
+If the input is trusted and already verified as a tree, you can omit `seen` to lower auxiliary space to `O(h)`. Without cycle/shared-node checks, however, bad input can loop infinitely or clone wrongly. For external input, the validation overhead is worth accounting for explicitly.
 
-## 5. Duyệt cây sâu: chọn cách biểu diễn frame theo mục tiêu
+## 5. Deep Tree Traversal: Picking Frame Representation by Goal
 
-Một cách DFS lặp dùng stack các nút và push tất cả con thường ngắn gọn, nhưng stack phụ có thể đạt `O(n)` với một nút có rất nhiều con. Nếu cần giới hạn theo chiều cao, hãy giữ **iterator con tiếp theo** trong frame như ở phần 2.
+An iterative DFS pushing all children onto a node stack is concise, yet its auxiliary stack can hit `O(n)` on a high-degree node. To stay bounded by height, store a **next-child iterator** in each frame as shown in Section 2.
 
-### 5.1. So sánh hai phiên bản preorder
+### 5.1. Comparing the Two Preorder Versions
 
-| Đặc điểm | Stack chứa nút chờ | Stack frame/iterator |
+| Aspect | Stack of waiting nodes | Stack of iterator frames |
 |---|---|---|
-| Cách viết | Ngắn, dễ hiểu | Phức tạp hơn một chút |
-| Thứ tự con | Push ngược thứ tự mong muốn | Iterator đi theo thứ tự list |
-| Bộ nhớ stack xấu nhất | `O(n)` | `O(h)` frame |
-| Mô phỏng quay lui về cha | Không lưu rõ iterator | Lưu đúng vị trí tiếp tục |
-| Phù hợp | Nút ít con, cần code gọn | Cây sâu/rộng, muốn kiểm soát stack |
+| Code style | Short, easy to follow | Slightly more involved |
+| Child order | Push reversed desired order | Iterator follows list order |
+| Worst-case stack space | `O(n)` | `O(h)` frames |
+| Simulating parent return | Does not explicitly store iterator | Saves exact resumption position |
+| Best fit | Low branching factor, concise code | Deep or wide trees, bounded stack |
 
-### 5.2. BFS và độ rộng lớn nhất
+### 5.2. BFS and Maximum Width
 
-BFS cần giữ các nút của frontier — những nút đã được phát hiện nhưng chưa lấy ra xử lý. Bộ nhớ phụ theo `O(w)`, không phải theo chiều cao. Một cây cực sâu nhưng mỗi nút chỉ có một con có queue rất nhỏ; một cây hình sao có queue chứa gần `n` lá.
+BFS retains the frontier—nodes discovered but not yet dequeued. Auxiliary memory scales as `O(w)`, not height. A very deep single-child chain has a tiny queue; a star tree puts nearly `n` leaves in the queue.
 
-Đừng chọn BFS chỉ vì “không đệ quy”: nếu cây rất rộng, queue có thể là nút thắt bộ nhớ. Nếu cần duyệt theo mức nhưng bộ nhớ chặt, có thể xử lý từng mức theo streaming hoặc lưu frontier ngoài bộ nhớ, nhưng phải tính chi phí I/O và giữ thứ tự.
+Do not pick BFS merely because it is "non-recursive": on very wide trees, the queue can become a memory bottleneck. If level-order is required under tight memory, you may process level by level via streaming or externalize the frontier, accounting for I/O and ordering costs.
 
-### 5.3. Không sửa cây trong lúc duyệt nếu chưa có quy tắc
+### 5.3. Do Not Mutate the Tree During Traversal Without Rules
 
-Giả sử iterator đang trỏ tới `children` của một nút. Nếu callback xóa hoặc thêm con vào cùng danh sách, hành vi phụ thuộc ngôn ngữ và container: iterator có thể bị vô hiệu, bỏ sót mục hoặc thăm mục mới ngoài dự kiến.
+Suppose an iterator points into a node's `children`. If a callback deletes or inserts children on that same list, behavior depends on language and container: the iterator may become invalid, skip entries, or visit newly added entries unexpectedly.
 
-Có ba cách thiết kế thường gặp:
+Three common design options exist:
 
-1. **Không cho phép biến đổi cấu trúc trong callback duyệt.**
-2. **Duyệt trên ảnh chụp** danh sách con; tốn bộ nhớ phụ và không tự phản ánh thay đổi.
-3. **Định nghĩa thao tác biến đổi an toàn** bằng chỉ số/iterator cập nhật rõ ràng, kèm bất biến và thứ tự thăm cụ thể.
+1. **Disallow structural mutations inside traversal callbacks.**
+2. **Traverse over a snapshot** of the child list; costs extra memory and does not reflect live edits.
+3. **Define safe mutation operations** via explicit index/iterator updates, backed by stated invariants and visit orders.
 
-Đối với clone, nguồn nên bất biến trong suốt quá trình sao chép. Nếu một thread khác có thể sửa cây đồng thời, cần khóa, snapshot hoặc giao thức phiên bản; chỉ dùng stack tường minh không làm thao tác clone trở thành nguyên tử.
+For cloning, the source tree should remain immutable throughout the copy. If another thread can mutate the tree concurrently, use locking, snapshots, or versioning; using an explicit stack alone does not make cloning atomic.
 
-## 6. Giải phóng cây trong ngôn ngữ có garbage collector
+## 6. Freeing Trees in Garbage-Collected Languages
 
-Trong Python, Java, C# và nhiều runtime khác, chương trình thường **không gọi free từng nút**. Khi một đối tượng không còn được tham chiếu theo quy tắc runtime, bộ thu gom bộ nhớ có thể thu hồi nó.
+In Python, Java, C#, and many other runtimes, programs do not manually **call `free` per node**. Once an object is no longer reachable under runtime rules, the garbage collector can reclaim it.
 
-Với mô hình cha giữ danh sách con và con giữ tham chiếu ngược tới cha, đồ thị đối tượng có **vòng tham chiếu**. Vòng tham chiếu không phải chu trình trong quan hệ cha → con của cây; nó chỉ là hai đối tượng cùng giữ tham chiếu tới nhau.
+When a parent keeps a list of children and each child keeps a back-reference to `parent`, the object graph has **reference cycles**. A reference cycle is not a cycle in the tree's `parent → child` links; it is simply two objects holding references to each other.
 
-### 6.1. Python và vòng tham chiếu
+### 6.1. Python and Reference Cycles
 
-Python có cơ chế đếm tham chiếu kết hợp bộ thu gom chu trình. Vì vậy khi chủ sở hữu bỏ tham chiếu tới gốc, nếu không còn tham chiếu bên ngoài tới các nút thì chu trình cha–con có thể được phát hiện và thu gom.
+Python combines reference counting with a cyclic garbage collector. Thus when the owner drops its reference to the root, if no external references to nodes remain, parent–child cycles are detected and reclaimed.
 
 ```python
-# Giả sử owner.root là gốc cây.
+# Suppose owner.root is the tree root.
 owner.root = None
 
-# Nếu không còn tham chiếu ngoài tới bất kỳ nút nào,
-# runtime có thể thu hồi cây khi quá trình GC xử lý.
+# If no external references to any node remain,
+# the runtime can reclaim the tree when GC runs.
 ```
 
-**Không nên kết luận** rằng gán `None` đồng nghĩa mọi byte được trả về hệ điều hành ngay lập tức. Runtime có thể giữ vùng heap để tái sử dụng. Nếu code khác vẫn giữ một nút con, nút đó và những đối tượng còn được tham chiếu từ nó vẫn có thể sống.
+**Do not conclude** that assigning `None` returns every byte to the operating system immediately. The runtime may retain heap arenas for reuse. If other code still holds a child node, that node and everything reachable from it stay alive.
 
-### 6.2. Khi nào cần tháo liên kết rõ ràng?
+### 6.2. When Is Explicit Unlinking Needed?
 
-Một ứng dụng có thể cần:
+An application may need to:
 
-- Gỡ cây khỏi registry/cache để nó không còn được truy cập.
-- Hủy các tham chiếu tới tài nguyên bên ngoài theo thứ tự xác định.
-- Tránh giữ một cây lớn qua biến tạm hoặc callback.
-- Thực hiện cleanup nghiệp vụ trước khi đối tượng được GC.
+- Remove a tree from a registry/cache so it is no longer reachable.
+- Close references to external resources in a deterministic order.
+- Avoid keeping a large tree alive through temporary variables or callbacks.
+- Run domain cleanup before objects are garbage-collected.
 
-Khi ấy, hãy thiết kế một thao tác `close()`/`detach()` có hợp đồng rõ. Không nên dựa vào thời điểm GC chạy để đóng file, trả connection hay giải phóng tài nguyên hệ thống quan trọng; dùng context manager hoặc phương thức cleanup xác định.
+In those cases, design a `close()`/`detach()` operation with a clear contract. Never rely on when GC runs to close files, release connections, or free critical system resources; use context managers or deterministic cleanup methods.
 
-### 6.3. Vì sao không nên viết hàm xóa đệ quy cho cây sâu?
+### 6.3. Why Avoid Recursive Deletion on Deep Trees?
 
-Một hàm kiểu:
+A function like:
 
 ```python
 def clear_recursive(node):
@@ -501,11 +501,11 @@ def clear_recursive(node):
     node.children.clear()
 ```
 
-có thể dùng call stack `O(h)`. Với cây chuỗi rất sâu, chính thao tác dọn cây cũng có thể vượt giới hạn đệ quy. Trong Python, GC có thể tự thu gom chu trình, nên thường chỉ cần bỏ tham chiếu sở hữu và đảm bảo không giữ nút ở nơi khác. Nếu cần **duyệt cleanup từng nút**, hãy dùng stack/queue tường minh.
+uses `O(h)` call stack. On a very deep chain tree, cleanup itself can overflow the recursion limit. In Python, GC handles cycles automatically, so dropping the owning reference and ensuring no node is retained elsewhere is often enough. If you need **per-node cleanup traversal**, use an explicit stack or queue.
 
-## 7. Giải phóng cây trong C++: quyền sở hữu và hủy đệ quy
+## 7. Freeing Trees in C++: Ownership and Recursive Destruction
 
-Trong C++, nếu mỗi nút sở hữu các con bằng `std::unique_ptr`, việc hủy một nút sẽ hủy vector con; mỗi `unique_ptr` lại hủy nút con, tiếp tục đệ quy xuống sâu.
+In C++, if each node owns its children via `std::unique_ptr`, destroying a node destroys its child vector; each `unique_ptr` destroys its child node, recursing all the way down.
 
 ```cpp
 #include <memory>
@@ -522,16 +522,16 @@ struct Node {
 };
 ```
 
-Mô hình sở hữu:
+Ownership model:
 
-- Gốc được giữ bởi `std::unique_ptr<Node>`.
-- Cha sở hữu các nút con qua `children`.
-- `parent` là con trỏ ngược **không sở hữu**.
-- Không tạo `shared_ptr` mạnh theo cả hai hướng, tránh vòng sở hữu khiến nút không được giải phóng.
+- The root is held by a `std::unique_ptr<Node>`.
+- Each parent owns its children via `children`.
+- `parent` is a **non-owning** back-pointer.
+- Never use strong `shared_ptr` links in both directions, avoiding ownership cycles that leak nodes.
 
-### 7.1. Vì sao destructor mặc định có thể sâu?
+### 7.1. Why Can the Default Destructor Be Too Deep?
 
-Nếu cây có dạng chuỗi:
+If the tree is a chain:
 
 ```text
 root
@@ -541,11 +541,11 @@ root
              └─ ...
 ```
 
-Khi hủy `root`, vector con hủy `unique_ptr` của nút tiếp theo; nút tiếp theo lại hủy con của nó. Chuỗi destructor có thể lồng sâu `O(h)` lần. Với cây có chiều cao rất lớn, điều này có thể gây stack overflow trong quá trình hủy dù việc duyệt trước đó dùng vòng lặp.
+Destroying `root` destroys the vector's `unique_ptr` to the next node; that node destroys its child, and so on. Destructor calls nest `O(h)` deep. For very tall trees, destruction can trigger a stack overflow even when earlier traversals were iterative.
 
-### 7.2. Hủy theo vòng lặp bằng stack sở hữu
+### 7.2. Iterative Destruction Using an Ownership Worklist Stack
 
-Ta có thể di chuyển quyền sở hữu từng nút vào một vector công việc, **lấy hết các con ra trước khi hủy nút cha**. Khi destructor của nút chạy, vector `children` của nó chỉ còn các `unique_ptr` rỗng nên không kéo theo chuỗi hủy con.
+You can move ownership of each node into a work vector, **moving all children out before destroying the parent**. When the node's destructor runs, its `children` vector contains only empty `unique_ptr` objects, preventing recursive child destruction.
 
 ```cpp
 #include <cstddef>
@@ -553,8 +553,8 @@ Ta có thể di chuyển quyền sở hữu từng nút vào một vector công 
 #include <utility>
 #include <vector>
 
-// node_count phải là cận trên đủ lớn cho số nút trong cây.
-// Hàm nhận quyền sở hữu gốc và tiêu thụ toàn bộ cây.
+// node_count must be a large enough upper bound on nodes in the tree.
+// Function takes ownership of root and consumes the entire tree.
 void destroy_tree_iterative(
     std::unique_ptr<Node> root,
     std::size_t node_count
@@ -564,7 +564,7 @@ void destroy_tree_iterative(
     }
 
     std::vector<std::unique_ptr<Node>> pending;
-    pending.reserve(node_count);  // chuẩn bị trước khi di chuyển ownership
+    pending.reserve(node_count);  // reserve before moving ownership
 
     root->parent = nullptr;
     pending.push_back(std::move(root));
@@ -580,39 +580,39 @@ void destroy_tree_iterative(
             }
         }
 
-        // Mọi unique_ptr con đã được chuyển sang pending.
-        // clear() chỉ hủy các unique_ptr rỗng.
+        // All child unique_ptrs have been moved into pending.
+        // clear() only destroys empty unique_ptrs.
         current->children.clear();
 
-        // current giờ không còn nút con sở hữu; destructor không đệ quy xuống cây.
+        // current now owns no children; destructor does not recurse down the tree.
         current.reset();
     }
 }
 ```
 
-### 7.3. Các điều kiện của cách hủy lặp
+### 7.3. Preconditions for Iterative Destruction
 
-- Cây phải có cấu trúc sở hữu đúng: mỗi nút con thuộc đúng một `unique_ptr`, không có con trỏ sở hữu vòng.
-- `node_count` phải đủ lớn để `pending.reserve(node_count)` dự trữ được chỗ cho toàn bộ nút; nếu biết chính xác số nút càng tốt.
-- Hàm tiêu thụ quyền sở hữu gốc; sau lời gọi, caller không được tiếp tục dùng các con trỏ tới nút đã hủy.
-- Các `parent` thô được đặt về `nullptr` trước khi nút cha bị hủy; không dùng chúng để truy cập trong quá trình teardown.
-- Ví dụ giả định destructor của `Node` và dữ liệu thành viên không tự gọi lại logic hủy cây sâu.
+- The tree must follow proper exclusive ownership: each child belongs to one `unique_ptr`, with no cyclic ownership pointers.
+- `node_count` must be large enough for `pending.reserve(node_count)` to pre-allocate space for all nodes; knowing the exact node count is ideal.
+- The function consumes root ownership; after the call, the caller must not use pointers to destroyed nodes.
+- Raw `parent` pointers are reset to `nullptr` before destroying parents; never dereference them during teardown.
+- The example assumes `Node`'s destructor and member fields do not invoke deep recursive cleanup themselves.
 
-Việc cấp phát vector công việc có thể thất bại. `reserve` được gọi **trước khi di chuyển gốc**, nhưng nếu cấp phát thất bại, tham số `root` vẫn phải bị hủy khi thoát hàm và có thể quay lại destructor đệ quy mặc định. Hệ thống cần bảo đảm tuyệt đối khi thiếu bộ nhớ phải có chiến lược dự phòng phù hợp (ví dụ arena/pool có quy trình hủy riêng), không được coi đoạn code minh họa là giải pháp miễn phí mọi lỗi cấp phát.
+Allocating the work vector can fail. `reserve` is called **before moving `root`**, yet if allocation fails, parameter `root` still has to be destroyed upon leaving the function, falling back to the default recursive destructor. Systems needing hard out-of-memory safety must use an appropriate fallback (such as an arena/pool with custom teardown), rather than treating this sample as immune to allocation failures.
 
-### 7.4. Chi phí giải phóng lặp
+### 7.4. Iterative Freeing Cost
 
-Mỗi nút được chuyển vào `pending` đúng một lần và bị hủy đúng một lần:
+Each node is moved into `pending` once and destroyed once:
 
-- Thời gian: `O(n)`, không tính chi phí destructor của giá trị riêng.
-- Bộ nhớ phụ: tối đa `O(n)` `unique_ptr` trong vector công việc.
-- Độ sâu call stack của thuật toán hủy: `O(1)` ở phần điều khiển vòng lặp, nếu destructor của từng nút không tự hủy sâu.
+- Time: `O(n)`, excluding custom value destructor costs.
+- Auxiliary memory: up to `O(n)` `unique_ptr` entries in the work vector.
+- Call-stack depth of teardown control: `O(1)`, provided individual node destructors do not recurse deeply.
 
-Đây là đánh đổi rõ ràng: **đổi call stack sâu thành bộ nhớ heap cho vector pending**. Nếu số nút đã biết, có thể dự trữ trước để tránh cấp phát lặp trong lúc đang chuyển quyền sở hữu.
+This is an explicit tradeoff: **exchanging deep call stack for heap memory in `pending`**. If node count is known, pre-reserving avoids reallocations while transferring ownership.
 
-## 8. Sao chép cây trong C++ mà không dùng đệ quy
+## 8. Non-Recursive Tree Copying in C++
 
-`std::unique_ptr` không thể copy mặc định vì nó đại diện quyền sở hữu độc quyền. Muốn clone phải tạo các nút mới và dựng lại danh sách con. Với dữ liệu nút là chuỗi, ta có thể dùng frame gồm nút nguồn, nút đích và chỉ số con kế tiếp.
+`std::unique_ptr` cannot be copied by default because it represents exclusive ownership. Cloning requires allocating new nodes and rebuilding child vectors. With string payloads, we can use a frame storing source node, target node, and next child index.
 
 ```cpp
 #include <memory>
@@ -660,33 +660,33 @@ std::unique_ptr<Node> clone_tree_iterative(const Node* source) {
 }
 ```
 
-**Bất biến frame:** mỗi frame giữ một nút nguồn và bản sao tương ứng; các con có chỉ số nhỏ hơn `next_child` đã được clone, các con còn lại chưa xử lý. Khi con được clone, liên kết `parent` của bản sao trỏ về đúng nút đích.
+**Frame invariant:** each frame holds a source node and its matching copy; children with index below `next_child` have been cloned, and the rest await processing. When a child is cloned, its `parent` pointer is wired to the target copy.
 
-Mã này giả định nguồn là cây hợp lệ với sở hữu `unique_ptr` và không bị sửa đồng thời. `Node` có giá trị `std::string` nên copy giá trị theo ngữ nghĩa của chuỗi. Với giá trị phức tạp hơn, phải định nghĩa cách clone riêng. Nếu copy giá trị có thể ném ngoại lệ, việc hủy cây đích chưa hoàn chỉnh cũng cần được tính đến; destructor mặc định của `unique_ptr` có thể đi đệ quy qua phần cây đã tạo. Hệ thống xử lý cây cực sâu và ngoại lệ cần có chiến lược rollback/cleanup an toàn tương ứng.
+This code assumes `source` is a valid `unique_ptr`-owned tree and is not mutated concurrently. `Node` stores `std::string`, copied by string semantics. Complex payloads require custom cloning. If copying a value can throw an exception, destroying the partially built target tree must also be considered; `unique_ptr`'s default destructor would recurse through the already-built portion. Systems handling extreme depth and exceptions need matching rollback/cleanup strategies.
 
-### 8.1. Kiểm tra clone C++
+### 8.1. Verifying a C++ Clone
 
-Sau clone, cần xác nhận:
+After cloning, confirm:
 
-- Gốc đích khác địa chỉ gốc nguồn.
-- Mỗi nút đích là đối tượng mới.
-- Thứ tự số lượng con giữ nguyên.
+- Target root address differs from source root address.
+- Every target node is a newly allocated object.
+- Child counts and order match.
 - `child_copy->parent == parent_copy`.
-- Không có nút đích nào trỏ sang cây nguồn.
-- Thay đổi dữ liệu mutable ở cây đích không làm thay đổi dữ liệu cây nguồn, nếu hợp đồng yêu cầu deep copy.
+- No target node points into the source tree.
+- Mutating data in the target tree does not alter the source tree if deep-copy semantics are required.
 
-Nếu chỉ copy danh sách `unique_ptr` hoặc cố copy con trỏ thô, có thể tạo alias hoặc lỗi quyền sở hữu; clone phải **tạo nút mới**, không chia sẻ quyền sở hữu độc quyền.
+Copying `unique_ptr` lists fails to compile, and copying raw pointers creates aliases or ownership bugs; cloning must **allocate fresh nodes** rather than sharing exclusive ownership.
 
-## 9. Cây không hợp lệ và đồ thị tổng quát
+## 9. Invalid Trees and General Graphs
 
-Các thuật toán ở trên giả định đầu vào là **cây**. Nếu dữ liệu thực tế có thể là đồ thị có chu trình hoặc nhiều đường đi tới cùng một đối tượng, cần quyết định một trong hai hợp đồng:
+The algorithms above assume the input is a **tree**. If real data can be a graph with cycles or multiple paths to the same object, decide between two contracts:
 
-1. **Từ chối dữ liệu không phải cây:** dùng tập danh tính `seen` để phát hiện chu trình/nút dùng chung.
-2. **Clone đồ thị:** dùng bảng ánh xạ `source_node → cloned_node` (*memo*) để mỗi nút nguồn chỉ được tạo bản sao một lần, sau đó dựng lại mọi cạnh. Kết quả có thể vẫn là đồ thị, không còn là cây một cha.
+1. **Reject non-tree input:** use an identity `seen` set to detect cycles/shared nodes.
+2. **Clone a graph:** use a `source_node → cloned_node` map (*memo*) so each source node is cloned once, then reconstruct all edges. The result may remain a graph rather than a single-parent tree.
 
-### 9.1. Vì sao không dùng một `seen` đơn giản để clone mọi đồ thị?
+### 9.1. Why Cannot a Simple `seen` Set Clone Arbitrary Graphs?
 
-Với đồ thị:
+Given a graph:
 
 ```text
 A → C
@@ -694,179 +694,179 @@ B → C
 C → A
 ```
 
-Nếu clone mỗi lần gặp `C` thành một nút mới, quan hệ chia sẻ bị phá và số nút tăng. Nếu không đánh dấu chu trình, thuật toán có thể chạy vô hạn. Clone đồ thị tổng quát cần một **memo**:
+If you clone `C` into a fresh node each time it is encountered, sharing is broken and node counts inflate. Without tracking cycles, traversal runs infinitely. General graph cloning requires a **memo**:
 
 ```text
-Nếu source chưa có trong memo:
-    tạo clone và đưa source → clone vào memo
-    đưa các cạnh của source vào danh sách công việc
+If source is not in memo:
+    create clone and store source → clone in memo
+    schedule source's edges in worklist
 
-Khi gặp source đã có trong memo:
-    tái sử dụng clone đã tạo
+When encountering source already in memo:
+    reuse the already-created clone
 ```
 
-Cách này giữ được alias và chu trình trong đồ thị đích, nếu đó là mục tiêu. Nhưng trường `parent` đơn nhất của cây không còn đủ để biểu diễn mọi cạnh vào; cần cấu trúc cạnh tổng quát.
+This preserves aliasing and cycles in the target graph if desired. However, a single `parent` field from trees can no longer represent multiple incoming edges; a general edge representation is needed.
 
-### 9.2. Cây con và gốc ngoài
+### 9.2. Subtrees and External Roots
 
-Khi clone một cây con bắt đầu từ nút `x`, cây mới thường đặt `clone_x.parent = None`, dù `x.parent` trong cây nguồn không rỗng. Các hậu duệ vẫn trỏ cha về bản sao tương ứng. Đây là cách tạo một cây độc lập từ một vùng của cây lớn.
+When cloning a subtree starting at node `x`, the new tree typically sets `clone_x.parent = None`, even if `x.parent` was non-null in the source tree. Descendants still point their `parent` links to their corresponding copies. This produces an independent tree from a region of a larger tree.
 
-Khi giải phóng một cây con trong C++, phải **tháo `unique_ptr` của nó khỏi vector con của cha trước** rồi mới chuyển quyền sở hữu vào hàm hủy. Trong Python, bỏ tham chiếu từ danh sách con của cha và bỏ các tham chiếu sở hữu khác là một phần của việc tách cây con; GC quản lý việc thu hồi đối tượng còn lại.
+When freeing a subtree in C++, **remove its `unique_ptr` from the parent's child vector first** before passing ownership to the destructor function. In Python, dropping the reference from the parent's child list and clearing any other owning references is part of detaching the subtree; GC handles reclaiming remaining unreferenced objects.
 
-## 10. So sánh thời gian và bộ nhớ của các thao tác
+## 10. Comparing Time and Memory Across Operations
 
-Đặt `n` là số nút, `h` là chiều cao, `w` là độ rộng lớn nhất. Các cận dưới đây tính thao tác trên liên kết và bỏ qua chi phí sao chép giá trị.
+Let `n` be node count, `h` height, and `w` maximum width. Bounds below count link operations and omit value-copying costs.
 
-| Thao tác | Thời gian | Bộ nhớ phụ | Ghi chú |
-|---|---:|---:|---|
-| Preorder đệ quy | `O(n)` | `O(h)` call stack | Có nguy cơ tràn stack nếu cây quá sâu |
-| Preorder stack push tất cả con | `O(n)` | `O(n)` xấu nhất | Đơn giản, pending siblings có thể nhiều |
-| Preorder frame/iterator | `O(n)` | `O(h)` | Giữ đúng vị trí con tiếp theo |
-| Postorder frame/iterator | `O(n)` | `O(h)` | Xử lý cha sau mọi con |
-| BFS/level-order | `O(n)` | `O(w)` | Queue giữ frontier của mức |
-| Clone lặp có `seen` | `O(n)` | `O(n)` `seen` + `O(h)` stack + cây đích | Bảo vệ trước chu trình/nút dùng chung |
-| Clone lặp trên cây đã tin cậy | `O(n)` | `O(h)` stack + cây đích | Không tự phát hiện input sai |
-| Tháo liên kết gốc cây con | `O(degree(parent))` nếu dùng list | `O(1)` | Chưa giải phóng các nút |
-| Hủy cây C++ lặp | `O(n)` | `O(n)` ownership worklist | Tránh destructor lồng sâu |
-| Duyệt/cleanup mọi nút | `O(n)` | Tùy stack/queue | Cần xử lý tài nguyên từng nút theo hợp đồng |
+| Operation | Time | Auxiliary memory | Notes |
+|---|---|---|---|
+| Recursive preorder | `O(n)` | `O(h)` call stack | Risk of stack overflow on very deep trees |
+| Preorder stack pushing all children | `O(n)` | `O(n)` worst case | Simple, though pending siblings can grow large |
+| Preorder iterator frames | `O(n)` | `O(h)` | Tracks exact next-child position |
+| Postorder iterator frames | `O(n)` | `O(h)` | Processes parent after all children |
+| BFS/level-order | `O(n)` | `O(w)` | Queue retains level frontier |
+| Iterative clone with `seen` | `O(n)` | `O(n)` `seen` + `O(h)` stack + target tree | Protects against cycles/shared nodes |
+| Iterative clone on trusted tree | `O(n)` | `O(h)` stack + target tree | Does not detect malformed input itself |
+| Detaching a subtree root | `O(degree(parent))` with list | `O(1)` | Does not immediately free nodes |
+| Iterative C++ tree destruction | `O(n)` | `O(n)` ownership worklist | Avoids deeply nested destructors |
+| Per-node traversal/cleanup | `O(n)` | Depends on stack/queue | Must clean node resources per contract |
 
-### 10.1. Bộ nhớ kết quả không phải bộ nhớ phụ của thuật toán
+### 10.1. Result Memory Is Not Algorithm Auxiliary Memory
 
-Một hàm trả về list chứa toàn bộ giá trị preorder/postorder cần `O(n)` bộ nhớ cho kết quả. Khi nói frame dùng `O(h)`, ta đang nói **bộ nhớ phụ để điều khiển duyệt**, không tính output.
+A function returning a list of all preorder/postorder values requires `O(n)` memory for the result. When we say frames take `O(h)`, we mean **auxiliary control memory**, excluding the output.
 
-Nếu ứng dụng chỉ cần tính tổng, đếm nút hoặc gửi từng giá trị sang callback, có thể streaming để tránh lưu danh sách kết quả. Nhưng nếu callback tự giữ tất cả giá trị, bộ nhớ cuối cùng vẫn tăng theo số kết quả.
+If an application only computes a sum, counts nodes, or passes values to a callback, streaming avoids building a result list. Yet if the callback itself accumulates every value, total memory still grows with output size.
 
-### 10.2. Khi cây có chiều cao lớn nhưng dữ liệu bị giới hạn
+### 10.2. High Height Under Tight Memory Constraints
 
-Nếu `h≈n`, frame iterator có thể dùng `O(n)` frame — vẫn lớn, nhưng nằm trong heap và không bị giới hạn theo call stack như lời gọi đệ quy. Nếu ngay cả `O(n)` bộ nhớ phụ cũng không phù hợp, cần xem lại mô hình thao tác: duyệt bằng liên kết cha và trạng thái tạm trong nút, dùng Morris traversal cho một số cây nhị phân (đổi liên kết tạm và phải khôi phục chính xác), hoặc lưu trạng thái ngoài bộ nhớ. Những phương pháp đó có ràng buộc và không áp dụng chung cho mọi cây nhiều nhánh.
+When `h≈n`, iterator frames can use `O(n)` frames—still large, though allocated on the heap and free from call-stack limits. If even `O(n)` auxiliary memory is unacceptable, reconsider the operational model: traversing via parent links and per-node temporary markers, using Morris traversal on certain binary trees (temporarily mutating links and restoring them strictly), or storing state externally. Those approaches carry strict constraints and do not apply universally to all multi-way trees.
 
-## 11. Các trường hợp biên phải kiểm tra
+## 11. Edge Cases to Test
 
-- **Cây rỗng:** clone trả `None`/`nullptr`; traversal trả kết quả rỗng; destroy không làm gì.
-- **Một nút:** gốc không có con; preorder, postorder và BFS đều thăm đúng một nút.
-- **Chuỗi rất sâu:** kiểm tra phiên bản iterative với số nút lớn; tránh phiên bản đệ quy.
-- **Một gốc có rất nhiều con:** so sánh stack push-all `O(n)` với frame iterator `O(h)`; BFS cũng có frontier lớn.
-- **Giá trị mutable:** clone sâu phải có chính sách sao chép nội dung; thay đổi bản sao không tác động nguồn nếu yêu cầu độc lập.
-- **Nút có hai cha hoặc chu trình:** từ chối nếu hợp đồng là cây, hoặc dùng memo nếu đang clone đồ thị.
-- **Gốc là cây con:** bản clone độc lập nên có parent null; bản nguồn không bị thay đổi.
-- **Đang có tham chiếu bên ngoài:** giải phóng quyền sở hữu không đảm bảo đối tượng biến mất nếu caller vẫn giữ nút.
-- **Thao tác đồng thời:** clone/traversal/free cần snapshot hoặc khóa nếu cây có thể bị sửa từ thread khác.
-- **Ngoại lệ khi cấp phát/copy:** bảo đảm cây nguồn còn nguyên; cleanup phần cây đích dở dang phải không gây hủy đệ quy sâu nếu đó là yêu cầu.
+- **Empty tree:** clone returns `None`/`nullptr`; traversal returns empty; destroy is a no-op.
+- **Single node:** root with no children; preorder, postorder, and BFS all visit that one node.
+- **Very deep chain:** test iterative versions with large node counts; avoid recursive versions.
+- **One root with very many children:** compare push-all stack `O(n)` with iterator frames `O(h)`; BFS also builds a large frontier.
+- **Mutable payloads:** deep clone must follow the payload copy policy; mutating the copy must not affect the source when independence is required.
+- **Two-parent node or cycle:** reject if tree contract requires it, or use a memo if cloning a graph.
+- **Root is a subtree:** standalone clone should have null `parent`; source stays unchanged.
+- **External references retained:** releasing ownership does not guarantee objects vanish if the caller still holds node references.
+- **Concurrent operations:** clone/traversal/free need snapshots or locks if another thread may modify the tree.
+- **Allocation/copy exceptions:** keep the source tree intact; cleanup of a partially built target must avoid deep recursive destruction if depth limits apply.
 
-## 12. Quy trình chọn giải pháp
+## 12. Workflow for Choosing a Solution
 
-### Bước 1 — Xác nhận đầu vào thực sự là cây
+### Step 1 — Verify the Input Is Truly a Tree
 
-Kiểm tra gốc, cha–con, không chu trình, không nút dùng chung và khả năng tới mọi nút. Nếu dữ liệu là đồ thị, đổi thuật toán và hợp đồng.
+Check root, parent–child links, acyclicity, no shared nodes, and reachability. If the input is a graph, switch algorithm and contract.
 
-### Bước 2 — Ước lượng chiều cao và độ rộng
+### Step 2 — Estimate Height and Width
 
-Cây sâu cần tránh call stack; cây rộng có thể làm BFS hoặc stack pending siblings chiếm nhiều bộ nhớ. Không chỉ dựa vào số nút `n`.
+Deep trees must avoid the call stack; wide trees can inflate BFS queues or pending-sibling stacks. Do not judge solely by node count `n`.
 
-### Bước 3 — Chọn traversal theo kết quả cần có
+### Step 3 — Pick Traversal Order by Required Result
 
-- Preorder cho xử lý cha trước con, xuất cấu trúc phân cấp.
-- Postorder cho tính toán/cleanup cần xử lý con trước cha.
-- BFS cho xử lý theo mức.
-- Frame iterator nếu muốn stack điều khiển `O(h)` trên cây tổng quát.
+- Preorder for parent-before-child processing and hierarchical output.
+- Postorder for computations/cleanup needing children handled before the parent.
+- BFS for level-by-level processing.
+- Iterator frames when an `O(h)` control stack is desired on general trees.
 
-### Bước 4 — Xác định semantics của copy
+### Step 4 — Define Copy Semantics
 
-Shallow hay deep? Có clone giá trị không? Clone một cây con có tách parent bên ngoài không? Nếu đầu vào có alias/cycle, từ chối hay clone như graph bằng memo?
+Shallow or deep? Clone payload values? Does cloning a subtree clear its external `parent`? If input has aliases/cycles, reject or clone as a graph with a memo?
 
-### Bước 5 — Xác định quyền sở hữu và cleanup
+### Step 5 — Define Ownership and Cleanup
 
-Ngôn ngữ GC thường cần bỏ các tham chiếu sở hữu và quản lý tài nguyên tường minh. C++ cần xác định ai sở hữu nút, ai chỉ tham chiếu, và destructor có thể đệ quy sâu hay không.
+GC languages usually drop owning references and manage external resources explicitly. C++ requires specifying who owns nodes, who only holds raw references, and whether destructors can recurse too deeply.
 
-### Bước 6 — Đo cả thời gian lẫn bộ nhớ phụ
+### Step 6 — Measure Both Time and Auxiliary Memory
 
-Đo trên cây cân bằng, chuỗi sâu, cây hình sao, dữ liệu thật và các trường hợp lỗi. Ghi thời gian, peak memory, kích thước stack/queue và chi phí clone giá trị; không kết luận chỉ từ Big-O hoặc một ca thuận lợi.
+Benchmark on balanced trees, deep chains, star trees, real workloads, and error cases. Record elapsed time, peak memory, stack/queue sizes, and payload copy costs; never rely solely on Big-O or a single favorable input.
 
-## 13. Những hiểu nhầm thường gặp
+## 13. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| “Duyệt `O(n)` thì bộ nhớ cũng chỉ `O(1)`.” | Đệ quy dùng `O(h)` call stack; BFS dùng `O(w)` queue; stack pending có thể `O(n)`. |
-| “Chuyển sang vòng lặp làm thuật toán nhanh hơn.” | Chủ yếu thay cách quản lý trạng thái; số nút/cạnh phải thăm vẫn là `O(n)`. |
-| “Mọi DFS iterative chỉ cần `O(h)`.” | Chỉ đúng với frame/iterator hoặc cách quản lý phù hợp; push tất cả con có thể `O(n)`. |
-| “BFS luôn tiết kiệm bộ nhớ hơn DFS.” | BFS có thể giữ cả một mức rộng `O(w)`; tùy hình dạng cây. |
-| “Shallow copy là một cây độc lập.” | Nó có thể chia sẻ danh sách con và các nút nguồn. |
-| “Deep copy chỉ cần copy root.” | Phải clone từng nút và dựng lại mọi liên kết cha–con. |
-| “Clone nút con rồi giữ parent nguồn cũng được.” | Cây mới bị liên kết chéo sang cây nguồn; parent phải trỏ về bản sao. |
-| “deepcopy luôn an toàn với mọi giá trị.” | Tài nguyên, handle hoặc đối tượng đặc biệt có thể không copy được hoặc không nên copy. |
-| “Bỏ tham chiếu root trong Python giải phóng ngay mọi byte.” | GC có thời điểm riêng; tham chiếu bên ngoài và allocator ảnh hưởng vòng đời/thu hồi. |
-| “unique_ptr tự động hủy cây sâu an toàn.” | Destructor có thể lồng theo độ sâu cây; chuỗi rất sâu có thể tràn call stack. |
-| “Đặt children rỗng sau khi hủy cha là đủ.” | Phải chuyển quyền sở hữu các con ra trước, rồi mới hủy nút cha để tránh hủy đệ quy. |
-| “Một seen đơn giản clone được mọi đồ thị.” | Đồ thị cần memo source→clone để giữ alias/cycle; cây có thể từ chối cấu trúc không hợp lệ. |
-| “Hủy một cây con đồng nghĩa các nút biến mất ngay.” | Caller hoặc cấu trúc khác còn tham chiếu thì đối tượng có thể tiếp tục sống; ownership quyết định. |
-| “Clone và traversal có thể chạy trong khi thread khác sửa cây mà không cần quy tắc.” | Có race, iterator invalidation và snapshot không nhất quán; cần đồng bộ hoặc phiên bản. |
+| "An `O(n)` traversal uses only `O(1)` memory." | Recursion uses `O(h)` call stack; BFS uses `O(w)` queue; push-all stacks can use `O(n)`. |
+| "Switching to a loop makes the algorithm faster." | It mainly changes state management; nodes and edges visited remain `O(n)`. |
+| "Every iterative DFS needs only `O(h)`." | Only true for frame/iterator or carefully bounded variants; pushing all children can take `O(n)`. |
+| "BFS always uses less memory than DFS." | BFS can hold an entire wide level `O(w)`; it depends on tree shape. |
+| "A shallow copy is an independent tree." | It can share child lists and source nodes. |
+| "Deep copy only needs to copy the root." | Every node must be cloned and all parent–child links rebuilt. |
+| "Cloning a child and keeping source `parent` is fine." | The new tree becomes cross-linked into the source tree; `parent` must point to the copy. |
+| "`deepcopy` is always safe for any value." | Resources, handles, or special objects may not be copyable or shouldn't be copied. |
+| "Dropping `root` in Python frees every byte immediately." | GC runs on its own schedule; external references and allocators govern reclamation. |
+| "`unique_ptr` safely frees deep trees automatically." | Destructors nest by tree depth; very deep chains can overflow the call stack. |
+| "Clearing `children` after destroying parent suffices." | Ownership of children must be moved out first before destroying the parent to avoid recursive destruction. |
+| "A simple `seen` set clones any graph." | Graphs need a `source→clone` memo to preserve aliases/cycles; trees can reject invalid structures. |
+| "Detaching a subtree immediately destroys its nodes." | If callers or other structures still hold references, objects remain alive; ownership dictates lifetime. |
+| "Clone and traversal can run while another thread edits the tree without rules." | Causes data races, iterator invalidation, and inconsistent snapshots; use synchronization or versioning. |
 
-## 14. Bài tập tự luyện và gợi ý
+## 14. Practice Exercises and Hints
 
-**Bài 1 — Chiều cao và call stack.** Một cây chuỗi có `n=50.000` nút. Nếu duyệt preorder đệ quy, chiều sâu frame lớn nhất theo bậc nào? Vì sao phiên bản iterative có thể hữu ích?
+**Exercise 1 — Height and call stack.** A chain tree has `n=50,000` nodes. If traversed with recursive preorder, what is the maximum frame depth order? Why can an iterative version help?
 
-*Gợi ý:* `h=n-1=49.999` cạnh; call stack tăng tuyến tính. Vòng lặp với frame lưu trong heap tránh giới hạn call stack runtime, dù vẫn cần bộ nhớ cho trạng thái.
+*Hint:* `h=n-1=49,999` edges; call stack grows linearly. A loop with heap-allocated frames avoids runtime call-stack limits, though it still uses memory for state.
 
-**Bài 2 — Thứ tự preorder.** Với cây `A` có con `[B,C]`, `B` có con `[D,E]`, `C` có con `[F]`, hãy viết preorder trái sang phải. Khi dùng stack push-all, vì sao phải push `C` trước `B`?
+**Exercise 2 — Preorder sequence.** For tree `A` with children `[B,C]`, `B` with `[D,E]`, and `C` with `[F]`, write left-to-right preorder. With a push-all stack, why push `C` before `B`?
 
-*Gợi ý:* `A,B,D,E,C,F`. LIFO nên push ngược thứ tự mong muốn.
+*Hint:* `A,B,D,E,C,F`. LIFO requires pushing in reverse desired order.
 
-**Bài 3 — Stack frame.** Trong preorder frame/iterator, mỗi frame lưu những gì? Điều gì xảy ra khi iterator của nút đã hết?
+**Exercise 3 — Stack frame.** In preorder iterator frames, what does each frame store? What happens when a node's iterator runs out?
 
-*Gợi ý:* Nút hiện tại và iterator con tiếp theo. Pop frame để quay về cha và tiếp tục iterator cha.
+*Hint:* The current node and its next-child iterator. Pop the frame to return to the parent and advance the parent's iterator.
 
-**Bài 4 — Postorder.** Vì sao phải lưu trạng thái expanded hoặc iterator trong frame khi muốn xử lý nút sau các con?
+**Exercise 4 — Postorder.** Why keep an `expanded` state or iterator in frames when processing a node after its children?
 
-*Gợi ý:* Cần biết tất cả cây con đã hoàn tất trước khi append/xử lý nút cha.
+*Hint:* You must know all subtrees have completed before appending/processing the parent node.
 
-**Bài 5 — Độ rộng BFS.** Một cây có 100.000 nút nhưng mỗi nút tối đa một con. Queue BFS lớn nhất khoảng bao nhiêu nút? Nếu gốc có 99.999 con thì sao?
+**Exercise 5 — BFS width.** A tree has 100,000 nodes where each node has at most one child. Roughly how large is the max BFS queue? What if the root has 99,999 children?
 
-*Gợi ý:* Chuỗi: queue gần 1; hình sao: queue có thể gần 99.999 sau khi lấy gốc.
+*Hint:* Chain: queue size around 1; star: queue can hold nearly 99,999 nodes after popping the root.
 
-**Bài 6 — Shallow hay deep?** Một shallow copy của root giữ cùng đối tượng children. Nếu thêm một con qua bản sao, điều gì xảy ra với cây nguồn?
+**Exercise 6 — Shallow vs. deep.** A shallow copy of `root` keeps the same `children` object. If a child is added through the copy, what happens to the source tree?
 
-*Gợi ý:* Danh sách con dùng chung nên cây nguồn cũng nhìn thấy phần tử mới; hai cấu trúc không độc lập.
+*Hint:* Because the child list is shared, the source tree also sees the new element; the two structures are not independent.
 
-**Bài 7 — Parent của bản clone.** Khi clone child từ source sang target, vì sao phải gán child_copy.parent = target thay vì source?
+**Exercise 7 — Parent of a clone.** When cloning `child` from `source` to `target`, why set `child_copy.parent = target` instead of `source`?
 
-*Gợi ý:* Mọi liên kết trong cây đích phải trỏ tới nút đích; gán nguồn sẽ tạo cạnh chéo giữa hai cây.
+*Hint:* Every link inside the target tree must point to target nodes; assigning `source` creates a cross-edge between the two trees.
 
-**Bài 8 — Clone cây con.** Nút X có cha trong cây gốc và ba cây con. Khi clone bắt đầu từ X thành một cây độc lập, clone_X.parent nên là gì? Các liên kết cha của ba con thì sao?
+**Exercise 8 — Cloning a subtree.** Node `X` has a parent in the source tree and three subtrees. When cloning starting at `X` as a standalone tree, what should `clone_X.parent` be? What about the parent links of its three children?
 
-*Gợi ý:* None; ba con phải trỏ parent về clone_X.
+*Hint:* `None`; the three children must point their `parent` links to `clone_X`.
 
-**Bài 9 — Alias.** Hai danh sách con khác nhau cùng chứa tham chiếu tới một đối tượng nút Q. Đây có phải cây thông thường không? seen giúp phát hiện điều gì?
+**Exercise 9 — Aliasing.** Two different child lists both hold references to the same node object `Q`. Is this a standard tree? What does `seen` detect?
 
-*Gợi ý:* Không, Q có hai cha logic. seen phát hiện một danh tính nút đã được gặp trước.
+*Hint:* No, `Q` has two logical parents. `seen` detects that a node identity was already encountered.
 
-**Bài 10 — Python GC.** Một cây có parent và children tham chiếu hai chiều. Vì sao bỏ tham chiếu gốc vẫn có thể thu gom được, và vì sao không cam kết thu hồi ngay?
+**Exercise 10 — Python GC.** A tree has bidirectional `parent` and `children` references. Why can it still be reclaimed after dropping the root reference, and why is immediate reclamation not guaranteed?
 
-*Gợi ý:* GC chu trình có thể phát hiện các đối tượng không còn reachable từ root bên ngoài; thời điểm thu gom và trả heap phụ thuộc runtime.
+*Hint:* Cyclic GC detects objects no longer reachable from external roots; collection timing and heap return depend on the runtime.
 
-**Bài 11 — C++ destructor.** Với unique_ptr con lồng sâu, vì sao hủy root có thể tạo call stack sâu? Cách hủy lặp làm gì trước khi gọi destructor từng nút?
+**Exercise 11 — C++ destructor.** With deeply nested `unique_ptr` children, why can destroying `root` create a deep call stack? What does iterative teardown do before calling each node's destructor?
 
-*Gợi ý:* Destructor của cha hủy vector unique_ptr, mỗi con lại hủy con. Hủy lặp chuyển quyền sở hữu các con ra worklist, làm rỗng children rồi mới hủy cha.
+*Hint:* The parent's destructor destroys its `unique_ptr` vector, each destroying its child. Iterative teardown moves ownership of children out to a worklist, empties `children`, and then destroys the parent.
 
-**Bài 12 — Bộ nhớ hủy lặp.** Hàm hủy C++ dùng vector pending chứa các unique_ptr. Nếu cây có `n` nút, bộ nhớ phụ xấu nhất là bao nhiêu? Đánh đổi với call stack là gì?
+**Exercise 12 — Iterative destruction memory.** A C++ teardown function uses a `pending` vector of `unique_ptr`. For an `n`-node tree, what is worst-case auxiliary memory? What is the tradeoff with the call stack?
 
-*Gợi ý:* `O(n)` ownership handles; đổi call stack sâu `O(h)` lấy vector worklist trên heap.
+*Hint:* `O(n)` ownership handles; trades an `O(h)` deep call stack for a heap-allocated worklist vector.
 
-**Bài 13 — Clone C++ và exception.** Vì sao một hàm clone lặp vẫn cần nghĩ tới việc dọn cây đích nếu copy giá trị hoặc cấp phát vector ném ngoại lệ?
+**Exercise 13 — C++ cloning and exceptions.** Why must an iterative clone still consider target-tree cleanup if copying a value or resizing a vector throws an exception?
 
-*Gợi ý:* Cây đích có thể chưa hoàn chỉnh; unique_ptr dọn tự động nhưng destructor mặc định vẫn có thể đệ quy sâu. Hệ thống cần cleanup phù hợp với giới hạn độ sâu.
+*Hint:* The target tree may be incomplete; `unique_ptr` cleans up automatically, yet its default destructor can still recurse deeply. Systems need cleanup respecting depth limits.
 
-**Bài 14 — Chọn traversal.** Một ứng dụng cần tính kích thước cây con của từng nút và xử lý cha sau khi tất cả con đã xong. Nên chọn preorder, postorder hay level-order?
+**Exercise 14 — Choosing a traversal.** An application computes each subtree's size and processes each parent after all children finish. Should it pick preorder, postorder, or level-order?
 
-*Gợi ý:* Postorder; kết quả cây con có sẵn khi xử lý nút cha.
+*Hint:* Postorder; subtree results are ready when processing the parent.
 
-**Bài 15 — Tính tổng.** Viết ý tưởng duyệt lặp để tính tổng giá trị nguyên của mọi nút mà không tạo danh sách output. Bộ nhớ phụ của frame iterator là bao nhiêu?
+**Exercise 15 — Computing a sum.** Sketch an iterative traversal to sum integer values of all nodes without building an output list. What is the auxiliary memory of iterator frames?
 
-*Gợi ý:* Preorder hoặc postorder frame, cộng giá trị ngay khi thăm; `O(h)` frame, không tính dữ liệu cây và một biến tổng.
+*Hint:* Preorder or postorder frames summing values during visits; `O(h)` frames, excluding tree storage and one accumulator variable.
 
-**Bài 16 — Đồ thị.** Một cấu trúc có chu trình và hai đường đi cùng tới một nút. Vì sao clone cây thông thường không đủ? Cần cấu trúc phụ nào để clone đúng đồ thị?
+**Exercise 16 — Graphs.** A structure has a cycle and two paths reaching the same node. Why is standard tree cloning insufficient? What auxiliary structure is needed to clone a graph faithfully?
 
-*Gợi ý:* Cần memo từ nút nguồn sang nút bản sao, tạo mỗi bản sao một lần rồi dựng lại cạnh, giữ alias và chu trình.
+*Hint:* A memo mapping source nodes to cloned nodes, creating each clone once and rebuilding edges while preserving aliases and cycles.
 
 ---
 
-**Điểm cần nắm:** Cây sâu khiến đệ quy cần call stack `O(h)` và có thể vượt giới hạn runtime khi `h≈n`. Dùng **stack frame/iterator** cho DFS để giữ vị trí con tiếp theo, hoặc **queue** cho BFS theo mức; phân tích bộ nhớ theo chiều cao `h` hay độ rộng `w` và phân biệt với stack push-all có thể `O(n)`. **Clone sâu** phải tạo nút mới và nối parent/children về đúng bản sao; **shallow copy** có thể chia sẻ trạng thái. Với GC, bỏ tham chiếu sở hữu và quản lý tài nguyên theo hợp đồng; với C++ `unique_ptr`, cân nhắc destructor đệ quy và dùng worklist lặp khi cây rất sâu. Luôn xác nhận đầu vào là cây, xác định chính sách clone giá trị, quyền sở hữu và hành vi khi cấp phát/cleanup thất bại.
+**Key points to remember:** Deep trees push recursive call stacks to `O(h)`, risking runtime limits when `h≈n`. Use **iterator-frame stacks** for DFS to track next-child positions, or a **queue** for level-by-level BFS; analyze space by height `h` or width `w`, distinct from push-all stacks that can reach `O(n)`. **Deep cloning** must allocate new nodes and rewire `parent`/`children` to the new copies; **shallow copies** share state. In GC languages, drop owning references and manage external resources explicitly; in C++ with `unique_ptr`, watch out for recursive destructors and use an iterative worklist for very deep trees. Always validate tree invariants and specify payload-copy policies, ownership, and failure behavior.

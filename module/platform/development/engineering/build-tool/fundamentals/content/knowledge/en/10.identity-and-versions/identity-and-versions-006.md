@@ -1,30 +1,30 @@
-# Phiên bản cố định, khoảng phiên bản và bộ chọn phiên bản động
+# Fixed Versions, Version Ranges, and Dynamic Version Selectors
 
-Khi khai báo dependency trong Gradle, phần phiên bản quyết định những phiên bản thư viện nào được phép tham gia quá trình phân giải. Có thể yêu cầu một phiên bản cụ thể, giới hạn trong một khoảng, hoặc dùng bộ chọn động để Gradle tìm phiên bản phù hợp tại thời điểm phân giải.
+When declaring dependencies in Gradle, the version specification determines which library versions are allowed to participate in resolution. You can request a specific version, constrain within a range, or use a dynamic selector so Gradle locates a matching version at resolution time.
 
-Ba cách này có mức độ kiểm soát và tính ổn định khác nhau. Phiên bản cố định giúp build dễ dự đoán hơn; khoảng phiên bản cho phép cập nhật trong một phạm vi; bộ chọn động giúp tự nhận phiên bản mới nhưng khiến kết quả có thể thay đổi theo thời gian. Muốn chọn đúng cách, cần hiểu cả cú pháp khai báo lẫn quy tắc Gradle giải quyết xung đột phiên bản giữa dependency trực tiếp, dependency bắc cầu và constraint.
+These three approaches offer different levels of control and stability. Fixed versions make builds more predictable; version ranges allow updates within a boundary; dynamic selectors automatically pick up newer versions but can cause results to change over time. To choose the right approach, you need to understand both the declaration syntax and the rules Gradle uses to resolve version conflicts across direct dependencies, transitive dependencies, and constraints.
 
-## 1. Phiên bản dependency nằm ở đâu?
+## 1. Where Does a Dependency Version Live?
 
-Một dependency bên ngoài thường được xác định bằng tọa độ gồm group, module và version:
+An external dependency is typically identified by coordinates consisting of group, module, and version:
 
 ~~~text
 group:module:version
 ~~~
 
-Ví dụ:
+For example:
 
 ~~~text
 org.apache.commons:commons-lang3:3.14.0
 ~~~
 
-Trong đó:
+Where:
 
-- **group** xác định nhóm hoặc tổ chức phát hành thư viện.
-- **module** là tên module hoặc artifact.
-- **version** là phiên bản được yêu cầu.
+- **group** identifies the group or organization publishing the library.
+- **module** is the module or artifact name.
+- **version** is the requested version.
 
-Trong Gradle Groovy DSL, dependency có thể được khai báo như sau:
+In Gradle Groovy DSL, a dependency can be declared as follows:
 
 ~~~groovy
 dependencies {
@@ -32,7 +32,7 @@ dependencies {
 }
 ~~~
 
-Trong Gradle Kotlin DSL:
+In Gradle Kotlin DSL:
 
 ~~~kotlin
 dependencies {
@@ -40,13 +40,13 @@ dependencies {
 }
 ~~~
 
-Gradle dùng thông tin này để tìm module trong repository đã cấu hình, đọc metadata và xác định các dependency mà module đó cần. Phiên bản ghi trong build script là một phần của yêu cầu phân giải; kết quả cuối cùng còn chịu ảnh hưởng của các dependency khác, constraint, platform và quy tắc resolution strategy.
+Gradle uses this information to locate the module in configured repositories, read its metadata, and determine the dependencies that module requires. The version written in the build script is one input to the resolution request; the final outcome is also influenced by other dependencies, constraints, platforms, and resolution strategy rules.
 
-Một điểm cần phân biệt: khai báo dependency cho biết ứng dụng cần module đó; khai báo dependency constraint chỉ đặt quy tắc về phiên bản nếu module xuất hiện trong graph. Constraint không tự thêm module mới vào graph.
+One distinction to make: declaring a dependency states that the application needs that module; declaring a dependency constraint only places a rule on the version if the module appears in the graph. A constraint does not add a new module to the graph by itself.
 
-## 2. Phiên bản cố định (fixed version)
+## 2. Fixed Versions
 
-Phiên bản cố định là cách khai báo một số phiên bản cụ thể, ví dụ **3.14.0**:
+A fixed version declares a specific version number, such as **3.14.0**:
 
 ~~~kotlin
 dependencies {
@@ -54,20 +54,20 @@ dependencies {
 }
 ~~~
 
-Khi đọc build script, người phát triển có thể biết phiên bản được yêu cầu mà không cần suy luận từ một khoảng hay một bộ chọn động.
+When reading the build script, developers can see the requested version without inferring it from a range or a dynamic selector.
 
-### Ưu điểm
+### Advantages
 
-- Kết quả dễ dự đoán hơn khi build lại trong cùng một cấu hình dependency.
-- Dễ điều tra lỗi phát sinh sau khi nâng cấp thư viện.
-- Code review có thể nhận biết rõ thay đổi phiên bản.
-- Giảm nguy cơ một build hôm nay và một build ngày mai tự chọn các bản phát hành khác nhau chỉ vì repository có thêm phiên bản mới.
+- More predictable outcomes when rebuilding with the same dependency configuration.
+- Easier to investigate bugs arising after a library upgrade.
+- Code reviews can clearly spot version changes.
+- Reduces the risk that a build today and a build tomorrow automatically select different releases simply because a repository gained a newer version.
 
-### Giới hạn cần hiểu
+### Limitations to Understand
 
-Một phiên bản được viết cụ thể vẫn là một **version request**. Trong quá trình giải quyết xung đột, Gradle thường chọn phiên bản cao nhất trong các yêu cầu tương thích của cùng module. Vì vậy, nếu một dependency trực tiếp yêu cầu **1.4.0** nhưng dependency bắc cầu yêu cầu **1.6.0**, kết quả có thể là **1.6.0**.
+A specific written version is still a **version request**. During conflict resolution, Gradle typically selects the highest version among compatible requests for the same module. Therefore, if a direct dependency requests **1.4.0** while a transitive dependency requests **1.6.0**, the resolved result may be **1.6.0**.
 
-Ví dụ:
+For example:
 
 ~~~kotlin
 dependencies {
@@ -76,28 +76,28 @@ dependencies {
 }
 ~~~
 
-Giả sử **client:1.0.0** phụ thuộc vào **shared-library:1.6.0**. Cả yêu cầu trực tiếp **1.4.0** và yêu cầu bắc cầu **1.6.0** cùng tham gia phân giải. Với quy tắc mặc định, Gradle thường chọn **1.6.0** để giải quyết xung đột.
+Suppose **client:1.0.0** depends on **shared-library:1.6.0**. Both the direct request **1.4.0** and the transitive request **1.6.0** participate in resolution. Under default rules, Gradle typically selects **1.6.0** to resolve the conflict.
 
-Do đó, không nên đồng nhất hai ý sau:
+Therefore, do not equate these two concepts:
 
-- **Khai báo version cố định:** build script yêu cầu một phiên bản cụ thể.
-- **Khóa chặt phiên bản:** cấu hình buộc kết quả phải tuân theo đúng phiên bản hoặc giới hạn nghiêm ngặt đã đặt.
+- **Declaring a fixed version:** the build script requests a specific version.
+- **Strictly locking a version:** configuration forces the outcome to adhere strictly to an exact version or boundary.
 
-Nếu cần giới hạn nghiêm ngặt, có thể dùng rich version constraint với **strictly**, hoặc dùng dependency locking để ghi lại phiên bản đã phân giải.
+If a strict boundary is needed, use a rich version constraint with **strictly**, or use dependency locking to record resolved versions.
 
-## 3. Khoảng phiên bản (version range)
+## 3. Version Ranges
 
-Khoảng phiên bản cho phép Gradle chọn một phiên bản nằm trong một phạm vi. Cách viết thường dùng dấu ngoặc vuông và ngoặc tròn để biểu thị giới hạn bao gồm hay loại trừ.
+A version range lets Gradle choose a version falling within a boundary. The syntax commonly uses square brackets and parentheses to express inclusive or exclusive bounds.
 
-| Cú pháp | Ý nghĩa |
+| Syntax | Meaning |
 |---|---|
-| **[1.2,2.0)** | Từ 1.2 trở lên, nhỏ hơn 2.0 |
-| **[1.2,2.0]** | Từ 1.2 đến 2.0, bao gồm cả hai đầu |
-| **(1.2,2.0]** | Lớn hơn 1.2 và nhỏ hơn hoặc bằng 2.0 |
-| **[1.2,)** | Từ 1.2 trở lên, không đặt giới hạn trên |
-| **(,2.0)** | Nhỏ hơn 2.0, không đặt giới hạn dưới |
+| **[1.2,2.0)** | Greater than or equal to 1.2, less than 2.0 |
+| **[1.2,2.0]** | From 1.2 to 2.0, inclusive on both ends |
+| **(1.2,2.0]** | Greater than 1.2 and less than or equal to 2.0 |
+| **[1.2,)** | 1.2 or higher, no upper bound |
+| **(,2.0)** | Less than 2.0, no lower bound |
 
-Ví dụ khai báo trong Kotlin DSL:
+Example declaration in Kotlin DSL:
 
 ~~~kotlin
 dependencies {
@@ -105,40 +105,40 @@ dependencies {
 }
 ~~~
 
-Với khoảng **[1.2,2.0)**, các phiên bản như **1.2**, **1.5.3** hoặc **1.9.9** nằm trong phạm vi; phiên bản **2.0** không nằm trong phạm vi vì giới hạn trên là loại trừ.
+With the range **[1.2,2.0)**, versions such as **1.2**, **1.5.3**, or **1.9.9** fall within range; version **2.0** is excluded because the upper bound is exclusive.
 
-Một khoảng phiên bản không bảo đảm rằng mọi phiên bản bên trong đều tương thích với ứng dụng. Gradle chỉ có thể phân giải dựa trên metadata và quy tắc phiên bản; nó không thể tự chứng minh API, hành vi hoặc dữ liệu của các bản phát hành đều tương thích với mã nguồn của bạn.
+A version range does not guarantee that every version inside it is compatible with your application. Gradle can only resolve based on metadata and version ordering rules; it cannot prove that the APIs, behavior, or data formats of those releases are compatible with your source code.
 
-### Khi nào nên dùng version range?
+### When Should You Use a Version Range?
 
-Khoảng phiên bản có thể hữu ích khi:
+Version ranges can be useful when:
 
-- Một thư viện công bố cam kết tương thích trong một dải phiên bản.
-- Một module nội bộ cho phép các phiên bản trong một giới hạn đã được kiểm soát.
-- Người phát triển muốn chấp nhận bản vá hoặc bản cập nhật nhỏ nhưng tránh một thế hệ API mới.
+- A library publishes compatibility guarantees across a range of versions.
+- An internal module permits versions within a controlled boundary.
+- Developers want to accept patches or minor updates while avoiding a new API generation.
 
-Ví dụ, nhóm có thể đặt khoảng **[2.4,3.0)** nếu chính sách tương thích của thư viện cho phép các phiên bản 2.x. Tuy nhiên, cần có kiểm thử để xác nhận từng bản phát hành mới không làm hỏng ứng dụng.
+For example, a team might set the range **[2.4,3.0)** if the library's compatibility policy supports 2.x versions. However, tests are still required to confirm each new release does not break the application.
 
-### Rủi ro của khoảng phiên bản
+### Risks of Version Ranges
 
-Kết quả có thể thay đổi khi repository có thêm phiên bản phù hợp. Ví dụ, lần đầu Gradle phân giải khoảng **[1.2,2.0)** có thể chọn **1.5.0**; sau đó repository phát hành **1.8.0**, lần phân giải tiếp theo có thể chọn bản mới hơn.
+Resolution outcomes can change when the repository gains additional matching versions. For example, the first time Gradle resolves **[1.2,2.0)** it might select **1.5.0**; later the repository publishes **1.8.0**, and subsequent resolutions may pick the newer release.
 
-Điều này khiến cùng một build script có thể nhận dependency khác nhau ở những thời điểm khác nhau. Nếu muốn build có thể tái lập, cần kết hợp chính sách version range với dependency locking hoặc cơ chế kiểm soát phiên bản phù hợp.
+This allows the same build script to receive different dependencies at different times. If reproducible builds are required, combine a version range policy with dependency locking or an appropriate version control mechanism.
 
-## 4. Bộ chọn phiên bản động (dynamic version selector)
+## 4. Dynamic Version Selectors
 
-Bộ chọn phiên bản động cho phép Gradle tìm phiên bản phù hợp theo một mẫu hoặc trạng thái phát hành thay vì chỉ định một bản cụ thể.
+A dynamic version selector allows Gradle to find a matching version by pattern or release status instead of specifying one concrete build.
 
-Một số dạng phổ biến:
+Common forms:
 
-| Bộ chọn | Ý nghĩa khái quát |
+| Selector | General Meaning |
 |---|---|
-| **1.+** | Chọn phiên bản mới nhất phù hợp với tiền tố 1 |
-| **latest.release** | Chọn bản phát hành mới nhất được xem là release |
-| **latest.integration** | Chọn bản mới nhất thuộc dòng integration, có thể bao gồm bản chưa phải release |
-| **[1.0,2.0)** | Chọn phiên bản mới nhất nằm trong khoảng đã chỉ định |
+| **1.+** | Selects the newest version matching prefix 1 |
+| **latest.release** | Selects the newest release-status version |
+| **latest.integration** | Selects the newest version in the integration stream, potentially including non-releases |
+| **[1.0,2.0)** | Selects the newest version within the specified range |
 
-Ví dụ:
+For example:
 
 ~~~kotlin
 dependencies {
@@ -146,9 +146,9 @@ dependencies {
 }
 ~~~
 
-Với selector **1.+**, Gradle tìm các phiên bản có tiền tố tương ứng và chọn bản phù hợp mới nhất theo quy tắc so sánh phiên bản. Nếu repository hiện có **1.4.0**, sau đó xuất hiện **1.5.0**, kết quả có thể chuyển từ **1.4.0** sang **1.5.0** sau khi thông tin động được làm mới.
+With selector **1.+**, Gradle searches for versions with the matching prefix and picks the newest compatible one according to version comparison rules. If the repository currently has **1.4.0**, and **1.5.0** appears later, the result may switch from **1.4.0** to **1.5.0** once dynamic version metadata is refreshed.
 
-Một ví dụ khác:
+Another example:
 
 ~~~kotlin
 dependencies {
@@ -156,15 +156,15 @@ dependencies {
 }
 ~~~
 
-Bộ chọn **latest.release** phù hợp khi muốn nhận bản release mới nhất mà metadata của repository công bố. **latest.integration** rộng hơn và có thể chọn bản đang phát triển hoặc bản tích hợp mới hơn, tùy metadata và trạng thái phát hành.
+The **latest.release** selector is appropriate when wanting the newest release published in repository metadata. **latest.integration** is broader and can select newer in-development or integration builds depending on metadata and release status.
 
-Không nên dùng **latest.integration** cho một ứng dụng cần build ổn định nếu nhóm không có quy trình kiểm thử và kiểm soát cập nhật chặt chẽ.
+Do not use **latest.integration** for an application requiring stable builds unless the team has strict testing and update-control processes.
 
-### Dynamic selector không có nghĩa là luôn tải bản mới nhất ở mọi lần chạy
+### Dynamic Selectors Do Not Always Download the Latest Version on Every Run
 
-Gradle lưu cache thông tin phiên bản động để tránh truy vấn repository liên tục. Theo cấu hình mặc định, kết quả của dynamic version selector được cache trong một khoảng thời gian (thông thường là 24 giờ). Vì vậy, repository vừa có phiên bản mới không có nghĩa lần chạy kế tiếp lập tức chọn phiên bản đó.
+Gradle caches dynamic version information to avoid continuously querying repositories. By default, dynamic version selector results are cached for a period (typically 24 hours). Therefore, a repository gaining a new version does not mean the very next build immediately selects it.
 
-Có thể điều chỉnh thời gian cache động:
+You can adjust the dynamic version cache duration:
 
 ~~~kotlin
 configurations.configureEach {
@@ -174,7 +174,7 @@ configurations.configureEach {
 }
 ~~~
 
-Trong Groovy DSL:
+In Groovy DSL:
 
 ~~~groovy
 configurations.configureEach {
@@ -184,94 +184,94 @@ configurations.configureEach {
 }
 ~~~
 
-Giảm thời gian cache làm Gradle kiểm tra thông tin phiên bản thường xuyên hơn, nhưng có thể tăng số lần truy vấn repository và khiến kết quả build thay đổi nhanh hơn.
+Reducing the cache duration makes Gradle check version information more frequently, though it can increase repository queries and cause build outcomes to change sooner.
 
-## 5. So sánh ba cách khai báo
+## 5. Comparing the Three Approaches
 
-| Tiêu chí | Phiên bản cố định | Khoảng phiên bản | Bộ chọn động |
+| Criterion | Fixed Version | Version Range | Dynamic Selector |
 |---|---|---|---|
-| Ví dụ | **1.4.0** | **[1.2,2.0)** | **1.+**, **latest.release** |
-| Phạm vi được chấp nhận | Một phiên bản được yêu cầu | Các phiên bản trong phạm vi | Phụ thuộc mẫu hoặc trạng thái phát hành |
-| Khả năng tự nhận bản mới | Thấp hơn | Có, khi có bản mới trong phạm vi | Có, khi selector được phân giải lại |
-| Tính dễ dự đoán | Cao hơn, nhưng vẫn chịu conflict resolution | Thấp hơn | Thấp hơn |
-| Phù hợp với | Ứng dụng cần kiểm soát phiên bản | Thư viện có chính sách tương thích rõ ràng | Thử nghiệm hoặc quy trình cập nhật tự động có kiểm soát |
+| Example | **1.4.0** | **[1.2,2.0)** | **1.+**, **latest.release** |
+| Accepted scope | One requested version | Versions within bounds | Depends on pattern or release status |
+| Picks up new releases automatically | Lower | Yes, when new versions fall in range | Yes, when selector re-resolves |
+| Predictability | Higher, though still subject to conflict resolution | Lower | Lower |
+| Suitable for | Applications needing version control | Libraries with clear compatibility policies | Experiments or controlled automated update flows |
 
-Không có một cách khai báo phù hợp cho mọi dự án. Lựa chọn phụ thuộc vào mục tiêu: ưu tiên build ổn định, chấp nhận cập nhật trong giới hạn, hay chủ động nhận bản phát hành mới.
+No single approach fits every project. The choice depends on your goal: prioritizing stable builds, accepting updates within bounds, or proactively receiving new releases.
 
-## 6. Gradle giải quyết xung đột phiên bản như thế nào?
+## 6. How Does Gradle Resolve Version Conflicts?
 
-Một dependency có thể được yêu cầu bởi nhiều nhánh khác nhau trong graph. Ví dụ:
+A dependency can be requested along multiple branches in the graph. For example:
 
 ~~~text
-Ứng dụng
+Application
 ├── library-a:1.0
 │   └── shared:1.4
 └── library-b:2.0
     └── shared:1.6
 ~~~
 
-Hai thư viện cùng yêu cầu module **shared**, nhưng một bên yêu cầu **1.4** và bên còn lại yêu cầu **1.6**.
+Two libraries both request module **shared**, but one requests **1.4** and the other requests **1.6**.
 
-Với quy tắc conflict resolution mặc định, Gradle thường chọn phiên bản cao hơn, trong ví dụ là **shared:1.6**. Kết quả có thể hiển thị trong báo cáo dependency như sau:
+Under default conflict resolution rules, Gradle typically selects the higher version, which in this example is **shared:1.6**. The result can appear in dependency reports as:
 
 ~~~text
 com.example:shared:1.4 -> 1.6
 ~~~
 
-Dấu **->** cho biết phiên bản được yêu cầu hoặc xuất hiện trong graph đã được thay bằng phiên bản được chọn sau phân giải.
+The **->** symbol indicates that the version requested or appearing in the graph was replaced by the version selected after resolution.
 
-### Dependency trực tiếp không luôn thắng dependency bắc cầu
+### Direct Dependencies Do Not Always Beat Transitive Dependencies
 
-Một hiểu lầm thường gặp là dependency khai báo trực tiếp trong build script luôn được ưu tiên hơn dependency do thư viện khác kéo vào. Với cơ chế conflict resolution thông thường, Gradle không mặc định ưu tiên dependency trực tiếp chỉ vì nó được khai báo ở project hiện tại.
+A common misconception is that a dependency declared directly in the build script always takes priority over one pulled in by another library. Under standard conflict resolution, Gradle does not by default prioritize a direct dependency merely because it is declared in the current project.
 
-Nếu cần hiểu phiên bản nào đang được dùng và tại sao, hãy xem báo cáo dependency thay vì chỉ đọc một dòng trong build script.
+To understand which version is being used and why, inspect the dependency report rather than reading a single line in the build script.
 
-### Dùng dependencyInsight để tìm nguyên nhân
+### Using `dependencyInsight` to Find the Cause
 
-Lệnh **dependencyInsight** cho biết một module được đưa vào configuration nào, phiên bản nào được chọn và những yêu cầu nào tham gia phân giải.
+The **dependencyInsight** command reveals which configurations pull in a module, which version was chosen, and which requests participated in resolution.
 
-Ví dụ:
+For example:
 
 ~~~bash
 ./gradlew dependencyInsight --dependency shared --configuration runtimeClasspath
 ~~~
 
-Trong dự án nhiều module:
+In a multi-module project:
 
 ~~~bash
 ./gradlew :app:dependencyInsight --dependency shared --configuration runtimeClasspath
 ~~~
 
-Có thể xem toàn bộ cây dependency của configuration:
+You can inspect the full dependency tree of a configuration:
 
 ~~~bash
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ~~~
 
-Khi đọc kết quả, chú ý:
+When reading the output, pay attention to:
 
-- Phiên bản được chọn cuối cùng.
-- Phiên bản mà từng dependency yêu cầu.
-- Đường đi từ dependency gốc đến module đang kiểm tra.
-- Các lý do lựa chọn hoặc quy tắc ảnh hưởng đến kết quả.
+- The final selected version.
+- The version requested by each dependency.
+- The path from root dependencies to the inspected module.
+- Selection reasons or rules influencing the outcome.
 
-Đây là cách thực tế để giải thích vì sao một phiên bản cụ thể xuất hiện trong runtime classpath dù build script của module ứng dụng khai báo phiên bản khác.
+This is the practical way to explain why a specific version appears on the runtime classpath even when the application module's build script declares another version.
 
-## 7. Dùng rich version constraints để kiểm soát lựa chọn
+## 7. Using Rich Version Constraints to Control Selection
 
-Gradle hỗ trợ rich version declaration để mô tả yêu cầu chi tiết hơn một chuỗi phiên bản đơn lẻ.
+Gradle supports rich version declarations to describe requirements in greater detail than a single version string.
 
-Các thuộc tính thường gặp:
+Common attributes:
 
-- **require:** phiên bản hoặc giới hạn được yêu cầu; vẫn tham gia cơ chế conflict resolution thông thường.
-- **strictly:** giới hạn nghiêm ngặt; phiên bản được chọn phải thỏa mãn giới hạn này. Nếu không có phiên bản phù hợp, quá trình phân giải có thể thất bại.
-- **prefer:** phiên bản được ưu tiên khi không có yêu cầu mạnh hơn buộc chọn phiên bản khác.
-- **reject:** liệt kê phiên bản không được chấp nhận.
-- **rejectAll:** từ chối mọi phiên bản trong một khai báo rich version.
+- **require:** the required version or range; still participates in normal conflict resolution.
+- **strictly:** a strict constraint; the selected version must satisfy this bound. If no matching version exists, resolution may fail.
+- **prefer:** the preferred version when no stronger requirement forces another version.
+- **reject:** lists unacceptable versions.
+- **rejectAll:** rejects all versions in a rich version declaration.
 
-### Khóa nghiêm ngặt một phiên bản
+### Strictly Locking a Version
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ~~~kotlin
 dependencies {
@@ -283,9 +283,9 @@ dependencies {
 }
 ~~~
 
-Cách khai báo này yêu cầu đúng phiên bản **1.4.0**. Nếu một dependency khác yêu cầu phiên bản không tương thích với giới hạn nghiêm ngặt, Gradle có thể báo lỗi phân giải thay vì âm thầm chọn một bản khác.
+This declaration requires exactly version **1.4.0**. If another dependency requests a version incompatible with this strict constraint, Gradle may report a resolution failure instead of silently choosing a different version.
 
-### Giới hạn trong một khoảng và ưu tiên một bản
+### Constraining Within a Range and Preferring One Build
 
 ~~~kotlin
 dependencies {
@@ -299,17 +299,17 @@ dependencies {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Chỉ chấp nhận phiên bản từ **1.4** trở lên và nhỏ hơn **2.0**.
-- Ưu tiên **1.6.2** nếu không có lý do mạnh hơn để chọn phiên bản khác.
-- Không chấp nhận **1.5.0**.
+- Accept only versions greater than or equal to **1.4** and less than **2.0**.
+- Prefer **1.6.2** if no stronger reason requires selecting another version.
+- Reject **1.5.0**.
 
-Nếu không có phiên bản nào thỏa mãn các quy tắc, Gradle sẽ không thể phân giải dependency thành công. Đây là điều hữu ích khi nhóm muốn phát hiện xung đột sớm thay vì tự động chấp nhận một phiên bản không tương thích.
+If no version satisfies all rules, Gradle will fail to resolve the dependency. This is useful when a team wants to surface conflicts early rather than silently accepting an incompatible version.
 
-### Đặt constraint riêng
+### Declaring Separate Constraints
 
-Có thể khai báo constraint trong khối **constraints**:
+Constraints can be declared in a **constraints** block:
 
 ~~~kotlin
 dependencies {
@@ -320,21 +320,21 @@ dependencies {
             version {
                 strictly("1.6.2")
             }
-            because("Các module của ứng dụng cần cùng một phiên bản shared")
+            because("Application modules must use the same shared version")
         }
     }
 }
 ~~~
 
-Constraint này ảnh hưởng đến cách Gradle phân giải **shared** nếu module đó được đưa vào graph. Nó không tự thêm **shared** vào dependency graph nếu không có dependency nào yêu cầu module đó.
+This constraint affects how Gradle resolves **shared** if that module is brought into the graph. It does not add **shared** to the dependency graph if no dependency requests it.
 
-Dùng **because** để ghi lại lý do của constraint giúp người bảo trì hiểu vì sao giới hạn phiên bản được đặt ra.
+Using **because** to document the reason for a constraint helps maintainers understand why the version restriction was added.
 
-## 8. Dùng version catalog để quản lý phiên bản tập trung
+## 8. Using Version Catalogs for Centralized Version Management
 
-Với dự án có nhiều module, việc lặp lại cùng một version string trong nhiều build script dễ gây sai lệch. Gradle version catalog cho phép khai báo phiên bản và alias dependency trong một tệp tập trung, thường là **gradle/libs.versions.toml**.
+In multi-module projects, repeating the same version string across many build scripts easily leads to drift. Gradle version catalogs let you declare versions and dependency aliases in a centralized file, typically **gradle/libs.versions.toml**.
 
-Ví dụ:
+For example:
 
 ~~~toml
 [versions]
@@ -344,7 +344,7 @@ commonsLang = "3.14.0"
 commons-lang3 = { module = "org.apache.commons:commons-lang3", version.ref = "commonsLang" }
 ~~~
 
-Sau đó dùng alias trong Kotlin DSL:
+Then use the alias in Kotlin DSL:
 
 ~~~kotlin
 dependencies {
@@ -352,20 +352,20 @@ dependencies {
 }
 ~~~
 
-Version catalog giúp:
+Version catalogs help:
 
-- Tập trung tên và phiên bản dependency.
-- Tái sử dụng cùng alias giữa các module.
-- Giảm lỗi gõ sai group, module hoặc version.
-- Làm cho thay đổi phiên bản dễ tìm trong code review.
+- Centralize dependency names and versions.
+- Reuse the same aliases across modules.
+- Reduce typos in group, module, or version.
+- Make version changes easy to spot in code reviews.
 
-Tuy nhiên, version catalog chỉ là nơi khai báo dependency và version request. Nó không tự khóa toàn bộ phiên bản bắc cầu và không thay thế dependency locking. Nếu một dependency khác yêu cầu phiên bản cao hơn, kết quả phân giải vẫn có thể khác với version string trong catalog.
+However, a version catalog is only a place to declare dependencies and version requests. It does not lock all transitive versions and does not replace dependency locking. If another dependency requests a higher version, the resolved result can still differ from the version string in the catalog.
 
-## 9. Dependency locking để giữ kết quả phân giải ổn định
+## 9. Dependency Locking to Keep Resolution Results Stable
 
-Ngay cả khi build script dùng version range hoặc dynamic selector, nhóm vẫn có thể muốn các lần build thông thường sử dụng cùng một tập phiên bản đã được phân giải. **Dependency locking** ghi lại phiên bản đã chọn cho các configuration được bật khóa.
+Even when build scripts use version ranges or dynamic selectors, a team may still want regular builds to use the same set of resolved versions. **Dependency locking** records the selected versions for configurations with locking enabled.
 
-Trong Kotlin DSL:
+In Kotlin DSL:
 
 ~~~kotlin
 dependencyLocking {
@@ -373,7 +373,7 @@ dependencyLocking {
 }
 ~~~
 
-Trong Groovy DSL:
+In Groovy DSL:
 
 ~~~groovy
 dependencyLocking {
@@ -381,41 +381,41 @@ dependencyLocking {
 }
 ~~~
 
-Sau khi bật locking, chạy một task có phân giải dependency và yêu cầu ghi lock state:
+After enabling locking, run a task that triggers dependency resolution and requests writing the lock state:
 
 ~~~bash
 ./gradlew build --write-locks
 ~~~
 
-Gradle tạo hoặc cập nhật tệp lock, thường có tên **gradle.lockfile** trong project. Tệp này ghi lại phiên bản đã phân giải để những lần build sau có thể dùng lại cùng kết quả, miễn là lock state còn hiệu lực và không có thay đổi cấu hình yêu cầu cập nhật.
+Gradle creates or updates lock files, typically named **gradle.lockfile** in the project. This file records resolved versions so subsequent builds reuse the same results, provided the lock state remains valid and no configuration change requires updating.
 
-Khi muốn cập nhật có chủ đích một số module, có thể dùng tùy chọn **--update-locks**:
+When intentionally upgrading specific modules, you can use the **--update-locks** option:
 
 ~~~bash
 ./gradlew build --update-locks com.example:shared
 ~~~
 
-Sau khi nâng cấp, hãy xem thay đổi trong lockfile cùng với thay đổi build script và kết quả kiểm thử. Không nên cập nhật lockfile một cách vô thức vì nó là một phần của thông tin xác định dependency thực tế mà ứng dụng sử dụng.
+After upgrading, review changes in the lockfile alongside build script changes and test results. Do not update lockfiles blindly, as they are part of the record defining the exact dependencies the application actually uses.
 
-### Locking khác gì với version catalog?
+### How Does Locking Differ from a Version Catalog?
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 |---|---|
-| Version catalog | Tập trung và tái sử dụng version request, alias dependency |
-| Rich version constraint | Quy định phiên bản được phép, bị từ chối hoặc được ưu tiên |
-| Dependency locking | Ghi lại phiên bản đã được phân giải cho configuration |
-| Dependency verification | Kiểm tra tính toàn vẹn hoặc chữ ký của artifact được tải |
+| Version catalog | Centralizes and reuses version requests and dependency aliases |
+| Rich version constraint | Defines permitted, rejected, or preferred versions |
+| Dependency locking | Records resolved versions for configurations |
+| Dependency verification | Checks integrity or signatures of downloaded artifacts |
 
-Các cơ chế này giải quyết những vấn đề khác nhau và có thể dùng kết hợp. Locking kiểm soát phiên bản đã chọn; verification giúp xác minh artifact tương ứng không bị thay đổi ngoài dự kiến.
+These mechanisms solve different problems and can be combined. Locking controls which versions are selected; verification confirms the corresponding artifacts have not been altered unexpectedly.
 
-## 10. Dynamic version cache và changing modules
+## 10. Dynamic Version Caching and Changing Modules
 
-Gradle cache metadata và artifact để tăng tốc quá trình phân giải. Hai khái niệm cần phân biệt:
+Gradle caches metadata and artifacts to speed up resolution. Two concepts must be distinguished:
 
-- **Dynamic version:** selector có thể phân giải ra nhiều phiên bản khác nhau theo thời gian, ví dụ **1.+** hoặc **latest.release**.
-- **Changing module:** tọa độ module giữ nguyên nhưng nội dung có thể thay đổi, ví dụ một module snapshot hoặc module được đánh dấu changing.
+- **Dynamic version:** a selector that can resolve to different versions over time, such as **1.+** or **latest.release**.
+- **Changing module:** module coordinates stay the same while contents can change, such as a snapshot module or a module marked as changing.
 
-Theo mặc định, Gradle cache kết quả dynamic version và metadata của changing module trong một khoảng thời gian (thông thường 24 giờ). Có thể cấu hình riêng thời gian cache:
+By default, Gradle caches dynamic version results and changing module metadata for a duration (typically 24 hours). Each cache duration can be configured separately:
 
 ~~~kotlin
 configurations.configureEach {
@@ -426,7 +426,7 @@ configurations.configureEach {
 }
 ~~~
 
-Trong Groovy DSL:
+In Groovy DSL:
 
 ~~~groovy
 configurations.configureEach {
@@ -437,7 +437,7 @@ configurations.configureEach {
 }
 ~~~
 
-Với một dependency cụ thể, có thể đánh dấu module là changing:
+For a specific dependency, you can mark the module as changing:
 
 ~~~kotlin
 dependencies {
@@ -447,50 +447,50 @@ dependencies {
 }
 ~~~
 
-Các module có hậu tố **SNAPSHOT** từ Maven thường được Gradle xem là changing. Điều này phản ánh thực tế rằng cùng tọa độ snapshot có thể trỏ đến nội dung artifact mới theo thời gian.
+Modules with a Maven **SNAPSHOT** suffix are generally treated by Gradle as changing. This reflects the reality that the same snapshot coordinates can point to newer artifact contents over time.
 
-Giảm thời gian cache có thể giúp nhận thay đổi sớm hơn, nhưng làm tăng truy vấn repository. Với build production, nên ưu tiên phiên bản phát hành bất biến và lock state thay vì dựa vào snapshot có nội dung thay đổi.
+Shortening cache durations helps pick up changes sooner, though it increases repository queries. For production builds, prefer immutable release versions and lock states instead of relying on snapshots with changing contents.
 
-### Làm mới cache khi cần
+### Refreshing Caches When Needed
 
-Có thể yêu cầu Gradle làm mới thông tin dependency bằng:
+You can instruct Gradle to refresh dependency information with:
 
 ~~~bash
 ./gradlew build --refresh-dependencies
 ~~~
 
-Tùy chọn này buộc Gradle kiểm tra lại trạng thái dependency từ repository. Nó không có nghĩa là mọi artifact chắc chắn sẽ được tải lại toàn bộ; Gradle có thể dùng metadata hoặc checksum để xác định nội dung hiện tại vẫn hợp lệ.
+This option forces Gradle to recheck dependency status against repositories. It does not mean every artifact will always be re-downloaded in full; Gradle can use metadata or checksums to confirm current contents remain valid.
 
-Dùng **--refresh-dependencies** khi cần kiểm tra lại metadata hoặc khi nghi ngờ cache không phản ánh repository. Không nên thêm tùy chọn này vào mọi build thông thường vì có thể làm tăng thời gian và lưu lượng truy cập.
+Use **--refresh-dependencies** when needing to recheck metadata or when suspecting the cache no longer reflects the repository. Avoid adding this option to every regular build as it increases build time and network traffic.
 
-## 11. Quy trình chọn cách quản lý phiên bản
+## 11. Workflow for Choosing a Versioning Strategy
 
-Có thể quyết định theo mục tiêu của dự án:
+You can decide based on project goals:
 
-| Nhu cầu | Cách phù hợp |
+| Need | Suitable Approach |
 |---|---|
-| Build ứng dụng cần kết quả dễ dự đoán | Khai báo phiên bản cố định và bật dependency locking |
-| Buộc một module dùng đúng phiên bản đã được phê duyệt | Dùng **strictly** hoặc constraint nghiêm ngặt |
-| Cho phép cập nhật trong giới hạn tương thích đã kiểm chứng | Dùng version range có giới hạn và kiểm thử |
-| Thử nghiệm bản phát hành mới nhất | Dùng dynamic selector trong môi trường thử nghiệm |
-| Dùng cùng phiên bản ở nhiều module | Dùng version catalog hoặc platform |
-| Giữ nguyên phiên bản đã phân giải giữa các máy và CI | Dùng dependency locking |
-| Xác minh artifact không bị thay đổi | Bật dependency verification |
+| Application build needing predictable outcomes | Declare fixed versions and enable dependency locking |
+| Force a module to use an exact approved version | Use **strictly** or strict constraints |
+| Allow updates within a verified compatibility boundary | Use bounded version ranges and testing |
+| Experiment with the latest releases | Use dynamic selectors in test environments |
+| Share the same version across multiple modules | Use version catalogs or platforms |
+| Keep resolved versions identical across machines and CI | Use dependency locking |
+| Verify artifacts have not been tampered with | Enable dependency verification |
 
-Với ứng dụng cần độ ổn định cao, một quy trình thường dùng là:
+For applications requiring high stability, a common workflow is:
 
-1. Khai báo phiên bản rõ ràng trong version catalog hoặc build script.
-2. Dùng constraint hoặc platform để thống nhất các module có liên quan.
-3. Bật dependency locking để lưu kết quả phân giải.
-4. Chạy kiểm thử khi chủ động cập nhật dependency.
-5. Review thay đổi version catalog và lockfile cùng nhau.
-6. Dùng dependency verification nếu dự án cần kiểm tra checksum hoặc chữ ký artifact.
+1. Declare versions clearly in a version catalog or build script.
+2. Use constraints or platforms to align related modules.
+3. Enable dependency locking to record resolution outcomes.
+4. Run tests when intentionally updating dependencies.
+5. Review version catalog and lockfile changes together.
+6. Use dependency verification if the project needs to check artifact checksums or signatures.
 
-Với thư viện dùng lại trong nhiều ứng dụng, có thể cần chính sách version range rộng hơn, nhưng phải xác định rõ phạm vi tương thích và kiểm thử với các phiên bản được hỗ trợ.
+For libraries reused across many applications, broader version range policies may be needed, but compatibility boundaries must be clearly defined and tested across supported versions.
 
-## 12. Ví dụ thực hành: quan sát dynamic selector và kết quả phân giải
+## 12. Practical Example: Observing a Dynamic Selector and Resolution Result
 
-Giả sử dự án khai báo:
+Suppose a project declares:
 
 ~~~kotlin
 dependencies {
@@ -498,21 +498,21 @@ dependencies {
 }
 ~~~
 
-Repository có các phiên bản **1.2.0**, **1.3.0** và **1.4.0**. Khi Gradle làm mới thông tin selector, nó có thể chọn **1.4.0**.
+The repository contains versions **1.2.0**, **1.3.0**, and **1.4.0**. When Gradle refreshes selector information, it may pick **1.4.0**.
 
-Để xem kết quả dependency của runtime classpath:
+To view the runtime classpath's dependency result:
 
 ~~~bash
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ~~~
 
-Nếu cần biết vì sao **1.4.0** được chọn:
+To find out why **1.4.0** was selected:
 
 ~~~bash
 ./gradlew :app:dependencyInsight --dependency shared --configuration runtimeClasspath
 ~~~
 
-Giả sử nhóm quyết định chuyển sang phiên bản cố định:
+Suppose the team decides to switch to a fixed version:
 
 ~~~kotlin
 dependencies {
@@ -520,7 +520,7 @@ dependencies {
 }
 ~~~
 
-Sau đó bật dependency locking và ghi lock state:
+Then enable dependency locking and write the lock state:
 
 ~~~kotlin
 dependencyLocking {
@@ -532,31 +532,31 @@ dependencyLocking {
 ./gradlew :app:build --write-locks
 ~~~
 
-Trong lần cập nhật tiếp theo, nhóm có thể đổi version request, chạy kiểm thử và cập nhật lockfile trong cùng một thay đổi được review. Nhờ vậy, người đọc biết rõ lý do nâng cấp và tập phiên bản thực tế mà build sử dụng.
+On the next update, the team can change the version request, run tests, and update the lockfile within the same reviewed change. That way, reviewers clearly see both the reason for upgrading and the exact set of versions the build uses.
 
-Nếu kết quả vẫn khác kỳ vọng, hãy kiểm tra thêm dependency bắc cầu, platform, constraint, resolution strategy và lock state. Chỉ nhìn vào một khai báo dependency trực tiếp là chưa đủ để kết luận phiên bản cuối cùng.
+If results still differ from expectations, check transitive dependencies, platforms, constraints, resolution strategies, and lock state. Looking only at a single direct dependency declaration is insufficient to determine the final version.
 
-## 13. Những lỗi và hiểu lầm thường gặp
+## 13. Common Errors and Misconceptions
 
-| Hiểu lầm hoặc biểu hiện | Giải thích | Cách xử lý |
+| Misconception or Symptom | Explanation | How to Handle |
 |---|---|---|
-| Ghi **1.4.0** nghĩa là Gradle luôn dùng đúng **1.4.0** | Đây là version request; conflict resolution có thể chọn phiên bản cao hơn | Dùng **strictly** nếu cần giới hạn nghiêm ngặt; kiểm tra dependencyInsight |
-| **1.+** luôn nhận bản mới nhất ngay lập tức | Dynamic selector có cache metadata | Kiểm tra cache policy; dùng refresh khi cần làm mới |
-| Version range đảm bảo tương thích API | Range chỉ giới hạn tập phiên bản, không chứng minh tương thích | Xác định chính sách tương thích và chạy kiểm thử |
-| Version catalog khóa toàn bộ dependency | Catalog tập trung version request, không khóa dependency bắc cầu | Dùng dependency locking nếu cần ghi kết quả phân giải |
-| Dependency constraint tự thêm module vào graph | Constraint chỉ ảnh hưởng khi module được yêu cầu từ nơi khác | Khai báo dependency riêng nếu ứng dụng thực sự cần module |
-| **--refresh-dependencies** luôn tải lại tất cả JAR | Gradle có thể xác minh cache bằng metadata hoặc checksum | Dùng lệnh này để làm mới thông tin khi cần, không coi nó là lệnh xóa toàn bộ cache |
-| Phiên bản snapshot luôn bất biến | Snapshot có thể thay đổi nội dung dù tọa độ không đổi | Quản lý changing module cache và tránh dùng snapshot cho build cần tái lập |
+| Writing **1.4.0** means Gradle always uses **1.4.0** | It is a version request; conflict resolution can pick a higher version | Use **strictly** if a strict bound is needed; inspect `dependencyInsight` |
+| **1.+** always gets the latest version immediately | Dynamic selectors cache metadata | Check cache policies; use refresh when needing fresh resolution |
+| Version ranges guarantee API compatibility | Ranges only bound the version set; they do not prove compatibility | Define compatibility policies and run tests |
+| Version catalogs lock all dependencies | Catalogs centralize version requests; they do not lock transitive dependencies | Use dependency locking when needing to record resolution outcomes |
+| Dependency constraints add modules to the graph automatically | Constraints only apply when the module is requested elsewhere | Declare a separate dependency if the application actually needs the module |
+| **--refresh-dependencies** always re-downloads every JAR | Gradle can validate caches using metadata or checksums | Use this flag to refresh metadata when needed, not as a full cache wipe |
+| Snapshot versions are always immutable | Snapshots can change contents under unchanged coordinates | Manage changing module caches and avoid snapshots for reproducible builds |
 
-## 14. Những nguyên tắc cần nhớ
+## 14. Principles to Remember
 
-- Phiên bản cố định giúp thể hiện rõ version request, nhưng không tự bảo đảm kết quả cuối cùng luôn đúng phiên bản đó khi có xung đột.
-- Version range cho phép Gradle chọn trong một phạm vi; phạm vi càng rộng thì kết quả càng có thể thay đổi khi repository phát hành phiên bản mới.
-- Dynamic selector như **1.+**, **latest.release** và **latest.integration** có thể chọn phiên bản khác nhau theo thời điểm phân giải và cache.
-- Gradle thường giải quyết xung đột bằng cách chọn phiên bản cao hơn trong các yêu cầu tương thích; dùng **strictly** khi cần giới hạn nghiêm ngặt.
-- Dùng **dependencyInsight** để tìm nguồn yêu cầu và lý do phiên bản được chọn.
-- Version catalog giúp tập trung khai báo; rich version constraints đặt quy tắc; dependency locking ghi kết quả; dependency verification kiểm tra artifact.
-- Dynamic version cache và changing module cache là hai chính sách riêng, có thể cấu hình thời gian khác nhau.
-- Chỉ cập nhật dependency khi có lý do, kiểm thử và review thay đổi version request cùng lockfile.
+- Fixed versions clearly express a version request, but do not by themselves guarantee the final result always stays at that version during conflicts.
+- Version ranges allow Gradle to choose within bounds; wider ranges increase the chance of resolution results changing when repositories publish new versions.
+- Dynamic selectors such as **1.+**, **latest.release**, and **latest.integration** can select different versions depending on resolution timing and caches.
+- Gradle typically resolves conflicts by selecting the higher version among compatible requests; use **strictly** when a strict constraint is required.
+- Use **dependencyInsight** to trace request sources and why a version was chosen.
+- Version catalogs centralize declarations; rich version constraints define rules; dependency locking records outcomes; dependency verification validates artifacts.
+- Dynamic version cache and changing module cache are two separate policies with independently configurable durations.
+- Only update dependencies with a clear reason, testing, and joint review of version requests and lockfiles.
 
-Hiểu cách Gradle phân giải phiên bản giúp nhóm kiểm soát được thư viện nào thực sự đi vào classpath, giải thích vì sao phiên bản được chọn khác với khai báo ban đầu, và cân bằng giữa khả năng cập nhật với tính ổn định của build.
+Understanding how Gradle resolves versions helps teams control which libraries actually enter the classpath, explain why selected versions differ from initial declarations, and balance update flexibility with build stability.

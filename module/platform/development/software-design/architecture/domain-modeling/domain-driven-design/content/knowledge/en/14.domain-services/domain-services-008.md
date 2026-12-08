@@ -1,104 +1,104 @@
-# Kiểm thử dịch vụ miền bằng dữ liệu và phụ thuộc có thể kiểm soát
+# Testing Domain Services with Controllable Data and Dependencies
 
-Trong Domain-Driven Design (DDD), Domain Service (dịch vụ miền) biểu diễn một hành vi nghiệp vụ quan trọng nhưng không thuộc tự nhiên về một Entity hay Value Object cụ thể. Dịch vụ miền thường nhận các đối tượng hoặc giá trị đầu vào, áp dụng quy tắc và trả về một kết quả có ý nghĩa nghiệp vụ. Để kiểm thử đáng tin cậy, ta cần kiểm soát dữ liệu đầu vào và những phụ thuộc ảnh hưởng đến quyết định của dịch vụ.
+In Domain-Driven Design (DDD), a Domain Service represents an important business behavior that does not naturally belong to a specific Entity or Value Object. A domain service typically takes input objects or values, applies rules, and returns a business-meaningful result. To test reliably, we need to control the input data and the dependencies that influence the service's decisions.
 
-Một Domain Service có thể phụ thuộc vào thời gian hiện tại, chính sách, dữ liệu tra cứu hoặc một dịch vụ miền khác. Nếu những phụ thuộc này được gọi trực tiếp từ hệ thống bên ngoài, kiểm thử dễ trở nên chậm, không ổn định và khó tái hiện lỗi. Thiết kế phụ thuộc qua abstraction, sau đó cung cấp dữ liệu giả lập có chủ đích, giúp kiểm tra hành vi nghiệp vụ một cách lặp lại được.
+A Domain Service may depend on the current time, policies, lookup data, or another domain service. If those dependencies are called directly against external systems, tests quickly become slow, flaky, and hard to reproduce. Designing dependencies behind abstractions, then supplying intentional test doubles, makes it possible to verify business behavior repeatably.
 
-Bài học này trình bày cách xác định điều cần kiểm thử trong Domain Service, tổ chức dữ liệu kiểm thử, dùng fake hoặc stub để kiểm soát phụ thuộc, cố định thời gian bằng Clock, kiểm tra các trường hợp biên và phân biệt unit test với integration test. Ví dụ xuyên suốt sử dụng dịch vụ đánh giá điều kiện áp dụng khuyến mãi cho khách hàng.
+This lesson explains how to identify what to test in a Domain Service, structure test data, use fakes or stubs to control dependencies, fix time using `Clock`, test boundary cases, and distinguish unit tests from integration tests. The running example uses a service that evaluates customer eligibility for a promotion.
 
-## 1. Domain Service và trách nhiệm cần kiểm thử
+## 1. Domain Services and Responsibilities to Test
 
-### 1.1. Khi nào một hành vi thuộc Domain Service?
+### 1.1. When Does a Behavior Belong to a Domain Service?
 
-Một hành vi nên nằm trong Domain Service khi nó thể hiện quy tắc miền nhưng không thuộc tự nhiên về một Entity hoặc Value Object riêng lẻ.
+A behavior should live in a Domain Service when it expresses a domain rule that does not naturally belong to a single Entity or Value Object.
 
-Ví dụ, việc đánh giá một khuyến mãi có được áp dụng cho một đơn hàng hay không có thể cần đồng thời:
+For example, evaluating whether a promotion applies to an order may simultaneously require:
 
-- Chính sách của chương trình khuyến mãi.
-- Hạng thành viên của khách hàng.
-- Giá trị đơn hàng.
-- Số lần khách đã sử dụng chương trình.
-- Thời điểm đánh giá.
+- The promotion campaign's policy.
+- The customer's membership tier.
+- The order's value.
+- How many times the customer has already used the promotion.
+- The evaluation timestamp.
 
-Không một đối tượng nào trong số đó nhất thiết sở hữu toàn bộ quyết định. Một PromotionEligibilityService có thể biểu diễn quy tắc phối hợp các thông tin này và trả về quyết định đủ điều kiện hoặc lý do từ chối.
+None of those objects necessarily owns the entire decision. A `PromotionEligibilityService` can express the rule coordinating this information and return an eligibility decision or a rejection reason.
 
-Domain Service không nên trở thành nơi chứa mọi logic. Nếu hành vi chỉ thay đổi trạng thái của một Entity, hãy cân nhắc đặt nó trong Entity. Nếu hành vi chỉ kiểm tra một giá trị độc lập, Value Object có thể là nơi phù hợp hơn.
+A Domain Service should not become a home for all logic. If a behavior only mutates one Entity's state, consider placing it in that Entity. If a behavior only validates an independent value, a Value Object may be a better fit.
 
-### 1.2. Kiểm thử hành vi nghiệp vụ, không kiểm tra cấu trúc nội bộ
+### 1.2. Test Business Behavior, Not Internal Structure
 
-Một bài kiểm thử tốt tập trung vào kết quả mà người sử dụng mô hình có thể quan sát:
+A good test focuses on outcomes observable by callers of the model:
 
-- Với dữ liệu đầu vào nào, dịch vụ chấp thuận?
-- Điều kiện nào khiến dịch vụ từ chối?
-- Khi có nhiều điều kiện không thỏa mãn, lý do nào được trả về?
-- Phụ thuộc được gọi với đúng định danh và tham số cần thiết không?
-- Lỗi kỹ thuật từ phụ thuộc được xử lý theo hợp đồng nào?
+- For which inputs does the service approve?
+- Which conditions cause the service to reject?
+- When multiple conditions fail, which reason is returned?
+- Are dependencies called with the required identifiers and parameters?
+- How are technical errors from dependencies handled under the contract?
 
-Không nên kiểm thử những chi tiết như thứ tự gọi private method, tên biến nội bộ hoặc cách tổ chức vòng lặp nếu chúng không phải cam kết nghiệp vụ. Khi cách cài đặt thay đổi nhưng hành vi vẫn đúng, test nên tiếp tục vượt qua.
+Do not test details such as private method call order, internal variable names, or loop structures when they are not business commitments. When implementation changes while behavior stays correct, tests should continue passing.
 
-### 1.3. Phân biệt Domain Service với Application Service
+### 1.3. Distinguishing Domain Services from Application Services
 
-Hai loại dịch vụ có mục đích khác nhau:
+The two service types serve different purposes:
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 |---|---|---|
-| Domain Service | Quyết định hoặc tính toán theo quy tắc nghiệp vụ | Đánh giá khách có đủ điều kiện dùng khuyến mãi |
-| Application Service | Điều phối một ca sử dụng | Tải khách hàng, đơn hàng, gọi Domain Service, lưu kết quả |
-| Infrastructure Adapter | Kết nối hệ thống bên ngoài | Đọc lịch sử sử dụng khuyến mãi từ database hoặc API |
+| Domain Service | Decides or calculates according to business rules | Evaluates whether a customer is eligible for a promotion |
+| Application Service | Orchestrates a use case | Loads customer and order, calls Domain Service, saves result |
+| Infrastructure Adapter | Connects to external systems | Reads promotion usage history from database or API |
 
-Unit test cho Domain Service thường không cần khởi động Spring, database hay message broker. Các thành phần đó được kiểm tra ở tầng tích hợp phù hợp.
+Unit tests for a Domain Service usually do not need to start Spring, a database, or a message broker. Those components are tested at the appropriate integration layer.
 
-## 2. Xác định hợp đồng của dịch vụ trước khi viết test
+## 2. Define the Service Contract Before Writing Tests
 
-Trước khi tạo dữ liệu giả, hãy viết rõ đầu vào, đầu ra, điều kiện và những phụ thuộc của Domain Service.
+Before creating test doubles, write down the inputs, outputs, conditions, and dependencies of the Domain Service clearly.
 
-### 2.1. Mô tả hành vi bằng ví dụ nghiệp vụ
+### 2.1. Describe Behavior with Business Examples
 
-Giả sử chương trình khuyến mãi có các điều kiện:
+Suppose a promotion has the following conditions:
 
-- Chương trình chỉ có hiệu lực từ thời điểm bắt đầu đến trước thời điểm kết thúc.
-- Chỉ khách thuộc hạng thành viên được chỉ định mới được tham gia.
-- Giá trị đơn hàng phải đạt mức tối thiểu.
-- Mỗi khách chỉ được sử dụng chương trình tối đa một số lần.
-- Khi mọi điều kiện đều thỏa mãn, dịch vụ trả về quyết định đủ điều kiện.
+- The campaign is active only from the start instant until before the end instant.
+- Only customers in specified membership tiers may participate.
+- The order value must meet a minimum threshold.
+- Each customer may use the promotion up to a maximum number of times.
+- When all conditions are satisfied, the service returns an eligible decision.
 
-Đây là chính sách giả định cho bài học. Hệ thống thực tế cần xác nhận cách tính thời hạn, cách đếm lần sử dụng và cách xử lý đơn bị hủy hoặc hoàn tiền.
+This is a hypothetical policy for the lesson. Real systems must confirm how expiration intervals are defined, how uses are counted, and how canceled or refunded orders are handled.
 
-### 2.2. Viết bảng quyết định
+### 2.2. Write a Decision Table
 
-Bảng quyết định giúp nhìn thấy các nhánh cần kiểm thử:
+A decision table makes the branches needing tests visible:
 
-| Điều kiện | Kết quả mong đợi |
+| Condition | Expected Result |
 |---|---|
-| Chương trình chưa bắt đầu | Từ chối: chưa có hiệu lực |
-| Chương trình đã hết hạn | Từ chối: hết hiệu lực |
-| Hạng thành viên không được hỗ trợ | Từ chối: không đủ hạng |
-| Giá trị đơn thấp hơn mức tối thiểu | Từ chối: chưa đạt giá trị tối thiểu |
-| Số lần sử dụng đã đạt giới hạn | Từ chối: hết lượt sử dụng |
-| Tất cả điều kiện đều đạt | Chấp thuận |
+| Promotion has not started yet | Reject: not yet effective |
+| Promotion has expired | Reject: expired |
+| Membership tier not supported | Reject: ineligible tier |
+| Order value below minimum threshold | Reject: below minimum order |
+| Usage count has reached limit | Reject: usage limit reached |
+| All conditions met | Approved |
 
-Bảng này là cơ sở để tạo test case. Mỗi dòng nên có ít nhất một trường hợp kiểm thử. Các điều kiện biên như đúng thời điểm bắt đầu, đúng thời điểm kết thúc và đúng ngưỡng tiền cần được kiểm tra riêng.
+This table is the basis for creating test cases. Each row should have at least one test case. Boundary conditions such as exact start instant, exact end instant, and exact monetary threshold must be tested explicitly.
 
-### 2.3. Xác định thứ tự đánh giá
+### 2.3. Define Evaluation Order
 
-Nếu dịch vụ trả về lý do từ chối đầu tiên, thứ tự kiểm tra là một phần của hành vi quan sát được. Ví dụ, một khách vừa không đủ hạng vừa có đơn dưới mức tối thiểu sẽ nhận lý do nào?
+If the service returns the first rejection reason, the check order is part of observable behavior. For example, what reason will a customer receive if they both have an ineligible tier and an order below the minimum?
 
-Có hai cách thiết kế thường gặp:
+Two common designs exist:
 
-- Trả về lý do đầu tiên theo thứ tự chính sách đã định nghĩa.
-- Thu thập tất cả lý do không đạt trong một kết quả.
+- Return the first reason according to a policy-defined order.
+- Collect all failing reasons into a single result.
 
-Hãy chọn theo nhu cầu nghiệp vụ và thể hiện rõ trong hợp đồng. Bài học này dùng cách trả về lý do đầu tiên để ví dụ đơn giản và dễ kiểm tra.
+Choose according to business needs and express it clearly in the contract. This lesson returns the first reason to keep the example simple and easy to verify.
 
-## 3. Thiết kế phụ thuộc để có thể kiểm soát trong kiểm thử
+## 3. Designing Dependencies to Be Controllable in Tests
 
-### 3.1. Không gọi trực tiếp hạ tầng từ Domain Service
+### 3.1. Do Not Call Infrastructure Directly from a Domain Service
 
-Nếu Domain Service tự mở kết nối database, gọi HTTP hoặc đọc đồng hồ hệ thống, test sẽ phải phụ thuộc môi trường bên ngoài. Một lỗi mạng hoặc dữ liệu thay đổi có thể làm test thất bại dù quy tắc miền không đổi.
+If a Domain Service opens database connections, makes HTTP calls, or reads the system clock directly, tests depend on the external environment. A network glitch or changing data can break tests even though domain rules have not changed.
 
-Thay vào đó, Domain Service nên nhận các phụ thuộc qua constructor hoặc tham số. Phụ thuộc biểu diễn nhu cầu nghiệp vụ bằng interface hoặc abstraction phù hợp.
+Instead, a Domain Service should receive dependencies via constructor or parameters. Dependencies express business needs via appropriate interfaces or abstractions.
 
-Ví dụ, dịch vụ cần biết khách đã sử dụng khuyến mãi bao nhiêu lần. Nó có thể phụ thuộc vào một interface chỉ đọc:
+For example, the service needs to know how many times a customer has used a promotion. It can depend on a read-only interface:
 
 ~~~java
 public interface PromotionUsageLookup {
@@ -106,13 +106,13 @@ public interface PromotionUsageLookup {
 }
 ~~~
 
-Trong production, adapter có thể truy vấn database. Trong unit test, một fake nhỏ trả về số lần sử dụng do test thiết lập.
+In production, an adapter can query the database. In unit tests, a small fake returns the usage count configured by the test.
 
-### 3.2. Dùng Clock thay cho gọi thời gian hệ thống trực tiếp
+### 3.2. Use `Clock` Instead of Calling System Time Directly
 
-Tránh gọi Instant.now() rải rác bên trong logic cần kiểm thử. Khi test chạy ở thời điểm khác nhau, kết quả có thể thay đổi.
+Avoid scattering `Instant.now()` inside logic that needs testing. When tests run at different times, outcomes can vary.
 
-Tiêm java.time.Clock vào dịch vụ:
+Inject `java.time.Clock` into the service:
 
 ~~~java
 public PromotionEligibilityService(
@@ -124,32 +124,32 @@ public PromotionEligibilityService(
 }
 ~~~
 
-Production có thể dùng Clock.systemUTC(). Test dùng Clock.fixed(...) để thời gian luôn giống nhau.
+Production can use `Clock.systemUTC()`. Tests use `Clock.fixed(...)` so time always stays deterministic.
 
-Cách này giúp kiểm thử chính xác thời điểm bắt đầu, thời điểm kết thúc và các điều kiện liên quan đến ngày giờ.
+This approach allows exact testing of start times, end times, and date/time-dependent conditions.
 
-### 3.3. Phân biệt dependency với dữ liệu đầu vào
+### 3.3. Distinguish Dependencies from Input Data
 
-Không phải mọi giá trị đều cần mock:
+Not every value needs to be mocked:
 
-- Customer, Promotion và Money là dữ liệu miền đầu vào; nên tạo object thật với giá trị có ý nghĩa.
-- Clock là phụ thuộc cung cấp thời gian; có thể dùng fixed clock.
-- PromotionUsageLookup là nguồn dữ liệu cần truy vấn; có thể dùng fake hoặc stub.
-- Database adapter là hạ tầng; kiểm thử riêng bằng integration test.
+- `Customer`, `Promotion`, and `Money` are domain input data; construct real objects with meaningful values.
+- `Clock` is a dependency providing time; use a fixed clock.
+- `PromotionUsageLookup` is a data source requiring lookup; use a fake or stub.
+- The database adapter is infrastructure; test separately with integration tests.
 
-Ưu tiên đối tượng miền thật trong unit test. Mock quá nhiều Entity hoặc Value Object có thể khiến test chỉ xác nhận cách mock được cấu hình, không xác nhận quy tắc thực sự.
+Prefer real domain objects in unit tests. Mocking too many Entities or Value Objects can make tests verify only how mocks were configured rather than verifying actual rules.
 
-### 3.4. Chỉ tạo abstraction khi có ranh giới hợp lý
+### 3.4. Create Abstractions Only at Reasonable Boundaries
 
-Không cần tạo interface cho mọi lớp chỉ để dễ mock. Một phép tính thuần túy có thể nhận tham số trực tiếp và không cần phụ thuộc nào khác.
+Do not create an interface for every class just to make mocking easier. A pure calculation can take parameters directly and need no other dependencies.
 
-Abstraction hữu ích khi nó đại diện cho một nguồn dữ liệu, chính sách hoặc khả năng bên ngoài mà Domain Service cần sử dụng. Interface nên diễn đạt ngôn ngữ miền, chẳng hạn PromotionUsageLookup, thay vì tên kỹ thuật chung chung như GenericService.
+An abstraction is useful when it represents a data source, policy, or external capability that the Domain Service needs to use. Interfaces should speak domain language, such as `PromotionUsageLookup`, rather than generic technical names like `GenericService`.
 
-## 4. Xây dựng ví dụ Domain Service
+## 4. Building the Domain Service Example
 
-Các đoạn Java dưới đây dùng Java 17. Import chuẩn được lược bỏ để tập trung vào mô hình; các kiểu public có thể đặt trong file riêng khi triển khai.
+The Java snippets below use Java 17. Standard imports are omitted to focus on the model; public types can be placed in separate files during implementation.
 
-### 4.1. Các kiểu dữ liệu miền
+### 4.1. Domain Data Types
 
 ~~~java
 public record CustomerId(String value) {
@@ -195,7 +195,7 @@ public record Customer(
 }
 ~~~
 
-Money biểu diễn số tiền và loại tiền. Ví dụ này cho phép giá trị không âm và so sánh hai khoản tiền cùng currency:
+`Money` represents a monetary amount and currency. This example allows non-negative values and compares two amounts of the same currency:
 
 ~~~java
 public record Money(
@@ -228,7 +228,7 @@ public record Money(
 }
 ~~~
 
-### 4.2. Promotion chứa chính sách của chương trình
+### 4.2. `Promotion` Holding Campaign Policy
 
 ~~~java
 public record Promotion(
@@ -278,9 +278,9 @@ public record Promotion(
 }
 ~~~
 
-Chính sách trong ví dụ dùng khoảng thời gian đóng ở đầu và mở ở cuối: thời điểm bắt đầu được chấp nhận, thời điểm kết thúc không còn hiệu lực. Nếu doanh nghiệp chọn cách tính khác, hãy thay đổi phương thức isActiveAt và các test biên tương ứng.
+The policy in the example uses a start-inclusive, end-exclusive interval: the start instant is accepted, while the end instant is no longer active. If the business chooses a different convention, update `isActiveAt` and the corresponding boundary tests.
 
-### 4.3. Kết quả đánh giá
+### 4.3. Evaluation Result
 
 ~~~java
 public enum RejectionReason {
@@ -323,9 +323,9 @@ public record PromotionDecision(
 }
 ~~~
 
-Kết quả là một Value Object đơn giản, giúp caller phân biệt quyết định chấp thuận với từng lý do từ chối. Có thể dùng sealed interface hoặc các kiểu kết quả riêng nếu miền có nhiều loại kết quả phức tạp hơn.
+The result is a simple Value Object that helps callers distinguish an approved decision from each rejection reason. A sealed interface or dedicated result types can be used if the domain has more complex result variants.
 
-### 4.4. Interface tra cứu lịch sử sử dụng
+### 4.4. Usage History Lookup Interface
 
 ~~~java
 public interface PromotionUsageLookup {
@@ -336,9 +336,9 @@ public interface PromotionUsageLookup {
 }
 ~~~
 
-Interface này chỉ trả về số lần sử dụng đã hoàn tất theo định nghĩa của nghiệp vụ. Nó không quyết định khuyến mãi có hợp lệ hay không; quyết định đó thuộc Domain Service.
+This interface returns only the number of completed uses as defined by the business. It does not decide whether the promotion is valid; that decision belongs to the Domain Service.
 
-### 4.5. Cài đặt Domain Service
+### 4.5. Implementing the Domain Service
 
 ~~~java
 public final class PromotionEligibilityService {
@@ -411,17 +411,17 @@ public final class PromotionEligibilityService {
 }
 ~~~
 
-Dịch vụ kiểm tra các điều kiện theo thứ tự đã xác định. Chỉ khi chương trình còn hiệu lực, khách đúng hạng và đơn đạt ngưỡng thì nó mới cần tra cứu lịch sử sử dụng.
+The service checks conditions in the defined order. Only when the campaign is active, the customer has an eligible tier, and the order meets the threshold does it need to query usage history.
 
-Một lỗi kỹ thuật từ PromotionUsageLookup được truyền ra để tầng ứng dụng quyết định cách xử lý. Không nên biến lỗi database hoặc timeout thành kết luận “khách không đủ điều kiện”, vì hai kết quả có ý nghĩa khác nhau.
+A technical error from `PromotionUsageLookup` propagates out for the application layer to decide how to handle. Do not turn a database error or timeout into a “customer is ineligible” conclusion, because the two outcomes have different meanings.
 
-## 5. Tạo dữ liệu kiểm thử có chủ đích
+## 5. Creating Intentional Test Data
 
-### 5.1. Dùng fixture để mô tả bối cảnh
+### 5.1. Use Fixtures to Describe Context
 
-Một fixture là tập dữ liệu chuẩn bị cho một nhóm test. Fixture tốt giúp người đọc hiểu điều kiện nghiệp vụ mà không phải đọc quá nhiều dòng thiết lập.
+A fixture is a set of data prepared for a group of tests. Good fixtures help readers understand business conditions without wading through excessive setup lines.
 
-Ví dụ:
+Example:
 
 ~~~java
 class PromotionEligibilityServiceTest {
@@ -456,45 +456,45 @@ class PromotionEligibilityServiceTest {
 }
 ~~~
 
-Các fixture thể hiện rõ: chương trình đang có hiệu lực, khách thuộc hạng được chấp nhận và đơn vượt mức tối thiểu.
+The fixtures clearly express: the promotion is currently active, the customer belongs to an accepted tier, and the order exceeds the minimum amount.
 
-Tránh dùng dữ liệu tùy tiện như BigDecimal("1") ở mọi test. Hãy chọn giá trị giúp người đọc nhận ra điều kiện đang được kiểm tra.
+Avoid using arbitrary data such as `BigDecimal("1")` across every test. Choose values that help readers recognize which condition is being tested.
 
-### 5.2. Mỗi test nên thay đổi một điều kiện chính
+### 5.2. Each Test Should Vary One Primary Condition
 
-Khi kiểm tra khách không đủ hạng, giữ các điều kiện khác hợp lệ. Khi kiểm tra giá trị đơn thấp hơn ngưỡng, giữ chương trình còn hiệu lực và khách đúng hạng.
+When testing an ineligible customer tier, keep all other conditions valid. When testing an order value below threshold, keep the promotion active and the customer in an eligible tier.
 
-Cách này giúp nếu test thất bại, nguyên nhân dễ xác định. Nếu thay đổi nhiều yếu tố cùng lúc, test có thể chỉ chứng minh một điều kiện nào đó đã từ chối chứ không chắc điều kiện mục tiêu hoạt động đúng.
+This makes root causes easy to pinpoint if a test fails. Changing multiple factors at once may only prove that some condition rejected the input, without proving the target condition works properly.
 
-### 5.3. Kiểm tra cả hai phía của ngưỡng
+### 5.3. Test Both Sides of Thresholds
 
-Với một quy tắc có ngưỡng, nên kiểm tra:
+For a rule with a threshold, test:
 
-- Ngay dưới ngưỡng.
-- Đúng bằng ngưỡng.
-- Ngay trên ngưỡng.
+- Immediately below the threshold.
+- Exactly at the threshold.
+- Immediately above the threshold.
 
-Ví dụ, nếu minimumOrder là 500.000 VND, hãy kiểm tra 499.999, 500.000 và 500.001 VND. Điều này giúp phát hiện nhầm lẫn giữa < và <=.
+For example, if `minimumOrder` is 500,000 VND, test 499,999, 500,000, and 500,001 VND. This catches mistakes between `<` and `<=`.
 
-Tương tự, với thời gian, hãy kiểm tra ngay trước thời điểm bắt đầu, đúng thời điểm bắt đầu, ngay trước thời điểm kết thúc và đúng thời điểm kết thúc theo chính sách đã chọn.
+Similarly, for time, test immediately before the start instant, exactly at the start instant, immediately before the end instant, and exactly at the end instant according to the chosen policy.
 
-## 6. Dùng Fake và Stub để kiểm soát phụ thuộc
+## 6. Using Fakes and Stubs to Control Dependencies
 
-### 6.1. Stub trả về dữ liệu định trước
+### 6.1. Stubs Return Predefined Data
 
-Stub là một thành phần thay thế cung cấp kết quả cố định để kiểm thử một nhánh.
+A stub is a test double that supplies a fixed result to exercise a branch.
 
 ~~~java
 PromotionUsageLookup noPriorUses = (customerId, promotionId) -> 0;
 ~~~
 
-Stub này giúp kiểm tra trường hợp khách chưa sử dụng khuyến mãi. Nó không cần database hoặc dữ liệu mạng.
+This stub lets us test the case where the customer has not yet used the promotion. It needs no database or network data.
 
-Có thể dùng lambda khi interface chỉ có một phương thức và hành vi thay thế đơn giản.
+A lambda can be used when the interface has a single method and the substitute behavior is simple.
 
-### 6.2. Fake mô phỏng hành vi nhỏ có trạng thái
+### 6.2. Fakes Simulate Lightweight Stateful Behavior
 
-Fake là một triển khai đơn giản có thể lưu dữ liệu trong bộ nhớ. Nó hữu ích khi nhiều test cần thiết lập số lần sử dụng khác nhau.
+A fake is a simple implementation that stores data in memory. It is useful when multiple tests need to configure different usage counts.
 
 ~~~java
 final class InMemoryPromotionUsageLookup
@@ -530,29 +530,29 @@ final class InMemoryPromotionUsageLookup
 }
 ~~~
 
-Fake này đủ cho unit test vì mục tiêu là kiểm soát kết quả tra cứu. Nó không mô phỏng transaction, index, SQL hoặc concurrency của database thật.
+This fake suffices for unit tests because the goal is controlling lookup outcomes. It does not simulate transactions, indexes, SQL, or concurrency of a real database.
 
-### 6.3. Khi nào dùng Mock?
+### 6.3. When to Use Mocks?
 
-Mock hữu ích khi cần xác nhận một tương tác là bắt buộc, chẳng hạn:
+Mocks are useful when verifying that an interaction is required, such as:
 
-- Một phụ thuộc được gọi với đúng customer ID và promotion ID.
-- Một thao tác gửi thông báo phải được yêu cầu sau quyết định.
-- Một cổng bên ngoài không được gọi khi điều kiện đầu vào đã không hợp lệ.
+- A dependency is called with the exact customer ID and promotion ID.
+- A notification request must be issued after a decision.
+- An external port is not called when input conditions are already invalid.
 
-Không nên mock mọi đối tượng trong test. Nếu chỉ kiểm tra lời gọi mà không kiểm tra kết quả nghiệp vụ, test có thể vượt qua dù quyết định sai.
+Do not mock every object in a test. If a test verifies only method invocations without checking business outcomes, it can pass even when the decision is wrong.
 
-### 6.4. Tránh fake quá thông minh
+### 6.4. Avoid Overly Clever Fakes
 
-Fake nên đơn giản và đáng tin cậy. Nếu fake tự triển khai toàn bộ quy tắc của database hoặc chính sách production, test có thể đang kiểm tra hai phiên bản khác nhau của cùng một logic.
+Fakes should be simple and trustworthy. If a fake reimplements full database rules or production policies, tests may end up verifying two different versions of the same logic.
 
-Đối với thuật toán hoặc chính sách quan trọng, ưu tiên dùng implementation thật trong unit test. Fake chỉ thay thế phần dữ liệu hoặc khả năng bên ngoài mà test cần kiểm soát.
+For important algorithms or policies, prefer using the real implementation in unit tests. Fakes should only replace data sources or external capabilities that tests need to control.
 
-## 7. Cố định thời gian để kiểm thử chính xác
+## 7. Fixing Time for Exact Testing
 
-### 7.1. Tạo Clock cố định
+### 7.1. Creating a Fixed `Clock`
 
-JUnit test có thể dùng:
+JUnit tests can use:
 
 ~~~java
 Clock fixedClock = Clock.fixed(
@@ -561,29 +561,29 @@ Clock fixedClock = Clock.fixed(
 );
 ~~~
 
-Khi gọi fixedClock.instant(), kết quả luôn là cùng một thời điểm. Test không phụ thuộc ngày giờ máy đang chạy.
+When `fixedClock.instant()` is called, the result is always the exact same timestamp. Tests do not depend on the date and time of the machine running them.
 
-### 7.2. Kiểm tra thời điểm bắt đầu và kết thúc
+### 7.2. Testing Start and End Instants
 
-Với chính sách khoảng thời gian đóng ở đầu và mở ở cuối:
+With a start-inclusive, end-exclusive interval policy:
 
-- now < startsAt: chưa có hiệu lực.
-- now == startsAt: có hiệu lực.
-- startsAt < now < endsAt: có hiệu lực.
-- now == endsAt: đã hết hiệu lực.
-- now > endsAt: đã hết hiệu lực.
+- `now < startsAt`: not yet active.
+- `now == startsAt`: active.
+- `startsAt < now < endsAt`: active.
+- `now == endsAt`: expired.
+- `now > endsAt`: expired.
 
-Nên có test cho các thời điểm biên vì lỗi timezone, precision hoặc toán tử so sánh thường xuất hiện tại đây.
+Boundary timestamps should be tested because timezone, precision, or comparison operator bugs often surface there.
 
-### 7.3. Không dùng sleep trong unit test
+### 7.3. Do Not Use `sleep` in Unit Tests
 
-Thread.sleep() khiến test chậm và phụ thuộc scheduler của hệ điều hành. Với logic thời gian, hãy dịch chuyển thời điểm bằng cách tạo Clock khác hoặc dùng Clock có thể điều chỉnh trong test.
+`Thread.sleep()` makes tests slow and dependent on OS scheduling. For time-based logic, shift timestamps by creating another `Clock` or using an adjustable `Clock` in tests.
 
-Nếu nghiệp vụ liên quan đến múi giờ địa phương, cần xác định rõ timezone và daylight saving time. Tránh dựa vào timezone mặc định của máy phát triển hoặc CI.
+If business logic involves local timezones, specify timezones and daylight saving time explicitly. Avoid relying on the default timezone of a developer's machine or CI runner.
 
-## 8. Viết unit test cho Domain Service
+## 8. Writing Unit Tests for the Domain Service
 
-### 8.1. Test trường hợp đủ điều kiện
+### 8.1. Testing the Eligible Case
 
 ~~~java
 @Test
@@ -605,9 +605,9 @@ void shouldApprovePromotionForEligibleCustomer() {
 }
 ~~~
 
-Test này dùng đối tượng miền thật, Clock cố định và stub đơn giản cho lịch sử sử dụng.
+This test uses real domain objects, a fixed `Clock`, and a simple stub for usage history.
 
-### 8.2. Test khách chưa đủ hạng
+### 8.2. Testing an Ineligible Customer Tier
 
 ~~~java
 @Test
@@ -637,9 +637,9 @@ void shouldRejectCustomerWithIneligibleTier() {
 }
 ~~~
 
-Chỉ hạng thành viên thay đổi so với fixture hợp lệ. Vì vậy test tập trung đúng vào điều kiện hạng.
+Only the membership tier changes compared to the valid fixture. Thus, the test focuses directly on the tier condition.
 
-### 8.3. Test giá trị đơn ngay dưới ngưỡng
+### 8.3. Testing Order Value Just Below Threshold
 
 ~~~java
 @Test
@@ -668,9 +668,9 @@ void shouldRejectOrderBelowMinimum() {
 }
 ~~~
 
-Nên bổ sung test đúng bằng 500.000 VND để xác nhận ngưỡng là bao gồm giá trị tối thiểu.
+Add a test at exactly 500,000 VND to confirm the threshold is inclusive of the minimum value.
 
-### 8.4. Test đã dùng hết lượt
+### 8.4. Testing Usage Limit Reached
 
 ~~~java
 @Test
@@ -697,9 +697,9 @@ void shouldRejectWhenUsageLimitReached() {
 }
 ~~~
 
-Với giới hạn bằng 1, số lần đã hoàn tất là 1 thì khách không còn lượt. Hãy kiểm tra cả số lần bằng 0 và số lần lớn hơn giới hạn nếu dữ liệu lịch sử có thể bị nhập sai.
+With a limit of 1, 1 completed use means the customer has no remaining uses. Also test count 0 and counts exceeding the limit in case historical data can be entered inconsistently.
 
-### 8.5. Test thời gian trước khi bắt đầu và tại thời điểm kết thúc
+### 8.5. Testing Before Start and at End Instant
 
 ~~~java
 @Test
@@ -757,11 +757,11 @@ void shouldRejectAtPromotionEndInstant() {
 }
 ~~~
 
-Test thời điểm kết thúc xác nhận chính sách end-exclusive. Một test khác nên xác nhận đúng thời điểm bắt đầu được chấp nhận.
+The end-instant test verifies the end-exclusive policy. Another test should verify that the exact start instant is accepted.
 
-### 8.6. Test phụ thuộc nhận đúng tham số
+### 8.6. Testing That Dependencies Receive Correct Parameters
 
-Nếu việc tra cứu chỉ được thực hiện sau khi các điều kiện khác đạt, có thể dùng fake ghi nhận lời gọi:
+If lookup is executed only after earlier conditions pass, you can use a recording fake:
 
 ~~~java
 final class RecordingPromotionUsageLookup
@@ -795,90 +795,90 @@ final class RecordingPromotionUsageLookup
 }
 ~~~
 
-Sau khi gọi service, test có thể xác nhận đúng định danh đã được truyền. Đồng thời, một test khách không đủ hạng có thể xác nhận lookup chưa được gọi nếu hợp đồng yêu cầu dừng sớm.
+After calling the service, the test can assert that the exact identifiers were passed. Likewise, a test for an ineligible-tier customer can assert that the lookup was not invoked if the contract requires short-circuiting.
 
-Chỉ kiểm tra tương tác khi nó là một phần có ý nghĩa của hành vi hoặc giúp bảo đảm tránh truy cập dữ liệu không cần thiết. Đừng làm test phụ thuộc quá mức vào thứ tự gọi nội bộ.
+Verify interactions only when they are a meaningful part of behavior or ensure unnecessary data access is avoided. Do not make tests overly coupled to internal call order.
 
-## 9. Kiểm thử dữ liệu biên và dữ liệu không hợp lệ
+## 9. Testing Boundary Data and Invalid Data
 
-### 9.1. Kiểm tra constructor của mô hình
+### 9.1. Testing Model Constructors
 
-Promotion nên từ chối khoảng thời gian không hợp lệ, giới hạn sử dụng không dương và danh sách hạng rỗng. Những điều kiện này thuộc chính sách của Promotion nên có thể kiểm thử riêng bằng unit test cho Value Object hoặc Entity.
+`Promotion` should reject invalid time ranges, non-positive usage limits, and empty tier sets. These conditions belong to `Promotion`'s own policy and can be tested separately with unit tests for the Value Object or Entity.
 
-### 9.2. Kiểm tra tiền tệ không tương thích
+### 9.2. Testing Incompatible Currencies
 
-Nếu subtotal và minimumOrder khác currency, ví dụ phải từ chối bằng exception rõ ràng hoặc áp dụng quy tắc chuyển đổi đã được mô hình hóa. Không nên âm thầm so sánh hai số tiền chỉ dựa trên amount.
+If `subtotal` and `minimumOrder` have different currencies, the example should reject with a clear exception or apply a modeled conversion rule. Do not silently compare two monetary amounts based only on `amount`.
 
-### 9.3. Kiểm tra dữ liệu phụ thuộc bất thường
+### 9.3. Testing Abnormal Dependency Data
 
-Nếu PromotionUsageLookup trả về số âm, ví dụ ném IllegalStateException. Đây là dữ liệu vi phạm hợp đồng của phụ thuộc, không phải kết luận khách đủ hoặc không đủ điều kiện.
+If `PromotionUsageLookup` returns a negative number, the example throws `IllegalStateException`. This is data violating the dependency's contract, not a conclusion that the customer is eligible or ineligible.
 
-Cũng cần quyết định cách xử lý khi lookup ném lỗi kết nối:
+Also decide how to handle a connection error thrown by the lookup:
 
-- Để lỗi truyền lên application layer.
-- Chuyển thành một lỗi miền kỹ thuật có ngữ nghĩa rõ.
-- Thử lại ở application layer nếu lỗi có thể phục hồi.
+- Let the error propagate up to the application layer.
+- Translate it into a technical domain error with clear semantics.
+- Retry at the application layer if the error is recoverable.
 
-Không nên biến timeout thành số lần sử dụng bằng 0, vì điều đó có thể cho phép khuyến mãi sai chính sách.
+Do not turn a timeout into a usage count of 0, as that could grant promotions against policy.
 
-### 9.4. Phân biệt kết quả nghiệp vụ và lỗi kỹ thuật
+### 9.4. Distinguishing Business Outcomes from Technical Errors
 
-| Tình huống | Loại kết quả |
+| Scenario | Outcome Type |
 |---|---|
-| Khách không đủ hạng | Từ chối nghiệp vụ |
-| Đơn chưa đạt mức tối thiểu | Từ chối nghiệp vụ |
-| Chương trình đã hết hạn | Từ chối nghiệp vụ |
-| Database không truy cập được | Lỗi kỹ thuật |
-| Dữ liệu lookup âm | Vi phạm hợp đồng phụ thuộc |
-| Định dạng request sai | Lỗi validation đầu vào |
+| Customer lacks eligible tier | Business rejection |
+| Order below minimum amount | Business rejection |
+| Promotion expired | Business rejection |
+| Database unreachable | Technical error |
+| Negative lookup count | Dependency contract violation |
+| Malformed request format | Input validation error |
 
-Test cần xác nhận các trường hợp này không bị gộp thành một kết quả chung gây hiểu sai cho người gọi.
+Tests must confirm these cases are not collapsed into a single generic outcome that misleads callers.
 
-## 10. Phân biệt Unit Test, Integration Test và Contract Test
+## 10. Distinguishing Unit Tests, Integration Tests, and Contract Tests
 
-### 10.1. Unit Test kiểm tra quy tắc của Domain Service
+### 10.1. Unit Tests Verify Domain Service Rules
 
-Unit test nên chạy nhanh, không cần database hoặc mạng. Nó dùng dữ liệu miền thật và fake/stub cho những phụ thuộc cần kiểm soát.
+Unit tests should run fast without needing a database or network. They use real domain data and fakes/stubs for dependencies that must be controlled.
 
-Các nội dung phù hợp:
+Appropriate test coverage:
 
-- Điều kiện đủ và không đủ.
-- Ngưỡng và thời điểm biên.
-- Thứ tự ưu tiên lý do từ chối.
-- Giá trị trả về.
-- Exception khi đầu vào hoặc phụ thuộc vi phạm hợp đồng.
-- Tương tác cần thiết với abstraction.
+- Eligible and ineligible conditions.
+- Thresholds and boundary timestamps.
+- Rejection reason precedence order.
+- Return values.
+- Exceptions when inputs or dependencies violate contracts.
+- Required interactions with abstractions.
 
-### 10.2. Integration Test kiểm tra adapter và hạ tầng
+### 10.2. Integration Tests Verify Adapters and Infrastructure
 
-Integration test xác nhận triển khai thật của PromotionUsageLookup đọc dữ liệu đúng từ database hoặc hệ thống bên ngoài.
+Integration tests confirm that the real implementation of `PromotionUsageLookup` reads data accurately from the database or external system.
 
-Ví dụ:
+Examples:
 
-- Query đếm số lần sử dụng có lọc đúng customer và promotion.
-- Bản ghi đã hủy hoặc hoàn tiền được tính theo chính sách.
-- Transaction và isolation level phù hợp.
-- Mapping database không làm sai ý nghĩa dữ liệu.
+- The query counting uses filters accurately by customer and promotion.
+- Canceled or refunded records are counted per policy.
+- Transaction and isolation levels are appropriate.
+- Database mapping does not distort data semantics.
 
-Không cần lặp lại toàn bộ bảng quyết định của Domain Service trong integration test. Tập trung kiểm tra hợp đồng giữa các thành phần thật.
+There is no need to repeat the Domain Service's entire decision table in integration tests. Focus on verifying the contract between real components.
 
-### 10.3. Contract Test kiểm tra giao kèo giữa các hệ thống
+### 10.3. Contract Tests Verify Agreements Between Systems
 
-Nếu lookup gọi một API do hệ thống khác cung cấp, contract test có thể xác nhận request và response tuân theo giao kèo đã thống nhất.
+If the lookup calls an API provided by another system, contract tests can verify that requests and responses conform to the agreed specification.
 
-Nó giúp phát hiện thay đổi schema hoặc ý nghĩa trường dữ liệu mà unit test với fake không thể phát hiện.
+They help catch schema changes or field-meaning changes that unit tests with fakes cannot detect.
 
-### 10.4. Không dùng unit test để giả lập toàn bộ hệ thống
+### 10.4. Do Not Use Unit Tests to Simulate the Entire System
 
-Nếu test phải khởi động nhiều service, database, broker và container chỉ để kiểm tra một phép quyết định miền, ranh giới giữa domain và infrastructure có thể chưa rõ.
+If a test has to boot multiple services, databases, brokers, and containers just to verify a domain decision, the boundary between domain and infrastructure may not be clear.
 
-Ngược lại, nếu không có integration test nào cho adapter, fake có thể che giấu lỗi query hoặc mapping. Hãy chọn loại test theo rủi ro cần kiểm tra.
+Conversely, if there are no integration tests for adapters, fakes can hide query or mapping bugs. Choose test types based on the risk being verified.
 
-## 11. Tách logic quyết định khỏi việc thực thi tác động
+## 11. Separating Decision Logic from Side-Effect Execution
 
-Domain Service thường nên trả về kết quả nghiệp vụ. Application Service chịu trách nhiệm thực hiện các tác động như lưu dữ liệu, phát message hoặc gọi cổng thanh toán.
+A Domain Service should usually return a business result. The Application Service is responsible for executing side effects such as saving data, publishing messages, or calling payment gateways.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class ApplyPromotionUseCase {
@@ -938,71 +938,71 @@ public class ApplyPromotionUseCase {
 }
 ~~~
 
-Ví dụ chỉ minh họa ranh giới trách nhiệm; chi tiết tính chiết khấu và ghi nhận lượt sử dụng cần theo chính sách thực tế.
+This example only illustrates responsibility boundaries; discount calculation and recording usage redemption must follow real business policies.
 
-Unit test cho PromotionEligibilityService không cần kiểm tra việc lưu Order. Use case có test riêng để xác nhận nó tải đúng dữ liệu, gọi dịch vụ miền, áp dụng kết quả và lưu Aggregate.
+Unit tests for `PromotionEligibilityService` do not need to verify saving `Order`. The use case has its own tests confirming it loads the right data, invokes the domain service, applies the outcome, and saves the Aggregate.
 
-Việc tách quyết định khỏi tác động giúp test tập trung và tránh buộc Domain Service phụ thuộc vào transaction, ORM hoặc framework.
+Separating decision from side effects keeps tests focused and prevents forcing the Domain Service to depend on transactions, ORMs, or frameworks.
 
-## 12. Cẩn thận với kiểm tra hạn mức khi có đồng thời
+## 12. Beware of Limit Checks Under Concurrency
 
-Một điểm quan trọng: PromotionEligibilityService ở ví dụ trên chỉ đọc số lần sử dụng đã hoàn tất. Hai request đồng thời có thể cùng đọc số lần bằng 0 và cả hai đều được đánh giá đủ điều kiện dù giới hạn là 1.
+An important point: `PromotionEligibilityService` in the example above only reads completed uses. Two concurrent requests may both read a count of 0 and both be evaluated as eligible even when the limit is 1.
 
-Do đó, quyết định eligibility chưa phải là cam kết giữ lượt khuyến mãi. Nếu doanh nghiệp cần giới hạn cứng, cần một hành vi đặt chỗ hoặc tiêu thụ lượt được bảo vệ nguyên tử tại Aggregate hoặc cơ sở dữ liệu.
+Therefore, an eligibility decision is not yet a reservation guaranteeing the promotion slot. If the business requires a strict cap, a reservation or redemption-consumption behavior protected atomically at the Aggregate or database is needed.
 
-Ví dụ luồng có thể là:
+An example flow might be:
 
-1. Domain Service đánh giá điều kiện ban đầu.
-2. Application Service yêu cầu tạo một PromotionRedemption hoặc giữ lượt.
-3. Aggregate hoặc database kiểm tra giới hạn đồng thời.
-4. Chỉ một request được giữ lượt cuối cùng.
-5. Request còn lại nhận kết quả từ chối hoặc xung đột có thể xử lý lại.
+1. Domain Service evaluates initial eligibility.
+2. Application Service requests creating a `PromotionRedemption` or reserving a slot.
+3. Aggregate or database enforces the concurrent usage limit.
+4. Only one request secures the final slot.
+5. The remaining request receives a rejection or retryable conflict.
 
-Unit test của Domain Service không chứng minh cơ chế concurrency đó an toàn. Cần integration test với database thật hoặc test đồng thời phù hợp để xác minh invariant giới hạn sử dụng.
+Unit tests of the Domain Service do not prove that such concurrency control is safe. Integration tests with a real database or suitable concurrency tests are needed to verify usage-limit invariants.
 
-Điều này cũng nhấn mạnh việc đặt đúng trách nhiệm: Domain Service đánh giá quy tắc dựa trên dữ liệu; thao tác giữ tài nguyên có giới hạn cần có ranh giới nhất quán riêng.
+This also reinforces proper responsibility placement: the Domain Service evaluates rules based on data; reserving a limited resource requires its own consistency boundary.
 
-## 13. Những sai lầm thường gặp khi kiểm thử Domain Service
+## 13. Common Mistakes When Testing Domain Services
 
-### Dùng thời gian hệ thống trực tiếp
+### Using System Time Directly
 
-Test có thể chạy hôm nay nhưng thất bại ngày mai. Hãy tiêm Clock và cố định thời gian trong test.
+Tests may pass today and fail tomorrow. Inject `Clock` and fix time in tests.
 
-### Gọi database thật trong unit test
+### Calling a Real Database in Unit Tests
 
-Unit test trở nên chậm và phụ thuộc dữ liệu môi trường. Hãy thay thế read port bằng fake; kiểm tra adapter thật ở integration test.
+Unit tests become slow and dependent on environment data. Replace read ports with fakes; test real adapters in integration tests.
 
-### Mock cả Entity và Value Object
+### Mocking Entities and Value Objects Too
 
-Test chỉ phản ánh hành vi của mock, không kiểm tra invariant của mô hình thật. Hãy dùng object miền thật với fixture rõ ràng.
+Tests reflect only mock behavior and do not check real model invariants. Use real domain objects with clear fixtures.
 
-### Chỉ kiểm tra nhánh thành công
+### Testing Only the Happy Path
 
-Các lỗi thường nằm ở thời điểm biên, ngưỡng tiền, dữ liệu thiếu và giới hạn sử dụng. Hãy chuyển bảng quyết định thành bộ test.
+Bugs often hide at boundary timestamps, monetary thresholds, missing data, and usage limits. Turn the decision table into a test suite.
 
-### Kiểm tra quá nhiều chi tiết nội bộ
+### Testing Too Many Internal Details
 
-Test phụ thuộc vào số lần gọi private helper hoặc thứ tự triển khai có thể thất bại khi refactor dù nghiệp vụ không đổi. Chỉ xác nhận tương tác là một phần của hợp đồng.
+Tests coupled to private helper call counts or implementation ordering can break during refactoring even when business behavior is unchanged. Verify interactions only when part of the contract.
 
-### Nuốt lỗi phụ thuộc
+### Swallowing Dependency Errors
 
-Trả về “không đủ điều kiện” khi database timeout có thể khiến người dùng nhận thông báo sai và che giấu sự cố. Phân biệt từ chối nghiệp vụ với lỗi kỹ thuật.
+Returning “ineligible” when a database times out can show users misleading messages and mask outages. Distinguish business rejections from technical errors.
 
-### Fake triển khai lại chính quy tắc cần kiểm thử
+### Having a Fake Reimplement the Rule Under Test
 
-Nếu fake tự quyết định khách đủ điều kiện, test không còn kiểm tra Domain Service. Fake chỉ nên cung cấp dữ liệu hoặc mô phỏng khả năng bên ngoài.
+If a fake decides customer eligibility itself, the test no longer tests the Domain Service. Fakes should only supply data or simulate external capabilities.
 
-### Để Domain Service thực hiện mọi tác động
+### Letting the Domain Service Execute All Side Effects
 
-Nếu dịch vụ miền vừa quyết định, vừa lưu dữ liệu, gửi email và gọi HTTP, test sẽ khó cô lập. Tách quyết định miền khỏi điều phối use case và adapter.
+If a domain service decides, saves data, sends emails, and makes HTTP calls, tests become hard to isolate. Separate domain decisions from use case orchestration and adapters.
 
-### Nhầm unit test với kiểm thử concurrency
+### Confusing Unit Tests with Concurrency Testing
 
-Một fake trả về số lượt cố định không thể chứng minh giới hạn sử dụng được bảo vệ khi nhiều request đồng thời. Cần test tích hợp cho transaction và constraint.
+A fake returning a fixed count cannot prove usage limits hold under concurrent requests. Integration tests are required for transactions and constraints.
 
-## 14. Mẫu tổ chức test và checklist
+## 14. Test Organization Pattern and Checklist
 
-Một cấu trúc test dễ đọc có thể nhóm theo hành vi:
+A readable test structure can group by behavior:
 
 ~~~text
 PromotionEligibilityServiceTest
@@ -1017,67 +1017,66 @@ PromotionEligibilityServiceTest
     shouldPropagateUsageLookupFailure
 ~~~
 
-Checklist trước khi hoàn thành:
+Checklist before finishing:
 
-- Hợp đồng đầu vào và kết quả của Domain Service đã rõ.
-- Các quy tắc được viết thành bảng quyết định hoặc ví dụ Given-When-Then.
-- Dữ liệu test được tạo rõ ràng và có ý nghĩa nghiệp vụ.
-- Value Object và Entity thật được dùng khi phù hợp.
-- Clock được kiểm soát nếu quy tắc phụ thuộc thời gian.
-- Repository hoặc nguồn dữ liệu được thay bằng fake/stub trong unit test.
-- Test kiểm tra ngưỡng, thời điểm biên và các nhánh từ chối.
-- Lỗi kỹ thuật được phân biệt với kết quả nghiệp vụ.
-- Test không phụ thuộc thứ tự triển khai nội bộ không cần thiết.
-- Integration test xác minh adapter và truy vấn thật.
-- Concurrency được kiểm tra riêng nếu invariant có giới hạn dùng chung.
-- Test có thể chạy lặp lại với cùng kết quả.
+- The input and output contract of the Domain Service is clear.
+- Rules are written as a decision table or Given-When-Then examples.
+- Test data is constructed explicitly and carries business meaning.
+- Real Value Objects and Entities are used where appropriate.
+- `Clock` is controlled if rules depend on time.
+- Repositories or data sources are replaced by fakes/stubs in unit tests.
+- Tests cover thresholds, boundary timestamps, and rejection branches.
+- Technical errors are distinguished from business outcomes.
+- Tests do not depend unnecessarily on internal implementation ordering.
+- Integration tests verify real adapters and queries.
+- Concurrency is tested separately if invariants involve shared limits.
+- Tests run repeatably with identical outcomes.
 
-## 15. Bài tập thực hành: kiểm thử chính sách phí giao hàng
+## 15. Practice Exercise: Testing a Shipping Fee Policy
 
-Một nền tảng thương mại điện tử có Domain Service đánh giá phí giao hàng dựa trên:
+An e-commerce platform has a Domain Service evaluating shipping fees based on:
 
-- Khu vực giao hàng.
-- Khối lượng đơn.
-- Loại dịch vụ giao hàng.
-- Mức miễn phí theo giá trị đơn.
-- Thời gian nhận đơn.
+- Delivery zone.
+- Order weight.
+- Delivery service type.
+- Free-shipping threshold by order value.
+- Order cutoff time.
 
-Chính sách giả định:
+Hypothetical policy:
 
-- Đơn vượt mức giá trị quy định được miễn phí giao hàng tiêu chuẩn.
-- Khu vực ngoài vùng phục vụ bị từ chối.
-- Khối lượng vượt giới hạn của dịch vụ tiêu chuẩn phải chọn dịch vụ khác.
-- Mức phí thay đổi theo khu vực và loại dịch vụ.
-- Mốc thời gian chốt đơn ảnh hưởng đến ngày giao dự kiến.
+- Orders above the specified value qualify for free standard shipping.
+- Out-of-service zones are rejected.
+- Weight exceeding the standard service limit requires selecting another service.
+- Fee rates vary by zone and service type.
+- Order cutoff time affects the estimated delivery date.
 
-Hãy thực hiện:
+Carry out the following:
 
-1. Xác định hành vi nào thuộc Domain Service.
-2. Xác định dữ liệu nào là Value Object và dữ liệu nào cần tra cứu.
-3. Thiết kế interface cho bảng giá hoặc chính sách vùng giao hàng.
-4. Cố định Clock để kiểm thử thời điểm chốt đơn.
-5. Tạo fake cho bảng giá với các khu vực và mức phí định trước.
-6. Viết test cho đơn miễn phí, ngoài vùng phục vụ, vượt khối lượng và đúng ngưỡng.
-7. Tách integration test để xác minh adapter đọc bảng giá từ nguồn thật.
-8. Xác định trường hợp nào cần kiểm thử concurrency, nếu có giới hạn năng lực giao hàng theo khung giờ.
+1. Identify which behaviors belong to the Domain Service.
+2. Identify which data are Value Objects and which require lookup.
+3. Design an interface for rate tables or delivery zone policies.
+4. Fix `Clock` to test order cutoff timestamps.
+5. Create a fake for the rate table with predefined zones and rates.
+6. Write tests for free-shipping orders, out-of-service zones, overweight orders, and exact thresholds.
+7. Separate an integration test to verify the adapter reads rate tables from a real source.
+8. Identify which cases require concurrency testing if delivery capacity limits exist per time slot.
 
-### 15.1. Gợi ý tổ chức dữ liệu
+### 15.1. Suggested Data Organization
 
-| Dữ liệu | Cách kiểm soát trong unit test |
+| Data | How to Control in Unit Tests |
 |---|---|
-| Khu vực giao hàng | Tạo Value Object với mã khu vực cố định |
-| Khối lượng | Tạo Weight có đơn vị đo rõ |
-| Giá trị đơn | Tạo Money với currency xác định |
-| Loại dịch vụ | Dùng enum hoặc Value Object |
-| Bảng giá | Fake trả về mức phí định trước |
-| Thời gian nhận đơn | Clock.fixed |
-| Kết quả | So sánh phí, ngày giao hoặc lý do từ chối |
+| Delivery zone | Create a Value Object with a fixed zone code |
+| Weight | Create `Weight` with explicit unit of measure |
+| Order value | Create `Money` with specified currency |
+| Service type | Use an enum or Value Object |
+| Rate table | Fake returning predefined fees |
+| Order received time | `Clock.fixed` |
+| Result | Compare fee, delivery date, or rejection reason |
 
-Mục tiêu là mỗi test làm rõ một quy tắc. Không cần dựng database hoặc gọi nhà vận chuyển thật để kiểm tra phép quyết định miền.
+The goal is for each test to clarify one rule. There is no need to spin up a database or call a real carrier to verify domain decision logic.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử Domain Service hiệu quả bắt đầu từ việc xác định rõ hành vi và hợp đồng nghiệp vụ. Dữ liệu đầu vào nên là các đối tượng miền thật; phụ thuộc bên ngoài được thay bằng fake hoặc stub có thể điều khiển; thời gian được cố định bằng Clock; và các trường hợp biên được lấy trực tiếp từ bảng quyết định.
+Effective Domain Service testing begins with clearly defining business behavior and contracts. Input data should be real domain objects; external dependencies are replaced by controllable fakes or stubs; time is fixed with `Clock`; and boundary cases are derived directly from the decision table.
 
-Unit test giúp xác nhận quy tắc miền nhanh và ổn định. Integration test kiểm tra adapter, truy vấn và transaction thật. Những invariant có nguy cơ bị vi phạm do request đồng thời cần kiểm tra ở cấp lưu trữ hoặc tích hợp. Khi phân chia đúng các trách nhiệm này, Domain Service giữ được tính độc lập, dễ hiểu và có thể kiểm chứng mà không bị gắn chặt vào hạ tầng.
-
+Unit tests verify domain rules quickly and reliably. Integration tests verify adapters, queries, and real transactions. Invariants vulnerable to concurrent requests must be tested at the persistence or integration level. Separating these responsibilities keeps Domain Services independent, understandable, and verifiable without tight coupling to infrastructure.

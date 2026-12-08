@@ -1,95 +1,95 @@
-# Script compilation cache, giới hạn thực thi và bảo mật
+# Script Compilation Cache, Execution Limits, and Security
 
-## 1. Vì sao phải quản lý script?
+## 1. Why Must Scripts Be Managed?
 
-Trong module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, Elasticsearch hỗ trợ tìm kiếm toàn văn, Query DSL, relevance scoring, aggregation, vector search và tích hợp Java hoặc Spring Data Elasticsearch. Script bổ sung khả năng tính toán linh hoạt khi biểu thức nghiệp vụ không thể mô tả gọn bằng query hoặc aggregation có sẵn.
+In the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, Elasticsearch supports full-text search, Query DSL, relevance scoring, aggregations, vector search, and Java or Spring Data Elasticsearch integration. Scripts add flexible calculation capabilities when business expressions cannot be cleanly described using built-in queries or aggregations.
 
-Ví dụ:
+Examples:
 
-- Tính giá sau giảm giá từ hai field.
-- Tạo điểm xếp hạng dựa trên giá, tồn kho và mức ưu tiên.
-- Chuẩn hóa dữ liệu khi ingest.
-- Tạo runtime field để thử một công thức trước khi quyết định có index field đó hay không.
-- Cập nhật document theo điều kiện.
+- Computing discounted prices from two fields.
+- Building a ranking score based on price, stock, and priority.
+- Normalizing data during ingest.
+- Creating a runtime field to test a formula before deciding whether to index that field.
+- Conditionally updating documents.
 
-Elasticsearch thường dùng **Painless**, một ngôn ngữ script kiểu Java được thiết kế riêng cho Elastic Stack. Script được biên dịch thành bytecode JVM rồi chạy trong context cụ thể. Việc biên dịch có chi phí; việc thực thi cũng có chi phí riêng trên mỗi document hoặc mỗi lần xử lý.
+Elasticsearch generally uses **Painless**, a Java-like scripting language purpose-built for the Elastic Stack. Scripts are compiled to JVM bytecode and executed within a specific context. Compilation carries a cost; execution also incurs its own cost per document or invocation.
 
-Một ứng dụng có thể gây tải lớn nếu tạo ra hàng nghìn source script khác nhau, khiến cache liên tục eviction và script phải biên dịch lại. Script cũng có thể tốn CPU nếu chạy trên quá nhiều document, duyệt cấu trúc lớn hoặc dùng regular expression phức tạp. Vì vậy cần quản lý đồng thời:
+An application can generate heavy load if it produces thousands of distinct script sources, causing continuous cache evictions and script recompilations. Scripts can also consume heavy CPU if evaluated across too many documents, scanning large structures, or using complex regular expressions. Therefore, four areas must be managed together:
 
-1. **Compilation cache** — tái sử dụng kết quả biên dịch.
-2. **Compilation rate limit** — giới hạn tốc độ tạo script mới.
-3. **Execution cost** — giới hạn phạm vi document và độ phức tạp của logic.
-4. **Security** — giới hạn loại script, context, API và người có quyền gửi script.
+1. **Compilation cache** — reusing compilation results.
+2. **Compilation rate limit** — bounding the rate of new script compilations.
+3. **Execution cost** — limiting document scope and logic complexity.
+4. **Security** — restricting script types, contexts, APIs, and who is permitted to submit scripts.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt compile-time và runtime cost.
-- Giải thích script cache, cache eviction và compilation circuit breaker.
-- Dùng params để giữ source ổn định.
-- Chọn inline script hoặc stored script.
-- Theo dõi script compilation bằng Node Stats API.
-- Nhận biết giới hạn script size, compilation rate và regex complexity.
-- Hiểu Painless context, sandbox và allowlist.
-- Giới hạn script type/context và scripted metric aggregation.
-- Chọn giữa script query, runtime field và field được tính trước lúc ingest.
+- Distinguish compile-time cost from runtime cost.
+- Explain the script cache, cache evictions, and the compilation circuit breaker.
+- Use `params` to keep script sources stable.
+- Choose between inline scripts and stored scripts.
+- Monitor script compilations using the Node Stats API.
+- Identify limits on script size, compilation rate, and regex complexity.
+- Understand Painless contexts, the sandbox, and allowlists.
+- Restrict script types/contexts and scripted metric aggregations.
+- Choose among script queries, runtime fields, and fields precomputed at ingest.
 
-## 2. Vòng đời của một Painless script
+## 2. Lifecycle of a Painless Script
 
-### 2.1. Compile và execute là hai giai đoạn khác nhau
+### 2.1. Compilation and execution are separate stages
 
-Khi Elasticsearch nhận một source script chưa có trong cache:
+When Elasticsearch receives a script source not yet present in the cache:
 
-1. Xác định ngôn ngữ, source, options và context.
-2. Kiểm tra cú pháp, kiểu dữ liệu và các API được phép.
-3. Biên dịch source thành dạng thực thi trên JVM.
-4. Đưa compiled script vào script cache.
-5. Chạy script khi request cần tính toán.
+1. Identifies the language, source, options, and context.
+2. Validates syntax, data types, and permitted APIs.
+3. Compiles the source into a JVM-executable form.
+4. Stores the compiled script in the script cache.
+5. Executes the script when the request needs computation.
 
-Các request sau có thể lấy compiled script từ cache và bỏ qua bước biên dịch, miễn là chúng tham chiếu cùng một script tương thích và entry chưa bị eviction hoặc expire.
+Subsequent requests can retrieve the compiled script from the cache and skip compilation, provided they reference a compatible script and the entry has not been evicted or expired.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
-    A["Request chứa script"] --> B{"Compiled script có trong cache?"}
-    B -->|"Có"| E["Lấy compiled script"]
-    B -->|"Không"| C["Kiểm tra source, context và allowlist"]
+    A["Request containing script"] --> B{"Compiled script in cache?"}
+    B -->|"Yes"| E["Retrieve compiled script"]
+    B -->|"No"| C["Validate source, context, and allowlist"]
     C --> D["Compile"]
-    D --> F["Lưu vào cache"]
+    D --> F["Store in cache"]
     F --> E
-    E --> G["Execute trong context"]
-    G --> H["Trả kết quả"]
+    E --> G["Execute in context"]
+    G --> H["Return result"]
 ```
 
-**Compilation rate limit không phải execution timeout.** Rate limit kiểm soát số script mới được biên dịch trong một khoảng thời gian. Nó không giới hạn trực tiếp số document mà một script được chạy trên, số vòng lặp hay tổng CPU mà một query sử dụng.
+**Compilation rate limits are not execution timeouts.** Rate limits control how many new scripts are compiled within a time window. They do not directly cap how many documents a script runs on, loop iterations, or total CPU consumed by a query.
 
-### 2.2. Script cache hoạt động thế nào?
+### 2.2. How does the script cache work?
 
-Elasticsearch cache các compiled scripts theo mặc định. Cache giúp request không phải trả chi phí compile lặp lại. Mỗi node có thể phải compile script khi lần đầu node đó cần chạy script; không nên giả định một node compile là tất cả node khác đã có compiled entry.
+Elasticsearch caches compiled scripts by default. The cache spares requests from paying repeated compilation costs. Each node may need to compile a script the first time that node runs it; never assume one node compiling means all other nodes already hold the compiled entry.
 
-Hai setting chính:
+Two key settings:
 
-| Setting | Vai trò |
+| Setting | Role |
 | --- | --- |
-| **script.cache.max_size** | Số lượng compiled script tối đa được giữ trong cache. |
-| **script.cache.expire** | Thời gian một entry được giữ trước khi hết hạn. Mặc định không có time-based expiration. |
+| **`script.cache.max_size`** | Maximum number of compiled scripts retained in the cache. |
+| **`script.cache.expire`** | Duration an entry is kept before expiring. By default, there is no time-based expiration. |
 
-Nếu cache đầy, entry cũ có thể bị eviction để nhường chỗ cho script mới. Nếu một workload liên tục thay source, cache có thể churn: script vừa bị loại lại được yêu cầu và phải compile lại.
+If the cache fills up, older entries may be evicted to make room for new scripts. If a workload constantly changes sources, the cache can churn: recently evicted scripts are requested again and must be recompiled.
 
-Không nên tăng cache size ngay khi thấy compilation cao. Trước hết hãy kiểm tra source có thay đổi vì giá trị động được ghép vào chuỗi hay không. Nếu source đã ổn định mà eviction vẫn cao, mới đánh giá tăng **script.cache.max_size**.
+Do not immediately increase cache size upon seeing high compilations. First check whether sources vary because dynamic values are concatenated into strings. Only if sources are already stable yet evictions remain high should you evaluate increasing **`script.cache.max_size`**.
 
-Ví dụ cấu hình ở elasticsearch.yml:
+Example configuration in `elasticsearch.yml`:
 
 ```yaml
 script.cache.max_size: 300
 script.cache.expire: 30m
 ```
 
-Các giá trị trên chỉ minh họa cách cấu hình. Chọn kích thước cache và thời gian expire theo số lượng script được sử dụng đồng thời, bộ nhớ, tần suất truy cập và số context thực tế. Expire quá ngắn có thể làm script thường dùng phải compile lại.
+These values merely illustrate configuration syntax. Choose cache size and expiration based on the number of concurrently active scripts, memory, access frequency, and actual context count. Too short an expiration can force frequently used scripts to recompile.
 
-### 2.3. Source script ổn định là điều quan trọng
+### 2.3. Stable script sources are essential
 
-Hai request sau có cùng mục tiêu nhưng tạo ra hai source khác nhau:
+The following two requests share the same goal yet generate two distinct sources:
 
 ```json
 {
@@ -105,9 +105,9 @@ Hai request sau có cùng mục tiêu nhưng tạo ra hai source khác nhau:
 }
 ```
 
-Khi thay đổi con số trong source, Elasticsearch có thể xem đây là script khác và phải compile thêm.
+Changing a literal number inside the source causes Elasticsearch to treat them as different scripts and compile both.
 
-Hãy chuyển giá trị thay đổi thường xuyên sang params:
+Move frequently changing values to `params`:
 
 ```json
 {
@@ -129,17 +129,17 @@ Hãy chuyển giá trị thay đổi thường xuyên sang params:
 }
 ```
 
-Source giống nhau; chỉ parameter khác nhau. Elasticsearch có thể tái sử dụng compiled script. Đây là cách tối ưu quan trọng nhất khi ứng dụng gửi nhiều request với giá trị nghiệp vụ khác nhau.
+The source is identical; only the parameter differs. Elasticsearch can reuse the compiled script. This is the single most important optimization when an application sends many requests with varying business values.
 
-### 2.4. Không ghép input người dùng vào source
+### 2.4. Never concatenate user input into source
 
-Không xây dựng script bằng cách nối chuỗi từ dữ liệu request:
+Do not construct scripts by concatenating request data into strings:
 
 ```text
 source = "doc['price'].value > " + userSuppliedThreshold
 ```
 
-Cách này vừa tạo nhiều source khác nhau, vừa mở đường cho script injection nếu input không được kiểm soát. Dùng source cố định và truyền dữ liệu qua params:
+This creates numerous distinct sources and opens a path for script injection if input is unchecked. Use a fixed source and pass data through `params`:
 
 ```json
 {
@@ -153,13 +153,13 @@ Cách này vừa tạo nhiều source khác nhau, vừa mở đường cho scrip
 }
 ```
 
-Parameter hóa không làm cho mọi giá trị đều an toàn về nghiệp vụ. Ứng dụng vẫn cần kiểm tra kiểu, range và quyền truy cập của dữ liệu đầu vào.
+Parameterization does not automatically make every value safe for business logic. The application still must validate types, ranges, and access permissions on input data.
 
-## 3. Inline script và stored script
+## 3. Inline Scripts and Stored Scripts
 
-### 3.1. Inline script
+### 3.1. Inline scripts
 
-Inline script gửi source trong từng request:
+An inline script sends the source inside each request:
 
 ```http
 GET /products/_search
@@ -178,21 +178,21 @@ GET /products/_search
 }
 ```
 
-Ưu điểm:
+Advantages:
 
-- Dễ thử nghiệm và phát triển.
-- Không cần tạo stored script trước.
-- Source có thể được version cùng ứng dụng.
+- Easy to test and develop.
+- No need to create a stored script beforehand.
+- Source can be versioned alongside the application.
 
-Nhược điểm:
+Disadvantages:
 
-- Source được gửi trong request.
-- Client có thể tạo nhiều source khác nhau nếu không chuẩn hóa.
-- Cần quản lý quyền và giới hạn inline script phù hợp.
+- Source is sent in every request.
+- Clients can produce many differing sources if unstandardized.
+- Requires proper management of inline script permissions and limits.
 
-### 3.2. Stored script
+### 3.2. Stored scripts
 
-Stored script lưu source trong cluster state và được tham chiếu bằng ID:
+A stored script saves the source in cluster state and is referenced by ID:
 
 ```http
 PUT _scripts/price-floor-check-007
@@ -204,7 +204,7 @@ PUT _scripts/price-floor-check-007
 }
 ```
 
-Gọi stored script:
+Invoking the stored script:
 
 ```http
 GET /products/_search
@@ -222,7 +222,7 @@ GET /products/_search
 }
 ```
 
-Lấy và xóa stored script:
+Retrieving and deleting stored scripts:
 
 ```http
 GET _scripts/price-floor-check-007
@@ -230,35 +230,35 @@ GET _scripts/price-floor-check-007
 DELETE _scripts/price-floor-check-007
 ```
 
-Stored script hữu ích khi nhiều ứng dụng cần dùng chung logic hoặc muốn kiểm soát source tập trung. Nó cũng giảm kích thước request. Tuy nhiên, stored script **vẫn phải compile khi node cần chạy và chưa có compiled entry trong cache**; nó không loại bỏ runtime cost.
+Stored scripts are helpful when multiple applications share logic or when centralized source control is desired. They also reduce request size. However, stored scripts **still require compilation when a node needs to run them without a cached compiled entry**; they do not eliminate runtime cost.
 
-### 3.3. Stored script không thay thế parameter hóa
+### 3.3. Stored scripts do not replace parameterization
 
-Stored script vẫn nên nhận các giá trị biến động qua params. Không tạo một stored script riêng cho mỗi ngưỡng giá hoặc mỗi tenant nếu một source có thể phục vụ bằng parameter.
+Stored scripts should still receive varying values via `params`. Never create a separate stored script for each price threshold or tenant if a single parameterized source can serve them.
 
-Khi cập nhật stored script cùng ID, source mới sẽ cần được compile lại khi được sử dụng. Nên:
+When updating a stored script under the same ID, the new source will need to be compiled when used. Best practices:
 
-- Đặt ID có version hoặc quy trình rollout rõ ràng.
-- Review thay đổi source như thay đổi code ứng dụng.
-- Kiểm thử trước khi cập nhật script đang được nhiều dịch vụ dùng.
-- Ghi nhận owner và mục đích của từng stored script.
-- Xóa script cũ sau khi xác nhận không còn consumer.
+- Use versioned IDs or a clear rollout workflow.
+- Review source changes like application code changes.
+- Test before updating a script shared by multiple services.
+- Document the owner and purpose of each stored script.
+- Delete old scripts only after confirming zero remaining consumers.
 
-## 4. Compilation rate limit và circuit breaker
+## 4. Compilation Rate Limits and Circuit Breakers
 
-### 4.1. Giới hạn số script mới được compile
+### 4.1. Limiting new script compilations
 
-Elasticsearch có script compilation circuit breaker để hạn chế số lượng dynamic scripts mới được compile trong một khoảng thời gian.
+Elasticsearch includes a script compilation circuit breaker to restrict how many new dynamic scripts can compile within a given interval.
 
-Theo tài liệu hiện hành, setting chung:
+Per current documentation, the general setting is:
 
-| Setting | Giá trị mặc định | Ý nghĩa |
+| Setting | Default Value | Meaning |
 | --- | --- | --- |
-| **script.max_compilations_rate** | **150/5m** | Tối đa 150 dynamic script compilations trong 5 phút. |
+| **`script.max_compilations_rate`** | **`150/5m`** | Up to 150 dynamic script compilations within 5 minutes. |
 
-Setting này là dynamic và có thể cập nhật qua Cluster Update Settings API. Một số script context có thể có rate setting riêng; ingest context mặc định không bị giới hạn theo cùng cách với search contexts. Luôn kiểm tra setting và tài liệu theo version đang chạy.
+This setting is dynamic and can be updated via the Cluster Update Settings API. Certain script contexts may have separate rate settings; the ingest context is not rate-limited in the same way as search contexts by default. Always check settings and documentation for your running version.
 
-Ví dụ nâng giới hạn:
+Example raising the limit:
 
 ```http
 PUT /_cluster/settings
@@ -269,11 +269,11 @@ PUT /_cluster/settings
 }
 ```
 
-Không nên tăng rate limit để che giấu source churn. Nếu client tạo source mới cho từng request, tăng giới hạn có thể chỉ khiến node dành nhiều CPU hơn cho compile và gây spike.
+Do not raise the rate limit to mask source churn. If clients generate a new source on every request, raising the limit may simply cause nodes to spend more CPU compiling and trigger spikes.
 
-### 4.2. Lỗi compilation limit
+### 4.2. Compilation limit errors
 
-Khi vượt giới hạn, Elasticsearch có thể trả lỗi dạng:
+When exceeding the limit, Elasticsearch may return an error such as:
 
 ```json
 {
@@ -285,61 +285,61 @@ Khi vượt giới hạn, Elasticsearch có thể trả lỗi dạng:
 }
 ```
 
-Thông báo thực tế phụ thuộc version và context. Hướng xử lý:
+Actual messages vary by version and context. Troubleshooting steps:
 
-1. Tìm script source có thay đổi theo giá trị request.
-2. Chuyển giá trị biến động sang params.
-3. Dùng stored script cho logic dùng chung nếu phù hợp.
-4. Kiểm tra cache eviction và compilation history.
-5. Tăng cache size nếu cache thực sự thiếu chỗ.
-6. Chỉ điều chỉnh compilation rate sau khi đã đo và xử lý nguyên nhân.
+1. Identify script sources that change based on request values.
+2. Move varying values into `params`.
+3. Use stored scripts for shared logic where appropriate.
+4. Check cache evictions and compilation history.
+5. Increase cache size if the cache is genuinely too small.
+6. Adjust the compilation rate only after measuring and addressing the root cause.
 
-### 4.3. Theo dõi compilation và cache eviction
+### 4.3. Monitoring compilations and cache evictions
 
-Dùng Nodes Stats API:
+Use the Nodes Stats API:
 
 ```http
 GET /_nodes/stats/script
 ```
 
-Các metric đáng chú ý:
+Metrics to watch:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **script.compilations** | Tổng số inline script compilations trên node. |
-| **script.compilations_history** | Số compilation trong các khoảng lịch sử gần đây như 5m, 15m, 24h. |
-| **script.cache_evictions** | Tổng số entry bị đẩy khỏi script cache. |
-| **script.cache_evictions_history** | Số cache eviction trong các khoảng lịch sử gần đây. |
-| **script.compilation_limit_triggered** | Số lần compilation limit được kích hoạt. |
-| **script.contexts** | Thống kê compilation, eviction và limit theo từng context. |
+| **`script.compilations`** | Total inline script compilations on the node. |
+| **`script.compilations_history`** | Compilations across recent intervals such as `5m`, `15m`, `24h`. |
+| **`script.cache_evictions`** | Total entries evicted from the script cache. |
+| **`script.cache_evictions_history`** | Cache evictions across recent intervals. |
+| **`script.compilation_limit_triggered`** | Number of times the compilation limit was triggered. |
+| **`script.contexts`** | Compilation, eviction, and limit statistics broken down by context. |
 
-Đọc xu hướng theo thời gian, không chỉ nhìn một giá trị tổng:
+Read trends over time rather than a single cumulative total:
 
-- Compilation tăng nhanh nhưng eviction thấp: có thể workload tạo nhiều script mới, hoặc cache đủ lớn nhưng source thay đổi liên tục.
-- Eviction và compilation cùng tăng: cache có thể quá nhỏ so với tập script được dùng đồng thời.
-- compilation_limit_triggered tăng: request đang chạm compilation rate limit.
-- Một context có số liệu bất thường: tìm workload thuộc context đó thay vì tăng giới hạn cho toàn cluster ngay lập tức.
+- Rapidly rising compilations with low evictions: workload may be generating many new scripts, or cache is large enough while sources change constantly.
+- Both evictions and compilations rising: cache may be too small for the active set of concurrent scripts.
+- `compilation_limit_triggered` increasing: requests are hitting the compilation rate limit.
+- One context showing abnormal metrics: locate the workload in that context rather than immediately raising cluster-wide limits.
 
-### 4.4. Giới hạn kích thước source
+### 4.4. Source size limits
 
-Tài liệu hiện hành nêu kích thước script mặc định bị giới hạn ở 65.535 bytes. Có thể tăng soft limit bằng **script.max_size_in_bytes**, nhưng script quá lớn thường khó kiểm thử, review và bảo trì.
+Current documentation specifies a default script size limit of 65,535 bytes. The soft limit can be raised via **`script.max_size_in_bytes`**, though overly large scripts are hard to test, review, and maintain.
 
-Trước khi tăng giới hạn:
+Before raising the limit:
 
-- Tách logic thành những phần nhỏ hơn nếu có thể.
-- Loại bỏ code trùng lặp.
-- Đưa dữ liệu cấu hình sang params.
-- Cân nhắc tính trước dữ liệu hoặc dùng native script engine cho trường hợp chuyên biệt.
+- Split logic into smaller pieces if possible.
+- Eliminate duplicate code.
+- Move configuration data to `params`.
+- Consider precomputing data or using a native script engine for specialized cases.
 
-Đừng nhầm **script.max_size_in_bytes** với **script.cache.max_size**: một setting giới hạn kích thước source, setting kia điều khiển số compiled entry được giữ trong cache.
+Do not confuse **`script.max_size_in_bytes`** with **`script.cache.max_size`**: one caps source size, while the other controls how many compiled entries the cache retains.
 
-## 5. Giới hạn chi phí thực thi
+## 5. Limiting Execution Cost
 
-### 5.1. Compilation cache không làm script chạy miễn phí
+### 5.1. Compilation cache does not make scripts free to run
 
-Cache chỉ loại bỏ phần lớn chi phí compile lặp lại. Mỗi lần script được thực thi, Elasticsearch vẫn phải chạy logic trên dữ liệu của request.
+The cache only eliminates most repeated compilation costs. Each time a script executes, Elasticsearch must still run the logic over request data.
 
-Ví dụ script query kiểm tra điều kiện trên mỗi document ứng viên:
+Example script query checking a condition on each candidate document:
 
 ```http
 GET /products/_search
@@ -369,32 +369,32 @@ GET /products/_search
 }
 ```
 
-Điều kiện category giúp thu hẹp tập document trước khi đánh giá script. Script query vẫn là truy vấn tốn kém vì logic tùy chỉnh phải được đánh giá trên các document ứng viên.
+The `category` filter narrows the document set before evaluating the script. A script query remains an expensive query because custom logic must evaluate candidate documents.
 
 ### 5.2. search.allow_expensive_queries
 
-Nếu **search.allow_expensive_queries** được đặt thành false, script query không được thực thi. Điều này giúp quản trị viên ngăn các loại truy vấn tốn kém trong cluster, nhưng có thể ảnh hưởng ứng dụng đang dựa vào script query.
+If **`search.allow_expensive_queries`** is set to `false`, script queries will not execute. This helps administrators prevent expensive query types on a cluster, though it may impact applications relying on script queries.
 
-Trước khi thay đổi setting:
+Before modifying this setting:
 
-- Kiểm kê các query và dashboard đang dùng script.
-- Kiểm tra cả runtime fields, script sort, script score và các query tốn kém khác.
-- Thử trong môi trường staging.
-- Cung cấp đường thay thế bằng field được index hoặc query có cấu trúc khi cần.
+- Inventory queries and dashboards using scripts.
+- Check runtime fields, script sorts, script scores, and other expensive queries.
+- Test in a staging environment.
+- Provide alternatives using indexed fields or structured queries where needed.
 
-Setting này không phải giới hạn CPU cho từng script. Nó là một chính sách cho phép/chặn một số loại truy vấn.
+This setting is not a per-script CPU quota. It is a policy toggle allowing or blocking specific expensive query types.
 
-### 5.3. Dùng doc values thay vì đọc _source khi phù hợp
+### 5.3. Use doc values instead of reading _source when appropriate
 
-Trong search, aggregation và sort contexts, doc thường đọc field qua doc values. Đây là cách truy cập hiệu quả cho field đã được mapping phù hợp:
+In search, aggregation, and sort contexts, `doc` normally reads fields via doc values. This is an efficient access path for properly mapped fields:
 
 ```text
 doc['price'].value
 ```
 
-Một số context cho phép truy cập _source, nhưng đọc toàn bộ JSON source có thể tốn chi phí hơn việc lấy một field từ doc values. Hãy chọn API dữ liệu đúng với context và chỉ đọc field cần thiết.
+Some contexts allow accessing `_source`, but reading the entire JSON source can be costlier than fetching one field from doc values. Pick the data API matching the context and read only necessary fields.
 
-Kiểm tra field có giá trị trước khi truy cập:
+Verify a field has a value before accessing it:
 
 ```text
 if (doc['price'].size() == 0) {
@@ -403,114 +403,114 @@ if (doc['price'].size() == 0) {
 return doc['price'].value >= params.min_price;
 ```
 
-Trong runtime field context, phải dùng emit(...) để phát giá trị; không dùng return theo kiểu script query.
+In the runtime field context, `emit(...)` must be used to emit values; do not use `return` as in a script query.
 
-### 5.4. Runtime field và materialized field
+### 5.4. Runtime fields vs. materialized fields
 
-Runtime field tính giá trị khi query cần đến field. Nó hữu ích để thử schema, bổ sung logic tạm thời hoặc tránh reindex trong giai đoạn khám phá.
+A runtime field computes values when a query needs that field. It is helpful for testing schemas, adding temporary logic, or avoiding reindexing during exploration.
 
-Nhưng nếu một công thức được dùng thường xuyên trong filter, sort hoặc aggregation trên tập dữ liệu lớn, tính trước giá trị lúc ingest và index thành field thật có thể nhanh hơn. Đổi lại, ingest sẽ tốn thêm CPU và dung lượng.
+However, if a formula is used frequently in filters, sorting, or aggregations over large datasets, precomputing the value at ingest and indexing it as a real field can be faster. In return, ingest consumes extra CPU and storage.
 
-| Cách làm | Chi phí chính | Khi phù hợp |
+| Approach | Primary Cost | When Appropriate |
 | --- | --- | --- |
-| Runtime field | Tính lại khi query cần field | Thử nghiệm, logic thay đổi, tần suất query thấp |
-| Script query | Chạy logic trên document ứng viên | Điều kiện đặc thù, tập ứng viên nhỏ |
-| Ingest script + indexed field | Tính lúc ghi, lưu kết quả | Công thức ổn định và được query thường xuyên |
+| Runtime field | Recomputed when query needs the field | Experimentation, changing logic, low query frequency |
+| Script query | Runs logic on candidate documents | Special conditions, small candidate sets |
+| Ingest script + indexed field | Computed on write, persists result | Stable formula queried frequently |
 
-Ví dụ tính total_score từ hai field ở ingest giúp search sort trực tiếp trên field đã index, thay vì chạy script sort trên mỗi query. Nếu nguồn dữ liệu thay đổi, phải cập nhật lại giá trị dẫn xuất để tránh stale data.
+For example, computing `total_score` from two fields at ingest lets search sort directly on the indexed field instead of running a script sort on every query. If source data changes, derived values must be updated to prevent stale data.
 
-### 5.5. Regular expression trong Painless
+### 5.5. Regular expressions in Painless
 
-Regular expression có thể tiêu tốn nhiều CPU và stack depth, đặc biệt với pattern phức tạp hoặc input dài. Elasticsearch có regex circuit breaker riêng.
+Regular expressions can consume heavy CPU and stack depth, especially with complex patterns or long inputs. Elasticsearch includes a dedicated regex circuit breaker.
 
-Setting **script.painless.regex.enabled**:
+Setting **`script.painless.regex.enabled`**:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 | --- | --- |
-| **limited** (mặc định) | Cho phép regex nhưng giới hạn độ phức tạp bằng **script.painless.regex.limit-factor**. |
-| **true** | Cho phép regex không giới hạn độ phức tạp; vô hiệu regex circuit breaker. |
-| **false** | Tắt regex trong Painless. |
+| **`limited`** (default) | Permits regexes while bounding complexity via **`script.painless.regex.limit-factor`**. |
+| **`true`** | Permits unbounded regex complexity; disables the regex circuit breaker. |
+| **`false`** | Disables regexes in Painless. |
 
-**script.painless.regex.limit-factor** giới hạn số ký tự mà regex được phép xem xét, dựa trên độ dài input nhân với factor cấu hình. Chỉ có tác dụng khi regex setting là limited.
+**`script.painless.regex.limit-factor`** bounds how many characters a regex may inspect based on input length multiplied by the configured factor. It takes effect only when the regex setting is `limited`.
 
-Ví dụ cấu hình an toàn:
+Example safe configuration:
 
 ```yaml
 script.painless.regex.enabled: limited
 ```
 
-Không bật true chỉ để một pattern phức tạp chạy qua. Ưu tiên pattern đơn giản, giới hạn độ dài input và xử lý chuỗi bằng thao tác thông thường nếu regex không thực sự cần thiết.
+Do not set `true` just to let one complex pattern pass. Prefer simpler patterns, cap input lengths, and use standard string operations when regexes are not truly required.
 
-## 6. Painless context và sandbox
+## 6. Painless Contexts and Sandbox
 
-### 6.1. Context quyết định script được làm gì
+### 6.1. Context determines what a script can do
 
-Painless không có một bộ biến và API giống nhau ở mọi nơi. Mỗi context xác định:
+Painless does not expose the same set of variables and APIs everywhere. Each context defines:
 
-- Biến đầu vào như doc, ctx, _source, params.
-- Các class/method được phép gọi.
-- Kiểu dữ liệu mà script phải trả về hoặc phát ra.
-- Quyền đọc hoặc sửa document.
+- Input variables such as `doc`, `ctx`, `_source`, `params`.
+- Permitted classes and methods.
+- The data type the script must return or emit.
+- Read or write permissions on documents.
 
-Một số context thường gặp:
+Common contexts:
 
-| Context | Mục đích | Biến/đầu ra thường gặp |
+| Context | Purpose | Common Variables / Output |
 | --- | --- | --- |
-| Score | Tính điểm tìm kiếm | doc, params, trả score dạng số |
-| Filter | Điều kiện match tùy chỉnh | doc, params, trả boolean |
-| Sort | Giá trị sort động | doc, params, trả giá trị phù hợp |
-| Field/runtime field | Tạo giá trị field lúc query | doc, params, gọi emit(...) |
-| Ingest | Biến đổi document trước index | ctx, params, sửa ctx |
-| Update | Cập nhật document | ctx, params, sửa ctx |
-| Reindex | Chuyển đổi document khi reindex | ctx, params |
-| Aggregation | Tính toán trong aggregation | Biến phụ thuộc aggregation context |
+| Score | Compute search scores | `doc`, `params`, returns numeric score |
+| Filter | Custom match condition | `doc`, `params`, returns boolean |
+| Sort | Dynamic sort key | `doc`, `params`, returns matching sort value |
+| Field / runtime field | Produce field values at query time | `doc`, `params`, calls `emit(...)` |
+| Ingest | Transform document before indexing | `ctx`, `params`, mutates `ctx` |
+| Update | Update documents | `ctx`, `params`, mutates `ctx` |
+| Reindex | Transform documents during reindex | `ctx`, `params` |
+| Aggregation | Calculations inside aggregations | Variables depend on aggregation context |
 
-Không copy script từ ingest sang runtime field mà chỉ thay tên field. Ingest thường thao tác trên ctx; search context thường đọc doc values; runtime field cần emit.
+Never copy an ingest script into a runtime field and merely rename fields. Ingest typically operates on `ctx`; search contexts typically read doc values; runtime fields require `emit`.
 
-### 6.2. Painless sandbox và allowlist
+### 6.2. Painless sandbox and allowlist
 
-Painless được thiết kế để chạy trong sandbox với fine-grained allowlists. Chỉ các class, method và thao tác được phê duyệt mới có thể dùng. Script không được truy cập tùy ý file system, network hoặc tài nguyên hệ điều hành để chạy lệnh bên ngoài.
+Painless is designed to run in a sandbox with fine-grained allowlists. Only approved classes, methods, and operations may be used. Scripts cannot arbitrarily access the filesystem, network, or OS resources to run external commands.
 
-Đây là lớp bảo vệ ở runtime, nhưng không thay thế phân quyền Elasticsearch. Người dùng vẫn phải được kiểm soát quyền tạo stored script, gửi inline script, truy vấn index và sử dụng context tương ứng.
+This is a runtime protection layer, not a substitute for Elasticsearch authorization. Users must still be restricted on who can create stored scripts, submit inline scripts, query indices, and use specific contexts.
 
-### 6.3. Giới hạn script type
+### 6.3. Restricting script types
 
-Elasticsearch hỗ trợ hai loại script:
+Elasticsearch supports two script types:
 
-- **inline**: source được gửi trực tiếp trong request.
-- **stored**: source được lưu trong cluster và gọi bằng ID.
+- **`inline`**: source sent directly in the request.
+- **`stored`**: source stored on the cluster and invoked by ID.
 
-Setting **script.allowed_types** có thể giới hạn loại được phép:
+The **`script.allowed_types`** setting restricts allowed types:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| **inline** | Chỉ cho phép inline scripts. |
-| **stored** | Chỉ cho phép stored scripts. |
-| **none** | Không cho phép script type nào. |
+| **`inline`** | Allows only inline scripts. |
+| **`stored`** | Allows only stored scripts. |
+| **`none`** | Disallows all script types. |
 
-Mặc định Elasticsearch cho phép cả inline và stored. Một số tính năng Kibana cần inline scripts; không đặt stored hoặc none nếu chưa kiểm tra tác động đến Kibana và các ứng dụng hiện có.
+By default, Elasticsearch allows both inline and stored scripts. Some Kibana features require inline scripts; do not set `stored` or `none` without verifying impacts on Kibana and existing applications.
 
-Ví dụ cấu hình chỉ cho phép stored scripts:
+Example configuration allowing only stored scripts:
 
 ```yaml
 script.allowed_types: stored
 ```
 
-Đây là chính sách mẫu cho deployment đã chuẩn hóa toàn bộ script thành stored scripts. Hãy xác nhận mọi client cần thiết trước khi áp dụng.
+This is a sample policy for deployments that have standardized all scripts into stored scripts. Confirm all required clients before applying.
 
-### 6.4. Giới hạn context
+### 6.4. Restricting contexts
 
-**script.allowed_contexts** cho phép chỉ định những context được chạy. Mặc định mọi context đều được phép. Ví dụ chỉ cho phép score và update:
+**`script.allowed_contexts`** specifies which contexts are permitted to run. By default, all contexts are allowed. For example, allowing only `score` and `update`:
 
 ```yaml
 script.allowed_contexts: score, update
 ```
 
-Có thể đặt none để chặn tất cả context, nhưng khi đó các tính năng cần script sẽ không hoạt động. Danh sách context hợp lệ và tên context cần được kiểm tra theo version Elasticsearch đang chạy.
+Setting `none` blocks all contexts, which disables script-dependent features. Verify valid context lists and names against your running Elasticsearch version.
 
-### 6.5. Giới hạn scripted metric aggregation
+### 6.5. Restricting scripted metric aggregations
 
-Scripted metric aggregation có thể chạy logic nặng và xử lý nhiều trạng thái trung gian. Elasticsearch hỗ trợ allowlist riêng:
+Scripted metric aggregations can execute heavy logic and manage large intermediate states. Elasticsearch supports a dedicated allowlist:
 
 ```yaml
 search.aggs.only_allowed_metric_scripts: true
@@ -520,45 +520,45 @@ search.aggs.allowed_stored_metric_scripts:
   - approved-metric-v2
 ```
 
-Ví dụ trên chỉ cho phép hai stored scripts được duyệt trong scripted metric aggregation và không cho inline metric scripts. Đây là chính sách cấu hình, không phải REST API body. Hãy xác minh tên script và danh sách được phép trước khi triển khai.
+This example permits only two approved stored scripts in scripted metric aggregations and blocks inline metric scripts. This is a cluster configuration policy, not a REST API body. Verify script names and allowlists prior to deployment.
 
-## 7. Bảo mật script trong ứng dụng
+## 7. Script Security in Applications
 
-### 7.1. Nguyên tắc least privilege
+### 7.1. Principle of least privilege
 
-- Chỉ cấp quyền tạo/cập nhật/xóa stored scripts cho service account hoặc nhóm quản trị cần thiết.
-- Giới hạn user/API key chạy script trong index và context cần dùng.
-- Không cấp quyền ghi script cho tài khoản chỉ cần search.
-- Kiểm soát ai có thể cập nhật script ID đang được production sử dụng.
-- Theo dõi thay đổi script như thay đổi mã nguồn: review, version, audit và rollback.
+- Grant create/update/delete permissions on stored scripts only to required service accounts or admin groups.
+- Restrict users/API keys running scripts to required indices and contexts.
+- Do not grant script-write permissions to accounts that only need search.
+- Control who can update script IDs actively used in production.
+- Track script changes like source code changes: review, version, audit, and rollback.
 
-### 7.2. Không đưa dữ liệu người dùng vào source
+### 7.2. Never pass user data into source
 
-Source script phải là logic được kiểm soát. Dữ liệu thay đổi theo request phải nằm trong params.
+Script sources must be controlled logic. Request-varying data must reside in `params`.
 
-Không dùng chuỗi input để ghép thành biểu thức Painless. Cách đó tạo source mới, tăng compilation và có nguy cơ injection. Parameter hóa cũng giúp tách rõ logic ứng dụng khỏi dữ liệu.
+Never concatenate user input strings into Painless expressions. Doing so creates new sources, increases compilations, and introduces injection risks. Parameterization also cleanly separates application logic from data.
 
 ### 7.3. Validate parameters
 
-Ngay cả khi source an toàn, parameter vẫn có thể làm query quá rộng hoặc tốn tài nguyên:
+Even with a safe source, parameters can still make a query overly broad or resource-intensive:
 
-- Giới hạn threshold, multiplier và số lượng phần tử đầu vào.
-- Kiểm tra kiểu số, tránh NaN/Infinity và giá trị ngoài range.
-- Giới hạn chuỗi đầu vào nếu script dùng regex hoặc xử lý text.
-- Không cho client tùy ý chọn field name, context hoặc stored script ID nếu chưa kiểm tra quyền.
-- Không để client cung cấp script source trong API công khai.
+- Bound thresholds, multipliers, and input collection sizes.
+- Validate numeric types, rejecting `NaN`/`Infinity` and out-of-range values.
+- Cap input string lengths if scripts use regexes or text processing.
+- Do not let clients arbitrarily choose field names, contexts, or stored script IDs without authorization checks.
+- Do not allow clients to supply script sources in public APIs.
 
-### 7.4. Không xem stored script là mã đáng tin tuyệt đối
+### 7.4. Never treat stored scripts as unconditionally trusted code
 
-Stored script giúp quản lý source tập trung, nhưng nội dung của nó vẫn là mã sẽ chạy trong cluster. Chỉ người có quyền phù hợp mới được cập nhật. Cần review source, test hiệu năng, kiểm tra context và theo dõi version.
+Stored scripts centralize source management, yet their contents remain code executing on the cluster. Only authorized roles should update them. Review sources, test performance, verify contexts, and track versions.
 
-Painless sandbox giới hạn những thao tác mà script có thể thực hiện; nó không ngăn một script hợp lệ nhưng viết kém làm tiêu tốn CPU trên hàng triệu document.
+The Painless sandbox restricts which operations a script can perform; it does not stop a valid yet poorly written script from consuming heavy CPU across millions of documents.
 
-## 8. Thực hành REST API: cache, parameters, stored scripts và runtime field
+## 8. REST API Hands-On: Cache, Parameters, Stored Scripts, and Runtime Fields
 
-Bài lab dùng index riêng **lab_scripting_runtime_007**. Chạy request HEAD trước; chỉ tạo index nếu tên chưa tồn tại. Nếu tên đã được dùng, chọn tên khác và thay nhất quán trong mọi request. Các thao tác tạo/xóa chỉ dành cho môi trường học tập.
+This lab uses a dedicated index **`lab_scripting_runtime_007`**. Run the `HEAD` request first; create the index only if that name does not exist yet. If already taken, pick another name and substitute it consistently across all requests. Create/delete operations are solely for learning environments.
 
-### Bước 1 — Kiểm tra cluster và index
+### Step 1 — Check cluster and index
 
 ```http
 GET /
@@ -566,11 +566,11 @@ GET /_nodes/stats/script
 HEAD /lab_scripting_runtime_007
 ```
 
-Ghi lại version Elasticsearch, số compilation, cache eviction và compilation limit trước khi chạy lab. Nếu index đã tồn tại, không ghi đè; chọn tên lab mới.
+Record the Elasticsearch version, compilation counts, cache evictions, and compilation limits before running the lab. If the index already exists, do not overwrite it; pick a new lab name.
 
-### Bước 2 — Tạo index và dữ liệu mẫu
+### Step 2 — Create index and sample data
 
-Nếu index chưa tồn tại:
+If the index does not exist yet:
 
 ```http
 PUT /lab_scripting_runtime_007
@@ -600,7 +600,7 @@ PUT /lab_scripting_runtime_007
 }
 ```
 
-Index ba sản phẩm:
+Index three products:
 
 ```http
 PUT /lab_scripting_runtime_007/_doc/p-001?refresh=wait_for
@@ -634,9 +634,9 @@ PUT /lab_scripting_runtime_007/_doc/p-003?refresh=wait_for
 }
 ```
 
-### Bước 3 — Chạy cùng source với các params khác nhau
+### Step 3 — Run the same source with different params
 
-Request thứ nhất:
+First request:
 
 ```http
 GET /lab_scripting_runtime_007/_search
@@ -655,7 +655,7 @@ GET /lab_scripting_runtime_007/_search
 }
 ```
 
-Request thứ hai giữ nguyên source, chỉ đổi parameter:
+The second request keeps the source unchanged and alters only the parameter:
 
 ```http
 GET /lab_scripting_runtime_007/_search
@@ -674,9 +674,9 @@ GET /lab_scripting_runtime_007/_search
 }
 ```
 
-Hai request dùng cùng source nên có thể tái sử dụng compiled script. Kết quả khác nhau vì threshold khác nhau. So sánh với cách nối min_price trực tiếp vào source để hiểu vì sao source churn làm tăng compilation.
+Both requests share the same source and can reuse the compiled script. Results differ because thresholds differ. Contrast this with embedding `min_price` directly into `source` to see why source churn increases compilations.
 
-### Bước 4 — Tạo stored script
+### Step 4 — Create a stored script
 
 ```http
 PUT _scripts/lab-price-floor-007
@@ -688,7 +688,7 @@ PUT _scripts/lab-price-floor-007
 }
 ```
 
-Dùng stored script:
+Use the stored script:
 
 ```http
 GET /lab_scripting_runtime_007/_search
@@ -706,11 +706,11 @@ GET /lab_scripting_runtime_007/_search
 }
 ```
 
-Thử đổi parameter một lần nữa mà không cập nhật stored script. Source vẫn ổn định, còn logic có thể tái sử dụng từ nhiều client.
+Try changing the parameter again without updating the stored script. The source stays stable while the logic can be reused by multiple clients.
 
-### Bước 5 — Tạo runtime field
+### Step 5 — Create a runtime field
 
-Tính giá sau giảm giá mà không thay đổi mapping/index data:
+Compute discounted price without altering mappings or index data:
 
 ```http
 GET /lab_scripting_runtime_007/_search
@@ -736,11 +736,11 @@ GET /lab_scripting_runtime_007/_search
 }
 ```
 
-Runtime field được tính khi query cần đến nó. Dùng cách này để thử logic và kiểm tra kết quả. Nếu công thức trở thành điều kiện filter/sort thường xuyên trên index lớn, cân nhắc tính trước effective_price trong ingest pipeline và index thành field thật.
+The runtime field is evaluated when the query needs it. Use this approach to test logic and inspect results. If the formula becomes a frequent filter/sort condition on a large index, consider precomputing `effective_price` in an ingest pipeline and indexing it as a real field.
 
-### Bước 6 — Thử script processor với params
+### Step 6 — Test a script processor with params
 
-Tạo pipeline tính giá đã giảm:
+Create a pipeline computing discounted price:
 
 ```http
 PUT _ingest/pipeline/lab-effective-price-007
@@ -758,7 +758,7 @@ PUT _ingest/pipeline/lab-effective-price-007
 }
 ```
 
-Mô phỏng pipeline:
+Simulate the pipeline:
 
 ```http
 POST _ingest/pipeline/lab-effective-price-007/_simulate
@@ -775,30 +775,30 @@ POST _ingest/pipeline/lab-effective-price-007/_simulate
 }
 ```
 
-Kết quả dự kiến có effective_price bằng 160. Script processor chạy trong ingest context và dùng ctx để đọc/sửa document.
+Expected output has `effective_price` equal to `160`. The script processor executes in the ingest context and uses `ctx` to read/modify the document.
 
-### Bước 7 — Theo dõi cache sau khi chạy
+### Step 7 — Monitor cache after running
 
 ```http
 GET /_nodes/stats/script
 ```
 
-So sánh compilations, cache_evictions, compilation_limit_triggered và các số liệu theo context với kết quả ở bước 1. Lab nhỏ có thể không tạo đủ tải để nhìn thấy thay đổi lớn; mục tiêu là biết vị trí metric và cách đọc.
+Compare `compilations`, `cache_evictions`, `compilation_limit_triggered`, and per-context metrics with Step 1's baseline. A small lab may not generate enough load to show dramatic changes; the goal is knowing where the metrics live and how to interpret them.
 
-### Bước 8 — Kiểm tra policy security
+### Step 8 — Verify security policies
 
-Đọc cấu hình trên các node hoặc kiểm tra deployment settings để xác nhận:
+Check node configurations or deployment settings to confirm:
 
-- script.allowed_types
-- script.allowed_contexts
-- script.painless.regex.enabled
-- search.aggs.only_allowed_metric_scripts
+- `script.allowed_types`
+- `script.allowed_contexts`
+- `script.painless.regex.enabled`
+- `search.aggs.only_allowed_metric_scripts`
 
-Không thay đổi cấu hình production trong lab. Nếu thử policy, dùng cluster thử nghiệm và kiểm tra ảnh hưởng đến Kibana, ingest pipeline và ứng dụng.
+Never alter production settings during a lab. When testing policies, use a test cluster and evaluate effects on Kibana, ingest pipelines, and applications.
 
-### Bước 9 — Dọn lab
+### Step 9 — Clean up the lab
 
-Chỉ xóa sau khi xác nhận đúng tài nguyên thực hành:
+Delete only after confirming these are the exact practice resources:
 
 ```http
 DELETE /lab_scripting_runtime_007
@@ -806,75 +806,75 @@ DELETE _ingest/pipeline/lab-effective-price-007
 DELETE _scripts/lab-price-floor-007
 ```
 
-Không xóa stored scripts, pipeline hoặc index dùng chung của ứng dụng khác; không dùng wildcard và không xóa data directory/Docker volume.
+Never delete stored scripts, pipelines, or indices shared by other applications; never use wildcards and never delete data directories or Docker volumes.
 
-## 9. Những lỗi thường gặp
+## 9. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Too many dynamic script compilations | Nhiều source khác nhau được compile trong thời gian ngắn | Parameter hóa, chuẩn hóa source và kiểm tra cache eviction trước khi tăng rate. |
-| Compilation tăng liên tục | Source chứa giá trị động hoặc nhiều script variant | Chuyển giá trị sang params; gom logic dùng chung. |
-| Cache eviction cao | Cache không đủ giữ các script được dùng đồng thời hoặc source churn | Đo số script hoạt động, tăng script.cache.max_size có kiểm soát. |
-| Script thường xuyên compile lại | script.cache.expire quá ngắn hoặc node eviction | Kiểm tra expire, cache size và Nodes Stats. |
-| Stored script vẫn có compilation | Node chưa có compiled entry hoặc source vừa cập nhật | Stored script không bỏ qua compile; theo dõi cache trên từng node. |
-| Script query chậm | Script chạy trên nhiều document ứng viên | Thêm filter có thể tận dụng index, thu hẹp query và cân nhắc field tính trước. |
-| Script query bị từ chối | search.allow_expensive_queries đang false | Xác nhận policy; thay bằng indexed field hoặc query phù hợp. |
-| Không truy cập được doc/ctx | Dùng sai Painless context | Kiểm tra biến và kiểu trả về được context cung cấp. |
-| Runtime field không trả kết quả | Quên gọi emit hoặc field không có giá trị | Kiểm tra doc[field].size() và gọi emit trong runtime field context. |
-| Dynamic method/field hoặc allowlist error | Dùng class/method không được Painless cho phép | Chọn API trong allowlist và dùng biến/context được hỗ trợ. |
-| Regex bị circuit breaker | Pattern hoặc input vượt complexity limit | Đơn giản hóa regex, giới hạn input, giữ setting limited. |
-| Script source quá lớn | Source vượt soft size limit | Refactor, chia logic hoặc cân nhắc native script engine. |
-| Kibana lỗi sau khi giới hạn script type | Inline scripts bị chặn | Kiểm tra tính năng Kibana; chỉ giới hạn loại script sau khi kiểm thử. |
-| Scripted metric bị từ chối | Script không nằm trong allowlist metric | Cập nhật allowlist sau review hoặc dùng aggregation có sẵn. |
+| Too many dynamic script compilations | Many distinct sources compiled in a short window | Parameterize, standardize sources, and check cache evictions before raising rates. |
+| Compilations rising continuously | Source contains dynamic values or many script variants | Move values to `params`; consolidate shared logic. |
+| High cache evictions | Cache too small for concurrently used scripts, or source churn | Measure active script count, raise `script.cache.max_size` thoughtfully. |
+| Scripts recompile frequently | `script.cache.expire` too short or node evictions | Check expiration, cache size, and Nodes Stats. |
+| Stored script still triggers compilation | Node lacked cached compiled entry or source was updated | Stored scripts do not skip compilation; monitor cache per node. |
+| Slow script query | Script runs on many candidate documents | Add index-backed filters, narrow query, consider precomputed fields. |
+| Script query rejected | `search.allow_expensive_queries` is `false` | Confirm policy; replace with indexed fields or suitable queries. |
+| Cannot access `doc`/`ctx` | Wrong Painless context used | Verify variables and return types provided by the context. |
+| Runtime field returns no results | Forgot `emit` or field has no value | Check `doc[field].size()` and call `emit` in runtime field context. |
+| Dynamic method/field or allowlist error | Used class/method disallowed by Painless | Choose allowlisted APIs and supported context variables. |
+| Regex hits circuit breaker | Pattern or input exceeds complexity limit | Simplify regex, cap input, keep setting at `limited`. |
+| Script source too large | Source exceeds soft size limit | Refactor, split logic, or consider native script engine. |
+| Kibana breaks after restricting script types | Inline scripts blocked | Check Kibana features; restrict script types only after testing. |
+| Scripted metric rejected | Script not in metric allowlist | Update allowlist after review or use built-in aggregations. |
 
-## 10. Checklist vận hành
+## 10. Operational Checklist
 
-### Cache và compilation
+### Cache and compilation
 
-1. Source có ổn định giữa các request không?
-2. Giá trị thay đổi đã được đưa vào params chưa?
-3. Có thể dùng stored script để chia sẻ logic không?
-4. script.cache.max_size có phù hợp với tập script hoạt động không?
-5. script.cache.expire có đang làm entry hết hạn quá sớm không?
-6. Compilation rate có bị chạm thường xuyên không?
-7. Cache eviction và compilation history có được theo dõi theo node/context không?
+1. Is the source stable across requests?
+2. Are varying values moved into `params`?
+3. Can stored scripts share logic?
+4. Is `script.cache.max_size` sized appropriately for the active script set?
+5. Is `script.cache.expire` expiring entries too early?
+6. Is the compilation rate being hit frequently?
+7. Are cache evictions and compilation history monitored per node and per context?
 
 ### Runtime cost
 
-1. Script có chạy trên tập document nhỏ nhất có thể không?
-2. Có thể dùng doc values thay vì đọc toàn _source không?
-3. Logic có thể tính trước lúc ingest và index thành field không?
-4. Runtime field có được dùng ở workload query thường xuyên không?
-5. Có vòng lặp lồng nhau, regex phức tạp hoặc thao tác chuỗi lớn không?
-6. Query có bị chặn bởi search.allow_expensive_queries không?
+1. Does the script run on the smallest possible document set?
+2. Can doc values be used instead of reading the entire `_source`?
+3. Can the logic be precomputed at ingest and indexed as a field?
+4. Are runtime fields used in high-frequency query workloads?
+5. Are there nested loops, complex regexes, or heavy string operations?
+6. Are queries blocked by `search.allow_expensive_queries`?
 
 ### Security
 
-1. Ai được tạo, cập nhật và xóa stored scripts?
-2. Ai được gửi inline scripts?
-3. script.allowed_types có phù hợp với Kibana và ứng dụng không?
-4. script.allowed_contexts có giới hạn theo nhu cầu không?
-5. Scripted metric aggregation có allowlist khi cần không?
-6. Input có được truyền qua params và validate không?
-7. Regex có giữ giới hạn limited không?
-8. Thay đổi script có review, version và rollback không?
+1. Who is permitted to create, update, and delete stored scripts?
+2. Who is permitted to submit inline scripts?
+3. Does `script.allowed_types` fit Kibana and applications?
+4. Is `script.allowed_contexts` restricted to actual needs?
+5. Are scripted metric aggregations allowlisted when needed?
+6. Are inputs passed via `params` and validated?
+7. Are regexes kept at `limited`?
+8. Do script changes undergo review, versioning, and rollback planning?
 
-## 11. Bài tập củng cố
+## 11. Reinforcement Exercises
 
-1. **Cache:** chạy nhiều request với source chứa threshold khác nhau, sau đó chuyển threshold sang params. So sánh compilation count.
-2. **Stored script:** tạo stored script có parameter, gọi từ hai query khác nhau và giải thích vì sao source vẫn được tái sử dụng.
-3. **Eviction:** thiết kế một workload có nhiều script source. Theo dõi cache eviction và compilation history; đề xuất cache size phù hợp.
-4. **Compilation limit:** giải thích sự khác nhau giữa script.max_compilations_rate và chi phí execute script.
-5. **Context:** viết cùng một logic trong filter context và runtime field context. Giải thích vì sao một script dùng return còn script kia dùng emit.
-6. **Runtime vs indexed field:** tính effective_price bằng runtime field, sau đó chuyển sang ingest field. So sánh search cost và ingest cost.
-7. **Regex:** tạo pattern đơn giản và pattern có thể gây backtracking lớn. Giữ regex ở limited và giải thích tác động của limit factor.
-8. **Security:** cấu hình allowlist chỉ cho stored scripts và hai context cần thiết. Kiểm tra ứng dụng nào bị ảnh hưởng.
-9. **Scripted metric:** tạo allowlist chỉ cho stored metric scripts đã duyệt và giải thích cách quản lý version.
-10. **Incident review:** khi cluster báo Too many dynamic script compilations, lập quy trình điều tra từ Nodes Stats đến source code và thay đổi cấu hình.
+1. **Cache:** run multiple requests with sources containing different thresholds, then move the threshold into `params`. Compare compilation counts.
+2. **Stored script:** create a parameterized stored script, invoke it from two different queries, and explain why the source is reused.
+3. **Eviction:** design a workload with many distinct script sources. Observe cache evictions and compilation history; recommend an appropriate cache size.
+4. **Compilation limit:** explain the difference between `script.max_compilations_rate` and script execution cost.
+5. **Context:** write the same logic in a `filter` context and a `runtime field` context. Explain why one uses `return` and the other uses `emit`.
+6. **Runtime vs. indexed field:** compute `effective_price` using a runtime field, then convert it to an ingest field. Compare search cost and ingest cost.
+7. **Regex:** construct a simple pattern and a pattern capable of heavy backtracking. Keep regex at `limited` and explain the impact of `limit-factor`.
+8. **Security:** configure an allowlist permitting only stored scripts and two necessary contexts. Check which applications are affected.
+9. **Scripted metric:** create an allowlist for approved stored metric scripts only, and explain how versions are managed.
+10. **Incident review:** when a cluster reports `Too many dynamic script compilations`, outline an investigation workflow from Nodes Stats to source code and configuration adjustments.
 
-**Tiêu chí hoàn thành:** người học giải thích được cache lifecycle, giữ source ổn định bằng params, xử lý compilation limit dựa trên metric, phân biệt compile cost với runtime cost, chọn đúng Painless context và thiết kế allowlist/security policy không làm hỏng các ứng dụng cần thiết.
+**Completion Criteria:** learners can explain the cache lifecycle, keep sources stable with `params`, address compilation limits using metrics, distinguish compile cost from runtime cost, select proper Painless contexts, and design allowlist/security policies without breaking required applications.
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official References
 
 - [Elastic — Scripts, caching, and search speed](https://www.elastic.co/docs/explore-analyze/scripting/scripts-search-speed)
 - [Elastic — Use parameters in your script](https://www.elastic.co/docs/explore-analyze/scripting/modules-scripting-use-parameters)
@@ -887,4 +887,4 @@ Không xóa stored scripts, pipeline hoặc index dùng chung của ứng dụng
 - [Elastic — Regular expressions in Painless](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-walkthrough-regular-expressions)
 - [Elastic — Script query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-script-query)
 
-Setting, default và tên context có thể thay đổi theo phiên bản Elasticsearch. Hãy xác nhận tài liệu đúng version, theo dõi metric trên từng node, benchmark workload thực tế và review chính sách script trước khi triển khai production.
+Settings, defaults, and context names may vary by Elasticsearch version. Verify documentation for your exact version, monitor metrics per node, benchmark realistic workloads, and review script policies before deploying to production.

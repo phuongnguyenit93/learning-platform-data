@@ -1,14 +1,14 @@
-# Sinh tài liệu API bằng task javadoc trong Apache Ant
+# Generating API Documentation with the javadoc Task in Apache Ant
 
-Javadoc là công cụ của JDK dùng để đọc comment có cấu trúc trong mã nguồn Java và tạo tài liệu API dưới dạng HTML. Apache Ant tích hợp công cụ này qua task <javadoc>, nhờ đó quá trình sinh tài liệu có thể trở thành một bước chính thức trong build: biên dịch mã nguồn, tạo API docs, rồi lưu tài liệu vào thư mục phát hành hoặc đưa lên hệ thống tài liệu nội bộ.
+Javadoc is a JDK tool that reads structured comments in Java source code and generates API documentation in HTML format. Apache Ant integrates this tool through the `<javadoc>` task, allowing documentation generation to become a formal step in the build: compiling source code, generating API docs, and then saving the documentation to a release directory or publishing it to an internal documentation system.
 
-Task <javadoc> có thể chọn package hoặc file nguồn, cấu hình classpath, đặt thư mục đầu ra, tạo liên kết đến API bên ngoài, bổ sung tag tùy chỉnh và điều khiển cách build phản ứng khi Javadoc gặp lỗi. Để tài liệu hữu ích, phần cấu hình Ant cần đi cùng comment Javadoc rõ ràng trong mã nguồn.
+The `<javadoc>` task can select packages or source files, configure the classpath, set the output directory, create links to external APIs, add custom tags, and control how the build reacts when Javadoc encounters errors. For the documentation to be useful, the Ant configuration must be paired with clear Javadoc comments in the source code.
 
-## 1. Javadoc tạo ra tài liệu từ comment trong mã nguồn
+## 1. Javadoc Generates Documentation from Source Code Comments
 
-Javadoc không tự suy luận mục đích của lớp hay phương thức chỉ từ tên. Nó đọc các comment được viết theo cú pháp Javadoc, thường bắt đầu bằng /** và kết thúc bằng */.
+Javadoc does not infer the purpose of a class or method solely from its name. It reads comments written using Javadoc syntax, typically starting with `/**` and ending with `*/`.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.example.calculator;
@@ -52,39 +52,39 @@ public class Calculator {
 }
 ~~~
 
-Comment Javadoc có thể mô tả:
+Javadoc comments can describe:
 
-- Lớp hoặc interface dùng để làm gì.
-- Phương thức thực hiện công việc nào.
-- Ý nghĩa và giới hạn của từng tham số.
-- Giá trị trả về.
-- Exception có thể được ném ra.
-- Phiên bản API, trạng thái deprecated và liên kết đến thành phần liên quan.
+- What a class or interface is used for.
+- What work a method performs.
+- The meaning and constraints of each parameter.
+- The return value.
+- Exceptions that may be thrown.
+- API version, deprecated status, and links to related components.
 
-Một số block tag thường dùng:
+Some commonly used block tags:
 
-| Tag | Mục đích |
+| Tag | Purpose |
 |---|---|
-| @param | Mô tả tham số của phương thức hoặc kiểu generic |
-| @return | Mô tả giá trị trả về |
-| @throws hoặc @exception | Mô tả exception có thể phát sinh |
-| @since | Ghi phiên bản API được giới thiệu |
-| @deprecated | Đánh dấu API đã lỗi thời và hướng người dùng đến lựa chọn thay thế |
-| @see | Thêm tham chiếu đến lớp, phương thức hoặc tài liệu khác |
-| @author | Ghi tác giả khi bật tùy chọn author |
-| @version | Ghi phiên bản khi bật tùy chọn version |
-| @serial | Mô tả trường được tuần tự hóa trong các lớp Serializable |
+| `@param` | Describes a method parameter or generic type |
+| `@return` | Describes the return value |
+| `@throws` or `@exception` | Describes an exception that may occur |
+| `@since` | Records the version in which the API was introduced |
+| `@deprecated` | Marks an API as obsolete and directs users to an alternative |
+| `@see` | Adds a reference to another class, method, or document |
+| `@author` | Records the author when the author option is enabled |
+| `@version` | Records the version when the version option is enabled |
+| `@serial` | Describes a serialized field in `Serializable` classes |
 
-Các inline tag thường gặp:
+Common inline tags:
 
-- {@link Type#method()} tạo liên kết đến API khác.
-- {@linkplain Type} tạo liên kết với văn bản hiển thị thông thường.
-- {@code expression} hiển thị mã hoặc tên API dưới dạng code.
-- {@literal text} hiển thị nội dung nguyên văn mà không diễn giải HTML hoặc Javadoc tag.
-- {@inheritDoc} kế thừa phần mô tả từ phương thức cha hoặc interface khi phù hợp.
-- {@value} hiển thị giá trị của hằng số static final.
+- `{@link Type#method()}` creates a link to another API.
+- `{@linkplain Type}` creates a link with normal display text.
+- `{@code expression}` displays code or an API name as code.
+- `{@literal text}` displays text verbatim without interpreting HTML or Javadoc tags.
+- `{@inheritDoc}` inherits the description from a parent method or interface when appropriate.
+- `{@value}` displays the value of a `static final` constant.
 
-Ví dụ:
+Example:
 
 ~~~java
 /**
@@ -96,13 +96,13 @@ Ví dụ:
 public static final long DEFAULT_TIMEOUT_MS = 5000L;
 ~~~
 
-Chỉ những comment Javadoc được đặt đúng vị trí và đúng cú pháp mới được đưa vào tài liệu. Comment thông thường dạng // hoặc /* ... */ không thay thế comment /** ... */.
+Only Javadoc comments placed in the right position and using the proper syntax are included in the documentation. Regular comments like `//` or `/* ... */` do not replace `/** ... */` comments.
 
-## 2. Chuẩn bị JDK và task javadoc của Ant
+## 2. Preparing the JDK and Ant's javadoc Task
 
-Công cụ Javadoc đi kèm JDK. Máy build cần có JDK chứa executable javadoc, không chỉ một runtime Java tối giản.
+The Javadoc tool ships with the JDK. The build machine needs a JDK containing the `javadoc` executable, not just a minimal Java runtime.
 
-Kiểm tra môi trường bằng:
+Check the environment with:
 
 ~~~bash
 java -version
@@ -110,15 +110,15 @@ javadoc --version
 ant -version
 ~~~
 
-Trên một số phiên bản JDK cũ, tùy chọn hiển thị phiên bản có thể khác; nếu javadoc --version không được hỗ trợ, hãy dùng javadoc -version.
+On some older JDK versions, the option to display the version may differ; if `javadoc --version` is not supported, use `javadoc -version`.
 
-Task <javadoc> là task lõi của Ant. Khác với task JUnit tùy chọn, thông thường không cần cài một JAR task riêng chỉ để Ant nhận diện javadoc. Tuy vậy, Ant vẫn phải tìm được công cụ Javadoc tương thích với JDK đang dùng.
+The `<javadoc>` task is a core Ant task. Unlike the optional JUnit task, you typically do not need to install a separate task JAR just for Ant to recognize `javadoc`. However, Ant must still be able to locate a Javadoc tool compatible with the JDK in use.
 
-Nếu cần chọn chính xác executable, có thể cấu hình task chạy Javadoc ở tiến trình riêng bằng fork và executable. Cách này hữu ích khi máy có nhiều JDK hoặc khi CI cần dùng một phiên bản Javadoc cố định.
+If you need to select an exact executable, you can configure the task to run Javadoc in a separate process using `fork` and `executable`. This is useful when the machine has multiple JDKs or when CI needs to use a pinned Javadoc version.
 
-## 3. Ví dụ tối giản: sinh tài liệu cho một package
+## 3. Minimal Example: Generating Documentation for a Package
 
-Giả sử dự án có cấu trúc:
+Suppose the project has the following structure:
 
 ~~~text
 calculator/
@@ -132,7 +132,7 @@ calculator/
 └── build/
 ~~~
 
-Một target cơ bản:
+A basic target:
 
 ~~~xml
 <project name="calculator" default="javadoc" basedir=".">
@@ -155,33 +155,33 @@ Một target cơ bản:
 </project>
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ant javadoc
 ~~~
 
-Ant gọi công cụ Javadoc với package được chỉ định, đọc các file nguồn từ sourcepath và ghi trang HTML vào build/docs/api.
+Ant invokes the Javadoc tool with the specified package, reads the source files from `sourcepath`, and writes HTML pages into `build/docs/api`.
 
-Các thuộc tính quan trọng trong ví dụ:
+Important attributes in the example:
 
-- sourcepath xác định thư mục gốc chứa mã nguồn Java.
-- destdir xác định thư mục tạo tài liệu.
-- packagenames chỉ định package cần sinh docs.
-- author và version yêu cầu đưa các tag tương ứng vào tài liệu.
-- use tạo các trang tra cứu nơi một API được sử dụng.
-- windowtitle đặt tiêu đề cửa sổ/trình duyệt.
-- doctitle đặt tiêu đề chính trên trang tổng quan.
+- `sourcepath` specifies the root directory containing Java source code.
+- `destdir` specifies the directory where the documentation is generated.
+- `packagenames` specifies the packages for which docs should be generated.
+- `author` and `version` instruct Javadoc to include the corresponding tags in the documentation.
+- `use` generates cross-reference pages showing where an API is used.
+- `windowtitle` sets the browser window/tab title.
+- `doctitle` sets the main title on the overview page.
 
-Nếu thư mục đích chưa tồn tại, nên tạo bằng mkdir trước khi gọi task. Các thư mục package phải nằm đúng dưới sourcepath để Javadoc tìm được nguồn.
+If the destination directory does not yet exist, create it with `mkdir` before calling the task. Package directories must be located properly under `sourcepath` for Javadoc to find the sources.
 
-## 4. Chọn package bằng packagenames hoặc packageset
+## 4. Selecting Packages with packagenames or packageset
 
-Có hai cách thường dùng để xác định phạm vi package.
+There are two common ways to specify package scope.
 
-### 4.1. Dùng packagenames
+### 4.1. Using packagenames
 
-Thuộc tính packagenames nhận danh sách package, phân tách bằng dấu phẩy:
+The `packagenames` attribute accepts a comma-separated list of packages:
 
 ~~~xml
 <javadoc sourcepath="src/main/java"
@@ -189,11 +189,11 @@ Thuộc tính packagenames nhận danh sách package, phân tách bằng dấu p
          packagenames="com.example.model,com.example.service" />
 ~~~
 
-Cách này phù hợp khi số package ít và danh sách tương đối ổn định. Có thể dùng mẫu package như com.example.* theo quy tắc của Javadoc, nhưng nếu muốn kiểm soát cây thư mục cụ thể hoặc chọn nhiều package theo pattern, packageset thường linh hoạt hơn.
+This approach works well when there are few packages and the list is relatively stable. You can use package patterns like `com.example.*` according to Javadoc rules, but if you want control over a specific directory tree or to select multiple packages by pattern, `packageset` is usually more flexible.
 
-### 4.2. Dùng packageset để chọn theo cấu trúc thư mục
+### 4.2. Using packageset to Select by Directory Structure
 
-Nested element packageset cho phép chọn package từ thư mục nguồn bằng include/exclude:
+The nested `packageset` element lets you select packages from a source directory using `include`/`exclude`:
 
 ~~~xml
 <javadoc sourcepath="src/main/java"
@@ -205,11 +205,11 @@ Nested element packageset cho phép chọn package từ thư mục nguồn bằn
 </javadoc>
 ~~~
 
-Trong ví dụ, Ant chọn các package nằm dưới com/example và loại cây package internal.
+In the example, Ant selects packages under `com/example` and excludes the `internal` package tree.
 
-Các mẫu trong packageset được viết theo đường dẫn tương đối với thư mục dir. Dùng dấu gạch chéo xuôi / trong pattern, kể cả khi build chạy trên Windows.
+Patterns in `packageset` are written as paths relative to the `dir` directory. Use forward slashes `/` in patterns, even when the build runs on Windows.
 
-Có thể khai báo nhiều packageset nếu mã nguồn được chia thành nhiều source root:
+You can declare multiple `packageset` elements if the source code is split across multiple source roots:
 
 ~~~xml
 <javadoc destdir="build/docs/api">
@@ -222,11 +222,11 @@ Có thể khai báo nhiều packageset nếu mã nguồn được chia thành nh
 </javadoc>
 ~~~
 
-Mỗi packageset xác định một vùng package riêng. Hãy bảo đảm source root không bị lặp hoặc tạo ra các package trùng nhau gây khó hiểu khi sinh tài liệu.
+Each `packageset` defines a distinct package region. Make sure source roots do not overlap or produce duplicate packages that cause confusion during documentation generation.
 
-### 4.3. Chọn file nguồn cụ thể
+### 4.3. Selecting Specific Source Files
 
-Khi chỉ cần sinh docs cho một nhóm file nhỏ, có thể dùng nested fileset:
+When you only need to generate docs for a small group of files, you can use a nested `fileset`:
 
 ~~~xml
 <javadoc destdir="build/docs/api">
@@ -237,13 +237,13 @@ Khi chỉ cần sinh docs cho một nhóm file nhỏ, có thể dùng nested fil
 </javadoc>
 ~~~
 
-FileSet phù hợp khi muốn chọn file theo mẫu. Packageset phù hợp khi muốn Javadoc xử lý các package. Không nên trộn nhiều cơ chế chọn nguồn nếu chưa rõ phạm vi cuối cùng cần tạo.
+`fileset` is suitable when you want to select files by pattern. `packageset` is suitable when you want Javadoc to process packages. Avoid mixing multiple source selection mechanisms unless you are certain of the final scope to generate.
 
-## 5. Cung cấp classpath cho Javadoc
+## 5. Providing a Classpath for Javadoc
 
-Khi mã nguồn tham chiếu đến các lớp từ thư viện ngoài hoặc module khác, Javadoc có thể cần classpath để phân giải kiểu dữ liệu và tạo liên kết đúng.
+When source code references classes from external libraries or other modules, Javadoc may need a classpath to resolve data types and create proper links.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <path id="api.classpath">
@@ -258,30 +258,30 @@ Ví dụ:
 </javadoc>
 ~~~
 
-Classpath nên chứa:
+The classpath should contain:
 
-- Các JAR mà public API sử dụng trong kiểu tham số hoặc kiểu trả về.
-- Output classes của module phụ thuộc nếu API tham chiếu trực tiếp đến chúng.
-- Những dependency cần thiết để Javadoc phân giải kiểu.
+- JARs used by the public API in parameter types or return types.
+- Output classes of dependent modules if the API references them directly.
+- Dependencies required for Javadoc to resolve types.
 
-Nếu thiếu dependency, Javadoc có thể báo không tìm thấy package hoặc class. Trong một số trường hợp, tài liệu vẫn có thể sinh nhưng liên kết kiểu bị thiếu hoặc cảnh báo xuất hiện. Hãy thêm đúng dependency vào classpath thay vì bỏ qua mọi cảnh báo.
+If dependencies are missing, Javadoc may report that a package or class cannot be found. In some cases, documentation may still be generated, but type links will be missing or warnings will appear. Add the proper dependencies to the classpath rather than ignoring all warnings.
 
-Nếu muốn tạo docs cho nhiều module, có thể tạo một Path chung cho dependency và tái sử dụng bằng refid.
+If you want to generate docs for multiple modules, you can create a shared `Path` for dependencies and reuse it via `refid`.
 
-## 6. Cấu hình phạm vi API bằng access
+## 6. Configuring API Scope with access
 
-Thuộc tính access quyết định mức hiển thị thành phần trong tài liệu. Các giá trị thường dùng:
+The `access` attribute determines the visibility level of members included in the documentation. Common values:
 
-| Giá trị | Phạm vi |
+| Value | Scope |
 |---|---|
-| public | Chỉ thành phần public |
-| protected | Public và protected |
-| package | Public, protected và package-private |
-| private | Bao gồm cả thành phần private |
+| `public` | Public members only |
+| `protected` | Public and protected |
+| `package` | Public, protected, and package-private |
+| `private` | Includes private members as well |
 
-Mặc định của công cụ Javadoc là mức protected. Với tài liệu API công khai, thường nên chọn public hoặc protected tùy chính sách dự án.
+The Javadoc tool's default is `protected`. For public API documentation, you should generally choose `public` or `protected` depending on project policy.
 
-Ví dụ chỉ tạo tài liệu cho API public:
+Example generating documentation only for public APIs:
 
 ~~~xml
 <javadoc sourcepath="src/main/java"
@@ -290,24 +290,24 @@ Ví dụ chỉ tạo tài liệu cho API public:
          access="public" />
 ~~~
 
-Nếu tạo tài liệu nội bộ để phục vụ bảo trì, có thể dùng package hoặc private. Không nên đưa API private vào tài liệu công khai nếu chúng không phải hợp đồng mà người dùng thư viện được phép dựa vào.
+If generating internal documentation for maintenance, you can use `package` or `private`. Do not include private APIs in public documentation if they are not part of the contract that library users are permitted to rely on.
 
-Ngoài access, một số tùy chọn giúp kiểm soát nội dung:
+Besides `access`, several options help control content:
 
-- author="true": đưa thông tin @author vào docs.
-- version="true": đưa thông tin @version vào docs.
-- use="true": tạo các trang sử dụng API.
-- nodeprecated="true": loại thành phần deprecated khỏi tài liệu.
-- noindex="true": không tạo chỉ mục.
-- notree="true": không tạo cây phân cấp.
-- splitindex="true": chia chỉ mục thành nhiều trang.
-- linksource="true": tạo trang xem mã nguồn và liên kết từ docs nếu Javadoc hỗ trợ trong môi trường đang dùng.
+- `author="true"`: includes `@author` information in docs.
+- `version="true"`: includes `@version` information in docs.
+- `use="true"`: generates API usage pages.
+- `nodeprecated="true"`: omits deprecated elements from the documentation.
+- `noindex="true"`: does not generate an index.
+- `notree="true"`: does not generate a class hierarchy tree.
+- `splitindex="true"`: splits the index across multiple pages.
+- `linksource="true"`: generates source-view pages and links from docs if supported by Javadoc in the active environment.
 
-Hãy bật các tùy chọn theo mục tiêu tài liệu. Với API lớn, tạo trang usage và source có thể làm tài liệu nặng hơn đáng kể.
+Enable options according to your documentation goals. For large APIs, generating usage and source pages can make the documentation significantly heavier.
 
-## 7. Đặt tiêu đề, header, footer và stylesheet
+## 7. Setting Titles, Header, Footer, and Stylesheet
 
-Tài liệu API cần có nhận diện và thông tin ngữ cảnh. Task javadoc cung cấp các thuộc tính để đặt tiêu đề và nội dung đầu/cuối trang.
+API documentation needs clear identification and contextual information. The `javadoc` task provides attributes to set titles and page header/footer content.
 
 ~~~xml
 <javadoc sourcepath="src/main/java"
@@ -321,29 +321,29 @@ Tài liệu API cần có nhận diện và thông tin ngữ cảnh. Task javado
          stylesheetfile="docs/api-styles.css" />
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- windowtitle: tiêu đề cửa sổ hoặc tab trình duyệt.
-- doctitle: tiêu đề trang tổng quan.
-- header và footer: nội dung ở vùng đầu và cuối trang.
-- bottom: nội dung ở phần cuối trang.
-- stylesheetfile: file CSS tùy chỉnh giao diện tài liệu.
+- `windowtitle`: browser window or tab title.
+- `doctitle`: overview page title.
+- `header` and `footer`: content in the top and bottom header/footer regions.
+- `bottom`: content at the very bottom of the page.
+- `stylesheetfile`: custom CSS file for styling the documentation.
 
-Đường dẫn stylesheetfile phải trỏ đến file CSS tồn tại. Hãy giữ file stylesheet cùng repository hoặc tạo nó trước khi chạy Javadoc.
+The `stylesheetfile` path must point to an existing CSS file. Keep the stylesheet file in the repository or generate it before running Javadoc.
 
-Nếu dùng HTML trong các tiêu đề, cần escape ký tự đặc biệt đúng với XML. Không đặt ký tự < hoặc & trực tiếp trong thuộc tính XML mà không escape hoặc dùng cách khai báo phù hợp.
+If using HTML in titles, escape special characters properly for XML. Do not place `<` or `&` characters directly inside XML attributes without escaping or using an appropriate declaration form.
 
-## 8. Đặt encoding và locale
+## 8. Setting Encoding and Locale
 
-Encoding ảnh hưởng đến việc đọc comment trong mã nguồn và hiển thị nội dung HTML được tạo ra. Với dự án có comment tiếng Việt, cần cấu hình rõ encoding để tránh lỗi ký tự.
+Encoding affects reading comments in source code and rendering the generated HTML content. For projects with Vietnamese comments (or other non-ASCII text), explicitly configure encoding to prevent character corruption.
 
-Ba thuộc tính thường gặp:
+Three common attributes:
 
-- encoding: encoding của file nguồn mà Javadoc đọc.
-- docencoding: encoding của file HTML được tạo.
-- charset: khai báo charset trong HTML để trình duyệt đọc đúng nội dung.
+- `encoding`: encoding of the source files read by Javadoc.
+- `docencoding`: encoding of the generated HTML files.
+- `charset`: charset declared in the HTML so browsers read the content properly.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <javadoc sourcepath="src/main/java"
@@ -355,15 +355,15 @@ Ví dụ:
          locale="vi_VN" />
 ~~~
 
-Hãy bảo đảm file Java thực sự được lưu bằng UTF-8. Chỉ đặt encoding trong buildfile không thể sửa nội dung đã bị lưu sai encoding.
+Make sure the Java files are actually saved as UTF-8. Simply setting encoding in the buildfile cannot fix content that was already saved with the wrong encoding.
 
-Locale có thể ảnh hưởng ngôn ngữ và định dạng mà công cụ Javadoc sử dụng cho nội dung được sinh. Nếu JDK hoặc locale tương ứng không có sẵn, kết quả có thể không như mong muốn. Hãy kiểm tra tài liệu được sinh trên môi trường CI giống môi trường phát hành.
+Locale can affect the language and formatting used by the Javadoc tool for generated boilerplate text. If the JDK or corresponding locale is unavailable, the output may not match expectations. Verify generated documentation in a CI environment matching the release environment.
 
-## 9. Liên kết đến tài liệu API bên ngoài bằng link
+## 9. Linking to External API Documentation with link
 
-Khi API công khai sử dụng kiểu dữ liệu từ JDK hoặc thư viện khác, liên kết đến tài liệu chính thức giúp người đọc tra cứu nhanh.
+When a public API uses data types from the JDK or other libraries, linking to official documentation helps readers look them up quickly.
 
-Nested element link khai báo URL của bộ API docs bên ngoài:
+The nested `link` element declares the URL of an external API doc set:
 
 ~~~xml
 <javadoc sourcepath="src/main/java"
@@ -373,9 +373,9 @@ Nested element link khai báo URL của bộ API docs bên ngoài:
 </javadoc>
 ~~~
 
-Khi Javadoc gặp tham chiếu đến kiểu có trong tài liệu được liên kết, nó có thể tạo hyperlink sang trang API bên ngoài.
+When Javadoc encounters a reference to a type present in the linked documentation, it can generate a hyperlink to the external API page.
 
-Có thể thêm nhiều link:
+You can add multiple `link` elements:
 
 ~~~xml
 <javadoc sourcepath="src/main/java"
@@ -386,11 +386,11 @@ Có thể thêm nhiều link:
 </javadoc>
 ~~~
 
-Chỉ thêm URL đúng với tài liệu API thực tế. Nếu phiên bản thư viện thay đổi, cần cập nhật link để người đọc không bị chuyển đến tài liệu không tương thích.
+Only add URLs matching the actual API documentation. If a library version changes, update the link so readers are not sent to incompatible documentation.
 
-### 9.1. Liên kết offline
+### 9.1. Offline Linking
 
-Trong môi trường build không có internet, có thể dùng chế độ offline với danh sách package được tải sẵn:
+In build environments without internet access, you can use offline mode with a pre-downloaded package list:
 
 ~~~xml
 <link href="https://example.org/shared-api/"
@@ -398,13 +398,13 @@ Trong môi trường build không có internet, có thể dùng chế độ offl
       packagelistLoc="docs/linkdata/shared-api" />
 ~~~
 
-Thư mục packagelistLoc cần chứa file package-list hoặc element-list tương ứng với bộ tài liệu được liên kết. Nếu không có danh sách package, Javadoc không thể tạo liên kết offline đúng cách.
+The `packagelistLoc` directory must contain the `package-list` or `element-list` file corresponding to the linked documentation set. Without the package list, Javadoc cannot create offline links properly.
 
-Offline link hữu ích khi build trong mạng nội bộ hoặc CI bị giới hạn truy cập. Hãy lưu metadata liên kết trong repository hoặc cung cấp nó qua artifact nội bộ.
+Offline links are useful when building in internal networks or restricted CI environments. Store link metadata in the repository or provide it via an internal artifact.
 
-## 10. Nhóm package và bổ sung tag tùy chỉnh
+## 10. Grouping Packages and Adding Custom Tags
 
-Với API lớn, có thể nhóm package theo chức năng bằng nested element group:
+For large APIs, you can group packages by functionality using the nested `group` element:
 
 ~~~xml
 <javadoc sourcepath="src/main/java"
@@ -417,9 +417,9 @@ Với API lớn, có thể nhóm package theo chức năng bằng nested element
 </javadoc>
 ~~~
 
-Nhóm package giúp người đọc tìm phần API theo chủ đề thay vì xem một danh sách package dài.
+Grouping packages helps readers locate API sections by topic instead of scanning a long flat list of packages.
 
-Nếu dự án dùng tag riêng, khai báo tag trong task:
+If the project uses custom tags, declare them in the task:
 
 ~~~xml
 <javadoc sourcepath="src/main/java"
@@ -431,7 +431,7 @@ Nếu dự án dùng tag riêng, khai báo tag trong task:
 </javadoc>
 ~~~
 
-Trong mã nguồn có thể viết:
+In the source code, you can write:
 
 ~~~java
 /**
@@ -445,9 +445,9 @@ public String loadValue(String key) {
 }
 ~~~
 
-Thuộc tính scope xác định nơi tag có thể xuất hiện, ví dụ all, overview, packages, types, constructors, methods hoặc fields. Hãy dùng tên tag có ý nghĩa và mô tả ngắn gọn để tài liệu sinh ra dễ đọc.
+The `scope` attribute specifies where the tag may appear, such as `all`, `overview`, `packages`, `types`, `constructors`, `methods`, or `fields`. Use meaningful tag names and concise descriptions so the generated documentation is easy to read.
 
-Nếu cần cách sinh tài liệu hoàn toàn khác, Javadoc hỗ trợ doclet tùy chỉnh. Ant cho phép khai báo doclet và đường dẫn thư viện của doclet:
+If you need a completely different way of generating documentation, Javadoc supports custom doclets. Ant lets you declare a doclet and its library path:
 
 ~~~xml
 <javadoc sourcepath="src/main/java"
@@ -459,13 +459,13 @@ Nếu cần cách sinh tài liệu hoàn toàn khác, Javadoc hỗ trợ doclet 
 </javadoc>
 ~~~
 
-Doclet là cơ chế mở rộng nâng cao. Chỉ dùng khi công cụ mặc định và tag tùy chỉnh không đáp ứng được định dạng đầu ra cần thiết.
+Doclets are an advanced extension mechanism. Use them only when the default tool and custom tags cannot meet the required output format.
 
-## 11. Chọn Javadoc executable và fork
+## 11. Selecting the Javadoc Executable and fork
 
-Task javadoc có thể chạy công cụ Javadoc theo cách tích hợp với Ant hoặc khởi chạy một tiến trình riêng. Khi cần xác định rõ JDK dùng để sinh docs, đặt fork="true" và executable trỏ đến chương trình javadoc.
+The `javadoc` task can run the Javadoc tool integrated within Ant or launch a separate process. When you need to explicitly specify the JDK used to generate docs, set `fork="true"` and point `executable` to the `javadoc` program.
 
-Ví dụ trên Linux/macOS:
+Example on Linux/macOS:
 
 ~~~xml
 <property name="jdk.home" location="/opt/jdk-21" />
@@ -483,27 +483,27 @@ Ví dụ trên Linux/macOS:
 </target>
 ~~~
 
-Trên Windows, executable thường là:
+On Windows, the executable is typically:
 
 ~~~xml
 <property name="javadoc.executable"
           location="${jdk.home}/bin/javadoc.exe" />
 ~~~
 
-Thuộc tính maxmemory đặt giới hạn bộ nhớ cho tiến trình Javadoc được fork. Nó không điều chỉnh heap của JVM chạy Ant.
+The `maxmemory` attribute sets the memory limit for the forked Javadoc process. It does not adjust the heap of the JVM running Ant.
 
-Bật fork hữu ích khi:
+Enabling `fork` is useful when:
 
-- Máy có nhiều JDK và cần chọn bản cụ thể.
-- JDK đang dùng không hỗ trợ chế độ chạy tích hợp mà Ant yêu cầu.
-- Muốn tách bộ nhớ và tiến trình Javadoc khỏi Ant.
-- Cần truyền các tùy chọn JVM riêng cho tiến trình tài liệu.
+- The machine has multiple JDKs and you need to pick a specific one.
+- The active JDK does not support the integrated execution mode required by Ant.
+- You want to isolate Javadoc memory and process execution from Ant.
+- You need to pass dedicated JVM options to the documentation process.
 
-Không nên mặc định rằng fork làm tài liệu sinh nhanh hơn. Tiến trình riêng có chi phí khởi động; lựa chọn nên dựa trên yêu cầu tương thích và quản lý môi trường.
+Do not assume `fork` makes documentation generation faster. A separate process has startup overhead; the choice should be based on compatibility and environment management requirements.
 
-## 12. Kiểm soát cảnh báo và lỗi
+## 12. Controlling Warnings and Errors
 
-Task javadoc có thuộc tính failonerror để quyết định build có dừng khi công cụ Javadoc kết thúc với lỗi hay không. Với pipeline CI, nên để lỗi tài liệu API làm build thất bại nếu tài liệu là artifact bắt buộc.
+The `javadoc` task has the `failonerror` attribute to decide whether the build stops when the Javadoc tool exits with an error. For CI pipelines, API documentation errors should fail the build if documentation is a required artifact.
 
 ~~~xml
 <javadoc sourcepath="src/main/java"
@@ -513,22 +513,22 @@ Task javadoc có thuộc tính failonerror để quyết định build có dừn
          verbose="false" />
 ~~~
 
-Nếu muốn tiếp tục build để thực hiện bước thu thập log hoặc xử lý khác, có thể đặt failonerror="false", nhưng cần có cách theo dõi kết quả và không coi tài liệu sinh dở là thành công.
+If you want the build to continue to collect logs or perform other steps, you can set `failonerror="false"`, but you need a way to track the outcome and must not treat incomplete documentation as a success.
 
-Một số nguyên nhân Javadoc thất bại:
+Some reasons Javadoc fails:
 
-- Sourcepath sai hoặc không tìm thấy source.
-- Package được chỉ định không tồn tại.
-- Classpath thiếu dependency.
-- Comment chứa cú pháp Javadoc không hợp lệ.
-- Link đến tài liệu bên ngoài không truy cập được trong môi trường build.
-- JDK hoặc phiên bản Javadoc không tương thích với tùy chọn đang dùng.
+- Incorrect `sourcepath` or no sources found.
+- Specified package does not exist.
+- Missing dependency on the classpath.
+- Comments contain invalid Javadoc syntax.
+- Links to external documentation are unreachable in the build environment.
+- JDK or Javadoc version is incompatible with the options being used.
 
-JDK mới có thể bật thêm các kiểm tra doclint và đưa ra cảnh báo về comment hoặc HTML. Hãy sửa comment không hợp lệ thay vì chỉ tắt kiểm tra để che cảnh báo. Nếu dự án cần tùy chọn Javadoc đặc biệt, hãy truyền chúng bằng các cơ chế bổ sung mà phiên bản Ant đang dùng hỗ trợ và kiểm tra trên đúng JDK của CI.
+Newer JDKs may enable additional `doclint` checks and emit warnings about comments or HTML. Fix invalid comments instead of simply disabling checks to hide warnings. If the project requires special Javadoc options, pass them using additional mechanisms supported by your Ant version and test on the exact CI JDK.
 
-## 13. Ví dụ buildfile hoàn chỉnh
+## 13. Complete Buildfile Example
 
-Ví dụ sau kết hợp biên dịch, classpath, chọn package, link đến JDK API, encoding, tiêu đề và tạo tài liệu:
+The following example combines compilation, classpath, package selection, linking to JDK API, encoding, titles, and documentation generation:
 
 ~~~xml
 <project name="inventory" default="api-docs" basedir=".">
@@ -594,28 +594,28 @@ Ví dụ sau kết hợp biên dịch, classpath, chọn package, link đến JD
 </project>
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ant clean api-docs
 ~~~
 
-Target compile tạo lớp ứng dụng trước. Target api-docs phụ thuộc compile, sau đó Javadoc đọc source, classpath và các comment để tạo HTML trong build/docs/api.
+The `compile` target builds the application classes first. The `api-docs` target depends on `compile`, and then Javadoc reads the sources, classpath, and comments to generate HTML in `build/docs/api`.
 
-Nếu dự án có package khác, hãy sửa packagenames và group tương ứng. Nếu source code không cần biên dịch trước để sinh docs, có thể bỏ dependency compile; tuy nhiên, classpath vẫn cần đủ để phân giải các kiểu tham chiếu.
+If the project has different packages, update `packagenames` and `group` accordingly. If source code does not need prior compilation to generate docs, you can drop the `compile` dependency; however, the classpath still needs to be complete enough to resolve referenced types.
 
-## 14. Tích hợp Javadoc vào quy trình phát hành
+## 14. Integrating Javadoc into the Release Process
 
-Tài liệu API nên được tạo tự động và lưu cùng phiên bản phát hành. Một quy trình có thể gồm:
+API documentation should be generated automatically and stored alongside the released version. A workflow can include:
 
-1. clean: xóa output cũ.
-2. compile: biên dịch mã nguồn.
-3. test: chạy kiểm thử.
-4. api-docs: sinh tài liệu Javadoc.
-5. package: đóng gói artifact và tài liệu.
-6. publish-docs: chuyển tài liệu đến nơi lưu trữ nội bộ hoặc website tài liệu.
+1. `clean`: remove old outputs.
+2. `compile`: compile source code.
+3. `test`: run tests.
+4. `api-docs`: generate Javadoc documentation.
+5. `package`: package artifacts and documentation.
+6. `publish-docs`: transfer documentation to internal storage or a documentation website.
 
-Ví dụ target package có thể đưa thư mục docs vào gói phân phối:
+For example, a `package` target can include the docs directory in the distribution bundle:
 
 ~~~xml
 <target name="package" depends="test,api-docs">
@@ -626,66 +626,65 @@ Ví dụ target package có thể đưa thư mục docs vào gói phân phối:
 </target>
 ~~~
 
-Tài liệu nên được gắn với đúng commit hoặc version của mã nguồn. Nếu chỉ xuất bản tài liệu mới nhất mà không lưu phiên bản, người dùng có thể đọc API docs không tương ứng với thư viện đang sử dụng.
+Documentation should be tied to the exact commit or version of the source code. If you only publish the latest documentation without retaining versions, users may end up reading API docs that do not match the library version they are using.
 
-Đối với thư viện công khai, có thể xuất bản Javadoc cùng artifact binary và source JAR. Với hệ thống nội bộ, lưu docs trong artifact repository hoặc website có kiểm soát phiên bản.
+For public libraries, you can publish Javadoc alongside binary artifacts and source JARs. For internal systems, store docs in an artifact repository or a version-controlled documentation website.
 
-## 15. Những lỗi thường gặp
+## 15. Common Pitfalls
 
-### 15.1. Không tìm thấy package
+### 15.1. Package Not Found
 
-Kiểm tra sourcepath, packagenames và packageset. Package com.example.service phải nằm trong cây thư mục tương ứng dưới source root.
+Check `sourcepath`, `packagenames`, and `packageset`. The package `com.example.service` must reside in the corresponding directory tree under the source root.
 
-### 15.2. Không tìm thấy kiểu dữ liệu phụ thuộc
+### 15.2. Dependent Data Type Not Found
 
-Thêm JAR hoặc output module vào nested classpath. Javadoc cần phân giải kiểu tham số, kiểu trả về và các liên kết đến lớp ngoài.
+Add JARs or module outputs to the nested `classpath`. Javadoc needs to resolve parameter types, return types, and links to external classes.
 
-### 15.3. Tài liệu không có mô tả như mong muốn
+### 15.3. Documentation Lacks Expected Descriptions
 
-Kiểm tra mã nguồn có comment dạng /** ... */ hay chỉ có // hoặc /* ... */. Bảo đảm tag @param, @return và @throws được đặt đúng phương thức.
+Check whether the source code has `/** ... */` comments or only `//` or `/* ... */`. Make sure `@param`, `@return`, and `@throws` tags are placed on the proper methods.
 
-### 15.4. Tiếng Việt bị lỗi font hoặc ký tự
+### 15.4. Corrupted Vietnamese Fonts or Characters
 
-Kiểm tra file nguồn thực sự lưu bằng UTF-8, sau đó đặt encoding, docencoding và charset nhất quán. Mở file HTML sinh ra để xác nhận charset meta và nội dung.
+Verify that source files are actually saved in UTF-8, then set `encoding`, `docencoding`, and `charset` consistently. Open the generated HTML files to confirm the charset meta tag and content.
 
-### 15.5. Không tạo liên kết đến API bên ngoài
+### 15.5. Links to External APIs Not Generated
 
-Kiểm tra URL link có trỏ đến root của Javadoc và môi trường build có truy cập được không. Với link offline, kiểm tra packagelistLoc chứa danh sách package tương ứng.
+Verify that the `link` URL points to the Javadoc root and is reachable from the build environment. For offline links, verify that `packagelistLoc` contains the corresponding package list.
 
-### 15.6. Không tìm thấy executable javadoc
+### 15.6. javadoc Executable Not Found
 
-Kiểm tra JDK có được cài đặt và executable nằm trong thư mục bin. Nếu dùng fork, kiểm tra đường dẫn executable và quyền thực thi. JAVA_HOME cần trỏ đến JDK phù hợp.
+Check that a JDK is installed and the executable resides in the `bin` directory. If using `fork`, verify the `executable` path and execute permissions. `JAVA_HOME` must point to an appropriate JDK.
 
-### 15.7. Build vẫn thành công dù docs bị thiếu
+### 15.7. Build Succeeds Even When Docs Are Missing
 
-Kiểm tra failonerror và log của task. Với pipeline yêu cầu API docs là artifact bắt buộc, hãy để failonerror=true và không bỏ qua lỗi Javadoc.
+Check `failonerror` and task logs. For pipelines where API docs are a mandatory artifact, keep `failonerror="true"` and do not ignore Javadoc errors.
 
-### 15.8. Quét nhầm package nội bộ
+### 15.8. Accidentally Scanning Internal Packages
 
-Dùng include/exclude trong packageset để loại package implementation hoặc internal. Không nên đưa mọi package vào tài liệu công khai nếu dự án chỉ cam kết một API nhỏ.
+Use `include`/`exclude` in `packageset` to filter out `implementation` or `internal` packages. Do not expose every package in public documentation if the project only commits to a small public API.
 
-## 16. Thực hành tốt
+## 16. Best Practices
 
-- **Viết comment cho API công khai.** Mô tả mục đích, tham số, giá trị trả về, exception và ví dụ khi cần.
-- **Tổ chức source root nhất quán.** Giữ package nằm dưới thư mục nguồn mà task javadoc sử dụng.
-- **Chọn package có chủ đích.** Dùng packagenames cho danh sách nhỏ hoặc packageset khi cần lọc theo cây thư mục.
-- **Cung cấp classpath đầy đủ.** Thêm module và JAR mà public API tham chiếu.
-- **Giữ encoding thống nhất.** Dùng UTF-8 cho mã nguồn và HTML nếu dự án có nội dung tiếng Việt.
-- **Liên kết tài liệu đúng phiên bản.** API docs bên ngoài phải tương thích với dependency mà mã nguồn sử dụng.
-- **Đặt tiêu đề và nhóm package rõ ràng.** Giúp người đọc hiểu phạm vi tài liệu ngay khi mở trang.
-- **Kiểm soát warning.** Sửa Javadoc comment sai và kiểm tra trên JDK được CI sử dụng.
-- **Lưu tài liệu theo phiên bản.** Không ghi đè tài liệu của các bản phát hành cũ nếu người dùng cần tra cứu lịch sử.
-- **Để lỗi docs ảnh hưởng build khi cần.** Với thư viện phát hành công khai, tài liệu API thường là một phần của artifact và phải được tạo thành công.
+- **Write comments for public APIs.** Describe purpose, parameters, return values, exceptions, and examples when needed.
+- **Organize source roots consistently.** Keep packages under the source directories used by the `javadoc` task.
+- **Select packages intentionally.** Use `packagenames` for small lists or `packageset` when filtering by directory tree.
+- **Provide a complete classpath.** Add modules and JARs referenced by the public API.
+- **Keep encoding consistent.** Use UTF-8 for source code and HTML if the project contains Vietnamese (or non-ASCII) content.
+- **Link to matching documentation versions.** External API docs must match the dependency versions used by the source code.
+- **Set clear titles and package groups.** Help readers understand documentation scope as soon as they open the page.
+- **Control warnings.** Fix invalid Javadoc comments and verify on the JDK used by CI.
+- **Version documentation.** Do not overwrite documentation for older releases if users need to consult historical versions.
+- **Let doc errors fail the build when needed.** For publicly released libraries, API documentation is often part of the artifact and must build cleanly.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Task <javadoc> của Apache Ant tự động gọi công cụ Javadoc của JDK để tạo tài liệu HTML từ comment trong mã nguồn Java. Các thuộc tính như sourcepath, destdir, packagenames, access, encoding và failonerror xác định nguồn, phạm vi, đầu ra và chính sách lỗi. Nested element như packageset, classpath, link, group, tag và doclet mở rộng khả năng chọn package, phân giải dependency, liên kết API và tùy chỉnh nội dung.
+Apache Ant's `<javadoc>` task automatically invokes the JDK's Javadoc tool to generate HTML documentation from comments in Java source code. Attributes such as `sourcepath`, `destdir`, `packagenames`, `access`, `encoding`, and `failonerror` define sources, scope, output, and error policy. Nested elements such as `packageset`, `classpath`, `link`, `group`, `tag`, and `doclet` extend package selection, dependency resolution, API linking, and content customization.
 
-Một quy trình tốt bắt đầu từ comment Javadoc rõ ràng, chọn đúng source root và package, cung cấp classpath đầy đủ, giữ encoding thống nhất và tạo docs như một bước của build/release. Khi tài liệu được sinh tự động cho từng phiên bản, người dùng có thể tra cứu API chính xác và đội ngũ phát triển giảm công việc cập nhật tài liệu thủ công.
+A solid workflow starts with clear Javadoc comments, selects the proper source roots and packages, provides a complete classpath, keeps encoding consistent, and generates docs as a build/release step. When documentation is generated automatically for each version, users can look up accurate APIs and development teams reduce manual documentation maintenance.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant Javadoc Task](https://ant.apache.org/manual/Tasks/javadoc.html)
 - [JDK Javadoc Tool](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javadoc.html)
 - [Javadoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/21/docs/specs/javadoc/doc-comment-spec.html)
-

@@ -1,212 +1,212 @@
-# Những khó khăn của việc cố định giải pháp khi hiểu biết còn thay đổi
+# The Challenges of Locking Solutions While Understanding Still Evolves
 
-Trong phát triển phần mềm, nhóm thường phải quyết định **sẽ xây gì** trước khi biết chắc **người dùng thực sự cần gì**, **giải pháp có vận hành được trong môi trường thật không** và **điều gì sẽ thay đổi trong quá trình thực hiện**. Khi một thiết kế, một danh sách tính năng hoặc một kế hoạch triển khai bị xem như không thể thay đổi quá sớm, kiến thức mới dễ bị coi là sự phiền toái thay vì cơ hội làm sản phẩm tốt hơn.
+In software development, teams often have to decide **what to build** before knowing for sure **what users truly need**, **whether the solution works in a real environment**, and **what will change during execution**. When a design, feature list, or implementation plan is treated as unchangeable too early, new knowledge is easily viewed as a nuisance rather than an opportunity to make the product better.
 
-Đó là một lý do quan trọng khiến tư duy **Agile** xuất hiện: phát triển phần mềm theo những bước có thể kiểm chứng, giao giá trị tăng dần, nhận phản hồi sớm và điều chỉnh kế hoạch dựa trên điều đã học. Agile không yêu cầu nhóm thay đổi tùy hứng; Agile giúp nhóm **giữ vững mục tiêu và các ràng buộc cần thiết, đồng thời để ngỏ những quyết định còn thiếu bằng chứng**.
+That is a major reason **Agile** thinking emerged: developing software in verifiable steps, delivering value incrementally, gathering early feedback, and adjusting plans based on what has been learned. Agile does not ask teams to change on a whim; Agile helps teams **keep goals and necessary constraints steady while leaving decisions that lack evidence open**.
 
-## 1. “Cố định giải pháp” nghĩa là gì?
+## 1. What Does “Locking a Solution” Mean?
 
-Hãy tưởng tượng một nhóm xây tính năng đặt lịch mentoring cho nền tảng học tập. Yêu cầu ban đầu từ một bên liên quan là:
+Imagine a team building a mentoring scheduling feature for a learning platform. The initial request from a stakeholder is:
 
-> “Hãy làm giao diện lịch tháng, cho học viên kéo thả một buổi mentoring vào khung giờ trống, rồi gửi email xác nhận.”
+> “Build a monthly calendar interface where learners can drag and drop a mentoring session into an open time slot, and then send a confirmation email.”
 
-Mô tả này nghe rất cụ thể, nhưng nó đã trộn lẫn **vấn đề** với **cách giải quyết vấn đề**. Có thể mục đích thực sự của học viên chỉ là tìm được buổi mentoring phù hợp, biết chắc đã đặt thành công và không bỏ lỡ lịch. Một giao diện lịch tháng có kéo thả là *một* phương án, chưa chắc là phương án phù hợp nhất với người dùng chủ yếu thao tác trên điện thoại.
+This description sounds very specific, yet it mixes the **problem** with **how to solve the problem**. Perhaps the learner's real goal is simply to find a suitable mentoring session, know for certain it was booked, and not miss the appointment. A drag-and-drop monthly calendar is *one* option, and not necessarily the best option for users who mostly interact on mobile phones.
 
-Có thể tách yêu cầu thành ba lớp:
+The request can be separated into three layers:
 
-| Lớp quyết định | Ví dụ trong tính năng đặt lịch | Nên đối xử thế nào? |
+| Decision Layer | Example in the Scheduling Feature | How Should It Be Treated? |
 | --- | --- | --- |
-| **Mục tiêu/kết quả mong muốn** (*outcome*) | Học viên đặt được buổi phù hợp, không bị trùng lịch và hiểu rõ trạng thái đặt chỗ | Làm rõ và đo lường; thay đổi khi mục tiêu kinh doanh thực sự đổi |
-| **Ràng buộc cần tuân thủ** (*constraint*) | Chỉ hiển thị khung giờ mà mentor cho phép; bảo vệ thông tin cá nhân; xử lý múi giờ nhất quán | Xác nhận sớm, kiểm tra liên tục; không tùy tiện bỏ qua |
-| **Giải pháp/thiết kế cụ thể** (*solution*) | Lịch tháng kéo thả, danh sách khung giờ, email, thông báo trong ứng dụng | Xem là các lựa chọn hoặc giả thuyết cần kiểm chứng trước khi cam kết sâu |
+| **Desired goal/result** (*outcome*) | Learners book a suitable session, avoid double bookings, and clearly understand booking status | Clarify and measure; change only when the business goal truly changes |
+| **Constraints to respect** (*constraint*) | Show only slots permitted by the mentor; protect personal data; handle time zones consistently | Confirm early, verify continuously; do not arbitrarily bypass |
+| **Concrete solution/design** (*solution*) | Drag-and-drop monthly calendar, list of time slots, email, in-app notifications | Treat as options or hypotheses to validate before committing deeply |
 
-**Cố định giải pháp quá sớm** là chuyển một lựa chọn chưa được kiểm chứng thành một cam kết khó đảo ngược: phê duyệt toàn bộ màn hình, chi tiết hóa mọi luồng, ký chặt phạm vi theo từng tính năng, thiết kế kiến trúc phụ thuộc vào giả định đó rồi đo thành công bằng việc hoàn thành đúng bản thiết kế.
+**Locking a solution too early** means turning an unvalidated choice into a hard-to-reverse commitment: approving every screen upfront, specifying every flow in full detail, signing off a rigid feature-by-feature scope, architecting around that assumption, and then measuring success by whether the design was built exactly as drawn.
 
-Không phải quyết định sớm nào cũng sai. Nhóm vẫn cần quyết định để bắt đầu làm việc. Vấn đề nằm ở **mức độ cam kết không tương xứng với mức độ hiểu biết**, đặc biệt khi quyết định có chi phí thay đổi lớn.
+Not every early decision is wrong. Teams still need decisions to start working. The problem lies in **a level of commitment disproportionate to the level of understanding**, especially when a decision carries a high cost of change.
 
-## 2. Vì sao hiểu biết vẫn thay đổi sau khi bắt đầu dự án?
+## 2. Why Does Understanding Keep Changing After a Project Starts?
 
-Yêu cầu phần mềm không phải lúc nào cũng là một tập sự thật đã tồn tại đầy đủ để nhóm chỉ việc ghi chép. Nhiều nhu cầu chỉ lộ rõ khi người dùng nhìn thấy bản mẫu, thử một luồng thao tác hoặc sử dụng sản phẩm trong hoàn cảnh thật.
+Software requirements are not always a complete set of existing facts that the team merely writes down. Many needs only become clear when users see a prototype, try a workflow, or use the product in real circumstances.
 
-| Nguồn kiến thức mới | Điều có thể được phát hiện | Tác động lên giải pháp ban đầu |
+| Source of New Knowledge | What Can Be Discovered | Impact on the Initial Solution |
 | --- | --- | --- |
-| **Người dùng và hành vi thực tế** | Học viên chủ yếu đặt lịch bằng điện thoại, ít dùng thao tác kéo thả | Chuyển sang danh sách khung giờ dễ bấm, dễ đọc |
-| **Vấn đề nghiệp vụ** | “Đặt lịch nhanh” ít quan trọng hơn việc tránh hai người nhận cùng một khung giờ | Ưu tiên kiểm soát tính nhất quán dữ liệu và xác nhận chỗ |
-| **Phản hồi từ bản mẫu hoặc bản phát hành sớm** | Người dùng không phân biệt được “đang yêu cầu” và “đã xác nhận” | Bổ sung trạng thái, thông điệp và quy tắc xử lý |
-| **Tích hợp và giới hạn kỹ thuật** | Dịch vụ lịch bên ngoài trả về dữ liệu chậm hoặc tạm thời không khả dụng | Thiết kế xử lý lỗi, đồng bộ và thử lại |
-| **Hoạt động vận hành** | Mentor thường xuyên đổi lịch sát giờ, bộ phận hỗ trợ phải can thiệp thủ công | Xem lại quy trình đổi/hủy lịch và nhật ký thay đổi |
-| **Quy định hoặc chính sách** | Có yêu cầu mới về lưu trữ hoặc hiển thị dữ liệu | Điều chỉnh thiết kế trong phạm vi bắt buộc |
+| **Users and actual behavior** | Learners mostly book on mobile phones and rarely use drag-and-drop | Switch to a tap-friendly, easy-to-read list of time slots |
+| **Business problem** | “Fast booking” matters less than preventing two people from claiming the same slot | Prioritize data consistency controls and slot confirmation |
+| **Feedback from prototypes or early releases** | Users cannot distinguish between “requested” and “confirmed” | Add clearer states, messages, and handling rules |
+| **Integrations and technical limits** | An external calendar service returns data slowly or is temporarily unavailable | Design error handling, synchronization, and retries |
+| **Operations** | Mentors frequently reschedule close to session time, forcing support staff to intervene manually | Revisit reschedule/cancel workflows and change logs |
+| **Regulations or policies** | New requirements arise regarding data retention or display | Adjust the design within mandatory bounds |
 
-Một số thay đổi đến từ môi trường bên ngoài; một số đến từ việc nhóm **học được điều trước đó mình chưa biết**. Hai trường hợp này đều đòi hỏi xem lại các giả định. Chúng không nhất thiết chứng tỏ người đưa yêu cầu ban đầu thiếu năng lực: khi chưa có trải nghiệm thực tế, ngay cả người am hiểu nghiệp vụ cũng khó dự đoán mọi tình huống.
+Some changes come from the external environment; others come from the team **learning something it did not know before**. Both cases require revisiting assumptions. They do not necessarily indicate incompetence from the person who wrote the initial request: without hands-on experience, even domain experts struggle to foresee every scenario.
 
-Cần phân biệt:
+It is important to distinguish:
 
-- **Mục tiêu thay đổi:** Ví dụ sản phẩm chuyển từ phục vụ học viên cá nhân sang phục vụ doanh nghiệp; nhóm phải đánh giá lại ưu tiên.
-- **Cách hiểu vấn đề tốt lên:** Ví dụ mục tiêu vẫn là đặt lịch thuận tiện, nhưng biết thêm rằng học viên cần thao tác trên điện thoại và sợ trùng lịch; giải pháp nên được điều chỉnh dù mục tiêu không đổi.
-- **Phạm vi bị mở rộng không kiểm soát:** Có người đề nghị thêm tính năng không gắn với mục tiêu hay bằng chứng; nhóm cần đánh giá, không mặc nhiên chấp nhận chỉ vì gọi đó là “Agile”.
+- **Goal changes:** For example, the product shifts from serving individual learners to serving enterprises; the team must re-evaluate priorities.
+- **Improved understanding of the problem:** For example, the goal remains convenient booking, but the team learns that learners need mobile access and fear double bookings; the solution should be adjusted even though the goal has not changed.
+- **Uncontrolled scope creep:** Someone asks to add features unrelated to goals or evidence; the team must evaluate it rather than blindly accepting it just by calling it “Agile.”
 
-## 3. Sáu khó khăn khi khóa chặt giải pháp quá sớm
+## 3. Six Difficulties When Locking a Solution Too Early
 
-### 3.1. Hoàn thành đúng chức năng nhưng giải quyết sai vấn đề
+### 3.1. Completing the Right Feature Specification While Solving the Wrong Problem
 
-Nhóm có thể giao một giao diện lịch kéo thả đúng bản mô tả mà học viên vẫn thấy khó đặt lịch. Đây là khoảng cách giữa **đầu ra** (*output*: màn hình, API, số tính năng đã làm) và **kết quả** (*outcome*: người dùng hoàn thành được mục đích, lỗi ít hơn, thời gian thao tác giảm).
+A team can deliver a drag-and-drop calendar that matches the specification while learners still struggle to book sessions. This is the gap between **output** (screens, APIs, number of features built) and **outcome** (users achieve their goal, fewer errors, reduced task time).
 
-Khi “đúng đặc tả” trở thành tiêu chuẩn duy nhất, việc phát hiện một cách làm tốt hơn có thể bị bác bỏ vì “không nằm trong phạm vi”. Sản phẩm đạt yêu cầu bàn giao trên giấy nhưng chưa chắc tạo giá trị.
+When “matching the spec” becomes the sole standard, discovering a better approach may be rejected as “out of scope.” The product satisfies handover criteria on paper yet fails to create value.
 
-### 3.2. Thay đổi kéo theo làm lại ở nhiều tầng
+### 3.2. Changes Trigger Rework Across Multiple Layers
 
-Một lựa chọn ban đầu có thể lan từ bản phác thảo sang giao diện, API, mô hình dữ liệu, bộ kiểm thử, hướng dẫn sử dụng và hoạt động vận hành. Khi giả định gốc sai, các thành phần phụ thuộc vào nó cùng phải sửa.
+An initial choice can propagate from wireframes to UI, APIs, data models, test suites, user guides, and operational workflows. When the root assumption is wrong, all dependent components must change together.
 
-Ví dụ, nếu toàn bộ mô hình đặt lịch được xây quanh thao tác kéo thả giữa các ô lịch, việc chuyển sang lựa chọn từng khung giờ có thể đòi hỏi sửa luồng xử lý, API và kiểm thử. **Chi phí thay đổi tăng theo mức phụ thuộc đã hình thành**, dù không có một hệ số tăng cố định đúng cho mọi dự án.
+For instance, if the entire booking model is built around dragging between calendar cells, switching to picking individual time slots may require updating processing flows, APIs, and tests. **The cost of change increases with the dependencies already built**, though no single fixed multiplier applies to every project.
 
-### 3.3. Phản hồi đến quá muộn
+### 3.3. Feedback Arrives Too Late
 
-Nếu nhóm chỉ cho người dùng thử sau khi xây đủ mọi tính năng, các giả định cốt lõi tồn tại lâu mà không được kiểm chứng. Khi đó phản hồi không chỉ yêu cầu sửa một màn hình; nó có thể buộc nhóm xem lại nhiều quyết định liên quan.
+If a team only lets users try the software after building every feature, core assumptions remain unvalidated for a long time. Feedback then does not just ask to tweak a single screen; it can force the team to revisit many interrelated decisions.
 
-Phản hồi muộn còn tạo tâm lý ngại báo tin xấu: nhóm đã đầu tư công sức, có mốc bàn giao và có thể cho rằng việc đổi hướng đồng nghĩa “làm lại từ đầu”.
+Late feedback also creates reluctance to share bad news: the team has already invested significant effort, faces delivery deadlines, and may perceive changing direction as “starting over from scratch.”
 
-### 3.4. Kế hoạch tạo cảm giác chắc chắn giả tạo
+### 3.4. Plans Create an Illusion of Certainty
 
-Một bảng kế hoạch chi tiết cho nhiều tháng có thể trông chính xác dù dựa trên nhiều giả định chưa thử. Ngày hoàn thành, ước lượng công việc và thứ tự tính năng dễ bị xem như cam kết chắc chắn. Khi thực tế khác đi, nhóm phải liên tục giải thích chênh lệch thay vì tập trung xử lý rủi ro.
+A detailed multi-month schedule can look precise even when built on untested assumptions. Completion dates, effort estimates, and feature order are easily treated as firm commitments. When reality diverges, the team spends energy explaining variances instead of addressing risks.
 
-Kế hoạch vẫn hữu ích để phối hợp ngân sách, nhân lực và phụ thuộc. Khó khăn xuất hiện khi **mức độ chi tiết của kế hoạch vượt quá khả năng dự đoán** và không được cập nhật theo bằng chứng mới.
+Plans remain useful for coordinating budgets, staffing, and dependencies. Difficulty arises when **the plan's level of detail exceeds the team's ability to predict** and is not updated with new evidence.
 
-### 3.5. Chất lượng và tính an toàn bị đặt trước lựa chọn khó khăn
+### 3.5. Quality and Safety Face Difficult Trade-offs
 
-Khi phát hiện giả định sai gần ngày phát hành, nhóm dễ rơi vào thế chọn giữa chậm tiến độ, cắt kiểm thử hoặc giữ lại trải nghiệm kém. Nếu cấu trúc phần mềm không cho phép thay đổi từng phần, ngay cả chỉnh sửa nhỏ cũng gây rủi ro hồi quy lớn.
+When a wrong assumption is discovered close to release, teams are easily forced to choose between delaying delivery, cutting testing, or shipping a poor experience. If the software's structure does not allow incremental modification, even a small edit poses a major regression risk.
 
-Agile chỉ thích ứng tốt khi có năng lực kỹ thuật đi kèm: kiểm thử tự động phù hợp, tích hợp thường xuyên, thiết kế đủ đơn giản, khả năng quan sát lỗi và cải tiến mã. **Thay đổi nhanh không đồng nghĩa với giảm tiêu chuẩn chất lượng.**
+Agile only adapts well when paired with technical capability: appropriate automated testing, frequent integration, sufficiently simple design, error observability, and code refactoring. **Changing quickly does not mean lowering quality standards.**
 
-### 3.6. Quyết định cũ gây xung đột và tâm lý tiếc công
+### 3.6. Past Decisions Trigger Conflict and Sunk Cost Thinking
 
-Người đặt yêu cầu ban đầu có thể bảo vệ giải pháp cũ vì đã phê duyệt; nhóm phát triển có thể ngại thay đổi vì đã làm nhiều; người dùng lại thấy nhu cầu chưa được đáp ứng. Cuộc trao đổi dễ biến thành tranh luận ai đúng thay vì đánh giá bằng chứng.
+The original requester may defend the old solution because they approved it; the development team may resist change because they already did a lot of work; users feel their needs remain unmet. Discussions easily turn into arguments over who was right rather than evaluating evidence.
 
-Đây là biểu hiện của **bẫy chi phí chìm** (*sunk cost*): tiếp tục đầu tư vào phương án chưa phù hợp chỉ vì đã đầu tư trước đó. Chi phí đã bỏ ra cần được nhìn nhận, nhưng quyết định tiếp theo nên dựa trên **giá trị và chi phí còn lại trong tương lai**.
+This reflects the **sunk cost trap**: continuing to invest in an unsuitable option just because resources were already spent on it. Past costs should be acknowledged, but the next decision should be based on **future remaining value and cost**.
 
-### Chuỗi tác động thường gặp
+### Common Impact Chain
 
 ```mermaid
 flowchart TD
-    A[Giả định ban đầu chưa kiểm chứng] --> B[Cam kết sớm vào một giải pháp chi tiết]
-    B --> C[Thiết kế và nhiều thành phần phụ thuộc]
-    C --> D[Người dùng thử muộn]
-    D --> E{Phản hồi có xác nhận giả định?}
-    E -->|Có| F[Tiếp tục và cải tiến]
-    E -->|Không| G[Làm lại nhiều phần, thương lượng phạm vi]
-    G --> H[Chi phí, chậm trễ, căng thẳng tăng]
+    A[Unvalidated initial assumption] --> B[Early commitment to a detailed solution]
+    B --> C[Design and multiple dependent components]
+    C --> D[Users test late]
+    D --> E{Does feedback confirm the assumption?}
+    E -->|Yes| F[Continue and refine]
+    E -->|No| G[Rework multiple parts, renegotiate scope]
+    G --> H[Rising cost, delays, and tension]
 ```
 
-Sơ đồ mô tả **một rủi ro thường gặp**, không phải quy luật mọi dự án đều mắc phải. Một giải pháp được quyết định sớm nhưng dựa trên bằng chứng đáng tin và có cấu trúc dễ sửa vẫn có thể hiệu quả.
+This diagram illustrates a **common risk**, not an inevitable law that every project suffers from. A solution chosen early based on reliable evidence and built with a modifiable structure can still work effectively.
 
-## 4. Tình huống xuyên suốt: Đặt lịch mentoring cho học viên
+## 4. End-to-End Scenario: Mentoring Scheduling for Learners
 
-Giả sử một nhóm nhận mục tiêu: “Giúp học viên tự đặt lịch mentoring phù hợp mà không phải nhờ nhân viên điều phối.” Nhóm chưa biết người học muốn xem lịch kiểu nào và các sự cố thường gặp nhất là gì.
+Suppose a team receives the goal: “Help learners self-schedule suitable mentoring sessions without needing a coordinator.” The team does not yet know how learners prefer to view schedules or what the most frequent issues are.
 
-### Cách A: Khóa toàn bộ phương án ngay từ đầu
+### Approach A: Lock the Entire Solution Upfront
 
-1. Bên liên quan mô tả giải pháp lịch tháng kéo thả, email xác nhận và nhiều bộ lọc.
-2. Nhóm viết đặc tả cho tất cả màn hình và thiết kế hệ thống phụ thuộc chặt vào luồng này.
-3. Nhóm triển khai đầy đủ rồi mới tổ chức thử nghiệm với học viên.
-4. Học viên phản hồi rằng trên điện thoại rất khó kéo thả; nhiều người chỉ muốn biết ba khung giờ sắp tới và trạng thái đặt chỗ.
-5. Nhóm phải chọn giữa giữ nguyên trải nghiệm khó dùng, sửa nhiều thành phần hoặc lùi lịch phát hành.
+1. A stakeholder describes a drag-and-drop monthly calendar, confirmation emails, and multiple filters.
+2. The team writes specifications for all screens and designs the system tightly coupled to this flow.
+3. The team implements the full feature set before organizing user testing with learners.
+4. Learners report that drag-and-drop is very difficult on mobile; many simply want to see the next three available slots and their booking status.
+5. The team must choose between keeping a hard-to-use experience, reworking multiple components, or delaying the release.
 
-Vấn đề của cách A **không nằm ở việc có kế hoạch**, mà ở việc giải pháp chưa được xác nhận đã nhận quá nhiều cam kết trước khi có phản hồi.
+The flaw in Approach A is **not having a plan**, but giving an unvalidated solution too much commitment before getting feedback.
 
-### Cách B: Coi giải pháp là giả thuyết và giao từng phần có ích
+### Approach B: Treat the Solution as a Hypothesis and Deliver Useful Slices
 
-1. Nhóm thống nhất kết quả mong muốn: học viên tìm khung giờ hợp lệ, gửi yêu cầu đặt chỗ và thấy rõ trạng thái.
-2. Nhóm xác định giả định có rủi ro cao: lịch tháng có thật sự cần thiết? Người học dùng thiết bị gì? Khi hai người chọn cùng giờ, ai được xác nhận?
-3. Trước khi xây toàn bộ hệ thống, nhóm cho người dùng thử bản mẫu giấy hoặc bản mẫu tương tác của **hai cách chọn giờ**: lịch tháng và danh sách khung giờ.
-4. Nhóm xây một lát cắt chức năng hoàn chỉnh tối thiểu (*thin vertical slice*): hiển thị các khung còn chỗ, gửi yêu cầu, chống xác nhận trùng, hiển thị kết quả; có kiểm thử cho các quy tắc quan trọng.
-5. Sau khi người dùng thật sử dụng, nhóm kiểm tra mức độ hoàn thành tác vụ và các lỗi. Họ điều chỉnh backlog: ưu tiên cách chọn giờ đơn giản và xử lý đổi lịch trước các bộ lọc nâng cao nếu bằng chứng cho thấy phù hợp.
+1. The team agrees on the desired outcome: learners find valid slots, submit a booking request, and clearly see the status.
+2. The team identifies high-risk assumptions: is a monthly calendar truly necessary? Which devices do learners use? When two people pick the same slot, who gets confirmed?
+3. Before building the full system, the team lets users test paper or interactive prototypes of **two time-selection options**: a monthly calendar and a slot list.
+4. The team builds a minimal complete functional slice (*thin vertical slice*): display available slots, submit a request, prevent double confirmation, display the result; with tests covering critical rules.
+5. After real users use it, the team checks task completion and errors. They adjust the backlog: prioritizing simple slot selection and rescheduling over advanced filters if evidence supports it.
 
-Không phải lúc nào cách B cũng hoàn tất nhanh hơn trong mọi bước. Nó tạo cơ hội **phát hiện sai lệch sớm**, khi việc thay đổi còn tương đối nhỏ, và tập trung công sức vào phần đã thể hiện giá trị.
+Approach B is not always faster at every single step. It creates the opportunity to **detect mismatches early**, when changes are still relatively small, and focus effort on what demonstrates value.
 
-| Tiêu chí xem xét | Khóa giải pháp quá sớm | Phát triển thích ứng qua phản hồi |
+| Evaluation Criterion | Locking the Solution Too Early | Adaptive Development via Feedback |
 | --- | --- | --- |
-| Đơn vị được cam kết | Danh sách tính năng và thiết kế chi tiết | Mục tiêu, ràng buộc và kết quả kiểm chứng từng bước |
-| Cách xử lý giả định | Ngầm xem là đúng | Ghi rõ, ưu tiên kiểm chứng giả định có rủi ro cao |
-| Thời điểm thấy phần mềm hoạt động | Thường sau nhiều phần việc | Sớm, theo các lát cắt chức năng có thể dùng và đánh giá |
-| Cách nhìn thay đổi | Sai lệch khỏi kế hoạch đã duyệt | Thông tin đầu vào để quyết định lại, có đánh giá tác động |
-| Cách đánh giá tiến độ | Hoàn thành bao nhiêu hạng mục đã ghi | Vừa theo dõi công việc, vừa kiểm chứng giá trị và chất lượng |
+| Unit of commitment | Feature list and detailed design | Goals, constraints, and step-by-step validation results |
+| Handling of assumptions | Implicitly assumed true | Explicitly stated, prioritizing validation of high-risk assumptions |
+| When working software appears | Often after much work | Early, as usable and testable functional slices |
+| View of change | Deviation from the approved plan | Input for re-deciding, with impact assessment |
+| Progress assessment | How many listed items are completed | Tracking work while validating value and quality |
 
-Các đặc điểm ở cột trái mô tả **việc khóa phương án cứng nhắc**, không đồng nghĩa mọi dự án có kế hoạch theo giai đoạn đều như vậy. Agile cũng cần dự báo, quản trị rủi ro và thỏa thuận phạm vi ở mức phù hợp.
+The traits in the left column describe **rigid solution locking**, not every phased project. Agile also requires forecasting, risk management, and appropriate scope agreements.
 
-## 5. Agile giúp giảm rủi ro này như thế nào?
+## 5. How Does Agile Reduce This Risk?
 
-Một giá trị của [Tuyên ngôn Agile](https://agilemanifesto.org/iso/vi/manifesto.html) nhấn mạnh **thích ứng với thay đổi hơn là bám theo kế hoạch**. “Hơn là” có nghĩa vế sau vẫn có giá trị; khi thông tin mới xuất hiện, nhóm cân nhắc điều chỉnh kế hoạch để phục vụ mục tiêu tốt hơn.
+A value of the [Agile Manifesto](https://agilemanifesto.org/) emphasizes **responding to change over following a plan**. “Over” means the latter still has value; when new information emerges, the team considers adjusting the plan to serve the goal better.
 
-Các nguyên tắc gần với tình huống này là giao phần mềm có giá trị thường xuyên, hợp tác liên tục với người làm nghiệp vụ, đón nhận yêu cầu thay đổi và thường xuyên xem lại cách làm. Chúng được cụ thể hóa qua các vòng học hỏi:
+The principles closest to this situation are delivering valuable software frequently, continuous collaboration with business people, welcoming changing requirements, and regularly reflecting on how to work. They are realized through learning loops:
 
 ```mermaid
 flowchart LR
-    A[Nhận diện nhu cầu và giả định] --> B[Chọn điều cần kiểm chứng]
-    B --> C[Tạo bản mẫu hoặc phần mềm chạy được]
-    C --> D[Quan sát, đo lường và lấy phản hồi]
-    D --> E[Điều chỉnh backlog và thiết kế]
+    A[Identify needs and assumptions] --> B[Choose what to validate]
+    B --> C[Build prototype or working software]
+    C --> D[Observe, measure, and gather feedback]
+    D --> E[Adjust backlog and design]
     E --> B
 ```
 
-Không nhất thiết mỗi vòng đều phát hành công khai. Có vòng chỉ thử bản mẫu hoặc khảo sát quy trình; có vòng tạo phần mềm chạy được cho nhóm người dùng giới hạn. Điều quan trọng là **mỗi vòng làm giảm một sự không chắc chắn có ý nghĩa**.
+Not every loop requires a public release. Some loops only test a prototype or review a workflow; others deliver working software to a limited user group. What matters is that **each loop reduces a meaningful uncertainty**.
 
-### Liên hệ với các cách thực hành Agile
+### Connection to Agile Practices
 
-| Thực hành | Cách hỗ trợ khi hiểu biết thay đổi | Giới hạn cần nhớ |
+| Practice | How It Helps When Understanding Evolves | Limitations to Remember |
 | --- | --- | --- |
-| **User story và tiêu chí chấp nhận** | Nêu ai cần gì và vì sao; đưa ví dụ quan sát được để kiểm tra hành vi | User story chỉ là lời nhắc cho trao đổi, không thay thế sự hiểu biết chung |
-| **Product Backlog** | Sắp xếp lại công việc theo giá trị, rủi ro và kiến thức mới | Đổi ưu tiên cần có căn cứ và trao đổi với người liên quan |
-| **Scrum** | Sprint tạo nhịp tập trung; Sprint Review giúp kiểm tra Increment và điều chỉnh Product Backlog | Sprint Goal cần được tôn trọng; có thể làm rõ hoặc thương lượng phạm vi công việc với Product Owner khi cần, không tùy tiện đổi mục tiêu Sprint |
-| **Kanban** | Trực quan hóa công việc, giới hạn việc đang làm (*WIP*) và quan sát dòng công việc để thấy tắc nghẽn | Giới hạn WIP không tự bảo đảm nhóm xây đúng sản phẩm; vẫn cần phản hồi từ người dùng |
-| **Extreme Programming (XP)** | Kiểm thử, refactoring, tích hợp liên tục và thiết kế đơn giản giúp thay đổi an toàn hơn | Cần duy trì kỷ luật kỹ thuật; không thể chỉ gọi tên XP mà có được khả năng thích ứng |
+| **User stories and acceptance criteria** | State who needs what and why; provide observable examples to verify behavior | A user story is only a prompt for conversation, not a substitute for shared understanding |
+| **Product Backlog** | Reorder work based on value, risk, and new knowledge | Reprioritization needs rationale and discussion with stakeholders |
+| **Scrum** | Sprints provide focused cadence; Sprint Review enables inspecting the Increment and adapting the Product Backlog | The Sprint Goal must be respected; work scope can be clarified or negotiated with the Product Owner when needed, rather than arbitrarily changing the Sprint Goal |
+| **Kanban** | Visualize work, limit work in progress (*WIP*), and observe workflow to spot bottlenecks | WIP limits do not automatically guarantee the team is building the right product; user feedback is still needed |
+| **Extreme Programming (XP)** | Testing, refactoring, continuous integration, and simple design make change safer | Technical discipline must be maintained; merely calling something XP does not create adaptability |
 
-Agile hỗ trợ **thay đổi có kiểm soát**. Nhóm vẫn phải quản lý phụ thuộc, khả năng cung cấp, ngân sách, những nghĩa vụ đã cam kết và hậu quả của mỗi điều chỉnh.
+Agile supports **controlled change**. Teams still must manage dependencies, delivery capacity, budgets, committed obligations, and the consequences of each adjustment.
 
-## 6. Cách ra quyết định khi chưa biết đủ
+## 6. How to Make Decisions When You Do Not Yet Know Enough
 
-### Bước 1. Viết rõ vấn đề và kết quả trước khi mô tả màn hình
+### Step 1. Clearly State the Problem and Outcome Before Describing Screens
 
-Thay vì bắt đầu bằng “Xây lịch tháng kéo thả”, có thể bắt đầu với một user story:
+Instead of starting with “Build a drag-and-drop monthly calendar,” start with a user story:
 
-> **Là** học viên muốn gặp mentor, **tôi muốn** biết các khung giờ có thể đặt và nhận được xác nhận rõ ràng, **để** chủ động sắp xếp lịch học của mình.
+> **As** a learner wanting to meet a mentor, **I want** to see bookable time slots and receive clear confirmation, **so that** I can proactively organize my learning schedule.
 
-Sau đó ghi những kết quả có thể quan sát: học viên hoàn thành việc chọn giờ, không có hai lượt xác nhận cho một chỗ, người học biết rõ yêu cầu đã được chấp nhận hay chưa. Mục tiêu đo lường cụ thể phải được thống nhất với bối cảnh thực tế, không chọn con số chỉ để có vẻ chính xác.
+Then record observable outcomes: learners complete time selection, no two confirmations occur for a single slot, and learners clearly know whether their request was accepted. Specific measurement targets should be agreed upon in the real context rather than picking numbers just to appear precise.
 
-### Bước 2. Phân biệt sự thật, giả định và ràng buộc
+### Step 2. Distinguish Facts, Assumptions, and Constraints
 
-Một bảng giả định đơn giản giúp mọi người thấy được phần nào đã biết và phần nào cần học:
+A simple assumption table helps everyone see what is known and what needs to be learned:
 
-| Nhận định | Phân loại | Cách xử lý |
+| Statement | Classification | How to Handle |
 | --- | --- | --- |
-| “Đa số học viên thích kéo thả trên lịch tháng” | Giả định về trải nghiệm | Thử bản mẫu với nhóm người dùng đại diện |
-| “Một khung giờ chỉ được xác nhận cho tối đa số chỗ cho phép” | Quy tắc nghiệp vụ | Định nghĩa rõ, thực thi và kiểm thử ở hệ thống |
-| “Dịch vụ email luôn phản hồi ngay” | Giả định về tích hợp | Kiểm tra hành vi lỗi, trễ, gửi lại; thiết kế trạng thái phù hợp |
-| “Dữ liệu lịch phải được bảo vệ theo chính sách của tổ chức” | Ràng buộc | Làm rõ yêu cầu cụ thể với người có trách nhiệm và đưa vào kiểm tra |
+| “Most learners prefer dragging and dropping on a monthly calendar” | Experience assumption | Test a prototype with representative users |
+| “A time slot can only be confirmed up to its permitted capacity” | Business rule | Define clearly, enforce, and test in the system |
+| “The email service always responds immediately” | Integration assumption | Test error behavior, delays, and retries; design appropriate states |
+| “Scheduling data must be protected per organizational policy” | Constraint | Clarify exact requirements with responsible owners and include in testing |
 
-### Bước 3. Ưu tiên học điều có nguy cơ gây tổn thất lớn
+### Step 3. Prioritize Learning What Carries High Cost of Failure
 
-Không cần kiểm chứng mọi giả định cùng lúc. Ưu tiên những giả định vừa **chưa chắc đúng** vừa **gây hậu quả lớn nếu sai**, đặc biệt nếu quyết định liên quan khó đảo ngược.
+You do not need to validate every assumption at once. Prioritize assumptions that are both **uncertain** and **high-impact if wrong**, especially if the related decision is hard to reverse.
 
-Ví dụ, khả năng hai người đặt trùng một khung giờ cần được xử lý trước khi mở cho người dùng thật; còn màu sắc của nút lọc lịch thường có thể chờ phản hồi sau. Có thể dùng các câu hỏi: *Nếu nhận định này sai thì điều gì hỏng? Sửa về sau đắt tới đâu? Có cách kiểm tra nhỏ hơn không?*
+For example, the possibility of two people double-booking the same slot must be handled before opening to real users; whereas the color of a calendar filter button can usually wait for later feedback. Useful questions include: *If this assumption is wrong, what breaks? How expensive is it to fix later? Is there a smaller way to test it?*
 
-### Bước 4. Thiết kế phép kiểm chứng nhỏ nhất đủ hữu ích
+### Step 4. Design the Smallest Useful Validation Test
 
-Mỗi phép kiểm chứng nên có giả thuyết, bằng chứng cần thu và quyết định tiếp theo. Ví dụ **minh họa**, không phải số liệu nghiên cứu:
+Each validation test should have a hypothesis, evidence to gather, and a follow-up decision. **Illustrative** examples, not research figures:
 
-| Giả thuyết | Thử nghiệm phù hợp | Quan sát cần ghi | Quyết định có thể đưa ra |
+| Hypothesis | Suitable Experiment | Observations to Record | Possible Decisions |
 | --- | --- | --- | --- |
-| Học viên dễ chọn giờ hơn với danh sách khung giờ | Cho nhóm học viên đại diện thực hiện cùng tác vụ trên hai bản mẫu | Tỷ lệ hoàn tất, thời gian, lỗi thao tác, lời giải thích của người thử | Chọn cách hiển thị thuận tiện hơn hoặc thử lại nếu kết quả chưa rõ |
-| Người dùng hiểu đúng trạng thái yêu cầu đặt chỗ | Thử luồng có trạng thái “đang xử lý”, “đã xác nhận”, “không thành công” | Khả năng giải thích trạng thái và hành động tiếp theo | Sửa nhãn, thông báo hoặc luồng xử lý |
-| Dịch vụ lịch có thể trả lỗi hoặc phản hồi chậm | Thử tích hợp bằng các kịch bản lỗi và độ trễ được kiểm soát | Khả năng giữ nhất quán dữ liệu, thông báo lỗi, thử lại | Bổ sung xử lý lỗi và kiểm thử trước khi mở rộng |
+| Learners select slots more easily using a list | Have representative learners perform the same task on two prototypes | Completion rate, time, interaction errors, tester explanations | Pick the more convenient view or retest if results are unclear |
+| Users understand booking request states correctly | Test a flow with “pending,” “confirmed,” and “unsuccessful” states | Ability to explain the state and next action | Revise labels, messages, or handling flow |
+| Calendar service may return errors or respond slowly | Test integration under controlled error and latency scenarios | Data consistency, error messages, retries | Add error handling and tests before expanding |
 
-Phỏng vấn và thử bản mẫu giúp khám phá *vì sao* một tương tác khó dùng; dữ liệu sử dụng giúp xem *điều gì* xảy ra trong thực tế. Khi mẫu quan sát ít, không diễn giải vài lượt thử như kết luận chắc chắn cho toàn bộ người dùng.
+Interviews and prototype tests help uncover *why* an interaction is difficult; usage data helps show *what* happens in practice. When the observed sample is small, do not interpret a few trials as definitive conclusions for all users.
 
-### Bước 5. Giao lát cắt chức năng hoàn chỉnh và giữ chất lượng
+### Step 5. Deliver a Complete Functional Slice and Maintain Quality
 
-Một lát cắt chức năng tốt đi qua các tầng cần thiết để người dùng hoàn thành một việc có ý nghĩa. Với đặt lịch, đó có thể là: **xem khung giờ hợp lệ → chọn giờ → hệ thống kiểm tra còn chỗ → nhận trạng thái xác nhận**. Nó nhỏ về phạm vi nhưng không bỏ qua bảo mật, tính đúng đắn và các kiểm thử cần thiết.
+A good functional slice cuts through the necessary layers so users can accomplish something meaningful. For scheduling, that might be: **view valid slots → pick a time → system checks availability → receive confirmation status**. It is small in scope yet does not skip security, correctness, or necessary testing.
 
-Đừng đồng nhất “giao tăng dần” với việc làm giao diện trước, để toàn bộ logic thật đến cuối dự án. Cần ưu tiên một dòng sử dụng *chạy được* để nhận phản hồi đáng tin.
+Do not equate “incremental delivery” with building the UI first and leaving all real logic until the end of the project. Prioritize a *working* user flow to obtain reliable feedback.
 
-Ví dụ tiêu chí chấp nhận có thể kiểm tra được:
+Example of testable acceptance criteria:
 
 ```gherkin
 Feature: Dat lich mentoring
@@ -217,74 +217,74 @@ Feature: Dat lich mentoring
     And hoc vien con lai nhan trang thai khong thanh cong ro rang
 ```
 
-Kịch bản trên thể hiện **hành vi nghiệp vụ mong muốn**; cách khóa dữ liệu hay xử lý cạnh tranh cụ thể là quyết định triển khai cần thiết kế và kiểm thử riêng. Ngôn ngữ trong mã ví dụ được viết không dấu để dễ dùng với nhiều công cụ BDD; nội dung nghiệp vụ vẫn phải được thống nhất bằng tiếng Việt rõ nghĩa.
+This scenario expresses the **desired business behavior**; specific locking mechanisms or concurrency handling are implementation decisions requiring dedicated design and testing. The text inside the code example is written without diacritics for compatibility with many BDD tools; business content should still be agreed upon clearly in plain language.
 
-### Bước 6. Dùng phản hồi để thay đổi backlog, không chỉ để ghi nhận ý kiến
+### Step 6. Use Feedback to Change the Backlog, Not Just Record Opinions
 
-Sau mỗi lần thử hoặc giao phần mềm, nhóm có thể tự hỏi:
+After each test or software delivery, the team can ask:
 
-1. Điều gì đã được xác nhận? Điều gì bị bác bỏ hoặc vẫn chưa đủ dữ liệu?
-2. Mục tiêu của người dùng có được đáp ứng hơn trước không?
-3. Công việc nào trong backlog bây giờ đáng làm nhất? Có hạng mục nào nên bỏ?
-4. Đổi hướng ảnh hưởng gì đến chi phí, phụ thuộc, cam kết và chất lượng?
+1. What was confirmed? What was disproved or still lacks sufficient data?
+2. Is the user's goal being met better than before?
+3. Which backlog item is now most worth doing? Are any items worth dropping?
+4. How does changing direction affect cost, dependencies, commitments, and quality?
 
-Kết luận có thể là **tiếp tục**, **điều chỉnh**, **thử thêm**, hoặc **dừng một phương án**. Cả việc dừng sớm một tính năng không tạo giá trị cũng là một kết quả học hỏi đáng giá.
+The conclusion may be to **continue**, **adjust**, **test further**, or **stop an option**. Stopping a non-value-adding feature early is also a valuable learning outcome.
 
-### Bước 7. Ghi lại quyết định và thời điểm xem xét lại
+### Step 7. Record Decisions and When to Revisit Them
 
-Với quyết định có ảnh hưởng rộng, ghi ngắn gọn: bối cảnh, các phương án đã cân nhắc, bằng chứng hiện có, lý do chọn, hệ quả và dấu hiệu cần xem lại. Một *Architecture Decision Record (ADR)* có thể phù hợp cho quyết định kiến trúc; một dòng trong backlog hoặc nhật ký sản phẩm có thể đủ cho thử nghiệm nhỏ.
+For decisions with broad impact, write briefly: context, options considered, current evidence, rationale, consequences, and signals to trigger a review. An *Architecture Decision Record (ADR)* may suit architectural decisions; a line in the backlog or product log may suffice for a small experiment.
 
-Việc ghi quyết định giúp người mới tham gia hiểu **vì sao hiện tại nhóm làm như vậy**, thay vì biến mọi quyết định cũ thành “quy tắc bất biến”.
+Recording decisions helps newcomers understand **why the team currently works this way**, rather than turning every past decision into an “immutable rule.”
 
-## 7. Cần ổn định điều gì và để ngỏ điều gì?
+## 7. What Should Be Stabilized and What Should Be Left Open?
 
-Khả năng thích ứng không đồng nghĩa mọi thứ đều tạm bợ. Sản phẩm cần những cam kết ổn định để người dùng tin tưởng và các nhóm phối hợp được.
+Adaptability does not mean everything is temporary. Products need stable commitments so users can trust them and teams can coordinate.
 
-| Nên làm rõ và giữ nhất quán | Có thể quyết định dần hoặc thay đổi khi có bằng chứng |
+| Should Clarify and Keep Consistent | Can Decide Gradually or Change with Evidence |
 | --- | --- |
-| Giá trị và kết quả cần đạt cho người dùng | Cấu trúc màn hình, tương tác cụ thể |
-| Chính sách bảo mật, quyền truy cập, nghĩa vụ pháp lý đã xác định | Cách trình bày dữ liệu, cách tổ chức mã đáp ứng chính sách |
-| Các bất biến dữ liệu và quy tắc nghiệp vụ quan trọng | Chi tiết triển khai thuật toán hoặc kiến trúc khi còn nhiều lựa chọn |
-| Giao diện tích hợp đã được bên ngoài sử dụng và có cam kết tương thích | Chi tiết nội bộ có thể cải tiến sau khi kiểm thử |
-| Giới hạn ngân sách, thời hạn hoặc năng lực thực tế | Thứ tự các tính năng chưa bắt buộc, độ chi tiết của kế hoạch xa |
+| Desired user value and outcomes | Screen layout and specific interactions |
+| Defined security policies, access permissions, and legal obligations | Data presentation and code organization meeting those policies |
+| Data invariants and critical business rules | Algorithm or architecture implementation details when multiple options exist |
+| External integration interfaces with compatibility commitments | Internal details that can be refined after testing |
+| Real budget, deadline, or capacity limits | Ordering of non-mandatory features, level of detail in distant plans |
 
-Với quyết định khó đảo ngược như lựa chọn nền tảng dữ liệu, hợp đồng tích hợp hoặc cấu trúc phân quyền, nhóm nên đầu tư nhiều hơn vào tìm hiểu rủi ro, bản thử kỹ thuật (*spike*), tài liệu quyết định và phương án chuyển đổi. Với quyết định dễ sửa như nhãn hiển thị hoặc thứ tự thành phần giao diện, thường có thể chọn đơn giản rồi cải thiện dựa trên phản hồi.
+For hard-to-reverse decisions such as choosing a data platform, integration contracts, or authorization structures, teams should invest more in risk exploration, technical spikes (*spike*), decision records, and migration options. For easy-to-change decisions like display labels or UI component order, a simple choice can usually be made and refined based on feedback.
 
-Một nguyên tắc thực dụng là **cam kết ở mức cần thiết, tại thời điểm có đủ thông tin, với khả năng sửa đổi phù hợp mức rủi ro**. Đôi khi hạn pháp lý hoặc lịch phát hành buộc phải chọn trước khi có đủ bằng chứng; khi ấy hãy ghi rõ giả định còn mở và quản trị rủi ro, thay vì tuyên bố lựa chọn đã chắc chắn đúng.
+A pragmatic principle is to **commit to the necessary degree, at the moment enough information is available, with reversibility proportional to risk**. Sometimes regulatory deadlines or release schedules force a choice before full evidence exists; in those cases, explicitly document open assumptions and manage the risk instead of declaring the choice guaranteed to be right.
 
-## 8. Những hiểu lầm cần tránh
+## 8. Misconceptions to Avoid
 
-- **“Agile là không lập kế hoạch.”** Agile vẫn có mục tiêu, dự báo và kế hoạch. Điểm khác là kế hoạch được cập nhật khi kiến thức thay đổi.
-- **“Có thay đổi thì cứ thêm vào Sprint.”** Trong Scrum, Sprint Goal tạo sự tập trung. Phạm vi công việc có thể được làm rõ hoặc thương lượng với Product Owner khi học thêm, nhưng không nên thay đổi thiếu kiểm soát làm phá vỡ mục tiêu Sprint.
-- **“Làm bản tối thiểu nghĩa là chấp nhận lỗi nghiêm trọng.”** Một phiên bản có phạm vi nhỏ vẫn phải đáp ứng những yêu cầu an toàn, nghiệp vụ và chất lượng cần thiết.
-- **“Người dùng đề nghị gì thì làm ngay.”** Phản hồi là thông tin để tìm hiểu nhu cầu. Nhóm còn phải xác minh bối cảnh, đánh giá tác động và ưu tiên theo mục tiêu chung.
-- **“Chỉ cần họp thường xuyên là thích ứng được.”** Nếu không có phần mềm hoặc bản mẫu để quan sát, dữ liệu sử dụng và quyền điều chỉnh quyết định, các cuộc họp khó tạo thành vòng học hỏi thật.
-- **“Thiết kế linh hoạt tức là không cần kiến trúc.”** Kiến trúc tốt làm rõ các ranh giới, bất biến và điểm thay đổi dự kiến, nhờ đó nhóm có thể chỉnh sửa có kiểm soát.
+- **“Agile means no planning.”** Agile still has goals, forecasts, and plans. The difference is that plans are updated as knowledge evolves.
+- **“Whenever there's a change, just add it to the Sprint.”** In Scrum, the Sprint Goal provides focus. Work scope can be clarified or negotiated with the Product Owner as more is learned, but should not be changed uncontrollably in ways that break the Sprint Goal.
+- **“Building a minimal version means accepting severe bugs.”** A small-scope release must still meet necessary safety, business, and quality requirements.
+- **“Whatever the user asks for, build it immediately.”** Feedback is information for understanding needs. The team still has to verify context, assess impact, and prioritize against overall goals.
+- **“Meeting frequently is enough to be adaptive.”** Without working software or prototypes to observe, usage data, and the authority to adjust decisions, meetings rarely create a real learning loop.
+- **“Flexible design means no architecture is needed.”** Good architecture clarifies boundaries, invariants, and expected points of change, enabling controlled modification.
 
-## 9. Bài tập tư duy: chọn điều cần kiểm chứng trước
+## 9. Thinking Exercise: Choosing What to Validate First
 
-Một bên liên quan yêu cầu ứng dụng học tập phải có **bảng xếp hạng điểm hằng ngày**, vì tin rằng người học sẽ chăm học hơn. Nhóm có hai tuần để đề xuất hướng triển khai.
+A stakeholder demands that the learning app have a **daily points leaderboard**, believing learners will study harder. The team has two weeks to propose an implementation direction.
 
-Hãy thử trả lời trước khi xem gợi ý:
+Try answering before looking at the hints:
 
-1. **Mục tiêu** thực sự là gì? “Có bảng xếp hạng” là mục tiêu hay giải pháp?
-2. Những **giả định** nào đang bị coi là sự thật?
-3. Có thể làm **thử nghiệm nhỏ** nào để thu bằng chứng mà chưa cần xây toàn bộ hệ thống?
-4. Những **ràng buộc** nào cần làm rõ ngay?
-5. Sau thử nghiệm, tín hiệu nào khiến bạn **tiếp tục**, **điều chỉnh** hoặc **bỏ** bảng xếp hạng?
+1. What is the real **goal**? Is “having a leaderboard” a goal or a solution?
+2. Which **assumptions** are currently being treated as facts?
+3. What **small experiment** could gather evidence without building the entire system?
+4. Which **constraints** must be clarified immediately?
+5. After the experiment, what signals would lead you to **continue**, **adjust**, or **drop** the leaderboard?
 
-**Gợi ý phân tích:** Mục tiêu có thể là tăng mức độ học đều đặn hoặc khả năng hoàn thành bài học. Giả định là cạnh tranh bằng điểm có ích và không gây tác dụng ngược với từng nhóm học viên. Nhóm có thể khảo sát ngữ cảnh, thử bản mẫu với một nhóm nhỏ, so sánh với phương án phản hồi tiến độ cá nhân, rồi quan sát hành vi và cảm nhận. Cần xét quyền riêng tư khi công khai điểm, khả năng gian lận và tác động tới những người mới học. Nếu bảng xếp hạng làm người học mất động lực, nhóm nên thay đổi phương án dù đã có một thiết kế đẹp.
+**Analysis hints:** The goal may be to increase study consistency or lesson completion rates. The assumption is that points-based competition helps and does not backfire for different learner groups. The team can research context, test a prototype with a small group, compare it against a personal progress feedback option, and observe behavior and sentiment. Privacy when publishing scores, cheating risks, and effects on beginners must be considered. If a leaderboard demotivates learners, the team should change approach even if they already have a polished design.
 
-## 10. Ghi nhớ và tự kiểm tra
+## 10. Key Takeaways and Self-Check
 
-**Điểm cốt lõi:** Khi hiểu biết còn biến động, việc đóng băng một giải pháp chưa kiểm chứng dễ khiến nhóm làm đúng bản thiết kế nhưng sai nhu cầu, nhận phản hồi muộn và tốn kém khi điều chỉnh. Phát triển Agile giảm rủi ro bằng cách làm rõ kết quả mong muốn, kiểm chứng giả định, giao giá trị theo phần nhỏ, giữ chất lượng kỹ thuật và cập nhật lựa chọn theo bằng chứng.
+**Core takeaway:** When understanding is still evolving, freezing an unvalidated solution easily leads teams to build to the design while missing the need, receive late feedback, and pay high rework costs. Agile development reduces risk by clarifying desired outcomes, validating assumptions, delivering value in small pieces, maintaining technical quality, and updating choices based on evidence.
 
-Tự kiểm tra hiểu biết:
+Self-check questions:
 
-1. Vì sao một yêu cầu mô tả màn hình cụ thể chưa chắc phản ánh đúng nhu cầu gốc?
-2. Hãy nêu một ví dụ về **mục tiêu ổn định** nhưng **giải pháp cần thay đổi**.
-3. Một giả định không chắc chắn và có chi phí sửa lớn nên được xử lý như thế nào?
-4. Tại sao phát hành thường xuyên nhưng thiếu kiểm thử, thiếu quan sát và thiếu khả năng sửa mã vẫn khó tạo ra sự thích ứng bền vững?
-5. Khi nào nhóm nên quyết định sớm và ghi rõ cam kết, thay vì trì hoãn mọi quyết định?
+1. Why might a request describing a specific screen not reflect the underlying root need?
+2. Give an example of a **stable goal** where the **solution needs to change**.
+3. How should an uncertain assumption with a high cost of correction be handled?
+4. Why do frequent releases without testing, observability, and code modifiability still fail to create sustainable adaptability?
+5. When should a team decide early and record a clear commitment rather than deferring every decision?
 
-Khi trả lời được các câu hỏi trên, bạn đã có nền tảng để tiếp tục học sâu hơn về giá trị và nguyên tắc Agile, user story, backlog, Scrum, Kanban, XP và cách đo lường dòng công việc: mỗi thực hành là một công cụ hỗ trợ **học nhanh hơn và đưa ra quyết định tốt hơn**, chứ không phải mục tiêu tự thân.
+Once you can answer these questions, you have the foundation to study Agile values and principles, user stories, backlogs, Scrum, Kanban, XP, and workflow metrics more deeply: each practice is a tool to **learn faster and make better decisions**, not an end in itself.

@@ -1,48 +1,48 @@
-# Chuyển đổi encoding và xử lý tiếng Việt trong Apache Ant
+# Encoding Conversion and Handling Vietnamese Text in Apache Ant
 
-Khi buildfile sao chép hoặc lọc nội dung văn bản, Apache Ant phải đọc byte từ file nguồn thành ký tự, xử lý nội dung, rồi ghi ký tự ra file đích. Nếu charset đầu vào hoặc đầu ra không đúng với cách file thực sự được mã hóa, các ký tự tiếng Việt có dấu có thể bị biến thành chuỗi khó đọc như `Tiáº¿ng Viá»‡t` hoặc dấu hỏi `????`.
+When a buildfile copies or filters text content, Apache Ant must read bytes from source files as characters, process the content, and write characters out to destination files. If the input or output charset does not match how a file is actually encoded, accented Vietnamese characters can turn into unreadable strings like `Tiáº¿ng Viá»‡t` or question marks `????`.
 
-Để xử lý tiếng Việt ổn định, cần phân biệt ba việc: **encoding** xác định cách byte biểu diễn ký tự; **filtering** thay token hoặc biến đổi nội dung; **normalization** chuẩn hóa cách biểu diễn Unicode. Ba việc này liên quan nhưng không thay thế cho nhau. Trong dự án mới, nên thống nhất UTF-8 cho buildfile, tài nguyên văn bản và đầu ra, đồng thời khai báo encoding tường minh ở các bước đọc/ghi có xử lý nội dung.
+To handle Vietnamese text reliably, distinguish three things: **encoding** determines how bytes represent characters; **filtering** replaces tokens or transforms content; **normalization** standardizes how Unicode sequences are represented. These three are related but do not replace one another. For new projects, standardize on UTF-8 across the buildfile, text resources, and outputs, and declare encodings explicitly on read/write steps that process content.
 
-## 1. Charset, Unicode và UTF-8
+## 1. Charsets, Unicode, and UTF-8
 
-Unicode gán mã cho ký tự. Ví dụ, chữ `ế` có mã Unicode U+1EBF. Encoding là quy tắc chuyển mã ký tự thành byte để lưu trữ hoặc truyền đi. UTF-8 là một cách mã hóa Unicode phổ biến, có thể biểu diễn đầy đủ tiếng Việt và các ngôn ngữ khác.
+Unicode assigns code points to characters. For example, the letter `ế` has Unicode code point U+1EBF. An encoding is the rule that maps character code points to bytes for storage or transmission. UTF-8 is a widely used Unicode encoding capable of representing Vietnamese and other languages completely.
 
-Một file văn bản không tự mang theo thông tin đáng tin cậy về encoding chỉ vì tên file có phần mở rộng `.txt`, `.xml` hay `.properties`. Encoding thực tế phải được thống nhất giữa chương trình ghi và chương trình đọc. XML có thể có khai báo encoding trong phần mở đầu, nhưng khai báo đó cũng phải khớp với byte thật của file.
+A text file does not carry reliable encoding metadata merely because its filename ends in `.txt`, `.xml`, or `.properties`. The actual encoding must be agreed upon between the writer and the reader. XML may include an encoding declaration in its header, yet that declaration must also match the file's actual bytes.
 
-Ví dụ, cùng một chuỗi tiếng Việt:
+For example, the same Vietnamese string:
 
 ```text
 Xin chào, tôi đang học Apache Ant.
 ```
 
-có thể được lưu bằng UTF-8 hoặc một charset cũ như `windows-1258`. Nếu byte UTF-8 bị đọc nhầm như `windows-1252`, ký tự có dấu sẽ biến thành mojibake. Nếu dữ liệu không thể biểu diễn trong charset đầu ra, ký tự có thể bị thay bằng dấu hỏi hoặc ký tự thay thế.
+can be saved in UTF-8 or in an older charset such as `windows-1258`. If UTF-8 bytes are mistakenly read as `windows-1252`, accented characters turn into mojibake. If data cannot be represented in the output charset, characters may be replaced with question marks or replacement characters.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Unicode | Hệ mã ký tự, ví dụ U+1EBF cho `ế` |
-| UTF-8 | Encoding biểu diễn Unicode thành byte |
-| `windows-1258` | Một charset Windows cũ có thể gặp trong dữ liệu tiếng Việt legacy |
-| Mojibake | Văn bản bị đọc bằng charset sai, ví dụ `Tiáº¿ng Viá»‡t` |
-| Unicode normalization | Chuẩn hóa chuỗi ký tự tương đương về một dạng biểu diễn thống nhất |
+| Unicode | Character encoding standard, e.g., U+1EBF for `ế` |
+| UTF-8 | Encoding that represents Unicode code points as bytes |
+| `windows-1258` | An older Windows charset sometimes found in legacy Vietnamese data |
+| Mojibake | Text decoded with the wrong charset, e.g., `Tiáº¿ng Viá»‡t` |
+| Unicode normalization | Standardizing equivalent character sequences into a uniform representation |
 
-UTF-8 nên là lựa chọn mặc định cho tài nguyên mới. Với dữ liệu legacy, phải xác định đúng encoding nguồn trước khi chuyển đổi; đổi nhãn encoding mà không chuyển byte không sửa được nội dung.
+UTF-8 should be the default choice for new resources. For legacy data, identify the true source encoding before converting; changing an encoding label without converting bytes does not fix the content.
 
-## 2. Encoding trong task `copy` khi filtering
+## 2. Encoding in the `copy` Task When Filtering
 
-Task `copy` hỗ trợ hai thuộc tính quan trọng khi có xử lý nội dung văn bản:
+The `copy` task supports two important attributes when processing text content:
 
-- `encoding`: charset dùng để đọc nội dung file nguồn khi filtering.
-- `outputencoding`: charset dùng để ghi nội dung file đích sau filtering. Nếu không khai báo, Ant dùng giá trị của `encoding` làm mặc định cho đầu ra.
+- `encoding`: charset used to read the source file during filtering.
+- `outputencoding`: charset used to write the destination file after filtering. If omitted, Ant uses the value of `encoding` as the default for output.
 
-Ví dụ file nguồn `src/messages.properties` chứa token:
+For example, a source file `src/messages.properties` containing tokens:
 
 ```properties
 app.title=@app.title@
 app.greeting=@app.greeting@
 ```
 
-Buildfile thay token bằng giá trị tiếng Việt và giữ UTF-8 ở cả hai phía:
+A buildfile replacing tokens with Vietnamese values while preserving UTF-8 on both sides:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -67,20 +67,20 @@ Buildfile thay token bằng giá trị tiếng Việt và giữ UTF-8 ở cả h
 </project>
 ```
 
-Kết quả file đích:
+Resulting destination file:
 
 ```properties
 app.title=Quản lý kho hàng
 app.greeting=Xin chào, chúc bạn học tốt!
 ```
 
-Ant đọc file nguồn bằng UTF-8, thay các token trong nội dung văn bản, rồi ghi file đích bằng UTF-8. Buildfile `build.xml` cũng phải được lưu bằng UTF-8 để các giá trị như `Quản lý kho hàng` và `Xin chào` được parser XML đọc đúng.
+Ant reads the source file using UTF-8, replaces the tokens in the text content, and writes the destination file using UTF-8. The buildfile `build.xml` must also be saved in UTF-8 so that values such as `Quản lý kho hàng` and `Xin chào` are read properly by the XML parser.
 
-`encoding` và `outputencoding` có ý nghĩa trong luồng xử lý văn bản/filtering. Khi chỉ copy file nhị phân hoặc copy nguyên byte mà không có filter, không nên coi hai thuộc tính này là một công cụ chuyển mã tổng quát. JAR, ảnh, PDF và các file nhị phân cần được copy nguyên byte, không đưa qua bộ lọc văn bản.
+`encoding` and `outputencoding` apply to text processing and filtering streams. When simply copying binary files or copying bytes verbatim without filters, do not treat these two attributes as a general-purpose transcoder. JARs, images, PDFs, and binary files must be copied byte-for-byte without passing through text filters.
 
-## 3. Chuyển từ encoding cũ sang UTF-8
+## 3. Converting from Legacy Encodings to UTF-8
 
-Một số dự án lâu năm có thể lưu văn bản tiếng Việt bằng charset Windows như `windows-1258`. Nếu file nguồn thực sự dùng charset đó và bước copy có filtering, có thể chỉ định charset nguồn và đầu ra riêng:
+Some long-lived projects may store Vietnamese text in a Windows charset such as `windows-1258`. If the source file genuinely uses that charset and the copy step performs filtering, separate source and output charsets can be specified:
 
 ```xml
 <copy file="legacy/messages.txt"
@@ -93,11 +93,11 @@ Một số dự án lâu năm có thể lưu văn bản tiếng Việt bằng ch
 </copy>
 ```
 
-Ở ví dụ này, Ant giải mã byte nguồn theo `windows-1258`, thực hiện thay token, sau đó ghi ký tự sang UTF-8. Chỉ dùng tên charset đúng với dữ liệu thực tế và được JVM đang chạy Ant hỗ trợ. Không được khai báo `encoding="UTF-8"` cho file thực tế đang lưu bằng `windows-1258`, vì parser sẽ giải mã byte sai ngay từ đầu.
+In this example, Ant decodes the source bytes using `windows-1258`, performs token substitution, and then writes characters in UTF-8. Use only a charset name that matches the actual data and is supported by the JVM running Ant. Never declare `encoding="UTF-8"` for a file actually stored in `windows-1258`, because the reader will decode bytes incorrectly from the very start.
 
-Nếu mục tiêu chỉ là chuyển encoding mà không thay token, hãy dùng một bước chuyển đổi văn bản chuyên biệt, chẳng hạn task `concat` ở chế độ văn bản với `encoding` và `outputencoding`, hoặc công cụ chuyển mã phù hợp. Không giả định `copy` sẽ chuyển mã byte chỉ vì đã đặt hai thuộc tính encoding trong trường hợp không có filtering.
+If the goal is solely encoding conversion without token replacement, use a dedicated text conversion step—such as the `concat` task in text mode with `encoding` and `outputencoding`, or an appropriate transcoding tool. Do not assume `copy` transcodes bytes merely because both encoding attributes were set when no filtering is active.
 
-Ví dụ `concat` chuyển một file văn bản từ `windows-1258` sang UTF-8:
+Example using `concat` to convert a text file from `windows-1258` to UTF-8:
 
 ```xml
 <target name="convert-legacy-text">
@@ -110,17 +110,17 @@ Ví dụ `concat` chuyển một file văn bản từ `windows-1258` sang UTF-8:
 </target>
 ```
 
-`concat` là task ghép nội dung tài nguyên văn bản. Với một file đầu vào, có thể dùng nó để đọc bằng charset nguồn và ghi bằng charset đích. Hãy kiểm tra phiên bản Ant đang dùng và tài liệu task nếu buildfile cần chạy trên nhiều môi trường khác nhau.
+`concat` is a task that concatenates text resources. With a single input file, it can be used to read with the source charset and write with the target charset. Check your Ant version and task documentation if the buildfile must run across multiple environments.
 
-### Không đoán encoding từ cách văn bản hiển thị
+### Do Not Guess Encoding from Display Appearance
 
-Khi thấy `Tiáº¿ng Viá»‡t`, không nên thử thay encoding ngẫu nhiên nhiều lần. Hãy tìm nguồn tạo file, cấu hình editor hoặc hệ thống cũ, rồi xác định charset gốc. Một chuỗi đã bị giải mã sai và lưu lại nhiều lần có thể đã mất thông tin; đổi encoding lần nữa không thể tự khôi phục byte ban đầu.
+When seeing `Tiáº¿ng Viá»‡t`, do not randomly cycle through encodings repeatedly. Trace the tool that created the file, editor settings, or legacy system to identify the original charset. A string that has been misdecoded and re-saved multiple times may already have lost information; changing encoding again cannot automatically restore the original bytes.
 
-Các charset như TCVN3 hoặc VNI có thể xuất hiện trong dữ liệu cũ, nhưng tên gọi và bộ chuyển đổi không giống nhau giữa các công cụ. Chỉ dùng charset mà JVM thực sự hỗ trợ hoặc cài đặt bộ chuyển đổi có chủ đích. Không tự thay `windows-1258` bằng `TCVN3` chỉ vì file đều chứa tiếng Việt.
+Charsets such as TCVN3 or VNI may appear in legacy data, but their names and converters differ across tools. Only use charsets actually supported by the JVM or install a dedicated converter intentionally. Never blindly substitute `TCVN3` for `windows-1258` just because both files contain Vietnamese text.
 
-## 4. Encoding của buildfile và file XML
+## 4. Encoding of Buildfiles and XML Files
 
-Buildfile Ant bản thân nó là XML. Nếu chứa tiếng Việt trực tiếp trong thuộc tính hoặc nội dung, hãy khai báo encoding ở đầu file và lưu byte theo đúng encoding đó:
+An Ant buildfile is itself XML. If it contains Vietnamese text directly in attributes or element content, declare the encoding at the top of the file and save the bytes in that exact encoding:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -133,30 +133,30 @@ Buildfile Ant bản thân nó là XML. Nếu chứa tiếng Việt trực tiếp
 </project>
 ```
 
-Không khai báo `encoding="UTF-8"` trong XML nếu file thực tế được lưu bằng charset khác. XML parser dựa vào BOM, quy tắc XML và khai báo để xác định cách đọc byte; thông tin không khớp có thể làm parser báo lỗi hoặc đọc sai ký tự.
+Do not declare `encoding="UTF-8"` in XML if the file is actually saved in another charset. XML parsers rely on the BOM, XML rules, and the encoding declaration to determine how to decode bytes; mismatched metadata can cause parser errors or garbled characters.
 
-### XML được copy và filtering
+### Copied and Filtered XML Files
 
-Giả sử file XML nguồn có khai báo:
+Suppose a source XML file has the declaration:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <message>Xin chào</message>
 ```
 
-Nếu output cũng là UTF-8, giữ khai báo như trên. Nếu chuyển file sang một encoding khác, khai báo XML ở đầu file phải phản ánh encoding đầu ra. Nếu chỉ đổi `outputencoding` mà để nguyên khai báo XML cũ, parser XML ở bước sau có thể giải mã sai.
+If the output is also UTF-8, keep the declaration as above. If converting the file to a different encoding, the XML declaration at the top of the file must reflect the output encoding. If only `outputencoding` is changed while leaving the old XML declaration intact, a downstream XML parser may decode the file incorrectly.
 
-Với HTML, thẻ meta charset cũng phải khớp với byte file đích, ví dụ:
+For HTML, the meta charset tag must also match the output file's bytes, for example:
 
 ```html
 <meta charset="UTF-8">
 ```
 
-Đối với JSON, cần tuân theo encoding mà hệ thống tiêu thụ yêu cầu; UTF-8 là lựa chọn phổ biến và nên được thống nhất trong dự án.
+For JSON, follow the encoding required by the consuming system; UTF-8 is the standard choice and should be applied consistently across the project.
 
-## 5. Đọc file văn bản và properties với encoding rõ ràng
+## 5. Reading Text Files and Properties with Explicit Encoding
 
-Khi Ant nạp nội dung file vào property, hãy chỉ định encoding nếu task hỗ trợ. Ví dụ dùng `loadfile` để đọc một file văn bản UTF-8:
+When Ant loads file contents into a property, specify the encoding if the task supports it. For example, using `loadfile` to read a UTF-8 text file:
 
 ```xml
 <target name="show-notice">
@@ -167,9 +167,9 @@ Khi Ant nạp nội dung file vào property, hãy chỉ định encoding nếu t
 </target>
 ```
 
-`loadfile` đọc nội dung file thành một property. Nếu file chứa tiếng Việt mà không chỉ định encoding, kết quả có thể phụ thuộc charset mặc định của JVM/máy chạy Ant. Không nên dùng property để giữ file nhị phân hoặc nội dung quá lớn.
+`loadfile` reads the file content into a property. If the file contains Vietnamese text without an explicit encoding, the result may depend on the default charset of the JVM or host running Ant. Avoid using properties to hold binary files or very large contents.
 
-Với file cấu hình `.properties`, cần xét cả encoding mà Ant dùng để đọc lẫn cách ứng dụng Java đọc file đó. Ví dụ:
+For `.properties` configuration files, consider both the encoding Ant uses to read them and how the Java application reads them. For example:
 
 ```xml
 <target name="load-build-properties">
@@ -178,19 +178,19 @@ Với file cấu hình `.properties`, cần xét cả encoding mà Ant dùng đ�
 </target>
 ```
 
-`loadproperties` đưa các cặp key/value vào property của Ant. Ở phía ứng dụng, `java.util.Properties.load(InputStream)` theo hợp đồng truyền thống đọc dữ liệu theo ISO-8859-1 và dùng escape `\\uXXXX` cho ký tự ngoài phạm vi đó; `Properties.load(Reader)` thì đọc theo charset mà Reader đã chọn. Một số framework hoặc API cấu hình có quy ước UTF-8 riêng. Vì vậy, file được Ant tạo ra phải khớp với cách runtime thực sự đọc file, không chỉ khớp với cách editor hiển thị.
+`loadproperties` loads key/value pairs into Ant properties. On the application side, `java.util.Properties.load(InputStream)` traditionally reads data in ISO-8859-1 and uses `\\uXXXX` escapes for characters outside that range; `Properties.load(Reader)` reads using the charset chosen by the Reader. Some frameworks or configuration APIs have their own UTF-8 conventions. Therefore, the file generated by Ant must match how the runtime actually reads it, not just how an editor displays it.
 
-Ví dụ một giá trị Unicode được biểu diễn bằng escape trong file properties truyền thống:
+Example of a Unicode value represented with escapes in a traditional properties file:
 
 ```properties
 app.greeting=Ch\u00E0o m\u1EEBng b\u1EA1n
 ```
 
-Khi đọc bằng `Properties.load(InputStream)`, các escape được chuyển thành chuỗi Unicode. Nếu ứng dụng đọc file qua UTF-8 Reader, có thể lưu ký tự tiếng Việt trực tiếp theo UTF-8, miễn là quy ước giữa bên tạo và bên đọc được thống nhất.
+When read via `Properties.load(InputStream)`, those escapes are converted into the Unicode string. If the application reads the file via a UTF-8 Reader, Vietnamese characters can be stored directly in UTF-8, provided the producer and consumer agree on the convention.
 
-## 6. Encoding khi biên dịch Java source
+## 6. Encoding When Compiling Java Source
 
-Encoding của Java source là một cấu hình khác với encoding của file được copy. Task `javac` có thuộc tính `encoding` để chỉ định charset của file `.java`:
+Java source encoding is separate from the encoding of copied resource files. The `javac` task provides the `encoding` attribute to specify the charset of `.java` files:
 
 ```xml
 <target name="compile">
@@ -202,7 +202,7 @@ Encoding của Java source là một cấu hình khác với encoding của file
 </target>
 ```
 
-Nếu source chứa literal tiếng Việt:
+If source code contains Vietnamese literals:
 
 ```java
 public class Greeting {
@@ -212,18 +212,18 @@ public class Greeting {
 }
 ```
 
-thì compiler phải đọc file `.java` bằng đúng encoding đã dùng khi lưu file. Khai báo `encoding="UTF-8"` giúp build nhất quán giữa máy lập trình viên và CI, kể cả khi charset mặc định của hai máy khác nhau.
+then the compiler must read `.java` files using the exact encoding in which they were saved. Declaring `encoding="UTF-8"` keeps builds consistent between developer machines and CI even when their default OS charsets differ.
 
-Thuộc tính `encoding` của `javac` điều khiển cách compiler đọc source; nó không quyết định encoding mà ứng dụng dùng khi đọc file cấu hình ở runtime hoặc khi ghi nội dung ra console.
+The `encoding` attribute on `javac` controls how the compiler reads source files; it does not determine what encoding the application uses at runtime when reading configuration files or writing to the console.
 
-## 7. Filtering với `filterset` và `filterchain`
+## 7. Filtering with `filterset` and `filterchain`
 
-Ant cung cấp hai cách phổ biến để biến đổi nội dung khi copy:
+Ant provides two common ways to transform content during copying:
 
-- `filterset`: thay token theo cặp token/giá trị. Mặc định token được bao bởi ký tự `@`, ví dụ `@app.name@`.
-- `filterchain`: áp dụng một chuỗi bộ lọc văn bản, chẳng hạn thay chuỗi, lọc dòng hoặc xử lý token theo quy tắc phức tạp hơn.
+- `filterset`: replaces tokens by token/value pairs. By default tokens are surrounded by `@`, such as `@app.name@`.
+- `filterchain`: applies a chain of text filters, such as string replacement, line filtering, or more complex token processing.
 
-Ví dụ `filterset` phù hợp khi chỉ cần thay một số placeholder đã biết:
+Example of `filterset`, suited when only a few known placeholders need replacement:
 
 ```xml
 <copy file="src/config/app.yml"
@@ -237,9 +237,9 @@ Ví dụ `filterset` phù hợp khi chỉ cần thay một số placeholder đã
 </copy>
 ```
 
-Nguồn tương ứng dùng token `@{application.name}` và `@{application.owner}`. Có thể thay delimiter để tránh xung đột với cú pháp placeholder của framework hoặc template engine khác.
+The corresponding source uses tokens `@{application.name}` and `@{application.owner}`. Delimiters can be customized to avoid conflicts with placeholder syntax of other frameworks or template engines.
 
-Ví dụ `filterchain` dùng `replacetokens`:
+Example of `filterchain` using `replacetokens`:
 
 ```xml
 <copy file="src/messages.txt"
@@ -255,60 +255,60 @@ Ví dụ `filterchain` dùng `replacetokens`:
 </copy>
 ```
 
-Nguồn tương ứng dùng token `@{user.name}` và `@{message}`. Chọn delimiter ít có khả năng xuất hiện trong nội dung tự nhiên để tránh thay nhầm. Không dùng đồng thời nhiều filter thay cùng một token nếu không xác định rõ thứ tự xử lý.
+The corresponding source uses tokens `@{user.name}` and `@{message}`. Choose delimiters unlikely to appear in natural text to avoid unintended replacements. Do not run multiple filters that replace the same token simultaneously without clearly establishing the processing order.
 
-## 8. Unicode normalization và dấu tiếng Việt
+## 8. Unicode Normalization and Vietnamese Diacritics
 
-Một ký tự tiếng Việt có thể có nhiều cách biểu diễn Unicode tương đương. Ví dụ, một chữ có dấu có thể được lưu dưới dạng một code point dựng sẵn hoặc chữ cái cơ sở kết hợp với một dấu riêng. Hai chuỗi có thể hiển thị giống nhau nhưng có dãy code point khác nhau.
+A Vietnamese character can have multiple equivalent Unicode representations. For example, an accented letter may be stored as a single precomposed code point or as a base letter combined with a separate combining mark. Two strings can look identical visually yet consist of different code point sequences.
 
-Điều này không phải lỗi encoding. UTF-8 có thể mã hóa cả hai dạng. Tuy nhiên, so sánh chuỗi, tìm kiếm token hoặc xử lý tên file có thể cho kết quả khác nếu hai bên dùng dạng normalization khác nhau.
+This is not an encoding error; UTF-8 can encode both forms. However, string comparisons, token lookups, or filename handling may yield different results if two sides use different normalization forms.
 
-- NFC thường được dùng để đưa chuỗi về dạng hợp thành khi có thể.
-- NFD biểu diễn ký tự bằng chữ cơ sở và dấu kết hợp.
-- Ant `copy` và `filterset` không tự động chuẩn hóa Unicode cho toàn bộ nội dung.
+- NFC is commonly used to combine sequences into precomposed characters where possible.
+- NFD represents characters as base letters plus combining marks.
+- Ant's `copy` and `filterset` do not automatically normalize Unicode across all content.
 
-Nếu token tiếng Việt không được thay dù nhìn bằng mắt giống hệt, hãy kiểm tra cả byte/charset lẫn chuỗi Unicode thực tế. Có thể chuẩn hóa dữ liệu đầu vào ở bước tạo nội dung hoặc bằng một công cụ xử lý Unicode chuyên biệt trước khi đưa vào build. Đừng cố sửa normalization bằng cách đổi `encoding`.
+If a Vietnamese token is not replaced despite looking visually identical, inspect both the bytes/charset and the actual Unicode code point sequence. Normalize input data at creation time or with a dedicated Unicode processing tool before feeding it into the build. Do not try to fix normalization differences by changing `encoding`.
 
-## 9. Phân biệt lỗi encoding với lỗi hiển thị terminal
+## 9. Distinguishing Encoding Errors from Terminal Display Issues
 
-Không phải mọi trường hợp tiếng Việt hiển thị sai trong log đều có nghĩa file đầu ra bị hỏng. Có thể byte file đúng UTF-8 nhưng terminal đang giải mã output theo code page khác hoặc font terminal không hiển thị glyph tương ứng.
+Not every case where Vietnamese looks wrong in logs means the output file is corrupted. The file bytes may be valid UTF-8 while the terminal is decoding output using another code page, or the terminal font lacks the corresponding glyphs.
 
-| Dấu hiệu | Khả năng nguyên nhân | Cách kiểm tra |
+| Symptom | Likely Cause | How to Check |
 |---|---|---|
-| File mở trong editor cũng thành `Tiáº¿ng Viá»‡t` | Byte UTF-8 bị đọc bằng charset khác | Mở lại file bằng cách chọn UTF-8 và kiểm tra encoding thật |
-| File đúng trong editor nhưng log Ant sai | Encoding đầu ra của JVM hoặc terminal không khớp | Kiểm tra cấu hình terminal/JVM; đừng sửa file nguồn chỉ để làm log đẹp |
-| Một số ký tự thành `?` sau filtering | Charset đầu ra không biểu diễn được ký tự hoặc bước giải mã đã sai | Chọn outputencoding có thể biểu diễn Unicode, ưu tiên UTF-8 |
-| Token chứa tiếng Việt không được thay | Token nguồn và token trong filter khác chuỗi hoặc khác Unicode normalization | So sánh chính xác token, dấu, khoảng trắng và code point |
-| XML parser báo encoding không hợp lệ | XML declaration/BOM không khớp với byte file | Kiểm tra byte đầu file và khai báo encoding |
+| Opening the file in an editor also shows `Tiáº¿ng Viá»‡t` | UTF-8 bytes were read with a different charset | Reopen the file explicitly selecting UTF-8 and inspect the true encoding |
+| File looks right in editor but Ant log is garbled | JVM output encoding or terminal encoding mismatch | Check terminal/JVM configuration; do not alter source files just to make logs look right |
+| Some characters turn into `?` after filtering | Output charset cannot represent the characters or decoding already failed | Choose an `outputencoding` that supports Unicode, preferably UTF-8 |
+| Token containing Vietnamese is not replaced | Source token and filter token differ in text or Unicode normalization | Compare exact token text, diacritics, whitespace, and code points |
+| XML parser reports invalid encoding | XML declaration/BOM mismatches the file bytes | Inspect leading bytes of the file and its encoding declaration |
 
-Khi chẩn đoán, hãy xem file đầu ra bằng editor có khả năng chọn encoding, kiểm tra khai báo XML/HTML và thử đọc file bằng chính API mà ứng dụng sử dụng. Không dùng ảnh chụp terminal làm bằng chứng duy nhất về encoding của file.
+When diagnosing, view the output file in an editor that lets you choose the encoding, check XML/HTML declarations, and test reading the file with the exact API used by the application. Do not rely on a terminal screenshot as sole proof of a file's encoding.
 
-## 10. Những lỗi thường gặp và cách phòng tránh
+## 10. Common Errors and Prevention
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| Tiếng Việt thành mojibake sau copy | `encoding` không khớp charset của file nguồn | Xác định charset nguồn và khai báo chính xác |
-| Ký tự thành dấu hỏi | Charset đầu ra không thể biểu diễn ký tự hoặc đã mất dữ liệu ở bước trước | Ghi bằng UTF-8 và kiểm tra lại dữ liệu trước filtering |
-| Local chạy đúng nhưng CI lỗi | Charset mặc định JVM/OS khác nhau | Khai báo `encoding`, `outputencoding` và `javac encoding` tường minh |
-| XML đích không đọc được | XML declaration không khớp byte đầu ra | Cập nhật khai báo XML đồng bộ với outputencoding |
-| `.properties` hiển thị sai trong ứng dụng | Ant và runtime dùng quy ước charset khác nhau | Kiểm tra API đọc properties và chọn UTF-8 hoặc Unicode escape theo hợp đồng runtime |
-| Token không thay | Delimiter hoặc nội dung token không khớp | Kiểm tra `begintoken`, `endtoken`, dấu tiếng Việt và khoảng trắng |
-| File ảnh/JAR bị hỏng | Filtering áp dụng cho dữ liệu nhị phân | Copy nguyên byte, không đặt filterset/filterchain cho file nhị phân |
-| Nội dung giống nhau nhưng so sánh thất bại | Hai chuỗi dùng Unicode normalization khác nhau | Chuẩn hóa chuỗi trước bước so sánh bằng công cụ phù hợp |
+| Vietnamese becomes mojibake after copy | `encoding` mismatches the source file's charset | Identify the source charset and declare it accurately |
+| Characters turn into question marks | Output charset cannot represent the characters or data was lost earlier | Write as UTF-8 and verify data before filtering |
+| Works locally but fails on CI | Different default JVM/OS charsets | Explicitly declare `encoding`, `outputencoding`, and `javac` `encoding` |
+| Destination XML cannot be parsed | XML declaration mismatches output bytes | Update the XML declaration in sync with `outputencoding` |
+| `.properties` displays wrong text in the app | Ant and runtime follow different charset conventions | Check the properties reading API and choose UTF-8 or Unicode escapes per runtime contract |
+| Token is not replaced | Delimiter or token content mismatch | Check `begintoken`, `endtoken`, Vietnamese diacritics, and whitespace |
+| Image/JAR file is corrupted | Filtering applied to binary data | Copy bytes verbatim; never attach filterset/filterchain to binary files |
+| Identical-looking content fails comparison | Two strings use different Unicode normalization forms | Normalize strings before comparison using an appropriate tool |
 
-Các nguyên tắc thực tế:
+Practical principles:
 
-- Lưu `build.xml`, file nguồn văn bản và file cấu hình mới bằng UTF-8.
-- Khai báo encoding ở từng task có đọc/ghi văn bản thay vì phụ thuộc charset mặc định của máy.
-- Với dữ liệu legacy, xác định encoding nguồn trước khi chuyển sang UTF-8.
-- Giữ XML declaration và HTML meta charset đồng bộ với encoding đầu ra.
-- Kiểm tra cách runtime đọc `.properties`; không giả định mọi API Java đều đọc UTF-8 theo cùng quy tắc.
-- Tách xử lý văn bản khỏi copy file nhị phân.
-- Nếu nội dung đúng nhưng log sai, kiểm tra terminal/JVM trước khi thay đổi file.
+- Save `build.xml`, text source files, and new config files in UTF-8.
+- Declare encoding on every task that reads/writes text rather than relying on the machine's default charset.
+- For legacy data, determine the source encoding before converting to UTF-8.
+- Keep XML declarations and HTML meta charset tags synchronized with output encoding.
+- Verify how the runtime reads `.properties`; do not assume all Java APIs read UTF-8 by the same rules.
+- Separate text processing from binary file copying.
+- If file content is right but logs look wrong, inspect terminal/JVM settings before modifying files.
 
-## 11. Ví dụ buildfile hoàn chỉnh
+## 11. Complete Buildfile Example
 
-Ví dụ sau đọc file template UTF-8, thay placeholder bằng giá trị tiếng Việt và ghi kết quả UTF-8. File `src/main/resources/banner.txt` có nội dung:
+The following example reads a UTF-8 template file, replaces placeholders with Vietnamese values, and writes UTF-8 output. The file `src/main/resources/banner.txt` contains:
 
 ```text
 Ứng dụng: @{app.name}
@@ -348,31 +348,30 @@ Buildfile `build.xml`:
 </project>
 ```
 
-Chạy `ant prepare-text` sẽ tạo `build/resources/banner.txt` với các giá trị đã thay thế. Vì cả source template và buildfile đều là UTF-8, Ant đọc được tiếng Việt; `outputencoding` đảm bảo file đích được ghi bằng UTF-8.
+Running `ant prepare-text` creates `build/resources/banner.txt` with the substituted values. Because both the source template and the buildfile are UTF-8, Ant reads Vietnamese text properly; `outputencoding` ensures the destination file is written in UTF-8.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Bài 1.** Trong task `copy` có filtering, `encoding` và `outputencoding` khác nhau ở điểm nào?
+**Exercise 1.** In a `copy` task with filtering, how do `encoding` and `outputencoding` differ?
 
-**Đáp án:** `encoding` chỉ charset dùng để đọc file nguồn; `outputencoding` chỉ charset dùng để ghi file đích sau khi xử lý. Nếu bỏ `outputencoding`, Ant mặc định dùng giá trị `encoding`.
+**Answer:** `encoding` specifies the charset used to read the source file; `outputencoding` specifies the charset used to write the destination file after processing. If `outputencoding` is omitted, Ant defaults to the value of `encoding`.
 
-**Bài 2.** File nguồn thực sự là UTF-8 nhưng buildfile đặt `encoding="windows-1258"`. Điều gì có thể xảy ra?
+**Exercise 2.** A source file is actually UTF-8, but the buildfile sets `encoding="windows-1258"`. What can happen?
 
-**Đáp án:** Ant giải mã byte theo charset sai, khiến ký tự tiếng Việt bị biến dạng trước khi filtering. Phải khai báo charset đúng với byte nguồn.
+**Answer:** Ant decodes bytes using the wrong charset, distorting Vietnamese characters before filtering even runs. You must declare the charset matching the source bytes.
 
-**Bài 3.** Có thể dùng `copy encoding="UTF-8" outputencoding="UTF-8"` để chuyển mọi file trong thư mục, kể cả JAR và ảnh, không?
+**Exercise 3.** Can `copy encoding="UTF-8" outputencoding="UTF-8"` be used to convert all files in a directory, including JARs and images?
 
-**Đáp án:** Không. Hai thuộc tính này dành cho luồng xử lý văn bản/filtering. File nhị phân phải được copy nguyên byte và không đưa qua filter.
+**Answer:** No. These two attributes are meant for text processing/filtering streams. Binary files must be copied byte-for-byte without passing through filters.
 
-**Bài 4.** File XML đích được ghi bằng UTF-8 nhưng khai báo `encoding="windows-1258"`. Vấn đề là gì?
+**Exercise 4.** A destination XML file is written in UTF-8, yet declares `encoding="windows-1258"`. What is the problem?
 
-**Đáp án:** Parser XML có thể giải mã byte theo khai báo sai. XML declaration phải phản ánh encoding thật của file đích.
+**Answer:** XML parsers may decode bytes according to the wrong declaration. The XML declaration must reflect the true encoding of the destination file.
 
-**Bài 5.** File hiển thị đúng trong editor nhưng log Ant hiển thị sai tiếng Việt. Có nên chuyển encoding file nguồn không?
+**Exercise 5.** A file displays properly in an editor, but Ant's log displays Vietnamese text incorrectly. Should you convert the source file's encoding?
 
-**Đáp án:** Chưa nên. Hãy kiểm tra encoding của JVM và terminal trước; có thể file đúng nhưng log bị giải mã sai khi hiển thị.
+**Answer:** Not yet. Check the JVM and terminal encoding first; the file may be valid while the log is merely being decoded incorrectly on display.
 
-## Kết luận
+## Conclusion
 
-Xử lý tiếng Việt trong Apache Ant cần thống nhất encoding từ lúc lưu buildfile, đọc nguồn, filtering đến ghi đầu ra. Với `copy`, `encoding` mô tả charset đầu vào và `outputencoding` mô tả charset đầu ra trong quá trình xử lý văn bản. Các task đọc properties và `javac` cũng cần encoding phù hợp với dữ liệu của chúng. Khi phân biệt rõ charset, filtering và Unicode normalization, đồng thời kiểm tra quy ước của ứng dụng tiêu thụ file, build sẽ tạo được tài nguyên tiếng Việt nhất quán trên máy phát triển và CI.
-
+Handling Vietnamese text in Apache Ant requires consistent encoding from saving the buildfile, reading sources, and filtering to writing outputs. With `copy`, `encoding` specifies the input charset and `outputencoding` specifies the output charset during text processing. Tasks that read properties and `javac` also require encodings matching their data. When you clearly distinguish charsets, filtering, and Unicode normalization—and verify the conventions of the consuming application—builds produce consistent Vietnamese resources on both developer machines and CI.

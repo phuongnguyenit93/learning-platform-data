@@ -1,12 +1,12 @@
-# Kiểm tra toàn vẹn
+# Integrity Checking
 
-## 1. Kiểm tra toàn vẹn trong lưu trữ và trao đổi DSL
+## 1. Integrity checking in DSL persistence and exchange
 
-Một ngôn ngữ miền chuyên biệt (Domain-Specific Language — DSL) thường tạo ra nhiều loại artifact: tệp nguồn, cấu hình đã chuẩn hóa, schema, module, mã trung gian, bytecode, execution plan và dữ liệu đầu vào. Các artifact này có thể được lưu trên đĩa, đưa vào kho phiên bản, đóng gói, truyền qua mạng hoặc chuyển giữa các dịch vụ.
+A Domain-Specific Language (DSL) typically produces many kinds of artifacts: source files, canonical configurations, schemas, modules, intermediate code, bytecode, execution plans, and input datasets. These artifacts may be saved to disk, committed to version control, packaged, transmitted over networks, or passed between services.
 
-Trong suốt quá trình đó, dữ liệu có thể bị hỏng, bị cắt cụt, bị thay đổi ngoài ý muốn hoặc bị thay thế bởi một phiên bản không mong đợi. **Kiểm tra toàn vẹn (integrity checking)** là việc xác nhận dữ liệu vẫn giữ nguyên nội dung và cấu trúc cần thiết so với trạng thái tham chiếu hoặc quy tắc đã xác định.
+Throughout that lifecycle, data can be corrupted, truncated, unintentionally altered, or replaced by an unexpected version. **Integrity checking** is verifying that data retains its required content and structure relative to a reference state or defined rules.
 
-Ví dụ, một pipeline DSL được biên dịch thành artifact:
+For example, a DSL pipeline compiled into an artifact:
 
 ~~~text
 orders.dsl
@@ -27,147 +27,147 @@ artifact repository
 deployment service
 ~~~
 
-Kiểm tra toàn vẹn có thể được thực hiện sau khi compiler ghi orders.plan, khi package được tải lên repository, sau khi deployment service tải xuống và trước khi runtime nạp artifact. Mỗi bước xác nhận dữ liệu nhận được khớp với dữ liệu đã được tạo hoặc công bố.
+Integrity checking can run after the compiler writes `orders.plan`, when the package is uploaded to the repository, after the deployment service downloads it, and before the runtime loads the artifact. Each step confirms the received data matches what was generated or published.
 
-Kiểm tra toàn vẹn giúp phát hiện:
+Integrity checking helps detect:
 
-- Nội dung bị thay đổi do lỗi ghi hoặc đọc.
-- Tệp truyền qua mạng bị hỏng hoặc thiếu byte.
-- Artifact bị cắt cụt hoặc ghép sai thứ tự.
-- Một phần package không khớp với manifest.
-- Cache trả về dữ liệu không tương ứng với khóa hoặc phiên bản.
-- Schema hoặc metadata không còn khớp với artifact.
-- Nội dung bị sửa đổi sau khi đã được ký hoặc công bố, nếu có cơ chế xác thực phù hợp.
+- Content altered due to read or write errors.
+- Network-transmitted files corrupted or missing bytes.
+- Artifacts truncated or reassembled out of order.
+- Part of a package not matching its manifest.
+- Caches returning data that does not match the key or version.
+- Schemas or metadata no longer matching the artifact.
+- Content modified after being signed or published, given an appropriate verification mechanism.
 
-Toàn vẹn là một thuộc tính quan trọng của lưu trữ và trao đổi, nhưng không tự bảo đảm dữ liệu bí mật, luôn sẵn sàng hoặc có ý nghĩa đúng về mặt nghiệp vụ. Một tệp có checksum hợp lệ vẫn có thể chứa cấu hình sai hoặc mã độc nếu nội dung đó đã sai ngay từ đầu.
+Integrity is a crucial property for persistence and exchange, yet does not automatically ensure data is confidential, highly available, or business-valid. A file with a valid checksum can still contain misconfiguration or malicious code if that content was flawed from the start.
 
-## 2. Các khái niệm cần phân biệt
+## 2. Concepts to distinguish
 
-Khi thiết kế cơ chế bảo vệ artifact DSL, cần phân biệt một số mục tiêu:
+When designing mechanisms to protect DSL artifacts, distinguish several objectives:
 
-- **Integrity:** dữ liệu không bị thay đổi ngoài ý muốn hoặc thay đổi trái phép mà không bị phát hiện.
-- **Authenticity:** xác nhận dữ liệu thực sự đến từ nguồn hoặc chủ thể được tin cậy.
-- **Confidentiality:** ngăn người không có quyền đọc nội dung.
-- **Availability:** bảo đảm dữ liệu có thể được truy cập khi cần.
-- **Consistency:** các bản sao hoặc phần dữ liệu tuân theo cùng một trạng thái hoặc quy tắc.
-- **Validity:** dữ liệu đúng định dạng và đáp ứng schema hoặc quy tắc ngữ nghĩa.
+- **Integrity:** data has not been unintentionally or unauthorizedly altered without detection.
+- **Authenticity:** confirming data truly originated from a trusted source or principal.
+- **Confidentiality:** preventing unauthorized parties from reading content.
+- **Availability:** ensuring data can be accessed when needed.
+- **Consistency:** replicas or data parts conform to the same state or rules.
+- **Validity:** data is well-formatted and satisfies schema or semantic rules.
 
-Các thuộc tính này có liên hệ nhưng không thay thế nhau.
+These properties are related yet do not substitute for one another.
 
-Ví dụ, một package có SHA-256 khớp với digest trong manifest có thể được xác nhận là giống nội dung mà manifest mô tả. Tuy nhiên, nếu attacker có thể sửa cả package lẫn manifest, việc so sánh đó không xác nhận nguồn phát hành. Cần chữ ký số hoặc MAC để xác thực manifest.
+For example, a package whose SHA-256 matches the digest in its manifest is confirmed to match the content described by the manifest. However, if an attacker can modify both the package and the manifest, that comparison does not authenticate the publisher. Digital signatures or MACs are needed to authenticate the manifest.
 
-| Cơ chế | Phát hiện lỗi ngẫu nhiên | Phát hiện sửa đổi có chủ ý | Xác thực nguồn |
+| Mechanism | Detects accidental errors | Detects intentional tampering | Authenticates source |
 |---|---:|---:|---:|
-| Kích thước tệp | Hạn chế | Không | Không |
-| Checksum đơn giản | Có | Không đáng tin cậy | Không |
-| CRC | Có, đặc biệt lỗi truyền | Không | Không |
-| Hash mật mã | Có | Chỉ khi digest được bảo vệ | Không tự nó |
-| HMAC | Có | Có nếu khóa bí mật được giữ an toàn | Xác thực bên biết khóa |
-| Chữ ký số | Có | Có nếu khóa công khai được tin cậy | Có, theo danh tính khóa ký |
+| File size | Limited | No | No |
+| Simple checksum | Yes | Unreliable | No |
+| CRC | Yes, especially transmission errors | No | No |
+| Cryptographic hash | Yes | Only if digest is protected | Not by itself |
+| HMAC | Yes | Yes if secret key is kept safe | Authenticates party knowing key |
+| Digital signature | Yes | Yes if public key is trusted | Yes, per signing key identity |
 
-## 3. Mô hình lỗi và ranh giới tin cậy
+## 3. Threat model and trust boundaries
 
-Trước khi chọn thuật toán, cần xác định dữ liệu có thể bị thay đổi ở đâu và ai có thể tác động đến nó.
+Before choosing algorithms, determine where data can be altered and who can influence it.
 
-### 3.1. Lỗi ngẫu nhiên
+### 3.1. Accidental errors
 
-Lỗi ngẫu nhiên có thể đến từ:
+Accidental errors can stem from:
 
-- Thiết bị lưu trữ hoặc bộ nhớ gặp lỗi.
-- Tiến trình bị dừng giữa lúc ghi tệp.
-- Truyền dữ liệu bị mất hoặc hỏng.
-- Lỗi phần mềm trong serialization hoặc deserialization.
-- Ghép chunk sai thứ tự.
-- Cache hoặc replica trả về phiên bản cũ.
-- Tệp bị cắt cụt do giới hạn dung lượng.
+- Failing storage devices or memory.
+- Process termination mid-write.
+- Lost or corrupted network transmissions.
+- Software bugs in serialization or deserialization.
+- Chunks assembled out of order.
+- Caches or replicas returning stale versions.
+- Truncated files due to capacity limits.
 
-Checksum hoặc hash thường đủ để phát hiện nhiều lỗi loại này, miễn là giá trị tham chiếu được lưu độc lập và đáng tin cậy.
+Checksums or hashes are usually sufficient to detect many errors of this kind, provided the reference value is stored independently and reliably.
 
-### 3.2. Thay đổi có chủ ý
+### 3.2. Intentional tampering
 
-Một người hoặc tiến trình không đáng tin cậy có thể sửa artifact, manifest hoặc metadata. Nếu attacker có quyền thay đổi cả nội dung lẫn digest, checksum thông thường không đủ.
+An untrusted person or process may modify artifacts, manifests, or metadata. If an attacker can modify both content and digest, ordinary checksums are insufficient.
 
-Để chống giả mạo, cần xác thực bằng MAC hoặc chữ ký số, đồng thời bảo vệ khóa và kênh phân phối khóa công khai.
+To resist tampering, authenticate using MACs or digital signatures, while protecting keys and public-key distribution channels.
 
-### 3.3. Ranh giới tin cậy
+### 3.3. Trust boundaries
 
-Hãy xác định:
+Determine:
 
-- Ai tạo artifact?
-- Ai tính digest?
-- Digest được lưu ở đâu?
-- Ai có quyền sửa manifest?
-- Ai ký package?
-- Runtime tin cậy khóa nào?
-- Artifact được truyền qua bao nhiêu hệ thống?
-- Cache và replica có thể bị sửa độc lập không?
+- Who builds the artifact?
+- Who computes the digest?
+- Where is the digest stored?
+- Who has permission to modify the manifest?
+- Who signs the package?
+- Which keys does the runtime trust?
+- How many systems does the artifact traverse?
+- Can caches and replicas be modified independently?
 
-Một digest chỉ có ý nghĩa nếu bên kiểm tra có thể tin cậy giá trị tham chiếu. Nếu không, kẻ tấn công có thể thay cả hai phía.
+A digest is only meaningful if the verifier can trust the reference value. Otherwise, an attacker can alter both sides.
 
-## 4. Checksum và hash
+## 4. Checksums and hashes
 
-Checksum và hash đều tạo ra một giá trị tóm tắt từ dữ liệu đầu vào. Tuy nhiên, chúng được thiết kế cho các mục tiêu khác nhau.
+Checksums and hashes both produce a summary value from input data. However, they are designed for different goals.
 
-### 4.1. Checksum
+### 4.1. Checksums
 
-Checksum thường được thiết kế để phát hiện lỗi truyền hoặc lỗi lưu trữ ngẫu nhiên với chi phí thấp. Một số checksum có thể phát hiện tốt các mẫu lỗi như bit flip hoặc burst error.
+Checksums are usually designed to detect accidental transmission or storage errors at low cost. Some checksums excel at catching error patterns like bit flips or burst errors.
 
-Ví dụ:
+Examples:
 
 - XOR checksum.
 - Adler-32.
 - CRC-32.
 - CRC-32C.
 
-Checksum không phải cơ chế xác thực mật mã. Attacker có thể sửa dữ liệu và tính lại checksum tương ứng.
+Checksums are not cryptographic authentication mechanisms. An attacker can modify data and recompute the corresponding checksum.
 
 ### 4.2. CRC
 
-CRC (Cyclic Redundancy Check) xem dữ liệu như một đa thức trên trường nhị phân và tính phần dư theo một đa thức sinh đã chọn. CRC thường được dùng trong giao thức truyền, thiết bị lưu trữ và định dạng tệp.
+CRC (Cyclic Redundancy Check) treats data as a polynomial over a binary field and computes the remainder under a chosen generator polynomial. CRC is widely used in transport protocols, storage devices, and file formats.
 
-CRC phù hợp để phát hiện nhiều lỗi truyền ngẫu nhiên, đặc biệt các chuỗi lỗi ngắn theo đặc tính của đa thức. Nó không được thiết kế để chống kẻ tấn công có khả năng chủ động sửa dữ liệu.
+CRC suits detecting many random transmission errors, especially short error bursts per the polynomial's properties. It is not designed to defend against attackers actively modifying data.
 
-### 4.3. Hash mật mã
+### 4.3. Cryptographic hashes
 
-Hash mật mã ánh xạ dữ liệu có độ dài bất kỳ thành digest có độ dài cố định. Một thuật toán an toàn cần có các tính chất như:
+A cryptographic hash maps arbitrary-length data to a fixed-length digest. A secure algorithm requires properties such as:
 
-- Khó tìm hai đầu vào khác nhau có cùng digest (collision resistance).
-- Khó tìm đầu vào thứ hai có cùng digest với một đầu vào đã cho (second-preimage resistance).
-- Khó khôi phục đầu vào từ digest (preimage resistance).
+- Hardness of finding two different inputs with the same digest (collision resistance).
+- Hardness of finding a second input matching a given input's digest (second-preimage resistance).
+- Hardness of recovering the input from its digest (preimage resistance).
 
-Các thuật toán thường gặp:
+Common algorithms:
 
 - SHA-256.
 - SHA-384.
 - SHA-512.
 - SHA-3.
 
-Không nên dùng MD5 hoặc SHA-1 cho mục tiêu chống giả mạo mới vì các thuật toán này có điểm yếu collision đã biết. Khi chọn thuật toán, cần theo chính sách bảo mật và yêu cầu tương thích của hệ thống.
+Do not use MD5 or SHA-1 for new anti-tampering goals because they have known collision weaknesses. Select algorithms according to security policy and system compatibility requirements.
 
-### 4.4. Digest không phải encryption
+### 4.4. Digests are not encryption
 
-Hash là hàm một chiều, không phải mã hóa có khóa để khôi phục dữ liệu. Nếu cần giữ bí mật nội dung, dùng encryption phù hợp. Nếu cần kiểm tra nội dung không bị thay đổi, dùng hash được bảo vệ hoặc cơ chế xác thực mật mã.
+A hash is a one-way function, not keyed encryption that recovers data. If content confidentiality is needed, use appropriate encryption. If detecting content modification is needed, use protected hashes or cryptographic authentication mechanisms.
 
-## 5. Kiểm tra bằng kích thước và metadata
+## 5. Checking size and metadata
 
-Trước khi tính hash, hệ thống thường kiểm tra một số thuộc tính cơ bản:
+Before computing hashes, systems often check basic properties:
 
-- Kích thước tệp.
-- Loại artifact.
-- Phiên bản định dạng.
-- Số lượng record hoặc chunk.
-- Tên và đường dẫn logic.
-- Thời điểm tạo hoặc phiên bản nguồn.
+- File size.
+- Artifact type.
+- Format version.
+- Number of records or chunks.
+- Logical name and path.
+- Creation time or source version.
 
-Kích thước giúp phát hiện tệp bị cắt cụt hoặc có độ dài không mong đợi. Tuy nhiên, hai nội dung khác nhau có thể có cùng kích thước, nên size không thay thế checksum hoặc hash.
+Size helps catch truncated files or unexpected lengths. However, two different contents can have identical sizes, so size does not replace checksums or hashes.
 
-Metadata cũng cần được bảo vệ nếu nó ảnh hưởng cách diễn giải artifact. Ví dụ, cùng một byte sequence có thể được diễn giải khác nhau theo encoding, schema version hoặc compiler target.
+Metadata must also be protected if it affects how the artifact is interpreted. For instance, the same byte sequence can be interpreted differently depending on encoding, schema version, or compiler target.
 
-## 6. Hash toàn bộ artifact
+## 6. Hashing whole artifacts
 
-Với artifact nhỏ hoặc vừa, cách đơn giản là tính digest trên toàn bộ byte sequence.
+For small or medium artifacts, a simple approach is computing a digest over the entire byte sequence.
 
-Ví dụ package:
+Package example:
 
 ~~~text
 artifact: billing.plan
@@ -176,74 +176,74 @@ digest: 8b...e4
 size: 18432
 ~~~
 
-Khi nhận package, hệ thống đọc nội dung, tính lại SHA-256 và so sánh với digest tham chiếu. Nếu khác nhau, artifact không khớp với bản đã công bố.
+When receiving the package, the system reads content, recomputes SHA-256, and compares against the reference digest. If they differ, the artifact does not match the published release.
 
-### 6.1. Hash byte, không hash cách hiển thị
+### 6.1. Hashing bytes, not display form
 
-Hash được tính trên byte sequence. Nếu cùng một nội dung văn bản được mã hóa UTF-8 và UTF-16, byte sequence khác nhau và digest cũng khác.
+Hashes are computed over byte sequences. If the same text content is encoded in UTF-8 vs. UTF-16, the byte sequences differ and so do the digests.
 
-Tương tự, newline LF và CRLF, thứ tự key trong JSON, khoảng trắng hoặc cách serialize số có thể làm thay đổi byte. Nếu mục tiêu là xác nhận đúng artifact đã phát hành, hash byte chính xác là phù hợp. Nếu mục tiêu là so sánh ý nghĩa logic của hai biểu diễn, cần canonicalization trước khi hash.
+Similarly, LF vs. CRLF newlines, JSON key order, whitespace, or number serialization can alter bytes. If the goal is verifying the exact released artifact, hashing exact bytes is appropriate. If the goal is comparing logical meaning of two representations, canonicalize before hashing.
 
-### 6.2. Lưu digest bên ngoài artifact
+### 6.2. Storing digests outside the artifact
 
-Có thể lưu digest trong manifest, metadata repository hoặc hệ thống catalog. Cần bảo vệ manifest theo cùng mức tin cậy cần thiết. Nếu digest nằm trong chính tệp mà attacker có thể sửa cùng lúc, nó không tạo ra ranh giới xác thực.
+Digests can be stored in manifests, metadata repositories, or catalog systems. Protect manifests at the required trust level. If a digest resides in the very same file an attacker can edit at once, it creates no verification boundary.
 
-### 6.3. So sánh an toàn
+### 6.3. Safe comparison
 
-Khi so sánh MAC hoặc digest trong bối cảnh bảo mật, nên dùng hàm so sánh constant-time do thư viện mật mã cung cấp thay vì tự viết vòng lặp dừng ngay tại byte khác đầu tiên. Điều này giảm nguy cơ rò rỉ thông tin qua thời gian so sánh.
+When comparing MACs or digests in security contexts, use constant-time comparison functions provided by cryptographic libraries rather than writing loops that stop at the first differing byte. This reduces the risk of timing side-channel leaks.
 
-## 7. Kiểm tra toàn vẹn trong serialization
+## 7. Integrity checking in serialization
 
-DSL thường lưu cấu trúc thành JSON, YAML, protobuf, CBOR hoặc định dạng nhị phân riêng. Serialization chuyển cấu trúc dữ liệu thành byte; deserialization chuyển byte trở lại cấu trúc.
+DSLs often save structures as JSON, YAML, Protobuf, CBOR, or custom binary formats. Serialization turns data structures into bytes; deserialization turns bytes back into structures.
 
-### 7.1. Kiểm tra trước và sau serialization
+### 7.1. Checking before and after serialization
 
-Một quy trình có thể gồm:
+A workflow can include:
 
-1. Xác thực cấu trúc dữ liệu trong bộ nhớ.
-2. Serialize bằng định dạng và phiên bản đã chọn.
-3. Tính digest trên byte đã serialize.
-4. Lưu hoặc truyền byte cùng metadata tham chiếu.
-5. Kiểm tra digest khi nhận.
+1. Validate in-memory data structures.
+2. Serialize using the chosen format and version.
+3. Compute digest over serialized bytes.
+4. Store or transmit bytes alongside reference metadata.
+5. Verify digest upon receipt.
 6. Deserialize.
-7. Kiểm tra schema và bất biến ngữ nghĩa sau khi đọc.
+7. Validate schema and semantic invariants after reading.
 
-Hash xác nhận byte không đổi so với digest tham chiếu; schema validation xác nhận byte có thể được diễn giải thành cấu trúc hợp lệ. Cần cả hai nếu mục tiêu là artifact đúng định dạng và không bị thay đổi.
+Hashes confirm bytes match the reference digest; schema validation confirms bytes can be interpreted into valid structures. Both are needed when the goal is an uncorrupted and well-formed artifact.
 
-### 7.2. Serialization không xác định
+### 7.2. Non-deterministic serialization
 
-Hai lần serialize cùng một đối tượng logic có thể tạo byte khác nhau nếu:
+Two serializations of the same logical object can produce different bytes if:
 
-- Thứ tự trường hoặc key không ổn định.
-- Timestamp hoặc ID được tự sinh.
-- Map được duyệt theo thứ tự không xác định.
-- Số thực có nhiều cách biểu diễn.
-- Whitespace hoặc newline thay đổi.
-- Phiên bản serializer thay đổi.
+- Field or key ordering is unstable.
+- Timestamps or IDs are auto-generated.
+- Maps iterate in non-deterministic order.
+- Floating-point numbers have multiple representations.
+- Whitespace or newlines vary.
+- Serializer versions change.
 
-Điều này không có nghĩa hash bị lỗi. Hash đang phản ánh đúng byte khác nhau. Nếu cần digest ổn định cho cùng nội dung logic, cần canonical serialization.
+This does not mean hashing is broken. Hashing accurately reflects differing bytes. If stable digests for identical logical content are needed, canonical serialization is required.
 
 ### 7.3. Canonicalization
 
-Canonicalization chuyển các biểu diễn tương đương về một dạng chuẩn trước khi tính hash. Quy tắc có thể bao gồm:
+Canonicalization transforms equivalent representations into a standard form before hashing. Rules may include:
 
-- Sắp xếp key theo thứ tự quy định.
-- Chuẩn hóa encoding.
-- Quy định cách biểu diễn số.
-- Chuẩn hóa newline.
-- Loại bỏ trường không thuộc nội dung logic.
-- Quy định xử lý Unicode.
-- Quy định thứ tự phần tử chỉ khi ngữ nghĩa cho phép.
+- Sorting keys in a defined order.
+- Normalizing encoding.
+- Standardizing numeric representations.
+- Normalizing newlines.
+- Stripping fields outside logical content.
+- Specifying Unicode handling.
+- Sorting elements only when semantics permit.
 
-Không được tùy tiện sắp xếp mọi danh sách. Nếu thứ tự phần tử mang ý nghĩa trong DSL, canonicalizer phải giữ nguyên thứ tự đó.
+Never sort lists arbitrarily. If element order carries meaning in the DSL, the canonicalizer must preserve that order.
 
 ### 7.4. Canonical format version
 
-Canonicalization cũng là một phần của hợp đồng. Nên ghi phiên bản canonical format để digest có thể được tái tính theo đúng quy tắc. Nếu thay đổi canonicalization mà không đổi version, cùng một artifact logic có thể cho kết quả khác mà không rõ nguyên nhân.
+Canonicalization is also part of the contract. Record the canonical format version so digests can be recomputed under the exact rules. Changing canonicalization without bumping the version can cause identical logical artifacts to yield different results without an obvious reason.
 
-## 8. Manifest và kiểm tra package
+## 8. Manifests and package verification
 
-Một package DSL có thể chứa nhiều tệp:
+A DSL package can contain multiple files:
 
 ~~~text
 release/
@@ -257,7 +257,7 @@ release/
         billing.plan
 ~~~
 
-Manifest liệt kê thành phần và digest tương ứng:
+The manifest lists components and their corresponding digests:
 
 ~~~json
 {
@@ -279,128 +279,128 @@ Manifest liệt kê thành phần và digest tương ứng:
 }
 ~~~
 
-Khi kiểm tra package:
+When verifying a package:
 
-1. Đọc manifest và xác nhận format version được hỗ trợ.
-2. Xác thực manifest nếu package có chữ ký hoặc MAC.
-3. Kiểm tra từng đường dẫn nằm trong phạm vi package hợp lệ.
-4. Kiểm tra kích thước và digest của từng tệp.
-5. Phát hiện tệp thiếu, tệp thừa hoặc đường dẫn trùng theo chính sách.
-6. Kiểm tra schema và quan hệ phụ thuộc giữa các artifact.
-7. Chỉ đưa package vào trạng thái sẵn sàng khi mọi điều kiện bắt buộc thành công.
+1. Read the manifest and confirm `formatVersion` is supported.
+2. Authenticate the manifest if the package carries a signature or MAC.
+3. Verify each path lies within valid package boundaries.
+4. Verify size and digest of each file.
+5. Detect missing files, extra files, or duplicate paths per policy.
+6. Validate schemas and dependency relationships across artifacts.
+7. Mark the package ready only after all mandatory checks succeed.
 
-### 8.1. Manifest cũng cần toàn vẹn
+### 8.1. Manifests also need integrity
 
-Nếu chỉ kiểm tra các tệp theo digest trong manifest mà manifest không được xác thực, người sửa package có thể thay file và cập nhật digest. Vì vậy, cần bảo vệ manifest bằng chữ ký số, HMAC hoặc một kênh tin cậy khác khi threat model có attacker chủ động.
+If files are checked solely against digests in a manifest while the manifest itself is unauthenticated, someone modifying the package can swap a file and update its digest. Therefore, protect the manifest with digital signatures, HMAC, or another trusted channel whenever the threat model includes active attackers.
 
-### 8.2. Đường dẫn package
+### 8.2. Package paths
 
-Manifest có thể chứa đường dẫn tương đối. Khi giải nén, cần ngăn path traversal như ../ hoặc đường dẫn tuyệt đối có thể ghi ra ngoài thư mục đích. Integrity check không thay thế kiểm tra đường dẫn an toàn.
+Manifests can contain relative paths. When unpacking, prevent path traversal such as `../` or absolute paths that could write outside the target directory. Integrity checks do not replace safe path validation.
 
-### 8.3. File không được liệt kê
+### 8.3. Unlisted files
 
-Package có thể chứa tệp không có trong manifest. Chính sách nên xác định có từ chối file thừa hay không. Với artifact release có cấu trúc chặt, từ chối file không được khai báo giúp tránh nội dung ngoài dự kiến.
+A package may contain files absent from the manifest. Policy should determine whether extra files are rejected. For strictly structured release artifacts, rejecting undeclared files prevents unexpected content.
 
-## 9. HMAC và xác thực thông điệp
+## 9. HMAC and message authentication
 
-Hash mật mã không có khóa. Bất kỳ ai sửa được dữ liệu cũng có thể tính digest mới. **HMAC (Hash-based Message Authentication Code)** kết hợp hash mật mã với khóa bí mật để xác thực tính toàn vẹn và nguồn gốc trong nhóm các bên biết khóa.
+Cryptographic hashes are keyless. Anyone who can alter data can recompute a new digest. **HMAC (Hash-based Message Authentication Code)** combines a cryptographic hash with a secret key to verify integrity and origin among parties knowing the key.
 
-Ví dụ:
+Example:
 
 ~~~text
 tag = HMAC-SHA-256(secret_key, message)
 ~~~
 
-Bên nhận tính lại HMAC với cùng khóa và so sánh tag. Nếu tag khớp, dữ liệu có thể được xác nhận là đã được tạo bởi một bên nắm khóa, với giả định khóa chưa bị lộ.
+The receiver recomputes the HMAC with the same key and compares tags. If they match, data is confirmed to have been produced by a party holding the key, assuming the key has not been compromised.
 
-### 9.1. HMAC phù hợp khi nào?
+### 9.1. When is HMAC suitable?
 
-- Hai dịch vụ cùng thuộc một hệ thống và chia sẻ khóa bí mật.
-- Một artifact được truyền giữa các thành phần có quan hệ tin cậy.
-- Cần phát hiện nội dung bị sửa bởi bên không có khóa.
+- Two services belong to the same system and share a secret key.
+- An artifact passes between components in a trusted relationship.
+- Detecting modifications by parties lacking the key is needed.
 
-### 9.2. Hạn chế của HMAC
+### 9.2. Limitations of HMAC
 
-- Mọi bên có quyền xác minh cũng có khóa tạo HMAC.
-- Khó phân biệt chính xác bên nào trong nhóm đã tạo thông điệp.
-- Quản lý và xoay vòng khóa cần được thiết kế.
-- Nếu khóa bị lộ, attacker có thể tạo tag hợp lệ.
+- Every party authorized to verify also holds the key to generate HMACs.
+- Hard to pinpoint exactly which party in the group created the message.
+- Key management and rotation must be designed.
+- If the key leaks, an attacker can forge valid tags.
 
-Nếu cần xác minh công khai hoặc chứng minh artifact do một chủ thể ký mà không trao quyền ký cho người xác minh, chữ ký số phù hợp hơn.
+If public verification or proving an artifact was signed by one principal without granting verification parties signing ability is needed, digital signatures are more appropriate.
 
-## 10. Chữ ký số cho artifact DSL
+## 10. Digital signatures for DSL artifacts
 
-Chữ ký số dùng khóa riêng để ký và khóa công khai để xác minh. Người phát hành giữ private key; runtime hoặc người nhận dùng public key đã tin cậy để kiểm tra.
+Digital signatures use a private key for signing and a public key for verification. The publisher keeps the private key; the runtime or receiver uses a trusted public key to verify.
 
-Quy trình khái quát:
+General workflow:
 
-1. Tạo package và manifest.
-2. Canonicalize phần dữ liệu cần ký.
-3. Tính digest hoặc dùng thuật toán chữ ký theo chuẩn.
-4. Ký bằng private key.
-5. Phân phối package, manifest và chữ ký.
-6. Người nhận xác minh chữ ký bằng public key tin cậy.
-7. Kiểm tra digest và nội dung các tệp.
+1. Create package and manifest.
+2. Canonicalize the data to be signed.
+3. Compute digest or apply standard signing algorithm.
+4. Sign with the private key.
+5. Distribute package, manifest, and signature.
+6. Receiver verifies signature using trusted public key.
+7. Check digests and file contents.
 
-### 10.1. Chữ ký chứng minh điều gì?
+### 10.1. What does a signature prove?
 
-Chữ ký hợp lệ cho biết dữ liệu đã được ký bằng private key tương ứng với public key dùng để xác minh và nội dung được kiểm tra không khác nội dung đã ký.
+A valid signature indicates the data was signed by the private key corresponding to the verifying public key and the checked content matches what was signed.
 
-Chữ ký không chứng minh:
+A signature does not prove:
 
-- Nội dung là đúng về nghiệp vụ.
-- Người ký có thẩm quyền phát hành nếu trust store cấu hình sai.
-- Private key chưa từng bị lộ.
-- Artifact không chứa lỗ hổng hoặc mã độc.
-- Artifact phù hợp với mọi runtime hoặc schema.
+- Content is business-correct.
+- Signer had release authority if the trust store is misconfigured.
+- Private key was never compromised.
+- Artifact contains no bugs or malware.
+- Artifact fits every runtime or schema.
 
-### 10.2. Key ID và trust store
+### 10.2. Key IDs and trust stores
 
-Package nên xác định key ID hoặc key reference để verifier chọn khóa công khai phù hợp. Trust store cần quản lý:
+Packages should identify a key ID or key reference so verifiers select the right public key. Trust stores must manage:
 
-- Khóa nào được tin cậy.
-- Chủ thể hoặc mục đích của khóa.
-- Thời hạn hiệu lực.
-- Trạng thái thu hồi.
-- Chính sách thuật toán.
-- Quy tắc xoay vòng.
+- Which keys are trusted.
+- Key owner or purpose.
+- Validity period.
+- Revocation status.
+- Algorithm policies.
+- Rotation rules.
 
-Không nên tin cậy public key chỉ vì nó được đóng gói cạnh chữ ký. Kẻ tấn công có thể thay cả package, signature và public key.
+Never trust a public key merely because it is bundled alongside the signature. An attacker can replace package, signature, and public key together.
 
-### 10.3. Chữ ký và thời gian
+### 10.3. Signatures and time
 
-Nếu cần xác nhận thời điểm ký, có thể dùng timestamping service hoặc cơ chế chứng thực thời gian phù hợp. Timestamp trong manifest do chính người phát hành ghi không tự chứng minh thời điểm thực.
+If proving signing time is required, use a timestamping service or suitable time-attestation mechanism. Timestamps written by the publisher inside the manifest do not by themselves prove true signing time.
 
-### 10.4. Chữ ký trên manifest hay từng tệp?
+### 10.4. Signing the manifest or individual files?
 
-Ký manifest có thể bảo vệ danh sách file, đường dẫn, kích thước và digest. Nhờ vậy một chữ ký có thể xác thực toàn bộ package nếu manifest bao phủ đầy đủ nội dung cần bảo vệ.
+Signing the manifest protects the file list, paths, sizes, and digests. One signature can thus authenticate the entire package if the manifest covers all content needing protection.
 
-Ký từng tệp có thể hữu ích khi artifact được phân phối độc lập hoặc xác minh theo từng phần. Hệ thống cần tránh bỏ sót metadata quan trọng như tên, version, target và dependency.
+Signing individual files can be helpful when artifacts are distributed independently or verified piecemeal. Systems must avoid omitting critical metadata such as name, version, target, and dependencies.
 
-## 11. Kiểm tra toàn vẹn khi truyền dữ liệu
+## 11. Integrity checking during data transmission
 
-Khi truyền artifact qua HTTP, message queue, object storage hoặc giao thức riêng, có thể kiểm tra toàn vẹn ở nhiều tầng.
+When transmitting artifacts over HTTP, message queues, object storage, or custom protocols, integrity can be checked at multiple layers.
 
 ### 11.1. Transport integrity
 
-Một số giao thức truyền có cơ chế phát hiện lỗi ở tầng frame, packet hoặc record. TLS cũng cung cấp bảo vệ toàn vẹn và xác thực dữ liệu trong phiên kết nối theo bộ mã và cấu hình được dùng.
+Some transport protocols include error-detection mechanisms at frame, packet, or record layers. TLS also provides data integrity and authentication within the connection session depending on the cipher suite and configuration used.
 
-Tuy nhiên, transport integrity chỉ bảo vệ trong phạm vi kết nối hoặc giao thức tương ứng. Nó không thay thế việc kiểm tra artifact sau khi lưu vào repository, sao chép giữa hệ thống hoặc lấy từ cache.
+However, transport integrity protects only within the scope of that connection or protocol. It does not replace checking artifacts after saving to a repository, copying between systems, or retrieving from caches.
 
-### 11.2. Application-level digest
+### 11.2. Application-level digests
 
-Ứng dụng có thể gửi digest cùng metadata:
+Applications can transmit digests alongside metadata:
 
 ~~~text
 Content-Length: 18432
 Content-Digest: sha-256=:base64-value:
 ~~~
 
-Bên nhận tính digest trên đúng byte sequence được chỉ định và so sánh. Cần tuân theo quy ước của giao thức; không tự giả định header hoặc thuật toán giống nhau giữa các hệ thống.
+The receiver computes the digest over the exact designated byte sequence and compares. Follow protocol conventions; do not assume headers or algorithms match automatically across systems.
 
 ### 11.3. End-to-end verification
 
-Một quy trình tốt kiểm tra nội dung ở cả điểm tạo và điểm sử dụng:
+A sound workflow verifies content at both creation and consumption points:
 
 ~~~text
 Producer
@@ -418,23 +418,23 @@ Storage
 Consumer / Runtime
 ~~~
 
-Nếu chỉ kiểm tra ở một hop, dữ liệu vẫn có thể bị thay đổi sau hop đó. End-to-end verification xác nhận artifact đến đúng consumer với nội dung mong đợi.
+Checking at only one hop leaves data vulnerable to changes after that hop. End-to-end verification confirms the artifact reaches the intended consumer with expected content.
 
-### 11.4. Retry và resume
+### 11.4. Retries and resumption
 
-Khi truyền bị gián đoạn, client có thể tiếp tục từ offset hoặc tải lại. Cần xác minh:
+When transfers are interrupted, clients can resume from an offset or re-download. Verify:
 
-- Offset bắt đầu và độ dài chunk.
-- Chunk thuộc đúng artifact và phiên bản.
-- Không có chunk trùng hoặc thiếu.
-- Thứ tự ghép đúng.
-- Digest cuối cùng của toàn bộ artifact khớp.
+- Starting offset and chunk length.
+- Chunk belongs to the right artifact and version.
+- No duplicate or missing chunks.
+- Correct reassembly order.
+- Final digest of the complete artifact matches.
 
-Không nên coi việc từng chunk có checksum hợp lệ là đủ để chứng minh toàn bộ tệp ghép đúng thứ tự.
+Never treat individual chunk checksums as sufficient proof that the whole file was reassembled in the right order.
 
-## 12. Kiểm tra theo chunk
+## 12. Chunk-level checking
 
-Với tệp lớn, có thể chia dữ liệu thành các chunk và tính digest riêng:
+For large files, data can be split into chunks with individual digests:
 
 ~~~text
 artifact.bin
@@ -445,38 +445,38 @@ artifact.bin
     +-- chunk 3 -> digest 3
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Phát hiện chunk bị hỏng mà không cần tải lại toàn bộ.
-- Hỗ trợ truyền song song.
-- Hỗ trợ resume.
-- Giảm lượng dữ liệu cần đọc lại khi chỉ một phần thay đổi.
+- Detects corrupted chunks without re-downloading everything.
+- Supports parallel transmission.
+- Supports resumption.
+- Reduces data to re-read when only part changes.
 
 ### 12.1. Chunk identity
 
-Mỗi chunk nên gắn với:
+Each chunk should bind to:
 
-- Artifact ID hoặc content version.
-- Index hoặc byte offset.
-- Kích thước dự kiến.
+- Artifact ID or content version.
+- Index or byte offset.
+- Expected size.
 - Digest.
-- Thuật toán digest.
+- Digest algorithm.
 
-Nếu chỉ lưu digest mà không có index hoặc offset đáng tin cậy, chunk có thể bị hoán đổi vị trí mà không được phát hiện khi kiểm tra riêng lẻ.
+If only digests are stored without trusted indexes or offsets, chunks could be swapped in position without being detected individually.
 
-### 12.2. Kiểm tra toàn tệp
+### 12.2. Whole-file verification
 
-Sau khi ghép, vẫn nên tính digest toàn tệp và so sánh với digest gốc. Điều này kiểm tra cả thứ tự và việc ghép đủ chunk.
+After reassembly, still compute the whole-file digest and compare against the original digest. This checks both ordering and completeness of chunks.
 
-### 12.3. Kích thước chunk
+### 12.3. Chunk size
 
-Chunk nhỏ giúp retry chính xác và phân phối linh hoạt nhưng tăng metadata và số request. Chunk lớn giảm overhead nhưng truyền lại nhiều dữ liệu hơn khi lỗi. Kích thước phù hợp phụ thuộc kích thước artifact, mạng và storage.
+Small chunks enable finer retries and flexible distribution yet increase metadata and request counts. Large chunks reduce overhead yet retransmit more data on failure. Suitable sizing depends on artifact size, network, and storage.
 
-## 13. Merkle tree
+## 13. Merkle trees
 
-Merkle tree tổ chức digest của các phần dữ liệu thành cây. Lá chứa hash của chunk; node cha chứa hash kết hợp các hash con theo quy tắc xác định.
+A Merkle tree organizes digests of data parts into a tree. Leaves hold chunk hashes; parent nodes hold combined hashes of child hashes per a deterministic rule.
 
-Ví dụ:
+Example:
 
 ~~~text
                  Root Hash
@@ -488,7 +488,7 @@ Ví dụ:
        Chunk0 Chunk1 Chunk2 Chunk3
 ~~~
 
-Một cách xây dựng:
+One construction:
 
 ~~~text
 H0 = SHA256(Chunk0)
@@ -502,31 +502,31 @@ H23 = SHA256(H2 || H3)
 Root = SHA256(H01 || H23)
 ~~~
 
-Trong triển khai thực tế, cần domain separation hoặc cách mã hóa node/leaf rõ ràng để tránh nhập nhằng giữa hash của dữ liệu lá và hash của node nội bộ. Cũng cần quy định cách xử lý số lá lẻ.
+In real implementations, domain separation or explicit leaf/node encoding is needed to avoid ambiguity between leaf data hashes and internal node hashes. Handling odd leaf counts must also be specified.
 
-### 13.1. Merkle proof
+### 13.1. Merkle proofs
 
-Để chứng minh một chunk thuộc artifact có root hash đã biết, bên nhận không cần tải toàn bộ cây. Nó có thể nhận chunk cùng các sibling hash trên đường từ lá đến root. Verifier tính lại các node trên đường và so sánh root.
+To prove a chunk belongs to an artifact with a known root hash, the receiver does not need to download the entire tree. It receives the chunk along with sibling hashes along the path from leaf to root. The verifier recomputes nodes up the path and compares with the root.
 
-### 13.2. Ứng dụng
+### 13.2. Applications
 
-Merkle tree hữu ích khi:
+Merkle trees are useful when:
 
-- Artifact rất lớn.
-- Chỉ cần tải hoặc xác minh một phần.
-- Có nhiều replica hoặc node phân phối.
-- Muốn phát hiện chunk sai mà không trao toàn bộ nội dung.
-- Cần proof membership cho dữ liệu được lưu phân tán.
+- Artifacts are very large.
+- Only partial download or verification is needed.
+- Multiple replicas or distribution nodes exist.
+- Bad chunks must be isolated without exchanging full content.
+- Membership proofs are needed for distributed data.
 
-### 13.3. Root hash phải được bảo vệ
+### 13.3. Root hash must be protected
 
-Merkle proof chỉ có giá trị nếu root hash được tin cậy. Nếu attacker thay được cả cây và root mà không có chữ ký hoặc kênh tin cậy, proof không xác thực nguồn gốc.
+A Merkle proof is only valuable if the root hash is trusted. If an attacker can alter both the tree and the root without a signature or trusted channel, proofs do not authenticate origin.
 
 ## 14. Content-addressed storage
 
-Content-addressed storage dùng digest của nội dung làm định danh hoặc một phần định danh artifact.
+Content-addressed storage uses the content digest as the identifier or part of the identifier for an artifact.
 
-Ví dụ:
+Example:
 
 ~~~text
 objects/
@@ -534,144 +534,144 @@ objects/
         8b/8b...e4
 ~~~
 
-Khi nội dung thay đổi, digest thay đổi và tạo một object khác. Điều này hỗ trợ:
+When content changes, the digest changes and produces a different object. This supports:
 
-- Phát hiện nội dung trùng lặp.
-- Cache artifact theo nội dung.
-- Tái sử dụng object bất biến.
-- Xác minh object khi đọc.
-- Liên kết package với chính xác phiên bản nội dung.
+- Detecting duplicate content.
+- Caching artifacts by content.
+- Reusing immutable objects.
+- Verifying objects upon reading.
+- Binding packages to exact content versions.
 
 ### 14.1. Immutability
 
-Object được định danh bằng digest nên nên được xem là bất biến. Nếu nội dung thay đổi, tạo object mới thay vì ghi đè cùng địa chỉ. Điều này làm cache và provenance dễ quản lý hơn.
+Objects identified by digest should be treated as immutable. If content changes, create a new object instead of overwriting at the same address. This simplifies cache and provenance management.
 
-### 14.2. Digest không thay thế authorization
+### 14.2. Digests do not replace authorization
 
-Biết digest không có nghĩa người dùng được phép đọc object. Storage vẫn cần kiểm soát quyền truy cập, namespace và chính sách chia sẻ.
+Knowing a digest does not mean a user is allowed to read the object. Storage still needs access control, namespaces, and sharing policies.
 
 ### 14.3. Collision handling
 
-Hệ thống không nên giả định collision là bất khả thi tuyệt đối. Với hash mật mã hiện đại, xác suất collision tự nhiên rất thấp, nhưng storage có thể xác minh byte khi cùng digest đã tồn tại hoặc có quy trình xử lý collision theo threat model.
+Systems should not assume collisions are mathematically impossible in an absolute sense. With modern cryptographic hashes, natural collision probability is extremely low, yet storage can verify bytes when an identical digest already exists or have a collision-handling procedure per threat model.
 
 ### 14.4. Deduplication
 
-Hai package có thể tham chiếu cùng một object nếu byte giống nhau. Điều này tiết kiệm dung lượng nhưng cần tránh làm lộ sự tồn tại của nội dung qua các API không được bảo vệ, vì hành vi deduplication có thể trở thành kênh suy đoán thông tin.
+Two packages can reference the same object if their bytes match. This saves space, yet must avoid leaking the existence of content via unprotected APIs, as deduplication behavior can become an information-inference side channel.
 
-## 15. Atomic write và durability
+## 15. Atomic writes and durability
 
-Kiểm tra hash sau khi ghi giúp phát hiện sai lệch, nhưng cách ghi cũng cần tránh để consumer nhìn thấy tệp dở dang.
+Checking hashes after writing detects corruption, yet write mechanics must also prevent consumers from seeing incomplete files.
 
-### 15.1. Ghi vào tệp tạm
+### 15.1. Writing to temporary files
 
-Một quy trình an toàn thường:
+A safe workflow typically:
 
-1. Ghi toàn bộ nội dung vào tệp tạm trong cùng filesystem.
-2. Flush dữ liệu theo yêu cầu durability.
-3. Tính và kiểm tra digest của tệp tạm.
-4. Đổi tên tệp tạm thành tên chính thức bằng thao tác atomic nếu filesystem hỗ trợ.
-5. Ghi metadata hoàn tất.
+1. Write full content to a temporary file on the same filesystem.
+2. Flush data per durability requirements.
+3. Compute and check the temporary file's digest.
+4. Rename the temporary file to the official name via an atomic operation if supported by the filesystem.
+5. Record completion metadata.
 
-Nhờ vậy, consumer không đọc một tệp đích mới chỉ được ghi một phần.
+Thus, consumers never read a new target file that is only partially written.
 
-### 15.2. Atomicity và durability khác nhau
+### 15.2. Atomicity and durability differ
 
-- Atomicity bảo đảm thay đổi xuất hiện như một bước nguyên tử đối với quan sát viên theo hợp đồng filesystem.
-- Durability nói về khả năng dữ liệu vẫn tồn tại sau khi thao tác đã được xác nhận, kể cả sau sự cố nguồn hoặc hệ thống.
+- Atomicity ensures changes appear as a single indivisible step to observers per filesystem contracts.
+- Durability concerns whether data survives after an operation is acknowledged, even after power or system failures.
 
-Atomic rename không tự bảo đảm nội dung đã được flush bền vững xuống thiết bị. Yêu cầu durability có thể cần flush file và directory metadata theo nền tảng.
+Atomic rename does not by itself guarantee content is durably flushed to disk. Durability requirements may need flushing file and directory metadata depending on the platform.
 
-### 15.3. Publish marker
+### 15.3. Publish markers
 
-Với package gồm nhiều tệp, có thể ghi toàn bộ vào thư mục staging, kiểm tra xong rồi tạo marker hoặc đổi tên thư mục để đánh dấu release đã hoàn tất. Consumer chỉ nhận package có marker hợp lệ.
+For multi-file packages, write everything to a staging directory, verify it, and then create a marker or rename the directory to mark the release complete. Consumers only accept packages with valid markers.
 
-### 15.4. Không ghi đè artifact đang được sử dụng
+### 15.4. Do not overwrite artifacts in active use
 
-Artifact đang chạy hoặc được nhiều consumer đọc nên được version hóa hoặc publish bất biến. Ghi đè nội dung tại cùng đường dẫn có thể khiến consumer khác nhau nhìn thấy các phiên bản khác nhau.
+Running artifacts or ones read by many consumers should be versioned or published immutably. Overwriting content at the same path can cause different consumers to see mixed versions.
 
-## 16. Kiểm tra schema và tính hợp lệ sau khi xác minh byte
+## 16. Schema and validity checking after byte verification
 
-Digest khớp chỉ xác nhận byte khớp với giá trị tham chiếu. Nó không chứng minh artifact có cấu trúc hoặc ngữ nghĩa đúng.
+A matching digest only confirms bytes match the reference value. It does not prove the artifact has valid structure or semantics.
 
-Một pipeline validation có thể gồm:
+A validation pipeline can include:
 
-1. Xác minh chữ ký hoặc HMAC nếu có.
-2. Kiểm tra kích thước và digest.
-3. Kiểm tra encoding và định dạng container.
-4. Parse nội dung.
+1. Verify signature or HMAC if present.
+2. Check size and digest.
+3. Check encoding and container format.
+4. Parse content.
 5. Validate schema version.
-6. Resolve dependency và reference.
-7. Kiểm tra semantic constraints.
-8. Kiểm tra compatibility với runtime và backend.
-9. Chỉ sau đó mới cho phép nạp hoặc thực thi.
+6. Resolve dependencies and references.
+7. Check semantic constraints.
+8. Check compatibility with runtime and backend.
+9. Only then allow loading or execution.
 
-Ví dụ một file JSON có thể có SHA-256 hợp lệ nhưng thiếu trường bắt buộc image. Đây là lỗi schema, không phải lỗi integrity.
+For instance, a JSON file may have a valid SHA-256 yet lack a required `image` field. That is a schema error, not an integrity error.
 
 ### 16.1. Format version
 
-Artifact nên mang format version để reader biết cách diễn giải. Version không nên chỉ dựa vào tên file hoặc cấu trúc đoán được.
+Artifacts should carry a format version so readers know how to interpret them. Versions should not be guessed solely from filenames or inferred structures.
 
-### 16.2. Schema fingerprint
+### 16.2. Schema fingerprints
 
-Có thể tính fingerprint cho schema đã canonicalize và ghi fingerprint đó trong artifact metadata. Consumer so sánh fingerprint để biết artifact được tạo theo schema nào.
+A fingerprint can be computed for a canonicalized schema and recorded in artifact metadata. Consumers compare fingerprints to know which schema produced the artifact.
 
-Fingerprint giúp phát hiện mismatch, nhưng schema fingerprint cũng cần được xác thực nếu attacker có thể thay cả schema và metadata.
+Fingerprints catch mismatches, yet schema fingerprints also require authentication if an attacker could alter both schema and metadata.
 
 ### 16.3. Dependency integrity
 
-Một artifact DSL có thể tham chiếu module, plugin hoặc schema bên ngoài. Manifest nên ghi version hoặc content digest của dependency để build và deployment có thể tái lập.
+A DSL artifact may reference external modules, plugins, or schemas. The manifest should record versions or content digests of dependencies so builds and deployments are reproducible.
 
-## 17. Kiểm tra toàn vẹn của cache và replica
+## 17. Integrity checking for caches and replicas
 
-Cache và replica giúp tăng tốc và khả năng sẵn sàng, nhưng có thể chứa dữ liệu cũ hoặc sai lệch.
+Caches and replicas improve speed and availability, yet can hold stale or corrupted data.
 
 ### 17.1. Cache validation
 
-Cache key nên bao gồm các yếu tố ảnh hưởng nội dung:
+Cache keys should include all factors affecting content:
 
 - Source content hash.
 - Compiler version.
 - DSL version.
 - Schema fingerprint.
-- Backend và target.
+- Backend and target.
 - Compiler flags.
-- Dependency digest.
+- Dependency digests.
 
-Nếu cache key bỏ sót một yếu tố, cache có thể trả artifact hợp lệ về byte nhưng không phù hợp với đầu vào hoặc môi trường hiện tại.
+If a cache key omits a factor, the cache may return a byte-valid artifact that does not match the current input or environment.
 
 ### 17.2. Replica comparison
 
-Có thể so sánh digest giữa các replica để phát hiện bản sao khác nhau. Nếu khác, hệ thống cần biết replica nào có nguồn gốc đáng tin cậy và phiên bản nào là chuẩn.
+Digests across replicas can be compared to detect divergent copies. When they differ, the system must know which replica has a trusted origin and which version is canonical.
 
 ### 17.3. Read repair
 
-Một hệ thống lưu trữ phân tán có thể phát hiện replica sai và phục hồi từ replica hoặc nguồn chuẩn khác. Read repair cần dựa trên version hoặc consensus metadata; không nên chỉ chọn digest xuất hiện nhiều nhất nếu có thể tồn tại lỗi tương quan.
+A distributed storage system can detect a bad replica and recover from another replica or canonical source. Read repair must rely on version or consensus metadata; never simply pick the majority digest if correlated corruption could exist.
 
-### 17.4. Version và stale data
+### 17.4. Versions and stale data
 
-Digest chỉ xác nhận nội dung cụ thể, không cho biết nội dung đó có phải phiên bản mới nhất hay không. Cần version, sequence number, signed release metadata hoặc chính sách freshness riêng để chống replay artifact cũ.
+A digest verifies specific content, not whether that content is the newest version. Versions, sequence numbers, signed release metadata, or dedicated freshness policies are needed to prevent replaying old artifacts.
 
-## 18. Replay và rollback artifact
+## 18. Artifact replay and rollback
 
-Một artifact cũ có thể có chữ ký hợp lệ và digest đúng nhưng không còn được phép sử dụng. Đây là vấn đề freshness hoặc anti-rollback, khác với integrity thuần túy.
+An old artifact can have a valid signature and matching digest yet no longer be permitted for use. This is a freshness or anti-rollback issue, distinct from pure integrity.
 
-Ví dụ, package v1 đã được ký hợp lệ nhưng v2 chứa bản vá bảo mật. Attacker có thể đưa v1 trở lại nếu runtime chỉ kiểm tra chữ ký.
+For example, package `v1` was validly signed, yet `v2` contains a security patch. An attacker could reintroduce `v1` if the runtime only checks signatures.
 
-Các biện pháp:
+Mitigations:
 
-- Ghi release sequence hoặc version đơn điệu.
-- Duy trì minimum accepted version.
-- Ký metadata phát hành có version và thời điểm.
-- Có chính sách thu hồi artifact hoặc key.
-- Kiểm tra trạng thái release với nguồn tin cậy.
+- Record monotonic release sequences or versions.
+- Maintain a minimum accepted version.
+- Sign release metadata including version and timestamp.
+- Maintain artifact or key revocation policies.
+- Check release status against a trusted source.
 
-Không nên dựa vào timestamp cục bộ do artifact tự khai báo để quyết định mới/cũ. Cần một nguồn trạng thái có độ tin cậy phù hợp.
+Do not rely on local self-reported timestamps inside the artifact to decide newer/older. A status source with appropriate trustworthiness is needed.
 
-## 19. Triển khai SHA-256 trong Java
+## 19. Implementing SHA-256 in Java
 
-Java cung cấp MessageDigest để tính hash mật mã.
+Java provides `MessageDigest` for computing cryptographic hashes.
 
-### 19.1. Hash byte array
+### 19.1. Hashing a byte array
 
 ~~~java
 import java.security.MessageDigest;
@@ -691,11 +691,11 @@ public final class Digests {
 }
 ~~~
 
-HexFormat có từ Java 17. Với phiên bản Java cũ hơn, có thể dùng Base64 hoặc một formatter hex phù hợp.
+`HexFormat` has been available since Java 17. For older Java versions, Base64 or an appropriate hex formatter can be used.
 
-### 19.2. Hash tệp theo luồng
+### 19.2. Streaming file hashing
 
-Với tệp lớn, không cần nạp toàn bộ nội dung vào bộ nhớ:
+For large files, avoid loading the entire content into memory:
 
 ~~~java
 import java.io.IOException;
@@ -727,9 +727,9 @@ public final class FileIntegrity {
 }
 ~~~
 
-Buffer có kích thước cố định nên bộ nhớ sử dụng không tăng theo kích thước tệp. Nếu tệp có thể bị thay đổi trong lúc đọc, cần bảo đảm snapshot hoặc khóa phù hợp để digest phản ánh đúng một phiên bản nhất quán.
+Because the buffer is fixed-size, memory usage does not grow with file size. If the file can be modified while being read, ensure appropriate snapshots or locks so the digest reflects a consistent version.
 
-### 19.3. So sánh digest
+### 19.3. Comparing digests
 
 ~~~java
 import java.security.MessageDigest;
@@ -752,11 +752,11 @@ public static boolean matchesSha256(
 }
 ~~~
 
-Trong một ứng dụng thực tế, cần kiểm tra định dạng digest và thuật toán được phép trước khi xác minh. Không nên cho phép metadata không tin cậy tùy ý chọn thuật toán yếu.
+In a real application, validate digest format and permitted algorithms before verifying. Do not let untrusted metadata arbitrarily choose weak algorithms.
 
-## 20. Triển khai CRC32C trong Java
+## 20. Implementing CRC32C in Java
 
-CRC32C có thể dùng để phát hiện lỗi ngẫu nhiên trong dữ liệu hoặc frame truyền. Nó không xác thực nguồn và không chống giả mạo có chủ ý.
+CRC32C can be used to detect accidental errors in data or transmission frames. It does not authenticate origin and does not resist intentional tampering.
 
 ~~~java
 import java.util.zip.CRC32C;
@@ -768,11 +768,11 @@ public static long crc32c(byte[] content) {
 }
 ~~~
 
-CRC32C có sẵn từ Java 9. Khi dùng với giao thức hoặc định dạng đã quy định CRC, phải tuân theo chính xác quy tắc về polynomial, initial value, reflection, final XOR và thứ tự byte. Hai bên chỉ có thể so sánh nếu dùng cùng biến thể.
+`CRC32C` has been available since Java 9. When used with a protocol or format specifying CRC, adhere strictly to polynomial, initial value, reflection, final XOR, and byte order rules. Two sides can only compare if using the exact same variant.
 
-## 21. Triển khai HMAC trong Java
+## 21. Implementing HMAC in Java
 
-HMAC có thể xác thực nội dung giữa các thành phần chia sẻ một khóa bí mật.
+HMAC can authenticate content between components sharing a secret key.
 
 ~~~java
 import javax.crypto.Mac;
@@ -789,13 +789,13 @@ public static byte[] hmacSha256(
 }
 ~~~
 
-Khóa cần được sinh, lưu và phân phối bằng cơ chế quản lý secret phù hợp. Không hard-code khóa trong source code hoặc commit vào repository.
+Keys must be generated, stored, and distributed using an appropriate secrets management mechanism. Never hard-code keys in source code or commit them to repositories.
 
-Khi xác minh, tính lại tag trên đúng byte sequence và dùng phép so sánh constant-time của thư viện. HMAC không cung cấp confidentiality; nếu nội dung cần được giữ bí mật, phải dùng encryption riêng.
+When verifying, recompute the tag over the exact byte sequence and use constant-time comparison from the library. HMAC does not provide confidentiality; if content must be kept secret, use separate encryption.
 
-## 22. Chữ ký số trong Java
+## 22. Digital signatures in Java
 
-Java hỗ trợ API Signature để ký và xác minh bằng cặp khóa bất đối xứng. Ví dụ dưới đây minh họa Ed25519:
+Java supports the `Signature` API for signing and verifying with asymmetric key pairs. The example below illustrates Ed25519:
 
 ~~~java
 import java.security.PrivateKey;
@@ -824,53 +824,53 @@ public static boolean verify(
 }
 ~~~
 
-Ví dụ chỉ tập trung vào thao tác ký và xác minh. Ứng dụng phải lấy public key từ trust store, xác định key ID, kiểm tra chính sách thuật toán và xác minh đúng payload đã canonicalize. Không nhận public key do cùng nguồn không tin cậy cung cấp mà không xác thực nó.
+This example focuses strictly on signing and verification operations. Applications must fetch public keys from a trust store, check key IDs, enforce algorithm policies, and verify the exact canonicalized payload. Never accept a public key supplied by the same untrusted source without authenticating it.
 
-## 23. Kiểm tra toàn vẹn và quản lý khóa
+## 23. Integrity checking and key management
 
-HMAC và chữ ký số phụ thuộc vào khóa. Quản lý khóa là một phần của thiết kế integrity.
+HMAC and digital signatures depend on keys. Key management is part of integrity design.
 
 ### 23.1. Key generation
 
-Khóa cần được tạo bằng nguồn ngẫu nhiên mật mã phù hợp hoặc quy trình quản lý khóa được phê duyệt. Không tự tạo khóa từ password ngắn hoặc chuỗi dễ đoán.
+Keys must be generated using an appropriate cryptographic random source or approved key management workflow. Never derive keys from short passwords or predictable strings.
 
 ### 23.2. Key storage
 
-Private key và HMAC secret cần được lưu trong secret manager, HSM hoặc kho bảo vệ tương ứng với threat model. Hạn chế quyền đọc và quyền sử dụng khóa.
+Private keys and HMAC secrets must be stored in a secret manager, HSM, or protected keystore appropriate to the threat model. Restrict read and usage permissions.
 
 ### 23.3. Key rotation
 
-Khi xoay vòng khóa:
+When rotating keys:
 
-- Phát hành key ID mới.
-- Cập nhật trust store của consumer.
-- Xác định thời gian chấp nhận đồng thời khóa cũ và mới.
-- Ký artifact mới bằng khóa mới.
-- Thu hồi khóa cũ khi không còn cần.
-- Lưu metadata đủ để xác minh artifact lịch sử theo chính sách.
+- Publish the new key ID.
+- Update consumers' trust stores.
+- Define a grace window accepting both old and new keys.
+- Sign new artifacts with the new key.
+- Revoke the old key when no longer needed.
+- Retain sufficient metadata to verify historical artifacts per policy.
 
 ### 23.4. Revocation
 
-Nếu private key bị lộ, cần có cách thu hồi hoặc đánh dấu không còn tin cậy. Runtime phải biết trạng thái thu hồi từ nguồn đáng tin cậy và xác định chính sách cho artifact đã ký trước thời điểm lộ khóa.
+If a private key is compromised, there must be a way to revoke or mark it untrusted. The runtime must learn revocation status from a trusted source and define policies for artifacts signed before the compromise time.
 
-### 23.5. Phân quyền ký và xác minh
+### 23.5. Separating signing and verification privileges
 
-Không phải mọi dịch vụ cần quyền ký. Có thể tách:
+Not every service needs signing privileges. One can separate:
 
-- Build service tạo artifact.
-- Release service kiểm tra và ký.
-- Repository lưu artifact bất biến.
-- Runtime chỉ có quyền xác minh.
+- Build service produces artifacts.
+- Release service verifies and signs.
+- Repository stores immutable artifacts.
+- Runtime holds verification-only permissions.
 
-Phân tách trách nhiệm giúp giảm số thành phần có thể tạo artifact được tin cậy.
+Separation of duties reduces the number of components capable of producing trusted artifacts.
 
-## 24. Integrity cho artifact có nhiều dependency
+## 24. Integrity for artifacts with multiple dependencies
 
-Một DSL module có thể phụ thuộc module khác, plugin, schema hoặc runtime library. Chỉ hash tệp gốc không đủ để xác định toàn bộ môi trường thực thi.
+A DSL module may depend on other modules, plugins, schemas, or runtime libraries. Hashing only the root file is insufficient to determine the entire execution environment.
 
-### 24.1. Dependency lock
+### 24.1. Dependency locks
 
-Một lock manifest có thể ghi:
+A lock manifest can record:
 
 ~~~text
 module billing@2.4.1
@@ -883,15 +883,15 @@ schema orders@5
     digest: sha256:...
 ~~~
 
-Compiler hoặc runtime tải đúng nội dung có digest tương ứng. Nếu repository trả nội dung khác, kiểm tra thất bại.
+The compiler or runtime loads the exact content matching the digest. If the repository returns different content, verification fails.
 
 ### 24.2. Transitive dependencies
 
-Dependency có thể phụ thuộc module khác. Manifest cần bao phủ toàn bộ đồ thị dependency hoặc tham chiếu đến manifest con đã được xác thực. Nếu chỉ ghi dependency trực tiếp mà không khóa các dependency bắc cầu, kết quả build có thể thay đổi.
+Dependencies may depend on other modules. Manifests must cover the entire dependency graph or reference verified sub-manifests. Recording only direct dependencies without locking transitive dependencies can allow build outputs to change.
 
 ### 24.3. Build provenance
 
-Có thể lưu:
+Can store:
 
 - Source revision.
 - Compiler version.
@@ -901,47 +901,47 @@ Có thể lưu:
 - Target platform.
 - Artifact digest.
 
-Thông tin này hỗ trợ tái lập build và điều tra nguồn gốc artifact. Provenance cần được ký hoặc bảo vệ nếu dùng làm căn cứ tin cậy.
+This information aids reproducible builds and investigating artifact origins. Provenance must be signed or protected if relied upon for trust decisions.
 
-### 24.4. Reproducible build
+### 24.4. Reproducible builds
 
-Reproducible build hướng đến việc cùng source, toolchain và cấu hình tạo ra byte output giống nhau. Điều này giúp so sánh digest giữa các build độc lập.
+Reproducible builds aim for the same source, toolchain, and configuration to produce identical byte outputs. This enables comparing digests across independent builds.
 
-Muốn đạt reproducibility, cần kiểm soát timestamp, thứ tự file, metadata, compiler version, dependency và các nguồn nondeterministic. Hash chỉ đo kết quả; nó không tự làm build trở nên tái lập.
+To achieve reproducibility, control timestamps, file ordering, metadata, compiler versions, dependencies, and non-deterministic sources. Hashing only measures output; it does not make a build reproducible by itself.
 
-## 25. Phát hiện rollback và replay
+## 25. Detecting rollback and replay
 
-Một artifact cũ có thể vẫn có hash và chữ ký hợp lệ. Nếu hệ thống cần chỉ chấp nhận phiên bản mới nhất hoặc không thấp hơn một mức bảo mật, phải kiểm tra freshness.
+An old artifact can still have a valid hash and signature. If a system must accept only the latest version or nothing below a security baseline, freshness must be checked.
 
-Các cơ chế:
+Mechanisms:
 
-- Monotonic release counter.
-- Minimum version policy.
-- Signed release index.
-- Revocation list.
-- Trusted timestamp.
-- Deployment state lưu phiên bản đã chấp nhận.
+- Monotonic release counters.
+- Minimum version policies.
+- Signed release indexes.
+- Revocation lists.
+- Trusted timestamps.
+- Deployment state storing accepted versions.
 
-Ví dụ, runtime có thể từ chối plan có release sequence nhỏ hơn phiên bản đã triển khai. Cần có quy trình ngoại lệ rõ cho rollback có chủ đích do quản trị viên phê duyệt.
+For instance, the runtime can reject plans with a release sequence lower than the currently deployed version. Provide clear exception workflows for intentional administrator-approved rollbacks.
 
-## 26. Chẩn đoán lỗi integrity
+## 26. Diagnosing integrity failures
 
-Khi kiểm tra thất bại, thông báo nên đủ để xác định artifact và bước lỗi mà không làm lộ dữ liệu nhạy cảm.
+When verification fails, messages should be sufficient to identify the artifact and failing step without exposing sensitive data.
 
-Một diagnostic có thể chứa:
+A diagnostic can include:
 
-- Artifact ID hoặc tên logic.
-- Expected digest và actual digest, nếu được phép hiển thị.
-- Thuật toán hash.
-- Kích thước dự kiến và thực tế.
-- Vị trí lưu hoặc nguồn tải.
-- Chunk index nếu lỗi theo chunk.
+- Artifact ID or logical name.
+- Expected digest and actual digest, if permitted to display.
+- Hash algorithm.
+- Expected and actual size.
+- Storage location or download source.
+- Chunk index if a chunk-level failure.
 - Manifest version.
 - Release ID.
-- Thời điểm kiểm tra.
-- Correlation ID để tìm log liên quan.
+- Verification timestamp.
+- Correlation ID to locate related logs.
 
-Ví dụ:
+Example:
 
 ~~~text
 artifact: billing.plan
@@ -954,155 +954,155 @@ actual_digest: 4a...91
 action: artifact rejected
 ~~~
 
-Nếu kích thước bằng nhau nhưng digest khác, dữ liệu vẫn có thể đã bị sửa. Không nên kết luận rằng tệp hợp lệ chỉ vì size khớp.
+Even if sizes match while digests differ, data may still have been modified. Never conclude a file is valid merely because size matches.
 
-### 26.1. Không tự động tin bản sao khác
+### 26.1. Do not automatically trust another copy
 
-Khi một replica sai digest, hệ thống có thể tải lại từ nguồn khác. Nhưng cần xác minh nguồn thay thế theo trust policy; không nên chấp nhận bản sao chỉ vì nó có cùng version label.
+When one replica fails digest verification, the system can re-download from another source. However, verify the fallback source per trust policy; never accept a copy merely because it carries the same version label.
 
 ### 26.2. Quarantine
 
-Artifact không hợp lệ có thể được đưa vào vùng quarantine để điều tra, thay vì được runtime nạp hoặc ghi đè ngay. Quarantine cần quyền truy cập hạn chế và retention phù hợp.
+Invalid artifacts can be moved to a quarantine area for investigation instead of being loaded by the runtime or overwritten immediately. Quarantine needs restricted access and appropriate retention.
 
-### 26.3. Phân biệt lỗi integrity và lỗi validation
+### 26.3. Distinguishing integrity errors from validation errors
 
-- Digest mismatch: byte không khớp giá trị tham chiếu.
-- Signature invalid: chữ ký không xác minh được.
-- Unsupported format: reader không hỗ trợ format version.
-- Schema invalid: cấu trúc không đáp ứng schema.
-- Semantic invalid: nội dung không đáp ứng quy tắc DSL.
-- Stale artifact: nội dung hợp lệ nhưng phiên bản không được chấp nhận.
+- Digest mismatch: bytes do not match reference value.
+- Signature invalid: signature fails verification.
+- Unsupported format: reader does not support format version.
+- Schema invalid: structure fails schema validation.
+- Semantic invalid: content violates DSL rules.
+- Stale artifact: content is valid yet version is unacceptable.
 
-Mỗi loại lỗi cần hành động xử lý khác nhau.
+Each error category requires different handling actions.
 
-## 27. Kiểm thử cơ chế integrity
+## 27. Testing integrity mechanisms
 
-Kiểm thử cần bao phủ cả dữ liệu hợp lệ, lỗi ngẫu nhiên và tình huống thay đổi có chủ ý.
+Testing must cover valid data, accidental errors, and intentional tampering scenarios.
 
-### 27.1. Kiểm thử round trip
+### 27.1. Round-trip tests
 
-Serialize một artifact, tính digest, lưu, đọc lại và xác nhận digest giống nhau. Sau đó deserialize và xác nhận cấu trúc phù hợp với dữ liệu gốc.
+Serialize an artifact, compute digest, save, read back, and confirm the digest matches. Then deserialize and confirm structure matches the original data.
 
-### 27.2. Kiểm thử bit flip
+### 27.2. Bit-flip tests
 
-Thay đổi một hoặc nhiều byte trong artifact rồi xác nhận checksum hoặc digest phát hiện sai lệch.
+Flip one or more bytes in an artifact and confirm checksums or digests detect the discrepancy.
 
-### 27.3. Kiểm thử truncation
+### 27.3. Truncation tests
 
-Cắt tệp ngắn hơn kích thước manifest và xác nhận kiểm tra thất bại trước khi runtime sử dụng.
+Truncate a file shorter than its manifest size and confirm checks fail before runtime use.
 
-### 27.4. Kiểm thử reorder chunk
+### 27.4. Chunk-reordering tests
 
-Hoán đổi hai chunk có checksum riêng hợp lệ. Kiểm tra toàn tệp hoặc Merkle proof phải phát hiện thứ tự ghép không đúng.
+Swap two chunks that each have valid individual checksums. Whole-file checks or Merkle proofs must catch the incorrect reassembly order.
 
-### 27.5. Kiểm thử manifest tampering
+### 27.5. Manifest tampering tests
 
-Thay artifact và tính lại digest trong manifest. Nếu package yêu cầu xác thực nguồn, chữ ký trên manifest phải thất bại sau khi manifest bị sửa.
+Swap an artifact and recompute its digest in the manifest. If the package requires origin authentication, the manifest signature must fail after manifest modification.
 
-### 27.6. Kiểm thử key rotation
+### 27.6. Key rotation tests
 
-Xác minh artifact được ký bởi khóa hiện hành, khóa cũ trong giai đoạn chuyển tiếp và khóa đã thu hồi theo đúng chính sách.
+Verify artifacts signed by the current key, the old key during grace windows, and revoked keys per policy.
 
-### 27.7. Kiểm thử replay
+### 27.7. Replay tests
 
-Đưa một package cũ có chữ ký hợp lệ vào deployment và xác nhận minimum version hoặc release sequence policy xử lý đúng.
+Introduce an older validly signed package into deployment and confirm minimum version or release sequence policies handle it properly.
 
-### 27.8. Kiểm thử lỗi khi ghi
+### 27.8. Write-failure tests
 
-Mô phỏng tiến trình dừng giữa lúc ghi. Consumer không được nhìn thấy artifact dở dang như một bản publish hoàn chỉnh.
+Simulate process termination mid-write. Consumers must never observe a partially written artifact as a completed release.
 
-### 27.9. Kiểm thử canonicalization
+### 27.9. Canonicalization tests
 
-Serialize các cấu trúc logic tương đương với thứ tự key hoặc whitespace khác nhau. Nếu canonicalization được thiết kế để chuẩn hóa các khác biệt đó, digest canonical phải giống nhau; các khác biệt có ý nghĩa như thứ tự câu lệnh DSL vẫn phải được giữ.
+Serialize logically equivalent structures with different key orders or whitespace. If canonicalization is designed to normalize those differences, canonical digests must match; meaningful differences like DSL statement order must remain preserved.
 
-## 28. Quy trình kiểm tra toàn vẹn end-to-end cho DSL
+## 28. End-to-end integrity verification workflow for DSLs
 
-Một quy trình triển khai có thể gồm:
+An implementation workflow can include:
 
-1. **Xác định artifact.** Liệt kê source, schema, module, IR, bytecode và package cần bảo vệ.
-2. **Xác định threat model.** Phân biệt lỗi ngẫu nhiên, thay đổi trái phép và replay artifact cũ.
-3. **Chọn cơ chế.** CRC/checksum cho lỗi ngẫu nhiên; hash cho fingerprint; HMAC hoặc chữ ký số cho xác thực.
-4. **Chuẩn hóa serialization.** Xác định encoding, canonicalization và format version nếu cần.
-5. **Tạo manifest.** Ghi path, size, digest, algorithm, version và dependency.
-6. **Bảo vệ manifest.** Ký hoặc xác thực manifest nếu cần chống sửa đổi có chủ ý.
-7. **Ghi artifact an toàn.** Dùng staging, atomic publish và durability phù hợp.
-8. **Xác minh khi nhận.** Kiểm tra signature/MAC, size, digest và chunk.
-9. **Xác minh khi đọc hoặc nạp.** Không chỉ dựa vào lần kiểm tra tại thời điểm upload.
-10. **Validate cấu trúc và ngữ nghĩa.** Parse, schema-check, resolve dependency và kiểm tra compatibility.
-11. **Chống stale và rollback.** Kiểm tra version, release sequence và revocation.
-12. **Ghi nhận provenance.** Liên kết artifact với source, compiler, schema và dependency.
-13. **Quan sát và chẩn đoán.** Phân loại lỗi, ghi correlation ID và quarantine artifact không hợp lệ.
-14. **Kiểm thử phục hồi.** Thử corruption, truncation, tampering, retry, replica lỗi và key rotation.
+1. **Identify artifacts.** List sources, schemas, modules, IR, bytecode, and packages to protect.
+2. **Define threat model.** Distinguish accidental errors, unauthorized modifications, and stale artifact replay.
+3. **Select mechanisms.** CRC/checksum for random errors; hashes for fingerprints; HMAC or digital signatures for authentication.
+4. **Standardize serialization.** Specify encoding, canonicalization, and format version if needed.
+5. **Create manifests.** Record paths, sizes, digests, algorithms, versions, and dependencies.
+6. **Protect manifests.** Sign or authenticate manifests if defending against intentional tampering.
+7. **Write artifacts safely.** Use staging, atomic publishing, and proper durability.
+8. **Verify on receipt.** Check signatures/MACs, sizes, digests, and chunks.
+9. **Verify on read or load.** Do not rely solely on upload-time checks.
+10. **Validate structure and semantics.** Parse, schema-check, resolve dependencies, and check compatibility.
+11. **Prevent stale and rollback.** Check versions, release sequences, and revocations.
+12. **Record provenance.** Link artifacts to sources, compilers, schemas, and dependencies.
+13. **Observe and diagnose.** Classify errors, log correlation IDs, and quarantine invalid artifacts.
+14. **Test recovery.** Simulate corruption, truncation, tampering, retries, bad replicas, and key rotations.
 
-Không phải mọi DSL đều cần chữ ký số, Merkle tree hoặc content-addressed storage. Hãy chọn cơ chế theo giá trị artifact, quy mô dữ liệu, môi trường phân phối và rủi ro thực tế.
+Not every DSL needs digital signatures, Merkle trees, or content-addressed storage. Select mechanisms based on artifact value, data scale, distribution environment, and actual risks.
 
-## 29. Những sai lầm thường gặp
+## 29. Common pitfalls
 
-### 29.1. Dùng checksum để chống attacker
+### 29.1. Using checksums against attackers
 
-CRC hoặc checksum đơn giản phát hiện lỗi ngẫu nhiên nhưng attacker có thể tính lại chúng. Dùng HMAC hoặc chữ ký số khi cần xác thực.
+CRC or simple checksums catch accidental errors, yet attackers can recompute them. Use HMAC or digital signatures when authentication is needed.
 
-### 29.2. Tin digest nằm cạnh dữ liệu không được bảo vệ
+### 29.2. Trusting digests stored next to unprotected data
 
-Nếu attacker sửa được cả artifact và manifest, digest vẫn có thể khớp. Cần bảo vệ giá trị tham chiếu bằng chữ ký, MAC hoặc một nguồn tin cậy độc lập.
+If an attacker can alter both artifact and manifest, digests can still match. Protect reference values via signatures, MACs, or an independent trusted source.
 
-### 29.3. Coi hash là encryption
+### 29.3. Treating hashes as encryption
 
-Hash không che giấu nội dung và không thể giải mã ngược. Dùng encryption nếu cần confidentiality.
+Hashes do not hide content and cannot be decrypted back. Use encryption if confidentiality is needed.
 
-### 29.4. Hash văn bản sau khi chuyển encoding ngoài ý muốn
+### 29.4. Hashing text after unintended encoding conversions
 
-Digest phải được tính trên byte sequence đã thỏa thuận. Nếu hai bên tự động đổi newline hoặc encoding ở giữa, kết quả sẽ khác.
+Digests must be computed over the agreed byte sequence. If intermediaries silently convert newlines or encodings, results will differ.
 
-### 29.5. Canonicalize làm mất ngữ nghĩa
+### 29.5. Canonicalizing away semantics
 
-Sắp xếp danh sách hoặc chuẩn hóa biểu thức một cách tùy tiện có thể thay đổi thứ tự thực thi. Canonicalization phải tuân theo semantics DSL.
+Arbitrarily sorting lists or normalizing expressions can alter execution order. Canonicalization must respect DSL semantics.
 
-### 29.6. Chỉ kiểm tra khi upload
+### 29.6. Checking only on upload
 
-Artifact có thể bị hỏng sau khi lưu hoặc trong quá trình replica. Cần kiểm tra tại ranh giới đọc và trước khi thực thi theo mức rủi ro.
+Artifacts can corrupt after storage or during replication. Verify at read boundaries and prior to execution based on risk level.
 
-### 29.7. Kiểm tra từng chunk nhưng không kiểm tra toàn tệp
+### 29.7. Checking chunks without checking the whole file
 
-Chunk riêng lẻ hợp lệ vẫn có thể bị ghép sai thứ tự hoặc thiếu chunk. Xác minh toàn bộ artifact hoặc Merkle root.
+Individually valid chunks can still be reassembled out of order or missing chunks. Verify the entire artifact or Merkle root.
 
-### 29.8. Bỏ qua manifest và dependency
+### 29.8. Ignoring manifests and dependencies
 
-Source có thể không đổi nhưng schema hoặc module phụ thuộc đã thay đổi. Cần khóa digest của các thành phần tham gia tạo artifact.
+Source may remain unchanged while schemas or dependent modules changed. Lock digests of all inputs involved in creating the artifact.
 
-### 29.9. Nhầm integrity với freshness
+### 29.9. Confusing integrity with freshness
 
-Artifact cũ có thể vẫn có hash và chữ ký hợp lệ. Dùng version policy hoặc anti-rollback state khi cần từ chối phiên bản cũ.
+Old artifacts can still have valid hashes and signatures. Use version policies or anti-rollback state when old versions must be rejected.
 
-### 29.10. Dùng thuật toán yếu hoặc metadata thuật toán không được kiểm soát
+### 29.10. Using weak algorithms or uncontrolled algorithm metadata
 
-Không nên cho artifact không tin cậy tùy chọn thuật toán yếu. Đặt allowlist và chính sách nâng cấp thuật toán.
+Never let untrusted artifacts arbitrarily choose weak algorithms. Enforce allowlists and algorithm upgrade policies.
 
-### 29.11. Ghi đè tệp đích trực tiếp
+### 29.11. Overwriting target files directly
 
-Nếu tiến trình dừng giữa chừng, consumer có thể đọc tệp dở dang. Dùng staging và publish nguyên tử khi filesystem hỗ trợ.
+If a process crashes mid-write, consumers may read partial files. Use staging and atomic publishing when supported by the filesystem.
 
-### 29.12. Cho rằng digest hợp lệ nghĩa là nội dung an toàn
+### 29.12. Assuming a valid digest means safe content
 
-Digest không kiểm tra schema, logic nghiệp vụ, quyền hoặc mã độc. Vẫn cần validation và kiểm soát thực thi.
+Digests do not validate schemas, business logic, permissions, or malware. Validation and execution controls remain necessary.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-check questions
 
-1. Kiểm tra toàn vẹn là gì và vì sao quan trọng với artifact DSL?
-2. Phân biệt integrity, authenticity, confidentiality, availability và validity.
-3. Checksum, CRC và hash mật mã khác nhau như thế nào?
-4. Vì sao SHA-256 không tự xác thực nguồn gốc artifact?
-5. HMAC cung cấp bảo đảm gì và có giới hạn nào?
-6. Chữ ký số xác minh điều gì? Vì sao public key phải đến từ trust store?
-7. Vì sao serialization không xác định có thể tạo digest khác nhau cho cùng cấu trúc logic?
-8. Canonicalization là gì? Nêu các quy tắc cần xác định khi canonicalize DSL artifact.
-9. Manifest nên chứa những thông tin nào và vì sao chính manifest cũng cần được bảo vệ?
-10. Vì sao cần kiểm tra toàn vẹn end-to-end thay vì chỉ dựa vào transport checksum?
-11. Chunk digest và Merkle tree hỗ trợ truyền và xác minh tệp lớn như thế nào?
-12. Content-addressed storage hoạt động ra sao? Digest có thay thế authorization không?
-13. Atomic write khác durability như thế nào?
-14. Vì sao digest khớp chưa chứng minh artifact hợp lệ về schema và ngữ nghĩa?
-15. Cache và replica cần những metadata nào để tránh dùng nhầm artifact?
-16. Phân biệt integrity với freshness và anti-rollback.
-17. Hãy mô tả quy trình kiểm tra một package DSL gồm source, schema, module và bytecode trước khi runtime nạp.
-18. Khi kiểm tra digest thất bại, hệ thống nên chẩn đoán, quarantine và phục hồi như thế nào?
+1. What is integrity checking and why is it important for DSL artifacts?
+2. Distinguish integrity, authenticity, confidentiality, availability, and validity.
+3. How do checksums, CRCs, and cryptographic hashes differ?
+4. Why does SHA-256 not authenticate artifact origin by itself?
+5. What guarantees does HMAC provide and what are its limitations?
+6. What do digital signatures verify? Why must public keys come from a trust store?
+7. Why can non-deterministic serialization yield different digests for the same logical structure?
+8. What is canonicalization? List rules to specify when canonicalizing DSL artifacts.
+9. What information should a manifest hold and why must the manifest itself be protected?
+10. Why is end-to-end integrity checking needed instead of relying solely on transport checksums?
+11. How do chunk digests and Merkle trees assist transmitting and verifying large files?
+12. How does content-addressed storage work? Do digests replace authorization?
+13. How do atomic writes differ from durability?
+14. Why does a matching digest not prove an artifact is valid in schema and semantics?
+15. What metadata do caches and replicas need to avoid serving the wrong artifact?
+16. Distinguish integrity from freshness and anti-rollback.
+17. Describe the verification workflow for a DSL package containing source, schema, modules, and bytecode before runtime loading.
+18. When digest verification fails, how should a system diagnose, quarantine, and recover?

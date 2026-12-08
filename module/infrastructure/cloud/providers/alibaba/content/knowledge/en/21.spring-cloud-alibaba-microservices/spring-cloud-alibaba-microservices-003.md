@@ -1,86 +1,86 @@
-# Microservices Engine và lựa chọn dịch vụ quản lý microservices trên Alibaba Cloud
+# Microservices Engine and Choosing Managed Microservices on Alibaba Cloud
 
-> **Chương:** Microservices với Spring Cloud Alibaba  
-> **Mô-đun:** `CLOUD_PROVIDERS_ALIBABA`  
-> **Bối cảnh:** Tìm hiểu cách xây dựng và vận hành ứng dụng Java/Spring Boot trên Alibaba Cloud: tài khoản, RAM, VPC, ECS/ACK/SAE, RDS, Redis/Tair, OSS, dịch vụ messaging và quan sát. Bài này tập trung vào **Alibaba Cloud Microservices Engine (MSE)**, các năng lực **đăng ký/khám phá dịch vụ, cấu hình tập trung, quản trị lưu lượng và cổng API**, và cách **lựa chọn dịch vụ quản lý microservices** theo kiến trúc, đội ngũ, tính sẵn sàng, bảo mật và chi phí.
+> **Chapter:** Microservices with Spring Cloud Alibaba  
+> **Module:** `CLOUD_PROVIDERS_ALIBABA`  
+> **Context:** Learn how to build and operate Java/Spring Boot applications on Alibaba Cloud: accounts, RAM, VPC, ECS/ACK/SAE, RDS, Redis/Tair, OSS, messaging, and observability. This lesson focuses on **Alibaba Cloud Microservices Engine (MSE)**, its **service registration/discovery, centralized configuration, traffic governance, and API gateway** capabilities, and how to **choose managed microservices services** based on architecture, team maturity, availability, security, and cost.
 
-## 1. Tình huống: microservices đã chạy nhưng vẫn khó quản lý
+## 1. Scenario: Microservices Are Running, Yet Still Hard to Manage
 
-Một nhóm phát triển có bốn ứng dụng Spring Boot:
+A development team operates four Spring Boot applications:
 
-- `order-service`: nhận đơn hàng, ghi dữ liệu tại ApsaraDB RDS.
-- `inventory-service`: kiểm tra, giữ và giải phóng tồn kho.
-- `payment-service`: xử lý trạng thái thanh toán và reconciliation.
-- `notification-service`: gửi thông báo sau các sự kiện nghiệp vụ.
+- `order-service`: receives orders and writes data to ApsaraDB RDS.
+- `inventory-service`: checks, reserves, and releases inventory.
+- `payment-service`: handles payment status and reconciliation.
+- `notification-service`: sends notifications after business events.
 
-Các ứng dụng chạy trên ECS hoặc ACK. Trước đây, `order-service` gọi `inventory-service` bằng URL gắn cứng:
+The applications run on ECS or ACK. Previously, `order-service` called `inventory-service` via a hard-coded URL:
 
 ```java
-// Anti-pattern: endpoint thủ công, không biết scale/failover.
+// Anti-pattern: manual endpoint, unaware of scaling or failover.
 String url = "http://10.0.1.25:8080/api/inventory/reserve";
 ```
 
-Khi `inventory-service` scale lên nhiều replicas, đổi IP, nâng phiên bản hoặc triển khai sang Zone khác, caller bắt đầu gặp lỗi. Nhóm đặt một instance Nacos trên ECS để đăng ký dịch vụ, nhưng lại phải tự lo backup, nâng cấp, authentication, cluster quorum, TLS, giám sát và capacity. Khi traffic tăng đột biến, họ cần rate limiting và canary release; tự thêm nhiều thư viện làm tăng gánh nặng vận hành.
+When `inventory-service` scales out to multiple replicas, changes IPs, upgrades versions, or deploys to another Zone, callers start failing. The team deploys a Nacos instance on ECS for service registration, only to end up managing backups, upgrades, authentication, cluster quorum, TLS, monitoring, and capacity themselves. When traffic spikes, they need rate limiting and canary releases; adding multiple libraries manually increases operational burden.
 
-**Bài toán không chỉ là “cài Nacos ở đâu”.** Cần quyết định phần nào được quản lý bởi nền tảng cloud, phần nào vẫn thuộc ứng dụng, và khi nào nên dùng MSE, SAE, EDAS, ACK, API Gateway hay service mesh.
+**The problem is not simply "where to install Nacos."** You must decide which parts are managed by the cloud platform, which remain in the application, and when to use MSE, SAE, EDAS, ACK, API Gateway, or a service mesh.
 
-### 1.1. Các câu hỏi kiến trúc
+### 1.1. Architectural Questions
 
-1. Service instances đăng ký và được discover ở đâu?
-2. Cấu hình môi trường và cờ rollout được quản lý như thế nào?
-3. Giao tiếp giữa các dịch vụ có timeout, retry, rate limit và circuit breaker không?
-4. Làm sao triển khai canary theo header/tenant/phiên bản mà không fork mọi ứng dụng?
-5. Ai quản lý ingress, xác thực và định tuyến API từ Internet?
-6. Khi control plane Nacos/MSE lỗi, data plane còn xử lý được không?
-7. Spring Cloud Alibaba, Spring Cloud, Dubbo và Kubernetes Service có chồng chéo trách nhiệm không?
-8. Nên chọn MSE với ECS, ACK, SAE hay EDAS?
-9. Hệ thống dùng Kafka/RocketMQ, RDS và OSS thì MSE nằm ở đâu trong đường xử lý?
-10. Có đủ quan sát, quyền tối thiểu, DR và ngân sách cho production không?
+1. Where do service instances register and get discovered?
+2. How are environment configurations and rollout flags managed?
+3. Does inter-service communication include timeouts, retries, rate limits, and circuit breakers?
+4. How do you run canary deployments by header/tenant/version without forking every application?
+5. Who manages ingress, authentication, and API routing from the Internet?
+6. When the Nacos/MSE control plane fails, can the data plane still process traffic?
+7. Do Spring Cloud Alibaba, Spring Cloud, Dubbo, and Kubernetes Service overlap in responsibility?
+8. Should you choose MSE with ECS, ACK, SAE, or EDAS?
+9. If the system uses Kafka/RocketMQ, RDS, and OSS, where does MSE sit in the processing path?
+10. Do you have adequate observability, least privilege, DR, and budget for production?
 
-## 2. Mục tiêu học tập
+## 2. Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **Alibaba Cloud Microservices Engine (MSE)** với framework **Spring Cloud Alibaba (SCA)**.
-2. Nhận biết ba nhóm năng lực quan trọng của MSE: **registry/configuration**, **microservices governance** và **cloud-native gateway**, kiểm tra đúng product/edition/Region.
-3. Giải thích Nacos registry/config center, namespace, group, service, instance, Data ID, health và cấu hình động.
-4. Thiết kế service-to-service discovery từ Spring Boot và so sánh với Kubernetes-native DNS/Service.
-5. Đánh giá cách áp dụng traffic governance: canary, gray routing, rate limiting, retry, timeout, fallback, circuit breaking và outlier handling.
-6. Phân tích ranh giới gateway, load balancer, WAF, authentication và internal service governance.
-7. So sánh MSE, SAE, EDAS, ACK, ECS tự quản lý, API Gateway và service mesh mà không đánh đồng chúng.
-8. Xây tiêu chí chọn mô hình triển khai theo team maturity, workload, SLA, độ linh hoạt, chi phí và lock-in.
-9. Đề xuất kiến trúc cho Spring Boot + RDS/OSS/Message Queue có bảo mật RAM/VPC và observability.
-10. Thực hiện migration từ Nacos tự quản lý hoặc service discovery cũ sang managed MSE an toàn.
-11. Định nghĩa SLO, runbook và failure tests, tránh xem managed service là không cần vận hành.
-12. Hoàn thành bài lab discovery, config, gateway, governance, failure và FinOps.
+1. Distinguish **Alibaba Cloud Microservices Engine (MSE)** from the **Spring Cloud Alibaba (SCA)** framework.
+2. Identify the three key MSE capability groups: **registry/configuration**, **microservices governance**, and **cloud-native gateway**, verifying exact products/editions/Regions.
+3. Explain Nacos registry/config center, namespace, group, service, instance, Data ID, health, and dynamic configuration.
+4. Design service-to-service discovery from Spring Boot and compare it with Kubernetes-native DNS/Service.
+5. Evaluate how to apply traffic governance: canary, gray routing, rate limiting, retries, timeouts, fallbacks, circuit breaking, and outlier handling.
+6. Analyze boundaries across gateway, load balancer, WAF, authentication, and internal service governance.
+7. Compare MSE, SAE, EDAS, ACK, self-managed ECS, API Gateway, and service mesh without conflating them.
+8. Build selection criteria for deployment models by team maturity, workload, SLA, flexibility, cost, and lock-in.
+9. Propose an architecture for Spring Boot + RDS/OSS/Message Queue with RAM/VPC security and observability.
+10. Execute a safe migration from self-managed Nacos or legacy service discovery to managed MSE.
+11. Define SLOs, runbooks, and failure tests, avoiding treating a managed service as requiring zero operations.
+12. Complete labs on discovery, config, gateway, governance, failure, and FinOps.
 
-**Phạm vi phiên bản:** MSE, SAE, EDAS và Spring Cloud Alibaba thay đổi theo Region, edition, engine version và vòng đời sản phẩm. Tên chức năng, giao diện Console, khả năng tương thích SDK và đơn giá phải kiểm chứng từ tài liệu chính thức tại thời điểm triển khai. Những YAML, cấu hình Nacos và ma trận trong bài là **mẫu hướng dẫn hoặc ví dụ cần hiệu chỉnh theo phiên bản**, không được xem là “copy vào production sẽ chạy” nếu chưa xác minh.
+**Version Scope:** MSE, SAE, EDAS, and Spring Cloud Alibaba evolve across Regions, editions, engine versions, and product lifecycles. Feature names, Console UIs, SDK compatibility, and pricing must be verified against official documentation at deployment time. YAML snippets, Nacos configs, and matrices in this lesson are **illustrative templates or examples requiring adaptation to your version**; never copy them straight into production without verification.
 
-## 3. MSE và Spring Cloud Alibaba là hai thứ khác nhau
+## 3. MSE and Spring Cloud Alibaba Are Two Different Things
 
-**Spring Cloud Alibaba** là tập hợp các thư viện/tích hợp để ứng dụng Java làm việc với thành phần của hệ sinh thái Alibaba và các middleware liên quan (chẳng hạn Nacos, Sentinel, RocketMQ và các integration cụ thể theo release train).
+**Spring Cloud Alibaba** is a collection of libraries/integrations enabling Java applications to work with components of the Alibaba ecosystem and related middleware (such as Nacos, Sentinel, RocketMQ, and specific release-train integrations).
 
-**Alibaba Cloud MSE** là **dịch vụ quản lý microservices** của Alibaba Cloud, cung cấp các khả năng managed tương ứng với registry/configuration, gateway và service governance trong những phiên bản/edition hỗ trợ.
+**Alibaba Cloud MSE** is Alibaba Cloud's **managed microservices service**, delivering managed capabilities for registry/configuration, gateway, and service governance in supported versions/editions.
 
-| Câu hỏi | Spring Cloud Alibaba | Alibaba Cloud MSE |
+| Question | Spring Cloud Alibaba | Alibaba Cloud MSE |
 | --- | --- | --- |
-| Bản chất | Thư viện/framework ở ứng dụng | Managed cloud service |
-| Vị trí | Dependency trong Spring Boot | Cloud resource/control plane |
-| Service discovery | Client Nacos/khả năng tích hợp | Managed registry nếu được tạo |
+| Nature | Application library/framework | Managed cloud service |
+| Placement | Dependency inside Spring Boot | Cloud resource/control plane |
+| Service discovery | Nacos client/integration capability | Managed registry if provisioned |
 | Dynamic config | Nacos Config client/integration | Managed config data/endpoint |
-| Rate limiting | Sentinel/library hoặc giải pháp khác | Managed governance/gateway theo edition |
-| Gateway | Có thể dùng Spring Cloud Gateway | MSE cloud-native gateway là dịch vụ khác |
-| Scaling ứng dụng | Không tự triển khai pods/ECS | MSE không thay nền tảng compute |
-| Billing | Chi phí compute/framework vận hành | MSE resource/service usage theo giá áp dụng |
-| Ownership | Developer/platform engineering | Chia sẻ trách nhiệm cloud provider + team |
+| Rate limiting | Sentinel/library or alternative | Managed governance/gateway per edition |
+| Gateway | Can use Spring Cloud Gateway | MSE cloud-native gateway is a separate service |
+| App scaling | Does not deploy pods/ECS itself | MSE does not replace the compute platform |
+| Billing | Compute/framework operational costs | MSE resource/service usage per applicable pricing |
+| Ownership | Developer/platform engineering | Shared responsibility: cloud provider + team |
 
-**Không có suy luận “cài spring-cloud-starter-alibaba-nacos-discovery nghĩa là đang dùng MSE”.** Client đó có thể trỏ tới Nacos self-hosted hoặc một endpoint MSE managed, tùy cấu hình.
+**Do not infer "installing `spring-cloud-starter-alibaba-nacos-discovery` means I am using MSE."** That client can point to a self-hosted Nacos or a managed MSE endpoint depending on configuration.
 
-### 3.1. Tại sao phân biệt quan trọng?
+### 3.1. Why Does This Distinction Matter?
 
-Nếu service discovery client trong Spring Boot kết nối tới Nacos self-hosted chạy trên ECS, nhóm vẫn phải vận hành Nacos cluster. Nếu chuyển endpoint sang managed MSE Nacos, phần quản lý server/availability chuyển sang dịch vụ cloud, nhưng ứng dụng vẫn cần xử lý client retry, stale cache, auth, config rollback và SLO.
+If the service discovery client in Spring Boot connects to a self-hosted Nacos running on ECS, the team still operates the Nacos cluster. Switching the endpoint to managed MSE Nacos shifts server/availability management to the cloud service, yet the application still must handle client retries, stale caches, auth, config rollbacks, and SLOs.
 
-## 4. Ba nhóm năng lực chính thường được nhắc đến của MSE
+## 4. Three Commonly Cited MSE Capability Groups
 
 ```mermaid
 flowchart TD
@@ -96,46 +96,46 @@ flowchart TD
     Ops -. "Security and telemetry" .-> Governance
 ```
 
-Một tài khoản không nhất thiết sử dụng cả ba nhóm sản phẩm. **MSE registry**, **MSE gateway** và **MSE governance** có thể có năng lực tính phí, hạn mức và integration methods riêng.
+An account does not have to use all three product groups. **MSE registry**, **MSE gateway**, and **MSE governance** can have separate billing, quotas, and integration methods.
 
-### 4.1. Registry và configuration
+### 4.1. Registry and Configuration
 
-Năng lực quản lý Nacos registry/configuration có thể giúp:
+Managed Nacos registry/configuration capabilities can help:
 
-- Đăng ký instances theo logical service name.
-- Tra cứu endpoints/instances có health status.
-- Phân tách namespace/environment.
-- Lưu configuration theo Data ID và group.
-- Theo dõi/đẩy cập nhật cấu hình cho clients theo semantics của Nacos.
-- Hạn chế việc tự quản trị Nacos server trên ECS/ACK.
+- Register instances by logical service name.
+- Look up endpoints/instances with health status.
+- Separate namespaces/environments.
+- Store configuration by Data ID and group.
+- Watch/push configuration updates to clients per Nacos semantics.
+- Reduce self-management of Nacos servers on ECS/ACK.
 
-Khi lựa chọn, phải kiểm tra Nacos major/minor version, protocol, namespace, quota, client SDK, permissions và kết nối VPC.
+When choosing, verify Nacos major/minor version, protocol, namespace, quota, client SDK, permissions, and VPC connectivity.
 
-### 4.2. Microservices governance
+### 4.2. Microservices Governance
 
-Các năng lực có thể gồm:
+Capabilities may include:
 
 - Traffic protection/rate limiting.
-- Service-to-service visibility và topology theo phiên bản.
-- Canary/gray release và traffic tagging.
+- Service-to-service visibility and topology by version.
+- Canary/gray release and traffic tagging.
 - Circuit breaking/fault isolation/retry/timeout governance.
-- Testing hoặc policy configuration qua console/agent khi được hỗ trợ.
+- Testing or policy configuration via console/agent where supported.
 
-**Không mặc định mỗi tính năng đều áp được cho mọi framework.** Một ứng dụng Spring Cloud, Dubbo, Spring Cloud Gateway và ứng dụng chạy với servlet stack/reactive stack có thể có khả năng instrumentation khác nhau.
+**Do not assume every feature applies uniformly to every framework.** Spring Cloud, Dubbo, Spring Cloud Gateway, and servlet-stack vs. reactive-stack applications can have different instrumentation support.
 
-### 4.3. Cloud-native gateway
+### 4.3. Cloud-Native Gateway
 
-Vai trò ở ranh giới request:
+Role at the request boundary:
 
-- HTTP/API routing và rewrite khi được hỗ trợ.
+- HTTP/API routing and rewrites where supported.
 - Service discovery integration.
-- Authentication/authorization plugin hoặc upstream auth, tùy edition.
+- Authentication/authorization plugins or upstream auth, depending on edition.
 - Traffic management, observability, TLS/cert management.
-- Public/private ingress architecture theo endpoint/product.
+- Public/private ingress architecture by endpoint/product.
 
-Không mặc định MSE gateway thay toàn bộ **API Gateway**, **WAF**, **ALB/SLB**, hoặc authorization logic trong ứng dụng. Chọn theo lớp trách nhiệm và các features cụ thể.
+Do not assume MSE gateway replaces all of **API Gateway**, **WAF**, **ALB/SLB**, or in-app authorization logic. Choose based on responsibility layers and concrete features.
 
-## 5. MSE nằm ở đâu trong kiến trúc triển khai?
+## 5. Where Does MSE Sit in a Deployment Architecture?
 
 ```mermaid
 flowchart LR
@@ -156,45 +156,45 @@ flowchart LR
     Obs -. "metrics + traces" .-> GW
 ```
 
-Các đường nét đứt biểu diễn **control/configuration interactions**; không mặc định mọi request `order → inventory` đi xuyên MSE registry. Thông thường client dùng service discovery để lấy endpoints/cập nhật và **gửi request trực tiếp** theo networking và load balancing phù hợp.
+Dashed lines represent **control/configuration interactions**; do not assume every `order → inventory` request passes through MSE registry. Typically the client uses service discovery to obtain/update endpoints and **sends requests directly** over appropriate networking and load balancing.
 
-### 5.1. Tách control plane và data plane
+### 5.1. Separating Control Plane and Data Plane
 
-- **Control plane:** đăng ký instance, quản lý config, governance policies, gateway routes.
-- **Data plane:** HTTP/gRPC/Dubbo calls, RDS reads/writes và broker messages thực tế.
+- **Control plane:** instance registration, config management, governance policies, gateway routes.
+- **Data plane:** actual HTTP/gRPC/Dubbo calls, RDS reads/writes, and broker messages.
 
-Nếu Nacos tạm unavailable, một client đã cache instances có thể còn thực hiện một số calls; nhưng **không có guarantee ứng dụng mới khởi động, config mới hoặc discovery updates vẫn hoạt động**. Cache behavior và failure policy phải kiểm chứng theo client/version.
+If Nacos becomes temporarily unavailable, a client with cached instances may still complete some calls; however, **there is no guarantee that newly starting apps, new configs, or discovery updates will work**. Cache behavior and failure policies must be verified per client/version.
 
-### 5.2. Các thay đổi nào phải đồng bộ?
+### 5.2. Which Changes Must Be Synchronized?
 
-Không có nghĩa tất cả MSE resources phải cùng release ứng dụng. Tuy vậy những thay đổi có tác động chung cần được phối hợp:
+Not all MSE resources must release alongside applications. Nevertheless, shared-impact changes require coordination:
 
-1. Rename service name: caller discovery references phải tương thích.
-2. Đổi Nacos namespace: service registration, client ACL và configs đồng bộ.
-3. Canary routing: gateway rule, service tags và target versions phải nhất quán.
-4. Đổi authentication: clients, RAM roles, secrets/certificates và policies.
-5. Chuyển vùng Region/VPC: reachability và data residency.
-6. Nâng Nacos major version/client: compatibility, config semantics và rollback.
+1. Renaming a service name: caller discovery references must match.
+2. Changing a Nacos namespace: service registrations, client ACLs, and configs must align.
+3. Canary routing: gateway rules, service tags, and target versions must be consistent.
+4. Changing authentication: clients, RAM roles, secrets/certificates, and policies.
+5. Moving Region/VPC: reachability and data residency.
+6. Upgrading Nacos major version/client: compatibility, config semantics, and rollback.
 
-## 6. Nacos: registry và configuration khác nhau
+## 6. Nacos: Registry and Configuration Are Distinct
 
-**Service registry** là nơi biết **những service instances đang tồn tại/khỏe**. **Configuration center** là nơi cung cấp **tham số ứng dụng** theo scope và version.
+**Service registry** knows **which service instances exist and are healthy**. **Configuration center** provides **application parameters** by scope and version.
 
-| Thành phần | Ví dụ | Đặc điểm |
+| Component | Example | Characteristics |
 | --- | --- | --- |
-| Service name | `inventory-service` | Logical address cho callers |
-| Instance | `10.0.2.14:8080` | Endpoint của một replica |
-| Metadata | `version=green`, `zone=zone-a` | Hỗ trợ policy/routing nếu client hiểu |
-| Health/heartbeat | Healthy/unhealthy theo Nacos mechanism | Không đồng nghĩa end-to-end business-ready |
-| Namespace | `staging`, `production` logical scope | Không tự thay RAM/VPC isolation |
-| Group | `DEFAULT_GROUP`, `COMMERCE_GROUP` | Phân nhóm service/config theo semantics |
-| Config Data ID | `order-service.yaml` | Định danh cấu hình |
-| Config content | Connection pool, feature flags | Phải có schema/validation/secret policy |
-| Config history | Version/diff/rollback theo khả năng sản phẩm | Không tự là đầy đủ audit nghiệp vụ |
+| Service name | `inventory-service` | Logical address for callers |
+| Instance | `10.0.2.14:8080` | Endpoint of a single replica |
+| Metadata | `version=green`, `zone=zone-a` | Supports policy/routing if understood by client |
+| Health/heartbeat | Healthy/unhealthy per Nacos mechanism | Not synonymous with end-to-end business readiness |
+| Namespace | `staging`, `production` logical scope | Does not replace RAM/VPC isolation |
+| Group | `DEFAULT_GROUP`, `COMMERCE_GROUP` | Logical grouping of services/configs |
+| Config Data ID | `order-service.yaml` | Configuration identifier |
+| Config content | Connection pool, feature flags | Needs schema/validation/secret policy |
+| Config history | Versioning/diff/rollback per product capability | Not a complete business audit on its own |
 
-**Namespace dùng cho registry và config** có thể có semantics riêng, và group/Data ID phải theo tài liệu Nacos/MSE version. Không lấy một group label như security boundary.
+**Namespaces used for registry vs. config** can have separate semantics, and groups/Data IDs must match Nacos/MSE version docs. Never treat a group label as a security boundary.
 
-### 6.1. Registry lifecycle
+### 6.1. Registry Lifecycle
 
 ```mermaid
 sequenceDiagram
@@ -210,94 +210,94 @@ sequenceDiagram
     S->>N: Deregister on graceful shutdown
 ```
 
-Heartbeat, ephemeral/persistent instance semantics, server push/poll và endpoint selection khác theo Nacos version/SDK. Không suy rằng service được đăng ký = application **readiness** đã đạt.
+Heartbeats, ephemeral/persistent instance semantics, server push/poll, and endpoint selection differ across Nacos versions/SDKs. Do not assume registered service = **application readiness** achieved.
 
-### 6.2. Spring Boot instance cần khai báo gì?
+### 6.2. What Must a Spring Boot Instance Declare?
 
-- `spring.application.name` ổn định.
-- Registry endpoint/namespace/group đúng môi trường.
-- Client auth/credential theo cách MSE engine hỗ trợ.
-- IP/port/metadata nhất quán với network.
-- Health readiness và graceful shutdown.
-- Service discovery cache/TTL và retry policy.
-- Không đăng ký internal admin endpoints vào public discovery.
-- ACL không cho app thường sửa config của toàn tổ chức.
+- Stable `spring.application.name`.
+- Registry endpoint/namespace/group matching the environment.
+- Client auth/credentials supported by the MSE engine.
+- IP/port/metadata consistent with networking.
+- Health readiness and graceful shutdown.
+- Service discovery cache/TTL and retry policy.
+- Do not register internal admin endpoints into public discovery.
+- ACLs preventing ordinary apps from editing organization-wide configs.
 
-## 7. Managed Nacos so với self-hosted Nacos
+## 7. Managed Nacos vs. Self-Hosted Nacos
 
-| Tiêu chí | MSE managed Nacos | Nacos tự host trên ECS/ACK |
+| Criterion | MSE managed Nacos | Self-hosted Nacos on ECS/ACK |
 | --- | --- | --- |
-| Quản trị control plane | Cloud provider quản lý theo gói dịch vụ | Platform team quản lý hoàn toàn |
-| Provisioning | Tạo managed instance/engine | Tự triển khai compute, database backend, persistence |
-| HA và upgrades | Theo SLA/edition/provider maintenance | Team tự thiết kế cluster/quorum/rolling upgrade |
-| Patching | Theo dịch vụ | Team theo dõi CVE và nâng cấp |
-| Backup/restore | Khả năng và retention theo product | Tự tạo snapshot/runbook |
-| Network integration | VPC/endpoint theo product | Tự thiết kế ingress/SG/DNS/TLS |
-| Compatibility | Phải theo engine/SDK được hỗ trợ | Có thể chọn version theo khả năng tự quản |
-| Observability | Provider metrics + application metrics | Tự triển khai monitoring |
+| Control plane management | Managed by cloud provider per service tier | Fully managed by platform team |
+| Provisioning | Create managed instance/engine | Self-deploy compute, database backend, persistence |
+| HA and upgrades | Per SLA/edition/provider maintenance | Team designs cluster/quorum/rolling upgrades |
+| Patching | Managed by service | Team tracks CVEs and upgrades |
+| Backup/restore | Capabilities and retention per product | Self-built snapshots/runbooks |
+| Network integration | VPC/endpoint per product | Self-designed ingress/SG/DNS/TLS |
+| Compatibility | Must follow supported engine/SDK | Can choose versions within self-management limits |
+| Observability | Provider metrics + application metrics | Self-implemented monitoring |
 | Cost | Managed instance/usage + network/observability | ECS/ACK/RDS/disk/ops/on-call |
-| Customization | Hạn chế theo product | Linh hoạt hơn nhưng tăng rủi ro |
-| Lock-in | Endpoint/controls của cloud | Workload portability cao hơn nếu tiêu chuẩn hóa |
+| Customization | Bounded by product | More flexible, yet higher risk |
+| Lock-in | Cloud endpoints/controls | Higher workload portability if standardized |
 
-**Managed không đồng nghĩa “không thể lỗi”.** Vẫn có thể gặp outage ở endpoint, credential hết hạn, tenant quota, config sai, network partition hoặc client version không tương thích.
+**Managed does not mean "cannot fail."** Outages can still stem from endpoints, expired credentials, tenant quotas, bad configs, network partitions, or incompatible client versions.
 
-### 7.1. Khi nào managed hợp lý?
+### 7.1. When Does Managed Make Sense?
 
-- Team không muốn tự vận hành Nacos quorum/backup.
-- Có hàng chục/ hàng trăm services cần config/discovery với SLO rõ.
-- Có nhiều environments/owners cần governance.
-- Nhu cầu cao về managed HA, monitoring và operational support.
-- Chi phí kỹ sư/on-call lớn hơn phần chênh lệch phí dịch vụ.
+- The team prefers not to operate Nacos quorum/backups themselves.
+- Dozens/hundreds of services need config/discovery with clear SLOs.
+- Multiple environments/owners require governance.
+- Strong need for managed HA, monitoring, and operational support.
+- Engineering/on-call costs outweigh the service fee difference.
 
-### 7.2. Khi nào self-hosted có lý?
+### 7.2. When Does Self-Hosted Make Sense?
 
-- Yêu cầu version/plugin đặc biệt mà managed edition chưa hỗ trợ.
-- On-prem/hybrid constraints và connectivity cần kiến trúc riêng.
-- Team có năng lực vận hành Nacos/Kubernetes và backup đã kiểm chứng.
-- Yêu cầu dữ liệu/control plane đặc thù, không phù hợp cloud managed.
-- Có thể chấp nhận gánh nặng bảo trì và rủi ro SLO.
+- Specific version/plugin requirements not yet supported by the managed edition.
+- On-prem/hybrid constraints requiring custom connectivity architecture.
+- Team has proven Nacos/Kubernetes operational and backup expertise.
+- Specific data/control plane requirements unsuitable for cloud-managed offerings.
+- Willingness to absorb maintenance burden and SLO risk.
 
-**Không chọn self-hosted chỉ vì “ECS đã có sẵn nên miễn phí”.** Phải tính ops, storage, database, upgrades, standby, observability và incident response.
+**Do not choose self-hosted merely because "we already have ECS so it's free."** Factor in ops, storage, database, upgrades, standby, observability, and incident response.
 
-## 8. Kubernetes-native discovery so với Nacos discovery
+## 8. Kubernetes-Native Discovery vs. Nacos Discovery
 
-Trên ACK/Kubernetes, một service có thể được gọi theo DNS:
+On ACK/Kubernetes, a service can be called via DNS:
 
 ```text
 http://inventory-service.commerce.svc.cluster.local:8080
 ```
 
-Điều này không nhất thiết cần Nacos. Kubernetes Service + EndpointSlices/CoreDNS cung cấp discovery và virtual IP/endpoint routing trong cluster.
+This does not strictly require Nacos. Kubernetes Service + EndpointSlices/CoreDNS provide discovery and virtual IP/endpoint routing within the cluster.
 
-Nacos vẫn hữu ích nếu:
+Nacos remains useful when:
 
-- Có cả ECS, ACK và SAE/hybrid workloads cần logical registry chung.
-- Spring Cloud/Dubbo consumers cần metadata/routing semantics theo registry.
-- Cần config center hoặc governance integration riêng.
-- Nhiều clusters/không gian mạng được kết nối và có trust policy phù hợp.
+- Mixed ECS, ACK, and SAE/hybrid workloads need a shared logical registry.
+- Spring Cloud/Dubbo consumers require registry-based metadata/routing semantics.
+- A dedicated config center or governance integration is desired.
+- Multiple clusters/network spaces are interconnected with appropriate trust policies.
 
-### 8.1. So sánh
+### 8.1. Comparison
 
-| Tiêu chí | Kubernetes Service/DNS | Nacos service registry |
+| Criterion | Kubernetes Service/DNS | Nacos service registry |
 | --- | --- | --- |
-| Scope | Cluster/namespace, cross-cluster cần giải pháp riêng | Theo Nacos namespace/endpoint/network |
-| Discovery client | DNS/HTTP client cơ bản | Nacos/SCA client hoặc framework integration |
-| Health endpoint | Readiness của pod/endpoint | Instance health theo Nacos mechanism |
+| Scope | Cluster/namespace; cross-cluster needs extra solutions | By Nacos namespace/endpoint/network |
+| Discovery client | Basic DNS/HTTP client | Nacos/SCA client or framework integration |
+| Health endpoint | Pod/endpoint readiness | Instance health per Nacos mechanism |
 | Metadata | Labels/annotations/selectors | Instance metadata/groups/tags |
-| Client update | DNS cache/Service routing | Registry client cache/subscriptions |
-| Multi-runtime | Tốt cho workloads trong K8s | Hữu ích cho Spring services ngoài K8s |
-| Config | ConfigMap/Secret, GitOps | Nacos Config với model Data ID/group |
-| Operations | ACK cluster/CoreDNS ownership | MSE Nacos hoặc self-hosted Nacos ownership |
+| Client updates | DNS cache/Service routing | Registry client cache/subscriptions |
+| Multi-runtime | Great for K8s-resident workloads | Useful for Spring services outside K8s |
+| Config | ConfigMap/Secret, GitOps | Nacos Config with Data ID/group model |
+| Operations | ACK cluster/CoreDNS ownership | MSE Nacos or self-hosted Nacos ownership |
 
-**Không bật đồng thời hai discovery mechanisms cho cùng service rồi mặc định routing nhất quán.** Xác định authoritative service identity và đường resolution; tránh target bị double-register hoặc caller chọn endpoint khác nhau ngoài ý muốn.
+**Do not enable two discovery mechanisms simultaneously for the same service assuming consistent routing.** Define an authoritative service identity and resolution path; avoid double-registered targets or callers picking different endpoints unintentionally.
 
-### 8.2. Chọn theo network boundary
+### 8.2. Choose by Network Boundary
 
-Một ECS ở VPC khác không thể truy cập `*.svc.cluster.local` chỉ vì đã nhận tên DNS. Một instance Nacos cũng không giải quyết network reachability: caller vẫn cần route, firewall/security group, endpoint và TLS phù hợp để gọi IP/port trả về.
+An ECS instance in another VPC cannot reach `*.svc.cluster.local` simply by knowing the DNS name. Likewise, a Nacos instance does not solve network reachability: the caller still needs routes, firewall/security group rules, endpoints, and TLS to reach the returned IP/port.
 
-## 9. Configuration center: tổ chức Data ID, group, namespace
+## 9. Configuration Center: Organizing Data ID, Group, and Namespace
 
-Ví dụ mô hình quản trị:
+Example governance layout:
 
 ```text
 Namespace: production-commerce
@@ -312,23 +312,23 @@ Namespace: staging-commerce
     Data ID: inventory-service.yaml
 ```
 
-Đây là naming convention nội bộ. Nacos namespace thường dùng một **namespace ID** thực trong client config; tên hiển thị không nhất thiết là giá trị tham số `namespace`. Không copy tên hiển thị vào client config nếu MSE yêu cầu ID.
+This is an internal naming convention. Nacos namespaces typically require an actual **namespace ID** in client config; the display name is not necessarily the `namespace` parameter value. Do not paste the display name into client config if MSE requires the ID.
 
-### 9.1. Nguyên tắc phân tách
+### 9.1. Separation Principles
 
-1. Production/staging/dev tách theo namespace và tốt hơn có thêm identity/network/account isolation khi cần.
-2. Nhóm Data ID theo ứng dụng, không đặt mọi secrets trong một file chung.
-3. Định nghĩa owner, review, audit và rollback policy.
-4. Luôn validate cấu hình trước publish; cấu hình sai có thể ảnh hưởng đồng loạt.
-5. Không đưa database passwords, AccessKeys hay signing keys vào file Nacos plain text nếu không có cơ chế secrets phù hợp.
-6. Không đổi key config cũ mà chưa kiểm tra clients phiên bản cũ.
-7. Dùng management process để ngăn developer dev sửa trực tiếp production values.
+1. Separate production/staging/dev by namespace, and ideally add identity/network/account isolation when needed.
+2. Group Data IDs by application; do not put all secrets in one shared file.
+3. Define owners, review, audit, and rollback policies.
+4. Always validate configs before publishing; bad configs can break services en masse.
+5. Do not put database passwords, AccessKeys, or signing keys into plaintext Nacos files without proper secrets mechanisms.
+6. Never modify legacy config keys without checking older running clients.
+7. Use management controls to prevent dev engineers from editing production values directly.
 
-### 9.2. Dynamic refresh không tự an toàn
+### 9.2. Dynamic Refresh Is Not Automatically Safe
 
-Một số property có thể được refresh khi runtime theo cơ chế SCA/Spring Cloud và annotations/binder được hỗ trợ; một số khác chỉ có hiệu lực khi startup hoặc restart. **Connection pool settings, datasource URL, credentials, thread pool sizes và business flags** không nên được xem là “thay ngay không có rủi ro” nếu chưa test lifecycle/atomicity.
+Some properties can refresh at runtime via supported SCA/Spring Cloud mechanisms and annotations/binders; others take effect only at startup or restart. **Connection pool settings, datasource URLs, credentials, thread pool sizes, and business flags** should not be assumed "safe to change live" without testing lifecycle/atomicity.
 
-Thiết kế flags theo mô hình:
+Design flags following this flow:
 
 ```text
 Config change requested
@@ -341,14 +341,14 @@ Config change requested
   → Keep rollback value + audit
 ```
 
-## 10. Ví dụ cấu hình Spring Cloud Alibaba Nacos
+## 10. Spring Cloud Alibaba Nacos Configuration Example
 
-**Ràng buộc:** chính xác syntax property, `spring.config.import`, `bootstrap.yml` hay cơ chế bootstrap, cách xác thực và optional import phụ thuộc Spring Boot/Spring Cloud/SCA/Nacos version. Chỉ dùng sau khi pin **compatible release train** và xác minh docs chính thức.
+**Constraint:** exact property syntax, `spring.config.import`, `bootstrap.yml` or bootstrap mechanisms, authentication method, and optional imports depend on Spring Boot/Spring Cloud/SCA/Nacos versions. Only use after pinning a **compatible release train** and checking official docs.
 
-### 10.1. Mẫu cấu hình khái niệm
+### 10.1. Conceptual Configuration Template
 
 ```yaml
-# MẪU THAM KHẢO: cần kiểm tra property keys với SCA release train thực.
+# REFERENCE TEMPLATE: verify property keys against your actual SCA release train.
 spring:
   application:
     name: order-service
@@ -364,18 +364,18 @@ spring:
         group: "COMMERCE_GROUP"
         file-extension: yaml
 
-# Cơ chế import Nacos Config hiện đại có thể cần spring.config.import
-# với cú pháp nacos:... hoặc bootstrap, tùy SCA/Spring Boot version.
+# Modern Nacos Config import mechanism may require spring.config.import
+# with nacos:... syntax or bootstrap, depending on SCA/Spring Boot version.
 ```
 
-Các giá trị `NACOS_ENDPOINT` và `NACOS_NAMESPACE_ID` là runtime environment variables. Không hardcode endpoint dev vào production artifact. Với credential, sử dụng chính sách credential/Security được product và client hỗ trợ; không invent `username/password` cố định để bypass permissions.
+`NACOS_ENDPOINT` and `NACOS_NAMESPACE_ID` are runtime environment variables. Do not hardcode dev endpoints into production artifacts. For credentials, use credential/security mechanisms supported by the product and client; never invent fixed `username/password` pairs to bypass permissions.
 
-### 10.2. Cấu hình datasource có tính nhạy cảm
+### 10.2. Sensitive Datasource Configuration
 
-Không lưu trong Nacos plain text:
+Do not store in Nacos plaintext:
 
 ```yaml
-# CHỈ MINH HỌA: không chứa credentials thực.
+# ILLUSTRATION ONLY: contains no real credentials.
 database:
   jdbc-url: "jdbc:mysql://<private-rds-endpoint>:3306/commerce"
   pool-size: 20
@@ -383,22 +383,22 @@ security:
   secret-reference: "<secret-manager-reference>"
 ```
 
-`secret-reference` là một concept cho secrets retrieval; không mặc định Spring Boot/Nacos tự resolve chuỗi trên. App cần integration được kiểm thử với Secret Manager/KMS/RAM role hoặc môi trường runtime quản lý secrets.
+`secret-reference` is a conceptual secrets retrieval reference; do not assume Spring Boot/Nacos automatically resolves that string. The application needs tested integration with Secret Manager/KMS/RAM role or a secrets-managed runtime environment.
 
-### 10.3. Nacos client kết nối thất bại lúc startup
+### 10.3. When Nacos Client Fails to Connect at Startup
 
-Quyết định theo loại service:
+Decide based on service type:
 
-- Service cần config/registry để chạy đúng: fail fast có điều kiện và retry có backoff.
-- Service có last-known-safe config cache: có thể khởi động ở chế độ degraded nếu contract cho phép.
-- Service không thể có secret mới: không bypass security bằng config mặc định kém an toàn.
-- Instance đã chạy: xác định behavior khi control plane mất kết nối, stale cache và refresh chậm.
+- Services needing config/registry to run correctly: fail fast conditionally and retry with backoff.
+- Services with a last-known-safe config cache: may start in degraded mode if the contract permits.
+- Services unable to fetch fresh secrets: never bypass security with insecure default configs.
+- Already running instances: define behavior on control plane disconnect, stale cache, and slow refresh.
 
-Không dùng `optional` cho production config import chỉ để che mọi lỗi mà không có policy rõ. Phải test failover/bootstrap outage.
+Never mark production config imports `optional` solely to mask errors without an explicit policy. Always test failover/bootstrap outages.
 
-## 11. Spring Cloud Alibaba dependencies và release train
+## 11. Spring Cloud Alibaba Dependencies and Release Trains
 
-Một sai lầm phổ biến là ghép tùy ý:
+A common mistake is mixing versions arbitrarily:
 
 ```text
 Spring Boot version A
@@ -409,13 +409,13 @@ MSE Nacos Server version E
 Java runtime version F
 ```
 
-Nếu không nằm trong ma trận tương thích, có thể gặp classloading error, API mismatch, config import không hoạt động, HTTP client behavior khác hoặc startup fail.
+If they fall outside the compatibility matrix, you may hit classloading errors, API mismatches, broken config imports, changed HTTP client behavior, or startup failures.
 
-### 11.1. Tổ chức Maven BOM
+### 11.1. Organizing Maven BOMs
 
 ```xml
-<!-- MÔ HÌNH POM: thay placeholders bằng các version tương thích
-     đã xác minh từ compatibility matrix chính thức. -->
+<!-- POM MODEL: replace placeholders with compatible versions
+     verified from the official compatibility matrix. -->
 <dependencyManagement>
   <dependencies>
     <dependency>
@@ -436,12 +436,12 @@ Nếu không nằm trong ma trận tương thích, có thể gặp classloading 
 </dependencyManagement>
 ```
 
-Trong Maven POM, `${spring-cloud.version}` là property reference khi project thực sự định nghĩa property. Ví dụ trên cố ý không đoán version số vì hỗ trợ Spring Boot 2.x/3.x, JDK, Nacos 2.x/3.x và integration options thay đổi theo release.
+In a Maven POM, `${spring-cloud.version}` is a property reference when the project actually defines that property. The example above intentionally avoids guessing version numbers because support for Spring Boot 2.x/3.x, JDK, Nacos 2.x/3.x, and integration options changes across releases.
 
-### 11.2. Một số starters phổ biến
+### 11.2. Common Starters
 
 ```xml
-<!-- Tên artifact thường gặp; kiểm tra BOM/compatibility của SCA version. -->
+<!-- Common artifact names; check BOM/compatibility for your SCA version. -->
 <dependency>
   <groupId>com.alibaba.cloud</groupId>
   <artifactId>spring-cloud-starter-alibaba-nacos-discovery</artifactId>
@@ -453,15 +453,15 @@ Trong Maven POM, `${spring-cloud.version}` là property reference khi project th
 </dependency>
 ```
 
-Các starters có thể có client dependencies transitively; **không ép nâng một thư viện Nacos client hoặc Netty/HTTP stack** để “fix CVE” mà bỏ qua compatibility matrix và tests.
+Starters bring in transitive client dependencies; **do not force-bump a Nacos client or Netty/HTTP stack library** to "fix a CVE" while bypassing the compatibility matrix and tests.
 
-### 11.3. Spring Cloud Alibaba không phải một bản Spring Boot fork
+### 11.3. Spring Cloud Alibaba Is Not a Fork of Spring Boot
 
-Không cần biến Spring Boot app thành ứng dụng đặc biệt theo cách không thể đổi cloud. Giữ domain/business logic độc lập; đưa discovery, config, traffic SDK và cloud credentials vào adapter/infrastructure layer khi thực tế cho phép.
+Avoid turning a Spring Boot app into something non-portable across clouds. Keep domain/business logic independent; isolate discovery, config, traffic SDKs, and cloud credentials in adapter/infrastructure layers where practical.
 
-## 12. Service-to-service gọi theo logical name
+## 12. Service-to-Service Calls by Logical Name
 
-Ví dụ Spring Cloud OpenFeign **khi release train hỗ trợ**:
+Spring Cloud OpenFeign example **when supported by the release train**:
 
 ```java
 import org.springframework.cloud.openfeign.FeignClient;
@@ -475,9 +475,9 @@ public interface InventoryClient {
 }
 ```
 
-Đoạn mã giả định có `InventorySnapshot` DTO và `@EnableFeignClients` hoặc auto-configuration phù hợp với Spring Cloud version. Caller cần Spring Cloud LoadBalancer/registry integration thích hợp; **chỉ có Feign client không đảm bảo resolve được service name** nếu Nacos discovery chưa cấu hình đúng.
+This snippet assumes an `InventorySnapshot` DTO and `@EnableFeignClients` or auto-configuration appropriate for the Spring Cloud version. The caller needs Spring Cloud LoadBalancer/registry integration; **a Feign client alone cannot resolve a service name** if Nacos discovery is misconfigured.
 
-### 12.1. Flow request
+### 12.1. Request Flow
 
 ```mermaid
 sequenceDiagram
@@ -493,22 +493,22 @@ sequenceDiagram
     I-->>O: InventorySnapshot
 ```
 
-Request HTTP **thường đi trực tiếp từ order đến inventory** sau khi resolution; không mặc định Nacos registry là proxy cho data traffic.
+HTTP requests **usually travel directly from order to inventory** after resolution; do not assume Nacos registry proxies data traffic.
 
-### 12.2. Timeout, retry, circuit breaker
+### 12.2. Timeout, Retry, Circuit Breaker
 
-Ngay cả khi registry/health tốt:
+Even when registry/health look green:
 
-- Network có thể timeout sau khi call tới instance.
-- Instance có thể đang draining hoặc vừa fail.
-- DB của inventory có thể quá tải.
-- Consumer có thể retry một `POST ReserveInventory` không idempotent.
+- The network can time out after reaching an instance.
+- An instance may be draining or just failed.
+- Inventory's DB may be overloaded.
+- A consumer might retry a non-idempotent `POST ReserveInventory`.
 
-Thiết kế HTTP client timeout và resilience. **Không retry non-idempotent operations** chỉ vì gặp timeout mà không có business idempotency key.
+Design HTTP client timeouts and resilience. **Do not retry non-idempotent operations** after timeouts without a business idempotency key.
 
-## 13. Service identity, labels và version routing
+## 13. Service Identity, Labels, and Version Routing
 
-Một service name ổn định có thể có nhiều phiên bản:
+A stable service name can host multiple versions:
 
 ```text
 inventory-service
@@ -517,52 +517,52 @@ inventory-service
   instance C: version=canary, zone=zone-a
 ```
 
-Trong Nacos, instance metadata hoặc governance tags có thể được dùng theo framework/plugin được hỗ trợ. **Không tự tin rằng gắn metadata `version=canary` sẽ khiến mọi caller route đúng**; cần MSE governance, client load balancer hoặc gateway policy tương thích để sử dụng metadata đó.
+In Nacos, instance metadata or governance tags can be used by supported frameworks/plugins. **Do not assume attaching `version=canary` metadata automatically routes callers correctly**; compatible MSE governance, client load balancer, or gateway policies are required to act on that metadata.
 
-### 13.1. Canary không làm sai hợp đồng dữ liệu
+### 13.1. Canary Must Not Break Data Contracts
 
-- Stable và canary phải hiểu chung event/DB schema trong overlap window.
-- Không đổi RDS column theo cách cắt đứt stable code.
-- Canary traffic theo user/header phải được authorize, tránh client tùy chọn header để vượt rate limit.
-- Session affinity/correlation ID cần được thiết kế để một workflow không đổi version bất ngờ khi business state chưa tương thích.
-- Metrics phải tách stable/canary theo low-cardinality tags.
+- Stable and canary must share event/DB schema compatibility during the overlap window.
+- Never alter RDS columns in a way that breaks stable code.
+- Canary traffic split by user/header must be authorized, preventing clients from forging headers to bypass rate limits.
+- Session affinity/correlation IDs should prevent a single workflow from unexpectedly jumping versions when business state is incompatible.
+- Metrics should separate stable/canary using low-cardinality tags.
 
-## 14. MSE microservices governance: chọn theo yêu cầu chứ không theo tên gọi
+## 14. MSE Microservices Governance: Choose by Requirement, Not by Label
 
-Các khả năng thường được thảo luận:
+Commonly discussed capabilities:
 
-| Nhu cầu | Cơ chế governance | Cần kiểm chứng |
+| Need | Governance Mechanism | What to Verify |
 | --- | --- | --- |
-| Giảm overload | Rate limiting/traffic protection | Theo app/version/entrypoint nào |
-| Tránh cascade | Circuit breaking/degradation | Tích hợp Spring Cloud/Dubbo client |
+| Reduce overload | Rate limiting/traffic protection | Scope: which app/version/entrypoint |
+| Prevent cascades | Circuit breaking/degradation | Spring Cloud/Dubbo client integration |
 | Canary | Tag-based routing/gray traffic | Consumer/client compatibility |
-| Fault isolation | Bulkhead/concurrency limits | Có được instrument ở entrypoint không |
-| Timeout/retry | RPC governance | Bảo vệ idempotency và request deadlines |
-| Observability | Topology, QPS, latency, errors | Có agent, metrics và dashboards phù hợp |
-| Thử fault | Fault injection/traffic testing nếu supported | Không thực hiện trên production ngoài change plan |
-| Nhiều app/runtime | Governance với các workloads được hỗ trợ | Java runtime/framework instrumentation matrix |
+| Fault isolation | Bulkhead/concurrency limits | Is instrumentation active at the entrypoint? |
+| Timeout/retry | RPC governance | Preserve idempotency and request deadlines |
+| Observability | Topology, QPS, latency, errors | Appropriate agent, metrics, and dashboards |
+| Fault testing | Fault injection/traffic testing if supported | Never run in production outside an approved change plan |
+| Multi-app/runtime | Governance across supported workloads | Java runtime/framework instrumentation matrix |
 
-**Ranh giới:** MSE governance khác dịch vụ **Sentinel library** tự thêm vào ứng dụng; ngay cả khi có khả năng tương đương, cách triển khai, rule ownership, semantics, limits và charge có thể khác.
+**Boundary:** MSE governance differs from the **Sentinel library** added directly to an app; even when capabilities look similar, deployment, rule ownership, semantics, limits, and billing can differ.
 
-### 14.1. Agent-based governance
+### 14.1. Agent-Based Governance
 
-Một số tích hợp MSE có thể sử dụng agent hoặc cơ chế khác để đưa traffic governance vào ứng dụng. Cần:
+Some MSE integrations use an agent or similar mechanism to inject traffic governance into applications. Requirements:
 
-1. Kiểm tra hỗ trợ Java/JDK, Spring Boot/Spring Cloud/Dubbo versions.
-2. Xác định injector/agent có thay startup flags/container image không.
-3. Đánh giá CPU/memory, startup time, bytecode instrumentation overhead.
-4. Không cài hai agents cùng intercept một HTTP/RPC path mà không test.
-5. Roll out agent ở staging, một subset instance, rồi production.
-6. Có rollback agent mà không cần rollback toàn bộ app khi có lỗi.
-7. Tách quyền policy operator khỏi runtime identity.
+1. Verify supported Java/JDK, Spring Boot/Spring Cloud/Dubbo versions.
+2. Determine if the injector/agent modifies startup flags/container images.
+3. Measure CPU/memory, startup time, and bytecode instrumentation overhead.
+4. Never install two agents intercepting the same HTTP/RPC path without testing.
+5. Roll out the agent in staging, a small instance subset, then production.
+6. Be able to roll back the agent without rolling back the entire app if issues arise.
+7. Separate policy operator permissions from runtime identity.
 
-**Không mặc định bật một checkbox MSE là mọi ECS/ACK/SAE service đều được governance**.
+**Do not assume checking one MSE checkbox governs every ECS/ACK/SAE service automatically.**
 
-## 15. Rate limiting và circuit breaking
+## 15. Rate Limiting and Circuit Breaking
 
-Một hệ thống nhận 2.000 requests/s nhưng RDS chỉ chịu ổn định 800 writes/s. Scale thêm pods không giải quyết DB bottleneck.
+A system receives 2,000 requests/s while RDS only sustains 800 writes/s. Scaling out pods will not solve a DB bottleneck.
 
-### 15.1. Rate limiting
+### 15.1. Rate Limiting
 
 ```text
 Incoming QPS ──> Rate limit check
@@ -573,23 +573,23 @@ Incoming QPS ──> Rate limit check
                    + rejected → 429 / controlled fallback
 ```
 
-Cần phân biệt:
+Distinguish between:
 
-- Per-IP/per-client limits tại gateway.
+- Per-IP/per-client limits at the gateway.
 - Per-service/per-method concurrency/QPS limits.
 - Per-tenant fairness/business quotas.
-- Backend protection theo DB capacity.
-- Burst và steady-state rate, token-bucket/window semantics.
+- Backend protection tied to DB capacity.
+- Burst vs. steady-state rates, token-bucket/window semantics.
 
-Một quy tắc `800 QPS` có ý nghĩa khác `800 concurrent requests`. Không copy cấu hình từ MSE governance sang MSE gateway nếu metric/semantics khác.
+An `800 QPS` rule means something different from `800 concurrent requests`. Do not copy rules from MSE governance to MSE gateway if metrics/semantics differ.
 
-### 15.2. Circuit breaker
+### 15.2. Circuit Breaker
 
-Khi một dependency có lỗi/latency cao:
+When a dependency shows high errors/latency:
 
-- **Closed:** cho phép requests.
-- **Open:** từ chối nhanh trong window.
-- **Half-open:** kiểm thử một phần requests để hồi phục.
+- **Closed:** permits requests.
+- **Open:** fails fast during the window.
+- **Half-open:** probes a fraction of requests to check recovery.
 
 ```mermaid
 flowchart LR
@@ -599,15 +599,15 @@ flowchart LR
     Half -->|unhealthy| Open
 ```
 
-Trạng thái này là mô hình khái niệm; mỗi thư viện/managed feature có thể có cách tính threshold khác.
+These states are a conceptual model; each library/managed feature may calculate thresholds differently.
 
-### 15.3. Retry storm
+### 15.3. Retry Storms
 
-Nếu 3 callers đều retry 3 lần qua nhiều layers, một request có thể nhân tải backend đáng kể. Chỉ retry lỗi transient và idempotent; có per-call timeout, total deadline, exponential backoff/jitter, concurrency limits và bounded budget. Từ chối có kiểm soát đôi khi tốt hơn “cố cứu” đến khi cả cluster sập.
+If 3 callers each retry 3 times across multiple layers, a single request can multiply backend load substantially. Only retry transient and idempotent errors; enforce per-call timeouts, total deadlines, exponential backoff/jitter, concurrency limits, and bounded budgets. Controlled rejection is often better than "retrying until the entire cluster collapses."
 
-## 16. Canary/gray release và traffic tagging
+## 16. Canary/Gray Release and Traffic Tagging
 
-Ví dụ rollout inventory v2:
+Example inventory v2 rollout:
 
 ```mermaid
 flowchart TD
@@ -620,35 +620,35 @@ flowchart TD
     Metrics -. "Compare p95, 5xx and business KPIs" .-> V2
 ```
 
-**Đây là sơ đồ ý tưởng.** Hỗ trợ canary percentages, header/tag rules, tracing và cách ràng buộc client-service phụ thuộc MSE gateway/governance edition và integration. Không khẳng định một route policy tự lan theo toàn bộ call chain nếu tracing/tag propagation chưa được cấu hình.
+**This is a conceptual diagram.** Support for canary percentages, header/tag rules, tracing, and client-service bindings depends on MSE gateway/governance editions and integrations. Never assume a routing policy propagates down an entire call chain if tracing/tag propagation is not configured.
 
-### 16.1. Quy trình canary an toàn
+### 16.1. Safe Canary Workflow
 
-1. Deploy v2 và health/readiness pass.
-2. Kiểm chứng database/event compatibility trong thời gian overlap.
-3. Chọn cohort/tags không cho client tự giả mạo quyền.
-4. Mở traffic nhỏ, theo dõi p95, 5xx, timeout, CPU/heap, DB errors và business result.
-5. So với v1 bằng dữ liệu phù hợp, không chỉ số QPS.
-6. Tăng tỷ lệ khi SLO và rollback gates đạt.
-7. Khi lỗi, route traffic về v1, giữ bản v2 cho diagnostics nếu an toàn.
-8. Dừng v1 khi tất cả consumers/clients tương thích.
+1. Deploy v2 and pass health/readiness checks.
+2. Verify database/event compatibility during the overlap window.
+3. Choose cohorts/tags that clients cannot spoof for privilege escalation.
+4. Open small traffic percentages and monitor p95, 5xx, timeouts, CPU/heap, DB errors, and business outcomes.
+5. Compare against v1 using proper metrics, not QPS alone.
+6. Ramp traffic when SLOs and rollback gates pass.
+7. On errors, route traffic back to v1, keeping v2 for diagnostics if safe.
+8. Retire v1 once all consumers/clients are compatible.
 
-### 16.2. Traffic chain có thể lệch phiên bản
+### 16.2. Traffic Chains Can Skew Versions
 
-Nếu request vào `order v2` nhưng caller metadata tới `inventory v1`, workflow có thể dùng hai assumptions khác. Khi cần full-link gray routing, phải verify propagation của tag qua HTTP/RPC, async events và target instances. **Không suy rằng HTTP header tự xuất hiện sau Kafka/RocketMQ event**.
+If a request enters `order v2` yet caller metadata routes to `inventory v1`, the workflow may span two incompatible assumptions. When full-link gray routing is needed, verify tag propagation over HTTP/RPC, async events, and target instances. **Do not assume HTTP headers survive Kafka/RocketMQ events automatically.**
 
-## 17. MSE Cloud-native Gateway: vai trò ở edge
+## 17. MSE Cloud-Native Gateway: Role at the Edge
 
-Cổng API được quản lý có thể phù hợp khi:
+A managed API gateway can be suitable when:
 
-- Nhiều Spring/Dubbo services cần entry routing tập trung.
-- Cần traffic governance ở ingress, canary, rate limit, authentication hoặc observability theo features thật.
-- Muốn giảm việc tự vận hành một số Spring Cloud Gateway/Ingress controllers.
-- Có nhu cầu service discovery integration với Nacos/K8s backend.
+- Multiple Spring/Dubbo services need centralized entry routing.
+- Ingress traffic governance, canary, rate limits, authentication, or observability are required per actual features.
+- You want to reduce self-operating Spring Cloud Gateway/Ingress controllers.
+- Service discovery integration with Nacos/K8s backends is needed.
 
-Tuy nhiên gateway vẫn cần **high availability, TLS cert lifecycle, endpoint routing, security, logging, quota và DR plan**.
+Still, a gateway requires **high availability, TLS cert lifecycle, endpoint routing, security, logging, quotas, and a DR plan**.
 
-### 17.1. Lưu lượng từ Internet
+### 17.1. Traffic from the Internet
 
 ```mermaid
 flowchart LR
@@ -660,35 +660,35 @@ flowchart LR
     Order -. "Discovery" .-> Nacos["MSE Nacos"]
 ```
 
-Cần kiểm tra network path: WAF/ALB/SLB có thể là lớp phía trước gateway tùy thiết kế endpoint và product. Không mặc định mọi sơ đồ `WAF → MSE Gateway` là một cấu hình tích hợp supported trực tiếp.
+Verify the network path: WAF/ALB/SLB may sit in front of the gateway depending on endpoint design and product capabilities. Do not assume every `WAF → MSE Gateway` diagram is a directly supported integration out of the box.
 
-### 17.2. Gateway policy ≠ application authorization
+### 17.2. Gateway Policy ≠ Application Authorization
 
-- Gateway có thể xác thực JWT/API key/signature theo feature.
-- Service vẫn phải kiểm tra **tenant/user authorization** cho order, inventory, payment.
-- Dữ liệu BOLA/IDOR không được giải quyết chỉ bằng token có chữ ký.
-- Internal RPC nên có authentication/authorization riêng theo security model; không mở mọi endpoint vì “đã nằm trong VPC”.
-- Rate limiting ở gateway không thay bảo vệ DB hoặc queue worker concurrency.
+- The gateway may validate JWTs/API keys/signatures per feature.
+- Services must still enforce **tenant/user authorization** for orders, inventory, and payments.
+- BOLA/IDOR vulnerabilities are not solved by signed tokens alone.
+- Internal RPCs should have their own authentication/authorization per security model; do not leave endpoints wide open simply because they are "inside the VPC."
+- Rate limiting at the gateway does not replace DB protection or queue worker concurrency limits.
 
-### 17.3. Gateway có thể trở thành điểm nghẽn
+### 17.3. Gateways Can Become Bottlenecks
 
-Quan sát TLS termination CPU, connection counts, p95 latency, upstream timeout, HTTP 429/5xx, cert expiry và autoscaling limits. Managed gateway không có nghĩa latency = 0 và cũng không thay multi-Zone DR.
+Monitor TLS termination CPU, connection counts, p95 latency, upstream timeouts, HTTP 429/5xx, cert expiry, and autoscaling limits. A managed gateway does not mean zero latency, nor does it replace multi-Zone DR.
 
-## 18. MSE gateway, API Gateway, ALB và Ingress
+## 18. MSE Gateway, API Gateway, ALB, and Ingress
 
-| Giải pháp | Điểm mạnh tương đối | Không nên suy |
+| Solution | Relative Strengths | What Not to Assume |
 | --- | --- | --- |
-| MSE Cloud-native Gateway | Routing gắn microservices, governance khi supported | Tất cả tính năng product/API management đều giống API Gateway |
-| Alibaba Cloud API Gateway | Publish/manage APIs, authentication/quotas theo sản phẩm | Tự hiểu mọi metadata của Nacos registry |
-| ALB/SLB | L4/L7 load balancing, network ingress | Tự là nơi quản lý business API contracts |
-| ACK Ingress/Gateway API | K8s-native routes và controllers | Không cần vận hành controller/cluster |
-| Spring Cloud Gateway self-hosted | Linh hoạt code/plugin trong Spring stack | Không cần capacity/patching/HA |
-| WAF | Bảo vệ các lớp web threats | Thay app authorization/zero-trust |
-| Service mesh/ASM | Traffic policy/mTLS/telemetry trong service mesh | Luôn rẻ, nhẹ hoặc thay mọi gateway |
+| MSE Cloud-native Gateway | Microservices-integrated routing, governance where supported | All API management product features match API Gateway |
+| Alibaba Cloud API Gateway | Publish/manage APIs, authentication/quotas per product | Automatically understands all Nacos registry metadata |
+| ALB/SLB | L4/L7 load balancing, network ingress | Serves as the management plane for business API contracts |
+| ACK Ingress/Gateway API | K8s-native routes and controllers | Requires zero controller/cluster operations |
+| Self-hosted Spring Cloud Gateway | Code/plugin flexibility inside the Spring stack | Needs no capacity planning/patching/HA |
+| WAF | Protection against web-layer threats | Replaces app authorization/zero-trust |
+| Service mesh/ASM | Traffic policies/mTLS/telemetry inside a mesh | Always cheap, lightweight, or replaces every gateway |
 
-**Không chọn theo từ “gateway” chung.** Lập feature matrix cụ thể: auth, rate limit, API management, traffic canary, service discovery, mTLS, north–south vs east–west, operational ownership và bill.
+**Do not choose based on the generic word "gateway."** Build a concrete feature matrix: auth, rate limits, API management, canary traffic, service discovery, mTLS, north–south vs. east–west, operational ownership, and billing.
 
-### 18.1. Ví dụ phân tầng phù hợp
+### 18.1. Appropriate Layering Example
 
 ```text
 Public DNS + WAF
@@ -702,131 +702,131 @@ MSE Nacos discovery + MSE governance
 RDS / Tair / Message Queue
 ```
 
-Đôi khi chỉ cần một lớp gateway; chồng ba gateways không có yêu cầu có thể tăng latency, lỗi config và phí.
+Often a single gateway layer is sufficient; stacking three gateways without clear need increases latency, misconfiguration risk, and cost.
 
-## 19. SAE, EDAS, ACK và ECS: câu hỏi về compute/platform
+## 19. SAE, EDAS, ACK, and ECS: The Compute/Platform Question
 
-**MSE không phải nơi container/pod Spring Boot tự chạy**. Chọn nền tảng chạy app riêng.
+**MSE is not where Spring Boot containers/pods execute.** Choose your app runtime platform separately.
 
-| Lựa chọn | Vai trò | Hợp với | Điều team còn quản lý |
+| Option | Role | Best Fit For | What the Team Still Manages |
 | --- | --- | --- | --- |
-| **ECS** | Virtual machines | Workloads đặc biệt, lift-and-shift | OS, patch, process, deployment, scaling |
-| **ACK** | Managed Kubernetes | Container platform, GitOps, heterogeneous workloads | Cluster policies, pods, services, node pools hoặc serverless profiles |
-| **SAE** | Serverless Application Engine | Spring Boot/microservices cần PaaS giảm vận hành hạ tầng | App releases, config, quotas, integration, SLO |
-| **EDAS** | Enterprise Distributed Application Service | App management/microservices deployment với workflow/features được hỗ trợ | App config, governance/observability, dependency integration |
-| **MSE** | Managed registry/config, gateway, service governance | Middleware/traffic plane | Application compute và business logic vẫn ở nơi khác |
+| **ECS** | Virtual machines | Special workloads, lift-and-shift | OS, patches, processes, deployments, scaling |
+| **ACK** | Managed Kubernetes | Container platforms, GitOps, heterogeneous workloads | Cluster policies, pods, services, node pools or serverless profiles |
+| **SAE** | Serverless Application Engine | Spring Boot/microservices wanting PaaS with less infra ops | App releases, configs, quotas, integrations, SLOs |
+| **EDAS** | Enterprise Distributed Application Service | App management/microservices deployment with supported workflows/features | App configs, governance/observability, dependency integrations |
+| **MSE** | Managed registry/config, gateway, service governance | Middleware/traffic plane | Application compute and business logic live elsewhere |
 
-Đừng nói “dùng SAE thì không cần MSE” hoặc “dùng EDAS thì bắt buộc dùng MSE” nếu chưa đối chiếu tính năng tích hợp, edition và requirement. **SAE/EDAS/MSE có thể bổ trợ hoặc chồng lặp tính năng**, cần xác định rõ một nơi sở hữu registry/config/governance.
+Never claim "using SAE means no MSE needed" or "using EDAS requires MSE" without checking integration features, editions, and requirements. **SAE/EDAS/MSE can complement or overlap each other**; define a single owner for registry/config/governance.
 
-### 19.1. Ứng dụng trên ECS
+### 19.1. Applications on ECS
 
-Nếu đang deploy JAR lên ECS bằng systemd:
+When deploying JARs on ECS via systemd:
 
-- Có thể dùng MSE managed Nacos để khỏi host registry.
-- Application vẫn phải tự health check, gracefully shutdown, log, HA/auto scaling.
-- Service registration endpoint phải là private IP/port reachable từ callers.
-- Security groups, RAM roles và config injection do platform quản lý.
-- Nếu cần gateway, có thể chọn MSE gateway/ALB/API Gateway tùy ingress policy.
+- Managed MSE Nacos can eliminate self-hosting the registry.
+- Applications must still handle health checks, graceful shutdown, logging, and HA/autoscaling.
+- Registered service endpoints must be private IPs/ports reachable by callers.
+- Security groups, RAM roles, and config injection are managed by the platform.
+- If a gateway is needed, pick MSE gateway/ALB/API Gateway per ingress policy.
 
-### 19.2. Ứng dụng trên ACK
+### 19.2. Applications on ACK
 
-ACK hỗ trợ Kubernetes DNS/Service và cluster-native tooling. Chỉ thêm Nacos nếu có yêu cầu về cross-runtime discovery, Spring/Dubbo metadata hoặc centralized config. Đánh giá agent injection theo lifecycle pod, Java startup và memory budget. Nếu dùng service mesh, tránh cấu hình chồng chéo traffic retries/mTLS/telemetry.
+ACK supports Kubernetes DNS/Service and cluster-native tooling. Add Nacos only when cross-runtime discovery, Spring/Dubbo metadata, or centralized config is required. Evaluate agent injection against pod lifecycles, Java startup, and memory budgets. If using a service mesh, avoid overlapping traffic retries/mTLS/telemetry configs.
 
-### 19.3. Ứng dụng trên SAE
+### 19.3. Applications on SAE
 
-SAE có thể giảm công việc deploy/autoscale cho Spring Boot/Java workloads. Khi dùng MSE, cần kiểm tra các tích hợp thực mà SAE edition cho phép (registration, config, governance, gateway). Không mặc định mọi version của SAE đăng ký Nacos tự động hoặc cho phép cùng agent configurations.
+SAE reduces deployment/autoscaling effort for Spring Boot/Java workloads. When pairing with MSE, verify which integrations your SAE edition allows (registration, config, governance, gateway). Do not assume every SAE version registers to Nacos automatically or supports identical agent configurations.
 
-### 19.4. Ứng dụng trên EDAS
+### 19.4. Applications on EDAS
 
-EDAS là giải pháp quản lý và triển khai ứng dụng distributed, có các tính năng tương tác với Spring Cloud/Dubbo. Trước khi kết hợp EDAS với MSE, xác định:
+EDAS is a distributed application management and deployment solution offering features that interact with Spring Cloud/Dubbo. Before combining EDAS with MSE, clarify:
 
-- Control plane nào sở hữu registry/config?
-- Có governance rule hoặc agent trùng nhau không?
-- Billing có chồng lặp không?
-- Khi rollout app, version/route policy nằm ở EDAS, MSE hay gateway?
-- Trace/metrics agent nào là primary?
+- Which control plane owns registry/config?
+- Are there duplicate governance rules or agents?
+- Is billing duplicated?
+- During app rollouts, do version/routing policies live in EDAS, MSE, or the gateway?
+- Which tracing/metrics agent is primary?
 
-Không dùng đồng thời hai console để cấu hình một policy mà không có ownership rule rõ ràng.
+Never use two consoles simultaneously to configure the same policy without clear ownership rules.
 
-## 20. Service mesh/ASM so với MSE governance
+## 20. Service Mesh/ASM vs. MSE Governance
 
-**Alibaba Cloud Service Mesh (ASM)**, nếu tổ chức lựa chọn, thường theo mô hình service mesh dựa Envoy/Istio với cách triển khai phù hợp. MSE governance có thể cung cấp traffic protection/routing phù hợp ứng dụng Java và cloud managed ecosystem.
+**Alibaba Cloud Service Mesh (ASM)**, when chosen by an organization, generally follows an Envoy/Istio-based service mesh model with corresponding deployment options. MSE governance can offer traffic protection/routing tailored to Java applications and the cloud managed ecosystem.
 
-| Câu hỏi | MSE governance | Service mesh / ASM |
+| Question | MSE governance | Service mesh / ASM |
 | --- | --- | --- |
-| Tích hợp | Framework/application/agent theo support matrix | Sidecar/ambient/data-plane model tùy mesh |
-| Traffic policies | Theo features/version của MSE | Mesh routing, retries, timeouts, policy |
-| mTLS | Kiểm tra cơ chế MSE/security integration | Mesh mTLS có thể hỗ trợ khi cấu hình đúng |
-| Language diversity | Kiểm tra hỗ trợ runtime/framework | Có thể phù hợp polyglot workloads |
+| Integration | Framework/application/agent per support matrix | Sidecar/ambient/data-plane model per mesh |
+| Traffic policies | Per MSE features/versions | Mesh routing, retries, timeouts, policies |
+| mTLS | Check MSE/security integration mechanisms | Mesh mTLS supported when configured properly |
+| Language diversity | Check runtime/framework support | Suitable for polyglot workloads |
 | Runtime overhead | Agent/instrumentation + managed plane | Proxy/data-plane overhead + control plane |
 | Operations | MSE rules, client/agent lifecycle | Mesh policies, certificates, proxy versions |
-| Lock-in | Alibaba-specific governance plane | Standards/framework có mức portability riêng |
+| Lock-in | Alibaba-specific governance plane | Standards/frameworks carry different portability |
 
-**Không đặt cùng một retry policy** ở MSE agent, mesh sidecar, API Gateway và HTTP client mà không tính retry budget; điều này có thể nhân tải hoặc tạo retry loop.
+**Do not configure overlapping retry policies** across MSE agent, mesh sidecar, API Gateway, and HTTP client without calculating a retry budget; this can amplify load or trigger retry loops.
 
-### 20.1. Khi nào xem xét mesh?
+### 20.1. When to Consider a Mesh?
 
-- Có nhiều ngôn ngữ/framework, cần mTLS/policy nhất quán.
-- Đội platform có kinh nghiệm Kubernetes/mesh/Envoy.
-- Cần policy east–west không muốn sửa client code ở từng ngôn ngữ.
-- Chấp nhận overhead và quan sát được proxy/control plane.
+- Multiple languages/frameworks requiring consistent mTLS/policies.
+- Platform team experienced in Kubernetes/mesh/Envoy.
+- East–west policies needed without modifying client code in every language.
+- Willingness to accept and monitor proxy/control plane overhead.
 
-Nếu chỉ có 5 Spring Boot apps với Nacos và một gateway, mesh có thể là phức tạp dư thừa.
+With just 5 Spring Boot apps using Nacos and a gateway, a service mesh may be unnecessary complexity.
 
-## 21. Tiêu chí lựa chọn dịch vụ quản lý microservices
+## 21. Criteria for Choosing Managed Microservices Services
 
-Dùng một ma trận có trọng số, không chọn theo quảng cáo “all-in-one”.
+Use a weighted decision matrix rather than "all-in-one" marketing claims.
 
-| Tiêu chí | Câu hỏi và cách đo |
+| Criterion | Questions and How to Measure |
 | --- | --- |
-| Functionality | Cần discovery, config, ingress, canary, traffic shaping hay tracing? |
-| Compatibility | Spring Boot/Cloud/SCA/Nacos/Dubbo/JDK versions được hỗ trợ? |
-| Deployment | ECS, ACK, SAE, EDAS, hybrid/on-prem thế nào? |
-| Availability | SLO/RTO/RPO, Zone/Region, SLA managed service và failure behavior? |
-| Security | VPC, private endpoint, RAM, client auth, TLS/mTLS, secret handling? |
+| Functionality | Do you need discovery, config, ingress, canary, traffic shaping, or tracing? |
+| Compatibility | Which Spring Boot/Cloud/SCA/Nacos/Dubbo/JDK versions are supported? |
+| Deployment | How are ECS, ACK, SAE, EDAS, or hybrid/on-prem used? |
+| Availability | SLO/RTO/RPO, Zone/Region, managed service SLA, and failure behavior? |
+| Security | VPC, private endpoints, RAM, client auth, TLS/mTLS, secret handling? |
 | Scalability | Max service instances, QPS, config size, gateway RPS/concurrency? |
 | Operability | Metrics, logs, change audit, canary config, rollback, on-call? |
-| Portability | MSE-specific APIs và policy có thể thay bằng chuẩn? |
-| Cost | Managed charges + compute + traffic + logs + on-call time? |
-| Team skills | Team có làm K8s/Nacos/Spring/Envoy hay thích PaaS? |
-| Blast radius | Một rule/namespace lỗi ảnh hưởng bao nhiêu services? |
-| Data residency | Region/tenants/legal restrictions và cross-region traffic? |
+| Portability | Can MSE-specific APIs and policies be swapped for standards? |
+| Cost | Managed charges + compute + traffic + logs + on-call hours? |
+| Team skills | Does the team know K8s/Nacos/Spring/Envoy or prefer PaaS? |
+| Blast radius | How many services are affected if a rule/namespace fails? |
+| Data residency | Region/tenant/legal restrictions and cross-region traffic? |
 
-### 21.1. Chọn theo nhu cầu tối thiểu
+### 21.1. Choose by Minimum Required Capability
 
-- Chỉ cần 2 Spring Boot apps trong một ACK namespace, K8s Service và ConfigMap/Secret có thể đủ.
-- 30 Spring/Dubbo services chạy lẫn ECS và ACK, cần registry/config chung: managed Nacos đáng xem xét.
-- Cần external API routing/canary nhưng không cần custom microservices platform: cân nhắc MSE gateway với compute đã có.
-- Spring apps cần PaaS deploy/scale cùng governance: so sánh SAE/EDAS và MSE integrations.
-- Dự án nhiều ngôn ngữ yêu cầu mTLS east–west: đánh giá ASM/service mesh.
-- Chỉ cần event distribution bất đồng bộ: RocketMQ/EventBridge phù hợp mục đích đó, không phải Nacos.
+- Only 2 Spring Boot apps in one ACK namespace: K8s Service and ConfigMap/Secret may suffice.
+- 30 Spring/Dubbo services spanning ECS and ACK needing shared registry/config: managed Nacos is worth considering.
+- Need external API routing/canary without a custom microservices platform: evaluate MSE gateway alongside existing compute.
+- Spring apps needing PaaS deploy/scale plus governance: compare SAE/EDAS and MSE integrations.
+- Polyglot project requiring east–west mTLS: evaluate ASM/service mesh.
+- Only need asynchronous event distribution: RocketMQ/EventBridge fits that purpose, not Nacos.
 
-## 22. Quy trình ra quyết định với kiến trúc mẫu
+## 22. Decision Workflow with Reference Architectures
 
 ```mermaid
 flowchart TD
-    Start["Cần quản lý microservices Alibaba Cloud"] --> K{"Chạy trong ACK, chỉ cần DNS?"}
-    K -->|Có| Native["Cân nhắc K8s Service/CoreDNS\n+ ConfigMap/Secret"]
-    K -->|Không/hybrid| Reg["Đánh giá MSE Nacos Registry/Config"]
-    Native --> G{"Cần gateway / advanced traffic governance?"}
+    Start["Need Alibaba Cloud microservices management"] --> K{"Running in ACK, need DNS only?"}
+    K -->|Yes| Native["Consider K8s Service/CoreDNS\n+ ConfigMap/Secret"]
+    K -->|No/hybrid| Reg["Evaluate MSE Nacos Registry/Config"]
+    Native --> G{"Need gateway / advanced traffic governance?"}
     Reg --> G
-    G -->|Không| App["Chọn compute: ACK/SAE/EDAS/ECS\nhoàn thiện observability"]
-    G -->|Có| Edge{"Ingress hay east-west?"}
-    Edge -->|North-south API| GW["Đánh giá MSE Gateway\nvs API Gateway/ALB/Ingress"]
-    Edge -->|East-west / canary| Gov["Đánh giá MSE governance\nvs mesh/client libraries"]
+    G -->|No| App["Choose compute: ACK/SAE/EDAS/ECS\ncomplete observability"]
+    G -->|Yes| Edge{"Ingress or east-west?"}
+    Edge -->|North-south API| GW["Evaluate MSE Gateway\nvs API Gateway/ALB/Ingress"]
+    Edge -->|East-west / canary| Gov["Evaluate MSE governance\nvs mesh/client libraries"]
     GW --> App
     Gov --> App
-    App --> Verify["Kiểm tra compatibility, security,\nSLO, quotas, TCO, migration"]
+    App --> Verify["Verify compatibility, security,\nSLO, quotas, TCO, migration"]
 ```
 
-Đây là cây quyết định **định hướng**, không thay benchmark/SLA, security review và product support matrix. Nếu system rất nhỏ, tránh chọn cả MSE gateway, API Gateway, mesh và custom gateway cùng lúc.
+This is a **directional** decision tree; it does not replace benchmarks/SLAs, security reviews, and product support matrices. For very small systems, avoid adopting MSE gateway, API Gateway, service mesh, and a custom gateway all at once.
 
-## 23. Ba kiến trúc đề xuất điển hình
+## 23. Three Typical Reference Architectures
 
-### 23.1. Kiến trúc A — microservices thuần Kubernetes
+### 23.1. Architecture A — Pure Kubernetes Microservices
 
 ```text
-WAF/ALB (nếu cần)
+WAF/ALB (if needed)
      |
 ACK Ingress / Gateway API
      |
@@ -837,11 +837,11 @@ Kubernetes DNS, ConfigMap/Secret, HPA
 RDS/Tair/OSS/RocketMQ
 ```
 
-**Dùng khi:** phần lớn services trong một ACK cluster, không cần Nacos metadata/gateway managed đặc thù; platform team quản lý K8s tốt.
+**Use when:** most services live inside a single ACK cluster without needing specialized Nacos metadata/managed gateways; the platform team manages K8s well.
 
-**Đánh đổi:** vẫn vận hành cluster policies, ingress controller, HPA, secret integration, logging/tracing, GitOps và upgrade.
+**Trade-offs:** still responsible for cluster policies, ingress controllers, HPA, secret integration, logging/tracing, GitOps, and upgrades.
 
-### 23.2. Kiến trúc B — Spring Cloud Alibaba + managed MSE
+### 23.2. Architecture B — Spring Cloud Alibaba + Managed MSE
 
 ```text
 DNS/WAF/ALB (as needed)
@@ -857,11 +857,11 @@ MSE Governance (if enabled and compatible)
 RDS / Tair / RocketMQ / OSS
 ```
 
-**Dùng khi:** Spring Boot/SCA là chuẩn tổ chức, cần service discovery/config chung, policy canary/traffic protection và giảm vận hành Nacos.
+**Use when:** Spring Boot/SCA is the organizational standard, requiring shared service discovery/config, canary/traffic protection policies, and reduced Nacos operational overhead.
 
-**Đánh đổi:** phải kiểm soát SDK/JDK/agent version, managed resource billing, IAM/region/network và config blast radius.
+**Trade-offs:** must manage SDK/JDK/agent versions, managed resource billing, IAM/region/networking, and config blast radius.
 
-### 23.3. Kiến trúc C — đa ngôn ngữ, mesh và gateway
+### 23.3. Architecture C — Polyglot, Mesh, and Gateway
 
 ```text
 External API Gateway / ALB
@@ -875,101 +875,101 @@ Java + Go + Node services
 Managed databases, queues, OSS
 ```
 
-**Dùng khi:** yêu cầu nhất quán mTLS/traffic controls cho nhiều runtime; team có năng lực mesh.
+**Use when:** consistent mTLS/traffic controls across multiple runtimes are mandatory and the team has mesh expertise.
 
-**Đánh đổi:** proxy overhead, policy lifecycle và debugging phức tạp. Không đưa MSE governance vào trùng lớp nếu không có requirement rõ.
+**Trade-offs:** proxy overhead, policy lifecycle, and complex debugging. Do not layer MSE governance on top without a clear requirement.
 
-## 24. MSE registry: sizing và capacity planning
+## 24. MSE Registry: Sizing and Capacity Planning
 
-Các yếu tố cần điều tra trước khi chọn edition/instance:
+Factors to investigate before selecting an edition/instance:
 
-- Số lượng namespaces/groups/Data IDs.
-- Số logical services và registered instances.
-- Tần suất pod/instance churn khi autoscaling.
-- Số client subscriptions và configuration watchers.
-- Số update operations/second, heartbeat/health traffic.
-- Config payload size và frequency changes.
-- Số VPCs/Regions/connection patterns.
-- Availability Zone/HA option và provider SLA.
-- Nacos protocol/SDK version và cổng mạng cần mở.
-- Auth/TLS/API limits theo managed edition.
+- Number of namespaces/groups/Data IDs.
+- Number of logical services and registered instances.
+- Pod/instance churn frequency during autoscaling.
+- Number of client subscriptions and configuration watchers.
+- Update operations/second and heartbeat/health traffic.
+- Config payload sizes and change frequency.
+- Number of VPCs/Regions/connection patterns.
+- Availability Zone/HA options and provider SLAs.
+- Nacos protocol/SDK version and required network ports.
+- Auth/TLS/API limits per managed edition.
 
-### 24.1. Ước lượng đơn giản
+### 24.1. Simple Estimation
 
-Một nền tảng giả có 60 services, trung bình 8 instances, peak 20 instances/service:
+A hypothetical platform has 60 services, averaging 8 instances and peaking at 20 instances/service:
 
 ```text
 Average registered instances ≈ 60 × 8  = 480
 Peak registered instances    ≈ 60 × 20 = 1,200
 ```
 
-Đây mới là count thô; 1.200 instances không có nghĩa chọn một MSE SKU cụ thể. Heartbeat/subscription churn, config watchers, expected QPS/operations và quota của product có thể quan trọng hơn count.
+This is only a raw instance count; 1,200 instances does not dictate a single specific MSE SKU. Heartbeat/subscription churn, config watchers, expected QPS/operations, and product quotas can matter more than instance count.
 
-### 24.2. Scaling có thể tạo registration storm
+### 24.2. Scaling Can Trigger Registration Storms
 
-Khi ACK tăng 200 pods trong một phút, nhiều clients có thể đồng thời reconnect/subscribe. Cần pod startup jitter, retries/backoff, autoscaling pacing, connection pooling và Nacos/server capacity. Không cấu hình mọi client retry ngay mỗi 50 ms khi control plane gặp sự cố.
+When ACK scales up 200 pods in one minute, many clients reconnect/subscribe simultaneously. Plan for pod startup jitter, retries/backoff, autoscaling pacing, connection pooling, and Nacos/server capacity. Never configure every client to retry every 50 ms immediately during a control-plane outage.
 
-## 25. SLO và failure modes của discovery/config
+## 25. SLOs and Failure Modes of Discovery/Config
 
-Các SLI nên đo:
+SLIs worth measuring:
 
-- Thời gian bootstrap service từ process start tới READY.
-- Tỷ lệ registry registration thành công.
-- Độ trễ cập nhật instance discovery tới clients.
-- Service resolution errors/empty instance list.
-- Cache staleness/age khi registry unreachable.
-- Config fetch/refresh failures và config version drift.
-- HTTP/RPC p95/5xx giữa các services.
-- Số instances unhealthy nhưng vẫn được callers gửi request.
-- Số lần canary routing sai cohort hoặc sai version.
+- Service bootstrap time from process start to READY.
+- Registry registration success rate.
+- Instance discovery update propagation delay to clients.
+- Service resolution errors/empty instance lists.
+- Cache staleness/age when the registry is unreachable.
+- Config fetch/refresh failures and config version drift.
+- Inter-service HTTP/RPC p95/5xx.
+- Count of unhealthy instances still receiving caller requests.
+- Count of canary routings hitting the wrong cohort or version.
 
-**Một endpoint Nacos khỏe không chứng minh tất cả microservice calls khỏe.** Tương tự, app HTTP 200 trên actuator health không chứng minh dependency RDS hoặc payment gateway hoạt động đúng nghiệp vụ.
+**A healthy Nacos endpoint does not prove all microservice calls are healthy.** Likewise, HTTP 200 on an app's actuator health does not prove RDS or a payment gateway is functioning correctly for business workflows.
 
-### 25.1. Bốn failure cases
+### 25.1. Failure Cases
 
-| Sự cố | Rủi ro | Cách giảm |
+| Incident | Risk | Mitigation |
 | --- | --- | --- |
-| MSE Nacos endpoint unavailable | New instances không register/config fetch | Retry bounded, cache policy, traffic drain, HA |
-| Wrong namespace/group | App discover 0 instances hoặc đọc config sai | IaC validation, start-time sanity checks |
-| Config push sai | Đồng loạt đổi pool/feature flag gây outage | Approval, canary, rollback version |
-| Stale registry cache | Caller gửi vào instance đã shutdown | Readiness, drain, timeout, retry idempotent |
+| MSE Nacos endpoint unavailable | New instances fail to register/fetch config | Bounded retries, cache policy, traffic drain, HA |
+| Wrong namespace/group | App discovers 0 instances or reads wrong config | IaC validation, startup sanity checks |
+| Erroneous config push | Mass pool/feature flag changes cause outage | Approvals, canary, version rollback |
+| Stale registry cache | Caller sends traffic to terminated instances | Readiness, drain, timeouts, idempotent retries |
 | Client version mismatch | Startup/serialization/protocol errors | Version matrix + integration tests |
-| Network partition/VPC route | Register thành công từ một subnet, caller không gọi được | Cross-zone connectivity tests |
-| Credential/token expired | Discovery/config bị AccessDenied | Rotation + alert + fail-safe behavior |
-| Oversized config/updates | Delay/reconnect churn | Data ID modularization, limits |
+| Network partition/VPC route | Registration succeeds from one subnet, callers cannot connect | Cross-zone connectivity tests |
+| Expired credential/token | Discovery/config gets AccessDenied | Rotation + alerts + fail-safe behavior |
+| Oversized configs/updates | Delays/reconnect churn | Data ID modularization, limits |
 
-### 25.2. Missing config không được tự fail-open
+### 25.2. Missing Config Must Not Silently Fail-Open
 
-Nếu giá trị `payment.fraud.enabled` không tải được, default `false` có thể phá kiểm soát rủi ro. Chọn fail-closed/fail-fast hoặc last-known-good tùy policy; không tự “mặc định tắt bảo mật để app lên được”.
+If `payment.fraud.enabled` fails to load, defaulting to `false` could disable risk controls. Choose fail-closed/fail-fast or last-known-good per policy; never "default security checks to off just so the app starts."
 
-## 26. Reliability khi rollout Spring Boot với Nacos
+## 26. Reliability When Rolling Out Spring Boot with Nacos
 
-Trong một release:
+During a release:
 
-1. Publish compatible configuration trong namespace test.
-2. Start canary instances với phiên bản SCA/Nacos client được xác minh.
-3. Đợi readiness, health checks và registry visibility.
-4. Gửi synthetic requests qua caller/gateway/real network.
-5. Verify service identity, metadata và backend correctness.
-6. Tăng traffic khi error/latency/business SLI đạt.
-7. Graceful drain: remove khỏi LB/registry theo lifecycle, đợi in-flight requests.
-8. Stop old instances sau khi đủ capacity mới.
-9. Giữ rollback code/config trong compatibility window.
+1. Publish compatible configuration in the test namespace.
+2. Start canary instances using the verified SCA/Nacos client version.
+3. Wait for readiness, health checks, and registry visibility.
+4. Send synthetic requests through actual callers/gateway/network.
+5. Verify service identity, metadata, and backend correctness.
+6. Ramp traffic when error/latency/business SLIs meet targets.
+7. Graceful drain: remove from LB/registry per lifecycle and await in-flight requests.
+8. Stop old instances once sufficient new capacity is up.
+9. Keep code/config rollback ready during the compatibility window.
 
-### 26.1. Container startup/readiness
+### 26.1. Container Startup/Readiness
 
-Nếu pod đã mở port nhưng Spring config chưa load xong, readiness probe không nên PASS. Nếu registry chưa usable, app có thể báo readiness false hoặc degraded theo contract. Đừng cấu hình liveness probe kill process vô hạn khi Nacos tạm mất, gây restart storm và registration churn.
+If a pod opens its port before Spring config finishes loading, the readiness probe must not PASS. If the registry is not yet usable, the app may report readiness false or degraded per contract. Never configure a liveness probe to kill the process endlessly during transient Nacos outages, triggering restart storms and registration churn.
 
-### 26.2. Kubernetes scaling và registry data
+### 26.2. Kubernetes Scaling and Registry Data
 
-Mỗi pod có IP/port động; sau scale-in, registry client phải deregister/expire đúng policy. Nếu cache giữ stale endpoints quá lâu, callers cần timeout và retry idempotent; không tăng DNS TTL hoặc client refresh interval vô hạn để tiết kiệm chút traffic mà phá failover.
+Each pod gets a dynamic IP/port; after scale-in, the registry client must deregister/expire per policy. Because caches can retain stale endpoints briefly, callers still need timeouts and idempotent retries; do not increase DNS TTL or client refresh intervals excessively just to save minor traffic and break failover.
 
-## 27. Cấu hình động: một thay đổi nhỏ có thể gây outage lớn
+## 27. Dynamic Configuration: A Small Change Can Cause a Large Outage
 
-Ví dụ đổi:
+For example, changing:
 
 ```yaml
-# Mẫu config nghiệp vụ, không phải syntax độc quyền của MSE.
+# Business config template, not exclusive MSE syntax.
 inventory:
   reservation:
     timeout-ms: 1500
@@ -977,26 +977,27 @@ inventory:
     retry-limit: 1
 ```
 
-Nếu cùng lúc `timeout-ms` giảm từ 1500 xuống 100, hàng nghìn valid requests có thể timeout; automatic retries sau đó làm tải RDS tăng. Một thay đổi không cần deploy app vẫn phải được xem là **production change**.
+If `timeout-ms` drops from 1500 to 100 simultaneously everywhere, thousands of valid requests can time out; automatic retries then spike RDS load. Even a change requiring no app deployment must be treated as a **production change**.
 
-### 27.1. An toàn khi publish configuration
+### 27.1. Safe Configuration Publishing
 
-- Typed config validation và range checks.
-- Giữ previous known-good version.
-- Test ứng dụng có nhận refresh hay cần restart.
-- Canary theo namespace/group/instances nếu công cụ hỗ trợ an toàn.
-- Alert khi refresh failures hoặc config digest drift.
-- Không thay rules cùng lúc với nâng client/DB schema.
-- Có audit owner, reason, before/after và rollback command/path.
+- Typed config validation and range checks.
+- Keep the previous known-good version.
+- Test whether the app picks up live refreshes or needs a restart.
+- Canary by namespace/group/instances where tooling supports it safely.
+- Alert on refresh failures or config digest drift.
+- Do not change rules at the same time as upgrading clients/DB schemas.
+- Record audit owner, reason, before/after diff, and rollback command/path.
 
-### 27.2. Không trộn secret và feature flag
+### 27.2. Do Not Mix Secrets and Feature Flags
 
-Feature flags có thể ở config center; secrets nên qua dedicated secrets management với encrypted storage/rotation/access audit. Hãy kiểm tra khả năng Nacos encrypted configs nếu product hỗ trợ, nhưng không ngầm coi mọi config stored encryption at rest là đủ bảo vệ plaintext khi được clients đọc.
-## 28. Networking: VPC, endpoints và east–west traffic
+Feature flags belong in the config center; secrets belong in dedicated secrets management with encrypted storage/rotation/access audits. Inspect Nacos encrypted config capabilities if supported by the product, but do not assume encryption at rest protects plaintext once read by clients.
 
-MSE managed registry và gateway không tự bỏ qua các quy tắc mạng của Alibaba Cloud. Các workload trên ECS, ACK, SAE hoặc EDAS phải thực sự kết nối được endpoint tương ứng.
+## 28. Networking: VPC, Endpoints, and East–West Traffic
 
-### 28.1. Sơ đồ mạng minh họa
+MSE managed registry and gateway do not bypass Alibaba Cloud networking rules. Workloads on ECS, ACK, SAE, or EDAS must have actual network connectivity to the corresponding endpoints.
+
+### 28.1. Illustrative Network Diagram
 
 ```mermaid
 flowchart TD
@@ -1013,69 +1014,69 @@ flowchart TD
     Audit -. "Telemetry" .-> PublicGW
 ```
 
-Sơ đồ cho thấy các **ranh giới logic**, không phải cam kết MSE endpoint thuộc cùng subnet/VSwitch hay mọi đường WAF/ALB/gateway được nối trực tiếp như hình. Cần xác minh VPC attachment, resource topology, Region, SLB type và khả năng truy cập từ service deployment thực.
+This diagram illustrates **logical boundaries**; it does not guarantee the MSE endpoint shares the same subnet/VSwitch or that every WAF/ALB/gateway path connects identically. Verify VPC attachments, resource topology, Region, SLB types, and reachability from actual service deployments.
 
-### 28.2. Các lỗi mạng điển hình
+### 28.2. Typical Network Errors
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| App không connect Nacos | Sai VPC/endpoint/port/security group | DNS, TCP connectivity, route, ACL |
-| App register được nhưng caller timeout | Instance IP không reachable | Source/destination SG, pod networking |
-| Chỉ một Zone lỗi | VSwitch, route, AZ-specific dependency | Cross-zone reachability |
-| Canary chỉ lỗi từ public traffic | Gateway/WAF/header forwarding | Edge routing policy |
-| TLS handshake fail | Certificate/SNI/trust store/version | Chain, expiry, hostname |
-| Gateway trả 502/503 | Upstream endpoints/health/timeout | Backend readiness và routing |
-| Nacos config fetch timeout | Network hoặc auth/quota | Client logs, server metrics, IAM/Nacos ACL |
+| App cannot connect to Nacos | Wrong VPC/endpoint/port/security group | DNS, TCP connectivity, routes, ACLs |
+| App registers yet callers time out | Registered instance IP unreachable | Source/destination SGs, pod networking |
+| Only one Zone fails | VSwitch, routes, AZ-specific dependency | Cross-zone reachability |
+| Canary fails only on public traffic | Gateway/WAF/header forwarding | Edge routing policy |
+| TLS handshake fails | Certificate/SNI/trust store/version | Chain, expiry, hostname |
+| Gateway returns 502/503 | Upstream endpoints/health/timeouts | Backend readiness and routing |
+| Nacos config fetch times out | Network or auth/quota | Client logs, server metrics, IAM/Nacos ACLs |
 
-**Đừng mở toàn bộ public ingress chỉ để test Nacos connection.** Dùng VPC/private routes, bastion/VPN được phê duyệt, security groups tối thiểu và kiểm tra endpoint version/ports.
+**Do not open public ingress wide just to test Nacos connectivity.** Use VPC/private routes, approved bastions/VPNs, least-privilege security groups, and verify endpoint versions/ports.
 
-### 28.3. Dual stack và địa chỉ thực của instance
+### 28.3. Dual Stack and Actual Instance Addresses
 
-Trong ACK, IP pod, Service ClusterIP và node IP là các loại địa chỉ khác nhau. Nếu Nacos client register một địa chỉ mà caller ECS không reach được, discovery trả “healthy” nhưng request fail. Cần hiểu CNI/network design, NAT/proxy, sidecar và giá trị address Nacos client thực đăng ký.
+In ACK, pod IPs, Service ClusterIPs, and node IPs are distinct address types. If the Nacos client registers an address unreachable by an ECS caller, discovery shows "healthy" while requests fail. Understand CNI/network design, NAT/proxies, sidecars, and the exact address the Nacos client registers.
 
-## 29. RAM, Nacos authentication và secrets
+## 29. RAM, Nacos Authentication, and Secrets
 
-Không đồng nhất **RAM resource permission** với **Nacos client-level access**. Chúng có thể là hai lớp khác nhau.
+Do not equate **RAM resource permissions** with **Nacos client-level access**. They can be two separate layers.
 
-| Lớp | Bảo vệ | Câu hỏi |
+| Layer | Protects | Question |
 | --- | --- | --- |
-| Alibaba Cloud RAM | Ai quản lý/đọc tài nguyên MSE qua OpenAPI/Console | Role nào tạo/xóa engine/gateway/rules? |
-| Nacos authorization/authentication | Client nào đọc/ghi config và registry | Tài khoản/token/ACL client hỗ trợ theo edition? |
-| Network/VPC/SG | Endpoint nào có thể được kết nối | IP/port và network segmentation? |
-| Gateway auth | Ai gọi API qua ingress | JWT, keys, signature, OIDC theo feature? |
-| Application authorization | Ai có quyền thực thi order/inventory/payment | User/tenant/domain policy? |
-| Secret management | Credentials được cấp và luân chuyển thế nào | KMS/Secrets Manager/runtime identity? |
-| Audit | Ai sửa config/rules và khi nào | Provider control-plane events, data-plane logs? |
+| Alibaba Cloud RAM | Who manages/reads MSE resources via OpenAPI/Console | Which role creates/deletes engines/gateways/rules? |
+| Nacos authorization/authentication | Which clients read/write configs and registry | Which client accounts/tokens/ACLs are supported per edition? |
+| Network/VPC/SG | Which endpoints are reachable | IP/port and network segmentation? |
+| Gateway auth | Who calls APIs through ingress | JWT, keys, signatures, OIDC per feature? |
+| Application authorization | Who is permitted to act on order/inventory/payment | User/tenant/domain policies? |
+| Secret management | How credentials are issued and rotated | KMS/Secrets Manager/runtime identity? |
+| Audit | Who changed configs/rules and when | Provider control-plane events, data-plane logs? |
 
-### 29.1. Một policy nên có những giới hạn gì?
+### 29.1. What Limits Should a Policy Enforce?
 
-- Platform team có quyền tạo/quản lý MSE resources theo account và môi trường.
-- Developer staging không có quyền sửa production registry/config.
-- Config publisher production chỉ được sửa những Data IDs/ngành được phê duyệt theo cơ chế ACL thực.
-- App runtime chỉ có quyền register/subscribe/đọc config cần thiết; tránh quyền quản trị config mọi namespace.
-- Gateway operator chỉ sửa rules/targets thuộc gateway được giao.
-- Secrets được cấp qua role hoặc credential channel bảo mật, không commit vào Git.
-- Audit/log có retention đủ cho incident và được chống sửa/xóa trái phép.
+- Platform team can create/manage MSE resources per account and environment.
+- Staging developers cannot modify production registry/config.
+- Production config publishers can only edit approved Data IDs/scopes via real ACL enforcement.
+- App runtime only gets read/register/subscribe permissions it actually needs; avoid cluster-wide config admin permissions.
+- Gateway operators edit only rules/targets for their assigned gateway.
+- Secrets are supplied via roles or secure credential channels, never committed to Git.
+- Audit logs have sufficient retention for incidents and are protected against unauthorized tampering.
 
-**Không tự suy Nacos namespace luôn là boundary chống đọc trái phép**. Namespace chỉ có ý nghĩa bảo mật khi ACL và identity thực sự enforce đúng.
+**Do not assume a Nacos namespace automatically prevents unauthorized reads.** Namespaces provide security only when ACLs and identities are actively enforced.
 
-### 29.2. Credential rotation
+### 29.2. Credential Rotation
 
-Một hệ thống live có thể phải refresh credential hoặc certificate:
+A live system may need to rotate credentials or certificates:
 
-1. Phát hành credential/identity mới với quyền tương đương và TTL xác định.
-2. Test truy cập endpoint Nacos/gateway trên staging.
-3. Cập nhật secrets runtime an toàn, không log plaintext.
-4. Canary một nhóm app instances.
-5. Kiểm tra registry reconnect/config watch và active requests.
-6. Chuyển toàn bộ clients rồi revoke credential cũ.
-7. Xác nhận audit và không còn fail auth.
+1. Issue a new credential/identity with equivalent permissions and a defined TTL.
+2. Test Nacos/gateway endpoint access in staging.
+3. Update runtime secrets securely without logging plaintext.
+4. Canary a subset of app instances.
+5. Verify registry reconnects, config watches, and active requests.
+6. Roll over all clients, then revoke the old credential.
+7. Confirm audit trails and zero auth failures.
 
-Nếu client không hỗ trợ hot reload credential, cần rolling restart và tránh tạo registration storm.
+If clients do not support hot credential reload, perform a rolling restart while guarding against registration storms.
 
-## 30. Security ở Gateway: xác thực không thay thế ủy quyền
+## 30. Security at the Gateway: Authentication Does Not Replace Authorization
 
-Ví dụ HTTP request:
+Example HTTP request:
 
 ```text
 GET /api/orders/9001001
@@ -1083,33 +1084,33 @@ Authorization: Bearer <redacted-token>
 X-Tenant-Id: tenant-a
 ```
 
-Gateway có thể xác thực token và rate-limit nhưng **order-service phải kiểm tra user có quyền đọc order 9001001**. Header `X-Tenant-Id` do client gửi không phải nguồn xác thực đáng tin cậy nếu chưa bind với authenticated identity.
+The gateway can validate tokens and enforce rate limits, yet **`order-service` must verify whether the user is allowed to read order 9001001**. A client-supplied `X-Tenant-Id` header is untrustworthy unless bound to an authenticated identity.
 
-### 30.1. Checklist bảo vệ API
+### 30.1. API Protection Checklist
 
-1. TLS terminates ở nơi được thiết kế và kiểm chứng certificate chain.
-2. Authentication token validation: issuer/audience/expiry/signature theo gateway/app capabilities.
-3. Authorization per-resource/per-tenant trong service.
-4. Public vs private routes tách biệt; internal/admin endpoints không expose.
-5. Rate limits có semantics rõ, có chống brute-force nếu cần.
-6. Request size/path validation, WAF cho threats theo threat model.
-7. Avoid log JWT/PII; log request IDs và error class.
-8. Upstream credentials không được forward bừa tới mọi service.
-9. Retry POST/PATCH chỉ khi idempotency key/business contract cho phép.
-10. Rollout gateway configuration qua review/staging/rollback gates.
+1. Terminate TLS where designed and validate certificate chains.
+2. Validate authentication tokens: issuer/audience/expiry/signature per gateway/app capabilities.
+3. Enforce per-resource/per-tenant authorization inside the service.
+4. Separate public vs. private routes; never expose internal/admin endpoints.
+5. Define clear rate-limit semantics with brute-force protection where needed.
+6. Validate request sizes/paths and apply WAF per threat model.
+7. Avoid logging JWTs/PII; log request IDs and error classes.
+8. Never forward upstream credentials indiscriminately to every service.
+9. Retry POST/PATCH only when idempotency keys/business contracts permit.
+10. Roll out gateway configuration through review/staging/rollback gates.
 
-## 31. Hệ thống quan sát: MSE, ARMS, CloudMonitor và SLS
+## 31. Observability: MSE, ARMS, CloudMonitor, and SLS
 
-Không có một dashboard duy nhất tự hiểu toàn bộ trải nghiệm người dùng. Phối hợp nhiều nguồn:
+No single dashboard automatically understands the entire user experience. Combine multiple sources:
 
-- **MSE metrics/console**: registry/gateway/governance usage và request metrics được product hỗ trợ.
-- **ARMS (Application Real-Time Monitoring Service)**: tracing, application metrics và performance diagnostics khi được instrument.
-- **CloudMonitor**: cloud resource metrics/alerts theo khả năng.
-- **Simple Log Service (SLS)**: structured logs, analysis và retention.
-- **RDS/Tair/RocketMQ metrics**: dependencies có thể là bottleneck.
-- **Business dashboards**: order success, inventory correctness, payments, revenue và SLO.
+- **MSE metrics/console:** registry/gateway/governance usage and request metrics supported by the product.
+- **ARMS (Application Real-Time Monitoring Service):** tracing, application metrics, and performance diagnostics when instrumented.
+- **CloudMonitor:** cloud resource metrics/alerts per capability.
+- **Simple Log Service (SLS):** structured logs, analysis, and retention.
+- **RDS/Tair/RocketMQ metrics:** dependencies that can become bottlenecks.
+- **Business dashboards:** order success, inventory correctness, payments, revenue, and SLOs.
 
-### 31.1. Đường đi cần trace
+### 31.1. Call Path to Trace
 
 ```mermaid
 sequenceDiagram
@@ -1130,35 +1131,35 @@ sequenceDiagram
     GW-->>Client: HTTP response
 ```
 
-Ví dụ request path không nhất thiết query Nacos **trên từng request**; discovery cache/lifecycle được client quản lý. Trace instrumentation có thể không ghi registry lookup như một RPC span nếu thư viện không instrument.
+A request path does not necessarily query Nacos **on every request**; discovery caching/lifecycle is managed by the client. Trace instrumentation may not record registry lookups as RPC spans unless specifically instrumented.
 
-### 31.2. Chỉ số bắt buộc ở data plane
+### 31.2. Essential Data Plane Metrics
 
-| Chỉ số | Vì sao |
+| Metric | Why |
 | --- | --- |
-| Gateway request rate và target errors | Phân biệt edge lỗi và service lỗi |
-| HTTP p50/p95/p99 by route/service | Latency tới caller |
-| App 5xx/timeout/connection pool pending | Lỗi ứng dụng hoặc dependency |
-| Nacos resolution errors/cache age | Service discovery gặp vấn đề |
-| Config revision/refresh outcome | Phát hiện config drift |
-| Canary cohort vs stable SLI | Xem rollout có an toàn |
-| JVM heap/GC/thread pool | Agent overhead hoặc tải đột biến |
-| RDS connection/CPU/IOPS/lock waits | Dependency bottleneck |
-| MQ backlog và event age | Hệ thống async đang chậm |
-| Successful business transactions | SLO thật không bị metrics kỹ thuật che |
+| Gateway request rate and target errors | Distinguish edge errors from service errors |
+| HTTP p50/p95/p99 by route/service | Caller-perceived latency |
+| App 5xx/timeouts/connection pool pending | Application or dependency failures |
+| Nacos resolution errors/cache age | Service discovery issues |
+| Config revision/refresh outcomes | Detect config drift |
+| Canary cohort vs. stable SLIs | Verify rollout safety |
+| JVM heap/GC/thread pools | Agent overhead or traffic spikes |
+| RDS connections/CPU/IOPS/lock waits | Dependency bottlenecks |
+| MQ backlog and event age | Async processing falling behind |
+| Successful business transactions | True SLOs not masked by technical metrics |
 
-### 31.3. Tránh high cardinality
+### 31.3. Avoid High Cardinality
 
-Metrics nên dùng labels như `service`, `environment`, `route_template`, `version`, `result_class`. Không gắn `order_id`, email, full URL path có ID hoặc tenant không giới hạn vào time-series labels vì tăng số series và chi phí. Lưu ID chi tiết trong logs/traces với access control.
+Metrics should use labels like `service`, `environment`, `route_template`, `version`, and `result_class`. Never attach `order_id`, emails, full URLs with IDs, or unbounded tenants to time-series labels, as they explode series counts and costs. Store detailed IDs in access-controlled logs/traces.
 
-## 32. Service governance và resilience: ví dụ cụ thể
+## 32. Service Governance and Resilience: Concrete Example
 
-Giả sử `order-service` gọi `inventory-service` qua Feign. Nếu inventory đang failover DB, một request có thể mất vài giây và timeout.
+Suppose `order-service` calls `inventory-service` via Feign. If inventory is failing over its DB, a request could hang for seconds and time out.
 
-Một policy tham chiếu:
+A reference policy:
 
 ```yaml
-# POLICY GIẢ ĐỊNH, KHÔNG PHẢI MSE GOVERNANCE API PAYLOAD.
+# HYPOTHETICAL POLICY, NOT AN MSE GOVERNANCE API PAYLOAD.
 service: order-service
 dependency: inventory-service
 request_timeout_ms: 800
@@ -1175,9 +1176,9 @@ circuit_breaker:
 fallback: business_approved_unavailable_response
 ```
 
-**Đây là logic thiết kế**, không có nghĩa MSE hỗ trợ đúng mọi field. Ngưỡng cần rút từ load test, SLO và dependency timeout, không copy nguyên production.
+**This is design logic**, not a claim that MSE supports these exact field names. Tune thresholds from load tests, SLOs, and dependency timeouts rather than copying straight to production.
 
-### 32.1. Retry budget phải được tính end-to-end
+### 32.1. Retry Budgets Must Be Calculated End-to-End
 
 ```text
 Gateway retries: 1 extra attempt
@@ -1185,33 +1186,33 @@ Service client retries: 2 extra attempts
 Database driver retries: 1 extra attempt
 ```
 
-Nếu mỗi tầng retry riêng, có thể khuếch đại tải và thời gian xử lý. Nên chọn **một hoặc một số tầng có thẩm quyền retry** theo loại operation. Với `ReserveInventory` cần idempotency/business operation key nếu retry sau timeout.
+If every layer retries independently, load and latency amplify rapidly. Pick **one or a few authoritative retry layers** by operation type. Operations like `ReserveInventory` need idempotency/business operation keys before retrying on timeouts.
 
-### 32.2. Circuit breaker sai có thể biến outage nhỏ thành outage dài
+### 32.2. A Misconfigured Circuit Breaker Can Turn a Small Outage Into a Long One
 
-Nếu mở breaker vì 5xx tăng do một Zone lỗi, tất cả traffic có thể bị chặn dù còn instances khỏe. Health-aware routing và outlier ejection có thể tốt hơn. Breaker phải có half-open probes/timeout và dashboard, không chỉ “auto failover”.
+If a breaker trips because 5xx spikes due to one failing Zone, all traffic might be blocked even though healthy instances exist elsewhere. Health-aware routing and outlier ejection may fit better. Breakers need half-open probes/timeouts and dashboards, not blind "auto failover."
 
-### 32.3. Fallback không được làm sai nghiệp vụ
+### 32.3. Fallbacks Must Not Break Business Semantics
 
-Ví dụ tồn kho không xác định không nên được mặc định “còn hàng”. Có thể trả `PENDING_INVENTORY` và xử lý bất đồng bộ, hoặc từ chối đơn có giải thích. Trong thanh toán, fallback “PAID” khi provider timeout là sai nghiêm trọng.
+Unknown inventory should not default to "in stock." Return `PENDING_INVENTORY` and process asynchronously, or reject with an explanation. In payments, falling back to "PAID" when a provider times out is a severe defect.
 
-## 33. Migration từ self-hosted Nacos sang MSE managed Nacos
+## 33. Migrating from Self-Hosted Nacos to MSE Managed Nacos
 
-Di chuyển registry/config không chỉ thay `server-addr`. Cần khảo sát toàn bộ dependency, identity và runtime behavior.
+Moving registry/config involves more than changing `server-addr`. Audit all dependencies, identities, and runtime behaviors.
 
-### 33.1. Inventory trước migration
+### 33.1. Pre-Migration Inventory
 
-- Số namespaces, group, Data IDs và configs.
+- Number of namespaces, groups, Data IDs, and configs.
 - Services/instances/client JDK/SCA/Nacos versions.
-- Tài khoản client/ACL và token rotation.
-- Tích hợp Spring Cloud Gateway, Dubbo, Feign và service metadata.
-- Quotas, heartbeat churning và subscription patterns.
-- Nguồn config secrets và audit policy.
-- Self-hosted cluster topology, persistence/backup.
-- EC2/ECS, ACK, SAE, EDAS workload locations và VPC reachability.
-- Change freezes, consumer versions và rollback capacity.
+- Client accounts/ACLs and token rotation.
+- Spring Cloud Gateway, Dubbo, Feign integrations, and service metadata.
+- Quotas, heartbeat churn, and subscription patterns.
+- Config secret sources and audit policies.
+- Self-hosted cluster topology, persistence/backups.
+- ECS, ACK, SAE, EDAS workload locations and VPC reachability.
+- Change freezes, consumer versions, and rollback capacity.
 
-### 33.2. Phương án migration 6 bước
+### 33.2. Six-Step Migration Plan
 
 ```mermaid
 flowchart LR
@@ -1222,42 +1223,42 @@ flowchart LR
     E --> F["Retire old registry\nonly after rollback window"]
 ```
 
-1. **Provision & security:** tạo managed MSE instance đúng Region/VPC/edition, cấp quyền tối thiểu.
-2. **Config migration:** export/copy Data IDs, groups, namespaces có kiểm chứng checksum và secret review.
-3. **Client test:** canary Spring Boot clients trỏ MSE staging; test auth, startup, config refresh và discovery.
-4. **Dual environment transition:** nếu cần, thiết kế bridge/migration orchestration cho cả old/new registry; không mặc định auto-sync hai clusters.
-5. **Gradual cutover:** dịch chuyển từng service group; đảm bảo callers và callees gặp được nhau trong giai đoạn overlap.
-6. **Retirement:** khóa writes registry cũ sau khi metrics và config diff pass, giữ rollback runbook và backup, rồi mới shutdown.
+1. **Provision & security:** create the managed MSE instance in the right Region/VPC/edition with least-privilege permissions.
+2. **Config migration:** export/copy Data IDs, groups, and namespaces with checksum verification and secret review.
+3. **Client test:** point canary Spring Boot clients to MSE staging; test auth, startup, config refresh, and discovery.
+4. **Dual environment transition:** if needed, design a bridge/migration orchestration spanning old and new registries; never assume two clusters auto-sync.
+5. **Gradual cutover:** migrate service groups sequentially; ensure callers and callees can discover each other during the overlap window.
+6. **Retirement:** lock writes on the old registry after metrics and config diffs pass, keep rollback runbooks and backups, then shut down.
 
-### 33.3. Registry split-brain khi chuyển từng phần
+### 33.3. Registry Split-Brain During Partial Cutover
 
-Nếu `order-service` đã trỏ MSE Nacos mới nhưng `inventory-service` còn đăng ký ở Nacos cũ, caller có thể nhìn thấy **0 healthy instances**. Việc chuyển service từng phần chỉ an toàn khi đã thiết kế đồng bộ registry/dual-register/bridge hoặc chuyển theo dependency nhóm với capacity phù hợp.
+If `order-service` already points to the new MSE Nacos while `inventory-service` still registers with the old Nacos, callers may see **0 healthy instances**. Per-service migration is safe only with a planned registry sync/dual-register/bridge or dependency-grouped cutover with proper capacity.
 
-**Dual registration** có thể tăng complexity và fail modes; phải kiểm tra Nacos client support, metadata conflicts và service discovery semantics. Không tự đăng ký đồng thời lên hai Nacos servers bằng cách copy/paste property mà không test.
+**Dual registration** increases complexity and failure modes; verify Nacos client support, metadata conflicts, and discovery semantics. Never copy/paste properties to register with two Nacos servers concurrently without testing.
 
-### 33.4. Config namespace IDs không được suy từ names
+### 33.4. Config Namespace IDs Must Not Be Guessed from Names
 
-MSE có thể sinh namespace IDs khác self-hosted. Nếu chỉ copy tên `prod-commerce` và dùng làm ID, app có thể không tải được config hoặc tải nhầm. Giữ mapping inventory và dùng environment-driven namespace ID.
+MSE may generate namespace IDs differently from self-hosted setups. Copying the name `prod-commerce` as an ID can cause apps to fail loading config or load the wrong one. Maintain an ID mapping inventory and inject namespace IDs per environment.
 
-## 34. Migrate từ Eureka/Consul/Kubernetes DNS sang Nacos
+## 34. Migrating from Eureka/Consul/Kubernetes DNS to Nacos
 
-Một ứng dụng từ Eureka/Consul có thể cần:
+Applications coming from Eureka/Consul may require:
 
 1. Mapping logical service names/instances/metadata.
-2. Thay thư viện discovery client tương thích Spring Cloud version.
-3. Đổi config property và enable discovery tương ứng.
-4. Xác định health/readiness, heartbeat/instance registration semantics.
-5. Kiểm tra client-side load balancing/Ribbon-to-LoadBalancer migration nếu đang dùng thư viện cũ.
-6. Kiểm tra API Gateway/Feign routing và certificates.
-7. Test callers/callees trong giai đoạn overlap.
-8. Rollback bằng startup profile/feature flag **khi không tạo split-brain**.
-9. Quy hoạch decommission registry cũ sau evidence.
+2. Swapping discovery client libraries compatible with the Spring Cloud version.
+3. Updating config properties and enabling discovery accordingly.
+4. Aligning health/readiness and heartbeat/instance registration semantics.
+5. Checking client-side load balancing/Ribbon-to-LoadBalancer migration if using legacy libraries.
+6. Verifying API Gateway/Feign routing and certificates.
+7. Testing callers/callees during the overlap window.
+8. Enabling rollback via startup profiles/feature flags **without creating split-brain**.
+9. Planning old registry decommission after collecting evidence.
 
-**Không coi Nacos là drop-in replacement** nếu registry cũ có semantics khác (service IDs, zones, metadata, TTL, routing, auth).
+**Do not treat Nacos as a drop-in replacement** if the previous registry had different semantics (service IDs, zones, metadata, TTL, routing, auth).
 
-## 35. Canary migration sang MSE Governance
+## 35. Canary Migration to MSE Governance
 
-Một số dịch vụ có thể được instrument/managed dần:
+Services can be instrumented/managed progressively:
 
 ```text
 Phase 0: Baseline p95/5xx/business SLI
@@ -1269,25 +1270,25 @@ Phase 5: Expand coverage
 Phase 6: Disable overlapping legacy retry/limits
 ```
 
-### 35.1. Tại sao không bật hết rules ngay?
+### 35.1. Why Not Turn On All Rules Immediately?
 
-Nếu đang có:
+If you simultaneously run:
 
-- Resilience4j/Sentinel client-side limiter.
-- Spring Cloud Gateway rate limiter.
+- Resilience4j/Sentinel client-side limiters.
+- Spring Cloud Gateway rate limiters.
 - ALB/WAF edge limiting.
 - MSE gateway limiting.
 - MSE governance service limiting.
 
-thì một request có thể bị kiểm tra nhiều lần hoặc retry nhiều lần ở các layers khác nhau. Điều này không nhất thiết sai nếu mỗi lớp bảo vệ một mục đích riêng, nhưng cần **một traffic policy map** và fail policy rõ. Bật đồng loạt sẽ khó xác định lớp nào đang trả 429/503.
+then a single request may be checked or retried multiple times across layers. That is not inherently wrong if each layer serves a distinct purpose, yet it demands **a single traffic policy map** and clear failure policies. Enabling everything at once makes it hard to tell which layer returned 429/503.
 
-### 35.2. Tách rollout visibility và enforcement
+### 35.2. Separate Visibility Rollout from Enforcement
 
-Trước tiên bật tracing/metrics (nếu feature hỗ trợ) để đo baseline; sau đó triển khai policy không phá hành vi business; cuối cùng mới áp rate limit/circuit breaker ở canary. Khi lỗi, disable policy hoặc agent có kiểm soát thay vì hủy cả release ứng dụng.
+First enable tracing/metrics (where supported) to capture baselines; next deploy non-disruptive policies; finally apply rate limits/circuit breakers in canary. On issues, disable the policy or agent cleanly rather than rolling back the entire application release.
 
-## 36. Migrate gateway từ Spring Cloud Gateway tự host
+## 36. Migrating from Self-Hosted Spring Cloud Gateway
 
-Một đội có custom Spring Cloud Gateway với các filters Java:
+A team has a custom Spring Cloud Gateway with Java filters:
 
 ```text
 AuthenticationFilter
@@ -1298,38 +1299,38 @@ BodyTransformFilter
 CustomAuditFilter
 ```
 
-Chuyển sang MSE Cloud-native Gateway không chỉ là copy routes:
+Moving to MSE Cloud-native Gateway involves more than copying routes:
 
-- Kiểm tra từng filter có equivalent product feature/plugin không.
-- Xác định custom code phải giữ ở Function Compute/adapter/sidecar hay app.
-- Test rewrite path, strip prefix, HTTP header propagation, cookies, CORS và WebSocket/gRPC nếu có.
-- Test authentication/authorization, JWT issuer, key rotation và bypass paths.
-- Test upstream discovery integration Nacos vs K8s services.
-- Benchmark p95/p99, payload size, request body handling và long-lived connections.
-- Chạy shadow/canary traffic khi an toàn, không nhân đôi non-idempotent POST.
-- Có DNS/edge rollback và certificate management strategy.
-- Audit/firewall/security group boundaries không bị mở rộng ngoài ý muốn.
+- Check whether each filter has an equivalent product feature/plugin.
+- Decide whether custom code must live in Function Compute/adapters/sidecars or apps.
+- Test path rewrites, prefix stripping, HTTP header propagation, cookies, CORS, and WebSocket/gRPC if used.
+- Test authentication/authorization, JWT issuers, key rotation, and bypass paths.
+- Test upstream discovery integration (Nacos vs. K8s services).
+- Benchmark p95/p99, payload sizes, request body handling, and long-lived connections.
+- Run shadow/canary traffic safely without duplicating non-idempotent POSTs.
+- Prepare DNS/edge rollback and certificate management strategies.
+- Audit firewall/security group boundaries so they do not widen unintentionally.
 
-### 36.1. Shadow traffic không được tạo side effect
+### 36.1. Shadow Traffic Must Not Cause Side Effects
 
-Nếu một request `POST /payment/charge` được gửi song song tới gateway mới dưới dạng shadow, backend có thể charge lần hai. Chỉ shadow **read-only/idempotent** hoặc dùng test stub, không mirror tất cả production writes. Nếu gateway cung cấp traffic mirroring feature, xác minh semantics chính xác trước khi sử dụng.
+If `POST /payment/charge` is shadowed to the new gateway in parallel, the backend could charge twice. Only shadow **read-only/idempotent** requests or use test stubs; never mirror all production writes. If the gateway offers traffic mirroring, verify its exact semantics before enabling.
 
-## 37. CI/CD và Infrastructure as Code cho MSE
+## 37. CI/CD and Infrastructure as Code for MSE
 
-Các phần có thể quản lý bằng Terraform/ROS/API/CLI **nếu được product/provider version hỗ trợ**:
+Components manageable via Terraform/ROS/API/CLI **where supported by product/provider versions**:
 
-- Registry/config managed instance.
-- Namespace và group conventions.
+- Managed registry/config instances.
+- Namespace and group conventions.
 - Gateway routes/targets/certificates.
 - Governance policies/rules.
 - RAM grants, VPC/security group rules.
 - Monitoring alarms/dashboards.
-- App environment variables với endpoint/namespace IDs.
+- App environment variables holding endpoint/namespace IDs.
 
-### 37.1. Mẫu manifest nội bộ
+### 37.1. Internal Manifest Template
 
 ```yaml
-# MÔ HÌNH THIẾT KẾ NỘI BỘ, KHÔNG PHẢI TERRAFORM/ROS CODE.
+# INTERNAL DESIGN MODEL, NOT TERRAFORM/ROS CODE.
 environment: production
 region: <approved-region>
 platform:
@@ -1360,21 +1361,21 @@ observability:
   logs_retention: approved-policy
 ```
 
-Dùng mã provider và resource schemas được tài liệu chính thức công bố, không coi manifest trên là API payload. Có thể một loại route/policy chưa được Terraform provider hỗ trợ, khi đó cần change-managed API call có audit hoặc giữ thao tác console có review.
+Use officially documented provider code and resource schemas; do not treat the manifest above as an API payload. Some route/policy types may not yet be supported by Terraform providers, requiring change-managed audited API calls or reviewed console operations.
 
-### 37.2. Tránh cấu hình drift
+### 37.2. Preventing Configuration Drift
 
-Nếu engineers sửa gateway rule trên Console nhưng GitOps vẫn có bản cũ, lần apply sau có thể ghi đè canary production. Xác định desired state authority, readback, approval workflow và reconcile drift. Emergency changes cần commit ngược vào nguồn IaC sau incident.
+If engineers edit a gateway rule in the Console while GitOps holds the old version, the next apply may overwrite production canary settings. Establish desired-state authority, readbacks, approval workflows, and drift reconciliation. Commit emergency post-incident changes back into IaC.
 
-## 38. Chi phí: TCO của managed microservices
+## 38. Cost: TCO of Managed Microservices
 
-**Total cost of ownership (TCO)** không chỉ là phí một MSE instance.
+**Total cost of ownership (TCO)** extends well beyond one MSE instance fee.
 
-| Nhóm | Thành phần |
+| Category | Components |
 | --- | --- |
-| MSE managed registry/config | Instance/edition/capacity/usage theo billing model |
-| MSE governance | Service coverage/agent/traffic metrics/quota theo model |
-| MSE gateway | Instance/spec/QPS/traffic/cert/invocation theo model |
+| MSE managed registry/config | Instance/edition/capacity/usage per billing model |
+| MSE governance | Service coverage/agents/traffic metrics/quotas per model |
+| MSE gateway | Instance/spec/QPS/traffic/certs/invocations per model |
 | Compute | ECS, ACK nodes/pods, SAE app resources, EDAS fees |
 | Network | ALB/SLB, WAF, cross-AZ/Region transfer, egress |
 | Data | RDS/Tair/OSS and transaction/read/write operations |
@@ -1382,27 +1383,27 @@ Nếu engineers sửa gateway rule trên Console nhưng GitOps vẫn có bản c
 | Observability | ARMS/SLS/CloudMonitor/log retention/traces |
 | Reliability | Backups, test clusters, DR Region, standby capacity |
 | People | Upgrades/patching/on-call/incident support |
-| Opportunity | Developer time spent on custom discovery/config |
+| Opportunity | Developer time spent building custom discovery/config |
 
-Giá, charge units, free tiers và quotas phụ thuộc Region/edition/thời điểm. **Không đưa một đơn giá Alibaba Cloud cố định** nếu chưa kiểm chứng bảng giá hiện hành.
+Prices, billing units, free tiers, and quotas depend on Region/edition/time. **Never quote a fixed Alibaba Cloud unit price** without checking current pricing tables.
 
-### 38.1. Sai lầm “managed luôn đắt hơn”
+### 38.1. Myth: "Managed Is Always More Expensive"
 
-Self-host Nacos trên 3 ECS có thể có bill compute nhỏ nhưng phải tính:
+Self-hosting Nacos on 3 ECS instances may show a small compute bill, yet must factor in:
 
 - Distributed configuration database backend.
-- Backup/restore tests.
-- Upgrades/CVEs và compatibility testing.
-- On-call 24/7 và thời gian phục hồi.
+- Backup/restore testing.
+- Upgrades/CVEs and compatibility testing.
+- 24/7 on-call and recovery time.
 - Networking/SLB/TLS/cert rotation.
-- Capacity overhead để chịu Zone outage.
-- Mức rủi ro outage và chi phí downtime.
+- Headroom capacity to survive a Zone outage.
+- Outage risk and downtime cost.
 
-Nếu team nhỏ nhưng SLO cao, managed có thể giảm tổng chi phí. Nếu workload có yêu cầu đặc biệt và đội platform chuyên sâu, self-hosted có thể hiệu quả hơn; cần mô hình định lượng.
+With a small team and high SLOs, managed can reduce total cost. With specialized workloads and a deep platform team, self-hosted can be more efficient; build a quantitative model.
 
-### 38.2. Sai lầm “bật mọi managed feature sẽ tiết kiệm vận hành”
+### 38.2. Myth: "Enabling Every Managed Feature Saves Operational Effort"
 
-Một hệ thống có:
+A system running:
 
 ```text
 ALB + API Gateway + MSE Gateway
@@ -1411,32 +1412,32 @@ ACK + SAE parallel deployments
 ARMS + SLS + self-host observability
 ```
 
-có thể bị **trùng lớp chức năng, tính phí và ownership**. Chỉ giữ các lớp có trách nhiệm rõ, tránh nhiều consoles cùng điều khiển retry/canary/rate limits.
+suffers from **overlapping features, double billing, and blurred ownership**. Keep only layers with distinct responsibilities and avoid multiple consoles controlling retries/canary/rate limits.
 
-## 39. Ví dụ TCO minh họa
+## 39. Illustrative TCO Example
 
-Giả sử hai phương án cho một nhóm 20 Spring Boot services. Giá dưới đây là **đơn vị giả định để thực hành**, không phải bảng giá Alibaba Cloud:
+Consider two options for a group of 20 Spring Boot services. Figures below are **hypothetical practice units**, not Alibaba Cloud pricing:
 
-| Khoản | Self-hosted Nacos | Managed MSE |
+| Item | Self-hosted Nacos | Managed MSE |
 | --- | ---: | ---: |
-| Compute + storage registry / managed registry | 100 units/tháng | 180 units/tháng |
-| Networking/backup/logs liên quan | 40 | 25 |
-| Engineering/on-call ước tính | 160 | 70 |
-| Tổng phân bổ | 300 | 275 |
+| Compute + registry storage / managed registry | 100 units/month | 180 units/month |
+| Related networking/backups/logs | 40 | 25 |
+| Estimated engineering/on-call | 160 | 70 |
+| Total allocated | 300 | 275 |
 
-Dưới giả định này, managed có thể thấp hơn **25 units/tháng** dù phí tài nguyên registry lớn hơn. Nhưng số liệu chưa phản ánh rủi ro outage, lock-in và các chức năng gateway/governance cần cộng riêng. Nếu team có khả năng tự động hóa rất tốt và workload ổn định, mô hình có thể đảo ngược.
+Under these assumptions, managed comes out **25 units/month** lower despite higher registry resource fees. Still, these numbers exclude outage risk, lock-in, and optional gateway/governance features priced separately. With strong team automation and steady workloads, the model could invert.
 
-### 39.1. Phân bổ chi phí đúng
+### 39.1. Proper Cost Allocation
 
-- MSE shared instance không nên phân bổ toàn bộ tiền cho mọi service riêng rồi cộng thêm một lần.
-- Gateway shared cost phân bổ theo request/throughput/owner hoặc policy minh bạch.
-- Logging/tracing high-cardinality do một team có thể làm chi phí tăng đáng kể.
-- Cost per successful request nên tính cả retries/failed traffic khi phân tích efficiency.
-- Control plane outages có tác động đến availability, cần đo cost của incident.
+- Do not bill the full cost of a shared MSE instance separately to every service and double-count it.
+- Allocate shared gateway costs transparently by requests/throughput/owner or policy.
+- High-cardinality logging/tracing from one team can inflate costs substantially.
+- Cost per successful request should include retries/failed traffic when analyzing efficiency.
+- Control-plane outages affect availability; factor incident cost into evaluations.
 
-## 40. Production sizing exercise
+## 40. Production Sizing Exercise
 
-Một môi trường giả:
+A hypothetical environment:
 
 ```text
 Services:                     40
@@ -1448,7 +1449,7 @@ Concurrent config watchers:  500+
 Target availability:         business-approved SLO
 ```
 
-Tính:
+Calculate:
 
 ```text
 Average registered instances = 40 × 6  = 240
@@ -1456,151 +1457,151 @@ Peak registered instances    = 40 × 20 = 800
 Aggregate service RPS        = 40 × 120 = 4,800
 ```
 
-**4.800 aggregate service RPS** không bằng 4.800 gateway RPS vì một external request có thể tạo nhiều internal calls. Đồng thời peak external gateway RPS 5.000 là một dimension khác; không dùng trung bình aggregate RPS để chọn gateway SKU.
+**4,800 aggregate service RPS** does not equal 4,800 gateway RPS because one external request can fan out into multiple internal calls. Likewise, peak external gateway RPS of 5,000 is a separate dimension; never use average aggregate RPS to pick a gateway SKU.
 
-### 40.1. Sizing checklist
+### 40.1. Sizing Checklist
 
-1. Nacos engine capacity/instance count, watchers và update rates.
+1. Nacos engine capacity/instance counts, watchers, and update rates.
 2. API ingress p95, RPS, request bytes, concurrent connections.
-3. Service-to-service calls fan-out và retry amplification.
-4. Gateway/TLS overhead, WAF/ALB layer.
+3. Service-to-service call fan-out and retry amplification.
+4. Gateway/TLS overhead and WAF/ALB layers.
 5. JVM heap/GC/agent instrumentation overhead.
-6. Autoscale startup registration storm.
-7. Quota của MSE edition và VPC/network.
+6. Autoscale startup registration storms.
+7. MSE edition quotas and VPC/networking limits.
 8. Cross-AZ/Region target reachability.
-9. Cost headroom, peak campaign/holiday load và DR.
-10. Benchmark trên architecture thật với SLO, không chỉ test `/health`.
+9. Cost headroom, campaign/holiday peak loads, and DR.
+10. Benchmark on the real architecture against SLOs, not just `/health`.
 
-## 41. Migration checklist trước khi chuyển sang managed MSE
+## 41. Pre-Migration Checklist for Managed MSE
 
 - [ ] Inventory Nacos/Eureka/K8s discovery clients/versions.
 - [ ] Confirm product/edition/Region/engine compatibility.
-- [ ] Record service names, groups, namespaces, Data IDs.
-- [ ] Export và checksum configs, đánh dấu secrets để không copy bừa.
-- [ ] Map namespace display names tới namespace IDs mới.
+- [ ] Record service names, groups, namespaces, and Data IDs.
+- [ ] Export and checksum configs, flagging secrets so they are not copied carelessly.
+- [ ] Map namespace display names to new namespace IDs.
 - [ ] Verify VPC routing/private endpoint reachability.
-- [ ] Set up least-privilege RAM/Nacos auth/ACL.
+- [ ] Set up least-privilege RAM/Nacos auth/ACLs.
 - [ ] Test staging service registration/unregistration and discovery.
 - [ ] Test canary app startup/config refresh behavior.
-- [ ] Test old/new discovery overlap và split-brain prevention.
-- [ ] Test cross-service calls qua Feign/Dubbo/Gateway.
-- [ ] Test gateway routes/headers/auth và non-idempotent POST safety.
-- [ ] Test governance agent/JDK compatibility nếu áp dụng.
-- [ ] Measure p95, 5xx, registration latency và cache staleness.
-- [ ] Configure CloudMonitor/ARMS/SLS ownership và alerting.
-- [ ] Verify backup/restore or provider recovery plan, RPO/RTO assumptions.
-- [ ] Canary production rollout, giữ known-good config và client switchback.
-- [ ] Retire old registry chỉ sau stabilization, audit và freeze plan.
-- [ ] Cleanup không xóa config/service resources còn được dùng.
+- [ ] Test old/new discovery overlap and split-brain prevention.
+- [ ] Test cross-service calls over Feign/Dubbo/Gateway.
+- [ ] Test gateway routes/headers/auth and non-idempotent POST safety.
+- [ ] Test governance agent/JDK compatibility if applicable.
+- [ ] Measure p95, 5xx, registration latency, and cache staleness.
+- [ ] Configure CloudMonitor/ARMS/SLS ownership and alerting.
+- [ ] Verify backup/restore or provider recovery plans and RPO/RTO assumptions.
+- [ ] Canary production rollout, keeping known-good configs and client switchback ready.
+- [ ] Retire old registry only after stabilization, audits, and freeze windows.
+- [ ] Clean up without deleting configs/service resources still in use.
 
-## 42. Runbook: service không được đăng ký trong Nacos
+## 42. Runbook: Service Fails to Register in Nacos
 
-**Triệu chứng:** `order-service` trả `No instances available for inventory-service`.
+**Symptom:** `order-service` returns `No instances available for inventory-service`.
 
-### 42.1. Kiểm tra ban đầu
+### 42.1. Initial Checks
 
-1. Xác nhận `spring.application.name` và service name caller yêu cầu.
-2. So registry namespace ID, group, service name và cluster metadata.
-3. Kiểm tra Nacos endpoint/Region/VPC/port/TLS/auth.
-4. Xem app startup logs và registration exception, không log credential.
-5. Kiểm tra instance readiness, heartbeat và trạng thái healthy.
-6. Xác minh caller có quyền subscribe/discover.
-7. Kiểm tra traffic policy có filter hết instances (canary tag mismatch) không.
-8. Xem số instances theo Zone và thời điểm rollout.
+1. Verify `spring.application.name` and the service name requested by the caller.
+2. Compare registry namespace ID, group, service name, and cluster metadata.
+3. Check Nacos endpoint/Region/VPC/port/TLS/auth.
+4. Inspect app startup logs and registration exceptions without logging credentials.
+5. Check instance readiness, heartbeat, and healthy status.
+6. Verify the caller has permission to subscribe/discover.
+7. Check whether traffic policies filter out all instances (canary tag mismatch).
+8. Check instance counts per Zone and rollout timing.
 
-### 42.2. Sửa đúng nguyên nhân
+### 42.2. Root-Cause Remediation
 
-- Nếu namespace/group sai: sửa config đã được duyệt, restart/refresh theo cần thiết.
-- Nếu app không register: kiểm tra client version, auth, network, startup.
-- Nếu registry healthy nhưng instance unreachable: kiểm tra IP/port/security groups/readiness.
-- Nếu MSE control plane outage: dùng client cached endpoints theo policy, hạn chế autoscaling/rollout đến khi phục hồi.
-- Nếu canary rule quá chặt: disable policy theo change runbook thay vì mở toàn bộ traffic ngoài ý muốn.
+- If namespace/group is wrong: fix approved config and restart/refresh as needed.
+- If the app fails to register: check client version, auth, network, and startup.
+- If registry shows healthy yet instances are unreachable: check IP/port/security groups/readiness.
+- If MSE control plane has an outage: rely on client cached endpoints per policy and pause autoscaling/rollouts until recovered.
+- If a canary rule is too strict: disable the policy per change runbook instead of exposing all traffic unintentionally.
 
-### 42.3. Xác nhận phục hồi
+### 42.3. Confirming Recovery
 
-Không chỉ đợi Nacos Console hiển thị instance. Gửi request synthetic qua **caller thật**, kiểm tra HTTP response, business result, latency và lỗi. Lưu incident timeline và test regression.
+Do not just wait for the MSE Console to show the instance. Send synthetic requests through **an actual caller**, verifying HTTP responses, business results, latency, and errors. Record the incident timeline and add regression tests.
 
-## 43. Runbook: cấu hình tập trung gây lỗi đồng loạt
+## 43. Runbook: Centralized Config Causes Widespread Failures
 
-Ví dụ config `payment.timeout-ms=50` bị publish nhầm production, làm p95/5xx tăng.
+For example, `payment.timeout-ms=50` is accidentally published to production, spiking p95/5xx.
 
-1. Xác định Data ID/group/namespace/version và change actor.
-2. So bản mới với last-known-good, lấy audit/hash.
-3. Xác định services/instances đã nhận update.
-4. Nếu có thể, rollback config revision qua cơ chế Nacos/MSE được hỗ trợ.
-5. Nếu config chỉ hiệu lực tại startup, rolling restart có kiểm soát; không nghĩ rollback config đủ.
-6. Kiểm tra downstream (RDS, payment provider) và retry storm.
-7. Pause automation tiếp tục publish config sai.
-8. Kiểm tra canary/prod cả old/new code compatibility.
-9. Xác nhận p95, 5xx và business success trở về baseline.
-10. Ghi postmortem và thêm validation/min/max constraints.
+1. Identify Data ID/group/namespace/version and the change actor.
+2. Diff the new revision against last-known-good and capture audit/hash.
+3. Identify which services/instances received the update.
+4. Where supported, roll back the config revision via Nacos/MSE mechanisms.
+5. If the config only takes effect at startup, run a controlled rolling restart; do not assume config rollback alone suffices.
+6. Inspect downstream systems (RDS, payment providers) and retry storms.
+7. Pause automation that might re-publish the bad config.
+8. Check old/new code compatibility across canary and prod.
+9. Confirm p95, 5xx, and business success rates return to baseline.
+10. Write a postmortem and add schema validation/min/max constraints.
 
-**Bài học:** Config center giúp phát hành nhanh nhưng cũng tăng blast radius của cấu hình sai. Managed service không thể biết giá trị `payment.timeout-ms` nào đúng theo nghiệp vụ.
+**Lesson:** A config center speeds up releases while widening the blast radius of bad configs. A managed service cannot know what `payment.timeout-ms` value is valid for your business.
 
-## 44. Runbook: canary routing hoặc gateway policy gây sự cố
+## 44. Runbook: Canary Routing or Gateway Policy Causes Incident
 
-### 44.1. Phân loại
+### 44.1. Triage
 
-- Gateway trả 404: route/path rewrite không match.
-- Gateway trả 401/403: auth policy/credential/token audience mismatch.
-- Gateway trả 429: rate limit ngoài dự kiến.
-- Gateway trả 502/503: backend instance unreachable/unhealthy.
-- Chỉ canary lỗi: version/metadata/DB compatibility.
-- Request flow lệch canary: tags/context propagation bị mất.
-- Có vòng redirect/rewrite: routes conflict.
+- Gateway returns 404: route/path rewrite mismatch.
+- Gateway returns 401/403: auth policy/credential/token audience mismatch.
+- Gateway returns 429: unexpected rate limiting.
+- Gateway returns 502/503: backend instance unreachable/unhealthy.
+- Only canary fails: version/metadata/DB compatibility issue.
+- Request flow leaks out of canary: tag/context propagation lost.
+- Redirect/rewrite loop: conflicting routes.
 
-### 44.2. Khôi phục
+### 44.2. Recovery
 
-1. Ghi route/rule/policy version, change ID, affected cohort và timestamp.
-2. So stable/canary p95/5xx và customer impact.
-3. Nếu SLO breach, disable/rollback rule gây lỗi theo approved controls.
-4. Kiểm tra gateway config convergence và upstream health.
-5. Không mở public bypass path trong lúc sửa lỗi.
-6. Kiểm tra tenant authorization còn enforce sau rollback.
-7. Kiểm tra requests non-idempotent không bị retry/mirror nhiều lần.
-8. Ghi root cause và regression tests cho route/headers/policy.
+1. Record route/rule/policy version, change ID, affected cohort, and timestamp.
+2. Compare stable vs. canary p95/5xx and customer impact.
+3. On SLO breach, disable/roll back the offending rule via approved controls.
+4. Check gateway config convergence and upstream health.
+5. Never open a public bypass path while troubleshooting.
+6. Verify tenant authorization remains enforced after rollback.
+7. Confirm non-idempotent requests were not retried/mirrored multiple times.
+8. Document root cause and add regression tests for routes/headers/policies.
 
-## 45. Runbook: MSE endpoint hoặc Zone gặp sự cố
+## 45. Runbook: MSE Endpoint or Zone Outage
 
-### 45.1. Triệu chứng
+### 45.1. Symptoms
 
-- Nacos clients reconnect liên tục, registrations biến mất/không cập nhật.
+- Nacos clients reconnect repeatedly; registrations vanish or fail to update.
 - Config fetch/watch timeouts.
-- Gateway upstream service resolution lỗi.
-- Nhiều services cùng gặp 5xx nhưng RDS vẫn khỏe.
-- Auth/token hoặc DNS failure có thể trông giống outage endpoint.
+- Gateway upstream service resolution errors.
+- Multiple services return 5xx while RDS remains healthy.
+- Auth/token or DNS failures can mimic an endpoint outage.
 
-### 45.2. Phân tích
+### 45.2. Analysis
 
-1. Xem status/metrics sự cố dịch vụ theo Region/endpoint nếu có.
-2. Kiểm tra network/DNS/VPC routing/SG và credentials trước khi quy kết provider.
-3. Xem client cached instances/config behavior theo SDK.
-4. Xác định ứng dụng hiện đang chạy có usable last-known-good state không.
-5. Tạm hoãn rollout/scale operations làm tăng registration storm khi hợp lý.
-6. Đảm bảo không chuyển toàn bộ traffic vào một Zone hỏng.
-7. Escalate theo hỗ trợ của cloud provider và on-call nội bộ.
-8. Theo dõi business SLO, không chỉ console health.
+1. Check service status/incident metrics by Region/endpoint if available.
+2. Verify network/DNS/VPC routing/SGs and credentials before blaming the provider.
+3. Check client cached instance/config behavior per SDK.
+4. Determine whether running apps retain a usable last-known-good state.
+5. Pause rollouts/scaling operations that worsen registration storms where sensible.
+6. Ensure traffic is not shifted entirely into a degraded Zone.
+7. Escalate via cloud provider support and internal on-call.
+8. Monitor business SLOs, not just console health indicators.
 
-### 45.3. Phục hồi và review
+### 45.3. Recovery and Review
 
-Sau khi dịch vụ phục hồi, kiểm tra:
+After service restoration, check:
 
-- Registry instance count/health và group/namespace.
+- Registry instance counts/health and groups/namespaces.
 - Config revision convergence.
-- Applications bootstrap failures và pods cần restart.
-- Gateway routes/upstream target health.
-- Canary policies còn đúng.
-- Traces/metrics, retries và business data consistency.
+- Application bootstrap failures and pods needing restarts.
+- Gateway routes and upstream target health.
+- Canary policies remain intact.
+- Traces/metrics, retries, and business data consistency.
 
-**Không mặc định “chuyển sang Region khác”** là một click. Phải có MSE resources/configs/credentials/namespaces ở DR Region, kết nối giữa app/DB và quy trình failover/reconciliation.
+**Do not assume "failing over to another Region" is one click.** You need MSE resources/configs/credentials/namespaces in the DR Region, app/DB connectivity, and tested failover/reconciliation procedures.
 
-## 46. DR và multi-Region cho microservices control plane
+## 46. DR and Multi-Region for the Microservices Control Plane
 
-Các thành phần cần phục hồi độc lập:
+Components requiring independent recovery:
 
-| Thành phần | Cần có trong DR plan |
+| Component | Required in DR Plan |
 | --- | --- |
-| Managed Nacos | Namespace/group/Data ID backups, service registration lifecycle, endpoint |
+| Managed Nacos | Namespace/group/Data ID backups, service registration lifecycle, endpoints |
 | Gateway | Routes/targets/auth/certs, private/public addresses |
 | Governance | Canary/rate/circuit policies, agent compatibility |
 | Applications | Images/JARs, Helm/manifests, runtime configs |
@@ -1611,24 +1612,24 @@ Các thành phần cần phục hồi độc lập:
 | Network | VPC/VSwitch, SG, DNS/ALB, cross-Region routes |
 | Observability | Logs/metrics, alerting/on-call, audit retention |
 
-### 46.1. RPO/RTO không chỉ của registry
+### 46.1. RPO/RTO Apply Beyond the Registry Alone
 
-Microservices có thể khởi động trong 5 phút nhưng RDS chưa restore, payment state chưa reconcile hoặc MQ mất một khoảng event; toàn dịch vụ vẫn không đáp ứng RTO nghiệp vụ. Đặt RPO/RTO theo **end-to-end business workflow** và diễn tập với data state thật trên môi trường test.
+Microservices may start within 5 minutes, yet if RDS is not restored, payment states are unreconciled, or MQ missed events, the business still misses its RTO. Set RPO/RTO around **end-to-end business workflows** and drill with realistic data states in test environments.
 
-### 46.2. Split-brain hai Region
+### 46.2. Two-Region Split-Brain
 
-Nếu cả Region A và B cùng nhận writes nhưng không có distributed data consistency đã thiết kế, hai hệ thống có thể xử lý cùng order/transaction khác nhau. Nacos MSE Region A và B không tự đồng bộ dữ liệu nghiệp vụ RDS. Kiểm soát write ownership, idempotency và logical cutover checkpoint.
+If both Region A and Region B accept writes without designed distributed data consistency, the two systems can process the same order/transaction differently. MSE Nacos in Region A and Region B do not automatically synchronize RDS business data. Control write ownership, idempotency, and logical cutover checkpoints.
 
-### 46.3. Tập DR không làm lộ dữ liệu
+### 46.3. DR Drills Without Exposing Data
 
-Dùng synthetic/masked data, IAM chính xác, mã hóa backup, không export config chứa secrets sang Region khác trái policy. Dọn resources sau drill và tính chi phí DR vào TCO.
+Use synthetic/masked data, accurate IAM, encrypted backups, and never export secret-bearing configs across Regions in violation of policy. Clean up resources after drills and include DR costs in TCO.
 
-## 47. SLO của managed microservices
+## 47. Managed Microservices SLOs
 
-SLO đề xuất theo business context:
+Sample SLOs by business context:
 
 ```yaml
-# SLO NỘI BỘ MINH HỌA, KHÔNG PHẢI API MSE.
+# ILLUSTRATIVE INTERNAL SLO, NOT AN MSE API.
 service: commerce-order-api
 business_slo:
   order_create_success_ratio: 0.999
@@ -1647,54 +1648,54 @@ incident:
   rpo_minutes: approved-by-business
 ```
 
-Các con số chỉ là **mục tiêu giả lập** cho bài học. Chỉ ghi SLO khi có cách đo, sample window, business calendar, exclusion policy và owner.
+These numbers are **hypothetical lesson targets**. Only adopt an SLO when measurement methods, sample windows, business calendars, exclusion policies, and owners are defined.
 
-### 47.1. SLO theo user experience
+### 47.1. User-Experience-Driven SLOs
 
-Nếu registry healthy 100% mà gateway có 5xx 3%, người dùng vẫn lỗi. Ngược lại registry tạm mất 1 phút nhưng clients dùng cached endpoints và business requests đều thành công, user-facing availability không nhất thiết giảm cùng tỷ lệ. Đo **cả component health và business SLI**, không thay cái này bằng cái kia.
+If the registry is 100% healthy while the gateway throws 3% 5xx, users still see errors. Conversely, if the registry drops for 1 minute while clients use cached endpoints and business requests succeed, user-facing availability does not necessarily drop at the same rate. Measure **both component health and business SLIs**—never substitute one for the other.
 
-### 47.2. Error budget và change management
+### 47.2. Error Budgets and Change Management
 
-Khi business SLO 99,9% và các lần config release gần đây gây nhiều lỗi, ưu tiên giảm change risk, bổ sung rollout gates, test backup/restore và xử lý duplicated policies trước khi tiếp tục thêm features mới. Managed MSE là một công cụ; không thay kỷ luật SRE.
+When the business SLO is 99.9% and recent config releases caused incidents, prioritize reducing change risk, adding rollout gates, testing backup/restore, and resolving duplicate policies before shipping new features. Managed MSE is a tool; it does not replace SRE discipline.
 
-## 48. Anti-patterns thường gặp
+## 48. Common Anti-Patterns
 
-| Anti-pattern | Vì sao sai | Hướng thay |
+| Anti-pattern | Why It Fails | Better Alternative |
 | --- | --- | --- |
-| Hardcode service IP | Không theo autoscaling/failover | Logical discovery + proper network |
-| Dùng Nacos namespace như auth boundary | Không tự enforce quyền | RAM/Nacos ACL/VPC |
-| Lưu secrets plaintext trong Nacos config | Rò thông tin qua logs/console | Secret Manager/KMS + rotation |
-| Mỗi request query Nacos | Thêm latency/control-plane load | Client subscription/cache đúng SDK |
-| Bật mọi governance agents | Overhead/retry conflict | Layer ownership và compatibility |
-| Gateway làm toàn bộ authorization | BOLA/IDOR vẫn tồn tại | App domain authorization |
-| Dual discovery không có migration plan | Split-brain/0 instances | Dependency-aware cutover |
-| Config refresh mặc định an toàn | Runtime pool/config có lifecycle riêng | Typed config + canary/rollback |
-| Canary theo header user tự sửa | Bypass cohort/policy | Trusted header/identity |
-| Retry POST ReserveInventory vô hạn | Duplicate effects | Idempotency + retry budget |
-| Scaling pods khi RDS bottleneck | Tăng connections/IO overload | Protect backend + sizing |
-| MSE trả healthy = business healthy | Registry không đo DB/payment truth | End-to-end SLO |
-| Managed means no DR | Provider outage/network/auth vẫn có | DR plans + drills |
-| Chọn theo SKU rẻ nhất | Bỏ ops/availability/on-call | TCO + SLA + compatibility |
-| Dùng MSE như event broker | Registry/config không phải queue | RocketMQ/EventBridge/SMQ |
+| Hardcoding service IPs | Breaks on autoscaling/failover | Logical discovery + proper networking |
+| Using Nacos namespace as an auth boundary | Does not enforce access control alone | RAM/Nacos ACLs/VPC |
+| Storing plaintext secrets in Nacos config | Leaks via logs/console | Secret Manager/KMS + rotation |
+| Querying Nacos on every request | Adds latency/control-plane load | SDK client subscriptions/caching |
+| Enabling every governance agent | Overhead/retry conflicts | Clear layer ownership and compatibility |
+| Putting all authorization in the gateway | BOLA/IDOR vulnerabilities remain | In-app domain authorization |
+| Dual discovery without a migration plan | Split-brain/0 instances | Dependency-aware cutover |
+| Assuming config refresh is always safe | Pools/configs have distinct lifecycles | Typed config + canary/rollback |
+| Canary by client-editable headers | Policy/cohort bypass | Trusted headers/identities |
+| Unlimited retries on POST ReserveInventory | Duplicate side effects | Idempotency + retry budgets |
+| Scaling pods when RDS is the bottleneck | Increases connection/IO overload | Protect backend + proper sizing |
+| Treating MSE healthy = business healthy | Registry does not verify DB/payment truth | End-to-end SLOs |
+| Assuming managed means no DR | Provider/network/auth outages still occur | DR plans + drills |
+| Picking the cheapest SKU blindly | Ignores ops/availability/on-call | TCO + SLA + compatibility |
+| Using MSE as an event broker | Registry/config is not a queue | RocketMQ/EventBridge/SMQ |
 
-## 49. Lab 1 — Managed Nacos registry cho hai Spring Boot services
+## 49. Lab 1 — Managed Nacos Registry for Two Spring Boot Services
 
-**Môi trường:** Alibaba Cloud account/Region được cấp phép, MSE Nacos lab/test instance theo edition supported, ECS/ACK/SAE hoặc máy ảo lab có network vào endpoint; **không dùng production instance hoặc credentials thật trong bài**.
+**Environment:** authorized Alibaba Cloud account/Region, lab/test MSE Nacos instance on a supported edition, ECS/ACK/SAE or lab VM with network reachability to the endpoint; **never use production instances or real credentials in this lab**.
 
-### 49.1. Chuẩn bị
+### 49.1. Preparation
 
-1. Chọn một Spring Boot/Spring Cloud/SCA release train tương thích và JDK theo official matrix.
-2. Tạo MSE registry/config instance trong môi trường test.
-3. Tạo namespace test, client identity/ACL và VPC connectivity.
-4. Tạo `inventory-service` có endpoint read-only `/internal/inventory/ping`.
-5. Tạo `order-service` có Feign/DiscoveryClient gọi `inventory-service`.
-6. Thêm Nacos Discovery starter đúng BOM và cấu hình endpoint/namespace từ env variables.
-7. Deploy inventory hai replicas có metadata phân biệt.
-8. Verify Nacos Console/service list và caller resolution.
-9. Scale inventory xuống một replica, xác nhận traffic drain/update discovery.
-10. Test client retry/backoff và startup khi registry tạm không reachable trong test adapter.
+1. Choose a compatible Spring Boot/Spring Cloud/SCA release train and JDK from the official matrix.
+2. Create an MSE registry/config instance in the test environment.
+3. Create a test namespace, client identity/ACL, and VPC connectivity.
+4. Create `inventory-service` with a read-only `/internal/inventory/ping` endpoint.
+5. Create `order-service` with Feign/DiscoveryClient calling `inventory-service`.
+6. Add the BOM-aligned Nacos Discovery starter and configure endpoint/namespace via env variables.
+7. Deploy two `inventory` replicas with distinct metadata.
+8. Verify Nacos Console/service list and caller resolution.
+9. Scale `inventory` down to one replica and confirm traffic drain/discovery updates.
+10. Test client retry/backoff and startup when the registry is temporarily unreachable in a test adapter.
 
-### 49.2. Java controller minh họa
+### 49.2. Illustrative Java Controller
 
 ```java
 import java.util.Map;
@@ -1712,25 +1713,25 @@ public class InventoryPingController {
 }
 ```
 
-`/ping` chỉ chứng minh web endpoint phản hồi; để đo business readiness, cần kiểm tra domain/DB dependencies theo policy. Không expose endpoint internal ra Internet không có auth.
+`/ping` only proves the web endpoint responds; measuring business readiness requires checking domain/DB dependencies per policy. Never expose internal endpoints to the Internet without authentication.
 
-### 49.3. Kiểm tra kết quả
+### 49.3. Result Verification
 
-- `order-service` gọi inventory bằng logical name, không cần hardcode IP.
-- Cả hai replicas inventory xuất hiện đúng registry namespace/group.
-- Sau scale-in, caller không gọi instance đã không còn phục vụ sau thời gian convergence hợp lý.
-- Khi Nacos unavailable, behavior startup/cached discovery được ghi lại và không bypass security.
-- RAM/Nacos identity chỉ được quyền theo scope.
-- Chi phí/lab resources được dọn sau test.
+- `order-service` calls inventory by logical name without hardcoding IPs.
+- Both inventory replicas appear in the right registry namespace/group.
+- After scale-in, the caller stops hitting the removed instance within a reasonable convergence window.
+- When Nacos is unavailable, startup/cached discovery behavior is documented and does not bypass security.
+- RAM/Nacos identities have scoped permissions only.
+- Paid/lab resources are cleaned up after testing.
 
-## 50. Lab 2 — Nacos configuration và rollback có kiểm soát
+## 50. Lab 2 — Nacos Configuration and Controlled Rollback
 
-**Mục tiêu:** hiểu Data ID/group/namespace và dynamic config risk.
+**Objective:** understand Data ID/group/namespace and dynamic config risks.
 
-### 50.1. Cấu hình giả
+### 50.1. Sample Configuration
 
 ```yaml
-# DỮ LIỆU CONFIG CỦA ỨNG DỤNG TEST, KHÔNG PHẢI SECRET.
+# TEST APPLICATION CONFIG DATA, NOT A SECRET.
 inventory:
   check:
     enabled: true
@@ -1739,18 +1740,18 @@ inventory:
     max-concurrent: 20
 ```
 
-1. Tạo `inventory-service.yaml` trong namespace staging/group được cho phép.
-2. App đọc config theo cơ chế SCA/version đã kiểm tra.
-3. Khởi động app và log **config revision/hash**, không in secrets.
-4. Thay `timeout-ms` từ 800 sang 500, kiểm tra refresh có thật sự có hiệu lực không.
-5. Thử giá trị không hợp lệ (âm) trên staging; validator phải chặn hoặc app fail-safe.
-6. Test rollback về version đã phê duyệt.
-7. Kiểm tra instance chạy/canary và config drift.
-8. Không sửa cùng Data ID của production.
-9. Có change record before/after và owner.
-10. Cleanup.
+1. Create `inventory-service.yaml` in an authorized staging namespace/group.
+2. Have the app load the config using the verified SCA/version mechanism.
+3. Start the app and log **config revision/hash**, never printing secrets.
+4. Change `timeout-ms` from 800 to 500 and verify whether refresh actually takes effect.
+5. Test an invalid value (negative) in staging; validation must reject it or the app must fail safely.
+6. Test rolling back to the approved version.
+7. Check running/canary instances and config drift.
+8. Never edit the production Data ID.
+9. Record before/after change logs and ownership.
+10. Clean up.
 
-### 50.2. Java typed validation (ví dụ)
+### 50.2. Java Typed Validation (Example)
 
 ```java
 import jakarta.validation.constraints.Min;
@@ -1765,280 +1766,278 @@ public record InventoryCheckProperties(
         boolean enabled) { }
 ```
 
-Ví dụ giả định Spring Boot generation hỗ trợ constructor binding cho `record` và có Bean Validation provider/`@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties`. **Việc Nacos refresh có bind lại immutable record không phụ thuộc cơ chế config refresh**, không được tự hứa live update. Test runtime theo version trước khi triển khai.
+This example assumes a Spring Boot generation supporting constructor binding on `record` and a Bean Validation provider/`@ConfigurationPropertiesScan` or `@EnableConfigurationProperties`. **Whether Nacos refresh rebinds an immutable record depends on the config refresh mechanism**—never assume live updates blindly. Test runtime behavior for your version before deploying.
 
-## 51. Lab 3 — So sánh Kubernetes Service và Nacos discovery
+## 51. Lab 3 — Comparing Kubernetes Service and Nacos Discovery
 
-**Điều kiện:** ACK lab hoặc cluster Kubernetes được phép, và MSE Nacos lab nếu cần.
+**Prerequisites:** authorized ACK lab or Kubernetes cluster, plus MSE Nacos lab if needed.
 
-1. Deploy `inventory-service` trong ACK namespace `commerce-lab`.
-2. Kiểm tra route bằng Kubernetes DNS/Service.
-3. Deploy một caller sử dụng Nacos service discovery (theo client/version).
-4. So sánh tên service, endpoint list, readiness và load balancing.
-5. Tắt một replica, đo convergence và client errors.
-6. Kiểm tra caller chạy **ngoài cluster** có thể kết nối tới endpoints Nacos trả không.
-7. Mô phỏng Nacos unreachable trong thời gian ngắn, quan sát cache behavior.
-8. Không kết luận Nacos nhanh/chậm hơn dựa một request; đo p95 và multiple trials.
-9. Lập bảng chi phí/vận hành của hai lựa chọn.
-10. Chọn kiến trúc phù hợp bối cảnh hybrid hoặc Kubernetes-only.
+1. Deploy `inventory-service` in ACK namespace `commerce-lab`.
+2. Test routing via Kubernetes DNS/Service.
+3. Deploy a caller using Nacos service discovery (per client/version).
+4. Compare service names, endpoint lists, readiness, and load balancing.
+5. Terminate one replica and measure convergence and client errors.
+6. Test whether a caller running **outside the cluster** can reach endpoints returned by Nacos.
+7. Simulate brief Nacos unreachability and observe cache behavior.
+8. Do not judge Nacos faster/slower from a single request; measure p95 across multiple trials.
+9. Tabulate cost/operational trade-offs of both options.
+10. Select the architecture fitting hybrid vs. Kubernetes-only contexts.
 
-### 51.1. Kết quả mong đợi
+### 51.1. Expected Outcomes
 
-Người học giải thích được: Kubernetes Service có thể đủ cho K8s-only service discovery, trong khi managed Nacos hữu ích khi cần discovery/config chung và Spring Cloud/Dubbo integration. Quyết định dựa trên **architecture + support + SLO**, không phải “càng nhiều middleware càng tốt”.
+Learners can explain that Kubernetes Service may suffice for K8s-only service discovery, whereas managed Nacos adds value when shared discovery/config and Spring Cloud/Dubbo integration are required. Decisions rest on **architecture + support + SLO**, not "more middleware is better."
 
-## 52. Lab 4 — Gateway routing và canary cho hai phiên bản
+## 52. Lab 4 — Gateway Routing and Two-Version Canary
 
-**Điều kiện:** MSE gateway lab/edition hỗ trợ tích hợp được chọn; nếu không, mô tả kiến trúc và thực hiện trên gateway lab khác một cách minh bạch.
+**Prerequisites:** MSE gateway lab/supported edition selected; otherwise describe the architecture and run the exercise transparently on another gateway lab.
 
-1. Deploy `order-service` v1 và v2 vào môi trường test.
-2. Tạo gateway route tới backend theo source registry được hỗ trợ.
-3. Test path/header rewrite và correct target.
-4. Chỉ bật canary cho cohort test có trusted identity hoặc signed header phù hợp.
-5. Gửi synthetic GET requests, theo dõi tỷ lệ đi tới v1/v2.
-6. Gửi requests POST chỉ khi có business idempotency/test stub.
-7. Tạo lỗi canary có chủ đích và kiểm tra rollback route.
-8. Test 401/403/429/5xx và xác định lớp policy gây lỗi.
-9. Bảo đảm v2 và v1 cùng tương thích RDS schema trong overlap window.
-10. Cleanup gateway rules/test endpoints và certs không còn dùng.
+1. Deploy `order-service` v1 and v2 into the test environment.
+2. Create gateway routes to backends using a supported registry source.
+3. Test path/header rewrites and target resolution.
+4. Enable canary only for a test cohort carrying a trusted identity or properly signed header.
+5. Send synthetic GET requests and track v1/v2 distribution ratios.
+6. Send POST requests only with business idempotency/test stubs.
+7. Inject a controlled canary fault and verify route rollback.
+8. Test 401/403/429/5xx responses and pinpoint which policy layer triggered each.
+9. Ensure v2 and v1 remain RDS schema-compatible throughout the overlap window.
+10. Clean up unused gateway rules, test endpoints, and certs.
 
-### 52.1. Ma trận kiểm thử
+### 52.1. Test Matrix
 
-| Request | Kỳ vọng |
+| Request | Expected Behavior |
 | --- | --- |
-| GET /api/orders/test-id stable cohort | Đi v1 theo policy |
-| GET /api/orders/test-id canary cohort | Đi v2 theo policy |
-| Missing/invalid token | Reject nếu route yêu cầu auth |
-| Canary header không đáng tin | Không cho bypass policy |
-| v2 unhealthy | Fallback/rollback theo approved route |
-| New app schema không tương thích | Phát hiện trước khi tăng traffic |
-| API timeout | Đúng error code và không retry write mù |
+| GET `/api/orders/test-id` stable cohort | Routed to v1 per policy |
+| GET `/api/orders/test-id` canary cohort | Routed to v2 per policy |
+| Missing/invalid token | Rejected if route requires auth |
+| Untrusted canary header | Cannot bypass policy |
+| v2 unhealthy | Fallback/rollback per approved route |
+| Incompatible new app schema | Caught before traffic ramp |
+| API timeout | Proper error code and no blind write retries |
 
-## 53. Lab 5 — MSE Governance: rate limit, circuit breaker và hiệu quả
+## 53. Lab 5 — MSE Governance: Rate Limit, Circuit Breaker, and Effectiveness
 
-**Điều kiện:** governance feature/agent phù hợp Spring Cloud version và environment lab, có quyền tạo rule được phê duyệt.
+**Prerequisites:** governance feature/agent matching Spring Cloud version and lab environment, with approved permissions to create rules.
 
-1. Đo baseline inventory API p95/5xx tại traffic thấp.
-2. Bật agent/instrumentation theo tài liệu product nếu có.
-3. Kiểm tra Java startup/heap/tracing overhead.
-4. Chỉ áp một rule rate limit có giá trị nhỏ trong lab.
-5. Gửi synthetic burst, kiểm tra allowed/rejected counts.
-6. Kiểm tra rejected requests có HTTP/business semantics rõ.
-7. Mô phỏng dependency timeout, thử circuit breaker nếu feature supported.
-8. Đảm bảo không retry non-idempotent reserve không có key.
-9. Disable rule, chứng minh service trở lại baseline.
-10. Ghi lại overhead và sự khác biệt giữa edge limiting vs service-level limiting.
+1. Measure baseline inventory API p95/5xx at low traffic.
+2. Enable agent/instrumentation per product docs if available.
+3. Inspect Java startup/heap/tracing overhead.
+4. Apply a single low-threshold rate limit rule in the lab.
+5. Send synthetic bursts and verify allowed/rejected counts.
+6. Confirm rejected requests carry clear HTTP/business semantics.
+7. Simulate dependency timeouts and test circuit breaking if supported.
+8. Ensure non-idempotent reservations are never retried without keys.
+9. Disable the rule and prove the service returns to baseline.
+10. Document overhead and differences between edge limiting vs. service-level limiting.
 
-### 53.1. Kết quả
+### 53.1. Outcomes
 
-Không đánh giá thành công chỉ vì Console hiển thị policy. Bằng chứng gồm request metrics, effect ở RDS/inventory, latency, error rates và rollback behavior.
+Do not declare success merely because the Console shows a policy. Evidence includes request metrics, RDS/inventory effects, latency, error rates, and rollback behavior.
 
-## 54. Lab 6 — Migration self-hosted Nacos sang managed MSE
+## 54. Lab 6 — Migrating Self-Hosted Nacos to Managed MSE
 
-**Không thực hiện trực tiếp production.** Tạo hai Nacos endpoints ở môi trường lab được cấp phép hoặc mô phỏng một endpoint cũ nếu không có quyền.
+**Never run directly against production.** Create two Nacos endpoints in an authorized lab environment or simulate a legacy endpoint if access is restricted.
 
-### 54.1. Tập bài
+### 54.1. Tasks
 
-1. Tạo namespace/group/Data ID giả ở source.
-2. Export configs, tính hash và inventory service names.
-3. Tạo MSE managed Nacos target với namespace ID riêng.
-4. Import configs bằng đường được hỗ trợ, verify values/hashes.
-5. Test version compatibility và network/TLS/auth.
-6. Migrate `inventory-service` cùng với caller theo dependency-aware order.
-7. Mô phỏng sai namespace ID; quan sát no instances/config not found.
-8. Nếu thiết kế dual registry, xác minh cả register/discover paths trong overlap; không tự assume auto-sync.
-9. Cắt sang target, đo p95/5xx/registration và config convergence.
-10. Rollback về source khi failure threshold trigger; giữ config/data consistency.
-11. Xác minh không có stale instances, orphan registrations hoặc auth credentials.
-12. Viết decommission checklist, chi phí theo ngày và cleanup.
+1. Create sample namespaces/groups/Data IDs on the source.
+2. Export configs, compute hashes, and inventory service names.
+3. Create the target MSE managed Nacos with its own namespace ID.
+4. Import configs via supported paths and verify values/hashes.
+5. Test version compatibility and network/TLS/auth.
+6. Migrate `inventory-service` alongside its callers in dependency-aware order.
+7. Simulate a wrong namespace ID; observe missing instances/config not found.
+8. If using dual registries, verify both register/discover paths during overlap; never assume auto-sync.
+9. Cut over to the target and measure p95/5xx/registration and config convergence.
+10. Roll back to source when failure thresholds trigger, preserving config/data consistency.
+11. Confirm no stale instances, orphan registrations, or leftover auth credentials remain.
+12. Write a decommission checklist, daily cost record, and cleanup log.
 
-### 54.2. Câu hỏi chính
+### 54.2. Key Question
 
-Nếu `order-service` đã migrate sang MSE nhưng `inventory-service` vẫn chỉ ở Nacos source, làm sao đảm bảo service discovery không bị gián đoạn? Học viên phải đưa ra topology/bridge hoặc kế hoạch chuyển từng nhóm có test, **không** chỉ viết “đổi server-addr”.
+If `order-service` has already migrated to MSE while `inventory-service` still lives only on source Nacos, how do you keep service discovery uninterrupted? Learners must design a topology/bridge or tested grouped cutover plan—**not** merely write "change `server-addr`."
 
-## 55. Lab 7 — FinOps và chọn mô hình dịch vụ
+## 55. Lab 7 — FinOps and Service Model Selection
 
-Cho ba phương án giả định:
+Given three hypothetical options:
 
-| Phương án | Registry/config | Compute | Gateway/governance | Vận hành |
+| Option | Registry/config | Compute | Gateway/governance | Operations |
 | --- | --- | --- | --- | --- |
-| A | Self-hosted Nacos | ACK | Ingress + self-managed resilience | Platform team sở hữu toàn bộ |
-| B | MSE managed Nacos | SAE | MSE gateway/governance chọn lọc | Ít quản lý middleware hơn |
-| C | K8s Service/ConfigMap | ACK | ALB/Ingress | Ít managed middleware nếu K8s-only |
+| A | Self-hosted Nacos | ACK | Ingress + self-managed resilience | Platform team owns everything |
+| B | MSE managed Nacos | SAE | Selective MSE gateway/governance | Less middleware administration |
+| C | K8s Service/ConfigMap | ACK | ALB/Ingress | Less managed middleware if K8s-only |
 
-**Giả định đề bài:** 20 Spring Boot services, 100 average instances, peak 400, 1.500 RPS external, 10.000+ east–west RPS, SLO 99,9%, có nhiều team và một số ECS workloads. Các số là synthetic và không tương ứng gói giá sản phẩm.
+**Problem assumptions:** 20 Spring Boot services, 100 average instances, 400 peak, 1,500 external RPS, 10,000+ east–west RPS, 99.9% SLO, multiple teams, and some ECS workloads. Numbers are synthetic and do not reflect actual product pricing tiers.
 
-Yêu cầu:
+Requirements:
 
-1. Đánh giá khả năng discovery của app ECS với phương án C.
-2. So Spring Boot/SCA compatibility cho phương án B.
-3. Tính chi phí compute, registry, gateway, log, data services, on-call/ops.
-4. Xem quota/HA/DR và data residency.
-5. Xác định layer nào chịu auth và tenant authorization.
-6. Đo retry amplification và p95 khi gateway/governance thêm.
-7. Đặt trọng số cho TCO, complexity, security, SLO và portability.
-8. Chọn phương án, viết assumptions và trade-offs.
-9. Chỉ ra features trùng nhau cần loại bỏ.
-10. Viết kế hoạch migration/canary rollback với chi phí thực nghiệm lab.
+1. Evaluate discovery capabilities for ECS apps under Option C.
+2. Compare Spring Boot/SCA compatibility for Option B.
+3. Estimate compute, registry, gateway, logging, data services, and on-call/ops costs.
+4. Review quotas/HA/DR and data residency.
+5. Identify which layer handles auth and tenant authorization.
+6. Account for retry amplification and p95 impact when adding gateway/governance.
+7. Weight TCO, complexity, security, SLOs, and portability.
+8. Pick one option, documenting assumptions and trade-offs.
+9. Call out overlapping features to eliminate.
+10. Write a migration/canary rollback plan using lab experimental costs.
 
-## 56. Checklist production tổng hợp
+## 56. Comprehensive Production Checklist
 
-- [ ] Xác định workload architecture: ECS, ACK, SAE, EDAS hoặc hybrid.
-- [ ] Đã phân biệt MSE registry/config, microservices governance và gateway.
-- [ ] Không nhầm SCA library với MSE managed service.
-- [ ] Đã kiểm tra edition, Region, SKU/quota và supported features thật.
-- [ ] Chốt version compatibility giữa Boot/Cloud/SCA/Nacos/JDK và clients.
-- [ ] Có service inventory, owners, namespace/group/Data ID conventions.
-- [ ] Namespace ID đúng managed resource, không nhầm display name.
-- [ ] Nacos instance/client auth và RAM grants least privilege.
-- [ ] VPC connectivity, endpoint/port/TLS và reachable registered IP verified.
-- [ ] Không lưu AccessKeys/DB password plaintext trong Nacos config.
-- [ ] Config changes có typed validation, review và rollback.
-- [ ] Dynamic refresh semantics được test theo property/framework.
-- [ ] Services có readiness/health/graceful drain và startup failure policy.
-- [ ] Registry cache/staleness và control-plane outage behavior được test.
-- [ ] Không dùng hai registries không có bridge/ownership khi migration.
-- [ ] K8s Service discovery được ưu tiên khi đủ yêu cầu, không thêm Nacos vô lý.
-- [ ] Nếu dùng MSE governance, agent/runtime/framework support đã kiểm chứng.
-- [ ] Retry/rate limit/circuit breaker có một policy map rõ giữa layers.
-- [ ] Non-idempotent operations có business idempotency key.
-- [ ] Canary routing tags không thể bị client giả mạo để bypass auth.
-- [ ] Stable và canary schema/data contracts tương thích trong rollout.
-- [ ] MSE gateway/API Gateway/ALB/Ingress chọn đúng chức năng, không lặp thừa.
-- [ ] Gateway auth không thay app tenant/resource authorization.
-- [ ] Public/internal routes và admin endpoints tách biệt.
-- [ ] TLS certificates, secrets và credential rotation có owner/runbook.
-- [ ] Service mesh/ASM không được bật chồng agent/rules mà thiếu tests.
-- [ ] Traces/metrics có registry, gateway, app, dependency và business SLI.
-- [ ] SLO đo user-facing request/transaction success, không chỉ MSE health.
-- [ ] Errors 429/502/503 phân biệt source gateway và backend.
-- [ ] Logs không lộ PII/secrets, metrics tránh labels high cardinality.
-- [ ] Có alert Nacos errors/endpoint loss/config drift/canary regressions.
-- [ ] RDS/cache/queue dependencies được monitor cùng service-to-service calls.
-- [ ] Có incident runbook khi registry lỗi, gateway routing sai hoặc config push lỗi.
-- [ ] Có DR topology, backup/config export và cross-Region reconciliation plan.
-- [ ] MSE resources và policies có IaC/change audit, drift detection.
-- [ ] Cost model có MSE, compute, network, observability, DB và on-call.
-- [ ] Quotas/peak capacity và retry storms được test bằng synthetic load.
-- [ ] Có staging tests trước khi nâng Nacos client/agent/JDK.
-- [ ] Có decommission plan cho self-hosted registry/gateway nếu migrate.
-- [ ] Không còn orphan test resources sau lab/release.
+- [ ] Defined workload architecture: ECS, ACK, SAE, EDAS, or hybrid.
+- [ ] Distinguished MSE registry/config, microservices governance, and gateway.
+- [ ] Avoided confusing SCA libraries with MSE managed services.
+- [ ] Verified edition, Region, SKU/quotas, and actual supported features.
+- [ ] Locked version compatibility across Boot/Cloud/SCA/Nacos/JDK and clients.
+- [ ] Established service inventory, owners, and namespace/group/Data ID conventions.
+- [ ] Used actual managed resource Namespace ID, not display name.
+- [ ] Enabled Nacos instance/client auth and least-privilege RAM grants.
+- [ ] Verified VPC connectivity, endpoints/ports/TLS, and reachable registered IPs.
+- [ ] Stored zero plaintext AccessKeys/DB passwords in Nacos config.
+- [ ] Added typed validation, review, and rollback to config changes.
+- [ ] Tested dynamic refresh semantics per property/framework.
+- [ ] Verified readiness/health/graceful drain and startup failure policies.
+- [ ] Tested registry cache/staleness and control-plane outage behavior.
+- [ ] Avoided running dual registries without bridges/ownership during migration.
+- [ ] Preferred K8s Service discovery where sufficient, avoiding pointless Nacos overhead.
+- [ ] Verified agent/runtime/framework support if using MSE governance.
+- [ ] Defined one clear cross-layer policy map for retries/rate limits/circuit breakers.
+- [ ] Added business idempotency keys to non-idempotent operations.
+- [ ] Prevented clients from spoofing canary routing tags to bypass auth.
+- [ ] Kept stable and canary schemas/data contracts compatible during rollouts.
+- [ ] Selected MSE gateway/API Gateway/ALB/Ingress by role without redundant layers.
+- [ ] Enforced app tenant/resource authorization beyond gateway auth.
+- [ ] Separated public/internal routes and admin endpoints.
+- [ ] Assigned owners/runbooks for TLS certificates, secrets, and credential rotation.
+- [ ] Avoided stacking service mesh/ASM agents/rules without testing.
+- [ ] Covered registry, gateway, app, dependency, and business SLIs in traces/metrics.
+- [ ] Measured user-facing request/transaction success in SLOs, not just MSE health.
+- [ ] Distinguished gateway vs. backend sources for 429/502/503 errors.
+- [ ] Prevented PII/secret leaks in logs and high-cardinality labels in metrics.
+- [ ] Configured alerts for Nacos errors, endpoint loss, config drift, and canary regressions.
+- [ ] Monitored RDS/cache/queue dependencies alongside service-to-service calls.
+- [ ] Maintained incident runbooks for registry failures, bad gateway routes, and bad config pushes.
+- [ ] Established DR topology, backup/config exports, and cross-Region reconciliation plans.
+- [ ] Tracked MSE resources and policies with IaC/change audits and drift detection.
+- [ ] Modeled total costs including MSE, compute, network, observability, DB, and on-call.
+- [ ] Load-tested quotas, peak capacity, and retry storms with synthetic traffic.
+- [ ] Ran staging tests before upgrading Nacos clients/agents/JDKs.
+- [ ] Prepared decommission plans for self-hosted registries/gateways if migrating.
+- [ ] Cleaned up all orphan test resources after labs/releases.
 
-## 57. Câu hỏi ôn tập
+## 57. Review Questions
 
-1. Alibaba Cloud MSE khác Spring Cloud Alibaba ở điểm nào?
-2. Ba nhóm năng lực MSE là gì? Chúng có chung billing/capability không?
-3. MSE Nacos Registry khác MSE Gateway thế nào?
-4. MSE Governance thay Spring Boot app deployment được không?
-5. Registry control plane và HTTP data plane khác nhau thế nào?
-6. Nacos service name, instance và metadata có ý nghĩa gì?
-7. Nacos namespace/group/Data ID khác nhau ra sao?
-8. Vì sao namespace không tự là security boundary?
-9. Điều gì xảy ra nếu gọi endpoint được registry trả nhưng IP không reachable?
-10. Khi nào Kubernetes Service/DNS đủ thay Nacos?
-11. Khi nào nên dùng managed Nacos thay self-hosted?
-12. SCA starter kết nối được Nacos self-hosted hay chỉ MSE?
-13. Vì sao phải pin Boot/Cloud/SCA/Nacos/JDK compatibility matrix?
-14. Dynamic config refresh có bảo đảm mọi property cập nhật live không?
-15. MSE Governance và Sentinel library có luôn tương đương không?
-16. Canary theo header có thể bị client abuse như thế nào?
-17. Full-link gray routing cần điều kiện gì?
-18. Rate limiting per-QPS khác concurrency limiting?
-19. Circuit breaker giúp gì và có thể gây lỗi gì nếu cấu hình sai?
-20. Vì sao retry ở gateway, service client và DB driver có thể gây storm?
-21. Tại sao cần business idempotency cho reserve inventory?
-22. MSE Gateway khác API Gateway, ALB và ACK Ingress ở mức nào?
-23. Service mesh/ASM có thể trùng chức năng với MSE Governance không?
-24. SAE, EDAS, ACK và ECS khác nhau về deployment responsibility?
-25. Vì sao dùng EDAS + MSE cần xác định policy owner?
-26. Managed MSE có nghĩa không cần DR hoặc IAM review không?
-27. Vì sao không chọn Registry SKU theo số services duy nhất?
-28. Nacos registration storm xảy ra khi nào?
-29. Config wrong namespace có thể gây failure chain thế nào?
-30. Làm sao kiểm chứng caller thật sau khi registry phục hồi?
-31. Khi migrate Nacos từng service, nguyên nhân split-brain là gì?
-32. Khi nào có thể decommission registry cũ?
-33. Vì sao shadow traffic với POST payment nguy hiểm?
-34. MSE resource metrics có thể xanh trong khi business SLO fail không?
-35. SLO nào quan trọng với gateway, service discovery và business API?
-36. Làm sao thiết kế config rollback sau dynamic refresh?
-37. Vì sao không nên dùng wildcard RAM policy để sửa lỗi tạm?
-38. MSE cost và TCO self-hosted nên tính những khoản nào?
-39. Trong 40 services có 800 peak instances, cần kiểm tra thêm gì ngoài count?
-40. Những bằng chứng nào đủ để quyết định production readiness?
+1. How does Alibaba Cloud MSE differ from Spring Cloud Alibaba?
+2. What are the three MSE capability groups? Do they share billing/capabilities?
+3. How does MSE Nacos Registry differ from MSE Gateway?
+4. Can MSE Governance replace Spring Boot application deployment?
+5. How do the registry control plane and HTTP data plane differ?
+6. What do Nacos service name, instance, and metadata represent?
+7. How do Nacos namespace, group, and Data ID differ?
+8. Why is a namespace not an automatic security boundary?
+9. What happens if a caller receives an endpoint from the registry whose IP is unreachable?
+10. When is Kubernetes Service/DNS sufficient instead of Nacos?
+11. When should you choose managed Nacos over self-hosted?
+12. Can SCA starters connect to self-hosted Nacos, or only MSE?
+13. Why must you pin the Boot/Cloud/SCA/Nacos/JDK compatibility matrix?
+14. Does dynamic config refresh guarantee every property updates live?
+15. Are MSE Governance and the Sentinel library always equivalent?
+16. How can header-based canary routing be abused by clients?
+17. What conditions are required for full-link gray routing?
+18. How does per-QPS rate limiting differ from concurrency limiting?
+19. What does a circuit breaker help with, and what failures can misconfiguration cause?
+20. Why can retries across gateway, service client, and DB driver trigger a storm?
+21. Why is business idempotency needed for `ReserveInventory`?
+22. At which layers do MSE Gateway, API Gateway, ALB, and ACK Ingress differ?
+23. Can Service Mesh/ASM overlap functionally with MSE Governance?
+24. How do SAE, EDAS, ACK, and ECS differ in deployment responsibilities?
+25. Why does combining EDAS and MSE require identifying policy owners?
+26. Does managed MSE mean no DR or IAM reviews are needed?
+27. Why should Registry SKUs not be sized by service count alone?
+28. When does a Nacos registration storm occur?
+29. How can a wrong config namespace cause a cascading failure?
+30. How do you verify real callers after a registry recovers?
+31. When migrating Nacos service-by-service, what causes split-brain?
+32. When can an old registry be decommissioned?
+33. Why is shadow traffic dangerous for `POST /payment`?
+34. Can MSE resource metrics be green while business SLOs fail?
+35. Which SLOs matter for gateway, service discovery, and business APIs?
+36. How do you design config rollbacks after dynamic refresh?
+37. Why avoid wildcard RAM policies as a temporary fix?
+38. Which items should be included when comparing MSE cost vs. self-hosted TCO?
+39. With 40 services and 800 peak instances, what else must be checked beyond instance count?
+40. What evidence is sufficient to declare production readiness?
 
-## 58. Đồ án tổng hợp: nền tảng Spring Cloud Alibaba với MSE
+## 58. Capstone Project: Spring Cloud Alibaba Platform with MSE
 
-**Bối cảnh:** một hệ thống thương mại điện tử có 20 Spring Boot apps, 3 ứng dụng chạy ECS legacy và số còn lại chạy ACK. RDS MySQL lưu orders; Tair/Redis lưu cache, RocketMQ/EventBridge xử lý events, OSS lưu invoices. Nhóm muốn bỏ Nacos self-hosted và bớt vận hành Spring Cloud Gateway nhưng vẫn giữ SLO 99,9%.
+**Context:** an e-commerce system has 20 Spring Boot apps: 3 legacy apps running on ECS and the rest on ACK. RDS MySQL stores orders; Tair/Redis handles caching; RocketMQ/EventBridge processes events; OSS stores invoices. The team wants to retire self-hosted Nacos and reduce Spring Cloud Gateway operations while maintaining a 99.9% SLO.
 
-### 58.1. Yêu cầu
+### 58.1. Requirements
 
-1. Lập danh sách services, namespaces, groups, Data IDs, current SDK/framework versions.
-2. So hai kiến trúc: ACK/K8s-native versus managed MSE Nacos.
-3. Quyết định cách các ECS services tìm/đăng ký Spring services trong ACK.
-4. Vẽ VPC/network path qua gateway, services, Nacos, RDS, OSS và MQ.
-5. Thiết kế registry namespace/group/identity và config ownership.
-6. Tạo release-train compatibility matrix Boot/Cloud/SCA/Nacos/JDK.
-7. Mô tả Spring Boot discovery client và Feign routing.
-8. Đưa ra config strategy không chứa DB password plain text.
-9. Thiết kế gateway north–south auth/routing và app tenant authorization.
-10. So sánh MSE Gateway với self-managed Spring Cloud Gateway/ALB.
-11. Chọn traffic governance layer cho canary/rate limiting/circuit breaking.
-12. Giải thích retry/idempotency design của `ReserveInventory`.
-13. Thiết kế canary v1/v2 có DB/schema compatibility.
-14. Lập migration Nacos self-hosted → managed với dual-discovery bridge hoặc dependency grouping.
-15. Xây plan tránh split-brain khi chuyển caller/callee.
-16. Viết failure tests khi Nacos unavailable và khi config namespace sai.
-17. Xây dashboard business SLO, registry errors, gateway p95/5xx và RDS.
-18. Viết IAM/credential rotation/TLS và audit checklist.
-19. Lập DR plan gồm MSE, ứng dụng, RDS, RocketMQ/EventBridge và OSS (chọn messaging thực sự được sử dụng, không thêm broker không cần thiết).
-20. Tính managed cost, gateway traffic, compute, logs và ops TCO.
-21. Chọn một kiến trúc cuối và nói rõ vì sao không chọn các lựa chọn còn lại.
-22. Đề xuất rollout/review/rollback và decommission self-hosted components.
+1. List all services, namespaces, groups, Data IDs, and current SDK/framework versions.
+2. Compare two architectures: ACK/K8s-native vs. managed MSE Nacos.
+3. Decide how ECS services discover/register Spring services in ACK.
+4. Draw the VPC/network path across gateway, services, Nacos, RDS, OSS, and MQ.
+5. Design registry namespace/group/identity and config ownership.
+6. Produce a Boot/Cloud/SCA/Nacos/JDK release-train compatibility matrix.
+7. Describe Spring Boot discovery clients and Feign routing.
+8. Propose a config strategy without plaintext DB passwords.
+9. Design gateway north–south auth/routing and in-app tenant authorization.
+10. Compare MSE Gateway with self-managed Spring Cloud Gateway/ALB.
+11. Choose the traffic governance layer for canary/rate limiting/circuit breaking.
+12. Explain the retry/idempotency design for `ReserveInventory`.
+13. Design v1/v2 canary with DB/schema compatibility.
+14. Plan the self-hosted → managed Nacos migration using a dual-discovery bridge or dependency grouping.
+15. Build a plan to prevent split-brain when moving callers/callees.
+16. Write failure tests for Nacos unavailability and wrong config namespaces.
+17. Design dashboards for business SLOs, registry errors, gateway p95/5xx, and RDS.
+18. Write an IAM/credential rotation/TLS and audit checklist.
+19. Create a DR plan covering MSE, apps, RDS, RocketMQ/EventBridge, and OSS (pick only the messaging service actually used; do not add unnecessary brokers).
+20. Estimate managed costs, gateway traffic, compute, logs, and ops TCO.
+21. Choose a final architecture and explain why alternatives were rejected.
+22. Propose rollout/review/rollback steps and decommission of self-hosted components.
 
-### 58.2. Bằng chứng nộp
+### 58.2. Deliverables
 
-- Sơ đồ kiến trúc và network/security boundaries.
-- Bảng quyết định có trọng số về functionality/compatibility/SLO/cost.
-- Repository configuration mẫu và version matrix.
-- Rule ownership và config change approval.
+- Architecture diagrams and network/security boundaries.
+- Weighted decision matrix covering functionality/compatibility/SLO/cost.
+- Sample repository configurations and version matrix.
+- Rule ownership and config change approval workflow.
 - Service discovery + canary + failure test logs.
-- Business/user-facing SLI, alerts và runbook.
-- Migration/checkpoint/rollback và DR test results.
-- Dự toán TCO có assumptions, không chép giá sản phẩm chưa kiểm chứng.
+- Business/user-facing SLIs, alerts, and runbooks.
+- Migration/checkpoint/rollback and DR test results.
+- TCO estimate with explicit assumptions, without quoting unverified product prices.
 
-### 58.3. Tiêu chí đạt
+### 58.3. Passing Criteria
 
-Một phương án được coi đạt khi:
+A proposal passes when:
 
-- Services có thể scale/change instances mà không hardcode IP.
-- Registry/config access và app tenants được phân quyền đúng.
-- Spring Cloud Alibaba client hoạt động với managed Nacos engine đã chọn.
-- Gateway và governance không có policy conflicts gây retry storm.
-- Canary không phá API/DB compatibility và có thể rollback.
-- Giai đoạn migration không làm mất khả năng discover callers/callees.
-- Có SLO end-to-end, alert và runbook cho control-plane failure.
-- Chi phí tính cả managed MSE, compute, network, observability và DR.
-- Bằng chứng staging/failure tests đủ để review trước production.
+- Services can scale/rotate instances without hardcoded IPs.
+- Registry/config access and app tenants have proper authorization.
+- Spring Cloud Alibaba clients work with the chosen managed Nacos engine.
+- Gateway and governance have zero policy conflicts causing retry storms.
+- Canary does not break API/DB compatibility and can roll back cleanly.
+- Migration phases preserve caller/callee discovery throughout.
+- End-to-end SLOs, alerts, and control-plane failure runbooks exist.
+- Cost estimates cover managed MSE, compute, networking, observability, and DR.
+- Staging/failure test evidence is thorough enough for production review.
 
-## 59. Tài liệu chính thức cần đối chiếu
+## 59. Official Documentation to Cross-Reference
 
-Trước khi triển khai thật, xác minh theo **Alibaba Cloud Region, MSE product/edition/engine version, Spring Cloud Alibaba release train, SDK/JDK và pricing model**:
+Before real deployment, verify against your **Alibaba Cloud Region, MSE product/edition/engine version, Spring Cloud Alibaba release train, SDK/JDK, and pricing model**:
 
-- **Alibaba Cloud Microservices Engine (MSE) — Overview/Products:** phân biệt registry/configuration, governance và cloud-native gateway.
-- **Alibaba Cloud MSE Nacos/Registry & Configuration:** engine versions, namespaces/groups/Data IDs, service discovery, client protocol, authentication, endpoint/port và capacity quotas.
-- **Alibaba Cloud MSE Microservices Governance:** supported Java/Dubbo/Spring Cloud frameworks, agent delivery, traffic protection, canary/gray release, metrics và change/rollback.
-- **Alibaba Cloud MSE Cloud-native Gateway:** supported services/protocols, route patterns, auth, TLS, canary, rate limiting, HA, quotas và billing.
-- **Alibaba Cloud Serverless Application Engine (SAE):** Spring Boot deployments, autoscaling, managed service integrations, monitoring và pricing.
-- **Alibaba Cloud Enterprise Distributed Application Service (EDAS):** application management, Spring/Dubbo integrations, governance và pricing.
-- **Alibaba Cloud Container Service for Kubernetes (ACK):** cluster networking, Kubernetes Service/Ingress/Gateway API, readiness, pod lifecycle, HPA và RAM integration.
-- **Alibaba Cloud Application Real-Time Monitoring Service (ARMS), CloudMonitor, Simple Log Service (SLS):** application traces, metrics, dashboards, alerts, cost/retention.
-- **Alibaba Cloud RAM, VPC, KMS/Secrets Manager, WAF/ALB/API Gateway:** least privilege, private networking, TLS, secure secrets, edge access và routing.
-- **Spring Cloud Alibaba official compatibility matrix:** Spring Boot/Spring Cloud/SCA/JDK/Nacos versions, Nacos Config import/bootstrap semantics và starter artifacts.
+- **Alibaba Cloud Microservices Engine (MSE) — Overview/Products:** distinguish registry/configuration, governance, and cloud-native gateway.
+- **Alibaba Cloud MSE Nacos/Registry & Configuration:** engine versions, namespaces/groups/Data IDs, service discovery, client protocols, authentication, endpoints/ports, and capacity quotas.
+- **Alibaba Cloud MSE Microservices Governance:** supported Java/Dubbo/Spring Cloud frameworks, agent delivery, traffic protection, canary/gray releases, metrics, and changes/rollbacks.
+- **Alibaba Cloud MSE Cloud-native Gateway:** supported services/protocols, route patterns, auth, TLS, canary, rate limiting, HA, quotas, and billing.
+- **Alibaba Cloud Serverless Application Engine (SAE):** Spring Boot deployments, autoscaling, managed service integrations, monitoring, and pricing.
+- **Alibaba Cloud Enterprise Distributed Application Service (EDAS):** application management, Spring/Dubbo integrations, governance, and pricing.
+- **Alibaba Cloud Container Service for Kubernetes (ACK):** cluster networking, Kubernetes Service/Ingress/Gateway API, readiness, pod lifecycles, HPA, and RAM integration.
+- **Alibaba Cloud Application Real-Time Monitoring Service (ARMS), CloudMonitor, Simple Log Service (SLS):** application traces, metrics, dashboards, alerts, and cost/retention.
+- **Alibaba Cloud RAM, VPC, KMS/Secrets Manager, WAF/ALB/API Gateway:** least privilege, private networking, TLS, secure secrets, edge access, and routing.
+- **Spring Cloud Alibaba official compatibility matrix:** Spring Boot/Spring Cloud/SCA/JDK/Nacos versions, Nacos Config import/bootstrap semantics, and starter artifacts.
 - **Nacos official documentation:** registration, client subscriptions, namespaces/groups, configuration refresh, ACL/auth/cluster internals.
-- **Spring Framework/Spring Cloud:** OpenFeign, Spring Cloud LoadBalancer, Spring Cloud Gateway, configuration lifecycle và Resilience4j/Sentinel integrations.
-- **Kubernetes official documentation:** Service/DNS, EndpointSlices, readiness/liveness, rollout/drain, ConfigMaps/Secrets và network policies.
-- **SRE practices:** SLO/error budgets, resilience testing, versioned config management, incident response và DR exercises.
+- **Spring Framework/Spring Cloud:** OpenFeign, Spring Cloud LoadBalancer, Spring Cloud Gateway, configuration lifecycles, and Resilience4j/Sentinel integrations.
+- **Kubernetes official documentation:** Service/DNS, EndpointSlices, readiness/liveness, rollouts/drains, ConfigMaps/Secrets, and network policies.
+- **SRE practices:** SLO/error budgets, resilience testing, versioned config management, incident response, and DR exercises.
 
-**Nguyên tắc cuối cùng:** **MSE là một tập khả năng quản lý microservices, không phải tên thay thế cho Spring Cloud Alibaba hoặc nơi ứng dụng tự chạy.** Chọn managed Nacos khi bài toán discovery/config và gánh nặng vận hành biện minh được; dùng governance/gateway khi có yêu cầu traffic controls rõ; chọn SAE/EDAS/ACK/ECS theo compute và mô hình vận hành. Dù dùng managed service, đội kỹ thuật vẫn phải bảo đảm **ứng dụng tương thích, IAM/VPC đúng, config thay đổi an toàn, circuit/retry không gây lỗi nghiệp vụ, business SLO được đo và có phương án phục hồi có kiểm chứng**.
-
-
+**Final Principle:** **MSE is a suite of microservices management capabilities, not a synonym for Spring Cloud Alibaba or the compute platform where apps run.** Choose managed Nacos when discovery/config needs and operational burden justify it; adopt governance/gateway when explicit traffic control requirements exist; choose SAE/EDAS/ACK/ECS for compute and operations. Even with managed services, engineering teams remain responsible for **application compatibility, proper IAM/VPC setup, safe config changes, circuit/retry logic that preserves business correctness, measured business SLOs, and verified recovery plans**.

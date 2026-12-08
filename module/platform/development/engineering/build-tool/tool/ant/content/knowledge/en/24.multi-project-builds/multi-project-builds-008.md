@@ -1,38 +1,38 @@
-# Tách cấu hình dùng chung với cấu hình riêng của từng dự án trong Apache Ant
+# Separating Shared Configuration from Project-Specific Configuration in Apache Ant
 
-Khi một tổ chức có nhiều ứng dụng Java, các dự án thường dùng chung quy trình biên dịch, kiểm thử, đóng gói và kiểm tra mã. Tuy nhiên, mỗi dự án vẫn có những giá trị riêng như thư mục source, tên artifact, thư viện, phiên bản Java hoặc thư mục đầu ra. Nếu sao chép toàn bộ `build.xml` cho từng dự án, các bản build dễ lệch nhau: một dự án được cập nhật quy tắc compile nhưng dự án khác vẫn dùng cấu hình cũ.
+When an organization has multiple Java applications, projects often share compilation, testing, packaging, and code-checking workflows. However, each project still has its own values such as source directories, artifact names, libraries, Java versions, or output directories. Copying the entire `build.xml` for every project makes builds drift apart easily: one project gets updated compilation rules while another remains on an old configuration.
 
-Apache Ant cho phép tách phần dùng chung khỏi phần riêng bằng property, file cấu hình `.properties`, target dùng chung và cơ chế `import`/`include`. Cấu trúc tốt giúp nhiều dự án tuân theo một quy trình thống nhất nhưng vẫn giữ quyền khai báo những giá trị riêng của chúng.
+Apache Ant allows separating shared parts from project-specific parts through properties, `.properties` configuration files, shared targets, and the `import`/`include` mechanisms. A clean structure lets multiple projects follow a unified workflow while retaining control over their own specific values.
 
-`include` có từ Apache Ant 1.8.0. Nếu dự án dùng Ant cũ hơn, hãy kiểm tra khả năng tương thích hoặc dùng `import`/các buildfile con phù hợp với phiên bản đang chạy.
+`include` has been available since Apache Ant 1.8.0. If a project uses an older version of Ant, verify compatibility or use `import`/child buildfiles suited to the version in use.
 
-Trong bài này, ta sẽ tổ chức cấu hình thành bốn lớp:
+In this lesson, we organize configuration into four layers:
 
-1. **Quy tắc build dùng chung:** các target và task có thể tái sử dụng.
-2. **Giá trị mặc định chung:** encoding, debug, quy ước thư mục và các tùy chọn mặc định.
-3. **Cấu hình riêng của dự án:** source directory, thư viện, tên artifact và build output.
-4. **Cấu hình môi trường khi chạy:** URL triển khai, endpoint, thông tin xác thực và các giá trị thay đổi theo môi trường.
+1. **Shared build rules:** reusable targets and tasks.
+2. **Shared defaults:** encoding, debug settings, directory conventions, and default options.
+3. **Project-specific configuration:** source directories, libraries, artifact names, and build outputs.
+4. **Runtime environment configuration:** deployment URLs, endpoints, credentials, and environment-varying values.
 
-## 1. Nhận diện phần dùng chung và phần riêng
+## 1. Identifying Shared vs. Project-Specific Parts
 
-Giả sử tổ chức có hai dự án `catalog` và `billing`. Cả hai đều cần biên dịch Java, copy resource và tạo JAR, nhưng có cấu trúc source và tên sản phẩm khác nhau.
+Suppose an organization has two projects, `catalog` and `billing`. Both need to compile Java, copy resources, and build a JAR, yet they have different source layouts and product names.
 
-| Thuộc tính | Dùng chung | Riêng từng dự án |
+| Attribute | Shared | Project-specific |
 |---|---|---|
-| Encoding source | UTF-8 theo quy ước nhóm | Có thể override nếu source legacy |
-| Debug compile | Mặc định bật trong development | Có thể tắt cho release |
-| Target `init`, `compile`, `package`, `clean` | Dùng chung logic | Dùng chung logic, nhận giá trị qua property |
-| Source directory | Quy ước mặc định | `apps/catalog/src/main/java`, `apps/billing/src/main/java` |
-| Thư mục output | Cùng quy tắc tổ chức | `build/catalog`, `build/billing` |
-| Tên artifact | Quy tắc đặt tên | `catalog.jar`, `billing.jar` |
-| Dependency | Cùng cách khai báo path | Mỗi dự án có tập JAR riêng |
-| Endpoint triển khai | Có thể dùng chung cơ chế | URL của từng môi trường/dự án |
+| Source encoding | UTF-8 by team convention | Can be overridden for legacy sources |
+| Debug compilation | Enabled by default in development | Can be disabled for release |
+| `init`, `compile`, `package`, `clean` targets | Shared logic | Shared logic, receiving values via properties |
+| Source directory | Default convention | `apps/catalog/src/main/java`, `apps/billing/src/main/java` |
+| Output directory | Same organizational convention | `build/catalog`, `build/billing` |
+| Artifact name | Naming convention | `catalog.jar`, `billing.jar` |
+| Dependencies | Same way of declaring paths | Each project has its own set of JARs |
+| Deployment endpoint | Mechanism can be shared | URL per environment/project |
 
-Nguyên tắc quan trọng là giữ **logic** trong phần dùng chung và truyền **dữ liệu cấu hình** vào logic đó. Một target compile dùng chung không nên biết dự án cụ thể là `catalog` hay `billing`; nó chỉ cần biết `project.src.dir`, `project.classes.dir` và `project.compile.classpath`.
+The key principle is keeping **logic** in the shared layer and passing **configuration data** into that logic. A shared compile target should not know whether the specific project is `catalog` or `billing`; it only needs `project.src.dir`, `project.classes.dir`, and `project.compile.classpath`.
 
-## 2. Tổ chức thư mục cấu hình
+## 2. Organizing Configuration Directories
 
-Một cấu trúc đơn giản có thể như sau:
+A simple layout can look like:
 
 ```text
 workspace/
@@ -55,23 +55,23 @@ workspace/
     └── billing/
 ```
 
-Vai trò từng thành phần:
+Role of each component:
 
-- `build.xml`: điểm vào của workspace, chọn dự án và nạp cấu hình.
-- `build/common-targets.xml`: định nghĩa các target dùng chung.
-- `config/common.properties`: các giá trị mặc định áp dụng cho mọi dự án.
-- `config/catalog.properties`, `config/billing.properties`: giá trị riêng của từng dự án.
-- `apps/<project>/`: source và thư viện riêng.
-- `build-output/<project>/`: đầu ra được tách theo dự án để tránh ghi đè lẫn nhau.
+- `build.xml`: entry point of the workspace, selects the project and loads configuration.
+- `build/common-targets.xml`: defines shared targets.
+- `config/common.properties`: default values applied across all projects.
+- `config/catalog.properties`, `config/billing.properties`: values specific to each project.
+- `apps/<project>/`: project-specific sources and libraries.
+- `build-output/<project>/`: outputs isolated per project to prevent overwriting each other.
 
-Không bắt buộc phải dùng đúng cấu trúc này. Với monorepo lớn, có thể đặt buildfile dùng chung trong `build-logic/`, cấu hình trong `config/` hoặc thư mục con của từng module. Điều quan trọng là đường dẫn được tính nhất quán và đầu ra của các dự án không va chạm.
+You do not have to follow this exact layout. In a large monorepo, shared buildfiles can sit in `build-logic/`, configuration in `config/`, or inside each module's subdirectory. What matters is that paths are computed consistently and project outputs do not collide.
 
-## 3. Dùng property file để tách cấu hình
+## 3. Using Property Files to Separate Configuration
 
-Ant có task `<property>` để đọc file `.properties`. Ví dụ file `config/common.properties`:
+Ant provides the `<property>` task to read `.properties` files. For example, `config/common.properties`:
 
 ```properties
-# Các mặc định dùng chung
+# Shared defaults
 build.encoding=UTF-8
 build.debug=true
 build.optimize=false
@@ -80,7 +80,7 @@ project.lib.dir=lib
 project.artifact.name=application.jar
 ```
 
-File `config/catalog.properties` chỉ ghi những giá trị khác mặc định:
+The `config/catalog.properties` file lists only values that differ from defaults:
 
 ```properties
 project.src.dir=apps/catalog/src/main/java
@@ -89,7 +89,7 @@ project.build.dir=build-output/catalog
 project.artifact.name=catalog-service.jar
 ```
 
-File `config/billing.properties` có thể là:
+The `config/billing.properties` file can be:
 
 ```properties
 project.src.dir=apps/billing/src/main/java
@@ -99,22 +99,22 @@ project.artifact.name=billing-service.jar
 build.debug=false
 ```
 
-Nhờ vậy, `catalog.properties` chỉ cần khai báo các giá trị khác mặc định; những giá trị chưa có sẽ lấy từ `common.properties` hoặc default trong buildfile.
+As a result, `catalog.properties` only needs to declare values that differ from defaults; missing values fall back to `common.properties` or defaults in the buildfile.
 
-## 4. Hiểu quy tắc bất biến của Ant property
+## 4. Understanding Ant Property Immutability Rules
 
-Ant property thông thường được thiết lập theo nguyên tắc **set một lần**. Khi một tên property đã có giá trị, lần khai báo sau cùng tên thường không thay đổi giá trị đó. Đây là điểm quyết định thứ tự nạp cấu hình.
+Regular Ant properties follow a **set-once** rule. Once a property name has a value, a subsequent declaration with the same name normally does not change that value. This dictates the order in which configuration is loaded.
 
-Ví dụ sau không cho phép `catalog.properties` ghi đè `project.src.dir` đã được nạp từ `common.properties`:
+The following example does not allow `catalog.properties` to override `project.src.dir` already loaded from `common.properties`:
 
 ```xml
 <property file="config/common.properties"/>
 <property file="config/catalog.properties"/>
 ```
 
-Nếu cả hai file cùng khai báo `project.src.dir`, giá trị trong `common.properties` được giữ lại vì nó được nạp trước.
+If both files declare `project.src.dir`, the value in `common.properties` is kept because it was loaded first.
 
-Để giá trị riêng của dự án ưu tiên hơn mặc định chung, hãy nạp file riêng trước, file mặc định sau:
+To let project-specific values take precedence over shared defaults, load the specific file first and the default file second:
 
 ```xml
 <property name="project.key" value="catalog"/>
@@ -124,42 +124,42 @@ Nếu cả hai file cùng khai báo `project.src.dir`, giá trị trong `common.
 <property file="${config.dir}/common.properties"/>
 ```
 
-Vì property được thiết lập một lần, các giá trị đã có trong file riêng được giữ nguyên; file chung chỉ bổ sung những property còn thiếu. Thứ tự ưu tiên khi đó là:
+Because properties are set once, values already present in the project-specific file are preserved; the shared file only fills in missing properties. The precedence order is then:
 
-1. Property truyền từ dòng lệnh `-Dname=value`.
-2. Property trong file riêng của dự án, nếu được nạp trước.
-3. Property trong file mặc định chung, nếu tên chưa có giá trị.
-4. Giá trị fallback được khai báo bằng `<property name="..." value="..."/>` sau đó.
+1. Properties passed from the command line `-Dname=value`.
+2. Properties in the project-specific file, if loaded first.
+3. Properties in the shared default file, if the name does not yet have a value.
+4. Fallback values declared afterward via `<property name="..." value="..."/>`.
 
-Các user property truyền từ dòng lệnh có độ ưu tiên cao vì Ant thiết lập chúng trước khi thực thi buildfile và không cho property trong file ghi đè.
+User properties passed from the command line have high precedence because Ant sets them before executing the buildfile and prevents properties in files from overwriting them.
 
-### Một lưu ý về tham chiếu giữa các property file
+### A Note on References Between Property Files
 
-Vì file riêng được nạp trước file chung, không nên để giá trị trong file riêng phụ thuộc vào một property chỉ được khai báo trong file chung sau đó. Ví dụ, tránh viết trong `catalog.properties`:
+Because the project-specific file is loaded before the shared file, do not make a value in the specific file depend on a property declared only later in the shared file. For example, avoid writing in `catalog.properties`:
 
 ```properties
 project.classes.dir=${project.build.dir}/classes
 ```
 
-nếu `project.build.dir` chỉ được định nghĩa trong `common.properties` sẽ nạp sau. Thay vào đó, hãy khai báo các giá trị đầu vào trong property file rồi tạo các giá trị dẫn xuất trong buildfile sau khi cả hai file đã được nạp:
+if `project.build.dir` is only defined in `common.properties` loaded afterward. Instead, declare raw input values in property files and derive computed values in the buildfile after both files have been loaded:
 
 ```xml
 <property name="project.classes.dir"
           location="${project.build.dir}/classes"/>
 ```
 
-Cách này cũng giúp nhìn thấy rõ đâu là cấu hình do dự án cung cấp và đâu là đường dẫn được suy ra từ cấu hình.
+This also makes it clear which values are supplied by project configuration and which paths are derived from configuration.
 
-## 5. Chọn dự án bằng property dòng lệnh
+## 5. Selecting a Project via a Command-Line Property
 
-Có thể dùng một buildfile chung cho nhiều dự án và chọn dự án bằng `-Dproject.key=...`:
+You can use a single shared buildfile for multiple projects and select a project using `-Dproject.key=...`:
 
 ```bash
 ant -Dproject.key=catalog build
 ant -Dproject.key=billing build
 ```
 
-Trong buildfile, khai báo giá trị mặc định cho `project.key`, sau đó nạp file tương ứng:
+In the buildfile, declare a default value for `project.key`, then load the corresponding file:
 
 ```xml
 <project name="multi-project" default="build" basedir=".">
@@ -169,31 +169,31 @@ Trong buildfile, khai báo giá trị mặc định cho `project.key`, sau đó 
     <property file="${config.dir}/${project.key}.properties"/>
     <property file="${config.dir}/common.properties"/>
 
-    <!-- Các property dẫn xuất được khai báo sau khi nạp file. -->
+    <!-- Derived properties are declared after loading the files. -->
 </project>
 ```
 
-Khi người dùng chạy `ant -Dproject.key=billing build`, giá trị dòng lệnh đã tồn tại trước khi buildfile được đọc. Dòng `<property name="project.key" value="catalog"/>` không thay đổi nó, nên Ant nạp `billing.properties`.
+When a user runs `ant -Dproject.key=billing build`, the command-line value already exists before the buildfile is evaluated. The line `<property name="project.key" value="catalog"/>` does not alter it, so Ant loads `billing.properties`.
 
-Đừng dùng một property có thể thay đổi trong target để chọn file cấu hình cho cùng một lần chạy. Property thông thường không thể đổi sau khi được thiết lập. Nếu muốn build hai dự án trong cùng một lệnh, hãy gọi từng sub-build với property riêng hoặc dùng `subant` để điều phối các project độc lập.
+Do not attempt to mutate a property inside a target to pick a configuration file within the same run. Regular properties cannot change once set. If you want to build two projects in a single command, invoke each sub-build with its own property or use `subant` to orchestrate independent projects.
 
-## 6. Hoàn thiện buildfile chính
+## 6. Completing the Main Buildfile
 
-Ví dụ `build.xml` sau chọn một dự án, nạp cấu hình riêng trước cấu hình chung, tạo các đường dẫn dẫn xuất và include target dùng chung:
+The following `build.xml` example selects a project, loads specific configuration before shared configuration, constructs derived paths, and includes shared targets:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="multi-project" default="build" basedir=".">
 
-    <!-- Có thể override bằng -Dproject.key=billing. -->
+    <!-- Can be overridden with -Dproject.key=billing. -->
     <property name="project.key" value="catalog"/>
     <property name="config.dir" location="${basedir}/config"/>
 
-    <!-- Specific trước, shared defaults sau. -->
+    <!-- Specific first, shared defaults second. -->
     <property file="${config.dir}/${project.key}.properties"/>
     <property file="${config.dir}/common.properties"/>
 
-    <!-- Fallback nếu cả hai file không khai báo property. -->
+    <!-- Fallbacks if neither file declares the property. -->
     <property name="project.src.dir"
               location="${basedir}/apps/${project.key}/src/main/java"/>
     <property name="project.lib.dir"
@@ -205,7 +205,7 @@ Ví dụ `build.xml` sau chọn một dự án, nạp cấu hình riêng trướ
     <property name="build.encoding" value="UTF-8"/>
     <property name="build.debug" value="true"/>
 
-    <!-- Các thư mục được suy ra từ build directory của dự án. -->
+    <!-- Directories derived from the project's build directory. -->
     <property name="project.classes.dir"
               location="${project.build.dir}/classes"/>
     <property name="project.dist.dir"
@@ -218,19 +218,19 @@ Ví dụ `build.xml` sau chọn một dự án, nạp cấu hình riêng trướ
     <include file="${basedir}/build/common-targets.xml" as="shared"/>
 
     <target name="build" depends="shared.package"
-            description="Build dự án đang được chọn"/>
+            description="Build the currently selected project"/>
 
     <target name="clean" depends="shared.clean"
-            description="Xóa output của dự án đang được chọn"/>
+            description="Delete output of the currently selected project"/>
 
 </project>
 ```
 
-Buildfile này chỉ chứa cấu hình đầu vào và target điều phối. Các thao tác thực tế được định nghĩa trong `common-targets.xml`.
+This buildfile contains only input configuration and orchestration targets. Actual build operations are defined in `common-targets.xml`.
 
-## 7. Viết target dùng chung trong một file riêng
+## 7. Writing Shared Targets in a Separate File
 
-File `build/common-targets.xml` chỉ chứa logic build và tham chiếu đến property do buildfile gọi cung cấp:
+The `build/common-targets.xml` file contains only build logic and references properties supplied by the calling buildfile:
 
 ```xml
 <project name="shared-build">
@@ -262,20 +262,20 @@ File `build/common-targets.xml` chỉ chứa logic build và tham chiếu đến
 </project>
 ```
 
-Vì file được nạp bằng `<include ... as="shared"/>`, các target được công bố dưới tên `shared.init`, `shared.compile`, `shared.package` và `shared.clean`. Dependency bên trong file cũng được prefix hóa: `shared.compile` phụ thuộc `shared.init`, `shared.package` phụ thuộc `shared.compile`.
+Because the file is loaded using `<include ... as="shared"/>`, its targets are exposed as `shared.init`, `shared.compile`, `shared.package`, and `shared.clean`. Internal dependencies within the file are also prefixed: `shared.compile` depends on `shared.init`, and `shared.package` depends on `shared.compile`.
 
-Các target dùng chung không chứa đường dẫn cố định như `build/catalog` hoặc `apps/billing`. Chúng chỉ dùng property `project.*`, vì vậy cùng một logic có thể chạy cho nhiều dự án.
+Shared targets contain no hardcoded paths like `build/catalog` or `apps/billing`. They use only `project.*` properties, so the same logic can run for multiple projects.
 
-## 8. Chạy hai dự án với cùng một buildfile
+## 8. Running Two Projects with the Same Buildfile
 
-Với cấu trúc trên, có thể build từng dự án trong các lần gọi Ant riêng:
+With the structure above, you can build each project in separate Ant invocations:
 
 ```bash
 ant -Dproject.key=catalog build
 ant -Dproject.key=billing build
 ```
 
-Kết quả đầu ra được tách:
+Output directories remain separate:
 
 ```text
 build-output/
@@ -287,13 +287,13 @@ build-output/
     └── dist/billing-service.jar
 ```
 
-Việc tách thư mục output là thiết yếu. Nếu cả hai dự án cùng ghi vào `build/classes` hoặc cùng tạo `build/application.jar`, lần build sau có thể ghi đè hoặc trộn file từ dự án trước.
+Separating output directories is essential. If both projects wrote to `build/classes` or both created `build/application.jar`, the second build could overwrite or mix files from the first project.
 
-Khi muốn chạy cả hai, có thể gọi Ant hai lần từ script bên ngoài hoặc tạo một target điều phối bằng `<ant>` để mỗi dự án chạy trong một project con với property riêng.
+When you want to run both, invoke Ant twice from an external script or create an orchestration target using `<ant>` so each project runs in a child project with its own properties.
 
-### Điều phối nhiều subproject bằng `<ant>`
+### Orchestrating Multiple Subprojects with `<ant>`
 
-Khi cần build nhiều dự án trong cùng một invocation, hãy tách buildfile cấu hình một dự án (ví dụ lưu nội dung ở phần 6 thành `build-project.xml`) khỏi buildfile điều phối ở gốc workspace. Buildfile điều phối có thể gọi buildfile cấu hình đó nhiều lần với property khác nhau:
+When you need to build multiple projects within a single invocation, separate the single-project configuration buildfile (for example, saving the content in Section 6 as `build-project.xml`) from an orchestrating buildfile at the workspace root. The orchestrating buildfile can invoke that configuration buildfile multiple times with different properties:
 
 ```xml
 <project name="workspace" default="build-all" basedir=".">
@@ -317,15 +317,15 @@ Khi cần build nhiều dự án trong cùng một invocation, hãy tách buildf
 </project>
 ```
 
-Ở đây, `build-project.xml` là buildfile cấu hình một dự án đã trình bày ở phần 6; `build.xml` là buildfile điều phối. Mỗi task `<ant>` tạo một project con và truyền một `project.key` riêng. Khi dùng `inheritAll="false"`, các property thông thường từ project cha không được kế thừa toàn bộ; hãy truyền rõ các giá trị mà project con cần. Các user property có quy tắc kế thừa riêng của Ant, vì vậy nếu cần bảo đảm mỗi sub-build nhận đúng project key, hãy truyền property tường minh như ví dụ và tránh chạy coordinator với một `-Dproject.key` toàn cục không phù hợp.
+Here, `build-project.xml` is the single-project configuration buildfile presented in Section 6; `build.xml` is the orchestrating buildfile. Each `<ant>` task creates a child project and passes a separate `project.key`. When using `inheritAll="false"`, regular properties from the parent project are not inherited wholesale; explicitly pass the values needed by the child project. User properties follow Ant's own inheritance rules, so to ensure each sub-build receives the right project key, pass the property explicitly as shown and avoid running the coordinator with an incompatible global `-Dproject.key`.
 
-Với một tập lớn thư mục module có cùng cấu trúc, task `subant` có thể lặp qua nhiều subproject. Mỗi subproject nên có buildfile riêng hoặc dùng một generic buildfile nhận property được truyền vào. Không nên giả định việc gọi nhiều target trong cùng một project sẽ tạo ra property riêng cho từng dự án.
+For a large set of module directories sharing the same structure, the `subant` task can iterate over multiple subprojects. Each subproject should have its own buildfile or use a generic buildfile accepting passed properties. Do not assume that invoking multiple targets in the same project will yield separate properties per project.
 
-## 9. Phân tách cấu hình theo môi trường
+## 9. Separating Configuration by Environment
 
-Cấu hình riêng của dự án và cấu hình môi trường là hai chiều khác nhau. `catalog` và `billing` là hai dự án; `dev`, `staging` và `prod` là các môi trường triển khai. Không nên trộn tất cả thành một file lớn với tên khó kiểm soát.
+Project-specific configuration and environment configuration are two different dimensions. `catalog` and `billing` are two projects; `dev`, `staging`, and `prod` are deployment environments. Do not mix everything into one giant file with hard-to-control names.
 
-Có thể tổ chức:
+You can organize them as:
 
 ```text
 config/
@@ -339,7 +339,7 @@ config/
     └── prod.properties
 ```
 
-Một lựa chọn đơn giản là chọn cả project và environment bằng property dòng lệnh, rồi nạp file riêng trước các file mặc định:
+A simple option is to select both project and environment via command-line properties, then load specific files before defaults:
 
 ```xml
 <property name="project.key" value="catalog"/>
@@ -351,19 +351,19 @@ Một lựa chọn đơn giản là chọn cả project và environment bằng p
 <property file="${config.dir}/common.properties"/>
 ```
 
-Thứ tự trên có nghĩa cấu hình project có thể ghi đè cấu hình môi trường, còn common chỉ bổ sung giá trị chưa có. Nếu chính sách của nhóm muốn môi trường có quyền ưu tiên cao hơn project, hãy đảo thứ tự hai file đầu. Điều quan trọng là định nghĩa và ghi lại thứ tự ưu tiên một cách nhất quán.
+The order above means project configuration can override environment configuration, while `common` only fills in missing values. If the team's policy wants the environment to take higher precedence than the project, swap the order of the first two files. What matters is defining and documenting the precedence order consistently.
 
-Chạy ví dụ:
+Running the example:
 
 ```bash
 ant -Dproject.key=catalog -Denvironment=staging build
 ```
 
-Các giá trị như URL triển khai, tên context hoặc cờ bật/tắt tính năng có thể nằm trong file môi trường. Password, token và private key không nên commit vào repository. Hãy lấy bí mật từ biến môi trường, secret store hoặc cơ chế credentials của CI.
+Values such as deployment URLs, context names, or feature flags can reside in environment files. Passwords, tokens, and private keys should not be committed to the repository. Obtain secrets from environment variables, secret stores, or CI credentials mechanisms.
 
-## 10. Đọc biến môi trường và truyền cấu hình nhạy cảm
+## 10. Reading Environment Variables and Passing Sensitive Configuration
 
-Ant có thể đưa biến môi trường vào property bằng thuộc tính `environment`:
+Ant can load environment variables into properties using the `environment` attribute:
 
 ```xml
 <property environment="env"/>
@@ -373,105 +373,104 @@ Ant có thể đưa biến môi trường vào property bằng thuộc tính `en
 </target>
 ```
 
-Ví dụ này tạo property có prefix `env.`. Nếu biến môi trường `DEPLOYMENT_URL` tồn tại, buildfile có thể tham chiếu `${env.DEPLOYMENT_URL}`.
+This example creates properties prefixed with `env.`. If the `DEPLOYMENT_URL` environment variable exists, the buildfile can reference `${env.DEPLOYMENT_URL}`.
 
-Không nên in password hoặc token ra log bằng `<echo>`. Nếu task cần credentials, hãy truyền chúng qua cơ chế hỗ trợ secret của CI hoặc file ngoài workspace có quyền truy cập hạn chế. Buildfile nên chỉ tham chiếu tên biến hoặc property cần thiết, không chứa giá trị bí mật.
+Do not print passwords or tokens to logs using `<echo>`. If a task requires credentials, pass them via CI secret mechanisms or a file outside the workspace with restricted permissions. The buildfile should only reference the needed variable or property names, without containing secret values.
 
-Đối với cấu hình không nhạy cảm, command line cũng là cách override tiện lợi:
+For non-sensitive configuration, the command line is also a convenient override mechanism:
 
 ```bash
 ant -Dproject.key=catalog -Dbuild.debug=false build
 ```
 
-Property dòng lệnh hữu ích cho một lần chạy, nhưng không nên nhồi quá nhiều tham số vào script gọi Ant. Các giá trị ổn định nên nằm trong file cấu hình được version control; các giá trị môi trường hoặc bí mật nên được cấp từ CI.
+Command-line properties are useful for a single run, but avoid stuffing too many parameters into scripts that invoke Ant. Stable values belong in version-controlled configuration files; environment-specific values or secrets should be provided by CI.
 
-## 11. Tách property dùng chung khỏi property dự án
+## 11. Separating Shared Properties from Project Properties
 
-Đặt tên property theo namespace để giảm nguy cơ va chạm:
+Namespace property names to reduce the risk of collisions:
 
-| Prefix | Ví dụ | Phạm vi gợi ý |
+| Prefix | Example | Suggested scope |
 |---|---|---|
-| `build.*` | `build.encoding`, `build.debug` | Quy tắc build dùng chung |
-| `project.*` | `project.src.dir`, `project.artifact.name` | Cấu hình dự án đang được build |
-| `test.*` | `test.classes.dir`, `test.reports.dir` | Cấu hình kiểm thử |
-| `env.*` | `env.DEPLOYMENT_URL` | Giá trị lấy từ môi trường |
-| `publish.*` | `publish.repository`, `publish.channel` | Cấu hình phát hành |
+| `build.*` | `build.encoding`, `build.debug` | Shared build rules |
+| `project.*` | `project.src.dir`, `project.artifact.name` | Configuration of the project being built |
+| `test.*` | `test.classes.dir`, `test.reports.dir` | Testing configuration |
+| `env.*` | `env.DEPLOYMENT_URL` | Values retrieved from environment |
+| `publish.*` | `publish.repository`, `publish.channel` | Release/publishing configuration |
 
-Ant không tự tạo namespace cho property khi dùng `import` hoặc `include`. Prefix trong tên target chỉ áp dụng cho target. Vì vậy, nếu hai file con cùng khai báo `output.dir`, chúng vẫn có thể xung đột trong cùng project. Tự đặt prefix trong tên property là cách đơn giản và dễ kiểm soát.
+Ant does not automatically namespace properties when using `import` or `include`. Prefixes on target names apply only to targets. Therefore, if two child files both declare `output.dir`, they can still collide in the same project. Manually prefixing property names is simple and easy to control.
 
-## 12. Khi nào dùng property file, `import`, `include` hoặc `<ant>`?
+## 12. When to Use Property Files, `import`, `include`, or `<ant>`?
 
-Các cơ chế này giải quyết những vấn đề khác nhau:
+These mechanisms solve different problems:
 
-| Cơ chế | Dùng để |
+| Mechanism | Used for |
 |---|---|
-| `<property file="..."/>` | Đọc giá trị cấu hình từ file `.properties` |
-| `<import file="..."/>` | Nạp target dùng chung và cho phép buildfile chính ghi đè target |
-| `<include file="..." as="..."/>` | Nạp nhóm target dưới namespace riêng, prefix hóa dependency |
-| `<ant>` | Chạy buildfile khác trong project con và truyền property |
-| `<subant>` | Điều phối nhiều subproject theo thư mục hoặc danh sách buildfile |
+| `<property file="..."/>` | Reading configuration values from a `.properties` file |
+| `<import file="..."/>` | Loading shared targets and allowing the main buildfile to override targets |
+| `<include file="..." as="..."/>` | Loading a group of targets under a separate namespace, prefixing dependencies |
+| `<ant>` | Running another buildfile in a child project and passing properties |
+| `<subant>` | Orchestrating multiple subprojects by directory or buildfile list |
 
-Không dùng property file để chứa logic target; không dùng import/include để thay thế cấu hình dữ liệu; và không dùng một property toàn cục có thể thay đổi để mô phỏng nhiều project độc lập trong cùng project Ant.
+Do not use property files to hold target logic; do not use import/include to replace data configuration; and do not use a single mutable-like global property to simulate multiple independent projects within the same Ant project.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Giá trị riêng bị giá trị chung ghi đè hoặc không có hiệu lực | Nạp common trước project-specific; property đã được thiết lập nên không đổi | Nạp project-specific trước, common sau để common chỉ làm fallback |
-| Dự án thứ hai ghi đè output của dự án thứ nhất | Hai dự án dùng cùng build directory hoặc artifact name | Đưa project key vào build path và tên artifact |
-| Target dùng chung không tìm thấy property | Buildfile gọi include target trước khi khai báo property hoặc thiếu property bắt buộc | Khai báo cấu hình ở project chính trước khi nạp target dùng chung |
-| Property dẫn xuất có giá trị rỗng | Tham chiếu đến property chỉ được nạp ở bước sau | Tạo property dẫn xuất sau khi đã nạp tất cả file cấu hình |
-| Một dự án dùng nhầm thư viện dự án khác | Dùng chung `lib.dir` hoặc classpath không có phạm vi | Dùng `project.lib.dir` và path riêng cho từng dự án |
-| Build chạy local nhưng CI thiếu cấu hình | Dựa vào file cá nhân không có trong repository hoặc biến môi trường chưa được cấp | Đưa cấu hình không nhạy cảm vào repo và khai báo biến CI rõ ràng |
-| Hai file include xung đột property | Prefix chỉ áp dụng cho target, không áp dụng property | Đặt tên property có namespace riêng |
-| Không thể đổi property trong target clean/build | Ant property thông thường bất biến sau khi đặt | Dùng invocation riêng với `-D`, hoặc truyền tham số vào sub-build |
-| Build phát hành dùng endpoint dev | Nạp sai environment file hoặc thứ tự ưu tiên chưa rõ | Kiểm tra `-Denvironment`, file được nạp và thứ tự override |
-| Secret xuất hiện trong log hoặc Git | Ghi trực tiếp secret vào buildfile/property file hoặc echo ra console | Dùng secret store/CI variable và không in giá trị nhạy cảm |
+| Specific value overridden by shared value or has no effect | Loaded common before project-specific; property was already set and does not change | Load project-specific first, common second so common acts only as fallback |
+| Second project overwrites first project's output | Both projects use the same build directory or artifact name | Include project key in build path and artifact name |
+| Shared target cannot find property | Buildfile invokes included target before declaring properties, or missing required property | Declare configuration in the main project before loading shared targets |
+| Derived property has empty or unresolved value | References a property loaded only in a later step | Create derived properties after all configuration files are loaded |
+| One project accidentally uses another project's libraries | Sharing `lib.dir` or an unscoped classpath | Use `project.lib.dir` and a separate path per project |
+| Build works locally but CI lacks configuration | Relies on local uncommitted files or unset environment variables | Put non-sensitive configuration in the repo and declare CI variables explicitly |
+| Two included files collide on properties | Prefix applies only to targets, not properties | Give properties distinct namespaced names |
+| Cannot change property between clean and build targets | Regular Ant properties are immutable once set | Use separate invocations with `-D`, or pass parameters into sub-builds |
+| Release build uses dev endpoint | Wrong environment file loaded or unclear precedence order | Check `-Denvironment`, loaded files, and override order |
+| Secret appears in logs or Git | Secret written directly into buildfile/property file or echoed to console | Use secret store/CI variables and never print sensitive values |
 
-Khi debug cấu hình, hãy in những property không nhạy cảm như project key, source directory, build directory và artifact name. Tránh in token, password hoặc URL có chứa thông tin xác thực.
+When debugging configuration, print non-sensitive properties such as project key, source directory, build directory, and artifact name. Avoid printing tokens, passwords, or URLs containing credentials.
 
-## 14. Quy tắc thiết kế cho nhiều dự án
+## 14. Design Rules for Multiple Projects
 
-- Giữ một nguồn định nghĩa target dùng chung thay vì sao chép cùng logic vào nhiều buildfile.
-- Dùng property file riêng cho mỗi dự án để khai báo những giá trị khác biệt.
-- Nạp cấu hình riêng trước cấu hình mặc định chung nếu muốn giá trị riêng được ưu tiên.
-- Khai báo các property dẫn xuất sau khi đã nạp các file cấu hình.
-- Dùng `-Dproject.key=...` để chọn dự án cho một invocation; không cố thay đổi property trong lúc target đang chạy.
-- Tách build output theo project key để tránh class, resource và artifact ghi đè lẫn nhau.
-- Tách dependency theo dự án hoặc theo nhóm chức năng; không dùng một classpath quá rộng cho mọi module.
-- Prefix tên property như `project.*`, `build.*`, `env.*` vì import/include không namespace property.
-- Dùng import/include cho target và dùng property file cho dữ liệu cấu hình.
-- Dùng `<ant>` hoặc `<subant>` khi cần thực thi nhiều project độc lập với tham số riêng.
-- Giữ secret ngoài source control và không in giá trị bí mật vào log.
-- Ghi rõ thứ tự ưu tiên cấu hình trong tài liệu nhóm để mọi người hiểu giá trị nào thắng khi trùng tên.
+- Keep a single source of truth for shared targets instead of copying the same logic across many buildfiles.
+- Use a separate property file for each project to declare differing values.
+- Load specific configuration before shared defaults if project-specific values should take precedence.
+- Declare derived properties after configuration files have been loaded.
+- Use `-Dproject.key=...` to select a project for an invocation; do not try to change properties while targets are running.
+- Isolate build outputs by project key so classes, resources, and artifacts do not overwrite each other.
+- Isolate dependencies per project or functional group; do not use one overly broad classpath for every module.
+- Prefix property names such as `project.*`, `build.*`, `env.*` because import/include do not namespace properties.
+- Use import/include for targets and property files for configuration data.
+- Use `<ant>` or `<subant>` when you need to execute multiple independent projects with separate parameters.
+- Keep secrets out of source control and do not print sensitive values to logs.
+- Document configuration precedence order in team documentation so everyone knows which value wins on name collisions.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Bài 1.** `common.properties` và `catalog.properties` cùng khai báo `project.src.dir`. Muốn giá trị của catalog được ưu tiên, nên nạp file nào trước?
+**Exercise 1.** `common.properties` and `catalog.properties` both declare `project.src.dir`. To give catalog's value precedence, which file should be loaded first?
 
-**Đáp án:** Nạp `catalog.properties` trước, rồi nạp `common.properties`. Ant property thông thường không bị ghi đè, nên file chung chỉ bổ sung các giá trị còn thiếu.
+**Answer:** Load `catalog.properties` first, then `common.properties`. Regular Ant properties are not overwritten, so the shared file only supplies missing values.
 
-**Bài 2.** Vì sao không nên để cả `catalog` và `billing` ghi output vào `build/classes`?
+**Exercise 2.** Why shouldn't both `catalog` and `billing` write outputs to `build/classes`?
 
-**Đáp án:** Vì file class có thể bị trộn hoặc ghi đè. Mỗi dự án cần build directory riêng, ví dụ `build-output/catalog/classes` và `build-output/billing/classes`.
+**Answer:** Because class files can be mixed or overwritten. Each project needs its own build directory, such as `build-output/catalog/classes` and `build-output/billing/classes`.
 
-**Bài 3.** `-Dproject.key=billing` có thể bị `<property name="project.key" value="catalog"/>` ghi đè không?
+**Exercise 3.** Can `-Dproject.key=billing` be overridden by `<property name="project.key" value="catalog"/>`?
 
-**Đáp án:** Không. User property từ dòng lệnh đã được thiết lập trước và có độ ưu tiên cao hơn property thông thường trong buildfile.
+**Answer:** No. User properties from the command line are set first and take higher precedence than regular properties in the buildfile.
 
-**Bài 4.** Khi nào cần khai báo property dẫn xuất như `project.classes.dir`?
+**Exercise 4.** When should derived properties such as `project.classes.dir` be declared?
 
-**Đáp án:** Sau khi đã nạp file riêng và file chung, để các property dẫn xuất có thể tham chiếu đầy đủ các giá trị đầu vào như `project.build.dir`.
+**Answer:** After loading both the project-specific file and the shared file, so derived properties can reference all input values such as `project.build.dir`.
 
-**Bài 5.** `include as="java"` có tự đổi property `output.dir` trong file được include thành `java.output.dir` không?
+**Exercise 5.** Does `include as="java"` automatically rename property `output.dir` in the included file to `java.output.dir`?
 
-**Đáp án:** Không. Prefix chỉ áp dụng cho target. Property cần được đặt tên có namespace thủ công.
+**Answer:** No. Prefixes apply only to targets. Properties must be manually given namespaced names.
 
-**Bài 6.** Có nên lưu password production trong `config/prod.properties` đã commit vào Git không?
+**Exercise 6.** Should production passwords be stored in `config/prod.properties` committed to Git?
 
-**Đáp án:** Không. Secret nên được cấp qua secret store, biến môi trường hoặc cơ chế credentials của CI; file cấu hình trong repository chỉ nên chứa giá trị không nhạy cảm.
+**Answer:** No. Secrets should be supplied via secret stores, environment variables, or CI credentials mechanisms; configuration files in the repository should contain only non-sensitive values.
 
-## Kết luận
+## Conclusion
 
-Tách cấu hình dùng chung và cấu hình riêng giúp nhiều dự án Ant dùng cùng quy trình mà vẫn có source, dependency, output và artifact độc lập. Property file chứa dữ liệu cấu hình; target dùng chung chứa logic build; import/include nạp logic vào project; còn `<ant>` hoặc `<subant>` điều phối các project độc lập. Vì Ant property thông thường bất biến sau khi thiết lập, thứ tự nạp file quyết định giá trị nào được giữ. Khi nạp cấu hình dự án trước, dùng common properties làm fallback, tạo property dẫn xuất sau cùng và tách output theo dự án, build nhiều ứng dụng sẽ nhất quán và dễ kiểm soát hơn.
-
+Separating shared configuration from project-specific configuration allows multiple Ant projects to share the same workflow while keeping independent sources, dependencies, outputs, and artifacts. Property files hold configuration data; shared targets hold build logic; import/include loads logic into the project; and `<ant>` or `<subant>` orchestrates independent projects. Because regular Ant properties are immutable once set, file loading order determines which value is retained. By loading project configuration first, using common properties as fallbacks, creating derived properties last, and isolating outputs per project, multi-application builds become consistent and easier to control.

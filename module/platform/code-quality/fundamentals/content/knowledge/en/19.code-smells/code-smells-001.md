@@ -1,43 +1,43 @@
-# Mùi mã là tín hiệu điều tra chứ chưa phải kết luận lỗi
+# A Code Smell Is an Investigation Signal, Not a Bug Verdict
 
-Trong chương **Mùi mã** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta bắt đầu bằng một nguyên tắc quan trọng: **nhận ra một dấu hiệu đáng nghi trong mã nguồn không đồng nghĩa đã chứng minh mã sai hoặc phải refactor ngay**.
+In the **Code Smells** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we begin with an important principle: **recognizing a suspicious sign in source code does not mean you have proven the code is wrong or must refactor it immediately**.
 
-Module **CODE_QUALITY_FUNDAMENTALS** hướng đến việc hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Những đặc điểm như một phương thức rất dài, nhiều nhánh điều kiện, logic trùng lặp, tên khó hiểu hoặc một lớp có nhiều trách nhiệm có thể làm việc bảo trì khó hơn. Chúng thường được gọi là *code smells* — **mùi mã**.
+The **CODE_QUALITY_FUNDAMENTALS** module aims to understand the properties that determine whether source code is **reliable, understandable, and easy to change**. Characteristics such as a very long method, many conditional branches, duplicated logic, unclear names, or a class with multiple responsibilities can make maintenance harder. They are commonly called *code smells*.
 
-Tuy nhiên, không có quy tắc “một phương thức trên 50 dòng là lỗi”, “mọi mã lặp phải gộp” hay “dùng `switch` là thiết kế xấu” đúng trong mọi hệ thống. Một cấu trúc có thể phù hợp hôm nay, nhưng trở thành khó bảo trì khi yêu cầu, quy mô dữ liệu hoặc đội ngũ thay đổi. Điều cần học là **dùng mùi mã để định hướng điều tra nguyên nhân và rủi ro**, không biến nó thành phán quyết chỉ dựa trên hình thức.
+However, there is no rule such as "a method over 50 lines is a bug", "all duplicated code must be merged", or "using `switch` is bad design" that holds in every system. A structure may be suitable today, yet become hard to maintain when requirements, data scale, or the team changes. What needs to be learned is **using code smells to guide investigation into causes and risks**, rather than turning them into verdicts based solely on appearance.
 
-> **Mùi mã là dấu hiệu gợi ý rằng một quyết định thiết kế có thể gây chi phí hiểu, sửa đổi hoặc kiểm thử. Muốn kết luận và hành động, cần xem ngữ cảnh, hành vi, mức rủi ro và bằng chứng.**
+> **A code smell is a sign suggesting that a design decision may incur costs in understanding, modifying, or testing. To conclude and act, you need to examine context, behavior, risk level, and evidence.**
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **mùi mã**, **lỗi chức năng**, **lỗ hổng bảo mật**, **vi phạm quy ước** và **nợ kỹ thuật**.
-2. Nhận diện các nhóm mùi mã thường gặp: phương thức dài, lớp gánh nhiều trách nhiệm, mã lặp, nhiều tham số, primitive obsession, feature envy, trạng thái chia sẻ và trừu tượng hóa không cần thiết.
-3. Giải thích vì sao cùng một biểu hiện có thể chấp nhận được ở ngữ cảnh này nhưng cần sửa ở ngữ cảnh khác.
-4. Dùng câu hỏi điều tra để tìm **chi phí thực tế và nguyên nhân thiết kế** phía sau dấu hiệu.
-5. Đề xuất refactor nhỏ, đúng trách nhiệm và có bằng chứng, thay vì tự động tạo nhiều class/helper.
-6. Bảo toàn hành vi Java khi refactor, đặc biệt với điều kiện biên, ngoại lệ, số học, trạng thái và tác dụng phụ.
-7. Ưu tiên vấn đề theo tần suất thay đổi, rủi ro nghiệp vụ, chi phí bảo trì và mức độ an toàn khi sửa.
-8. Viết nhận xét code review phân biệt **quan sát**, **giả thuyết**, **bằng chứng** và **đề xuất**.
+1. Distinguish **code smell**, **functional bug**, **security vulnerability**, **convention violation**, and **technical debt**.
+2. Recognize common code smell groups: long method, class carrying too many responsibilities, duplicated code, long parameter list, primitive obsession, feature envy, shared state, and unnecessary abstraction.
+3. Explain why the same symptom may be acceptable in one context but need fixing in another.
+4. Use investigative questions to find the **actual cost and design cause** behind a symptom.
+5. Propose small, responsibility-aligned, evidence-backed refactorings, rather than automatically creating many classes/helpers.
+6. Preserve Java behavior when refactoring, especially with boundary conditions, exceptions, arithmetic, state, and side effects.
+7. Prioritize issues by change frequency, business risk, maintenance cost, and safety of modification.
+8. Write code review comments distinguishing **observation**, **hypothesis**, **evidence**, and **proposal**.
 
-## 2. Mùi mã không phải một loại lỗi được chứng minh
+## 2. A Code Smell Is Not a Proven Bug
 
-### 2.1. Bốn khái niệm cần phân biệt
+### 2.1. Four Concepts to Distinguish
 
-| Khái niệm | Điều đã biết | Ví dụ | Cách xử lý phù hợp |
+| Concept | What Is Known | Example | Appropriate Response |
 | --- | --- | --- | --- |
-| **Mùi mã (code smell)** | Có dấu hiệu cấu trúc *có thể* làm mã khó bảo trì. | Một phương thức 120 dòng thực hiện nhiều công việc. | Điều tra trách nhiệm, tần suất sửa, phụ thuộc và tác động thực tế. |
-| **Lỗi chức năng (bug)** | Hành vi quan sát được không khớp yêu cầu. | Đơn đúng ngưỡng 500.000 vẫn bị tính phí. | Tái hiện, xác nhận đặc tả, sửa lỗi và thêm test hồi quy. |
-| **Lỗ hổng bảo mật** | Có điều kiện gây vi phạm yêu cầu hoặc giả định bảo mật. | Tin vào quyền do client tự khai; SQL ghép chuỗi đầu vào không tin cậy. | Phân tích khả năng khai thác/tác động, ưu tiên xử lý bảo mật và xác minh. |
-| **Vi phạm quy ước** | Mã không tuân theo thỏa thuận/công cụ của dự án. | Tên class sai quy ước hoặc định dạng không thống nhất. | Làm rõ quy ước và sửa nhất quán khi cần. |
-| **Nợ kỹ thuật** | Một quyết định tạo nghĩa vụ hoặc chi phí cho thay đổi tương lai. | Cùng quy tắc nghiệp vụ nằm ở ba service, khiến mỗi lần đổi phải sửa cả ba. | Đánh giá chi phí và ưu tiên hoàn trả nợ theo mục tiêu phát triển. |
+| **Code smell** | There is a structural sign that *may* make code hard to maintain. | A 120-line method performing multiple tasks. | Investigate responsibilities, change frequency, dependencies, and actual impact. |
+| **Functional bug** | Observed behavior does not match requirements. | An order right at the 500,000 threshold is still charged a fee. | Reproduce, confirm specification, fix the bug, and add a regression test. |
+| **Security vulnerability** | There is a condition causing a violation of security requirements or assumptions. | Trusting client-asserted permissions; SQL built by concatenating untrusted input. | Analyze exploitability/impact, prioritize security remediation, and verify. |
+| **Convention violation** | Code does not follow project agreements/tooling. | Wrong class naming convention or inconsistent formatting. | Clarify conventions and fix consistently when needed. |
+| **Technical debt** | A decision creates an obligation or cost for future changes. | The same business rule lives in three services, forcing every change to edit all three. | Assess cost and prioritize paying down debt according to development goals. |
 
-Các khái niệm có thể liên quan nhưng **không đồng nhất**. Mã lặp có thể là mùi mã, song chưa gây lỗi ở hiện tại. Khi thay đổi một bản sao mà quên bản còn lại, một **bug** mới xuất hiện. Một lỗ hổng bảo mật phải được đánh giá theo tác động thực tế, không thể xếp chung vào nhóm “chỉ nên dọn khi có thời gian”.
+These concepts can be related, yet **they are not identical**. Duplicated code may be a code smell without causing a bug right now. When one copy is changed while the other is forgotten, a new **bug** appears. A security vulnerability must be evaluated by actual impact and cannot be lumped into "clean up only when there is spare time".
 
-### 2.2. Cùng một đoạn mã có thể có nhiều nhận định
+### 2.2. The Same Code Snippet Can Warrant Multiple Assessments
 
-Ví dụ:
+Example:
 
 ~~~java
 static int shippingFee(long subtotalCents) {
@@ -48,77 +48,77 @@ static int shippingFee(long subtotalCents) {
 }
 ~~~
 
-Nếu đặc tả là “miễn phí khi tổng tiền **từ 500.000 trở lên**”, điều kiện `>` thay vì `>=` là **lỗi chức năng có thể chứng minh** bằng test ở đúng ngưỡng. Nó không chỉ là mùi mã.
+If the specification is "free shipping when subtotal is **500,000 or more**", the condition `>` instead of `>=` is a **provable functional bug** via a test at the exact threshold. It is not merely a code smell.
 
-Nếu chưa có đặc tả về điểm ngưỡng, việc thấy `>` không cho phép tự kết luận là sai. Câu hỏi đầu tiên phải là **hợp đồng nghiệp vụ quy định gì?**
+If there is no specification yet for the threshold point, seeing `>` does not allow concluding on your own that it is wrong. The first question must be **what does the business contract specify?**
 
-### 2.3. “Không sai hôm nay” không có nghĩa “không có rủi ro”
+### 2.3. "Not Wrong Today" Does Not Mean "No Risk"
 
-Một lớp giữ cả logic thanh toán, gửi email và tạo báo cáo có thể vẫn trả kết quả đúng. Tuy nhiên, khi ba quy tắc thay đổi độc lập, mỗi lần sửa có nguy cơ ảnh hưởng hành vi khác. Đây là **rủi ro bảo trì** đáng điều tra ngay cả trước khi có bug.
+A class holding payment logic, email sending, and report generation may still return correct results. However, when those three rules change independently, every edit risks affecting other behavior. That is a **maintenance risk** worth investigating even before a bug happens.
 
-Ngược lại, một hàm tính toán tuyến tính 70 dòng, rõ dữ liệu, ít thay đổi và có test tốt chưa chắc cần tách chỉ vì vượt ngưỡng số dòng.
+Conversely, a linear 70-line calculation function with clear data, rare changes, and good tests does not necessarily need splitting just for exceeding a line-count threshold.
 
-## 3. Mùi mã cho biết nên hỏi gì, không trả lời sẵn nguyên nhân
+## 3. Code Smells Tell You What to Ask, Not Pre-Made Answers
 
-Khi nhìn thấy mùi mã, hãy tách ba lớp thông tin:
+When spotting a code smell, separate three layers of information:
 
-**Quan sát:** điều có thể kiểm tra trực tiếp, ví dụ “phương thức có sáu tầng `if`”, “ba lớp cùng chứa quy tắc 500.000”.
+**Observation:** what can be directly verified, for example "the method has six levels of `if`", "three classes contain the same 500,000 rule".
 
-**Giả thuyết:** vì sao biểu hiện đó có thể gây hại, ví dụ “thay đổi phí sẽ phải sửa nhiều nơi”, “người đọc khó phân biệt nhánh lỗi”.
+**Hypothesis:** why that symptom might cause harm, for example "changing the fee will require editing multiple places", "readers struggle to tell error branches apart".
 
-**Bằng chứng:** điều gì hỗ trợ hoặc bác bỏ giả thuyết, ví dụ lịch sử ba PR cùng sửa nhiều file, bug do bỏ sót một bản sao, test khó tạo, hoặc người review phải lần theo quá nhiều trạng thái.
+**Evidence:** what supports or refutes the hypothesis, for example a history of three PRs editing multiple files together, a bug from missing a copy, hard-to-write tests, or reviewers having to trace too much state.
 
 ~~~text
-Phát hiện mùi mã
+Detect code smell
       |
       v
-Mô tả dấu hiệu cụ thể
+Describe concrete symptom
       |
       v
-Đặt giả thuyết về chi phí/rủi ro
+Form hypothesis about cost/risk
       |
       v
-Kiểm tra ngữ cảnh và bằng chứng
+Check context and evidence
       |
-      +--> Có vấn đề đáng giải quyết --> Chọn thay đổi nhỏ nhất phù hợp
+      +--> Worthwhile issue to solve --> Choose smallest suitable change
       |
-      +--> Chưa đủ cơ sở -----------> Theo dõi, đặt câu hỏi hoặc giữ nguyên
+      +--> Insufficient basis ---------> Monitor, ask questions, or leave as is
       |
       v
-Bảo vệ hành vi và đánh giá kết quả
+Protect behavior and evaluate outcome
 ~~~
 
-Cách làm này tránh hai cực đoan: **lờ đi mọi cảnh báo vì “code vẫn chạy”** và **refactor mọi chỗ bị công cụ đánh dấu mà không hiểu chức năng**.
+This approach avoids two extremes: **ignoring every warning because "the code still runs"** and **refactoring everything flagged by a tool without understanding functionality**.
 
-## 4. Nhóm mùi mã về độ dài và cấu trúc
+## 4. Code Smell Group: Length and Structure
 
-### 4.1. Phương thức dài (*Long Method*)
+### 4.1. Long Method
 
-Một phương thức dài có thể buộc người đọc giữ nhiều điều kiện và biến cục bộ trong đầu, đặc biệt khi xen kẽ nhiều trách nhiệm.
+A long method can force readers to hold many conditions and local variables in their head, especially when multiple responsibilities are interleaved.
 
-Dấu hiệu cần tìm sâu hơn:
+Signs to look deeper:
 
-- Phương thức vừa xác thực dữ liệu, tính giá, truy cập database và gửi email.
-- Các biến tồn tại từ đầu đến cuối nhưng chỉ được dùng ở vài vị trí xa nhau.
-- Thay đổi một quy tắc buộc đọc nhiều nhánh không liên quan.
-- Khó viết test cho một trường hợp vì không thể điều khiển các tác dụng phụ còn lại.
+- The method validates data, calculates prices, accesses the database, and sends emails all together.
+- Variables live from start to finish but are only used in a few distant spots.
+- Changing one rule requires reading many unrelated branches.
+- It is hard to write a test for one case because you cannot control the remaining side effects.
 
-**Nhưng không nên kết luận chỉ từ số dòng.** Một thuật toán có các bước gắn kết chặt, với tên rõ ràng và phạm vi trạng thái kiểm soát được, có thể dễ đọc hơn sau khi bị cắt thành nhiều helper trung gian.
+**Yet do not conclude from line count alone.** An algorithm with tightly cohesive steps, clear naming, and controlled state scope can be harder to read after being sliced into many intermediate helpers.
 
-### 4.2. Lớp quá lớn hoặc gánh nhiều trách nhiệm (*Large Class / God Class*)
+### 4.2. Oversized or Overburdened Class (*Large Class / God Class*)
 
-Một class có nhiều field, nhiều phương thức và nhiều lý do thay đổi là tín hiệu đáng xem xét. Ví dụ `OrderManager` vừa tính khuyến mại, quản lý kho, thanh toán, gửi email và xuất báo cáo.
+A class with many fields, many methods, and many reasons to change is a signal worth examining. For example, `OrderManager` calculates promotions, manages inventory, processes payments, sends emails, and exports reports.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- Những phần này có **thay đổi vì cùng một lý do** không?
-- Có trường dữ liệu nào chỉ phục vụ một nhóm phương thức?
-- Các nhóm chức năng có test và phụ thuộc riêng không?
-- Có thể đặt tên rõ trách nhiệm để tách mà không tạo tầng liên kết phức tạp hơn không?
+- Do these parts **change for the same reason**?
+- Are there data fields serving only one subset of methods?
+- Do functional groups have separate tests and dependencies?
+- Can responsibilities be named clearly enough to extract without creating a more complex coupling layer?
 
-Một class nhiều dòng chỉ chứa các phương thức cùng phục vụ một thuật toán hoặc dữ liệu cấu hình có cấu trúc không tự là “God Class”.
+A many-line class containing only methods that serve a single algorithm or structured configuration data is not automatically a "God Class".
 
-### 4.3. Lồng nhau sâu (*Deep Nesting*)
+### 4.3. Deep Nesting
 
 ~~~java
 if (customer != null) {
@@ -132,9 +132,9 @@ if (customer != null) {
 }
 ~~~
 
-Người đọc cần nhớ nhiều điều kiện để biết khi nào `releaseOrder` xảy ra. Có thể cân nhắc guard clauses hoặc đặt tên cho điều kiện nghiệp vụ. Tuy nhiên, nếu thay đổi thứ tự kiểm tra ảnh hưởng ngoại lệ hoặc tác dụng phụ, **làm phẳng mã không được đồng nghĩa đổi hành vi một cách vô ý**.
+Readers must remember many conditions to know when `releaseOrder` happens. Guard clauses or naming the business condition can be considered. However, if changing check order affects exceptions or side effects, **flattening code must not mean changing behavior unintentionally**.
 
-### 4.4. Truyền quá nhiều tham số (*Long Parameter List*)
+### 4.4. Long Parameter List
 
 ~~~java
 void createInvoice(
@@ -150,37 +150,37 @@ void createInvoice(
 }
 ~~~
 
-Một danh sách dài có thể báo hiệu nhiều dữ liệu luôn đi cùng nhau hoặc quá nhiều trách nhiệm. Nhưng tạo một object `EverythingContext` chứa mọi biến không liên quan chỉ để rút ngắn chữ ký **không tự làm thiết kế tốt hơn**.
+A long list can signal data that always travels together or too many responsibilities. Yet creating an `EverythingContext` object holding every unrelated variable just to shorten the signature **does not automatically improve the design**.
 
-Cần hỏi dữ liệu có thuộc một **khái niệm nghiệp vụ** thật như `InvoiceAmount` hay `BillingAddress` không, và hợp đồng có dễ hiểu hơn sau khi nhóm lại không.
+Ask whether the data belongs to a real **business concept** such as `InvoiceAmount` or `BillingAddress`, and whether the contract becomes easier to understand after grouping.
 
-## 5. Nhóm mùi mã về trùng lặp và quan hệ giữa thành phần
+## 5. Code Smell Group: Duplication and Component Relationships
 
-### 5.1. Mã lặp (*Duplicated Code*)
+### 5.1. Duplicated Code
 
-Hai đoạn mã chứa cùng điều kiện có thể tạo rủi ro cập nhật không đồng bộ. Nhưng **giống nhau về cú pháp chưa chắc giống nhau về trách nhiệm**.
+Two snippets containing the same condition can create out-of-sync update risks. However, **syntactic similarity does not necessarily mean responsibility similarity**.
 
-- Nếu hai đoạn thực hiện **cùng một quy tắc** do cùng nơi sở hữu, việc có hai bản sao là tín hiệu mạnh để xem lại.
-- Nếu chúng thuộc **hai nghiệp vụ có lý do thay đổi độc lập**, gộp vào một helper dùng chung có thể khiến chúng bị buộc thay đổi cùng nhau một cách sai lầm.
-- Nếu là vài dòng hiển nhiên, chi phí thêm abstraction và coupling có thể vượt lợi ích loại lặp.
+- If two snippets implement **the same rule** owned by the same place, having two copies is a strong signal to review.
+- If they belong to **two business areas with independent reasons to change**, merging them into a shared helper can wrongly force them to change together.
+- If it is just a few obvious lines, the cost of adding abstraction and coupling may outweigh the benefit of deduplication.
 
-Trước khi áp dụng nguyên tắc *Don't Repeat Yourself* (DRY), cần xác định thứ đang trùng là **tri thức/quy tắc thật sự**, không chỉ là hình dạng câu lệnh.
+Before applying *Don't Repeat Yourself* (DRY), determine whether what is duplicated is **real knowledge/rules**, not merely statement shape.
 
-### 5.2. *Shotgun Surgery*: một thay đổi nhỏ phải chạm nhiều nơi
+### 5.2. *Shotgun Surgery*: One Small Change Touches Many Places
 
-Giả sử ngưỡng vận chuyển đổi từ 500.000 thành 550.000 và lập trình viên phải sửa ở controller, service, exporter, thông báo email và một job định kỳ.
+Suppose the shipping threshold changes from 500,000 to 550,000 and the developer must edit a controller, service, exporter, email notification, and scheduled job.
 
-Đây có thể là mùi mã mạnh hơn việc “trông thấy ba số 500.000”, vì **lịch sử thay đổi cho thấy chi phí và nguy cơ bỏ sót thực tế**.
+This can be a stronger code smell than "seeing three `500,000` literals", because **change history shows real cost and real risk of missing a spot**.
 
-Hãy xác định nơi nào là nguồn sự thật của chính sách. Có thể cần một service/chính sách chung, hoặc một dữ liệu cấu hình được các thành phần truy cập bằng hợp đồng rõ ràng. Không nên chuyển vội mọi thứ vào một thư viện chia sẻ nếu các service thực sự cần chính sách phiên bản độc lập.
+Identify where the policy's source of truth belongs. You may need a shared service/policy, or configuration data accessed by components via a clear contract. Do not rush to move everything into a shared library if services genuinely need independent policy versions.
 
-### 5.3. *Divergent Change*: một lớp thay đổi vì nhiều lý do không liên quan
+### 5.3. *Divergent Change*: One Class Changes for Many Unrelated Reasons
 
-Trái với shotgun surgery, ở đây một lớp bị sửa thường xuyên bởi các yêu cầu **khác nhau**: đổi cấu trúc báo cáo, đổi phí vận chuyển, thêm phương thức thanh toán.
+Opposite to shotgun surgery, here one class is edited frequently by **different** requests: changing report layout, changing shipping fee, adding a payment method.
 
-Lớp có thể đang trộn nhiều trách nhiệm. Cần xem lịch sử PR và các phần mã thường bị sửa độc lập; chỉ số số phương thức không đủ chỉ ra ranh giới nên tách.
+The class may be mixing multiple responsibilities. Examine PR history and parts of code that tend to change independently; method count alone is not enough to indicate extraction boundaries.
 
-### 5.4. *Feature Envy*: logic quan tâm quá nhiều dữ liệu của đối tượng khác
+### 5.4. *Feature Envy*: Logic Cares Too Much About Another Object's Data
 
 ~~~java
 boolean canShip(Order order) {
@@ -190,21 +190,21 @@ boolean canShip(Order order) {
 }
 ~~~
 
-Nếu quy tắc này là **bất biến nội tại của đơn hàng**, có thể phù hợp để đặt gần mô hình `Order` hoặc một chính sách dành cho đơn hàng. Nếu đây là quy tắc phối hợp giữa đơn hàng và hệ thống vận chuyển, để ở service điều phối lại có thể đúng.
+If this rule is an **intrinsic invariant of an order**, placing it near the `Order` model or an order policy may fit. If it is a coordination rule between the order and the shipping system, keeping it in a coordination service may be right.
 
-Chỉ nhìn thấy nhiều lần `order.xxx()` không đủ kết luận phải chuyển phương thức vào `Order`. Cần xem **ai sở hữu ý nghĩa của quyết định**.
+Merely seeing `order.xxx()` multiple times is not enough to conclude the method must move into `Order`. Look at **who owns the meaning of the decision**.
 
-## 6. Nhóm mùi mã về dữ liệu và trạng thái
+## 6. Code Smell Group: Data and State
 
-### 6.1. *Primitive Obsession*: dùng giá trị nguyên thủy khi cần một khái niệm
+### 6.1. *Primitive Obsession*: Using Primitives When a Concept Is Needed
 
 ~~~java
 void transfer(String from, String to, long amount) {
-    // amount tính bằng đồng, xu hay đơn vị nhỏ nhất?
+    // Is amount in VND, cents, or the smallest unit?
 }
 ~~~
 
-Ba tham số nguyên thủy không sai tự thân. Nhưng nếu `amount` cần đơn vị, miền hợp lệ, quy tắc làm tròn và bất biến xuyên nhiều lớp, một kiểu dữ liệu có ý nghĩa có thể giúp giảm nhầm lẫn:
+Three primitive parameters are not wrong by themselves. But if `amount` needs units, a valid domain, rounding rules, and invariants across layers, a meaningful data type can reduce confusion:
 
 ~~~java
 record MoneyCents(long value) {
@@ -216,17 +216,17 @@ record MoneyCents(long value) {
 }
 ~~~
 
-Kiểu `MoneyCents` giúp nêu đơn vị và một tiền điều kiện. Nó **chưa phải một mô hình tiền tệ đầy đủ**: không chứa loại tiền, chính sách chuyển đổi, thuế hoặc độ chính xác đa tiền tệ. Nếu nghiệp vụ thật cần những thuộc tính đó, hợp đồng phải được thiết kế tương ứng.
+The `MoneyCents` type states the unit and one precondition. It is **not yet a complete currency model**: it contains no currency type, conversion policy, tax, or multi-currency precision. If the business actually needs those properties, the contract must be designed accordingly.
 
-Với một phép tính cục bộ rất nhỏ, tạo kiểu mới có thể chưa đáng. Mùi mã trở nên đáng xử lý khi nhầm đơn vị hoặc kiểm tra lặp xuất hiện thường xuyên.
+For a very small local calculation, creating a new type may not be worthwhile. The smell becomes worth addressing when unit mistakes or repeated checks occur frequently.
 
-### 6.2. Dữ liệu luôn đi thành cụm (*Data Clumps*)
+### 6.2. Data Clumps
 
-Ví dụ ba giá trị `street`, `district`, `postalCode` luôn được truyền cùng nhau qua nhiều phương thức. Chúng có thể đại diện cho một `ShippingAddress` có bất biến rõ ràng.
+For example, the three values `street`, `district`, `postalCode` are always passed together across many methods. They may represent a `ShippingAddress` with clear invariants.
 
-Nhưng nhóm các tham số chỉ vì “chúng xuất hiện trên cùng dòng” có thể tạo một object tiện ích không có ý nghĩa, làm việc sửa khó hơn.
+However, grouping parameters just because "they appear on the same line" can create a meaningless utility object, making changes harder.
 
-### 6.3. Trạng thái dùng chung khó kiểm soát
+### 6.3. Hard-to-Control Shared State
 
 ~~~java
 final class CheckoutService {
@@ -239,9 +239,9 @@ final class CheckoutService {
 }
 ~~~
 
-Nếu `CheckoutService` được dùng bởi nhiều request, field `lastCoupon` không cần thiết và có thể bị ghi đè khi các lời gọi chạy đồng thời. Dấu hiệu cần điều tra là **một phép kiểm tra chỉ cần tham số nhưng lại lưu thông tin request vào object sống lâu**.
+If `CheckoutService` is used by multiple requests, the `lastCoupon` field is unnecessary and can be overwritten when calls run concurrently. The sign to investigate is **a check that only needs a parameter yet stores request information in a long-lived object**.
 
-Một phiên bản không có trạng thái ngầm dễ suy luận hơn:
+A version without hidden state is easier to reason about:
 
 ~~~java
 static boolean eligible(String couponCode) {
@@ -249,17 +249,17 @@ static boolean eligible(String couponCode) {
 }
 ~~~
 
-Trong ví dụ này, thay đổi chỉ là tổ chức dữ liệu đầu vào; với cùng `couponCode`, hai phép kiểm tra cho kết quả Boolean như nhau trong thực thi tuần tự. Tuy nhiên, nếu hệ thống đang dựa vào `lastCoupon` cho chức năng khác, việc bỏ field cần xác minh toàn bộ hợp đồng và nơi dùng trước khi sửa.
+In this example, the change only reorganizes input data; for the same `couponCode`, both checks yield the same Boolean result in sequential execution. However, if the system relies on `lastCoupon` for another feature, removing the field requires verifying the entire contract and all call sites before editing.
 
-### 6.4. Biến mutable đi xuyên nhiều giai đoạn
+### 6.4. Mutable Variables Passing Through Multiple Stages
 
-Một object `ProcessingContext` có hàng chục field được cập nhật ở nhiều helper có thể khiến thứ tự gọi trở thành hợp đồng ngầm.
+A `ProcessingContext` object with dozens of fields updated across many helpers can turn call order into a hidden contract.
 
-Cần hỏi liệu mỗi giai đoạn có thể nhận dữ liệu rõ ràng rồi trả một kết quả có tên hay không. Nhưng cũng có những quy trình như builder hoặc phiên giao dịch cần trạng thái qua nhiều bước — khi ấy hãy làm rõ **phạm vi và chủ sở hữu**, thay vì cấm trạng thái mutable tuyệt đối.
+Ask whether each stage can take explicit data and return a named result. Yet there are workflows like builders or transaction sessions that need state across steps — in those cases clarify **scope and ownership**, rather than banning mutable state absolutely.
 
-## 7. Nhóm mùi mã về tên, điều kiện và trừu tượng hóa
+## 7. Code Smell Group: Naming, Conditionals, and Abstraction
 
-### 7.1. Tên mơ hồ và *Magic Numbers*
+### 7.1. Ambiguous Names and *Magic Numbers*
 
 ~~~java
 int x = 500_000;
@@ -269,11 +269,11 @@ if (total >= x) {
 }
 ~~~
 
-Người đọc không biết đây là ngưỡng nào, đơn vị gì hoặc ai quản lý. Tên như `freeShippingFromCents` và ranh giới chính sách phù hợp thường giúp hiểu hơn.
+Readers do not know what threshold this is, what unit it uses, or who manages it. A name like `freeShippingFromCents` and an appropriate policy boundary usually help understanding.
 
-Tuy nhiên, không phải mọi literal đều cần hằng số. Số `0` trong điều kiện `count == 0` vốn có ý nghĩa hiển nhiên; việc trích xuất thành `ZERO_COUNT` có thể làm mã dài hơn mà không thêm tri thức.
+However, not every literal needs a constant. The `0` in `count == 0` already has obvious meaning; extracting it into `ZERO_COUNT` can lengthen code without adding knowledge.
 
-### 7.2. Cờ Boolean điều khiển hai hành vi (*Flag Argument*)
+### 7.2. Boolean Flag Controlling Two Behaviors (*Flag Argument*)
 
 ~~~java
 void exportReport(Report report, boolean sendEmail) {
@@ -281,11 +281,11 @@ void exportReport(Report report, boolean sendEmail) {
 }
 ~~~
 
-Nếu `sendEmail` dẫn tới hai quy trình khác nhau với nhiều điều kiện, phương thức có thể đang ôm hai trách nhiệm. Nhưng nếu cờ chỉ quyết định một lựa chọn nhỏ và hợp đồng đã rõ, tạo hai class chiến lược có thể là thiết kế quá mức.
+If `sendEmail` leads to two different workflows with many conditions, the method may be carrying two responsibilities. But if the flag merely controls a small option and the contract is already clear, creating two strategy classes may be over-engineering.
 
-Cần xem mức độ độc lập của các hành vi, cách gọi có dễ đọc và sự mở rộng có thực sự xảy ra không.
+Look at how independent the behaviors are, whether call sites are easy to read, and whether extension actually occurs.
 
-### 7.3. Các nhánh điều kiện dài và điều kiện phủ định
+### 7.3. Long and Negated Conditional Branches
 
 ~~~java
 if (!(!order.paid() || order.cancelled())) {
@@ -293,7 +293,7 @@ if (!(!order.paid() || order.cancelled())) {
 }
 ~~~
 
-Biểu thức có thể tương đương với:
+The expression can be equivalent to:
 
 ~~~java
 if (order.paid() && !order.cancelled()) {
@@ -301,33 +301,33 @@ if (order.paid() && !order.cancelled()) {
 }
 ~~~
 
-Cách sau giúp diễn đạt ý định rõ hơn. Nhưng khi biến đổi điều kiện có lời gọi **có tác dụng phụ**, ngoại lệ hoặc phụ thuộc thứ tự, không nên đổi toán tử và vị trí mệnh đề máy móc. Trong Java, `&&`/`||` đánh giá từ trái sang phải và ngắn mạch.
+The latter expresses intent more clearly. Yet when transforming conditions with calls that have **side effects**, exceptions, or order dependencies, operators and clause order must not be flipped mechanically. In Java, `&&`/`||` evaluate left-to-right and short-circuit.
 
-### 7.4. Trừu tượng hóa suy đoán (*Speculative Generality*)
+### 7.4. *Speculative Generality*
 
-Một tính năng đơn giản có thể đi qua `Factory`, `Strategy`, `Provider`, `Resolver`, `Registry` và `Adapter` dù hiện chỉ có một hành vi không dự kiến thay đổi. Đây có thể là mùi mã vì **người đọc phải theo quá nhiều tầng để hiểu một quyết định nhỏ**.
+A simple feature may pass through `Factory`, `Strategy`, `Provider`, `Resolver`, `Registry`, and `Adapter` even though there is currently only one behavior with no expected change. This can be a code smell because **readers must trace too many layers to understand a small decision**.
 
-Mặt khác, các tầng ấy có thể cần cho một hợp đồng framework, khả năng thay thế dependency, bảo mật hoặc versioning. Nên điều tra trách nhiệm thật của từng tầng trước khi xóa.
+On the other hand, those layers might be required for a framework contract, dependency substitutability, security, or versioning. Investigate the real responsibility of each layer before deleting it.
 
-### 7.5. Comment nhiều không luôn là xấu
+### 7.5. Lots of Comments Are Not Always Bad
 
-Một đoạn có comment dài giải thích vì sao phải giữ thứ tự ghi dữ liệu để tuân thủ hợp đồng bên ngoài có thể rất quan trọng. Nhưng comment lặp lại từng dòng hoặc luôn phải sửa theo mã có thể chỉ ra tên và cấu trúc chưa rõ, hoặc tri thức đang được đặt sai chỗ.
+A block with a long comment explaining why write ordering must be preserved to satisfy an external contract can be crucial. Yet comments that repeat every line or always have to be updated alongside code can signal unclear names and structure, or knowledge placed in the wrong spot.
 
-Câu hỏi không phải “bao nhiêu comment là quá nhiều?” mà là “comment có giữ **nguyên nhân, bất biến và quyết định** mà mã không thể tự diễn đạt không?”.
+The question is not "how many comments are too many?" but "do comments capture **reasons, invariants, and decisions** that the code cannot express on its own?".
 
-## 8. Ví dụ Java: nhìn thấy mã lặp rồi xác minh vấn đề thực
+## 8. Java Example: Seeing Duplicated Code, Then Verifying the Real Problem
 
-Giả sử hai thành phần xử lý cùng một chính sách vận chuyển của cửa hàng:
+Suppose two components handle the same store shipping policy:
 
-- Khách `STANDARD` được miễn phí từ 500.000 đơn vị tiền nhỏ nhất.
-- Khách `PREMIUM` được miễn phí từ 300.000.
-- Đơn dưới ngưỡng chịu phí 30.000.
-- Ngưỡng dựa trên tổng tiền hàng **trước chiết khấu**.
-- Tổng tiền âm là đầu vào không hợp lệ.
+- `STANDARD` customers get free shipping from 500,000 smallest currency units.
+- `PREMIUM` customers get free shipping from 300,000.
+- Orders below the threshold pay a 30,000 fee.
+- The threshold is based on item subtotal **before discount**.
+- Negative subtotal is invalid input.
 
-Đây là đặc tả minh họa cho ví dụ, không phải chính sách của hệ thống cụ thể.
+This is an illustrative specification for the example, not the policy of a specific system.
 
-### 8.1. Quan sát: quy tắc xuất hiện ở hai nơi
+### 8.1. Observation: The Rule Appears in Two Places
 
 ~~~java
 enum CustomerTier { STANDARD, PREMIUM }
@@ -359,25 +359,25 @@ final class ReportFee {
 }
 ~~~
 
-**Quan sát chắc chắn:** có hai bản công thức giống nhau. Nhưng điều đó chưa đủ để kết luận phải gộp.
+**Certain observation:** there are two identical copies of the formula. Yet that alone is not enough to conclude they must be merged.
 
-### 8.2. Điều tra: hai quy tắc có cùng chủ sở hữu không?
+### 8.2. Investigation: Do Both Rules Share the Same Owner?
 
-Hãy hỏi:
+Ask:
 
-1. Checkout và báo cáo có phải hiển thị **cùng phí vận chuyển thực tế** không?
-2. Khi chính sách thay đổi, **cả hai nơi có phải cùng đổi** không?
-3. Lịch sử có từng xảy ra báo cáo dùng ngưỡng cũ còn checkout dùng ngưỡng mới không?
-4. Báo cáo có yêu cầu giữ **ảnh chụp lịch sử** của phí tại thời điểm tạo đơn không?
-5. Có nhiều phiên bản chính sách hiệu lực cùng lúc không?
+1. Must checkout and the report display **the same actual shipping fee**?
+2. When the policy changes, **must both places change together**?
+3. Has history ever seen the report use the old threshold while checkout used the new threshold?
+4. Does the report require keeping a **historical snapshot** of the fee at order creation time?
+5. Are multiple policy versions active at the same time?
 
-Điểm thứ tư đặc biệt quan trọng: một báo cáo lịch sử có thể cần **số phí đã chốt trong đơn**, không phải tính lại theo chính sách hiện tại. Nếu vậy, cách sửa đúng có thể là đọc khoản phí đã được lưu, **không phải ép cả hai nơi gọi một công thức mới nhất**.
+The fourth point is especially important: a historical report may need **the fee finalized on the order**, not recalculated under the current policy. If so, the right fix may be reading the stored fee, **not forcing both places to call a latest formula**.
 
-Ở đây, giả định sau điều tra là **cả hai nơi đều cần phí dự tính hiện hành và phải dùng cùng một chính sách**. Khi ấy, mùi mã lặp đại diện cho một chi phí đồng bộ có thật.
+Here, the post-investigation assumption is that **both places need the current estimated fee and must use the same policy**. In that case, the duplicated-code smell represents a real synchronization cost.
 
-### 8.3. Refactor: tập trung chính sách ở một ranh giới có ý nghĩa
+### 8.3. Refactor: Centralize the Policy at a Meaningful Boundary
 
-Ví dụ Java 17+:
+Java 17+ example:
 
 ~~~java
 import java.util.Objects;
@@ -409,7 +409,7 @@ record ShippingPolicy(
 }
 ~~~
 
-Trong các thành phần cần **phí dự tính hiện hành**, có thể dùng cùng một chính sách có cấu hình rõ:
+In components that need the **current estimated fee**, the same clearly configured policy can be used:
 
 ~~~java
 ShippingPolicy currentPolicy =
@@ -422,17 +422,17 @@ long reportEstimate =
         currentPolicy.feeFor(400_000, CustomerTier.PREMIUM);  // 0
 ~~~
 
-Ví dụ này dùng một nguồn tính phí để minh họa, không thiết kế vòng đời cấu hình hay cách chia sẻ instance giữa nhiều service. Nếu triển khai phân tán, cần quyết định nguồn chính sách, phiên bản hiệu lực, cơ chế cập nhật và tính nhất quán. **Không tự động biến một record dùng chung trong cùng tiến trình thành thư viện phụ thuộc chặt giữa nhiều hệ thống.**
+This example uses one fee-calculation source for illustration and does not design configuration lifecycle or how instances are shared across services. In a distributed deployment, you must decide policy source, active version, update mechanism, and consistency. **Do not automatically turn an in-process shared record into a tightly coupled library across multiple systems.**
 
-### 8.4. Điều thực sự được cải thiện
+### 8.4. What Was Actually Improved
 
-Sau refactor, thay đổi một ngưỡng trong chính sách không phải tìm và sửa lại hai công thức giống nhau. Tên `ShippingPolicy` thể hiện ranh giới nghiệp vụ. Nếu muốn thêm một quy tắc mới, người đọc biết nơi tập trung quyết định phí.
+After refactoring, changing a threshold in the policy does not require finding and editing two identical formulas. The name `ShippingPolicy` expresses a business boundary. If a new rule is to be added, readers know where fee decisions are centralized.
 
-Nhưng refactor cũng tạo một **phụ thuộc chung**. Nếu hai nghiệp vụ thực sự cần thay đổi độc lập, việc gộp có thể làm thiết kế tệ hơn. Cải thiện chỉ có cơ sở khi giả định **cùng một tri thức cần được đồng bộ** là đúng.
+However, refactoring also creates a **shared dependency**. If two business areas genuinely need to change independently, merging can worsen the design. The improvement is justified only when the assumption that **the same knowledge must stay synchronized** holds true.
 
-## 9. Kiểm thử để bảo vệ hành vi trước và sau refactor
+## 9. Testing to Protect Behavior Before and After Refactoring
 
-Một thay đổi cấu trúc chỉ nên được gọi là **refactor giữ hành vi** khi kết quả quan sát được vẫn phù hợp hợp đồng ban đầu. Với `ShippingPolicy`, các giá trị biên là bằng chứng quan trọng.
+A structural change should only be called a **behavior-preserving refactoring** when observable results still match the original contract. For `ShippingPolicy`, boundary values are key evidence.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -488,30 +488,30 @@ class ShippingPolicyTest {
 }
 ~~~
 
-Những test này kiểm tra **hành vi quan sát được** chứ không kiểm tra phương thức private nào được gọi. Chúng giúp phát hiện lỗi ở ngưỡng và ràng buộc dữ liệu, nhưng không tự chứng minh tính đúng đắn của cấu hình production hoặc dữ liệu báo cáo lịch sử.
+These tests verify **observable behavior** rather than which private method is called. They help catch errors at thresholds and data constraints, but do not by themselves prove correctness of production configuration or historical report data.
 
-Nếu hai triển khai cũ có **hành vi khác nhau ngoài ý muốn**, việc chọn phiên bản chung cần được xem như một quyết định sửa lỗi có xác nhận đặc tả, thay vì mặc định hai bên luôn tương đương.
+If two old implementations had **unintended behavioral differences**, picking a unified version must be treated as a bug-fix decision with specification confirmation, rather than assuming both sides were always equivalent.
 
-### 9.1. Bảo vệ những điểm refactor dễ làm thay đổi hành vi
+### 9.1. Protecting Refactoring Hotspots That Easily Alter Behavior
 
-- **Thứ tự kiểm tra:** kiểm tra `null` trước khi gọi phương thức trên object.
-- **Ngoại lệ:** giữ loại/điều kiện lỗi theo hợp đồng đang có.
-- **Giá trị biên:** phân biệt `>=` với `>`, số âm và giá trị rất lớn.
-- **Số học:** giữ đơn vị, làm tròn và cách xử lý tràn số nếu chúng thuộc hợp đồng.
-- **Tác dụng phụ:** không vô tình thay đổi số lần gửi event, cập nhật DB hoặc retry.
-- **Thứ tự và đồng thời:** không làm mất tính nguyên tử hay thay đổi thứ tự nghiệp vụ bắt buộc.
+- **Check order:** check `null` before calling methods on an object.
+- **Exceptions:** preserve error types/conditions per the existing contract.
+- **Boundary values:** distinguish `>=` from `>`, negative numbers, and very large values.
+- **Arithmetic:** preserve units, rounding, and overflow handling if part of the contract.
+- **Side effects:** do not inadvertently change event emission counts, DB updates, or retries.
+- **Ordering and concurrency:** do not break atomicity or alter required business ordering.
 
-Mục tiêu của bài là học cách **xử lý tín hiệu mùi mã**; ví dụ dùng JUnit 5 để minh họa kiểm chứng, chưa chạy test thực tế và không bao quát các phần tích hợp bên ngoài.
+The goal of this lesson is learning how to **handle code smell signals**; the example uses JUnit 5 to illustrate verification, has not executed live tests, and does not cover external integrations.
 
-## 10. Khi refactor theo mùi mã lại gây hại
+## 10. When Refactoring by Code Smells Causes Harm
 
-### 10.1. Gộp hai đoạn giống nhau nhưng sẽ thay đổi khác nhau
+### 10.1. Merging Two Similar Snippets That Will Change Differently
 
-Hai màn hình hiển thị hóa đơn có cùng đoạn format ngày. Một màn dùng lịch nghiệp vụ theo địa phương, màn kia dùng UTC theo hợp đồng audit. Hôm nay định dạng nhìn giống nhau, nhưng gộp cả hai vào một helper không có tham số ngữ cảnh có thể khiến lần đổi múi giờ sau làm một bên sai.
+Two invoice display screens share the same date-formatting snippet. One screen uses the local business calendar, while the other uses UTC per audit contract. Today the formatting looks identical, yet merging both into a helper without a context parameter can cause a future timezone change to break one side.
 
-**Bài học:** trùng lặp cú pháp không nhất thiết là trùng lặp tri thức.
+**Lesson:** syntactic duplication is not necessarily knowledge duplication.
 
-### 10.2. Tách phương thức chỉ để giảm số dòng
+### 10.2. Splitting Methods Just to Reduce Line Count
 
 ~~~java
 int calculateFee(long subtotal) {
@@ -520,278 +520,277 @@ int calculateFee(long subtotal) {
 }
 ~~~
 
-Nếu `validateStep` và `chooseStep` không cho biết ý định, người đọc phải mở nhiều nơi để hiểu một điều kiện ngắn. Điểm complexity của hàm gọi có thể giảm nhưng **chi phí điều hướng** tăng.
+If `validateStep` and `chooseStep` do not convey intent, readers must open multiple places to understand a short condition. The caller's complexity score may drop, but **navigation cost** rises.
 
-Nên hỏi mỗi phương thức mới có trách nhiệm riêng, tên rõ và hợp đồng đủ hữu ích không.
+Ask whether each new method has its own responsibility, clear name, and sufficiently useful contract.
 
-### 10.3. Đưa logic vào class khác chỉ vì “Feature Envy”
+### 10.3. Moving Logic Into Another Class Just Because of "Feature Envy"
 
-Việc một service đọc nhiều thuộc tính của `Order` không luôn có nghĩa `Order` phải chứa cả logic gọi repository, phát sự kiện và thanh toán. Đẩy các phụ thuộc hạ tầng vào entity có thể làm ranh giới trách nhiệm xấu hơn.
+A service reading many properties of `Order` does not always mean `Order` should hold repository calls, event publishing, and payment logic. Pushing infrastructure dependencies into an entity can worsen responsibility boundaries.
 
-### 10.4. Xóa “mã chết” mà chưa kiểm tra điểm sử dụng động
+### 10.4. Deleting "Dead Code" Without Checking Dynamic Usage
 
-Một phương thức không có lời gọi trực tiếp trong tìm kiếm code có thể được dùng qua reflection, serialization, plugin, cấu hình, script hoặc client bên ngoài. Công cụ static analysis đưa ra tín hiệu đáng điều tra, không chứng minh tuyệt đối mã không còn được sử dụng.
+A method with no direct calls in code search may be invoked via reflection, serialization, plugins, configuration, scripts, or external clients. Static analysis tools give an investigation signal, not absolute proof that code is unused.
 
-Cần xem các hợp đồng runtime và khả năng quan sát trước khi xóa, đặc biệt với API công khai.
+Inspect runtime contracts and observability before deleting, especially for public APIs.
 
-### 10.5. Thêm tầng trừu tượng để “dễ mở rộng” khi chưa có nhu cầu
+### 10.5. Adding Abstraction Layers to Be "Extensible" Before Any Need Exists
 
-Một phép kiểm tra Boolean đơn giản có thể không cần interface, factory, registry và dependency injection. Nếu có thật nhiều chính sách thay đổi độc lập, abstraction có thể đáng giá; nếu không, nó tạo thêm nơi phải tìm và sửa.
+A simple Boolean check may not need an interface, factory, registry, and dependency injection. If there truly are many policies changing independently, abstraction may pay off; otherwise, it creates more places to search and edit.
 
-## 11. Đánh giá bằng bối cảnh thay đổi và quyền sở hữu
+## 11. Evaluating by Change Context and Ownership
 
-Một mùi mã nghiêm trọng hay nhẹ thường phụ thuộc vào **chiều thay đổi** của hệ thống.
+Whether a code smell is severe or minor often depends on the system's **axis of change**.
 
-| Bối cảnh | Điều cần xem xét | Phản ứng có thể phù hợp |
+| Context | What to Examine | Potentially Appropriate Response |
 | --- | --- | --- |
-| Mã ít thay đổi, trách nhiệm rõ, test ổn | Cảnh báo chủ yếu về hình thức? | Ghi nhận và có thể để nguyên. |
-| Một quy tắc đổi thường xuyên ở nhiều nơi | Có lỗi do cập nhật thiếu hoặc PR chạm nhiều file? | Tập trung quy tắc hay nguồn dữ liệu khi phù hợp. |
-| Nhiều người cùng sửa một class lớn | Có merge conflict, chồng trách nhiệm, khó review? | Xem lại ranh giới module và ownership. |
-| Logic tính tiền, quyền truy cập hoặc trạng thái quan trọng | Hậu quả khi sai là gì, có test biên và test lỗi? | Ưu tiên bảo vệ hành vi, sửa bug/lỗ hổng trước; refactor có kiểm soát. |
-| Hệ thống chuẩn bị ngừng sử dụng | Chi phí refactor có hoàn vốn trong thời gian còn lại không? | Tập trung sửa rủi ro thực, tránh mở dự án cấu trúc lớn nếu không cần. |
-| Chuyển đổi API đang diễn ra | Có hai phiên bản cần cùng tồn tại hợp lệ không? | Ghi rõ vòng đời tương thích; không ép gộp quá sớm. |
+| Code rarely changes, clear responsibility, solid tests | Is the warning mostly stylistic? | Note it and consider leaving it as is. |
+| One rule changes frequently in many places | Are there missed-update bugs or multi-file PRs? | Centralize the rule or data source when appropriate. |
+| Multiple people edit one large class together | Are there merge conflicts, overlapping duties, hard reviews? | Revisit module boundaries and ownership. |
+| Money calculation, access control, or critical state logic | What is the consequence of being wrong, are boundary/error tests present? | Prioritize protecting behavior, fix bugs/vulnerabilities first; refactor with control. |
+| System scheduled for retirement | Will refactoring cost pay back within remaining lifetime? | Focus on real risks; avoid starting a major structural project unnecessarily. |
+| API migration underway | Do two versions need to coexist legitimately? | Document compatibility lifecycle; do not force premature merging. |
 
-**Một mùi mã có thể trở nên đáng xử lý khi hoàn cảnh đổi**, dù code không đổi. Chẳng hạn, hàm 80 dòng do một người duy nhất bảo trì có thể đủ rõ với người đó; khi nhiều nhóm cùng sửa, thiếu ranh giới trách nhiệm mới bộc lộ chi phí.
+**A code smell can become worth addressing when circumstances change**, even if the code itself did not change. For instance, an 80-line function maintained by one person might be clear enough to them; when multiple teams edit it together, missing responsibility boundaries expose their cost.
 
-Nhưng cũng không nên dựa vào việc “người viết hiểu nó” làm bằng chứng mã tốt: cần kiểm tra khả năng người khác hiểu và sửa an toàn.
+Yet do not rely on "the author understands it" as proof of good code either: verify whether others can understand and modify it safely.
 
-## 12. Dùng chỉ số và công cụ tự động như tín hiệu
+## 12. Using Metrics and Automated Tools as Signals
 
-Static analyzer, IDE hoặc dashboard có thể báo những điều như:
+A static analyzer, IDE, or dashboard may flag items such as:
 
-- Phương thức vượt ngưỡng số dòng.
-- Cyclomatic/cognitive complexity cao.
-- Mã trùng lặp theo token hoặc cấu trúc.
-- Danh sách tham số dài.
-- Class nhiều phụ thuộc hoặc field.
-- Cảnh báo về trạng thái mutable, mã chưa sử dụng hay quy tắc đặt tên.
+- Methods exceeding a line-count threshold.
+- High cyclomatic/cognitive complexity.
+- Token- or structure-based duplicated code.
+- Long parameter lists.
+- Classes with many dependencies or fields.
+- Warnings about mutable state, unused code, or naming rules.
 
-Chúng giúp **lọc những vùng có khả năng cần review**, nhất là trong codebase lớn.
+They help **filter areas likely needing review**, especially in large codebases.
 
-### 12.1. Các chỉ số không đồng nghĩa đánh giá cuối cùng
+### 12.1. Metrics Do Not Equal a Final Judgment
 
-| Tín hiệu công cụ | Nó thực sự hỗ trợ | Nó không tự chứng minh |
+| Tool Signal | What It Actually Supports | What It Does Not Prove by Itself |
 | --- | --- | --- |
-| LOC cao | Phạm vi đáng đọc kỹ. | Mã khó hiểu hoặc sai. |
-| Cyclomatic complexity cao | Nhiều đường đi/nhánh đáng kiểm tra. | Tất cả nhánh đều gây lỗi hoặc cần tách class. |
-| Cognitive complexity cao | Có cấu trúc luồng điều khiển khó theo dõi theo mô hình công cụ. | Mọi người đọc đều gặp đúng mức khó đó. |
-| Duplicate code cao | Có đoạn giống nhau đáng kiểm tra nguồn tri thức. | Các đoạn phải có một chủ sở hữu chung. |
-| Số dependency nhiều | Có quan hệ giữa nhiều thành phần. | Mọi dependency đều không cần thiết. |
-| Cảnh báo method chưa được dùng | Không tìm được điểm dùng theo phạm vi phân tích. | Không có lời gọi động hoặc client ngoài. |
+| High LOC | Scope worth reading carefully. | Code is hard to understand or buggy. |
+| High cyclomatic complexity | Many execution paths/branches worth testing. | Every branch causes bugs or requires splitting classes. |
+| High cognitive complexity | Control flow structure is hard to follow under the tool's model. | Every reader experiences that exact difficulty. |
+| High duplicate code | Similar snippets worth checking for shared knowledge source. | The snippets must share one owner. |
+| Many dependencies | Relationships across many components. | Every dependency is unnecessary. |
+| Unused method warning | No call site found within analysis scope. | No dynamic calls or external clients exist. |
 
-### 12.2. False positive và false negative
+### 12.2. False Positives and False Negatives
 
-- **False positive:** công cụ báo mùi mã nhưng trong bối cảnh thật đó là thiết kế hợp lý. Ví dụ một bảng quyết định tường minh dài nhưng cần để kiểm toán từng trường hợp.
-- **False negative:** công cụ không báo nhưng mã rất khó sửa. Ví dụ ba phương thức ngắn phụ thuộc một trạng thái toàn cục, cùng làm sai dữ liệu giữa request.
+- **False positive:** the tool flags a smell, yet in real context it is a sound design. For example, a long explicit decision table needed to audit each case individually.
+- **False negative:** the tool stays silent, yet the code is very hard to change. For example, three short methods depending on global state that corrupt data across requests.
 
-Ngưỡng từ công cụ có thể hỗ trợ review nhất quán, nhưng đừng coi việc “đạt điểm” là mục tiêu kỹ thuật tối cao.
+Tool thresholds can support consistent reviews, but do not treat "passing the score" as the supreme engineering goal.
 
-### 12.3. Dùng lịch sử thay đổi để bổ sung góc nhìn
+### 12.3. Using Change History for Additional Perspective
 
-Một phương thức dài nhưng năm năm không sửa có thể ít rủi ro hơn một quy tắc 10 dòng bị sao chép sáu nơi và mỗi tuần đều đổi. Khi có quyền truy cập phù hợp, có thể xem tần suất sửa, lỗi hồi quy, số nơi liên quan và sự cố sau khi thay đổi.
+A long method untouched for five years may carry less risk than a 10-line rule copied in six places and changed weekly. With proper access, you can look at edit frequency, regression bugs, number of affected spots, and post-change incidents.
 
-Lịch sử cũng cần được diễn giải: file đổi thường xuyên có thể đơn giản vì nó phục vụ tính năng đang phát triển mạnh, không tự chứng minh thiết kế sai.
+History also needs interpretation: a frequently edited file may simply belong to an actively growing feature, which does not by itself prove bad design.
 
-## 13. Ưu tiên mùi mã theo rủi ro và giá trị cải thiện
+## 13. Prioritizing Code Smells by Risk and Improvement Value
 
-Một danh sách có 200 cảnh báo không có nghĩa phải tạo 200 PR refactor. Nên ưu tiên theo một số yếu tố:
+A list of 200 warnings does not mean opening 200 refactoring PRs. Prioritize based on several factors:
 
-1. **Tác động nếu lỗi xảy ra:** tiền, dữ liệu, quyền truy cập, tính liên tục vận hành.
-2. **Tần suất sửa:** mã có thường thay đổi theo yêu cầu thực không?
-3. **Chi phí hiện tại:** review lâu, test khó, nhiều nơi phải sửa, thường xuất hiện bug do bỏ sót.
-4. **Độ tin cậy của giả thuyết:** có bằng chứng hay chỉ là cảm giác khó chịu?
-5. **Phạm vi refactor:** có thể tách một bước nhỏ, dễ rollback hay sẽ đụng toàn kiến trúc?
-6. **Bằng chứng bảo vệ hành vi:** test/contract có đủ mạnh để thay đổi an toàn không?
-7. **Thời điểm:** nhóm đang triển khai tính năng nào, có rủi ro trộn refactor với thay đổi nghiệp vụ không?
+1. **Impact if wrong:** money, data, access control, operational continuity.
+2. **Edit frequency:** does the code actually change with real requirements?
+3. **Current cost:** slow reviews, hard testing, many spots to edit, recurring missed-spot bugs.
+4. **Confidence in hypothesis:** is there evidence or just discomfort?
+5. **Refactoring scope:** can it be split into a small, easily reversible step, or does it touch the whole architecture?
+6. **Behavior-protection evidence:** are tests/contracts strong enough to change safely?
+7. **Timing:** what features is the team shipping, and is there risk of mixing refactoring with business changes?
 
-### 13.1. Bảng ưu tiên minh họa
+### 13.1. Illustrative Priority Table
 
-| Dấu hiệu | Bối cảnh | Ưu tiên có thể hợp lý |
+| Symptom | Context | Potentially Reasonable Priority |
 | --- | --- | --- |
-| Hai bản logic tính phí thường xuyên lệch ngưỡng | Từng gây sai tiền và còn nhiều thay đổi dự kiến. | Cao: sửa sai lệch, thêm test, xác định nguồn chính sách. |
-| Helper private dài 60 dòng nhưng chức năng rõ | Ít thay đổi, test hành vi đủ tốt. | Thấp: chỉ refactor khi có lợi ích rõ. |
-| Field `static` chứa customer ID của request | Service dùng chung, có nguy cơ trộn dữ liệu người dùng. | Rất cao: đánh giá và xử lý rủi ro bảo mật/đồng thời. |
-| Năm dòng format ngày lặp trong hai domain | Hai domain có quy tắc múi giờ khác nhau. | Có thể giữ tách biệt; viết rõ lý do. |
-| Một class lớn thường gây merge conflict | Nhiều nhóm độc lập cùng sửa. | Trung bình–cao: điều tra ranh giới và ownership. |
+| Two copies of fee logic frequently drift in threshold | Previously caused wrong charges and more changes expected. | High: fix drift, add tests, establish policy source. |
+| 60-line private helper with clear function | Rarely changes, adequate behavioral tests. | Low: refactor only when clear benefit exists. |
+| `static` field holding request's customer ID | Shared service, risk of mixing user data. | Very high: assess and fix security/concurrency risk. |
+| Five lines of date formatting repeated across two domains | Two domains have different timezone rules. | Can keep separate; document reason clearly. |
+| One large class frequently causing merge conflicts | Multiple independent teams editing together. | Medium–high: investigate boundaries and ownership. |
 
-Thứ tự không phải luật cố định. **Giả định và ràng buộc hệ thống thực** quyết định ưu tiên.
+Priority order is not a fixed law. **Real system assumptions and constraints** determine priority.
 
-## 14. Quy trình điều tra mùi mã trong code review
+## 14. Process for Investigating Code Smells in Code Review
 
-### Bước 1 — Ghi nhận quan sát không phán xét
+### Step 1 — State a Non-Judgmental Observation
 
-Ví dụ: “Điều kiện xác định phí vận chuyển xuất hiện trong ba class với cùng ngưỡng.”
+Example: "The condition determining shipping fee appears in three classes with the same threshold."
 
-Tránh kết luận ngay “thiết kế tệ” hoặc quy trách nhiệm cho người viết.
+Avoid immediately concluding "bad design" or blaming the author.
 
-### Bước 2 — Nói rõ hệ quả đang lo
+### Step 2 — Articulate the Concerned Consequence
 
-“Ngưỡng thường đổi theo chính sách; nếu ba class không được sửa cùng lúc, người dùng và báo cáo có thể thấy phí khác nhau.”
+"The threshold often changes with policy; if the three classes aren't updated together, users and reports may see different fees."
 
-Nhờ đó, người đọc hiểu **vì sao quan sát đáng quan tâm**.
+This lets readers understand **why the observation matters**.
 
-### Bước 3 — Tìm bằng chứng
+### Step 3 — Gather Evidence
 
-- Ba class có thật sự mô tả một chính sách không?
-- Lịch sử PR có thường phải sửa cùng nhau không?
-- Có lỗi do bỏ sót một bản sao không?
-- Có test/đặc tả cho tình huống biên không?
-- Có báo cáo lịch sử bắt buộc dùng giá trị tại thời điểm giao dịch không?
+- Do the three classes truly describe one policy?
+- Does PR history show them frequently edited together?
+- Have there been bugs from missing a copy?
+- Are there tests/specs for boundary cases?
+- Are there historical reports required to use the value at transaction time?
 
-Một giả thuyết bị bác bỏ là kết quả điều tra hữu ích: không cần refactor sai chỗ.
+A refuted hypothesis is a useful investigation result: you avoid refactoring in the wrong place.
 
-### Bước 4 — Xác định chi phí và phạm vi thay đổi
+### Step 4 — Determine Cost and Scope of Change
 
-Cần biết trích xuất chính sách chung sẽ làm ai phụ thuộc vào ai. Nếu chỉ có thể giảm trùng lặp bằng cách đưa thêm một thư viện xuyên ba service độc lập, phải xem versioning và coupling.
+Know who will depend on whom after extracting a shared policy. If reducing duplication requires introducing a library across three independent services, consider versioning and coupling.
 
-### Bước 5 — Chọn hành động nhỏ nhất có ích
+### Step 5 — Choose the Smallest Useful Action
 
-Có thể là:
+This could be:
 
-- Thêm test hồi quy và giữ nguyên cấu trúc.
-- Đổi tên một điều kiện để rõ ý định.
-- Thu hẹp biến mutable hoặc truyền tham số tường minh.
-- Trích xuất một quy tắc theo trách nhiệm.
-- Tách class ở một ranh giới thay đổi độc lập.
-- Ghi lý do chấp nhận mùi mã và hoãn refactor.
+- Adding regression tests and keeping the current structure.
+- Renaming a condition to clarify intent.
+- Narrowing a mutable variable or passing parameters explicitly.
+- Extracting a rule along responsibility lines.
+- Splitting a class at an independently changing boundary.
+- Documenting the reason for accepting the smell and deferring refactoring.
 
-### Bước 6 — Kiểm tra lại kết quả
+### Step 6 — Verify the Outcome
 
-Khi sửa cấu trúc, cần xác nhận hành vi không đổi; sau đó đánh giá người bảo trì có dễ tìm và sửa quy tắc hơn không. Nếu thay đổi vẫn buộc mở nhiều file/helper hoặc gây thêm lỗi, “mùi mã biến mất” trên dashboard chưa đủ chứng minh cải thiện.
+When changing structure, confirm behavior has not changed; then evaluate whether maintainers find it easier to locate and update the rule. If edits still force opening many files/helpers or introduce new bugs, "the smell disappeared" on a dashboard is not enough proof of improvement.
 
-## 15. Viết phản hồi review dựa trên bằng chứng
+## 15. Writing Evidence-Based Review Feedback
 
-### 15.1. Nhận xét chưa hữu ích
+### 15.1. Unhelpful Comment
 
-> “Hàm dài quá. Tách cho đẹp. Static analyzer báo đỏ thì phải sửa.”
+> "Function is too long. Split it so it looks nicer. Static analyzer is red so you have to fix it."
 
-Nhận xét này thiếu hành vi rủi ro, thiếu đề xuất ranh giới, và có thể khiến người viết tạo các helper không thêm ý nghĩa.
+This comment lacks behavioral risk, lacks boundary suggestions, and may push the author to create meaningless helpers.
 
-### 15.2. Nhận xét có thể hành động
+### 15.2. Actionable Comment
 
-> “Trong `checkout`, phần xác thực input, tính phí và gửi email đang cùng nằm trong một phương thức. Đợt thay đổi chính sách vận chuyển trước chỉ cần sửa phần phí nhưng buộc review cả đường gửi email. Có thể tách phép tính phí thành một thành phần nhận subtotal và hạng khách hàng, trả phí và không có tác dụng phụ không? Chúng ta nên giữ test ở ngưỡng 300.000/500.000 và xác nhận đường lỗi không gửi email trước khi checkout hợp lệ.”
+> "In `checkout`, input validation, fee calculation, and email sending are currently in one method. The last shipping policy change only needed to touch fees yet forced reviewing the email path as well. Could we extract fee calculation into a component taking subtotal and customer tier, returning the fee with no side effects? We should keep tests at the 300,000/500,000 thresholds and verify the error path does not send email before checkout is valid."
 
-Nhận xét này có **quan sát, rủi ro, hướng cải thiện và bằng chứng cần bảo vệ**. Nó để chỗ cho thảo luận nếu tác giả có bối cảnh khác.
+This comment provides **observation, risk, improvement direction, and evidence to preserve**. It leaves room for discussion if the author has different context.
 
-### 15.3. Khi không refactor cũng cần giải thích
+### 15.3. When Not Refactoring Still Needs Explanation
 
-Một nhóm có thể quyết định:
+A team might decide:
 
-> “Bảng ánh xạ trạng thái này có 80 dòng nhưng từng trường hợp phải được nhìn thấy và đối chiếu trong review kiểm toán. Việc tách thành nhiều helper sẽ che sự đầy đủ của bảng. Chúng ta giữ cấu trúc hiện tại, thêm test cho những trạng thái còn thiếu và ghi rõ lý do.”
+> "This state mapping table is 80 lines long, but each case must remain visible and cross-checked in audit reviews. Splitting it into many helpers would obscure the table's completeness. We will keep the current structure, add tests for missing states, and document the reason."
 
-Đó là quyết định có căn cứ, không phải “bỏ qua chất lượng”. Điều quan trọng là **giữ được lý do và điều kiện áp dụng**, không biến ngoại lệ thành giấy phép cho mọi mã khó hiểu.
+That is an evidence-backed decision, not "ignoring quality". What matters is **preserving the rationale and applicability conditions**, rather than turning exceptions into a license for all hard-to-read code.
 
-## 16. Refactor, sửa bug và thêm tính năng: nên phân biệt mục đích
+## 16. Refactoring, Bug Fixing, and Adding Features: Distinguish Intent
 
-Khi gặp một mùi mã trong lúc làm tính năng mới, người phát triển có thể đồng thời muốn:
+When encountering a code smell while building a new feature, a developer might simultaneously want to:
 
-1. Đổi cấu trúc để dễ hiểu.
-2. Sửa một bug được phát hiện.
-3. Thay đổi chính sách theo yêu cầu mới.
+1. Change structure for clarity.
+2. Fix a discovered bug.
+3. Change policy per new requirements.
 
-Ba mục tiêu này có mức rủi ro và tiêu chí kiểm tra khác nhau.
+These three goals carry different risk levels and verification criteria.
 
-**Refactor** nhằm cải thiện cấu trúc mà giữ hành vi quan sát được theo hợp đồng hiện tại. **Bug fix** chủ động thay hành vi sai thành đúng. **Feature change** thêm hoặc đổi hành vi dựa trên yêu cầu mới.
+**Refactoring** aims to improve structure while preserving observable behavior under the current contract. **Bug fixing** intentionally changes wrong behavior to right behavior. **Feature changing** adds or modifies behavior based on new requirements.
 
-Nếu trộn tất cả trong một diff lớn, reviewer khó biết chỗ nào thay đổi có chủ đích và chỗ nào là sai lệch ngoài ý muốn.
+Mixing all of them into one large diff makes it hard for reviewers to tell which parts are intentional changes and which are unintended regressions.
 
-### 16.1. Một chiến lược an toàn
+### 16.1. A Safe Strategy
 
-1. Viết test mô tả hành vi hiện tại và đặc tả đúng; xác định rõ chỗ đang sai.
-2. Nếu cần, tạo một bước refactor nhỏ **giữ hành vi** để làm cấu trúc dễ sửa hơn.
-3. Thực hiện bug fix/feature change riêng ở mức thay đổi có chủ đích, kèm test thể hiện kỳ vọng mới.
-4. Với thay đổi tác động giao diện hoặc vận hành, cập nhật hợp đồng và tài liệu liên quan.
-5. Review mỗi bước bằng câu hỏi phù hợp: cấu trúc có rõ hơn không, hành vi nào đổi, có test xác minh không?
+1. Write tests describing current behavior and the right specification; clearly pinpoint what is wrong.
+2. If needed, make a small **behavior-preserving** refactoring step to make the structure easier to modify.
+3. Perform the bug fix / feature change separately as an intentional change, accompanied by tests expressing the new expectation.
+4. For changes affecting interfaces or operations, update related contracts and documentation.
+5. Review each step with the right questions: is the structure clearer, what behavior changed, are there tests verifying it?
 
-Không phải dự án nào cũng cần nhiều PR; có thể tách commit logic và mô tả rõ trong một PR. Mục tiêu là **phân biệt thay đổi cấu trúc với thay đổi hành vi**, không tạo thêm thủ tục hình thức.
+Not every project needs separate PRs; you can separate logical commits and describe them clearly in one PR. The goal is **distinguishing structural changes from behavioral changes**, not adding bureaucratic ceremony.
 
-### 16.2. Đừng “sửa luôn” các thay đổi không liên quan
+### 16.2. Do Not "Fix Along the Way" Unrelated Changes
 
-Một lập trình viên nhìn thấy tên biến xấu trong module thanh toán rồi quyết định đổi cả flow xác thực và xử lý retry trong PR sửa báo cáo. Dù một số thay đổi có thể có ích, phạm vi rộng khiến review và rollback khó hơn.
+A developer spots poor variable names in the payment module and decides to rewrite the authentication flow and retry handling inside a report-fix PR. Even if some edits are beneficial, the broad scope makes review and rollback harder.
 
-Ưu tiên **điều tra và đưa vấn đề vào đúng lần thay đổi**, trừ khi rủi ro nghiêm trọng cần xử lý ngay.
+Prefer **investigating and routing the issue to its own change**, unless a severe risk requires immediate handling.
 
-## 17. Khi nào dấu hiệu cần được xử lý ngay?
+## 17. When Must a Signal Be Addressed Immediately?
 
-Không nên dùng câu “chỉ là mùi mã” để hạ mức độ ưu tiên của **lỗi đã được chứng minh** hoặc tình huống có nguy cơ lớn.
+Do not use "it's just a code smell" to downgrade a **proven bug** or high-risk situation.
 
-Ví dụ:
+Examples:
 
-- Dữ liệu request của người dùng A được giữ trong singleton và có thể bị trả cho người dùng B.
-- Hai giao dịch đồng thời có thể vượt hạn mức tồn kho vì kiểm tra và cập nhật không nguyên tử.
-- Mã xây SQL từ đầu vào không tin cậy theo cách tạo nguy cơ injection.
-- Hệ thống bỏ qua kiểm tra quyền khi tham số đặc biệt được truyền vào.
-- Một phép tính tiền tràn số và cho ra giá trị âm khi dữ liệu hợp lệ lớn.
+- User A's request data is held in a singleton and can be returned to User B.
+- Two concurrent transactions can exceed inventory limits because check and update are non-atomic.
+- Code constructs SQL from untrusted input in a way that creates injection risk.
+- The system bypasses permission checks when a special parameter is passed.
+- A money calculation overflows and produces a negative value for valid large inputs.
 
-Khi thấy những tình huống ấy, cần **điều tra và xử lý như lỗi về tính đúng đắn, bảo mật hoặc tính nhất quán** theo mức độ tác động. Refactor có thể nằm trong cách sửa, nhưng tên gọi “code smell” không thay thế phân tích rủi ro.
+When seeing such situations, **investigate and handle them as correctness, security, or consistency bugs** according to impact. Refactoring may be part of the fix, yet the label "code smell" does not replace risk analysis.
 
-Ở chiều ngược lại, một dấu hiệu về tên chưa rõ hoặc class dài nhưng ổn định, không có bằng chứng gây cản trở thay đổi, có thể được theo dõi mà chưa cần ưu tiên hơn công việc có rủi ro thực.
+Conversely, a sign of unclear naming or a long yet stable class with no evidence of impeding change can be tracked without outranking work that carries real risk.
 
-## 18. Bài tập tình huống
+## 18. Case Study Exercises
 
-### Tình huống A: hai đoạn mã giống nhau
+### Scenario A: Two Identical Code Snippets
 
-Checkout và hệ thống in hóa đơn cùng có điều kiện phí vận chuyển giống nhau. Sau điều tra, hệ thống in hóa đơn phải thể hiện **phí đã áp dụng khi tạo đơn**, còn checkout phải tính **phí hiện tại**.
+Checkout and the invoice-printing system share the same shipping fee condition. After investigation, invoice printing must show **the fee applied when the order was created**, whereas checkout must compute **the current fee**.
 
-**Câu hỏi:** nên gộp hai đoạn thành một phương thức chung để loại bỏ mã lặp không?
+**Question:** should both snippets be merged into one shared method to eliminate duplicated code?
 
-**Gợi ý:** chưa chắc. Hai nghiệp vụ có cách xử lý thời gian và dữ liệu khác nhau. Hóa đơn lịch sử có thể nên đọc giá trị đã chốt, trong khi checkout dùng chính sách mới. Hãy xác định nguồn sự thật cho mỗi hành vi trước khi refactor.
+**Hint:** not necessarily. The two workflows handle time and data differently. Historical invoices should likely read the finalized value, while checkout uses the latest policy. Identify the source of truth for each behavior before refactoring.
 
-### Tình huống B: phương thức 150 dòng
+### Scenario B: A 150-Line Method
 
-Một hàm duyệt dữ liệu có 150 dòng, một vòng lặp tuyến tính, hai biến tạm và những bước tính toán gắn chặt. Công cụ báo `Long Method`.
+A data-scanning function is 150 lines long, with one linear loop, two temporary variables, and tightly cohesive calculation steps. A tool flags `Long Method`.
 
-**Câu hỏi:** cần bằng chứng gì trước khi chia hàm?
+**Question:** what evidence is needed before splitting the function?
 
-**Gợi ý:** người đọc có hiểu luồng không, có nhiều trách nhiệm/lý do thay đổi không, các biến có phạm vi quá rộng không, test có khó viết không? Nếu trích xuất làm tăng số tham số và điều hướng mà không tạo khái niệm riêng, có thể giữ nguyên.
+**Hint:** can readers follow the flow, are there multiple responsibilities/reasons to change, do variables have overly broad scope, are tests hard to write? If extraction increases parameter count and navigation without introducing a distinct concept, keeping it as is may be better.
 
-### Tình huống C: lớp 20 phương thức, sáu lý do thay đổi
+### Scenario C: A 20-Method Class with Six Reasons to Change
 
-Lớp `CustomerService` vừa tính hạng khách hàng, xuất CSV, gửi email, kiểm tra chính sách truy cập và quản lý địa chỉ. Lịch sử cho thấy các thay đổi độc lập thường gây merge conflict.
+`CustomerService` calculates customer tiers, exports CSVs, sends emails, checks access policies, and manages addresses. History shows independent changes frequently cause merge conflicts.
 
-**Câu hỏi:** đây là bằng chứng gì, và nên tách theo tiêu chí nào?
+**Question:** what is this evidence of, and by what criteria should it be split?
 
-**Gợi ý:** có dấu hiệu nhiều trách nhiệm và chi phí thay đổi thật. Xác định các nhóm phương thức dùng dữ liệu/phụ thuộc nào, lý do thay đổi và ownership; tách theo trách nhiệm với hợp đồng rõ thay vì chia đều mỗi class năm phương thức.
+**Hint:** there are signs of multiple responsibilities and real change cost. Identify which method groups use which data/dependencies, reasons to change, and ownership; split along responsibilities with clear contracts instead of dividing evenly into five methods per class.
 
-### Tình huống D: “mã chết” và reflection
+### Scenario D: "Dead Code" and Reflection
 
-Static analyzer báo không có lời gọi trực tiếp tới một phương thức. Nhưng ứng dụng tải handler từ cấu hình tên class và gọi qua reflection.
+A static analyzer reports no direct calls to a method. Yet the application loads handlers from configured class names and invokes them via reflection.
 
-**Câu hỏi:** có thể xóa phương thức chỉ dựa vào cảnh báo không?
+**Question:** can the method be deleted based solely on the warning?
 
-**Gợi ý:** không. Cần kiểm tra hợp đồng động, cấu hình và test tích hợp. Static analysis có thể không nhìn thấy mọi đường sử dụng runtime.
+**Hint:** no. Check dynamic contracts, configuration, and integration tests. Static analysis may miss runtime invocation paths.
 
-### Tình huống E: flag argument
+### Scenario E: Flag Argument
 
-Một phương thức `sendNotification(message, urgent)` có hai nhánh: bình thường đưa vào queue, khẩn cấp gửi qua kênh riêng và retry. Nhánh khẩn cấp có lỗi và cấu hình độc lập.
+A method `sendNotification(message, urgent)` has two branches: normal puts the message into a queue, urgent sends via a dedicated channel with retries. The urgent branch has independent bugs and configuration.
 
-**Câu hỏi:** khi nào nên tách hai hành vi, và làm gì trước?
+**Question:** when should the two behaviors be split, and what should be done first?
 
-**Gợi ý:** xác định hợp đồng, tác dụng phụ, lý do thay đổi, kiểm thử đường lỗi/retry. Nếu hai quy trình thực sự độc lập, tách trách nhiệm có thể giúp kiểm soát; nếu chỉ đổi một thuộc tính nhỏ, dùng flag có tên rõ có thể đủ.
+**Hint:** determine contracts, side effects, reasons to change, and test error/retry paths. If the two workflows are genuinely independent, separating responsibilities helps control; if it only changes a small attribute, a clearly named flag may suffice.
 
-## 19. Checklist khi phát hiện và xử lý mùi mã
+## 19. Checklist When Detecting and Handling Code Smells
 
-- [ ] Tôi mô tả được **dấu hiệu quan sát được** mà không lập tức gọi đó là bug.
-- [ ] Tôi biết hợp đồng nghiệp vụ hiện tại để phân biệt lỗi thực với rủi ro cấu trúc.
-- [ ] Tôi có giả thuyết về **chi phí hiểu, sửa, test hoặc tích hợp** mà mùi mã có thể gây ra.
-- [ ] Tôi đã kiểm tra ngữ cảnh: tần suất thay đổi, độ rủi ro, quyền sở hữu và hướng phát triển.
-- [ ] Với mã trùng, tôi phân biệt **tri thức giống nhau** với **đoạn cú pháp tình cờ giống nhau**.
-- [ ] Với phương thức/class dài, tôi xem trách nhiệm và trạng thái, không chỉ số dòng.
-- [ ] Tôi không tự động tạo helper, interface hoặc DTO chỉ để giảm cảnh báo.
-- [ ] Tôi biết chỉ số từ công cụ là tín hiệu có thể có false positive/false negative.
-- [ ] Tôi cân nhắc lịch sử bug, PR và phản hồi review khi có dữ liệu phù hợp.
-- [ ] Tôi ưu tiên lỗi đúng đắn, bảo mật và dữ liệu có rủi ro cao trước thay đổi hình thức.
-- [ ] Phương án refactor có tên và ranh giới trách nhiệm thực sự rõ hơn.
-- [ ] Test bảo vệ kết quả, ngoại lệ, biên số học, tác dụng phụ và bất biến liên quan.
-- [ ] Tôi phân biệt refactor giữ hành vi với thay đổi chính sách hoặc sửa bug.
-- [ ] Sau khi sửa, tôi đánh giá **chi phí bảo trì thực tế**, không chỉ số cảnh báo biến mất.
-- [ ] Nếu quyết định giữ nguyên, tôi có thể giải thích lý do và điều kiện cần xem lại.
+- [ ] I can describe the **observable symptom** without immediately calling it a bug.
+- [ ] I know the current business contract to distinguish real bugs from structural risk.
+- [ ] I have a hypothesis about the **comprehension, modification, testing, or integration cost** the smell may cause.
+- [ ] I have checked context: change frequency, risk level, ownership, and direction of evolution.
+- [ ] For duplicated code, I distinguish **shared knowledge** from **coincidentally similar syntax**.
+- [ ] For long methods/classes, I examine responsibilities and state, not just line count.
+- [ ] I do not automatically create helpers, interfaces, or DTOs just to reduce warnings.
+- [ ] I recognize tool metrics are signals that can have false positives and false negatives.
+- [ ] I consider bug history, PRs, and review feedback when suitable data is available.
+- [ ] I prioritize correctness, security, and high-risk data bugs ahead of stylistic changes.
+- [ ] The refactoring plan produces genuinely clearer names and responsibility boundaries.
+- [ ] Tests protect outputs, exceptions, arithmetic boundaries, side effects, and relevant invariants.
+- [ ] I separate behavior-preserving refactoring from policy changes or bug fixes.
+- [ ] After editing, I evaluate **actual maintenance cost**, not just how many warnings disappeared.
+- [ ] If deciding to leave code as is, I can explain why and under what conditions to revisit it.
 
-## 20. Kết luận
+## 20. Conclusion
 
-**Mùi mã là tín hiệu điều tra chứ chưa phải kết luận lỗi.** Một cấu trúc đáng nghi có thể báo hiệu coupling cao, trách nhiệm không rõ, trạng thái ngầm hoặc chi phí sửa đổi lớn. Nhưng chỉ nhìn số dòng, độ lồng nhau, hình dạng câu lệnh hay cảnh báo tĩnh chưa đủ biết hệ thống đang sai ở đâu và cách sửa nào tốt nhất.
+**A code smell is an investigation signal, not a bug verdict.** A suspicious structure may indicate high coupling, unclear responsibilities, hidden state, or high modification cost. Yet looking only at line counts, nesting depth, statement shapes, or static warnings is not enough to know where the system is wrong and what fix is best.
 
-Trong **CODE_QUALITY_FUNDAMENTALS**, cách tiếp cận hữu ích là **quan sát → đặt giả thuyết → kiểm tra bối cảnh và bằng chứng → chọn hành động → xác minh kết quả**. Khi phát hiện bug hoặc lỗ hổng, xử lý theo rủi ro thực; khi chỉ có mùi mã, cân nhắc giá trị refactor và khả năng bảo vệ hành vi trước khi thay đổi.
+In **CODE_QUALITY_FUNDAMENTALS**, the useful approach is **observe → form hypothesis → check context and evidence → choose action → verify outcome**. When discovering a bug or vulnerability, address it according to actual risk; when there is only a code smell, weigh refactoring value and your ability to protect behavior before making changes.
 
-Một mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi** không phải mã không còn cảnh báo nào, mà là mã có những quyết định thiết kế **đủ rõ để giải thích, đủ bằng chứng để tin cậy và đủ linh hoạt để thay đổi an toàn**.
-
+Code that is **reliable, understandable, and easy to change** is not code with zero warnings, but code whose design decisions are **clear enough to explain, backed by enough evidence to trust, and flexible enough to change safely**.

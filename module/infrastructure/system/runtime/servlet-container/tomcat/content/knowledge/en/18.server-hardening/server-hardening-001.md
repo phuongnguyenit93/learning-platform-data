@@ -1,75 +1,75 @@
-# Tài khoản chạy Tomcat với quyền tối thiểu
+# Running Tomcat with a Least-Privilege Account
 
-Apache Tomcat là một tiến trình Java có thể nhận kết nối mạng, đọc cấu hình, nạp WAR, tạo thread, ghi log và truy cập database qua JNDI hoặc thư viện ứng dụng. Nếu tiến trình này chạy bằng tài khoản có quyền quá rộng, một lỗ hổng trong Servlet, thư viện hoặc cấu hình Tomcat có thể dẫn đến việc sửa file hệ thống, lấy bí mật của dịch vụ khác hoặc chiếm quyền quản trị máy chủ. Vì vậy, **cho Tomcat chạy bằng một tài khoản dịch vụ riêng với đặc quyền tối thiểu (least privilege)** là một bước căn bản của server hardening.
+Apache Tomcat is a Java process that can accept network connections, read configurations, load WARs, spawn threads, write logs, and access databases through JNDI or application libraries. If this process runs under an account with overly broad privileges, a vulnerability in a Servlet, library, or Tomcat configuration can lead to modifying system files, stealing secrets belonging to other services, or taking over server administration. Therefore, **running Tomcat under a dedicated service account with least privilege** is a fundamental step of server hardening.
 
-Bài học tập trung vào ba quyết định thực tế: **Tomcat chạy dưới danh tính hệ điều hành nào, danh tính đó được phép đọc/ghi những đường dẫn nào, và những đặc quyền bổ sung có thực sự cần thiết không**. Nội dung bao gồm Linux/systemd, Windows Service, mô hình `CATALINA_HOME`/`CATALINA_BASE`, quyền trên WAR, TLS private key, cổng mạng, container, kiểm thử và quy trình vận hành production.
+This lesson focuses on three practical decisions: **which OS identity Tomcat runs under, which paths that identity is permitted to read/write, and whether additional privileges are genuinely necessary**. The content covers Linux/systemd, Windows Service, the `CATALINA_HOME`/`CATALINA_BASE` model, permissions on WARs, TLS private keys, network ports, containers, testing, and production operational procedures.
 
-Cấp quyền tối thiểu **không thay thế** vá lỗi Tomcat/JDK, kiểm tra phân quyền trong Servlet, HTTPS, giám sát hay kiểm soát mạng. Nó giới hạn hậu quả khi một lớp phòng thủ khác thất bại.
+Least privilege **does not replace** patching Tomcat/JDK, authorization checks in Servlets, HTTPS, monitoring, or network controls. It limits the blast radius when another defense layer fails.
 
-## 1. Least privilege trong ngữ cảnh Tomcat là gì?
+## 1. What is least privilege in the context of Tomcat?
 
-Nguyên tắc quyền tối thiểu nói rằng một tiến trình chỉ được cấp những quyền cần thiết để thực hiện chức năng được giao, trong khoảng thời gian cần thiết. Với Tomcat, điều đó thường có nghĩa:
+The principle of least privilege states that a process is granted only the permissions necessary to perform its assigned function, for the duration needed. For Tomcat, this usually means:
 
-- Chạy với **UID/GID hoặc service identity riêng**, không chạy dưới root/Administrator/LocalSystem.
-- Được **đọc** binary, cấu hình, WAR và trust material cần thiết.
-- Chỉ được **ghi** log, thư mục tạm, thư mục biên dịch JSP, dữ liệu runtime được cho phép.
-- Không được sửa binary, script khởi động, cấu hình bảo mật hoặc WAR đã được phê duyệt.
-- Không mặc nhiên được nghe cổng đặc quyền, quản lý service khác, thay kernel settings hay đọc bí mật của ứng dụng khác.
-- Chỉ có network ingress/egress, certificate và cơ sở dữ liệu thực sự cần cho nhiệm vụ.
+- Running with a **dedicated UID/GID or service identity**, not under root/Administrator/LocalSystem.
+- Being able to **read** the necessary binaries, configurations, WARs, and trust material.
+- Only being allowed to **write** logs, temporary directories, JSP compilation directories, and permitted runtime data.
+- Not being able to modify binaries, startup scripts, security configurations, or approved WARs.
+- Not being implicitly allowed to listen on privileged ports, manage other services, alter kernel settings, or read secrets of other applications.
+- Having only the network ingress/egress, certificates, and databases genuinely required for its task.
 
-Sơ đồ ranh giới quyền:
+Permission boundary diagram:
 
 ```mermaid
 flowchart TB
-    ADMIN["Tài khoản deploy / vận hành<br/>quản lý binary, config, WAR"]
-    TOMCAT["Tài khoản dịch vụ tomcat<br/>chạy JVM và xử lý request"]
+    ADMIN["Deploy / ops account<br/>manages binaries, config, WAR"]
+    TOMCAT["Service account tomcat<br/>runs JVM and handles requests"]
     BIN["CATALINA_HOME/bin, lib<br/>read + execute"]
     CONF["CATALINA_BASE/conf<br/>read"]
-    WAR["CATALINA_BASE/webapps<br/>read trong mô hình immutable"]
+    WAR["CATALINA_BASE/webapps<br/>read in immutable model"]
     RUNTIME["logs, temp, work<br/>read + write"]
-    SECRET["TLS keystore / secret được cấp<br/>read theo nhu cầu"]
-    OTHER["/root, key SSH, secret dịch vụ khác<br/>không có quyền"]
-    ADMIN -->|"quản lý artifact"| BIN
-    ADMIN -->|"triển khai"| CONF
-    ADMIN -->|"triển khai"| WAR
+    SECRET["Assigned TLS keystore / secret<br/>read as needed"]
+    OTHER["/root, SSH keys, other service secrets<br/>no access"]
+    ADMIN -->|"manages artifacts"| BIN
+    ADMIN -->|"deploys"| CONF
+    ADMIN -->|"deploys"| WAR
     TOMCAT -->|"r-x"| BIN
     TOMCAT -->|"r--"| CONF
     TOMCAT -->|"r--"| WAR
     TOMCAT -->|"rw-"| RUNTIME
     TOMCAT -->|"r--"| SECRET
-    TOMCAT -. "không truy cập" .-> OTHER
+    TOMCAT -. "no access" .-> OTHER
 ```
 
-Đối với thư mục, ký hiệu `x` còn có nghĩa được đi qua thư mục để mở file bên trong. Vì vậy, có quyền đọc file nhưng thiếu quyền traverse ở thư mục cha vẫn có thể gây lỗi `Permission denied`.
+For directories, the `x` flag also means permission to traverse the directory to open files inside. Therefore, having read permission on a file while lacking traverse permission on a parent directory can still cause a `Permission denied` error.
 
-## 2. Vì sao không chạy Tomcat bằng root?
+## 2. Why should Tomcat not run as root?
 
-Root trên Linux có khả năng vượt qua nhiều giới hạn DAC (discretionary access control), thay đổi quyền file và thực hiện thao tác quản trị hệ thống. Nếu một web application bị remote code execution và Java process đang chạy bằng root, kẻ tấn công có thể có quyền vượt xa phạm vi dữ liệu của ứng dụng.
+Root on Linux can bypass many DAC (discretionary access control) restrictions, change file permissions, and perform system administration operations. If a web application suffers remote code execution and the Java process is running as root, an attacker can gain privileges far beyond the scope of the application's data.
 
-Những sai lầm thường thấy:
+Common mistakes include:
 
-- Dùng `sudo ./catalina.sh run` chỉ vì Tomcat chưa đọc được file.
-- Đổi toàn bộ `CATALINA_BASE` thành `777` để tránh lỗi ghi.
-- Cho Tomcat chạy bằng root để bind trực tiếp TCP 443.
-- Đặt Tomcat trong nhóm có quyền đọc tất cả private key hoặc backup.
-- Chạy nhiều ứng dụng có mức độ tin cậy khác nhau dưới một tài khoản có thể sửa file của nhau.
+- Using `sudo ./catalina.sh run` simply because Tomcat cannot read a file yet.
+- Changing the entire `CATALINA_BASE` to `777` to avoid write errors.
+- Running Tomcat as root in order to bind directly to TCP 443.
+- Placing Tomcat in a group with read access to all private keys or backups.
+- Running multiple applications with different trust levels under one account that can modify each other's files.
 
-Giải pháp đúng là xác định **chính xác file hoặc cổng đang thiếu quyền** rồi sửa ranh giới quyền tương ứng. Không nâng cả tiến trình lên root để giải quyết một lỗi truy cập cục bộ.
+The right solution is to identify **the exact file or port lacking permission** and fix the corresponding permission boundary. Do not elevate the entire process to root to resolve a local access error.
 
-Trên Windows, nguyên tắc tương tự: tránh dùng LocalSystem hoặc Administrator cho service nếu không có nhu cầu bắt buộc đã được đánh giá.
+On Windows, the same principle applies: avoid using LocalSystem or Administrator for the service unless there is a mandatory, evaluated requirement.
 
-## 3. Mô hình tài khoản dịch vụ riêng trên Linux
+## 3. Dedicated service account model on Linux
 
-Một Tomcat instance thường phù hợp với một tài khoản không đăng nhập tương tác, chẳng hạn user `tomcat` và group `tomcat`. Tài khoản này không được dùng như tài khoản deploy, không có quyền sudo chung và không sở hữu các file cấu hình do người vận hành quản lý.
+A Tomcat instance usually fits an account without interactive login, such as user `tomcat` and group `tomcat`. This account must not be used as a deployment account, must not have general sudo privileges, and must not own configuration files managed by operators.
 
-Một mẫu tạo user trên Linux có `useradd` (cần quyền quản trị, cú pháp có thể khác giữa distro):
+A sample user creation on Linux with `useradd` (requires administrative privileges; syntax may vary across distros):
 
 ```bash
-# Kiểm tra trước khi tạo để không trùng user/group.
+# Check before creating to avoid duplicating user/group.
 getent group tomcat
 getent passwd tomcat
 
-# Chỉ thực hiện nếu group/user chưa tồn tại.
+# Only execute if the group/user does not already exist.
 sudo groupadd --system tomcat
 sudo useradd --system \
   --gid tomcat \
@@ -78,9 +78,9 @@ sudo useradd --system \
   tomcat
 ```
 
-Đường dẫn `/usr/sbin/nologin` khác nhau theo distribution; cần kiểm tra thực tế. Nếu máy đã có package Tomcat tạo user dịch vụ, **tái sử dụng tài khoản do package quản lý** thay vì tạo account thứ hai.
+The `/usr/sbin/nologin` path varies by distribution; verify on the actual host. If the machine already has a Tomcat package that created a service user, **reuse the package-managed account** instead of creating a second account.
 
-Kiểm tra danh tính:
+Verify the identity:
 
 ```bash
 id tomcat
@@ -88,155 +88,155 @@ getent passwd tomcat
 getent group tomcat
 ```
 
-Tài khoản này nên:
+This account should:
 
-1. Không có mật khẩu đăng nhập tương tác.
-2. Không thuộc các nhóm quản trị như `sudo`, `wheel` hoặc `docker` nếu không thật sự cần.
-3. Không dùng chung với dịch vụ web/app khác có vùng dữ liệu khác nhau.
-4. Chỉ có quyền đọc/ghi với tập tài nguyên đã liệt kê.
-5. Có ownership, lifecycle và quy trình thu hồi rõ ràng.
+1. Have no interactive login password.
+2. Not belong to administrative groups such as `sudo`, `wheel`, or `docker` unless strictly necessary.
+3. Not be shared with other web/app services that have different data zones.
+4. Only have read/write access to the listed set of resources.
+5. Have clear ownership, lifecycle, and revocation procedures.
 
-**Không nên chỉ dựa vào shell `nologin`.** Nó giảm một cách đăng nhập tương tác nhưng không ngăn tiến trình chạy dưới UID đó, cũng không thay thế ACL hay sandbox.
+**Do not rely solely on the `nologin` shell.** It reduces one avenue of interactive login, but it does not prevent processes from running under that UID, nor does it replace ACLs or sandboxing.
 
-## 4. Tách tài khoản chạy ứng dụng khỏi tài khoản triển khai
+## 4. Separating the runtime account from the deployment account
 
-Một thiết kế phòng thủ tốt tách hai vai trò:
+A sound defensive design separates two roles:
 
-| Vai trò | Quyền hợp lý | Không nên làm |
+| Role | Appropriate permissions | Should not do |
 |---|---|---|
-| **Service account `tomcat`** | Đọc binary/cấu hình/WAR, ghi dữ liệu runtime cho phép | Sửa WAR, `server.xml`, script khởi động |
-| **Deployment operator/CI** | Cài artifact mới theo quy trình, cập nhật cấu hình được phê duyệt | Dùng identity này để xử lý HTTP request |
-| **System administrator** | Quản lý systemd, user/group, SELinux/ACL, backup | Chạy Java webapp bằng root thường xuyên |
-| **Secret manager/PKI operator** | Phát hành/thay key và certificate theo policy | Phân phối private key không kiểm soát |
+| **Service account `tomcat`** | Read binaries/configs/WARs, write permitted runtime data | Modify WARs, `server.xml`, startup scripts |
+| **Deployment operator/CI** | Install new artifacts per process, update approved configs | Use this identity to handle HTTP requests |
+| **System administrator** | Manage systemd, users/groups, SELinux/ACLs, backups | Routinely run Java webapps as root |
+| **Secret manager/PKI operator** | Issue/rotate keys and certificates per policy | Distribute private keys without control |
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart LR
     CI["CI / deployment identity"]
-    ART["Artifact WAR đã kiểm tra"]
-    READONLY["Thư mục deployment<br/>do root/deployer quản lý"]
-    TOMCAT["JVM chạy user tomcat"]
+    ART["Verified WAR artifact"]
+    READONLY["Deployment directory<br/>managed by root/deployer"]
+    TOMCAT["JVM running as user tomcat"]
     DATA["logs / temp / work"]
     CI --> ART --> READONLY
     TOMCAT -->|"read-only"| READONLY
     TOMCAT -->|"read-write"| DATA
 ```
 
-Khi service account có thể tự sửa JAR/WAR hoặc script khởi động, một vụ khai thác ứng dụng có thể trở thành **persistence**: sửa artifact để mã độc sống lại sau restart. Tách quyền ghi deploy khỏi quyền chạy giảm rủi ro đó.
+When a service account can modify its own JARs/WARs or startup scripts, an application exploit can become **persistence**: modifying artifacts so malicious code survives restarts. Separating deploy write permissions from runtime permissions reduces that risk.
 
-Tuy nhiên, nếu ứng dụng chủ đích cho phép upload file hoặc quản lý plugin, cần thiết kế vùng lưu dữ liệu riêng chứ không mở quyền ghi toàn bộ webapps.
+However, if the application intentionally allows file uploads or plugin management, design a dedicated data storage area rather than opening write permissions on all of `webapps`.
 
-## 5. CATALINA_HOME và CATALINA_BASE: phân vùng quyền rõ ràng
+## 5. CATALINA_HOME and CATALINA_BASE: clear permission partitioning
 
-Tomcat hỗ trợ tách bản cài đặt khỏi dữ liệu một instance.
+Tomcat supports separating the installation from an instance's data.
 
-| Đường dẫn | Nội dung | Quyền của `tomcat` thường cần |
+| Path | Contents | Permissions `tomcat` typically needs |
 |---|---|---|
-| `CATALINA_HOME/bin` | Script khởi chạy, thành phần khởi động | Đọc và thực thi; không ghi |
-| `CATALINA_HOME/lib` | Tomcat JAR và API container | Đọc; không ghi |
-| `CATALINA_BASE/conf` | `server.xml`, `web.xml`, `context.xml` và cấu hình | Đọc; không ghi |
-| `CATALINA_BASE/webapps` | WAR hoặc ứng dụng đã triển khai | Đọc; mô hình ghi phụ thuộc chính sách deploy |
-| `CATALINA_BASE/logs` | Log khi cấu hình file logging | Ghi vào thư mục/file cần thiết |
-| `CATALINA_BASE/temp` | File tạm của Tomcat/ứng dụng | Đọc/ghi |
-| `CATALINA_BASE/work` | JSP compile và work cache | Đọc/ghi |
-| Thư mục upload/runtime bên ngoài | File người dùng hoặc dữ liệu ứng dụng | Chỉ ghi phần được giao |
-| Keystore / truststore | Key/certificate cần cho TLS | Đọc đúng các file cần thiết |
+| `CATALINA_HOME/bin` | Launch scripts, bootstrap components | Read and execute; no write |
+| `CATALINA_HOME/lib` | Tomcat JARs and container APIs | Read; no write |
+| `CATALINA_BASE/conf` | `server.xml`, `web.xml`, `context.xml`, and configs | Read; no write |
+| `CATALINA_BASE/webapps` | WARs or deployed applications | Read; write model depends on deployment policy |
+| `CATALINA_BASE/logs` | Logs when file logging is configured | Write to required directories/files |
+| `CATALINA_BASE/temp` | Tomcat/application temporary files | Read/write |
+| `CATALINA_BASE/work` | JSP compilation and work cache | Read/write |
+| External upload/runtime directory | User files or application data | Write only to assigned scope |
+| Keystore / truststore | Keys/certificates needed for TLS | Read only the required files |
 
-Sơ đồ ví dụ:
+Example layout:
 
 ```text
 /opt/tomcat/                    CATALINA_HOME
-  bin/                          root quản lý, tomcat đọc/chạy
-  lib/                          root quản lý, tomcat đọc
+  bin/                          managed by root, tomcat read/execute
+  lib/                          managed by root, tomcat read
 
 /srv/tomcat/                    CATALINA_BASE
-  conf/                         root quản lý, tomcat đọc
-  webapps/                      root/deployer quản lý
-  logs/                         tomcat được ghi
-  temp/                         tomcat được ghi
-  work/                         tomcat được ghi
+  conf/                         managed by root, tomcat read
+  webapps/                      managed by root/deployer
+  logs/                         writable by tomcat
+  temp/                         writable by tomcat
+  work/                         writable by tomcat
 
-/etc/tomcat-secrets/            secret được cấp đúng phạm vi
-  server-identity.p12           root quản lý, tomcat được đọc
+/etc/tomcat-secrets/            scoped secrets
+  server-identity.p12           managed by root, readable by tomcat
 ```
 
-Nếu nhiều Tomcat instance chia sẻ cùng `CATALINA_HOME` nhưng có `CATALINA_BASE` riêng, mỗi instance nên có quyền runtime theo đúng danh tính của nó. Không để một instance có quyền ghi cấu hình hoặc dữ liệu runtime của instance khác nếu không có yêu cầu chính đáng.
+If multiple Tomcat instances share the same `CATALINA_HOME` but have separate `CATALINA_BASE` directories, each instance should have runtime permissions matching its own identity. Do not let one instance write to another instance's configuration or runtime data without a legitimate requirement.
 
-## 6. Ví dụ thiết lập ownership và permission cho thư mục
+## 6. Example of setting directory ownership and permissions
 
-Ví dụ dưới đây minh họa một Tomcat **được triển khai immutable**, trong đó service không sửa cấu hình, WAR hay thư viện. Lệnh quản trị phải được xét trên đúng máy và đường dẫn; **không chạy nguyên khối trên server đang hoạt động khi chưa kiểm tra file hiện có**.
+The example below illustrates an **immutable Tomcat deployment**, where the service does not modify configs, WARs, or libraries. Administrative commands must be evaluated against the exact machine and paths; **do not run wholesale on a live server without inspecting existing files**.
 
 ```bash
-# Thư mục cài Tomcat: do quản trị hệ thống sở hữu.
+# Tomcat installation directory: owned by system administration.
 sudo chown -R root:root /opt/tomcat
 sudo chmod -R go-w /opt/tomcat
 
-# Gốc instance, cấu hình và thư mục deployment.
+# Instance root, configuration, and deployment directories.
 sudo install -d -o root -g tomcat -m 0750 /srv/tomcat
 sudo install -d -o root -g tomcat -m 0750 /srv/tomcat/conf
 sudo install -d -o root -g tomcat -m 0750 /srv/tomcat/webapps
 
-# Vùng runtime: chỉ tài khoản dịch vụ được ghi.
+# Runtime areas: writable only by the service account.
 sudo install -d -o tomcat -g tomcat -m 0750 /srv/tomcat/logs
 sudo install -d -o tomcat -g tomcat -m 0750 /srv/tomcat/temp
 sudo install -d -o tomcat -g tomcat -m 0750 /srv/tomcat/work
 
-# File cấu hình/ WAR sau khi đã được triển khai.
+# Config / WAR files after deployment.
 sudo chown root:tomcat /srv/tomcat/conf/server.xml
 sudo chmod 0640 /srv/tomcat/conf/server.xml
 sudo chown root:tomcat /srv/tomcat/webapps/orders.war
 sudo chmod 0640 /srv/tomcat/webapps/orders.war
 ```
 
-**Giả định của ví dụ:** `/opt/tomcat` và các file đã tồn tại với quyền execute hợp lý; `/srv/tomcat` không có ACL hoặc cấu trúc symlink bất thường. `chmod -R go-w` loại quyền ghi của group/other nhưng không thay thế việc xác minh owner/mode từng file.
+**Assumptions of the example:** `/opt/tomcat` and its files already exist with sensible execute permissions; `/srv/tomcat` has no unusual ACLs or symlink structures. `chmod -R go-w` removes group/other write permissions but does not replace verifying the owner/mode of individual files.
 
-Cần kiểm tra các thư mục cha (`/srv`, `/opt`, `/etc`) có quyền traverse cho account hay không. Không dùng `chmod 777` để tránh cấu hình đúng owner/group.
+Verify whether parent directories (`/srv`, `/opt`, `/etc`) have traverse permission for the account. Do not use `chmod 777` to avoid configuring proper owner/group.
 
-**Tính khả thi của webapps read-only phụ thuộc cách deploy.** Nếu Tomcat được cấu hình `unpackWARs="true"` và cần bung WAR ngay trong `webapps`, nó có thể cần quyền ghi tại appBase trong giai đoạn deploy. Khi theo mô hình immutable, có thể deploy ứng dụng đã bung bởi CI/deployer hoặc dùng WAR trực tiếp với `unpackWARs="false"` (nếu ứng dụng tương thích), đồng thời giữ `work`/`temp` writable. Đừng vừa khóa appBase vừa giả định tất cả chiến lược auto-deploy vẫn hoạt động.
+**The feasibility of read-only `webapps` depends on the deployment method.** If Tomcat is configured with `unpackWARs="true"` and needs to unpack WARs directly inside `webapps`, it may need write permission on `appBase` during deployment. Under an immutable model, you can deploy an already-unpacked application via CI/deployer or serve the WAR directly with `unpackWARs="false"` (if the application is compatible), while keeping `work`/`temp` writable. Do not simultaneously lock `appBase` and assume all auto-deploy strategies will continue working.
 
-## 7. Linux mode bits và nguyên tắc không cấp thừa quyền
+## 7. Linux mode bits and the principle of not over-granting permissions
 
-Trên Linux/Unix, mỗi file có quyền **owner/group/other** và ba bit cơ bản:
+On Linux/Unix, each file has **owner/group/other** permissions and three basic bits:
 
-- `r`: đọc nội dung file hoặc liệt kê mục trong thư mục.
-- `w`: thay đổi file; trên thư mục cho phép tạo/xóa/đổi tên entry theo các điều kiện khác.
-- `x`: thực thi file; với thư mục là quyền traverse.
+- `r`: read file contents or list entries in a directory.
+- `w`: modify a file; on a directory, allows creating/deleting/renaming entries subject to other conditions.
+- `x`: execute a file; for a directory, traverse permission.
 
-Các mode thường gặp:
+Common modes:
 
-| Mode | Ví dụ | Ý nghĩa khái quát |
+| Mode | Example | General meaning |
 |---|---|---|
-| `0750` | Thư mục conf/secret | Owner có rwx; group có r-x; others không có |
-| `0755` | Script/thư mục public read-only | Owner rwx; group/other r-x |
-| `0640` | File cấu hình/keystore root:tomcat | Owner rw; group r; others không có |
-| `0600` | Private key thuộc trực tiếp service owner | Chỉ owner r/w |
-| `027` | umask | Loại quyền group-write và other trên file mới (theo mode ban đầu) |
+| `0750` | conf/secret directory | Owner has rwx; group has r-x; others have none |
+| `0755` | Public read-only script/directory | Owner rwx; group/other r-x |
+| `0640` | Config/keystore file `root:tomcat` | Owner rw; group r; others have none |
+| `0600` | Private key owned directly by service owner | Only owner r/w |
+| `027` | umask | Strips group-write and other permissions on newly created files (based on initial mode) |
 
-Một file `server.xml` thường không cần executable bit. Script `catalina.sh` cần đọc và thực thi, nhưng không cần Tomcat được quyền ghi vào script đó.
+A `server.xml` file normally does not need the executable bit. The `catalina.sh` script needs read and execute, but Tomcat does not need permission to write to that script.
 
-Quyền POSIX còn có thể bị chi phối bởi ACL, SELinux/AppArmor và chính sách mount. Nếu mode bits trông đúng nhưng process vẫn bị từ chối, phải xem toàn bộ các lớp enforcement.
+POSIX permissions can also be governed by ACLs, SELinux/AppArmor, and mount policies. If mode bits look right yet the process is still denied, inspect all enforcement layers.
 
-## 8. Kiểm tra quyền trước khi khởi động
+## 8. Verifying permissions before startup
 
-Trước khi cho service khởi động, dùng tài khoản đang được cấu hình làm Tomcat service identity để kiểm tra đúng đường dẫn.
+Before starting the service, use the account configured as the Tomcat service identity to test the exact paths.
 
 ```bash
-# Những file Tomcat phải đọc.
+# Files Tomcat must read.
 sudo -u tomcat test -r /srv/tomcat/conf/server.xml &&
   echo "server.xml readable"
 
 sudo -u tomcat test -r /srv/tomcat/webapps/orders.war &&
   echo "WAR readable"
 
-# Những nơi Tomcat cần ghi.
+# Locations where Tomcat needs to write.
 sudo -u tomcat test -w /srv/tomcat/logs &&
   echo "logs writable"
 
 sudo -u tomcat test -w /srv/tomcat/work &&
   echo "work writable"
 
-# Cấu hình và binary không được writable bởi runtime account.
+# Configs and binaries must not be writable by the runtime account.
 sudo -u tomcat test ! -w /srv/tomcat/conf/server.xml &&
   echo "server.xml protected"
 
@@ -244,9 +244,9 @@ sudo -u tomcat test ! -w /opt/tomcat/bin/catalina.sh &&
   echo "catalina.sh protected"
 ```
 
-Các test này kiểm tra khả năng đọc/ghi dưới user được chỉ định, chưa kiểm tra hết đường dẫn do JSP, third-party library hoặc app tạo trong quá trình hoạt động.
+These tests check read/write capability under the specified user, not yet all paths created at runtime by JSPs, third-party libraries, or the app.
 
-Có thể xem đường dẫn và quyền qua:
+You can inspect paths and permissions via:
 
 ```bash
 namei -l /srv/tomcat/conf/server.xml
@@ -254,11 +254,11 @@ stat -c '%U:%G %a %n' /srv/tomcat/conf/server.xml
 getfacl /srv/tomcat/conf/server.xml
 ```
 
-`getfacl` có thể cần cài package phù hợp. Khi quyền có vẻ khác mong đợi, kiểm tra cả ACL và group membership hiện tại của process; thay đổi group membership thường yêu cầu khởi động lại process mới có hiệu lực.
+`getfacl` may require installing the appropriate package. When permissions appear different from expected, check both ACLs and the process's current group memberships; changes to group membership usually require restarting the process to take effect.
 
-## 9. Chạy Tomcat bằng systemd với User/Group riêng
+## 9. Running Tomcat with systemd under a dedicated User/Group
 
-Thay vì khởi động thủ công trong terminal root, có thể tạo unit chạy foreground dưới user dịch vụ. Ví dụ **minh họa**:
+Instead of starting manually in a root terminal, you can create a unit that runs in the foreground under the service user. **Illustrative** example:
 
 ```ini
 [Unit]
@@ -284,22 +284,22 @@ UMask=0027
 WantedBy=multi-user.target
 ```
 
-Điểm chính:
+Key points:
 
-- `User=tomcat` / `Group=tomcat` là danh tính thực thi.
-- `catalina.sh run` chạy JVM ở foreground theo phương thức script của Tomcat; phù hợp hơn mô hình tự daemonize nếu dùng `Type=simple`.
-- `CATALINA_BASE` xác định instance; `CATALINA_HOME` xác định bản cài.
-- `UMask=0027` giảm quyền mặc định trên file mới tạo.
-- `Restart=on-failure` là chính sách restart khi tiến trình lỗi, cần kết hợp chiến lược readiness và shutdown.
-- Đường dẫn JAVA_HOME phải được thay bằng JDK thực sự có trên host.
+- `User=tomcat` / `Group=tomcat` is the execution identity.
+- `catalina.sh run` runs the JVM in the foreground via Tomcat's script method; better suited than self-daemonizing if using `Type=simple`.
+- `CATALINA_BASE` identifies the instance; `CATALINA_HOME` identifies the installation.
+- `UMask=0027` reduces default permissions on newly created files.
+- `Restart=on-failure` is the restart policy when the process fails, which needs to be paired with readiness and shutdown strategies.
+- The `JAVA_HOME` path must be replaced with the JDK actually present on the host.
 
-Đường dẫn chứa unit thường do quản trị OS quản lý (ví dụ `/etc/systemd/system/tomcat.service`). File unit phải do root quản lý và **không writable bởi tài khoản tomcat**; nếu không, một vụ xâm nhập Tomcat có thể thay lệnh khởi động để thực thi mã khác vào lần restart.
+The path containing the unit is usually managed by OS administration (for example `/etc/systemd/system/tomcat.service`). The unit file must be managed by root and **not writable by the `tomcat` account**; otherwise, a Tomcat compromise could alter the startup command to execute different code on the next restart.
 
-Không đưa mật khẩu keystore, database hoặc API token dạng rõ vào unit hay các biến môi trường vô bảo vệ chỉ vì dễ cấu hình. Environment variable có giới hạn bảo mật, có thể bị quan sát bởi người có đặc quyền thích hợp; nên dùng cơ chế secret/credential phù hợp với hệ điều hành và ứng dụng.
+Do not put keystore passwords, database passwords, or API tokens in plaintext in the unit file or unprotected environment variables merely for convenience. Environment variables have security limitations and can be observed by anyone with appropriate privileges; use secret/credential mechanisms appropriate for the OS and application.
 
-## 10. Bổ sung systemd sandboxing
+## 10. Adding systemd sandboxing
 
-`User=tomcat` là lớp đầu tiên. systemd còn có các tùy chọn giới hạn quyền filesystem và kernel mà service có thể dùng. Một cấu hình cứng hơn có thể thêm vào section `[Service]`:
+`User=tomcat` is the first layer. systemd also offers options that restrict the filesystem and kernel privileges a service can use. A hardened configuration can add to the `[Service]` section:
 
 ```ini
 NoNewPrivileges=true
@@ -317,52 +317,52 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Tùy chọn | Mục đích |
+| Option | Purpose |
 |---|---|
-| `NoNewPrivileges=true` | Giảm khả năng tăng đặc quyền qua exec |
-| `PrivateTmp=true` | Cách ly vùng tmp của service so với môi trường host |
-| `ProtectSystem=strict` | Đặt phần lớn filesystem ở chế độ read-only trong mount namespace của service |
-| `ProtectHome=true` | Hạn chế truy cập `/home`, `/root` và một số vùng user data |
-| `ReadWritePaths=...` | Cho phép service ghi chính xác các thư mục runtime cần thiết |
-| `CapabilityBoundingSet=` | Không cấp Linux capabilities từ bounding set |
-| `AmbientCapabilities=` | Không cấp ambient capabilities |
-| `RestrictSUIDSGID=true` | Hạn chế hành vi setuid/setgid liên quan |
-| `ProtectKernelTunables=true` | Bảo vệ các đường dẫn cấu hình kernel |
-| `ProtectKernelModules=true` | Hạn chế thao tác liên quan nạp module kernel |
-| `ProtectControlGroups=true` | Hạn chế sửa cgroup |
+| `NoNewPrivileges=true` | Reduces the ability to gain privileges via exec |
+| `PrivateTmp=true` | Isolates the service's tmp area from the host environment |
+| `ProtectSystem=strict` | Sets most of the filesystem read-only in the service's mount namespace |
+| `ProtectHome=true` | Restricts access to `/home`, `/root`, and certain user data areas |
+| `ReadWritePaths=...` | Allows the service to write precisely to the required runtime directories |
+| `CapabilityBoundingSet=` | Grants no Linux capabilities from the bounding set |
+| `AmbientCapabilities=` | Grants no ambient capabilities |
+| `RestrictSUIDSGID=true` | Restricts related setuid/setgid behavior |
+| `ProtectKernelTunables=true` | Protects kernel configuration paths |
+| `ProtectKernelModules=true` | Restricts operations related to loading kernel modules |
+| `ProtectControlGroups=true` | Restricts modifying cgroups |
 
-**Không sao chép nguyên cấu hình này vào mọi môi trường mà không thử nghiệm.** Ứng dụng có thể cần vùng upload, thư mục dữ liệu ngoài, truststore được mount, thư mục native library, UNIX socket hoặc tài nguyên khác. Một `ReadWritePaths` thiếu có thể khiến ứng dụng khởi động được nhưng lỗi khi chạy một chức năng ít dùng.
+**Do not copy this exact configuration into every environment without testing.** Applications may need upload areas, external data directories, mounted truststores, native library directories, UNIX sockets, or other resources. A missing `ReadWritePaths` entry can let an application start up successfully yet fail when executing a rarely used feature.
 
-`ReadWritePaths` không tự cấp quyền ghi theo DAC: service vẫn phải có owner/group/ACL phù hợp. Ngược lại, một path writable theo DAC có thể bị mount sandbox làm read-only. Hai lớp cần được kiểm tra độc lập.
+`ReadWritePaths` does not grant write permissions under DAC by itself: the service must still have appropriate owner/group/ACLs. Conversely, a path writable under DAC can be made read-only by the sandbox mount. Both layers must be verified independently.
 
-## 11. Cổng 80/443 và CAP_NET_BIND_SERVICE
+## 11. Ports 80/443 and CAP_NET_BIND_SERVICE
 
-Trên Linux, lắng nghe cổng thấp thường đòi hỏi quyền hoặc cơ chế capability phù hợp (mặc định các port dưới 1024, dù kernel có thể cấu hình khác). Đây là lý do một số người chạy Tomcat bằng root để mở HTTPS 443. Cách này làm mở rộng quyền không cần thiết.
+On Linux, listening on low ports typically requires appropriate privileges or capabilities (by default ports below 1024, though the kernel can be configured otherwise). This is why some run Tomcat as root to open HTTPS 443. This approach expands privileges unnecessarily.
 
-Kiến trúc được khuyến nghị trong nhiều môi trường:
+Recommended architecture in many environments:
 
 ```mermaid
 flowchart LR
-    INTERNET["Client ngoài Internet"]
+    INTERNET["External Internet client"]
     EDGE["Nginx / Apache httpd / LB<br/>bind :443"]
-    TOMCAT["Tomcat user không đặc quyền<br/>listen 127.0.0.1:8080"]
+    TOMCAT["Unprivileged Tomcat user<br/>listen 127.0.0.1:8080"]
     INTERNET -->|"HTTPS"| EDGE
-    EDGE -->|"HTTP nội bộ hoặc HTTPS"| TOMCAT
+    EDGE -->|"Internal HTTP or HTTPS"| TOMCAT
 ```
 
-Tomcat có thể nghe `8080` hoặc `8443` bằng user thường; reverse proxy/load balancer xử lý port 443. Nếu chặng proxy → Tomcat dùng HTTP, phải bảo vệ network path và xác định trust boundary rõ ràng; với topology không đáng tin cậy, nên bảo vệ bằng TLS/mTLS.
+Tomcat can listen on `8080` or `8443` under a regular user; a reverse proxy/load balancer handles port 443. If the proxy → Tomcat hop uses HTTP, the network path must be protected and the trust boundary clearly defined; in untrusted topologies, protect it with TLS/mTLS.
 
-Nếu bắt buộc cho Tomcat bind trực tiếp 443, có thể cân nhắc cấp capability `CAP_NET_BIND_SERVICE` **chỉ cho service** theo phương thức hệ điều hành hỗ trợ; phải đánh giá tác động và giảm bounding set tương ứng. Tránh gắn `setcap` trực tiếp lên binary Java dùng chung bởi nhiều dịch vụ, vì nó có thể mở rộng đặc quyền cho các tiến trình Java khác.
+If Tomcat must bind directly to 443, you may consider granting the `CAP_NET_BIND_SERVICE` capability **only to the service** via an OS-supported mechanism; evaluate the impact and trim the bounding set accordingly. Avoid applying `setcap` directly to a Java binary shared by multiple services, as it can extend privileges to other Java processes.
 
-Không cấp các capability rộng như `CAP_SYS_ADMIN` chỉ để xử lý vấn đề cổng hoặc file permission.
+Do not grant broad capabilities such as `CAP_SYS_ADMIN` merely to resolve port or file permission issues.
 
-## 12. TLS certificate và private key: cho đọc nhưng không cho sửa
+## 12. TLS certificates and private keys: allow reading, forbid modification
 
-Một HTTPS Connector của Tomcat cần đọc private key/keystore lúc khởi tạo (và lúc reload certificate nếu có). Nhưng account chạy Tomcat không cần quyền đổi certificate hoặc chép private key đến nơi khác.
+A Tomcat HTTPS Connector needs to read the private key/keystore at startup (and upon certificate reload, if applicable). However, the account running Tomcat does not need permission to replace certificates or copy private keys elsewhere.
 
-Ví dụ quyền trên PKCS#12:
+Example permissions on PKCS#12:
 
 ```bash
 sudo install -d -o root -g tomcat -m 0750 /etc/tomcat-secrets
@@ -374,23 +374,23 @@ sudo -u tomcat test -r /etc/tomcat-secrets/server-identity.p12 &&
   echo "Keystore readable"
 ```
 
-Giả định file `server-identity.p12` đã được tạo/triển khai an toàn; lệnh không tạo khóa mới. Các thư mục cha cũng phải cho phép traverse. Nếu group `tomcat` có nhiều tài khoản khác, mọi thành viên group có thể được đọc key: tốt nhất dùng group riêng chỉ chứa service account phù hợp.
+This assumes `server-identity.p12` has already been created/deployed securely; the commands do not generate a new key. Parent directories must also permit traversal. If the `tomcat` group contains other accounts, every member of the group could read the key: it is best to use a dedicated group containing only the appropriate service account.
 
-**Quan trọng:** permission `0640` giới hạn đọc với user ngoài group, nhưng chính tiến trình Tomcat **phải có thể đọc private key** để phục vụ TLS. Nếu webapp bị RCE với cùng UID, kẻ tấn công có thể có khả năng truy cập key mà service được quyền đọc. Vì thế, least privilege không thay thế bảo mật ứng dụng, hardening và HSM/non-exportable key architecture nếu threat model yêu cầu.
+**Important:** permission `0640` restricts reading by users outside the group, yet the Tomcat process itself **must be able to read the private key** to serve TLS. If a webapp suffers RCE under the same UID, an attacker may be able to access keys the service is permitted to read. Therefore, least privilege does not replace application security, hardening, and HSM/non-exportable key architectures if required by the threat model.
 
-Không lưu password keystore dạng rõ trong WAR, source repository, script world-readable hoặc log. Với systemd, cơ chế credentials/secret manager có thể giảm rủi ro lộ bí mật qua unit và environment, nhưng cần tích hợp thực tế với cách Tomcat nhận cấu hình password.
+Do not store keystore passwords in plaintext inside WARs, source repositories, world-readable scripts, or logs. With systemd, credential/secret manager mechanisms can reduce the risk of leaking secrets via unit files and environment variables, though practical integration with how Tomcat receives password configs is required.
 
-## 13. Quyền ghi khi deploy WAR và cấu hình unpackWARs
+## 13. Write permissions when deploying WARs and unpackWARs configuration
 
-Quyền tối thiểu chỉ hoạt động khi chiến lược triển khai phù hợp. Có ít nhất ba mô hình:
+Least privilege only works when paired with a compatible deployment strategy. There are at least three models:
 
-| Mô hình | Ai ghi WAR và thư mục ứng dụng? | Hệ quả |
+| Model | Who writes WARs and app directories? | Consequence |
 |---|---|---|
-| Deploy immutable bởi CI/ops | Deployer/root ghi; Tomcat chỉ đọc | Giảm khả năng process tự sửa artifact |
-| Tomcat tự unpack WAR khi startup | Tomcat cần ghi appBase hoặc vị trí giải nén được cấu hình | Tăng bề mặt ghi, cần quản lý chính xác |
-| Manager/web deployment runtime | Tomcat/Manager có thể ghi hoặc thay WAR theo policy | Cần bảo vệ endpoint, credential, role và quyền filesystem nghiêm ngặt |
+| Immutable deploy by CI/ops | Deployer/root writes; Tomcat only reads | Reduces the chance of the process modifying its own artifacts |
+| Tomcat unpacks WARs on startup | Tomcat needs write access to `appBase` or configured unpack location | Increases writable surface; requires precise management |
+| Runtime Manager/web deployment | Tomcat/Manager can write or replace WARs per policy | Requires strict endpoint, credential, role, and filesystem permission protection |
 
-Ví dụ một Host ưu tiên WAR không giải nén và không hot-deploy:
+Example of a Host favoring non-unpacked WARs and no hot-deploy:
 
 ```xml
 <Host name="localhost"
@@ -401,36 +401,36 @@ Ví dụ một Host ưu tiên WAR không giải nén và không hot-deploy:
 </Host>
 ```
 
-Đây chỉ là ví dụ cấu hình cho môi trường phù hợp, không phải bảo đảm mọi ứng dụng đều chạy được khi không giải nén WAR. Một số ứng dụng/thư viện giả định tài nguyên có filesystem path thực, trong khi `ServletContext.getRealPath()` có thể trả `null` trong mô hình packaged deployment.
+This is only a configuration example for suitable environments, not a guarantee that every application will run without unpacking WARs. Some applications/libraries assume resources have real filesystem paths, whereas `ServletContext.getRealPath()` may return `null` in packaged deployments.
 
-Nếu ứng dụng cần ghi upload/temp, **không ghi vào WAR hoặc thư mục thư viện**. Hãy cấp một đường dẫn dữ liệu riêng với quota, backup và kiểm tra đường dẫn; `getResourceAsStream()` phù hợp hơn `getRealPath()` khi chỉ đọc tài nguyên đóng gói.
+If an application needs to write uploads/temp files, **do not write into the WAR or library directories**. Provide a dedicated data path with quotas, backups, and path validation; `getResourceAsStream()` is preferable to `getRealPath()` when only reading packaged resources.
 
-## 14. Quyền trên log, work và temp
+## 14. Permissions on logs, work, and temp
 
-Những vùng này cần được xử lý khác với binary và cấu hình:
+These areas need to be handled differently from binaries and configurations:
 
-- `logs`: container hoặc logging handler có thể tạo file và rotate log. Nếu dùng `journald` hoặc stdout, file logging vẫn có thể tồn tại tùy cấu hình.
-- `work`: chứa JSP generated source/class và dữ liệu work/manager tùy phiên bản/cấu hình.
-- `temp`: dùng cho thư mục/file tạm của container và ứng dụng.
+- `logs`: the container or logging handler may create and rotate log files. Even when using `journald` or stdout, file logging may still exist depending on configuration.
+- `work`: holds JSP-generated sources/classes and work/manager data depending on version/configuration.
+- `temp`: used for container and application temporary files/directories.
 
-Nên cấp quyền ghi cho service account với phạm vi tối thiểu và `UMask` chặt chẽ. Nhưng writable không có nghĩa không cần hardening: nếu attacker có thể sửa JSP class được tạo hoặc file library mà classloader nạp, đó có thể trở thành vùng thực thi code.
+Grant write permission to the service account with minimal scope and a strict `UMask`. However, writable does not mean no hardening is needed: if an attacker can modify generated JSP classes or library files loaded by a classloader, that area can become a code execution surface.
 
-Khuyến nghị:
+Recommendations:
 
-1. Đặt log và temp trên filesystem/volume có kiểm soát dung lượng.
-2. Giới hạn quyền đọc log, nhất là log có thông tin người dùng.
-3. Dùng rotation/retention để tránh đầy disk và downtime.
-4. Không đặt thư mục upload công khai ở vị trí Tomcat có thể tự động deploy/exe code.
-5. Không cấp quyền ghi cho account dùng bởi nhiều ứng dụng không tin nhau nếu chưa có ranh giới bổ sung.
-6. Dọn file tạm qua lifecycle phù hợp; không dùng `rm -rf` trên đường dẫn được ghép từ input chưa xác thực.
+1. Place logs and temp on a filesystem/volume with capacity controls.
+2. Restrict read access to logs, especially logs containing user information.
+3. Use rotation/retention to prevent disk exhaustion and downtime.
+4. Do not place public upload directories where Tomcat could auto-deploy/execute code.
+5. Do not grant write permission to an account shared by mutually untrusted applications without additional boundaries.
+6. Clean up temporary files through an appropriate lifecycle; do not run `rm -rf` on paths constructed from unvalidated input.
 
-Với Java, `java.io.tmpdir` phải trỏ tới vùng mà JVM thực sự ghi được khi đã bật systemd sandbox hoặc container read-only filesystem.
+For Java, `java.io.tmpdir` must point to an area where the JVM can actually write when systemd sandboxing or a container read-only filesystem is enabled.
 
-## 15. Cô lập nhiều instance và nhiều ứng dụng
+## 15. Isolating multiple instances and multiple applications
 
-Nếu nhiều Tomcat instance có nhiệm vụ và mức độ tin cậy khác nhau, một user chung tên `tomcat` cho mọi instance có thể tạo vấn đề: process ở instance A có thể đọc hoặc sửa file runtime của instance B nếu cùng UID.
+If multiple Tomcat instances serve different roles and trust levels, a single shared user named `tomcat` for all instances can create issues: a process in instance A could read or modify instance B's runtime files if they share the same UID.
 
-Một mô hình tách biệt hơn:
+A more isolated model:
 
 ```text
 Instance A: tomcat-orders
@@ -443,33 +443,33 @@ Instance B: tomcat-reports
   CATALINA_BASE: /srv/tomcat-reports
   Secrets: /etc/tomcat-reports-secrets
 
-CATALINA_HOME có thể là binary chung, read-only cho cả hai.
+CATALINA_HOME can be shared binaries, read-only for both.
 ```
 
-Trong **một** Tomcat instance, nhiều WAR có Webapp ClassLoader riêng nhưng thường vẫn chạy dưới **cùng một OS process/UID**. Classloader isolation **không phải OS security boundary**. Một ứng dụng bị xâm nhập có thể truy cập các tài nguyên OS mà Tomcat process được phép đọc/ghi, kể cả file của ứng dụng khác cùng UID nếu không có giới hạn bổ sung.
+Within **one** Tomcat instance, multiple WARs have separate Webapp ClassLoaders but typically still run under **the same OS process/UID**. Classloader isolation **is not an OS security boundary**. A compromised application can access OS resources that the Tomcat process is permitted to read/write, including files of another application sharing the same UID if no additional restrictions exist.
 
-Nếu các WAR thuộc tenant không tin nhau hoặc có yêu cầu cách ly dữ liệu nghiêm ngặt, cần cân nhắc **separate Tomcat processes, service accounts, containers hoặc VM** thay vì chỉ dựa vào mỗi Webapp ClassLoader.
+If WARs belong to untrusted tenants or have strict data isolation requirements, consider **separate Tomcat processes, service accounts, containers, or VMs** instead of relying solely on Webapp ClassLoaders.
 
-## 16. Chạy Tomcat bằng Windows Service account với quyền tối thiểu
+## 16. Running Tomcat as a least-privilege Windows Service account
 
-Windows có mô hình Service Control Manager (SCM), account, token và ACL riêng. Không nên để Tomcat service chạy mặc định bằng quyền `LocalSystem` nếu ứng dụng không cần quyền đó.
+Windows has its own Service Control Manager (SCM), accounts, tokens, and ACL model. Do not leave the Tomcat service running as `LocalSystem` by default if the application does not require those privileges.
 
-Các lựa chọn có thể gồm:
+Options may include:
 
-- **Virtual service account** gắn với đúng service name (tùy cách cài đặt).
-- **Local dedicated user** được cấu hình quyền chạy service.
-- **Domain account hoặc gMSA** khi cần nhận diện mạng có quản trị tập trung.
+- A **virtual service account** tied to the exact service name (depending on installation method).
+- A **dedicated local user** configured with permission to run the service.
+- A **domain account or gMSA** when centrally managed network identity is required.
 
-Cần cấp quyền `Log on as a service` theo cơ chế Windows/Group Policy phù hợp, đồng thời hạn chế quyền interactive logon và các đặc quyền không cần thiết. Không đưa service account vào local Administrators chỉ để tránh lỗi mở file.
+Grant the `Log on as a service` right via the appropriate Windows/Group Policy mechanism, while restricting interactive logon and unnecessary privileges. Do not add the service account to local Administrators just to avoid file-open errors.
 
-Kiểm tra service identity (PowerShell):
+Check the service identity (PowerShell):
 
 ```powershell
 Get-CimInstance Win32_Service -Filter "Name='Tomcat10'" |
     Select-Object Name, StartName, State, PathName
 ```
 
-Tên `Tomcat10` chỉ mang tính ví dụ; hãy dùng service name thực tế. Xem quyền NTFS:
+The name `Tomcat10` is illustrative; use the actual service name. Inspect NTFS permissions:
 
 ```powershell
 icacls "C:\Tomcat\conf\server.xml"
@@ -477,73 +477,73 @@ icacls "C:\Tomcat\logs"
 icacls "C:\Tomcat\webapps"
 ```
 
-Ma trận ACL mong muốn:
+Desired ACL matrix:
 
-| Vị trí | Windows service identity |
+| Location | Windows service identity |
 |---|---|
 | Tomcat `bin`, `lib` | Read & Execute |
-| `conf`, keystore cần dùng | Read |
-| WAR đã triển khai | Read & Execute theo file type/quy trình |
-| `logs`, `temp`, `work` | Modify trong phạm vi cần |
-| Source deployment credentials, file của service khác | Không có access |
+| `conf`, required keystores | Read |
+| Deployed WARs | Read & Execute per file type/workflow |
+| `logs`, `temp`, `work` | Modify within required scope |
+| Deployment source credentials, other service files | No access |
 
-NTFS ACL có inheritance và quyền theo nhóm; phải kiểm tra **effective access** của service account. Không áp dụng lệnh `icacls /reset` hoặc xóa inheritance hàng loạt trên production khi chưa biết ACL hiện tại và cơ chế quản lý của tổ chức.
+NTFS ACLs have inheritance and group-based permissions; verify the service account's **effective access**. Do not run `icacls /reset` or strip inheritance wholesale in production without knowing current ACLs and the organization's management mechanisms.
 
-## 17. Quyền với database, JNDI và tài nguyên bên ngoài
+## 17. Permissions for databases, JNDI, and external resources
 
-OS account chạy Tomcat và tài khoản database là **hai danh tính khác nhau**. Dù Java process chạy bằng user OS `tomcat`, ứng dụng vẫn có thể kết nối database bằng credential của datasource.
+The OS account running Tomcat and the database account are **two different identities**. Even though the Java process runs under the OS user `tomcat`, the application can still connect to the database using datasource credentials.
 
-Cần áp dụng least privilege ở cả hai lớp:
+Apply least privilege at both layers:
 
-- OS account chỉ đọc được cấu hình/JNDI secret cần thiết.
-- DB principal chỉ được `SELECT`/`INSERT`/`UPDATE` hoặc quyền thực sự cần với schema/table được cấp.
-- Tránh để runtime DB user có quyền `CREATE USER`, `DROP DATABASE` hoặc quản trị schema khi không cần.
-- Dùng tài khoản riêng cho migration/schema deployment nếu yêu cầu quyền DDL.
-- Không dùng một credential DB dùng chung cho mọi ứng dụng nếu có thể tách.
+- The OS account can only read the necessary config/JNDI secrets.
+- The DB principal is granted only `SELECT`/`INSERT`/`UPDATE` or the privileges actually needed on assigned schemas/tables.
+- Avoid giving the runtime DB user `CREATE USER`, `DROP DATABASE`, or schema administration privileges when unnecessary.
+- Use a separate account for migrations/schema deployments if DDL privileges are required.
+- Do not share a single DB credential across all applications if they can be separated.
 
-Nếu dùng JNDI DataSource do Tomcat quản lý, JDBC driver có thể cần ở Common loader, nhưng điều đó **không làm tăng quyền OS** của service account. Quyền class loading, quyền filesystem và quyền database là ba bề mặt độc lập.
+If using a Tomcat-managed JNDI DataSource, the JDBC driver may be needed in the Common loader, but that **does not increase OS privileges** of the service account. Class loading privileges, filesystem permissions, and database permissions are three independent surfaces.
 
-Một tiến trình bị xâm nhập có thể dùng những quyền DB mà ứng dụng được cấp, vì vậy việc tách quyền database là rất quan trọng ngay cả khi OS account đã bị giới hạn.
+A compromised process can exercise the DB permissions granted to the application, so separating database privileges remains critical even when the OS account is already restricted.
 
-## 18. Network ingress, egress và các socket
+## 18. Network ingress, egress, and sockets
 
-Tài khoản hệ điều hành không phải cơ chế firewall. Một process không đặc quyền vẫn thường có thể mở nhiều kết nối outbound và bind các port không đặc quyền nếu network policy cho phép.
+An OS account is not a firewall mechanism. An unprivileged process can still typically open many outbound connections and bind unprivileged ports if network policy allows it.
 
-Nên xác định:
+Define:
 
-| Luồng | Kiểm soát |
+| Flow | Control |
 |---|---|
-| Internet → proxy | Chỉ các cổng public được phê duyệt |
-| Proxy → Tomcat | Chỉ proxy/trusted subnet tới 8080/8443 backend |
-| Tomcat → database | Chỉ DB host/port được phép |
-| Tomcat → API nội bộ | Chỉ các endpoint/service cần thiết |
-| Tomcat → DNS/PKI/OCSP | Theo policy và nhu cầu thực tế |
-| Tomcat → Internet tùy ý | Mặc định hạn chế nếu kiến trúc cho phép |
-| Tomcat JMX/management | Không public; có auth, TLS, firewall/SSH tunnel khi cần |
+| Internet → proxy | Only approved public ports |
+| Proxy → Tomcat | Only proxy/trusted subnet to backend 8080/8443 |
+| Tomcat → database | Only permitted DB host/port |
+| Tomcat → internal API | Only required endpoints/services |
+| Tomcat → DNS/PKI/OCSP | Per policy and actual need |
+| Tomcat → arbitrary Internet | Restricted by default if architecture permits |
+| Tomcat JMX/management | Not public; authenticated, TLS, firewall/SSH tunnel when needed |
 
-Có thể kết hợp systemd network sandbox, host firewall, Kubernetes NetworkPolicy và policy của cloud VPC. Tuy nhiên, việc chặn toàn bộ egress có thể phá DNS, CRL/OCSP, xác thực bên ngoài hoặc telemetry. Hãy inventory dependency trước khi siết.
+You can combine systemd network sandboxing, host firewalls, Kubernetes NetworkPolicy, and cloud VPC policies. However, blocking all egress can break DNS, CRL/OCSP, external authentication, or telemetry. Inventory dependencies before tightening.
 
-Nếu Tomcat chỉ nhận request từ proxy trên cùng host, binding Connector tới loopback (khi topology phù hợp) giảm bề mặt truy cập trực tiếp.
+If Tomcat only receives requests from a proxy on the same host, binding the Connector to loopback (when topology permits) reduces direct access surface.
 
-## 19. SELinux, AppArmor và ACL bổ sung
+## 19. SELinux, AppArmor, and supplementary ACLs
 
-Least privilege bằng Unix user/group có thể được tăng cường với **mandatory access control (MAC)**, ví dụ SELinux hoặc AppArmor.
+Least privilege via Unix user/group can be reinforced with **mandatory access control (MAC)**, such as SELinux or AppArmor.
 
-- **SELinux** có thể giới hạn process theo domain và label của file/socket.
-- **AppArmor** có thể giới hạn khả năng truy cập theo profile gắn với executable/process.
-- **Filesystem ACL** cho phép cấp quyền tinh hơn owner/group/other nhưng vẫn thuộc cơ chế discretionary access control.
+- **SELinux** can confine processes by domain and file/socket labels.
+- **AppArmor** can restrict access according to a profile bound to an executable/process.
+- **Filesystem ACLs** allow finer-grained permissions than owner/group/other, though they remain discretionary access control.
 
-Một ví dụ sự cố: service có quyền POSIX đọc `/etc/tomcat-secrets/server.p12` nhưng bị SELinux từ chối vì file có label không phù hợp. Không nên tắt SELinux toàn máy để xử lý. Cần xem audit log, đối chiếu policy và điều chỉnh label/quy tắc theo quy trình quản trị.
+An example incident: the service has POSIX permission to read `/etc/tomcat-secrets/server.p12` but is denied by SELinux because the file has an improper label. Do not disable SELinux machine-wide to fix it. Inspect audit logs, check policies, and adjust labels/rules per administrative procedure.
 
-Không giả định systemd `ProtectSystem=strict` thay thế SELinux/AppArmor hoặc ngược lại. Mỗi lớp áp đặt những giới hạn khác nhau.
+Do not assume systemd `ProtectSystem=strict` replaces SELinux/AppArmor or vice versa. Each layer enforces different restrictions.
 
-Trong container, cơ chế AppArmor/SELinux/seccomp có thể do runtime và platform kiểm soát; cần kết hợp policy của platform với quyền file nội bộ.
+In containers, AppArmor/SELinux/seccomp may be controlled by the runtime and platform; combine platform policies with internal file permissions.
 
-## 20. Tomcat trong container: runAsNonRoot và read-only filesystem
+## 20. Tomcat in containers: runAsNonRoot and read-only filesystem
 
-Với Docker/Kubernetes, không nên mặc định container an toàn chỉ vì JVM chạy trong container. Container có thể chạy bằng root bên trong, mount thư mục host hoặc có Linux capabilities không cần thiết.
+With Docker/Kubernetes, do not assume a container is secure simply because the JVM runs inside a container. A container can run as root internally, mount host directories, or hold unnecessary Linux capabilities.
 
-Ví dụ các trường Kubernetes cần quan tâm:
+Example Kubernetes fields to pay attention to:
 
 ```yaml
 apiVersion: v1
@@ -578,148 +578,148 @@ spec:
       emptyDir: {}
 ```
 
-Đây chỉ là phần minh họa. Image thực tế còn có thể cần ghi logs, `java.io.tmpdir`, session persistence, cache, file upload hoặc thư mục runtime ngoài Tomcat. Các volume và permission phải khớp UID/GID được chọn; `fsGroup` không tự sửa mọi vấn đề quyền của image hoặc volume plugin.
+This is an illustrative excerpt only. Real images may also need to write logs, `java.io.tmpdir`, session persistence, caches, uploaded files, or runtime directories outside Tomcat. Volumes and permissions must match the chosen UID/GID; `fsGroup` does not automatically fix every permission issue in an image or volume plugin.
 
-Không dùng image tag trôi nổi cho production nếu cần reproducibility; pin image digest/approved release, áp dụng image scanning và cập nhật bản vá. Không đưa private key hay database password vào image.
+Do not use floating image tags in production when reproducibility is needed; pin image digests/approved releases, apply image scanning, and keep patches updated. Do not bake private keys or database passwords into images.
 
-Nếu cần ghi log, cân nhắc xuất log ra stdout/stderr và để platform quản lý lưu trữ, nhưng phải xác minh Tomcat/JULI và ứng dụng thực sự ghi qua kênh đó.
+If logging is needed, consider writing logs to stdout/stderr and letting the platform manage storage, but verify that Tomcat/JULI and the application actually write through that channel.
 
-## 21. Giới hạn tài nguyên và chống tác động dây chuyền
+## 21. Resource limits and preventing cascading impact
 
-OS account riêng là một ranh giới, nhưng một tiến trình vẫn có thể chiếm tài nguyên CPU, RAM, disk, file descriptor và thread.
+A dedicated OS account is a boundary, yet a process can still exhaust CPU, RAM, disk, file descriptors, and threads.
 
-Một số biện pháp bổ sung:
+Additional measures include:
 
-- Giới hạn heap JVM theo dung lượng host/container và phần bộ nhớ native/JVM cần thiết.
-- Đặt limits cho file descriptor, process/thread, memory và CPU ở mức service/container khi phù hợp.
-- Cấu hình `maxThreads`, `maxConnections`, backlog và timeout Connector theo tải thực tế.
-- Giới hạn dung lượng log, temp, upload và session attributes.
-- Thiết lập readiness/liveness có chủ đích để tránh restart loop khi dependency tạm gián đoạn.
-- Theo dõi GC, pool, request latency, file descriptor và số connection.
+- Limit JVM heap according to host/container capacity and required native/JVM memory.
+- Set limits for file descriptors, processes/threads, memory, and CPU at the service/container level as appropriate.
+- Configure `maxThreads`, `maxConnections`, backlog, and Connector timeouts according to actual load.
+- Cap log, temp, upload, and session attribute sizes.
+- Design deliberate readiness/liveness probes to avoid restart loops during transient dependency outages.
+- Monitor GC, pools, request latency, file descriptors, and connection counts.
 
-Ví dụ vài thuộc tính systemd có thể xem xét sau khi đo tải:
+Example systemd properties to consider after load testing:
 
 ```ini
-# Giá trị chỉ để minh họa; phải đo và điều chỉnh.
+# Illustrative values only; must be measured and tuned.
 LimitNOFILE=65535
 TasksMax=2048
 MemoryMax=4G
 ```
 
-Không đặt limits theo ví dụ rồi coi là tối ưu; một giới hạn quá thấp có thể làm Tomcat không mở đủ socket hoặc tạo đủ thread. Cần xét cả JVM native memory và memory của các thư viện native/JNI.
+Do not set limits from examples and treat them as optimal; limits set too low can prevent Tomcat from opening enough sockets or creating enough threads. Account for both JVM native memory and native/JNI library memory.
 
-## 22. Kiểm chứng user thực tế của process và quyền service
+## 22. Verifying the actual process user and service permissions
 
-Sau khi khởi động bằng systemd, xác nhận process Java đang chạy bằng đúng identity:
+After starting via systemd, confirm the Java process is running under the right identity:
 
 ```bash
 systemctl show tomcat.service -p User -p Group
 systemctl status tomcat.service
 
-# Kiểm tra account gắn với process Java do unit quản lý.
+# Check the account attached to the Java process managed by the unit.
 ps -eo pid,euser,egroup,comm | grep java
 ```
 
-Đừng chỉ tin `User=tomcat` trong unit file; có thể đang chạy một Tomcat thứ hai khởi động thủ công bằng root, hoặc process cũ chưa restart sau khi thay unit.
+Do not rely solely on `User=tomcat` in the unit file; a second Tomcat started manually as root could be running, or an old process may not have restarted after editing the unit.
 
-Nếu biết PID cần kiểm tra:
+If the PID to inspect is known:
 
 ```bash
 ps -o pid,euser,egroup,comm -p <PID>
 grep -E '^(Uid|Gid|CapEff|NoNewPrivs):' /proc/<PID>/status
 ```
 
-`<PID>` là placeholder cần thay bằng PID số thực; đừng gõ nguyên dấu ngoặc nhọn vào shell. `CapEff` là bitmask effective capabilities, cần giải mã hoặc đối chiếu với capability tooling nếu muốn biết chi tiết. Một số thông tin `/proc` có thể bị hạn chế theo distro/kernel.
+`<PID>` is a placeholder to be replaced with the actual numeric PID; do not type the angle brackets literally into the shell. `CapEff` is the effective capabilities bitmask, which must be decoded or cross-referenced with capability tooling for details. Some `/proc` details may be restricted depending on distro/kernel.
 
-Có thể dùng `systemd-analyze security tomcat.service` nếu systemd hỗ trợ để xem gợi ý tăng sandbox, nhưng đây **không phải chứng nhận ứng dụng an toàn** và không thay việc kiểm tra runtime.
+You can use `systemd-analyze security tomcat.service` if supported by systemd to review sandboxing suggestions, though this is **not a certification that the application is secure** and does not replace runtime verification.
 
-## 23. Kiểm thử “được phép” và “bị từ chối” trong staging
+## 23. Testing "allowed" and "denied" operations in staging
 
-Một cấu hình least privilege chỉ được xem là đúng khi qua cả hai nhóm test:
+A least-privilege configuration is only considered sound when it passes both test groups:
 
-**Những thao tác bắt buộc phải thành công:**
+**Operations that must succeed:**
 
-1. Đọc `server.xml`, ứng dụng và thư viện Tomcat.
-2. Đọc keystore/truststore cần thiết cho Connector TLS.
-3. Tạo log (nếu dùng file logging).
-4. Biên dịch JSP trong `work`.
-5. Tạo file tạm/upload trong **vùng được cấp**.
-6. Kết nối database/API nội bộ được phép.
-7. Dừng/restart qua systemd hoặc orchestrator một cách kiểm soát.
+1. Reading `server.xml`, applications, and Tomcat libraries.
+2. Reading keystores/truststores required for TLS Connectors.
+3. Creating logs (if using file logging).
+4. Compiling JSPs in `work`.
+5. Creating temp/upload files in **the assigned area**.
+6. Connecting to permitted databases/internal APIs.
+7. Stopping/restarting via systemd or orchestrator in a controlled manner.
 
-**Những thao tác cần bị từ chối:**
+**Operations that must be denied:**
 
-1. Sửa `CATALINA_HOME/bin`, `CATALINA_HOME/lib`.
-2. Sửa `server.xml`, unit service và chính sách bảo mật.
-3. Thay WAR đã triển khai trong mô hình immutable.
-4. Đọc secret của dịch vụ hoặc tenant khác.
-5. Ghi file bên ngoài vùng runtime được cấp.
-6. Dùng capability/đặc quyền quản trị chưa được chấp thuận.
-7. Kết nối tới các endpoint mạng bị network policy chặn.
+1. Modifying `CATALINA_HOME/bin`, `CATALINA_HOME/lib`.
+2. Modifying `server.xml`, service units, and security policies.
+3. Replacing deployed WARs in an immutable model.
+4. Reading secrets belonging to other services or tenants.
+5. Writing files outside the assigned runtime area.
+6. Using unapproved administrative capabilities/privileges.
+7. Connecting to network endpoints blocked by network policy.
 
-Không cần khai thác lỗ hổng hoặc tạo payload độc hại để kiểm thử. Có thể dùng lệnh kiểm tra permission, integration test có kiểm soát, sandbox test và quan sát audit logs trong môi trường staging.
+It is not necessary to exploit vulnerabilities or craft malicious payloads to test. You can use permission check commands, controlled integration tests, sandbox tests, and audit log observation in staging.
 
-Một lỗi `AccessDeniedException` sau hardening không nhất thiết cho thấy cần cấp quyền mới. Nó có thể báo rằng ứng dụng đang ghi sai chỗ (ví dụ lưu upload vào webapps) và nên sửa kiến trúc lưu trữ thay vì nới ACL.
+An `AccessDeniedException` after hardening does not necessarily indicate a need to grant new permissions. It may signal that the application is writing to the wrong place (e.g., saving uploads into `webapps`), and storage architecture should be fixed instead of loosening ACLs.
 
-## 24. Troubleshooting quyền truy cập và service startup
+## 24. Troubleshooting access permissions and service startup
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Service khởi động thủ công nhưng lỗi qua systemd | User/Group, Environment, WorkingDirectory khác nhau | Xem unit, journal và env được cấp |
-| Tomcat báo `Permission denied` trên server.xml | File hoặc thư mục cha thiếu quyền đọc/traverse | `namei -l`, `stat`, ACL |
-| TLS Connector không load keystore | Service không đọc được file/key, password sai hoặc sandbox chặn | Kiểm tra keystore, `ReadWritePaths` nếu cần write, filesystem permission |
-| JSP trả lỗi compile hoặc cache | `work` không writable | Owner, group, systemd sandbox, volume |
-| Session persistence lỗi khi shutdown | Thư mục lưu state không writable hoặc loại Manager khác dự kiến | Kiểm tra Manager path và log |
-| Không unpack được WAR | appBase read-only trong khi `unpackWARs=true` | Chỉnh mô hình deploy hoặc quyền giai đoạn deploy |
-| 8080 hoạt động nhưng 443 không bind | Port đặc quyền hoặc đang được process khác dùng | Reverse proxy, capability policy, port listener |
-| Có log ở terminal nhưng không thấy file | JULI handler, journald và thư mục logs khác nhau | Đường dẫn logging và unit stdout/stderr |
-| Bị từ chối dù mode bits đúng | SELinux/AppArmor, ACL hoặc systemd sandbox | Audit log, profile, namespace và path |
-| Service bị restart liên tục | App lỗi, limits/health/restart policy chưa phù hợp | journalctl, exit code, OOM/cgroup status |
-| Chỉ lỗi trên Kubernetes | UID khác, readOnlyRootFilesystem, volume ownership, securityContext | Pod events, mount, fsGroup, startup logs |
-| WAR A có thể đọc file của WAR B | Cả hai cùng JVM/UID hoặc permission quá rộng | Tách instance/UID hoặc trust boundary |
-| Không truy cập database | DB privilege, firewall hoặc secret không đọc được | Phân biệt lỗi OS, network, DB auth |
-| File upload thành công nhưng không lưu lâu | Ghi vào temp/container ephemeral filesystem | Chuyển sang persistent storage được cấp rõ ràng |
+| Service starts manually but fails via systemd | Different User/Group, Environment, WorkingDirectory | Inspect unit, journal, and provided env |
+| Tomcat reports `Permission denied` on `server.xml` | File or parent directory lacks read/traverse permission | `namei -l`, `stat`, ACL |
+| TLS Connector fails to load keystore | Service cannot read file/key, wrong password, or sandbox blocks | Check keystore, `ReadWritePaths` if write is needed, filesystem permissions |
+| JSP returns compile or cache error | `work` is not writable | Owner, group, systemd sandbox, volume |
+| Session persistence fails on shutdown | State storage directory not writable or Manager type differs from expected | Check Manager path and logs |
+| Cannot unpack WAR | `appBase` is read-only while `unpackWARs=true` | Adjust deploy model or permissions during deploy phase |
+| 8080 works but 443 fails to bind | Privileged port or already used by another process | Reverse proxy, capability policy, port listener |
+| Logs appear in terminal but no log file exists | JULI handler, journald, and logs directory differ | Logging path and unit stdout/stderr |
+| Denied even though mode bits look right | SELinux/AppArmor, ACL, or systemd sandbox | Audit log, profile, namespace, and path |
+| Service restarts repeatedly | App error, unsuitable limits/health/restart policy | `journalctl`, exit code, OOM/cgroup status |
+| Fails only on Kubernetes | Different UID, `readOnlyRootFilesystem`, volume ownership, `securityContext` | Pod events, mounts, `fsGroup`, startup logs |
+| WAR A can read WAR B's files | Both share JVM/UID or overly broad permissions | Separate instances/UIDs or trust boundaries |
+| Cannot reach database | DB privilege, firewall, or unreadable secret | Distinguish OS, network, and DB auth errors |
+| Upload succeeds but is not persisted | Written to temp/container ephemeral filesystem | Move to explicitly provisioned persistent storage |
 
-Chẩn đoán theo nguyên nhân gốc: **OS permission**, **MAC policy**, **systemd/container sandbox**, **network**, rồi **quyền của database/API**. Không bật quyền root ngay khi thấy lỗi truy cập.
+Diagnose by root cause: **OS permissions**, **MAC policy**, **systemd/container sandbox**, **network**, then **database/API permissions**. Do not immediately switch to root upon seeing an access error.
 
-## 25. Quy trình thay đổi quyền và kiểm soát rollback
+## 25. Permission change process and rollback control
 
-Hardening có thể làm một chức năng ít dùng ngừng hoạt động. Vì vậy, thay đổi quyền nên theo quy trình:
+Hardening can cause a rarely used feature to stop working. Therefore, permission changes should follow a process:
 
-1. Inventory process, cổng, thư mục, JDK, WAR, TLS key, DB/network dependencies.
-2. Ghi nhận quyền hiện tại, owner/group và danh sách service account.
-3. Tạo service account mới hoặc chuẩn hóa tài khoản có sẵn.
-4. Cấp quyền đọc/ghi theo ma trận đã được phê duyệt.
-5. Tách quyền deploy khỏi quyền runtime.
-6. Kiểm thử trong staging với cùng app, workload và cấu hình.
-7. Bật sandbox từng bước, quan sát lỗi deny trong log/audit.
-8. Triển khai rolling/canary nếu nhiều node; giữ bản unit và ACL trước thay đổi.
-9. Kiểm tra request thực, TLS, session, JNDI, JSP, upload, log và shutdown.
-10. Nếu lỗi, rollback **thay đổi cấu hình có phạm vi rõ ràng**; không dùng `chmod 777` hoặc root làm phương án khẩn cấp mặc định.
-11. Ghi lại owner, exception được phê duyệt và lịch review quyền.
+1. Inventory processes, ports, directories, JDK, WARs, TLS keys, and DB/network dependencies.
+2. Record current permissions, owner/group, and the list of service accounts.
+3. Create a new service account or standardize an existing one.
+4. Grant read/write permissions per the approved matrix.
+5. Separate deploy permissions from runtime permissions.
+6. Test in staging with the same app, workload, and configuration.
+7. Enable sandboxing incrementally, watching for deny errors in logs/audits.
+8. Deploy rolling/canary if multi-node; preserve the unit file and ACLs from before the change.
+9. Verify real requests, TLS, sessions, JNDI, JSP, uploads, logs, and shutdown.
+10. On failure, roll back **the clearly scoped configuration change**; do not use `chmod 777` or root as a default emergency workaround.
+11. Document the owner, approved exceptions, and permission review schedule.
 
-Mọi ngoại lệ — ví dụ Tomcat cần quyền ghi webapps vì ứng dụng dùng Manager — nên có lý do kỹ thuật, người chịu trách nhiệm và biện pháp giảm thiểu tương ứng.
+Any exception — such as Tomcat needing write access to `webapps` because the application uses Manager — should have a technical justification, an accountable owner, and corresponding compensating controls.
 
-## 26. Checklist tài khoản Tomcat quyền tối thiểu
+## 26. Least-privilege Tomcat account checklist
 
-- [ ] Tomcat chạy bằng dedicated non-root Linux user hoặc dedicated Windows service identity.
-- [ ] Account không thuộc nhóm quản trị, không có sudo chung hoặc quyền interactive không cần thiết.
-- [ ] Tài khoản deploy/ops khác với tài khoản chạy JVM.
-- [ ] `CATALINA_HOME/bin` và `lib` không writable bởi runtime account.
-- [ ] `CATALINA_BASE/conf` và file service unit không writable bởi runtime account.
-- [ ] WAR/artifact được bảo vệ khỏi sửa đổi bởi process khi dùng mô hình immutable.
-- [ ] `logs`, `temp`, `work` có quyền ghi chính xác và đủ dung lượng.
-- [ ] Thư mục upload/runtime được cấp riêng, không nằm trong vùng deploy executable.
-- [ ] TLS private key/keystore chỉ được đọc bởi account và nhóm thực sự cần thiết.
-- [ ] Không lưu password/secret trong file world-readable, Git hoặc log.
-- [ ] Không dùng root chỉ để bind port 443; ưu tiên reverse proxy hoặc capability có kiểm soát nếu bắt buộc.
-- [ ] Kiểm tra systemd `User`/`Group`, UMask, NoNewPrivileges và sandbox phù hợp.
-- [ ] Nếu có nhiều instance/tenant không tin nhau, đánh giá tách UID/process/container.
-- [ ] Không coi Webapp ClassLoader là security boundary giữa các ứng dụng.
-- [ ] Đã xem xét SELinux/AppArmor, ACL, firewall/egress và policy của container.
-- [ ] DB principal/JNDI credential áp dụng least privilege riêng.
-- [ ] Đã kiểm tra process Java thực tế chạy bằng đúng user, không có instance root còn sót.
-- [ ] Đã kiểm thử cả những thao tác cần thành công và những thao tác bắt buộc bị từ chối.
-- [ ] Có monitoring, audit log, kế hoạch rollback và review quyền định kỳ.
+- [ ] Tomcat runs under a dedicated non-root Linux user or dedicated Windows service identity.
+- [ ] Account does not belong to administrative groups, has no general sudo, and has no unnecessary interactive rights.
+- [ ] Deploy/ops account is separate from the JVM runtime account.
+- [ ] `CATALINA_HOME/bin` and `lib` are not writable by the runtime account.
+- [ ] `CATALINA_BASE/conf` and service unit files are not writable by the runtime account.
+- [ ] WARs/artifacts are protected from modification by the process when using the immutable model.
+- [ ] `logs`, `temp`, `work` have exact write permissions and sufficient capacity.
+- [ ] Upload/runtime directories are provisioned separately, outside executable deploy areas.
+- [ ] TLS private keys/keystores are readable only by the accounts and groups strictly required.
+- [ ] Passwords/secrets are not stored in world-readable files, Git, or logs.
+- [ ] Root is not used just to bind port 443; prefer a reverse proxy or controlled capability if mandatory.
+- [ ] Appropriate systemd `User`/`Group`, `UMask`, `NoNewPrivileges`, and sandboxing are verified.
+- [ ] If multiple mutually untrusted instances/tenants exist, evaluate separating UIDs/processes/containers.
+- [ ] Webapp ClassLoader is not treated as a security boundary between applications.
+- [ ] SELinux/AppArmor, ACLs, firewall/egress, and container policies have been reviewed.
+- [ ] DB principal/JNDI credentials apply least privilege separately.
+- [ ] Verified the actual Java process runs under the expected user, with no leftover root instance.
+- [ ] Tested both operations that must succeed and operations that must be denied.
+- [ ] Monitoring, audit logs, rollback plan, and periodic permission reviews are in place.
 
-**Tài khoản chạy Tomcat chỉ nên có quyền đủ để đọc ứng dụng và cấu hình, sử dụng những bí mật được cấp, nghe các cổng được phép và ghi dữ liệu runtime được chỉ định.** Khi binary, cấu hình và artifact thuộc quyền quản lý của deployer, còn runtime bị giới hạn bởi service account, filesystem ACL, systemd sandbox và network policy, hệ thống sẽ giảm đáng kể khả năng một lỗi ứng dụng lan thành sự cố trên toàn máy chủ.
+**The account running Tomcat should only have enough permissions to read the application and configuration, use assigned secrets, listen on permitted ports, and write designated runtime data.** When binaries, configurations, and artifacts belong to the deployer, while runtime is constrained by the service account, filesystem ACLs, systemd sandbox, and network policy, the system greatly reduces the chance of an application bug escalating into a host-wide incident.

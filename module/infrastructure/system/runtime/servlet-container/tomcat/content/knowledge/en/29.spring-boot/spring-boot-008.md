@@ -1,102 +1,102 @@
-# Graceful shutdown và thời hạn dừng của ứng dụng
+# Graceful Shutdown and Application Termination Deadlines
 
-Khi một ứng dụng **Spring Boot chạy Apache Tomcat nhúng** được triển khai lại, autoscaler thu hẹp số replica, máy chủ được bảo trì hoặc một container nhận tín hiệu kết thúc, tiến trình JVM không nên bị dừng ngay giữa một request đang ghi dữ liệu. Mặt khác, nếu chỉ chờ cho đến khi mọi kết nối tự đóng, một kết nối WebSocket sống hàng giờ hoặc một tác vụ nền bị treo có thể khiến ứng dụng không bao giờ thoát. **Graceful shutdown** là cách điều phối khoảng thời gian chuyển từ trạng thái đang phục vụ sang ngừng nhận công việc mới, hoàn tất hoặc xử lý an toàn công việc đang dở, giải phóng tài nguyên và kết thúc trong giới hạn đã định.
+When a **Spring Boot application running embedded Apache Tomcat** is redeployed, an autoscaler scales down replicas, a server enters maintenance, or a container receives a termination signal, the JVM process should not be halted mid-flight while a request is writing data. On the other hand, waiting indefinitely until every connection closes on its own could let a multi-hour WebSocket connection or a hung background task prevent the application from ever exiting. **Graceful shutdown** coordinates the transition window from active serving to refusing new work, finishing or safely handing off in-flight work, releasing resources, and exiting within a bounded time limit.
 
-Bài thuộc chương **Spring Boot** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**. Trọng tâm là việc Spring Boot điều khiển vòng đời **Tomcat embedded**, phối hợp với Connector, Servlet, request/response, WebSocket, thread pool, JNDI hoặc database pool, cùng các môi trường triển khai như systemd, Docker và Kubernetes. Kỹ thuật tương tự có thể áp dụng cho ứng dụng Spring Boot dùng một web server khác, nhưng **cơ chế xử lý kết nối của Tomcat, Jetty, Undertow và Reactor Netty không hoàn toàn giống nhau**.
+This lesson belongs to the **Spring Boot** chapter of module **RUNTIME_SERVLET_CONTAINER_TOMCAT**. Its focus is how Spring Boot controls **embedded Tomcat's** lifecycle in coordination with Connectors, Servlets, requests/responses, WebSockets, thread pools, JNDI or database pools, and deployment environments such as systemd, Docker, and Kubernetes. Similar techniques apply to Spring Boot apps using other web servers, though **connection handling across Tomcat, Jetty, Undertow, and Reactor Netty is not identical**.
 
-Trong các ví dụ, ứng dụng sử dụng Spring Boot có hỗ trợ cấu hình graceful shutdown (được giới thiệu từ nhánh Boot 2.3) và Tomcat tương thích với phiên bản Spring Boot được chọn. Spring Boot 2 thường gắn với Java EE/Servlet namespace javax; Spring Boot 3 và các nhánh Jakarta tương ứng dùng jakarta. Không trộn dependency Tomcat, Servlet API hoặc cấu hình từ các major versions khác nhau. **Hãy cấu hình chế độ shutdown tường minh thay vì suy đoán mặc định của một phiên bản.**
+In the examples, the application uses a Spring Boot version supporting graceful shutdown configuration (introduced in the Boot 2.3 line) and a Tomcat version compatible with the selected Spring Boot release. Spring Boot 2 typically pairs with Java EE/Servlet namespace `javax`; Spring Boot 3 and matching Jakarta branches use `jakarta`. Never mix Tomcat, Servlet API, or config from mismatched major versions. **Configure shutdown mode explicitly rather than guessing a version's default.**
 
-Mục tiêu của bài:
+Lesson objectives:
 
-1. Giải thích chính xác graceful shutdown **bảo vệ điều gì** và không bảo đảm điều gì.
-2. Hiểu đường đi từ SIGTERM/JVM shutdown đến Spring ApplicationContext và Tomcat Connector.
-3. Cấu hình **server.shutdown** và **spring.lifecycle.timeout-per-shutdown-phase** đúng ý nghĩa.
-4. Tính ngân sách shutdown giữa Spring, Kubernetes/systemd, proxy và công việc nền.
-5. Thiết kế readiness, traffic drain, xử lý HTTP async, SSE, WebSocket và background jobs.
-6. Kiểm thử việc dừng dưới tải, xác minh log/metrics và xây runbook sự cố production.
+1. Explain accurately what graceful shutdown **protects** and what it does not guarantee.
+2. Trace the path from SIGTERM/JVM shutdown to Spring `ApplicationContext` and the Tomcat Connector.
+3. Configure **`server.shutdown`** and **`spring.lifecycle.timeout-per-shutdown-phase`** with accurate semantics.
+4. Calculate the shutdown budget across Spring, Kubernetes/systemd, proxies, and background work.
+5. Design readiness, traffic draining, and handling for HTTP async, SSE, WebSockets, and background jobs.
+6. Test shutdown under load, verify logs/metrics, and build a production incident runbook.
 
-## 1. Graceful shutdown không đơn giản là gọi stop()
+## 1. Graceful Shutdown Is Not Simply Calling `stop()`
 
-So sánh hai cách kết thúc:
+Comparing the two termination modes:
 
-| Tiêu chí | Dừng đột ngột | Graceful shutdown |
+| Criterion | Abrupt Stop | Graceful Shutdown |
 |---|---|---|
-| Request đang chạy | Có thể bị ngắt trước khi trả response | Được tạo cơ hội hoàn thành trong thời hạn |
-| Request mới | Có thể tiếp tục được gửi đến node trước khi nó biến mất | Cần ngừng nhận/định tuyến request mới có kiểm soát |
-| Transaction và ghi dữ liệu | Có thể bị ngắt ở điểm chưa an toàn | Cần timeout, transaction semantics và xử lý retry/idempotency |
-| WebSocket/stream dài hạn | Kết nối có thể rơi đột ngột | Có chiến lược đóng hoặc thông báo reconnect; không thể chờ vô hạn |
-| Background worker | Có thể bị giết giữa job | Có chính sách ngừng nhận việc, hoàn tất hoặc bàn giao |
-| Connection pools, thread pools | Kernel dọn sau khi process chết, nhưng ứng dụng không kịp phối hợp | Có cơ hội thực hiện lifecycle callbacks và giải phóng resources |
-| Thời gian kết thúc | Thường nhanh nhưng gây gián đoạn | Có giới hạn, sau đó cần chính sách buộc dừng |
+| In-flight requests | May be severed before returning a response | Given a window to finish within the deadline |
+| New requests | May still be routed to the node until it disappears | Must stop accepting/routing new requests cleanly |
+| Transactions and data writes | May abort in an unsafe state | Needs timeouts, transaction semantics, and retry/idempotency handling |
+| Long-lived WebSockets/streams | Connections can drop abruptly | Needs close/reconnect notifications; cannot wait forever |
+| Background workers | Can be killed mid-job | Needs policy to pause intake, finish, or hand off |
+| Connection pools, thread pools | Kernel cleans up after process death, yet app cannot coordinate | Has opportunity to run lifecycle callbacks and release resources |
+| Exit duration | Usually fast yet disruptive | Bounded, followed by a forced-stop policy |
 
-**Graceful shutdown không tự tạo exactly-once processing**, không thay thế database transactions và không bảo đảm tất cả request thành công. Một request có thể đã commit vào database nhưng client chưa nhận response trước khi mạng đứt; client retry có thể ghi trùng nếu operation không idempotent. Cần thiết kế các endpoint nhạy cảm với retry bằng idempotency key hoặc cơ chế nghiệp vụ tương đương.
+**Graceful shutdown does not automatically provide exactly-once processing**, does not replace database transactions, and does not guarantee every request succeeds. A request may have committed to the database yet the client missed the response before network disconnect; client retries can duplicate writes if operations are not idempotent. Design retry-sensitive endpoints with idempotency keys or equivalent business mechanisms.
 
-### Bốn mục tiêu cần đồng thời đạt
+### Four Goals to Meet Simultaneously
 
-- **Stop accepting:** ngừng tiếp nhận công việc mới vào instance chuẩn bị dừng.
-- **Drain:** cho công việc đang chạy thời gian hoàn tất hoặc kết thúc an toàn.
-- **Release:** đóng connectors, sessions, executors, database pools và các tài nguyên cần giải phóng.
-- **Bound:** tiến trình vẫn phải kết thúc trong **shutdown budget** của hạ tầng.
+- **Stop accepting:** stop admitting new work onto the instance preparing to stop.
+- **Drain:** give active work time to finish or terminate safely.
+- **Release:** close connectors, sessions, executors, database pools, and releasable resources.
+- **Bound:** the process must still exit within the infrastructure's **shutdown budget**.
 
-Một cấu hình có thời gian chờ dài nhưng vẫn cho proxy gửi request mới vào node, hoặc không đóng producer công việc nền, **chưa phải một hệ thống graceful shutdown đầy đủ**.
+A configuration with a long wait timeout that still allows proxies to route new requests to the node, or fails to stop background job producers, is **not yet a complete graceful shutdown system**.
 
-## 2. Những sự kiện nào có thể bắt đầu shutdown?
+## 2. Which Events Can Initiate Shutdown?
 
-Một ứng dụng Spring Boot có thể bước vào quy trình dừng khi:
+A Spring Boot application enters shutdown when:
 
-- Process nhận **SIGTERM** và JVM thực thi các shutdown hooks đã đăng ký.
-- Container runtime/Kubernetes yêu cầu container dừng.
-- systemd gửi tín hiệu dừng khi stop/restart service.
-- Code quản trị chủ động đóng Spring ApplicationContext bằng API hợp lệ.
-- Một orchestration tool yêu cầu rolling update hoặc scale down.
-- Spring Boot kết thúc sau tác vụ không chạy web server (mô hình CLI/batch khác).
+- The process receives **SIGTERM** and the JVM runs registered shutdown hooks.
+- A container runtime/Kubernetes requests container stop.
+- systemd sends a stop signal on service stop/restart.
+- Administrative code explicitly closes Spring `ApplicationContext` via a valid API.
+- An orchestration tool initiates a rolling update or scale-down.
+- Spring Boot finishes after non-web-server work (CLI/batch model differs).
 
-Những trường hợp **không nên kỳ vọng graceful**:
+Cases where **graceful shutdown should not be expected**:
 
-- **SIGKILL**, ví dụ kill -9, hoặc container bị OOMKilled.
-- Máy mất điện, kernel panic hoặc JVM crash cứng.
-- Process bị container runtime/OS buộc kết thúc do hết thời gian grace.
-- JVM bị halt trực tiếp theo cách bỏ qua shutdown hooks.
-- Network partition làm một node không nhận được quyết định điều phối kịp thời.
+- **SIGKILL**, such as `kill -9`, or a container being OOMKilled.
+- Power loss, kernel panic, or hard JVM crash.
+- Process forcefully terminated by container runtime/OS after grace period expiry.
+- JVM halted directly bypassing shutdown hooks.
+- Network partitions preventing a node from receiving timely orchestration decisions.
 
-Khi cần khả năng khôi phục sau các trường hợp trên, phải dựa thêm vào **durable messaging, database transactions, idempotency, lease/visibility timeout và health checks**. Không gán toàn bộ tính đúng đắn dữ liệu cho một shutdown callback có thể không được gọi.
+To recover cleanly from those events, rely additionally on **durable messaging, database transactions, idempotency, lease/visibility timeouts, and health checks**. Never pin all data correctness on a shutdown callback that may never execute.
 
-## 3. Luồng shutdown từ hạ tầng đến Tomcat và Spring
+## 3. Shutdown Flow from Infrastructure to Tomcat and Spring
 
 ~~~mermaid
 flowchart TD
     X["SIGTERM / ApplicationContext.close()"] --> J["JVM/Spring shutdown lifecycle"]
-    J --> S["Spring ApplicationContext bắt đầu đóng"]
-    S --> L["LifecycleProcessor dừng các SmartLifecycle beans theo phase"]
+    J --> S["Spring ApplicationContext begins closing"]
+    S --> L["LifecycleProcessor stops SmartLifecycle beans by phase"]
     L --> T["Boot graceful web-server shutdown: Tomcat"]
-    T --> N["Connector không nhận thêm request mới"]
-    T --> D["Yêu cầu đang xử lý có cơ hội hoàn thành"]
-    L --> B["Background consumers / schedulers / executors ngừng"]
+    T --> N["Connector stops admitting new requests"]
+    T --> D["In-flight requests given window to complete"]
+    L --> B["Background consumers / schedulers / executors stop"]
     B --> R["Cleanup: clients, data sources, resources"]
     D --> Z["Tomcat stop/destroy, JVM exit"]
     R --> Z
-    Z --> O{"Trong thời hạn hạ tầng?"}
-    O -->|Có| OK["Exit bình thường"]
-    O -->|Không| K["Bị buộc dừng; công việc dang dở cần recovery"]
+    Z --> O{"Within infra deadline?"}
+    O -->|Yes| OK["Normal exit"]
+    O -->|No| K["Forced kill; incomplete work needs recovery"]
 ~~~
 
-Sơ đồ cho thấy **các trách nhiệm**, không phải mọi mũi tên đều thực hiện nối tiếp tuyệt đối. Spring xử lý các nhóm SmartLifecycle theo phase, bean có cùng phase có thể dừng song song, và những loại cleanup khác có trình tự riêng. Trong một số chế độ, shutdown của web server được đặt ở nhóm phase dừng sớm để hoàn tất requests trước khi các dependency bị đóng.
+The diagram illustrates **responsibilities**, not that every arrow executes strictly sequentially. Spring processes `SmartLifecycle` phase groups, beans in the same phase can stop in parallel, and other cleanups have their own order. In some modes, web server shutdown sits in an early stop phase so requests finish before downstream dependencies close.
 
-**Spring Boot điều phối web-server shutdown, còn code ứng dụng vẫn chịu trách nhiệm cho tài nguyên do nó tạo**. Một HttpClient, message consumer, thread pool hoặc job scheduler tự tạo sẽ không tự nhiên có đúng quy tắc drain chỉ vì đã bật graceful Tomcat.
+**Spring Boot coordinates web-server shutdown, while application code remains responsible for resources it creates.** A self-created `HttpClient`, message consumer, thread pool, or job scheduler does not automatically gain proper drain rules simply because graceful Tomcat is enabled.
 
-### Thứ tự về mặt ý nghĩa
+### Conceptual Ordering
 
-1. Hạ tầng chuyển instance sang trạng thái không nên nhận traffic mới, hoặc bắt đầu quy trình drain.
-2. Spring Boot/embedded Tomcat bắt đầu dừng nhận và xử lý yêu cầu mới theo cơ chế của version.
-3. Những request đang chạy được phép tiếp tục cho đến khi xong hoặc hết thời gian.
-4. Spring tiếp tục dừng các lifecycle components; các bean có cleanup được xử lý theo lifecycle.
-5. Tiến trình thoát. Nếu chưa thoát trước grace period của OS, OS/runtime có thể kết thúc cưỡng bức.
+1. Infrastructure marks the instance ineligible for new traffic or begins draining.
+2. Spring Boot/embedded Tomcat begins stopping admission and processing of new requests per version mechanics.
+3. Active requests are allowed to continue until completion or timeout.
+4. Spring continues stopping lifecycle components; cleanup beans run per lifecycle.
+5. The process exits. If not exited before the OS grace period, the OS/runtime can force termination.
 
-Trong production, **độ trễ lan truyền của load balancer và Kubernetes endpoints** có thể khiến request mới vẫn tới node ngay sau khi nó bắt đầu đóng. Vì vậy chỉ bật graceful trong JVM mà không có traffic-drain strategy vẫn có thể gây connection refused/502 ở thời điểm rollout.
+In production, **propagation delays across load balancers and Kubernetes endpoints** can let new requests reach a node right after it starts closing. Enabling graceful shutdown inside the JVM alone without a traffic-drain strategy can still produce connection refused/502 errors during rollouts.
 
-## 4. Hai property trung tâm của Spring Boot
+## 4. Spring Boot's Two Central Properties
 
-Ví dụ application.yml:
+Example `application.yml`:
 
 ~~~yaml
 server:
@@ -107,102 +107,102 @@ spring:
     timeout-per-shutdown-phase: 30s
 ~~~
 
-Hoặc application.properties:
+Or `application.properties`:
 
 ~~~properties
 server.shutdown=graceful
 spring.lifecycle.timeout-per-shutdown-phase=30s
 ~~~
 
-| Thuộc tính | Ý nghĩa | Điểm phải hiểu đúng |
+| Property | Meaning | What Must Be Understood Correctly |
 |---|---|---|
-| server.shutdown | Chọn chế độ dừng web server, ví dụ graceful hoặc immediate theo phiên bản | Không tự điều phối external load balancer hay mọi background worker |
-| spring.lifecycle.timeout-per-shutdown-phase | Khoảng thời gian chờ cho **mỗi phase** của các SmartLifecycle beans khi dừng | Không phải timeout tổng của cả JVM/process |
+| `server.shutdown` | Selects web server stop mode, e.g., `graceful` or `immediate` per version | Does not automatically coordinate external load balancers or all background workers |
+| `spring.lifecycle.timeout-per-shutdown-phase` | Wait duration for **each phase** of `SmartLifecycle` beans during stop | Not a total timeout for the entire JVM/process |
 
-Giá trị 30s chỉ là ví dụ. Một endpoint xử lý trong 1 giây không nhất thiết cần 30 giây; một hệ thống nhận batch dài 5 phút không thể cứ tăng timeout rồi bỏ qua termination deadline của Kubernetes. Hãy chọn timeout dựa trên SLO, p99 latency, loại công việc, resource dependency và giới hạn bên ngoài.
+30s is only an example. An endpoint finishing in 1 second rarely needs 30 seconds; a system running 5-minute batches cannot just inflate timeouts and ignore Kubernetes termination deadlines. Choose timeouts from SLOs, p99 latency, workload type, resource dependencies, and external limits.
 
-### “Per shutdown phase” là điểm dễ nhầm
+### "Per Shutdown Phase" Is Easily Misunderstood
 
-Nếu có nhiều nhóm SmartLifecycle phase cần chờ, **tổng thời gian Spring dừng có thể vượt 30 giây** khi timeout-per-shutdown-phase=30s. Sau đó còn có bean destruction, log flushing, JVM exit và các bước khác. Cũng có những thành phần trả callback sớm, nên thực tế có thể ngắn hơn ngưỡng.
+If multiple `SmartLifecycle` phase groups must wait, **total Spring shutdown time can exceed 30 seconds** when `timeout-per-shutdown-phase=30s`. Afterward come bean destruction, log flushing, JVM exit, and other steps. Conversely, components invoking callbacks early can finish shorter than the cap.
 
-**Không được viết phép so sánh đơn giản “Kubernetes terminationGracePeriodSeconds = 30 vì Boot timeout = 30s”**. Phải tính thêm khoảng chờ preStop, deregistration, nhiều phases, cleanup và safety margin.
+**Never equate `Kubernetes terminationGracePeriodSeconds = 30` with `Boot timeout = 30s`.** Add room for `preStop`, deregistration, multiple phases, cleanup, and a safety margin.
 
-### Không nên chỉ dùng @PreDestroy để chờ mọi thứ
+### Do Not Rely Solely on `@PreDestroy` to Wait for Everything
 
-@PreDestroy có ích cho cleanup một resource cụ thể, nhưng không phải một cơ chế tổng quát để ngừng nhận job mới và đợi nhiều jobs đang chạy có deadline. Với thành phần cần coordinated drain, cân nhắc **SmartLifecycle**, khả năng ngừng consumer và backpressure rõ ràng.
+`@PreDestroy` works well for releasing a specific resource, yet is not a general mechanism for pausing new job intake and waiting on in-flight jobs with deadlines. For components needing coordinated drain, consider **`SmartLifecycle`**, consumer pause controls, and explicit backpressure.
 
-## 5. Timeline minh họa và những loại timeout khác nhau
+## 5. Illustrative Timeline and Different Types of Timeouts
 
 ~~~text
-T = 0s     Kubernetes bắt đầu terminate Pod / systemd stop
-T = 0..5s  preStop và endpoint propagation (nếu thiết kế có)
-T = 5s     SIGTERM tới JVM
-T = 5..30s Tomcat và các SmartLifecycle components drain
-T = 30..35s Cleanup và process exit
-T = 40s    Ví dụ thời hạn kết thúc do hạ tầng cấp
+T = 0s      Kubernetes starts terminating Pod / systemd stop
+T = 0..5s   preStop and endpoint propagation (if designed)
+T = 5s      SIGTERM arrives at JVM
+T = 5..30s  Tomcat and SmartLifecycle components drain
+T = 30..35s Cleanup and process exit
+T = 40s     Example deadline granted by infrastructure
 ~~~
 
-Timeline là **mô hình thiết kế**, không phải thời gian bảo đảm của mọi hệ thống. Trên Kubernetes, preStop nằm **trong** termination grace period; sự lan truyền EndpointSlice/kube-proxy/ingress có độ trễ biến thiên, không có con số cố định 5 giây. Ở systemd, timeout stop của service có semantics và tín hiệu riêng.
+This timeline is a **design model**, not guaranteed timing for every system. In Kubernetes, `preStop` runs **inside** the termination grace period; EndpointSlice/kube-proxy/ingress propagation delays vary rather than staying fixed at 5 seconds. In systemd, service stop timeouts follow their own semantics and signals.
 
-Một cách lập ngân sách bảo thủ:
+A conservative budgeting approach:
 
 ~~~text
 T_termination_budget
   > T_preStop + T_drain_app_max + T_cleanup + T_margin
 ~~~
 
-Nhưng nếu Spring có nhiều shutdown phases, cần dùng **tổng giới hạn thực tế của các phases**, không thay bằng một timeout-per-shutdown-phase đơn lẻ. Nếu một giai đoạn được thực hiện song song, không cộng đôi thời gian; phải quan sát actual timeline và lấy worst case hợp lý.
+If Spring has multiple shutdown phases, use the **actual total bound across phases** rather than a single `timeout-per-shutdown-phase`. When stages run in parallel, do not double-count time; observe the real timeline and take a realistic worst case.
 
-### Timeout của request không phải timeout của shutdown
+### Request Timeouts Are Not Shutdown Timeouts
 
-- **server connection timeout** không phải deadline cho mọi Servlet request.
-- **Read timeout của JDBC/HTTP client** ảnh hưởng thời gian giữ tài nguyên khi gọi downstream.
-- **Transaction timeout** điều khiển phạm vi nghiệp vụ/database tương ứng.
-- **spring.lifecycle.timeout-per-shutdown-phase** là ngân sách lifecycle của Spring phase.
-- **terminationGracePeriodSeconds** / **TimeoutStopSec** là ngân sách bên ngoài mà runtime/OS cấp.
+- **Server connection timeout** is not a deadline for every Servlet request.
+- **JDBC/HTTP client read timeouts** affect how long resources remain held when calling downstream.
+- **Transaction timeout** governs the corresponding business/database scope.
+- **`spring.lifecycle.timeout-per-shutdown-phase`** is the lifecycle budget per Spring phase.
+- **`terminationGracePeriodSeconds`** / **`TimeoutStopSec`** is the external budget granted by the runtime/OS.
 
-Một truy vấn database treo 120 giây có thể vượt thời hạn drain 30 giây dù tất cả HTTP Connector settings trông hợp lý. Thiết kế timeouts phải **cùng một mô hình deadline** thay vì cài ngẫu nhiên ở từng lớp.
+A hung 120-second database query can blow past a 30-second drain limit even if all HTTP Connector settings look clean. Design timeouts around **one shared deadline model** instead of arbitrary numbers per layer.
 
-## 6. Tomcat xử lý HTTP request thế nào khi bắt đầu dừng?
+## 6. How Does Tomcat Handle HTTP Requests Once Shutdown Starts?
 
-Khi Spring Boot điều phối graceful shutdown cho embedded Tomcat, mục tiêu là **ngừng chấp nhận yêu cầu mới** và cho các requests đang xử lý cơ hội hoàn tất trong khoảng thời gian đã cấp. Cơ chế cụ thể có thể liên quan tới việc pause/stop Connector và xử lý các connections hiện có; cần kiểm tra bản Tomcat và Spring Boot thực tế.
+When Spring Boot orchestrates graceful shutdown for embedded Tomcat, the goal is **stopping new request admission** while letting active requests finish within the granted time. Exact mechanics involve pausing/stopping the Connector and handling active connections; check the actual Tomcat and Spring Boot versions.
 
-Phân biệt những đối tượng sau:
+Distinguish these items:
 
-| Đối tượng | Có thể xảy ra khi shutdown | Cách kiểm chứng |
+| Item | Possible Behavior During Shutdown | How to Verify |
 |---|---|---|
-| TCP connection chưa được mở | Không thể kết nối được, có thể nhận connect refused/timeout tại client/proxy | Upstream connect errors, socket state |
-| HTTP request mới trên TCP connection cũ | Có thể bị từ chối/đóng tùy protocol và thời điểm | Test HTTP/1.1 keep-alive, HTTP/2 |
-| HTTP request đã vào Servlet | Có cơ hội trả response nếu kết thúc trong grace period | Status/body và request ID |
-| Request vừa đến trong lúc Connector pause | Có race giữa routing, accept và shutdown | Access log, proxy retries, 502/503 |
-| Async Servlet request | Không nhất thiết kết thúc khi worker thread rời Servlet method | Async completion/timeout listener |
-| WebSocket/SSE | Có vòng đời vượt request-response truyền thống | Session close, reconnect, streaming timeout |
+| Unopened TCP connection | Cannot connect; client/proxy may get connect refused/timeout | Upstream connect errors, socket state |
+| New HTTP request on existing TCP connection | May be rejected/closed depending on protocol and timing | Test HTTP/1.1 keep-alive, HTTP/2 |
+| HTTP request already inside Servlet | Given opportunity to return response if done within grace period | Status/body and request ID |
+| Request arriving just as Connector pauses | Race between routing, accept, and shutdown | Access logs, proxy retries, 502/503 |
+| Async Servlet request | Does not necessarily end when worker thread leaves Servlet method | Async completion/timeout listeners |
+| WebSocket/SSE | Lifecycle outlives traditional request-response | Session close, reconnect, streaming timeouts |
 
-Đừng giả định **mọi request được gửi sau SIGTERM đều phải trả 503**. Tùy Tomcat/proxy và thời điểm, client có thể gặp connection reset, EOF, 503 hoặc một request hoàn thành bình thường. Bài test graceful shutdown đúng phải quan sát cả **network behavior và tính đúng đắn nghiệp vụ**, không chỉ một HTTP status.
+Do not assume **every request sent after SIGTERM must return 503**. Depending on Tomcat/proxy and exact timing, clients may see connection reset, EOF, 503, or normal completion. A proper graceful shutdown test observes both **network behavior and business correctness**, not just one HTTP status.
 
-### Keep-alive và HTTP/2
+### Keep-Alive and HTTP/2
 
-HTTP/1.1 keep-alive cho phép nhiều requests trên một TCP connection; HTTP/2 multiplex nhiều streams đồng thời. “Ngừng accept TCP connections mới” không tự nói rõ có tiếp nhận **request mới trên connection cũ** không. Điều đó phụ thuộc Connector/protocol handler và cách graceful được triển khai trong phiên bản đang dùng. Kiểm thử client thực đang dùng HTTP/1.1, HTTP/2 và proxy termination để biết node đã thật sự ngừng nhận công việc mới hay chưa.
+HTTP/1.1 keep-alive permits multiple requests over one TCP connection; HTTP/2 multiplexes concurrent streams. "Stopping new TCP accepts" does not automatically specify whether **new requests on existing connections** are accepted. That depends on the Connector/protocol handler and how graceful shutdown is implemented in your version. Test real clients using HTTP/1.1, HTTP/2, and proxy termination to confirm the node truly stopped accepting new work.
 
-### Servlet request kết thúc không đồng nghĩa transaction thành công
+### Servlet Completion Does Not Equal Transaction Success
 
-Một Servlet có thể đã gửi một phần body hoặc đã commit database transaction khi shutdown bắt đầu. Nếu client bị mất kết nối ở bước cuối, không thể dựa vào HTTP timeout để biết dữ liệu đã được ghi hay chưa. Thiết kế thanh toán, tạo đơn và gửi email cần idempotency key, transaction boundary và cơ chế truy vấn trạng thái sau retry.
+A Servlet may have already flushed partial body bytes or committed a database transaction when shutdown starts. If the client loses the connection at the last step, HTTP timeouts cannot tell whether data was written. Design payments, order creation, and email dispatch with idempotency keys, clear transaction boundaries, and post-retry status lookup endpoints.
 
-## 7. Spring lifecycle phases và SmartLifecycle
+## 7. Spring Lifecycle Phases and `SmartLifecycle`
 
-Trong Spring ApplicationContext, **SmartLifecycle** cung cấp hook cho start/stop theo phase. Những beans có phase cao hơn thường được **dừng trước** những beans có phase thấp hơn; trong cùng phase, lifecycle processor có thể phối hợp nhiều callbacks. Bean thực hiện stop(Runnable callback) phải gọi callback khi thực sự hoàn tất bước dừng của nó, để Spring biết có thể tiếp tục.
+In Spring `ApplicationContext`, **`SmartLifecycle`** provides phase-ordered start/stop hooks. Higher-phase beans typically **stop before** lower-phase beans; within a phase, the lifecycle processor coordinates multiple callbacks. A bean implementing `stop(Runnable callback)` must invoke `callback` once its stop step truly completes so Spring knows it can proceed.
 
-Một số chi tiết dễ mắc lỗi:
+Common pitfalls:
 
-- getPhase() không phải timeout tính theo giây.
-- stop(Runnable callback) không được bỏ quên callback dù cleanup thất bại.
-- Không chặn vô hạn bên trong stop; cần deadline và recovery policy.
-- Dependency destruction theo Spring bean lifecycle có thể xảy ra sau các SmartLifecycle phases; thiết kế thứ tự sao cho **database/pool vẫn còn hoạt động khi request đang drain**.
-- Không cho background producer tiếp tục tạo job mới trong khi consumer và resource pools đang tắt.
+- `getPhase()` is not a timeout in seconds.
+- `stop(Runnable callback)` must never forget to call `callback`, even if cleanup fails.
+- Never block indefinitely inside `stop`; enforce deadlines and recovery policies.
+- Spring bean dependency destruction may run after `SmartLifecycle` phases; order phases so **databases/pools stay alive while requests drain**.
+- Prevent background producers from submitting new jobs while consumers and resource pools are shutting down.
 
-### Ví dụ một worker nhận job trong cùng JVM
+### Example In-JVM Background Worker Gate
 
-Đoạn Java sau minh họa cách một service nhỏ dùng SmartLifecycle để **ngừng nhận job mới, chờ công việc đã gửi và báo hoàn tất**. Giới hạn 15 giây là chính sách cho worker riêng, không phải timeout của Tomcat Connector.
+The Java snippet below illustrates a small service using `SmartLifecycle` to **stop admitting new jobs, wait for submitted work, and signal completion**. The 15-second limit is this worker's own policy, not a Tomcat Connector timeout.
 
 ~~~java
 import java.util.concurrent.ExecutorService;
@@ -238,13 +238,13 @@ public final class BackgroundJobGate implements SmartLifecycle {
     @Override
     public void stop(Runnable callback) {
         running.set(false);
-        workers.shutdown(); // Không nhận thêm nhiệm vụ vào pool.
+        workers.shutdown(); // Reject new tasks into the pool.
 
         Thread waiter = new Thread(() -> {
             try {
                 if (!workers.awaitTermination(15, TimeUnit.SECONDS)) {
-                    // Chỉ interrupt khi công việc hỗ trợ hủy an toàn;
-                    // job durable phải được phép chạy lại ở node khác.
+                    // Interrupt only when work supports safe cancellation;
+                    // durable jobs must be allowed to retry on another node.
                     workers.shutdownNow();
                 }
             } catch (InterruptedException ex) {
@@ -276,17 +276,17 @@ public final class BackgroundJobGate implements SmartLifecycle {
 }
 ~~~
 
-**Giới hạn của ví dụ:** Task queue do Executors.newFixedThreadPool tạo mặc định không bị giới hạn số phần tử, nên ví dụ này **không đủ an toàn để dùng nguyên dạng production**. Nên dùng bounded queue, backpressure, tracking và metrics. shutdownNow yêu cầu interrupt hợp tác và **không bảo đảm job đã kết thúc hoặc dữ liệu đã rollback**; nếu job có side effects, phải dùng durable queue, idempotency và lease/retry policy. Cờ running trong ví dụ là cơ chế nhận việc đơn giản, không phải hàng rào nguyên tử tuyệt đối giữa submit và stop; kiểm tra race trong test.
+**Limitations of the example:** the task queue created by `Executors.newFixedThreadPool` is unbounded by default, making this example **unsafe to copy verbatim to production**. Use bounded queues, backpressure, tracking, and metrics. `shutdownNow` relies on cooperative interruption and **does not guarantee jobs finished or rolled back**; for jobs with side effects, use durable queues, idempotency, and lease/retry policies. The `running` flag here is a simple gate rather than an atomic barrier between `submit` and `stop`; test for races.
 
-Với ứng dụng có nhiều managed executors/schedulers, ưu tiên thành phần và cấu hình task execution mà Spring quản lý thay vì tự viết toàn bộ quản trị threads. Nếu dùng own ExecutorService, code chủ sở hữu vẫn phải thiết kế startup, stop, timeout, metric và close của executor.
+For apps with many managed executors/schedulers, prefer Spring-managed task execution components and configuration instead of writing custom thread management everywhere. If managing your own `ExecutorService`, its owner must handle startup, stop, timeouts, metrics, and closure.
 
-### Phân biệt stop và close
+### Distinguishing `stop` and `close`
 
-SmartLifecycle.stop dùng để **phối hợp giai đoạn dừng**, còn các callback như @PreDestroy/DisposableBean thường dùng để release resources trong phase hủy bean. Một component vừa tiêu thụ messages vừa sở hữu connection có thể cần ngừng nhận messages trước, đợi xử lý, sau đó mới đóng connection. Nếu đóng database pool từ @PreDestroy của một bean khi các request cần nó vẫn đang chạy, có thể gây lỗi ngay trong graceful period.
+`SmartLifecycle.stop` coordinates **shutdown phases**, whereas `@PreDestroy`/`DisposableBean` callbacks usually release resources during bean destruction. A component both consuming messages and owning a connection may need to pause message intake, wait for processing, and only then close connections. Closing a database pool inside `@PreDestroy` while active requests still need it can cause errors mid-grace-period.
 
-## 8. @PreDestroy: sử dụng đúng phạm vi
+## 8. `@PreDestroy`: Using It Within Its Proper Scope
 
-Ví dụ cleanup một external client được tạo trong bean:
+Example cleaning up an external client held by a bean:
 
 ~~~java
 import jakarta.annotation.PreDestroy;
@@ -307,136 +307,136 @@ public final class MyExternalClientHolder {
 }
 ~~~
 
-Ở đây MyExternalClient là **kiểu minh họa**, không phải class có sẵn trong Spring. Với Spring Boot 2/Java EE tương ứng, annotation package có thể là javax.annotation hoặc dependency phù hợp. Nếu muốn code biên dịch phải thay bằng client cụ thể hoặc một interface đã định nghĩa.
+Here `MyExternalClient` is an **illustrative type**, not a built-in Spring class. On corresponding Spring Boot 2/Java EE stacks, the annotation package may be `javax.annotation` or an equivalent dependency. Replace with a concrete client or defined interface to compile.
 
-### Những điều @PreDestroy không làm
+### What `@PreDestroy` Does Not Do
 
-1. Không tự gửi readiness = false tới Kubernetes.
-2. Không chặn proxy tiếp tục điều phối requests tới Pod.
-3. Không chờ tất cả HTTP requests hoặc background jobs khi chưa có coordination riêng.
-4. Không bảo đảm chạy khi JVM nhận SIGKILL hoặc host mất điện.
-5. Không tự quản rollback một transaction đã thực thi một phần bên ngoài database.
+1. Does not automatically send `readiness = false` to Kubernetes.
+2. Does not stop proxies from continuing to route requests to the Pod.
+3. Does not wait for all HTTP requests or background jobs without separate coordination.
+4. Is not guaranteed to run if the JVM gets SIGKILL or the host loses power.
+5. Does not automatically roll back partially executed work outside the database.
 
-Nếu resource đóng sau khi request drain hoàn tất, @PreDestroy có thể rất hợp lý. Nếu việc dừng đòi hỏi nhiều pha (pause intake → await tasks → close client), hãy tổ chức bằng SmartLifecycle hoặc lifecycle manager tương đương, có test timeout/exception.
+If a resource only needs closing after request draining finishes, `@PreDestroy` fits well. If stopping requires multi-step sequencing (pause intake → await tasks → close client), organize it with `SmartLifecycle` or an equivalent lifecycle manager, with timeout/exception tests.
 
-## 9. Database transactions và các dependency dùng chung
+## 9. Database Transactions and Shared Dependencies
 
-Đối với HTTP request đang chạy, nhiều service cần:
+An in-flight HTTP request often relies on:
 
-- JDBC Connection/JPA EntityManager.
-- Kafka/RabbitMQ/NATS client hoặc producer.
-- Redis/cache client.
-- HTTP/gRPC client gọi downstream.
-- Executor để xử lý callback và log/tracing pipeline.
+- JDBC `Connection`/JPA `EntityManager`.
+- Kafka/RabbitMQ/NATS clients or producers.
+- Redis/cache clients.
+- Downstream HTTP/gRPC clients.
+- Executors for callbacks and logging/tracing pipelines.
 
-Một request chỉ có thể hoàn thành nếu **những dependency cần thiết vẫn sống đến thời điểm request kết thúc**. Vì vậy thứ tự dừng sai có thể phá graceful shutdown:
+A request can finish only if **required dependencies stay alive until the request ends**. Wrong shutdown ordering breaks graceful shutdown:
 
 ~~~text
-T=0    Request /pay đang xác thực giao dịch
-T=1    Spring bắt đầu graceful drain
-T=2    Database pool bị đóng sớm
-T=3    Request /pay ném lỗi khi commit
-T=4    Client retry và có nguy cơ trạng thái khó xác minh
+T=0    Request /pay is validating transaction
+T=1    Spring begins graceful drain
+T=2    Database pool closed prematurely
+T=3    Request /pay throws error on commit
+T=4    Client retries, creating uncertain duplicate risk
 ~~~
 
-Một trình tự hợp lý thường là:
+A sound sequence is typically:
 
-1. Node không nhận công việc mới.
-2. Cho requests và các job đã nhận hoàn tất hoặc bàn giao theo policy.
-3. Ngừng background consumers/producers đúng thứ tự.
-4. Đóng pool và resources sau khi không còn người dùng hợp lệ.
+1. Node stops accepting new work.
+2. In-flight requests and accepted jobs are allowed to finish or hand off per policy.
+3. Background consumers/producers stop in proper order.
+4. Pools and resources close once no valid users remain.
 
-Điều này **không chứng minh mọi dependent bean tự có đúng phase**. Hãy kiểm tra các Spring lifecycle beans, custom components, frameworks và version đang dùng. Một startup hook, @PreDestroy hoặc listener tự viết cũng có thể làm hỏng thứ tự.
+This **does not prove every dependent bean automatically has the right phase**. Audit Spring lifecycle beans, custom components, frameworks, and your version. A single poorly written startup hook, `@PreDestroy`, or listener can break the order.
 
-### Deadline ở client phải nhỏ hơn shutdown budget phù hợp
+### Client Deadlines Must Fit the Shutdown Budget
 
-Nếu một REST request gọi downstream HTTP với read timeout 90 giây nhưng còn 20 giây drain, khả năng request kết thúc bình thường thấp khi downstream bị treo. Có thể dùng deadline tương tác, circuit breaker, fallback và idempotency để giảm chi phí dừng. Tuy nhiên không áp một timeout 20 giây cho mọi nghiệp vụ chỉ vì deployment window có 20 giây; một workflow dài nên được tách thành **durable asynchronous job** với khả năng resume.
+If a REST request calls a downstream HTTP service with a 90-second read timeout while only 20 seconds of drain remain, it will likely fail to finish cleanly if downstream hangs. Use interactive deadlines, circuit breakers, fallbacks, and idempotency to cut shutdown cost. Still, never force a 20-second timeout onto every business workflow just because deployment drains last 20 seconds; long workflows belong in **durable asynchronous jobs** capable of resuming.
 
-## 10. Tác vụ nền: scheduler, message consumer, batch và queue
+## 10. Background Work: Schedulers, Message Consumers, Batch, and Queues
 
-Graceful shutdown của **web server** không có nghĩa một ứng dụng Spring Boot đã tự dừng an toàn mọi công việc không xuất phát từ HTTP. Những tác vụ cần chú ý:
+Graceful shutdown of the **web server** does not mean a Spring Boot app safely stops non-HTTP work. Watch out for:
 
-- @Scheduled jobs và thread pool scheduling.
-- @Async và các Executor/TaskExecutor.
-- Kafka/RabbitMQ consumers, listeners và handlers.
+- `@Scheduled` jobs and scheduling thread pools.
+- `@Async` and `Executor`/`TaskExecutor` beans.
+- Kafka/RabbitMQ consumers, listeners, and handlers.
 - Spring Batch jobs.
-- Job chạy trong application-managed threads.
-- Periodic sync, polling từ database, file watcher, cache refresh.
+- Tasks running on application-managed threads.
+- Periodic syncs, database polling, file watchers, cache refreshes.
 
-Với mỗi loại, phải định nghĩa rõ:
+For each category, define explicitly:
 
-| Câu hỏi | Quyết định bắt buộc |
+| Question | Required Decision |
 |---|---|
-| Khi nào dừng nhận task mới? | Khi bắt đầu drain hay trước SIGTERM bằng readiness? |
-| Job đã nhận có cần hoàn tất trước exit? | Chờ có deadline, hay bàn giao để node khác retry? |
-| Nếu job xử lý dở bị kill? | Có checkpoint, idempotency, transactional outbox hoặc lease? |
-| Khi nào xác nhận message đã xử lý? | Chỉ ack/commit khi side effect thành công theo semantics |
-| Nếu task lâu hơn shutdown budget? | Cancel an toàn, requeue, checkpoint hoặc externalize |
-| Ai còn giữ connection cần để hoàn tất? | Đảm bảo resources sống tới cuối work, rồi mới close |
+| When to stop accepting new tasks? | At drain start, or pre-SIGTERM via readiness? |
+| Must accepted jobs finish before exit? | Wait with a deadline, or hand off for another node to retry? |
+| What if a mid-flight job is killed? | Checkpoints, idempotency, transactional outbox, or leases? |
+| When to acknowledge a message? | Ack/commit only after side effects meet semantics |
+| What if a task exceeds shutdown budget? | Safe cancellation, requeue, checkpoint, or externalize |
+| Who still holds connections needed to finish? | Keep resources alive until work ends, then close |
 
-Một consumer có thể **pause polling**, đợi các message đã nhận xử lý xong rồi commit offsets/ack theo API framework. Đừng ack ngay khi message vừa vào queue trong JVM nếu ứng dụng có thể chết trước khi xử lý. Với Spring Batch, xem restartability, JobRepository và checkpoint; tránh dùng SIGTERM handler để “đánh dấu mọi job thành COMPLETED” khi thực tế chưa hoàn thành.
+A consumer can **pause polling**, wait for received messages to finish, and commit offsets/acks via the framework API. Never ack immediately when a message enters an in-memory JVM queue if the process could die before processing. For Spring Batch, inspect restartability, `JobRepository`, and checkpoints; never use a SIGTERM handler to "mark all jobs `COMPLETED`" when they did not actually finish.
 
-### @Scheduled có thể tự kích hoạt task mới trong lúc drain
+### `@Scheduled` Can Still Spawn New Tasks During Drain
 
-Nếu scheduled tasks vẫn chạy khi application đã ngừng nhận HTTP traffic, CPU/RAM và database connections có thể tiếp tục bị chiếm. Chọn cơ chế **pause scheduler, bounded workers và await termination** đúng thứ tự. Đối với đồng bộ dữ liệu chạy nhiều phút, thiết kế lock/lease hoặc phân phối job sang worker chuyên dụng thay vì tăng mọi shutdown timeout vô hạn.
+If scheduled tasks continue firing after the app stops accepting HTTP traffic, CPU/RAM and database connections stay occupied. Pick a mechanism to **pause schedulers, bound workers, and await termination** in the right order. For multi-minute syncs, use locks/leases or dedicated workers instead of stretching all shutdown timeouts indefinitely.
 
-## 11. Servlet async, DeferredResult và long polling
+## 11. Servlet Async, `DeferredResult`, and Long Polling
 
-Một endpoint async có thể trả control về Tomcat worker thread trước khi request được đánh dấu hoàn thành. Ví dụ:
+An async endpoint can return control of the Tomcat worker thread before the request is marked complete. Example:
 
 ~~~java
 @GetMapping("/reports/slow")
 public DeferredResult<String> report() {
     DeferredResult<String> result = new DeferredResult<>(20_000L);
-    reportService.calculateAsync(result); // Ví dụ: worker quản lý riêng.
+    reportService.calculateAsync(result); // Example: separately managed worker.
     return result;
 }
 ~~~
 
-Đây là đoạn minh họa của Spring MVC; cần class/imports và service implementation thực để biên dịch. **Việc method controller đã return DeferredResult không có nghĩa HTTP response đã hoàn tất**. Request vẫn có lifecycle async; nếu shutdown bắt đầu, cần biết async processing sẽ complete, timeout hay bị cancel.
+This is a Spring MVC snippet; real classes/imports and service implementations are needed to compile. **Returning `DeferredResult` from the controller method does not mean the HTTP response finished.** The request retains an async lifecycle; once shutdown starts, know whether async processing completes, times out, or cancels.
 
-### Những quy tắc cần thiết
+### Required Rules
 
-1. Đặt deadline cho xử lý async và response.
-2. Có callback timeout/error và giải phóng resources.
-3. Không sinh task nền không quản lý sau khi server ngừng nhận request mới.
-4. Đảm bảo worker thread pool và downstream clients còn sống trong drain.
-5. Phân biệt client disconnect với application completion.
-6. Có metric **active async requests**, không chỉ số Tomcat busy threads.
+1. Set deadlines for both async processing and the response.
+2. Provide timeout/error callbacks and release resources.
+3. Never spawn unmanaged background tasks after the server stops accepting new requests.
+4. Keep worker thread pools and downstream clients alive during drain.
+5. Distinguish client disconnects from application completion.
+6. Track an **active async requests** metric, not only Tomcat busy threads.
 
-Một HTTP request 60 giây với shutdown phase 30 giây không tự được “kéo dài” bởi server.shutdown=graceful; thời hạn phải phù hợp, hoặc nghiệp vụ phải chuyển sang một mô hình có thể tiếp tục sau restart.
+A 60-second HTTP request with a 30-second shutdown phase is not magically "extended" by `server.shutdown=graceful`; deadlines must align, or the workflow must move to a restart-resumable model.
 
-## 12. Server-Sent Events, streaming và WebSocket
+## 12. Server-Sent Events, Streaming, and WebSockets
 
-Streaming và WebSocket làm rõ giới hạn của graceful HTTP shutdown:
+Streaming and WebSockets highlight the limits of graceful HTTP shutdown:
 
-| Loại | Vòng đời | Vì sao cần chính sách riêng? |
+| Type | Lifecycle | Why It Needs a Dedicated Policy |
 |---|---|---|
-| REST request ngắn | Thường kết thúc sau milliseconds/seconds | Có thể chờ hết request thông thường |
-| Long polling | Request chờ sự kiện hoặc timeout | Có thể giữ request lâu hơn grace period |
-| SSE | Một HTTP response stream kéo dài | Kết nối có thể tồn tại hàng phút/giờ |
-| WebSocket | HTTP Upgrade rồi giao thức 2 chiều | Không còn là request-response HTTP thông thường |
-| gRPC/HTTP2 streaming | Nhiều streams và deadline riêng | Có thể cần GOAWAY/drain chính sách theo tầng |
+| Short REST request | Usually finishes in milliseconds/seconds | Can normally wait out within grace period |
+| Long polling | Request waits for events or timeout | May outlive the grace period |
+| SSE | Long-lived HTTP response stream | Connections can stay open for minutes/hours |
+| WebSocket | HTTP Upgrade into bidirectional protocol | No longer a normal HTTP request-response |
+| gRPC/HTTP2 streaming | Multiple streams with own deadlines | May require GOAWAY/drain policy per layer |
 
-**Không giả định cấu hình Spring Boot graceful tự gửi một WebSocket close frame hợp lệ hoặc chờ mọi WebSocket session đóng sạch**. Với một live chat hoặc dashboard dùng WebSocket, hãy có chính sách:
+**Do not assume Spring Boot's graceful setting automatically sends a clean WebSocket close frame or waits for every WebSocket session to close cleanly.** For live chat or dashboards using WebSockets, define a policy:
 
-1. Đánh dấu instance draining, không nhận đăng ký session mới.
-2. Khi có thể, gửi thông báo application-level server-shutting-down đến sessions hiện tại.
-3. Đóng session theo WebSocket close protocol với mã/lý do phù hợp khi đến deadline.
-4. Client reconnect với exponential backoff + jitter và lấy lại state/offset sau reconnect.
-5. Dùng session stickiness, pub/sub hoặc shared state phù hợp khi session chuyển node.
+1. Mark the instance draining and stop accepting new session registrations.
+2. Where possible, send an application-level `server-shutting-down` notice to active sessions.
+3. Close sessions per the WebSocket close protocol with appropriate codes/reasons at the deadline.
+4. Have clients reconnect with exponential backoff + jitter and recover state/offsets afterward.
+5. Use session stickiness, pub/sub, or shared state when sessions move between nodes.
 
-Với SSE, có thể gửi event hướng dẫn reconnect, đóng stream có chủ đích và để client dùng Last-Event-ID hoặc offset nếu hệ thống hỗ trợ. Nếu người dùng có một thao tác không thể gián đoạn, hãy lưu state vào storage bền vững thay vì giữ kết quả duy nhất trong memory của node sắp dừng.
+For SSE, emit a reconnect hint event, close the stream intentionally, and let clients resume via `Last-Event-ID` or offsets if supported. For operations that must not be lost, persist state durably instead of holding the sole copy in the memory of a shutting-down node.
 
-### Cẩn trọng với drain storm
+### Beware the Drain Storm
 
-Nếu cả cụm 100 Pods đồng loạt đóng hàng nghìn WebSocket sessions, clients có thể reconnect cùng lúc, tạo CPU/TLS/DB spike ở các Pods còn lại. Rolling update cần giới hạn **maxUnavailable/maxSurge**, connection admission, backoff và capacity dự phòng. Chỉ thêm 60 giây timeout không đủ khi thiết kế reconnect thiếu backpressure.
+If a 100-Pod cluster simultaneously closes thousands of WebSocket sessions, clients may reconnect all at once, spiking CPU/TLS/DB on the remaining Pods. Rolling updates need bounded **`maxUnavailable`/`maxSurge`**, connection admission control, backoff, and reserve capacity. Simply adding 60 seconds of timeout will not save a reconnect flow lacking backpressure.
 
-## 13. Kubernetes: terminationGracePeriodSeconds bắt đầu khi nào?
+## 13. Kubernetes: When Does `terminationGracePeriodSeconds` Start?
 
-Khi Pod bị yêu cầu kết thúc, Kubernetes bước vào quá trình termination. **Khoảng termination grace period được tính từ lúc Pod bắt đầu terminate**, không phải chỉ từ thời điểm Java nhận SIGTERM. Nếu container có lifecycle preStop hook và hook này chạy, **thời gian hook tiêu thụ một phần của cùng ngân sách đó**. Sau hook, container runtime gửi tín hiệu dừng phù hợp cho process; nếu tiến trình chưa thoát khi hết hạn, có thể bị kill cưỡng bức.
+When a Pod is requested to terminate, Kubernetes begins termination. **The termination grace period starts counting when Pod deletion begins**, not when Java receives SIGTERM. If a container runs a lifecycle `preStop` hook, **the hook consumes part of that exact same budget**. After the hook finishes, the container runtime sends the stop signal; if the process has not exited before expiration, it can be forcefully killed.
 
-Một timeline minh họa:
+Illustrative timeline:
 
 ~~~text
 Pod deletion starts      T = 0s
@@ -448,9 +448,9 @@ Process exited           T ~= 33s
 Kubernetes grace period  T = 40s (deadline)
 ~~~
 
-Thời gian thực có độ trễ và race do kubelet/container runtime, EndpointSlice/proxy/ingress updates, termination ordering của sidecars và tình trạng node. Hook có thể bị cắt ngắn hoặc thất bại; **không dựa vào một con số sleep cố định để bảo đảm mọi load balancer đều đã cập nhật**.
+Real timings experience variance and races from kubelet/container runtime, EndpointSlice/proxy/ingress propagation, sidecar termination ordering, and node health. Hooks can be cut short or fail; **never rely on a fixed sleep to guarantee every load balancer updated**.
 
-### Ví dụ Kubernetes Deployment được giới hạn phạm vi
+### Scoped Kubernetes Deployment Example
 
 ~~~yaml
 apiVersion: apps/v1
@@ -496,17 +496,17 @@ spec:
                 command: ["/bin/sh", "-c", "sleep 5"]
 ~~~
 
-Đây là **một phần manifest minh họa**, không có đầy đủ resources requests/limits, Service, securityContext, volumes, security policy, startupProbe hay constraints. Các endpoint /readyz và /livez **phải được ứng dụng thực sự expose** đúng trên port 8080. Image còn cần có shell và sleep cho preStop exec; distroless images có thể không có. Chờ 5 giây chỉ là một lựa chọn cần đo và có thể không cần nếu deployment đã xử lý draining đúng cách.
+This is a **partial illustrative manifest**, omitting resource requests/limits, Service, `securityContext`, volumes, security policies, `startupProbe`, and constraints. `/readyz` and `/livez` **must actually be exposed** by the app on port 8080. The image also needs a shell and `sleep` for `preStop` exec; distroless images may lack them. A 5-second wait is just one option that must be measured and may be unnecessary when draining is handled properly.
 
-**Đừng copy giá trị terminationGracePeriodSeconds=50** như ngưỡng chung. Hãy tính từ workload, shutdown phases, preStop, pool cleanup, proxy propagation và performance dưới peak traffic. Nếu process dùng SIGKILL hoặc PID 1 không chuyển SIGTERM đúng cách, mọi thông số trong Spring Boot sẽ không còn tác dụng.
+**Never copy `terminationGracePeriodSeconds=50` as a universal threshold.** Compute it from workload, shutdown phases, `preStop`, pool cleanup, proxy propagation, and peak-traffic performance. If the runtime uses SIGKILL or PID 1 fails to forward SIGTERM, all Spring Boot shutdown settings become useless.
 
-## 14. Readiness, endpoint propagation và preStop
+## 14. Readiness, Endpoint Propagation, and `preStop`
 
-Trong Kubernetes, readiness probe quyết định Pod có được coi là sẵn sàng nhận traffic qua Service hay không. Khi bắt đầu shutdown, ứng dụng/Pod cần được rút khỏi nhóm endpoint phục vụ request mới, nhưng quá trình lan truyền quyết định đến kube-proxy, ingress, gateway hoặc external load balancer **không tức thời tuyệt đối**.
+In Kubernetes, the readiness probe decides whether a Pod is eligible to receive Service traffic. Once shutdown starts, the Pod must be removed from the active endpoint pool, yet propagating that decision to kube-proxy, ingress, gateways, or external load balancers is **not strictly instantaneous**.
 
-Spring Boot Actuator có hệ thống ApplicationAvailability với trạng thái readiness/liveness và health groups cho probes. Tùy phiên bản/cấu hình, endpoint có thể được expose ở management port riêng hoặc thêm path trên **main application port**.
+Spring Boot Actuator provides `ApplicationAvailability` with readiness/liveness states and probe health groups. Depending on version/config, endpoints can live on a separate management port or additional paths on the **main application port**.
 
-Ví dụ application.yml dành cho ứng dụng có Spring Boot Actuator và tính năng probes tương thích:
+Example `application.yml` for an app with compatible Spring Boot Actuator probes:
 
 ~~~yaml
 management:
@@ -517,45 +517,45 @@ management:
         add-additional-paths: true
 ~~~
 
-Với các phiên bản hỗ trợ add-additional-paths, Actuator có thể cung cấp các additional paths như /livez và /readyz ở **main server port**. Phải xác minh URL, security và Actuator version thực tế, không suy từ YAML rằng mọi bản Boot sẽ có cùng paths hoặc tự mở chúng.
+In versions supporting `add-additional-paths`, Actuator can expose additional paths such as `/livez` and `/readyz` on the **main server port**. Verify actual URLs, security, and Actuator version rather than assuming YAML automatically enables identical paths across all Boot versions.
 
-### Vì sao nên probe cổng chính?
+### Why Probe the Main Port?
 
-Nếu management server chạy trên một port khác và có connection pool riêng, management readiness có thể trả 200 trong khi **main Tomcat Connector không nhận request**. Nếu có thể, hãy kiểm tra readiness trực tiếp qua main server port hoặc thêm additional paths được framework hỗ trợ.
+If the management server runs on a separate port with its own connection pool, management readiness can return 200 even while the **main Tomcat Connector fails to accept requests**. Whenever possible, probe readiness on the main server port or enable framework-supported additional paths.
 
-### Readiness không tự giải quyết propagation race
+### Readiness Alone Does Not Solve Propagation Races
 
-Một chiến lược điều phối có thể gồm:
+A coordination strategy may include:
 
-1. Đánh dấu instance không nhận traffic mới trước khi gửi SIGTERM nếu hệ thống điều phối cho phép.
-2. Đợi tín hiệu rút endpoint lan truyền trong giới hạn đã đo được, không bằng sleep tùy tiện.
-3. Gửi SIGTERM để Spring bắt đầu graceful HTTP drain.
-4. Cho các request đang xử lý cơ hội hoàn tất trong ngân sách.
-5. Đóng resources, hoàn tất shutdown và theo dõi connections/errors sau rollout.
+1. Marking the instance not ready before sending SIGTERM if the orchestrator permits.
+2. Waiting for endpoint removal propagation within measured bounds rather than arbitrary sleeps.
+3. Sending SIGTERM so Spring initiates graceful HTTP drain.
+4. Allowing active requests to complete within budget.
+5. Closing resources, finishing shutdown, and monitoring connections/errors after rollout.
 
-Một preStop sleep đôi khi được dùng để giảm lỗi khi endpoint removal và load balancer cập nhật chậm, nhưng **thời gian preStop đã ăn vào grace period** và không bảo đảm mọi cache/route đã hết request. Nếu có shutdown API riêng để đánh dấu readiness false, phải bảo mật endpoint đó, tránh cho user bên ngoài gây từ chối dịch vụ. Kubernetes còn có cơ chế quản lý terminating endpoints; hành vi cụ thể của Service/LB phụ thuộc phiên bản và triển khai.
+A `preStop` sleep is sometimes used to cut errors when endpoint removal and LB updates lag, yet **`preStop` time eats into the grace period** and does not guarantee every cache/route drained. If exposing a dedicated shutdown API to flip readiness false, secure it strictly so external users cannot trigger denial of service. Kubernetes also manages terminating endpoints; exact Service/LB behavior depends on versions and implementation.
 
-## 15. Ví dụ tính shutdown budget cho Kubernetes
+## 15. Example Shutdown Budget Calculation for Kubernetes
 
-Giả sử khi đo dưới tải thật có:
+Suppose measurements under real load show:
 
-| Thành phần | Ước lượng worst-case đã kiểm thử |
+| Component | Tested Worst-Case Estimate |
 |---|---:|
-| preStop và routing propagation buffer | 6 giây |
-| HTTP request drain | 18 giây |
-| Background job handoff / lifecycle khác | 8 giây |
-| Cleanup database/client/log buffers | 4 giây |
-| Safety margin | 8 giây |
+| `preStop` and routing propagation buffer | 6 seconds |
+| HTTP request drain | 18 seconds |
+| Background job handoff / other lifecycle | 8 seconds |
+| Database/client/log buffer cleanup | 4 seconds |
+| Safety margin | 8 seconds |
 
-Tổng khoảng dự phòng:
+Total buffer:
 
 ~~~text
-6 + 18 + 8 + 4 + 8 = 44 giây
+6 + 18 + 8 + 4 + 8 = 44 seconds
 ~~~
 
-Nếu các bước có thể chồng lấp an toàn, tổng thực tế có thể nhỏ hơn; nếu Spring có thêm shutdown phases hoặc timeout bất thường, tổng có thể lớn hơn. Đặt ví dụ terminationGracePeriodSeconds=50 chỉ hợp lý khi **các giả định đã được kiểm tra**. Không chọn 50 chỉ vì property Spring là 30s.
+If steps safely overlap, real duration can be shorter; if Spring has additional shutdown phases or anomalous timeouts, it can be longer. Setting `terminationGracePeriodSeconds=50` makes sense only when **assumptions have been verified**. Do not pick 50 simply because a Spring property says 30s.
 
-Một kịch bản cấu hình tương ứng:
+Matching configuration:
 
 ~~~yaml
 server:
@@ -572,13 +572,13 @@ spec:
   terminationGracePeriodSeconds: 50
 ~~~
 
-Timeout per phase 25s **không giới hạn toàn bộ quá trình là 25 giây**, còn termination grace 50s là giới hạn bên ngoài. Nên quan sát actual shutdown duration và xác minh không vượt deadline ngay cả khi request p99 hoặc downstream latency tăng lúc node rời cụm.
+`timeout-per-shutdown-phase: 25s` **does not cap the whole process at 25 seconds**, while termination grace 50s is the hard outer ceiling. Observe actual shutdown durations and confirm they stay inside the deadline even during p99 requests or downstream latency spikes while nodes leave the cluster.
 
-## 16. Docker: tín hiệu có tới JVM không?
+## 16. Docker: Does the Signal Reach the JVM?
 
-Docker thường gửi tín hiệu dừng đến **PID 1 trong container** trước khi tiến trình bị kill nếu hết thời gian chờ. Nếu script entrypoint chạy Java như một child process mà không forward tín hiệu, JVM có thể **không nhận SIGTERM**.
+Docker normally sends the stop signal to **PID 1 inside the container** before killing the process on timeout. If an entrypoint script spawns Java as a child process without forwarding signals, the JVM may **never receive SIGTERM**.
 
-Ví dụ shell entrypoint phù hợp hơn:
+A cleaner shell entrypoint example:
 
 ~~~sh
 #!/bin/sh
@@ -586,26 +586,26 @@ set -eu
 exec java -jar /app/orders-api.jar
 ~~~
 
-Từ khóa exec thay thế process shell bằng Java, giúp Java trở thành PID 1 của container trong mô hình đơn giản. Nếu cần init để reap child processes hoặc nhiều processes, phải chọn init/supervisor biết chuyển tín hiệu và quản lý lifecycle. Không nghĩ rằng docker stop luôn kích hoạt Spring shutdown hooks bất kể entrypoint.
+`exec` replaces the shell process with Java, making Java PID 1 in a simple setup. If an init process is required to reap children or manage multiple processes, choose an init/supervisor that forwards signals and manages lifecycles cleanly. Never assume `docker stop` always invokes Spring shutdown hooks regardless of entrypoint.
 
-### Kiểm tra trên môi trường cho phép
+### Testing in Authorized Environments
 
 ~~~bash
-# Với container thử nghiệm:
+# On a test container:
 docker stop --time 50 orders-api
 
-# Xem log và exit status sau khi dừng.
+# Inspect logs and exit status after stopping.
 docker logs --tail 200 orders-api
 docker inspect orders-api --format '{{.State.ExitCode}}'
 ~~~
 
-Đây là lệnh dừng thật một container; **chỉ thực hiện trên container test hoặc theo runbook đã phê duyệt**, không áp dụng tùy tiện vào production. Docker stop timeout và Kubernetes terminationGracePeriodSeconds là hai cơ chế ở các lớp khác nhau, không nên cho rằng cấu hình một nơi tự thay cấu hình nơi kia.
+This command actually stops a container; **run it only on test containers or per approved runbooks**, never arbitrarily on production. Docker stop timeout and Kubernetes `terminationGracePeriodSeconds` operate at different layers; do not assume setting one covers the other.
 
-## 17. systemd: TimeoutStopSec và trạng thái service
+## 17. systemd: `TimeoutStopSec` and Service State
 
-Trên VM/Linux, Spring Boot executable JAR có thể được quản lý bởi systemd. systemd có thời hạn cho việc stop service, **độc lập với Spring Boot**.
+On Linux VMs, Spring Boot executable JARs may be managed by systemd. systemd enforces a service stop deadline **independently of Spring Boot**.
 
-Ví dụ unit file:
+Example unit file:
 
 ~~~ini
 [Unit]
@@ -627,9 +627,9 @@ Restart=on-failure
 WantedBy=multi-user.target
 ~~~
 
-Đây là ví dụ giáo dục, chưa có security hardening, environment/secrets, resource quotas, logging và service dependencies đầy đủ. TimeoutStopSec=60s cho service cơ hội dừng trong một khoảng, sau hạn systemd có thể gửi tín hiệu mạnh hơn theo cấu hình KillMode/FinalKillSignal. **Đừng để systemd stop timeout thấp hơn worst-case drain và cleanup** nếu cần cho requests hoàn tất.
+This is an educational example, omitting security hardening, environment/secrets, resource quotas, logging, and full service dependencies. `TimeoutStopSec=60s` gives the service a stop window before systemd escalates signals per `KillMode`/`FinalKillSignal`. **Never set systemd stop timeout below worst-case drain and cleanup** if active requests must finish.
 
-### Kiểm tra đúng unit trước khi thử dừng
+### Inspecting the Exact Unit Before Stopping
 
 ~~~bash
 systemctl status orders-api.service
@@ -637,17 +637,17 @@ journalctl -u orders-api.service --since "2026-11-28 10:00:00" --no-pager
 systemctl show orders-api.service -p TimeoutStopUSec -p KillSignal
 ~~~
 
-Đây là các lệnh quan sát. Chỉ dừng khi trong môi trường test hoặc quy trình bảo trì cho phép:
+These are read-only inspection commands. Only stop in test environments or authorized maintenance windows:
 
 ~~~bash
 sudo systemctl stop orders-api.service
 ~~~
 
-Nếu node còn trong upstream pool của reverse proxy khi service bắt đầu stop, cần phối hợp **deregister/traffic drain** trước. systemd không tự báo cho mọi load balancer hoặc session router. Một application chạy cùng VM với proxy cũng cần hiểu connection reuse và xử lý upstream failures.
+If the node remains in a reverse proxy's upstream pool when the service stops, coordinate **deregistration/traffic draining** beforehand. systemd does not automatically notify every load balancer or session router. An app co-located with a proxy on the same VM must also account for connection reuse and upstream failure handling.
 
-## 18. Multi-node rolling update và load balancer
+## 18. Multi-Node Rolling Updates and Load Balancers
 
-Trong cụm nhiều replicas, một node có thể được drain trong khi những node khác tiếp tục phục vụ, **nếu capacity và routing đã sẵn sàng**.
+In a multi-replica cluster, one node can drain while healthy nodes continue serving, **provided capacity and routing are ready**.
 
 ~~~mermaid
 sequenceDiagram
@@ -664,34 +664,34 @@ sequenceDiagram
     D->>LB: Rollout continues
 ~~~
 
-Không được suy từ maxUnavailable: 0 rằng **không bao giờ có 502/503**. Một node có thể rời pool muộn, workload có thể vượt capacity những node còn lại, hoặc network/proxy connection pools vẫn giữ upstream cũ. Cần đo HTTP error budget và phân phối lưu lượng trước, trong và sau rollout.
+Never conclude from `maxUnavailable: 0` that **502/503 errors can never occur**. A node may leave the pool late, traffic may exceed remaining nodes' capacity, or network/proxy connection pools may retain old upstream sockets. Measure the HTTP error budget and traffic distribution before, during, and after rollout.
 
-### Session state và websocket sessions
+### Session State and WebSocket Sessions
 
-Nếu HttpSession chỉ lưu trên heap của một Tomcat instance, client chuyển node có thể mất session. Graceful shutdown **không tự đồng bộ HttpSession**. Cân nhắc external session store, replication theo kiến trúc, stateless authentication hoặc application-level recovery. WebSocket sessions không thể dịch nguyên TCP socket sang node mới; client cần reconnect, lấy lại state/offset và có backoff.
+If `HttpSession` lives solely in one Tomcat instance's heap, clients moving nodes lose sessions. Graceful shutdown **does not synchronize `HttpSession`**. Consider an external session store, architectural replication, stateless auth, or app-level recovery. WebSocket sessions cannot move raw TCP sockets to a new node; clients must reconnect, fetch state/offsets, and apply backoff.
 
-### Proxy retries có thể tạo thao tác trùng
+### Proxy Retries Can Duplicate Operations
 
-Khi upstream cũ bị rút, proxy đôi khi retry ở instance mới. Với GET idempotent có thể phù hợp; với POST tạo đơn/thanh toán có side effects, retry khi không biết bản cũ đã commit hay chưa có thể gây duplicate. Thử các trường hợp network disconnect giữa commit và response; dùng idempotency key hoặc workflow status phù hợp, không coi retry tự động là một phần an toàn mặc định của graceful.
+When an old upstream drops, proxies sometimes retry against a new instance. For idempotent GETs this can help; for POSTs creating orders/payments with side effects, retrying without knowing whether the old attempt committed can duplicate transactions. Test disconnects between commit and response; enforce idempotency keys or workflow status checks rather than assuming automatic retries are safe under graceful shutdown.
 
-## 19. Readiness, liveness và startup không thay thế nhau
+## 19. Readiness, Liveness, and Startup Do Not Replace Each Other
 
-| Probe | Câu hỏi | Trong khi drain |
+| Probe | Question | During Drain |
 |---|---|---|
-| Readiness | Node có nên nhận traffic mới? | Nên chuyển không sẵn sàng hoặc rút khỏi tuyến |
-| Liveness | Process đã hỏng đến mức cần restart? | Không nên cố tình fail để drain |
-| Startup | Ứng dụng đã khởi động xong để áp dụng các probes khác? | Không phải công cụ shutdown |
-| Application-level smoke test | Đường nghiệp vụ có làm việc đúng? | Có thể dùng để xác minh sau rollout |
+| Readiness | Should this node receive new traffic? | Should turn not-ready or leave routing |
+| Liveness | Is the process broken enough to require restart? | Never deliberately fail liveness just to drain |
+| Startup | Has the app finished booting so other probes can start? | Not a shutdown tool |
+| Application-level smoke test | Does the business path function properly? | Useful to verify post-rollout |
 
-Nếu readiness bị gắn với mọi downstream dependency và một database ngắn hạn lỗi trên tất cả Pods, hạ tầng có thể rút toàn bộ endpoints. Hãy quyết định những dependency nào là điều kiện bắt buộc để phục vụ traffic, và không đặt network-dependent checks vào liveness một cách thiếu kiểm soát.
+If readiness couples to every downstream dependency and a shared DB glitches across all Pods, infrastructure may pull every endpoint out of rotation. Decide which dependencies are mandatory to serve traffic, and never put network-dependent checks inside liveness without strict controls.
 
-Spring Boot có ApplicationAvailability với các trạng thái như ReadinessState.ACCEPTING_TRAFFIC và REFUSING_TRAFFIC, có thể được xuất qua Actuator readiness health group. Một quy trình chủ động drain có thể chuyển state trước khi ngừng server **nếu ứng dụng và orchestrator hỗ trợ**, nhưng phải kiểm soát ai được phép kích hoạt, mốc SIGTERM và HTTP probe path còn hoạt động.
+Spring Boot provides `ApplicationAvailability` with states such as `ReadinessState.ACCEPTING_TRAFFIC` and `REFUSING_TRAFFIC`, exposable via the Actuator readiness health group. An active drain workflow can flip state before stopping the server **if the app and orchestrator support it**, while restricting who can trigger it, SIGTERM timing, and keeping HTTP probe paths alive.
 
-**Không tạo một API công khai cho phép user tùy ý đặt readiness=false.** Nếu cần quản trị, phải có authentication/authorization, audit và hạn chế network; tránh biến endpoint drain thành cơ chế từ chối dịch vụ.
+**Never expose a public API allowing users to toggle `readiness=false`.** If admin-triggered draining is needed, require authentication/authorization, auditing, and network restrictions; avoid turning a drain endpoint into a denial-of-service vector.
 
-## 20. Log và metrics cần có khi dừng
+## 20. Logs and Metrics Needed During Shutdown
 
-Nên quan sát một chuỗi mốc nhất quán:
+Record a consistent sequence of milestones:
 
 ~~~text
 shutdown.requested_at
@@ -707,9 +707,9 @@ beans.cleanup_completed_at
 process.exited_at
 ~~~
 
-Đây là **tên sự kiện/metric gợi ý tự instrument**, không phải bộ metric mặc định mà mọi Spring Boot/Tomcat version tự phát. Khi Pod thoát, chỉ số cục bộ có thể mất; cần central logging/metrics để phân tích sau sự cố. Không ghi access token, JSESSIONID hoặc dữ liệu nhạy cảm vào lifecycle logs.
+These are **suggested custom instrumentation event/metric names**, not default metrics emitted out of the box by every Spring Boot/Tomcat version. Once a Pod exits, local metrics can vanish; use centralized logging/metrics for post-incident analysis. Never log access tokens, `JSESSIONID`, or sensitive data in lifecycle logs.
 
-Ví dụ log minh họa:
+Illustrative log sample:
 
 ~~~text
 2026-11-28T10:00:00Z INFO shutdown state=STARTING node=orders-2
@@ -719,11 +719,11 @@ Ví dụ log minh họa:
 2026-11-28T10:00:25Z INFO shutdown state=COMPLETE elapsedMs=25000
 ~~~
 
-Những dòng trên không phải output nguyên văn của framework. Đặt trên cùng timeline: p95/p99 latency, 502/503, upstream connection failures, Tomcat busy/current threads, active jobs, WebSocket reconnects, JVM CPU/GC, Pod reason/exit status, readiness transition và thời điểm endpoint removal. Một log COMPLETE **không thể xuất hiện sau SIGKILL**, nên đừng dùng việc không thấy nó làm bằng chứng Spring callback chưa từng chạy.
+These lines are not verbatim framework output. Place on one timeline: p95/p99 latency, 502/503s, upstream connection failures, Tomcat busy/current threads, active jobs, WebSocket reconnects, JVM CPU/GC, Pod reason/exit status, readiness transitions, and endpoint removal timestamps. A `COMPLETE` log **cannot appear after SIGKILL**, so never cite its absence as proof Spring callbacks never started.
 
-## 21. Thử graceful shutdown bằng một request chậm
+## 21. Testing Graceful Shutdown with a Slow Request
 
-Trong staging, tạo endpoint test phản hồi sau khoảng thời gian cố định. **Không deploy endpoint ngủ trên worker thread vào production mà thiếu bảo vệ**.
+In staging, create a test endpoint responding after a fixed delay. **Never deploy an endpoint sleeping on worker threads into production without protection.**
 
 ~~~java
 import org.springframework.context.annotation.Profile;
@@ -735,13 +735,13 @@ import org.springframework.web.bind.annotation.RestController;
 public class ShutdownTestController {
     @GetMapping("/test/slow")
     public String slow() throws InterruptedException {
-        Thread.sleep(8_000L); // Chỉ sử dụng trong test.
+        Thread.sleep(8_000L); // Test use only.
         return "completed";
     }
 }
 ~~~
 
-Với Spring Boot profile shutdown-test và:
+With Spring Boot profile `shutdown-test` and:
 
 ~~~yaml
 server:
@@ -751,19 +751,19 @@ spring:
     timeout-per-shutdown-phase: 20s
 ~~~
 
-Thí nghiệm cần:
+The experiment must:
 
-1. Khởi động đúng process Java trên staging.
-2. Gửi GET /test/slow và **xác nhận request đã vào controller** bằng log/metric/barrier.
-3. Gửi SIGTERM đúng Java PID khi request chưa hoàn tất.
-4. Đo HTTP response/body, client error và thời gian process exit.
-5. Thử request mới trong cửa sổ drain, ghi HTTP status hoặc network error thực.
-6. Thử với HTTP/1.1 keep-alive, HTTP/2 và proxy phù hợp môi trường.
+1. Start the exact Java process in staging.
+2. Send `GET /test/slow` and **confirm the request entered the controller** via log/metric/barrier.
+3. Send SIGTERM to the exact Java PID while the request is still running.
+4. Measure HTTP response/body, client errors, and process exit duration.
+5. Send a new request during the drain window and record the actual HTTP status or network error.
+6. Test with HTTP/1.1 keep-alive, HTTP/2, and environment-appropriate proxies.
 
-Mô hình shell test:
+Shell test sketch:
 
 ~~~bash
-# Chỉ chạy trên staging với đúng Java process thử nghiệm.
+# Run only on staging against the exact test Java process.
 curl --silent --show-error \
   --max-time 20 \
   --output /tmp/slow-result.txt \
@@ -771,60 +771,60 @@ curl --silent --show-error \
   http://127.0.0.1:8080/test/slow &
 client_pid=$!
 
-# Đồng bộ trước: biết request đã bắt đầu ở server.
-# JAVA_TEST_PID phải được test harness xác nhận, không tự đoán PID.
+# Synchronize first: verify the request actually started on the server.
+# JAVA_TEST_PID must be verified by the test harness, never guessed.
 kill -TERM "$JAVA_TEST_PID"
 wait "$client_pid"
 ~~~
 
-Đây là **phác thảo**, không phải script hoàn chỉnh để copy vào production. Nếu SIGTERM được gửi trước khi request thật sự vào Tomcat, test không chứng minh graceful đã xử lý in-flight request. Nên viết test harness có synchronization, log marker hoặc barrier.
+This is an **outline**, not a production-ready copy-paste script. If SIGTERM fires before the request actually enters Tomcat, the test proves nothing about draining in-flight requests. Build a test harness with synchronization, log markers, or a barrier.
 
-### Thử request lâu hơn grace period
+### Testing a Request Longer Than the Grace Period
 
-Thay thời gian xử lý bằng 60 giây khi phase timeout chỉ 20 giây. Quan sát khi hết hạn: request kết thúc thành công, timeout hay bị cắt; transaction hoặc side effect đã commit chưa; process có thoát trong budget bên ngoài không. Bài test happy path 8 giây không đủ chứng minh long-running requests an toàn.
+Change the delay to 60 seconds when phase timeout is only 20 seconds. Observe what happens at expiration: does the request succeed, time out, or get severed; did the transaction or side effect commit; did the process exit inside the external budget? An 8-second happy-path test does not prove long-running requests are safe.
 
-## 22. Ma trận kiểm thử trên Kubernetes
+## 22. Kubernetes Testing Matrix
 
-| Test | Tình huống | Điều kiện kiểm tra |
+| Test | Scenario | Verification Criteria |
 |---|---|---|
-| Rolling update | Thay image khi có traffic | Duy trì SLO, replicas còn lại đủ capacity |
-| Scale down | Giảm replicas | In-flight requests có cơ hội hoàn tất và process exit đúng hạn |
-| Slow HTTP | Request dài đang chạy | Deadline, HTTP status và dữ liệu đúng |
-| SSE/long polling | Có streams đang mở | Disconnect/reconnect đúng policy |
-| WebSocket | Có sessions trước termination | Reconnect với backoff, không mất state không thể khôi phục |
-| Background job | Consumer xử lý message | Commit/ack hoặc handoff đúng semantics |
-| Downstream timeout | DB/API giả lập chậm | Shutdown không chờ vô hạn |
-| SIGKILL/OOM test | Process bị ngắt không có callback | Recovery/idempotency hoạt động |
-| Load balancer lag | Gửi traffic khi Pod rút | Upstream route mới đúng, retries không khuếch đại |
-| Multi-phase shutdown | Nhiều SmartLifecycle beans | Tổng thời gian nằm trong external grace |
+| Rolling update | Image swap under traffic | SLO holds; remaining replicas have enough capacity |
+| Scale down | Replica reduction | In-flight requests can finish and process exits on time |
+| Slow HTTP | Long request active | Deadline, HTTP status, and data correctness |
+| SSE/long polling | Open streams | Disconnect/reconnect follows policy |
+| WebSocket | Active sessions before termination | Reconnect with backoff, no unrecoverable state loss |
+| Background job | Consumer processing message | Commit/ack or handoff follows semantics |
+| Downstream timeout | Simulated slow DB/API | Shutdown does not hang forever |
+| SIGKILL/OOM test | Process killed with no callbacks | Recovery/idempotency succeeds |
+| Load balancer lag | Traffic sent while Pod drains | Upstream routes cleanly, retries do not amplify |
+| Multi-phase shutdown | Multiple `SmartLifecycle` beans | Total duration fits within external grace |
 
-Không chỉ xem Deployment rollout success mà kết luận không có gián đoạn. Cần đo **5xx, request IDs, duplicate/lost operations, active jobs, drain duration và thời điểm endpoint removal**.
+Do not look solely at `Deployment rollout success` and conclude zero disruption. Measure **5xx, request IDs, duplicate/lost operations, active jobs, drain duration, and endpoint removal timestamps**.
 
-### Đo request mới sau readiness false
+### Measuring New Requests Arriving After Readiness False
 
-Trong cửa sổ chuyển tiếp, ingress/proxy có thể tiếp tục dùng TCP connection cũ hoặc routing cache. Theo dõi số **requests mới được nhận sau mốc REFUSING_TRAFFIC** trên đúng Pod. Nếu không giảm về mức kỳ vọng sau propagation interval, kiểm tra stale upstream connections/EndpointSlice/LB thay vì chỉ tăng thời hạn Spring.
+During the transition window, ingress/proxies may still reuse old TCP connections or stale routing caches. Track **new requests received after `REFUSING_TRAFFIC`** on that exact Pod. If traffic does not drop as expected after the propagation interval, inspect stale upstream connections/EndpointSlice/LB rather than merely raising Spring timeouts.
 
-## 23. Bảng chẩn đoán lỗi shutdown
+## 23. Shutdown Failure Troubleshooting Matrix
 
-| Quan sát | Giả thuyết chính | Xác minh |
+| Observation | Primary Hypothesis | Verification |
 |---|---|---|
-| JVM thoát gần như ngay | Graceful chưa bật/không được hỗ trợ hoặc signal không đi qua Spring | Boot version, server.shutdown, exit logs |
-| In-flight request bị cắt sớm | Proxy/client timeout, dependency đóng sớm, JVM bị kill | Trace cả client/proxy/Tomcat |
-| Pod bị kill trước khi cleanup xong | preStop dài, nhiều phases, external grace ngắn | terminationGracePeriodSeconds và timeline |
-| Readiness 200 nhưng main port không nhận request | Management port khác application port | Probe trên main server port |
-| Readiness false nhưng request vẫn tới | Endpoint propagation/connection reuse | Ingress routing, TCP connections |
-| 502/503 tăng khi scale down | Capacity còn lại thiếu hoặc retry sai | CPU, p99, maxSurge/maxUnavailable |
-| Process giữ mãi WebSocket/SSE | Long-lived resources chưa đóng | Session metrics, close/reconnect code |
-| Background workers giữ JVM | Thread/executor không dừng, callback không gọi | SmartLifecycle, thread dump, queue metrics |
-| Job lặp sau restart | Ack sớm, retry không idempotent | Message semantics và business IDs |
-| OOMKilled không có log shutdown | Kernel SIGKILL, hooks không chạy | Pod reason, memory.events |
-| Tăng timeout-per-phase vẫn bị kill | Tổng shutdown vượt thời hạn ngoài | systemd/Kubernetes budget |
+| JVM exits almost immediately | Graceful disabled/unsupported or signal bypassed Spring | Boot version, `server.shutdown`, exit logs |
+| In-flight requests severed early | Proxy/client timeout, dependency closed early, JVM killed | Trace client, proxy, and Tomcat together |
+| Pod killed before cleanup finishes | Long `preStop`, multiple phases, short external grace | `terminationGracePeriodSeconds` and timeline |
+| Readiness 200 yet main port rejects traffic | Separate management port differs from app port | Probe the main server port |
+| Readiness false yet requests keep arriving | Endpoint propagation/connection reuse | Ingress routing, TCP connections |
+| 502/503 rises during scale-down | Insufficient remaining capacity or bad retries | CPU, p99, `maxSurge`/`maxUnavailable` |
+| Process hangs holding WebSockets/SSE | Long-lived resources never closed | Session metrics, close/reconnect code |
+| Background workers keep JVM alive | Threads/executors not stopped, callback skipped | `SmartLifecycle`, thread dump, queue metrics |
+| Jobs duplicate after restart | Early ack, non-idempotent retries | Message semantics and business IDs |
+| OOMKilled with no shutdown logs | Kernel SIGKILL; hooks never ran | Pod reason, `memory.events` |
+| Raising `timeout-per-phase` still ends in kill | Total shutdown exceeds outer deadline | systemd/Kubernetes budget |
 
-Lỗi upstream prematurely closed connection tại proxy không tự chứng minh Tomcat bỏ qua graceful. Phải xác định **lớp cắt kết nối trước tiên** và kiểm tra mọi timeouts theo cùng timeline.
+An `upstream prematurely closed connection` error at the proxy does not prove Tomcat ignored graceful shutdown. Identify **which layer severed the connection first** and correlate all timeouts on one timeline.
 
-## 24. Tình huống A: request thanh toán bị ngắt trong rollout
+## 24. Scenario A: Payment Request Interrupted During Rollout
 
-**Bối cảnh:** Một POST /payments dùng 12 giây gọi dịch vụ bên thứ ba. Trong rolling update, client nhận 502 sau 5 giây và retry; có thể xuất hiện giao dịch trùng.
+**Context:** A `POST /payments` takes 12 seconds calling a third-party provider. During a rolling update, the client gets 502 after 5 seconds and retries; duplicate transactions appear.
 
 ~~~text
 Proxy timeout               5s
@@ -833,106 +833,106 @@ Spring shutdown phase       30s
 Kubernetes grace period     45s
 ~~~
 
-**Phân tích:** Dù Tomcat cho request đang chạy thêm 30 giây, **client/proxy có thể cắt ở 5 giây**. Retry có thể đến sau khi downstream đã commit; graceful shutdown không bảo đảm exactly-once.
+**Analysis:** Even though Tomcat gives the active request 30 seconds, **the client/proxy cuts off at 5 seconds**. The retry can arrive after downstream committed; graceful shutdown does not guarantee exactly-once.
 
-Hướng xử lý: dùng idempotency key và API tra trạng thái giao dịch; đo timeout của proxy/client/downstream; giữ resources sống tới khi request hoàn tất; thử tình huống SIGTERM sau commit nhưng trước response. Với nghiệp vụ lâu, cân nhắc trả accepted/job ID và xử lý bằng durable worker thay vì chờ HTTP tới 12 giây trong mọi trường hợp.
+Remediation: use idempotency keys and a transaction status lookup API; align proxy/client/downstream timeouts; keep resources alive until completion; test SIGTERM after commit but before response. For long business work, return accepted/job ID and process via durable workers rather than holding HTTP open for 12 seconds everywhere.
 
-## 25. Tình huống B: preStop ăn hết shutdown budget
+## 25. Scenario B: `preStop` Consumes the Entire Shutdown Budget
 
-**Bối cảnh:** Pod có terminationGracePeriodSeconds=30, preStop shell sleep 25 giây, Boot graceful phase 30 giây. Trong giờ cao điểm, Kubernetes kill JVM khi một số requests chưa hoàn thành.
+**Context:** A Pod has `terminationGracePeriodSeconds=30`, a `preStop` shell `sleep 25`, and a 30-second Boot graceful phase. During peak hours, Kubernetes kills the JVM while requests are still unfinished.
 
-**Nguyên nhân:** Khoảng thời gian preStop **nằm trong termination grace period**, không được cộng thêm bên ngoài. Khi SIGTERM tới sau 25 giây, chỉ còn rất ít thời gian cho HTTP drain, lifecycle cleanup và process exit.
+**Root Cause:** `preStop` duration **counts inside the termination grace period**, not added on top of it. When SIGTERM arrives at 25 seconds, very little time remains for HTTP draining, lifecycle cleanup, and process exit.
 
-Hướng xử lý:
+Remediation:
 
-1. Đo propagation lag thực của LB/ingress, không đặt sleep theo cảm tính.
-2. Tính worst-case drain và các SmartLifecycle phases.
-3. Giảm preStop khi có thể, cải thiện readiness/endpoint routing và mở rộng external grace period có căn cứ.
-4. Kiểm tra SIGTERM tới đúng JVM (PID 1/entrypoint).
-5. Test lại trong điều kiện request p99 và peak concurrency, không chỉ lúc idle.
+1. Measure actual LB/ingress propagation lag instead of guessing a sleep duration.
+2. Calculate worst-case drain plus all `SmartLifecycle` phases.
+3. Shorten `preStop` where possible, improve readiness/endpoint routing, and justify raising the external grace period.
+4. Confirm SIGTERM reaches the JVM (PID 1/entrypoint).
+5. Retest under p99 latency and peak concurrency, not idle load.
 
-Không thay preStop sleep thành 0 và tuyên bố đã sửa nếu load balancer còn route requests tới node rời cụm quá lâu; cả **routing lag và shutdown duration** đều phải được giải quyết.
+Do not set `preStop` sleep to 0 and declare victory if load balancers keep routing to departing nodes too long; address both **routing lag and shutdown duration**.
 
-## 26. Tình huống C: WebSocket giữ kết nối suốt nhiều giờ
+## 26. Scenario C: WebSockets Held Open for Hours
 
-**Bối cảnh:** Ứng dụng chat chạy Spring Boot với embedded Tomcat. Mỗi node giữ vài nghìn WebSocket sessions. Khi scale down một Pod, một phần người dùng mất liên lạc và gửi lại tin nhắn đã phát trước đó.
+**Context:** A chat application runs Spring Boot with embedded Tomcat. Each node holds thousands of WebSocket sessions. When scaling down a Pod, some users lose connectivity and resend previously sent messages.
 
-**Những giả thuyết cần kiểm tra:**
+**Hypotheses to Verify:**
 
-- WebSocket có vòng đời dài hơn một HTTP request; drain của Connector không tự giải quyết mọi session dài hạn.
-- Ứng dụng không gửi thông điệp hướng dẫn reconnect hoặc close frame có chủ đích.
-- Client reconnect đồng loạt, không có backoff/jitter.
-- Tin nhắn/chỉ số thứ tự chỉ tồn tại trong heap của node cũ.
-- Session affinity khiến client phụ thuộc một node, nhưng deployment không có shared recovery state.
+- WebSockets outlive HTTP requests; Connector draining does not handle all long-lived sessions automatically.
+- The app sends neither reconnect hints nor intentional close frames.
+- Clients reconnect simultaneously with no backoff/jitter.
+- Messages/sequence numbers existed only in the old node's heap.
+- Session affinity bound clients to one node without shared recovery state.
 
-**Hướng xử lý:**
+**Remediation:**
 
-1. Đo active WebSocket sessions và số sessions đóng/mở theo thời gian.
-2. Thêm trạng thái node draining để không tiếp nhận session mới.
-3. Trước deadline, gửi thông điệp ở tầng ứng dụng hoặc WebSocket close theo chính sách để client reconnect.
-4. Đặt exponential backoff và jitter ở client, hạn chế reconnect storm.
-5. Giữ state/tin nhắn/offset ở storage hoặc event log có thể truy cập từ node mới.
-6. Nếu cần exactly-once-like trải nghiệm, dùng message IDs/deduplication và xác nhận tại tầng nghiệp vụ.
-7. Kiểm tra rolling update nhiều Pods mà vẫn giữ p99 và CPU/TLS headroom.
+1. Monitor active WebSocket sessions and open/close rates over time.
+2. Track draining state so new sessions are refused.
+3. Before the deadline, emit app-level notices or policy-driven WebSocket close frames prompting clients to reconnect.
+4. Implement exponential backoff and jitter on clients to prevent reconnect storms.
+5. Keep state/messages/offsets in storage or event logs reachable from new nodes.
+6. If an exactly-once-like experience is needed, enforce message IDs/deduplication and business-layer acks.
+7. Test multi-Pod rolling updates while maintaining p99 and CPU/TLS headroom.
 
-Không tăng terminationGracePeriodSeconds lên vài giờ chỉ để chờ mọi WebSocket tự đóng; không có hạn cuối sẽ làm rollout, scale down và quản lý lỗi rất khó dự đoán.
+Never inflate `terminationGracePeriodSeconds` to hours hoping WebSockets close naturally; unbounded exits make rollouts, scale-ins, and failure handling unpredictable.
 
-## 27. Tình huống D: consumer tiếp tục nhận message khi web server đã dừng
+## 27. Scenario D: Consumers Keep Pulling Messages After the Web Server Stops
 
-**Bối cảnh:** Service vừa có REST API vừa tiêu thụ Kafka messages. Khi scale down, HTTP đã drain, nhưng Kafka consumer vẫn đang poll, nhận thêm work và một số jobs bị hủy khi Pod đến hạn kill.
+**Context:** A service serves a REST API and consumes Kafka messages. On scale-down, HTTP drains cleanly, yet the Kafka consumer keeps polling, picks up new work, and has jobs killed mid-flight when the Pod hits its deadline.
 
-**Phân tích:** server.shutdown=graceful chủ yếu điều phối **web-server request lifecycle**. Consumer, scheduler hoặc Executor thuộc ứng dụng còn cần chính sách dừng, offset/ack, handoff và checkpoint riêng.
+**Analysis:** `server.shutdown=graceful` primarily coordinates the **web-server request lifecycle**. Application consumers, schedulers, and Executors still need dedicated pause/stop, offset/ack, handoff, and checkpoint policies.
 
-**Hướng xử lý:**
+**Remediation:**
 
-1. Đo consumer lag, in-flight messages, active thread/queue count tại các mốc shutdown.
-2. Dùng lifecycle của Kafka/RabbitMQ/Spring integration để ngừng nhận thêm message.
-3. Đợi jobs đã nhận hoàn thành trong thời hạn hoặc cho phép retry từ durable queue.
-4. Chỉ commit/ack khi side effects đã đạt yêu cầu; tránh ack ngay khi vừa nhận rồi để memory queue mất khi SIGKILL.
-5. Đảm bảo database/http client pools còn sống trong lúc worker drain.
-6. Test SIGTERM, SIGKILL và restart với message IDs để phát hiện duplicate/lost actions.
+1. Track consumer lag, in-flight messages, and active thread/queue counts across shutdown milestones.
+2. Use Kafka/RabbitMQ/Spring integration lifecycle controls to stop fetching new messages.
+3. Wait for received jobs to finish within a deadline or let durable queues redeliver.
+4. Commit/ack only after side effects succeed; avoid acking upon in-memory queueing where SIGKILL loses work.
+5. Keep database/HTTP client pools alive while workers drain.
+6. Test SIGTERM, SIGKILL, and restarts with message IDs to catch duplicate/lost actions.
 
-**Bài học:** trạng thái “HTTP đã hết request” không chứng minh ứng dụng đã hết công việc. Trong một service đa vai trò, capacity và shutdown budget phải tính cả HTTP, messaging và background jobs.
+**Lesson:** "HTTP requests hit zero" does not prove the app has no remaining work. In multi-role services, capacity and shutdown budgets must cover HTTP, messaging, and background jobs together.
 
-## 28. Tình huống E: Kubernetes OOMKilled ngay trước shutdown
+## 28. Scenario E: Kubernetes `OOMKilled` Right Before Shutdown
 
-**Bối cảnh:** Replica Tomcat đang có nhiều HTTP/WebSocket connections. Trong rolling update, node cũ bị OOMKilled thay vì thoát trong grace period. Không có log Spring shutdown COMPLETE.
+**Context:** A Tomcat replica holds many HTTP/WebSocket connections. During a rolling update, the old node is `OOMKilled` instead of exiting cleanly within the grace period. No Spring shutdown `COMPLETE` log appears.
 
-**Khả năng gây lỗi:**
+**Possible Failure Causes:**
 
-- RSS/native memory cộng Java heap vượt cgroup memory limit.
-- Tăng retry/reconnect hoặc logging khi drain khiến memory/CPU tăng.
-- Dữ liệu chưa flush và buffers/queues dồn lên khi downstream chậm.
-- Kernel/cgroup đã kill trước khi JVM kịp hoàn tất shutdown hooks.
+- Native RSS plus Java heap exceeded the cgroup memory limit.
+- Retry/reconnect bursts or extra logging during drain spiked memory/CPU.
+- Unflushed data and buffers/queues backed up behind slow downstream calls.
+- The kernel/cgroup killed the process before JVM shutdown hooks finished.
 
-**Hướng xử lý:**
+**Remediation:**
 
-1. Xác nhận Pod reason OOMKilled, exit status và cgroup memory.events/host events nếu có.
-2. Đọc process RSS, JVM heap/GC, direct buffers, thread count và active connections **trước thời điểm chết** từ monitoring tập trung.
-3. Kiểm tra spike khi Pod được rút: retries, WS reconnect, queue depth, event fan-out.
-4. Thêm admission control, bounded queues, workload headroom hoặc scale có căn cứ.
-5. Kiểm thử tình huống node bị kill cứng để xác nhận durable recovery và idempotency.
+1. Confirm `OOMKilled` Pod reason, exit status, and cgroup `memory.events`/host events where available.
+2. Inspect process RSS, JVM heap/GC, direct buffers, thread counts, and active connections **prior to death** in centralized monitoring.
+3. Check for drain-time spikes: retries, WS reconnects, queue depths, event fan-outs.
+4. Add admission control, bounded queues, workload headroom, or justified scaling.
+5. Test hard-kill recovery to prove durable recovery and idempotency work.
 
-Graceful không phải lời giải cho OOMKilled: process không thể bảo đảm callback hoàn tất khi OS buộc dừng. Không tăng -Xmx như phản xạ khi container memory đã chạm giới hạn; điều đó có thể làm ít headroom native hơn.
+Graceful shutdown is no cure for `OOMKilled`: callbacks cannot finish when the OS forcefully terminates the process. Never reflexively raise `-Xmx` when container memory hits its cap; that can starve native memory even further.
 
-## 29. Runbook production: dừng node an toàn
+## 29. Production Runbook: Stopping a Node Safely
 
-### Trước khi thay đổi
+### Before Any Change
 
-Ghi service, cluster/region, image/build commit, số replicas, active connections, p95/p99 latency, 5xx rate, active jobs và trạng thái readiness. Xác nhận các node khác còn đủ CPU/RAM/FD/network headroom để nhận traffic chuyển sang.
+Record service, cluster/region, image/build commit, replica count, active connections, p95/p99 latency, 5xx rate, active jobs, and readiness state. Confirm remaining nodes have sufficient CPU/RAM/FD/network headroom to absorb shifted traffic.
 
-**Không** thử kill trực tiếp JVM production để kiểm tra property graceful khi có thể dùng staging và rolling deployment đã kiểm soát.
+**Never** deliberately kill production JVMs to test `graceful` properties when controlled staging and rolling deployments can verify them safely.
 
-### Bước 1 — Kiểm tra cấu hình và signal path
+### Step 1 — Verify Config and Signal Path
 
-- Boot/Tomcat/JDK version, embedded hay external Tomcat.
-- server.shutdown có thực sự là graceful không?
-- spring.lifecycle.timeout-per-shutdown-phase và số SmartLifecycle phases.
-- Kubernetes terminationGracePeriodSeconds, preStop, readiness/liveness paths.
-- Docker entrypoint/PID1 signal forwarding, systemd TimeoutStopSec nếu dùng VM.
-- Proxy/LB timeout, endpoint propagation và client retries.
+- Boot/Tomcat/JDK versions, embedded vs. external Tomcat.
+- Is `server.shutdown` actually `graceful`?
+- `spring.lifecycle.timeout-per-shutdown-phase` and count of `SmartLifecycle` phases.
+- Kubernetes `terminationGracePeriodSeconds`, `preStop`, readiness/liveness paths.
+- Docker entrypoint/PID 1 signal forwarding, or systemd `TimeoutStopSec` on VMs.
+- Proxy/LB timeouts, endpoint propagation, and client retries.
 
-### Bước 2 — Đo timeline tại một instance canary
+### Step 2 — Measure Timeline on One Canary Instance
 
 ~~~text
 T0    Pod/service marked for termination
@@ -945,66 +945,66 @@ T6    Spring bean cleanup ends
 T7    Process exit observed
 ~~~
 
-Nếu T7 vượt deadline do orchestrator đặt, giảm công việc phải dừng đồng bộ, điều chỉnh budget và sửa background tasks thay vì tăng mọi timeout tùy tiện. Nếu T1 → T2 quá ngắn trong hệ có chậm propagation, xem routing strategy/preStop. Nếu T2 không xuất hiện, xem process supervision/entrypoint.
+If T7 exceeds the orchestrator deadline, reduce synchronous stop work, tune budgets, and fix background tasks instead of inflating timeouts blindly. If T1 → T2 is too short in slow-propagation setups, adjust routing/`preStop`. If T2 never arrives, fix process supervision/entrypoint.
 
-### Bước 3 — Phân tích request bị lỗi
+### Step 3 — Analyze Failed Requests
 
-1. Dùng request ID/trace ID và pod name, không chỉ timestamp chung.
-2. Xem client timeout, upstream retry, status và actual response.
-3. Xác minh request đã vào Tomcat trước hay sau thời điểm drain.
-4. Kiểm tra database transaction, downstream calls, executor, async completion.
-5. Với request side effect, xác định commit/idempotency state trước khi phát lại.
-6. Với WebSocket/SSE, kiểm tra close/reconnect và số sự kiện bị thiếu/trùng.
+1. Correlate using request ID/trace ID and pod name, not timestamps alone.
+2. Inspect client timeouts, upstream retries, statuses, and actual responses.
+3. Verify whether the request entered Tomcat before or after drain began.
+4. Inspect database transactions, downstream calls, executors, and async completions.
+5. For requests with side effects, confirm commit/idempotency status before replaying.
+6. For WebSockets/SSE, verify close/reconnect behavior and missing/duplicate events.
 
-### Bước 4 — Giảm tác động
+### Step 4 — Mitigate Impact
 
-Tùy nguyên nhân và change policy: tạm dừng rollout, giữ đủ healthy replicas, rollback phiên bản vừa deploy, giảm tốc độ drain, điều chỉnh LB routing hoặc tăng shutdown budget có kiểm chứng. Có thể rút một node lỗi khỏi traffic và sau đó restart có kiểm soát; không đồng loạt terminate mọi replicas khi ứng dụng có long-lived connections.
+Depending on root cause and change policy: pause rollout, maintain sufficient healthy replicas, roll back the recent deploy, slow drain rate, tune LB routing, or increase shutdown budgets with evidence. You can drain a failing node out of traffic before a controlled restart; never terminate all replicas simultaneously when long-lived connections exist.
 
-### Bước 5 — Xác nhận sau khắc phục
+### Step 5 — Post-Fix Verification
 
-- Các request ngắn và vừa trong hạn hoàn tất bình thường qua vài lần rollout.
-- New request acceptance trên instance draining giảm như kỳ vọng.
-- 502/503, connection resets và p99 không tăng quá SLO.
-- Không mất/nhân đôi jobs có side effects.
-- WebSocket reconnect hoạt động và không gây CPU/RAM spike.
-- Process thoát trước external deadline với headroom.
-- Không cần SIGKILL thường xuyên để kết thúc rollout.
-- Monitoring và logs giữ được đủ dữ liệu sau khi Pod/VM instance biến mất.
+- Short and medium in-deadline requests complete cleanly across multiple rollouts.
+- New request acceptance on draining instances drops as expected.
+- 502/503s, connection resets, and p99 stay within SLOs.
+- No lost or duplicated side-effect jobs.
+- WebSocket reconnects succeed without CPU/RAM spikes.
+- Processes exit before external deadlines with headroom.
+- Forced SIGKILLs are no longer needed routinely to finish rollouts.
+- Centralized monitoring and logs retain data after Pod/VM disappearance.
 
-## 30. Checklist cấu hình và kiểm chứng trước production
+## 30. Pre-Production Configuration and Verification Checklist
 
-1. Xác nhận embedded Tomcat được Spring Boot quản lý; không tự tạo thêm Tomcat instance ngoài framework.
-2. Xác nhận nhánh Spring Boot có hỗ trợ graceful shutdown và cấu hình server.shutdown tường minh.
-3. Hiểu spring.lifecycle.timeout-per-shutdown-phase là ngân sách **mỗi phase**, không phải tổng thời gian JVM.
-4. Tính termination budget từ preStop, drain, phases, cleanup, routing delay và margin.
-5. Đặt terminationGracePeriodSeconds hoặc TimeoutStopSec lớn hơn tổng yêu cầu theo các test thực tế.
-6. Kiểm tra SIGTERM tới đúng process Java; tránh shell wrapper không forward signals.
-7. Readiness rút traffic khi node chuẩn bị dừng; liveness không bị dùng làm công cụ drain.
-8. Nếu có management port riêng, kiểm thử health/probes trên main application port.
-9. Đo endpoint propagation delay qua ingress/Service/LB; preStop chỉ dùng khi cần và có cơ sở.
-10. Đảm bảo có capacity ở các replicas còn lại khi rolling update/scale down.
-11. Kiểm thử request đang chạy và request mới trong lúc Connector drain.
-12. Kiểm thử HTTP/1.1 keep-alive, HTTP/2 hoặc giao thức thực mà ứng dụng phục vụ.
-13. Xác định timeout thực của proxy/client/downstream; bảo đảm chúng tương thích deadline.
-14. Giữ data source/external client resources sống tới khi in-flight work không còn cần chúng.
-15. Mỗi SmartLifecycle.stop(Runnable) phải có callback và bounded completion.
-16. Kiểm tra SmartLifecycle phase ordering của consumers, producers và dependencies.
-17. Các Executor, schedulers và message consumers có pause/stop + retry/handoff policy.
-18. Không ack/commit job trước khi đáp ứng processing semantics.
-19. Tác vụ dài cần checkpoint/idempotency hoặc durable queue thay vì chờ JVM vô hạn.
-20. Có async Servlet/SSE/WebSocket completion/timeout/close strategy riêng.
-21. Client WS có reconnect backoff/jitter và khôi phục state sau node replacement.
-22. Session state không phụ thuộc duy nhất heap của node chuẩn bị thoát nếu cần chuyển node.
-23. Request nghiệp vụ có side effects có idempotency key hoặc quy trình phát hiện kết quả đã commit.
-24. Đo shutdown timeline, active requests/jobs, Pod reason, LB errors và process exit.
-25. Chạy staging tests cho SIGTERM và forced SIGKILL/OOM recovery.
-26. Kiểm thử rolling update, scale down, rollback và peak traffic với request IDs.
-27. Có alert nếu shutdown duration sát external grace hoặc tăng forced kills.
-28. Bảo vệ endpoint quản trị drain/readiness; không làm lộ secrets trong log.
-29. Chỉ thay một nhóm cấu hình mỗi lần và ghi lại tiêu chí rollback.
-30. Xác nhận sau rollout rằng cả latency, error budget và tính đúng đắn nghiệp vụ vẫn đạt.
+1. Confirm embedded Tomcat is Spring Boot-managed; never spin up an extra external-to-framework Tomcat instance.
+2. Confirm the Spring Boot branch supports graceful shutdown and set `server.shutdown` explicitly.
+3. Understand `spring.lifecycle.timeout-per-shutdown-phase` is a **per-phase** budget, not total JVM lifetime.
+4. Calculate termination budget from `preStop`, drain, phases, cleanup, routing lag, and margin.
+5. Set `terminationGracePeriodSeconds` or `TimeoutStopSec` above total empirically tested requirement.
+6. Verify SIGTERM reaches the exact Java process; avoid non-forwarding shell wrappers.
+7. Readiness removes traffic when a node prepares to stop; liveness is never abused as a drain switch.
+8. If using a separate management port, verify health/probes on the main application port too.
+9. Measure endpoint propagation lag through ingress/Service/LB; use `preStop` only when justified.
+10. Ensure remaining replicas carry enough headroom during rolling updates/scale-downs.
+11. Test both in-flight requests and new requests during Connector drain.
+12. Test HTTP/1.1 keep-alive, HTTP/2, or whichever protocols the app serves.
+13. Verify real proxy/client/downstream timeouts align with deadlines.
+14. Keep data sources/external client resources open until in-flight work no longer needs them.
+15. Every `SmartLifecycle.stop(Runnable)` guarantees invoking the callback with bounded completion.
+16. Verify `SmartLifecycle` phase ordering across consumers, producers, and dependencies.
+17. Executors, schedulers, and message consumers define pause/stop + retry/handoff policies.
+18. Never ack/commit jobs before processing semantics are satisfied.
+19. Long tasks use checkpoints/idempotency or durable queues rather than holding the JVM indefinitely.
+20. Dedicated completion/timeout/close strategies exist for async Servlets/SSE/WebSockets.
+21. WS clients use reconnect backoff/jitter and recover state after node replacement.
+22. Session state does not live solely in an exiting node's heap if cross-node continuity is required.
+23. Business operations with side effects carry idempotency keys or commit-detection checks.
+24. Measure shutdown timelines, active requests/jobs, Pod reasons, LB errors, and process exits.
+25. Run staging tests for both SIGTERM and forced SIGKILL/OOM recovery.
+26. Test rolling updates, scale-downs, rollbacks, and peak traffic with request IDs.
+27. Alert when shutdown durations near external grace limits or forced kills rise.
+28. Protect drain/readiness admin endpoints; never leak secrets in logs.
+29. Change one config group at a time and record rollback criteria.
+30. Verify post-rollout that latency, error budgets, and business correctness all hold.
 
-## 31. Tài liệu tham khảo
+## 31. References
 
 - Spring Boot — Graceful Shutdown: https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html
 - Spring Boot — Application Availability: https://docs.spring.io/spring-boot/reference/features/spring-application.html#features.spring-application.application-availability
@@ -1019,10 +1019,10 @@ Tùy nguyên nhân và change policy: tạm dừng rollout, giữ đủ healthy 
 - systemd — systemd.service: https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html
 - Docker — docker container stop: https://docs.docker.com/reference/cli/docker/container/stop/
 
-Đây là các đường dẫn để đối chiếu **tài liệu đúng version đang triển khai**, không phải xác nhận mọi tính năng, default, property hoặc endpoint có mặt trong tất cả Spring Boot/Tomcat/Kubernetes versions. Khi dùng Boot 2.x, 3.x hoặc các phiên bản mới hơn, cần kiểm tra namespace Servlet, lifecycle behavior, Actuator probe paths và cách Connector xử lý request mới/đang chạy trên protocol thực. Trước khi đưa cấu hình vào production, kiểm chứng ở staging/canary với proxy và container runtime thực tế.
+These links are references for verifying **documentation matching your exact deployed version**, not confirmation that every feature, default, property, or endpoint exists across all Spring Boot/Tomcat/Kubernetes releases. When using Boot 2.x, 3.x, or newer versions, verify Servlet namespaces, lifecycle behavior, Actuator probe paths, and how Connectors handle new vs. in-flight requests on real protocols. Before deploying to production, verify in staging/canary against real proxies and container runtimes.
 
-## Kết luận
+## Conclusion
 
-**Graceful shutdown trong Spring Boot + embedded Tomcat là một quy trình có giới hạn thời gian, không phải một cờ bảo đảm mọi request đều thành công.** Cấu hình server.shutdown=graceful cho Tomcat cơ hội dừng nhận request mới và chờ in-flight requests; spring.lifecycle.timeout-per-shutdown-phase điều phối thời gian theo từng phase của Spring lifecycle. Nhưng hiệu quả cuối cùng còn phụ thuộc **tín hiệu SIGTERM đến đúng JVM, readiness/LB rút traffic, Kubernetes/systemd cấp đủ termination budget, và ứng dụng tự quản lý background jobs, async requests, WebSocket và external resources**.
+**Graceful shutdown in Spring Boot + embedded Tomcat is a time-bounded process, not a flag guaranteeing every request succeeds.** `server.shutdown=graceful` gives Tomcat the window to stop accepting new requests and wait on in-flight work; `spring.lifecycle.timeout-per-shutdown-phase` governs per-phase Spring lifecycle timeouts. Ultimately, effectiveness also depends on **SIGTERM reaching the JVM, readiness/LBs draining traffic, Kubernetes/systemd granting sufficient termination budget, and the app managing background jobs, async requests, WebSockets, and external resources**.
 
-Khi quá trình dừng vượt hạn hoặc request bị ngắt, hãy đối chiếu timeline từ client/proxy tới Tomcat, ApplicationContext, container và downstream. Thiết kế deadline, idempotency và handoff/recovery cho trường hợp process bị SIGKILL hay OOMKilled; không chỉ kéo dài mọi timeout. Một dịch vụ production có graceful shutdown tốt là dịch vụ **dừng có dự đoán được, không nhận công việc mới sai thời điểm, hoàn tất hoặc bàn giao công việc dở an toàn, giải phóng tài nguyên và giữ chất lượng phục vụ khi cụm thay đổi**.
+When shutdown exceeds deadlines or requests are severed, align the timeline from client/proxy through Tomcat, `ApplicationContext`, container, and downstream. Design deadlines, idempotency, and handoff/recovery for SIGKILL or OOMKilled events instead of simply extending timeouts. A production service with sound graceful shutdown **exits predictably, stops admitting work at the wrong time, finishes or safely hands off partial work, frees resources, and preserves service quality as the cluster changes**.

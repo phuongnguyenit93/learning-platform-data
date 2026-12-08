@@ -1,113 +1,113 @@
-# Mô hình tư duy về Maven: POM, vòng đời, plugin, phụ thuộc và kho artifact
+# Mental Model of Maven: POM, Lifecycle, Plugins, Dependencies, and Artifact Repositories
 
-## 1. Bức tranh tổng thể: Maven làm gì?
+## 1. The Big Picture: What Does Maven Do?
 
-Apache Maven là công cụ quản lý quá trình **build** và **phụ thuộc** của dự án, đặc biệt phổ biến với Java. Thay vì tự viết một tập lệnh riêng cho từng việc biên dịch, chạy kiểm thử, đóng gói và phát hành, ta mô tả dự án trong `pom.xml` rồi yêu cầu Maven thực hiện một **phase** của vòng đời. Maven tính mô hình dự án, giải quyết những artifact cần dùng và gọi các **goal** của plugin đã gắn vào các phase.
+Apache Maven is a tool for managing the **build** and **dependencies** of a project, especially popular with Java. Instead of writing custom scripts for each task—compiling, running tests, packaging, and releasing—you describe the project in `pom.xml` and ask Maven to execute a lifecycle **phase**. Maven computes the project model, resolves the required artifacts, and invokes the plugin **goals** bound to those phases.
 
-Năm khái niệm cần luôn tách bạch:
+Five concepts that should always be kept distinct:
 
-| Khái niệm | Trả lời câu hỏi | Vai trò |
+| Concept | Question it answers | Role |
 | --- | --- | --- |
-| **POM** (`pom.xml`) | Dự án là gì và cần cấu hình gì? | Mô tả danh tính, thành phần, phụ thuộc, plugin và cấu hình build. |
-| **Lifecycle / phase** | Cần đi đến mốc nào trong quy trình build? | Xác định **thứ tự** các giai đoạn như `compile`, `test`, `package`. |
-| **Plugin / goal** | Công việc cụ thể được thực hiện bằng gì? | Compiler biên dịch, Surefire chạy unit test, JAR plugin đóng gói... |
-| **Dependency** | Mã nguồn dự án cần những thư viện nào? | Maven xây dựng đồ thị thư viện và classpath theo scope. |
-| **Artifact repository** | Maven tìm và lưu gói đã được công bố ở đâu? | Kho local/remote cung cấp POM, JAR, plugin và nhận artifact phát hành. |
+| **POM** (`pom.xml`) | What is the project and what configuration does it need? | Describes identity, components, dependencies, plugins, and build settings. |
+| **Lifecycle / phase** | Which milestone in the build workflow do we want to reach? | Defines the **order** of stages such as `compile`, `test`, `package`. |
+| **Plugin / goal** | What executes the concrete work? | Compiler compiles, Surefire runs unit tests, JAR plugin packages... |
+| **Dependency** | Which libraries does the project source code need? | Maven builds the library graph and classpath according to scope. |
+| **Artifact repository** | Where does Maven find and store published packages? | Local/remote repositories supply POMs, JARs, plugins, and receive published artifacts. |
 
-Luồng suy nghĩ:
+Mental flow:
 
 ```text
-pom.xml (khai báo dự án, dependencies, build/plugins)
+pom.xml (declares project, dependencies, build/plugins)
    |
-   +--> Effective POM (POM hiện tại + parent + cấu hình kế thừa)
+   +--> Effective POM (current POM + parent + inherited configuration)
    |
    +--> Dependency resolution --> local repository <--> remote repositories
    |
    +--> mvn clean verify
-           |            (clean lifecycle rồi default lifecycle đến verify)
+           |            (clean lifecycle, then default lifecycle up to verify)
            v
-       phase theo thứ tự
+       phases in order
            |
            v
-       plugin goal được gắn vào phase
+       plugin goals bound to each phase
            |
            +--> compiler:compile --> target/classes
-           +--> surefire:test    --> báo cáo unit test
+           +--> surefire:test    --> unit test reports
            +--> jar:jar          --> target/<artifactId>-<version>.jar
 ```
 
-**Điểm cốt lõi:** phase là *mốc thời gian* của build; goal là *hành động*; POM là *bản khai*; dependency là *đầu vào*; repository là *nơi tìm hoặc công bố artifact*. Không nên dùng năm từ này như từ đồng nghĩa.
+**Core point:** a phase is a *milestone* in the build; a goal is an *action*; a POM is a *manifest/declaration*; a dependency is an *input*; a repository is *where artifacts are found or published*. Do not use these five terms as synonyms.
 
-## 2. POM: bản khai dự án, không phải tập lệnh tuần tự
+## 2. POM: A Project Declaration, Not a Sequential Script
 
-POM viết tắt của **Project Object Model**. Mỗi dự án Maven có `pom.xml` tại thư mục gốc. Các trường thường gặp:
+POM stands for **Project Object Model**. Every Maven project has a `pom.xml` at its root directory. Common fields:
 
-- `modelVersion`: phiên bản mô hình POM, thông dụng là `4.0.0`; **không phải** phiên bản Java hoặc Maven đang cài.
-- `groupId`: nhóm/tổ chức sở hữu, ví dụ `dev.example`.
-- `artifactId`: tên định danh của artifact, ví dụ `maven-mental-model`.
-- `version`: phiên bản artifact, ví dụ `1.0.0` hoặc `1.0.0-SNAPSHOT`.
-- `packaging`: loại đầu ra (`jar`, `war`, `pom`...), mặc định thường là `jar`. Packaging còn quyết định các **goal mặc định** gắn vào lifecycle.
-- `properties`: biến cấu hình như mã hóa UTF-8, đích biên dịch Java 17.
-- `dependencies`: thư viện dự án sử dụng.
-- `build/plugins`: phiên bản/cấu hình plugin thực thi tác vụ build.
+- `modelVersion`: POM model version, commonly `4.0.0`; **not** the installed Java or Maven version.
+- `groupId`: owning group/organization, e.g., `dev.example`.
+- `artifactId`: artifact identifier name, e.g., `maven-mental-model`.
+- `version`: artifact version, e.g., `1.0.0` or `1.0.0-SNAPSHOT`.
+- `packaging`: output type (`jar`, `war`, `pom`...), typically defaulting to `jar`. Packaging also determines the **default goals** bound to the lifecycle.
+- `properties`: configuration variables such as UTF-8 encoding or Java 17 compilation target.
+- `dependencies`: libraries used by the project.
+- `build/plugins`: versions/configurations of plugins executing build tasks.
 
-Một artifact thường được nhận diện bằng **tọa độ** `groupId:artifactId:version`, kèm `type/extension` và `classifier` khi cần. Ví dụ `dev.example:maven-mental-model:1.0.0` được lưu theo cấu trúc đường dẫn có dạng `dev/example/maven-mental-model/1.0.0/maven-mental-model-1.0.0.jar`. Một bản `-sources.jar` có thể sử dụng classifier `sources` và vẫn thuộc cùng nhóm tọa độ chính.
+An artifact is typically identified by **coordinates** `groupId:artifactId:version`, accompanied by `type/extension` and `classifier` when needed. For example, `dev.example:maven-mental-model:1.0.0` is stored in a path layout like `dev/example/maven-mental-model/1.0.0/maven-mental-model-1.0.0.jar`. A `-sources.jar` archive can use the `sources` classifier while belonging to the same primary coordinate group.
 
-Maven áp dụng quy ước thư mục để giảm cấu hình:
+Maven applies directory conventions to minimize configuration:
 
 ```text
 project/
   pom.xml
   src/
     main/
-      java/          # Java production
-      resources/     # tài nguyên đi kèm production
+      java/          # production Java code
+      resources/     # resources shipped with production code
     test/
-      java/          # mã kiểm thử
-      resources/     # tài nguyên kiểm thử
-  target/            # sản phẩm sinh ra từ build, có thể xóa/tạo lại
+      java/          # test code
+      resources/     # test resources
+  target/            # generated build outputs, can be deleted/recreated
 ```
 
-POM thực tế được Maven sử dụng là **effective POM**: kết quả sau khi kết hợp POM hiện tại với parent POM, các mặc định và cấu hình/profiles áp dụng. Lệnh `mvn help:effective-pom` giúp xem cấu hình cuối cùng; điều này hữu ích khi một plugin hoặc phiên bản xuất hiện dù không thấy khai báo ngay trong POM con.
+The actual POM Maven uses is the **effective POM**: the result of merging the current POM with the parent POM, defaults, and active configuration/profiles. The `mvn help:effective-pom` command lets you inspect the final configuration; this is helpful when a plugin or version takes effect even though it is not immediately visible in the child POM.
 
-Với nhiều module, phân biệt **inheritance** (module kế thừa `<parent>` để dùng chung cấu hình) và **aggregation** (POM tổng hợp khai `<modules>` để Maven xây các module trong một reactor). Một POM có thể làm cả hai, nhưng hai quan hệ này không tự động đồng nhất. POM tổng hợp thường dùng `<packaging>pom</packaging>` và không tự sinh JAR ứng dụng.
+For multi-module setups, distinguish **inheritance** (a module inherits from `<parent>` to share configuration) from **aggregation** (an aggregator POM declares `<modules>` so Maven builds modules together in a reactor). A single POM can do both, but the two relationships are not automatically identical. An aggregator POM typically uses `<packaging>pom</packaging>` and does not produce an application JAR itself.
 
-## 3. Lifecycle: chọn kết quả cuối, Maven chạy các phase trước đó
+## 3. Lifecycle: Pick the Final Outcome, Maven Runs Earlier Phases
 
-Maven có ba lifecycle xây sẵn: **default** (build và phân phối), **clean** (dọn đầu ra build) và **site** (tạo tài liệu site). Mỗi lifecycle gồm các phase có **thứ tự cố định**; gọi một phase sẽ thực hiện các phase đứng trước nó trong **cùng lifecycle**, trong đó chỉ những phase có goal được gắn mới tạo ra công việc.
+Maven has three built-in lifecycles: **default** (building and distribution), **clean** (cleaning build outputs), and **site** (generating site documentation). Each lifecycle consists of phases in a **fixed order**; invoking a phase executes all phases preceding it within the **same lifecycle**, where only phases with bound goals perform work.
 
-Một số mốc quan trọng của `default`, theo thứ tự:
+Key milestones of `default`, in order:
 
-| Phase | Điều cần hiểu |
+| Phase | What to understand |
 | --- | --- |
-| `validate` | Kiểm tra mô hình dự án và những điều kiện cơ bản. |
-| `compile` | Biên dịch production code; các bước chuẩn bị resource/source liên quan diễn ra trước. |
-| `test` | Biên dịch và chạy unit test; mặc định với dự án JAR thường dùng Surefire. |
-| `package` | Tạo gói phân phối (JAR/WAR...) theo packaging. |
-| `verify` | Chạy các kiểm tra đã cấu hình đối với kết quả build, gồm integration test nếu có plugin được cấu hình phù hợp. |
-| `install` | Cài artifact vào **local repository** để dự án khác trên máy tham chiếu. |
-| `deploy` | Đẩy artifact tới **remote repository** đã cấu hình để chia sẻ/phát hành. |
+| `validate` | Checks the project model and basic prerequisites. |
+| `compile` | Compiles production code; related resource/source preparation steps run earlier. |
+| `test` | Compiles and runs unit tests; for JAR projects, Surefire is typically used by default. |
+| `package` | Creates the distribution package (JAR/WAR...) according to packaging. |
+| `verify` | Runs configured checks on the build results, including integration tests if an appropriate plugin is configured. |
+| `install` | Installs the artifact into the **local repository** so other projects on the same machine can reference it. |
+| `deploy` | Pushes the artifact to a configured **remote repository** for sharing/releasing. |
 
-Giữa các mốc còn nhiều phase như `process-resources`, `test-compile`, `pre-integration-test`, `integration-test` và `post-integration-test`. Không nên chạy riêng `integration-test` của một dự án có setup/teardown tích hợp: bước dọn dẹp có thể chỉ hoàn tất khi chạy đến `verify`. **Không phải mọi dự án đều tự động có integration test**; cần plugin và binding tương ứng, thường là Failsafe.
+Between these milestones lie additional phases such as `process-resources`, `test-compile`, `pre-integration-test`, `integration-test`, and `post-integration-test`. Avoid running `integration-test` alone on a project with integration setup/teardown: cleanup steps may only complete when running through `verify`. **Not every project automatically has integration tests**; they require the corresponding plugin and bindings, typically Failsafe.
 
-Ví dụ:
+Examples:
 
-- `mvn test`: chạy chuỗi default đến `test`; chưa có nghĩa đã đóng gói JAR.
-- `mvn package`: đi qua các phase trước đó, bao gồm `test`, rồi tạo gói.
-- `mvn verify`: đi đến `verify`; lựa chọn phù hợp khi muốn kiểm tra build đầy đủ theo cấu hình của dự án.
-- `mvn clean verify`: trước hết chạy `clean` trong **clean lifecycle**, sau đó chạy default đến `verify`. `clean` không tự xảy ra khi chỉ gọi `mvn verify`.
-- `mvn install`: đi đến `install`, nên cũng chạy những phase trước; không đồng nghĩa với phát hành lên server.
-- `mvn deploy`: chỉ sử dụng khi có cấu hình/điều kiện phát hành phù hợp, vì nó đưa artifact lên kho từ xa.
+- `mvn test`: runs the default chain up to `test`; does not mean a JAR has been packaged.
+- `mvn package`: goes through earlier phases, including `test`, and then creates the package.
+- `mvn verify`: goes up to `verify`; the right choice when you want to verify the full build as configured by the project.
+- `mvn clean verify`: first runs `clean` in the **clean lifecycle**, then runs default up to `verify`. `clean` does not happen automatically when calling only `mvn verify`.
+- `mvn install`: goes up to `install`, so earlier phases run as well; not synonymous with deploying to a server.
+- `mvn deploy`: use only when release configuration/permissions are in place, since it pushes artifacts to a remote repository.
 
-Nếu một unit test thất bại, `mvn package` thông thường dừng trước khi tạo artifact thành công. Không suy luận rằng đã có file trong `target/` thì build hiện tại đã PASS: đó có thể là đầu ra từ lần chạy trước.
+If a unit test fails, `mvn package` normally stops before producing a valid artifact. Do not infer that the current build passed just because files exist in `target/`: they could be leftovers from an earlier run.
 
-## 4. Plugin và goal: ai thực sự làm việc?
+## 4. Plugins and Goals: Who Actually Does the Work?
 
-Maven core **điều phối**, còn plugin cung cấp các công việc cụ thể. Một plugin có thể có nhiều goal: `maven-compiler-plugin` có `compiler:compile` và `compiler:testCompile`; `maven-surefire-plugin` có `surefire:test`; `maven-jar-plugin` có `jar:jar`.
+Maven core **orchestrates**, while plugins provide concrete work. A plugin can have multiple goals: `maven-compiler-plugin` has `compiler:compile` and `compiler:testCompile`; `maven-surefire-plugin` has `surefire:test`; `maven-jar-plugin` has `jar:jar`.
 
-Đối với `<packaging>jar</packaging>`, Maven có các binding mặc định tiêu biểu:
+For `<packaging>jar</packaging>`, Maven has typical default bindings:
 
-| Phase | Goal mặc định tiêu biểu |
+| Phase | Typical default goal |
 | --- | --- |
 | `process-resources` | `resources:resources` |
 | `compile` | `compiler:compile` |
@@ -116,86 +116,86 @@ Maven core **điều phối**, còn plugin cung cấp các công việc cụ th�
 | `test` | `surefire:test` |
 | `package` | `jar:jar` |
 
-Như vậy, `mvn package` **không phải tên một plugin**: đó là yêu cầu đi đến phase `package`, kích hoạt nhiều goal trong suốt quá trình. Ngược lại `mvn dependency:tree` gọi trực tiếp goal của Maven Dependency Plugin; bản thân lời gọi goal này không có nghĩa Maven sẽ tự chạy đầy đủ `compile → test → package`.
+Thus, `mvn package` is **not the name of a plugin**: it is a request to reach the `package` phase, triggering multiple goals along the way. Conversely, `mvn dependency:tree` directly invokes a goal of the Maven Dependency Plugin; calling that goal does not mean Maven automatically runs the full `compile → test → package` sequence.
 
-Trong `pom.xml`, `<build><plugins>` dùng để khai báo và cấu hình plugin trực tiếp. `<executions>` có thể ràng buộc goal vào phase, thêm task như tạo mã nguồn hoặc kiểm tra chất lượng. Chọn đúng thời điểm thực thi quan trọng hơn chỉ thêm tên plugin vào POM.
+In `pom.xml`, `<build><plugins>` declares and configures plugins directly. `<executions>` can bind goals to phases, adding tasks like source generation or quality checks. Choosing the right execution timing matters more than merely adding a plugin name to the POM.
 
-Phân biệt:
+Distinguish:
 
-- `<dependencies>`: dependency mà **mã nguồn ứng dụng/kiểm thử** sử dụng.
-- `<build><plugins>`: công cụ mà **Maven dùng để build** dự án. Plugin cũng được tải về từ kho artifact nhưng có classpath và cơ chế giải quyết riêng.
-- `<dependencyManagement>`: quản lý phiên bản/scope cho dependency khi chúng được khai báo hoặc đi vào đồ thị tương ứng; chỉ khai báo trong đây **chưa khiến thư viện tự xuất hiện** ở classpath.
-- `<pluginManagement>`: quản lý phiên bản/cấu hình plugin để áp dụng khi plugin được dùng, kể cả qua binding mặc định; chỉ đặt một plugin tùy ý vào đây **không tự gắn goal mới** vào lifecycle.
+- `<dependencies>`: dependencies used by **application/test source code**.
+- `<build><plugins>`: tools **Maven uses to build** the project. Plugins are also downloaded from artifact repositories, but have their own classpath and resolution mechanism.
+- `<dependencyManagement>`: manages versions/scopes for dependencies when they are declared or enter the graph; merely declaring them here **does not put the library onto the classpath**.
+- `<pluginManagement>`: manages plugin versions/configurations applied when the plugin is used, including via default bindings; putting an arbitrary plugin here **does not automatically bind new goals** to the lifecycle.
 
-Với dự án nhiều module, tập trung phiên bản plugin và dependency ở parent/BOM giúp các module nhất quán, nhưng phải hiểu sự khác nhau giữa **quản lý cấu hình** và **kích hoạt sử dụng**.
+For multi-module projects, centralizing plugin and dependency versions in a parent/BOM keeps modules consistent, but you must understand the difference between **managing configuration** and **activating usage**.
 
-## 5. Dependency: đồ thị thư viện, scope và xung đột phiên bản
+## 5. Dependencies: Library Graph, Scopes, and Version Conflicts
 
-Khi khai `<dependency>`, bạn nêu artifact mà code cần. Maven đọc POM của artifact ấy và có thể kéo thêm **transitive dependencies**. Ví dụ ứng dụng A phụ thuộc B, B phụ thuộc C: A có thể dùng C trong classpath phù hợp mà không khai C trực tiếp. Tuy nhiên nếu source A **trực tiếp import lớp của C**, nên khai C trực tiếp để không phụ thuộc tình cờ vào cấu trúc dependency của B.
+When declaring `<dependency>`, you state an artifact your code needs. Maven reads that artifact's POM and may pull in **transitive dependencies**. For example, app A depends on B, and B depends on C: A can use C on the appropriate classpath without declaring C directly. However, if A's source **directly imports classes from C**, declare C directly so you do not rely accidentally on B's dependency layout.
 
-**Scope** trả lời thư viện có mặt ở giai đoạn nào:
+**Scope** answers which stages a library is present in:
 
-| Scope | Compile production | Runtime | Test | Trường hợp phổ biến |
+| Scope | Production compile | Runtime | Test | Common use case |
 | --- | --- | --- | --- | --- |
-| `compile` (mặc định) | Có | Có | Có | Thư viện app cần biên dịch và chạy. |
-| `provided` | Có | Không trong runtime classpath do Maven tạo | Có | API được container/JDK cung cấp khi chạy. |
-| `runtime` | Không | Có | Có | JDBC driver hoặc thư viện chỉ dùng khi chạy. |
-| `test` | Không | Không | Có | JUnit, Mockito. |
-| `system` | Có, qua đường dẫn file tường minh | Có theo khai báo | Có | Trường hợp cũ; nên tránh vì phụ thuộc máy cụ thể. |
-| `import` | Không là classpath scope | Không | Không | Chỉ dùng cho POM kiểu `pom` bên trong `dependencyManagement`, thường để nhập BOM. |
+| `compile` (default) | Yes | Yes | Yes | Libraries the app needs to compile and run. |
+| `provided` | Yes | Not on Maven-constructed runtime classpath | Yes | APIs provided by the container/JDK at runtime. |
+| `runtime` | No | Yes | Yes | JDBC drivers or runtime-only libraries. |
+| `test` | No | No | Yes | JUnit, Mockito. |
+| `system` | Yes, via explicit file path | Yes, as declared | Yes | Legacy cases; avoid because it depends on a specific machine. |
+| `import` | Not a classpath scope | No | No | Only used for `pom`-typed POMs inside `dependencyManagement`, typically to import a BOM. |
 
-Bảng trên nói về classpath trực tiếp của dự án; việc truyền dependency qua nhiều tầng còn chịu quy tắc scope transitive. `provided` và `test` không được truyền tiếp như `compile` thông thường.
+The table above describes the project's direct classpath; propagation across multiple hops also follows transitive scope rules. `provided` and `test` are not propagated transitively like normal `compile` dependencies.
 
-Khi đồ thị kéo **hai phiên bản của cùng artifact**, Maven có cơ chế *dependency mediation*: thường chọn định nghĩa **gần dự án nhất** trong cây; nếu cùng độ sâu thì khai báo xuất hiện trước thắng. Bản khai dependency trực tiếp, `dependencyManagement` và BOM có thể giúp kiểm soát kết quả. Không nên tin rằng Maven luôn chọn bản **mới nhất**.
+When the graph pulls **two versions of the same artifact**, Maven uses *dependency mediation*: it usually picks the definition **closest to the project** in the tree; at equal depth, the declaration appearing first wins. Direct dependency declarations, `dependencyManagement`, and BOMs help control the outcome. Do not assume Maven always picks the **newest** version.
 
-Các công cụ xử lý đồ thị:
+Graph management tools:
 
-- `mvn dependency:tree`: xem dependency trực tiếp và transitive, scope/phiên bản đã chọn.
-- `<exclusions>`: loại bỏ một dependency transitive khỏi một đường khai báo cụ thể; cần hiểu đường khác có thể vẫn đưa nó vào.
-- `<optional>true</optional>`: với thư viện do bạn phát hành, cho biết dependency đó không mặc định truyền tới người dùng thư viện.
-- **BOM**: POM dùng `dependencyManagement` để thống nhất phiên bản cả nhóm artifact; nhập bằng dependency có `<type>pom</type>` và `<scope>import</scope>` bên trong `dependencyManagement`.
+- `mvn dependency:tree`: inspect direct and transitive dependencies, chosen versions, and scopes.
+- `<exclusions>`: exclude a transitive dependency from a specific declaration path; keep in mind another path may still pull it in.
+- `<optional>true</optional>`: for a library you publish, indicates that the dependency does not propagate by default to consumers of your library.
+- **BOM**: a POM using `dependencyManagement` to align versions across a family of artifacts; imported via a dependency with `<type>pom</type>` and `<scope>import</scope>` inside `dependencyManagement`.
 
-Lưu ý rằng `dependencyManagement` của dự án quản lý dependency dự án, **không tự điều khiển dependency nội bộ của Maven plugin**. Để điều chỉnh plugin phải cấu hình đúng plugin và cơ chế quản lý plugin tương ứng.
+Note that a project's `dependencyManagement` manages project dependencies and **does not automatically control internal dependencies of a Maven plugin**. To adjust a plugin, configure that plugin and the corresponding plugin management mechanism directly.
 
-## 6. Repository: nơi Maven tìm plugin và dependency, nơi nhận bản phát hành
+## 6. Repositories: Where Maven Finds Plugins and Dependencies, and Receives Releases
 
-Artifact không chỉ là file JAR. Maven repository có thể chứa **POM, JAR, WAR, plugin và metadata**. Có hai loại chính:
+Artifacts are not just JAR files. A Maven repository can hold **POMs, JARs, WARs, plugins, and metadata**. There are two main types:
 
-1. **Local repository**: thường ở `~/.m2/repository` trên máy chạy Maven. Đây là cache các artifact đã tải, đồng thời là nơi chứa artifact cài bằng `mvn install`. Nó **khác** thư mục `target/`: `target/` là đầu ra build trong một project, còn local repository là kho dùng chung trên máy.
-2. **Remote repository**: Maven Central hoặc repository nội bộ (Nexus, Artifactory...), nơi Maven tải artifact. `mvn deploy` đẩy artifact dự án lên remote repository được cấu hình và được cấp quyền.
+1. **Local repository**: usually at `~/.m2/repository` on the machine running Maven. It caches downloaded artifacts and stores artifacts installed with `mvn install`. It is **different** from `target/`: `target/` holds build outputs inside a single project, whereas the local repository is a shared cache on the machine.
+2. **Remote repository**: Maven Central or an internal repository (Nexus, Artifactory...), from which Maven downloads artifacts. `mvn deploy` pushes project artifacts to a configured and authorized remote repository.
 
-Mô hình đơn giản khi cần thư viện `group:lib:1.2.3`:
+Simple mental model when needing library `group:lib:1.2.3`:
 
 ```text
-dependency hoặc build plugin cần artifact
+dependency or build plugin needs artifact
         |
         v
-Maven kiểm tra local repository và chính sách cập nhật
+Maven checks local repository and update policy
         |
-        +-- đã có bản phù hợp --> sử dụng
+        +-- suitable version present --> use it
         |
-        +-- cần tải/cập nhật --> remote repository / mirror
+        +-- needs download/update --> remote repository / mirror
                                      |
                                      v
-                            tải POM + artifact + metadata cần thiết
+                            download POM + artifact + required metadata
                                      |
                                      v
-                            lưu vào local repository
+                            save to local repository
 ```
 
-Các điểm cấu hình dễ lẫn:
+Commonly confused configuration points:
 
-- `<repositories>` trong POM mô tả nơi tải **project dependencies**; `<pluginRepositories>` mô tả nơi tìm **build plugins**.
-- `~/.m2/settings.xml` có thể chứa cấu hình ở cấp máy/người dùng: mirror, proxy, servers/credentials, profiles. Không đưa mật khẩu vào POM của source repository.
-- `<distributionManagement>` trong POM có thể khai địa chỉ kho nhận bản `deploy`; chỉ khai `<repositories>` không đồng nghĩa đã thiết lập nơi upload.
-- **Mirror** trong `settings.xml` có thể thay đổi endpoint thực tế của những repository được khai; công ty thường dùng repository manager để kiểm soát và cache artifact.
-- Bản `1.0.0-SNAPSHOT` thường là bản phát triển có thể được cập nhật theo metadata/chính sách; bản release như `1.0.0` nên được coi là bất biến. Muốn build lặp lại đáng tin, pin phiên bản rõ ràng, tránh dùng version dạng thay đổi tùy ý.
+- `<repositories>` in the POM describes where to download **project dependencies**; `<pluginRepositories>` describes where to find **build plugins**.
+- `~/.m2/settings.xml` can hold machine/user-level configuration: mirrors, proxies, servers/credentials, profiles. Never put passwords into a POM committed to a source repository.
+- `<distributionManagement>` in the POM can declare the destination repository for `deploy`; declaring `<repositories>` alone does not configure an upload target.
+- A **mirror** in `settings.xml` can override the actual endpoint of declared repositories; companies commonly use a repository manager to control and cache artifacts.
+- `1.0.0-SNAPSHOT` is typically a development version that can update according to metadata/policies; a release version like `1.0.0` should be treated as immutable. For reliably repeatable builds, pin explicit versions and avoid arbitrarily mutable version ranges.
 
-Lệnh hữu ích: `mvn -o verify` chạy **offline** (chỉ thành công nếu các artifact, plugin và metadata cần thiết đã có); `mvn -U verify` yêu cầu Maven kiểm tra cập nhật snapshot/release bị thiếu theo chính sách phù hợp. Không dùng `-U` như giải pháp chung cho mọi lỗi, cũng không vội xóa cả `~/.m2/repository` khi chỉ một artifact có vấn đề.
+Useful commands: `mvn -o verify` runs **offline** (succeeds only if all required artifacts, plugins, and metadata are already cached); `mvn -U verify` tells Maven to check for updates of snapshots/missing releases per applicable policy. Do not use `-U` as a blanket fix for every error, and do not hastily delete all of `~/.m2/repository` when only one artifact is corrupted.
 
-## 7. Ví dụ thực hành Java 17: một POM kết nối cả năm mảnh ghép
+## 7. Hands-On Java 17 Example: One POM Connecting All Five Pieces
 
-Yêu cầu: JDK 17+, một bản Maven hoạt động được (`mvn -version`), kết nối repository trong lần build đầu tiên. Tạo ba file:
+Requirements: JDK 17+, a working Maven installation (`mvn -version`), and repository connectivity on the first build. Create three files:
 
 ```text
 maven-mental-model/
@@ -248,7 +248,7 @@ maven-mental-model/
 </project>
 ```
 
-`maven.compiler.release=17` bảo compiler nhắm đến API và bytecode Java 17 (cần JDK phù hợp). Plugin/compiler và plugin/Surefire được pin phiên bản để tránh phụ thuộc tình cờ vào binding/plugin version mặc định. `junit-jupiter` được khai là `test`: có khi biên dịch/chạy test, không phải thư viện runtime của ứng dụng. Vì `packaging=jar`, Maven cũng tự gắn goal đóng gói JAR vào phase `package`.
+`maven.compiler.release=17` tells the compiler to target Java 17 APIs and bytecode (requiring a compatible JDK). The compiler and Surefire plugins have pinned versions to avoid accidentally relying on default binding/plugin versions. `junit-jupiter` is declared as `test`: present during test compilation/execution, not as an application runtime library. Because `packaging=jar`, Maven also binds the JAR packaging goal to the `package` phase.
 
 **File `src/main/java/demo/App.java`:**
 
@@ -285,79 +285,79 @@ class AppTest {
 }
 ```
 
-Từ thư mục chứa `pom.xml`, chạy:
+From the directory containing `pom.xml`, run:
 
 ```bash
 mvn clean verify
 java -cp target/maven-mental-model-1.0.0.jar demo.App
 ```
 
-Khi build thành công, lệnh `java` ở trên in ra **chính xác**:
+When the build succeeds, the `java` command above prints **exactly**:
 
 ```text
 Xin chao Maven
 ```
 
-Giải thích từng mảnh ghép:
+Explaining each piece:
 
-1. Maven đọc `pom.xml` để biết tọa độ dự án, Java 17, JUnit test dependency và plugin cần dùng.
-2. Maven tải plugin/JUnit (và dependency transitive của chúng) từ repository nếu local chưa có.
-3. `clean` dọn `target/` cũ. Trong default lifecycle, Compiler Plugin biên dịch `App.java`, biên dịch `AppTest.java`; Surefire chạy test theo JUnit Platform. Nếu assertion thất bại, build thất bại.
-4. Goal `jar:jar`, gắn theo packaging `jar`, tạo `target/maven-mental-model-1.0.0.jar`. Phase `verify` hoàn tất các kiểm tra đã cấu hình.
-5. `java -cp ... demo.App` chạy trực tiếp lớp `demo.App` đã đóng gói. Đây là **JAR thường**: ví dụ chưa khai Main-Class trong manifest, nên lệnh `java -jar ...` **không phải** lệnh chạy đúng trong trường hợp này. JAR thường cũng **không tự nhúng** các dependency runtime của ứng dụng.
+1. Maven reads `pom.xml` to learn the project coordinates, Java 17 target, JUnit test dependency, and required plugins.
+2. Maven downloads the plugins/JUnit (and their transitive dependencies) from the repository if not yet in local cache.
+3. `clean` wipes the old `target/`. In the default lifecycle, Compiler Plugin compiles `App.java` and `AppTest.java`; Surefire runs the tests on JUnit Platform. If the assertion fails, the build fails.
+4. The `jar:jar` goal, bound via `jar` packaging, creates `target/maven-mental-model-1.0.0.jar`. The `verify` phase finishes configured checks.
+5. `java -cp ... demo.App` directly runs the packaged `demo.App` class. This is a **plain JAR**: the example does not declare `Main-Class` in the manifest, so `java -jar ...` is **not** the right command here. A plain JAR also **does not embed** application runtime dependencies.
 
-Sau đó có thể chạy `mvn install` để lưu artifact này trong local repository tại đường dẫn tương ứng `dev/example/maven-mental-model/1.0.0/`. Lệnh đó không tự upload lên Maven Central.
+Afterward, you can run `mvn install` to store this artifact in your local repository under `dev/example/maven-mental-model/1.0.0/`. That command does not upload to Maven Central.
 
-## 8. Cách đọc một build Maven từ đầu đến cuối
+## 8. How to Read a Maven Build End to End
 
-Khi mở một dự án lạ, hãy làm theo thứ tự tư duy sau:
+When opening an unfamiliar project, follow this mental sequence:
 
-1. **Xác định POM và tọa độ:** tìm `pom.xml`, `groupId/artifactId/version`, `packaging`, parent và modules. Kiểm tra bạn đang đứng ở root dự án hay một module con.
-2. **Xác định đích build:** CI chạy `verify`, `package` hay `deploy`? Gọi phase cuối nào, có gọi `clean` trước không?
-3. **Ánh xạ phase → goal:** xem packaging và các plugin/`executions` đang gắn goal vào phase. Khi gặp lỗi test, xác định nó đến từ Surefire hay Failsafe; khi lỗi compile, xem Compiler Plugin/JDK.
-4. **Đọc dependency graph:** xem `<dependencies>`, scope, `dependencyManagement`/BOM rồi kiểm tra kết quả thực tế bằng `mvn dependency:tree`.
-5. **Kiểm tra nơi lấy artifact:** kiểm tra `settings.xml`, mirror, repository nội bộ, cache local và khả năng truy cập. Phân biệt lỗi tải plugin với lỗi tải dependency ứng dụng.
+1. **Identify the POM and coordinates:** locate `pom.xml`, `groupId/artifactId/version`, `packaging`, parent, and modules. Check whether you are at the project root or inside a submodule.
+2. **Identify the build target:** does CI run `verify`, `package`, or `deploy`? Which final phase is called, and is `clean` called beforehand?
+3. **Map phases → goals:** inspect packaging and plugins/`executions` binding goals to phases. When a test fails, identify whether it came from Surefire or Failsafe; when compilation fails, check Compiler Plugin/JDK.
+4. **Read the dependency graph:** inspect `<dependencies>`, scopes, `dependencyManagement`/BOMs, then check the actual resolved result with `mvn dependency:tree`.
+5. **Check where artifacts come from:** inspect `settings.xml`, mirrors, internal repositories, local cache, and network accessibility. Distinguish plugin download errors from application dependency download errors.
 
-Công cụ chẩn đoán thường dùng:
+Common diagnostic commands:
 
-| Lệnh | Dùng khi nào |
+| Command | When to use |
 | --- | --- |
-| `mvn -version` | Xác minh Maven đang dùng JDK nào, phiên bản nào. |
-| `mvn help:effective-pom` | Tìm cấu hình thực tế sau kế thừa/management/profile. |
-| `mvn dependency:tree` | Xem dependency transitive và phiên bản/scope được chọn. |
-| `mvn help:active-profiles` | Kiểm tra profile đang kích hoạt. |
-| `mvn -X verify` | Lấy log debug khi lỗi khó giải thích. |
-| `mvn -o verify` | Kiểm tra build offline với cache hiện có. |
+| `mvn -version` | Verify which JDK and Maven version are being used. |
+| `mvn help:effective-pom` | Find the effective configuration after inheritance/management/profiles. |
+| `mvn dependency:tree` | Inspect transitive dependencies and resolved versions/scopes. |
+| `mvn help:active-profiles` | Check which profiles are currently active. |
+| `mvn -X verify` | Get debug logs when errors are hard to explain. |
+| `mvn -o verify` | Test an offline build against the current cache. |
 
-Các goal `help:*` và `dependency:*` cũng là goal của plugin; khi chạy lần đầu Maven có thể phải tải plugin tương ứng.
+The `help:*` and `dependency:*` goals are plugin goals too; on first run, Maven may need to download the corresponding plugin.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Misconceptions
 
-**“`mvn package` chỉ gọi plugin đóng gói.”** Sai. Maven thực hiện cả chuỗi phase trước `package` và các goal được gắn, gồm compile và test trong cấu hình JAR thông thường.
+**"`mvn package` only calls the packaging plugin."** False. Maven runs the entire phase sequence prior to `package` and all bound goals, including compile and test in a standard JAR configuration.
 
-**“Khai dependency là JAR đã nằm trong file JAR ứng dụng.”** Sai. Khai dependency ảnh hưởng classpath khi biên dịch/chạy theo scope, còn việc tạo *fat/uber JAR* phải cấu hình công cụ đóng gói tương ứng (ví dụ Shade hoặc Spring Boot plugin, tùy loại dự án).
+**"Declaring a dependency puts its JAR inside the application JAR."** False. Declaring a dependency affects the compile/runtime classpath per its scope; creating a *fat/uber JAR* requires configuring an appropriate packaging tool (such as the Shade or Spring Boot plugin, depending on project type).
 
-**“`install` nghĩa là đưa bản build lên server.”** Sai. `install` đưa artifact vào local repository; `deploy` dùng cho remote repository.
+**"`install` means pushing the build to a server."** False. `install` places the artifact into the local repository; `deploy` is for remote repositories.
 
-**“Plugin và dependency đều là một loại khai báo.”** Sai. Cả hai có thể được tải dưới dạng artifact, nhưng phục vụ hai classpath và mục đích khác nhau: code của dự án và quá trình build.
+**"Plugins and dependencies are the same kind of declaration."** False. Both may be downloaded as artifacts, but they serve two separate classpaths and purposes: project code versus the build process itself.
 
-**“`dependencyManagement` tự thêm mọi thư viện, `pluginManagement` tự chạy mọi plugin.”** Sai. Chúng chủ yếu quản lý phiên bản/cấu hình cho phần được dùng; cần xem dependency thực sự hoặc binding/goal thực sự.
+**"`dependencyManagement` adds all libraries automatically, and `pluginManagement` runs all plugins automatically."** False. They mainly manage versions/configurations for parts that are used; you must check actual dependencies or actual bindings/goals.
 
-**“Thiếu dependency thì xóa toàn bộ `.m2`.”** Đây là cách sửa quá rộng. Trước tiên kiểm tra tọa độ/phiên bản, scope, mirror, credentials, network, `settings.xml` và artifact lỗi; nếu cache hỏng chỉ xử lý đúng đường dẫn cần thiết.
+**"Missing a dependency? Delete all of `.m2`."** That is an overly broad fix. First check coordinates/versions, scopes, mirrors, credentials, network, `settings.xml`, and the failing artifact; if the cache is corrupted, remove only the specific broken path.
 
-**“Build chạy trên máy tôi là sẽ chạy ở mọi máy.”** Chưa chắc. JDK, biến môi trường, mirror, profile, plugin version, snapshot và tài nguyên ngoài có thể khác. Muốn build ổn định, pin phiên bản, dùng Maven Wrapper nếu dự án cung cấp, đưa cấu hình chia sẻ vào POM/parent hợp lý, giữ credential ở kênh cấu hình an toàn.
+**"If it builds on my machine, it will build everywhere."** Not guaranteed. JDKs, environment variables, mirrors, profiles, plugin versions, snapshots, and external resources can differ. For reliable builds, pin versions, use Maven Wrapper if provided, place shared config cleanly in the POM/parent, and keep credentials in secure configuration channels.
 
-## 10. Tự kiểm tra mô hình tư duy
+## 10. Mental Model Self-Check
 
-- Vì sao `mvn test` thường chưa tạo JAR, trong khi `mvn package` có thể tạo? Vì chúng dừng ở hai phase khác nhau của default lifecycle; goal đóng gói thường gắn ở `package`.
-- Một thư viện chỉ dùng trong test nên có scope nào? `test`, vì không cần nằm trong runtime classpath của app.
-- Vì sao đổi parent POM có thể làm plugin hoạt động khác dù POM con không sửa? Vì effective POM chịu ảnh hưởng cấu hình kế thừa và plugin management.
-- Một module đã `mvn install` thành công có tự hiện trên máy đồng đội không? Không; local repository của mỗi máy khác nhau, muốn chia sẻ cần remote repository (hoặc phương thức phân phối khác).
-- Nếu muốn biết vì sao phiên bản thư viện X xuất hiện, nên bắt đầu ở đâu? `mvn dependency:tree`, sau đó xem khai báo trực tiếp, `dependencyManagement`/BOM và các đường transitive.
+- Why does `mvn test` usually not produce a JAR while `mvn package` can? Because they stop at two different phases of the default lifecycle; the packaging goal is normally bound to `package`.
+- What scope should a test-only library have? `test`, so it does not end up on the application's runtime classpath.
+- Why can changing a parent POM alter plugin behavior even if the child POM is untouched? Because the effective POM is affected by inherited configuration and plugin management.
+- Does a module built with `mvn install` automatically appear on a teammate's machine? No; each machine's local repository is separate—sharing requires a remote repository (or another distribution mechanism).
+- If you want to know why library version X appeared, where should you start? `mvn dependency:tree`, then inspect direct declarations, `dependencyManagement`/BOMs, and transitive paths.
 
-**Câu nhớ nhanh:** *POM khai báo dự án; lifecycle định thứ tự; plugin goal làm việc; dependency cung cấp thư viện; repository lưu và phân phối artifact.* Đọc một build Maven bằng cách nối đúng năm mắt xích này.
+**Quick mnemonic:** *POM declares the project; lifecycle sets the order; plugin goals do the work; dependencies supply libraries; repositories store and distribute artifacts.* Read any Maven build by connecting these five links properly.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
 - [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)

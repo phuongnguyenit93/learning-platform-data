@@ -1,52 +1,52 @@
-# Thiết kế mã kiểm thử, dữ liệu và các lớp hỗ trợ có thể duy trì
+# Designing Maintainable Test Code, Data, and Support Layers
 
-Mã kiểm thử là một phần của sản phẩm kỹ thuật. Nó cần được đọc, sửa, chạy và mở rộng trong suốt vòng đời hệ thống. Khi kiểm thử có cấu trúc khó hiểu, dữ liệu phụ thuộc lẫn nhau hoặc lớp hỗ trợ che giấu quá nhiều hành vi, mỗi thay đổi nhỏ có thể làm tăng chi phí bảo trì và khiến nhóm mất niềm tin vào kết quả.
+Test code is part of the engineering product. It needs to be read, modified, executed, and extended throughout the system's lifecycle. When tests have hard-to-understand structures, mutually dependent data, or support layers that hide too much behavior, every small change can drive up maintenance costs and erode the team's confidence in results.
 
-Thiết kế có thể duy trì bắt đầu từ ba thành phần liên kết với nhau:
+Maintainable design starts from three interconnected components:
 
-- **Mã kiểm thử:** diễn đạt rõ hành vi cần xác minh, điều kiện đầu vào và kết quả mong đợi.
-- **Dữ liệu kiểm thử:** tạo đúng trạng thái cần thiết, có thể tái tạo và không gây phụ thuộc giữa các lần chạy.
-- **Các lớp hỗ trợ:** cung cấp cách tạo dữ liệu, thao tác với hệ thống và quan sát kết quả mà không che khuất mục tiêu của kiểm thử.
+- **Test code:** clearly expresses the behavior to verify, input conditions, and expected results.
+- **Test data:** establishes the exact required state, is reproducible, and avoids cross-run dependencies.
+- **Support layers:** provide ways to create data, interact with the system, and observe outcomes without obscuring the test's objective.
 
-Một bộ kiểm thử tốt không nhất thiết có nhiều abstraction hoặc framework riêng. Nó cần đủ cấu trúc để tránh lặp lại công việc, nhưng vẫn giữ được mối liên hệ trực tiếp giữa tên kiểm thử, hành vi nghiệp vụ và assertion. Mỗi lớp hỗ trợ cần có mục đích rõ, phạm vi trách nhiệm nhỏ và cách sử dụng nhất quán.
+A good test suite does not necessarily need heavy abstractions or a custom framework. It needs enough structure to avoid duplicating work while preserving a direct link between test name, business behavior, and assertions. Each support layer needs a clear purpose, small responsibility scope, and consistent usage.
 
-## 1. Nguyên tắc thiết kế mã kiểm thử có thể duy trì
+## 1. Principles of Maintainable Test Code Design
 
-Mã kiểm thử cần giúp người đọc nhanh chóng trả lời ba câu hỏi: điều kiện nào đang được thiết lập, hành động nào được kiểm tra và điều gì chứng minh hành vi đúng.
+Test code should help readers quickly answer three questions: what condition is being set up, what action is being tested, and what proves the behavior is correct.
 
-### Diễn đạt hành vi thay vì chi tiết triển khai
+### Express Behavior Instead of Implementation Details
 
-Tên kiểm thử và cấu trúc nội dung nên mô tả hành vi quan sát được. Ví dụ, **rejectsOrderWhenRequestedQuantityExceedsAvailableStock** nói rõ điều kiện và kết quả. Một tên như **testMethod3** hoặc **testSave** không cho biết lý do kiểm thử tồn tại.
+Test names and body structure should describe observable behavior. For example, **rejectsOrderWhenRequestedQuantityExceedsAvailableStock** clearly states the condition and result. A name like **testMethod3** or **testSave** reveals nothing about why the test exists.
 
-Ưu tiên mô tả quy tắc nghiệp vụ thay vì tên phương thức nội bộ. Nếu một kiểm thử chỉ đạt khi gọi đúng một hàm private hoặc phụ thuộc vào thứ tự gọi nội bộ không phải hợp đồng của thành phần, nó có thể trở nên mong manh khi thiết kế được cải tiến.
+Prefer describing business rules rather than internal method names. If a test passes only when calling a specific private function or relies on internal call ordering that is not part of the component's contract, it can become brittle when the design evolves.
 
-### Mỗi kiểm thử nên có một mục tiêu chính
+### Each Test Should Have One Primary Objective
 
-Một kiểm thử có thể xác minh nhiều assertion liên quan đến cùng một hành vi. Tuy nhiên, nếu nó đồng thời kiểm tra tạo đơn, thanh toán, gửi email, cập nhật kho và báo cáo, khi thất bại sẽ khó xác định vấn đề nằm ở đâu.
+A test can verify multiple assertions related to the same behavior. However, if it simultaneously checks order creation, payment, email sending, inventory updates, and reporting, failures make it hard to pinpoint where the issue lies.
 
-Hãy chia kiểm thử theo hành vi có ý nghĩa. Giữ những assertion cần thiết để xác minh đầy đủ hành vi đó, nhưng tránh gom nhiều quy tắc độc lập vào một kịch bản dài.
+Split tests by meaningful behaviors. Keep the assertions needed to fully verify that behavior, while avoiding bundling unrelated rules into one long scenario.
 
-### Giữ phần thiết lập dễ hiểu
+### Keep Setup Easy to Understand
 
-Thiết lập dữ liệu có thể chiếm nhiều dòng hơn assertion, nhưng người đọc vẫn cần biết vì sao dữ liệu đó quan trọng. Dùng tên biến mô tả vai trò, giá trị và trạng thái. Tránh các biến như a, x1, obj2 trong kịch bản nghiệp vụ.
+Data setup may span more lines than assertions, yet readers still need to understand why that data matters. Use variable names describing roles, values, and states. Avoid names like `a`, `x1`, or `obj2` in business scenarios.
 
-### Ưu tiên tính xác định và khả năng tái hiện
+### Prioritize Determinism and Reproducibility
 
-Cùng một mã kiểm thử, dữ liệu và điều kiện môi trường nên tạo ra cùng một kết quả. Tránh phụ thuộc vào thời gian hiện tại, thứ tự ngẫu nhiên, dữ liệu dùng chung hoặc dịch vụ bên ngoài không kiểm soát được nếu không có lý do rõ ràng.
+Identical test code, data, and environment conditions should produce identical results. Avoid relying on current system time, random ordering, shared data, or uncontrolled external services without clear justification.
 
-### Chỉ trừu tượng hóa khi tạo ra lợi ích
+### Abstract Only When It Creates Value
 
-Một helper tốt làm giảm lặp lại và làm rõ ý định. Một helper kém khiến người đọc phải mở nhiều lớp mới hiểu kiểm thử đang làm gì. Trước khi tạo lớp hỗ trợ, hãy xác định phần nào thực sự lặp lại hoặc cần che giấu chi tiết kỹ thuật.
+A good helper reduces duplication and clarifies intent. A poor helper forces readers to open multiple layers just to understand what the test does. Before creating a support class, identify what truly repeats or needs technical detail encapsulation.
 
-## 2. Cấu trúc một kiểm thử rõ ràng
+## 2. Structuring a Clear Test
 
-Một cấu trúc phổ biến là Arrange–Act–Assert:
+A common structure is Arrange–Act–Assert:
 
-1. **Arrange:** chuẩn bị dữ liệu, trạng thái và phụ thuộc.
-2. **Act:** thực hiện hành động cần kiểm tra.
-3. **Assert:** xác minh kết quả quan sát được.
+1. **Arrange:** prepare data, state, and dependencies.
+2. **Act:** perform the action under test.
+3. **Assert:** verify observable outcomes.
 
-Ví dụ với JUnit 5:
+Example with JUnit 5:
 
 ~~~java
 @Test
@@ -61,11 +61,11 @@ void rejectsOrderWhenRequestedQuantityExceedsAvailableStock() {
 }
 ~~~
 
-Phần Arrange tạo tồn kho có hai sản phẩm. Phần Act yêu cầu ba sản phẩm. Phần Assert xác minh đơn bị từ chối và tồn kho không bị thay đổi. Người đọc có thể hiểu mục tiêu mà không cần biết chi tiết triển khai của OrderService.
+The Arrange section creates inventory with two items. The Act section requests three items. The Assert section verifies the order is rejected and inventory remains unchanged. Readers can grasp the objective without knowing OrderService's internal implementation details.
 
-### Đặt tên kiểm thử theo điều kiện và kết quả
+### Naming Tests by Condition and Result
 
-Có thể dùng một trong các mẫu:
+One of these patterns can be used:
 
 - doesXWhenY
 - returnsXForY
@@ -73,38 +73,38 @@ Có thể dùng một trong các mẫu:
 - transitionsFromXToYWhenZ
 - givenX_whenY_thenZ
 
-Không cần ép mọi nhóm dùng cùng một mẫu tên nếu quy ước hiện tại đã rõ. Điều quan trọng là tên có ý nghĩa, nhất quán và không phụ thuộc vào số thứ tự.
+There is no need to force every team onto the same naming pattern if existing conventions are already clear. What matters is that names are meaningful, consistent, and independent of sequence numbers.
 
-### Tránh kiểm thử phụ thuộc thứ tự
+### Avoiding Order-Dependent Tests
 
-Mỗi kiểm thử nên có thể chạy độc lập. Không nên yêu cầu kiểm thử A chạy trước để tạo dữ liệu cho kiểm thử B. Nếu một bộ kiểm thử chỉ đạt khi chạy theo một thứ tự cụ thể, trạng thái dùng chung hoặc cleanup có thể đang sai.
+Every test should be runnable independently. Never require Test A to run first to create data for Test B. If a suite passes only when run in a specific order, shared state or cleanup is likely broken.
 
-### Giữ assertion có ý nghĩa
+### Keeping Assertions Meaningful
 
-Assertion nên kiểm tra điều kiện cần thiết, không chỉ kiểm tra rằng một đối tượng không null hoặc một danh sách không rỗng khi yêu cầu cần xác minh nội dung cụ thể.
+Assertions should verify necessary conditions, not merely check that an object is non-null or a list is non-empty when requirements demand checking specific content.
 
-Ví dụ, thay vì chỉ xác minh đơn hàng tồn tại, hãy kiểm tra mã khách hàng, tổng tiền, trạng thái và các thuộc tính liên quan đến quy tắc đang kiểm tra. Tuy nhiên, không cần kiểm tra mọi trường của đối tượng trong mọi test; hãy tập trung vào kết quả của hành vi.
+For instance, instead of checking only that an order exists, verify customer ID, total amount, status, and attributes relevant to the rule under test. However, there is no need to assert every field on an object in every test; focus on the outcomes of the behavior.
 
-## 3. Chia sẻ thiết lập mà không che khuất ý định
+## 3. Sharing Setup Without Obscuring Intent
 
-Thiết lập lặp lại là lý do phổ biến để tạo fixture hoặc helper. Việc chia sẻ nên giảm mã lặp nhưng không làm người đọc mất khả năng nhìn thấy dữ liệu quan trọng.
+Repetitive setup is a common reason to create fixtures or helpers. Sharing should cut duplicate code without depriving readers of visibility into important data.
 
-### Fixture là gì?
+### What Is a Fixture?
 
-Fixture là dữ liệu hoặc trạng thái cần thiết để thực hiện kiểm thử. Fixture có thể gồm đối tượng trong bộ nhớ, bản ghi cơ sở dữ liệu, tệp, cấu hình, tài khoản hoặc môi trường dịch vụ.
+A fixture is the data or state required to execute a test. Fixtures can include in-memory objects, database records, files, configurations, accounts, or service environments.
 
-Một fixture tốt:
+A good fixture:
 
-- Có tên mô tả vai trò và trạng thái.
-- Chỉ chứa dữ liệu cần thiết cho kịch bản.
-- Có thể tạo lại với kết quả ổn định.
-- Không phụ thuộc vào thứ tự kiểm thử.
-- Có cách dọn dẹp hoặc cô lập phù hợp.
-- Cho phép thay đổi những thuộc tính quan trọng của kịch bản.
+- Has a name describing its role and state.
+- Contains only data needed for the scenario.
+- Can be recreated with stable results.
+- Does not depend on test execution order.
+- Has appropriate cleanup or isolation mechanisms.
+- Allows overriding key scenario attributes.
 
-### Dùng factory cho dữ liệu mặc định hợp lệ
+### Using Factories for Valid Default Data
 
-Factory tạo đối tượng với giá trị mặc định hợp lý. Người viết test chỉ cần chỉ rõ những thuộc tính liên quan.
+Factories create objects with sensible default values. Test authors only need to specify relevant attributes.
 
 ~~~java
 final class CustomerFactory {
@@ -118,7 +118,7 @@ final class CustomerFactory {
 }
 ~~~
 
-Trong kiểm thử:
+In a test:
 
 ~~~java
 @Test
@@ -131,11 +131,11 @@ void allowsActiveCustomerToPlaceOrder() {
 }
 ~~~
 
-Tên aValidCustomer giúp người đọc hiểu dữ liệu cơ sở. Nếu email hoặc trạng thái là điều kiện quan trọng, nên thể hiện trực tiếp trong test hoặc dùng một factory có tham số rõ ràng.
+The name `aValidCustomer` helps readers understand the baseline data. If email or status is a key condition, express it explicitly in the test or use a factory with clear parameters.
 
-### Dùng Builder khi dữ liệu có nhiều thuộc tính tùy chọn
+### Using Builders When Objects Have Many Optional Attributes
 
-Builder phù hợp khi đối tượng có nhiều trường và mỗi kiểm thử chỉ cần thay đổi một vài trường. Builder nên có giá trị mặc định hợp lệ và tên phương thức dễ hiểu.
+Builders fit when an object has many fields and each test only varies a few. Builders should supply valid defaults and intuitive method names.
 
 ~~~java
 Customer customer = CustomerBuilder.aCustomer()
@@ -144,37 +144,37 @@ Customer customer = CustomerBuilder.aCustomer()
     .build();
 ~~~
 
-Tránh tạo builder có hàng chục phương thức không rõ ý nghĩa hoặc mặc định ẩn chứa điều kiện quan trọng. Nếu một test cần dữ liệu bất thường, tên builder và các thuộc tính thay đổi phải làm rõ điều đó.
+Avoid creating builders with dozens of unclear methods or defaults hiding critical conditions. If a test needs unusual data, the builder name and overridden attributes should make that clear.
 
-### Object Mother và giới hạn sử dụng
+### Object Mother and Usage Limits
 
-Object Mother là nơi cung cấp một số đối tượng mẫu có ý nghĩa nghiệp vụ, chẳng hạn anActiveCustomer() hoặc anOverdueInvoice(). Cách này hữu ích khi các mẫu được dùng rộng rãi và có tên ổn định.
+An Object Mother provides several business-meaningful sample objects, such as `anActiveCustomer()` or `anOverdueInvoice()`. This works well when samples are widely reused and have stable names.
 
-Nhược điểm là thư viện mẫu có thể phát triển quá lớn, chứa nhiều trường hợp gần giống nhau hoặc che giấu giá trị cụ thể. Chỉ duy trì các mẫu thực sự phổ biến; với trường hợp riêng, dùng factory hoặc builder để diễn đạt trực tiếp.
+The drawback is that sample libraries can bloat, accumulate near-duplicate variants, or hide concrete values. Maintain only genuinely common samples; for specific cases, use factories or builders to express details directly.
 
-## 4. Thiết kế dữ liệu kiểm thử có tính độc lập
+## 4. Designing Independent Test Data
 
-Dữ liệu dùng chung là một nguyên nhân lớn gây kiểm thử không ổn định. Một test cập nhật bản ghi có thể làm test khác thất bại; một test xóa tài khoản có thể khiến lần chạy tiếp theo không còn dữ liệu.
+Shared data is a major source of unstable tests. One test updating a record can break another; one test deleting an account can leave the next run without data.
 
-### Tạo dữ liệu riêng cho từng kiểm thử
+### Creating Dedicated Data per Test
 
-Khi có thể, mỗi test nên tạo dữ liệu riêng với định danh duy nhất. Có thể dùng UUID, tiền tố theo test hoặc cơ chế cấp phát định danh của môi trường.
+Whenever possible, each test should create its own data with unique identifiers. Use UUIDs, test-specific prefixes, or environment-provided ID allocators.
 
-Không nên dựa vào một tài khoản hoặc bản ghi cố định mà nhiều test cùng sửa đổi. Nếu phải dùng dữ liệu dùng chung vì chi phí tạo cao, cần bảo đảm test chỉ đọc hoặc có cơ chế khóa và khôi phục được kiểm soát.
+Avoid relying on a fixed account or record modified by multiple tests. If shared data is unavoidable due to high setup cost, ensure tests only read it or employ controlled locking and restoration mechanisms.
 
-### Không phụ thuộc vào thứ tự hoặc kết quả lần chạy trước
+### Avoiding Dependencies on Execution Order or Prior Runs
 
-Trước khi chạy, trạng thái cần được thiết lập rõ ràng. Sau khi chạy, dữ liệu phải được xóa hoặc cách ly để lần chạy sau không bị ảnh hưởng.
+Before running, state must be explicitly established. After running, data must be deleted or isolated so subsequent runs stay unaffected.
 
-Với cơ sở dữ liệu thử nghiệm, có thể dùng transaction rollback, schema riêng, database riêng hoặc tạo/xóa bản ghi theo từng test. Chọn cách phù hợp với kiến trúc và hành vi cần kiểm tra. Transaction rollback không phù hợp nếu hệ thống thực hiện commit qua nhiều kết nối hoặc phát sự kiện ra ngoài transaction.
+For test databases, use transaction rollbacks, dedicated schemas, dedicated databases, or per-test record creation/deletion. Pick the approach matching the architecture and behavior under test. Transaction rollbacks do not fit if the system commits across multiple connections or emits events outside the transaction.
 
-### Sử dụng dữ liệu tổng hợp và an toàn
+### Using Synthetic and Safe Data
 
-Tránh sao chép dữ liệu cá nhân hoặc bí mật từ môi trường thật vào kiểm thử nếu chưa có biện pháp bảo vệ và cơ sở phù hợp. Dữ liệu tổng hợp nên đủ thực tế để kiểm tra định dạng, quan hệ và quy tắc nghiệp vụ nhưng không chứa thông tin có thể nhận diện người thật.
+Avoid copying personal data or secrets from production into tests without proper safeguards and authorization. Synthetic data should be realistic enough to verify formats, relationships, and business rules without containing real-person identifiable information.
 
-### Dùng thời gian cố định khi kiểm thử quy tắc thời gian
+### Using Fixed Time When Testing Time-Dependent Rules
 
-Nếu hành vi phụ thuộc vào ngày hiện tại, hạn dùng hoặc thời điểm hết hạn, hãy tiêm một Clock hoặc nguồn thời gian có thể điều khiển thay vì gọi trực tiếp thời gian hệ thống.
+If behavior depends on the current date, expiration, or deadlines, inject a controllable `Clock` or time source instead of calling system time directly.
 
 ~~~java
 class SubscriptionService {
@@ -190,7 +190,7 @@ class SubscriptionService {
 }
 ~~~
 
-Kiểm thử có thể dùng đồng hồ cố định:
+Tests can use a fixed clock:
 
 ~~~java
 @Test
@@ -207,15 +207,15 @@ void marksSubscriptionExpiredAfterItsExpiryTime() {
 }
 ~~~
 
-Cách này tránh phụ thuộc thời điểm chạy và giúp kiểm tra chính xác ranh giới thời gian, múi giờ hoặc ngày nhuận.
+This avoids dependence on wall-clock run times and allows testing exact time boundaries, time zones, or leap days.
 
-## 5. Quản lý vòng đời dữ liệu và cleanup
+## 5. Managing Data Lifecycles and Cleanup
 
-Dữ liệu kiểm thử cần được tạo, sử dụng và dọn dẹp theo cách có thể dự đoán. Cleanup không nên là một thao tác tùy chọn được thực hiện khi người viết nhớ đến.
+Test data needs to be created, used, and cleaned up predictably. Cleanup should not be an optional step performed only when an author remembers.
 
-### Thiết lập và dọn dẹp ở đúng phạm vi
+### Setting Up and Cleaning Up at the Right Scope
 
-JUnit 5 cung cấp @BeforeEach và @AfterEach cho công việc cần chạy trước hoặc sau mỗi test. Dùng chúng cho tài nguyên thực sự được chia sẻ trong phạm vi lớp hoặc test.
+JUnit 5 provides `@BeforeEach` and `@AfterEach` for tasks that must run before or after every test. Use them for resources genuinely shared across a class or test scope.
 
 ~~~java
 class CustomerRepositoryTest {
@@ -235,51 +235,51 @@ class CustomerRepositoryTest {
 }
 ~~~
 
-Nếu tài nguyên cần được dọn ngay cả khi quá trình thiết lập có thể thất bại, hoặc cần quản lý nhiều tài nguyên, hãy cân nhắc try-with-resources hoặc cơ chế lifecycle có bảo đảm.
+If resources must be cleaned up even when setup partially fails, or when managing multiple resources, consider try-with-resources or guaranteed lifecycle hooks.
 
-### Chọn đúng phạm vi chia sẻ
+### Choosing the Right Sharing Scope
 
-- **Theo test:** phù hợp với dữ liệu có thể thay đổi và cần độc lập cao.
-- **Theo lớp:** phù hợp với tài nguyên khởi tạo tốn kém nhưng phải bảo đảm test không làm thay đổi trạng thái dùng chung.
-- **Theo bộ kiểm thử:** chỉ dùng khi có lý do rõ và cơ chế khôi phục đáng tin cậy.
-- **Theo môi trường:** phù hợp với dịch vụ hoặc cơ sở dữ liệu dùng chung, nhưng cần cách ly dữ liệu và kiểm soát truy cập.
+- **Per test:** suits mutable data needing high independence.
+- **Per class:** suits costly-to-start resources provided tests do not mutate shared state.
+- **Per test suite:** use only with clear justification and reliable restoration mechanisms.
+- **Per environment:** suits shared services or databases, requiring data isolation and access controls.
 
-Phạm vi chia sẻ càng rộng thì nguy cơ test ảnh hưởng lẫn nhau càng cao. Tối ưu thời gian khởi tạo không nên làm mất tính xác định.
+The broader the sharing scope, the higher the risk of cross-test interference. Optimizing startup time should never sacrifice determinism.
 
-### Dọn dẹp theo cách an toàn
+### Cleaning Up Safely
 
-Cleanup cần xử lý cả trường hợp test thất bại. Với tài nguyên hệ thống như tệp, container, socket hoặc tiến trình, dùng cơ chế đóng tài nguyên rõ ràng. Với dữ liệu cơ sở dữ liệu, chỉ xóa những bản ghi do test tạo ra, tránh thao tác xóa rộng dựa trên điều kiện không đủ chặt.
+Cleanup must handle test failures as well. For system resources like files, containers, sockets, or processes, use explicit resource-closing mechanisms. For database records, delete only records created by the test, avoiding broad deletes based on loose conditions.
 
-Không nên để cleanup che giấu lỗi. Nếu test thất bại vì trạng thái không đúng, việc xóa dữ liệu ngay có thể làm mất bằng chứng cần điều tra. Có thể lưu log hoặc snapshot cần thiết trước khi dọn.
+Never let cleanup hide failures. If a test fails due to invalid state, immediate deletion can erase evidence needed for investigation. Capture necessary logs or snapshots before cleaning up.
 
-## 6. Thiết kế các lớp hỗ trợ theo trách nhiệm
+## 6. Designing Support Layers by Responsibility
 
-Các lớp hỗ trợ làm cho kiểm thử dễ đọc hơn khi chúng gom một nhóm thao tác kỹ thuật có ý nghĩa. Tuy nhiên, một lớp hỗ trợ không nên trở thành nơi chứa toàn bộ logic kiểm thử.
+Support layers make tests more readable when grouping meaningful technical operations. However, a support layer should not become a dumping ground for all test logic.
 
-Có thể phân chia thành các lớp sau:
+Responsibilities can be separated into layers such as:
 
-- **Factory hoặc Builder:** tạo dữ liệu và đối tượng.
-- **Fixture hoặc Test Data Manager:** quản lý trạng thái và vòng đời dữ liệu.
-- **Client hoặc Gateway kiểm thử:** giao tiếp với API hoặc phụ thuộc.
-- **Page Object hoặc Screen Object:** đóng gói thao tác và bộ định vị trên giao diện.
-- **Assertion Helper:** diễn đạt các xác minh lặp lại có ý nghĩa nghiệp vụ.
-- **Environment/Configuration Helper:** cung cấp cấu hình và tài nguyên kiểm thử.
-- **Clock hoặc Random Provider:** kiểm soát thời gian và tính ngẫu nhiên.
-- **Stub/Mock/Fake:** thay thế phụ thuộc theo mục tiêu kiểm thử.
+- **Factory or Builder:** creates data and objects.
+- **Fixture or Test Data Manager:** manages state and data lifecycles.
+- **Test Client or Gateway:** communicates with APIs or dependencies.
+- **Page Object or Screen Object:** encapsulates UI operations and locators.
+- **Assertion Helper:** expresses recurring business-meaningful checks.
+- **Environment/Configuration Helper:** supplies test configurations and resources.
+- **Clock or Random Provider:** controls time and randomness.
+- **Stub/Mock/Fake:** replaces dependencies according to test goals.
 
-Tên lớp nên phản ánh vai trò, chẳng hạn OrderTestData, PaymentApiClient hoặc OrderAssertions. Tránh những tên chung như Utils, CommonHelper hoặc BaseTest chứa nhiều chức năng không liên quan.
+Class names should reflect their roles, such as `OrderTestData`, `PaymentApiClient`, or `OrderAssertions`. Avoid generic names like `Utils`, `CommonHelper`, or `BaseTest` mixing unrelated capabilities.
 
-### Một lớp nên có một lý do thay đổi chính
+### One Class Should Have One Primary Reason to Change
 
-Nếu một lớp vừa tạo khách hàng, gọi API, kiểm tra cơ sở dữ liệu, tạo báo cáo và xóa dữ liệu, nó đang gánh quá nhiều trách nhiệm. Khi một quy tắc thay đổi, nhiều test có thể bị ảnh hưởng theo cách khó dự đoán.
+If one class creates customers, calls APIs, checks databases, builds reports, and deletes data, it bears too many responsibilities. When a rule changes, many tests can break unpredictably.
 
-Tách lớp theo ranh giới hợp lý giúp thay đổi cục bộ và làm rõ quyền sở hữu. Tuy nhiên, không nên tạo lớp cho từng dòng lệnh đơn giản. Mục tiêu là giảm độ phức tạp tổng thể, không tăng số lượng tệp.
+Splitting classes along sensible boundaries localizes changes and clarifies ownership. Still, do not create classes for single trivial lines. The goal is reducing overall complexity, not multiplying file counts.
 
-## 7. Tạo lớp hỗ trợ API và kiểm thử tích hợp
+## 7. Creating Support Layers for API and Integration Testing
 
-Khi kiểm thử API, client hỗ trợ nên đóng gói cách thiết lập request, xác thực và phân tích response. Nhưng assertion về nghiệp vụ nên nằm ở test hoặc helper có tên thể hiện rõ hành vi.
+In API testing, support clients should encapsulate request construction, authentication, and response parsing. Business assertions, however, should reside in the test or helpers clearly expressing behavior.
 
-Ví dụ:
+Example:
 
 ~~~java
 final class OrdersApiClient {
@@ -310,7 +310,7 @@ final class OrdersApiClient {
 }
 ~~~
 
-Kiểm thử:
+Test:
 
 ~~~java
 @Test
@@ -326,19 +326,19 @@ void createsOrderForValidRequest() throws Exception {
 }
 ~~~
 
-Ví dụ tối giản này minh họa ranh giới giữa client và test. Trong hệ thống thực tế, nên dùng JSON parser hoặc DTO để xác minh cấu trúc và giá trị thay vì tìm chuỗi trong response. Client không nên tự động coi mọi phản hồi là thành công hoặc giấu mã trạng thái và nội dung lỗi.
+This minimal example illustrates the boundary between client and test. In production systems, use a JSON parser or DTOs to verify structure and values instead of substring matching on responses. Clients should not silently assume all responses succeed or hide status codes and error payloads.
 
-### Không biến client thành lớp nghiệp vụ
+### Avoid Turning Clients into Business Layers
 
-Một OrdersApiClient nên gửi request và trả kết quả. Nếu nó tự quyết định đơn hàng nào hợp lệ, tự tạo nhiều đối tượng nghiệp vụ hoặc tự khẳng định test đã đạt, trách nhiệm trở nên khó phân biệt.
+An `OrdersApiClient` should send requests and return results. If it decides which orders are valid, constructs complex business entities, or asserts tests passed internally, responsibilities blur.
 
-Có thể tạo helper cấp cao hơn như OrderWorkflow nếu nhiều test thực sự cần thực hiện cùng một hành trình. Nhưng helper cần cho phép người đọc nhìn thấy các điểm quan trọng và không được che giấu assertion cần thiết.
+Higher-level helpers like `OrderWorkflow` can be created if multiple tests genuinely share the exact same journey. Yet helpers must keep key checkpoints visible to readers and never obscure essential assertions.
 
-## 8. Thiết kế Page Object cho kiểm thử giao diện
+## 8. Designing Page Objects for UI Testing
 
-Page Object đóng gói bộ định vị và thao tác trên một trang hoặc thành phần giao diện. Nó giúp giảm lặp lại khi giao diện thay đổi và giữ test tập trung vào mục tiêu người dùng.
+Page Objects encapsulate locators and interactions on a page or UI component. They reduce duplication when UI changes and keep tests focused on user goals.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 final class LoginPage {
@@ -366,7 +366,7 @@ final class LoginPage {
 }
 ~~~
 
-Test có thể diễn đạt hành vi:
+Tests can express behavior:
 
 ~~~java
 @Test
@@ -377,36 +377,36 @@ void showsErrorForInvalidCredentials() {
     loginPage.enterPassword("incorrect-password");
     loginPage.submit();
 
-    assertEquals("Thông tin đăng nhập không hợp lệ",
+    assertEquals("Invalid login credentials",
                  loginPage.errorMessage());
 }
 ~~~
 
-### Giữ Page Object ở đúng ranh giới
+### Keeping Page Objects Within Proper Boundaries
 
-Page Object nên cung cấp thao tác và thông tin quan sát của trang. Tránh đặt mọi assertion nghiệp vụ, điều hướng toàn bộ ứng dụng và dữ liệu kiểm thử vào một lớp duy nhất.
+Page Objects should expose actions and observable page state. Avoid stuffing all business assertions, full-application navigation, and test data generation into one class.
 
-Không nên tạo một BasePage khổng lồ chứa các phương thức cho mọi trang. Dùng thành phần dùng chung khi có hành vi thực sự chung và ổn định.
+Avoid creating a giant `BasePage` holding methods for every page. Use shared components when genuinely common, stable behavior exists.
 
-Đối với giao diện động, cần chờ điều kiện cụ thể thay vì dùng sleep cố định. Chờ phần tử hiển thị, trạng thái tải kết thúc hoặc điều kiện nghiệp vụ được phản ánh trên trang sẽ ổn định hơn chờ một số giây tùy ý.
+For dynamic UIs, wait on explicit conditions rather than fixed sleeps. Waiting for an element to become visible, loading states to finish, or business conditions to reflect on the page is far more reliable than arbitrary second delays.
 
-## 9. Dùng Test Double đúng mục đích
+## 9. Using Test Doubles Purposefully
 
-Test double là đối tượng thay thế một phụ thuộc thật trong kiểm thử. Các dạng phổ biến gồm:
+A test double replaces a real dependency in tests. Common forms include:
 
-- **Dummy:** được truyền vào nhưng không tham gia hành vi cần kiểm tra.
-- **Stub:** trả về dữ liệu đã định trước.
-- **Spy:** ghi nhận cách nó được sử dụng.
-- **Mock:** cho phép xác minh tương tác mong đợi.
-- **Fake:** triển khai đơn giản nhưng có hành vi thực tế, chẳng hạn repository lưu trong bộ nhớ.
+- **Dummy:** passed in without participating in the behavior under test.
+- **Stub:** returns predefined data.
+- **Spy:** records how it was used.
+- **Mock:** allows verifying expected interactions.
+- **Fake:** simplified implementation with working behavior, such as an in-memory repository.
 
-Chọn loại phù hợp với câu hỏi cần kiểm tra. Không nên dùng mock cho mọi phụ thuộc vì test có thể chỉ xác minh cách gọi nội bộ thay vì kết quả nghiệp vụ.
+Pick the form matching the question under test. Avoid mocking every dependency because tests may end up verifying internal call plumbing rather than business outcomes.
 
-### Khi nào nên dùng mock hoặc stub?
+### When to Use Mocks or Stubs?
 
-Dùng khi cần cô lập thành phần khỏi dịch vụ ngoài, mô phỏng phản hồi lỗi khó tạo hoặc kiểm tra một tương tác có ý nghĩa trong hợp đồng.
+Use them when isolating components from external services, simulating hard-to-reproduce error responses, or verifying a contract-significant interaction.
 
-Ví dụ, kiểm tra dịch vụ đơn hàng xử lý khi cổng thanh toán từ chối:
+For example, testing how the order service handles a payment gateway decline:
 
 ~~~java
 @Test
@@ -421,23 +421,23 @@ void keepsOrderUnpaidWhenPaymentIsDeclined() {
 }
 ~~~
 
-Ở đây stub mô phỏng phản hồi từ chối. Assertion tập trung vào kết quả nghiệp vụ của dịch vụ đơn hàng.
+Here a stub simulates the decline response. Assertions focus on the order service's business outcome.
 
-### Khi nào nên dùng fake hoặc phụ thuộc thật?
+### When to Use Fakes or Real Dependencies?
 
-Fake hữu ích khi cần hành vi đủ thực tế nhưng không muốn phụ thuộc hạ tầng nặng. Ví dụ, một repository trong bộ nhớ có thể phù hợp cho kiểm thử logic ứng dụng. Tuy nhiên, fake không chứng minh truy vấn SQL, transaction hoặc hành vi của cơ sở dữ liệu thật.
+Fakes help when realistic behavior is needed without heavy infrastructure dependencies. For instance, an in-memory repository fits application logic tests. However, fakes do not prove SQL queries, transactions, or real database behavior.
 
-Với rủi ro nằm ở giao tiếp hoặc cấu hình, cần kiểm thử tích hợp với phụ thuộc thật hoặc môi trường tương đương. Mỗi lần dùng test double, hãy ghi rõ phần nào được thay thế và giới hạn của bằng chứng.
+For risks residing in communication or configuration, run integration tests against real dependencies or equivalent environments. Whenever using test doubles, state clearly what is substituted and the evidence's limits.
 
-### Tránh kiểm tra quá sâu vào chi tiết nội bộ
+### Avoid Over-Inspecting Internal Details
 
-Nếu test xác minh chính xác một phương thức private được gọi bao nhiêu lần, nó có thể thất bại khi refactor dù hành vi bên ngoài không đổi. Chỉ xác minh tương tác khi tương tác đó là một phần quan trọng của hợp đồng, chẳng hạn không gửi thanh toán lần thứ hai hoặc phát đúng một sự kiện.
+If a test checks exactly how many times a private method was invoked, refactoring can break it even when external behavior stays identical. Verify interactions only when the interaction itself is a critical part of the contract, such as not sending a duplicate charge or emitting exactly one event.
 
-## 10. Xây dựng Assertion Helper có ý nghĩa
+## 10. Building Meaningful Assertion Helpers
 
-Khi nhiều test cần xác minh cùng một tập điều kiện nghiệp vụ, assertion helper có thể giúp giảm lặp và làm rõ mục đích.
+When many tests verify the same set of business conditions, assertion helpers cut duplication and clarify intent.
 
-Ví dụ:
+Example:
 
 ~~~java
 final class OrderAssertions {
@@ -450,7 +450,7 @@ final class OrderAssertions {
 }
 ~~~
 
-Cách dùng:
+Usage:
 
 ~~~java
 @Test
@@ -461,19 +461,19 @@ void marksOrderPaidAfterSuccessfulPayment() {
 }
 ~~~
 
-Helper này hữu ích nếu khái niệm “đơn đã thanh toán hợp lệ” được dùng lặp lại. Nếu mỗi test chỉ cần một assertion đơn giản, gọi assertion trực tiếp có thể dễ đọc hơn.
+This helper is useful if the concept of a "valid paid order" recurs frequently. If a test only needs one simple assertion, calling it directly is often clearer.
 
-### Thông báo lỗi cần giúp điều tra
+### Error Messages Must Aid Investigation
 
-Một assertion helper nên cung cấp thông tin đủ để biết điều kiện nào thất bại. Tránh helper chỉ trả về false hoặc ném lỗi chung chung như “validation failed”. Có thể dùng thông điệp mô tả, giá trị mong đợi và giá trị thực tế.
+An assertion helper should supply enough detail to tell which condition failed. Avoid helpers returning `false` or throwing vague errors like "validation failed." Include descriptive messages, expected values, and actual values.
 
-Không nên xây dựng một ngôn ngữ assertion riêng quá phức tạp. Hãy tận dụng thư viện kiểm thử hiện có và bổ sung helper cho các khái niệm nghiệp vụ thật sự có ích.
+Do not build an overly complex custom assertion DSL. Leverage existing testing libraries and add helpers only for genuinely helpful business concepts.
 
-## 11. Tổ chức cấu trúc thư mục và phạm vi dùng chung
+## 11. Organizing Directory Structure and Sharing Scope
 
-Cấu trúc thư mục cần giúp nhóm tìm được test, dữ liệu và lớp hỗ trợ liên quan. Có thể tổ chức theo tính năng hoặc theo loại kiểm thử, tùy quy mô dự án.
+Directory layout should help the team locate tests, data, and related support classes. Organize by feature or test type depending on project scale.
 
-Ví dụ:
+Example:
 
 ~~~text
 src/test/java/
@@ -492,106 +492,106 @@ src/test/java/
     ApiTestClient.java
 ~~~
 
-Với dự án lớn, có thể tách test đơn vị, tích hợp và E2E thành source set hoặc module riêng. Không nên tạo cấu trúc quá sâu khiến việc tìm test khó hơn.
+For large projects, unit, integration, and E2E tests may live in separate source sets or modules. Avoid overly deep hierarchies that make tests harder to locate.
 
-### Đặt lớp hỗ trợ gần nơi sử dụng
+### Placing Support Classes Close to Usage
 
-Nếu helper chỉ phục vụ một nhóm test, đặt nó gần nhóm đó. Chỉ đưa vào thư mục support chung khi nhiều khu vực thực sự dùng và có hợp đồng ổn định.
+If a helper serves only one test group, keep it near that group. Move it to a shared `support` folder only when multiple areas genuinely use it and it holds a stable contract.
 
-Lớp hỗ trợ dùng chung có tác động rộng. Thay đổi một mặc định có thể làm nhiều test thay đổi hành vi. Cần có chủ sở hữu, tài liệu ngắn và kiểm thử cho chính helper khi logic của nó đủ phức tạp.
+Shared support classes carry wide blast radius. Changing a default can alter behavior across many tests. They require owners, brief documentation, and tests of their own when logic grows complex.
 
-### Tránh kế thừa chỉ để chia sẻ vài dòng
+### Avoid Inheritance Just to Share a Few Lines
 
-Kế thừa từ BaseTest có thể tiện nhưng dễ tạo phụ thuộc ẩn: thứ tự setup, biến toàn cục, hook tự động và cleanup khó theo dõi. Ưu tiên composition, extension hoặc helper rõ ràng. Dùng kế thừa khi thực sự có quan hệ và lifecycle chung ổn định.
+Inheriting from a `BaseTest` may feel convenient yet easily breeds hidden dependencies: setup ordering, global variables, automatic hooks, and obscure cleanup. Prefer composition, extensions, or explicit helpers. Use inheritance only when a genuinely stable shared relationship and lifecycle exist.
 
-## 12. Kiểm soát cấu hình và phụ thuộc của bộ kiểm thử
+## 12. Controlling Configuration and Dependencies of the Test Suite
 
-Một bộ kiểm thử có thể không ổn định nếu phụ thuộc vào cấu hình ẩn hoặc phiên bản thư viện không được kiểm soát.
+A test suite becomes unstable if it relies on hidden configs or uncontrolled library versions.
 
-Nên:
+Best practices:
 
-- Quản lý phiên bản thư viện kiểm thử trong build file.
-- Dùng cấu hình theo môi trường và không hard-code bí mật.
-- Tách cấu hình dùng chung khỏi dữ liệu nghiệp vụ của test.
-- Kiểm tra cấu hình bắt buộc ngay khi khởi tạo.
-- Cung cấp thông báo rõ khi môi trường hoặc phụ thuộc không sẵn sàng.
-- Ghi nhận phiên bản dịch vụ và công cụ liên quan khi kết quả phụ thuộc.
-- Tránh truy cập Internet hoặc dịch vụ thật trong test đơn vị.
-- Giới hạn quyền của tài khoản và tài nguyên kiểm thử.
+- Manage test library versions in build files.
+- Use environment-based configuration and never hardcode secrets.
+- Separate shared configuration from business test data.
+- Validate required configuration upon startup.
+- Provide clear error messages when environments or dependencies are unavailable.
+- Record versions of relevant services and tools when results depend on them.
+- Avoid internet or live external service access in unit tests.
+- Restrict permissions of test accounts and resources.
 
-Nếu một test cần thông tin xác thực, lấy từ cơ chế quản lý bí mật phù hợp và không ghi giá trị đó vào log hoặc thông báo lỗi.
+If a test needs credentials, fetch them via approved secret management mechanisms and never write those values to logs or error messages.
 
-## 13. Làm cho kiểm thử dễ chạy và dễ điều tra
+## 13. Making Tests Easy to Run and Investigate
 
-Mã kiểm thử có thể rất tốt nhưng vẫn khó duy trì nếu nhóm không biết chạy một test riêng, không tìm được log hoặc không phân biệt lỗi sản phẩm với lỗi môi trường.
+Even well-written test code is hard to maintain if the team cannot run a single test, locate logs, or distinguish product bugs from environment errors.
 
-Một bộ kiểm thử dễ vận hành nên có:
+An operable test suite should provide:
 
-- Cách chạy một test hoặc một nhóm test cụ thể.
-- Cách chạy toàn bộ test phù hợp với tầng.
-- Quy ước đặt tên và phân loại test.
-- Thông tin về môi trường và dữ liệu cần thiết.
-- Log có định danh tương quan khi gọi nhiều dịch vụ.
-- Thông báo lỗi có ngữ cảnh.
-- Quy tắc retry rõ ràng và không che giấu flaky test.
-- Hướng dẫn cleanup khi test bị dừng giữa chừng.
+- Ways to run a single test or specific test group.
+- Ways to run all tests appropriate to a layer.
+- Test naming and categorization conventions.
+- Information on required environments and data.
+- Logs with correlation IDs across multi-service calls.
+- Contextual error messages.
+- Clear retry rules that do not mask flaky tests.
+- Cleanup instructions when tests abort mid-run.
 
-### Không dùng retry để che giấu tính không ổn định
+### Never Use Retries to Mask Instability
 
-Chạy lại tự động có thể hữu ích khi hạ tầng có lỗi tạm thời, nhưng nếu test chỉ đạt sau nhiều lần thử, nhóm cần điều tra nguyên nhân. Báo cáo nên giữ lại lần thất bại ban đầu và phân biệt kết quả retry với kết quả ổn định.
+Automatic retries can help handle transient infrastructure errors, yet if a test passes only after several attempts, the team must investigate the cause. Reports should preserve the initial failure and distinguish retry outcomes from stable passes.
 
-### Phân loại test để quản lý thời gian chạy
+### Categorizing Tests to Manage Runtime
 
-Có thể dùng tag hoặc nhóm riêng:
+Tags or groups can be used:
 
-- unit: nhanh, cô lập, chạy thường xuyên.
-- integration: cần dịch vụ hoặc tài nguyên tích hợp.
-- e2e: hành trình xuyên hệ thống, chi phí cao hơn.
-- slow: test dài cần lịch chạy riêng.
-- flaky-investigation: test đang được điều tra, không nên biến thành nhóm bị bỏ quên.
+- `unit`: fast, isolated, run frequently.
+- `integration`: requires integration services or resources.
+- `e2e`: cross-system journeys, higher cost.
+- `slow`: long tests needing a separate schedule.
+- `flaky-investigation`: tests under investigation, must not turn into a forgotten bucket.
 
-Tên tag và cơ chế lọc tùy framework. Cần tránh loại bỏ test khỏi pipeline mà không có chủ sở hữu và kế hoạch xử lý.
+Tag names and filtering mechanisms depend on the framework. Avoid dropping tests from pipelines without an owner and resolution plan.
 
-## 14. Thiết kế để kiểm thử song song an toàn
+## 14. Designing for Safe Parallel Execution
 
-Khi bộ kiểm thử chạy song song, dữ liệu và tài nguyên dùng chung dễ tạo xung đột.
+When test suites run in parallel, shared data and resources easily cause conflicts.
 
-Cần xem xét:
+Consider:
 
-- Định danh riêng cho mỗi test hoặc worker.
-- Schema, database hoặc namespace tách biệt.
-- Không dùng biến static có thể thay đổi giữa các test.
-- Không ghi vào cùng một tệp hoặc tài khoản dùng chung.
-- Port và tài nguyên mạng được cấp phát an toàn.
-- Cleanup chỉ xóa tài nguyên do test sở hữu.
-- Test không phụ thuộc thứ tự chạy hoặc thời gian thực.
-- Test double và fake không chia sẻ trạng thái ngoài ý muốn.
+- Unique identifiers per test or worker.
+- Isolated schemas, databases, or namespaces.
+- No mutable static state shared across tests.
+- No writing to the same shared file or account.
+- Safe allocation of ports and network resources.
+- Cleanup deleting only resources owned by that test.
+- No reliance on run order or wall-clock time.
+- Test doubles and fakes not sharing unintended state.
 
-Nếu không thể chạy song song an toàn, hãy giới hạn song song cho nhóm test cụ thể và ghi rõ lý do. Không nên dùng khóa toàn cục cho toàn bộ bộ kiểm thử nếu chỉ một vài test có xung đột; hãy thu hẹp phạm vi đồng bộ.
+If a subset cannot run safely in parallel, limit concurrency specifically for that subset and document why. Avoid applying a global lock across the entire suite when only a few tests conflict; narrow the synchronization scope.
 
-## 15. Ví dụ tổng hợp: thiết kế bộ kiểm thử cho dịch vụ đơn hàng
+## 15. Comprehensive Example: Designing a Test Suite for an Order Service
 
-Giả sử dịch vụ đơn hàng có các hành vi tạo đơn, tính tổng tiền, hủy đơn và thanh toán. Dịch vụ phụ thuộc vào repository, cổng thanh toán và đồng hồ hệ thống.
+Suppose an order service supports order creation, total calculation, order cancellation, and payment. The service depends on a repository, a payment gateway, and the system clock.
 
-### Tách kiểm thử theo mục tiêu
+### Splitting Tests by Objective
 
-- Kiểm thử đơn vị cho công thức tính tổng, điều kiện hủy và chuyển trạng thái.
-- Kiểm thử thành phần cho OrderService với repository và cổng thanh toán giả.
-- Kiểm thử tích hợp cho repository thật và hợp đồng với cổng thanh toán sandbox.
-- Kiểm thử E2E cho hành trình tạo đơn và thanh toán thành công.
+- Unit tests for total calculation formulas, cancellation conditions, and state transitions.
+- Component tests for `OrderService` with fake repository and fake payment gateway.
+- Integration tests for real repository and contracts against the sandbox payment gateway.
+- E2E tests for successful order creation and payment journeys.
 
-Mỗi tầng có dữ liệu và lớp hỗ trợ phù hợp. Không nên dùng một kịch bản E2E dài để kiểm tra mọi giá trị biên của công thức.
+Each layer has fitting data and support classes. Avoid using one long E2E scenario to test every formula boundary value.
 
-### Dữ liệu và hỗ trợ
+### Data and Support
 
-- OrderTestData tạo đơn với dữ liệu mặc định hợp lệ.
-- OrderBuilder cho phép thay đổi số lượng, trạng thái và tổng tiền.
-- TestClock cố định thời gian để kiểm tra hạn hủy.
-- FakePaymentGateway trả kết quả có thể điều khiển.
-- OrderRepositoryTest dùng cơ sở dữ liệu thử nghiệm riêng.
-- OrderAssertions xác minh các bất biến nghiệp vụ quan trọng.
+- `OrderTestData` creates orders with valid default data.
+- `OrderBuilder` allows overriding quantities, statuses, and totals.
+- `TestClock` fixes time to check cancellation deadlines.
+- `FakePaymentGateway` returns controllable outcomes.
+- `OrderRepositoryTest` uses a dedicated test database.
+- `OrderAssertions` verifies key business invariants.
 
-### Ví dụ kiểm thử quy tắc hủy
+### Example Cancellation Rule Test
 
 ~~~java
 @Test
@@ -607,9 +607,9 @@ void rejectsCancellationAfterOrderHasShipped() {
 }
 ~~~
 
-Test thể hiện điều kiện quan trọng ngay trong builder và kiểm tra cả kết quả từ chối lẫn trạng thái không bị thay đổi.
+The test makes the key condition explicit right in the builder and checks both the rejection outcome and unchanged status.
 
-### Ví dụ kiểm thử xử lý thanh toán thất bại
+### Example Failed Payment Handling Test
 
 ~~~java
 @Test
@@ -627,141 +627,141 @@ void leavesOrderUnpaidWhenGatewayDeclinesPayment() {
 }
 ~~~
 
-Fake cho phép tạo kết quả từ chối ổn định. Kiểm thử tích hợp riêng cần xác minh hợp đồng và cách dịch vụ giao tiếp với phụ thuộc thật hoặc sandbox.
+The fake provides stable decline responses. Separate integration tests must still verify contracts and communication against real or sandbox dependencies.
 
-## 16. Những dấu hiệu cho thấy mã kiểm thử khó bảo trì
+## 16. Warning Signs of Unmaintainable Test Code
 
-Hãy xem xét thiết kế lại khi gặp các dấu hiệu:
+Consider redesigning when encountering these signs:
 
-- Nhiều test có cùng một khối setup dài nhưng không có fixture rõ.
-- Thay đổi một factory làm hàng loạt test không liên quan thất bại.
-- Tên test không thể hiện điều kiện hoặc kết quả.
-- Test cần chạy theo thứ tự mới đạt.
-- Dữ liệu được hard-code và tái sử dụng giữa nhiều test.
-- Helper có quá nhiều tham số hoặc hành vi ẩn.
-- Assertion nằm sâu trong nhiều lớp và khó biết test đang xác minh điều gì.
-- BaseTest chứa nhiều hook, trạng thái và biến dùng chung.
-- Test dùng sleep để chờ thay vì chờ điều kiện.
-- Test thất bại nhưng log không cho biết dữ liệu hoặc bước gây lỗi.
-- Mock quá nhiều khiến test chỉ xác minh cách gọi nội bộ.
-- Test flaky bị retry liên tục mà không có kế hoạch xử lý.
+- Many tests repeat the same long setup block without a clear fixture.
+- Changing one factory breaks numerous unrelated tests.
+- Test names do not express conditions or outcomes.
+- Tests must run in a specific order to pass.
+- Hardcoded data is reused across multiple tests.
+- Helpers take too many parameters or perform hidden behaviors.
+- Assertions are buried deep across layers, obscuring what the test verifies.
+- `BaseTest` accumulates many hooks, states, and shared variables.
+- Tests use sleeps to wait instead of condition waits.
+- Tests fail yet logs lack data or failing steps.
+- Heavy mocking leaves tests verifying only internal call plumbing.
+- Flaky tests get retried continuously without a remediation plan.
 
-Không phải mọi dấu hiệu đều cần một lần refactor lớn. Có thể bắt đầu bằng việc làm rõ tên, tách một fixture, loại bỏ trạng thái dùng chung hoặc bổ sung thông báo assertion.
+Not every sign demands a huge rewrite. Start by clarifying names, extracting a fixture, removing shared state, or enriching assertion messages.
 
-## 17. Refactor mã kiểm thử một cách an toàn
+## 17. Refactoring Test Code Safely
 
-Khi refactor, mục tiêu là cải thiện khả năng đọc và bảo trì mà không làm thay đổi ý nghĩa kiểm chứng.
+During refactoring, the goal is improving readability and maintainability without altering verification intent.
 
-Một quy trình phù hợp:
+A suitable workflow:
 
-1. Chọn nhóm test có vấn đề cụ thể.
-2. Xác định hành vi và assertion cần được giữ nguyên.
-3. Ghi nhận thời gian chạy và các phụ thuộc.
-4. Tách dữ liệu lặp thành factory hoặc builder có tên rõ.
-5. Tách thao tác kỹ thuật khỏi assertion nghiệp vụ.
-6. Loại bỏ trạng thái dùng chung hoặc phụ thuộc thứ tự.
-7. Chạy lại test riêng, nhóm test liên quan và pipeline phù hợp.
-8. So sánh kết quả, thời gian chạy và khả năng điều tra lỗi.
-9. Cập nhật hướng dẫn hoặc quy ước nếu cách dùng thay đổi.
+1. Select a test group with specific issues.
+2. Identify behaviors and assertions that must be preserved.
+3. Record runtime and dependencies.
+4. Extract repeated data into clearly named factories or builders.
+5. Separate technical mechanics from business assertions.
+6. Remove shared state or order dependencies.
+7. Re-run individual tests, related groups, and relevant pipelines.
+8. Compare outcomes, runtime, and failure diagnosability.
+9. Update guides or conventions if usage patterns changed.
 
-Không nên tạo abstraction tổng quát trước khi hiểu các trường hợp sử dụng. Hai đoạn mã trông giống nhau có thể đại diện cho hai quy tắc nghiệp vụ khác nhau. Chỉ hợp nhất khi ý nghĩa và trách nhiệm thực sự giống nhau.
+Avoid building generic abstractions before understanding use cases. Two similar-looking code snippets might represent two distinct business rules. Merge only when intent and responsibility genuinely match.
 
-## 18. Quy ước và tài liệu cho lớp hỗ trợ
+## 18. Conventions and Documentation for Support Classes
 
-Các lớp hỗ trợ dùng chung cần có quy ước để tránh mỗi người sử dụng theo một cách.
+Shared support classes need conventions so everyone uses them consistently.
 
-Nên ghi ngắn gọn:
+Briefly document:
 
-- Mục đích và phạm vi sử dụng.
-- Giá trị mặc định được tạo ra.
-- Những thuộc tính nào bắt buộc phải chỉ định.
-- Cách tạo dữ liệu riêng và cleanup.
-- Những phụ thuộc bên ngoài.
-- Cách xử lý lỗi và tài nguyên.
-- Ví dụ sử dụng trong một test.
-- Người hoặc nhóm sở hữu khi helper được dùng rộng.
+- Purpose and usage scope.
+- Default values generated.
+- Which attributes must be specified explicitly.
+- How isolated data and cleanup work.
+- External dependencies.
+- Error and resource handling.
+- Usage example inside a test.
+- Owning person or team when broadly used.
 
-Không cần tài liệu dài cho mọi factory nhỏ. Nhưng helper có lifecycle, cấu hình hoặc side effect cần được giải thích rõ.
+Skip lengthy docs for every tiny factory. However, helpers carrying lifecycles, configurations, or side effects require clear explanations.
 
-## 19. Danh sách rà soát chất lượng mã kiểm thử
+## 19. Test Code Quality Review Checklist
 
-Trước khi hợp nhất một thay đổi liên quan đến test, có thể rà soát:
+Before merging test-related changes, review:
 
-| Khía cạnh | Câu hỏi |
+| Aspect | Question |
 |---|---|
-| Ý định | Tên và nội dung test có nói rõ hành vi cần kiểm chứng không? |
-| Cấu trúc | Arrange, Act và Assert có dễ nhận ra không? |
-| Tính độc lập | Test có thể chạy riêng và chạy song song an toàn không? |
-| Dữ liệu | Dữ liệu có riêng, ổn định và phù hợp với tình huống không? |
-| Cleanup | Tài nguyên và dữ liệu có được dọn an toàn khi thất bại không? |
-| Assertion | Kết quả có đủ cụ thể để phát hiện hành vi sai không? |
-| Abstraction | Factory, builder và helper có giảm độ phức tạp không? |
-| Test double | Mock hoặc fake có phù hợp với câu hỏi cần kiểm tra không? |
-| Khả năng điều tra | Khi thất bại, log và thông báo có đủ ngữ cảnh không? |
-| Vòng đời | Có chủ sở hữu và kế hoạch cập nhật khi yêu cầu thay đổi không? |
+| Intent | Do test name and body state the behavior to verify clearly? |
+| Structure | Are Arrange, Act, and Assert easy to identify? |
+| Independence | Can the test run standalone and safely in parallel? |
+| Data | Is data isolated, stable, and appropriate for the scenario? |
+| Cleanup | Are resources and data cleaned up safely upon failure? |
+| Assertions | Are checks specific enough to catch wrong behavior? |
+| Abstraction | Do factories, builders, and helpers reduce complexity? |
+| Test doubles | Are mocks or fakes suited to the question under test? |
+| Diagnosability | On failure, do logs and messages provide enough context? |
+| Lifecycle | Is there an owner and plan to update when requirements change? |
 
-Danh sách này là công cụ hỗ trợ rà soát, không phải yêu cầu phải tạo thêm lớp cho mọi test. Nếu một test nhỏ đã rõ và độc lập, giữ nguyên cấu trúc đơn giản thường là lựa chọn tốt.
+This checklist supports code reviews rather than mandating extra classes for every test. When a small test is already clear and independent, keeping its simple structure is often best.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Pitfalls
 
-- **Tạo framework kiểm thử quá sớm:** abstraction chưa được kiểm chứng làm tăng độ phức tạp.
-- **Dùng helper chung cho mọi thứ:** trách nhiệm bị trộn lẫn và hành vi ẩn khó theo dõi.
-- **Dùng dữ liệu cố định dùng chung:** test ảnh hưởng lẫn nhau và không ổn định.
-- **Không kiểm soát thời gian hoặc tính ngẫu nhiên:** lỗi khó tái hiện.
-- **Cleanup không đầy đủ:** trạng thái cũ ảnh hưởng lần chạy tiếp theo.
-- **Mock tất cả phụ thuộc:** bỏ qua lỗi hợp đồng và tích hợp thật.
-- **Assertion quá yếu:** test đạt dù hành vi nghiệp vụ vẫn sai.
-- **Assertion quá chi tiết vào nội bộ:** refactor hợp lệ làm test thất bại.
-- **Kế thừa BaseTest quá rộng:** lifecycle và trạng thái dùng chung trở nên khó hiểu.
-- **Không ghi nhận giới hạn của dữ liệu hoặc môi trường:** kết quả bị diễn giải quá mức.
-- **Không duy trì helper dùng chung:** thay đổi mặc định làm nhiều test hỏng mà không rõ nguyên nhân.
-- **Chỉ đo số lượng test:** nhiều test không đồng nghĩa với bằng chứng tốt.
+- **Building test frameworks too early:** unproven abstractions raise complexity.
+- **Using one catch-all helper for everything:** responsibilities blur and hidden behavior impedes tracing.
+- **Using fixed shared data:** tests interfere with one another and turn unstable.
+- **Failing to control time or randomness:** failures become hard to reproduce.
+- **Incomplete cleanup:** leftover state corrupts subsequent runs.
+- **Mocking all dependencies:** misses contract and real integration bugs.
+- **Overly weak assertions:** tests pass even when business behavior is wrong.
+- **Assertions overly tied to internals:** valid refactoring breaks tests.
+- **Overly broad `BaseTest` inheritance:** lifecycles and shared state grow obscure.
+- **Failing to document data or environment limits:** results get over-interpreted.
+- **Neglecting shared helpers:** changing defaults breaks many tests mysteriously.
+- **Measuring only test counts:** many tests do not equate to strong evidence.
 
-## 21. Mẫu thiết kế một kiểm thử và lớp hỗ trợ
+## 21. Design Template for a Test and Support Layer
 
-Có thể dùng mẫu sau để rà soát hoặc thiết kế một nhóm test:
+Use the template below to review or design a test group:
 
 ~~~text
-MỤC TIÊU KIỂM THỬ:
-Hành vi hoặc quy tắc cần xác minh:
+TEST OBJECTIVE:
+Behavior or rule to verify:
 
-ĐIỀU KIỆN:
-Trạng thái ban đầu:
-Dữ liệu cần thiết:
-Phụ thuộc:
-Thời gian / cấu hình:
+CONDITIONS:
+Initial state:
+Required data:
+Dependencies:
+Time / configuration:
 
 TEST:
-Tên test:
+Test name:
 Arrange:
 Act:
 Assert:
-Kết quả mong đợi:
+Expected outcome:
 
-DỮ LIỆU:
+DATA:
 Factory / Builder / Fixture:
-Định danh và phạm vi dữ liệu:
-Cách cleanup:
-Tính độc lập và chạy song song:
+Data identifier and scope:
+Cleanup method:
+Independence and parallel safety:
 
-LỚP HỖ TRỢ:
-Tên lớp:
-Trách nhiệm:
-API sử dụng:
-Side effect:
-Người sở hữu:
+SUPPORT LAYER:
+Class name:
+Responsibility:
+APIs used:
+Side effects:
+Owner:
 
-BẰNG CHỨNG:
-Kết quả chạy:
-Log / dữ liệu quan sát:
-Giới hạn:
-Hành động tiếp theo:
+EVIDENCE:
+Execution result:
+Observed logs / data:
+Limitations:
+Next action:
 ~~~
 
-Mẫu này có thể được thu gọn cho kiểm thử đơn vị đơn giản hoặc mở rộng cho kiểm thử tích hợp và E2E. Mục tiêu là làm rõ ý định, dữ liệu, phụ thuộc và bằng chứng, không tạo thêm thủ tục không cần thiết.
+This template can be trimmed for simple unit tests or expanded for integration and E2E tests. The aim is clarifying intent, data, dependencies, and evidence without adding unnecessary ceremony.
 
-## Kết luận
+## Conclusion
 
-Mã kiểm thử có thể duy trì cần diễn đạt rõ hành vi, dùng dữ liệu độc lập và dự đoán được, đồng thời tổ chức các lớp hỗ trợ theo trách nhiệm cụ thể. Arrange–Act–Assert giúp người đọc nhận ra mục tiêu; factory, builder và fixture giúp tạo dữ liệu nhất quán; client, Page Object, assertion helper và test double giúp đóng gói chi tiết kỹ thuật ở đúng ranh giới.
+Maintainable test code must clearly express behavior, use independent and predictable data, and organize support layers by concrete responsibility. Arrange–Act–Assert helps readers see intent; factories, builders, and fixtures generate consistent data; clients, Page Objects, assertion helpers, and test doubles encapsulate technical details at the right boundaries.
 
-Mỗi abstraction cần làm cho test dễ hiểu hoặc dễ thay đổi hơn. Dữ liệu cần có vòng đời rõ ràng, thời gian và phụ thuộc cần kiểm soát, còn kết quả phải đủ thông tin để điều tra khi thất bại. Khi nhóm duy trì các nguyên tắc này cùng với quy ước và chủ sở hữu rõ ràng, bộ kiểm thử có thể phát triển theo sản phẩm mà không trở thành một hệ thống khó sửa hơn chính phần mềm cần bảo vệ.
+Every abstraction must make tests easier to read or change. Data needs a clear lifecycle, time and dependencies must be controlled, and results must carry sufficient information to investigate failures. When teams uphold these principles alongside clear conventions and ownership, test suites evolve alongside the product without becoming harder to modify than the software they protect.

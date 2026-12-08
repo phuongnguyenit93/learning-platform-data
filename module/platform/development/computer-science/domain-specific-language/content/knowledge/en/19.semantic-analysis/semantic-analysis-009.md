@@ -1,63 +1,63 @@
-﻿# Sửa nhanh trong DSL
+﻿# Quick Fixes in DSLs
 
-Trong một DSL (*Domain-Specific Language*), parser có thể nhận diện được cấu trúc nhưng semantic analyzer vẫn phát hiện những vấn đề như tên trường không tồn tại, kiểu dữ liệu không tương thích, thiếu thuộc tính bắt buộc hoặc hai tùy chọn mâu thuẫn. Người dùng cần hiểu lỗi và sửa lại văn bản. Một công cụ tốt có thể hỗ trợ bằng cách đề xuất thay đổi cụ thể ngay tại vị trí liên quan.
+In a DSL (*Domain-Specific Language*), a parser can recognize syntactic structure while the semantic analyzer still detects issues such as non-existent field names, incompatible data types, missing required attributes, or conflicting options. Users need to understand the error and edit the text. Good tooling assists by proposing concrete edits right at the relevant location.
 
-**Sửa nhanh** (*quick fix*) là một hành động chỉnh sửa được gắn với diagnostic hoặc một vùng mã nguồn. Khi người dùng chọn hành động đó, editor áp dụng một hay nhiều thay đổi đã được xác định trước. Quick fix thường sửa một lỗi cụ thể, chẳng hạn đổi tên thuộc tính, thêm trường còn thiếu, thay giá trị enum hoặc điều chỉnh kiểu biểu thức.
+A **quick fix** is an edit action attached to a diagnostic or a source region. When the user selects that action, the editor applies one or more predefined changes. Quick fixes typically resolve a specific issue, such as renaming an attribute, inserting a missing field, replacing an enum value, or adjusting an expression's type.
 
-Ví dụ, DSL cấu hình đơn hàng có thể có:
+For example, an order-configuration DSL might contain:
 
 ```text
 when order.totla > 100000
 then shipping.fee = 0
 ```
 
-Semantic analyzer phát hiện không có thuộc tính `totla` trong kiểu Order và gợi ý `total`. Một quick fix có thể thay đúng đoạn `totla` bằng `total`. Người dùng xem gợi ý rồi chọn áp dụng; editor cập nhật văn bản và phân tích lại.
+The semantic analyzer detects that no `totla` attribute exists on type `Order` and suggests `total`. A quick fix can replace just the `totla` span with `total`. The user inspects the suggestion and applies it; the editor updates the text and re-analyzes.
 
-Quick fix giúp rút ngắn vòng lặp sửa lỗi, nhưng phải dựa trên thông tin đủ tin cậy. Một hành động sửa sai có thể thay đổi ý nghĩa chính sách, cấu hình hoặc workflow. Vì vậy, thiết kế quick fix cần quan tâm tới phạm vi chỉnh sửa, điều kiện áp dụng, khả năng xem trước và cách hoàn tác.
+Quick fixes shorten the error-repair loop, yet must rest on sufficiently reliable information. An incorrect edit can alter the meaning of a policy, configuration, or workflow. Therefore, quick-fix design must account for edit scope, preconditions, previews, and undo behavior.
 
-## 1. Quick fix là gì?
+## 1. What is a quick fix?
 
-Quick fix là một thao tác có thể được thực hiện để khắc phục một diagnostic hoặc cải thiện cấu trúc DSL tại vị trí đang chọn. Nó thường được cung cấp dưới dạng code action trong editor, menu ngữ cảnh, biểu tượng gợi ý hoặc lệnh trong CLI.
+A quick fix is an actionable edit offered to resolve a diagnostic or improve DSL structure at the selected location. It is usually surfaced as a code action in an editor, context menu, suggestion icon, or CLI command.
 
-Một quick fix thường có:
+A quick fix typically includes:
 
-- **Diagnostic liên quan:** vấn đề làm xuất hiện hành động sửa.
-- **Tiêu đề:** mô tả ngắn điều sẽ thay đổi.
-- **Phạm vi áp dụng:** vị trí hoặc các vùng văn bản bị ảnh hưởng.
-- **Edit:** một hoặc nhiều phép thay thế, chèn hoặc xóa văn bản.
-- **Điều kiện áp dụng:** ngữ cảnh mà hành động còn hợp lệ.
-- **Mức độ chắc chắn:** sửa an toàn hay chỉ là gợi ý cần xem xét.
-- **Thông tin bổ sung:** lý do, preview hoặc tài liệu liên quan.
+- **Associated diagnostic:** the problem triggering the edit action.
+- **Title:** a brief description of what will change.
+- **Applicability scope:** the affected location or text ranges.
+- **Edits:** one or more text replacements, insertions, or deletions.
+- **Preconditions:** the context in which the action remains valid.
+- **Confidence level:** whether it is a safe fix or a suggestion requiring review.
+- **Supplementary details:** rationale, preview, or related documentation.
 
-Ví dụ:
+Example:
 
 ```text
-error DSL-NAME-004: không tìm thấy thuộc tính "totla"
+error DSL-NAME-004: attribute "totla" not found
 
-help: có thể bạn muốn viết "total"
+help: did you mean "total"
 
 Quick fix:
-  Đổi "totla" thành "total"
+  Change "totla" to "total"
 ```
 
-Quick fix khác với một thông báo lỗi thông thường ở chỗ nó mô tả được một chỉnh sửa có thể áp dụng. Một diagnostic có thể chỉ giải thích vấn đề mà không có quick fix nếu hệ thống không đủ thông tin để chọn cách sửa đáng tin cậy.
+A quick fix differs from an ordinary error message in that it specifies an applicable edit. A diagnostic may simply explain the issue without offering a quick fix if the system lacks sufficient certainty to propose a reliable edit.
 
-### Quick fix và refactoring
+### Quick fixes vs. refactoring
 
-Hai khái niệm có phần giao nhau nhưng mục tiêu thường khác:
+These two concepts overlap somewhat, yet their goals usually differ:
 
-- **Quick fix:** xử lý một vấn đề cụ thể hoặc một cảnh báo tại vị trí hiện tại.
-- **Refactoring:** thay đổi cấu trúc chương trình trên một phạm vi rộng hơn nhưng giữ nguyên hành vi theo mục tiêu đã định.
+- **Quick fix:** resolves a specific issue or warning at the current site.
+- **Refactoring:** restructures code over a broader scope while preserving intended behavior.
 
-Ví dụ, đổi một tên trường gõ sai là quick fix. Đổi tên một thuộc tính trên toàn bộ module và cập nhật mọi tham chiếu thường là refactoring.
+For instance, fixing a misspelled field name is a quick fix. Renaming an attribute across an entire module and updating every reference is usually a refactoring.
 
-Một công cụ có thể dùng cùng cơ chế edit cho cả hai, nhưng nên phân loại hành động để người dùng hiểu phạm vi và tác động.
+Tooling may share the same edit machinery for both, yet should categorize actions clearly so users understand scope and impact.
 
-## 2. Quick fix xuất phát từ semantic analysis như thế nào?
+## 2. How quick fixes emerge from semantic analysis
 
-Semantic analyzer hiểu mô hình miền và có thể xác định những vấn đề mà parser không thể phát hiện chỉ bằng grammar.
+The semantic analyzer understands the domain model and identifies issues that the parser cannot catch from grammar alone.
 
-Ví dụ:
+Example:
 
 ```text
 service "catalog" {
@@ -66,39 +66,39 @@ service "catalog" {
 }
 ```
 
-Parser có thể chấp nhận block, phép gán và literal chuỗi. Semantic analysis có thể phát hiện:
+The parser accepts the block, assignments, and string literals. Semantic analysis detects:
 
-- `replicas` cần kiểu Integer nhưng nhận String.
-- `regoin` không phải thuộc tính đã khai báo; có thể người viết muốn `region`.
+- `replicas` expects `Integer` but received `String`.
+- `regoin` is not a declared attribute; the author likely meant `region`.
 
-Từ những diagnostic này, công cụ có thể cung cấp các quick fix khác nhau:
+From these diagnostics, tooling can offer different quick fixes:
 
-- Đổi `"three"` thành một số nguyên, nếu có cách chuyển đổi rõ ràng.
-- Đổi `regoin` thành `region` nếu tên gợi ý đủ chắc chắn.
+- Convert `"three"` to an integer, if an unambiguous conversion exists.
+- Rename `regoin` to `region` if the candidate name is sufficiently certain.
 
-Không phải mọi semantic error đều có thể sửa tự động. Nếu `replicas` có giá trị chuỗi `"three"`, công cụ không thể biết người dùng muốn 3, một biểu thức khác hay một trường cấu hình khác. Nó có thể đề xuất cách sửa nhưng nên để người dùng quyết định.
+Not every semantic error can be fixed automatically. When `replicas` has the string `"three"`, tooling cannot be sure whether the user intended `3`, another expression, or another configuration field. It can suggest an edit while leaving the final decision to the user.
 
-### Quan hệ giữa diagnostic và code action
+### Relationship between diagnostics and code actions
 
-Một diagnostic có thể có không hành động sửa nào, một hành động sửa hoặc nhiều hành động sửa. Một hành động cũng có thể liên quan đến nhiều diagnostic nếu chúng cùng xuất phát từ một nguyên nhân.
+A diagnostic can have zero, one, or multiple repair actions. Conversely, a single action can resolve multiple diagnostics if they stem from the same root cause.
 
-Ví dụ, thiếu một khai báo biến có thể tạo diagnostic ở nhiều vị trí sử dụng. Hành động “Thêm khai báo” có thể sửa toàn bộ các tham chiếu nếu ngữ cảnh và phạm vi rõ ràng.
+For example, a missing variable declaration can trigger diagnostics at several usage sites. An "Add declaration" action can resolve all of those references once scope and context are clear.
 
-## 3. Những dạng quick fix phổ biến
+## 3. Common types of quick fixes
 
-### 3.1. Sửa tên không tồn tại
+### 3.1. Fixing non-existent names
 
-Người dùng gõ sai tên trường, biến, hàm hoặc tài nguyên.
+A user mistypes a field, variable, function, or resource name.
 
 ```text
 when customer.regoin == "north"
 ```
 
-Nếu schema có `region` và độ tương đồng đủ cao, công cụ có thể đề xuất đổi `regoin` thành `region`.
+If the schema defines `region` and similarity is high enough, tooling can propose changing `regoin` to `region`.
 
-### 3.2. Thêm thành phần bắt buộc
+### 3.2. Adding required components
 
-Một khai báo thiếu thuộc tính bắt buộc có thể được sửa bằng cách chèn một dòng hoặc một trường.
+A declaration missing a required attribute can be fixed by inserting a line or field.
 
 ```text
 service "catalog" {
@@ -106,82 +106,82 @@ service "catalog" {
 }
 ```
 
-Nếu schema yêu cầu `replicas`, quick fix có thể chèn `replicas = 1`. Tuy nhiên, giá trị mặc định phải có căn cứ từ schema hoặc đặc tả; không nên tự đoán một giá trị nghiệp vụ.
+If the schema requires `replicas`, a quick fix can insert `replicas = 1`. However, default values must be grounded in the schema or specification; never guess a business value arbitrarily.
 
-### 3.3. Thay giá trị enum
+### 3.3. Replacing enum values
 
 ```text
 environment = "prodution"
 ```
 
-Nếu tập giá trị hợp lệ gồm `development`, `staging` và `production`, công cụ có thể đề xuất thay `prodution` thành `production`.
+If valid values are `development`, `staging`, and `production`, tooling can suggest replacing `prodution` with `production`.
 
-### 3.4. Chuyển đổi kiểu
+### 3.4. Type conversions
 
-Một giá trị có thể được chuyển sang kiểu đích khi chuyển đổi không mất thông tin hoặc có quy tắc rõ.
+A value can be converted to the target type when the conversion is lossless or governed by explicit rules.
 
 ```text
 timeout = 30000
 ```
 
-Nếu DSL yêu cầu Duration và đặc tả quy định số không đơn vị được hiểu là mili giây, quick fix có thể đổi thành `timeout = 30000ms`. Nếu không có quy ước đó, công cụ không nên tự thêm đơn vị dựa trên phỏng đoán.
+If the DSL expects `Duration` and the specification defines unitless numbers as milliseconds, a quick fix can rewrite it to `timeout = 30000ms`. Without such a convention, tooling must not attach units by guesswork.
 
-### 3.5. Xóa hoặc thay thế thuộc tính xung đột
+### 3.5. Removing or replacing conflicting attributes
 
 ```text
 cache = true
 cache = false
 ```
 
-Nếu DSL không cho phép khai báo trùng, có thể đề xuất xóa một khai báo. Nhưng nếu hai giá trị có thể phản ánh cấu hình được kế thừa hoặc override, công cụ cần hiểu semantics trước khi chọn dòng cần xóa.
+If the DSL forbids duplicate declarations, tooling can suggest deleting one entry. Yet if two values could reflect inherited or overridden settings, tooling must understand the semantics before picking which line to remove.
 
-### 3.6. Cập nhật cú pháp đã deprecated
+### 3.6. Updating deprecated syntax
 
-Một thuộc tính cũ có thể được thay bằng tên mới:
+An older attribute can be replaced with its newer name:
 
 ```text
 region_name = "ap-southeast"
 ```
 
-Quick fix có thể đổi `region_name` thành `region` nếu hai thuộc tính tương đương trong phiên bản hiện tại. Nếu cách hiểu hoặc giá trị mặc định thay đổi, cần giải thích tác động trước khi áp dụng.
+A quick fix can change `region_name` to `region` if the two attributes are equivalent in the current version. If semantics or defaults changed, explain the impact before applying.
 
-### 3.7. Thêm import hoặc khai báo tham chiếu
+### 3.7. Adding imports or reference declarations
 
-Nếu một kiểu hoặc hàm đã tồn tại trong module khác nhưng chưa được đưa vào phạm vi, công cụ có thể thêm import hoặc khai báo tham chiếu. Cần xác định đúng namespace, phiên bản và cách tổ chức module.
+If a type or function exists in another module yet is not in scope, tooling can insert an import or reference declaration. It must resolve the right namespace, version, and module layout.
 
-## 4. Phân biệt safe fix và suggestion
+## 4. Distinguishing safe fixes and suggestions
 
-Không phải mọi hành động sửa đều có mức độ chắc chắn như nhau.
+Not every edit action carries the same certainty.
 
-**Safe fix** là chỉnh sửa có thể được suy ra trực tiếp từ quy tắc và ngữ cảnh, với tác động hẹp và có thể dự đoán. Ví dụ, thêm dấu phân cách bị thiếu hoặc thay một token bằng tên chuẩn duy nhất được xác định.
+A **safe fix** is an edit directly deducible from rules and context, with narrow, predictable impact—for instance, inserting a missing delimiter or replacing a token with a uniquely determined canonical name.
 
-**Suggestion** là đề xuất có khả năng đúng nhưng cần người dùng xem xét. Ví dụ, đổi tên trường sang một trong nhiều tên gần giống, hoặc chọn giá trị cấu hình thay thế.
+A **suggestion** is a plausible proposal that requires user review—for example, renaming a field to one of several similar names or selecting an alternative configuration value.
 
-Có thể phân loại:
+Classification:
 
-| Loại | Mức độ chắc chắn | Cách trình bày |
+| Kind | Certainty level | Presentation |
 |---|---|---|
-| Safe fix | Cao, quy tắc rõ | “Thêm dấu đóng block” |
-| Suggested fix | Có nhiều khả năng | “Có thể bạn muốn dùng region” |
-| Refactoring action | Phạm vi rộng, nhiều nơi | Hiển thị số vị trí và preview |
-| Manual guidance | Không thể tạo edit an toàn | Hướng dẫn người dùng sửa thủ công |
+| Safe fix | High, unambiguous rule | "Add closing block delimiter" |
+| Suggested fix | Likely match | "Did you mean `region`?" |
+| Refactoring action | Broad scope, multiple sites | Display edit count and preview |
+| Manual guidance | No safe edit computable | Guide user to edit manually |
 
-Việc phân loại không chỉ là màu sắc hoặc biểu tượng. Nó cần phản ánh cách hành động được suy ra và phạm vi thay đổi thực tế.
+Classification is more than colors or icons. It must reflect how the action was derived and its actual change scope.
 
-### Không có quick fix cũng là kết quả hợp lệ
+### Offering no quick fix is also a valid outcome
 
-Nếu diagnostic không có cách sửa đủ chắc chắn, hệ thống nên giải thích lỗi và chỉ ra nơi tìm thông tin. Việc luôn cố đưa ra một nút “Fix” có thể khiến người dùng tin rằng thao tác đó an toàn dù không phải vậy.
+If a diagnostic has no sufficiently reliable repair, the system should explain the error and point to documentation. Always forcing a "Fix" button misleads users into thinking an edit is safe when it is not.
 
-## 5. Mô hình hóa một quick fix
+## 5. Modeling a quick fix
 
-Một hệ thống có thể biểu diễn quick fix thành đối tượng có cấu trúc thay vì chỉ lưu chuỗi hiển thị.
+A system should represent quick fixes as structured objects rather than plain display strings.
 
-Ví dụ JSON minh họa:
+Illustrative JSON example:
 
 ```json
 {
   "id": "rename-unknown-field",
-  "title": "Đổi 'regoin' thành 'region'",
+  "title": "Change 'regoin' to 'region'",
   "kind": "quickfix",
   "diagnosticCode": "DSL-NAME-004",
   "applicability": "automatic",
@@ -196,72 +196,72 @@ Ví dụ JSON minh họa:
 }
 ```
 
-Các trường có thể gồm:
+Fields may include:
 
-- **id:** định danh hành động trong phiên làm việc hoặc API.
-- **title:** nhãn hiển thị cho người dùng.
-- **kind:** quick fix, refactor hoặc source action.
-- **diagnosticCode:** loại diagnostic liên quan.
-- **applicability:** mức độ áp dụng hoặc yêu cầu xác nhận.
-- **edits:** danh sách thay đổi văn bản.
-- **command:** hành động phụ nếu cần, chẳng hạn yêu cầu semantic analysis chạy lại.
-- **metadata:** thông tin phục vụ preview, grouping hoặc telemetry theo chính sách.
+- **id:** action identifier within the session or API.
+- **title:** user-facing label.
+- **kind:** quick fix, refactor, or source action.
+- **diagnosticCode:** associated diagnostic category.
+- **applicability:** applicability level or confirmation requirement.
+- **edits:** list of text modifications.
+- **command:** follow-up command if needed, such as triggering re-analysis.
+- **metadata:** details supporting preview, grouping, or policy-compliant telemetry.
 
-Định danh nội bộ không nhất thiết phải ổn định qua mọi phiên bản. Nếu client cần nhận diện loại hành động lâu dài, nên có code hoặc kind được tài liệu hóa riêng.
+Internal IDs do not need to remain stable across all versions. If clients must recognize action types long-term, expose a documented code or kind separately.
 
-### Edit là phép thay thế một khoảng nguồn
+### Edits as source-range replacements
 
-Một text edit thường gồm:
+A text edit typically specifies:
 
-- Nguồn hoặc tài liệu cần sửa.
-- Vị trí bắt đầu.
-- Vị trí kết thúc.
-- Nội dung mới.
+- Target source or document.
+- Start position.
+- End position.
+- Replacement text.
 
-Quy ước phổ biến là khoảng nửa mở: bắt đầu được tính vào vùng, kết thúc nằm ngay sau vùng. Với quy ước này, độ dài vùng là end trừ start và có thể biểu diễn thao tác chèn bằng start bằng end.
+A common convention is a half-open interval: start is inclusive, end is immediately past the span. Under this convention, span length equals `end - start`, and insertions are represented by `start == end`.
 
-## 6. Xây dựng edit chính xác
+## 6. Constructing accurate edits
 
-Quick fix cần thay đúng vùng nguồn. Nếu vị trí bị lệch, công cụ có thể sửa nhầm token hoặc làm hỏng cấu trúc.
+Quick fixes must replace exact source spans. If positions shift off target, tooling can corrupt tokens or break structure.
 
-Giả sử nguồn:
+Suppose the source is:
 
 ```text
 when order.totla > 100000
 ```
 
-Edit chỉ nên thay vùng của identifier:
+The edit should target only the identifier's span:
 
 ```text
-start = vị trí đầu của "totla"
-end   = vị trí ngay sau "totla"
+start = start position of "totla"
+end   = position immediately after "totla"
 newText = "total"
 ```
 
-Không nên thay cả dòng nếu chỉ cần đổi một tên. Phạm vi nhỏ giúp giảm rủi ro làm mất comment, khoảng trắng hoặc định dạng mà người dùng đã chọn.
+Never replace the entire line when only one name needs changing. Narrow spans reduce the risk of wiping out comments, whitespace, or user formatting.
 
-### Offset, dòng và cột
+### Offsets, lines, and columns
 
-Các công cụ có thể biểu diễn vị trí bằng offset hoặc cặp dòng/cột. Cần thống nhất đơn vị:
+Tools can express positions via offsets or line/column pairs. Standardize the unit:
 
-- Byte trong UTF-8.
-- Unicode code point.
-- UTF-16 code unit.
-- Cột hiển thị trong editor.
+- UTF-8 bytes.
+- Unicode code points.
+- UTF-16 code units.
+- Visual editor columns.
 
-Nếu lexer lưu offset theo UTF-16 nhưng quick fix lại tính theo byte, vùng thay thế có thể lệch khi văn bản chứa ký tự ngoài ASCII. DSL hỗ trợ tiếng Việt cần xử lý Unicode nhất quán.
+If the lexer records UTF-16 offsets while quick fixes compute byte offsets, replacement ranges will drift whenever non-ASCII text appears. DSLs supporting Vietnamese text must handle Unicode consistently.
 
-### Không tự dựng vị trí từ chuỗi đã hiển thị
+### Never reconstruct positions from displayed strings
 
-Source range nên đến từ token hoặc node AST có source span. Tìm kiếm lại chuỗi tên trong toàn bộ văn bản có thể chọn nhầm một lần xuất hiện khác.
+Source ranges must come directly from tokens or AST nodes carrying source spans. Searching the document again for a matching substring risks hitting a different occurrence.
 
-Ví dụ, từ `region` có thể xuất hiện trong comment, một block khác hoặc nhiều tham chiếu. Diagnostic phải giữ vị trí chính xác của node gây lỗi.
+For example, the word `region` may appear in comments, other blocks, or multiple references. Diagnostics must retain the exact span of the offending node.
 
-## 7. Nhiều edit trong một quick fix
+## 7. Multiple edits in one quick fix
 
-Một hành động có thể cần nhiều thay đổi cùng lúc.
+A single action may require multiple simultaneous edits.
 
-Ví dụ, khi đổi tên thuộc tính trên toàn bộ một tài liệu, quick fix hoặc refactoring có thể tạo nhiều edit:
+For example, when renaming an attribute across a document, a quick fix or refactoring may emit multiple edits:
 
 ```text
 service "catalog" {
@@ -273,140 +273,140 @@ service "billing" {
 }
 ```
 
-Một hành động “Đổi tất cả regoin thành region” có thể thay hai vùng. Trước khi áp dụng, công cụ cần xác định các tham chiếu đó thực sự cùng biểu thị một symbol hoặc cùng một trường hợp cần sửa.
+A "Change all `regoin` to `region`" action modifies two spans. Before applying, tooling must confirm that those sites truly represent the same symbol or issue rather than accidental text matches.
 
-### Áp dụng edit theo thứ tự an toàn
+### Applying edits in safe order
 
-Nếu các vị trí được lưu theo offset của văn bản ban đầu, áp dụng edit từ cuối về đầu sẽ tránh việc thay đổi ở đầu làm dịch offset của những edit phía sau. Một cách khác là dùng API workspace edit có quản lý phiên bản và vùng tài liệu.
+If offsets are computed against the original document, applying edits from back to front prevents earlier replacements from shifting offsets of later edits. Alternatively, use a workspace edit API that manages document versions and ranges.
 
-Không nên tự áp dụng từng edit một cách rời rạc nếu hành động được xem là một đơn vị. Nếu edit thứ ba thất bại sau khi hai edit đầu đã được ghi, tài liệu có thể rơi vào trạng thái chỉ được sửa một phần.
+Never apply individual edits piecemeal when the action forms one logical unit. If the third edit fails after the first two are written, the document is left half-edited.
 
-### Tính nguyên tử
+### Atomicity
 
-Một quick fix gồm nhiều edit nên được áp dụng như một giao dịch:
+A multi-edit quick fix should apply transactionally:
 
-1. Xác nhận mọi vùng edit còn hợp lệ.
-2. Kiểm tra các edit không xung đột hoặc có quy tắc hợp nhất.
-3. Tạo phiên bản văn bản mới.
-4. Áp dụng toàn bộ thay đổi.
-5. Nếu có lỗi, giữ nguyên phiên bản trước.
-6. Ghi nhận một bước undo cho toàn bộ hành động.
+1. Verify all edit ranges remain valid.
+2. Check that edits do not conflict, or apply defined merge rules.
+3. Produce the new document version.
+4. Apply all changes together.
+5. On error, preserve the prior version intact.
+6. Record a single undo step for the entire action.
 
-Tính nguyên tử giúp người dùng không phải tự khôi phục khi một phần của quick fix không thể thực hiện.
+Atomicity spares users from manually cleaning up partially applied quick fixes.
 
-## 8. Điều kiện áp dụng và kiểm tra lại ngữ cảnh
+## 8. Applicability conditions and re-checking context
 
-Một quick fix được đề xuất tại thời điểm phân tích có thể không còn hợp lệ khi người dùng đã sửa tài liệu.
+A quick fix suggested at analysis time may become stale once the user edits the document.
 
-Ví dụ:
+Example:
 
-1. Parser phát hiện tên `regoin` sai.
-2. Editor đề xuất thay bằng `region`.
-3. Người dùng sửa đoạn đó thành `regionCode`.
-4. Quick fix cũ vẫn còn trong menu do giao diện chưa cập nhật.
+1. The parser flags `regoin` as unknown.
+2. The editor suggests replacing it with `region`.
+3. The user manually edits the token to `regionCode`.
+4. The stale quick fix remains in the menu before the UI refreshes.
 
-Nếu áp dụng edit cũ theo offset, nó có thể thay nhầm nội dung mới.
+Applying the stale edit by offset would overwrite the user's new text incorrectly.
 
-### Version hoặc document snapshot
+### Document versions or snapshots
 
-Mỗi quick fix nên gắn với phiên bản tài liệu hoặc snapshot nguồn mà nó được tạo ra. Trước khi áp dụng, editor có thể:
+Every quick fix should be bound to the document version or source snapshot from which it was generated. Before applying, the editor can:
 
-- Kiểm tra document version còn khớp.
-- Xác nhận source range vẫn chứa nội dung dự kiến.
-- Chạy lại điều kiện applicability.
-- Yêu cầu semantic analysis tạo action mới nếu tài liệu đã thay đổi.
+- Confirm the document version still matches.
+- Verify the source range still contains the expected text.
+- Re-evaluate applicability preconditions.
+- Request fresh actions from semantic analysis if the document changed.
 
-Nếu không thể xác nhận, nên từ chối edit cũ và yêu cầu tính lại quick fix.
+If confirmation fails, reject the stale edit and recompute quick fixes.
 
 ### Preconditions
 
-Một quick fix có thể định nghĩa điều kiện:
+A quick fix can define preconditions:
 
-- Diagnostic liên quan vẫn tồn tại.
-- Node AST vẫn có cùng loại.
-- Symbol đích vẫn tồn tại và còn truy cập được.
-- Schema hoặc phiên bản DSL chưa thay đổi.
-- Vùng nguồn chưa bị sửa.
-- Không có edit khác xung đột.
+- Associated diagnostic still exists.
+- AST node still has the same kind.
+- Target symbol still exists and remains accessible.
+- Schema or DSL version has not changed.
+- Source span has not been modified.
+- No conflicting edits exist.
 
-Điều kiện nên được kiểm tra ngay trước khi áp dụng, không chỉ lúc tạo menu.
+Preconditions should be verified right before applying, not only when populating menus.
 
-## 9. Preview, xác nhận và undo
+## 9. Preview, confirmation, and undo
 
-Trước khi áp dụng một hành động có phạm vi đáng kể, công cụ nên cho người dùng xem nội dung sẽ thay đổi.
+Before applying an action with significant scope, tooling should let users preview what will change.
 
 ### Preview
 
-Preview có thể hiển thị:
+A preview can display:
 
-- Đoạn trước và sau.
-- Số tệp hoặc số vùng bị sửa.
-- Giá trị cũ và giá trị mới.
-- Các khai báo hoặc tham chiếu liên quan.
-- Tác động có thể có đến cấu hình hoặc semantics.
+- Before and after snippets.
+- Count of modified files or spans.
+- Old and new values.
+- Impacted declarations or references.
+- Potential configuration or semantic impacts.
 
-Ví dụ:
+Example:
 
 ```diff
 -    regoin = "ap-southeast"
 +    region = "ap-southeast"
 ```
 
-Với một quick fix đơn giản chỉ thay một token, preview có thể ngắn gọn. Với refactoring nhiều tệp, preview nên cho phép xem từng vùng và tổng số thay đổi.
+For a simple quick fix replacing one token, previews can be compact. For multi-file refactorings, previews should allow inspecting individual spans and total edit counts.
 
-### Xác nhận
+### Confirmation
 
-Safe fix nhỏ có thể được áp dụng trực tiếp theo thiết kế editor. Hành động có khả năng đổi semantics, xóa dữ liệu hoặc thay đổi nhiều tệp nên yêu cầu người dùng xác nhận rõ ràng.
+Small safe fixes can apply directly depending on editor UX. Actions capable of altering semantics, deleting data, or touching multiple files should require explicit user confirmation.
 
-Không nên dùng một quy tắc chung rằng mọi quick fix đều tự động áp dụng hoặc mọi quick fix đều cần nhiều bước xác nhận. Mức xác nhận cần phù hợp với phạm vi và rủi ro của edit.
+Avoid blanket rules requiring either zero confirmation for everything or multi-step prompts for trivial fixes. Confirmation friction should match edit scope and risk.
 
 ### Undo
 
-Mỗi quick fix nên có khả năng hoàn tác qua cơ chế undo của editor. Với nhiều edit, undo nên hoàn tác toàn bộ hành động như một đơn vị.
+Every quick fix should be reversible via editor undo. Multi-edit fixes should undo together as a single unit.
 
-Undo giúp người dùng thử một đề xuất mà không sợ mất trạng thái trước đó. Tuy nhiên, undo văn bản không nhất thiết hoàn tác tác dụng phụ bên ngoài nếu một công cụ đã chạy lệnh hoặc thay đổi hệ thống. Quick fix nên ưu tiên chỉnh sửa nguồn; các hành động thực thi cần có ranh giới và xác nhận riêng.
+Undo lets users try a suggestion without fear of losing prior state. However, text undo cannot automatically revert external side effects if a tool ran commands or mutated external systems. Quick fixes should restrict themselves to editing configuration source; execution steps need separate boundaries and confirmations.
 
-## 10. Ví dụ: sửa tên trường không tồn tại
+## 10. Example: fixing a non-existent field name
 
-Giả sử schema của Order có các trường `id`, `total` và `status`. Người dùng viết:
+Suppose `Order`'s schema has fields `id`, `total`, and `status`. The user writes:
 
 ```text
 when order.totla > 500000
 then shipping.fee = 0
 ```
 
-Semantic analyzer tạo diagnostic:
+The semantic analyzer emits the diagnostic:
 
 ```text
-DSL-NAME-004: Không tìm thấy thuộc tính "totla" trong Order.
-Có thể bạn muốn dùng "total".
+DSL-NAME-004: Attribute "totla" not found in Order.
+Did you mean "total"?
 ```
 
-Quy trình tạo quick fix:
+Quick-fix generation flow:
 
-1. Analyzer lấy symbol hoặc schema của `order`.
-2. Tra danh sách trường hợp lệ trong kiểu Order.
-3. Tìm ứng viên gần với `totla`.
-4. Kiểm tra có một ứng viên đủ chắc chắn hay không.
-5. Lấy source span của identifier gây lỗi.
-6. Tạo text edit thay đúng vùng đó.
-7. Gắn edit với diagnostic và phiên bản tài liệu.
-8. Editor hiển thị hành động “Đổi 'totla' thành 'total'”.
-9. Khi người dùng chọn, editor xác thực vùng và áp dụng edit.
-10. Parser và semantic analyzer chạy lại để cập nhật diagnostics.
+1. The analyzer retrieves the symbol or schema of `order`.
+2. It inspects valid fields on type `Order`.
+3. It finds candidates close to `totla`.
+4. It checks whether one candidate meets the confidence threshold.
+5. It extracts the source span of the offending identifier.
+6. It constructs a text edit replacing that exact span.
+7. It binds the edit to the diagnostic and document version.
+8. The editor displays the action `Change 'totla' to 'total'`.
+9. When selected, the editor validates the range and applies the edit.
+10. The parser and semantic analyzer re-run to refresh diagnostics.
 
-Kết quả:
+Result:
 
 ```text
 when order.total > 500000
 then shipping.fee = 0
 ```
 
-Nếu có nhiều trường như `total`, `totalBeforeTax` và `totalPaid`, hệ thống có thể hiển thị nhiều gợi ý thay vì tự chọn một trường.
+If multiple fields match closely—such as `total`, `totalBeforeTax`, and `totalPaid`—the system can present multiple suggestions instead of guessing one silently.
 
-## 11. Ví dụ: thêm thuộc tính bắt buộc
+## 11. Example: adding a required attribute
 
-Giả sử một resource cần khai báo `region` và `image`:
+Suppose a resource requires `region` and `image`:
 
 ```text
 service "catalog" {
@@ -414,23 +414,23 @@ service "catalog" {
 }
 ```
 
-Diagnostic cho biết thiếu `region`. Nếu schema quy định một giá trị mặc định duy nhất trong môi trường hiện tại, công cụ có thể cung cấp:
+The diagnostic reports missing `region`. If the schema specifies a single default value for the current environment, tooling can offer:
 
 ```text
-Thêm thuộc tính region = "ap-southeast"
+Add attribute region = "ap-southeast"
 ```
 
-Nếu có nhiều region hợp lệ hoặc lựa chọn ảnh hưởng tới nơi triển khai, công cụ không nên tự chọn. Có thể đề xuất chèn placeholder:
+If multiple valid regions exist or the choice dictates deployment placement, tooling should never pick one silently. It can offer inserting a placeholder:
 
 ```text
 region = "<choose-region>"
 ```
 
-Nhưng placeholder phải được đánh dấu để người dùng biết cần thay thế. Một cách khác là mở danh sách lựa chọn trong editor. Quick fix nên tránh tạo ra cấu hình trông hợp lệ nhưng mang một quyết định nghiệp vụ mà người dùng chưa đưa ra.
+Placeholders must remain flagged so users know to replace them. Alternatively, open a completion dropdown in the editor. Quick fixes should avoid generating configurations that appear valid while encoding a business decision the user never made.
 
-## 12. Ví dụ: sửa kiểu dữ liệu
+## 12. Example: fixing a data type
 
-Giả sử thuộc tính `retries` yêu cầu Integer từ 0 đến 5:
+Suppose attribute `retries` expects an `Integer` from 0 to 5:
 
 ```text
 task "build" {
@@ -438,20 +438,20 @@ task "build" {
 }
 ```
 
-Nếu chuỗi chứa một biểu diễn số đơn giản, công cụ có thể đề xuất bỏ dấu ngoặc kép:
+If the string contains a simple numeric literal, tooling can suggest stripping quotes:
 
 ```diff
 -    retries = "3"
 +    retries = 3
 ```
 
-Tuy nhiên, không phải chuỗi nào cũng có thể chuyển đổi an toàn. Với `"three"`, công cụ không thể tự biết số mong muốn. Nó nên nêu kiểu yêu cầu và cho người dùng nhập giá trị.
+However, not every string can be safely converted. For `"three"`, tooling cannot reliably guess the intended integer in general. It should state the expected type and let the user enter a value.
 
-Cũng cần xét semantics của kiểu đích. Nếu DSL phân biệt số nguyên, số thập phân và số có đơn vị, chuyển đổi phải tuân thủ chính xác quy tắc đó. Ví dụ, không nên tự đổi `30000` thành `30s` nếu không biết số ban đầu biểu thị mili giây.
+Target-type semantics also matter. If the DSL distinguishes integers, decimals, and unit-qualified numbers, conversions must adhere strictly to those rules. Never rewrite `30000` to `30s` unless you know the bare number represents milliseconds.
 
-## 13. Ví dụ: thay cú pháp deprecated
+## 13. Example: replacing deprecated syntax
 
-Một phiên bản DSL có thể thay thuộc tính `region_name` bằng `region`:
+A DSL release might replace `region_name` with `region`:
 
 ```text
 service "catalog" {
@@ -459,218 +459,218 @@ service "catalog" {
 }
 ```
 
-Diagnostic có thể thông báo thuộc tính cũ vẫn được chấp nhận nhưng sẽ bị loại bỏ trong phiên bản sau. Quick fix “Dùng thuộc tính region” có thể thay tên khóa.
+A diagnostic warns that the old attribute is still accepted yet slated for removal in a future version. A "Use attribute `region`" quick fix rewrites the key name.
 
-Trước khi đề xuất, analyzer cần xác nhận:
+Before offering it, the analyzer must confirm:
 
-- Thuộc tính mới thay thế đúng thuộc tính cũ.
-- Kiểu dữ liệu và đơn vị không đổi hoặc có phép chuyển đổi được định nghĩa.
-- Giá trị mặc định không thay đổi theo cách làm đổi hành vi.
-- Không có khóa mới đã được khai báo trong cùng block.
-- Phiên bản DSL hiện tại hỗ trợ thuộc tính mới.
+- The new attribute directly replaces the old one.
+- Data types and units match, or a defined conversion exists.
+- Default values have not shifted in ways that change behavior.
+- The new key is not already declared in the same block.
+- The active DSL version supports the new attribute.
 
-Nếu có khác biệt semantics, quick fix nên giải thích hoặc yêu cầu người dùng chọn cách chuyển đổi thay vì chỉ đổi tên.
+If semantics differ, the quick fix should explain the difference or ask the user to choose a migration path rather than blindly renaming.
 
-## 14. Quick fix trong semantic analysis và editor
+## 14. Quick fixes across semantic analysis and the editor
 
-Semantic analyzer thường tạo diagnostics dựa trên AST và domain model. Một lớp code action provider có thể chuyển diagnostic thành hành động sửa.
+The semantic analyzer typically emits diagnostics from the AST and domain model. A code-action provider layer translates diagnostics into repair edits.
 
-Luồng tổng quát:
+General flow:
 
 ```mermaid
 flowchart TD
-    A["Nguồn DSL"] --> B["Parser tạo AST"]
+    A["DSL source"] --> B["Parser builds AST"]
     B --> C["Semantic analysis"]
-    C --> D["Diagnostic có source span"]
+    C --> D["Diagnostic with source span"]
     D --> E["Code action provider"]
     E --> F["Quick fix + text edits"]
-    F --> G["Editor hiển thị hành động"]
-    G --> H["Người dùng chọn"]
-    H --> I["Kiểm tra phiên bản và vùng nguồn"]
-    I --> J["Áp dụng edit"]
-    J --> K["Phân tích lại"]
-    K --> L["Diagnostics mới"]
+    F --> G["Editor displays actions"]
+    G --> H["User selects"]
+    H --> I["Check version and source span"]
+    I --> J["Apply edits"]
+    J --> K["Re-analyze"]
+    K --> L["Updated diagnostics"]
 ```
 
-Vai trò nên được tách:
+Responsibilities should be separated:
 
-- Parser tạo cấu trúc và source span.
-- Semantic analyzer phát hiện vấn đề và có thể cung cấp thông tin sửa.
-- Code action provider xây dựng danh sách hành động phù hợp với vị trí hoặc diagnostic được chọn.
-- Editor hiển thị, preview và áp dụng edit.
-- Parser/analyzer chạy lại trên văn bản mới.
+- The parser constructs structure and source spans.
+- The semantic analyzer detects issues and can attach repair metadata.
+- The code-action provider builds actions relevant to the cursor or diagnostic.
+- The editor displays, previews, and applies edits.
+- The parser/analyzer re-runs on the updated text.
 
-Không nhất thiết mọi DSL phải có editor riêng. CLI hoặc công cụ web cũng có thể hiển thị quick fix theo cùng mô hình dữ liệu.
+Dedicated desktop editors are not mandatory; CLIs or web interfaces can surface quick fixes using the exact same data model.
 
-## 15. Phạm vi quick fix: dòng, block, tệp hay workspace
+## 15. Quick-fix scope: line, block, file, or workspace
 
-Quick fix có thể tác động ở nhiều phạm vi:
+Quick fixes can operate across multiple scopes:
 
-| Phạm vi | Ví dụ | Lưu ý |
+| Scope | Example | Notes |
 |---|---|---|
-| Token | Đổi tên trường gõ sai | Edit nhỏ, thường dễ preview |
-| Biểu thức | Bọc ngoặc hoặc chuyển kiểu | Cần giữ precedence và semantics |
-| Block | Thêm thuộc tính bắt buộc | Phải giữ indent và thứ tự |
-| Tệp | Đổi tên nhiều tham chiếu | Cần kiểm tra mọi vị trí |
-| Workspace | Cập nhật import hoặc schema tham chiếu | Cần xác nhận nhiều tài liệu và phiên bản |
+| Token | Fix misspelled field name | Small edit, easy to preview |
+| Expression | Wrap in parentheses or convert type | Must preserve precedence and semantics |
+| Block | Insert required attribute | Must preserve indentation and ordering |
+| File | Rename multiple references | Must inspect every occurrence |
+| Workspace | Update imports or referenced schemas | Must validate multiple documents and versions |
 
-Phạm vi càng rộng, nguy cơ xung đột và tác động ngoài ý muốn càng cao. Công cụ nên nêu rõ số vùng hoặc số tệp sẽ thay đổi trước khi áp dụng.
+Wider scopes raise conflict risks and unintended side effects. Tooling should state how many spans or files will change prior to applying.
 
-### Bảo toàn format và comment
+### Preserving formatting and comments
 
-Khi chèn thuộc tính vào block, quick fix cần giữ quy tắc indent, newline, dấu phân cách và style của tài liệu. Nếu có comment gắn với một dòng, việc xóa hoặc di chuyển dòng cần giữ comment đúng ngữ cảnh.
+When inserting an attribute into a block, quick fixes must respect indentation, line endings, separators, and document style. If comments are attached to a line, deleting or moving that line must preserve comments in proper context.
 
-Không nên serialize lại toàn bộ AST thành văn bản nếu chỉ cần sửa một đoạn nhỏ, trừ khi formatter được thiết kế để chuẩn hóa toàn bộ tệp và người dùng đã chọn hành động đó.
+Avoid re-serializing the entire AST back to text for a small localized fix unless a formatter is explicitly designed to normalize the whole file and the user asked for it.
 
-## 16. Quick fix nhiều lựa chọn và ưu tiên hành động
+## 16. Multi-option quick fixes and action ranking
 
-Một diagnostic có thể có nhiều cách sửa. Ví dụ, một trường không tồn tại có thể gần với hai tên hợp lệ.
+A diagnostic may admit several valid fixes—for example, a misspelled field might be close to two valid names.
 
-Công cụ có thể cung cấp:
+Tooling can offer:
 
-- Đổi thành `region`.
-- Đổi thành `regionCode`.
-- Mở schema để tra cứu.
+- Change to `region`.
+- Change to `regionCode`.
+- Open schema reference.
 
-Không nên tự chọn chỉ vì một tên có khoảng cách ký tự nhỏ hơn. Có thể xếp hạng ứng viên dựa trên tên, kiểu, ngữ cảnh và các trường được phép tại vị trí đó, nhưng cần có ngưỡng tin cậy.
+Do not pick one automatically merely because its edit distance is slightly smaller. Candidates can be ranked by name similarity, type compatibility, context, and permitted fields at that site, subject to a confidence threshold.
 
-### Ưu tiên hành động
+### Ranking actions
 
-Một số tiêu chí để sắp xếp:
+Criteria for ordering actions:
 
-- Hành động sửa trực tiếp diagnostic hiện tại.
-- Hành động an toàn và có tác động nhỏ.
-- Hành động phù hợp với kiểu và schema hiện hành.
-- Hành động không làm mất dữ liệu hoặc thay đổi cấu hình rộng.
-- Hành động có thể preview và undo.
+- Actions directly resolving the current diagnostic.
+- Safe actions with minimal blast radius.
+- Actions matching active types and schemas.
+- Actions that avoid data loss or sweeping configuration changes.
+- Actions supporting preview and undo.
 
-Thứ tự hiển thị không nên che giấu những lựa chọn khác có thể quan trọng. Nếu có nhiều lựa chọn tương đương, hãy trình bày rõ ràng.
+Display order should not bury other important options. When multiple plausible choices exist, present them clearly.
 
-## 17. Batch fixes – áp dụng nhiều quick fix
+## 17. Batch fixes — applying multiple quick fixes
 
-Khi một tệp có nhiều lỗi cùng loại, công cụ có thể hỗ trợ áp dụng nhiều quick fix cùng lúc.
+When a file has multiple instances of the same issue, tooling can support applying multiple quick fixes together.
 
-Ví dụ, nhiều thuộc tính cùng dùng tên cũ `region_name`. Người dùng có thể chọn cập nhật tất cả.
+For instance, multiple attributes still use the deprecated `region_name`. The user can opt to update all of them.
 
-Batch fix cần chú ý:
+Batch fixes require care:
 
-1. Mỗi edit được tính trên cùng một phiên bản nguồn.
-2. Các edit không được chồng lấn trừ khi có quy tắc hợp nhất.
-3. Nếu một edit không còn hợp lệ, cần xác định có hủy toàn bộ batch hay bỏ riêng edit đó.
-4. Preview cần hiển thị tổng số thay đổi và các vùng ảnh hưởng.
-5. Undo nên hoàn tác toàn bộ batch như một đơn vị.
-6. Sau khi áp dụng, phân tích lại để xác nhận trạng thái mới.
+1. Compute every edit against the same source version.
+2. Ensure edits do not overlap unless merge rules exist.
+3. Decide whether one invalidated edit aborts the entire batch or is skipped individually.
+4. Show total edit counts and affected spans in preview.
+5. Undo the entire batch as a single unit.
+6. Re-analyze afterward to confirm the resulting state.
 
-Một hành động batch có thể thuận tiện nhưng rủi ro cao hơn quick fix cục bộ. Đặc biệt với tên trường hoặc giá trị nghiệp vụ, cần bảo đảm các vị trí thật sự cùng tham chiếu một symbol và không chỉ giống nhau về văn bản.
+Batch actions are convenient yet riskier than localized quick fixes. Especially for field names or business values, confirm every site genuinely refers to the same symbol rather than sharing spelling coincidentally.
 
-## 18. Tương tác với formatter và AST transformation
+## 18. Interaction with formatters and AST transformations
 
-Quick fix thường sửa văn bản nguồn, còn một số công cụ có thể tạo AST mới rồi serialize lại. Hai cách có tradeoff khác nhau.
+Quick fixes usually edit source text directly, whereas some tools construct a modified AST and serialize it back. Each approach involves tradeoffs.
 
-### Text edit
+### Text edits
 
-Ưu điểm:
+Advantages:
 
-- Thay đúng vùng nhỏ.
-- Giữ phần lớn format và comment.
-- Dễ tích hợp với editor API.
-- Preview diff trực tiếp.
+- Modifies only narrow spans.
+- Preserves most formatting and comments.
+- Integrates smoothly with editor APIs.
+- Enables direct diff previews.
 
-Hạn chế:
+Limitations:
 
-- Cần source span chính xác.
-- Nhiều edit có thể xung đột.
-- Phải tính lại vị trí sau thay đổi.
+- Requires exact source spans.
+- Multiple edits can collide.
+- Positions shift after edits.
 
-### AST transformation
+### AST transformations
 
-Ưu điểm:
+Advantages:
 
-- Làm việc ở mức cấu trúc ngữ nghĩa.
-- Có thể áp dụng quy tắc phức tạp trên node.
-- Dễ bảo đảm node mới tuân thủ schema AST.
+- Operates at the semantic structural level.
+- Can enforce complex structural node rules.
+- Easy to guarantee resulting nodes conform to the AST schema.
 
-Hạn chế:
+Limitations:
 
-- Khi in lại toàn bộ AST có thể thay đổi format hoặc comment.
-- Cần source mapping để giữ vị trí.
-- Có thể khó tạo diff nhỏ, dễ hiểu.
+- Printing the full AST can alter formatting or drop comments.
+- Requires source mapping to retain positions.
+- Harder to generate minimal, readable diffs.
 
-Một kiến trúc có thể dùng AST để quyết định cách sửa, rồi tạo text edit nhỏ dựa trên source span. Cách này kết hợp hiểu biết ngữ nghĩa với việc bảo toàn văn bản nguồn.
+A hybrid architecture uses the AST to decide the repair semantically, then emits minimal text edits anchored to source spans. This combines semantic awareness with source-text preservation.
 
-## 19. Quick fix và bảo mật
+## 19. Quick fixes and security
 
-Quick fix có thể thay đổi cấu hình, chính sách hoặc tham chiếu tài nguyên. Không nên xem mọi hành động sửa là vô hại.
+Quick fixes can alter configurations, policies, or resource references. Never assume every edit action is harmless.
 
-Một số nguyên tắc:
+Guidelines:
 
-- Không tự động điền secret hoặc thông tin xác thực.
-- Không đổi quyền truy cập, endpoint hoặc môi trường triển khai nếu người dùng chưa chọn.
-- Không xóa cấu hình có thể ảnh hưởng đến tài nguyên đang chạy chỉ để làm biến mất diagnostic.
-- Kiểm tra quyền ghi của tài liệu và workspace trước khi áp dụng.
-- Escape nội dung không tin cậy trong preview.
-- Giới hạn quick fix chỉ tác động tới tài liệu hoặc phạm vi đã được cấp quyền.
-- Với hành động có tác động vận hành, chỉ sửa nguồn cấu hình; việc triển khai hoặc thực thi cần là bước riêng.
+- Never auto-populate secrets or credentials.
+- Never alter access permissions, endpoints, or deployment environments without explicit user selection.
+- Never delete configurations affecting live resources merely to silence a diagnostic.
+- Verify write permissions on documents and workspaces before applying edits.
+- Escape untrusted content inside previews.
+- Restrict quick fixes to authorized documents and scopes.
+- Keep configuration edits separate from operational deployment or execution actions.
 
-Một quick fix tốt giải quyết lỗi trong văn bản mà không tạo tác dụng phụ ngoài dự kiến.
+A good quick fix repairs the source text without introducing unintended side effects.
 
-## 20. Những lỗi thiết kế quick fix thường gặp
+## 20. Common quick-fix design mistakes
 
-**Sửa dựa trên vị trí cũ.** Người dùng đã thay đổi văn bản nhưng action cũ vẫn được áp dụng theo offset lỗi thời. Cần kiểm tra document version và nội dung vùng nguồn.
+**Editing against stale positions.** The user modified the text, yet an old action applies at outdated offsets. Always verify document version and target span content.
 
-**Thay cả dòng khi chỉ cần thay token.** Điều này có thể làm mất comment, khoảng trắng hoặc format. Hãy giới hạn edit vào source span nhỏ nhất hợp lý.
+**Replacing whole lines when only a token needs changing.** This wipes out comments, spacing, or formatting. Restrict edits to the minimal reasonable source span.
 
-**Đoán giá trị nghiệp vụ.** Tự chọn region, quyền hoặc mức retry có thể làm thay đổi hành vi. Chỉ điền default khi đặc tả hoặc schema quy định rõ.
+**Guessing business values.** Choosing regions, permissions, or retry limits arbitrarily changes behavior. Populate defaults only when specified by schema or specification.
 
-**Luôn cung cấp quick fix dù không chắc chắn.** Một suggestion yếu có thể khiến người dùng áp dụng sửa sai. Không có quick fix là lựa chọn hợp lệ.
+**Always offering a quick fix despite low certainty.** Weak suggestions trick users into applying broken edits. Offering no quick fix is valid.
 
-**Áp dụng nhiều edit không nguyên tử.** Nếu một phần thất bại, tài liệu có thể ở trạng thái sửa dở. Hãy kiểm tra trước và áp dụng như một giao dịch.
+**Applying multiple edits non-atomically.** If part fails, the document is left half-updated. Pre-validate and apply transactionally.
 
-**Không có preview cho thay đổi lớn.** Người dùng không biết hành động sẽ ảnh hưởng bao nhiêu vị trí hoặc tệp. Cần hiển thị phạm vi.
+**Omitting previews for large changes.** Users cannot tell how many sites or files will be altered. Always surface impact scope.
 
-**Không hỗ trợ undo.** Người dùng khó thử một đề xuất. Hành động nên được ghi nhận như một đơn vị undo.
+**Lacking undo support.** Users hesitate to try fixes if they cannot revert easily. Record actions as single undoable units.
 
-**Bỏ qua comment và định dạng.** Việc serialize lại cả tệp có thể tạo ra thay đổi không liên quan. Ưu tiên edit nhỏ khi phù hợp.
+**Dropping comments and formatting.** Re-serializing whole files introduces noisy unrelated diffs. Prefer localized edits where appropriate.
 
-**Nhầm quick fix với refactoring.** Hành động sửa một lỗi và hành động đổi cấu trúc trên workspace có phạm vi, rủi ro khác nhau. Cần đặt tên và preview rõ.
+**Conflating quick fixes with refactorings.** Fixing one local issue and restructuring across a workspace carry different scope and risk. Label and preview them clearly.
 
-**Không phân tích lại sau khi sửa.** Quick fix có thể sửa lỗi đầu tiên nhưng làm xuất hiện lỗi khác. Editor cần cập nhật diagnostics trên phiên bản mới.
+**Not re-analyzing after applying.** A quick fix may resolve the first error while exposing another. Editors must refresh diagnostics on the new version.
 
-## 21. Quy trình thiết kế và áp dụng quick fix
+## 21. Process for designing and applying quick fixes
 
-Khi tạo một quick fix cho DSL, có thể thực hiện theo trình tự:
+When building a quick fix for a DSL, follow this sequence:
 
-1. Xác định diagnostic và nguyên nhân ngữ nghĩa của nó.
-2. Xác định dữ liệu miền hoặc schema cần thiết để suy ra cách sửa.
-3. Liệt kê các phương án hợp lệ và đánh giá mức độ chắc chắn.
-4. Chọn một safe fix hoặc tạo nhiều suggestion nếu có nhiều khả năng.
-5. Lấy source span từ AST/token thay vì tìm chuỗi trong văn bản.
-6. Tạo text edit hoặc AST transformation với phạm vi nhỏ nhất hợp lý.
-7. Gắn action với document version và điều kiện áp dụng.
-8. Xác định có cần preview hoặc xác nhận không.
-9. Kiểm tra xung đột và áp dụng các edit một cách nguyên tử.
-10. Ghi nhận undo để có thể hoàn tác.
-11. Phân tích lại tài liệu và cập nhật diagnostics.
-12. Bảo đảm edit không làm lộ secret hoặc thay đổi tài nguyên ngoài phạm vi.
+1. Identify the diagnostic and its semantic root cause.
+2. Determine the domain data or schema required to derive the fix.
+3. Enumerate valid options and assess certainty levels.
+4. Choose a safe fix or emit multiple suggestions when ambiguous.
+5. Extract source spans from AST/tokens rather than scanning raw text.
+6. Construct text edits or AST transformations with the smallest reasonable scope.
+7. Bind the action to a document version and preconditions.
+8. Decide whether preview or explicit confirmation is required.
+9. Check for conflicts and apply edits atomically.
+10. Record a single undoable step.
+11. Re-analyze the document and refresh diagnostics.
+12. Ensure edits never leak secrets or modify out-of-scope resources.
 
-Một quick fix nên giúp người dùng hiểu hành động sẽ thay đổi gì, vì sao thay đổi đó phù hợp và cách quay lại nếu kết quả không đúng mong đợi.
+A quick fix should make clear to users what it will change, why that change makes sense, and how to revert if the outcome is not what they expected.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-1. Quick fix là gì và khác diagnostic thông thường như thế nào?
-2. Quick fix khác refactoring ở mục tiêu và phạm vi nào?
-3. Phân biệt safe fix với suggestion.
-4. Một quick fix có cấu trúc thường cần những trường nào?
-5. Vì sao source span phải đến từ token hoặc AST thay vì tìm chuỗi trong tệp?
-6. Offset, dòng và cột cần thống nhất những quy ước nào?
-7. Làm thế nào để áp dụng nhiều edit mà không làm lệch vị trí?
-8. Vì sao một batch fix nên được áp dụng như một giao dịch?
-9. Document version giúp ngăn lỗi gì khi áp dụng action cũ?
-10. Khi nào nên cung cấp preview và xác nhận?
-11. Vì sao undo quan trọng với quick fix?
-12. Khi nào nên dùng text edit và khi nào AST transformation phù hợp hơn?
-13. Tại sao không nên tự đoán giá trị nghiệp vụ khi thêm thuộc tính bắt buộc?
-14. Làm thế nào để xử lý nhiều gợi ý sửa tên trường?
-15. Hãy thiết kế quick fix cho lỗi tên thuộc tính sai trong một DSL cấu hình và mô tả toàn bộ luồng từ diagnostic đến phân tích lại.
+1. What is a quick fix, and how does it differ from a regular diagnostic?
+2. How does a quick fix differ from a refactoring in goal and scope?
+3. Distinguish a safe fix from a suggestion.
+4. What fields does a structured quick fix typically contain?
+5. Why should source spans come from tokens or AST nodes rather than string searches across a file?
+6. What conventions must offsets, lines, and columns agree on?
+7. How can multiple edits be applied without shifting positions?
+8. Why should a batch fix be applied transactionally?
+9. What bugs do document versions prevent when applying older actions?
+10. When should previews and confirmations be required?
+11. Why is undo important for quick fixes?
+12. When are text edits preferable, and when are AST transformations a better fit?
+13. Why should business values never be guessed when inserting required attributes?
+14. How should multiple field-rename suggestions be handled?
+15. Design a quick fix for a misspelled attribute name in a configuration DSL and trace the full flow from diagnostic to re-analysis.
 
-Khi hiểu cách xây dựng quick fix, người học có thể kết nối semantic diagnostics với thao tác chỉnh sửa an toàn, tạo đề xuất có căn cứ và giúp người dùng sửa DSL nhanh mà vẫn kiểm soát được thay đổi đối với văn bản và ý nghĩa cấu hình.
+Understanding how quick fixes are built enables connecting semantic diagnostics to safe editing operations, offering grounded suggestions, and helping users repair DSLs rapidly while staying in full control of source changes and configuration semantics.

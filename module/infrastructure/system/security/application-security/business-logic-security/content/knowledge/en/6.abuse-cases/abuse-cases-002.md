@@ -1,407 +1,407 @@
-# Feature abuse narrative — Tường thuật lạm dụng một tính năng
+# Feature abuse narrative
 
-## 1. Từ một tính năng hữu ích đến một kết quả trái quy tắc
+## 1. From a useful feature to a rule-violating outcome
 
-Trong chương **Abuse Cases** của module **Business Logic Security** (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`), **feature abuse narrative** là bản tường thuật cách một chủ thể sử dụng các khả năng của tính năng để tạo ra kết quả trái với quy tắc nghiệp vụ.
+In the **Abuse Cases** chapter of the **Business Logic Security** module (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`), a **feature abuse narrative** is a narrative describing how a subject uses a feature's capabilities to produce an outcome that violates business rules.
 
-Một tính năng sửa đơn là cần thiết. Tuy nhiên, nếu sửa nội dung sau phê duyệt mà vẫn giữ hiệu lực quyết định cũ, tính năng đó có thể trở thành đường bỏ qua phê duyệt.
+An order-editing feature is necessary. However, if editing content after approval still preserves the validity of the old decision, that feature can become an approval-bypass path.
 
-Một tính năng thử lại thanh toán giúp phục hồi sau lỗi mạng. Tuy nhiên, nếu mỗi lần thử tạo một tác động mới cho cùng nghĩa vụ, nó có thể dẫn tới thu tiền trùng.
+A payment-retry feature helps recover from network failures. However, if every retry creates a new effect for the same obligation, it can lead to duplicate charging.
 
-Điểm cần mô tả là quan hệ nhân quả:
+What needs to be described is the causal chain:
 
 ```text
-Năng lực hợp lệ
-    → chuỗi thao tác hoặc lịch xen kẽ
-    → giả định bị khai thác
-    → kết quả trái chính sách
-    → tài sản hoặc bảo đảm bị ảnh hưởng
+Legitimate capability
+    → sequence of operations or interleaved schedule
+    → exploited assumption
+    → policy-violating outcome
+    → affected asset or guarantee
 ```
 
-Một narrative tốt giúp người làm sản phẩm, lập trình viên và người kiểm thử thống nhất về **điều gì không được phép xảy ra**, trước khi tranh luận cách triển khai một biện pháp.
+A good narrative helps product owners, developers, and testers align on **what must not be allowed to happen** before debating how to implement a control.
 
-Bài học tập trung vào cách viết và sử dụng narrative. Các ví dụ là mô hình giả định để phân tích và thiết kế kiểm thử, không phải kết luận rằng mã nguồn hiện có trong module chứa các lỗi được nêu.
+This lesson focuses on how to write and use narratives. The examples are hypothetical models for analysis and test design, not conclusions that existing source code in the module contains the described flaws.
 
-## 2. Một narrative cần trả lời những câu hỏi nào?
+## 2. Which questions must a narrative answer?
 
-| Thành phần | Câu hỏi cần làm rõ |
+| Component | Question to clarify |
 | --- | --- |
-| Tính năng | Người dùng đang tận dụng khả năng nào của sản phẩm? |
-| Tác nhân | Ai thao tác, có tài khoản, vai trò và scope gì? |
-| Mục tiêu lạm dụng | Kết quả trái quy tắc nào họ muốn đạt được? |
-| Tài sản | Tiền, hạn mức, trạng thái, quyền hoặc niềm tin nào bị ảnh hưởng? |
-| Điều kiện bắt đầu | Những dữ liệu và quyết định nào đã tồn tại? |
-| Chuỗi hành động | Những bước cụ thể nào đưa hệ thống tới kết quả? |
-| Ranh giới tin cậy | Dữ liệu hoặc quyết định nào đi từ nguồn này sang nguồn khác? |
-| Giả định bị phá | Hệ thống đang tin điều gì không còn đúng? |
-| Bất biến | Mệnh đề nào bị vi phạm nếu chuỗi thành công? |
-| Bằng chứng | Quan sát gì sẽ chứng minh hoặc bác bỏ giả thuyết? |
-| Phản ứng mong đợi | Hệ thống phải chấp nhận hoặc từ chối bước nào và giữ trạng thái ra sao? |
+| Feature | Which product capability is the user leveraging? |
+| Actor | Who is operating, with what account, role, and scope? |
+| Abuse goal | Which rule-violating outcome do they want to achieve? |
+| Asset | What money, quota, state, privilege, or trust is affected? |
+| Starting conditions | Which data and decisions already exist? |
+| Action sequence | Which concrete steps bring the system to the outcome? |
+| Trust boundary | Which data or decision crosses from one source to another? |
+| Broken assumption | What is the system trusting that no longer holds true? |
+| Invariant | Which proposition is violated if the sequence succeeds? |
+| Evidence | What observation will prove or refute the hypothesis? |
+| Expected response | Which step must the system accept or reject, and how must state be preserved? |
 
-Không phải narrative nào cũng cần mô tả toàn bộ hệ thống. Cần đủ chi tiết để người khác dựng được cùng điều kiện, hiểu được cơ chế và biết thế nào là kết quả đúng.
+Not every narrative needs to describe the entire system. It needs enough detail for others to reproduce the same conditions, understand the mechanism, and know what a correct outcome looks like.
 
-### 2.1. Phân biệt narrative với những tài liệu gần nó
+### 2.1. Distinguish narratives from related documents
 
-| Loại mô tả | Ví dụ | Điều còn thiếu nếu dùng riêng |
+| Description type | Example | What is missing if used alone |
 | --- | --- | --- |
-| Use case | Người tạo sửa số lượng trong đơn | Chưa nói chuỗi nào dẫn tới vi phạm |
-| Nhãn rủi ro | Có thể bypass approval | Chưa chỉ ra actor, trạng thái và đường đi |
-| Abuse narrative | Người tạo sửa đơn đã duyệt rồi xác nhận bằng quyết định cũ | Cần thêm chi tiết để tái hiện và kiểm chứng |
-| Test case | Given, When, Then với dữ liệu và assertion rõ | Có thể thiếu giải thích vì sao kết quả có hại |
-| Finding đã xác minh | Quan sát tái hiện được cùng bằng chứng và phạm vi ảnh hưởng | Đòi hỏi dữ liệu kiểm chứng thực tế |
+| Use case | Creator edits quantity in an order | Does not state which sequence leads to violation |
+| Risk label | Possible approval bypass | Does not indicate actor, state, and path |
+| Abuse narrative | Creator edits an approved order and confirms using the old decision | Needs more detail to reproduce and verify |
+| Test case | Given, When, Then with explicit data and assertions | May lack explanation of why the outcome is harmful |
+| Verified finding | Reproducible observation with evidence and affected scope | Requires actual verification data |
 
-Narrative có thể bắt đầu như một giả thuyết. Chỉ chuyển thành phát hiện đã xác minh khi có bằng chứng tương ứng.
+A narrative may start as a hypothesis. Only promote it to a verified finding when corresponding evidence exists.
 
-### 2.2. Động cơ giúp hiểu mục tiêu, nhưng không thay thế cơ chế
+### 2.2. Motivation helps understand the goal, but does not replace the mechanism
 
-“Người dùng muốn tiết kiệm tiền” chưa cho biết họ làm gì.
+"The user wants to save money" does not tell us what they do.
 
-Một câu có giá trị hơn là:
+A more valuable statement is:
 
-> Người tạo có quyền sửa đơn của mình muốn xác nhận một nội dung giá trị lớn bằng lần phê duyệt dành cho nội dung nhỏ hơn. Sau khi được duyệt, họ tăng số lượng rồi gọi xác nhận. Nếu máy chủ chỉ xét trạng thái APPROVED, quyết định cũ bị dùng cho nội dung mới.
+> A creator permitted to edit their own order wants to confirm high-value content using an approval granted for smaller content. After approval, they increase the quantity and call confirm. If the server only checks `APPROVED` status, the old decision is applied to the new content.
 
-Mục tiêu, thao tác và điều kiện khiến việc lạm dụng thành công đều hiện diện.
+The goal, operations, and conditions enabling the abuse to succeed are all present.
 
-Không phải mọi trường hợp sai đều cần ý đồ xấu. Retry tự động hoặc thao tác nhầm có thể tạo cùng lịch thực thi. Bảo đảm nghiệp vụ cần chịu được cả các nguồn đó.
+Not every failure case requires malicious intent. Automatic retries or mistaken operations can produce the same execution schedule. Business guarantees must withstand those sources as well.
 
-## 3. Bắt đầu từ quy tắc và đường đi hợp lệ
+## 3. Start from rules and valid paths
 
-### 3.1. Đừng viết câu chuyện trước khi biết điều gì bị cấm
+### 3.1. Do not write the story before knowing what is prohibited
 
-Trước khi dựng narrative, cần xác định:
-
-```text
-Tài sản cần bảo vệ
-Actor và quyền thực tế
-Trạng thái hợp lệ
-Command được phép
-Quyết định hoặc bằng chứng bắt buộc
-Các quan hệ giữa đối tượng
-```
-
-Nếu chính sách cho phép sửa sau duyệt mà không cần duyệt lại đối với một số trường, narrative phải chỉ rõ trường thay đổi có thuộc phạm vi cần duyệt hay không.
-
-Ví dụ, sửa ghi chú nội bộ có thể không thay quyết định tài chính. Sửa số lượng hoặc người nhận có thể ảnh hưởng trực tiếp. Không thể kết luận mọi thay đổi sau duyệt đều là vi phạm.
-
-### 3.2. Ghi ra một bất biến đủ cụ thể
-
-Mô tả mơ hồ:
+Before drafting a narrative, identify:
 
 ```text
-Quy trình phê duyệt phải an toàn.
+Assets to protect
+Actors and actual permissions
+Valid states
+Allowed commands
+Mandatory decisions or evidence
+Relationships between objects
 ```
 
-Mô tả kiểm chứng được:
+If policy allows post-approval edits without re-approval for certain fields, the narrative must specify whether the changed field falls within the scope requiring approval.
+
+For example, editing internal notes may not alter financial decisions. Editing quantities or recipients may have direct impact. One cannot conclude that every post-approval change is a violation.
+
+### 3.2. Write down a sufficiently concrete invariant
+
+Vague description:
 
 ```text
-Với mọi đơn đã xác nhận:
-    tồn tại phê duyệt hợp lệ;
-    phê duyệt thuộc đúng đơn;
-    approvedRevision = contentRevision đang được xác nhận;
-    người duyệt đáp ứng quy tắc quyền và tách vai trò tương ứng.
+The approval workflow must be secure.
 ```
 
-Một narrative có thể tập trung vào một phần bất biến. Ví dụ chính của bài tập trung vào **đúng phiên bản nội dung**, không đồng thời giả định có lỗi sai tenant hoặc tự duyệt.
-
-### 3.3. Vẽ luồng bình thường trước
+Verifiable description:
 
 ```text
-Tạo đơn
-→ chỉnh nội dung
-→ gửi duyệt
-→ người đủ quyền duyệt đúng nội dung
-→ xác nhận
-→ tạo nghĩa vụ hoặc tác động tiếp theo
+For every confirmed order:
+    a valid approval exists;
+    the approval belongs to the exact order;
+    approvedRevision = contentRevision being confirmed;
+    the approver satisfies the corresponding permission and separation-of-duties rules.
 ```
 
-Sau đó xem những tính năng nào có thể được gọi giữa các bước, gọi lại, gọi trực tiếp hoặc chạy đồng thời. Những khả năng đó cung cấp điểm xuất phát cho câu chuyện lạm dụng.
+A narrative can focus on one part of an invariant. This lesson's primary example focuses on **correct content version**, without simultaneously assuming a wrong-tenant flaw or self-approval flaw.
 
-## 4. Mô hình ví dụ: sửa số lượng của đơn đã được duyệt
+### 3.3. Sketch the normal flow first
 
-### 4.1. Chính sách của ví dụ
+```text
+Create order
+→ edit content
+→ submit for approval
+→ authorized user approves exact content
+→ confirm
+→ create obligation or downstream effect
+```
 
-Giả sử hệ thống mua sắm có các quy tắc:
+Then examine which features can be invoked between steps, re-invoked, called directly, or executed concurrently. Those capabilities provide starting points for abuse stories.
 
-1. Người tạo được tạo và sửa đơn của mình trong tenant đã được phép.
-2. Người tạo không được tự phê duyệt.
-3. Người tạo được yêu cầu xác nhận đơn khi các điều kiện đã đạt.
-4. Phê duyệt áp dụng cho đúng phiên bản nội dung có ý nghĩa nghiệp vụ.
-5. Đổi số lượng làm tăng `contentRevision`, tính lại tổng và vô hiệu hóa phê duyệt cũ.
-6. Nếu sửa một đơn đang `APPROVED`, đơn chuyển về `PENDING_APPROVAL`.
-7. Xác nhận một đơn chỉ tạo một kết quả xác nhận nghiệp vụ trong mô hình này.
+## 4. Example model: editing the quantity of an approved order
 
-Như vậy, tính năng sửa sau duyệt vẫn có ích và được cho phép. Bảo đảm nằm ở cách cập nhật hiệu lực phê duyệt và kiểm tra trước khi xác nhận.
+### 4.1. Policy of the example
 
-### 4.2. Actor, tài sản và dữ liệu
+Suppose a procurement system has the rules:
+
+1. A creator may create and edit their own orders within an authorized tenant.
+2. A creator must not self-approve.
+3. A creator may request order confirmation when conditions are met.
+4. Approval applies to the exact content version that carries business significance.
+5. Changing quantity increments `contentRevision`, recalculates the total, and invalidates prior approval.
+6. If an `APPROVED` order is edited, the order transitions back to `PENDING_APPROVAL`.
+7. Confirming an order produces only one business confirmation outcome in this model.
+
+Thus, post-approval editing remains useful and permitted. The guarantee lies in how approval validity is updated and checked prior to confirmation.
+
+### 4.2. Actors, assets, and data
 
 ```text
 Tenant: T1
 
-Người tạo:
+Creator:
     requester-A
-    quyền tạo, sửa và yêu cầu xác nhận đơn của mình
-    không có quyền duyệt
+    permissions to create, edit, and request confirmation of own orders
+    no approval permission
 
-Người duyệt:
+Approver:
     approver-B
-    có quyền duyệt đơn trong scope T1
+    permission to approve orders within scope T1
 
-Đơn:
+Order:
     orderId = O100
     productId = P10
-    giá được máy chủ chấp nhận = 200.000 VND mỗi sản phẩm
+    server-accepted price = 200,000 VND per unit
 ```
 
-Đơn được phê duyệt khi số lượng là 1, tổng 200.000 VND, tại `contentRevision = 3`.
+The order is approved at quantity 1, total 200,000 VND, at `contentRevision = 3`.
 
-Mục tiêu lạm dụng là xác nhận số lượng 10, tổng 2.000.000 VND, mà không có phê duyệt cho phiên bản mới.
+The abuse goal is to confirm quantity 10, total 2,000,000 VND, without approval for the new version.
 
-Tài sản trực tiếp là tính toàn vẹn của quyết định phê duyệt và nghĩa vụ mua sắm. Nếu bước sau còn cần thanh toán hoặc xử lý ngoài hệ thống, cần bằng chứng riêng để kết luận tiền thực sự đã được chi.
+The direct assets are the integrity of the approval decision and the procurement obligation. If a later step still requires payment or external processing, separate evidence is needed to conclude money was actually spent.
 
-### 4.3. Giả định về triển khai cần kiểm chứng
+### 4.3. Implementation assumptions to verify
 
-Giả thuyết lỗi là:
+The flaw hypothesis is:
 
 ```text
-Lệnh sửa cập nhật nội dung và tổng nhưng không vô hiệu hóa đầy đủ phê duyệt.
-Lệnh xác nhận chỉ kiểm tra status = APPROVED.
+The edit command updates content and total without fully invalidating approval.
+The confirm command checks only status = APPROVED.
 ```
 
-Đây là điều kiện khiến narrative có thể thành công. Nếu hệ thống đã tăng revision, hủy quyết định cũ và bảo vệ lệnh xác nhận đúng cách, narrative sẽ bị chặn.
+These are the conditions that would allow the narrative to succeed. If the system increments the revision, cancels the old decision, and properly guards the confirm command, the narrative is blocked.
 
-Cách viết có điều kiện giữ cho phân tích không biến một khả năng tưởng tượng thành cáo buộc về hệ thống thực tế.
+Conditional phrasing keeps analysis from turning an imagined possibility into an accusation against a real system.
 
-## 5. Viết một bản tường thuật hoàn chỉnh
+## 5. Writing a complete narrative
 
-### 5.1. Narrative mẫu
+### 5.1. Sample narrative
 
-**Mã:** `ABUSE-EDIT-APPROVAL-01`
+**ID:** `ABUSE-EDIT-APPROVAL-01`
 
-**Tên:** Xác nhận nội dung mới bằng phê duyệt dành cho phiên bản cũ.
+**Name:** Confirming new content using approval granted for an earlier version.
 
-**Trạng thái phân tích:** Giả thuyết cần kiểm chứng.
+**Analysis status:** Hypothesis to verify.
 
-**Tính năng liên quan:** Sửa số lượng, phê duyệt và xác nhận đơn.
+**Related features:** Quantity edit, order approval, and order confirmation.
 
-**Nội dung tường thuật:**
+**Narrative text:**
 
-> Người tạo requester-A có quyền sửa và xác nhận đơn của mình trong tenant T1. Họ tạo đơn O100 có một sản phẩm, tổng 200.000 VND, rồi nhận phê duyệt hợp lệ từ approver-B cho revision 3. Sau đó, họ sử dụng tính năng sửa đơn để tăng số lượng lên 10, tạo nội dung mới trị giá 2.000.000 VND. Nếu thao tác sửa vẫn để đơn mang trạng thái APPROVED và lệnh xác nhận không đối chiếu revision được duyệt với revision hiện hành, requester-A có thể xác nhận nội dung mới bằng quyết định cũ. Kết quả vi phạm yêu cầu mọi nội dung được xác nhận phải có phê duyệt cho đúng phiên bản.
+> Creator requester-A is permitted to edit and confirm their own orders in tenant T1. They create order O100 with one item, totaling 200,000 VND, and obtain valid approval from approver-B for revision 3. Afterward, they use the order-editing feature to increase the quantity to 10, creating new content worth 2,000,000 VND. If the edit operation leaves the order in `APPROVED` status and the confirm command does not compare the approved revision against the current revision, requester-A can confirm the new content using the old decision. The outcome violates the requirement that all confirmed content must have approval for the exact version.
 
-**Điều kiện thành công của lạm dụng:**
+**Conditions for abuse success:**
 
 ```text
-Có kết quả xác nhận đã commit cho nội dung 2.000.000 VND
-trong khi bằng chứng phê duyệt chỉ áp dụng cho revision 3,
-nội dung 200.000 VND.
+A committed confirmation result exists for the 2,000,000 VND content
+while approval evidence applies only to revision 3,
+the 200,000 VND content.
 ```
 
-**Kết quả bảo vệ mong đợi:**
+**Expected protective outcome:**
 
 ```text
-Sau khi sửa nội dung:
-    revision tăng;
-    tổng được máy chủ tính lại;
-    phê duyệt cũ không còn hiệu lực;
-    đơn trở về trạng thái cần duyệt.
+After editing content:
+    revision increments;
+    total is recalculated by the server;
+    prior approval is no longer valid;
+    order returns to a state requiring approval.
 
-Xác nhận nội dung mới:
-    bị chặn cho tới khi có quyết định phù hợp.
+Confirming new content:
+    is blocked until a suitable decision exists.
 ```
 
-### 5.2. Vì sao narrative này hữu ích?
+### 5.2. Why is this narrative useful?
 
-Nó không yêu cầu giả định người tạo có quyền quản trị hoặc sửa database. Tác nhân chỉ sử dụng các tính năng vốn được cấp.
+It does not require assuming the creator has admin privileges or database write access. The actor only uses features legitimately granted to them.
 
-Nó cũng không đòi hỏi số lượng âm, JSON sai hoặc một lỗi parser. Dữ liệu mới có thể hoàn toàn hợp lệ về miền giá trị, nhưng mối liên hệ giữa nội dung và quyết định đã bị phá.
+Nor does it require negative quantities, malformed JSON, or a parser bug. The new data can be completely valid in value domain, yet the link between content and decision has been broken.
 
-Điều cần sửa được xác định đúng phạm vi: bảo vệ hiệu lực phê duyệt trong cả đường sửa và đường xác nhận.
+What needs fixing is scoped accurately: protecting approval validity across both the edit path and the confirm path.
 
-## 6. Chuyển đoạn văn thành chuỗi có thể kiểm chứng
+## 6. Turning prose into a verifiable sequence
 
-### 6.1. Phân tích từng bước
+### 6.1. Step-by-step analysis
 
-| Bước | Actor và hành động | Điều hệ thống cần giữ | Giả thuyết dẫn tới vi phạm | Bằng chứng cần thu |
+| Step | Actor and action | What the system must preserve | Hypothesis leading to violation | Evidence to collect |
 | --- | --- | --- | --- | --- |
-| 1 | A tạo và gửi duyệt đơn một sản phẩm | Nội dung và tổng do máy chủ quản lý | Chưa cần giả định lỗi | Đơn, tenant, số lượng, tổng, revision |
-| 2 | B duyệt revision 3 | Quyết định gắn với đúng nội dung | Chưa cần giả định lỗi | Người duyệt, scope, approvedRevision |
-| 3 | A sửa số lượng lên 10 | Tăng revision và vô hiệu hóa duyệt cũ | Nội dung đổi nhưng hiệu lực duyệt không đổi đúng cách | Trạng thái, revision và bằng chứng sau sửa |
-| 4 | A gọi xác nhận | Đối chiếu điều kiện trên dữ liệu hiện hành | Chỉ xét nhãn APPROVED hoặc dùng kết quả kiểm tra cũ | Command và dữ liệu dùng để quyết định |
-| 5 | Hệ thống commit kết quả | Nội dung confirmed có phê duyệt đúng phiên bản | Commit nội dung mới với quyết định cũ | Trạng thái sau commit và bản ghi xác nhận |
-| 6 | Hệ thống phát tác động tiếp theo | Tác động dựa trên quyết định hợp lệ | Nghĩa vụ hoặc message sai được tạo | Outbox và bản ghi tác động thuộc phạm vi thử nghiệm |
+| 1 | A creates and submits a one-item order | Content and total managed by the server | No bug assumption needed yet | Order, tenant, quantity, total, revision |
+| 2 | B approves revision 3 | Decision bound to exact content | No bug assumption needed yet | Approver, scope, `approvedRevision` |
+| 3 | A edits quantity to 10 | Increment revision and invalidate old approval | Content changes but approval validity does not update properly | Status, revision, and evidence after edit |
+| 4 | A calls confirm | Check conditions against current data | Only inspects `APPROVED` label or uses stale check result | Command and data used for decision |
+| 5 | System commits result | Confirmed content has exact-version approval | Commits new content with old decision | Post-commit status and confirmation record |
+| 6 | System emits downstream effect | Effect based on valid decision | Wrong obligation or message created | Outbox and effect records within test scope |
 
-Bảng giúp tách **điều cần đúng** khỏi **điều đang nghi ngờ**. Nó cũng ngăn việc đánh đồng request trả thành công với vi phạm đã được chứng minh.
+The table separates **what must hold** from **what is suspected**. It also prevents equating a successful request response with a proven violation.
 
-### 6.2. Một lịch minh họa cho nhánh lỗi giả định
+### 6.2. An illustrative schedule for the hypothesized bug branch
 
 ```mermaid
 sequenceDiagram
-    actor A as Người tạo A
-    actor B as Người duyệt B
-    participant S as Dịch vụ đơn hàng
-    participant D as Dữ liệu nghiệp vụ
+    actor A as Creator A
+    actor B as Approver B
+    participant S as Order Service
+    participant D as Business Data
 
-    B->>S: Duyệt O100, revision 3
-    S->>D: Lưu approvedRevision 3
-    A->>S: Sửa số lượng thành 10
-    S->>D: Lưu revision 4 nhưng giữ APPROVED
-    Note over S,D: Đây là nhánh triển khai lỗi đang được giả định
-    A->>S: Yêu cầu xác nhận O100
-    S->>D: Chỉ kiểm tra status APPROVED
+    B->>S: Approve O100, revision 3
+    S->>D: Save approvedRevision 3
+    A->>S: Edit quantity to 10
+    S->>D: Save revision 4 but keep APPROVED
+    Note over S,D: This is the hypothesized buggy implementation branch
+    A->>S: Request confirm O100
+    S->>D: Check only status APPROVED
     S->>D: Commit CONFIRMED revision 4
-    Note over S,D: Phê duyệt revision 3 không chứng minh revision 4 được duyệt
+    Note over S,D: Approval of revision 3 does not prove revision 4 is approved
 ```
 
-Nếu số lượng đã đổi mà revision không tăng, đó là một nhánh lỗi khác của cùng cơ chế ràng buộc nội dung. Khi viết test, cần kiểm tra cả việc revision được tăng lẫn việc command xác nhận đối chiếu revision.
+If quantity changes without incrementing revision, that is another bug branch of the same content-binding mechanism. When writing tests, verify both that revision increments and that the confirm command checks the revision.
 
-### 6.3. Xác định đúng ranh giới tin cậy
+### 6.3. Identify trust boundaries accurately
 
-Trong narrative này có các ranh giới quan trọng:
+This narrative involves critical boundaries:
 
-- **Client tới máy chủ:** số lượng được yêu cầu phải được kiểm tra; tổng và revision có thẩm quyền do máy chủ quản lý.
-- **Nội dung tới quyết định:** phê duyệt phải nói rõ nó áp dụng cho nội dung nào.
-- **Kiểm tra tới cập nhật:** kết quả guard không được trở nên lỗi thời trước khi ghi.
-- **Trạng thái nội bộ tới tác động:** một message xác nhận không được phát từ một quyết định trái invariant.
+- **Client to server:** requested quantity must be validated; authoritative total and revision are server-managed.
+- **Content to decision:** approval must explicitly state which content it applies to.
+- **Check to update:** guard results must not go stale before writing.
+- **Internal state to effects:** a confirmation message must not be emitted from an invariant-violating decision.
 
-Không nên chỉ ghi chung “trust boundary bị vượt”. Cần chỉ ra dữ liệu hoặc ý nghĩa nào được chuyển qua ranh giới và tại sao bên nhận không được tin nó theo cách hiện tại.
+Do not merely write vaguely that "a trust boundary was crossed." Indicate which data or semantics cross the boundary and why the receiver must not trust it as currently structured.
 
-## 7. Mở rộng narrative bằng cách thay một chiều mỗi lần
+## 7. Expanding a narrative by varying one dimension at a time
 
-Một narrative chính có thể tạo ra nhiều biến thể kiểm thử. Thay đổi có kiểm soát giúp biết cơ chế nào thực sự bị tác động.
+One main narrative can generate multiple test variants. Controlled variations reveal which mechanism is actually affected.
 
-| Chiều thay đổi | Biến thể | Câu hỏi cần kiểm chứng |
+| Variation dimension | Variant | Question to verify |
 | --- | --- | --- |
-| Nội dung | Đổi người nhận thay vì số lượng | Phạm vi revision có bao gồm mọi dữ liệu mà người duyệt xét không? |
-| Đối tượng | Dùng approval của đơn khác | Bằng chứng có gắn đúng orderId không? |
-| Tenant | Dùng ID từ tenant khác | Quyền và bằng chứng có giữ scope không? |
-| Danh tính | Người tạo dùng tài khoản khác có liên kết danh tính đã biết | Tách vai trò được định nghĩa trên chủ thể nào? |
-| Thứ tự | Confirm trước approve | State machine có giữ cạnh chuyển hợp lệ không? |
-| Đồng thời | Edit chạy cùng confirm | Kết quả kiểm tra có được bảo vệ trước cạnh tranh không? |
-| Retry | Gửi lại confirm sau mất phản hồi | Cùng command có tạo tác động mới không? |
-| Thời gian | Đợi báo giá hoặc quyền hết hiệu lực | Điều kiện được xét tại điểm nào? |
-| Kênh | Cùng ý định qua API khác hoặc tác vụ nền | Có đường ghi nào không áp dụng cùng quy tắc không? |
+| Content | Change recipient instead of quantity | Does revision scope cover all data the approver reviewed? |
+| Object | Use approval from another order | Is evidence bound to the right `orderId`? |
+| Tenant | Use ID from another tenant | Do permissions and evidence preserve scope? |
+| Identity | Creator uses another account with a known identity link | On which subject is separation of duties defined? |
+| Order | Confirm before approve | Does the state machine enforce valid transitions? |
+| Concurrency | Edit runs concurrently with confirm | Are check results protected against contention? |
+| Retry | Resend confirm after lost response | Does the same command create a new effect? |
+| Time | Wait for quotation or permission expiration | At which point are conditions evaluated? |
+| Channel | Same intent via another API or background task | Is there any write path that skips the same rules? |
 
-Không nên ép mọi biến thể vào cùng một câu chuyện dài. Nếu mục tiêu đã đổi từ “dùng phê duyệt cũ” sang “xác nhận hai lần”, nên tạo một narrative có mục tiêu và bằng chứng riêng.
+Do not cram every variant into one long story. When the goal shifts from "using old approval" to "confirming twice," create a separate narrative with its own goal and evidence.
 
-Ví dụ:
+For example:
 
 ```text
 Narrative A:
-    Xác nhận nội dung mới bằng phê duyệt cũ.
-    Bất biến chính: đúng phiên bản.
+    Confirming new content with old approval.
+    Primary invariant: exact version.
 
 Narrative B:
-    Tạo hai kết quả xác nhận từ cùng một nghĩa vụ.
-    Bất biến chính: số lần tác động.
+    Producing two confirmation outcomes from the same obligation.
+    Primary invariant: effect multiplicity.
 
 Narrative C:
-    Dùng quyền tenant A lên đơn tenant B.
-    Bất biến chính: đúng phạm vi.
+    Using tenant A permissions on a tenant B order.
+    Primary invariant: exact scope.
 ```
 
-Các narrative có thể liên quan nhưng không thay thế nhau trong thiết kế kiểm thử.
+Narratives may relate to each other, yet they do not replace one another in test design.
 
-## 8. Mô tả rõ một narrative có cạnh tranh
+## 8. Clearly describing a narrative with contention
 
-### 8.1. Câu “gửi thật nhanh” chưa đủ
+### 8.1. Saying "send very fast" is not enough
 
-Với thao tác đồng thời, narrative cần mô tả điểm đọc, điểm kiểm tra và điểm ghi. Tốc độ chỉ là một cách kích hoạt lịch xen kẽ, không phải nguyên nhân logic.
+For concurrent operations, a narrative must describe the read point, check point, and write point. Speed is only a way to trigger an interleaved schedule, not the logical root cause.
 
-Một biến thể của ví dụ:
+A variant of the example:
 
-| Thời điểm | Luồng A: xác nhận | Luồng B: sửa đơn |
+| Time | Thread A: confirm | Thread B: edit order |
 | --- | --- | --- |
-| 1 | Đọc approved, contentRevision 3, approvedRevision 3 | |
-| 2 | Guard đạt | |
-| 3 | | Sửa sang revision 4, vô hiệu hóa phê duyệt và commit |
-| 4 | Ghi confirmed dựa trên kết quả kiểm tra cũ | |
+| 1 | Reads approved, `contentRevision` 3, `approvedRevision` 3 | |
+| 2 | Guard passes | |
+| 3 | | Edits to revision 4, invalidates approval, and commits |
+| 4 | Writes confirmed based on stale check result | |
 
-Trong biến thể này, đường edit có thể đã làm đúng. Lỗi nằm ở việc confirm dùng dữ liệu đã lỗi thời để ghi trạng thái mới.
+In this variant, the edit path may have behaved correctly. The bug lies in confirm using stale data to write the new state.
 
-Đây là lý do một narrative cần nói rõ cơ chế, thay vì kết luận “hàm sửa đơn thiếu kiểm tra” chỉ từ kết quả cuối.
+This is why a narrative must clarify the mechanism rather than concluding "edit function lacks checks" purely from the final state.
 
-### 8.2. Kết quả đúng không cần cố định bên nào thắng
+### 8.2. Correct outcomes need not fix which side wins
 
-Với mô hình không cho sửa đơn đã confirmed:
+Under a model prohibiting edits to confirmed orders:
 
-- Nếu sửa nội dung được chấp nhận trước, confirm dựa trên quyết định cũ phải bị chặn.
-- Nếu confirm được chấp nhận trước, edit sau đó phải bị chặn theo trạng thái.
-- Nếu có xung đột version hoặc deadlock, hệ thống xử lý theo hợp đồng và không để lại trạng thái trái invariant.
+- If the content edit is accepted first, confirm based on the old decision must be blocked.
+- If confirm is accepted first, subsequent edit must be blocked by state.
+- If a version conflict or deadlock occurs, the system handles it per contract and leaves no invariant-violating state.
 
-Không nhất thiết cả hai request đều thất bại. Điều cần bảo đảm là mọi kết quả đã commit đều hợp lệ.
+Both requests do not necessarily have to fail. What must be guaranteed is that every committed outcome is valid.
 
-### 8.3. Bằng chứng của lịch xen kẽ
+### 8.3. Evidence of interleaved schedules
 
-Trong môi trường kiểm thử, dùng barrier hoặc latch để điều khiển các điểm thực thi. Trace cần liên kết tới từng command và phiên bản đã đọc.
+In a test environment, use barriers or latches to control execution points. Traces should link to each command and the version read.
 
-Chỉ chạy hai request và thấy chúng đều trả thành công chưa đủ để kết luận invariant bị phá. Có thể hai command đã thực thi tuần tự hợp lệ theo một mô hình khác.
+Running two requests and seeing both return success is not enough to conclude the invariant was broken. The two commands may have executed sequentially and validly under a different model.
 
-Ngược lại, thấy một request trả lỗi cũng chưa đủ chứng minh an toàn nếu nó đã commit trước khi gặp lỗi phản hồi. Cần đọc lại dữ liệu và tác động.
+Conversely, seeing one request return an error does not prove safety if it already committed before encountering a response error. Data and effects must be inspected afterward.
 
-## 9. Từ narrative tới các điểm bảo vệ
+## 9. From narrative to protection points
 
-### 9.1. Gắn mỗi giả định với một cơ chế
+### 9.1. Pair each assumption with a mechanism
 
-| Giả định cần loại bỏ | Cơ chế có thể áp dụng |
+| Assumption to eliminate | Applicable mechanism |
 | --- | --- |
-| Nội dung vẫn như khi được duyệt | Content revision hoặc snapshot có thẩm quyền |
-| Cờ approved đủ đại diện cho quyết định | Bằng chứng gắn với order, revision và actor phù hợp |
-| Một lần kiểm tra đủ cho lần ghi sau | Khóa, cập nhật có điều kiện hoặc kiểm soát phiên bản |
-| Client không gọi bước ngoài giao diện | Guard trong command ở máy chủ |
-| Quyền chung áp dụng cho mọi đối tượng | Authorization theo tenant, đối tượng và hành động |
-| Retry không gây tác động mới | Idempotency kết hợp tính duy nhất theo nghiệp vụ |
-| Chỉ API chính mới thay đổi dữ liệu | Giao thức chung cho job, công cụ quản trị và các đường ghi liên quan |
+| Content remains as it was when approved | Authoritative content revision or snapshot |
+| Approved flag suffices to represent decision | Evidence bound to matching order, revision, and actor |
+| One check suffices for a subsequent write | Locking, conditional update, or version control |
+| Client will not invoke out-of-UI steps | Server-side guards inside commands |
+| Broad permission applies to all objects | Authorization scoped by tenant, object, and action |
+| Retries cause no new effects | Idempotency combined with business uniqueness |
+| Only the primary API mutates data | Shared protocol for jobs, admin tools, and related write paths |
 
-Đây là các lựa chọn thiết kế cần được cụ thể hóa theo hệ thống, không phải bằng chứng rằng chỉ cần bật một cấu hình là narrative đã bị chặn.
+These are design options to be concretized for the system, not proof that flipping a configuration setting blocks the narrative.
 
-### 9.2. Bảo vệ cả đường làm thay đổi và đường sử dụng
+### 9.2. Protect both the mutating path and the consuming path
 
-Với ví dụ chính:
+For the main example:
 
 ```text
 EditContent:
-    kiểm tra quyền sửa và trạng thái;
-    tính nội dung, tổng và revision mới;
-    làm mất hiệu lực phê duyệt không còn khớp;
-    lưu nhất quán với các dữ liệu liên quan.
+    check edit permission and state;
+    compute new content, total, and revision;
+    invalidate approvals that no longer match;
+    persist consistently with related data.
 
 Confirm:
-    kiểm tra quyền xác nhận trên đúng đơn;
-    kiểm tra trạng thái nguồn;
-    kiểm tra phê duyệt thuộc đúng nội dung hiện hành;
-    bảo vệ quyết định trước cạnh tranh;
-    lưu kết quả và tác động cục bộ nhất quán.
+    check confirm permission on the exact order;
+    check source state;
+    verify approval belongs to current content;
+    protect decision against contention;
+    persist result and local effects consistently.
 ```
 
-Chỉ sửa một phía có thể bỏ sót một đường ghi khác. Ví dụ, edit đúng nhưng một công cụ nhập dữ liệu quên tăng revision; hoặc mọi đường sửa đều đúng nhưng confirm vẫn dùng snapshot cũ.
+Fixing only one side can miss another write path. For example, edit works correctly, yet an import tool forgets to increment revision; or all edit paths work, yet confirm still reads a stale snapshot.
 
-### 9.3. Giải pháp phải giữ được tính năng hợp lệ
+### 9.3. Solutions must preserve legitimate functionality
 
-Nếu chính sách cho phép sửa đơn và quay lại duyệt, biện pháp cần duy trì luồng đó. Đóng hoàn toàn chức năng sửa có thể là thay đổi sản phẩm cần quyết định riêng.
+If policy permits editing an order and returning for approval, controls must preserve that flow. Completely disabling editing may be a product change requiring a separate decision.
 
-Một yêu cầu chấp nhận đầy đủ nên có cả:
+A complete acceptance requirement should include both:
 
 ```text
-Sửa nội dung có ý nghĩa làm mất hiệu lực quyết định cũ.
-Nội dung mới sau khi được duyệt hợp lệ vẫn xác nhận được.
+Meaningful content edits invalidate the prior decision.
+New content, once validly approved, can still be confirmed.
 ```
 
-Tương tự, idempotency cần cho phép lấy lại kết quả command cũ theo hợp đồng, không biến mọi retry hợp lệ thành lỗi không rõ nghĩa.
+Similarly, idempotency must allow retrieving the prior command's result per contract, rather than turning every valid retry into an unclear error.
 
-## 10. Định nghĩa kết quả kiểm thử từ bất biến
+## 10. Defining test outcomes from invariants
 
-### 10.1. Test oracle là tiêu chí kết luận đúng hay sai
+### 10.1. A test oracle is the criterion for pass or fail
 
-Một **test oracle** là cách xác định kết quả thử nghiệm có thỏa điều cần bảo vệ hay không.
+A **test oracle** is how you determine whether a test execution satisfies what needs to be protected.
 
-Với narrative chính:
+For the main narrative:
 
 ```text
-Vi phạm đã được quan sát nếu:
-    tồn tại kết quả confirmed đã commit
-    ∧ nội dung đang được xác nhận khác nội dung được phê duyệt.
+A violation is observed if:
+    a committed confirmed result exists
+    ∧ confirmed content differs from approved content.
 ```
 
-Ví dụ trạng thái:
+Example state:
 
 ```text
 tenant = T1
@@ -411,11 +411,11 @@ contentRevision = 4
 approvedRevision = 3
 ```
 
-Đây là dấu hiệu trực tiếp cho phần bất biến về revision, nếu các trường có đúng ngữ nghĩa đã định nghĩa.
+This is a direct indicator for the revision part of the invariant, provided fields carry their defined semantics.
 
-Nếu hệ thống giữ snapshot được xác nhận riêng, phải kiểm tra snapshot đó. Không nên áp một mô hình cột khác với cách hệ thống thực sự biểu đạt nội dung và bằng chứng.
+If the system stores a separate confirmed snapshot, that snapshot must be checked. Do not apply a different column model that diverges from how the system actually represents content and evidence.
 
-### 10.2. Minh họa một oracle hẹp bằng Java
+### 10.2. Illustrating a narrow oracle in Java
 
 ```java
 import java.util.Objects;
@@ -462,93 +462,93 @@ final class ApprovalRevisionOracle {
 }
 ```
 
-Hàm chỉ kiểm tra một mệnh đề: đơn confirmed có bằng chứng cùng scope và revision.
+This function checks only one proposition: a confirmed order has evidence with matching scope and revision.
 
-Nó không chứng minh người duyệt có quyền, không tự duyệt, mọi thay đổi đã tăng revision hoặc tiền đã được thu đúng. Những phần đó cần oracle và kiểm thử tương ứng.
+It does not prove the approver had permission, did not self-approve, that every change incremented revision, or that money was collected accurately. Those aspects require corresponding oracles and tests.
 
-Đối với đơn chưa confirmed, hàm trả true vì mệnh đề điều kiện chưa bị vi phạm; điều này không có nghĩa toàn bộ đơn hoặc cả quy trình đã hợp lệ.
+For unconfirmed orders, the function returns true because the conditional proposition has not been violated; this does not mean the entire order or workflow is valid.
 
-### 10.3. Viết tiêu chí chấp nhận theo Given, When, Then
+### 10.3. Writing acceptance criteria in Given, When, Then
 
 ```gherkin
-Scenario: Không xác nhận nội dung mới bằng phê duyệt cũ
-  Given đơn O100 đã được duyệt cho revision 3
-    And người tạo có quyền sửa nội dung đơn
-  When người tạo tăng số lượng làm nội dung chuyển sang revision 4
-  Then phê duyệt revision 3 không còn cho phép xác nhận revision 4
-    And chưa tạo kết quả xác nhận cho revision 4
+Scenario: Cannot confirm new content with stale approval
+  Given order O100 is approved for revision 3
+    And the creator has permission to edit order content
+  When the creator increases quantity, moving content to revision 4
+  Then the revision 3 approval no longer permits confirming revision 4
+    And no confirmation result is created for revision 4
 
-Scenario: Nội dung mới được duyệt vẫn xác nhận được
-  Given đơn O100 đã đổi sang revision 4 và đang chờ duyệt
-  When người đủ quyền duyệt revision 4
-    And người đủ quyền gửi lệnh xác nhận đúng phiên bản
-  Then đơn được xác nhận với bằng chứng áp dụng cho revision 4
-    And chỉ có một kết quả xác nhận nghiệp vụ
+Scenario: Newly approved content can still be confirmed
+  Given order O100 moved to revision 4 and is pending approval
+  When an authorized user approves revision 4
+    And an authorized user sends the confirm command for the matching version
+  Then the order is confirmed with evidence applying to revision 4
+    And only one business confirmation outcome exists
 ```
 
-Cần bổ sung dữ liệu và assertion cụ thể theo mô hình triển khai khi chuyển các tiêu chí này thành test thực thi.
+Specific test data and assertions tailored to the implementation model must be added when translating these criteria into executable tests.
 
-## 11. Thu bằng chứng đủ để giải thích kết quả
+## 11. Collecting sufficient evidence to explain outcomes
 
-### 11.1. Chuẩn bị một môi trường có dữ liệu kiểm soát được
+### 11.1. Prepare an environment with controllable data
 
-Khi chuyển narrative thành kiểm thử, cần xác định fixture, actor và scope rõ ràng:
+When turning a narrative into tests, define fixtures, actors, and scope clearly:
 
 ```text
-Tenant và danh tính thử nghiệm
-Quyền của từng actor
-Đơn và nội dung ban đầu
-Phê duyệt ban đầu
-Điều kiện giá, thời hạn và hạn mức liên quan
-Các dịch vụ ngoài được mô phỏng hoặc kiểm soát
+Test tenant and identities
+Permissions of each actor
+Initial order and content
+Initial approval
+Related pricing, expiration, and quota conditions
+Simulated or controlled external services
 ```
 
-Những điều kiện không thuộc mục tiêu thử nên được giữ ổn định. Nếu báo giá vô tình hết hạn giữa chừng, việc confirm bị từ chối chưa chứng minh cơ chế ràng buộc revision hoạt động.
+Conditions outside the test target should be kept stable. If a quotation accidentally expires mid-test, confirm rejection does not prove the revision-binding mechanism works.
 
-Một đường đi hợp lệ làm đối chứng giúp biết môi trường đã sẵn sàng và chính sách được hiểu đúng.
+A valid control path helps confirm the environment is ready and the policy is accurately understood.
 
-### 11.2. Gắn bằng chứng với từng bước và đúng nguồn sự thật
+### 11.2. Bind evidence to each step and the right source of truth
 
-Một gói bằng chứng có thể gồm:
+An evidence package may include:
 
-| Bằng chứng | Mục đích |
+| Evidence | Purpose |
 | --- | --- |
-| Quyền và scope của actor | Chứng minh tác nhân chỉ dùng năng lực đã mô tả |
-| Trạng thái trước thử | Cho biết điều kiện bắt đầu thật sự tồn tại |
-| Command và response đã loại bỏ bí mật | Tái dựng thứ tự và tham số có ý nghĩa |
-| Revision sau từng bước | Xác định lúc nội dung và quyết định bắt đầu lệch |
-| Bản ghi phê duyệt | Biết ai duyệt nội dung nào |
-| Kết quả sau commit | Chứng minh trạng thái bền vững |
-| Outbox hoặc bản ghi tác động | Biết có nghĩa vụ hoặc lệnh tiếp theo được tạo không |
-| Trace liên quan | Ghép các bước theo command, đối tượng và tenant |
-| Kết quả đối chứng | Phân biệt việc chặn đúng quy tắc với lỗi môi trường |
+| Actor permissions and scope | Proves the actor only used described capabilities |
+| Pre-test state | Shows starting conditions actually existed |
+| Secret-redacted commands and responses | Reconstructs sequence and meaningful parameters |
+| Revision after each step | Identifies when content and decision diverged |
+| Approval record | Shows who approved which content |
+| Post-commit result | Proves durable state |
+| Outbox or effect records | Shows whether downstream obligations or commands were created |
+| Related traces | Links steps by command, object, and tenant |
+| Control-run results | Distinguishes rule-compliant blocking from environment errors |
 
-Không cần đưa token, mật khẩu hoặc dữ liệu cá nhân không cần thiết vào báo cáo.
+Do not include tokens, passwords, or unnecessary personal data in reports.
 
-Dữ liệu UI hoặc projection có thể chậm hơn nguồn ghi. Nếu thấy màn hình hiển thị approval cũ, cần xác định nội dung thực sự được dùng để xác nhận trước khi kết luận vi phạm.
+UI or projection data may lag behind the write source. If the screen shows an old approval, determine which content was actually used for confirmation before concluding a violation.
 
-### 11.3. Ví dụ dấu vết minh họa
+### 11.3. Illustrative trace example
 
-Dưới đây là dấu vết giả định cho nhánh lỗi, dùng để giải thích tiêu chí quan sát:
+Below is a hypothetical trace for the buggy branch, used to explain observation criteria:
 
 ```text
-Sau approve:
+After approve:
     tenant = T1
     order = O100
     contentRevision = 3
     approvedRevision = 3
-    total = 200.000 VND
+    total = 200,000 VND
     status = APPROVED
 
-Sau edit:
+After edit:
     tenant = T1
     order = O100
     contentRevision = 4
     approvedRevision = 3
-    total = 2.000.000 VND
+    total = 2,000,000 VND
     status = APPROVED
 
-Sau confirm:
+After confirm:
     tenant = T1
     order = O100
     contentRevision = 4
@@ -557,137 +557,137 @@ Sau confirm:
     confirmationCount = 1
 ```
 
-Sự tồn tại của `confirmationCount = 1` không cứu được bất biến đúng nội dung. Một tác động duy nhất vẫn có thể là tác động sai.
+Having `confirmationCount = 1` does not rescue the content-integrity invariant. A single effect can still be the wrong effect.
 
-Ngược lại, outbox có một message chỉ chứng minh một ý định phát ra trong mô hình đó. Để nói đã thanh toán hoặc đã giao hàng, cần bằng chứng về các bước tương ứng.
+Conversely, one message in the outbox only proves an emitted intent in that model. Claiming payment or shipment occurred requires evidence of those corresponding steps.
 
-### 11.4. Giữ mức kết luận tương ứng mức bằng chứng
+### 11.4. Keep conclusions proportional to evidence
 
-| Quan sát | Kết luận có thể đưa ra |
+| Observation | Conclusion that can be drawn |
 | --- | --- |
-| Chỉ đọc được một mô tả thiết kế có vẻ thiếu guard | Có giả thuyết cần kiểm chứng |
-| Một request sửa sau duyệt được chấp nhận | Tính năng cho phép sửa; chưa đủ chứng minh bypass |
-| Nội dung mới bị xác nhận với phê duyệt cũ theo dữ liệu có thẩm quyền | Đã quan sát phần vi phạm ràng buộc nội dung trong scope thử |
-| Không tái hiện được bằng một lịch cụ thể | Lịch đã thử không chứng minh vi phạm; cần xem phạm vi bao phủ |
-| Biện pháp mới chặn narrative và đường hợp lệ vẫn chạy | Có bằng chứng cho biện pháp trong phạm vi đã kiểm tra |
+| Only read a design description that appears to lack a guard | Hypothesis requiring verification |
+| A post-approval edit request is accepted | Feature allows editing; insufficient to prove bypass |
+| New content confirmed with stale approval per authoritative data | Content-binding violation observed within test scope |
+| Not reproduced under a specific schedule | Tested schedule did not prove violation; examine coverage scope |
+| New control blocks narrative while valid path still runs | Evidence for the control within tested scope |
 
-Tránh dùng “không tái hiện” để khẳng định không còn bất kỳ biến thể nào, hoặc dùng một ví dụ thành công để suy ra mọi tenant và mọi kênh đều bị ảnh hưởng.
+Avoid using "not reproduced" to claim no variants remain, or using one successful example to infer all tenants and channels are affected.
 
-## 12. Ưu tiên narrative và quản lý điều chưa biết
+## 12. Prioritizing narratives and managing unknowns
 
-### 12.1. Đánh giá khả năng đạt kết quả và tác động
+### 12.1. Assess likelihood of achieving outcome and impact
 
-Các câu hỏi ưu tiên có ích:
+Useful prioritization questions:
 
-- Actor có thể tiếp cận tính năng bằng quyền thông thường hay cần năng lực đặc biệt?
-- Chuỗi có dùng dữ liệu và trạng thái thường xuất hiện không?
-- Có cần một lịch cạnh tranh hẹp hay thực hiện tuần tự cũng đạt?
-- Tác động dừng ở hiển thị hay tạo nghĩa vụ, tiền hoặc quyền mới?
-- Có thể lặp hoặc áp dụng trên nhiều đối tượng trong phạm vi nào?
-- Hệ thống có bằng chứng phát hiện và quy trình phục hồi không?
+- Can the actor reach the feature with ordinary permissions, or are special capabilities needed?
+- Does the sequence use commonly occurring data and states?
+- Does it require a narrow concurrency window, or does sequential execution suffice?
+- Does impact stop at display, or does it create obligations, money, or new privileges?
+- Within what scope can it be repeated or applied across multiple objects?
+- Does the system have detection evidence and recovery procedures?
 
-Với ví dụ chính, actor là người dùng có chức năng hợp lệ; không cần quyền duyệt. Nếu lỗi có thể thực hiện tuần tự, đường tiếp cận tương đối trực tiếp. Mức thiệt hại thực tế còn phụ thuộc giới hạn số tiền, bước thực hiện sau xác nhận và phạm vi triển khai đã kiểm chứng.
+In the main example, the actor is a user with legitimate functionality; no approval permission is needed. If the flaw can be executed sequentially, the path is relatively direct. Actual damage still depends on amount limits, post-confirmation execution steps, and verified deployment scope.
 
-Không nên tự gán một con số rủi ro chính xác khi chưa có dữ liệu về quy mô và khả năng khai thác.
+Do not assign a precise numeric risk score without data on scale and exploitability.
 
-### 12.2. Lưu giả định còn mở thay vì lấp bằng suy đoán
+### 12.2. Record open assumptions instead of filling gaps with guesses
 
-Ví dụ:
+For example:
 
 ```text
-Cần xác nhận:
-    Những trường nào làm mất hiệu lực phê duyệt?
-    Xác nhận tạo nghĩa vụ gì?
-    Có lưu snapshot được xác nhận riêng không?
-    Các job và công cụ quản trị có dùng cùng domain command không?
-    Quyền và phê duyệt được đánh giá lại ở thời điểm nào?
+Needs confirmation:
+    Which fields invalidate approval?
+    What obligation does confirmation create?
+    Is a separate confirmed snapshot stored?
+    Do jobs and admin tools use the same domain command?
+    At what point are permissions and approvals re-evaluated?
 ```
 
-Những câu hỏi này có thể được giải đáp từ chủ sở hữu nghiệp vụ, thiết kế và thử nghiệm phù hợp. Không nên tự mở rộng kết luận để narrative có vẻ nghiêm trọng hơn.
+These questions can be answered by business owners, design review, and appropriate testing. Do not inflate conclusions to make a narrative sound more severe.
 
-Nếu quy tắc chưa rõ, có thể tiếp tục hoàn thiện phần dữ liệu và chuỗi, đồng thời đánh dấu kết luận về vi phạm là chưa đủ điều kiện.
+If rules are unclear, you can continue completing the data and sequence sections while marking the violation conclusion as pending eligibility.
 
-### 12.3. Theo dõi trạng thái phân tích
+### 12.3. Track analysis status
 
-Một tập trạng thái làm việc có thể là:
+A practical working status set:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| Giả thuyết | Có cơ chế có thể dẫn tới kết quả trái quy tắc |
-| Sẵn sàng kiểm thử | Đã rõ điều kiện, bước và oracle |
-| Đã tái hiện | Có bằng chứng về vi phạm trong phạm vi xác định |
-| Chưa tái hiện | Các bước đã thử chưa tạo được kết quả cần chứng minh |
-| Chờ làm rõ chính sách | Chưa đủ cơ sở xác định hành vi có trái quy tắc không |
-| Biện pháp đã được kiểm chứng | Narrative liên quan bị chặn và hành vi hợp lệ cần giữ đã được kiểm tra |
+| Hypothesis | A mechanism exists that could lead to a rule-violating outcome |
+| Ready for testing | Conditions, steps, and oracle are clear |
+| Reproduced | Evidence of violation exists within defined scope |
+| Not reproduced | Tested steps did not produce the outcome to be proven |
+| Pending policy clarification | Insufficient basis to determine whether behavior violates rules |
+| Verified control | Related narrative is blocked and required valid behavior was tested |
 
-Trạng thái cần gắn với phiên bản hệ thống hoặc phạm vi thử. Một kết quả cũ không tự đại diện cho bản triển khai đã thay đổi.
+Statuses must be tied to a system version or test scope. An old result does not automatically represent a changed deployment.
 
-## 13. Những lỗi thường làm narrative kém hữu ích
+## 13. Common mistakes that make narratives less useful
 
-| Cách viết hoặc xử lý | Vấn đề | Cách làm rõ |
+| Writing or handling mistake | Problem | How to clarify |
 | --- | --- | --- |
-| “Hacker sửa request để gian lận” | Không biết quyền, trường hay kết quả cụ thể | Nêu actor, command, dữ liệu và invariant |
-| “Có IDOR” hoặc “có race condition” | Tên kỹ thuật chưa mô tả hậu quả nghiệp vụ | Viết đường đi từ năng lực tới kết quả sai |
-| Giả định actor đã sửa được database | Có thể bỏ qua chính ranh giới cần phân tích | Bắt đầu từ năng lực thực tế của actor trong phạm vi |
-| Gom sai tenant, tự duyệt và request trùng vào một chuỗi | Khó biết cơ chế nào cần thiết để thành công | Tách narrative theo mục tiêu và nguyên nhân |
-| Chỉ nêu một giá trị đầu vào lạ | Chưa giải thích tính năng và chuỗi trạng thái | Mô tả điều kiện trước, bước xử lý và kết quả |
-| Chỉ kiểm tra HTTP 4xx | Không biết tác động đã commit hay chưa | Đọc lại trạng thái và các tác động |
-| Chỉ thêm validation kiểu dữ liệu | Không xử lý quan hệ giữa nội dung, quyền và quyết định | Đặt guard và bất biến tại nơi thay đổi trạng thái |
-| Chỉ ẩn nút trên UI | Không kiểm soát API hoặc kênh khác | Kiểm tra ở máy chủ và các đường ghi liên quan |
-| Chỉ thêm idempotency | Không ngăn dùng phê duyệt cũ cho command mới | Giữ đúng bất biến chính của narrative |
-| Chặn luôn tính năng hợp lệ | Có thể làm mất yêu cầu sản phẩm | Kiểm tra cả đường hợp lệ sau biện pháp |
-| Viết giả thuyết như finding đã xác minh | Làm sai mức chắc chắn và ưu tiên | Gắn trạng thái và bằng chứng |
-| Nêu thiệt hại tiền khi chỉ thấy đơn confirmed | Vượt quá điều quan sát được | Phân biệt nghĩa vụ, ý định và tác động thực tế |
+| "Hacker modifies request to cheat" | Unclear permissions, fields, or specific outcome | State actor, command, data, and invariant |
+| "Has IDOR" or "has race condition" | Technical label does not describe business consequence | Write the path from capability to erroneous outcome |
+| Assuming actor already modified the database | May skip the very boundary needing analysis | Start from the actor's actual in-scope capabilities |
+| Bundling wrong tenant, self-approval, and duplicate requests into one chain | Hard to tell which mechanism is required to succeed | Separate narratives by goal and root cause |
+| Naming only an unusual input value | Fails to explain the feature and state sequence | Describe preconditions, processing steps, and outcome |
+| Checking only HTTP 4xx | Unclear whether effects already committed | Re-read state and effects |
+| Adding only data-type validation | Does not address relationship between content, permission, and decision | Place guards and invariants where state mutates |
+| Only hiding the button in UI | Does not control APIs or other channels | Enforce on server and related write paths |
+| Only adding idempotency | Does not stop using old approval for a new command | Preserve the narrative's primary invariant |
+| Blocking the legitimate feature entirely | May break product requirements | Test the valid path as well after applying controls |
+| Writing hypotheses as verified findings | Distorts certainty and prioritization | Attach status and evidence |
+| Claiming monetary loss when only seeing a confirmed order | Exceeds what was observed | Distinguish obligation, intent, and actual effect |
 
-Một narrative tốt không cần từ ngữ mạnh. Nó cần làm cho quan hệ giữa quyền, chuỗi hành động và kết quả trở nên dễ kiểm chứng.
+A good narrative does not need dramatic wording. It needs to make the relationship between permissions, action sequences, and outcomes easy to verify.
 
-## 14. Mẫu bàn giao một feature abuse narrative
+## 14. Handoff template for a feature abuse narrative
 
-Có thể dùng cấu trúc sau cho một tính năng cụ thể:
+The following structure can be used for a specific feature:
 
 ```text
-Mã và tên:
-Trạng thái phân tích:
-Phiên bản hoặc phạm vi hệ thống:
+ID and name:
+Analysis status:
+System version or scope:
 
-Tính năng:
-Mục tiêu hợp lệ của tính năng:
-Tài sản cần bảo vệ:
+Feature:
+Legitimate goal of the feature:
+Assets to protect:
 
 Actor:
-Quyền và scope:
-Mục tiêu lạm dụng:
+Permissions and scope:
+Abuse goal:
 
-Quy tắc và bất biến:
-Điều kiện bắt đầu:
-Dữ liệu minh họa:
+Rules and invariants:
+Starting conditions:
+Illustrative data:
 
-Chuỗi hành động:
+Action sequence:
     1.
     2.
     3.
 
-Nếu có cạnh tranh:
-    Điểm đọc:
-    Điểm kiểm tra:
-    Điểm ghi:
-    Lịch xen kẽ cần tái hiện:
+If contention applies:
+    Read point:
+    Check point:
+    Write point:
+    Interleaving schedule to reproduce:
 
-Ranh giới tin cậy:
-Giả định khiến chuỗi có thể thành công:
+Trust boundaries:
+Assumptions allowing the sequence to succeed:
 
-Kết quả trái quy tắc cần chứng minh:
-Nguồn dữ liệu dùng để kết luận:
-Bằng chứng cần thu:
+Rule-violating outcome to prove:
+Data source used for conclusion:
+Evidence to collect:
 
-Hành vi bảo vệ mong đợi:
-Đường hợp lệ vẫn phải hoạt động:
+Expected protective behavior:
+Valid path that must continue working:
 
-Biện pháp ứng viên:
-Kiểm thử hồi quy tương ứng:
-Giới hạn và câu hỏi chưa được giải đáp:
+Candidate mitigations:
+Corresponding regression tests:
+Limitations and unanswered questions:
 ```
 
-Khi bàn giao, liên kết narrative với command, guard và kiểm thử tương ứng. Người đọc cần biết phần nào là chính sách đã được xác nhận, phần nào là giả thuyết triển khai và phần nào đã có bằng chứng.
+When handing off, link the narrative to corresponding commands, guards, and tests. Readers need to know which parts are confirmed policy, which are implementation hypotheses, and which already have evidence.
 
-Với ví dụ O100, điểm kết thúc cần chứng minh rất cụ thể: nội dung revision 4 không thể được xác nhận bằng quyết định cho revision 3; sau khi revision 4 được duyệt đúng, luồng mua sắm hợp lệ vẫn tiếp tục được.
+For example O100, the end point to prove is very concrete: revision 4 content cannot be confirmed using a decision for revision 3; once revision 4 is properly approved, the valid procurement flow continues to work.

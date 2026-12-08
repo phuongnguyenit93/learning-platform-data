@@ -1,99 +1,99 @@
-# Lắp ghép chuỗi trách nhiệm và quy định thứ tự xử lý
+# Assembling a Chain of Responsibility and Enforcing Processing Order
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả **Chain of Responsibility (chuỗi trách nhiệm)** và một **processing pipeline**, giải thích khi nào bước hiện tại tiếp tục chuyển việc cho bước kế tiếp và khi nào nó được phép dừng chuỗi.
-- Phân biệt **thứ tự tạo đối tượng** với **thứ tự thực thi** của các bước, đồng thời xác định bước nào bắt buộc phải chạy trước bước nào.
-- Lắp ghép các bước bằng **constructor injection** tại **composition root**, không để bước xử lý tự `new` bước tiếp theo hoặc tra cứu DI container.
-- Thiết kế hợp đồng cho kết quả, lỗi, **short-circuit**, trạng thái từng request và trách nhiệm quản lý tài nguyên.
-- Kiểm thử thứ tự xử lý, nhánh dừng sớm và tác dụng phụ bằng **Java thuần**, trước khi chuyển cách lắp ghép sang một DI container.
+- Describe **Chain of Responsibility** and a **processing pipeline**, explaining when the current step forwards work to the next step and when it is permitted to stop the chain.
+- Distinguish **object creation order** from **step execution order**, and determine which step must strictly precede another.
+- Assemble steps via **constructor injection** at the **composition root**, without letting processing steps `new` the next step or look up a DI container.
+- Design contracts for results, errors, **short-circuiting**, per-request state, and resource management responsibilities.
+- Test processing order, early-stop branches, and side effects in **plain Java** before moving wiring into a DI container.
 
-Bài thuộc chương **Kỹ thuật kết hợp** của mô-đun **Dependency Injection (DI) và Inversion of Control (IoC)**. Thay vì chỉ tiêm một dependency đơn lẻ, ta sẽ kết hợp nhiều thành phần thành một **chuỗi phối hợp** có thứ tự. DI tách việc *sử dụng các bước xử lý* khỏi *việc tạo và nối chúng*; Chain of Responsibility giúp tổ chức cách mỗi bước **xử lý hoặc chuyển tiếp**.
+This lesson belongs to the **Combined Techniques** chapter of the **Dependency Injection (DI) and Inversion of Control (IoC)** module. Instead of injecting a single dependency, we compose multiple components into an ordered **collaborating chain**. DI separates *using processing steps* from *creating and connecting them*; Chain of Responsibility structures how each step **handles or forwards**.
 
-## 1. Chuỗi trách nhiệm giải quyết bài toán nào?
+## 1. What Problem Does a Chain of Responsibility Solve?
 
-Giả sử một chức năng checkout cần thực hiện:
+Suppose a checkout flow needs to perform:
 
-1. **Validation:** xác minh mã đơn, địa chỉ liên hệ và số tiền hợp lệ.
-2. **Risk check:** áp dụng chính sách xem đơn có được phép tiếp tục thanh toán không.
-3. **Payment:** gọi cổng thanh toán giả lập.
-4. **Receipt:** phát thông báo xác nhận sau khi thanh toán thành công.
-5. **Complete:** trả kết quả cuối cùng cho caller.
+1. **Validation:** verify order ID, contact address, and valid amount.
+2. **Risk check:** apply policy to decide whether the order may proceed to payment.
+3. **Payment:** call a simulated payment gateway.
+4. **Receipt:** issue a confirmation notification after payment succeeds.
+5. **Complete:** return the final result to the caller.
 
-Thứ tự này có ý nghĩa nghiệp vụ: không nên thanh toán trước khi kiểm tra rủi ro; không nên gửi xác nhận đã thanh toán trước khi thanh toán được chấp thuận.
+This order carries business meaning: you should not charge before checking risk; you should not send a paid confirmation before payment is approved.
 
 ```mermaid
 flowchart LR
-    V["Validate"] -->|hợp lệ| R["Risk check"]
-    V -->|không hợp lệ| X["REJECTED"]
-    R -->|cho phép| P["Payment"]
-    R -->|từ chối| X
-    P -->|thành công| N["Receipt"]
-    P -->|thất bại| X
+    V["Validate"] -->|valid| R["Risk check"]
+    V -->|invalid| X["REJECTED"]
+    R -->|allowed| P["Payment"]
+    R -->|denied| X
+    P -->|succeeded| N["Receipt"]
+    P -->|failed| X
     N --> C["Complete"]
 ```
 
-Tại mỗi bước, một trong hai điều xảy ra:
+At each step, one of two things happens:
 
-- **Chuyển tiếp:** bước đang xử lý xong phần trách nhiệm của mình và gọi **bước kế tiếp**.
-- **Dừng chuỗi (short-circuit):** bước quyết định không gọi bước kế tiếp, trả kết quả từ chối hoặc phát lỗi theo hợp đồng.
+- **Forward:** the current step finishes its responsibility and calls the **next step**.
+- **Stop the chain (short-circuit):** the step decides not to invoke the next step, returning a rejection result or raising an error per contract.
 
-Trong Chain of Responsibility cổ điển, một handler có thể **tự xử lý** yêu cầu hoặc **chuyển** cho handler sau. Trong biến thể *middleware/pipeline* được dùng ở bài này, một số bước **bắt buộc phải chạy tuần tự nếu bước trước cho phép**, và mỗi bước có thể dừng sớm. Sự phân biệt này giúp tránh hiểu sai rằng “mỗi yêu cầu chỉ có đúng một handler được chạy”.
+In classical Chain of Responsibility, a handler either **handles the request itself** or **passes it** to the next handler. In the *middleware/pipeline* variant used in this lesson, several steps **must run sequentially if prior steps allow**, and any step can stop early. This distinction prevents the misconception that “only one handler ever runs for each request.”
 
-### Vì sao kết hợp với DI?
+### Why Combine with DI?
 
-Không có DI, một bước có thể tự tạo bước kế tiếp:
+Without DI, a step might instantiate the next step directly:
 
 ```java
-// Phản ví dụ, chỉ minh họa ý tưởng:
+// Counter-example, purely to illustrate the idea:
 class HardCodedValidation {
     void process(CheckoutRequest request) {
-        // Cố định ngay cả cách tạo và thứ tự bước sau:
+        // Hard-codes both creation and ordering of downstream steps:
         new HardCodedRiskCheck(new HardCodedPaymentStep())
                 .process(request);
     }
 }
 ```
 
-Khi đó thay implementation, thay thứ tự hoặc kiểm thử một bước sẽ buộc sửa hoặc dựng nhiều đối tượng liên quan. Chúng ta muốn từng bước chỉ biết **hợp đồng cần thiết**, còn composition root kiểm soát toàn bộ chuỗi. Đoạn phản ví dụ không phải mã chạy độc lập; các lớp `HardCoded...` chỉ là tên minh họa.
+Then changing an implementation, changing order, or testing one step forces modifying or constructing many related objects. We want each step to know only **the contract it needs**, while the composition root controls the whole chain. The counter-example is not standalone runnable code; `HardCoded...` classes are illustrative names only.
 
-## 2. Hai thứ tự khác nhau: tạo và xử lý
+## 2. Two Different Orders: Creation and Execution
 
-Một đồ thị có thể được tạo theo **thứ tự từ cuối về đầu** nhưng được **thực thi từ đầu đến cuối**. Chẳng hạn, khi xây chuỗi bằng cách bọc lần lượt từ bước cuối:
+An object graph can be built **back-to-front** yet **executed front-to-back**. For instance, when building a chain by wrapping sequentially from the last step:
 
 ```text
-Tạo terminal handler
-  -> bọc ReceiptStep
-  -> bọc PaymentStep
-  -> bọc RiskStep
-  -> bọc ValidationStep
+Create terminal handler
+  -> wrap ReceiptStep
+  -> wrap PaymentStep
+  -> wrap RiskStep
+  -> wrap ValidationStep
 
-Khi gọi:
+When invoked:
 ValidationStep -> RiskStep -> PaymentStep -> ReceiptStep -> terminal
 ```
 
-Hai thứ tự này không mâu thuẫn. Composition root có thể dùng vòng lặp duyệt ngược để **nối chuỗi**, nhưng nghiệp vụ chạy theo thứ tự **được khai báo**. Không nên dùng thứ tự xuất hiện của file nguồn, thứ tự quét class hoặc thứ tự sinh bean làm thay thế cho một **quy tắc thứ tự rõ ràng**.
+These two orders do not conflict. The composition root can use a reverse loop to **link the chain**, while business logic executes in the **declared order**. Never rely on source-file order, class-scanning order, or bean-creation order as a substitute for an **explicit ordering rule**.
 
-| Loại thứ tự | Ai quyết định? | Ví dụ | Điều cần kiểm tra |
+| Order type | Who decides? | Example | What to verify |
 | --- | --- | --- | --- |
-| **Thứ tự khởi tạo** | Composition root hoặc DI container | Tạo gateway trước khi tạo `PaymentStep` | Mỗi bước nhận dependency hợp lệ khi được tạo |
-| **Thứ tự nối chuỗi** | Mã lắp ghép | Khai báo `[Validation, Risk, Payment, Receipt]` | Cạnh `next` trỏ đúng handler |
-| **Thứ tự thực thi** | Hợp đồng của chuỗi | Validation → Risk → Payment → Receipt | Tác dụng phụ không xảy ra trước điều kiện tiên quyết |
-| **Thứ tự khi dừng** | Bước quyết định short-circuit | Risk từ chối → không gọi Payment/Receipt | Các bước sau không bị gọi |
-| **Thứ tự cleanup** | Quyền sở hữu resource, `try/finally` | Mở session → dùng → đóng | Cleanup được thực hiện kể cả khi có lỗi |
+| **Instantiation order** | Composition root or DI container | Create gateway before creating `PaymentStep` | Each step receives valid dependencies when created |
+| **Chain-wiring order** | Assembly code | Declare `[Validation, Risk, Payment, Receipt]` | `next` edges point to the right handler |
+| **Execution order** | Chain contract | Validation → Risk → Payment → Receipt | Side effects do not happen before prerequisites |
+| **Short-circuit order** | Step deciding to stop early | Risk denies → Payment/Receipt are not called | Downstream steps are not invoked |
+| **Cleanup order** | Resource ownership, `try/finally` | Open session → use → close | Cleanup executes even when errors occur |
 
-Một bước có thể thêm logic **sau khi gọi `next`**, khi đó thứ tự thực thi không còn đơn giản là một danh sách tuyến tính. Ta sẽ xét trường hợp này ở mục 6.
+A step may also run logic **after calling `next`**, in which case execution order is no longer a simple linear list. We examine that case in section 6.
 
-## 3. Định nghĩa hợp đồng chuỗi có kiểu rõ ràng
+## 3. Define a Strongly Typed Chain Contract
 
-Ta cần phân biệt:
+We need to distinguish:
 
-- **Dữ liệu yêu cầu:** `CheckoutRequest` chứa thông tin của lần checkout đang chạy.
-- **Kết quả:** `CheckoutResult` cho biết được chấp thuận hay bị từ chối.
-- **Bước xử lý:** `CheckoutStep` xử lý yêu cầu và được trao khả năng chuyển tiếp.
-- **Liên kết đến phần còn lại của chuỗi:** `CheckoutNext` là một interface nhỏ để `proceed(...)`, không phải container tổng quát.
+- **Request data:** `CheckoutRequest` holding details of the active checkout.
+- **Result:** `CheckoutResult` indicating approved or rejected.
+- **Processing step:** `CheckoutStep` processes the request and is given the ability to forward.
+- **Link to the rest of the chain:** `CheckoutNext` is a small interface for `proceed(...)`, not a general-purpose container.
 
 ```java
 @FunctionalInterface
@@ -106,32 +106,32 @@ interface CheckoutStep {
 }
 ```
 
-Mỗi bước **không cần giữ một field trỏ sang bước sau**. Bộ lắp ghép sẽ truyền `next` khi tạo chuỗi. Điều này cho phép dùng cùng một instance bước trong nhiều chuỗi nếu implementation **không giữ state của request** và các dependency của nó hỗ trợ chia sẻ.
+Each step **does not need a field pointing to the next step**. The assembler supplies `next` when building the chain. This allows reusing the same step instance across multiple chains if the implementation **holds no per-request state** and its dependencies support sharing.
 
-### Hợp đồng chuyển tiếp
+### Forwarding Contract
 
-Với pipeline trong bài:
+For the pipeline in this lesson:
 
-1. Một bước có thể **gọi `next.proceed(request)` đúng một lần** để tiếp tục, hoặc **không gọi** nếu từ chối.
-2. Các bước validation, risk và payment **không được gọi bước sau trước khi điều kiện của chúng thành công**.
-3. `CheckoutResult.approved` chỉ được trả từ terminal sau khi các bước bắt buộc trong pipeline hoàn tất bình thường.
-4. Nếu bước phát sinh ngoại lệ, chuỗi dừng bằng ngoại lệ; không giả định các tác dụng phụ trước đó được hoàn tác.
-5. Bản demo là xử lý **đồng bộ** và mỗi lượt xử lý truyền một request riêng. Nếu đổi sang bất đồng bộ, hợp đồng `next`, thời điểm hoàn thành và việc đóng tài nguyên phải được thiết kế lại.
+1. A step may **call `next.proceed(request)` exactly once** to continue, or **not call it** if rejecting.
+2. Validation, risk, and payment steps **must not call downstream steps before their own condition succeeds**.
+3. `CheckoutResult.approved` is only returned from the terminal after required pipeline steps complete normally.
+4. If a step throws an exception, the chain stops with that exception; prior side effects are not assumed to be rolled back.
+5. The demo runs **synchronously** and passes a dedicated request per invocation. Switching to asynchronous execution requires redesigning the `next` contract, completion timing, and resource closing.
 
-Không có gì trong kiểu chữ ký Java tự bảo đảm một handler **chỉ gọi `next` một lần**. Đây là quy ước hành vi cần được ghi rõ, thực thi và kiểm thử. Bước có hành vi retry gọi nhiều lần cần một **hợp đồng khác** và phải cân nhắc idempotency của những bước có tác dụng phụ như payment.
+Nothing in Java's method signatures guarantees a handler **calls `next` only once**. That is a behavioral convention that must be documented, enforced, and tested. A retrying step calling multiple times needs a **different contract** and must account for idempotency of side-effecting steps like payment.
 
-## 4. Java thuần: lắp chuỗi ở composition root
+## 4. Plain Java: Wiring the Chain at the Composition Root
 
-Ví dụ sau chỉ mô phỏng thanh toán và phát biên nhận bằng console; **không xử lý tiền hoặc gửi email thật**. Mỗi bước nhận collaborator cần thiết qua constructor, còn builder nối chúng ở ranh giới lắp ghép.
+The example below only simulates payment and receipt delivery via console; **no real money is charged and no real email is sent**. Each step receives its collaborators via constructor, and the pipeline wires them at the assembly boundary.
 
-Lưu toàn bộ đoạn sau vào **`Main.java`** (JDK 8 trở lên):
+Save the entire code below into **`Main.java`** (JDK 8 or later):
 
 ```java
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 
-// Dữ liệu riêng của mỗi lần checkout.
+// Data specific to each checkout invocation.
 final class CheckoutRequest {
     final String orderId;
     final String recipient;
@@ -140,7 +140,7 @@ final class CheckoutRequest {
     CheckoutRequest(String orderId, String recipient, long amountVnd) {
         this.orderId = Objects.requireNonNull(orderId, "orderId");
         this.recipient = Objects.requireNonNull(recipient, "recipient");
-        // Cho phép dữ liệu không hợp lệ đến ValidationStep để minh họa.
+        // Allow invalid data to reach ValidationStep for demonstration.
         this.amountVnd = amountVnd;
     }
 }
@@ -172,7 +172,7 @@ interface CheckoutStep {
     CheckoutResult handle(CheckoutRequest request, CheckoutNext next);
 }
 
-// Những dependency ổn định của các bước.
+// Stable dependencies of the steps.
 interface TraceSink {
     void record(String event);
 }
@@ -196,7 +196,7 @@ final class ConsoleTraceSink implements TraceSink {
     }
 }
 
-// Policy demo: các đơn vượt ngưỡng không được tự động thanh toán.
+// Demo policy: orders exceeding threshold cannot be paid automatically.
 final class AmountLimitRiskPolicy implements RiskPolicy {
     private final long maxAmountVnd;
 
@@ -216,7 +216,7 @@ final class AmountLimitRiskPolicy implements RiskPolicy {
 final class DemoPaymentGateway implements PaymentGateway {
     @Override
     public boolean charge(CheckoutRequest request) {
-        System.out.println("[DEMO] Thanh toán đơn " + request.orderId
+        System.out.println("[DEMO] Paying order " + request.orderId
                 + ": " + request.amountVnd + " VND");
         return true;
     }
@@ -225,7 +225,7 @@ final class DemoPaymentGateway implements PaymentGateway {
 final class ConsoleReceiptNotifier implements ReceiptNotifier {
     @Override
     public void notifyPaid(CheckoutRequest request) {
-        System.out.println("[DEMO] Biên nhận " + request.orderId
+        System.out.println("[DEMO] Receipt " + request.orderId
                 + " -> " + request.recipient);
     }
 }
@@ -304,7 +304,7 @@ final class ReceiptStep implements CheckoutStep {
     }
 }
 
-// Lắp ghép một danh sách bước theo thứ tự được khai báo.
+// Wires a list of steps in their declared order.
 final class CheckoutPipeline {
     private final CheckoutNext entry;
 
@@ -313,7 +313,7 @@ final class CheckoutPipeline {
         CheckoutNext current =
                 Objects.requireNonNull(terminal, "terminal");
 
-        // Bọc từ cuối về đầu để lúc chạy đi từ đầu danh sách tới cuối.
+        // Wrap from back to front so runtime execution flows from front to back.
         for (int i = steps.size() - 1; i >= 0; i--) {
             CheckoutStep step =
                     Objects.requireNonNull(steps.get(i), "step " + i);
@@ -328,7 +328,7 @@ final class CheckoutPipeline {
     }
 }
 
-// Consumer cao nhất không biết cách pipeline được tạo.
+// Top-level consumer unaware of how the pipeline was constructed.
 final class CheckoutService {
     private final CheckoutPipeline pipeline;
 
@@ -341,7 +341,7 @@ final class CheckoutService {
     }
 }
 
-// Composition root: chọn provider, quy định thứ tự, nối chuỗi.
+// Composition root: chooses providers, specifies order, links chain.
 public class Main {
     public static void main(String[] args) {
         TraceSink trace = new ConsoleTraceSink();
@@ -349,7 +349,7 @@ public class Main {
         PaymentGateway payments = new DemoPaymentGateway();
         ReceiptNotifier receipts = new ConsoleReceiptNotifier();
 
-        // Thứ tự nghiệp vụ hiển thị rõ bằng danh sách.
+        // Business order is explicitly visible in the list.
         List<CheckoutStep> steps = Arrays.asList(
                 new ValidationStep(trace),
                 new RiskStep(risk, trace),
@@ -377,22 +377,22 @@ public class Main {
 }
 ```
 
-Chạy bằng JDK:
+Run with JDK:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 [TRACE] validation
 [TRACE] risk
 [TRACE] payment
-[DEMO] Thanh toán đơn DH-OK: 200000 VND
+[DEMO] Paying order DH-OK: 200000 VND
 [TRACE] receipt
-[DEMO] Biên nhận DH-OK -> a@example.com
+[DEMO] Receipt DH-OK -> a@example.com
 [TRACE] complete
 DH-OK: true | PAID
 [TRACE] validation
@@ -400,11 +400,11 @@ DH-OK: true | PAID
 DH-RISK: false | RISK_DENIED
 ```
 
-Lần thứ nhất đi qua cả bốn bước. Lần thứ hai **dừng ở RiskStep**; không có `[TRACE] payment`, `[TRACE] receipt` hoặc `[TRACE] complete` cho đơn bị từ chối.
+The first invocation traverses all four steps. The second **stops at `RiskStep`**; there is no `[TRACE] payment`, `[TRACE] receipt`, or `[TRACE] complete` for the rejected order.
 
-### Tại sao vòng lặp duyệt ngược vẫn chạy đúng thứ tự?
+### Why Does a Reverse Loop Still Execute in Forward Order?
 
-Đoạn quan trọng:
+The key snippet:
 
 ```java
 CheckoutNext current = terminal;
@@ -415,37 +415,37 @@ for (int i = steps.size() - 1; i >= 0; i--) {
 }
 ```
 
-Tại mỗi vòng, biến `downstream` nắm giữ **phần chuỗi đã được lắp ghép**. Lambda mới gọi bước hiện tại và trao cho nó khả năng chuyển tiếp vào phần chuỗi đó. Sau khi xây xong, `entry` trỏ tới wrapper của `ValidationStep`. Chỉ đến khi `process(...)` chạy thì từng bước mới thực thi.
+In each iteration, `downstream` holds **the portion of the chain already wired**. The new lambda invokes the current step and gives it the handle to forward into that downstream portion. When assembly finishes, `entry` points to the wrapper around `ValidationStep`. Only when `process(...)` runs do the steps actually execute.
 
-**Bước được duyệt trước khi xây không phải bước được chạy trước.** Cần nhìn vào cấu trúc bọc `next` để suy ra thứ tự thực thi. Mỗi biến `step` và `downstream` được khai báo mới ở từng lần lặp nên lambda giữ đúng bước tại vị trí đó, không vô tình giữ một biến đếm thay đổi.
+**The step visited first during construction is not the step executed first.** Look at the `next` wrapping structure to deduce execution order. Each `step` and `downstream` variable is declared freshly per iteration so the lambda captures the step at that position rather than a mutating loop index.
 
-## 5. Thứ tự nào là bắt buộc, thứ tự nào có thể cấu hình?
+## 5. Which Order Is Mandatory, and Which Is Configurable?
 
-Không nên coi mọi hoán vị bước là hợp lệ. Trong ví dụ checkout:
+Do not treat every permutation of steps as valid. In the checkout example:
 
-| Cặp bước | Quan hệ ưu tiên | Vì sao? |
+| Step pair | Precedence relationship | Why? |
 | --- | --- | --- |
-| Validation → Risk | **Bắt buộc** trong thiết kế này | Policy chỉ nên nhận yêu cầu đã qua kiểm tra dữ liệu cơ bản. |
-| Risk → Payment | **Bắt buộc** | Không thanh toán đơn bị từ chối bởi chính sách rủi ro. |
-| Payment → Receipt | **Bắt buộc** | Chỉ gửi xác nhận đã thanh toán sau khi gateway trả thành công. |
-| Receipt → Complete | **Theo hợp đồng demo** | Demo xem hoàn tất sau khi lời gọi phát biên nhận kết thúc bình thường. |
-| Metrics/Tracing → các bước khác | **Có thể linh hoạt theo mục tiêu** | Tracing cần đo cả nhánh bị từ chối có thể đặt ở ngoài toàn bộ chuỗi. |
+| Validation → Risk | **Mandatory** in this design | Policy should only receive requests passing basic data checks. |
+| Risk → Payment | **Mandatory** | Never charge orders denied by risk policy. |
+| Payment → Receipt | **Mandatory** | Only send paid confirmation after gateway returns success. |
+| Receipt → Complete | **Per demo contract** | Demo considers checkout complete after receipt call ends normally. |
+| Metrics/Tracing → other steps | **Flexible by goal** | Tracing that needs to measure rejected branches too can sit outside the whole chain. |
 
-Nếu đổi `ReceiptStep` lên trước `PaymentStep`, chương trình vẫn có thể **biên dịch**, nhưng lại phát biên nhận “đã thanh toán” trước khi biết thanh toán được chấp nhận. Đó là **lỗi thứ tự nghiệp vụ**, không phải lỗi của constructor injection.
+If you move `ReceiptStep` before `PaymentStep`, the program may still **compile**, yet it issues a “paid” receipt before knowing payment was accepted. That is a **business ordering bug**, not a constructor-injection error.
 
-Trong hệ thống lớn, khi một số bước thực sự cấu hình được, hãy:
+In larger systems, when certain steps really are configurable:
 
-1. Xác định **các bước bắt buộc** mà cấu hình không được phép bỏ qua.
-2. Ghi rõ **quan hệ ưu tiên** (ví dụ `Validation` trước `Payment`), thay vì chỉ lưu một số thứ tự không có ngữ nghĩa.
-3. Kiểm tra **bước bị thiếu, trùng, hoặc thứ tự vi phạm ràng buộc** khi khởi động.
-4. Chỉ cho phép thay thứ tự của các bước **độc lập hoặc được hợp đồng cho phép**.
-5. Kiểm thử ít nhất một chuỗi hợp lệ và các cấu hình sai quan trọng.
+1. Identify **mandatory steps** that configuration is forbidden from omitting.
+2. Specify **precedence rules** (e.g., `Validation` before `Payment`) instead of storing meaningless numeric indices.
+3. Validate for **missing steps, duplicates, or ordering violations** at startup.
+4. Only allow reordering steps that are **independent or permitted by contract**.
+5. Test at least one valid chain and critical invalid configurations.
 
-Trong bài, danh sách bước là **cấu hình code tại composition root**. Nếu về sau đọc danh sách từ file cấu hình, cần thêm validation; không nên tin một danh sách do người dùng gửi mà cho phép bỏ qua `RiskStep` hoặc đưa `PaymentStep` lên đầu.
+In this lesson, the step list is **code configuration in the composition root**. If you later read the list from a config file, add validation; never trust a user-supplied list that lets someone skip `RiskStep` or put `PaymentStep` first.
 
-## 6. Khi một bước gọi `next` rồi làm việc tiếp: thứ tự có thể đảo ở chiều ra
+## 6. When a Step Calls `next` and Keeps Working: Order Reverses on Exit
 
-Pipeline có thể có các bước kiểu **wrapper/interceptor**: thực hiện logic **trước** và **sau** lời gọi `next`. Ví dụ một bước đo thời gian:
+A pipeline can contain **wrapper/interceptor** steps that run logic **before** and **after** calling `next`. For example, a timing step:
 
 ```java
 final class TimingStep implements CheckoutStep {
@@ -469,9 +469,9 @@ final class TimingStep implements CheckoutStep {
 }
 ```
 
-Đây là đoạn mở rộng **có thể đặt cạnh `Main.java`**, nhưng chưa được thêm vào danh sách bước của ví dụ chính. `System.nanoTime()` thích hợp để đo **khoảng thời gian trong cùng tiến trình**, không phải thời điểm lịch và không đưa ra cam kết SLA.
+This is an extension snippet **you can place alongside `Main.java`**, though it is not added to the main example's step list. `System.nanoTime()` is suitable for measuring **elapsed durations within the same process**, not wall-clock timestamps, and makes no SLA guarantees.
 
-Nếu có hai wrapper A, B và một terminal, luồng thực thi có thể là:
+With two wrappers A, B and a terminal, the execution flow can be:
 
 ```text
 A: before
@@ -499,32 +499,32 @@ sequenceDiagram
     A-->>Caller: result
 ```
 
-`finally` chạy cả khi phần chuỗi bên trong ném ngoại lệ. Tuy vậy, nếu chính cleanup ném ngoại lệ khác, nó có thể ảnh hưởng đường báo lỗi; trong hệ thống thật nên xác định chính sách xử lý/log lỗi cleanup.
+`finally` runs even when inner parts of the chain throw exceptions. However, if cleanup itself throws another exception, it can interfere with error reporting; in real systems, define cleanup error handling/logging policies.
 
-**Không áp dụng nhầm mô hình wrapper cho tác dụng phụ quan trọng.** Đặt payment trong phần “after” của một bước có thể khiến terminal báo thành công trước khi thực hiện thanh toán nếu không thiết kế kết quả và rollback cẩn thận. Với luồng nghiệp vụ phức tạp hoặc có nhiều trạng thái, một **workflow/orchestrator tường minh** thường dễ kiểm tra hơn một chuỗi callback nhiều tầng.
+**Do not misuse the wrapper model for critical side effects.** Putting payment in the “after” phase of a step could let the terminal report success before charging unless results and rollbacks are carefully designed. For complex or multi-state business flows, an **explicit workflow/orchestrator** is often easier to verify than a multi-layered callback chain.
 
-## 7. Scope, thread safety và vòng đời của các bước
+## 7. Scope, Thread Safety, and Step Lifecycle
 
-Trong ví dụ, `ValidationStep`, `RiskStep`, `PaymentStep` và `ReceiptStep` giữ **tham chiếu ổn định** tới các collaborator; dữ liệu `CheckoutRequest` chỉ đi qua tham số `handle`. Vì các bước không giữ `currentOrder` trong field mutable, cùng một pipeline có thể được dùng lại cho nhiều yêu cầu **nếu** các collaborator của nó cũng hỗ trợ gọi đồng thời an toàn.
+In the example, `ValidationStep`, `RiskStep`, `PaymentStep`, and `ReceiptStep` hold **stable references** to collaborators; `CheckoutRequest` data only passes through `handle` parameters. Because steps do not store `currentOrder` in mutable fields, the same pipeline can be reused across requests **provided** its collaborators also support safe concurrent calls.
 
-| Thành phần | Phạm vi trong demo | Điều cần cân nhắc khi dùng thật |
+| Component | Scope in demo | Real-world considerations |
 | --- | --- | --- |
-| `CheckoutService` / `CheckoutPipeline` | Tạo một lần trong `Main` | Có giữ state của từng request không? |
-| `ValidationStep` | Một instance trong chuỗi | Chỉ kiểm tra dữ liệu đầu vào; không lưu thông tin request. |
-| `RiskStep` | Một instance giữ `RiskPolicy` | Policy dùng chung có bất biến hoặc an toàn luồng không? |
-| `PaymentStep` | Một instance giữ `PaymentGateway` | Client thanh toán dùng chung có thread-safe, timeout/idempotency đúng không? |
-| `ReceiptStep` | Một instance giữ `ReceiptNotifier` | Gửi đồng bộ hay async? Khi nào được coi là hoàn thành? |
-| `CheckoutRequest` | Instance mới theo lần gọi | Không giữ vào field dùng chung của step hoặc pipeline. |
-| Transaction/session/stream | Thường thuộc một thao tác | Cần factory hẹp và hợp đồng đóng rõ ràng. |
+| `CheckoutService` / `CheckoutPipeline` | Created once in `Main` | Does it hold per-request state? |
+| `ValidationStep` | Single instance in chain | Validates inputs only; stores no request info. |
+| `RiskStep` | Single instance holding `RiskPolicy` | Is shared policy immutable or thread-safe? |
+| `PaymentStep` | Single instance holding `PaymentGateway` | Is shared payment client thread-safe with proper timeouts/idempotency? |
+| `ReceiptStep` | Single instance holding `ReceiptNotifier` | Synchronous or async delivery? When is it considered done? |
+| `CheckoutRequest` | Fresh instance per call | Never store in a shared step or pipeline field. |
+| Transaction/session/stream | Usually per operation | Needs narrow factory and explicit closing contract. |
 
-**Constructor injection không tự động tạo singleton.** Nếu `Main` lắp hai `CheckoutPipeline` từ hai danh sách bước riêng, đó là hai đồ thị. Nếu chúng dùng cùng một `PaymentGateway`, cả hai vẫn chia sẻ gateway ấy. Scope phụ thuộc vào **nơi tạo và cách truyền instance**, không phụ thuộc tên pattern.
+**Constructor injection does not automatically make singletons.** If `Main` wires two `CheckoutPipeline` instances from two separate step lists, they are two graphs. If both use the same `PaymentGateway`, they still share that gateway. Scope depends on **where instances are created and how they are passed**, not on the pattern's name.
 
-### Không để trạng thái request rò sang lần xử lý khác
+### Never Leak Request State Across Calls
 
-Phản ví dụ:
+Counter-example:
 
 ```java
-// Nguy hiểm nếu step được dùng chung cho nhiều request.
+// Dangerous if the step is shared across multiple requests.
 class UnsafeRiskStep {
     private CheckoutRequest currentRequest;
 
@@ -538,11 +538,11 @@ class UnsafeRiskStep {
 }
 ```
 
-Nếu hai request chạy đồng thời và cùng sửa `currentRequest`, lần kiểm tra thứ nhất có thể đọc dữ liệu của lần thứ hai. Truyền `CheckoutRequest` qua tham số `handle(request, next)` giúp giữ dữ liệu thao tác ở đúng phạm vi gọi.
+If two requests run concurrently and overwrite `currentRequest`, the first check may read the second request's data. Passing `CheckoutRequest` via `handle(request, next)` keeps per-operation data confined to the call scope.
 
-### Khi step cần tạo tài nguyên mới
+### When a Step Needs to Create a Fresh Resource
 
-Nếu mỗi lần checkout cần một `PaymentSession` riêng, `PaymentStep` nên nhận **`PaymentSessionFactory`** qua constructor, sau đó mở một phiên trong `handle`. Không nên giữ một session ngắn hạn trong field của step dùng chung hoặc truyền cả DI container vào step chỉ để gọi `resolve(...)`.
+If each checkout needs its own `PaymentSession`, `PaymentStep` should accept a **`PaymentSessionFactory`** via constructor and open a session inside `handle`. Do not keep a short-lived session in a shared step field or pass the entire DI container into the step just to call `resolve(...)`.
 
 ```java
 interface PaymentSession extends AutoCloseable {
@@ -554,7 +554,7 @@ interface PaymentSessionFactory {
     PaymentSession open();
 }
 
-// Phác thảo một bước khi tài nguyên phải đóng sau lời gọi đồng bộ:
+// Sketch of a step when the resource must close after a synchronous call:
 final class SessionPaymentStep implements CheckoutStep {
     private final PaymentSessionFactory sessions;
 
@@ -574,15 +574,15 @@ final class SessionPaymentStep implements CheckoutStep {
 }
 ```
 
-Đoạn này là **lựa chọn thay thế** cho `PaymentStep`, không được thêm cùng lúc vào pipeline demo (tránh thanh toán hai lần). Trong ví dụ, session được đóng **trước khi chuyển sang ReceiptStep**, vì không bước nào phía sau cần session. Với giao dịch nhiều bước hoặc thao tác bất đồng bộ, thời điểm đóng và quyền sở hữu phải được thiết kế lại theo hợp đồng thực tế.
+This snippet is an **alternative** to `PaymentStep`, not to be added simultaneously to the demo pipeline (avoid double charging). Here, the session closes **before forwarding to `ReceiptStep`** because no downstream step needs it. For multi-step transactions or async work, closing time and ownership must be redesigned to match the real contract.
 
-**Quan trọng:** việc đóng phiên sau khi charge thành công không tự bảo đảm toàn bộ thao tác thanh toán đã được commit hay có thể hoàn tác. Mỗi loại resource phải có hợp đồng riêng. Việc chia một luồng có tác dụng phụ thành các step không tự tạo ra tính nguyên tử của transaction.
+**Important:** closing a session after charging succeeds does not guarantee the overall payment operation is committed or reversible. Each resource type needs its own contract. Splitting a side-effecting flow into steps does not automatically create transactional atomicity.
 
-## 8. Kiểm thử đúng thứ tự và short-circuit bằng Java thuần
+## 8. Testing Ordering and Short-Circuiting in Plain Java
 
-Một bài kiểm tra tốt không chỉ xác nhận kết quả cuối cùng `PAID`, mà còn kiểm tra **những bước nào đã chạy và bước nào không được chạy**. Dùng fake giúp ta đo thứ tự một cách ổn định, không phụ thuộc đồng hồ hoặc dịch vụ bên ngoài.
+A good test checks not only the final `PAID` result, but also **which steps ran and which were skipped**. Using fakes lets us measure ordering deterministically without relying on clocks or external services.
 
-Lưu vào **`PipelineCheck.java`** cạnh `Main.java`:
+Save in **`PipelineCheck.java`** next to `Main.java`:
 
 ```java
 import java.util.ArrayList;
@@ -647,7 +647,7 @@ public class PipelineCheck {
     static void expectOrder(List<String> actual, String... expected) {
         if (!actual.equals(Arrays.asList(expected))) {
             throw new AssertionError(
-                    "Sai thứ tự: actual=" + actual
+                    "Wrong order: actual=" + actual
                             + ", expected=" + Arrays.asList(expected));
         }
     }
@@ -659,29 +659,29 @@ public class PipelineCheck {
         FakeReceipt receipts = new FakeReceipt();
         CheckoutService service = build(trace, risk, payments, receipts);
 
-        // 1. Luồng thành công: các bước phải chạy đúng thứ tự.
+        // 1. Success path: steps must execute in exact order.
         CheckoutResult success = service.checkout(
                 new CheckoutRequest("DH-01", "a@example.com", 200_000L));
         if (!success.approved || !"PAID".equals(success.code)
                 || risk.calls != 1 || payments.charges != 1
                 || receipts.notifications != 1) {
-            throw new AssertionError("Luồng thành công không đúng");
+            throw new AssertionError("Success path is incorrect");
         }
         expectOrder(trace.events,
                 "validation", "risk", "payment", "receipt", "complete");
 
-        // 2. Validation từ chối: không được gọi Risk, Payment, Receipt.
+        // 2. Validation denies: Risk, Payment, Receipt must not run.
         trace.events.clear();
         CheckoutResult invalid = service.checkout(
                 new CheckoutRequest("  ", "a@example.com", 200_000L));
         if (invalid.approved || !"INVALID_ORDER".equals(invalid.code)
                 || risk.calls != 1 || payments.charges != 1
                 || receipts.notifications != 1) {
-            throw new AssertionError("Không dừng đúng tại validation");
+            throw new AssertionError("Did not stop cleanly at validation");
         }
         expectOrder(trace.events, "validation");
 
-        // 3. Risk từ chối: Payment và Receipt không được chạy.
+        // 3. Risk denies: Payment and Receipt must not run.
         trace.events.clear();
         risk.allowed = false;
         CheckoutResult blocked = service.checkout(
@@ -689,11 +689,11 @@ public class PipelineCheck {
         if (blocked.approved || !"RISK_DENIED".equals(blocked.code)
                 || risk.calls != 2 || payments.charges != 1
                 || receipts.notifications != 1) {
-            throw new AssertionError("Không dừng đúng tại risk");
+            throw new AssertionError("Did not stop cleanly at risk");
         }
         expectOrder(trace.events, "validation", "risk");
 
-        // 4. Gateway từ chối: không gửi receipt hoặc chạy terminal.
+        // 4. Gateway declines: do not send receipt or run terminal.
         trace.events.clear();
         risk.allowed = true;
         payments.approved = false;
@@ -702,68 +702,68 @@ public class PipelineCheck {
         if (unpaid.approved || !"PAYMENT_REJECTED".equals(unpaid.code)
                 || risk.calls != 3 || payments.charges != 2
                 || receipts.notifications != 1) {
-            throw new AssertionError("Không dừng đúng tại payment");
+            throw new AssertionError("Did not stop cleanly at payment");
         }
         expectOrder(trace.events, "validation", "risk", "payment");
 
-        System.out.println("PASS: thứ tự và các nhánh short-circuit");
+        System.out.println("PASS: ordering and short-circuit branches");
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 Main.java PipelineCheck.java
 java PipelineCheck
 ```
 
-Ở đây, `CheckoutPipeline` và `CheckoutService` hoàn toàn không cần biết đang dùng fake hay implementation demo. Test **bắt lỗi thứ tự** nếu vô tình đổi danh sách `steps`, và **bắt lỗi short-circuit** nếu một step gọi `next` trong nhánh lẽ ra phải dừng.
+Here, `CheckoutPipeline` and `CheckoutService` have no idea whether they are running with fakes or demo implementations. The test **catches ordering bugs** if `steps` is accidentally reordered, and **catches broken short-circuiting** if a step calls `next` on a branch that should have stopped.
 
-Điều chưa được kiểm tra ở bài này: kết nối thanh toán thật, transaction phân tán, timeout, retry, idempotency, xử lý đồng thời, tính đúng của container khi tạo bean và các cơ chế middleware cụ thể của framework. Những yêu cầu đó cần kiểm thử tích hợp/hệ thống tương ứng.
+What this lesson has not tested: real payment integration, distributed transactions, timeouts, retries, idempotency, concurrency, container correctness during bean creation, and framework-specific middleware mechanisms. Those requirements need corresponding integration/system tests.
 
-## 9. Các anti-pattern khi lắp ghép chuỗi
+## 9. Anti-Patterns When Assembling Chains
 
-### 9.1. Mỗi step tự tạo step sau
+### 9.1. Each Step Instantiates the Next Step
 
 ```java
-// Minh họa anti-pattern, không phải class hoàn chỉnh.
+// Anti-pattern illustration, not a complete class.
 // class PaymentStep {
 //     ReceiptStep next = new ReceiptStep(new ConsoleReceiptNotifier(), trace);
 // }
 ```
 
-Điều này kéo việc chọn implementation và xây đồ thị vào mã xử lý, khó thay fake và thay thứ tự. Hãy cấp collaborator qua constructor và để composition root nối chúng.
+This pulls implementation selection and graph construction into processing code, making it hard to swap fakes or change order. Supply collaborators via constructor and let the composition root connect them.
 
-### 9.2. Cho step cầm DI container
+### 9.2. Passing the DI Container to a Step
 
 ```java
-// Phác thảo anti-pattern:
+// Anti-pattern sketch:
 // PaymentGateway payment = container.resolve(PaymentGateway.class);
 // CheckoutStep next = container.resolve(ReceiptStep.class);
 ```
 
-Step đang làm thêm công việc lắp ghép, che giấu dependency thực. Container phù hợp ở ranh giới khởi động, không phải trong logic `handle`. Khi cần một dependency mới cho thao tác, tiêm một **factory/provider có kiểu cụ thể**.
+The step takes on assembly work and hides true dependencies. The container belongs at the startup boundary, not inside `handle` logic. When an operation needs fresh dependencies, inject a **specifically typed factory/provider**.
 
-### 9.3. Để thứ tự tự xuất hiện từ đăng ký bean
+### 9.3. Letting Order Emerge Implicitly from Bean Registration
 
-Trong framework, các bean có thể được tìm bằng kiểu, annotation hoặc một cơ chế sắp xếp. Nếu thứ tự mang nghĩa nghiệp vụ, nó phải được **khai báo và kiểm tra tường minh**. Cơ chế như annotation thứ tự (nếu framework hỗ trợ) chỉ nên là **phương tiện cấu hình**, không phải nguồn duy nhất để hiểu vì sao Risk phải chạy trước Payment.
+In frameworks, beans can be discovered by type, annotations, or sorting mechanisms. When order carries business meaning, it must be **explicitly declared and verified**. Mechanisms like ordering annotations (if supported by a framework) should only be a **configuration vehicle**, never the sole explanation for why Risk must run before Payment.
 
-### 9.4. Coi mọi step đều có thể bỏ qua
+### 9.4. Treating Every Step as Skippable
 
-Validation và Risk có thể là **điều kiện bắt buộc**. Bật/tắt tùy ý một bước an toàn hoặc kiểm toán theo cấu hình có thể vi phạm chính sách hệ thống. Nếu một feature thực sự tùy chọn, hãy phân định nó với các bước bắt buộc và kiểm tra cấu hình hợp lệ ngay khi lắp ghép.
+Validation and Risk may be **mandatory safeguards**. Allowing arbitrary configuration toggles to disable a security or audit step can violate system policy. If a feature is truly optional, separate it from mandatory steps and validate configuration at assembly time.
 
-### 9.5. Dùng chain để che một workflow phức tạp
+### 9.5. Using a Chain to Disguise a Complex Workflow
 
-Nếu các bước cần nhảy qua nhiều trạng thái, rollback, phối hợp nhiều transaction hoặc chờ bất đồng bộ, chuỗi `next` có thể khó theo dõi. Khi đó một **orchestrator** hoặc state machine có thể phù hợp hơn. Chain of Responsibility không thay cho thiết kế nghiệp vụ về thứ tự tác dụng phụ.
+If steps need to jump across many states, roll back, coordinate multiple transactions, or wait asynchronously, a `next` chain becomes hard to follow. An **orchestrator** or state machine may fit better. Chain of Responsibility does not replace domain design for side-effect ordering.
 
-### 9.6. Retry toàn chuỗi mà không kiểm soát tác dụng phụ
+### 9.6. Retrying the Entire Chain Without Controlling Side Effects
 
-Nếu payment đã được thực hiện nhưng receipt thất bại, chạy lại **từ ValidationStep** có thể **thu tiền lần thứ hai**. Retry cần xác định phạm vi nào có thể thử lại, khóa idempotency và trạng thái tiến trình. Ví dụ demo không thực thi thanh toán thật, không có cơ chế bù trừ hoặc idempotency.
+If payment has already executed and receipt failed, re-running **from `ValidationStep`** could **charge the customer a second time**. Retries require identifying which scope is retryable, idempotency keys, and progress state. The demo does not perform real payments and has no compensation or idempotency mechanism.
 
-## 10. Chuỗi trong DI container và những điều không tự động có
+## 10. Chains in a DI Container and What You Do Not Get Automatically
 
-Khi chuyển sang DI container, các bước có thể được tạo qua cấu hình/bean:
+When moving to a DI container, steps can be created via config/beans:
 
 ```text
 composition root / configuration:
@@ -782,48 +782,48 @@ composition root / configuration:
     checkout     = CheckoutService(pipeline)
 ```
 
-Đây là **pseudocode về ý nghĩa lắp ghép**, không phải API của một DI container cụ thể. Container có thể thay các lệnh tạo/resolve, nhưng:
+This is **pseudocode expressing assembly semantics**, not a specific DI container API. A container can replace instantiation/resolve calls, yet:
 
-- **Vẫn phải định nghĩa thứ tự nghiệp vụ** ở cấu hình hoặc một bộ lắp ghép có kiểm tra.
-- **Vẫn phải quyết định scope**: step nào dùng chung, dependency nào phải tạo theo request.
-- **Vẫn phải định nghĩa short-circuit**: step nào có quyền dừng và kết quả/lỗi nào trả về.
-- **Vẫn phải xác định vòng đời**, nhất là với database transaction, HTTP client hoặc tác vụ async.
-- **Vẫn nên giữ khả năng kiểm thử bằng Java thuần** qua các interface của step và collaborator.
+- **You must still define business ordering** in config or a validated assembler.
+- **You must still decide scopes**: which steps are shared, which dependencies must be per-request.
+- **You must still define short-circuiting**: which steps may stop and what result/error they return.
+- **You must still define lifecycles**, especially for database transactions, HTTP clients, or async tasks.
+- **You should still preserve plain-Java testability** via step and collaborator interfaces.
 
-Một container có thể hỗ trợ lắp ghép danh sách handler tự động, nhưng không thể suy ra đầy đủ **ngữ nghĩa giao dịch và chính sách an toàn** chỉ từ tên class hoặc thứ tự quét annotation.
+A container can assist in automatically assembling a list of handlers, but it cannot infer full **transactional semantics and safety policies** solely from class names or annotation scanning order.
 
-## 11. Checklist thiết kế và bài tập vận dụng
+## 11. Design Checklist and Practice Exercise
 
-Khi thiết kế một chuỗi trách nhiệm mới, hãy hỏi:
+When designing a new chain of responsibility, ask:
 
-1. **Mỗi bước làm đúng một nhiệm vụ gì?** Đó là kiểm tra, biến đổi dữ liệu, tạo tác dụng phụ hay ghi nhận thông tin?
-2. **Đầu vào/đầu ra của bước có hợp đồng rõ không?** Bước sửa dữ liệu, trả kết quả hay báo lỗi như thế nào?
-3. **Ai có quyền short-circuit?** Dừng chuỗi trả mã từ chối hay ném ngoại lệ?
-4. **Thứ tự nghiệp vụ bắt buộc là gì?** Bước nào phải trước Payment, bước nào chỉ chạy sau thành công?
-5. **Mỗi bước có được gọi `next` một lần, không lần nào, hay nhiều lần?** Có cho phép retry hoặc fork không?
-6. **Composition root có lắp ghép tường minh không?** Có thể nhìn vào danh sách và biết thứ tự thực thi không?
-7. **Các bước có giữ trạng thái request trong field không?** Nếu pipeline dùng chung, hãy tránh lẫn dữ liệu hoặc giới hạn scope rõ ràng.
-8. **Factory và resource ownership được quy định chưa?** Step nào mở phiên, bước nào đóng và lúc nào?
-9. **Nếu một bước phát lỗi sau tác dụng phụ, hệ thống làm gì?** Có trạng thái trung gian, idempotency, retry, outbox hay bù trừ không?
-10. **Có test xác nhận trace đúng thứ tự và các nhánh dừng sớm không?** Đừng chỉ kiểm tra kết quả cuối.
+1. **What exact single job does each step perform?** Validation, data transformation, side effect, or recording?
+2. **Do step inputs/outputs have a clear contract?** How do steps modify data, return results, or report errors?
+3. **Who has the right to short-circuit?** Stop the chain with a rejection code or throw an exception?
+4. **What is the mandatory business order?** Which step must precede Payment, which runs only after success?
+5. **Can each step call `next` once, zero times, or multiple times?** Are retries or branching allowed?
+6. **Does the composition root wire explicitly?** Can you inspect a list and immediately see execution order?
+7. **Do steps store per-request state in fields?** If the pipeline is shared, prevent data mixing or enforce explicit scope.
+8. **Are factories and resource ownership defined?** Which step opens a session, which closes it, and when?
+9. **If a step fails after side effects, what does the system do?** Are there intermediate states, idempotency, retries, outbox, or compensation?
+10. **Are there tests verifying exact trace order and early-stop branches?** Never assert only the final result.
 
-### Bài tập: chuỗi xử lý upload
+### Exercise: Upload Processing Pipeline
 
-Một dịch vụ nhận file tải lên cần:
+A file-upload service needs to:
 
-- Kiểm tra tên và dung lượng file.
-- Quét mã độc.
-- Ghi file vào kho lưu trữ.
-- Phát sự kiện `FileStored`.
-- Ghi metrics thời gian xử lý (tùy chọn).
+- Validate file name and size.
+- Scan for malware.
+- Write the file to storage.
+- Publish a `FileStored` event.
+- Record processing-time metrics (optional).
 
-Hãy thử trả lời:
+Try answering:
 
-1. **Thứ tự nào là bắt buộc?** Gợi ý: validate và scan phải xảy ra trước ghi file vào nơi được coi là an toàn; sự kiện `FileStored` chỉ được phát sau khi việc lưu đã thành công theo hợp đồng.
-2. **Bước nào có thể dừng chuỗi?** Validate hoặc scan có thể từ chối; storage có thể báo lỗi và không phát sự kiện.
-3. **Metrics nên đặt ở đâu?** Nếu muốn đo cả yêu cầu lỗi, có thể dùng wrapper ngoài cùng với `try/finally`, thay vì đặt sau storage.
-4. **Nếu quét mã độc bất đồng bộ thì sao?** Hợp đồng pipeline đồng bộ trong bài không còn đủ; cần thiết kế trạng thái chờ/đã quét, completion, deadline và quyền sở hữu stream.
-5. **Ai lắp ghép các bước?** Composition root chọn scanner, storage, event publisher và nối chuỗi; mỗi bước chỉ nhận hợp đồng cần thiết.
-6. **Nếu phát `FileStored` thất bại sau khi file đã lưu?** Không tự chạy lại toàn chuỗi một cách mù quáng; cần thiết kế retry có kiểm soát, idempotency hoặc outbox phù hợp.
+1. **Which order is mandatory?** Hint: validation and scanning must occur before writing the file to a trusted location; `FileStored` may only be emitted after storage succeeds per contract.
+2. **Which steps can stop the chain?** Validation or scanning can reject; storage can fail and skip publishing the event.
+3. **Where should metrics sit?** To measure failed requests as well, use an outermost wrapper with `try/finally` rather than placing it after storage.
+4. **What if malware scanning is asynchronous?** The synchronous pipeline contract from this lesson is no longer sufficient; you need pending/scanned states, completion handling, deadlines, and stream ownership.
+5. **Who wires the steps?** The composition root chooses the scanner, storage, and event publisher and connects the chain; each step receives only the contract it needs.
+6. **What if publishing `FileStored` fails after the file is saved?** Do not blindly re-run the whole chain; design controlled retries, idempotency, or an appropriate outbox.
 
-**Kết luận:** DI và Chain of Responsibility bổ trợ nhau: **DI** giúp mỗi bước độc lập với việc tạo và chọn collaborator; **chuỗi trách nhiệm** giúp biểu đạt việc **xử lý, chuyển tiếp và dừng sớm**. Khi thứ tự có ý nghĩa nghiệp vụ, phải coi nó là một **phần của hợp đồng hệ thống** — được lắp ghép rõ tại composition root, có ràng buộc, có kiểm thử và có trách nhiệm vòng đời cụ thể — chứ không phải tác dụng phụ tình cờ của quá trình đăng ký component trong framework.
+**Conclusion:** DI and Chain of Responsibility reinforce each other: **DI** keeps every step independent of creating and choosing collaborators; **the chain of responsibility** expresses **handling, forwarding, and early termination**. When order carries business meaning, treat it as **part of the system contract**—explicitly wired in the composition root, constrained, tested, and given concrete lifecycle responsibilities—rather than an accidental side effect of framework component registration.

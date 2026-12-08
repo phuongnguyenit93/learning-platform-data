@@ -1,97 +1,97 @@
-# Danh sách giới hạn kích thước và lịch sử gần nhất trong Redis List
+# Bounded-Size Lists and Recent History in Redis List
 
-Trong nhiều hệ thống, giao diện chỉ cần hiển thị **một số bản ghi mới nhất**: 20 hoạt động gần đây của người dùng, 50 thông báo mới nhất, 100 thao tác debug gần đây hoặc 200 đơn hàng vừa xử lý. Nếu liên tục nối thêm dữ liệu mà không giới hạn, danh sách sẽ tăng mãi, làm tốn RAM và khiến các lệnh đọc trả về quá nhiều phần tử.
+In many systems, the UI only needs to display **a small number of the latest records**: a user's 20 recent activities, the 50 latest notifications, the 100 most recent debug operations, or the 200 most recently processed orders. If data is continuously appended without a cap, the list grows forever, wasting RAM and causing read commands to return far too many elements.
 
-**Redis List** có thể giải quyết bài toán này bằng mô hình **danh sách giới hạn kích thước** (*bounded/capped list*): mỗi lần thêm phần tử mới, ứng dụng giữ lại tối đa `N` phần tử gần nhất và loại các phần tử cũ ở đầu bên kia. Cặp lệnh thường dùng là `LPUSH` + `LTRIM`, kết hợp `LRANGE` để đọc lịch sử.
+**Redis List** solves this problem using the **bounded/capped list** model: each time a new element is added, the application keeps at most the `N` most recent elements and discards older elements at the opposite end. The standard command pair is `LPUSH` + `LTRIM`, combined with `LRANGE` to read the history.
 
-Bài thuộc chương **List** của mô-đun Redis. Kiến thức này liên hệ trực tiếp tới thiết kế khóa, String/Hash/Set/Sorted Set/Streams, TTL, cache, giao dịch, replication, clustering, Java client và chẩn đoán hiệu năng. Mục đích chính là xây **lịch sử hiển thị ngắn, bị giới hạn bộ nhớ theo số lượng phần tử**; không mặc định coi đây là hệ thống lưu trữ sự kiện bền vững hay nhật ký kiểm toán.
+This lesson belongs to the **List** chapter of the Redis module. This knowledge connects directly to key design, String/Hash/Set/Sorted Set/Streams, TTL, caching, transactions, replication, clustering, Java clients, and performance diagnostics. The primary purpose is building **short display histories bounded in memory by element count**; do not treat this by default as durable event storage or an audit log.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả thứ tự phần tử của Redis List, phân biệt **đầu trái** và **đầu phải**.
-2. Dùng `LPUSH`, `LTRIM`, `LRANGE` và `LLEN` để duy trì tối đa `N` sự kiện mới nhất.
-3. Phân biệt giới hạn **theo số lượng**, giới hạn **theo thời gian** và giới hạn **dung lượng byte**.
-4. Làm cho thao tác **thêm phần tử + cắt danh sách** có tính nguyên tử khi nhiều client ghi đồng thời.
-5. Xử lý TTL của **cả key List**, dữ liệu trùng, tính đúng thứ tự và truy cập phân trang.
-6. Viết ví dụ Redis CLI, Lua và Java Lettuce; biết cách kiểm tra hiệu năng, bộ nhớ và lỗi.
-7. Quyết định khi nào nên dùng List, và khi nào cần chuyển sang Stream, Sorted Set hoặc hệ thống lưu lịch sử khác.
+1. Describe the element ordering of a Redis List, distinguishing the **left end** and the **right end**.
+2. Use `LPUSH`, `LTRIM`, `LRANGE`, and `LLEN` to maintain at most the `N` newest events.
+3. Distinguish **count-based** limits, **time-based** limits, and **byte-size** limits.
+4. Make the **insert element + trim list** operation atomic when multiple clients write concurrently.
+5. Handle whole-**List key** TTL, duplicate data, ordering accuracy, and paginated access.
+6. Write Redis CLI, Lua, and Java Lettuce examples; know how to inspect performance, memory, and errors.
+7. Decide when to use a List, and when to switch to a Stream, Sorted Set, or another history store.
 
-## 2. Redis List phù hợp thế nào với lịch sử gần nhất?
+## 2. How Does Redis List Fit Recent History?
 
-Redis List lưu **chuỗi phần tử có thứ tự**, cho phép thêm, lấy hoặc bỏ phần tử ở hai đầu. Một phần tử List là một chuỗi byte; ứng dụng có thể lưu ID, chuỗi văn bản hoặc JSON đã được tuần tự hóa.
+Redis List stores an **ordered sequence of elements**, allowing elements to be added, retrieved, or removed at either end. A List element is a byte string; applications can store IDs, text strings, or serialized JSON.
 
-Xét key `recent:orders:shop:42`, với cách dùng:
+Consider key `recent:orders:shop:42`, used as follows:
 
-- Phần tử **bên trái** là đơn hàng vừa được thêm gần đây nhất.
-- Phần tử **bên phải** là đơn hàng cũ nhất còn giữ lại.
-- Giới hạn danh sách là `N = 3`.
+- The **left** element is the most recently added order.
+- The **right** element is the oldest order still retained.
+- The list cap is `N = 3`.
 
 ```text
 Key: recent:orders:shop:42
 
-Trước khi có đơn mới:
+Before new order arrives:
   [o-1003, o-1002, o-1001]
-    mới                 cũ
+    new              old
 
-Có o-1004:
+When o-1004 arrives:
   LPUSH -> [o-1004, o-1003, o-1002, o-1001]
   LTRIM -> [o-1004, o-1003, o-1002]
-             giữ tối đa 3 phần tử
+             keep at most 3 elements
 ```
 
-Mỗi đơn mới được thêm vào **đầu trái** bằng `LPUSH`; `LTRIM key 0 2` chỉ giữ vị trí 0 đến 2 (bao gồm hai đầu), do đó loại bản ghi cũ nhất ở bên phải.
+Each new order is added at the **left end** via `LPUSH`; `LTRIM key 0 2` keeps only positions 0 through 2 (inclusive), thereby dropping the oldest record on the right.
 
-Đây là danh sách **theo thứ tự các lần Redis nhận ghi thành công**. Nếu một sự kiện xảy ra lúc 10:00 nhưng tới Redis sau sự kiện 10:01, nó sẽ ở phía mới hơn mặc dù timestamp nghiệp vụ cũ hơn. Muốn sắp theo thời gian sự kiện thay vì thời điểm đến, cần thiết kế khác, ví dụ Sorted Set có score là timestamp.
+This list reflects **the order in which Redis received successful writes**. If an event occurred at 10:00 but reached Redis after a 10:01 event, it sits closer to the newer end even though its business timestamp is older. To sort by event time rather than arrival time, another design is needed, such as a Sorted Set scored by timestamp.
 
-### 2.1. Đầu trái, đầu phải và chỉ số
+### 2.1. Left end, right end, and indices
 
-| Thuật ngữ | Hình dung trong List `[A, B, C]` | Hành động liên quan |
+| Term | Visualization in `[A, B, C]` | Related action |
 | --- | --- | --- |
-| **Đầu trái (head)** | `A`, chỉ số `0` | `LPUSH` thêm ở trái; `LPOP` lấy và xóa ở trái |
-| **Đầu phải (tail)** | `C`, chỉ số `-1` | `RPUSH` thêm ở phải; `RPOP` lấy và xóa ở phải |
-| **Chỉ số dương** | `0`, `1`, `2` | Đếm từ trái sang phải |
-| **Chỉ số âm** | `-1` là C, `-2` là B | Đếm từ phải sang trái |
-| **Đọc không xóa** | `LRANGE` | Dùng để hiển thị lịch sử |
-| **Giữ lại một đoạn** | `LTRIM` | Loại phần tử nằm ngoài đoạn giữ lại |
+| **Left end (head)** | `A`, index `0` | `LPUSH` adds on left; `LPOP` pops and removes from left |
+| **Right end (tail)** | `C`, index `-1` | `RPUSH` adds on right; `RPOP` pops and removes from right |
+| **Positive index** | `0`, `1`, `2` | Counts from left to right |
+| **Negative index** | `-1` is C, `-2` is B | Counts from right to left |
+| **Read without deleting** | `LRANGE` | Used to display history |
+| **Keep a slice** | `LTRIM` | Drops elements outside the kept slice |
 
-List khác Set: **có thứ tự và cho phép phần tử trùng**. Hai lần `LPUSH ... "o-1004"` có thể khiến ID `o-1004` xuất hiện hai lần. Redis không tự áp dụng tính duy nhất chỉ vì phần tử có cùng giá trị.
+Lists differ from Sets: **they are ordered and allow duplicate elements**. Two `LPUSH ... "o-1004"` calls put ID `o-1004` in the list twice. Redis does not automatically enforce uniqueness simply because elements share the same value.
 
-## 3. Bốn lệnh nền tảng của danh sách giới hạn
+## 3. Four Foundational Commands for Bounded Lists
 
-| Lệnh | Cú pháp | Vai trò với lịch sử gần nhất |
+| Command | Syntax | Role in recent history |
 | --- | --- | --- |
-| `LPUSH` | `LPUSH key element [element ...]` | Thêm phần tử mới vào đầu trái |
-| `LTRIM` | `LTRIM key start stop` | Chỉ giữ đoạn chỉ số `start..stop`; xóa phần tử bên ngoài |
-| `LRANGE` | `LRANGE key start stop` | Đọc một đoạn mà **không xóa** phần tử |
-| `LLEN` | `LLEN key` | Đếm số phần tử hiện có |
+| `LPUSH` | `LPUSH key element [element ...]` | Insert new elements at the left head |
+| `LTRIM` | `LTRIM key start stop` | Keep only index range `start..stop`; delete elements outside |
+| `LRANGE` | `LRANGE key start stop` | Read a slice **without deleting** elements |
+| `LLEN` | `LLEN key` | Count current elements |
 
-Các chỉ số `start` và `stop` trong `LRANGE`/`LTRIM` đều **bao gồm điểm kết thúc**. Vì vậy muốn giữ tối đa 100 phần tử mới nhất với mẫu `LPUSH`, phải dùng `LTRIM key 0 99`, không phải `0 100`.
+Both `start` and `stop` indices in `LRANGE`/`LTRIM` are **inclusive**. Therefore, to keep at most the 100 newest elements with the `LPUSH` pattern, use `LTRIM key 0 99`, not `0 100`.
 
-Một số giá trị đặc biệt:
+Notable special values:
 
-- `LRANGE key 0 -1` đọc toàn bộ List theo thứ tự từ trái sang phải.
-- `LRANGE key 0 19` đọc tối đa 20 phần tử đầu trái.
-- `LLEN key` trả `0` nếu key chưa tồn tại.
-- `LTRIM key 0 0` giữ lại tối đa một phần tử bên trái.
-- `LTRIM key 0 -1` **giữ nguyên toàn bộ List**; không phải cách xóa hết phần tử.
+- `LRANGE key 0 -1` reads the entire List from left to right.
+- `LRANGE key 0 19` reads up to 20 elements from the left head.
+- `LLEN key` returns `0` if the key does not exist.
+- `LTRIM key 0 0` keeps at most one element on the left.
+- `LTRIM key 0 -1` **keeps the entire List unchanged**; it does not delete all elements.
 
-**Điểm an toàn:** phải xác nhận `N >= 1` trước khi tính `stop = N - 1`. Nếu lấy `N = 0` một cách thiếu kiểm tra, `LTRIM key 0 -1` vô tình **không giới hạn gì cả**.
+**Safety check:** always validate `N >= 1` before computing `stop = N - 1`. If `N = 0` slips through unchecked, `LTRIM key 0 -1` accidentally **does not bound the list at all**.
 
-## 4. Thực hành: giữ tối đa ba bản ghi mới nhất
+## 4. Practice: Keeping at Most Three Newest Records
 
-Các ví dụ giả định có Redis standalone trên máy thực hành, truy cập bằng `redis-cli`. Chỉ làm với key mang tiền tố `demo:`, không xóa dữ liệu ứng dụng dùng chung.
+Examples assume a local standalone Redis instance accessed with `redis-cli`. Only use keys prefixed with `demo:`; never delete shared application data.
 
-### 4.1. Khởi tạo và quan sát thứ tự
+### 4.1. Initializing and observing order
 
-Nếu muốn chạy lại toàn bộ ví dụ từ đầu, có thể xóa **duy nhất key lab**:
+To reset and re-run the entire example from scratch, delete **only the lab key**:
 
 ```bash
 redis-cli UNLINK demo:list:recent:orders
 ```
 
-Tạo ba đơn hàng theo thứ tự:
+Create three orders in sequence:
 
 ```bash
 redis-cli LPUSH demo:list:recent:orders "o-1001"
@@ -102,7 +102,7 @@ redis-cli LRANGE demo:list:recent:orders 0 -1
 redis-cli LLEN demo:list:recent:orders
 ```
 
-Kết quả kỳ vọng của `LRANGE`:
+Expected `LRANGE` output:
 
 ```text
 1) "o-1003"
@@ -110,9 +110,9 @@ Kết quả kỳ vọng của `LRANGE`:
 3) "o-1001"
 ```
 
-`LLEN` trả `3`. Mỗi lần `LPUSH` thành công trả về **độ dài List sau khi thêm**, không phải số phần tử mới theo kiểu `HSET`.
+`LLEN` returns `3`. Each successful `LPUSH` returns **the List length after insertion**, not the number of newly added items as `HSET` does.
 
-### 4.2. Thêm phần tử thứ tư rồi cắt về ba
+### 4.2. Adding a fourth element and trimming to three
 
 ```bash
 redis-cli LPUSH demo:list:recent:orders "o-1004"
@@ -122,7 +122,7 @@ redis-cli LRANGE demo:list:recent:orders 0 -1
 redis-cli LLEN demo:list:recent:orders
 ```
 
-Trước `LTRIM`, `LLEN` là `4`. Sau đó `LRANGE` trả:
+Before `LTRIM`, `LLEN` is `4`. Afterward, `LRANGE` returns:
 
 ```text
 1) "o-1004"
@@ -130,33 +130,33 @@ Trước `LTRIM`, `LLEN` là `4`. Sau đó `LRANGE` trả:
 3) "o-1002"
 ```
 
-`LLEN` là `3`. Lệnh `LTRIM` trả `OK` khi thao tác thành công; nó không trả danh sách các phần tử đã bị loại bỏ.
+`LLEN` is `3`. `LTRIM` returns `OK` on success; it does not return the list of trimmed elements.
 
-### 4.3. Đọc 2 hoạt động mới nhất
+### 4.3. Reading the 2 latest activities
 
 ```bash
 redis-cli LRANGE demo:list:recent:orders 0 1
 ```
 
-Kết quả:
+Result:
 
 ```text
 1) "o-1004"
 2) "o-1003"
 ```
 
-`LRANGE` chỉ đọc, không làm thay đổi List. Đây là khác biệt quan trọng với `LPOP` hoặc `RPOP`: lệnh pop dùng cho trường hợp **tiêu thụ/phân phối công việc**, không phải hiển thị lại lịch sử.
+`LRANGE` only reads and does not alter the List. This is a critical difference from `LPOP` or `RPOP`: pop commands are for **consuming/dispatching work**, not re-displaying history.
 
-## 5. Cặp lệnh `LPUSH` + `LTRIM` và bài toán đồng thời
+## 5. The `LPUSH` + `LTRIM` Pair and Concurrency
 
-Nếu một client thực hiện:
+If a client executes:
 
 ```text
 LPUSH recent:key new-event
 LTRIM recent:key 0 99
 ```
 
-thì **sau khi cả hai lệnh thành công** danh sách có tối đa 100 phần tử. Nhưng đó vẫn là **hai lệnh độc lập**. Client khác có thể đọc hoặc ghi List ở giữa hai lần gọi.
+then **after both commands succeed**, the list has at most 100 elements. However, they are still **two independent commands**. Another client can read or write the List between the two calls.
 
 ```mermaid
 sequenceDiagram
@@ -166,16 +166,16 @@ sequenceDiagram
     A->>R: LPUSH recent:key event-101
     R-->>A: LLEN = 101
     B->>R: LRANGE recent:key 0 -1
-    R-->>B: Có thể thấy 101 phần tử
+    R-->>B: May observe 101 elements
     A->>R: LTRIM recent:key 0 99
     R-->>A: OK
 ```
 
-Nếu tiến trình Writer A bị lỗi sau `LPUSH` mà trước `LTRIM`, danh sách cũng có thể tạm thời vượt giới hạn hoặc giữ nguyên trạng thái đó cho đến lượt cắt tiếp theo. Vì vậy, với yêu cầu **giới hạn được duy trì sau từng thao tác ghi logic**, cần gộp hai lệnh thành một đơn vị nguyên tử.
+If Writer A fails after `LPUSH` and before `LTRIM`, the list can temporarily exceed the cap or remain oversized until the next trim runs. Therefore, when **the cap must hold after every logical write**, combine both commands into an atomic unit.
 
 ### 5.1. `MULTI` / `EXEC`
 
-Trong terminal chạy `redis-cli` tương tác:
+In an interactive `redis-cli` session:
 
 ```redis
 MULTI
@@ -185,36 +185,36 @@ EXEC
 LRANGE demo:list:recent:orders 0 -1
 ```
 
-`MULTI` bắt đầu transaction, các lệnh tiếp theo được đưa vào hàng chờ; `EXEC` thực thi chúng liên tiếp **không cho lệnh từ client khác xen vào giữa**. `LRANGE` sau `EXEC` dự kiến đọc ba phần tử:
+`MULTI` starts a transaction, queuing subsequent commands; `EXEC` runs them consecutively **without allowing other clients' commands to interleave**. `LRANGE` after `EXEC` is expected to read three elements:
 
 ```text
 "o-1005", "o-1004", "o-1003"
 ```
 
-Các lệnh ở trên được đặt trong **một phiên `redis-cli` tương tác**. Chạy `redis-cli MULTI`, `redis-cli LPUSH` và `redis-cli EXEC` ở ba tiến trình CLI độc lập không tạo cùng một transaction, vì trạng thái `MULTI` gắn với **kết nối client**.
+These commands are run inside **one interactive `redis-cli` session**. Running `redis-cli MULTI`, `redis-cli LPUSH`, and `redis-cli EXEC` as three separate CLI processes does not form a single transaction, because `MULTI` state is bound to the **client connection**.
 
-Lưu ý: Redis transaction không có rollback giống nhiều database quan hệ khi một lệnh đã chạy trong `EXEC` gây lỗi runtime. Với đúng loại key List và `N >= 1`, cặp `LPUSH`/`LTRIM` đơn giản thường là lựa chọn rõ ràng. Nên kiểm tra kiểu key, giới hạn và dữ liệu trước khi gọi.
+Note: Redis transactions do not roll back like many relational databases if a command running inside `EXEC` raises a runtime error. With the right List key type and `N >= 1`, the simple `LPUSH`/`LTRIM` pair is usually straightforward. Validate key type, cap, and data beforehand.
 
-### 5.2. Kịch bản nhiều writer
+### 5.2. Multi-writer scenario
 
-Giả sử A thêm `event-A` và B thêm `event-B` vào cùng List.
+Suppose A inserts `event-A` and B inserts `event-B` into the same List.
 
-- Nếu hai writer gửi lệnh riêng lẻ, `LPUSH` và `LTRIM` có thể xen kẽ, tạo trạng thái tạm vượt giới hạn.
-- Nếu mỗi writer đóng gói hai lệnh trong `MULTI`/`EXEC`, từng cập nhật gồm thêm và cắt sẽ được Redis thực hiện liên tiếp.
-- **Thứ tự cuối cùng** phản ánh thứ tự Redis xử lý các transaction, không tự phản ánh timestamp sự kiện tạo ở bên ngoài Redis.
+- If both writers send separate commands, `LPUSH` and `LTRIM` can interleave, temporarily exceeding the cap.
+- If each writer wraps both commands in `MULTI`/`EXEC`, each insert-and-trim update executes consecutively.
+- **Final ordering** reflects the order in which Redis processed the transactions, not external event creation timestamps outside Redis.
 
-Một transaction không loại bỏ dữ liệu trùng khi client gửi lại cùng sự kiện sau timeout; muốn **idempotency**, ứng dụng cần nhận diện sự kiện và thiết kế cơ chế chống ghi trùng phù hợp.
+A transaction does not deduplicate when a client retries the same event after a timeout; for **idempotency**, the application must identify events and implement appropriate duplicate-write prevention.
 
-## 6. Lua: gói cập nhật vào một thao tác nguyên tử
+## 6. Lua: Wrapping the Update in One Atomic Operation
 
-Một cách khác là dùng Lua script của Redis. Script chạy trên Redis trong một thao tác nguyên tử: client khác không thấy List giữa `LPUSH` và `LTRIM`.
+Another approach is a Redis Lua script. The script executes on Redis as an atomic operation: other clients cannot see the List between `LPUSH` and `LTRIM`.
 
-Script sau nhận:
+The following script takes:
 
-- `KEYS[1]`: tên key List.
-- `ARGV[1]`: dữ liệu sự kiện đã mã hóa thành chuỗi.
-- `ARGV[2]`: giới hạn số phần tử `N`, phải >= 1.
-- `ARGV[3]`: số giây TTL của **key List**, chọn `0` nếu không muốn đặt/gia hạn TTL trong script.
+- `KEYS[1]`: List key name.
+- `ARGV[1]`: serialized event payload string.
+- `ARGV[2]`: element count limit `N`, must be >= 1.
+- `ARGV[3]`: TTL in seconds for the **List key**, pass `0` to skip setting/renewing TTL in the script.
 
 ```lua
 local key = KEYS[1]
@@ -240,11 +240,11 @@ end
 return redis.call("LLEN", key)
 ```
 
-Script **kiểm tra các tham số trước khi thay đổi dữ liệu**, để không gặp tình huống `LPUSH` đã thành công nhưng phép tính cắt bị lỗi do `N` không hợp lệ. Nếu key có kiểu không phải List, Redis vẫn có thể trả `WRONGTYPE`; hệ thống cần thống nhất quy ước tên và kiểu key.
+The script **validates arguments before mutating data**, avoiding a case where `LPUSH` succeeds and trimming fails because `N` was invalid. If the key is not a List, Redis still returns `WRONGTYPE`; the system must enforce key naming and type conventions.
 
-### 6.1. Thử script bằng `EVAL`
+### 6.1. Testing the script with `EVAL`
 
-Với key lab và sự kiện đơn giản, có thể dùng một phiên bản viết gọn trên một dòng:
+With a lab key and simple events, you can run a compact one-line version:
 
 ```bash
 redis-cli EVAL 'local n=tonumber(ARGV[2]); if not n or n<1 or n~=math.floor(n) then return redis.error_reply("invalid limit") end; redis.call("LPUSH",KEYS[1],ARGV[1]); redis.call("LTRIM",KEYS[1],0,n-1); return redis.call("LLEN",KEYS[1])' 1 demo:list:lua:recent "e-101" 3
@@ -252,19 +252,19 @@ redis-cli EVAL 'local n=tonumber(ARGV[2]); if not n or n<1 or n~=math.floor(n) t
 redis-cli LRANGE demo:list:lua:recent 0 -1
 ```
 
-Đối số `1` ngay sau chuỗi script là **số lượng key**; `demo:list:lua:recent` là `KEYS[1]`, sau đó `"e-101"` và `3` được đưa vào `ARGV`. Đoạn EVAL một dòng chỉ minh họa **LPUSH + LTRIM**, còn bản script dài phía trên thêm tùy chọn TTL.
+The argument `1` right after the script string is the **number of keys**; `demo:list:lua:recent` is `KEYS[1]`, and `"e-101"` and `3` go into `ARGV`. The one-line EVAL demonstrates **LPUSH + LTRIM** only, while the longer script above adds the optional TTL.
 
-Trên PowerShell hoặc shell khác, cách trích dẫn có thể khác; khi tích hợp vào Java hãy truyền script qua API client thay vì ghép một chuỗi shell dài.
+On PowerShell or other shells, quoting rules may differ; when integrating into Java, pass the script via the client API instead of concatenating a long shell string.
 
-### 6.2. Vì sao không đưa mọi xử lý vào Lua?
+### 6.2. Why not put all logic into Lua?
 
-Redis thực thi script trong đường xử lý lệnh. Script có thể bảo đảm nguyên tử nhưng **script chạy quá lâu sẽ chặn các client khác**, giống một lệnh Redis nặng. Ở bài toán capped list, chỉ nên thực hiện công việc ngắn: kiểm tra input, thêm, cắt và trả kết quả nhỏ.
+Redis executes scripts on the command execution path. A script guarantees atomicity, but **a long-running script blocks all other clients**, just like a heavy Redis command. For capped lists, keep script work short: validate input, insert, trim, and return a small result.
 
-Không đặt các vòng lặp xử lý hàng trăm nghìn phần tử hoặc gọi mạng/DB bên ngoài vào Lua. Hãy giữ phần tính toán và gọi upstream ở Java, dùng script cho những cập nhật cần nguyên tử trên Redis.
+Do not put loops over hundreds of thousands of elements or external network/DB calls inside Lua. Keep heavy computation and upstream calls in Java, using scripts only for updates requiring atomicity on Redis.
 
-## 7. Ví dụ Java Lettuce: ghi lịch sử gần nhất theo một script
+## 7. Java Lettuce Example: Recording Recent History with One Script
 
-Ví dụ dành cho Java 17 trở lên, dùng Lettuce (thư viện `lettuce-core`) kết nối tới Redis standalone ở `127.0.0.1:6379`. Trong môi trường khác, hãy cấu hình URL, xác thực hoặc TLS tương ứng.
+This example targets Java 17+, using Lettuce (`lettuce-core`) connected to standalone Redis at `127.0.0.1:6379`. In other environments, configure the URL, authentication, or TLS accordingly.
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -306,7 +306,7 @@ public class BoundedHistoryExample {
                     Integer.toString(maxItems)
             );
 
-            // 20 bản ghi mới nhất, không xóa dữ liệu.
+            // 20 newest records, without removing data.
             List<String> latest20 = redis.lrange(key, 0, 19);
 
             System.out.println("List length = " + length);
@@ -318,21 +318,21 @@ public class BoundedHistoryExample {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `RedisCommands.eval` gửi script với **một key rõ ràng** và hai đối số: payload, giới hạn.
-- `LPUSH` thêm chuỗi JSON như một **phần tử List**; Redis không tự hiểu nội dung JSON hay validate schema.
-- `LTRIM 0 99` giữ tối đa 100 phần tử mới nhất.
-- `LLEN` trong script trả kích thước sau cập nhật, kiểu integer được Lettuce ánh xạ thành `Long`.
-- `LRANGE 0 19` đọc tối đa 20 phần tử mới nhất.
+- `RedisCommands.eval` sends the script with **one explicit key** and two arguments: payload and cap.
+- `LPUSH` inserts the JSON string as a **List element**; Redis does not interpret JSON contents or validate schemas.
+- `LTRIM 0 99` keeps at most the 100 newest elements.
+- `LLEN` in the script returns the updated size, an integer mapped by Lettuce to `Long`.
+- `LRANGE 0 19` reads up to the 20 newest elements.
 
-Ví dụ dùng `EVAL` cho dễ hiểu; trong ứng dụng lưu lượng cao có thể dùng cách cache script (`SCRIPT LOAD`/`EVALSHA`), Redis Functions hoặc API thư viện thích hợp sau khi đánh giá phiên bản và quyền ACL. Client cần xử lý reconnect và timeout; một phản hồi bị mất **không chứng minh** lệnh chưa chạy. Việc gửi lại event có thể tạo phần tử trùng.
+The example uses `EVAL` for clarity; high-traffic applications can cache scripts (`SCRIPT LOAD`/`EVALSHA`), use Redis Functions, or use appropriate library APIs after evaluating version support and ACL permissions. Clients must handle reconnects and timeouts; a lost reply **does not prove** the command failed to run. Retrying an event can insert duplicate elements.
 
-Để tránh biến động TTL ngoài ý muốn, ví dụ Java không đặt TTL cho key; nếu muốn hết hạn sau một thời gian không có hoạt động, hãy dùng script ở mục 6 và làm rõ chính sách ở mục tiếp theo.
+To avoid unintended TTL fluctuations, the Java example sets no TTL on the key; if expiration after inactivity is desired, use the script from section 6 and clarify the policy in the next section.
 
-## 8. TTL của List: hết hạn toàn bộ key, không phải từng phần tử
+## 8. List TTL: Expires the Whole Key, Not Individual Elements
 
-`EXPIRE` đặt thời hạn cho **key List**:
+`EXPIRE` sets an expiration on the **List key**:
 
 ```bash
 redis-cli LPUSH demo:list:alerts:42 "alert-1"
@@ -340,40 +340,40 @@ redis-cli EXPIRE demo:list:alerts:42 86400
 redis-cli TTL demo:list:alerts:42
 ```
 
-Sau khoảng 86.400 giây (24 giờ), nếu không có thay đổi deadline, **toàn bộ key List** hết hạn. Mỗi phần tử trong List không được nhận một TTL riêng chỉ vì nó được thêm bằng `LPUSH`.
+After roughly 86,400 seconds (24 hours), unless the deadline changes, **the entire List key** expires. Individual elements in the List do not receive their own separate TTL just from being added with `LPUSH`.
 
-### 8.1. Cập nhật List có tự làm mới TTL không?
+### 8.1. Does updating a List refresh its TTL automatically?
 
-`LPUSH`, `RPUSH` và `LTRIM` thông thường **giữ nguyên TTL của key hiện có**. Ví dụ:
+`LPUSH`, `RPUSH`, and `LTRIM` normally **preserve the existing key's TTL**. For example:
 
 ```bash
 redis-cli LPUSH demo:list:alerts:42 "alert-2"
 redis-cli TTL demo:list:alerts:42
 ```
 
-TTL sẽ tiếp tục giảm theo deadline đang có. Nếu muốn “danh sách biến mất sau 24 giờ **không nhận sự kiện mới**”, cần **đặt lại `EXPIRE 86400` sau mỗi lần thêm**, và gộp việc đặt TTL vào transaction/script để tránh trạng thái cập nhật chưa đầy đủ.
+The TTL continues counting down toward the existing deadline. If you want "the list disappears after 24 hours **without receiving new events**", you must **reset `EXPIRE 86400` on every insertion**, bundling the TTL update inside the transaction/script to avoid partial updates.
 
-Trong script ở mục 6, khi `idleTtl > 0`, mỗi lần ghi sẽ gọi `EXPIRE`; đây là chính sách **sliding idle expiration**. Chỉ nên dùng khi muốn xóa toàn bộ lịch sử sau một khoảng thời gian không hoạt động.
+In the script in section 6, when `idleTtl > 0`, every write calls `EXPIRE`; this is a **sliding idle expiration** policy. Use it only when you want the entire history deleted after a period of inactivity.
 
-### 8.2. Giới hạn theo số lượng khác giới hạn theo tuổi
+### 8.2. Count limits differ from age limits
 
-Giả sử List chứa 100 sự kiện cuối cùng. Nếu một người dùng không hoạt động trong nhiều tháng, 100 sự kiện đó vẫn có thể tồn tại **vô hạn** nếu key không có TTL. Nếu đặt TTL 30 ngày cho key, Redis sẽ xóa **toàn bộ List** khi deadline đến, chứ không tự xóa riêng những phần tử quá 30 ngày.
+Suppose a List holds the last 100 events. If a user stays inactive for months, those 100 events can remain **indefinitely** if the key has no TTL. If you set a 30-day TTL on the key, Redis deletes the **entire List** when the deadline arrives, rather than selectively deleting only items older than 30 days.
 
-| Yêu cầu | Redis List giới hạn N có đáp ứng trực tiếp không? |
+| Requirement | Can a bounded-N Redis List fulfill it directly? |
 | --- | --- |
-| Giữ **100 sự kiện được ghi gần nhất** | **Có**, dùng `LPUSH + LTRIM 0 99` |
-| Lịch sử tự mất sau **7 ngày không hoạt động** | **Có thể**, đặt `EXPIRE` lại ở mỗi lần thêm |
-| Giữ **mọi sự kiện trong 7 ngày gần nhất**, không phụ thuộc số sự kiện | **Không trực tiếp**; List không có TTL riêng cho mỗi phần tử |
-| Giữ tối đa **100 phần tử và tổng cộng không vượt 1 MiB** | **Không trực tiếp**; phải giới hạn kích thước từng phần tử/giám sát thêm |
-| Truy vấn theo timestamp của sự kiện | Không thuận tiện; cân nhắc Sorted Set hoặc Stream |
+| Keep the **100 most recently written events** | **Yes**, using `LPUSH + LTRIM 0 99` |
+| History disappears after **7 days of inactivity** | **Possible**, by resetting `EXPIRE` on every insertion |
+| Keep **all events from the last 7 days**, regardless of count | **Not directly**; List has no per-element TTL |
+| Keep at most **100 elements and at most 1 MiB total** | **Not directly**; must cap per-element size and monitor |
+| Query by event timestamp | Inconvenient; consider Sorted Set or Stream |
 
-Nếu cần xóa theo **tuổi từng phần tử**, có thể lưu timestamp trong dữ liệu rồi xử lý dọn theo logic ứng dụng, nhưng Redis List không hỗ trợ cắt trực tiếp bằng giá trị timestamp. Với yêu cầu truy vấn/dọn theo thời gian thường xuyên, Sorted Set với score thời gian hoặc Stream với chính sách retention phù hợp thường là lựa chọn tự nhiên hơn.
+If deletion by **per-element age** is needed, you can embed timestamps in element data and prune via application logic, though Redis Lists do not trim directly by timestamp value. For frequent time-based queries or cleanup, a Sorted Set scored by time or a Stream with an appropriate retention policy is usually a more natural fit.
 
-## 9. Hai cách giữ phần tử mới nhất: thêm trái hoặc thêm phải
+## 9. Two Ways to Keep Newest Elements: Left-Push or Right-Push
 
-Không bắt buộc phải chọn đầu trái. Điều quan trọng là **thống nhất chiều danh sách** giữa writer và reader.
+You are not forced to pick the left end. What matters is **keeping list direction consistent** between writers and readers.
 
-### 9.1. Mới nhất bên trái (phù hợp UI hiển thị ngược thời gian)
+### 9.1. Newest on the left (fits reverse-chronological UI display)
 
 ```text
 LPUSH key new-event
@@ -381,11 +381,11 @@ LTRIM key 0 N-1
 LRANGE key 0 N-1
 ```
 
-- Phần tử vừa ghi nằm ở index `0`.
-- UI đọc `LRANGE key 0 19` để lấy 20 bản ghi mới nhất.
-- Việc trim loại các phần tử cũ ở bên phải.
+- Newly written elements sit at index `0`.
+- The UI reads `LRANGE key 0 19` to get the 20 latest records.
+- Trimming removes old elements on the right.
 
-### 9.2. Mới nhất bên phải (phù hợp khi chỉ append cuối)
+### 9.2. Newest on the right (fits tail-append workflows)
 
 ```text
 RPUSH key new-event
@@ -393,52 +393,52 @@ LTRIM key -N -1
 LRANGE key -N -1
 ```
 
-Với `N = 3`, giả sử `RPUSH` lần lượt `e1`, `e2`, `e3`, `e4`:
+With `N = 3`, suppose `RPUSH` receives `e1`, `e2`, `e3`, `e4` in order:
 
 ```text
-Trước trim: [e1, e2, e3, e4]
+Before trim: [e1, e2, e3, e4]
 LTRIM -3 -1
-Sau trim:   [e2, e3, e4]
-                    mới nhất ở phải
+After trim:  [e2, e3, e4]
+                     newest on the right
 ```
 
-`LRANGE key -3 -1` trả theo thứ tự **cũ → mới**, không tự đảo thứ tự thành mới → cũ. Nếu UI muốn mới nhất trước, ứng dụng cần đảo thứ tự hoặc dùng mô hình thêm trái.
+`LRANGE key -3 -1` returns items in **oldest → newest** order; it does not reverse them to newest → oldest. If the UI wants newest first, the application must reverse the list or use the left-push model.
 
-**Không trộn hai chiều** trên cùng một key trừ khi có thiết kế rất rõ. Một worker `LPUSH`, một worker khác `RPUSH` sẽ khiến thứ tự lịch sử không còn nhất quán theo cùng một quy ước.
+**Never mix both directions** on the same key without a very explicit design. Having one worker call `LPUSH` while another calls `RPUSH` breaks chronological consistency.
 
-## 10. Giới hạn bộ nhớ và độ phức tạp
+## 10. Memory Limits and Complexity
 
-Redis List giới hạn số lượng giúp RAM không tăng theo **số sự kiện lịch sử không giới hạn**, nhưng không bảo đảm RAM tuyệt đối cố định. Dữ liệu của mỗi phần tử có thể lớn, số key List có thể tăng và Redis còn dùng overhead bộ nhớ cho cấu trúc, kết nối, replication và persistence.
+A count-bounded Redis List prevents RAM from growing with an **unbounded number of historical events**, but it does not guarantee strictly fixed RAM. Individual element payloads can be large, the number of List keys can grow, and Redis also incurs memory overhead for structures, connections, replication, and persistence.
 
-| Lệnh | Độ phức tạp thời gian điển hình | Hệ quả thiết kế |
+| Command | Typical time complexity | Design implication |
 | --- | --- | --- |
-| `LPUSH key element` | O(1) cho một phần tử; O(M) nếu thêm M phần tử | Phù hợp thêm một sự kiện mới |
-| `LTRIM key start stop` | O(K), K là số phần tử bị loại bỏ | Nếu trim mỗi lần ghi và chỉ bỏ 1 phần tử, thường rẻ; trim lượng lớn có thể nặng |
-| `LRANGE key start stop` | O(S+M), S là khoảng tới đầu gần nhất, M là số phần tử trả về | Ưu tiên đoạn đầu gần nhất; tránh trả một List rất lớn |
-| `LLEN key` | O(1) | Kiểm tra kích thước hiện tại |
-| `LPOP` / `RPOP` | O(1) cho một phần tử | Thao tác tiêu thụ, **không phù hợp** nếu cần giữ lịch sử để đọc lại |
+| `LPUSH key element` | O(1) for one element; O(M) for M elements | Well suited for adding one new event |
+| `LTRIM key start stop` | O(K), K is the number of removed elements | Trimming on every write drops just 1 item and is usually cheap; trimming huge backlogs can be heavy |
+| `LRANGE key start stop` | O(S+M), S is distance from nearest end, M is returned elements | Prefer slices near the ends; avoid returning massive Lists |
+| `LLEN key` | O(1) | Check current size |
+| `LPOP` / `RPOP` | O(1) for one element | Consuming operation, **unsuitable** when history must remain readable |
 
-### 10.1. Ví dụ ước tính bộ nhớ
+### 10.1. Memory estimation example
 
-Giả sử bạn có:
+Suppose you have:
 
-- `20.000` người dùng, mỗi người một key List.
-- Giới hạn `100` sự kiện/user.
-- Mỗi payload trung bình khoảng `300 byte`.
+- `20,000` users, one List key per user.
+- Cap of `100` events/user.
+- Average payload size around `300 bytes`.
 
-Chỉ riêng payload có thể đạt:
+Payloads alone can reach:
 
 \[
 20{,}000 \times 100 \times 300
-= 600{,}000{,}000\ \text{byte}
+= 600{,}000{,}000\ \text{bytes}
 \approx 600\ \text{MB}
 \]
 
-Đây là **ước tính phần nội dung**, chưa gồm bộ nhớ cấu trúc Redis, key name, allocator fragmentation, buffer, replication và các khoản khác. Nếu mỗi phần tử là JSON 3 KiB thay vì 300 byte, dung lượng payload sẽ tăng khoảng mười lần.
+This is a **raw payload estimate**, excluding Redis structural overhead, key names, allocator fragmentation, buffers, replication, and other costs. If each element is a 3 KiB JSON document instead of 300 bytes, payload memory increases roughly tenfold.
 
-Vì thế, nên đặt giới hạn **độ dài payload**, giới hạn **N**, kiểm soát số lượng **key**, và cân nhắc chỉ lưu ID để đọc chi tiết từ nguồn khác khi UI mở bản ghi.
+Therefore, enforce caps on **payload length**, **N**, and total **key** count, and consider storing only IDs so details are fetched from another store when the UI opens a record.
 
-### 10.2. Quan sát List và instance
+### 10.2. Inspecting Lists and the instance
 
 ```bash
 redis-cli LLEN demo:list:recent:orders
@@ -449,15 +449,15 @@ redis-cli INFO commandstats
 redis-cli SLOWLOG GET 10
 ```
 
-- `LLEN` cho biết **số phần tử**, không phải số byte.
-- `MEMORY USAGE` ước lượng bộ nhớ mà Redis gán cho key; kết quả phụ thuộc phiên bản và cách lưu nội bộ.
-- `INFO memory` giúp nhìn tải RAM của instance.
-- `INFO commandstats` và `SLOWLOG` hỗ trợ phân tích loại lệnh và thời gian thực thi. `SLOWLOG` không bao gồm toàn bộ thời gian truyền mạng.
-- Nếu đang có TTL, `TTL key` giúp xác minh deadline của key có bị reset ngoài ý muốn.
+- `LLEN` reports **element count**, not byte count.
+- `MEMORY USAGE` estimates memory Redis attributes to the key; exact output varies by version and internal encoding.
+- `INFO memory` provides visibility into the instance's RAM load.
+- `INFO commandstats` and `SLOWLOG` help analyze command mix and execution time. `SLOWLOG` excludes full network transfer time.
+- When TTL is used, `TTL key` verifies whether the key's deadline was unintentionally reset.
 
-## 11. Phân trang lịch sử và vấn đề khi danh sách thay đổi
+## 11. History Pagination and Issues When the List Changes
 
-Ví dụ muốn hiển thị 20 bản ghi mỗi trang:
+Suppose you want to display 20 records per page:
 
 ```bash
 redis-cli LRANGE demo:list:recent:orders 0 19
@@ -465,67 +465,67 @@ redis-cli LRANGE demo:list:recent:orders 20 39
 redis-cli LRANGE demo:list:recent:orders 40 59
 ```
 
-Đây là cách đơn giản khi danh sách **ít thay đổi** và N nhỏ. Nhưng nếu có sự kiện mới được `LPUSH` vào đầu giữa hai lần tải trang, index của những phần tử cũ sẽ **dịch sang phải**.
+This is straightforward when the list **changes infrequently** and N is small. However, if a new event is pushed with `LPUSH` at the head between two page loads, indices of older elements **shift right**.
 
-Ví dụ:
+Example:
 
 ```text
-Ban đầu: [E5, E4, E3, E2, E1]
-Trang 1, size=2: LRANGE 0 1 -> [E5, E4]
+Initial: [E5, E4, E3, E2, E1]
+Page 1, size=2: LRANGE 0 1 -> [E5, E4]
 
-Có sự kiện E6 mới:
+New event E6 arrives:
 [E6, E5, E4, E3, E2, E1]
 
-Trang 2, size=2: LRANGE 2 3 -> [E4, E3]
-                                ^^ E4 bị lặp
+Page 2, size=2: LRANGE 2 3 -> [E4, E3]
+                                ^^ E4 duplicated
 ```
 
-Nếu danh sách đang bị cắt giới hạn ở cùng thời điểm, có thể xảy ra hiện tượng bản ghi bị bỏ qua giữa các trang. Vì vậy:
+If the list is trimmed at the same time, records can also be skipped between pages. Therefore:
 
-- Có thể dùng `LRANGE 0 19` cho **màn hình chỉ hiển thị recent activity**, làm mới toàn bộ khi cần.
-- Không xem offset `LRANGE` là cursor snapshot ổn định cho lịch sử đang ghi liên tục.
-- Nếu UI phải duyệt lịch sử dài theo con trỏ ổn định, hãy xem xét **Redis Streams** (ID có thứ tự) hoặc **Sorted Set** với score và phần tử định danh, hoặc database phù hợp.
+- `LRANGE 0 19` works well for a **recent activity view** refreshed as a whole when needed.
+- Do not treat `LRANGE` offsets as a stable snapshot cursor over a continuously written history.
+- If the UI must paginate long histories with a stable cursor, consider **Redis Streams** (ordered IDs), a **Sorted Set** with scores and unique members, or an appropriate database.
 
-Trong List không có “ID do Redis sinh cho mỗi phần tử” giống Stream; nếu cần đồng bộ/khử trùng lặp, nên lưu ID sự kiện trong payload theo quy ước ứng dụng.
+Lists do not have "Redis-generated per-element IDs" like Streams; if synchronization or deduplication is needed, include event IDs in element payloads by application convention.
 
-## 12. Nên chọn List, Stream hay Sorted Set?
+## 12. Should You Choose List, Stream, or Sorted Set?
 
-| Bài toán | List giới hạn N | Redis Stream | Sorted Set |
+| Use case | Bounded-N List | Redis Stream | Sorted Set |
 | --- | --- | --- | --- |
-| Hiển thị vài sự kiện **mới ghi** gần nhất | **Rất phù hợp** với `LPUSH + LTRIM` | Có thể dùng | Có thể dùng |
-| Cần **consumer group**, ACK và đọc luồng sự kiện | Không phải lựa chọn mặc định | **Phù hợp hơn** | Phải tự xây cơ chế |
-| Cần đọc theo **ID bản ghi có thứ tự** | Không có ID tự sinh | **Có ID Stream** | Ứng dụng tự đặt member/score |
-| Cần giữ **N sự kiện mới nhất** | `LTRIM` | `XADD MAXLEN`/`XTRIM` theo chính sách | `ZREMRANGEBYRANK` với score phù hợp |
-| Cần truy vấn/xóa theo **timestamp** | Không thuận tiện | Có chiến lược dùng ID/thời gian và trim thích hợp | **Phù hợp** khi score là timestamp |
-| Cần phần tử **duy nhất theo event ID** | Cho phép trùng phần tử | ID Stream duy nhất; nghiệp vụ vẫn cần chống retry trùng ý nghĩa | Member duy nhất trong một Sorted Set |
-| Cần lịch sử dài hạn/kiểm toán chính thức | Không nên dùng đơn lẻ | Phải thiết kế persistence/retention và backup | Phải thiết kế persistence/retention và backup |
+| Display a few **most recently written** events | **Very suitable** with `LPUSH + LTRIM` | Usable | Usable |
+| Need **consumer groups**, ACKs, and stream reads | Not the default choice | **Better suited** | Must build manually |
+| Need reading by **ordered record ID** | No auto-generated IDs | **Has Stream IDs** | Application manages members/scores |
+| Need to keep the **N newest events** | `LTRIM` | `XADD MAXLEN`/`XTRIM` per policy | `ZREMRANGEBYRANK` with appropriate score |
+| Need queries/deletes by **timestamp** | Inconvenient | Has ID/time strategies and trimming | **Suitable** when score is timestamp |
+| Need elements **unique by event ID** | Allows duplicates | Unique Stream IDs; business still needs retry dedup | Unique members within a Sorted Set |
+| Need long-term history / formal auditing | Should not be used alone | Must design persistence/retention and backups | Must design persistence/retention and backups |
 
-**Redis List giới hạn N phù hợp với “recent view” hoặc cache của lịch sử**, không tự cung cấp cơ chế retry, ACK, consumer group, snapshot ổn định hay lưu bền tuyệt đối.
+**Bounded-N Redis List suits a "recent view" or history cache**; it does not inherently provide retries, ACKs, consumer groups, stable snapshots, or unconditional durability.
 
-### 12.1. Khi dùng Stream để giữ lượng sự kiện xấp xỉ N
+### 12.1. Using a Stream to keep approximately N events
 
-Ở Redis Streams, có thể thêm sự kiện và cắt độ dài ngay trên lệnh thêm:
+In Redis Streams, you can append an event and cap length in the same add command:
 
 ```text
 XADD recent:events MAXLEN ~ 1000 * type order_updated order_id 1004
 ```
 
-Dấu `~` cho phép cắt **xấp xỉ** để tối ưu hiệu năng; không nên hiểu rằng độ dài luôn bằng đúng 1.000. Muốn giới hạn chính xác, cần chọn chế độ/chiến lược trim phù hợp và xem ảnh hưởng hiệu năng. Stream còn có ID, lệnh đọc theo ID và consumer groups, nhưng mô hình dữ liệu cũng phức tạp hơn List.
+The `~` allows **approximate** trimming for better performance; do not assume the length is always exactly 1,000. For exact limits, choose the appropriate trimming mode/strategy and check performance impact. Streams also offer IDs, ID-based reads, and consumer groups, at the cost of a more complex data model than List.
 
-### 12.2. Khi dùng Sorted Set cho thứ tự theo timestamp
+### 12.2. Using a Sorted Set for timestamp ordering
 
-Ví dụ mỗi sự kiện có một member ID duy nhất:
+For example, each event has a unique member ID:
 
 ```text
 ZADD recent:activity 1730000000000 "event-1001"
 ZADD recent:activity 1730000001000 "event-1002"
 ```
 
-Bạn có thể lấy các phần tử theo thứ tự score, cắt các phần tử cũ theo rank hoặc theo timestamp. Cần xử lý trường hợp nhiều sự kiện có cùng timestamp và sự kiện tới muộn; Sorted Set sắp theo **score**, không theo thời điểm Redis nhận `ZADD` nếu score là timestamp do ứng dụng cung cấp.
+You can retrieve elements by score order and trim old items by rank or timestamp. Account for events sharing the same timestamp and late-arriving events; a Sorted Set orders by **score**, not by when Redis received `ZADD` if scores come from application timestamps.
 
-## 13. Thiết kế khóa, dữ liệu và phân tách tải
+## 13. Key Design, Data Modeling, and Load Partitioning
 
-Một số ví dụ tên key:
+Some example key names:
 
 ```text
 recent:activities:user:42
@@ -534,63 +534,63 @@ recent:alerts:tenant:acme
 recent:errors:service:checkout
 ```
 
-Quy ước cần thống nhất:
+Conventions to standardize:
 
-- **Phạm vi lịch sử**: theo người dùng, cửa hàng, tenant, service hoặc một đối tượng nghiệp vụ.
-- **Giới hạn N theo nhóm**: ví dụ 20 thông báo gần nhất, 100 hoạt động gần nhất; không bắt buộc mọi key dùng cùng N.
-- **Chiều sắp xếp**: `LPUSH` để mới nhất bên trái hoặc `RPUSH` để mới nhất bên phải.
-- **Định dạng phần tử**: event ID hay JSON; xác định schema/version để client có thể đọc sau khi thay đổi.
-- **Chính sách TTL**: giữ mãi đến khi có cập nhật, xóa sau thời gian không hoạt động, hay dọn theo vòng đời người dùng.
-- **Khi dữ liệu vượt giới hạn**: các bản ghi cũ đã bị trim **không thể truy vấn lại từ List**; nguồn lịch sử chính phải nằm nơi khác nếu cần.
+- **History scope**: per user, shop, tenant, service, or business entity.
+- **Per-group limit N**: e.g., 20 latest notifications, 100 latest activities; not every key needs the same N.
+- **Ordering direction**: `LPUSH` for newest on the left, or `RPUSH` for newest on the right.
+- **Element format**: event ID or JSON; define schema/versioning so clients can read after changes.
+- **TTL policy**: keep until updated, delete after inactivity, or clean up with user lifecycle.
+- **When data exceeds the cap**: trimmed old records **cannot be queried back from the List**; the primary history store must live elsewhere if needed.
 
-### 13.1. Redis Cluster và một key nóng
+### 13.1. Redis Cluster and a hot key
 
-Mỗi key List thuộc một hash slot và được phục vụ bởi một primary tại một thời điểm. Một List chung cho toàn hệ thống có thể trở thành **hot key** nếu mọi service ghi vào nó.
+Each List key maps to one hash slot and is served by one primary at a time. A single system-wide List can become a **hot key** if every service writes to it.
 
-Tách lịch sử theo thực thể như `recent:activities:user:42` phân phối tải tốt hơn khi key được băm ra nhiều slot. Nếu một thao tác cần đồng thời cập nhật List và một key chỉ mục khác trong Lua/transaction ở Redis Cluster, các key phải tương thích với quy tắc **cùng hash slot** đối với thao tác nhiều key.
+Partitioning history per entity, such as `recent:activities:user:42`, distributes load better as keys hash across many slots. If an operation must atomically update both a List and another index key inside Lua/transactions on Redis Cluster, those keys must satisfy the **same hash slot** rule for multi-key operations.
 
-Ví dụ hash tag khi cần gom các key liên quan cho một người dùng:
+Hash tag example when grouping related keys for one user:
 
 ```text
 recent:activities:{user42}
 recent:activities:metadata:{user42}
 ```
 
-Không lạm dụng cùng một hash tag cho **mọi người dùng**, vì tất cả các key đó có thể tập trung vào một slot và gây lệch tải.
+Do not overuse the same hash tag across **all users**, because all those keys will concentrate onto a single slot and create load skew.
 
-### 13.2. Tính nhất quán và độ bền
+### 13.2. Consistency and durability
 
-Redis xử lý các lệnh cập nhật List trên primary, nhưng việc sao chép sang replica thường **bất đồng bộ**. Đọc ngay từ replica có thể chưa thấy sự kiện vừa ghi.
+Redis processes List updates on the primary, while replication to replicas is typically **asynchronous**. Reading immediately from a replica may not reflect a just-written event.
 
-Nếu Redis khởi động lại sau sự cố, số sự kiện có thể khôi phục phụ thuộc **RDB, AOF, cấu hình fsync và trạng thái tệp lưu bền**. `LPUSH` trả thành công không tự có nghĩa tất cả replica đã nhận dữ liệu hoặc bản ghi đã được đồng bộ bền vững xuống đĩa.
+If Redis restarts after a failure, how many events recover depends on **RDB, AOF, fsync settings, and persistence file state**. A successful `LPUSH` does not automatically guarantee all replicas received the data or the write is durably flushed to disk.
 
-Với lịch sử giao dịch, audit hoặc compliance, phải có nguồn dữ liệu bền vững/backup thích hợp. List giới hạn N nên được xem như **lớp hiển thị/cache gần đây**, không thay thế cơ sở dữ liệu gốc.
+For transaction history, auditing, or compliance, maintain a durable primary store and backups. A bounded-N List should be treated as a **recent display/cache layer**, not a replacement for the authoritative database.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ `LPUSH` mà không `LTRIM` | List tăng vô hạn | Thêm cắt danh sách sau mỗi lần ghi |
-| `LTRIM key 0 N` với mục tiêu N phần tử | Giữ tối đa N+1 vì stop là chỉ số bao gồm | Dùng `LTRIM key 0 N-1` |
-| Đặt N=0 rồi tính `0, N-1` | `LTRIM key 0 -1` **giữ toàn bộ** | Validate `N >= 1` trước cập nhật |
-| Gửi hai lệnh rời rạc cho một cập nhật cần tính nguyên tử | Reader có thể thấy dài quá N; crash để lại trạng thái tạm | Dùng `MULTI/EXEC` hoặc Lua script |
-| Trộn `LPUSH` và `RPUSH` vào cùng key | Thứ tự mới/cũ bị phá vỡ | Chọn một chiều cố định |
-| Dùng `LPOP` để hiện lịch sử | Đọc là xóa bản ghi | Dùng `LRANGE` cho UI |
-| `LRANGE 0 -1` trên List rất lớn | Phản hồi lớn và tăng độ trễ | Đặt giới hạn N và giới hạn số phần tử đọc |
-| Coi List là tập hợp phần tử duy nhất | Retry tạo sự kiện trùng | Thiết kế event ID và idempotency |
-| Coi thứ tự List là thứ tự thời gian nghiệp vụ | Sự kiện tới muộn có thể đứng trước sự kiện sớm được nhận | Dùng score thời gian/ID thích hợp nếu cần |
-| Dùng TTL key để xóa từng sự kiện quá tuổi | Toàn bộ List hết hạn cùng lúc | Dùng cơ chế lưu theo timestamp hoặc cấu trúc phù hợp |
-| Gọi `EXPIRE` sau mỗi ghi nhưng tưởng là tuổi tối đa của phần tử | TTL bị kéo dài sau mỗi activity | Ghi rõ đây là **idle TTL**, không phải per-event TTL |
-| Dùng offset `LRANGE` như cursor ổn định | Có thể lặp/bỏ qua phần tử khi List thay đổi | Thiết kế cursor/ID với Stream/Sorted Set |
-| Lưu payload khổng lồ và chỉ dựa vào N | RAM tăng mạnh dù N cố định | Giới hạn byte/phần tử; chỉ lưu ID nếu hợp lý |
-| Dùng List làm hệ thống audit duy nhất | Trim, eviction, restart có thể làm mất lịch sử | Ghi vào hệ thống lịch sử chính bền vững |
-| Key hiện có kiểu String hoặc Hash | `LPUSH` / `LRANGE` có thể trả `WRONGTYPE` | Chuẩn hóa prefix và kiểm tra `TYPE` |
+| Calling only `LPUSH` without `LTRIM` | List grows unbounded | Add trimming after every write |
+| `LTRIM key 0 N` aiming for N elements | Keeps up to N+1 because stop is inclusive | Use `LTRIM key 0 N-1` |
+| Setting N=0 and computing `0, N-1` | `LTRIM key 0 -1` **keeps everything** | Validate `N >= 1` before updating |
+| Sending two separate commands for an update needing atomicity | Readers may observe > N items; crashes leave untrimmed state | Use `MULTI/EXEC` or a Lua script |
+| Mixing `LPUSH` and `RPUSH` on the same key | New/old ordering breaks | Stick to one direction |
+| Using `LPOP` to show history | Reading deletes records | Use `LRANGE` for UI |
+| Running `LRANGE 0 -1` on a very large List | Huge replies and latency spikes | Cap N and bound read slices |
+| Treating List as a unique set | Retries create duplicate events | Design event IDs and idempotency |
+| Treating List order as business chronological order | Late arrivals appear ahead of earlier received items | Use time scores/IDs where needed |
+| Using key TTL to expire individual aged events | Entire List expires at once | Store timestamps or use a suitable structure |
+| Calling `EXPIRE` on every write thinking it caps max item age | TTL keeps extending on activity | Clarify this is **idle TTL**, not per-event TTL |
+| Using `LRANGE` offsets as a stable cursor | Duplicates/skips elements as List changes | Design cursor/ID pagination with Stream/Sorted Set |
+| Storing huge payloads while capping only N | RAM spikes despite fixed N | Cap bytes/element; store only IDs if appropriate |
+| Using List as the sole audit system | Trims, eviction, or restarts can lose history | Persist to a durable primary history store |
+| Key already exists as String or Hash | `LPUSH` / `LRANGE` returns `WRONGTYPE` | Standardize prefixes and check `TYPE` |
 
-## 15. Bài tập thực hành kèm đáp án
+## 15. Practice Exercises with Answers
 
-### Bài 1. Xác định thứ tự sau khi trim
+### Exercise 1. Determine order after trimming
 
-Trên một List rỗng:
+On an empty List:
 
 ```text
 LPUSH demo:list:exercise:1 A
@@ -601,79 +601,78 @@ LTRIM demo:list:exercise:1 0 2
 LRANGE demo:list:exercise:1 0 -1
 ```
 
-**Đáp án:** `[D, C, B]`. `A` là phần tử cũ nhất bị trim. `LLEN` trả `3`.
+**Answer:** `[D, C, B]`. `A` is the oldest element and is trimmed away. `LLEN` returns `3`.
 
-### Bài 2. Giữ 100 hoạt động gần nhất
+### Exercise 2. Keep the 100 most recent activities
 
-**Câu hỏi:** Viết hai lệnh Redis để thêm `event-42` và chỉ giữ 100 hoạt động gần nhất, với mới nhất ở đầu trái.
+**Question:** Write two Redis commands to insert `event-42` and keep only the 100 most recent activities, with newest at the left head.
 
-**Đáp án:**
+**Answer:**
 
 ```text
 LPUSH recent:activities:user:42 event-42
 LTRIM recent:activities:user:42 0 99
 ```
 
-Nếu nhiều client đồng thời ghi và cần duy trì tính nguyên tử cho cặp lệnh, đặt chúng trong `MULTI/EXEC` hoặc script Lua.
+If multiple clients write concurrently and atomicity is needed for the pair, wrap them in `MULTI/EXEC` or a Lua script.
 
-### Bài 3. Đọc lịch sử nhưng không tiêu thụ
+### Exercise 3. Read history without consuming
 
-**Câu hỏi:** Cần trả 10 bản ghi mới nhất để hiển thị thông báo, không xóa dữ liệu. Dùng gì?
+**Question:** Return the 10 newest records to display notifications without deleting data. What should you use?
 
-**Đáp án:** `LRANGE recent:alerts:user:42 0 9`. Không dùng `LPOP`/`RPOP` vì chúng loại phần tử khỏi List.
+**Answer:** `LRANGE recent:alerts:user:42 0 9`. Do not use `LPOP`/`RPOP` because they remove elements from the List.
 
-### Bài 4. TTL sau một lần ghi mới
+### Exercise 4. TTL after a new write
 
-**Câu hỏi:** List có TTL còn 15 phút. Sau `LPUSH` và `LTRIM`, TTL có tự trở về 24 giờ không?
+**Question:** A List has 15 minutes of TTL left. After `LPUSH` and `LTRIM`, does TTL automatically reset to 24 hours?
 
-**Đáp án:** Không. Các lệnh này thông thường giữ deadline của key. Muốn “hết hạn sau 24 giờ không có hoạt động”, phải đặt lại `EXPIRE 86400` trong chính sách ghi, tốt nhất là gộp nguyên tử.
+**Answer:** No. These commands normally preserve the key's deadline. To "expire after 24 hours of inactivity", you must reset `EXPIRE 86400` in the write policy, ideally atomically.
 
-### Bài 5. Vì sao offset pagination bị trùng?
+### Exercise 5. Why does offset pagination produce duplicates?
 
-**Câu hỏi:** Trang 1 đọc `LRANGE 0 9`. Sau đó có 3 sự kiện mới được thêm bên trái. Trang 2 đọc `LRANGE 10 19`. Vì sao có thể thấy bản ghi từ trang 1?
+**Question:** Page 1 reads `LRANGE 0 9`. Then 3 new events are inserted on the left. Page 2 reads `LRANGE 10 19`. Why can records from page 1 reappear?
 
-**Đáp án:** Khi thêm phần tử ở bên trái, chỉ số của các phần tử cũ dịch sang phải. Trang 2 dùng offset cố định trên **danh sách đã thay đổi**, nên có thể lấy lại phần tử cũ. List không cung cấp snapshot/cursor ổn định.
+**Answer:** Inserting on the left shifts indices of older elements to the right. Page 2 uses fixed offsets against **the mutated list**, so it can fetch old elements again. Lists do not provide stable snapshots or cursors.
 
-### Bài 6. Chọn cấu trúc cho yêu cầu khác nhau
+### Exercise 6. Choosing structures for different requirements
 
-**Câu hỏi:** Sản phẩm muốn hiển thị 20 thao tác mới nhất; hệ thống xử lý sự kiện cần consumer groups và ACK; hệ thống báo cáo cần truy vấn theo khoảng timestamp. Bạn chọn gì?
+**Question:** A product wants to show the 20 latest actions; an event pipeline needs consumer groups and ACKs; a reporting system needs timestamp-range queries. What do you choose?
 
-**Đáp án:** List giới hạn N cho recent view; Stream cho pipeline cần consumer group/ACK; Sorted Set có score thời gian (hoặc kho dữ liệu khác) cho truy vấn thời gian nếu phù hợp. Lựa chọn thực tế còn phụ thuộc durability, chi phí và tính nhất quán.
+**Answer:** Bounded-N List for the recent view; Stream for the pipeline needing consumer groups/ACKs; Sorted Set with time scores (or another database) for time-range queries where appropriate. Real choices also depend on durability, cost, and consistency.
 
-### Bài 7. Đọc thêm phần tử mới nhất trong transaction
+### Exercise 7. Reading newly added items inside a transaction
 
-**Câu hỏi:** Nếu một writer chạy `LPUSH` và `LTRIM` trong `MULTI/EXEC`, client khác có thể đọc List ở giữa hai lệnh không?
+**Question:** If a writer runs `LPUSH` and `LTRIM` inside `MULTI/EXEC`, can another client read the List between the two commands?
 
-**Đáp án:** Không. Trong khi `EXEC` thực thi, Redis chạy các lệnh transaction liên tiếp, không chen lệnh khác ở giữa. Tuy nhiên, một script hay transaction không tự làm các lần retry ghi sự kiện trở nên idempotent.
+**Answer:** No. While `EXEC` runs, Redis executes the transaction's commands consecutively with no other commands interleaved. However, a script or transaction does not automatically make event write retries idempotent.
 
-### Bài 8. List đã giới hạn 100 phần tử, vì sao RAM vẫn tăng?
+### Exercise 8. List is capped at 100 elements—why is RAM still growing?
 
-**Đáp án:** Có thể số key List tăng, payload từng phần tử lớn dần, buffer và overhead tăng hoặc allocator chưa trả RAM về OS. Cần theo dõi `LLEN`, `MEMORY USAGE`, `INFO memory`, số key và kích thước payload; giới hạn N chỉ kiểm soát **số phần tử trên một List**.
+**Answer:** The number of List keys may be growing, individual element payloads may be getting larger, buffers and overhead may be rising, or the allocator may not have returned RAM to the OS. Monitor `LLEN`, `MEMORY USAGE`, `INFO memory`, key counts, and payload sizes; capping N only bounds **elements per List**.
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-Trước khi dùng capped List trong ứng dụng Java hoặc service có nhiều writer, xác minh:
+Before using a capped List in a Java application or multi-writer service, verify:
 
-1. **Mục đích** là hiển thị/lưu tạm các bản ghi gần nhất, không phải audit log hay hàng đợi có bảo đảm giao nhận.
-2. **Key name** xác định rõ phạm vi lịch sử, ví dụ theo user hoặc shop, và không xung đột kiểu dữ liệu.
-3. **Chiều List** được chuẩn hóa: mới nhất ở trái nếu dùng `LPUSH`.
-4. **Giới hạn N** là số nguyên dương, phù hợp RAM và nhu cầu hiển thị; có kiểm tra đầu vào.
-5. **Ghi + trim** được gộp nguyên tử nếu reader không được thấy trạng thái tạm hoặc nhiều writer hoạt động.
-6. **Payload** có schema/version/ID và kích thước hợp lý; retry không làm sai ý nghĩa của lịch sử.
-7. **TTL** được thiết kế cho key List; không nhầm với retention theo tuổi từng phần tử.
-8. **Đọc lịch sử** bằng `LRANGE` trong đoạn nhỏ; không xây pagination offset như snapshot trên List biến động.
-9. **Replication/persistence** được đánh giá theo mức mất dữ liệu chấp nhận được; dữ liệu gốc cần thiết được lưu ở hệ thống khác nếu phải bảo toàn.
-10. **Theo dõi vận hành** có `LLEN`, memory, latency và số lượng key List; kiểm tra hành vi dưới tải concurrent.
+1. **Purpose** is displaying/caching recent records, not an audit log or guaranteed-delivery queue.
+2. **Key name** clearly scopes history, e.g., per user or shop, with no data-type collisions.
+3. **List direction** is standardized: newest on the left if using `LPUSH`.
+4. **Limit N** is a positive integer sized for RAM and display needs, with input validation.
+5. **Write + trim** is atomic if readers must not observe intermediate states or multiple writers exist.
+6. **Payloads** have schema/version/ID and reasonable size; retries do not corrupt history semantics.
+7. **TTL** is designed for the List key, not confused with per-element age retention.
+8. **Reading history** uses `LRANGE` in small slices; offset pagination is not treated as a snapshot on mutating Lists.
+9. **Replication/persistence** matches acceptable data-loss tolerance; authoritative data is stored elsewhere if durability is required.
+10. **Operational monitoring** covers `LLEN`, memory, latency, and List key count; tested under concurrent load.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **Danh sách giới hạn kích thước** với phần tử mới nhất ở trái dùng mẫu `LPUSH key value` rồi `LTRIM key 0 N-1`.
-- **`LRANGE` đọc lịch sử mà không xóa**, `LLEN` kiểm tra độ dài; chỉ số kết thúc được tính **bao gồm**, nên giữ 100 phần tử phải dừng ở 99.
-- Khi cần **một cập nhật logic nguyên tử**, dùng `MULTI/EXEC` hoặc Lua để không lộ trạng thái giữa thêm và cắt.
-- List **có thể chứa phần tử trùng**; retry sau timeout có thể thêm cùng sự kiện lần nữa.
-- **Giới hạn N không phải retention theo tuổi hay giới hạn byte cứng**. `EXPIRE` áp dụng cho cả key, không phải từng phần tử.
-- List phù hợp cho **recent view** nhỏ. Stream thích hợp hơn cho luồng sự kiện có ID/consumer group; Sorted Set hữu ích khi cần sắp và xóa theo score/timestamp.
-- Với dữ liệu quan trọng, List giới hạn N nên là **lớp đọc gần nhất**, không phải nguồn lịch sử duy nhất; hãy tính đến persistence, replication, backup và nguồn dữ liệu gốc.
+- **Bounded-size lists** with newest items on the left use the pattern `LPUSH key value` followed by `LTRIM key 0 N-1`.
+- **`LRANGE` reads history without deleting**, `LLEN` checks length; the stop index is **inclusive**, so keeping 100 elements stops at 99.
+- When **one atomic logical update** is required, use `MULTI/EXEC` or Lua so no intermediate state is exposed between insert and trim.
+- Lists **can hold duplicate elements**; retries after timeouts can insert the same event again.
+- **Capping N is neither age-based retention nor a hard byte cap**. `EXPIRE` applies to the whole key, not individual elements.
+- Lists fit small **recent views**. Streams fit event streams with IDs/consumer groups; Sorted Sets help when sorting and deleting by score/timestamp.
+- For important data, a bounded-N List should serve as a **recent read layer**, not the sole source of history; account for persistence, replication, backups, and the primary datastore.
 
-Khi nắm vững `LPUSH`, `LTRIM`, `LRANGE`, giới hạn theo số lượng và tính nguyên tử, bạn có thể xây lịch sử hoạt động mới nhất có chi phí được kiểm soát, phục vụ tốt giao diện và cache, đồng thời tránh dùng sai List cho những nhu cầu cần truy vấn theo thời gian hoặc bảo đảm giao nhận.
-
+By mastering `LPUSH`, `LTRIM`, `LRANGE`, count bounds, and atomicity, you can build recent activity histories with controlled cost that serve UIs and caches well while avoiding misusing Lists where time-range queries or delivery guarantees are required.

@@ -1,58 +1,58 @@
-# Chuyển hướng sau thao tác ghi với Post/Redirect/Get
+# Redirecting After Write Operations with Post/Redirect/Get
 
-Trong ứng dụng web theo kiến trúc **MODEL_VIEW_CONTROLLER (MVC)**, người dùng thường gửi biểu mẫu để tạo mới, cập nhật hoặc xóa một đối tượng nghiệp vụ. Sau khi xử lý request ghi thành công, ứng dụng cần phản hồi sao cho người dùng biết kết quả và có thể tải lại trang mà không vô tình gửi lại thao tác vừa thực hiện.
+In a web application following the **MODEL_VIEW_CONTROLLER (MVC)** architecture, users often submit forms to create, update, or delete a business object. After handling a write request successfully, the application must respond in a way that informs the user of the outcome and allows refreshing the page without accidentally resubmitting the action just performed.
 
-**Post/Redirect/Get (PRG)** là mẫu điều hướng trong đó trình duyệt gửi một request `POST`, máy chủ xử lý và trả về một response chuyển hướng, sau đó trình duyệt gửi request `GET` đến tài nguyên kết quả. Mẫu này thường được dùng trong MVC server-rendered để tách request thay đổi dữ liệu khỏi request hiển thị kết quả.
+**Post/Redirect/Get (PRG)** is a navigation pattern in which the browser sends a `POST` request, the server processes it and returns a redirect response, and the browser then sends a `GET` request to the result resource. This pattern is commonly used in server-rendered MVC to separate state-modifying requests from result-display requests.
 
-PRG đặc biệt hữu ích sau khi tạo hoặc cập nhật dữ liệu: trình duyệt hiển thị trang chi tiết hoặc danh sách bằng `GET`; khi người dùng refresh, trình duyệt tải lại trang kết quả thay vì hỏi có gửi lại `POST` hay không. Tuy nhiên, PRG không tự bảo đảm một thao tác chỉ được thực hiện một lần. Muốn chống gửi trùng do double-click, retry hoặc mất kết nối, hệ thống vẫn cần cơ chế idempotency và ràng buộc nghiệp vụ phù hợp.
+PRG is especially useful after creating or updating data: the browser displays the detail or list page via `GET`; when the user refreshes, the browser reloads the result page instead of asking whether to resubmit the `POST`. However, PRG does not guarantee on its own that an operation executes only once. To prevent duplicate submissions from double-clicks, retries, or lost connections, the system still requires idempotency mechanisms and appropriate business constraints.
 
-## 1. Vấn đề khi render kết quả trực tiếp sau POST
+## 1. The Problem When Rendering Results Directly After POST
 
-Giả sử người dùng điền biểu mẫu tạo công việc và gửi đến `POST /work-items`. Máy chủ lưu công việc rồi render trực tiếp trang chi tiết trong response của request POST.
+Suppose a user fills out a form to create a work item and submits it to `POST /work-items`. The server saves the work item and renders the detail page directly inside the response to the `POST` request.
 
-Luồng này có thể hoạt động, nhưng trình duyệt vẫn đang hiển thị một response được tạo từ `POST`. Nếu người dùng nhấn refresh, trình duyệt có thể phải gửi lại request POST để lấy lại response. Tùy trình duyệt, người dùng sẽ thấy hộp thoại xác nhận gửi lại biểu mẫu. Nếu xác nhận, thao tác tạo có thể được thực hiện lần nữa.
+This flow can work, yet the browser is still displaying a response generated from a `POST`. If the user presses refresh, the browser may have to resend the `POST` request to retrieve the response again. Depending on the browser, the user sees a form resubmission confirmation dialog. If confirmed, the creation operation may run a second time.
 
-Ví dụ, một request tạo hóa đơn được gửi hai lần có thể tạo hai hóa đơn. Một request thêm sản phẩm vào giỏ có thể tăng số lượng hai lần. Với một thao tác cập nhật, request gửi lại có thể lặp side effect như gửi email, tạo lịch sử hoặc phát sinh giao dịch ngoài ý muốn.
+For example, a twice-submitted invoice creation request could create two invoices. An add-to-cart request could increment quantity twice. For an update operation, a resubmitted request could repeat side effects such as sending emails, creating audit entries, or triggering unintended transactions.
 
-Vấn đề không nằm ở việc HTML được render trực tiếp, mà ở việc request dùng để hiển thị kết quả vẫn là request ghi. PRG thay đổi bước cuối để trình duyệt chuyển sang một URL có thể đọc bằng GET.
+The problem is not that HTML was rendered directly, but that the request used to display the result is still a write request. PRG changes the final step so the browser navigates to a URL readable via `GET`.
 
-## 2. Luồng Post/Redirect/Get
+## 2. The Post/Redirect/Get Flow
 
-Một luồng PRG cơ bản có ba bước:
+A basic PRG flow has three steps:
 
-1. **POST:** người dùng gửi dữ liệu hoặc lệnh thay đổi trạng thái.
-2. **Redirect:** máy chủ xử lý thành công, commit thay đổi và trả response chuyển hướng kèm URL của trang kết quả.
-3. **GET:** trình duyệt truy cập URL đích để đọc và hiển thị kết quả.
+1. **POST:** the user submits data or a state-changing command.
+2. **Redirect:** the server processes successfully, commits changes, and returns a redirect response with the result page's URL.
+3. **GET:** the browser accesses the target URL to read and display the result.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant Controller as Controller
     participant Service as Application Service
     participant Repository as Repository
     participant View as View
 
-    User->>Browser: Gửi biểu mẫu tạo công việc
+    User->>Browser: Submit create work item form
     Browser->>Controller: POST /work-items
     Controller->>Service: create(request, currentUser)
-    Service->>Repository: Lưu công việc trong transaction
-    Repository-->>Service: Công việc đã lưu và có id
-    Service-->>Controller: Kết quả tạo mới
+    Service->>Repository: Save work item in transaction
+    Repository-->>Service: Saved work item with id
+    Service-->>Controller: Creation result
     Controller-->>Browser: 303 See Other + Location: /work-items/42
     Browser->>Controller: GET /work-items/42
     Controller->>Service: getDetail(42, currentUser)
-    Service->>Repository: Đọc công việc
-    Repository-->>Service: Dữ liệu đã lưu
-    Service-->>Controller: ViewModel chi tiết
-    Controller->>View: Render trang chi tiết
-    View-->>Browser: HTML kết quả
-    Browser-->>User: Hiển thị công việc mới
+    Service->>Repository: Read work item
+    Repository-->>Service: Persisted data
+    Service-->>Controller: Detail ViewModel
+    Controller->>View: Render detail page
+    View-->>Browser: Result HTML
+    Browser-->>User: Display new work item
 ```
 
-Điểm quan trọng là request GET cuối cùng đọc lại dữ liệu đã lưu từ nguồn có thẩm quyền. Trang kết quả không nên phụ thuộc vào một entity chưa commit hoặc một bản dữ liệu chỉ tồn tại trong bộ nhớ của Controller.
+The crucial point is that the final `GET` request re-reads persisted data from the authoritative source. The result page should not depend on an uncommitted entity or a data copy existing only in the Controller's memory.
 
-Ví dụ URL:
+URL example:
 
 ```text
 GET  /work-items/new
@@ -62,7 +62,7 @@ GET  /work-items/42
 200  OK
 ```
 
-Với cập nhật, URL đích thường là trang chi tiết hoặc danh sách sau cập nhật:
+For updates, the target URL is usually the detail or list page after the update:
 
 ```text
 POST /work-items/42
@@ -71,7 +71,7 @@ GET  /work-items/42
 200  OK
 ```
 
-Với xóa, URL đích có thể là danh sách:
+For deletions, the target URL can be the list page:
 
 ```text
 POST /work-items/42/delete
@@ -80,85 +80,85 @@ GET  /work-items
 200  OK
 ```
 
-URL đích cần được chọn theo kết quả nghiệp vụ và quyền xem của người dùng. Sau khi xóa, chuyển hướng về trang chi tiết của tài nguyên đã xóa sẽ không phù hợp trừ khi ứng dụng dùng trang xác nhận riêng hoặc soft delete có trang chi tiết lưu trữ.
+The target URL must be chosen based on the business outcome and the user's view permissions. After deletion, redirecting to the detail page of the deleted resource is inappropriate unless the application uses a dedicated confirmation page or soft deletion with an archived detail page.
 
-## 3. Vì sao dùng 303 See Other?
+## 3. Why Use 303 See Other?
 
-Response chuyển hướng có thể dùng các mã trạng thái khác nhau. Với PRG sau POST, `303 See Other` thể hiện rõ rằng trình duyệt nên truy cập tài nguyên ở URL trong header `Location` bằng một request GET (hoặc HEAD theo ngữ nghĩa HTTP), thay vì gửi lại body của POST.
+Redirect responses can use different status codes. For PRG after `POST`, `303 See Other` explicitly indicates that the browser should access the resource at the `Location` header URL using a `GET` (or `HEAD` per HTTP semantics) request rather than resending the `POST` body.
 
-| Mã trạng thái | Hành vi chính | Có phù hợp làm bước PRG sau POST? |
+| Status Code | Primary Behavior | Suitable as PRG Step After POST? |
 |---|---|---|
-| `303 See Other` | Chỉ dẫn client truy xuất tài nguyên khác bằng GET/HEAD | Phù hợp và rõ nghĩa nhất cho PRG |
-| `302 Found` | Chuyển hướng tạm thời; hành vi POST sau redirect có lịch sử tương thích trình duyệt | Thường hoạt động trong ứng dụng web, nhưng ngữ nghĩa không tường minh bằng 303 |
-| `307 Temporary Redirect` | Giữ nguyên phương thức và body khi chuyển hướng | Không phù hợp cho PRG vì POST tiếp tục là POST |
-| `308 Permanent Redirect` | Chuyển hướng vĩnh viễn và giữ nguyên phương thức | Không phù hợp cho PRG sau thao tác ghi |
-| `301 Moved Permanently` | Chuyển hướng vĩnh viễn; hành vi đổi phương thức có lịch sử khác biệt | Không nên dùng làm redirect PRG sau POST |
+| `303 See Other` | Instructs client to retrieve another resource with GET/HEAD | Most suitable and explicit for PRG |
+| `302 Found` | Temporary redirect; POST behavior after redirect has browser compatibility history | Usually works in web apps, though semantics are less explicit than 303 |
+| `307 Temporary Redirect` | Preserves method and body when redirecting | Unsuitable for PRG because POST stays POST |
+| `308 Permanent Redirect` | Permanent redirect and preserves method | Unsuitable for PRG after write operations |
+| `301 Moved Permanently` | Permanent redirect; method-changing behavior has historical differences | Should not be used as PRG redirect after POST |
 
-### 303 và 302
+### 303 and 302
 
-Nhiều framework MVC tạo redirect bằng cú pháp ngắn và mặc định trả `302 Found`. Các trình duyệt phổ biến thường chuyển POST thành GET khi xử lý 302 trong luồng biểu mẫu web, nên PRG vẫn có thể hoạt động. Tuy vậy, nếu muốn hợp đồng HTTP nói rõ rằng request tiếp theo phải là GET, hãy trả `303 See Other`.
+Many MVC frameworks create redirects with shorthand syntax and return `302 Found` by default. Popular browsers typically switch `POST` to `GET` when handling `302` in web form flows, so PRG still works. However, if you want the HTTP contract to state explicitly that the next request must be `GET`, return `303 See Other`.
 
-### Không dùng 307/308 cho PRG
+### Do Not Use 307/308 for PRG
 
-`307` và `308` được thiết kế để giữ nguyên phương thức và body khi chuyển hướng. Nếu POST tạo công việc được chuyển hướng bằng 307, trình duyệt có thể gửi lại chính POST đó đến URL mới. Điều này không đạt mục tiêu tách request ghi khỏi request đọc của PRG.
+`307` and `308` are designed to preserve the HTTP method and body when redirecting. If a creation `POST` is redirected with `307`, the browser can resend that same `POST` to the new URL. This defeats PRG's goal of separating write requests from read requests.
 
-### Ý nghĩa của GET đích
+### Semantics of the Target GET
 
-GET nên an toàn (safe): chỉ đọc hoặc truy xuất biểu diễn, không thực hiện thay đổi trạng thái nghiệp vụ. GET cũng có ngữ nghĩa idempotent: lặp lại cùng request không tạo thêm tác động nghiệp vụ. Vì vậy, refresh trang kết quả có thể tải lại dữ liệu mà không lặp lại thao tác tạo/cập nhật.
+`GET` must be safe: it only reads or retrieves a representation without changing business state. `GET` also has idempotent semantics: repeating the same request creates no additional business effect. Therefore, refreshing the result page reloads data without repeating creation/update operations.
 
-Không đặt hành động xóa, thanh toán hoặc xác nhận đơn hàng trong một endpoint GET chỉ vì muốn điều hướng thuận tiện. Một liên kết có thể được crawler, preview bot hoặc trình duyệt tải trước truy cập; thao tác ghi cần dùng phương thức và cơ chế bảo vệ phù hợp.
+Do not place delete, checkout, or order confirmation actions behind a `GET` endpoint just for navigation convenience. A link can be accessed by crawlers, preview bots, or browser prefetching; write operations require appropriate HTTP methods and protection mechanisms.
 
-## 4. Vai trò của các thành phần MVC
+## 4. Roles of MVC Components
 
-PRG là một mẫu điều phối HTTP, không thay đổi trách nhiệm cốt lõi của MVC.
+PRG is an HTTP orchestration pattern; it does not alter the core responsibilities of MVC.
 
-| Thành phần | Trách nhiệm trong PRG |
+| Component | Responsibility in PRG |
 |---|---|
-| View | Hiển thị form, thu thập dữ liệu, hiển thị trang kết quả và thông báo |
-| Controller | Nhận POST, bind và kiểm tra request, gọi use case, chọn redirect và xử lý GET đích |
-| Application service | Kiểm tra quyền, điều phối quy tắc nghiệp vụ và transaction |
-| Model/domain | Bảo vệ bất biến và thực hiện thay đổi nghiệp vụ hợp lệ |
-| Repository | Lưu thay đổi và đọc dữ liệu cho trang kết quả |
-| ViewModel mapper/query service | Chuẩn bị dữ liệu cần trình bày cho GET đích |
+| View | Displays the form, collects input, displays result page and notices |
+| Controller | Receives POST, binds and validates request, calls use case, selects redirect, and handles target GET |
+| Application service | Checks permissions, coordinates business rules and transactions |
+| Model/domain | Protects invariants and performs valid business state changes |
+| Repository | Persists changes and reads data for the result page |
+| ViewModel mapper/query service | Prepares presentation data for the target GET |
 
-Controller không nên tự xác nhận thao tác thành công trước khi tầng nghiệp vụ lưu thay đổi. Redirect chỉ được trả sau khi service hoàn tất thành công theo ranh giới transaction phù hợp. Nếu transaction thất bại, Controller cần trả kết quả lỗi, không chuyển người dùng đến trang thông báo thành công.
+The Controller should not confirm success before the business layer persists changes. The redirect should only be returned after the service finishes successfully within the appropriate transaction boundary. If the transaction fails, the Controller must return an error result rather than sending the user to a success page.
 
-## 5. Ví dụ form tạo mới với Spring MVC
+## 5. Create Form Example with Spring MVC
 
-Giả sử người dùng tạo một công việc gồm tiêu đề và mô tả. HTML form gửi POST đến endpoint tạo mới:
+Suppose a user creates a work item with a title and description. An HTML form sends a `POST` to the creation endpoint:
 
 ```html
 <form action="/work-items" method="post">
-  <label for="title">Tiêu đề</label>
+  <label for="title">Title</label>
   <input id="title" name="title" type="text" required maxlength="120">
 
-  <label for="description">Mô tả</label>
+  <label for="description">Description</label>
   <textarea id="description" name="description"></textarea>
 
-  <!-- Ứng dụng có Spring Security cần gửi CSRF token theo cấu hình. -->
-  <button type="submit">Tạo công việc</button>
+  <!-- Apps with Spring Security must include a CSRF token per configuration. -->
+  <button type="submit">Create work item</button>
 </form>
 ```
 
-Ví dụ trên minh họa cấu trúc form; trong ứng dụng có Spring Security, token CSRF cần được thêm theo cơ chế tích hợp của template engine hoặc form tag. Không tắt CSRF chỉ để form hoạt động.
+This example illustrates form structure; in applications using Spring Security, a CSRF token must be included via the template engine's integration or form tags. Never disable CSRF just to make a form work.
 
-Request DTO giới hạn dữ liệu mà thao tác tạo mới nhận:
+A request DTO restricts the data accepted by the create operation:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 public record CreateWorkItemRequest(
-        @NotBlank(message = "Vui lòng nhập tiêu đề")
-        @Size(max = 120, message = "Tiêu đề không được vượt quá 120 ký tự")
+        @NotBlank(message = "Please enter a title")
+        @Size(max = 120, message = "Title must not exceed 120 characters")
         String title,
 
-        @Size(max = 4000, message = "Mô tả không được vượt quá 4000 ký tự")
+        @Size(max = 4000, message = "Description must not exceed 4000 characters")
         String description
 ) {}
 ```
 
-Controller xử lý hai nhánh: nếu validation thất bại thì render lại form; nếu thành công thì lưu và redirect. Đoạn mã sau dùng `RedirectView` để thể hiện rõ status `303`:
+The Controller handles two branches: if validation fails, re-render the form; if valid, save and redirect. The code below uses `RedirectView` to explicitly set status `303`:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -190,7 +190,7 @@ class WorkItemController {
             RedirectAttributes redirectAttributes) {
 
         if (errors.hasErrors()) {
-            // Giữ lại form và BindingResult để View hiển thị lỗi theo trường.
+            // Preserve the form and BindingResult so the View displays field errors.
             ModelAndView invalid = new ModelAndView("work-items/new");
             invalid.addAllObjects(errors.getModel());
             return invalid;
@@ -199,7 +199,7 @@ class WorkItemController {
         WorkItemId id = service.create(form, principal.getName());
 
         redirectAttributes.addFlashAttribute(
-                "notice", "Công việc đã được tạo thành công.");
+                "notice", "Work item created successfully.");
 
         RedirectView redirect = new RedirectView(
                 "/work-items/" + id.value(), true);
@@ -209,13 +209,13 @@ class WorkItemController {
 }
 ```
 
-Đây là ví dụ Spring MVC; các kiểu `WorkItemApplicationService` và `WorkItemId` thuộc mô hình ứng dụng minh họa. Trong dự án thực tế, khi validation lỗi cần nạp lại các lựa chọn cho form, ví dụ danh sách dự án hoặc loại công việc. Nếu thao tác bị từ chối bởi quy tắc nghiệp vụ, Controller cũng cần chuyển lỗi thành phản hồi phù hợp thay vì coi đó là thành công.
+This is a Spring MVC example; `WorkItemApplicationService` and `WorkItemId` belong to the illustrative application model. In real projects, when validation fails, you must reload form options such as project lists or work item types. If the operation is rejected by business rules, the Controller must also translate the error into an appropriate response instead of treating it as success.
 
-`RedirectAttributes.addFlashAttribute` đặt dữ liệu tạm thời vào flash scope để dùng ở request kế tiếp. `RedirectView.setStatusCode(HttpStatus.SEE_OTHER)` làm rõ status 303. Nếu dùng cú pháp `return "redirect:/work-items/" + id;`, hãy kiểm tra status thực tế do cấu hình/framework đang tạo; không nên mặc định rằng mọi redirect view đều trả 303.
+`RedirectAttributes.addFlashAttribute` places temporary data in flash scope for the next request. `RedirectView.setStatusCode(HttpStatus.SEE_OTHER)` explicitly sets status `303`. If using the shorthand `return "redirect:/work-items/" + id;`, check the actual status generated by your framework configuration; never assume every redirect view automatically returns `303`.
 
-## 6. GET đích và hiển thị kết quả
+## 6. Target GET and Displaying Results
 
-GET đích đọc lại dữ liệu và dựng ViewModel cho trang kết quả:
+The target `GET` reloads the data and constructs a ViewModel for the result page:
 
 ```java
 @GetMapping("/work-items/{id}")
@@ -232,250 +232,250 @@ String detail(
 }
 ```
 
-Flash attribute `notice` được Spring MVC chuyển vào model của request redirect đích nếu được thiết lập đúng. Template có thể hiển thị thông báo:
+The `notice` flash attribute is copied by Spring MVC into the model of the target redirect request when configured properly. The template can display the notice:
 
 ```html
 <div role="status" th:if="${notice}" th:text="${notice}"></div>
 
-<h1 th:text="${workItem.title}">Tiêu đề công việc</h1>
-<p th:text="${workItem.description}">Mô tả</p>
+<h1 th:text="${workItem.title}">Work Item Title</h1>
+<p th:text="${workItem.description}">Description</p>
 ```
 
-Đây là ví dụ dùng Thymeleaf. Dữ liệu hiển thị phải được escape theo ngữ cảnh; tránh render HTML thô từ nội dung người dùng nhập. GET đích vẫn phải kiểm tra quyền xem tài nguyên. Việc người dùng vừa tạo ra đối tượng không có nghĩa mọi request sau đó đều được phép truy cập nếu quyền hoặc trạng thái đã thay đổi.
+This example uses Thymeleaf. Displayed data must be contextually escaped; avoid rendering raw HTML from user-entered content. The target `GET` must still verify view permissions on the resource. The fact that a user just created an object does not mean all subsequent requests remain authorized if permissions or state later change.
 
-## 7. Flash attributes và thông báo một lần
+## 7. Flash Attributes and One-Time Notices
 
-Sau POST thành công, người dùng thường cần một thông báo như “Đã lưu thay đổi” hoặc “Công việc đã được tạo”. Nếu đặt thông báo trong query string, URL có thể bị chia sẻ, lưu trong lịch sử, ghi vào log hoặc gửi trong referrer. Nếu thông báo chứa dữ liệu nhạy cảm, điều đó có thể tạo rủi ro.
+After a successful `POST`, users often need a message such as "Changes saved" or "Work item created". Putting the message in the query string allows URLs to be shared, stored in history, logged, or sent in referrers. If the message contains sensitive data, that creates risk.
 
-**Flash attribute** là dữ liệu tạm thời được giữ qua một lần chuyển hướng để request kế tiếp đọc. Spring MVC cung cấp `RedirectAttributes.addFlashAttribute` cho mục đích này.
+A **flash attribute** is temporary data retained across one redirect for the subsequent request to read. Spring MVC provides `RedirectAttributes.addFlashAttribute` for this purpose.
 
-Ví dụ:
+Example:
 
 ```java
-redirectAttributes.addFlashAttribute("notice", "Đã lưu thay đổi.");
+redirectAttributes.addFlashAttribute("notice", "Changes saved.");
 redirectAttributes.addFlashAttribute("noticeType", "success");
 ```
 
-Ở GET đích, View hiển thị thông báo rồi dữ liệu flash được tiêu thụ theo cơ chế flash map. Đây là lựa chọn phù hợp cho thông báo ngắn sau thao tác.
+At the target `GET`, the View displays the notice and the flash data is consumed by the flash map mechanism. This is an appropriate choice for short post-action notices.
 
-### Flash attribute nên chứa gì?
+### What Should Flash Attributes Contain?
 
-- Thông báo ngắn, đã được máy chủ tạo và không chứa bí mật.
-- Mã loại thông báo hoặc thông tin giao diện tối thiểu.
-- Một tham chiếu không nhạy cảm nếu GET đích cần hiển thị thông tin đó.
+- Short, server-generated messages containing no secrets.
+- A notice type code or minimal UI metadata.
+- A non-sensitive reference if the target `GET` needs to display that information.
 
-Tránh đưa toàn bộ entity, dữ liệu lớn, mật khẩu, token, thông tin thanh toán hoặc nội dung nhạy cảm vào flash scope. GET đích nên truy vấn lại dữ liệu theo định danh và quyền truy cập.
+Avoid placing entire entities, large payloads, passwords, tokens, payment information, or sensitive content into flash scope. The target `GET` should re-query data based on identifier and access permissions.
 
-### Flash scope và nhiều tab
+### Flash Scope and Multiple Tabs
 
-Flash data thường gắn với session và request chuyển hướng. Khi người dùng mở nhiều tab hoặc thực hiện nhiều thao tác gần nhau, cần cân nhắc khả năng thông báo bị tiêu thụ bởi request không mong muốn hoặc các redirect cạnh tranh. Framework có cơ chế ghép flash map với URL/target request, nhưng ứng dụng vẫn nên giữ payload nhỏ, đặt đích rõ ràng và kiểm thử luồng nhiều tab nếu trải nghiệm yêu cầu.
+Flash data is typically tied to the session and the redirected request. When users open multiple tabs or trigger rapid operations concurrently, consider the possibility of notices being consumed by an unintended request or competing redirects. Frameworks have mechanisms to match flash maps to target URLs/requests, yet applications should keep payloads small, set explicit targets, and test multi-tab flows if the UX requires it.
 
-Nếu thông báo cần tồn tại lâu, xuất hiện ở nhiều thiết bị hoặc có giá trị kiểm toán, flash scope không phù hợp; hãy lưu một thông báo hoặc sự kiện nghiệp vụ theo cơ chế riêng.
+If a notification needs to persist long-term, appear across multiple devices, or carry audit value, flash scope is unsuitable; persist a notification or business event through a dedicated mechanism.
 
-## 8. PRG khi validation thất bại
+## 8. PRG When Validation Fails
 
-PRG thường áp dụng sau khi thao tác ghi thành công. Nếu dữ liệu đầu vào không hợp lệ, ứng dụng chưa thực hiện thay đổi. Cách xử lý phổ biến là trả lại form ngay trong response POST cùng lỗi validation và dữ liệu người dùng đã nhập hợp lệ.
+PRG usually applies after a write operation succeeds. If input data is invalid, the application has not made any changes yet. The standard approach is to return the form immediately in the `POST` response along with validation errors and the valid fields the user already entered.
 
 ```mermaid
 flowchart TD
-    A[POST form] --> B[Bind và validate]
-    B --> C{Có lỗi?}
-    C -- Có --> D[Render lại form + lỗi]
-    C -- Không --> E[Thực hiện use case và commit]
-    E --> F{Thành công?}
-    F -- Không --> G[Trả lỗi phù hợp]
-    F -- Có --> H[303 See Other]
-    H --> I[GET trang kết quả]
+    A[POST form] --> B[Bind and validate]
+    B --> C{Any errors?}
+    C -- Yes --> D[Re-render form + errors]
+    C -- No --> E[Execute use case and commit]
+    E --> F{Succeeded?}
+    F -- No --> G[Return appropriate error]
+    F -- Yes --> H[303 See Other]
+    H --> I[GET result page]
 ```
 
-Trả lại form trực tiếp giúp giữ `BindingResult`, dữ liệu nhập và lỗi theo từng trường mà không cần lưu chúng qua redirect. Nếu redirect sau validation lỗi, ứng dụng phải lưu lỗi và dữ liệu form ở flash/session hoặc một kho tạm có kiểm soát rồi khôi phục ở GET tiếp theo. Điều đó làm luồng phức tạp hơn và cần xử lý nhiều tab, hết hạn session và dữ liệu nhạy cảm.
+Returning the form directly preserves `BindingResult`, entered input, and field-level errors without storing them across a redirect. If you redirect after validation failure, the application must store errors and form data in flash/session or a controlled temporary store and restore them on the next `GET`. That complicates the flow and requires handling multiple tabs, session expiration, and sensitive fields.
 
-Một số ứng dụng vẫn chủ động redirect sau validation lỗi để giữ PRG cho mọi POST. Khi chọn cách này, hãy giới hạn thời gian lưu, chỉ giữ dữ liệu cần thiết, tránh giữ trường nhạy cảm và kiểm tra rằng thông báo lỗi được ghép với đúng form/đúng tab.
+Some applications intentionally redirect even on validation errors to maintain PRG for every `POST`. When choosing that approach, limit storage lifetime, retain only needed fields, avoid retaining sensitive fields, and verify that error notices match the right form/tab.
 
-Với API, không cần redirect để phục vụ một form HTML. API có thể trả `400 Bad Request` hoặc `422 Unprocessable Content` cùng cấu trúc lỗi theo hợp đồng để client hiển thị. PRG chủ yếu là mẫu điều hướng cho tương tác trình duyệt.
+For APIs, redirects are unnecessary to serve an HTML form. An API can return `400 Bad Request` or `422 Unprocessable Content` with a contracted error structure for the client to display. PRG is primarily a navigation pattern for browser interactions.
 
-## 9. PRG cho tạo mới, cập nhật và xóa
+## 9. PRG for Create, Update, and Delete
 
-| Thao tác | Request ghi | URL GET đích thường dùng | Nội dung sau redirect |
+| Operation | Write Request | Common Target GET URL | Content After Redirect |
 |---|---|---|---|
-| Tạo mới | `POST /items` | `/items/{id}` | Chi tiết đối tượng vừa tạo |
-| Cập nhật | `POST /items/{id}` hoặc endpoint cập nhật phù hợp | `/items/{id}` | Chi tiết mới nhất sau cập nhật |
-| Xóa | `POST /items/{id}/delete` hoặc `DELETE` qua client phù hợp | `/items` | Danh sách sau khi xóa |
-| Thay đổi trạng thái | `POST /items/{id}/publish` | `/items/{id}` | Chi tiết với trạng thái mới |
+| Create | `POST /items` | `/items/{id}` | Details of newly created object |
+| Update | `POST /items/{id}` or appropriate update endpoint | `/items/{id}` | Latest details after update |
+| Delete | `POST /items/{id}/delete` or `DELETE` via appropriate client | `/items` | List after deletion |
+| State transition | `POST /items/{id}/publish` | `/items/{id}` | Details with new state |
 
-URL đích có thể chứa query parameter không nhạy cảm để giữ bộ lọc, trang hiện tại hoặc tab, ví dụ `/items?status=open&page=2`. Query parameter chỉ điều khiển cách đọc/trình bày; GET đích vẫn cần kiểm tra đầu vào và quyền.
+The target URL can contain non-sensitive query parameters to preserve filters, current page, or active tab, such as `/items?status=open&page=2`. Query parameters only control reading/presentation; the target `GET` still needs to validate inputs and permissions.
 
-Không dùng flash message như bằng chứng duy nhất rằng thay đổi đã được lưu. Nếu GET đích có thể được mở trực tiếp hoặc refresh, trang phải tự đọc trạng thái thực tế từ hệ thống. Một query parameter như `?success=true` có thể bị người dùng tự thêm; không nên dùng nó để kết luận nghiệp vụ đã thành công.
+Never use a flash message as the sole proof that changes were saved. If the target `GET` can be opened directly or refreshed, the page must read actual state from the system. A query parameter like `?success=true` can be forged by the user; do not use it to conclude that business logic succeeded.
 
-## 10. PRG không thay thế idempotency và chống gửi trùng
+## 10. PRG Does Not Replace Idempotency and Duplicate Submission Protection
 
-PRG giảm khả năng trình duyệt gửi lại POST khi refresh trang kết quả. Nó không ngăn mọi trường hợp gửi lặp:
+PRG reduces the chance of the browser resubmitting a `POST` when refreshing the result page. It does not prevent every duplicate submission scenario:
 
-- Người dùng double-click nút gửi trước khi redirect được nhận.
-- JavaScript gửi hai request do listener được gắn nhiều lần.
-- Proxy, client hoặc ứng dụng di động retry sau timeout.
-- Máy chủ đã commit transaction nhưng response redirect bị mất trên đường truyền.
-- Người dùng mở lại form cũ ở tab khác và gửi lần nữa.
+- The user double-clicks the submit button before receiving the redirect.
+- JavaScript sends two requests because an event listener was attached multiple times.
+- A proxy, client, or mobile app retries after a timeout.
+- The server committed the transaction, but the redirect response was lost in transit.
+- The user opens an old form in another tab and submits it again.
 
-Trong các tình huống đó, máy chủ có thể nhận nhiều POST. Disable nút sau click cải thiện trải nghiệm nhưng không phải bảo vệ dữ liệu vì request có thể được gửi ngoài trình duyệt.
+In these scenarios, the server can receive multiple `POST`s. Disabling the button after click improves UX, but it is not data protection since requests can be sent outside the browser.
 
-### Idempotency key
+### Idempotency Key
 
-Với thao tác tạo có chi phí hoặc side effect quan trọng, client có thể gửi một khóa idempotency duy nhất cho một ý định thao tác. Máy chủ lưu khóa cùng kết quả xử lý trong transaction hoặc cơ chế lưu trữ có tính nhất quán. Khi nhận lại cùng khóa, máy chủ trả kết quả đã ghi nhận thay vì thực hiện tác động lần nữa.
+For creation operations with high cost or critical side effects, the client can send a unique idempotency key for a single operation intent. The server stores the key together with the processing outcome inside a transaction or consistent storage mechanism. When the same key arrives again, the server returns the recorded result instead of repeating the side effect.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Client as Trình duyệt
+    actor User as User
+    participant Client as Browser
     participant API as Controller/API
     participant Store as Idempotency Store
     participant Service as Application Service
 
-    User->>Client: Gửi thao tác với key K
+    User->>Client: Submit operation with key K
     Client->>API: POST + Idempotency-Key: K
-    API->>Store: Tìm K
-    alt K đã xử lý
-        Store-->>API: Kết quả đã lưu
-        API-->>Client: Trả lại kết quả cũ
-    else K chưa xử lý
-        API->>Service: Thực hiện thao tác
-        Service-->>API: Kết quả
-        API->>Store: Lưu K và kết quả trong cơ chế nhất quán
-        API-->>Client: Trả kết quả
+    API->>Store: Look up K
+    alt K already processed
+        Store-->>API: Stored result
+        API-->>Client: Return previous result
+    else K not yet processed
+        API->>Service: Execute operation
+        Service-->>API: Result
+        API->>Store: Save K and result consistently
+        API-->>Client: Return result
     end
 ```
 
-Thiết kế thực tế cần xác định phạm vi khóa (người dùng/endpoint/tài nguyên), thời gian lưu, cách xử lý hai request đồng thời cùng key, cách so sánh payload và cách trả kết quả khi request đầu vẫn đang xử lý. Không dùng một khóa cố định cho mọi lần gửi. Unique constraint hoặc quy tắc chống trùng ở miền có thể là lớp bảo vệ bổ sung.
+A real design must define key scope (user/endpoint/resource), retention duration, how to handle two concurrent requests with the same key, how to compare payloads, and how to respond if the first request is still in progress. Never use a fixed key across multiple submissions. Unique constraints or domain deduplication rules can act as an extra layer of protection.
 
-### Update idempotent và side effect
+### Idempotent Updates and Side Effects
 
-Một thao tác đặt trạng thái thành `PUBLISHED` có thể idempotent nếu gọi lại không tạo tác động mới. Nhưng nếu mỗi lần gọi đều gửi email, tạo bản ghi audit hoặc phát thanh toán, các side effect có thể lặp. Hãy phân biệt thay đổi trạng thái với sự kiện phát sinh và dùng transaction/outbox hoặc idempotent consumer khi cần.
+An operation setting status to `PUBLISHED` may be idempotent if calling it again creates no new impact. However, if each call sends an email, writes an audit log, or triggers a payment, side effects can repeat. Distinguish state changes from emitted events and use transactions/outbox or idempotent consumers when needed.
 
-## 11. Bảo mật trong luồng PRG
+## 11. Security in the PRG Flow
 
-Redirect không làm mất yêu cầu bảo mật của request ghi.
+Redirecting does not eliminate security requirements on the write request.
 
 ### CSRF
 
-Với ứng dụng xác thực bằng cookie/session, POST thay đổi dữ liệu cần CSRF token hoặc cơ chế bảo vệ tương đương. Kiểm tra CSRF xảy ra ở request POST; redirect sau đó không thay thế kiểm tra này. Không dùng GET để thực hiện thao tác ghi nhằm né CSRF.
+For applications authenticating with cookies/sessions, state-modifying `POST`s require a CSRF token or equivalent protection. CSRF verification occurs on the `POST` request; redirecting afterward does not replace this check. Never use `GET` to perform write operations in order to bypass CSRF.
 
 ### Authorization
 
-Controller hoặc application service phải kiểm tra người dùng được phép thực hiện thao tác trên đúng tài nguyên. Không suy ra quyền từ việc nút được hiển thị, URL redirect có tồn tại hoặc người dùng đã đăng nhập.
+The Controller or application service must check that the user is permitted to perform the operation on the exact resource. Never infer permission from the presence of a UI button, existence of a redirect URL, or mere login status.
 
-### Open redirect
+### Open Redirect
 
-Không lấy URL đích chuyển hướng tùy ý từ tham số do người dùng kiểm soát, ví dụ `?returnUrl=https://attacker.example`. Nếu cần quay về trang trước, hãy kiểm tra URL thuộc host/path được phép hoặc dùng một mã đích nội bộ đã biết. Open redirect có thể bị lợi dụng để tạo liên kết lừa đảo đáng tin cậy.
+Never take an arbitrary redirect destination URL from a user-controlled parameter, such as `?returnUrl=https://attacker.example`. If returning to a previous page, validate that the URL belongs to an allowed host/path or use a known internal destination code. Open redirects can be abused to craft credible phishing links.
 
-### Dữ liệu trên URL
+### Data in URLs
 
-Không đưa mật khẩu, token, dữ liệu cá nhân hoặc nội dung biểu mẫu vào query string của URL đích. URL có thể xuất hiện trong browser history, server log, analytics hoặc referrer. Chỉ truyền định danh và trạng thái điều hướng tối thiểu, sau đó GET đọc dữ liệu theo quyền.
+Never place passwords, tokens, personal data, or form content into the query string of a target URL. URLs can appear in browser history, server logs, analytics, or referrers. Pass only identifiers and minimal navigation state, then let `GET` load data subject to permissions.
 
-### XSS và thông báo
+### XSS and Notices
 
-Thông báo flash cần được escape khi render. Nếu nội dung thông báo được tạo từ dữ liệu người dùng, không render HTML thô. Ưu tiên message code hoặc câu thông báo do máy chủ kiểm soát.
+Flash notices must be escaped when rendered. If a notice is constructed from user input, never render raw HTML. Prefer message codes or server-controlled message text.
 
-## 12. Lịch sử trình duyệt và trải nghiệm người dùng
+## 12. Browser History and User Experience
 
-Sau PRG, lịch sử trình duyệt thường có một mục cho trang form và một mục cho URL GET kết quả. Refresh ở trang kết quả sẽ tải lại GET. Khi người dùng nhấn Back, trình duyệt có thể quay về form trước đó; tùy cache và chính sách trình duyệt, form có thể hiển thị dữ liệu đã nhập trước đây hoặc yêu cầu tải lại.
+After PRG, browser history typically contains one entry for the form page and one entry for the target `GET` URL. Refreshing on the result page reloads the `GET`. When the user presses Back, the browser may return to the earlier form; depending on cache and browser policies, the form may show previously entered values or request a reload.
 
-Vì vậy, PRG không tự xóa dữ liệu form khỏi lịch sử và không ngăn người dùng mở lại form cũ. Nếu form tạo có nguy cơ gửi lại một ý định đã hoàn tất, backend vẫn cần chống trùng. Có thể hiển thị trạng thái rõ ràng khi người dùng quay lại, hoặc kiểm tra token/phiên bản form nếu quy trình nghiệp vụ yêu cầu.
+Thus, PRG does not remove form data from history or prevent users from reopening an old form. If a creation form risks resubmitting an already-completed intent, the backend still needs deduplication. You can clearly display current status when the user navigates back, or validate a form token/version if the business workflow requires it.
 
-Đối với trang kết quả, hãy đảm bảo:
+For the result page, ensure:
 
-- Tiêu đề và nội dung phản ánh dữ liệu mới nhất đã lưu.
-- Thông báo thành công ngắn gọn và không che khuất thông tin chính.
-- Refresh không tạo side effect.
-- Nếu đối tượng đã bị xóa hoặc quyền truy cập thay đổi, GET trả kết quả phù hợp như 404/403.
-- Điều hướng tiếp theo vẫn rõ ràng, ví dụ quay về danh sách hoặc tiếp tục chỉnh sửa.
+- Title and content reflect the latest persisted data.
+- Success notices are concise and do not obscure primary information.
+- Refreshing causes no side effects.
+- If the object was deleted or permissions changed, `GET` returns an appropriate result such as `404`/`403`.
+- Next navigation steps remain clear, such as returning to the list or continuing to edit.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-### Render trực tiếp trang thành công sau POST
+### Rendering a Success Page Directly After POST
 
-Refresh có thể gửi lại POST và lặp thao tác. Sau khi commit thành công, hãy chuyển hướng đến một GET đọc kết quả.
+Refreshing can resubmit the `POST` and repeat the operation. After committing successfully, redirect to a `GET` that reads the result.
 
-### Dùng 307 hoặc 308 với mục tiêu PRG
+### Using 307 or 308 for PRG
 
-Hai mã này giữ nguyên phương thức và body. Dùng 303 khi muốn request tiếp theo là GET.
+These two codes preserve the method and body. Use `303` when you want the next request to be `GET`.
 
-### Cho rằng PRG bảo đảm đúng một lần
+### Assuming PRG Guarantees Exactly-Once Execution
 
-Request vẫn có thể được gửi lặp trước redirect hoặc do retry/mất response. Dùng idempotency key, unique constraint hoặc quy tắc chống trùng phù hợp với nghiệp vụ.
+Duplicate requests can still happen before the redirect or due to retries/lost responses. Use idempotency keys, unique constraints, or domain deduplication rules where needed.
 
-### Redirect sau validation lỗi nhưng không lưu lỗi
+### Redirecting After Validation Failure Without Preserving Errors
 
-Người dùng đến trang form mới mà mất dữ liệu và thông báo. Hãy render lại form trực tiếp hoặc thiết kế cơ chế lưu flash/error state an toàn.
+Users land on a fresh form page having lost their input and error messages. Re-render the form directly or design safe flash/error state persistence.
 
-### Đưa toàn bộ entity vào flash scope
+### Putting Whole Entities in Flash Scope
 
-Flash/session có thể phình to, chứa dữ liệu nhạy cảm hoặc trở nên lỗi thời. Chỉ lưu thông báo và dữ liệu tối thiểu; GET đích truy vấn lại tài nguyên.
+Flash/session can bloat, retain sensitive data, or become stale. Store only notices and minimal data; have the target `GET` re-query the resource.
 
-### Redirect đến URL do người dùng nhập mà không kiểm tra
+### Redirecting to Unvalidated User-Supplied URLs
 
-Điều này tạo nguy cơ open redirect. Chỉ chấp nhận đích nội bộ hoặc danh sách đích cho phép.
+This creates open redirect risk. Only allow internal destinations or an allowlist of trusted URLs.
 
-### GET đích thực hiện thay đổi nghiệp vụ
+### Target GET Performing Business Mutations
 
-Refresh hoặc crawler có thể lặp side effect. GET chỉ nên đọc và trình bày.
+Refreshes or crawlers can repeat side effects. `GET` should only read and present data.
 
-### Thông báo thành công trước khi transaction commit
+### Announcing Success Before Transaction Commit
 
-Giao diện có thể nói thành công dù transaction rollback. Chỉ tạo redirect/thông báo thành công sau khi use case hoàn tất theo ranh giới transaction.
+The UI may report success even though the transaction rolled back. Issue redirects/success notices only after the use case completes within its transaction boundary.
 
-## 14. Kiểm thử PRG trong MVC
+## 14. Testing PRG in MVC
 
-Kiểm thử nên xác minh cả status, header `Location`, dữ liệu lưu và hành vi GET đích. Chỉ kiểm tra Controller trả về chuỗi `redirect:` là chưa đủ.
+Tests should verify status codes, `Location` headers, persisted data, and target `GET` behavior. Checking only that the Controller returns a `redirect:` string is insufficient.
 
-| Cấp kiểm thử | Nội dung cần xác minh |
+| Test Level | What to Verify |
 |---|---|
-| Controller test | POST hợp lệ trả redirect với status mong đợi và URL đích đúng |
-| Flash attribute test | Thông báo được chuyển sang request GET tiếp theo và không tồn tại mãi |
-| Validation test | POST sai dữ liệu render form cùng lỗi, không tạo bản ghi |
-| Service test | Quy tắc nghiệp vụ, quyền và transaction được áp dụng trước redirect |
-| Integration test | Sau POST thành công, GET đích đọc được dữ liệu đã commit |
-| Security test | CSRF và authorization được kiểm tra; URL redirect không thể bị điều khiển ra host ngoài |
-| Duplicate submission test | Gửi hai POST cùng ý định không tạo side effect trùng khi nghiệp vụ yêu cầu idempotency |
-| Browser test | Refresh trang kết quả chỉ lặp GET, không gửi lại POST |
+| Controller test | Valid POST returns redirect with expected status and target URL |
+| Flash attribute test | Notice propagates to the next GET request and does not persist indefinitely |
+| Validation test | Invalid POST renders form with errors and creates no record |
+| Service test | Business rules, permissions, and transactions apply before redirect |
+| Integration test | After successful POST, target GET reads committed data |
+| Security test | CSRF and authorization are checked; redirect URL cannot point to external hosts |
+| Duplicate submission test | Sending two POSTs with the same intent causes no duplicate side effect when idempotency is required |
+| Browser test | Refreshing the result page only repeats GET and does not resend POST |
 
-Ví dụ kiểm thử với Spring MockMvc và Spring Security Test:
+Example test with Spring `MockMvc` and Spring Security Test:
 
 ```java
 mockMvc.perform(post("/work-items")
         .with(csrf())
-        .param("title", "Chuẩn bị tài liệu")
-        .param("description", "Hoàn thiện bản nháp"))
+        .param("title", "Prepare documentation")
+        .param("description", "Finalize draft"))
     .andExpect(status().isSeeOther())
     .andExpect(header().string("Location", "/work-items/42"))
     .andExpect(flash().attribute(
-            "notice", "Công việc đã được tạo thành công."));
+            "notice", "Work item created successfully."));
 
 mockMvc.perform(get("/work-items/42"))
     .andExpect(status().isOk())
     .andExpect(model().attributeExists("workItem"));
 ```
 
-Ví dụ giả định service trả về định danh `42`, endpoint và cấu hình redirect đã được thiết lập để trả 303. Trong dự án thực tế, cần điều chỉnh URI theo context path, kiểm tra nội dung View và xác minh dữ liệu thực sự đã commit trong integration test.
+This example assumes the service returns ID `42` and the endpoint and redirect configuration are set to return `303`. In real projects, adjust URIs for context paths, inspect View content, and verify persisted data is committed in integration tests.
 
-## 15. Quy trình áp dụng Post/Redirect/Get
+## 15. Process for Applying Post/Redirect/Get
 
-Khi thiết kế một thao tác ghi trong ứng dụng MVC, hãy xác định:
+When designing a write operation in an MVC application, determine:
 
-1. **Request ghi:** thao tác dùng POST, PUT/PATCH hay một command endpoint? Dữ liệu nào được phép gửi?
-2. **Điều kiện thành công:** validation, authorization và quy tắc nghiệp vụ đã được kiểm tra ở phía máy chủ chưa?
-3. **Thời điểm redirect:** transaction đã commit thành công chưa? Có side effect nào cần xử lý sau commit không?
-4. **Mã trạng thái:** dùng 303 để chuyển từ POST sang GET; không dùng 307/308 nếu mục tiêu là PRG.
-5. **URL đích:** trang chi tiết, danh sách hay trang kết quả nào phù hợp với nghiệp vụ và quyền truy cập?
-6. **Thông báo:** có cần flash attribute một lần không? Payload có nhỏ, không nhạy cảm và gắn đúng redirect không?
-7. **Validation thất bại:** render lại form hay redirect với error state? Dữ liệu nhập có được giữ an toàn không?
-8. **Gửi lặp:** double-click, retry và mất response có thể tạo tác động trùng không? Có cần idempotency key hoặc unique constraint không?
-9. **Bảo mật:** CSRF, authorization, open redirect, XSS và dữ liệu trên URL đã được xử lý chưa?
-10. **Kiểm thử:** xác minh status, Location, flash, GET đích, refresh, Back và duplicate submission.
+1. **Write request:** does the operation use `POST`, `PUT`/`PATCH`, or a command endpoint? Which fields are permitted?
+2. **Success conditions:** are validation, authorization, and business rules checked on the server?
+3. **Redirect timing:** has the transaction committed successfully? Are there side effects to handle after commit?
+4. **Status code:** use `303` to transition from `POST` to `GET`; do not use `307`/`308` if the goal is PRG.
+5. **Target URL:** which detail, list, or result page fits the business outcome and access permissions?
+6. **Notices:** is a one-time flash attribute needed? Is the payload small, non-sensitive, and tied to the right redirect?
+7. **Validation failure:** re-render the form or redirect with error state? Is entered data preserved safely?
+8. **Duplicate submissions:** can double-clicks, retries, and lost responses cause duplicate effects? Are idempotency keys or unique constraints needed?
+9. **Security:** are CSRF, authorization, open redirects, XSS, and URL data addressed?
+10. **Testing:** verify status, `Location`, flash attributes, target `GET`, refresh, Back, and duplicate submissions.
 
-## Kết luận
+## Conclusion
 
-Post/Redirect/Get tách request thay đổi trạng thái khỏi request hiển thị kết quả: trình duyệt gửi POST, máy chủ xử lý và trả `303 See Other`, rồi trình duyệt gửi GET đến URL đích. Nhờ vậy, refresh trang kết quả sẽ tải lại GET thay vì gửi lại POST vừa tạo ra response. GET đích đọc dữ liệu đã lưu và dựng ViewModel cho View.
+Post/Redirect/Get separates state-changing requests from result-display requests: the browser sends `POST`, the server processes it and returns `303 See Other`, and the browser sends `GET` to the target URL. As a result, refreshing the result page reloads the `GET` instead of resending the `POST` that produced it. The target `GET` reads persisted data and builds a ViewModel for the View.
 
-Trong MVC, Controller điều phối redirect và request GET, application service cùng Model bảo vệ quy tắc và thay đổi nghiệp vụ, Repository lưu/đọc dữ liệu, còn View trình bày kết quả. Flash attributes hỗ trợ thông báo ngắn qua redirect. PRG cải thiện điều hướng và giảm gửi lại POST khi refresh, nhưng không thay thế idempotency, transaction, CSRF hoặc authorization. Thiết kế đầy đủ cần xử lý cả validation lỗi, request gửi lặp, dữ liệu đồng thời và lịch sử trình duyệt.
+In MVC, the Controller coordinates the redirect and `GET` request, the application service and Model protect business rules and mutations, the Repository persists/reads data, and the View presents the outcome. Flash attributes support short notices across redirects. PRG improves navigation and reduces `POST` resubmissions on refresh, though it does not replace idempotency, transactions, CSRF, or authorization. A complete design must address validation failures, duplicate requests, concurrent data updates, and browser history.

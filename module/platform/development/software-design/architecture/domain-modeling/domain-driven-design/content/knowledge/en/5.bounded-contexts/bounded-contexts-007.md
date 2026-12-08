@@ -1,113 +1,113 @@
-# Quản lý một khái niệm nghiệp vụ có nhiều mô hình biểu diễn
+# Managing a Business Concept with Multiple Model Representations
 
-Trong một doanh nghiệp, cùng một người hoặc một sự vật có thể được nhiều bộ phận nhìn nhận theo những mục đích khác nhau. Bộ phận bán hàng quan tâm người mua, lịch sử giao dịch và chương trình thành viên. Kế toán quan tâm chủ thể chịu trách nhiệm thanh toán, hóa đơn và công nợ. Vận chuyển quan tâm người nhận, số điện thoại và địa chỉ giao hàng. Tất cả có thể đang nói về một khách hàng ngoài đời thực, nhưng mỗi bộ phận cần một mô hình khác nhau để thực hiện công việc của mình.
+In an enterprise, the same person or thing can be viewed by multiple departments for different purposes. Sales cares about the buyer, transaction history, and loyalty membership. Accounting cares about the party responsible for payment, invoices, and receivables. Shipping cares about the recipient, phone number, and delivery address. Everyone may be talking about the same real-world customer, yet each department needs a different model to do its job.
 
-Domain-Driven Design (DDD) giải quyết tình huống này bằng cách xác định **bounded context (ngữ cảnh giới hạn)**: ranh giới mà trong đó một mô hình và ngôn ngữ có ý nghĩa nhất quán. Mỗi bounded context có thể biểu diễn cùng một khái niệm đời thực theo cách phù hợp với trách nhiệm, quy tắc và vòng đời của nó. Khi các ngữ cảnh trao đổi, chúng cần hợp đồng và cơ chế chuyển đổi rõ ràng để giữ đúng ý nghĩa.
+Domain-Driven Design (DDD) addresses this situation by defining **bounded contexts**: boundaries within which a model and language have consistent meaning. Each bounded context can represent the same real-world concept in a way suited to its responsibilities, rules, and lifecycle. When contexts communicate, they need explicit contracts and translation mechanisms to preserve meaning.
 
-Điều này không có nghĩa mỗi nhóm được tùy ý tạo dữ liệu trùng lặp. Mỗi mô hình cần có chủ sở hữu, nguồn dữ liệu có thẩm quyền cho từng loại thông tin và cách đồng bộ được xác định. Mục tiêu là bảo vệ ngữ nghĩa của từng miền, đồng thời quản lý mối liên hệ giữa các mô hình.
+This does not mean every team can arbitrarily duplicate data. Each model needs an owner, an authoritative data source for each kind of information, and defined synchronization mechanisms. The goal is to protect the semantics of each domain while managing the connections across models.
 
-## Sau bài học này
+## After This Lesson
 
-Bạn có thể:
+You will be able to:
 
-- Giải thích vì sao một khái niệm ngoài đời thực có thể có nhiều mô hình hợp lệ trong các bounded context khác nhau.
-- Phân biệt khái niệm đời thực, mô hình miền và hợp đồng tích hợp.
-- Xác định chủ sở hữu mô hình và nguồn dữ liệu có thẩm quyền cho từng loại thông tin.
-- Thiết kế cách ánh xạ định danh, thuộc tính và sự kiện giữa các ngữ cảnh.
-- Lựa chọn cách tích hợp phù hợp như Anti-Corruption Layer, Published Language hoặc Shared Kernel.
-- Nhận diện các rủi ro của mô hình dùng chung toàn cục, cơ sở dữ liệu dùng chung và đồng bộ dữ liệu thiếu quy tắc.
+- Explain why a real-world concept can have multiple valid models across different bounded contexts.
+- Distinguish real-world concepts, domain models, and integration contracts.
+- Identify the model owner and authoritative data source for each type of information.
+- Design identifier, attribute, and event mappings across contexts.
+- Choose appropriate integration patterns such as Anti-Corruption Layer, Published Language, or Shared Kernel.
+- Recognize risks of global shared models, shared databases, and undisciplined data synchronization.
 
-## 1. Một khái niệm đời thực không bắt buộc chỉ có một mô hình
+## 1. A Real-World Concept Does Not Require Just One Model
 
-Hãy xét khái niệm “khách hàng”. Trong hội thoại hằng ngày, mọi người có thể dùng từ này như thể nó chỉ một đối tượng duy nhất. Nhưng khi đưa vào phần mềm, câu hỏi cần đặt ra là: khách hàng trong công việc cụ thể này là ai, có trách nhiệm gì và được quản lý theo quy tắc nào?
+Consider the concept of "customer". In everyday conversation, people may use this word as if it refers to a single object. When bringing it into software, however, the question to ask is: who is the customer in this specific piece of work, what responsibilities do they have, and under what rules are they managed?
 
-Ví dụ, một người mua hàng có thể đặt hàng cho công ty. Khi đó:
+For example, a buyer may place an order on behalf of a company. In that case:
 
-- Bán hàng cần biết người đặt hàng, tài khoản đăng nhập, hạng thành viên và lịch sử mua.
-- Kế toán cần biết pháp nhân chịu trách nhiệm trả tiền, thông tin xuất hóa đơn, mã số thuế và hạn mức công nợ.
-- Vận chuyển cần biết người nhận một kiện hàng cụ thể, số điện thoại liên hệ và địa chỉ giao tại thời điểm giao.
+- Sales needs to know who is placing the order, login account, membership tier, and purchase history.
+- Accounting needs to know the legal entity responsible for paying, invoicing details, tax ID, and credit limit.
+- Shipping needs to know the recipient of a specific parcel, contact phone number, and delivery address at delivery time.
 
-Một bản ghi `Customer` khổng lồ có thể chứa tất cả trường trên, nhưng không tự giải quyết được khác biệt về ý nghĩa. Nó còn khiến thay đổi trong một bộ phận ảnh hưởng đến các bộ phận khác. DDD cho phép mỗi bounded context xây dựng mô hình riêng:
+One giant `Customer` record could hold all the fields above, yet it does not resolve differences in meaning. It also causes changes in one department to ripple into others. DDD lets each bounded context build its own model:
 
-| Bounded context | Mô hình có thể dùng | Câu hỏi nghiệp vụ chính |
+| Bounded context | Models That May Be Used | Core Business Question |
 | --- | --- | --- |
-| Bán hàng | `Customer`, `BuyerProfile`, `Membership` | Ai đang mua hàng và quyền lợi mua hàng của họ là gì? |
-| Kế toán | `BillingAccount`, `LegalEntity`, `Debtor` | Ai chịu trách nhiệm thanh toán và xuất hóa đơn cho ai? |
-| Vận chuyển | `Recipient`, `DeliveryAddress`, `DeliveryContact` | Ai nhận kiện hàng này, ở đâu và liên hệ bằng cách nào? |
-| Chăm sóc khách hàng | `SupportContact`, `CustomerCase` | Ai đang yêu cầu hỗ trợ và vấn đề cần được xử lý là gì? |
+| Sales | `Customer`, `BuyerProfile`, `Membership` | Who is buying and what are their purchasing benefits? |
+| Accounting | `BillingAccount`, `LegalEntity`, `Debtor` | Who is liable for payment and who should be invoiced? |
+| Shipping | `Recipient`, `DeliveryAddress`, `DeliveryContact` | Who receives this parcel, where, and how to contact them? |
+| Customer Support | `SupportContact`, `CustomerCase` | Who is requesting support and what issue needs resolution? |
 
-Các mô hình này có thể liên hệ đến cùng một cá nhân hoặc tổ chức. Tuy nhiên, chúng không nhất thiết có cùng thuộc tính, định danh, vòng đời hay quy tắc. Một người mua có thể chọn địa chỉ nhận hàng khác địa chỉ đăng ký hóa đơn; người đặt hàng có thể không phải pháp nhân thanh toán; người nhận có thể thay đổi theo từng lần giao.
+These models may relate to the same individual or organization. However, they do not necessarily share the same attributes, identifiers, lifecycles, or rules. A buyer may choose a delivery address different from the invoice registration address; the person ordering may not be the paying legal entity; the recipient may change from shipment to shipment.
 
-### Phân biệt sự vật, mô hình và cách trao đổi
+### Distinguishing Thing, Model, and Exchange Mechanism
 
-Ba thứ sau thường bị nhầm lẫn:
+The following three things are often confused:
 
-- **Khái niệm ngoài đời thực:** người, tổ chức, sản phẩm, đơn hàng hoặc sự kiện mà doanh nghiệp quan sát và xử lý.
-- **Mô hình miền:** cách một bounded context biểu diễn những khía cạnh cần thiết của khái niệm đó để thực hiện quy tắc nghiệp vụ.
-- **Hợp đồng tích hợp:** cấu trúc và ý nghĩa dữ liệu được công bố để một ngữ cảnh khác có thể trao đổi với ngữ cảnh hiện tại.
+- **Real-world concept:** the person, organization, product, order, or event observed and handled by the business.
+- **Domain model:** how a bounded context represents the necessary aspects of that concept to execute business rules.
+- **Integration contract:** the published data structure and meaning allowing another context to communicate with the current context.
 
-Ví dụ, một cá nhân có thể có tên pháp lý ngoài đời. Bán hàng có thể lưu tên hiển thị và tùy chọn liên hệ trong `CustomerProfile`; Kế toán lưu tên trên hóa đơn trong `LegalEntity`; Vận chuyển lưu tên người nhận trên từng `Shipment`. Hợp đồng gửi thông tin từ Bán hàng sang Kế toán cần nói rõ trường nào là tên pháp lý, trường nào là tên hiển thị. Không thể chỉ gửi một trường `name` rồi mong bên nhận tự suy ra ý nghĩa.
+For example, an individual may have a real-world legal name. Sales may store a display name and contact preferences in `CustomerProfile`; Accounting stores the invoice name in `LegalEntity`; Shipping stores the recipient name on each `Shipment`. The contract sending data from Sales to Accounting must specify which field is legal name and which is display name. You cannot simply send a `name` field and hope the receiver guesses its meaning.
 
-## 2. Bounded context bảo vệ ý nghĩa của mô hình
+## 2. Bounded Contexts Protect Model Meaning
 
-**Bounded context** là ranh giới mà trong đó một mô hình miền và ngôn ngữ chung được định nghĩa nhất quán. Bên trong ranh giới, thuật ngữ cần có ý nghĩa đủ rõ để chuyên gia nghiệp vụ, lập trình viên và kiểm thử cùng hiểu.
+A **bounded context** is the boundary within which a domain model and ubiquitous language are defined consistently. Inside the boundary, terms need clear enough meaning for domain experts, developers, and testers to share the same understanding.
 
-Nếu Bán hàng dùng `Customer` để chỉ người mua, mọi hành vi trong ngữ cảnh đó cần tuân theo cách hiểu này. Kế toán có thể dùng `BillingAccount` để chỉ tài khoản chịu trách nhiệm thanh toán. Hai mô hình có thể liên hệ qua một định danh hoặc hợp đồng, nhưng không cần hợp nhất thành một lớp dùng chung.
+If Sales uses `Customer` to refer to the buyer, all behavior in that context must follow this understanding. Accounting can use `BillingAccount` to refer to the account responsible for payment. Both models can link via an identifier or contract without being merged into a single shared class.
 
-Ranh giới bounded context không đồng nghĩa với:
+Bounded context boundaries are not synonymous with:
 
-- Một bảng cơ sở dữ liệu.
-- Một schema hoặc một package Java.
-- Một nhóm màn hình trên giao diện.
-- Một microservice bắt buộc có tiến trình và máy chủ riêng.
+- A database table.
+- A schema or a Java package.
+- A group of UI screens.
+- A microservice required to have its own process and server.
 
-Một bounded context có thể được triển khai thành module trong modular monolith hoặc thành một dịch vụ độc lập. Điều cốt lõi là quyền sở hữu mô hình và sự nhất quán của ngôn ngữ. Cách triển khai cần được lựa chọn dựa trên nhu cầu thực tế.
+A bounded context can be deployed as a module in a modular monolith or as an independent service. The core requirement is model ownership and language consistency. Deployment approach should be chosen based on practical needs.
 
-### Ngôn ngữ chung có phạm vi
+### Scoped Ubiquitous Language
 
-Trong DDD, Ubiquitous Language được phát triển bên trong bounded context. Một thuật ngữ có thể mang nghĩa khác ở context khác; điều đó không nhất thiết là lỗi. Lỗi xuất hiện khi đội không biết thuật ngữ đang được dùng theo nghĩa nào hoặc khi hợp đồng trao đổi không làm rõ sự khác biệt.
+In DDD, Ubiquitous Language is developed inside a bounded context. A term can mean something different in another context; that is not necessarily an error. Errors arise when teams do not know which meaning a term carries or when exchange contracts fail to make differences explicit.
 
-Ví dụ, “khách hàng hoạt động” ở Bán hàng có thể là người đã mua trong 12 tháng gần nhất. Ở Kế toán, “tài khoản hoạt động” có thể là tài khoản chưa bị khóa và vẫn có thể phát sinh giao dịch. Hai định nghĩa phục vụ hai quy tắc khác nhau. Nếu ép dùng một cờ `active` chung, các bên dễ hiểu sai trạng thái của nhau.
+For example, "active customer" in Sales might mean someone who bought within the past 12 months. In Accounting, "active account" might mean an account that is not suspended and can still incur transactions. The two definitions serve different rules. Forcing a single shared `active` flag causes sides to misread each other's state.
 
-### Một bounded context có thể chứa nhiều mô hình liên quan
+### One Bounded Context Can Contain Multiple Related Models
 
-Việc có nhiều mô hình không chỉ xảy ra giữa các bộ phận. Trong cùng một bounded context, một khái niệm có thể được biểu diễn bằng mô hình ghi (write model), mô hình đọc (read model) hoặc cấu trúc phục vụ một use case cụ thể. Tuy nhiên, cần phân biệt điều đó với ranh giới bounded context: các read model khác nhau không tự động tạo thành những bounded context mới. Ranh giới context gắn với ngôn ngữ, trách nhiệm và mô hình nghiệp vụ nhất quán.
+Having multiple models does not only happen across departments. Within the same bounded context, a concept may be represented by a write model, a read model, or a structure serving a specific use case. However, distinguish that from bounded context boundaries: different read models do not automatically create new bounded contexts. Context boundaries are tied to consistent language, responsibilities, and domain models.
 
-## 3. Xác định chủ sở hữu và nguồn dữ liệu có thẩm quyền
+## 3. Identifying Owners and Authoritative Data Sources
 
-Khi nhiều mô hình biểu diễn những khía cạnh liên quan của cùng một khái niệm, câu hỏi quan trọng là: ai có quyền quyết định thông tin nào là đúng?
+When multiple models represent related facets of the same concept, a critical question is: who has the authority to decide which information is true?
 
-Không nhất thiết một hệ thống sở hữu mọi dữ liệu về một khách hàng. Quyền sở hữu nên được xác định theo từng loại thông tin hoặc quyết định nghiệp vụ:
+One system does not have to own all data about a customer. Ownership should be assigned per type of information or business decision:
 
-| Thông tin | Nơi có thể sở hữu | Lý do |
+| Information | Possible Owner | Reason |
 | --- | --- | --- |
-| Hạng thành viên và điểm thưởng | Bán hàng hoặc Loyalty | Được xác định bởi chính sách khách hàng thân thiết. |
-| Thông tin pháp lý trên hóa đơn | Kế toán | Phải tuân theo quy tắc hóa đơn và nghĩa vụ thanh toán. |
-| Địa chỉ nhận của một lần giao | Vận chuyển hoặc đơn giao hàng | Có thể khác địa chỉ hồ sơ và cần được giữ theo từng lần giao. |
-| Thông tin đăng nhập | Identity / Access | Phục vụ xác thực và quản lý quyền truy cập. |
-| Lịch sử yêu cầu hỗ trợ | Chăm sóc khách hàng | Phục vụ quy trình tiếp nhận và giải quyết vấn đề. |
+| Membership tier and reward points | Sales or Loyalty | Determined by customer loyalty policies. |
+| Legal details on invoices | Accounting | Must comply with invoicing rules and payment obligations. |
+| Delivery address for a specific shipment | Shipping or delivery order | May differ from profile address and must be preserved per shipment. |
+| Login credentials | Identity / Access | Serves authentication and access control. |
+| Support ticket history | Customer Support | Serves intake and issue resolution workflows. |
 
-Đây là ví dụ về cách phân chia; chủ sở hữu thực tế phụ thuộc tổ chức và quy trình. Một bounded context có thể tham chiếu thông tin từ context khác, nhưng cần biết nguồn nào có thẩm quyền để thay đổi thông tin đó.
+These are example divisions; actual owners depend on the organization and workflows. A bounded context can reference data from another context, provided it knows which source has authority to change that data.
 
-### Nguồn dữ liệu có thẩm quyền không phải bản sao duy nhất
+### Authoritative Data Source Does Not Mean Only One Copy
 
-Một context có thể giữ bản sao hoặc projection của dữ liệu do context khác sở hữu để phục vụ truy vấn nhanh hoặc hoạt động độc lập. Bản sao đó có thể chậm cập nhật và cần ghi rõ nguồn, thời điểm cập nhật, cũng như cách xử lý khi nhận sự kiện mới.
+A context can store a copy or projection of data owned by another context to support fast queries or independent operation. That copy may lag behind updates and must record its source, update timestamp, and how incoming events are processed.
 
-Ví dụ, Bán hàng có thể giữ bản chiếu tên pháp lý và trạng thái tài khoản thanh toán để hiển thị cho nhân viên. Kế toán vẫn là nơi có thẩm quyền thay đổi thông tin pháp lý. Nếu nhân viên Bán hàng cần sửa tên trên hóa đơn, ứng dụng phải gửi yêu cầu đến quy trình của Kế toán thay vì âm thầm cập nhật bản sao cục bộ.
+For example, Sales can store a projection of legal name and payment account status to show staff. Accounting remains the authority to alter legal details. If Sales staff need to update the invoice name, the application must send a request to Accounting's workflow instead of silently updating the local copy.
 
-### Tránh mô hình khách hàng toàn cục
+### Avoiding a Global Customer Model
 
-Một `GlobalCustomer` dùng chung cho mọi module thường bắt đầu với ý định tránh trùng lặp. Theo thời gian, nó có thể chứa hàng chục trường và trạng thái chỉ một vài nhóm hiểu. Mỗi nhóm phải chờ các nhóm khác thống nhất trước khi thay đổi, trong khi một trường có thể mang ý nghĩa khác nhau ở từng nơi.
+A `GlobalCustomer` shared by every module often starts with the intent to avoid duplication. Over time, it accumulates dozens of fields and statuses understood by only a few teams. Each team must wait for other teams to agree before changing anything, while a single field may carry different meanings in different places.
 
-Chỉ chia sẻ dữ liệu khi có ý nghĩa thực sự chung và quyền sở hữu rõ. Nếu cần một định danh xuyên hệ thống, có thể dùng một mã tham chiếu hoặc dịch vụ định danh phù hợp; điều đó không bắt buộc tất cả context phải dùng chung một mô hình miền.
+Share data only when meaning is truly shared and ownership is clear. If a cross-system identifier is needed, an appropriate reference code or identity service can be used; this does not force every context to share one domain model.
 
-## 4. Giữ liên hệ giữa các mô hình bằng định danh và ánh xạ
+## 4. Linking Models via Identifiers and Mapping
 
-Các mô hình riêng vẫn cần biết chúng liên quan đến nhau như thế nào. Có hai vấn đề cần giải quyết: nhận diện đối tượng và chuyển đổi ý nghĩa.
+Separate models still need to know how they relate to one another. Two issues must be solved: identifying objects and translating meaning.
 
-### Định danh nội bộ và định danh tham chiếu
+### Internal Identifiers and Reference Identifiers
 
-Mỗi bounded context có thể cấp định danh riêng theo nhu cầu của mình:
+Each bounded context can issue its own identifiers according to its needs:
 
 ```text
 Sales Customer ID:       C-1042
@@ -115,15 +115,15 @@ Billing Account ID:      BA-7781
 Shipping Recipient ID:   R-5509
 ```
 
-Các mã trên có thể liên hệ đến cùng một người hoặc tổ chức, nhưng chúng không phải cùng một định danh và không nhất thiết có quan hệ một-một. Một khách hàng Bán hàng có thể có nhiều tài khoản thanh toán; một tài khoản thanh toán có thể phục vụ nhiều người mua; một đơn giao có thể có người nhận khác chủ tài khoản.
+The IDs above may relate to the same person or organization, yet they are not the same identifier and do not necessarily have a one-to-one relationship. One Sales customer may have multiple billing accounts; one billing account may serve multiple buyers; one shipment may have a recipient different from the account holder.
 
-Khi cần liên kết, hợp đồng có thể mang định danh tham chiếu mà bên nhận hiểu được. Một bảng ánh xạ hoặc dịch vụ liên kết có thể quản lý quan hệ giữa các ID nếu nghiệp vụ yêu cầu. Cần xác định ai tạo liên kết, khi nào liên kết có hiệu lực, có thể thay đổi hay không và cách xử lý khi một đối tượng bị hợp nhất hoặc tách.
+When linking is needed, contracts can carry reference identifiers understood by the recipient. A mapping table or linking service can manage relationships between IDs if the business requires it. You must define who creates the link, when it takes effect, whether it can change, and how to handle merged or split records.
 
-Không nên dùng email hoặc số điện thoại làm định danh ổn định nếu nghiệp vụ cho phép chúng thay đổi, được dùng chung hoặc được tái cấp. Định danh nên phản ánh chính sách nhận diện của hệ thống.
+Avoid using email addresses or phone numbers as stable identifiers if the business allows them to change, be shared, or be reassigned. Identifiers should reflect the system's identity policies.
 
-### Ánh xạ không chỉ là đổi tên trường
+### Mapping Is Not Just Renaming Fields
 
-Giả sử Bán hàng gửi:
+Suppose Sales sends:
 
 ```json
 {
@@ -133,7 +133,7 @@ Giả sử Bán hàng gửi:
 }
 ```
 
-Kế toán có thể cần một hợp đồng khác:
+Accounting might need a different contract:
 
 ```json
 {
@@ -143,89 +143,89 @@ Kế toán có thể cần một hợp đồng khác:
 }
 ```
 
-Hai payload không thể thay thế trực tiếp cho nhau. `displayName` không tự động là `legalName`; `customerId` cũng không tự động là `billingAccountId`. Bên gửi và bên nhận cần quy tắc ánh xạ dựa trên ý nghĩa, nguồn dữ liệu và quan hệ định danh đã thống nhất.
+The two payloads cannot directly substitute for each other. `displayName` is not automatically `legalName`; `customerId` is not automatically `billingAccountId`. Sender and receiver need mapping rules based on agreed meaning, data sources, and identity relationships.
 
-### Dữ liệu theo thời điểm và dữ liệu hiện tại
+### Point-in-Time Data vs. Current Data
 
-Một số thông tin cần được lưu như ảnh chụp tại thời điểm giao dịch. Ví dụ, địa chỉ nhận hàng của một đơn đã xác nhận có thể phải được giữ lại dù hồ sơ khách hàng sau đó thay đổi địa chỉ mặc định. Nếu mọi đơn đều đọc địa chỉ hiện tại từ hồ sơ khách hàng, lịch sử giao dịch có thể bị thay đổi ngoài ý muốn.
+Some information must be stored as a snapshot at transaction time. For example, the shipping address of a confirmed order may need to be preserved even if the customer profile later updates its default address. If every order reads the current address from the customer profile, historical transactions can be altered unintentionally.
 
-Vì vậy, khi ánh xạ mô hình, cần xác định dữ liệu nào là tham chiếu đến thông tin hiện tại và dữ liệu nào là snapshot có ý nghĩa lịch sử. Đây là quyết định nghiệp vụ về vòng đời và trách nhiệm, không chỉ là tối ưu lưu trữ.
+Therefore, when mapping models, determine which data is a reference to current information and which data is a historically meaningful snapshot. This is a business decision about lifecycle and responsibility, not merely storage optimization.
 
-## 5. Chọn cách tích hợp phù hợp giữa các bounded context
+## 5. Choosing Appropriate Integration Styles Between Bounded Contexts
 
-DDD cung cấp nhiều cách tổ chức quan hệ giữa các context. Lựa chọn phụ thuộc vào quyền kiểm soát, mức độ phụ thuộc và khả năng phối hợp của các đội.
+DDD provides several ways to organize relationships between contexts. Choices depend on control, degree of coupling, and teams' coordination capacity.
 
 ### Anti-Corruption Layer (ACL)
 
-**Anti-Corruption Layer** là lớp chuyển đổi bảo vệ mô hình của một bounded context khỏi mô hình hoặc hợp đồng bên ngoài không phù hợp. ACL nhận dữ liệu từ hệ thống khác, diễn giải ý nghĩa và chuyển thành khái niệm nội bộ. Khi gửi dữ liệu ra ngoài, nó cũng có thể chuyển mô hình nội bộ sang hợp đồng mà bên nhận hiểu.
+An **Anti-Corruption Layer** is a translation layer protecting a bounded context's model from unsuitable external models or contracts. The ACL receives data from another system, interprets its meaning, and translates it into internal concepts. When sending data outward, it can also translate internal models into contracts understood by the recipient.
 
-Ví dụ, đối tác thanh toán trả về `CAPTURED`, `AUTHORIZED` và `VOIDED`. Bán hàng có thể chỉ cần các khái niệm nghiệp vụ như “đã thu tiền”, “đã được cấp phép thanh toán” và “đã hủy ủy quyền”. Adapter/ACL chuyển đổi mã trạng thái và xử lý khác biệt về cấu trúc mà không buộc mọi entity trong Bán hàng phụ thuộc vào API của đối tác.
+For example, a payment partner returns `CAPTURED`, `AUTHORIZED`, and `VOIDED`. Sales might only need business concepts such as "funds collected", "payment authorized", and "authorization voided". An adapter/ACL translates status codes and handles structural differences without forcing every entity in Sales to depend on the partner's API.
 
-ACL đặc biệt hữu ích khi tích hợp hệ thống cũ, nhà cung cấp bên ngoài hoặc upstream có mô hình không phù hợp với miền nội bộ. Nó cần được đặt gần ranh giới tích hợp và có kiểm thử ánh xạ rõ ràng. Nếu chuyển đổi nằm rải rác khắp ứng dụng, đội sẽ khó biết nơi nào chịu trách nhiệm về ý nghĩa.
+ACL is especially useful when integrating legacy systems, external vendors, or an upstream whose model does not fit the internal domain. It should sit near the integration boundary with clear mapping tests. If translations scatter throughout the application, the team loses track of where meaning is governed.
 
-### Published Language và Open Host Service
+### Published Language and Open Host Service
 
-Một bounded context có thể công bố **Published Language** (ngôn ngữ trao đổi được công bố) thông qua một hợp đồng ổn định. **Open Host Service** là giao diện hoặc tập dịch vụ mà context cung cấp để nhiều consumer tích hợp.
+A bounded context can publish a **Published Language** through a stable contract. An **Open Host Service** is the interface or set of services a context exposes for multiple consumers to integrate with.
 
-Ví dụ, Kế toán công bố sự kiện `BillingAccountStatusChanged` với định nghĩa rõ về trạng thái tài khoản và phiên bản schema. Bán hàng có thể tiêu thụ sự kiện đó để cập nhật bản chiếu phục vụ nhân viên. Hợp đồng nên mô tả ý nghĩa, định danh, thời điểm phát sinh và quy tắc tương thích, không chỉ liệt kê tên trường.
+For example, Accounting publishes `BillingAccountStatusChanged` events with clear definitions of account status and schema versions. Sales can consume that event to update projections shown to staff. Contracts should describe meaning, identifiers, emission timing, and compatibility rules—not just list field names.
 
-### Customer-Supplier và Conformist
+### Customer-Supplier and Conformist
 
-Trong quan hệ **Customer-Supplier**, upstream cung cấp dữ liệu hoặc khả năng cho downstream. Downstream là bên tiêu thụ và có thể nêu nhu cầu; hai đội cần thống nhất mức độ ưu tiên và cách thay đổi hợp đồng.
+In a **Customer-Supplier** relationship, upstream provides data or capabilities to downstream. Downstream is the consumer and can state its needs; both teams must align on priorities and how contracts evolve.
 
-Trong quan hệ **Conformist**, downstream chấp nhận mô hình hoặc hợp đồng của upstream vì không có đủ quyền kiểm soát để yêu cầu thay đổi. Khi đó, downstream có thể dùng ACL để bảo vệ mô hình nội bộ khỏi sự phụ thuộc trực tiếp.
+In a **Conformist** relationship, downstream accepts upstream's model or contract because it lacks sufficient control to request changes. In this case, downstream can use an ACL to shield its internal model from direct coupling.
 
 ### Shared Kernel
 
-**Shared Kernel** là phần nhỏ của mô hình hoặc mã nguồn mà hai context/đội cùng chia sẻ và cùng chịu trách nhiệm. Nó có thể giảm việc định nghĩa lại một số khái niệm thật sự chung, nhưng tạo ra chi phí phối hợp: thay đổi cần được hai bên xem xét, kiểm thử và phát hành phù hợp.
+A **Shared Kernel** is a small part of a model or codebase jointly shared and jointly owned by two contexts/teams. It can reduce redefining truly common concepts, though it introduces coordination costs: changes require mutual review, testing, and coordinated releases.
 
-Shared Kernel không phải lý do để đưa mọi entity vào một thư viện `common` hoặc tạo một mô hình khách hàng toàn cục. Chỉ chia sẻ phần nhỏ, ổn định và có ý nghĩa chung; nếu hai context có quy tắc khác nhau, hãy giữ mô hình riêng.
+Shared Kernel is not an excuse to throw every entity into a `common` library or build a global customer model. Share only small, stable parts with shared meaning; if two contexts have differing rules, keep models separate.
 
-### Partnership hoặc Separate Ways
+### Partnership or Separate Ways
 
-Trong **Partnership**, hai đội phụ thuộc lẫn nhau và cần phối hợp thường xuyên để cùng đạt mục tiêu. Trong **Separate Ways**, hai phần nghiệp vụ ít cần tích hợp; duy trì độc lập có thể rẻ và đơn giản hơn việc xây dựng một kết nối chỉ để chia sẻ dữ liệu không cần thiết.
+In a **Partnership**, two teams depend mutually on each other and need frequent coordination to achieve shared goals. In **Separate Ways**, two business areas rarely need integration; staying independent can be cheaper and simpler than building a connection just to share unneeded data.
 
-Không có một kiểu quan hệ đúng cho mọi context. Context map cần phản ánh quan hệ thực tế, quyền sở hữu và chi phí phối hợp giữa các đội.
+There is no single right relationship style for every context. A context map should reflect real relationships, ownership, and coordination costs between teams.
 
-## 6. Ví dụ xuyên suốt: một khách hàng qua Bán hàng, Kế toán và Vận chuyển
+## 6. End-to-End Example: One Customer Across Sales, Accounting, and Shipping
 
-Giả sử một cá nhân mua hàng cho Công ty ABC. Người này đăng nhập bằng tài khoản cá nhân, chọn công ty làm bên thanh toán và nhập địa chỉ nhận hàng tại văn phòng.
+Suppose an individual buys goods for Company ABC. They log in with a personal account, select the company as the paying party, and enter an office shipping address.
 
-Mỗi context có một mô hình phù hợp:
+Each context has an appropriate model:
 
 ```mermaid
 flowchart LR
-    subgraph Sales[Bounded context Bán hàng]
+    subgraph Sales[Sales Bounded Context]
         Buyer[Customer / BuyerProfile]
         Order[Order]
     end
-    subgraph Billing[Bounded context Kế toán]
+    subgraph Billing[Accounting Bounded Context]
         Account[BillingAccount / LegalEntity]
         Invoice[Invoice]
     end
-    subgraph Shipping[Bounded context Vận chuyển]
+    subgraph Shipping[Shipping Bounded Context]
         Recipient[Recipient]
         Shipment[Shipment]
     end
-    Buyer -->|Thông tin bên mua và tham chiếu tài khoản| Account
-    Order -->|Yêu cầu lập hóa đơn| Invoice
-    Order -->|Thông tin giao của đơn| Shipment
+    Buyer -->|Buyer info and account reference| Account
+    Order -->|Invoice creation request| Invoice
+    Order -->|Order delivery details| Shipment
     Shipment --> Recipient
 ```
 
-Luồng xử lý có thể diễn ra như sau:
+The workflow might proceed as follows:
 
-1. Bán hàng xác định người đang đặt hàng là `Customer C-1042` và tạo `Order`.
-2. Khách hàng chọn Công ty ABC làm bên thanh toán. Bán hàng gửi yêu cầu lập hóa đơn với tham chiếu tài khoản thanh toán đã được liên kết.
-3. Kế toán tải `BillingAccount BA-7781`, kiểm tra tên pháp lý, mã số thuế và điều kiện xuất hóa đơn theo quy tắc của mình.
-4. Bán hàng tạo thông tin giao hàng cho đơn. Vận chuyển nhận người nhận và địa chỉ giao của lần giao đó, rồi tạo `Shipment`.
-5. Khi địa chỉ mặc định trong hồ sơ khách hàng thay đổi, thông tin snapshot của đơn đã được xác nhận vẫn giữ theo chính sách lịch sử. Đơn mới có thể dùng địa chỉ mặc định mới.
+1. Sales identifies the person placing the order as `Customer C-1042` and creates an `Order`.
+2. The customer selects Company ABC as the payer. Sales sends an invoicing request with the linked billing account reference.
+3. Accounting loads `BillingAccount BA-7781`, verifying legal name, tax ID, and invoicing rules according to its own policies.
+4. Sales generates delivery details for the order. Shipping receives the recipient and delivery address for that specific dispatch, then creates a `Shipment`.
+5. When the default address on the customer profile changes later, snapshot info on already confirmed orders stays preserved under historical policy. New orders can use the new default address.
 
-Trong ví dụ này, một cá nhân có thể là người mua và người liên hệ, Công ty ABC là bên chịu trách nhiệm thanh toán, còn một nhân viên khác có thể là người nhận. Nếu hệ thống gộp cả ba vai trò thành một `Customer`, mô hình sẽ không diễn đạt được các trường hợp thực tế.
+In this example, one individual is the buyer and contact, Company ABC is the party liable for payment, and another employee can be the recipient. If the system collapsed all three roles into one `Customer`, the model would fail to express real-world scenarios.
 
-### Cập nhật thông tin và phản hồi giữa các context
+### Updating Information and Feedback Across Contexts
 
-Giả sử Kế toán thay đổi trạng thái tài khoản thanh toán vì hồ sơ pháp lý hết hiệu lực. Kế toán sở hữu quy tắc và dữ liệu tài khoản, vì vậy có thể phát một integration event:
+Suppose Accounting changes a billing account's status because legal documents expired. Accounting owns account rules and data, so it can emit an integration event:
 
 ```json
 {
@@ -237,22 +237,22 @@ Giả sử Kế toán thay đổi trạng thái tài khoản thanh toán vì h�
 }
 ```
 
-Bán hàng tiếp nhận sự kiện, ánh xạ trạng thái sang mô hình của mình và cập nhật bản chiếu tài khoản. Ví dụ, Bán hàng có thể hiển thị “không thể sử dụng tài khoản thanh toán” và chặn đơn mới theo chính sách đã thống nhất. Bán hàng không cần sao chép toàn bộ mô hình Kế toán hoặc tự quyết định khi nào tài khoản được mở lại.
+Sales receives the event, maps the status to its own model, and updates the account projection. For example, Sales can display "billing account unavailable" and block new orders per agreed policy. Sales does not need to duplicate Accounting's entire model or decide when the account gets reactivated.
 
-Nếu một đơn đang xử lý tại thời điểm tài khoản bị tạm ngưng, quy trình cần có quyết định nghiệp vụ rõ: đơn có bị chặn, cần người kiểm tra hay vẫn tiếp tục vì nghĩa vụ thanh toán đã được xác lập trước đó? Không thể suy ra câu trả lời chỉ từ tên trạng thái.
+If an order is in flight when the account is suspended, the workflow needs an explicit business decision: should the order be blocked, flagged for manual review, or allowed to continue because payment obligation was already established? You cannot deduce the answer solely from a status name.
 
-## 7. Minh họa cách ánh xạ trong mã nguồn
+## 7. Illustrating Mapping in Source Code
 
-Các kiểu dữ liệu của từng context nên thể hiện ngôn ngữ riêng. Ví dụ sau minh họa một adapter chuyển hợp đồng từ Kế toán sang mô hình mà Bán hàng sử dụng:
+Data types in each context should express its own language. The example below illustrates an adapter translating a contract from Accounting into the model used by Sales:
 
 ```java
-// Hợp đồng nhận từ bounded context Kế toán
+// Contract received from the Accounting bounded context
 public record BillingAccountStatusChanged(
     String billingAccountId,
     String status
 ) {}
 
-// Kiểu trạng thái nội bộ của bounded context Bán hàng
+// Internal status type of the Sales bounded context
 public enum PaymentAccountAvailability {
     AVAILABLE,
     UNAVAILABLE,
@@ -264,7 +264,7 @@ public record SalesAccountReference(
     PaymentAccountAvailability availability
 ) {}
 
-// Adapter/ACL chuyển ngữ nghĩa từ hợp đồng bên ngoài
+// Adapter/ACL translating semantics from external contract
 public final class BillingEventTranslator {
     public SalesAccountReference translate(BillingAccountStatusChanged event) {
         PaymentAccountAvailability availability = switch (event.status()) {
@@ -281,88 +281,88 @@ public final class BillingEventTranslator {
 }
 ```
 
-Đây là ví dụ rút gọn. Trong hệ thống thực tế, nên dùng kiểu dữ liệu hoặc schema đã được xác thực cho hợp đồng; xử lý phiên bản, giá trị không nhận diện, sự kiện trùng lặp và lỗi chuyển đổi; đồng thời kiểm thử mọi trường hợp ánh xạ. Giá trị `UNKNOWN` hoặc trạng thái cần rà soát thường an toàn hơn việc âm thầm coi một giá trị chưa biết là hợp lệ.
+This is a simplified example. In production systems, validated data types or schemas should be used for contracts; versioning, unrecognized values, duplicate events, and translation errors should be handled; and every mapping case should be tested. An `UNKNOWN` or review-required status is usually safer than silently treating an unknown value as valid.
 
-Điều quan trọng là `PaymentAccountAvailability` diễn đạt nhu cầu của Bán hàng. Nếu Kế toán bổ sung trạng thái mới, adapter quyết định cách Bán hàng hiểu trạng thái đó; mô hình Bán hàng không phải thay đổi theo mọi tên enum nội bộ của Kế toán.
+Crucially, `PaymentAccountAvailability` expresses Sales's needs. If Accounting introduces a new status, the adapter decides how Sales interprets it; the Sales model does not have to change for every internal enum name in Accounting.
 
-## 8. Đồng bộ dữ liệu mà không làm mất quyền sở hữu
+## 8. Synchronizing Data Without Losing Ownership
 
-Khi nhiều context giữ bản sao hoặc projection của dữ liệu, hệ thống cần quy tắc đồng bộ rõ ràng.
+When multiple contexts store copies or projections of data, the system needs clear synchronization rules.
 
-### Đồng bộ bằng API hoặc command
+### Synchronizing via APIs or Commands
 
-Nếu cần yêu cầu một context thực hiện hành động, hãy gửi command hoặc gọi API có ý nghĩa nghiệp vụ. Ví dụ, Bán hàng yêu cầu Kế toán xác minh tài khoản thanh toán. Kế toán có thể chấp nhận, từ chối hoặc trả kết quả cần xử lý thêm.
+When asking a context to perform an action, send a command or call a business-meaningful API. For instance, Sales requests Accounting to verify a billing account. Accounting can accept, reject, or return a result requiring further action.
 
-Command biểu diễn điều cần thực hiện; nó không khẳng định hành động đã thành công. Kết quả nên được phản hồi bằng response hoặc sự kiện sau khi context sở hữu xử lý xong.
+A command represents what should be done; it does not guarantee the action succeeded. Outcomes should be returned via response or event after the owning context finishes processing.
 
-### Đồng bộ bằng integration event
+### Synchronizing via Integration Events
 
-Khi một sự thật đã xảy ra và context khác cần biết, integration event có thể cập nhật bản chiếu hoặc kích hoạt quy trình tiếp theo. Ví dụ, `BillingAccountStatusChanged` cho biết trạng thái tài khoản đã đổi.
+When a fact has occurred and other contexts need to know, integration events can update projections or trigger downstream steps. For example, `BillingAccountStatusChanged` indicates an account's status changed.
 
-Consumer nên xử lý sự kiện theo cách idempotent (có thể nhận lặp mà không tạo ra kết quả sai), lưu dấu sự kiện đã xử lý khi cần và cân nhắc thứ tự sự kiện. Nếu cần bảo đảm thay đổi dữ liệu và thông điệp được phát nhất quán, transactional outbox là một kỹ thuật triển khai thường dùng.
+Consumers should process events idempotently (able to receive duplicates without producing wrong results), record processed event IDs when necessary, and account for event ordering. When data updates and message publication must stay consistent, the transactional outbox is a commonly used implementation technique.
 
-### Chấp nhận độ trễ của dữ liệu
+### Accepting Data Latency
 
-Với tích hợp bất đồng bộ, bản sao ở consumer có thể chưa cập nhật ngay. Giao diện và quy trình cần biết thời điểm dữ liệu được cập nhật và cách xử lý khi thông tin chưa sẵn sàng. Nếu nghiệp vụ yêu cầu quyết định ngay trên dữ liệu có thẩm quyền, cần gọi context sở hữu hoặc thiết kế một quy trình xác nhận phù hợp.
+With asynchronous integration, consumer copies may not update immediately. UIs and workflows must know when data was last updated and how to act when info is not yet ready. If the business requires an immediate decision against authoritative data, call the owning context or design an appropriate confirmation workflow.
 
-Không nên dùng một bản sao có thể trễ để đưa ra quyết định có hậu quả lớn mà không đánh giá mức độ chấp nhận độ trễ. Ngược lại, gọi đồng bộ mọi context cho mọi màn hình cũng có thể tạo phụ thuộc thời gian chạy và làm hệ thống dễ lỗi dây chuyền.
+Do not rely on a potentially stale copy to make high-consequence decisions without assessing latency tolerance. Conversely, making synchronous calls to every context for every screen creates runtime coupling and cascading failures.
 
-### Không ghi trực tiếp vào dữ liệu do context khác sở hữu
+### Do Not Write Directly to Data Owned by Another Context
 
-Nếu Bán hàng cần đổi địa chỉ pháp lý trên hóa đơn, Bán hàng nên gửi yêu cầu đến Kế toán. Sửa trực tiếp bảng của Kế toán sẽ bỏ qua quy tắc, kiểm tra và lịch sử thay đổi mà context đó chịu trách nhiệm bảo vệ.
+If Sales needs to change the legal invoice address, Sales should send a request to Accounting. Directly editing Accounting's table bypasses the rules, validations, and audit history that context is responsible for protecting.
 
-Một cơ sở dữ liệu vật lý có thể được dùng chung trong một số kiến trúc, nhưng quyền sở hữu logic vẫn cần rõ. Context khác không nên phụ thuộc vào cấu trúc bảng nội bộ hoặc tự cập nhật dữ liệu của chủ sở hữu.
+A physical database can be shared in some architectures, yet logical ownership must stay clear. Other contexts should not depend on internal table structures or modify the owner's data themselves.
 
-## 9. Khi nào nên dùng chung mô hình, khi nào nên giữ riêng?
+## 9. When to Share a Model, When to Keep Them Separate?
 
-Không cần tạo một mô hình riêng cho mọi cách gọi. Đội nên dựa vào ý nghĩa, quy tắc và quyền sở hữu để quyết định.
+There is no need to create a separate model for every phrasing difference. Teams should decide based on meaning, rules, and ownership.
 
-| Tình huống | Hướng xử lý thường phù hợp |
+| Situation | Typically Appropriate Approach |
 | --- | --- |
-| Hai context có cùng một khái niệm, cùng ý nghĩa, cùng quy tắc và thay đổi phối hợp được | Có thể cân nhắc Shared Kernel nhỏ với quyền sở hữu chung rõ ràng. |
-| Một context tiêu thụ dữ liệu từ hệ thống bên ngoài có mô hình khác biệt | Dùng Published Language hoặc hợp đồng tích hợp, kết hợp ACL khi cần bảo vệ mô hình nội bộ. |
-| Upstream kiểm soát hợp đồng, downstream phải chấp nhận mô hình của upstream | Quan hệ Conformist; cân nhắc lớp dịch để hạn chế lan truyền phụ thuộc. |
-| Các context có trách nhiệm và quy tắc khác nhau dù cùng nói về một người hoặc tổ chức | Giữ mô hình riêng, liên kết qua định danh và hợp đồng. |
-| Hai phần nghiệp vụ ít cần trao đổi thông tin | Cân nhắc Separate Ways thay vì tạo tích hợp không cần thiết. |
+| Two contexts share the same concept, meaning, rules, and can coordinate changes | Consider a small Shared Kernel with clear joint ownership. |
+| A context consumes data from an external system with a different model | Use Published Language or integration contract, paired with ACL if internal model needs protection. |
+| Upstream controls contract; downstream must accept upstream's model | Conformist relationship; consider a translation layer to limit dependency spread. |
+| Contexts have different responsibilities and rules despite talking about the same person/org | Keep separate models, linked via identifiers and contracts. |
+| Two business areas rarely need to exchange info | Consider Separate Ways rather than creating unnecessary integration. |
 
-Một số câu hỏi giúp đưa ra quyết định:
+Questions to help decide:
 
-- Các bên có đang nói về cùng một khái niệm với cùng quy tắc không?
-- Ai có quyền thay đổi dữ liệu và ai chịu trách nhiệm khi dữ liệu sai?
-- Nếu một bên thay đổi mô hình, bên còn lại có cần thay đổi theo không?
-- Phần dùng chung có nhỏ và ổn định không?
-- Chi phí phối hợp để duy trì mô hình chung có thấp hơn chi phí ánh xạ không?
-- Hợp đồng trao đổi có thể ổn định dù mô hình nội bộ thay đổi không?
+- Are parties talking about the same concept with the same rules?
+- Who has authority to change data and who is accountable when data is wrong?
+- If one side changes its model, does the other side need to change too?
+- Is the shared portion small and stable?
+- Is the coordination cost of maintaining a shared model lower than the mapping cost?
+- Can exchange contracts stay stable even when internal models change?
 
-Nếu các context có ngôn ngữ và quy tắc khác nhau, việc giữ mô hình riêng thường giúp ranh giới rõ hơn. Chi phí ánh xạ là chi phí có chủ đích để bảo vệ tính độc lập của mô hình; nó cần được so sánh với chi phí phụ thuộc và phối hợp do chia sẻ một mô hình.
+If contexts have different languages and rules, keeping separate models usually makes boundaries clearer. Mapping cost is an intentional cost to protect model independence; weigh it against the coupling and coordination cost of sharing one model.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-- **Tạo một lớp `Customer` toàn cục:** mọi context phải mang theo trường và quy tắc không liên quan đến trách nhiệm của mình.
-- **Cho rằng cùng một người thì phải có cùng ID và cấu trúc:** các context có thể có định danh và quan hệ một-nhiều khác nhau.
-- **Đổi tên trường nhưng không đổi ý nghĩa:** `displayName` được gửi sang nơi cần `legalName`, khiến dữ liệu có vẻ hợp lệ nhưng sai nghiệp vụ.
-- **Dùng chung database đồng nghĩa với chia sẻ mô hình:** truy cập được cùng bảng không có nghĩa các context có cùng quyền sở hữu hoặc ngôn ngữ.
-- **Để consumer cập nhật dữ liệu của producer:** quy tắc và lịch sử của context sở hữu bị bỏ qua.
-- **Tạo một thư viện `common` quá lớn:** các mô hình riêng bị gắn chặt vào một bộ kiểu dữ liệu thay đổi theo nhiều nhóm.
-- **Ánh xạ ngầm trong nhiều nơi:** cùng một trạng thái bên ngoài được hiểu khác nhau ở các service hoặc module.
-- **Đồng bộ bất đồng bộ mà không xử lý sự kiện lặp hoặc sai thứ tự:** projection và quy trình có thể bị cập nhật sai.
-- **Dùng snapshot như dữ liệu hiện tại:** thông tin lịch sử của giao dịch bị ghi đè khi hồ sơ nguồn thay đổi.
-- **Tách context chỉ vì có hai nhóm hoặc hai bảng:** ranh giới mô hình cần dựa trên ngôn ngữ, trách nhiệm và quy tắc nghiệp vụ.
+- **Creating a global `Customer` class:** every context has to carry fields and rules unrelated to its responsibilities.
+- **Assuming the same person must have the same ID and structure:** contexts can have different identifiers and one-to-many relationships.
+- **Renaming fields without changing meaning:** `displayName` is passed where `legalName` is expected, making data look valid while being wrong in business terms.
+- **Equating a shared database with a shared model:** being able to access the same table does not mean contexts share ownership or language.
+- **Letting consumers update producer data:** rules and audit history of the owning context are bypassed.
+- **Building an oversized `common` library:** separate models get tightly bound to a shared set of data types changing across multiple teams.
+- **Implicit mapping scattered in multiple places:** the same external status gets interpreted differently across services or modules.
+- **Asynchronous sync without handling duplicates or out-of-order events:** projections and workflows can end up updated wrongly.
+- **Using snapshots as current data:** historical transaction info gets overwritten when the source profile changes.
+- **Splitting contexts solely because there are two teams or two tables:** model boundaries must be based on language, responsibilities, and business rules.
 
-## 11. Quy trình thực hành
+## 11. Practical Workflow
 
-Khi phát hiện một khái niệm có nhiều cách biểu diễn, đội có thể tiến hành theo trình tự:
+When discovering a concept with multiple representations, a team can proceed in this sequence:
 
-1. **Thu thập ví dụ thực tế:** ghi lại cách các bộ phận dùng thuật ngữ, hành động, trạng thái và dữ liệu.
-2. **Xác định ngữ nghĩa theo từng nơi:** hỏi mỗi nhóm khái niệm đó có nghĩa gì, ai sử dụng và quy tắc nào áp dụng.
-3. **Xác định bounded context:** làm rõ ranh giới, chủ sở hữu mô hình và ngôn ngữ chung của từng context.
-4. **Xác định nguồn dữ liệu có thẩm quyền:** quyết định context nào sở hữu từng loại thông tin hoặc quyết định nghiệp vụ.
-5. **Thiết kế mối liên hệ:** chọn định danh tham chiếu, snapshot, API, command hoặc integration event phù hợp.
-6. **Thiết kế chuyển đổi:** đặt mapping hoặc ACL ở ranh giới tích hợp; định nghĩa cách xử lý dữ liệu thiếu, không hợp lệ và chưa biết.
-7. **Kiểm thử hợp đồng và quy tắc:** kiểm tra ánh xạ, quyền sở hữu, sự kiện lặp, độ trễ và các trường hợp nghiệp vụ quan trọng.
-8. **Ghi lại context map và quyết định:** giúp các nhóm biết phụ thuộc, hợp đồng và người chịu trách nhiệm.
-9. **Theo dõi khi mô hình thay đổi:** rà soát consumer, phiên bản hợp đồng và dữ liệu lịch sử khi một context cập nhật ngôn ngữ.
+1. **Collect real examples:** record how departments use terms, actions, states, and data.
+2. **Determine semantics per location:** ask each group what the concept means, who uses it, and which rules apply.
+3. **Define bounded contexts:** clarify boundaries, model owners, and ubiquitous language for each context.
+4. **Identify authoritative data sources:** decide which context owns each type of information or business decision.
+5. **Design relationships:** select appropriate reference IDs, snapshots, APIs, commands, or integration events.
+6. **Design translations:** place mapping or ACL at integration boundaries; define handling for missing, invalid, and unknown data.
+7. **Test contracts and rules:** verify mappings, ownership, duplicate events, latency, and key business scenarios.
+8. **Document the context map and decisions:** help teams know dependencies, contracts, and accountable owners.
+9. **Monitor as models evolve:** review consumers, contract versions, and historical data whenever a context updates its language.
 
-## Kết luận
+## Conclusion
 
-Trong DDD, một khái niệm đời thực có thể được biểu diễn bằng nhiều mô hình trong các bounded context khác nhau vì mỗi context có ngôn ngữ, trách nhiệm và quy tắc riêng. Để các mô hình phối hợp chính xác, đội cần xác định chủ sở hữu dữ liệu, định danh liên kết, hợp đồng trao đổi và nơi thực hiện chuyển đổi. Giữ ranh giới ngữ nghĩa rõ ràng giúp mỗi context phát triển phù hợp với nghiệp vụ của mình, trong khi context map và các cơ chế tích hợp duy trì mối liên hệ cần thiết giữa chúng.
+In DDD, a real-world concept can be represented by multiple models across different bounded contexts because each context has its own language, responsibilities, and rules. For models to collaborate accurately, teams must identify data owners, linking identifiers, exchange contracts, and where translation occurs. Keeping semantic boundaries clear allows each context to evolve in step with its business domain, while context maps and integration mechanisms maintain the necessary connections among them.

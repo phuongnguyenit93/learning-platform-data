@@ -1,127 +1,127 @@
-# Data minimization — Tối thiểu hóa dữ liệu trong quy tắc nghiệp vụ
+# Data minimization — Minimizing data in business rules
 
-## 1. Mục tiêu: mỗi dữ liệu phải phục vụ một quyết định rõ ràng
+## 1. Goal: every piece of data must serve a clear decision
 
-Trong chương **Privacy Rules** của module bảo mật logic nghiệp vụ, data minimization là việc giới hạn dữ liệu được thu thập, xử lý, truyền, hiển thị và lưu giữ theo nhu cầu thực tế của một mục đích đã xác định.
+In the **Privacy Rules** chapter of the business logic security module, data minimization is the practice of limiting the data collected, processed, transmitted, displayed, and retained to the actual needs of a defined purpose.
 
-Ví dụ, màn hình theo dõi đơn hàng có thể chỉ cần mã đơn, trạng thái và ngày giao dự kiến. Nó không mặc nhiên cần ngày sinh, địa chỉ đầy đủ, tài liệu xác minh hoặc lịch sử thanh toán của khách. Việc một bảng cơ sở dữ liệu có các trường đó không làm chúng trở thành dữ liệu cần thiết cho mọi API đọc đơn.
+For example, an order tracking screen may only need the order ID, status, and estimated delivery date. It does not implicitly need date of birth, full address, verification documents, or customer payment history. Just because a database table contains those columns does not make them necessary for every order-reading API.
 
-W3C đưa ra nguyên tắc giảm lượng dữ liệu được trao đổi và lượng thông tin API cần yêu cầu để hoàn thành mục tiêu của người dùng. Đây là cơ sở để xem xét nhu cầu dữ liệu ngay khi thiết kế luồng. Xem [W3C Privacy Principles — Data Minimization](https://www.w3.org/TR/privacy-principles/#data-minimization).
+W3C sets out the principle of reducing the amount of data exchanged and the information an API must request to achieve a user's goal. This serves as a basis for examining data needs right when designing flows. See [W3C Privacy Principles — Data Minimization](https://www.w3.org/TR/privacy-principles/#data-minimization).
 
-Trong bảo mật logic nghiệp vụ, tối thiểu hóa còn giúp:
+In business logic security, minimization also helps:
 
-- Giảm trường client có thể dùng để sửa giá, giả trạng thái hoặc tự cấp quyền.
-- Hạn chế việc nhân viên có quyền với một hồ sơ nhìn thấy thông tin không phục vụ công việc đó.
-- Giảm số bản sao dữ liệu nhạy cảm xuất hiện trong log, event, cache và file xuất.
-- Giữ quy trình xử lý khiếu nại, chống xử lý trùng và kiểm tra phê duyệt hoạt động bằng bằng chứng phù hợp.
+- Reduce fields a client could use to alter prices, forge states, or self-grant privileges.
+- Limit employees authorized on a record from seeing information that does not serve that specific task.
+- Reduce the number of sensitive data copies appearing in logs, events, caches, and export files.
+- Keep dispute handling, duplicate-processing prevention, and approval checks operating with appropriate evidence.
 
-Mục tiêu không phải xóa mọi dữ liệu càng nhanh càng tốt. Mục tiêu là có **đủ dữ liệu cần thiết, đúng phạm vi, đúng độ chi tiết và đúng thời gian** để thực thi quy tắc đã định.
+The goal is not to delete all data as fast as possible. The goal is to have **just enough necessary data, in the right scope, at the right granularity, and for the right duration** to enforce defined rules.
 
-Các biểu mẫu, kiểu dữ liệu, thời hạn và policy trong bài là ví dụ kỹ thuật. Chính sách thực tế cần được xác định theo sản phẩm, hợp đồng xử lý dữ liệu và bối cảnh áp dụng; không suy ra một thời hạn chung từ các con số minh họa.
+The forms, data types, retention periods, and policies in this lesson are technical examples. Actual policies must be determined per product, data processing agreements, and deployment context; do not derive a universal retention period from illustrative numbers.
 
-## 2. Phân biệt những cơ chế thường bị nhầm lẫn
+## 2. Distinguishing commonly confused mechanisms
 
-| Cơ chế | Câu hỏi được giải quyết | Giới hạn |
+| Mechanism | Question addressed | Limitation |
 | --- | --- | --- |
-| Tối thiểu hóa dữ liệu | Có cần dữ liệu này cho mục đích và thời điểm này không? | Cần hiểu quy trình nghiệp vụ |
-| Phân quyền | Ai được thực hiện hành động hoặc đọc trường nào? | Người có quyền vẫn có thể được cấp quá nhiều dữ liệu |
-| Mã hóa | Ai có thể giải mã dữ liệu đã lưu hoặc truyền? | Dữ liệu vẫn tồn tại và có thể bị dùng sai sau giải mã |
-| Che dữ liệu | Biểu diễn nào được hiển thị ở một ngữ cảnh? | Bản gốc có thể vẫn có trong response hoặc log |
-| Giả danh hóa | Có thể thay định danh trực tiếp bằng tham chiếu không? | Vẫn có khả năng liên kết và nhận diện lại |
-| Giới hạn lưu giữ | Khi nào dữ liệu không còn được giữ cho mục đích này? | Cần xử lý các bản sao và công việc đang chạy |
+| Data minimization | Is this data needed for this purpose and at this time? | Requires understanding the business workflow |
+| Authorization | Who may perform which action or read which field? | Authorized users can still be given excessive data |
+| Encryption | Who can decrypt stored or transmitted data? | Data still exists and can be misused after decryption |
+| Masking | Which representation is shown in a given context? | Original values may still be present in responses or logs |
+| Pseudonymization | Can direct identifiers be replaced with references? | Linkage and re-identification risks may still remain |
+| Retention limits | When is data no longer kept for this purpose? | Copies and in-flight jobs still need handling |
 
-Nếu backend gửi toàn bộ hồ sơ rồi frontend chỉ hiển thị vài trường, việc truyền dữ liệu chưa được tối thiểu hóa. Người dùng có thể đọc response bằng công cụ phát triển hoặc client khác.
+If the backend sends the entire profile and the frontend only displays a few fields, data transmission has not been minimized. Users can inspect the response using developer tools or another client.
 
-Nếu đã mã hóa bản scan giấy tờ nhưng mọi service đều có quyền đọc và giải mã, vấn đề lan truyền dữ liệu vẫn còn. Nếu email được hash cố định và dùng chung ở mọi tenant, nó có thể trở thành định danh liên kết trên phạm vi rất rộng.
+If scanned identity documents are encrypted yet every service can read and decrypt them, data proliferation remains. If emails are deterministically hashed and shared across all tenants, the hash can become a broad cross-context linkage identifier.
 
-Các lớp bảo vệ cần phối hợp; không dùng một lớp để tuyên bố những lớp khác không còn cần thiết.
+Defensive layers must work together; do not use one layer to declare others unnecessary.
 
-## 3. Bắt đầu từ mục đích và quyết định nghiệp vụ
+## 3. Starting from purpose and business decisions
 
-### 3.1. Hỏi dữ liệu thay đổi quyết định nào
+### 3.1. Ask which decision each field changes
 
-Với mỗi trường, cần trả lời:
+For every field, answer:
 
-1. Chức năng nào cần nó và quyết định nào phụ thuộc vào nó?
-2. Có thể dùng dữ liệu ít chi tiết hơn hoặc kết quả xác minh thay thế không?
-3. Cần dữ liệu ở bước nào, trong bao lâu và tại service nào?
-4. Ai có quyền truy cập, qua đường nào và với bằng chứng công việc gì?
-5. Điều gì xảy ra nếu trường bị thiếu, sai hoặc hết hạn?
+1. Which feature needs it, and which decision depends on it?
+2. Can less granular data or a verification result be used instead?
+3. At which step, for how long, and in which service is the data needed?
+4. Who has access, via which path, and with what work evidence?
+5. What happens if the field is missing, wrong, or expired?
 
-“Một ngày nào đó có thể dùng” chưa phải nhu cầu đã được xác định. “Chống gian lận” cũng cần được cụ thể hóa thành giả thuyết, tín hiệu và khoảng thời gian quan sát.
+“We might need it someday” is not a defined need. “Fraud prevention” must also be made concrete as hypotheses, signals, and observation windows.
 
-### 3.2. Ma trận dữ liệu theo mục đích
+### 3.2. Data matrix by purpose
 
-Xét một hệ thống bán hàng có chăm sóc khách hàng và giao hàng:
+Consider an e-commerce system with customer support and delivery:
 
-| Mục đích | Dữ liệu có thể cần | Dữ liệu không mặc nhiên cần |
+| Purpose | Data that may be needed | Data not implicitly needed |
 | --- | --- | --- |
-| Xem trạng thái đơn | Mã đơn, trạng thái, ngày giao dự kiến | Ngày sinh, tài liệu xác minh, thông tin thanh toán |
-| Giao hàng đến địa chỉ | Địa chỉ đã chọn, tên hoặc cách liên hệ cần cho vận chuyển | Lịch sử mua toàn bộ, hồ sơ ưu đãi, điểm rủi ro |
-| Nhận hàng tại điểm cố định | Điểm nhận, mã nhận hàng hoặc bằng chứng được thiết kế | Địa chỉ nhà nếu không phục vụ bước nào khác |
-| Kiểm tra điều kiện theo chính sách sản phẩm | Kết quả xác minh thuộc tính cần kiểm tra | Toàn bộ hồ sơ nguồn nếu chỉ cần một kết luận |
-| Điều tra phát thưởng trùng | Khóa quyền lợi, operation, kết quả và bằng chứng liên quan | Toàn bộ payload thanh toán |
-| Xem xét khiếu nại đơn cụ thể | Bằng chứng liên quan trong phạm vi hồ sơ | Mọi đơn và dữ liệu của khách khác |
-| Báo cáo vận hành | Số lượng, tỷ lệ và nhóm đủ tổng quát | Danh sách định danh từng khách nếu không cần điều tra |
+| View order status | Order ID, status, estimated delivery date | Date of birth, verification documents, payment details |
+| Deliver to address | Selected address, name or contact method needed for shipping | Full purchase history, loyalty profile, risk score |
+| Pick up at fixed point | Pickup point, pickup code, or designed verification proof | Home address if it serves no other step |
+| Check eligibility under product policy | Verification outcome for the required attribute | Entire source profile if only one conclusion is needed |
+| Investigate duplicate reward issuance | Entitlement key, operation, outcome, and relevant evidence | Full payment payload |
+| Review specific order dispute | Relevant evidence within case scope | All orders and data of other customers |
+| Operational reporting | Counts, ratios, and sufficiently coarse groups | Per-customer identified lists if no investigation is needed |
 
-Bảng là điểm khởi đầu để phân tích, không phải danh sách cấm tuyệt đối. Ví dụ, một yêu cầu khiếu nại có thể cần thêm thông tin giao hàng nhưng phải có phạm vi và quyền tương ứng.
+This table is an analytical starting point, not an absolute ban list. For instance, a dispute request may need additional delivery details, provided there is matching scope and authorization.
 
-### 3.3. Chủ thể tự khai mục đích chưa tạo quyền
+### 3.3. A caller-asserted purpose does not grant permission
 
-Một request có `purpose=FRAUD_INVESTIGATION` không được tự mở dữ liệu cho người gửi. Mục đích cần gắn với loại thao tác server cho phép và bằng chứng công việc như một case đang mở, được phân công hợp lệ.
+A request with `purpose=FRAUD_INVESTIGATION` must not automatically unlock data for the sender. Purpose must be tied to a server-permitted operation type and work evidence such as an open, validly assigned case.
 
-Một nhân viên có vai trò SUPPORT cũng không mặc nhiên được đọc mọi đơn. Cần kiểm tra đồng thời tenant, đối tượng, hồ sơ được giao, hành động, trường dữ liệu và trạng thái hiện tại.
+An employee with the SUPPORT role also does not implicitly read every order. Tenant, object, assigned record, action, data fields, and current state must all be checked together.
 
-## 4. Tối thiểu hóa theo nhiều chiều
+## 4. Minimizing across multiple dimensions
 
-Chỉ giảm số cột của một bảng là chưa đủ. Có thể xem xét bảy chiều sau:
+Reducing the number of columns in one table is not enough. Consider these seven dimensions:
 
-| Chiều | Câu hỏi thiết kế | Ví dụ |
+| Dimension | Design question | Example |
 | --- | --- | --- |
-| Số trường | Có trường nào không ảnh hưởng quyết định không? | Không nhận ngày sinh khi chỉ cập nhật lựa chọn giao hàng |
-| Độ chi tiết | Có cần giá trị chính xác đến mức này không? | Báo cáo theo ngày thay vì timestamp từng giây |
-| Số đối tượng | Có cần toàn bộ tập bản ghi không? | Chỉ đọc đơn trong case đang xử lý |
-| Thời gian | Có cần giữ sau khi mục đích kết thúc không? | Hết quyền truy cập theo thời hạn hồ sơ |
-| Người nhận | Service hoặc đối tác nào cần trường nào? | Bên giao hàng không nhận điểm rủi ro nội bộ |
-| Số bản sao | Có đang nhân bản qua log, cache và export không? | Không đưa địa chỉ vào event phát cho mọi consumer |
-| Khả năng liên kết | Định danh có cho ghép dữ liệu ngoài mục đích không? | Tham chiếu riêng theo tenant và mục đích |
+| Field count | Are there fields that do not affect the decision? | Do not collect date of birth when updating delivery preference |
+| Granularity | Is an exact value needed to this level? | Daily reporting instead of per-second timestamps |
+| Object count | Is the entire set of records needed? | Read only orders in the active case |
+| Time | Does it need to be kept after the purpose ends? | Access expires per record lifecycle |
+| Recipients | Which service or partner needs which field? | Carrier does not receive internal risk score |
+| Copy count | Is it being duplicated across logs, caches, and exports? | Do not put addresses into events broadcast to all consumers |
+| Linkability | Do identifiers enable cross-purpose joining? | Separate references per tenant and purpose |
 
-Độ chi tiết thấp hơn vẫn có thể đủ nhận diện khi kết hợp. Một tổ hợp khu vực rất nhỏ, thời điểm hiếm và sản phẩm đặc biệt có thể chỉ tương ứng một người. Cần đánh giá cả tập dữ liệu, không chỉ từng trường riêng lẻ.
+Lower granularity can still identify someone when combined. A very small geographic area, rare timestamp, and specialty product together may correspond to a single person. Evaluate the dataset as a whole, not just individual fields in isolation.
 
-## 5. Xem dữ liệu như một phần của invariant
+## 5. Treating data as part of invariants
 
-Các invariant minh họa cho hệ thống đơn hàng:
+Illustrative invariants for an order system:
 
 ```text
-Dữ liệu đầu vào
-  chỉ gồm các trường được phép cho lệnh hiện tại.
+Input data
+  contains only fields permitted for the current command.
 
-Dữ liệu được trả
-  là giao của nhu cầu công việc, quyền hiện tại,
-  phạm vi đối tượng và trạng thái hồ sơ.
+Returned data
+  is the intersection of task need, current permissions,
+  object scope, and record state.
 
-Bằng chứng điều kiện
-  phải đến từ nguồn tin cậy, đúng chủ thể,
-  đúng mục đích và còn hiệu lực.
+Condition evidence
+  must come from a trusted source, match the subject,
+  match the purpose, and still be valid.
 
-Bằng chứng chống xử lý trùng
-  phải tồn tại đủ để giữ cam kết nghiệp vụ đã định.
+Duplicate-prevention evidence
+  must persist sufficiently to uphold defined business commitments.
 
-Kết thúc mục đích
-  không tự mở quyền cho mục đích khác.
+End of purpose
+  does not automatically open permission for another purpose.
 ```
 
-Ví dụ, quy trình hoàn tiền cần biết khoản nào đã thu, ai được phê duyệt và khoản nào đã hoàn. Giảm dữ liệu không được khiến tổng hoàn vượt tổng đã thu hoặc làm mất điều kiện “người đề nghị không được tự phê duyệt”.
+For example, a refund workflow needs to know what was collected, who approved, and what has been refunded. Reducing data must not allow total refunds to exceed total collected or break the “requester cannot self-approve” rule.
 
-Nếu cần giữ tham chiếu người đề nghị và người duyệt để thực thi phân tách nhiệm vụ, đó là nhu cầu nghiệp vụ cụ thể. Có thể giới hạn nơi lưu, người đọc và độ chi tiết hiển thị thay vì xóa tham chiếu rồi làm hỏng quy tắc.
+If requester and approver references must be kept to enforce separation of duties, that is a concrete business requirement. You can restrict storage location, readers, and display detail instead of deleting references and breaking the rule.
 
-Tương tự, thay một kết quả xác minh đáng tin bằng boolean do client gửi là mất kiểm soát, không phải tối thiểu hóa an toàn.
+Similarly, replacing a trusted verification result with a client-sent boolean is a loss of control, not safe minimization.
 
-## 6. Giới hạn dữ liệu đầu vào và tránh mass assignment
+## 6. Constraining input data and preventing mass assignment
 
-### 6.1. Một API không nên nhận cả entity
+### 6.1. An API should not accept an entire entity
 
-Giả sử lệnh chọn phương thức giao hàng nhận payload quá rộng:
+Suppose a delivery-method selection command accepts an overly broad payload:
 
 ```json
 {
@@ -139,9 +139,9 @@ Giả sử lệnh chọn phương thức giao hàng nhận payload quá rộng:
 }
 ```
 
-Luồng có ít nhất hai vấn đề: mang theo dữ liệu không cần thiết và tạo cơ hội bind các thuộc tính nội bộ mà người gửi không được sửa.
+This flow has at least two problems: it carries unnecessary data and creates opportunities to bind internal attributes the sender must not modify.
 
-Một command phù hợp hơn có thể là:
+A more appropriate command might be:
 
 ```json
 {
@@ -151,38 +151,38 @@ Một command phù hợp hơn có thể là:
 }
 ```
 
-Order ID đến từ route; actor và tenant đến từ ngữ cảnh xác thực. Server vẫn phải kiểm tra địa chỉ được tham chiếu thuộc phạm vi được phép, đơn đang ở trạng thái có thể thay đổi và phí giao hàng được tính đúng.
+Order ID comes from the route; actor and tenant come from the authenticated context. The server must still verify that the referenced address belongs to the permitted scope, the order is in a modifiable state, and delivery fees are computed accurately.
 
-Dùng một tham chiếu không tự làm dữ liệu an toàn. Nếu người gửi chọn `address-21` của khách khác và server không kiểm tra quyền, luồng vẫn có thể tiết lộ hoặc sử dụng sai địa chỉ.
+Using a reference does not automatically make data safe. If the sender picks another customer's `address-21` and the server omits authorization checks, the flow can still expose or misuse that address.
 
-### 6.2. Cho phép trường một cách tường minh
+### 6.2. Explicitly allowlisting fields
 
-- Dùng command riêng cho từng hành động nghiệp vụ.
-- Chỉ ánh xạ các trường được cho phép, không bind trực tiếp request vào entity lưu trữ.
-- Quy định rõ cách xử lý trường không biết; với lệnh nhạy cảm có thể từ chối để nhận ra việc chèn thuộc tính.
-- Kiểm tra field-level authorization cho các trường có điều kiện.
-- Không lưu raw body để “dễ debug” sau khi đã chủ động loại trường khỏi mô hình.
-- Kiểm tra phần lồng nhau, mảng, file đính kèm và trường văn bản tự do.
+- Use dedicated commands for each business action.
+- Map only allowed fields; never bind requests directly to persistence entities.
+- Define how unknown fields are handled; for sensitive commands, reject them to detect property injection.
+- Check field-level authorization for conditional fields.
+- Do not log raw bodies for “easy debugging” after deliberately excluding fields from the model.
+- Inspect nested objects, arrays, file attachments, and free-text fields.
 
-OWASP API3 đề cập cả việc lộ thuộc tính không được phép đọc và sửa các thuộc tính nhạy cảm qua mass assignment. Khuyến nghị chọn rõ thuộc tính được đọc hoặc cập nhật phù hợp trực tiếp với thiết kế command và response nhỏ. Xem [API3:2023 — Broken Object Property Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa3-broken-object-property-level-authorization/).
+OWASP API3 covers both exposing unauthorized readable properties and modifying sensitive properties via mass assignment. Its recommendation to explicitly select readable or updatable properties aligns directly with small commands and responses. See [API3:2023 — Broken Object Property Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa3-broken-object-property-level-authorization/).
 
-Một DTO nhỏ không tự làm serializer từ chối trường lạ. Cần cấu hình hoặc validation thực tế tại lớp giải mã request và kiểm tra hành vi đó ở mức HTTP.
+A small DTO does not automatically make the serializer reject unknown fields. Actual configuration or validation is required at the request decoding layer and must be verified at the HTTP level.
 
-### 6.3. Thu thập theo giai đoạn
+### 6.3. Progressive collection
 
-Không cần yêu cầu mọi dữ liệu ngay khi tạo tài khoản. Có thể thu địa chỉ tại bước chọn giao hàng, hoặc xác minh một thuộc tính khi người dùng thực sự dùng chức năng cần thuộc tính đó.
+There is no need to demand every piece of data upon account creation. Addresses can be collected at delivery selection, or an attribute verified when the user actually uses a feature requiring it.
 
-Nếu người dùng chọn nhận hàng tại điểm cố định, hệ thống cần xem lại liệu địa chỉ nhà có còn phục vụ mục đích nào trong luồng này. Không giữ trường bắt buộc chỉ vì biểu mẫu cũ đã có.
+If a user chooses pickup at a fixed location, the system should review whether a home address serves any purpose in this flow. Do not keep fields mandatory simply because an old form had them.
 
-Các ô ghi chú cũng cần hướng dẫn rõ. Nếu một hệ thống thường xuyên nhận số giấy tờ hoặc thông tin sức khỏe trong ghi chú không liên quan, cần sửa cách hỏi và cách xử lý; không chỉ che ở màn hình sau cùng.
+Notes fields also need clear guidance. If a system routinely receives ID numbers or health details in unrelated notes, fix how questions are asked and processed; do not merely hide them on the final screen.
 
-## 7. Trả dữ liệu bằng projection theo công việc
+## 7. Returning data via task-specific projections
 
-### 7.1. Đừng trả entity rồi trông chờ frontend che
+### 7.1. Do not return entities and rely on the frontend to hide fields
 
-Một endpoint hỗ trợ tra cứu tiến độ đơn không cần dùng cùng response với trang khách tự quản lý địa chỉ hoặc màn hình vận chuyển.
+A support endpoint checking order progress does not need the same response as a customer's address-management page or a shipping console.
 
-Có thể định nghĩa projection riêng:
+A dedicated projection can be defined:
 
 ```java
 import java.time.LocalDate;
@@ -195,13 +195,13 @@ public record OrderSupportSummary(
 }
 ```
 
-Kiểu record dùng cú pháp Java 17. Nó minh họa hợp đồng gồm ba trường cho công việc xem tiến độ, không chứa địa chỉ, số điện thoại hoặc dữ liệu thanh toán.
+This record uses Java 17 syntax. It illustrates a three-field contract for viewing progress, without address, phone number, or payment data.
 
-Thêm một thuộc tính nhạy cảm vào entity không nên làm API này tự xuất hiện thuộc tính đó. Projection tường minh giảm sự phụ thuộc vào cấu trúc lưu trữ.
+Adding a sensitive attribute to the underlying entity should not automatically surface it in this API. Explicit projections reduce coupling to storage schemas.
 
-### 7.2. Kết hợp projection với phạm vi đối tượng
+### 7.2. Combining projections with object scope
 
-Một truy vấn minh họa cho nhân viên được giao case:
+An illustrative query for an agent assigned to a case:
 
 ```sql
 SELECT o.id AS order_id,
@@ -218,11 +218,11 @@ WHERE o.tenant_id = :tenant_id
   AND c.state = 'OPEN';
 ```
 
-Các tham số tenant và agent phải được lấy từ ngữ cảnh tin cậy. Việc phân công case là dữ liệu server có kiểm soát; client không được tự gán mình làm người xử lý chỉ để đọc đơn.
+The tenant and agent parameters must come from trusted context. Case assignment is server-controlled data; clients cannot assign themselves as handlers just to read an order.
 
-Truy vấn chọn đúng trường cần và chỉ lấy đối tượng thuộc case được giao. Nó không thay kiểm tra tài khoản nhân viên còn hoạt động và còn quyền dùng chức năng này.
+The query selects exact required fields and fetches only the object belonging to the assigned case. It does not replace checking whether the employee account is active and still authorized for this feature.
 
-Một khung điều phối **mã giả Java**:
+An orchestration skeleton in **Java pseudocode**:
 
 ```java
 OrderSupportSummary readSupportSummary(
@@ -249,31 +249,31 @@ OrderSupportSummary readSupportSummary(
 }
 ```
 
-Các kiểu repository và exception trong khung cần được triển khai theo ứng dụng. Hợp đồng lỗi cần tránh tiết lộ đối tượng có tồn tại ở tenant khác hay không.
+The repository and exception types in this skeleton must be implemented per application. Error contracts must avoid disclosing whether an object exists in another tenant.
 
-Nếu công việc thực sự cần đọc địa chỉ đầy đủ, dùng hành động và projection riêng có điều kiện cấp quyền tương ứng. Không thêm `includeSensitive=true` do client tự chọn vào endpoint đang có rồi coi đó là đủ kiểm soát.
+If a task genuinely needs the full address, use a separate action and projection with matching authorization conditions. Do not add a client-selectable `includeSensitive=true` parameter to an existing endpoint and treat that as sufficient control.
 
-### 7.3. Cache cũng cần phạm vi và quyền hiện tại
+### 7.3. Caches also need scope and current permissions
 
-Cache một response đã được cấp quyền cho nhân viên A rồi trả cho nhân viên B là một đường rò rỉ dù query gốc đúng.
+Caching a response authorized for agent A and returning it to agent B is a leak path even if the original query was correct.
 
-Cần xác định:
+Determine:
 
-- Đang cache dữ liệu nguồn hay response đã phụ thuộc người xem.
-- Khóa cache có phản ánh tenant, loại projection và các điều kiện ảnh hưởng kết quả không.
-- Quyền hiện tại được kiểm tra trước khi trả dữ liệu như thế nào.
-- Đóng case, chuyển phân công hoặc hết thời hạn truy cập có vô hiệu hóa đường đọc cũ không.
-- Header cache và các tầng proxy có phù hợp với tính riêng tư của response không.
+- Whether source data or viewer-dependent responses are being cached.
+- Whether cache keys reflect tenant, projection type, and result-affecting conditions.
+- How current permissions are checked before returning data.
+- Whether closing a case, reassigning, or expiring access invalidates the old read path.
+- Whether cache headers and proxy layers align with the privacy of the response.
 
-Đưa actor vào cache key chưa giải quyết việc actor đó vừa bị thu hồi quyền. Không dùng một response cũ như một quyết định cho phép vĩnh viễn.
+Including the actor in the cache key does not solve the case where that actor just had permissions revoked. Never use a stale response as a perpetual authorization decision.
 
-## 8. Dùng kết quả xác minh thay cho hồ sơ nguồn khi có thể
+## 8. Using verification results instead of source profiles when possible
 
-### 8.1. Thay câu hỏi “người này là ai?” bằng câu hỏi cần thiết
+### 8.1. Replace “who is this person?” with the necessary question
 
-Một chức năng có chính sách yêu cầu người mua đạt ngưỡng tuổi có thể chỉ cần kết quả “đạt ngưỡng theo policy này”, không cần mọi service giữ ngày sinh và ảnh tài liệu.
+A feature whose policy requires buyers to meet an age threshold may only need the result “meets threshold under this policy,” without every service holding birth dates and document images.
 
-Một assertion minh họa:
+An illustrative assertion:
 
 ```json
 {
@@ -291,36 +291,36 @@ Một assertion minh họa:
 }
 ```
 
-Đây là mô hình dữ liệu minh họa, không phải token đã có khả năng xác thực. Một JSON có tên issuer đáng tin chưa chứng minh ai phát hành nó. Server cần lấy kết quả qua kênh xác thực được hoặc kiểm tra cơ chế bảo vệ assertion theo giao thức đã thiết kế.
+This is an illustrative data model, not a self-authenticating token. A JSON payload naming a trusted issuer does not prove who issued it. The server must retrieve results over an authenticated channel or verify assertion protection mechanisms per the designed protocol.
 
-### 8.2. Kết quả ít dữ liệu hơn vẫn phải ràng buộc chặt
+### 8.2. Less data still requires tight binding
 
-Bên dùng assertion phải kiểm tra:
+The assertion consumer must check:
 
-- Nguồn phát và tính toàn vẹn.
-- Chủ thể có khớp người đang thực hiện thao tác không.
-- Tenant, audience và mục đích có đúng không.
-- Policy và ngưỡng được xác minh có phù hợp quyết định hiện tại không.
-- Hạn hiệu lực và cơ chế thu hồi nếu giao thức có yêu cầu.
-- Assertion có được dùng lại hoặc chỉ dùng cho một operation cụ thể.
+- Issuer and integrity.
+- Whether the subject matches the actor performing the operation.
+- Whether tenant, audience, and purpose match.
+- Whether the verified policy and threshold fit the current decision.
+- Validity window and revocation mechanism if required by protocol.
+- Whether the assertion is reusable or bound to a single specific operation.
 
-Không nhận `eligible=true` từ client rồi bỏ kiểm tra. Không dùng kết quả đủ tuổi để cho phép sửa giá hoặc tự phê duyệt đơn. Nếu quy tắc khác yêu cầu quyền sở hữu, thứ tự trạng thái hay hạn mức, các kiểm tra đó vẫn phải thực thi.
+Do not accept `eligible=true` from a client and skip checks. Do not use an age-eligibility result to allow price tampering or self-approving orders. Where other rules require ownership, state order, or limits, those checks must still be enforced.
 
-Dịch vụ xác minh có thể vẫn cần dữ liệu gốc trong quy trình riêng. Cần phân tích nơi đó như một phạm vi xử lý riêng; chuyển dữ liệu sang một service khác không tự loại nhu cầu tối thiểu hóa.
+The verification service may still need original data in its own workflow. That place must be analyzed as a separate processing scope; moving data to another service does not eliminate the need for minimization.
 
-### 8.3. Một boolean cũng có thể nhạy cảm
+### 8.3. A boolean can still be sensitive
 
-Kết quả xác minh, cờ rủi ro hoặc trạng thái thuộc một nhóm có thể tiết lộ thông tin quan trọng. Không đưa chúng ra endpoint công khai chỉ vì chúng ngắn hơn hồ sơ gốc.
+Verification outcomes, risk flags, or group membership states can reveal significant information. Do not expose them on a public endpoint merely because they are shorter than the full source profile.
 
-Một API cho thử hàng loạt subject ID rồi trả “đủ điều kiện/không đủ điều kiện” vẫn có thể trở thành công cụ dò thông tin. Cần quyền đối tượng, phạm vi mục đích, kiểm soát truy vấn và hợp đồng lỗi thích hợp.
+An API that allows probing subject IDs in bulk and returns “eligible/not eligible” can become an information-harvesting oracle. Object permissions, purpose scope, query rate controls, and proper error contracts are required.
 
-## 9. Ngăn dữ liệu lan truyền qua event, log và telemetry
+## 9. Preventing data spread through events, logs, and telemetry
 
-### 9.1. Domain event không nên là bản chụp toàn entity
+### 9.1. Domain events should not be full-entity snapshots
 
-Một event `order.approved` thường không cần mang theo toàn bộ hồ sơ khách, địa chỉ, thông tin thanh toán và ghi chú nội bộ.
+An `order.approved` event usually does not need to carry the full customer profile, address, payment details, and internal notes.
 
-Một mô hình tối thiểu hơn cho consumer thực sự cần biết chuyển trạng thái:
+A more minimal model for consumers that genuinely need to know about the state transition:
 
 ```json
 {
@@ -337,137 +337,137 @@ Một mô hình tối thiểu hơn cho consumer thực sự cần biết chuyể
 }
 ```
 
-Event vẫn có thể là dữ liệu liên quan đến cá nhân qua order ref. Consumer và người đọc topic không mặc nhiên có quyền liên kết nó với hồ sơ khách.
+Events can still constitute personal data via `order_ref`. Consumers and topic readers do not automatically have permission to join it with customer profiles.
 
-Nếu một consumer giao hàng cần địa chỉ, có thể cho nó lấy projection giao hàng qua API riêng sau khi kiểm tra quyền và trạng thái hiện tại. Tham chiếu trong event không phải một quyền truy cập. Cách này giảm việc mọi consumer nhận sẵn địa chỉ nhưng tạo phụ thuộc vào service nguồn, cần retry và xử lý lỗi rõ ràng.
+If a delivery consumer needs the address, it can fetch a delivery projection via a separate API after checking current permissions and state. A reference in an event is not an access grant. This avoids broadcasting addresses to every consumer, though it introduces a dependency on the source service requiring clear retries and error handling.
 
-Nếu bắt buộc đưa dữ liệu giao hàng trực tiếp vào message, phải giới hạn đúng người nhận, trường, thời hạn và bản sao. Không coi mọi dữ liệu trong message bus là nội bộ nên dùng tự do.
+If delivery data must be placed directly in a message, exact recipients, fields, retention, and copies must be constrained. Do not treat everything on a message bus as internal and therefore freely usable.
 
-### 9.2. Outbox và dead-letter queue cũng là nơi lưu dữ liệu
+### 9.2. Outboxes and dead-letter queues are also data stores
 
-Outbox giúp gắn sự kiện với transaction đã commit; nó không tự làm payload tối thiểu. Một outbox chứa toàn entity vẫn là một bản sao nhạy cảm.
+An outbox ties events to a committed transaction; it does not automatically make payloads minimal. An outbox storing entire entities is still a sensitive replica.
 
-Tương tự, payload đã được lọc ở consumer có thể còn nguyên trong broker hoặc dead-letter queue. Nên loại phần không cần thiết trước khi lưu hoặc phát. Đặt quyền, lưu giữ và quy trình xóa cho cả outbox, retry queue và dead-letter queue.
+Similarly, payloads filtered at the consumer may remain intact in the broker or dead-letter queue. Strip unnecessary parts before storing or publishing. Set permissions, retention, and deletion procedures for outboxes, retry queues, and dead-letter queues alike.
 
-Replay sự kiện cũ sau khi mục đích đã kết thúc không được tự cấp quyền lấy lại dữ liệu. Consumer phải xử lý trạng thái “không còn được phép lấy” thay vì mở một đường truy cập đặc biệt để replay bằng được.
+Replaying old events after a purpose has ended must not automatically grant permission to re-fetch data. Consumers must handle “no longer permitted to fetch” states rather than opening a special access path to force replays through.
 
-### 9.3. Log phải đủ điều tra mà không ghi lại toàn bộ dữ liệu
+### 9.3. Logs must suffice for investigation without recording all data
 
-Một log quyết định có thể gồm actor ref, object ref, hành động, kết quả, mã lý do, thời điểm và policy version. Khi cần biết field nào bị từ chối, thường có thể ghi tên field hoặc mã validation mà không ghi nguyên giá trị.
+A decision log may include actor ref, object ref, action, outcome, reason code, timestamp, and policy version. When needing to know which field was rejected, you can usually log the field name or validation code without logging the raw value.
 
-OWASP khuyến nghị tránh ghi trực tiếp các dữ liệu như access token, mật khẩu, khóa bí mật và dữ liệu thanh toán nhạy cảm. Xem [Logging Cheat Sheet — Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
+OWASP recommends avoiding direct logging of data such as access tokens, passwords, secret keys, and sensitive payment data. See [Logging Cheat Sheet — Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
 
-Trong thiết kế của bài, cần rà cả:
+In the design here, also audit:
 
-- Middleware ghi request và response body.
-- Exception chứa entity hoặc payload.
-- `toString()` tự sinh của các đối tượng có dữ liệu nhạy cảm.
-- Trace attributes, APM và session replay.
-- URL, query string và tên file đính kèm.
-- Metric labels và thông báo lỗi gửi đến công cụ ngoài.
+- Middleware that logs request and response bodies.
+- Exceptions containing entities or payloads.
+- Auto-generated `toString()` methods on objects holding sensitive data.
+- Trace attributes, APM, and session replay.
+- URLs, query strings, and attachment filenames.
+- Metric labels and error messages sent to external tools.
 
-Nếu đã loại ngày sinh khỏi database nhưng middleware vẫn lưu raw request vào log, mục tiêu giảm lưu giữ chưa đạt. Sampling giảm số bản sao nhưng không thay thế quyết định trường nào được phép ghi.
+If birth dates were removed from the database yet middleware still logs raw requests, the retention-reduction goal is unmet. Sampling reduces copy volume but does not replace deciding which fields are permitted to be logged.
 
-## 10. Lưu giữ theo vòng đời thay vì một TTL chung
+## 10. Retention by lifecycle rather than a single global TTL
 
-### 10.1. Mỗi loại dữ liệu có vòng đời riêng
+### 10.1. Each data type has its own lifecycle
 
-| Loại dữ liệu | Sự kiện kích hoạt xem lại nhu cầu | Cách xử lý có thể phù hợp |
+| Data type | Event triggering need review | Potentially appropriate handling |
 | --- | --- | --- |
-| Dữ liệu giao hàng | Giao xong và hết nhu cầu vận hành đã định | Giới hạn truy cập, xóa hoặc giảm chi tiết theo policy |
-| Hồ sơ hỗ trợ | Case đóng, hết thời gian xử lý tiếp | Thu hồi quyền đọc thông thường |
-| Bằng chứng xác minh nguồn | Quy trình xác minh hoàn tất | Giữ tại nơi có trách nhiệm hoặc loại bỏ theo mục đích riêng |
-| Assertion kết quả | Hết hiệu lực hoặc bị thu hồi | Không dùng cho quyết định mới |
-| Log bảo mật | Hết cửa sổ điều tra được xác định | Xóa hoặc tổng hợp theo chính sách |
-| Bản ghi idempotency | Hết cam kết retry và nhu cầu chống trùng | Giữ phần cần cho invariant hoặc xóa theo quy trình |
-| File xuất | Hết hạn công việc và tải về | Thu hồi khả năng truy cập và xử lý bản lưu |
+| Delivery data | Delivery completed and defined operational need ended | Restrict access, delete, or reduce granularity per policy |
+| Support records | Case closed, follow-up window ended | Revoke ordinary read permissions |
+| Source verification evidence | Verification process completed | Keep at accountable store or discard per dedicated purpose |
+| Verification assertions | Expired or revoked | Do not use for new decisions |
+| Security logs | Defined investigation window ended | Delete or aggregate per policy |
+| Idempotency records | Retry commitment and duplicate-prevention need ended | Keep parts needed for invariants or delete per workflow |
+| Export files | Job and download window expired | Revoke accessibility and handle stored artifacts |
 
-Các dòng không mặc định có cùng thời hạn. Dữ liệu đủ cho vận chuyển có thể không còn cần khi xử lý báo cáo tổng hợp. Ngược lại, một tham chiếu giao dịch có thể vẫn cần cho đối soát dù địa chỉ không còn cần trong service đó.
+Rows do not default to the same period. Data sufficient for shipping may no longer be needed when running aggregate reports. Conversely, a transaction reference may still be needed for reconciliation even when the address is no longer needed in that service.
 
-### 10.2. Mô hình trạng thái dữ liệu
+### 10.2. Data state model
 
-Một state machine kỹ thuật minh họa:
+An illustrative technical state machine:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ACTIVE: Mục đích đang có hiệu lực
-    ACTIVE --> RESTRICTED: Kết thúc quyền sử dụng thông thường
-    RESTRICTED --> PURGE_PENDING: Đủ điều kiện xử lý xóa
-    PURGE_PENDING --> PURGED: Các đích thuộc phạm vi đã xác nhận
-    RESTRICTED --> RETENTION_EXCEPTION: Ngoại lệ đã được phê duyệt
-    RETENTION_EXCEPTION --> PURGE_PENDING: Ngoại lệ hết hiệu lực
+    [*] --> ACTIVE: Purpose currently in effect
+    ACTIVE --> RESTRICTED: Ordinary usage rights end
+    RESTRICTED --> PURGE_PENDING: Eligible for deletion processing
+    PURGE_PENDING --> PURGED: In-scope destinations confirmed
+    RESTRICTED --> RETENTION_EXCEPTION: Approved exception
+    RETENTION_EXCEPTION --> PURGE_PENDING: Exception expires
     PURGED --> [*]
 ```
 
-RESTRICTED không có nghĩa là dữ liệu được phép tiếp tục phục vụ mọi tính năng. RETENTION_EXCEPTION cần lý do, phạm vi, người phê duyệt, quyền truy cập và thời điểm xem xét lại; không dùng nó làm trạng thái giữ vô hạn mặc định.
+`RESTRICTED` does not mean data may continue serving every feature. `RETENTION_EXCEPTION` requires reason, scope, approver, access permissions, and review date; do not use it as a default indefinite retention state.
 
-PURGED phải phản ánh phạm vi hoàn thành thực tế. Nếu mới xóa bản ghi chính mà còn export, index hoặc retry message chứa bản sao, chưa thể báo đã xử lý toàn bộ các đích đó.
+`PURGED` must reflect actual completion scope. If only the primary record was deleted while exports, indexes, or retry messages still hold copies, completion cannot be reported across all those destinations.
 
-## 11. Phối hợp transaction với tác vụ xóa và công việc đang chạy
+## 11. Coordinating transactions with deletion tasks and in-flight work
 
-Giả sử một job xuất hồ sơ đã được tạo khi case còn mở, rồi case đóng trước khi job thực thi. Nếu job chỉ tin quyền lúc xếp hàng, nó có thể tạo file chứa dữ liệu sau khi mục đích đã kết thúc.
+Suppose a profile export job was created while a case was open, and then the case closed before the job ran. If the job only trusts permissions from enqueue time, it may produce a file containing data after the purpose ended.
 
-Một luồng xử lý có thể là:
+A handling flow may look like:
 
-1. Transaction đánh dấu mục đích không còn hoạt động hoặc tăng version quyền xử lý.
-2. Vô hiệu hóa quyền đọc thông thường và ghi công việc cần thực hiện vào outbox.
-3. Worker lấy tác vụ, kiểm tra version, trạng thái và phạm vi hiện tại trước khi đọc dữ liệu.
-4. Mỗi đích xóa hoặc hạn chế được xử lý bằng thao tác có thể retry an toàn.
-5. Ghi kết quả từng đích, thử lại phần lỗi và chỉ kết thúc khi đạt tiêu chí đã định.
+1. A transaction marks the purpose inactive or increments the processing permission version.
+2. Ordinary read access is invalidated and required cleanup tasks are written to the outbox.
+3. Workers pick up tasks and check current version, status, and scope before reading data.
+4. Each deletion or restriction target is processed with safely retryable operations.
+5. Per-target outcomes are recorded, failures retried, and completion marked only once defined criteria are met.
 
-Một cờ đã hủy trong bảng job không tự thu hồi dữ liệu worker đã đọc. Với thao tác nhạy cảm, cần xác định rõ điểm đọc hoặc phát hành nào phải kiểm tra lại quyền, và có cơ chế đồng bộ hoặc version phù hợp tại điểm đó.
+A canceled flag in a job table does not automatically retract data a worker has already read. For sensitive operations, explicitly identify which read or issuance points must re-check permissions, with appropriate synchronization or versioning at those points.
 
-Dữ liệu đã được gửi cho bên nhận không thể bị thu hồi chỉ bằng một transaction cục bộ. Cần theo dõi người nhận và quy trình xử lý bản sao thuộc phạm vi trách nhiệm, thay vì tuyên bố rollback đã xóa mọi nơi.
+Data already sent to an external recipient cannot be retracted by a local transaction alone. Track recipients and processes for copies within scope of responsibility rather than claiming a rollback deleted everything everywhere.
 
-Các thao tác xóa không nên giữ transaction database mở trong suốt các lời gọi mạng đến nhiều hệ thống. Dùng trạng thái tiến độ bền vững, idempotency và đối soát để hoàn tất theo từng đích.
+Deletion operations must not keep database transactions open across network calls to multiple systems. Use durable progress state, idempotency, and reconciliation to complete per target.
 
-### 11.1. Backup và phục hồi cũng thuộc vòng đời
+### 11.1. Backups and restores also belong to the lifecycle
 
-Một backup có thể chưa cho phép xóa từng dòng ngay. Thiết kế cần biết dữ liệu tồn tại ở backup nào, ai được phục hồi, bao lâu backup bị loại bỏ và cách áp dụng lại các quyết định xóa hoặc hạn chế trước khi dữ liệu phục hồi được đưa vào phục vụ.
+A backup may not allow immediate row-level deletion. The design must track which backups hold data, who may restore them, how long backups are kept before disposal, and how deletion or restriction decisions are re-applied before restored data serves traffic.
 
-Không chỉ khôi phục database rồi cho worker cũ chạy lại các event chứa dữ liệu đã được loại bỏ. Cần kiểm tra trạng thái, version và danh sách xử lý liên quan khi phục hồi.
+Do not simply restore a database and let old workers replay events containing removed data. Check states, versions, and relevant processing lists during restoration.
 
-## 12. Giữ đủ bằng chứng cho idempotency và invariant
+## 12. Keeping enough evidence for idempotency and invariants
 
-### 12.1. Không xóa khóa duy nhất rồi tạo lại tác động cũ
+### 12.1. Do not delete unique keys and recreate past effects
 
-Một hệ thống phát thưởng có thể cần ngăn cùng sự kiện đủ điều kiện được nhận thưởng hai lần. Nếu xóa toàn bộ ledger và dấu vết chống trùng ngay khi người dùng đóng tài khoản, request hoặc message cũ có thể được xử lý như mới.
+A rewards system may need to prevent the same qualifying event from receiving a reward twice. If the entire ledger and duplicate-prevention trail are deleted immediately when a user closes an account, old requests or messages could be processed as new.
 
-Thay vì giữ cả hồ sơ người dùng, có thể xác định bản ghi tối thiểu gồm:
+Instead of keeping the entire user profile, define a minimal record containing:
 
-- Phạm vi tenant và loại quyền lợi.
-- Tham chiếu sự kiện đủ điều kiện hoặc khóa nghiệp vụ.
-- Operation hoặc kết quả tác động đã commit.
-- Trạng thái xử lý và thời điểm cần cho cam kết chống trùng.
-- Phiên bản quy tắc và bằng chứng liên quan thực sự cần thiết.
+- Tenant scope and benefit type.
+- Reference to the qualifying event or business key.
+- Operation or committed effect result.
+- Processing state and timestamp needed for duplicate-prevention commitments.
+- Rule version and truly necessary related evidence.
 
-Các tham chiếu này vẫn có thể liên quan đến cá nhân, cần được bảo vệ và có chính sách lưu giữ. “Cần chống trùng” không có nghĩa được giữ vô hạn mọi dữ liệu trong payload.
+These references can still relate to an individual, so they need protection and a retention policy. “Needed for deduplication” does not mean keeping every payload field forever.
 
-### 12.2. Fingerprint phải tối thiểu nhưng đủ phân biệt ý nghĩa
+### 12.2. Fingerprints must be minimal yet distinguish meaning
 
-Fingerprint của lệnh cần bao gồm các trường thay đổi tác động nghiệp vụ. Bỏ quantity hoặc nơi nhận chỉ để làm fingerprint nhỏ hơn có thể khiến payload khác bị coi là retry giống nhau.
+Command fingerprints must include fields that alter the business effect. Omitting quantity or destination just to shrink the fingerprint can cause different payloads to be mistaken for identical retries.
 
-Ngược lại, không cần lưu raw body hoặc dữ liệu nguồn không tham gia lệnh. Có thể dùng biểu diễn đã chuẩn hóa và cơ chế băm có khóa phù hợp khi dữ liệu có nguy cơ bị dò. Cần quản lý phiên bản chuẩn hóa và khóa để retry còn trong cam kết không bị coi là operation mới do thay cách tính.
+Conversely, there is no need to store raw bodies or source data that do not participate in the command. Normalized representations and appropriate keyed hashing can be used when inputs risk being probed. Manage normalization and key versions so retries still within commitment are not treated as new operations due to calculation changes.
 
-Idempotency không thay quyền hiện tại. Khi replay, kiểm tra actor còn được nhận kết quả hay không, rồi trả projection phù hợp. Lưu tham chiếu kết quả nghiệp vụ thay vì toàn bộ response chứa địa chỉ có thể giảm dữ liệu trong cache idempotency.
+Idempotency does not replace current permissions. On replay, verify whether the actor is still allowed to receive the result, then return an appropriate projection. Storing a business result reference instead of a full response containing addresses reduces data in the idempotency cache.
 
-Nếu cần replay đúng từng byte, phải phân tích việc response cũ chứa gì, ai được đọc và giữ bao lâu. Không mặc định ưu tiên cache cũ hơn việc thu hồi quyền đọc trường nhạy cảm.
+If byte-exact replay is required, analyze what old responses contain, who may read them, and for how long. Never automatically prioritize stale cache hits over revoking read access to sensitive fields.
 
-## 13. Che, giả danh hóa và dữ liệu tổng hợp: dùng đúng giới hạn
+## 13. Masking, pseudonymization, and aggregated data: use within limits
 
-### 13.1. Che ở đâu thì bảo vệ ở đó
+### 13.1. Mask where you protect
 
-Hiển thị số điện thoại dạng `***1234` có thể phù hợp một công việc xác nhận, nhưng không đạt mục tiêu nếu response vẫn có trường `fullPhone`.
+Displaying a phone number as `***1234` may fit a confirmation task, yet fails the goal if the response still includes `fullPhone`.
 
-Che cần được thực hiện trước khi dữ liệu đi qua ranh giới mà người nhận không có quyền xem bản gốc. Đồng thời kiểm tra cả field phụ, metadata, lỗi validation, export và đường tải file gốc.
+Masking must happen before data crosses a boundary where the recipient lacks permission to see the original value. Also inspect secondary fields, metadata, validation errors, exports, and raw file download paths.
 
-Một giá trị đã che vẫn có thể nhận ra người khi kết hợp với tên, khu vực hoặc đơn hiếm. Không dùng “đã che” như một phân loại an toàn chung cho mọi người nhận.
+A masked value can still identify someone when combined with name, region, or rare orders. Do not treat “masked” as a universal safe classification for all recipients.
 
-### 13.2. Tham chiếu riêng theo phạm vi giúp giảm liên kết không cần thiết
+### 13.2. Scoped references reduce unnecessary linkage
 
-Trong một hệ thống phân tích chống lạm dụng, có thể cần liên kết hành vi của cùng chủ thể trong một chiến dịch nhưng không cần ghép mọi hoạt động trên toàn sản phẩm.
+In an anti-abuse analytics system, it may be necessary to link a subject's behavior within a single campaign without joining all activity across the entire product.
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ```text
 scoped_ref = HMAC(
@@ -476,165 +476,165 @@ scoped_ref = HMAC(
 )
 ```
 
-Biểu diễn canonical phải tránh nhập nhằng giữa các thành phần. Khóa do hệ thống quản lý; tham số purpose và phạm vi không được tự do thay theo yêu cầu của client.
+The canonical representation must avoid ambiguity between components. Keys are managed by the system; purpose and scope parameters must not be freely altered per client request.
 
-Thiết kế này tạo tham chiếu có phạm vi, không tự chứng minh dữ liệu đã ẩn danh. Người có dữ liệu bổ sung hoặc quyền vào nguồn ánh xạ vẫn có thể liên kết. W3C cũng lưu ý việc nhận diện gián tiếp và khả năng ghép với thông tin khác khi đánh giá dữ liệu đã loại định danh. Xem [Privacy Principles — De-identified Data](https://www.w3.org/TR/privacy-principles/#de-identified-data).
+This design produces scoped references; it does not prove the data is anonymous. Anyone holding auxiliary data or access to the mapping source can still link records. W3C also highlights indirect identification and linkability with other information when assessing de-identified data. See [Privacy Principles — De-identified Data](https://www.w3.org/TR/privacy-principles/#de-identified-data).
 
-Không dùng hash thuần của email hoặc số điện thoại làm bằng chứng đã ẩn danh: tập giá trị có thể bị dò. HMAC cũng không loại bỏ các dấu hiệu khác như lịch sử hiếm hoặc vị trí chi tiết.
+Do not use plain hashes of emails or phone numbers as proof of anonymization: input spaces can be guessed. HMAC also does not eliminate other signals such as rare histories or granular locations.
 
-Nếu xoay tham chiếu quá sớm, bộ phát hiện có thể mất khả năng nối hành vi trong cửa sổ cần bảo vệ. Nếu dùng tham chiếu ổn định mãi mãi, phạm vi liên kết lại quá rộng. Cần chọn chu kỳ và cơ chế liên kết theo nhu cầu cụ thể, tách khỏi khóa chống trùng bắt buộc khi cần.
+Rotating references too early can cause detectors to lose the ability to link behavior within the protection window. Using permanently stable references makes the linkage scope too broad. Choose rotation cycles and linking mechanisms per specific need, separated from mandatory deduplication keys when needed.
 
-Không dùng một chuỗi rút gọn làm khóa duy nhất tuyệt đối nếu chưa xét va chạm và cách xử lý. Sự tiện lợi của một tham chiếu ngắn không thay thế định danh có thẩm quyền trong nghiệp vụ.
+Do not use a truncated string as an absolute unique key without considering collisions and handling. The convenience of a short reference does not replace authoritative business identifiers.
 
-### 13.3. Tổng hợp dữ liệu chưa chắc đã ngăn suy luận
+### 13.3. Aggregation does not automatically prevent inference
 
-Báo cáo “một người mua sản phẩm X tại khu vực Y vào thời điểm Z” có thể gần với việc tiết lộ bản ghi cá nhân dù không chứa tên.
+A report stating “one person bought product X in region Y at time Z” comes close to exposing an individual record even without names.
 
-Có thể giảm rủi ro bằng cách:
+Risk can be reduced by:
 
-- Gộp các nhóm quá nhỏ hoặc không công bố kết quả của chúng.
-- Giảm độ chi tiết thời gian, vị trí hoặc thuộc tính không cần thiết.
-- Hạn chế khả năng tạo nhiều truy vấn chồng lấn để suy ra từng người.
-- Chia sẻ số tổng hợp cần thiết thay vì xuất cả tập bản ghi bên dưới.
-- Kiểm tra cả dữ liệu phụ mà người nhận đã có.
+- Merging groups that are too small or suppressing their results.
+- Reducing unnecessary time, location, or attribute granularity.
+- Restricting the ability to issue multiple overlapping queries to infer individuals.
+- Sharing required aggregate figures instead of exporting the underlying record set.
+- Checking auxiliary data the recipient already possesses.
 
-Một ngưỡng số lượng nhóm chỉ là một phần kiểm soát; không tự tạo bảo đảm ẩn danh cho mọi tổ hợp và mọi người nhận.
+A group-size threshold is only one partial control; it does not guarantee anonymity across all combinations and recipients.
 
-## 14. Theo dõi bản sao và quyền xuất dữ liệu
+## 14. Tracking copies and export permissions
 
-Một thay đổi ở bảng chính chưa đủ để hoàn thành thay đổi dữ liệu. Cần lập bản đồ những nơi cùng giá trị có thể đi qua:
+A change in the primary table is not enough to complete a data change. Map every place the same value can travel:
 
 ```mermaid
 flowchart LR
-    A["Command đã giới hạn trường"] --> B["Dịch vụ nghiệp vụ"]
-    B --> C["Kho nguồn theo mục đích"]
-    B --> D["Event đã giới hạn payload"]
-    B --> E["Log quyết định"]
-    C --> F["Projection được cấp quyền"]
-    F --> G["Client hoặc tác vụ được phép"]
-    D --> H["Consumer đúng phạm vi"]
-    C -. "Vòng đời riêng" .-> I["Backup và phục hồi"]
-    G -. "Theo dõi bản sao" .-> J["File xuất có thời hạn"]
+    A["Field-restricted command"] --> B["Business service"]
+    B --> C["Purpose-scoped source store"]
+    B --> D["Payload-restricted event"]
+    B --> E["Decision log"]
+    C --> F["Authorized projection"]
+    F --> G["Permitted client or task"]
+    D --> H["Properly scoped consumer"]
+    C -. "Separate lifecycle" .-> I["Backup and restore"]
+    G -. "Copy tracking" .-> J["Time-limited export file"]
 ```
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- Có cache, search index, data warehouse hoặc file tạm không?
-- Consumer có tự lưu thêm bản sao lâu hơn nguồn không?
-- Công cụ hỗ trợ, giám sát hoặc tích hợp ngoài có nhận raw payload không?
-- Ai có quyền tải export và liên kết tải có còn hiệu lực sau khi quyền bị thu hồi không?
-- Bản sao có chủ sở hữu, thời hạn và cơ chế đối soát không?
+- Are there caches, search indexes, data warehouses, or temporary files?
+- Do consumers store copies longer than the source?
+- Do support, monitoring, or external integration tools receive raw payloads?
+- Who is permitted to download exports, and do download links remain valid after permission revocation?
+- Do copies have owners, expiration dates, and reconciliation mechanisms?
 
-Một đường dẫn tải có thời hạn vẫn có thể bị chia sẻ trước khi hết hạn. Nếu cần kiểm tra quyền hiện tại mỗi lần tải, dùng cơ chế phục vụ đáp ứng yêu cầu đó; không mặc định một URL đã ký luôn có thể thu hồi ngay.
+A time-limited download URL can still be shared before expiration. If current permissions must be checked on every download, use a serving mechanism that meets that requirement; do not assume a signed URL can always be revoked immediately.
 
-Job export nên lưu tiêu chí và phạm vi đã được kiểm soát thay vì nguyên một hồ sơ lớn. Trước khi tạo và phát hành file, kiểm tra quyền, mục đích và trường được phép tại thời điểm tương ứng.
+Export jobs should store controlled criteria and scope rather than an entire large profile. Before generating and releasing the file, check permissions, purpose, and allowed fields at the respective times.
 
-Không để API thường đã giới hạn trường nhưng endpoint CSV hoặc GraphQL resolver vẫn trả toàn entity. Người nhận có thể chuyển sang đường ít được kiểm soát hơn để lấy cùng dữ liệu.
+Do not restrict fields in regular APIs while leaving CSV endpoints or GraphQL resolvers returning full entities. Recipients can switch to the less controlled path to obtain the same data.
 
-## 15. Một dòng thời gian minh họa
+## 15. An illustrative timeline
 
-Xét một khách mua hàng giao tận nhà, sau đó cần hỗ trợ tra cứu tiến độ:
+Consider a customer buying goods for home delivery who later needs help checking progress:
 
-| Thời điểm | Sự kiện nghiệp vụ | Quy tắc dữ liệu |
+| Time | Business event | Data rule |
 | --- | --- | --- |
-| Tạo tài khoản | Khách chưa chọn mua hàng | Không yêu cầu địa chỉ chỉ để dự phòng |
-| Chọn giao tận nhà | Cần địa chỉ giao | Thu hoặc chọn đúng địa chỉ; kiểm tra quyền tham chiếu |
-| Xác nhận đơn | Đơn được commit | Ghi sự kiện phù hợp, không phát toàn hồ sơ khách |
-| Mở case hỗ trợ | Nhân viên được giao tra cứu tiến độ | Projection chỉ có mã đơn, trạng thái và ngày giao dự kiến |
-| Cần xử lý vấn đề địa chỉ | Công việc phát sinh nhu cầu khác | Cấp quyền hành động phù hợp, không tự mở toàn hồ sơ |
-| Đóng case | Công việc hỗ trợ thông thường kết thúc | Quyền theo case không còn dùng cho lần đọc sau |
-| Job export cũ bắt đầu chạy | Quyền lúc xếp hàng đã cũ | Kiểm tra lại, không xuất chỉ vì job đã được tạo trước đó |
-| Hết nhu cầu lưu dữ liệu giao hàng ở một service | Vòng đời dữ liệu chuyển trạng thái | Xử lý theo policy, theo dõi các bản sao liên quan |
-| Client replay một operation cũ | Cần xác định tác động đã xảy ra | Giữ chống trùng nhưng áp dụng quyền đọc hiện tại |
+| Account creation | Customer has not chosen to buy | Do not require an address just in case |
+| Selecting home delivery | Delivery address needed | Collect or choose the right address; verify reference permissions |
+| Order confirmation | Order committed | Emit appropriate event; do not broadcast full customer profile |
+| Opening support case | Assigned agent checks progress | Projection has only order ID, status, and estimated delivery date |
+| Addressing an address issue | Task introduces a different need | Grant appropriate action permission without automatically opening full profile |
+| Closing case | Ordinary support work ends | Case-based permission no longer valid for subsequent reads |
+| Old export job starts running | Permissions at enqueue time are stale | Re-check; do not export merely because job was created earlier |
+| Delivery data retention need ends at a service | Data lifecycle transitions state | Handle per policy; track related copies |
+| Client replays an old operation | Must determine whether effect occurred | Preserve deduplication while applying current read permissions |
 
-Nếu đơn đang có khiếu nại cần giữ một số bằng chứng, quy trình cần xác định rõ tập dữ liệu, thẩm quyền và thời hạn của ngoại lệ. Không giữ cả hồ sơ chỉ vì một phần thông tin còn cần.
+If an order has a dispute requiring certain evidence to be retained, the workflow must specify the exact dataset, authority, and duration of the exception. Do not retain the entire profile merely because one part of the information is still needed.
 
-Dòng thời gian cũng cho thấy cùng một chủ thể có thể có quyền khác nhau ở từng bước. Một lần được xem địa chỉ không biến thành quyền xem địa chỉ ở mọi công việc tương lai.
+The timeline also shows that the same subject can hold different permissions at each step. Viewing an address once does not turn into permission to view addresses across all future tasks.
 
-## 16. Ma trận kiểm thử chống lạm dụng logic liên quan dữ liệu
+## 16. Logic abuse test matrix for data handling
 
-Kiểm thử nên quan sát dữ liệu thực sự đi qua ranh giới: HTTP response, câu truy vấn, sự kiện, log, cache và file xuất. Chỉ kiểm tra giao diện đã ẩn trường là chưa đủ.
+Tests should observe actual data crossing boundaries: HTTP responses, queries, events, logs, caches, and export files. Checking only that the UI hides fields is insufficient.
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Result to verify |
 | --- | --- |
-| Thêm `approved`, `riskScore` hoặc `totalPriceMinor` vào command không cho sửa | Không thay đổi giá, quyền hoặc trạng thái qua mass assignment |
-| Chèn field nhạy cảm vào object lồng nhau | Áp dụng chính sách field tường minh ở mọi cấp cần kiểm soát |
-| Dùng address ref của người khác | Bị từ chối theo quyền đối tượng; không sử dụng địa chỉ đó |
-| Đổi tenant ID hoặc actor ID trong payload | Không làm thay phạm vi lấy từ ngữ cảnh xác thực |
-| Nhân viên đọc đơn không thuộc case được giao | Không trả summary hoặc thông tin phụ của đơn |
-| Client tự gửi purpose điều tra | Không mở projection nhạy cảm nếu thiếu quyền và bằng chứng công việc |
-| Case vừa đóng hoặc chuyển người xử lý | Lần đọc tiếp theo kiểm tra điều kiện hiện tại |
-| Request GraphQL thêm field nhạy cảm | Không lấy được field chỉ vì object cha được phép đọc |
-| Tải CSV hoặc export của cùng đối tượng | Áp dụng phạm vi và trường tương ứng, không quay về full entity |
-| Entity có thêm thuộc tính nhạy cảm | Response projection hiện có không tự thêm thuộc tính |
-| Response đã che một trường | Không còn bản gốc trong field khác, metadata hoặc đường tải phụ |
-| Assertion do client tự tạo | Không được coi là kết quả xác minh đáng tin |
-| Assertion đúng chữ ký nhưng sai subject, tenant hoặc audience | Không áp dụng cho thao tác hiện tại |
-| Assertion hết hạn hoặc khác policy yêu cầu | Không dùng để cho qua điều kiện |
-| Kết quả đủ điều kiện hợp lệ nhưng đơn sai trạng thái | State machine vẫn từ chối lệnh |
-| Gửi token hoặc dữ liệu nhạy cảm rồi gây validation error | Log và error tracking không chứa nguyên giá trị ngoài policy |
-| Middleware bật ghi body | Không làm raw payload vượt qua ranh giới đã giới hạn |
-| Outbox hoặc dead-letter queue bị kiểm tra trực tiếp | Chỉ chứa payload đã được cho phép, có quyền và vòng đời |
-| Replay event cũ sau khi mục đích kết thúc | Không tự tạo quyền đọc hoặc khôi phục dữ liệu cũ |
-| Worker export chạy sau khi quyền bị thu hồi | Không phát hành file dựa trên quyền đã cũ |
-| Quy trình xóa lỗi ở một đích | Không báo hoàn tất toàn phạm vi; retry đúng phần còn thiếu |
-| Tác vụ xóa được giao lại nhiều lần | Không làm hỏng số dư, invariant hoặc các bản ghi khác |
-| Xóa hồ sơ rồi phát lại message trao thưởng cũ | Không phát cùng quyền lợi lần nữa nếu còn trong cam kết chống trùng |
-| Replay idempotency sau khi mất quyền xem trường | Không trả response nhạy cảm cũ chỉ vì cache còn tồn tại |
-| Xoay khóa hoặc phiên bản fingerprint | Retry trong cam kết không bị nhận nhầm thành operation mới |
-| Cùng subject xuất hiện ở hai tenant | Không tự tạo khả năng ghép ngoài phạm vi đã cho phép |
-| Báo cáo có nhóm quá nhỏ hoặc truy vấn chồng lấn | Áp dụng kiểm soát suy luận đã định, không mặc định an toàn vì không có tên |
-| Khôi phục backup cũ | Áp dụng lại quyết định vòng đời trước khi cho dữ liệu phục vụ |
-| Ngoại lệ lưu giữ hết hạn | Có quy trình xem xét và xử lý tiếp, không giữ vô thời hạn mặc định |
-| Dữ liệu ít hơn nhưng bằng chứng phê duyệt bị thiếu | Không triển khai thay đổi làm mất kiểm tra phân tách nhiệm vụ |
+| Adding `approved`, `riskScore`, or `totalPriceMinor` to disallowed command | Does not alter price, privileges, or state via mass assignment |
+| Injecting sensitive fields into nested objects | Explicit field policy enforced at every controlled level |
+| Using another user's address ref | Denied by object authorization; address is not used |
+| Changing tenant ID or actor ID in payload | Does not alter scope derived from authenticated context |
+| Employee reading an order outside assigned case | Returns no order summary or secondary details |
+| Client sending investigation purpose | Does not unlock sensitive projection without authorization and work evidence |
+| Case just closed or reassigned | Subsequent reads check current conditions |
+| GraphQL request adding sensitive field | Cannot fetch field simply because parent object is readable |
+| Downloading CSV or export of same object | Applies matching scope and fields; does not revert to full entity |
+| New sensitive attribute added to entity | Existing projection response does not automatically include it |
+| Response masks a field | Original value does not appear in other fields, metadata, or secondary downloads |
+| Client-forged assertion | Not treated as trusted verification result |
+| Validly signed assertion with wrong subject, tenant, or audience | Not applied to current operation |
+| Expired assertion or mismatched policy | Cannot bypass condition |
+| Valid eligibility result on wrong order state | State machine still rejects command |
+| Sending token or sensitive data triggering validation error | Logs and error tracking do not contain raw values outside policy |
+| Body-logging middleware enabled | Does not push raw payload past restricted boundaries |
+| Direct inspection of outbox or dead-letter queue | Contains only permitted payloads with permissions and lifecycle |
+| Replaying old event after purpose ends | Does not grant read access or restore old data |
+| Export worker runs after permission revoked | Does not release file based on stale permissions |
+| Deletion workflow fails on one target | Does not report full-scope completion; retries exact missing target |
+| Deletion task delivered multiple times | Does not corrupt balances, invariants, or other records |
+| Deleting profile then replaying old reward message | Does not issue same benefit again within deduplication commitment |
+| Idempotency replay after losing field read permission | Does not return stale sensitive response just because cache exists |
+| Rotating keys or fingerprint versions | Retries within commitment are not mistaken for new operations |
+| Same subject appears in two tenants | Does not enable cross-joining outside permitted scope |
+| Report has overly small groups or overlapping queries | Defined inference controls enforced; not assumed safe due to missing names |
+| Restoring old backup | Lifecycle decisions re-applied before serving data |
+| Retention exception expires | Review and follow-up workflow enforced rather than defaulting to indefinite keep |
+| Less data causes missing approval evidence | Changes that break separation-of-duties checks are not deployed |
 
-Với kiểm thử log hoặc event, dùng các giá trị giả có dấu hiệu nhận biết riêng để phát hiện nơi bị sao chép. Không cần dùng dữ liệu cá nhân thật để chứng minh một payload bị ghi ra nhiều đích.
+For log or event tests, use synthetic values with distinct markers to detect where they are copied. Real personal data is not needed to prove a payload is written to multiple destinations.
 
-Kiểm thử cạnh tranh cần tạo tình huống có kiểm soát giữa đóng case, đọc dữ liệu và chạy job. Phải định nghĩa điểm nào quyết định quyền có hiệu lực để đánh giá kết quả; không đưa ra một cam kết thu hồi tuyệt đối mà kiến trúc không thực thi được.
+Concurrency tests must create controlled scenarios among case closure, data reads, and job execution. Define which point determines active authorization to evaluate outcomes; do not make an absolute revocation promise the architecture cannot enforce.
 
-Ngoài kiểm tra không có dữ liệu thừa, cần có kiểm tra dương: người được giao vẫn hoàn thành công việc, giao dịch vẫn đối soát được và request trùng vẫn không tạo tác động lần hai.
+Beyond checking for the absence of excess data, run positive tests: assigned users can still complete tasks, transactions still reconcile, and duplicate requests still do not trigger a second effect.
 
-## 17. Triển khai một thay đổi tối thiểu hóa có thể kiểm chứng
+## 17. Implementing a verifiable minimization change
 
-Một lộ trình phù hợp cho hệ thống đang hoạt động:
+A suitable roadmap for an active system:
 
-1. **Chọn một luồng:** viết mục đích, quyết định và các invariant không được làm mất.
-2. **Lập bản đồ dữ liệu:** ghi rõ nguồn, người nhận, bản sao, thời hạn và chủ sở hữu.
-3. **Thiết kế hợp đồng nhỏ hơn:** command, projection, assertion và event theo công việc.
-4. **Thực thi ở server:** kiểm tra trường, đối tượng, tenant, trạng thái và quyền hiện tại.
-5. **Xử lý tương thích:** chuyển consumer và client; không duy trì endpoint cũ trả full entity vô thời hạn.
-6. **Xem lại dữ liệu đã có:** xử lý bản sao thừa theo kế hoạch, không chỉ ngừng tạo bản sao mới.
-7. **Đo và vận hành:** theo dõi cả giảm phơi lộ và khả năng giữ đúng quy tắc nghiệp vụ.
+1. **Pick one flow:** write down its purpose, decisions, and invariants that must not be broken.
+2. **Map the data:** document sources, recipients, copies, retention periods, and owners.
+3. **Design smaller contracts:** task-specific commands, projections, assertions, and events.
+4. **Enforce on the server:** check fields, objects, tenant, state, and current permissions.
+5. **Handle compatibility:** migrate consumers and clients; do not keep legacy full-entity endpoints indefinitely.
+6. **Review existing data:** handle excess copies per plan rather than merely stopping new ones.
+7. **Measure and operate:** track both exposure reduction and preservation of business rules.
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-| Nhóm | Ví dụ |
+| Group | Example |
 | --- | --- |
-| Phạm vi thu thập | Số trường chưa có mục đích rõ ràng trong từng command |
-| Phạm vi truyền | Số người nhận và số trường của từng loại event |
-| Khả năng truy cập | Số đường đọc dữ liệu chi tiết, số quyền theo case đã hết hạn |
-| Lưu giữ | Bản ghi quá hạn, job xóa bị kẹt, đích chưa xác nhận |
-| Bản sao | Export chưa hết hạn đúng cách, index hoặc queue còn payload cũ |
-| Tính đúng nghiệp vụ | Tỷ lệ retry đúng, phát hiện trùng, khả năng đối soát và phê duyệt |
-| Trải nghiệm công việc | Số case phải xin bổ sung dữ liệu, thời gian xử lý và lỗi do thiếu dữ liệu |
+| Collection scope | Count of fields lacking clear purpose in each command |
+| Transmission scope | Count of recipients and fields per event type |
+| Accessibility | Count of detailed data read paths; expired case-based permissions |
+| Retention | Overdue records, stuck deletion jobs, unconfirmed targets |
+| Copies | Unproperly expired exports; indexes or queues holding stale payloads |
+| Business correctness | Valid retry rate, duplicate detection, reconciliation, and approvals |
+| Task experience | Cases needing supplemental data requests, handling time, and errors from missing data |
 
-Giảm số trường không có nghĩa đã giảm rủi ro tương ứng: một field tài liệu gốc có thể nhạy cảm hơn nhiều field trạng thái. Cần xem nội dung, số người nhận, thời gian và khả năng liên kết.
+Reducing field counts does not automatically equate to proportional risk reduction: one original document field can be far more sensitive than many status fields. Consider content, recipient count, duration, and linkability.
 
-Khi muốn thêm dữ liệu mới, người đề xuất cần nêu quyết định được cải thiện và vì sao dữ liệu hiện có chưa đủ. Nếu không còn ai dùng một field, cần xem lại cả việc thu thập và các bản sao lịch sử thay vì chỉ bỏ khỏi màn hình.
+When proposing new data, proposers must state which decision improves and why existing data is insufficient. If nobody uses a field anymore, review both collection and historical copies instead of only removing it from the UI.
 
-## 18. Những lỗi thiết kế cần tránh
+## 18. Design mistakes to avoid
 
-- Thu cả hồ sơ ngay từ đầu chỉ để giảm việc thiết kế biểu mẫu theo bước.
-- Dùng cùng một entity cho request, response, event và log.
-- Cho client tự khai mục đích hoặc cờ quyền để đọc thêm dữ liệu.
-- Chỉ che ở giao diện trong khi response giữ bản gốc.
-- Coi mã hóa, hash hoặc tham chiếu ngẫu nhiên là lý do để giữ mọi dữ liệu.
-- Xóa bằng chứng chống trùng nhưng vẫn hứa cùng một tác động không xảy ra hai lần.
-- Cache response nhạy cảm rồi bỏ qua quyền hiện tại khi replay.
-- Dùng một TTL cho hồ sơ nguồn, assertion, log và ledger mà không xét mục đích.
-- Tuyên bố xóa hoàn tất khi mới xử lý database chính.
-- Phục hồi backup hoặc replay event làm dữ liệu hết mục đích quay lại phục vụ.
-- Dùng lý do chống gian lận để thu thập và liên kết không có giới hạn.
-- Giảm dữ liệu đến mức không còn thực thi được quyền, phê duyệt hoặc đối soát.
+- Collecting an entire profile upfront just to avoid designing multi-step forms.
+- Using the same entity for requests, responses, events, and logs.
+- Letting clients declare purposes or permission flags to read extra data.
+- Masking only in the UI while keeping raw values in the response.
+- Treating encryption, hashing, or random references as justification to retain all data.
+- Deleting duplicate-prevention evidence while promising the same effect cannot happen twice.
+- Caching sensitive responses and ignoring current permissions on replay.
+- Using one TTL across source profiles, assertions, logs, and ledgers without considering purpose.
+- Declaring deletion complete after handling only the primary database.
+- Restoring backups or replaying events in a way that brings out-of-purpose data back into service.
+- Using fraud prevention as justification for unlimited collection and linkage.
+- Stripping data to the point where authorization, approvals, or reconciliation can no longer be enforced.
 
-Thiết kế đạt mục đích khi có thể giải thích cho từng dữ liệu: **quyết định nào cần nó, ai được dùng trong phạm vi nào, vì sao độ chi tiết này là đủ, khi nào nhu cầu kết thúc và bằng chứng tối thiểu nào vẫn cần để giữ đúng quy tắc nghiệp vụ**.
+A design meets its goal when it can explain for every piece of data: **which decision needs it, who may use it within what scope, why this granularity is enough, when the need ends, and what minimal evidence remains required to uphold business rules**.

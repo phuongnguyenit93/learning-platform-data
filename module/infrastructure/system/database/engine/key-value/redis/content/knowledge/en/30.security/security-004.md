@@ -1,40 +1,40 @@
-# AUTH, tài khoản mặc định và nguyên tắc quyền tối thiểu trong Redis
+# AUTH, the Default Account, and Least Privilege in Redis
 
-## 1. Mục tiêu bài học và bối cảnh
+## 1. Lesson goals and context
 
-Redis được sử dụng cho cache, session, rate limiter, queue/Stream, dữ liệu thời gian thực và nhiều cấu trúc String, Hash, Set, Sorted Set. Mỗi thành phần Java dùng Redis thường chỉ cần **một tập lệnh và một tập key rất nhỏ**, nhưng trong thực tế không ít hệ thống lại kết nối bằng tài khoản `default` với quyền truy cập tất cả.
+Redis is used for caches, sessions, rate limiters, queues/Streams, real-time data, and String, Hash, Set, and Sorted Set structures. Each Java component using Redis typically needs only **a very small set of commands and keys**, yet in practice many systems connect using the `default` account with access to everything.
 
-Nếu một service cache vô tình hoặc do bị khai thác thực hiện `FLUSHALL`, `CONFIG SET`, `EVAL` hay đọc key session của dịch vụ khác, hậu quả có thể lan sang toàn bộ Redis. **Xác thực** chỉ trả lời “client này là ai?”, còn **ủy quyền** phải trả lời “danh tính đó được làm gì, trên dữ liệu nào?”.
+If a cache service accidentally or through exploitation runs `FLUSHALL`, `CONFIG SET`, `EVAL`, or reads another service's session keys, the impact can spread across the entire Redis server. **Authentication** only answers "who is this client?", whereas **authorization** must answer "what can this identity do, and on which data?"
 
-Bài thuộc chương **Bảo mật** của module `DATABASE_ENGINE_KEY_VALUE_REDIS`. Mục tiêu là hiểu đúng `AUTH`, user `default`, Redis Access Control Lists (ACL), nguyên tắc **least privilege** và quy trình triển khai an toàn cho Redis độc lập, Sentinel, Cluster và ứng dụng Java.
+This lesson belongs to the **Security** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module. The goal is to properly understand `AUTH`, the `default` user, Redis Access Control Lists (ACL), the **least privilege** principle, and secure deployment workflows for standalone Redis, Sentinel, Cluster, and Java applications.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt xác thực `AUTH` với giới hạn quyền Redis ACL, TLS, network isolation và bảo mật ứng dụng.
-2. Mô tả hai hình thức `AUTH password` và `AUTH username password`, cùng vai trò của `HELLO ... AUTH`.
-3. Giải thích ý nghĩa `default on nopass ~* &* +@all` trong cấu hình Redis OSS mặc định và các rủi ro của nó.
-4. Hiểu `requirepass` là cơ chế tương thích với user `default`, không phải giải pháp least privilege.
-5. Đọc/thiết kế một Redis ACL gồm `on/off`, `reset`, password rules, key patterns, channel patterns và command permissions.
-6. Tạo user có **quyền đọc/ghi đúng mức**, giới hạn prefix, tránh `+@all` cho ứng dụng.
-7. Sử dụng `ACL GETUSER`, `ACL WHOAMI`, `ACL CAT`, `ACL DRYRUN` và `ACL LOG` để xác minh/điều tra mà không thử những thao tác phá dữ liệu.
-8. Biết các giới hạn của ACL đối với multi-key, Lua/Functions, module commands, Pub/Sub và client libraries.
-9. Xây dựng kế hoạch vô hiệu hóa quyền của `default` và **luân chuyển secret** không gây lockout.
-10. Viết Java/Jedis kết nối bằng named user, TLS và cấu hình secret bên ngoài mã nguồn.
-11. Phân biệt `NOAUTH`, `WRONGPASS`, `NOPERM`, `READONLY` và lỗi network.
-12. Thiết kế kiểm thử quyền, monitoring và runbook khôi phục theo nguyên tắc tối thiểu.
+1. Distinguish `AUTH` authentication from Redis ACL privilege limits, TLS, network isolation, and application security.
+2. Describe the two forms `AUTH password` and `AUTH username password`, along with the role of `HELLO ... AUTH`.
+3. Explain the meaning of `default on nopass ~* &* +@all` in default Redis OSS configuration and its risks.
+4. Understand `requirepass` as a compatibility mechanism tied to the `default` user, not a least-privilege solution.
+5. Read/design a Redis ACL including `on/off`, `reset`, password rules, key patterns, channel patterns, and command permissions.
+6. Create users with **appropriate read/write permissions**, prefix limits, and avoid `+@all` for applications.
+7. Use `ACL GETUSER`, `ACL WHOAMI`, `ACL CAT`, `ACL DRYRUN`, and `ACL LOG` to verify/investigate without running destructive operations.
+8. Know ACL limitations for multi-key commands, Lua/Functions, module commands, Pub/Sub, and client libraries.
+9. Plan disabling `default` privileges and **rotating secrets** without causing lockouts.
+10. Write Java/Jedis code connecting with named users, TLS, and externalized secret configuration.
+11. Distinguish `NOAUTH`, `WRONGPASS`, `NOPERM`, `READONLY`, and network errors.
+12. Design privilege tests, monitoring, and recovery runbooks following least privilege.
 
-> **Giới hạn tác nghiệp:** tất cả câu lệnh thay đổi ACL trong bài chỉ dùng trên **Redis lab độc lập và có quyền quản trị**. Không chạy `ACL SETUSER default off`, `ACL LOAD`, `ACL DELUSER` hoặc thay đổi `requirepass` trên production nếu chưa chuẩn bị tài khoản quản trị thay thế, kiểm thử client/replica/Sentinel và phương án rollback. Các secret viết dưới dạng `LAB_ONLY_...` không được dùng thật.
+> **Operational boundary:** all ACL-modifying commands in this lesson are strictly for an **isolated Redis lab with admin rights**. Never run `ACL SETUSER default off`, `ACL LOAD`, `ACL DELUSER`, or change `requirepass` in production without preparing an alternative admin account, testing clients/replicas/Sentinels, and having a rollback plan. Secrets written as `LAB_ONLY_...` must never be used in real environments.
 
-## 2. Bức tranh các lớp bảo vệ Redis
+## 2. The landscape of Redis protection layers
 
-Xác thực, phân quyền và mã hóa bảo vệ **những khía cạnh khác nhau**:
+Authentication, authorization, and encryption protect **different aspects**:
 
 ```text
                      Java application
                             |
-                   Secret từ secret store
+                  Secret from secret store
                             |
-                 TLS + kiểm chứng server
+                 TLS + server verification
                             |
                      Network controls
                             |
@@ -53,54 +53,54 @@ Xác thực, phân quyền và mã hóa bảo vệ **những khía cạnh khác 
                     Redis data server
 ```
 
-Một lớp bảo vệ không thay thế các lớp còn lại:
+No single layer replaces the others:
 
-- **Firewall/private network** hạn chế ai có thể kết nối Redis, nhưng không biết một app nên được đọc những key nào.
-- **TLS** bảo vệ dữ liệu/credential trên đường truyền và có thể xác thực server bằng chứng chỉ; nó không tự cấp/giới hạn quyền lệnh.
-- **AUTH** xác thực một connection Redis.
-- **ACL** gắn quyền command, key và Pub/Sub channel cho danh tính của connection.
-- **Quản lý secret** tránh hardcode password và hỗ trợ xoay vòng/thu hồi.
-- **Audit, monitoring, backup** giúp phát hiện truy cập sai, điều tra và khôi phục sau sự cố.
+- **Firewall/private network** limits who can connect to Redis, but does not know which keys an app should read.
+- **TLS** protects data/credentials in transit and can authenticate the server via certificates; it does not grant or limit command permissions.
+- **AUTH** authenticates a Redis connection.
+- **ACL** binds command, key, and Pub/Sub channel permissions to the connection's identity.
+- **Secret management** prevents hardcoded passwords and enables rotation/revocation.
+- **Auditing, monitoring, and backups** detect unauthorized access, support investigation, and enable incident recovery.
 
-### 2.1. Redis không nên phơi Internet trực tiếp
+### 2.1. Redis should not be exposed directly to the Internet
 
-Redis có nhiều lệnh có khả năng sửa toàn bộ dữ liệu và cấu hình. Không dùng một password để biện minh việc mở port Redis cho mọi IP. Redis production nên nằm trong mạng riêng được quản lý, chỉ cho những workload và admin endpoints cần thiết kết nối.
+Redis has numerous commands capable of modifying all data and configurations. Never use a password to justify opening Redis ports to all IPs. Production Redis should sit inside a managed private network, allowing only required workloads and admin endpoints to connect.
 
-**Protected mode** của Redis là biện pháp an toàn hỗ trợ một số tình huống cấu hình không an toàn, **không phải thay thế** ACL, TLS hay firewall.
+Redis **protected mode** is a safety guard for certain insecure configurations, **not a substitute** for ACL, TLS, or firewalls.
 
-### 2.2. Authentication và authorization khác nhau
+### 2.2. Authentication and authorization are different
 
-| Câu hỏi | Cơ chế Redis | Ví dụ |
-| --- | --- | --- |
-| “Client là ai?” | `AUTH`, `HELLO ... AUTH` | `AUTH svc_catalog ...` |
-| “Client được chạy lệnh gì?” | ACL command permissions | `+get +mget`, không `+set` |
-| “Client được chạm key nào?” | ACL key patterns | `~cache:catalog:*` |
-| “Client được publish/subscribe channel nào?” | ACL channel patterns | `&events:catalog:*` |
-| “Ai có quyền đổi cấu hình?” | Tài khoản admin riêng, giới hạn `ACL`/`CONFIG` | Không cấp cho web app |
-| “Dữ liệu truyền có bị nghe lén?” | TLS/transport security | TLS Redis endpoint |
-| “Password đang lưu ở đâu?” | Secret manager / runtime configuration | Không hardcode trong Git |
+| Question | Redis mechanism | Example |
+|---|---|---|
+| "Who is the client?" | `AUTH`, `HELLO ... AUTH` | `AUTH svc_catalog ...` |
+| "Which commands may the client run?" | ACL command permissions | `+get +mget`, not `+set` |
+| "Which keys may the client touch?" | ACL key patterns | `~cache:catalog:*` |
+| "Which channels may the client publish/subscribe?" | ACL channel patterns | `&events:catalog:*` |
+| "Who may change configuration?" | Dedicated admin account, limited `ACL`/`CONFIG` | Never granted to web apps |
+| "Is transmitted data eavesdropped?" | TLS/transport security | TLS Redis endpoint |
+| "Where are passwords stored?" | Secret manager / runtime config | Never hardcoded in Git |
 
-**Sai lầm điển hình:** dùng `AUTH` thành công để kết luận một service “đã được phân quyền an toàn”. Nếu user vừa xác thực có `+@all ~* &*`, service vẫn có quyền gần như toàn bộ.
+**Classic mistake:** treating a successful `AUTH` as proof a service is "securely authorized." If the authenticated user has `+@all ~* &*`, the service still holds nearly full privileges.
 
-## 3. Các thế hệ xác thực Redis cần phân biệt
+## 3. Generations of Redis authentication to distinguish
 
-Redis trước 6.0 chủ yếu dùng password cho một danh tính mặc định qua `requirepass`. Redis 6.0 đưa vào **ACL có named users**, hỗ trợ quản lý từng service theo tập quyền.
+Redis prior to 6.0 primarily used a password for a single default identity via `requirepass`. Redis 6.0 introduced **ACLs with named users**, supporting per-service permission management.
 
-| Redis version / chế độ | Khả năng |
-| --- | --- |
-| Redis OSS trước 6.0 | `AUTH password` kiểu cũ, không có named ACL users theo Redis 6 |
-| Redis OSS 6.0+ | `AUTH username password`, `ACL SETUSER` và command/key permissions |
-| Redis OSS 6.2+ | ACL Pub/Sub channel patterns `&...`; default behavior có khác biệt theo version |
-| Redis OSS 7.0+ | `ACL DRYRUN`, ACL key read/write patterns `%R~...`/`%W~...` |
-| Redis Cluster | Mỗi Redis node áp dụng ACL theo cấu hình của node; phải đồng bộ deployment và credentials |
-| Redis Sentinel | Sentinel là **control plane riêng** với authentication/configuration riêng |
-| Redis Cloud/Software hoặc dịch vụ quản lý | Có thể phải quản lý user/role qua console/API, nhiều lệnh `ACL SETUSER` bị chặn |
+| Redis version / mode | Capabilities |
+|---|---|
+| Redis OSS prior to 6.0 | Legacy `AUTH password`, no Redis 6-style named ACL users |
+| Redis OSS 6.0+ | `AUTH username password`, `ACL SETUSER`, and command/key permissions |
+| Redis OSS 6.2+ | ACL Pub/Sub channel patterns `&...`; default behaviors vary by version |
+| Redis OSS 7.0+ | `ACL DRYRUN`, ACL read/write key patterns `%R~...`/`%W~...` |
+| Redis Cluster | Each Redis node enforces its own ACL configuration; deployments and credentials must stay synced |
+| Redis Sentinel | Sentinel is a **separate control plane** with its own authentication/configuration |
+| Redis Cloud/Software or managed services | May require managing users/roles via console/API; many `ACL SETUSER` commands blocked |
 
-Bài tập dùng Redis OSS có ACL; không mặc định tất cả managed Redis cung cấp quyền administrator hoặc cùng cú pháp cho mọi tính năng.
+Exercises use ACL-enabled Redis OSS; do not assume all managed Redis services grant admin privileges or identical syntax for all features.
 
-### 3.1. Kiểm tra phiên bản trước khi dùng lệnh mới
+### 3.1. Check the version before using newer commands
 
-Trong Redis lab có quyền tương ứng:
+In an appropriately privileged Redis lab:
 
 ```redis
 INFO server
@@ -108,157 +108,157 @@ COMMAND INFO AUTH
 COMMAND INFO ACL
 ```
 
-`INFO server` giúp xác định `redis_version`. Một số lệnh ACL mở rộng chỉ có ở bản mới; nếu chạy vào Redis cũ có thể nhận unknown command. Với managed service, lệnh tồn tại chưa chắc user được phép gọi.
+`INFO server` identifies `redis_version`. Extended ACL commands exist only in newer releases; running them against older Redis returns unknown command errors. On managed services, a command existing does not guarantee the user is permitted to call it.
 
-### 3.2. Redis ACL không tương đương role model đầy đủ của tổ chức
+### 3.2. Redis ACL is not equivalent to a full enterprise role model
 
-ACL tạo các **user** và luật trực tiếp cho user; không có generic role hierarchy như IAM của cloud. Nếu nhiều service cần cùng quyền, nên tạo template quyền ở Infrastructure as Code rồi áp dụng riêng cho từng user, tránh cho mọi service dùng chung một credential.
+ACL defines **users** and rules directly per user; there is no generic role hierarchy like cloud IAM. If multiple services need the same permissions, define permission templates in Infrastructure as Code and apply them separately to each user—avoid sharing one credential across services.
 
-## 4. AUTH: cú pháp một tham số và hai tham số
+## 4. AUTH: single-argument and two-argument syntax
 
-`AUTH` xác thực **connection hiện tại**:
+`AUTH` authenticates the **current connection**:
 
 ```redis
 AUTH password
 AUTH username password
 ```
 
-- **Một tham số:** mặc định username là `default`.
-- **Hai tham số:** chỉ rõ một named ACL user.
-- Nếu credential hợp lệ và user đang `on`, Redis thường trả `OK`.
-- Nếu sai, Redis có thể trả `WRONGPASS`; nguyên nhân có thể là username sai, password sai hoặc user `off`.
-- `AUTH` không cấp thêm quyền vượt ACL của user vừa xác thực.
+- **One argument:** defaults username to `default`.
+- **Two arguments:** specifies a named ACL user.
+- If credentials are valid and the user is `on`, Redis usually returns `OK`.
+- If invalid, Redis may return `WRONGPASS`; causes include wrong username, wrong password, or user `off`.
+- `AUTH` grants no privileges beyond the authenticated user's ACL.
 
-### 4.1. Ví dụ lab với named user
+### 4.1. Lab example with a named user
 
-Sau khi administrator đã tạo user trong Redis lab:
+After an administrator creates the user in a Redis lab:
 
 ```redis
 AUTH svc_catalog LAB_ONLY_REPLACE_WITH_RANDOM_SECRET
 ACL WHOAMI
 ```
 
-Kỳ vọng `AUTH` trả `OK` và `ACL WHOAMI` trả `svc_catalog` **nếu** user được phép chạy `ACL WHOAMI` theo chính sách và phiên bản phù hợp. Không phải ứng dụng nào cũng nên có quyền gọi các lệnh introspection; nếu `ACL WHOAMI` bị `NOPERM`, cách xác thực chính vẫn là kết quả `AUTH` và kiểm thử command được phép.
+Expect `AUTH` to return `OK` and `ACL WHOAMI` to return `svc_catalog` **if** the user is allowed to run `ACL WHOAMI` per applicable policy and version. Not every app should be allowed introspection commands; if `ACL WHOAMI` gets `NOPERM`, verify authentication via the `AUTH` result and testing permitted commands.
 
-> **Không nhập password thật trong transcript, ticket, command-line argument hoặc màn hình chia sẻ.** Command lab minh họa cú pháp, không khuyến khích gõ credential production ngay trong Redis CLI/history.
+> **Never type real passwords in transcripts, tickets, command-line arguments, or shared screens.** Lab commands illustrate syntax; they do not endorse typing production credentials into Redis CLI/history.
 
-### 4.2. Lệnh AUTH không bật mã hóa
+### 4.2. AUTH does not enable encryption
 
-Nếu kết nối Redis không có TLS và mạng không được bảo vệ, dữ liệu xác thực hoặc payload Redis có thể đi qua kênh không mã hóa. `AUTH` chỉ là kiểm tra credential; nó **không chuyển kết nối TCP thành TLS**.
+If a Redis connection lacks TLS and the network is unprotected, authentication data or Redis payloads can traverse an unencrypted channel. `AUTH` only checks credentials; it **does not upgrade a TCP connection to TLS**.
 
-Ứng dụng production nên dùng TLS với xác minh hostname/certificate khi hạ tầng hỗ trợ; không vô hiệu hóa kiểm chứng chứng chỉ chỉ để “kết nối được”.
+Production apps should use TLS with hostname/certificate verification whenever supported by infrastructure; never disable certificate verification just to "connect."
 
-### 4.3. Authentication tồn tại theo connection
+### 4.3. Authentication is per connection
 
-Khi connection pool cấp connection mới, nó phải được xác thực theo cấu hình client. Sau reconnect/failover, không giả định trạng thái AUTH của một socket cũ vẫn áp dụng cho socket mới.
+When a connection pool opens a new connection, it must authenticate per client config. After reconnect/failover, do not assume the `AUTH` state of an old socket carries over to a new socket.
 
-Một Redis client chuẩn sẽ thực hiện AUTH/HELLO tương ứng trong handshake; không tự gắn một `AUTH` thủ công vào mỗi request HTTP.
+Standard Redis clients handle `AUTH`/`HELLO` automatically during handshake; do not manually attach `AUTH` to every HTTP request.
 
 ### 4.4. HELLO ... AUTH
 
-Với client hỗ trợ RESP3:
+For clients supporting RESP3:
 
 ```redis
 HELLO 3 AUTH svc_catalog LAB_ONLY_REPLACE_WITH_RANDOM_SECRET
 ```
 
-`HELLO` có thể thương lượng phiên bản RESP và xác thực kết nối cùng lúc. Java client thường tự quản lý giao thức này; không phải tự thêm `HELLO 3` vào mọi workflow.
+`HELLO` negotiates the RESP version and authenticates the connection in one step. Java clients generally manage this protocol automatically; you do not need to manually add `HELLO 3` everywhere.
 
-## 5. User default: vì sao cấu hình mặc định cần được hiểu rõ?
+## 5. The default user: why default settings must be clearly understood
 
-Trong Redis OSS dùng cấu hình ACL mặc định chưa được bảo vệ, một output điển hình của `ACL LIST` là:
+In an unprotected default ACL configuration of Redis OSS, typical `ACL LIST` output looks like:
 
 ```text
 user default on nopass ~* &* +@all
 ```
 
-Diễn giải:
+Breakdown:
 
-| Thành phần | Ý nghĩa |
-| --- | --- |
-| `default` | User đặc biệt có sẵn khi Redis khởi tạo |
-| `on` | User đang được bật |
-| `nopass` | User không cần password theo ACL; bất kỳ password thử với user này cũng được chấp nhận theo semantics `nopass` |
-| `~*` | Cho phép truy cập mọi key theo key pattern |
-| `&*` | Cho phép mọi Pub/Sub channel theo channel pattern (khi tính năng hỗ trợ) |
-| `+@all` | Cho phép tất cả Redis commands, bao gồm những command do module cung cấp |
+| Component | Meaning |
+|---|---|
+| `default` | Special built-in user created when Redis initializes |
+| `on` | User is enabled |
+| `nopass` | User requires no password per ACL; any password tried against this user is accepted per `nopass` semantics |
+| `~*` | Permits access to all keys per key pattern |
+| `&*` | Permits all Pub/Sub channels per channel pattern (when supported) |
+| `+@all` | Permits all Redis commands, including module-provided commands |
 
-**Đây không phải cấu hình an toàn để phơi ra cho những client không tin cậy.** Một kết nối mới có thể được mặc định gắn user `default` và không cần AUTH khi `default` đang `on nopass`.
+**This is not a safe configuration to expose to untrusted clients.** New connections can default to `default` without calling `AUTH` when `default` is `on nopass`.
 
-### 5.1. Default user không phải chỉ là “người dùng không có tên”
+### 5.1. Default user is not simply an "unnamed user"
 
-`default` là một ACL user thực với trạng thái và quyền riêng. Redis giữ tính tương thích với các client cũ bằng cách cho phép `AUTH password` ngầm đăng nhập `default`.
+`default` is a real ACL user with its own state and permissions. Redis preserves compatibility with legacy clients by letting `AUTH password` implicitly log in as `default`.
 
-Do đó, hai service kết nối mà không gửi username có thể đang dùng **cùng một danh tính**; khó phân biệt trách nhiệm và tách quyền.
+Consequently, two services connecting without a username may share **the exact same identity**, making accountability and privilege separation difficult.
 
-### 5.2. Vì sao nopass nguy hiểm?
+### 5.2. Why is nopass dangerous?
 
-`nopass` **không có nghĩa password là chuỗi trống cần được bảo vệ**. Nó biểu diễn chế độ **không cần password**. Kết hợp với `+@all ~*`, bất kỳ client có thể kết nối sẽ có tập quyền rất lớn.
+`nopass` **does not mean an empty password that still gets protected**. It represents **no password required**. Combined with `+@all ~*`, any client able to connect receives massive privileges.
 
-Đừng nhầm với:
-- Một user có password mạnh nhưng chỉ được phép `+get`.
-- Một user `off` không thể đăng nhập mới.
-- Một user `on` nhưng không có password và không có `nopass`, không thể đăng nhập bằng credential thông thường.
+Do not confuse this with:
+- A user with a strong password permitted only `+get`.
+- An `off` user unable to open new logins.
+- An `on` user with neither a password nor `nopass`, unable to log in via normal credentials.
 
-### 5.3. Không kết luận production thực tế đang cấu hình như trên
+### 5.3. Never assume production is configured as above
 
-Một Redis production có thể đã:
-- Đặt password cho `default`.
-- Vô hiệu hóa `default`.
-- Giới hạn lệnh/key của `default`.
-- Dùng `aclfile` hoặc cấu hình inline.
-- Có RBAC từ managed Redis.
+A production Redis instance may already have:
+- A password set on `default`.
+- `default` disabled.
+- `default` commands/keys restricted.
+- `aclfile` or inline configuration.
+- Managed Redis RBAC.
 
-Vì vậy, **phải đọc cấu hình hiệu lực có quyền**, không suy từ phiên bản hay tài liệu rằng user `default` đang có quyền cao nhất.
+Therefore, **read the effective configuration with authorized privileges**, rather than guessing from docs or version that `default` currently holds top privileges.
 
-### 5.4. Khi nào nên vô hiệu hóa default?
+### 5.4. When should default be disabled?
 
-Trong một hệ thống đã chuyển toàn bộ ứng dụng sang named users, có admin/break-glass user riêng và đã xác nhận đường truy cập vận hành, tổ chức có thể chọn:
+In a system where all applications have migrated to named users, a dedicated admin/break-glass user exists, and operational access paths are verified, an organization may choose:
 
 ```redis
 ACL SETUSER default off
 ```
 
-**Đây chỉ là ví dụ thao tác quản trị**, không phải câu lệnh thực hành tùy tiện. Nếu thực hiện sớm, ứng dụng/monitoring/replica còn dùng `default` có thể mất khả năng reconnect; administrator có thể tự khóa cửa.
+**This is solely an administrative operation example**, not a casual exercise command. Done prematurely, apps/monitoring/replicas still relying on `default` will fail to reconnect; administrators can lock themselves out.
 
-Ngoài ra, việc disable user không nhất thiết lập tức ngắt mọi **connection đang authenticated** với user đó. Phải có kế hoạch xử lý connection cũ và kiểm thử kết nối mới, không dùng “đã off nên không còn ai dùng được” như bằng chứng đầy đủ.
+Furthermore, disabling a user does not necessarily sever every **already-authenticated connection** using that user immediately. Plan how to handle existing connections and test new connections, rather than treating "set off so nobody can use it" as complete proof.
 
-## 6. requirepass là gì và giới hạn của nó?
+## 6. What is requirepass and what are its limits?
 
-Một cấu hình kiểu cũ:
+A legacy-style configuration:
 
 ```conf
 requirepass LAB_ONLY_NOT_A_REAL_SECRET
 ```
 
-Trong Redis 6+, `requirepass` là cơ chế tương thích gắn yêu cầu password vào **default user**. Một client cũ có thể gọi:
+In Redis 6+, `requirepass` is a compatibility directive attaching a password requirement to the **default user**. Older clients can call:
 
 ```redis
 AUTH LAB_ONLY_NOT_A_REAL_SECRET
 ```
 
-Nhưng xét theo least privilege, “mọi service dùng cùng một password global” có các hạn chế:
+Yet from a least-privilege standpoint, "all services sharing one global password" has drawbacks:
 
-1. Khó biết service nào thực hiện một lệnh.
-2. Không dễ thu hồi credential của một service mà không ảnh hưởng service khác.
-3. Nếu `default` có `+@all ~*`, password không ngăn command quá quyền.
-4. Rotation cần phối hợp nhiều client cùng lúc.
-5. Password bị lộ ở một service có thể ảnh hưởng toàn Redis.
-6. Không giới hạn key namespace/channel riêng của từng tenant.
+1. Hard to tell which service executed a command.
+2. Hard to revoke one service's credential without impacting others.
+3. If `default` has `+@all ~*`, a password does not block over-privileged commands.
+4. Rotation requires coordinating many clients simultaneously.
+5. One service leaking the password exposes all of Redis.
+6. Cannot isolate key namespaces/channels per tenant.
 
-**Hướng nên chọn:** dùng **named users với ACL**, một danh tính cho mỗi service/role thực tế, quyền được cấp theo contract.
+**Preferred direction:** use **named users with ACL**, one identity per real service/role, with permissions granted per contract.
 
-### 6.1. requirepass và aclfile
+### 6.1. requirepass and aclfile
 
-Các phiên bản Redis/cấu hình triển khai có quy tắc cụ thể khi dùng `requirepass` cùng ACL users/`aclfile`. Không nên dùng hai nguồn cấu hình cạnh tranh như một cách “xác thực hai lần”. Kiểm tra cách Redis instance thực tế nạp ACL và nguồn IaC đang quản lý.
+Specific Redis versions/deployments enforce particular rules when combining `requirepass` with ACL users/`aclfile`. Do not run two competing configuration sources as a way to "double authenticate." Check how your actual Redis instance loads ACLs and which IaC source manages it.
 
-### 6.2. Chuyển từ requirepass phải tương thích client
+### 6.2. Migrating off requirepass requires client compatibility
 
-Nếu một service Java cũ chỉ gửi password mà không hỗ trợ username, nó sẽ tiếp tục đăng nhập `default`. Muốn chuyển sang `svc_catalog`, client cần hỗ trợ `username + password`, đồng thời driver/pool phải dùng đúng hai giá trị đó.
+If a legacy Java service only sends a password without username support, it continues logging in as `default`. To switch to `svc_catalog`, the client must support `username + password`, and the driver/pool must pass both values properly.
 
-## 7. Redis ACL định nghĩa những chiều quyền nào?
+## 7. Which permission dimensions does Redis ACL define?
 
-Một ACL user có các thành phần:
+An ACL user comprises:
 
 ```text
 user <name>
@@ -270,61 +270,61 @@ user <name>
     optional selectors / advanced rules
 ```
 
-Một ví dụ về ý tưởng:
+Conceptual example:
 
 ```text
 user svc_catalog
     on
-    password: do secret manager cấp
+    password: supplied by secret manager
     commands: GET, MGET, EXISTS, TTL
     keys: cache:catalog:*
-    channels: không có
+    channels: none
 ```
 
-Đây là **mô hình phân quyền**, không phải cú pháp một câu lệnh. Các phần bên dưới sẽ chuyển thành ACL rule thực tế.
+This is a **permission model**, not single-command syntax. Subsequent sections translate it into actual ACL rules.
 
-### 7.1. Trạng thái on/off
+### 7.1. on/off status
 
-- `on`: user được phép authentication khi credential phù hợp.
-- `off`: user không được AUTH mới.
-- Disabled user vẫn có thể có các permission cấu hình sẵn để kích hoạt lại về sau.
-- Thay đổi trạng thái user phải xét đến **connection hiện tại** và kế hoạch thu hồi.
+- `on`: user is allowed to authenticate with matching credentials.
+- `off`: user cannot perform new `AUTH` logins.
+- A disabled user can retain preconfigured permissions for later re-enabling.
+- Changing user state must account for **existing connections** and revocation plans.
 
 ### 7.2. Password rules
 
-- `>password`: thêm password được chấp nhận cho user.
-- `<password`: gỡ một password đang tồn tại.
-- `resetpass`: bỏ danh sách password và loại bỏ trạng thái `nopass` tương ứng.
-- `nopass`: không yêu cầu password; cũng xóa danh sách password được cấu hình.
-- `#hash` và `!hash` hỗ trợ quản lý password dưới dạng SHA-256 hash theo cú pháp Redis ACL (chỉ dùng khi có pipeline quản lý bí mật phù hợp).
+- `>password`: adds an accepted password for the user.
+- `<password`: removes an existing password.
+- `resetpass`: clears the password list and removes `nopass` status accordingly.
+- `nopass`: requires no password; also clears configured passwords.
+- `#hash` and `!hash` manage passwords as SHA-256 hashes per Redis ACL syntax (use only with an appropriate secret-management pipeline).
 
-Câu lệnh `ACL SETUSER` có thể đưa password vào command argument. Trong shell, ký tự `>`/`<` còn có ý nghĩa redirection. **Không paste password thật vào terminal shell/script hoặc log công khai.** Ví dụ chỉ mô tả syntax để dùng trong Redis CLI lab; production phải đi qua secret manager và quy trình bảo vệ.
+`ACL SETUSER` puts passwords into command arguments. In a shell, `>`/`<` also act as redirection operators. **Never paste real passwords into shell terminals/scripts or public logs.** Examples only illustrate syntax for a Redis CLI lab; production must go through a secret manager and protected workflows.
 
-### 7.3. Reset không giống resetpass
+### 7.3. reset is not resetpass
 
-- `resetpass`: chỉ xử lý phần mật khẩu.
-- `resetkeys`: xóa các key patterns đang được phép.
-- `resetchannels`: xóa channel patterns đang được phép.
-- `-@all` hoặc `nocommands`: bỏ quyền command.
-- `reset`: reset toàn diện rule set theo semantics user của Redis, đưa user về trạng thái hạn chế để cấu hình lại có chủ đích.
+- `resetpass`: affects passwords only.
+- `resetkeys`: clears permitted key patterns.
+- `resetchannels`: clears permitted channel patterns.
+- `-@all` or `nocommands`: removes command permissions.
+- `reset`: comprehensively resets the rule set per Redis user semantics, placing the user into a restricted state for deliberate reconfiguration.
 
-Dùng `reset` khi xây một ACL từ đầu trong lab/automation giảm rủi ro để sót quyền từ lần cấu hình trước, nhưng **không áp dụng trên user đang phục vụ production khi chưa có chuyển đổi từng bước**.
+Using `reset` when building an ACL from scratch in lab/automation reduces the risk of leftover rules from prior setups, but **never apply it to an active production user without a phased transition**.
 
-## 8. Cấp quyền command: chính xác thay vì cấp cả nhóm quá rộng
+## 8. Granting command permissions: precise allowlists over broad categories
 
-ACL dùng dấu cộng hoặc trừ:
+ACL uses plus or minus signs:
 
 ```text
-+get          Cho phép GET
-+set          Cho phép SET
--mget         Cấm MGET
-+@read        Cho phép category read
-+@write       Cho phép category write
--@all         Loại bỏ mọi command
-+@all         Cho phép mọi command
++get          Allow GET
++set          Allow SET
+-mget         Deny MGET
++@read        Allow read category
++@write       Allow write category
+-@all         Remove all commands
++@all         Allow all commands
 ```
 
-Các category có thể xem bằng:
+View categories with:
 
 ```redis
 ACL CAT
@@ -333,43 +333,43 @@ ACL CAT write
 ACL CAT dangerous
 ```
 
-### 8.1. Cấp từng command khi có thể
+### 8.1. Grant individual commands when possible
 
-Một service chỉ đọc catalog thường cần:
+A catalog-reading service typically needs:
 
 ```text
 +get +mget +exists +ttl +pttl
 ```
 
-Nếu chỉ cần năm lệnh đó, đừng cấp `+@all` hoặc `+@read` trước rồi trừ ngẫu nhiên, vì những category có thể chứa nhiều command service chưa cần.
+If only those five commands are needed, do not grant `+@all` or `+@read` first and subtract randomly, because categories can include many commands the service does not need.
 
-### 8.2. Vì sao +@all -@dangerous vẫn quá rộng?
+### 8.2. Why is +@all -@dangerous still too broad?
 
-Cách cấp:
+Granting:
 
 ```text
 +@all -@dangerous
 ```
 
-vẫn có thể cho phép nhiều thao tác đọc/ghi ngoài mục tiêu của service và module commands, vì `+@all` bao gồm cả command của module. Danh sách category còn phụ thuộc phiên bản và module.
+can still allow many unintended read/write operations and module commands, since `+@all` includes module commands. Category contents also vary across versions and modules.
 
-**Nguyên tắc:** ưu tiên allowlist command cụ thể thay vì cấp rộng rồi blacklist. `-@dangerous` không thay thế phân quyền key và quản lý admin.
+**Rule:** prefer an explicit command allowlist over broad grants plus denylists. `-@dangerous` does not replace key authorization or admin separation.
 
-### 8.3. Command categories không tự cấp module commands
+### 8.3. Command categories do not automatically grant module commands
 
-Redis module (ví dụ Redis Search/JSON ở các bản phân phối liên quan) có command riêng; các category như `+@read` không mặc nhiên bao phủ toàn bộ module command. Cần kiểm tra bảng command/module của phiên bản và cấp đúng tên lệnh module khi cần.
+Redis modules (e.g., Redis Search/JSON in relevant distributions) define separate commands; categories like `+@read` do not inherently cover all module commands. Check the version's command/module table and grant exact module command names when required.
 
-Không sử dụng `+@all` để “sửa nhanh” lỗi `NOPERM` từ một module.
+Never use `+@all` to "quick-fix" `NOPERM` from a module.
 
-### 8.4. Quyền subcommand nâng cao
+### 8.4. Advanced subcommand permissions
 
-Một số command có subcommand nhạy cảm, ví dụ quản trị cấu hình. Redis ACL ở các phiên bản hỗ trợ có cơ chế cấp quyền subcommand như `+config|get`, nhưng cần thử trên đúng server version và công cụ quản lý ACL.
+Some commands have sensitive subcommands, such as config management. Supporting Redis ACL versions allow subcommand grants like `+config|get`, though you must test on the exact server version and ACL management tooling.
 
-Ngay cả khi có thể cấp `CONFIG GET` riêng, không cấp `CONFIG SET`/`CONFIG REWRITE` cho service thường. Hãy cân nhắc có thật sự cần introspection config từ app hay không.
+Even when `CONFIG GET` can be granted separately, never grant `CONFIG SET`/`CONFIG REWRITE` to regular services. Consider whether the app genuinely needs config introspection at all.
 
-## 9. Giới hạn key bằng pattern
+## 9. Restricting keys with patterns
 
-ACL dùng cú pháp:
+ACL uses the syntax:
 
 ```text
 ~cache:catalog:*
@@ -377,47 +377,47 @@ ACL dùng cú pháp:
 ~app:tenant42:*
 ```
 
-`~pattern` cho phép command có truy cập key phù hợp với glob-style pattern. `~*` nghĩa mọi key, thường quá rộng cho service chỉ phụ trách một namespace.
+`~pattern` allows commands accessing keys matching a glob-style pattern. `~*` means all keys—typically far too broad for a service responsible for a single namespace.
 
-### 9.1. Ví dụ reader chỉ truy cập catalog
+### 9.1. Example: reader accessing catalog only
 
 ```text
 commands: +get +mget +exists
 keys: ~cache:catalog:*
 ```
 
-Khi đã xác thực:
-- `GET cache:catalog:product:100` → được phép về command và key.
-- `GET session:web:abc` → bị `NOPERM` vì key không thuộc prefix.
-- `SET cache:catalog:product:100 ...` → bị `NOPERM` vì không có `+set`.
+Once authenticated:
+- `GET cache:catalog:product:100` → permitted on command and key.
+- `GET session:web:abc` → `NOPERM` because key is outside prefix.
+- `SET cache:catalog:product:100 ...` → `NOPERM` because `+set` is absent.
 
-**Cả hai lớp đều phải đúng:** command được phép **và** key phù hợp. Cấp `+get` một mình không tự cho phép mọi key nếu không có key pattern.
+**Both layers must pass:** command permitted **and** key matched. Granting `+get` alone does not allow all keys without a key pattern.
 
-### 9.2. Multi-key command
+### 9.2. Multi-key commands
 
-Với:
+For:
 
 ```redis
 MGET cache:catalog:product:1 cache:catalog:product:2
 ```
 
-cả hai key phải phù hợp ACL, đồng thời phải có `+mget`.
+both keys must satisfy ACL, and `+mget` must be permitted.
 
-Nếu một key nằm trong `session:web:*`, kết quả thường bị `NOPERM`. Đừng xem ACL pattern chỉ kiểm tra key đầu tiên rồi suy những key sau được bỏ qua.
+If one key lies in `session:web:*`, the command typically fails with `NOPERM`. Never assume ACL pattern checks only the first key and skips subsequent ones.
 
-### 9.3. ACL pattern không phải cơ chế tenant isolation hoàn chỉnh
+### 9.3. ACL patterns are not a complete tenant-isolation mechanism
 
-Một prefix ACL hữu ích nhưng chưa chắc đủ để cô lập tenant trong mọi kiểu dữ liệu:
-- Một Hash chứa cả tenant A và tenant B ở **cùng key** không thể tách quyền tới từng field chỉ bằng `~prefix:*` thông thường.
-- Redis module/search có thể dùng query/index riêng, cần đánh giá command/key semantics và tenant filtering.
-- Lua/Functions có thể chạm nhiều key theo cách code cần kiểm tra.
-- Không cấp một key pattern quá rộng nếu tên key có các biến do người dùng kiểm soát.
+A prefix ACL helps, yet cannot isolate tenants across all data structures:
+- A single Hash storing both tenant A and tenant B inside **the same key** cannot separate per-field access using standard `~prefix:*`.
+- Redis modules/search may use separate queries/indexes requiring command/key semantics evaluation and tenant filtering.
+- Lua/Functions can touch multiple keys in ways requiring code review.
+- Never grant a broad key pattern if key names include user-controlled variables.
 
-Thiết kế key naming và chia dữ liệu phải đi cùng ACL, không trông vào prefix như một hàng rào duy nhất cho dữ liệu nhạy cảm.
+Key naming and data partitioning must accompany ACL; never treat prefixes as the sole barrier for sensitive data.
 
-### 9.4. Đọc và ghi key patterns trên Redis 7.0+
+### 9.4. Read and write key patterns on Redis 7.0+
 
-Redis ACL hỗ trợ pattern theo loại truy cập:
+Redis ACL supports access-type patterns:
 
 ```text
 %R~cache:catalog:*
@@ -425,135 +425,135 @@ Redis ACL hỗ trợ pattern theo loại truy cập:
 %RW~cache:catalog:*
 ```
 
-Ý nghĩa:
-- `%R~...`: cho phép thao tác đọc dữ liệu theo semantics của Redis ACL.
-- `%W~...`: cho phép thao tác ghi.
-- `%RW~...`: tương đương quyền đọc/ghi thông thường `~...`.
+Meaning:
+- `%R~...`: permits data-reading operations per Redis ACL semantics.
+- `%W~...`: permits writing operations.
+- `%RW~...`: equivalent to normal read/write `~...` permission.
 
-Cần lưu ý cách Redis xác định “read” có sắc thái riêng: một số command metadata hoặc kiểm tra tồn tại không được phân loại giống `GET`. Vì vậy, **phải kiểm thử câu lệnh thực tế bằng `ACL DRYRUN`** trên phiên bản phù hợp, không đoán quyền chỉ từ tên command.
+Note that how Redis classifies "read" has nuances: some metadata or existence-check commands are not classified identically to `GET`. Thus, **test actual commands with `ACL DRYRUN`** on the target version rather than guessing permissions from command names.
 
-## 10. Pub/Sub channel patterns và giới hạn quyền nhận/gửi
+## 10. Pub/Sub channel patterns and send/receive boundaries
 
-Từ Redis 6.2, ACL có thể giới hạn channel:
+Since Redis 6.2, ACL can restrict channels:
 
 ```text
 &events:catalog:*
 &notifications:order:*
 ```
 
-Một user dùng Pub/Sub cần **cả quyền command** và **channel phù hợp**:
+A user utilizing Pub/Sub needs **both command permissions** and **matching channels**:
 
 ```text
 +publish +subscribe
 &events:catalog:*
 ```
 
-### 10.1. Không quên resetchannels
+### 10.1. Do not forget resetchannels
 
-Một user chỉ đọc key và **không dùng Pub/Sub** nên không có channel permission. Trong cấu hình ACL rõ ràng:
+A user reading keys only and **not using Pub/Sub** should have no channel permissions. Explicitly in ACL config:
 
 ```text
 resetchannels
 ```
 
-Loại bỏ quyền channel đã cấp trước đó. Nếu user cần Pub/Sub, dùng `resetchannels` trước rồi cấp riêng channel được phép.
+Removes previously granted channel permissions. If a user needs Pub/Sub, use `resetchannels` first and then grant only permitted channels.
 
-### 10.2. Khác biệt mặc định theo phiên bản
+### 10.2. Default differences across versions
 
-Redis 6.2 có behavior tương thích với Redis 6.0 liên quan quyền channel của **user mới**; Redis 7.0 thay đổi mặc định của `acl-pubsub-default` theo hướng hạn chế channel mới.
+Redis 6.2 had compatibility behavior with Redis 6.0 regarding channel permissions of **new users**; Redis 7.0 changed `acl-pubsub-default` toward restricting new channels.
 
-**Không dựa vào default behavior để bảo mật.** Cấu hình rõ `resetchannels` rồi cấp `&pattern` cho từng user; kiểm tra `ACL GETUSER` và test thật.
+**Never rely on default behavior for security.** Explicitly configure `resetchannels`, grant `&pattern` per user, inspect `ACL GETUSER`, and run real tests.
 
-### 10.3. PSUBSCRIBE cần kiểm tra riêng
+### 10.3. PSUBSCRIBE needs separate verification
 
-Với ACL, `PSUBSCRIBE` có quy tắc đối chiếu pattern channel không giống hoàn toàn `SUBSCRIBE`/`PUBLISH`. Một pattern subscription có thể cần **khớp literal với pattern đã cấp**, không chỉ giao nhau về mặt tập channel.
+In ACL, `PSUBSCRIBE` follows channel-pattern matching rules that differ slightly from `SUBSCRIBE`/`PUBLISH`. A pattern subscription may require a **literal match against the granted pattern**, not merely channel-set overlap.
 
-Do đó:
-- Kiểm thử `SUBSCRIBE events:catalog:changed`.
-- Kiểm thử `PUBLISH events:catalog:changed ...`.
-- Kiểm thử `PSUBSCRIBE events:catalog:*` theo ACL pattern.
-- Không cấp `&*` chỉ để tránh lỗi cho worker nhận một vài channel.
+Therefore:
+- Test `SUBSCRIBE events:catalog:changed`.
+- Test `PUBLISH events:catalog:changed ...`.
+- Test `PSUBSCRIBE events:catalog:*` against the ACL pattern.
+- Never grant `&*` just to avoid errors for a worker listening to a few channels.
 
-## 11. Tạo user mới: mặc định hạn chế và ACL SETUSER cộng dồn
+## 11. Creating a new user: restricted by default and cumulative ACL SETUSER
 
-Một user chưa tồn tại khi được tạo bằng `ACL SETUSER` thường bắt đầu ở trạng thái hạn chế: chưa có quyền command/key và chưa thể xác thực cho đến khi kích hoạt/cấp mật khẩu phù hợp.
+A nonexistent user created via `ACL SETUSER` normally starts in a restricted state: no command/key permissions and unable to authenticate until enabled and given suitable credentials.
 
-Ví dụ lab:
+Lab example:
 
 ```redis
 ACL SETUSER svc_new
 ACL GETUSER svc_new
 ```
 
-User mới có thể xuất hiện `off` và không có quyền hoạt động.
+The new user may appear `off` with no operational permissions.
 
-### 11.1. ACL SETUSER áp dụng incrementally
+### 11.1. ACL SETUSER applies incrementally
 
-Hai lệnh:
+Two commands:
 
 ```redis
 ACL SETUSER svc_new +get
 ACL SETUSER svc_new +set
 ```
 
-thường tạo ra **cả hai quyền** `+get` và `+set` trên user, không phải lệnh sau thay thế lệnh trước.
+generally produce **both** `+get` and `+set` permissions on the user—the second command does not overwrite the first.
 
-Tương tự, nếu thêm `~session:*` sau khi đã có `~cache:*`, cả hai prefix có thể tiếp tục được phép. Đây là lỗi phổ biến khi automation “cập nhật ACL” mà không reset các quyền cũ.
+Similarly, adding `~session:*` after `~cache:*` may allow both prefixes. This is a common bug when automation "updates ACLs" without resetting prior privileges.
 
-### 11.2. Reset để tạo contract deterministic
+### 11.2. Reset to create a deterministic contract
 
-Khi làm trên lab/user riêng được phép thay:
+When working on an allowed lab/dedicated user:
 
 ```redis
 ACL SETUSER svc_new reset
 ```
 
-Sau đó đặt lại user theo contract đầy đủ. Trên production, thay đổi ACL phải là **quá trình migration có rollback** vì reset có thể khiến client đang chạy mất quyền ngay lập tức.
+Then configure the user to the full contract. In production, ACL changes must follow a **migration with rollback**, as `reset` can immediately strip active clients' privileges.
 
-### 11.3. Không sửa user khác chỉ để test
+### 11.3. Never modify another user just to test
 
-Nếu Redis lab dùng chung, cũng không nên thay đổi user do lớp học khác quản lý. Tạo tên user lab riêng, key demo riêng và dọn đúng phạm vi được cấp phép sau bài học.
+Even on a shared Redis lab, never alter users managed by another team/class. Create your own lab username and demo keys, and clean up strictly within your authorized scope after the lesson.
 
-## 12. Bài lab A — user chỉ đọc namespace catalog
+## 12. Lab A — Read-only user for the catalog namespace
 
-**Tiền đề:** Redis OSS 7+ chạy trong lab cô lập, có admin riêng với quyền quản lý ACL. Những chuỗi password viết dưới đây là **placeholder dùng để học**, tuyệt đối không dùng làm secret thực tế. Chỉ chạy trong **redis-cli interactive kết nối an toàn**; khi thao tác qua shell, phải xử lý ký tự `>` và chính sách bảo mật shell phù hợp.
+**Prerequisites:** Redis OSS 7+ running in an isolated lab with a dedicated admin account holding ACL management rights. Passwords below are **learning placeholders**, never real secrets. Run only in an **interactive `redis-cli` over a secure connection**; when using a shell, handle `>` characters and shell security policies appropriately.
 
-### 12.1. Xác định contract trước khi cấp quyền
+### 12.1. Define the contract before granting privileges
 
-Ứng dụng `catalog-reader` cần:
+The `catalog-reader` application needs to:
 
-- Đọc các key `cache:catalog:*`.
-- Đọc một hoặc nhiều key qua `GET`/`MGET`.
-- Kiểm tra tồn tại hoặc TTL.
-- Thực hiện `PING` cho health check nếu thiết kế yêu cầu.
-- Không được `SET`, `DEL` hoặc `FLUSHDB`.
-- Không được đọc `session:*`, `payment:*`.
-- Không dùng Pub/Sub.
-- Không đổi ACL, config hay topology.
+- Read `cache:catalog:*` keys.
+- Read single or multiple keys via `GET`/`MGET`.
+- Check existence or TTL.
+- Execute `PING` for health checks if designed to do so.
+- Must not run `SET`, `DEL`, or `FLUSHDB`.
+- Must not read `session:*`, `payment:*`.
+- Does not use Pub/Sub.
+- Must not alter ACLs, configs, or topology.
 
-Từ contract mới xây ACL, không bắt đầu bằng `+@all`.
+Build the ACL from the contract; never start from `+@all`.
 
-### 12.2. Lệnh tạo user trong Redis lab
+### 12.2. Command to create the user in the Redis lab
 
-Trong **phiên quản trị riêng**:
+In a **dedicated admin session**:
 
 ```redis
 ACL SETUSER svc_catalog_reader reset on >LAB_ONLY_CHANGE_ME_TO_RANDOM_SECRET ~cache:catalog:* resetchannels +ping +get +mget +exists +ttl +pttl
 ```
 
-Ý nghĩa của thứ tự rule:
-- `reset` bỏ các quyền cũ để tránh tích lũy ngoài ý muốn.
-- `on` bật user.
-- `>...` đặt password placeholder cần thay bằng secret ngẫu nhiên trong lab thực tế.
-- `~cache:catalog:*` chỉ cho phép key phù hợp.
-- `resetchannels` không có quyền channel.
-- `+ping +get ...` chỉ cho phép đúng các command đã liệt kê.
+Meaning of rule order:
+- `reset` removes old privileges to avoid accidental accumulation.
+- `on` enables the user.
+- `>...` sets a placeholder password to be replaced by a random secret in an actual lab.
+- `~cache:catalog:*` permits only matching keys.
+- `resetchannels` removes channel permissions.
+- `+ping +get ...` grants strictly the listed commands.
 
-**Không chạy câu lệnh này để thay đổi một user đang được hệ thống production sử dụng.** `reset` có thể tước quyền ngay lập tức, còn password đặt trong câu lệnh có nguy cơ xuất hiện trong lịch sử/lệnh giám sát nếu thiếu kiểm soát.
+**Never run this command to modify a user currently serving production traffic.** `reset` strips permissions immediately, and placing passwords in command strings risks exposure in command histories/monitors without safeguards.
 
-### 12.3. Kiểm tra quyền bằng ACL DRYRUN
+### 12.3. Checking permissions with ACL DRYRUN
 
-Trong **phiên admin** (Redis 7.0+):
+In the **admin session** (Redis 7.0+):
 
 ```redis
 ACL DRYRUN svc_catalog_reader GET cache:catalog:product:42
@@ -563,21 +563,21 @@ ACL DRYRUN svc_catalog_reader SET cache:catalog:product:42 changed
 ACL DRYRUN svc_catalog_reader FLUSHALL
 ```
 
-Kỳ vọng về **quyền**, không về sự tồn tại của key:
+Expected **privilege** outcomes, independent of key existence:
 
-| Lệnh giả lập | Quyền kỳ vọng | Vì sao |
+| Simulated command | Expected privilege | Why |
 | --- | --- | --- |
-| `GET cache:catalog:product:42` | Allow | Có `+get` và đúng pattern |
-| `MGET` hai key catalog | Allow | Có `+mget` và mọi key đúng pattern |
-| `GET session:web:token42` | Deny | Key ngoài prefix |
-| `SET cache:catalog:product:42 ...` | Deny | Không có `+set` |
-| `FLUSHALL` | Deny | Không có command permission |
+| `GET cache:catalog:product:42` | Allow | Has `+get` and matches pattern |
+| `MGET` two catalog keys | Allow | Has `+mget` and all keys match pattern |
+| `GET session:web:token42` | Deny | Key outside prefix |
+| `SET cache:catalog:product:42 ...` | Deny | Missing `+set` |
+| `FLUSHALL` | Deny | Missing command permission |
 
-`ACL DRYRUN` mô phỏng quyền nên **không thực thi** `SET` hoặc `FLUSHALL`. Đây là cách an toàn hơn để tạo negative tests thay vì chạy những command nguy hiểm bằng tài khoản đang có dữ liệu.
+`ACL DRYRUN` simulates permissions and **does not execute** `SET` or `FLUSHALL`. This is a safer way to run negative tests than executing dangerous commands on an account with live data.
 
-### 12.4. Kiểm tra dưới user reader trong kết nối mới
+### 12.4. Testing as the reader user in a new connection
 
-Trên một **kết nối lab khác**, xác thực:
+On a **separate lab connection**, authenticate:
 
 ```redis
 AUTH svc_catalog_reader LAB_ONLY_CHANGE_ME_TO_RANDOM_SECRET
@@ -585,34 +585,34 @@ PING
 GET cache:catalog:product:42
 ```
 
-Nếu key chưa tồn tại, `GET` có thể trả `(nil)` nhưng đây là **kết quả lệnh đọc hợp lệ**, khác lỗi `NOPERM`.
+If the key does not exist yet, `GET` may return `(nil)`, which is a **valid read command result**, distinct from `NOPERM`.
 
-Khi dùng connection để kiểm chứng, tránh gọi lệnh đã cố tình không cấp, trừ khi đang kiểm thử negative case có kiểm soát. Không dùng cùng kết nối admin để kết luận quyền của reader.
+When using this connection to verify, avoid invoking intentionally ungranted commands unless running controlled negative tests. Never use the same admin connection to draw conclusions about reader privileges.
 
-### 12.5. Mệnh đề cần nhớ
+### 12.5. Key principle to remember
 
-**Một user có quyền `+get` nhưng không có `~prefix:*` chưa được phép đọc key đó; một user có `~prefix:*` nhưng không có `+get` cũng không đọc được.** Least privilege là giao của nhiều lớp quyền.
+**A user with `+get` but without `~prefix:*` cannot read that key; a user with `~prefix:*` without `+get` cannot read it either.** Least privilege is the intersection of multiple privilege layers.
 
-## 13. Bài lab B — user cache writer chỉ sửa đúng namespace
+## 13. Lab B — Cache writer restricted to modifying its namespace
 
-Một cache writer có thể cần:
-- `GET` đọc hiện trạng.
-- `SET` tạo và cập nhật cache.
-- `DEL` xóa cache do invalidation.
-- `EXPIRE`/`TTL` quản lý vòng đời.
-- Không có quyền mở rộng sang `session:*` hoặc thay cấu hình Redis.
+A cache writer may need:
+- `GET` to read current state.
+- `SET` to create and update cache entries.
+- `DEL` to invalidate cache entries.
+- `EXPIRE`/`TTL` to manage lifecycle.
+- No privileges extending into `session:*` or altering Redis config.
 
-### 13.1. Tạo user writer riêng
+### 13.1. Creating a dedicated writer user
 
-Trong Redis lab:
+In the Redis lab:
 
 ```redis
 ACL SETUSER svc_catalog_writer reset on >LAB_ONLY_WRITER_RANDOM_SECRET ~cache:catalog:* resetchannels +ping +get +set +del +expire +ttl
 ```
 
-Lệnh này có thể cho phép `DEL` trên những key thuộc prefix cache. Vì vậy, phải có **owner rõ ràng** của namespace và không để key dữ liệu chính không thể phục hồi nằm dưới cùng prefix nếu service không đáng tin.
+This command permits `DEL` on keys under the cache prefix. Therefore, maintain clear **namespace ownership** and never place irrecoverable primary data under the same prefix if the service is untrusted.
 
-### 13.2. Kiểm thử lệnh được phép
+### 13.2. Testing allowed commands
 
 ```redis
 ACL DRYRUN svc_catalog_writer SET cache:catalog:product:42 value
@@ -621,9 +621,9 @@ ACL DRYRUN svc_catalog_writer EXPIRE cache:catalog:product:42 600
 ACL DRYRUN svc_catalog_writer DEL cache:catalog:product:42
 ```
 
-Các lệnh giả lập trên được phép nếu user đúng cấu hình.
+These simulated commands are permitted if the user is configured properly.
 
-### 13.3. Kiểm thử lệnh không được phép
+### 13.3. Testing disallowed commands
 
 ```redis
 ACL DRYRUN svc_catalog_writer GET payment:order:42
@@ -633,83 +633,83 @@ ACL DRYRUN svc_catalog_writer FLUSHDB
 ACL DRYRUN svc_catalog_writer ACL SETUSER default on
 ```
 
-Kỳ vọng tất cả bị từ chối vì command và/hoặc key ngoài contract.
+Expect all of them to be denied because commands and/or keys fall outside the contract.
 
-**Đừng dùng `CONFIG SET`/`FLUSHDB` thật để thử user này.** `ACL DRYRUN` là điều kiện an toàn của bài lab.
+**Never run real `CONFIG SET`/`FLUSHDB` to test this user.** `ACL DRYRUN` is a safety requirement of this lab.
 
-### 13.4. Vì sao không dùng user reader cho writer?
+### 13.4. Why not reuse the reader user for writing?
 
-Nếu thêm `+set` vào `svc_catalog_reader`, người dùng reader bất kỳ bị lộ credential cũng có thể sửa catalog cache. Tách hai user cho phép:
-- Service chỉ đọc thực sự không thể ghi.
-- Rotation/thu hồi riêng theo chức năng.
-- Truy vết tên user rõ trong logs.
-- Chính sách giới hạn kết nối và network linh hoạt hơn.
-- Không cần cấp quyền rộng dần theo thời gian.
+Adding `+set` to `svc_catalog_reader` lets any leaked reader credential mutate the catalog cache. Separating the two users ensures:
+- Read-only services genuinely cannot write.
+- Independent rotation/revocation by function.
+- Clear username attribution in logs.
+- More flexible connection and network restriction policies.
+- Avoidance of gradual privilege creep over time.
 
-## 14. Bài lab C — quyền rate limiter không đồng nghĩa quyền admin
+## 14. Lab C — Rate limiter privileges do not equal admin privileges
 
-Một rate limiter thường dùng một key theo cửa sổ:
+A rate limiter typically uses a windowed key:
 
 ```text
 rate:login:{user42}:2026-11-29T10:00
 ```
 
-Với biến thể đơn giản:
-- `INCR` đếm.
-- `EXPIRE` đặt hạn.
-- `GET` hoặc `TTL` phục vụ kiểm tra.
+In a simple variant:
+- `INCR` counts.
+- `EXPIRE` sets expiry.
+- `GET` or `TTL` checks state.
 
-Một ACL lab:
+A lab ACL:
 
 ```redis
 ACL SETUSER svc_rate_limiter reset on >LAB_ONLY_RATE_RANDOM_SECRET ~rate:login:* resetchannels +ping +incr +expire +get +ttl
 ```
 
-### 14.1. Cần thận trọng tính nguyên tử của flow
+### 14.1. Watch out for flow atomicity
 
-Một rate limiter chuẩn có thể cần script/Lua hoặc transaction để bảo đảm `INCR` và `EXPIRE` phối hợp đúng, nhưng **không có nghĩa nên cấp `+eval` đại trà** cho mọi application.
+A production rate limiter may require Lua scripts or transactions to coordinate `INCR` and `EXPIRE` cleanly, yet **that does not mean `+eval` should be granted broadly** to every application.
 
-Nếu dùng Lua hoặc Redis Functions:
-1. Xác định lệnh thực tế được script gọi.
-2. Xem cách ACL kiểm tra script/function theo Redis version.
-3. Giới hạn key namespace và khả năng truy cập trong script.
-4. Kiểm thử những key/command không được phép.
-5. Cân nhắc triển khai dedicated component/function với contract bảo mật rõ.
+When using Lua or Redis Functions:
+1. Identify the exact commands invoked by the script.
+2. Check how ACL validates scripts/functions in your Redis version.
+3. Restrict key namespaces and access scope within the script.
+4. Test forbidden keys/commands.
+5. Consider deploying dedicated components/functions with clear security contracts.
 
-### 14.2. Không dùng `KEYS *` để đếm user request
+### 14.2. Never use `KEYS *` to count user requests
 
-Lệnh `KEYS *` quét keyspace và có thể gây block trên tập key lớn; rate limiter production không cần quyền này. Đừng cấp `+keys`/`+scan` cho user request chỉ vì một lần debug nhanh.
+`KEYS *` scans the keyspace and can block large datasets; production rate limiters do not need this privilege. Never grant `+keys`/`+scan` to a request-handling user just for a quick debug session.
 
-### 14.3. Khi dữ liệu cần độ bền
+### 14.3. When data requires durability
 
-Rate limit có thể tái lập được, nhưng marker chống thanh toán trùng hoặc token revocation có mức rủi ro khác. Cần phân loại dữ liệu trước khi cho phép eviction/TTL hoặc chia namespace. ACL hạn chế truy cập, **không biến Redis thành lưu trữ có tính bền vững tuyệt đối**.
+Rate limits can be rebuilt, whereas duplicate-payment markers or token revocations carry different risks. Classify data before allowing eviction/TTL or sharing namespaces. ACL limits access; **it does not turn Redis into storage with absolute durability**.
 
-## 15. Bài lab D — user Pub/Sub chỉ có phạm vi channel cần thiết
+## 15. Lab D — Pub/Sub users scoped strictly to required channels
 
-Giả sử một service gửi notification catalog và một worker chỉ nhận:
+Suppose one service sends catalog notifications and one worker only receives them:
 
 ```text
 events:catalog:changed
 events:catalog:deleted
 ```
 
-Ta có thể tách publisher và subscriber.
+We can separate publisher and subscriber.
 
-### 15.1. Publisher chỉ được gửi
+### 15.1. Publisher permitted only to send
 
 ```redis
 ACL SETUSER svc_catalog_pub reset on >LAB_ONLY_PUB_RANDOM_SECRET resetchannels &events:catalog:* +ping +publish
 ```
 
-### 15.2. Subscriber chỉ được đăng ký
+### 15.2. Subscriber permitted only to subscribe
 
 ```redis
 ACL SETUSER svc_catalog_sub reset on >LAB_ONLY_SUB_RANDOM_SECRET resetchannels &events:catalog:* +ping +subscribe +unsubscribe
 ```
 
-Hai user trên **không cần key patterns** vì ví dụ chỉ làm Pub/Sub, không thao tác GET/SET. Nếu worker còn cần đọc key, thêm đúng command và namespace thay vì cấp `~*`.
+Neither user **needs key patterns** because the example only uses Pub/Sub without `GET`/`SET`. If the worker also needs to read keys, add only the exact commands and namespace rather than granting `~*`.
 
-### 15.3. Kiểm tra channel
+### 15.3. Checking channels
 
 ```redis
 ACL DRYRUN svc_catalog_pub PUBLISH events:catalog:changed "lab-event"
@@ -718,57 +718,57 @@ ACL DRYRUN svc_catalog_sub SUBSCRIBE events:catalog:changed
 ACL DRYRUN svc_catalog_sub PUBLISH events:catalog:changed "lab-event"
 ```
 
-Kỳ vọng publisher không gửi được channel payments, subscriber không tự publish. Các thử nghiệm `PSUBSCRIBE` cần kiểm tra literal pattern được phép, như đã nêu ở phần channel ACL.
+Expect the publisher cannot send to the payments channel, and the subscriber cannot publish. Tests for `PSUBSCRIBE` must verify the exact literal pattern permitted, as covered in the channel ACL section.
 
-### 15.4. Pub/Sub không tạo tính bền vững
+### 15.4. Pub/Sub does not provide durability
 
-Ngay cả khi ACL đúng, Pub/Sub vẫn là truyền thông điệp không có backlog/ACK/replay theo nghĩa queue bền. Đối với event bắt buộc xử lý, cần Streams/broker/transactional outbox và điều kiện độ bền phù hợp, đồng thời cấp ACL riêng cho luồng dữ liệu ấy.
+Even with proper ACLs, Pub/Sub delivers messages without a durable queue's backlog/ACK/replay. For events requiring guaranteed processing, use Streams/brokers/transactional outbox with appropriate durability guarantees, and assign dedicated ACLs to that data flow.
 
-## 16. Phân quyền admin và observability tách khỏi ứng dụng
+## 16. Separating admin and observability permissions from applications
 
-Có ít nhất ba vai trò vận hành:
+There are at least three operational roles (plus break-glass):
 
-| Vai trò | Nhiệm vụ | Quyền nên có |
+| Role | Duties | Target privileges |
 | --- | --- | --- |
-| **Service runtime** | GET/SET/XADD/ZADD theo business | Key prefix và command đúng nhu cầu |
-| **Metrics collector** | INFO/CLIENT INFO ở mức cần thiết | Read-only observability theo lệnh, không sửa key/config |
-| **Redis operator** | Quản lý ACL, backup, failover, settings | Tài khoản quản trị riêng, network hạn chế, audit |
-| **Break-glass** | Khôi phục khi admin/auth lỗi | Credential độc lập, bảo vệ nghiêm ngặt, quy trình hai người khi cần |
+| **Service runtime** | `GET`/`SET`/`XADD`/`ZADD` per business logic | Key prefixes and commands matching needs |
+| **Metrics collector** | `INFO`/`CLIENT INFO` as needed | Read-only observability commands, no key/config edits |
+| **Redis operator** | Manage ACLs, backups, failover, settings | Dedicated admin account, restricted network, audited |
+| **Break-glass** | Recovery when admin/auth fails | Independent credential, strictly protected, dual-control when needed |
 
-### 16.1. Tài khoản metrics không cần quyền sửa key
+### 16.1. Metrics account needs no key-modification rights
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```redis
 ACL SETUSER svc_redis_metrics reset on >LAB_ONLY_METRICS_RANDOM_SECRET resetchannels +ping +info
 ```
 
-`INFO` có thể tiết lộ metadata/hạ tầng, nên chỉ cấp cho collector được tin cậy. Một số exporter cần thêm `CLIENT LIST`, `CONFIG GET`, `CLUSTER INFO` hoặc `SLOWLOG`; **không cấp rộng mặc định**. Liệt kê chính xác lệnh exporter thực sự gọi, kiểm tra theo phiên bản và policy.
+`INFO` can expose metadata/infrastructure details, so grant it only to trusted collectors. Some exporters also require `CLIENT LIST`, `CONFIG GET`, `CLUSTER INFO`, or `SLOWLOG`; **do not grant them broadly by default**. List the exact commands the exporter calls, verifying against version and policy.
 
-### 16.2. Admin không dùng cùng user với API
+### 16.2. Admins do not share users with APIs
 
-Một tài khoản app mà có quyền `+acl`, `+config`, `+flushall`, `+replicaof` hoặc `+cluster` quản trị có thể biến một lỗi lập trình thành sự cố toàn Redis.
+An app account holding `+acl`, `+config`, `+flushall`, `+replicaof`, or `+cluster` admin rights can turn a coding bug into a Redis-wide outage.
 
-Dùng danh tính riêng cho thao tác quản trị, audit và giới hạn truy cập mạng. Với mỗi quyền nhạy cảm, cần biết ai yêu cầu, phạm vi, thời điểm, phê duyệt và cách rollback.
+Use separate identities for admin tasks, audit them, and restrict network access. For every sensitive privilege, track who requested it, scope, time, approval, and rollback method.
 
-### 16.3. Không biến test user thành admin tạm
+### 16.3. Never turn a test user into a temporary admin
 
-Khi gặp `NOPERM`, đừng làm:
+When encountering `NOPERM`, never do:
 
 ```text
 ACL SETUSER svc_catalog_reader +@all ~*
 ```
 
-để “tìm hiểu lỗi”. Thay vào đó:
-1. Xác định command/key/channel bị từ chối.
-2. Kiểm tra có nằm trong chức năng hợp pháp của service không.
-3. Nếu hợp pháp, đề xuất rule tối thiểu tương ứng.
-4. Thử `ACL DRYRUN` và integration tests.
-5. Áp dụng qua config/IaC có review.
+to "investigate the error." Instead:
+1. Identify the denied command/key/channel.
+2. Check if it belongs to the service's legitimate function.
+3. If legitimate, propose the corresponding minimal rule.
+4. Run `ACL DRYRUN` and integration tests.
+5. Apply via reviewed config/IaC.
 
-## 17. ACL GETUSER, ACL LIST, ACL USERS và WHOAMI
+## 17. ACL GETUSER, ACL LIST, ACL USERS, and WHOAMI
 
-Các lệnh kiểm tra thường gặp:
+Common inspection commands:
 
 ```redis
 ACL USERS
@@ -779,42 +779,42 @@ ACL WHOAMI
 
 ### 17.1. ACL USERS
 
-Liệt kê tên users. Nó **không tự cho biết** mỗi user đang có quyền nào hoặc credential nào đang được dùng.
+Lists usernames. It **does not show** which permissions each user has or which credentials are active.
 
 ### 17.2. ACL GETUSER
 
-Trả thông tin rule set của một user: trạng thái, password hashes, command permissions, key patterns và channel patterns.
+Returns a user's rule set: state, password hashes, command permissions, key patterns, and channel patterns.
 
-**Không xuất nguyên văn ra dashboard công khai** vì kết quả có thể tiết lộ cấu trúc bảo mật, tên user, key namespace hoặc thông tin hash mật khẩu; hash không phải plaintext nhưng vẫn là metadata cần kiểm soát.
+**Never output verbatim to public dashboards** because the output reveals security layout, usernames, key namespaces, or password hash metadata; hashes are not plaintext, yet remain controlled metadata.
 
 ### 17.3. ACL LIST
 
-Liệt kê các user ACL ở dạng rule. Dùng khi audit số lượng user, quyền broad như `+@all`/`~*`/`&*`, user `nopass` hoặc trạng thái `off`.
+Lists ACL users in rule format. Used when auditing user count, broad grants like `+@all`/`~*`/`&*`, `nopass` users, or `off` state.
 
-Một bản audit có thể chỉ lưu:
-- Tên/role hoặc ID đã được bảo vệ.
-- Có `nopass` hay không.
-- Có `+@all` hay không.
-- Số command/pattern được phép.
-- Ngày review và owner.
+An audit record can store only:
+- Protected role/name or ID.
+- Whether `nopass` is present.
+- Whether `+@all` is present.
+- Count of permitted commands/patterns.
+- Review date and owner.
 
-Không cần ghi tất cả key patterns hoặc password hashes vào log ứng dụng.
+There is no need to write all key patterns or password hashes into application logs.
 
 ### 17.4. ACL WHOAMI
 
-Trả user đang gắn với connection, nếu caller được phép dùng lệnh introspection đó. Dùng hữu ích trong Redis lab để xác minh connection đã AUTH bằng user mong muốn.
+Returns the user bound to the connection, if the caller is permitted to run that introspection command. Useful in a Redis lab to confirm the connection authenticated as the intended user.
 
-Nếu không được phép `ACL WHOAMI`, `NOPERM` không có nghĩa AUTH thất bại; service có thể vẫn hoạt động với `GET` theo contract.
+If `ACL WHOAMI` is disallowed, `NOPERM` does not mean `AUTH` failed; the service can still operate `GET` per contract.
 
-### 17.5. Không trao quyền introspection cho mọi runtime
+### 17.5. Do not grant introspection to every runtime
 
-Một service chỉ GET/SET dữ liệu thường không cần `ACL LIST`/`GETUSER`/`USERS`. Hãy để kiểm tra ACL trong admin/CI pipeline thay vì đưa chi tiết user/permission vào endpoint public.
+A service performing only `GET`/`SET` rarely needs `ACL LIST`/`GETUSER`/`USERS`. Keep ACL inspection inside admin/CI pipelines rather than exposing user/permission details via public endpoints.
 
-## 18. ACL DRYRUN: kiểm thử quyền không gây side effect
+## 18. ACL DRYRUN: testing permissions without side effects
 
-`ACL DRYRUN username command [arg ...]` (Redis 7.0+) mô phỏng việc user thực hiện command. Đây là một công cụ quan trọng để **kiểm tra cả positive và negative permissions**.
+`ACL DRYRUN username command [arg ...]` (Redis 7.0+) simulates a user executing a command. It is a vital tool to **verify both positive and negative permissions**.
 
-### 18.1. Ma trận quyền ví dụ
+### 18.1. Example permission matrix
 
 ```redis
 ACL DRYRUN svc_catalog_reader GET cache:catalog:product:1
@@ -827,21 +827,21 @@ ACL DRYRUN svc_catalog_writer SET session:web:1 token
 ACL DRYRUN svc_catalog_sub SUBSCRIBE events:catalog:changed
 ```
 
-### 18.2. DRYRUN không phải bài test hiệu năng hoặc nghiệp vụ
+### 18.2. DRYRUN is not a performance or business test
 
-`ACL DRYRUN` chỉ xác minh **có được phép hay không**. Nó không:
-- Thực thi `GET` để xem key tồn tại.
-- Ghi dữ liệu của `SET`.
-- Kiểm thử business idempotency.
-- Mô phỏng chính xác các side effect của script/module theo mọi đường chạy.
-- Chứng minh TLS hoặc secret rotation đã thiết lập đúng.
-- Bảo đảm quyền trên các node Redis Cluster khác đều giống nhau.
+`ACL DRYRUN` verifies only **whether it is permitted**. It does not:
+- Execute `GET` to check if a key exists.
+- Write `SET` data.
+- Test business idempotency.
+- Accurately simulate side effects of scripts/modules along every execution path.
+- Prove TLS or secret rotation is configured properly.
+- Guarantee permissions on other Redis Cluster nodes match.
 
-Sau DRYRUN, vẫn cần positive integration tests qua **client thực** trong môi trường kiểm soát.
+After `DRYRUN`, positive integration tests with a **real client** in a controlled environment remain necessary.
 
-### 18.3. Xây test tự động theo contract
+### 18.3. Building automated tests from the contract
 
-Một manifest test (không phải file thêm trong module) có thể được mô tả bằng bảng:
+A test manifest (not an extra file added to the module) can be expressed as a table:
 
 | User | Command | Key/channel | Expected |
 | --- | --- | --- | --- |
@@ -849,314 +849,314 @@ Một manifest test (không phải file thêm trong module) có thể được m
 | `svc_catalog_reader` | GET | `session:web:x` | Deny |
 | `svc_catalog_reader` | SET | `cache:catalog:x` | Deny |
 | `svc_catalog_writer` | SET | `cache:catalog:x` | Allow |
-| `svc_catalog_writer` | FLUSHALL | Không cần key | Deny |
+| `svc_catalog_writer` | FLUSHALL | No key needed | Deny |
 | `svc_catalog_pub` | PUBLISH | `events:catalog:changed` | Allow |
 | `svc_catalog_pub` | PUBLISH | `events:payments:paid` | Deny |
 
-Khi nâng Redis/Jedis/module version, chạy lại test. Một thay đổi cấu hình ACL hoặc hành vi command có thể làm chức năng hợp pháp bị chặn hoặc khiến quyền vượt phạm vi.
+When upgrading Redis/Jedis/module versions, re-run tests. A change in ACL configuration or command behavior can block legitimate functionality or over-grant privileges.
 
-## 19. ACL LOG: phát hiện lỗi xác thực và permission denials
+## 19. ACL LOG: detecting authentication errors and permission denials
 
-Redis cung cấp:
+Redis provides:
 
 ```redis
 ACL LOG
 ACL LOG 10
 ```
 
-Lệnh này giúp điều tra một số sự kiện bị từ chối như authentication failure hoặc command/key/channel không được phép.
+This command helps investigate denied events such as authentication failures or unpermitted commands/keys/channels.
 
-### 19.1. ACL LOG dùng để làm gì?
+### 19.1. What is ACL LOG used for?
 
-Một entry có thể chứa thông tin như:
-- Reason: auth/key/command/channel hoặc nhóm lý do liên quan.
-- User hoặc đối tượng xác thực.
-- Command liên quan.
-- Client address và tên client.
-- Thời điểm/đếm số lần lặp.
+An entry can contain fields such as:
+- Reason: `auth`/`key`/`command`/`channel` or related reason categories.
+- User or attempted auth identity.
+- Related command.
+- Client address and client name.
+- Timestamp/repeat count.
 
-Tập field cụ thể phụ thuộc phiên bản Redis. ACL LOG là **bộ đệm kiểm toán trong Redis**, không phải giải pháp lưu log bất biến dài hạn.
+Exact fields depend on the Redis version. `ACL LOG` is an **in-Redis audit buffer**, not a long-term immutable log-retention solution.
 
-### 19.2. Không ghi lại secrets và key nhạy cảm
+### 19.2. Never record secrets or sensitive keys
 
-Metadata log có thể chứa địa chỉ client, tên user, command/key/channel. Không đưa nguyên output ACL LOG vào ticket công khai, file log ứng dụng chung hoặc hệ thống metrics có label theo key.
+Log metadata can include client addresses, usernames, and commands/keys/channels. Never paste raw `ACL LOG` output into public tickets, shared app log files, or metrics systems with per-key labels.
 
-Nếu cần lưu lịch sử, gửi về hệ thống audit bảo vệ phù hợp, cắt/redact các trường nhạy cảm và giới hạn retention.
+To keep history, forward events to an appropriately protected audit system, truncate/redact sensitive fields, and enforce retention limits.
 
-### 19.3. Một đợt NOPERM sau deploy cần xử lý thế nào?
+### 19.3. How to handle a post-deploy NOPERM spike
 
-Giả sử service mới dùng `svc_catalog_reader` và bị `NOPERM` với command `MGET`:
-1. Kiểm tra service thực sự cần `MGET` hay có thể dùng `GET`.
-2. Nếu đúng nhu cầu, xem ACL hiện tại và key patterns.
-3. Tái hiện bằng `ACL DRYRUN`.
-4. Áp dụng allowlist chính xác, có review.
-5. Xem lại ACL LOG và application metrics sau rollout.
+Suppose a new service uses `svc_catalog_reader` and hits `NOPERM` on `MGET`:
+1. Verify whether the service truly needs `MGET` or can use `GET`.
+2. If valid, review current ACL and key patterns.
+3. Reproduce with `ACL DRYRUN`.
+4. Apply the exact reviewed allowlist.
+5. Re-check `ACL LOG` and application metrics after rollout.
 
-Đừng ngay lập tức tăng quyền user thành `+@all`.
+Never immediately escalate the user to `+@all`.
 
-### 19.4. ACL LOG RESET là thay đổi trạng thái
+### 19.4. ACL LOG RESET mutates state
 
-`ACL LOG RESET` có thể xóa bộ đệm sự kiện. **Không chạy khi đang điều tra incident** hoặc trước khi bằng chứng được thu thập theo quy trình. Collector thường chỉ cần đọc, không cần quyền reset log.
+`ACL LOG RESET` clears the event buffer. **Do not run it during an active incident investigation** or before evidence is collected per procedure. Collectors generally only need read access, not log-reset rights.
 
-## 20. Các lỗi xác thực/phân quyền và cách nhận diện
+## 20. Authentication/authorization errors and how to identify them
 
-| Lỗi | Ý nghĩa thường gặp | Cần kiểm tra |
+| Error | Common meaning | What to check |
 | --- | --- | --- |
-| `NOAUTH Authentication required.` | Connection chưa được xác thực trong cấu hình yêu cầu auth | Client có gửi AUTH/HELLO không, user default được bảo vệ chưa |
-| `WRONGPASS invalid username-password pair or user is disabled.` | Sai user/password hoặc user đang `off` | Secret/version, tên user, trạng thái, khoảng thời gian rotation |
-| `NOPERM this user has no permissions to run ...` | User xác thực nhưng command bị chặn | Command allowlist, ACL categories |
-| `NOPERM ... keys ...` | Command có thể được phép nhưng key không đúng pattern | Key naming, hash tag, ACL key rules |
-| `NOPERM ... channels ...` | Pub/Sub channel không được cấp | `&pattern`/`resetchannels` và command |
-| `READONLY You can't write ...` | Gửi write nhầm replica hoặc endpoint đã đổi role | Replication/Sentinel/Cluster routing |
-| `MISCONF` | Redis ngăn ghi do persistence/config như RDB/AOF | `INFO persistence`, logs, stop-writes-on-bgsave-error |
-| `NOREPLICAS` | Primary không có đủ replica khỏe theo policy | Replication link, min-replicas config |
-| `CLUSTERDOWN` | Node coi Cluster fail | `CLUSTER INFO`, slot coverage, majority |
-| TLS handshake error | Transport/cert/hostname/port không hợp lệ | CA, TLS policy, endpoint, server cert |
-| Connection refused/timeout | Network hoặc process chưa sẵn sàng | DNS, firewall, port, Redis health |
+| `NOAUTH Authentication required.` | Connection unauthenticated where auth is required | Does client send AUTH/HELLO, is `default` user protected |
+| `WRONGPASS invalid username-password pair or user is disabled.` | Wrong user/password or user is `off` | Secret/version, username, state, rotation window |
+| `NOPERM this user has no permissions to run ...` | Authenticated user blocked from running command | Command allowlist, ACL categories |
+| `NOPERM ... keys ...` | Command allowed, yet key violates pattern | Key naming, hash tag, ACL key rules |
+| `NOPERM ... channels ...` | Pub/Sub channel not granted | `&pattern`/`resetchannels` and command |
+| `READONLY You can't write ...` | Write sent to replica or endpoint changed role | Replication/Sentinel/Cluster routing |
+| `MISCONF` | Redis blocks writes due to persistence/config like RDB/AOF | `INFO persistence`, logs, `stop-writes-on-bgsave-error` |
+| `NOREPLICAS` | Primary lacks enough healthy replicas per policy | Replication links, `min-replicas` config |
+| `CLUSTERDOWN` | Node treats Cluster as failed | `CLUSTER INFO`, slot coverage, majority |
+| TLS handshake error | Invalid transport/cert/hostname/port | CA, TLS policy, endpoint, server cert |
+| Connection refused/timeout | Network or process not ready | DNS, firewall, port, Redis health |
 
-### 20.1. AUTH sai khác NOPERM
+### 20.1. Wrong AUTH differs from NOPERM
 
-`WRONGPASS` xảy ra ở bước xác thực. `NOPERM` xảy ra **sau khi đã có danh tính**, khi command/key/channel không được cho phép.
+`WRONGPASS` happens during authentication. `NOPERM` happens **after identity is established**, when a command/key/channel is disallowed.
 
-Với Java, nên phân biệt:
-- AuthenticationError → credential/config/rotation.
-- PermissionError → ACL contract hoặc ứng dụng vượt quyền.
-- TransportError → network/TLS.
-- RedisCluster/Sentinel error → topology/role.
-- Timeout sau lệnh ghi → outcome có thể unknown; không retry không idempotent mù.
+In Java, distinguish:
+- `AuthenticationError` → credential/config/rotation.
+- `PermissionError` → ACL contract or application exceeding scope.
+- `TransportError` → network/TLS.
+- `RedisCluster`/`Sentinel` error → topology/role.
+- Timeout after a write command → outcome may be unknown; never blindly retry non-idempotent commands.
 
-### 20.2. “Có password” nhưng vẫn NOAUTH
+### 20.2. "Has password" yet still gets NOAUTH
 
-Một service có secret đúng nhưng:
-- Nó gửi password vào sai host/port.
-- Nó chưa gửi AUTH trong handshake của connection mới.
-- Client chỉ hỗ trợ một tham số, trong khi user đã chuyển sang named ACL.
-- Credential đang bị thay giữa quá trình rolling restart.
-- Connection tới Sentinel bị nhầm thành Redis data endpoint.
+A service may have the right secret, yet:
+- Sends the password to the wrong host/port.
+- Fails to send `AUTH` during a new connection's handshake.
+- Client supports only single-argument auth while the server moved to named ACL users.
+- Credentials are changing mid-rolling-restart.
+- Sentinel connection is mistaken for the Redis data endpoint.
 
-Không kết luận server “quên password” chỉ từ một lỗi.
+Do not conclude the server "forgot the password" from one error.
 
-### 20.3. Không đưa secret vào error log
+### 20.3. Keep secrets out of error logs
 
-Đừng log toàn bộ URI `redis://username:password@host` hoặc raw AUTH command khi xử lý exception. Một số client exception chứa endpoint và connection settings; áp dụng secret redaction trước khi đưa vào telemetry.
+Never log full URIs `redis://username:password@host` or raw `AUTH` commands when handling exceptions. Some client exceptions embed endpoints and connection settings; apply secret redaction before emitting telemetry.
 
-## 21. Kế hoạch chuyển từ default sang named users
+## 21. Plan for migrating from default to named users
 
-Một migration an toàn phải cho phép **rollout không cắt kết nối ồ ạt** và có cách quay lại khi hệ thống dùng thêm những command chưa biết.
+A safe migration must support **rollout without mass connection drops** and provide a fallback if the system uses previously unnoticed commands.
 
-### Giai đoạn 1. Lập bản đồ tất cả client
+### Phase 1. Map all clients
 
-Liệt kê (qua inventory và quan sát được cấp quyền):
-- API/backend Java.
-- Batch/worker/cron job.
-- Cache warmers và consumer Streams.
+List (via inventory and authorized observation):
+- Java APIs/backends.
+- Batch/worker/cron jobs.
+- Cache warmers and Stream consumers.
 - Redis exporters/monitoring.
-- Admin automation/backup.
-- Replication và Sentinel credentials.
+- Admin automation/backups.
+- Replication and Sentinel credentials.
 - Redis Cluster nodes/clients.
-- Third-party services kết nối trực tiếp.
+- Third-party services connecting directly.
 
-Với mỗi thành phần ghi:
+For each component record:
 - Owner.
-- Địa chỉ Redis và topology.
-- Username hiện tại (`default` hay user khác).
-- Tập command và key/channel thực dùng.
-- Cách nhận/rotate secret.
-- SLO và phương án rollback.
+- Redis address and topology.
+- Current username (`default` or another user).
+- Exact commands and keys/channels used.
+- Secret delivery/rotation mechanism.
+- SLO and rollback plan.
 
-### Giai đoạn 2. Thiết kế các named users
+### Phase 2. Design named users
 
-Không tạo một user `app` chung cho tất cả. Tách:
+Do not create one generic `app` user for all. Separate:
 - `svc_catalog_reader`.
 - `svc_catalog_writer`.
 - `svc_session`.
 - `svc_rate_limiter`.
 - `svc_redis_metrics`.
 - `redis_operator`.
-- Tài khoản riêng cho replication/Sentinel nếu topology yêu cầu.
+- Separate accounts for replication/Sentinel if topology requires them.
 
-### Giai đoạn 3. Tạo user mới và kiểm tra
+### Phase 3. Create and test new users
 
-Trên môi trường thử nghiệm:
-1. Đặt luật ACL bắt đầu từ trạng thái hạn chế.
-2. Cấp secret dài/ngẫu nhiên qua secret manager.
-3. Kiểm tra `ACL GETUSER` (hạn chế lộ metadata).
-4. Chạy positive/negative `ACL DRYRUN`.
-5. Dùng Java client thực và test tất cả workflow.
-6. Kiểm tra module, multi-key, Lua và Pub/Sub nếu có.
-7. Kiểm tra connection mới, reconnect/failover.
+In a test environment:
+1. Define ACL rules starting from a restricted state.
+2. Supply long/random secrets via secret manager.
+3. Inspect `ACL GETUSER` (limiting metadata exposure).
+4. Run positive/negative `ACL DRYRUN`.
+5. Test all workflows with a real Java client.
+6. Check modules, multi-key operations, Lua, and Pub/Sub if used.
+7. Test new connections, reconnects, and failover.
 
-### Giai đoạn 4. Rollout ứng dụng
+### Phase 4. Roll out applications
 
-- Triển khai username/secret mới theo từng service.
-- Giữ tài khoản cũ trong giai đoạn tương thích đã kiểm soát.
-- Theo dõi auth success, `WRONGPASS`, `NOPERM`, latency.
-- Xác nhận không còn service mới/đang chạy phụ thuộc `default`.
-- Kiểm tra kết nối khi restart/failover, không chỉ connection đang mở.
+- Deploy new usernames/secrets service by service.
+- Keep the old account during a controlled compatibility window.
+- Monitor auth success, `WRONGPASS`, `NOPERM`, and latency.
+- Confirm no new/running services depend on `default`.
+- Test connections during restart/failover, not just open connections.
 
-### Giai đoạn 5. Hạn chế rồi vô hiệu hóa default
+### Phase 5. Restrict and then disable default
 
-Chỉ sau khi các client đã di chuyển:
-- Kiểm tra tài khoản admin và break-glass qua **kết nối mới**.
-- Kiểm tra Secret Manager/IaC/ACL persistence.
-- Có phương án rollback cụ thể.
-- Đóng quyền của `default` theo lịch được phê duyệt.
-- Kiểm tra/đóng các connection cũ còn authenticated bằng default nếu yêu cầu security.
-- Theo dõi NOPERM/WRONGPASS và ảnh hưởng production.
+Only after all clients have migrated:
+- Verify admin and break-glass accounts via **new connections**.
+- Verify Secret Manager/IaC/ACL persistence.
+- Confirm a concrete rollback plan.
+- Close `default` privileges on an approved schedule.
+- Check/close old connections still authenticated as `default` if security requires.
+- Monitor `NOPERM`/`WRONGPASS` and production impact.
 
-**Không làm ngược:** vô hiệu hóa `default` trước rồi mới hỏi service nào đang dùng nó.
+**Never do the reverse:** disable `default` first and then ask which services were using it.
 
-## 22. Luân chuyển password không gây downtime
+## 22. Zero-downtime password rotation
 
-Redis ACL có thể cho phép **nhiều password hợp lệ cho cùng một user** trong giai đoạn ngắn, nhờ vậy secret rotation có thể theo hình thức overlap.
+Redis ACL allows **multiple valid passwords for the same user** during a brief window, enabling overlapping secret rotation.
 
-### 22.1. Quy trình hai password (conceptual)
+### 22.1. Two-password workflow (conceptual)
 
-Giả sử user `svc_catalog_reader` đang dùng secret cũ và cần xoay vòng:
+Suppose `svc_catalog_reader` uses an old secret and needs rotation:
 
-1. Sinh secret mới đủ entropy ở secret manager.
-2. Thêm secret mới vào user, **giữ secret cũ tạm thời**.
-3. Kiểm tra client có thể AUTH bằng secret mới qua connection mới.
-4. Deploy/configure toàn bộ client chuyển sang secret mới.
-5. Đợi connection pool cũ được thay thế; kiểm tra mọi service/region.
-6. Gỡ secret cũ, chỉ khi xác nhận không còn client cần.
-7. Theo dõi `WRONGPASS`, NOPERM và reconnect; có rollback plan.
+1. Generate a new high-entropy secret in the secret manager.
+2. Add the new secret to the user, **temporarily keeping the old secret**.
+3. Verify the client can `AUTH` with the new secret over a new connection.
+4. Deploy/configure all clients to switch to the new secret.
+5. Wait for old connection pools to recycle; verify across all services/regions.
+6. Remove the old secret only after confirming no client still needs it.
+7. Monitor `WRONGPASS`, `NOPERM`, and reconnects; maintain a rollback plan.
 
-Cú pháp Redis ACL minh họa **trong Redis CLI lab**:
+Illustrative Redis ACL syntax **in a Redis CLI lab**:
 
 ```redis
 ACL SETUSER svc_catalog_reader >LAB_ONLY_NEW_RANDOM_SECRET
 ACL SETUSER svc_catalog_reader <LAB_ONLY_OLD_RANDOM_SECRET
 ```
 
-Chú ý: đây là **hai thời điểm khác nhau** của rotation, không phải hai lệnh cần chạy liền nhau trong hệ thống thật. Dùng placeholder để học rule; đừng sử dụng các secret hiển thị trong tài liệu.
+Note: these represent **two different points in time** during rotation, not two commands run back-to-back in a live system. Use placeholders to learn rules; never use secrets printed in documentation.
 
-### 22.2. Vì sao không dùng resetpass ngay trong bước đầu?
+### 22.2. Why not use resetpass immediately in step one?
 
-`resetpass` xóa password cũ, có thể làm các connection mới của những app chưa rollout bị từ chối. Nếu tổ chức không cho phép overlap, phải có quy trình cắt chuyển đồng thời và rollback đặc biệt.
+`resetpass` removes the old password, causing new connections from un-rolled-out apps to fail. If an organization forbids overlap, use a dedicated simultaneous-cutover and rollback workflow.
 
-### 22.3. Password rotation không đồng nghĩa revoke session tức thời
+### 22.3. Password rotation does not immediately revoke live sessions
 
-Khi gỡ password cũ, Redis có thể vẫn có connection đã xác thực trước đó. Nếu mục tiêu là **thu hồi quyền khẩn cấp** (credential compromise), cần đánh giá việc đóng connection của user liên quan.
+When removing the old password, Redis may still hold previously authenticated connections. If the goal is **emergency revocation** (credential compromise), evaluate closing that user's connections.
 
-Lệnh quản trị `CLIENT KILL USER ...` có thể dùng để ngắt các connection, nhưng đây là thao tác gây gián đoạn và có thể cần re-auth; chỉ thực hiện theo incident runbook đã được phê duyệt.
+Admin command `CLIENT KILL USER ...` can sever connections, though this is disruptive and may require re-auth; run it only per an approved incident runbook.
 
-### 22.4. Xác nhận sau rotation
+### 22.4. Post-rotation verification
 
-- Tất cả service có thể kết nối mới bằng credential mới.
-- Không còn `WRONGPASS` tăng bất thường.
-- User vẫn giữ đúng ACL command/key/channel.
-- Các secret cũ đã bị thu hồi trong Redis và kho bí mật.
-- Việc đăng nhập/reconnect trong Redis Cluster/Sentinel hoạt động.
-- Không có bản sao secret trong log, config dump hoặc repo.
+- All services open new connections using the new credential.
+- No abnormal `WRONGPASS` spikes.
+- The user retains exact command/key/channel ACLs.
+- Old secrets are revoked in both Redis and the secret store.
+- Login/reconnect works across Redis Cluster/Sentinel.
+- No secret copies remain in logs, config dumps, or repos.
 
-## 23. Thu hồi quyền user: off, DELUSER và connection đang sống
+## 23. Revoking user access: off, DELUSER, and live connections
 
-Có nhiều mức độ thu hồi:
+There are multiple levels of revocation:
 
-| Cơ chế | Tác động | Lưu ý |
+| Mechanism | Impact | Notes |
 | --- | --- | --- |
-| Gỡ command permission | User vẫn có thể AUTH nhưng bị `NOPERM` khi gọi command | Có thể ảnh hưởng ngay connection hiện tại |
-| `ACL SETUSER name off` | Không cho AUTH mới bằng user đó | Không mặc nhiên đóng mọi connection cũ |
-| Gỡ password bằng `<old` | Password cũ không còn dùng cho AUTH mới | Connection cũ có thể vẫn active |
-| `ACL DELUSER name` | Xóa named user; có thể ngắt connection của user bị xóa | Không dùng cho user `default` |
-| `CLIENT KILL USER name` | Chủ động ngắt connection của user | Có thể gây timeout/unknown write outcome |
+| Remove command permission | User can still AUTH, yet gets `NOPERM` on command | Can affect current connections immediately |
+| `ACL SETUSER name off` | Prevents new AUTH logins for that user | Does not inherently close existing connections |
+| Remove password via `<old` | Old password no longer works for new AUTH | Existing connections may stay active |
+| `ACL DELUSER name` | Deletes named user; can disconnect user's connections | Never use on `default` |
+| `CLIENT KILL USER name` | Actively disconnects the user's connections | Can cause timeouts/unknown write outcomes |
 
-### 23.1. Ví dụ sai lầm khi xử lý sự cố
+### 23.1. Common incident-handling mistake
 
-Có nghi ngờ credential `svc_catalog_writer` bị lộ, người vận hành chạy:
+Suspecting `svc_catalog_writer` credentials leaked, an operator runs:
 
 ```redis
 ACL SETUSER svc_catalog_writer off
 ```
 
-rồi tin rằng không còn connection nào có quyền ghi. Redis có thể giữ các connection đã authenticated trước khi user bị off. Khi cần cách ly khẩn cấp, phải **kiểm tra client hiện tại và cơ chế revoke connection** theo runbook.
+and assumes no connections retain write access. Redis may keep connections authenticated before the user was turned off. For emergency isolation, **inspect active clients and revoke connections** per the runbook.
 
-### 23.2. Đừng tự xóa user default
+### 23.2. Never try to delete the default user
 
-`default` là user đặc biệt; Redis không cho xóa nó theo cách xóa ordinary named user. Nếu muốn loại bỏ truy cập không xác thực, cần **cấu hình quyền/trạng thái default** đúng cách, không dùng `ACL DELUSER default` như thao tác chuẩn.
+`default` is a special user; Redis forbids deleting it like ordinary named users. To eliminate unauthenticated access, **configure `default`'s permissions/status properly**, never treating `ACL DELUSER default` as a standard operation.
 
-### 23.3. Mọi quyết định revoke ảnh hưởng tới nghiệp vụ
+### 23.3. Every revocation decision impacts business flows
 
-Nếu service có lệnh `INCR`/`XADD` đã gửi nhưng connection bị kill trước khi nhận phản hồi, kết quả có thể **không xác định**. Khi phục hồi:
-- Không tự retry lệnh không idempotent.
-- Ghi request ID và trạng thái uncertain.
-- Đối soát nguồn dữ liệu.
-- Khởi tạo connection mới với credential đã được kiểm tra.
-- Không dùng tài khoản admin để bypass lỗi ứng dụng.
+If a service sent `INCR`/`XADD` and the connection is killed before receiving the reply, the outcome can be **unknown**. Upon recovery:
+- Never automatically retry non-idempotent commands.
+- Log the request ID and uncertain status.
+- Reconcile against authoritative data sources.
+- Establish new connections with verified credentials.
+- Never use an admin account to bypass application errors.
 
-## 24. Lưu ACL bền vững: redis.conf, aclfile và restart
+## 24. Persisting ACLs: redis.conf, aclfile, and restarts
 
-`ACL SETUSER` thay đổi ACL **đang chạy**. Nếu không đồng bộ nguồn cấu hình, restart có thể trả quyền về cấu hình cũ. Redis OSS có hai mô hình chính:
+`ACL SETUSER` modifies **running** ACLs. Without syncing the configuration source, a restart can revert permissions to the old config. Redis OSS has two primary models:
 
-- Định nghĩa dòng `user name ... rules ...` trong `redis.conf`. `CONFIG REWRITE` có thể lưu cấu hình hiện tại nếu deployment và quyền ghi cho phép.
-- Dùng file riêng qua `aclfile /etc/redis/users.acl`. `ACL SAVE` ghi các ACL hiện tại vào file đã cấu hình; `ACL LOAD` nạp lại nội dung file.
+- Defining `user name ... rules ...` lines in `redis.conf`. `CONFIG REWRITE` can save current configuration if deployment and write permissions permit.
+- Using an external file via `aclfile /etc/redis/users.acl`. `ACL SAVE` writes current ACLs to the configured file; `ACL LOAD` reloads from the file.
 
-Hai phương án không được dùng như hai nguồn user ACL tranh chấp trên cùng server.
+Do not use both as competing ACL user sources on the same server.
 
-### 24.1. Ví dụ dòng cấu hình
+### 24.1. Example configuration line
 
 ```conf
 user svc_catalog_reader on >LAB_ONLY_REPLACE_ME ~cache:catalog:* resetchannels +ping +get +mget +exists +ttl
 ```
 
-Chỉ minh họa cú pháp; **không ghi password production thật vào Git/manifest không bảo vệ**. Một file chứa password hash cũng cần quyền đọc thích hợp.
+Syntax illustration only; **never write real production passwords into Git or unprotected manifests**. Files containing password hashes also require restricted read permissions.
 
-### 24.2. Không nhầm ACL SAVE với CONFIG REWRITE
+### 24.2. Do not confuse ACL SAVE with CONFIG REWRITE
 
 ```redis
 ACL SAVE
 ACL LOAD
 ```
 
-- `ACL SAVE` chỉ lưu khi Redis cấu hình **aclfile**; nếu không có file hoặc không ghi được, lệnh có thể lỗi.
-- `CONFIG REWRITE` **không tự gọi ACL SAVE** trong chế độ aclfile.
-- `ACL LOAD` có thể thay quyền của nhiều user ngay lập tức; không dùng như thao tác thử vô hại trên production.
-- Trên Kubernetes, nguồn cấu hình có thể là ConfigMap/Secret/Helm; sửa bên trong container không chứng minh cấu hình còn sau tái tạo pod.
-- Redis Cloud/Redis Software có thể không hỗ trợ các lệnh mutation này, phải quản lý qua control plane.
+- `ACL SAVE` saves only when Redis is configured with an **`aclfile`**; if absent or unwritable, the command can fail.
+- `CONFIG REWRITE` **does not automatically invoke `ACL SAVE`** in `aclfile` mode.
+- `ACL LOAD` can change many users' permissions immediately; never run it as a harmless test in production.
+- On Kubernetes, config sources may be ConfigMaps/Secrets/Helm; editing inside a container does not survive pod recreation.
+- Redis Cloud/Redis Software may disallow these mutation commands, requiring control-plane management.
 
-### 24.3. Kiểm tra bền vững trước rollout
+### 24.3. Verify persistence before rollout
 
-1. Có admin/break-glass user đăng nhập thành công bằng **connection mới**.
-2. ACL đúng file/IaC/control plane được quản lý.
-3. Replica, Sentinel, Cluster nodes đã có credential phù hợp.
-4. Test restart/reconnect trong staging.
-5. Có backup config và kế hoạch rollback.
-6. Không in password/hash/key nhạy cảm ra log CI.
+1. An admin/break-glass user logs in successfully on a **new connection**.
+2. ACLs match managed files/IaC/control plane.
+3. Replicas, Sentinel, and Cluster nodes hold proper credentials.
+4. Restart/reconnect tested in staging.
+5. Config backup and rollback plan exist.
+6. No passwords/hashes/sensitive keys printed in CI logs.
 
-## 25. Secret management và TLS
+## 25. Secret management and TLS
 
-Redis có thể tạo password ngẫu nhiên bằng:
+Redis can generate random passwords via:
 
 ```redis
 ACL GENPASS 256
 ```
 
-Kết quả trả về là **secret thật**. Chỉ chạy trong phiên admin bảo vệ và đưa kết quả vào secret store; không chia sẻ qua ticket/chat công khai.
+The returned value is a **real secret**. Run only in a protected admin session and store output in a secret store; never share in public tickets/chats.
 
-### 25.1. Những rủi ro cần xử lý
+### 25.1. Risks to address
 
-| Cách làm | Rủi ro | Thay thế |
+| Practice | Risk | Alternative |
 | --- | --- | --- |
-| Hardcode password Java | Lộ qua source, JAR, build logs | Secret manager/runtime configuration |
-| Chia sẻ URI có password | Lộ qua application logs | Tách trường và redaction |
-| Gõ `redis-cli -a realpassword` trên shell chung | Process args/shell history | Workflow prompt/secret injection an toàn |
-| Dùng shared secret cho mọi service | Blast radius rộng | Named users, secrets riêng |
-| Không dùng TLS trên network không tin cậy | Lộ AUTH/payload | TLS với CA và hostname verification |
-| Bỏ qua kiểm chứng certificate | Nguy cơ MITM/nhầm endpoint | Truststore đúng |
-| Xóa password cũ trước khi rollout xong | `WRONGPASS` hàng loạt | Rotation có overlap, kiểm tra connection mới |
+| Hardcoding passwords in Java | Leaks via source, JARs, build logs | Secret manager/runtime config |
+| Sharing URIs with passwords | Leaks in application logs | Separate fields and redaction |
+| Typing `redis-cli -a realpassword` on shared shells | Process args/shell history | Secure prompt/secret injection workflow |
+| Sharing one secret across all services | Wide blast radius | Named users, dedicated secrets |
+| Omitting TLS on untrusted networks | Exposes `AUTH`/payloads | TLS with CA and hostname verification |
+| Skipping certificate verification | MITM/wrong-endpoint risk | Proper truststore |
+| Deleting old password before rollout completes | Mass `WRONGPASS` | Overlapping rotation, test new connections |
 
-### 25.2. TLS không thay ACL
+### 25.2. TLS does not replace ACL
 
-TLS bảo vệ **đường truyền/identity máy chủ**, ACL kiểm soát **command/key/channel**. Không dùng một lớp để thay thế lớp còn lại.
+TLS secures **transport/server identity**; ACL governs **commands/keys/channels**. Never substitute one layer for the other.
 
-### 25.3. Environment variable là ví dụ, không phải mô hình bảo mật tuyệt đối
+### 25.3. Environment variables are an example, not an absolute security model
 
-Environment variables có thể lộ qua debug/process introspection ở một số môi trường. Với production, ưu tiên secret store và hạn chế quyền host/container. Không log `REDIS_PASSWORD` hoặc đưa raw Redis URI vào telemetry.
+Environment variables can leak via debugging/process introspection in some environments. For production, prefer secret stores and harden host/container access. Never log `REDIS_PASSWORD` or emit raw Redis URIs into telemetry.
 
-## 26. Java/Jedis: kết nối bằng named user
+## 26. Java/Jedis: connecting with a named user
 
-Ví dụ dưới dùng các API Jedis có `DefaultJedisClientConfig` và constructor `Jedis(host, port, clientConfig)`; xác minh phiên bản dependency trước khi áp dụng. Redis endpoint giả định **đã bật TLS**.
+The example below uses Jedis APIs with `DefaultJedisClientConfig` and constructor `Jedis(host, port, clientConfig)`; verify your dependency version before applying. The Redis endpoint is assumed to **have TLS enabled**.
 
 ```java
 import redis.clients.jedis.DefaultJedisClientConfig;
@@ -1187,7 +1187,7 @@ public final class LeastPrivilegeRedisReader {
             .socketTimeoutMillis(2000)
             .build();
 
-        // Production: CA/truststore và xác minh certificate/hostname.
+        // Production: CA/truststore and certificate/hostname verification.
         try (Jedis jedis = new Jedis(host, port, config)) {
             String result = jedis.get("cache:catalog:product:42");
             System.out.println(result == null ? "cache miss" : "cache hit");
@@ -1196,29 +1196,29 @@ public final class LeastPrivilegeRedisReader {
 }
 ```
 
-### 26.1. Không gọi AUTH sau mỗi request
+### 26.1. Do not call AUTH on every request
 
-Khi được cấu hình username/password, driver thực hiện authentication/handshake trên **connection mới**. Không cần viết raw `AUTH` vào mỗi request HTTP.
+When configured with username/password, the driver performs authentication/handshake on **new connections**. Do not issue raw `AUTH` on every HTTP request.
 
-### 26.2. TLS API phụ thuộc phiên bản Jedis
+### 26.2. TLS API depends on Jedis version
 
-Một số bản Jedis mới khuyến nghị `SslOptions` thay `ssl(true)`; mã ở đây minh họa API phổ biến. Sử dụng truststore/CA phù hợp, **không tắt hostname/certificate verification** để chữa lỗi TLS.
+Newer Jedis versions recommend `SslOptions` over `ssl(true)`; the code here illustrates a common API. Use an appropriate truststore/CA, and **never disable hostname/certificate verification** to fix TLS errors.
 
-### 26.3. Lệnh khởi tạo connection cũng có ACL requirements
+### 26.3. Connection initialization commands also have ACL requirements
 
-Driver có thể dùng `HELLO`, `PING`, `CLIENT SETNAME`/`CLIENT SETINFO` theo version và cấu hình. Nếu connection startup bị `NOPERM`, xem command thật sự cần rồi cấp subcommand hẹp như `+client|setname` khi thích hợp; không mở `+@all`.
+The driver may invoke `HELLO`, `PING`, `CLIENT SETNAME`/`CLIENT SETINFO` depending on version and config. If connection startup fails with `NOPERM`, inspect which command is genuinely needed and grant a narrow subcommand like `+client|setname` when appropriate; never open `+@all`.
 
-### 26.4. Không tự nâng quyền khi lỗi
+### 26.4. Never auto-escalate privileges on error
 
-Khi nhận `WRONGPASS` hoặc `NOPERM`:
-- Fail closed và kích hoạt runbook.
-- Không fallback sang `default` admin.
-- Không log credential hoặc URI có secret.
-- Không retry `INCR`/`XADD` không idempotent sau timeout mà không đối soát.
+When receiving `WRONGPASS` or `NOPERM`:
+- Fail closed and trigger the runbook.
+- Never fall back to `default` admin.
+- Never log credentials or URIs containing secrets.
+- Never retry non-idempotent `INCR`/`XADD` after timeout without reconciliation.
 
-## 27. Transaction, Lua, Functions và module commands
+## 27. Transactions, Lua, Functions, and module commands
 
-### 27.1. MULTI/EXEC vẫn phải kiểm tra quyền
+### 27.1. MULTI/EXEC still checks privileges
 
 ```redis
 MULTI
@@ -1227,92 +1227,92 @@ EXPIRE cache:catalog:product:42 600
 EXEC
 ```
 
-User thực hiện transaction có thể cần `+multi +exec +discard` cùng `+set +expire` và key pattern phù hợp. `MULTI` không làm command bên trong vượt ACL được.
+A user running transactions may need `+multi +exec +discard` along with `+set +expire` and appropriate key patterns. `MULTI` does not let inner commands bypass ACL.
 
-### 27.2. EVAL và script cần review
+### 27.2. EVAL and scripts require review
 
-Không cấp `+eval`/`+evalsha` cho service chỉ GET cache nếu không có nhu cầu. Với Lua:
-- Xác định command script thực hiện.
-- Kiểm tra key truyền từ `KEYS`/`ARGV`.
-- Áp chính sách Redis ACL theo server version.
-- Kiểm tra trường hợp denied bằng test.
-- Giới hạn CPU/runtime để tránh script blocking và DoS.
+Do not grant `+eval`/`+evalsha` to a service that only `GET`s cache unless truly needed. For Lua:
+- Identify every command the script executes.
+- Check keys passed via `KEYS`/`ARGV`.
+- Apply Redis ACL policy per server version.
+- Test denied cases.
+- Limit CPU/runtime to avoid script blocking and DoS.
 
-### 27.3. Functions và module là quyền triển khai code
+### 27.3. Functions and modules are code-deployment privileges
 
-`FUNCTION LOAD`, `MODULE LOAD`, `CONFIG SET` và những command điều khiển server chỉ dành cho tài khoản vận hành. Nếu app chỉ cần `FCALL`/`FCALL_RO` hoặc một lệnh Redis Search/JSON, cho phép đúng command và key/data contract; không dùng `+@all` để tránh NOPERM.
+`FUNCTION LOAD`, `MODULE LOAD`, `CONFIG SET`, and server-control commands belong strictly to operational accounts. If an app only needs `FCALL`/`FCALL_RO` or a Redis Search/JSON command, allow the exact command and key/data contract; never use `+@all` to dodge `NOPERM`.
 
-### 27.4. Key pattern không cô lập field của một Hash chung
+### 27.4. Key patterns do not isolate fields in a shared Hash
 
-Một Hash `tenant:all:profiles` chứa field của nhiều tenant không được cách ly theo từng field chỉ bằng ACL pattern của key. Phải thiết kế key model, tenant separation và access control ở tầng phù hợp.
+A single Hash `tenant:all:profiles` holding fields for many tenants cannot be isolated per field via a key ACL pattern. Design the key model, tenant separation, and access controls at the proper layer.
 
-## 28. Replication, Sentinel và Cluster có credential riêng
+## 28. Replication, Sentinel, and Cluster have separate credentials
 
 ### 28.1. Replica → primary
 
-Redis replica đăng nhập primary để thực hiện đồng bộ. Cấu hình có thể dùng `masteruser`/`masterauth` cùng user chuyên biệt được cấp những command cần cho replication, ví dụ `+psync +replconf +ping` trên bản Redis phù hợp. Không dùng credential catalog service cho replication.
+A Redis replica authenticates to the primary to synchronize. Configuration may use `masteruser`/`masterauth` with a dedicated user granted replication commands, such as `+psync +replconf +ping` on supporting Redis versions. Never reuse the catalog service credential for replication.
 
 ### 28.2. Sentinel → Redis data nodes
 
-Sentinel có thể cấu hình:
+Sentinel can configure:
 
 ```conf
 sentinel auth-user mymaster sentinel-redis-user
 sentinel auth-pass mymaster LAB_ONLY_SENTINEL_SECRET
 ```
 
-Đây là credential để Sentinel giám sát/điều phối Redis nodes, **khác với** credential client dùng để hỏi Sentinel và credential app dùng khi kết nối data Redis. Driver và Sentinel phải được cấu hình đúng ở từng đầu.
+This credential lets Sentinel monitor/coordinate Redis nodes—**distinct from** the credential clients use to query Sentinel and the credential apps use to connect to data Redis. Drivers and Sentinel must each be configured properly.
 
-### 28.3. Bảo vệ channel nội bộ Sentinel
+### 28.3. Protecting Sentinel's internal channel
 
-Sentinel dùng channel:
+Sentinel uses the channel:
 
 ```text
 __sentinel__:hello
 ```
 
-để trao đổi thông tin discovery/topology. User ứng dụng **không được publish hoặc subscribe** channel này; quyền rộng có thể cho phép forged Sentinel messages và rủi ro redirect/gián đoạn.
+to exchange discovery/topology data. Application users **must never publish or subscribe** to this channel; broad privileges could allow forged Sentinel messages and redirect/disruption risks.
 
-Một user Sentinel được cấp channel hẹp:
+A Sentinel user receives narrow channel access:
 
 ```text
 resetchannels &__sentinel__:hello
 ```
 
-Danh sách command cho user Sentinel có thể gồm `+ping`, `+info`, `+role`, `+multi`, `+exec`, `+subscribe`, `+publish` và một số subcommand `CLIENT`/`CONFIG`/`SCRIPT`/`REPLICAOF` cần thiết. Lấy đúng danh sách từ Redis Sentinel docs theo phiên bản; không trao `+@all`.
+Sentinel's command list may include `+ping`, `+info`, `+role`, `+multi`, `+exec`, `+subscribe`, `+publish`, plus specific required `CLIENT`/`CONFIG`/`SCRIPT`/`REPLICAOF` subcommands. Take the exact list from Redis Sentinel docs for your version; never grant `+@all`.
 
-### 28.4. Java → Sentinel và Java → Redis là hai đường auth
+### 28.4. Java → Sentinel and Java → Redis are two auth paths
 
-Một Java Sentinel-aware client có thể cần username/password/TLS **cho Sentinel endpoints** và bộ riêng **cho Redis data nodes**. Không trộn 2 loại endpoint hoặc mặc định user app cũng có quyền admin Sentinel.
+A Sentinel-aware Java client may need username/password/TLS **for Sentinel endpoints** and a separate set **for Redis data nodes**. Do not mix both endpoint types or assume an app user should have Sentinel admin rights.
 
-### 28.5. Redis Cluster phải đồng bộ ACL trên từng node
+### 28.5. Redis Cluster must sync ACLs across every node
 
-Nếu user chỉ tồn tại trên primary A, sau `MOVED`/reshard/failover client có thể kết nối primary B rồi nhận `WRONGPASS` hoặc `NOPERM`.
+If a user exists only on primary A, after `MOVED`/reshard/failover the client may connect to primary B and receive `WRONGPASS` or `NOPERM`.
 
-- Cấp cùng username/secret/rules phù hợp trên mọi node có thể nhận connection.
-- Kiểm thử primary/replica và reconnect/reshard.
-- Theo dõi ACL drift khi rolling update.
-- Bảo vệ cluster bus/network riêng: client ACL không thay node-to-node security.
+- Provision matching usernames/secrets/rules on every node that can receive connections.
+- Test primary/replica and reconnect/reshard.
+- Watch for ACL drift during rolling updates.
+- Protect the cluster bus/private network separately: client ACLs do not replace node-to-node security.
 
-## 29. Managed Redis: RBAC và control plane
+## 29. Managed Redis: RBAC and the control plane
 
-Redis Cloud/Redis Software có thể không cho chạy `ACL SETUSER`, `ACL SAVE`, `ACL LOAD` hay `ACL LOG` như Redis OSS. Việc tạo users/roles phải qua console/API quản lý của nhà cung cấp; một số permissions cho transaction/module khác biệt.
+Redis Cloud/Redis Software may disallow running `ACL SETUSER`, `ACL SAVE`, `ACL LOAD`, or `ACL LOG` directly as in Redis OSS. Creating users/roles must go through the provider's management console/API; transaction/module permissions may also differ.
 
-Cách làm đúng:
-1. Xác định sản phẩm/server version thực tế.
-2. Đọc API/RBAC chính thức.
-3. Tạo user theo control plane được hỗ trợ.
-4. Chỉ cấp đúng command/key/channel nếu tính năng cho phép.
-5. Kiểm tra permission bằng client Java thật.
-6. Không sử dụng credential super-admin cho app chỉ vì lệnh ACL trực tiếp bị chặn.
+Proper workflow:
+1. Identify the actual product/server version.
+2. Read the official RBAC/API docs.
+3. Create users via the supported control plane.
+4. Grant only required commands/keys/channels where features allow.
+5. Verify permissions with a real Java client.
+6. Never hand super-admin credentials to an app merely because direct ACL commands are restricted.
 
-## 30. Lab tổng hợp — kiểm thử AUTH và quyền tối thiểu
+## 30. Comprehensive lab — testing AUTH and least privilege
 
-Chỉ thực hành trên **Redis OSS 7+ lab độc lập**, có tài khoản quản trị tách biệt và không chứa dữ liệu thật. Không thay `default` trên môi trường dùng chung.
+Practice only on an **isolated Redis OSS 7+ lab** with a separate admin account and no real data. Never alter `default` in shared environments.
 
-### 30.1. Quan sát cấu hình hiện tại
+### 30.1. Inspecting current configuration
 
-Từ kết nối administrator:
+From an administrator connection:
 
 ```redis
 ACL USERS
@@ -1321,17 +1321,17 @@ ACL CAT read
 ACL CAT write
 ```
 
-Ghi nhận user `default` là `on/off`, có `nopass` hay không, có `+@all`/`~*`/`&*` hay không. Không chụp màn hình làm lộ password hashes hoặc key patterns nhạy cảm.
+Note whether `default` is `on/off`, has `nopass`, or has `+@all`/`~*`/`&*`. Never take screenshots exposing password hashes or sensitive key patterns.
 
-### 30.2. Tạo một user lab chỉ đọc
+### 30.2. Creating a read-only lab user
 
 ```redis
 ACL SETUSER svc_acl_lab reset on >LAB_ONLY_READER_SECRET ~demo:acl:catalog:* resetchannels +ping +get +mget +exists +ttl
 ```
 
-Password là placeholder dùng trong lab; tuyệt đối không dùng nguyên chuỗi đó để bảo vệ dữ liệu thực.
+The password is a lab placeholder; never use that literal string to protect real data.
 
-### 30.3. Positive và negative tests không side effect
+### 30.3. Side-effect-free positive and negative tests
 
 ```redis
 ACL DRYRUN svc_acl_lab GET demo:acl:catalog:42
@@ -1342,234 +1342,232 @@ ACL DRYRUN svc_acl_lab FLUSHALL
 ACL DRYRUN svc_acl_lab CONFIG SET maxmemory 1048576
 ```
 
-Hai câu đầu được phép; bốn câu sau phải bị từ chối theo contract. `ACL DRYRUN` **không thực thi** `SET`, `FLUSHALL` hoặc `CONFIG SET`.
+The first two are allowed; the latter four must be rejected per contract. `ACL DRYRUN` **does not execute** `SET`, `FLUSHALL`, or `CONFIG SET`.
 
-### 30.4. Kiểm tra bằng kết nối khác
+### 30.4. Testing over a separate connection
 
-Admin tạo key thử với TTL:
+Admin creates a test key with TTL:
 
 ```redis
 SET demo:acl:catalog:42 "lab-value" EX 120
 ```
 
-Client lab mới:
+New lab client:
 
 ```redis
 AUTH svc_acl_lab LAB_ONLY_READER_SECRET
 GET demo:acl:catalog:42
 ```
 
-Nếu key hết hạn giữa hai lệnh, `GET` có thể trả nil; **cache miss khác NOPERM**. Không test bằng key chứa session/token production.
+If the key expires between commands, `GET` may return nil; **a cache miss differs from `NOPERM`**. Never test against keys containing production sessions/tokens.
 
-### 30.5. Đọc ACL LOG và dọn đúng phạm vi
+### 30.5. Reading ACL LOG and cleaning up properly
 
-Admin có thể xem:
+Admin can inspect:
 
 ```redis
 ACL LOG 10
 ```
 
-Khi dọn, chỉ xử lý **key demo và user lab do mình tạo**. Không chạy `FLUSHALL`/`FLUSHDB`, không thử `ACL DELUSER default`, không đổi ACL user của nhóm khác.
+When cleaning up, remove only **the demo keys and lab users you created**. Never run `FLUSHALL`/`FLUSHDB`, never try `ACL DELUSER default`, and never modify another group's ACL users.
 
-## 31. Case study — ba Java services dùng chung Redis
+## 31. Case study — three Java services sharing Redis
 
-Một Redis phục vụ:
+One Redis serves:
 - **Catalog API:** cache `cache:catalog:*`.
-- **Identity API:** session `session:web:*`.
+- **Identity API:** sessions `session:web:*`.
 - **Order Worker:** Stream `jobs:order:*`.
-- **Metrics:** quan sát Redis health.
+- **Metrics:** observing Redis health.
 
-### 31.1. Thiết kế sai
+### 31.1. Bad design
 
-Tất cả dùng `default` với password chung và `+@all ~* &*`. Credential catalog bị lộ sẽ có khả năng đọc session, xóa Stream hoặc thay đổi cấu hình Redis.
+All use `default` with a shared password and `+@all ~* &*`. A leaked catalog credential enables reading sessions, deleting Streams, or altering Redis configuration.
 
-### 31.2. Phân quyền theo contract
+### 31.2. Contract-based permissions
 
-| Thành phần | User | Phạm vi | Command dự kiến |
+| Component | User | Scope | Expected commands |
 | --- | --- | --- | --- |
 | Catalog | `svc_catalog` | `cache:catalog:*` | `GET`, `MGET`, `SET`, `DEL`, `EXPIRE` |
 | Identity | `svc_identity` | `session:web:*` | `GET`, `SET`, `DEL`, `EXPIRE` |
-| Order Worker | `svc_order_worker` | `jobs:order:*` | `XADD`, `XREADGROUP`, `XACK`, `XGROUP` và `XPENDING` nếu flow cần |
-| Metrics | `svc_metrics` | Không cần key nếu chỉ INFO | `PING`, `INFO` và lệnh exporter thực sự dùng |
-| Operator | `redis_operator` | Theo quyền quản trị | Chỉ qua endpoint/admin workflow |
+| Order Worker | `svc_order_worker` | `jobs:order:*` | `XADD`, `XREADGROUP`, `XACK`, `XGROUP`, and `XPENDING` if needed |
+| Metrics | `svc_metrics` | No keys needed if INFO only | `PING`, `INFO`, and exact commands exporter uses |
+| Operator | `redis_operator` | Per admin rights | Only via admin endpoint/workflow |
 
-Danh sách là **đề xuất ban đầu** phải kiểm chứng qua code. `XREADGROUP`/`XACK` tác động trạng thái consumer group, không coi chúng là các lệnh GET thông thường.
+This list is an **initial proposal** to verify against code. `XREADGROUP`/`XACK` mutate consumer-group state; do not treat them like plain `GET` commands.
 
-### 31.3. Kiểm thử bắt buộc
+### 31.3. Mandatory tests
 
-- Catalog không đọc `session:web:*`.
-- Identity không xóa `jobs:order:*`.
-- Worker không sửa ACL/config.
-- Metrics không ghi dữ liệu.
-- Không service nào publish `__sentinel__:hello`.
-- Thu hồi catalog user không làm identity mất quyền.
-- Restart/failover không đưa server về `default nopass +@all` không mong muốn.
-- Redis Cluster chuyển slot mà không gây drift user/secret.
+- Catalog cannot read `session:web:*`.
+- Identity cannot delete `jobs:order:*`.
+- Worker cannot edit ACL/config.
+- Metrics cannot write data.
+- No service can publish to `__sentinel__:hello`.
+- Revoking catalog's user does not strip identity's access.
+- Restart/failover does not revert server to `default nopass +@all`.
+- Redis Cluster slot migration causes no user/secret drift.
 
-## 32. Runbook — WRONGPASS/NOAUTH sau deploy
+## 32. Runbook — WRONGPASS/NOAUTH after deploy
 
-1. Thu service name, Redis endpoint/node ID, timestamp, Redis/Jedis version và cấu hình TLS; **không thu plaintext password** vào ticket.
-2. Phân biệt `NOAUTH` (connection chưa auth), `WRONGPASS` (credential sai/user off) và TLS handshake error.
-3. Kiểm tra mapping secret version và username trong deployment.
-4. Kiểm tra Redis ACL user `on/off` trong phiên admin riêng.
-5. Kiểm tra service có gửi username không, hay vẫn chỉ gửi password vào `default`.
-6. Thử **connection mới**, không chỉ pool đã authenticated trước rotation.
-7. Với Sentinel, xác minh cả thông tin auth tới Sentinel và Redis data node.
-8. Với Cluster, kiểm tra ACL/secret trên node được redirect.
-9. Nếu là rollout dở, khôi phục secret mapping an toàn, không dùng user admin làm fallback.
-10. Theo dõi tỷ lệ lỗi auth sau khi sửa và đối soát những request ghi timeout có kết quả chưa xác định.
+1. Collect service name, Redis endpoint/node ID, timestamp, Redis/Jedis version, and TLS config; **never put plaintext passwords** in tickets.
+2. Distinguish `NOAUTH` (unauthenticated connection), `WRONGPASS` (bad credentials/user off), and TLS handshake errors.
+3. Verify secret version mapping and username in the deployment.
+4. Check Redis ACL user `on/off` state in a separate admin session.
+5. Check whether the service sends a username or still sends only a password to `default`.
+6. Test a **new connection**, not just a pool authenticated before rotation.
+7. For Sentinel, verify auth details for both Sentinel and Redis data nodes.
+8. For Cluster, verify ACL/secrets on the redirect target node.
+9. If a rollout failed midway, restore secret mapping safely; never fall back to an admin user.
+10. Monitor auth error rates post-fix and reconcile timed-out writes with uncertain outcomes.
 
-## 33. Runbook — NOPERM sau deploy
+## 33. Runbook — NOPERM after deploy
 
-1. Xác định user, command, key namespace/channel, Redis node. Redact dữ liệu nhạy cảm.
-2. Đọc `ACL GETUSER` và `ACL LOG` từ admin endpoint bảo vệ.
-3. Dùng `ACL DRYRUN username command args` trong Redis 7+ để tái hiện.
-4. Nếu code dùng command ngoài contract, **sửa code**, không tăng quyền.
-5. Nếu chức năng hợp lệ nhưng thiếu lệnh, bổ sung đúng allowlist qua review/IaC.
-6. Nếu key nằm ngoài namespace, kiểm tra key naming, hash tag hoặc service phân quyền sai.
-7. Nếu là Cluster, đối chiếu rule trên mọi primary/replica liên quan.
-8. Kiểm tra cả positive và negative tests sau khi sửa.
-9. Không cấp `+@all`, `~*` hoặc `&*` cho app chỉ vì cần xử lý nhanh.
-10. Lưu audit về lý do thay đổi quyền và thời hạn review.
+1. Identify user, command, key namespace/channel, and Redis node. Redact sensitive data.
+2. Read `ACL GETUSER` and `ACL LOG` from a protected admin endpoint.
+3. Use `ACL DRYRUN username command args` in Redis 7+ to reproduce.
+4. If code calls an out-of-contract command, **fix the code**, do not widen privileges.
+5. If legitimate functionality lacks a command, add it cleanly to the allowlist via review/IaC.
+6. If a key falls outside namespace, check key naming, hash tags, or mis-authorized services.
+7. In Cluster, compare rules across all relevant primaries/replicas.
+8. Run both positive and negative tests after fixing.
+9. Never grant `+@all`, `~*`, or `&*` to an app just for speed.
+10. Record an audit entry with the reason and review deadline.
 
-## 34. Runbook — credential có khả năng bị lộ
+## 34. Runbook — suspected credential exposure
 
-Một password bị lộ có thể đã được dùng để **đọc** dữ liệu, không chỉ tạo login failures.
+A leaked password may have been used to **read** data, not merely trigger login failures.
 
-### 34.1. Khoanh vùng
+### 34.1. Containment
 
-- Xác định user, thời gian, nguồn sử dụng và phạm vi ACL.
-- Tìm hiểu user có quyền `+@all`, `~*`, `&*` hay không.
-- Bảo vệ `ACL LOG`, application logs và audit logs theo chính sách.
-- Xác định data type/namespace có dữ liệu cá nhân hoặc nghiệp vụ.
+- Identify the user, timeframe, access sources, and ACL scope.
+- Determine whether the user had `+@all`, `~*`, or `&*`.
+- Preserve `ACL LOG`, application logs, and audit logs per policy.
+- Identify data types/namespaces holding personal or business data.
 
-### 34.2. Cắt truy cập tiếp diễn
+### 34.2. Cut ongoing access
 
-- Thu hồi secret cũ và cấp secret mới qua secret store.
-- Vô hiệu hóa user và ngắt authenticated connections nếu incident policy yêu cầu; thao tác có thể gián đoạn request.
-- Hạn chế network sources không được phép.
-- Kiểm tra các named users khác có dùng shared secret tương tự không.
-- Không chỉ `ACL SETUSER user off` rồi mặc định mọi connection cũ đã biến mất.
+- Revoke the old secret and issue a new secret via the secret store.
+- Disable the user and disconnect authenticated connections if incident policy dictates; this may disrupt requests.
+- Block unauthorized network sources.
+- Check whether other named users shared similar secrets.
+- Never just run `ACL SETUSER user off` assuming all old connections vanished.
 
-### 34.3. Kiểm tra integrity và khôi phục
+### 34.3. Integrity check and recovery
 
-Nếu user có quyền ghi/xóa, đối soát key/state từ nguồn sự thật và backup/AOF/RDB thích hợp. Nếu user đọc được token/session, cân nhắc revoke/rotate token theo chính sách. Việc xoay password Redis **không thu hồi dữ liệu đã bị đọc**.
+If the user held write/delete permissions, reconcile keys/state against sources of truth and backups/AOF/RDB as appropriate. If tokens/sessions could have been read, consider revoking/rotating tokens per policy. Rotating a Redis password **does not recall data already read**.
 
-### 34.4. Sau incident
+### 34.4. Post-incident
 
-- Rà soát quyền `default`.
-- Giảm blast radius bằng user riêng/command allowlist.
-- Cứng hóa TLS/secret storage.
-- Test ACL trên mọi Cluster/Sentinel node.
-- Bổ sung kiểm thử negative, metrics và cảnh báo.
-- Đối soát request outcome không chắc chắn nếu connection bị ngắt sau write.
+- Audit `default` user privileges.
+- Shrink blast radius with dedicated users and command allowlists.
+- Harden TLS/secret storage.
+- Verify ACLs across all Cluster/Sentinel nodes.
+- Add negative tests, metrics, and alerts.
+- Reconcile uncertain request outcomes if connections were killed after writes.
 
-## 35. Anti-patterns cần tránh
+## 35. Anti-patterns to avoid
 
-| Anti-pattern | Hậu quả | Thay thế |
+| Anti-pattern | Consequence | Alternative |
 | --- | --- | --- |
-| Mọi service dùng `default` | Một secret lộ ảnh hưởng nhiều dịch vụ | Named users riêng |
-| `default on nopass ~* &* +@all` trên network rộng | Truy cập không cần AUTH với quyền lớn | Network isolation, auth, ACL |
-| Chỉ dùng `requirepass` để phân quyền | Password chung, quyền không tách | ACL command/key/channel |
-| Cấp `+@all -@dangerous` | Nhiều command/module vẫn được phép | Allowlist cụ thể |
-| Cấp `~*` cho service cache | Có thể đọc session/payment | Prefix pattern cụ thể |
-| Cấp `&*` cho service không Pub/Sub | Quyền channel ngoài nhu cầu | `resetchannels` |
-| Cho app publish `__sentinel__:hello` | Rủi ro topology spoofing | Channel riêng cho Sentinel |
-| Tưởng ACL SETUSER replace mọi rule | Quyền cộng dồn | Reset/review có kế hoạch |
-| Vô hiệu hóa default quá sớm | Lockout/reconnect failure | Migration từng giai đoạn |
-| Xoay password bằng resetpass ngay | App cũ mất kết nối | Overlap + rollout |
-| Không ngắt connection compromised | Connection cũ có thể còn hoạt động | Incident revoke có kiểm soát |
-| Đưa password vào Git/URI logs | Lộ credential | Secret manager/redaction |
-| Tắt TLS hostname validation | MITM/nhầm endpoint | CA/truststore đúng |
-| Tự fallback admin khi NOPERM | Privilege escalation | Fail closed |
-| Chỉ đặt ACL trên một Cluster node | WRONGPASS sau MOVED | Đồng bộ ACL per-node |
-| Coi ACL LOG là audit bất biến | Mất log sau buffer overwrite | Centralized protected audit |
-| Hash chung chứa nhiều tenant | Không cô lập field bằng key pattern | Data model phù hợp |
-| Chạy FLUSHALL để kiểm tra denied | Rủi ro mất dữ liệu | `ACL DRYRUN` |
-| Không lưu ACL sau thay đổi | Restart phục hồi quyền sai | aclfile/redis.conf/IaC |
+| Every service uses `default` | One leaked secret impacts many services | Dedicated named users |
+| `default on nopass ~* &* +@all` on broad network | Unauthenticated access with massive rights | Network isolation, auth, ACL |
+| Using only `requirepass` for authorization | Shared password, unseparated rights | ACL commands/keys/channels |
+| Granting `+@all -@dangerous` | Many commands/modules remain enabled | Explicit allowlist |
+| Granting `~*` to a cache service | Can read sessions/payments | Specific prefix pattern |
+| Granting `&*` to non-Pub/Sub service | Unneeded channel privileges | `resetchannels` |
+| Letting apps publish `__sentinel__:hello` | Topology spoofing risk | Dedicated Sentinel channel |
+| Assuming `ACL SETUSER` replaces all rules | Permissions accumulate | Planned reset/review |
+| Disabling `default` prematurely | Lockouts/reconnect failures | Phased migration |
+| Rotating passwords immediately with `resetpass` | Older apps lose connectivity | Overlap + rollout |
+| Leaving compromised connections alive | Old connections stay active | Controlled incident revocation |
+| Putting passwords in Git/URI logs | Credential exposure | Secret manager/redaction |
+| Disabling TLS hostname validation | MITM/wrong endpoint | Proper CA/truststore |
+| Auto-fallback to admin on `NOPERM` | Privilege escalation | Fail closed |
+| Setting ACL on only one Cluster node | `WRONGPASS` after `MOVED` | Per-node ACL sync |
+| Treating `ACL LOG` as immutable audit | Logs lost on buffer overwrite | Centralized protected audit |
+| One shared Hash for multiple tenants | Key patterns cannot isolate fields | Appropriate data model |
+| Running `FLUSHALL` to test denials | Data loss risk | `ACL DRYRUN` |
+| Not persisting ACLs after changes | Restarts restore wrong privileges | `aclfile`/`redis.conf`/IaC |
 
-## 36. Checklist production về AUTH và quyền tối thiểu
+## 36. Production checklist for AUTH and least privilege
 
-1. Xác định Redis OSS/Cloud/Software và server version.
-2. Bảo vệ network Redis bằng private access/firewall.
-3. Bật TLS khi cần, xác minh certificate và hostname.
-4. Mỗi service/role có named user riêng.
+1. Identify Redis OSS/Cloud/Software and server version.
+2. Protect Redis networking with private access/firewalls.
+3. Enable TLS where needed, verifying certificates and hostnames.
+4. Each service/role has its own named user.
 5. Review `default`: `nopass`, `on/off`, `+@all`, `~*`, `&*`.
-6. Không dùng `nopass` cho runtime production ngoài ngoại lệ phê duyệt.
-7. Tránh `+@all` cho application users.
-8. Key patterns không rộng hơn namespace cần thiết.
-9. Tách read-only và writer user khi phù hợp.
-10. Dùng `resetchannels` cho user không dùng Pub/Sub.
-11. Không cấp channel `__sentinel__:hello` cho application.
-12. Metrics/admin/replication/Sentinel dùng danh tính riêng.
-13. Dùng secret manager, không hardcode/log secret.
-14. Password đủ entropy và có rotation plan.
-15. Biết cách ngắt connection cũ khi credential bị thu hồi khẩn cấp.
-16. Có admin/break-glass và xác minh bằng connection mới.
-17. ACL được lưu bền đúng redis.conf/aclfile/managed control plane.
-18. Đồng bộ ACL các node Redis Cluster.
-19. Kiểm thử reconnect/reshard/failover với named users.
-20. Kiểm tra quyền transactions, Lua/Functions và module commands.
-21. Tự động chạy positive/negative `ACL DRYRUN` tests nếu Redis hỗ trợ.
-22. Giám sát `NOAUTH`/`WRONGPASS`/`NOPERM` và phân biệt `READONLY`.
-23. Bảo vệ ACL LOG và audit logs khỏi lộ metadata.
-24. Không tự fallback superuser khi thiếu quyền.
-25. Có runbook credential compromise, rollback và đối soát write timeout.
-26. Review user permission khi thêm Redis command/module.
-27. Không giữ quyền debug tạm thời sau incident.
-28. Không tự thay đổi user `default` trên production khi chưa có kế hoạch.
-29. Có test quyền riêng cho Sentinel/replica/Cluster.
-30. Có owner và kỳ review định kỳ cho từng user/ACL rule.
+6. Never use `nopass` in production runtime without an approved exception.
+7. Avoid `+@all` for application users.
+8. Key patterns are no broader than the required namespace.
+9. Separate read-only and writer users where appropriate.
+10. Use `resetchannels` for users not using Pub/Sub.
+11. Never grant `__sentinel__:hello` to applications.
+12. Metrics/admin/replication/Sentinel use separate identities.
+13. Use a secret manager; never hardcode or log secrets.
+14. Passwords have high entropy and a rotation plan.
+15. Know how to sever old connections during emergency credential revocation.
+16. Have admin/break-glass access verified on a new connection.
+17. ACLs persisted properly in `redis.conf`/`aclfile`/managed control plane.
+18. Synchronize ACLs across all Redis Cluster nodes.
+19. Test reconnect/reshard/failover with named users.
+20. Verify permissions for transactions, Lua/Functions, and module commands.
+21. Automate positive/negative `ACL DRYRUN` tests if Redis supports it.
+22. Monitor `NOAUTH`/`WRONGPASS`/`NOPERM` and distinguish `READONLY`.
+23. Protect `ACL LOG` and audit logs against metadata exposure.
+24. Never fall back to superuser when permissions are missing.
+25. Have runbooks for credential compromise, rollback, and write-timeout reconciliation.
+26. Review user permissions whenever adding Redis commands/modules.
+27. Never leave temporary debug privileges active post-incident.
+28. Never modify `default` in production without a plan.
+29. Test privileges separately for Sentinel/replica/Cluster.
+30. Assign an owner and periodic review cycle for every user/ACL rule.
 
-## 37. Câu hỏi tự đánh giá
+## 37. Self-assessment questions
 
-1. `AUTH` và ACL khác nhau ở điểm nào?
-2. `AUTH password` dùng username mặc định nào?
-3. `default on nopass ~* &* +@all` rủi ro gì?
-4. `requirepass` có thay thế named users không?
-5. Vì sao TLS và ACL đều cần thiết?
-6. `on/off`, `nopass`, `resetpass` khác nhau thế nào?
-7. Vì sao nhiều lệnh `ACL SETUSER` có thể làm quyền tích lũy?
-8. `reset` có ý nghĩa gì khi xây mới contract?
-9. `+get` có đủ để đọc mọi key không?
-10. `~cache:catalog:*` giới hạn điều gì?
-11. Redis 7+ hỗ trợ gì qua `%R~` và `%W~`?
-12. Vì sao `+@all -@dangerous` vẫn rộng?
-13. Redis module commands có luôn thuộc `+@read` không?
-14. `resetchannels` khác `&events:*` thế nào?
-15. `PSUBSCRIBE` có lưu ý gì về pattern?
-16. Dùng `ACL DRYRUN` kiểm tra DENY `FLUSHALL` ra sao?
-17. `WRONGPASS` khác `NOPERM` ở bước nào?
-18. Vì sao không tắt `default` trước khi di chuyển client?
-19. Password rotation dùng giai đoạn hai password để làm gì?
-20. `ACL SETUSER user off` có ngắt mọi connection cũ ngay không?
-21. `ACL SAVE` khác `CONFIG REWRITE` thế nào khi dùng aclfile?
-22. Cách Java/Jedis cấu hình username/password thay AUTH mỗi request?
-23. Vì sao Redis Cluster cần đồng bộ ACL trên mọi node?
-24. Sentinel dùng channel nội bộ nào và vì sao phải hạn chế?
-25. Managed Redis có bắt buộc hỗ trợ `ACL SETUSER` không?
-26. Vì sao key prefix không bảo vệ field trong một Hash chung?
-27. Khi user writer bị lộ, ngoài rotation còn phải làm gì?
-28. Nếu Redis trả `READONLY`, có cần cấp thêm `+set` không?
-29. Vì sao đánh giá Lua/Functions khác GET/SET?
-30. Làm sao xác minh least privilege tiếp tục đúng sau restart/failover?
+1. How do `AUTH` and ACL differ?
+2. Which default username does `AUTH password` use?
+3. What risks does `default on nopass ~* &* +@all` pose?
+4. Does `requirepass` replace named users?
+5. Why are both TLS and ACL needed?
+6. How do `on/off`, `nopass`, and `resetpass` differ?
+7. Why can multiple `ACL SETUSER` calls accumulate privileges?
+8. What does `reset` mean when building a fresh contract?
+9. Is `+get` sufficient to read any key?
+10. What does `~cache:catalog:*` restrict?
+11. What does Redis 7+ support via `%R~` and `%W~`?
+12. Why is `+@all -@dangerous` still broad?
+13. Do Redis module commands always belong to `+@read`?
+14. How does `resetchannels` differ from `&events:*`?
+15. What pattern consideration applies to `PSUBSCRIBE`?
+16. How do you test `DENY FLUSHALL` using `ACL DRYRUN`?
+17. At which stage does `WRONGPASS` differ from `NOPERM`?
+18. Why should `default` not be disabled before migrating clients?
+19. Why does password rotation use a two-password overlap window?
+20. Does `ACL SETUSER user off` immediately sever all old connections?
+21. How does `ACL SAVE` differ from `CONFIG REWRITE` when using `aclfile`?
+22. How does Java/Jedis configure username/password instead of calling `AUTH` on every request?
+23. Why must Redis Cluster sync ACLs across every node?
+24. Which internal channel does Sentinel use and why must it be restricted?
+25. Must managed Redis support `ACL SETUSER`?
+26. Why do key prefixes not protect fields inside a shared Hash?
+27. When a writer user is compromised, what else must be done besides rotation?
+28. If Redis returns `READONLY`, should you grant `+set`?
+29. Why are Lua/Functions evaluated differently from `GET`/`SET`?
+30. How do you verify least privilege remains intact after restart/failover?
 
-## 38. Tài liệu tham khảo chính thức
+## 38. Official references
 
-- Redis — [AUTH](https://redis.io/docs/latest/commands/auth/): password-only và named authentication.
-- Redis — [Redis ACL](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/): default user, quyền lệnh/key/channel, bảo mật tài khoản và aclfile.
-- Redis — [ACL SETUSER](https://redis.io/docs/latest/commands/acl-setuser/): semantics của rule, reset, passwords.
+- Redis — [AUTH](https://redis.io/docs/latest/commands/auth/): password-only and named authentication.
+- Redis — [Redis ACL](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/): default user, command/key/channel privileges, account security, and `aclfile`.
+- Redis — [ACL SETUSER](https://redis.io/docs/latest/commands/acl-setuser/): rule semantics, reset, passwords.
 - Redis — [ACL GETUSER](https://redis.io/docs/latest/commands/acl-getuser/), [ACL WHOAMI](https://redis.io/docs/latest/commands/acl-whoami/), [ACL USERS](https://redis.io/docs/latest/commands/acl-users/): introspection.
 - Redis — [ACL CAT](https://redis.io/docs/latest/commands/acl-cat/): command categories.
-- Redis — [ACL DRYRUN](https://redis.io/docs/latest/commands/acl-dryrun/): mô phỏng quyền không thực thi lệnh.
-- Redis — [ACL LOG](https://redis.io/docs/latest/commands/acl-log/): denied commands và authentication failures.
-- Redis — [ACL SAVE](https://redis.io/docs/latest/commands/acl-save/), [ACL LOAD](https://redis.io/docs/latest/commands/acl-load/): quản lý external ACL file.
-- Redis — [ACL GENPASS](https://redis.io/docs/latest/commands/acl-genpass/): sinh secret ngẫu nhiên.
-- Redis — [Redis security](https://redis.io/docs/latest/operate/oss_and_stack/management/security/): network, TLS và ACL.
-- Redis — [Redis Sentinel](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/): auth và `__sentinel__:hello`.
-- Redis — [Jedis connect](https://redis.io/docs/latest/develop/clients/jedis/connect/): username/password/TLS Java.
-- Redis — [Redis Cloud RBAC](https://redis.io/docs/latest/operate/rc/security/access-control/data-access-control/role-based-access-control/): quyền qua control plane managed service.
+- Redis — [ACL DRYRUN](https://redis.io/docs/latest/commands/acl-dryrun/): simulating permissions without executing commands.
+- Redis — [ACL LOG](https://redis.io/docs/latest/commands/acl-log/): denied commands and authentication failures.
+- Redis — [ACL SAVE](https://redis.io/docs/latest/commands/acl-save/), [ACL LOAD](https://redis.io/docs/latest/commands/acl-load/): managing external ACL files.
+- Redis — [ACL GENPASS](https://redis.io/docs/latest/commands/acl-genpass/): generating random secrets.
+- Redis — [Redis security](https://redis.io/docs/latest/operate/oss_and_stack/management/security/): network, TLS, and ACL.
+- Redis — [Redis Sentinel](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/): auth and `__sentinel__:hello`.
+- Redis — [Jedis connect](https://redis.io/docs/latest/develop/clients/jedis/connect/): Java username/password/TLS.
+- Redis — [Redis Cloud RBAC](https://redis.io/docs/latest/operate/rc/security/access-control/data-access-control/role-based-access-control/): permissions via managed service control plane.
 
-**Kết luận:** `AUTH` xác thực danh tính connection; **Redis ACL** xác định danh tính đó được chạy lệnh gì và chạm tới key hoặc Pub/Sub channel nào. User `default` với `nopass ~* &* +@all` tương thích lịch sử nhưng quá rộng cho ứng dụng production. Redis/Java nên dùng **named users riêng, allowlist command, key/channel patterns rõ ràng, TLS, secret manager và rotation có kiểm chứng**. Khi migration hoặc incident, phải bảo vệ admin/break-glass, xử lý connection cũ, lưu bền ACL, kiểm tra credential của Sentinel/replica/Cluster và đối soát dữ liệu khi cần. Least privilege là **hợp đồng được kiểm thử và duy trì liên tục**, không phải chỉ đặt một password chung.
-
-
+**Conclusion:** `AUTH` authenticates connection identity; **Redis ACL** defines which commands that identity may run and which keys or Pub/Sub channels it may touch. The `default` user with `nopass ~* &* +@all` provides legacy compatibility, yet is far too broad for production applications. Redis/Java deployments should use **dedicated named users, command allowlists, explicit key/channel patterns, TLS, secret managers, and verified rotation**. During migrations or incidents, protect admin/break-glass access, handle existing connections, persist ACLs, verify Sentinel/replica/Cluster credentials, and reconcile data when needed. Least privilege is a **continuously tested and maintained contract**, not merely setting one shared password.

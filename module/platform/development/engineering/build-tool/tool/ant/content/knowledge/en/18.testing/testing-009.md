@@ -1,24 +1,24 @@
-# Ghi nhận stdout, stderr và tạo báo cáo kiểm thử XML
+# Capturing stdout, stderr, and Generating XML Test Reports
 
-Khi chạy kiểm thử Java bằng Apache Ant, thông tin hữu ích không chỉ nằm ở kết quả pass hoặc fail. Test có thể ghi log chẩn đoán qua `System.out`, ghi cảnh báo hoặc lỗi qua `System.err`, và cần tạo báo cáo có cấu trúc để CI lưu trữ hoặc hiển thị kết quả.
+When running Java tests with Apache Ant, useful information goes beyond pass or fail status. Tests may write diagnostic logs via `System.out`, warnings or errors via `System.err`, and need to generate structured reports for CI to archive or display results.
 
-Task `<junit>` của Ant hỗ trợ thu thập đầu ra của test và chuyển dữ liệu đó đến log hoặc formatter. Khi kết hợp với formatter XML, mỗi test suite có thể tạo một file báo cáo chứa số lượng test, thời gian chạy, failure, error và phần output được thu thập.
+Ant's `<junit>` task supports capturing test output and routing that data to logs or formatters. When combined with the XML formatter, each test suite can produce a report file containing test counts, execution time, failures, errors, and the captured output.
 
-## 1. Phân biệt stdout và stderr
+## 1. Distinguishing stdout and stderr
 
-Trong Java, hai luồng đầu ra chuẩn thường được sử dụng như sau:
+In Java, the two standard output streams are commonly used as follows:
 
 ```java
 System.out.println("Test started");
 System.err.println("Could not load test fixture");
 ```
 
-- `System.out` là standard output (stdout), thường dành cho thông tin kết quả hoặc tiến trình.
-- `System.err` là standard error (stderr), thường dành cho cảnh báo và thông tin lỗi.
+- `System.out` is standard output (stdout), typically used for result or progress information.
+- `System.err` is standard error (stderr), typically used for warnings and error information.
 
-Hai luồng này độc lập. Khi chạy ứng dụng từ terminal, shell có thể chuyển hướng chúng riêng biệt. Khi chạy test qua Ant, task `<junit>` có thể thu thập output từ test process và quyết định hiển thị trong log Ant, chuyển cho formatter, hoặc cả hai.
+These two streams are independent. When running an application from a terminal, the shell can redirect them separately. When running tests via Ant, the `<junit>` task can capture output from the test process and decide whether to display it in Ant's log, send it to formatters, or both.
 
-Ví dụ test JUnit 4:
+Example JUnit 4 test:
 
 ```java
 package com.example;
@@ -39,13 +39,13 @@ public class AppTest {
 }
 ```
 
-Khi chạy test, hai dòng được ghi vào hai luồng khác nhau. Nếu không cấu hình thu thập output phù hợp, người đọc có thể chỉ thấy summary test mà không thấy những thông tin chẩn đoán này trong báo cáo XML.
+When running the test, the two lines are written to two different streams. Without configuring appropriate output capture, a reader might only see the test summary without seeing this diagnostic information in the XML report.
 
-## 2. Điều kiện để dùng task junit
+## 2. Prerequisites for using the junit task
 
-Task `<junit>` là optional task của Ant. Môi trường build cần có thư viện task `ant-junit` và thư viện JUnit mà test sử dụng. Với ví dụ dưới đây, giả sử dự án dùng JUnit 4 và có các JAR cần thiết trong thư mục `lib`.
+The `<junit>` task is an Ant optional task. The build environment needs the `ant-junit` task library and the JUnit library used by tests. For the examples below, assume the project uses JUnit 4 and has the required JARs in the `lib` directory.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 sample-app/
@@ -63,13 +63,13 @@ sample-app/
 └── dist/
 ```
 
-JAR JUnit/Hamcrest là dependency của test project. `ant-junit` là thư viện cung cấp task `<junit>` cho Ant và cần có trên classpath của Ant, thường được đặt trong thư mục `ANT_HOME/lib` cùng các thư viện Ant khác. Hai nhóm JAR này có vai trò khác nhau.
+JUnit/Hamcrest JARs are dependencies of the test project. `ant-junit` is the library providing the `<junit>` task to Ant and must be on Ant's classpath, typically placed in `ANT_HOME/lib` alongside other Ant libraries. These two sets of JARs serve different roles.
 
-Ví dụ này sử dụng JUnit 4. Task `<junit>` cổ điển của Ant không tự động trở thành runner tương thích với mọi test JUnit 5. Nếu dự án dùng JUnit 5, cần dùng JUnit Platform Console Launcher hoặc một runner/integration phù hợp rồi gọi runner qua Ant.
+This example uses JUnit 4. Ant's classic `<junit>` task does not automatically act as a compatible runner for all JUnit 5 tests. If a project uses JUnit 5, use the JUnit Platform Console Launcher or an appropriate runner/integration and invoke the runner via Ant.
 
-## 3. Cấu hình classpath cho test
+## 3. Configuring the test classpath
 
-JUnit cần tìm thấy class ứng dụng, class test và thư viện test. Có thể tạo một `path` để tái sử dụng:
+JUnit needs to find application classes, test classes, and test libraries. A reusable `path` can be created:
 
 ```xml
 <path id="test.classpath">
@@ -82,18 +82,18 @@ JUnit cần tìm thấy class ứng dụng, class test và thư viện test. Có
 </path>
 ```
 
-`path` mô tả classpath, còn task `<junit>` sử dụng nó bằng `<classpath refid="test.classpath"/>`. Nếu test dùng thêm thư viện khác, bổ sung JAR tương ứng vào classpath. Không nên đưa dependency test vào artifact runtime nếu ứng dụng không cần chúng khi chạy.
+`path` describes the classpath, and the `<junit>` task uses it with `<classpath refid="test.classpath"/>`. If tests use additional libraries, add the corresponding JARs to the classpath. Do not include test dependencies in runtime artifacts if the application does not need them when running.
 
-## 4. Thu thập stdout và stderr bằng task junit
+## 4. Capturing stdout and stderr with the junit task
 
-Hai thuộc tính quan trọng của task `<junit>` là `showoutput` và `outputtoformatters`:
+Two important attributes of the `<junit>` task are `showoutput` and `outputtoformatters`:
 
-| Thuộc tính | Tác dụng |
+| Attribute | Effect |
 |---|---|
-| `showoutput="true"` | Hiển thị output của test trong log Ant |
-| `outputtoformatters="true"` | Chuyển output của test đến các formatter được cấu hình, chẳng hạn formatter XML |
+| `showoutput="true"` | Displays test output in Ant's log |
+| `outputtoformatters="true"` | Sends test output to configured formatters, such as the XML formatter |
 
-Mặc định, output của test không nhất thiết được hiển thị hoặc ghi vào formatter. Nếu muốn vừa xem stdout/stderr trong log build vừa đưa output vào báo cáo XML, bật cả hai thuộc tính.
+By default, test output is not necessarily displayed or written to formatters. If you want both to see stdout/stderr in the build log and to include output in XML reports, enable both attributes.
 
 ```xml
 <junit fork="true"
@@ -106,20 +106,20 @@ Mặc định, output của test không nhất thiết được hiển thị ho�
 </junit>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `fork="true"` chạy test trong JVM riêng.
-- `showoutput="true"` gửi output của test vào log Ant.
-- `outputtoformatters="true"` chuyển output đến formatter.
-- `formatter type="xml"` chọn XML formatter.
-- `usefile="true"` ghi kết quả formatter ra file.
-- `todir` xác định thư mục báo cáo cho test được chạy.
+- `fork="true"` runs tests in a separate JVM.
+- `showoutput="true"` sends test output to Ant's log.
+- `outputtoformatters="true"` forwards output to formatters.
+- `formatter type="xml"` selects the XML formatter.
+- `usefile="true"` writes formatter output to files.
+- `todir` specifies the report directory for the test being run.
 
-Nếu chỉ muốn lưu output trong XML để CI đọc mà không làm log terminal quá dài, có thể đặt `showoutput="false"` và giữ `outputtoformatters="true"`. Nếu muốn output xuất hiện ở cả hai nơi, bật cả hai.
+If you only want to save output in XML for CI to parse without making the terminal log too long, set `showoutput="false"` and keep `outputtoformatters="true"`. If you want output to appear in both places, enable both.
 
-## 5. Tạo báo cáo XML cho một test class
+## 5. Generating an XML report for a single test class
 
-Với một lớp test cụ thể, dùng nested element `<test>`:
+For a specific test class, use the nested `<test>` element:
 
 ```xml
 <target name="test-one">
@@ -137,21 +137,21 @@ Với một lớp test cụ thể, dùng nested element `<test>`:
 </target>
 ```
 
-Ant chạy lớp `com.example.AppTest` và formatter XML tạo báo cáo trong `build/reports`. Với XML formatter chuẩn, tên file báo cáo thường theo dạng `TEST-com.example.AppTest.xml`.
+Ant runs `com.example.AppTest` and the XML formatter generates the report in `build/reports`. With the standard XML formatter, the report filename typically follows the form `TEST-com.example.AppTest.xml`.
 
-Báo cáo XML thường chứa thông tin suite như:
+XML reports typically contain suite information such as:
 
-- Tên test suite và tên test class.
-- Số lượng test, failure và error.
-- Tổng thời gian thực thi.
-- Stack trace và message của assertion failure hoặc test error.
-- Các phần tử output như `system-out` và `system-err` nếu output được chuyển đến formatter.
+- Test suite name and test class name.
+- Counts of tests, failures, and errors.
+- Total execution time.
+- Stack traces and messages of assertion failures or test errors.
+- Output elements such as `system-out` and `system-err` if output is forwarded to formatters.
 
-Tên và cấu trúc chi tiết có thể phụ thuộc formatter và phiên bản Ant. Các hệ thống CI thường nhận diện định dạng JUnit XML theo quy ước tên file và cấu trúc report tương thích.
+Detailed names and structure can depend on the formatter and Ant version. CI systems typically recognize JUnit XML format by filename conventions and compatible report structure.
 
-## 6. Tạo XML report cho nhiều test class bằng batchtest
+## 6. Generating XML reports for multiple test classes with batchtest
 
-Trong dự án thực tế, không nên khai báo từng lớp test thủ công nếu có thể chọn chúng bằng fileset. Nested element `<batchtest>` cho phép chạy nhiều test class được tìm thấy trong thư mục class đã biên dịch:
+In real projects, avoid declaring each test class manually if they can be selected with a fileset. The nested `<batchtest>` element allows running multiple test classes found in the compiled classes directory:
 
 ```xml
 <target name="test">
@@ -174,21 +174,21 @@ Trong dự án thực tế, không nên khai báo từng lớp test thủ công 
 </target>
 ```
 
-`batchtest` quét các class phù hợp với fileset và chạy chúng như các test suite. XML formatter tạo report cho từng test class được thực thi. Có thể điều chỉnh mẫu include/exclude theo quy ước đặt tên test của dự án.
+`batchtest` scans classes matching the fileset and runs them as test suites. The XML formatter creates a report for each executed test class. Include/exclude patterns can be adjusted according to the project's test naming conventions.
 
-Không chọn class tiện ích hoặc abstract test base nếu chúng không phải test suite có thể chạy. Một fileset quá rộng có thể khiến JUnit cố chạy các class không phù hợp và sinh lỗi khởi tạo test.
+Do not select utility classes or abstract test bases if they are not runnable test suites. An overly broad fileset can cause JUnit to attempt to run unsuitable classes and produce test initialization errors.
 
-## 7. Hiểu các formatter
+## 7. Understanding formatters
 
-Task `<junit>` hỗ trợ nhiều formatter. Một số loại thường gặp:
+The `<junit>` task supports multiple formatters. Common types:
 
-| Formatter | Mục đích | Cách sử dụng |
+| Formatter | Purpose | Usage |
 |---|---|---|
-| `plain` | Báo cáo dạng văn bản dễ đọc | Hữu ích cho log hoặc file text |
-| `brief` | Tóm tắt ngắn, tập trung vào kết quả | Hữu ích khi muốn giảm log |
-| `xml` | Báo cáo có cấu trúc theo định dạng JUnit XML | Phù hợp cho CI và công cụ phân tích test |
+| `plain` | Human-readable plain text report | Useful for logs or text files |
+| `brief` | Short summary focused on results | Useful when wanting to reduce log volume |
+| `xml` | Structured report in JUnit XML format | Suitable for CI and test analysis tools |
 
-Ví dụ có thể cấu hình cả XML formatter và plain formatter:
+For example, both XML formatter and plain formatter can be configured:
 
 ```xml
 <junit fork="true"
@@ -206,13 +206,13 @@ Ví dụ có thể cấu hình cả XML formatter và plain formatter:
 </junit>
 ```
 
-Formatter `plain` với `usefile="false"` gửi phần trình bày dạng văn bản tới log thay vì tạo file riêng. Formatter XML vẫn ghi report ra file. Khi có nhiều formatter, `outputtoformatters="true"` chuyển output của test đến các formatter đã cấu hình; hãy cân nhắc lượng dữ liệu được ghi để tránh report quá lớn.
+The `plain` formatter with `usefile="false"` sends plain text presentation to the log instead of creating a separate file. The XML formatter still writes reports to files. When multiple formatters are configured, `outputtoformatters="true"` sends test output to the configured formatters; consider the amount of data written to avoid overly large reports.
 
-## 8. Điều khiển output để log không quá dài
+## 8. Controlling output so logs do not get too long
 
-Không phải dự án nào cũng muốn in toàn bộ stdout và stderr của mọi test vào terminal. Với một bộ test lớn, log có thể rất dài và làm lu mờ thông tin lỗi.
+Not every project wants to print all stdout and stderr of every test into the terminal. With a large test suite, logs can become very long and obscure error details.
 
-Một cấu hình thường phù hợp cho CI là giữ output trong XML nhưng không in tất cả ra log Ant:
+A configuration often suitable for CI is keeping output in XML without printing everything to Ant's log:
 
 ```xml
 <junit fork="true"
@@ -229,22 +229,22 @@ Một cấu hình thường phù hợp cho CI là giữ output trong XML nhưng 
 </junit>
 ```
 
-Kết quả summary vẫn được in theo cấu hình `printsummary`, còn output test được chuyển tới XML formatter. Người vận hành có thể mở report của suite lỗi để đọc `system-out` và `system-err`.
+Summary results are still printed according to `printsummary`, while test output is routed to the XML formatter. Operators can open the failing suite's report to read `system-out` and `system-err`.
 
-Nếu cần xem output trực tiếp khi debug một test, tạm bật `showoutput="true"` hoặc chạy riêng test class đó. Không nên mặc định bật log chi tiết cho toàn bộ suite nếu lượng output lớn.
+If you need to view output directly when debugging a test, temporarily enable `showoutput="true"` or run that test class individually. Do not leave verbose logging enabled by default for the entire suite if output volume is large.
 
-## 9. Phân biệt test failure và test error
+## 9. Distinguishing test failures and test errors
 
-Trong JUnit, failure thường là assertion không đạt; error thường là ngoại lệ hoặc lỗi thực thi không được xem là assertion failure. Task `<junit>` có thể ghi nhận hai loại trạng thái riêng.
+In JUnit, a failure is typically an unmet assertion; an error is typically an exception or execution error not treated as an assertion failure. The `<junit>` task can record the two statuses separately.
 
-Các thuộc tính hữu ích:
+Useful attributes:
 
-- `failureproperty`: đặt property khi có test failure.
-- `errorproperty`: đặt property khi có test error.
-- `haltonfailure`: dừng build khi có failure.
-- `haltonerror`: dừng build khi có error.
+- `failureproperty`: sets a property when a test failure occurs.
+- `errorproperty`: sets a property when a test error occurs.
+- `haltonfailure`: stops the build when a failure occurs.
+- `haltonerror`: stops the build when an error occurs.
 
-Để vẫn tạo report và sau đó dừng với thông báo riêng, có thể không dừng ngay tại task JUnit mà ghi nhận hai property trước:
+To still produce reports and then halt with a custom message, avoid halting immediately at the JUnit task and record the two properties first:
 
 ```xml
 <target name="test">
@@ -272,13 +272,13 @@ Các thuộc tính hữu ích:
 </target>
 ```
 
-Trong cấu hình này, JUnit task có thể hoàn tất việc ghi report sau khi chạy test. Sau đó Ant kiểm tra các property và dừng build với thông báo phù hợp. Property failure/error được đặt khi loại vấn đề tương ứng xuất hiện; `if` kiểm tra sự tồn tại của property đó.
+In this configuration, the JUnit task can finish writing reports after running tests. Ant then checks the properties and halts the build with the appropriate message. The failure/error property is set when the corresponding issue type occurs; `if` checks for the existence of that property.
 
-Nếu không cần thông báo riêng hoặc xử lý bổ sung, có thể đặt `haltonfailure="true"` và `haltonerror="true"` để yêu cầu task dừng build ngay khi gặp lỗi tương ứng. Hãy chọn một chiến lược rõ ràng, tránh vừa dừng sớm vừa mong đợi một bước tổng hợp phía sau luôn chạy.
+If custom messages or additional processing are not needed, set `haltonfailure="true"` and `haltonerror="true"` to instruct the task to halt the build immediately upon encountering the corresponding error. Choose a clear strategy, avoiding halting early while expecting a subsequent aggregation step to always execute.
 
-## 10. Ví dụ test tạo cả stdout và stderr
+## 10. Example test generating both stdout and stderr
 
-Một test đơn giản có thể ghi output rồi kiểm tra kết quả:
+A simple test can write output and then check results:
 
 ```java
 package com.example;
@@ -309,13 +309,13 @@ public class CalculatorTest {
 }
 ```
 
-Test thứ nhất pass; test thứ hai tạo assertion failure. Với `showoutput="true"`, các dòng output có thể được nhìn thấy trong log Ant. Với `outputtoformatters="true"` và XML formatter, output được chuyển đến report để người đọc xem cùng kết quả suite.
+The first test passes; the second produces an assertion failure. With `showoutput="true"`, the output lines can be seen in Ant's log. With `outputtoformatters="true"` and the XML formatter, output is forwarded to the report so readers can view it alongside suite results.
 
-Trong ví dụ minh họa, test thứ hai cố tình fail. Không giữ assertion sai trong bộ test phát hành; hãy dùng nó để quan sát cách report ghi nhận failure, sau đó sửa hoặc loại test thử nghiệm.
+In this illustrative example, the second test intentionally fails. Do not keep failing assertions in a release test suite; use it to observe how the report records failures, then fix or remove the experimental test.
 
-## 11. Đọc cấu trúc JUnit XML
+## 11. Reading JUnit XML structure
 
-XML formatter tạo dữ liệu có cấu trúc. Một report rút gọn có thể trông như sau:
+The XML formatter generates structured data. An abridged report might look like:
 
 ```xml
 <testsuite name="com.example.CalculatorTest"
@@ -340,22 +340,22 @@ Expected value is 10]]></system-err>
 </testsuite>
 ```
 
-Đây là hình minh họa rút gọn về cấu trúc thường gặp, không phải nội dung cố định của mọi phiên bản formatter. Trong report thật, có thể có thêm properties, thời gian, thông tin test case, stack trace và metadata khác.
+This is a simplified illustration of common structure, not fixed content for every formatter version. In real reports, there may be additional properties, timestamps, test case details, stack traces, and other metadata.
 
-Các trường thường được hệ thống CI sử dụng:
+Fields commonly used by CI systems:
 
-- `tests`: tổng số test case.
-- `failures`: số assertion failure.
-- `errors`: số test error.
-- `time`: thời gian thực thi.
-- `<failure>` hoặc `<error>`: chi tiết test không thành công.
-- `<system-out>` và `<system-err>`: output chuẩn và output lỗi được formatter ghi nhận.
+- `tests`: total number of test cases.
+- `failures`: number of assertion failures.
+- `errors`: number of test errors.
+- `time`: execution time.
+- `<failure>` or `<error>`: details of unsuccessful tests.
+- `<system-out>` and `<system-err>`: standard output and error output recorded by the formatter.
 
-Nếu XML không có `system-out` hoặc `system-err`, hãy kiểm tra `outputtoformatters`, test có thực sự ghi ra luồng đó không và formatter đang được cấu hình ra sao.
+If XML lacks `system-out` or `system-err`, check `outputtoformatters`, whether tests actually write to those streams, and how the formatter is configured.
 
-## 12. Tổ chức thư mục báo cáo và dọn output cũ
+## 12. Organizing the report directory and cleaning old outputs
 
-Nên lưu report trong một thư mục ổn định như `build/reports/junit`. Trước mỗi lần chạy, có thể xóa report cũ để CI không vô tình đọc nhầm kết quả từ lần trước.
+Store reports in a stable directory such as `build/reports/junit`. Before each run, delete old reports so CI does not accidentally read stale results from a previous run.
 
 ```xml
 <property name="reports.dir" location="${basedir}/build/reports/junit"/>
@@ -390,15 +390,15 @@ Nên lưu report trong một thư mục ổn định như `build/reports/junit`.
 </target>
 ```
 
-Trong ví dụ, report cũ được xóa trước khi test chạy. Đây là lựa chọn phù hợp khi thư mục báo cáo chỉ chứa output sinh ra từ một lần chạy. Nếu CI cần lưu lịch sử, hãy để CI archive report sau mỗi job hoặc tạo thư mục riêng theo build identifier thay vì giữ file cũ trong cùng thư mục.
+In this example, old reports are deleted before tests run. This is suitable when the report directory only holds outputs generated from a single run. If CI needs to preserve history, have CI archive reports after each job or create a separate directory per build identifier rather than keeping old files in the same directory.
 
-Không xóa thư mục source hoặc thư mục chứa artifact phát hành trong target chuẩn bị report. Chỉ dọn đúng thư mục output được dành riêng cho test.
+Do not delete source directories or directories containing release artifacts in the report-preparation target. Clean only the output directory dedicated to tests.
 
-## 13. Tích hợp report XML với CI
+## 13. Integrating XML reports with CI
 
-Hầu hết CI có khả năng đọc định dạng JUnit XML hoặc có plugin để thu thập report. Ant chỉ cần tạo report vào một thư mục ổn định; pipeline sẽ cấu hình bước publish test results trỏ đến mẫu file tương ứng.
+Most CI systems can parse JUnit XML format or have plugins to collect reports. Ant only needs to generate reports into a stable directory; the pipeline configures a publish test results step pointing to the corresponding file pattern.
 
-Ví dụ cấu trúc artifact của job:
+Example job artifact structure:
 
 ```text
 build/reports/junit/
@@ -407,40 +407,40 @@ build/reports/junit/
 └── TEST-com.example.RepositoryTest.xml
 ```
 
-Tên file thực tế phụ thuộc tên test class và formatter. Trong CI, dùng glob phù hợp với quy ước của Ant, chẳng hạn `build/reports/junit/TEST-*.xml`.
+Actual filenames depend on test class names and the formatter. In CI, use a glob matching Ant's convention, such as `build/reports/junit/TEST-*.xml`.
 
-Nên lưu report kể cả khi test thất bại. Cấu hình task JUnit với `haltonfailure="false"`/`haltonerror="false"`, ghi property và gọi `<fail>` sau đó là một cách để report được tạo trước khi build kết thúc thất bại. Pipeline CI cũng nên được cấu hình để thu thập report khi job thất bại, không chỉ khi thành công.
+Archive reports even when tests fail. Configuring the JUnit task with `haltonfailure="false"`/`haltonerror="false"`, recording properties, and calling `<fail>` afterward is one way to ensure reports are generated before the build finishes as failed. The CI pipeline should also be configured to collect reports when the job fails, not only when it succeeds.
 
-## 14. Lỗi thường gặp và cách xử lý
+## 14. Common errors and troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Không nhận diện task `<junit>` | Thiếu optional task library `ant-junit` hoặc chưa nạp task | Kiểm tra cài đặt Ant và classpath của Ant |
-| Không tìm thấy `org.junit.Test` | JUnit JAR không có trong test classpath | Bổ sung JUnit vào `test.classpath` |
-| Test chạy nhưng XML không có stdout/stderr | Chưa bật `outputtoformatters` hoặc test không ghi output | Bật `outputtoformatters="true"` và kiểm tra `System.out`/`System.err` |
-| Terminal không hiển thị output test | `showoutput` đang false | Bật `showoutput="true"` khi cần debug trực tiếp |
-| Log quá dài | Hiển thị output của tất cả test | Tắt `showoutput`, giữ output trong formatter XML |
-| Không có report cho một test class | Fileset không chọn class hoặc class không phải test hợp lệ | Kiểm tra `build/test-classes` và include pattern |
-| CI hiển thị 0 test | CI trỏ sai thư mục hoặc sai glob XML | Kiểm tra `todir`, tên file report và pattern publish |
-| CI đọc report cũ | Không dọn report trước lần chạy mới | Xóa thư mục output hoặc dùng thư mục riêng cho mỗi job |
-| Build dừng trước bước tổng hợp report | `haltonfailure` hoặc `haltonerror` bật quá sớm | Ghi property, để task hoàn tất report rồi fail ở bước sau |
+| `<junit>` task not recognized | Missing optional task library `ant-junit` or task not loaded | Check Ant installation and Ant's classpath |
+| `org.junit.Test` not found | JUnit JAR not on test classpath | Add JUnit to `test.classpath` |
+| Tests run but XML has no stdout/stderr | `outputtoformatters` not enabled or tests do not write output | Enable `outputtoformatters="true"` and check `System.out`/`System.err` |
+| Terminal does not show test output | `showoutput` is false | Enable `showoutput="true"` when debugging directly |
+| Logs too long | Displaying output of all tests | Disable `showoutput`, keep output in XML formatter |
+| No report for a test class | Fileset did not select the class or class is not a valid test | Check `build/test-classes` and include pattern |
+| CI shows 0 tests | CI points to wrong directory or wrong XML glob | Check `todir`, report filenames, and publish pattern |
+| CI reads old reports | Reports not cleaned before new run | Delete output directory or use a separate directory per job |
+| Build halts before report aggregation step | `haltonfailure` or `haltonerror` enabled too early | Set properties, let the task complete reports, then fail in a later step |
 
-## 15. Bài tập thực hành
+## 15. Practice exercises
 
-1. Tạo hai test JUnit 4: một test pass và một test cố tình fail.
-2. Cho mỗi test ghi một dòng qua `System.out` và một dòng qua `System.err`.
-3. Chạy `<junit>` với `showoutput="true"` để quan sát output trong log Ant.
-4. Bật `outputtoformatters="true"` và formatter XML, sau đó mở report để tìm `system-out` và `system-err`.
-5. Đặt `showoutput="false"` nhưng giữ `outputtoformatters="true"`; xác nhận output vẫn có thể được lưu trong report mà không in toàn bộ ra log Ant.
-6. Chuyển từ `<test>` sang `<batchtest>` để chạy nhiều test class.
-7. Dùng `failureproperty` và `errorproperty`, đặt `haltonfailure`/`haltonerror` false rồi dừng bằng `<fail>` sau khi report được tạo.
-8. Xóa report cũ trước khi chạy và cấu hình CI thu thập `TEST-*.xml`.
-9. Sửa test cố tình fail, chạy lại và xác nhận số failure trong XML về 0.
+1. Create two JUnit 4 tests: one passing test and one intentionally failing test.
+2. Have each test write one line via `System.out` and one line via `System.err`.
+3. Run `<junit>` with `showoutput="true"` to observe output in Ant's log.
+4. Enable `outputtoformatters="true"` and the XML formatter, then open the report to find `system-out` and `system-err`.
+5. Set `showoutput="false"` while keeping `outputtoformatters="true"`; verify output is still saved in the report without printing everything to Ant's log.
+6. Switch from `<test>` to `<batchtest>` to run multiple test classes.
+7. Use `failureproperty` and `errorproperty`, set `haltonfailure`/`haltonerror` to false, and halt with `<fail>` after reports are generated.
+8. Clean old reports before running and configure CI to collect `TEST-*.xml`.
+9. Fix the intentionally failing test, rerun, and verify the failure count in XML drops to 0.
 
-Sau bài tập, người học cần giải thích được khác biệt giữa `showoutput` và `outputtoformatters`, cách XML formatter lưu kết quả, vai trò của `batchtest`, và cách bảo đảm report vẫn được tạo trước khi build kết thúc thất bại.
+After the exercise, learners should be able to explain the difference between `showoutput` and `outputtoformatters`, how the XML formatter stores results, the role of `batchtest`, and how to ensure reports are still generated before a build terminates in failure.
 
-## 16. Nguyên tắc áp dụng trong dự án
+## 16. Principles for project adoption
 
-Giữ stdout/stderr có mục đích: chỉ ghi thông tin hữu ích cho chẩn đoán, không in secret hoặc dữ liệu nhạy cảm. Dùng `showoutput` để quyết định có đưa output vào log Ant hay không; dùng `outputtoformatters` để đưa output đến XML formatter. Tạo report vào thư mục riêng, xóa hoặc phân tách report cũ và cấu hình CI thu thập XML kể cả khi test thất bại.
+Keep stdout/stderr purposeful: only log information useful for diagnostics, and do not print secrets or sensitive data. Use `showoutput` to decide whether to include output in Ant's log; use `outputtoformatters` to send output to the XML formatter. Generate reports into a dedicated directory, delete or isolate old reports, and configure CI to collect XML even when tests fail.
 
-Với test suite lớn, ưu tiên để XML lưu chi tiết từng suite và giữ log terminal ở mức summary. Khi một test lỗi, người phát triển có thể mở report tương ứng để xem assertion, stack trace, stdout và stderr mà không phải tìm giữa hàng nghìn dòng log.
+For large test suites, prefer storing per-suite details in XML and keeping terminal logs at summary level. When a test fails, developers can open the corresponding report to inspect assertions, stack traces, stdout, and stderr without searching through thousands of log lines.

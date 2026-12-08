@@ -1,35 +1,35 @@
-# Mạng container, bridge, chuyển tiếp cổng và phân giải tên
+# Container Networking, Bridges, Port Forwarding, and Name Resolution
 
-## Mạng là một phần của ranh giới container
+## Networking Is Part of the Container Boundary
 
-Container đóng gói tiến trình và các phụ thuộc cần thiết để chạy ứng dụng. Trên Linux, container thường dùng các namespace để tạo góc nhìn riêng về tiến trình, mount, người dùng và mạng; cgroups giới hạn hoặc đo mức sử dụng tài nguyên. Vì vậy, hai container có thể chạy trên cùng kernel nhưng có network stack, interface, route và bảng socket khác nhau.
+Containers package processes and the dependencies needed to run an application. On Linux, containers typically use namespaces to create separate views of processes, mounts, users, and networking; cgroups limit or measure resource usage. Consequently, two containers can run on the same kernel while having different network stacks, interfaces, routes, and socket tables.
 
-Mạng container phải giải quyết ba việc:
+Container networking must solve three problems:
 
-1. **Kết nối:** container giao tiếp với container khác, host và mạng bên ngoài như thế nào?
-2. **Đưa dịch vụ ra ngoài:** một cổng trong container được truy cập từ host hoặc máy khác bằng cách nào?
-3. **Tìm dịch vụ:** ứng dụng biết địa chỉ của database, API hoặc service khác bằng tên nào?
+1. **Connectivity:** how does a container communicate with other containers, the host, and external networks?
+2. **Exposing services:** how is a port inside a container accessed from the host or another machine?
+3. **Service discovery:** how does an application learn the address of a database, API, or other service by name?
 
-Trong bài này, Docker trên Linux được dùng làm ví dụ cụ thể. Các khái niệm network namespace, virtual Ethernet, bridge, routing và NAT cũng áp dụng cho nhiều nền tảng container khác, nhưng lệnh cấu hình, DNS và cách tích hợp firewall có thể khác nhau giữa Docker Engine, Podman, containerd/CNI, Kubernetes và Docker Desktop.
+In this lesson, Docker on Linux is used as a concrete example. The concepts of network namespaces, virtual Ethernet, bridges, routing, and NAT also apply to many other container platforms, though configuration commands, DNS, and firewall integration may differ across Docker Engine, Podman, containerd/CNI, Kubernetes, and Docker Desktop.
 
-## Network namespace: mỗi container có góc nhìn mạng riêng
+## Network Namespaces: Each Container Has Its Own Network View
 
-Một Linux network namespace có thể sở hữu các network interface, địa chỉ IP, bảng route, neighbor table, firewall rules và socket riêng. Khi tạo container với network namespace riêng, tiến trình trong container nhìn thấy stack mạng của namespace đó.
+A Linux network namespace can own its own network interfaces, IP addresses, routing tables, neighbor tables, firewall rules, and sockets. When creating a container with its own network namespace, processes inside the container see that namespace's network stack.
 
-Container thường có interface loopback `lo` và một hoặc nhiều interface Ethernet ảo. Địa chỉ `127.0.0.1` trong container trỏ về chính network namespace của container. Vì vậy, `localhost` bên trong container A không phải localhost của container B hay của host.
+A container typically has a loopback interface `lo` and one or more virtual Ethernet interfaces. The address `127.0.0.1` inside a container points to that container's own network namespace. Therefore, `localhost` inside container A is not `localhost` of container B or of the host.
 
-Network namespace không phải một máy ảo có kernel riêng. Các container vẫn dùng kernel host; namespace tạo phạm vi hiển thị và quản lý riêng cho tài nguyên mạng. Điều này giúp container nhẹ, nhưng cũng có nghĩa một lỗi hoặc cấu hình sai ở lớp kernel/network host có thể ảnh hưởng nhiều container.
+A network namespace is not a virtual machine with its own kernel. Containers still use the host kernel; the namespace creates an isolated scope of visibility and management for network resources. This keeps containers lightweight, though it also means a bug or misconfiguration at the host kernel/network layer can affect multiple containers.
 
-### Cặp virtual Ethernet (veth)
+### Virtual Ethernet (veth) Pairs
 
-Một cặp `veth` hoạt động như một dây cáp Ethernet ảo có hai đầu. Packet gửi vào một đầu sẽ xuất hiện ở đầu kia. Khi Docker kết nối container vào bridge, một đầu veth được đặt trong network namespace của container, đầu còn lại ở network namespace host và được nối vào Linux bridge.
+A `veth` pair works like a virtual Ethernet cable with two ends. Packets sent into one end appear at the other end. When Docker connects a container to a bridge, one end of the veth pair is placed in the container's network namespace, and the other end sits in the host network namespace and is attached to a Linux bridge.
 
-Ví dụ minh họa:
+Illustrative example:
 
-- container `web` có interface `eth0` với địa chỉ `172.20.0.2`;
-- đầu veth phía host được nối vào bridge `br-app`;
-- bridge có địa chỉ gateway `172.20.0.1`;
-- route mặc định trong container trỏ đến `172.20.0.1`.
+- container `web` has interface `eth0` with address `172.20.0.2`;
+- the host-side veth end is attached to bridge `br-app`;
+- the bridge has gateway address `172.20.0.1`;
+- the default route in the container points to `172.20.0.1`.
 
 ~~~mermaid
 flowchart LR
@@ -41,53 +41,53 @@ flowchart LR
     A --- V1
     V2 --- B["br-app<br/>172.20.0.1"]
     B --- R["Host routing / firewall"]
-    R --- N["Mạng bên ngoài"]
+    R --- N["External network"]
 ~~~
 
-Tên interface và dải IP trong sơ đồ chỉ là ví dụ. Docker có thể đặt tên bridge theo network ID và tên veth không có ý nghĩa ổn định; không nên viết automation phụ thuộc vào các tên ngẫu nhiên đó.
+Interface names and IP ranges in the diagram are only examples. Docker may name bridges after network IDs and give veth interfaces non-deterministic names; do not write automation depending on those generated names.
 
-### Linux bridge hoạt động như switch lớp 2
+### Linux Bridges Operate Like Layer 2 Switches
 
-Linux bridge kết nối nhiều interface ở lớp Ethernet. Nó học địa chỉ MAC nguồn, xây dựng forwarding database và chuyển frame đến cổng phù hợp. Nếu chưa biết MAC đích, bridge có thể flood frame trong phạm vi bridge theo quy tắc Ethernet.
+A Linux bridge connects multiple interfaces at the Ethernet layer. It learns source MAC addresses, builds a forwarding database, and forwards frames to the appropriate port. If a destination MAC is unknown, the bridge can flood frames within the bridge domain according to Ethernet rules.
 
-Khi nhiều container tham gia cùng một user-defined bridge, mỗi container có một veth endpoint nối vào bridge. Các container có thể trao đổi frame trong mạng bridge đó. Nếu hai container cùng subnet, chúng thường dùng ARP (IPv4) hoặc Neighbor Discovery (IPv6) để tìm MAC của địa chỉ đích, sau đó bridge chuyển frame.
+When multiple containers join the same user-defined bridge, each container has a veth endpoint attached to the bridge. Containers can exchange frames across that bridge network. If two containers share a subnet, they typically use ARP (IPv4) or Neighbor Discovery (IPv6) to resolve the destination MAC address, and then the bridge forwards the frames.
 
-Bridge không tự biến các container thành các máy có kernel riêng. Nó chỉ cung cấp kết nối Ethernet ảo; IP stack, TCP/UDP socket và chính sách firewall vẫn do kernel host xử lý trong các network namespace tương ứng.
+A bridge does not turn containers into separate machines with their own kernels. It simply provides virtual Ethernet connectivity; the IP stack, TCP/UDP sockets, and firewall policies are still processed by the host kernel across the respective network namespaces.
 
-## Docker bridge network
+## Docker Bridge Networks
 
-Bridge là kiểu network phổ biến cho container trên một host Linux. Docker tạo một bridge ảo ở host và kết nối endpoint container vào bridge qua các cặp veth.
+Bridge is the common network type for containers on a single Linux host. Docker creates a virtual bridge on the host and connects container endpoints to the bridge via veth pairs.
 
-Có hai trường hợp cần phân biệt:
+Two cases should be distinguished:
 
-- **Default bridge** thường được Docker tạo sẵn với tên `bridge` và interface host thường là `docker0`.
-- **User-defined bridge** do người vận hành tạo, có cấu hình subnet/gateway riêng và cung cấp DNS nội bộ để các container phân giải tên hoặc alias trên cùng network.
+- The **default bridge** is typically pre-created by Docker with the name `bridge` and host interface usually `docker0`.
+- A **user-defined bridge** is created by the operator, has its own subnet/gateway configuration, and provides built-in DNS so containers resolve names or aliases on the same network.
 
-User-defined bridge thường là lựa chọn tốt cho các ứng dụng nhiều container trên cùng host vì có DNS service discovery và cho phép tách các nhóm workload thành các mạng riêng.
+User-defined bridges are usually the better choice for multi-container applications on a single host because they provide DNS service discovery and allow separating workload groups into isolated networks.
 
-### Tạo và kiểm tra một bridge network
+### Creating and Inspecting a Bridge Network
 
-Tạo một network:
+Create a network:
 
 ~~~bash
 docker network create app-net
 ~~~
 
-Xem danh sách và chi tiết:
+List networks and inspect details:
 
 ~~~bash
 docker network ls
 docker network inspect app-net
 ~~~
 
-Chạy hai container cùng tham gia network:
+Run two containers attached to the network:
 
 ~~~bash
 docker run -d --name api --network app-net nginx:alpine
 docker run --rm -it --name debug --network app-net alpine:3.20 sh
 ~~~
 
-Trong shell của `debug`, có thể kiểm tra:
+In the `debug` shell, you can check:
 
 ~~~sh
 ip addr
@@ -96,37 +96,37 @@ getent hosts api
 wget -qO- http://api
 ~~~
 
-Container `debug` có thể tìm `api` bằng tên vì cả hai cùng nằm trên user-defined bridge `app-net` và Docker cung cấp DNS nội bộ cho network đó. Ví dụ này giả định image Alpine có các tiện ích được dùng; nếu thiếu công cụ, cần cài thêm hoặc dùng image debug phù hợp.
+The `debug` container can look up `api` by name because both are on the user-defined bridge `app-net` and Docker provides internal DNS for that network. This example assumes the Alpine image includes the utilities used; if tools are missing, install them or use an appropriate debug image.
 
-Để kết nối một container đang chạy vào network:
+To connect a running container to a network:
 
 ~~~bash
 docker network connect app-net existing-container
 ~~~
 
-Để ngắt kết nối:
+To disconnect:
 
 ~~~bash
 docker network disconnect app-net existing-container
 ~~~
 
-Một container có thể có nhiều network interface nếu được kết nối vào nhiều network. Khi đó, route và metric quyết định đường đi cho traffic; không nên giả định mọi request sẽ đi qua interface được tạo đầu tiên.
+A container can have multiple network interfaces if connected to multiple networks. In that case, routes and metrics determine the traffic path; do not assume all requests go through the first interface created.
 
-### Default bridge và user-defined bridge
+### Default Bridge vs. User-Defined Bridge
 
-| Đặc điểm | Default bridge | User-defined bridge |
+| Characteristic | Default bridge | User-defined bridge |
 |---|---|---|
-| Khởi tạo | Docker tạo sẵn | Người vận hành tạo |
-| Phân giải tên container | Không có DNS tự động theo tên như user-defined bridge; cơ chế `--link` cũ không nên dùng cho thiết kế mới | Có DNS nội bộ theo tên và network alias |
-| Cô lập nhóm ứng dụng | Tất cả container tham gia cùng default bridge chia sẻ miền kết nối đó | Có thể tạo nhiều bridge để tách nhóm dịch vụ |
-| Cấu hình | Ít tùy chọn gắn trực tiếp vào network mặc định | Có thể đặt subnet, gateway, IP range, MTU và một số tùy chọn driver |
-| Khuyến nghị | Tương thích và thử nghiệm đơn giản | Phù hợp hơn cho ứng dụng nhiều container |
+| Creation | Pre-created by Docker | Created by operator |
+| Container name resolution | No automatic name-based DNS like user-defined bridges; legacy `--link` should not be used in new designs | Built-in DNS by container name and network alias |
+| Application isolation | All containers on the default bridge share that connectivity domain | Multiple bridges can be created to separate service groups |
+| Configuration | Fewer options attached directly to the default network | Can set subnet, gateway, IP range, MTU, and driver options |
+| Recommendation | Compatibility and quick single tests | Better suited for multi-container applications |
 
-Container trên cùng bridge có thể truy cập các cổng mà ứng dụng bên kia đang lắng nghe, ngay cả khi cổng đó không publish ra host. Publish port phục vụ truy cập qua host hoặc từ mạng ngoài; nó không phải điều kiện để hai container cùng network giao tiếp.
+Containers on the same bridge can reach ports another application is listening on even if those ports are not published to the host. Port publishing serves access through the host or external networks; it is not required for two containers on the same network to communicate.
 
-### Subnet, gateway và IP tĩnh
+### Subnet, Gateway, and Static IPs
 
-Khi tạo bridge, Docker thường cấp subnet và gateway tự động. Có thể chỉ định rõ:
+When creating a bridge, Docker usually allocates a subnet and gateway automatically. You can specify them explicitly:
 
 ~~~bash
 docker network create \
@@ -136,7 +136,7 @@ docker network create \
   app-static-net
 ~~~
 
-Nếu cần địa chỉ cố định cho một endpoint:
+If an endpoint needs a fixed address:
 
 ~~~bash
 docker run -d \
@@ -146,37 +146,37 @@ docker run -d \
   nginx:alpine
 ~~~
 
-Địa chỉ IP tĩnh chỉ có ý nghĩa trong subnet của network đó và phải nằm trong dải được phép cấp, không trùng địa chỉ đã dùng. Trong nhiều ứng dụng, nên dùng DNS name hoặc alias thay vì gắn cấu hình vào IP container vì container có thể bị tạo lại và nhận địa chỉ khác.
+A static IP address is only meaningful within that network's subnet and must fall within the allocatable range without colliding with existing addresses. In most applications, prefer DNS names or aliases over hardcoding container IPs, because containers may be recreated and receive different addresses.
 
-Không nên chọn subnet trùng với LAN, VPN hoặc route đang có trên host. Nếu các dải mạng chồng lấn, route có thể đi sai interface hoặc container không truy cập được đích. Trên máy có nhiều VPN và mạng doanh nghiệp, cần kiểm tra bảng route trước khi tạo subnet.
+Do not pick a subnet that overlaps with LANs, VPNs, or existing routes on the host. If network ranges overlap, traffic may route out the wrong interface or containers may fail to reach destinations. On machines with multiple VPNs or corporate networks, inspect the routing table before creating subnets.
 
-## Đường đi của packet trong bridge network
+## Packet Paths in a Bridge Network
 
-Hiểu đường đi packet giúp xác định vấn đề nằm ở ứng dụng, network namespace, bridge, route, NAT hay firewall. Có ba luồng cơ bản: container đến container cùng bridge, container đi ra ngoài và bên ngoài truy cập cổng đã publish.
+Understanding packet paths helps pinpoint whether an issue lies in the application, network namespace, bridge, routes, NAT, or firewall. There are three basic flows: container-to-container on the same bridge, container outbound traffic, and external access to a published port.
 
-### Container đến container trên cùng bridge
+### Container to Container on the Same Bridge
 
-Giả sử `api` có IP `172.20.0.2` và `db` có IP `172.20.0.3` trên cùng subnet:
+Suppose `api` has IP `172.20.0.2` and `db` has IP `172.20.0.3` on the same subnet:
 
-1. Ứng dụng trong `api` gửi packet đến `172.20.0.3`.
-2. Route trong network namespace cho biết đích nằm cùng subnet, nên container gửi frame đến MAC của `db`.
-3. ARP hoặc Neighbor Discovery tìm MAC nếu cache chưa có.
-4. Frame đi qua `eth0` của `api`, cặp veth và cổng tương ứng trên Linux bridge.
-5. Bridge chuyển frame đến veth của `db`; packet xuất hiện ở interface `eth0` trong network namespace của `db`.
-6. TCP/UDP stack của `db` chuyển dữ liệu đến socket đang lắng nghe.
+1. The application in `api` sends a packet to `172.20.0.3`.
+2. The route in the network namespace indicates the destination is in the same subnet, so the container sends a frame to `db`'s MAC address.
+3. ARP or Neighbor Discovery resolves the MAC if not cached.
+4. The frame traverses `api`'s `eth0`, its veth pair, and the corresponding port on the Linux bridge.
+5. The bridge forwards the frame to `db`'s veth; the packet arrives on `eth0` in `db`'s network namespace.
+6. `db`'s TCP/UDP stack delivers the data to the listening socket.
 
-Luồng này không cần publish port trên host. Nếu kết nối thất bại, kiểm tra hai container có thực sự cùng network, DNS trả về địa chỉ nào, ứng dụng có listen đúng interface/port và firewall có chặn traffic hay không.
+This path does not require publishing ports on the host. If connectivity fails, verify both containers are actually on the same network, what IP DNS returns, whether the application listens on the expected interface/port, and whether a firewall blocks traffic.
 
-### Container đi ra mạng bên ngoài
+### Container Outbound Traffic
 
-Khi container truy cập một IP ngoài subnet, nó gửi packet đến gateway của bridge:
+When a container accesses an IP outside its subnet, it sends packets to the bridge gateway:
 
-1. Container tra route và chọn default gateway, ví dụ `172.20.0.1`.
-2. Frame đi qua veth đến bridge và được chuyển đến interface gateway trên host.
-3. Host thực hiện routing và kiểm tra chính sách firewall/forwarding.
-4. Docker thường cấu hình source NAT (SNAT/MASQUERADE) để đổi địa chỉ nguồn private của container thành địa chỉ của host trên interface đi ra.
-5. Packet đi ra mạng vật lý hoặc VPN theo route của host.
-6. Khi phản hồi quay về, connection tracking nhận diện luồng và thực hiện dịch ngược NAT để chuyển packet về container.
+1. The container checks its routing table and selects the default gateway, e.g., `172.20.0.1`.
+2. The frame traverses the veth pair to the bridge and reaches the gateway interface on the host.
+3. The host performs routing and checks firewall/forwarding policies.
+4. Docker typically configures source NAT (`SNAT`/`MASQUERADE`) to translate the container's private source IP to the host's IP on the egress interface.
+5. The packet leaves over the physical network or VPN per host routes.
+6. When replies return, connection tracking identifies the flow and reverses NAT to deliver packets back to the container.
 
 ~~~mermaid
 flowchart LR
@@ -185,16 +185,16 @@ flowchart LR
     B --> F["Host routing<br/>firewall + conntrack"]
     F --> NAT["SNAT / MASQUERADE"]
     NAT --> E["Host uplink"]
-    E --> X["Mạng bên ngoài"]
+    E --> X["External network"]
 ~~~
 
-Source NAT cho phép nhiều container dùng địa chỉ private nhưng cùng đi ra ngoài qua địa chỉ của host. Thiết bị bên ngoài thường nhìn thấy kết nối đến từ địa chỉ host, không thấy trực tiếp địa chỉ private của container.
+Source NAT lets multiple containers use private addresses while sharing the host's IP for outbound connections. External endpoints typically see connections originating from the host's address rather than directly seeing private container addresses.
 
-### Mạng bên ngoài truy cập container qua cổng publish
+### External Access via a Published Port
 
-Địa chỉ IP bridge của container thường chỉ có thể định tuyến trong host hoặc các mạng đã có route phù hợp. Để người dùng truy cập dịch vụ qua địa chỉ host, Docker có thể cấu hình port publishing.
+A container's bridge IP is usually routable only on the host or networks with explicit routes. To allow clients to reach the service via the host's address, Docker can configure port publishing.
 
-Ví dụ, container `web` lắng nghe TCP port 80 và publish ra host port 8080. Client truy cập `http://HOST:8080`; host chuyển tiếp kết nối đến `web:80`.
+For example, container `web` listens on TCP port 80 and publishes to host port 8080. Clients connect to `http://HOST:8080`; the host forwards connections to `web:80`.
 
 ~~~mermaid
 flowchart LR
@@ -206,23 +206,23 @@ flowchart LR
     V --> S["Container<br/>172.20.0.2:80"]
 ~~~
 
-Ở đường đi điển hình trên Linux, packet đến host port được Docker rule hoặc cơ chế proxy chuyển đến IP và port của container. Với NAT, destination address/port được đổi (DNAT), sau đó host forward packet qua bridge. Connection tracking theo dõi trạng thái để các packet trả về được dịch ngược đúng cách. Chi tiết có thể khác theo phiên bản Docker, backend firewall, cấu hình userland proxy và nền tảng chạy Docker.
+On a typical Linux path, packets arriving at the host port are forwarded by Docker rules or a proxy mechanism to the container's IP and port. With NAT, the destination address/port is rewritten (DNAT), and then the host forwards packets across the bridge. Connection tracking records state so return packets are translated back properly. Details vary by Docker version, firewall backend, userland proxy settings, and platform.
 
-Trong chế độ rootless, runtime có thể dùng helper mạng ở user space như RootlessKit, slirp4netns hoặc pasta tùy cấu hình. Đường đi packet và cách publish port khi đó có thể khác bridge NAT của Docker Engine chạy với quyền root. Khi chẩn đoán, cần xác định engine đang chạy rootful hay rootless và backend mạng thực tế.
+In rootless mode, the runtime may use user-space networking helpers such as `RootlessKit`, `slirp4netns`, or `pasta` depending on configuration. Packet paths and port publishing can then differ from rootful Docker Engine bridge NAT. When troubleshooting, identify whether the engine runs rootful or rootless and which network backend is active.
 
-## Chuyển tiếp cổng (port publishing)
+## Port Publishing
 
-Port publishing ánh xạ một cổng trên host đến một cổng trong container. Đây là cách phổ biến để đưa HTTP API, web server, database hoặc dịch vụ khác ra khỏi bridge network.
+Port publishing maps a port on the host to a port inside a container. This is the common way to expose HTTP APIs, web servers, databases, or other services outside a bridge network.
 
-### Cú pháp Docker
+### Docker Syntax
 
-Cú pháp tổng quát:
+General syntax:
 
 ~~~text
 -p [HOST_IP:]HOST_PORT:CONTAINER_PORT[/PROTOCOL]
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d \
@@ -232,11 +232,11 @@ docker run -d \
   nginx:alpine
 ~~~
 
-Client trên host có thể truy cập `http://127.0.0.1:8080` hoặc địa chỉ host phù hợp. Docker chuyển traffic đến port 80 của container `web`.
+A client on the host can access `http://127.0.0.1:8080` or the appropriate host IP. Docker forwards traffic to port 80 on container `web`.
 
-Nếu không chỉ định `HOST_IP`, Docker thường publish trên mọi địa chỉ host phù hợp (`0.0.0.0` cho IPv4; cấu hình IPv6 có thể khác). Điều này có thể làm dịch vụ truy cập được từ các máy khác trong LAN hoặc từ Internet nếu firewall/router cho phép.
+If `HOST_IP` is omitted, Docker typically publishes on all suitable host addresses (`0.0.0.0` for IPv4; IPv6 behavior may vary). This can make the service reachable from other machines on the LAN or the Internet if firewalls/routers permit it.
 
-Để chỉ cho phép truy cập qua loopback của host:
+To allow access only via host loopback:
 
 ~~~bash
 docker run -d \
@@ -245,11 +245,11 @@ docker run -d \
   my-api:latest
 ~~~
 
-Lúc này, cổng host được bind vào IPv4 loopback. Client ở máy khác không thể truy cập qua địa chỉ LAN của host bằng mapping này. Nếu cần IPv6 loopback, phải cấu hình binding IPv6 tương ứng và kiểm tra hành vi của nền tảng.
+Here, the host port binds to the IPv4 loopback address. Clients on other machines cannot reach it over the host's LAN IP via this mapping. If IPv6 loopback is needed, configure the corresponding IPv6 binding and verify platform behavior.
 
-### Một container, nhiều port
+### One Container, Multiple Ports
 
-Có thể publish nhiều cổng trong cùng lệnh:
+Multiple ports can be published in the same command:
 
 ~~~bash
 docker run -d \
@@ -260,34 +260,34 @@ docker run -d \
   my-app:latest
 ~~~
 
-Protocol mặc định thường là TCP nếu không chỉ định. UDP cần khai báo `/udp`; TCP và UDP là hai không gian cổng khác nhau. Một dịch vụ có thể cần publish cả hai nếu giao thức ứng dụng sử dụng chúng.
+The default protocol is usually TCP if unspecified. UDP requires `/udp`; TCP and UDP are separate port spaces. A service may need both published if its application protocol uses both.
 
-Có thể yêu cầu Docker chọn host port tự động:
+You can ask Docker to choose a host port automatically:
 
 ~~~bash
 docker run -d -p 80 nginx:alpine
 docker port <container_name>
 ~~~
 
-Khi chỉ khai báo container port, Docker cấp một host port khả dụng theo cơ chế của engine. Không nên đoán port được chọn; hãy xem kết quả bằng `docker port` hoặc `docker inspect`.
+When specifying only the container port, Docker assigns an available host port according to the engine's mechanism. Do not guess the chosen port; inspect it with `docker port` or `docker inspect`.
 
-### `EXPOSE` khác `-p`
+### `EXPOSE` vs. `-p`
 
-`EXPOSE 80` trong Dockerfile là metadata mô tả cổng mà ứng dụng trong image dự định lắng nghe. Nó không tự tạo NAT rule và không publish cổng ra host.
+`EXPOSE 80` in a Dockerfile is metadata documenting which port the application inside the image intends to listen on. It does not create NAT rules or publish ports on the host.
 
-`-p 8080:80` hoặc trường `ports` trong Compose mới yêu cầu publish cổng. Một số công cụ có thể đọc metadata `EXPOSE` để gợi ý cấu hình, nhưng metadata không thay thế port publishing. Trường `expose` trong Compose cũng không publish cổng ra host; các container cùng network vẫn có thể kết nối trực tiếp đến cổng ứng dụng đang listen mà không cần khai báo `expose`.
+`-p 8080:80` or the `ports` field in Compose is what requests port publishing. Some tools may read `EXPOSE` metadata to suggest configurations, but metadata does not replace port publishing. Likewise, `expose` in Compose does not publish ports to the host; containers on the same network can already connect directly to any port an application listens on without declaring `expose`.
 
-### Ứng dụng phải listen trên interface phù hợp
+### The Application Must Listen on the Right Interface
 
-Port publishing chỉ chuyển packet đến network namespace của container. Ứng dụng vẫn phải mở socket ở đúng port và địa chỉ bind.
+Port publishing only forwards packets into the container's network namespace. The application must still open a socket on the right port and bind address.
 
-- Nếu ứng dụng bind `0.0.0.0:8080` bên trong container, nó lắng nghe trên mọi IPv4 interface trong namespace.
-- Nếu ứng dụng chỉ bind `127.0.0.1:8080` bên trong container, kết nối đến `eth0` của container có thể không được socket nhận. Publish host port không thay đổi địa chỉ bind của ứng dụng.
-- Nếu ứng dụng chỉ listen IPv6, khả năng nhận IPv4 phụ thuộc socket option và cấu hình hệ thống.
+- If the application binds `0.0.0.0:8080` inside the container, it listens on all IPv4 interfaces in the namespace.
+- If the application binds only `127.0.0.1:8080` inside the container, connections arriving via the container's `eth0` may not reach the socket. Publishing a host port does not change the application's bind address.
+- If the application listens only on IPv6, IPv4 reachability depends on socket options and system configuration.
 
-Đây là nguyên nhân phổ biến khi mapping port đúng nhưng client vẫn nhận connection refused hoặc timeout. Hãy kiểm tra log ứng dụng và socket listener bên trong container.
+This is a frequent cause when port mappings look right yet clients get `connection refused` or timeouts. Check application logs and socket listeners inside the container.
 
-### Kiểm tra port publishing
+### Inspecting Port Publishing
 
 ~~~bash
 docker ps
@@ -295,35 +295,35 @@ docker port web
 docker inspect web
 ~~~
 
-Từ host, kiểm tra endpoint:
+From the host, test the endpoint:
 
 ~~~bash
 curl -v http://127.0.0.1:8080/
 ~~~
 
-Nếu cần phân biệt vấn đề ứng dụng với vấn đề network, kiểm tra listener trong container bằng công cụ có sẵn như `ss -lntup`, đọc log container và thử kết nối từ một container debug cùng network.
+To separate application issues from network issues, inspect listeners inside the container using an available tool like `ss -lntup`, check container logs, and test connecting from a debug container on the same network.
 
-### Publish port và truy cập giữa container
+### Port Publishing and Container-to-Container Access
 
-Các container trên cùng user-defined bridge có thể gọi nhau bằng tên service và container port. Ví dụ, `api` gọi `http://web:80` nếu `web` đang ở cùng `app-net`. Không cần publish `80` ra host chỉ để `api` truy cập `web`.
+Containers on the same user-defined bridge can call each other using service name and container port. For example, `api` calls `http://web:80` if `web` is on `app-net`. There is no need to publish port `80` to the host just so `api` can reach `web`.
 
-Publish port có ý nghĩa khi traffic cần đi qua địa chỉ host, ví dụ từ trình duyệt trên máy host, từ máy khác trong LAN hoặc từ load balancer bên ngoài. Nếu publish một database port rộng ra host mà không cần thiết, bề mặt tấn công sẽ tăng.
+Port publishing makes sense when traffic must enter through a host address, such as from a browser on the host, another host on the LAN, or an external load balancer. Unnecessarily publishing a database port broadly on the host increases the attack surface.
 
-### Host port collision
+### Host Port Collisions
 
-Một host IP/port/protocol chỉ có thể được một mapping chiếm tại một thời điểm theo cách bind thông thường. Nếu host port 8080 đã được tiến trình khác hoặc container khác sử dụng, lệnh publish có thể thất bại với lỗi port allocation/bind.
+A single host IP/port/protocol tuple can normally be bound by only one mapping at a time. If host port 8080 is already bound by another process or container, publishing fails with a port allocation/bind error.
 
-Có thể chọn host port khác, bind vào một địa chỉ host cụ thể khác hoặc dừng dịch vụ đang chiếm cổng nếu đó là quyết định vận hành phù hợp. Dùng port tự động giúp tránh xung đột trong môi trường thử nghiệm, nhưng ứng dụng gọi dịch vụ vẫn cần biết port được cấp.
+You can pick another host port, bind to a different specific host IP, or stop the service holding the port if operationally appropriate. Dynamic port allocation avoids conflicts during tests, though callers still need to discover the assigned port.
 
-## Phân giải tên và service discovery
+## Name Resolution and Service Discovery
 
-IP của container có thể thay đổi khi container bị xóa, tạo lại hoặc kết nối vào network khác. Vì vậy, ứng dụng nên tìm dịch vụ bằng tên ổn định thay vì lưu IP động vào cấu hình.
+Container IPs can change when containers are deleted, recreated, or connected to different networks. Applications should locate services by stable names rather than storing ephemeral IPs in config.
 
-Trên user-defined bridge, Docker cung cấp DNS nội bộ. Container có thể phân giải tên container hoặc network alias của endpoint trên cùng network. DNS resolver nội bộ của Docker thường xuất hiện trong `/etc/resolv.conf` dưới địa chỉ `127.0.0.11`. Resolver này xử lý tên nội bộ và chuyển tiếp truy vấn DNS bên ngoài theo cấu hình của engine.
+On user-defined bridges, Docker provides internal DNS. Containers can resolve container names or network aliases of endpoints on the same network. Docker's embedded DNS resolver usually appears in `/etc/resolv.conf` at `127.0.0.11`. This resolver handles internal names and forwards external DNS queries according to engine settings.
 
-### Tên container và network alias
+### Container Names and Network Aliases
 
-Ví dụ `api-demo` và `db-demo` cùng ở `dns-demo-net`:
+Example with `api-demo` and `db-demo` on `dns-demo-net`:
 
 ~~~bash
 docker network create dns-demo-net
@@ -331,31 +331,31 @@ docker run -d --name db-demo --network dns-demo-net postgres:16
 docker run -d --name api-demo --network dns-demo-net my-api:latest
 ~~~
 
-Trong `api-demo`, ứng dụng có thể kết nối đến hostname `db-demo` trên cổng mặc định của PostgreSQL là 5432:
+Inside `api-demo`, the application can connect to hostname `db-demo` on PostgreSQL's default port 5432:
 
 ~~~text
 postgresql://user:password@db-demo:5432/app
 ~~~
 
-Tên `db-demo` được DNS nội bộ phân giải thành địa chỉ endpoint của container `db-demo` trên network chung. Khi container database được tạo lại và IP thay đổi, tên vẫn giữ nguyên; resolver trả về địa chỉ endpoint hiện tại khi được truy vấn lại.
+The name `db-demo` is resolved by internal DNS to `db-demo`'s endpoint address on the shared network. If the database container is recreated and gets a new IP, the name stays the same; the resolver returns the updated endpoint IP on subsequent queries.
 
-Có thể gán alias theo network:
+You can assign per-network aliases:
 
 ~~~bash
 docker network connect --alias database dns-demo-net existing-db
 ~~~
 
-Các container cùng network có thể sử dụng alias `database`. Alias chỉ có phạm vi trong network được gán; một container có thể có alias khác nhau trên các network khác nhau.
+Containers on that network can then use the alias `database`. Aliases are scoped to the network on which they are assigned; one container can have different aliases on different networks.
 
-Không nên giả định hostname của container trên một network có thể được phân giải từ mọi network. Đây là một phần của phân đoạn mạng: service chỉ được khám phá từ các network mà nó tham gia, trừ khi có DNS hoặc cơ chế định tuyến khác được cấu hình.
+Do not assume a container's hostname on one network is resolvable from every network. That is part of network segmentation: a service is discoverable only from networks it joins, unless external DNS or routing is configured.
 
-### Default bridge không giống user-defined bridge
+### Default Bridge Differs from User-Defined Bridges
 
-Default bridge không cung cấp DNS tự động theo tên container giống user-defined bridge. Cơ chế `--link` từng được dùng để chia sẻ thông tin kết nối, nhưng đã lỗi thời cho thiết kế mới. Nếu cần container-to-container discovery, hãy tạo user-defined bridge và kết nối các container vào đó.
+The default bridge does not provide automatic container-name DNS resolution like user-defined bridges. The `--link` mechanism was historically used to share connection info, but is legacy and discouraged for new designs. When container-to-container discovery is needed, create a user-defined bridge and attach the containers to it.
 
-### Kiểm tra DNS trong container
+### Checking DNS Inside a Container
 
-Các lệnh sau giúp kiểm tra resolver và kết quả phân giải:
+These commands help inspect the resolver and resolution results:
 
 ~~~bash
 cat /etc/resolv.conf
@@ -363,51 +363,51 @@ getent hosts db
 nslookup db
 ~~~
 
-Không phải image nào cũng có sẵn `getent` hoặc `nslookup`; có thể dùng container debug có công cụ DNS. `getent hosts` thường hữu ích vì đi qua cơ chế name service của hệ thống, có thể bao gồm `/etc/hosts` và DNS theo cấu hình NSS.
+Not every image ships `getent` or `nslookup`; you can run a debug container with DNS tools. `getent hosts` is especially useful because it uses the system's name service switch (NSS), which may include `/etc/hosts` and DNS per NSS configuration.
 
-Kiểm tra DNS trả về IP nào và container có route đến IP đó không. Phân giải tên thành công chỉ xác nhận bước discovery; nó không chứng minh dịch vụ đang listen, port mở hoặc ứng dụng có thể xác thực.
+Check which IP DNS returns and whether the container has a route to that IP. Successful name resolution only confirms discovery; it does not prove the service is listening, the port is open, or authentication will succeed.
 
-### DNS bên ngoài và cấu hình resolver
+### External DNS and Resolver Configuration
 
-Container cần phân giải tên Internet như `registry.example.com` hoặc `api.example.net`. Docker DNS nội bộ có thể chuyển tiếp truy vấn ngoài đến resolver được cấu hình cho host/engine. Tùy môi trường, `/etc/resolv.conf` trong container có thể được tạo, bind mount hoặc quản lý bởi runtime.
+Containers often need to resolve Internet names like `registry.example.com` or `api.example.net`. Docker's internal DNS can forward external queries to resolvers configured on the host/engine. Depending on the environment, `/etc/resolv.conf` inside the container may be generated, bind-mounted, or managed by the runtime.
 
-Có thể chỉ định DNS server khi chạy container:
+You can specify DNS servers when running a container:
 
 ~~~bash
 docker run --dns 1.1.1.1 --dns 8.8.8.8 alpine:3.20
 ~~~
 
-Chỉ dùng DNS resolver phù hợp với chính sách mạng. DNS công cộng có thể không phân giải tên nội bộ của doanh nghiệp; nếu ứng dụng cần split-horizon DNS, VPN hoặc private zone, phải dùng resolver được phép truy cập các zone đó.
+Only use DNS resolvers permitted by your network policy. Public DNS servers cannot resolve internal corporate names; if the application needs split-horizon DNS, VPN resolvers, or private zones, use resolvers authorized for those zones.
 
-Các tùy chọn `--dns-search` và `--dns-option` điều chỉnh search domain và resolver options. Search domain có thể khiến tên ngắn được thử dưới nhiều suffix; điều này tiện trong một số môi trường nhưng có thể tạo truy vấn không mong muốn hoặc làm chậm phân giải khi cấu hình sai.
+`--dns-search` and `--dns-option` adjust search domains and resolver options. Search domains cause short names to be tried with multiple suffixes; convenient in some setups, yet misconfigured search domains can create unwanted queries or slow resolution.
 
-### `/etc/hosts` và `extra_hosts`
+### `/etc/hosts` and `extra_hosts`
 
-Có thể thêm một ánh xạ tĩnh vào `/etc/hosts` của container bằng `--add-host`:
+You can add static entries to `/etc/hosts` inside a container with `--add-host`:
 
 ~~~bash
 docker run --add-host=legacy-db:192.0.2.25 my-app:latest
 ~~~
 
-Trong Docker Compose, dùng `extra_hosts`. Cách này phù hợp cho một số endpoint cố định hoặc môi trường thử nghiệm. Không nên dùng IP động của container làm ánh xạ tĩnh vì file hosts không tự cập nhật khi endpoint đổi địa chỉ.
+In Docker Compose, use `extra_hosts`. This suits fixed endpoints or test setups. Do not hardcode dynamic container IPs as static hosts entries, because `/etc/hosts` does not update automatically when an endpoint changes address.
 
-### Hostname của host và `host.docker.internal`
+### Hostname for the Host and `host.docker.internal`
 
-`localhost` trong container luôn trỏ về chính container. Muốn container gọi một dịch vụ đang chạy trên host, cần dùng địa chỉ có thể định tuyến đến host từ container.
+`localhost` inside a container always refers to the container itself. For a container to call a service running on the host, it needs an address routable to the host from the container.
 
-Docker Desktop cung cấp tên `host.docker.internal` trong nhiều cấu hình. Trên Docker Engine Linux, có thể cần thêm ánh xạ `host-gateway`:
+Docker Desktop provides `host.docker.internal` in many configurations. On Linux Docker Engine, you may need to add a `host-gateway` mapping:
 
 ~~~bash
 docker run --add-host=host.docker.internal:host-gateway my-app:latest
 ~~~
 
-Hành vi phụ thuộc nền tảng và phiên bản Docker. Dịch vụ trên host cũng phải listen trên interface mà container truy cập được và firewall host phải cho phép kết nối. Nếu dịch vụ chỉ bind vào `127.0.0.1` của host, container thường không thể truy cập nó qua interface bridge.
+Behavior depends on platform and Docker version. The service on the host must also listen on an interface reachable from the container, and the host firewall must permit the connection. If the host service binds only to host `127.0.0.1`, containers generally cannot reach it via the bridge interface.
 
-## Ví dụ ứng dụng nhiều dịch vụ với Docker Compose
+## Multi-Service Example with Docker Compose
 
-Docker Compose tạo network cho project và kết nối các service vào network đó. Trong cấu hình mặc định, các service trong cùng project thường có thể tìm nhau bằng service name. Điều này giúp cấu hình ứng dụng dùng hostname ổn định như `db` hoặc `api`.
+Docker Compose creates a network for a project and connects services to it. By default, services in the same project can reach one another by service name, allowing application config to use stable hostnames like `db` or `api`.
 
-Ví dụ một web service gọi API, API gọi database:
+Example of a web service calling an API, and the API calling a database:
 
 ~~~yaml
 services:
@@ -451,118 +451,118 @@ volumes:
   db-data:
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `web` và `api` cùng ở `frontend`, nên `web` có thể gọi hostname `api`.
-- `api` và `db` cùng ở `backend`, nên `api` có thể kết nối đến `db:5432`.
-- `web` không tham gia `backend`, nên không có kết nối trực tiếp qua bridge backend đến `db`.
-- Chỉ `web` publish cổng 8080 ra loopback của host. `api` và `db` không publish port.
-- `db-data` lưu dữ liệu bền vững qua vòng đời container.
+- `web` and `api` are both on `frontend`, so `web` can call hostname `api`.
+- `api` and `db` are both on `backend`, so `api` can connect to `db:5432`.
+- `web` is not attached to `backend`, so it has no direct bridge path to `db`.
+- Only `web` publishes port 8080 to host loopback. `api` and `db` publish no ports.
+- `db-data` stores persistent data across container lifecycles.
 
-`internal: true` tạo network không có đường ra ngoài theo cách thông thường qua gateway external của network đó. Nó giúp phân đoạn backend, nhưng không thay thế firewall host, quyền truy cập volume hoặc kiểm soát quyền trong database. Nếu backend cần truy cập một dịch vụ bên ngoài, phải thiết kế thêm đường mạng phù hợp.
+`internal: true` creates a network without normal outbound connectivity through that network's external gateway. It aids backend segmentation, though it does not replace host firewalls, volume permissions, or database access controls. If the backend needs to access an external service, an appropriate network path must be designed.
 
-Compose có thể tự tạo network mặc định nếu không khai báo network riêng. Service name là DNS name trong phạm vi network Compose tương ứng. Khi scale một service thành nhiều replica, DNS có thể trả về nhiều endpoint; ứng dụng cần có chiến lược retry, timeout và xử lý kết nối khi một replica bị thay thế.
+Compose creates a default network automatically if no custom networks are declared. Service names act as DNS names within the corresponding Compose network. When scaling a service to multiple replicas, DNS can return multiple endpoints; applications need retry, timeout, and connection-handling strategies when a replica is replaced.
 
-### `depends_on` không đồng nghĩa service đã sẵn sàng
+### `depends_on` Does Not Mean the Service Is Ready
 
-`depends_on` điều khiển thứ tự khởi tạo hoặc một số điều kiện phụ thuộc tùy cấu hình Compose. Nó không mặc nhiên bảo đảm database đã sẵn sàng nhận query ngay khi container bắt đầu chạy. Ứng dụng cần retry có backoff, timeout và health/readiness check phù hợp; database cũng cần thời gian phục hồi hoặc chạy migration.
+`depends_on` controls startup order or certain dependency conditions depending on Compose settings. It does not automatically guarantee the database is ready to accept queries the moment the container starts running. Applications still need backoff retries, timeouts, and proper health/readiness checks; databases also need time for recovery or running migrations.
 
-Một container có thể đã có DNS record trước khi ứng dụng bên trong listen. Do đó, phân giải `db` thành công không phải bằng chứng database đã sẵn sàng.
+A container can have a DNS record before the application inside begins listening. Therefore, resolving `db` successfully is not proof that the database is ready.
 
-## Các network driver và chế độ mạng khác
+## Other Network Drivers and Modes
 
-Bridge không phải lựa chọn duy nhất. Docker có nhiều network driver để phù hợp với phạm vi kết nối và cách tích hợp hạ tầng.
+Bridge is not the only option. Docker offers multiple network drivers for different connectivity scopes and infrastructure integration.
 
-| Driver / mode | Phạm vi và cách hoạt động | Trường hợp sử dụng |
+| Driver / mode | Scope and how it works | Use cases |
 |---|---|---|
-| `bridge` | Mạng ảo lớp 2 trên một Docker host; container nối qua veth | Ứng dụng nhiều container trên cùng host |
-| `host` | Container dùng network namespace của host, không có IP riêng theo kiểu bridge | Workload cần tích hợp trực tiếp với stack mạng host hoặc giảm lớp NAT |
-| `none` | Không kết nối vào network ngoài; thường chỉ có loopback | Xử lý cô lập, tác vụ không cần mạng |
-| `overlay` | Mạng phủ nối endpoint trên nhiều Docker host; thường dùng VXLAN và control plane của Swarm | Service phân tán trên nhiều node trong Docker Swarm |
-| `macvlan` | Mỗi endpoint có MAC riêng và xuất hiện như thiết bị trên LAN | Tích hợp với mạng vật lý hoặc thiết bị cần địa chỉ lớp 2 riêng |
-| `ipvlan` | Endpoint có địa chỉ IP riêng nhưng chia sẻ MAC theo chế độ cấu hình | Mạng có giới hạn số MAC hoặc cần kiểm soát L2/L3 |
+| `bridge` | Layer-2 virtual network on a single Docker host; containers attach via veth | Multi-container applications on the same host |
+| `host` | Container uses the host's network namespace, with no separate bridge IP | Workloads needing direct host network stack integration or lower NAT overhead |
+| `none` | Not attached to external networks; usually loopback only | Isolated processing, tasks not needing network access |
+| `overlay` | Overlay network spanning multiple Docker hosts; typically uses VXLAN and Swarm control plane | Distributed services across multiple nodes in Docker Swarm |
+| `macvlan` | Each endpoint gets its own MAC and appears as a device on the LAN | Integrating with physical networks or devices requiring separate Layer-2 addresses |
+| `ipvlan` | Endpoints have distinct IPs while sharing a MAC depending on mode | Networks with MAC limits or needing L2/L3 control |
 
-### Host network
+### Host Network
 
-Khi dùng `--network host`, container chia sẻ network namespace của host trên nền tảng hỗ trợ. Container không có IP bridge riêng và ứng dụng bind cổng trực tiếp trên host. Port publishing bằng `-p` không có tác dụng theo cách bridge vì không có mapping host-to-container cần tạo.
+With `--network host`, the container shares the host's network namespace on supported platforms. The container has no separate bridge IP, and the application binds ports directly on the host. Port publishing with `-p` has no bridge-style effect since no host-to-container mapping is needed.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --network host my-metrics-agent:latest
 ~~~
 
-Ứng dụng bên trong có thể listen trên `0.0.0.0:9100`; cổng đó chính là cổng host. Cần tránh xung đột với dịch vụ khác và xem xét quyền truy cập mạng vì mức cô lập giảm. Docker Desktop có cách triển khai host networking phụ thuộc phiên bản và cấu hình; không nên suy luận hành vi trên Linux native áp dụng nguyên vẹn cho Desktop.
+The application inside can listen on `0.0.0.0:9100`; that port is directly the host's port. Avoid conflicts with other services and review network privileges because isolation is reduced. Docker Desktop implements host networking depending on version and configuration; do not assume native Linux behavior applies identically to Desktop.
 
-### None network
+### None Network
 
-`--network none` tạo container không tham gia mạng bên ngoài. Container thường chỉ có loopback. Đây là lựa chọn hữu ích cho tác vụ offline hoặc khi muốn tự thiết lập network interface bằng một quy trình riêng.
+`--network none` creates a container not attached to any external network. The container usually has only loopback. This is useful for offline tasks or when setting up custom network interfaces separately.
 
 ~~~bash
 docker run --rm --network none alpine:3.20 ip addr
 ~~~
 
-### Overlay network
+### Overlay Network
 
-Overlay tạo mạng logic trải qua nhiều Docker host. Trong Docker Swarm, overlay driver dùng thông tin control plane để phân phối endpoint và thường đóng gói traffic qua VXLAN giữa các node. Các node cần cho phép những cổng và giao thức mạng mà Swarm yêu cầu; firewall hoặc routing sai có thể làm endpoint ở node khác không liên lạc được.
+Overlay creates a logical network spanning multiple Docker hosts. In Docker Swarm, the overlay driver uses control-plane state to distribute endpoints and typically encapsulates traffic in VXLAN across nodes. Nodes must permit the ports and protocols required by Swarm; firewall or routing errors prevent endpoints on different nodes from communicating.
 
 ~~~bash
 docker swarm init
 docker network create --driver overlay --attachable app-overlay
 ~~~
 
-Container hoặc service được kết nối vào overlay có thể giao tiếp qua nhiều node theo chính sách của network. Overlay không chỉ là một bridge lớn; nó cần cơ chế encapsulation, phân phối trạng thái và xử lý MTU. Header VXLAN làm giảm MTU hữu dụng nếu đường truyền không được cấu hình phù hợp.
+Containers or services connected to an overlay can communicate across multiple nodes per network policies. Overlay is not just a bigger bridge; it requires encapsulation, state distribution, and MTU handling. VXLAN headers reduce effective MTU if the underlying path is not configured accordingly.
 
-### Macvlan và ipvlan
+### Macvlan and Ipvlan
 
-`macvlan` tạo interface ảo với MAC riêng cho mỗi endpoint. Container có thể xuất hiện trên cùng broadcast domain như thiết bị vật lý và nhận IP từ dải LAN nếu cấu hình phù hợp. Điều này hữu ích khi tích hợp với thiết bị cũ hoặc hệ thống yêu cầu mỗi endpoint có địa chỉ MAC riêng.
+`macvlan` creates a virtual interface with a dedicated MAC address per endpoint. Containers can appear on the same broadcast domain as physical devices and receive LAN IPs if configured properly. This helps when integrating with legacy systems or infrastructure requiring distinct Layer-2 MAC addresses per endpoint.
 
-Một giới hạn thường gặp là host và endpoint macvlan trên cùng host không tự động giao tiếp trực tiếp theo đường mặc định. Có thể cần tạo thêm macvlan interface ở host hoặc dùng một đường mạng khác. Switch vật lý cũng phải chấp nhận nhiều MAC phía sau một cổng.
+A common limitation is that the host and `macvlan` endpoints on the same host cannot automatically communicate directly over the default path. An extra `macvlan` interface on the host or an alternate network path may be required. Physical switches must also accept multiple MAC addresses behind one port.
 
-`ipvlan` cho phép nhiều endpoint dùng chung MAC trong khi vẫn có IP riêng. Chế độ L2 tham gia broadcast domain; chế độ L3 dựa trên routing giữa các subnet. Lựa chọn macvlan hay ipvlan phụ thuộc khả năng của switch, thiết kế IP và yêu cầu tích hợp.
+`ipvlan` lets multiple endpoints share a MAC address while holding distinct IPs. L2 mode participates in the broadcast domain; L3 mode routes between subnets. Choosing `macvlan` vs. `ipvlan` depends on switch capabilities, IP design, and integration requirements.
 
-## Phân đoạn mạng và nguyên tắc bảo mật
+## Network Segmentation and Security Principles
 
-Một network bridge user-defined tạo miền kết nối cho các endpoint tham gia. Nếu mọi container của một ứng dụng đều ở cùng bridge, chúng thường có thể truy cập cổng đang listen của nhau. Vì vậy, phân đoạn network là cách giảm số đường giao tiếp cần thiết.
+A user-defined bridge network creates a connectivity domain for attached endpoints. If all containers of an application sit on the same bridge, they can typically reach each other's listening ports. Thus, network segmentation reduces unnecessary communication paths.
 
-Ví dụ, kiến trúc ba tầng có thể dùng:
+For example, a three-tier architecture might use:
 
-- `frontend`: reverse proxy và web service;
-- `backend`: API và database;
-- `monitoring`: metrics collector và agent được phép quan sát các dịch vụ cần thiết.
+- `frontend`: reverse proxy and web service;
+- `backend`: API and database;
+- `monitoring`: metrics collector and agents permitted to observe required services.
 
-Chỉ kết nối một service vào những network mà nó cần. Một API có thể tham gia cả `frontend` và `backend`; database chỉ tham gia `backend`. Điều này giảm khả năng một thành phần ở frontend truy cập trực tiếp database.
+Connect each service only to the networks it needs. An API may join both `frontend` and `backend`; the database joins only `backend`. This reduces the chance a frontend component can reach the database directly.
 
-### Publish port là mở thêm đường vào
+### Port Publishing Opens an Entry Path
 
-Khi publish `0.0.0.0:8080:80`, dịch vụ có thể được truy cập qua các interface host phù hợp. Firewall router, cloud security group và host policy quyết định traffic từ xa có đến được host hay không; việc publish không tự động có nghĩa Internet chắc chắn truy cập được.
+Publishing `0.0.0.0:8080:80` exposes the service on applicable host interfaces. Router firewalls, cloud security groups, and host policies decide whether remote traffic reaches the host; publishing alone does not guarantee the Internet can reach it.
 
-Ngược lại, không publish không đồng nghĩa dịch vụ hoàn toàn riêng tư. Container cùng network, container có quyền cao trên host hoặc tiến trình host có route đến bridge vẫn có thể truy cập endpoint. Cần kết hợp network segmentation, firewall, authentication, TLS và least privilege.
+Conversely, not publishing does not make a service completely private. Containers on the same network, privileged containers on the host, or host processes with routes to the bridge can still reach the endpoint. Combine network segmentation, firewalls, authentication, TLS, and least privilege.
 
-### Những nguyên tắc thực hành
+### Best Practices
 
-- Chỉ publish các cổng cần cho client bên ngoài.
-- Khi chỉ cần truy cập local, bind host port vào `127.0.0.1` hoặc địa chỉ interface cụ thể.
-- Không đưa database hoặc control plane ra mọi interface nếu không có yêu cầu.
-- Tách frontend, backend và data tier theo network phù hợp.
-- Dùng DNS service name thay cho IP container hard-code.
-- Giới hạn quyền quản trị Docker socket; quyền điều khiển Docker Engine có thể tương đương quyền cao trên host.
-- Dùng firewall host và cloud security group để giới hạn nguồn truy cập.
-- Không coi `internal: true`, bridge riêng hoặc container network namespace là thay thế cho xác thực và phân quyền ứng dụng.
-- Quản lý secret ngoài image và tránh đưa mật khẩu thật vào file Compose được commit.
-- Theo dõi log, connection, DNS query và thay đổi network configuration.
+- Publish only ports required by external clients.
+- When only local access is needed, bind host ports to `127.0.0.1` or a specific interface IP.
+- Do not expose databases or control planes on all interfaces unnecessarily.
+- Separate frontend, backend, and data tiers across appropriate networks.
+- Use DNS service names instead of hardcoded container IPs.
+- Restrict administrative access to the Docker socket; control over Docker Engine can equate to high host privileges.
+- Use host firewalls and cloud security groups to restrict source access.
+- Do not treat `internal: true`, private bridges, or container network namespaces as substitutes for application authentication and authorization.
+- Manage secrets outside images and avoid committing real passwords in Compose files.
+- Monitor logs, connections, DNS queries, and network configuration changes.
 
-### IPv4, IPv6 và MTU
+### IPv4, IPv6, and MTU
 
-Nhiều ví dụ Docker bridge mặc định dùng IPv4. Nếu bật IPv6, cần cấu hình subnet IPv6, gateway, forwarding và chính sách firewall tương ứng. Không nên giả định một port mapping IPv4 tự động thể hiện đúng hành vi IPv6; hãy kiểm tra địa chỉ bind và route trên cả hai stack.
+Many default Docker bridge examples use IPv4. If IPv6 is enabled, configure IPv6 subnets, gateways, forwarding, and matching firewall policies. Do not assume an IPv4 port mapping automatically reflects IPv6 behavior; verify bind addresses and routes on both stacks.
 
-MTU là kích thước payload tối đa của frame ở một liên kết. Overlay, VPN hoặc encapsulation có thể làm giảm MTU hiệu dụng. Nếu packet lớn bị drop hoặc kết nối treo ở một số kích thước, hãy kiểm tra MTU, Path MTU Discovery và ICMP cần thiết cho việc phát hiện đường truyền.
+MTU is the maximum frame payload size on a link. Overlays, VPNs, or encapsulation reduce effective MTU. If large packets drop or connections stall at certain payload sizes, check interface MTU, Path MTU Discovery, and required ICMP messages.
 
-## Chẩn đoán mạng container theo từng lớp
+## Layer-by-Layer Container Network Diagnostics
 
-Khi một ứng dụng không kết nối được, hãy kiểm tra từ lớp thấp đến cao. Điều này giúp tránh thay đổi ngẫu nhiên nhiều cấu hình cùng lúc.
+When an application fails to connect, inspect from lower layers upward. This avoids changing multiple configurations randomly at once.
 
-### 1. Kiểm tra trạng thái network và endpoint
+### 1. Check Network and Endpoint Status
 
 ~~~bash
 docker network ls
@@ -571,9 +571,9 @@ docker inspect api
 docker inspect db
 ~~~
 
-Xác nhận cả hai container đang chạy, có endpoint trong đúng network, có IP và alias dự kiến. Nếu container bị recreate, IP có thể đã đổi.
+Confirm both containers are running, have endpoints on the expected network, and have expected IPs and aliases. If a container was recreated, its IP may have changed.
 
-### 2. Kiểm tra interface và route trong container
+### 2. Check Interfaces and Routes Inside the Container
 
 ~~~bash
 docker exec api ip addr
@@ -581,116 +581,116 @@ docker exec api ip route
 docker exec api cat /etc/resolv.conf
 ~~~
 
-Nếu image không có `ip`, `ss` hoặc công cụ debug, có thể chạy container chẩn đoán trên cùng network. Kiểm tra interface có trạng thái UP, địa chỉ có thuộc subnet và default route có gateway hợp lệ.
+If the image lacks `ip`, `ss`, or debug tools, launch a diagnostic container on the same network. Verify the interface is UP, the address falls within the subnet, and the default route has a valid gateway.
 
-### 3. Kiểm tra phân giải tên
+### 3. Check Name Resolution
 
 ~~~bash
 docker exec api getent hosts db
 ~~~
 
-Nếu tên không phân giải:
+If the name fails to resolve:
 
-- xác nhận `api` và `db` cùng user-defined network;
-- kiểm tra alias và tên service;
-- kiểm tra `/etc/resolv.conf`;
-- kiểm tra DNS server nội bộ và các tùy chọn DNS;
-- xác nhận ứng dụng không dùng cache DNS cũ quá lâu.
+- verify `api` and `db` share a user-defined network;
+- verify aliases and service names;
+- check `/etc/resolv.conf`;
+- inspect internal DNS settings and DNS options;
+- verify the application is not caching stale DNS entries too long.
 
-Nếu DNS trả IP nhưng kết nối thất bại, tiếp tục kiểm tra route, port listener và firewall. DNS không kiểm tra sức khỏe dịch vụ.
+If DNS returns an IP yet connections still fail, proceed to check routes, port listeners, and firewalls. DNS does not verify service health.
 
-### 4. Kiểm tra listener và giao thức
+### 4. Check Listeners and Protocols
 
 ~~~bash
 docker exec db ss -lntup
 docker logs db
 ~~~
 
-Xác nhận ứng dụng listen trên đúng port và interface. Kiểm tra TCP hay UDP, địa chỉ bind, readiness và log lỗi. Với database, kiểm tra thêm cấu hình chỉ cho phép local connection hoặc yêu cầu TLS/authentication.
+Verify the application listens on the expected port and interface. Check TCP vs. UDP, bind address, readiness, and error logs. For databases, also check config restricting local-only connections or requiring TLS/authentication.
 
-### 5. Kiểm tra kết nối từ đúng network
+### 5. Test Connectivity from the Same Network
 
-Có thể dùng một container debug tham gia network:
+You can run a debug container attached to the network:
 
 ~~~bash
 docker run --rm -it --network app-net nicolaka/netshoot
 ~~~
 
-Trong container debug, dùng `getent`, `dig`, `nc`, `curl`, `ip route` hoặc `tcpdump` nếu image có công cụ tương ứng. Thử từ một endpoint cùng network giúp phân biệt lỗi container-to-container với lỗi publish port trên host.
+Inside the debug container, use `getent`, `dig`, `nc`, `curl`, `ip route`, or `tcpdump` if available. Testing from a peer endpoint on the same network separates container-to-container issues from host port publishing issues.
 
-### 6. Kiểm tra host port và firewall
+### 6. Check Host Ports and Firewalls
 
 ~~~bash
 docker port web
 docker ps
 ~~~
 
-Trên Linux host, có thể kiểm tra socket và firewall bằng công cụ phù hợp như `ss`, `nft`, `iptables` hoặc `ip route`. Docker có thể tạo rule NAT/filter tự động; chỉnh sửa rule trực tiếp mà không hiểu chuỗi xử lý có thể làm hỏng kết nối container. Backend iptables/nftables và cách Docker tích hợp thay đổi theo phiên bản/cấu hình.
+On a Linux host, check sockets and firewalls with tools such as `ss`, `nft`, `iptables`, or `ip route`. Docker may insert NAT/filter rules automatically; editing rules directly without understanding the chains can break container connectivity. `iptables`/`nftables` backends and Docker integration vary by version and config.
 
-Nếu host local truy cập được nhưng máy khác không truy cập được, kiểm tra host binding, firewall, cloud security group, router/NAT và đường đi từ mạng client. Nếu host cũng không truy cập được, kiểm tra mapping, listener trong container và rule forwarding trước.
+If local host access works while other machines cannot connect, check host bindings, firewalls, cloud security groups, routers/NAT, and client routing. If even the host cannot connect, inspect port mappings, container listeners, and forwarding rules first.
 
-### 7. Quan sát packet
+### 7. Inspect Packets
 
-`tcpdump` có thể giúp xác định packet biến mất ở đâu. Có thể bắt trên interface bridge, veth hoặc interface uplink tùy quyền và công cụ:
+`tcpdump` helps pinpoint where packets disappear. You can capture on bridge, veth, or uplink interfaces depending on permissions and tools:
 
 ~~~bash
 sudo tcpdump -ni any host 172.20.0.2
 ~~~
 
-Cần nhớ interface veth có thể được đặt tên động. Khi bắt packet, kiểm tra cả request và response, địa chỉ nguồn/đích, port, SYN/SYN-ACK/RST đối với TCP và ICMP báo lỗi. Không nên suy luận rằng không thấy packet trên một interface nghĩa là packet chưa đến host; NAT, offload và vị trí capture có thể ảnh hưởng những gì quan sát được.
+Remember that veth interfaces may be dynamically named. When capturing packets, examine both requests and responses, source/destination addresses and ports, TCP `SYN`/`SYN-ACK`/`RST`, and ICMP errors. Do not conclude a packet never reached the host merely because it is absent on one interface; NAT, offloading, and capture location affect what is observed.
 
-## Các lỗi thường gặp và cách suy luận
+## Common Errors and Troubleshooting Reasoning
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra đầu tiên |
+| Symptom | Possible cause | First check |
 |---|---|---|
-| `Could not resolve host` | Khác network, sai service name/alias, DNS resolver lỗi | `docker network inspect`, `/etc/resolv.conf`, `getent hosts` |
-| `Connection refused` | Không có listener, sai port, ứng dụng bind loopback trong container | `ss -lntup`, log ứng dụng, port cấu hình |
-| Kết nối bị timeout | Firewall drop, route sai, container không cùng network, dependency không phản hồi | `ip route`, firewall, thử từ container debug |
-| Container gọi `localhost` nhưng không thấy service khác | `localhost` trỏ về chính container | Dùng service name hoặc hostname/IP có thể định tuyến |
-| Host truy cập được nhưng máy khác không vào được | Publish chỉ bind loopback, firewall hoặc router chặn | `docker port`, host IP binding, firewall |
-| Mapping port đúng nhưng vẫn lỗi | Sai container port, ứng dụng chỉ listen `127.0.0.1`, sai protocol | Listener, TCP/UDP và log |
-| Tên service phân giải sang IP cũ | Client cache DNS hoặc kết nối giữ lâu; endpoint đã thay thế | Query lại DNS, reconnect, kiểm tra endpoint |
-| Container không ra Internet | DNS, default route, IP forwarding, NAT hoặc firewall host | `ip route`, resolver, forwarding và NAT |
-| Chỉ lỗi với packet lớn | MTU hoặc Path MTU Discovery | MTU interface, ICMP và capture packet |
-| Service khởi động cùng lúc bị lỗi kết nối | Dependency chưa sẵn sàng dù DNS đã có | Health check, readiness, retry/backoff |
+| `Could not resolve host` | Different networks, wrong service name/alias, broken DNS resolver | `docker network inspect`, `/etc/resolv.conf`, `getent hosts` |
+| `Connection refused` | No listener, wrong port, app bound only to loopback in container | `ss -lntup`, app logs, configured port |
+| Connection timeout | Firewall drop, wrong route, containers not on same network, unresponsive dependency | `ip route`, firewall, test from debug container |
+| Container calls `localhost` and misses other service | `localhost` points to the container itself | Use service name or routable hostname/IP |
+| Host succeeds but other machines fail | Published only to loopback, firewall or router blocks | `docker port`, host IP binding, firewall |
+| Port mapping looks right but still fails | Wrong container port, app listens only on `127.0.0.1`, wrong protocol | Listener, TCP/UDP, and logs |
+| Service name resolves to stale IP | Client caches DNS or long-lived connection; endpoint was replaced | Re-query DNS, reconnect, inspect endpoints |
+| Container has no Internet access | DNS, default route, IP forwarding, NAT, or host firewall | `ip route`, resolver, forwarding, and NAT |
+| Only large packets fail | MTU or Path MTU Discovery | Interface MTU, ICMP, and packet capture |
+| Services starting together fail to connect | Dependency not ready despite DNS existing | Health check, readiness, retry/backoff |
 
-### Ví dụ điều tra: API không kết nối được database
+### Investigation Example: API Cannot Connect to Database
 
-Giả sử API dùng `DATABASE_HOST=db`, `DATABASE_PORT=5432` nhưng log báo timeout.
+Suppose the API uses `DATABASE_HOST=db`, `DATABASE_PORT=5432`, and logs report timeouts.
 
-Một trình tự kiểm tra hợp lý:
+A reasonable sequence of checks:
 
-1. Dùng `docker network inspect backend` để xác nhận `api` và `db` cùng tham gia network `backend`.
-2. Từ `api`, dùng `getent hosts db` để xác nhận tên phân giải được.
-3. Dùng `ip route` để kiểm tra subnet và route.
-4. Trong `db`, dùng `ss -lntup` để xác nhận PostgreSQL listen trên port 5432 và không chỉ bind vào loopback.
-5. Dùng container debug trên `backend` để thử kết nối TCP đến `db:5432`.
-6. Kiểm tra log database, firewall host và chính sách network.
-7. Nếu database mới khởi động, kiểm tra readiness và thêm retry có backoff ở client.
+1. Run `docker network inspect backend` to confirm `api` and `db` are both attached to `backend`.
+2. From `api`, run `getent hosts db` to confirm name resolution succeeds.
+3. Run `ip route` to check subnets and routes.
+4. In `db`, run `ss -lntup` to confirm PostgreSQL listens on port 5432 and is not bound solely to loopback.
+5. Use a debug container on `backend` to test TCP connectivity to `db:5432`.
+6. Inspect database logs, host firewall, and network policies.
+7. If the database just started, check readiness and add client retries with backoff.
 
-Nếu `getent` không tìm thấy `db`, vấn đề nằm ở discovery hoặc network membership. Nếu tên phân giải được nhưng TCP bị từ chối, tập trung vào listener và port. Nếu TCP bắt tay được nhưng login thất bại, network đã hoạt động; tiếp tục kiểm tra credential, database name, TLS và quyền truy cập.
+If `getent` cannot find `db`, the issue lies in discovery or network membership. If the name resolves yet TCP is refused, focus on the listener and port. If the TCP handshake succeeds yet login fails, networking works; inspect credentials, database name, TLS, and permissions.
 
-## Những hiểu lầm thường gặp
+## Common Misconceptions
 
-- **“Container nào cũng có thể gọi nhau bằng IP.”** Chỉ khi có đường mạng và chính sách cho phép; IP cũng có thể thay đổi khi container được tạo lại.
-- **“Mọi bridge đều có DNS theo tên container.”** DNS nội bộ theo tên là đặc điểm của user-defined bridge; default bridge có hành vi khác.
-- **“Phải publish port để container khác truy cập.”** Container cùng network thường gọi trực tiếp container port mà không cần host publishing.
-- **“EXPOSE mở cổng trên host.”** EXPOSE là metadata; `-p` hoặc Compose `ports` mới publish.
-- **“Port mapping sẽ sửa địa chỉ bind của ứng dụng.”** Mapping không thay đổi socket listener; ứng dụng phải listen trên interface có thể nhận traffic.
-- **“localhost trong container là host.”** Nó trỏ về loopback của chính container.
-- **“Không publish nghĩa là không thể truy cập.”** Container cùng network và host có route vẫn có thể truy cập dịch vụ.
-- **“Tên service luôn có cùng một IP.”** DNS name ổn định hơn IP; endpoint IP có thể đổi sau khi recreate.
-- **“depends_on bảo đảm database sẵn sàng.”** Thứ tự khởi tạo không thay thế readiness check và retry.
-- **“Host network chỉ là bridge nhanh hơn.”** Host mode chia sẻ network namespace của host và làm giảm mức cô lập mạng.
-- **“Network namespace là ranh giới bảo mật hoàn chỉnh.”** Namespace hỗ trợ cô lập nhưng cần kết hợp capability, seccomp, firewall, cgroup và quyền host.
-- **“NAT và firewall luôn được cấu hình giống nhau.”** Chi tiết phụ thuộc runtime, phiên bản, backend firewall và nền tảng.
+- **"Any container can call any other by IP."** Only when a network path and policy allow it; IPs can also change when containers are recreated.
+- **"Every bridge has container-name DNS."** Internal name-based DNS is a feature of user-defined bridges; the default bridge behaves differently.
+- **"Ports must be published for other containers to access them."** Containers on the same network usually call container ports directly without host publishing.
+- **"`EXPOSE` opens ports on the host."** `EXPOSE` is metadata; `-p` or Compose `ports` is what publishes.
+- **"Port mapping fixes the application's bind address."** Mapping does not alter the listening socket; the application must listen on an interface capable of receiving traffic.
+- **"`localhost` in a container means the host."** It points to the container's own loopback.
+- **"Not publishing means unreachable."** Containers on the same network and hosts with routes can still access the service.
+- **"A service name always maps to the same IP."** DNS names are more stable than IPs; endpoint IPs can change after recreation.
+- **"`depends_on` guarantees the database is ready."** Startup ordering does not replace readiness checks and retries.
+- **"Host network is just a faster bridge."** Host mode shares the host's network namespace and reduces network isolation.
+- **"Network namespaces are a complete security boundary."** Namespaces aid isolation, yet must be paired with capabilities, seccomp, firewalls, cgroups, and host permissions.
+- **"NAT and firewalls are always configured identically."** Details depend on runtime, version, firewall backend, and platform.
 
-## Ghi nhớ
+## Key Takeaways
 
-Mạng container trên Linux dựa trên network namespace để tạo network stack riêng, cặp veth để nối endpoint và Linux bridge để chuyển frame giữa các container trên cùng host. Container cùng user-defined bridge có thể giao tiếp bằng IP hoặc tên; Docker DNS nội bộ giúp dùng service name ổn định dù IP endpoint thay đổi.
+Container networking on Linux relies on network namespaces for separate network stacks, `veth` pairs to connect endpoints, and Linux bridges to switch frames between containers on the same host. Containers on the same user-defined bridge can communicate by IP or name; Docker's embedded DNS enables stable service names even when endpoint IPs change.
 
-Bridge thường dùng routing và SNAT/MASQUERADE để container đi ra ngoài. Port publishing dùng mapping host port đến container port, thường qua DNAT/forwarding hoặc proxy tùy cấu hình. `EXPOSE` chỉ mô tả metadata; `-p` và Compose `ports` mới yêu cầu publish. Ứng dụng phải listen trên địa chỉ và port phù hợp bên trong container.
+Bridges typically use routing and `SNAT`/`MASQUERADE` for outbound container traffic. Port publishing maps a host port to a container port, typically via DNAT/forwarding or a proxy depending on configuration. `EXPOSE` is only metadata; `-p` and Compose `ports` request publishing. Applications must listen on the right address and port inside the container.
 
-DNS service discovery, network alias và Compose service name giúp các thành phần tìm nhau mà không hard-code IP. Tách frontend/backend bằng các network riêng giảm đường giao tiếp cần thiết. Host, none, overlay, macvlan và ipvlan giải quyết các yêu cầu khác nhau về cô lập, phạm vi kết nối và tích hợp hạ tầng.
+DNS service discovery, network aliases, and Compose service names let components find each other without hardcoding IPs. Separating frontend and backend into distinct networks reduces unnecessary communication paths. Host, none, overlay, macvlan, and ipvlan address different requirements for isolation, reachability, and infrastructure integration.
 
-Khi chẩn đoán, đi theo thứ tự: network membership và endpoint, interface/route, DNS, listener, kết nối từ cùng network, port publishing, firewall/NAT và packet capture. Kết hợp network segmentation, publish tối thiểu, firewall, xác thực, TLS và least privilege để vận hành mạng container an toàn.
+When diagnosing, proceed in order: network membership and endpoints, interfaces/routes, DNS, listeners, same-network connectivity, port publishing, firewall/NAT, and packet capture. Combine network segmentation, minimal publishing, firewalls, authentication, TLS, and least privilege to operate container networking safely.

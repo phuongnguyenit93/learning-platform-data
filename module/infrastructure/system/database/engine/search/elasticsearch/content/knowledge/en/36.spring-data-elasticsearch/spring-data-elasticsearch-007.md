@@ -1,27 +1,27 @@
-# Quản lý index, mapping và quyền sở hữu schema trong ứng dụng
+# Managing Indices, Mappings, and Schema Ownership in Applications
 
-Spring Data Elasticsearch ánh xạ entity Java thành document Elasticsearch và cung cấp các API để thao tác với index, mapping, repository và template. Tuy nhiên, việc một entity có annotation không có nghĩa ứng dụng nên tự ý tạo hoặc thay đổi schema trong mọi môi trường. Với production, cần xác định rõ ai sở hữu index và mapping, thay đổi schema được triển khai theo quy trình nào và quyền nào được cấp cho runtime service.
+Spring Data Elasticsearch maps Java entities into Elasticsearch documents and provides APIs to interact with indices, mappings, repositories, and templates. However, having annotations on an entity does not mean an application should automatically create or alter schemas in every environment. For production, it must be clearly defined who owns indices and mappings, what workflow deploys schema changes, and which permissions are granted to the runtime service.
 
-Một thiết kế dễ vận hành thường tách ba trách nhiệm: entity mô tả cách ứng dụng đọc/ghi document; migration hoặc nền tảng triển khai tạo index, mapping, template và lifecycle policy; runtime application chỉ thực hiện thao tác dữ liệu trong phạm vi quyền được cấp. Spring Data Elasticsearch vẫn có thể tạo mapping từ annotation, nhưng quyết định khi nào áp dụng mapping phải thuộc về một quy trình có kiểm soát.
+An easily operable design typically separates three responsibilities: entities describe how the application reads and writes documents; migrations or the deployment platform create indices, mappings, templates, and lifecycle policies; and the runtime application only performs data operations within its granted permissions. Spring Data Elasticsearch can still generate mappings from annotations, but deciding when to apply mappings must belong to a controlled process.
 
-## 1. Index, mapping và entity trong Spring Data Elasticsearch
+## 1. Indices, mappings, and entities in Spring Data Elasticsearch
 
-Elasticsearch lưu document trong index. Mapping định nghĩa kiểu dữ liệu và cách từng field được lập chỉ mục, tìm kiếm hoặc tổng hợp. Spring Data Elasticsearch dùng metadata của entity để chuyển đổi giữa object Java và document Elasticsearch.
+Elasticsearch stores documents in indices. Mappings define data types and how each field is indexed, searched, or aggregated. Spring Data Elasticsearch uses entity metadata to convert between Java objects and Elasticsearch documents.
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 |---|---|---|
-| Entity Java | Mô tả cấu trúc dữ liệu ứng dụng | `Product`, `Order`, `Customer` |
-| Mapping metadata | Ánh xạ field Java sang field Elasticsearch | `String` thành `keyword` hoặc `text` |
-| Index | Lưu document và inverted index/doc values | `products-v1` |
-| IndexOperations | Tạo, xóa, kiểm tra index và đọc/ghi mapping | `operations.indexOps(Product.class)` |
-| Repository/Operations | Đọc và ghi document | `ProductRepository`, `ElasticsearchOperations` |
-| Schema migration | Triển khai thay đổi index/mapping theo phiên bản | Tạo `products-v2`, reindex và chuyển alias |
+| Java Entity | Describes application data structure | `Product`, `Order`, `Customer` |
+| Mapping metadata | Maps Java fields to Elasticsearch fields | `String` as `keyword` or `text` |
+| Index | Stores documents and inverted indices/doc values | `products-v1` |
+| `IndexOperations` | Creates, deletes, checks indices, and reads/writes mappings | `operations.indexOps(Product.class)` |
+| Repository/Operations | Reads and writes documents | `ProductRepository`, `ElasticsearchOperations` |
+| Schema migration | Deploys versioned index/mapping changes | Create `products-v2`, reindex, and switch alias |
 
-`@Document` xác định index mà entity gắn với; `@Id` xác định document ID; `@Field` điều khiển kiểu và thuộc tính mapping. Khi repository khởi tạo, Spring Data Elasticsearch có thể tự tạo index và mapping theo metadata nếu cấu hình cho phép. Cần chủ động quyết định hành vi này theo môi trường.
+`@Document` identifies the index an entity binds to; `@Id` identifies the document ID; `@Field` controls mapping types and properties. When repositories initialize, Spring Data Elasticsearch can automatically create the index and mapping from metadata if configuration permits. This behavior should be decided intentionally per environment.
 
-## 2. Khai báo entity và mapping bằng annotation
+## 2. Declaring entities and mappings with annotations
 
-Ví dụ entity sản phẩm:
+Example product entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -60,45 +60,45 @@ public class Product {
     @Field(type = FieldType.Date)
     private Instant createdAt;
 
-    // Constructor, getters và setters được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Các annotation quan trọng:
+Key annotations:
 
-| Annotation | Mục đích |
+| Annotation | Purpose |
 |---|---|
-| `@Document` | Gắn entity với index name và các tùy chọn mapping/index creation |
-| `@Id` | Đánh dấu document ID (`_id`) |
-| `@Field` | Khai báo Elasticsearch field type và thuộc tính như analyzer, format, store |
-| `@MultiField` | Tạo nhiều cách lập chỉ mục cho cùng một giá trị |
-| `@InnerField` | Khai báo subfield của multi-field, ví dụ `name.keyword` |
-| `@Setting` | Tham chiếu cấu hình index settings, chẳng hạn analyzer |
-| `@Mapping` | Tham chiếu mapping JSON tùy chỉnh khi annotation chưa đủ |
-| `@Dynamic` | Kiểm soát dynamic mapping ở cấp entity hoặc field tùy phiên bản |
-| `@Version` | Hỗ trợ optimistic locking cho document khi dùng version metadata phù hợp |
+| `@Document` | Binds the entity to an index name and mapping/index creation options |
+| `@Id` | Marks the document ID (`_id`) |
+| `@Field` | Declares Elasticsearch field type and attributes such as analyzer, format, store |
+| `@MultiField` | Creates multiple indexing representations for the same value |
+| `@InnerField` | Declares a multi-field subfield, e.g. `name.keyword` |
+| `@Setting` | References index settings configuration, such as analyzers |
+| `@Mapping` | References a custom JSON mapping when annotations are insufficient |
+| `@Dynamic` | Controls dynamic mapping at entity or field level depending on version |
+| `@Version` | Supports optimistic locking for documents when using appropriate version metadata |
 
-Các thuộc tính annotation có thể thay đổi theo phiên bản Spring Data Elasticsearch. Luôn dùng package và API cùng phiên bản dependency đã được Spring Boot BOM quản lý; không trộn annotation hoặc client API của các major version khác nhau.
+Annotation attributes can vary across Spring Data Elasticsearch versions. Always use packages and APIs from the same dependency version managed by the Spring Boot BOM; do not mix annotations or client APIs from different major versions.
 
-### Chọn field type theo cách truy vấn
+### Choosing field types based on query patterns
 
-Không nên chọn mapping chỉ dựa trên kiểu Java. Cần xét cách ứng dụng sẽ tìm kiếm và tổng hợp:
+Mappings should not be chosen solely based on Java types. Consider how the application will search and aggregate:
 
-| Nhu cầu | Elasticsearch field type thường dùng | Ghi chú |
+| Requirement | Common Elasticsearch field type | Notes |
 |---|---|---|
-| Tìm toàn văn, analyzer/tokenization | `text` | Không dùng trực tiếp làm sort/terms aggregation thông thường |
-| Exact match, filter, sort, terms aggregation | `keyword` | Phù hợp mã, trạng thái, email đã chuẩn hóa |
-| Giá, số lượng, điểm | `integer`, `long`, `float`, `double`, `scaled_float` | Chọn precision và phạm vi phù hợp |
-| Thời gian | `date` hoặc `date_nanos` | Chuẩn hóa timezone và format |
-| Địa chỉ IP | `ip` | Hỗ trợ truy vấn IP/range |
-| Đối tượng lồng có quan hệ độc lập | `nested` | Giữ quan hệ giữa field trong cùng object |
-| Đối tượng đơn giản | `object` | Các field con được flatten khi index |
+| Full-text search, analyzer/tokenization | `text` | Do not use directly for regular sorting/terms aggregations |
+| Exact match, filter, sort, terms aggregation | `keyword` | Suitable for codes, statuses, normalized emails |
+| Price, quantity, score | `integer`, `long`, `float`, `double`, `scaled_float` | Choose appropriate precision and range |
+| Time | `date` or `date_nanos` | Standardize time zones and formats |
+| IP address | `ip` | Supports IP/range queries |
+| Nested objects with independent relationships | `nested` | Preserves relationships between fields within the same object |
+| Simple objects | `object` | Child fields are flattened during indexing |
 
-Ví dụ `name` dùng multi-field để vừa full-text search qua `name`, vừa exact filter/sort qua `name.keyword`. Giá tiền dùng `scaled_float` với `scalingFactor = 100` để lưu chính xác đến hai chữ số thập phân theo quy ước của ứng dụng; cần chọn scaling factor theo đơn vị và độ chính xác nghiệp vụ. Không cần tạo multi-field cho mọi field; chỉ thêm subfield khi có use case cụ thể vì mỗi subfield làm tăng chi phí index và storage.
+For example, `name` uses a multi-field for both full-text search via `name` and exact filtering/sorting via `name.keyword`. Price uses `scaled_float` with `scalingFactor = 100` to store accurately to two decimal places per application convention; choose the scaling factor based on business units and precision requirements. Do not create multi-fields for every field; only add subfields when a specific use case exists because each subfield increases indexing and storage overhead.
 
-### Object và nested
+### Object and nested
 
-Elasticsearch mặc định xử lý object array theo cách flatten. Nếu cần bảo toàn quan hệ giữa các field trong cùng phần tử array, dùng `nested`:
+Elasticsearch flattens object arrays by default. When preserving relationships between fields within each array element is required, use `nested`:
 
 ```java
 public class Variant {
@@ -119,26 +119,26 @@ public class Product {
 }
 ```
 
-Với `nested`, query cần dùng nested query và aggregation cần dùng nested aggregation phù hợp. `nested` có chi phí lưu trữ và truy vấn cao hơn `object`; chỉ dùng khi nghiệp vụ cần giữ quan hệ giữa các field của từng phần tử.
+With `nested`, queries need `nested` queries and aggregations need appropriate `nested` aggregations. `nested` has higher storage and query costs than `object`; use it only when business logic needs to preserve relationships between fields of each element.
 
-## 3. Dynamic mapping và kiểm soát field mới
+## 3. Dynamic mapping and controlling new fields
 
-Nếu document gửi lên chứa field chưa có trong mapping, dynamic mapping có thể tự suy luận kiểu. Cách này tiện cho dữ liệu thử nghiệm nhưng rủi ro với event hoặc document có schema thay đổi không kiểm soát:
+If an incoming document contains a field not yet in the mapping, dynamic mapping can infer its type automatically. This is convenient for experimental data but risky for events or documents with uncontrolled schema changes:
 
-- Một field có thể bị suy luận sai kiểu từ document đầu tiên.
-- Tên field động có thể làm mapping phình lớn.
-- Các index được tạo ở thời điểm khác nhau có thể có mapping không đồng nhất.
-- Field mới có thể xuất hiện mà không qua review về tìm kiếm, aggregation hoặc dữ liệu nhạy cảm.
+- A field can have its type inferred incorrectly from the first document.
+- Dynamic field names can cause mapping explosion.
+- Indices created at different times can end up with inconsistent mappings.
+- New fields can appear without review for search, aggregations, or sensitive data.
 
-Có thể chọn một trong các chế độ dynamic mapping:
+One of the dynamic mapping modes can be selected:
 
-| Chế độ | Hành vi | Khi phù hợp |
+| Mode | Behavior | When suitable |
 |---|---|---|
-| `true` | Tự thêm field mới vào mapping | Dữ liệu linh hoạt, có kiểm soát |
-| `false` | Không thêm field mới vào mapping; field vẫn có thể nằm trong `_source` | Muốn giữ dữ liệu nhưng không index field ngoài schema |
-| `strict` | Từ chối document có field chưa khai báo | Schema cần kiểm soát nghiêm ngặt |
+| `true` | Automatically adds new fields to mapping | Flexible, controlled data |
+| `false` | Does not add new fields to mapping; fields can still remain in `_source` | Want to retain data without indexing out-of-schema fields |
+| `strict` | Rejects documents containing undeclared fields | Schemas requiring strict control |
 
-Với entity, có thể khai báo chế độ dynamic theo annotation được hỗ trợ ở phiên bản đang dùng, hoặc cấu hình trực tiếp trong mapping JSON. Ví dụ mapping Elasticsearch:
+For entities, the dynamic mode can be declared using the annotation supported in your active version, or configured directly in mapping JSON. Example Elasticsearch mapping:
 
 ```json
 {
@@ -151,11 +151,11 @@ Với entity, có thể khai báo chế độ dynamic theo annotation được h
 }
 ```
 
-`strict` giúp phát hiện sớm producer gửi sai schema. Tuy nhiên, nếu hệ thống cần giữ các thuộc tính mở rộng, có thể dành một field `flattened` hoặc object có cấu trúc rõ thay vì cho phép mọi field cấp cao tự phát sinh.
+`strict` helps detect producers sending invalid schemas early. However, if a system needs to store extensible attributes, allocate a `flattened` field or a well-structured object instead of letting arbitrary top-level fields appear.
 
-## 4. Tách index settings khỏi mapping
+## 4. Separating index settings from mappings
 
-Mapping mô tả field; index settings cấu hình số shard, replica, analyzer, refresh interval và các đặc tính index khác. Spring Data Elasticsearch hỗ trợ khai báo settings bằng `@Setting` hoặc file JSON riêng:
+Mappings describe fields; index settings configure shard counts, replicas, analyzers, refresh intervals, and other index properties. Spring Data Elasticsearch supports declaring settings via `@Setting` or separate JSON files:
 
 ```java
 @Document(indexName = "products-v1", createIndex = false)
@@ -166,9 +166,9 @@ public class Product {
 }
 ```
 
-Các file trong ví dụ cần được đặt trong classpath resource của ứng dụng. `@Setting` và `@Mapping` giúp đóng gói cấu hình cùng mã nguồn, nhưng không tự giải quyết quyền sở hữu schema hoặc thứ tự triển khai. Nếu platform team quản lý index template và migration, nên dùng các file này như tài liệu/schema artifact hoặc cho migration job đọc, không để mọi instance ứng dụng tự ghi đè cấu hình production.
+The files in the example must be placed in the application's classpath resources. `@Setting` and `@Mapping` help package configuration alongside source code, but do not by themselves resolve schema ownership or deployment ordering. If a platform team manages index templates and migrations, use these files as documentation/schema artifacts or have a migration job read them, rather than letting every application instance overwrite production configurations.
 
-Ví dụ settings JSON khai báo analyzer:
+Example settings JSON declaring an analyzer:
 
 ```json
 {
@@ -184,11 +184,11 @@ Ví dụ settings JSON khai báo analyzer:
 }
 ```
 
-Mapping field `name` có thể tham chiếu analyzer `product_name`. Analyzer phải tồn tại trong settings tại thời điểm tạo index. Không thể tùy ý thay analyzer của field đã được index mà không tạo index mới và reindex dữ liệu.
+The mapping for field `name` can reference analyzer `product_name`. The analyzer must exist in settings at index creation time. You cannot arbitrarily change the analyzer of an already indexed field without creating a new index and reindexing the data.
 
-## 5. IndexOperations và ElasticsearchOperations
+## 5. IndexOperations and ElasticsearchOperations
 
-`ElasticsearchOperations` là API cấp cao để thao tác entity/document. `IndexOperations` quản lý index và mapping. Lấy `IndexOperations` từ entity class:
+`ElasticsearchOperations` is the high-level API for entity/document operations. `IndexOperations` manages indices and mappings. Obtain `IndexOperations` from an entity class:
 
 ```java
 import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
@@ -207,30 +207,30 @@ public class ProductIndexService {
         boolean exists = indexOps.exists();
         if (exists) {
             Map<String, Object> mapping = indexOps.getMapping();
-            // Ghi nhận hoặc so sánh mapping với schema mong muốn.
+            // Record or compare mapping against the desired schema.
         }
     }
 }
 ```
 
-Các thao tác phổ biến:
+Common operations:
 
-| API | Mục đích |
+| API | Purpose |
 |---|---|
-| `exists()` | Kiểm tra index tồn tại |
-| `create()` | Tạo index theo settings được cung cấp hoặc mặc định |
-| `createWithMapping()` | Tạo index kèm mapping được sinh từ entity metadata |
-| `putMapping()` | Cập nhật mapping với field/metadata được hỗ trợ |
-| `getMapping()` | Đọc mapping hiện tại |
-| `getSettings(...)` | Đọc index settings |
-| `delete()` | Xóa index |
-| `refresh()` | Yêu cầu refresh index |
+| `exists()` | Checks if the index exists |
+| `create()` | Creates the index using provided or default settings |
+| `createWithMapping()` | Creates the index along with the mapping generated from entity metadata |
+| `putMapping()` | Updates the mapping with supported fields/metadata |
+| `getMapping()` | Reads the current mapping |
+| `getSettings(...)` | Reads index settings |
+| `delete()` | Deletes the index |
+| `refresh()` | Requests an index refresh |
 
-Các method overload và return type phụ thuộc phiên bản Spring Data Elasticsearch. Dùng API reference của dependency đang cài để xác nhận chữ ký chính xác.
+Method overloads and return types depend on the Spring Data Elasticsearch version. Use the API reference for your installed dependency to confirm exact signatures.
 
-### Tạo index cùng mapping
+### Creating an index with mapping
 
-Trong môi trường development hoặc migration job được chỉ định làm schema owner, có thể tạo index từ entity metadata:
+In a development environment or a migration job designated as schema owner, an index can be created from entity metadata:
 
 ```java
 IndexOperations indexOps = operations.indexOps(Product.class);
@@ -240,11 +240,11 @@ if (!indexOps.exists()) {
 }
 ```
 
-Kiểm tra tồn tại rồi tạo index là thao tác có thể gặp race condition nếu nhiều instance chạy đồng thời. Vì vậy, chỉ nên thực hiện trong một migration job duy nhất hoặc một bước triển khai có khóa điều phối. Không nên để mọi pod ứng dụng tự chạy cùng logic lúc startup.
+Checking existence and then creating an index can encounter race conditions if multiple instances run concurrently. Therefore, execute this only inside a single migration job or a deployment step with a coordination lock. Do not let every application pod run the same logic on startup.
 
-### Tạo index và áp dụng mapping riêng
+### Creating an index and applying a separate mapping
 
-Nếu mapping được quản lý bởi file hoặc migration artifact, có thể chủ động tách bước:
+If mappings are managed by files or migration artifacts, you can explicitly separate the steps:
 
 ```java
 IndexOperations indexOps = operations.indexOps(
@@ -257,13 +257,13 @@ if (!indexOps.exists()) {
 }
 ```
 
-Đoạn ví dụ minh họa ý tưởng tách tạo index và mapping; khi dùng mapping file riêng, cần dùng overload nhận mapping phù hợp với phiên bản hoặc triển khai bằng migration REST request. Với entity metadata, `createWithMapping()` thường ngắn gọn hơn.
+This snippet illustrates the idea of separating index creation and mapping application; when using a separate mapping file, use the overload accepting a mapping appropriate for your version or deploy via a migration REST request. With entity metadata, `createWithMapping()` is usually more concise.
 
-## 6. Repository có tự tạo index không?
+## 6. Do Repositories create indices automatically?
 
-Spring Data Elasticsearch có thể tự tạo index và mapping khi repository được khởi tạo nếu entity bật `createIndex` và index chưa tồn tại. `@Document` thường mặc định cho phép tạo index; hành vi cụ thể cần xác nhận theo phiên bản Spring Data Elasticsearch đang dùng.
+Spring Data Elasticsearch can automatically create indices and mappings when repositories initialize if the entity enables `createIndex` and the index does not yet exist. `@Document` typically defaults to allowing index creation; verify exact behavior for your Spring Data Elasticsearch version.
 
-Ví dụ tắt tự động tạo index:
+Example disabling automatic index creation:
 
 ```java
 @Document(indexName = "products-v1", createIndex = false)
@@ -273,78 +273,78 @@ public class Product {
 }
 ```
 
-Khi `createIndex = false`, ứng dụng giả định index đã được tạo bởi migration hoặc nền tảng triển khai. Nếu index chưa tồn tại, thao tác đọc/ghi có thể thất bại; do đó pipeline triển khai cần tạo schema trước khi mở readiness cho service.
+When `createIndex = false`, the application assumes the index has already been created by a migration or the deployment platform. If the index does not exist yet, read/write operations may fail; thus the deployment pipeline must create the schema before opening readiness for the service.
 
-### Khi nào bật tự động tạo?
+### When to enable auto-creation?
 
-| Môi trường | Chính sách gợi ý |
+| Environment | Recommended policy |
 |---|---|
-| Unit test dùng mock hoặc embedded test setup | Tạo index theo test fixture rõ ràng |
-| Integration test với Elasticsearch thật | Có thể tạo index tự động để giảm boilerplate, sau đó xóa trong teardown |
-| Local development | Có thể bật để thử nghiệm nhanh |
-| Staging/production | Ưu tiên migration có kiểm soát và `createIndex = false` cho runtime entity |
+| Unit tests using mocks or embedded test setups | Create indices via explicit test fixtures |
+| Integration tests with real Elasticsearch | Can auto-create indices to reduce boilerplate, then delete in teardown |
+| Local development | Can be enabled for quick prototyping |
+| Staging/production | Prefer controlled migrations and `createIndex = false` for runtime entities |
 
-Không dựa vào việc repository khởi tạo thành công để chứng minh mapping production đúng. Nếu index đã tồn tại, Spring Data có thể không tự thay đổi toàn bộ mapping để khớp entity mới.
+Do not rely on successful repository startup to prove production mappings are correct. If the index already exists, Spring Data may not automatically alter all mappings to match a new entity.
 
-## 7. Ai sở hữu schema? Ba mô hình triển khai
+## 7. Who owns the schema? Three deployment models
 
-Schema ownership là quyết định tổ chức và kỹ thuật: thành phần nào có quyền tạo index, cập nhật mapping, template, alias và lifecycle policy.
+Schema ownership is both an organizational and technical decision: which component holds authority to create indices, update mappings, templates, aliases, and lifecycle policies.
 
-### Mô hình A: Ứng dụng sở hữu schema
+### Model A: Application owns the schema
 
-Ứng dụng chứa entity, mapping/settings artifact và migration code. Một bước triển khai có kiểm soát chạy migration trước khi service nhận traffic. Runtime service có thể được cấp quyền ghi document; quyền quản lý index chỉ cấp cho migration identity.
+The application contains entities, mapping/settings artifacts, and migration code. A controlled deployment step runs migrations before the service accepts traffic. The runtime service may be granted document write permissions; index management permissions are granted only to the migration identity.
 
-Phù hợp khi team phát triển sở hữu cả ứng dụng lẫn dữ liệu, release có quy trình migration và có thể kiểm thử schema cùng mã nguồn.
+Suitable when the development team owns both the application and data, releases include a migration step, and schemas can be tested alongside source code.
 
-### Mô hình B: Platform/data team sở hữu schema
+### Model B: Platform/data team owns the schema
 
-Platform hoặc data team tạo index template, component template, ILM policy, alias và index cụ thể. Ứng dụng chỉ khai báo mapping kỳ vọng trong entity để chuyển đổi dữ liệu, đồng thời dùng alias ổn định để đọc/ghi.
+The platform or data team creates index templates, component templates, ILM policies, aliases, and concrete indices. The application only declares expected mappings in entities for data conversion, while using stable aliases for reading/writing.
 
-Phù hợp khi nhiều ứng dụng chia sẻ cluster, có yêu cầu quản trị tập trung hoặc cần tách quyền quản trị index khỏi quyền runtime.
+Suitable when multiple applications share a cluster, centralized governance is required, or index administration permissions must be separated from runtime permissions.
 
-### Mô hình C: Đồng sở hữu theo hợp đồng
+### Model C: Contract-based co-ownership
 
-Ứng dụng định nghĩa schema contract và version; platform team phê duyệt, triển khai template/index/alias. Hai bên phối hợp qua migration artifact, review mapping diff và compatibility test.
+The application defines schema contracts and versions; the platform team approves and deploys templates/indices/aliases. Both sides coordinate through migration artifacts, mapping diff reviews, and compatibility tests.
 
-Phù hợp với tổ chức có nhiều team và cần kiểm soát thay đổi schema mà vẫn cho phép team ứng dụng chủ động tiến hóa dữ liệu.
+Suitable for organizations with multiple teams needing schema change control while still allowing application teams to evolve data proactively.
 
-| Tiêu chí | Ứng dụng sở hữu | Platform sở hữu | Đồng sở hữu |
+| Criterion | Application-owned | Platform-owned | Co-owned |
 |---|---|---|---|
-| Tạo index | Migration của ứng dụng | Pipeline platform | Theo quy trình phối hợp |
-| Sửa mapping | Pull request/release ứng dụng | Change platform | Schema contract và approval |
-| Quyền runtime | Thường chỉ đọc/ghi dữ liệu | Chỉ đọc/ghi dữ liệu | Chỉ đọc/ghi dữ liệu |
-| Ưu điểm | Đồng bộ code và schema | Kiểm soát tập trung | Cân bằng tốc độ và governance |
-| Rủi ro | Ứng dụng có thể tự thay schema ngoài ý muốn | Release ứng dụng phụ thuộc platform | Quy trình phối hợp phức tạp hơn |
+| Index creation | Application migration | Platform pipeline | Coordinated workflow |
+| Mapping updates | Application pull request/release | Platform change | Schema contract and approval |
+| Runtime permissions | Usually document read/write only | Document read/write only | Document read/write only |
+| Advantages | Code and schema stay synchronized | Centralized control | Balances speed and governance |
+| Risks | Application might alter schema unexpectedly | Application releases depend on platform | More complex coordination workflow |
 
-Điều quan trọng là chỉ có một cơ chế có thẩm quyền áp dụng thay đổi schema tại một thời điểm. Tránh vừa để repository auto-create, vừa để migration job tạo index, vừa để operator chỉnh mapping thủ công mà không có nguồn sự thật chung.
+Critically, only one authoritative mechanism should apply schema changes at a time. Avoid having repository auto-create, migration jobs, and operators manually editing mappings without a single source of truth.
 
-## 8. Mapping evolution: thay đổi nào an toàn?
+## 8. Mapping evolution: which changes are safe?
 
-Mapping của Elasticsearch có những giới hạn quan trọng. Một số thay đổi có thể bổ sung trực tiếp; một số thay đổi không thể thực hiện trên field đã tồn tại.
+Elasticsearch mappings have important constraints. Some changes can be appended directly; others cannot be performed on existing fields.
 
-| Thay đổi | Có thể cập nhật trực tiếp? | Hướng xử lý |
+| Change | Can update directly? | Resolution |
 |---|---|---|
-| Thêm field mới | Thường có | Put mapping hoặc tạo index mới tùy schema policy |
-| Thêm multi-field cho field hiện có | Có thể bổ sung mapping, nhưng dữ liệu cũ cần xử lý để có indexed value | Cập nhật mapping rồi reindex/update-by-query khi cần |
-| Đổi field `text` thành `keyword` | Không đổi type trực tiếp | Tạo field/index mới và reindex |
-| Đổi `integer` thành `long` hoặc kiểu khác | Không đổi type trực tiếp | Tạo index mới và reindex |
-| Thay analyzer của field đã index | Không áp dụng lại cho token đã tồn tại | Tạo index mới với analyzer mới và reindex |
-| Thay `object` thành `nested` | Không đổi trực tiếp | Tạo index mới và chuyển đổi dữ liệu |
-| Thay số primary shard của index hiện hữu | Không đổi bằng update settings thông thường | Tạo index mới với shard count phù hợp, reindex |
-| Thay replica count | Có thể | Update index settings theo policy vận hành |
+| Add a new field | Usually yes | Put mapping or create a new index per schema policy |
+| Add a multi-field to an existing field | Mapping can be added, but old data needs processing to populate indexed values | Update mapping then reindex/update-by-query as needed |
+| Change a `text` field to `keyword` | Cannot change type directly | Create a new field/index and reindex |
+| Change `integer` to `long` or another type | Cannot change type directly | Create a new index and reindex |
+| Change analyzer of an indexed field | Does not re-analyze existing tokens | Create a new index with the new analyzer and reindex |
+| Change `object` to `nested` | Cannot change directly | Create a new index and transform data |
+| Change primary shard count of an existing index | Cannot change via standard update settings | Create a new index with desired shard count and reindex |
+| Change replica count | Yes | Update index settings per operational policy |
 
-Khi mapping không tương thích, quy trình phổ biến là tạo index version mới, reindex dữ liệu, kiểm thử, rồi chuyển alias. Không xóa index cũ trước khi xác nhận dữ liệu và khả năng rollback.
+When mappings are incompatible, the standard process is creating a new index version, reindexing data, testing, and switching aliases. Do not delete the old index before confirming data integrity and rollback readiness.
 
-## 9. Versioned index và alias để triển khai schema an toàn
+## 9. Versioned indices and aliases for safe schema rollout
 
-Không nên để ứng dụng gắn cứng vào physical index nếu cần thay mapping theo thời gian. Có thể dùng:
+Applications should not hardcode physical indices if mappings need to evolve over time. You can use:
 
-- `products-v1`: index vật lý hiện tại.
-- `products-v2`: index vật lý mới với mapping đã thay đổi.
-- `products-read`: alias đọc.
-- `products-write`: alias ghi, có write index rõ ràng.
+- `products-v1`: current physical index.
+- `products-v2`: new physical index with updated mapping.
+- `products-read`: read alias.
+- `products-write`: write alias, with an explicit write index.
 
-Tạo index mới với mapping tương thích code mới, sau đó reindex dữ liệu:
+Create the new index with a mapping compatible with the new code, then reindex data:
 
 ```http
 PUT products-v2
@@ -370,7 +370,7 @@ POST _reindex
 }
 ```
 
-Sau khi kiểm tra số document, mapping, query và dữ liệu, chuyển alias bằng một request atomic:
+After verifying document counts, mappings, queries, and data, switch aliases in a single atomic request:
 
 ```http
 POST _aliases
@@ -384,11 +384,11 @@ POST _aliases
 }
 ```
 
-Đây là ví dụ đơn giản khi hệ thống có thể tạm dừng ghi hoặc đã có cơ chế đồng bộ các write phát sinh trong lúc reindex. Với hệ thống ghi liên tục, cần chiến lược dual-write, change capture hoặc một lần catch-up trước khi cutover để không mất document mới.
+This is a simple example when the system can pause writes or already has a mechanism to sync writes arriving during reindexing. For continuously written systems, a dual-write, change-capture, or catch-up pass before cutover is needed so new documents are not lost.
 
-### Ứng dụng Spring Data dùng alias
+### Spring Data applications using aliases
 
-Entity có thể trỏ đến alias ổn định:
+Entities can point to a stable alias:
 
 ```java
 @Document(indexName = "products-read", createIndex = false)
@@ -398,28 +398,28 @@ public class Product {
 }
 ```
 
-Với write, cần bảo đảm alias `products-read` được cấu hình write index nếu dùng chung alias; hoặc dùng `ElasticsearchOperations` với `IndexCoordinates` trỏ đến `products-write`. Repository thường gắn cố định index name từ entity metadata; nếu cần tách read/write alias, cân nhắc dùng `ElasticsearchOperations` và chỉ định coordinates rõ ràng.
+For writes, ensure the `products-read` alias has a write index configured if sharing an alias; or use `ElasticsearchOperations` with `IndexCoordinates` pointing to `products-write`. Repositories usually bind a fixed index name from entity metadata; if separate read/write aliases are needed, consider `ElasticsearchOperations` and specify coordinates explicitly.
 
-Ví dụ chỉ định alias khi ghi:
+Example specifying an alias on write:
 
 ```java
 operations.save(product, IndexCoordinates.of("products-write"));
 ```
 
-Và khi tìm kiếm:
+And when searching:
 
 ```java
 operations.search(query, Product.class,
     IndexCoordinates.of("products-read"));
 ```
 
-Các overload có thể khác theo phiên bản; ý tưởng là tách physical index khỏi tên logic mà ứng dụng sử dụng.
+Overloads may vary across versions; the core idea is decoupling physical indices from the logical names the application uses.
 
-## 10. Index template, component template và ILM
+## 10. Index templates, component templates, and ILM
 
-Entity annotation mô tả document mapping; nó không nên là nơi duy nhất quản lý toàn bộ cấu hình index production. Với index được tạo định kỳ hoặc data stream, nên dùng composable index template để áp dụng settings, mappings và lifecycle policy cho index mới.
+Entity annotations describe document mappings; they should not be the sole place managing all production index configuration. For periodically created indices or data streams, use composable index templates to apply settings, mappings, and lifecycle policies to new indices.
 
-Ví dụ index template:
+Example index template:
 
 ```http
 PUT _index_template/products-template
@@ -444,106 +444,106 @@ PUT _index_template/products-template
 }
 ```
 
-Trong hệ thống lớn, tách phần dùng chung thành component templates rồi ghép qua `composed_of`. Template được áp dụng khi tạo index mới; thay template không tự động thay mapping của index đã tồn tại.
+In large systems, split shared parts into component templates and assemble them via `composed_of`. Templates apply when a new index is created; modifying a template does not automatically update mappings of existing indices.
 
-ILM policy quản lý rollover, retention và tier migration theo vòng đời index. Việc tạo hoặc sửa ILM policy, index template và alias thường thuộc migration/platform deployment, không phải thao tác của request xử lý nghiệp vụ.
+ILM policies manage rollover, retention, and tier migration across an index's lifecycle. Creating or modifying ILM policies, index templates, and aliases usually belongs to migration/platform deployment, not business-request handling.
 
-## 11. Quyền runtime và quyền migration
+## 11. Runtime permissions and migration permissions
 
-Một nguyên tắc quan trọng của schema ownership là runtime service không cần quyền quản trị index nếu chỉ đọc/ghi document. Tách identity:
+A key principle of schema ownership is that a runtime service does not need index administration permissions if it only reads and writes documents. Separate identities:
 
-| Identity | Quyền thường cần |
+| Identity | Typically required permissions |
 |---|---|
-| Runtime application | `read`, `write` hoặc privilege cụ thể trên alias/index được phép |
-| Schema migration job | Quyền tạo index, update mapping, alias và template cần thiết |
-| Platform operator | Quyền quản trị cluster/template/lifecycle theo phạm vi chịu trách nhiệm |
-| Read-only analytics service | Quyền đọc và metadata cần thiết trên index được cấp |
+| Runtime application | `read`, `write`, or specific privileges on allowed aliases/indices |
+| Schema migration job | Permissions to create indices, update mappings, aliases, and required templates |
+| Platform operator | Cluster/template/lifecycle management permissions within their scope of responsibility |
+| Read-only analytics service | Read and required metadata privileges on granted indices |
 
-Không cấp `manage` hoặc `all` cho service account chỉ để repository có thể tự tạo index. Khi runtime có quyền quản trị quá rộng, một lỗi code hoặc release có thể xóa index, tạo mapping sai hoặc thay đổi cấu hình ảnh hưởng nhiều workload.
+Do not grant `manage` or `all` to a service account merely so a repository can auto-create indices. When runtime holds overly broad administrative rights, a code bug or release can delete indices, create wrong mappings, or alter configurations affecting multiple workloads.
 
-Với API key, tạo role descriptor giới hạn index pattern và action cần thiết. Kiểm tra quyền thực tế bằng identity mà ứng dụng dùng, không chỉ bằng admin account.
+With API keys, define role descriptors restricting index patterns and required actions. Test actual permissions using the identity the application uses, not just an admin account.
 
-## 12. Kiểm thử schema và mapping drift
+## 12. Testing schemas and mapping drift
 
-Schema cần được kiểm tra trước khi release. Các kiểm thử nên xác nhận:
+Schemas should be tested before release. Tests should confirm:
 
-- Index template/mapping có thể tạo trên Elasticsearch test cluster.
-- Entity Java serialize/deserialize đúng với document mẫu.
-- Query repository hoạt động với mapping mới.
-- Field dùng cho sort/aggregation có đúng type và doc values.
-- Analyzer cho kết quả tokenization như mong đợi.
-- Dynamic mapping không tạo field ngoài hợp đồng.
-- Alias trỏ đến index đúng và write index duy nhất.
-- Migration/reindex giữ đủ document và dữ liệu nghiệp vụ.
+- Index templates/mappings can be created on an Elasticsearch test cluster.
+- Java entities serialize/deserialize accurately against sample documents.
+- Repository queries work with the new mapping.
+- Fields used for sorting/aggregations have the right types and doc values.
+- Analyzers produce expected tokenization results.
+- Dynamic mapping does not create out-of-contract fields.
+- Aliases point to the right index with a single write index.
+- Migration/reindex preserves document counts and business data.
 
-Có thể đọc mapping qua `IndexOperations`:
+Mappings can be read via `IndexOperations`:
 
 ```java
 IndexOperations indexOps = operations.indexOps(Product.class);
 Map<String, Object> actualMapping = indexOps.getMapping();
 ```
 
-Trong test, so sánh cấu trúc mapping thực tế với schema contract đã version hóa. Tránh so sánh chuỗi JSON thô nếu thứ tự key hoặc format có thể thay đổi; nên parse JSON và so sánh cấu trúc cần thiết.
+In tests, compare the actual mapping structure against the versioned schema contract. Avoid raw JSON string comparison when key ordering or formatting may vary; parse the JSON and compare the required structure.
 
-### Phát hiện drift
+### Detecting drift
 
-Mapping drift xảy ra khi index production khác schema được khai báo trong repository/migration. Nguyên nhân có thể là thao tác thủ công, dynamic mapping, release khác nhau hoặc template được cập nhật không đồng bộ.
+Mapping drift occurs when a production index diverges from the schema declared in repositories/migrations. Causes can include manual interventions, dynamic mapping, differing releases, or out-of-sync template updates.
 
-Một quy trình kiểm soát drift:
+A drift control workflow:
 
-1. Lấy mapping/settings hiện tại từ cluster.
-2. So sánh với schema artifact đã phát hành.
-3. Phân loại khác biệt: field mới, type conflict, analyzer, shard/replica hoặc lifecycle.
-4. Xác định nguồn thay đổi và chủ sở hữu.
-5. Tạo migration để sửa hoặc ghi nhận ngoại lệ được chấp thuận.
-6. Chạy kiểm thử trên môi trường tương đương trước production.
+1. Fetch current mappings/settings from the cluster.
+2. Compare against the released schema artifact.
+3. Categorize differences: new fields, type conflicts, analyzers, shard/replica settings, or lifecycle.
+4. Identify the source of change and its owner.
+5. Create a migration to fix it or record an approved exception.
+6. Run tests in an equivalent environment before production.
 
-Không tự động ghi đè mapping production chỉ vì phát hiện khác biệt. Một số khác biệt là thay đổi hợp lệ có chủ đích; một số khác cần tạo index mới và reindex.
+Do not automatically overwrite production mappings simply because drift is detected. Some differences are intentional valid changes; others require creating a new index and reindexing.
 
-## 13. Quy trình triển khai schema theo release
+## 13. Release-based schema deployment workflow
 
-Một pipeline release có thể tổ chức như sau:
+A release pipeline can be structured as follows:
 
-1. **Thiết kế schema:** cập nhật entity, mapping/settings artifact và version schema.
-2. **Review:** kiểm tra field type, analyzer, dynamic policy, shard/replica, alias và lifecycle.
-3. **Test:** tạo index mới trên Elasticsearch test cluster, chạy serialization/query tests.
-4. **Migration:** chạy job có quyền schema owner để tạo template/index/mapping.
-5. **Backfill:** reindex hoặc chuyển đổi dữ liệu nếu schema thay đổi không tương thích.
-6. **Validation:** so sánh document count, dữ liệu mẫu, mapping và truy vấn quan trọng.
-7. **Cutover:** chuyển alias hoặc cấu hình ứng dụng theo kế hoạch.
-8. **Observe:** theo dõi error rate, search/write latency, shard health và rejected requests.
-9. **Rollback/cleanup:** giữ index cũ trong thời gian rollback; chỉ xóa sau khi xác nhận an toàn.
+1. **Schema design:** update entities, mapping/settings artifacts, and schema version.
+2. **Review:** check field types, analyzers, dynamic policy, shards/replicas, aliases, and lifecycle.
+3. **Test:** create the new index on a test Elasticsearch cluster and run serialization/query tests.
+4. **Migration:** run a job with schema-owner permissions to create templates/indices/mappings.
+5. **Backfill:** reindex or transform data if the schema change is incompatible.
+6. **Validation:** compare document counts, sample data, mappings, and key queries.
+7. **Cutover:** switch aliases or application configuration per plan.
+8. **Observe:** monitor error rates, search/write latency, shard health, and rejected requests.
+9. **Rollback/cleanup:** keep the old index during the rollback window; delete only after confirming safety.
 
-Đối với thay đổi tương thích như thêm field, migration có thể đơn giản hơn. Với thay đổi field type, analyzer, object/nested hoặc shard topology, nên tạo index version mới và chuyển dữ liệu.
+For compatible changes like adding a field, migration can be simpler. For changes to field types, analyzers, object/nested structures, or shard topology, create a new index version and migrate data.
 
-## 14. Lỗi thường gặp
+## 14. Common mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Để mọi application pod tự tạo index lúc startup | Race condition, schema khác nhau giữa release | Dùng migration job hoặc schema deployment riêng |
-| Cấp `manage` cho runtime service | Ứng dụng có thể thay/xóa schema ngoài ý muốn | Tách runtime identity và migration identity |
-| Dùng `text` cho mọi string | Exact filter/sort/aggregation không phù hợp hoặc cần fielddata tốn bộ nhớ | Chọn `keyword`, multi-field hoặc text theo use case |
-| Đổi field type trực tiếp | Elasticsearch từ chối hoặc schema không tương thích | Tạo index mới và reindex |
-| Thay analyzer trên index đang dùng | Token cũ không được tái phân tích | Tạo index mới, reindex và cutover |
-| Dùng dynamic mapping không kiểm soát | Mapping explosion và type conflict | Dùng strict/false, templates và schema contract |
-| Chỉ dựa vào annotation entity | Bỏ sót settings, template, alias, ILM và quyền | Quản lý toàn bộ schema artifact bằng migration |
-| Chuyển alias khi reindex chưa catch-up | Mất document được ghi trong thời gian migration | Pause write, dual-write hoặc đồng bộ phần chênh lệch |
-| Xóa index cũ ngay sau cutover | Mất khả năng rollback nhanh | Giữ lại theo retention và xác minh trước khi cleanup |
+| Letting every application pod auto-create indices at startup | Race conditions, differing schemas across releases | Use a migration job or separate schema deployment |
+| Granting `manage` to the runtime service | Application can alter/delete schemas unintentionally | Separate runtime identity from migration identity |
+| Using `text` for every string | Exact filters/sorts/aggregations fail or require memory-heavy fielddata | Choose `keyword`, multi-field, or `text` per use case |
+| Changing field types directly | Elasticsearch rejects it or schema becomes incompatible | Create a new index and reindex |
+| Changing analyzers on an active index | Old tokens are not re-analyzed | Create a new index, reindex, and cut over |
+| Uncontrolled dynamic mapping | Mapping explosion and type conflicts | Use `strict`/`false`, templates, and schema contracts |
+| Relying solely on entity annotations | Misses settings, templates, aliases, ILM, and permissions | Manage all schema artifacts via migrations |
+| Switching aliases before reindex catches up | Loses documents written during migration | Pause writes, dual-write, or sync deltas |
+| Deleting the old index immediately after cutover | Loses fast rollback capability | Retain per retention policy and verify before cleanup |
 
-## 15. Checklist quản lý schema trong production
+## 15. Production schema management checklist
 
-- [ ] Entity có `@Document`, `@Id` và `@Field` phù hợp với use case.
-- [ ] Field type phân biệt rõ full-text, exact match, số, thời gian và nested data.
-- [ ] Dynamic mapping được kiểm soát bằng policy rõ ràng.
-- [ ] Settings, analyzer và mapping artifact được version hóa.
-- [ ] Đã xác định một schema owner và một quy trình migration có thẩm quyền.
-- [ ] Runtime entity dùng `createIndex = false` nếu schema do migration/platform quản lý.
-- [ ] Runtime service chỉ có quyền đọc/ghi cần thiết; migration job có quyền quản lý schema.
-- [ ] Index version và alias được dùng cho thay đổi không tương thích.
-- [ ] Reindex có kế hoạch xử lý document mới phát sinh và rollback.
-- [ ] Index template, component template và ILM được triển khai theo pipeline.
-- [ ] Integration test xác nhận mapping, analyzer, repository query và serialization.
-- [ ] Có quy trình phát hiện mapping drift và không tự động ghi đè production.
-- [ ] Chỉ xóa index cũ sau khi cutover và thời gian rollback đã được xác nhận.
+- [ ] Entities have `@Document`, `@Id`, and `@Field` matching use cases.
+- [ ] Field types clearly distinguish full-text, exact match, numeric, temporal, and nested data.
+- [ ] Dynamic mapping is controlled by an explicit policy.
+- [ ] Settings, analyzers, and mapping artifacts are versioned.
+- [ ] A single schema owner and authoritative migration workflow are established.
+- [ ] Runtime entities use `createIndex = false` if schemas are managed by migrations/platform.
+- [ ] Runtime services hold only required read/write permissions; migration jobs hold schema management permissions.
+- [ ] Versioned indices and aliases are used for incompatible changes.
+- [ ] Reindexing plans account for newly arriving documents and rollback.
+- [ ] Index templates, component templates, and ILM are deployed via pipeline.
+- [ ] Integration tests verify mappings, analyzers, repository queries, and serialization.
+- [ ] Mapping drift detection exists and never blindly overwrites production.
+- [ ] Old indices are deleted only after cutover and the rollback window are confirmed.
 
-Spring Data Elasticsearch giúp đồng bộ entity Java với document mapping, nhưng schema production cần một chủ sở hữu và quy trình thay đổi rõ ràng. Khi tách entity metadata khỏi quyền triển khai index, quản lý mapping theo version, dùng alias cho cutover và giới hạn quyền runtime, ứng dụng có thể tiến hóa schema an toàn mà không làm mất kiểm soát index trong cluster.
+Spring Data Elasticsearch helps keep Java entities synchronized with document mappings, but production schemas require a clear owner and change workflow. By separating entity metadata from index deployment permissions, versioning mappings, using aliases for cutover, and restricting runtime privileges, applications can evolve schemas safely without losing control of cluster indices.

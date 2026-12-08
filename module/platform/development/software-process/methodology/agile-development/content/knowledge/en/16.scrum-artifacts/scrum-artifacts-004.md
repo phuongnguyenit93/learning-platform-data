@@ -1,714 +1,714 @@
-# Mối liên hệ giữa ba tạo tác và tính minh bạch trong Scrum
+# Relationships Between the Three Artifacts and Transparency in Scrum
 
-> **Thông điệp chính:** Scrum có ba tạo tác (*artifacts*) là **Product Backlog, Sprint Backlog và Increment**. Mỗi tạo tác đi cùng một cam kết (*commitment*) tương ứng: **Product Goal, Sprint Goal và Definition of Done**. Chúng không phải ba tệp báo cáo rời rạc; kết hợp với nhau, chúng làm rõ **sản phẩm cần đi đến đâu, nhóm đang định đạt điều gì trong Sprint và phần mềm nào thực sự hoàn thành**. Nhờ trạng thái đáng tin, Scrum Team và các bên liên quan mới có cơ sở để kiểm tra và thích ứng.
+> **Key takeaway:** Scrum has three artifacts—**Product Backlog, Sprint Backlog, and Increment**. Each artifact comes with a corresponding commitment: **Product Goal, Sprint Goal, and Definition of Done**. They are not three isolated reporting files; together, they clarify **where the product needs to go, what the team aims to achieve in the Sprint, and what software is genuinely complete**. Only with reliable status can the Scrum Team and stakeholders inspect and adapt.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Nêu đúng **ba tạo tác Scrum** và **ba cam kết** tương ứng theo Scrum Guide.
-2. Giải thích cách Product Backlog, Sprint Backlog và Increment kết nối thành một dòng giá trị, thay vì là ba danh sách độc lập.
-3. Phân biệt **minh bạch về mục tiêu, minh bạch về kế hoạch và minh bạch về chất lượng/kết quả**.
-4. Xác định trách nhiệm của Product Owner, Developers và toàn Scrum Team khi tạo, duy trì và kiểm tra thông tin.
-5. Sử dụng user story, acceptance criteria và Definition of Done đúng mục đích mà không biến các công cụ tùy chọn thành quy định bắt buộc của Scrum.
-6. Giải thích cách thông tin mới từ Daily Scrum, Sprint Review và các vòng phản hồi sản phẩm làm thay đổi backlog hoặc kế hoạch Sprint.
-7. Nhận diện các biểu hiện **minh bạch giả**: ticket báo Done khi chưa đủ chất lượng, Sprint Goal chỉ là tổng số ticket hoặc Product Backlog không phản ánh mục tiêu sản phẩm.
-8. Liên hệ ba tạo tác với Scrum, dữ liệu luồng công việc Kanban và thực hành kỹ thuật XP khi phối hợp phát triển phần mềm thích ứng.
+1. State the **three Scrum artifacts** and their **three corresponding commitments** accurately according to the Scrum Guide.
+2. Explain how Product Backlog, Sprint Backlog, and Increment connect into a flow of value rather than acting as three independent lists.
+3. Distinguish **transparency of direction, transparency of plan, and transparency of quality/outcomes**.
+4. Identify the accountabilities of the Product Owner, Developers, and the whole Scrum Team when creating, maintaining, and inspecting information.
+5. Use user stories, acceptance criteria, and Definition of Done for their right purposes without turning optional tools into mandatory Scrum rules.
+6. Explain how new insights from Daily Scrum, Sprint Review, and product feedback loops reshape the backlog or Sprint plan.
+7. Recognize signs of **false transparency**: tickets marked Done without adequate quality, a Sprint Goal reduced to ticket counts, or a Product Backlog disconnected from product goals.
+8. Connect the three artifacts with Scrum, Kanban workflow data, and XP engineering practices in adaptive software development.
 
-## 2. Vì sao phải xét mối liên hệ, không chỉ học thuộc tên tạo tác?
+## 2. Why Examine Their Relationships Instead of Just Memorizing Artifact Names?
 
-Giả sử một Scrum Team phát triển nền tảng học trực tuyến. Product Owner nhận thấy nhiều người đăng ký tài khoản nhưng không bắt đầu được bài học đầu tiên. Trong Sprint, Developers triển khai màn chào mừng, đường dẫn mở bài, tính năng lưu tiến độ và bộ kiểm thử liên quan.
+Suppose a Scrum Team is developing an online learning platform. The Product Owner notices many users register accounts yet fail to start their first lesson. During the Sprint, Developers implement a welcome screen, a lesson-launch link, progress saving, and related tests.
 
-Cuối tuần đầu:
+At the end of the first week:
 
-- **Product Backlog** có nhiều mục liên quan đến việc giúp người học bắt đầu dễ dàng.
-- **Sprint Backlog** chứa những mục nhóm đã chọn cùng kế hoạch thực hiện.
-- Một số chức năng đã chạy trên máy Developer, nhưng chưa đạt kiểm thử tích hợp.
+- The **Product Backlog** holds many items related to helping learners start easily.
+- The **Sprint Backlog** holds the items selected by the team along with the execution plan.
+- Several features run on a Developer's machine, yet have not passed integration tests.
 
-Nếu nhìn riêng các danh sách, nhóm có thể nói: “Chúng ta đã làm được tám ticket.” Nhưng những câu hỏi quan trọng hơn là:
+Looking at lists in isolation, the team might say: "We completed eight tickets." Yet more important questions are:
 
-1. Tám ticket ấy có đưa sản phẩm gần hơn **Product Goal** hay không?
-2. Kế hoạch hiện tại có giúp đạt **Sprint Goal** hay không?
-3. Phần nào thực sự đáp ứng **Definition of Done** và trở thành **Increment**?
-4. Có bằng chứng mới nào đòi hỏi sắp xếp lại Product Backlog hoặc điều chỉnh kế hoạch Sprint?
+1. Do those eight tickets bring the product closer to the **Product Goal**?
+2. Does the current plan help achieve the **Sprint Goal**?
+3. Which parts actually meet the **Definition of Done** and become an **Increment**?
+4. Is there new evidence requiring reordering the Product Backlog or adjusting the Sprint plan?
 
-Ba tạo tác và ba cam kết giúp trả lời những câu hỏi khác nhau nhưng liên quan chặt chẽ. Chúng hỗ trợ **minh bạch → kiểm tra → thích ứng** — ba trụ cột của chủ nghĩa thực nghiệm trong Scrum.
+The three artifacts and three commitments answer different yet tightly linked questions. They uphold **transparency → inspection → adaptation** — the three pillars of empiricism in Scrum.
 
-## 3. Tổng quan: ba tạo tác và ba cam kết
+## 3. Overview: Three Artifacts and Three Commitments
 
-| Tạo tác (*artifact*) | Cam kết (*commitment*) | Làm minh bạch điều gì? | Câu hỏi kiểm tra trung tâm |
+| Artifact | Commitment | What Does It Make Transparent? | Central Inspection Question |
 |---|---|---|---|
-| **Product Backlog** | **Product Goal** | Công việc cần thiết để cải thiện sản phẩm và trạng thái tương lai cần hướng tới | “Chúng ta đang ưu tiên đúng những việc giúp sản phẩm tiến gần mục tiêu không?” |
-| **Sprint Backlog** | **Sprint Goal** | Vì sao Sprint có giá trị, PBI đã chọn và kế hoạch Developers dùng để thực hiện | “Với tình trạng hiện tại, chúng ta có đang tiến tới mục tiêu của Sprint không?” |
-| **Increment** | **Definition of Done (DoD)** | Phần sản phẩm thực sự được tích hợp, sử dụng được và đạt các tiêu chuẩn chất lượng bắt buộc | “Điều gì đã hoàn thành thật, hoạt động đúng và đủ chất lượng?” |
+| **Product Backlog** | **Product Goal** | Work needed to improve the product and the future state to pursue | "Are we prioritizing the right work to move the product closer to the goal?" |
+| **Sprint Backlog** | **Sprint Goal** | Why the Sprint is valuable, selected PBIs, and the plan Developers use to execute | "Given the current state, are we progressing toward the Sprint Goal?" |
+| **Increment** | **Definition of Done (DoD)** | Product parts that are genuinely integrated, usable, and meet mandatory quality standards | "What is truly finished, working properly, and meeting quality?" |
 
-Điểm phân biệt quan trọng:
+Key distinctions:
 
-- **Product Goal** không phải toàn bộ Product Backlog; nó là kết quả tương lai tạo định hướng cho backlog.
-- **Sprint Goal** không phải danh sách PBI được chọn; nó giải thích **vì sao** những việc đó đáng làm trong Sprint.
-- **Definition of Done** không phải một tỷ lệ hoàn thành hoặc danh sách hứa sẽ kiểm thử sau; đó là chuẩn chất lượng để xác định một phần công việc đã trở thành Increment.
+- The **Product Goal** is not the entire Product Backlog; it is the future outcome giving direction to the backlog.
+- The **Sprint Goal** is not the list of selected PBIs; it explains **why** those items are worth doing in the Sprint.
+- The **Definition of Done** is not a completion percentage or a promise to test later; it is the quality bar defining when work has become an Increment.
 
-Mối quan hệ có thể mô tả như sau:
+Their relationship can be illustrated as follows:
 
 ~~~mermaid
 flowchart TD
-    PG["Product Goal: trạng thái tương lai cần đạt"] --> PB["Product Backlog: danh sách công việc sản phẩm được sắp thứ tự"]
-    PB --> SP["Sprint Planning: chọn mục tiêu và việc phù hợp"]
-    SP --> SG["Sprint Goal: mục tiêu duy nhất của Sprint"]
-    SP --> SB["Sprint Backlog: Sprint Goal + PBI đã chọn + kế hoạch thực hiện"]
+    PG["Product Goal: future state to reach"] --> PB["Product Backlog: ordered list of product work"]
+    PB --> SP["Sprint Planning: choose goal and suitable work"]
+    SP --> SG["Sprint Goal: single objective of the Sprint"]
+    SP --> SB["Sprint Backlog: Sprint Goal + selected PBIs + execution plan"]
     SG --> SB
-    SB --> WORK["Developers xây dựng, tích hợp, kiểm thử và thích ứng kế hoạch"]
-    WORK --> DOD{"Đã đáp ứng Definition of Done?"}
-    DOD -->|"Có"| INC["Increment: phần sản phẩm tích hợp và sử dụng được"]
-    DOD -->|"Chưa"| SB
-    INC --> FEEDBACK["Kiểm tra với bên liên quan và phản hồi sử dụng"]
+    SB --> WORK["Developers build, integrate, test, and adapt plan"]
+    WORK --> DOD{"Meets Definition of Done?"}
+    DOD -->|"Yes"| INC["Increment: integrated, usable part of product"]
+    DOD -->|"No"| SB
+    INC --> FEEDBACK["Inspect with stakeholders and usage feedback"]
     FEEDBACK --> PB
     FEEDBACK --> PG
 ~~~
 
-Sơ đồ chỉ là **mô hình học tập**: thực tế thông tin có thể xuất hiện trong bất kỳ thời điểm nào. Scrum Team không cần chờ hết Sprint mới được tích hợp Increment, phát hành khi đủ điều kiện hoặc điều chỉnh kế hoạch.
+This diagram is only a **learning model**: in reality, new information can emerge at any moment. A Scrum Team does not have to wait until Sprint end to integrate an Increment, release when ready, or adjust its plan.
 
-## 4. Product Backlog và Product Goal: minh bạch hướng đi
+## 4. Product Backlog and Product Goal: Transparency of Direction
 
-### 4.1. Product Backlog là gì?
+### 4.1. What Is the Product Backlog?
 
-Theo Scrum Guide, **Product Backlog** là một danh sách công việc **được sắp thứ tự và liên tục phát triển** về những gì cần để cải thiện sản phẩm. Đây là **nguồn công việc duy nhất** mà Scrum Team thực hiện cho sản phẩm.
+According to the Scrum Guide, the **Product Backlog** is an **ordered, continuously evolving** list of what is needed to improve the product. It is the **single source of work** undertaken by the Scrum Team for the product.
 
-Đặc tính quan trọng:
+Key traits:
 
-- **Emergent — nổi lên theo hiểu biết:** các hạng mục, mức độ rõ ràng và thứ tự có thể đổi khi nhóm học thêm từ người dùng, thị trường, công nghệ hoặc rủi ro.
-- **Ordered — có thứ tự:** việc gần đầu backlog được chú ý trước; thứ tự phản ánh giá trị, rủi ro, phụ thuộc, độ khẩn cấp và lựa chọn của Product Owner.
-- **Transparent — dễ hiểu:** người liên quan có thể biết điều gì đang được cân nhắc, vì sao nó quan trọng và trạng thái hiểu biết đến đâu.
-- **Product-oriented — hướng sản phẩm:** không phải kho lưu mọi yêu cầu cá nhân, cũng không phải danh sách bất biến từ đầu dự án.
+- **Emergent:** items, clarity, and order can change as the team learns more from users, markets, technology, or risks.
+- **Ordered:** items near the top receive attention first; order reflects value, risk, dependencies, urgency, and Product Owner choices.
+- **Transparent:** stakeholders can see what is under consideration, why it matters, and how well it is understood.
+- **Product-oriented:** neither a dumping ground for every personal wish nor an immutable specification from project start.
 
-Một Product Backlog Item (PBI) có thể là tính năng, lỗi, nghiên cứu, cải thiện hiệu năng, bảo mật hoặc công việc kỹ thuật cần thiết. **Scrum không bắt buộc PBI phải được viết dưới dạng user story**.
+A Product Backlog Item (PBI) can be a feature, bug, research item, performance improvement, security measure, or necessary technical work. **Scrum does not require PBIs to be written as user stories.**
 
-### 4.2. Product Goal định hướng cho backlog
+### 4.2. The Product Goal Guides the Backlog
 
-**Product Goal** mô tả trạng thái tương lai của sản phẩm, đóng vai trò mục tiêu dài hơn để Scrum Team lập kế hoạch hướng tới. Đây là commitment của Product Backlog.
+The **Product Goal** describes a future state of the product that serves as a longer-term target for the Scrum Team to plan against. It is the commitment of the Product Backlog.
 
-Ví dụ:
+Example:
 
-> **Product Goal:** “Người học mới có thể tìm được bài học phù hợp, bắt đầu học và hoàn thành bài đầu tiên một cách thuận lợi trong tuần đầu sau khi đăng ký.”
+> **Product Goal:** "New learners can find a suitable lesson, start learning, and complete their first lesson smoothly within their first week after registration."
 
-Để tiến gần mục tiêu, Product Backlog có thể gồm:
+To move closer to this goal, the Product Backlog might include:
 
-| PBI minh họa | Vấn đề hoặc giá trị liên quan | Điều cần kiểm chứng |
+| Illustrative PBI | Related Problem or Value | What Needs Verification |
 |---|---|---|
-| Làm rõ hành trình người học mới | Chưa biết người học bỏ dở ở bước nào | Phản hồi và quan sát hành vi |
-| Thêm hành động “Bắt đầu bài đầu” trên màn chào mừng | Người học có thể không tìm được bước tiếp theo | Tỷ lệ mở bài đầu |
-| Sửa lỗi lưu tiến độ trên điện thoại | Người học mất công sức, dễ bỏ dở | Lỗi lưu, tỷ lệ hoàn tất bài |
-| Tối ưu tải nội dung bài đầu | Trang chậm làm trải nghiệm kém | Thời gian tải, lỗi và hành vi học |
-| Thêm bảng xếp hạng thành tích | Có thể hữu ích nhưng liên hệ mục tiêu hiện tại chưa rõ | Nghiên cứu nhu cầu trước khi ưu tiên lớn |
+| Clarify the new-learner journey | Unknown where learners drop off | Feedback and behavior observation |
+| Add "Start first lesson" action on welcome screen | Learners may miss the next step | First-lesson open rate |
+| Fix progress-saving bug on mobile | Learners lose effort and drop off | Save errors, lesson completion rate |
+| Optimize loading of first lesson content | Slow page degrades experience | Load time, errors, and learning behavior |
+| Add achievement leaderboard | Potentially useful, link to current goal unclear | Demand research before major priority |
 
-Sự liên kết không phải một công thức cơ học: PBI bảo mật hoặc sửa lỗi mất dữ liệu có thể cần ưu tiên rất cao vì **bảo vệ giá trị và trách nhiệm sản phẩm**, dù khó đo bằng tỷ lệ hoàn thành bài ngay lập tức.
+Alignment is not a mechanical formula: a security PBI or data-loss fix may need very high priority because it **protects product value and responsibility**, even if it is hard to measure via immediate lesson completion rates.
 
-### 4.3. Ai chịu trách nhiệm Product Backlog?
+### 4.3. Who Is Accountable for the Product Backlog?
 
-**Product Owner** chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý Product Backlog hiệu quả. Công việc này bao gồm phát triển/truyền đạt Product Goal, tạo và truyền đạt rõ PBI, sắp thứ tự PBI và bảo đảm backlog minh bạch, dễ hiểu.
+The **Product Owner** is accountable for maximizing product value and effective Product Backlog management. This includes developing/communicating the Product Goal, creating and clearly communicating PBIs, ordering PBIs, and ensuring the backlog is transparent and understood.
 
-Product Owner có thể ủy quyền thực hiện một số việc, nhưng **vẫn giữ trách nhiệm cuối cùng**. Developers, Scrum Master, người dùng và stakeholder đóng góp bằng chứng và kiến thức. Nếu một stakeholder muốn thay đổi Product Backlog, họ cần làm rõ với Product Owner thay vì âm thầm giao việc riêng cho một Developer.
+The Product Owner can delegate some execution tasks, yet **retains ultimate accountability**. Developers, the Scrum Master, users, and stakeholders contribute evidence and knowledge. If a stakeholder wants to change the Product Backlog, they should align with the Product Owner rather than quietly assigning side work to a Developer.
 
-### 4.4. Product Backlog cần chi tiết tới đâu?
+### 4.4. How Detailed Should the Product Backlog Be?
 
-Không cần mô tả thật sâu mọi ý tưởng cho một năm tới. Những PBI gần thời điểm lựa chọn nên được làm rõ và chia nhỏ đủ để lập kế hoạch. Những mục còn xa và nhiều bất định có thể giữ ở mức khái quát.
+There is no need to specify every idea for the next year in deep detail. PBIs close to selection should be clarified and broken down enough for planning. Distant, uncertain items can stay high-level.
 
-**Product Backlog refinement** là hoạt động chia nhỏ và bổ sung thông tin cho PBI, diễn ra liên tục khi cần. Nó **không phải một sự kiện Scrum chính thức có timebox bắt buộc**.
+**Product Backlog refinement** is the ongoing activity of breaking down and adding detail to PBIs as needed. It is **not a formal Scrum event with a mandatory timebox**.
 
-Minh bạch ở đây là nhìn thấy **mức độ hiểu biết thực tế**: việc nào đã rõ, việc nào vẫn là giả thuyết, việc nào cần nghiên cứu thêm. Backlog chứa 500 ticket rất chi tiết nhưng nhanh lỗi thời không nhất thiết minh bạch hơn backlog được sắp thứ tự và quản lý theo thông tin mới.
+Transparency here means seeing the **actual level of understanding**: what is clear, what remains a hypothesis, and what needs further investigation. A backlog with 500 hyper-detailed tickets that quickly go stale is not necessarily more transparent than an ordered backlog updated with fresh information.
 
-### 4.5. Dấu hiệu Product Backlog chưa minh bạch
+### 4.5. Signs of an Untransparent Product Backlog
 
-- Không ai ngoài một cá nhân biết tại sao PBI đứng đầu.
-- Nhiều danh sách công việc song song cùng “giao nhiệm vụ” cho Scrum Team.
-- Product Goal không được dùng khi so sánh các lựa chọn.
-- Ý tưởng mới được thêm thẳng vào Sprint Backlog mà không có trao đổi trách nhiệm.
-- PBI bị đánh dấu “bắt buộc” dù không rõ nghĩa vụ hoặc hậu quả nếu chưa làm.
-- Các giả định đã bị bác bỏ vẫn nằm ở đầu backlog chỉ vì kế hoạch cũ.
+- No one outside one individual knows why a PBI is at the top.
+- Multiple parallel work lists simultaneously "assign tasks" to the Scrum Team.
+- The Product Goal is not used when comparing options.
+- New ideas go straight into the Sprint Backlog without accountable discussion.
+- PBIs are tagged "mandatory" without clear obligations or consequences if undone.
+- Disproven assumptions stay at the top simply because of an old plan.
 
-Để khắc phục, hãy thể hiện mục tiêu, thứ tự, lý do đủ ngắn và nguồn bằng chứng; không cần thêm một hệ thống biểu mẫu nặng nề nếu công cụ hiện tại đã hỗ trợ.
+To fix this, show the goal, order, concise rationale, and sources of evidence; avoid adding a heavy form system if existing tools already support this.
 
-## 5. Sprint Backlog và Sprint Goal: minh bạch kế hoạch đang thực hiện
+## 5. Sprint Backlog and Sprint Goal: Transparency of the Active Plan
 
-### 5.1. Sprint Backlog gồm những gì?
+### 5.1. What Does the Sprint Backlog Contain?
 
-**Sprint Backlog** bao gồm:
+The **Sprint Backlog** consists of:
 
-1. **Sprint Goal — vì sao Sprint có giá trị?**
-2. **Các PBI được chọn cho Sprint — làm những gì?**
-3. **Kế hoạch hành động để tạo Increment — làm thế nào?**
+1. **Sprint Goal — why is this Sprint valuable?**
+2. **Selected PBIs for the Sprint — what work is selected?**
+3. **Actionable plan for delivering the Increment — how will it be done?**
 
-Đây là kế hoạch **do Developers lập ra và dành cho Developers**, đồng thời đủ minh bạch để Scrum Team nhìn thấy công việc được dự định nhằm đạt Sprint Goal. Sprint Backlog được **cập nhật suốt Sprint** khi hiểu biết tăng lên.
+It is a plan **by and for the Developers**, while transparent enough for the Scrum Team to see the work intended to achieve the Sprint Goal. The Sprint Backlog is **updated throughout the Sprint** as understanding grows.
 
-Một ví dụ tối giản:
+A minimal example:
 
 ~~~text
 SPRINT GOAL
-  Người học mới có thể mở bài đầu và biết trạng thái lưu tiến độ
-  trong một luồng đáng tin cậy.
+  New learners can open their first lesson and know progress-saving status
+  within one reliable flow.
 
 SELECTED PRODUCT BACKLOG ITEMS
-  LEARN-21  Mở bài đầu từ màn chào mừng
-  LEARN-24  Lưu tiến độ bài đầu
-  LEARN-29  Hiển thị lỗi khi lưu tiến độ không thành công
+  LEARN-21  Open first lesson from welcome screen
+  LEARN-24  Save first-lesson progress
+  LEARN-29  Display error when saving progress fails
 
-ACTIONABLE PLAN (ví dụ, có thể điều chỉnh)
-  - Làm rõ trường hợp mất kết nối
-  - Tích hợp giao diện với API lưu tiến độ
-  - Tạo kiểm thử hành vi và hồi quy cần thiết
-  - Thử luồng từ đăng ký tới mở lại bài
+ACTIONABLE PLAN (example, adaptable)
+  - Clarify connection-loss scenarios
+  - Integrate UI with progress-saving API
+  - Build required behavioral and regression tests
+  - Test end-to-end flow from signup to reopening lesson
 
 CURRENT RISKS
-  - Môi trường thử trên thiết bị di động chưa ổn định
-  - Quy tắc đồng bộ sau mất kết nối đang cần làm rõ
+  - Mobile test environment is not yet stable
+  - Sync rule after connection drop needs clarification
 ~~~
 
-Ví dụ này minh bạch **mục tiêu, phạm vi và kế hoạch**, không quy định Developers phải dùng đúng mẫu hay đúng số cột.
+This example makes **goal, scope, and plan** transparent without requiring Developers to use this exact template or number of columns.
 
-### 5.2. Sprint Goal không phải “làm hết ticket”
+### 5.2. The Sprint Goal Is Not "Finish All Tickets"
 
-Sprint Goal là **mục tiêu duy nhất** của Sprint, tạo sự gắn kết và tập trung. Sprint có timebox cố định, tối đa một tháng, nhưng không vì vậy mà tất cả PBI đã chọn đều là lời hứa chắc chắn phải hoàn thành bất kể thông tin mới.
+The Sprint Goal is the **single objective** of the Sprint, creating coherence and focus. A Sprint has a fixed timebox of one month or less, yet that does not mean every selected PBI is an unbreakable promise regardless of new information.
 
-Ví dụ:
+For example:
 
-- **Danh sách việc:** “Màn chào mừng, nút mở bài, lưu tiến độ, hiệu ứng trang và bảng thông báo.”
-- **Sprint Goal:** “Người học mới mở được bài đầu và có phản hồi đáng tin khi lưu tiến độ.”
+- **Task list:** "Welcome screen, lesson button, progress saving, page animations, and notification banner."
+- **Sprint Goal:** "New learners can open their first lesson and receive reliable feedback when saving progress."
 
-Nếu kiểm thử phát hiện chức năng lưu báo thành công sai, Developers có thể trao đổi với Product Owner về việc **hoãn hiệu ứng trang** để hoàn tất phần quan trọng đối với Sprint Goal. Thay đổi này có thể hợp lý nếu Sprint Goal được bảo vệ và chất lượng không giảm.
+If testing reveals saving reports false success, Developers can negotiate with the Product Owner to **defer page animations** in order to complete the part critical to the Sprint Goal. That adaptation can be reasonable if the Sprint Goal is protected and quality does not drop.
 
-### 5.3. Ai sở hữu Sprint Backlog?
+### 5.3. Who Owns the Sprint Backlog?
 
-**Developers** chịu trách nhiệm tạo và điều chỉnh Sprint Backlog. Tại Sprint Planning, Scrum Team hình thành Sprint Goal; Developers chọn các PBI có thể thực hiện và lập kế hoạch công việc cần thiết.
+**Developers** are accountable for creating and adapting the Sprint Backlog. During Sprint Planning, the Scrum Team crafts the Sprint Goal; Developers select feasible PBIs and plan the necessary work.
 
-Product Owner giúp làm rõ giá trị và thương lượng phạm vi khi cần. Scrum Master hỗ trợ Scrum được hiểu và Scrum Team hiệu quả hơn. Không nên biến Sprint Backlog thành danh sách nhiệm vụ được cấp trên phân công đơn phương rồi chỉ dùng Daily Scrum để kiểm điểm.
+The Product Owner helps clarify value and negotiate scope when needed. The Scrum Master supports Scrum understanding and team effectiveness. Never turn the Sprint Backlog into a task list unilaterally assigned by management and use the Daily Scrum solely to audit individuals.
 
-### 5.4. Khi nào và vì sao Sprint Backlog thay đổi?
+### 5.4. When and Why Does the Sprint Backlog Change?
 
-Khi triển khai, Developers có thể:
+During implementation, Developers may:
 
-- Phát hiện PBI lớn hơn dự kiến, cần chia nhỏ bước thực hiện.
-- Tìm thấy rủi ro tích hợp hoặc lỗi nghiêm trọng cần xử lý để đạt DoD.
-- Cập nhật kế hoạch kiểm thử hoặc cách phối hợp.
-- Thương lượng phạm vi với Product Owner khi hiểu biết mới thay đổi điều cần làm.
+- Discover a PBI is larger than expected and need to break down steps.
+- Uncover integration risks or critical defects that must be addressed to meet the DoD.
+- Update the test plan or collaboration approach.
+- Negotiate scope with the Product Owner as new learning shifts what needs doing.
 
-Theo Scrum Guide, trong Sprint **không được thực hiện thay đổi gây nguy hại Sprint Goal**, và **chất lượng không được giảm**. Product Backlog có thể được làm rõ và điều chỉnh. Nếu Sprint Goal thực sự trở nên lỗi thời, **Product Owner có quyền hủy Sprint**.
+According to the Scrum Guide, during the Sprint **no changes are made that would endanger the Sprint Goal**, and **quality does not decrease**. The Product Backlog can be refined and adjusted. If the Sprint Goal truly becomes obsolete, the **Product Owner has the authority to cancel the Sprint**.
 
-Vì thế, minh bạch không có nghĩa Sprint Backlog phải giữ nguyên từ ngày đầu; ngược lại, nó phải phản ánh **kế hoạch thật đang được Developers sử dụng**.
+Therefore, transparency does not mean the Sprint Backlog stays identical to day one; rather, it must reflect the **real plan currently used by Developers**.
 
-### 5.5. Một Daily Scrum có mục đích
+### 5.5. A Purposeful Daily Scrum
 
-Daily Scrum là sự kiện 15 phút cho Developers, để kiểm tra tiến độ hướng tới Sprint Goal và điều chỉnh Sprint Backlog. Không có công thức ba câu hỏi bắt buộc.
+The Daily Scrum is a 15-minute event for Developers to inspect progress toward the Sprint Goal and adapt the Sprint Backlog. There is no mandatory three-question script.
 
-Ví dụ:
+Example:
 
-> “Sprint Goal yêu cầu luồng mở và lưu bài đáng tin. Phần mở bài đã đạt kiểm thử chính, nhưng việc lưu tiến độ đang bị chặn bởi lỗi tích hợp. Hôm nay nhóm ưu tiên tái hiện lỗi và hoàn tất kiểm thử thay vì mở thêm PBI phụ.”
+> "The Sprint Goal requires reliable lesson opening and progress saving. Lesson opening passed key tests, yet progress saving is blocked by an integration bug. Today the team will prioritize reproducing the defect and finishing tests instead of starting secondary PBIs."
 
-Đó là inspection dẫn đến adaptation. Một lượt từng cá nhân đọc tình trạng ticket cho quản lý nhưng không thay đổi kế hoạch chưa chắc đạt mục đích này.
+That is inspection leading to adaptation. A round of individuals reading ticket statuses to a manager without changing the plan rarely fulfills this purpose.
 
-### 5.6. Khi Scrum Team dùng Kanban để nhìn Sprint Backlog
+### 5.6. When a Scrum Team Uses Kanban to View the Sprint Backlog
 
-Một số nhóm Scrum trực quan hóa Sprint Backlog bằng bảng và dùng các phép đo Kanban như **Work in Progress (WIP), throughput, cycle time, work item age**. Chúng giúp thấy công việc bị chặn, quá nhiều việc đang mở hay dự báo hoàn thành.
+Some Scrum Teams visualize the Sprint Backlog on a board and use Kanban flow metrics such as **Work in Progress (WIP), throughput, cycle time, and work item age**. These surface blocked items, excessive concurrent work, or completion forecasts.
 
-Tuy nhiên, **Kanban board, WIP limit, burndown chart và story point không phải ba artifact của Scrum**. Nếu nhóm dùng, hãy xem chúng là công cụ hỗ trợ sự minh bạch và ra quyết định, không phải chuẩn thay thế Sprint Goal.
+However, **Kanban boards, WIP limits, burndown charts, and story points are not the three artifacts of Scrum**. If used, treat them as tools supporting transparency and decisions, not substitutes for the Sprint Goal.
 
-## 6. Increment và Definition of Done: minh bạch điều thực sự hoàn thành
+## 6. Increment and Definition of Done: Transparency of What Is Truly Complete
 
-### 6.1. Increment là gì?
+### 6.1. What Is an Increment?
 
-**Increment** là bước tiến cụ thể hướng tới Product Goal. Mỗi Increment cần:
+An **Increment** is a concrete stepping stone toward the Product Goal. Each Increment must:
 
-- **Bổ sung vào những Increment trước**, không tách rời thành các mảnh không hoạt động cùng nhau.
-- **Được kiểm chứng có thể hoạt động cùng những phần trước**.
-- **Đáp ứng Definition of Done** để được coi là hoàn thành.
-- **Có thể sử dụng được** theo mục đích của sản phẩm, dù nhóm có thể chọn thời điểm phát hành phù hợp.
+- **Be additive to prior Increments**, rather than isolated pieces that fail to work together.
+- **Be verified to work with prior parts**.
+- **Meet the Definition of Done** to be considered complete.
+- **Be usable** for the product's purpose, even if the team chooses appropriate release timing.
 
-Một Sprint có thể tạo **nhiều Increment**; chúng có thể được giao cho stakeholder trước Sprint Review. Sprint Review **không phải cổng phê duyệt bắt buộc để được phát hành**.
+One Sprint can create **multiple Increments**; they can be delivered to stakeholders before the Sprint Review. The Sprint Review **is not a mandatory approval gate for releasing**.
 
-**Một đoạn code chỉ chạy trên máy cá nhân chưa chắc là Increment.** Một màn hình đã thiết kế xong nhưng chưa tích hợp hành vi cốt lõi cũng chưa đủ để tự gọi là Increment nếu không đáp ứng DoD của sản phẩm.
+**Code running only on a local machine is not automatically an Increment.** A designed screen without core integrated behavior also fails to qualify as an Increment if it does not meet the product's DoD.
 
-### 6.2. Definition of Done là gì?
+### 6.2. What Is the Definition of Done?
 
-**Definition of Done (DoD)** là mô tả chính thức về trạng thái của Increment khi nó đáp ứng các tiêu chuẩn chất lượng bắt buộc của sản phẩm.
+The **Definition of Done (DoD)** is a formal description of the state of the Increment when it meets the quality measures required for the product.
 
-Khi một PBI đáp ứng Definition of Done, một Increment được tạo ra. Nếu PBI **chưa đáp ứng DoD**, công việc đó **không phải Increment**, không được phát hành hay trình bày tại Sprint Review như đã hoàn thành; PBI được đưa lại Product Backlog để cân nhắc công việc tiếp theo.
+The moment a PBI meets the Definition of Done, an Increment is born. If a PBI **does not meet the DoD**, that work **is not an Increment**, cannot be released or presented at Sprint Review as completed; it returns to the Product Backlog for future consideration.
 
-DoD tạo **một cách hiểu chung về “hoàn thành”**, tránh việc Developer, Tester, Product Owner và stakeholder đánh giá trạng thái theo những tiêu chuẩn khác nhau.
+The DoD establishes a **shared understanding of "complete,"** preventing Developers, Testers, Product Owners, and stakeholders from judging status by conflicting standards.
 
-Ví dụ DoD ở một sản phẩm học trực tuyến có thể bao gồm:
+An example DoD for an online learning product might include:
 
-- Hành vi quan trọng được kiểm thử với trường hợp thành công và lỗi phù hợp.
-- Thay đổi được tích hợp, không phá vỡ luồng đang hoạt động.
-- Kiểm soát truy cập và bảo vệ dữ liệu theo tiêu chuẩn sản phẩm.
-- Luồng sử dụng đáp ứng mức tiếp cận và hiệu năng đã thống nhất.
-- Có thông tin cần thiết để vận hành, theo dõi lỗi và hỗ trợ.
+- Critical behavior tested with suitable success and failure scenarios.
+- Changes integrated without breaking working flows.
+- Access control and data protection aligned with product standards.
+- User flows meeting agreed accessibility and performance levels.
+- Necessary operational, error-tracking, and support information in place.
 
-Đây là **ví dụ tùy bối cảnh**, không phải danh sách DoD bắt buộc chung cho mọi sản phẩm. Nếu tổ chức có tiêu chuẩn DoD áp dụng, Scrum Team phải tuân thủ ít nhất tiêu chuẩn đó; nếu chưa có, Scrum Team xây DoD phù hợp. Khi nhiều Scrum Team cùng làm một sản phẩm, họ cần xác lập và tuân thủ **cùng một Definition of Done**.
+This is a **context-dependent example**, not a universal mandatory DoD list for all products. If the organization has a DoD standard, the Scrum Team must follow it as a minimum; if not, the Scrum Team creates a fitting DoD. When multiple Scrum Teams work on one product, they must mutually define and comply with **the same Definition of Done**.
 
-### 6.3. Acceptance criteria khác Definition of Done
+### 6.3. Acceptance Criteria Differ from Definition of Done
 
-Hai khái niệm có vai trò khác nhau:
+The two concepts serve distinct roles:
 
-| Tiêu chí | Acceptance criteria | Definition of Done |
+| Criterion | Acceptance Criteria | Definition of Done |
 |---|---|---|
-| **Phạm vi** | Điều kiện hành vi/nghiệp vụ của **một PBI cụ thể** | Chuẩn chất lượng chung để Increment của sản phẩm được coi là hoàn thành |
-| **Ví dụ** | “Khi mất mạng trước lúc lưu thành công, hệ thống không thông báo đã lưu.” | “Kiểm thử tích hợp và hồi quy liên quan phải đạt; không có rủi ro bảo mật chưa xử lý vượt ngưỡng cho phép.” |
-| **Mục đích** | Làm rõ kỳ vọng và giúp kiểm chứng PBI | Bảo đảm mọi người dùng chung tiêu chuẩn minh bạch về chất lượng |
-| **Vị thế trong Scrum** | Thực hành làm rõ thường hữu ích, không được Scrum Guide quy định là artifact | Commitment chính thức của Increment |
+| **Scope** | Behavioral/business conditions of **one specific PBI** | Shared quality bar for a product Increment to be considered complete |
+| **Example** | "When network drops before save succeeds, the system does not report saved." | "Relevant integration and regression tests pass; no unresolved security risks exceed allowed thresholds." |
+| **Purpose** | Clarify expectations and help verify the PBI | Ensure everyone applies the same transparent quality standard |
+| **Status in Scrum** | Helpful clarification practice, not defined as an artifact in the Scrum Guide | Formal commitment of the Increment |
 
-Acceptance criteria có thể được ghi bằng ví dụ Gherkin, bảng điều kiện hoặc mô tả rõ bằng ngôn ngữ tự nhiên. Chỉ khi **hành vi mong muốn và DoD đều được đáp ứng** thì mới nên báo hạng mục Done.
+Acceptance criteria can be captured with Gherkin examples, rule tables, or clear natural language. Only when **both desired behavior and the DoD are met** should an item be marked Done.
 
-### 6.4. Ví dụ acceptance criteria cho một PBI
+### 6.4. Example Acceptance Criteria for a PBI
 
 **User story:**
 
-> Là người học mới, tôi muốn lưu tiến độ bài đầu để có thể tiếp tục học mà không phải làm lại phần đã hoàn thành.
+> As a new learner, I want to save progress on the first lesson so that I can continue learning without redoing completed work.
 
-**Các kịch bản minh họa:**
+**Illustrative scenarios:**
 
 ~~~gherkin
-Tính năng: Lưu tiến độ của bài học đầu tiên
+Feature: Save progress on the first lesson
 
-Kịch bản: Lưu tiến độ thành công
-  Cho trước người học đã đăng nhập và đang học một bài hợp lệ
-  Khi hệ thống xác nhận đã lưu tiến độ
-  Thì người học thấy trạng thái lưu thành công phù hợp
-  Và tiến độ được đọc lại đúng theo quy tắc sản phẩm
+  Scenario: Save progress successfully
+    Given the learner is logged in and taking a valid lesson
+    When the system confirms progress has been saved
+    Then the learner sees an accurate save confirmation
+    And progress reads back correctly per product rules
 
-Kịch bản: Dịch vụ lưu gặp lỗi
-  Cho trước người học đang có tiến độ chưa được xác nhận lưu
-  Khi dịch vụ lưu trả lỗi
-  Thì hệ thống không thông báo sai rằng tiến độ đã lưu
-  Và người học nhận hướng xử lý phù hợp
+  Scenario: Save service encounters an error
+    Given the learner has unsaved progress
+    When the save service returns an error
+    Then the system does not falsely report progress as saved
+    And the learner receives appropriate handling guidance
 
-Kịch bản: Mở lại bài trên thiết bị được hỗ trợ
-  Cho trước tiến độ của người học đã được xác nhận lưu
-  Khi người học mở lại bài bằng thiết bị được hỗ trợ khác
-  Thì hệ thống hiển thị tiến độ đã lưu theo quy tắc đồng bộ
-  Và không tùy tiện ghi đè dữ liệu mới bằng dữ liệu cũ
+  Scenario: Reopen lesson on another supported device
+    Given the learner's progress has been confirmed saved
+    When the learner reopens the lesson on another supported device
+    Then the system displays saved progress per sync rules
+    And does not arbitrarily overwrite newer data with older data
 ~~~
 
-Các kịch bản giúp kiểm chứng **hành vi của PBI**. Việc tích hợp, kiểm thử hồi quy, bảo mật và chất lượng cần có vẫn được đánh giá theo **DoD**, không bị thay thế bằng ba kịch bản trên.
+These scenarios verify **PBI behavior**. Integration, regression testing, security, and required quality are still judged against the **DoD**, not replaced by these three scenarios.
 
-### 6.5. “Đạt DoD” chưa phải “Product Goal đã đạt”
+### 6.5. "Meeting DoD" Is Not "Product Goal Achieved"
 
-Increment đạt DoD cho biết **phần mềm đã thực sự hoàn thành theo chuẩn chất lượng**. Nhưng Product Goal là một trạng thái kết quả sản phẩm rộng hơn, có thể cần dữ liệu sử dụng thực tế.
+An Increment meeting the DoD indicates **the software is genuinely complete per quality standards**. Yet the Product Goal is a broader product-outcome state that may require real usage data.
 
-Ví dụ:
+For example:
 
-- **Đã đạt DoD:** luồng lưu tiến độ hoạt động đúng trong các điều kiện cần hỗ trợ.
-- **Cần quan sát thêm:** sau khi có lưu tiến độ, người học có hoàn thành bài đầu nhiều hơn không?
+- **Met DoD:** progress-saving flow works accurately under supported conditions.
+- **Needs further observation:** after saving progress exists, do learners complete the first lesson more often?
 
-Đánh đồng hai điều sẽ khiến nhóm chỉ tối ưu số PBI hoàn tất, bỏ qua khả năng giải pháp không xử lý đúng vấn đề người dùng.
+Equating the two makes teams optimize only for PBI completion counts while missing whether the solution solves the user's real problem.
 
-## 7. Ba tạo tác minh bạch ba góc nhìn của cùng một sản phẩm
+## 7. Three Artifacts Illuminate Three Perspectives of One Product
 
-Hãy đọc bảng sau theo **từng lớp thông tin**:
+Read the following table by **layers of information**:
 
-| Góc nhìn | Product Backlog + Product Goal | Sprint Backlog + Sprint Goal | Increment + DoD |
+| Perspective | Product Backlog + Product Goal | Sprint Backlog + Sprint Goal | Increment + DoD |
 |---|---|---|---|
-| **Thời gian** | Dài hơn, tiến hóa khi có hiểu biết mới | Trong Sprint hiện tại, cập nhật liên tục | Mỗi bước sản phẩm hoàn thành |
-| **Đơn vị trọng tâm** | Cơ hội, hạng mục cần thiết để cải thiện sản phẩm | Mục tiêu Sprint, PBI được chọn và cách thực hiện | Phần sản phẩm tích hợp hoạt động được |
-| **Câu hỏi “Vì sao?”** | Vì sao sản phẩm theo đuổi mục tiêu này? | Vì sao Sprint này có giá trị? | Vì sao phần đã giao đủ tin cậy để dùng? |
-| **Cần minh bạch** | Thứ tự, giá trị, mức hiểu biết, rủi ro | Kế hoạch thật, blocker, nguy cơ đối với Sprint Goal | Hành vi, kiểm thử, tích hợp, chuẩn chất lượng |
-| **Kiểm tra qua** | Dữ liệu sản phẩm, nhu cầu stakeholder, Sprint Review | Daily Scrum và quá trình làm việc hằng ngày | Kiểm thử, tích hợp, phản hồi Increment |
-| **Có thể thích ứng** | Sắp thứ tự, chia nhỏ, sửa hoặc bỏ PBI; xem lại Product Goal | Kế hoạch và phạm vi chi tiết theo thông tin mới | Giải pháp, kiểm thử, cách tích hợp và tiêu chuẩn phù hợp theo trách nhiệm |
+| **Time horizon** | Longer term, evolves with new learning | Current Sprint, updated continuously | Each completed product step |
+| **Core unit** | Opportunities, items needed to improve the product | Sprint Goal, selected PBIs, and how to execute | Integrated, working product part |
+| **"Why?" question** | Why does the product pursue this goal? | Why is this Sprint valuable? | Why is the delivered part trustworthy enough to use? |
+| **Needs transparency on** | Order, value, level of clarity, risks | Real plan, blockers, threats to Sprint Goal | Behavior, tests, integration, quality bar |
+| **Inspected via** | Product data, stakeholder needs, Sprint Review | Daily Scrum and daily work | Testing, integration, Increment feedback |
+| **Can adapt** | Reorder, split, edit, or drop PBIs; revisit Product Goal | Plan and detailed scope per new information | Solution, tests, integration approach, and standards per accountability |
 
-Ba tạo tác **không cạnh tranh vai trò**:
+The three artifacts **do not compete**:
 
-- Product Backlog nói rõ **những cơ hội và công việc nên xem xét**.
-- Sprint Backlog nói rõ **nhóm đang thực hiện phần nào và bằng cách gì**.
-- Increment nói rõ **điều đã được tạo ra thật sự với chất lượng đủ để dùng**.
+- Product Backlog clarifies **which opportunities and work deserve consideration**.
+- Sprint Backlog clarifies **which parts the team is executing and how**.
+- Increment clarifies **what has actually been built at usable quality**.
 
-Không nên suy luận rằng Product Backlog phải đóng băng sau Sprint Planning. Cũng không nên suy luận rằng Increment chỉ xuất hiện vào cuối Sprint. Minh bạch là phản ánh **thực tế liên tục**, không phải chụp một bức ảnh kế hoạch rồi buộc mọi người làm theo bất kể thay đổi.
+Never infer that the Product Backlog freezes after Sprint Planning, nor that an Increment only appears at Sprint end. Transparency means reflecting **continuous reality**, not taking a snapshot plan and forcing everyone to obey it despite change.
 
-## 8. Dòng truy vết qua một Sprint hoàn chỉnh
+## 8. Traceability Flow Across a Complete Sprint
 
-Một ví dụ từ mục tiêu tới kết quả:
+An example from goal to outcome:
 
 ~~~text
 PRODUCT GOAL
-  Người học mới bắt đầu và hoàn thành bài học đầu tiên thuận lợi
+  New learners start and complete their first lesson smoothly
       |
 PRODUCT BACKLOG
-  PBI-11: Khắc phục lỗi không lưu tiến độ trên di động
-  PBI-12: Mở bài đầu trực tiếp từ màn chào mừng
-  PBI-13: Cải thiện thông báo lỗi
+  PBI-11: Fix mobile progress-saving failure
+  PBI-12: Open first lesson directly from welcome screen
+  PBI-13: Improve error messages
       |
 SPRINT PLANNING
-  Sprint Goal: Người học mới mở bài và lưu tiến độ đáng tin cậy
+  Sprint Goal: New learners open lesson and save progress reliably
       |
 SPRINT BACKLOG
-  PBI được chọn + kế hoạch xây dựng, tích hợp và kiểm thử
+  Selected PBIs + plan to build, integrate, and test
       |
 DEVELOPMENT + INSPECTION
-  Một số việc đạt DoD; một việc còn lỗi tích hợp nên chưa Done
+  Some items meet DoD; one still has integration bug so not Done
       |
 INCREMENT
-  Luồng mở bài và lưu tiến độ đã tích hợp, đạt DoD
+  Integrated lesson-launch and progress-saving flow meeting DoD
       |
-SPRINT REVIEW / PHẢN HỒI SỬ DỤNG
-  Người học mở bài dễ hơn, nhưng nhiều người vẫn dừng giữa bài
+SPRINT REVIEW / USAGE FEEDBACK
+  Learners open lessons more easily, yet many still stop mid-lesson
       |
-PRODUCT BACKLOG THÍCH ỨNG
-  Xem lại ưu tiên hỗ trợ học giữa chừng, không chỉ thêm nút mở bài
+ADAPTED PRODUCT BACKLOG
+  Revisit priority on mid-lesson learning support, not just launch buttons
 ~~~
 
-Không nhất thiết mỗi dòng là một công cụ hoặc biểu mẫu riêng. Một issue tracker, kho mã, công cụ kiểm thử và nguồn dữ liệu sản phẩm có thể **liên kết đủ để tìm lại quyết định**, nhưng không phải sao chép toàn bộ nội dung vào ba nơi.
+Each line does not require a separate tool or form. An issue tracker, code repository, test tool, and product analytics source can **link sufficiently to trace decisions** without duplicating all content in three places.
 
-### 8.1. Cần giữ những liên kết nào?
+### 8.1. Which Links Are Worth Keeping?
 
-| Liên kết | Câu hỏi nó giúp trả lời |
+| Link | Question It Helps Answer |
 |---|---|
-| PBI → Product Goal/vấn đề người dùng | “Tại sao chúng ta ưu tiên công việc này?” |
-| PBI được chọn → Sprint Goal | “Tại sao việc này liên quan kết quả Sprint?” |
-| PBI → acceptance criteria | “Hành vi đúng được mô tả và kiểm chứng ra sao?” |
-| PBI/PR/build/test → Increment | “Thay đổi nào đã tích hợp và đáp ứng DoD?” |
-| Increment → kết quả quan sát | “Sau khi có phần mềm, người dùng có hành động khác đi không?” |
-| Phản hồi mới → Product Backlog | “Thông tin mới dẫn tới quyết định ưu tiên nào?” |
+| PBI → Product Goal / user problem | "Why did we prioritize this work?" |
+| Selected PBI → Sprint Goal | "Why does this item matter to the Sprint outcome?" |
+| PBI → acceptance criteria | "How is correct behavior described and verified?" |
+| PBI/PR/build/test → Increment | "Which changes integrated and satisfied the DoD?" |
+| Increment → observed results | "Once software existed, did users act differently?" |
+| New feedback → Product Backlog | "Which priority decision came from this new insight?" |
 
-Độ chi tiết của dấu vết nên **tương xứng rủi ro**. Thay đổi bảo mật hoặc quy tắc tài chính quan trọng có thể cần bằng chứng nhiều hơn sửa thông báo giao diện đơn giản. Mục đích là giúp ra quyết định và kiểm tra, không phải tạo kho tài liệu khó bảo trì.
+Traceability detail should be **proportional to risk**. Critical security or financial-rule changes may demand stronger evidence than a simple UI copy tweak. The purpose is supporting decisions and inspection, not building an unmaintainable paperwork warehouse.
 
-## 9. Khi một PBI được chọn nhưng chưa đạt DoD
+## 9. When a Selected PBI Fails to Meet the DoD
 
-Đây là tình huống kiểm tra mức minh bạch thực sự của Scrum Team.
+This scenario tests the true transparency of a Scrum Team.
 
-Giả sử Sprint Backlog có PBI “Lưu tiến độ bài đầu”. Developer hoàn tất code và đánh dấu Done. Tester phát hiện trên mạng chập chờn, giao diện báo “Đã lưu” trong khi backend chưa xác nhận.
+Suppose the Sprint Backlog includes the PBI "Save first-lesson progress." A Developer finishes coding and marks it Done. A Tester discovers that on flaky networks, the UI displays "Saved" while the backend has not confirmed.
 
-### 9.1. Cách trình bày thiếu minh bạch
+### 9.1. Untransparent Framing
 
-> “PBI đã hoàn thành 100%, chỉ còn một lỗi nhỏ; cho vào Increment rồi sửa sau.”
+> "The PBI is 100% done, just one small bug left; put it in the Increment and fix it later."
 
-Cách này làm mờ nghĩa “Done”, gây rủi ro mất dữ liệu và khiến Sprint Review hiểu nhầm về phần sản phẩm đã dùng được.
+This blurs the meaning of "Done," risks data loss, and misleads the Sprint Review about usable product state.
 
-### 9.2. Cách xử lý theo ba tạo tác
+### 9.2. Handling Across the Three Artifacts
 
-**Ở Product Backlog:** PBI vẫn là công việc cần được hoàn tất; nếu không đạt DoD trong Sprint, đưa lại Product Backlog để xem xét trong tương lai và sắp thứ tự theo giá trị/rủi ro thực.
+**In the Product Backlog:** the PBI remains work needing completion; if it fails to meet the DoD in the Sprint, return it to the Product Backlog for future consideration and order it by real value/risk.
 
-**Ở Sprint Backlog:** Developers minh bạch lỗi, cập nhật kế hoạch xử lý và kiểm tra tác động tới Sprint Goal. Nhóm có thể thương lượng phạm vi với Product Owner, ví dụ hoãn hiệu ứng màn hình phụ để tập trung hoàn tất hành vi lưu.
+**In the Sprint Backlog:** Developers surface the bug transparently, update the remediation plan, and assess impact on the Sprint Goal. The team can negotiate scope with the Product Owner—for example, deferring secondary screen animations to finish reliable saving.
 
-**Ở Increment:** chỉ bao gồm phần thực sự đạt DoD và được tích hợp. Không gộp PBI chưa đạt DoD vào Increment hoặc trình bày nó như đã Done.
+**In the Increment:** include only parts genuinely meeting the DoD and integrated. Do not bundle an undone PBI into the Increment or present it as Done.
 
-### 9.3. Khi nào cần hỏi Product Owner?
+### 9.3. When to Consult the Product Owner?
 
-Developers có trách nhiệm về kế hoạch và chất lượng, nhưng khi việc xử lý lỗi làm thay đổi phạm vi sản phẩm, thứ tự ưu tiên hoặc khả năng đạt Sprint Goal, nên trao đổi với Product Owner. Nếu có ràng buộc an toàn, hợp đồng hoặc vận hành, cần tham vấn người có thẩm quyền tương ứng.
+Developers own the plan and quality, yet when fixing defects alters product scope, priority order, or Sprint Goal feasibility, they should consult the Product Owner. If safety, contractual, or operational constraints apply, consult the relevant authority.
 
-**Không được hạ DoD để giữ số ticket Done đẹp.** Trường hợp cần điều chỉnh tiêu chuẩn chất lượng phải được đánh giá minh bạch, tuân thủ chuẩn tổ chức và không hợp thức hóa phần còn thiếu chỉ vì gần hết Sprint.
+**Never lower the DoD to keep Done ticket counts looking good.** Any adjustment to quality standards must be evaluated transparently, comply with organizational standards, and never retroactively bless incomplete work just because the Sprint is ending.
 
-## 10. Tình huống xuyên suốt: nền tảng học và ba lớp minh bạch
+## 10. End-to-End Scenario: Learning Platform and Three Layers of Transparency
 
-### 10.1. Product Goal và bằng chứng ban đầu
+### 10.1. Product Goal and Initial Evidence
 
-Một Scrum Team quản lý nền tảng học trực tuyến có Product Goal:
+A Scrum Team managing an online learning platform has the Product Goal:
 
-> “Người học mới có thể đăng ký, bắt đầu và hoàn thành bài đầu tiên thuận lợi, với tiến độ được lưu tin cậy.”
+> "New learners can register, start, and complete their first lesson smoothly, with progress saved reliably."
 
-Quan sát **giả định minh họa** cho thấy có người hoàn thành đăng ký nhưng không bắt đầu học; hỗ trợ khách hàng cũng nhận phản ánh về lỗi lưu tiến độ trên điện thoại.
+**Hypothetical illustrative observations** show some users finish signup yet never start learning; customer support also receives reports of progress-saving failures on mobile.
 
-Product Owner cùng Developers và người liên quan làm rõ vấn đề, sau đó sắp thứ tự Product Backlog:
+The Product Owner collaborates with Developers and stakeholders to clarify the issue, then orders the Product Backlog:
 
-| Thứ tự minh họa | PBI | Vì sao liên quan Product Goal? | Điều còn chưa rõ |
+| Illustrative Order | PBI | Why Related to Product Goal? | What Remains Unknown |
 |---|---|---|---|
-| 1 | Sửa lỗi lưu tiến độ không nhất quán | Tránh mất công sức và bỏ dở khi học | Lỗi phụ thuộc thiết bị hay mạng? |
-| 2 | Nút mở bài đầu từ màn chào mừng | Giảm khó khăn ở bước bắt đầu | Có thực sự làm tăng tỷ lệ hoàn thành không? |
-| 3 | Cải thiện thông báo khi lưu lỗi | Người học hiểu trạng thái và xử lý | Thông điệp nào dễ hiểu trên thiết bị di động? |
-| 4 | Tùy chọn giao diện nền tối toàn bộ | Có thể có giá trị về trải nghiệm | Liên hệ với vấn đề trọng tâm chưa được chứng minh |
+| 1 | Fix inconsistent progress saving | Prevent lost effort and mid-lesson abandonment | Is bug device- or network-dependent? |
+| 2 | Launch first lesson button on welcome screen | Reduce friction at the starting step | Will it actually raise completion rates? |
+| 3 | Improve save-failure notifications | Learners understand status and how to recover | What wording is clearest on mobile? |
+| 4 | Full dark-mode theme option | Potential UX value | Connection to core problem unproven |
 
-Backlog không che điều chưa biết. Việc chia nhỏ các PBI ưu tiên cao được thực hiện khi cần để có thể chọn lát cắt đáng tin.
+The backlog does not hide unknowns. High-priority PBIs are split as needed to pick reliable slices.
 
-### 10.2. Sprint Planning: mục tiêu và phạm vi lựa chọn
+### 10.2. Sprint Planning: Goal and Selected Scope
 
-Scrum Team hình thành Sprint Goal:
+The Scrum Team forms a Sprint Goal:
 
-> “Người học mới có thể mở bài đầu và biết chính xác khi nào tiến độ đã được lưu.”
+> "New learners can open their first lesson and know accurately when progress has been saved."
 
-Developers chọn các PBI và lập kế hoạch tích hợp theo luồng đầu–cuối. Phần giao diện nền tối được giữ trong Product Backlog, không trở thành “việc bắt buộc” chỉ vì đã xuất hiện trong một kế hoạch trước.
+Developers select PBIs and plan end-to-end integration. Dark mode stays in the Product Backlog rather than becoming "mandatory work" merely because it appeared in an earlier plan.
 
-### 10.3. Trong Sprint: thông tin thực tế thay đổi
+### 10.3. Mid-Sprint: Reality Shifts
 
-Trong khi kiểm thử, nhóm phát hiện:
+During testing, the team discovers:
 
-- Đường dẫn mở bài hoạt động trên desktop nhưng có lỗi phiên đăng nhập trên mobile.
-- Luồng lưu tiến độ có rủi ro báo thành công khi dịch vụ gửi lỗi.
-- Một số PBI đang chờ môi trường thử, tạo WIP cao.
+- The lesson launch link works on desktop yet hits a session bug on mobile.
+- Progress saving risks reporting success when the service returns an error.
+- Several PBIs are waiting for a test environment, raising WIP.
 
-Developers dùng Daily Scrum để kiểm tra tiến độ tới Sprint Goal. Nhóm minh bạch blocker và điều chỉnh kế hoạch: giảm nhận việc mới, ưu tiên kiểm thử tích hợp và làm rõ quy tắc hiển thị lỗi.
+Developers use the Daily Scrum to inspect progress toward the Sprint Goal. They surface blockers and adapt the plan: take on less new work, prioritize integration testing, and clarify error-display rules.
 
-Đây là **Sprint Backlog thích ứng**, không phải dấu hiệu Sprint Backlog “bị làm sai” vì không giữ nguyên ảnh chụp ban đầu.
+This is an **adaptive Sprint Backlog**, not a sign the Sprint Backlog is "broken" for differing from day one's snapshot.
 
-### 10.4. Increment được kiểm chứng bằng DoD
+### 10.4. Increment Verified by DoD
 
-Cuối Sprint, giả sử:
+At Sprint end, suppose:
 
-| Phần công việc | Trạng thái thực | Có thuộc Increment? |
+| Work Piece | True State | Part of Increment? |
 |---|---|---|
-| Mở bài đầu từ màn chào mừng | Đã tích hợp, đạt các kiểm thử và DoD liên quan | **Có** |
-| Lưu tiến độ trong luồng chính và khi mất kết nối | Đã xử lý trường hợp biên, kiểm thử và đạt DoD | **Có** |
-| Hiệu ứng hình ảnh nâng cao | Mới có bản thiết kế, chưa tích hợp | **Không** |
-| Báo cáo phân tích học tập | Chưa được chọn hoặc chưa hoàn thành | **Không** |
+| Open first lesson from welcome screen | Integrated, passes relevant tests and DoD | **Yes** |
+| Save progress on main flow and offline loss | Edge cases handled, tested, meets DoD | **Yes** |
+| Advanced visual animations | Design only, not integrated | **No** |
+| Learning analytics report | Not selected or incomplete | **No** |
 
-Trong Sprint Review, nhóm minh họa **Increment thực sự** và trao đổi giới hạn phạm vi. Việc một ý tưởng khác chưa triển khai không làm mất giá trị Increment, miễn phần được coi là Done đáp ứng DoD và tích hợp hoạt động.
+At the Sprint Review, the team demonstrates the **actual Increment** and discusses scope limits. Leaving another idea unbuilt does not diminish the Increment's value, provided Done items meet the DoD and operate integrated.
 
-### 10.5. Sprint Review: kiểm tra tác động, không chỉ trình diễn output
+### 10.5. Sprint Review: Inspecting Impact, Not Just Demoing Output
 
-Stakeholder và Scrum Team kiểm tra luồng học hoạt động, phản hồi từ người dùng thử, các tình huống lỗi đã xử lý. Giả sử chỉ số **hoàn toàn minh họa**:
+Stakeholders and the Scrum Team inspect the working learning flow, pilot user feedback, and handled error scenarios. Assume **purely illustrative metrics**:
 
-| Tín hiệu | Trước thay đổi | Sau thay đổi | Diễn giải thận trọng |
+| Signal | Before Change | After Change | Cautious Interpretation |
 |---|---:|---:|---|
-| Người mới mở bài trong phiên đầu | 50% | 63% | Tín hiệu tốt về việc bắt đầu, cần kiểm tra phân khúc |
-| Người mới hoàn thành bài đầu trong 7 ngày | 24% | 25% | Mức thay đổi nhỏ, chưa đủ để khẳng định Product Goal đạt |
-| Lỗi lưu tiến độ nghiêm trọng được báo | 7 | 2 | Cần so phạm vi, lượng người dùng và thời gian quan sát |
+| New users opening lesson in first session | 50% | 63% | Positive signal on starting; check segments |
+| New users finishing first lesson within 7 days | 24% | 25% | Small shift; insufficient to claim Product Goal achieved |
+| Reported critical progress-save bugs | 7 | 2 | Compare scope, user volume, and observation window |
 
-Các số trên không chứng minh quan hệ nhân quả. Nhóm có thể cần nghiên cứu vì sao người học mở bài nhiều hơn nhưng vẫn chưa hoàn thành, đồng thời tiếp tục theo dõi độ ổn định lưu tiến độ.
+These numbers do not prove causality. The team may need to research why learners open lessons more often yet still fail to finish, while continuing to watch save stability.
 
-### 10.6. Product Backlog đổi theo điều vừa học
+### 10.6. Product Backlog Changes From What Was Learned
 
-Product Owner có thể ưu tiên nghiên cứu nội dung bài đầu quá khó hoặc cải thiện hướng dẫn học giữa bài, thay vì tự động tăng đầu tư vào màn chào mừng. Scrum Team đã khép vòng:
+The Product Owner can prioritize investigating whether the first lesson's content is too hard or improving mid-lesson guidance, rather than automatically pouring more effort into the welcome screen. The Scrum Team has closed the loop:
 
-**Product Goal → Product Backlog → Sprint Goal/Sprint Backlog → Increment đạt DoD → bằng chứng sử dụng → Product Backlog được thích ứng.**
+**Product Goal → Product Backlog → Sprint Goal/Sprint Backlog → Increment meeting DoD → usage evidence → adapted Product Backlog.**
 
-Mỗi tạo tác làm minh bạch một lớp của quyết định, và kết quả của Increment tạo dữ liệu mới cho lớp tiếp theo.
+Each artifact makes one decision layer transparent, and the Increment's results supply fresh data for the next layer.
 
-## 11. Những tình huống đặc biệt cần hiểu đúng
+## 11. Special Situations to Understand Properly
 
-### 11.1. Nhiều Increment trong cùng một Sprint
+### 11.1. Multiple Increments Within One Sprint
 
-Scrum không yêu cầu đợi đến ngày cuối Sprint để tạo Increment. Mỗi khi PBI đáp ứng DoD và phần mới được tích hợp với các Increment trước, Increment có thể xuất hiện. Có thể có nhiều Increment trong một Sprint và có thể phát hành trước Sprint Review theo điều kiện sản phẩm.
+Scrum does not require waiting until the final day of the Sprint to produce an Increment. Whenever a PBI meets the DoD and integrates with prior Increments, an Increment can emerge. Multiple Increments can occur within a Sprint and can be released prior to Sprint Review depending on product conditions.
 
-Việc phát hành hay mở cho người dùng sử dụng cần tuân thủ quy trình an toàn, vận hành và ràng buộc áp dụng. **“Đạt DoD” và “đã phát hành tới tất cả người dùng” không phải một khái niệm.**
+Releasing or opening features to users must comply with safety, operational procedures, and applicable constraints. **"Meets DoD" and "released to all users" are not the same concept.**
 
-### 11.2. Nhiều Scrum Team cùng làm một sản phẩm
+### 11.2. Multiple Scrum Teams on One Product
 
-Khi nhiều Scrum Team làm chung một sản phẩm, họ cần dùng **cùng một Product Goal, Product Backlog và Product Owner**. Increment phải hoạt động tích hợp; các Scrum Team cần **cùng một Definition of Done** để không có hai cách hiểu trái ngược về chất lượng sản phẩm.
+When multiple Scrum Teams work on one product, they must share **one Product Goal, one Product Backlog, and one Product Owner**. Increments must work integrated together; Scrum Teams must share **one Definition of Done** so conflicting interpretations of product quality do not arise.
 
-Mỗi Scrum Team vẫn tự quản lý công việc của mình và sử dụng Sprint Backlog phù hợp. Nếu mỗi nhóm có một chuẩn Done khác nhau, tình trạng “nhóm A đã xong nhưng sản phẩm chưa dùng được” có thể lặp lại.
+Each Scrum Team still self-manages its own work using its own Sprint Backlog. If each team uses a different Done bar, "Team A finished, yet the product isn't usable" keeps recurring.
 
-### 11.3. Công việc đang làm chỉ tạo kiến thức, chưa tạo tính năng
+### 11.3. Work Producing Knowledge Rather Than Features
 
-Phỏng vấn người dùng, spike kỹ thuật hay khảo sát rủi ro có thể rất hữu ích để điều chỉnh Product Backlog. Nhưng **kết quả nghiên cứu không tự động là Increment phần mềm có thể sử dụng**.
+User interviews, technical spikes, or risk surveys can be very useful for adapting the Product Backlog. Yet **research findings are not automatically a usable software Increment**.
 
-Nên báo đúng loại kết quả:
+Report the right type of result:
 
-- **Điều đã học:** phát hiện nguyên nhân người học bỏ dở hoặc điều kiện API không được hỗ trợ.
-- **Điều đã hoàn thành theo DoD:** phần sản phẩm hoạt động, được tích hợp và đạt chuẩn chất lượng.
+- **What was learned:** uncovered why learners drop off or discovered unsupported API behavior.
+- **What is complete per DoD:** working, integrated product part meeting quality standards.
 
-Scrum Team có thể làm cả hai, miễn không đánh đồng kiến thức thu được với Increment đã tạo.
+A Scrum Team can do both, provided it does not equate acquired knowledge with a built Increment.
 
-### 11.4. Một PBI phải chia qua nhiều Sprint
+### 11.4. Splitting a PBI Across Multiple Sprints
 
-Chia một hạng mục lớn thành những lát cắt nhỏ **có giá trị và có thể hoàn tất** thường giúp nhận phản hồi sớm. Không nên dùng việc một epic có “70% hoàn thành” để khẳng định 70% giá trị đã được giao nếu chưa có Increment đạt DoD.
+Breaking a large item into small, **valuable, completable slices** usually yields earlier feedback. Do not use "70% complete" on an epic to claim 70% of value was delivered when no Increment meets the DoD.
 
-Nếu PBI không đạt DoD trong Sprint, việc chưa Done quay lại Product Backlog để xem xét tiếp. Developers không cần gắn điểm thành tích giả cho phần chưa hoàn thành để giữ số liệu tiến độ.
+If a PBI does not reach the DoD within a Sprint, unfinished work returns to the Product Backlog for reconsideration. Developers do not need artificial partial-credit points for undone work to pad progress metrics.
 
-### 11.5. Product Goal được hoàn thành hoặc thay thế
+### 11.5. Fulfilling or Replacing a Product Goal
 
-Scrum Team tập trung vào **một Product Goal tại một thời điểm**. Nhóm cần hoàn thành hoặc từ bỏ Product Goal hiện tại trước khi nhận mục tiêu tiếp theo. Khi bối cảnh đổi, việc điều chỉnh Product Goal cần được truyền đạt rõ ràng để Product Backlog không giữ thứ tự dựa trên mục tiêu đã lỗi thời.
+A Scrum Team focuses on **one Product Goal at a time**. The team must fulfill or abandon the current Product Goal before taking on the next. When context shifts, updating the Product Goal must be clearly communicated so the Product Backlog is not ordered around an obsolete objective.
 
-Điều này không ngăn đội xử lý lỗi, an toàn hoặc các nghĩa vụ vận hành trong quá trình theo đuổi mục tiêu.
+This does not stop the team from handling bugs, safety issues, or operational duties while pursuing the goal.
 
-## 12. Minh bạch trong công cụ: không đồng nghĩa với nhiều biểu đồ
+## 12. Transparency in Tools Does Not Mean More Dashboards
 
-### 12.1. Một bảng minh bạch tối thiểu
+### 12.1. A Minimal Transparency Table
 
-Nhóm có thể chọn thể hiện:
+A team can choose to make clear:
 
-| Nguồn thông tin | Điều tối thiểu nên rõ | Ai dùng để quyết định? |
+| Information Source | Minimum Clarity Needed | Who Uses It for Decisions? |
 |---|---|---|
-| Product Goal | Kết quả tương lai và đối tượng hưởng giá trị | Scrum Team, stakeholders, Product Owner |
-| Product Backlog | PBI được sắp thứ tự, rủi ro, vấn đề chưa rõ | Product Owner và Scrum Team |
-| Sprint Goal | Mục tiêu duy nhất cần bảo vệ trong Sprint | Developers, Product Owner, Scrum Master |
-| Sprint Backlog | PBI đã chọn, kế hoạch thật, blocker, các thay đổi quan trọng | Developers và Scrum Team |
-| Definition of Done | Chuẩn chất lượng được thống nhất, nhất quán | Scrum Team và người nhận Increment |
-| Increment | Điều đã tích hợp, kiểm chứng và đủ chất lượng | Scrum Team và stakeholders |
-| Phản hồi sản phẩm | Outcome, lỗi, nhu cầu mới và giới hạn của số liệu | Product Owner và Scrum Team |
+| Product Goal | Future outcome and value beneficiaries | Scrum Team, stakeholders, Product Owner |
+| Product Backlog | Ordered PBIs, risks, open unknowns | Product Owner and Scrum Team |
+| Sprint Goal | Single objective to protect in the Sprint | Developers, Product Owner, Scrum Master |
+| Sprint Backlog | Selected PBIs, real plan, blockers, major shifts | Developers and Scrum Team |
+| Definition of Done | Agreed, consistent quality standard | Scrum Team and Increment recipients |
+| Increment | What is integrated, verified, and quality-ready | Scrum Team and stakeholders |
+| Product feedback | Outcomes, defects, new needs, metric limits | Product Owner and Scrum Team |
 
-Không phải mỗi hàng cần một trang hoặc một dashboard riêng. Dữ liệu chỉ tạo minh bạch khi **đúng, cập nhật và có ý nghĩa đối với quyết định**.
+Every row does not need its own page or dashboard. Data only creates transparency when it is **accurate, current, and meaningful for decisions**.
 
-### 12.2. Kết hợp chỉ số dòng công việc
+### 12.2. Incorporating Workflow Metrics
 
-Các phép đo của Kanban có thể bổ trợ:
+Kanban metrics can supplement:
 
-- **WIP:** số hạng mục bắt đầu nhưng chưa hoàn thành; giúp thấy khi nhóm mở quá nhiều việc.
-- **Work item age:** công việc đang dở bao lâu; giúp phát hiện nguy cơ tắc.
-- **Cycle time:** thời gian hạng mục đã hoàn thành đi qua workflow.
-- **Throughput:** số hạng mục hoàn tất trong một khoảng thời gian.
+- **WIP:** items started but not finished; reveals when the team opens too much at once.
+- **Work item age:** how long unfinished work has sat in flow; spots stalling risks.
+- **Cycle time:** time taken by completed items through the workflow.
+- **Throughput:** count of completed items in a time period.
 
-Muốn dùng số đo, cần thống nhất **điểm bắt đầu, điểm kết thúc và định nghĩa Done**. Nếu chuyển PBI chưa đạt DoD thành Done để cải thiện throughput, nhóm đang làm **mất minh bạch**.
+To use metrics, agree on **start points, end points, and the definition of Done**. Moving PBIs that fail the DoD into Done to boost throughput **destroys transparency**.
 
-Những số đo này giúp dự báo và cải thiện luồng, **không thay thế Product Goal hay đo trực tiếp giá trị người dùng**.
+These metrics help forecast and improve flow; they **do not replace the Product Goal or directly measure user value**.
 
-### 12.3. Kết hợp thực hành XP để Increment đáng tin
+### 12.3. Incorporating XP Practices for Trustworthy Increments
 
-Các kỹ thuật **Extreme Programming (XP)** như kiểm thử tự động, TDD khi phù hợp, tích hợp liên tục, pair programming và refactoring giúp giảm chi phí của thay đổi và phản hồi kỹ thuật sớm.
+**Extreme Programming (XP)** techniques—automated testing, TDD when fitting, continuous integration, pair programming, and refactoring—lower the cost of change and speed up technical feedback.
 
-Ví dụ, một kiểm thử tích hợp phát hiện lỗi lưu tiến độ ngay trong ngày có thể giúp Developers điều chỉnh Sprint Backlog trước khi rủi ro lan rộng. Đây là cách thực hành kỹ thuật hỗ trợ **minh bạch chất lượng** của Increment.
+For example, an integration test catching a progress-save bug the same day lets Developers adjust the Sprint Backlog before risk spreads. That is how engineering practices support **quality transparency** of the Increment.
 
-Scrum không bắt buộc phải áp dụng một kỹ thuật XP cụ thể. Điều cần giữ là **trách nhiệm tạo Increment đạt DoD**, có thể đạt bằng các thực hành phù hợp với bối cảnh.
+Scrum does not force adopting any specific XP technique. What must hold is **accountability for creating an Increment meeting the DoD**, achieved through practices suited to context.
 
-## 13. Các ngộ nhận thường gặp
+## 13. Common Misconceptions
 
-| Ngộ nhận | Vì sao sai hoặc nguy hiểm? | Cách hiểu đúng |
+| Misconception | Why Is It Wrong or Dangerous? | Right Understanding |
 |---|---|---|
-| “Ba tạo tác Scrum là Product Backlog, burndown chart và user story.” | Nhầm công cụ tùy chọn với artifacts chính thức | Ba artifact: Product Backlog, Sprint Backlog, Increment |
-| “Product Goal là danh sách tất cả tính năng cần làm.” | Mất định hướng kết quả người dùng | Product Goal mô tả trạng thái tương lai; PBI là việc có thể giúp đạt mục tiêu |
-| “Backlog đã chốt đầu dự án thì không được sửa.” | Không thể thích ứng khi có phản hồi mới | Product Backlog là emergent, được sắp thứ tự và cập nhật |
-| “Sprint Backlog thuộc Product Owner hoặc quản lý.” | Developers mất quyền tự quản lý kế hoạch thực hiện | Sprint Backlog là kế hoạch của Developers và cho Developers |
-| “Sprint Goal là tổng tất cả ticket của Sprint.” | Không còn mục tiêu gắn kết để thương lượng phạm vi | Sprint Goal là mục tiêu duy nhất giải thích vì sao Sprint có giá trị |
-| “Bất kỳ thay đổi nào trong Sprint đều sai Scrum.” | Bỏ qua thông tin mới và giữ kế hoạch không khả thi | Điều chỉnh Sprint Backlog khi học thêm, bảo vệ Sprint Goal và chất lượng |
-| “Code merge rồi thì chắc chắn Done.” | Có thể chưa kiểm thử, chưa tích hợp hoạt động hoặc chưa đạt chuẩn | Done phải theo Definition of Done |
-| “Acceptance criteria và DoD là một.” | Bỏ sót chuẩn chung như tích hợp, bảo mật, hồi quy | AC cho hành vi PBI; DoD cho chất lượng Increment |
-| “Sprint Review là buổi ký duyệt release.” | Nhầm cơ hội kiểm tra và thích ứng với cổng phát hành | Increment có thể giao sớm, Review để kiểm tra kết quả và bối cảnh |
-| “Chỉ cuối Sprint mới được có Increment.” | Phản hồi bị chậm, tích hợp có thể dồn cuối | Nhiều Increment có thể hình thành trong một Sprint |
-| “Mỗi Scrum Team có một DoD riêng dù cùng một sản phẩm.” | Không có chuẩn chất lượng thống nhất khi tích hợp | Các Scrum Team trên cùng sản phẩm phải cùng DoD |
-| “Tám ticket Done chứng minh Product Goal đã đạt.” | Đếm output không xác nhận outcome người dùng | Cần xem Increment, DoD và bằng chứng từ sản phẩm |
-| “Càng nhiều dashboard càng minh bạch.” | Dữ liệu trùng, sai định nghĩa hoặc khó hiểu | Dùng nguồn thông tin đáng tin và câu hỏi ra quyết định cụ thể |
-| “Thấy một lỗi tức là Sprint thất bại.” | Khuyến khích giấu lỗi và đánh giá sai cơ chế học | Làm rõ lỗi, ảnh hưởng tới DoD/Sprint Goal, điều chỉnh có trách nhiệm |
+| "The three Scrum artifacts are Product Backlog, burndown chart, and user story." | Confuses optional tools with official artifacts | Three artifacts: Product Backlog, Sprint Backlog, Increment |
+| "The Product Goal is the list of all features to build." | Loses focus on user outcomes | Product Goal describes a future state; PBIs are items helping achieve it |
+| "Once locked at project start, the backlog cannot change." | Prevents adapting to new feedback | Product Backlog is emergent, ordered, and updated |
+| "The Sprint Backlog belongs to the Product Owner or manager." | Developers lose self-management of their plan | Sprint Backlog is a plan by and for Developers |
+| "The Sprint Goal is the sum of all Sprint tickets." | Removes unifying goal for scope trade-offs | Sprint Goal is the single objective explaining why the Sprint is valuable |
+| "Any mid-Sprint change violates Scrum." | Ignores new info and clings to unviable plans | Adapt Sprint Backlog as learning grows, protecting Sprint Goal and quality |
+| "Code merged means definitely Done." | May lack testing, working integration, or standards | Done must follow the Definition of Done |
+| "Acceptance criteria and DoD are the same." | Misses shared standards like integration, security, regression | AC cover PBI behavior; DoD covers Increment quality |
+| "Sprint Review is a release sign-off meeting." | Confuses inspect-and-adapt event with release gate | Increments can ship early; Review inspects outcomes and context |
+| "Increments only exist at Sprint end." | Feedback delays and integration piles up late | Multiple Increments can emerge within one Sprint |
+| "Each Scrum Team has its own DoD on the same product." | No unified quality standard when integrating | Scrum Teams on one product must share one DoD |
+| "Eight Done tickets prove the Product Goal is met." | Counting outputs does not confirm user outcomes | Inspect Increments, DoD, and product evidence |
+| "More dashboards mean more transparency." | Duplicate data, mismatched definitions, or confusion | Use trusted information sources and specific decision questions |
+| "Finding a bug means the Sprint failed." | Encourages hiding bugs and misjudges learning | Clarify the bug, its DoD/Sprint Goal impact, and adapt responsibly |
 
-## 14. Checklist đánh giá tính minh bạch của ba tạo tác
+## 14. Transparency Checklist for the Three Artifacts
 
-### Với Product Backlog
+### For the Product Backlog
 
-- Product Goal có được mô tả dễ hiểu đối với Scrum Team và stakeholders không?
-- PBI ở đầu có lý do ưu tiên và vấn đề người dùng hoặc rủi ro liên quan không?
-- Có một nguồn công việc rõ cho sản phẩm, hay có backlog riêng ẩn?
-- Các giả định, phụ thuộc và điều chưa biết của PBI quan trọng có được làm rõ không?
-- Backlog có thay đổi khi có bằng chứng mới hay chỉ lặp lại kế hoạch cũ?
+- Is the Product Goal described clearly for the Scrum Team and stakeholders?
+- Do top PBIs state priority reasons and related user problems or risks?
+- Is there one clear source of work for the product, or hidden private backlogs?
+- Are assumptions, dependencies, and unknowns of key PBIs clarified?
+- Does the backlog change with new evidence instead of repeating an old plan?
 
-### Với Sprint Backlog
+### For the Sprint Backlog
 
-- Sprint Goal có diễn đạt **kết quả cần đạt**, không chỉ số việc phải đóng không?
-- Developers có nhìn thấy kế hoạch thực và cập nhật nó khi học thêm thông tin không?
-- Có biết PBI nào bị chặn và ảnh hưởng tới Sprint Goal không?
-- Khi phạm vi thay đổi, nhóm có trao đổi với Product Owner để bảo vệ mục tiêu không?
-- Daily Scrum có giúp điều chỉnh kế hoạch hay chỉ là lượt báo cáo cá nhân?
+- Does the Sprint Goal express an **outcome to achieve**, not just ticket counts?
+- Can Developers see the real plan and update it as new information emerges?
+- Is it clear which PBIs are blocked and how the Sprint Goal is impacted?
+- When scope shifts, does the team consult the Product Owner to protect the goal?
+- Does the Daily Scrum adapt the plan rather than running as individual status reports?
 
-### Với Increment và Definition of Done
+### For the Increment and Definition of Done
 
-- Có một DoD rõ, phù hợp tiêu chuẩn tổ chức và được các thành viên hiểu giống nhau không?
-- Những hạng mục gọi là Done có thực sự đạt DoD và tích hợp với phần trước không?
-- Có xử lý đúng trường hợp lỗi, an toàn và chất lượng liên quan thay vì chỉ demo đường đi thuận lợi không?
-- Phần chưa đạt DoD có được loại khỏi Increment và phản ánh đúng trong backlog không?
-- Sprint Review cho thấy phần sản phẩm hoàn thành thật và thảo luận kết quả sử dụng không?
+- Is there a clear DoD aligned with organizational standards and understood identically across members?
+- Do items called Done genuinely meet the DoD and integrate with prior parts?
+- Are failure, safety, and quality cases handled properly rather than only demoing happy paths?
+- Are items failing the DoD excluded from Increments and reflected accurately in the backlog?
+- Does the Sprint Review show genuinely completed product parts and discuss usage outcomes?
 
-### Với toàn vòng phản hồi
+### For the Entire Feedback Loop
 
-- Mỗi quyết định thay đổi ưu tiên có nối lại với Product Goal hoặc rủi ro rõ ràng không?
-- Phản hồi từ Increment có được sử dụng để kiểm tra và thích ứng không?
-- Những chỉ số đang đo có nhất quán với cách nhóm xác định hoàn thành không?
-- Nhóm có phân biệt **output đã giao**, **outcome đã quan sát** và **điều chưa biết** không?
+- Does every priority change tie back to the Product Goal or a clear risk?
+- Is feedback from Increments used to inspect and adapt?
+- Are measured metrics consistent with how the team defines completion?
+- Does the team distinguish **delivered output**, **observed outcome**, and **unknowns**?
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài tập 1 — Ghép artifact với commitment
+### Exercise 1 — Match Artifact to Commitment
 
-Hoàn thiện bảng sau và giải thích vì sao từng cặp hỗ trợ minh bạch:
+Complete the table and explain how each pair supports transparency:
 
-| Artifact | Commitment cần điền | Câu hỏi giúp trả lời |
+| Artifact | Commitment to Fill | Question It Helps Answer |
 |---|---|---|
-| Product Backlog | ? | Sản phẩm hướng tới trạng thái tương lai nào? |
-| Sprint Backlog | ? | Sprint này cần đạt một mục tiêu gắn kết nào? |
-| Increment | ? | Phần đã giao có đáp ứng chuẩn chất lượng không? |
+| Product Backlog | ? | What future state is the product aiming for? |
+| Sprint Backlog | ? | What single cohesive objective should this Sprint achieve? |
+| Increment | ? | Does what was delivered meet quality standards? |
 
-**Gợi ý:** lần lượt là Product Goal, Sprint Goal và Definition of Done. Không nhầm Sprint Goal với Definition of Ready hoặc Product Goal với roadmap tính năng.
+**Hint:** respectively Product Goal, Sprint Goal, and Definition of Done. Do not confuse Sprint Goal with Definition of Ready, or Product Goal with a feature roadmap.
 
-### Bài tập 2 — Phát hiện báo cáo “Done” sai
+### Exercise 2 — Spotting False "Done" Reporting
 
-Một Sprint có năm PBI, trong đó ba PBI đã tích hợp và đạt DoD, một PBI chưa hoàn thành kiểm thử bảo mật, một PBI chỉ có giao diện mẫu chưa nối backend. Quản lý yêu cầu báo cáo “5/5 Done vì code đã được đẩy lên repository”.
+A Sprint has five PBIs: three are integrated and meet the DoD, one lacks security testing, and one has only a mock UI unconnected to the backend. A manager asks to report "5/5 Done because code was pushed to the repository."
 
-**Yêu cầu:**
+**Prompts:**
 
-1. Hãy nêu điều gì thực sự có thể coi là Increment.
-2. Giải thích vì sao hai PBI còn lại không được gọi là Done.
-3. Viết một cập nhật minh bạch không đổ lỗi cá nhân.
-4. Nêu câu hỏi cần trao đổi nếu việc chưa xong ảnh hưởng Sprint Goal.
+1. State what can genuinely count as an Increment.
+2. Explain why the other two PBIs cannot be called Done.
+3. Write a transparent update without blaming individuals.
+4. List questions to discuss if the unfinished work affects the Sprint Goal.
 
-**Gợi ý:** ba PBI đã đạt DoD có thể góp phần vào Increment nếu chúng được tích hợp, hoạt động cùng nhau và đáp ứng chất lượng. Hai PBI còn lại cần được đánh giá đúng trạng thái; không dùng “95% code” thay cho Done.
+**Hint:** the three PBIs meeting the DoD can contribute to an Increment if integrated, working together, and meeting quality. The other two must be reported accurately; do not substitute "95% coded" for Done.
 
-### Bài tập 3 — Liên kết mục tiêu dài và mục tiêu Sprint
+### Exercise 3 — Linking Long-Term Goal and Sprint Goal
 
-Product Goal của nền tảng đặt lịch là **“Giảm tỷ lệ người dùng bỏ dở trước khi xác nhận lịch hẹn.”** Product Backlog có:
+The Product Goal of a booking platform is **"Reduce user abandonment before confirming an appointment."** The Product Backlog has:
 
-- Hiển thị thời gian và địa điểm rõ trước khi xác nhận.
-- Thêm hiệu ứng giao diện trang chủ.
-- Sửa lỗi bấm xác nhận hai lần tạo lịch trùng.
-- Nghiên cứu vì sao người dùng không hoàn thành bước cuối.
-- Bổ sung một kênh thông báo mới chưa có bằng chứng về nhu cầu.
+- Display time and location clearly before confirmation.
+- Add homepage visual animations.
+- Fix double-click confirmation creating duplicate bookings.
+- Research why users fail to finish the final step.
+- Add a new notification channel lacking demand evidence.
 
-**Yêu cầu:** đề xuất một Sprint Goal có giá trị, chọn một số PBI phù hợp, giải thích vì sao không chọn các mục khác và nêu phần Increment tối thiểu đủ kiểm chứng.
+**Prompts:** propose a valuable Sprint Goal, select suitable PBIs, explain why others are excluded, and state the minimum verifiable Increment.
 
-**Gợi ý:** có thể tập trung vào xác nhận lịch chính xác và tin cậy; việc sửa lỗi trùng có rủi ro cao. Không bắt buộc phải “làm tất cả” trong Sprint.
+**Hint:** focus on accurate, reliable booking confirmation; fixing duplicate bookings carries high risk. You do not have to "do everything" in one Sprint.
 
-### Bài tập 4 — Viết acceptance criteria và DoD đúng vai trò
+### Exercise 4 — Writing Acceptance Criteria and DoD in Their Proper Roles
 
-PBI: **“Người học có thể gửi lại email kích hoạt tài khoản khi chưa nhận được thư.”**
+PBI: **"Learners can resend the account activation email if they did not receive the message."**
 
-**Yêu cầu:**
+**Prompts:**
 
-1. Viết ba acceptance criteria cho trường hợp gửi thành công, yêu cầu liên tiếp và lỗi dịch vụ gửi.
-2. Đề xuất bốn điểm trong Definition of Done phù hợp sản phẩm.
-3. Giải thích vì sao kiểm thử acceptance criteria đạt nhưng vẫn chưa tích hợp hoặc chưa đạt bảo mật thì PBI chưa Done.
-4. Nêu một outcome cần theo dõi sau phát hành.
+1. Write three acceptance criteria covering successful send, consecutive requests, and mail-service error.
+2. Propose four items for a product-appropriate Definition of Done.
+3. Explain why passing acceptance criteria tests yet lacking integration or security still leaves the PBI undone.
+4. State one outcome to observe after release.
 
-**Gợi ý:** DoD có thể gồm tích hợp, kiểm thử hồi quy, an toàn thông tin và quan sát vận hành; outcome có thể là tỷ lệ kích hoạt thành công hoặc giảm yêu cầu hỗ trợ.
+**Hint:** DoD could include integration, regression testing, information security, and operational observability; an outcome could be activation completion rate or fewer support tickets.
 
-### Bài tập 5 — Sprint Backlog phải thích ứng như thế nào?
+### Exercise 5 — How Should the Sprint Backlog Adapt?
 
-Sprint Goal: **“Người mua có thể xem giá cuối và xác nhận đơn hàng chính xác.”** Giữa Sprint, Developers phát hiện lỗi tính phí vận chuyển; nếu xử lý triệt để, tính năng trang trí khác có thể chưa kịp.
+Sprint Goal: **"Shoppers can see final prices and confirm orders accurately."** Mid-Sprint, Developers find a shipping-fee calculation bug; fixing it thoroughly means another decorative feature may not finish in time.
 
-**Yêu cầu:** lập bảng gồm dữ kiện mới, ảnh hưởng tới Sprint Goal, các PBI đang làm, phương án thương lượng với Product Owner và thay đổi kế hoạch kiểm thử. Chỉ rõ điều không được đánh đổi.
+**Prompts:** build a table listing the new fact, impact on Sprint Goal, active PBIs, negotiation options with the Product Owner, and changes to the test plan. Specify what must not be traded off.
 
-**Gợi ý:** ưu tiên độ chính xác tổng tiền và kiểm soát lỗi; có thể hoãn trang trí, nhưng không hạ Definition of Done để giữ báo cáo Done.
+**Hint:** prioritize total-price accuracy and error handling; decorative work can be deferred, yet never lower the Definition of Done to keep Done reports looking good.
 
-### Bài tập 6 — Đọc chỉ số mà không nhầm với giá trị
+### Exercise 6 — Reading Metrics Without Confusing Them With Value
 
-Một nhóm báo cáo tăng throughput từ 12 lên 20 PBI/tuần. Cùng lúc, lỗi sau phát hành tăng và người dùng vẫn gặp khó hoàn thành bước thanh toán.
+A team reports throughput rose from 12 to 20 PBIs/week. Simultaneously, post-release bugs increased and users still struggle to finish checkout.
 
-**Yêu cầu:**
+**Prompts:**
 
-1. Phép đo throughput nói được gì, không nói được gì?
-2. Có cần kiểm tra xem định nghĩa Done hoặc cách chia PBI đã thay đổi không?
-3. Hãy chọn hai tín hiệu chất lượng và hai tín hiệu outcome bổ sung.
-4. Đề xuất một điều chỉnh trong Product Backlog hoặc Sprint Backlog dựa trên bằng chứng.
+1. What does throughput tell us, and what does it fail to tell us?
+2. Should we check whether the definition of Done or PBI slicing changed?
+3. Pick two quality signals and two additional outcome signals.
+4. Propose one adjustment to the Product Backlog or Sprint Backlog based on evidence.
 
-**Gợi ý:** throughput giúp nhìn luồng; nó không tự cho biết Product Goal đạt hay Increment đáng tin. Đừng kết luận nhóm hiệu quả hơn chỉ từ một số tăng.
+**Hint:** throughput shows flow; it does not prove the Product Goal is met or Increments are reliable. Never conclude a team is more effective solely from one rising number.
 
-### Bài tập 7 — Vẽ dòng truy vết cho dự án của bạn
+### Exercise 7 — Traceability Mapping for Your Project
 
-Chọn một tính năng trong dự án thật và điền:
+Pick a feature from a real project and fill in:
 
 ~~~text
 Product Goal:
-Vấn đề người dùng / rủi ro sản phẩm:
-Product Backlog Item và lý do ưu tiên:
+User problem / product risk:
+Product Backlog Item and priority rationale:
 Sprint Goal:
-PBI được chọn trong Sprint:
-Kế hoạch Developers đang thực hiện:
+PBIs selected in the Sprint:
+Plan Developers are executing:
 Acceptance criteria:
-Definition of Done áp dụng:
-Increment thực sự hoàn thành:
-Phần chưa đạt DoD, nếu có:
-Tín hiệu chất lượng:
-Outcome người dùng cần quan sát:
-Điều học được và thay đổi Product Backlog tiếp theo:
+Applicable Definition of Done:
+Actual completed Increment:
+Work not meeting DoD, if any:
+Quality signals:
+User outcome to observe:
+Lessons learned and next Product Backlog change:
 ~~~
 
-**Tự đánh giá:** một người mới vào nhóm có thể phân biệt được **mục tiêu dài hạn**, **mục tiêu Sprint**, **phần đã hoàn thành theo DoD** và **bằng chứng cần kiểm tra** chỉ từ những liên kết này hay không?
+**Self-check:** can a new team member distinguish **long-term goal**, **Sprint objective**, **work complete per DoD**, and **evidence to verify** solely from these links?
 
-## 16. Tổng kết
+## 16. Summary
 
-Ba tạo tác Scrum không chỉ để lưu công việc hoặc báo cáo tiến độ. Chúng là ba góc nhìn bổ trợ cho **một sản phẩm và một chu trình học hỏi thực nghiệm**.
+The three Scrum artifacts do not exist just to store tasks or report progress. They are three complementary views of **one product and one empirical learning loop**.
 
-1. **Product Backlog + Product Goal:** minh bạch **đích đến và thứ tự công việc** để cải thiện sản phẩm; các PBI có thể thay đổi khi xuất hiện thông tin mới.
-2. **Sprint Backlog + Sprint Goal:** minh bạch **mục tiêu ngắn hạn và kế hoạch của Developers**; kế hoạch có thể thích ứng trong Sprint khi hiểu biết tăng, nhưng không làm nguy hại Sprint Goal.
-3. **Increment + Definition of Done:** minh bạch **phần sản phẩm thực sự hoàn thành**; chỉ phần tích hợp đạt chuẩn chất lượng mới được coi là Increment.
-4. **Artifacts hỗ trợ ba trụ cột:** minh bạch đủ tin cậy cho phép kiểm tra thực tế; inspection có ý nghĩa dẫn tới thích ứng, thay vì chỉ duy trì nghi thức.
-5. **Đếm việc không bằng tạo giá trị:** output hoàn thành phải được phân biệt với outcome người dùng và mức tiến tới Product Goal.
-6. **Công cụ hỗ trợ không thay framework:** user story, acceptance criteria, bảng Kanban, chỉ số luồng và thực hành XP có thể làm minh bạch và chất lượng tốt hơn khi được dùng đúng mục đích.
+1. **Product Backlog + Product Goal:** make transparent **the destination and order of work** to improve the product; PBIs can evolve as new information arrives.
+2. **Sprint Backlog + Sprint Goal:** make transparent **the near-term objective and Developers' plan**; the plan adapts during the Sprint as understanding grows, without endangering the Sprint Goal.
+3. **Increment + Definition of Done:** make transparent **what parts of the product are genuinely finished**; only integrated parts meeting quality standards count as an Increment.
+4. **Artifacts support the three pillars:** reliable transparency enables real inspection; meaningful inspection drives adaptation rather than maintaining empty rituals.
+5. **Counting tasks is not creating value:** delivered outputs must be distinguished from user outcomes and progress toward the Product Goal.
+6. **Supporting tools do not replace the framework:** user stories, acceptance criteria, Kanban boards, flow metrics, and XP practices enhance transparency and quality when used purposefully.
 
-> **Câu hỏi ghi nhớ:** “Nhìn vào Product Backlog, Sprint Backlog và Increment hôm nay, chúng ta có thể giải thích rõ **vì sao làm**, **đang làm gì** và **điều gì thật sự đã hoàn thành** — mà không cần tô đẹp trạng thái công việc hay không?”
+> **Memory question:** "Looking at our Product Backlog, Sprint Backlog, and Increment today, can we clearly explain **why we are doing it**, **what we are doing**, and **what is genuinely finished** — without dressing up work status?"
 
-### Tài liệu tham khảo
+### References
 
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — định nghĩa ba artifacts và commitments, trách nhiệm Product Owner/Developers, Increment, Definition of Done và sự kiểm tra/thích ứng.
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [12 Principles](https://agilemanifesto.org/principles.html) — giao phần mềm có giá trị, cộng tác và thích ứng qua phản hồi sớm.
-- [The Kanban Guide](https://kanbanguides.org/) — WIP, throughput, work item age và cycle time hỗ trợ quan sát dòng công việc.
-- [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — kiểm thử, tích hợp thường xuyên và thực hành kỹ thuật hỗ trợ Increment chất lượng.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — definitions of the three artifacts and commitments, Product Owner/Developers accountabilities, Increment, Definition of Done, and inspection/adaptation.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [12 Principles](https://agilemanifesto.org/principles.html) — delivering valuable software, collaboration, and adapting through early feedback.
+- [The Kanban Guide](https://kanbanguides.org/) — WIP, throughput, work item age, and cycle time supporting workflow observation.
+- [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — testing, frequent integration, and engineering practices supporting quality Increments.

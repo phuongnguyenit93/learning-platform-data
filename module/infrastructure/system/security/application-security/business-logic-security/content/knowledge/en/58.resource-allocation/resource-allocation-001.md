@@ -1,126 +1,126 @@
-# Scarce resource claim: bảo vệ việc giành quyền sử dụng tài nguyên khan hiếm
+# Scarce resource claim: protecting the acquisition of scarce resources
 
-## 1. Bài toán nghiệp vụ
+## 1. Business problem
 
-Trong chương **Resource Allocation**, “claim” là thao tác xin và được hệ thống ghi nhận quyền giữ hoặc sử dụng một phần tài nguyên có giới hạn. Tài nguyên có thể là ghế tham dự sự kiện, phòng họp, suất khám, hạn mức chạy tác vụ, máy ảo trong một pool hoặc số lượng hàng dành cho một đợt mở bán.
+In the **Resource Allocation** chapter, a "claim" is the operation of requesting and having the system record the right to hold or use a limited portion of a resource. The resource may be seats for an event, meeting rooms, appointment slots, task execution quotas, virtual machines in a pool, or product inventory allocated for a sales launch.
 
-Ví dụ xuyên suốt: một sự kiện có 100 chỗ. Khách hàng có thể giữ chỗ trong 5 phút để hoàn tất điều kiện đăng ký, sau đó xác nhận. Mỗi khách hàng được chiếm dụng tối đa 4 chỗ, tính cả chỗ đang giữ và chỗ đã xác nhận.
+Running example: an event has 100 seats. Customers can hold seats for 5 minutes to complete registration requirements, and then confirm. Each customer may occupy at most 4 seats, counting both held and confirmed seats.
 
-Một endpoint chỉ kiểm tra “còn chỗ” rồi ghi dữ liệu có thể chạy đúng khi một người thao tác tuần tự, nhưng sai khi:
+An endpoint that only checks "seats available" and then writes data may work properly when one person operates sequentially, but fails when:
 
-- Hai yêu cầu đọc cùng số chỗ còn lại rồi cùng giành chỗ cuối.
-- Một người tạo nhiều lượt giữ bằng các idempotency key khác nhau.
-- Khách sửa quantity, resourceId, tenantId hoặc claimId để vượt phạm vi được cấp.
-- Yêu cầu xác nhận và tác vụ hết hạn cùng xử lý một claim.
-- Người dùng gửi lại yêu cầu sau khi mất phản hồi và hệ thống trừ tài nguyên lần nữa.
-- Máy khách tự gửi giá, mức ưu tiên, trạng thái đã phê duyệt hoặc thời hạn giữ dài hơn chính sách.
+- Two requests read the same remaining seat count and both claim the last seat.
+- One person creates multiple holds using different idempotency keys.
+- A customer modifies `quantity`, `resourceId`, `tenantId`, or `claimId` to exceed the granted scope.
+- A confirmation request and an expiration job process the same claim concurrently.
+- A user resends a request after losing the response and the system deducts resources again.
+- The client sends its own price, priority level, approved status, or a hold duration longer than policy allows.
 
-Đây là vấn đề bảo vệ quy tắc nghiệp vụ: từng API có thể xác thực thành công, dữ liệu vẫn đúng định dạng, nhưng tổ hợp thao tác làm sai quyền phân bổ.
+This is a business rule protection problem: each API call may pass authentication and schema validation, yet the combination of operations violates allocation rights.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-1. Viết business invariants cho việc giữ, xác nhận và trả tài nguyên.
-2. Thiết kế state machine với điều kiện chuyển trạng thái rõ ràng.
-3. Đặt kiểm tra quyền, hạn mức và cập nhật tài nguyên trong ranh giới nhất quán.
-4. Xử lý đồng thời, idempotency và hết hạn mà không cấp vượt sức chứa.
-5. Kiểm thử các tình huống lạm dụng thay vì chỉ kiểm tra luồng đăng ký thành công.
+1. Write business invariants for holding, confirming, and returning resources.
+2. Design a state machine with explicit state transition conditions.
+3. Place permission checks, quota checks, and resource updates within a consistent boundary.
+4. Handle concurrency, idempotency, and expiration without over-allocating capacity.
+5. Test abuse scenarios rather than only testing the happy registration flow.
 
-## 2. Xác định tài nguyên và ranh giới tin cậy
+## 2. Identifying the resource and trust boundaries
 
-Trước khi chọn khóa hoặc thuật toán, phải trả lời: **đơn vị nào đang được phân bổ?**
+Before choosing a lock or algorithm, you must answer: **what unit is being allocated?**
 
-| Loại tài nguyên | Đơn vị cần bảo vệ | Hệ quả thiết kế |
+| Resource type | Unit to protect | Design consequence |
 | --- | --- | --- |
-| Ghế không đánh số | Số chỗ của một sự kiện | Có thể dùng bộ đếm cho từng sự kiện |
-| Ghế có số | Một ghế cụ thể trong một sự kiện | Mỗi ghế chỉ có một chủ sở hữu hiện hành |
-| Phòng họp | Phòng cùng khoảng thời gian | Các khoảng đặt không được chồng lấn theo chính sách |
-| Máy xử lý tác vụ | Một slot đang sử dụng | Quyền truy cập tài nguyên thực phải gắn với quyền cấp slot |
-| Hàng tồn kho | Số lượng sản phẩm tại một kho | Phải xác định khi nào giữ, bán và hoàn kho |
+| Unnumbered seats | Seat count of an event | A counter per event can be used |
+| Numbered seats | A specific seat in an event | Each seat has at most one current owner |
+| Meeting rooms | Room along with a time interval | Booked intervals must not overlap per policy |
+| Task processing machines | An active slot | Access to the actual resource must be tied to the slot grant |
+| Inventory | Product quantity at a warehouse | Must define when items are held, sold, and restocked |
 
-Bộ đếm số lượng không đủ để chứng minh không chồng lịch. Khóa của một sự kiện không bảo vệ tài nguyên nằm trong sự kiện khác. Phạm vi của invariant phải trùng với phạm vi dữ liệu được kiểm soát.
+A quantity counter is not enough to prove non-overlapping schedules. A lock on one event does not protect resources belonging to another event. The scope of the invariant must match the scope of the controlled data.
 
-Máy chủ là nơi quyết định:
+The server is the authority that decides:
 
-- Tenant và danh tính người thực hiện từ ngữ cảnh xác thực.
-- Khách hàng hoặc chủ thể hạn mức mà người thực hiện được phép đại diện.
-- Tài nguyên có được mở để cấp quyền hay không.
-- Số lượng hợp lệ, hạn mức và mức ưu tiên.
-- Thời hạn giữ, điều kiện phê duyệt và điều kiện xác nhận.
-- Giá hoặc quyền lợi đi kèm nếu việc phân bổ có tính phí.
+- The tenant and the actor's identity from the authentication context.
+- The customer or quota subject whom the actor is permitted to represent.
+- Whether the resource is open for allocation.
+- Valid quantity, quota limits, and priority levels.
+- Hold duration, approval conditions, and confirmation conditions.
+- Price or associated entitlements if the allocation is paid.
 
-Máy khách được đề nghị số lượng và tài nguyên mong muốn; đề nghị đó chưa phải quyết định phân bổ. UUID khó đoán, nút bị ẩn hoặc màn hình không cho chọn quá 4 chỗ đều không thay thế kiểm tra phía máy chủ.
+The client may propose a desired quantity and resource; that proposal is not yet an allocation decision. Hard-to-guess UUIDs, hidden buttons, or a UI that disallows selecting more than 4 seats are no substitute for server-side checks.
 
-Nếu nhân viên được đặt thay khách hàng, cần lưu riêng **actor** là người thực hiện và **subject** là người nhận tài nguyên. Quyền thao tác dựa trên actor; hạn mức nghiệp vụ thường dựa trên subject. Dùng actor cho cả hai có thể cho phép đổi tài khoản nhân viên để vượt hạn mức của cùng một khách hàng.
+If staff can book on behalf of a customer, store **actor** (the person performing the action) separately from **subject** (the recipient of the resource). Operation permissions are based on the actor; business quotas are usually based on the subject. Using the actor for both could allow switching staff accounts to bypass the quota of the same customer.
 
-## 3. Viết invariants trước khi viết endpoint
+## 3. Writing invariants before writing endpoints
 
-Gọi:
+Let:
 
-- K là sức chứa của một pool.
-- H là tổng quantity của các claim đang ở trạng thái HELD.
-- C là tổng quantity của các claim đang ở trạng thái CONFIRMED.
-- A là lượng có thể cấp thêm, với A = K − H − C.
-- Q(s) là tổng tài nguyên đang bị chiếm dụng bởi subject s trong phạm vi hạn mức.
-- L(s) là hạn mức áp dụng cho subject đó.
+- K be the capacity of a pool.
+- H be the sum of `quantity` for claims currently in the `HELD` state.
+- C be the sum of `quantity` for claims currently in the `CONFIRMED` state.
+- A be the amount available for further allocation, with A = K − H − C.
+- Q(s) be the total resources currently occupied by subject s within the quota scope.
+- L(s) be the quota limit applicable to that subject.
 
-Các invariant cần được giữ sau mỗi transaction đã commit:
+The invariants that must hold after every committed transaction:
 
-| Invariant | Ý nghĩa |
+| Invariant | Meaning |
 | --- | --- |
-| K ≥ 0, H ≥ 0, C ≥ 0 | Không có sức chứa hoặc bộ đếm âm |
-| H + C ≤ K | Không cấp vượt sức chứa |
-| quantity là số nguyên dương và có giới hạn | Không tăng tài nguyên bằng số âm hoặc gây tràn số |
-| H và C khớp tổng quantity của claim tương ứng | Bộ đếm không tách rời bản ghi quyền sở hữu |
-| Q(s) ≤ L(s) | Một chủ thể không vượt hạn mức nghiệp vụ |
-| Claim chỉ đi qua chuyển trạng thái được phép | Không xác nhận lại claim hết hạn hoặc đã trả |
-| Mọi thao tác đúng tenant và quyền đối tượng | Không xác nhận, hủy hoặc đọc claim của người khác |
-| Cùng khóa idempotency và nội dung chỉ có một kết quả tạo ban đầu | Gửi lại không sinh thêm quyền sử dụng |
-| Mỗi chuyển trạng thái hoàn trả chỉ có hiệu lực một lần | Retry và worker không tạo sức chứa giả |
-| Chỉ xác nhận khi còn hạn tại thời điểm quyết định | Không dùng thông tin cũ đã đọc trước khi chờ khóa |
+| K ≥ 0, H ≥ 0, C ≥ 0 | No negative capacity or counters |
+| H + C ≤ K | Never allocate beyond capacity |
+| `quantity` is a positive integer and bounded | Cannot increase resources with negative numbers or cause integer overflow |
+| H and C match the sum of `quantity` of the corresponding claims | Counters never diverge from ownership records |
+| Q(s) ≤ L(s) | A subject never exceeds the business quota |
+| A claim only goes through allowed state transitions | Cannot re-confirm an expired or released claim |
+| Every operation respects tenant and object-level permissions | Cannot confirm, cancel, or read someone else's claim |
+| Same idempotency key and payload yield only one initial creation result | Retries do not generate additional usage rights |
+| Each return state transition takes effect only once | Retries and workers do not create phantom capacity |
+| Confirm only if still unexpired at decision time | Do not use stale data read before waiting for a lock |
 
-Trong mô hình này, H đếm claim có trạng thái HELD trong cơ sở dữ liệu, kể cả claim đã qua expires_at nhưng chưa được chuyển sang EXPIRED. Thời gian trôi qua không tự làm bộ đếm thay đổi. Hệ thống có thể tạm thời báo ít chỗ trống hơn lượng có thể thu hồi; đó là vấn đề khả dụng cần xử lý bằng thu hồi hết hạn.
+In this model, H counts claims with state `HELD` in the database, including claims past `expires_at` that have not yet transitioned to `EXPIRED`. The passage of time does not automatically change the counter. The system may temporarily report fewer available seats than could be reclaimed; that is an availability issue to be handled via expiration reclamation.
 
-Không được vừa loại claim quá hạn khỏi phép tính khả dụng, vừa giữ cách cập nhật bộ đếm theo trạng thái mà không có quy tắc nhất quán. Hai cách tính khác nhau dễ dẫn tới trả tài nguyên hai lần.
+You must not simultaneously exclude overdue claims from the availability calculation while keeping state-based counter updates without a consistent rule. Two divergent calculation methods easily lead to double-returning resources.
 
-Phạm vi quota cũng phải rõ ràng. “Tối đa 4 chỗ mỗi khách cho một sự kiện” khác “tối đa 4 lượt giữ mỗi phút” và “tối đa 4 chỗ mua trong toàn bộ chiến dịch”. Hạn mức phải xác định thời gian, tài nguyên và trạng thái nào được tính.
+Quota scope must also be clear. "At most 4 seats per customer for an event" differs from "at most 4 holds per minute" and "at most 4 seats purchased across the entire campaign". A quota must specify the time window, resource, and which states are counted.
 
-## 4. State machine của một claim
+## 4. State machine of a claim
 
-| Trạng thái | Có chiếm tài nguyên? | Diễn giải |
+| State | Occupies resources? | Interpretation |
 | --- | --- | --- |
-| HELD | Có, trong H | Đã giữ tạm, chờ điều kiện xác nhận |
-| CONFIRMED | Có, trong C | Đã nhận quyền sử dụng chính thức |
-| RELEASED | Không | Chủ động trả lượt giữ khi còn hiệu lực |
-| EXPIRED | Không | Đã thu hồi lượt giữ quá hạn |
-| CANCELLED | Không, nếu chính sách cho hoàn chỗ | Hủy quyền đã xác nhận và trả lại chỗ |
+| HELD | Yes, in H | Temporarily held, awaiting confirmation conditions |
+| CONFIRMED | Yes, in C | Official usage rights granted |
+| RELEASED | No | Voluntarily returned hold while still valid |
+| EXPIRED | No | Reclaimed overdue hold |
+| CANCELLED | No, if policy allows seat refund | Cancelled confirmed right and returned seats |
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> HELD: Được cấp chỗ
-    HELD --> CONFIRMED: Đủ điều kiện và còn hạn
-    HELD --> RELEASED: Chủ động trả khi còn hạn
-    HELD --> EXPIRED: Đến hạn và được thu hồi
-    CONFIRMED --> CANCELLED: Được phép hủy và hoàn chỗ
+    [*] --> HELD: Seat granted
+    HELD --> CONFIRMED: Conditions met and unexpired
+    HELD --> RELEASED: Voluntarily returned while valid
+    HELD --> EXPIRED: Due and reclaimed
+    CONFIRMED --> CANCELLED: Cancellation and refund allowed
 ~~~
 
-Sơ đồ không có cạnh EXPIRED → CONFIRMED. Claim hết hạn phải tạo lượt yêu cầu mới nếu muốn xin lại chỗ. Đổi trường status trực tiếp từ request không phải thao tác nghiệp vụ hợp lệ.
+The diagram has no `EXPIRED → CONFIRMED` edge. An expired claim must create a new request if it wants to request seats again. Changing the `status` field directly from a request is not a valid business operation.
 
-Ở ví dụ sự kiện, CANCELLED chỉ được dùng khi việc hủy thực sự làm chỗ có thể bán lại. Với hàng đã giao, suất khám đã sử dụng hoặc tài nguyên đã tiêu thụ không thể hoàn lại, không sao chép máy móc chuyển trạng thái này.
+In the event example, `CANCELLED` is only used when cancellation actually makes the seats available for resale. For delivered goods, used appointment slots, or consumed resources that cannot be returned, do not mechanically copy this transition.
 
-Quy tắc thời gian:
+Time rules:
 
-- Xác nhận được phép khi t < expires_at.
-- Hết hạn khi t ≥ expires_at.
-- t lấy từ nguồn thời gian phía máy chủ được chọn làm chuẩn.
-- Thời điểm quyết định được lấy sau khi đã có các khóa cần thiết.
+- Confirmation is allowed when t < `expires_at`.
+- Expiration applies when t ≥ `expires_at`.
+- t is taken from the authoritative server-side time source.
+- The decision timestamp is taken after acquiring the required locks.
 
-Không dùng hai điều kiện cùng có dấu bằng; nếu cả xác nhận và hết hạn đều hợp lệ tại đúng expires_at, ranh giới nghiệp vụ trở nên mâu thuẫn.
+Do not use `<=` or `>=` for both conditions; if both confirmation and expiration are valid at exact `expires_at`, the business boundary becomes contradictory.
 
-Trạng thái và thời gian là hai điều kiện khác nhau. Claim có thể vẫn mang trạng thái HELD nhưng đã quá hạn, nên chỉ kiểm tra state = HELD là chưa đủ.
+State and time are two distinct conditions. A claim can still carry state `HELD` while already past its deadline, so checking `state = HELD` alone is insufficient.
 
-## 5. Mô hình lưu trữ tối thiểu
+## 5. Minimal storage model
 
-Ví dụ dùng một cơ sở dữ liệu quan hệ làm nơi quyết định cuối cùng cho một pool. Đây là SQL minh họa; kiểu thời gian, cách lấy thời gian thực và cú pháp tham số cần chọn theo hệ quản trị.
+The example uses a relational database as the final source of truth for a pool. This is illustrative SQL; timestamp types, how wall-clock time is read, and parameter syntax must be chosen according to the DBMS.
 
 ~~~sql
 CREATE TABLE resource_pool (
@@ -155,23 +155,23 @@ CREATE TABLE resource_claim (
 );
 ~~~
 
-Các ràng buộc chặn một phần dữ liệu sai nhưng chưa chứng minh tổng quantity trong resource_claim bằng bộ đếm trong resource_pool. Transaction của ứng dụng phải duy trì quan hệ đó; đối soát giúp phát hiện sai lệch.
+Constraints block part of invalid data, but do not prove that the sum of `quantity` in `resource_claim` equals the counters in `resource_pool`. Application transactions must maintain that relationship; reconciliation helps detect discrepancies.
 
-Trong hệ thống hoàn chỉnh còn cần:
+A complete system also needs:
 
-- Dữ liệu quota theo đúng tenant, subject và phạm vi nghiệp vụ.
-- Bản ghi idempotency có khóa duy nhất và dấu vân tay yêu cầu.
-- Chính sách mở bán, điều kiện xác nhận, quyền đại diện và các mốc kiểm toán.
-- Chỉ mục hỗ trợ tìm claim HELD quá hạn và truy vấn theo subject.
-- Quy ước về múi giờ, độ chính xác và ánh xạ kiểu thời gian.
+- Quota data scoped correctly by tenant, subject, and business scope.
+- Idempotency records with a unique key and request fingerprint.
+- Sales launch policies, confirmation conditions, delegation permissions, and audit milestones.
+- Indexes supporting lookup of expired `HELD` claims and queries by subject.
+- Conventions on timezone, precision, and timestamp type mapping.
 
-Khóa idempotency không thay thế claim_id. Một giá trị nhận diện lần gọi có thể dùng để tìm lại kết quả tạo claim; claim_id nhận diện đối tượng trong các thao tác tiếp theo.
+The idempotency key does not replace `claim_id`. One value identifies the call so the creation result can be retrieved; `claim_id` identifies the object in subsequent operations.
 
-Nếu tài nguyên là từng ghế cụ thể, nên có bản ghi hiện hành cho từng ghế, với khóa duy nhất theo tenant, sự kiện và mã ghế. Đổi ghế từ trống sang có chủ sở hữu phải là cập nhật nguyên tử có điều kiện. Lịch sử có thể chứa nhiều lượt giữ đã kết thúc, nhưng mỗi ghế chỉ có một chủ sở hữu hiện hành.
+If the resource is individual specific seats, there should be a current-state record per seat, with a unique key by tenant, event, and seat code. Transitioning a seat from vacant to owned must be an atomic conditional update. History may contain many terminated holds, but each seat has only one current owner.
 
-## 6. Vì sao “kiểm tra rồi ghi” bị khai thác
+## 6. Why "check-then-write" gets exploited
 
-Đoạn mã tư duy sau không an toàn nếu các bước không có cơ chế đồng bộ chung:
+The following conceptual code is unsafe if the steps lack a shared synchronization mechanism:
 
 ~~~text
 available = readAvailable(resourceId)
@@ -180,54 +180,54 @@ if available >= requestedQuantity:
     decreaseAvailable(requestedQuantity)
 ~~~
 
-Khi chỉ còn một chỗ:
+When only one seat remains:
 
-| Thời điểm | Yêu cầu A | Yêu cầu B |
+| Time | Request A | Request B |
 | --- | --- | --- |
-| 1 | Đọc available = 1 | |
-| 2 | | Đọc available = 1 |
-| 3 | Tạo claim một chỗ | |
-| 4 | | Tạo claim một chỗ |
-| 5 | Ghi bộ đếm theo giá trị đã đọc | |
-| 6 | | Ghi bộ đếm theo giá trị đã đọc |
+| 1 | Read available = 1 | |
+| 2 | | Read available = 1 |
+| 3 | Create claim for one seat | |
+| 4 | | Create claim for one seat |
+| 5 | Write counter based on read value | |
+| 6 | | Write counter based on read value |
 
-Có thể xuất hiện hai claim cho một chỗ, dù bộ đếm cuối cùng vẫn hiển thị hết chỗ. Chỉ kiểm tra bộ đếm không âm sẽ bỏ sót sai lệch giữa quyền sở hữu và số lượng.
+Two claims can appear for one seat, even though the final counter still shows no seats left. Checking only for non-negative counters misses the discrepancy between ownership and quantity.
 
-Bọc câu lệnh trong transaction nhưng không chọn cơ chế kiểm soát đồng thời phù hợp cũng chưa đủ. Cần một điểm quyết định mà các yêu cầu cạnh tranh không thể cùng vượt qua dựa trên dữ liệu cũ.
+Wrapping statements in a transaction without choosing an appropriate concurrency control mechanism is also insufficient. A decision point is needed where competing requests cannot both pass based on stale data.
 
-| Cơ chế | Điều kiện để bảo vệ đúng |
+| Mechanism | Condition for proper protection |
 | --- | --- |
-| SELECT ... FOR UPDATE | Mọi luồng thay đổi pool phải theo cùng giao thức khóa |
-| UPDATE có điều kiện còn đủ lượng | Kiểm tra số hàng cập nhật và ghi claim trong cùng transaction |
-| Optimistic locking bằng version | Mọi lần ghi liên quan kiểm tra version; xử lý lại khi xung đột |
-| Isolation phát hiện xung đột tuần tự hóa | Hiểu hành vi hệ quản trị và retry toàn bộ transaction bị hủy |
-| Ràng buộc duy nhất cho slot cụ thể | Biểu diễn đúng một chủ sở hữu hiện hành cho slot |
+| `SELECT ... FOR UPDATE` | All flows modifying the pool must follow the same locking protocol |
+| Conditional `UPDATE` checking remaining capacity | Check updated row count and insert claim in the same transaction |
+| Optimistic locking with `version` | Every related write checks `version`; handle retries on conflict |
+| Isolation detecting serialization conflicts | Understand DBMS behavior and retry the entire aborted transaction |
+| Unique constraint for a specific slot | Represent strictly one current owner per slot |
 
-Không dùng synchronized trong một tiến trình Java làm bảo đảm duy nhất nếu có nhiều instance, worker hoặc đường ghi khác.
+Do not rely on `synchronized` within a single Java process as the sole guarantee when there are multiple instances, workers, or other write paths.
 
-## 7. Tạo claim trong một transaction
+## 7. Creating a claim in a single transaction
 
-### 7.1. Thứ tự thao tác
+### 7.1. Order of operations
 
-1. Xác thực actor, xác định tenant và subject được phép đại diện.
-2. Kiểm tra quantity nguyên dương, không vượt giới hạn của một yêu cầu.
-3. Chuẩn hóa nội dung nghiệp vụ và tính dấu vân tay cho idempotency.
-4. Bắt đầu transaction, chiếm khóa idempotency hoặc trả kết quả đã có.
-5. Khóa pool cần sử dụng.
-6. Khóa dữ liệu quota của subject.
-7. Kiểm tra lại quyền đối tượng và điều kiện cần nhất quán với quyết định cấp.
-8. Lấy thời gian chuẩn sau khi có các khóa, tính expires_at theo chính sách máy chủ.
-9. Kiểm tra và tăng quota, tăng H có điều kiện, tạo claim HELD.
-10. Ghi kết quả idempotency rồi commit.
-11. Trả phản hồi sau khi commit thành công.
+1. Authenticate the actor, determine the tenant and the subject allowed to be represented.
+2. Validate that `quantity` is a positive integer and does not exceed the single-request limit.
+3. Canonicalize business payload and compute the fingerprint for idempotency.
+4. Begin transaction, acquire the idempotency lock or return the existing result.
+5. Lock the target pool.
+6. Lock the subject's quota data.
+7. Re-check object-level permissions and conditions that must be consistent with the allocation decision.
+8. Read authoritative time after acquiring locks, compute `expires_at` per server policy.
+9. Check and increment quota, conditionally increment H, insert `HELD` claim.
+10. Record the idempotency result and commit.
+11. Return response after successful commit.
 
-Trong mô hình một cơ sở dữ liệu này, quota, pool, claim và kết quả idempotency của lần tạo thành công phải cùng commit hoặc cùng rollback.
+In this single-database model, quota, pool, claim, and the idempotency result of a successful creation must commit together or roll back together.
 
-Nếu quyền hoặc điều kiện phê duyệt nằm trong dữ liệu có thể thay đổi đồng thời, cần bảo vệ chính dữ liệu đó, chẳng hạn khóa hàng liên quan hoặc kiểm tra phiên bản tại lần ghi. Chỉ đọc quyền trong transaction không tự bảo đảm quyền không thay đổi ngay trước commit.
+If permissions or approval conditions reside in data that can change concurrently, protect that data as well—for instance by locking the relevant row or checking version on write. Simply reading permissions inside a transaction does not guarantee they did not change right before commit.
 
-### 7.2. Phần cập nhật sức chứa
+### 7.2. Capacity update portion
 
-SQL dưới đây chỉ minh họa phần pool và claim sau khi xử lý idempotency, quyền và quota. Tenant, subject, claim_id và expires_at đều do máy chủ xác định hoặc xác minh.
+The SQL below illustrates only the pool and claim portion after handling idempotency, permissions, and quota. Tenant, subject, `claim_id`, and `expires_at` are all determined or verified by the server.
 
 ~~~sql
 BEGIN;
@@ -244,8 +244,8 @@ WHERE tenant_id = :tenant_id
   AND resource_id = :resource_id
   AND capacity_qty - held_qty - confirmed_qty >= :quantity;
 
--- Chi tiep tuc khi UPDATE anh huong dung mot hang.
--- Neu khong du cho, khong INSERT claim.
+-- Only proceed if UPDATE affected exactly one row.
+-- If capacity is insufficient, do not INSERT claim.
 
 INSERT INTO resource_claim (
     tenant_id, claim_id, resource_id, subject_id,
@@ -256,17 +256,17 @@ VALUES (
     :quantity, 'HELD', :expires_at, 0
 );
 
--- Quota va ket qua idempotency thuoc cung transaction.
+-- Quota and idempotency result belong to the same transaction.
 COMMIT;
 ~~~
 
-SELECT có khóa giúp thực hiện quyết định trên pool theo thứ tự. Điều kiện trong UPDATE bảo vệ trực tiếp việc tăng lượng đã giữ. Nếu INSERT thất bại, transaction phải rollback cả phần tăng bộ đếm.
+A locking `SELECT` serializes decisions on the pool. The condition inside `UPDATE` directly protects incrementing the held quantity. If `INSERT` fails, the transaction must roll back the counter increment as well.
 
-Trong SQL rút gọn, không đủ chỗ có thể kết thúc bằng rollback. Nếu muốn lưu và phát lại kết quả từ chối nghiệp vụ, cần nhánh transaction rõ ràng: chưa thay đổi quota hay pool thì có thể ghi kết quả từ chối và commit. Nếu đã thay đổi một phần, phải hoàn tác bằng cơ chế transaction phù hợp trước khi lưu kết quả. Không commit một kết quả từ chối trong khi vẫn để lại tài nguyên đã trừ.
+In the abbreviated SQL, insufficient capacity can end with a rollback. If you want to persist and replay a business rejection result, you need an explicit transaction branch: if neither quota nor pool has been modified yet, the rejection result can be written and committed. If partial changes were made, they must be undone using an appropriate transaction mechanism before saving the result. Never commit a rejection result while leaving resources deducted.
 
-### 7.3. Minh họa cấu trúc service Java
+### 7.3. Java service structure illustration
 
-Đây là mã giả theo phong cách Java; tx, idem, pools, quotas và claims đại diện cho lớp truy cập dữ liệu, không phải thư viện có sẵn.
+This is Java-style pseudocode; `tx`, `idem`, `pools`, `quotas`, and `claims` represent data access layers, not out-of-the-box libraries.
 
 ~~~java
 ClaimResult claim(AuthContext auth, ClaimCommand cmd) {
@@ -317,57 +317,57 @@ ClaimResult claim(AuthContext auth, ClaimCommand cmd) {
 }
 ~~~
 
-Các điều kiện đi kèm:
+Accompanying conditions:
 
-- Tất cả lời gọi bên trong dùng cùng connection và transaction.
-- tx.required chỉ trả kết quả thành công ra ngoài sau commit.
-- Lỗi không đủ chỗ trong ví dụ Java làm rollback và không lưu kết quả từ chối.
-- readDatabaseWallClock phải đọc thời gian tại lúc gọi, sau khi chờ khóa. Không mặc định biểu thức trả thời điểm bắt đầu transaction có cùng ý nghĩa.
-- quantity phải giới hạn trước các phép cộng. BIGINT hoặc long không thay thế kiểm tra miền giá trị.
-- TTL được máy chủ xác định theo loại giữ chỗ mà subject được phép sử dụng.
-- Không gọi dịch vụ mạng chậm trong lúc giữ khóa pool.
+- All internal calls use the same connection and transaction.
+- `tx.required` returns the success result outward only after commit.
+- The insufficient capacity error in the Java example causes a rollback and does not save a rejection result.
+- `readDatabaseWallClock` must read the time when called, after waiting for locks. Do not assume an expression returning the transaction start time has the same semantics.
+- `quantity` must be bounded before arithmetic additions. `BIGINT` or `long` does not replace range validation.
+- TTL is determined by the server based on the hold type the subject is permitted to use.
+- Do not make slow network service calls while holding pool locks.
 
-Khi dùng framework quản lý transaction, cần kiểm tra ranh giới transaction thực tế, đường gọi phương thức và quy tắc rollback. Annotation đơn lẻ không chứng minh mọi thay đổi đã dùng cùng transaction.
+When using a transaction management framework, verify the actual transaction boundaries, method call paths, and rollback rules. A single annotation alone does not prove all changes share the same transaction.
 
-## 8. Xác nhận, trả chỗ và hết hạn
+## 8. Confirmation, release, and expiration
 
-### 8.1. Giao thức khóa chung
+### 8.1. Shared locking protocol
 
-Các luồng tạo, xác nhận, trả, hết hạn và hủy phải có thứ tự khóa thống nhất. Ví dụ:
+Creation, confirmation, release, expiration, and cancellation flows must share a consistent locking order. For example:
 
-1. Bản ghi idempotency của thao tác, nếu có.
-2. Các pool theo khóa đã sắp xếp.
-3. Các hàng quota theo khóa đã sắp xếp.
-4. Các claim theo khóa đã sắp xếp.
+1. The operation's idempotency record, if any.
+2. Pools in sorted key order.
+3. Quota rows in sorted key order.
+4. Claims in sorted key order.
 
-Khi cần tra claim_id để biết pool và subject, có thể đọc dữ liệu định tuyến trước nếu các trường đó bất biến sau khi tạo. Sau khi có đủ khóa, phải đọc lại trạng thái hiện hành và xác minh quyền trước khi quyết định.
+When looking up `claim_id` to find the pool and subject, routing data may be read beforehand if those fields are immutable after creation. After acquiring all locks, re-read current state and verify permissions before deciding.
 
-Không khóa claim trước trong worker hết hạn nhưng khóa pool trước trong API xác nhận. Không bổ sung khóa pool mới sau khi đã khóa quota nếu giao thức quy định toàn bộ pool phải được khóa trước. Thứ tự nhất quán giảm nguy cơ deadlock; ứng dụng vẫn phải xử lý deadlock hoặc xung đột với retry có giới hạn.
+Do not lock the claim first in the expiration worker while locking the pool first in the confirmation API. Do not acquire a new pool lock after already locking quota if the protocol dictates all pools must be locked first. Consistent ordering reduces deadlock risk; the application must still handle deadlocks or conflicts with bounded retries.
 
-### 8.2. Xác nhận
+### 8.2. Confirmation
 
-Trong transaction:
+Inside the transaction:
 
-1. Khóa đúng pool, quota cần thiết và claim.
-2. Kiểm tra tenant, subject, quyền thao tác và các điều kiện phê duyệt.
-3. Đọc thời gian chuẩn t sau khi có khóa.
-4. Nếu claim là HELD và t < expires_at, chuyển sang CONFIRMED.
-5. Giảm H và tăng C cùng lượng quantity.
-6. Ghi bằng chứng điều kiện xác nhận theo yêu cầu nghiệp vụ và commit.
+1. Lock the right pool, required quota, and claim.
+2. Verify tenant, subject, operation permissions, and approval conditions.
+3. Read authoritative time t after acquiring locks.
+4. If claim is `HELD` and t < `expires_at`, transition to `CONFIRMED`.
+5. Decrease H and increase C by the same `quantity`.
+6. Record proof of confirmation conditions per business requirements and commit.
 
-H + C không đổi, nên xác nhận không phải lần cấp thêm. Nếu quota tính cả HELD và CONFIRMED thì tổng quota của subject cũng không đổi.
+H + C remains unchanged, so confirmation is not an additional allocation. If quota counts both `HELD` and `CONFIRMED`, the subject's total quota usage is also unchanged.
 
-Nếu claim đã CONFIRMED, phản hồi lặp lại phải biểu diễn trạng thái đã xác nhận, không tăng C lần nữa. Nếu claim là EXPIRED, RELEASED hoặc CANCELLED, không khôi phục quyền cũ.
+If the claim is already `CONFIRMED`, repeated responses must represent the confirmed state and must not increment C again. If the claim is `EXPIRED`, `RELEASED`, or `CANCELLED`, do not restore the old right.
 
-Nếu đã quá hạn nhưng còn HELD, transaction có thể chuyển sang EXPIRED và hoàn tài nguyên, rồi trả kết quả “không thể xác nhận”. Nhánh này phải commit việc thu hồi trước khi trả lỗi nghiệp vụ. Ném exception làm rollback toàn bộ transaction sẽ hủy cả việc hoàn tài nguyên vừa thực hiện.
+If already overdue while still `HELD`, the transaction may transition it to `EXPIRED`, return the resources, and then return a "cannot confirm" result. This branch must commit the reclamation before returning the business error. Throwing an exception that rolls back the entire transaction would undo the resource return just performed.
 
-Một request đến trước hạn nhưng chờ khóa đến sau hạn không mặc nhiên được xác nhận. Điều kiện còn hạn phải được đánh giá khi đã có quyền quyết định độc quyền trên claim.
+A request that arrives before the deadline but waits on a lock until after the deadline does not automatically get confirmed. The unexpired condition must be evaluated once exclusive decision rights over the claim are held.
 
-### 8.3. Chủ động trả và thu hồi hết hạn
+### 8.3. Voluntary release and expiration reclamation
 
-Chủ động trả khi còn hạn tạo chuyển trạng thái HELD → RELEASED. Nếu đã quá hạn, có thể chuẩn hóa thành HELD → EXPIRED. Cả hai đều giảm H và lượng quota đang bị chiếm dụng tương ứng.
+Voluntarily releasing while unexpired performs the `HELD → RELEASED` transition. If already overdue, it can be normalized to `HELD → EXPIRED`. Both decrease H and the occupied quota accordingly.
 
-Worker có thể tìm ứng viên bằng truy vấn nhẹ:
+A worker can find candidates with a lightweight query:
 
 ~~~sql
 SELECT tenant_id, claim_id, resource_id, subject_id
@@ -376,7 +376,7 @@ WHERE state = 'HELD'
   AND expires_at <= :candidate_scan_time;
 ~~~
 
-Đây chỉ là danh sách ứng viên. Khi xử lý từng claim, worker phải mở transaction, lấy khóa theo cùng giao thức và kiểm tra lại state cùng expires_at bằng thời gian quyết định hiện tại. Claim có thể đã được xác nhận, trả hoặc gia hạn trước khi worker có khóa.
+This is only a candidate list. When processing each claim, the worker must open a transaction, acquire locks following the same protocol, and re-check `state` and `expires_at` using the current decision time. The claim may have already been confirmed, released, or renewed before the worker acquired the lock.
 
 ~~~sql
 UPDATE resource_claim
@@ -388,273 +388,273 @@ WHERE tenant_id = :tenant_id
   AND expires_at <= :decision_time;
 ~~~
 
-Chỉ khi câu lệnh ảnh hưởng đúng một hàng mới được giảm H và quota theo quantity đã đọc dưới khóa. Các thay đổi cùng transaction; nếu kiểm tra bộ đếm thất bại thì rollback và ghi nhận lỗi nhất quán để điều tra.
+Only when the statement affects exactly one row may H and quota be decremented by the `quantity` read under lock. All changes happen in the same transaction; if counter checks fail, roll back and record a consistency error for investigation.
 
-Không giảm bộ đếm theo dữ liệu quét cũ. Hai worker có thể cùng thấy một ứng viên, nhưng chỉ một lần chuyển HELD → EXPIRED được phép hoàn tài nguyên.
+Do not decrement counters based on stale scan data. Two workers may see the same candidate, but only one `HELD → EXPIRED` transition is allowed to return resources.
 
-### 8.4. Xác nhận đua với hết hạn
+### 8.4. Confirmation racing against expiration
 
-Hai kết quả hợp lệ:
+Two valid outcomes:
 
-- Xác nhận có khóa, kiểm tra thấy còn hạn và commit CONFIRMED; worker đọc lại rồi bỏ qua claim.
-- Worker chuyển claim quá hạn sang EXPIRED và commit; xác nhận sau đó bị từ chối.
+- Confirmation acquires the lock, checks that it is still unexpired, and commits `CONFIRMED`; the worker re-reads and skips the claim.
+- The worker transitions the overdue claim to `EXPIRED` and commits; subsequent confirmation is rejected.
 
-Nếu xác nhận lấy được khóa sau expires_at, nó không được thành công chỉ vì worker chưa chạy. Lịch chạy worker quyết định độ nhanh thu hồi, không quyết định hiệu lực của quyền xác nhận.
+If confirmation acquires the lock after `expires_at`, it must not succeed simply because the worker has not run yet. Worker schedule determines how fast reclamation occurs, not the validity of confirmation rights.
 
-## 9. Idempotency và chống tích trữ
+## 9. Idempotency and anti-hoarding
 
-### 9.1. Xử lý yêu cầu gửi lại
+### 9.1. Handling retried requests
 
-Khóa idempotency cần được ràng buộc ít nhất với tenant, danh tính gọi đã xác thực, loại thao tác và key mà client gửi.
+The idempotency key must be bound at least to the tenant, authenticated caller identity, operation type, and client-supplied key.
 
-Dấu vân tay nội dung gồm subject, tài nguyên, quantity và các lựa chọn ảnh hưởng kết quả. Nếu client chọn báo giá có định danh, định danh đó cũng phải thuộc nội dung được ràng buộc và được máy chủ kiểm tra hiệu lực.
+The payload fingerprint includes the subject, resource, `quantity`, and options affecting the outcome. If the client selects an identified quote, that identifier must also be part of the bound payload and verified by the server for validity.
 
-| Tình huống | Hành vi |
+| Scenario | Behavior |
 | --- | --- |
-| Key mới | Thực hiện tối đa một lần tạo có hiệu lực |
-| Cùng key, cùng nội dung, đã có kết quả | Trả kết quả tạo ban đầu đã lưu |
-| Cùng key, nội dung khác | Từ chối xung đột |
-| Cùng key, lần đầu đang xử lý | Chờ có giới hạn hoặc trả trạng thái đang xử lý |
-| Transaction tạo bị rollback | Không để lại claim hoặc tài nguyên đã trừ một phần |
+| New key | Execute at most one effective creation |
+| Same key, same payload, result exists | Return stored initial creation result |
+| Same key, different payload | Reject conflict |
+| Same key, first attempt in progress | Bounded wait or return in-progress status |
+| Creation transaction rolled back | Leave no partial claim or deducted resources |
 
-Cần ràng buộc duy nhất ở nơi lưu idempotency để hai instance không cùng “không thấy key” rồi tạo hai claim. Trong mô hình một transaction, bản ghi và kết quả hoàn thành được commit cùng claim; không commit trạng thái đang xử lý vô thời hạn nếu không có cơ chế phục hồi.
+A unique constraint is needed in the idempotency store so two instances do not both "miss the key" and create two claims. In a single-transaction model, the record and completion result are committed together with the claim; do not commit an indefinite in-progress status without a recovery mechanism.
 
-Ví dụ mất phản hồi:
+Lost-response example:
 
-1. Transaction tạo claim thành công.
-2. Server mất kết nối trước khi client nhận claim_id.
-3. Client gửi lại cùng key.
-4. Server trả claim_id đã tạo, không trừ thêm chỗ.
+1. Claim creation transaction succeeds.
+2. Server loses connection before the client receives `claim_id`.
+3. Client resends with the same key.
+4. Server returns the created `claim_id`, without deducting additional seats.
 
-Phản hồi phát lại mô tả kết quả lần tạo ban đầu. Claim có thể đã hết hạn hoặc bị hủy sau đó. API cần cung cấp cách đọc trạng thái hiện tại; phát lại phản hồi cũ không đồng nghĩa quyền vẫn còn hiệu lực.
+The replayed response describes the initial creation outcome. The claim may have expired or been cancelled afterward. The API should provide a way to read current state; replaying an old response does not imply the right is still valid.
 
-Thời gian giữ bản ghi idempotency phải phù hợp khoảng retry được hỗ trợ. Xóa key sau 30 giây trong khi cho phép retry 5 phút có thể khiến retry muộn bị hiểu là yêu cầu mới. Hợp đồng API phải xác định giới hạn này.
+Idempotency record retention must match the supported retry window. Deleting keys after 30 seconds while allowing 5-minute retries may cause late retries to be treated as new requests. The API contract must specify this limit.
 
-### 9.2. Nhiều key vẫn có thể chiếm hết chỗ
+### 9.2. Multiple keys can still exhaust capacity
 
-Idempotency không ngăn một khách hàng gửi 1.000 request với 1.000 key. Cần chính sách bổ sung:
+Idempotency does not stop a customer from sending 1,000 requests with 1,000 keys. Additional policies are required:
 
-- Quota theo subject, tính HELD và CONFIRMED theo định nghĩa.
-- Giới hạn số lượng và số lượt giữ đang hoạt động.
-- Thời gian giữ tối đa và chính sách gia hạn.
-- Điều kiện đủ tư cách nhận tài nguyên.
-- Giới hạn tốc độ tạo, hủy và tạo lại.
-- Kiểm soát hành vi nhiều danh tính theo mức bảo đảm của sản phẩm.
+- Per-subject quota, counting `HELD` and `CONFIRMED` as defined.
+- Limits on quantity and number of active holds.
+- Maximum hold duration and renewal policy.
+- Eligibility conditions to receive resources.
+- Rate limits on creating, cancelling, and recreating.
+- Multi-identity abuse controls according to product assurance requirements.
 
-Quota phải được kiểm tra và cập nhật nguyên tử. Nếu hai request cùng thấy subject đang giữ 3 trong giới hạn 4 rồi mỗi request giữ thêm 1, invariant vẫn bị phá dù pool còn nhiều chỗ.
+Quota must be checked and updated atomically. If two requests both see the subject holding 3 out of a limit of 4 and each holds 1 more, the invariant is still broken even if the pool has plenty of capacity left.
 
-Rate limit điều tiết tốc độ. Quota giới hạn lượng đang bị chiếm dụng hoặc tổng quyền đã cấp theo phạm vi. Giới hạn request mỗi phút không thay thế giới hạn số ghế.
+Rate limits throttle request rate. Quotas limit currently occupied volume or total granted rights within scope. Requests-per-minute limits do not replace seat count limits.
 
-IP và thiết bị là tín hiệu hỗ trợ: nhiều người hợp lệ có thể chung mạng, còn người lạm dụng có thể đổi địa chỉ. Không dùng IP làm định nghĩa duy nhất của subject.
+IP addresses and devices are supporting signals: many legitimate users may share a network, while abusers can switch addresses. Do not use IP as the sole definition of a subject.
 
-## 10. TTL, gia hạn và công bằng
+## 10. TTL, renewal, and fairness
 
-### 10.1. Thời hạn phản ánh chi phí chiếm dụng
+### 10.1. Expiration reflecting occupancy cost
 
-TTL quá dài cho phép giữ tài nguyên mà không hoàn tất; TTL quá ngắn làm người dùng hợp lệ mất quyền khi thực hiện điều kiện cần thiết.
+Too long a TTL lets resources be held without completion; too short a TTL causes legitimate users to lose rights while fulfilling required steps.
 
-Cần xác định:
+Need to define:
 
-- Thời gian giữ mặc định.
-- Thời gian giữ tối đa tính từ lúc tạo ban đầu.
-- Số lần gia hạn và điều kiện được gia hạn.
-- Có cho gia hạn sau khi hết hạn hay không; ví dụ này không cho phép.
-- Hành vi khi đang thanh toán hoặc chờ phê duyệt bên ngoài.
+- Default hold duration.
+- Maximum hold duration measured from initial creation.
+- Number of renewals and conditions for renewal.
+- Whether renewal is allowed after expiration; this example disallows it.
+- Behavior during payment or waiting for external approval.
 
-Nếu mỗi lần gọi đều được đặt expires_at = now + TTL, client có thể gia hạn vô hạn. Cần giới hạn theo created_at hoặc một mốc tuyệt đối do máy chủ quản lý.
+If every call sets `expires_at = now + TTL`, the client can renew indefinitely. A cap based on `created_at` or a server-managed absolute deadline is required.
 
-Gia hạn phải kiểm tra quyền, trạng thái và thời gian trong transaction. Worker đã chọn ứng viên phải đọc lại expires_at sau khi có khóa.
+Renewal must check permissions, state, and time inside a transaction. A worker that picked candidates must re-read `expires_at` after acquiring the lock.
 
-### 10.2. Thu hồi theo kịp tải thực tế
+### 10.2. Reclamation keeping pace with real load
 
-Có thể kết hợp worker nền theo lô nhỏ, thu hồi khi truy cập claim quá hạn và thu hồi có giới hạn khi pool thiếu chỗ.
+You can combine small-batch background workers, reclamation on accessing overdue claims, and bounded reclamation when the pool runs low on capacity.
 
-Nếu thu hồi claim của nhiều subject, phải giữ thứ tự khóa đã quy định. Không mở transaction quá lớn hoặc khóa tùy tiện thêm quota của chủ thể khác trong lúc đã đi qua bước khóa claim.
+If reclaiming claims across multiple subjects, maintain the prescribed locking order. Do not open overly large transactions or arbitrarily lock additional subjects' quotas after already passing the claim-locking step.
 
-Worker chậm làm tài nguyên bị giữ lâu hơn về mặt bộ đếm. Cần thu hồi đáng tin cậy và theo dõi độ trễ; không bỏ qua kiểm tra sức chứa để bù cho worker.
+Slow workers keep resources held longer in terms of counters. Reliable reclamation and latency monitoring are needed; do not bypass capacity checks to compensate for workers.
 
-### 10.3. Hàng đợi và mức ưu tiên
+### 10.3. Queues and priority levels
 
-Cấp chỗ theo ai đến trước cần định nghĩa “đến trước” ở đâu: nhận HTTP, vào hàng đợi hay lúc quyết định transaction. Thứ tự lấy khóa của cơ sở dữ liệu không tự bảo đảm công bằng theo thời điểm bấm nút.
+First-come, first-served allocation needs to define where "first-come" happens: HTTP receipt, queue entry, or transaction decision time. Database lock acquisition order does not automatically guarantee fairness by button-click time.
 
-Nếu dùng hàng đợi:
+If using a queue:
 
-- Ticket và mức ưu tiên do máy chủ cấp, xác minh.
-- Client không được tự tăng priority hoặc dùng lại ticket đã tiêu thụ.
-- Quy tắc bỏ hàng, hết hạn và thử lại phải rõ ràng.
-- Người được gọi từ hàng đợi vẫn phải qua kiểm tra sức chứa cuối cùng.
+- Tickets and priority levels are issued and verified by the server.
+- Clients must not self-escalate priority or reuse consumed tickets.
+- Queue abandonment, expiration, and retry rules must be explicit.
+- Users called from the queue must still pass the final capacity check.
 
-Bảo toàn sức chứa và công bằng là hai mục tiêu cần thiết kế riêng. Cơ chế chống cấp thừa có thể đúng nhưng vẫn để một nhóm bot liên tục thắng chỗ.
+Capacity preservation and fairness are two separate design goals. Over-allocation prevention can be completely correct while still letting a group of bots repeatedly win all seats.
 
-## 11. Quyền theo đối tượng và điều kiện phê duyệt
+## 11. Object-level permissions and approval conditions
 
-Mọi endpoint đọc, xác nhận, trả, gia hạn hoặc hủy đều phải kiểm tra:
+Every read, confirm, release, renew, or cancel endpoint must check:
 
 ~~~text
-actor thuộc tenant nào?
-actor có được thao tác thay subject này không?
-claim có thuộc đúng tenant và subject được phép không?
-thao tác có hợp lệ với state hiện tại không?
-bằng chứng phê duyệt hoặc thanh toán có đúng claim này không?
+Which tenant does the actor belong to?
+Is the actor allowed to operate on behalf of this subject?
+Does the claim belong to the right tenant and allowed subject?
+Is the operation valid for the current state?
+Does the approval or payment proof match this specific claim?
 ~~~
 
-Không tải claim bằng claim_id rồi mặc định người biết mã được thao tác. Truy vấn cần giới hạn tenant; chính sách xác minh subject hoặc quyền quản trị được giao.
+Do not load a claim by `claim_id` and assume whoever knows the ID is allowed to operate on it. Queries must be tenant-scoped; policies verify the subject or delegated management rights.
 
-Bằng chứng phê duyệt phải gắn với nội dung được duyệt. Nếu quản lý duyệt 1 chỗ cho khách A, client không được đổi quantity thành 4 hoặc chuyển quyền đó sang khách B rồi xác nhận.
+Approval evidence must be bound to the approved content. If a manager approves 1 seat for customer A, the client must not change `quantity` to 4 or transfer that right to customer B and confirm.
 
-Nếu có giá, máy chủ tra giá hoặc báo giá hợp lệ, tính tổng tiền và kiểm tra quan hệ giữa thanh toán với claim. Giá thấp hơn hoặc cờ paid = true từ client không phải điều kiện đủ.
+If there is a price, the server looks up the valid price or quote, computes the total amount, and verifies the link between payment and claim. A lower price or a `paid = true` flag from the client is insufficient.
 
-Khi nội dung đã duyệt thay đổi, cần giữ nội dung claim bất biến hoặc tăng phiên bản và yêu cầu duyệt lại phiên bản mới.
+When approved content changes, either keep claim content immutable or increment a version and require re-approval of the new version.
 
-Nhật ký cần thể hiện ai cấp, xác nhận, hủy, theo quyền nào và phiên bản chính sách nào. Điều này giúp phát hiện đường API cho phép bỏ qua một bước bắt buộc.
+Logs should show who granted, confirmed, cancelled, under what authority, and which policy version. This helps detect API paths that allow bypassing a mandatory step.
 
-## 12. Thanh toán và dịch vụ bên ngoài
+## 12. Payments and external services
 
-Cơ sở dữ liệu phân bổ không thể tự commit nguyên tử cùng cổng thanh toán qua HTTP thông thường.
+The allocation database cannot automatically commit atomically alongside a payment gateway over ordinary HTTP.
 
-Không giữ khóa pool trong lúc gọi mạng rồi giả định mọi sự cố đều rollback được. Thanh toán có thể thành công dù ứng dụng hết thời gian chờ và transaction local bị hủy.
+Do not hold pool locks during network calls assuming every failure can be rolled back. A payment can succeed even if the application times out and the local transaction aborts.
 
-Một mô hình có thể là:
+A possible model:
 
-1. Tạo claim HELD cùng dữ liệu cần thiết và sự kiện outbox trong transaction local.
-2. Sau commit, xử lý thanh toán hoặc phê duyệt với idempotency phù hợp.
-3. Xác thực nguồn kết quả và ánh xạ đúng payment, claim, số lượng, tiền và phiên bản.
-4. Chuyển trạng thái theo chính sách nghiệp vụ.
+1. Create a `HELD` claim with necessary data and an outbox event in a local transaction.
+2. After commit, process payment or approval with appropriate idempotency.
+3. Verify the result source and accurately match payment, claim, quantity, amount, and version.
+4. Transition state per business policy.
 
-Phải có nhánh khi thanh toán đến sau lúc claim hết hạn:
+There must be a branch when payment arrives after the claim expires:
 
-- Nếu chính sách cho phép, thử cấp lại bằng quyết định mới với kiểm tra sức chứa đầy đủ.
-- Hoặc hoàn tiền, xử lý bù theo chính sách.
+- If policy allows, attempt re-allocation via a new decision with full capacity checks.
+- Or refund / handle compensation according to policy.
 
-Không hồi sinh EXPIRED và tăng C trực tiếp khi tài nguyên đã được cấp cho người khác.
+Do not resurrect `EXPIRED` and increment C directly when the resource has already been granted to someone else.
 
-Nếu cần bảo đảm quyền trong thời gian thanh toán, phải mô hình hóa trạng thái và thời hạn chiếm dụng. Trạng thái trung gian vẫn thuộc phép tính sức chứa; đổi tên thành PAYMENT_PENDING không làm lượng chiếm dụng biến mất khỏi invariant.
+If rights must be guaranteed during payment, model the occupancy state and duration explicitly. An intermediate state still belongs to the capacity calculation; renaming it `PAYMENT_PENDING` does not remove the occupied quantity from the invariant.
 
-Với nhiều dịch vụ, chọn rõ nơi có thẩm quyền cấp tài nguyên. Distributed lock riêng lẻ không thay thế việc lưu quyết định và xử lý retry bền vững.
+With multiple services, clearly choose the authority for resource allocation. A standalone distributed lock does not replace persisting decisions and durable retry handling.
 
-## 13. Fencing khi quyền được sử dụng ngoài cơ sở dữ liệu
+## 13. Fencing when rights are used outside the database
 
-Với ghế sự kiện, claim có thể là quyền cần bảo vệ. Với slot tác vụ hoặc máy ảo, worker còn truy cập tài nguyên thực sau khi được cấp.
+For event seats, the claim itself may be the right to protect. For task slots or VMs, a worker also accesses the real resource after being granted.
 
-Tình huống:
+Scenario:
 
-1. Worker A giữ slot và bắt đầu xử lý.
-2. A bị treo hoặc mất kết nối, lease hết hạn.
-3. Hệ thống cấp cùng slot cho B.
-4. A hoạt động trở lại và tiếp tục ghi dữ liệu.
+1. Worker A holds a slot and starts processing.
+2. A hangs or loses connection; the lease expires.
+3. The system grants the same slot to B.
+4. A resumes and continues writing data.
 
-Thu hồi claim chưa chắc dừng được A. Có thể dùng fencing token khi cần ngăn chủ cũ tiếp tục gây tác động:
+Reclaiming the claim may not stop A. A fencing token can be used when the old owner must be prevented from causing further side effects:
 
-- Mỗi lần cấp lại cùng tài nguyên hoặc slot có một thế hệ tăng đơn điệu.
-- Worker gửi token khi thao tác với tài nguyên đích.
-- Nơi nhận kiểm tra nguyên tử và từ chối thế hệ cũ.
+- Each re-allocation of the same resource or slot has a monotonically increasing generation.
+- The worker sends the token when operating on the target resource.
+- The receiver checks atomically and rejects stale generations.
 
-Version tăng riêng trên từng claim mới không đương nhiên là fencing token của slot. Nếu claim A và B cùng bắt đầu ở version 0 thì không biết ai được cấp sau. Token phải tăng theo đúng tài nguyên cần loại bỏ chủ cũ.
+A version incrementing independently per new claim is not automatically a slot fencing token. If claims A and B both start at version 0, you cannot tell who was granted later. Tokens must increment per specific resource from which stale owners must be fenced out.
 
-Fencing có tác dụng khi nơi nhận thực sự kiểm tra token và giữ được thông tin thế hệ. Nó không thay thế xác thực, kiểm tra thời hạn hoặc cơ chế hủy công việc. Nếu tài nguyên đích không hỗ trợ fencing, phải có cách khác để cô lập hoặc dừng quyền cũ trước khi cấp lại.
+Fencing works only when the receiver actually checks the token and retains generation state. It does not replace authentication, deadline checks, or job cancellation mechanisms. If the target resource does not support fencing, another mechanism must isolate or revoke the old right before re-allocating.
 
-## 14. Kiểm thử tình huống tấn công logic
+## 14. Testing logic attack scenarios
 
-Phải quan sát cả kết quả API lẫn dữ liệu đã commit. HTTP 200 hoặc 409 riêng lẻ không chứng minh tài nguyên được bảo toàn.
+Both API results and committed database data must be observed. HTTP 200 or 409 alone does not prove resources are conserved.
 
-| Tình huống | Cách thực hiện | Điều phải khẳng định |
+| Scenario | How to execute | What must be asserted |
 | --- | --- | --- |
-| Tranh chỗ cuối | Hai connection cùng xin 1 chỗ khi K = 1 | Chỉ một claim có hiệu lực; H + C = 1 |
-| Nhiều request đồng thời | Tổng quantity yêu cầu lớn hơn K | Lượng cấp không vượt K |
-| Retry sau mất phản hồi | Commit rồi ngắt phản hồi, gửi lại cùng key | Cùng claim_id, không tăng H lần nữa |
-| Trùng key khác nội dung | Đổi quantity hoặc subject, giữ key | Từ chối xung đột, dữ liệu không đổi |
-| Nhiều key vượt quota | Cùng subject gửi đồng thời key khác nhau | Tổng lượng trong phạm vi không vượt L |
-| Quantity không hợp lệ | 0, số âm, quá lớn, số thập phân | Bị từ chối trước khi thay đổi dữ liệu |
-| Sai quyền đối tượng | Đổi sang claim_id của người khác | Không đọc dữ liệu nhạy cảm hoặc thay đổi quyền |
-| Sai tenant | Dùng resource_id của tenant khác | Không tác động tài nguyên ngoài phạm vi |
-| Xác nhận đua hết hạn | Hai transaction xử lý cùng claim | Một chuyển trạng thái thắng; bộ đếm khớp |
-| Đúng biên thời gian | Quyết định tại t = expires_at | Xác nhận bị từ chối |
-| Chờ khóa qua thời hạn | Chặn xác nhận đến quá hạn | Không dùng thời gian đọc trước khi chờ |
-| Worker chạy lặp | Hai worker thu hồi cùng claim | Chỉ giảm H và quota một lần |
-| Ứng viên hết hạn đã cũ | Gia hạn sau quét, trước khi worker có khóa | Worker không thu hồi claim còn hạn |
-| Xác nhận hoặc trả lặp | Gọi lại sau lần thành công | Không đổi bộ đếm lần hai |
-| Lỗi giữa transaction | Lỗi sau tăng H, trước INSERT hoặc commit | Không lưu thay đổi riêng lẻ |
-| Thanh toán đến muộn | Gửi kết quả sau EXPIRED | Không hồi sinh quyền; xử lý bù đúng chính sách |
-| Giảm capacity | Đặt K nhỏ hơn H + C | Từ chối hoặc qua quy trình thu hồi rõ ràng |
-| Chủ lease cũ quay lại | A dùng token cũ sau khi slot cấp cho B | Nơi nhận từ chối A nếu có fencing |
+| Contention for last seat | Two connections simultaneously request 1 seat when K = 1 | Only one valid claim; H + C = 1 |
+| Multiple concurrent requests | Total requested `quantity` exceeds K | Granted amount never exceeds K |
+| Retry after lost response | Commit then drop response, resend same key | Same `claim_id`, H not incremented again |
+| Duplicate key, different payload | Change `quantity` or `subject`, keep key | Conflict rejected, data unchanged |
+| Multiple keys bypassing quota | Same subject sends concurrent requests with different keys | Total within scope does not exceed L |
+| Invalid `quantity` | 0, negative, huge, decimal | Rejected before altering data |
+| Wrong object permission | Switch to another user's `claim_id` | No sensitive data read or rights modified |
+| Wrong tenant | Use another tenant's `resource_id` | No impact on out-of-scope resources |
+| Confirmation racing expiration | Two transactions process same claim | One state transition wins; counters match |
+| Exact time boundary | Decision at t = `expires_at` | Confirmation rejected |
+| Lock wait past deadline | Block confirmation until overdue | Does not use timestamp read before waiting |
+| Repeated worker execution | Two workers reclaim the same claim | H and quota decremented only once |
+| Stale expiration candidate | Renew after scan, before worker locks | Worker does not reclaim unexpired claim |
+| Repeated confirm or release | Call again after success | Counters not changed a second time |
+| Mid-transaction failure | Error after incrementing H, before INSERT or commit | No partial changes saved |
+| Late payment arrival | Deliver result after `EXPIRED` | Do not resurrect right; compensate per policy |
+| Capacity reduction | Set K smaller than H + C | Reject or follow explicit reclamation workflow |
+| Old lease holder returns | A uses old token after slot granted to B | Receiver rejects A if fencing is used |
 
-Tổ chức kiểm thử đồng thời:
+Organizing concurrency tests:
 
-1. Dùng nhiều transaction và connection thật trên hệ quản trị mục tiêu.
-2. Dùng barrier hoặc cơ chế điều phối để chạm đúng điểm cạnh tranh.
-3. Chủ động giữ rồi nhả khóa theo kịch bản.
-4. Thu thập mọi kết quả, kể cả deadlock, timeout và retry.
-5. Truy vấn lại dữ liệu đã commit để kiểm tra invariant.
+1. Use multiple real transactions and connections against the target DBMS.
+2. Use barriers or coordination mechanisms to hit exact contention points.
+3. Deliberately hold and release locks per scenario.
+4. Collect all results, including deadlocks, timeouts, and retries.
+5. Re-query committed data to verify invariants.
 
-Không chỉ dùng mock repository hoặc sleep ngẫu nhiên rồi kết luận không có race condition. Sleep có thể không tạo lịch thực thi gây lỗi. Nguồn clock phục vụ kiểm thử phải phản ánh đúng quyết định sau khi lấy khóa.
+Do not use only mock repositories or random sleeps and conclude there is no race condition. Sleep may fail to produce the interleaving that triggers the bug. Test clocks must accurately reflect decisions made after lock acquisition.
 
-Các phép đối soát:
+Reconciliation checks:
 
 ~~~text
 held_qty
-    = SUM(quantity của claim có state HELD)
+    = SUM(quantity of claims with state HELD)
 
 confirmed_qty
-    = SUM(quantity của claim có state CONFIRMED)
+    = SUM(quantity of claims with state CONFIRMED)
 
 held_qty + confirmed_qty <= capacity_qty
 
 quota_used(subject, scope)
-    = SUM(quantity của các claim được chính sách quota tính vào)
+    = SUM(quantity of claims counted by quota policy)
 ~~~
 
-Đối soát cần ảnh chụp nhất quán hoặc đồng bộ phù hợp. Đọc bộ đếm trước một commit và danh sách claim sau commit có thể tạo kết quả sai lệch giả.
+Reconciliation requires a consistent snapshot or appropriate synchronization. Reading counters before a commit and the claim list after commit can produce false discrepancies.
 
-Trong mô hình này, SUM cho HELD không lọc expires_at. Khi transaction chuyển sang EXPIRED, tập claim và bộ đếm mới thay đổi cùng nhau.
+In this model, `SUM` for `HELD` does not filter by `expires_at`. Only when a transaction transitions to `EXPIRED` do the claim set and counter change together.
 
-## 15. Quan sát và xử lý sai lệch
+## 15. Observability and handling discrepancies
 
-Nên theo dõi:
+Things worth monitoring:
 
-- Tỷ lệ cấp thành công, thiếu sức chứa, vượt quota và từ chối quyền.
-- Thời gian chờ khóa, deadlock, retry và độ dài hàng đợi.
-- Số claim HELD quá hạn chưa thu hồi, lượng bị giữ và độ trễ thu hồi.
-- Hành vi tạo rồi hủy, gia hạn và hết hạn theo nhóm.
-- Idempotency replay và xung đột nội dung cùng key.
-- Sai lệch giữa bộ đếm, tổng claim và quota.
-- Xác nhận muộn hoặc thao tác bị từ chối vì fencing token cũ.
+- Success rate, insufficient capacity, quota exceeded, and permission denials.
+- Lock wait time, deadlocks, retries, and queue depth.
+- Count of overdue `HELD` claims not yet reclaimed, held volume, and reclamation lag.
+- Create-then-cancel, renewal, and expiration patterns by cohort.
+- Idempotency replays and same-key payload conflicts.
+- Discrepancies between counters, claim sums, and quotas.
+- Late confirmations or operations rejected due to stale fencing tokens.
 
-Audit log có thể chứa claim_id, resource_id, tenant, actor, subject, trạng thái trước/sau, quantity, thời điểm quyết định và lý do từ chối, với quyền truy cập log phù hợp. Không ghi token xác thực hoặc dữ liệu thanh toán nhạy cảm.
+Audit logs can include `claim_id`, `resource_id`, tenant, actor, subject, before/after state, `quantity`, decision timestamp, and denial reason, with appropriate log access controls. Do not log authentication tokens or sensitive payment data.
 
-Không dùng từng claim_id hay subject_id làm nhãn metric có số lượng giá trị không giới hạn. Metric tổng hợp phục vụ vận hành; log được kiểm soát phục vụ điều tra đối tượng cụ thể.
+Do not use individual `claim_id` or `subject_id` values as unbounded metric labels. Aggregated metrics serve operations; access-controlled logs serve specific object investigations.
 
-Nếu bộ đếm lệch dữ liệu claim, không đặt lại lượng trống bằng tay trong lúc hệ thống vẫn cấp chỗ. Cần kiểm soát đường ghi liên quan, xác định nguồn dữ liệu chuẩn, sửa có điều phối và lưu vết. Sửa bộ đếm mà bỏ qua claim có quyền thực có thể tạo thêm lượt cấp vượt sức chứa.
+If counters diverge from claim data, do not manually reset available capacity while the system is still allocating seats. You must control related write paths, identify the authoritative data source, repair in a coordinated way, and keep an audit trail. Fixing counters while ignoring claims that hold real rights can lead to additional over-capacity allocations.
 
-## 16. Những thiết kế dễ gây sai quy tắc
+## 16. Designs prone to rule violations
 
-| Thiết kế | Vấn đề | Hướng thay thế |
+| Design | Issue | Better alternative |
 | --- | --- | --- |
-| Frontend khóa nút sau một lần bấm | Vẫn gửi request trực tiếp được | Idempotency và kiểm tra máy chủ |
-| Đọc số dư rồi ghi số đã tính | Hai request dùng dữ liệu cũ | Khóa hoặc cập nhật có điều kiện |
-| Chỉ giới hạn request | Nhiều request nhỏ vẫn giữ hết chỗ | Quota theo lượng và subject |
-| Cấp ở Redis, ghi claim ở DB riêng | Sự cố có thể làm hai nơi lệch nhau | Nơi quyết định chuẩn và giao thức nhất quán |
-| Hết TTL thì cộng chỗ, không kiểm tra state | Worker lặp trả nhiều lần | Chuyển trạng thái có điều kiện cùng transaction |
-| Chỉ kiểm tra HELD khi xác nhận | Claim quá hạn vẫn được nhận | Kiểm tra state và thời gian |
-| Gia hạn vô hạn khi client ping | Một người giữ chỗ mãi | Thời hạn tuyệt đối và điều kiện gia hạn |
-| Tin claim_id khó đoán | Biết mã là có thể chiếm quyền | Quyền theo tenant, subject và thao tác |
-| Retry bằng key mới | Tạo thêm claim sau phản hồi mất | Dùng lại key trong khoảng được hỗ trợ |
-| Chỉ bảo vệ endpoint tạo | Hủy hoặc chỉnh capacity làm lệch số lượng | Mọi đường thay đổi giữ cùng invariant |
+| Frontend disables button after one click | Direct requests can still be sent | Idempotency and server-side checks |
+| Read balance then write computed number | Two requests use stale data | Locking or conditional updates |
+| Rate-limit requests only | Many small requests still take all seats | Volume- and subject-based quota |
+| Allocate in Redis, write claim in separate DB | Failures can cause the two stores to diverge | Single authoritative decision point and consistent protocol |
+| Add seats on TTL expiry without checking state | Repeated workers return seats multiple times | Conditional state transition in the same transaction |
+| Check only `HELD` on confirmation | Overdue claims still get accepted | Check both state and time |
+| Infinite renewal on client ping | One person holds seats forever | Absolute deadline and renewal conditions |
+| Trust hard-to-guess `claim_id` | Knowing the ID allows seizing rights | Permissions by tenant, subject, and action |
+| Retry with a new key | Creates extra claims after lost response | Reuse key within supported window |
+| Protect only the create endpoint | Cancel or capacity edits skew counts | Every write path preserves the same invariant |
 
-Nếu cần đồng thời nhiều tài nguyên, chẳng hạn phòng và thiết bị, phải quyết định có cho cấp một phần không. Với thao tác tất cả hoặc không có gì trong một cơ sở dữ liệu, khóa các pool theo thứ tự ổn định, kiểm tra toàn bộ rồi commit cùng transaction. Với nhiều hệ thống, cần giao thức đặt trước và xử lý bù tương ứng.
+If multiple resources are needed simultaneously, such as a room and equipment, decide whether partial allocation is allowed. For all-or-nothing operations in one database, lock pools in a stable order, check everything, then commit in the same transaction. Across multiple systems, a reservation protocol and corresponding compensation handling are required.
 
-## 17. Checklist áp dụng
+## 17. Implementation checklist
 
-- Đơn vị tài nguyên và phạm vi tenant nào được bảo vệ?
-- HELD, CONFIRMED và trạng thái trung gian nào chiếm sức chứa?
-- Ai là actor, ai là subject và quota tính trên ai?
-- Pool, claim, quota và idempotency có cùng ranh giới commit không?
-- Tạo, xác nhận, trả, hết hạn, gia hạn và chỉnh capacity có theo cùng giao thức đồng thời không?
-- Thời gian hiệu lực được quyết định sau khi có khóa bằng nguồn clock nào?
-- Cùng key khác nội dung xử lý ra sao; idempotency được lưu bao lâu?
-- Có ngăn tích trữ bằng nhiều key và gia hạn vô hạn không?
-- Phê duyệt, thanh toán có gắn đúng claim và nội dung được duyệt không?
-- Worker chạy lại hoặc chủ lease cũ quay lại có thể gây tác động lần nữa không?
-- Kiểm thử đồng thời đã kiểm tra bộ đếm khớp quyền sở hữu sau commit chưa?
-- Khi thu hồi chậm hoặc dữ liệu lệch, quy trình sửa bảo vệ invariant nào?
+- Which resource unit and tenant scope are being protected?
+- Which of `HELD`, `CONFIRMED`, and intermediate states occupy capacity?
+- Who is the actor, who is the subject, and whom is quota calculated against?
+- Do pool, claim, quota, and idempotency share the same commit boundary?
+- Do create, confirm, release, expire, renew, and capacity edit follow the same concurrency protocol?
+- Is validity time decided after acquiring locks using which clock source?
+- How is same-key different-payload handled; how long are idempotency records retained?
+- Are hoarding via multiple keys and infinite renewals prevented?
+- Are approvals and payments bound to the exact claim and approved content?
+- Can re-running workers or returning old lease holders cause effects again?
+- Have concurrency tests verified counters match ownership after commit?
+- When reclamation lags or data diverges, which invariants does the repair process protect?
 
-Một claim an toàn là quyết định cấp quyền có chủ thể, phạm vi, số lượng, trạng thái và thời hạn rõ ràng. Các quan hệ đó phải được giữ xuyên suốt vòng đời tài nguyên, kể cả khi request bị gửi lại, transaction cạnh tranh và người dùng chủ động tìm cách lạm dụng.
+A safe claim is a grant decision with clear subject, scope, quantity, state, and deadline. Those relationships must be upheld throughout the resource lifecycle, even when requests are retried, transactions compete, and users actively attempt abuse.

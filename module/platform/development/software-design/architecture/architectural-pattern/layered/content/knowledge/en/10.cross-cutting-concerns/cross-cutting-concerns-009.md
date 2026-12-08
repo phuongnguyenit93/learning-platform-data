@@ -1,45 +1,45 @@
-# Tách cấu hình, bí mật, đồng hồ và dịch vụ ngoài khỏi logic nghiệp vụ
+# Separating Configuration, Secrets, Clocks, and External Services from Business Logic
 
-Một ca sử dụng có thể cần biết địa chỉ của dịch vụ thanh toán, thời gian chờ HTTP, khóa API, múi giờ hoặc thời điểm hiện tại. Đây là những thông tin và khả năng cần thiết để ứng dụng vận hành, nhưng chúng thay đổi theo môi trường, nhà cung cấp hoặc thời gian. Nếu đặt chúng trực tiếp trong logic nghiệp vụ, code sẽ khó kiểm thử, khó triển khai ở nhiều môi trường và dễ phụ thuộc vào công nghệ bên ngoài.
+A use case may need to know a payment service's address, HTTP timeouts, API keys, time zone, or the current time. These details and capabilities are necessary for the application to operate, yet they vary across environments, providers, or time. Placing them directly inside business logic makes code hard to test, hard to deploy across environments, and tightly coupled to external technologies.
 
-Trong module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` — học tổ chức phần mềm theo kiến trúc phân tầng — bài học này trình bày cách tách cấu hình, bí mật, đồng hồ và dịch vụ ngoài khỏi logic nghiệp vụ. Mục tiêu là để tầng ứng dụng/miền diễn đạt quy tắc và nhu cầu bằng hợp đồng ổn định, còn tầng hạ tầng và điểm lắp ráp cung cấp giá trị cấu hình, nguồn thời gian và adapter cụ thể.
+In the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module — learning to organize software using layered architecture — this lesson explains how to separate configuration, secrets, clocks, and external services from business logic. The goal is for the application/domain layer to express rules and needs via stable contracts, while the infrastructure layer and composition root supply configuration values, time sources, and concrete adapters.
 
-Các mối quan tâm này thường được gọi là *cross-cutting concerns* vì chúng ảnh hưởng đến nhiều phần của ứng dụng. Không có nghĩa tất cả chúng phải nằm trong một package `common` hoặc một lớp tiện ích dùng chung. Cần xác định rõ ai sở hữu chính sách, ai cung cấp chi tiết kỹ thuật và nơi nào nối các thành phần với nhau.
+These concerns are often called *cross-cutting concerns* because they affect many parts of an application. That does not mean all of them belong in a `common` package or a shared utility class. You must clearly determine who owns policies, who supplies technical details, and where components are wired together.
 
-## 1. Phân biệt chính sách nghiệp vụ với chi tiết vận hành
+## 1. Distinguishing Business Policy from Operational Details
 
-Hãy xét một chức năng thanh toán. Một ca sử dụng có thể cần quyết định:
+Consider a payment feature. A use case may need to decide:
 
-- Đơn hàng nào đủ điều kiện thanh toán?
-- Khi nào được phép thu tiền?
-- Nếu thanh toán thất bại thì trạng thái đơn hàng thay đổi thế nào?
-- Một khoản thanh toán có thể được thử lại trong trường hợp nào?
+- Which orders are eligible for payment?
+- When is charging permitted?
+- If payment fails, how does the order state change?
+- Under what conditions may a payment be retried?
 
-Đây là những câu hỏi về chính sách và hành vi nghiệp vụ. Trong khi đó, các thông tin sau là chi tiết vận hành:
+These are questions of business policy and behavior. Meanwhile, the following are operational details:
 
-- URL của cổng thanh toán ở môi trường thử nghiệm hoặc production.
-- API key hoặc chứng thư xác thực.
-- HTTP connect timeout, response timeout và số lần retry.
-- Cách tạo HTTP client, cấu hình TLS hoặc proxy.
-- Nguồn thời gian và múi giờ mặc định của ứng dụng.
+- Payment gateway URL in test or production environments.
+- API key or authentication certificate.
+- HTTP connect timeout, response timeout, and retry count.
+- How the HTTP client, TLS, or proxy is constructed.
+- The application's time source and default time zone.
 
-Hai nhóm có liên quan nhưng không nên bị trộn lẫn. Logic nghiệp vụ có thể quyết định một khoản thanh toán được thử lại khi nhận một kết quả tạm thời cụ thể; adapter hạ tầng chịu trách nhiệm thực hiện request HTTP với timeout và chuyển lỗi mạng thành kết quả mà tầng ứng dụng hiểu.
+The two groups are related, yet they should not be mixed. Business logic can decide that a payment is eligible for retry upon receiving a specific transient outcome; the infrastructure adapter is responsible for executing the HTTP request with timeouts and translating network errors into outcomes understood by the application layer.
 
-| Mối quan tâm | Câu hỏi thuộc về nó | Nơi thường sở hữu |
+| Concern | Question Belonging to It | Typical Owner |
 |---|---|---|
-| Chính sách nghiệp vụ | Có được thanh toán đơn hàng này không? | Miền hoặc tầng ứng dụng |
-| Cấu hình triển khai | Cổng thanh toán ở địa chỉ nào? Timeout bao lâu? | Cấu hình ứng dụng / hạ tầng |
-| Bí mật | Dùng credential nào để xác thực? | Secret manager hoặc nền tảng triển khai; adapter nhận credential cần thiết |
-| Thời gian | Thời điểm hiện tại là gì? Quy tắc hạn chót được tính ra sao? | Nguồn `Clock` được cung cấp; chính sách thời gian thuộc nghiệp vụ |
-| Giao tiếp bên ngoài | HTTP request, TLS, JSON và mã lỗi được xử lý thế nào? | Adapter hạ tầng |
+| Business policy | Can this order be paid? | Domain or application layer |
+| Deployment configuration | Where is the payment gateway located? How long are timeouts? | Application / infrastructure configuration |
+| Secrets | Which credential authenticates the call? | Secret manager or deployment platform; adapter receives needed credentials |
+| Time | What is the current instant? How are deadline rules calculated? | Injected `Clock` source; time rules belong to business logic |
+| External communication | How are HTTP requests, TLS, JSON, and error codes handled? | Infrastructure adapter |
 
-Nguyên tắc này giúp thay đổi URL, khóa xác thực, nhà cung cấp hoặc cách đọc thời gian mà không phải sửa các quy tắc cốt lõi.
+This principle allows changing URLs, authentication keys, providers, or time sources without modifying core rules.
 
-## 2. Đưa cấu hình ra khỏi mã nguồn
+## 2. Moving Configuration Out of Source Code
 
-Giá trị cấu hình thường khác nhau giữa môi trường local, test, staging và production. Ví dụ, ứng dụng có thể gọi cổng thanh toán giả lập trong test, sandbox ở staging và endpoint chính thức trong production. Nếu viết cứng URL hoặc timeout trong service, mỗi lần đổi môi trường có thể buộc phải sửa mã nguồn và tạo bản build khác.
+Configuration values typically differ between local, test, staging, and production environments. For example, the application might call a mock payment gateway in tests, a sandbox in staging, and the live endpoint in production. Hard-coding URLs or timeouts inside services can force source code edits and rebuilds for every environment change.
 
-Hãy đưa các giá trị có thể thay đổi ra cấu hình triển khai. Với Spring Boot, có thể khai báo trong `application.yml`:
+Move variable values into deployment configuration. With Spring Boot, declare them in `application.yml`:
 
 ```yaml
 payments:
@@ -50,11 +50,11 @@ payments:
     max-attempts: 2
 ```
 
-`PAYMENT_API_BASE_URL` có thể được cung cấp bởi môi trường chạy; giá trị mặc định ở đây chỉ phục vụ cấu hình sandbox minh họa. Không nên để một URL sandbox trở thành mặc định production nếu cấu hình triển khai không được kiểm soát.
+`PAYMENT_API_BASE_URL` can be supplied by the runtime environment; the default value here serves only as an illustrative sandbox configuration. Avoid letting a sandbox URL become the production fallback if deployment configuration is not strictly controlled.
 
-### Dùng cấu hình có kiểu thay vì đọc chuỗi tùy tiện
+### Use typed configuration instead of reading arbitrary strings
 
-Spring Boot hỗ trợ `@ConfigurationProperties` để gom cấu hình liên quan thành một đối tượng có kiểu. Ví dụ dưới đây dùng record, phù hợp với constructor binding trong Spring Boot 3:
+Spring Boot supports `@ConfigurationProperties` to group related configuration into a typed object. The example below uses a record, suited to constructor binding in Spring Boot 3:
 
 ```java
 @ConfigurationProperties(prefix = "payments.client")
@@ -67,7 +67,7 @@ public record PaymentClientProperties(
 ) {}
 ```
 
-Đăng ký cấu hình bằng `@ConfigurationPropertiesScan` trên lớp ứng dụng hoặc `@EnableConfigurationProperties(PaymentClientProperties.class)` trong một lớp cấu hình:
+Register the properties using `@ConfigurationPropertiesScan` on the application class or `@EnableConfigurationProperties(PaymentClientProperties.class)` in a configuration class:
 
 ```java
 @SpringBootApplication
@@ -79,13 +79,13 @@ public class PaymentApplication {
 }
 ```
 
-Các annotation validation cần dependency Bean Validation tương ứng, chẳng hạn `spring-boot-starter-validation`. Khi cấu hình thiếu hoặc sai kiểu, ứng dụng có thể thất bại ngay lúc khởi động thay vì chạy một thời gian rồi mới lỗi ở request đầu tiên.
+Validation annotations require the corresponding Bean Validation dependency, such as `spring-boot-starter-validation`. When configuration is missing or mistyped, the application can fail immediately at startup instead of running for a while and failing on the first request.
 
-`URI`, `Duration` và số nguyên thể hiện rõ kiểu dữ liệu hơn chuỗi tùy ý. Điều đó giúp phát hiện lỗi định dạng, đơn vị thời gian và giới hạn ngay tại ranh giới cấu hình. Hãy chọn default có chủ đích; với giá trị bắt buộc, nên yêu cầu khai báo rõ và kiểm tra khi khởi động.
+`URI`, `Duration`, and integers express data types more clearly than arbitrary strings. That catches formatting errors, time-unit mistakes, and bounds violations right at the configuration boundary. Choose defaults deliberately; for mandatory values, require explicit declaration and validate on startup.
 
-### Cấu hình theo môi trường
+### Environment-specific configuration
 
-Có thể dùng file cấu hình cơ sở và profile riêng:
+You can use a base configuration file alongside environment profiles:
 
 ```yaml
 # application.yml
@@ -113,22 +113,22 @@ payments:
     max-attempts: 2
 ```
 
-Profile `prod` có thể được kích hoạt bằng `SPRING_PROFILES_ACTIVE=prod` hoặc cơ chế triển khai tương đương. File cấu hình được đóng gói trong ứng dụng nên chỉ chứa giá trị không nhạy cảm; cấu hình production và bí mật có thể được cung cấp từ môi trường hoặc nền tảng quản lý cấu hình. Cần tránh để nhiều nguồn cấu hình ghi đè lẫn nhau mà nhóm không biết nguồn nào có độ ưu tiên cao hơn.
+The `prod` profile can be activated via `SPRING_PROFILES_ACTIVE=prod` or an equivalent deployment mechanism. Configuration files packaged inside the application should contain only non-sensitive values; production configuration and secrets can be supplied by the environment or configuration management platform. Avoid stacking multiple overriding configuration sources where the team loses track of precedence.
 
-Không nên tạo một nhánh `if (environment.equals("prod"))` bên trong nghiệp vụ để chọn URL hoặc chính sách triển khai. Việc lựa chọn môi trường thuộc cấu hình và composition root. Nếu có khác biệt thực sự về chính sách nghiệp vụ theo khu vực hoặc loại sản phẩm, hãy mô hình hóa điều đó thành policy rõ ràng thay vì giấu trong tên profile.
+Do not write `if (environment.equals("prod"))` branches inside business logic to select URLs or deployment policies. Environment selection belongs in configuration and the composition root. If genuine business policy differences exist by region or product category, model them as explicit policies rather than hiding them behind profile names.
 
-## 3. Quản lý bí mật riêng với cấu hình thông thường
+## 3. Managing Secrets Separately from Regular Configuration
 
-API key, mật khẩu database, private key, client secret và token truy cập là **bí mật**. Chúng khác với cấu hình thông thường như URL, timeout hay kích thước batch vì nếu bị lộ, người khác có thể truy cập hoặc thao tác hệ thống.
+API keys, database passwords, private keys, client secrets, and access tokens are **secrets**. They differ from regular configuration such as URLs, timeouts, or batch sizes because exposing them lets unauthorized parties access or manipulate the system.
 
-Không đặt bí mật trực tiếp trong:
+Never place secrets directly in:
 
-- Mã nguồn Java hoặc file cấu hình được commit vào Git.
-- Docker image, file mẫu hoặc tài liệu có thể chia sẻ công khai.
-- Log, exception message, metric label hoặc nội dung trace.
-- Screenshot, ticket hay thông điệp hỗ trợ không có kiểm soát truy cập.
+- Java source code or configuration files committed to Git.
+- Docker images, sample files, or publicly shareable documentation.
+- Logs, exception messages, metric labels, or trace contents.
+- Screenshots, tickets, or support messages without access control.
 
-Một cách cung cấp secret đơn giản trong môi trường phát triển là biến môi trường:
+A simple way to supply secrets in development environments is via environment variables:
 
 ```yaml
 payments:
@@ -136,11 +136,11 @@ payments:
     api-key: ${PAYMENT_API_KEY}
 ```
 
-Không ghi giá trị mặc định cho `PAYMENT_API_KEY`. Nếu biến này không có, ứng dụng nên báo cấu hình thiếu và không khởi động chức năng thanh toán ở trạng thái giả vờ hoạt động. Trong production, có thể dùng secret manager của nền tảng, dịch vụ quản lý bí mật hoặc cơ chế mount secret vào container/VM. Cách phân phối cụ thể tùy hạ tầng; nguyên tắc là bí mật được cấp tại runtime với quyền truy cập tối thiểu.
+Do not provide a default value for `PAYMENT_API_KEY`. If the variable is absent, the application should report missing configuration rather than starting payment features in a pretend-working state. In production, use the platform's secret manager, a dedicated secrets service, or secret mounting into containers/VMs. Exact distribution depends on infrastructure; the principle is injecting secrets at runtime with least privilege.
 
-### Bind credential mà không làm lộ khi log
+### Binding credentials without leaking them in logs
 
-Có thể dùng một lớp cấu hình riêng cho credential. Không tạo `toString()` chứa giá trị secret và không log toàn bộ đối tượng cấu hình:
+Use a dedicated configuration class for credentials. Never generate a `toString()` containing secret values and never log the whole configuration object:
 
 ```java
 @ConfigurationProperties(prefix = "payments.credentials")
@@ -164,19 +164,19 @@ public class PaymentCredentials {
 }
 ```
 
-Đăng ký cả `PaymentCredentials` bằng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties`. Khi cần log cấu hình để chẩn đoán, chỉ log những trường không nhạy cảm và che các trường có thể nhận diện bí mật. Cũng cần kiểm tra log của HTTP client vì một số chế độ wire logging có thể ghi header `Authorization` hoặc body chứa token.
+Register `PaymentCredentials` as well via `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties`. When logging configuration for diagnostics, log only non-sensitive fields and mask fields that could reveal secrets. Also check HTTP client logging because some wire-logging modes can print `Authorization` headers or bodies containing tokens.
 
-### Vòng đời và xoay vòng bí mật
+### Secret lifecycle and rotation
 
-Credential cần được cấp theo nguyên tắc quyền tối thiểu, có thời hạn và có quy trình thu hồi. Khi xoay vòng API key, hệ thống có thể cần giai đoạn chấp nhận cả key cũ và key mới, cập nhật secret tại nền tảng triển khai, khởi động lại hoặc refresh client, rồi thu hồi key cũ. Quy trình chính xác phụ thuộc nhà cung cấp.
+Credentials should follow least privilege, carry expiration, and have a revocation process. When rotating an API key, the system may need an overlap period accepting both old and new keys, updating the secret in the deployment platform, restarting or refreshing clients, and revoking the old key. Exact procedures depend on the provider.
 
-Không nên lưu secret vào database nghiệp vụ chỉ vì muốn dùng chung giữa các instance. Secret manager thường phù hợp hơn vì có kiểm soát truy cập, audit và cơ chế rotation. Nếu phải lưu một bí mật trong database, cần có yêu cầu bảo vệ, mã hóa, phân quyền và vòng đời rõ ràng.
+Do not store secrets in a business database merely to share them across instances. A secret manager is usually more appropriate because it offers access control, auditing, and rotation mechanisms. If a secret must be stored in a database, establish clear requirements for protection, encryption, permissions, and lifecycle.
 
-## 4. Đưa nguồn thời gian vào ứng dụng qua Clock
+## 4. Injecting the Time Source via Clock
 
-Gọi trực tiếp `Instant.now()` hoặc `LocalDate.now()` bên trong nhiều lớp làm cho hành vi phụ thuộc vào đồng hồ thật. Khi kiểm thử hạn thanh toán, ngày hết hạn hoặc thời điểm khóa tài khoản, test khó tái lập vì thời gian luôn trôi.
+Calling `Instant.now()` or `LocalDate.now()` directly inside many classes couples behavior to the real system clock. When testing payment deadlines, expiration dates, or account lockouts, tests become hard to reproduce because time keeps moving.
 
-Java cung cấp `java.time.Clock` để tách nguồn thời gian khỏi logic. Trong Spring, đăng ký một bean dùng UTC:
+Java provides `java.time.Clock` to decouple the time source from logic. In Spring, register a UTC bean:
 
 ```java
 @Configuration
@@ -188,7 +188,7 @@ class TimeConfiguration {
 }
 ```
 
-Tầng ứng dụng hoặc miền nhận `Clock` qua constructor:
+The application or domain layer receives `Clock` via constructor:
 
 ```java
 public final class PaymentDeadlinePolicy {
@@ -204,7 +204,7 @@ public final class PaymentDeadlinePolicy {
 }
 ```
 
-Quy tắc “đã đến hoặc vượt hạn chót thì hết hạn” vẫn là logic nghiệp vụ. `Clock` chỉ cung cấp thời điểm hiện tại. Nhờ vậy, có thể thay đồng hồ thật bằng đồng hồ cố định trong test:
+The rule "reaching or passing the deadline means expired" remains business logic. `Clock` only supplies the current instant. Thus, the real clock can be replaced by a fixed clock in tests:
 
 ```java
 @Test
@@ -217,26 +217,26 @@ void deadlineIsExpiredAtTheExactInstant() {
 }
 ```
 
-Với đồng hồ cố định, test không phụ thuộc thời điểm chạy. Có thể dùng `Clock.offset` để mô phỏng thời gian trôi hoặc `Clock.fixed` cho một thời điểm cụ thể. Tránh tạo một static clock toàn cục có thể bị thay đổi tùy tiện trong test song song.
+With a fixed clock, tests do not depend on when they execute. You can use `Clock.offset` to simulate elapsed time or `Clock.fixed` for a specific instant. Avoid creating a global static clock that could be mutated arbitrarily across parallel tests.
 
-### Instant, LocalDate và múi giờ
+### Instant, LocalDate, and time zones
 
-Hãy chọn kiểu thời gian theo ý nghĩa nghiệp vụ:
+Choose temporal types according to business meaning:
 
-- `Instant` biểu diễn một thời điểm tuyệt đối trên dòng thời gian, thích hợp cho thời điểm tạo, thanh toán hoặc phát sự kiện.
-- `LocalDate` biểu diễn ngày lịch không kèm múi giờ, phù hợp với ngày sinh hoặc ngày làm việc theo lịch.
-- `LocalDateTime` biểu diễn ngày và giờ địa phương nhưng không xác định được một thời điểm tuyệt đối nếu thiếu múi giờ/offset.
-- `ZonedDateTime` kết hợp thời điểm với múi giờ, hữu ích khi cần quy tắc lịch theo vùng như giờ mở cửa hoặc lịch địa phương.
+- `Instant` represents an absolute point on the timeline, suited for creation times, payments, or event emissions.
+- `LocalDate` represents a calendar date without a time zone, suited for birthdates or scheduled workdays.
+- `LocalDateTime` represents a local date and time without identifying an absolute instant unless paired with a zone/offset.
+- `ZonedDateTime` combines an instant with a time zone, useful when local calendar rules such as opening hours or regional schedules apply.
 
-Đối với thời điểm kỹ thuật, thường lưu `Instant` và trao đổi theo UTC. Với quy tắc lịch địa phương, cần lưu hoặc xác định `ZoneId` có ý nghĩa, ví dụ `Asia/Ho_Chi_Minh`; không giả định mọi người dùng hoặc máy chủ cùng một múi giờ. `Clock.systemDefaultZone()` có thể phụ thuộc cấu hình máy chạy, nên chọn UTC hoặc zone tường minh để tránh thay đổi ngầm khi triển khai.
+For technical timestamps, typically store `Instant` and exchange in UTC. For local calendar rules, store or determine a meaningful `ZoneId`, such as `Asia/Ho_Chi_Minh`; do not assume every user or server shares one time zone. `Clock.systemDefaultZone()` can depend on host machine configuration, so choose UTC or an explicit zone to prevent silent shifts across deployments.
 
-Không dùng `Clock` để thay thế mọi khái niệm thời gian trong miền. Một lịch làm việc, ngày nghỉ hoặc giờ cắt đơn hàng có thể cần một `BusinessCalendar` hay policy riêng vì nó phụ thuộc khu vực, ngày lễ và quy tắc tổ chức. `Clock` trả lời “bây giờ là lúc nào”; policy quyết định “thời điểm đó có ý nghĩa gì trong nghiệp vụ”.
+Do not use `Clock` to replace every temporal concept in the domain. Work calendars, holidays, or order cutoff times may need a dedicated `BusinessCalendar` or policy because they depend on region, holidays, and organizational rules. `Clock` answers "what time is it now?"; a policy decides "what does that time mean in business terms?".
 
-## 5. Dịch vụ ngoài nên được truy cập qua hợp đồng
+## 5. External Services Should Be Accessed Through Contracts
 
-Tầng nghiệp vụ có thể cần một khả năng do hệ thống bên ngoài cung cấp: xác thực danh tính, thanh toán, gửi email, lấy tỷ giá hoặc kiểm tra địa chỉ. Nếu logic nghiệp vụ trực tiếp tạo HTTP client, ghép URL, thêm header và phân tích JSON, nó sẽ phụ thuộc vào giao thức, thư viện và nhà cung cấp.
+The business layer may need capabilities provided by external systems: identity verification, payments, sending emails, fetching exchange rates, or address validation. If business logic directly constructs HTTP clients, assembles URLs, attaches headers, and parses JSON, it becomes coupled to protocols, libraries, and vendors.
 
-Hãy định nghĩa một port theo nhu cầu của bên gọi. Ví dụ, tầng ứng dụng cần ủy quyền thanh toán:
+Define a port shaped around the caller's needs. For example, the application layer needs to authorize a payment:
 
 ```java
 public interface PaymentGateway {
@@ -244,7 +244,7 @@ public interface PaymentGateway {
 }
 ```
 
-Ca sử dụng phụ thuộc vào hợp đồng:
+The use case depends on the contract:
 
 ```java
 public final class AuthorizeOrderPayment {
@@ -255,13 +255,13 @@ public final class AuthorizeOrderPayment {
     }
 
     public AuthorizationResult authorize(PaymentRequest request) {
-        // Quy tắc nghiệp vụ có thể kiểm tra đơn đủ điều kiện trước lời gọi này.
+        // Business rules can verify order eligibility before this call.
         return paymentGateway.authorize(request);
     }
 }
 ```
 
-Adapter hạ tầng hiện thực port bằng HTTP client hoặc SDK của nhà cung cấp:
+The infrastructure adapter implements the port using an HTTP client or provider SDK:
 
 ```java
 @Component
@@ -286,7 +286,7 @@ class HttpPaymentGateway implements PaymentGateway {
     }
 
     private AuthorizationResult mapResult(ProviderPaymentResponse response) {
-        // Chuyển mã và payload của nhà cung cấp thành kiểu nội bộ.
+        // Translate provider codes and payload into internal types.
         return switch (response.status()) {
             case "APPROVED" -> AuthorizationResult.approved(response.reference());
             case "DECLINED" -> AuthorizationResult.declined(response.reasonCode());
@@ -296,42 +296,42 @@ class HttpPaymentGateway implements PaymentGateway {
 }
 ```
 
-`PaymentHttpClient` và `ProviderPaymentResponse` là các kiểu minh họa thuộc hạ tầng; chúng đại diện cho HTTP client và DTO theo API nhà cung cấp. Adapter sử dụng URL, timeout và credential từ cấu hình, sau đó chuyển kết quả ngoài thành kiểu mà tầng ứng dụng hiểu. Tầng nghiệp vụ không cần biết header xác thực, JSON field hoặc tên trạng thái riêng của nhà cung cấp.
+`PaymentHttpClient` and `ProviderPaymentResponse` are illustrative infrastructure types; they represent the HTTP client and provider-specific API DTOs. The adapter uses URLs, timeouts, and credentials from configuration, then maps external outcomes into types understood by the application layer. Business logic does not need to know auth headers, JSON fields, or vendor-specific status names.
 
-Không phải mọi dịch vụ ngoài đều cần một interface riêng nếu ứng dụng nhỏ và không có ranh giới cần cách ly. Nhưng khi một dịch vụ ngoài ảnh hưởng nhiều ca sử dụng, có nhiều implementation, yêu cầu kiểm thử độc lập hoặc có thể thay đổi nhà cung cấp, port/adapter thường tạo ra ranh giới có giá trị.
+Not every external service needs a separate interface if an application is small and has no boundary requiring isolation. However, when an external service affects multiple use cases, has multiple implementations, requires independent testing, or may change providers, a port/adapter creates a valuable boundary.
 
-## 6. Cấu hình client và xử lý lỗi ở adapter
+## 6. Client Configuration and Error Handling in Adapters
 
-Adapter là nơi thích hợp để tập trung các chi tiết giao tiếp:
+The adapter is the right place to centralize communication details:
 
-- URL và đường dẫn endpoint.
-- Header xác thực, credential và TLS.
-- Connect timeout, response timeout và giới hạn kích thước payload.
-- Mã hóa/giải mã request và response.
-- Ánh xạ mã lỗi giao thức thành lỗi mà tầng ứng dụng hiểu.
-- Retry, circuit breaker và rate limit nếu được cấu hình và phù hợp với ngữ nghĩa thao tác.
+- Base URLs and endpoint paths.
+- Authentication headers, credentials, and TLS.
+- Connect timeout, response timeout, and payload size limits.
+- Request and response encoding/decoding.
+- Mapping protocol error codes into errors understood by the application layer.
+- Retries, circuit breakers, and rate limits when configured and aligned with operation semantics.
 
-Ví dụ, timeout mạng nên được cấu hình bằng `Duration`, không rải số mili giây trong nhiều phương thức. Khi adapter nhận timeout, nó chuyển giá trị đó vào HTTP client lúc khởi tạo hoặc tạo request theo cách client hỗ trợ. Cần kiểm tra client có áp dụng timeout ở cấp kết nối, cấp request hay cả hai; tên thuộc tính cấu hình không tự đảm bảo hành vi tương ứng.
+For example, network timeouts should be configured using `Duration` rather than scattering raw millisecond numbers across many methods. When the adapter receives a timeout, it passes that value into the HTTP client during initialization or request creation as supported by the client. Verify whether the client applies timeouts at the connection level, request level, or both; property names alone do not guarantee identical behavior.
 
-### Retry cần xét tính an toàn của thao tác
+### Retries must consider operation safety
 
-Retry một request đọc thường ít rủi ro hơn retry một request ghi. Nếu client gửi lệnh thanh toán, timeout có thể xảy ra sau khi nhà cung cấp đã xử lý request nhưng trước khi ứng dụng nhận response. Gửi lại một request mới mà không có idempotency key có thể thu tiền hai lần.
+Retrying a read request is usually less risky than retrying a write request. If the client sends a payment command, a timeout can occur after the provider processed the request yet before the application received the response. Resending a new request without an idempotency key can charge twice.
 
-Vì vậy:
+Therefore:
 
-- Chỉ retry lỗi có khả năng tạm thời, ví dụ một số lỗi kết nối, timeout hoặc mã HTTP được chính sách xác định.
-- Không retry mù quáng lỗi xác thực, request sai dữ liệu hoặc kết quả từ chối nghiệp vụ.
-- Với thao tác ghi, dùng idempotency key ổn định cho cùng một ý định nghiệp vụ nếu nhà cung cấp hỗ trợ.
-- Giới hạn số lần thử, thời gian tổng và dùng backoff có jitter để tránh tạo bão request.
-- Giữ quyền quyết định nghiệp vụ ở tầng ứng dụng/miền; adapter chỉ thực hiện chính sách giao tiếp đã cấu hình và trả kết quả rõ ràng.
+- Retry only potentially transient errors, such as specific connection errors, timeouts, or policy-designated HTTP codes.
+- Do not blindly retry authentication failures, malformed requests, or business rejections.
+- For write operations, supply a stable idempotency key for the same business intent if the provider supports it.
+- Bound attempt counts, total time, and use backoff with jitter to avoid request storms.
+- Keep business decision authority in the application/domain layer; the adapter only executes configured communication policies and returns clear outcomes.
 
-Circuit breaker có thể tạm ngừng gọi một dịch vụ đang lỗi liên tục để tránh chiếm tài nguyên và làm chậm toàn hệ thống. Nó không thay thế timeout, retry có giới hạn hoặc xử lý kết quả nghiệp vụ. Khi circuit mở, tầng ứng dụng cần nhận được lỗi hoặc trạng thái có thể diễn giải, ví dụ “dịch vụ thanh toán tạm thời không khả dụng”, để quyết định giữ đơn ở trạng thái chờ, thử lại sau hay yêu cầu can thiệp.
+A circuit breaker can temporarily halt calls to a consistently failing service to avoid exhausting resources and slowing the entire system. It does not replace timeouts, bounded retries, or business outcome handling. When the circuit opens, the application layer must receive an interpretable error or state, such as "payment service temporarily unavailable", to decide whether to hold the order pending, retry later, or require intervention.
 
-Không nên bắt mọi exception trong adapter rồi trả `null` hoặc một kết quả thành công giả. Hãy phân biệt lỗi giao tiếp, lỗi xác thực, lỗi dữ liệu và kết quả nghiệp vụ như thanh toán bị từ chối. Việc ánh xạ này là một phần của hợp đồng port.
+Never catch every exception in the adapter and return `null` or a fake success result. Distinguish communication failures, authentication errors, data errors, and business outcomes such as a declined payment. This mapping is part of the port contract.
 
-## 7. Nối cấu hình, Clock và adapter tại composition root
+## 7. Wiring Configuration, Clock, and Adapters at the Composition Root
 
-Composition root là nơi ứng dụng tạo và kết nối các thành phần. Trong Spring, container quản lý bean và inject dependency qua constructor. Ví dụ cấu hình:
+The composition root is where the application creates and wires components together. In Spring, the container manages beans and injects dependencies via constructors. Configuration example:
 
 ```java
 @Configuration
@@ -356,22 +356,22 @@ class PaymentInfrastructureConfiguration {
 }
 ```
 
-Nếu `HttpPaymentGateway` đã được đăng ký bằng `@Component`, không khai báo thêm một bean `PaymentGateway` trả về cùng adapter trong cấu hình. Chọn một cơ chế đăng ký cho mỗi implementation để tránh có hai bean cạnh tranh. Cũng cần bảo đảm `PaymentHttpClient` được tạo ở hạ tầng và được cấu hình timeout, TLS cùng connection pool phù hợp.
+If `HttpPaymentGateway` is already registered with `@Component`, do not declare another `PaymentGateway` bean returning the same adapter in configuration. Pick one registration mechanism per implementation to avoid competing beans. Also ensure `PaymentHttpClient` is constructed in infrastructure and configured with appropriate timeouts, TLS, and connection pooling.
 
-Trong một ứng dụng lớn, có thể đặt cấu hình client, adapter và bean factory trong module hạ tầng tương ứng. Tầng ứng dụng chỉ biết `PaymentGateway`, `Clock` hoặc các hợp đồng khác mà nó cần. Composition root có thể nằm ở module bootstrap hoặc lớp cấu hình của ứng dụng; vị trí cụ thể phụ thuộc cách tổ chức dự án.
+In a large application, client configuration, adapters, and bean factories can live in the corresponding infrastructure module. The application layer only knows `PaymentGateway`, `Clock`, or other contracts it requires. The composition root can reside in a bootstrap module or application configuration class; the exact location depends on project layout.
 
-## 8. Kiểm thử khi các phụ thuộc có thể thay thế
+## 8. Testing When Dependencies Are Replaceable
 
-Tách cấu hình, thời gian và dịch vụ ngoài làm cho kiểm thử dễ tái lập hơn. Mỗi loại phụ thuộc có cách kiểm thử phù hợp:
+Separating configuration, time, and external services makes tests much more reproducible. Each dependency type has a suitable testing approach:
 
-| Phụ thuộc | Trong unit test | Trong integration test |
+| Dependency | In Unit Tests | In Integration Tests |
 |---|---|---|
-| Cấu hình | Truyền object properties với giá trị rõ ràng | Kiểm tra binding, validation và profile của Spring context |
-| Bí mật | Dùng credential giả, không dùng key production | Xác minh secret được nạp từ nguồn test và không xuất hiện trong log |
-| Đồng hồ | Dùng `Clock.fixed` | Kiểm tra tích hợp với database hoặc scheduler nếu thời điểm ảnh hưởng xử lý |
-| Dịch vụ ngoài | Dùng fake/mock port để kiểm thử chính sách | Dùng HTTP stub server hoặc sandbox của nhà cung cấp để kiểm tra adapter |
+| Configuration | Pass properties objects with explicit values | Verify Spring context binding, validation, and profiles |
+| Secrets | Use dummy credentials, never production keys | Verify secrets load from test sources and never appear in logs |
+| Clock | Use `Clock.fixed` | Test integration with databases or schedulers if timestamps affect processing |
+| External services | Use fake/mock ports to test policies | Use HTTP stub servers or provider sandboxes to test adapters |
 
-Ví dụ test policy với đồng hồ cố định:
+Example testing a policy with a fixed clock:
 
 ```java
 @Test
@@ -385,44 +385,44 @@ void paymentCanBeRetriedOnlyBeforeRetryDeadline() {
 }
 ```
 
-Test không cần chờ thời gian thực trôi qua. Đối với dịch vụ ngoài, fake `PaymentGateway` có thể trả về kết quả được kiểm soát để kiểm tra ca sử dụng. Adapter HTTP cần test riêng cho URL, header, payload, timeout và ánh xạ response bằng stub server. Không nên để unit test của miền phụ thuộc mạng hoặc API thật.
+The test does not wait for real time to pass. For external services, a fake `PaymentGateway` can return controlled outcomes to test the use case. The HTTP adapter needs dedicated tests for URLs, headers, payloads, timeouts, and response mapping using a stub server. Domain unit tests should never depend on the network or live APIs.
 
-### Kiểm thử cấu hình sai
+### Testing misconfiguration
 
-Hãy kiểm tra cả cấu hình hợp lệ và cấu hình bị thiếu:
+Test both valid and missing configurations:
 
-- URL không phải URI hợp lệ.
-- Timeout bằng 0 hoặc âm nếu hợp đồng yêu cầu giá trị dương.
-- Số lần retry vượt giới hạn được chấp nhận.
-- Credential bắt buộc không được cấp.
-- Profile production vô tình dùng endpoint sandbox.
+- URL is not a valid URI.
+- Timeout is zero or negative when positive values are required.
+- Retry count exceeds allowed bounds.
+- Mandatory credential is not supplied.
+- Production profile accidentally points to a sandbox endpoint.
 
-Fail-fast khi khởi động thường dễ chẩn đoán hơn lỗi xuất hiện giữa một request. Tuy nhiên, không đưa giá trị secret vào thông báo validation hoặc log lỗi.
+Failing fast at startup is usually easier to diagnose than an error surfacing mid-request. However, never include secret values in validation messages or error logs.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Pitfalls
 
-- **Hard-code endpoint và timeout trong service:** thay đổi môi trường buộc sửa code và làm test khó cấu hình.
-- **Đưa API key vào Git:** secret có thể tồn tại trong lịch sử commit ngay cả khi đã xóa ở commit sau; cần thu hồi và xoay vòng nếu đã lộ.
-- **Log toàn bộ đối tượng cấu hình:** `toString()` hoặc debug log có thể in credential và token.
-- **Gọi `Instant.now()` ở khắp nơi:** test phụ thuộc đồng hồ thật và khó tái lập tại biên thời gian.
-- **Dùng múi giờ mặc định của máy:** cùng một dữ liệu có thể được diễn giải khác nhau giữa môi trường.
-- **Để tầng miền tạo HTTP client:** mô hình nghiệp vụ phụ thuộc thư viện, giao thức và nhà cung cấp.
-- **Trả DTO của nhà cung cấp qua tầng ứng dụng:** thay đổi API ngoài lan vào logic nội bộ.
-- **Retry mọi lỗi:** thao tác ghi có thể lặp side effect, còn lỗi vĩnh viễn làm tăng tải vô ích.
-- **Nuốt exception hoặc trả null:** tầng ứng dụng không phân biệt được lỗi kỹ thuật với kết quả nghiệp vụ.
-- **Tạo một lớp `Utility` toàn cục:** nhiều mối quan tâm khác nhau bị gom lại và khó xác định quyền sở hữu.
+- **Hard-coding endpoints and timeouts in services:** Changing environments forces code edits and makes tests hard to configure.
+- **Committing API keys to Git:** Secrets remain in commit history even after removal in a later commit; revoke and rotate if exposed.
+- **Logging full configuration objects:** `toString()` or debug logs can print credentials and tokens.
+- **Calling `Instant.now()` everywhere:** Tests depend on the real clock and become flaky near time boundaries.
+- **Using the machine's default time zone:** The same data can be interpreted differently across environments.
+- **Letting the domain layer create HTTP clients:** The business model becomes coupled to libraries, protocols, and vendors.
+- **Returning provider DTOs through the application layer:** External API changes leak into internal logic.
+- **Retrying all errors:** Write operations can duplicate side effects while permanent errors waste load.
+- **Swallowing exceptions or returning null:** The application layer cannot distinguish technical failures from business outcomes.
+- **Creating a global `Utility` class:** Unrelated concerns get lumped together, obscuring ownership.
 
-## 10. Quy trình áp dụng cho một phụ thuộc mới
+## 10. Process for Introducing a New Dependency
 
-Khi một ca sử dụng cần cấu hình, thời gian hoặc dịch vụ ngoài, hãy đi qua các bước:
+When a use case needs configuration, time, or an external service, follow these steps:
 
-1. Xác định phần nào là chính sách nghiệp vụ và phần nào là chi tiết triển khai có thể thay đổi.
-2. Đưa URL, timeout, giới hạn và tùy chọn triển khai vào cấu hình có kiểu; xác thực chúng khi khởi động.
-3. Cấp bí mật qua secret manager hoặc cơ chế runtime được kiểm soát; giới hạn quyền và không ghi log giá trị.
-4. Nếu logic cần thời điểm hiện tại, inject `Clock` và chọn `Instant`, `LocalDate` hoặc múi giờ theo đúng ý nghĩa.
-5. Nếu cần dịch vụ ngoài, định nghĩa port theo nhu cầu của consumer và đặt adapter ở hạ tầng.
-6. Tập trung xác thực, timeout, retry, circuit breaker và ánh xạ lỗi ở adapter; giữ chính sách nghiệp vụ trong tầng sở hữu nó.
-7. Nối implementation tại composition root và xác định rõ profile/bean được dùng ở mỗi môi trường.
-8. Kiểm thử với cấu hình giả, đồng hồ cố định, fake port và HTTP stub; kiểm tra thêm binding và cấu hình production.
+1. Identify which part is business policy and which part is changeable implementation detail.
+2. Put URLs, timeouts, limits, and deployment options into typed configuration; validate them on startup.
+3. Supply secrets via a secret manager or controlled runtime mechanism; restrict permissions and never log values.
+4. If logic needs the current time, inject `Clock` and choose `Instant`, `LocalDate`, or time zones according to meaning.
+5. If an external service is needed, define a port tailored to the consumer's needs and place the adapter in infrastructure.
+6. Centralize authentication, timeouts, retries, circuit breakers, and error mapping in the adapter; keep business policies in their owning layer.
+7. Wire implementations at the composition root and clearly specify profiles/beans used per environment.
+8. Test with dummy configurations, fixed clocks, fake ports, and HTTP stubs; also verify binding and production configuration.
 
-Tách cấu hình, bí mật, đồng hồ và dịch vụ ngoài giúp các tầng tập trung vào đúng trách nhiệm. Tầng nghiệp vụ diễn đạt điều hệ thống phải làm và những điều kiện phải bảo vệ; tầng hạ tầng biết cách kết nối với thế giới bên ngoài; composition root cung cấp các giá trị và implementation phù hợp cho từng môi trường. Khi các ranh giới này rõ ràng, ứng dụng dễ kiểm thử, dễ thay đổi nhà cung cấp và an toàn hơn khi triển khai.
+Separating configuration, secrets, clocks, and external services keeps each layer focused on its proper responsibility. The business layer expresses what the system must do and which conditions must hold; the infrastructure layer knows how to talk to the outside world; the composition root supplies environment-appropriate values and implementations. When these boundaries are clear, the application is easier to test, easier to switch providers in, and safer to deploy.

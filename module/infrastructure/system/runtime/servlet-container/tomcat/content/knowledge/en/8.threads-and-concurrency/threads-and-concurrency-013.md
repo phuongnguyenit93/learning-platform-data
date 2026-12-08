@@ -1,174 +1,174 @@
-# Điều tiết mức đồng thời và bảo vệ hệ thống phụ thuộc
+# Concurrency Throttling and Protecting Downstream Dependencies
 
-Tomcat có thể tiếp nhận nhiều kết nối và xử lý nhiều request cùng lúc, nhưng khả năng phục vụ thực tế còn bị giới hạn bởi database, HTTP service, message broker, file system và các tài nguyên dùng chung khác. Nếu cho phép mọi request đồng thời gọi các hệ thống phụ thuộc, một downstream chậm có thể làm cạn thread, connection pool và bộ nhớ của Tomcat. Khi đó, một sự cố nhỏ ở một dịch vụ có thể lan thành sự cố trên toàn hệ thống.
+Tomcat can accept many connections and process many requests simultaneously, yet actual serving capacity is still constrained by databases, HTTP services, message brokers, file systems, and other shared resources. If every concurrent request is allowed to invoke dependent systems unchecked, a slow downstream service can exhaust Tomcat's threads, connection pools, and memory. A localized glitch in one service can then cascade into a system-wide outage.
 
-Điều tiết mức đồng thời là cách giới hạn số công việc được phép đi vào một tài nguyên tại cùng thời điểm. Kết hợp với timeout, hàng đợi có giới hạn, rate limit, backpressure, circuit breaker và load shedding, ứng dụng có thể giữ hệ thống ở trạng thái có thể kiểm soát khi tải tăng hoặc dependency suy giảm.
+Concurrency throttling limits how much work is allowed to enter a resource at the same time. Combined with timeouts, bounded queues, rate limiting, backpressure, circuit breakers, and load shedding, applications can keep the system controllable under load spikes or dependency degradation.
 
-Bài học tập trung vào cách thiết kế các lớp bảo vệ quanh ứng dụng chạy trên Tomcat, cách tính ngân sách đồng thời cho database và dịch vụ ngoài, cách triển khai bulkhead trong Java Servlet, và cách đo lường để điều chỉnh giới hạn theo tải thực tế.
+This lesson focuses on designing protective layers around applications running on Tomcat, calculating concurrency budgets for databases and external services, implementing bulkheads in Java Servlets, and measuring metrics to tune limits under real load.
 
-## 1. Vì sao phải điều tiết mức đồng thời?
+## 1. Why Must Concurrency Be Throttled?
 
-Giả sử một ứng dụng Tomcat có thể chạy 200 request đồng thời. Mỗi request đều gọi database và một HTTP service. Nếu database chỉ có thể xử lý ổn định 60 truy vấn đồng thời, còn HTTP service chỉ chịu được 40 lời gọi cùng lúc, việc cho cả 200 request gọi thẳng đến hai dependency sẽ tạo hàng đợi ở các lớp bên dưới.
+Suppose a Tomcat application can execute 200 requests concurrently. Each request calls a database and an HTTP service. If the database can only handle 60 concurrent queries stably and the HTTP service only tolerates 40 simultaneous calls, letting all 200 requests directly hit both dependencies builds queues at the layers below.
 
-Khi dependency chậm:
+When a dependency slows down:
 
-1. Request giữ worker thread lâu hơn.
-2. Số thread bận tăng và số request chờ tăng.
-3. Connection pool bị chiếm dụng lâu hơn.
-4. Hàng đợi trong ứng dụng, proxy hoặc database dài thêm.
-5. Thời gian phản hồi tăng, client timeout và gửi retry.
-6. Retry tạo thêm request mới, khiến dependency càng quá tải.
-7. Tomcat có thể hết thread hoặc bộ nhớ dành cho request, ảnh hưởng cả endpoint không dùng dependency đang lỗi.
+1. Requests hold worker threads longer.
+2. Busy thread count rises and waiting requests grow.
+3. Connection pools stay occupied longer.
+4. Queues inside the application, proxy, or database lengthen.
+5. Response times climb, clients time out, and clients send retries.
+6. Retries generate extra requests, overloading the dependency even further.
+7. Tomcat can run out of request threads or memory, impacting even endpoints that do not use the failing dependency.
 
-Đây là hiện tượng quá tải dây chuyền (*cascading failure*). Tăng `maxThreads` hoặc tăng số request được nhận không giải quyết được giới hạn của database hay dịch vụ ngoài. Nếu không có cơ chế bảo vệ, hệ thống chỉ chuyển hàng đợi từ một lớp sang lớp khác.
+This is *cascading failure*. Increasing `maxThreads` or accepting more requests does not lift the limits of a database or external service. Without protective mechanisms, the system merely shifts queues from one layer to another.
 
-### 1.1. Phân biệt các đại lượng
+### 1.1. Distinguishing Quantities
 
-| Đại lượng | Câu hỏi cần trả lời | Ví dụ |
+| Quantity | Question to Answer | Example |
 |---|---|---|
-| Kết nối mở | Có bao nhiêu TCP connection đang tồn tại? | Browser keep-alive hoặc connection giữa proxy và Tomcat |
-| Request đang xử lý | Có bao nhiêu HTTP request chưa hoàn tất? | 80 request đang chạy trong ứng dụng |
-| Worker thread bận | Có bao nhiêu thread đang thực thi xử lý đồng bộ? | 50 Tomcat worker đang bận |
-| Lời gọi dependency đang chạy | Có bao nhiêu operation đang chiếm tài nguyên downstream? | 25 query database đang hoạt động |
-| Hàng đợi | Có bao nhiêu công việc đang chờ được xử lý? | 100 task chờ trong executor |
-| Tốc độ request | Có bao nhiêu request đến trong một đơn vị thời gian? | 300 request/giây |
-| Throughput | Có bao nhiêu request hoàn tất trong một đơn vị thời gian? | 250 request/giây |
+| Open connections | How many TCP connections exist? | Browser keep-alives or connections between proxy and Tomcat |
+| In-flight requests | How many HTTP requests are incomplete? | 80 requests currently running in the application |
+| Busy worker threads | How many threads are executing synchronous work? | 50 busy Tomcat workers |
+| Running dependency calls | How many operations occupy downstream resources? | 25 active database queries |
+| Queues | How many work items are waiting to be processed? | 100 tasks waiting in executor |
+| Request rate | How many requests arrive per unit of time? | 300 requests/second |
+| Throughput | How many requests complete per unit of time? | 250 requests/second |
 
-Các đại lượng này liên quan nhưng không đồng nhất. Một request có thể gọi nhiều dependency tuần tự hoặc song song; một worker thread có thể nhường chỗ trong xử lý async; một kết nối HTTP/2 có thể mang nhiều stream. Vì vậy, giới hạn connection của Connector không thay thế giới hạn số lời gọi database hay HTTP client đang chạy.
+These quantities are related yet distinct. A single request may invoke multiple dependencies sequentially or in parallel; a worker thread may yield during async processing; a single HTTP/2 connection may carry multiple streams. Therefore, Connector connection limits cannot substitute for limits on running database or HTTP client operations.
 
-### 1.2. Mục tiêu của điều tiết
+### 1.2. Goals of Throttling
 
-Một thiết kế tốt cần đạt các mục tiêu:
+A good design should achieve:
 
-- Giữ số operation đồng thời trong giới hạn dependency có thể phục vụ.
-- Không tích lũy hàng đợi vô hạn trong heap của Tomcat.
-- Từ chối hoặc trì hoãn công việc mới một cách có chủ đích khi đã đầy tải.
-- Giữ tài nguyên cho health check, quản trị và chức năng quan trọng.
-- Giới hạn thời gian request và lời gọi downstream.
-- Phục hồi có kiểm soát khi dependency hoạt động trở lại.
-- Có metric để giải thích vì sao request bị chờ, bị từ chối hoặc bị timeout.
+- Keep concurrent operations within what dependencies can serve.
+- Avoid piling up unbounded queues on Tomcat's heap.
+- Intentionally reject or defer new work when saturated.
+- Preserve resources for health checks, administration, and critical functions.
+- Bound durations of requests and downstream calls.
+- Recover cleanly when dependencies return to normal.
+- Emit metrics explaining why requests waited, failed, or timed out.
 
-## 2. Các lớp bảo vệ trong một ứng dụng Tomcat
+## 2. Protective Layers in a Tomcat Application
 
-Không có một tham số duy nhất giải quyết mọi vấn đề đồng thời. Hãy đặt giới hạn ở từng lớp theo đúng tài nguyên mà lớp đó quản lý.
+No single parameter solves every concurrency problem. Place limits at each layer matching the resource that layer manages.
 
 ~~~mermaid
 flowchart TD
-    A["Client / API Gateway"] --> B["Rate limit và admission control"]
+    A["Client / API Gateway"] --> B["Rate limit and admission control"]
     B --> C["Tomcat Connector"]
     C --> D["Tomcat worker / Executor"]
-    D --> E["Servlet Filter và application service"]
-    E --> F["Bulkhead: giới hạn operation đồng thời"]
+    D --> E["Servlet Filter and application service"]
+    E --> F["Bulkhead: limit concurrent operations"]
     F --> G["Bounded queue / timeout / circuit breaker"]
-    G --> H["HTTP client hoặc JDBC pool"]
+    G --> H["HTTP client or JDBC pool"]
     H --> I["Database / downstream service"]
-    I --> J["Metrics, logs và tracing"]
-    J -. "Điều chỉnh ngưỡng" .-> B
-    J -. "Điều chỉnh ngưỡng" .-> F
-    J -. "Điều chỉnh ngưỡng" .-> G
+    I --> J["Metrics, logs, and tracing"]
+    J -. "Adjust thresholds" .-> B
+    J -. "Adjust thresholds" .-> F
+    J -. "Adjust thresholds" .-> G
 ~~~
 
-### 2.1. Gateway và rate limit
+### 2.1. Gateway and Rate Limiting
 
-Gateway hoặc reverse proxy có thể giới hạn request theo IP, API key, user, tenant hoặc route. Đây là lớp phù hợp để chặn lưu lượng quá lớn trước khi request chiếm tài nguyên của Tomcat.
+A gateway or reverse proxy can limit requests by IP, API key, user, tenant, or route. This is the right layer to block excessive traffic before requests consume Tomcat resources.
 
-Rate limit trả lời câu hỏi: *một chủ thể được phép gửi bao nhiêu request trong một khoảng thời gian?* Nó không trực tiếp giới hạn số operation đang chạy. Một client có thể gửi request ở tốc độ thấp nhưng mỗi request chạy rất lâu, khiến số operation đồng thời vẫn tăng.
+Rate limiting answers: *how many requests is a caller allowed to send in a time window?* It does not directly bound currently executing operations. A client may send requests at a low rate while each request runs very slowly, causing concurrent operations to still climb.
 
-### 2.2. Tomcat Connector và worker pool
+### 2.2. Tomcat Connector and Worker Pool
 
-Connector giới hạn số kết nối được chấp nhận và thread pool giới hạn số request đồng bộ có thể chạy trên worker. Những giới hạn như `maxConnections`, `maxThreads` và `acceptCount` có vai trò khác nhau:
+The Connector limits accepted connections, and the thread pool limits synchronous requests runnable on workers. Limits like `maxConnections`, `maxThreads`, and `acceptCount` play distinct roles:
 
-- `maxConnections` giới hạn số connection mà Connector xử lý/duy trì theo implementation.
-- `maxThreads` giới hạn worker thread khi Connector dùng pool tương ứng.
-- `acceptCount` liên quan hàng đợi kết nối ở mức socket khi khả năng xử lý đã đạt giới hạn.
+- `maxConnections` limits connections processed/maintained by the Connector per implementation.
+- `maxThreads` limits worker threads when the Connector uses the corresponding pool.
+- `acceptCount` governs the socket-level connection backlog when processing capacity is reached.
 
-Các giới hạn này bảo vệ lớp tiếp nhận HTTP. Chúng không thể thay thế bulkhead dành riêng cho database hoặc dịch vụ ngoài. Nếu một endpoint gọi dependency chậm, worker pool chung vẫn có thể bị chiếm và làm endpoint khác bị ảnh hưởng.
+These limits protect the HTTP ingress layer. They cannot replace dedicated bulkheads for databases or external services. If one endpoint calls a slow dependency, a shared worker pool can still be exhausted and affect other endpoints.
 
-### 2.3. Application bulkhead
+### 2.3. Application Bulkheads
 
-Bulkhead là cơ chế cô lập tài nguyên giữa các nhóm công việc. Trong ứng dụng Java, có thể dùng:
+A bulkhead isolates resources across groups of work. In Java applications, you can use:
 
-- `Semaphore` để giới hạn số lời gọi đồng thời.
-- Executor riêng với số worker cố định và queue có giới hạn.
-- Connection pool riêng cho từng dependency.
-- Giới hạn concurrency riêng cho từng API hoặc tenant.
-- Pool riêng cho tác vụ nền và request interactive.
+- `Semaphore` to cap concurrent invocations.
+- Dedicated Executors with fixed workers and bounded queues.
+- Separate connection pools per dependency.
+- Per-API or per-tenant concurrency limits.
+- Separate pools for background jobs versus interactive requests.
 
-Bulkhead giúp một dependency bị chậm không chiếm toàn bộ năng lực xử lý của ứng dụng. Mỗi nhóm công việc cần có giới hạn, timeout và chính sách từ chối riêng.
+Bulkheads prevent a slow dependency from consuming the application's entire processing capacity. Each group of work needs its own limits, timeouts, and rejection policy.
 
-### 2.4. Dependency pool
+### 2.4. Dependency Pools
 
-JDBC connection pool, HTTP connection pool và client pool của message broker cũng có giới hạn. Đây là hàng rào gần tài nguyên downstream nhất.
+JDBC connection pools, HTTP connection pools, and message broker client pools also enforce limits. This is the barrier closest to downstream resources.
 
-Ví dụ, nếu một pool database chỉ cấp tối đa 30 connection, ứng dụng không nên cho phép hàng trăm query đồng thời cùng chờ lấy connection trong thời gian dài. Hãy giới hạn concurrency ở tầng service, đặt timeout lấy connection và theo dõi số connection active, idle cùng thời gian chờ.
+For example, if a database pool grants at most 30 connections, the application should not let hundreds of concurrent queries queue up waiting for connections indefinitely. Cap concurrency at the service layer, set connection acquisition timeouts, and monitor active, idle, and wait times.
 
-## 3. Tính ngân sách đồng thời cho dependency
+## 3. Calculating Dependency Concurrency Budgets
 
-Giới hạn phải xuất phát từ năng lực dependency và số instance thực tế, không phải từ số thread tối đa mà Tomcat có thể tạo.
+Limits must derive from downstream capacity and actual instance counts, not from the maximum threads Tomcat can create.
 
-### 3.1. Bắt đầu từ giới hạn downstream
+### 3.1. Start from Downstream Limits
 
-Giả sử database có giới hạn connection dành cho ứng dụng là 120. Cần dành một phần cho tác vụ quản trị, migration, batch và ứng dụng khác. Nếu dành 20 connection làm phần dự phòng, tổng pool mà dịch vụ Tomcat được phép sử dụng không nên vượt 100.
+Suppose a database allows 120 connections for applications. Reserve a portion for admin tasks, migrations, batches, and other apps. If reserving 20 connections as headroom, the total pool permitted across the Tomcat service should not exceed 100.
 
-Nếu có 4 Tomcat instance, giới hạn pool mỗi instance có thể được phân bổ tối đa 25 connection, với điều kiện các instance có tải và vai trò tương tự. Nếu một instance còn chạy batch job, cần trừ phần ngân sách đó khỏi hạn mức request.
+If there are 4 Tomcat instances, each instance's maximum pool can be allocated up to 25 connections, assuming similar load and roles across instances. If one instance also runs batch jobs, subtract that budget from its request quota.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Thành phần | Số lượng / giới hạn |
+| Component | Count / Limit |
 |---|---:|
-| Ngân sách connection database cho dịch vụ | 100 |
-| Số Tomcat instance | 4 |
-| Pool tối đa mỗi instance | 25 |
-| Semaphore query đồng thời mỗi instance | 20 |
-| Phần dự phòng trong mỗi instance | 5 |
+| Database connection budget for the service | 100 |
+| Tomcat instance count | 4 |
+| Maximum pool per instance | 25 |
+| Concurrent query semaphore per instance | 20 |
+| Headroom per instance | 5 |
 
-Semaphore 20 tạo thêm khoảng đệm trước pool 25. Các request vượt giới hạn có thể nhận lỗi quá tải sớm hoặc chờ trong một thời gian rất ngắn có giới hạn. Không để hàng trăm request chờ vô hạn chỉ để lấy 20 permit.
+A semaphore of 20 creates an extra buffer ahead of a pool of 25. Requests exceeding the limit can receive an early overload error or wait briefly within a tight bound. Never let hundreds of requests wait indefinitely just to obtain 20 permits.
 
-Đây là phép tính ví dụ. Phải tính cả connection do framework, background job, health endpoint và các luồng khác sử dụng. Nếu pool được chia sẻ giữa nhiều ứng dụng hoặc nhiều service, hãy dùng ngân sách tổng ở cấp database.
+This is an example calculation. Account for connections used by frameworks, background jobs, health endpoints, and other threads. If a pool is shared across multiple applications or services, budget against the total at the database level.
 
-### 3.2. Tính concurrency từ throughput và thời gian xử lý
+### 3.2. Estimating Concurrency from Throughput and Processing Time
 
-Định luật Little cung cấp quan hệ cơ bản:
+Little's Law provides the basic relationship:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- \(L\): số operation trung bình đang ở trong hệ thống.
-- \(\lambda\): throughput trung bình, tính theo operation/giây.
-- \(W\): thời gian trung bình một operation ở trong hệ thống, tính bằng giây.
+- \(L\): average number of operations currently in the system.
+- \(\lambda\): average throughput, in operations/second.
+- \(W\): average time an operation spends in the system, in seconds.
 
-Ví dụ, nếu một dependency nhận 40 operation/giây và mỗi operation mất trung bình 0,25 giây, concurrency trung bình xấp xỉ:
+For example, if a dependency receives 40 operations/second and each operation takes an average of 0.25 seconds, average concurrency is approximately:
 
 \[
 L = 40 \times 0.25 = 10
 \]
 
-Con số này là mức trung bình, không phải giới hạn an toàn. Cần tính thêm burst, độ biến động latency, tail latency và headroom. Nếu thời gian xử lý tăng từ 0,25 lên 2 giây trong lúc dependency suy giảm, cùng throughput 40 operation/giây sẽ tạo concurrency trung bình 80 operation.
+This figure is an average, not a safe upper bound. Account for bursts, latency variance, tail latency, and headroom. If processing time jumps from 0.25 to 2 seconds during dependency degradation, the same 40 operations/second yields an average concurrency of 80 operations.
 
-Đây là lý do timeout và bulkhead cần phối hợp: khi dependency chậm, giới hạn concurrency ngăn số operation đang chạy tăng không kiểm soát.
+This is why timeouts and bulkheads must work together: when a dependency slows down, concurrency limits prevent running operations from growing unchecked.
 
-### 3.3. Tính tổng ngân sách trên nhiều instance
+### 3.3. Summing Budgets Across Multiple Instances
 
-Nếu mỗi instance đặt semaphore 25 và có 6 instance, giới hạn tổng có thể đạt 150. Nếu database chỉ chịu được 100 connection, cấu hình per-instance đã vượt ngân sách toàn hệ thống.
+If each instance sets a semaphore of 25 and there are 6 instances, total concurrency can reach 150. If the database only supports 100 connections, per-instance settings already exceed the system-wide budget.
 
-Có ba cách thường dùng:
+Three common approaches:
 
-1. Chia hạn mức cố định theo số instance và cập nhật khi scale.
-2. Dùng giới hạn phân tán hoặc quota ở gateway/service để quản lý tổng concurrency.
-3. Để database pool tổng hoặc proxy database làm hàng rào cuối, đồng thời đặt giới hạn cục bộ thấp hơn để giảm tranh chấp.
+1. Divide a fixed quota by instance count and update on scaling.
+2. Use distributed limits or quotas at the gateway/service to manage total concurrency.
+3. Let a global database pool or database proxy act as the final gate while keeping local limits lower to curb contention.
 
-Khi autoscaling, số replica có thể tăng nhanh. Nếu pool và semaphore mỗi pod giữ nguyên, tổng số connection và operation có thể vượt năng lực downstream. Hãy tính theo số replica tối đa, không chỉ số replica bình thường.
+Under autoscaling, replica counts can climb rapidly. If pools and semaphores per pod stay static, total connections and operations can exceed downstream capacity. Budget for maximum replica counts, not just normal replica counts.
 
-## 4. Bulkhead bằng Semaphore trong Java
+## 4. Bulkheads Using `Semaphore` in Java
 
-`Semaphore` giới hạn số thread hoặc operation được phép đi qua một vùng xử lý. Mỗi operation phải lấy một permit trước khi gọi dependency và trả permit trong `finally`.
+`Semaphore` caps the number of threads or operations allowed through a processing region. Each operation must acquire a permit before calling the dependency and release it in `finally`.
 
-### 4.1. Ví dụ service đồng bộ
+### 4.1. Synchronous Service Example
 
-Ví dụ sau giới hạn tối đa 20 lời gọi database đồng thời trong một instance:
+The following example limits concurrent database calls within one instance to 20:
 
 ~~~java
 import java.util.concurrent.Semaphore;
@@ -194,25 +194,25 @@ public final class DatabaseBulkhead {
     }
 
     private Order queryDatabase(String orderId) throws Exception {
-        // Lấy connection, thực hiện query có timeout và đóng connection.
+        // Acquire connection, run query with timeout, and close connection.
         return null;
     }
 }
 ~~~
 
-Các điểm cần chú ý:
+Key points:
 
-- `tryAcquire(timeout, unit)` giới hạn thời gian chờ permit.
-- Nếu không lấy được permit, trả kết quả quá tải có chủ đích.
-- `finally` bảo đảm permit được trả kể cả khi query ném exception.
-- Chỉ giữ permit trong thời gian thực sự chiếm tài nguyên dependency.
-- Query vẫn cần timeout riêng; semaphore không thể dừng một query bị treo.
+- `tryAcquire(timeout, unit)` caps how long a thread waits for a permit.
+- If a permit cannot be acquired, fail fast with a deliberate overload error.
+- `finally` guarantees the permit is released even if the query throws an exception.
+- Hold the permit only while actually occupying the dependency resource.
+- Queries still need their own timeouts; a semaphore cannot abort a hung query.
 
-Constructor `Semaphore(20, true)` bật fairness, tức thread chờ lâu hơn được ưu tiên theo thứ tự gần FIFO. Fairness có thể giảm starvation nhưng có overhead và không nhất thiết tăng throughput. Hãy chọn dựa trên phép đo.
+The `Semaphore(20, true)` constructor enables fairness, prioritizing longer-waiting threads roughly FIFO. Fairness reduces starvation yet adds overhead and does not necessarily increase throughput. Choose based on measurements.
 
-### 4.2. Dùng trong servlet hoặc application service
+### 4.2. Using Inside a Servlet or Application Service
 
-Servlet nên gọi service đã quản lý bulkhead. Không nên tự tạo semaphore mới cho từng request, vì mỗi request sẽ có giới hạn riêng và không tạo ra bảo vệ chung.
+Servlets should call a service that already manages the bulkhead. Never create a new semaphore per request, because each request would get its own independent limit and provide no shared protection.
 
 ~~~java
 protected void doGet(
@@ -241,19 +241,19 @@ protected void doGet(
 }
 ~~~
 
-Ứng dụng cần ánh xạ lỗi quá tải theo hợp đồng API. `503 Service Unavailable` thường phù hợp khi dịch vụ tạm thời không đủ năng lực; `429 Too Many Requests` thường dùng khi client vượt quota hoặc rate limit. Không trả stack trace hay thông tin nội bộ trong response.
+Applications should map overload errors per their API contract. `503 Service Unavailable` usually fits when a service temporarily lacks capacity; `429 Too Many Requests` usually applies when clients exceed quotas or rate limits. Never return stack traces or internal details in responses.
 
-### 4.3. Semaphore và request async
+### 4.3. Semaphores and Async Requests
 
-Ví dụ `finally` phía trên chỉ đúng cho operation đồng bộ, nơi lời gọi dependency hoàn tất trước khi phương thức trả về.
+The `finally` example above is only valid for synchronous operations, where the dependency call completes before the method returns.
 
-Nếu servlet dùng `AsyncContext` và gửi công việc sang executor, phương thức `doGet()` có thể trả về trước khi operation hoàn tất. Khi đó không được release permit ngay trong `finally` của `doGet()`, vì dependency vẫn đang chạy.
+If a servlet uses `AsyncContext` and offloads work to an executor, `doGet()` may return before the operation completes. In that case, you must not release the permit inside `doGet()`'s `finally`, because the dependency call is still running.
 
-Permit phải được giữ đến khi task thực sự hoàn tất hoặc bị hủy, rồi release đúng một lần. Có thể tổ chức việc này trong service async và `CompletionStage.whenComplete`, hoặc quản lý callback bằng một trạng thái đảm bảo release idempotent. Khi client timeout hoặc ngắt kết nối, hãy yêu cầu hủy task nếu thư viện hỗ trợ; không release permit trong khi lời gọi downstream vẫn còn chiếm tài nguyên.
+The permit must be held until the task actually finishes or is canceled, and then released exactly once. This can be structured inside async services with `CompletionStage.whenComplete`, or managed via callback state ensuring idempotent release. When clients time out or disconnect, request task cancellation if supported by libraries; never release a permit while the downstream call is still occupying resources.
 
-## 5. Bulkhead bằng Executor có queue giới hạn
+## 5. Bulkheads Using Executors with Bounded Queues
 
-Một nhóm công việc có thể được tách sang executor riêng. Executor cần giới hạn cả số worker và số task chờ.
+A group of operations can be isolated onto a dedicated executor. The executor must bound both workers and waiting tasks.
 
 ~~~java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -281,194 +281,194 @@ public final class PricingExecutor {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Tối đa 8 task chạy đồng thời.
-- Tối đa 32 task chờ trong queue.
-- Khi worker và queue đều đầy, `AbortPolicy` từ chối task bằng `RejectedExecutionException`.
-- Ứng dụng phải bắt rejection và chuyển thành phản hồi hoặc hành vi fallback phù hợp.
+- At most 8 tasks run concurrently.
+- At most 32 tasks wait in the queue.
+- When both workers and queue are full, `AbortPolicy` rejects tasks with `RejectedExecutionException`.
+- The application must catch rejections and turn them into appropriate responses or fallbacks.
 
-Queue giới hạn giúp heap không tăng vô hạn. Queue càng dài thì request có thể chờ càng lâu; một task nằm trong queue lâu có thể đã hết deadline trước khi được chạy. Nếu có deadline, hãy gắn thời hạn vào task và bỏ task đã hết hạn trước khi gọi dependency.
+Bounded queues keep heap usage from growing infinitely. The longer the queue, the longer requests can wait; a task sitting long in the queue may already be past its deadline before it even runs. If deadlines exist, attach deadlines to tasks and skip expired tasks before calling dependencies.
 
-Không dùng `Executors.newFixedThreadPool()` một cách máy móc cho tải không giới hạn: factory này dùng queue không giới hạn. Một đợt tăng tải có thể tích lũy rất nhiều task và làm heap tăng cho đến khi ứng dụng mất ổn định.
+Do not use `Executors.newFixedThreadPool()` blindly for unbounded load: this factory uses an unbounded queue. A traffic surge can pile up huge task counts and inflate heap until the application destabilizes.
 
-### 5.1. Chọn rejection policy
+### 5.1. Choosing a Rejection Policy
 
-| Policy | Hành vi | Khi cân nhắc |
+| Policy | Behavior | When to Consider |
 |---|---|---|
-| `AbortPolicy` | Ném `RejectedExecutionException` | Muốn từ chối rõ ràng và ánh xạ thành 429/503 |
-| `CallerRunsPolicy` | Thread gọi `execute()` tự chạy task | Chỉ khi muốn tạo backpressure đồng bộ và chấp nhận request thread bị chiếm |
-| `DiscardPolicy` | Bỏ task mới, không báo lỗi | Chỉ cho công việc có thể bỏ và có metric rõ ràng |
-| `DiscardOldestPolicy` | Bỏ task cũ nhất trong queue rồi thử submit task mới | Chỉ cho tác vụ có thể thay thế; cần hiểu mất task nào |
+| `AbortPolicy` | Throws `RejectedExecutionException` | Want explicit rejection mapped to 429/503 |
+| `CallerRunsPolicy` | Thread calling `execute()` runs the task itself | Only when wanting synchronous backpressure and accepting holding request threads |
+| `DiscardPolicy` | Silently drops new task | Only for droppable work with clear metrics |
+| `DiscardOldestPolicy` | Drops oldest queued task and retries submit | Only for replaceable tasks; understand which tasks are lost |
 
-Với request Tomcat, `CallerRunsPolicy` có thể làm worker thread chạy công việc downstream chậm. Điều này tạo backpressure nhưng cũng có thể chiếm hết worker pool. Nếu chọn policy này, phải có timeout và giới hạn thread tổng thể. Với API cần phản hồi quá tải rõ ràng, `AbortPolicy` thường dễ kiểm soát hơn.
+For Tomcat requests, `CallerRunsPolicy` can make request worker threads execute slow downstream work. This creates backpressure yet can exhaust the worker pool. If choosing this policy, enforce timeouts and overall thread limits. For APIs needing clean overload responses, `AbortPolicy` is usually easier to control.
 
-## 6. Backpressure và hàng đợi có giới hạn
+## 6. Backpressure and Bounded Queues
 
-Backpressure là cách truyền tín hiệu ngược về phía tạo tải rằng hệ thống không thể nhận thêm công việc ở tốc độ hiện tại. Nó có thể được thực hiện bằng:
+Backpressure signals upstream load generators that the system cannot accept more work at the current rate. It can be enforced by:
 
-- Từ chối request mới bằng HTTP 429 hoặc 503.
-- Giới hạn queue và trả lỗi khi queue đầy.
-- Giảm tốc độ consumer hoặc số task được submit.
-- Tạm dừng nhận message từ broker khi worker đã bận.
-- Điều chỉnh số request được gửi từ gateway.
-- Yêu cầu client chờ và retry theo chính sách.
+- Rejecting new requests with HTTP 429 or 503.
+- Bounding queues and returning errors when full.
+- Slowing consumers or task submission rates.
+- Pausing message consumption from brokers when workers are busy.
+- Adjusting request rates sent from gateways.
+- Asking clients to wait and retry per policy.
 
-### 6.1. Vì sao queue vô hạn nguy hiểm?
+### 6.1. Why Are Unbounded Queues Dangerous?
 
-Giả sử dependency chỉ xử lý được 100 task/giây nhưng ứng dụng nhận 150 task/giây. Queue tăng thêm 50 task mỗi giây. Sau 10 phút, số task chờ có thể lên đến 30.000 nếu không có giới hạn hoặc cơ chế loại bỏ.
+Suppose a dependency processes only 100 tasks/second while the app receives 150 tasks/second. The queue grows by 50 tasks every second. After 10 minutes, waiting tasks can reach 30,000 if there is no bound or eviction.
 
-Queue không làm dependency xử lý nhanh hơn. Nó chỉ trì hoãn thời điểm người dùng nhận thấy quá tải, đồng thời giữ object, payload và context trong heap. Khi queue đầy, hệ thống có thể gặp GC pressure hoặc OutOfMemoryError.
+Queues do not make dependencies faster. They merely delay when users experience overload, while retaining objects, payloads, and contexts in heap. As queues grow, the system can suffer GC pressure or `OutOfMemoryError`.
 
-### 6.2. Chọn queue size theo deadline
+### 6.2. Sizing Queues by Deadlines
 
-Queue size cần dựa trên:
+Queue size should be based on:
 
-- Throughput mà dependency thực sự xử lý được.
-- Số worker xử lý.
-- Thời gian tối đa người dùng chấp nhận chờ.
-- Kích thước object/task trong queue.
-- Deadline còn lại của request.
-- Tính chất task có thể bỏ, gộp hoặc retry hay không.
+- Actual throughput the dependency can sustain.
+- Number of processing workers.
+- Maximum wait time acceptable to users.
+- Size of objects/tasks in the queue.
+- Remaining request deadline.
+- Whether tasks can be dropped, coalesced, or retried.
 
-Nếu request có deadline 2 giây nhưng queue dự kiến khiến task phải chờ 10 giây, nhận task đó vào queue không có ý nghĩa. Từ chối sớm sẽ bảo vệ cả ứng dụng lẫn dependency.
+If a request has a 2-second deadline while the queue is expected to delay tasks by 10 seconds, admitting that task into the queue makes no sense. Failing fast protects both the application and the dependency.
 
-### 6.3. Load shedding
+### 6.3. Load Shedding
 
-Load shedding là chủ động bỏ hoặc từ chối một phần tải để giữ phần còn lại hoạt động. Ví dụ:
+Load shedding actively drops or rejects part of incoming load to keep the rest operational. Examples:
 
-- Từ chối request không quan trọng khi CPU hoặc dependency pool vượt ngưỡng.
-- Giảm chất lượng response bằng dữ liệu cache hoặc dữ liệu gần nhất.
-- Tắt tạm thời báo cáo nặng hoặc chức năng tìm kiếm phụ.
-- Ưu tiên giao dịch thiết yếu hơn tác vụ analytics.
-- Dừng nhận batch mới trong khi backlog đang cao.
+- Rejecting non-essential requests when CPU or dependency pools cross thresholds.
+- Degrading response quality with cached or recent data.
+- Temporarily disabling heavy reports or secondary search features.
+- Prioritizing essential transactions over analytics tasks.
+- Pausing new batch ingestion while backlog is high.
 
-Chính sách cần minh bạch với client và có metric theo route/tenant. Không âm thầm bỏ giao dịch cần bảo đảm xử lý đúng một lần.
+Policies should be transparent to clients with per-route/per-tenant metrics. Never silently drop transactions requiring exactly-once guarantees.
 
-## 7. Rate limiting và concurrency limiting
+## 7. Rate Limiting and Concurrency Limiting
 
-Hai cơ chế này giải quyết hai loại quá tải khác nhau.
+These two mechanisms address two different types of overload.
 
-| Cơ chế | Giới hạn | Ví dụ |
+| Mechanism | Limits | Example |
 |---|---|---|
-| Rate limiting | Số request trong một khoảng thời gian | Tối đa 100 request/giây cho một API key |
-| Concurrency limiting | Số operation đang chạy cùng lúc | Tối đa 20 query đang hoạt động |
-| Queue limiting | Số operation đang chờ | Tối đa 32 task chờ |
-| Connection pool | Số kết nối vật lý được mượn | Tối đa 25 JDBC connection |
-| Thread pool | Số task được thực thi đồng thời trên worker | Tối đa 8 worker cho pricing |
+| Rate limiting | Requests within a time window | Max 100 requests/second per API key |
+| Concurrency limiting | Operations running simultaneously | Max 20 active queries |
+| Queue limiting | Waiting operations | Max 32 queued tasks |
+| Connection pool | Borrowed physical connections | Max 25 JDBC connections |
+| Thread pool | Tasks executing concurrently on workers | Max 8 workers for pricing |
 
-Rate limit có thể triển khai bằng token bucket hoặc leaky bucket. Token bucket cho phép burst có giới hạn: token được bổ sung theo tốc độ cấu hình và mỗi request tiêu thụ token. Khi hết token, request bị từ chối hoặc chờ theo chính sách.
+Rate limits can be implemented via token bucket or leaky bucket. Token buckets allow bounded bursts: tokens replenish at a configured rate and each request consumes a token. When tokens run out, requests are rejected or delayed per policy.
 
-Concurrency limit phù hợp khi thời gian xử lý biến động mạnh. Một dependency có thể nhận 50 request/giây khi khỏe, nhưng chỉ chịu được 10 operation đồng thời khi latency tăng. Giới hạn concurrency giúp giữ số operation đang chiếm tài nguyên ở mức an toàn.
+Concurrency limits fit when processing times fluctuate widely. A dependency may handle 50 requests/second when healthy, yet tolerate only 10 concurrent operations when latency spikes. Concurrency limiting keeps resource-holding operations at a safe level.
 
-Nhiều hệ thống cần cả hai: rate limit bảo vệ trước burst từ client, concurrency limit bảo vệ dependency khi thời gian xử lý tăng.
+Many systems need both: rate limits guard against client bursts, while concurrency limits protect dependencies when processing times increase.
 
-## 8. Timeout, retry và circuit breaker
+## 8. Timeouts, Retries, and Circuit Breakers
 
-### 8.1. Timeout phải có ngân sách tổng
+### 8.1. Timeouts Must Fit a Total Budget
 
-Mỗi lời gọi dependency cần timeout. Tuy nhiên, timeout của từng lớp phải nằm trong deadline tổng của request.
+Every dependency call needs a timeout. However, per-layer timeouts must fit inside the request's overall deadline.
 
-Ví dụ request có deadline 2 giây:
+Example request with a 2-second deadline:
 
-| Công đoạn | Ngân sách minh họa |
+| Stage | Illustrative Budget |
 |---|---:|
-| Xác thực và xử lý đầu vào | 100 ms |
-| Chờ permit / connection pool | 100 ms |
-| Gọi service A | 700 ms |
-| Gọi database | 700 ms |
-| Serialize và trả response | 200 ms |
-| Phần dự phòng | 200 ms |
-| Tổng | 2.000 ms |
+| Authentication and input handling | 100 ms |
+| Waiting for permit / connection pool | 100 ms |
+| Calling service A | 700 ms |
+| Calling database | 700 ms |
+| Serialization and returning response | 200 ms |
+| Buffer / headroom | 200 ms |
+| Total | 2,000 ms |
 
-Đây là ví dụ lập ngân sách, không phải giá trị áp dụng chung. Nếu mỗi dependency đều có timeout 5 giây, một request có thể vượt xa SLA 2 giây.
+This is a budgeting example, not universal values. If every dependency has a 5-second timeout, a single request can far exceed its 2-second SLA.
 
-Đặt timeout cho cả:
+Set timeouts for all of:
 
-- Chờ lấy permit.
-- Chờ connection pool.
-- Kết nối socket.
-- Đọc response.
-- Query database.
-- Chờ Future hoặc queue.
-- Toàn bộ request ở gateway hoặc application layer.
+- Acquiring permits.
+- Acquiring from connection pools.
+- Socket connect.
+- Reading responses.
+- Database queries.
+- Waiting on Futures or queues.
+- End-to-end requests at the gateway or application layer.
 
-### 8.2. Retry có thể làm sự cố nặng hơn
+### 8.2. Retries Can Make Incidents Worse
 
-Retry hữu ích với lỗi tạm thời, nhưng retry không giới hạn có thể tạo retry storm. Khi dependency đang chậm, nhiều request timeout rồi đồng loạt retry, làm tăng tải đúng lúc dependency yếu nhất.
+Retries help with transient errors, yet unbounded retries can trigger retry storms. When a dependency slows down, many requests time out and retry in unison, surging traffic right when the dependency is weakest.
 
-Nguyên tắc retry:
+Retry principles:
 
-1. Chỉ retry lỗi có khả năng tạm thời.
-2. Giới hạn số lần retry.
-3. Dùng exponential backoff và jitter để tránh đồng bộ.
-4. Tôn trọng `Retry-After` nếu server gửi.
-5. Chỉ retry thao tác an toàn hoặc có idempotency key.
-6. Dành retry trong deadline tổng của request.
-7. Không retry khi circuit breaker đang mở hoặc dependency đã bị xác định quá tải.
+1. Retry only errors likely to be transient.
+2. Cap retry attempts.
+3. Use exponential backoff and jitter to avoid synchronization.
+4. Respect `Retry-After` if sent by the server.
+5. Only retry safe operations or operations with idempotency keys.
+6. Fit retries within the request's overall deadline.
+7. Do not retry when a circuit breaker is open or the dependency is known to be overloaded.
 
-Với thao tác tạo đơn hàng hoặc thanh toán, retry phải có idempotency để tránh tạo giao dịch trùng.
+For order creation or payments, retries must be idempotent to prevent duplicate transactions.
 
-### 8.3. Circuit breaker
+### 8.3. Circuit Breakers
 
-Circuit breaker theo dõi lỗi và latency của dependency. Khi tỷ lệ lỗi hoặc timeout vượt ngưỡng, breaker chuyển sang trạng thái OPEN và từ chối lời gọi mới trong một khoảng thời gian. Sau đó nó chuyển sang HALF_OPEN để cho một số probe nhỏ thử dependency; nếu thành công, breaker đóng lại.
+A circuit breaker tracks dependency errors and latency. When error rate or timeouts cross thresholds, the breaker trips to `OPEN` and rejects new calls for a cooling period. It then transitions to `HALF_OPEN` to let a small number of probes test the dependency; if they succeed, the breaker closes again.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> CLOSED
-    CLOSED --> OPEN: Lỗi hoặc timeout vượt ngưỡng
-    OPEN --> HALF_OPEN: Hết thời gian chờ
-    HALF_OPEN --> CLOSED: Probe thành công
-    HALF_OPEN --> OPEN: Probe thất bại
+    CLOSED --> OPEN: Errors or timeouts exceed threshold
+    OPEN --> HALF_OPEN: Wait duration elapsed
+    HALF_OPEN --> CLOSED: Probes succeed
+    HALF_OPEN --> OPEN: Probes fail
 ~~~
 
-Circuit breaker không thay thế bulkhead:
+Circuit breakers do not replace bulkheads:
 
-- Bulkhead giới hạn số operation có thể chạy đồng thời.
-- Circuit breaker ngăn tiếp tục gọi dependency đã có dấu hiệu lỗi.
-- Timeout giới hạn thời gian một operation.
-- Retry quyết định có thử lại lỗi hay không.
+- Bulkheads limit how many operations run concurrently.
+- Circuit breakers stop calling dependencies showing failure signs.
+- Timeouts limit how long an individual operation takes.
+- Retries decide whether to re-attempt failures.
 
-Khi breaker OPEN, ứng dụng cần trả fallback hoặc lỗi quá tải rõ ràng. Không biến mọi lỗi thành dữ liệu thành công giả nếu nghiệp vụ không cho phép.
+When a breaker is `OPEN`, the application should return a fallback or explicit overload error. Never mask errors as fake success data unless business rules allow it.
 
-## 9. Cô lập dependency bằng pool riêng
+## 9. Isolating Dependencies with Separate Pools
 
-Nếu một ứng dụng gọi nhiều hệ thống phụ thuộc, nên xem xét tách tài nguyên theo dependency hoặc nhóm nghiệp vụ.
+If an application calls multiple downstream systems, consider separating resources per dependency or business group.
 
-Ví dụ:
+Example:
 
-| Dependency | Cơ chế cô lập | Hành vi khi đầy |
+| Dependency | Isolation Mechanism | Behavior When Full |
 |---|---|---|
-| Database giao dịch | JDBC pool + semaphore query | Từ chối sớm hoặc trả 503 |
-| Pricing service | HTTP connection pool + bulkhead riêng | Dùng cache nếu hợp lệ hoặc trả fallback |
-| Search service | Executor riêng, queue nhỏ | Từ chối request tìm kiếm mới |
-| Message broker | Producer buffer giới hạn | Áp dụng backpressure hoặc lưu outbox |
-| Báo cáo nặng | Worker pool riêng, quota theo user | Xếp lịch hoặc từ chối khi backlog đầy |
+| Transactional database | JDBC pool + query semaphore | Fail fast or return 503 |
+| Pricing service | Dedicated HTTP connection pool + bulkhead | Serve valid cache or return fallback |
+| Search service | Dedicated executor, small queue | Reject new search requests |
+| Message broker | Bounded producer buffer | Apply backpressure or persist outbox |
+| Heavy reports | Dedicated worker pool, per-user quota | Schedule or reject when backlog full |
 
-Không dùng một executor chung cho tất cả dependency. Nếu search service bị chậm và chiếm hết worker, nó có thể chặn cả giao dịch thanh toán hoặc health endpoint.
+Never share a single executor across all dependencies. If the search service slows down and consumes all workers, it could block payments or health endpoints too.
 
-### 9.1. Pool riêng không có nghĩa tăng tổng tài nguyên vô hạn
+### 9.1. Separate Pools Do Not Mean Infinite Total Resources
 
-Mỗi pool mới tiêu thụ thread, connection, queue và memory. Nếu tạo một pool lớn cho từng dependency, tổng số thread và connection có thể vượt giới hạn máy chủ.
+Every new pool consumes threads, connections, queues, and memory. Creating large pools for every dependency can push total threads and connections past server limits.
 
-Hãy lập bảng ngân sách:
+Build a resource budget sheet:
 
-- Tổng số worker thread theo instance.
-- Tổng số connection database trên tất cả replica.
-- Tổng số HTTP connection đến từng downstream.
-- Tổng dung lượng queue tối đa.
-- Bộ nhớ ước tính cho task đang chạy và task đang chờ.
-- Số worker dành cho health check, shutdown và tác vụ quản trị.
+- Total worker threads per instance.
+- Total database connections across all replicas.
+- Total HTTP connections to each downstream service.
+- Total maximum queue capacity.
+- Estimated memory for running and queued tasks.
+- Workers reserved for health checks, shutdown, and admin tasks.
 
-Giới hạn của từng pool phải cộng lại vẫn nằm trong ngân sách tổng của JVM, máy chủ và dependency.
+The sum of individual pool limits must still fit within the overall JVM, host, and dependency budgets.
 
-## 10. Tích hợp bảo vệ dependency trong ứng dụng Servlet
+## 10. Integrating Dependency Protection in Servlet Applications
 
-### 10.1. Filter để áp dụng giới hạn theo route
+### 10.1. Filters for Route-Based Limits
 
-Một Filter có thể áp dụng admission control chung cho một nhóm endpoint. Tuy nhiên, Filter chỉ là một lớp chặn request; giới hạn thật sự cho database hoặc service vẫn nên đặt gần nơi gọi dependency để mọi đường gọi đều được bảo vệ.
+A Filter can enforce admission control across a group of endpoints. However, Filters are only a request-entry gate; actual limits for databases or services should still sit close to dependency call sites so every invocation path is covered.
 
-Ví dụ Filter giới hạn số request đồng thời vào nhóm API báo cáo:
+Example Filter capping concurrent requests to reporting APIs:
 
 ~~~java
 import jakarta.servlet.Filter;
@@ -521,43 +521,43 @@ public class ReportAdmissionFilter implements Filter {
 }
 ~~~
 
-Ví dụ này giới hạn request đồng bộ trong phạm vi một instance và một Filter instance. Nó không phải quota toàn cluster; nếu có 4 replica, tổng số request có thể đạt 32.
+This example caps synchronous requests within one instance and one Filter instance. It is not a cluster-wide quota; with 4 replicas, total concurrent requests could reach 32.
 
-Filter trên cũng cần điều chỉnh nếu endpoint dùng Servlet async. Khi `startAsync()` được gọi, `chain.doFilter()` có thể trả về trước khi request hoàn tất; release permit trong `finally` sẽ quá sớm. Với async, cần đăng ký `AsyncListener` và release permit khi request complete/error/timeout, đồng thời bảo đảm release đúng một lần. Nếu chưa thiết kế lifecycle async, hãy chỉ áp dụng Filter này cho route xử lý đồng bộ.
+The Filter above must also be adapted if endpoints use Servlet async. When `startAsync()` is called, `chain.doFilter()` may return before the request finishes; releasing the permit inside `finally` would happen too early. For async, register an `AsyncListener` and release the permit on complete/error/timeout while ensuring it releases exactly once. Without async lifecycle handling, apply this Filter only to synchronous routes.
 
-### 10.2. Giới hạn theo tenant hoặc API key
+### 10.2. Per-Tenant or Per-API-Key Limits
 
-Giới hạn toàn ứng dụng có thể khiến một tenant chiếm hết capacity. Với API đa tenant, cần quota theo tenant:
+Application-wide limits allow one noisy tenant to consume all capacity. For multi-tenant APIs, apply per-tenant quotas:
 
-- Giới hạn request/giây theo API key.
-- Giới hạn operation đang chạy theo tenant.
-- Giới hạn queue và kích thước payload.
-- Ưu tiên hoặc reserved capacity cho tenant/luồng nghiệp vụ quan trọng.
-- Metric và log có nhãn tenant nhưng tránh đưa thông tin định danh nhạy cảm vào metric cardinality cao.
+- Requests/second limit per API key.
+- Active concurrent operations limit per tenant.
+- Queue and payload size limits.
+- Priority or reserved capacity for critical tenants/workflows.
+- Metrics and logs labeled by tenant while avoiding high-cardinality personal identifiers.
 
-Không tạo một `Semaphore` vô hạn cho mỗi tenant mà không có cơ chế thu hồi; số tenant lớn có thể làm map quota tăng mãi. Dùng registry có lifecycle/eviction và một giới hạn tổng ở cấp dependency.
+Do not create unbounded `Semaphore` maps per tenant without eviction; large tenant counts can grow the quota map forever. Use a lifecycle/eviction-managed registry alongside a global limit at the dependency level.
 
-## 11. Bảo vệ database và connection pool
+## 11. Protecting Databases and Connection Pools
 
-### 11.1. Đừng để request chờ connection vô hạn
+### 11.1. Never Let Requests Wait Forever for Connections
 
-Khi pool đã hết connection, request mới thường chờ trong acquisition queue. Nếu timeout lấy connection quá dài, thread Tomcat có thể bị giữ dù chưa chạy query.
+When the pool is exhausted, new requests normally wait in an acquisition queue. If connection acquisition timeout is too long, Tomcat threads stay tied up before even running a query.
 
-Cần cấu hình và theo dõi:
+Configure and monitor:
 
 - Maximum pool size.
 - Connection acquisition timeout.
-- Idle/minimum connection.
+- Idle/minimum connections.
 - Query timeout.
-- Connection leak detection nếu pool hỗ trợ.
-- Số connection active, idle và pending borrower.
-- Thời gian chờ lấy connection và thời gian query.
+- Connection leak detection if supported by the pool.
+- Active, idle, and pending borrower counts.
+- Connection acquisition wait time and query duration.
 
-Giới hạn concurrency của service nên nhỏ hơn hoặc bằng ngân sách connection dành cho service, có khoảng dự phòng cho các operation khác.
+Service concurrency limits should be less than or equal to the service's connection budget, leaving headroom for auxiliary operations.
 
-### 11.2. Connection phải được trả về
+### 11.2. Connections Must Be Returned
 
-Luôn đóng `Connection`, `Statement` và `ResultSet` bằng try-with-resources. Trong pool, `close()` thường trả connection về pool chứ không đóng socket vật lý ngay lập tức.
+Always close `Connection`, `Statement`, and `ResultSet` with try-with-resources. In pools, `close()` normally returns the connection to the pool rather than closing the underlying socket immediately.
 
 ~~~java
 try (Connection connection = dataSource.getConnection();
@@ -577,190 +577,189 @@ try (Connection connection = dataSource.getConnection();
 }
 ~~~
 
-`setQueryTimeout` được JDBC driver hỗ trợ theo mức độ khác nhau. Hãy xác minh hành vi với driver/database đang dùng và vẫn cấu hình network/socket timeout khi cần.
+`setQueryTimeout` is supported to varying degrees by JDBC drivers. Verify behavior with your specific driver/database and also configure network/socket timeouts where needed.
 
-### 11.3. Không tăng pool chỉ để xóa hàng đợi
+### 11.3. Do Not Enlarge Pools Just to Clear Queues
 
-Tăng pool size có thể giảm thời gian chờ lấy connection khi database còn capacity. Nhưng nếu database đã bão hòa CPU, I/O hoặc lock, thêm connection có thể làm contention tăng và latency xấu hơn.
+Enlarging pool size can reduce connection wait times when the database still has spare capacity. Yet if the database is already saturated on CPU, I/O, or locks, adding connections worsens contention and degrades latency.
 
-Trước khi tăng pool, kiểm tra:
+Before enlarging a pool, check:
 
-- Database CPU và I/O.
-- Query latency và lock wait.
-- Số session/connection toàn hệ thống.
-- Số connection active so với throughput.
-- Thời gian query và transaction.
-- Số instance Tomcat cùng kết nối database.
+- Database CPU and I/O.
+- Query latency and lock waits.
+- System-wide sessions/connections.
+- Active connections relative to throughput.
+- Query and transaction durations.
+- Number of Tomcat instances connecting to the database.
 
-## 12. Quan sát và cảnh báo
+## 12. Observability and Alerting
 
-Không thể điều tiết chính xác nếu chỉ nhìn CPU hoặc số thread tổng. Cần đo từng lớp để phân biệt tải đến, tải đang chạy, hàng đợi và dependency.
+You cannot throttle accurately by looking only at CPU or total thread counts. Measure each layer to distinguish arriving load, running load, queues, and dependencies.
 
-| Nhóm | Metric | Điều cần phát hiện |
+| Group | Metrics | What to Detect |
 |---|---|---|
-| Ingress | Request rate, 429/503, request size | Burst, client vượt quota |
-| Tomcat Connector | Connections, current threads, busy threads, errors | Connector hoặc worker gần bão hòa |
-| Application bulkhead | Permits available/in use, rejected count, wait time | Dependency concurrency chạm ngưỡng |
-| Executor | Active workers, queue size, rejected tasks | Queue đầy và task chờ lâu |
-| JDBC pool | Active/idle/pending, acquisition latency, timeout | Database pool cạn |
-| HTTP client | Active connections, pending acquire, connect/read timeout | Downstream hoặc connection pool chậm |
-| Circuit breaker | State, failure rate, slow-call rate, open duration | Dependency đang suy giảm |
-| Request | Latency p50/p95/p99, error rate, deadline exceeded | Người dùng bị ảnh hưởng |
-| JVM | Heap, GC pause, thread count, CPU | Queue/task giữ memory hoặc thread quá nhiều |
+| Ingress | Request rate, 429/503, request size | Bursts, clients exceeding quotas |
+| Tomcat Connector | Connections, current threads, busy threads, errors | Connector or workers nearing saturation |
+| Application bulkhead | Permits available/in use, rejected count, wait time | Dependency concurrency hitting threshold |
+| Executor | Active workers, queue size, rejected tasks | Full queues and prolonged task waits |
+| JDBC pool | Active/idle/pending, acquisition latency, timeouts | Exhausted database pool |
+| HTTP client | Active connections, pending acquires, connect/read timeouts | Slow downstream or connection pool |
+| Circuit breaker | State, failure rate, slow-call rate, open duration | Degrading dependency |
+| Requests | p50/p95/p99 latency, error rate, deadline exceeded | User impact |
+| JVM | Heap, GC pauses, thread count, CPU | Queues/tasks retaining excessive memory or threads |
 
-### 12.1. Metric cần có cho mỗi bulkhead
+### 12.1. Essential Metrics per Bulkhead
 
-Mỗi bulkhead nên expose tối thiểu:
+Each bulkhead should expose at minimum:
 
-- Tổng số permit.
-- Số permit đang dùng.
-- Số lần từ chối.
-- Số lần chờ permit.
-- Thời gian chờ permit.
-- Thời gian operation.
-- Số timeout và lỗi downstream.
+- Total permits.
+- Permits currently in use.
+- Rejection count.
+- Permit wait count.
+- Permit wait duration.
+- Operation duration.
+- Downstream timeouts and errors.
 
-Nếu chỉ thấy 503 tăng mà không biết bulkhead nào từ chối, việc điều tra sẽ khó. Gắn tên dependency hoặc route vào metric; tránh dùng order ID, user ID hoặc giá trị tự do làm label vì có thể tạo cardinality rất cao.
+Seeing 503 spikes without knowing which bulkhead rejected makes troubleshooting difficult. Tag metrics with dependency or route names; avoid using order IDs, user IDs, or free-form strings as labels due to high cardinality.
 
-### 12.2. Alert theo xu hướng và saturation
+### 12.2. Trend and Saturation Alerts
 
-Ví dụ tín hiệu cần cảnh báo:
+Examples of signals worth alerting on:
 
-- Bulkhead sử dụng gần 100% liên tục trong một khoảng thời gian.
-- Rejection rate tăng bất thường.
-- Queue size tiến sát giới hạn.
-- Pending connection pool tăng và acquisition latency vượt ngưỡng.
-- Circuit breaker liên tục OPEN/HALF_OPEN.
-- p95/p99 latency tăng cùng error rate.
-- Tomcat busy threads tăng trong khi throughput không tăng.
+- Bulkhead utilization near 100% continuously over a period.
+- Abnormal spike in rejection rate.
+- Queue size approaching limit.
+- Growing pending connection pool borrowers and acquisition latency exceeding thresholds.
+- Circuit breaker repeatedly toggling `OPEN`/`HALF_OPEN`.
+- p95/p99 latency rising alongside error rate.
+- Tomcat busy threads rising while throughput stays flat or drops.
 
-Một lần chạm ngưỡng ngắn có thể là burst bình thường. Cần kết hợp thời lượng, xu hướng và mức ảnh hưởng người dùng trước khi tạo cảnh báo.
+A brief threshold touch may be a normal burst. Factor in duration, trends, and user impact before triggering alerts.
 
-## 13. Quy trình thiết kế và tuning
+## 13. Design and Tuning Workflow
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Liệt kê dependency của từng endpoint và xác định dependency nào có giới hạn chặt nhất.
-2. Đo throughput, latency, lỗi và năng lực dependency trong điều kiện bình thường.
-3. Tính ngân sách concurrency tổng và phân bổ cho từng Tomcat instance.
-4. Đặt timeout cho request, pool acquisition và operation downstream.
-5. Đặt semaphore hoặc executor riêng cho nhóm operation cần cô lập.
-6. Dùng queue có giới hạn và chọn rejection policy rõ ràng.
-7. Bổ sung rate limit ở gateway và circuit breaker khi phù hợp.
-8. Định nghĩa fallback hoặc load shedding cho chức năng không thiết yếu.
-9. Instrument metric cho permit, queue, pool, timeout và rejection.
-10. Load test, tăng tải từng bước và quan sát tail latency cùng saturation.
-11. Kiểm thử khi dependency chậm, lỗi, mất kết nối và phục hồi.
-12. Điều chỉnh giới hạn và xác minh trên staging trước khi rollout production.
+1. List dependencies per endpoint and identify which dependency has the tightest limit.
+2. Measure throughput, latency, errors, and dependency capacity under normal conditions.
+3. Calculate total concurrency budget and allocate per Tomcat instance.
+4. Set timeouts for requests, pool acquisition, and downstream operations.
+5. Add semaphores or dedicated executors for operation groups needing isolation.
+6. Use bounded queues and choose explicit rejection policies.
+7. Add gateway rate limits and circuit breakers where appropriate.
+8. Define fallbacks or load shedding for non-essential features.
+9. Instrument metrics for permits, queues, pools, timeouts, and rejections.
+10. Load test, stepping load up and watching tail latency alongside saturation.
+11. Test slow, failing, disconnected, and recovering dependencies.
+12. Tune limits and verify in staging before rolling out to production.
 
-### 13.1. Thử tải phải bao gồm tình huống dependency chậm
+### 13.1. Load Tests Must Include Slow-Dependency Scenarios
 
-Một bài load test chỉ chạy khi database khỏe chưa đủ. Cần thử các tình huống:
+Testing only when the database is healthy is not enough. Test these scenarios:
 
-- Tăng latency database nhưng giữ request rate ổn định.
-- Giới hạn connection pool xuống thấp.
-- Làm HTTP service trả 500, 503 hoặc timeout.
-- Ngắt kết nối downstream trong thời gian ngắn.
-- Tạo burst request từ một tenant.
-- Scale số Tomcat replica lên mức tối đa.
-- Kiểm tra request quan trọng khi một dependency không khả dụng.
+- Increase database latency while holding request rate steady.
+- Constrain the connection pool to a low limit.
+- Make an HTTP service return 500, 503, or time out.
+- Briefly disconnect a downstream service.
+- Generate burst requests from a single tenant.
+- Scale Tomcat replicas up to maximum count.
+- Verify critical requests while one dependency is unavailable.
 
-Kết quả mong đợi không nhất thiết là mọi request thành công. Một hệ thống được bảo vệ tốt có thể từ chối một phần request, nhưng vẫn giữ health endpoint, chức năng thiết yếu và khả năng phục hồi.
+The expected outcome is not necessarily 100% request success. A well-protected system may reject some requests while preserving health endpoints, critical functions, and recoverability.
 
-### 13.2. Tiêu chí chấp nhận
+### 13.2. Acceptance Criteria
 
-Đặt tiêu chí cụ thể trước khi thử tải:
+Define clear criteria before load testing:
 
-- Thread và heap không tăng không giới hạn.
-- Queue không vượt capacity đã định.
-- Số operation dependency không vượt bulkhead.
-- Database connection không vượt ngân sách tổng.
-- Request bị từ chối có status và message nhất quán.
-- Latency của endpoint quan trọng không bị kéo theo dependency lỗi.
-- Circuit breaker đóng lại sau khi dependency phục hồi.
-- Không có task hoặc connection bị rò rỉ sau test.
+- Threads and heap do not grow without bound.
+- Queues stay within configured capacity.
+- Dependency operations do not exceed bulkhead limits.
+- Database connections stay within the total budget.
+- Rejected requests return consistent status codes and messages.
+- Latency of critical endpoints is not dragged down by failing dependencies.
+- Circuit breakers close again once dependencies recover.
+- No tasks or connections are leaked after the test.
 
-## 14. Tình huống thực tế và cách xử lý
+## 14. Real-World Scenarios and Remediation
 
-| Tình huống | Dấu hiệu | Hành động |
+| Scenario | Signs | Action |
 |---|---|---|
-| Database chậm | JDBC active gần max, pending borrower tăng | Giảm concurrency query, đặt query/acquire timeout, kiểm tra query plan và lock |
-| Pricing service quá tải | HTTP pool pending tăng, p99 latency cao | Bulkhead riêng, circuit breaker, cache/fallback nếu nghiệp vụ cho phép |
-| Một tenant gửi burst | Request rate theo API key tăng mạnh | Rate limit theo tenant và giới hạn concurrency riêng |
-| Queue báo cáo đầy | Rejection tăng, task chờ lâu | Giảm nhận task, giới hạn backlog, chuyển sang lịch chạy hoặc trả 429/503 |
-| Retry storm | Request rate tăng sau timeout, downstream lỗi nặng hơn | Giới hạn retry, backoff+jitter, idempotency và circuit breaker |
-| Tomcat hết worker | Busy threads gần max, nhiều thread chờ downstream | Xác định dependency đang giữ thread, áp dụng bulkhead/timeout, không chỉ tăng maxThreads |
-| Một chức năng làm nghẽn toàn app | Search/report chiếm thread hoặc pool chung | Tách executor, pool hoặc quota theo workload |
-| Autoscaling làm database quá tải | Số connection tăng theo replica | Tính pool tổng theo replica tối đa, giới hạn scale hoặc dùng quota tập trung |
+| Slow database | JDBC active near max, pending borrowers rising | Reduce query concurrency, set query/acquire timeouts, inspect query plans and locks |
+| Pricing service overloaded | HTTP pool pending rising, high p99 latency | Dedicated bulkhead, circuit breaker, cache/fallback if business rules allow |
+| Single tenant bursting | Request rate per API key spikes sharply | Per-tenant rate limit and dedicated concurrency limit |
+| Report queue full | Rising rejections, long task wait times | Throttle task acceptance, cap backlog, switch to scheduled runs, or return 429/503 |
+| Retry storm | Request rate surges after timeouts, downstream degrades further | Cap retries, backoff+jitter, idempotency, and circuit breakers |
+| Tomcat out of workers | Busy threads near max, many threads waiting downstream | Identify which dependency holds threads, apply bulkheads/timeouts, do not just raise `maxThreads` |
+| One feature bottlenecks whole app | Search/reports consume shared threads or pools | Separate executors, pools, or quotas by workload |
+| Autoscaling overloads database | Connection count grows with replicas | Budget total pool across max replicas, cap scaling, or use centralized quotas |
 
-## 15. Bài lab: bảo vệ một dependency bị chậm
+## 15. Lab: Protecting a Slow Dependency
 
-Mục tiêu là triển khai giới hạn đồng thời cho một service giả lập và quan sát hệ thống khi dependency chậm.
+The goal is to implement concurrency limiting for a simulated service and observe the system when the dependency slows down.
 
-### Bước 1: Tạo dependency giả lập
+### Step 1: Create a Simulated Dependency
 
-Tạo một service method chờ 500 ms trước khi trả kết quả. Gọi service từ endpoint Servlet và đo latency, throughput cùng số request đồng thời.
+Create a service method that waits 500 ms before returning a result. Call the service from a Servlet endpoint and measure latency, throughput, and concurrent requests.
 
-### Bước 2: Chạy thử không có giới hạn
+### Step 2: Test Without Limits
 
-Gửi tải tăng dần và ghi nhận:
+Send escalating load and record:
 
-- Số request đang chạy.
+- Running requests.
 - Tomcat busy threads.
-- Thời gian chờ và response latency.
-- Heap và queue nếu có.
-- Số lời gọi dependency đang hoạt động.
+- Wait time and response latency.
+- Heap and queues if any.
+- Active dependency calls.
 
-Quan sát thời điểm worker pool bắt đầu bão hòa.
+Observe when the worker pool begins saturating.
 
-### Bước 3: Thêm bulkhead
+### Step 3: Add a Bulkhead
 
-Bọc lời gọi dependency bằng `Semaphore` với 10 permit và thời gian chờ lấy permit 50 ms. Khi không lấy được permit, trả 503 có `Retry-After`.
+Wrap dependency calls with a `Semaphore` of 10 permits and a 50 ms permit acquisition timeout. When a permit cannot be acquired, return 503 with `Retry-After`.
 
-Chạy lại cùng tải và so sánh số operation đang chạy, tỷ lệ từ chối, latency và số worker bị giữ.
+Re-run the same load and compare active operations, rejection rate, latency, and held workers.
 
-### Bước 4: Thêm timeout và circuit breaker
+### Step 4: Add Timeouts and a Circuit Breaker
 
-Cho dependency giả lập đôi lúc chậm 3 giây hoặc trả lỗi. Đặt timeout operation, giới hạn retry và thử circuit breaker.
+Make the simulated dependency occasionally take 3 seconds or return errors. Set operation timeouts, limit retries, and test a circuit breaker.
 
-Quan sát:
+Observe:
 
-- Breaker chuyển OPEN khi lỗi/latency vượt ngưỡng.
-- Request mới được từ chối nhanh hoặc dùng fallback.
-- Dependency được probe ở HALF_OPEN.
-- Breaker đóng lại khi dependency phục hồi.
+- Breaker transitions to `OPEN` when errors/latency cross thresholds.
+- New requests are rejected fast or served fallbacks.
+- Dependency is probed in `HALF_OPEN`.
+- Breaker closes again when the dependency recovers.
 
-### Bước 5: Thử nhiều instance
+### Step 5: Test Multiple Instances
 
-Chạy nhiều Tomcat instance hoặc nhiều replica với cùng giới hạn cục bộ. Tính tổng concurrency và so sánh với ngân sách dependency.
+Run multiple Tomcat instances or replicas with the same local limits. Calculate total concurrency and compare against the dependency budget.
 
-Ví dụ, 4 instance × 10 permit có thể tạo tối đa 40 operation đồng thời. Nếu dependency chỉ chịu được 25, phải giảm permit mỗi instance hoặc bổ sung quota tập trung.
+For example, 4 instances × 10 permits can generate up to 40 concurrent operations. If the dependency only tolerates 25, reduce permits per instance or add centralized quotas.
 
-### Bước 6: Ghi kết quả
+### Step 6: Record Results
 
-| Chỉ số | Không có bulkhead | Có bulkhead |
+| Metric | Without Bulkhead | With Bulkhead |
 |---|---:|---:|
-| Operation đồng thời tối đa | Ghi số đo | Ghi số đo |
-| Tomcat busy threads | Ghi số đo | Ghi số đo |
-| Rejection rate | Ghi số đo | Ghi số đo |
-| p95/p99 latency | Ghi số đo | Ghi số đo |
-| Pending connection | Ghi số đo | Ghi số đo |
-| Heap/queue | Ghi số đo | Ghi số đo |
+| Max concurrent operations | Record value | Record value |
+| Tomcat busy threads | Record value | Record value |
+| Rejection rate | Record value | Record value |
+| p95/p99 latency | Record value | Record value |
+| Pending connections | Record value | Record value |
+| Heap/queue | Record value | Record value |
 
-Không đưa test gây quá tải hoặc dependency giả lập vào production.
+Do not deploy overload-generating tests or mock dependencies into production.
 
-## 16. Những nguyên tắc cần nhớ
+## 16. Principles to Remember
 
-- `maxThreads` bảo vệ worker pool; nó không tự bảo vệ database hay downstream.
-- Rate limit giới hạn tốc độ request; bulkhead giới hạn số operation đang chạy.
-- Mọi queue cần có capacity và chính sách từ chối rõ ràng.
-- Timeout phải bao gồm cả thời gian chờ permit, chờ pool và thời gian gọi dependency.
-- Semaphore chỉ bảo vệ đúng vùng code mà nó bao quanh; mọi đường gọi dependency phải dùng chung cơ chế.
-- Async task chỉ release permit khi operation thật sự kết thúc hoặc bị hủy.
-- Retry cần giới hạn, backoff, jitter và idempotency khi nghiệp vụ yêu cầu.
-- Circuit breaker, bulkhead, timeout và load shedding giải quyết các vấn đề khác nhau nhưng cần phối hợp.
-- Tổng giới hạn trên mọi replica phải nằm trong ngân sách dependency.
-- Đo saturation, queue, rejection và tail latency trước khi thay đổi cấu hình.
+- `maxThreads` protects the worker pool; it does not automatically protect databases or downstream services.
+- Rate limits cap request arrival rates; bulkheads cap concurrently running operations.
+- Every queue needs bounded capacity and an explicit rejection policy.
+- Timeouts must include permit wait, pool wait, and dependency call duration.
+- A `Semaphore` only protects the code region it wraps; every path calling a dependency must share the same mechanism.
+- Async tasks must release permits only when the operation actually finishes or is canceled.
+- Retries need limits, backoff, jitter, and idempotency when business rules demand it.
+- Circuit breakers, bulkheads, timeouts, and load shedding solve distinct problems yet must work together.
+- Total limits across all replicas must stay within the dependency's budget.
+- Measure saturation, queues, rejections, and tail latency before changing configuration.
 
-Sau bài học, người học cần có thể tính ngân sách concurrency cho database và dịch vụ ngoài, triển khai bulkhead bằng Semaphore hoặc executor có queue giới hạn, áp dụng backpressure và load shedding, kết hợp timeout/retry/circuit breaker, và chứng minh bằng metric rằng một dependency chậm không làm toàn bộ Tomcat mất khả năng phục vụ.
-
+After this lesson, learners should be able to calculate concurrency budgets for databases and external services, implement bulkheads with `Semaphore` or bounded-queue executors, apply backpressure and load shedding, combine timeouts/retries/circuit breakers, and prove with metrics that a slow dependency does not take down Tomcat's overall serving capacity.

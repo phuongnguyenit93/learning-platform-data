@@ -1,27 +1,27 @@
-# Xử lý sự kiện tồn kho đến trễ, trùng hoặc sai thứ tự
+# Handling Late, Duplicate, or Out-of-Order Inventory Events
 
-Trong kiến trúc microservices, Inventory Service thường nhận lệnh giữ hàng từ Order Service và phát sự kiện để các dịch vụ khác cập nhật trạng thái. Các sự kiện như StockReceived, InventoryReserved, ReservationReleased hoặc StockAdjusted có thể đi qua broker, retry, consumer group và nhiều vùng triển khai. Vì message broker thường cung cấp delivery ít nhất một lần trong nhiều cấu hình phổ biến, consumer có thể nhận cùng một sự kiện nhiều lần. Khi có retry, consumer restart, nhiều partition hoặc xử lý song song, sự kiện cũng có thể đến trễ hoặc được xử lý không đúng thứ tự nghiệp vụ.
+In a microservices architecture, Inventory Service commonly receives reservation commands from Order Service and emits events so other services can update their states. Events such as `StockReceived`, `InventoryReserved`, `ReservationReleased`, or `StockAdjusted` can pass through brokers, retries, consumer groups, and multiple deployment zones. Because message brokers commonly provide at-least-once delivery in standard configurations, consumers can receive the same event multiple times. With retries, consumer restarts, multiple partitions, or parallel processing, events can also arrive late or be processed out of business order.
 
-Một ví dụ đơn giản:
+A simple example:
 
     v10: StockReceived +10
     v11: InventoryReserved -3
     v12: ReservationReleased +3
 
-    Consumer nhận theo thứ tự:
+    Consumer receives in order:
       v12, v10, v11, v11
 
-Nếu consumer cộng/trừ số lượng ngay khi nhận message mà không kiểm tra event identity, version và trạng thái nghiệp vụ, tồn kho có thể bị tăng/giảm sai, reservation bị tạo hai lần hoặc dữ liệu hiển thị không khớp với nguồn sự thật.
+If a consumer blindly adds/subtracts quantities upon receiving a message without checking event identity, version, and business state, inventory can be miscalculated, reservations duplicated, or displayed data misaligned with the source of truth.
 
-**Xử lý sự kiện tồn kho đến trễ, trùng hoặc sai thứ tự** đòi hỏi xác định đúng owner của tồn kho, mô hình dữ liệu, semantics của từng event, khóa định danh, sequence/version, idempotency, concurrency control và quy trình đối soát. Không thể giải quyết bằng cách chỉ bật ordering của broker hoặc bỏ qua message có timestamp cũ.
+**Handling late, duplicate, or out-of-order inventory events** requires clearly establishing the inventory owner, data model, event semantics, identity keys, sequence/version numbers, idempotency, concurrency control, and reconciliation workflows. It cannot be solved merely by enabling broker ordering or discarding messages with older timestamps.
 
-Bài học này dùng một nền tảng bán hàng có Order Service, Inventory Service, message broker và các read model. Nội dung tập trung vào cách thiết kế consumer an toàn, phát hiện gap, phục hồi từ snapshot/event log, kiểm soát reservation và xây dựng các bài kiểm thử cho duplicate, late và out-of-order delivery.
+This lesson uses a retail platform with Order Service, Inventory Service, a message broker, and read models. It focuses on designing safe consumers, detecting gaps, recovering from snapshots/event logs, controlling reservations, and building tests for duplicate, late, and out-of-order delivery.
 
-## 1. Bối cảnh nghiệp vụ và ranh giới trách nhiệm
+## 1. Business Context and Responsibility Boundaries
 
-Giả sử một kho hàng có các SKU ở nhiều warehouse. Order Service tạo đơn và yêu cầu Inventory Service giữ số lượng. Inventory Service là owner của trạng thái tồn kho và reservation.
+Suppose a warehouse network holds SKUs across multiple warehouses. Order Service creates orders and asks Inventory Service to reserve quantities. Inventory Service owns inventory positions and reservation state.
 
-Một luồng cơ bản:
+A basic flow:
 
     Customer
        |
@@ -42,93 +42,93 @@ Một luồng cơ bản:
        +--------+---------+
        v                  v
     Order consumer     Analytics consumer
-    cập nhật trạng thái  dựng read model
+    updates state      builds read model
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Inventory Service** quyết định có thể giữ hàng hay không và là nơi thực thi invariant về số lượng.
-- **Order Service** sở hữu vòng đời đơn hàng; nó không tự ý sửa stock quantity trong database Inventory.
-- **Broker** vận chuyển event, không phải nguồn sự thật của số lượng hàng.
-- **Read model** ở Search, Analytics hoặc Dashboard có thể trễ; nó không thay thế canonical inventory state.
-- **Warehouse/fulfillment systems** có thể phát sinh stock movement, nhưng phải đi qua contract được Inventory owner xác nhận.
+- **Inventory Service** decides whether stock can be reserved and enforces quantity invariants.
+- **Order Service** owns the order lifecycle; it never directly mutates stock quantities in the Inventory database.
+- **The Broker** transports events; it is not the source of truth for stock quantities.
+- **Read models** in Search, Analytics, or Dashboards may lag; they never replace canonical inventory state.
+- **Warehouse/fulfillment systems** can originate stock movements, but must pass through contracts validated by the Inventory owner.
 
-Nếu nhiều service cùng cộng/trừ số lượng trực tiếp, không có một nguồn sự thật rõ ràng. Khi event đến trễ hoặc trùng, không có nơi nào có thể quyết định trạng thái cuối cùng đúng.
+If multiple services directly add/subtract quantities, no single source of truth exists. When events arrive late or duplicated, no component can determine the true final state.
 
-## 2. Các tình huống cần xử lý
+## 2. Scenarios to Handle
 
-### 2.1. Duplicate event
+### 2.1. Duplicate Events
 
-Cùng một event được giao nhiều lần:
+The same event is delivered multiple times:
 
     event_id = E-100
     type = InventoryReserved
     sku = SKU-1
     quantity = 2
 
-Consumer nhận E-100 hai lần. Nếu mỗi lần đều trừ available quantity đi 2, hệ thống giữ hàng 4 đơn vị dù nghiệp vụ chỉ yêu cầu 2.
+Consumer receives `E-100` twice. If each delivery subtracts 2 from available quantity, the system holds 4 units even though the business requested 2.
 
-Duplicate có thể đến từ:
+Duplicates can arise from:
 
-- Relay publish thành công nhưng crash trước khi đánh dấu published.
-- Consumer commit database nhưng crash trước khi ack message.
-- Kafka offset chưa commit và record được giao lại.
-- RabbitMQ redelivery sau consumer restart hoặc nack.
-- Retry topic/DLQ replay.
-- Producer retry command và vô tình tạo event mới cho cùng logical operation.
-- Operator replay một khoảng thời gian đã được xử lý.
+- Relay publishes successfully but crashes before marking published.
+- Consumer commits DB but crashes before acking the message.
+- Kafka offset not yet committed, causing record redelivery.
+- RabbitMQ redelivery after consumer restart or `nack`.
+- Retry topic/DLQ replays.
+- Producer retries a command and accidentally creates a new event for the same logical operation.
+- An operator replays a previously processed time window.
 
-Cần phân biệt duplicate cùng event ID với hai event khác ID nhưng cùng đại diện một command nghiệp vụ. Inbox theo event ID giải quyết trường hợp đầu; idempotency/business uniqueness giải quyết trường hợp sau.
+Distinguish duplicates sharing the same `event_id` from two events with different IDs representing the same business command. An Inbox keyed by `event_id` solves the former; idempotency/business uniqueness solves the latter.
 
-### 2.2. Late event
+### 2.2. Late Events
 
-Event được tạo ở thời điểm trước nhưng tới consumer muộn:
+An event generated earlier arrives late at the consumer:
 
-    10:00:00 InventoryReserved v21 được tạo
-    10:00:01 Broker/consumer gặp sự cố
-    10:05:00 InventoryReleased v22 được tạo và xử lý
-    10:07:00 Reservation v21 mới được giao tới consumer
+    10:00:00 InventoryReserved v21 created
+    10:00:01 Broker/consumer experiences outage
+    10:05:00 InventoryReleased v22 created and processed
+    10:07:00 Reservation v21 finally delivered to consumer
 
-Late event không đồng nghĩa event sai. Nó có thể là một thay đổi hợp lệ đã xảy ra trước, nhưng đường truyền hoặc consumer backlog làm việc giao nhận chậm.
+A late event is not necessarily an invalid event. It can be a legitimate prior change delayed by transit or consumer backlog.
 
-Nếu v22 đã được áp dụng, consumer không thể tùy tiện áp v21 như trạng thái mới nhất. Cần sequence/version và quy tắc chuyển trạng thái.
+If `v22` has already been applied, the consumer must not blindly apply `v21` as the latest state. Sequence/version checks and state transition rules are required.
 
-### 2.3. Out-of-order event
+### 2.3. Out-of-Order Events
 
-Các event được tạo theo thứ tự nhưng consumer xử lý theo thứ tự khác:
+Events are produced in one order, yet processed in another:
 
     Source order: v30 -> v31 -> v32
     Consumer order: v32 -> v30 -> v31
 
-Nguyên nhân:
+Causes:
 
-- Nhiều consumer instance xử lý song song.
-- Các message cùng aggregate đi vào nhiều partition/queue.
-- Retry khiến event cũ quay lại sau event mới.
-- Consumer gửi message sang retry topic rồi tiếp tục xử lý message sau.
-- Một event có payload lớn hoặc xử lý lâu hơn event kế tiếp.
-- Republish hoặc replay từ nhiều nguồn.
-- Không có partition/routing key ổn định theo SKU và warehouse.
+- Multiple consumer instances processing in parallel.
+- Messages for the same aggregate routed across multiple partitions/queues.
+- Retries causing an older event to reappear after a newer event.
+- Consumer routing a failed message to a retry topic while continuing with the next message.
+- One event having a larger payload or slower processing than the next.
+- Republishing or replaying from multiple sources.
+- Lacking a stable partition/routing key per SKU and warehouse.
 
-Out-of-order có thể làm hỏng projection, nhưng cũng có thể làm sai business state nếu consumer thực hiện delta mà không kiểm soát sequence.
+Out-of-order delivery corrupts projections, and can even corrupt business state if consumers apply deltas without checking sequence numbers.
 
-## 3. Mô hình số lượng tồn kho và các invariant
+## 3. Inventory Quantity Model and Invariants
 
-Trước khi xử lý event, phải định nghĩa tồn kho nghĩa là gì. Một mô hình đơn giản:
+Before processing events, define what inventory means. A simple model:
 
-    on_hand = số lượng vật lý được ghi nhận
-    reserved = số lượng đang giữ cho các đơn chưa kết thúc
+    on_hand = recorded physical quantity
+    reserved = quantity held for uncompleted orders
     available = on_hand - reserved
 
-Trong hệ thống thực tế, có thể có thêm:
+Real systems often track additional buckets:
 
-- incoming: hàng đã đặt mua nhưng chưa nhận.
-- damaged: hàng hỏng.
-- quarantined: hàng đang chờ kiểm định.
-- allocated: hàng đã phân bổ cho đơn hoặc wave fulfillment.
-- safety_stock: lượng không cho phép bán.
-- backordered: lượng đơn chờ bổ sung.
+- `incoming`: ordered goods not yet received.
+- `damaged`: damaged goods.
+- `quarantined`: goods awaiting inspection.
+- `allocated`: goods assigned to an order or fulfillment wave.
+- `safety_stock`: buffer stock not permitted for sale.
+- `backordered`: quantity on orders awaiting replenishment.
 
-Một công thức có thể là:
+One formula might be:
 
     sellable_available =
         on_hand
@@ -137,44 +137,44 @@ Một công thức có thể là:
         - quarantined
         - safety_stock
 
-Công thức thực tế phụ thuộc nghiệp vụ và cách phân loại các bucket. Không cộng mọi trạng thái vào một trường quantity rồi hy vọng consumer tự hiểu.
+Exact formulas depend on business rules and bucket definitions. Never lump all states into a single quantity field and hope consumers interpret it accurately.
 
-### 3.1. Invariant quan trọng
+### 3.1. Critical Invariants
 
-Ví dụ:
+Examples:
 
-1. Không được reserve vượt quá sellable available.
-2. Một reservation của cùng order line không được tạo hai lần.
-3. Một reservation chỉ được release hoặc consume theo trạng thái hợp lệ.
-4. Một reservation đã consumed không được release lần nữa.
-5. Stock adjustment phải có business reference và audit.
-6. Một event cũ không được ghi đè trạng thái mới hơn.
-7. Tổng reservation đang active phải khớp ledger/reservation records theo định nghĩa.
-8. Tenant, warehouse và SKU phải đúng phạm vi.
-9. Một command đã xác nhận thành công phải có thể truy vết.
-10. Replay message không được tạo side effect nghiệp vụ lặp.
+1. Never reserve beyond `sellable_available`.
+2. Never create duplicate reservations for the same order line.
+3. A reservation may only be released or consumed from a valid state.
+4. A `CONSUMED` reservation must never be released back to stock.
+5. Stock adjustments require a business reference and audit trail.
+6. An older event must never overwrite a newer state.
+7. Total active reservations must reconcile with reservation records per definition.
+8. Tenant, warehouse, and SKU scoping must hold.
+9. Every confirmed command must be traceable.
+10. Message replays must not repeat business side effects.
 
-Các invariant cần được bảo vệ ở Inventory Service bằng transaction, constraint, conditional update hoặc locking phù hợp. Consumer ở dịch vụ khác không thể bảo vệ thay cho owner.
+Invariants must be enforced inside Inventory Service via transactions, constraints, conditional updates, or appropriate locking. Downstream consumers cannot enforce invariants on behalf of the owner.
 
-## 4. Phân biệt command, event và state snapshot
+## 4. Distinguishing Commands, Events, and State Snapshots
 
-Ba loại message có ý nghĩa khác nhau.
+Three message types carry different semantics:
 
-**Command:** yêu cầu thực hiện hành động, ví dụ ReserveInventory hoặc ReleaseReservation. Command có thể bị từ chối và cần kết quả theo contract.
+**Command:** requests an action, e.g., `ReserveInventory` or `ReleaseReservation`. Commands can be rejected and require outcomes per contract.
 
-**Event:** thông báo một thay đổi đã xảy ra, ví dụ InventoryReserved hoặc ReservationReleased. Event mô tả sự thật đã được owner xác nhận.
+**Event:** announces a confirmed change, e.g., `InventoryReserved` or `ReservationReleased`. Events describe facts committed by the owner.
 
-**Snapshot:** mô tả trạng thái tại một version hoặc mốc cụ thể, ví dụ InventorySnapshot với on_hand=100, reserved=18, version=42.
+**Snapshot:** describes full state at a specific version or point in time, e.g., `InventorySnapshot` with `on_hand=100`, `reserved=18`, `version=42`.
 
-Không xử lý command như event. Nếu consumer nhận ReserveInventory command, nó phải kiểm tra điều kiện và tạo reservation nếu hợp lệ. Nếu consumer nhận InventoryReserved event, nó chỉ cập nhật projection hoặc thực hiện các phản ứng được định nghĩa sau khi reservation đã được xác nhận.
+Never treat commands like events. Upon receiving `ReserveInventory`, check preconditions and create a reservation if valid. Upon receiving `InventoryReserved`, update projections or execute post-confirmation reactions.
 
-Snapshot cũng không phải delta. Nếu payload nói available=80, không cộng 80 vào state hiện tại; cần thay thế projection ở version phù hợp.
+Snapshots are not deltas either. If a payload states `available=80`, do not add 80 to current state; replace the projection if the snapshot version is newer.
 
-## 5. Thiết kế event envelope
+## 5. Designing the Event Envelope
 
-Một event nên có metadata đủ để dedupe, ordering, tracing và replay.
+An event should carry sufficient metadata for deduplication, ordering, tracing, and replay.
 
-Ví dụ:
+Example:
 
     {
       "eventId": "evt-1001",
@@ -198,47 +198,47 @@ Ví dụ:
       }
     }
 
-Các trường quan trọng:
+Key fields:
 
-- eventId: nhận diện duy nhất một event logic, giữ nguyên qua retry.
-- eventType: semantics của thay đổi.
-- schemaVersion: phiên bản cấu trúc payload.
-- aggregateId: định danh thực thể cần ordering.
-- aggregateVersion/eventSequence: xác định thứ tự business change.
-- occurredAt: thời điểm nghiệp vụ xảy ra, hữu ích cho audit.
-- publishedAt: thời điểm relay phát message, hữu ích vận hành.
-- tenantId: phạm vi dữ liệu đã được xác thực.
-- correlationId: nối các bước workflow.
-- causationId: truy ngược command/event gây ra event này.
-- payload: nội dung tối thiểu consumer cần.
+- `eventId`: uniquely identifies one logical event, stable across retries.
+- `eventType`: change semantics.
+- `schemaVersion`: payload structure version.
+- `aggregateId`: identifies the entity requiring ordering.
+- `aggregateVersion`/`eventSequence`: establishes business change order.
+- `occurredAt`: business occurrence timestamp, useful for audits.
+- `publishedAt`: relay publish timestamp, useful for operations.
+- `tenantId`: verified data scope.
+- `correlationId`: links workflow steps.
+- `causationId`: traces the command/event that triggered this event.
+- `payload`: minimal content needed by consumers.
 
-Không phải mọi hệ thống cần cả aggregateVersion và eventSequence. Cần xác định semantics của từng giá trị. Nếu một transaction tạo nhiều event cho cùng aggregate, eventSequence có thể phân biệt thứ tự trong cùng aggregateVersion.
+Not every system needs both `aggregateVersion` and `eventSequence`. Define the exact semantics of each. If one transaction emits multiple events for the same aggregate, `eventSequence` can order them within the same `aggregateVersion`.
 
-**Không dùng timestamp làm thứ tự duy nhất.** Đồng hồ giữa node có thể lệch, timestamp có độ phân giải hạn chế, và event được tạo trong transaction có thể commit theo thứ tự khác thời gian máy ghi nhận.
+**Never rely on timestamps as the sole ordering key.** Node clocks skew, timestamp precision is finite, and transactions may commit in a different order than wall-clock timestamps recorded in code.
 
-## 6. Event ID, command ID, aggregate version và correlation ID
+## 6. Event ID, Command ID, Aggregate Version, and Correlation ID
 
-Những định danh này không thể thay thế nhau:
+These identifiers are not interchangeable:
 
-| Định danh | Mục đích | Ví dụ |
+| Identifier | Purpose | Example |
 | --- | --- | --- |
-| eventId | Dedupe cùng event | evt-1001 |
-| commandId/idempotencyKey | Dedupe một yêu cầu nghiệp vụ | reserve-order-123-line-1 |
-| aggregateId | Nhóm thay đổi cùng thực thể | warehouse-7:SKU-1 |
-| aggregateVersion | Version trạng thái aggregate | 42 |
-| eventSequence | Thứ tự event trong aggregate | 105 |
-| correlationId | Nối workflow nhiều service | order-flow-123 |
-| causationId | Nguyên nhân trực tiếp | cmd-reserve-456 |
+| `eventId` | Deduplicate the same event | `evt-1001` |
+| `commandId`/`idempotencyKey` | Deduplicate a business request | `reserve-order-123-line-1` |
+| `aggregateId` | Group changes for the same entity | `warehouse-7:SKU-1` |
+| `aggregateVersion` | State version of the aggregate | `42` |
+| `eventSequence` | Event sequence within the aggregate | `105` |
+| `correlationId` | Link multi-service workflow | `order-flow-123` |
+| `causationId` | Direct cause | `cmd-reserve-456` |
 
-Một client có thể gửi ReserveInventory hai lần do timeout. Nếu mỗi lần producer tạo event ID mới, inbox ở consumer không biết chúng là cùng command. Inventory Service cần idempotency key hoặc unique business constraint cho reservation theo order line.
+A client might send `ReserveInventory` twice due to a timeout. If the producer generates a new event ID each time, consumer inboxes will not recognize them as the same command. Inventory Service needs an idempotency key or unique business constraint per order line reservation.
 
-Ngược lại, cùng một event ID được relay gửi lại nhiều lần phải được consumer nhận diện là cùng một event.
+Conversely, when a relay resends the same `eventId` multiple times, consumers must recognize it as the same event.
 
-## 7. Idempotency: nền tảng xử lý duplicate
+## 7. Idempotency: The Foundation for Handling Duplicates
 
-**Idempotent consumer** bảo đảm xử lý cùng một event nhiều lần không tạo thêm tác động nghiệp vụ sau lần đầu thành công.
+An **idempotent consumer** ensures processing the same event multiple times causes no additional business effect beyond the first success.
 
-Một bảng inbox:
+An inbox table:
 
     create table processed_events (
         consumer_name varchar(120) not null,
@@ -247,48 +247,48 @@ Một bảng inbox:
         primary key (consumer_name, event_id)
     );
 
-Consumer xử lý trong một transaction:
+The consumer processes inside one transaction:
 
     BEGIN
       INSERT processed_events(consumer_name, event_id)
         ON CONFLICT DO NOTHING
 
-      Nếu insert không thêm row:
-        đây là duplicate, không chạy business update.
+      If insert added no row:
+        this is a duplicate, skip business update.
 
-      Nếu insert thêm row:
-        cập nhật projection/business state.
+      If insert added a row:
+        update projection/business state.
     COMMIT
 
-Inbox record và local business update phải commit hoặc rollback cùng nhau. Nếu insert inbox commit riêng rồi update inventory thất bại, lần redelivery sau sẽ bị bỏ qua dù business state chưa được cập nhật.
+The inbox record and local business update must commit or roll back together. If the inbox insert commits separately and the inventory update fails, future redeliveries will be skipped even though business state never updated.
 
-### 7.1. Atomic insert thay vì SELECT rồi INSERT
+### 7.1. Atomic Insert Instead of `SELECT` Then `INSERT`
 
-Thiết kế dễ lỗi:
+Error-prone design:
 
     SELECT event_id FROM processed_events WHERE event_id = ?
-    Nếu không thấy:
+    If not found:
         INSERT event_id
         UPDATE inventory
 
-Hai consumer instance có thể cùng SELECT không thấy event rồi cùng thực hiện. Unique constraint có thể khiến một insert thất bại, nhưng business update phải nằm sau khi insert giành được quyền xử lý thành công.
+Two consumer instances can concurrently `SELECT` nothing and proceed. A unique constraint causes one insert to fail, so the business update must occur only after the insert wins ownership.
 
-Dùng INSERT ... ON CONFLICT DO NOTHING hoặc thao tác atomic tương đương; dựa vào unique constraint của database để phối hợp concurrency.
+Use `INSERT ... ON CONFLICT DO NOTHING` or an equivalent atomic operation, relying on database unique constraints for concurrency coordination.
 
-### 7.2. Inbox scope
+### 7.2. Inbox Scope
 
-Khóa thường gồm consumer_name + event_id vì hai consumer độc lập có thể cần xử lý cùng event một lần mỗi consumer. Nếu nhiều handler trong cùng service có business effects khác nhau, định nghĩa consumer identity theo đơn vị idempotency thực tế.
+The key typically combines `consumer_name` + `event_id` because two independent consumers need to process the same event once each. If multiple handlers inside one service produce distinct business effects, scope consumer identity per idempotency unit.
 
-Không dùng eventId làm idempotency key cho một command khác được tạo ra từ event nếu command đó có vòng đời riêng.
+Do not reuse `eventId` as the idempotency key for a downstream command spawned by the event if that command has its own lifecycle.
 
-## 8. Idempotency ở Inventory command boundary
+## 8. Idempotency at the Inventory Command Boundary
 
-Ví dụ client yêu cầu reserve cho một order line:
+Example client reservation request for an order line:
 
     POST /inventory/reservations
     Idempotency-Key: order-123-line-1-reserve-v1
 
-Inventory Service lưu command key, tenant scope, request hash và kết quả:
+Inventory Service stores command key, tenant scope, request hash, and outcome:
 
     create table inventory_commands (
         tenant_id uuid not null,
@@ -301,23 +301,23 @@ Inventory Service lưu command key, tenant scope, request hash và kết quả:
         primary key (tenant_id, idempotency_key)
     );
 
-Nếu cùng key và cùng payload, trả lại kết quả đã lưu hoặc trạng thái đang xử lý. Nếu cùng key nhưng payload khác, trả conflict. Nếu client thực sự tạo một lần reserve mới sau khi release, phải dùng logical command key mới theo policy.
+If the same key arrives with the same payload, return the saved result or in-progress status. If the same key arrives with a different payload, return a conflict. If a client genuinely creates a new reservation after a release, it must supply a new logical command key per policy.
 
-Ngoài idempotency key, có thể cần unique constraint nghiệp vụ như (tenant_id, order_id, order_line_id, reservation_attempt) để ngăn cùng một line tạo reservation trùng.
+Beyond idempotency keys, a business unique constraint like `(tenant_id, order_id, order_line_id, reservation_attempt)` may prevent duplicate reservations for the same line.
 
-## 9. Version guard để bỏ qua event cũ
+## 9. Version Guards to Ignore Stale Events
 
-Inbox giải quyết duplicate cùng event ID. Nó không ngăn một event cũ khác ID ghi đè state mới.
+Inbox prevents duplicates with the same event ID. It does not prevent an older event with a different ID from overwriting newer state.
 
-Ví dụ:
+Example:
 
     v41: InventoryPosition available=10
     v42: InventoryPosition available=8
     v43: InventoryPosition available=12
 
-Consumer nhận v43 rồi v42. Nếu cập nhật vô điều kiện, projection lùi về available=8.
+Consumer receives `v43` then `v42`. An unconditional update regresses the projection back to `available=8`.
 
-Dùng version guard:
+Use a version guard:
 
     UPDATE inventory_projection
        SET available = :incoming_available,
@@ -325,40 +325,40 @@ Dùng version guard:
      WHERE aggregate_id = :aggregate_id
        AND aggregate_version < :incoming_version;
 
-Nếu update không tác động row, cần phân biệt:
-- Event đã được áp dụng hoặc stale.
-- Projection chưa tồn tại.
-- Có gap version.
-- Event có cùng version nhưng payload khác.
-- Aggregate ID sai.
+If affected rows = 0, distinguish why:
+- Event already applied or stale.
+- Projection does not exist yet.
+- Version gap exists.
+- Same version with different payload.
+- Wrong aggregate ID.
 
-Không nên âm thầm coi mọi trường hợp update count bằng 0 là duplicate.
+Never silently treat every zero-row update as a benign duplicate.
 
-### 9.1. State snapshot và delta event
+### 9.1. State Snapshots vs. Delta Events
 
-Với **snapshot event**, version guard thường đủ để giữ trạng thái mới nhất nếu snapshot tự đầy đủ và version có thứ tự rõ.
+For **snapshot events**, a version guard is usually enough to keep the latest state if snapshots are self-contained and versions are ordered.
 
-Với **delta event**, ví dụ StockReceived +10 hoặc InventoryReserved -2, bỏ qua event cũ chỉ dựa vào version có thể làm mất một thay đổi hợp lệ nếu các event trước chưa được áp dụng.
+For **delta events**, such as `StockReceived +10` or `InventoryReserved -2`, skipping an older event solely by version can drop a valid change if earlier events were never applied.
 
-Ví dụ consumer nhận sequence 15 rồi sequence 13. Nếu áp 15 và bỏ 13 vì cũ, nhưng 14 cũng chưa được áp dụng, số lượng cuối sai. Với delta event cần gap detection và xử lý sequence liên tục hoặc rebuild từ nguồn canonical.
+Suppose a consumer receives sequence 15 then sequence 13. Applying 15 and dropping 13 because it looks old—while 14 was also missed—leaves the final quantity wrong. Delta events require gap detection and contiguous sequence processing, or rebuilding from the canonical source.
 
-## 10. Gap detection: phát hiện thiếu event
+## 10. Gap Detection: Detecting Missing Events
 
-Giả sử consumer đã xử lý sequence 100 và nhận sequence 103. Có thể thiếu 101 và 102.
+Suppose a consumer has applied sequence 100 and receives sequence 103. Sequences 101 and 102 may be missing.
 
-Không phải mọi hệ thống đều yêu cầu xử lý mọi sequence; nhưng nếu delta event phụ thuộc đầy đủ chuỗi, cần phát hiện gap.
+Not every system requires processing every sequence; however, if delta events depend on the full chain, detect gaps.
 
-Quy trình:
+Workflow:
 
-1. Đọc last_applied_sequence của aggregate.
-2. So incoming sequence với expected = last + 1.
-3. Nếu incoming == expected, xử lý và tăng checkpoint.
-4. Nếu incoming <= last, kiểm tra duplicate/stale theo inbox/version.
-5. Nếu incoming > expected, không áp delta mù; buffer hoặc đánh dấu gap.
-6. Tìm cách lấy event bị thiếu, replay hoặc tải snapshot mới.
-7. Sau khi khôi phục chuỗi, tiếp tục xử lý các event đang chờ.
+1. Read `last_applied_sequence` for the aggregate.
+2. Compare incoming sequence to `expected = last + 1`.
+3. If `incoming == expected`, process and advance checkpoint.
+4. If `incoming <= last`, check duplicate/stale via inbox/version.
+5. If `incoming > expected`, do not blindly apply the delta; buffer or flag a gap.
+6. Fetch missing events, replay, or load a fresh snapshot.
+7. Once continuity is restored, process buffered events.
 
-Bảng checkpoint có thể là:
+Checkpoint table:
 
     create table consumer_offsets_by_aggregate (
         consumer_name varchar(120) not null,
@@ -368,69 +368,69 @@ Bảng checkpoint có thể là:
         primary key (consumer_name, aggregate_id)
     );
 
-Đây là checkpoint nghiệp vụ theo aggregate, khác offset của Kafka partition. Kafka offset cho biết consumer đã đọc tới vị trí nào trong partition; aggregate sequence cho biết chuỗi thay đổi của một InventoryPosition đã được áp tới đâu.
+This is a business checkpoint per aggregate, distinct from Kafka partition offsets. A Kafka offset tracks how far a consumer read in a partition; an aggregate sequence tracks how far changes for a specific `InventoryPosition` have been applied.
 
-## 11. Ba chiến lược xử lý out-of-order
+## 11. Three Strategies for Handling Out-of-Order Events
 
-### 11.1. Buffer event khi có gap
+### 11.1. Buffer Events on Gaps
 
-Khi nhận sequence 103 nhưng last sequence là 100, lưu 103 vào pending table hoặc retry store. Chờ 101 và 102 tới, sau đó áp lần lượt.
+When receiving sequence 103 while last sequence is 100, store 103 in a pending table or retry store. Wait for 101 and 102, then apply in order.
 
-Ưu điểm:
-- Giữ được semantics của delta.
-- Không bỏ qua transition.
+Pros:
+- Preserves delta semantics.
+- Does not skip transitions.
 
-Đánh đổi:
-- Cần bounded buffer và timeout.
-- Một gap kéo dài có thể chặn aggregate đó.
-- Cần giới hạn số event chờ, số lần retry và cảnh báo.
-- Khi thiếu event vĩnh viễn, cần snapshot/replay.
+Trade-offs:
+- Requires bounded buffers and timeouts.
+- A persistent gap can stall that aggregate.
+- Requires caps on buffered events, retry attempts, and alerts.
+- Permanent gaps require snapshots/replays.
 
-Không buffer vô hạn; nó có thể làm database/queue tăng không giới hạn.
+Never buffer unboundedly; databases or queues can grow without limit.
 
-### 11.2. Tải snapshot canonical
+### 11.2. Fetch a Canonical Snapshot
 
-Nếu consumer chỉ cần trạng thái hiện tại, có thể gọi Inventory API hoặc nhận InventorySnapshot ở version mới nhất.
+If consumers only need current state, call the Inventory API or consume the latest `InventorySnapshot`.
 
-Quy trình:
-- Phát hiện gap.
-- Đánh dấu projection stale.
-- Lấy snapshot từ owner.
-- Kiểm tra aggregate ID và version.
-- Chỉ thay projection nếu snapshot mới hơn state hiện tại.
-- Ghi checkpoint/version snapshot.
-- Bỏ các delta cũ hơn snapshot nếu semantics cho phép.
-- Tiếp tục từ sequence sau snapshot.
+Workflow:
+- Detect gap.
+- Mark projection stale.
+- Fetch snapshot from owner.
+- Verify aggregate ID and version.
+- Replace projection only if snapshot is newer than current state.
+- Record snapshot checkpoint/version.
+- Discard deltas older than the snapshot if semantics allow.
+- Resume from sequences after the snapshot.
 
-Snapshot phải được tạo nhất quán và có version/sequence. Một snapshot không có mốc version không thể chứng minh event nào đã được bao gồm.
+Snapshots must be generated consistently with a version/sequence. A snapshot without a version marker cannot prove which events it includes.
 
-### 11.3. Dùng phép toán giao hoán khi phù hợp
+### 11.3. Use Commutative Operations Where Valid
 
-Một số phép cộng có thể giao hoán về mặt toán học:
+Simple addition is mathematically commutative:
 
     +5 + (-2) = -2 + 5
 
-Nhưng nghiệp vụ reservation không đơn giản là cộng/trừ. Reserve phải kiểm tra available không âm; release chỉ hợp lệ nếu reservation đang active; consume chỉ hợp lệ nếu hàng đã được giữ. Những chuyển trạng thái này không thể coi là delta độc lập.
+However, reservation workflows are not simple addition/subtraction. Reserving must check non-negative `available`; releasing is valid only if the reservation is active; consuming is valid only if stock was reserved. State transitions cannot be treated as independent deltas.
 
-Chỉ chọn mô hình commutative/CRDT khi phép toán và invariant thực sự đáp ứng các tính chất cần thiết. Không dùng phép cộng số lượng như lý do bỏ qua ordering của business state.
+Adopt commutative/CRDT models only when operations and invariants truly satisfy their properties. Never use integer addition as an excuse to ignore business state ordering.
 
-## 12. Thiết kế inventory ledger và reservation state machine
+## 12. Designing the Inventory Ledger and Reservation State Machine
 
-Một cách an toàn là ghi nhận stock movements và reservation state riêng.
+A safe pattern records stock movements and reservation states separately.
 
-Ví dụ các loại movement:
+Movement types:
 
-- RECEIPT: nhận hàng tăng on_hand.
-- RESERVE: giữ hàng, tăng reserved.
-- RELEASE: giải phóng reservation, giảm reserved.
-- CONSUME: xuất hàng đã giữ, giảm on_hand và reserved.
-- ADJUSTMENT: điều chỉnh có lý do/audit.
-- RETURN: hàng trả về, tùy trạng thái kiểm định.
-- DAMAGE: chuyển hàng sang bucket không bán được.
+- `RECEIPT`: receiving goods increases `on_hand`.
+- `RESERVE`: holding stock increases `reserved`.
+- `RELEASE`: freeing a reservation decreases `reserved`.
+- `CONSUME`: shipping reserved goods decreases `on_hand` and `reserved`.
+- `ADJUSTMENT`: reasoned/audited adjustment.
+- `RETURN`: returned goods, depending on inspection status.
+- `DAMAGE`: moves stock to an unsellable bucket.
 
-Mỗi movement có movement_id duy nhất, business reference, SKU, warehouse, quantity, occurred_at và version/sequence.
+Each movement carries a unique `movement_id`, business reference, SKU, warehouse, quantity, `occurred_at`, and version/sequence.
 
-Reservation có state machine:
+Reservation state machine:
 
     REQUESTED
        |
@@ -443,18 +443,18 @@ Reservation có state machine:
        |
        +-----> CONSUMED
 
-Các transition phải được định nghĩa:
-- RESERVED → RELEASED chỉ một lần.
-- RESERVED → CONSUMED chỉ một lần.
-- RELEASED không thể quay lại CONSUMED nếu không tạo một reservation mới.
-- EXPIRED không được release thêm lần nữa nếu expiry đã giải phóng stock.
-- Command trùng phải trả kết quả trước đó.
+Transitions must be explicitly guarded:
+- `RESERVED → RELEASED` once only.
+- `RESERVED → CONSUMED` once only.
+- `RELEASED` cannot return to `CONSUMED` without creating a new reservation.
+- `EXPIRED` must not be released a second time if expiry already freed the stock.
+- Duplicate commands return the prior outcome.
 
-Có thể dùng optimistic locking hoặc row lock để hai command đồng thời không cùng vượt available quantity.
+Use optimistic locking or row locks so concurrent commands never exceed available stock.
 
-## 13. Atomic reserve và chống oversell
+## 13. Atomic Reservation and Preventing Overselling
 
-Ví dụ conditional update PostgreSQL:
+PostgreSQL conditional update example:
 
     UPDATE inventory_positions
        SET reserved = reserved + :quantity,
@@ -464,115 +464,115 @@ Ví dụ conditional update PostgreSQL:
        AND sku = :sku
        AND on_hand - reserved - safety_stock >= :quantity;
 
-Nếu affected row count = 1, lệnh giữ hàng thành công. Nếu = 0, không đủ hàng hoặc record không tồn tại theo policy; cần phân biệt bằng truy vấn/contract phù hợp.
+If affected rows = 1, the reservation succeeded. If = 0, stock is insufficient or the record is missing per policy; distinguish using appropriate queries/contracts.
 
-Cập nhật phải cùng transaction với:
+Updates must share the transaction with:
 - Reservation record.
 - Idempotency/command record.
-- Outbox event InventoryReserved.
+- `InventoryReserved` outbox event.
 
-Không thực hiện SELECT available rồi UPDATE riêng rẽ mà không khóa/điều kiện, vì hai request có thể cùng đọc available=5 rồi đều reserve 4.
+Never perform an unlocked `SELECT` of `available` followed by a separate `UPDATE`, as two requests can both read `available=5` and both reserve 4.
 
-Với nhiều dòng SKU trong cùng order, cần xác định atomicity policy: tất cả giữ thành công hoặc không giữ dòng nào; hoặc cho phép partial reservation và biểu diễn trạng thái rõ. Nếu nhiều SKU ở nhiều warehouse, transaction có thể phức tạp hơn; cần thứ tự lock ổn định hoặc workflow/saga có compensation.
+For multi-SKU orders, define an atomicity policy: all-or-nothing across lines, or partial reservations with explicit state representation. Across multiple warehouses, transactions grow more complex; enforce deterministic lock ordering or sagas with compensation.
 
-## 14. Late event không nhất thiết là stale event
+## 14. Late Events Are Not Necessarily Stale Events
 
-Cần phân biệt ba thời gian:
+Distinguish three timestamps:
 
-- **occurredAt:** khi thay đổi nghiệp vụ xảy ra.
-- **publishedAt:** khi producer/relay phát event.
-- **consumedAt:** khi consumer xử lý event.
+- **`occurredAt`:** when the business change happened.
+- **`publishedAt`:** when the producer/relay emitted the event.
+- **`consumedAt`:** when the consumer processed the event.
 
-Event có occurredAt cũ nhưng version cao hơn state consumer hiện tại có thể là event hợp lệ bị trễ. Ngược lại, event đến sau nhưng version thấp hơn có thể là event stale.
+An event with an older `occurredAt` but a higher version than the consumer's current state is a valid delayed event. Conversely, an event arriving later with a lower version is stale.
 
-Ví dụ:
+Example:
 
-    Consumer hiện có version 50.
-    Nhận event version 48, occurredAt cũ.
-    => stale theo version, không áp lại.
+    Consumer currently at version 50.
+    Receives event version 48, older occurredAt.
+    => stale by version; do not reapply.
 
-    Consumer hiện có version 50.
-    Nhận event version 52, occurredAt trước thời điểm nhận.
-    => event mới đối với consumer, có thể đã bị trễ.
-       Nhưng cần xử lý gap 51 nếu dùng delta sequence.
+    Consumer currently at version 50.
+    Receives event version 52, occurredAt earlier than receipt time.
+    => newer to the consumer; arrived late.
+       Handle gap for 51 if using delta sequences.
 
-Không dùng điều kiện occurredAt < now để bỏ event. Cũng không dùng thời điểm nhận để quyết định event nào mới hơn.
+Never drop events using `occurredAt < now`. Never decide event recency from arrival timestamp.
 
-## 15. Event snapshot và event delta có policy khác nhau
+## 15. Snapshot Events and Delta Events Have Different Policies
 
-| Loại | Payload ví dụ | Xử lý khi đến trễ |
+| Type | Example Payload | Handling When Late |
 | --- | --- | --- |
-| Full snapshot | on_hand=100, reserved=20, version=42 | Áp nếu version mới hơn |
-| Delta movement | RECEIPT +10, sequence=42 | Cần đảm bảo sequence trước đã áp hoặc ledger xử lý đúng |
-| State transition | ReservationReleased, version=42 | Kiểm tra reservation state và version |
-| Notification fact | StockThresholdReached | Dedupe theo event ID/business key |
-| Command | Reserve SKU 2 units | Kiểm tra idempotency, available và domain rules |
+| Full snapshot | `on_hand=100`, `reserved=20`, `version=42` | Apply if version is newer |
+| Delta movement | `RECEIPT +10`, `sequence=42` | Ensure prior sequences applied or ledger handles cleanly |
+| State transition | `ReservationReleased`, `version=42` | Check reservation state and version |
+| Notification fact | `StockThresholdReached` | Deduplicate by event ID/business key |
+| Command | Reserve SKU 2 units | Check idempotency, availability, and domain rules |
 
-Không đặt mọi event vào một consumer handler chỉ có phép cộng/trừ quantity. Event type quyết định semantics và invariant cần bảo vệ.
+Do not funnel every event into one consumer handler that simply adds/subtracts quantities. Event type governs semantics and protected invariants.
 
-## 16. Ordering ở Kafka và RabbitMQ
+## 16. Ordering in Kafka and RabbitMQ
 
 ### 16.1. Kafka
 
-Kafka đảm bảo thứ tự record trong cùng partition. Nếu muốn event của cùng InventoryPosition được xử lý theo thứ tự, dùng key ổn định như:
+Kafka preserves record order within a partition. To order events for the same `InventoryPosition`, use a stable key such as:
 
     key = tenantId + warehouseId + sku
 
-Các lưu ý:
-- Các event cùng key được đưa về cùng partition theo partitioner/configuration.
-- Thứ tự không được bảo đảm giữa các partition.
-- Nhiều consumer trong cùng group xử lý các partition khác nhau song song.
-- Consumer concurrency bên trong một partition phải giữ thứ tự nếu handler async.
-- Tăng partition có thể làm key được map sang partition khác; cần hiểu tác động với dữ liệu hiện hữu và ordering.
-- Retry topic có thể làm event lỗi quay lại sau event mới.
-- Offset commit phải phù hợp với business transaction.
+Considerations:
+- Events sharing a key route to the same partition per partitioner/configuration.
+- No ordering is guaranteed across partitions.
+- Multiple consumers in a group process different partitions concurrently.
+- Intra-partition consumer concurrency must preserve order if handlers run asynchronously.
+- Increasing partition counts can remap keys to different partitions; assess impact on existing data and ordering.
+- Retry topics can reintroduce failed older events behind newer ones.
+- Offset commits must align with business transactions.
 
-Kafka partition ordering giảm out-of-order ở một phạm vi, nhưng không thay thế sequence/version guard và idempotency.
+Kafka partition ordering reduces out-of-order occurrences within scope, but never replaces sequence/version guards and idempotency.
 
 ### 16.2. RabbitMQ
 
-RabbitMQ queue có thể giao message theo thứ tự enqueue trong một số cấu hình, nhưng xử lý nhiều consumer, prefetch, redelivery, requeue và retry có thể khiến thứ tự hoàn tất khác thứ tự nhận.
+RabbitMQ queues deliver messages in enqueue order under certain configurations, yet multiple consumers, prefetch, redeliveries, requeues, and retries can alter completion order relative to receipt order.
 
-Cần:
-- Routing key theo aggregate nếu cần phân luồng.
-- Single active consumer hoặc serial lane cho aggregate khi thật sự cần.
-- Prefetch giới hạn để không có quá nhiều message đang xử lý.
-- Retry/DLX không làm event cũ quay lại sau event mới mà không có version handling.
-- Consumer idempotent và sequence-aware.
+Required practices:
+- Aggregate-based routing keys when partitioning flows.
+- Single active consumer or serial lanes per aggregate where strictly required.
+- Bounded prefetch to limit in-flight unacked messages.
+- Retry/DLX designs that prevent older events from overwriting newer ones without version checks.
+- Idempotent, sequence-aware consumers.
 
-Không giả định Kafka và RabbitMQ có cùng semantics ordering/ack. Cấu hình cụ thể và topology quyết định hành vi.
+Never assume Kafka and RabbitMQ share identical ordering/acknowledgement semantics. Exact broker configuration and topology dictate behavior.
 
-## 17. Consumer concurrency và xử lý song song
+## 17. Consumer Concurrency and Parallel Processing
 
-Nếu cùng một SKU/warehouse có nhiều event đồng thời, hai handler có thể đọc cùng version và cùng update.
+If multiple events arrive concurrently for one SKU/warehouse, two handlers could read the same version and attempt simultaneous updates.
 
-Các lựa chọn:
+Options:
 
-**Serial per aggregate:** xử lý một InventoryPosition tại một thời điểm. Dễ hiểu nhưng throughput cho key nóng bị giới hạn.
+**Serial per aggregate:** process one `InventoryPosition` at a time. Simple to reason about, though throughput on hot keys is capped.
 
-**Optimistic concurrency:** update với điều kiện version cũ, conflict thì reload và retry theo business rule.
+**Optimistic concurrency:** update gated by prior version; on conflict, reload and retry per business rules.
 
-**Pessimistic row lock:** SELECT FOR UPDATE để tuần tự hóa thay đổi trên row. Cần transaction ngắn và thứ tự lock ổn định.
+**Pessimistic row locking:** `SELECT FOR UPDATE` serializes updates on the row. Keep transactions short and lock ordering deterministic.
 
-**Partitioning:** đưa cùng aggregate key vào cùng lane/partition.
+**Partitioning:** route identical aggregate keys to the same lane/partition.
 
-**Ledger append-only:** ghi movement với unique movement/event ID, rồi dựng projection bằng processor tuần tự hoặc replay.
+**Append-only ledger:** record movements by unique movement/event ID, then build projections via sequential processor or replay.
 
-Không dùng khóa toàn database nếu chỉ một SKU/warehouse cần tuần tự. Cũng không dùng thread pool vô hạn; concurrency cần phù hợp DB connection pool và throughput downstream.
+Avoid global database locks when only one SKU/warehouse requires serialization. Avoid unbounded thread pools; align concurrency with DB connection pools and downstream capacity.
 
-## 18. Transactional Inbox và cập nhật projection cùng transaction
+## 18. Transactional Inbox and Updating Projections Together
 
-Một consumer projection có thể làm:
+A projection consumer can:
 
-1. Bắt đầu transaction DB.
-2. Insert eventId vào inbox.
-3. Nếu duplicate, kết thúc thành công mà không thay state.
-4. Kiểm tra aggregate version/sequence.
-5. Nếu sequence đúng, cập nhật projection và checkpoint.
+1. Begin DB transaction.
+2. Insert `eventId` into inbox.
+3. If duplicate, finish cleanly without altering state.
+4. Check aggregate version/sequence.
+5. If sequence matches, update projection and checkpoint.
 6. Commit.
-7. Sau commit mới ack message/commit offset theo cấu hình.
+7. Acknowledge message / commit offset after commit per config.
 
-Ví dụ SQL:
+SQL example:
 
     BEGIN;
 
@@ -580,7 +580,7 @@ Ví dụ SQL:
     VALUES (:consumer, :event_id)
     ON CONFLICT DO NOTHING;
 
-    -- Chỉ tiếp tục nếu insert thành công.
+    -- Proceed only if insert succeeded.
     UPDATE inventory_projection
        SET on_hand = :on_hand,
            reserved = :reserved,
@@ -596,11 +596,11 @@ Ví dụ SQL:
 
     COMMIT;
 
-SQL là minh họa, cần khóa/insert checkpoint khi aggregate mới và xử lý gap/stale trước khi update. Không chạy UPDATE projection nếu inbox insert đã conflict.
+Illustrative SQL; handle initial checkpoint insertion for new aggregates and check gaps/staleness before updating. Never run `UPDATE projection` if the inbox insert conflicted.
 
-## 19. Java/Spring: event handler idempotent
+## 19. Java/Spring: Idempotent Event Handler
 
-Ví dụ khái niệm:
+Conceptual handler:
 
     @Service
     public class InventoryProjectionHandler {
@@ -645,23 +645,23 @@ Ví dụ khái niệm:
                 event.aggregateVersion()
             );
 
-            // Nếu projection chưa có, tạo mới theo policy.
-            // Nếu version có gap hoặc payload conflict,
-            // không âm thầm bỏ qua; ghi nhận cần reconcile.
+            // If projection does not exist yet, create per policy.
+            // If a version gap or payload conflict occurs,
+            // do not silently ignore; record for reconciliation.
         }
     }
 
-Các record/DTO là ví dụ, chưa bao gồm xử lý mọi trường hợp projection chưa tồn tại, version gap hoặc concurrent insert. Trong code production, inbox insert và projection update phải dùng cùng transaction manager. Event stale có thể được đánh dấu đã xử lý sau khi xác định an toàn rằng nó không cần áp dụng; event có gap phải được giữ lại để xử lý tiếp.
+Records/DTOs are illustrative and omit full handling for missing projections, version gaps, or concurrent inserts. Production code must bind inbox inserts and projection updates under the same transaction manager. Stale events may be marked processed once proven unnecessary; gapped events must be retained for follow-up.
 
-### 19.1. Đừng ack trước khi transaction commit
+### 19.1. Never Ack Before Transaction Commit
 
-Nếu listener ack message trước rồi database transaction rollback, broker không giao lại event và projection bị thiếu. Nếu DB commit rồi process crash trước ack, broker có thể giao lại; inbox sẽ nhận ra duplicate.
+If a listener acks before committing and the DB transaction rolls back, the broker will not redeliver and the projection misses the update. If DB commits and the process crashes before ack, the broker redelivers and inbox deduplicates.
 
-Với Kafka, offset commit phải không đi trước record chưa xử lý thành công theo semantics của consumer. Với RabbitMQ, manual ack sau commit. Cấu hình container và async listener phải được integration test.
+In Kafka, offset commits must never advance past uncommitted records per consumer semantics. In RabbitMQ, use manual ack after commit. Integration-test container modes and async listeners thoroughly.
 
-## 20. Xử lý version gap bằng pending table
+## 20. Handling Version Gaps With a Pending Table
 
-Một pending table có thể lưu event đến sớm:
+A pending table stores early arrivals:
 
     create table pending_inventory_events (
         consumer_name varchar(120) not null,
@@ -674,33 +674,33 @@ Một pending table có thể lưu event đến sớm:
         unique (consumer_name, event_id)
     );
 
-Khi nhận sequence 103 nhưng last applied là 100:
-- Lưu event 103 vào pending.
-- Phát hiện cần 101 và 102.
-- Yêu cầu replay hoặc chờ message tới trong một khoảng giới hạn.
-- Khi 101 được áp, thử lấy 102, sau đó 103.
-- Nếu gap quá hạn, đánh dấu aggregate degraded và tải snapshot/rebuild.
+When sequence 103 arrives while `last_applied` is 100:
+- Store event 103 in pending.
+- Detect missing 101 and 102.
+- Request replay or wait within a bounded window.
+- Once 101 applies, attempt 102, then 103.
+- If the gap times out, mark the aggregate degraded and load a snapshot/rebuild.
 
-Không giữ broker message chưa ack vô hạn chỉ để đợi một sequence nếu điều đó chặn partition/queue. Có thể persist vào pending store rồi ack theo policy, nhưng pending store phải có retry, retention, alert và recovery path.
+Never leave broker messages unacked indefinitely waiting for a missing sequence if that stalls the partition/queue. Persist to the pending store and ack per policy, provided the pending store enforces retries, retention, alerts, and recovery paths.
 
-## 21. Khi nào nên tải snapshot từ Inventory owner?
+## 21. When to Fetch a Snapshot From the Inventory Owner
 
-Snapshot recovery phù hợp khi:
-- Consumer chỉ cần trạng thái hiện tại.
-- Event history không còn đầy đủ.
-- Gap không thể khôi phục trong budget.
-- Projection bị sai do bug và cần rebuild.
-- Một consumer mới cần bootstrap.
+Snapshot recovery fits when:
+- Consumers only need current state.
+- Event history is no longer complete.
+- Gaps cannot be recovered within budget.
+- A bug corrupted the projection and it needs rebuilding.
+- A new consumer needs bootstrapping.
 
-Snapshot cần:
-- aggregate ID và tenant scope.
-- version/sequence tại thời điểm chụp.
-- dữ liệu đầy đủ cho projection.
-- semantics rõ: snapshot bao gồm mọi event tới sequence nào.
-- cách áp nguyên tử, tránh snapshot cũ ghi đè dữ liệu mới.
-- checkpoint tiếp tục nhận delta từ sequence sau snapshot.
+Snapshots require:
+- Aggregate ID and tenant scope.
+- Version/sequence at capture time.
+- Complete projection fields.
+- Clear semantics specifying up to which sequence the snapshot includes.
+- Atomic application preventing older snapshots from overwriting newer state.
+- Checkpoints to resume deltas strictly after the snapshot sequence.
 
-Một quy trình:
+Workflow:
 
     1. Mark projection STALE.
     2. Request snapshot from Inventory owner.
@@ -710,71 +710,71 @@ Một quy trình:
     6. Replay/apply events sequence >120.
     7. Mark projection CURRENT after catch-up.
 
-Không tải snapshot rồi xóa pending events một cách mù quáng. Chỉ loại event đã được snapshot bao gồm hoặc đã xử lý theo sequence có bằng chứng.
+Never load a snapshot and blindly delete pending events. Discard only events covered by the snapshot or already processed with verified sequence evidence.
 
-## 22. Reconciliation: đối chiếu với nguồn sự thật
+## 22. Reconciliation: Cross-Checking Against the Source of Truth
 
-Event consumer có thể mất message, xử lý sai hoặc có bug trong transform. Vì vậy cần job reconciliation định kỳ.
+Event consumers can lose messages, misprocess records, or suffer transformation bugs. Schedule periodic reconciliation jobs.
 
-Các phép kiểm tra:
+Checks:
 
-- So available/on_hand/reserved của projection với Inventory API hoặc snapshot canonical.
-- So tổng reservation active với reservation records.
-- Tìm reservation không có order tương ứng hoặc order đã hủy nhưng reservation vẫn active.
-- Tìm event sequence gap.
-- So ledger movement với projection tổng hợp.
-- Kiểm tra SKU/warehouse/tenant mapping.
-- Kiểm tra negative available hoặc trạng thái không hợp lệ.
-- Kiểm tra duplicate business reference.
-- Đối chiếu đơn đã fulfilled với reservation đã consumed.
+- Compare projection `available`/`on_hand`/`reserved` against the Inventory API or canonical snapshot.
+- Compare sum of active reservations against reservation records.
+- Find reservations lacking corresponding orders or belonging to cancelled orders while still active.
+- Detect event sequence gaps.
+- Compare ledger movements against aggregated projections.
+- Verify SKU/warehouse/tenant mappings.
+- Check for negative `available` or invalid states.
+- Check for duplicate business references.
+- Reconcile fulfilled orders against consumed reservations.
 
-Không sửa canonical inventory chỉ dựa trên một projection sai. Nếu projection sai, rebuild projection từ source/ledger. Nếu canonical state sai, cần business adjustment có audit và lý do rõ.
+Never patch canonical inventory based on a corrupted projection. If a projection drifts, rebuild it from the source/ledger. If canonical state is wrong, issue an audited business adjustment with explicit justification.
 
-### 22.1. Reconciliation có thể sửa thế nào?
+### 22.1. How Does Reconciliation Fix Issues?
 
-- **Projection drift:** tải snapshot và replay events.
-- **Missing consumer event:** replay từ event log hoặc outbox/archive.
-- **Duplicate movement:** dedupe bằng movement/event ID và business uniqueness.
-- **Canonical stock mismatch:** tạo adjustment command có người/nguồn phê duyệt, không sửa trực tiếp cột quantity không audit.
-- **Reservation mismatch:** đối chiếu order/payment state và thực hiện release/consume theo state machine.
+- **Projection drift:** fetch snapshots and replay events.
+- **Missing consumer events:** replay from event logs or outbox/archives.
+- **Duplicate movements:** deduplicate via movement/event ID and business uniqueness.
+- **Canonical stock mismatch:** issue an approved adjustment command; never run unaudited direct updates on quantity columns.
+- **Reservation mismatch:** cross-check order/payment states and execute release/consume transitions per state machine.
 
-Reconciliation phải idempotent và có audit trail; chạy lại không tạo adjustment lặp.
+Reconciliation must be idempotent and audited; rerunning it must never create duplicate adjustments.
 
-## 23. Reservation lifecycle và event đến trễ
+## 23. Reservation Lifecycle and Late Events
 
-Giả sử order tạo reservation R1:
+Suppose an order creates reservation `R1`:
 
     ReservationCreated R1
     ReservationExpired R1
     PaymentAuthorized order-123
-    ReservationCreated R1 (redelivery cũ)
+    ReservationCreated R1 (stale redelivery)
 
-Event cuối là duplicate hoặc stale. Consumer không được tạo lại reservation chỉ vì thấy ReservationCreated đến sau.
+The last event is duplicate or stale. Consumers must never resurrect a reservation upon receiving a delayed `ReservationCreated`.
 
-Lưu state theo reservation ID:
+Persist state per reservation ID:
 
-| State hiện tại | Event/command | Kết quả hợp lệ |
+| Current State | Event/Command | Valid Result |
 | --- | --- | --- |
-| REQUESTED | Reserve accepted | RESERVED |
-| RESERVED | Release | RELEASED |
-| RESERVED | Consume/fulfill | CONSUMED |
-| RESERVED | Expire | EXPIRED/RELEASED theo policy |
-| RELEASED | Release lần nữa | Idempotent no-op |
-| CONSUMED | Release | Từ chối hoặc compensation riêng |
-| EXPIRED | Consume | Từ chối, cần workflow mới |
-| RELEASED | Event Reserve cũ | Không hồi sinh |
+| `REQUESTED` | Reserve accepted | `RESERVED` |
+| `RESERVED` | Release | `RELEASED` |
+| `RESERVED` | Consume/fulfill | `CONSUMED` |
+| `RESERVED` | Expire | `EXPIRED`/`RELEASED` per policy |
+| `RELEASED` | Release again | Idempotent no-op |
+| `CONSUMED` | Release | Reject or separate compensation |
+| `EXPIRED` | Consume | Reject; needs new workflow |
+| `RELEASED` | Stale Reserve event | Do not resurrect |
 
-Cần xác định race giữa PaymentAuthorized và ReservationExpired. Có thể dùng deadline, version và workflow coordinator; không quyết định chỉ theo timestamp tới consumer.
+Resolve races between `PaymentAuthorized` and `ReservationExpired` using deadlines, versions, and workflow coordinators—never consumer arrival timestamps.
 
-## 24. Race giữa release, expiry và consume
+## 24. Races Between Release, Expiry, and Consume
 
-Một reservation có thể hết hạn cùng lúc worker fulfillment xử lý consume.
+A reservation may expire just as a fulfillment worker attempts to consume it.
 
-Hai command đồng thời:
-- Expiry worker muốn RESERVED → RELEASED.
-- Fulfillment muốn RESERVED → CONSUMED.
+Two concurrent commands:
+- Expiry worker wants `RESERVED → RELEASED`.
+- Fulfillment wants `RESERVED → CONSUMED`.
 
-Chỉ một transition được thành công. Dùng conditional update:
+Only one transition may succeed. Use conditional updates:
 
     UPDATE reservations
        SET status = 'CONSUMED',
@@ -782,13 +782,13 @@ Chỉ một transition được thành công. Dùng conditional update:
      WHERE reservation_id = :id
        AND status = 'RESERVED';
 
-Nếu affected rows = 0, đọc trạng thái hiện tại và trả kết quả theo policy. Expiry worker cũng dùng điều kiện status=RESERVED. Transaction DB đảm bảo hai transition không cùng thành công.
+If affected rows = 0, read current state and handle per policy. The expiry worker likewise guards on `status='RESERVED'`. DB transactions ensure both transitions cannot succeed simultaneously.
 
-Khi transition thành công, ghi movement/outbox trong cùng transaction. Event của transition thất bại không được phát ra.
+Upon successful transition, write movement/outbox rows in the same transaction. Failed transitions must emit no events.
 
-## 25. Điều chỉnh tồn kho và kiểm soát delta
+## 25. Inventory Adjustments and Controlling Deltas
 
-Một StockAdjusted event thường có thể là delta (+/-) hoặc snapshot tuyệt đối. Contract phải nói rõ.
+A `StockAdjusted` event may carry a relative delta (`+/-`) or an absolute snapshot. Contracts must state which.
 
 Delta:
 
@@ -801,79 +801,79 @@ Snapshot:
     onHand = 97
     aggregateVersion = 51
 
-Nếu consumer nhận cùng delta hai lần, tổng số lượng bị đổi hai lần trừ khi dedupe. Nếu consumer nhận snapshot hai lần, version guard có thể khiến lần thứ hai no-op.
+Receiving the same delta twice changes the total twice unless deduplicated. Receiving a snapshot twice becomes a no-op via version guards.
 
-Không trộn hai semantics dưới cùng một event type hoặc field quantity mơ hồ. Với movement ledger, mỗi movement có unique ID và có thể được tổng hợp lại; snapshot giúp bootstrap/recovery.
+Never mix both semantics under one ambiguous event type or quantity field. With a movement ledger, each movement has a unique ID and can be aggregated; snapshots support bootstrapping and recovery.
 
-## 26. Partition key và aggregate boundary
+## 26. Partition Keys and Aggregate Boundaries
 
-Chọn key cho broker theo đơn vị cần ordering. Đối với tồn kho thường là:
+Pick broker partition keys matching the unit requiring ordering. For inventory, this is typically:
 
     tenantId + warehouseId + sku
 
-Nếu quantity được quản lý theo lot/bin, aggregate key có thể chi tiết hơn:
+If quantities are tracked per lot or bin, aggregate keys may be finer:
 - warehouse + SKU.
 - warehouse + SKU + lot.
 - warehouse + SKU + bin.
 
-Key quá rộng làm giảm parallelism; key quá hẹp có thể phá invariant nếu nhiều bin cùng tham gia một reservation tổng. Chọn aggregate boundary theo nơi invariant được bảo vệ.
+Overly coarse keys reduce parallelism; overly narrow keys break invariants if multiple bins contribute to one overall reservation. Align aggregate boundaries with where invariants are enforced.
 
-Một đơn hàng có nhiều SKU sẽ phát sinh nhiều aggregate inventory độc lập. Không có ordering toàn cục giữa các SKU nếu chúng ở partition khác. Nếu cần reserve tất cả hoặc không reserve gì, Inventory Service phải điều phối transaction/workflow; không dựa vào thứ tự message giữa partition.
+A multi-SKU order touches multiple independent inventory aggregates. No global ordering exists across SKUs in different partitions. If all-or-nothing reservation is required, Inventory Service must coordinate the transaction/workflow rather than relying on cross-partition message ordering.
 
-## 27. Retry, DLQ và backpressure
+## 27. Retries, DLQ, and Backpressure
 
-Phân loại lỗi consumer:
+Classify consumer errors:
 
-**Transient:** database tạm unavailable, network reset, throttling. Retry với backoff, jitter và budget.
+**Transient:** temporary DB outage, network reset, throttling. Retry with backoff, jitter, and budget.
 
-**Ordering gap:** không phải lỗi payload; persist pending hoặc yêu cầu replay/snapshot.
+**Ordering gap:** not a payload defect; persist to pending store or request replay/snapshot.
 
-**Permanent/schema:** payload không parse được, event version không hỗ trợ. Đưa quarantine/DLQ, alert và xử lý schema/consumer.
+**Permanent/schema:** unparseable payload, unsupported event version. Route to quarantine/DLQ, alert, and resolve schema/consumer mismatch.
 
-**Business conflict:** reservation đã released/consumed. Trả kết quả theo state machine, không retry vô hạn.
+**Business conflict:** reservation already released/consumed. Return outcome per state machine without infinite retries.
 
-**Unknown external outcome:** provider có thể đã thực hiện side effect. Query/reconcile trước khi retry command mới.
+**Unknown external outcome:** provider may have executed side effects. Query/reconcile before retrying new commands.
 
-Giới hạn:
-- Số lần retry và tuổi message.
-- Số pending events trên mỗi aggregate.
-- Tổng queue depth và oldest message age.
+Set bounds on:
+- Retry counts and message age.
+- Pending events per aggregate.
+- Total queue depth and oldest message age.
 - Consumer concurrency.
-- Database connection pool.
-- Tốc độ replay sau outage.
+- Database connection pools.
+- Post-outage replay rates.
 
-Backpressure ngăn consumer lấy nhiều message hơn khả năng xử lý. Nếu retry ngay lập tức, message lỗi có thể tạo hot loop và chặn message hợp lệ.
+Backpressure prevents consumers from pulling more work than they can process. Immediate retries create hot loops that block healthy messages.
 
-### 27.1. DLQ và replay
+### 27.1. DLQ and Replay
 
-DLQ cần owner và runbook:
-- Lý do đưa vào DLQ.
+DLQs require owners and runbooks documenting:
+- Reason for DLQ routing.
 - Event ID, aggregate ID, sequence.
-- Payload được bảo vệ theo privacy policy.
-- Consumer/schema version gây lỗi.
-- Hướng sửa và quyền replay.
-- Cách giữ ordering khi replay.
-- Cách dedupe nếu event đã từng được xử lý.
+- Privacy-compliant payload protection.
+- Failing consumer/schema version.
+- Remediation steps and replay permissions.
+- How ordering is preserved during replay.
+- How deduplication works if the event was previously processed.
 
-Không tạo event ID mới khi replay cùng event cũ. Nếu cần tạo một business correction mới, phải tạo event mới, có causation/correlation và audit.
+Never mint a new event ID when replaying an existing event. If a new business correction is required, create a genuinely new event with causation/correlation links and auditing.
 
-## 28. Kafka offset và RabbitMQ acknowledgment
+## 28. Kafka Offsets and RabbitMQ Acknowledgments
 
 ### Kafka
 
-Kafka offset thể hiện vị trí consumer group đã commit trong partition, không phải aggregate version. Nếu DB commit xong nhưng process crash trước offset commit, record có thể được giao lại; inbox dedupe bảo vệ business update.
+Kafka offsets record where a consumer group has committed in a partition, not aggregate versions. If DB commits and the process crashes before offset commit, records redeliver and inbox dedup protects business updates.
 
-Nếu commit offset trước DB commit rồi DB rollback, message có thể bị bỏ qua. Cần chọn ack/commit mode và batch semantics để offset không vượt qua record chưa được xử lý thành công.
+If offsets commit before DB commits and the DB rolls back, messages are skipped. Choose ack/commit modes and batch semantics so offsets never advance ahead of uncommitted processing.
 
 ### RabbitMQ
 
-Với manual ack, chỉ ack sau khi business transaction commit. Nếu consumer crash trước ack, broker có thể redeliver; inbox xử lý duplicate. Prefetch giới hạn message đang unacked. Requeue ngay lập tức khi lỗi permanent có thể gây vòng lặp.
+With manual ack, acknowledge only after business transactions commit. If a consumer crashes pre-ack, the broker redelivers and inbox handles duplicates. Prefetch caps unacked in-flight messages. Immediate requeue on permanent errors creates infinite loops.
 
-Không dùng cùng cấu hình mặc định cho hai broker. Hãy kiểm thử đúng container mode, concurrency, retry topology và failure behavior.
+Never apply identical defaults across both brokers. Test exact container modes, concurrency, retry topologies, and failure behaviors.
 
-## 29. Java/Spring: inbox và version guard
+## 29. Java/Spring: Inbox and Version Guard
 
-Ví dụ handler cho snapshot projection:
+Example snapshot projection handler:
 
     @Service
     public class InventorySnapshotHandler {
@@ -924,13 +924,13 @@ Ví dụ handler cho snapshot projection:
         }
     }
 
-Đây là ví dụ minh họa. Production code cần xử lý projection chưa tồn tại, tenant key, snapshot staleness, version conflict và audit. Cùng transaction manager phải quản lý inbox và projection.
+Illustrative example. Production code must handle missing projections, tenant keys, snapshot staleness, version conflicts, and auditing, with one transaction manager governing both inbox and projection.
 
-Snapshot có thể bỏ qua các version thấp hơn nếu nó chứa đầy đủ trạng thái tại version của mình. Với delta event, cần gap handling thay vì áp dụng câu lệnh trên một cách máy móc.
+Snapshots can safely skip older versions when they carry complete state at their version. Delta events require gap handling rather than blindly applying the statement above.
 
-## 30. Java/Spring: atomic reservation với idempotency
+## 30. Java/Spring: Atomic Reservation With Idempotency
 
-Một transaction khái niệm:
+Conceptual transaction:
 
     @Transactional
     public ReservationResult reserve(ReserveCommand command) {
@@ -974,167 +974,167 @@ Một transaction khái niệm:
         return ReservationResult.from(reservation);
     }
 
-Đây là pseudo-code để diễn tả transaction boundary, không phải class hoàn chỉnh. Kiểm tra idempotency phải có unique constraint và xử lý race khi hai request cùng key đồng thời; một SELECT trước rồi INSERT riêng lẻ chưa đủ. Tốt hơn là claim key bằng atomic insert/unique constraint trong transaction.
+Pseudocode illustrating transaction boundaries, not a complete class. Idempotency checks need unique constraints and race handling for concurrent identical keys; a lone `SELECT` before `INSERT` is insufficient. Prefer claiming keys via atomic insert/unique constraint inside the transaction.
 
-Nếu reserve nhiều SKU, phải quyết định atomicity của toàn order và lock ordering để tránh deadlock. Nếu transaction rollback, reservation, stock update, command result và outbox event phải rollback cùng nhau.
+For multi-SKU reservations, enforce order-level atomicity and deterministic lock ordering to prevent deadlocks. On rollback, reservation, stock update, command outcome, and outbox event must all roll back together.
 
-## 31. Rebuild projection từ ledger
+## 31. Rebuilding Projections From the Ledger
 
-Một projection sai có thể được dựng lại nếu có ledger/event history đầy đủ.
+A corrupted projection can be rebuilt from complete ledger/event history.
 
-Quy trình:
+Procedure:
 
-1. Tạo projection mới hoặc bảng staging.
-2. Chọn snapshot/checkpoint canonical.
-3. Replay movement/event từ sequence sau snapshot.
-4. Deduplicate theo movement/event ID.
-5. Kiểm tra sequence và business invariants.
-6. So sánh với Inventory owner.
-7. Chuyển reader sang projection mới bằng cutover có kiểm soát.
-8. Giữ projection cũ trong cửa sổ recovery rồi cleanup.
+1. Create a new projection or staging table.
+2. Select a canonical snapshot/checkpoint.
+3. Replay movements/events from sequences after the snapshot.
+4. Deduplicate by movement/event ID.
+5. Verify sequences and business invariants.
+6. Reconcile against the Inventory owner.
+7. Cut over readers to the new projection cleanly.
+8. Retain the old projection for a recovery window before cleanup.
 
-Không rebuild trực tiếp bảng production đang được query nếu quá trình có thể làm state nửa chừng. Dùng staging table, versioned projection hoặc shadow rebuild rồi chuyển alias/routing sau khi xác minh.
+Never rebuild a live production table in place if intermediate states will leak to queries. Use staging tables, versioned projections, or shadow rebuilds, then switch aliases/routing after verification.
 
-Nếu event history không đầy đủ, snapshot canonical là điểm bắt đầu. Không giả định broker retention là event store vĩnh viễn.
+If event history is incomplete, canonical snapshots form the starting point. Never assume broker retention acts as a permanent event store.
 
-## 32. Observability: phát hiện event trễ, trùng và sai thứ tự
+## 32. Observability: Detecting Late, Duplicate, and Out-of-Order Events
 
-Các metric hữu ích:
+Useful metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| inventory_consumer_received_total | Tổng event nhận |
-| inventory_consumer_processed_total | Event mới được xử lý |
-| inventory_consumer_duplicate_total | Event bị inbox dedupe |
-| inventory_consumer_stale_total | Event cũ bị version guard |
-| inventory_sequence_gap_total | Phát hiện sequence gap |
-| inventory_pending_event_count | Event đang chờ gap |
-| inventory_oldest_pending_age_seconds | Tuổi pending lâu nhất |
-| inventory_event_lag_seconds | consumedAt - publishedAt |
-| inventory_event_processing_seconds | Thời gian xử lý |
-| inventory_dlq_total | Event đưa vào DLQ |
-| inventory_reconcile_mismatch_total | Sai lệch projection/canonical |
-| inventory_reservation_conflict_total | Conflict state transition |
-| inventory_available_negative_total | Vi phạm invariant nếu mô hình không cho phép |
+| `inventory_consumer_received_total` | Total events received |
+| `inventory_consumer_processed_total` | New events processed |
+| `inventory_consumer_duplicate_total` | Events caught by inbox deduplication |
+| `inventory_consumer_stale_total` | Old events rejected by version guard |
+| `inventory_sequence_gap_total` | Sequence gaps detected |
+| `inventory_pending_event_count` | Events awaiting gap resolution |
+| `inventory_oldest_pending_age_seconds` | Age of oldest pending event |
+| `inventory_event_lag_seconds` | `consumedAt - publishedAt` |
+| `inventory_event_processing_seconds` | Processing duration |
+| `inventory_dlq_total` | Events routed to DLQ |
+| `inventory_reconcile_mismatch_total` | Projection vs. canonical mismatches |
+| `inventory_reservation_conflict_total` | State transition conflicts |
+| `inventory_available_negative_total` | Invariant violations if model forbids negative stock |
 
-Tên metric chỉ minh họa. Tránh dùng sku, orderId hoặc tenantId cardinality cao làm labels không giới hạn. Dùng warehouse/shard/service/event type và logs/traces có kiểm soát để drilldown.
+Metric names are illustrative. Avoid unbounded high-cardinality labels like `sku`, `orderId`, or `tenantId`. Use warehouse/shard/service/event type on metrics, and access-controlled logs/traces for detailed drilldowns.
 
-### 32.1. Phân biệt event lag và business lateness
+### 32.1. Distinguishing Event Lag From Business Lateness
 
-- Consumer lag theo broker offset cho biết consumer chậm so với broker.
-- Processing delay cho biết event mất bao lâu từ publish tới xử lý.
-- Business lateness có thể so occurredAt với consumedAt, nhưng cần clock synchronization và không dùng làm thứ tự canonical.
-- Sequence gap cho biết có thiếu một phần chuỗi business change.
-- Duplicate rate cho biết delivery/replay lặp.
+- Broker consumer lag measures how far behind the broker the consumer is.
+- Processing delay measures time from publish to processing.
+- Business lateness compares `occurredAt` with `consumedAt`, subject to clock synchronization, and never dictates canonical order.
+- Sequence gaps indicate missing changes in the business chain.
+- Duplicate rates reflect redelivery/replay rates.
 
-Một consumer có lag thấp vẫn có thể xử lý sai thứ tự do nhiều worker; một consumer có lag cao vẫn có thể giữ đúng ordering nếu xử lý tuần tự.
+A low-lag consumer can still process out of order with multiple workers; a high-lag consumer can still preserve strict order if processed sequentially.
 
-### 32.2. Alert và runbook
+### 32.2. Alerts and Runbooks
 
-Alert khi:
-- Sequence gap tồn tại quá lâu.
-- Pending event age vượt deadline.
-- Duplicate rate tăng đột biến.
-- DLQ tăng.
-- Inventory projection khác canonical vượt ngưỡng.
-- Reservation active không khớp order/payment.
-- Consumer lag tăng liên tục.
-- Available âm hoặc movement bị áp trùng.
-- Consumer version/schema lỗi.
+Alert when:
+- Sequence gaps persist too long.
+- Pending event age breaches deadlines.
+- Duplicate rates spike suddenly.
+- DLQ grows.
+- Inventory projections diverge from canonical state beyond thresholds.
+- Active reservations mismatch orders/payments.
+- Consumer lag grows continuously.
+- Available stock goes negative or movements apply twice.
+- Consumer schema/version errors occur.
 
-Runbook phải chỉ rõ khi nào replay, khi nào snapshot rebuild, khi nào dừng consumer, và ai được phép tạo adjustment canonical.
+Runbooks must specify when to replay, when to rebuild from snapshot, when to pause consumers, and who is authorized to issue canonical adjustments.
 
-## 33. Bảo mật và multi-tenancy
+## 33. Security and Multi-Tenancy
 
-Event inventory có thể chứa order IDs, SKU, warehouse, tenant và thông tin kinh doanh nhạy cảm.
+Inventory events carry order IDs, SKUs, warehouses, tenants, and sensitive commercial information.
 
-Cần:
-- Xác thực producer identity.
-- Kiểm tra tenant ownership ở Inventory Service.
-- Không tin tenantId từ message nếu producer không có quyền.
-- Chỉ publish các field consumer cần.
-- Bảo vệ broker, DLQ, pending store và event archive.
-- Không log payload chứa PII không cần thiết.
-- Audit thao tác replay/adjustment.
-- Phân quyền consumer theo topic/event type.
-- Chống message quá lớn hoặc payload không hợp lệ.
-- Giữ retention và deletion theo policy.
+Controls:
+- Authenticate producer identities.
+- Enforce tenant ownership inside Inventory Service.
+- Never trust `tenantId` in a message from an unauthorized producer.
+- Publish only fields consumers need.
+- Secure brokers, DLQs, pending stores, and event archives.
+- Avoid logging unnecessary PII payloads.
+- Audit replay and adjustment actions.
+- Authorize consumers by topic/event type.
+- Guard against oversized or malformed payloads.
+- Enforce retention and deletion policies.
 
-Nếu một event sai tenant được xử lý, đó là lỗi data isolation, không phải chỉ là lỗi projection. Dừng luồng liên quan và điều tra mapping/authorization.
+Processing an event for the wrong tenant is a data-isolation breach, not a mere projection bug. Halt affected flows and investigate mapping/authorization immediately.
 
-## 34. Failure matrix
+## 34. Failure Matrix
 
-| Tình huống | Hành vi sai | Cách xử lý đúng |
+| Scenario | Incorrect Behavior | Correct Handling |
 | --- | --- | --- |
-| Event cùng ID đến hai lần | Trừ stock hai lần | Inbox unique + transaction |
-| Hai event ID khác nhau cùng command | Tạo hai reservation | Idempotency key/business uniqueness |
-| v12 tới trước v11 | State bị lùi | Sequence/version gap handling |
-| Snapshot cũ tới sau snapshot mới | Ghi đè state mới | Monotonic version guard |
-| Delta v15 tới khi thiếu v14 | Sai tổng quantity | Buffer/replay/snapshot |
-| Consumer commit DB rồi crash trước ack | Event redelivery | Inbox dedupe |
-| Ack trước DB commit | Mất update | Ack sau commit |
-| Reservation release hai lần | Tăng available hai lần | State transition conditional |
-| Consume sau expiry | Trừ hàng sai | Reservation state machine |
-| Relay publish rồi crash trước mark | Duplicate publish | Event ID ổn định + inbox |
-| Retry topic trả event cũ sau event mới | Out-of-order | Sequence guard/replay lane |
-| Consumer backlog quá lớn | Event xử lý quá trễ | Backpressure, scale, priority |
-| Projection bị sai | Sửa canonical theo projection | Rebuild projection từ owner/ledger |
-| Stock canonical sai | Update quantity trực tiếp không audit | Adjustment command có kiểm soát |
+| Same event ID arrives twice | Deducts stock twice | Unique inbox + transaction |
+| Different event IDs for same command | Creates two reservations | Idempotency key/business uniqueness |
+| `v12` arrives before `v11` | State regresses | Sequence/version gap handling |
+| Old snapshot arrives after new snapshot | Overwrites newer state | Monotonic version guard |
+| Delta `v15` arrives while `v14` missing | Wrong quantity total | Buffer/replay/snapshot |
+| Consumer commits DB then crashes pre-ack | Event redelivered | Inbox deduplication |
+| Ack before DB commit | Lost update | Ack after commit |
+| Reservation released twice | Increases available twice | Conditional state transition |
+| Consume after expiry | Wrongly deducts stock | Reservation state machine |
+| Relay publishes then crashes pre-mark | Duplicate publish | Stable event ID + inbox |
+| Retry topic returns old event after new event | Out-of-order corruption | Sequence guard/replay lane |
+| Consumer backlog grows huge | Events processed very late | Backpressure, scaling, prioritization |
+| Corrupted projection | Patching canonical to match projection | Rebuild projection from owner/ledger |
+| Canonical stock error | Direct unaudited quantity edits | Audited adjustment command |
 
-## 35. Bộ kiểm thử bắt buộc
+## 35. Required Test Suite
 
-### Duplicate
+### Duplicates
 
-- Cùng event ID nhận hai lần tuần tự.
-- Cùng event ID nhận đồng thời ở hai consumer instance.
-- Relay publish thành công rồi crash trước mark.
-- Consumer DB commit rồi crash trước ack.
-- DLQ replay event đã từng xử lý.
+- Same event ID received twice sequentially.
+- Same event ID received concurrently across two consumer instances.
+- Relay publishes successfully then crashes before marking.
+- Consumer commits DB then crashes before ack.
+- DLQ replay of previously processed event.
 
-Kỳ vọng: một business effect duy nhất.
+Expected: a single business effect.
 
-### Late và out-of-order
+### Late and Out-of-Order Events
 
-- Sequence 12 tới trước 11.
-- Sequence 12 tới trước 10 và 11.
-- Event 10 tới sau snapshot version 12.
-- Event cũ tới sau delete/release.
-- Retry event cũ sau khi event mới đã được xử lý.
-- Một event bị thiếu vĩnh viễn.
-- Snapshot được tải trong lúc delta mới vẫn tới.
+- Sequence 12 arrives before 11.
+- Sequence 12 arrives before 10 and 11.
+- Event 10 arrives after snapshot version 12.
+- Stale event arrives after delete/release.
+- Retried old event arrives after newer event processed.
+- One event permanently missing.
+- Snapshot fetched while newer deltas continue arriving.
 
-Kỳ vọng: không lùi state; gap được phát hiện; recovery không mất movement hợp lệ.
+Expected: no state regression; gaps detected; recovery loses no valid movements.
 
-### Concurrency và reservation
+### Concurrency and Reservations
 
-- Hai request cùng reserve số lượng còn lại.
-- Reserve và release đồng thời.
-- Expire và consume đồng thời.
-- Hai order cạnh tranh cùng SKU/warehouse.
-- Retry command với cùng idempotency key.
-- Cùng key nhưng payload khác.
-- Một order có nhiều SKU và một SKU không đủ hàng.
+- Two concurrent requests reserve the last remaining stock.
+- Concurrent reserve and release.
+- Concurrent expire and consume.
+- Two orders competing for the same SKU/warehouse.
+- Command retry with identical idempotency key.
+- Same key with different payload.
+- Multi-SKU order where one SKU lacks sufficient stock.
 
-Kỳ vọng: invariant không bị phá; trạng thái reservation nhất quán.
+Expected: invariants preserved; reservation states consistent.
 
-### Broker và persistence
+### Broker and Persistence
 
-- Kafka partition rebalance.
-- RabbitMQ redelivery.
-- Consumer restart.
-- Database failover.
-- Retry queue/DLQ.
-- Pending store hết capacity.
-- Event schema cũ/mới.
-- Replay từ checkpoint.
+- Kafka partition rebalances.
+- RabbitMQ redeliveries.
+- Consumer restarts.
+- Database failovers.
+- Retry queues/DLQs.
+- Pending store reaching capacity.
+- Old/new event schemas.
+- Replay from checkpoints.
 
-Kỳ vọng: không mất event đã commit, không side effect lặp và có alert khi không thể tự phục hồi.
+Expected: no committed events lost, no duplicate side effects, and alerts raised when manual recovery is needed.
 
-## 36. Bài tập tình huống 1: sự kiện đến trễ sau khi reservation đã release
+## 36. Case Exercise 1: Late Event After Reservation Release
 
-Một order giữ 3 đơn vị SKU-1 tại warehouse W1. Sau đó khách hủy đơn và Inventory Service release reservation. Do retry, consumer dashboard nhận InventoryReserved cũ sau InventoryReleased.
+An order reserves 3 units of `SKU-1` at warehouse `W1`. Later the customer cancels, and Inventory Service releases the reservation. Due to retries, the dashboard consumer receives the stale `InventoryReserved` after `InventoryReleased`.
 
-Dữ liệu giả định:
+Assumed data:
 
     Reservation R1:
       created event sequence 40
@@ -1143,159 +1143,159 @@ Dữ liệu giả định:
     Dashboard last applied sequence = 41
     Late event sequence = 40
 
-Câu hỏi:
-1. Event 40 là duplicate hay stale? Cần dựa vào event ID, sequence hay cả hai?
-2. Có nên cộng reserved thêm 3 không?
-3. Nếu dashboard chỉ có delta event và chưa có sequence 41, phải làm gì?
-4. Nếu reservation state canonical đã RELEASED, consumer projection phục hồi ra sao?
-5. Test nào chứng minh event cũ không hồi sinh reservation?
+Questions:
+1. Is event 40 duplicate or stale? Should you rely on event ID, sequence, or both?
+2. Should `reserved` be incremented by 3?
+3. If the dashboard only processes deltas and has not yet received sequence 41, what must it do?
+4. If canonical reservation state is `RELEASED`, how does the consumer projection recover?
+5. Which test proves stale events cannot resurrect reservations?
 
-Gợi ý: nếu last applied sequence đã là 41, event 40 không được áp lại. Nếu chuỗi chưa đầy đủ, không suy đoán từ trạng thái hiện tại; phát hiện gap, replay hoặc tải snapshot canonical có version. Reservation state machine phải ngăn RELEASED quay lại RESERVED do event cũ.
+Guidance: if last applied sequence is already 41, event 40 must not be reapplied. If the chain is incomplete, never guess from current state; detect the gap, replay, or fetch a versioned canonical snapshot. The reservation state machine must prevent `RELEASED` from reverting to `RESERVED` on old events.
 
-## 37. Bài tập tình huống 2: hai consumer cùng nhận duplicate
+## 37. Case Exercise 2: Two Consumers Receive Duplicates Concurrently
 
-Một relay publish event InventoryReserved. Consumer A và B cùng nhận do cấu hình group/queue hoặc replay. Cả hai cùng cập nhật read model và gửi lệnh downstream.
+A relay publishes `InventoryReserved`. Consumers A and B both receive it due to group/queue settings or replay. Both update read models and issue downstream commands.
 
-Câu hỏi:
-1. Inbox unique key nên gồm trường nào?
-2. Vì sao SELECT rồi INSERT có race?
-3. Inbox và projection update phải ở transaction nào?
-4. Nếu downstream API đã thành công nhưng DB commit lỗi, xử lý ra sao?
-5. Consumer group khác nhau có nên dùng chung consumer_name không?
+Questions:
+1. Which fields belong in the inbox unique key?
+2. Why does `SELECT` then `INSERT` race?
+3. Which transaction must enclose inbox and projection updates?
+4. If a downstream API already succeeded before DB commit failed, how do you recover?
+5. Should distinct consumer groups share `consumer_name`?
 
-Gợi ý: dedupe theo consumer identity + event ID cho mỗi business effect. Atomic insert với unique constraint quyết định winner. Local business state và inbox cùng transaction. Side effect ngoài cần idempotency key hoặc outbound outbox/reconciliation. Hai consumer độc lập có thể cần xử lý cùng event một lần mỗi consumer.
+Guidance: deduplicate by consumer identity + event ID per business effect. Atomic insert with a unique constraint decides the winner. Local business state and inbox share a transaction. External side effects need idempotency keys or outbound outbox/reconciliation. Two independent consumers legitimately need to process the same event once each.
 
-## 38. Bài tập tình huống 3: delta event bị thiếu
+## 38. Case Exercise 3: Missing Delta Event
 
-Projection đã xử lý sequence 100. Consumer nhận 103, nhưng 101 và 102 không đến do connector/broker retention.
+Projection processed sequence 100. Consumer receives 103, while 101 and 102 never arrive due to connector/broker retention.
 
-Câu hỏi:
-1. Có nên áp 103 rồi đánh dấu checkpoint 103?
-2. Cách xác minh event 101/102 còn tồn tại?
-3. Khi nào nên replay, khi nào tải snapshot?
-4. Snapshot cần metadata nào để biết đã bao gồm những event nào?
-5. Làm sao xử lý pending events sau snapshot?
+Questions:
+1. Should 103 be applied and checkpoint set to 103?
+2. How do you check whether events 101/102 still exist?
+3. When should you replay versus fetch a snapshot?
+4. Which metadata must a snapshot include to prove which events it covers?
+5. How should pending events be handled after applying a snapshot?
 
-Gợi ý: nếu delta phụ thuộc sequence, không áp 103 như thể chuỗi đầy đủ. Kiểm tra source log/outbox/archive và replay. Nếu không còn event, lấy snapshot canonical tại version/sequence rõ, thay projection nguyên tử rồi chỉ áp delta sau snapshot. Không xóa pending tùy tiện.
+Guidance: if deltas are sequence-dependent, never apply 103 as if the chain were intact. Check source logs/outbox/archives and replay. If missing permanently, fetch a canonical snapshot with explicit version/sequence, atomically replace the projection, and apply only deltas strictly after the snapshot. Never purge pending events blindly.
 
-## 39. Bài tập tình huống 4: oversell khi nhiều request đồng thời
+## 39. Case Exercise 4: Overselling Under Concurrent Requests
 
-Tồn kho có 5 đơn vị. Hai order đồng thời yêu cầu reserve 4 đơn vị. Cả hai cùng SELECT available=5 trước khi UPDATE.
+Stock has 5 units. Two concurrent orders each request reserving 4 units. Both run `SELECT available=5` before `UPDATE`.
 
-Câu hỏi:
-1. Vì sao SELECT rồi UPDATE riêng lẻ có race?
-2. Conditional update bảo vệ invariant ra sao?
-3. Khi reserve nhiều SKU, cần transaction/locking policy nào?
-4. Event InventoryReserved được ghi ở thời điểm nào?
-5. Nếu client timeout nhưng reserve đã commit, retry thế nào?
+Questions:
+1. Why does separate `SELECT` then `UPDATE` race?
+2. How does a conditional update protect the invariant?
+3. When reserving multiple SKUs, what transaction/locking policy is required?
+4. When should `InventoryReserved` be recorded?
+5. If the client times out after the reservation committed, how do retries work?
 
-Gợi ý: cập nhật có điều kiện trong database transaction, chỉ một request được affected row. Reservation record, command idempotency result và outbox event cùng commit. Retry cùng key trả lại kết quả đã biết, không reserve thêm.
+Guidance: perform conditional updates inside a database transaction so only one request matches the row condition. Reservation record, command idempotency outcome, and outbox event commit together. Retries with the same key return the stored result without reserving additional stock.
 
-## 40. Bài tập tình huống 5: snapshot mới và event cũ
+## 40. Case Exercise 5: New Snapshot and Late Old Event
 
-Consumer đã tải InventorySnapshot version 80. Một event delta sequence 75 đến sau đó.
+Consumer loaded `InventorySnapshot` version 80. Afterward, delta event sequence 75 arrives.
 
-Câu hỏi:
-1. Có thể bỏ event 75 không?
-2. Điều gì cần chứng minh snapshot đã bao gồm event 75?
-3. Nếu snapshot version 80 không có sequence mapping, xử lý thế nào?
-4. Nếu event 81 tới ngay khi snapshot đang apply, tránh race ra sao?
+Questions:
+1. Can event 75 be discarded?
+2. What proves the snapshot already includes event 75?
+3. If snapshot version 80 lacks sequence mapping, how do you handle it?
+4. If event 81 arrives while the snapshot is being applied, how do you avoid races?
 
-Gợi ý: chỉ bỏ event cũ khi snapshot contract bảo đảm bao gồm toàn bộ thay đổi tới sequence tương ứng. Apply snapshot và checkpoint atomically; đồng bộ với consumer hoặc dùng staging/cutover để không mất event 81. Nếu không có metadata đủ, cần fetch snapshot có version rõ hoặc replay lại từ một checkpoint an toàn.
+Guidance: discard old events only when snapshot contracts guarantee inclusion of all changes up to the corresponding sequence. Apply snapshot and checkpoint atomically; coordinate with consumers or use staging/cutover so event 81 is not lost. Without adequate metadata, fetch a properly versioned snapshot or replay from a safe checkpoint.
 
-## 41. Bài tập tổng hợp: thiết kế Inventory event consumer
+## 41. Capstone Exercise: Designing an Inventory Event Consumer
 
-Một nền tảng có:
-- Inventory Service sở hữu stock và reservation.
-- Order Service phát ReserveInventory command.
-- Kafka topic inventory.events có at-least-once delivery.
-- Dashboard Service xây read projection.
-- Warehouse adapter gửi StockReceived và StockAdjusted.
-- Một SKU có thể được lưu ở nhiều warehouse.
-- Consumer có thể chạy nhiều replica và event có thể retry/DLQ replay.
+A platform consists of:
+- Inventory Service owning stock and reservations.
+- Order Service issuing `ReserveInventory` commands.
+- Kafka topic `inventory.events` providing at-least-once delivery.
+- Dashboard Service building read projections.
+- Warehouse adapters sending `StockReceived` and `StockAdjusted`.
+- One SKU may reside in multiple warehouses.
+- Consumers run multiple replicas, and events may retry/replay from DLQ.
 
-Yêu cầu:
-1. Xác định aggregate boundary và partition key.
-2. Thiết kế event envelope với eventId, aggregateVersion, eventSequence, occurredAt và causationId.
-3. Định nghĩa event types và semantics snapshot/delta.
-4. Thiết kế idempotency key cho ReserveInventory.
-5. Thiết kế Inbox cho Dashboard và các consumer khác.
-6. Quyết định event nào cần strict ordering, event nào chỉ cần latest snapshot.
-7. Định nghĩa gap detection và pending event policy.
-8. Thiết kế snapshot recovery và replay.
-9. Thiết kế reservation state machine và atomic stock update.
-10. Xử lý expire/release/consume race.
-11. Định nghĩa retry, backoff, DLQ và replay permissions.
-12. Tạo reconciliation giữa ledger, reservation và projection.
-13. Thiết kế metrics và alerts.
-14. Viết integration tests cho duplicate/out-of-order/late events.
-15. Định nghĩa cách xử lý khi canonical Inventory DB sai hoặc bị mất dữ liệu.
+Requirements:
+1. Define aggregate boundaries and partition keys.
+2. Design the event envelope with `eventId`, `aggregateVersion`, `eventSequence`, `occurredAt`, and `causationId`.
+3. Define event types and snapshot vs. delta semantics.
+4. Design idempotency keys for `ReserveInventory`.
+5. Design Inboxes for Dashboard and other consumers.
+6. Decide which events need strict ordering vs. latest snapshots.
+7. Define gap detection and pending-event policies.
+8. Design snapshot recovery and replays.
+9. Design the reservation state machine and atomic stock updates.
+10. Handle expire/release/consume races.
+11. Define retries, backoff, DLQ, and replay permissions.
+12. Build reconciliation across ledger, reservations, and projections.
+13. Design metrics and alerts.
+14. Write integration tests for duplicate/out-of-order/late events.
+15. Define recovery when the canonical Inventory DB is corrupted or loses data.
 
-Hướng giải tham khảo: InventoryPosition có key theo tenant/warehouse/SKU; Inventory Service là writer duy nhất. Reservation command có idempotency key và unique business constraint. Stock movement/outbox ghi cùng transaction. Event có ID và sequence. Dashboard dùng inbox và version-aware projection. Nếu delta gap, buffer/replay hoặc snapshot có sequence rõ. Reservation transitions conditional. Reconciliation so projection với canonical ledger, không dùng projection để sửa canonical.
+Reference solution outline: `InventoryPosition` keys by tenant/warehouse/SKU; Inventory Service is the sole writer. Reservation commands use idempotency keys and unique business constraints. Stock movements/outbox commit in the same transaction. Events carry IDs and sequences. Dashboard uses an inbox and version-aware projections. Delta gaps trigger buffering/replay or versioned snapshots. Reservation transitions are conditional. Reconciliation compares projections against the canonical ledger rather than patching canonical from projections.
 
-## 42. Những sai lầm thường gặp
+## 42. Common Misconceptions
 
-**“Broker bảo đảm exactly-once nên consumer không cần dedupe.”** Delivery và side effect database là hai ranh giới khác nhau.
+**"The broker guarantees exactly-once, so consumers need no deduplication."** Broker delivery and database side effects are separate boundaries.
 
-**“Chỉ cần bỏ event có timestamp cũ.”** Clock skew và event-time semantics khiến timestamp không phải thứ tự canonical.
+**"Just drop events with older timestamps."** Clock skew and event-time semantics make timestamps unsuitable as canonical ordering.
 
-**“Event đến sau luôn mới hơn.”** Đến sau có thể là retry của event cũ.
+**"Later-arriving events are always newer."** Late arrivals can be retries of older events.
 
-**“Inbox theo event ID giải quyết mọi duplicate.”** Hai event ID khác nhau có thể cùng đại diện một command; cần business idempotency.
+**"Event-ID inbox solves all duplicates."** Two different event IDs can represent the same command; business idempotency is also required.
 
-**“Version guard áp dụng giống nhau cho snapshot và delta.”** Snapshot có thể thay state; delta cần chuỗi đầy đủ hoặc replay.
+**"Version guards work identically for snapshots and deltas."** Snapshots replace state; deltas require unbroken sequences or replay.
 
-**“Kafka partition key là đủ.”** Retry topic, consumer concurrency, partition migration và nhiều topic vẫn cần version/gap handling.
+**"Kafka partition keys are enough."** Retry topics, consumer concurrency, partition resharding, and multiple topics still require version/gap handling.
 
-**“RabbitMQ giữ thứ tự nên không cần sequence.”** Redelivery, nhiều consumer và retry có thể đổi thứ tự hoàn tất.
+**"RabbitMQ preserves order, so sequences aren't needed."** Redeliveries, multiple consumers, and retries alter completion order.
 
-**“Tăng consumer concurrency luôn tăng throughput an toàn.”** Có thể phá ordering, tăng DB contention và vượt capacity.
+**"Increasing consumer concurrency always scales throughput safely."** It can break ordering, worsen DB contention, and exceed capacity.
 
-**“Retry ngay khi lỗi.”** Hot loop làm backlog và overload nặng hơn.
+**"Retry immediately on failure."** Hot loops worsen backlogs and overload.
 
-**“DLQ là nơi có thể bỏ qua.”** Message lỗi có thể đại diện movement nghiệp vụ chưa được áp dụng.
+**"DLQs can be ignored."** Failed messages may represent unapplied business movements.
 
-**“Projection sai thì sửa trực tiếp quantity.”** Projection cần rebuild từ source; canonical correction phải là adjustment có audit.
+**"If a projection is wrong, fix quantities directly."** Rebuilds must come from sources; canonical fixes require audited adjustments.
 
-**“Reservation chỉ là phép trừ số lượng.”** Nó là state machine với các transition reserve, release, expire và consume.
+**"Reservations are just subtracting numbers."** They are state machines covering reserve, release, expire, and consume transitions.
 
-**“Timeout nghĩa reserve thất bại.”** Inventory có thể đã commit trước khi response mất.
+**"Timeouts mean reservation failed."** Inventory may have committed before the response was lost.
 
-**“Snapshot không cần version.”** Không có version/sequence, không biết snapshot bao gồm những event nào.
+**"Snapshots don't need versions."** Without a version/sequence, you cannot tell which events a snapshot covers.
 
-**“Reconciliation chỉ cần so tổng quantity.”** Hai sai lệch có thể triệt tiêu nhau; cần so theo aggregate, movement, reservation và invariant.
+**"Reconciliation only needs to compare total quantities."** Offsetting errors cancel out; reconcile by aggregate, movement, reservation, and invariants.
 
-## 43. Checklist triển khai
+## 43. Implementation Checklist
 
-### Event contract
-- Event ID duy nhất và ổn định qua retry?
-- Aggregate ID/tenant/warehouse/SKU rõ?
-- Schema version tách khỏi business version?
-- Event type phân biệt command, event, snapshot và delta?
-- occurredAt/publishedAt/consumedAt được dùng đúng mục đích?
-- Sequence có semantics và phạm vi rõ?
+### Event Contracts
+- Unique event IDs stable across retries?
+- Clear aggregate ID/tenant/warehouse/SKU?
+- Schema version separated from business version?
+- Event types distinguish commands, events, snapshots, and deltas?
+- `occurredAt`/`publishedAt`/`consumedAt` used appropriately?
+- Sequence semantics and scope explicitly defined?
 
-### Consumer correctness
-- Inbox unique và atomic?
-- Inbox + business update cùng transaction?
-- Ack/offset sau commit?
-- Business idempotency key chống command lặp?
-- Snapshot và delta có policy riêng?
-- Gap detection, buffering/replay/snapshot?
-- Reservation state machine và conditional transition?
-- Concurrency/partition key phù hợp aggregate?
+### Consumer Correctness
+- Unique, atomic Inbox?
+- Inbox + business updates in the same transaction?
+- Acks/offsets committed after DB commit?
+- Business idempotency keys prevent duplicate commands?
+- Distinct policies for snapshots vs. deltas?
+- Gap detection, buffering/replay/snapshots?
+- Reservation state machine and conditional transitions?
+- Concurrency/partition keys aligned with aggregates?
 
-### Recovery and operations
-- Retry có giới hạn/backoff/jitter?
-- DLQ có owner, alert và replay procedure?
-- Pending event có bound và timeout?
-- Reconciliation so với canonical source?
-- Snapshot có version/sequence và apply atomically?
-- Metrics duplicate, stale, gap, lag và mismatch?
-- Test crash sau commit trước ack?
-- Test event trùng/late/out-of-order và race reservation?
-- PII, tenant isolation và replay authorization được bảo vệ?
+### Recovery and Operations
+- Bounded retries with backoff/jitter?
+- DLQ owners, alerts, and replay procedures?
+- Bounded pending events with timeouts?
+- Reconciliation against canonical sources?
+- Versioned/sequenced snapshots applied atomically?
+- Metrics for duplicates, stale events, gaps, lag, and mismatches?
+- Tests for crash after commit before ack?
+- Tests for duplicate/late/out-of-order events and reservation races?
+- PII, tenant isolation, and replay authorization protected?
 
 ---
 
-**Điểm cốt lõi:** Event tồn kho đến trễ, trùng hoặc sai thứ tự là tình huống bình thường cần được thiết kế trước trong hệ thống phân tán. Event ID và Inbox bảo vệ duplicate; idempotency key và business constraints bảo vệ command lặp; aggregate version/sequence phát hiện stale event và gap; snapshot, replay và reconciliation phục hồi projection; state machine và transaction/conditional update bảo vệ reservation và số lượng. Broker ordering giúp giảm một phần vấn đề nhưng không thay thế tính đúng đắn ở consumer. Inventory owner phải là nơi cuối cùng bảo vệ invariant, còn mọi consumer khác phải có khả năng xử lý lại message mà không tạo thêm tác động nghiệp vụ.
+**Core Takeaway:** Late, duplicate, or out-of-order inventory events are normal operating conditions to design for in distributed systems. Event IDs and Inboxes handle duplicate events; idempotency keys and business constraints guard repeated commands; aggregate versions/sequences detect stale events and gaps; snapshots, replays, and reconciliation restore projections; state machines and transactional/conditional updates protect reservations and stock quantities. Broker ordering narrows the problem space without replacing consumer correctness. The Inventory owner remains the ultimate guardian of invariants, while every other consumer must safely reprocess messages without repeating business side effects.

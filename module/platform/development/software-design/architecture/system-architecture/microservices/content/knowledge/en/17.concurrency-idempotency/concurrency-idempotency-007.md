@@ -1,72 +1,72 @@
-# Thứ tự theo khóa nghiệp vụ và giới hạn bảo đảm toàn cục
+# Business-Key Ordering and Limits of Global Guarantees
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices  
-> **Nhóm kiến thức:** Đồng thời và lặp an toàn  
-> **Trọng tâm:** Xác định phạm vi ordering có ý nghĩa trong nghiệp vụ, tổ chức xử lý theo business key, bảo vệ phiên bản trạng thái và hiểu giới hạn của các bảo đảm thứ tự khi nhiều service, partition và worker cùng hoạt động.
+> **Topic:** Software Design Architecture → System Architecture → Microservices  
+> **Knowledge Area:** Concurrency and Idempotency  
+> **Focus:** Defining meaningful ordering scopes in the business domain, organizing processing by business key, protecting state versions, and understanding the limits of ordering guarantees when multiple services, partitions, and workers operate concurrently.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, readers can:
 
-- Phân biệt total order, per-key order, per-partition order, causal order và best-effort order.
-- Chọn business key đúng cho thao tác: orderId, accountId, customerId, seatId, SKU, tenantId hoặc resourceId.
-- Giải thích vì sao thứ tự message trong broker không tự bảo đảm thứ tự hiệu ứng ở consumer hoặc thứ tự cuối cùng giữa nhiều service.
-- Thiết kế partitioning và consumer concurrency để các sự kiện cùng aggregate được xử lý theo trình tự cần thiết.
-- Dùng aggregate version/sequence, optimistic concurrency, conditional update và state machine để từ chối cập nhật cũ hoặc sai thứ tự.
-- Phân biệt event time, processing time, commit order và quan hệ nhân quả; không dùng timestamp của nhiều máy làm bằng chứng duy nhất về thứ tự.
-- Xử lý duplicate, out-of-order delivery, retry, dead-letter, replay và partition rebalance.
-- Nhận diện khi per-key ordering không đủ vì invariant liên quan nhiều key, nhiều service hoặc quota toàn cục.
-- Đánh giá chi phí của global sequencing/serialization và chọn cơ chế có thể chứng minh đúng với throughput, availability và độ trễ của hệ thống.
+- Distinguish total order, per-key order, per-partition order, causal order, and best-effort order.
+- Choose the right business key for operations: `orderId`, `accountId`, `customerId`, `seatId`, `SKU`, `tenantId`, or `resourceId`.
+- Explain why message order in a broker does not automatically guarantee effect order at consumers or final order across multiple services.
+- Design partitioning and consumer concurrency so events for the same aggregate are processed in the required sequence.
+- Use aggregate version/sequence, optimistic concurrency, conditional updates, and state machines to reject stale or out-of-order updates.
+- Distinguish event time, processing time, commit order, and causal relationships; never rely on clocks across multiple machines as sole proof of order.
+- Handle duplicates, out-of-order delivery, retries, dead-letter queues, replays, and partition rebalances.
+- Recognize when per-key ordering is insufficient because invariants span multiple keys, multiple services, or global quotas.
+- Evaluate the cost of global sequencing/serialization and choose mechanisms demonstrably correct for the system's throughput, availability, and latency.
 
-## 2. Tình huống mở đầu: hai thao tác trên cùng một đơn hàng
+## 2. Opening Scenario: Two Operations on the Same Order
 
-Một đơn hàng có state machine:
+An order has a state machine:
 
 ~~~text
 CREATED → PAID → PACKING → SHIPPED → DELIVERED
                  |
-                 +→ CANCELLED (chỉ khi thỏa điều kiện)
+                 +→ CANCELLED (only when conditions hold)
 ~~~
 
-Hai sự kiện được tạo gần nhau:
+Two events are produced close together:
 
-- PaymentCaptured(order-101) xác nhận tiền đã được thu.
-- CancelRequested(order-101) yêu cầu hủy đơn.
+- `PaymentCaptured(order-101)` confirms money has been collected.
+- `CancelRequested(order-101)` requests canceling the order.
 
-Nếu hai consumer xử lý đồng thời, cả hai có thể đọc trạng thái CREATED rồi ghi kết quả khác nhau:
+If two consumers process concurrently, both may read status `CREATED` and then write conflicting outcomes:
 
 ~~~text
 Worker A                         Worker B
    |                                |
    | PaymentCaptured                | CancelRequested
    v                                v
-đọc order=CREATED                đọc order=CREATED
+read order=CREATED               read order=CREATED
    |                                |
    v                                v
-ghi PAID                          ghi CANCELLED
+write PAID                       write CANCELLED
    |                                |
    +------------- race -------------+
 ~~~
 
-Tùy thứ tự commit, bản ghi có thể thành CANCELLED dù payment đã capture, hoặc PAID dù lệnh hủy hợp lệ đã được xử lý trước đó. Một event cũ ghi đè state mới có thể gây side effect sai như đóng gói hàng đã hủy hoặc hoàn tiền hai lần.
+Depending on commit order, the record may end up `CANCELLED` even though payment was captured, or `PAID` even though a valid cancellation was processed earlier. An old event overwriting newer state can cause faulty side effects such as packing a canceled order or refunding twice.
 
-**Câu hỏi thiết kế:** thứ tự nào thực sự cần được bảo đảm? Theo orderId, customerId, toàn bộ hệ thống, hay quan hệ nhân quả giữa các thao tác? Không có một thứ tự duy nhất phù hợp cho mọi loại dữ liệu.
+**Design question:** which order actually needs to be guaranteed? By `orderId`, `customerId`, the whole system, or causal relationships between operations? No single ordering fits every type of data.
 
-## 3. Ordering có nhiều phạm vi
+## 3. Ordering Has Multiple Scopes
 
-### 3.1. Total order
+### 3.1. Total Order
 
-Mọi sự kiện trong phạm vi được xét có một thứ tự duy nhất:
+Every event within the considered scope has a single global order:
 
 ~~~text
 E1 < E2 < E3 < E4 < E5
 ~~~
 
-Tất cả consumer tuân theo cùng một thứ tự. Total order hữu ích khi mọi thao tác cạnh tranh trên cùng một tài nguyên logic hoặc domain thật sự cần một sequencer chung. Nó thường đắt về throughput và khả năng sẵn sàng vì cần một điểm hoặc nhóm điều phối thứ tự.
+All consumers observe the same sequence. Total order is useful when all operations contend on one logical resource or the domain genuinely requires a shared sequencer. It is typically expensive in throughput and availability because it demands a single point or consensus group coordinating sequence.
 
-### 3.2. Per-key order
+### 3.2. Per-Key Order
 
-Chỉ các sự kiện cùng business key cần theo thứ tự:
+Only events sharing the same business key must be ordered:
 
 ~~~text
 order-101: E1 → E2 → E3
@@ -74,11 +74,11 @@ order-102: A1 → A2
 order-103: B1 → B2 → B3
 ~~~
 
-Các key khác nhau có thể xử lý song song. Đây là mô hình hữu ích cho aggregate như order, account, shipment hoặc seat.
+Different keys can be processed in parallel. This is a useful model for aggregates such as orders, accounts, shipments, or seats.
 
-### 3.3. Per-partition order
+### 3.3. Per-Partition Order
 
-Broker như Kafka giữ thứ tự append trong một partition:
+Brokers like Kafka preserve append order within a partition:
 
 ~~~text
 Partition 0: E1 → E2 → E3
@@ -86,92 +86,92 @@ Partition 1: A1 → A2
 Partition 2: B1 → B2
 ~~~
 
-Consumer đọc records trong partition theo offset, nhưng ứng dụng có thể phá effective processing order nếu dispatch nhiều records cùng partition sang thread bất đồng bộ rồi commit/ghi kết quả không theo trình tự. Ordering của broker chỉ là một lớp trong pipeline.
+Consumers read records within a partition by offset, yet the application can break effective processing order if it dispatches records from the same partition to asynchronous threads and commits/writes results out of order. Broker ordering is only one layer in the pipeline.
 
-### 3.4. Causal order
+### 3.4. Causal Order
 
-Nếu B được tạo ra vì A đã xảy ra, B phải được xử lý sau A trong phạm vi quan hệ nhân quả đó:
+If B was created because A happened, B must be processed after A within that causal relationship:
 
 ~~~text
 OrderCreated → PaymentRequested → PaymentCaptured → OrderPaid
 ~~~
 
-Hai sự kiện không liên quan có thể không cần một thứ tự tương đối. Causal order tránh buộc toàn hệ thống phải thống nhất thứ tự của mọi sự kiện độc lập.
+Two unrelated events do not need a relative order. Causal order avoids forcing the entire system to agree on the order of all independent events.
 
-### 3.5. Best-effort hoặc unordered
+### 3.5. Best-Effort or Unordered
 
-Các sự kiện độc lập như metric, telemetry hoặc notification có thể xử lý không theo thứ tự nếu contract cho phép. Consumer vẫn cần idempotency/deduplication, nhưng không cần giữ toàn bộ stream tuần tự.
+Independent events such as metrics, telemetry, or notifications can be processed out of order if the contract permits. Consumers still need idempotency/deduplication, without needing to serialize the whole stream.
 
-## 4. Chọn business key đúng
+## 4. Choosing the Right Business Key
 
-Business key xác định **những thao tác nào tranh cùng một trạng thái hoặc invariant**.
+A business key defines **which operations contend over the same state or invariant**.
 
-| Business key | Các thao tác thường cần thứ tự | Ví dụ |
+| Business Key | Operations Needing Order | Example |
 | --- | --- | --- |
-| orderId | State transitions của một đơn | Paid, cancel, pack, ship |
-| accountId | Ghi nợ/ghi có trên một sổ tài khoản | Debit, credit, hold, release |
-| seatId | Giữ/chốt/hủy cùng ghế | Reserve, confirm, expire |
-| sku + warehouseId | Thay đổi lượng tồn ở một kho | Reserve, receive, allocate |
-| customerId | Một số quy tắc hạn mức theo khách | Coupon quota, profile sequence |
-| tenantId | Quota hoặc cấu hình chung của tenant | API quota, tenant policy |
-| aggregateId | Event sequence của một aggregate | Domain event stream |
+| `orderId` | State transitions of an order | Paid, cancel, pack, ship |
+| `accountId` | Debits/credits on one account ledger | Debit, credit, hold, release |
+| `seatId` | Holding/confirming/releasing same seat | Reserve, confirm, expire |
+| `sku + warehouseId` | Stock changes at one warehouse | Reserve, receive, allocate |
+| `customerId` | Certain per-customer quota rules | Coupon quota, profile sequence |
+| `tenantId` | Tenant-wide quotas or settings | API quota, tenant policy |
+| `aggregateId` | Event sequence of one aggregate | Domain event stream |
 
-### 4.1. Key quá rộng làm mất song song
+### 4.1. Overly Broad Keys Kill Parallelism
 
-Nếu dùng tenantId làm partition key cho mọi thao tác của một tenant lớn, tất cả order của tenant đó đi vào cùng partition/worker. Một tenant có traffic lớn trở thành hot key, hạn chế throughput dù các order độc lập.
+Using `tenantId` as the partition key for every operation of a large tenant routes all orders for that tenant into one partition/worker. A high-traffic tenant becomes a hot key, bottlenecking throughput even when orders are independent.
 
-### 4.2. Key quá hẹp không bảo vệ invariant
+### 4.2. Overly Narrow Keys Fail to Protect Invariants
 
-Nếu campaign chỉ có 100 voucher nhưng partition theo customerId, hai trăm khách khác nhau có thể cùng cạnh tranh quota. Per-customer order không bảo đảm tổng campaign không vượt 100.
+If a campaign has only 100 vouchers yet partitions by `customerId`, two hundred different customers can compete for the quota simultaneously. Per-customer order does not ensure the campaign total stays within 100.
 
-### 4.3. Một thao tác có thể cần nhiều phạm vi thứ tự
+### 4.3. One Operation Can Require Multiple Ordering Scopes
 
-Checkout có thể cần:
+Checkout may require:
 
-- orderId để tuần tự hóa state transition của đơn.
-- sku + warehouseId để bảo vệ stock.
-- paymentAccountId để bảo vệ payment operation.
-- campaignId để bảo vệ quota khuyến mại.
+- `orderId` to serialize order state transitions.
+- `sku + warehouseId` to protect stock.
+- `paymentAccountId` to protect payment operations.
+- `campaignId` to protect promotional quotas.
 
-Không thể chọn một key duy nhất và kỳ vọng nó bảo vệ mọi invariant. Cần owner và transaction/coordination ở từng resource boundary.
+You cannot pick a single key and expect it to protect every invariant. Ownership and transactions/coordination are required at each resource boundary.
 
-### 4.4. Chọn key theo invariant, không theo DTO thuận tiện
+### 4.4. Pick Keys by Invariant, Not DTO Convenience
 
-Hãy hỏi: “Nếu hai request khác key chạy cùng lúc, chúng có thể vi phạm cùng một điều kiện nghiệp vụ không?” Nếu có, key hiện tại có thể chưa đủ hoặc invariant cần được bảo vệ ở một owner/transaction chung khác.
+Ask: "If two requests with different keys run concurrently, can they violate the same business rule?" If yes, the current key may be insufficient or the invariant must be enforced at a different shared owner/transaction.
 
-## 5. Những mức bảo đảm và giới hạn
+## 5. Guarantee Levels and Their Limits
 
-| Guarantee | Bảo đảm điều gì | Không bảo đảm điều gì |
+| Guarantee | What It Guarantees | What It Does Not Guarantee |
 | --- | --- | --- |
-| FIFO trong một queue đơn | Consumer nhận phần tử theo thứ tự enqueue của queue đó | Nhiều queue, nhiều producer hoặc side effect ngoài queue |
-| Per-partition ordering | Record cùng partition theo offset | Ordering giữa partitions; completion order nếu consumer xử lý song song |
-| Per-key ordering | Cùng key đi qua một lane có thứ tự | Invariant giữa nhiều key hoặc nhiều service |
-| Aggregate version | Không áp dụng state transition cũ hơn version hiện tại | Không tự tạo thứ tự toàn cục giữa aggregates |
-| Causal ordering | Quan hệ phụ thuộc được tôn trọng | Thứ tự cho mọi cặp event độc lập |
-| Global total order | Một thứ tự chung trong phạm vi xác định | Không miễn phí; có chi phí coordination/availability |
-| Timestamp sort | Sắp theo trường thời gian được ghi | Không chứng minh thứ tự commit/causality nếu clock lệch hoặc timestamp trùng |
+| FIFO in a single queue | Consumer receives items in enqueue order of that queue | Across multiple queues, producers, or external side effects |
+| Per-partition ordering | Records in same partition ordered by offset | Ordering across partitions; completion order if consumer runs concurrently |
+| Per-key ordering | Same key passes sequentially through one lane | Invariants spanning multiple keys or services |
+| Aggregate version | Rejects state transitions older than current version | Global ordering across aggregates |
+| Causal ordering | Dependency relationships are respected | Relative order between independent events |
+| Global total order | One shared order within defined scope | Not free; incurs coordination/availability cost |
+| Timestamp sort | Sorts by recorded timestamp field | Does not prove commit/causal order under clock skew or ties |
 
-### 5.1. Không có ordering toàn hệ thống tự nhiên
+### 5.1. There Is No Natural System-Wide Ordering
 
-Mỗi service có database, clock, queue và transaction riêng. Không có một đồng hồ toàn cầu tuyệt đối và không có thứ tự commit toàn cục tự sinh chỉ vì messages mang timestamp.
+Each service has its own database, clock, queue, and transactions. There is no absolute global clock and no automatic global commit order simply because messages carry timestamps.
 
-Nếu business không yêu cầu thứ tự giữa hai order độc lập, ép chúng vào một global queue thường làm giảm throughput mà không tăng tính đúng.
+If the business does not require ordering between two independent orders, forcing them into one global queue lowers throughput without improving correctness.
 
-### 5.2. Contract ordering phải ghi rõ phạm vi
+### 5.2. Ordering Contracts Must State Their Scope
 
-Một tuyên bố như “events are ordered” chưa đủ. Contract cần nêu:
+A claim like "events are ordered" is incomplete. The contract must state:
 
-- Ordered theo key nào?
-- Trong topic, partition, aggregate hay workflow nào?
-- Thứ tự được xác lập lúc nhận, lúc commit hay lúc publish?
-- Duplicate có thể xảy ra không?
-- Consumer xử lý song song tới mức nào?
-- Khi retry/DLQ, thứ tự được phục hồi ra sao?
-- Version/sequence được giữ trong bao lâu?
+- Ordered by which key?
+- Within which topic, partition, aggregate, or workflow?
+- Is order established at acceptance, commit, or publish?
+- Can duplicates occur?
+- How much parallelism does the consumer use?
+- On retries/DLQ, how is order restored?
+- How long are versions/sequences retained?
 
-## 6. Timestamp không phải thứ tự commit
+## 6. Timestamps Are Not Commit Order
 
-Một event có thể chứa:
+An event may contain:
 
 ~~~json
 {
@@ -181,41 +181,41 @@ Một event có thể chứa:
 }
 ~~~
 
-Timestamp không đủ làm bằng chứng ordering vì:
+Timestamps do not prove ordering because:
 
-- Clock của hai instance lệch nhau.
-- Precision chỉ đến millisecond nên nhiều event cùng timestamp.
-- Event được tạo trước nhưng transaction commit sau.
-- Message bị retry/publish trễ.
-- Replay giữ timestamp lịch sử nhưng processing time là hiện tại.
-- Timestamp đến từ client, gateway, service hoặc database khác nhau.
+- Clocks on two instances drift apart.
+- Millisecond precision allows multiple events to share the exact same timestamp.
+- An event object may be constructed earlier yet its transaction commits later.
+- Messages can be retried/published late.
+- Replays preserve historical timestamps while processing time is present.
+- Timestamps originate from different clients, gateways, services, or databases.
 
-### 6.1. Phân biệt các mốc thời gian
+### 6.1. Distinguishing Time Fields
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| occurredAt | Thời điểm nghiệp vụ được cho là xảy ra tại source |
-| committedAt | Thời điểm thay đổi được commit ở owner database, nếu đo được |
-| publishedAt | Thời điểm relay/broker nhận event |
-| processedAt | Thời điểm consumer xử lý |
+| `occurredAt` | When the business event reportedly occurred at the source |
+| `committedAt` | When the change committed in the owner database, if observable |
+| `publishedAt` | When the relay/broker received the event |
+| `processedAt` | When the consumer processed it |
 
-Không gộp chúng thành một timestamp chung nếu hệ thống cần chẩn đoán latency hoặc thứ tự.
+Do not collapse these into one generic timestamp if the system needs to diagnose latency or ordering.
 
-### 6.2. Timestamp hữu ích nhưng không thay sequence
+### 6.2. Timestamps Are Useful, Yet Do Not Replace Sequences
 
-Timestamp phù hợp cho audit, UX, time-window analytics và debugging. Để bảo vệ thứ tự state transition của aggregate, dùng sequence/version do owner cấp trong transaction.
+Timestamps suit auditing, UX, time-window analytics, and debugging. To guard aggregate state-transition ordering, use owner-issued sequences/versions within the transaction.
 
-### 6.3. Wall clock và monotonic clock
+### 6.3. Wall Clocks vs. Monotonic Clocks
 
-- Wall clock/UTC timestamp phù hợp lưu mốc thời gian và so sánh deadline theo policy.
-- Monotonic clock phù hợp đo elapsed duration trong một process.
-- Monotonic counter/version phù hợp biểu diễn thứ tự logical trong phạm vi owner.
+- Wall clock/UTC timestamps suit recording calendar times and comparing policy deadlines.
+- Monotonic clocks suit measuring elapsed duration within a single process.
+- Monotonic counters/versions suit representing logical order within an owner's scope.
 
-Không so trực tiếp monotonic clock value giữa hai process; không dùng UTC timestamp đơn lẻ làm fencing token.
+Never directly compare monotonic clock values across two processes; never use a standalone UTC timestamp as a fencing token.
 
-## 7. Aggregate sequence và version
+## 7. Aggregate Sequences and Versions
 
-Một aggregate có thể mang version tăng dần:
+An aggregate can carry an incrementing version:
 
 ~~~text
 order-101:
@@ -225,9 +225,9 @@ order-101:
   version=4  PackingStarted
 ~~~
 
-Mỗi lần owner commit một transition hợp lệ, version tăng một. Consumer nhận event có thể biết event nào cũ, event nào kế tiếp và event nào bị thiếu.
+Each time the owner commits a valid transition, version increments by one. Consumers receiving events can tell which event is stale, which is next, and which is missing.
 
-Envelope minh họa:
+Illustrative envelope:
 
 ~~~json
 {
@@ -246,9 +246,9 @@ Envelope minh họa:
 }
 ~~~
 
-### 7.1. Version được cấp tại owner
+### 7.1. Versions Are Issued at the Owner
 
-Không để consumer suy sequence từ timestamp. Owner cập nhật version cùng state trong transaction:
+Never let consumers infer sequences from timestamps. The owner updates version together with state inside the transaction:
 
 ~~~sql
 UPDATE orders
@@ -260,28 +260,28 @@ WHERE order_id = :order_id
   AND version = :expected_version;
 ~~~
 
-Nếu affected rows = 1, transition đã thắng. Nếu bằng 0, state/version đã thay đổi hoặc precondition không còn đúng. Application đọc lại state để phân loại conflict, retry có điều kiện hoặc trả 409.
+If `affected rows = 1`, the transition won. If 0, state/version changed or preconditions no longer hold. The application re-reads state to classify conflict, conditionally retry, or return 409.
 
-Event/outbox phải ghi cùng transaction và mang version đã commit.
+Events/outbox entries must be written in the same transaction and carry the committed version.
 
-### 7.2. Optimistic locking không phải queue
+### 7.2. Optimistic Locking Is Not a Queue
 
-Version giúp phát hiện stale write, nhưng không bảo đảm mọi request đến theo thứ tự. Nếu command version 4 đến trước version 3, service có thể từ chối 4 do expectedVersion mismatch; caller cần query/retry sau khi state phù hợp.
+Versioning catches stale writes, yet does not force requests to arrive in order. If command for version 4 arrives before version 3, the service can reject 4 due to `expectedVersion` mismatch; the caller must query/retry once state matches.
 
-### 7.3. Version gap
+### 7.3. Version Gaps
 
-Consumer đang có version 3 nhận version 5. Nó chưa thấy version 4. Có thể:
+A consumer currently at version 3 receives version 5. It has not seen version 4 yet. Possibly:
 
-- Version 4 chưa tới.
-- Event 4 đang retry hoặc bị lỗi.
-- Event không được phát vì bug.
-- Contract không yêu cầu mọi version phải xuất hiện trong stream consumer đó.
+- Version 4 is still in flight.
+- Event 4 is retrying or failed.
+- An event was not emitted due to a bug.
+- The contract does not require every version to appear in that consumer's stream.
 
-Nếu event là delta cần áp dụng tuần tự, không nên bỏ qua gap. Có thể buffer, retry, query owner snapshot hoặc reconciliation. Nếu event là full snapshot với semantics “state tại version 5”, có thể áp dụng version mới hơn theo contract; không áp dụng quy tắc này cho event delta.
+If events are deltas that must apply sequentially, do not skip gaps. You can buffer, retry, query the owner snapshot, or reconcile. If events are full snapshots with semantics "state at version 5", a newer version may be applied per contract; never apply that rule to delta events.
 
-## 8. Kafka: ordering trong partition
+## 8. Kafka: Ordering Within a Partition
 
-Kafka sắp xếp record theo offset trong từng partition. Producer gửi các record cùng key thường được partitioner đưa về cùng partition, nếu partitioning strategy và topology tương thích.
+Kafka orders records by offset within each partition. Producers sending records with the same key typically route to the same partition when the partitioning strategy and topology align.
 
 ~~~text
 Topic: order-events
@@ -290,9 +290,9 @@ Topic: order-events
   Partition 2: order-103 v1 → order-103 v2
 ~~~
 
-Ví dụ key là orderId. Các order khác nhau được xử lý song song; events của cùng order đi chung lane.
+Here the key is `orderId`. Different orders process in parallel; events of the same order travel the same lane.
 
-### 8.1. Producer record key
+### 8.1. Producer Record Key
 
 ~~~java
 ProducerRecord<String, OrderEvent> record =
@@ -305,34 +305,34 @@ ProducerRecord<String, OrderEvent> record =
 kafkaTemplate.send(record);
 ~~~
 
-Đây là ví dụ Spring Kafka. Serializer, topic, producer configuration, transaction và exception handling cần phù hợp với ứng dụng.
+This is a Spring Kafka example. Serializers, topics, producer settings, transactions, and exception handling must fit the application.
 
-### 8.2. Kafka ordering không tự bảo đảm toàn pipeline
+### 8.2. Kafka Ordering Does Not Guarantee the Whole Pipeline
 
-- Không có total order giữa các partitions.
-- Consumer có thể dispatch cùng partition records sang executor khác nhau rồi hoàn tất sai thứ tự.
-- Hai producer độc lập cùng gửi key có thể cạnh tranh; cần sequence/transactional ownership nếu business order phải rõ.
-- Retry/DLT/replay có thể đưa record cũ trở lại sau record mới.
-- Thay partition count có thể remap key; record cũ còn ở partition cũ, record mới sang partition mới, nên không có thứ tự xuyên hai partition tự nhiên.
-- Consumer side effects có thể commit ngoài database trước khi offset commit, dẫn tới duplicate sau restart.
+- There is no total order across partitions.
+- Consumers can dispatch records from the same partition onto different executors and finish out of order.
+- Two independent producers sending the same key can race; sequence/transactional ownership is needed if business order must be strict.
+- Retries/DLTs/replays can reintroduce an older record behind a newer one.
+- Changing partition counts can remap keys; older records remain in old partitions while new ones go to new partitions, breaking natural cross-partition ordering.
+- Consumer side effects can commit outside the database before offset commits, producing duplicates upon restart.
 
-**Broker order là một bảo đảm hẹp; end-to-end business order cần được kiểm soát thêm.**
+**Broker order is a narrow guarantee; end-to-end business order requires extra controls.**
 
-### 8.3. Partition count thay đổi
+### 8.3. Changing Partition Counts
 
-Giả sử order-101 trước đây map vào partition 1. Sau khi tăng partition count, partitioner có thể map key này sang partition 4. Event cũ vẫn ở partition 1, event mới ở partition 4. Consumer group xử lý hai partitions độc lập; không có guarantee rằng event cũ luôn hoàn tất trước event mới.
+Suppose `order-101` previously mapped to partition 1. After increasing partition count, the partitioner maps it to partition 4. Old events remain in partition 1 while new events go to partition 4. The consumer group processes both partitions independently; there is no guarantee old events finish before new ones.
 
-Nếu per-key ordering là yêu cầu cứng, phải có chiến lược migration: drain topic cũ, versioned topic, routing epoch, stable partition mapping hoặc owner version validation. Không tăng partition count mà bỏ qua tác động đến key affinity.
+If per-key ordering is a hard requirement, plan migrations carefully: drain old topics, use versioned topics, routing epochs, stable partition mappings, or owner version validation. Never raise partition counts while ignoring key affinity impact.
 
-### 8.4. Consumer group và ownership partition
+### 8.4. Consumer Groups and Partition Ownership
 
-Trong một consumer group, partition được gán cho consumer; rebalance có thể chuyển ownership. Consumer phải xử lý in-flight work, commit offset đúng và tránh worker cũ tiếp tục side effect sau khi mất ownership.
+Within a consumer group, a partition is assigned to one consumer; rebalances can transfer ownership. Consumers must handle in-flight work, commit offsets accurately, and stop stale workers from causing side effects after losing ownership.
 
-Dù broker chỉ giao partition cho một consumer tại một thời điểm, consumer code vẫn có thể phá order nếu tạo nhiều async tasks không được serialize.
+Even though the broker assigns a partition to one consumer at a time, consumer code can still break order if it spawns unserialized async tasks.
 
-## 9. Effective processing order ở consumer
+## 9. Effective Processing Order at the Consumer
 
-Một consumer có thể đọc tuần tự:
+A consumer may read sequentially:
 
 ~~~text
 poll offsets: 10, 11, 12
@@ -345,25 +345,25 @@ completion:
   11, 12, 10
 ~~~
 
-Broker deliver order đúng nhưng side effects hoàn tất ngược. Nếu records cùng aggregate, consumer phải:
+The broker delivered in order, yet side effects finished backwards. If records belong to the same aggregate, the consumer must:
 
-- Xử lý tuần tự theo partition hoặc key lane.
-- Hoặc dùng aggregate version/CAS để từ chối stale transitions.
-- Commit offset chỉ khi semantics xử lý và retry đã được bảo đảm.
-- Dùng bounded concurrency và backpressure.
-- Không để task cũ tiếp tục ghi sau rebalance mà không có fencing/version checks.
+- Process sequentially per partition or per key lane.
+- Or use aggregate version/CAS to reject stale transitions.
+- Commit offsets only once processing and retry semantics are guaranteed.
+- Use bounded concurrency and backpressure.
+- Never allow stale tasks to keep writing after a rebalance without fencing/version checks.
 
-### 9.1. Commit offset sớm nguy hiểm
+### 9.1. Early Offset Commits Are Dangerous
 
-Nếu consumer commit offset 12 trước khi offset 10/11 xử lý xong, crash có thể khiến side effects chưa hoàn tất nhưng broker không giao lại chúng. Cần hiểu cơ chế commit và asynchronous acknowledgements của framework.
+If a consumer commits offset 12 before offsets 10/11 finish, a crash can leave side effects unfinished while the broker never redelivers them. Understand your framework's commit and asynchronous acknowledgment mechanics.
 
-### 9.2. Commit offset muộn có thể tạo duplicate
+### 9.2. Late Offset Commits Can Create Duplicates
 
-Nếu side effect database đã commit nhưng offset chưa commit, restart khiến record được giao lại. Consumer cần inbox/deduplication hoặc idempotent state transition.
+If database side effects commit yet offsets are not committed, restarting causes redelivery. Consumers need inboxes/deduplication or idempotent state transitions.
 
-### 9.3. Parallelize giữa keys
+### 9.3. Parallelizing Across Keys
 
-Có thể dùng nhiều lane:
+Multiple lanes can be used:
 
 ~~~text
 order-101 lane 0: v1 → v2 → v3
@@ -371,11 +371,11 @@ order-102 lane 1: v1 → v2
 order-103 lane 2: v1 → v2
 ~~~
 
-Nhưng phải bảo đảm hai records cùng key không chạy đồng thời, và lane rebalance/failure có cơ chế phục hồi. Hashing key vào một thread trong process chỉ bảo đảm local ordering trong vòng đời process; nhiều replicas vẫn cần broker/owner state.
+However, ensure two records with the same key never run concurrently, and lane rebalances/failures have recovery mechanisms. Hashing a key onto an in-process thread only guarantees local ordering for that process's lifetime; multiple replicas still rely on broker/owner state.
 
-## 10. Transactional outbox và thứ tự publish
+## 10. Transactional Outbox and Publish Ordering
 
-Outbox bảo vệ việc thay đổi state và ghi ý định phát event trong cùng transaction:
+An outbox protects changing state and recording event-emission intent in the same transaction:
 
 ~~~text
 BEGIN DB TRANSACTION
@@ -384,31 +384,31 @@ BEGIN DB TRANSACTION
 COMMIT
 ~~~
 
-Outbox relay publish event. Nếu có nhiều relay workers, chúng có thể đọc hai rows của cùng aggregate và publish version 5 trước version 4 nếu không có claim/ordering policy.
+The outbox relay publishes events. If multiple relay workers run, they can read two rows of the same aggregate and publish version 5 before version 4 without a claim/ordering policy.
 
-### 10.1. Giữ thứ tự trong relay
+### 10.1. Preserving Order in the Relay
 
-Các cách có thể dùng:
+Approaches include:
 
-- Claim/serialize theo aggregateId.
-- Chỉ publish event kế tiếp của aggregate khi event trước đã được xác nhận.
-- Partition outbox work theo stable hash aggregateId.
-- Dùng sequence và consumer kiểm gap/version.
-- Publish vào broker với key=aggregateId để cùng key vào một partition.
+- Claiming/serializing per `aggregateId`.
+- Publishing the next event for an aggregate only after the previous one is confirmed.
+- Partitioning outbox work by a stable hash of `aggregateId`.
+- Carrying sequences so consumers check gaps/versions.
+- Publishing to the broker with `key=aggregateId` so the same key lands in one partition.
 
-Không cần tuần tự hóa toàn bộ outbox. Có thể chạy song song giữa aggregates, giữ thứ tự trong từng aggregate.
+You do not need to serialize the entire outbox. Aggregates can run in parallel while preserving order within each aggregate.
 
-### 10.2. Relay vẫn có thể publish lặp
+### 10.2. Relays Can Still Publish Duplicates
 
-Relay có thể publish thành công rồi crash trước khi đánh dấu sent. Lần chạy sau publish lại. Consumer phải dedupe eventId/aggregateVersion và bảo vệ side effects.
+A relay can publish successfully and crash before marking sent. On the next run, it republishes. Consumers must deduplicate `eventId`/`aggregateVersion` and protect side effects.
 
-### 10.3. Không sort chỉ bằng createdAt
+### 10.3. Never Sort Solely by createdAt
 
-Nhiều relay workers có thể claim, retry và publish trễ. createdAt không đủ chứng minh version order. Dùng aggregate sequence và relay policy.
+Multiple relay workers can claim, retry, and publish with delays. `createdAt` is insufficient to prove version order. Use aggregate sequences and relay policies.
 
-## 11. Inbox, deduplication và xử lý event cũ
+## 11. Inbox, Deduplication, and Handling Stale Events
 
-Một inbox table có thể lưu:
+An inbox table can store:
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -421,7 +421,7 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Consumer xử lý trong một transaction:
+Consumer processes inside one transaction:
 
 ~~~text
 BEGIN
@@ -436,65 +436,65 @@ COMMIT
 ack broker
 ~~~
 
-Unique constraint chống hai consumer cùng xử lý duplicate event ID. Nếu event 12 đến trước 11, inbox không nên đánh dấu event 12 hoàn tất khi nó chưa được áp dụng; cần trạng thái PENDING/BUFFERED hoặc transaction rollback để retry tùy chiến lược.
+The unique constraint prevents two consumers from processing a duplicate event ID simultaneously. If event 12 arrives before 11, the inbox must not mark event 12 as completed when it has not been applied; use a `PENDING`/`BUFFERED` state or roll back the transaction to retry depending on strategy.
 
-### 11.1. Duplicate và out-of-order là hai vấn đề khác nhau
+### 11.1. Duplicates and Out-of-Order Are Distinct Problems
 
-- Duplicate: cùng logical event xuất hiện nhiều lần.
-- Out-of-order: các logical events khác nhau tới sai thứ tự.
-- Stale command: caller gửi lệnh dựa trên state version cũ.
-- Replay: event lịch sử được phát lại có chủ đích.
-- Concurrent commands: nhiều thao tác mới cạnh tranh cùng aggregate.
+- Duplicate: the same logical event appears multiple times.
+- Out-of-order: different logical events arrive in the wrong sequence.
+- Stale command: caller sends a command based on an old state version.
+- Replay: historical events are intentionally re-emitted.
+- Concurrent commands: multiple new operations contend on the same aggregate.
 
-Deduplication không tự sửa ordering; sequence check không tự ngăn duplicate side effect nếu cùng version xử lý lặp.
+Deduplication does not fix ordering on its own; sequence checks do not stop duplicate side effects if the same version is processed repeatedly.
 
-## 12. Xử lý event đến sai thứ tự
+## 12. Handling Out-of-Order Events
 
-Consumer đang lưu state version 5:
+Consumer currently stores state version 5:
 
-- Nhận version 5 lần nữa: duplicate/stale, bỏ qua hoặc trả idempotent result.
-- Nhận version 4: cũ, không áp dụng state regression.
-- Nhận version 6: kế tiếp, có thể áp dụng.
-- Nhận version 8: gap 7; xử lý theo semantics của event.
+- Receives version 5 again: duplicate/stale; ignore or return idempotent result.
+- Receives version 4: stale; never allow state regression.
+- Receives version 6: next in line; can apply.
+- Receives version 8: gap at 7; handle per event semantics.
 
-### 12.1. Ba chiến lược
+### 12.1. Three Strategies
 
-**Reject and retry:** không nhận event có gap; rollback/không ack để retry sau khi event trước được xử lý. Cần tránh poison message chặn partition mãi.
+**Reject and retry:** refuse events with gaps; roll back/do not ack to retry after prior events are processed. Beware of poison messages blocking a partition indefinitely.
 
-**Buffer by aggregate:** lưu event tới sớm vào bảng pending, chờ version còn thiếu; worker áp dụng khi đủ. Cần TTL, bounded storage, alert và reconciliation nếu gap không bao giờ đến.
+**Buffer by aggregate:** save early-arriving events into a pending table and wait for missing versions; a worker applies them once complete. Requires TTL, bounded storage, alerts, and reconciliation if the missing event never arrives.
 
-**Fetch authoritative snapshot:** query owner lấy state mới nhất, rồi đồng bộ consumer projection. Cách này phù hợp nếu consumer cần current state, nhưng có thể bỏ mất side effects cần phát theo từng event. Phải phân biệt projection rebuild với business command processing.
+**Fetch authoritative snapshot:** query the owner for the latest state, then sync the consumer projection. Fits when consumers only need current state, though it may miss per-event side effects. Distinguish projection rebuilds from business command processing.
 
-### 12.2. Snapshot và delta
+### 12.2. Snapshots vs. Deltas
 
-- OrderStateChanged có thể là full snapshot state=PAID, version=6.
-- PaymentCapturedAmountIncreased có thể là delta +10000, version=6.
+- `OrderStateChanged` can be a full snapshot `state=PAID, version=6`.
+- `PaymentCapturedAmountIncreased` can be a delta `+10000, version=6`.
 
-Với snapshot, có thể áp dụng version mới hơn nếu contract cho phép bỏ qua trung gian. Với delta, bỏ version 5 có thể làm số tiền sai. Event contract phải mô tả rõ loại dữ liệu.
+With snapshots, you can apply newer versions if the contract permits skipping intermediates. With deltas, skipping version 5 corrupts totals. Event contracts must explicitly state their data semantics.
 
-### 12.3. DLQ không được làm mất invariant
+### 12.3. DLQs Must Not Break Invariants
 
-Đưa event vào DLQ có thể giải phóng partition, nhưng nếu event đó là bước bắt buộc trong aggregate sequence thì events sau có thể không an toàn để tiếp tục. Cần chính sách per-key pause, quarantine aggregate, manual repair hoặc snapshot reconciliation. Đừng chỉ bỏ qua mọi poison message.
+Sending an event to a DLQ unblocks a partition, yet if that event was a mandatory step in an aggregate sequence, subsequent events may be unsafe to apply. Define policies for per-key pausing, aggregate quarantine, manual repair, or snapshot reconciliation. Never simply skip every poison message.
 
-## 13. HTTP requests cũng có thể bị đảo thứ tự
+## 13. HTTP Requests Can Also Arrive Out of Order
 
-Client có thể gửi hai requests gần đồng thời qua HTTP/2 multiplexing, gateway có thể retry, hai replicas xử lý khác nhau và database commit theo lịch riêng.
+Clients can send two requests nearly simultaneously over HTTP/2 multiplexing, gateways can retry, different replicas can process at different speeds, and databases commit on separate schedules.
 
-Ví dụ người dùng:
-1. Đổi địa chỉ giao hàng.
-2. Đặt đơn dùng địa chỉ mới.
+For example, a user:
+1. Changes shipping address.
+2. Places an order using the new address.
 
-Nếu hai request chạy song song, CreateOrder có thể đọc địa chỉ cũ dù người dùng bấm sau. Không thể dựa vào thứ tự click hoặc packet đến để bảo đảm business semantics.
+If both requests run in parallel, `CreateOrder` may read the old address even though the user clicked second. Never rely on click order or packet arrival time to guarantee business semantics.
 
-### 13.1. Cách diễn đạt thứ tự trong contract
+### 13.1. Expressing Order in Contracts
 
-- Client chờ response của bước trước rồi mới gửi bước sau nếu dependency rõ.
-- Dùng expectedVersion/If-Match cho cập nhật resource.
-- Gửi một command có snapshot/reference version đã được xác nhận.
-- Đưa chuỗi thao tác vào coordinator/queue theo aggregate key.
-- Dùng transaction ở owner khi thay đổi cùng resource/database.
+- Client awaits the previous step's response before sending the next step when dependency is explicit.
+- Use `expectedVersion`/`If-Match` for resource updates.
+- Send a command carrying the confirmed snapshot/reference version.
+- Funnel sequential operations through a coordinator/queue by aggregate key.
+- Use an owner transaction when modifying the same resource/database.
 
-### 13.2. Optimistic concurrency với ETag
+### 13.2. Optimistic Concurrency with ETag
 
 ~~~http
 PATCH /v1/accounts/acct-11
@@ -504,15 +504,15 @@ Content-Type: application/json
 {"shippingAddressId":"addr-22"}
 ~~~
 
-Nếu version hiện tại đã là 8, server có thể trả 412 Precondition Failed. Caller đọc lại resource và quyết định thao tác tiếp theo, thay vì ghi đè thay đổi mới hơn.
+If the current version is already 8, the server can return `412 Precondition Failed`. The caller re-reads the resource and decides the next action instead of overwriting newer changes.
 
-### 13.3. Idempotency không đồng nghĩa ordering
+### 13.3. Idempotency Does Not Imply Ordering
 
-Idempotency bảo đảm lặp cùng operation không tạo side effect lặp. Nó không quyết định A phải xảy ra trước B. Hai request với hai keys khác nhau vẫn có thể cạnh tranh; cần version/precondition/queue hoặc state machine.
+Idempotency ensures repeating the same operation does not create repeated side effects. It does not dictate that A must occur before B. Two requests with two different keys can still race; versions/preconditions/queues or state machines are still required.
 
-## 14. Causal order giữa nhiều service
+## 14. Causal Order Across Multiple Services
 
-Một workflow:
+A workflow:
 
 ~~~text
 OrderCreated
@@ -530,60 +530,60 @@ InventoryConfirmRequested
 OrderConfirmed
 ~~~
 
-Mỗi bước sinh ra vì kết quả bước trước. causationId có thể ghi event/command trực tiếp gây ra event hiện tại; correlationId nối messages cùng workflow. Chúng hỗ trợ trace causal chain nhưng không tự enforce order.
+Each step arises from the outcome of the previous step. `causationId` can record the event/command that directly caused the current event; `correlationId` links messages in the same workflow. They help trace the causal chain, though they do not enforce ordering automatically.
 
-### 14.1. Saga coordinator giữ workflow sequence
+### 14.1. Saga Coordinators Maintain Workflow Sequence
 
-Coordinator lưu state machine và chỉ phát command kế tiếp khi precondition thỏa. Nếu worker restart, nó đọc state bền vững và tiếp tục. Không dựa vào thứ tự message tình cờ để điều phối.
+A coordinator persists a state machine and emits the next command only once preconditions hold. If a worker restarts, it reads durable state and resumes. Never rely on coincidental message order to orchestrate.
 
-### 14.2. Choreography vẫn cần state guards
+### 14.2. Choreography Still Needs State Guards
 
-Trong choreography, nhiều service phản ứng với event. Nếu hai event cùng lúc kích hoạt các bước khác nhau, owner phải có state transition guard. Event correlation không thay thế atomicity.
+In choreography, multiple services react to events. If two events concurrently trigger different steps, owners must have state transition guards. Event correlation does not replace atomicity.
 
-### 14.3. Cross-service global order thường không cần
+### 14.3. Cross-Service Global Order Is Rarely Needed
 
-Order A và Order B độc lập không cần một thứ tự toàn cục. Cần giữ order trong từng orderId và các invariant resource tương ứng. Nếu campaign quota là chung, Promotion Service bảo vệ quota đó tại owner; không cần sắp mọi event toàn hệ thống vào một stream.
+Independent Order A and Order B do not need a global order. Maintain order within each `orderId` and respective resource invariants. If a campaign quota is shared, Promotion Service protects that quota at the owner; there is no need to serialize every system-wide event into one stream.
 
-## 15. Khi nào cần total/global ordering?
+## 15. When Is Total/Global Ordering Needed?
 
-Global ordering chỉ nên dùng khi domain thực sự cần một trình tự duy nhất trong phạm vi cụ thể:
+Global ordering should be used only when the domain genuinely requires one unique sequence within a specific scope:
 
-- Ledger cần sequence authority cho một account hoặc ledger scope.
-- Một resource duy nhất có mọi lệnh cạnh tranh.
-- Migration protocol cần barrier/epoch.
-- Global sequence phục vụ audit hoặc snapshot consistency.
-- Replicated state machine cần các nodes áp dụng cùng command log.
+- A ledger requiring sequence authority for an account or ledger scope.
+- A single resource receiving all contending commands.
+- A migration protocol needing barriers/epochs.
+- A global sequence for auditing or snapshot consistency.
+- A replicated state machine requiring nodes to apply the exact same command log.
 
-Ngay cả khi cần, thường phạm vi có thể thu nhỏ: một account ledger, một resource, một partition hoặc một shard thay vì toàn công ty.
+Even when needed, scope can usually be narrowed: one account ledger, one resource, one partition, or one shard rather than the whole company.
 
-### 15.1. Cơ chế tạo global order
+### 15.1. Mechanisms for Establishing Global Order
 
-- Sequencer/leader cấp số thứ tự.
+- Sequencer/leader issuing sequence numbers.
 - Consensus-backed replicated log.
-- Database transaction/sequence với serialization ở scope xác định.
-- Single-writer partition/actor cho resource.
-- Coordinator dùng lease có fencing khi owner kiểm token.
+- Database transactions/sequences with serialization in a defined scope.
+- Single-writer partition/actor per resource.
+- Coordinator using fenced leases when the owner validates tokens.
 
-Mỗi cách có trade-off. Single leader có bottleneck/failover; database sequence cấp ID tăng dần nhưng không tự chứng minh commit order; consensus có chi phí network/quorum và có thể unavailable khi mất quorum.
+Each choice has trade-offs. A single leader has bottlenecks/failovers; database sequences assign incrementing IDs without automatically proving commit order; consensus incurs network/quorum overhead and becomes unavailable if quorum is lost.
 
-### 15.2. Global total order đắt ở đâu?
+### 15.2. Where Global Total Order Gets Expensive
 
-- Mọi writers phải phối hợp với cùng authority.
-- Contention và queueing tăng khi throughput cao.
-- Leader/quorum/network trở thành dependency critical.
-- Failover cần fencing/epoch để leader cũ không tiếp tục ghi.
-- Độ trễ tăng do coordination.
-- Một partition/resource hot có thể giới hạn toàn luồng.
+- Every writer must coordinate with the same authority.
+- Contention and queuing spike at high throughput.
+- The leader/quorum/network becomes a critical dependency.
+- Failovers need fencing/epochs so stale leaders stop writing.
+- Latency rises due to coordination.
+- One hot partition/resource can throttle the whole pipeline.
 
-Nếu chỉ cần per-account order, global sequencer cho mọi account là lãng phí.
+If only per-account order is needed, a global sequencer across all accounts is wasteful.
 
-### 15.3. Serializable transaction không phải global order toàn hệ thống
+### 15.3. Serializable Transactions Are Not System-Wide Global Order
 
-Isolation SERIALIZABLE có thể bảo vệ transaction trong một database theo semantics của engine. Nó không tự tạo total order giữa nhiều database/service độc lập. Phải phân biệt phạm vi transaction và phạm vi business invariant.
+`SERIALIZABLE` isolation protects transactions inside one database per engine semantics. It does not create a total order across independent databases/services. Distinguish transaction scope from business invariant scope.
 
-## 16. Invariant nhiều key: giới hạn của per-key order
+## 16. Multi-Key Invariants: Limits of Per-Key Ordering
 
-Campaign có tổng quota 100 voucher. Nếu partition theo customerId, từng khách có thứ tự riêng nhưng 200 khách vẫn có thể cùng thấy quota còn và xin cấp:
+A campaign has a total quota of 100 vouchers. Partitioning by `customerId` gives each customer their own order, yet 200 customers can still all see quota left and claim simultaneously:
 
 ~~~text
 customer-A lane ─┐
@@ -591,150 +591,150 @@ customer-B lane ─┼──> Promotion global quota = 100
 customer-C lane ─┘
 ~~~
 
-Per-customer order không bảo vệ global quota. Owner cần atomic quota decrement, reservation pool/escrow hoặc phân bổ quota theo shard với giới hạn rõ.
+Per-customer ordering does not protect a global quota. The owner needs atomic quota decrements, reservation pools/escrows, or explicitly bounded per-shard quota allocations.
 
-### 16.1. Inventory multi-SKU
+### 16.1. Multi-SKU Inventory
 
-Một order cần SKU-A và SKU-B. Nếu hai keys ở partition khác nhau, không có atomic cross-partition transaction mặc định. Có thể:
-- Inventory owner dùng local DB transaction nếu cả hai records cùng database.
-- Dùng reservation group và Saga nếu resources/owners tách biệt.
-- Áp dụng thứ tự khóa cố định để giảm deadlock trong cùng datastore.
-- Dùng escrow/allocation model cấp trước quota cho từng shard.
-- Chấp nhận partial holds và compensation có kiểm soát.
+An order needs `SKU-A` and `SKU-B`. If the two keys live in different partitions, there is no default atomic cross-partition transaction. You can:
+- Use a local DB transaction at the Inventory owner if both records share a database.
+- Use reservation groups and a Saga if resources/owners are separate.
+- Enforce a fixed lock order to reduce deadlocks within the same datastore.
+- Use an escrow/allocation model pre-allocating quota per shard.
+- Allow partial holds with controlled compensation.
 
-### 16.2. Account transfer
+### 16.2. Account Transfers
 
-Chuyển tiền từ account A sang B cần bảo vệ số dư cả hai. Per-account ordering giúp tuần tự từng account nhưng transfer là thao tác nhiều key. Nếu cùng ledger owner, transaction atomic/serializable có thể bảo vệ; nếu owners tách biệt, cần transfer state machine với debit/credit idempotent, hold và reconciliation.
+Transferring money from account A to B must protect both balances. Per-account ordering serializes each account, yet a transfer is a multi-key operation. If under the same ledger owner, an atomic/serializable transaction can protect both; if separate owners, a transfer state machine with idempotent debit/credit, holds, and reconciliation is needed.
 
-### 16.3. Cross-key coordination không nhất thiết là global ordering
+### 16.3. Cross-Key Coordination Need Not Mean Global Ordering
 
-Có thể phối hợp chỉ những keys tham gia cùng một operation. Không cần đưa accounts hoặc SKUs không liên quan vào một global queue.
+Coordinate only the keys participating in the same operation. There is no need to force unrelated accounts or SKUs into a global queue.
 
-## 17. Partition key và hot-key trade-offs
+## 17. Partition Key and Hot-Key Trade-Offs
 
-| Key | Lợi ích | Rủi ro |
+| Key | Benefits | Risks |
 | --- | --- | --- |
-| orderId | Per-order order tự nhiên, song song giữa orders | Một order có event lớn thành hot key |
-| customerId | Thứ tự theo khách | Khách lớn tạo hotspot; không bảo vệ inventory global |
-| tenantId | Dễ áp dụng tenant-wide sequence/quota | Tenant lớn làm một partition nóng |
-| sku | Cùng SKU vào một lane | SKU phổ biến hot; nhiều kho cần warehouseId |
-| accountId | Ledger/account events tuần tự | Transfer nhiều account cần coordination |
-| Random key | Phân phối đều | Không giữ business ordering |
+| `orderId` | Natural per-order sequence, parallel across orders | One order with bursty events becomes a hot key |
+| `customerId` | Per-customer ordering | Large customers create hotspots; fails to protect global stock |
+| `tenantId` | Easy tenant-wide sequences/quotas | Large tenants overheat one partition |
+| `sku` | Same SKU in one lane | Popular SKUs run hot; multiple warehouses need `warehouseId` |
+| `accountId` | Sequential ledger/account events | Multi-account transfers require coordination |
+| Random key | Even distribution | Does not preserve business ordering |
 
-### 17.1. Hot key là giới hạn của serialization
+### 17.1. Hot Keys Are the Limit of Serialization
 
-Nếu cùng một key cần strictly sequential processing, throughput của key đó bị giới hạn bởi khả năng xử lý tuần tự. Tăng partitions không làm một key duy nhất tự động song song mà vẫn giữ strict order.
+If one key requires strictly sequential processing, its throughput is capped by single-lane sequential speed. Adding partitions cannot parallelize a single key while preserving strict order.
 
-Cần tối ưu transaction, gộp event, batch, partition theo sub-resource nếu invariant cho phép hoặc thay đổi mô hình nghiệp vụ. Không tách key tùy tiện chỉ để tăng throughput nếu làm mất invariant.
+Optimize transactions, coalesce/batch events, partition by sub-resources if invariants permit, or redesign the business model. Never arbitrarily split keys just to gain throughput if doing so breaks invariants.
 
-### 17.2. Composite key
+### 17.2. Composite Keys
 
-sku + warehouseId giúp tách cùng SKU ở các kho độc lập. Nhưng nếu tồn kho được chia sẻ toàn vùng, key đó có thể quá hẹp. Key phải phản ánh chính xác resource owner và nơi invariant được thực thi.
+`sku + warehouseId` separates the same SKU across independent warehouses. However, if inventory is shared region-wide, that key may be too narrow. Keys must mirror the real resource owner and where the invariant is enforced.
 
-### 17.3. Partition expansion và migration
+### 17.3. Partition Expansion and Migration
 
-Thay partition count/partitioner có thể remap key. Với ordering nghiêm ngặt, cần:
-1. Xác định keys nào phải giữ thứ tự.
-2. Chọn thời điểm cutover và drain producer cũ nếu cần.
-3. Drain partitions cũ tới offset barrier.
-4. Tạo topic/version mới hoặc mapping ổn định.
-5. Đảm bảo một aggregate không bị xử lý đồng thời ở đường cũ và mới.
-6. Dùng aggregateVersion để reject stale events.
-7. Theo dõi gap, duplicate, reordering và consumer lag.
-8. Có replay/reconciliation và rollback plan.
+Changing partition counts/partitioners can remap keys. Under strict ordering, you must:
+1. Identify which keys must maintain order.
+2. Choose a cutover time and drain old producers if needed.
+3. Drain old partitions up to an offset barrier.
+4. Create a new topic/version or stable mapping.
+5. Ensure an aggregate is never processed concurrently on both old and new paths.
+6. Use `aggregateVersion` to reject stale events.
+7. Monitor gaps, duplicates, reordering, and consumer lag.
+8. Have replay/reconciliation and rollback plans.
 
-Không dựa vào hash key ổn định nếu số partitions/partitioner có thể đổi.
+Never assume a key hash stays stable if partition counts or partitioners can change.
 
-## 18. Sequence, version, epoch và fencing token
+## 18. Sequences, Versions, Epochs, and Fencing Tokens
 
-| Token | Mục đích |
+| Token | Purpose |
 | --- | --- |
-| Aggregate version | Thứ tự các lần thay đổi của một aggregate |
-| Event sequence | Thứ tự event trong stream/aggregate |
-| Partition offset | Vị trí record trong một partition broker |
-| Epoch/generation | Phân biệt các thế hệ owner/leader/lease |
-| Fencing token | Chặn writer cũ sau khi quyền chuyển owner mới |
-| Idempotency key | Nhận diện cùng logical operation |
-| Correlation ID | Nối messages cùng workflow |
-| Causation ID | Ghi event/command trực tiếp gây ra event hiện tại |
+| Aggregate version | Ordering of mutations on an aggregate |
+| Event sequence | Event order within a stream/aggregate |
+| Partition offset | Position of a record within a broker partition |
+| Epoch/generation | Distinguishes generations of owners/leaders/leases |
+| Fencing token | Blocks stale writers after authority shifts to a new owner |
+| Idempotency key | Identifies the same logical operation |
+| Correlation ID | Connects messages across a workflow |
+| Causation ID | Records the direct triggering event/command |
 
-Không thay thế lẫn nhau. Offset 100 của partition 0 không so được với offset 100 của partition 1 để suy ra global order. Idempotency key không phải sequence. Correlation ID không chứng minh causality nếu không có quy tắc producer.
+Do not substitute these for one another. Offset 100 on partition 0 cannot be compared with offset 100 on partition 1 to infer global order. An idempotency key is not a sequence. A correlation ID does not prove causality without producer rules.
 
-### 18.1. Fencing khi lease/leader đổi
+### 18.1. Fencing When Leases/Leaders Change
 
 ~~~text
 Leader A epoch=7
-A bị network pause
-Leader B được bầu epoch=8
-Storage chấp nhận epoch=8
-A tỉnh lại gửi write epoch=7
-Storage từ chối write cũ
+A experiences a network pause
+Leader B is elected epoch=8
+Storage accepts epoch=8
+A wakes up and sends write epoch=7
+Storage rejects stale write
 ~~~
 
-Lease expiry chỉ cho biết quyền A đã hết theo policy. Nếu receiver không kiểm fencing token, A vẫn có thể gây side effect sau khi lease hết. Token phải được kiểm tại storage/receiver có quyền ghi.
+Lease expiry only tells you A's authority ended per policy. If the receiver does not check the fencing token, A can still cause side effects after its lease expires. Tokens must be checked at the storage/receiver authorized to commit writes.
 
-### 18.2. Epoch và sequence reset
+### 18.2. Epochs and Sequence Resets
 
-Không reset aggregate version về 1 khi resource được tái sử dụng nếu consumer vẫn có thể thấy event cũ cùng aggregateId. Có thể dùng generation mới, ID mới hoặc epoch + sequence để phân biệt.
+Never reset `aggregateVersion` back to 1 when reusing a resource if consumers may still see old events for the same `aggregateId`. Use a new generation, new ID, or `epoch + sequence` to differentiate them.
 
-## 19. Retry, DLQ và thứ tự
+## 19. Retries, DLQs, and Ordering
 
-Giả sử cùng order có events v1, v2, v3. v1 tạm lỗi và được retry; v2/v3 có thể tiếp tục không?
+Suppose one order has events v1, v2, v3. v1 hits a transient error and is retried; can v2/v3 proceed?
 
-- Nếu consumer xử lý delta cần thứ tự, tiếp tục v2/v3 có thể sai.
-- Nếu event là snapshot và version guard bảo vệ state, có thể áp dụng v3 rồi bỏ stale v1/v2 theo contract.
-- Nếu v1 là payment side effect bắt buộc, bỏ qua nó không hợp lệ.
-- Nếu v1 poison message, cần quarantine aggregate hoặc repair thay vì block toàn topic vô hạn.
+- If the consumer processes ordered deltas, advancing v2/v3 may corrupt state.
+- If events are snapshots and version guards protect state, v3 may be applied and stale v1/v2 skipped per contract.
+- If v1 is a mandatory payment side effect, skipping it is invalid.
+- If v1 is a poison message, quarantine the aggregate or repair instead of blocking the entire topic forever.
 
-### 19.1. Retry topic có thể đảo thứ tự
+### 19.1. Retry Topics Can Invert Ordering
 
-Đưa message lỗi sang retry topic với delay trong khi message sau tiếp tục ở main topic có thể làm event sau được xử lý trước. Cần xác định:
-- Per-key pause/blocking.
-- Retry partition giữ cùng key.
-- Version check + buffer.
-- Retry toàn aggregate từ state.
-- DLQ/manual repair và cách resume.
+Moving a failed message to a delayed retry topic while later messages continue on the main topic lets later events process first. Decide among:
+- Per-key pausing/blocking.
+- Retry partitions preserving the same key.
+- Version checks + buffering.
+- Recomputing the aggregate from current state.
+- DLQ/manual repair and how to resume.
 
-### 19.2. DLQ không phải “bỏ qua cho xong”
+### 19.2. A DLQ Is Not "Ignore and Move On"
 
-Một event vào DLQ có thể tạo sequence gap. Cần alert, owner, replay tool, idempotency và kiểm tra side effect đã commit chưa. Không tự động replay DLQ bằng key mới hoặc sửa payload mà không audit.
+An event sent to a DLQ can create a sequence gap. Establish alerts, owners, replay tools, idempotency, and checks for whether side effects already committed. Never auto-replay DLQs with fresh keys or edit payloads without auditing.
 
-### 19.3. Consumer crash sau side effect
+### 19.3. Consumer Crash After Side Effect
 
-Nếu consumer gọi Payment provider thành công rồi crash trước khi ack, record được giao lại. Consumer phải giữ operationId/idempotency key để provider nhận ra cùng logical payment, không tạo charge mới.
+If a consumer calls a Payment provider successfully and crashes before acking, the record is redelivered. The consumer must keep the `operationId`/idempotency key so the provider recognizes the same logical payment without creating a new charge.
 
-## 20. Một số lựa chọn triển khai
+## 20. Implementation Options
 
-### 20.1. Actor/single-writer per aggregate
+### 20.1. Actor / Single-Writer per Aggregate
 
-Mỗi aggregate được xử lý bởi một actor/mailbox tại một thời điểm:
+Each aggregate is processed by one actor/mailbox at a time:
 
 ~~~text
 order-101 mailbox: cmd1 → cmd2 → cmd3
 order-102 mailbox: cmdA → cmdB
 ~~~
 
-Ưu điểm là mô hình dễ suy luận theo key; đánh đổi là lifecycle, persistence, rebalancing, hot keys và failover. Khi actor migrate, cần fencing/epoch để writer cũ không tiếp tục tác động.
+Pros: easy per-key reasoning; trade-offs: lifecycle, persistence, rebalancing, hot keys, and failover. When migrating an actor, fencing/epochs are needed so the old writer stops acting.
 
-### 20.2. Partitioned queue
+### 20.2. Partitioned Queues
 
-Đưa messages cùng key vào một partition. Consumer xử lý tuần tự partition hoặc đảm bảo per-key sequential execution. Phù hợp event streaming; vẫn cần version/deduplication và xử lý partition rebalance.
+Route messages with the same key to one partition. Consumers process partitions sequentially or enforce per-key sequential execution. Suits event streaming; still requires versions/deduplication and partition-rebalance handling.
 
-### 20.3. Database optimistic concurrency
+### 20.3. Database Optimistic Concurrency
 
-Mỗi command gửi expectedVersion; UPDATE có điều kiện. Phù hợp resource state trong một database owner, phát hiện stale writes. Caller xử lý conflict bằng refresh/retry theo semantics.
+Each command sends `expectedVersion`; conditional `UPDATE`. Fits resource state inside a single database owner, catching stale writes. Callers handle conflicts via refresh/retry per semantics.
 
-### 20.4. Pessimistic locking
+### 20.4. Pessimistic Locking
 
-SELECT FOR UPDATE/row lock tuần tự hóa transaction cùng resource. Dùng cho critical section ngắn và database phù hợp. Cần lock order, timeout, deadlock handling và transaction ngắn.
+`SELECT FOR UPDATE`/row locks serialize transactions on the same resource. Suits short critical sections in appropriate databases. Requires lock ordering, timeouts, deadlock handling, and short transactions.
 
-### 20.5. Per-key sequencer
+### 20.5. Per-Key Sequencer
 
-Một thành phần cấp sequence cho mỗi aggregate/resource. Có thể dùng database row, counter/transaction hoặc actor. Sequencer phải là authority và xử lý failover; sequence cấp trước nhưng transaction sau rollback cần quy tắc gap.
+A component assigning sequences per aggregate/resource. Can use a database row, counter/transaction, or actor. The sequencer must be authoritative and handle failovers; sequences allocated ahead of transactions that later roll back need gap rules.
 
-### 20.6. Escrow/quota partitioning
+### 20.6. Escrow / Quota Partitioning
 
-Khi cần quota toàn cục nhưng muốn scale, owner có thể phân bổ quota cho shard:
+When a global quota is needed at scale, the owner can distribute allowances across shards:
 
 ~~~text
 Global quota = 100
@@ -743,11 +743,11 @@ Global quota = 100
   shard C allowance = 40
 ~~~
 
-Mỗi shard xử lý local reservations trong allowance. Không vượt global quota nếu allocation/rebalancing đúng; nhưng quota tạm chưa dùng ở A có thể chưa khả dụng ở B đến khi chuyển. Đây là trade-off availability/efficiency.
+Each shard handles local reservations within its allowance. Global quota is never exceeded if allocation/rebalancing is sound; however, unused quota on A may be temporarily unavailable to B until transferred. This is an availability/efficiency trade-off.
 
-## 21. SQL: bảo vệ version và state transition
+## 21. SQL: Protecting Versions and State Transitions
 
-Giả sử Order hiện version 7, status=PAID. Một command muốn chuyển sang PACKING:
+Suppose Order is currently version 7, `status=PAID`. A command wants to transition to `PACKING`:
 
 ~~~sql
 UPDATE orders
@@ -759,13 +759,13 @@ WHERE order_id = :order_id
   AND version = 7;
 ~~~
 
-Nếu update thành công, transition hợp lệ. Nếu không, caller đọc lại state/version để phân biệt:
-- Đã PACKING bởi request trùng: trả kết quả idempotent.
-- Đã CANCELLED: không được đóng gói.
-- Version tăng do transition khác: conflict/stale command.
-- Order không tồn tại hoặc caller không có quyền: xử lý theo contract.
+If the update succeeds, the transition was valid. Otherwise, the caller reads state/version to distinguish:
+- Already `PACKING` from a duplicate request: return idempotent result.
+- Already `CANCELLED`: must not pack.
+- Version incremented by another transition: conflict/stale command.
+- Order missing or caller unauthorized: handle per contract.
 
-### 21.1. Event/outbox cùng transaction
+### 21.1. Event/Outbox in the Same Transaction
 
 ~~~sql
 BEGIN;
@@ -777,7 +777,7 @@ WHERE order_id = :order_id
   AND status = 'PAID'
   AND version = :expected_version;
 
--- Chỉ khi affected rows = 1:
+-- Only when affected rows = 1:
 INSERT INTO outbox_events(
     event_id, aggregate_id, aggregate_version,
     event_type, payload, created_at
@@ -789,15 +789,15 @@ INSERT INTO outbox_events(
 COMMIT;
 ~~~
 
-Application phải kiểm affected rows và chỉ insert outbox khi transition thành công; nếu thất bại thì rollback hoặc trả conflict theo contract.
+The application must verify `affected rows` and insert into the outbox only when the transition succeeded; on failure, roll back or return conflict per contract.
 
-### 21.2. Sequence ID không phải commit order mặc định
+### 21.2. Sequence IDs Are Not Commit Order by Default
 
-Database sequence có thể cấp ID 100 cho transaction A rồi 101 cho B; B commit trước A. Sequence tăng không tự phản ánh commit order. Nếu cần aggregate order, tăng version trong cùng aggregate transaction/lock.
+A database sequence can assign ID 100 to transaction A and 101 to B; B may commit before A. Incrementing sequences do not prove commit order. When aggregate order matters, increment `version` inside the same aggregate transaction/lock.
 
-## 22. Java/Spring: xử lý version và stale events
+## 22. Java/Spring: Handling Versions and Stale Events
 
-DTO event:
+Event DTO:
 
 ~~~java
 public record OrderEvent(
@@ -809,7 +809,7 @@ public record OrderEvent(
 ) {}
 ~~~
 
-Consumer kiểm version (pseudo-code):
+Version-checking consumer (pseudo-code):
 
 ~~~java
 @Transactional
@@ -836,11 +836,11 @@ public ApplyResult apply(OrderEvent event) {
 }
 ~~~
 
-Đây là pseudo-code. Khi trả GAP, transaction cần rollback hoặc event được lưu pending rõ ràng; không ghi inbox “processed” rồi bỏ event mất. Duplicate check và projection update nên nằm cùng transaction để crash không tạo state nửa vời.
+This is pseudo-code. When returning `GAP`, the transaction must roll back or explicitly store the event as pending; never mark the inbox as "processed" and discard the event. Duplicate checks and projection updates should share the same transaction so crashes cannot leave half-applied state.
 
-### 22.1. Nếu event là snapshot
+### 22.1. If the Event Is a Snapshot
 
-Nếu contract xác định event là full state snapshot, consumer có thể dùng:
+If the contract defines the event as a full state snapshot, the consumer can use:
 
 ~~~sql
 UPDATE order_projection
@@ -850,9 +850,9 @@ WHERE order_id = :id
   AND version < :incoming_version;
 ~~~
 
-Điều này bỏ qua version cũ và cập nhật lên version mới hơn. Chỉ dùng khi event snapshot đủ dữ liệu để thay state; không dùng cho delta hoặc side effects cần thực hiện từng bước.
+This skips stale versions and advances to newer versions. Use only when snapshot events contain complete replacement state; never use for deltas or step-by-step side effects.
 
-### 22.2. Spring Kafka: key theo aggregate
+### 22.2. Spring Kafka: Keyed by Aggregate
 
 ~~~java
 kafkaTemplate.send(
@@ -874,80 +874,80 @@ public void consume(OrderEvent event) {
 }
 ~~~
 
-Cấu hình thực tế phải xác định serializer/deserializer, partition count, ack/commit mode, concurrency, error handler, retry/DLT và transaction semantics. Chỉ set key và dùng @KafkaListener chưa bảo đảm consumer side effects hoàn tất theo thứ tự nếu handler tự dispatch bất đồng bộ.
+Real configurations must define serializers/deserializers, partition counts, ack/commit modes, concurrency, error handlers, retry/DLTs, and transaction semantics. Merely setting a key and using `@KafkaListener` does not keep consumer side effects ordered if the handler dispatches asynchronously.
 
-### 22.3. Chạy song song giữa keys
+### 22.3. Running Keys in Parallel
 
-Một hướng là giới hạn concurrency theo partitions và tuần tự xử lý records trong từng partition. Nếu muốn nhiều keys cùng partition chạy song song, cần keyed executor/partitioned processing và version checks. Cân nhắc rebalance, in-flight tasks và commit offset trước khi tối ưu.
+One approach is matching concurrency to partitions and processing records sequentially per partition. To run multiple keys within the same partition in parallel, use a keyed executor/partitioned processor alongside version checks. Account for rebalances, in-flight tasks, and offset commits before optimizing.
 
-## 23. Thay đổi partitioning và contract ordering
+## 23. Changing Partitioning and Ordering Contracts
 
-Khi tăng partition count, đổi key schema hoặc đổi topic, cần coi đó là thay đổi contract vận hành:
+When increasing partition counts, changing key schemas, or switching topics, treat it as an operational contract change:
 
-1. Xác định keys nào phải giữ thứ tự.
-2. Chọn thời điểm cutover và dừng/giới hạn producer cũ nếu cần.
-3. Drain partitions cũ tới offset barrier.
-4. Tạo topic/version mới hoặc mapping ổn định.
-5. Đảm bảo mỗi aggregate không bị xử lý song song ở cả đường cũ và mới.
-6. Dùng aggregateVersion để reject stale events.
-7. Theo dõi gap, duplicate, reordering và consumer lag.
-8. Có replay/reconciliation và rollback plan.
+1. Identify which keys must keep order.
+2. Pick a cutover point and pause/throttle old producers if necessary.
+3. Drain old partitions to an offset barrier.
+4. Create a new topic/version or stable mapping.
+5. Ensure each aggregate is never processed simultaneously across old and new paths.
+6. Use `aggregateVersion` to reject stale events.
+7. Monitor gaps, duplicates, reordering, and consumer lag.
+8. Prepare replay/reconciliation and rollback plans.
 
-Không thể đơn giản tăng partitions rồi giả định broker di chuyển record cũ sang partition mới.
+Never simply bump partition counts and assume the broker migrates old records to new partitions.
 
-## 24. Global ordering: khi nào xứng đáng trả chi phí?
+## 24. Global Ordering: When Is It Worth the Cost?
 
-Một số nghiệp vụ thật sự cần thứ tự chung trong phạm vi nhỏ: ledger của một account, tài nguyên duy nhất có mọi lệnh cạnh tranh, một stream audit có sequence authority hoặc replicated state machine.
+Some domains genuinely require a shared order over a small scope: one account's ledger, a single resource receiving all contending commands, an audit stream with sequence authority, or a replicated state machine.
 
-Hãy giới hạn scope càng nhỏ càng tốt. **Một global sequence cho tất cả orders** thường không cần nếu orders độc lập.
+Keep scope as small as possible. **A global sequence across all orders** is rarely needed when orders are independent.
 
-### 24.1. Sequencer/leader
+### 24.1. Sequencer/Leader
 
-Một leader cấp monotonic sequence. Cần:
-- Leader election và epoch.
-- Fencing để leader cũ không ghi.
+A leader issues monotonic sequences. Requires:
+- Leader election and epochs.
+- Fencing so stale leaders cannot write.
 - Durable sequence state.
-- Behavior khi quorum/leader unavailable.
-- Capacity/latency measurement.
+- Defined behavior when quorum/leader is unavailable.
+- Capacity/latency sizing.
 
-Nếu sequencer unavailable, có thể phải chờ; nếu writers tự cấp sequence, global uniqueness/order có thể mất.
+If the sequencer is unavailable, requests may stall; if writers self-assign sequences, global uniqueness/order breaks.
 
-### 24.2. Consensus log
+### 24.2. Consensus Log
 
-Một replicated consensus log có thể đưa commands vào một thứ tự được thống nhất trong phạm vi cluster. Tuy nhiên quorum/network coordination tăng latency và khi không đủ quorum, hệ thống có thể không nhận writes. Nó không tự tạo transaction chung với service ngoài cluster.
+A replicated consensus log places commands into an agreed cluster-wide order. However, quorum/network coordination raises latency, and without quorum the cluster cannot accept writes. It does not automatically form a shared transaction with external services.
 
-### 24.3. Serializable transaction
+### 24.3. Serializable Transactions
 
-Một database có SERIALIZABLE isolation có thể phát hiện/điều chỉnh các transaction xung đột trong database đó. Phạm vi vẫn là database/transaction engine cụ thể; không bao phủ Payment API hoặc database của service khác.
+A database with `SERIALIZABLE` isolation detects/aborts conflicting transactions within that database. Scope remains bounded to that database/transaction engine; it does not cover Payment APIs or other services' databases.
 
-### 24.4. Không có global order mà vẫn đúng
+### 24.4. Correctness Without Global Order
 
-Nếu invariant có thể bảo vệ tại owner:
-- Per-order state dùng order version.
-- Per-SKU stock dùng inventory transaction.
-- Per-account balance dùng ledger transaction.
-- Cross-service checkout dùng Saga.
+If invariants can be protected at their owners:
+- Per-order state uses order version.
+- Per-SKU stock uses inventory transactions.
+- Per-account balance uses ledger transactions.
+- Cross-service checkout uses Sagas.
 
-thì không cần một stream toàn cục.
+then no single global stream is required.
 
-## 25. Bài tập: xác định key và guarantee
+## 25. Exercise: Identify Keys and Guarantees
 
-| Tình huống | Key có thể phù hợp | Guarantee cần cân nhắc |
+| Scenario | Suitable Key | Guarantee to Consider |
 | --- | --- | --- |
-| Cập nhật trạng thái order | orderId | Per-aggregate order + version |
-| Trừ tiền cùng account | accountId | Per-account serialization/ledger invariant |
-| Giữ một ghế | seatId | Atomic single-resource transition |
-| Giữ stock trong một kho | sku + warehouseId | Per-resource atomic capacity |
-| Giới hạn coupon toàn campaign | campaignId | Shared quota/atomic decrement |
-| Notification analytics | Không cần business key hoặc key phân tải | Unordered/at-least-once + dedupe |
-| Cập nhật profile một khách | customerId | Per-customer version |
-| Chuyển tiền A → B | transferId + hai account owners | Multi-key transaction/workflow |
+| Updating order status | `orderId` | Per-aggregate order + version |
+| Debiting same account | `accountId` | Per-account serialization/ledger invariant |
+| Reserving a seat | `seatId` | Atomic single-resource transition |
+| Holding stock in a warehouse | `sku + warehouseId` | Per-resource atomic capacity |
+| Campaign-wide coupon limit | `campaignId` | Shared quota/atomic decrement |
+| Notification analytics | No business key needed or load-balancing key | Unordered/at-least-once + dedupe |
+| Updating one customer profile | `customerId` | Per-customer version |
+| Transferring funds A → B | `transferId` + both account owners | Multi-key transaction/workflow |
 
-Key cuối cùng phải theo owner và invariant thực tế.
+Keys must always follow real ownership and invariants.
 
-## 26. Kiểm thử ordering và concurrency
+## 26. Testing Ordering and Concurrency
 
-### 26.1. Cùng key, hai command
+### 26.1. Same Key, Two Commands
 
 ~~~text
 Given:
@@ -956,224 +956,224 @@ Given:
 When:
   Command A: StartPacking(expectedVersion=5)
   Command B: Cancel(expectedVersion=5)
-  chạy đồng thời
+  execute concurrently
 
 Then:
-  Chỉ một transition hợp lệ thắng theo state machine.
-  Command còn lại nhận conflict/terminal state rõ.
-  Không có hai side effects không tương thích.
+  Only one valid transition wins per the state machine.
+  The other command gets a clear conflict/terminal state.
+  No two incompatible side effects occur.
 ~~~
 
-### 26.2. Khác key, có thể song song
+### 26.2. Different Keys Can Run in Parallel
 
 ~~~text
 Given:
-  order-101 và order-102 độc lập
+  independent order-101 and order-102
 
 When:
-  consumer nhận event của cả hai
+  consumer receives events for both
 
 Then:
-  hai keys có thể xử lý song song
-  mỗi aggregate vẫn tăng version tuần tự
+  both keys can process in parallel
+  each aggregate still increments versions sequentially
 ~~~
 
-### 26.3. Event đảo thứ tự
+### 26.3. Out-of-Order Events
 
-Projection version 8 nhận version 10 rồi version 9. Kiểm tra:
-- Version 10 không bị áp dụng sai nếu là delta.
-- Gap được buffer/retry/repair.
-- Version 9 tới sau không ghi lùi state.
-- Alert phát khi gap kéo dài.
-- Replay không tạo side effect trùng.
+Projection at version 8 receives version 10 then version 9. Verify:
+- Version 10 is not wrongly applied if it is a delta.
+- Gap is buffered/retried/repaired.
+- Version 9 arriving afterward does not regress state.
+- Alerts fire when gaps linger.
+- Replays do not duplicate side effects.
 
-### 26.4. Partition rebalance
+### 26.4. Partition Rebalances
 
-- Consumer A đang xử lý record v5 thì mất ownership.
-- Consumer B nhận partition và bắt đầu v6.
-- A vẫn còn task async chưa dừng.
-- Test fencing/version checks chặn A ghi sau B.
-- Offset commit không bỏ sót record.
+- Consumer A is processing record v5 and loses ownership.
+- Consumer B receives the partition and starts v6.
+- A still has an uncancelled async task running.
+- Verify fencing/version checks block A from writing after B.
+- Offset commits never drop records.
 
-### 26.5. Outbox relay song song
+### 26.5. Parallel Outbox Relays
 
-Hai relay workers đọc version 4 và 5 của cùng order. Ép version 5 publish trước. Xác minh consumer phát hiện gap và không áp dụng sai; hoặc relay policy giữ publish order theo aggregate.
+Two relay workers read versions 4 and 5 of the same order. Force version 5 to publish first. Verify the consumer detects the gap and avoids misapplying it; or verify the relay policy preserves per-aggregate publish order.
 
-### 26.6. Partition expansion
+### 26.6. Partition Expansion
 
-Phát events cùng key trước và sau khi tăng partition count. Kiểm tra migration strategy bảo toàn order/sequence, không để consumer cũ/mới ghi đè nhau.
+Emit events with the same key before and after increasing partition count. Verify the migration strategy preserves ordering/sequences without old and new consumers overwriting each other.
 
-### 26.7. Retry và duplicate
+### 26.7. Retries and Duplicates
 
-- Cùng eventId gửi hai lần.
-- Hai event khác eventId nhưng cùng aggregateVersion.
-- Command retry với cùng idempotency key.
-- Retry topic trả event cũ sau event mới.
-- DLQ replay sau khi aggregate đã chuyển terminal.
+- Same `eventId` delivered twice.
+- Two events with different `eventId`s sharing the same `aggregateVersion`.
+- Command retried with the same idempotency key.
+- Retry topic delivers an older event behind a newer one.
+- DLQ replay after the aggregate has already reached a terminal state.
 
-### 26.8. Global quota
+### 26.8. Global Quotas
 
-Hai trăm customer keys đồng thời xin 100 coupon. Per-customer ordering không đủ. Kiểm atomic quota owner/escrow allocation bảo đảm không vượt 100.
+Two hundred customer keys concurrently claim 100 coupons. Per-customer ordering is insufficient. Verify atomic quota owners/escrow allocations never exceed 100.
 
 ### 26.9. Assertions
 
 ~~~text
-aggregate.version không giảm
-không áp dụng delta nếu thiếu sequence trước
-một eventId không tạo side effect hai lần
-cùng key không có hai terminal transitions xung đột
-global invariant vẫn đúng khi nhiều keys chạy song song
-outbox event version phản ánh commit của aggregate
+aggregate.version never decreases
+never apply a delta if prior sequences are missing
+one eventId never creates a side effect twice
+same key never undergoes two conflicting terminal transitions
+global invariant holds when multiple keys run in parallel
+outbox event version matches the aggregate commit
 ~~~
 
-## 27. Observability cho ordering
+## 27. Observability for Ordering
 
-| Metric | Điều cần phát hiện |
+| Metric | What to Detect |
 | --- | --- |
-| aggregate_version_gap | Consumer thiếu version |
-| stale_event_count | Event cũ đến sau |
-| duplicate_event_count | Message/event xử lý lặp |
-| per_key_queue_depth | Hot key hoặc backlog theo aggregate |
-| partition_lag | Consumer chậm ở partition |
-| processing_out_of_order | Completion order sai so với sequence |
-| dlq_count / dlq_age | Event lỗi bị giữ lâu |
-| outbox_publish_lag | Event chưa publish đúng hạn |
-| rebalance_count | Partition ownership biến động |
-| optimistic_lock_conflict | Concurrent state transitions |
-| global_quota_conflict | Nhiều keys cạnh tranh resource chung |
-| hot_key_processing_time | Một key giới hạn throughput |
-| reconciliation_backlog | Sequence gap/workflow chưa khôi phục |
+| `aggregate_version_gap` | Consumers missing versions |
+| `stale_event_count` | Old events arriving late |
+| `duplicate_event_count` | Duplicate messages/events processed |
+| `per_key_queue_depth` | Hot keys or per-aggregate backlogs |
+| `partition_lag` | Consumers lagging on partitions |
+| `processing_out_of_order` | Completion order inverted vs. sequence |
+| `dlq_count` / `dlq_age` | Failed events lingering |
+| `outbox_publish_lag` | Events unpublished beyond threshold |
+| `rebalance_count` | Partition ownership churn |
+| `optimistic_lock_conflict` | Concurrent state transitions |
+| `global_quota_conflict` | Multiple keys contending on shared resource |
+| `hot_key_processing_time` | Single key bottlenecking throughput |
+| `reconciliation_backlog` | Unrecovered sequence gaps/workflows |
 
-### 27.1. Trace fields
+### 27.1. Trace Fields
 
-Có thể đưa vào span/log:
-- aggregateId (ẩn danh hoặc hạn chế cardinality).
-- aggregateVersion/sequence.
-- eventId, correlationId, causationId.
-- topic/partition/offset.
-- consumer instance/version.
-- retry count, processing attempt.
-- state before/after.
+Include in spans/logs:
+- `aggregateId` (anonymized or bounded cardinality).
+- `aggregateVersion`/sequence.
+- `eventId`, `correlationId`, `causationId`.
+- `topic`/`partition`/`offset`.
+- Consumer instance/version.
+- Retry count, processing attempt.
+- State before/after.
 
-Không dùng từng aggregateId làm metric label có cardinality vô hạn. Log/tracing phải tuân chính sách PII và secret.
+Never put raw `aggregateId`s into unbounded-cardinality metric labels. Logs/traces must comply with PII and secret policies.
 
-### 27.2. Alert theo business impact
+### 27.2. Alert by Business Impact
 
-Một version gap kéo dài trên Order có thể ảnh hưởng fulfillment; gap trên telemetry không quan trọng tương tự. Alert dựa trên owner, loại event, age và business impact, không chỉ tổng số gap.
+A persistent version gap on an Order can halt fulfillment; a gap on telemetry does not carry the same impact. Alert based on owner, event type, age, and business impact, rather than raw total gap counts alone.
 
-## 28. Phản mẫu thường gặp
+## 28. Common Anti-Patterns
 
-**“Kafka giữ thứ tự nên toàn hệ thống đã ordered.”**  
-Sai. Kafka chỉ có thứ tự trong partition; consumer async, retries và side effects có thể đảo.
+**"Kafka guarantees order, so the whole system is ordered."**  
+False. Kafka guarantees order only within a partition; async consumers, retries, and side effects can reorder outcomes.
 
-**“Sắp xếp theo timestamp là đủ.”**  
-Sai. Clock skew, commit delay và duplicate timestamp làm timestamp không chứng minh causal/commit order.
+**"Sorting by timestamp is enough."**  
+False. Clock skew, commit delays, and duplicate timestamps prevent timestamps from proving causal/commit order.
 
-**“Dùng customerId làm key thì bảo vệ được stock.”**  
-Sai. Hai customer khác nhau vẫn cạnh tranh cùng SKU. Key phải theo invariant resource.
+**"Using `customerId` as the key protects stock."**  
+False. Different customers still compete for the same SKU. Keys must follow the invariant resource.
 
-**“Tăng partition count luôn tăng throughput mà không có ảnh hưởng.”**  
-Sai. Key mapping có thể thay đổi, gây hai lanes cho cùng aggregate qua thời điểm cutover.
+**"Increasing partition count always boosts throughput safely."**  
+False. Key mappings shift, creating two concurrent lanes for the same aggregate across cutover.
 
-**“Consumer concurrency=10 vẫn giữ per-key order tự nhiên.”**  
-Không nếu code dispatch records cùng key đồng thời. Cần per-key serialization hoặc version/CAS.
+**"Consumer concurrency=10 naturally keeps per-key order."**  
+Not if code dispatches same-key records concurrently. Per-key serialization or version/CAS is required.
 
-**“Outbox có createdAt nên relay chỉ cần ORDER BY createdAt.”**  
-Chưa đủ khi nhiều workers claim/publish đồng thời. Dùng aggregate sequence và relay policy.
+**"Outbox has `createdAt`, so the relay just runs `ORDER BY createdAt`."**  
+Insufficient when multiple workers claim/publish concurrently. Use aggregate sequences and relay policies.
 
-**“Idempotency bảo đảm command A chạy trước B.”**  
-Không. Idempotency chỉ xử lý lặp cùng operation; ordering cần sequence/precondition.
+**"Idempotency ensures command A runs before B."**  
+No. Idempotency handles repeating the same operation; ordering requires sequences/preconditions.
 
-**“Global sequence database tự động bằng commit order.”**  
-Không. Sequence có thể được cấp trước và transaction commit sau theo thứ tự khác.
+**"Database global sequence automatically equals commit order."**  
+No. Sequences may be allocated before transactions commit in a different order.
 
-**“Per-key ordering bảo vệ mọi invariant.”**  
-Không khi invariant liên quan nhiều keys, campaign quota hoặc cross-resource transfer.
+**"Per-key ordering protects every invariant."**  
+No, when invariants span multiple keys, campaign quotas, or cross-resource transfers.
 
-**“Đưa event lỗi vào DLQ rồi tiếp tục mọi event sau.”**  
-Có thể làm consumer state thiếu transition bắt buộc. Cần gap/quarantine/replay policy.
+**"Send failed events to DLQ and continue processing all later events."**  
+Can leave consumer state missing mandatory transitions. Requires gap/quarantine/replay policies.
 
-**“Event đến muộn cứ ghi đè vì nó mới được nhận.”**  
-Sai. Arrival time không phải business version; có thể làm state regression.
+**"Late-arriving events should always overwrite because they just arrived."**  
+False. Arrival time is not business version; overwriting causes state regression.
 
-**“Có aggregateVersion là không cần idempotency.”**  
-Không. Duplicate side effects cùng version vẫn có thể xảy ra nếu handler không dedupe.
+**"Having `aggregateVersion` eliminates the need for idempotency."**  
+No. Duplicate side effects at the same version can still happen if handlers do not deduplicate.
 
-**“Một global queue là cách đơn giản nhất.”**  
-Nó có thể trở thành bottleneck và single point of coordination. Chỉ dùng nếu global order thực sự là requirement.
+**"One global queue is the simplest solution."**  
+It becomes a bottleneck and single point of coordination. Use only when global total order is genuinely required.
 
-## 29. Bài tập thực hành
+## 29. Practice Exercises
 
-### Bài 1 — Chọn key cho đơn hàng
-OrderCreated, PaymentCaptured, CancelRequested và ShipmentStarted đều mang orderId. Xác định key và state transition để một đơn không vừa bị hủy vừa được giao.
+### Exercise 1 — Choosing an Order Key
+`OrderCreated`, `PaymentCaptured`, `CancelRequested`, and `ShipmentStarted` all carry `orderId`. Define the key and state transitions so an order is never both canceled and shipped.
 
-### Bài 2 — Partition key cho tồn kho
-Inventory có nhiều SKU và warehouse. Chọn key, phân tích SKU hot, giải thích vì sao customerId không bảo vệ stock.
+### Exercise 2 — Partition Key for Inventory
+Inventory spans multiple SKUs and warehouses. Pick the key, analyze hot SKUs, and explain why `customerId` fails to protect stock.
 
-### Bài 3 — Event version gap
-Projection version 8 nhận version 10 trước version 9. Viết chiến lược cho event delta và snapshot; định nghĩa timeout, DLQ và reconciliation.
+### Exercise 3 — Event Version Gap
+Projection at version 8 receives version 10 before version 9. Write strategies for delta vs. snapshot events; define timeouts, DLQ, and reconciliation.
 
-### Bài 4 — Consumer concurrency
-Kafka partition có offsets 100, 101, 102 cùng orderId. Consumer poll tuần tự nhưng dispatch executor; 101 hoàn thành trước 100. Sửa thiết kế và kiểm offset commit.
+### Exercise 4 — Consumer Concurrency
+A Kafka partition has offsets 100, 101, 102 for the same `orderId`. Consumer polls sequentially yet dispatches to an executor; 101 finishes before 100. Fix the design and offset commits.
 
-### Bài 5 — Global quota
-Campaign quota 1.000, partition theo customerId. Thiết kế atomic quota decrement hoặc escrow allocation và nêu trade-off khi một shard hết allowance.
+### Exercise 5 — Global Quota
+Campaign quota 1,000, partitioned by `customerId`. Design atomic quota decrements or escrow allocations and describe trade-offs when one shard runs out of allowance.
 
-### Bài 6 — Tăng partitions
-Topic từ 12 lên 24 partitions. Mô tả rủi ro remap key và kế hoạch cutover/drain/version validation.
+### Exercise 6 — Expanding Partitions
+Topic scales from 12 to 24 partitions. Describe key-remapping risks and a cutover/drain/version-validation plan.
 
-### Bài 7 — Timestamp và causality
-Service A ghi occurredAt=10:00:01.100; service B ghi event phụ thuộc occurredAt=10:00:00.900 do clock lệch. Chỉ ra vì sao sort timestamp sai và cách dùng causationId/aggregateVersion.
+### Exercise 7 — Timestamps and Causality
+Service A records `occurredAt=10:00:01.100`; service B records a dependent event `occurredAt=10:00:00.900` due to clock skew. Show why timestamp sorting fails and how to use `causationId`/`aggregateVersion`.
 
-### Bài 8 — Outbox relay
-Hai workers publish aggregate version 4 và 5 ngược thứ tự. Chọn relay serialization, partition key và consumer gap handling.
+### Exercise 8 — Outbox Relay
+Two workers publish aggregate versions 4 and 5 out of order. Choose relay serialization, partition keys, and consumer gap handling.
 
-### Bài 9 — Transfer nhiều account
-Một transfer cần debit A và credit B; mỗi account có per-key ordering. Thiết kế transfer state machine và xử lý partial success/retry/reconciliation.
+### Exercise 9 — Multi-Account Transfer
+A transfer must debit A and credit B; each account has per-key ordering. Design the transfer state machine and handle partial success/retries/reconciliation.
 
-### Bài 10 — Đánh giá global ordering
-Một sản phẩm muốn mọi event trong toàn công ty có một sequence tăng dần. Xác định requirement nào thực sự cần total order, đề xuất scope nhỏ hơn và tính chi phí sequencer.
+### Exercise 10 — Evaluating Global Ordering
+A product team wants one incrementing sequence for every company event. Identify which requirements truly need total order, propose narrower scopes, and calculate sequencer costs.
 
-## 30. Checklist trước khi công bố guarantee ordering
+## 30. Pre-Commitment Ordering Checklist
 
-### Business scope
-- [ ] Đã nêu rõ ordering cần theo business key nào.
-- [ ] Key phản ánh resource/invariant owner thực sự.
-- [ ] Đã nhận diện invariant liên quan nhiều keys.
-- [ ] Không yêu cầu global total order cho aggregate độc lập.
-- [ ] Causal dependencies và state machine được mô tả.
+### Business Scope
+- [ ] Explicitly stated which business key requires ordering.
+- [ ] Key reflects the actual resource/invariant owner.
+- [ ] Identified invariants spanning multiple keys.
+- [ ] Did not demand global total order for independent aggregates.
+- [ ] Causal dependencies and state machines documented.
 
-### Producer/storage
-- [ ] Owner cấp aggregateVersion/sequence trong transaction.
-- [ ] State transition dùng expected state/version hoặc atomic constraint.
-- [ ] Outbox event cùng commit với state.
-- [ ] Relay không publish đảo version cùng aggregate, hoặc consumer có gap handling.
-- [ ] Partition key ổn định và có plan khi thay partition count.
+### Producer/Storage
+- [ ] Owner issues `aggregateVersion`/sequence inside the transaction.
+- [ ] State transitions use expected state/version or atomic constraints.
+- [ ] Outbox events commit alongside state.
+- [ ] Relay avoids inverting versions per aggregate, or consumers handle gaps.
+- [ ] Partition keys are stable with a plan for partition-count changes.
 
 ### Consumer
-- [ ] Cùng key không chạy side effects đồng thời trái contract.
-- [ ] Duplicate event được dedupe.
-- [ ] Stale version bị bỏ qua an toàn.
-- [ ] Version gap được buffer/retry/snapshot/reconcile đúng loại event.
-- [ ] Offset/ack chỉ commit theo semantics xử lý.
-- [ ] Retry/DLQ/replay không phá sequence.
-- [ ] Rebalance/worker cũ có fencing/version protection khi cần.
+- [ ] Same key never executes conflicting concurrent side effects.
+- [ ] Duplicate events are deduplicated.
+- [ ] Stale versions are safely ignored.
+- [ ] Version gaps are buffered/retried/snapshotted/reconciled appropriately per event type.
+- [ ] Offsets/acks commit only per processing semantics.
+- [ ] Retries/DLQs/replays do not corrupt sequences.
+- [ ] Rebalances/stale workers have fencing/version protection when needed.
 
-### Global invariants
-- [ ] Campaign quota, stock và multi-account operations có owner/atomic coordination riêng.
-- [ ] Không dùng per-key order để tuyên bố global guarantee.
-- [ ] Nếu dùng sequencer/consensus, đã đánh giá availability, latency và failover.
-- [ ] Có epoch/fencing nếu leader/lease có thể thay.
-- [ ] Có reconciliation khi nhiều service không cùng transaction.
+### Global Invariants
+- [ ] Campaign quotas, stock, and multi-account ops have dedicated owners/atomic coordination.
+- [ ] Never claim global guarantees from per-key ordering.
+- [ ] If using sequencers/consensus, evaluated availability, latency, and failover.
+- [ ] Epochs/fencing exist if leaders/leases can shift.
+- [ ] Reconciliation exists when services do not share transactions.
 
 ### Operations
-- [ ] Metrics có gap, stale, duplicate, hot key, partition lag, outbox lag.
-- [ ] Alert dựa trên age và business impact.
-- [ ] Load tests gồm hot key và cross-key contention.
-- [ ] Partition migration/replay có runbook.
-- [ ] Contract công bố rõ phạm vi, duplicate, ordering và version semantics.
+- [ ] Metrics cover gaps, stale events, duplicates, hot keys, partition lag, outbox lag.
+- [ ] Alerts reflect age and business impact.
+- [ ] Load tests include hot keys and cross-key contention.
+- [ ] Runbooks exist for partition migrations/replays.
+- [ ] Contracts explicitly state scope, duplicates, ordering, and version semantics.
 
-## 31. Mẫu ADR
+## 31. Sample ADR
 
 ~~~markdown
 # ADR: Business-Key Ordering Strategy
@@ -1181,9 +1181,9 @@ Một sản phẩm muốn mọi event trong toàn công ty có một sequence t�
 ## Context
 - Aggregate/resource:
 - Business invariant:
-- Operations/events cạnh tranh:
+- Competing operations/events:
 - Throughput and hot-key profile:
-- Các service/queues/database tham gia:
+- Participating services/queues/databases:
 
 ## Ordering requirement
 - Key:
@@ -1203,7 +1203,7 @@ Một sản phẩm muốn mọi event trong toàn công ty có một sequence t�
 - Optimistic/pessimistic concurrency:
 - Cross-key coordination:
 - Fencing/epoch:
-- Global sequencer (nếu thật sự cần):
+- Global sequencer (only if truly required):
 
 ## Alternatives
 - Single global queue:
@@ -1230,19 +1230,19 @@ Một sản phẩm muốn mọi event trong toàn công ty có một sequence t�
 - Metrics and alerts:
 ~~~
 
-## 32. Tổng kết
+## 32. Summary
 
-**Ordering phải được định nghĩa theo phạm vi nghiệp vụ cần bảo vệ.** Nhiều aggregate độc lập có thể chạy song song; các thao tác cùng aggregate hoặc cùng resource cần một thứ tự có thể kiểm chứng. Broker partition, aggregate version, database transaction, causal metadata và global sequencer cung cấp các lớp bảo đảm khác nhau, không thể đánh đồng.
+**Ordering must be defined by the business scope requiring protection.** Independent aggregates can run in parallel; operations on the same aggregate or resource require a verifiable order. Broker partitions, aggregate versions, database transactions, causal metadata, and global sequencers offer different layers of guarantees that must not be conflated.
 
-Các nguyên tắc cần nhớ:
+Principles to remember:
 
-1. **Chọn business key theo invariant.** orderId bảo vệ state của một đơn; sku/warehouse bảo vệ stock; campaignId bảo vệ quota chung.
-2. **Phân biệt per-key, per-partition, causal và global order.** Không quảng cáo guarantee rộng hơn cơ chế thực tế.
-3. **Dùng version/sequence ở owner.** Timestamp và arrival order không chứng minh commit order.
-4. **Broker order chưa phải end-to-end order.** Consumer concurrency, retries, DLQ, rebalance và side effects có thể làm đảo kết quả.
-5. **Idempotency và ordering giải quyết hai bài toán khác nhau.** Cần cả hai khi có duplicate và concurrent commands.
-6. **Per-key order không bảo vệ invariant nhiều key.** Quota chung, multi-SKU và transfer cần transaction/coordination ở owner.
-7. **Global order có chi phí.** Chỉ dùng trong scope thực sự cần, với sequencer/consensus/fencing và kế hoạch failover.
-8. **Kiểm thử cả lúc bình thường lẫn khi lỗi.** Duplicate, gap, hot key, partition expansion, consumer crash và replay là một phần contract.
+1. **Choose business keys by invariants.** `orderId` protects an order's state; `sku`/`warehouse` protects stock; `campaignId` protects shared quotas.
+2. **Distinguish per-key, per-partition, causal, and global order.** Never advertise guarantees broader than your actual mechanisms.
+3. **Use owner-side versions/sequences.** Timestamps and arrival order never prove commit order.
+4. **Broker order is not end-to-end order.** Consumer concurrency, retries, DLQs, rebalances, and side effects can invert results.
+5. **Idempotency and ordering solve two different problems.** Both are needed under duplicates and concurrent commands.
+6. **Per-key ordering does not protect multi-key invariants.** Shared quotas, multi-SKU carts, and transfers need owner transactions/coordination.
+7. **Global ordering has costs.** Restrict it to scopes genuinely needing it, backed by sequencers/consensus/fencing and failover plans.
+8. **Test both normal operation and failures.** Duplicates, gaps, hot keys, partition expansion, consumer crashes, and replays are part of the contract.
 
-Câu hỏi review cuối cùng: **“Thứ tự nào thực sự cần thiết để giữ invariant, ai có quyền cấp sequence, và điều gì xảy ra khi một event cũ đến sau event mới?”** Một thiết kế tốt trả lời được ba câu hỏi đó mà vẫn cho phép các business keys độc lập xử lý song song.
+Final review question: **"Which ordering is genuinely required to uphold the invariant, who has authority to issue sequences, and what happens when an older event arrives after a newer one?"** A sound design answers all three while letting independent business keys run in parallel.

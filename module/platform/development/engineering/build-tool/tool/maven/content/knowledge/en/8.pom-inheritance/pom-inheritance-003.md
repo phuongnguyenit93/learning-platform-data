@@ -1,34 +1,34 @@
-# Kế thừa groupId, version và giữ artifactId riêng trong Maven POM
+# Inheriting `groupId` and `version` While Keeping a Separate `artifactId` in Maven POM
 
-Trong một dự án Maven gồm nhiều module, thường có nhiều tệp `pom.xml` cùng thuộc một nhóm phần mềm và cùng chu kỳ phiên bản. Nếu mỗi module lặp lại `groupId` và `version`, chỉ cần đổi tên nhóm hoặc nâng phiên bản đã phải sửa nhiều nơi, dễ tạo ra những module mang tọa độ không nhất quán.
+In a Maven project with multiple modules, there are typically multiple `pom.xml` files belonging to the same software group and sharing the same release cycle. If every module repeats `groupId` and `version`, merely renaming the group or bumping the version requires editing many places and easily produces modules with inconsistent coordinates.
 
-**POM inheritance (kế thừa POM)** cho phép một module **nhận `groupId` và `version` từ POM cha**, trong khi vẫn khai báo **`artifactId` riêng** để giữ danh tính của chính module đó.
+**POM inheritance** allows a module to **inherit `groupId` and `version` from a parent POM**, while still declaring its own **`artifactId`** to preserve that module's identity.
 
-Ví dụ:
+Example:
 
 ```text
-POM cha:
+Parent POM:
     com.example.training:training-parent:1.0.0-SNAPSHOT
 
-POM con sau khi kế thừa:
+Child POM after inheritance:
     com.example.training:greeting-api:1.0.0-SNAPSHOT
 ```
 
-Hai dự án có cùng `groupId` và `version` nhưng có `artifactId` khác nhau. **`training-parent` là artifact của POM cha; `greeting-api` là artifact của POM con.** Maven không tự đổi artifactId của POM con thành artifactId của cha.
+Both projects share the same `groupId` and `version` but have different `artifactId`s. **`training-parent` is the artifact of the parent POM; `greeting-api` is the artifact of the child POM.** Maven does not automatically change the child POM's artifactId to the parent's artifactId.
 
-Bài này giải thích cách Maven nhận diện parent, quy tắc thừa kế các tọa độ, ví dụ Maven/Java 17 có thể chạy, cách kiểm tra effective POM, khi nào nên ghi đè và những lỗi thường gặp.
+This lesson explains how Maven identifies the parent, the exact coordinate inheritance rules, a runnable Maven/Java 17 example, how to inspect the effective POM, when to override, and common mistakes.
 
-## 1. Ôn lại tọa độ Maven và quan hệ parent–child
+## 1. Reviewing Maven Coordinates and the Parent–Child Relationship
 
-Một artifact Maven được nhận diện thông dụng bằng ba thành phần `groupId:artifactId:version`:
+A Maven artifact is commonly identified by three components `groupId:artifactId:version`:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| `groupId` | Nhóm/không gian định danh cho dự án hoặc tổ chức. | `com.example.training` |
-| `artifactId` | Tên định danh của artifact trong nhóm. | `greeting-api` |
-| `version` | Phiên bản artifact. | `1.0.0-SNAPSHOT` |
+| `groupId` | Group/identifier namespace for a project or organization. | `com.example.training` |
+| `artifactId` | Identifying name of the artifact within the group. | `greeting-api` |
+| `version` | Artifact version. | `1.0.0-SNAPSHOT` |
 
-Khi tệp POM là dự án độc lập, bạn thường khai báo đủ cả ba:
+When a POM file is a standalone project, you typically declare all three:
 
 ```xml
 <groupId>com.example.training</groupId>
@@ -36,9 +36,9 @@ Khi tệp POM là dự án độc lập, bạn thường khai báo đủ cả ba
 <version>1.0.0-SNAPSHOT</version>
 ```
 
-Đây chỉ là **đoạn XML trong phần tử `<project>`**, chưa phải một POM hoàn chỉnh.
+This is only an **XML snippet inside the `<project>` element**, not a complete POM.
 
-Khi dùng parent, `groupId` và `version` của con có thể được **kế thừa** thay vì lặp lại. Tệp POM con cần chỉ ra parent bằng phần tử `<parent>`, gồm **tọa độ của chính POM cha**:
+When using a parent, the child's `groupId` and `version` can be **inherited** instead of repeated. The child POM needs to point to the parent using the `<parent>` element, containing **the coordinates of the parent POM itself**:
 
 ```xml
 <parent>
@@ -50,41 +50,41 @@ Khi dùng parent, `groupId` và `version` của con có thể được **kế th
 <artifactId>greeting-api</artifactId>
 ```
 
-Các thành phần cần phân biệt:
+Elements to distinguish:
 
-- `<parent><groupId>`, `<parent><artifactId>` và `<parent><version>` **xác định cha là ai** để Maven tìm và nạp mô hình cha.
-- `<project><artifactId>` nằm ngoài `<parent>` **xác định chính dự án con**.
-- Vì POM con không khai báo `<project><groupId>` và `<project><version>`, Maven lấy hai giá trị tương ứng từ parent.
-- Tọa độ cuối của con vẫn là `com.example.training:greeting-api:1.0.0-SNAPSHOT`.
+- `<parent><groupId>`, `<parent><artifactId>`, and `<parent><version>` **identify who the parent is** so Maven can locate and load the parent model.
+- `<project><artifactId>` outside `<parent>` **identifies the child project itself**.
+- Because the child POM does not declare `<project><groupId>` and `<project><version>`, Maven takes both values from the parent.
+- The child's final coordinates remain `com.example.training:greeting-api:1.0.0-SNAPSHOT`.
 
-**Mấu chốt:** `parent.artifactId` là tên của cha, còn `project.artifactId` là tên của con. Đừng lấy `training-parent` làm artifactId của mọi module chỉ vì module đó kế thừa parent.
+**Key takeaway:** `parent.artifactId` is the parent's name, whereas `project.artifactId` is the child's name. Do not use `training-parent` as the artifactId of every module simply because those modules inherit from the parent.
 
-## 2. Quy tắc kế thừa chính xác
+## 2. Exact Inheritance Rules
 
-Maven sử dụng POM cha trong quá trình xây dựng mô hình dự án con. Với hai trường `groupId` và `version` ở cấp `project`:
+Maven uses the parent POM when building the child project's model. For the two `project`-level fields `groupId` and `version`:
 
-1. Nếu **POM con không khai báo** trường đó, Maven kế thừa giá trị của cha.
-2. Nếu **POM con khai báo rõ** trường đó, giá trị của con có thể ghi đè giá trị kế thừa.
-3. `artifactId` của chính POM con vẫn **phải khai báo riêng** để định danh artifact con.
-4. `artifactId` nằm trong `<parent>` **không thay thế** cho `artifactId` ở cấp `<project>`.
+1. If the **child POM does not declare** that field, Maven inherits the parent's value.
+2. If the **child POM explicitly declares** that field, the child's value can override the inherited value.
+3. The child POM's own `artifactId` **must still be declared separately** to identify the child artifact.
+4. The `artifactId` inside `<parent>` **does not substitute** for `artifactId` at the `<project>` level.
 
-Bảng các trường hợp, giả sử parent có tọa độ `com.example.training:training-parent:1.0.0`:
+Table of cases, assuming the parent has coordinates `com.example.training:training-parent:1.0.0`:
 
-| Khai báo ở cấp `project` của con | Tọa độ hiệu lực của con |
+| Declared at the Child's `project` Level | Effective Coordinates of the Child |
 | --- | --- |
-| Chỉ `<artifactId>api</artifactId>` | `com.example.training:api:1.0.0` |
-| `<groupId>com.example.services</groupId>` và `<artifactId>api</artifactId>` | `com.example.services:api:1.0.0` |
-| `<artifactId>api</artifactId>` và `<version>2.0.0</version>` | `com.example.training:api:2.0.0` |
+| Only `<artifactId>api</artifactId>` | `com.example.training:api:1.0.0` |
+| `<groupId>com.example.services</groupId>` and `<artifactId>api</artifactId>` | `com.example.services:api:1.0.0` |
+| `<artifactId>api</artifactId>` and `<version>2.0.0</version>` | `com.example.training:api:2.0.0` |
 | `<groupId>com.example.services</groupId>`, `<artifactId>api</artifactId>`, `<version>2.0.0</version>` | `com.example.services:api:2.0.0` |
-| Không có `<artifactId>` của con | POM con thiếu định danh bắt buộc; Maven không tự lấy artifactId của parent để dùng thay. |
+| No `<artifactId>` on the child | The child POM lacks a required identifier; Maven does not automatically copy the parent's artifactId as a fallback. |
 
-Việc ghi đè `groupId` hoặc `version` đôi khi cần thiết, nhưng nên có chủ đích. Nếu mục tiêu là một tập module cùng nhóm và cùng release, **để con kế thừa** giúp giảm việc cập nhật thủ công.
+Overriding `groupId` or `version` is occasionally necessary, but it should be intentional. If the goal is a set of modules sharing a group and release cycle, **letting children inherit** reduces manual updates.
 
-### Vì sao artifactId không được kế thừa như hai trường còn lại?
+### Why Is `artifactId` Not Inherited Like the Other Two Fields?
 
-Mỗi module Maven là một dự án có danh tính riêng. Nếu POM cha và mọi POM con đều có cùng `groupId`, `artifactId` và `version` thì không còn phân biệt được các artifact ở cùng tọa độ. Maven cho phép nhiều dự án cùng nhóm và phiên bản, nhưng `artifactId` phải phản ánh module của chính mình.
+Each Maven module is a project with its own identity. If the parent POM and every child POM all shared the same `groupId`, `artifactId`, and `version`, artifacts at the same coordinates could no longer be distinguished. Maven allows multiple projects to share a group and version, but `artifactId` must reflect the module itself.
 
-Ví dụ trong một ứng dụng:
+For example, in an application:
 
 ```text
 com.example.training:training-parent:1.0.0-SNAPSHOT   (packaging pom)
@@ -93,13 +93,13 @@ com.example.training:service-api:1.0.0-SNAPSHOT       (packaging jar)
 com.example.training:cli-tool:1.0.0-SNAPSHOT          (packaging jar)
 ```
 
-Các module có thể kế thừa cùng parent, nhưng một dependency muốn dùng `service-api` phải trỏ tới `service-api`, không trỏ tới `training-parent`. `artifactId` ở con chính là điều giữ cho các artifact phân biệt được.
+Modules can inherit from the same parent, but a dependency wanting `service-api` must point to `service-api`, not `training-parent`. The child's `artifactId` is what keeps artifacts distinct.
 
-## 3. Tệp parent POM và cách khai báo `<parent>`
+## 3. The Parent POM File and How to Declare `<parent>`
 
-POM cha dùng để chia sẻ cấu hình thường có `<packaging>pom</packaging>`. Nó có thể đồng thời làm POM tổng hợp nhiều module, nhưng **kế thừa** và **tổng hợp** là hai quan hệ khác nhau (xem mục 7).
+A parent POM used to share configuration usually has `<packaging>pom</packaging>`. It can simultaneously serve as an aggregator POM for multiple modules, but **inheritance** and **aggregation** are two separate relationships (see section 7).
 
-Một POM con tối thiểu có parent thường gồm `modelVersion`, `parent` và `artifactId`:
+A minimal child POM with a parent typically consists of `modelVersion`, `parent`, and `artifactId`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -119,24 +119,24 @@ Một POM con tối thiểu có parent thường gồm `modelVersion`, `parent` 
 </project>
 ```
 
-Đây là **POM con hoàn chỉnh về cấu trúc XML**; để thực sự chạy build, Maven phải tìm được POM cha trùng tọa độ. Trong ví dụ, parent được đặt ở thư mục phía trên, nên `../pom.xml` là đường dẫn thích hợp.
+This is a **structurally complete XML child POM**; to actually run a build, Maven must be able to find a parent POM with matching coordinates. In the example, the parent sits in the directory above, so `../pom.xml` is the appropriate path.
 
-Các chi tiết đáng chú ý:
+Notable details:
 
-- `<parent>` là **tham chiếu đến POM cha**. Maven cần giải quyết parent trước khi hoàn thiện mô hình dự án con.
-- Ba trường trong `<parent>` phải khớp với tọa độ thật của cha: `com.example.training:training-parent:1.0.0-SNAPSHOT`.
-- `<relativePath>../pom.xml</relativePath>` chỉ nơi tìm POM cha trong cây thư mục cục bộ. Đây là đường dẫn **tương đối từ vị trí POM con**, không phải từ thư mục chạy lệnh Maven.
-- Nếu không ghi `relativePath`, Maven thường mặc định kiểm tra `../pom.xml`. Viết tường minh giúp người học thấy rõ quan hệ đường dẫn.
-- Nếu parent được lấy từ repository và không muốn Maven tìm một POM ở đường dẫn cục bộ mặc định, có thể dùng `<relativePath/>`.
-- Nếu parent không thể giải quyết từ vị trí phù hợp hoặc repository, Maven không thể xây dựng đúng mô hình con và sẽ báo lỗi.
+- `<parent>` is a **reference to the parent POM**. Maven must resolve the parent before finalizing the child project model.
+- The three fields inside `<parent>` must match the parent's actual coordinates: `com.example.training:training-parent:1.0.0-SNAPSHOT`.
+- `<relativePath>../pom.xml</relativePath>` specifies where to look for the parent POM in the local directory tree. This path is **relative to the location of the child POM**, not the working directory from which the Maven command is run.
+- If `relativePath` is omitted, Maven normally checks `../pom.xml` by default. Writing it explicitly helps learners see the path relationship clearly.
+- If the parent is fetched from a repository and you do not want Maven to look for a POM at the default local path, you can use `<relativePath/>`.
+- If the parent cannot be resolved from the appropriate location or repository, Maven cannot build the child model properly and will report an error.
 
-**Chú ý:** `<version>` trong `<parent>` là phiên bản **cha được tham chiếu**. Nó phải được biết để tìm cha; không thể bỏ trường này chỉ vì dự án con muốn kế thừa `project.version`.
+**Note:** `<version>` inside `<parent>` is the version of the **referenced parent**. It must be known in order to locate the parent; you cannot omit this field just because the child project wants to inherit `project.version`.
 
-## 4. Ví dụ thực hành hoàn chỉnh với Java 17
+## 4. Complete Practical Example with Java 17
 
-Ví dụ sau tạo một dự án gồm parent POM và module Java tên `greeting-api`. Mục tiêu là **cho thấy POM con không khai báo groupId/version mà vẫn build được và có tọa độ chính xác**.
+The following example creates a project consisting of a parent POM and a Java module named `greeting-api`. The goal is **to demonstrate that a child POM can omit `groupId`/`version` and still build with the exact expected coordinates**.
 
-### 4.1. Cấu trúc thư mục
+### 4.1. Directory Structure
 
 ```text
 training-parent/
@@ -152,9 +152,9 @@ training-parent/
                             └── App.java
 ```
 
-`training-parent/pom.xml` là POM cha và aggregator. `training-parent/greeting-api/pom.xml` là POM con. `App.java` thuộc package Java `com.example.training`; tên package đó có thể trùng quy ước `groupId` nhưng đây là **hai khái niệm độc lập**. Maven không yêu cầu package Java và groupId phải giống hệt.
+`training-parent/pom.xml` is the parent POM and aggregator. `training-parent/greeting-api/pom.xml` is the child POM. `App.java` belongs to the Java package `com.example.training`; that package name may match the `groupId` convention, but these are **two independent concepts**. Maven does not require the Java package and `groupId` to be identical.
 
-Có thể tạo thư mục bằng IDE hoặc dùng lệnh:
+You can create the directories via an IDE or using commands:
 
 Linux/macOS:
 
@@ -208,16 +208,16 @@ Set-Location training-parent
 </project>
 ```
 
-Phân tích:
+Analysis:
 
-- `groupId` = `com.example.training` và `version` = `1.0.0-SNAPSHOT` là hai giá trị POM con có thể kế thừa.
-- `artifactId` = `training-parent` là **tên của chính parent artifact**.
-- `packaging=pom` là loại đóng gói thường dùng cho POM cha và cần thiết khi POM chứa `<modules>` theo kiểu aggregator.
-- `<modules>` khai báo đường dẫn tới module để Maven Reactor có thể build khi chạy từ root. Cấu hình này **không tự tạo quan hệ kế thừa**; quan hệ kế thừa nằm trong `<parent>` của con.
-- `maven.compiler.release=17` làm cấu hình Java 17 có thể được con kế thừa và sử dụng bởi Compiler Plugin.
-- `pluginManagement` chọn phiên bản Maven Compiler Plugin khi nó được sử dụng. Chỉ đặt plugin trong `pluginManagement` không tự buộc mọi plugin bất kỳ chạy; với module `jar`, pha compile thông thường có Compiler Plugin gắn vào lifecycle.
+- `groupId` = `com.example.training` and `version` = `1.0.0-SNAPSHOT` are the two values the child POM can inherit.
+- `artifactId` = `training-parent` is **the name of the parent artifact itself**.
+- `packaging=pom` is the packaging type commonly used for parent POMs and required when a POM contains `<modules>` as an aggregator.
+- `<modules>` declares the path to the module so the Maven Reactor can build it when run from the root. This configuration **does not itself create an inheritance relationship**; inheritance lives in the child's `<parent>`.
+- `maven.compiler.release=17` makes the Java 17 configuration inheritable by the child and used by the Compiler Plugin.
+- `pluginManagement` selects the Maven Compiler Plugin version when it is used. Simply placing a plugin in `pluginManagement` does not force arbitrary plugins to run; for a `jar` module, the standard compile phase has the Compiler Plugin bound to the lifecycle.
 
-Ví dụ dùng Maven phiên bản có khả năng chạy Compiler Plugin 3.14.1 và JDK 17+. Nếu máy chưa cache plugin và dependency, Maven cần truy cập repository để tải chúng.
+The example uses a Maven version capable of running Compiler Plugin 3.14.1 and JDK 17+. If the machine has not cached plugins and dependencies yet, Maven needs repository access to download them.
 
 ### 4.3. Child: `training-parent/greeting-api/pom.xml`
 
@@ -238,22 +238,22 @@ Ví dụ dùng Maven phiên bản có khả năng chạy Compiler Plugin 3.14.1 
 
     <artifactId>greeting-api</artifactId>
     <name>Greeting API</name>
-    <description>Module minh họa kế thừa groupId và version.</description>
+    <description>Module demonstrating groupId and version inheritance.</description>
 </project>
 ```
 
-Đây là điểm chính của bài học: **không có `<groupId>` hoặc `<version>` trực tiếp ở cấp `<project>` của con**. Maven lấy chúng từ cha. Con có `<artifactId>greeting-api</artifactId>` riêng và giữ tên đó khi build.
+Here is the core point of this lesson: **there is no direct `<groupId>` or `<version>` at the child's `<project>` level**. Maven inherits them from the parent. The child has its own `<artifactId>greeting-api</artifactId>` and keeps that name during the build.
 
-Tọa độ hiệu lực:
+Effective coordinates:
 
 ```text
 Parent: com.example.training:training-parent:1.0.0-SNAPSHOT
 Child:  com.example.training:greeting-api:1.0.0-SNAPSHOT
 ```
 
-Vì POM con không khai báo `<packaging>`, mặc định của nó là `jar`, trong khi parent có `packaging=pom`. **`packaging` không được thừa kế như `groupId` và `version`**; dự án con nhận loại đóng gói mặc định hoặc giá trị riêng do nó khai báo.
+Because the child POM does not declare `<packaging>`, its default is `jar`, whereas the parent has `packaging=pom`. **`packaging` is not inherited like `groupId` and `version`**; the child project receives the default packaging type or its own declared value.
 
-### 4.4. Lớp Java: `greeting-api/src/main/java/com/example/training/App.java`
+### 4.4. Java Class: `greeting-api/src/main/java/com/example/training/App.java`
 
 ```java
 package com.example.training;
@@ -262,17 +262,21 @@ public final class App {
     private App() {
     }
 
+    public static String message() {
+        return "Hello from greeting-api";
+    }
+
     public static void main(String[] args) {
-        System.out.println("Hello from greeting-api");
+        System.out.println(message());
     }
 }
 ```
 
-Đây là một chương trình Java 17+ độc lập về phần mã nguồn, không dùng thư viện ngoài. Tệp và package đã khớp cấu trúc thư mục tiêu chuẩn của Maven.
+This is a self-contained Java 17+ program in source form, using no external libraries. The file and package match Maven's standard directory structure.
 
-### 4.5. Build và chạy
+### 4.5. Build and Run
 
-Trong thư mục `training-parent` (gốc chứa parent POM):
+Inside the `training-parent` directory (the root containing the parent POM):
 
 ```bash
 mvn -version
@@ -280,31 +284,31 @@ mvn clean package
 java -cp greeting-api/target/classes com.example.training.App
 ```
 
-Sau khi `mvn clean package` thành công, lệnh Java cuối in **chính xác**:
+After `mvn clean package` succeeds, the final Java command prints **exactly**:
 
 ```text
 Hello from greeting-api
 ```
 
-Log Maven có thể thay đổi theo JDK, Maven, các plugin được tải và môi trường; không nên dự đoán toàn bộ log. Các đầu ra Maven thường nằm dưới `greeting-api/target`, ví dụ `greeting-api/target/classes/com/example/training/App.class` và `greeting-api/target/greeting-api-1.0.0-SNAPSHOT.jar`.
+Maven logs may vary by JDK, Maven version, downloaded plugins, and environment; do not try to match the entire log. Maven outputs typically reside under `greeting-api/target`, such as `greeting-api/target/classes/com/example/training/App.class` and `greeting-api/target/greeting-api-1.0.0-SNAPSHOT.jar`.
 
-Có thể build riêng module con **từ aggregator POM** bằng:
+You can build the child module specifically **from the aggregator POM** using:
 
 ```bash
 mvn -pl :greeting-api -am clean package
 ```
 
-`-pl` (projects list) chọn module trong reactor theo `artifactId`, còn `-am` (also make) yêu cầu Maven bổ sung các project liên quan cần build theo dependency reactor. Trong ví dụ chỉ có một module Java nên lệnh chủ yếu giúp minh họa cách lựa chọn; `-am` không thay thế việc khai báo dependency giữa các module.
+`-pl` (projects list) selects a module in the reactor by `artifactId`, while `-am` (also make) instructs Maven to include related projects needed by reactor dependencies. In this example there is only one Java module, so the command mainly illustrates selection; `-am` does not replace declaring dependencies between modules.
 
-Trên Windows PowerShell, các lệnh `mvn` và `java` có cú pháp tương tự nếu Maven/JDK đã ở `PATH`. Trên dự án dùng Maven Wrapper, có thể thay `mvn` bằng `./mvnw` trên Linux/macOS hoặc `.\mvnw.cmd` trên PowerShell.
+On Windows PowerShell, `mvn` and `java` commands have similar syntax once Maven/JDK are in `PATH`. In projects using Maven Wrapper, you can replace `mvn` with `./mvnw` on Linux/macOS or `.\mvnw.cmd` in PowerShell.
 
-## 5. Kiểm tra Maven đã kế thừa tọa độ thật như mong đợi chưa
+## 5. Checking Whether Maven Actually Inherited the Expected Coordinates
 
-Đừng chỉ nhìn POM con và đoán giá trị. Maven có công cụ kiểm tra mô hình đã xử lý.
+Do not just look at the child POM and guess values. Maven has tools to inspect the processed model.
 
-### 5.1. Dùng Maven Help Plugin để đánh giá các thuộc tính
+### 5.1. Using the Maven Help Plugin to Evaluate Properties
 
-Đứng ở thư mục `training-parent`, dùng `-f` trỏ trực tiếp POM con:
+Standing in `training-parent`, use `-f` to point directly to the child POM:
 
 ```bash
 mvn -f greeting-api/pom.xml help:evaluate -Dexpression=project.groupId -q -DforceStdout
@@ -312,7 +316,7 @@ mvn -f greeting-api/pom.xml help:evaluate -Dexpression=project.artifactId -q -Df
 mvn -f greeting-api/pom.xml help:evaluate -Dexpression=project.version -q -DforceStdout
 ```
 
-Với ví dụ trên, **ba giá trị kỳ vọng** theo thứ tự là:
+For the example above, the **three expected values** in order are:
 
 ```text
 com.example.training
@@ -320,35 +324,35 @@ greeting-api
 1.0.0-SNAPSHOT
 ```
 
-Đây là ba giá trị kỳ vọng **từ ba lệnh riêng**, không phải một stdout duy nhất. Trên một số phiên bản/thiết lập, lần đầu Help Plugin có thể tạo log tải plugin hoặc cảnh báo; `-q -DforceStdout` giúp thu gọn output.
+These are three expected values **from three separate commands**, not a single combined stdout. On some versions/setups, the first run of Help Plugin may emit plugin download logs or warnings; `-q -DforceStdout` keeps output concise.
 
-Để xem cha được tham chiếu:
+To inspect the referenced parent:
 
 ```bash
 mvn -f greeting-api/pom.xml help:evaluate -Dexpression=project.parent.artifactId -q -DforceStdout
 ```
 
-Giá trị kỳ vọng là `training-parent`. So sánh nó với `project.artifactId=greeting-api` sẽ thấy rõ Maven đang phân biệt **artifact của cha** và **artifact của con**.
+The expected value is `training-parent`. Comparing it with `project.artifactId=greeting-api` clearly shows Maven distinguishing the **parent's artifact** from the **child's artifact**.
 
-### 5.2. Xem effective POM
+### 5.2. Inspecting the Effective POM
 
 ```bash
 mvn -f greeting-api/pom.xml help:effective-pom
 ```
 
-Effective POM là mô hình Maven đã tổng hợp sau inheritance, defaults và những cấu hình liên quan. Trong kết quả của module con, các tọa độ hiệu lực sẽ phản ánh `groupId=com.example.training`, `artifactId=greeting-api`, `version=1.0.0-SNAPSHOT`.
+The effective POM is the consolidated Maven model after inheritance, defaults, and relevant configuration. In the child module's output, the effective coordinates will reflect `groupId=com.example.training`, `artifactId=greeting-api`, `version=1.0.0-SNAPSHOT`.
 
-Để ghi mô hình ra tệp dễ xem:
+To write the model to a file for easier inspection:
 
 ```bash
 mvn -f greeting-api/pom.xml help:effective-pom -Doutput=effective-pom.xml
 ```
 
-Vị trí tệp output phụ thuộc cách Help Plugin xử lý đường dẫn và thư mục thực thi. Hãy tìm tệp theo thông báo của plugin và **đừng lấy output được tạo làm POM nguồn thay thế**. Khi kiểm tra một module khác, chỉ định `-f` của module đó để tránh xem nhầm effective POM của parent.
+Where the output file is written depends on how the Help Plugin resolves paths and the execution directory. Locate the file based on the plugin's log message, and **do not treat the generated output as a replacement source POM**. When inspecting another module, specify `-f` for that module to avoid viewing the parent's effective POM by mistake.
 
-### 5.3. Đừng nhầm các thuộc tính khác tên
+### 5.3. Do Not Confuse Differently Named Expressions
 
-| Biểu thức | Kỳ vọng với module `greeting-api` |
+| Expression | Expected Value for Module `greeting-api` |
 | --- | --- |
 | `${project.groupId}` | `com.example.training` |
 | `${project.artifactId}` | `greeting-api` |
@@ -356,17 +360,17 @@ Vị trí tệp output phụ thuộc cách Help Plugin xử lý đường dẫn 
 | `${project.parent.groupId}` | `com.example.training` |
 | `${project.parent.artifactId}` | `training-parent` |
 | `${project.parent.version}` | `1.0.0-SNAPSHOT` |
-| `${project.basedir}` | Thư mục chứa `greeting-api/pom.xml`, không phải gốc parent. |
+| `${project.basedir}` | The directory containing `greeting-api/pom.xml`, not the parent root. |
 
-Ví dụ này chỉ có **một cấp kế thừa** và không override groupId/version, nên một số giá trị `project` và `project.parent` trùng nhau. Trong trường hợp con ghi đè groupId hoặc version, chúng có thể khác.
+This example has only **one level of inheritance** and does not override `groupId`/`version`, so some `project` and `project.parent` values match. When a child overrides `groupId` or `version`, they can differ.
 
-## 6. Khi nào con cần tự khai báo groupId hoặc version?
+## 6. When Should a Child Declare Its Own `groupId` or `version`?
 
-Kế thừa hai trường này là lựa chọn thích hợp cho các module cùng nhóm và cùng vòng đời phát hành, nhưng Maven **không cấm con đặt giá trị khác**.
+Inheriting these two fields is a good fit for modules in the same group and release lifecycle, though Maven **does not forbid a child from specifying different values**.
 
-### 6.1. Ghi đè groupId
+### 6.1. Overriding `groupId`
 
-POM con có thể chứa:
+A child POM may contain:
 
 ```xml
 <parent>
@@ -379,13 +383,13 @@ POM con có thể chứa:
 <artifactId>external-adapter</artifactId>
 ```
 
-Đây là đoạn minh họa bên trong `<project>`. POM con sẽ có tọa độ `com.example.integrations:external-adapter:1.0.0-SNAPSHOT`. Tọa độ của parent vẫn là `com.example.training:training-parent:1.0.0-SNAPSHOT`.
+This is an illustrative snippet inside `<project>`. The child POM will have coordinates `com.example.integrations:external-adapter:1.0.0-SNAPSHOT`. The parent's coordinates remain `com.example.training:training-parent:1.0.0-SNAPSHOT`.
 
-Việc đổi groupId có thể hữu ích khi con nằm trong nhóm namespace khác nhưng vẫn cần chung cấu hình build. Tuy nhiên, điều này thay đổi tọa độ artifact, nên mọi dependency, repository policy, script hoặc tài liệu tham chiếu tới module cần được xem xét.
+Changing `groupId` can be useful when the child belongs to a different namespace while still sharing build configuration. However, this changes the artifact coordinates, so any dependencies, repository policies, scripts, or documentation referencing the module must be reviewed.
 
-### 6.2. Ghi đè version
+### 6.2. Overriding `version`
 
-POM con có thể khai báo:
+A child POM may declare:
 
 ```xml
 <parent>
@@ -398,13 +402,13 @@ POM con có thể khai báo:
 <version>0.5.0-SNAPSHOT</version>
 ```
 
-Khi đó, `project.version` của con là `0.5.0-SNAPSHOT`, trong khi `project.parent.version` vẫn là `1.0.0-SNAPSHOT`. Có hai phiên bản với **hai vai trò khác nhau**. Module vẫn kế thừa cấu hình parent được tham chiếu; việc version của con khác không làm Maven tự đổi phiên bản cha.
+Then the child's `project.version` is `0.5.0-SNAPSHOT`, while `project.parent.version` remains `1.0.0-SNAPSHOT`. There are two versions serving **two distinct roles**. The module still inherits configuration from the referenced parent; giving the child a different version does not cause Maven to change the parent version.
 
-Dù Maven cho phép điều này, các module được phát hành cùng nhau thường tránh override version nếu muốn duy trì một phiên bản thống nhất. Với các module phát hành độc lập, chiến lược phiên bản cần được mô tả rõ và quản lý nhất quán.
+Although Maven permits this, modules released together usually avoid overriding `version` if they want to maintain a unified version. For independently released modules, the versioning strategy should be clearly documented and consistently managed.
 
-### 6.3. Không ghi đè khi không có lý do
+### 6.3. Do Not Override Without a Reason
 
-Nếu mọi module đều cần cùng groupId/version, cách gọn nhất vẫn là:
+If every module needs the same `groupId`/`version`, the cleanest approach remains:
 
 ```xml
 <parent>
@@ -415,47 +419,47 @@ Nếu mọi module đều cần cùng groupId/version, cách gọn nhất vẫn 
 <artifactId>some-module</artifactId>
 ```
 
-Giảm lặp khiến lỗi phát hành khó xảy ra hơn, nhất là khi repository có nhiều module. Nhưng cần nhớ POM con vẫn phải ghi **tọa độ parent** trong `<parent>`, bao gồm phiên bản cha cần giải quyết.
+Reducing duplication makes release errors less likely, especially in repositories with many modules. Remember, however, that the child POM still must specify the **parent coordinates** in `<parent>`, including the parent version to resolve.
 
-## 7. Inheritance và aggregation là hai quan hệ riêng
+## 7. Inheritance and Aggregation Are Two Separate Relationships
 
-Đây là nơi dễ hình thành hiểu lầm nhất trong Maven multi-module.
+This is the most common source of confusion in multi-module Maven projects.
 
-**Inheritance (kế thừa):** module con khai báo `<parent>` và Maven tổng hợp mô hình POM cha vào POM con theo các quy tắc kế thừa. Cơ chế này cho phép con nhận `groupId`, `version` và nhiều cấu hình build từ cha.
+**Inheritance:** the child module declares `<parent>`, and Maven merges the parent POM model into the child POM according to inheritance rules. This mechanism lets the child receive `groupId`, `version`, and various build configurations from the parent.
 
-**Aggregation (tổng hợp):** một POM có `<modules>` liệt kê các dự án Maven thuộc reactor, để khi chạy từ aggregator Maven có thể xử lý chúng cùng nhau. Cơ chế này không tự tạo `<parent>` trong các POM module.
+**Aggregation:** a POM has `<modules>` listing Maven projects belonging to the reactor so that when running from the aggregator, Maven can process them together. This mechanism does not automatically create `<parent>` in the module POMs.
 
-Sơ đồ:
+Diagram:
 
 ```text
                     training-parent/pom.xml
                            |
            +---------------+----------------+
            |                                |
-    <modules>                         <parent> trong
-    liệt kê greeting-api              greeting-api/pom.xml
+    <modules>                         <parent> in
+    lists greeting-api                greeting-api/pom.xml
            |                                |
            v                                v
-   Aggregation: đưa module       Inheritance: nhận groupId,
-   vào reactor khi build         version và cấu hình cha
+   Aggregation: includes         Inheritance: receives groupId,
+   module in reactor build       version, and parent config
 ```
 
-Trong ví dụ mục 4, cùng một POM làm **cả hai việc**:
+In the section 4 example, the same POM performs **both roles**:
 
-- Root có `<modules><module>greeting-api</module></modules>`.
-- `greeting-api/pom.xml` có `<parent>...training-parent...</parent>`.
+- The root has `<modules><module>greeting-api</module></modules>`.
+- `greeting-api/pom.xml` has `<parent>...training-parent...</parent>`.
 
-Nếu root **chỉ có `<modules>`** mà POM con **không có `<parent>`**, Maven vẫn có thể thu thập/build các module khi chúng được khai báo đầy đủ, nhưng module **không tự kế thừa** tọa độ từ root.
+If the root **only has `<modules>`** and the child POM **has no `<parent>`**, Maven can still collect and build the modules when they are fully declared, but the modules **do not automatically inherit** coordinates from the root.
 
-Nếu POM con **có `<parent>`** nhưng root **không liệt kê nó trong `<modules>`**, con vẫn có thể kế thừa cấu hình nếu Maven giải quyết được cha; tuy nhiên chạy `mvn package` từ root sẽ không tự thu thập con đó bằng aggregation.
+If the child POM **has `<parent>`** but the root **does not list it in `<modules>`**, the child can still inherit configuration if Maven can resolve the parent; however, running `mvn package` from the root will not automatically pick up that child via aggregation.
 
-**Gốc Git và gốc Maven cũng không đồng nghĩa.** Một repository có thể chứa nhiều dự án Maven không cùng reactor; mỗi POM có `project.basedir` riêng. Để biết Maven thực sự đang xử lý project nào, dùng `-f` hoặc `help:evaluate` như đã trình bày.
+**Git root and Maven root are not synonymous either.** One repository can contain multiple Maven projects that are not in the same reactor; each POM has its own `project.basedir`. To verify which project Maven is actually processing, use `-f` or `help:evaluate` as shown.
 
-## 8. Cập nhật phiên bản parent và các module
+## 8. Updating the Parent Version and Modules
 
-Giả sử toàn bộ dự án đang dùng `1.0.0-SNAPSHOT` và cần chuyển sang `1.1.0-SNAPSHOT`.
+Suppose the entire project currently uses `1.0.0-SNAPSHOT` and needs to move to `1.1.0-SNAPSHOT`.
 
-Ban đầu parent có:
+Initially, the parent has:
 
 ```xml
 <groupId>com.example.training</groupId>
@@ -463,7 +467,7 @@ Ban đầu parent có:
 <version>1.0.0-SNAPSHOT</version>
 ```
 
-POM con tham chiếu:
+The child POM references:
 
 ```xml
 <parent>
@@ -474,23 +478,23 @@ POM con tham chiếu:
 <artifactId>greeting-api</artifactId>
 ```
 
-Khi đổi phiên bản parent, **các con cũng cần tham chiếu phiên bản parent mới** theo quy trình cập nhật POM. Không thể chỉ sửa `<version>` ở parent rồi mặc định `<parent><version>` trong mọi POM con tự cập nhật. Nếu con còn trỏ đến `1.0.0-SNAPSHOT` trong khi parent cục bộ đã là `1.1.0-SNAPSHOT`, Maven có thể từ chối đường dẫn parent cục bộ do tọa độ không khớp, hoặc cố tìm bản parent cũ trong repository.
+When changing the parent version, **children must also reference the new parent version** as part of the POM update workflow. You cannot edit `<version>` only in the parent and assume `<parent><version>` in every child POM updates automatically. If a child still points to `1.0.0-SNAPSHOT` while the local parent is already `1.1.0-SNAPSHOT`, Maven may reject the local parent path due to mismatched coordinates or attempt to look up the old parent in a repository.
 
-Trong dự án nhiều module, có thể dùng **Maven Versions Plugin** hoặc công cụ quản lý release phù hợp để hỗ trợ cập nhật các tham chiếu phiên bản, sau đó xem diff và kiểm tra effective POM. Không nên chạy lệnh thay phiên bản hàng loạt khi chưa xác định module nào kế thừa thống nhất và module nào cố ý có phiên bản riêng.
+In multi-module projects, you can use the **Maven Versions Plugin** or a suitable release management tool to help update version references, then review the diff and inspect the effective POM. Do not run bulk version-replacement commands without first confirming which modules inherit uniformly and which intentionally carry their own versions.
 
-Một quy trình kiểm tra hợp lý:
+A sensible verification workflow:
 
-1. Xác định parent mới và các module thực sự dùng parent đó.
-2. Cập nhật phiên bản POM cha và tham chiếu `<parent><version>` ở các POM con liên quan.
-3. Kiểm tra các phiên bản được khai báo rõ ở cấp con; quyết định có cần đổi hay giữ nguyên.
-4. Chạy `mvn validate`/`mvn verify` phù hợp với reactor.
-5. Xem `help:evaluate` hoặc `help:effective-pom` cho các module quan trọng để bảo đảm tọa độ đúng.
+1. Identify the new parent and the modules that actually use it.
+2. Update the parent POM version and `<parent><version>` references in the relevant child POMs.
+3. Review explicitly declared versions at the child level; decide whether to update or keep them.
+4. Run `mvn validate`/`mvn verify` appropriate for the reactor.
+5. Inspect `help:evaluate` or `help:effective-pom` for key modules to verify the coordinates are right.
 
-**Đừng dùng một thuộc tính tùy ý như `${project.version}` bên trong `<parent><version>` để tránh cập nhật**: Maven cần giải quyết parent trước khi có mô hình con hoàn chỉnh. Maven có cơ chế phiên bản CI-friendly riêng như `${revision}` trong các trường hợp được hỗ trợ, nhưng đó là chủ đề nâng cao và cần cấu hình/phát hành nhất quán.
+**Do not use an arbitrary property like `${project.version}` inside `<parent><version>` to avoid updates**: Maven must resolve the parent before having the complete child model. Maven has dedicated CI-friendly versioning mechanisms such as `${revision}` in supported scenarios, which is an advanced topic requiring consistent configuration and publishing setup.
 
-## 9. Kế thừa tọa độ không đồng nghĩa tự tạo dependency giữa các module
+## 9. Inheriting Coordinates Does Not Automatically Create Dependencies Between Modules
 
-Giả sử có hai module:
+Suppose there are two modules:
 
 ```text
 training-parent/
@@ -499,7 +503,7 @@ training-parent/
 └── greeting-client/pom.xml
 ```
 
-Cả hai đều có:
+Both have:
 
 ```xml
 <parent>
@@ -509,7 +513,7 @@ Cả hai đều có:
 </parent>
 ```
 
-Nhưng một module **không tự được thêm vào classpath của module kia** chỉ vì chúng cùng parent, groupId và version. Nếu `greeting-client` muốn sử dụng lớp Java trong `greeting-api`, nó phải khai báo dependency phù hợp:
+However, one module **is not automatically added to the other module's classpath** simply because they share the same parent, groupId, and version. If `greeting-client` wants to use Java classes in `greeting-api`, it must declare an appropriate dependency:
 
 ```xml
 <dependencies>
@@ -521,24 +525,24 @@ Nhưng một module **không tự được thêm vào classpath của module kia
 </dependencies>
 ```
 
-Đây là đoạn minh họa bên trong POM `greeting-client`, giả định **hai module cùng project.version**. `${project.version}` ở đây được xử lý theo mô hình của **module đang khai báo dependency**, không có nghĩa Maven luôn lấy version của mọi module khác. Nếu `greeting-api` có version khác, tham chiếu đó có thể sai.
+This is an illustrative snippet inside `greeting-client`'s POM, assuming **both modules share the same `project.version`**. `${project.version}` here is resolved according to the model of the **module declaring the dependency**, not by looking up every other module's version. If `greeting-api` has a different version, that reference will be wrong.
 
-Để tránh lặp phiên bản dependency, parent còn có thể dùng `<dependencyManagement>`. Nhưng đây là cơ chế **quản lý phiên bản dependency**, khác với việc con kế thừa `project.version` và khác với việc thực sự thêm dependency vào `<dependencies>`.
+To avoid repeating dependency versions, the parent can also use `<dependencyManagement>`. However, that is a mechanism for **managing dependency versions**, distinct from the child inheriting `project.version` and distinct from actually adding the dependency to `<dependencies>`.
 
-| Cơ chế | Mục đích | Tự đưa thư viện của module khác vào classpath? |
+| Mechanism | Purpose | Automatically Puts Another Module's Code on the Classpath? |
 | --- | --- | --- |
-| `<parent>` | Chọn POM cha; kế thừa `groupId`, `version` và cấu hình. | Không. |
-| `<modules>` | Thu thập module để build trong Maven reactor. | Không. |
-| `<dependencyManagement>` | Cung cấp cấu hình/phiên bản dependency khi có nơi sử dụng. | Không. |
-| `<dependencies>` | Khai báo dependency mà module thực sự cần. | Có, theo scope và quy tắc Maven. |
+| `<parent>` | Selects parent POM; inherits `groupId`, `version`, and configuration. | No. |
+| `<modules>` | Collects modules to build in the Maven reactor. | No. |
+| `<dependencyManagement>` | Provides dependency config/versions when declared for use. | No. |
+| `<dependencies>` | Declares dependencies a module actually requires. | Yes, according to scope and Maven rules. |
 
-Một build nhiều module có thể thành công nhờ reactor, nhưng việc giải quyết classpath vẫn dựa trên dependencies và cấu hình thực sự của từng module.
+A multi-module build may succeed via the reactor, yet classpath resolution still relies on each module's actual dependencies and configuration.
 
-## 10. Những lỗi hay gặp khi kế thừa `groupId` và `version`
+## 10. Common Mistakes When Inheriting `groupId` and `version`
 
-### Lỗi 1. Bỏ `artifactId` của con vì tưởng Maven kế thừa cả ba tọa độ
+### Mistake 1. Omitting the child's `artifactId`, thinking Maven inherits all three coordinates
 
-**Sai:**
+**Wrong:**
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -551,66 +555,66 @@ Một build nhiều module có thể thành công nhờ reactor, nhưng việc g
 </project>
 ```
 
-POM con thiếu `artifactId` của chính nó. Phải khai báo thêm, chẳng hạn:
+The child POM is missing its own `artifactId`. You must declare it, for example:
 
 ```xml
 <artifactId>greeting-api</artifactId>
 ```
 
-Đây là trường hợp lỗi định danh của dự án, không phải lỗi download dependency. `artifactId` trong phần `<parent>` không được dùng thay `project.artifactId`.
+This is a project identification error, not a dependency download error. The `artifactId` inside `<parent>` cannot be used instead of `project.artifactId`.
 
-### Lỗi 2. Viết `artifactId` của cha ở cấp dự án con
+### Mistake 2. Writing the parent's `artifactId` at the child project level
 
-Ví dụ con ghi `<artifactId>training-parent</artifactId>` thay vì `greeting-api`, khiến tọa độ con có thể đụng với cha nếu cùng groupId/version. Hãy đặt `artifactId` ở cấp con theo đúng tên module, thường nhất quán với tên artifact được người khác sử dụng.
+For example, the child writes `<artifactId>training-parent</artifactId>` instead of `greeting-api`, causing the child's coordinates to collide with the parent's if `groupId`/`version` match. Set the child-level `artifactId` to the module's actual name, matching the artifact name consumers use.
 
-### Lỗi 3. Nhầm `relativePath` và tọa độ parent
+### Mistake 3. Confusing `relativePath` with parent coordinates
 
-Nếu parent ở `../pom.xml` nhưng `<parent><artifactId>` ghi sai, Maven không thể coi POM đó là đúng cha chỉ vì file tồn tại. `relativePath` là **gợi ý nơi tìm**, còn ba tọa độ parent mới là **định danh cần khớp**.
+If the parent is at `../pom.xml` but `<parent><artifactId>` is misspelled, Maven cannot accept that POM as the right parent merely because the file exists. `relativePath` is a **hint for where to look**, whereas the three parent coordinates are the **identity that must match**.
 
-Nếu parent nằm ở vị trí khác, sửa đường dẫn tương đối, ví dụ `../parent/pom.xml`; nếu parent là bản phát hành nằm trong repository, cân nhắc `<relativePath/>` và bảo đảm repository có artifact cha phù hợp.
+If the parent resides elsewhere, fix the relative path, e.g., `../parent/pom.xml`; if the parent is a released artifact in a repository, consider `<relativePath/>` and ensure the repository contains the matching parent artifact.
 
-### Lỗi 4. Đổi version parent nhưng quên update `<parent><version>` trong con
+### Mistake 4. Changing the parent version while forgetting to update `<parent><version>` in the child
 
-Khi parent đổi từ `1.0.0` sang `1.1.0`, POM con vẫn tham chiếu `1.0.0` sẽ tiếp tục cố giải quyết phiên bản cha cũ. Cập nhật tham chiếu và xác minh kết quả kế thừa; không coi `project.version` của con và `parent.version` là một trường được lưu duy nhất.
+When the parent changes from `1.0.0` to `1.1.0`, a child POM still referencing `1.0.0` will keep trying to resolve the old parent version. Update the reference and verify the inherited result; do not treat the child's `project.version` and `parent.version` as a single shared field.
 
-### Lỗi 5. Tự khai báo `groupId`/`version` ở mọi POM con dù tất cả đều giống cha
+### Mistake 5. Manually declaring `groupId`/`version` in every child POM even when all match the parent
 
-Không sai cú pháp, nhưng làm tăng công việc bảo trì và rủi ro lệch tọa độ. Nếu muốn con luôn theo parent, nên bỏ hai trường trùng và chỉ giữ `artifactId` riêng.
+Not a syntax error, but it increases maintenance overhead and the risk of coordinate drift. If you want children to always follow the parent, omit the duplicate fields and keep only the unique `artifactId`.
 
-### Lỗi 6. Nhầm aggregation với inheritance
+### Mistake 6. Confusing aggregation with inheritance
 
-Có `<modules>` nhưng POM con không khai báo `<parent>`: module được thu thập vào reactor nhưng không kế thừa tọa độ từ aggregator. Có `<parent>` nhưng không có `<modules>`: kế thừa vẫn có thể hoạt động, nhưng module không tự được build khi chạy reactor từ root.
+Having `<modules>` while the child POM lacks `<parent>`: modules are collected into the reactor, yet do not inherit coordinates from the aggregator. Having `<parent>` without `<modules>`: inheritance still works, but the module is not built automatically when running the reactor from the root.
 
-### Lỗi 7. Cho rằng parent là dependency thư viện Java
+### Mistake 7. Treating `<parent>` as a Java library dependency
 
-`<parent>` dùng để kế thừa mô hình POM, **không thêm code của parent vào classpath**. POM cha thường có packaging `pom`, không phải JAR chứa lớp nghiệp vụ. Muốn dùng code của module khác, khai báo dependency thực sự.
+`<parent>` is for POM model inheritance and **does not add parent code to the classpath**. Parent POMs usually have `pom` packaging, not a JAR with business classes. To use code from another module, declare an actual dependency.
 
-### Lỗi 8. Dựa vào tên thư mục thay vì kiểm tra tọa độ Maven
+### Mistake 8. Relying on directory names instead of checking Maven coordinates
 
-Thư mục `greeting-api` có thể chứa một POM khai báo `artifactId` khác. Maven dùng POM làm nguồn mô hình; tên thư mục không tự quyết định tọa độ. Kiểm tra `project.artifactId` bằng Help Plugin.
+A directory named `greeting-api` may contain a POM declaring a different `artifactId`. Maven uses the POM as the model source; directory names do not automatically determine coordinates. Check `project.artifactId` with the Help Plugin.
 
-### Lỗi 9. Nhầm `project.version` của module với `project.parent.version`
+### Mistake 9. Confusing the module's `project.version` with `project.parent.version`
 
-Khi con override `version`, hai giá trị này có thể khác. Dependency tới module khác bằng `${project.version}` chỉ an toàn khi chiến lược phiên bản phù hợp. Đối chiếu effective POM và tọa độ artifact đích.
+When a child overrides `version`, these two values differ. Referencing another module via `${project.version}` is only safe when versioning aligns. Verify against the effective POM and target artifact coordinates.
 
-### Lỗi 10. Không kiểm tra POM cha có giải quyết được trên CI
+### Mistake 10. Not checking whether the parent POM can be resolved in CI
 
-Máy phát triển có thể đã cài bản parent vào local repository, trong khi CI sạch chưa có. Nếu parent không nằm ở đường dẫn `relativePath` mong đợi và không có trong các repository truy cập được, CI có thể báo lỗi **Non-resolvable parent POM**. Kiểm tra cấu trúc dự án và quy trình cung cấp parent thay vì chỉ sửa `groupId`.
+A developer's machine might have installed the parent into the local repository, while a clean CI environment does not. If the parent is neither at the expected `relativePath` nor in accessible repositories, CI may fail with **Non-resolvable parent POM**. Check the project layout and parent publishing workflow rather than blindly editing `groupId`.
 
-## 11. Quy trình thiết kế POM con gọn và ổn định
+## 11. Workflow for Designing Clean and Stable Child POMs
 
-Với một repository gồm nhiều module chung nhóm/version, có thể đi theo thứ tự:
+For a repository with multiple modules sharing a group and version, follow this order:
 
-1. **Chọn tọa độ parent**: tên nhóm, artifactId của parent và version dùng chung.
-2. **Khai báo parent packaging `pom`** và cấu hình thật sự có thể chia sẻ (Java version, encoding, plugin versions...).
-3. **Ở mỗi POM con, khai báo `<parent>` đúng ba tọa độ parent** và `relativePath` nếu cần.
-4. **Đặt `artifactId` riêng** theo chức năng của từng module; không lặp `groupId`/`version` khi muốn kế thừa.
-5. **Chỉ thêm `<groupId>` hoặc `<version>` ở con** nếu module có chiến lược định danh/phiên bản riêng.
-6. **Dùng `<modules>` ở aggregator** nếu cần chạy nhiều module cùng một Maven reactor.
-7. **Khai báo dependencies riêng** cho quan hệ dùng code giữa các module.
-8. **Chạy build và kiểm tra effective coordinates**, nhất là sau thay đổi parent/version.
+1. **Choose the parent coordinates**: group name, parent artifactId, and shared version.
+2. **Declare the parent with `pom` packaging** and truly shareable settings (Java version, encoding, plugin versions, etc.).
+3. **In each child POM, declare `<parent>` with the exact three parent coordinates** and `relativePath` if needed.
+4. **Assign a distinct `artifactId`** per module's responsibility; omit redundant `groupId`/`version` when intending to inherit.
+5. **Only add `<groupId>` or `<version>` in a child** if the module has an independent naming or versioning strategy.
+6. **Use `<modules>` on the aggregator** if you need to run multiple modules in the same Maven reactor.
+7. **Declare separate dependencies** for code usage between modules.
+8. **Run the build and inspect effective coordinates**, especially after parent/version changes.
 
-Để tự kiểm tra nhanh một module:
+To quickly verify a module:
 
 ```bash
 mvn -f greeting-api/pom.xml help:evaluate -Dexpression=project.groupId -q -DforceStdout
@@ -618,43 +622,43 @@ mvn -f greeting-api/pom.xml help:evaluate -Dexpression=project.artifactId -q -Df
 mvn -f greeting-api/pom.xml help:evaluate -Dexpression=project.version -q -DforceStdout
 ```
 
-Kết quả mong đợi cho bài thực hành vẫn là `com.example.training`, `greeting-api` và `1.0.0-SNAPSHOT`. Nếu khác, hãy xem POM con có ghi đè giá trị hay Maven đang giải quyết nhầm parent/POM không.
+Expected output for the practice project remains `com.example.training`, `greeting-api`, and `1.0.0-SNAPSHOT`. If it differs, check whether the child POM overrides a value or whether Maven resolved the wrong parent/POM.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Parent có `groupId=org.example`, `artifactId=company-parent`, `version=2.3.0`. Con khai báo đúng `<parent>` trỏ tới parent đó, rồi chỉ có `<artifactId>billing-service</artifactId>`. Tọa độ con là gì?
+**Question 1.** Parent has `groupId=org.example`, `artifactId=company-parent`, `version=2.3.0`. Child declares the exact `<parent>` pointing to that parent, then only `<artifactId>billing-service</artifactId>`. What are the child's coordinates?
 
-**Đáp án:** `org.example:billing-service:2.3.0`. Con kế thừa groupId/version và giữ artifactId riêng.
+**Answer:** `org.example:billing-service:2.3.0`. The child inherits `groupId`/`version` and keeps its own `artifactId`.
 
-**Câu 2.** Vì sao con vẫn phải khai báo `<parent><artifactId>company-parent</artifactId>` nếu đã có `<artifactId>billing-service</artifactId>`?
+**Question 2.** Why must the child still declare `<parent><artifactId>company-parent</artifactId>` if it already has `<artifactId>billing-service</artifactId>`?
 
-**Đáp án:** Hai phần tử có vai trò khác nhau: artifactId trong `parent` xác định POM cha cần giải quyết; artifactId cấp `project` định danh artifact con.
+**Answer:** The two elements serve different roles: `artifactId` inside `parent` identifies the parent POM to resolve; `artifactId` at the `project` level identifies the child artifact.
 
-**Câu 3.** Con ghi thêm `<version>3.0.0</version>` bên ngoài `<parent>`, trong khi parent version là `2.3.0`. `project.version` và `project.parent.version` là gì?
+**Question 3.** Child adds `<version>3.0.0</version>` outside `<parent>`, while the parent version is `2.3.0`. What are `project.version` and `project.parent.version`?
 
-**Đáp án:** `project.version=3.0.0`; `project.parent.version=2.3.0`. Con ghi đè version của chính nó và vẫn tham chiếu parent phiên bản `2.3.0`.
+**Answer:** `project.version=3.0.0`; `project.parent.version=2.3.0`. The child overrides its own version while still referencing parent version `2.3.0`.
 
-**Câu 4.** Parent có `<modules><module>billing-service</module></modules>` nhưng POM `billing-service` không có `<parent>`. Nó có tự kế thừa groupId/version từ aggregator không?
+**Question 4.** Parent has `<modules><module>billing-service</module></modules>`, but `billing-service`'s POM has no `<parent>`. Does it automatically inherit `groupId`/`version` from the aggregator?
 
-**Đáp án:** Không. `modules` là aggregation, còn inheritance yêu cầu con khai báo `parent` phù hợp.
+**Answer:** No. `modules` is aggregation, whereas inheritance requires the child to declare an appropriate `parent`.
 
-**Câu 5.** Parent đổi version từ `2.3.0` sang `2.4.0`, nhưng con vẫn ghi `<parent><version>2.3.0</version>`. Có bảo đảm con tự nhận phiên bản mới không?
+**Question 5.** Parent changes its version from `2.3.0` to `2.4.0`, yet the child still writes `<parent><version>2.3.0</version>`. Is the child guaranteed to pick up the new version automatically?
 
-**Đáp án:** Không. Con vẫn trỏ tới phiên bản parent cũ. Cần cập nhật tham chiếu parent và kiểm tra lại phiên bản hiệu lực.
+**Answer:** No. The child still points to the old parent version. Update the parent reference and re-verify the effective version.
 
-**Câu 6.** Hai module `billing-api` và `billing-storage` cùng parent, groupId và version. `billing-api` muốn import lớp của `billing-storage`. Chỉ kế thừa cùng parent đã đủ chưa?
+**Question 6.** Two modules `billing-api` and `billing-storage` share the same parent, `groupId`, and `version`. `billing-api` wants to import classes from `billing-storage`. Is inheriting the same parent enough?
 
-**Đáp án:** Chưa. Cần dependency phù hợp tới artifact `billing-storage` trong POM `billing-api`; quan hệ kế thừa POM không tự tạo dependency mã Java.
+**Answer:** No. An appropriate dependency on the `billing-storage` artifact is needed in `billing-api`'s POM; POM inheritance does not automatically create Java code dependencies.
 
-**Câu 7.** Vì sao chạy lệnh `help:evaluate` cho từng module tốt hơn suy đoán từ POM cha?
+**Question 7.** Why is running `help:evaluate` per module better than guessing from the parent POM?
 
-**Đáp án:** Vì POM con có thể ghi đè `groupId`/`version`, parent có thể khác với dự kiến, hoặc bạn có thể đang build sai POM. Effective model cho biết tọa độ Maven thực sự sử dụng.
+**Answer:** Because the child POM may override `groupId`/`version`, the parent may differ from expectations, or you may be building the wrong POM. The effective model reveals the coordinates Maven actually uses.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Apache Maven – Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html): ví dụ chuẩn về inheritance; bỏ `groupId`/`version` trong child POM; phân biệt inheritance và aggregation.
-- [Apache Maven – POM Reference](https://maven.apache.org/pom.html): `parent`, `relativePath`, các trường định danh, `dependencyManagement` và `pluginManagement`.
-- [Apache Maven – Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): reactor, xử lý thứ tự module và các tùy chọn `-pl`, `-am`.
-- [Apache Maven – Help Plugin: evaluate](https://maven.apache.org/plugins/maven-help-plugin/evaluate-mojo.html): xem từng giá trị `project.groupId`, `project.artifactId`, `project.version`.
-- [Apache Maven – Help Plugin: effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): xem mô hình POM cuối cùng sau kế thừa.
-- [Apache Maven – Versions Plugin](https://www.mojohaus.org/versions/versions-maven-plugin/): công cụ hỗ trợ cập nhật phiên bản khi quản lý nhiều POM.
+- [Apache Maven – Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html): standard example of inheritance; omitting `groupId`/`version` in a child POM; distinguishing inheritance and aggregation.
+- [Apache Maven – POM Reference](https://maven.apache.org/pom.html): `parent`, `relativePath`, identifier fields, `dependencyManagement`, and `pluginManagement`.
+- [Apache Maven – Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): reactor, module ordering, and `-pl`, `-am` options.
+- [Apache Maven – Help Plugin: evaluate](https://maven.apache.org/plugins/maven-help-plugin/evaluate-mojo.html): inspecting individual values such as `project.groupId`, `project.artifactId`, and `project.version`.
+- [Apache Maven – Help Plugin: effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): viewing the final POM model after inheritance.
+- [Apache Maven – Versions Plugin](https://www.mojohaus.org/versions/versions-maven-plugin/): tool to assist updating versions across multiple POMs.

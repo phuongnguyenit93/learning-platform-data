@@ -1,37 +1,37 @@
-# Connection pool và lựa chọn implementation
+# Connection Pools and Choosing an Implementation
 
-Khi một ứng dụng Java web trên Apache Tomcat truy vấn database, cách đơn giản là mở một kết nối JDBC qua `DriverManager.getConnection()` rồi đóng sau mỗi request. Tuy nhiên, tạo kết nối vật lý thường đi qua TCP, TLS, xác thực và khởi tạo trạng thái phiên database. **Connection pool** giữ một số kết nối có thể tái sử dụng, cấp một connection cho request hoặc transaction khi cần và nhận lại khi code gọi `Connection.close()`. Pool giảm chi phí tạo kết nối lặp lại và đặt giới hạn đồng thời, nhưng **không tự tăng năng lực xử lý SQL của database**.
+When a Java web application on Apache Tomcat queries a database, the simplest approach is opening a JDBC connection via `DriverManager.getConnection()` and closing it after every request. However, creating a physical connection typically goes through TCP, TLS, authentication, and database session initialization. A **connection pool** keeps a number of reusable connections, hands out a connection to a request or transaction when needed, and takes it back when code calls `Connection.close()`. A pool reduces the cost of repeatedly opening connections and caps concurrency, but **it does not by itself increase the database's SQL processing capacity**.
 
-Trong Tomcat, một DataSource có thể được công bố qua **JNDI** để Servlet hoặc framework tra cứu. Điều quan trọng là phân biệt **JNDI naming**, **`javax.sql.DataSource`**, **JDBC driver**, **pool implementation** và **database**. Tomcat hỗ trợ các cách quản lý resource như DBCP 2 hoặc Tomcat JDBC Pool; ứng dụng có thể tự quản lý HikariCP qua Spring hoặc một framework khác. Mỗi implementation có tên thuộc tính và vòng đời riêng, nên sao chép nguyên cấu hình pool A sang pool B có thể gây lỗi khó chẩn đoán.
+In Tomcat, a DataSource can be exposed through **JNDI** so Servlets or frameworks can look it up. It is important to distinguish **JNDI naming**, **`javax.sql.DataSource`**, the **JDBC driver**, the **pool implementation**, and the **database**. Tomcat supports resource management via DBCP 2 or Tomcat JDBC Pool; an application can also manage HikariCP itself through Spring or another framework. Each implementation has its own property names and lifecycle, so copying a configuration verbatim from pool A to pool B can cause hard-to-diagnose errors.
 
-Bài học này thuộc chương **JNDI và tài nguyên** của mô-đun học vận hành Apache Tomcat. Trọng tâm là cách lựa chọn pool, cấu hình đúng theo implementation, tính ngân sách connection cho nhiều WAR/node, xử lý connection leak, timeout, failover, metrics và quy trình production.
+This lesson belongs to the **JNDI and Resources** chapter of the Apache Tomcat operations learning module. The focus is how to choose a pool, configure it properly per implementation, budget connections across multiple WARs/nodes, handle connection leaks, timeouts, failover, metrics, and production procedures.
 
-## 1. Kết quả cần đạt
+## 1. Learning outcomes
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-1. Mô tả vòng đời mượn/trả connection và lý do pooling có ích.
-2. Phân biệt JNDI Resource, DataSource API, connection pool và JDBC driver.
-3. Lựa chọn giữa pool do Tomcat quản lý và pool do ứng dụng/framework sở hữu.
-4. Cấu hình đúng **Tomcat DBCP 2**, **Tomcat JDBC Pool** hoặc **HikariCP** theo thuộc tính tương ứng.
-5. Đặt JNDI name, resource reference, factory và JDBC driver đúng classloader.
-6. Ước lượng tổng connection có thể mở ở nhiều node, kể cả parallel deployment.
-7. Trả connection bằng try-with-resources, quản lý commit/rollback đúng scope.
-8. Phân biệt pool acquisition timeout, connect timeout, socket timeout và SQL timeout.
-9. Phân tích connection leak, stale connection, DB overload và pool exhaustion.
-10. Tổ chức giám sát, kiểm thử, rollout và rollback an toàn.
+1. Describe the borrow/return connection lifecycle and why pooling helps.
+2. Distinguish JNDI Resource, DataSource API, connection pool, and JDBC driver.
+3. Choose between a Tomcat-managed pool and an application/framework-owned pool.
+4. Properly configure **Tomcat DBCP 2**, **Tomcat JDBC Pool**, or **HikariCP** using their matching properties.
+5. Place JNDI names, resource references, factories, and JDBC drivers in the right classloader.
+6. Estimate total potential connections across multiple nodes, including parallel deployment.
+7. Return connections with try-with-resources and manage commit/rollback in the proper scope.
+8. Distinguish pool acquisition timeout, connect timeout, socket timeout, and SQL timeout.
+9. Analyze connection leaks, stale connections, DB overload, and pool exhaustion.
+10. Organize monitoring, testing, safe rollouts, and rollbacks.
 
-## 2. Tại sao không mở kết nối mới cho mọi request?
+## 2. Why not open a new connection for every request?
 
-Một kết nối vật lý tới database có thể cần:
+A physical database connection may require:
 
-- DNS lookup, TCP handshake và thiết lập socket.
-- TLS handshake, xác minh hostname/certificate nếu cấu hình.
-- Xác thực account và quyền truy cập.
-- Tạo database session hoặc backend process/thread tùy RDBMS.
-- Khởi tạo session parameters, transaction state và kế hoạch thực thi.
+- DNS lookup, TCP handshake, and socket setup.
+- TLS handshake, plus hostname/certificate verification if configured.
+- Account authentication and authorization checks.
+- Creating a database session or backend process/thread depending on the RDBMS.
+- Initializing session parameters, transaction state, and execution plans.
 
-Nếu 1.000 HTTP request cùng lúc đều tạo physical connection mới, database có thể bị quá tải trước khi chạy được SQL. Pool duy trì tập connection và cấp **logical lease** cho từng tác vụ.
+If 1,000 concurrent HTTP requests all open new physical connections simultaneously, the database can become overloaded before running any SQL. A pool maintains a set of connections and grants a **logical lease** to each task.
 
 ```mermaid
 flowchart LR
@@ -46,102 +46,102 @@ flowchart LR
     C3 --> DB
 ```
 
-Code mượn qua `dataSource.getConnection()`. Khi gọi `connection.close()` trên handle do pool cấp, pool thường đánh dấu connection có thể tái sử dụng sau khi reset trạng thái. **Không được bỏ `close()`** với lý do connection là của pool: nếu không trả connection, pool cạn và các request khác phải chờ.
+Code borrows via `dataSource.getConnection()`. When `connection.close()` is called on a pool-issued handle, the pool typically marks the connection reusable after resetting its state. **Never omit `close()`** on the grounds that the pool owns the connection: if connections are not returned, the pool drains and other requests must wait.
 
-## 3. Pool là bộ giới hạn đồng thời chứ không phải phép tăng tốc vô hạn
+## 3. A pool is a concurrency limiter, not infinite acceleration
 
-Giả sử pool tối đa 16 connection:
+Suppose a pool has a maximum of 16 connections:
 
-1. Nếu còn connection idle, một lời gọi `getConnection()` có thể mượn ngay.
-2. Nếu chưa đạt giới hạn và policy cho phép, pool có thể mở thêm physical connection.
-3. Khi đã có 16 connection đang được sử dụng, request thứ 17 phải chờ.
-4. Nếu không được cấp connection trong thời gian cho phép, API thường ném `SQLException`.
+1. If an idle connection exists, a `getConnection()` call can borrow it immediately.
+2. If below the cap and policy allows, the pool can open an additional physical connection.
+3. Once 16 connections are in use, the 17th request must wait.
+4. If no connection is granted within the allowed wait window, the API usually throws `SQLException`.
 
-Đặt pool tối đa 64 thay cho 16 có thể khiến database chạy **64 câu SQL đồng thời**. Với workload lock-heavy hoặc database CPU bão hòa, nhiều SQL đồng thời hơn có thể làm p95/p99 latency tăng mạnh. Pool sizing tốt là cân bằng **độ đồng thời có ích** với **capacity của database**, không phải đặt càng lớn càng tốt.
+Setting the pool maximum to 64 instead of 16 can allow the database to run **64 concurrent SQL statements**. Under lock-heavy workloads or saturated DB CPU, higher SQL concurrency can spike p95/p99 latency sharply. Good pool sizing balances **useful concurrency** against **database capacity**, rather than maximizing numbers blindly.
 
-Pool không phải message queue bền vững, không giải quyết giao dịch không idempotent, cũng không ngăn request thread tích tụ nếu acquire timeout quá dài.
+A pool is not a durable message queue, does not make non-idempotent transactions safe, and does not stop request threads from piling up if the acquire timeout is too long.
 
-## 4. Năm lớp khái niệm không nên nhầm lẫn
+## 4. Five conceptual layers not to confuse
 
-| Lớp | Ví dụ | Nhiệm vụ |
+| Layer | Example | Responsibility |
 |---|---|---|
-| **JDBC API** | `java.sql.Connection`, `javax.sql.DataSource` | Hợp đồng lấy và sử dụng kết nối |
-| **JNDI** | `java:comp/env/jdbc/Orders` | Đặt tên và tra cứu tài nguyên trong môi trường component |
-| **Pool implementation** | Tomcat DBCP 2, Tomcat JDBC Pool, HikariCP | Tạo/giữ, cấp/trả, validate connection, timeout, metrics |
-| **JDBC driver** | PostgreSQL JDBC, MySQL Connector/J, Microsoft JDBC Driver | Giao tiếp protocol với database, TLS và network I/O |
-| **Database / DB proxy** | PostgreSQL, MySQL, PgBouncer, RDS Proxy | Thực thi SQL, transaction, khóa và quản lý DB connection slots |
+| **JDBC API** | `java.sql.Connection`, `javax.sql.DataSource` | Contract for obtaining and using connections |
+| **JNDI** | `java:comp/env/jdbc/Orders` | Naming and looking up resources in the component environment |
+| **Pool implementation** | Tomcat DBCP 2, Tomcat JDBC Pool, HikariCP | Creates/holds, lends/returns, validates connections, timeouts, metrics |
+| **JDBC driver** | PostgreSQL JDBC, MySQL Connector/J, Microsoft JDBC Driver | Speaks the DB protocol, handles TLS and network I/O |
+| **Database / DB proxy** | PostgreSQL, MySQL, PgBouncer, RDS Proxy | Executes SQL, transactions, locks, and manages DB connection slots |
 
-**JNDI không phải connection pool.** Một JNDI DataSource có thể trỏ tới factory khác nhau. Chỉ thấy kiểu `javax.sql.DataSource` và tên `jdbc/Orders` chưa cho biết implementation thực tế. Phải kiểm tra `factory`, classpath và các cấu hình hữu hiệu của resource.
+**JNDI is not a connection pool.** A JNDI DataSource can point to different factories. Seeing only type `javax.sql.DataSource` and name `jdbc/Orders` does not tell you the real implementation. Inspect the `factory`, classpath, and effective resource settings.
 
-Dù Tomcat dùng Jakarta Servlet API, `javax.sql.DataSource` và `javax.naming.InitialContext` vẫn mang namespace `javax` vì chúng thuộc **Java SE**; không đổi thành `jakarta.sql.DataSource`.
+Even though Tomcat uses the Jakarta Servlet API, `javax.sql.DataSource` and `javax.naming.InitialContext` keep the `javax` namespace because they belong to **Java SE**; do not change them to `jakarta.sql.DataSource`.
 
-## 5. Container-managed và application-managed pool
+## 5. Container-managed vs. application-managed pools
 
 ### Container-managed
 
-Tomcat tạo DataSource và gắn nó với Context hoặc resource toàn server; ứng dụng lookup qua JNDI.
+Tomcat creates the DataSource and binds it to a Context or server-wide resource; the app looks it up via JNDI.
 
-Ưu điểm:
+Advantages:
 
-- Cấu hình URL/database/pool theo môi trường mà không rebuild WAR.
-- Nhóm vận hành có thể kiểm soát pool, quyền truy cập và JMX.
-- Phù hợp WAR truyền thống triển khai trên Tomcat độc lập.
-- Lifecycle resource rõ ràng nếu dùng factory và scope đúng.
+- Configure URL/database/pool per environment without rebuilding the WAR.
+- Operations can control pools, access rights, and JMX.
+- Fits traditional WARs deployed on standalone Tomcat.
+- Clear resource lifecycle when using the right factory and scope.
 
-Đánh đổi: phụ thuộc cấu hình/phiên bản Tomcat, classpath JDBC driver cấp container và cần quản lý secret ở ngoài WAR.
+Trade-offs: depends on Tomcat config/version, container-level JDBC driver classpath, and managing secrets outside the WAR.
 
 ### Application-managed
 
-Ứng dụng hoặc DI framework tạo DataSource, ví dụ HikariCP trong Spring Boot.
+The application or DI framework creates the DataSource, such as HikariCP in Spring Boot.
 
-Ưu điểm:
+Advantages:
 
-- Cấu hình đi theo cơ chế của framework.
-- Tích hợp health, metrics, secret provider và dependency injection.
-- Phù hợp Tomcat nhúng hoặc ứng dụng triển khai trên nhiều loại runtime.
+- Configuration follows the framework's native mechanisms.
+- Integrates smoothly with health, metrics, secret providers, and dependency injection.
+- Suits embedded Tomcat or apps deployed across diverse runtimes.
 
-Đánh đổi: ứng dụng phải **đóng pool đúng lúc**; có thể khó chia quyền quản trị giữa vận hành và phát triển nếu không có convention. Một ứng dụng vừa tạo HikariCP vừa lookup JNDI pool khác không được tự động coi là “hai tầng tối ưu” — đó có thể là hai pool độc lập, làm tăng số connection.
+Trade-offs: the application must **close the pool at the right time**; dividing operational vs. developer ownership can be harder without conventions. An app that both creates HikariCP and looks up another JNDI pool should not automatically be viewed as "optimal two-tiering" — it may simply be running two independent pools, inflating connection counts.
 
-## 6. Bảng lựa chọn implementation
+## 6. Implementation selection table
 
-| Implementation | Mô hình điển hình | Thuộc tính kích thước chính | Điều nổi bật |
+| Implementation | Typical model | Main sizing attribute | Highlights |
 |---|---|---|---|
-| **Tomcat DBCP 2** | JNDI Resource do Tomcat quản lý | `maxTotal` | Tích hợp trong nhiều Tomcat distribution, options quen thuộc của DBCP |
-| **Tomcat JDBC Pool** | JNDI Resource với factory riêng | `maxActive` | Pool riêng của Tomcat, hỗ trợ các cơ chế interceptor/JMX |
-| **HikariCP** | Spring/app-managed | `maximumPoolSize` | API gọn, thường tích hợp framework/metrics |
-| **Custom/third-party pool** | Resource factory hoặc app-owned | Tùy nhà cung cấp | Cần kiểm tra factory, lifecycle và classpath |
-| **Database-side pooler** | PgBouncer, RDS Proxy... ở ngoài JVM | Tùy proxy | Giảm connection churn phía database, nhưng không tự giới hạn concurrency của ứng dụng |
+| **Tomcat DBCP 2** | Tomcat-managed JNDI Resource | `maxTotal` | Built into many Tomcat distributions, familiar DBCP options |
+| **Tomcat JDBC Pool** | JNDI Resource with dedicated factory | `maxActive` | Tomcat's own pool, supports interceptors/JMX features |
+| **HikariCP** | Spring/app-managed | `maximumPoolSize` | Lean API, commonly integrated with frameworks/metrics |
+| **Custom/third-party pool** | Resource factory or app-owned | Vendor-specific | Must verify factory, lifecycle, and classpath |
+| **Database-side pooler** | PgBouncer, RDS Proxy... outside JVM | Proxy-specific | Cuts DB connection churn, does not bound app concurrency itself |
 
-Không nên chọn bằng microbenchmark một mình. Những yếu tố thường quan trọng hơn gồm: **phạm vi sở hữu**, khả năng quan sát, phương pháp cấp secret, hỗ trợ JDBC driver, hành vi failover, giới hạn timeout, độ ổn định bản vá và phương thức rollout.
+Do not choose solely from microbenchmarks. Factors that usually matter more include **ownership boundaries**, observability, secret injection methods, JDBC driver support, failover behavior, timeout bounds, patch stability, and rollout mechanics.
 
-## 7. Tomcat DBCP 2 và các thuộc tính quan trọng
+## 7. Tomcat DBCP 2 and key properties
 
-Tomcat đóng gói một biến thể Commons DBCP 2 trong nhiều bản phân phối, với factory thường gặp:
+Tomcat bundles a repackaged Commons DBCP 2 in many distributions, with the common factory:
 
 ```text
 org.apache.tomcat.dbcp.dbcp2.BasicDataSourceFactory
 ```
 
-Các thuộc tính thường dùng:
+Commonly used properties:
 
-| DBCP 2 property | Chức năng |
+| DBCP 2 property | Function |
 |---|---|
-| `maxTotal` | Tổng số connection tối đa mà pool có thể sở hữu |
-| `initialSize` | Số connection khởi tạo ban đầu theo chính sách |
-| `maxIdle` | Số connection idle tối đa được giữ |
-| `minIdle` | Mức idle mà pool cố duy trì |
-| `maxWaitMillis` | Thời gian chờ lấy connection, đơn vị mili giây ở những bản hỗ trợ |
-| `testOnBorrow` | Validate connection khi mượn |
-| `validationQuery` | SQL kiểm tra connection phù hợp driver/database |
-| `testWhileIdle` | Validate connection idle khi maintenance |
-| `timeBetweenEvictionRunsMillis` | Chu kỳ maintenance/eviction |
-| `removeAbandonedOnBorrow` | Một cơ chế chẩn đoán/xử lý connection bị giữ lâu, phải cấu hình cẩn trọng |
+| `maxTotal` | Maximum total connections the pool can hold |
+| `initialSize` | Connections created on initialization per policy |
+| `maxIdle` | Maximum idle connections kept |
+| `minIdle` | Minimum idle level the pool tries to maintain |
+| `maxWaitMillis` | Wait time to borrow a connection, in milliseconds where supported |
+| `testOnBorrow` | Validate connection upon borrowing |
+| `validationQuery` | SQL checking connection health suited to driver/database |
+| `testWhileIdle` | Validate idle connections during maintenance |
+| `timeBetweenEvictionRunsMillis` | Maintenance/eviction interval |
+| `removeAbandonedOnBorrow` | Diagnostic/reclamation mechanism for long-held connections; configure carefully |
 
-Tên property và mặc định phụ thuộc phiên bản DBCP được Tomcat đóng gói. Một số phiên bản mới có API duration thay đổi; hãy kiểm tra manual **đúng bản Tomcat** và xác nhận bằng behavior thực tế.
+Exact property names and defaults depend on the DBCP version packaged by Tomcat. Some newer versions have altered duration APIs; check the manual for your **exact Tomcat version** and verify actual runtime behavior.
 
-## 8. Ví dụ JNDI Resource sử dụng DBCP 2
+## 8. Example JNDI Resource using DBCP 2
 
-Một Context descriptor cho ứng dụng `/orders` có thể khai báo:
+A Context descriptor for the `/orders` application can declare:
 
 ```xml
 <Context>
@@ -165,35 +165,35 @@ Một Context descriptor cho ứng dụng `/orders` có thể khai báo:
 </Context>
 ```
 
-Giải thích:
+Explanation:
 
-- `name="jdbc/Orders"`: tên resource xuất hiện trong component environment.
-- `auth="Container"`: authentication của resource được container cung cấp/quản lý theo khai báo.
-- `type="javax.sql.DataSource"`: contract Java SE.
-- `factory`: implementation DBCP 2 do Tomcat tạo.
-- `maxTotal="16"`: tối đa 16 connection trong **pool này**.
-- `maxWaitMillis="3000"`: mượn connection có thể chờ khoảng 3 giây; nó không giới hạn SQL execution ở 3 giây.
-- `validationQuery="SELECT 1"`: ví dụ đơn giản phù hợp với PostgreSQL; các database khác có thể yêu cầu câu kiểm tra khác.
+- `name="jdbc/Orders"`: resource name exposed inside the component environment.
+- `auth="Container"`: resource authentication is provisioned/managed by the container per declaration.
+- `type="javax.sql.DataSource"`: Java SE contract.
+- `factory`: Tomcat-instantiated DBCP 2 implementation.
+- `maxTotal="16"`: up to 16 connections in **this pool**.
+- `maxWaitMillis="3000"`: borrowing a connection can wait roughly 3 seconds; it does not cap SQL execution at 3 seconds.
+- `validationQuery="SELECT 1"`: simple example valid for PostgreSQL; other databases may need a different check query.
 
-**Đây là cấu hình minh họa**, chưa triển khai được bằng placeholder password. Mật khẩu thật không nên nằm trong WAR/Git hay file được chia sẻ; dùng external config, secret manager hoặc property source được Tomcat version cụ thể hỗ trợ. Không mặc định mọi cú pháp tham chiếu biến môi trường tự được Tomcat resolve.
+**This is an illustrative configuration**, not deployable as-is with a placeholder password. Real passwords should never live in a WAR, Git, or shared files; use external config, a secret manager, or a property source supported by your exact Tomcat version. Never assume every environment-variable reference syntax is resolved by Tomcat automatically.
 
-Trong XML, JDBC URL có các tham số ghép bằng dấu `&` phải escape thành `&amp;`, ví dụ `...?sslmode=verify-full&amp;connectTimeout=5`.
+In XML, JDBC URLs joining parameters with `&` must escape them as `&amp;`, e.g., `...?sslmode=verify-full&amp;connectTimeout=5`.
 
-## 9. Context descriptor và tách cấu hình khỏi WAR
+## 9. Context descriptors and decoupling configuration from the WAR
 
-Vị trí cấu hình resource phổ biến:
+Common resource config locations:
 
-- `$CATALINA_BASE/conf/Catalina/localhost/orders.xml` cho Context `/orders` dưới Host tương ứng.
-- `META-INF/context.xml` đi kèm WAR nếu chính sách deployment của Host cho phép.
-- Cấu hình Context được quản lý bằng công cụ triển khai riêng của tổ chức.
+- `$CATALINA_BASE/conf/Catalina/localhost/orders.xml` for Context `/orders` under the matching Host.
+- `META-INF/context.xml` inside the WAR if Host deployment policy allows.
+- Context configuration managed by the organization's deployment tooling.
 
-Khi deploy production, cấu hình thuộc server có thể được giới hạn quyền đọc tốt hơn file đóng gói trong WAR. Tuy nhiên, có nhiều nơi khai báo Context thì cần xác nhận **nguồn nào đang có hiệu lực**, tránh JNDI resource trùng hoặc credential từ môi trường khác.
+In production deployments, server-side configuration can have tighter read permissions than files inside the WAR. However, when multiple places declare Contexts, verify **which source is active**, avoiding duplicate JNDI resources or credentials from another environment.
 
-Không đặt Resource của một ứng dụng vào default Context chung nếu không chủ đích muốn mọi ứng dụng được cấp quyền tham chiếu đến resource đó.
+Never put a single app's Resource in the shared default Context unless you deliberately want every app granted access to that resource.
 
-## 10. Khai báo `resource-ref` trong `web.xml`
+## 10. Declaring `resource-ref` in `web.xml`
 
-Ứng dụng có thể khai báo nhu cầu đối với DataSource:
+The application can declare its requirement for the DataSource:
 
 ```xml
 <resource-ref>
@@ -204,11 +204,11 @@ Không đặt Resource của một ứng dụng vào default Context chung nếu
 </resource-ref>
 ```
 
-Đặt snippet trong `WEB-INF/web.xml` theo đúng thứ tự/schema của Servlet version đang dùng. `resource-ref` mô tả dependency; **nó không tạo pool, không cung cấp driver hay JDBC URL**. Nếu chưa có JNDI Resource/mapping thực sự, ứng dụng vẫn có thể lỗi lookup khi khởi chạy.
+Place this snippet inside `WEB-INF/web.xml` following the element order/schema of your Servlet version. `resource-ref` describes a dependency; **it neither creates a pool nor supplies a driver or JDBC URL**. Without a real JNDI Resource/mapping, the application may fail lookup on startup.
 
-## 11. Lấy DataSource bằng JNDI và borrow theo transaction
+## 11. Obtaining DataSource via JNDI and borrowing per transaction
 
-Ví dụ repository thuần Java:
+Pure Java repository example:
 
 ```java
 import javax.naming.InitialContext;
@@ -242,40 +242,40 @@ public final class OrderRepository {
 }
 ```
 
-Những điểm cần lưu ý:
+Key takeaways:
 
-1. JNDI lookup trả về `DataSource`, không phải `Connection` dùng vĩnh viễn.
-2. `dataSource.getConnection()` được gọi theo mỗi đơn vị công việc/transaction.
-3. `try-with-resources` giải phóng `ResultSet`, `PreparedStatement` và trả connection về pool.
-4. Dùng prepared statements để tách câu SQL khỏi tham số, tránh SQL injection.
-5. Không đưa `Connection` vào `HttpSession`, field singleton dùng xuyên request hay `ThreadLocal` không được cleanup.
-6. Với Spring hoặc framework có DI, để framework quản lý DataSource injection và transaction theo contract đã chọn.
+1. JNDI lookup returns a `DataSource`, not a permanent `Connection`.
+2. `dataSource.getConnection()` is called per unit of work/transaction.
+3. `try-with-resources` releases `ResultSet`, `PreparedStatement`, and returns the connection to the pool.
+4. Use prepared statements to separate SQL from parameters and prevent SQL injection.
+5. Never place a `Connection` in `HttpSession`, a cross-request singleton field, or an uncleaned `ThreadLocal`.
+6. With Spring or another DI framework, let the framework manage DataSource injection and transactions per its contract.
 
-`javax.naming.InitialContext` và `javax.sql.DataSource` **không đổi namespace thành Jakarta** vì là Java SE, kể cả WAR dùng `jakarta.servlet.*`.
+`javax.naming.InitialContext` and `javax.sql.DataSource` **do not change to a Jakarta namespace** because they are Java SE, even when the WAR uses `jakarta.servlet.*`.
 
-## 12. Pool ownership: ai được phép đóng cái gì?
+## 12. Pool ownership: who is allowed to close what?
 
-| Đối tượng | Chủ sở hữu | Quy tắc đóng |
+| Object | Owner | Closing rule |
 |---|---|---|
-| `Connection` từ DataSource | Code đang borrow | **Luôn gọi `close()`** khi xong |
-| `ResultSet`, `Statement`, `PreparedStatement` | Code thực thi SQL | Đóng theo lexical scope |
-| JNDI DataSource do Tomcat tạo | Tomcat/resource factory | Container dọn khi Context/resource kết thúc |
-| HikariDataSource tự tạo trong WAR | Ứng dụng/framework | Đóng khi application context shutdown |
-| Global JNDI DataSource | Container ở server scope | Không để một Servlet đóng hộ toàn server |
+| `Connection` from DataSource | Borrowing code | **Always call `close()`** when done |
+| `ResultSet`, `Statement`, `PreparedStatement` | Code running SQL | Close within lexical scope |
+| Tomcat-created JNDI DataSource | Tomcat/resource factory | Container cleans up when Context/resource ends |
+| Self-created HikariDataSource in WAR | Application/framework | Close on application context shutdown |
+| Global JNDI DataSource | Container at server scope | Never let a single Servlet close it for the whole server |
 
-Với pool, `Connection.close()` thường là trả connection về pool, nhưng `HikariDataSource.close()` là **đóng cả pool**. Không nhầm hai thao tác.
+With a pool, `Connection.close()` usually returns the connection to the pool, whereas `HikariDataSource.close()` **shuts down the entire pool**. Never confuse the two operations.
 
-Nếu Servlet tự gọi phương thức đóng pool do Tomcat sở hữu, các request khác có thể mất khả năng borrow. Ngược lại, ứng dụng tự tạo pool mà không đóng khi redeploy có thể giữ thread, socket và Webapp ClassLoader cũ.
+If a Servlet calls a close method on a Tomcat-owned pool, other requests lose the ability to borrow. Conversely, an app-created pool left unclosed on redeploy pins threads, sockets, and the old Webapp ClassLoader.
 
-## 13. Tomcat JDBC Pool: factory và thuộc tính khác DBCP
+## 13. Tomcat JDBC Pool: different factory and properties from DBCP
 
-Tomcat JDBC Pool là implementation khác, với factory:
+Tomcat JDBC Pool is a separate implementation with factory:
 
 ```text
 org.apache.tomcat.jdbc.pool.DataSourceFactory
 ```
 
-Ví dụ:
+Example:
 
 ```xml
 <Context>
@@ -299,37 +299,37 @@ Ví dụ:
 </Context>
 ```
 
-So với DBCP:
+Compared to DBCP:
 
 - **DBCP 2:** `maxTotal`, `maxWaitMillis`.
 - **Tomcat JDBC Pool:** `maxActive`, `maxWait`.
-- Cả hai có một số tên tương đồng như `minIdle` và `maxIdle` nhưng semantics chi tiết vẫn phụ thuộc implementation.
-- Tomcat JDBC Pool có cơ chế `jdbcInterceptors` và `jmxEnabled`, có thể hỗ trợ quan sát/lifecycle nâng cao.
+- Both share some similar names like `minIdle` and `maxIdle`, yet exact semantics still depend on the implementation.
+- Tomcat JDBC Pool provides `jdbcInterceptors` and `jmxEnabled` for advanced observability/lifecycle hooks.
 
-Tùy bản phân phối, có thể cần bảo đảm thư viện `tomcat-jdbc` có mặt trong classpath. **Không đổi `factory` rồi giữ nguyên mọi property của pool cũ**; thuộc tính không được áp có thể làm pool dùng default bất ngờ.
+Depending on the distribution, ensure the `tomcat-jdbc` library is present on the classpath. **Never swap `factory` while keeping all old pool properties unchanged**; unrecognized properties can leave the pool running with unexpected defaults.
 
-## 14. So sánh tên tham số giữa ba pool
+## 14. Comparing parameter names across three pools
 
-| Nhu cầu | DBCP 2 | Tomcat JDBC Pool | HikariCP |
+| Requirement | DBCP 2 | Tomcat JDBC Pool | HikariCP |
 |---|---|---|---|
-| Kích thước tối đa | `maxTotal` | `maxActive` | `maximumPoolSize` |
-| Idle tối thiểu | `minIdle` | `minIdle` | `minimumIdle` |
-| Idle tối đa | `maxIdle` | `maxIdle` | Không có cùng thiết kế maxIdle tách biệt |
-| Chờ borrow | `maxWaitMillis` | `maxWait` | `connectionTimeout` |
-| Validate connection | `testOnBorrow`/`validationQuery` | `testOnBorrow`/`validationQuery` | JDBC `isValid`/driver và validation policy |
-| Vòng đời idle/connection | Eviction properties | Eviction properties | `idleTimeout`/`maxLifetime`/`keepaliveTime` |
-| Leak/abandoned | Abandoned detection settings | Abandoned detection/interceptors | `leakDetectionThreshold` cảnh báo |
-| Metrics/JMX | Theo Tomcat/DBCP configuration | JMX property/MBeans | Framework metrics và `registerMbeans` |
+| Maximum size | `maxTotal` | `maxActive` | `maximumPoolSize` |
+| Minimum idle | `minIdle` | `minIdle` | `minimumIdle` |
+| Maximum idle | `maxIdle` | `maxIdle` | No separate maxIdle design |
+| Borrow wait | `maxWaitMillis` | `maxWait` | `connectionTimeout` |
+| Connection validation | `testOnBorrow`/`validationQuery` | `testOnBorrow`/`validationQuery` | JDBC `isValid`/driver and validation policy |
+| Idle/connection lifetime | Eviction properties | Eviction properties | `idleTimeout`/`maxLifetime`/`keepaliveTime` |
+| Leak/abandoned | Abandoned detection settings | Abandoned detection/interceptors | `leakDetectionThreshold` warnings |
+| Metrics/JMX | Per Tomcat/DBCP configuration | JMX properties/MBeans | Framework metrics and `registerMbeans` |
 
-Nhiều timeout tính bằng mili giây, nhưng có một số abandoned timeout của implementation tính bằng **giây**. Hãy đọc manual và quan sát effective configuration trước khi copy giá trị.
+Many timeouts are in milliseconds, yet some implementation abandoned timeouts use **seconds**. Read the manual and inspect effective configuration before copying values.
 
-Hikari `connectionTimeout` cũng là thời gian chờ **lấy connection**, không phải thời gian xử lý một câu SQL.
+Hikari's `connectionTimeout` is also the wait time to **obtain a connection**, not how long an SQL query may execute.
 
-## 15. HikariCP trong ứng dụng do framework quản lý
+## 15. HikariCP in framework-managed applications
 
-HikariCP thường phù hợp với Spring Boot hoặc ứng dụng tự quản lý DataSource. Nó **không tự được Tomcat cung cấp như JNDI factory mặc định trên mọi version**.
+HikariCP normally fits Spring Boot or applications managing their own DataSource. It is **not provided by Tomcat as a built-in JNDI factory on every version**.
 
-Ví dụ cách tạo DataSource khi application lifecycle đã được quản lý:
+Example of creating a DataSource when application lifecycle is managed:
 
 ```java
 import com.zaxxer.hikari.HikariConfig;
@@ -353,30 +353,30 @@ public final class PoolFactory {
 }
 ```
 
-Snippet yêu cầu HikariCP JAR và JDBC driver. `secret` phải được lấy từ cơ chế secret manager phù hợp, không hard-code hoặc log. Nếu gọi `create()` bằng tay, người tạo pool phải có logic shutdown `dataSource.close()` khi ứng dụng dừng.
+This snippet requires the HikariCP JAR and JDBC driver. `secret` must come from an approved secret manager, never hardcoded or logged. If calling `create()` manually, the creator must ensure `dataSource.close()` runs on application shutdown.
 
-Nếu Spring đã auto-configure DataSource, không nên tự tạo thêm một Hikari pool song song chỉ vì có một configuration class mới. Cần kiểm tra thực tế có bao nhiêu pool instance đang kết nối đến database.
+If Spring already auto-configures a DataSource, avoid adding a second parallel Hikari pool just because of a new configuration class. Verify how many pool instances are actually connecting to the database.
 
-## 16. Classpath: `WEB-INF/lib` hay `CATALINA_BASE/lib`?
+## 16. Classpath: `WEB-INF/lib` or `CATALINA_BASE/lib`?
 
-Tomcat có Webapp ClassLoader riêng cho từng Context và classloader chung cho container.
+Tomcat uses a dedicated Webapp ClassLoader per Context and a shared classloader for the container.
 
-- Nếu Tomcat dùng một **container-managed JNDI Resource factory**, JDBC driver/factory thường phải được nhìn thấy từ classloader cấp container, ví dụ dưới `$CATALINA_BASE/lib` theo hướng dẫn bản Tomcat.
-- Nếu app sở hữu HikariCP và driver, các JAR có thể nằm trong `WEB-INF/lib`.
-- Nếu driver chỉ nằm trong WAR nhưng factory được nạp từ Common ClassLoader, pool có thể báo `ClassNotFoundException` dù code Servlet import driver thành công.
-- Duplicate driver JAR ở Common và WAR dễ gây xung đột classloader/version.
-- App-owned pool còn sống sau undeploy có thể giữ Webapp ClassLoader cũ qua thread/background task.
+- When Tomcat uses a **container-managed JNDI Resource factory**, the JDBC driver/factory usually must be visible to the container-level classloader, e.g., under `$CATALINA_BASE/lib` per Tomcat documentation.
+- When the app owns HikariCP and the driver, the JARs can live in `WEB-INF/lib`.
+- If the driver sits only in the WAR while the factory loads from Common ClassLoader, the pool can throw `ClassNotFoundException` even if Servlet code imports the driver cleanly.
+- Duplicate driver JARs in Common and WAR risk classloader/version conflicts.
+- An app-owned pool surviving undeploy can pin the old Webapp ClassLoader via threads/background tasks.
 
-**Không coi driver nằm ở đâu là chi tiết thẩm mỹ**. Phải biết pool được tạo ở classloader nào, ai dọn lifecycle và những thư viện nào có thể quan sát nhau.
+**Never treat driver placement as an aesthetic detail.** Know which classloader instantiates the pool, who cleans up its lifecycle, and which libraries can see one another.
 
-## 17. Resource của từng Context hay `GlobalNamingResources`?
+## 17. Per-Context Resource or `GlobalNamingResources`?
 
-Một `<Resource>` khai báo trong Context thường thuộc phạm vi ứng dụng đó. Tomcat có khả năng tạo resource chung trong `<GlobalNamingResources>` ở `server.xml` và kết nối nó với webapp qua `<ResourceLink>`.
+A `<Resource>` declared in Context normally belongs to that application. Tomcat can also create shared resources in `<GlobalNamingResources>` inside `server.xml` and expose them to webapps via `<ResourceLink>`.
 
-Ví dụ ý tưởng global DataSource:
+Conceptual global DataSource example:
 
 ```xml
-<!-- server.xml: dưới phần <Server> -->
+<!-- server.xml: under <Server> -->
 <GlobalNamingResources>
     <Resource name="jdbc/SharedOrders"
               auth="Container"
@@ -390,7 +390,7 @@ Ví dụ ý tưởng global DataSource:
 </GlobalNamingResources>
 ```
 
-Link trong Context:
+Link inside Context:
 
 ```xml
 <Context>
@@ -400,100 +400,100 @@ Link trong Context:
 </Context>
 ```
 
-Ứng dụng vẫn lookup `java:comp/env/jdbc/Orders`. Với resource/factory dùng semantics singleton thích hợp, nhiều Context có thể dùng **cùng DataSource/pool**, nhưng phải xác nhận scope thực tế theo factory và Tomcat version.
+The application still looks up `java:comp/env/jdbc/Orders`. With a resource/factory using appropriate singleton semantics, multiple Contexts can share **the same DataSource/pool**, though you must confirm actual scope for your factory and Tomcat version.
 
-Một shared pool giảm số connection dự phòng nhưng có thể tạo **noisy neighbor**: ứng dụng A giữ hết connection khiến ứng dụng B bị timeout. Đặc biệt với hai WAR versions trong parallel deployment, xác định chúng có pool riêng hay thực sự chia sẻ resource global là bước quan trọng khi tính DB budget.
+A shared pool trims spare connection overhead, yet introduces **noisy neighbor** risk: application A hogging all connections causes application B to time out. Especially with two WAR versions during parallel deployment, verifying whether they have separate pools or actually share a global resource is essential when calculating the DB budget.
 
-## 18. Quyết định dùng pool chung hay tách riêng
+## 18. Deciding between shared and separate pools
 
-| Tiêu chí | Pool per Context | Global pool và ResourceLink |
+| Criterion | Pool per Context | Global pool and ResourceLink |
 |---|---|---|
-| Cô lập quota giữa ứng dụng | Tốt hơn | Dễ tranh chấp |
-| Vòng đời khi WAR redeploy | Gắn với Context | Có thể tiếp tục sống ở server scope |
-| Cấu hình credential/schema độc lập | Linh hoạt | Coupling cao hơn |
-| Tổng số idle connections | Có thể tăng theo số Context | Có thể giảm nếu cùng pool |
-| Quan sát metrics theo ứng dụng | Dễ hơn | Cần bổ sung tag ở tầng mượn |
-| Rủi ro một app làm cạn pool của app khác | Thấp hơn nếu tách | Cao hơn nếu dùng chung |
-| Cần rollback một app | Ít tác động chéo hơn | Resource chung có thể thay đổi cùng lúc |
+| Quota isolation between apps | Better | Prone to contention |
+| Lifecycle on WAR redeploy | Tied to Context | Can survive at server scope |
+| Independent credential/schema config | Flexible | Higher coupling |
+| Total idle connections | Can scale up with Context count | Can drop if pooled together |
+| Per-app metric visibility | Easier | Requires tagging at borrow time |
+| Risk of one app starving another | Lower when split | Higher when shared |
+| Rolling back a single app | Less cross-impact | Shared resource could change together |
 
-Không dùng global pool chỉ vì muốn “tối ưu số kết nối” mà không kiểm tra fairness, quyền truy cập, ảnh hưởng schema và ai được phép thay credential.
+Never choose a global pool solely to "optimize connection count" without verifying fairness, access rights, schema impacts, and who is permitted to rotate credentials.
 
-## 19. Tổng ngân sách kết nối khi có nhiều node và WAR version
+## 19. Total connection budget across multiple nodes and WAR versions
 
-Pool limit thường là **trên mỗi pool instance**. Nếu một WAR có pool tối đa 30 connection và chạy trên bốn Tomcat node, lý thuyết đã có tối đa `4 × 30 = 120` connection từ nhóm đó, chưa tính pool khác.
+Pool limits are normally **per pool instance**. If a WAR has a max pool of 30 connections and runs on four Tomcat nodes, theoretically up to `4 × 30 = 120` connections already exist from that group, before other pools.
 
-Với Tomcat parallel deployment, mỗi phiên bản Context có thể tạo thêm pool riêng. Ví dụ:
+With Tomcat parallel deployment, each Context version can instantiate its own pool. For example:
 
 ```text
 DB max_connections = 120
-Dành cho admin, migration, monitoring và ứng dụng khác = 24
-Ngân sách còn lại cho nhóm Tomcat = 96
+Reserved for admin, migrations, monitoring, and other apps = 24
+Remaining budget for Tomcat fleet = 96
 
 3 Tomcat nodes × 2 WAR versions/node × 12 connections/pool
-    = 72 connections tiềm năng
+    = 72 potential connections
 
-Ngân sách 96 còn dự phòng 24 connections.
+Budget 96 leaves 24 connections of headroom.
 ```
 
-Những con số trên chỉ minh họa, **không** có nghĩa pool luôn mở đủ max connections. Nhưng nếu không tính trường hợp peak rollout, database có thể báo `too many connections` đúng lúc deploy bản mới.
+These numbers are illustrative and **do not** imply pools always hold max connections open. However, if you ignore peak rollout overlap, the database can report `too many connections` right when deploying a new version.
 
-Tính cả batch jobs, migration runner, DB proxies, sidecars, cron, reporting, connection admin và một phần headroom cho failover. Không tăng pool size trên tất cả node mà chưa tính tổng.
+Include batch jobs, migration runners, DB proxies, sidecars, cron jobs, reporting, admin connections, and failover headroom. Never raise pool sizes across all nodes without calculating the sum.
 
-## 20. Sizing dựa vào thời gian giữ connection
+## 20. Sizing based on connection hold time
 
-Một ước lượng ban đầu về độ đồng thời trung bình:
+An initial estimate of average concurrency:
 
 ```text
-Số transaction sử dụng DB mỗi giây × thời gian giữ connection trung bình
-≈ số connection đang active trung bình
+DB transactions per second × average connection hold time
+≈ average active connections
 ```
 
-Ví dụ 150 transaction/s, trung bình giữ connection 80 ms:
+For example, 150 transactions/s holding connections for 80 ms on average:
 
 ```text
-150 × 0.080 = 12 active connections (trung bình).
+150 × 0.080 = 12 active connections (average).
 ```
 
-**12 không phải pool size tối ưu tự động.** Cần xét peak load, tail latency, transaction dài, database lock, query contention và workload batch. Benchmark với các pool size khác nhau rồi đối chiếu **borrow latency**, **DB query latency** và CPU/lock phía DB.
+**12 is not automatically the optimal pool size.** Account for peak load, tail latency, long transactions, database locks, query contention, and batch workloads. Benchmark different pool sizes and correlate **borrow latency**, **DB query latency**, and DB CPU/locks.
 
-Nếu active liên tục chạm max và pending tăng, đừng tăng pool ngay: có thể SQL chậm hoặc code giữ connection khi chờ external API.
+If active constantly hits max and pending rises, do not raise the pool immediately: slow SQL or code holding connections while calling external APIs may be the cause.
 
-## 21. Phân biệt các lớp timeout
+## 21. Distinguishing timeout layers
 
-| Timeout | Giai đoạn | Ví dụ |
+| Timeout | Phase | Example |
 |---|---|---|
-| Borrow/acquisition wait | Chờ pool cấp connection | DBCP `maxWaitMillis`, JDBC Pool `maxWait`, Hikari `connectionTimeout` |
-| TCP connect timeout | Driver mở physical connection | Driver-specific `connectTimeout` |
-| Socket/read timeout | Chờ dữ liệu phản hồi từ DB | Driver-specific `socketTimeout` |
-| Statement/query timeout | Chờ thực thi SQL | `Statement.setQueryTimeout()` nếu driver/DB hỗ trợ |
-| Transaction timeout | Tổng thời gian transaction | Framework/DB transaction policy |
-| HTTP request timeout | End-to-end xử lý request | Proxy/Servlet/application deadline |
-| Pool idle/lifetime | Tuổi và thời gian nhàn rỗi connection | Pool maintenance settings |
+| Borrow/acquisition wait | Waiting for pool to grant connection | DBCP `maxWaitMillis`, JDBC Pool `maxWait`, Hikari `connectionTimeout` |
+| TCP connect timeout | Driver opening physical connection | Driver-specific `connectTimeout` |
+| Socket/read timeout | Waiting for response bytes from DB | Driver-specific `socketTimeout` |
+| Statement/query timeout | Waiting for SQL execution | `Statement.setQueryTimeout()` if driver/DB supports it |
+| Transaction timeout | Total transaction duration | Framework/DB transaction policy |
+| HTTP request timeout | End-to-end request handling | Proxy/Servlet/application deadline |
+| Pool idle/lifetime | Connection age and idle time | Pool maintenance settings |
 
-Ví dụ `maxWaitMillis=3000` không làm một câu SQL tự dừng sau 3 giây. Nếu request deadline chỉ 4 giây, để chờ pool 3 giây có thể khiến phần còn lại không đủ chạy query.
+For example, `maxWaitMillis=3000` does not cancel an SQL statement after 3 seconds. If the request deadline is only 4 seconds, spending 3 seconds waiting on the pool leaves too little budget to run queries.
 
-Các JDBC driver có đơn vị timeout khác nhau; một property PostgreSQL tính bằng **giây** không nhất thiết giống tham số Hikari tính bằng **mili giây**.
+JDBC drivers use different timeout units; a PostgreSQL property in **seconds** does not match a Hikari setting in **milliseconds**.
 
-## 22. Validation, idle connection và database failover
+## 22. Validation, idle connections, and database failover
 
-Database hoặc firewall có thể đóng connection lâu không hoạt động. Pool có thể vẫn giữ handle mà chưa biết physical socket đã chết.
+Databases or firewalls can drop long-idle connections. A pool might retain a handle unaware the physical socket died.
 
-Cách phát hiện:
+Detection options:
 
-- `testOnBorrow`: kiểm tra khi mượn; tốt cho một số workload nhưng có chi phí thêm.
-- `testWhileIdle`: maintenance thread kiểm tra idle connections theo chu kỳ.
-- `Connection.isValid(timeout)`: khả năng JDBC4 do driver triển khai.
-- `validationQuery="SELECT 1"`: SQL tối thiểu nếu database và driver phù hợp.
-- Connection lifetime/keepalive: thay connection cũ hoặc thử tính sống để giảm lỗi stale.
-- Circuit breaker/retry có backoff: tránh connection storm sau DB failover.
+- `testOnBorrow`: checks at borrow time; helpful for some workloads but adds overhead.
+- `testWhileIdle`: maintenance thread periodically checks idle connections.
+- `Connection.isValid(timeout)`: JDBC4 capability implemented by the driver.
+- `validationQuery="SELECT 1"`: minimal SQL when suited to the database and driver.
+- Connection lifetime/keepalive: replaces aging connections or probes liveness to cut stale errors.
+- Circuit breaker/backoff retries: prevents connection storms after DB failover.
 
-Không có validation nào bảo đảm connection không thể chết **ngay sau khi được kiểm tra**. Ứng dụng vẫn phải bắt `SQLException` và cân nhắc retry khi operation thực sự idempotent.
+No validation guarantees a connection cannot die **immediately after being checked**. Applications must still catch `SQLException` and consider retries only when operations are genuinely idempotent.
 
-Bật validation cực kỳ thường xuyên trên hàng nghìn connections có thể gây áp lực DB; cần đo chi phí và hiệu quả.
+Running validation extremely frequently across thousands of connections can burden the DB; measure cost versus benefit.
 
-## 23. Transaction đúng cách, trả connection đúng lúc
+## 23. Proper transactions, timely connection return
 
-Ví dụ thực thi một thao tác ghi với transaction chủ động:
+Example write operation with explicit transaction handling:
 
 ```java
 import javax.sql.DataSource;
@@ -526,223 +526,222 @@ public final class OrdersWriter {
 }
 ```
 
-Các nguyên tắc:
+Principles:
 
-- Giữ connection trong scope ngắn nhất mà transaction yêu cầu.
-- `try-with-resources` bảo đảm trả connection khi thành công hoặc lỗi.
-- Rollback tường minh khi transaction thất bại.
-- Không giữ connection trong `HttpSession`, field static, thread-local lâu dài hoặc qua hàng chục giây chờ một HTTP API khác.
-- Nếu Spring/JTA transaction manager đã sở hữu transaction, **đừng tự commit/rollback** trong DAO.
-- Pool có cơ chế reset `autoCommit`, `readOnly`, isolation... nhưng không được dựa vào đó để bỏ qua transactional correctness.
+- Hold the connection for the shortest scope the transaction requires.
+- `try-with-resources` ensures the connection is returned on both success and failure.
+- Explicitly roll back when a transaction fails.
+- Never hold connections in `HttpSession`, static fields, long-lived thread-locals, or across tens of seconds waiting on another HTTP API.
+- If a Spring/JTA transaction manager owns the transaction, **do not manually commit/rollback** inside the DAO.
+- Pools have mechanisms to reset `autoCommit`, `readOnly`, isolation, etc., yet you must never rely on that to skip transactional correctness.
 
-Transaction giữ connection lâu làm active cao dù không có leak.
+Long-held transactions drive active counts up even with zero leaks.
 
-## 24. Connection leak, SQL chậm và pool exhaustion
+## 24. Connection leaks, slow SQL, and pool exhaustion
 
 ```mermaid
 flowchart TD
-    A[Pool active đạt max; waiters tăng] --> B{Connection có trả về không?}
-    B -->|Có, nhưng chậm| C[SQL chậm, lock, long transaction hoặc network]
-    B -->|Không| D[Leak, task treo hoặc thiếu close]
-    C --> E[Query plan, lock, transaction scope, timeout]
+    A[Pool active hits max; waiters climb] --> B{Are connections returned?}
+    B -->|Yes, but slowly| C[Slow SQL, locks, long transactions, or network]
+    B -->|No| D[Leak, hung task, or missing close]
+    C --> E[Query plan, locks, transaction scope, timeouts]
     D --> F[Try-with-resources, stack trace, lifecycle cleanup]
 ```
 
-Một số nguồn connection leak:
+Common sources of connection leaks:
 
-1. Không `close()` trong một nhánh exception.
-2. Borrow connection rồi lưu vào singleton hoặc session.
-3. Async task giữ connection khi bị cancel nhưng không cleanup.
-4. Pool application-owned không đóng khi Context stop/redeploy.
-5. Connection bị giữ trong transaction chờ user hoặc external service.
-6. Statement/ResultSet/cursor không đóng khiến connection không được trả đúng lúc.
+1. Missing `close()` on an exception path.
+2. Borrowing a connection and storing it in a singleton or session.
+3. Async task holding a connection when canceled without cleanup.
+4. App-owned pool left unclosed on Context stop/redeploy.
+5. Connection held open inside a transaction waiting on a user or external service.
+6. Unclosed Statement/ResultSet/cursor preventing timely connection return.
 
-**Connection active lâu không tự chứng minh leak**. Kiểm tra database active queries, thread dump, transaction duration và connection usage time trước khi kết luận.
+**Long-lived active connections do not prove a leak on their own.** Inspect active DB queries, thread dumps, transaction durations, and connection usage times before concluding.
 
-Một pool timeout có thể do DB chậm hơn bình thường; tăng max connection có thể làm lock contention tệ hơn.
+A pool timeout may stem from a slower-than-normal DB; increasing max connections can make lock contention worse.
 
-## 25. Abandoned connection detection và leak diagnostics
+## 25. Abandoned connection detection and leak diagnostics
 
-Mỗi implementation có công cụ khác nhau:
+Different implementations offer different tools:
 
-- DBCP 2: abandoned detection settings, có thể log hoặc thu hồi theo điều kiện.
-- Tomcat JDBC Pool: `removeAbandoned`/`removeAbandonedTimeout` và interceptor tương ứng theo phiên bản.
-- HikariCP: `leakDetectionThreshold` hỗ trợ **cảnh báo** connection được giữ lâu; không phải biện pháp tự sửa bằng cách đóng mọi connection.
+- DBCP 2: abandoned detection settings that can log or reclaim under configured conditions.
+- Tomcat JDBC Pool: `removeAbandoned`/`removeAbandonedTimeout` and matching interceptors depending on version.
+- HikariCP: `leakDetectionThreshold` emits **warnings** for long-held connections; it is not an auto-remediation mechanism that closes every connection.
 
-Đặt ngưỡng quá thấp có thể gắn nhãn transaction dài hợp lệ là leak. Tự thu hồi connection đang xử lý transaction quan trọng còn có thể gây lỗi hoặc rollback không đúng kỳ vọng.
+Setting thresholds too low flags legitimate long transactions as leaks. Forcibly reclaiming a connection mid-transaction can also cause errors or unexpected rollbacks.
 
-Nên dùng leak diagnostics trong staging để xác định đường borrow nào chưa close, sau đó sửa code. Nếu bật trong production, đánh giá chi phí stack trace, mức log và ảnh hưởng tới dữ liệu nhạy cảm.
+Run leak diagnostics in staging to locate unclosed borrow paths, then fix the code. If enabled in production, assess stack-trace overhead, log volume, and sensitive data exposure.
 
-## 26. Database restart và connection storm
+## 26. Database restarts and connection storms
 
-Sau database restart hoặc failover, một số connection trong pool không còn hợp lệ. Nếu hàng chục Tomcat node cùng lập tức tạo connection mới, database có thể nhận một “cơn bão” kết nối.
+After a database restart or failover, pooled connections become invalid. If dozens of Tomcat nodes simultaneously open replacements, the database can suffer a connection storm.
 
-Chiến lược:
+Mitigations:
 
-1. Pool loại stale connections theo validation/lifetime.
-2. Driver có connect/socket timeout phù hợp.
-3. Retry có backoff và giới hạn concurrency, không retry vô hạn.
-4. Health readiness phân biệt DB unavailable với app startup hỏng.
-5. Application operation chỉ retry tự động khi bảo đảm idempotency và trạng thái transaction rõ ràng.
-6. Cảnh báo DB connection creation failures, queue wait và active sessions.
+1. Pool removes stale connections via validation/lifetime.
+2. Driver uses bounded connect/socket timeouts.
+3. Retries use backoff and concurrency limits rather than unbounded loops.
+4. Readiness checks distinguish DB unavailability from broken app startup.
+5. App operations auto-retry only when idempotency and transaction state are guaranteed.
+6. Alert on DB connection creation failures, queue waits, and active sessions.
 
-Ví dụ retry một `INSERT` sau timeout có thể tạo dữ liệu trùng nếu DB đã commit nhưng response chưa được gửi. Pool không giải quyết idempotency; đó là trách nhiệm của nghiệp vụ/transaction design.
+For example, retrying an `INSERT` after timeout can create duplicate data if the DB committed before the response returned. Pools do not solve idempotency; business/transaction design must.
 
-## 27. Database-side pooler có thay được JVM pool không?
+## 27. Can a database-side pooler replace a JVM pool?
 
-PgBouncer, RDS Proxy hoặc database proxy khác có thể gom kết nối tới backend database. Chúng hỗ trợ giảm connection churn và quản lý session ở tầng hạ tầng. Nhưng app vẫn cần:
+PgBouncer, RDS Proxy, or other database proxies can multiplex connections to the backend database. They help reduce connection churn and manage sessions at the infrastructure layer. Still, the app needs to:
 
-- Hạn chế số request đang chờ/đang dùng connection.
-- Có acquisition timeout và bounded concurrency.
-- Quản lý Connection lease và transaction lifecycle.
-- Hiểu sự khác biệt transaction pooling, session pooling và session-level state.
-- Giám sát riêng client-to-proxy và proxy-to-database connections.
+- Bound requests waiting on or holding connections.
+- Enforce acquisition timeouts and bounded concurrency.
+- Manage Connection leases and transaction lifecycles.
+- Understand transaction pooling vs. session pooling and session-level state.
+- Monitor client-to-proxy and proxy-to-database connections separately.
 
-Một Hikari pool có tối đa 20 client connections tới database proxy không đồng nghĩa backend DB luôn có đúng 20 sessions. Transaction pooling có thể thay đổi mapping, nhưng có giới hạn với temporary tables, session variables hoặc prepared statements tùy driver/proxy/version.
+A Hikari pool with max 20 client connections to a database proxy does not mean the backend DB always holds 20 sessions. Transaction pooling changes the mapping, yet imposes constraints on temporary tables, session variables, or prepared statements depending on driver/proxy/version.
 
-Đánh giá semantics của ứng dụng trước khi đổi pooling mode.
+Evaluate application semantics before switching pooling modes.
 
-## 28. Giám sát: metric nào quan trọng?
+## 28. Monitoring: which metrics matter?
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Active connections | Số connection được borrow |
-| Idle connections | Số connection có thể cấp |
-| Waiting/pending requests | Số request đang chờ borrow |
-| Pool total/max | Số physical connections và giới hạn |
-| Borrow/acquisition latency p50/p95/p99 | Chi phí chờ lấy connection |
-| Borrow timeout rate | Số lần hết thời gian chờ |
-| Connection creation errors | DB down, credential/TLS/network issue |
-| Validation failures | Stale connections được phát hiện |
-| Connection usage time | Thời gian giữ connection |
-| DB active sessions/max_connections | Capacity thực tế phía DB |
-| SQL query latency và lock wait | Phân biệt nghẽn query với nghẽn pool |
-| Heap/thread/classloader sau redeploy | Phát hiện resource leak ứng dụng |
+| Active connections | Borrowed connections |
+| Idle connections | Connections ready to lend |
+| Waiting/pending requests | Requests waiting to borrow |
+| Pool total/max | Physical connection count and cap |
+| Borrow/acquisition latency p50/p95/p99 | Time spent waiting to get a connection |
+| Borrow timeout rate | Failures from wait expiration |
+| Connection creation errors | DB down, credential/TLS/network issues |
+| Validation failures | Stale connections caught |
+| Connection usage time | Hold duration |
+| DB active sessions/max_connections | Real DB-side capacity |
+| SQL query latency and lock waits | Separates query bottlenecks from pool bottlenecks |
+| Heap/threads/classloaders after redeploy | Detects app resource leaks |
 
-Tomcat JDBC Pool và các implementation khác có khả năng JMX/metrics riêng; MBean name và property khác nhau theo version. HikariCP có integration metrics/JMX qua framework phù hợp.
+Tomcat JDBC Pool and other implementations expose dedicated JMX/metrics; MBean names and attributes vary by version. HikariCP integrates metrics/JMX via compatible frameworks.
 
-Đừng public JMX hoặc Manager chỉ để lấy metric. Sử dụng agent/network quản trị được bảo vệ, và không dùng SQL có dữ liệu cá nhân, username/password hoặc connection URL chứa credential làm metric label.
+Never expose JMX or Manager publicly just to scrape metrics. Use protected management agents/networks, and never put SQL containing personal data, usernames/passwords, or connection URLs with credentials into metric labels.
 
-## 29. Lỗi thường gặp và cách khoanh vùng
+## 29. Common errors and isolation steps
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | Check |
 |---|---|---|
-| `NameNotFoundException` với `jdbc/Orders` | Resource không tồn tại hoặc lookup sai tên | `java:comp/env`, Context descriptor, web.xml |
-| `ClassNotFoundException: org.postgresql.Driver` | Driver ở classloader không phù hợp | `WEB-INF/lib`/Common lib, factory và startup log |
-| Dùng `maxTotal` nhưng pool vẫn nhỏ | Factory thực là Tomcat JDBC Pool dùng `maxActive` | Kiểm tra factory và effective properties |
-| Timeout khi `getConnection()` | Pool exhausted, SQL chậm hoặc connection leak | Active/idle/waiters, acquisition time |
-| DB trả “too many connections” | Tổng pool trên nhiều node/version vượt ngân sách | DB max_connections và tổng pool maxima |
-| Query lỗi sau DB failover | Stale socket, TLS/driver reconnect hoặc timeout | Driver logs, validation và network |
-| Heap/thread tăng sau mỗi redeploy | App-owned pool không đóng hoặc classloader leak | Shutdown hooks, thread dump, JFR |
-| Pool trả connection có session state sai | Transaction/isolation/schema chưa reset phù hợp | Transaction scope, reset policy và tests |
-| Lỗi chỉ ở một node Tomcat | Resource factory, credential, driver JAR hoặc mạng khác node | So sánh per-node config và log |
-| Tăng pool nhưng latency tệ hơn | DB CPU/lock I/O bão hòa | SQL plan, lock wait, DB telemetry |
-| Validation query gây nhiều SQL | Tần suất test quá cao | testOnBorrow/testWhileIdle và traffic |
-| JNDI global pool làm app khác timeout | Hai Context tranh connection | Global pool active/waiters, ownership |
-| Secret rotate nhưng kết nối mới không mở | Pool/config vẫn dùng credential cũ | Secret version và restart/reinit scope |
+| `NameNotFoundException` for `jdbc/Orders` | Missing resource or wrong lookup name | `java:comp/env`, Context descriptor, web.xml |
+| `ClassNotFoundException: org.postgresql.Driver` | Driver in wrong classloader | `WEB-INF/lib`/Common lib, factory, startup logs |
+| Set `maxTotal` yet pool stays small | Actual factory is Tomcat JDBC Pool using `maxActive` | Check factory and effective properties |
+| Timeout on `getConnection()` | Pool exhausted, slow SQL, or connection leak | Active/idle/waiters, acquisition time |
+| DB returns "too many connections" | Sum of pools across nodes/versions exceeds budget | DB max_connections and total pool maxima |
+| Queries fail after DB failover | Stale sockets, TLS/driver reconnect, or timeout | Driver logs, validation, network |
+| Heap/threads grow after every redeploy | Unclosed app-owned pool or classloader leak | Shutdown hooks, thread dumps, JFR |
+| Pool hands out connection with wrong session state | Unreset transaction/isolation/schema | Transaction scope, reset policy, tests |
+| Fails on one Tomcat node only | Resource factory, credentials, driver JAR, or network differs on that node | Compare per-node configs and logs |
+| Raising pool worsens latency | DB CPU/lock I/O saturated | SQL plans, lock waits, DB telemetry |
+| Validation queries flood SQL | Test frequency too high | testOnBorrow/testWhileIdle and traffic |
+| Global JNDI pool causes other app to time out | Two Contexts competing for connections | Global pool active/waiters, ownership |
+| Secret rotated yet new connections fail | Pool/config still uses old credentials | Secret version and restart/reinit scope |
 
-Phải xác định lỗi xảy ra **trước borrow**, **trong transaction** hay **khi trả connection**, thay vì chỉ thay tham số max pool.
+Determine whether the error happens **before borrow**, **during transaction**, or **on return**, rather than simply adjusting max pool size.
 
-## 30. Chọn implementation theo bối cảnh
+## 30. Choosing an implementation by context
 
-**Trường hợp 1 — WAR truyền thống trên Tomcat độc lập.** Nếu đội vận hành sở hữu cấu hình JNDI và muốn tách DB config khỏi WAR, cân nhắc **Tomcat DBCP 2** làm lựa chọn đầu tiên. Nếu tổ chức đã dùng Tomcat JDBC Pool và muốn interceptor/JMX cụ thể, giữ factory đó với đúng property.
+**Case 1 — Traditional WAR on standalone Tomcat.** If operations owns JNDI configuration and wants DB settings decoupled from the WAR, consider **Tomcat DBCP 2** first. If the organization already standardizes on Tomcat JDBC Pool for specific interceptors/JMX, keep that factory with its exact properties.
 
-**Trường hợp 2 — Spring Boot/Tomcat nhúng.** Khi Spring/framework tạo và quản lý DataSource, **HikariCP** thường phù hợp với hệ sinh thái, dependency injection và metrics. Không cố đưa JNDI vào chỉ vì Tomcat là web server.
+**Case 2 — Spring Boot / embedded Tomcat.** When Spring/the framework instantiates and manages the DataSource, **HikariCP** normally aligns best with the ecosystem, dependency injection, and metrics. Do not force JNDI just because Tomcat is the web server.
 
-**Trường hợp 3 — Nhiều WAR chung database.** Cân nhắc pool global với `ResourceLink` khi cần tiết kiệm connection và có thể chấp nhận coupling. Nếu SLA khác nhau hoặc cần cô lập noisy neighbor, chọn pool per Context.
+**Case 3 — Multiple WARs sharing a database.** Consider a global pool with `ResourceLink` when conserving connections matters and coupling is acceptable. If SLAs differ or noisy-neighbor isolation is needed, choose per-Context pools.
 
-**Trường hợp 4 — Database connection limit thấp.** Pool nhỏ vừa đủ, tối ưu SQL/transaction, tổng hợp limit trên cluster, và xem xét database proxy theo workload; đổi implementation không tự tạo thêm database capacity.
+**Case 4 — Low database connection limit.** Keep pools conservatively sized, optimize SQL/transactions, sum limits cluster-wide, and evaluate a database proxy suited to the workload; switching pool implementations does not conjure extra database capacity.
 
-**Trường hợp 5 — Rolling/parallel deployment thường xuyên.** Chọn cấu trúc pool cho phép quan sát theo node/version, có headroom khi hai version chạy đồng thời và cleanup resource sau undeploy.
+**Case 5 — Frequent rolling/parallel deployments.** Pick a pool layout offering per-node/per-version visibility, headroom when two versions run concurrently, and clean resource teardown on undeploy.
 
-Quyết định tốt cần được chứng minh bằng benchmark có connection latency, SQL duration, DB pressure và failure tests, không chỉ số operations/second của pool ở điều kiện lý tưởng.
+Good decisions should be backed by benchmarks capturing connection latency, SQL duration, DB pressure, and failure tests—not synthetic pool ops/second in ideal conditions.
 
-## 31. Bài lab 1: cấu hình và so sánh hai factory Tomcat
+## 31. Lab 1: configure and compare two Tomcat factories
 
-Thực hiện trên Tomcat staging cô lập với database test:
+Execute on isolated staging Tomcat with a test database:
 
-1. Chuẩn bị JDBC driver và đặt vào classpath factory có thể nhìn thấy.
-2. Cấu hình `jdbc/Orders` bằng DBCP 2 với `maxTotal=8` và borrow wait ngắn.
-3. Triển khai WAR nhỏ lookup `java:comp/env/jdbc/Orders`, query `SELECT 1`.
-4. Quan sát active/idle/waiters, thời gian borrow, DB active connections.
-5. Tạo một ít transaction có thời gian giữ connection có kiểm soát để thấy request chờ khi pool hết chỗ.
-6. Đổi sang factory `org.apache.tomcat.jdbc.pool.DataSourceFactory`; chuyển `maxTotal` thành `maxActive` và `maxWaitMillis` thành `maxWait`.
-7. Chạy lại test cùng driver, SQL, concurrency và timeout.
-8. So sánh borrow latency p95/p99, error rate, memory, số physical connections và sự khác biệt của metrics.
-9. Đảm bảo không có connection leak và ứng dụng shutdown dọn tài nguyên.
-10. Khôi phục cấu hình, đóng resource và xóa dữ liệu lab.
+1. Prepare the JDBC driver and place it on a classpath visible to the factory.
+2. Configure `jdbc/Orders` using DBCP 2 with `maxTotal=8` and a short borrow wait.
+3. Deploy a small WAR looking up `java:comp/env/jdbc/Orders` and querying `SELECT 1`.
+4. Observe active/idle/waiters, borrow time, and active DB connections.
+5. Introduce a few controlled transactions holding connections briefly so requests wait when the pool fills.
+6. Switch to factory `org.apache.tomcat.jdbc.pool.DataSourceFactory`; change `maxTotal` to `maxActive` and `maxWaitMillis` to `maxWait`.
+7. Rerun the test with the same driver, SQL, concurrency, and timeouts.
+8. Compare p95/p99 borrow latency, error rates, memory, physical connection counts, and metric differences.
+9. Verify zero connection leaks and clean resource teardown on shutdown.
+10. Restore configuration, close resources, and purge lab data.
 
-Đừng quyết định pool “nhanh nhất” chỉ từ một lượt thử ngắn; mục tiêu là kiểm chứng **effective factory, property semantics và lifecycle**.
+Do not crown the "fastest" pool from one short test; the objective is verifying **effective factory, property semantics, and lifecycle**.
 
-## 32. Bài lab 2: tính budget và xử lý failover
+## 32. Lab 2: budget calculation and failover handling
 
-1. Dựng hai Tomcat staging nodes với mỗi node có pool nhỏ.
-2. Ghi nhận số physical connection thực tế phía DB khi idle và dưới tải.
-3. Mô phỏng triển khai song song hai WAR version nếu ứng dụng hỗ trợ; xác định có 2 pool per node hay một global pool.
-4. Tính tổng connection maxima và kiểm tra giới hạn DB test.
-5. Cố ý giữ connection lâu một cách **có giới hạn** ở endpoint test, quan sát active/waiters và acquisition timeout.
-6. Kiểm tra khác biệt giữa leak thật và SQL/transaction chậm.
-7. Restart DB test theo kịch bản được phép, quan sát validation, tạo connection mới và backoff.
-8. Sửa cấu hình timeout/validation, chạy lại và kiểm tra cleanup.
-9. Không đưa dữ liệu thật hoặc credential production vào lab.
+1. Stand up two staging Tomcat nodes, each with a small pool.
+2. Record actual DB-side physical connections when idle and under load.
+3. Simulate parallel deployment of two WAR versions if supported; verify whether there are 2 pools per node or one global pool.
+4. Sum maximum connections and check against the test DB limit.
+5. Intentionally hold connections for a **bounded** time on a test endpoint; observe active/waiters and acquisition timeouts.
+6. Verify the difference between a real leak and slow SQL/transactions.
+7. Restart the test DB following authorized scripts; observe validation, new connection creation, and backoff.
+8. Adjust timeout/validation configs, rerun, and verify cleanup.
+9. Never put real data or production credentials into the lab.
 
-Mỗi bài test cần giới hạn thời gian, concurrency và ngưỡng dừng sớm để tránh làm mất ổn định shared staging database.
+Bound every test by duration, concurrency, and early-stop thresholds to avoid destabilizing any shared staging database.
 
-## 33. Quy trình rollout cấu hình pool trong production
+## 33. Production rollout procedure for pool configurations
 
-1. **Inventory:** xác nhận Tomcat/JDK version, factory, driver, URL JDBC, Context và scope.
-2. **Ownership:** ai tạo pool, ai cấp secret, ai close, ai phụ trách metrics.
-3. **Capacity:** tính tổng max connections qua node, WAR version, background job và database clients khác.
-4. **Timeout policy:** borrow, connect, socket, statement, transaction và HTTP deadline.
-5. **Validation:** chọn cơ chế kiểm tra stale connection có chi phí hợp lý.
-6. **Staging:** test tải, long transaction, failover, secret rotation và undeploy/redeploy.
-7. **Rollout từng node:** drain traffic, thay cấu hình/JAR theo scope, restart/redeploy đúng thành phần, kiểm tra readiness.
-8. **Verify:** JNDI lookup, SQL smoke test, certificate verification, active/waiters, connection count.
-9. **Observe:** so sánh p95/p99, errors, DB locks, CPU và connection creation sau release.
-10. **Rollback:** giữ bản cấu hình/JAR/secret hợp lệ và biết thay đổi nào cần restart Tomcat.
+1. **Inventory:** confirm Tomcat/JDK versions, factory, driver, JDBC URL, Context, and scope.
+2. **Ownership:** who creates the pool, supplies secrets, closes the pool, and owns metrics.
+3. **Capacity:** sum max connections across nodes, WAR versions, background jobs, and other database clients.
+4. **Timeout policy:** borrow, connect, socket, statement, transaction, and HTTP deadlines.
+5. **Validation:** choose a stale-connection check with reasonable overhead.
+6. **Staging:** test load, long transactions, failover, secret rotation, and undeploy/redeploy.
+7. **Node-by-node rollout:** drain traffic, apply config/JAR changes per scope, restart/redeploy the right component, verify readiness.
+8. **Verify:** JNDI lookup, SQL smoke test, certificate verification, active/waiters, connection counts.
+9. **Observe:** compare p95/p99, errors, DB locks, CPU, and connection creation post-release.
+10. **Rollback:** retain valid config/JAR/secret backups and know which changes require restarting Tomcat.
 
-Chỉnh `server.xml` hoặc thư viện Common ClassLoader có thể đòi restart instance; reload WAR không mặc định áp lại toàn bộ cấu hình container.
+Editing `server.xml` or Common ClassLoader libraries may require an instance restart; reloading a WAR does not automatically reapply all container settings.
 
-## 34. Checklist production
+## 34. Production checklist
 
-- [ ] Biết chính xác `DataSource` do **DBCP 2**, **Tomcat JDBC Pool**, **HikariCP** hay factory nào tạo.
-- [ ] Không dùng `maxTotal`/`maxActive`/`maximumPoolSize` lẫn lộn giữa implementation.
-- [ ] JNDI `<Resource>`, `resource-ref` và tên `java:comp/env/...` nhất quán.
-- [ ] JDBC driver nằm trong classloader phù hợp với resource factory.
-- [ ] Không có duplicate JDBC JAR gây xung đột khi redeploy.
-- [ ] Credential/secret được quản lý bên ngoài source/WAR và quyền đọc tối thiểu.
-- [ ] Database TLS, hostname/CA verification được cấu hình đúng driver.
-- [ ] Pool max đã tính **tổng cluster và giai đoạn chạy song song nhiều WAR version**.
-- [ ] Borrow wait timeout phù hợp HTTP deadline; socket/SQL/transaction timeout độc lập.
-- [ ] Mọi Connection/Statement/ResultSet được đóng bằng try-with-resources.
-- [ ] Không giữ Connection qua HttpSession, static cache, async task không cleanup.
-- [ ] Container-owned pool không bị Servlet đóng nhầm; app-owned pool được close khi stop.
-- [ ] Validation xử lý stale connections mà không tạo quá nhiều query thừa.
-- [ ] Leak detection chỉ là tín hiệu; không tự động thu hồi transaction dài vô điều kiện.
-- [ ] Metric active/idle/waiters, borrow time, SQL time, DB max_connections được giám sát.
-- [ ] Failover/retry được kiểm thử và không gây connection storm.
-- [ ] Có runbook thay credential, JAR/factory, deploy, rollback và shutdown.
+- [ ] Verified whether the `DataSource` is instantiated by **DBCP 2**, **Tomcat JDBC Pool**, **HikariCP**, or another factory.
+- [ ] `maxTotal`/`maxActive`/`maximumPoolSize` are not mixed across implementations.
+- [ ] JNDI `<Resource>`, `resource-ref`, and `java:comp/env/...` names match consistently.
+- [ ] JDBC driver sits in the classloader matching the resource factory.
+- [ ] No duplicate JDBC JARs causing conflicts on redeploy.
+- [ ] Credentials/secrets are managed outside source/WAR with minimal read permissions.
+- [ ] Database TLS and hostname/CA verification configured properly for the driver.
+- [ ] Pool max sized for **total cluster plus parallel WAR version overlap**.
+- [ ] Borrow wait timeout fits HTTP deadline; socket/SQL/transaction timeouts are independent.
+- [ ] Every Connection/Statement/ResultSet closed via try-with-resources.
+- [ ] Never hold Connections in HttpSession, static caches, or uncleaned async tasks.
+- [ ] Container-owned pools are never closed by Servlets; app-owned pools close on stop.
+- [ ] Validation handles stale connections without generating excessive redundant queries.
+- [ ] Leak detection serves as a signal; never auto-reclaim legitimate long transactions unconditionally.
+- [ ] Active/idle/waiters, borrow time, SQL time, and DB max_connections are monitored.
+- [ ] Failover/retries tested without triggering connection storms.
+- [ ] Runbooks exist for credential rotation, JAR/factory changes, deploys, rollbacks, and shutdown.
 
-## 35. Câu hỏi tự kiểm tra
+## 35. Self-check questions
 
-1. Vì sao connection pool làm giảm latency tạo connection nhưng không tự giúp database xử lý SQL nhanh hơn?
-2. JNDI và `javax.sql.DataSource` khác một pool implementation ở điểm nào?
-3. Khi nào nên dùng container-managed DataSource so với HikariCP trong Spring Boot?
-4. `maxTotal`, `maxActive` và `maximumPoolSize` thuộc những implementation nào?
-5. Vì sao `Connection.close()` vẫn bắt buộc khi dùng pool?
-6. Phân biệt `DataSource.close()` ở application-owned pool với `Connection.close()`.
-7. Tại sao JNDI Resource factory cấp Common có thể không thấy JDBC driver chỉ nằm trong `WEB-INF/lib`?
-8. `GlobalNamingResources` cùng `ResourceLink` thay đổi scope resource ra sao?
-9. Có ba node và hai WAR version mỗi node, mỗi pool tối đa 12 connection: cần dự trù tối đa bao nhiêu connection?
-10. Pool borrow wait timeout có giới hạn SQL execution time không?
-11. Vì sao validation không thể bảo đảm connection sẽ sống tới cuối transaction?
-12. Có thể phân biệt connection leak với SQL bị khóa bằng các metric nào?
-13. Vì sao tăng pool max thường không giải quyết database lock contention?
-14. Khi database vừa failover, cần tránh tạo connection storm như thế nào?
-15. Chọn pool global cho hai WAR có thể tạo rủi ro noisy-neighbor nào?
-16. Tại sao database-side pooler không tự thay thế hạn mức concurrency ở ứng dụng?
+1. Why does a connection pool cut connection-creation latency without automatically making the database execute SQL faster?
+2. How do JNDI and `javax.sql.DataSource` differ from a pool implementation?
+3. When should you prefer a container-managed DataSource vs. HikariCP inside Spring Boot?
+4. Which implementations own `maxTotal`, `maxActive`, and `maximumPoolSize`?
+5. Why is `Connection.close()` still mandatory when using a pool?
+6. Distinguish `DataSource.close()` on an application-owned pool from `Connection.close()`.
+7. Why might a Common-level JNDI Resource factory fail to see a JDBC driver located solely in `WEB-INF/lib`?
+8. How do `GlobalNamingResources` and `ResourceLink` alter resource scope?
+9. With three nodes and two WAR versions per node, each pool capped at 12 connections, what maximum connection budget must be reserved?
+10. Does the pool borrow wait timeout limit SQL execution time?
+11. Why can't validation guarantee a connection stays alive until the end of a transaction?
+12. Which metrics help separate a connection leak from locked SQL?
+13. Why does raising pool max usually fail to fix database lock contention?
+14. Right after a database fails over, how do you prevent a connection storm?
+15. What noisy-neighbor risk arises when sharing one global pool across two WARs?
+16. Why doesn't a database-side pooler automatically replace application-side concurrency limits?
 
-## 36. Kết luận
+## 36. Conclusion
 
-**Connection pool** là cơ chế tái sử dụng JDBC connections và giới hạn số connection được ứng dụng mượn đồng thời; **JNDI** là cơ chế đặt tên và tra cứu `DataSource`, không phải tên một implementation. Tomcat có thể quản lý **DBCP 2** hoặc **Tomcat JDBC Pool**, trong khi ứng dụng/framework có thể sở hữu **HikariCP** hoặc implementation khác. Lựa chọn đúng cần xác định **ai sở hữu pool, factory và JDBC driver nằm ở classloader nào, tên thuộc tính nào có hiệu lực, timeout nào áp dụng ở tầng nào**, và code có luôn trả connection đúng hạn hay không. Trong production, quan trọng nhất là tính **ngân sách kết nối trên tất cả node/WAR version**, giám sát active/waiters/borrow latency cùng sức khỏe database, và kiểm thử leak/failover/rollback trước khi thay cấu hình hoặc tăng kích thước pool.
-
+A **connection pool** is a mechanism to reuse JDBC connections and bound how many connections an application borrows concurrently; **JNDI** is a naming and lookup mechanism for `DataSource`, not an implementation name. Tomcat can manage **DBCP 2** or **Tomcat JDBC Pool**, while applications/frameworks can own **HikariCP** or another implementation. Making the right choice requires knowing **who owns the pool, which classloader holds the factory and JDBC driver, which property names take effect, which timeouts apply at each layer**, and ensuring code always returns connections promptly. In production, the most critical practices are calculating the **connection budget across all nodes and WAR versions**, monitoring active/waiters/borrow latency alongside database health, and testing leaks, failover, and rollbacks before modifying configs or enlarging pools.

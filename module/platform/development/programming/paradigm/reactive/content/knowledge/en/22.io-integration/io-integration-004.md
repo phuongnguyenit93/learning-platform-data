@@ -1,38 +1,38 @@
-# Chuyển API hàm gọi lại sang nguồn có thể hủy
+# Bridging Callback APIs to Cancellable Reactive Sources
 
-## Vì sao cần chuyển callback API thành nguồn reactive?
+## Why bridge callback APIs to reactive sources?
 
-Nhiều thư viện Java cũ cung cấp API bất đồng bộ thông qua hàm gọi lại (callback). Ứng dụng đăng ký một callback, thư viện thực hiện I/O ở phía dưới rồi gọi lại khi có kết quả hoặc lỗi. Ví dụ thường gặp là client HTTP, SDK của nhà cung cấp, thư viện thiết bị, event listener, message consumer và API đọc dữ liệu theo sự kiện.
+Many legacy Java libraries expose asynchronous APIs through callbacks. The application registers a callback, the library performs I/O underneath, and then invokes the callback when a result or error arrives. Common examples include HTTP clients, vendor SDKs, device libraries, event listeners, message consumers, and event-driven data readers.
 
-Callback API có thể bất đồng bộ, nhưng bản thân nó chưa cung cấp đầy đủ hợp đồng Reactive Streams. Caller thường phải tự quản lý callback, handle hủy, lỗi, thời điểm hoàn tất và việc giải phóng tài nguyên. Khi chuyển API này thành `Mono` hoặc `Flux`, ta có thể kết hợp nó với các toán tử Reactor, điều phối scheduler, kiểm soát demand và truyền cancellation xuyên suốt pipeline.
+A callback API can be asynchronous, yet by itself it does not provide the full Reactive Streams contract. Callers often have to manage callbacks, cancellation handles, errors, completion timing, and resource cleanup manually. Bridging such an API into a `Mono` or `Flux` lets you compose it with Reactor operators, schedule execution on schedulers, control demand, and propagate cancellation across the pipeline.
 
-Một adapter tốt cần giữ đúng vòng đời của API gốc:
+A well-built adapter must preserve the lifecycle of the underlying API:
 
-- Đăng ký callback khi có subscription, không thực hiện I/O ngay lúc dựng publisher.
-- Chuyển callback thành `onNext`, `onComplete` hoặc `onError` phù hợp.
-- Liên kết cancellation từ subscriber với thao tác hủy hoặc tháo đăng ký ở thư viện gốc.
-- Giải phóng listener và handle khi hoàn tất, lỗi hoặc hủy.
-- Có chính sách khi callback phát nhanh hơn khả năng tiêu thụ của downstream.
+- Register the callback upon subscription, not perform I/O while assembling the publisher.
+- Translate callbacks into `onNext`, `onComplete`, or `onError` appropriately.
+- Link subscriber cancellation to cancellation or unregistration in the underlying library.
+- Release listeners and handles upon completion, error, or cancellation.
+- Have a policy when callbacks emit faster than downstream can consume.
 
-Nếu API bên ngoài đã triển khai `org.reactivestreams.Publisher` hoặc có adapter chính thức, hãy dùng trực tiếp adapter đó. Chỉ tự viết bridge khi API thực sự chỉ cung cấp callback hoặc một cơ chế bất đồng bộ khác chưa tương thích Reactive Streams.
+If the external API already implements `org.reactivestreams.Publisher` or provides an official adapter, use that adapter directly. Only write a custom bridge when the API genuinely provides only callbacks or another asynchronous mechanism incompatible with Reactive Streams.
 
-## Chọn Mono hay Flux theo hợp đồng callback
+## Choosing Mono or Flux based on the callback contract
 
-Trước khi viết adapter, xác định API gốc có thể phát bao nhiêu kết quả và vòng đời của nó kết thúc như thế nào.
+Before writing an adapter, determine how many results the original API can emit and how its lifecycle ends.
 
-| Hợp đồng API gốc | Kiểu Reactor phù hợp | Tín hiệu cần chuyển đổi |
+| Original API contract | Appropriate Reactor type | Signal translation |
 |---|---|---|
-| Một kết quả thành công hoặc một lỗi | `Mono<T>` | Callback thành công gọi `sink.success(value)`; lỗi gọi `sink.error(error)` |
-| Có thể thành công mà không có giá trị | `Mono<T>` | Gọi `sink.success()` để hoàn tất rỗng |
-| Nhiều sự kiện rồi hoàn tất | `Flux<T>` | Mỗi callback gọi `sink.next(value)`; callback kết thúc gọi `sink.complete()` |
-| Nhiều sự kiện và có thể lỗi | `Flux<T>` | Chuyển từng sự kiện bằng `next`, lỗi bằng `error` |
-| Luồng sự kiện dài hạn, không có tín hiệu hoàn tất tự nhiên | `Flux<T>` | Hủy subscription phải tháo listener hoặc dừng consumer |
+| One success result or one error | `Mono<T>` | Success callback calls `sink.success(value)`; error calls `sink.error(error)` |
+| May succeed with no value | `Mono<T>` | Call `sink.success()` to complete empty |
+| Multiple events then completion | `Flux<T>` | Each callback calls `sink.next(value)`; completion callback calls `sink.complete()` |
+| Multiple events and possible error | `Flux<T>` | Forward each event with `next`, errors with `error` |
+| Long-lived event stream with no natural completion signal | `Flux<T>` | Subscription cancellation must unregister the listener or stop the consumer |
 
-Không dùng `Mono` cho API có thể gọi callback thành công nhiều lần. `Mono` chỉ phát tối đa một phần tử; nếu API gốc có nhiều sự kiện, hãy dùng `Flux` và xác định rõ điều kiện hoàn tất.
+Do not use `Mono` for an API that can invoke the success callback multiple times. `Mono` emits at most one item; if the original API produces multiple events, use `Flux` and clearly define the completion condition.
 
-## Chuyển một callback thành Mono.create
+## Bridging a single callback with Mono.create
 
-Giả sử một thư viện hồ sơ có API gọi lại và trả về `Disposable` để hủy request hoặc tháo callback:
+Suppose a profile library has a callback API and returns a `Disposable` to cancel the request or unregister the callback:
 
 ```java
 import reactor.core.Disposable;
@@ -47,9 +47,9 @@ interface LegacyProfileClient {
 }
 ```
 
-`Mono.create` cung cấp `MonoSink<T>` để chuyển callback thành tín hiệu reactive. Ví dụ sau trì hoãn việc gọi client đến khi có subscription và liên kết handle của client với vòng đời sink:
+`Mono.create` provides a `MonoSink<T>` to turn callbacks into reactive signals. The example below defers calling the client until subscription and binds the client handle to the sink lifecycle:
 
-Các ví dụ giả định `legacyClient` và `eventClient` là dependency được inject vào adapter, còn `Profile` và `DomainEvent` là kiểu dữ liệu của ứng dụng.
+The examples assume `legacyClient` and `eventClient` are dependencies injected into the adapter, and `Profile` and `DomainEvent` are application data types.
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -70,7 +70,7 @@ Mono<Profile> findProfile(String userId) {
             }
         };
 
-        // Cleanup chạy khi thành công, lỗi hoặc downstream hủy.
+        // Cleanup runs on success, error, or downstream cancellation.
         sink.onDispose(cleanup::run);
 
         Disposable call;
@@ -79,7 +79,7 @@ Mono<Profile> findProfile(String userId) {
                 @Override
                 public void onSuccess(Profile profile) {
                     if (profile == null) {
-                        sink.success(); // Hoàn tất rỗng.
+                        sink.success(); // Complete empty.
                     } else {
                         sink.success(profile);
                     }
@@ -95,7 +95,7 @@ Mono<Profile> findProfile(String userId) {
             return;
         }
 
-        // Callback có thể hoàn tất đồng bộ trước khi fetchProfile trả handle.
+        // The callback may complete synchronously before fetchProfile returns its handle.
         if (!callRef.compareAndSet(null, call)) {
             call.dispose();
         }
@@ -109,25 +109,25 @@ Mono<Profile> findProfile(String userId) {
 }
 ```
 
-Điểm quan trọng là callback có thể được gọi ngay trong lúc `fetchProfile` đang đăng ký, trước khi phương thức trả về handle. Khi callback gọi `sink.success` hoặc `sink.error`, `onDispose` có thể chạy trong khi `callRef` vẫn còn rỗng. Cờ `cleanupRequested` ghi nhận yêu cầu dọn dẹp; sau khi handle được trả về, adapter kiểm tra cờ và dispose handle ngay nếu subscription đã kết thúc. `getAndSet(null)` bảo đảm chỉ một đường dọn dẹp lấy được handle để giải phóng.
+A key detail is that the callback may be invoked while `fetchProfile` is still registering, before the method returns the handle. When the callback calls `sink.success` or `sink.error`, `onDispose` may run while `callRef` is still null. The `cleanupRequested` flag records the cleanup request; once the handle is returned, the adapter checks the flag and disposes the handle immediately if the subscription has already ended. `getAndSet(null)` ensures only one cleanup path claims the handle to release it.
 
-Ví dụ giả định `Disposable` do client trả về có thao tác `dispose()` idempotent và an toàn sau khi callback đã hoàn tất: nó hủy request nếu còn chạy và tháo đăng ký callback/tài nguyên liên quan. Nếu API gốc phân biệt `cancel request` với `unregister callback`, adapter nên giữ hai thao tác riêng: chỉ cancel khi downstream hủy, nhưng luôn unregister callback khi thành công, lỗi hoặc hủy. Nếu API không cung cấp handle hủy, adapter có thể ngừng chuyển callback sau cancellation nhưng không thể bảo đảm I/O vật lý dừng ngay.
+The example assumes the `Disposable` returned by the client has an idempotent `dispose()` operation that is safe after callback completion: it cancels the request if still running and unregisters the callback/associated resources. If the original API separates `cancel request` from `unregister callback`, the adapter should keep the two operations distinct: only cancel on downstream cancellation, yet always unregister the callback on success, error, or cancellation. If the API provides no cancel handle, the adapter can stop forwarding callbacks after cancellation but cannot guarantee physical I/O stops immediately.
 
-### success, empty và error phải giữ đúng ngữ nghĩa
+### success, empty, and error must preserve proper semantics
 
-`MonoSink` có ba cách kết thúc thường dùng:
+`MonoSink` has three common ways to terminate:
 
-- `sink.success(value)` phát đúng một giá trị rồi hoàn tất.
-- `sink.success()` hoàn tất mà không phát giá trị.
-- `sink.error(error)` kết thúc bằng lỗi.
+- `sink.success(value)` emits one value and completes.
+- `sink.success()` completes without emitting a value.
+- `sink.error(error)` terminates with an error.
 
-Không biến mọi trường hợp “không tìm thấy” thành lỗi nếu hợp đồng API gốc xem đó là kết quả rỗng. Ngược lại, không chuyển lỗi kết nối hoặc lỗi xác thực thành `success()` vì downstream sẽ hiểu nhầm rằng thao tác thành công nhưng không có dữ liệu.
+Do not turn every “not found” case into an error if the original API contract treats it as an empty result. Conversely, do not convert connection or authentication errors into `success()`, because downstream will mistakenly treat the operation as succeeding with no data.
 
-Một callback one-shot đúng hợp đồng chỉ nên gọi một trong `onSuccess` hoặc `onFailure` một lần. Nếu thư viện có thể gọi callback lặp hoặc cạnh tranh giữa success và failure, adapter cần thêm cơ chế bảo vệ terminal bằng `AtomicBoolean` để chỉ chấp nhận tín hiệu kết thúc đầu tiên; các tín hiệu đến sau phải được bỏ qua hoặc ghi nhận theo chính sách lỗi của ứng dụng.
+A well-behaved one-shot callback should invoke only one of `onSuccess` or `onFailure` once. If the library can fire duplicate callbacks or race between success and failure, the adapter should add a terminal guard using `AtomicBoolean` to accept only the first terminal signal; subsequent signals must be ignored or logged according to the application's error policy.
 
-## Chuyển event listener thành Flux.create
+## Bridging an event listener with Flux.create
 
-Với API phát nhiều sự kiện, dùng `Flux.create`. Ví dụ một event client đăng ký listener và trả về handle để tháo listener:
+For APIs that emit multiple events, use `Flux.create`. For example, an event client registers a listener and returns a handle to remove it:
 
 ```java
 import java.util.function.Consumer;
@@ -142,7 +142,7 @@ interface EventListenerClient {
 }
 ```
 
-Adapter dưới đây dùng `Flux.create` để nhận callback có thể đến từ nhiều thread. Nó gắn cleanup với `onDispose`, xử lý cả trường hợp callback hoàn tất đồng bộ trong lúc đăng ký và chọn `LATEST` cho một luồng trạng thái mà giá trị mới nhất quan trọng hơn các trạng thái trung gian:
+The adapter below uses `Flux.create` to accept callbacks that may arrive from multiple threads. It binds cleanup to `onDispose`, handles synchronous completion during registration, and chooses `LATEST` for a status stream where the most recent value matters more than intermediate states:
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -195,29 +195,29 @@ Flux<DomainEvent> watchStatus() {
 }
 ```
 
-`onDispose` chạy khi sink hoàn tất, phát lỗi hoặc bị hủy, nên listener được tháo trong cả ba trường hợp. Cờ và `AtomicReference` xử lý race giữa thời điểm downstream hủy và thời điểm `listen` trả handle. Nếu cancellation đến trước khi handle được gán, cleanup ghi nhận yêu cầu; ngay khi handle xuất hiện, adapter dispose nó.
+`onDispose` runs when the sink completes, errors, or is canceled, so the listener is removed in all three cases. The flag and `AtomicReference` handle the race between downstream cancellation and `listen` returning the handle. If cancellation arrives before the handle is stored, cleanup records the request; as soon as the handle appears, the adapter disposes of it.
 
-`LATEST` chỉ phù hợp khi các callback là snapshot trạng thái có thể thay thế nhau, ví dụ phần trăm tiến độ hoặc giá trị cảm biến hiện tại. Nếu mỗi sự kiện là một giao dịch, một message hoặc một audit record phải được giữ đầy đủ, không dùng `LATEST` hay `DROP`. Chọn chiến lược overflow theo hợp đồng dữ liệu, không chỉ theo hiệu năng.
+`LATEST` is only appropriate when callbacks are state snapshots that supersede earlier ones, such as progress percentages or current sensor readings. If every event is a transaction, message, or audit record that must be preserved intact, do not use `LATEST` or `DROP`. Choose the overflow strategy based on the data contract, not performance alone.
 
-## Chọn Flux.create, Flux.push và chiến lược overflow
+## Choosing Flux.create, Flux.push, and overflow strategies
 
-`Flux.create` phù hợp với callback có thể được gọi từ nhiều thread. Nó hỗ trợ nhiều lần phát và cung cấp `FluxSink` để chuyển dữ liệu, lỗi, hoàn tất, demand và cancellation. `Flux.push` hướng đến nguồn phát từ một thread duy nhất; không dùng nó nếu thư viện có thể gọi listener đồng thời từ nhiều thread.
+`Flux.create` is suited for callbacks that can be invoked from multiple threads. It supports multi-threaded emissions and provides `FluxSink` to bridge data, errors, completion, demand, and cancellation. `Flux.push` targets sources emitting from a single thread only; do not use it if the library can invoke listeners concurrently from multiple threads.
 
-| Chiến lược | Hành vi khi downstream không theo kịp | Khi phù hợp |
+| Strategy | Behavior when downstream cannot keep up | When appropriate |
 |---|---|---|
-| `BUFFER` | Đệm các phần tử chờ nhận | Chỉ khi lượng dữ liệu có giới hạn hoặc có cơ chế giám sát/giới hạn hàng đợi bên ngoài; buffer mặc định có thể tăng không giới hạn |
-| `DROP` | Bỏ phần tử mới khi chưa thể chuyển tiếp | Sự kiện có thể bỏ qua mà không ảnh hưởng tính đúng đắn |
-| `LATEST` | Giữ giá trị mới nhất thay cho giá trị chờ cũ | Snapshot trạng thái, tiến độ hoặc số đo mới nhất |
-| `ERROR` | Phát lỗi khi không thể chuyển tiếp theo demand | Mất dữ liệu không được chấp nhận và cần báo quá tải rõ ràng |
-| `IGNORE` | Không điều tiết tín hiệu theo demand ở sink | Chỉ khi downstream và nguồn có cơ chế kiểm soát khác; nếu downstream không theo kịp, có thể phát sinh lỗi thiếu backpressure |
+| `BUFFER` | Buffers items awaiting consumption | Only when data volume is bounded or an external queue limit/monitor exists; the default buffer can grow unboundedly |
+| `DROP` | Drops new items when they cannot be forwarded yet | Events can be skipped without affecting correctness |
+| `LATEST` | Keeps the newest value replacing older pending values | State snapshots, progress updates, or latest measurements |
+| `ERROR` | Emits an error when unable to forward according to demand | Data loss is unacceptable and overload must be surfaced explicitly |
+| `IGNORE` | Does not throttle signals by demand at the sink | Only when downstream and source have other control mechanisms; if downstream falls behind, backpressure errors may occur |
 
-Với callback API không hỗ trợ pause/resume, `request(n)` từ downstream không thể tự động ngăn thư viện gọi callback. Khi đó, overflow strategy quyết định cách adapter ứng xử. Nếu API gốc hỗ trợ yêu cầu theo lô, acknowledgement hoặc pause/resume, hãy nối demand vào cơ chế đó thay vì chỉ đệm trong adapter.
+With callback APIs that do not support pause/resume, `request(n)` from downstream cannot automatically stop the library from invoking callbacks. In that case, the overflow strategy determines how the adapter behaves. If the original API supports batch requesting, acknowledgements, or pause/resume, wire demand into that mechanism instead of merely buffering inside the adapter.
 
-`FluxSink.onRequest(LongConsumer)` cho phép phản ứng khi downstream yêu cầu thêm dữ liệu. Có thể dùng nó để gọi `request(n)` hoặc resume nguồn bên ngoài nếu API có hỗ trợ. `onCancel` phù hợp để dừng nguồn khi subscriber hủy; `onDispose` phù hợp cho cleanup cần chạy ở mọi kiểu kết thúc. Cần cài hook trước khi nguồn bắt đầu phát để không bỏ lỡ demand hoặc cancellation sớm.
+`FluxSink.onRequest(LongConsumer)` lets you react when downstream requests more data. You can use it to invoke `request(n)` or resume an external source if the API supports it. `onCancel` is suited for stopping the source when the subscriber cancels; `onDispose` is suited for cleanup that must run on every termination path. Register hooks before starting the source so early demand or cancellation is not missed.
 
-## Nối demand với API callback có hỗ trợ pull
+## Wiring demand to pull-capable callback APIs
 
-Một số API callback thực chất cung cấp handle có khả năng nhận yêu cầu theo số lượng. Khi đó, adapter có thể chuyển demand từ `FluxSink` sang nguồn. Mô hình tổng quát:
+Some callback APIs actually provide a handle capable of accepting count-based requests. In that case, the adapter can forward demand from `FluxSink` to the source. General pattern:
 
 ```java
 import java.util.function.Consumer;
@@ -234,57 +234,57 @@ interface PullCallbackClient {
 }
 ```
 
-Trong adapter, đăng ký `sink.onRequest(n -> handle.request(n))` để chuyển nhu cầu xuống nguồn và gắn `handle.dispose()` với cancellation/cleanup. Do handle chỉ có sau khi `listen` trả về, triển khai thực tế cần lưu demand đến sớm trong một bộ đếm an toàn đồng thời rồi chuyển phần demand còn lại sau khi handle được tạo. Nếu API có thể gọi callback đồng bộ ngay trong `listen`, vẫn phải xử lý race giữa phát dữ liệu, demand ban đầu và việc gán handle.
+In the adapter, register `sink.onRequest(n -> handle.request(n))` to forward demand to the source and bind `handle.dispose()` to cancellation/cleanup. Because the handle is only available after `listen` returns, a real implementation needs to accumulate early demand in a concurrency-safe counter and forward any remaining demand once the handle is created. If the API can fire callbacks synchronously inside `listen`, you still must handle the race among emission, initial demand, and storing the handle.
 
-Không gọi `request(n)` lên API gốc nếu hợp đồng của nó không định nghĩa thao tác này. Với nguồn push không thể điều tiết, hãy chọn overflow strategy phù hợp, giới hạn lượng dữ liệu ở tầng nguồn nếu có thể và quan sát tình trạng quá tải.
+Do not call `request(n)` on an original API if its contract does not define such an operation. For push sources that cannot be throttled, choose an appropriate overflow strategy, bound data volume at the source layer if possible, and monitor overload.
 
-## Chuyển callback blocking và callback bất đồng bộ khác nhau
+## Bridging blocking callbacks differs from asynchronous callbacks
 
-Không phải API có callback nào cũng thực hiện I/O bất đồng bộ. Một số thư viện gọi callback ngay trên thread đăng ký hoặc thực hiện công việc blocking trước khi trả handle. Khi đó, việc đặt mã vào `Mono.create` không tự động làm thao tác đăng ký trở nên non-blocking.
+Not every API with callbacks performs asynchronous I/O. Some libraries invoke the callback on the registration thread or do blocking work before returning a handle. In that case, placing code inside `Mono.create` does not automatically make registration non-blocking.
 
-Nếu lời gọi đăng ký callback là blocking, cần trì hoãn nó và điều phối trên scheduler phù hợp, ví dụ `Mono.fromCallable` với `subscribeOn(Schedulers.boundedElastic())` cho một thao tác blocking trả kết quả đơn. Với adapter `create`, cần bảo đảm phần đăng ký nguồn không giữ event loop; có thể thiết kế một publisher wrapper có `subscribeOn` hoặc thực hiện bước đăng ký trên scheduler chuyên dụng, đồng thời bảo toàn việc cleanup khi subscriber hủy trong lúc đăng ký.
+If the callback registration call is blocking, defer it and schedule it on an appropriate scheduler—for instance, `Mono.fromCallable` with `subscribeOn(Schedulers.boundedElastic())` for a blocking operation returning a single result. For a `create` adapter, ensure source registration does not hold the event loop; you can wrap the publisher with `subscribeOn` or perform registration on a dedicated scheduler while preserving cleanup if the subscriber cancels during registration.
 
-Nếu API callback vốn bất đồng bộ và việc đăng ký listener nhanh, không cần chuyển nó sang `boundedElastic` chỉ vì có callback. Để client quản lý event loop của nó; callback sẽ gọi sink khi dữ liệu sẵn sàng. Dùng `publishOn` nếu cần chuyển phần xử lý downstream sang scheduler khác, và chỉ dùng scheduler CPU cho phép tính CPU-bound.
+If the callback API is inherently asynchronous and registering the listener is fast, there is no need to move it to `boundedElastic` merely because it uses callbacks. Let the client manage its own event loop; the callback will signal the sink when data is ready. Use `publishOn` if downstream processing needs to shift to another scheduler, and reserve CPU schedulers for CPU-bound computations.
 
-## Cancellation phải đi đến API gốc
+## Cancellation must reach the original API
 
-Khi downstream gọi `dispose()` hoặc một toán tử như `take`, `timeout`, `switchMap` hủy upstream, adapter phải nhận được yêu cầu đó. Việc chỉ kiểm tra `sink.isCancelled()` rồi bỏ qua callback sau hủy giúp ngăn phát tín hiệu không cần thiết, nhưng không dừng request mạng, listener hoặc consumer đang hoạt động.
+When downstream calls `dispose()` or an operator like `take`, `timeout`, or `switchMap` cancels upstream, the adapter must receive that request. Merely checking `sink.isCancelled()` and ignoring callbacks after cancellation prevents emitting unnecessary signals, but it does not stop an active network request, listener, or consumer.
 
-Một adapter nên gắn từng tài nguyên với đúng subscription:
+An adapter should tie each resource to its corresponding subscription:
 
-- Request one-shot: gọi thao tác cancel của request nếu còn đang chạy.
-- Event listener: gọi remove/unregister bằng đúng instance listener đã đăng ký.
-- Timer: hủy tác vụ đã lên lịch.
-- Message consumer: dừng poll hoặc unregister consumer, đồng thời xử lý acknowledgement theo hợp đồng broker.
-- Cursor hoặc stream file: đóng tài nguyên khi hoàn tất, lỗi hoặc hủy.
+- One-shot request: call the request's cancel operation if still running.
+- Event listener: call remove/unregister using the exact registered listener instance.
+- Timer: cancel the scheduled task.
+- Message consumer: stop polling or unregister the consumer, handling acknowledgements per the broker contract.
+- Cursor or file stream: close the resource on completion, error, or cancellation.
 
-Nếu callback API không có thao tác cancel, hãy nêu rõ giới hạn của adapter: subscriber có thể ngừng nhận kết quả, nhưng I/O bên dưới có thể vẫn chạy đến khi hoàn tất hoặc timeout riêng của thư viện. Không được tuyên bố cancellation đã dừng tác vụ vật lý nếu API gốc không hỗ trợ.
+If the callback API lacks a cancel operation, explicitly document the adapter's limitation: the subscriber stops receiving results, yet underlying I/O may keep running until it completes or hits the library's own timeout. Never claim cancellation stops physical work if the original API does not support it.
 
-## Lỗi khi đăng ký và lỗi trong callback
+## Errors at registration and errors inside callbacks
 
-Có hai thời điểm lỗi cần xử lý:
+There are two error points to handle:
 
-1. **Lỗi đồng bộ khi đăng ký:** phương thức `listen` hoặc `fetch` ném exception ngay trong callback tạo nguồn. Bắt exception phù hợp và chuyển thành `sink.error(error)`.
-2. **Lỗi bất đồng bộ:** thư viện gọi callback lỗi sau khi đăng ký thành công. Chuyển lỗi đó bằng `sink.error(error)` để downstream có thể dùng `onErrorResume`, `retryWhen` hoặc xử lý ở ranh giới ứng dụng.
+1. **Synchronous error during registration:** the `listen` or `fetch` method throws an exception directly inside the source creation callback. Catch the appropriate exception and forward it via `sink.error(error)`.
+2. **Asynchronous error:** the library invokes the error callback after successful registration. Forward that error via `sink.error(error)` so downstream can use `onErrorResume`, `retryWhen`, or handle it at the application boundary.
 
-Sau `sink.error` hoặc `sink.complete`, nguồn phải dừng callback và giải phóng handle. Nếu thư viện có thể phát nhiều terminal callback, adapter cần bảo vệ để chỉ terminal đầu tiên có hiệu lực. Các callback đến sau khi cancellation hoặc terminal phải được bỏ qua an toàn; không gọi tiếp `sink.next` như thể subscription vẫn hoạt động.
+After `sink.error` or `sink.complete`, the source must stop callbacks and release the handle. If the library can emit multiple terminal callbacks, the adapter must guard so only the first terminal signal takes effect. Callbacks arriving after cancellation or termination must be safely ignored; do not keep calling `sink.next` as if the subscription were still active.
 
-Không biến cancellation thành `onError`. Hủy là lệnh điều khiển; lỗi là tín hiệu terminal. Retry chỉ nên chạy khi publisher phát lỗi phù hợp với chính sách retry, không phải khi người gọi chủ động dừng subscription.
+Do not turn cancellation into `onError`. Cancellation is a control command; an error is a terminal signal. Retries should only run when the publisher emits errors matching the retry policy, not when the caller deliberately stops the subscription.
 
-## Kiểm thử adapter callback
+## Testing callback adapters
 
-Adapter nên được kiểm thử với một fake client có thể điều khiển thời điểm callback và handle hủy. Các trường hợp tối thiểu gồm:
+An adapter should be tested with a fake client that lets you control callback timing and cancel handles. Minimum test cases include:
 
-- Chưa subscribe thì client chưa được gọi.
-- Thành công tạo đúng một giá trị; kết quả rỗng hoàn tất không có phần tử.
-- Lỗi đồng bộ lúc đăng ký và lỗi bất đồng bộ từ callback đều đi xuống `onError`.
-- Downstream hủy thì handle của client được dispose hoặc cancel.
-- Nguồn hoàn tất hoặc lỗi thì listener/handle được cleanup.
-- Callback hoàn tất đồng bộ trước khi hàm đăng ký trả handle vẫn không làm rò rỉ handle.
-- Callback phát đồng thời không làm vi phạm hợp đồng sink hoặc gây cập nhật state không an toàn.
-- Overflow strategy có hành vi đúng với loại dữ liệu và tốc độ nguồn.
+- Client is not called before subscription.
+- Success produces exactly one value; empty result completes with no items.
+- Synchronous registration errors and asynchronous callback errors both flow to `onError`.
+- When downstream cancels, the client handle is disposed or canceled.
+- When the source completes or errors, the listener/handle is cleaned up.
+- Callbacks completing synchronously before the registration function returns the handle still do not leak the handle.
+- Concurrent callback emissions do not violate sink contracts or cause unsafe state updates.
+- Overflow strategy behaves properly for the data type and source rate.
 
-Ví dụ kiểm tra cancellation bằng `StepVerifier` và một handle giả:
+Example testing cancellation with `StepVerifier` and a fake handle:
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -306,25 +306,25 @@ StepVerifier.create(source)
 assert cancelled.get();
 ```
 
-Kiểm thử này xác nhận cancellation đi đến handle đã đăng ký trong sink. Với adapter thật, fake client nên ghi nhận cả số lần đăng ký, số lần hủy và số lần tháo listener; kiểm tra thêm race khi cancellation xảy ra ngay trong quá trình đăng ký. Dùng virtual time nếu nguồn có timeout hoặc timer để tránh kiểm thử phụ thuộc thời gian thực.
+This test confirms that cancellation reaches the handle registered on the sink. For a real adapter, the fake client should also track registration count, cancel count, and listener removal count; additionally test the race where cancellation occurs right during registration. Use virtual time if the source involves timeouts or timers to avoid wall-clock-dependent tests.
 
-## Những lỗi triển khai thường gặp
+## Common implementation mistakes
 
-- **Gọi API gốc khi dựng publisher:** request chạy dù chưa có subscriber. Đặt thao tác đăng ký bên trong `Mono.create`, `Flux.create` hoặc `defer`.
-- **Chỉ chuyển callback mà quên handle hủy:** downstream dispose nhưng request hoặc listener vẫn tồn tại. Gắn handle với `onCancel`/`onDispose`.
-- **Chỉ cleanup khi cancel:** listener bị giữ lại sau `onComplete` hoặc `onError`. Dùng `onDispose` cho cleanup chung.
-- **Bỏ qua race khi đăng ký:** subscriber hủy trước khi hàm đăng ký trả handle, khiến handle được tạo sau cleanup và bị rò rỉ. Ghi nhận yêu cầu cleanup và dispose handle ngay khi nó xuất hiện.
-- **Dùng `Mono` cho callback nhiều lần:** phần tử sau terminal đầu tiên không thể được chuyển đúng. Dùng `Flux` cho luồng nhiều sự kiện.
-- **Dùng `Flux.push` cho callback đa thread:** nguồn có thể phát đồng thời từ nhiều thread. Dùng `Flux.create` hoặc tuần tự hóa callback trước khi phát.
-- **Chọn `BUFFER` không giới hạn cho nguồn push:** downstream chậm làm hàng đợi tăng liên tục. Chọn overflow theo nghiệp vụ và giới hạn ở tầng nguồn nếu có thể.
-- **Xem `sink.isCancelled()` là thao tác hủy I/O:** kiểm tra cờ chỉ ngăn chuyển tiếp callback; cần gọi API cancel/unregister thực tế.
-- **Nuốt lỗi đăng ký:** exception đồng bộ bị mất và subscriber không nhận tín hiệu kết thúc. Chuyển thành `sink.error`.
-- **Gọi `subscribe()` lồng trong callback adapter:** tạo subscription tách rời, khó phối hợp demand, lỗi và cancellation. Trả publisher để caller ghép vào pipeline.
+- **Calling the original API during publisher assembly:** the request runs even without a subscriber. Put registration inside `Mono.create`, `Flux.create`, or `defer`.
+- **Forwarding callbacks while forgetting the cancel handle:** downstream disposes yet the request or listener stays alive. Bind the handle with `onCancel`/`onDispose`.
+- **Cleaning up only on cancel:** listeners remain registered after `onComplete` or `onError`. Use `onDispose` for shared cleanup.
+- **Ignoring registration races:** the subscriber cancels before registration returns the handle, causing the handle created after cleanup to leak. Record the cleanup request and dispose of the handle as soon as it appears.
+- **Using `Mono` for multi-shot callbacks:** items after the first terminal cannot be forwarded properly. Use `Flux` for multi-event streams.
+- **Using `Flux.push` for multi-threaded callbacks:** the source may emit concurrently from multiple threads. Use `Flux.create` or serialize callbacks before emitting.
+- **Choosing unbounded `BUFFER` for push sources:** slow downstream causes queues to grow continuously. Choose overflow semantics per business needs and limit at the source layer if possible.
+- **Treating `sink.isCancelled()` as I/O cancellation:** checking the flag only stops forwarding callbacks; you must invoke the actual cancel/unregister API.
+- **Swallowing registration errors:** synchronous exceptions are lost and the subscriber never receives a terminal signal. Forward them via `sink.error`.
+- **Calling nested `subscribe()` inside a callback adapter:** creates detached subscriptions, making it hard to coordinate demand, errors, and cancellation. Return a publisher so the caller composes it into the pipeline.
 
-## Quy trình xây dựng bridge có thể hủy
+## Workflow for building a cancellable bridge
 
-Khi chuyển một callback API sang Reactor, trước hết xác định cardinality và terminal contract để chọn `Mono` hay `Flux`. Đặt thao tác đăng ký ở thời điểm subscription, chuyển callback thành tín hiệu đúng ngữ nghĩa và chuyển mọi exception phát sinh lúc đăng ký thành `onError`.
+When bridging a callback API to Reactor, first determine the cardinality and terminal contract to pick `Mono` or `Flux`. Defer registration until subscription time, translate callbacks into signals with the right semantics, and route any registration-time exception to `onError`.
 
-Tiếp theo, tìm handle hủy hoặc thao tác unregister của API gốc. Đăng ký cleanup trước khi khởi động nguồn, xử lý race giữa cancellation và việc nhận handle, rồi bảo đảm cleanup chạy khi complete, error và cancel. Với nguồn nhiều sự kiện, chọn `create` hay `push` theo số thread phát và xác định overflow strategy theo khả năng mất dữ liệu.
+Next, locate the original API's cancel handle or unregister operation. Register cleanup before starting the source, handle the race between cancellation and obtaining the handle, and ensure cleanup runs on complete, error, and cancel. For multi-event sources, choose `create` or `push` according to producer threading and define the overflow strategy based on data-loss tolerance.
 
-Cuối cùng, kiểm thử cả đường thành công, rỗng, lỗi, cancellation sớm, callback đồng bộ và callback đồng thời. Một bridge chỉ thực sự tích hợp tốt với Reactive Streams khi nó chuyển đúng tín hiệu, tôn trọng vòng đời subscription và truyền việc dừng công việc về API I/O bên dưới trong phạm vi API đó hỗ trợ.
+Finally, test success, empty, error, early cancellation, synchronous callback, and concurrent callback paths. A bridge integrates cleanly with Reactive Streams only when it translates signals faithfully, respects subscription lifecycle, and forwards work termination down to the underlying I/O API to the extent that API supports it.

@@ -1,310 +1,310 @@
-# ApsaraDB for MongoDB và lựa chọn replica set hoặc sharding trên Alibaba Cloud
+# ApsaraDB for MongoDB: Choosing Replica Sets or Sharding on Alibaba Cloud
 
-## 1. Bối cảnh, mục tiêu và phạm vi
+## 1. Context, Objectives, and Scope
 
-Trong chương **Cache và cơ sở dữ liệu NoSQL** của module **CLOUD_PROVIDERS_ALIBABA**, ứng dụng Spring Boot có thể chạy trên ECS hoặc ACK, lưu hình ảnh trong OSS và dùng cơ sở dữ liệu để quản lý đơn hàng, hồ sơ hoặc sự kiện. MongoDB phù hợp với nhiều loại dữ liệu dạng document, nhưng **chọn mô hình triển khai** có ảnh hưởng trực tiếp tới tốc độ đọc/ghi, tính nhất quán, khả năng phục hồi, cấu trúc truy vấn và chi phí.
+In the **Caching and NoSQL Databases** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, Spring Boot applications may run on ECS or ACK, store images in OSS, and use databases to manage orders, profiles, or events. MongoDB suits many document-oriented datasets, yet **your choice of deployment topology** directly governs read/write speed, consistency, recoverability, query structure, and cost.
 
-**ApsaraDB for MongoDB** là dịch vụ MongoDB được quản lý trên Alibaba Cloud, cung cấp các lựa chọn như **standalone, replica set và sharded cluster** theo phiên bản/SKU/region. Bài này giải quyết câu hỏi: **khi nào dùng replica set, khi nào phải chuyển sang sharding?**
+**ApsaraDB for MongoDB** is Alibaba Cloud's managed MongoDB service, offering **standalone, replica set, and sharded cluster** deployments depending on version/SKU/region. This lesson answers the question: **when is a replica set sufficient, and when must you move to sharding?**
 
-Sau khi học, bạn có thể:
+After studying, you can:
 
-1. Mô tả primary, secondary, hidden và read-only nodes của **ApsaraDB replica set**.
-2. Giải thích failover, election, oplog, replication lag, read preference, read concern và write concern.
-3. Hiểu **mongos**, **shards** (mỗi shard là một replica set), **ConfigServer replica set**, chunks và balancer.
-4. Chọn shard key dựa trên cardinality, write distribution, query targeting, uniqueness và hotspot.
-5. So sánh range/hashed/compound sharding, targeted query và scatter-gather.
-6. Thiết kế kết nối URI có HA qua VPC cho ứng dụng Spring Boot chạy trên ACK/ECS.
-7. Phân biệt yêu cầu atomicity một document, transaction đa document và distributed transaction qua shards.
-8. Dự toán chi phí, capacity, monitoring, backup/restore, security và migration từ replica set sang sharded cluster.
-9. Xử lý lỗi failover, read stale, lỗi sharding và balancer imbalance.
-10. Hoàn thành bài thực hành khảo sát workload, tạo index/shard, so sánh truy vấn và lập kế hoạch mở rộng.
+1. Describe primary, secondary, hidden, and read-only nodes in an **ApsaraDB replica set**.
+2. Explain failover, elections, oplog, replication lag, read preference, read concern, and write concern.
+3. Understand **mongos**, **shards** (each a replica set), **ConfigServer replica set**, chunks, and the balancer.
+4. Choose shard keys based on cardinality, write distribution, query targeting, uniqueness, and hotspots.
+5. Compare range/hashed/compound sharding, targeted queries, and scatter-gather queries.
+6. Design HA connection URIs over VPC for Spring Boot apps running on ACK/ECS.
+7. Distinguish single-document atomicity, multi-document transactions, and cross-shard distributed transactions.
+8. Plan costs, capacity, monitoring, backup/restore, security, and migrations from replica sets to sharded clusters.
+9. Troubleshoot failovers, stale reads, sharding errors, and balancer imbalances.
+10. Complete hands-on labs profiling workloads, creating indexes/shards, comparing query plans, and planning scale.
 
-**Các giới hạn cần nhớ:** Tài liệu ApsaraDB cập nhật năm 2026 có thông tin về MongoDB 8.0 và nhiều phiên bản cũ hơn. Không phải mọi tính năng, số lượng shard/mongos, topology, storage class, thao tác reshard hay API đều giống nhau ở mọi phiên bản và region. Các cấu hình trong bài chỉ là **ví dụ sandbox**, không chứa endpoint hoặc credential thật.
+**Constraints to remember:** ApsaraDB docs updated in 2026 cover MongoDB 8.0 alongside older versions. Features, shard/mongos limits, topologies, storage classes, resharding operations, and APIs vary across versions and regions. All configurations here are **sandbox examples**, containing no real endpoints or credentials.
 
-## 2. MongoDB có vai trò gì trong kiến trúc Alibaba Cloud?
+## 2. Where Does MongoDB Fit in an Alibaba Cloud Architecture?
 
-MongoDB là database document: một record thường biểu diễn bằng BSON với các trường lồng nhau, mảng và schema linh hoạt hơn relational row. Trong ứng dụng thương mại điện tử, MongoDB có thể lưu catalog sản phẩm nhiều thuộc tính, hồ sơ cá nhân hóa hoặc sự kiện nghiệp vụ; trong khi:
+MongoDB is a document database: records are stored as BSON with nested objects, arrays, and a more flexible schema than relational rows. In an e-commerce app, MongoDB works well for multi-attribute product catalogs, personalization profiles, or business events, whereas:
 
-- **ApsaraDB RDS / PolarDB / OceanBase** thường phù hợp nếu tính quan hệ, join và transaction theo mô hình SQL là trọng tâm.
-- **Tair (Redis-compatible)** chủ yếu phục vụ cache tốc độ thấp độ trễ, session, counters hoặc các cấu trúc key-value; **không mặc định thay MongoDB làm source of truth**.
-- **OSS** lưu object/file lớn như ảnh/video; database giữ metadata, URL/key và trạng thái.
-- **Table Store/Lindorm** phù hợp những NoSQL access patterns và dữ liệu quy mô khác, tùy yêu cầu.
-- **ACK/ECS/Function Compute** là nơi chạy ứng dụng, không thay thế database.
+- **ApsaraDB RDS / PolarDB / OceanBase** typically fit best when relational modeling, joins, and SQL transactions are central.
+- **Tair (Redis-compatible)** handles low-latency caching, sessions, counters, or key-value structures; **never treat it by default as MongoDB's source of truth**.
+- **OSS** stores large objects/files such as images and videos; the database holds metadata, URLs/keys, and status.
+- **Tablestore/Lindorm** suit different NoSQL access patterns and scales depending on requirements.
+- **ACK/ECS/Function Compute** run application compute, not database storage.
 
 ~~~mermaid
 flowchart TD
-    CLIENT["Web / mobile"] --> API["Spring Boot API trên ACK / ECS"]
-    API --> CACHE["Tair / cache cho hot reads"]
-    API --> MDB["ApsaraDB for MongoDB - source of truth theo use case"]
-    API --> OSS["OSS: ảnh và file lớn"]
+    CLIENT["Web / mobile"] --> API["Spring Boot API on ACK / ECS"]
+    API --> CACHE["Tair / cache for hot reads"]
+    API --> MDB["ApsaraDB for MongoDB - source of truth per use case"]
+    API --> OSS["OSS: images and large files"]
     MDB --> AUDIT["Backup / monitoring / audit"]
 ~~~
 
-### 2.1. Flexible schema không có nghĩa không có schema
+### 2.1. Flexible Schema Does Not Mean No Schema
 
-Nếu mỗi document có kiểu dữ liệu khác nhau không kiểm soát, ứng dụng vẫn gặp lỗi khi đọc, lập index và migration. Nên dùng:
-- JSON Schema validation theo khả năng MongoDB/version.
-- Application DTO và compatibility policy.
-- Indexes phù hợp read patterns.
-- Khóa nghiệp vụ ổn định và idempotency.
-- Schema version trong document khi cần.
+If documents have uncontrolled data types, the app breaks during reads, indexing, and migrations. Enforce:
+- JSON Schema validation per MongoDB/version support.
+- Application DTOs and compatibility policies.
+- Indexes aligned with read patterns.
+- Stable business keys and idempotency.
+- Schema version fields inside documents when needed.
 
-Đừng dùng MongoDB chỉ để tránh thiết kế dữ liệu. Việc tổ chức documents, indexes và query predicates mới quyết định tốc độ truy cập và khả năng shard.
+Never adopt MongoDB merely to avoid data modeling. Document layout, indexes, and query predicates govern speed and shardability.
 
-### 2.2. NoSQL không đồng nghĩa eventual consistency bắt buộc
+### 2.2. NoSQL Does Not Mean Mandatory Eventual Consistency
 
-MongoDB có cơ chế **read concern, write concern, read preference** và transaction để điều khiển tính nhất quán/độ bền. Một replica set có thể đọc từ primary với consistency phù hợp; đọc secondary có thể chậm hơn do replication lag. Trong sharded cluster, mỗi shard vẫn có replication và distributed transactions có điều kiện riêng.
+MongoDB provides **read concern, write concern, read preference**, and transactions to control consistency and durability. A replica set can read from the primary with strict consistency, whereas reading secondaries can return lagged data due to replication delay. In sharded clusters, each shard still replicates and distributed transactions carry specific conditions.
 
-## 3. Ba lựa chọn triển khai ApsaraDB for MongoDB
+## 3. Three Deployment Options for ApsaraDB for MongoDB
 
-| Mô hình | Thành phần | Tính phù hợp | Điểm hạn chế |
+| Topology | Components | Fit | Limitations |
 | --- | --- | --- | --- |
-| **Standalone** | Một node độc lập | Học tập, development, test không trọng yếu | Không có automatic failover kiểu replica set |
-| **Replica set** | Một primary, secondaries, hidden node; có thể thêm read-only nodes theo SKU | Production cần HA, write volume trong khả năng một primary, tăng đọc | Writes vẫn chủ yếu vào một primary |
-| **Sharded cluster** | Nhiều mongos, nhiều shard replica sets, ConfigServer replica set | Dataset và write throughput cần phân tán trên nhiều shards | Shard key/index/migration/transaction phức tạp hơn, footprint chi phí lớn hơn |
+| **Standalone** | Single independent node | Learning, dev, non-critical testing | No automatic replica-set failover |
+| **Replica set** | Primary, secondaries, hidden node; optional read-only nodes per SKU | Production needing HA, writes fit one primary, read scaling | Writes still funnel through one primary |
+| **Sharded cluster** | Multiple mongos, multiple shard replica sets, ConfigServer replica set | Dataset and write throughput require distributing across shards | Shard key/index/migration/transaction complexity and larger cost footprint |
 
-Theo trang **Product Overview** của Alibaba Cloud (cập nhật 2026), ApsaraDB replica set có primary, một số secondaries, hidden node và tùy chọn read-only; sharded cluster có ba loại thành phần **mongos, shard, ConfigServer**. Cấu hình node count, read-only node và topology thực tế phải lấy từ Console của edition đang mua.
+Per Alibaba Cloud's **Product Overview** (updated 2026), an ApsaraDB replica set includes a primary, secondaries, a hidden node, and optional read-only nodes; a sharded cluster has three component types: **mongos, shard, and ConfigServer**. Obtain exact node counts, read-only options, and topologies from the Console for your purchased edition.
 
-### 3.1. Đừng chọn standalone cho production quan trọng
+### 3.1. Never Use Standalone for Critical Production
 
-Standalone chỉ có một node phục vụ read/write. Nếu node lỗi, không có quorum election của replica set để tự bầu primary thay thế. Với ứng dụng cần SLA, ưu tiên đánh giá replica set hoặc sharding.
+Standalone runs a single node for reads and writes. If that node fails, there is no replica-set quorum election to promote a replacement. For any workload with an SLA, evaluate replica sets or sharding.
 
-### 3.2. Replica set là lựa chọn khởi điểm hợp lý cho nhiều hệ thống
+### 3.2. Replica Sets Are a Sensible Starting Point for Most Systems
 
-Nếu dữ liệu và write TPS vẫn nằm trong khả năng một primary, replica set thường **đơn giản hơn sharded cluster**, có HA/failover và có thể offload một phần read traffic sang secondary/read-only nodes.
+While dataset size and write TPS fit comfortably on one primary, a replica set is **simpler than a sharded cluster**, delivers HA/failover, and can offload reads to secondary/read-only nodes.
 
-### 3.3. Chỉ chọn sharded cluster khi có nhu cầu scale-out thực
+### 3.3. Choose a Sharded Cluster Only with Genuine Scale-Out Needs
 
-Sharding hữu ích khi:
-- Dataset/storage hoặc index working set vượt giới hạn hợp lý một replica set.
-- Write throughput trên một primary trở thành bottleneck sau khi đã tối ưu.
-- Cần phân tán traffic/dữ liệu theo nhiều shards.
-- Query shapes có thể hướng truy vấn tới shard cụ thể hoặc phần nhỏ tập shards.
-- Tổ chức đủ khả năng vận hành balancer, index/unique constraints, migrations và cost.
+Sharding helps when:
+- Dataset/storage or working-set indexes outgrow a practical single replica set.
+- Write throughput on one primary bottlenecks even after query/schema optimization.
+- Traffic and storage must distribute across multiple shards.
+- Query shapes can target specific shards or a small subset of shards.
+- The team can manage the balancer, index/unique constraints, migrations, and costs.
 
-Sharding **không tự sửa** query thiếu index, schema sai hay hot document được cập nhật liên tục.
+Sharding **will not fix** unindexed queries, poor schemas, or a single hot document updated constantly.
 
-## 4. Replica set: primary, secondary, hidden và read-only
+## 4. Replica Set: Primary, Secondary, Hidden, and Read-Only
 
-Mô hình logic:
+Logical model:
 
 ~~~mermaid
 flowchart TD
-    APP["MongoDB driver dùng replica set URI"] --> P["Primary - nhận writes"]
-    APP -. "Read preference cho phép" .-> S["Secondary - replicates oplog"]
-    APP -. "Read-only use case" .-> R["Read-only node tùy cấu hình"]
+    APP["MongoDB driver using replica set URI"] --> P["Primary - receives writes"]
+    APP -. "Allowed read preference" .-> S["Secondary - replicates oplog"]
+    APP -. "Read-only use case" .-> R["Optional read-only node"]
     P -->|"Oplog replication"| S
     P -->|"Oplog replication"| H["Hidden node - standby"]
-    P -->|"Replication theo cấu hình"| R
-    S -. "Election khi primary lỗi" .-> P
+    P -->|"Configured replication"| R
+    S -. "Election on primary failure" .-> P
 ~~~
 
 ### 4.1. Primary
 
-- Có **một primary** tại một thời điểm khi replica set hoạt động bình thường.
-- Xử lý writes; read mặc định thường hướng primary.
-- Ghi các thao tác và trạng thái cần replication vào **oplog**.
-- Có thể bị thay khi failover/election; **địa chỉ primary vật lý không cố định**.
+- Exactly **one primary** exists at a time during healthy replica set operation.
+- Handles writes; default reads target the primary.
+- Records mutating operations in the **oplog** for replication.
+- Can change during failover/elections; **the physical primary address is never static**.
 
 ### 4.2. Secondary
 
-- Áp dụng oplog để đồng bộ dữ liệu.
-- Có thể được bầu thành primary nếu đủ điều kiện và quorum.
-- Có thể phục vụ reads theo **read preference**; dữ liệu có thể trễ.
-- Cần đo replication lag và load nếu dùng read splitting.
+- Applies oplog entries to stay synchronized.
+- Eligible to be elected primary if meeting quorum and constraints.
+- Can serve reads per **read preference**; data may lag behind primary.
+- Monitor replication lag and load whenever enabling read splitting.
 
-### 4.3. Hidden node của **ApsaraDB managed replica set**
+### 4.3. Hidden Node in an **ApsaraDB Managed Replica Set**
 
-Tài liệu ApsaraDB 2026 nêu hidden node là standby:
-- Nhận replication.
-- **Tham gia election** theo cơ chế ApsaraDB.
-- **Không được bầu thành primary** theo mô tả SKU.
-- Có thể thay vai trò secondary/read-only bị lỗi theo cơ chế vận hành của dịch vụ.
-- Không phải node nên đưa trực tiếp vào URI để phục vụ read traffic ứng dụng.
+ApsaraDB 2026 docs describe the hidden node as a standby:
+- Receives replication.
+- **Participates in elections** per ApsaraDB mechanics.
+- **Cannot be elected primary** per the SKU specification.
+- Can replace failed secondary/read-only roles via service automation.
+- Should not be added directly to app URIs to serve application reads.
 
-Cần phân biệt mô tả sản phẩm managed này với mọi biến thể **MongoDB self-managed hidden member** trên Internet. Đừng suy từ tài liệu upstream rồi sửa vai trò hidden node trên managed cluster.
+Distinguish this managed product behavior from upstream **self-managed MongoDB hidden members**. Do not attempt to override hidden node roles on a managed cluster based on generic upstream docs.
 
-### 4.4. Read-only node tùy chọn
+### 4.4. Optional Read-Only Nodes
 
-Node read-only phục vụ mở rộng đọc, thường có endpoint riêng:
-- Không được bầu primary.
-- Không chịu writes trực tiếp từ ứng dụng như primary.
-- Có replication lag cần theo dõi.
-- Việc thêm read-only node có thể phát sinh phí riêng.
-- Không nên dùng để đọc balance/stock ngay sau write nếu nghiệp vụ cần strict read-after-write mà chưa thiết kế consistency thích hợp.
+Read-only nodes scale read traffic and typically expose separate endpoints:
+- Never elected primary.
+- Do not take direct application writes like the primary.
+- Incur replication lag that must be monitored.
+- Adding read-only nodes incurs separate billing.
+- Avoid using them to read balances/stock right after writes if strict read-your-writes is required without proper consistency controls.
 
 ### 4.5. Oplog
 
-**Oplog** ghi những thay đổi phục vụ replication. Nếu secondary mất kết nối quá lâu và dữ liệu cần đồng bộ đã vượt phạm vi oplog còn giữ, nó có thể cần phục hồi đồng bộ tốn kém. Dung lượng/retention của oplog, backup/catch-up và thao tác chỉnh tham số phải theo tài liệu và khả năng quản trị của ApsaraDB.
+The **oplog** records changes for replication. If a secondary stays disconnected longer than the retained oplog window, it may require an expensive full resync. Oplog sizing/retention, catch-up behavior, and tuning follow ApsaraDB capabilities and docs.
 
-## 5. Replica set election, majority và giới hạn HA
+## 5. Replica Set Elections, Majority, and HA Limits
 
-Giả sử một replica set có ba voting members. Majoritary election cần quorum:
+Suppose a replica set has three voting members. A majority election needs quorum:
 
 \[
 Q=\left\lfloor\frac{N}{2}\right\rfloor+1
 \]
 
-Với **N=3** voting members:
+With **N=3** voting members:
 
 \[
 Q=2
 \]
 
-Điều này cho thấy tại sao mạng tách rời khiến một minority không thể tùy tiện bầu primary và tiếp tục ghi an toàn.
+This ensures a network partition prevents an isolated minority from electing a rogue primary and accepting conflicting writes.
 
-**Không lấy N=3 như số mặc định của tất cả replica set ApsaraDB.** Một SKU có secondary/hidden/read-only roles khác nhau và số voting members/election configuration phải xác minh theo instance thực tế.
+**Do not assume N=3 across every ApsaraDB replica set SKU.** Different SKUs vary secondary/hidden/read-only roles; verify exact voting members and election behavior on your live instance.
 
-### 5.1. Khi primary gặp lỗi
+### 5.1. When the Primary Fails
 
 ~~~mermaid
 sequenceDiagram
-    participant APP as Ứng dụng
+    participant APP as Application
     participant DRV as MongoDB driver
-    participant OLD as Primary cũ
-    participant SEC as Secondary được bầu
+    participant OLD as Old Primary
+    participant SEC as Elected Secondary
     APP->>DRV: insertOne/updateOne
-    DRV->>OLD: Gửi write
-    OLD--xDRV: Mất kết nối / stepdown
-    SEC->>SEC: Election nếu đủ điều kiện
+    DRV->>OLD: Send write
+    OLD--xDRV: Disconnect / stepdown
+    SEC->>SEC: Election if eligible
     DRV->>SEC: Server discovery / topology refresh
-    DRV-->>APP: Retry write an toàn hoặc lỗi tạm thời
+    DRV-->>APP: Safe retry write or transient error
 ~~~
 
-Driver có server discovery/topology monitoring, nhưng **automatic failover không bảo đảm zero errors**. ApsaraDB docs mô tả gián đoạn kết nối ngắn khi role switch; ứng dụng phải có timeout/reconnect/retry hợp lệ và bảo vệ operation không idempotent.
+Drivers handle server discovery and topology monitoring, yet **automatic failover does not guarantee zero errors**. ApsaraDB docs note brief connection interruptions during role switches; apps need timeouts, reconnects, safe retries, and protection for non-idempotent writes.
 
-### 5.2. Majority write concern và rủi ro rollback
+### 5.2. Majority Write Concern and Rollback Risk
 
-- **w:1:** primary acknowledged; một write mới chưa kịp replicate có thể bị rollback khi failover.
-- **w:"majority":** yêu cầu phần lớn voting data-bearing members theo semantics MongoDB xác nhận; tăng durability nhưng có thêm chi phí RTT/IO.
-- **journal** và writeConcern configuration cần đúng phiên bản/engine. Không tự kết luận w:majority đảm bảo mọi kiểu thảm họa hoặc thay thế backup.
+- **`w:1`:** primary acknowledges immediately; recent un-replicated writes can roll back upon failover.
+- **`w:"majority"`:** waits for a majority of voting data-bearing members per MongoDB semantics; boosts durability at the cost of extra RTT/I/O.
+- **`journal`** and `writeConcern` settings must match engine/version support. Never assume `w:majority` protects against every disaster or replaces backups.
 
-Một write concern timeout **không khẳng định write không xảy ra**: nó có thể đã được áp dụng nhưng chưa đạt acknowledgement. Ứng dụng nên dùng unique business key và kiểm tra trạng thái khi retry.
+A write concern timeout **does not prove the write failed**: it may have applied locally while failing to reach majority acknowledgment in time. Use unique business keys and verify state before retrying.
 
-### 5.3. Multi-zone deployment
+### 5.3. Multi-Zone Deployment
 
-Triển khai replicas across availability zones giảm rủi ro một máy/zone lỗi. Nhưng nếu **hai voting nodes cùng một zone**, mất zone đó có thể làm thiếu quorum hoặc gây tình huống phục hồi không như kỳ vọng. Do đó:
-- Kiểm tra bố trí nodes trong region/AZ thật.
-- Chọn topology multi-zone phù hợp availability mục tiêu.
-- Đo failover theo vị trí primary và vùng lỗi.
-- Kiểm tra read/write concern ở cả chế độ bình thường và khi hỏng zone.
-- Có backup/DR khác region nếu yêu cầu.
+Spreading replicas across availability zones limits single-machine or single-zone failure risk. However, if **two voting nodes sit in the same zone**, losing that zone can break quorum and stall elections. Therefore:
+- Verify actual node placement across region/AZs.
+- Select multi-zone topologies aligned with availability targets.
+- Test failover impacts by primary location and zone fault.
+- Test read/write concerns during both normal operation and zone outages.
+- Add cross-region backup/DR if required.
 
-**Replication không thay backup.** DELETE nhầm, lỗi code hoặc phá hoại logic có thể được replicate tới mọi members.
+**Replication does not replace backups.** Accidental `DELETE`s, app bugs, or logical corruption replicate to every member.
 
-## 6. Read preference: đọc từ node nào?
+## 6. Read Preference: Which Node Serves Reads?
 
-MongoDB driver thường hỗ trợ các chế độ:
+MongoDB drivers typically support:
 
-| readPreference | Hành vi khái quát | Dùng khi |
+| `readPreference` | General Behavior | When to Use |
 | --- | --- | --- |
-| **primary** | Chỉ đọc primary | Cần dữ liệu gần nhất, mặc định an toàn cho nghiệp vụ giao dịch |
-| **primaryPreferred** | Ưu tiên primary, fallback secondary khi cần | Chấp nhận trade-off stale khi failover |
-| **secondary** | Chỉ đọc secondary được phép | Report/read-only, chấp nhận lag |
-| **secondaryPreferred** | Ưu tiên secondary, fallback primary | Offload đọc nhưng có thể quay lại primary |
-| **nearest** | Chọn node thích hợp theo độ trễ mạng | Cần hiểu consistency và topology |
+| **`primary`** | Primary only | Needs latest data; safe default for transactional logic |
+| **`primaryPreferred`** | Primary first, falls back to secondary | Accepts stale-read trade-off during failover |
+| **`secondary`** | Allowed secondaries only | Reporting/read-only tolerant of lag |
+| **`secondaryPreferred`** | Secondaries first, falls back to primary | Offload reads while retaining fallback |
+| **`nearest`** | Lowest network latency node | Only when consistency and topology are understood |
 
-ApsaraDB cũng có thể có **readPreferenceTags**, ví dụ hướng đọc tới read-only nodes hoặc secondaries theo SKU và storage mode. Tên role tags/semantics phải lấy từ docs của loại instance, không tự đoán nhãn.
+ApsaraDB may also offer **`readPreferenceTags`** targeting read-only nodes or specific secondaries depending on SKU and storage mode. Verify exact tag names/semantics in instance docs rather than guessing labels.
 
-### 6.1. Read preference không phải read concern
+### 6.1. Read Preference Is Not Read Concern
 
-- **readPreference:** node/replica nào được ưu tiên đọc.
-- **readConcern:** mức bảo đảm consistency/isolation cho dữ liệu được đọc.
-- **writeConcern:** điều kiện acknowledgement của writes.
+- **`readPreference`:** which node/replica receives the read.
+- **`readConcern`:** isolation/consistency guarantee of the returned data.
+- **`writeConcern`:** acknowledgment requirement for writes.
 
-Ví dụ, đọc từ secondary với read concern majority **không đồng nghĩa luôn đọc được write mới nhất**: secondary vẫn có replication lag. Với API cập nhật trạng thái rồi đọc lại ngay, có thể cần primary read và causal consistency/session phù hợp.
+Reading a secondary with `readConcern: "majority"` **does not guarantee reading the latest committed write**: the secondary can still lag behind the primary. APIs that update state and immediately read it back may require primary reads plus causal consistency/sessions.
 
-### 6.2. Trade-off read splitting
+### 6.2. Read-Splitting Trade-Offs
 
-Một ứng dụng có:
-- 70% GET product metadata.
-- 20% GET order status ngay sau update.
+Suppose an app has:
+- 70% product metadata GETs.
+- 20% order status GETs immediately after updates.
 - 10% writes.
 
-Có thể để product/catalog reads chấp nhận stale đi read-only nodes, nhưng trạng thái đơn hàng cần read-your-own-writes. Không nên đặt readPreference secondaryPreferred cho **mọi** collection/operation mà chưa phân loại nghiệp vụ.
+Staleness-tolerant catalog reads can route to read-only nodes, whereas order status needs read-your-own-writes. Never apply `secondaryPreferred` globally across **every** collection/operation without classifying business paths.
 
-### 6.3. Mẫu URI replica set đúng cách
+### 6.3. Proper Replica Set URI Pattern
 
 ~~~text
 mongodb://<user>:<password>@node-a.example.internal:3717,node-b.example.internal:3717,node-c.example.internal:3717/shop?replicaSet=<real-replset-name>&authSource=admin&readPreference=primary&w=majority
 ~~~
 
-Đây chỉ là **mẫu cú pháp**; địa chỉ host, port 3717, replicaSet ID, database, TLS và authSource phải dùng thông tin chính xác **Database Connections** của ApsaraDB Console. Trong production, **đừng gắn cố định một endpoint primary**. ApsaraDB khuyến nghị **ConnectionStringURI** để driver phát hiện role sau failover.
+This is a **syntax template only**; retrieve exact hosts, port 3717, `replicaSet` ID, database, TLS, and `authSource` from **Database Connections** in the ApsaraDB Console. In production, **never hardcode a single primary endpoint**. ApsaraDB recommends **`ConnectionStringURI`** so drivers discover role changes automatically after failover.
 
-Không đưa username/password thật trong URI đã commit vào source code hoặc gửi ra logs.
+Never commit URIs containing real usernames/passwords into source control or print them in logs.
 
-## 7. Read concern và write concern: ví dụ kiểm soát consistency
+## 7. Read Concern and Write Concern: Examples of Consistency Control
 
-### 7.1. Ba trường hợp
+### 7.1. Three Scenarios
 
-| Nhu cầu | Lựa chọn thường cân nhắc | Cảnh báo |
+| Requirement | Commonly Evaluated Settings | Warning |
 | --- | --- | --- |
-| Catalog cache-like đọc nhanh | secondaryPreferred + mức read concern phù hợp | Có thể stale sau cập nhật |
-| Order state quan trọng | primary + majority hoặc transaction/session semantics | Cần thử under failover và timeout |
-| Financial transaction | Transaction + majority writeConcern + schema invariant/idempotency | MongoDB không thay toàn bộ domain correctness |
+| Fast cache-like catalog reads | `secondaryPreferred` + suitable read concern | Can be stale right after updates |
+| Critical order state | `primary` + `majority` or transaction/session semantics | Must test under failover and timeouts |
+| Financial transactions | Transactions + `majority` writeConcern + schema invariants/idempotency | MongoDB alone doesn't replace domain correctness |
 
-Một số mức read concern thường thấy:
-- **local**: dữ liệu node local, có thể bao gồm write chưa được majority committed.
-- **majority**: trả dữ liệu đã đạt majority commit theo semantics MongoDB.
-- **snapshot**: nhất quán theo snapshot, đặc biệt trong transactions.
-- **linearizable**: có thể có điều kiện/hạn chế và chi phí cao, phù hợp trường hợp yêu cầu mạnh.
-- **available**: có semantics đặc biệt trong sharded reads; không dùng mặc định cho nghiệp vụ cần tính nhất quán cao.
+Common read concern levels:
+- **`local`**: node's local data; may include writes later rolled back.
+- **`majority`**: data acknowledged by a majority; protects against rollbacks, yet not linearizable.
+- **`snapshot`**: consistent point-in-time snapshot, especially within transactions.
+- **`linearizable`**: strongest real-time read on **primary**, with quorum checks and latency overhead.
+- **`available`**: special semantics in sharded reads (may return orphaned data); avoid by default for strict consistency.
 
-Cụ thể chức năng/giới hạn thay đổi theo version; xem tài liệu ApsaraDB “Transactions and Read/Write Concern”.
+Exact support and limits vary by version; consult ApsaraDB "Transactions and Read/Write Concern" docs.
 
-### 7.2. Ví dụ mongosh single-document write
+### 7.2. Single-Document Write Example in mongosh
 
 ~~~javascript
-// DEMO trên database sandbox, không chạy vào production.
+// DEMO on a sandbox database; never run in production.
 use shop_lab
 
 db.products.updateOne(
   { _id: "sku-1001" },
-  { $set: { name: "Áo khoác", updatedAt: new Date() } },
+  { $set: { name: "Jacket", updatedAt: new Date() } },
   { upsert: true, writeConcern: { w: "majority", wtimeout: 5000 } }
 );
 
 db.products.findOne({ _id: "sku-1001" });
 ~~~
 
-Lưu ý: tùy bản mongosh/MongoDB driver, **cú pháp per-command writeConcern cho updateOne** và API options được hỗ trợ theo version; ví dụ mô tả ý đồ majority acknowledgement. Khi dùng chính sách toàn ứng dụng, cấu hình ở **MongoClient/database/collection withWriteConcern** có thể dễ quản lý hơn.
+Note: depending on `mongosh`/driver version, per-command `writeConcern` options on `updateOne` vary; this illustrates majority acknowledgment intent. Application-wide defaults are often cleaner via **`MongoClient`/database/collection `withWriteConcern`**.
 
-### 7.3. Một document atomic, nhiều documents cần transaction
+### 7.3. One Document Is Atomic; Multiple Documents Need Transactions
 
-MongoDB bảo đảm thao tác cập nhật một document là atomic; nhưng đổi hai documents ở hai collections không mặc nhiên all-or-nothing. Nếu nghiệp vụ cần cả hai thành công, dùng transaction được version/cluster hỗ trợ hoặc thiết kế idempotency/outbox/saga khi có external side effects.
+MongoDB guarantees atomicity for updates to **a single document**; mutating two documents across two collections is not all-or-nothing by default. When both must succeed together, use multi-document transactions (where supported) or design idempotency/outboxes/sagas when external side effects are involved.
 
-## 8. Khi nào replica set bắt đầu không đủ?
+## 8. When Does a Replica Set Stop Being Enough?
 
-Dấu hiệu **có dữ liệu đo**:
-- Primary CPU/IO gần bão hòa khi write TPS tăng, đã tối ưu indexes/doc size.
-- Dataset + indexes/working set không còn phù hợp node/scale-up budget.
-- Oplog replication lag và disk IOPS tăng trong peak.
-- Thêm secondary/read-only chỉ giảm đọc nhưng write bottleneck vẫn nằm ở primary.
-- Một collection rất lớn cần phân tán storage và write throughput giữa nhiều nodes.
-- Scale-up tới instance specification lớn không còn kinh tế/available.
+Look for **measured evidence**:
+- Primary CPU/IO saturates under write TPS even after optimizing indexes and document sizes.
+- Dataset + indexes/working set no longer fits node limits or scale-up budgets.
+- Oplog replication lag and disk IOPS climb during peak hours.
+- Adding secondary/read-only nodes offloads reads, yet writes still bottleneck on the single primary.
+- One huge collection needs storage and write throughput split across nodes.
+- Scaling up to top instance specs becomes uneconomical or unavailable.
 
-Không chuyển chỉ vì “dữ liệu 500 GB” mà chưa xem query/index/working set; một replica set được cấp đủ resources có thể xử lý hàng TB tùy workload/SKU, trong khi sharding sai shard key có thể tệ hơn.
+Do not migrate solely because "we hit 500 GB" without examining queries/indexes/working sets; a well-provisioned replica set can handle terabytes depending on workload/SKU, whereas sharding with a bad shard key performs worse.
 
-### 8.1. Giải pháp trước khi sharding
+### 8.1. Steps Before Choosing Sharding
 
-1. Xác định top slow queries, index misses, collection scans và projection thừa.
-2. Giảm kích thước documents, bớt nested arrays tăng vô hạn.
-3. Thiết kế index có chọn lọc; cân nhắc covered queries.
-4. Tránh update hot document một lần cho mỗi sự kiện.
-5. Bật cache tại tầng ứng dụng/Tair cho những reads phù hợp.
-6. Thêm read-only nodes/read splitting nếu read-heavy.
-7. Điều chỉnh connection pool, backpressure, batch writes.
-8. Scale-up primary spec/storage nếu là lựa chọn khả thi.
-9. Tách historical/archive/analytics không cần nằm trên hot replica set.
-10. Mô phỏng một peak với cùng consistency yêu cầu.
+1. Identify top slow queries, index misses, collection scans, and unnecessary projections.
+2. Shrink document sizes and eliminate unbounded nested arrays.
+3. Design selective indexes; consider covered queries.
+4. Avoid updating a single hot document on every event.
+5. Add app-tier/Tair caching for appropriate reads.
+6. Add read-only nodes/read splitting if read-heavy.
+7. Tune connection pools, backpressure, and batch writes.
+8. Scale up primary spec/storage if viable.
+9. Archive/offload historical/analytics data off the hot replica set.
+10. Benchmark peak workloads under identical consistency settings.
 
-**Sharding nên là kết luận từ workload assessment, không phải phản xạ đầu tiên.**
+**Sharding should be the conclusion of workload profiling, not a knee-jerk reflex.**
 
-## 9. Sharded cluster: mongos, shards và ConfigServer
+## 9. Sharded Cluster: mongos, Shards, and ConfigServer
 
 ~~~mermaid
 flowchart TD
-    API["Ứng dụng Spring Boot trên ACK/ECS"] --> M1["mongos A - router"]
+    API["Spring Boot App on ACK/ECS"] --> M1["mongos A - router"]
     API --> M2["mongos B - router"]
     M1 --> CS["ConfigServer replica set - metadata"]
     M2 --> CS
@@ -318,219 +318,219 @@ flowchart TD
 
 ### 9.1. mongos
 
-- Là **query router**, không phải nơi lưu user documents như shard data nodes.
-- Nhận client requests, phân tích shard key/query và route đến shards liên quan.
-- Có thể gom kết quả từ nhiều shards đối với scatter-gather.
-- Có thể scale mongos khi router throughput/connection count cao.
-- **Một mongos node tự nó không có replica-set election**: muốn HA cần nhiều mongos endpoints và connection URI/SRV tương ứng.
+- **Query router**; does not store user documents like shard data nodes.
+- Receives client calls, inspects shard keys/queries, and routes to relevant shards.
+- Merges multi-shard results during scatter-gather queries.
+- Scales horizontally when router throughput or connection counts climb.
+- **A single `mongos` node has no replica-set election**: HA requires multiple `mongos` endpoints and a matching multi-host/SRV URI.
 
-ApsaraDB docs nhấn mạnh nếu mongos đơn lẻ lỗi, những client trỏ duy nhất mongos đó có thể ngừng phục vụ cho tới khi node trở lại. Production nên dùng **multi-mongos ConnectionStringURI/SRV** khi được hỗ trợ.
+ApsaraDB docs emphasize that if a lone `mongos` fails, clients pinned to it lose service until recovery. Production must use **multi-mongos `ConnectionStringURI`/SRV** where supported.
 
 ### 9.2. Shards
 
-Mỗi shard lưu **một phần** user data, thường triển khai thành một **replica set** với HA. Khi thêm shard:
-- Tổng resources/storage và write capacity tiềm năng tăng.
-- Dữ liệu của **collections đã được sharding** có thể được phân phối lại.
-- Unsharded collection không tự được chia chỉ vì có thêm shard.
-- Balancer/resharding data movement có thể tốn network và I/O đáng kể.
+Each shard holds a **subset** of user data, usually deployed as a **replica set** for HA. Adding shards:
+- Increases potential aggregate resources, storage, and write capacity.
+- Redistributes **sharded collections**.
+- Unsharded collections remain on one primary shard unless explicitly sharded.
+- Balancer/resharding chunk movement consumes substantial network and I/O.
 
-### 9.3. ConfigServer replica set (CSRS)
+### 9.3. ConfigServer Replica Set (CSRS)
 
-- Lưu **metadata phân phối shards/chunks/collections**.
-- Giúp mongos biết shard nào giữ key range nào.
-- Trong ApsaraDB sharded cluster docs, ConfigServer được triển khai **ba node dạng replica set**.
-- Là thành phần critical control plane; không dùng làm application database.
-- Không đưa ứng dụng trực tiếp vào ConfigServer để đọc/ghi collection nghiệp vụ.
+- Stores **cluster metadata for shards, chunks, and sharded collections**.
+- Enables `mongos` to map key ranges to target shards.
+- In ApsaraDB sharded clusters, ConfigServer runs as a **three-node replica set**.
+- Critical control-plane component—never use it as an application database.
+- Never connect application CRUD traffic directly to ConfigServer.
 
-### 9.4. Footprint và giới hạn
+### 9.4. Footprint and Limits
 
-Tài liệu ApsaraDB tháng 9/2026 nêu **mongos và shard nodes có giới hạn mặc định tối đa theo instance**, nhưng số được phép thực tế phụ thuộc version, edition/SKU, region và quota. Không lấy giới hạn tối đa từ docs như một sizing recommendation hoặc một guarantee mua được tại mọi region.
+ApsaraDB docs (September 2026) state **`mongos` and shard nodes have default per-instance maximum limits**, though actual permitted counts vary by version, edition/SKU, region, and quota. Never treat doc maximums as sizing recommendations or guaranteed regional inventory.
 
-Cấu hình sharded cluster cần ngân sách cho **mongos + từng shard replica set + ConfigServer**, và có thể thêm read-only nodes tính phí riêng; không so giá “hai shards” bằng đúng hai máy đơn lẻ.
+Sharded cluster budgets must cover **`mongos` + each shard replica set + ConfigServer**, plus any optional read-only nodes; never assume "two shards" costs the same as two standalone machines.
 
-## 10. Sharding không tự xảy ra ở mọi collection
+## 10. Sharding Does Not Happen Automatically for Every Collection
 
-Một ngộ nhận phổ biến:
+A common misconception:
 
-> “Mua sharded cluster có ba shards thì mọi collection tự phân bố đều trên ba shards.”
+> "Buying a 3-shard cluster automatically spreads every collection evenly across all 3 shards."
 
-**Sai.** Theo tài liệu Alibaba Cloud, nếu chưa cấu hình sharding cho collection, dữ liệu có thể ở **một shard** trong khi shards khác còn nhàn rỗi. Phải:
-1. Xác định collection phù hợp.
-2. Chọn shard key và index.
-3. Shard collection đúng phiên bản.
-4. Để balancer/chunk migration phân phối dữ liệu.
-5. Đo distribution thực tế thay vì chỉ xem tổng instance storage.
+**False.** Per Alibaba Cloud docs, without explicitly sharding a collection, its data sits on **one shard** while others remain idle. You must:
+1. Identify collections needing distribution.
+2. Choose a shard key and matching index.
+3. Shard the collection per version syntax.
+4. Let the balancer/chunk migrations distribute chunks.
+5. Verify actual per-shard distribution rather than looking only at aggregate cluster storage.
 
-### 10.1. Chunks và chunk migration
+### 10.1. Chunks and Chunk Migration
 
-**Chunk** là nhóm tài liệu theo khoảng shard key, dùng làm đơn vị quản lý phân phối/migration theo phiên bản MongoDB. Mongos dùng metadata để định tuyến. Balancer có thể chuyển chunks hoặc ranges giữa shards để giảm skew.
+**Chunks** group documents by shard-key ranges as the unit of distribution/migration per MongoDB version. `mongos` routes using chunk metadata, while the balancer moves chunks/ranges across shards to curb skew.
 
-**Không tự giả định** balancer luôn phân phối chính xác 50/50 số documents: số lượng bytes, document sizes, jumbo chunks, zones và chính sách balancing ảnh hưởng kết quả.
+**Never assume** the balancer guarantees an exact 50/50 document split: byte sizes, document sizes, jumbo chunks, zone rules, and balancing policies all affect placement.
 
-### 10.2. Balancer có chi phí
+### 10.2. Balancing Has Operational Cost
 
-Khi bật sharding trên collection có dữ liệu:
-- Build/index scan có thể tốn I/O.
-- Initial distribution/chunk migrations tăng network và disk load.
-- Tăng write latency khi cluster còn đang điều chỉnh placement.
-- Có thể cần chạy vào **off-peak window** theo hướng dẫn Alibaba Cloud.
-- Có thể có migration lag và yêu cầu headroom ở shard đích.
+Enabling sharding on an already populated collection:
+- Index builds/scans consume disk I/O.
+- Initial distribution and chunk migrations raise network and disk load.
+- Write latency can rise while placement stabilizes.
+- Often requires scheduling during an **off-peak window** per Alibaba Cloud guidance.
+- Migration lag and destination-shard headroom must be planned.
 
-Không tắt balancer mãi mãi để tránh I/O; cần lịch balancer window hoặc hoạt động chủ đích và theo dõi skew.
+Never permanently disable the balancer to dodge I/O; use scheduled balancer windows and monitor skew.
 
-## 11. Shard key: quyết định khó thay đổi nhất
+## 11. Shard Key: The Hardest Decision to Reverse
 
-**Shard key** quyết định tài liệu đi vào shard nào. Một key tốt phải phù hợp cả **phân phối dữ liệu** lẫn **truy vấn nghiệp vụ**.
+The **shard key** determines which shard owns each document. Good keys align with both **data/write distribution** and **business query patterns**.
 
-Các tiêu chí:
-- **Cardinality cao:** nhiều giá trị khác nhau.
-- **Frequency/skew thấp:** không có một key value khổng lồ hoặc một tenant chiếm phần lớn traffic.
-- **Phân phối writes:** tránh hotspot do key đơn điệu tăng.
-- **Query targeting:** predicates thường chứa shard key hoặc shard key prefix khi phù hợp.
-- **Uniqueness:** đáp ứng các ràng buộc unique index trong sharded collections.
-- **Tính ổn định:** tránh thường xuyên đổi key hoặc tổ chức phụ thuộc không hỗ trợ.
-- **Khả năng tăng trưởng:** shards mới có thể nhận chunks mới hoặc migration an toàn.
-- **Rủi ro security/tenant isolation:** key có thể liên quan business identity.
+Criteria:
+- **High cardinality:** many distinct values.
+- **Low frequency/skew:** no single key value or mega-tenant dominates traffic.
+- **Write distribution:** avoid monotonically increasing hotspots.
+- **Query targeting:** predicates include the shard key or shard key prefix where appropriate.
+- **Uniqueness:** satisfies unique index rules on sharded collections.
+- **Immutability/stability:** avoid frequent key changes or unsupported dependency shifts.
+- **Growth friendliness:** new shards cleanly absorb new chunks or migrations.
+- **Security/tenant isolation awareness:** key values may map to business identities.
 
-### 11.1. Ví dụ shard key tốt và kém
+### 11.1. Examples of Good and Poor Shard Keys
 
-| Shard key | Vấn đề tiềm tàng |
+| Shard Key | Potential Problem |
 | --- | --- |
-| **status** có 3 giá trị | Cardinality thấp, rất lệch |
-| **createdAt** range tăng dần | Phần cuối nhận hầu hết writes, hot shard |
-| **tenantId** khi có một tenant chiếm 80% traffic | Hot tenant không được chia ra |
-| **random orderId hashed** | Phân phối reads/writes tốt theo orderId, nhưng query theo tenantId có thể scatter |
-| **tenantId + orderId** compound | Hữu ích khi query có tenant context, nhưng cần đánh giá placement/hashed/range |
-| **email** | Cardinality cao nhưng update/PII/unique và access pattern cần cân nhắc |
+| **`status`** with 3 values | Low cardinality, severe skew |
+| Monotonic **`createdAt`** range | Tail chunks absorb nearly all writes, hot shard |
+| **`tenantId`** when one tenant drives 80% traffic | Hot tenant cannot split across shards |
+| **Hashed random `orderId`** | Good `orderId` read/write spread, yet `tenantId` queries scatter |
+| Compound **`tenantId + orderId`** | Helpful for tenant-scoped queries, though placement/hashed/range need review |
+| **`email`** | High cardinality, but mutability/PII/uniqueness/access patterns need caution |
 
-### 11.2. Không chỉ nhìn số documents
+### 11.2. Do Not Look Only at Document Counts
 
-Nếu 100 shards có số documents tương đương nhưng một hot shard nhận 70% writes, hệ thống vẫn chậm. Nên đo:
-- Documents/bytes per shard.
+If 100 shards hold equal document counts yet one shard receives 70% of writes, the cluster still stalls. Measure:
+- Documents and bytes per shard.
 - Inserts/updates/deletes per shard.
-- Query p95/p99 theo shard, mongos và application route.
-- Hot document/key frequency.
+- Query p95/p99 across shards, `mongos`, and app routes.
+- Hot document/key frequencies.
 - Chunk/range size skew.
-- Balancer migration rate.
+- Balancer migration rates.
 - Index storage and I/O distribution.
 
-## 12. Range, hashed và compound sharding
+## 12. Range, Hashed, and Compound Sharding
 
-| Thuộc tính | Range sharding | Hashed sharding | Compound sharding |
+| Attribute | Range Sharding | Hashed Sharding | Compound Sharding |
 | --- | --- | --- | --- |
-| Cách chia | Theo khoảng giá trị key | Hash key rồi chia không gian hash | Kết hợp nhiều trường và thứ tự |
-| Point lookup theo key | Có thể target | Có thể target | Phụ thuộc đủ prefix/equality |
-| Range query theo key | Thuận lợi nếu key và index phù hợp | Range nguyên giá trị có thể scatter | Phụ thuộc thứ tự thành phần |
-| Key đơn điệu tăng | Dễ hot cuối range | Giúp dàn writes nếu cardinality cao | Cần thiết kế prefix/suffix |
-| Global uniqueness | Có ràng buộc unique/shard key | Hashed unique index có giới hạn | Cần kiểm tra MongoDB version |
-| Đổi key về sau | Phải đánh giá resharding | Có thể tốn toàn bộ data move | Càng nhiều ràng buộc/schema |
+| Splitting method | Contiguous key value ranges | Hashes key then partitions hash space | Combines multiple ordered fields |
+| Point lookup by key | Targeted | Targeted | Depends on sufficient prefix/equality |
+| Range query by key | Efficient if key and index align | Value ranges typically scatter | Depends on component order |
+| Monotonic keys | Hot tail range risk | Spreads writes well if high cardinality | Requires careful prefix/suffix design |
+| Global uniqueness | Supported via unique/shard key rules | Unique hashed indexes have constraints | Check MongoDB version rules |
+| Changing key later | Requires resharding evaluation | Potentially full data movement | Tighter constraints/schema coupling |
 
-### 12.1. Range theo thời gian
+### 12.1. Time-Range Sharding
 
 ~~~javascript
-// Minh họa cho collection event log có truy vấn theo time-window.
-// Không tự chạy lên collection đang nhận production traffic.
+// Illustrative for an event log collection queried by time-window.
+// Never run blindly on a collection serving live production traffic.
 sh.shardCollection("lab.events", { createdAt: 1 });
 ~~~
 
-Với createdAt tăng liên tục, inserts có thể dồn vào chunk/shard đang giữ khoảng timestamp mới nhất. Range sharding chỉ hợp lý khi workload cần range query và có cơ chế phân phối/zone/chunk phù hợp.
+With monotonically rising `createdAt`, inserts funnel into the chunk/shard owning the latest timestamp range. Range sharding only makes sense when range queries dominate and distribution/zoning/chunking mitigates hot tails.
 
-### 12.2. Hashed theo orderId
+### 12.2. Hashed by orderId
 
 ~~~javascript
-// Ví dụ mongosh chạy qua mongos trên sharded cluster sandbox.
-// Chỉ chạy sau khi đã provision database, index và quyền hợp lệ.
+// mongosh example run via mongos on a sandbox sharded cluster.
+// Run only after provisioning DB, indexes, and permissions.
 sh.shardCollection("lab.orders", { orderId: "hashed" });
 ~~~
 
-Hashed sharding có thể phân phối writes khi orderId có cardinality cao. Nhưng query **find({tenantId: ...})** thiếu orderId có thể scatter tới nhiều shards; việc chỉ hash orderId không giải quyết yêu cầu tìm toàn bộ đơn của một merchant.
+Hashed sharding distributes writes when `orderId` has high cardinality. However, `find({tenantId: ...})` omitting `orderId` scatters across all shards; hashing `orderId` alone won't optimize merchant-wide order listings.
 
-### 12.3. Compound key
+### 12.3. Compound Keys
 
-Ví dụ có thể đánh giá **{ tenantId: 1, orderId: "hashed" }** trên các version cho phép compound hashed shard key. Thứ tự thành phần rất quan trọng:
-- Query theo tenantId có thể giới hạn subset key ranges nhưng không nhất thiết về **một** shard.
-- Query theo cả tenantId/orderId thường dễ targeted hơn.
-- Nếu tenantId có một hot tenant, phần hashed suffix có thể giúp chia data trong tenant đó khi version/placement hỗ trợ.
-- Global uniqueness, unique indexes và resharding cần kiểm tra thiết kế.
+You might evaluate **`{ tenantId: 1, orderId: "hashed" }`** on versions supporting compound hashed shard keys. Field order matters heavily:
+- Queries filtering by `tenantId` narrow to a subset of key ranges, though not necessarily **one** shard.
+- Queries filtering both `tenantId` and `orderId` target cleanly.
+- If one tenant is huge, the hashed suffix spreads that tenant's data across chunks/shards when version/placement allows.
+- Review global uniqueness, unique indexes, and resharding constraints.
 
-Không khuyên đổi shard key để chữa một query chậm trước khi đo index/plan, bởi resharding có thể yêu cầu storage headroom và nhiều giờ data migration.
+Never rush into changing a shard key to fix a slow query before checking indexes and explain plans, as resharding demands storage headroom and hours of data migration.
 
-### 12.4. Shard key còn thay được không?
+### 12.4. Can a Shard Key Still Be Changed?
 
-Theo tài liệu Alibaba Cloud:
-- Trước MongoDB 4.4 có hạn chế lớn về thay shard key.
-- Từ MongoDB 4.4 có cơ chế **refineCollectionShardKey** (thêm suffix).
-- Từ MongoDB 5.0 có **reshardCollection** để thay key theo điều kiện tương thích.
+Per Alibaba Cloud docs:
+- Pre-MongoDB 4.4 had major restrictions on altering shard keys.
+- MongoDB 4.4+ introduced **`refineCollectionShardKey`** (appending suffix fields).
+- MongoDB 5.0+ introduced **`reshardCollection`** to change keys under compatibility rules.
 
-**Có tính năng không đồng nghĩa luôn được bật trên mọi ApsaraDB managed SKU.** Cần kiểm tra version, storage, cluster state, permissions, thời gian bảo trì và khả năng rollback. Thiết kế shard key đúng ngay từ đầu vẫn giảm rủi ro.
+**Engine support does not mean it is enabled on every ApsaraDB managed SKU.** Check version, storage, cluster state, permissions, maintenance windows, and rollback options. Getting the shard key right upfront remains far less risky.
 
-## 13. Targeted query và scatter-gather
+## 13. Targeted Queries vs. Scatter-Gather
 
-Một sharded cluster có thể xử lý nhiều request song song, nhưng **mongos phải biết shard nào chứa dữ liệu**. Nếu query có shard key đầy đủ, mongos thường route tới một shard hoặc nhóm nhỏ shards. Nếu query thiếu shard key, mongos có thể phải gửi request tới **toàn bộ shards** rồi hợp nhất kết quả.
+A sharded cluster parallelizes work, yet **`mongos` needs to know which shard holds the data**. If a query includes the full shard key, `mongos` routes to one shard (or small subset). Without the shard key, `mongos` fans out (**scatter-gather**) to **every shard** and merges results.
 
-Giả sử collection **orders** được phân vùng bằng shard key **{ orderId: "hashed" }**:
+Suppose **`orders`** is sharded on **`{ orderId: "hashed" }`**:
 
 ~~~javascript
-// Các truy vấn minh họa; không cần quyền quản trị cluster.
+// Illustrative queries; no cluster admin privileges needed.
 db.orders.findOne({ orderId: "ORD-1001" });
 
-// Thiếu orderId -> có thể scatter tới tất cả shards.
+// Missing orderId -> may scatter across all shards.
 db.orders.find({ tenantId: "shop-A" }).limit(20);
 
-// Aggregation toàn collection có thể chạy phân tán.
+// Collection-wide aggregations run distributed across shards.
 db.orders.aggregate([
   { $match: { status: "PAID" } },
   { $group: { _id: "$currency", total: { $sum: "$amountMinor" } } }
 ]);
 ~~~
 
-Index **tenantId** trên mỗi shard có thể làm tìm kiếm cục bộ nhanh hơn, nhưng **không tự làm mongos biết một tenant nằm tại shard nào**. Đây là hai câu hỏi khác nhau: *query có dùng index không* và *query được gửi đến bao nhiêu shards*.
+A **`tenantId` index** on each shard speeds up local scans, yet **does not tell `mongos` which shard owns that tenant**. Those are two separate questions: *does the query use an index?* vs. *how many shards receive the query?*
 
-### 13.1. Lượng fan-out
+### 13.1. Fan-Out Amplification
 
-Một mô hình minh họa: có 8 shards và mỗi request targeted có một nhóm công việc chính tại 1 shard, trong khi scatter có thể phát sinh request tới 8 shards:
+An illustrative model: across 8 shards, a targeted request hits roughly 1 shard, whereas a scatter query fans out to all 8:
 
 \[
 FanOut_{\text{targeted}}\approx1,\qquad FanOut_{\text{scatter}}\approx8
 \]
 
-Điều đó không khẳng định scatter có latency lớn gấp tám vì execution có thể song song, nhưng CPU/RPC/index scan tổng có thể tăng đáng kể.
+Parallel execution means scatter latency isn't necessarily 8× slower, yet total CPU, RPC, and index scans multiply significantly.
 
-### 13.2. Đo bằng explain
+### 13.2. Measuring with `explain`
 
 ~~~javascript
-// Trên collection sandbox đã shard, có quyền xem execution plan.
+// On a sharded sandbox collection with query-plan permissions.
 db.orders.find({ orderId: "ORD-1001" }).explain("executionStats");
 db.orders.find({ tenantId: "shop-A" }).explain("executionStats");
 ~~~
 
-So sánh winning plan, shards involved, documents examined, keys examined, execution time. Output trên **mongos** khác output trên một **mongod replica set** và phụ thuộc phiên bản MongoDB.
+Compare winning plans, involved shards, `docsExamined`, `keysExamined`, and execution time. `explain` output from **`mongos`** differs from a standalone **`mongod` replica set** and varies by MongoDB version.
 
-### 13.3. Bảng workload định hướng lựa chọn shard key
+### 13.3. Workload Matrix Guiding Shard Key Choice
 
-| Truy vấn | Tần suất giả định | Muốn đạt gì? |
+| Query | Assumed Frequency | Goal |
 | --- | ---: | --- |
-| GET orderId cụ thể | Rất cao | Targeted lookup |
-| UPDATE orderId cụ thể | Cao | Targeted write với idempotency |
-| GET tất cả đơn một shop | Cao | Tenant-scoped query; cân nhắc compound key/read model |
-| Report toàn hệ thống | Thấp hơn, nhưng nặng | Cân nhắc phân tích riêng, không gây nghẽn OLTP |
-| GET theo email | Trung bình | Secondary index và trade-off scatter |
-| UPDATE counter hot | Rất cao | Redesign document; thêm shards không đủ |
+| GET specific `orderId` | Very high | Targeted lookup |
+| UPDATE specific `orderId` | High | Targeted idempotent write |
+| GET all orders for one shop | High | Tenant-scoped query; consider compound key/read model |
+| System-wide reporting | Lower, yet heavy | Offload to analytics instead of choking OLTP |
+| GET by email | Medium | Secondary index accepting scatter trade-offs |
+| UPDATE hot counter | Very high | Redesign document; adding shards won't suffice |
 
-## 14. Unique index, _id và idempotency trên sharded collections
+## 14. Unique Indexes, `_id`, and Idempotency on Sharded Collections
 
-### 14.1. Vì sao uniqueness phức tạp hơn?
+### 14.1. Why Uniqueness Gets Harder
 
-Trong một replica set, một unique index được primary quản lý trên toàn collection. Trong sharded cluster, documents nằm trên nhiều shards. **MongoDB có quy tắc chặt chẽ để đảm bảo unique index trên dữ liệu phân tán**:
+In a replica set, the primary enforces unique indexes across the whole collection. In a sharded cluster, documents span multiple shards. **MongoDB enforces strict rules to guarantee uniqueness across distributed shards**:
 
-- Unique index trên sharded collection thường yêu cầu **shard key làm prefix của unique index**, tùy dạng key/index và phiên bản.
-- **Hashed indexes không phải unique hashed indexes**; không chọn hashed key rồi giả định nó bảo đảm global business uniqueness.
-- Nếu **_id không phải shard key**, phải xem quy tắc về tính duy nhất của _id toàn cluster; không tự suy từ replica set.
-- Shard key, unique index và migration cần thiết kế cùng nhau.
+- Unique indexes on sharded collections generally require **the shard key as a prefix of the unique index**, depending on key/index type and version.
+- **Hashed indexes cannot enforce uniqueness** (`unique: true` is disallowed on hashed keys); never pick a hashed key expecting global business uniqueness from it alone.
+- When **`_id` is not the shard key**, review cluster-wide `_id` uniqueness rules rather than assuming replica-set behavior.
+- Design shard keys, unique indexes, and migrations together.
 
-### 14.2. Ví dụ uniqueness theo tenant
+### 14.2. Per-Tenant Uniqueness Example
 
-Giả sử mỗi shop có orderNo riêng:
+Suppose each shop has independent `orderNo` values:
 
 ~~~json
 {
@@ -541,9 +541,9 @@ Giả sử mỗi shop có orderNo riêng:
 }
 ~~~
 
-Nghiệp vụ yêu cầu **(tenantId, orderNo)** là duy nhất, nhưng **orderNo** có thể trùng ở hai shops khác nhau. Muốn DB enforce constraint trên sharded cluster, cần chọn shard key/index hỗ trợ chính xác quy tắc đó. Nếu shard theo hashed **orderId**, unique index trên **(tenantId, orderNo)** có thể không được chấp nhận theo phạm vi mong muốn.
+Business rules require **`(tenantId, orderNo)`** to be unique while allowing identical `orderNo` across different shops. To enforce this in a sharded DB, choose a shard key/index compatible with that constraint. Sharding on hashed **`orderId`** makes enforcing uniqueness on **`(tenantId, orderNo)`** unsupported at the desired scope.
 
-### 14.3. Đừng kiểm tra trước rồi insert như khóa chống trùng
+### 14.3. Never Check-Then-Insert as a Duplicate Guard
 
 ~~~text
 Worker A: findOne(orderNo) -> not found
@@ -552,23 +552,23 @@ Worker A: insert(order)
 Worker B: insert(order)
 ~~~
 
-Hai kết quả not-found không tạo ràng buộc duy nhất. Cần DB unique constraint phù hợp hoặc một cơ chế idempotency có transaction/authority nhất quán.
+Two concurrent not-found results do not prevent duplicates. Use an enforced DB unique constraint or an authoritative idempotency/transaction mechanism.
 
-## 15. Atomicity và distributed transactions
+## 15. Atomicity and Distributed Transactions
 
-MongoDB bảo đảm một thao tác cập nhật **một document** là atomic. Khi nghiệp vụ cần đổi nhiều documents/collections theo một đơn vị ACID, dùng **multi-document transactions** trên version hỗ trợ.
+MongoDB guarantees **single-document** updates are atomic. When business operations must mutate multiple documents/collections atomically, use **multi-document transactions** on supported versions.
 
-| Trường hợp | Replica set | Sharded cluster |
+| Scenario | Replica Set | Sharded Cluster |
 | --- | --- | --- |
-| Atomic update một document | Có | Có |
-| Transaction nhiều documents | Hỗ trợ trên các version tương ứng | Hỗ trợ theo version và điều kiện |
-| Transaction đi qua nhiều shards | Không áp dụng | Có distributed coordination, overhead |
-| Failover giữa transaction | Có thể abort/retry | Có thể abort/retry trên nhiều shards |
-| Gọi API thanh toán ngoài DB | Không thuộc DB transaction | Cũng không thuộc DB transaction |
+| Single-document atomic update | Yes | Yes |
+| Multi-document transaction | Supported on compatible versions | Supported per version and conditions |
+| Cross-shard transaction | N/A | Uses distributed coordination with extra overhead |
+| Failover mid-transaction | Can abort/retry | Can abort/retry across multiple shards |
+| External payment API calls | Outside DB transaction | Also outside DB transaction |
 
-### 15.1. Thiết kế document để hạn chế distributed transactions
+### 15.1. Document Design to Minimize Distributed Transactions
 
-Giỏ hàng nhỏ có thể nằm trong một document:
+A small shopping cart fits in one document:
 
 ~~~javascript
 {
@@ -582,13 +582,13 @@ Giỏ hàng nhỏ có thể nằm trong một document:
 }
 ~~~
 
-Một update một document có thể đơn giản hơn cập nhật nhiều collections. Tuy nhiên **đừng để mảng tăng vô hạn** hoặc trộn toàn bộ history vào một document: MongoDB có giới hạn BSON size, vấn đề hot document và write amplification.
+Updating one document avoids multi-collection transactions. However, **never let arrays grow unbounded** or pack entire event histories into one document: you hit BSON size limits, hot-document contention, and write amplification.
 
-### 15.2. Ví dụ transaction mongosh
+### 15.2. Transaction Example in mongosh
 
 ~~~javascript
-// Chỉ dùng trên instance sandbox hỗ trợ transactions.
-// Các collections phải tồn tại và account có quyền.
+// Run only on sandbox instances supporting transactions.
+// Collections must exist and account must hold permissions.
 const session = db.getMongo().startSession({ readPreference: { mode: "primary" } });
 const lab = session.getDatabase("lab");
 
@@ -608,15 +608,15 @@ try {
 }
 ~~~
 
-Đây là **ví dụ cơ chế**, không phải production retry loop. Với Java/Node.js/Python, ưu tiên API transaction callback/withTransaction được driver hỗ trợ; xử lý **TransientTransactionError**, **UnknownTransactionCommitResult**, timeout và retry idempotent. Một commit timeout không khẳng định commit thất bại.
+This is a **mechanics example**, not a production retry loop. In Java/Node.js/Python, prefer the driver's callback/`withTransaction` API handling **`TransientTransactionError`**, **`UnknownTransactionCommitResult`**, timeouts, and idempotent retries. A commit timeout does not guarantee the commit rolled back.
 
-### 15.3. Tránh các transaction quá dài
+### 15.3. Avoid Long-Running Transactions
 
-Transaction đi qua nhiều shards có thể phát sinh lock waits, overhead hai pha, cache pressure và RPC. Không giữ transaction mở trong lúc chờ API thanh toán hoặc streaming dữ liệu lớn. Nếu nghiệp vụ gồm database + OSS + payment gateway, cần **outbox/saga/compensating actions**, không thể dựa vào một MongoDB transaction để hoàn tác mọi side effect.
+Cross-shard transactions incur lock waits, two-phase overhead, cache pressure, and RPCs. Never keep a transaction open while calling payment APIs or streaming large files. Workflows spanning DB + OSS + payment gateways require **outboxes/sagas/compensating actions**, not a single MongoDB transaction.
 
-## 16. Kết nối sharded cluster: ứng dụng dùng mongos URI
+## 16. Connecting to a Sharded Cluster: Apps Use mongos URIs
 
-Ứng dụng bình thường phải dùng **mongos endpoints**, không kết nối trực tiếp một shard data node hoặc ConfigServer. Mongos thực hiện routing và che metadata phân phối dữ liệu.
+Normal applications must connect to **`mongos` endpoints**, never directly to individual shard data nodes or ConfigServer. `mongos` handles routing and abstracts data placement.
 
 ### 16.1. Multi-mongos ConnectionStringURI
 
@@ -624,42 +624,42 @@ Transaction đi qua nhiều shards có thể phát sinh lock waits, overhead hai
 mongodb://<app-user>:<password-from-secret>@mongos-a.example.internal:3717,mongos-b.example.internal:3717/lab?authSource=admin&readPreference=primary&w=majority
 ~~~
 
-Đây chỉ là **mẫu cú pháp**; hostname, port, authentication database và TLS flags phải lấy từ Console → Database Connections. Kết nối **một mongos** có thể tạo single point of failure ở tầng router dù shards khỏe.
+Syntax **example only**; obtain real hostnames, ports, auth databases, and TLS flags from Console → Database Connections. Connecting to **a single `mongos`** creates a router single point of failure even while shards stay healthy.
 
 ### 16.2. ConnectionStringURI SRV
 
-ApsaraDB sharded cluster có thể cung cấp **mongodb+srv://** để driver khám phá mongos qua DNS SRV. Các lưu ý:
-- Có thể phải **Apply for Private SRV Endpoint** trước khi Console cấp địa chỉ.
-- Hỗ trợ SRV có điều kiện theo storage type và MongoDB driver version.
-- DNS TXT có thể cung cấp authSource hoặc options.
-- Trong tài liệu Alibaba Cloud tháng 7/2026, **private SRV trong VPC** có giới hạn số mongos liên kết cho load-balancing; kiểm tra khi có nhiều routers.
-- Không được tự giả định địa chỉ SRV public/private có cùng mạng và chứng chỉ.
-- Kiểm tra kết nối từ **ECS/ACK node/pod path** thực, không chỉ laptop.
+ApsaraDB sharded clusters may offer **`mongodb+srv://`** for DNS SRV `mongos` discovery. Considerations:
+- May require clicking **Apply for Private SRV Endpoint** before the Console issues the address.
+- SRV support depends on storage type and MongoDB driver version.
+- DNS TXT records may supply `authSource` or options.
+- Per July 2026 Alibaba Cloud docs, **private SRV inside a VPC** caps the number of `mongos` nodes load-balanced; check when running many routers.
+- Never assume public and private SRV records share networks or certificates.
+- Test connectivity from actual **ECS/ACK node/pod paths**, not just your laptop.
 
-### 16.3. Mongos không phải HTTP API
+### 16.3. mongos Is Not an HTTP API
 
-MongoDB dùng wire protocol trên TCP, có thể bọc TLS. **curl HTTPS vào endpoint** không chứng minh đọc/ghi MongoDB được. Hãy dùng mongosh/driver, DNS/TCP diagnostics và các metrics được phép.
+MongoDB speaks its TCP wire protocol (optionally over TLS). Running **`curl HTTPS` against the endpoint** proves nothing about DB read/write capability. Use `mongosh`/drivers, DNS/TCP checks, and permitted metrics.
 
-### 16.4. VPC và chính sách mạng
+### 16.4. VPC and Network Policy
 
-1. Xác định region, VPC/vSwitch ứng dụng và database.
-2. Dùng **private database endpoint** khi phù hợp.
-3. Cấu hình allowlist/IP whitelist và Security Group đúng nguồn.
-4. Kiểm tra route, DNS, NACL và port thật; không mở 0.0.0.0/0 cho MongoDB production.
-5. Bật TLS/CA validation khi được hỗ trợ.
-6. Tách quyền RAM thao tác tài nguyên ApsaraDB khỏi **MongoDB database user** có quyền query.
-7. Phân phối URI và password qua Secret Manager/Kubernetes Secret; không commit vào Git.
-8. Bật audit và theo dõi authentication failures/unauthorized attempts.
+1. Verify region and VPC/vSwitch for both app and database.
+2. Prefer **private database endpoints**.
+3. Restrict allowlists/IP whitelists and Security Groups to exact sources.
+4. Check routes, DNS, NACLs, and actual ports; never open `0.0.0.0/0` for production MongoDB.
+5. Enable TLS with CA verification where supported.
+6. Separate RAM privileges managing ApsaraDB resources from **MongoDB database users** running queries.
+7. Deliver URIs and passwords via Secret Manager/Kubernetes Secrets; never commit to Git.
+8. Enable auditing and monitor auth failures/unauthorized attempts.
 
-**Có đường VPC không tự cấp quyền đọc database. Có database credential không tự mở route.**
+**VPC reachability does not grant DB authentication. Valid DB credentials do not open VPC routes.**
 
-## 17. Spring Boot và MongoDB Java Driver
+## 17. Spring Boot and the MongoDB Java Driver
 
-Ứng dụng Spring Boot thường dùng **Spring Data MongoDB**, MongoClient và repository/aggregation.
+Spring Boot apps typically use **Spring Data MongoDB**, `MongoClient`, and repositories/aggregations.
 
-### 17.1. Cấp connection URI mà không ghi plaintext
+### 17.1. Injecting Connection URIs Without Plaintext
 
-Ví dụ một fragment trong Deployment Kubernetes, dùng Spring Boot 3.x:
+Kubernetes Deployment fragment for Spring Boot 3.x:
 
 ~~~yaml
 env:
@@ -670,9 +670,9 @@ env:
         key: uri
 ~~~
 
-Secret phải tồn tại trong **cùng Kubernetes namespace** và do quy trình bảo mật tạo. URI nên chứa ConnectionStringURI chính thức hoặc SRV endpoint, credentials, TLS và timeouts theo cấu hình được kiểm chứng. Không log URI nguyên vẹn vì có thể chứa password.
+The Secret must reside in the **same Kubernetes namespace** and be provisioned securely. The URI should hold the official `ConnectionStringURI` or SRV endpoint, credentials, TLS, and verified timeouts. Never log the full URI, as it contains the password.
 
-### 17.2. Repository mẫu
+### 17.2. Sample Repository
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -694,9 +694,9 @@ interface OrderRepository extends MongoRepository<OrderDocument, String> {
 }
 ~~~
 
-Repository method **không tự chọn shard key**; shard targeting phụ thuộc field được filter có khớp shard key trong DB hay không.
+Repository methods **do not select the shard key**; shard targeting depends on whether queried fields match the collection's actual shard key in the DB.
 
-### 17.3. Transaction manager khi cần
+### 17.3. Transaction Manager When Needed
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -713,19 +713,19 @@ class MongoTxConfiguration {
 }
 ~~~
 
-Với configuration đầy đủ, các service có thể dùng **@Transactional** theo Spring Data version. Không dùng transaction cho mọi point lookup không cần thiết. Cần xử lý transaction retry và không giữ transaction khi chờ outbound HTTP.
+With full configuration, services can use **`@Transactional`** per Spring Data version. Avoid wrapping every simple point lookup in a transaction. Handle transaction retries and never hold transactions open across outbound HTTP calls.
 
-### 17.4. MongoClient và pool sizing
+### 17.4. MongoClient and Pool Sizing
 
-**MongoClient nên là một đối tượng quản lý kết nối được tái sử dụng** qua vòng đời ứng dụng, không tạo mới cho mỗi HTTP request. MongoDB driver có pooling, server discovery, monitoring và retry logic.
+**`MongoClient` should be a singleton connection manager reused** across the app's lifecycle—never instantiated per HTTP request. The driver manages pooling, server discovery, monitoring, and retries.
 
-Nếu 25 Pods, pool cho mỗi MongoClient có maximum 40 connections **cho mỗi server phù hợp**, số kết nối tổng thực tế phụ thuộc topology, read preference, number of mongos và những background monitoring connections. Không suy tổng kết nối DB chỉ là 25×40 trong mọi cluster.
+With 25 Pods and a `MongoClient` max pool of 40 connections **per target server**, total connections depend on topology, read preference, `mongos` count, and background monitoring sockets. Never assume total DB connections always equal `25 × 40`.
 
-Theo dõi pool checkout wait, connection creation, mongos CPU, shard connections và error rate; tránh cấu hình pool khổng lồ che một query/index bottleneck.
+Monitor pool checkout wait times, connection churn, `mongos` CPU, shard connections, and error rates; never mask a slow query/index bottleneck with huge pools.
 
-## 18. Data modeling theo access pattern
+## 18. Data Modeling by Access Pattern
 
-### 18.1. Product catalog nhiều thuộc tính
+### 18.1. Multi-Attribute Product Catalog
 
 ~~~json
 {
@@ -738,189 +738,189 @@ Theo dõi pool checkout wait, connection creation, mongos CPU, shard connections
 }
 ~~~
 
-MongoDB phù hợp khi document có thuộc tính linh hoạt. File ảnh thực nên ở **OSS**. Những API tìm kiếm cần xây index theo filter/sort và đánh giá full-text/search capabilities riêng, không chỉ chọn shard key.
+MongoDB fits flexible product attributes cleanly. Store actual image files in **OSS**. Search APIs must build indexes matching filter/sort queries and evaluate dedicated search options rather than relying solely on shard keys.
 
-### 18.2. Event log theo thời gian
+### 18.2. Time-Ordered Event Logs
 
-Nếu event.createdAt luôn tăng, range sharding trên timestamp dễ nóng ở vùng mới nhất. Hashed key có thể dàn writes nhưng query “24 giờ gần nhất” có thể scatter. Cân nhắc retention/TTL, archival OSS và hệ thống analytics chuyên dụng.
+If `event.createdAt` rises monotonically, range sharding on timestamp heats up the latest range. A hashed key spreads writes, yet querying "last 24 hours" scatters across shards. Evaluate retention/TTL, OSS archival, and dedicated analytics stores.
 
-### 18.3. SaaS theo merchant/tenant
+### 18.3. Multi-Tenant SaaS by Merchant/Tenant
 
-Một shard key **merchantId** có thể bị skew nếu một merchant tạo phần lớn traffic. Cần cân nhắc compound key, sự phân phối trong tenant, rate limiting hoặc cô lập tenant lớn. **Shard key không phải authorization**; API vẫn phải xác thực và lọc tenantId để tránh lộ dữ liệu xuyên khách hàng.
+Sharding on **`merchantId`** skews whenever one mega-merchant dominates traffic. Evaluate compound keys, intra-tenant sharding, rate limits, or isolating large tenants. **Shard keys are not authorization**; APIs must still authenticate and enforce `tenantId` filters to stop cross-tenant leaks.
 
-## 19. Mở rộng đúng thành phần đang nghẽn
+## 19. Scaling the Exact Bottlenecked Component
 
-| Triệu chứng | Kiểm tra | Hành động tiềm năng |
+| Symptom | Check | Potential Action |
 | --- | --- | --- |
-| Replica set primary write CPU cao | Query indexes, doc size, disk, writeConcern | Optimize rồi scale-up hoặc xem sharding |
-| Replica set đọc quá tải | Read lag, read preference, read-only node | Read splitting có consistency policy |
-| Mongos CPU/connections cao | Router throughput, driver pools | Thêm/distribute mongos |
-| Một shard nóng | Shard key/skew/hot document | Redesign key/query/reshard khi hỗ trợ |
-| Tất cả shards nóng | Workload, total TPS, index overhead | Add shards và rebalance |
-| ConfigServer áp lực | Metadata activity, CS storage/CPU | Thay CS specs nếu managed SKU cho phép |
-| Disk tăng | Documents, indexes, oplog, fragmentation | Nâng disk, archive, TTL |
-| Query nhiều shards | Explain/targeting | Đổi access pattern/index/shard key |
-| Balancer quá tải giờ cao điểm | Chunk migrations, write latency | Active window/off-peak |
-| Mongos lỗi đơn lẻ | Ứng dụng chỉ kết nối một router | Multi-mongos URI/SRV |
+| Replica set primary high write CPU | Query indexes, doc sizes, disk, `writeConcern` | Optimize first, then scale up or evaluate sharding |
+| Replica set read overload | Read lag, `readPreference`, read-only nodes | Read splitting with clear consistency policy |
+| High `mongos` CPU/connections | Router throughput, driver pools | Add/distribute `mongos` |
+| One hot shard | Shard key/skew/hot document | Redesign key/queries/reshard where supported |
+| All shards hot | Workload, total TPS, index overhead | Add shards and rebalance |
+| ConfigServer pressure | Metadata activity, CS storage/CPU | Upgrade CS spec if managed SKU permits |
+| Disk growth | Documents, indexes, oplog, fragmentation | Expand disk, archive, TTL |
+| Multi-shard queries | `explain`/targeting | Change access pattern/indexes/shard key |
+| Balancer overloading peak hours | Chunk migrations, write latency | Set off-peak active windows |
+| Single `mongos` outage | App pinned to one router | Switch to multi-mongos URI/SRV |
 
-Thêm mongos không làm tăng write capacity ở shards; thêm shards không chữa được hot document hoặc câu query thiếu index.
+Adding `mongos` does not raise shard write capacity; adding shards does not cure hot documents or unindexed queries.
 
-## 20. Ma trận chọn replica set hay sharding
+## 20. Matrix: Choosing Replica Set vs. Sharding
 
-| Tiêu chí | Replica set | Sharded cluster |
+| Criterion | Replica Set | Sharded Cluster |
 | --- | --- | --- |
-| HA production | Có với election và topology phù hợp | Có tại mỗi shard/CS và multi-mongos khi cấu hình đúng |
-| Write scalability | Primary đơn, chủ yếu scale-up | Scale-out theo shard key |
-| Read scaling | Secondaries/read-only | Có thể từ nhiều shard primaries và read-only tùy SKU |
-| Storage scale-out | Giới hạn instance/scale-up | Dữ liệu sharded phân phối trên nhiều shards |
-| Consistency | Read/write concern, transactions | Tương tự, thêm distributed transaction semantics |
-| Query logic | Đơn giản hơn | Targeted vs scatter, cross-shard joins/aggs |
-| Index uniqueness | Dễ quản lý hơn | Ràng buộc theo shard key/index |
-| Network/operations | Ít thành phần hơn | mongos, CSRS, balancer, shards |
-| Cost tối thiểu | Thường thấp hơn | Nhiều thành phần và replicas |
-| Tình huống | Dữ liệu/tải vừa, read-heavy | Dataset/write throughput lớn và key phân phối tốt |
+| Production HA | Yes, via election and proper topology | Yes, per shard/CS plus multi-mongos when configured properly |
+| Write scalability | Single primary; mainly scale-up | Scale-out along shard key |
+| Read scaling | Secondaries/read-only nodes | Across multiple shard primaries and read-only nodes per SKU |
+| Storage scale-out | Limited by single-instance spec | Sharded collections split across shards |
+| Consistency | Read/write concern, transactions | Same, plus distributed transaction semantics |
+| Query logic | Simpler | Targeted vs. scatter; cross-shard joins/aggs |
+| Index uniqueness | Easier to enforce | Constrained by shard key/index prefix rules |
+| Network/operations | Fewer moving parts | `mongos`, CSRS, balancer, multiple shards |
+| Minimum cost | Usually lower | More components and replica sets |
+| Best for | Moderate data/load, read-heavy | Massive datasets/write TPS with well-distributed keys |
 
-### 20.1. Quy trình ra quyết định
+### 20.1. Decision Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng cần MongoDB managed"] --> B{"Có yêu cầu HA production?"}
-    B -->|Không| C["Standalone chỉ cho sandbox khi phù hợp"]
-    B -->|Có| D["Đo QPS/TPS, size/index, p99 và skew"]
-    D --> E{"Một primary còn đáp ứng sau tối ưu/scale-up?"}
-    E -->|Có| F["Replica set"]
+    A["App needs managed MongoDB"] --> B{"Requires production HA?"}
+    B -->|No| C["Standalone for sandbox only when appropriate"]
+    B -->|Yes| D["Measure QPS/TPS, size/indexes, p99, and skew"]
+    D --> E{"Does one primary suffice after tuning/scale-up?"}
+    E -->|Yes| F["Replica set"]
     F --> G{"Read bottleneck?"}
-    G -->|Có| H["Read-only nodes / read splitting"]
-    G -->|Không| I["Giữ replica set và monitor"]
-    E -->|Không| J{"Có shard key tốt và migration plan?"}
-    J -->|Không| K["Thiết kế lại access pattern và key"]
-    J -->|Có| L["Sharded cluster sandbox benchmark"]
-    L --> M{"SLO, balance, cost, consistency đạt?"}
-    M -->|Có| N["Rollout sharding có kiểm soát"]
-    M -->|Không| K
+    G -->|Yes| H["Read-only nodes / read splitting"]
+    G -->|No| I["Keep replica set and monitor"]
+    E -->|No| J{"Good shard key and migration plan?"}
+    J -->|No| K["Redesign access patterns and key"]
+    J -->|Yes| L["Sharded cluster sandbox benchmark"]
+    L --> M{"SLO, balance, cost, consistency met?"}
+    M -->|Yes| N["Controlled sharding rollout"]
+    M -->|No| K
 ~~~
 
-## 21. Chuyển từ replica set sang sharded cluster
+## 21. Migrating from a Replica Set to a Sharded Cluster
 
-Không mặc định có một nút **Convert** giữ nguyên mọi constraints và rollback tức thì. Có thể dùng **Data Transmission Service (DTS)** hoặc luồng migration/synchronization được hỗ trợ theo version và topology.
+Do not assume a single one-click **Convert** button preserves all constraints with instant rollback. You can use **Data Transmission Service (DTS)** or supported migration/sync pipelines per version and topology.
 
 ~~~mermaid
 flowchart TD
-    SRC["Replica set nguồn"] --> ASSESS["Assess indexes, schema, shard key và oplog window"]
-    ASSESS --> DEST["Provision sharded target với mongos/VPC"]
-    DEST --> PREP["Tạo collection/index, shard key và data distribution"]
+    SRC["Source replica set"] --> ASSESS["Assess indexes, schema, shard key, and oplog window"]
+    ASSESS --> DEST["Provision sharded target with mongos/VPC"]
+    DEST --> PREP["Create collections/indexes, shard key, and distribution"]
     PREP --> FULL["DTS full copy"]
     FULL --> CDC["Incremental data sync"]
     CDC --> VERIFY["Counts, sample hashes, transaction invariants, p95"]
-    VERIFY --> GATE{"Cutover gate đạt?"}
-    GATE -->|Không| FIX["Sửa và tiếp tục sync"]
-    GATE -->|Có| QUIESCE["Kiểm soát source writes và sync lag"]
-    QUIESCE --> SWITCH["Cập nhật app URI sang mongos HA"]
-    SWITCH --> OBS["Observe, rollback/reconcile khi cần"]
+    VERIFY --> GATE{"Cutover gate passed?"}
+    GATE -->|No| FIX["Fix and continue syncing"]
+    GATE -->|Yes| QUIESCE["Control source writes and sync lag"]
+    QUIESCE --> SWITCH["Switch app URI to mongos HA"]
+    SWITCH --> OBS["Observe, rollback/reconcile if needed"]
 ~~~
 
-### 21.1. Những điều cần đánh giá trước migration
+### 21.1. Pre-Migration Assessment Items
 
-- MongoDB engine versions source/target và driver compatibility.
-- Shard key và index constraints cho từng collection.
-- Unique indexes, _id và business idempotency.
-- Source oplog window có đủ cho full+CDC không?
-- Network access, VPC/region và permissions cho DTS.
-- Collections đặc biệt như capped/time-series có được hỗ trợ không?
-- Change streams, transactions, schema validators, indexes, TTL.
-- Dữ liệu chứa field names/ký tự/encoding đặc biệt.
-- DTS có giữ transaction boundaries không? Một số chế độ migration có thể chuyển transaction thành từng statements.
-- Quota/chi phí khi chạy song song source+target.
+- Source/target MongoDB engine versions and driver compatibility.
+- Shard keys and index constraints per collection.
+- Unique indexes, `_id`, and business idempotency.
+- Is the source oplog window large enough for full copy + CDC?
+- Network access, VPC/region, and permissions for DTS.
+- Special collections (capped/time-series) supported?
+- Change streams, transactions, schema validators, indexes, TTLs.
+- Special characters/encodings in field names.
+- Does DTS preserve transaction boundaries? Some modes split transactions into individual statements.
+- Dual-run quotas and costs for source + target.
 
-### 21.2. Cutover và rollback
+### 21.2. Cutover and Rollback
 
-1. Full copy baseline và incremental sync.
-2. Theo dõi CDC lag và data validation liên tục.
-3. Tạm dừng hoặc kiểm soát writes trong cửa sổ cutover.
-4. Chờ lag giảm theo mục tiêu và xác nhận checkpoints.
-5. Switch app URI theo rollout, kiểm thử đọc/ghi/latency.
-6. Giữ source ở trạng thái phù hợp cho kế hoạch rollback.
-7. Nếu target đã nhận writes, **không đơn giản quay URI về source** mà không reverse sync/reconcile.
+1. Run baseline full copy and incremental sync.
+2. Continuously monitor CDC lag and data validation.
+3. Pause or throttle writes during the cutover window.
+4. Wait for lag to hit near-zero and verify checkpoints.
+5. Roll out the new `mongos` URI, testing reads/writes/latency.
+6. Keep the source intact for rollback readiness.
+7. Once the target accepts writes, **never simply flip the URI back to source** without reverse sync/reconciliation.
 
-Trong tài liệu DTS cập nhật 2026, có những hạn chế với MongoDB source/destination, unique indexes, capped/time-series và transaction replication. Luôn đọc đúng trang **Precautions and limits** của cặp nguồn/đích trước khi làm.
+DTS docs updated 2026 list restrictions on MongoDB source/destination pairs, unique indexes, capped/time-series collections, and transaction replication. Always read the **Precautions and limits** page for your exact pair before starting.
 
-## 22. Backup, PITR và DR
+## 22. Backups, PITR, and DR
 
-### 22.1. Replication không phải backup
+### 22.1. Replication Is Not Backup
 
-Vì secondary/shard replicas đồng bộ thay đổi, một lệnh xóa sai hoặc ghi dữ liệu hỏng cũng có thể được nhân bản. Cần backup và restore độc lập:
-- Automatic backups theo retention.
-- Manual backups trước migration khi phù hợp.
-- PITR nếu edition/version hỗ trợ.
-- Backup restore vào instance **riêng** để đối chiếu.
-- DR liên vùng nếu cần theo RPO/RTO và data residency.
+Because secondary/shard replicas mirror changes, bad deletes or corrupt writes replicate everywhere. Maintain independent backups and restores:
+- Scheduled automatic backups per retention.
+- Manual backups prior to migrations.
+- PITR where supported by edition/version.
+- Restore tests into a **separate** instance for verification.
+- Cross-region DR aligned with RPO/RTO and data residency.
 
-Sharded backup phải có cơ chế giữ **consistency across shards** theo sản phẩm. Không coi các snapshot chụp độc lập lúc ngẫu nhiên là một bản backup giao dịch nhất quán.
+Sharded backups require **cross-shard consistency** provided by the platform. Never treat random independent per-shard snapshots as a transactionally consistent backup.
 
-### 22.2. RPO, RTO và restore drill
+### 22.2. RPO, RTO, and Restore Drills
 
-| Khái niệm | Ý nghĩa | Phương pháp xác minh |
+| Concept | Meaning | Verification Method |
 | --- | --- | --- |
-| RPO | Dữ liệu mất tối đa khi restore | Thử PITR/backup chain |
-| RTO | Thời gian khôi phục tới trạng thái phục vụ | Restore + VPC/URI cutover + app smoke |
-| Retention | Thời hạn giữ backup/oplog | Thử restore ngày cũ |
-| Failover | Primary election trong replica set/shard | Controlled node-role switch |
-| DR | Mất cả AZ/region | Test secondary site/failback |
+| RPO | Max data lost on restore | Test PITR/backup chain |
+| RTO | Time to restore service | Restore + VPC/URI cutover + app smoke tests |
+| Retention | Backup/oplog retention span | Test restoring an older point |
+| Failover | Primary election within replica set/shard | Controlled node-role switch |
+| DR | Full AZ/region loss | Test secondary site/failback |
 
-Chỉ thử trên sandbox hoặc qua quy trình provider được cấp phép. Không xóa database production để chứng minh backup.
+Run tests solely on sandbox instances or authorized provider workflows. Never delete production databases to "prove backups work."
 
-## 23. Bảo mật: RAM, database users, VPC và mã hóa
+## 23. Security: RAM, Database Users, VPC, and Encryption
 
-ApsaraDB for MongoDB là **managed database**, nhưng bảo mật vẫn là trách nhiệm chung giữa nhà cung cấp và đội ứng dụng. Một instance được phép truy cập từ ECS không có nghĩa mọi Pod trên ACK đều được xem mọi collection.
+ApsaraDB for MongoDB is a **managed database**, yet security remains a shared responsibility. Allowing an ECS host through the firewall does not mean every Pod in ACK should read every collection.
 
-### 23.1. Phân biệt RAM và MongoDB users
+### 23.1. Distinguishing RAM from MongoDB Users
 
-| Danh tính | Quản lý bởi | Công việc |
+| Identity | Managed By | Scope |
 | --- | --- | --- |
-| Alibaba Cloud RAM principal | RAM | Tạo/sửa/xóa instance, backup, whitelist, billing |
-| MongoDB database user | MongoDB auth | Read/write collection, create index, aggregate theo DB role |
-| ACK Pod service account | Kubernetes | Workload identity/RBAC khi gọi Kubernetes API hoặc cloud theo tích hợp |
-| Kubernetes Secret/Secret Manager | Cơ chế secret delivery | Phân phối URI và credentials tới Pod được phép |
-| CI/CD migration account | MongoDB + RAM/DTS tùy workflow | Chạy migration/index và xác minh dữ liệu |
+| Alibaba Cloud RAM principal | RAM | Create/edit/delete instances, backups, whitelists, billing |
+| MongoDB database user | MongoDB auth | Collection reads/writes, index creation, aggregations per DB role |
+| ACK Pod service account | Kubernetes | Workload identity/RBAC for Kubernetes/cloud APIs per integration |
+| Kubernetes Secret/Secret Manager | Secret delivery | Mounts URIs and credentials to authorized Pods |
+| CI/CD migration account | MongoDB + RAM/DTS per workflow | Executes schema/index migrations and checks data |
 
-**RAM quyền quản lý instance không tự thay MongoDB authentication**. Ngược lại, MongoDB root user không cần có RAM quyền quản lý VPC/backup. Không dùng DB root cho mọi microservice.
+**RAM instance management rights do not replace MongoDB authentication.** Conversely, MongoDB root does not need RAM permissions to alter VPCs or backups. Never share DB root across microservices.
 
-### 23.2. Network isolation
+### 23.2. Network Isolation
 
-- Mặc định ưu tiên private **VPC endpoint**; public endpoint chỉ khi thực sự cần và đã review rủi ro.
-- IP whitelist không nên mở rộng tùy tiện; với ACK cần hiểu IP nguồn thật theo CNI/network mode.
-- Cấu hình Security Group/NACL/routes để workload kết nối được TCP tới đúng host/port.
-- Tách production/staging account/VPC/credentials khi phù hợp.
-- Khi dùng PrivateLink/CEN/cross-region connectivity, xác minh loại endpoint ApsaraDB hỗ trợ thay vì suy luận rằng peering tự làm mọi host có thể truy cập.
+- Prefer private **VPC endpoints** by default; enable public endpoints only when strictly needed and risk-reviewed.
+- Keep IP whitelists narrow; in ACK verify actual egress IPs per CNI/network mode.
+- Configure Security Groups/NACLs/routes for exact TCP hosts and ports—never open `0.0.0.0/0` on production MongoDB.
+- Separate production/staging accounts, VPCs, and credentials.
+- With PrivateLink/CEN/cross-region links, verify exact ApsaraDB endpoint support instead of assuming VPC peering exposes every host automatically.
 
 ### 23.3. Encryption
 
-Tài liệu Security White Paper của ApsaraDB liệt kê **TLS in transit** và **TDE/encryption at rest** theo điều kiện hỗ trợ. Cần:
-1. Kiểm tra TLS đã bật và driver xác minh chứng chỉ/hostname.
-2. Quản trị certificate rotation và secrets riêng.
-3. Xác minh hỗ trợ TDE/encryption, key management, backup encryption theo SKU/region.
-4. Không đưa credentials vào image, application.yaml công khai hoặc startup logs.
-5. Thiết kế quota/least privilege cho account migration, app và observer.
+The ApsaraDB Security White Paper lists **TLS in transit** and **TDE/encryption at rest** subject to edition support. Enforce:
+1. Enable TLS and enforce driver certificate/hostname validation.
+2. Manage certificate rotation and secrets separately.
+3. Verify TDE/encryption, KMS key management, and backup encryption support per SKU/region.
+4. Keep credentials out of images, public `application.yaml`, and startup logs.
+5. Enforce least-privilege quotas/roles for migration, app, and observer accounts.
 
-Không tắt TLS certificate verification chỉ vì DNS/CA chưa được cấu hình đúng.
+Never disable TLS certificate validation merely because DNS or CA trusts weren't configured properly.
 
-### 23.4. Secret rotation và failover
+### 23.4. Secret Rotation and Failover
 
-Khi rotate MongoDB password:
-- Có kế hoạch cập nhật Secret/credential provider.
-- Xác minh Pod mới nhận URI/token mới.
-- Kiểm tra database role cho principal mới trước khi revoke cũ.
-- Rollout application nếu driver đang giữ credential cũ.
-- Theo dõi auth failure, reconnect và retry.
-- Không reset database root password và restart hàng loạt không kiểm soát.
+When rotating MongoDB passwords:
+- Plan Secret/credential provider updates.
+- Confirm new Pods receive updated URIs/tokens.
+- Verify database roles on the new user before revoking the old one.
+- Roll out applications if drivers cache old credentials.
+- Monitor auth failures, reconnects, and retries.
+- Never reset the DB root password and restart everything blindly.
 
-## 24. Dự toán capacity và chi phí
+## 24. Capacity and Cost Estimation
 
-### 24.1. Replica set không phải một node billable
+### 24.1. Replica Sets Are Not Single Billable Nodes
 
-Một replica set chứa nhiều thành phần nhằm HA. Giá phụ thuộc instance type, number of nodes, storage class/capacity và billing method. Sharded cluster có thêm **nhiều mongos, nhiều shard replica sets và ConfigServer**. Trang “Billable items” năm 2026 phân biệt thành phần tính phí theo kiến trúc.
+A replica set contains multiple nodes for HA. Pricing depends on instance type, node count, storage class/capacity, and billing method. Sharded clusters add **multiple `mongos`, multiple shard replica sets, and ConfigServer**. 2026 "Billable items" pages break down charges by topology.
 
-Một mô hình sơ bộ, không phải báo giá:
+Preliminary conceptual model (not a quote):
 
 \[
 C_{\text{replica}}\approx C_{\text{instance/spec}}+
@@ -935,164 +935,164 @@ C_{\text{configserver}}+
 C_{\text{backup}}+C_{\text{network}}+C_{\text{ops}}
 \]
 
-**Giá và cách tính ConfigServer, hidden/read-only replicas, backup, chuyển vùng và bandwidth phải theo trang sản phẩm hiện hành.** Không nhân giá một mongod với số logical shards rồi gọi là tổng chi phí.
+**Exact pricing for ConfigServer, hidden/read-only replicas, backups, transfers, and bandwidth follows current product rate cards.** Never multiply one `mongod` price by logical shard count and call it total cost.
 
-### 24.2. Capacity cần xét full data footprint
+### 24.2. Capacity Must Account for Full Data Footprint
 
-Giả sử logical data + indexes của workload là 1 TiB và topology có **3 data-bearing copies** cho phần dữ liệu đó. Một ước lượng thô:
+Suppose logical data + indexes equals 1 TiB on a topology with **3 data-bearing copies**. Rough estimate:
 
 \[
 RawReplicatedBytes\approx1\ \text{TiB}\times3=3\ \text{TiB}
 \]
 
-**Đây không phải yêu cầu storage thực hay phí billable**; WiredTiger compression, oplog, indexes, checkpoints, temporary files, fragmentation, reserve headroom và SKU có thể thay đổi nhiều. Sharding phân chia logical data giữa shards nhưng mỗi shard vẫn giữ replicas phục vụ HA.
+**This is not actual provisioned storage or billable size**: WiredTiger compression, oplogs, indexes, checkpoints, temp files, fragmentation, headroom, and SKUs alter totals significantly. Sharding partitions logical data across shards, while each shard still keeps HA replicas.
 
-### 24.3. Shard count không quyết định throughput tuyến tính
+### 24.3. Shard Count Does Not Scale Throughput Linearly
 
-Giả sử workload có 30.000 writes/s; một khảo sát sơ bộ chỉ để đặt giả thuyết:
+Assume 30,000 writes/s; an idealized hypothesis check:
 
 \[
 WritesPerShard_{\text{ideal}}=\frac{30.000}{6}=5.000\ \text{writes/s}
 \]
 
-Đây là kết quả **nếu writes được phân phối đều**. Trong thực tế, hot tenant, global indexes, transaction fan-out, mongos/CS bottleneck, replica lag và storage IOPS có thể khiến mức thực thấp hơn nhiều.
+That holds **only under perfectly uniform write distribution**. In practice, hot tenants, global indexes, transaction fan-out, `mongos`/CS bottlenecks, replica lag, and disk IOPS yield much lower real throughput.
 
-**Không chọn sáu shards chỉ bằng phép chia này**; benchmark real queries/data distribution/consistency mới quyết định sizing.
+**Never pick six shards from simple division**; benchmark real queries, data distribution, and consistency first.
 
-### 24.4. Headroom khi lỗi node và migration
+### 24.4. Headroom for Node Failures and Migrations
 
-Hệ thống cần capacity cho:
-- Node failover và secondary catch-up.
-- Peak đồng thời với backup/index builds.
-- Balancer/chunk migrations khi thêm shard.
-- CDC migration double-run.
-- Cluster upgrade/maintenance.
-- MongoClient connection surge khi ACK autoscale.
+Size extra capacity for:
+- Node failovers and secondary catch-up.
+- Peak traffic coinciding with backups/index builds.
+- Balancer/chunk migrations when adding shards.
+- CDC migration dual-runs.
+- Cluster upgrades/maintenance.
+- `MongoClient` connection surges during ACK autoscaling.
 - Unexpected document/index growth.
 
-Một cluster chạy toàn bộ shards ở 95% CPU có thể không còn nguồn lực để chịu failover hoặc data movement, dù “mở rộng theo chiều ngang” trên lý thuyết.
+A cluster running every shard at 95% CPU has zero headroom for failover or chunk movement, regardless of "horizontal scalability" on paper.
 
-### 24.5. Khi nào replica set có lợi về tổng chi phí?
+### 24.5. When Is a Replica Set More Cost-Effective?
 
-Nếu one-primary write throughput đã đủ, replica set có thể tránh chi phí mongos, ConfigServer, nhiều shard replicas, migration/resharding và đội ngũ vận hành phức tạp. Sharded cluster có thể kinh tế hơn khi workload lớn đến mức scale-up replica set hoặc app-level sharding đắt và khó quản trị. Cần so **cost per successful business operation với SLO tương đương**, không so tiền thuê một instance trong hai kiến trúc khác chất lượng.
+When single-primary write throughput suffices, a replica set avoids `mongos`, ConfigServer, multiple shard replica sets, resharding/migration overhead, and operational complexity. Sharded clusters become economical when workloads reach a scale where vertical scale-up or app-level sharding grows too costly or brittle. Compare **cost per successful business operation at matching SLOs**, not single-node prices across mismatched tiers.
 
-## 25. Giám sát, SLO và giải thích số liệu
+## 25. Monitoring, SLOs, and Metric Interpretation
 
-### 25.1. Dashboard ứng dụng
+### 25.1. Application Dashboard
 
-- HTTP QPS/RPS, p50/p95/p99 và error rate.
-- MongoClient connection pool checkout wait và socket timeouts.
-- MongoDB read/write latencies, retryable writes và transactions.
-- Query fingerprint, examined-to-returned ratio, number of target shards.
-- Business invariants: đơn hàng không trùng, inventory không âm, data freshness đúng.
-- Timeout sau failover, số request bị retry và duplicate side effects.
+- HTTP QPS/RPS, p50/p95/p99, and error rates.
+- `MongoClient` pool checkout wait times and socket timeouts.
+- MongoDB read/write latencies, retryable writes, and transactions.
+- Query fingerprints, examined-to-returned ratios, target shard counts.
+- Business invariants: zero duplicate orders, non-negative inventory, freshness met.
+- Post-failover timeouts, retry counts, and duplicate side effects.
 
-### 25.2. Dashboard replica set
+### 25.2. Replica Set Dashboard
 
-- Primary/secondary CPU, memory, IOPS và disk.
+- Primary/secondary CPU, memory, IOPS, and disk.
 - Network ingress/egress.
-- **Replication lag**, oplog window và node state.
+- **Replication lag**, oplog window, and member state.
 - Connections, open cursors, slow operations.
 - Election/stepdown/failover events.
-- Read-only node saturation và stale-read incidents.
-- Backup success/failure, retention và restore readiness.
+- Read-only node saturation and stale-read incidents.
+- Backup success/failure, retention, and restore readiness.
 
-### 25.3. Dashboard sharded cluster
+### 25.3. Sharded Cluster Dashboard
 
-| Thành phần | Cần xem |
+| Component | What to Watch |
 | --- | --- |
-| **Mongos** | CPU, connections, request routing, timeouts, version/metadata refresh |
+| **`mongos`** | CPU, connections, routing, timeouts, metadata refreshes |
 | **Shard primary** | Write QPS, CPU, disk, lock waits, slow queries |
 | **Shard secondary** | Replication lag, read QPS, resource pressure |
-| **ConfigServer** | Resource health, config metadata stability và capacity |
-| **Balancer** | Chunk migrations, failed rounds, backlog và data skew |
-| **Toàn cluster** | Uneven bytes/docs/writes per shard, scatter-gather, p99 |
+| **ConfigServer** | Resource health, config metadata stability, capacity |
+| **Balancer** | Chunk migrations, failed rounds, backlog, and skew |
+| **Cluster-wide** | Uneven bytes/docs/writes per shard, scatter-gather, p99 |
 | **Backup/DTS** | Task state, lag, backup jobs, archive retention |
 
-Trong ApsaraDB Console, **Node Monitoring** có thể chọn các node roles cụ thể; biểu đồ trung bình toàn nhóm có thể che một hot shard. Tài liệu năm 2026 có khác biệt metrics theo storage type/version; nếu chart báo 0, chưa chắc metric thực bằng 0. Đối chiếu khả năng sản phẩm và external observability.
+In ApsaraDB Console **Node Monitoring**, filter by specific node roles; group averages can mask one hot shard. 2026 docs note metric variations by storage type/version—a chart showing `0` may indicate unsupported telemetry rather than zero load. Cross-verify with product docs and external observability.
 
-### 25.4. Chỉ số data skew
+### 25.4. Data Skew Ratio
 
-Giả sử sáu shards có dung lượng documents:
-- 500 GB, 500 GB, 500 GB, 500 GB, 500 GB, 1.500 GB.
+Suppose six shards hold document sizes:
+- 500 GB, 500 GB, 500 GB, 500 GB, 500 GB, 1,500 GB.
 
-Tổng 4.000 GB, trung bình khoảng 667 GB nhưng một shard gấp ba shard khác. Một phép đo đơn giản:
+Total 4,000 GB, mean ~667 GB, yet one shard is triple its peers. A simple ratio:
 
 \[
 SkewRatio=\frac{\max(ShardBytes)}{\operatorname{mean}(ShardBytes)}
 =\frac{1.500}{4.000/6}=2,25
 \]
 
-Chỉ số này minh họa mất cân bằng **storage**, không cho thấy write-hotness. Cần đồng thời đo write TPS, CPU, query targeting và hot documents.
+This metric highlights **storage** imbalance, not write-hotness. Track write TPS, CPU, query targeting, and hot documents alongside it.
 
-### 25.5. Log an toàn
+### 25.5. Safe Logging
 
-Không log connection URI chứa password, toàn bộ document có PII, tokens hoặc credentials. Nên log:
-- Correlation ID.
-- Query pattern/fingerprint.
-- Collection name, index/plan metadata đã được cho phép.
-- Read preference/concern khi điều tra consistency.
-- Server error code và timeout reason.
-- Request duration, resolved target type, retry count.
+Never log connection URIs containing passwords, full PII documents, tokens, or credentials. Log:
+- Correlation IDs.
+- Query patterns/fingerprints.
+- Permitted collection names and index/plan metadata.
+- Read preference/concern during consistency triage.
+- Server error codes and timeout causes.
+- Request duration, resolved target type, and retry counts.
 
-## 26. Troubleshooting replica set và sharded cluster
+## 26. Troubleshooting Replica Sets and Sharded Clusters
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | Check |
 | --- | --- | --- |
-| Writes fail sau election | Client gắn vào old primary, connection string sai | Multi-host replica set URI và topology discovery |
-| NotPrimary/NotWritablePrimary | Node role đã đổi | Driver failover/reconnect, retryable writes |
-| Dữ liệu đọc mới ghi chưa thấy | Đang đọc secondary với replication lag | readPreference, readConcern, causal session |
-| Majority write timeout | Thiếu acknowledgement/quorum hoặc lag | Member state, network, disk, writeConcern |
-| Write đã xảy ra dù client timeout | Acknowledgement bị mất | Business idempotency key, readback |
-| Mongos single endpoint timeout | Router lỗi | Multi-mongos URI/SRV |
-| Collection không phân phối đều | Chưa sh.shardCollection hoặc balancer chưa chuyển | sh.status, distribution, balancer |
-| MongoDB query rất chậm ở sharded cluster | Scatter-gather, thiếu index, shard key sai | mongos explain, nShards, keys/docs examined |
-| Một shard đầy, shard khác trống | Skew/hot key/chunk hoặc zone policy | Balancer state, shard-key distribution |
-| Unique index bị từ chối | Shard key không phù hợp uniqueness | Key/index prefix và MongoDB version |
-| Query timeout khi balancing | Data migration tốn I/O | Migration window, shard metrics |
-| TooManyConnections | MongoClient pool/ACK autoscale quá lớn | Pools, mongos, per-server connections |
-| SSLHandshakeFailure | CA/hostname/driver TLS sai | Cert validation, endpoint, clock |
-| AuthenticationFailed | Sai database user, authSource, Secret cũ | URI credentials, user roles |
-| No route/timeout | VPC/SG/allowlist/DNS không đúng | Source IP thực, VPC, TCP port |
-| DTS lag cao | Source write rate, oplog, target capacity | DTS task, oplog window, target disk |
-| Restore fail | Backup chain/log/edition/quota | Backup/PITR docs và restore job |
-| High storage | Indexes, oplog, TTL, fragmentation | Per-node disk breakdown |
-| Duplicate events/orders | Retry không idempotent | DB constraints, request keys, outbox |
-| Fast in dev but slow in prod | Dữ liệu skew/working set khác | Realistic load test và explain |
+| Writes fail post-election | Client pinned to old primary, bad connection string | Multi-host replica set URI and topology discovery |
+| `NotPrimary`/`NotWritablePrimary` | Node role changed | Driver failover/reconnect, retryable writes |
+| Newly written data missing on read | Reading lagged secondary | `readPreference`, `readConcern`, causal sessions |
+| Majority write timeout | Missing acks/quorum or lag | Member states, network, disk, `writeConcern` |
+| Write succeeded despite client timeout | Lost acknowledgment | Business idempotency keys, readbacks |
+| Single `mongos` endpoint timeout | Router failed | Multi-mongos URI/SRV |
+| Collection unevenly distributed | Missing `sh.shardCollection` or balancer stalled | `sh.status()`, distribution, balancer |
+| Very slow sharded queries | Scatter-gather, missing index, poor shard key | `mongos` explain, `nShards`, keys/docs examined |
+| One shard full, others empty | Skew/hot key/chunk or zone policy | Balancer state, shard-key distribution |
+| Unique index rejected | Shard key violates uniqueness prefix rule | Key/index prefix and MongoDB version |
+| Query timeouts during balancing | Heavy chunk migration I/O | Balancer window, shard metrics |
+| `TooManyConnections` | Oversized `MongoClient` pools / ACK scale-out | Pools, `mongos`, per-server connection counts |
+| `SSLHandshakeFailure` | Wrong CA/hostname/driver TLS | Cert validation, endpoints, system clock |
+| `AuthenticationFailed` | Wrong DB user, `authSource`, stale Secret | URI credentials, user roles |
+| No route/timeout | Bad VPC/SG/allowlist/DNS | Actual source IP, VPC, TCP port |
+| High DTS lag | Source write rate, oplog, target capacity | DTS task, oplog window, target disk |
+| Restore failed | Backup chain/log/edition/quota | Backup/PITR docs and restore job |
+| High storage growth | Indexes, oplog, TTL, fragmentation | Per-node disk breakdown |
+| Duplicate events/orders | Non-idempotent retries | DB constraints, request keys, outbox |
+| Fast in dev, slow in prod | Skewed data / different working set | Realistic load tests and `explain` |
 
-### 26.1. Luồng điều tra
+### 26.1. Investigation Flow
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng lỗi hoặc chậm"] --> B{"Có connectivity/auth lỗi?"}
-    B -->|Có| C["VPC/URI/Secret/TLS/allowlist"]
-    B -->|Không| D{"Node role hoặc mongos lỗi?"}
-    D -->|Có| E["Replica election, topology discovery, multi-mongos"]
-    D -->|Không| F{"Một shard hot hoặc query scatter?"}
-    F -->|Có| G["Shard key, index, explain, balancer"]
-    F -->|Không| H["Transaction conflicts, disk/CPU, pool, CDC"]
-    C --> I["Verify SLO và business invariants"]
+    A["App failing or slow"] --> B{"Connectivity/auth error?"}
+    B -->|Yes| C["VPC/URI/Secret/TLS/allowlist"]
+    B -->|No| D{"Node role or mongos error?"}
+    D -->|Yes| E["Replica election, topology discovery, multi-mongos"]
+    D -->|No| F{"One shard hot or query scattering?"}
+    F -->|Yes| G["Shard key, index, explain, balancer"]
+    F -->|No| H["Transaction conflicts, disk/CPU, pool, CDC"]
+    C --> I["Verify SLO and business invariants"]
     E --> I
     G --> I
     H --> I
 ~~~
 
-**Sửa đúng lớp lỗi.** Đừng cấp root DB hoặc mở public CIDR chỉ vì application timeout; đừng thêm mongos khi nguyên nhân là một hot document.
+**Fix the right layer.** Never grant DB root or open public CIDRs for an application timeout; never add `mongos` nodes to fix a single hot document.
 
-## 27. Bài thực hành A: replica set, read preference và HA
+## 27. Hands-On Lab A: Replica Set, Read Preference, and HA
 
-**Điều kiện:** ApsaraDB replica set sandbox có tên/region/VPC đã xác minh, tài khoản MongoDB giới hạn quyền và công cụ mongosh hoặc ứng dụng demo. Không thao tác node production hoặc làm lộ URI/password.
+**Prerequisites:** ApsaraDB replica set sandbox with verified name/region/VPC, scoped MongoDB user, and `mongosh` or demo app. Never touch production nodes or expose URIs/passwords.
 
-### 27.1. Chuẩn bị
+### 27.1. Preparation
 
-1. Tạo replica set ở sandbox hoặc dùng instance test được cấp phép.
-2. Lấy **ConnectionStringURI** chứa members và replicaSet ID thật.
-3. Kiểm tra VPC, Security Group/whitelist, TLS.
-4. Tạo DB user chỉ có quyền cần cho collection **lab.products**.
-5. Ghi thông số instance version, storage, AZ và billable components.
-6. Tạo dataset test nhỏ, không dùng dữ liệu khách hàng.
+1. Create a sandbox replica set or use an approved test instance.
+2. Copy the real **`ConnectionStringURI`** containing all members and the `replicaSet` ID.
+3. Verify VPC, Security Group/whitelist, and TLS.
+4. Create a DB user scoped only to **`lab.products`**.
+5. Record instance version, storage, AZs, and billable items.
+6. Seed a small synthetic dataset with zero real customer data.
 
-### 27.2. Thực hiện
+### 27.2. Execution
 
 ~~~javascript
 use lab
@@ -1109,59 +1109,59 @@ db.products.findOne({ _id: "sku-lab-1" });
 db.products.find({ name: "Example jacket" }).explain("executionStats");
 ~~~
 
-Các lệnh này là **mongosh syntax**, giả định database user có quyền insert/index phù hợp trong sandbox. Test readPreference/writeConcern có thể cấu hình trên driver, session hoặc collection theo tài liệu phiên bản.
+These use **`mongosh` syntax**, assuming the DB user holds insert/index privileges in sandbox. Configure `readPreference`/`writeConcern` on drivers, sessions, or collections per version docs.
 
-Tiếp theo:
-1. Test đọc với **primary**.
-2. Test **secondaryPreferred** nếu có read nodes hợp lệ, ghi lag và SLO.
-3. Dùng writeConcern majority trên operation test.
-4. Quan sát monitor roles/replication lag.
-5. Nếu provider hỗ trợ **manual role switch** trong sandbox, thực hiện theo quy trình được duyệt và đo thời gian driver reconnect.
-6. Xác minh không có duplicate writes khi retry cùng business key.
+Next:
+1. Test reads with **`primary`**.
+2. Test **`secondaryPreferred`** if valid read nodes exist; record lag and SLO.
+3. Run writes with `writeConcern: majority`.
+4. Watch node roles/replication lag in monitoring.
+5. If the provider supports **manual role switches** in sandbox, run an approved switch and measure driver reconnect duration.
+6. Confirm retries with the same business key produce zero duplicate writes.
 
-### 27.3. Kết quả
+### 27.3. Results
 
-| Test | Read preference | Write concern | p95 latency | Failover/retry | Ghi chú |
+| Test | Read Preference | Write Concern | p95 Latency | Failover/Retry | Notes |
 | --- | --- | --- | --- | --- | --- |
 | Point read | primary | — | ... | ... | ... |
 | Read secondary | secondaryPreferred | — | ... | ... | ... |
 | Insert | primary | majority | ... | ... | ... |
 | Role switch | primary | majority | ... | ... | ... |
 
-Không tự điền số liệu. Nếu provider không cho phép manual switch, mô phỏng trạng thái driver và ghi rõ không thực hiện failover thật.
+Never fabricate measurements. If manual switches aren't permitted, simulate driver disconnects and note explicitly that real failover was not run.
 
-## 28. Bài thực hành B: sharding, shard key và explain
+## 28. Hands-On Lab B: Sharding, Shard Keys, and `explain`
 
-**Điều kiện:** Một **sharded cluster sandbox**, ít nhất hai shards theo SKU/Console, mongos URI được cấp, quyền quản trị test collection. Chỉ dùng dữ liệu thử.
+**Prerequisites:** A **sharded cluster sandbox** with at least two shards per SKU/Console, `mongos` URI, and test collection admin rights. Synthetic test data only.
 
-### 28.1. Chọn key
+### 28.1. Choosing the Key
 
-Giả sử các request thường xuyên nhất là tìm/cập nhật đơn theo **orderId**. Chọn **hashed orderId** cho thí nghiệm phân phối, đồng thời ghi nhận các truy vấn theo tenantId có thể scatter.
+Assume most requests lookup/update orders by **`orderId`**. Choose **hashed `orderId`** for distribution experiments while noting that `tenantId`-only queries will scatter.
 
-### 28.2. Các bước
+### 28.2. Steps
 
-1. Connect bằng **mongos** URI, không direct shard endpoint.
-2. Tạo DB **lab** và collection **orders** khi được phép.
-3. Tạo hashed index trên orderId.
-4. Shard collection theo version/command hỗ trợ.
-5. Insert một lượng test có kiểm soát và nhiều orderId khác nhau.
-6. Chờ balancer hoạt động theo giới hạn sandbox.
-7. Dùng sh.status() và dữ liệu phân phối/shard metrics.
-8. Chạy explain cho point lookup theo orderId và query chỉ theo tenantId.
-9. So sánh số shards targeted, latency và documents examined.
-10. Lập phương án thay key nếu tenantId queries thực tế quan trọng hơn.
+1. Connect via the **`mongos`** URI, never direct shard endpoints.
+2. Create DB **`lab`** and collection **`orders`** where permitted.
+3. Create a hashed index on `orderId`.
+4. Shard the collection per version-supported syntax.
+5. Insert a controlled batch spanning diverse `orderId`s.
+6. Wait for the balancer within sandbox bounds.
+7. Inspect `sh.status()` and shard distribution metrics.
+8. Run `explain("executionStats")` for point lookup by `orderId` and query by `tenantId` alone.
+9. Compare targeted shards, latency, and `docsExamined`.
+10. Draft a key-change plan assuming `tenantId` queries later dominate.
 
 ~~~javascript
-// Mongosh trong sharded cluster sandbox.
-// Từ MongoDB 6.0, sh.enableSharding thường không còn bắt buộc.
-// Với bản cũ hơn, tham khảo docs đúng version trước khi bật.
+// mongosh in a sharded cluster sandbox.
+// From MongoDB 6.0+, sh.enableSharding is typically no longer required.
+// On older versions, check version-specific docs before enabling.
 
 use lab
 db.createCollection("orders");
 db.orders.createIndex({ orderId: "hashed" });
 sh.shardCollection("lab.orders", { orderId: "hashed" });
 
-// Chỉ tạo 20 records nhỏ; test hiệu năng thực cần dữ liệu đại diện.
+// Create only 20 small records; real benchmarks need representative scale.
 for (let i = 1; i <= 20; i++) {
   db.orders.insertOne({
     orderId: "ORDER-" + i,
@@ -1176,166 +1176,166 @@ db.orders.find({ orderId: "ORDER-1" }).explain("executionStats");
 db.orders.find({ tenantId: 1 }).explain("executionStats");
 ~~~
 
-**Lưu ý:** Với chỉ 20 documents, chưa chắc balancer chia dữ liệu lên nhiều shards; bài kiểm thử lệnh/plan nhỏ khác với benchmark phân phối thật. Một số command/permission và auto-split behavior khác theo MongoDB version, nên cần kiểm chứng trên instance. Không chạy loop hàng triệu documents trong production để ép balancer.
+**Note:** With only 20 documents, the balancer may not split chunks across shards; this verifies commands/plans rather than real data-distribution benchmarking. Command permissions and auto-split behavior vary by MongoDB version; verify on your instance. Never loop millions of inserts in production to force balancing.
 
-### 28.3. Bảng báo cáo
+### 28.3. Report Table
 
-| Test | Key trong predicate | Targeted shards | Documents examined | p95 |
+| Test | Key in Predicate | Targeted Shards | Documents Examined | p95 |
 | --- | --- | --- | --- | --- |
-| Point by orderId | orderId | ... | ... | ... |
-| Lookup by tenantId | tenantId | ... | ... | ... |
-| Aggregation toàn cluster | Không | ... | ... | ... |
+| Point by `orderId` | `orderId` | ... | ... | ... |
+| Lookup by `tenantId` | `tenantId` | ... | ... | ... |
+| Cluster-wide aggregation | None | ... | ... | ... |
 
-### 28.4. Bài tập lựa chọn key
+### 28.4. Key Selection Exercises
 
-Cho ba workload:
-- **A:** 95% GET theo orderId.
-- **B:** 80% GET tất cả orders của một merchant.
-- **C:** 90% append events theo createdAt.
+Given three workloads:
+- **A:** 95% GET by `orderId`.
+- **B:** 80% GET all orders for one merchant.
+- **C:** 90% append events ordered by `createdAt`.
 
-Hãy đề xuất hashed/range/compound key và nêu **ít nhất hai trade-offs** của mỗi phương án. Không có một key tốt tuyệt đối cho cả ba.
+Propose a hashed/range/compound key and list **at least two trade-offs** for each. No single key works best for all three.
 
-## 29. Bài thực hành C: lập kế hoạch migration và restore
+## 29. Hands-On Lab C: Migration and Restore Planning
 
-### 29.1. Replica set → sharded target
+### 29.1. Replica Set → Sharded Target
 
-1. Đọc version của source/target và danh mục DTS supported topologies.
-2. Kiểm kê collections, indexes, TTL, data size và oplog window.
-3. Chọn shard key cho từng collection cần shard.
-4. Provision target sandbox với mongos/ConfigServer/shards.
-5. Tạo indexes/collections và bật sharding phù hợp.
-6. Full data migration test.
-7. Bật incremental sync khi được DTS hỗ trợ.
-8. Tạo writes mới tại nguồn; đo lag.
-9. Đối chiếu counts, hashes và business invariants.
-10. Tạm kiểm soát writes, cutover ứng dụng test sang mongos URI.
-11. Thử rollback có kế hoạch nếu đã có target writes.
-12. Dọn resource theo chính sách, không xóa nguồn thật.
+1. Check source/target versions and DTS supported topologies.
+2. Inventory collections, indexes, TTLs, data sizes, and oplog window.
+3. Select shard keys for collections needing sharding.
+4. Provision target sandbox with `mongos`/ConfigServer/shards.
+5. Pre-create indexes/collections and enable sharding properly.
+6. Run full data migration test.
+7. Enable incremental sync where DTS supports it.
+8. Generate new writes at source and measure lag.
+9. Validate counts, hashes, and business invariants.
+10. Throttle source writes, cut over test app to `mongos` URI.
+11. Test planned rollback handling if target already received writes.
+12. Clean up resources per policy without touching real sources.
 
-### 29.2. Restore drill
+### 29.2. Restore Drill
 
-- Tạo backup của collection/instance test theo khả năng sản phẩm.
-- Chọn PITR/backup point hợp lệ.
-- Restore sang instance sandbox riêng.
-- Kiểm tra indexes, user roles, collection counts, sample docs và sharding metadata.
-- Cho ứng dụng test kết nối qua VPC mới.
-- Ghi RPO/RTO thực đo, chi phí và vấn đề gặp phải.
+- Take a backup of the test collection/instance per product capabilities.
+- Pick a valid PITR/backup timestamp.
+- Restore to an isolated sandbox instance.
+- Verify indexes, user roles, collection counts, sample docs, and sharding metadata.
+- Point the test app over the new VPC path.
+- Record actual RPO/RTO, costs, and encountered issues.
 
-## 30. Case study: nền tảng thương mại điện tử
+## 30. Case Study: E-Commerce Platform
 
-### 30.1. Workload giả định
+### 30.1. Hypothetical Workload
 
-Một nền tảng bán hàng có:
-- 2.000 merchants, trong đó 10 merchants rất lớn.
-- Product catalog đa thuộc tính, 1 triệu SKU, ảnh ở OSS.
-- 20.000 GET/s mùa sale và 3.000 writes/s.
-- 90% GET product by skuId, 5% filter by merchant, 5% analytics.
-- API Spring Boot trên ACK, MongoDB qua VPC.
-- Yêu cầu p95 GET dưới 100 ms theo SLO nội bộ; đây **không phải cam kết MongoDB**.
+A retail platform has:
+- 2,000 merchants, including 10 very large ones.
+- Multi-attribute product catalog, 1 million SKUs, images in OSS.
+- 20,000 GET/s during sales and 3,000 writes/s.
+- 90% GET product by `skuId`, 5% filter by merchant, 5% analytics.
+- Spring Boot API on ACK, MongoDB over VPC.
+- Internal SLO requiring GET p95 under 100 ms (**not a MongoDB guarantee**).
 
-### 30.2. Pha 1: replica set
+### 30.2. Phase 1: Replica Set
 
-Bắt đầu bằng replica set multi-zone có đủ capacity, read-only node nếu cần; cache hot catalog trên Tair và indexes cho skuId, category, merchant. Tách ảnh ra OSS. Theo dõi primary write CPU, secondary lag và p99.
+Start with a right-sized multi-zone replica set and optional read-only node; cache hot catalog in Tair and add indexes for `skuId`, `category`, and `merchant`. Keep images in OSS. Monitor primary write CPU, secondary lag, and p99.
 
-**Không sharding ngay** nếu bottleneck đọc có thể giải quyết bằng cache/index/read nodes.
+**Do not shard right away** if read bottlenecks can be solved with caching, indexes, and read nodes.
 
-### 30.3. Pha 2: sharding khi ghi và dữ liệu vượt ngưỡng
+### 30.3. Phase 2: Sharding Once Writes and Data Outgrow Thresholds
 
-Nếu write volume/dataset đã vượt capacity hợp lý:
-- Đo distribution merchant/skuId.
-- Thử shard key **skuId hashed** vì point GET/UPDATE nhiều theo skuId.
-- Queries theo merchantId có thể scatter; cân nhắc read model/index khác.
-- Theo dõi mongos latency, shards QPS và balancer.
-- Test read/write concerns, migration/uniqueness và failover.
-- Giữ rollback plan và CDC validation.
+Once write volume/dataset outgrows practical single-primary capacity:
+- Measure `merchant`/`skuId` distribution.
+- Evaluate **hashed `skuId`** as shard key since point GET/UPDATE by `skuId` dominates.
+- Queries by `merchantId` may scatter; evaluate read models or secondary indexes.
+- Monitor `mongos` latency, shard QPS, and balancer activity.
+- Test read/write concerns, migration/uniqueness, and failovers.
+- Retain a rollback plan and CDC validation.
 
-### 30.4. Failure scenarios
+### 30.4. Failure Scenarios
 
-| Sự cố | Phản ứng đúng |
+| Incident | Proper Response |
 | --- | --- |
-| Primary role switch | Driver topology discovery và retry có giới hạn |
-| Mongos A lỗi | Multi-mongos URI/SRV chuyển router |
-| Merchant VIP tạo hot traffic | Rate limit, rethink key/tenant isolation |
-| Shard 2 đầy disk | Scale storage, investigate skew/balancer |
-| Database password bị lộ | Revoke/rotate và audit, không chỉ đổi URI |
-| DELETE nhầm collection | Restore từ backup/PITR, không chờ replication |
-| DTS lag trong cutover | Chưa mở writes target, đợi/điều tra |
-| Query theo merchantId trở nên chậm | Explain scatter-gather, read model/key changes |
+| Primary role switch | Driver topology discovery + bounded retries |
+| `mongos` A fails | Multi-mongos URI/SRV fails over routers |
+| VIP merchant triggers hot traffic | Rate limit, revisit key/tenant isolation |
+| Shard 2 fills disk | Scale storage, investigate skew/balancer |
+| Database password leaked | Revoke/rotate and audit—don't just swap URI |
+| Accidental collection `DELETE` | Restore from backup/PITR—don't wait on replication |
+| DTS lag during cutover | Hold target writes, wait/investigate |
+| Queries by `merchantId` slow down | Explain scatter-gather, update read models/keys |
 
-## 31. Checklist production và ngộ nhận cần tránh
+## 31. Production Checklist and Misconceptions to Avoid
 
 ### 31.1. Checklist
 
-- [ ] Đã phân loại workload có phù hợp MongoDB document model, không chỉ vì không muốn SQL.
-- [ ] Đã đo database size, indexes, active working set, read/write TPS, p95/p99.
-- [ ] Đã tối ưu queries/indexes/caching trước khi chọn sharding.
-- [ ] Production không dùng standalone khi cần HA cao.
-- [ ] Replica set dùng ConnectionStringURI multi-node, không pin một primary endpoint.
-- [ ] Đã chọn readPreference/readConcern/writeConcern theo nghiệp vụ, không đặt secondary cho mọi reads.
-- [ ] Đã đo replication lag và trạng thái primary election.
-- [ ] Với sharded cluster, ứng dụng dùng multi-mongos URI hoặc SRV phù hợp.
-- [ ] Không truy cập trực tiếp shard/ConfigServer cho regular application CRUD.
-- [ ] Đã cấu hình sharding riêng cho collections cần phân bố dữ liệu.
-- [ ] Shard key được review theo cardinality, skew, targeted queries và tăng trưởng.
-- [ ] Đã xét unique constraints và _id semantics sau khi shard.
-- [ ] Đã EXPLAIN targeted/scatter queries và đo cost thực.
-- [ ] Có balancer window, plan pre-splitting/reshard theo docs khi cần.
-- [ ] Có thiết kế chống hot document và các tenant VIP.
-- [ ] Transactions ngắn, bounded; xử lý UnknownCommitResult và retry idempotent.
-- [ ] Data model và schema validation hỗ trợ upgrade/rollback.
-- [ ] Tất cả connections dùng VPC/private endpoints, allowlist và TLS phù hợp.
-- [ ] DB users ít quyền, không dùng root cho mọi ứng dụng.
-- [ ] Credentials phân phối qua secret manager/Kubernetes Secret, không log URL.
-- [ ] Có dashboards riêng mongos, shard, CS, balancer và per-node metrics.
-- [ ] Có alarms CPU/disk/connections/lag/slow queries/backup failure.
-- [ ] Backup/restore/PITR và DR được test theo RPO/RTO.
-- [ ] Nếu migration, đã kiểm tra DTS compatibility, CDC lag và data integrity.
-- [ ] Cutover/rollback không giả định đổi URI là đủ sau target writes.
-- [ ] Đã dự toán shard/mongos/ConfigServer, read-only nodes, backup, network và vận hành.
-- [ ] Có owner/runbook, kế hoạch nâng version, quy trình kiểm thử failover an toàn.
+- [ ] Verified workload fits the MongoDB document model rather than merely avoiding SQL.
+- [ ] Measured DB size, indexes, active working set, read/write TPS, and p95/p99.
+- [ ] Tuned queries, indexes, and caching before adopting sharding.
+- [ ] Avoided standalone deployments in production needing high availability.
+- [ ] Replica sets use multi-node `ConnectionStringURI`, never pinning one primary endpoint.
+- [ ] Configured `readPreference`/`readConcern`/`writeConcern` per operation rather than routing all reads to secondaries.
+- [ ] Monitored replication lag and primary election events.
+- [ ] Sharded clusters connect via multi-mongos URI or supported SRV.
+- [ ] Blocked regular app CRUD from connecting directly to shards or ConfigServer.
+- [ ] Explicitly sharded collections needing distribution.
+- [ ] Reviewed shard keys for cardinality, skew, targeted queries, and growth.
+- [ ] Verified unique constraints and `_id` semantics post-sharding.
+- [ ] Verified targeted vs. scatter queries with `explain` and measured real cost.
+- [ ] Configured balancer windows and pre-splitting/resharding plans per docs.
+- [ ] Designed protections against hot documents and VIP tenant skew.
+- [ ] Kept transactions short and bounded; handled `UnknownTransactionCommitResult` and idempotent retries.
+- [ ] Aligned data models and schema validation with upgrades and rollbacks.
+- [ ] Connected strictly via VPC/private endpoints, allowlists, and TLS where supported.
+- [ ] Enforced least-privilege DB users—never shared root across apps.
+- [ ] Distributed credentials via secret managers/Kubernetes Secrets; never logged URIs.
+- [ ] Built separate dashboards for `mongos`, shards, ConfigServer, balancer, and per-node metrics.
+- [ ] Configured alarms for CPU, disk, connections, lag, slow queries, and backup failures.
+- [ ] Tested backup/restore/PITR and DR against RPO/RTO.
+- [ ] Verified DTS compatibility, CDC lag, and data integrity for migrations.
+- [ ] Avoided assuming cutover rollback only needs reverting the URI after target writes begin.
+- [ ] Budgeted shards/`mongos`/ConfigServer, read-only nodes, backups, network, and ops.
+- [ ] Assigned owners/runbooks, version-upgrade plans, and safe failover test procedures.
 
-### 31.2. Các ngộ nhận phổ biến
+### 31.2. Common Misconceptions
 
-| Ngộ nhận | Điều đúng cần nhớ |
+| Misconception | Accurate Fact |
 | --- | --- |
-| “Replica set có nhiều nodes thì writes tự chia đều” | Chỉ một primary nhận writes bình thường |
-| “Secondary luôn trả dữ liệu mới nhất” | Có replication lag; consistency tùy readConcern/session |
-| “Hidden node luôn có thể thành primary” | Trong SKU ApsaraDB docs, hidden không được bầu primary |
-| “w:majority loại bỏ mọi mất dữ liệu” | Bảo vệ theo semantics và topology; backup/DR vẫn cần |
-| “Mua 4 shards thì 4 shards tự có dữ liệu đều” | Phải shard collection và có shard key/balancer phù hợp |
-| “Hashed key luôn tốt nhất” | Point writes tốt hơn, range/tenant queries có thể scatter |
-| “Thêm shards chữa hot document” | Một document vẫn là điểm tranh chấp |
-| “Unique index ở sharded cluster giống replica set” | Ràng buộc shard key/index phải review |
-| “mongos là data store” | Mongos route; shard lưu data; CS lưu metadata |
-| “Một mongos là đủ HA” | Phải cấu hình multi-mongos URI/SRV |
-| “Thêm mongos tăng write capacity mỗi shard” | Chỉ giúp router throughput; shard vẫn có giới hạn |
-| “Replica set tự thay backup” | Dữ liệu sai cũng replicate |
-| “VPC connectivity đồng nghĩa đã có DB auth” | Network và auth là hai lớp khác nhau |
-| “Schema-less nghĩa không cần validation” | Cần contract, index, versioning |
-| “DTS luôn bảo toàn transaction boundaries” | Xem giới hạn chính xác của task type |
-| “Rollback sau cutover chỉ cần đổi URI” | Target writes cần reverse sync/reconciliation |
+| "Multi-node replica sets split writes evenly." | Only one primary accepts writes normally |
+| "Secondaries always return the latest data." | Replication lags; consistency depends on `readConcern`/sessions |
+| "Hidden nodes can always become primary." | Per ApsaraDB SKU docs, hidden nodes cannot be elected primary |
+| "`w:majority` prevents all data loss." | Protects per semantics and topology; backups/DR remain mandatory |
+| "Buying 4 shards automatically balances data across all 4." | You must shard collections with good shard keys and balancer |
+| "Hashed keys are always best." | Better write spread, yet range/tenant queries can scatter |
+| "Adding shards fixes a hot document." | One document remains a single contention point |
+| "Unique indexes work the same in sharded clusters as replica sets." | Shard-key prefix rules apply and must be reviewed |
+| "`mongos` stores data." | `mongos` routes; shards store data; CS stores metadata |
+| "One `mongos` is enough for HA." | Configure multi-mongos URIs/SRV |
+| "Adding `mongos` raises per-shard write capacity." | Scales routers only; shards retain their own limits |
+| "A replica set replaces backups." | Bad mutations replicate everywhere |
+| "VPC connectivity equals DB authentication." | Network and auth are separate layers |
+| "Schemaless means no validation needed." | Contracts, indexes, and versioning remain vital |
+| "DTS always preserves transaction boundaries." | Check exact task-type limitations |
+| "Rolling back after cutover only needs swapping the URI back." | Target writes need reverse sync/reconciliation |
 
-## 32. Tài liệu chính thức cần đối chiếu
+## 32. Official Documentation to Cross-Check
 
-Tất cả tính năng phải được kiểm tra lại theo phiên bản MongoDB/SKU, region và ngày triển khai. Các nguồn chính thức dưới đây đã được tham khảo cho bài:
+Verify all capabilities against exact MongoDB version/SKU, region, and deployment date. Official sources referenced:
 
-1. [Replica set instances — ApsaraDB for MongoDB](https://www.alibabacloud.com/help/en/mongodb/product-overview/replica-set-instances) — vai trò primary, secondary, hidden, read-only, HA.
-2. [Sharded cluster instances](https://www.alibabacloud.com/help/en/mongodb/product-overview/sharded-cluster-instances) — mongos, shard replica sets, ConfigServer và quy mô thành phần.
-3. [Functions and features](https://www.alibabacloud.com/help/en/mongodb/product-overview/functions-and-features) — các kiến trúc và tính năng managed service.
-4. [Configure sharding to maximize performance](https://www.alibabacloud.com/help/en/mongodb/use-cases/configure-sharding-to-maximize-the-performance-of-shards) — shard key, hashed/range, sh.shardCollection và balancer.
-5. [How a replica set works](https://www.alibabacloud.com/help/en/mongodb/use-cases/how-a-replica-set-in-mongodb-works) — election, read preference và write concern.
-6. [Connect to replica set for read/write splitting and HA](https://www.alibabacloud.com/help/en/mongodb/use-cases/connect-to-a-replica-set-instance-and-implement-read-or-write-splitting-and-high-availability) — ConnectionStringURI và roles.
-7. [Connect to sharded cluster](https://www.alibabacloud.com/help/en/mongodb/user-guide/connect-to-a-sharded-cluster-instance) — multi-mongos URI/SRV, private endpoints và giới hạn.
-8. [Use a connection string URI with sharded cluster](https://www.alibabacloud.com/help/en/mongodb/use-cases/use-a-connection-string-uri-to-connect-to-a-sharded-cluster-instance) — mongos HA và load balancing.
-9. [Transactions and Read/Write Concern](https://www.alibabacloud.com/help/en/mongodb/use-cases/transactions-and-read-write-concern) — atomicity, distributed transaction, consistency.
-10. [Backup and Restore Overview](https://www.alibabacloud.com/help/en/mongodb/user-guide/data-backup-and-restoration/) — backup/PITR theo topology.
-11. [Configure automatic backups](https://www.alibabacloud.com/help/en/mongodb/user-guide/configure-automatic-backup-for-an-instance) — backup schedule/log retention/limits.
-12. [Node Monitoring](https://www.alibabacloud.com/help/en/mongodb/user-guide/basic-monitoring) — metrics theo role/node.
-13. [Billable items](https://www.alibabacloud.com/help/en/mongodb/product-overview/billable-items) — thành phần tính phí theo architecture.
-14. [ApsaraDB security white paper](https://www.alibabacloud.com/help/en/mongodb/support/security-white-paper) — auth, VPC, TLS/TDE, backup.
-15. [DTS MongoDB migration considerations](https://www.alibabacloud.com/help/en/dts/user-guide/precautions-and-limits-for-migrating-data-from-a-mongodb-database) — cặp migration và giới hạn dữ liệu.
+1. [Replica set instances — ApsaraDB for MongoDB](https://www.alibabacloud.com/help/en/mongodb/product-overview/replica-set-instances) — roles of primary, secondary, hidden, read-only, HA.
+2. [Sharded cluster instances](https://www.alibabacloud.com/help/en/mongodb/product-overview/sharded-cluster-instances) — `mongos`, shard replica sets, ConfigServer, and component scaling.
+3. [Functions and features](https://www.alibabacloud.com/help/en/mongodb/product-overview/functions-and-features) — managed architectures and service capabilities.
+4. [Configure sharding to maximize performance](https://www.alibabacloud.com/help/en/mongodb/use-cases/configure-sharding-to-maximize-the-performance-of-shards) — shard keys, hashed/range, `sh.shardCollection`, and balancer.
+5. [How a replica set works](https://www.alibabacloud.com/help/en/mongodb/use-cases/how-a-replica-set-in-mongodb-works) — elections, read preferences, and write concerns.
+6. [Connect to replica set for read/write splitting and HA](https://www.alibabacloud.com/help/en/mongodb/use-cases/connect-to-a-replica-set-instance-and-implement-read-or-write-splitting-and-high-availability) — `ConnectionStringURI` and node roles.
+7. [Connect to sharded cluster](https://www.alibabacloud.com/help/en/mongodb/user-guide/connect-to-a-sharded-cluster-instance) — multi-mongos URI/SRV, private endpoints, and limits.
+8. [Use a connection string URI with sharded cluster](https://www.alibabacloud.com/help/en/mongodb/use-cases/use-a-connection-string-uri-to-connect-to-a-sharded-cluster-instance) — `mongos` HA and load balancing.
+9. [Transactions and Read/Write Concern](https://www.alibabacloud.com/help/en/mongodb/use-cases/transactions-and-read-write-concern) — atomicity, distributed transactions, consistency.
+10. [Backup and Restore Overview](https://www.alibabacloud.com/help/en/mongodb/user-guide/data-backup-and-restoration/) — backup/PITR by topology.
+11. [Configure automatic backups](https://www.alibabacloud.com/help/en/mongodb/user-guide/configure-automatic-backup-for-an-instance) — backup schedules, log retention, and limits.
+12. [Node Monitoring](https://www.alibabacloud.com/help/en/mongodb/user-guide/basic-monitoring) — metrics by role/node.
+13. [Billable items](https://www.alibabacloud.com/help/en/mongodb/product-overview/billable-items) — billing dimensions by architecture.
+14. [ApsaraDB security white paper](https://www.alibabacloud.com/help/en/mongodb/support/security-white-paper) — auth, VPC, TLS/TDE, backups.
+15. [DTS MongoDB migration considerations](https://www.alibabacloud.com/help/en/dts/user-guide/precautions-and-limits-for-migrating-data-from-a-mongodb-database) — migration pairs and data limits.
 16. [Migration between ApsaraDB MongoDB instances](https://www.alibabacloud.com/help/en/mongodb/user-guide/migrate-data-from-an-apsaradb-for-mongodb-instance-to-another-apsaradb-for-mongodb-instance) — full/incremental migration.
 
-**Ghi chú về tài liệu phiên bản:** Các trang Help Center có thể mô tả hành vi MongoDB 4.2, 4.4, 5.0, 6.0 hoặc 8.0 đồng thời. Ví dụ **sh.enableSharding không còn bắt buộc từ MongoDB 6.0** theo hướng dẫn ApsaraDB; **refineCollectionShardKey/reshardCollection** cũng phụ thuộc phiên bản và hỗ trợ managed service. Khi thực hành, luôn kiểm tra version trước khi dùng lệnh quản trị.
+**Version note:** Help Center pages may describe MongoDB 4.2, 4.4, 5.0, 6.0, or 8.0 concurrently. For instance, **`sh.enableSharding` is no longer mandatory starting in MongoDB 6.0** per ApsaraDB docs, and **`refineCollectionShardKey`/`reshardCollection`** depend on version and managed support. Always check your instance version before running admin commands.
 
-**Kết luận:** **Replica set** là lựa chọn hợp lý khi cần HA, tăng đọc và năng lực ghi một primary vẫn đủ sau tối ưu; **sharded cluster** thích hợp khi dữ liệu và writes cần phân tán thật sự, đồng thời đội ngũ đủ khả năng chọn shard key, quản lý mongos/ConfigServer/balancer, index constraints và migrations. Không có lựa chọn tốt chỉ dựa trên kích thước dữ liệu hoặc số nodes: quyết định đúng phải xuất phát từ **query patterns, tính nhất quán, SLO, phân phối tải, RPO/RTO, an toàn và tổng chi phí** trong kiến trúc Alibaba Cloud.
+**Conclusion:** **Replica sets** are the right fit when HA, read scaling, and single-primary write capacity remain sufficient after optimization; **sharded clusters** fit when data and writes genuinely require horizontal distribution and the team can manage shard keys, `mongos`/ConfigServer/balancer, unique index constraints, and migrations. Never decide purely on GB size or node counts—base your choice on **query patterns, consistency, SLOs, load distribution, RPO/RTO, security, and total cost** within your Alibaba Cloud architecture.

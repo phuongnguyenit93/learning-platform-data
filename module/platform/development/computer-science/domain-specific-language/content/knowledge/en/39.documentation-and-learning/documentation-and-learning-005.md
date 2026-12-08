@@ -1,12 +1,12 @@
-# Tài liệu ngữ nghĩa
+# Semantic Documentation
 
-## 1. Tài liệu ngữ nghĩa là gì?
+## 1. What Is Semantic Documentation?
 
-Tài liệu ngữ nghĩa (semantic documentation) giải thích một DSL (Domain-Specific Language) có ý nghĩa gì và chương trình sẽ hành xử như thế nào khi được phân tích hoặc thực thi. Nó mô tả cách các cấu trúc cú pháp được diễn giải, các quy tắc kiểu và phạm vi, thứ tự đánh giá biểu thức, kết quả của phép toán, điều kiện lỗi và các đặc tính runtime.
+Semantic documentation explains what a DSL (Domain-Specific Language) means and how a program behaves when analyzed or executed. It describes how syntactic constructs are interpreted, type and scope rules, expression evaluation order, operation results, error conditions, and runtime characteristics.
 
-Tài liệu cú pháp trả lời câu hỏi "viết cấu trúc này như thế nào?". Tài liệu ngữ nghĩa trả lời "cấu trúc đó có nghĩa gì, được đánh giá ra sao và kết quả nào được bảo đảm?".
+Syntax documentation answers the question "how is this construct written?". Semantic documentation answers "what does that construct mean, how is it evaluated, and what results are guaranteed?".
 
-Ví dụ, grammar có thể cho phép:
+For example, a grammar might allow:
 
 ~~~text
 if condition {
@@ -16,129 +16,129 @@ if condition {
 }
 ~~~
 
-Nhưng chỉ grammar chưa cho biết:
+However, grammar alone does not tell us:
 
-- condition phải có kiểu Boolean hay có thể dùng kiểu truthy?
-- Nhánh else có bắt buộc không?
-- Chỉ một nhánh được thực thi hay cả hai nhánh được đánh giá?
-- Nếu condition là null thì điều gì xảy ra?
-- approve có thể thay đổi trạng thái bên ngoài không?
-- Nếu approve phát sinh lỗi thì workflow tiếp tục hay dừng?
+- Must condition have type Boolean, or can truthy types be used?
+- Is the else branch optional?
+- Is only one branch executed, or are both branches evaluated?
+- What happens if condition is null?
+- Can approve mutate external state?
+- If approve raises an error, does the workflow continue or stop?
 
-Tài liệu ngữ nghĩa cần trả lời các câu hỏi đó bằng quy tắc chính xác, ví dụ và giới hạn được công bố. Nó giúp developer hiểu chương trình, người thiết kế DSL giữ semantics nhất quán, và người dùng biết hành vi nào có thể dựa vào khi nâng cấp phiên bản.
+Semantic documentation must answer those questions with precise rules, examples, and published limits. It helps developers understand programs, DSL designers keep semantics consistent, and users know which behaviors they can rely on when upgrading versions.
 
-## 2. Vì sao DSL cần tài liệu ngữ nghĩa?
+## 2. Why Does a DSL Need Semantic Documentation?
 
-Một DSL có thể có cú pháp ngắn nhưng hành vi phía sau khá phức tạp. Nếu chỉ mô tả grammar, người dùng có thể viết chương trình hợp lệ về cú pháp nhưng hiểu sai cách nó chạy.
+A DSL can have concise syntax with fairly complex underlying behavior. If only grammar is documented, users can write syntactically valid programs while misunderstanding how they run.
 
-Tài liệu ngữ nghĩa giúp:
+Semantic documentation helps:
 
-1. Giải thích hành vi thực tế của keyword, expression, type, function và statement.
-2. Phân biệt quy tắc được bảo đảm với chi tiết implementation.
-3. Làm rõ lỗi compile-time và lỗi runtime.
-4. Giúp người dùng dự đoán kết quả mà không phải đọc compiler source.
-5. Giữ compiler, interpreter, optimizer và backend tuân theo cùng hợp đồng.
-6. Hỗ trợ viết test và kiểm tra tương thích.
-7. Làm rõ thay đổi nào là breaking change khi phát hành phiên bản mới.
-8. Cung cấp thông tin chính xác cho IDE, language server và documentation generator.
-9. Hạn chế hành vi phụ thuộc ngẫu nhiên vào backend hoặc môi trường.
-10. Hỗ trợ onboarding và bảo trì các chương trình DSL lâu dài.
+1. Explain the actual behavior of keywords, expressions, types, functions, and statements.
+2. Distinguish guaranteed rules from implementation details.
+3. Clarify compile-time errors versus runtime errors.
+4. Help users predict results without reading compiler source.
+5. Keep the compiler, interpreter, optimizer, and backends aligned with the same contract.
+6. Support writing tests and verifying compatibility.
+7. Clarify which changes are breaking changes when releasing new versions.
+8. Provide accurate information for IDEs, language servers, and documentation generators.
+9. Reduce accidental behavior dependent on a backend or environment.
+10. Support onboarding and long-term maintenance of DSL programs.
 
-Ngữ nghĩa là một phần của hợp đồng công khai của ngôn ngữ. Nếu implementation thay đổi hành vi mà tài liệu không thay đổi, người dùng có thể gặp regression dù source vẫn compile.
+Semantics is part of the public contract of a language. If an implementation changes behavior without updating documentation, users may hit regressions even though source still compiles.
 
-## 3. Cú pháp, ngữ nghĩa và implementation
+## 3. Syntax, Semantics, and Implementation
 
-Ba khái niệm cần được phân biệt:
+Three concepts need to be distinguished:
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Answers Question | Example |
 |---|---|---|
-| Syntax | Cấu trúc nào được phép viết? | if expression cần condition và block |
-| Semantics | Cấu trúc hợp lệ có nghĩa gì? | Chỉ đánh giá một nhánh theo kết quả condition |
-| Implementation | Compiler/runtime thực hiện bằng cách nào? | AST node được biên dịch thành conditional jump |
+| Syntax | Which structures are allowed to be written? | An if expression requires a condition and a block |
+| Semantics | What does a valid structure mean? | Evaluate only one branch based on the condition result |
+| Implementation | How does the compiler/runtime carry it out? | AST node is compiled into a conditional jump |
 
-Syntax thường được mô tả bằng grammar, EBNF hoặc parser rule. Semantics được mô tả bằng quy tắc kiểu, evaluation rule, trạng thái và hành vi quan sát được. Implementation có thể dùng interpreter, bytecode, native code hoặc query plan.
+Syntax is usually described using grammar, EBNF, or parser rules. Semantics is described using type rules, evaluation rules, state, and observable behavior. Implementation may use an interpreter, bytecode, native code, or a query plan.
 
-Ví dụ, một DSL quy định:
+For example, a DSL specifies:
 
 ~~~text
 let total = price * quantity
 ~~~
 
-Ngữ nghĩa có thể nói:
+The semantics may state:
 
-- price và quantity phải có kiểu tương thích với phép nhân.
-- Kết quả có kiểu được xác định theo type rule.
-- Nếu quantity là null thì kết quả là null hoặc lỗi theo null semantics.
-- Phép nhân không có side effect.
+- price and quantity must have types compatible with multiplication.
+- The result has a type determined by type rules.
+- If quantity is null, the result is null or an error according to null semantics.
+- Multiplication has no side effects.
 
-Implementation có thể dùng instruction nhân số nguyên hoặc gọi decimal library. Chi tiết đó không nhất thiết phải nằm trong tài liệu ngữ nghĩa nếu nó không ảnh hưởng hợp đồng quan sát được.
+The implementation might use an integer multiply instruction or call a decimal library. That detail does not need to appear in semantic documentation if it does not affect the observable contract.
 
-## 4. Các lớp ngữ nghĩa
+## 4. Semantic Layers
 
-Tài liệu ngữ nghĩa có thể được tổ chức theo nhiều lớp:
+Semantic documentation can be organized across multiple layers:
 
-### 4.1. Lexical semantics
+### 4.1. Lexical Semantics
 
-Giải thích ý nghĩa của token, literal, escape, identifier và comment khi chúng ảnh hưởng cách diễn giải source.
+Explains the meaning of tokens, literals, escapes, identifiers, and comments when they affect how source is interpreted.
 
-Ví dụ:
+Examples:
 
-- Identifier có phân biệt chữ hoa/chữ thường không?
-- Chuỗi có hỗ trợ escape sequence nào?
-- Numeric literal có hậu tố đơn vị không?
-- Unicode identifier được chuẩn hóa như thế nào?
+- Are identifiers case-sensitive?
+- Which escape sequences do strings support?
+- Do numeric literals have unit suffixes?
+- How are Unicode identifiers normalized?
 
-### 4.2. Static semantics
+### 4.2. Static Semantics
 
-Static semantics là các quy tắc có thể kiểm tra trước khi chương trình chạy:
+Static semantics covers rules checkable before a program runs:
 
 - Name resolution.
-- Scope và visibility.
+- Scope and visibility.
 - Type checking.
 - Overload resolution.
 - Generic constraints.
-- Kiểm tra assignment.
-- Kiểm tra quyền hoặc capability tĩnh nếu DSL hỗ trợ.
+- Assignment checks.
+- Static permission or capability checks if supported by the DSL.
 
-### 4.3. Dynamic semantics
+### 4.3. Dynamic Semantics
 
-Dynamic semantics mô tả hành vi khi chương trình thực thi:
+Dynamic semantics describes behavior when a program executes:
 
-- Thứ tự đánh giá.
+- Evaluation order.
 - Control flow.
 - State mutation.
-- Exception và error propagation.
-- Concurrency và async behavior.
-- I/O và side effect.
-- Kết quả của function và operator.
+- Exceptions and error propagation.
+- Concurrency and async behavior.
+- I/O and side effects.
+- Results of functions and operators.
 
-### 4.4. Domain semantics
+### 4.4. Domain Semantics
 
-Domain semantics giải thích khái niệm chuyên ngành:
+Domain semantics explains domain-specific concepts:
 
-- Money và currency.
-- Date, time và business calendar.
-- Order state và transition.
-- Query window và aggregation.
-- Workflow event và compensation.
+- Money and currency.
+- Dates, times, and business calendars.
+- Order states and transitions.
+- Query windows and aggregations.
+- Workflow events and compensation.
 
-Một DSL tốt cần liên kết các lớp này. Ví dụ, kiểu Money có static rule về đơn vị và dynamic rule về rounding khi thực hiện phép chia.
+A good DSL connects these layers. For instance, a Money type has static rules for units and dynamic rules for rounding during division.
 
-## 5. Mô hình hóa ngữ nghĩa của DSL
+## 5. Modeling DSL Semantics
 
-Một cách tổ chức tài liệu là xác định các thành phần ngữ nghĩa chính:
+One way to organize documentation is to identify the core semantic components:
 
-- **Entities:** các đối tượng hoặc khái niệm mà DSL thao tác.
-- **Expressions:** biểu thức tạo ra giá trị.
-- **Statements:** cấu trúc điều khiển hoặc hành động.
-- **Types:** kiểu dữ liệu và quy tắc tương thích.
-- **Environment:** scope, biến, module và context.
-- **State:** trạng thái có thể thay đổi trong quá trình chạy.
-- **Effects:** I/O, network, database hoặc side effect.
-- **Errors:** điều kiện lỗi và cách truyền lỗi.
-- **Execution model:** interpreter, query engine hoặc workflow runtime ở mức hợp đồng.
+- **Entities:** objects or concepts manipulated by the DSL.
+- **Expressions:** constructs that produce values.
+- **Statements:** control structures or actions.
+- **Types:** data types and compatibility rules.
+- **Environment:** scopes, variables, modules, and context.
+- **State:** mutable state during execution.
+- **Effects:** I/O, network, database, or side effects.
+- **Errors:** error conditions and propagation rules.
+- **Execution model:** interpreter, query engine, or workflow runtime at the contract level.
 
-Một mô hình đơn giản:
+A simple model:
 
 ~~~text
 Program
@@ -150,13 +150,13 @@ Program
   -> result or error
 ~~~
 
-Tài liệu không cần trình bày compiler nội bộ nếu người dùng chỉ cần hành vi ngôn ngữ. Tuy nhiên, cần định nghĩa đủ chính xác để người triển khai compiler và runtime có thể xây dựng implementation tương thích.
+Documentation does not need to expose compiler internals if users only need language behavior. However, definitions must be precise enough for compiler and runtime implementers to build compatible implementations.
 
-## 6. Name resolution và scope semantics
+## 6. Name Resolution and Scope Semantics
 
-Name resolution quy định một tên trong source liên kết với declaration nào.
+Name resolution specifies which declaration a name in source binds to.
 
-Ví dụ:
+Example:
 
 ~~~text
 let threshold = 100
@@ -167,29 +167,29 @@ function check(order) {
 }
 ~~~
 
-Nếu DSL dùng lexical scoping, threshold trong hàm tham chiếu tới biến cục bộ có giá trị 50. Tài liệu ngữ nghĩa cần giải thích:
+If the DSL uses lexical scoping, threshold inside the function refers to the local variable with value 50. Semantic documentation must explain:
 
-- Scope được tạo bởi function, block, module hay class?
-- Khai báo có hiệu lực từ vị trí nào?
-- Có hỗ trợ shadowing không?
-- Import và local declaration được ưu tiên ra sao?
-- Có hoisting không?
-- Closure capture biến theo value hay reference?
-- Visibility private, internal và public được hiểu thế nào?
+- Is scope created by functions, blocks, modules, or classes?
+- From what position does a declaration take effect?
+- Is shadowing supported?
+- How are imports prioritized relative to local declarations?
+- Does hoisting exist?
+- Do closures capture variables by value or by reference?
+- How are private, internal, and public visibility interpreted?
 
 ### 6.1. Shadowing
 
-Shadowing xảy ra khi declaration bên trong che khuất declaration cùng tên ở scope ngoài. Tài liệu nên có ví dụ để người dùng biết tên nào được resolve.
+Shadowing occurs when an inner declaration hides a same-named declaration in an outer scope. Documentation should include examples so users know which name resolves.
 
-### 6.2. Hoisting và temporal dead zone
+### 6.2. Hoisting and Temporal Dead Zone
 
-Nếu DSL cho phép dùng tên trước vị trí khai báo, cần nói rõ declaration nào được hoist. Nếu không cho phép, cần mô tả lỗi và vị trí phát hiện.
+If the DSL allows referencing a name before its declaration, clarify which declarations are hoisted. If disallowed, describe the error and where it is detected.
 
-### 6.3. Closure capture
+### 6.3. Closure Capture
 
-Một closure có thể giữ giá trị biến tại thời điểm tạo hoặc tham chiếu tới binding có thể thay đổi. Khác biệt này ảnh hưởng trực tiếp tới kết quả trong loop và callback bất đồng bộ.
+A closure may capture a variable's value at creation time or reference a mutable binding. This difference directly affects results in loops and asynchronous callbacks.
 
-Ví dụ:
+Example:
 
 ~~~text
 let handlers = []
@@ -199,13 +199,13 @@ for item in items {
 }
 ~~~
 
-Tài liệu cần nêu item được capture theo từng iteration hay tất cả closure cùng tham chiếu một binding thay đổi.
+Documentation must state whether item is captured per iteration or all closures share one mutable binding.
 
-## 7. Type semantics
+## 7. Type Semantics
 
-Type semantics quy định một giá trị thuộc kiểu nào, các kiểu tương thích ra sao và phép toán tạo ra kiểu kết quả gì.
+Type semantics specifies which type a value belongs to, how types are compatible, and what result type an operation produces.
 
-Ví dụ:
+Example:
 
 ~~~text
 let amount: Money = money(120, USD)
@@ -213,48 +213,48 @@ let count: Integer = 3
 let average: Money = amount / count
 ~~~
 
-Tài liệu cần xác định:
+Documentation must specify:
 
-- Kiểu nguyên thủy và kiểu miền.
+- Primitive types and domain types.
 - Type inference.
-- Subtyping và coercion.
-- Generic và variance.
-- Union, nullable và optional type.
+- Subtyping and coercion.
+- Generics and variance.
+- Union, nullable, and optional types.
 - Overload resolution.
-- Return type và exception type.
-- Runtime type check nếu có.
+- Return types and exception types.
+- Runtime type checks if any.
 
-### 7.1. Explicit conversion và implicit coercion
+### 7.1. Explicit Conversion and Implicit Coercion
 
-Nếu DSL tự chuyển Integer sang Decimal, tài liệu cần nói rõ khi nào conversion xảy ra và có mất chính xác không.
+If the DSL automatically converts Integer to Decimal, documentation must state when conversion occurs and whether precision can be lost.
 
-Ví dụ:
+Example:
 
 ~~~text
 let ratio = decimal(count) / total
 ~~~
 
-Chuyển đổi tường minh dễ thấy hơn trong source và giúp tránh các coercion ngầm gây bất ngờ. Nếu có implicit coercion, cần định nghĩa thứ tự ưu tiên và trường hợp mơ hồ.
+Explicit conversion is more visible in source and helps avoid surprising implicit coercions. If implicit coercion exists, define precedence order and ambiguous cases.
 
-### 7.2. Overload resolution
+### 7.2. Overload Resolution
 
-Nếu nhiều function cùng tên, compiler cần chọn implementation phù hợp với kiểu đối số. Tài liệu nên giải thích cách xếp hạng candidate, conversion được phép và lỗi khi có nhiều candidate ngang nhau.
+If multiple functions share a name, the compiler must pick the implementation matching the argument types. Documentation should explain candidate ranking, allowed conversions, and errors when multiple candidates tie.
 
-### 7.3. Generic constraints
+### 7.3. Generic Constraints
 
-Generic có thể yêu cầu type parameter hỗ trợ một tập operation:
+Generics may require a type parameter to support a set of operations:
 
 ~~~text
 function maximum<T: Comparable>(left: T, right: T): T
 ~~~
 
-Tài liệu cần giải thích constraint được kiểm tra lúc compile hay runtime và kiểu nào đáp ứng contract Comparable.
+Documentation must explain whether constraints are checked at compile time or runtime and which types satisfy the Comparable contract.
 
-## 8. Value semantics và reference semantics
+## 8. Value Semantics and Reference Semantics
 
-Value semantics và reference semantics quyết định cách giá trị được sao chép và chia sẻ.
+Value semantics and reference semantics determine how values are copied and shared.
 
-Ví dụ:
+Example:
 
 ~~~text
 let first = Point(1, 2)
@@ -262,37 +262,37 @@ let second = first
 second.x = 9
 ~~~
 
-Nếu Point có value semantics, sửa second không nhất thiết thay first. Nếu Point là reference type, cả hai có thể trỏ tới cùng object và thay đổi được chia sẻ.
+If Point has value semantics, modifying second does not necessarily change first. If Point is a reference type, both may point to the same object and the change is shared.
 
-Tài liệu cần nêu:
+Documentation must state:
 
-- Kiểu nào là immutable?
-- Assignment sao chép value hay reference?
-- Collection có mutable không?
-- Equality so sánh value hay identity?
-- Khi nào object được chia sẻ giữa closure hoặc task?
+- Which types are immutable?
+- Does assignment copy a value or a reference?
+- Are collections mutable?
+- Does equality compare value or identity?
+- When are objects shared across closures or tasks?
 
-Các quy tắc này ảnh hưởng correctness, concurrency và hiệu năng. Không nên để người dùng phải suy đoán từ cách viết cú pháp.
+These rules affect correctness, concurrency, and performance. Users should not have to guess them from syntax alone.
 
-## 9. Evaluation order
+## 9. Evaluation Order
 
-Evaluation order quy định thứ tự các biểu thức được tính.
+Evaluation order specifies the order in which expressions are computed.
 
-Ví dụ:
+Example:
 
 ~~~text
 result = first() + second() * third()
 ~~~
 
-Tài liệu cần phân biệt precedence của toán tử với thứ tự đánh giá operand. Precedence quyết định cây biểu thức; evaluation order quyết định side effect hoặc lỗi xảy ra trước sau thế nào.
+Documentation must distinguish operator precedence from operand evaluation order. Precedence determines the expression tree; evaluation order determines the sequence in which side effects or errors occur.
 
-### 9.1. Left-to-right hay unspecified?
+### 9.1. Left-to-Right or Unspecified?
 
-Nếu DSL quy định đánh giá từ trái sang phải, người dùng có thể dựa vào thứ tự đó khi các biểu thức có side effect. Nếu thứ tự không được bảo đảm, cần nói rõ không được viết chương trình phụ thuộc vào thứ tự.
+If the DSL guarantees left-to-right evaluation, users can rely on that order when expressions have side effects. If the order is not guaranteed, explicitly state that programs must not depend on order.
 
-### 9.2. Short-circuit evaluation
+### 9.2. Short-Circuit Evaluation
 
-Với toán tử and/or, nhiều DSL chỉ đánh giá vế phải khi cần:
+For and/or operators, many DSLs evaluate the right-hand side only when needed:
 
 ~~~text
 if customer != null and customer.isActive {
@@ -300,197 +300,197 @@ if customer != null and customer.isActive {
 }
 ~~~
 
-Nếu and dùng short-circuit, customer.isActive không được đánh giá khi customer là null. Nếu toán tử đánh giá cả hai vế, ví dụ này có thể gây lỗi.
+If and short-circuits, customer.isActive is not evaluated when customer is null. If the operator evaluates both sides, this example could raise an error.
 
-Tài liệu cần nêu:
+Documentation must state:
 
-- Có short-circuit không?
-- Giá trị logic có thể là true, false và unknown không?
-- Side effect trong operand có được phép không?
-- Toán tử có thể được overload không?
+- Does short-circuiting apply?
+- Can logical values be true, false, and unknown?
+- Are side effects allowed in operands?
+- Can operators be overloaded?
 
-### 9.3. Conditional evaluation
+### 9.3. Conditional Evaluation
 
-Với if/else hoặc conditional expression, cần nêu chỉ nhánh được chọn mới được đánh giá hay cả hai nhánh được tính trước. Điều này ảnh hưởng function có side effect, lỗi và hiệu năng.
+For if/else or conditional expressions, state whether only the chosen branch is evaluated or both branches are computed upfront. This affects functions with side effects, errors, and performance.
 
-## 10. Null, missing và optional semantics
+## 10. Null, Missing, and Optional Semantics
 
-Null và missing không nhất thiết là cùng một khái niệm:
+Null and missing are not necessarily the same concept:
 
-- Null: field có mặt nhưng giá trị rỗng theo mô hình dữ liệu.
-- Missing: field không tồn tại trong record hoặc document.
-- Optional: kiểu biểu diễn có hoặc không có giá trị.
-- Undefined: giá trị chưa được khởi tạo hoặc không xác định theo ngôn ngữ.
+- Null: the field is present but has an empty/null value according to the data model.
+- Missing: the field does not exist in the record or document.
+- Optional: a type representing presence or absence of a value.
+- Undefined: an uninitialized or undefined value according to the language.
 
-Ví dụ:
+Example:
 
 ~~~text
 where customer.address.city == "Hanoi"
 ~~~
 
-Nếu address có thể missing, DSL cần quy định truy cập field gây lỗi, trả null hay trả unknown.
+If address can be missing, the DSL must specify whether field access raises an error, returns null, or returns unknown.
 
-### 10.1. Three-valued logic
+### 10.1. Three-Valued Logic
 
-Một query DSL có thể dùng logic ba giá trị: true, false và unknown. Khi so sánh null, kết quả có thể là unknown thay vì true hoặc false.
+A query DSL may use three-valued logic: true, false, and unknown. When comparing null, the result may be unknown instead of true or false.
 
-Ví dụ:
+Example:
 
 ~~~text
-null == 10   // unknown theo semantics ba giá trị
+null == 10   // unknown under three-valued logic
 null != 10   // unknown
 ~~~
 
-Trong filter, chỉ predicate true có thể giữ record; false và unknown có thể bị loại. Tài liệu phải nêu rõ để người dùng hiểu vì sao record có field null không xuất hiện.
+In filters, only a true predicate may keep a record; false and unknown may be excluded. Documentation must state this clearly so users understand why records with null fields do not appear.
 
-### 10.2. Null propagation
+### 10.2. Null Propagation
 
-Một số ngôn ngữ lan truyền null qua phép toán:
+Some languages propagate null through operations:
 
 ~~~text
 customer.address?.city
 ~~~
 
-Optional access có thể trả null nếu customer hoặc address không có giá trị. Cần phân biệt optional access với exception handling.
+Optional access may return null if customer or address has no value. Distinguish optional access from exception handling.
 
-## 11. Numeric semantics
+## 11. Numeric Semantics
 
-Numeric semantics quy định biểu diễn số, phép toán, overflow, precision và rounding.
+Numeric semantics specifies number representation, operations, overflow, precision, and rounding.
 
-Các kiểu thường gặp:
+Common types:
 
-- Integer có hoặc không có dấu.
-- Decimal với precision và scale.
+- Signed or unsigned Integer.
+- Decimal with precision and scale.
 - Floating-point.
-- BigInteger hoặc arbitrary precision.
-- Money hoặc Quantity có đơn vị.
+- BigInteger or arbitrary precision.
+- Money or Quantity with units.
 
-### 11.1. Integer overflow
+### 11.1. Integer Overflow
 
-Nếu Integer có giới hạn 32 bit, phép cộng vượt giới hạn có thể:
+If Integer has a 32-bit limit, addition exceeding the limit may:
 
-- Báo lỗi.
-- Wrap quanh.
-- Saturate tại giá trị lớn nhất/nhỏ nhất.
+- Raise an error.
+- Wrap around.
+- Saturate at the maximum/minimum value.
 
-Đây là khác biệt ngữ nghĩa quan trọng và cần được tài liệu hóa. Không nên để behavior phụ thuộc CPU hoặc backend.
+This is a critical semantic difference and must be documented. Behavior should not depend arbitrarily on CPU or backend.
 
-### 11.2. Decimal và rounding
+### 11.2. Decimal and Rounding
 
-Với phép chia hoặc chuyển đổi, cần xác định precision, scale và rounding mode. Ví dụ, chia 1.00 cho 3 không thể biểu diễn chính xác với số chữ số thập phân hữu hạn.
+For division or conversion, define precision, scale, and rounding mode. For example, dividing 1.00 by 3 cannot be represented exactly with finitely many decimal digits.
 
-Tài liệu có thể chỉ rõ rounding mode mặc định và cách yêu cầu mode khác nếu được hỗ trợ.
+Documentation can specify the default rounding mode and how to request another mode if supported.
 
-### 11.3. Floating-point
+### 11.3. Floating-Point
 
-Floating-point có rounding và các giá trị đặc biệt như NaN, positive infinity và negative infinity. So sánh bằng chính xác có thể không phù hợp cho mọi use case.
+Floating-point has rounding and special values such as NaN, positive infinity, and negative infinity. Exact equality comparison may not be suitable for all use cases.
 
-### 11.4. Domain units
+### 11.4. Domain Units
 
-Money, Duration, Distance và Percentage cần semantics về đơn vị. Không nên cho phép cộng hai Money khác currency nếu chưa có quy tắc conversion rõ ràng.
+Money, Duration, Distance, and Percentage require unit semantics. Do not allow adding two Money values of different currencies without explicit conversion rules.
 
-## 12. String và Unicode semantics
+## 12. String and Unicode Semantics
 
-Tài liệu cần giải thích:
+Documentation must explain:
 
-- String là sequence của byte, code point hay grapheme cluster?
-- Indexing dùng đơn vị nào?
-- Equality có phân biệt chữ hoa/chữ thường không?
-- So sánh có phụ thuộc locale không?
-- Unicode normalization được áp dụng khi nào?
-- Collation của backend có ảnh hưởng kết quả không?
+- Is a String a sequence of bytes, code points, or grapheme clusters?
+- Which unit does indexing use?
+- Is equality case-sensitive?
+- Does comparison depend on locale?
+- When is Unicode normalization applied?
+- Does backend collation affect results?
 
-Ví dụ, hai chuỗi có thể hiển thị giống nhau nhưng có representation Unicode khác nhau. Nếu DSL dùng binary equality, chúng có thể không bằng nhau.
+For example, two strings may display identically yet have different Unicode representations. If the DSL uses binary equality, they may not compare equal.
 
-### 12.1. String indexing
+### 12.1. String Indexing
 
-Index theo byte, UTF-16 code unit hoặc Unicode code point cho kết quả khác nhau với ký tự ngoài BMP. Tài liệu nên mô tả đơn vị và behavior khi index vượt giới hạn.
+Indexing by byte, UTF-16 code unit, or Unicode code point yields different results for characters outside the BMP. Documentation should describe the unit and out-of-bounds behavior.
 
-### 12.2. Case folding và collation
+### 12.2. Case Folding and Collation
 
-So sánh không phân biệt hoa thường có thể phụ thuộc Unicode version hoặc locale. Nếu DSL muốn kết quả ổn định giữa backend, cần quy định collation hoặc yêu cầu backend hỗ trợ cùng semantics.
+Case-insensitive comparison may depend on Unicode version or locale. If the DSL wants consistent results across backends, specify the collation or require backends to support the same semantics.
 
-## 13. Date, time và timezone semantics
+## 13. Date, Time, and Timezone Semantics
 
-Date/time là nguồn gây khác biệt giữa môi trường nếu không có quy tắc rõ.
+Date/time is a frequent source of cross-environment discrepancies without clear rules.
 
-Các kiểu cần phân biệt:
+Types to distinguish:
 
-- Date: ngày lịch không có thời gian.
-- LocalDateTime: thời gian địa phương không gắn timezone.
-- Instant: một thời điểm trên timeline.
-- ZonedDateTime: thời điểm kèm vùng thời gian.
-- Duration: khoảng thời gian tuyệt đối.
-- Period: khoảng theo lịch như tháng hoặc năm.
+- Date: calendar date without time.
+- LocalDateTime: local time without a timezone.
+- Instant: a point on the timeline.
+- ZonedDateTime: a point in time paired with a timezone.
+- Duration: an absolute span of time.
+- Period: a calendar span such as months or years.
 
-Ví dụ:
+Example:
 
 ~~~text
 where createdAt >= startOfDay("Asia/Ho_Chi_Minh")
 ~~~
 
-Tài liệu cần xác định:
+Documentation must specify:
 
-- Timezone mặc định.
-- Cách xử lý daylight saving time.
-- Cách chuyển local time thành instant.
-- Hành vi với thời điểm không tồn tại hoặc bị lặp khi đổi giờ.
-- now() được lấy một lần hay nhiều lần trong query.
-- Calendar arithmetic như cộng một tháng.
+- Default timezone.
+- Daylight saving time handling.
+- How local time converts to instant.
+- Behavior for nonexistent or repeated times during clock shifts.
+- Whether now() is sampled once or multiple times within a query.
+- Calendar arithmetic such as adding one month.
 
-Không nên dùng timezone mặc định của máy chủ mà không công bố vì cùng query có thể cho kết quả khác giữa môi trường.
+Do not rely on the host server's default timezone without documenting it, because the same query could yield different results across environments.
 
-## 14. Operator semantics
+## 14. Operator Semantics
 
-Mỗi operator nên có mô tả ngữ nghĩa riêng:
+Each operator should have its own semantic description:
 
-| Operator | Câu hỏi cần mô tả |
+| Operator | Questions to Document |
 |---|---|
-| +, - | Kiểu operand, kiểu kết quả, overflow và side effect |
-| *, / | Precision, rounding và chia cho zero |
-| ==, != | Value equality hay identity, null behavior |
-| <, > | Kiểu được so sánh và collation |
-| and, or | Short-circuit và logic hai/ba giá trị |
-| in | Membership, collection rỗng và null |
-| ?? | Null coalescing và evaluation order |
-| ?. | Optional access và propagation |
+| +, - | Operand types, result type, overflow, and side effects |
+| *, / | Precision, rounding, and division by zero |
+| ==, != | Value equality or identity, null behavior |
+| <, > | Comparable types and collation |
+| and, or | Short-circuiting and two/three-valued logic |
+| in | Membership, empty collections, and null |
+| ?? | Null coalescing and evaluation order |
+| ?. | Optional access and propagation |
 
-### 14.1. Precedence và associativity
+### 14.1. Precedence and Associativity
 
-Tài liệu cú pháp có thể liệt kê precedence, nhưng tài liệu ngữ nghĩa nên giải thích kết quả:
+Syntax documentation may list precedence, while semantic documentation should explain the resulting evaluation:
 
 ~~~text
 a + b * c
 ~~~
 
-Nếu multiplication có precedence cao hơn addition, biểu thức tương đương a + (b * c). Nếu các toán tử có cùng precedence, associativity quyết định cách nhóm.
+If multiplication has higher precedence than addition, the expression is equivalent to a + (b * c). If operators share the same precedence, associativity determines grouping.
 
-### 14.2. Operator overloading
+### 14.2. Operator Overloading
 
-Nếu DSL cho phép định nghĩa operator cho type riêng, cần quy định:
+If the DSL allows defining operators for custom types, specify:
 
-- Type nào có thể overload?
-- Có thể thay đổi precedence không?
-- Operator có thể có side effect không?
-- Equality và ordering có contract nào?
-- Optimizer có thể giả định operator thuần không?
+- Which types can overload?
+- Can precedence be changed?
+- Can operators have side effects?
+- What contracts govern equality and ordering?
+- Can the optimizer assume operators are pure?
 
-## 15. Function semantics và effect
+## 15. Function Semantics and Effects
 
-Function documentation cần mô tả nhiều hơn signature:
+Function documentation needs to describe more than the signature:
 
-- Input và output type.
-- Điều kiện tiền đề.
-- Điều kiện hậu nghiệm.
-- Exception hoặc error.
-- Side effect.
+- Input and output types.
+- Preconditions.
+- Postconditions.
+- Exceptions or errors.
+- Side effects.
 - Determinism.
 - Thread safety.
-- I/O hoặc network dependency.
-- Capability cần có.
-- Cost hoặc giới hạn nếu đáng kể.
+- I/O or network dependencies.
+- Required capabilities.
+- Significant costs or limits.
 
-Ví dụ:
+Example:
 
 ~~~text
 /**
@@ -502,28 +502,28 @@ Ví dụ:
 function now(): Instant
 ~~~
 
-Function now không phải pure function vì kết quả phụ thuộc clock. Optimizer không được tự do tính trước hoặc dùng lại kết quả ở mọi vị trí nếu semantics yêu cầu mỗi lần gọi có thể khác.
+The now function is not pure because its result depends on the clock. The optimizer must not freely precompute or reuse results everywhere if semantics require each call to reflect current time.
 
-### 15.1. Pure function
+### 15.1. Pure Functions
 
-Pure function trả cùng kết quả cho cùng input và không thay đổi trạng thái quan sát được. Nó dễ cache, test và tối ưu hơn.
+A pure function returns the same result for the same inputs and mutates no observable state. It is easier to cache, test, and optimize.
 
-### 15.2. Side-effecting function
+### 15.2. Side-Effecting Functions
 
-Function có thể ghi database, gửi message hoặc gọi service. Tài liệu cần nêu capability và retry semantics. Nếu function được gọi lại, side effect có thể lặp.
+Functions may write to a database, send messages, or call services. Documentation must state capabilities and retry semantics. If a function is called again, side effects may repeat.
 
-### 15.3. Error contract
+### 15.3. Error Contracts
 
-Function có thể trả error value, ném exception hoặc tạo diagnostic. Tài liệu nên giải thích loại lỗi, điều kiện phát sinh và cách caller xử lý.
+A function may return an error value, throw an exception, or emit a diagnostic. Documentation should explain error types, triggering conditions, and how callers handle them.
 
-## 16. Control-flow semantics
+## 16. Control-Flow Semantics
 
-Control flow mô tả chương trình chuyển từ statement này sang statement khác như thế nào.
+Control flow describes how a program transitions from one statement to another.
 
-Các cấu trúc thường gặp:
+Common constructs:
 
 - if/else.
-- match hoặc switch.
+- match or switch.
 - for/while.
 - break/continue.
 - return.
@@ -531,16 +531,16 @@ Các cấu trúc thường gặp:
 - defer/finally.
 - async/await.
 
-Tài liệu cần làm rõ:
+Documentation must clarify:
 
-- Điều kiện loop được đánh giá trước hay sau body?
-- break thoát loop gần nhất hay label cụ thể?
-- finally có chạy khi return hoặc exception không?
-- return trong closure có thoát function ngoài không?
-- Exception có unwind stack không?
-- Có giới hạn recursion hoặc loop không?
+- Are loop conditions evaluated before or after the body?
+- Does break exit the nearest loop or a specific label?
+- Does finally run on return or exception?
+- Does return inside a closure exit the outer function?
+- Do exceptions unwind the stack?
+- Are there recursion or loop limits?
 
-Ví dụ:
+Example:
 
 ~~~text
 for item in items {
@@ -551,20 +551,20 @@ for item in items {
 }
 ~~~
 
-Ngữ nghĩa cần nêu continue chuyển tới iteration tiếp theo và phần còn lại của body bị bỏ qua.
+Semantics must state that continue jumps to the next iteration and skips the remainder of the body.
 
-## 17. Exception và error semantics
+## 17. Exception and Error Semantics
 
-Tài liệu ngữ nghĩa cần phân biệt:
+Semantic documentation must distinguish:
 
-- Syntax error: source không đúng grammar.
-- Static semantic error: tên hoặc kiểu không hợp lệ.
-- Runtime error: lỗi trong lúc thực thi.
-- Domain error: vi phạm quy tắc nghiệp vụ.
-- External error: dependency hoặc service bên ngoài thất bại.
-- Cancellation/timeout: execution bị dừng theo policy.
+- Syntax error: source violates grammar.
+- Static semantic error: invalid name or type.
+- Runtime error: error during execution.
+- Domain error: violation of business rules.
+- External error: external dependency or service failure.
+- Cancellation/timeout: execution halted by policy.
 
-Ví dụ:
+Example:
 
 ~~~text
 try {
@@ -576,33 +576,33 @@ try {
 }
 ~~~
 
-Tài liệu nên nêu exception matching theo type hay hierarchy, catch order, propagation, finally behavior và liệu exception có thể bị optimizer hoặc async boundary biến đổi không.
+Documentation should state whether exception matching is by exact type or hierarchy, catch ordering, propagation, finally behavior, and whether exceptions can be altered by optimizers or async boundaries.
 
-### 17.1. Error value hay exception
+### 17.1. Error Values vs. Exceptions
 
-Một DSL có thể dùng Result type thay cho exception. Khi đó người dùng cần biết lỗi có được truyền qua return value hay làm dừng evaluation.
+A DSL may use a Result type instead of exceptions. Users then need to know whether errors propagate via return values or halt evaluation.
 
-### 17.2. Error propagation
+### 17.2. Error Propagation
 
-Với operator hoặc pipeline, cần quy định lỗi của một bước có dừng toàn bộ pipeline hay được chuyển thành error item.
+For operators or pipelines, specify whether a failure in one step halts the entire pipeline or turns into an error item.
 
-### 17.3. Source location
+### 17.3. Source Locations
 
-Runtime error nên có thể liên kết tới source span hoặc generated source map. Tài liệu có thể mô tả loại location được cung cấp, nhưng không nên hứa line/column chính xác nếu code transformation làm mất mapping.
+Runtime errors should link back to source spans or generated source maps. Documentation can describe what location info is provided, but should not promise exact line/column numbers if code transformations lose mapping.
 
-## 18. Concurrency và asynchronous semantics
+## 18. Concurrency and Asynchronous Semantics
 
-Nếu DSL hỗ trợ task hoặc async operation, cần mô tả:
+If the DSL supports tasks or async operations, describe:
 
-- Task được schedule khi nào?
-- await có block thread hay suspend coroutine?
-- Có đảm bảo thứ tự hoàn thành không?
-- Shared state được đồng bộ ra sao?
-- Cancellation có cooperative không?
-- Exception từ child task truyền về parent thế nào?
-- Task có được structured theo scope không?
+- When are tasks scheduled?
+- Does await block a thread or suspend a coroutine?
+- Is completion order guaranteed?
+- How is shared state synchronized?
+- Is cancellation cooperative?
+- How do exceptions from child tasks propagate to parents?
+- Are tasks structured within scopes?
 
-Ví dụ:
+Example:
 
 ~~~text
 let customerTask = async loadCustomer(customerId)
@@ -612,32 +612,32 @@ let customer = await customerTask
 let orders = await orderTask
 ~~~
 
-Nếu hai task độc lập, runtime có thể chạy song song. Tài liệu cần phân biệt concurrency với parallel execution; không phải mọi async operation đều chạy trên core riêng.
+If the two tasks are independent, the runtime may run them in parallel. Documentation must distinguish concurrency from parallel execution; not every async operation runs on a separate core.
 
-### 18.1. Memory visibility
+### 18.1. Memory Visibility
 
-Nếu nhiều task chia sẻ mutable state, cần quy định synchronization và memory visibility hoặc yêu cầu dùng primitive được cung cấp. Không nên để người dùng dựa vào thứ tự thread không được bảo đảm.
+If multiple tasks share mutable state, specify synchronization and memory visibility rules or require using provided primitives. Users should not rely on unguaranteed thread ordering.
 
 ### 18.2. Cancellation
 
-Cancellation có thể chỉ gửi yêu cầu dừng; function bên ngoài có thể tiếp tục nếu không hỗ trợ cancellation. Tài liệu cần mô tả giới hạn và side effect có thể đã xảy ra.
+Cancellation may only send a stop request; external functions might continue if they do not support cancellation. Documentation must describe limits and side effects that may already have occurred.
 
-## 19. Query DSL semantics
+## 19. Query DSL Semantics
 
-Nếu DSL có phần truy vấn dữ liệu, tài liệu ngữ nghĩa cần làm rõ:
+If the DSL includes data querying, semantic documentation must clarify:
 
-- Source và snapshot semantics.
-- Null/missing logic trong filter.
-- Projection và alias.
+- Source and snapshot semantics.
+- Null/missing logic in filters.
+- Projections and aliases.
 - Join cardinality.
-- Ordering và tie-breaking.
-- Grouping và aggregate behavior.
+- Ordering and tie-breaking.
+- Grouping and aggregate behavior.
 - Pagination.
-- Window function.
+- Window functions.
 - Backend portability.
-- Authorization và policy filtering.
+- Authorization and policy filtering.
 
-Ví dụ:
+Example:
 
 ~~~text
 from Orders
@@ -646,39 +646,39 @@ order by createdAt descending
 limit 20
 ~~~
 
-Cần nói rõ kết quả có thứ tự xác định hay không, field null được xử lý thế nào và limit được áp dụng sau ordering hay trước. Một DSL declarative có thể cho optimizer đổi execution plan nhưng vẫn phải giữ kết quả theo contract.
+Clarify whether result order is deterministic, how null fields are sorted, and whether limit applies after ordering or before. A declarative DSL may allow an optimizer to change the execution plan while preserving contract results.
 
 ### 19.1. Aggregation
 
-count, sum, average, min và max cần định nghĩa:
+count, sum, average, min, and max must define:
 
-- Null có bị bỏ qua không?
-- Collection rỗng trả 0, null hay error?
-- Numeric precision và overflow ra sao?
-- Kết quả có deterministic khi chạy parallel không?
+- Are nulls ignored?
+- Does an empty collection return 0, null, or an error?
+- What are numeric precision and overflow behavior?
+- Is the result deterministic under parallel execution?
 
-### 19.2. Join
+### 19.2. Joins
 
-Tài liệu cần mô tả inner, left, semi hoặc cross join nếu hỗ trợ, bao gồm duplicate và null key.
+Documentation must describe inner, left, semi, or cross joins if supported, including duplicates and null keys.
 
 ### 19.3. Consistency
 
-Query trên nhiều nguồn có thể không đọc cùng một snapshot. Nếu DSL không bảo đảm transaction hoặc snapshot consistency, cần nêu giới hạn.
+Queries across multiple sources may not read from the same snapshot. If the DSL does not guarantee transactional or snapshot consistency, state that limitation.
 
-## 20. Workflow DSL semantics
+## 20. Workflow DSL Semantics
 
-Với workflow DSL, tài liệu cần mô tả state machine và quy tắc điều phối:
+For workflow DSLs, documentation must describe state machines and orchestration rules:
 
-- Khi nào một step được kích hoạt?
-- Điều kiện transition được đánh giá lúc nào?
-- Parallel branch hoàn tất theo all, any hay quorum?
-- Retry có giữ cùng input và idempotency key không?
-- Timeout chuyển instance sang trạng thái nào?
-- Compensation chạy theo thứ tự nào?
-- Event trễ được xử lý ra sao?
-- Workflow version ảnh hưởng instance đang chạy thế nào?
+- When is a step activated?
+- When are transition conditions evaluated?
+- Do parallel branches complete by all, any, or quorum?
+- Do retries preserve the same inputs and idempotency keys?
+- Which state does a timeout transition the instance to?
+- In what order does compensation run?
+- How are late events handled?
+- How do workflow versions affect running instances?
 
-Ví dụ:
+Example:
 
 ~~~text
 workflow approveOrder {
@@ -697,20 +697,20 @@ workflow approveOrder {
 }
 ~~~
 
-Tài liệu cần nêu review chỉ hoàn tất khi event approval hợp lệ được nhận trước deadline; nếu hết hạn thì workflow chuyển sang timeout path. Chỉ nhìn cú pháp wait không thể suy ra các quy tắc đó.
+Documentation must state that review completes only when a valid approval event arrives before the deadline; if expired, the workflow moves to the timeout path. Simply looking at the wait syntax cannot reveal those rules.
 
-## 21. Transaction và consistency semantics
+## 21. Transaction and Consistency Semantics
 
-DSL có thể thao tác dữ liệu trong transaction hoặc điều phối nhiều service. Cần phân biệt:
+A DSL may manipulate data inside transactions or orchestrate multiple services. Distinguish:
 
-- Atomicity của một database transaction.
-- Consistency của dữ liệu.
-- Isolation level.
+- Atomicity of a single database transaction.
+- Data consistency.
+- Isolation levels.
 - Durability.
-- Saga và compensation.
+- Sagas and compensation.
 - Eventual consistency.
 
-Ví dụ:
+Example:
 
 ~~~text
 transaction {
@@ -719,22 +719,22 @@ transaction {
 }
 ~~~
 
-Nếu hai update cùng một database transaction, chúng có thể được commit hoặc rollback cùng nhau theo transaction contract. Nếu bước thứ ba gọi payment service ngoài database, nó không tự động nằm trong transaction đó.
+If both updates belong to one database transaction, they can commit or roll back together according to the transaction contract. If a third step calls a payment service outside the database, it is not automatically part of that transaction.
 
-Tài liệu cần giải thích ranh giới transaction, nested transaction behavior, timeout và lỗi commit không xác định.
+Documentation must explain transaction boundaries, nested transaction behavior, timeouts, and uncertain commit failures.
 
-## 22. Security semantics
+## 22. Security Semantics
 
-Ngữ nghĩa của DSL cũng bao gồm quyền và giới hạn:
+DSL semantics also includes permissions and limits:
 
-- Principal được xác định từ đâu?
-- Policy được áp dụng trên source, row và field nào?
-- Function nào cần capability?
-- Query có timeout hoặc cost budget không?
-- Secret được resolve lúc nào?
-- Sandboxed execution giới hạn tài nguyên gì?
+- Where is the principal determined?
+- On which sources, rows, and fields are policies enforced?
+- Which functions require capabilities?
+- Do queries have timeouts or cost budgets?
+- When are secrets resolved?
+- Which resources does sandboxed execution restrict?
 
-Ví dụ:
+Example:
 
 ~~~text
 from Orders
@@ -742,36 +742,36 @@ where status == APPROVED
 select orderId, total
 ~~~
 
-Tài liệu cần nêu query engine có thể tự áp dụng tenant filter từ authenticated context. Người dùng không thể bỏ filter bảo mật bằng cách sửa query.
+Documentation must state that the query engine can automatically apply a tenant filter from the authenticated context. Users cannot bypass security filters by editing the query.
 
-Không nên mô tả quyền chỉ như một tùy chọn giao diện. Security semantics phải chỉ rõ enforcement point và behavior khi policy service không khả dụng.
+Do not describe permissions as merely a UI option. Security semantics must specify enforcement points and behavior when the policy service is unavailable.
 
-## 23. Determinism và portability
+## 23. Determinism and Portability
 
-Một số semantics có thể phụ thuộc môi trường:
+Some semantics may depend on the environment:
 
 - Locale.
 - Timezone.
 - Random source.
 - Clock.
 - Database collation.
-- Backend numeric type.
+- Backend numeric types.
 - Parallel execution order.
-- External API response.
+- External API responses.
 
-Tài liệu cần phân biệt:
+Documentation must distinguish:
 
-- Hành vi được bảo đảm giống nhau trên mọi backend.
-- Hành vi chỉ được bảo đảm trong một dialect.
-- Hành vi không xác định hoặc phụ thuộc môi trường.
+- Behavior guaranteed identical across all backends.
+- Behavior guaranteed only within a single dialect.
+- Unspecified or environment-dependent behavior.
 
-Nếu một phép toán không deterministic, cần nêu lý do và giới hạn tối ưu/cache. Ví dụ, now() có thể thay đổi giữa lần chạy; query không có order by có thể trả record theo thứ tự không được bảo đảm.
+If an operation is non-deterministic, state the reason and optimization/caching restrictions. For example, now() can vary between runs; queries without order by may return records in an unguaranteed order.
 
-## 24. Cách trình bày một quy tắc ngữ nghĩa
+## 24. How to Present a Semantic Rule
 
-Một semantic rule nên có cấu trúc nhất quán để người đọc tìm được thông tin cần thiết.
+A semantic rule should have a consistent structure so readers can find needed information.
 
-Mẫu đề xuất:
+Suggested template:
 
 ~~~text
 Rule name:
@@ -788,50 +788,50 @@ Rule name:
   Related rules:
 ~~~
 
-Ví dụ cho toán tử and:
+Example for the and operator:
 
-**Tên:** Logical AND
+**Name:** Logical AND
 
-**Áp dụng:** Hai biểu thức có kiểu Boolean hoặc kiểu được DSL cho phép chuyển đổi.
+**Applies to:** Two expressions of type Boolean or types convertible by the DSL.
 
-**Đánh giá:** Vế trái được đánh giá trước. Nếu vế trái là false, vế phải không được đánh giá.
+**Evaluation:** The left side is evaluated first. If the left side is false, the right side is not evaluated.
 
-**Kết quả:** true khi cả hai vế true; false khi có ít nhất một vế false; unknown nếu không có vế false và có vế unknown trong logic ba giá trị.
+**Result:** true when both sides are true; false when at least one side is false; unknown if neither side is false and one side is unknown under three-valued logic.
 
-**Lỗi:** Lỗi phát sinh khi đánh giá vế trái được truyền ra; lỗi ở vế phải không xuất hiện nếu vế phải bị short-circuit.
+**Errors:** Errors raised while evaluating the left side are propagated; errors on the right side do not occur if the right side is short-circuited.
 
-**Giới hạn:** Không dùng operator này để đảm bảo thứ tự của side effect ngoài quy tắc evaluation được công bố.
+**Limitations:** Do not use this operator to guarantee side-effect ordering outside published evaluation rules.
 
-### 24.1. Quy tắc cần ví dụ đối chiếu
+### 24.1. Rules Need Contrasting Examples
 
-Với semantics dễ gây hiểu nhầm, nên đưa ví dụ:
+For semantics prone to misunderstanding, provide examples for:
 
-- Trường hợp hợp lệ.
-- Trường hợp không hợp lệ.
-- Boundary value.
-- Null hoặc missing.
-- Side effect hoặc lỗi.
-- Khác biệt giữa các phiên bản nếu có.
+- Valid cases.
+- Invalid cases.
+- Boundary values.
+- Null or missing.
+- Side effects or errors.
+- Differences across versions if any.
 
-### 24.2. Nêu rõ điều không được bảo đảm
+### 24.2. Explicitly State What Is Not Guaranteed
 
-Tài liệu tốt không chỉ nêu guarantee mà còn nói điều gì unspecified hoặc implementation-defined. Ví dụ, thứ tự record khi không có order by có thể không được bảo đảm.
+Good documentation states not only guarantees, but also what is unspecified or implementation-defined. For example, record order without order by may not be guaranteed.
 
-## 25. Formal semantics và mức độ hình thức
+## 25. Formal Semantics and Formality Level
 
-Không phải DSL nào cũng cần một đặc tả toán học đầy đủ. Tuy nhiên, khi semantics phức tạp hoặc nhiều implementation cần tương thích, formalization có thể giúp loại bỏ mơ hồ.
+Not every DSL needs a full mathematical specification. However, when semantics are complex or multiple implementations must remain compatible, formalization helps eliminate ambiguity.
 
-Các cách mô tả:
+Ways to describe semantics:
 
-- Operational semantics: mô tả bước chuyển trạng thái khi đánh giá.
-- Denotational semantics: ánh xạ cấu trúc chương trình thành ý nghĩa toán học.
-- Axiomatic semantics: mô tả điều kiện trước và sau.
-- Type rules: mô tả khi nào một expression có kiểu hợp lệ.
-- State transition system: mô tả workflow hoặc protocol.
+- Operational semantics: describes state transition steps during evaluation.
+- Denotational semantics: maps program constructs to mathematical meanings.
+- Axiomatic semantics: describes preconditions and postconditions.
+- Type rules: describe when an expression has a valid type.
+- State transition systems: describe workflows or protocols.
 
-### 25.1. Operational rule
+### 25.1. Operational Rules
 
-Một quy tắc evaluation có thể được biểu diễn:
+An evaluation rule can be expressed as:
 
 ~~~text
 if condition evaluates to true:
@@ -840,17 +840,17 @@ otherwise:
     evaluate elseBranch
 ~~~
 
-Với đặc tả hình thức, có thể dùng judgment notation:
+For formal specifications, judgment notation can be used:
 
 \[
 \langle e, \sigma \rangle \Downarrow \langle v, \sigma' \rangle
 \]
 
-Trong đó e là expression, sigma là state trước đánh giá, v là kết quả và sigma' là state sau đánh giá. Ký hiệu này hữu ích khi cần mô tả side effect hoặc state transition chính xác.
+Where e is the expression, sigma is the state before evaluation, v is the result, and sigma' is the state after evaluation. This notation is useful when precise side effects or state transitions must be described.
 
-### 25.2. Type rule
+### 25.2. Type Rules
 
-Một type rule có thể nêu:
+A type rule can state:
 
 \[
 \frac{\Gamma \vdash e_1 : \text{Integer} \qquad
@@ -858,31 +858,31 @@ Một type rule có thể nêu:
      {\Gamma \vdash e_1 + e_2 : \text{Integer}}
 \]
 
-Gamma đại diện cho môi trường kiểu. Quy tắc này nói nếu hai operand có kiểu Integer thì biểu thức cộng có kiểu Integer, trong phạm vi các điều kiện của language specification.
+Gamma represents the type environment. This rule states that if both operands have type Integer, the addition expression has type Integer, within the conditions of the language specification.
 
-### 25.3. Khi nào cần formalization?
+### 25.3. When Is Formalization Needed?
 
-Formal semantics hữu ích khi:
+Formal semantics is useful when:
 
-- DSL có nhiều implementation.
-- Optimizer thực hiện biến đổi phức tạp.
-- Ngôn ngữ có concurrency hoặc transaction semantics.
-- Có yêu cầu chứng minh hoặc kiểm tra tính tương đương.
-- Người dùng cần guarantee mạnh về behavior.
+- A DSL has multiple implementations.
+- An optimizer performs complex transformations.
+- The language has concurrency or transaction semantics.
+- Proofs or equivalence checks are required.
+- Users need strong behavioral guarantees.
 
-Với DSL nhỏ, ví dụ và prose chính xác có thể đủ. Không nên dùng ký hiệu hình thức chỉ để làm tài liệu trông phức tạp nếu người dùng mục tiêu không cần.
+For small DSLs, examples and precise prose may suffice. Do not use formal notation merely to make documentation look complex if the target audience does not need it.
 
-## 26. Ví dụ ngữ nghĩa có thể thực thi
+## 26. Executable Semantic Examples
 
-Ví dụ trong tài liệu nên được kiểm tra bằng compiler hoặc runtime tương ứng. Một ví dụ được gọi là runnable cần có:
+Examples in documentation should be verified with the corresponding compiler or runtime. An example labeled runnable needs:
 
 - Language version.
-- Required module hoặc dependency.
-- Input fixture.
-- Expected output hoặc expected error.
-- Runtime configuration nếu cần.
+- Required modules or dependencies.
+- Input fixtures.
+- Expected output or expected error.
+- Runtime configuration if needed.
 
-Ví dụ:
+Example:
 
 ~~~text
 let amount = money(120, USD)
@@ -891,39 +891,39 @@ let unitPrice = amount / quantity
 print(unitPrice)
 ~~~
 
-Tài liệu cần nêu rounding mode và output mong đợi nếu muốn ví dụ minh họa numeric semantics. Nếu kết quả phụ thuộc runtime configuration, cấu hình phải được ghi kèm.
+Documentation must state the rounding mode and expected output if the example illustrates numeric semantics. If results depend on runtime configuration, that configuration must be included.
 
-### 26.1. Example test
+### 26.1. Example Tests
 
-CI có thể chạy ví dụ để xác nhận:
+CI can run examples to verify:
 
-- Source parse được.
-- Type checking thành công.
-- Output khớp expected result.
-- Expected error thực sự xuất hiện.
-- Ví dụ vẫn hợp lệ với language version được chỉ định.
+- Source parses.
+- Type checking succeeds.
+- Output matches expected result.
+- Expected errors actually occur.
+- Examples remain valid for the specified language version.
 
-Ví dụ chỉ có tính minh họa nhưng không thể chạy cũng nên được đánh dấu rõ là pseudocode hoặc fragment.
+Illustrative examples that cannot run should also be clearly marked as pseudocode or fragments.
 
-### 26.2. Boundary examples
+### 26.2. Boundary Examples
 
-Nên có ví dụ cho giá trị biên như:
+Include examples for boundary values such as:
 
-- Empty collection.
-- Null field.
+- Empty collections.
+- Null fields.
 - Integer overflow.
 - Division by zero.
-- Date tại ranh giới timezone.
-- Query không có record.
-- Workflow event đến sau deadline.
+- Dates at timezone boundaries.
+- Queries returning no records.
+- Workflow events arriving after a deadline.
 
-Boundary example giúp người dùng hiểu semantics ở nơi dễ có khác biệt nhất.
+Boundary examples help users understand semantics where discrepancies are most likely.
 
-## 27. Tài liệu ngữ nghĩa và conformance test
+## 27. Semantic Documentation and Conformance Tests
 
-Conformance test kiểm tra một implementation có tuân thủ semantics được công bố hay không.
+Conformance tests verify whether an implementation complies with published semantics.
 
-Một test case có thể gồm:
+A test case may include:
 
 ~~~yaml
 id: logical-and-short-circuit-01
@@ -934,46 +934,46 @@ expected:
   result: false
 ~~~
 
-Bộ test nên bao gồm:
+The test suite should cover:
 
-- Grammar và static semantic.
+- Grammar and static semantics.
 - Type compatibility.
 - Evaluation order.
 - Null behavior.
 - Numeric and string semantics.
 - Error propagation.
-- Side effect.
+- Side effects.
 - Query semantics.
-- Workflow state transition.
+- Workflow state transitions.
 - Backend portability.
 - Optimization equivalence.
 
-### 27.1. Specification test
+### 27.1. Specification Tests
 
-Test case nên gắn với semantic rule ID để biết quy tắc nào đang được kiểm tra. Khi rule thay đổi, reviewer có thể thấy test và tài liệu cần cập nhật.
+Test cases should be tagged with semantic rule IDs so it is clear which rule is being tested. When a rule changes, reviewers can see which tests and docs need updates.
 
-### 27.2. Differential test
+### 27.2. Differential Tests
 
-Nếu có interpreter và compiled backend, chạy cùng test trên cả hai và so sánh kết quả. Điều này giúp phát hiện hai execution mode diễn giải khác nhau.
+If both an interpreter and a compiled backend exist, run the same tests on both and compare results. This detects divergence between execution modes.
 
-### 27.3. Property-based test
+### 27.3. Property-Based Tests
 
-Kiểm tra thuộc tính tổng quát như parse/format giữ semantics hoặc optimizer không thay đổi kết quả. Property test bổ sung cho ví dụ cụ thể, không thay thế test case theo specification.
+Check general properties such as parse/format preserving semantics or optimizers not changing results. Property tests complement concrete examples rather than replacing specification-based test cases.
 
-## 28. Tài liệu ngữ nghĩa được sinh tự động
+## 28. Auto-Generated Semantic Documentation
 
-Một phần semantic documentation có thể được sinh từ:
+Parts of semantic documentation can be generated from:
 
-- Symbol model và type information.
-- Function signature và effect metadata.
-- Schema và constraint.
-- Annotation hoặc documentation tag.
-- Operator registry.
-- Query capability registry.
-- Workflow state model.
+- Symbol models and type information.
+- Function signatures and effect metadata.
+- Schemas and constraints.
+- Annotations or documentation tags.
+- Operator registries.
+- Query capability registries.
+- Workflow state models.
 - Conformance test metadata.
 
-Ví dụ, function registry có thể cung cấp:
+For example, a function registry can provide:
 
 ~~~text
 Function: calculateTax
@@ -983,38 +983,38 @@ Deterministic: Yes
 Throws: InvalidOrder
 ~~~
 
-Generator có thể tạo bảng API reference. Tuy nhiên, phần diễn giải nghiệp vụ như quy tắc rounding hoặc thời điểm tính thuế thường cần người có chuyên môn viết và review.
+Generators can produce API reference tables. However, business explanations such as rounding rules or tax calculation timing usually require domain specialists to author and review.
 
-### 28.1. Nguồn sự thật
+### 28.1. Sources of Truth
 
-Mỗi quy tắc cần có nguồn có thẩm quyền:
+Each rule needs an authoritative source:
 
-- Grammar cho cú pháp.
-- Type checker hoặc language specification cho static semantics.
-- Runtime contract cho dynamic behavior.
-- Schema registry cho field và constraint.
-- Domain owner cho quy tắc nghiệp vụ.
+- Grammar for syntax.
+- Type checker or language specification for static semantics.
+- Runtime contract for dynamic behavior.
+- Schema registry for fields and constraints.
+- Domain owners for business rules.
 
-Không nên suy ra semantics chỉ từ implementation hiện tại nếu hành vi đó chưa được cam kết công khai. Implementation có thể chứa behavior tình cờ hoặc bug.
+Do not infer semantics solely from current implementation if that behavior has not been publicly committed. An implementation may contain accidental behavior or bugs.
 
-### 28.2. Generated và authored content
+### 28.2. Generated vs. Authored Content
 
-Generated content phù hợp với tên, kind, signature, type, source location và capability có cấu trúc. Authored content phù hợp với rationale, ví dụ nghiệp vụ, giới hạn và giải thích khó suy ra từ metadata.
+Generated content suits names, kinds, signatures, types, source locations, and structured capabilities. Authored content suits rationale, business examples, limits, and explanations not easily derived from metadata.
 
-Hai phần nên được ghép qua document model và có traceability tới rule hoặc symbol nguồn.
+Both parts should be combined via a document model with traceability to source rules or symbols.
 
-## 29. Tài liệu ngữ nghĩa trong IDE và language server
+## 29. Semantic Documentation in IDEs and Language Servers
 
-Semantic documentation có thể được tích hợp vào developer tooling:
+Semantic documentation can be integrated into developer tooling:
 
-- Hover hiển thị type, signature và behavior summary.
-- Completion hiển thị mô tả function và operator.
-- Go to Definition dẫn tới semantic rule.
-- Diagnostic liên kết tới quy tắc vi phạm.
-- Outline cho biết symbol và container.
-- Quick documentation mở phần giải thích đầy đủ.
+- Hover displays type, signature, and behavior summary.
+- Completion displays function and operator descriptions.
+- Go to Definition navigates to semantic rules.
+- Diagnostics link to the violated rule.
+- Outline shows symbols and containers.
+- Quick documentation opens the full explanation.
 
-Ví dụ hover:
+Hover example:
 
 ~~~text
 calculateTax(order: Order): Money
@@ -1024,47 +1024,47 @@ Pure function. Does not modify the order.
 Throws InvalidOrder when required fields are missing.
 ~~~
 
-Hover nên ngắn gọn, còn tài liệu đầy đủ có thể chứa semantics chi tiết, ví dụ và liên kết.
+Hover text should be concise, while full documentation can contain detailed semantics, examples, and links.
 
-Language server không nên tiết lộ metadata hoặc documentation private nếu caller không có quyền xem. Documentation có thể chứa thông tin nội bộ về service hoặc schema.
+A language server must not expose private metadata or documentation if the caller lacks permission to view it. Documentation may contain internal details about services or schemas.
 
-## 30. Versioning và compatibility của semantics
+## 30. Versioning and Compatibility of Semantics
 
-Semantics là hợp đồng có version. Thay đổi grammar không phải lúc nào cũng breaking; ngược lại, đổi behavior của một operator có thể là breaking dù source vẫn parse.
+Semantics is a versioned contract. Grammar changes are not always breaking; conversely, changing an operator's behavior can be breaking even though source still parses.
 
-Ví dụ thay đổi có thể phá tương thích:
+Examples of potentially breaking changes:
 
-- Null comparison từ unknown sang false.
-- Đổi rounding mode mặc định.
-- Đổi evaluation order.
-- Thay đổi overflow behavior.
-- Đổi timezone mặc định.
-- Thay đổi retry hoặc transaction semantics.
-- Đổi cách resolve overload.
+- Changing null comparison from unknown to false.
+- Changing default rounding mode.
+- Changing evaluation order.
+- Changing overflow behavior.
+- Changing default timezone.
+- Changing retry or transaction semantics.
+- Changing overload resolution.
 
-Một release note nên mô tả:
+Release notes should describe:
 
-- Semantic rule bị thay đổi.
-- Hành vi trước và sau.
-- Source hoặc data nào bị ảnh hưởng.
-- Migration hoặc compatibility option.
-- Version nào bắt đầu áp dụng.
+- Which semantic rule changed.
+- Behavior before and after.
+- Affected source or data.
+- Migration or compatibility options.
+- Which version introduces the change.
 
-### 30.1. Language version
+### 30.1. Language Version
 
-Compiler có thể hỗ trợ nhiều language version. Source cần xác định version để behavior không âm thầm đổi khi compiler nâng cấp.
+A compiler can support multiple language versions. Source must declare its version so behavior does not silently change when the compiler upgrades.
 
 ### 30.2. Deprecation
 
-Nếu một semantics cũ sẽ bị loại bỏ, có thể phát warning và cung cấp cách viết mới. Không nên đổi behavior ngay trong patch release nếu người dùng đang dựa vào hợp đồng cũ.
+If legacy semantics will be removed, emit warnings and provide a new way to write the code. Do not change behavior immediately in a patch release when users rely on the old contract.
 
-### 30.3. Backend conformance
+### 30.3. Backend Conformance
 
-Nếu cùng DSL chạy trên nhiều backend, mỗi backend cần tuân thủ semantics lõi hoặc công bố capability/dialect. Không nên để cùng query trả kết quả khác nhau mà không có tài liệu giải thích.
+If the same DSL runs on multiple backends, each backend must comply with core semantics or publish capabilities/dialects. Do not allow the same query to return different results without documented explanation.
 
-## 31. Traceability giữa tài liệu, implementation và test
+## 31. Traceability Between Documentation, Implementation, and Tests
 
-Mỗi semantic rule có thể có ID ổn định:
+Each semantic rule can have a stable ID:
 
 ~~~text
 SEM-EXPR-AND-001
@@ -1074,28 +1074,28 @@ SEM-QUERY-ORDER-004
 SEM-WORKFLOW-TIMEOUT-005
 ~~~
 
-ID có thể liên kết:
+IDs can link:
 
-- Trang tài liệu.
-- Grammar hoặc type rule.
-- Compiler/runtime implementation.
+- Documentation pages.
+- Grammar or type rules.
+- Compiler/runtime implementations.
 - Conformance tests.
-- Release note.
-- Issue hoặc decision record.
+- Release notes.
+- Issues or decision records.
 
-Ví dụ:
+Example:
 
-| Rule ID | Tài liệu | Implementation area | Test |
+| Rule ID | Documentation | Implementation area | Test |
 |---|---|---|---|
 | SEM-EXPR-AND-001 | Logical AND | Expression evaluator | and-short-circuit |
 | SEM-NUM-OVERFLOW-003 | Integer arithmetic | Numeric runtime | int-overflow |
 | SEM-QUERY-ORDER-004 | Ordering | Query planner | stable-order |
 
-Traceability giúp biết một thay đổi trong implementation có thể ảnh hưởng quy tắc nào và test nào cần chạy.
+Traceability helps identify which rules and tests are affected when an implementation changes.
 
-## 32. Cách tổ chức bộ tài liệu ngữ nghĩa
+## 32. Organizing a Semantic Documentation Set
 
-Một cấu trúc có thể gồm:
+A structure may include:
 
 ~~~text
 language-reference/
@@ -1115,104 +1115,104 @@ language-reference/
   version-compatibility.md
 ~~~
 
-Với DSL nhỏ, các phần có thể nằm trong một tài liệu. Với DSL lớn, chia theo chủ đề giúp người dùng tìm nhanh và cho phép owner quản lý từng phần.
+For small DSLs, sections can live in a single document. For large DSLs, splitting by topic helps users search quickly and lets owners manage individual areas.
 
-Mỗi trang nên có:
+Each page should include:
 
-- Phạm vi và language version.
-- Thuật ngữ được dùng.
-- Rule ID nếu có.
-- Quy tắc và guarantee.
-- Ví dụ hợp lệ và không hợp lệ.
-- Lỗi và boundary cases.
-- Liên kết tới syntax, API và test.
-- Lịch sử thay đổi semantics.
+- Scope and language version.
+- Terminology used.
+- Rule IDs if applicable.
+- Rules and guarantees.
+- Valid and invalid examples.
+- Errors and boundary cases.
+- Links to syntax, APIs, and tests.
+- Semantic change history.
 
-## 33. Viết tài liệu ngữ nghĩa rõ ràng
+## 33. Writing Clear Semantic Documentation
 
-Một số nguyên tắc biên soạn:
+Authoring principles:
 
-1. Dùng thuật ngữ nhất quán và định nghĩa trước khi dùng.
-2. Phân biệt guarantee, default, unspecified và implementation-defined behavior.
-3. Nêu điều kiện áp dụng của từng quy tắc.
-4. Dùng ví dụ nhỏ tập trung vào một semantics.
-5. Bổ sung boundary case cho quy tắc dễ gây hiểu nhầm.
-6. Mô tả error behavior và side effect.
-7. Nêu version hoặc dialect nếu behavior khác nhau.
-8. Tránh mô tả implementation detail như guarantee nếu không có cam kết.
-9. Liên kết quy tắc với test có thể chạy.
-10. Viết cho người dùng mục tiêu nhưng giữ độ chính xác kỹ thuật.
+1. Use consistent terminology and define terms before using them.
+2. Distinguish guaranteed, default, unspecified, and implementation-defined behavior.
+3. State applicability conditions for each rule.
+4. Use small examples focused on one semantic rule.
+5. Add boundary cases for rules prone to misinterpretation.
+6. Document error behavior and side effects.
+7. State versions or dialects when behavior differs.
+8. Avoid describing implementation details as guarantees unless committed.
+9. Link rules to runnable tests.
+10. Write for target users while maintaining technical accuracy.
 
-### 33.1. Dùng từ chính xác
+### 33.1. Use Precise Wording
 
-Các từ "always", "never", "may", "must" và "unspecified" có ý nghĩa khác nhau. Nếu nói "engine có thể tối ưu", người đọc không nên hiểu đó là guarantee rằng optimizer luôn thực hiện.
+Words like "always", "never", "may", "must", and "unspecified" have distinct meanings. Saying "the engine may optimize" should not be read as a guarantee that the optimizer always performs it.
 
-### 33.2. Phân biệt lỗi và kết quả hợp lệ
+### 33.2. Distinguish Errors from Valid Results
 
-Nếu phép toán chia cho zero phát sinh error, tài liệu cần nói error type và thời điểm phát hiện. Nếu nó trả infinity theo floating-point semantics, đó là kết quả hợp lệ của kiểu đó.
+If division by zero raises an error, documentation must state the error type and when it is detected. If it returns infinity under floating-point semantics, that is a valid result of that type.
 
-### 33.3. Không dùng ví dụ mơ hồ
+### 33.3. Avoid Ambiguous Examples
 
-Ví dụ phụ thuộc timezone máy, locale hoặc data không xác định sẽ khó tái lập. Hãy nêu context hoặc dùng fixture cụ thể.
+Examples depending on host timezone, locale, or unspecified data are hard to reproduce. Specify context or use concrete fixtures.
 
-## 34. Những lỗi thường gặp khi viết tài liệu ngữ nghĩa
+## 34. Common Mistakes When Writing Semantic Documentation
 
-### Chỉ mô tả grammar
+### Describing Only Grammar
 
-Người đọc biết cách viết nhưng không biết chương trình chạy thế nào. Bổ sung evaluation, type, error và state behavior.
+Readers know how to write code but not how the program behaves. Add evaluation, type, error, and state behavior.
 
-### Trộn implementation với specification
+### Mixing Implementation with Specification
 
-Một chi tiết nội bộ bị hiểu thành guarantee. Phân biệt contract công khai với cách compiler/runtime hiện thực.
+An internal detail gets mistaken for a guarantee. Separate public contracts from how the compiler/runtime implements them.
 
-### Bỏ qua null và boundary case
+### Omitting Null and Boundary Cases
 
-Người dùng suy luận behavior theo trực giác hoặc backend khác. Định nghĩa null, missing, empty collection và overflow.
+Users infer behavior from intuition or another backend. Define null, missing, empty collections, and overflow.
 
-### Không mô tả thứ tự đánh giá
+### Not Documenting Evaluation Order
 
-Side effect hoặc exception xảy ra không như mong đợi. Nêu evaluation order và short-circuit.
+Side effects or exceptions occur unexpectedly. Document evaluation order and short-circuiting.
 
-### Bỏ qua side effect và determinism
+### Ignoring Side Effects and Determinism
 
-Optimizer hoặc retry có thể làm hành vi khác. Mô tả effect, purity và determinism.
+Optimizers or retries can alter behavior. Document effects, purity, and determinism.
 
-### Ví dụ không được kiểm tra
+### Unverified Examples
 
-Ví dụ cũ hoặc không compile làm giảm độ tin cậy. Gắn version và chạy example test.
+Outdated or non-compiling examples erode credibility. Tag versions and run example tests.
 
-### Không version hóa semantics
+### Not Versioning Semantics
 
-Người dùng không biết behavior nào áp dụng cho compiler hiện tại. Gắn language version và migration note.
+Users do not know which behavior applies to the current compiler. Attach language versions and migration notes.
 
-### Không liên kết test
+### Not Linking Tests
 
-Tài liệu và implementation có thể lệch nhau. Gắn semantic rule với conformance test.
+Documentation and implementation can drift apart. Tie semantic rules to conformance tests.
 
-### Mô tả guarantee quá rộng
+### Overly Broad Guarantees
 
-Nói "cùng query luôn cho cùng kết quả" dù query phụ thuộc time hoặc external state. Nêu rõ điều kiện của guarantee.
+Claiming "the same query always returns the same result" even though the query depends on time or external state. State the exact conditions of guarantees.
 
-## 35. Quy trình xây dựng tài liệu ngữ nghĩa
+## 35. Process for Building Semantic Documentation
 
-Một quy trình thực tế:
+A practical process:
 
-1. **Liệt kê cấu trúc ngôn ngữ.** Expression, statement, type, function, query và workflow construct.
-2. **Xác định static semantics.** Scope, name resolution, type, overload và constraint.
-3. **Xác định dynamic semantics.** Evaluation order, state, errors, effects và concurrency.
-4. **Xác định domain rules.** Money, time, query, workflow và schema behavior.
-5. **Tách guarantee khỏi implementation.** Ghi rõ behavior được bảo đảm và phần không xác định.
-6. **Tạo semantic rule ID.** Cho các quy tắc quan trọng và có khả năng thay đổi.
-7. **Viết ví dụ.** Bao gồm normal, boundary, invalid và error case.
-8. **Liên kết implementation.** Xác định compiler/runtime component chịu trách nhiệm.
-9. **Tạo conformance tests.** Kiểm tra implementation tuân thủ quy tắc.
-10. **Tích hợp tooling.** Hover, diagnostics và cross-reference.
-11. **Version hóa.** Gắn language version và migration note.
-12. **Duy trì traceability.** Cập nhật docs, test và release notes cùng thay đổi semantics.
+1. **Inventory language constructs.** Expressions, statements, types, functions, queries, and workflow constructs.
+2. **Define static semantics.** Scope, name resolution, types, overloads, and constraints.
+3. **Define dynamic semantics.** Evaluation order, state, errors, effects, and concurrency.
+4. **Define domain rules.** Money, time, query, workflow, and schema behavior.
+5. **Separate guarantees from implementation.** Document guaranteed behavior and unspecified parts.
+6. **Create semantic rule IDs.** For important rules and rules likely to evolve.
+7. **Write examples.** Include normal, boundary, invalid, and error cases.
+8. **Link implementations.** Identify responsible compiler/runtime components.
+9. **Create conformance tests.** Verify implementations follow the rules.
+10. **Integrate tooling.** Hover, diagnostics, and cross-references.
+11. **Version.** Attach language versions and migration notes.
+12. **Maintain traceability.** Update docs, tests, and release notes alongside semantic changes.
 
-## 36. Ví dụ end-to-end: tài liệu ngữ nghĩa cho toán tử AND
+## 36. End-to-End Example: Semantic Documentation for the AND Operator
 
-Giả sử DSL hỗ trợ logic ba giá trị và short-circuit evaluation.
+Suppose the DSL supports three-valued logic and short-circuit evaluation.
 
 Source:
 
@@ -1226,16 +1226,16 @@ Semantic rules:
 
 **SEM-EXPR-AND-001 — Evaluation order**
 
-- Đánh giá operand bên trái trước.
-- Nếu operand trái là false, không đánh giá operand phải.
-- Nếu operand trái là true, đánh giá operand phải.
-- Nếu operand trái là unknown, đánh giá operand phải để xác định kết quả theo bảng chân trị.
+- Evaluate the left operand first.
+- If the left operand is false, do not evaluate the right operand.
+- If the left operand is true, evaluate the right operand.
+- If the left operand is unknown, evaluate the right operand to determine the result according to the truth table.
 
 **SEM-EXPR-AND-002 — Result**
 
 | Left | Right | Result |
 |---|---|---|
-| false | bất kỳ | false |
+| false | any | false |
 | true | true | true |
 | true | false | false |
 | true | unknown | unknown |
@@ -1245,11 +1245,11 @@ Semantic rules:
 
 **SEM-EXPR-AND-003 — Error propagation**
 
-- Lỗi khi đánh giá operand trái được truyền ra.
-- Operand phải không được đánh giá nếu operand trái là false.
-- Lỗi ở operand phải chỉ xảy ra khi operand phải được đánh giá.
+- Errors raised while evaluating the left operand are propagated.
+- The right operand is not evaluated if the left operand is false.
+- Errors in the right operand only occur when the right operand is evaluated.
 
-Conformance test:
+Conformance tests:
 
 ~~~text
 false and fail("not evaluated")
@@ -1262,7 +1262,7 @@ unknown and false
 => false
 ~~~
 
-IDE hover có thể hiển thị:
+IDE hover can display:
 
 ~~~text
 and — logical conjunction
@@ -1272,12 +1272,12 @@ The right operand is skipped when the left operand is false.
 See SEM-EXPR-AND-001 and SEM-EXPR-AND-002.
 ~~~
 
-Từ một quy tắc ngữ nghĩa, hệ thống có thể tạo phần documentation ngắn, test có thể chạy và liên kết tới implementation. Khi semantics thay đổi, rule ID giúp nhóm tìm đúng tài liệu và test cần cập nhật.
+From a single semantic rule, the system can produce concise documentation, runnable tests, and links to implementation. When semantics change, rule IDs help the team locate the exact docs and tests that require updates.
 
-## 37. Kết luận
+## 37. Conclusion
 
-Tài liệu ngữ nghĩa giải thích hành vi được bảo đảm của DSL: tên được resolve ra sao, kiểu tương thích thế nào, biểu thức được đánh giá theo thứ tự nào, null và lỗi được xử lý ra sao, function có side effect gì và query hoặc workflow tuân theo quy tắc nào. Nó bổ sung cho grammar bằng cách mô tả ý nghĩa của chương trình thay vì chỉ mô tả cách viết.
+Semantic documentation explains the guaranteed behavior of a DSL: how names resolve, how types are compatible, in what order expressions evaluate, how null and errors are handled, what side effects functions have, and which rules queries or workflows follow. It complements grammar by describing what a program means rather than merely how it is written.
 
-Một bộ tài liệu tốt phân biệt static semantics, dynamic semantics và implementation; nêu rõ guarantee cùng giới hạn; dùng ví dụ có thể kiểm tra; version hóa các quy tắc; và liên kết tài liệu với compiler/runtime cùng conformance tests. Với những phần phức tạp, formal semantics hoặc state transition model giúp giảm mơ hồ, nhưng mức hình thức nên phù hợp với người đọc và yêu cầu của DSL.
+A solid documentation set separates static semantics, dynamic semantics, and implementation; states guarantees alongside limits; uses verifiable examples; versions rules; and links documentation to the compiler/runtime and conformance tests. For complex areas, formal semantics or state transition models reduce ambiguity, though the level of formality should fit the readers and the DSL's needs.
 
-Khi tài liệu, implementation và test cùng tham chiếu tới các semantic rule ổn định, nhóm có thể thay đổi compiler hoặc optimizer mà vẫn giữ hợp đồng ngôn ngữ. Người dùng cũng có cơ sở dự đoán chương trình sẽ làm gì, xử lý trường hợp biên thế nào và thay đổi phiên bản có thể ảnh hưởng ra sao.
+When documentation, implementation, and tests all reference stable semantic rules, teams can modify compilers or optimizers while preserving the language contract. Users also gain a reliable basis to predict what programs will do, how boundary cases are handled, and how version changes may affect them.

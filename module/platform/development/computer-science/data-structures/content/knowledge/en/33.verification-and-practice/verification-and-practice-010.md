@@ -1,42 +1,42 @@
-# Thực hành cài đặt cùng một kiểu dữ liệu trừu tượng bằng nhiều cấu trúc
+# Practice Implementing the Same Abstract Data Type Using Multiple Structures
 
-Trong chương **Kiểm chứng và thực hành** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**, ta luyện cách chọn và kiểm chứng cấu trúc dữ liệu dựa trên hợp đồng thao tác, bất biến và độ phức tạp thời gian, bộ nhớ. Module xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời giúp ta đánh giá cấu trúc nào phù hợp với từng bài toán.
+In the **Verification and Practice** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, we practice choosing and verifying data structures based on operation contracts, invariants, and time and memory complexity. The module builds foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while helping evaluate which structure fits each problem.
 
-Một **kiểu dữ liệu trừu tượng** (*Abstract Data Type — ADT*) mô tả dữ liệu có ý nghĩa gì và người dùng được phép thực hiện những thao tác nào. ADT không bắt buộc một cách lưu trữ cụ thể. Cùng một hàng đợi (queue) có thể được cài đặt bằng mảng vòng, danh sách liên kết hoặc hai stack. Các cách cài đặt phải cho cùng hành vi quan sát được, dù chúng có bất biến nội bộ và chi phí khác nhau.
+An **Abstract Data Type** (*ADT*) describes what data means and which operations users may perform. An ADT does not mandate a specific internal storage layout. The same queue can be implemented using a circular array, a linked list, or two stacks. All implementations must provide identical observable behavior, even though they maintain different internal invariants and incur different costs.
 
-Bài thực hành này dùng queue làm ví dụ xuyên suốt. Ta xác định hợp đồng, cài đặt ba cách biểu diễn, phân tích chi phí, rồi xây dựng cách kiểm thử đối chiếu để phát hiện sai khác. Cuối bài, ta áp dụng cùng phương pháp cho stack, priority queue và tập hợp.
+This practical guide uses a queue as a running example. We specify its contract, implement three representations, analyze costs, and build differential tests to catch discrepancies. At the end, we apply the same methodology to stacks, priority queues, and sets.
 
-## 1. Bắt đầu từ hợp đồng ADT
+## 1. Start from the ADT Contract
 
-Queue là cấu trúc dữ liệu tuân theo nguyên tắc **FIFO** (*First In, First Out*): phần tử được thêm trước sẽ được lấy ra trước. Người dùng queue không cần biết phần tử nằm trong mảng, node hay hai stack.
+A queue is a data structure following the **FIFO** (*First In, First Out*) principle: elements added earlier are removed earlier. Users of a queue do not need to know whether elements reside in an array, nodes, or two stacks.
 
-Một hợp đồng đơn giản có thể gồm:
+A simple contract can include:
 
-| Thao tác | Ý nghĩa | Kết quả |
+| Operation | Meaning | Outcome |
 |---|---|---|
-| **enqueue(x)** | Thêm x vào cuối hàng đợi | Không có giá trị trả về hoặc trả trạng thái thành công |
-| **dequeue()** | Lấy và loại phần tử ở đầu | Phần tử đầu; báo rỗng nếu queue không có phần tử |
-| **peek()** | Xem phần tử đầu nhưng không loại bỏ | Phần tử đầu; báo rỗng nếu queue rỗng |
-| **isEmpty()** | Kiểm tra queue có rỗng không | Boolean |
-| **size()** | Đếm số phần tử hiện có | Số nguyên không âm |
+| **enqueue(x)** | Add x to the back of the queue | No return value, or returns success status |
+| **dequeue()** | Retrieve and remove the front element | Front element; signals empty if the queue has no elements |
+| **peek()** | Inspect the front element without removing it | Front element; signals empty if the queue is empty |
+| **isEmpty()** | Check whether the queue is empty | Boolean |
+| **size()** | Count current elements | Non-negative integer |
 
-Trước khi viết mã, cần quyết định hành vi khi queue rỗng. Ví dụ, dequeue và peek có thể trả về Option/Maybe, ném ngoại lệ, hoặc trả một cặp gồm trạng thái và giá trị. Không nên dùng một giá trị đặc biệt như -1 làm dấu hiệu rỗng nếu -1 cũng là phần tử hợp lệ.
+Before writing code, decide behavior when the queue is empty. For instance, `dequeue` and `peek` can return `Option/Maybe`, throw an exception, or return a status-value pair. Never use a special value like `-1` as an empty marker if `-1` can also be a valid element.
 
-Trong bài này, ta giả định hai thao tác lấy phần tử trả về Option<T>: Some(x) nếu có phần tử và None nếu queue rỗng. Queue cho phép phần tử trùng lặp và giữ nguyên thứ tự thêm.
+In this lesson, we assume both retrieval operations return `Option<T>`: `Some(x)` if an element exists and `None` if empty. The queue allows duplicate elements and preserves insertion order.
 
-Hợp đồng cũng phải làm rõ:
+The contract must also clarify:
 
-- peek không thay đổi queue.
-- dequeue giảm size đúng một khi thành công.
-- enqueue(x) tăng size đúng một.
-- Sau khi queue rỗng, isEmpty() trả true và size() bằng 0.
-- Nếu API hỗ trợ clear(), thao tác này đưa queue về trạng thái rỗng.
+- `peek` does not mutate the queue.
+- `dequeue` decreases `size` by exactly one on success.
+- `enqueue(x)` increases `size` by exactly one.
+- Once empty, `isEmpty()` returns `true` and `size()` equals 0.
+- If the API supports `clear()`, it resets the queue to empty.
 
-Hợp đồng là chuẩn để so sánh các cách cài đặt. Nếu mỗi phiên bản tự chọn cách xử lý queue rỗng hoặc phần tử trùng lặp khác nhau, ta không còn so sánh cùng một ADT.
+The contract serves as the standard for comparing implementations. If each version handles empty queues or duplicate elements differently, we are no longer comparing the same ADT.
 
-## 2. Tách giao diện khỏi cách biểu diễn
+## 2. Separate the Interface from Representations
 
-Ta có thể định nghĩa giao diện chung:
+We can define a common interface:
 
 ~~~text
 interface Queue<T>:
@@ -47,9 +47,9 @@ interface Queue<T>:
     size() -> Integer
 ~~~
 
-Mỗi cách cài đặt phải cung cấp các thao tác này. Phần gọi queue chỉ phụ thuộc giao diện; phần cài đặt quyết định dữ liệu được lưu ra sao.
+Every implementation must expose these operations. Queue callers depend only on the interface; each implementation decides how data is stored.
 
-Ví dụ, mã sử dụng có thể viết:
+For example, client code can write:
 
 ~~~text
 q.enqueue("A")
@@ -61,45 +61,45 @@ q.peek()     // Some("B")
 q.size()     // 2
 ~~~
 
-Đoạn mã này không thay đổi khi q được tạo từ CircularArrayQueue, LinkedQueue hay TwoStackQueue.
+This code stays unchanged whether `q` is instantiated as `CircularArrayQueue`, `LinkedQueue`, or `TwoStackQueue`.
 
-Đây là lợi ích quan trọng của ADT: ta có thể thay đổi biểu diễn để phù hợp workload mà không buộc mọi nơi sử dụng phải hiểu cấu trúc nội bộ. Tuy vậy, nếu API để lộ node, chỉ số mảng hoặc con trỏ nội bộ, việc đổi cách cài đặt có thể phá vỡ tính đóng gói.
+That is a major benefit of ADTs: you can swap representations to suit a workload without forcing every call site to understand internal storage. However, if an API leaks internal nodes, array indices, or pointers, changing implementations breaks encapsulation.
 
-## 3. Cách 1: queue bằng mảng vòng
+## 3. Approach 1: Queue with a Circular Array
 
-### Ý tưởng
+### Idea
 
-Nếu dùng mảng thông thường và luôn dịch tất cả phần tử về đầu sau mỗi lần dequeue(), thao tác lấy phần tử có thể tốn O(n). Ta có thể tránh việc dịch bằng cách xem mảng như một vòng tròn.
+If you use a plain array and shift every element toward the front after each `dequeue()`, removing an element can cost O(n). You avoid shifting by treating the array as a ring.
 
-Ta lưu:
+Store:
 
-- buffer: vùng chứa có dung lượng capacity.
-- head: vị trí phần tử đầu queue.
-- count: số phần tử hiện có.
+- `buffer`: storage array of size `capacity`.
+- `head`: index of the front queue element.
+- `count`: current number of elements.
 
-Vị trí cuối để ghi phần tử mới được tính bằng:
+The back index for writing a new element is computed as:
 
 \[
 tail = (head + count) \bmod capacity
 \]
 
-Sau khi lấy phần tử đầu, cập nhật:
+After removing the front element, update:
 
 \[
 head = (head + 1) \bmod capacity
 \]
 
-Dùng count giúp phân biệt rõ queue rỗng (count = 0) và queue đầy (count = capacity), kể cả khi head và tail có cùng chỉ số.
+Tracking `count` cleanly separates an empty queue (`count = 0`) from a full queue (`count = capacity`), even when `head` and `tail` share the same index.
 
-### Bất biến
+### Invariants
 
-Mảng vòng phải giữ các điều kiện:
+The circular array must maintain:
 
-1. 0 <= count <= capacity.
-2. capacity > 0.
-3. Nếu queue không rỗng, phần tử đầu nằm tại buffer[head].
-4. Các phần tử logic của queue chiếm count vị trí liên tiếp theo vòng tròn, bắt đầu từ head.
-5. size() luôn bằng count.
+1. `0 <= count <= capacity`.
+2. `capacity > 0`.
+3. If non-empty, the front element sits at `buffer[head]`.
+4. Logical queue elements occupy `count` consecutive circular slots starting from `head`.
+5. `size()` always equals `count`.
 
 ### Pseudocode
 
@@ -143,11 +143,11 @@ class CircularArrayQueue<T>:
         return Some(value)
 ~~~
 
-EMPTY_SLOT ở đây là ký hiệu nội bộ để giải phóng tham chiếu hoặc đánh dấu ô không còn chứa phần tử. Nếu kiểu T cho phép lưu mọi giá trị, kể cả null, trạng thái ô trống phải được biểu diễn riêng hoặc được quản lý bằng count; không được nhầm null hợp lệ với ô trống.
+`EMPTY_SLOT` here is an internal marker to drop references or mark the slot vacant. If type `T` permits storing any value including `null`, empty slots must be tracked separately or managed via `count`; never confuse a valid `null` element with an empty slot.
 
-### Mở rộng dung lượng
+### Growing Capacity
 
-Nếu queue đầy, có thể tăng dung lượng, thường gấp đôi. Phải sao chép các phần tử theo thứ tự logic từ head sang mảng mới bắt đầu ở chỉ số 0:
+When the queue fills, expand capacity—typically doubling. Copy elements in logical order starting from `head` into index 0 of the new array:
 
 ~~~text
 grow():
@@ -163,14 +163,14 @@ grow():
     head = 0
 ~~~
 
-Việc sao chép tốn O(n), nhưng không xảy ra ở mỗi lần thêm. Với chiến lược tăng dung lượng theo cấp số nhân, chi phí enqueue là O(1) khấu hao trong một chuỗi thao tác. Một lần enqueue cụ thể vẫn có thể tốn O(n) khi phải mở rộng mảng.
+Copying takes O(n), though it does not happen on every insertion. With exponential growth, `enqueue` costs O(1) amortized across a sequence of operations. Any individual `enqueue` that triggers a resize still costs O(n).
 
-### Ví dụ trạng thái
+### State Trace Example
 
-Giả sử mảng có dung lượng 5:
+Suppose the array has capacity 5:
 
 ~~~text
-Ban đầu:
+Initially:
 buffer = [ _, _, _, _, _ ]
 head = 0, count = 0
 
@@ -178,36 +178,36 @@ enqueue(A), enqueue(B), enqueue(C):
 buffer = [ A, B, C, _, _ ]
 head = 0, count = 3
 
-dequeue() lấy A:
+dequeue() returns A:
 buffer = [ _, B, C, _, _ ]
 head = 1, count = 2
 
 enqueue(D), enqueue(E), enqueue(F):
 buffer = [ F, B, C, D, E ]
 head = 1, count = 5
-Thứ tự logic: B -> C -> D -> E -> F
+Logical order: B -> C -> D -> E -> F
 ~~~
 
-Mảng vật lý trông không theo thứ tự từ trái sang phải, nhưng thứ tự logic vẫn được xác định bởi head và count.
+The physical array is not laid out left-to-right, yet logical order remains uniquely determined by `head` and `count`.
 
-## 4. Cách 2: queue bằng danh sách liên kết đơn
+## 4. Approach 2: Queue with a Singly Linked List
 
-### Ý tưởng
+### Idea
 
-Mỗi node chứa giá trị và con trỏ next. Queue giữ hai con trỏ:
+Each node holds a value and a `next` pointer. The queue maintains two pointers:
 
-- head: node đầu, nơi dequeue lấy phần tử.
-- tail: node cuối, nơi enqueue nối thêm node mới.
+- `head`: first node, where `dequeue` removes elements.
+- `tail`: last node, where `enqueue` appends new nodes.
 
-Nếu duy trì đúng cả hai con trỏ, thêm cuối và lấy đầu đều không cần duyệt toàn danh sách.
+Maintaining both pointers avoids traversing the whole list on back insertions or front removals.
 
-### Bất biến
+### Invariants
 
-1. Queue rỗng khi và chỉ khi head == null và tail == null.
-2. Nếu queue không rỗng, head và tail đều khác null.
-3. tail.next == null.
-4. Từ head lần theo next sẽ tới tail.
-5. size bằng số node có thể đi tới từ head.
+1. Queue is empty iff `head == null` and `tail == null`.
+2. When non-empty, both `head` and `tail` are non-null.
+3. `tail.next == null`.
+4. Following `next` from `head` reaches `tail`.
+5. `size` equals the number of nodes reachable from `head`.
 
 ### Pseudocode
 
@@ -260,30 +260,30 @@ class LinkedQueue<T>:
         return Some(value)
 ~~~
 
-release(oldHead) biểu thị việc kết thúc quyền sở hữu node trong mô hình quản lý bộ nhớ thủ công; trong ngôn ngữ có garbage collector, node sẽ được thu hồi khi không còn tham chiếu.
+`release(oldHead)` denotes ending node ownership under manual memory management; in garbage-collected languages, the node is reclaimed once unreachable.
 
-Điểm dễ sai nhất là trường hợp queue chỉ có một node. Khi dequeue lấy node đó, head trở thành null và phải đặt tail về null. Nếu quên cập nhật tail, lần enqueue kế tiếp có thể nối vào node cũ hoặc làm hỏng cấu trúc.
+The most error-prone spot is a single-node queue. When `dequeue` removes that node, `head` becomes `null` and `tail` must also be set to `null`. Forgetting to update `tail` causes the next `enqueue` to attach onto the old freed node or corrupt the structure.
 
-### Chi phí
+### Costs
 
-- enqueue: O(1).
-- dequeue: O(1).
-- peek: O(1).
-- size: O(1) nếu lưu count.
-- Bộ nhớ: O(n) cho n node, cộng overhead con trỏ và metadata cấp phát.
+- `enqueue`: O(1).
+- `dequeue`: O(1).
+- `peek`: O(1).
+- `size`: O(1) if `count` is maintained.
+- Memory: O(n) for n nodes, plus pointer and allocator metadata overhead.
 
-Ưu điểm là không cần sao chép toàn bộ dữ liệu khi queue tăng kích thước. Nhược điểm là mỗi node cần cấp phát riêng, tốn thêm bộ nhớ cho con trỏ và có thể làm giảm tính cục bộ cache.
+The advantage is never copying all data during growth. The downside is per-node allocation, extra pointer memory, and potentially poorer cache locality.
 
-## 5. Cách 3: queue bằng hai stack
+## 5. Approach 3: Queue with Two Stacks
 
-### Ý tưởng
+### Idea
 
-Stack tuân theo LIFO (*Last In, First Out*). Ta có thể dùng hai stack để tạo hành vi FIFO:
+A stack follows LIFO (*Last In, First Out*). Two stacks can implement FIFO behavior:
 
-- input: nhận mọi phần tử mới bằng push.
-- output: cung cấp phần tử cũ nhất bằng pop.
+- `input`: receives all new elements via `push`.
+- `output`: serves the oldest elements via `pop`.
 
-Khi output còn phần tử, lấy trực tiếp từ output. Chỉ khi output rỗng mới chuyển toàn bộ phần tử từ input sang output. Thứ tự bị đảo một lần khi chuyển, khiến phần tử được thêm sớm nhất nằm trên đỉnh output.
+While `output` has elements, pop directly from `output`. Only when `output` is empty do we transfer all elements from `input` to `output`. Transferring reverses order once, placing the earliest inserted element on top of `output`.
 
 ### Pseudocode
 
@@ -323,21 +323,21 @@ class TwoStackQueue<T>:
         return Some(output.pop())
 ~~~
 
-Điều kiện if output.isEmpty() là thiết yếu. Nếu chuyển phần tử mỗi lần gọi dequeue, thứ tự có thể sai hoặc chi phí tăng không cần thiết.
+The guard `if output.isEmpty()` is essential. Transferring elements on every `dequeue` call would break ordering or add needless cost.
 
-### Ví dụ
+### Example
 
 ~~~text
 enqueue(A), enqueue(B), enqueue(C)
 
-input:  [A, B, C]   (C ở đỉnh)
+input:  [A, B, C]   (C on top)
 output: []
 
-Lần dequeue đầu:
-chuyển C, B, A từ input sang output
+First dequeue:
+transfer C, B, A from input to output
 
 input:  []
-output: [C, B, A]  (A ở đỉnh)
+output: [C, B, A]  (A on top)
 
 dequeue() -> A
 dequeue() -> B
@@ -348,45 +348,45 @@ output: [C]
 
 dequeue() -> C
 
-dequeue tiếp:
-output rỗng nên chuyển D sang output
+Next dequeue:
+output is empty, so transfer D to output
 dequeue() -> D
 ~~~
 
-Queue vẫn trả về A, B, C, D theo đúng thứ tự thêm.
+The queue still yields A, B, C, D in exact insertion order.
 
-### Chi phí khấu hao
+### Amortized Cost
 
-enqueue luôn O(1). Một lần dequeue có thể O(n) nếu phải chuyển n phần tử từ input sang output. Nhưng mỗi phần tử chỉ được:
+`enqueue` is always O(1). A single `dequeue` can take O(n) if it must move n elements from `input` to `output`. However, each element is only ever:
 
-1. Push vào input một lần.
-2. Pop khỏi input và push vào output tối đa một lần.
-3. Pop khỏi output một lần.
+1. Pushed onto `input` once.
+2. Popped from `input` and pushed onto `output` at most once.
+3. Popped from `output` once.
 
-Vì vậy, với m thao tác trên queue, tổng số lần thao tác stack tỷ lệ với số phần tử được thêm và lấy ra. Chi phí khấu hao của dequeue là O(1), dù chi phí tệ nhất của một lần gọi riêng lẻ có thể là O(n).
+Thus, over m queue operations, total stack operations are proportional to the elements inserted and removed. Amortized cost per `dequeue` is O(1), even though worst-case cost for an individual call is O(n).
 
-Đây là khác biệt quan trọng giữa **worst-case per operation** và **amortized complexity**. Nếu ứng dụng cần giới hạn độ trễ cho từng lần lấy, một thao tác chuyển hàng loạt có thể gây đỉnh độ trễ. Nếu mục tiêu là tổng thông lượng trên chuỗi thao tác, chi phí khấu hao thường là thước đo phù hợp hơn.
+This highlights a crucial distinction between **worst-case per operation** and **amortized complexity**. If an application needs strict per-operation latency bounds, a bulk transfer can trigger a latency spike. If the goal is overall throughput across an operation sequence, amortized cost is usually the right metric.
 
-## 6. So sánh ba cách cài đặt queue
+## 6. Comparing the Three Queue Implementations
 
-| Tiêu chí | Mảng vòng | Danh sách liên kết | Hai stack |
+| Criterion | Circular Array | Linked List | Two Stacks |
 |---|---|---|---|
-| enqueue | O(1) khấu hao; có lần O(n) khi grow | O(1) | O(1) |
-| dequeue | O(1) | O(1) | O(1) khấu hao; có lần O(n) khi refill |
-| peek | O(1) | O(1) | O(1) khấu hao do có thể refill |
-| Bộ nhớ | O(capacity), có thể còn chỗ trống | O(n), mỗi node có overhead | O(n), lưu ở hai stack |
-| Cấp phát | Theo từng lần tăng mảng | Thường theo từng node | Phụ thuộc cách cài stack |
-| Tính cục bộ cache | Thường tốt | Có thể kém do node rải rác | Tùy cách cài stack; mảng stack thường tốt |
-| Độ trễ từng thao tác | Có đỉnh khi mở rộng | Tương đối đều, nhưng có cấp phát | Có đỉnh khi chuyển stack |
-| Phù hợp | Queue kích thước biến động, thao tác FIFO thường xuyên | Cần kích thước linh hoạt và tránh sao chép mảng | Muốn tận dụng stack để tạo queue, chấp nhận độ trễ khấu hao |
+| `enqueue` | O(1) amortized; occasional O(n) on grow | O(1) | O(1) |
+| `dequeue` | O(1) | O(1) | O(1) amortized; occasional O(n) on refill |
+| `peek` | O(1) | O(1) | O(1) amortized due to possible refill |
+| Memory | O(capacity), may hold slack space | O(n), per-node overhead | O(n), stored across two stacks |
+| Allocations | On each array growth | Typically per node | Depends on stack implementation |
+| Cache locality | Usually good | Can be poor due to scattered nodes | Depends on stack; array stacks are usually good |
+| Per-op latency | Spikes on expansion | Relatively smooth, though allocates | Spikes on stack transfer |
+| Best fit | Dynamic-size queues with frequent FIFO ops | Flexible size while avoiding array copies | Building a queue from stacks, accepting amortized spikes |
 
-Không có cách nào thắng trong mọi trường hợp. Mảng vòng thường là lựa chọn tốt khi cần hiệu năng và tính cục bộ. Danh sách liên kết hữu ích khi muốn tránh resize và chấp nhận overhead node. Hai stack có giá trị sư phạm và hữu ích khi stack là thành phần sẵn có, nhưng cần hiểu độ trễ chuyển phần tử.
+No implementation wins across every criterion. Circular arrays are usually best for raw performance and locality. Linked lists help avoid resizing when node overhead is acceptable. Two stacks are pedagogically valuable and handy when stacks already exist, provided transfer spikes are understood.
 
-## 7. Kiểm thử cùng một hợp đồng bằng mô hình tham chiếu
+## 7. Testing the Same Contract with a Reference Model
 
-Cách hiệu quả để kiểm tra nhiều cài đặt là dùng một mô hình đơn giản, dễ tin cậy làm **reference model**. Với queue, có thể dùng một mảng hoặc danh sách tuần tự trong bộ kiểm thử. Mỗi lệnh được áp dụng lên cả queue đang kiểm tra và mô hình; kết quả phải giống nhau.
+An effective way to verify multiple implementations is using a simple, trustworthy **reference model**. For a queue, a sequential array or list in the test suite works well. Every command runs on both the queue under test and the model; outcomes must match.
 
-Ví dụ, bộ lệnh:
+Example command sequence:
 
 ~~~text
 enqueue(10)
@@ -399,7 +399,7 @@ dequeue()
 dequeue()
 ~~~
 
-Kết quả mong đợi:
+Expected outcomes:
 
 ~~~text
 peek()    -> Some(10)
@@ -410,7 +410,7 @@ dequeue() -> None
 size()    -> 0
 ~~~
 
-Một hàm kiểm thử khái quát:
+A generic test helper:
 
 ~~~text
 runSequence(queue, reference, commands):
@@ -423,26 +423,26 @@ runSequence(queue, reference, commands):
         assert queue.isEmpty() == reference.isEmpty()
 ~~~
 
-Không chỉ kiểm tra kết quả trả về. Sau mỗi thao tác, cần kiểm tra cả trạng thái quan sát được như size() và isEmpty(). Với cài đặt có thể truy cập trạng thái nội bộ trong test, có thể kiểm tra thêm bất biến riêng của từng biểu diễn.
+Do not check return values alone. After each operation, check observable state such as `size()` and `isEmpty()`. For implementations whose internals are accessible in tests, also check representation-specific invariants.
 
-## 8. Những trường hợp biên cần kiểm tra
+## 8. Edge Cases to Test
 
-Một bộ kiểm thử tốt phải bao phủ các trường hợp thường gây lỗi:
+A strong test suite must cover common failure points:
 
-1. Gọi dequeue() trên queue rỗng.
-2. Gọi peek() trên queue rỗng.
-3. Thêm một phần tử rồi lấy ra ngay.
-4. Thêm nhiều phần tử và lấy hết theo FIFO.
-5. Thêm phần tử trùng lặp.
-6. Lưu các giá trị đặc biệt như 0, số âm hoặc null nếu kiểu dữ liệu cho phép.
-7. Thêm sau khi queue đã trở về rỗng.
-8. Với mảng vòng, cho head chạy qua cuối mảng rồi tiếp tục thêm để kiểm tra wrap-around.
-9. Với mảng vòng, kích hoạt grow khi dữ liệu đang nằm vắt qua cuối và đầu buffer.
-10. Với danh sách liên kết, xóa node cuối cùng rồi thêm lại để kiểm tra cả head và tail.
-11. Với hai stack, thêm nhiều phần tử, chuyển một phần sang output, rồi thêm phần tử mới vào input.
-12. Gọi size() nhiều lần trong các trạng thái khác nhau để phát hiện bộ đếm bị lệch.
+1. Calling `dequeue()` on an empty queue.
+2. Calling `peek()` on an empty queue.
+3. Enqueuing one element and immediately dequeuing it.
+4. Enqueuing many elements and draining all in FIFO order.
+5. Enqueuing duplicate elements.
+6. Storing special values like 0, negative numbers, or `null` if permitted by the type.
+7. Enqueuing after the queue has returned to empty.
+8. For circular arrays, driving `head` past the end of the array and continuing to enqueue to test wrap-around.
+9. For circular arrays, triggering `grow` while data wraps across the end and start of the buffer.
+10. For linked lists, removing the last node and enqueuing again to verify both `head` and `tail`.
+11. For two stacks, enqueuing several items, transferring part to `output`, then enqueuing new items into `input`.
+12. Calling `size()` repeatedly across states to catch counter drift.
 
-Một chuỗi ngắn nhưng có thể bắt lỗi mảng vòng:
+A short sequence that catches circular-array bugs:
 
 ~~~text
 enqueue(A), enqueue(B), enqueue(C)
@@ -456,22 +456,22 @@ dequeue() -> E
 dequeue() -> F
 ~~~
 
-Nếu buffer có dung lượng nhỏ, chuỗi này buộc chỉ số ghi đi qua cuối mảng. Nó giúp phát hiện lỗi tính tail hoặc cập nhật head.
+With a small buffer capacity, this forces write indices past the end of the array, exposing `tail` calculation or `head` update bugs.
 
-## 9. Kiểm thử ngẫu nhiên và kiểm thử thuộc tính
+## 9. Randomized Testing and Property-Based Testing
 
-Sau khi kiểm thử các ví dụ cố định, có thể tạo hàng nghìn chuỗi thao tác ngẫu nhiên. Mỗi thao tác được chọn từ enqueue, dequeue, peek, size và isEmpty. Kết quả của cài đặt phải khớp reference model sau mỗi bước.
+After verifying fixed examples, generate thousands of random operation sequences. Each step picks from `enqueue`, `dequeue`, `peek`, `size`, and `isEmpty`. The implementation's output must match the reference model at every step.
 
-Các thuộc tính cần giữ:
+Properties that must hold:
 
-- Kết quả dequeue() là phần tử được thêm sớm nhất trong số phần tử chưa lấy.
-- peek() trả cùng phần tử mà dequeue() sẽ lấy, nhưng không thay đổi trạng thái.
-- size() bằng số lần enqueue thành công trừ số lần dequeue thành công.
-- isEmpty() đúng khi và chỉ khi size() == 0.
-- Nếu queue rỗng, dequeue() và peek() tuân theo quy tắc rỗng đã định nghĩa.
-- Một chuỗi enqueue x1, x2, ..., xn rồi dequeue n lần phải trả x1, x2, ..., xn.
+- `dequeue()` returns the earliest added unremoved element.
+- `peek()` returns the same element `dequeue()` would remove, without mutating state.
+- `size()` equals successful enqueues minus successful dequeues.
+- `isEmpty()` is true iff `size() == 0`.
+- When empty, `dequeue()` and `peek()` obey the defined empty contract.
+- Enqueuing `x1, x2, ..., xn` then dequeuing n times must return `x1, x2, ..., xn`.
 
-Pseudocode tạo chuỗi ngẫu nhiên:
+Pseudocode for random sequences:
 
 ~~~text
 for seed in testSeeds:
@@ -489,85 +489,85 @@ for seed in testSeeds:
         assert q.isEmpty() == model.isEmpty()
 ~~~
 
-Lưu seed và chuỗi lệnh khi thất bại để có thể tái hiện lỗi. Nếu một test ngẫu nhiên phát hiện lỗi, hãy rút gọn chuỗi lệnh thành ví dụ nhỏ nhất có thể tái hiện; một lỗi wrap-around có thể chỉ cần vài lần enqueue và dequeue.
+Save the seed and command sequence on failure so the bug is reproducible. When a random test catches a bug, shrink the sequence to the smallest reproducing example; a wrap-around bug often needs just a handful of enqueues and dequeues.
 
-## 10. Áp dụng phương pháp cho các ADT khác
+## 10. Applying the Approach to Other ADTs
 
-Cùng một cách làm có thể áp dụng cho stack, priority queue và set/map.
+The exact same methodology applies to stacks, priority queues, and sets/maps.
 
-### Stack: mảng động và danh sách liên kết
+### Stack: Dynamic Array vs. Linked List
 
-Hợp đồng stack gồm push, pop, top, isEmpty và size. Cả mảng động lẫn danh sách liên kết đều có thể cài đặt push/pop ở đỉnh với O(1) khấu hao hoặc O(1) tương ứng. Mảng có lợi thế cục bộ cache; danh sách liên kết không cần resize nhưng cấp phát node riêng.
+The stack contract covers `push`, `pop`, `top`, `isEmpty`, and `size`. Both dynamic arrays and linked lists implement top push/pop in O(1) amortized or O(1) respectively. Arrays offer cache locality; linked lists avoid resizing while allocating per node.
 
-Bất biến của stack là phần tử được pop tiếp theo phải là phần tử được push gần nhất chưa bị lấy ra. Test cần kiểm tra chuỗi push xen kẽ pop, pop trên stack rỗng, và nhiều giá trị trùng nhau.
+The stack invariant is that the next popped element is the most recently pushed unremoved element. Tests should cover interleaved pushes and pops, popping an empty stack, and duplicate values.
 
-### Priority queue: mảng đã sắp xếp và binary heap
+### Priority Queue: Sorted Array vs. Binary Heap
 
-Priority queue trả về phần tử có độ ưu tiên cao nhất hoặc thấp nhất tùy hợp đồng.
+A priority queue returns the highest- or lowest-priority element depending on contract.
 
-- Mảng đã sắp xếp có thể lấy phần tử ưu tiên nhất ở O(1), nhưng chèn thường O(n).
-- Binary heap cho chèn và lấy phần tử ưu tiên nhất O(log n), xem phần tử đầu O(1).
+- A sorted array retrieves the top-priority element in O(1), yet insertion usually costs O(n).
+- A binary heap inserts and extracts the top-priority element in O(log n), peeking the top in O(1).
 
-Nếu workload chủ yếu chèn rồi lấy một lần, mảng chưa sắp xếp cũng có thể hợp lý: chèn O(1), tìm và lấy phần tử tốt nhất O(n). Một ADT có thể có nhiều biểu diễn với trade-off khác nhau.
+If a workload mostly inserts and extracts once, an unsorted array can also make sense: O(1) insert, O(n) find-and-extract. One ADT supports multiple representations with distinct trade-offs.
 
-### Set: danh sách, bảng băm và cây
+### Set: List, Hash Table, and Tree
 
-Set lưu các phần tử duy nhất. Hợp đồng thường có add, remove, contains và size.
+A set stores unique elements. Its contract usually includes `add`, `remove`, `contains`, and `size`.
 
-- Danh sách tuyến tính dễ cài đặt, contains O(n).
-- Bảng băm có contains O(1) kỳ vọng.
-- Cây tìm kiếm cân bằng có contains O(log n) và hỗ trợ duyệt theo thứ tự.
+- A linear list is simple to implement with O(n) `contains`.
+- A hash table offers O(1) expected `contains`.
+- A balanced search tree offers O(log n) `contains` and ordered traversal.
 
-Khi so sánh, phải kiểm tra thuộc tính duy nhất: thêm một phần tử đã tồn tại không làm tăng size nếu hợp đồng quy định set không chứa bản sao. Với cây, cần kiểm tra thứ tự duyệt; với bảng băm, không được giả định thứ tự phần tử ổn định nếu API không cam kết.
+When comparing, check uniqueness: adding an existing element must not increment `size` if the contract specifies no duplicates. For trees, verify traversal order; for hash tables, never assume stable iteration order unless guaranteed by the API.
 
-## 11. Đọc kết quả đo và chọn biểu diễn
+## 11. Interpreting Measurements and Choosing a Representation
 
-Sau khi các cài đặt vượt qua cùng bộ kiểm thử, mới so sánh hiệu năng. Dùng cùng dữ liệu, cùng chuỗi thao tác và cùng môi trường chạy. Đo riêng workload thiên enqueue, thiên dequeue, đọc peek nhiều, hoặc hỗn hợp.
+Only after all implementations pass the same test suite should you compare performance. Use identical data, identical operation sequences, and identical runtime environments. Measure enqueue-heavy, dequeue-heavy, peek-heavy, and mixed workloads separately.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Thời gian trung vị và p95/p99 của từng thao tác.
-- Thông lượng tổng thể.
-- Bộ nhớ đỉnh và bộ nhớ trên mỗi phần tử.
-- Số lần cấp phát và giải phóng.
-- Số lần grow của mảng vòng.
-- Số phần tử được chuyển trong các lần refill của queue hai stack.
+- Median and p95/p99 latency per operation.
+- Overall throughput.
+- Peak memory and memory per element.
+- Allocation and deallocation counts.
+- Circular array growth count.
+- Number of elements moved during two-stack refills.
 
-Đừng chỉ đo tổng thời gian của một chuỗi ngắn. Mảng vòng có thể chậm ở lần grow nhưng nhanh ở phần lớn thao tác; queue hai stack có thể có một lần dequeue đắt khi refill; danh sách liên kết có thể tốn chi phí cấp phát nhưng giữ độ trễ thao tác đều hơn.
+Do not measure only total duration of a short sequence. A circular array can pause on `grow` while speeding through most operations; a two-stack queue can hit an expensive `dequeue` on refill; a linked list pays per-node allocation yet keeps per-operation latency steadier.
 
-Lựa chọn dựa trên workload:
+Choose by workload:
 
-- Queue có giới hạn dung lượng đã biết và cần độ trễ đều: mảng vòng cố định có thể phù hợp.
-- Queue thay đổi kích thước và muốn truy cập tuần tự: mảng vòng có mở rộng thường hợp lý.
-- Cần thêm/lấy đầu-cuối với node ổn định hoặc kích thước không biết trước: danh sách liên kết có thể phù hợp.
-- Muốn xây queue từ hai stack có sẵn: hai stack là cách cài đặt rõ ràng, nhưng cần chấp nhận lần refill có chi phí O(n).
+- Known bounded capacity and steady latency needed: a fixed circular array fits well.
+- Variable size and sequential access desired: a growable circular array usually works best.
+- Stable nodes or unknown size with head/tail operations: a linked list can fit.
+- Building a queue atop existing stacks: two stacks are clean, provided O(n) refill spikes are acceptable.
 
-## 12. Checklist khi cài đặt cùng một ADT nhiều lần
+## 12. Checklist When Implementing One ADT Multiple Ways
 
-Trước khi hoàn tất một phiên bản, hãy kiểm tra:
+Before signing off on an implementation, verify:
 
-- [ ] Các phiên bản dùng cùng một hợp đồng thao tác.
-- [ ] Quy tắc xử lý rỗng và giá trị đặc biệt được thống nhất.
-- [ ] Mỗi cách biểu diễn có bất biến được viết rõ.
-- [ ] Mọi thao tác cập nhật đều giữ bất biến sau khi hoàn tất.
-- [ ] Trường hợp một phần tử và chuyển từ rỗng sang không rỗng được kiểm tra.
-- [ ] Trường hợp quay vòng, mở rộng hoặc chuyển stack được kiểm tra.
-- [ ] Các phiên bản được chạy qua cùng test suite và reference model.
-- [ ] Test ngẫu nhiên có seed để tái hiện lỗi.
-- [ ] Benchmark dùng workload đại diện và đo cả thời gian lẫn bộ nhớ.
-- [ ] Quyết định cuối cùng nêu rõ trade-off, thay vì chỉ nêu Big-O.
+- [ ] All versions follow the exact same operation contract.
+- [ ] Empty handling and special values are standardized.
+- [ ] Each representation has explicitly written invariants.
+- [ ] Every mutating operation preserves invariants upon completion.
+- [ ] Single-element cases and empty-to-non-empty transitions are tested.
+- [ ] Wrap-around, expansion, or stack-transfer cases are tested.
+- [ ] All versions run through the same test suite and reference model.
+- [ ] Random tests save seeds to reproduce failures.
+- [ ] Benchmarks use representative workloads and measure both time and memory.
+- [ ] Final choices state concrete trade-offs instead of citing Big-O alone.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-1. ADT mô tả điều gì và vì sao nó không nên phụ thuộc vào cách lưu trữ?
-2. Vì sao queue bằng mảng thường cần mảng vòng thay vì dịch phần tử sau mỗi lần dequeue?
-3. Bất biến nào giúp phân biệt queue rỗng và đầy trong cài đặt mảng vòng dùng count?
-4. Vì sao phải đặt tail = null khi dequeue node cuối cùng trong queue liên kết?
-5. Vì sao queue bằng hai stack chỉ chuyển phần tử khi stack output rỗng?
-6. Phân biệt worst-case O(n) của một lần dequeue với chi phí khấu hao O(1) của queue hai stack.
-7. Hãy viết một chuỗi thao tác có thể phát hiện lỗi wrap-around trong mảng vòng.
-8. Làm thế nào dùng reference model để kiểm tra nhiều cài đặt cùng một hợp đồng?
-9. Nếu queue cần giới hạn độ trễ cho từng thao tác, yếu tố nào có thể khiến mảng động hoặc hai stack không phù hợp?
-10. Hãy chọn một ADT khác và đề xuất hai cách biểu diễn, bất biến và bộ test chung cho chúng.
+1. What does an ADT describe, and why should it not depend on storage layout?
+2. Why do array-backed queues typically use circular arrays instead of shifting elements after each `dequeue`?
+3. Which invariant distinguishes an empty queue from a full queue in a `count`-based circular array?
+4. Why must `tail = null` be set when dequeuing the final node in a linked queue?
+5. Why does a two-stack queue transfer elements only when the `output` stack is empty?
+6. Distinguish the O(n) worst-case of a single `dequeue` from the O(1) amortized cost of a two-stack queue.
+7. Write a short operation sequence capable of catching a circular-array wrap-around bug.
+8. How can a reference model test multiple implementations of the same contract?
+9. If a queue requires strict per-operation latency bounds, what could make a dynamic array or two-stack queue unsuitable?
+10. Pick another ADT and propose two representations, their invariants, and a shared test suite for them.
 
-Thực hành nhiều cách cài đặt cùng một ADT giúp ta tách biệt hành vi mà người dùng cần với cấu trúc dữ liệu bên trong. Khi hợp đồng và bộ kiểm thử được giữ cố định, ta có thể so sánh công bằng các biểu diễn, hiểu rõ trade-off và chọn cách phù hợp với workload thay vì dựa vào trực giác.
+Practicing multiple implementations of the same ADT separates user-facing behavior from internal data storage. Holding the contract and test suite fixed lets you compare representations fairly, understand trade-offs, and choose based on workload rather than intuition.

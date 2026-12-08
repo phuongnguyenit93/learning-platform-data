@@ -1,30 +1,30 @@
-# Xác định SLO, độ trễ p95/p99 và tải tìm kiếm thực tế
+# Defining SLOs, p95/p99 Latency, and Realistic Search Workloads
 
-Tối ưu Elasticsearch bắt đầu bằng việc xác định **dịch vụ tìm kiếm cần đáp ứng điều gì, ở tải nào và đo bằng cách nào**. Một truy vấn chạy nhanh trong Dev Tools chưa chứng minh hệ thống đáp ứng production. Khi có nhiều request đồng thời, dữ liệu lớn, shard fan-out, cache lạnh, aggregation và indexing chạy cùng lúc, độ trễ của một phần nhỏ request có thể tăng mạnh dù độ trễ trung bình vẫn đẹp.
+Optimizing Elasticsearch begins by defining **what the search service must deliver, under what load, and how it is measured**. A query that runs fast in Dev Tools does not prove the system meets production requirements. Under many concurrent requests, large datasets, shard fan-out, cold caches, aggregations, and concurrent indexing, the latency of a small fraction of requests can spike sharply even when the average latency still looks good.
 
-Bài học thuộc chương **Tối ưu tìm kiếm** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung hướng dẫn xác định SLI/SLO cho search API, đọc p50/p95/p99, phân biệt thời gian phía client với `took` của Elasticsearch, mô tả workload thật, thu thập số liệu node/index, theo dõi queue/rejection, xây dựng benchmark có tải ổn định và dùng kết quả để ra quyết định tối ưu.
+This lesson belongs to the **Search Optimization** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. It covers defining SLIs/SLOs for a search API, reading p50/p95/p99 percentiles, distinguishing client-side latency from Elasticsearch's `took`, characterizing realistic workloads, collecting node/index metrics, tracking queues and rejections, building steady-load benchmarks, and using the results to drive optimization decisions.
 
-Mục tiêu là tạo được một đường cơ sở có thể lặp lại: **SLO rõ ràng → workload đại diện → phép đo đáng tin → tìm nút thắt → thay đổi có kiểm soát → đo lại**. Khi chưa có đường cơ sở, việc tăng shard, replica, heap hoặc thread pool thường chỉ chuyển vấn đề sang một tài nguyên khác.
+The goal is to establish a repeatable baseline: **clear SLO → representative workload → reliable measurements → identify bottleneck → controlled change → re-measure**. Without a baseline, increasing shards, replicas, heap, or thread pools often just shifts the bottleneck to another resource.
 
-## 1. Vì sao phải xác định SLO trước khi tối ưu?
+## 1. Why Define SLOs Before Optimizing?
 
-Elasticsearch có thể trả lời một truy vấn trong vài mili giây ở môi trường thử nghiệm nhưng chậm hàng trăm mili giây khi chạy đồng thời với hàng trăm request. Hai kết quả không mâu thuẫn: chúng mô tả hai workload khác nhau.
+Elasticsearch can answer a query in a few milliseconds in a test environment yet take hundreds of milliseconds under hundreds of concurrent requests. The two results do not contradict each other: they describe two different workloads.
 
-Nếu chỉ nói “search phải nhanh”, nhóm phát triển và vận hành không có tiêu chí chung để đánh giá. Cần cụ thể hóa:
+Simply saying "search must be fast" gives development and operations teams no shared criterion for evaluation. You need to specify:
 
-- Người dùng gọi endpoint nào và nhận kết quả nào?
-- Bao nhiêu request mỗi giây ở giờ bình thường và giờ cao điểm?
-- Tỷ lệ truy vấn đơn giản, truy vấn nhiều điều kiện, aggregation và autocomplete là bao nhiêu?
-- p95 và p99 tối đa được phép là bao nhiêu?
-- Bao nhiêu lỗi, timeout hoặc HTTP 429 được chấp nhận?
-- Mốc đo nằm ở ứng dụng, gateway hay Elasticsearch?
-- SLO được đánh giá trong cửa sổ thời gian nào?
+- Which endpoint do users call, and what results do they receive?
+- How many requests per second occur during normal hours and peak hours?
+- What is the mix of simple queries, multi-condition queries, aggregations, and autocomplete?
+- What are the maximum allowed p95 and p99 latencies?
+- How many errors, timeouts, or HTTP 429 responses are acceptable?
+- Is the measurement boundary at the application, gateway, or Elasticsearch?
+- Over what time window is the SLO evaluated?
 
-SLO làm rõ điều kiện thành công của dịch vụ. Workload làm rõ điều kiện tải mà hệ thống phải chịu. Percentile cho thấy phần đuôi độ trễ, nơi những request chậm nhất thường làm trải nghiệm người dùng xấu đi.
+An SLO defines the service's success criteria. The workload defines the load conditions the system must withstand. Percentiles expose the latency tail, where the slowest requests typically degrade user experience.
 
-### 1.1. Đường đi của một search request
+### 1.1. The Path of a Search Request
 
-Một request từ trình duyệt hoặc service thường đi qua nhiều lớp:
+A request from a browser or service usually passes through multiple layers:
 
 ~~~mermaid
 flowchart LR
@@ -39,103 +39,103 @@ flowchart LR
     G --> U
 ~~~
 
-Độ trễ người dùng quan sát được có thể gồm:
+User-observed latency may include:
 
-- Thời gian mạng từ client đến gateway và quay lại.
-- Thời gian chờ ở gateway, application queue hoặc connection pool.
-- Thời gian ứng dụng xác thực, tạo Query DSL và serialize request.
-- Thời gian Elasticsearch tiếp nhận, xếp hàng và xử lý search.
-- Thời gian các shard thực thi query/fetch.
-- Thời gian coordinator gộp kết quả và serialize response.
-- Thời gian ứng dụng chuyển đổi kết quả và trả response.
+- Network time from the client to the gateway and back.
+- Wait time at the gateway, application queue, or connection pool.
+- Time for the application to validate inputs, build Query DSL, and serialize the request.
+- Time for Elasticsearch to accept, queue, and execute the search.
+- Time for shards to execute the query and fetch phases.
+- Time for the coordinator to merge results and serialize the response.
+- Time for the application to transform results and return the response.
 
-Nếu SLO được định nghĩa ở API mà dashboard chỉ đo `took` từ Elasticsearch, hai bên đang đo hai đại lượng khác nhau.
+If the SLO is defined at the API level while the dashboard only measures `took` from Elasticsearch, the two sides are measuring two different quantities.
 
-## 2. SLI, SLO và SLA
+## 2. SLI, SLO, and SLA
 
-Ba thuật ngữ có quan hệ nhưng không đồng nghĩa:
+These three terms are related but not synonymous:
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| SLI (Service Level Indicator) | Chỉ số đo chất lượng thực tế | Tỷ lệ request search hoàn thành dưới 200 ms |
-| SLO (Service Level Objective) | Mục tiêu đặt cho SLI trong một cửa sổ | Ít nhất 95% request search dưới 200 ms trong 30 ngày |
-| SLA (Service Level Agreement) | Cam kết dịch vụ với khách hàng, có thể kèm hệ quả thương mại | Cam kết availability và điều khoản service credit |
+| SLI (Service Level Indicator) | Metric measuring actual service quality | Proportion of search requests completing under 200 ms |
+| SLO (Service Level Objective) | Target set for an SLI over a time window | At least 95% of search requests under 200 ms over 30 days |
+| SLA (Service Level Agreement) | Contractual commitment to customers, potentially with commercial consequences | Availability commitment and service credit terms |
 
-SLO thường là mục tiêu nội bộ để điều hành sản phẩm và kỹ thuật. SLA là cam kết chính thức; không nên tự động biến mọi SLO nội bộ thành SLA.
+An SLO is typically an internal target used to guide product and engineering decisions. An SLA is a formal commitment; you should not automatically turn every internal SLO into an SLA.
 
-### 2.1. Chọn SLI phù hợp cho search
+### 2.1. Choosing Appropriate SLIs for Search
 
-Một search API thường cần ít nhất các nhóm SLI sau:
+A search API typically needs at least the following SLI categories:
 
-| Nhóm | SLI có thể đo | Điều cần phản ánh |
+| Category | Measurable SLIs | What It Should Reflect |
 | --- | --- | --- |
-| Latency | p50, p95, p99 client-side | Thời gian người dùng chờ |
-| Availability | Tỷ lệ request thành công | Dịch vụ có trả kết quả hay không |
-| Correctness | Tỷ lệ kết quả hợp lệ theo kiểm tra nghiệp vụ | Kết quả có đáp ứng hợp đồng API không |
-| Saturation | Queue, active tasks, CPU, heap, breaker | Hệ thống còn dư địa chịu tải không |
-| Throughput | Request/second và số query theo loại | Hệ thống đang phục vụ bao nhiêu công việc |
-| Rejection | HTTP 429, search thread-pool rejected | Tải vượt khả năng tiếp nhận hay không |
+| Latency | Client-side p50, p95, p99 | How long users wait |
+| Availability | Successful request ratio | Whether the service returns results |
+| Correctness | Proportion of valid results per business checks | Whether results meet the API contract |
+| Saturation | Queue, active tasks, CPU, heap, breakers | Whether the system has headroom left |
+| Throughput | Requests/second and queries by class | How much work the system is serving |
+| Rejection | HTTP 429, search thread-pool rejected | Whether load exceeds admission capacity |
 
-Không phải mọi metric đều là SLI người dùng. CPU, heap và queue thường là tín hiệu chẩn đoán hoặc cảnh báo sớm; latency, availability và correctness gần với chất lượng dịch vụ hơn.
+Not every metric is a user-facing SLI. CPU, heap, and queues are typically diagnostic signals or early warnings; latency, availability, and correctness are closer to user-perceived service quality.
 
-### 2.2. Định nghĩa request nào được tính
+### 2.2. Defining Which Requests Are Counted
 
-Trước khi tính SLI, hãy định nghĩa mẫu số và mẫu số thành công:
+Before computing an SLI, define the denominator and the successful-request numerator:
 
-- Request nào thuộc search service?
-- Health check, warm-up và internal maintenance có được tính không?
-- Client retry có được tính thành một request hay một logical operation?
-- HTTP 4xx do input không hợp lệ có tính là lỗi dịch vụ không?
-- HTTP 429, timeout, shard failure và partial result được phân loại ra sao?
-- Request bị hủy khi người dùng đổi trang có tính vào latency không?
+- Which requests belong to the search service?
+- Are health checks, warm-ups, and internal maintenance counted?
+- Are client retries counted as one request or one logical operation?
+- Are HTTP 4xx errors caused by invalid input counted as service failures?
+- How are HTTP 429, timeouts, shard failures, and partial results classified?
+- Are requests canceled when a user navigates away included in latency?
 
-Ví dụ, với API tìm kiếm sản phẩm, có thể tính request hợp lệ từ gateway đến response cuối cùng. Request 400 do người dùng gửi sai cú pháp được tách khỏi lỗi hệ thống; request 429, 5xx và timeout được tính là request không thành công. Nếu search trả HTTP 200 nhưng có shard failure và API yêu cầu dữ liệu đầy đủ, ứng dụng nên phân loại kết quả đó là partial/failure theo hợp đồng nghiệp vụ.
+For example, for a product search API, you can count valid requests from the gateway to the final response. HTTP 400 requests due to malformed user syntax are separated from system errors; HTTP 429, 5xx, and timeouts are counted as unsuccessful requests. If search returns HTTP 200 with a shard failure and the API requires complete data, the application should classify that response as partial/failure according to its business contract.
 
-### 2.3. Ví dụ một SLO có thể kiểm chứng
+### 2.3. Example of a Verifiable SLO
 
-Giả sử API `GET /catalog/search` có mục tiêu ban đầu:
+Suppose the `GET /catalog/search` API has the following initial targets:
 
-| SLI | SLO ví dụ | Cửa sổ |
+| SLI | Example SLO | Window |
 | --- | --- | --- |
-| Latency p95 | ≤ 180 ms | 30 ngày |
-| Latency p99 | ≤ 450 ms | 30 ngày |
-| Successful request ratio | ≥ 99,9% | 30 ngày |
-| Search rejection | Theo dõi, không để tăng kéo dài | 5 phút và 1 giờ |
+| Latency p95 | ≤ 180 ms | 30 days |
+| Latency p99 | ≤ 450 ms | 30 days |
+| Successful request ratio | ≥ 99.9% | 30 days |
+| Search rejections | Monitored; no sustained increase | 5 minutes and 1 hour |
 
-Đây chỉ là ví dụ minh họa, không phải ngưỡng mặc định cho Elasticsearch. Mức SLO phải xuất phát từ trải nghiệm người dùng, ngân sách hạ tầng, dependency và số liệu baseline. Nếu ứng dụng có endpoint autocomplete cần phản hồi rất nhanh và endpoint báo cáo aggregation có thể chờ lâu hơn, hãy định nghĩa SLO riêng cho từng nhóm request.
+These are illustrative examples, not default Elasticsearch thresholds. SLO levels must come from user experience requirements, infrastructure budget, dependencies, and baseline measurements. If the application has an autocomplete endpoint requiring very low latency and a reporting aggregation endpoint that can tolerate longer waits, define separate SLOs per request group.
 
-## 3. Hiểu p50, p95 và p99
+## 3. Understanding p50, p95, and p99
 
-Percentile mô tả phân phối latency. Với p95 = 180 ms, khoảng 95% request trong tập mẫu có latency không vượt quá 180 ms; 5% còn lại chậm hơn. Với p99 = 450 ms, khoảng 99% request không vượt quá 450 ms; 1% còn lại nằm ở phần đuôi chậm.
+Percentiles describe the latency distribution. With p95 = 180 ms, roughly 95% of requests in the sample have latency no greater than 180 ms; the remaining 5% are slower. With p99 = 450 ms, roughly 99% of requests do not exceed 450 ms; the remaining 1% lie in the slow tail.
 
-| Percentile | Cách đọc | Câu hỏi nó giúp trả lời |
+| Percentile | How to Read It | Question It Helps Answer |
 | --- | --- | --- |
-| p50 | Trung vị; một nửa request nhanh hơn hoặc bằng mốc này | Trải nghiệm của request điển hình ra sao? |
-| p95 | 95% request nằm dưới hoặc bằng mốc này | Nhóm request chậm hơn bắt đầu ảnh hưởng ra sao? |
-| p99 | 99% request nằm dưới hoặc bằng mốc này | Phần đuôi rất chậm có đang làm hỏng trải nghiệm không? |
-| p99.9 | 99,9% request nằm dưới hoặc bằng mốc này | Có tail latency cực đoan không? |
+| p50 | Median; half of requests are faster than or equal to this mark | What does a typical request experience look like? |
+| p95 | 95% of requests fall at or below this mark | How is the slower group of requests starting to affect users? |
+| p99 | 99% of requests fall at or below this mark | Is the very slow tail degrading the user experience? |
+| p99.9 | 99.9% of requests fall at or below this mark | Are there extreme tail latency outliers? |
 
-### 3.1. Ví dụ đọc phân phối
+### 3.1. Example of Reading a Distribution
 
-Giả sử một cửa sổ có 10.000 request:
+Suppose a window has 10,000 requests:
 
-| Chỉ số | Giá trị |
+| Metric | Value |
 | --- | ---: |
 | p50 | 35 ms |
 | p95 | 160 ms |
 | p99 | 620 ms |
-| p99.9 | 2.400 ms |
+| p99.9 | 2,400 ms |
 | Average | 78 ms |
 
-Average 78 ms có vẻ ổn, nhưng p99 = 620 ms và p99.9 = 2.400 ms cho thấy một nhóm người dùng đang chờ lâu. Nếu chỉ nhìn average, nhóm request chậm bị che khuất bởi phần lớn request nhanh.
+An average of 78 ms looks fine, yet p99 = 620 ms and p99.9 = 2,400 ms show that a segment of users is waiting a long time. Looking only at the average hides the slow requests behind the majority of fast ones.
 
-Khoảng cách giữa p50 và p99 cũng là tín hiệu. p50 ổn nhưng p99 tăng mạnh thường gợi ý một vấn đề chỉ xuất hiện trong điều kiện nhất định: query hiếm nhưng nặng, cache miss, shard nóng, queue backlog, GC, disk I/O hoặc fan-out lớn.
+The gap between p50 and p99 is also a signal. A stable p50 with a spiking p99 often suggests an issue that appears only under specific conditions: rare but heavy queries, cache misses, hot shards, queue backlogs, GC pauses, disk I/O contention, or large fan-out.
 
-### 3.2. Percentile không phải average
+### 3.2. Percentiles Are Not Averages
 
-Không tính p99 bằng cách lấy trung bình các p99 của nhiều node, nhiều route hoặc nhiều khoảng thời gian. Percentile không có tính chất cộng gộp như counter. Ví dụ p99 của hai nhóm có thể khác nhau rất xa; average của hai con số p99 không phải p99 của toàn bộ request.
+Do not compute p99 by averaging the p99 values across multiple nodes, routes, or time intervals. Percentiles are not additive like counters. For example, the p99 of two groups can differ vastly; the average of two p99 numbers is not the p99 of the combined requests.
 
-Muốn gộp đúng, cần histogram bucket có thể cộng gộp hoặc tập quan sát latency đủ chi tiết. Với Prometheus histogram, có thể tính percentile từ tổng bucket theo các chiều cần thiết:
+To aggregate properly, you need mergeable histogram buckets or sufficiently detailed latency observations. With a Prometheus histogram, you can compute percentiles by summing buckets across the required dimensions:
 
 ~~~promql
 histogram_quantile(
@@ -146,7 +146,7 @@ histogram_quantile(
 )
 ~~~
 
-Ví dụ p99:
+Example for p99:
 
 ~~~promql
 histogram_quantile(
@@ -157,41 +157,41 @@ histogram_quantile(
 )
 ~~~
 
-Tên metric và label là ví dụ; ứng dụng cần phát histogram phù hợp. Nếu hệ thống chỉ lưu summary percentile tính ở từng instance, không thể đơn giản cộng hoặc lấy trung bình percentile để tạo percentile toàn cụm.
+The metric and label names are examples; the application must emit an appropriate histogram. If the system only stores per-instance summary percentiles, you cannot simply sum or average those percentiles to produce a cluster-wide percentile.
 
-### 3.3. Cần đủ mẫu để đọc p99
+### 3.3. Enough Samples Are Required to Read p99
 
-p99 là ước lượng từ phần 1% request chậm nhất. Nếu chỉ có 100 request trong cửa sổ, p99 gần như phụ thuộc một quan sát cuối. Nếu có 10.000 request, phần đuôi 1% có khoảng 100 quan sát, giúp kết quả ổn định hơn nhưng vẫn cần xem phân phối và biến động theo thời gian.
+p99 is estimated from the slowest 1% of requests. If there are only 100 requests in a window, p99 depends almost entirely on a single observation at the end. With 10,000 requests, the 1% tail contains roughly 100 observations, making the estimate more stable, though you still need to examine the distribution and variance over time.
 
-Quy tắc thực hành:
+Practical rules:
 
-- Luôn hiển thị request count cùng percentile.
-- Tránh diễn giải p99 từ cửa sổ có rất ít request.
-- Với endpoint lưu lượng thấp, dùng cửa sổ dài hơn hoặc bổ sung phân tích từng request.
-- Không dùng p99.9 khi số mẫu quá ít; con số rất cao có thể chỉ là một outlier.
-- Giữ histogram bucket đủ mịn quanh ngưỡng SLO.
+- Always display the request count alongside percentiles.
+- Avoid interpreting p99 from windows with very few requests.
+- For low-traffic endpoints, use a longer window or supplement with per-request analysis.
+- Do not rely on p99.9 when sample counts are too small; a very high number may just be a single outlier.
+- Keep histogram buckets sufficiently granular around the SLO thresholds.
 
-### 3.4. Theo dõi cả latency và số lượng request
+### 3.4. Track Latency Together With Request Volume
 
-Một dashboard có p99 giảm từ 500 ms xuống 100 ms nhưng traffic giảm từ 1.000 RPS xuống 10 RPS không chứng minh hệ thống đã tối ưu. Luôn đặt latency cạnh throughput, concurrency, error rate và tải node để hiểu bối cảnh.
+A dashboard showing p99 dropping from 500 ms to 100 ms while traffic fell from 1,000 RPS to 10 RPS does not prove the system was optimized. Always view latency alongside throughput, concurrency, error rate, and node load for full context.
 
-## 4. Định nghĩa latency ở đúng ranh giới
+## 4. Defining Latency at the Right Boundary
 
-Có nhiều loại thời gian cần phân biệt:
+There are several types of timing to distinguish:
 
-| Đại lượng | Đo ở đâu | Bao gồm |
+| Quantity | Measured Where | Includes |
 | --- | --- | --- |
-| Client end-to-end latency | Client hoặc API gateway | Mạng, queue, application, Elasticsearch và response |
-| Application processing time | Ứng dụng | Thời gian xử lý nội bộ theo instrumentation |
-| Elasticsearch `took` | Search response | Thời gian Elasticsearch báo đã xử lý request |
-| Rally `service_time` | Load generator | Thời gian gửi request đến khi nhận response |
-| Rally `latency` | Load generator | Có thể bao gồm cả thời gian chờ theo lịch phát request |
-| Shard slow-log duration | Elasticsearch shard | Thời gian query hoặc fetch phase tại shard |
-| Profile timings | Search Profile API | Thời gian chi tiết các thành phần query execution |
+| Client end-to-end latency | Client or API gateway | Network, queue, application, Elasticsearch, and response |
+| Application processing time | Application | Internal processing time via instrumentation |
+| Elasticsearch `took` | Search response | Time Elasticsearch reports spending on the request |
+| Rally `service_time` | Load generator | Time from sending the request to receiving the response |
+| Rally `latency` | Load generator | May also include scheduled wait time before dispatch |
+| Shard slow-log duration | Elasticsearch shard | Query or fetch phase duration at the shard |
+| Profile timings | Search Profile API | Detailed timing of query execution components |
 
-### 4.1. `took` không phải thời gian người dùng chờ
+### 4.1. `took` Is Not the Time the User Waits
 
-Search response có trường `took`, ví dụ:
+A search response includes the `took` field, for example:
 
 ~~~json
 {
@@ -213,48 +213,48 @@ Search response có trường `took`, ví dụ:
 }
 ~~~
 
-`42` là thời gian Elasticsearch báo đã xử lý request theo đồng hồ server, tính bằng milliseconds. Client còn phải gửi request qua mạng và nhận response; ứng dụng có thể còn chờ queue, xử lý JSON hoặc thực hiện logic bổ sung. Vì vậy client latency thường lớn hơn `took`, nhưng không nên giả định chênh lệch luôn cố định.
+`42` is the time in milliseconds that Elasticsearch reports for processing the request on the server clock. The client still has to send the request over the network and receive the response; the application may also wait in queues, parse JSON, or execute additional logic. Therefore, client latency is usually higher than `took`, and you should not assume the difference is constant.
 
-Rally cũng phân biệt `took`, `service_time` và `latency`. Trong throughput mode, request tiếp theo được phát ngay sau response nên latency và service time có thể trùng nhau. Với lịch phát request, latency còn phản ánh thời gian request phải chờ trước khi được phục vụ. Hãy đọc đúng định nghĩa metric của công cụ đang dùng.
+Rally also distinguishes `took`, `service_time`, and `latency`. In throughput mode, the next request is sent immediately after a response, so latency and service time may align. With a scheduled request rate, latency also reflects how long a request had to wait before being served. Always check the metric definitions of the specific tool you are using.
 
-### 4.2. Đo ở hai đầu
+### 4.2. Measure at Both Ends
 
-Nên đo đồng thời:
+You should measure simultaneously:
 
-1. Client-side histogram để biết trải nghiệm API.
-2. Elasticsearch `took` hoặc query log để biết thời gian server.
-3. Shard-level slow log để xác định query/fetch chậm.
-4. Queue và node metrics để phát hiện thời gian chờ hoặc tài nguyên bão hòa.
+1. Client-side histograms to know the API experience.
+2. Elasticsearch `took` or query logs to know server-side duration.
+3. Shard-level slow logs to pinpoint slow query/fetch phases.
+4. Queue and node metrics to detect queuing delays or resource saturation.
 
-Nếu client latency tăng nhưng server duration không đổi, điều tra mạng, gateway, connection pool, app queue, retry và response processing. Nếu cả client latency và server duration cùng tăng, đi sâu vào Elasticsearch query, shard fan-out, queue, CPU, heap, disk và cache.
+If client latency increases while server duration stays flat, investigate the network, gateway, connection pool, application queue, retries, and response processing. If both client latency and server duration rise together, dig into Elasticsearch queries, shard fan-out, queues, CPU, heap, disk, and caches.
 
-## 5. Mô tả tải tìm kiếm thực tế
+## 5. Characterizing Realistic Search Workloads
 
-Benchmark chỉ có giá trị khi phản ánh workload production. Không thể mô tả tải bằng một con số RPS duy nhất.
+A benchmark is only valuable when it reflects the production workload. You cannot describe load with a single RPS number.
 
-### 5.1. Lập danh mục query classes
+### 5.1. Cataloging Query Classes
 
-Phân nhóm request theo chức năng và chi phí:
+Group requests by function and cost:
 
-| Query class | Ví dụ | Đặc điểm cần ghi nhận |
+| Query Class | Example | Characteristics to Record |
 | --- | --- | --- |
-| Exact lookup | Tra cứu mã đơn hàng hoặc ID | Một document, filter theo keyword |
-| Full-text search | Tìm tên sản phẩm hoặc bài viết | Analyzer, scoring, nhiều kết quả |
-| Autocomplete | Gợi ý khi nhập ký tự | Request rất thường xuyên, yêu cầu latency thấp |
-| Filtered listing | Lọc theo category, price, availability | Bool/filter, sort và pagination |
-| Faceted search | Đếm category, brand, range giá | Aggregation và cardinality |
-| Reporting | Tổng hợp theo thời gian hoặc nhóm | Nhiều bucket, dữ liệu lớn |
-| Nested search | Tìm trong nested objects | Join-like work ở mức document |
-| Vector/hybrid search | KNN kết hợp lexical query | Vector compute và candidate selection |
-| Multi-index search | Tìm qua nhiều index hoặc data stream | Fan-out và coordinator merge |
+| Exact lookup | Looking up an order code or ID | Single document, keyword filter |
+| Full-text search | Searching product names or articles | Analyzers, scoring, many results |
+| Autocomplete | Suggestions while typing | Very frequent requests, low-latency requirement |
+| Filtered listing | Filtering by category, price, availability | Bool/filter, sort, and pagination |
+| Faceted search | Counting categories, brands, price ranges | Aggregations and cardinality |
+| Reporting | Aggregating over time or groups | Many buckets, large datasets |
+| Nested search | Searching inside nested objects | Document-level join-like work |
+| Vector/hybrid search | KNN combined with lexical queries | Vector computation and candidate selection |
+| Multi-index search | Searching across multiple indices or data streams | Fan-out and coordinator merge |
 
-Không gộp mọi query vào một nhãn `search`. Một endpoint autocomplete có thể chiếm phần lớn RPS nhưng chỉ truy vấn một prefix; endpoint báo cáo có thể rất ít request nhưng tiêu thụ phần lớn CPU.
+Do not lump every query under a single `search` label. An autocomplete endpoint may account for most of the RPS while querying only a prefix; a reporting endpoint may receive very few requests yet consume most of the CPU.
 
-### 5.2. Tỷ lệ query mix
+### 5.2. Query Mix Ratios
 
-Ví dụ workload catalog:
+Example catalog workload:
 
-| Query class | Tỷ trọng request |
+| Query Class | Request Share |
 | --- | ---: |
 | Full-text search | 35% |
 | Filtered listing | 30% |
@@ -262,74 +262,74 @@ Ví dụ workload catalog:
 | Faceted search | 10% |
 | Product lookup | 5% |
 
-Các tỷ trọng phải lấy từ log/trace production đã loại bỏ thông tin nhạy cảm, không tự chọn chỉ để benchmark dễ hơn. Nếu query mix thay đổi theo giờ hoặc chiến dịch, ghi lại các profile khác nhau.
+These proportions must come from sanitized production logs or traces, not chosen arbitrarily just to make benchmarking easier. If the query mix shifts by hour of day or during campaigns, capture those distinct profiles.
 
-### 5.3. Traffic pattern
+### 5.3. Traffic Patterns
 
-Ghi nhận:
+Record:
 
-- RPS trung bình, p95 và peak theo phút.
-- Burst ngắn trong vài giây hoặc vài phút.
-- Số request đồng thời và thời gian giữ kết nối.
-- Tính mùa vụ theo giờ, ngày, ngày lễ hoặc chiến dịch.
-- Số client, tenant, user session và tỷ lệ cache hit.
-- Retry rate và timeout của client.
-- Tỷ lệ request bị hủy khi người dùng chuyển trang.
+- Average, p95, and peak RPS per minute.
+- Short bursts lasting seconds or minutes.
+- Concurrent requests and connection hold times.
+- Seasonality by hour, day, holiday, or promotional campaign.
+- Number of clients, tenants, user sessions, and cache hit ratio.
+- Client retry rates and timeouts.
+- Rate of requests canceled when users navigate away.
 
-Một workload 500 RPS ổn định khác với workload trung bình 100 RPS nhưng tăng vọt lên 1.000 RPS trong 20 giây.
+A steady 500 RPS workload behaves very differently from a workload averaging 100 RPS that spikes to 1,000 RPS for 20 seconds.
 
-### 5.4. Kích thước request và response
+### 5.4. Request and Response Sizes
 
-Với mỗi query class, lưu các đặc điểm:
+For each query class, record these characteristics:
 
-- Kích thước JSON request.
-- Số field trả về và `_source` filtering.
-- `size`, `from`, `search_after` hoặc PIT.
-- Số lượng aggregation và bucket.
-- Sort field và chiều sort.
-- `track_total_hits` và yêu cầu đếm chính xác.
-- Highlight, suggest, script hoặc runtime fields.
-- Kích thước response trung vị và phần đuôi.
-- Số index, shard và data stream được truy vấn.
+- JSON request size.
+- Number of fields returned and `_source` filtering.
+- `size`, `from`, `search_after`, or PIT usage.
+- Number of aggregations and buckets.
+- Sort fields and sort direction.
+- `track_total_hits` and exact counting requirements.
+- Highlighting, suggestions, scripts, or runtime fields.
+- Median and tail response sizes.
+- Number of indices, shards, and data streams queried.
 
-Một request trả 10 hit nhỏ khác đáng kể request trả 500 hit với `_source` lớn.
+A request returning 10 small hits differs significantly from one returning 500 hits with a large `_source`.
 
-### 5.5. Dữ liệu và topology
+### 5.5. Data and Topology
 
-Benchmark phải gần với dữ liệu thật về:
+The benchmark must closely match real data in:
 
-- Tổng số document và dung lượng primary data.
-- Số primary shard, replica và shard size.
-- Cardinality của keyword fields.
-- Tỷ lệ document thiếu field, array dài và nested objects.
-- Phân phối timestamp và độ mới của dữ liệu.
-- Số index/backing index được truy vấn.
-- Hot/warm/cold tier và node role.
-- Mapping, analyzer, ingest pipeline và index settings.
+- Total document count and primary data volume.
+- Primary shard count, replica count, and shard sizes.
+- Cardinality of keyword fields.
+- Proportion of documents missing fields, having long arrays, or containing nested objects.
+- Timestamp distribution and data recency.
+- Number of indices/backing indices queried.
+- Hot/warm/cold tiers and node roles.
+- Mappings, analyzers, ingest pipelines, and index settings.
 
-Dữ liệu tổng hợp quá đồng đều thường tạo kết quả tốt giả tạo: cache hiệu quả hơn, term distribution khác và ít trường hợp biên hơn production.
+Overly uniform synthetic data often produces artificially optimistic results: caches perform better, term distributions differ, and fewer edge cases appear compared to production.
 
-### 5.6. Hoạt động đồng thời
+### 5.6. Concurrent Activities
 
-Search không chạy trong môi trường trống. Cần mô tả hoạt động diễn ra cùng lúc:
+Search does not run in a vacuum. Describe activities running concurrently:
 
-- Bulk indexing hoặc ingest pipeline.
-- Refresh và segment merges.
-- Rollover, ILM hoặc snapshot.
-- Recovery/relocation shard.
-- Aggregation/reporting theo lịch.
-- Các workload khác trên cùng node hoặc storage.
-- Query cache và filesystem cache warm/cold.
+- Bulk indexing or ingest pipelines.
+- Refreshes and segment merges.
+- Rollover, ILM, or snapshots.
+- Shard recovery/relocation.
+- Scheduled aggregations/reporting.
+- Other workloads sharing the same nodes or storage.
+- Query cache and filesystem cache warm/cold state.
 
-Nếu production vừa ingest log vừa phục vụ dashboard, benchmark chỉ có search traffic sẽ bỏ sót cạnh tranh CPU, disk và filesystem cache.
+If production simultaneously ingests logs and serves dashboards, a search-only benchmark will miss CPU, disk, and filesystem cache contention.
 
-## 6. Dùng dữ liệu production để xây workload đại diện
+## 6. Using Production Data to Build a Representative Workload
 
-Đường cơ sở tốt nhất thường bắt đầu từ access log, distributed trace, gateway metrics và Elasticsearch monitoring.
+The best baseline usually starts from access logs, distributed traces, gateway metrics, and Elasticsearch monitoring.
 
-### 6.1. Thu thập metadata đủ dùng
+### 6.1. Collecting Sufficient Metadata
 
-Một record đo lường có thể gồm:
+A measurement record might look like:
 
 ~~~json
 {
@@ -347,31 +347,31 @@ Một record đo lường có thể gồm:
 }
 ~~~
 
-Đây là schema minh họa. Không ghi raw query có dữ liệu cá nhân, access token, email, từ khóa nhạy cảm hoặc document source vào telemetry nếu không có cơ sở và biện pháp bảo vệ phù hợp.
+This is an illustrative schema. Do not log raw queries containing personal data, access tokens, emails, sensitive keywords, or document sources into telemetry without proper justification and safeguards.
 
-### 6.2. Dùng query class thay cho raw query label
+### 6.2. Use Query Classes Instead of Raw Query Labels
 
-Không gắn mỗi chuỗi query thành một metric label vì cardinality có thể tăng không giới hạn. Thay vào đó, phân loại theo route, query template, operation name hoặc nhóm tính năng. Có thể lưu query fingerprint ở log/tracing có kiểm soát, còn metric label nên có số lượng giá trị hữu hạn.
+Do not attach every raw query string as a metric label because cardinality can grow unboundedly. Instead, classify by route, query template, operation name, or feature group. You can store query fingerprints in access-controlled logs/traces, while metric labels should have a bounded set of values.
 
-### 6.3. Phân biệt request gốc và retry
+### 6.3. Distinguish Original Requests From Retries
 
-Nếu client retry một request ba lần, dashboard có thể thấy ba HTTP attempts nhưng người dùng chỉ thấy một logical operation. Theo dõi riêng:
+If a client retries a request three times, the dashboard may see three HTTP attempts while the user experiences one logical operation. Track separately:
 
 - Logical request count.
 - Attempt count.
 - Retry count.
-- Thời gian tổng của logical operation.
-- Số lần retry do 429, timeout hoặc network error.
+- Total duration of the logical operation.
+- Retry counts broken down by 429, timeout, or network error.
 
-Retry không giới hạn có thể làm quá tải nặng hơn. Dùng exponential backoff với jitter và giới hạn retry; không retry các lỗi input hoặc query không hợp lệ.
+Unbounded retries can worsen an overload. Use exponential backoff with jitter and retry limits; do not retry invalid inputs or malformed queries.
 
-### 6.4. Xác định query template đại diện
+### 6.4. Identifying Representative Query Templates
 
-Với mỗi query class, chọn một số template tiêu biểu theo tần suất và chi phí. Giữ phân phối tham số thực tế như category phổ biến, tenant lớn, range thời gian ngắn/dài, query có/không có kết quả và sort khác nhau. Một truy vấn chỉ tìm thấy một document không đại diện cho truy vấn trả hàng nghìn kết quả.
+For each query class, select representative templates based on frequency and cost. Preserve realistic parameter distributions such as popular categories, large tenants, short/long time ranges, queries with/without results, and different sort orders. A query matching one document is not representative of a query matching thousands of results.
 
-## 7. Đo latency và throughput ở ứng dụng
+## 7. Measuring Latency and Throughput in the Application
 
-Ứng dụng nên phát histogram duration và counter request/error. Ví dụ tên metric trung lập:
+The application should emit duration histograms and request/error counters. Example neutral metric names:
 
 - `search_requests_total{route,query_class,status}`
 - `search_request_duration_seconds_bucket{route,query_class,le}`
@@ -379,9 +379,9 @@ Với mỗi query class, chọn một số template tiêu biểu theo tần su�
 - `search_response_bytes_bucket{route,le}`
 - `search_inflight_requests{route}`
 
-Không thêm user ID, raw search term hoặc document ID vào label. Dùng trace/log có quyền truy cập phù hợp cho dữ liệu có cardinality cao.
+Do not add user IDs, raw search terms, or document IDs as labels. Use properly access-controlled traces/logs for high-cardinality details.
 
-### 7.1. Ví dụ tính p95 theo route
+### 7.1. Example: Computing p95 by Route
 
 ~~~promql
 histogram_quantile(
@@ -392,7 +392,7 @@ histogram_quantile(
 )
 ~~~
 
-### 7.2. Ví dụ tính request rate
+### 7.2. Example: Computing Request Rate
 
 ~~~promql
 sum by (route) (
@@ -400,7 +400,7 @@ sum by (route) (
 )
 ~~~
 
-### 7.3. Ví dụ tính tỷ lệ lỗi server
+### 7.3. Example: Computing Server Error Ratio
 
 ~~~promql
 sum(rate(search_requests_total{status=~"5.."}[5m]))
@@ -408,11 +408,11 @@ sum(rate(search_requests_total{status=~"5.."}[5m]))
 sum(rate(search_requests_total[5m]))
 ~~~
 
-Trong production cần định nghĩa chính xác status nào được tính là lỗi SLI, tránh coi mọi 4xx là lỗi hạ tầng. Nếu metric counter có reset do process restart, dùng hàm `rate()` hoặc `increase()` phù hợp thay vì lấy chênh lệch thô.
+In production, define precisely which status codes count as SLI errors and avoid treating all 4xx responses as infrastructure failures. If counter metrics reset on process restarts, use `rate()` or `increase()` appropriately rather than raw differences.
 
-## 8. Thu thập search metrics từ Elasticsearch
+## 8. Collecting Search Metrics From Elasticsearch
 
-Elasticsearch cung cấp Node Stats và Index Stats. Các bộ đếm này thường là cumulative counters kể từ khi node/index khởi động; hãy lấy delta trong một khoảng thời gian để suy ra rate hoặc average.
+Elasticsearch exposes Node Stats and Index Stats. These counters are typically cumulative since node/index startup; take deltas over a time interval to derive rates or averages.
 
 ### 8.1. Node Stats
 
@@ -420,20 +420,20 @@ Elasticsearch cung cấp Node Stats và Index Stats. Các bộ đếm này thư�
 GET /_nodes/stats/indices/search,thread_pool,jvm,breaker,fs
 ~~~
 
-Các nhóm đáng quan sát:
+Key groups to observe:
 
-| Nhóm | Chỉ số | Ý nghĩa |
+| Group | Metrics | Meaning |
 | --- | --- | --- |
-| `indices.search` | `query_total`, `query_time_in_millis` | Số query-phase operations và tổng thời gian |
-| `indices.search` | `fetch_total`, `fetch_time_in_millis` | Số fetch-phase operations và tổng thời gian |
-| `indices.search` | `query_current`, `fetch_current` | Số thao tác đang chạy |
-| `indices.search` | `open_contexts` | Search contexts đang mở |
-| `thread_pool.search` | `active`, `queue`, `rejected`, `completed` | Tình trạng search thread pool |
-| `jvm` | heap used, GC count/time | Áp lực heap và garbage collection |
+| `indices.search` | `query_total`, `query_time_in_millis` | Query-phase operation count and total time |
+| `indices.search` | `fetch_total`, `fetch_time_in_millis` | Fetch-phase operation count and total time |
+| `indices.search` | `query_current`, `fetch_current` | Currently executing operations |
+| `indices.search` | `open_contexts` | Open search contexts |
+| `thread_pool.search` | `active`, `queue`, `rejected`, `completed` | Search thread pool status |
+| `jvm` | heap used, GC count/time | Heap pressure and garbage collection |
 | `breaker` | estimated/limit, tripped | Circuit breaker pressure |
-| `fs` | disk read/write, available bytes | Áp lực và dung lượng storage |
+| `fs` | disk read/write, available bytes | Storage pressure and capacity |
 
-Tên và cấu trúc response có thể khác theo version. Kiểm tra API reference của cluster trước khi viết dashboard cố định.
+Field names and response structure may vary by version. Check your cluster's API reference before building fixed dashboards.
 
 ### 8.2. Index Stats
 
@@ -441,36 +441,36 @@ Tên và cấu trúc response có thể khác theo version. Kiểm tra API refer
 GET /products/_stats/search,query_cache,request_cache
 ~~~
 
-Index Stats cho phép xem số liệu theo index và shard. Có thể dùng:
+Index Stats lets you inspect metrics per index and shard. You can examine:
 
-- Query/fetch count và thời gian.
-- Query cache hit, miss, eviction và memory.
-- Request cache hit, miss, eviction và memory.
+- Query/fetch counts and times.
+- Query cache hits, misses, evictions, and memory.
+- Request cache hits, misses, evictions, and memory.
 - Open search contexts.
-- Sự khác nhau giữa các shard hoặc index.
+- Differences across shards or indices.
 
-Không lấy tổng `query_time_in_millis / query_total` rồi gọi đó là p95. Đây chỉ là trung bình tổng hợp ở mức counter, không cho biết phân phối request.
+Never divide total `query_time_in_millis / query_total` and call it p95. That is only an aggregate counter average and says nothing about the request distribution.
 
-### 8.3. Tính trung bình từ counter
+### 8.3. Computing Averages From Counters
 
-Nếu `query_time_in_millis` tăng 12.000 ms và `query_total` tăng 600 trong cùng cửa sổ, average query-phase time theo counter xấp xỉ 20 ms. Con số này không phải end-to-end latency vì mỗi search có thể fan-out tới nhiều shard, và counter được cộng từ các shard operations.
+If `query_time_in_millis` increases by 12,000 ms and `query_total` increases by 600 over the same window, the counter-based average query-phase time is roughly 20 ms. This is not end-to-end latency because a single search can fan out to multiple shards, and the counters aggregate shard operations.
 
-Dùng counter để quan sát xu hướng và so sánh node/shard. Dùng client histogram hoặc query logs để đánh giá latency request.
+Use counters to observe trends and compare nodes/shards. Use client histograms or query logs to evaluate request latency.
 
-### 8.4. Xem search thread pool
+### 8.4. Inspecting the Search Thread Pool
 
 ~~~http
 GET /_cat/thread_pool/search?v&h=node_name,name,active,queue,rejected,completed
 ~~~
 
-- `active`: worker đang chạy task.
-- `queue`: task đang chờ.
-- `rejected`: task bị từ chối vì không thể nhận thêm.
-- `completed`: task đã hoàn tất.
+- `active`: workers currently running tasks.
+- `queue`: tasks waiting in the queue.
+- `rejected`: tasks rejected because no more can be accepted.
+- `completed`: completed tasks.
 
-Queue tăng kéo dài có thể làm request chờ lâu trước khi xử lý. Rejected tăng cho thấy search pressure đã vượt khả năng tiếp nhận tại thời điểm đó. Queue size lớn hơn không tự tạo thêm CPU; tăng queue có thể chỉ kéo dài thời gian chờ và giữ nhiều công việc trong bộ nhớ.
+Sustained queue growth means requests wait longer before processing. Increasing `rejected` indicates search pressure exceeded admission capacity at that moment. A larger queue size does not create more CPU; enlarging the queue may merely lengthen wait times and hold more work in memory.
 
-### 8.5. Kiểm tra circuit breaker và hot threads
+### 8.5. Checking Circuit Breakers and Hot Threads
 
 ~~~http
 GET /_nodes/stats/breaker
@@ -480,22 +480,22 @@ GET /_nodes/stats/breaker
 GET /_nodes/hot_threads?threads=3
 ~~~
 
-Breaker trips, CPU nóng và hot threads có thể giúp tìm nguyên nhân như aggregation nặng, script, fetch lớn hoặc tác vụ khác. Chụp hot threads khi vấn đề đang xảy ra; kết quả sau khi tải đã hết có thể không phản ánh bottleneck.
+Breaker trips, high CPU, and hot threads help pinpoint causes such as heavy aggregations, scripts, large fetches, or other tasks. Capture hot threads while the issue is actively occurring; snapshots taken after load subsides may not reflect the bottleneck.
 
-## 9. Theo dõi slow query và query logs
+## 9. Tracking Slow Queries and Query Logs
 
-Có hai cơ chế logging cần phân biệt:
+Distinguish between two logging mechanisms:
 
-| Cơ chế | Phạm vi thời gian | Phù hợp |
+| Mechanism | Time Scope | Best Suited For |
 | --- | --- | --- |
-| Search slow logs | Query/fetch phase ở từng shard | Tìm shard và phase thực thi chậm |
-| Query logging | End-to-end duration do Elasticsearch đo cho search request | Tìm request search chậm ở cấp request |
+| Search slow logs | Query/fetch phase per shard | Finding slow shards and execution phases |
+| Query logging | End-to-end duration measured by Elasticsearch for a search request | Finding slow search requests at the request level |
 
-Slow logs có thể không bao gồm toàn bộ thời gian client quan sát, ví dụ network delay, queue wait hoặc thời gian coordinator gộp kết quả. Query logging cung cấp góc nhìn end-to-end phía Elasticsearch cho các query operations trên những version/deployment hỗ trợ. Kiểm tra tính năng của bản Elasticsearch đang dùng.
+Slow logs may omit portions of client-observed time, such as network delay, queue wait, or coordinator merge time. Query logging provides an Elasticsearch-side end-to-end view for query operations on supported versions/deployments. Check the feature availability for your Elasticsearch version.
 
-### 9.1. Search slow log
+### 9.1. Search Slow Log
 
-Mặc định các threshold slow log thường tắt. Khi cần điều tra, bật có giới hạn trên index cụ thể:
+By default, slow log thresholds are usually disabled. When investigating, enable them with limits on a specific index:
 
 ~~~http
 PUT /products/_settings
@@ -509,17 +509,17 @@ Content-Type: application/json
 }
 ~~~
 
-Threshold trên chỉ là ví dụ để minh họa cấu hình. Chọn ngưỡng dựa trên baseline và bật trong thời gian cần thiết. Log quá nhiều query có thể tăng I/O, dung lượng log và chi phí ingest. Không bật `0ms` trên toàn cluster trong production nếu chưa đánh giá tác động.
+These thresholds are configuration examples only. Choose thresholds based on your baseline and enable them only as long as needed. Logging too many queries increases I/O, log volume, and ingest costs. Never set `0ms` cluster-wide in production without assessing the impact.
 
-### 9.2. Query logging
+### 9.2. Query Logging
 
-Khi version và deployment hỗ trợ, query logging ghi thời gian request search ở coordinator. Tài liệu Elastic hiện khuyến nghị query logging như một lựa chọn thống nhất cho search operations; slow logs vẫn hữu ích cho indexing và phân tích shard-level.
+Where supported by version and deployment, query logging records search request duration at the coordinator. Current Elastic documentation recommends query logging as a unified option for search operations; slow logs remain useful for indexing and shard-level analysis.
 
-Query logging có thể áp dụng cho Query DSL và các query languages được hỗ trợ bởi phiên bản tương ứng. Kiểm tra schema log, threshold và quyền cấu hình theo deployment.
+Query logging can apply to Query DSL and query languages supported by the respective version. Check log schemas, thresholds, and configuration permissions for your deployment.
 
-### 9.3. Gắn request ID
+### 9.3. Attaching a Request ID
 
-Gửi `X-Opaque-Id` từ ứng dụng để liên kết request giữa log ứng dụng và log Elasticsearch:
+Send `X-Opaque-Id` from the application to correlate requests between application logs and Elasticsearch logs:
 
 ~~~http
 GET /products/_search
@@ -535,11 +535,11 @@ Content-Type: application/json
 }
 ~~~
 
-Dùng ID không chứa thông tin cá nhân. Đặt ID có thể truy vết qua gateway, application và Elasticsearch để tìm một request cụ thể mà không phải ghi raw user query vào mọi metric.
+Use IDs that contain no personal information. Propagate a traceable ID across the gateway, application, and Elasticsearch so you can locate a specific request without writing raw user queries into every metric.
 
-## 10. Dùng Profile API đúng mục đích
+## 10. Using the Profile API Appropriately
 
-Profile API cung cấp timing chi tiết của các thành phần trong query execution:
+The Profile API provides detailed timing of query execution components:
 
 ~~~http
 GET /products/_search
@@ -568,269 +568,270 @@ Content-Type: application/json
 }
 ~~~
 
-Profile giúp xem query tree, collector, rewrite, scorer và timing của từng shard. Đây là công cụ debug để hiểu query tốn thời gian ở đâu.
+Profiling exposes the query tree, collectors, rewrites, scorers, and per-shard timings. It is a debugging tool to see where a query spends its time.
 
-Profile API có overhead đáng kể và không đo network latency, thời gian request chờ trong queue hoặc toàn bộ thời gian coordinator merge shard responses. Vì vậy:
+The Profile API carries significant overhead and does not measure network latency, search thread pool queue wait time, or the full coordinator merge time across shard responses. Therefore:
 
-- Không bật `profile: true` cho toàn bộ traffic production.
-- Chạy trên request tái hiện được trong môi trường kiểm thử.
-- Dùng query profile sau khi metrics/log đã xác định query class đáng nghi.
-- So sánh profile của các phiên bản query trên cùng dữ liệu và điều kiện.
-- Đọc cùng node stats, shard distribution và client latency.
+- Do not enable `profile: true` for all production traffic.
+- Run it on reproducible requests in a test environment.
+- Use query profiling after metrics/logs identify a suspicious query class.
+- Compare profiles of query variants against the same data and conditions.
+- Read profiles alongside node stats, shard distribution, and client latency.
 
-Profile không thay thế SLO monitoring hoặc load testing.
-## 11. Xây dựng benchmark phản ánh tải thật
+Profiling does not replace SLO monitoring or load testing.
 
-Benchmark cần trả lời câu hỏi cụ thể, ví dụ: “Cluster này phục vụ được bao nhiêu search RPS với p95 dưới 180 ms, p99 dưới 450 ms và error rate dưới 0,1% khi indexing chạy ở mức bình thường?”
+## 11. Building a Benchmark That Reflects Real Load
 
-### 11.1. Chuẩn bị môi trường
+A benchmark should answer a concrete question, for example: "How many search RPS can this cluster serve with p95 under 180 ms, p99 under 450 ms, and error rate under 0.1% while indexing runs at normal levels?"
 
-Ghi lại:
+### 11.1. Preparing the Environment
 
-- Elasticsearch version và JVM.
-- Số node, role, CPU, RAM, disk và network.
-- Primary/replica count và shard size.
-- Mapping, analyzer, index settings và templates.
-- Dung lượng data và số document.
-- Refresh interval và indexing workload.
-- Cache warm/cold condition.
-- Query mix, request rate và concurrency.
-- Load generator CPU/network để chắc chắn nó không thành bottleneck.
+Document:
 
-Không so sánh hai benchmark nếu hardware, data, query mix hoặc cache condition khác nhau mà không ghi lại khác biệt.
+- Elasticsearch and JVM versions.
+- Node count, roles, CPU, RAM, disk, and network.
+- Primary/replica counts and shard sizes.
+- Mappings, analyzers, index settings, and templates.
+- Data volume and document count.
+- Refresh interval and indexing workload.
+- Cache warm/cold state.
+- Query mix, request rate, and concurrency.
+- Load generator CPU/network to ensure it does not become the bottleneck.
 
-### 11.2. Các giai đoạn test
+Do not compare two benchmarks if hardware, data, query mix, or cache conditions differ without documenting those differences.
 
-| Giai đoạn | Mục đích | Cách thực hiện |
+### 11.2. Test Phases
+
+| Phase | Purpose | How to Run |
 | --- | --- | --- |
-| Warm-up | Nạp class, mở connection và làm nóng cache | Chạy workload trước khi lấy mẫu |
-| Ramp-up | Tăng tải có kiểm soát | Tăng RPS theo từng mức |
-| Steady state | Đo hệ thống khi tải ổn định | Giữ RPS/concurrency đủ lâu |
-| Burst | Kiểm tra spike ngắn | Tăng tải đột ngột theo kịch bản |
-| Soak | Phát hiện suy giảm theo thời gian | Giữ tải hàng chục phút hoặc nhiều giờ |
-| Recovery | Xem khả năng hồi phục | Giảm tải và theo dõi queue/latency trở lại bình thường |
+| Warm-up | Load classes, open connections, and warm caches | Run the workload before sampling |
+| Ramp-up | Increase load in a controlled manner | Step up RPS in stages |
+| Steady state | Measure the system under stable load | Hold target RPS/concurrency long enough |
+| Burst | Test short spikes | Increase load abruptly per scenario |
+| Soak | Detect degradation over time | Sustain load for tens of minutes or hours |
+| Recovery | Observe recovery behavior | Reduce load and watch queues/latency return to normal |
 
-Không lấy vài giây đầu sau khi khởi động làm kết quả đại diện. Cũng không chỉ đo một lần; lặp lại để hiểu độ biến động.
+Do not treat the first few seconds after startup as representative results. Also, do not measure only once; repeat runs to understand variance.
 
-### 11.3. Open-loop và closed-loop
+### 11.3. Open-Loop vs. Closed-Loop
 
-**Closed-loop**: load generator gửi request tiếp theo sau khi request trước hoàn tất. Khi hệ thống chậm, tốc độ phát request tự giảm. Cách này hữu ích để đo throughput tại concurrency cố định, nhưng có thể che giấu overload nếu mục tiêu production là arrival rate độc lập với response time.
+**Closed-loop**: the load generator sends the next request only after the previous one completes. When the system slows down, the request sending rate automatically drops. This is useful for measuring throughput at fixed concurrency, but it can mask overload if your production target is an arrival rate independent of response time.
 
-**Open-loop**: load generator phát request theo lịch hoặc arrival rate định trước, bất kể request trước đã hoàn tất chưa. Cách này mô phỏng tốt hơn hệ thống có traffic đến liên tục. Khi Elasticsearch chậm, backlog và latency tăng thay vì tự động giảm offered load.
+**Open-loop**: the load generator dispatches requests on a schedule or predefined arrival rate regardless of whether earlier requests have finished. This better simulates systems with continuous incoming traffic. When Elasticsearch slows down, backlogs and latency grow rather than reducing offered load.
 
-Nếu dùng closed-loop, cần hiểu coordinated omission: khi hệ thống chậm, generator cũng chậm phát request nên thiếu mẫu ở giai đoạn lẽ ra phải có request đến. Điều này có thể làm tail latency trông tốt hơn thực tế. Với workload cần đảm bảo RPS đến, hãy dùng lịch phát request phù hợp và theo dõi cả scheduled latency, service time và queue.
+If using closed-loop, be aware of coordinated omission: when the system slows down, the generator also slows down, missing samples during intervals when requests should have arrived. This makes tail latency appear better than reality. For workloads requiring guaranteed arrival RPS, use an appropriate dispatch schedule and track scheduled latency, service time, and queues.
 
-### 11.4. Không để load generator trở thành nút thắt
+### 11.4. Do Not Let the Load Generator Become the Bottleneck
 
-Theo dõi CPU, memory, network và số connection của máy chạy benchmark. Nếu generator không phát đủ request theo lịch, kết quả không chứng minh Elasticsearch đã đạt mục tiêu tải. Nên chạy generator tách khỏi cluster và kiểm tra offered RPS so với achieved RPS.
+Monitor CPU, memory, network, and connection counts on the benchmark runner. If the generator cannot issue requests at the scheduled rate, the results do not prove Elasticsearch met the load target. Run the generator separately from the cluster and verify offered RPS versus achieved RPS.
 
-## 12. Dùng Elasticsearch Rally
+## 12. Using Elasticsearch Rally
 
-Elasticsearch Rally là công cụ benchmark có thể chạy workload theo track và challenge. Track mô tả dữ liệu, operation và schedule; challenge xác định các task được thực thi.
+Elasticsearch Rally is a benchmarking tool that executes workloads defined by tracks and challenges. A track describes the data, operations, and schedule; a challenge selects the tasks to execute.
 
-Một quy trình sử dụng Rally:
+A typical Rally workflow:
 
-1. Chọn track gần với schema và quy mô dữ liệu production hoặc tạo custom track.
-2. Chọn query operations tương ứng từng query class.
-3. Thiết lập target throughput hoặc concurrency theo traffic profile.
-4. Chạy warm-up và đo steady state.
-5. Thu thập latency percentiles, service time, throughput và error rate.
-6. Lưu race parameters để lần sau chạy lại trong điều kiện tương tự.
-7. So sánh baseline và candidate bằng cùng track, data, hardware và load.
+1. Choose a track close to production schema and data scale, or create a custom track.
+2. Select query operations corresponding to each query class.
+3. Configure target throughput or concurrency based on your traffic profile.
+4. Run warm-up and measure steady state.
+5. Collect latency percentiles, service time, throughput, and error rates.
+6. Save race parameters so future runs repeat under matching conditions.
+7. Compare baseline and candidate using the same track, data, hardware, and load.
 
-Rally có thể báo latency, service time và `took`. Latency trong scheduled mode có thể tính cả thời gian chờ đến lịch phát request; service time đo vòng gửi/nhận request; `took` là thời gian Elasticsearch báo đã xử lý ở server. Đọc FAQ của Rally theo version để hiểu chính xác metric và mode đang chạy.
+Rally can report latency, service time, and `took`. Latency in scheduled mode may include wait time until the scheduled send time; service time measures the send/receive round trip; `took` is the server processing time reported by Elasticsearch. Read Rally's FAQ for your version to understand the exact metrics and modes running.
 
-Không lấy benchmark công khai của Elastic làm cam kết hiệu năng cho cluster của mình. Benchmark công khai dùng môi trường, dữ liệu và mục tiêu cụ thể; giá trị chính của nó là tham khảo phương pháp và phát hiện thay đổi hiệu năng trong cùng điều kiện.
+Do not treat Elastic's public benchmarks as performance guarantees for your own cluster. Public benchmarks use specific environments, datasets, and goals; their primary value is methodology reference and detecting performance regressions under identical conditions.
 
-## 13. Đánh giá tải, concurrency và capacity
+## 13. Evaluating Load, Concurrency, and Capacity
 
-RPS không cho biết toàn bộ mức tải. Cần kết hợp arrival rate, thời gian xử lý và số request đang in-flight.
+RPS alone does not reveal the full load picture. Combine arrival rate, processing time, and in-flight requests.
 
 ### 13.1. Little's Law
 
-Trong một hệ thống ổn định, Little's Law mô tả:
+In a stable system, Little's Law states:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- `L`: số request trung bình đang ở trong hệ thống.
-- `λ`: arrival rate trung bình (request/giây).
-- `W`: thời gian trung bình một request ở trong hệ thống (giây).
+- `L`: average number of requests inside the system.
+- `λ`: average arrival rate (requests/second).
+- `W`: average time a request spends in the system (seconds).
 
-Ví dụ API nhận 800 RPS và latency trung bình 120 ms (0,12 giây):
+For example, if an API receives 800 RPS with an average latency of 120 ms (0.12 seconds):
 
 \[
 L = 800 \times 0.12 = 96
 \]
 
-Trung bình có khoảng 96 request đang in-flight trong hệ thống. Đây là ước lượng cho toàn bộ ranh giới đo; không phải số thread Elasticsearch hoặc số shard task.
+On average, about 96 requests are in-flight in the system. This is an estimate for the entire measured boundary—not the number of Elasticsearch threads or shard tasks.
 
-Không dùng p99 thay cho W trong công thức Little's Law. Công thức mô tả trung bình ở trạng thái ổn định; p95/p99 dùng để mô tả tail latency.
+Do not substitute p99 for `W` in Little's Law. The formula describes steady-state averages; p95/p99 describe tail latency.
 
-### 13.2. Offered load và achieved load
+### 13.2. Offered Load and Achieved Load
 
-- **Offered load**: tốc độ load generator hoặc client dự định gửi.
-- **Achieved throughput**: số request thực sự hoàn tất trong một đơn vị thời gian.
-- **In-flight**: request đã gửi nhưng chưa hoàn tất.
-- **Queue backlog**: request/task chờ được xử lý.
-- **Rejection**: request bị từ chối khi hệ thống không thể nhận thêm.
+- **Offered load**: the rate the load generator or clients intend to send.
+- **Achieved throughput**: the number of requests actually completed per unit time.
+- **In-flight**: requests sent but not yet completed.
+- **Queue backlog**: requests/tasks waiting to be processed.
+- **Rejection**: requests refused when the system cannot accept more work.
 
-Nếu offered load tăng nhưng achieved throughput đứng yên, trong khi queue và latency tăng, hệ thống đang tiến gần hoặc đã vượt điểm bão hòa. Tăng thêm RPS không nhất thiết tăng throughput.
+If offered load rises while achieved throughput plateaus and queues and latency climb, the system is approaching or past saturation. Pushing higher RPS will not necessarily increase throughput.
 
-### 13.3. Fan-out theo shard
+### 13.3. Shard Fan-Out
 
-Một search request có thể được gửi tới nhiều shard. Coordinator phải điều phối query, thu kết quả và merge. Khi số shard tham gia tăng, chi phí coordination và network có thể tăng; một shard chậm cũng có thể kéo dài response tổng.
+A single search request may be dispatched to many shards. The coordinator must orchestrate the query, gather results, and merge them. As participating shards increase, coordination and network overhead can grow; a single slow shard can also delay the overall response.
 
-Ghi nhận số shard được truy vấn, số shard skipped, thời gian query/fetch, shard failures và sự phân bố tải giữa các node. Đừng chỉ đếm tổng shard trong cluster; điều quan trọng là mỗi query chạm bao nhiêu shard và các shard đó đang phân bố thế nào.
+Record the number of shards queried, shards skipped, query/fetch times, shard failures, and load distribution across nodes. Do not count only total shards in the cluster; what matters is how many shards each query touches and how those shards are distributed.
 
-## 14. Đọc dấu hiệu bottleneck từ metric
+## 14. Reading Bottleneck Signals From Metrics
 
-Dùng tổ hợp triệu chứng thay vì một metric đơn lẻ:
+Use combinations of symptoms rather than a single isolated metric:
 
-| Triệu chứng | Khả năng cần kiểm tra |
+| Symptom | Likely Areas to Inspect |
 | --- | --- |
-| p50 ổn, p99 tăng mạnh | Một nhóm query nặng, shard nóng, cache miss, GC pause hoặc queue |
-| Client latency tăng, `took` ổn | Network, gateway, application queue, connection pool, retry hoặc response processing |
-| `took` tăng cùng CPU | Query/aggregation nặng, script, scoring, fan-out hoặc cạnh tranh CPU |
-| Search queue tăng và rejected tăng | Search thread pool bão hòa; xem query mix, node capacity và hotspot |
-| Fetch time tăng | Nhiều hit, `_source` lớn, stored fields/highlight hoặc disk I/O |
-| Query phase tăng | Query DSL, analyzer, scoring, filter, aggregation hoặc shard fan-out |
-| Heap/GC tăng cùng p99 | Allocation pressure, aggregation buckets, fielddata, request payload hoặc query contexts |
-| Breaker trip | Request tiêu thụ bộ nhớ vượt giới hạn an toàn |
-| Một node chậm hơn rõ rệt | Shard skew, hot node, phần cứng khác biệt hoặc workload không đều |
-| CPU thấp nhưng latency cao | Disk I/O, network, queue, lock/contention hoặc downstream wait |
-| Cache miss tăng sau deploy | Query shape, routing/preference hoặc cache warm-up thay đổi |
-| Rejections tăng cùng 429 | Client cần backoff; cluster cần giảm/điều tiết tải hoặc tăng năng lực |
+| p50 stable, p99 spiking | A subset of heavy queries, hot shard, cache misses, GC pauses, or queuing |
+| Client latency up, `took` flat | Network, gateway, application queue, connection pool, retries, or response processing |
+| `took` up alongside CPU | Heavy queries/aggregations, scripts, scoring, fan-out, or CPU contention |
+| Search queue and rejections rising | Search thread pool saturated; inspect query mix, node capacity, and hotspots |
+| Fetch time increasing | Many hits, large `_source`, stored fields/highlighting, or disk I/O |
+| Query phase increasing | Query DSL, analyzers, scoring, filters, aggregations, or shard fan-out |
+| Heap/GC rising with p99 | Allocation pressure, aggregation buckets, fielddata, request payloads, or query contexts |
+| Breaker trips | Request memory usage exceeded safety limits |
+| One node noticeably slower | Shard skew, hot node, differing hardware, or uneven workload |
+| Low CPU but high latency | Disk I/O, network, queuing, locks/contention, or downstream waits |
+| Cache misses jump after deploy | Changes to query shape, routing/preference, or cache warm-up |
+| Rejections rising with 429s | Clients need backoff; cluster needs load shedding/throttling or added capacity |
 
-### 14.1. Tính delta cho counter
+### 14.1. Computing Deltas for Counters
 
-Các counter như `query_total`, `query_time_in_millis` và `rejected` thường tích lũy. Lấy hai snapshot ở thời điểm t1 và t2:
+Counters such as `query_total`, `query_time_in_millis`, and `rejected` are typically cumulative. Take two snapshots at times `t1` and `t2`:
 
 \[
 rate = \frac{counter(t2)-counter(t1)}{t2-t1}
 \]
 
-Nếu node restart giữa hai lần đọc, counter có thể reset; xử lý reset trước khi tính rate. Không lấy counter tích lũy từ lúc khởi động để so sánh node có uptime khác nhau.
+If a node restarts between two readings, counters can reset; handle counter resets before computing rates. Do not use cumulative counters since boot to compare nodes with different uptimes.
 
-### 14.2. Queue và 429
+### 14.2. Queues and 429 Responses
 
-Khi search thread pool queue tăng kéo dài, request mới phải chờ. Khi không thể nhận thêm task, Elasticsearch có thể trả HTTP 429 `TOO_MANY_REQUESTS`. Client nên retry có giới hạn với exponential backoff và jitter, nhưng điều tra nguyên nhân gốc: query quá đắt, traffic spike, capacity thiếu hoặc node hotspot.
+When the search thread pool queue grows persistently, new requests must wait. When no more tasks can be accepted, Elasticsearch may return HTTP 429 `TOO_MANY_REQUESTS`. Clients should retry boundedly with exponential backoff and jitter, while you investigate the root cause: overly expensive queries, traffic spikes, insufficient capacity, or node hotspots.
 
-Tăng queue size đơn thuần thường chỉ làm backlog dài hơn. Trước tiên giảm work không cần thiết, điều tiết concurrency, sửa query hoặc bổ sung capacity sau khi xác định bottleneck.
+Merely increasing queue size usually just makes the backlog longer. First eliminate unnecessary work, regulate concurrency, fix queries, or add capacity after pinpointing the bottleneck.
 
-## 15. Tối ưu query theo mục tiêu SLO
+## 15. Optimizing Queries Toward SLO Targets
 
-Khi đã biết query class nào vi phạm SLO, tối ưu theo thứ tự từ ít rủi ro đến thay đổi kiến trúc.
+Once you know which query class violates its SLO, optimize from lowest risk to architectural changes.
 
-### 15.1. Giảm công việc không cần thiết
+### 15.1. Reducing Unnecessary Work
 
-- Chỉ trả field mà client dùng; cân nhắc `_source` filtering.
-- Chọn `size` phù hợp, tránh trả hàng trăm hoặc hàng nghìn hit nếu UI chỉ hiển thị một trang.
-- Dùng `track_total_hits: false` hoặc ngưỡng khi không cần exact count.
-- Tránh deep pagination bằng `from`/`size`; dùng PIT kết hợp `search_after` cho duyệt sâu.
-- Tránh script scoring/sort nếu query chuẩn đáp ứng được yêu cầu.
-- Giới hạn số bucket aggregation và thời gian range.
-- Chọn đúng field mapping cho exact match, sort và aggregation.
+- Return only fields the client uses; consider `_source` filtering.
+- Choose an appropriate `size`; avoid returning hundreds or thousands of hits if the UI displays one page.
+- Use `track_total_hits: false` or a threshold when exact counts are unnecessary.
+- Avoid deep pagination with `from`/`size`; use PIT with `search_after` for deep traversal.
+- Avoid script scoring/sorting if standard queries satisfy requirements.
+- Limit aggregation bucket counts and time ranges.
+- Choose proper field mappings for exact match, sorting, and aggregations.
 
-### 15.2. Cache đúng workload
+### 15.2. Caching the Right Workload
 
-Elasticsearch có filesystem cache, query cache và shard request cache. Chúng không phải một cache duy nhất:
+Elasticsearch has the filesystem cache, query cache, and shard request cache. They are not a single cache:
 
-- Filesystem cache giữ page dữ liệu index trong OS cache.
-- Query cache lưu kết quả một số filter query trên segment.
-- Request cache lưu kết quả shard-level của các request phù hợp; mặc định chủ yếu cache search có `size: 0`.
+- The filesystem cache holds index data pages in the OS cache.
+- The query cache stores results of eligible filter queries per segment.
+- The request cache stores shard-level results of eligible requests; by default it primarily caches searches with `size: 0`.
 
-Cache hit phụ thuộc query shape, shard, node và dữ liệu thay đổi. Có thể dùng `preference` ổn định theo user/session cho các chuỗi truy vấn tương tự để tăng cơ hội dùng cache cùng shard copies. Đo hit/miss/eviction và latency trước/sau thay đổi; không giả định bật cache sẽ cải thiện mọi query.
+Cache hits depend on query shape, shards, nodes, and data mutations. You can use a stable `preference` per user/session for sequences of similar queries to improve the chance of hitting the same shard copies' caches. Measure hits/misses/evictions and latency before and after changes; never assume enabling a cache improves every query.
 
-### 15.3. Shard và index layout
+### 15.3. Shard and Index Layout
 
-Số shard ảnh hưởng fan-out, parallelism, memory và filesystem cache. Quá nhiều shard nhỏ làm tăng overhead; quá ít shard lớn có thể hạn chế song song hoặc tạo shard hotspot. Hãy benchmark với dữ liệu gần production và đo phân bố shard trên node.
+Shard count affects fan-out, parallelism, memory, and filesystem cache. Too many small shards increase overhead; too few huge shards can limit parallelism or create shard hotspots. Benchmark with production-like data and measure shard distribution across nodes.
 
-### 15.4. Aggregation và cardinality
+### 15.4. Aggregations and Cardinality
 
-Aggregation trên field cardinality cao hoặc nhiều bucket có thể tốn CPU và heap. Đo số bucket, response size và breaker. Với terms aggregation, cân nhắc `size`, `shard_size`, composite aggregation cho phân trang bucket hoặc pre-aggregate nếu nghiệp vụ phù hợp.
+Aggregations on high-cardinality fields or with many buckets can consume heavy CPU and heap. Measure bucket counts, response size, and breakers. For terms aggregations, consider `size`, `shard_size`, composite aggregations for bucket pagination, or pre-aggregation if business logic permits.
 
-### 15.5. Không tối ưu bằng cách làm sai kết quả
+### 15.5. Do Not Optimize by Breaking Correctness
 
-Đừng tắt exact hit count, bỏ filter, thay analyzer hoặc giảm số bucket nếu điều đó phá vỡ semantics sản phẩm. Mỗi tối ưu cần có kiểm tra correctness: cùng input phải đáp ứng hợp đồng kết quả trước và sau thay đổi.
+Do not disable exact hit counts, drop filters, alter analyzers, or shrink bucket counts if doing so breaks product semantics. Every optimization needs a correctness check: identical inputs must satisfy the result contract before and after the change.
 
-## 16. Xây dashboard và alert cho SLO
+## 16. Building SLO Dashboards and Alerts
 
-Một dashboard tìm kiếm nên có các lớp:
+A search dashboard should include these layers:
 
-| Panel | Metric | Phân đoạn |
+| Panel | Metrics | Breakdown |
 | --- | --- | --- |
 | User experience | p50/p95/p99 client latency | Route, query class, region |
 | Traffic | RPS, concurrency, request count | Route, tenant tier |
-| Reliability | Error ratio, timeout, 429, partial results | Status, failure class |
-| Elasticsearch | `took`, query/fetch time, query count | Index, node, shard khi cần |
+| Reliability | Error ratio, timeouts, 429s, partial results | Status, failure class |
+| Elasticsearch | `took`, query/fetch time, query count | Index, node, shard when needed |
 | Saturation | Search queue, active, rejected | Node |
-| Resources | CPU, heap, GC, breaker, disk I/O | Node |
-| Cache | Query/request cache hit, miss, eviction | Index/node |
+| Resources | CPU, heap, GC, breakers, disk I/O | Node |
+| Cache | Query/request cache hits, misses, evictions | Index/node |
 | Data layout | Shard count/size, open contexts | Index/data stream |
 
-### 16.1. Alert theo SLO
+### 16.1. Alerting on SLOs
 
-Alert chính nên phản ánh trải nghiệm người dùng:
+Primary alerts should reflect user experience:
 
-- p95 hoặc p99 vượt ngưỡng trong một cửa sổ đủ mẫu.
-- Error budget burn rate tăng nhanh.
-- Tỷ lệ timeout hoặc HTTP 429 tăng.
-- Search API trả partial results ngoài chính sách.
+- p95 or p99 exceeding thresholds in a window with sufficient samples.
+- Rapidly increasing error budget burn rate.
+- Rising timeout or HTTP 429 rates.
+- Search API returning partial results outside policy.
 
-Alert chẩn đoán có thể theo queue backlog, rejected, breaker trips, heap/GC và node imbalance. Một metric đơn lẻ tăng không nhất thiết cần page; kết hợp với SLO impact để giảm cảnh báo nhiễu.
+Diagnostic alerts can watch queue backlogs, rejections, breaker trips, heap/GC, and node imbalance. A spike in a single metric does not always warrant paging; correlate with SLO impact to reduce alert noise.
 
-### 16.2. Error budget
+### 16.2. Error Budget
 
-Nếu SLO successful request ratio là 99,9%, error budget là 0,1% request trong cửa sổ đánh giá. Với 10 triệu request trong 30 ngày, ngân sách lý thuyết là 10.000 request không thành công theo định nghĩa SLI.
+If the successful request ratio SLO is 99.9%, the error budget is 0.1% of requests over the evaluation window. With 10 million requests over 30 days, the theoretical budget is 10,000 unsuccessful requests as defined by the SLI.
 
-Error budget giúp cân bằng thay đổi và độ ổn định. Khi budget tiêu thụ nhanh, ưu tiên giảm rủi ro và xử lý nguyên nhân gây lỗi/latency trước khi triển khai thay đổi hiệu năng lớn.
+Error budgets balance velocity and stability. When the budget burns quickly, prioritize risk reduction and fix latency/error root causes before shipping major performance changes.
 
-### 16.3. Multi-window burn rate
+### 16.3. Multi-Window Burn Rate
 
-Dùng cửa sổ ngắn để phát hiện sự cố nhanh và cửa sổ dài để tránh alert do spike thoáng qua. Ví dụ theo dõi error ratio trong 5 phút và 1 giờ, so với error budget rate. Ngưỡng cụ thể phụ thuộc SLO, volume và mức độ quan trọng của dịch vụ.
+Use a short window to detect incidents quickly and a long window to avoid paging on transient spikes. For instance, track the error ratio over 5 minutes and 1 hour against the error budget burn rate. Specific thresholds depend on your SLO, volume, and service criticality.
 
-## 17. Quy trình tối ưu có kiểm soát
+## 17. Controlled Optimization Workflow
 
-Một vòng tối ưu nên có hồ sơ trước/sau:
+Each optimization iteration should maintain a before/after record:
 
-1. Chọn một SLO và query class đang vi phạm.
-2. Xác nhận đủ số mẫu và đúng ranh giới đo.
-3. Thu thập workload, query fingerprint và node/index metrics.
-4. Tái hiện trong benchmark với data và concurrency tương tự.
-5. Profile một request đại diện nếu cần tìm thành phần query tốn thời gian.
-6. Đưa ra một giả thuyết cụ thể, ví dụ giảm `track_total_hits` hoặc giới hạn fetch fields.
-7. Thay đổi một nhóm biến có thể quy kết được.
-8. Chạy lại benchmark cùng workload, cache condition và hardware.
-9. So sánh p50/p95/p99, RPS, errors, queue, CPU, heap và correctness.
-10. Canary hoặc rollout theo giai đoạn, tiếp tục theo dõi SLO production.
+1. Pick one violating SLO and query class.
+2. Verify sufficient sample counts and the right measurement boundary.
+3. Collect the workload, query fingerprints, and node/index metrics.
+4. Reproduce in a benchmark with similar data and concurrency.
+5. Profile a representative request if needed to locate expensive query components.
+6. Formulate a concrete hypothesis, such as reducing `track_total_hits` or limiting fetched fields.
+7. Change an attributable group of variables.
+8. Re-run the benchmark under identical workload, cache conditions, and hardware.
+9. Compare p50/p95/p99, RPS, errors, queues, CPU, heap, and correctness.
+10. Canary or phased rollout, continuing to monitor production SLOs.
 
-Không thay đổi đồng thời shard count, replica count, query DSL, refresh interval và heap rồi kết luận một trong số đó đã cải thiện latency. Thay đổi nhiều biến làm mất khả năng xác định nguyên nhân.
+Do not change shard count, replica count, Query DSL, refresh interval, and heap simultaneously and then claim one of them improved latency. Changing multiple variables at once destroys attribution.
 
-## 18. Lab: xác định SLO và dựng baseline cho catalog search
+## 18. Lab: Defining SLOs and Building a Catalog Search Baseline
 
-Lab này mô phỏng cách một nhóm kỹ thuật xây baseline cho API tìm kiếm sản phẩm. Các con số mục tiêu là giả định để luyện quy trình; hãy thay bằng số liệu và yêu cầu của hệ thống thực tế.
+This lab simulates how an engineering team establishes a baseline for a product search API. The target numbers are hypothetical for practicing the workflow; replace them with your real system's metrics and requirements.
 
-### Bước 1. Viết SLO
+### Step 1. Write the SLO
 
-Chọn phạm vi API:
+Define the API scope:
 
-| Thành phần | Giá trị lab |
+| Component | Lab Value |
 | --- | --- |
 | Route | `GET /catalog/search` |
-| Window | 30 ngày |
+| Window | 30 days |
 | Latency p95 | ≤ 180 ms |
 | Latency p99 | ≤ 450 ms |
-| Successful request ratio | ≥ 99,9% |
-| Traffic peak | 600 RPS |
+| Successful request ratio | ≥ 99.9% |
+| Peak traffic | 600 RPS |
 | Query classes | Full-text, filter listing, autocomplete, facets |
 
-Ghi rõ latency được đo tại gateway hoặc application. Không dùng Elasticsearch `took` làm SLI thay cho client latency.
+Specify that latency is measured at the gateway or application. Do not use Elasticsearch `took` as the SLI in place of client latency.
 
-### Bước 2. Xác định query mix
+### Step 2. Define the Query Mix
 
 ~~~json
 {
@@ -847,13 +848,13 @@ Ghi rõ latency được đo tại gateway hoặc application. Không dùng Elas
 }
 ~~~
 
-Tạo workload từ query template đã ẩn dữ liệu nhạy cảm. Giữ phân phối category, price range, kết quả rỗng, query phổ biến và query hiếm.
+Construct the workload from sanitized query templates. Preserve distributions of categories, price ranges, zero-result queries, popular queries, and rare queries.
 
-### Bước 3. Ghi client metrics
+### Step 3. Record Client Metrics
 
-Ứng dụng cần histogram duration và counter request. Ghi route/query class, status, retry và response size. Xác nhận histogram có bucket quanh 180 ms và 450 ms để đánh giá SLO.
+The application needs duration histograms and request counters. Record route/query class, status, retries, and response size. Ensure histogram buckets cover around 180 ms and 450 ms to evaluate the SLO.
 
-### Bước 4. Thu thập Elasticsearch stats
+### Step 4. Collect Elasticsearch Stats
 
 ~~~http
 GET /_nodes/stats/indices/search,thread_pool,jvm,breaker,fs
@@ -867,22 +868,22 @@ GET /products/_stats/search,query_cache,request_cache
 GET /_cat/thread_pool/search?v&h=node_name,name,active,queue,rejected,completed
 ~~~
 
-Lưu snapshot trước, trong và sau steady state. Tính delta counter theo cửa sổ; so sánh từng node để tìm hotspot.
+Save snapshots before, during, and after steady state. Compute counter deltas per window; compare individual nodes to spot hotspots.
 
-### Bước 5. Chạy warm-up và steady load
+### Step 5. Run Warm-Up and Steady Load
 
-- Warm-up workload trong vài phút.
-- Tăng tải theo các nấc, ví dụ 100, 250, 400 và 600 RPS.
-- Giữ mỗi nấc đủ lâu để latency ổn định.
-- Chạy burst 900 RPS trong thời gian ngắn để xem queue và rejection.
-- Chạy soak test để phát hiện suy giảm theo thời gian.
-- Ghi offered RPS và achieved RPS ở mỗi nấc.
+- Warm up the workload for a few minutes.
+- Step up load through stages, e.g., 100, 250, 400, and 600 RPS.
+- Hold each stage long enough for latency to stabilize.
+- Run a brief 900 RPS burst to observe queues and rejections.
+- Run a soak test to detect degradation over time.
+- Record offered RPS and achieved RPS at each stage.
 
-Nếu dùng Rally, chọn track/custom track chứa query mix tương tự và đọc riêng latency, service time cùng `took`.
+If using Rally, choose a track or custom track with a matching query mix and read latency, service time, and `took` separately.
 
-### Bước 6. Lập bảng baseline
+### Step 6. Build the Baseline Table
 
-Ghi kết quả thực tế vào bảng:
+Record actual measured results in the table:
 
 | Load | Offered RPS | Achieved RPS | p50 | p95 | p99 | Error % | Search queue/rejected |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -893,111 +894,111 @@ Ghi kết quả thực tế vào bảng:
 | 600 RPS | — | — | — | — | — | — | — |
 | 900 RPS burst | — | — | — | — | — | — | — |
 
-Không điền số dự đoán vào kết quả đo. Ghi thêm version, hardware, data size, shard layout và cache condition để lần sau có thể tái lập.
+Do not fill in predicted estimates as measured results. Also record versions, hardware, data size, shard layout, and cache state so runs can be reproduced later.
 
-### Bước 7. Phân tích vi phạm
+### Step 7. Analyze Violations
 
-Giả sử tại 600 RPS, p50 = 55 ms, p95 = 210 ms, p99 = 800 ms và search queue tăng. Kiểm tra:
+Suppose at 600 RPS, p50 = 55 ms, p95 = 210 ms, p99 = 800 ms, and the search queue grows. Check:
 
-- Query class nào tạo phần đuôi chậm.
-- Node nào có queue hoặc rejected cao.
-- Query/fetch time và số shard tham gia.
-- CPU, GC, breaker và disk.
-- Cache hit/miss.
-- Request/response size và số hit.
-- Client connection pool, retry và gateway queue.
+- Which query class creates the slow tail.
+- Which node has high queue or rejections.
+- Query/fetch times and participating shard counts.
+- CPU, GC, breakers, and disk.
+- Cache hits/misses.
+- Request/response sizes and hit counts.
+- Client connection pools, retries, and gateway queues.
 
-Không kết luận nguyên nhân chỉ từ bảng tổng. Drill down theo route/query class và node/shard.
+Do not conclude the root cause from a summary table alone. Drill down by route/query class and node/shard.
 
-### Bước 8. Thử một thay đổi
+### Step 8. Test One Change
 
-Ví dụ, nếu query listing đang đếm chính xác hàng triệu hit nhưng UI chỉ cần hiển thị trang kết quả, thử thay đổi `track_total_hits` sang ngưỡng phù hợp. Chạy lại cùng workload, kiểm tra correctness theo hợp đồng UI và so sánh p95/p99, RPS, CPU cùng response.
+For instance, if listing queries are computing exact counts over millions of hits while the UI only renders paginated results, test changing `track_total_hits` to an appropriate threshold. Re-run the identical workload, verify correctness against the UI contract, and compare p95/p99, RPS, CPU, and responses.
 
-### Bước 9. Quyết định rollout
+### Step 9. Rollout Decision
 
-Chỉ đưa thay đổi vào production khi:
+Promote the change to production only when:
 
-- SLO được cải thiện hoặc giữ trong ngưỡng.
-- Error rate và correctness không xấu đi.
-- Không tạo queue, heap hoặc breaker pressure mới.
-- Benchmark có đủ mẫu và tái lập được.
-- Có canary/rollback plan và dashboard theo dõi.
+- SLOs improve or remain within target.
+- Error rate and correctness do not regress.
+- No new queue, heap, or breaker pressure is introduced.
+- Benchmark results have sufficient samples and are reproducible.
+- A canary/rollback plan and monitoring dashboards are in place.
 
-## 19. Lỗi thường gặp khi đo và tối ưu
+## 19. Common Mistakes in Measuring and Optimizing
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | How to Fix |
 | --- | --- | --- |
-| Chỉ nhìn average latency | Che khuất phần đuôi chậm | Theo dõi p50/p95/p99 và sample count |
-| Lấy trung bình p99 của các node | Percentile không cộng gộp như counter | Dùng histogram bucket hoặc raw samples |
-| Dùng `took` làm client SLO | Bỏ qua network, gateway và application | Đo end-to-end ở client/gateway |
-| Chạy một query đơn lẻ trong Dev Tools | Không phản ánh concurrency và query mix | Benchmark workload đại diện |
-| Chỉ test warm cache | Bỏ sót cache cold hoặc cache churn | Đo warm/cold theo hành vi production |
-| Dùng closed-loop cho arrival-rate workload | Load tự giảm khi hệ thống chậm | Dùng scheduled/open-loop test khi phù hợp |
-| Load generator không đủ năng lực | Offered RPS thấp hơn mục tiêu | Giám sát và scale generator |
-| Dùng dữ liệu quá nhỏ hoặc đồng đều | Cache và term distribution khác production | Dùng corpus gần quy mô và phân phối thật |
-| Gộp mọi query vào một percentile | Query class nặng bị che bởi query nhẹ | Phân đoạn theo route/query class |
-| Ghi raw query hoặc user ID thành metric label | Cardinality và rủi ro dữ liệu nhạy cảm | Dùng nhãn hữu hạn, trace/log được kiểm soát |
-| Bật slow log threshold quá thấp | Tăng log volume và I/O | Bật theo index, threshold có chọn lọc |
-| Profile mọi request | Profile có overhead đáng kể | Profile request tái hiện trong môi trường kiểm thử |
-| Tăng search queue để hết 429 | Backlog và thời gian chờ có thể dài hơn | Tìm query đắt, điều tiết tải hoặc tăng capacity |
-| Retry không giới hạn khi 429 | Khuếch đại overload | Exponential backoff, jitter và retry budget |
-| Thay nhiều setting cùng lúc | Không biết thay đổi nào có tác dụng | Thay từng nhóm biến và benchmark lại |
-| Coi benchmark công khai là cam kết cluster | Phần cứng và workload khác nhau | Benchmark bằng data, topology và traffic của mình |
+| Looking only at average latency | Hides the slow tail | Track p50/p95/p99 and sample counts |
+| Averaging p99 across nodes | Percentiles do not aggregate like counters | Use histogram buckets or raw samples |
+| Using `took` as the client SLO | Ignores network, gateway, and application | Measure end-to-end at client/gateway |
+| Running a single query in Dev Tools | Ignores concurrency and query mix | Benchmark a representative workload |
+| Testing only warm caches | Misses cold caches or cache churn | Test warm/cold matching production behavior |
+| Using closed-loop for arrival-rate workloads | Load drops when the system slows | Use scheduled/open-loop tests when appropriate |
+| Underpowered load generator | Offered RPS falls below target | Monitor and scale the generator |
+| Tiny or overly uniform datasets | Cache and term distributions differ from production | Use realistic data scale and distributions |
+| Lumping all queries into one percentile | Heavy query classes are masked by light ones | Segment by route/query class |
+| Using raw queries or user IDs as metric labels | Unbounded cardinality and sensitive-data risks | Use bounded labels; put details in access-controlled logs/traces |
+| Setting slow log thresholds too low | Increases log volume and I/O | Enable per index with selective thresholds |
+| Profiling every request | Profiling adds significant overhead | Profile reproducible requests in test environments |
+| Growing the search queue to stop 429s | Longer backlogs and wait times | Fix expensive queries, shed/throttle load, or add capacity |
+| Unbounded retries on 429 | Amplifies overload | Exponential backoff, jitter, and retry budgets |
+| Changing multiple settings at once | Cannot tell which change had an effect | Change one variable group at a time and re-benchmark |
+| Treating public benchmarks as cluster guarantees | Hardware and workloads differ | Benchmark with your own data, topology, and traffic |
 
-## 20. Checklist trước khi công bố SLO hoặc benchmark
+## 20. Pre-Publication Checklist for SLOs and Benchmarks
 
-- [ ] Đã xác định route và logical operation thuộc search service.
-- [ ] Đã định nghĩa request thành công, lỗi, timeout, retry và partial result.
-- [ ] Đã chọn ranh giới đo latency phù hợp với người dùng.
-- [ ] Đã ghi nhận p50, p95, p99 cùng request count.
-- [ ] Đã dùng histogram hoặc raw samples để tổng hợp percentile.
-- [ ] Đã chia query class theo tính năng và chi phí.
-- [ ] Đã đo RPS bình thường, peak, burst và concurrency.
-- [ ] Đã mô tả request/response size, pagination, sort và aggregation.
-- [ ] Đã dùng data volume, mapping, shard layout gần production.
-- [ ] Đã tính đến indexing, refresh, merge và workload đồng thời.
-- [ ] Đã theo dõi client latency song song với Elasticsearch `took`.
-- [ ] Đã thu thập Node Stats, Index Stats và search thread pool.
-- [ ] Đã kiểm tra 429, rejected, queue, breaker, CPU, heap, GC và disk.
-- [ ] Đã dùng slow logs/query logs và Profile API đúng mục đích.
-- [ ] Đã kiểm tra load generator không phải bottleneck.
-- [ ] Đã chạy warm-up, ramp-up, steady, burst và soak.
-- [ ] Đã ghi lại version, hardware, data và benchmark parameters.
-- [ ] Đã kiểm tra correctness sau mỗi thay đổi.
-- [ ] Đã có dashboard, alert, error budget và rollback plan.
+- [ ] Defined routes and logical operations belonging to the search service.
+- [ ] Defined successful requests, errors, timeouts, retries, and partial results.
+- [ ] Selected a latency measurement boundary aligned with user experience.
+- [ ] Recorded p50, p95, p99 alongside request counts.
+- [ ] Used histograms or raw samples to aggregate percentiles.
+- [ ] Split query classes by functionality and cost.
+- [ ] Measured normal, peak, and burst RPS as well as concurrency.
+- [ ] Documented request/response sizes, pagination, sorting, and aggregations.
+- [ ] Used production-like data volume, mappings, and shard layout.
+- [ ] Accounted for indexing, refreshes, merges, and concurrent workloads.
+- [ ] Tracked client latency alongside Elasticsearch `took`.
+- [ ] Collected Node Stats, Index Stats, and search thread pool metrics.
+- [ ] Checked 429s, rejections, queues, breakers, CPU, heap, GC, and disk.
+- [ ] Used slow logs/query logs and the Profile API appropriately.
+- [ ] Verified the load generator is not the bottleneck.
+- [ ] Executed warm-up, ramp-up, steady state, burst, and soak phases.
+- [ ] Documented versions, hardware, data, and benchmark parameters.
+- [ ] Verified correctness after every change.
+- [ ] Prepared dashboards, alerts, error budgets, and a rollback plan.
 
-## 21. Bài tập tự kiểm tra
+## 21. Self-Check Exercises
 
-1. Phân biệt SLI, SLO và SLA trong một API tìm kiếm.
-2. Vì sao SLO phải xác định ranh giới đo và request nào được tính?
-3. p95 = 200 ms có nghĩa gì? 5% request còn lại được mô tả thế nào?
-4. Vì sao average latency có thể đẹp trong khi p99 rất xấu?
-5. Tại sao không thể lấy trung bình p99 của từng node để tính p99 toàn cluster?
-6. Cần bao nhiêu mẫu để p99 có ý nghĩa và vì sao phải hiển thị sample count?
-7. Phân biệt client latency, Elasticsearch `took`, Rally service time và shard slow-log duration.
-8. Những yếu tố nào cần ghi nhận để mô tả query mix thực tế?
-9. Vì sao workload có cùng RPS nhưng query mix khác có thể tạo tải hoàn toàn khác?
-10. Phân biệt open-loop và closed-loop load testing.
-11. Coordinated omission có thể làm kết quả tail latency sai lệch thế nào?
-12. Node Stats và Index Stats cung cấp những search metrics nào?
-13. Vì sao `query_time_in_millis / query_total` không phải p95?
-14. Search thread pool queue và rejected tăng cho biết điều gì?
-15. Khi nào nên dùng slow logs, query logs và Profile API?
-16. Vì sao Profile API không thay thế client-side latency measurement?
-17. Little's Law giúp ước lượng concurrency trung bình như thế nào?
-18. Khi nào cần chia SLO theo query class?
-19. Thiết kế benchmark cho catalog search có 600 RPS peak, 5 query classes và indexing chạy đồng thời.
-20. Nếu p50 ổn nhưng p99 tăng gấp ba, bạn sẽ kiểm tra những dữ liệu nào trước khi thay đổi cấu hình?
+1. Distinguish SLI, SLO, and SLA in the context of a search API.
+2. Why must an SLO specify the measurement boundary and which requests are counted?
+3. What does p95 = 200 ms mean? How is the remaining 5% of requests described?
+4. Why can average latency look good while p99 is terrible?
+5. Why can't you average per-node p99 values to get the cluster-wide p99?
+6. How many samples are needed for p99 to be meaningful, and why must sample counts be displayed?
+7. Distinguish client latency, Elasticsearch `took`, Rally service time, and shard slow-log duration.
+8. What factors must be recorded to describe a realistic query mix?
+9. Why can workloads with the same RPS but different query mixes generate completely different loads?
+10. Distinguish open-loop and closed-loop load testing.
+11. How can coordinated omission skew tail latency results?
+12. What search metrics do Node Stats and Index Stats provide?
+13. Why is `query_time_in_millis / query_total` not p95?
+14. What do rising search thread pool queues and rejections indicate?
+15. When should you use slow logs, query logs, and the Profile API?
+16. Why doesn't the Profile API replace client-side latency measurement?
+17. How does Little's Law help estimate average concurrency?
+18. When should SLOs be split by query class?
+19. Design a benchmark for a catalog search with 600 peak RPS, 5 query classes, and concurrent indexing.
+20. If p50 is stable but p99 triples, what data will you inspect before changing configuration?
 
-## 22. Tổng kết
+## 22. Summary
 
-SLO cho search phải mô tả chất lượng người dùng nhận được ở một tải xác định. Dùng SLI latency, availability và correctness; đặt p95/p99 cùng error rate và cửa sổ đánh giá. Percentile mô tả tail latency, còn average chỉ cho biết giá trị trung bình. Luôn đọc percentile cùng sample count và không lấy trung bình percentile giữa các node.
+Search SLOs must describe the quality users receive at a defined load. Use latency, availability, and correctness SLIs; set p95/p99 targets alongside error rates and evaluation windows. Percentiles capture tail latency, whereas averages only show the mean. Always read percentiles alongside sample counts and never average percentiles across nodes.
 
-Đo client-side latency để đánh giá API, đồng thời dùng `took`, query logs, slow logs, Profile API và Node/Index Stats để tìm nguyên nhân trong Elasticsearch. Mô tả workload bằng query mix, RPS, concurrency, burst, request/response size, dữ liệu, shard layout, cache và indexing đồng thời. Benchmark cần có warm-up, ramp-up, steady state, burst và soak; chọn open-loop hoặc closed-loop theo mô hình traffic, và bảo đảm load generator đủ năng lực.
+Measure client-side latency to evaluate the API while using `took`, query logs, slow logs, the Profile API, and Node/Index Stats to locate root causes inside Elasticsearch. Characterize workloads by query mix, RPS, concurrency, bursts, request/response sizes, data, shard layout, caches, and concurrent indexing. Benchmarks need warm-up, ramp-up, steady state, burst, and soak phases; choose open-loop or closed-loop based on your traffic model, and ensure the load generator has sufficient capacity.
 
-Khi tối ưu, chọn một SLO và query class cụ thể, tái hiện tải, xác định bottleneck, thay đổi có kiểm soát rồi đo lại latency, throughput, error, resource usage và correctness. Quy trình này giúp phân biệt vấn đề ở query, queue, shard, cache, storage hay application path và biến tối ưu tìm kiếm thành công việc có thể đo lường, lặp lại.
+When optimizing, pick a specific SLO and query class, reproduce the load, identify the bottleneck, apply controlled changes, and re-measure latency, throughput, errors, resource usage, and correctness. This workflow separates query, queue, shard, cache, storage, and application-path issues and turns search optimization into measurable, repeatable engineering work.
 
-### Tài liệu tham khảo
+### References
 
 - [Google SRE Workbook – Monitoring](https://sre.google/workbook/monitoring/)
 - [Elasticsearch – Tune for search speed](https://www.elastic.co/docs/deploy-manage/production-guidance/optimize-performance/search-speed)

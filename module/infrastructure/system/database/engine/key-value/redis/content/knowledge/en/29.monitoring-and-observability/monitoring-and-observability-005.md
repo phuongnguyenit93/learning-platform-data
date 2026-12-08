@@ -1,27 +1,27 @@
-# Lệnh mỗi giây, lưu lượng mạng và độ trễ ứng dụng
+# Commands per Second, Network Throughput, and Application Latency
 
-Khi một ứng dụng Java sử dụng Redis để cache, duy trì phiên đăng nhập, xử lý hàng đợi hoặc lưu các cấu trúc String, Hash, Set, Sorted Set và Streams, ba tín hiệu thường được xem đầu tiên là **số lệnh Redis mỗi giây**, **lượng dữ liệu đi qua mạng** và **độ trễ mà ứng dụng thực sự cảm nhận**. Cả ba có liên quan nhưng không thay thế cho nhau: Redis có thể xử lý nhiều lệnh mỗi giây trong khi HTTP API vẫn chậm vì phải chuyển payload lớn, chờ connection pool hoặc giải mã JSON; ngược lại, Redis có thể có ops/s thấp nhưng một lệnh nặng lại kéo P99 của các request khác lên.
+When a Java application uses Redis for caching, session storage, queues, or String, Hash, Set, Sorted Set, and Streams data structures, three signals are typically checked first: **Redis commands per second**, **network data throughput**, and **the latency the application actually experiences**. All three are related yet non-interchangeable: Redis can execute high commands/s while an HTTP API stays slow due to large payloads, connection pool waits, or JSON decoding; conversely, Redis may show low ops/s while a single heavy command drags up the P99 of every other request.
 
-Bài học thuộc chương **Quan sát vận hành** của mô-đun Redis, tập trung vào việc biến các số liệu từ `INFO`, `SLOWLOG`, latency monitoring, hệ điều hành và Java client thành **bằng chứng vận hành có thể hành động**. Những ví dụ số là dữ liệu **giả định để minh họa**, không phải kết quả benchmark hay ngưỡng mặc định áp dụng cho mọi hệ thống.
+This lesson belongs to the **Monitoring and Observability** chapter of the Redis module, focusing on turning signals from `INFO`, `SLOWLOG`, latency monitoring, the OS, and Java clients into **actionable operational evidence**. Numerical examples are **hypothetical illustrative figures**, not benchmark results or universal default thresholds.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Diễn giải `instantaneous_ops_per_sec` và tính tốc độ lệnh/giây từ `total_commands_processed`.
-2. Phân biệt *counter*, *gauge*, *rate*, *histogram* và *percentile*; nhận diện reset counter sau restart/failover.
-3. Sử dụng `total_net_input_bytes`, `total_net_output_bytes`, `instantaneous_input_kbps`, `instantaneous_output_kbps` đúng đơn vị.
-4. Tách lưu lượng **client traffic** và **replication traffic** khi điều tra network.
-5. Đọc `INFO commandstats` để tìm lệnh tăng tải và hiểu `calls`, `usec`, `usec_per_call`, `rejected_calls`.
-6. Đọc `INFO latencystats`, `SLOWLOG` và `LATENCY DOCTOR`, biết điều gì **không** nằm trong những metric server này.
-7. Thiết kế phép đo Redis **end-to-end command latency** từ Java và API **request latency** của HTTP service.
-8. Giải thích P50/P95/P99, sự lệch giữa trung bình và tail latency, cùng bẫy gộp percentiles.
-9. Chẩn đoán độ trễ do network RTT, TLS, payload, connection pool, server queuing, big key và JVM GC.
-10. Dựng dashboard liên hệ throughput, bytes/s, command mix, error, latency và tài nguyên từng Redis node.
-11. Đặt cảnh báo có độ tin cậy dựa trên SLO, thời gian kéo dài và tình trạng mất dữ liệu đo.
-12. Thực hành thí nghiệm an toàn để phân biệt network-bound, client-bound và Redis command-bound.
+1. Interpret `instantaneous_ops_per_sec` and calculate commands/second from `total_commands_processed`.
+2. Distinguish *counter*, *gauge*, *rate*, *histogram*, and *percentile*; detect counter resets after restarts or failovers.
+3. Use `total_net_input_bytes`, `total_net_output_bytes`, `instantaneous_input_kbps`, and `instantaneous_output_kbps` with accurate units.
+4. Separate **client traffic** from **replication traffic** when investigating network load.
+5. Read `INFO commandstats` to pinpoint load-driving commands and understand `calls`, `usec`, `usec_per_call`, and `rejected_calls`.
+6. Read `INFO latencystats`, `SLOWLOG`, and `LATENCY DOCTOR`, knowing what is **excluded** from these server metrics.
+7. Design measurements for **end-to-end Redis command latency** in Java alongside HTTP service **request latency**.
+8. Explain P50/P95/P99, divergence between mean and tail latency, and pitfalls of aggregating percentiles.
+9. Diagnose delays caused by network RTT, TLS, payload size, connection pools, server queuing, big keys, and JVM GC.
+10. Build dashboards correlating throughput, bytes/s, command mix, errors, latency, and resources per Redis node.
+11. Design reliable alerts grounded in SLOs, sustained duration, and missing-data detection.
+12. Practice safe experiments distinguishing network-bound, client-bound, and Redis command-bound bottlenecks.
 
-## 2. Quan sát toàn bộ đường đi của một Redis request
+## 2. Observing the Full Path of a Redis Request
 
 ```mermaid
 flowchart LR
@@ -41,7 +41,7 @@ flowchart LR
     N["Host/network metrics"] -.-> E
 ```
 
-Một HTTP request có thể gọi Redis **nhiều lần**, nên thời gian của một lần `GET` không bằng thời gian của cả API:
+A single HTTP request can call Redis **multiple times**, so one `GET` duration does not equal total API duration:
 
 \[
 T_{\mathrm{HTTP}}\approx T_{\mathrm{app\_before}}
@@ -49,48 +49,48 @@ T_{\mathrm{HTTP}}\approx T_{\mathrm{app\_before}}
 +T_{\mathrm{app\_after}}+T_{\mathrm{other\ dependencies}}
 \]
 
-Đây là **mô hình tư duy**; khi có asynchronous calls, pipelining hoặc concurrency, không thể cứ cộng tất cả thời gian con vì các khoảng thời gian có thể chồng lấp.
+This is a **mental model**; with asynchronous calls, pipelining, or concurrency, you cannot simply sum all sub-durations because intervals can overlap.
 
-### 2.1. Ba câu hỏi khác nhau
+### 2.1. Three Distinct Questions
 
-| Câu hỏi | Vị trí đo phù hợp | Không nên nhầm với |
+| Question | Appropriate Measurement Point | Do Not Confuse With |
 | --- | --- | --- |
-| Redis xử lý bao nhiêu lệnh/giây? | `INFO stats`, exporter | HTTP requests/s hoặc số giao dịch nghiệp vụ |
-| Redis nhận/gửi bao nhiêu byte/giây? | `INFO stats`, OS NIC | Số byte JSON trả qua HTTP hoặc bytes của RDB trên đĩa |
-| Một lệnh chậm bao nhiêu ở Redis? | `INFO latencystats`, `SLOWLOG` | End-to-end client latency |
-| Java mất bao lâu để gọi Redis? | Timer client quanh Redis operation | Server execution time thuần túy |
-| API mất bao lâu? | HTTP request metric/APM trace | Chỉ Redis latency |
+| How many commands/sec is Redis processing? | `INFO stats`, exporter | HTTP requests/s or business transactions |
+| How many bytes/sec is Redis receiving/sending? | `INFO stats`, OS NIC | HTTP JSON response bytes or RDB bytes on disk |
+| How slow is a command inside Redis? | `INFO latencystats`, `SLOWLOG` | End-to-end client latency |
+| How long does Java wait on a Redis call? | Client timer wrapping Redis operation | Pure server execution time |
+| How long does the API take? | HTTP request metric / APM trace | Redis latency alone |
 
-### 2.2. Một Redis command không đồng nghĩa một request
+### 2.2. One Redis Command Does Not Equal One Request
 
-Ứng dụng có thể xử lý một HTTP request bằng `HMGET`, `TTL` và `EXPIRE`, tức **3 Redis commands**. Một batch job có thể gửi 200 Redis commands nhưng chỉ được tính là **một job**. Một pipeline chứa nhiều commands vẫn được Redis thực thi từng lệnh.
+An application might handle a single HTTP request using `HMGET`, `TTL`, and `EXPIRE`—that is **3 Redis commands**. A batch job might send 200 Redis commands yet count as **one job**. A pipeline carrying many commands is still executed command-by-command by Redis.
 
-Vì vậy, nếu API đạt 2.000 requests/s và mỗi request có trung bình 5 Redis commands, tải Redis khoảng 10.000 commands/s **trước khi tính** background workers, Pub/Sub, replication-related commands, client health checks và các nguồn khác. Đây là ví dụ giả định, không phải mối quan hệ bảo đảm khi có cache phía client/nhánh xử lý khác nhau.
+Thus, if an API serves 2,000 requests/s averaging 5 Redis commands per request, Redis load is around 10,000 commands/s **before counting** background workers, Pub/Sub, replication traffic, client health checks, and other sources. This is an illustrative example, not a guaranteed ratio when client caching or branching logic is present.
 
-## 3. Phân loại metric: counter, gauge, rate và histogram
+## 3. Metric Classification: Counter, Gauge, Rate, and Histogram
 
-| Kiểu | Ví dụ | Cách đọc |
+| Type | Examples | How to Read |
 | --- | --- | --- |
-| **Counter** | `total_commands_processed`, `total_net_output_bytes` | Tích lũy, chủ yếu dùng chênh lệch theo thời gian |
-| **Gauge** | `connected_clients`, `used_memory`, `blocked_clients` | Trạng thái ở thời điểm lấy mẫu |
-| **Rate** | Commands/s, bytes/s | Tính từ counter hoặc Redis ước lượng tức thời |
-| **Histogram** | Bucket latency Java/Prometheus | Số quan sát theo khoảng độ trễ, có thể gộp đúng cách |
-| **Percentile/quantile** | P50, P95, P99 | Phân vị thời gian, không phải tổng/đếm |
+| **Counter** | `total_commands_processed`, `total_net_output_bytes` | Cumulative; primarily used via time deltas |
+| **Gauge** | `connected_clients`, `used_memory`, `blocked_clients` | State at sample time |
+| **Rate** | Commands/s, bytes/s | Derived from counters or Redis's instantaneous estimate |
+| **Histogram** | Java/Prometheus latency buckets | Observation counts per latency range; validly aggregatable |
+| **Percentile/quantile** | P50, P95, P99 | Latency distribution quantiles, not sums/counts |
 
-Một lỗi phổ biến là lấy `total_commands_processed` hiển thị trực tiếp như “ops/s”. Đây là **tổng tích lũy**, chỉ khi lấy chênh lệch giữa hai mẫu mới có tốc độ trung bình của khoảng đó.
+A frequent mistake is displaying `total_commands_processed` directly as "ops/s." It is a **cumulative total**; only the delta between two samples yields an average rate for that interval.
 
-### 3.1. Công thức rate
+### 3.1. Rate Formula
 
-Với hai mẫu tại thời điểm \(t_1\) và \(t_2\):
+Given two samples at times \(t_1\) and \(t_2\):
 
 \[
 \mathrm{OPS}_{[t_1,t_2]}=
 \frac{C_2-C_1}{t_2-t_1}
 \]
 
-Trong đó \(C\) là `total_commands_processed` và \(t\) đo bằng **giây**.
+where \(C\) is `total_commands_processed` and \(t\) is measured in **seconds**.
 
-Ví dụ:
+Example:
 
 ```text
 09:00:00  total_commands_processed = 10,000,000
@@ -98,34 +98,34 @@ Ví dụ:
 delta = 80,000 commands / 10 sec = 8,000 ops/s
 ```
 
-Nếu dùng timestamp millisecond, phải chia delta milliseconds cho 1.000 trước khi tính. Không dùng phép trừ đơn vị khác nhau.
+If using millisecond timestamps, divide the millisecond delta by 1,000 before computing the rate. Never mix mismatched time units.
 
-### 3.2. Counter reset không có nghĩa tải âm
+### 3.2. Counter Resets Do Not Mean Negative Load
 
-`total_commands_processed` thường trở về giá trị thấp sau **Redis restart** hoặc counter được reset bằng thao tác quản trị. Nếu:
+`total_commands_processed` resets to a low value after a **Redis restart** or administrative stats reset. If:
 
 ```text
-Mẫu 1 = 15,000,000
-Mẫu 2 =    200,000
+Sample 1 = 15,000,000
+Sample 2 =    200,000
 ```
 
-thì `(C2-C1)/dt` sẽ âm. Đây **không phải “-1 triệu ops/s”**. Rate exporter phải phát hiện reset, dùng counter-aware functions như Prometheus `rate()` hoặc `increase()`, đồng thời kiểm tra `uptime_in_seconds`/`run_id`/event restart khi cần.
+then `(C2 - C1) / dt` becomes negative. That is **not "-1 million ops/s."** Rate exporters must detect resets, use counter-aware functions like Prometheus `rate()` or `increase()`, and correlate with `uptime_in_seconds`, `run_id`, and restart events.
 
-### 3.3. Mất mẫu và khoảng lấy số liệu
+### 3.3. Missed Samples and Sampling Intervals
 
-Hai mẫu cách nhau 30 giây cho giá trị **trung bình 30 giây**: có thể bỏ lỡ burst 1 giây rất cao. Redis `instantaneous_ops_per_sec` cũng là ước lượng dựa trên thời gian quan sát nội bộ, không phải phép đo mọi request ở độ phân giải nanosecond.
+Two samples taken 30 seconds apart give a **30-second average**, which can miss a sharp 1-second burst. Redis's `instantaneous_ops_per_sec` is also an internal windowed estimate, not nanosecond-accurate per-request metering.
 
-Khi điều tra burst, tăng độ phân giải **có kiểm soát** và dùng metrics ứng dụng/histograms, không poll Redis hàng nghìn lần/giây từ nhiều exporter.
+When investigating bursts, increase sampling resolution **in a controlled way** and rely on application metrics/histograms rather than polling Redis thousands of times per second from multiple exporters.
 
-## 4. INFO stats: bức tranh tổng thể về ops/s và bytes/s
+## 4. INFO stats: The Big Picture for ops/s and bytes/s
 
-Lệnh:
+Command:
 
 ```redis
 INFO stats
 ```
 
-Một đoạn phản hồi **giả định**:
+A **hypothetical** response excerpt:
 
 ```text
 # Stats
@@ -144,50 +144,50 @@ rejected_connections:2
 total_error_replies:360
 ```
 
-Tài liệu Redis định nghĩa các nhóm trường:
+Redis documentation defines these fields:
 
-| Field | Kiểu | Ý nghĩa |
+| Field | Type | Meaning |
 | --- | --- | --- |
-| `total_commands_processed` | Counter | Tổng số lệnh đã được server xử lý |
-| `instantaneous_ops_per_sec` | Ước lượng rate | Lệnh Redis xử lý mỗi giây gần thời điểm đo |
-| `total_net_input_bytes` | Counter byte | Tổng bytes Redis đọc từ mạng |
-| `total_net_output_bytes` | Counter byte | Tổng bytes Redis ghi ra mạng |
-| `instantaneous_input_kbps` | Rate KB/s | Tốc độ nhận dữ liệu mạng gần thời điểm đo |
-| `instantaneous_output_kbps` | Rate KB/s | Tốc độ gửi dữ liệu mạng gần thời điểm đo |
-| `total_net_repl_input_bytes` | Counter byte | Bytes input phục vụ replication |
-| `total_net_repl_output_bytes` | Counter byte | Bytes output phục vụ replication |
-| `instantaneous_input_repl_kbps` | Rate KB/s | Tốc độ input replication |
-| `instantaneous_output_repl_kbps` | Rate KB/s | Tốc độ output replication |
-| `total_connections_received` | Counter | Tổng kết nối được chấp nhận |
-| `rejected_connections` | Counter | Kết nối từ chối vì `maxclients` |
-| `total_error_replies` | Counter | Tổng error replies Redis phát ra |
+| `total_commands_processed` | Counter | Total commands processed by the server |
+| `instantaneous_ops_per_sec` | Rate estimate | Commands processed per second near sample time |
+| `total_net_input_bytes` | Byte counter | Total bytes Redis read from the network |
+| `total_net_output_bytes` | Byte counter | Total bytes Redis wrote to the network |
+| `instantaneous_input_kbps` | KB/s rate | Inbound network rate near sample time |
+| `instantaneous_output_kbps` | KB/s rate | Outbound network rate near sample time |
+| `total_net_repl_input_bytes` | Byte counter | Input bytes for replication |
+| `total_net_repl_output_bytes` | Byte counter | Output bytes for replication |
+| `instantaneous_input_repl_kbps` | KB/s rate | Replication inbound rate |
+| `instantaneous_output_repl_kbps` | KB/s rate | Replication outbound rate |
+| `total_connections_received` | Counter | Total connections accepted |
+| `rejected_connections` | Counter | Connections rejected due to `maxclients` |
+| `total_error_replies` | Counter | Total error replies emitted by Redis |
 
-Một số trường được thêm ở phiên bản mới; chỉ xuất metric khi node đang chạy cung cấp trường đó, không ép Redis cũ phải có mọi trường trong bảng.
+Some fields were added in newer releases; export metrics only when supported by the running node rather than forcing older Redis instances to emit every field in the table.
 
-### 4.1. instantaneous_ops_per_sec không phải số request HTTP
+### 4.1. instantaneous_ops_per_sec Is Not HTTP Request Count
 
-`instantaneous_ops_per_sec:7200` có nghĩa Redis ước lượng khoảng **7.200 commands mỗi giây** trên instance đang query. Nó không có nghĩa 7.200 người dùng đang hoạt động, 7.200 HTTP request thành công hay 7.200 transaction đã commit.
+`instantaneous_ops_per_sec:7200` means Redis estimates around **7,200 commands per second** on the queried instance. It does not mean 7,200 active users, 7,200 successful HTTP requests, or 7,200 committed transactions.
 
-`PING` từ health checks, `INFO` từ monitoring và các command phục vụ background workloads cũng có thể tạo lưu lượng lệnh. Chỉ dùng ops/s như **tín hiệu khối lượng việc** và cần đối chiếu `INFO commandstats`/metrics ứng dụng để hiểu workload.
+`PING` health checks, monitoring `INFO` calls, and background worker commands also contribute to command traffic. Use ops/s as a **volume indicator**, and cross-check `INFO commandstats` and app metrics to understand the workload.
 
-### 4.2. Ops/s cao chưa chắc xấu
+### 4.2. High Ops/s Is Not Necessarily Bad
 
-Redis xử lý 50.000 `GET` nhỏ/s có thể có latency tốt nếu tài nguyên phù hợp, trong khi 200 `HGETALL` trên Hash cực lớn/s có thể gây CPU, network và output buffers cao. Big-O, kích thước trả về, contention và lệnh mix mới quyết định sức tải thực.
+Redis handling 50,000 tiny `GET`s/s can maintain low latency with proper resources, whereas 200 `HGETALL`s/s on massive Hashes can saturate CPU, network, and output buffers. Big-O complexity, response sizes, contention, and command mix determine actual load.
 
-### 4.3. Ops/s thấp chưa chắc khỏe
+### 4.3. Low Ops/s Is Not Necessarily Healthy
 
-Trong sự cố:
+During an incident:
 
-- Redis process bị block bởi một command/script dài.
-- TCP connections đang bị treo/timeout.
-- Phần lớn ứng dụng chờ connection pool.
-- Traffic được load balancer chuyển sang node khác.
+- The Redis process may be blocked by a long command or script.
+- TCP connections may be hanging or timing out.
+- Much of the application may be waiting on the connection pool.
+- Load balancers may have shifted traffic to another node.
 
-`instantaneous_ops_per_sec` có thể **giảm** trong khi user error rate và latency tăng. Cần đọc cùng error/timeout, Redis event loop và network metrics.
+`instantaneous_ops_per_sec` can **drop** while user error rates and latency climb. Read ops/s alongside errors/timeouts, Redis event loop health, and network metrics.
 
-## 5. Tốc độ input/output và đơn vị
+## 5. Input/Output Rates and Units
 
-Với counters:
+From counters:
 
 \[
 \text{Input bytes/s}=\frac{\Delta\text{total\_net\_input\_bytes}}{\Delta t}
@@ -197,52 +197,52 @@ Với counters:
 \text{Output bytes/s}=\frac{\Delta\text{total\_net\_output\_bytes}}{\Delta t}
 \]
 
-Ví dụ output counter tăng từ 2.000.000.000 lên 2.050.000.000 trong 10 giây:
+For example, if `total_net_output_bytes` increases from 2,000,000,000 to 2,050,000,000 over 10 seconds:
 
 \[
 \frac{50{,}000{,}000}{10}=5{,}000{,}000\ \mathrm{bytes/s}
 \]
 
-Ở hệ SI: 5.000.000 bytes/s ≈ **5 MB/s**. Nếu tính MiB/s dùng \(2^{20}=1{,}048{,}576\), kết quả ≈ **4,77 MiB/s**. Không trộn MB (10⁶) với MiB (2²⁰), kb/s (kilobits) với KB/s (kilobytes).
+In SI units, 5,000,000 bytes/s ≈ **5 MB/s**. In MiB/s (\(2^{20}=1{,}048{,}576\)), the result is ≈ **4.77 MiB/s**. Never mix MB (\(10^6\)) with MiB (\(2^{20}\)), or kb/s (kilobits) with KB/s (kilobytes).
 
-### 5.1. KB/s và kbit/s
+### 5.1. KB/s vs. kbit/s
 
-Redis đặt tên `instantaneous_output_kbps` để chỉ tốc độ **KB mỗi giây** theo tài liệu, không phải network **kilobits/s** (mặc dù ký hiệu “kbps” trong các ngành khác thường là kilobits/s). Để chuyển đổi sang bits/s về mặt số học, nhân bytes/s với **8**.
+Redis names `instantaneous_output_kbps` to represent **KB per second** per its documentation, not network **kilobits/s** (even though "kbps" elsewhere usually means kilobits/s). To convert bytes/s to bits/s mathematically, multiply by **8**.
 
-Để dashboard nhất quán, ưu tiên lấy counter byte và tính `bytes/s` theo một hệ đơn vị đã thống nhất, thay vì ngầm định suffix `kbps` của mọi nhà cung cấp cùng một nghĩa.
+For consistent dashboards, prefer reading byte counters and calculating `bytes/s` in one standardized unit rather than assuming every tool's `kbps` suffix means the same thing.
 
-### 5.2. Tốc độ input thấp, output cao
+### 5.2. Low Input Rate, High Output Rate
 
-Một mẫu:
+Example pattern:
 
 ```text
 Input:   200 KB/s
 Output:  12,000 KB/s
 ```
 
-Có thể xảy ra khi:
+This occurs when:
 
-- Nhiều `GET` với key ngắn nhưng value lớn.
-- `HGETALL`, `SMEMBERS`, `ZRANGE` hoặc `XRANGE` trả collection lớn.
-- Nhiều subscribers nhận Pub/Sub messages.
-- Primary đang truyền replication stream hoặc full resync.
+- Many `GET`s fetch small keys with large values.
+- `HGETALL`, `SMEMBERS`, `ZRANGE`, or `XRANGE` return large collections.
+- Many subscribers receive Pub/Sub broadcasts.
+- A primary streams replication updates or performs a full resync.
 
-Không tự kết luận Redis bị tấn công chỉ vì output/input ratio lớn; phải xem **workload, recipients và replication**.
+Do not conclude Redis is under attack solely from a high output/input ratio; inspect **workload, recipients, and replication**.
 
-### 5.3. Input cao, output thấp
+### 5.3. High Input Rate, Low Output Rate
 
-Có thể là:
+Possible causes:
 
-- Nhiều `SET`/`HSET` với payload lớn, reply chỉ `OK`/integer.
-- `XADD` ghi nhiều events.
-- Load/import dữ liệu.
-- Replica nhận stream từ primary.
+- Many `SET`/`HSET` calls with large payloads returning only `OK` or integers.
+- High-volume `XADD` event writes.
+- Bulk data imports/loads.
+- A replica receiving the replication stream from a primary.
 
-Đối chiếu `INFO commandstats`, `INFO replication`, `INFO persistence` và bytes per command để phân biệt.
+Correlate `INFO commandstats`, `INFO replication`, `INFO persistence`, and bytes per command to tell them apart.
 
-## 6. Lưu lượng replication không đồng nghĩa traffic của ứng dụng
+## 6. Replication Traffic Is Not Application Traffic
 
-Redis INFO có các trường replication riêng:
+Redis `INFO` provides separate replication fields:
 
 ```text
 total_net_repl_input_bytes
@@ -251,23 +251,23 @@ instantaneous_input_repl_kbps
 instantaneous_output_repl_kbps
 ```
 
-Chúng giúp thấy những byte được Redis ghi nhận là **dành cho replication**. Trên primary có nhiều replica, output replication có thể tăng cao dù lượng request từ Java không đổi. Trên replica, input replication có thể lớn, trong khi server gần như không nhận write trực tiếp từ application.
+These highlight bytes Redis attributes to **replication**. On a primary with multiple replicas, replication output can surge even when Java traffic is unchanged. On a replica, replication input can be high while the server receives almost no direct application writes.
 
-### 6.1. Đừng tự trừ counters khi chưa hiểu định nghĩa
+### 6.1. Do Not Subtract Counters Without Confirming Definitions
 
-Các phiên bản Redis có thể cung cấp counters tổng và counters replication; việc muốn tách “client-only bytes/s” cần xác minh **total có bao gồm replication ra sao trong phiên bản/exporter đang dùng**, rồi mới quyết định phép trừ.
+Redis versions expose both total and replication counters; before subtracting to isolate "client-only bytes/s," verify **whether and how `total` includes replication traffic in your Redis version and exporter**.
 
-Không tự làm:
+Do not blindly compute:
 
 ```text
 client_output = total_net_output_bytes - total_net_repl_output_bytes
 ```
 
-và mặc định đó là số chính xác trong mọi phiên bản. Kiểm tra docs/output phiên bản và so với network measurements ở OS. Tương tự, không cộng mọi counter lưu lượng vào nhau nếu một phần đã nằm trong tổng.
+assuming it holds universally across every release. Check version docs/outputs and compare with OS network metrics. Similarly, do not sum all traffic counters if one is already included in the total.
 
-### 6.2. Full resynchronization có thể làm bùng network
+### 6.2. Full Resynchronization Can Spike Network Usage
 
-Khi replica không thể partial resync, primary có thể phải truyền RDB snapshot rồi tiếp tục truyền replication stream. Những dấu hiệu liên quan:
+When a replica cannot perform a partial resync, the primary may transfer an RDB snapshot followed by the replication stream. Relevant signals:
 
 ```redis
 INFO replication
@@ -275,24 +275,24 @@ INFO stats
 INFO persistence
 ```
 
-Theo dõi:
+Watch:
 
 - `sync_full`, `sync_partial_ok`, `sync_partial_err`.
-- Replication link/up/down, offset gap, `master_link_status`.
-- `rdb_bgsave_in_progress`/fork/COW.
-- Bytes/s network và độ trễ của request ứng dụng.
+- Replication link up/down, offset gap, `master_link_status`.
+- `rdb_bgsave_in_progress`/fork/CoW.
+- Network bytes/s and application request latency.
 
-Nếu output tăng đúng lúc full sync, tăng thêm primary CPU/RAM/bandwidth có thể là triệu chứng quá tải replication, **không phải chỉ do HTTP API đột ngột trả thêm JSON**.
+If output surges during a full sync, extra CPU/RAM/bandwidth pressure on the primary may stem from replication rather than **the HTTP API suddenly returning bigger JSON**.
 
-### 6.3. Primary và replica phải quan sát riêng
+### 6.3. Primaries and Replicas Must Be Observed Separately
 
-`INFO stats` trả số liệu **cho Redis process được query**, không cộng toàn Cluster hoặc cả replication topology. Một primary có thể output cao, replica input cao; nếu tổng hợp thiếu nhãn node và role sẽ đếm sai.
+`INFO stats` reports numbers **for the queried Redis process**, not summed across a Cluster or replication topology. A primary can show high output while a replica shows high input; aggregating without node and role labels causes miscounts.
 
-Với Cluster, phải dùng nhãn instance/node ID/role/shard và chỉ rõ metric muốn tính **physical network total** (mọi process) hay **logical application workload** (chỉ workload phục vụ API).
+In Cluster mode, include instance/node ID/role/shard labels and specify whether a metric measures **physical network total** (all processes) or **logical application workload** (API-serving traffic only).
 
-## 7. Tính bytes mỗi command, nhưng đừng coi là payload trung bình chính xác
+## 7. Computing Bytes per Command—Without Treating It as Exact Payload Size
 
-Một phép tính hữu ích trong cùng khoảng:
+A useful ratio over the same interval:
 
 \[
 \mathrm{bytesPerCommand}_{out}
@@ -300,34 +300,34 @@ Một phép tính hữu ích trong cùng khoảng:
 {\Delta\text{total\_commands\_processed}}
 \]
 
-Nếu 10 giây có 50.000 Redis commands và 500 MB dữ liệu output, tỷ lệ xấp xỉ **10 KB/command** (theo quy ước đơn vị đang chọn).
+If 10 seconds see 50,000 Redis commands and 500 MB of output, the ratio is roughly **10 KB/command** (under your chosen unit convention).
 
-Nhưng đây là **tỷ số aggregate để phát hiện thay đổi**:
+However, this is an **aggregate anomaly-detection ratio**:
 
-- Có thể có Pub/Sub fan-out, replication, push messages.
-- Client replies rất khác nhau: `PING` vài bytes, `HGETALL` có thể hàng MB.
-- Có thể có network traffic mà không tương ứng một “business command” mới.
-- Một số lệnh được pipeline, một số client đọc chậm hoặc bị ngắt.
+- Pub/Sub fan-out, replication, and push messages may be included.
+- Replies vary widely: `PING` is a few bytes, while `HGETALL` can be megabytes.
+- Network traffic can occur without a corresponding new "business command."
+- Some commands are pipelined, and slow clients can stall or disconnect.
 
-Nếu bytes/command tăng gấp 10 lần, hãy phân tích command mix, response size theo API và traffic replication, không tự kết luận mọi Redis key đã tăng 10 lần.
+If bytes/command jumps 10×, inspect command mix, per-API response sizes, and replication traffic rather than assuming every Redis key grew 10×.
 
-### 7.1. Tách “thao tác” và “byte” khi báo cáo năng lực
+### 7.1. Separating "Operations" from "Bytes" in Capacity Reporting
 
-| Thử nghiệm | Ops/s | Output/s | Kết luận có thể |
+| Experiment | Ops/s | Output/s | Likely Bound |
 | --- | ---: | ---: | --- |
-| A: GET value 100 B | 30.000 | Thấp | Chủ yếu giới hạn theo execution/network RTT |
-| B: GET value 1 MiB | 600 | Cao | Có thể network/serialization-bound |
-| C: HGETALL Hash lớn | 100 | Cao, CPU tăng | Có thể command CPU + response-bound |
+| A: `GET` 100 B value | 30,000 | Low | Primarily execution / network RTT bound |
+| B: `GET` 1 MiB value | 600 | High | Potentially network / serialization bound |
+| C: `HGETALL` large Hash | 100 | High, CPU rises | Potentially command CPU + response bound |
 
-Các số **chỉ là ví dụ trực quan, không phải benchmark thực tế**. Cần đo latency, CPU, bytes và bản chất từng lệnh mới khẳng định nút thắt.
+These figures are **visual examples only, not real benchmarks**. Measure latency, CPU, bytes, and command characteristics to confirm the true bottleneck.
 
-## 8. INFO commandstats: command mix và thời gian thực thi theo loại lệnh
+## 8. INFO commandstats: Command Mix and Execution Time by Command Type
 
 ```redis
 INFO commandstats
 ```
 
-Một ví dụ **minh họa**:
+An **illustrative** example:
 
 ```text
 # Commandstats
@@ -336,30 +336,30 @@ cmdstat_hgetall:calls=100,usec=250000,usec_per_call=2500.00,rejected_calls=0,fai
 cmdstat_set:calls=20000,usec=120000,usec_per_call=6.00,rejected_calls=2,failed_calls=1
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Trường | Kiểu | Diễn giải |
+| Field | Type | Interpretation |
 | --- | --- | --- |
-| `calls` | Counter | Số lệnh loại đó đã đi vào execution |
-| `usec` | Counter microseconds | Tổng thời gian Redis ghi nhận xử lý loại command |
-| `usec_per_call` | Average (µs) | Trung bình `usec/calls` |
-| `rejected_calls` | Counter | Lệnh bị từ chối trước khi execution |
-| `failed_calls` | Counter | Lệnh gặp lỗi trong execution |
+| `calls` | Counter | Number of commands of this type that entered execution |
+| `usec` | Microsecond counter | Total time Redis recorded processing this command type |
+| `usec_per_call` | Average (µs) | Mean `usec/calls` |
+| `rejected_calls` | Counter | Commands rejected prior to execution |
+| `failed_calls` | Counter | Commands that encountered an error during execution |
 
-Một số phiên bản Redis mới bổ sung các trường liên quan slowlog theo command, chẳng hạn `slowlog_count`/`slowlog_time_ms_max`; **không viết parser kỳ vọng một danh sách con cố định**.
+Newer Redis versions add per-command slowlog fields such as `slowlog_count`/`slowlog_time_ms_max`; **never write a parser expecting a rigid fixed subfield list**.
 
-### 8.1. Lệnh ít nhưng chiếm nhiều thời gian
+### 8.1. Infrequent Commands That Dominate Execution Time
 
-Trong ví dụ:
+In the example above:
 
-- 100.000 lần `GET` dùng tổng 300.000 µs.
-- 100 lần `HGETALL` dùng tổng 250.000 µs.
+- 100,000 `GET` calls took 300,000 µs total.
+- 100 `HGETALL` calls took 250,000 µs total.
 
-Số lệnh `HGETALL` chỉ bằng 0,1% số `GET`, nhưng tổng execution time **gần bằng** một workload GET lớn. Nếu chỉ xem tỷ trọng số lần gọi, có thể bỏ sót command đắt.
+`HGETALL` represents only 0.1% of `GET`'s call count, yet its total execution time **nearly matches** the massive `GET` workload. Ranking only by call count misses expensive commands.
 
-Để xếp hạng contributors, dùng **delta `usec`** giữa các mẫu, không xếp theo `usec` tích lũy từ đầu process nếu đang điều tra một khoảng sự cố mới.
+To rank contributors during a recent incident window, sort by **delta `usec`** across samples rather than cumulative `usec` since process start.
 
-### 8.2. Tính lệnh/giây theo từng command
+### 8.2. Computing Per-Command Rates
 
 \[
 \mathrm{GET/s}=\frac{\Delta \mathrm{cmdstat\_get.calls}}{\Delta t}
@@ -370,23 +370,23 @@ Số lệnh `HGETALL` chỉ bằng 0,1% số `GET`, nhưng tổng execution time
 =\frac{\Delta \mathrm{cmdstat\_hgetall.usec}}{\Delta t}
 \]
 
-Đơn vị của vế thứ hai là **microseconds of command execution per second**, không phải percent CPU tuyệt đối. Nếu cần quy đổi thành utilization phải tính đúng ngân sách CPU/thread, version và những công việc ngoài command execution; không coi một tỷ số này là “CPU% của Redis server” đầy đủ.
+The second expression has units of **microseconds of command execution per second**, not overall server CPU%. Converting to CPU utilization requires accounting for CPU/thread budgets, Redis version, and non-command work; never present this single ratio as complete "Redis server CPU%."
 
-### 8.3. Một lệnh có average thấp vẫn có outlier
+### 8.3. A Low Average Can Still Hide Outliers
 
-`usec_per_call=20` nghĩa là trung bình 20 µs, nhưng **không** chứng minh P99 ≤20 µs. Có thể hàng triệu lệnh rất nhanh và một số cực chậm. Cần `INFO latencystats`, `SLOWLOG` và histogram ứng dụng.
+`usec_per_call=20` means an average of 20 µs, **not** that P99 ≤ 20 µs. Millions of tiny fast calls can mask a handful of extremely slow outliers. Always check `INFO latencystats`, `SLOWLOG`, and application histograms.
 
-### 8.4. total_commands_processed không luôn bằng tổng calls theo suy đoán
+### 8.4. total_commands_processed Does Not Always Match Sum of calls
 
-Khi so `total_commands_processed` với tổng `cmdstat_*.calls`:
+When comparing `total_commands_processed` against the sum of `cmdstat_*.calls`:
 
-- Các metric khác nhau có semantics riêng với rejected commands, command subtypes và internal operations.
-- Counter có thể được reset tại thời điểm khác.
-- Samples đọc từ nhiều `INFO` calls không cùng một thời điểm nguyên tử.
+- Metrics have different semantics for rejected commands, command subtypes, and internal operations.
+- Counters can be reset at different times.
+- Multiple `INFO` calls are not atomic snapshots of the same instant.
 
-Không ép hai phía phải bằng chính xác từng lệnh ở một hệ đang chạy tải.
+Do not expect an exact one-to-one match on a live, busy server.
 
-## 9. INFO latencystats: phân vị thực thi tại Redis
+## 9. INFO latencystats: Execution Percentiles Inside Redis
 
 ```redis
 INFO latencystats
@@ -394,7 +394,7 @@ CONFIG GET latency-tracking
 CONFIG GET latency-tracking-info-percentiles
 ```
 
-Khi được bật, Redis cung cấp percentiles **thời gian thực thi command** theo loại lệnh, ví dụ:
+When enabled, Redis reports **command execution duration** percentiles per command type, for example:
 
 ```text
 # Latencystats
@@ -402,37 +402,37 @@ latency_percentiles_usec_get:p50=2.000,p99=16.000,p99.9=50.000
 latency_percentiles_usec_hgetall:p50=200.000,p99=6000.000,p99.9=15000.000
 ```
 
-Đây là **output giả định**. Tên percentile thường xuất hiện `p50`, `p99`, `p99.9`; giá trị đo trong **microseconds**. Một `p99=6000` tương đương **6 ms**, không phải 6 giây.
+This is a **hypothetical output**. Percentile names commonly include `p50`, `p99`, `p99.9`, measured in **microseconds**. `p99=6000` equals **6 ms**, not 6 seconds.
 
-### 9.1. Các percentile mặc định và cấu hình
+### 9.1. Default Percentiles and Configuration
 
-Tài liệu Redis nêu phân vị mặc định **P50, P99, P99.9** trong `INFO latencystats` khi bật latency tracking. Có thể kiểm tra:
+Redis documentation specifies default percentiles of **P50, P99, and P99.9** in `INFO latencystats` when latency tracking is enabled. Inspect with:
 
 ```redis
 CONFIG GET latency-tracking
 CONFIG GET latency-tracking-info-percentiles
 ```
 
-Ví dụ thay đổi (chỉ thực hiện trên Redis test hoặc qua quy trình được duyệt):
+Modification example (run only on test Redis or via approved change control):
 
 ```redis
 CONFIG SET latency-tracking yes
 CONFIG SET latency-tracking-info-percentiles "50.0 95.0 99.0 99.9"
 ```
 
-Không coi cấu hình này là khuyến nghị phải đổi trên mọi production. Bản Redis, exporter và hệ thống metric cần được xác minh khi thay.
+Do not treat this as a blanket recommendation to change production settings. Verify Redis version, exporter compatibility, and metric storage before modifying.
 
-### 9.2. INFO latencystats không phải HTTP P99
+### 9.2. INFO latencystats Is Not HTTP P99
 
-Redis xử lý `HGET` trong 30 µs nhưng application có thể mất 8 ms do network RTT, connection pool, TLS, request scheduling, deserialization hoặc GC. Nếu `INFO latencystats` P99 thấp, còn Java command timer P99 cao, **điều tra trước ở các đoạn nằm ngoài Redis execution**.
+Redis may execute `HGET` in 30 µs while the application sees 8 ms due to network RTT, connection pooling, TLS, request scheduling, deserialization, or GC. If `INFO latencystats` P99 is low while the Java command timer P99 is high, **investigate stages outside Redis execution first**.
 
-### 9.3. Không cộng hay trung bình P99
+### 9.3. Never Sum or Average P99 Values
 
-Giả sử node A có `p99=1 ms` và node B `p99=20 ms`. Lấy `(1+20)/2=10,5 ms` **không phải P99 của toàn cluster**. Phải gộp phân phối/histogram thô có trọng số theo số observation, hoặc đo trực tiếp tất cả request từ ứng dụng.
+Suppose node A has `p99=1 ms` and node B has `p99=20 ms`. Averaging `(1 + 20) / 2 = 10.5 ms` is **not the cluster-wide P99**. You must merge raw distributions or weighted histograms by observation count, or measure end-to-end across all requests at the application layer.
 
-Tương tự, P99 một HTTP endpoint không bằng tổng P99 của hai Redis calls trong endpoint. Hai đuôi phân phối có thể không xảy ra cùng lúc, lại còn có concurrency.
+Likewise, an HTTP endpoint's P99 does not equal the sum of the P99s of two Redis calls inside it. Tail events rarely occur simultaneously on the same request, and calls may execute concurrently.
 
-## 10. SLOWLOG: phát hiện lệnh chậm trên Redis server
+## 10. SLOWLOG: Catching Slow Commands on the Redis Server
 
 ```redis
 CONFIG GET slowlog-log-slower-than
@@ -441,43 +441,43 @@ SLOWLOG LEN
 SLOWLOG GET 10
 ```
 
-`slowlog-log-slower-than` đo bằng **microseconds**:
+`slowlog-log-slower-than` is measured in **microseconds**:
 
 ```text
 10000 µs = 10 ms
 1000  µs =  1 ms
--1        = tắt ghi slowlog
-0         = ghi mọi command (rất tốn trên production)
+-1        = disable slowlog recording
+0         = log every command (very expensive in production)
 ```
 
-Giả sử log có entry về `HGETALL` chạy 70.000 µs (70 ms), thời gian đó thuộc **lệnh Redis đang thực thi**, không bao gồm thời gian trao đổi I/O với client. Nếu Java `GET` mất 200 ms vì response lớn hoặc network chậm, `SLOWLOG` không nhất thiết ghi lại toàn bộ 200 ms ấy.
+If an entry shows `HGETALL` took 70,000 µs (70 ms), that duration reflects **Redis command execution**, excluding client I/O transfer time. If a Java `GET` takes 200 ms due to a huge payload or slow network, `SLOWLOG` will not capture that full 200 ms.
 
-### 10.1. Cần đối chiếu timestamp
+### 10.1. Correlating Timestamps
 
-Một entry slowlog có timestamp, duration, command/arguments (có thể được rút gọn) và thông tin client tùy phiên bản. Khi điều tra:
+Each slowlog entry contains a timestamp, execution duration, command/arguments (possibly truncated), and client details depending on version. During investigation:
 
-1. Chuyển timezone hợp lệ cho incident timeline.
-2. So timestamp với P99 spike ở app, CPU, network và persistence.
-3. Xác định key/type/cardinality của command được ghi.
-4. Đo command trên môi trường test với dataset đại diện trước khi thay code.
+1. Convert timestamps to the incident timeline's timezone.
+2. Compare against app P99 spikes, CPU, network, and persistence activity.
+3. Identify the key, data type, and cardinality involved in the logged command.
+4. Measure the command in a test environment with a representative dataset before altering code.
 
-### 10.2. Giới hạn SLOWLOG
+### 10.2. SLOWLOG Limitations
 
-- Chỉ giữ số lượng entry giới hạn bởi `slowlog-max-len`.
-- Ngưỡng quá cao có thể bỏ lỡ nhiều sự kiện 2–5 ms ảnh hưởng SLO.
-- Ngưỡng bằng 0 hoặc rất thấp có thể tăng overhead và lượng dữ liệu nhạy cảm thu thập.
-- Nhiều lỗi ở tầng client không tạo slowlog entry.
-- Không có entry mới **không chứng minh** đường Java → Redis đang nhanh.
+- Retains only up to `slowlog-max-len` entries.
+- Too high a threshold misses 2–5 ms events that still violate strict SLOs.
+- A threshold of 0 or very low values increases overhead and captures sensitive arguments.
+- Many client-side errors produce no slowlog entry.
+- An empty slowlog **does not prove** the Java -> Redis path is fast.
 
-### 10.3. Bảo vệ dữ liệu nhạy cảm
+### 10.3. Protecting Sensitive Data
 
-`SLOWLOG GET` có thể chứa tham số lệnh, key names, metadata client. Không xuất nguyên slowlog vào HTTP API hay lưu public logs. Hạn chế ACL tới lệnh quản trị, redaction và retention thích hợp.
+`SLOWLOG GET` can expose command arguments, key names, and client metadata. Never expose raw slowlogs in HTTP APIs or public logs. Restrict ACL permissions, redact sensitive data, and limit retention.
 
-**Không tự chạy `SLOWLOG RESET` khi chưa lưu evidence**; việc này có thể xóa dữ liệu phục vụ điều tra.
+**Do not run `SLOWLOG RESET` before preserving evidence**; doing so erases diagnostic data.
 
-## 11. LATENCY LATEST, HISTORY và DOCTOR
+## 11. LATENCY LATEST, HISTORY, and DOCTOR
 
-Redis có subsystem theo dõi những sự kiện latency nội bộ:
+Redis includes a subsystem tracking internal latency events:
 
 ```redis
 CONFIG GET latency-monitor-threshold
@@ -486,74 +486,74 @@ LATENCY DOCTOR
 LATENCY HISTORY command
 ```
 
-Trong đó:
+Specifically:
 
-- `latency-monitor-threshold` là ngưỡng theo **millisecond** của latency-monitoring framework; nếu đặt 0, cơ chế này bị tắt.
-- `LATENCY LATEST` cung cấp sự kiện và spike gần đây theo event type.
-- `LATENCY HISTORY <event>` hiển thị lịch sử latency của **event name** được Redis ghi nhận, ví dụ `command` hoặc `fork` nếu event có tồn tại.
-- `LATENCY DOCTOR` tổng hợp thông tin và khuyến nghị chẩn đoán.
+- `latency-monitor-threshold` sets the **millisecond** threshold for the latency-monitoring framework; `0` disables it.
+- `LATENCY LATEST` reports recent events and spikes by event type.
+- `LATENCY HISTORY <event>` shows the latency history of a recorded **event name**, such as `command` or `fork` when present.
+- `LATENCY DOCTOR` summarizes recorded events and provides diagnostic advice.
 
-### 11.1. Phân biệt hai họ “latency” trong Redis
+### 11.1. Distinguishing the Two "Latency" Families in Redis
 
-| Họ metric | Ví dụ | Ý nghĩa |
+| Metric Family | Example | Meaning |
 | --- | --- | --- |
-| `INFO latencystats` | `latency_percentiles_usec_get` | Phân vị execution latency của command, microseconds |
-| `LATENCY LATEST` | Sự kiện `fork`, `command`… | Spike nội bộ theo event types, phụ thuộc threshold |
-| `SLOWLOG` | Entry `HGETALL` 50 ms | Command execution vượt ngưỡng slowlog |
-| Java timers | Redis GET call P99 8 ms | End-to-end client call |
+| `INFO latencystats` | `latency_percentiles_usec_get` | Command execution latency percentiles, in microseconds |
+| `LATENCY LATEST` | Events like `fork`, `command`... | Internal event spikes exceeding threshold |
+| `SLOWLOG` | `HGETALL` 50 ms entry | Command execution exceeding slowlog threshold |
+| Java timers | Redis `GET` call P99 8 ms | End-to-end client call |
 
-Một hệ có `latency-monitor-threshold=0` có thể trả ít/không có events từ `LATENCY` nhưng `INFO latencystats` vẫn hoạt động nếu latency tracking được bật. **Không đánh đồng hai config** `latency-tracking` và `latency-monitor-threshold`.
+A system with `latency-monitor-threshold=0` returns few or no `LATENCY` events even while `INFO latencystats` continues operating if `latency-tracking` is enabled. **Do not confuse the two configs** `latency-tracking` and `latency-monitor-threshold`.
 
-### 11.2. Một số nguyên nhân event spike
+### 11.2. Common Event Spike Causes
 
-- `command`: command execution lâu, thường do big collection/script.
-- `fork`: tốn thời gian tạo child phục vụ RDB/AOF/replication.
-- `aof-write`/`aof-fsync`: có thể liên quan disk.
-- `expire-cycle` hoặc eviction-related work tùy phiên bản.
+- `command`: slow command execution, often large collections or scripts.
+- `fork`: time spent forking child processes for RDB/AOF/replication.
+- `aof-write`/`aof-fsync`: typically disk-related delays.
+- `expire-cycle` or eviction-related work depending on version.
 
-Không giả định mọi event name đều tồn tại ở mọi Redis version; đọc danh sách event thực từ `LATENCY LATEST`.
+Do not assume every event name exists in every Redis version; inspect active event names directly from `LATENCY LATEST`.
 
-### 11.3. Không thay đổi ngưỡng chỉ vì muốn một biểu đồ đẹp
+### 11.3. Do Not Lower Thresholds Just to Populate a Chart
 
-Nếu bật event monitoring ở ngưỡng quá thấp, có thể tạo nhiều dữ liệu chẩn đoán và overhead. Chọn mức theo SLA/phiên bản và có đánh giá tài nguyên. Trong incident, ghi lại ngưỡng đang dùng vì “không ghi sự kiện” có thể đơn giản là threshold cao hơn spike.
+Enabling event monitoring at too low a threshold creates extra diagnostic records and overhead. Choose thresholds based on SLAs, version, and resource budgets. During incidents, always record the active threshold, because "zero recorded events" may simply mean the threshold was higher than the spikes.
 
-## 12. redis-cli --latency và --intrinsic-latency
+## 12. redis-cli --latency and --intrinsic-latency
 
-Các chế độ CLI hữu ích:
+Useful CLI diagnostic modes:
 
 ```bash
 redis-cli --latency -h redis-primary.internal -p 6379
 redis-cli --latency-history -h redis-primary.internal -p 6379
 ```
 
-Chúng kiểm tra thời gian request/reply theo cách của công cụ CLI, thường gần phép đo round-trip đơn giản. Cần auth/TLS phù hợp và test trong phạm vi được cấp quyền.
+These measure request/reply timing as seen by the CLI tool, approximating simple round-trip latency. Supply appropriate auth/TLS and run only within authorized scope.
 
-Để đánh giá độ trễ nội tại do scheduler/hệ điều hành trên **máy đặt Redis**, Redis có chế độ:
+To evaluate intrinsic scheduling latency from the OS/hypervisor on the **Redis host itself**, Redis provides:
 
 ```bash
 redis-cli --intrinsic-latency 100
 ```
 
-Giá trị `100` trong ví dụ là **thời gian đo tính bằng giây**. Công cụ này đo ảnh hưởng scheduling của máy nơi nó chạy; nó **không gửi command tới Redis để đo Redis network RTT**.
+`100` in this example is the **test duration in seconds**. It measures scheduling delays on the machine where `redis-cli` runs; it **does not send commands to Redis or measure Redis network RTT**.
 
-### 12.1. Chạy trên host phù hợp
+### 12.1. Run on the Right Host
 
-- `--latency` chạy từ host ứng dụng có thể phản ánh đường app → Redis.
-- `--intrinsic-latency` nên chạy **trên host Redis** để khảo sát event scheduling tại host đó, không chạy trên laptop rồi kết luận host Redis có cùng profile.
-- Công cụ liên tục tạo/tính mẫu có thể tiêu thụ tài nguyên; chỉ chạy có kiểm soát.
-- Container, hypervisor, CPU throttling, noisy neighbors và TLS có thể làm kết quả khác giữa các host.
+- `--latency` run from the application host reflects the app -> Redis path.
+- `--intrinsic-latency` must run **on the Redis host** to inspect that host's event scheduling—never run it on a laptop and assume the Redis server shares the same profile.
+- Continuous sampling tools consume resources; run only in a controlled manner.
+- Containers, hypervisors, CPU throttling, noisy neighbors, and TLS all alter host-to-host results.
 
-### 12.2. Đừng suy ra HTTP P99 từ redis-cli
+### 12.2. Do Not Infer HTTP P99 from redis-cli
 
-Một phép đo `PING` với payload tối thiểu không đại diện cho `HGETALL` trên Hash 500.000 field hoặc flow API gồm nhiều commands và JSON parsing. Redis CLI giúp **phân vùng điều tra**, không thay thế instrumentation thực của Java.
+Measuring `PING` with a minimal payload does not represent `HGETALL` on a 500,000-field Hash or an API workflow executing multiple commands and JSON parsing. `redis-cli` helps **isolate segments during debugging**, not replace Java application instrumentation.
 
-## 13. Độ trễ ứng dụng: đo ít nhất ba khoảng thời gian
+## 13. Application Latency: Measure at Least Three Intervals
 
-Trong Java service, nên tách:
+In a Java service, separate:
 
-1. **HTTP request duration:** từ lúc framework nhận request tới lúc response hoàn tất (định nghĩa rõ tại ingress hay app).
-2. **Redis logical operation duration:** bao gồm connection acquisition, send, wait reply, deserialize tùy API instrument.
-3. **Connection pool acquisition duration:** thời gian chờ có được connection trước khi gửi command.
+1. **HTTP request duration:** from framework request receipt to response completion (explicitly defining ingress vs. app boundary).
+2. **Redis logical operation duration:** connection acquisition, send, reply wait, and deserialization depending on instrumentation boundaries.
+3. **Connection pool acquisition duration:** time spent waiting to obtain a connection before sending the command.
 
 ```mermaid
 sequenceDiagram
@@ -572,60 +572,60 @@ sequenceDiagram
     J-->>U: HTTP response
 ```
 
-### 13.1. Đo ở đâu để không double-count?
+### 13.1. Where to Measure to Avoid Double-Counting
 
-Nếu timer `redis_operation_duration` bắt đầu trước `pool.getResource()`, nó **đã chứa pool wait**. Khi vẽ breakdown, đừng cộng giá trị đó với pool wait một lần nữa.
+If the `redis_operation_duration` timer starts before `pool.getResource()`, it **already includes pool wait**. When charting a breakdown, never add that total to pool wait a second time.
 
-Hai phương án hợp lệ:
+Two valid approaches:
 
-- **Tách riêng:** `pool_wait` và `command_roundtrip` là hai khoảng không chồng nhau.
-- **Bao trùm:** `redis_logical_operation` chứa cả hai; biểu diễn pool wait như **thành phần** của tổng, không phải cộng thêm.
+- **Disjoint:** `pool_wait` and `command_roundtrip` are non-overlapping spans.
+- **Nested:** `redis_logical_operation` wraps both; display `pool_wait` as a **subset** of the total rather than adding them together.
 
-Nên ghi định nghĩa timer thành tài liệu, vì hai ứng dụng có thể đều xuất metric `redis_latency` nhưng một nơi đo từ trước khi borrow pool, nơi khác đo sau.
+Document timer boundaries explicitly, because two services can both export `redis_latency` while one starts before pool borrow and the other starts after.
 
-### 13.2. Timeout không có nghĩa lệnh chưa chạy
+### 13.2. Timeout Does Not Mean the Command Never Executed
 
-Một request Redis có thể timeout sau khi gửi `INCR` nhưng trước khi nhận reply; trạng thái ghi có thể **không xác định từ góc nhìn client**. Metrics cần phân biệt:
+A Redis request can time out after sending `INCR` yet before receiving the reply; the write state is **unknown from the client's perspective**. Metrics should distinguish:
 
-- Redis command server trả lỗi.
-- Kết nối/timeout trước khi gửi.
-- Timeout hoặc connection reset sau khi đã gửi, không xác định outcome.
-- Failover/routing error như `READONLY`/`MOVED`.
+- Redis server-returned command errors.
+- Connect/pre-send timeouts.
+- Post-send timeouts or connection resets with unknown outcomes.
+- Failover/routing errors such as `READONLY`/`MOVED`.
 
-Không tự retry vô hạn một write có side effects chỉ để giảm error rate dashboard. Cần idempotency/request ID hoặc nguồn sự thật khác.
+Never automatically retry side-effecting writes infinitely just to keep dashboard error rates down. Use idempotency/request IDs or an authoritative source of truth.
 
-## 14. P50, P95, P99 và tail latency
+## 14. P50, P95, P99, and Tail Latency
 
-P99 là giá trị mà khoảng **99% mẫu latency không vượt quá**, theo cách tính quantile của công cụ đo. Nó không phải “tối đa” và cũng không phải “thời gian chậm nhất”.
+P99 is the latency value below which roughly **99% of sampled requests fall**, per the measurement tool's quantile algorithm. It is neither the "maximum" nor the "absolute slowest request."
 
-Một ví dụ 100 request:
+Example of 100 requests:
 
 ```text
-90 request: 1 ms
- 9 request: 10 ms
- 1 request: 800 ms
+90 requests: 1 ms
+ 9 requests: 10 ms
+ 1 request : 800 ms
 ```
 
-Kết quả:
+Result:
 
-- Trung bình \( (90\times1 +9\times10 +1\times800)/100=9.8\ \mathrm{ms}\).
-- P50 gần 1 ms.
-- P95 gần 10 ms, tùy phương pháp quantile.
-- P99 có thể gần 10 ms hoặc nằm giữa 10 và 800 ms tùy thuật toán; **max = 800 ms**.
+- Mean \( (90\times1 +9\times10 +1\times800)/100=9.8\ \mathrm{ms}\).
+- P50 near 1 ms.
+- P95 near 10 ms, depending on quantile interpolation.
+- P99 may be near 10 ms or between 10 and 800 ms depending on algorithm; **max = 800 ms**.
 
-Đây là lý do phải ghi rõ phương pháp percentile/histogram và số mẫu: với vài chục request, **P99 rất nhiễu**.
+Always document percentile/histogram calculation methods and sample counts: with only a few dozen requests, **P99 is extremely noisy**.
 
-### 14.1. Vì sao trung bình không đủ?
+### 14.1. Why Averages Are Not Enough
 
-Một API có trung bình 3 ms vẫn có thể có tail latency 300 ms khiến 1% người dùng bị chậm. Trong hệ thống lớn, 1% của 1 triệu requests/ngày là **10.000 requests** có độ trễ ở phần đuôi.
+An API with a 3 ms mean can still have a 300 ms tail affecting 1% of users. At scale, 1% of 1 million daily requests means **10,000 slow tail requests**.
 
-### 14.2. Vì sao không tính trung bình các P99 của nhiều instance?
+### 14.2. Why Not Average P99 Across Multiple Instances?
 
-Hai Java pods có thể phục vụ số request rất khác nhau. P99 của pod A và pod B không thể cộng hoặc average để lấy P99 toàn service. Cần histogram buckets có thể gộp (ví dụ Prometheus histogram) hoặc centralized raw samples nếu phù hợp và đảm bảo cardinality/security.
+Two Java pods often handle vastly different request volumes. Pod A's P99 and Pod B's P99 cannot be summed or averaged to get service-wide P99. Use mergeable histogram buckets (e.g., Prometheus histograms) or centralized raw samples where cardinality and security permit.
 
-### 14.3. Gộp histogram đúng mức
+### 14.3. Aggregating Histograms Properly
 
-Với Prometheus classic histogram `http_request_duration_seconds_bucket`, để lấy P99 toàn service từ các pod:
+With a classic Prometheus histogram `http_request_duration_seconds_bucket`, to compute service-wide P99 across pods:
 
 ```promql
 histogram_quantile(
@@ -636,13 +636,13 @@ histogram_quantile(
 )
 ```
 
-Đây là **ví dụ metric do ứng dụng instrument**, không phải Redis phát ra mặc định. Với Prometheus native histogram, cú pháp và khả năng tổng hợp có thể khác; dùng đúng kiểu histogram đã cấu hình.
+This is an **application-instrumented metric example**, not emitted by Redis by default. Prometheus native histograms use different aggregation syntax; match your configured histogram type.
 
-Không tổng hợp `quantile="0.99"` từ client-summary mỗi pod bằng `avg()` rồi coi đó là P99 toàn service.
+Never aggregate per-pod `quantile="0.99"` summaries with `avg()` and call it service-wide P99.
 
-## 15. Phân rã độ trễ: queueing, CPU, RTT, decode
+## 15. Decomposing Latency: Queuing, CPU, RTT, and Decoding
 
-Một mô hình thực hành:
+A practical model:
 
 ```text
 Total Redis operation = pool_wait + client_encode +
@@ -650,154 +650,154 @@ Total Redis operation = pool_wait + client_encode +
   network_receive + client_decode
 ```
 
-| Thành phần | Dấu hiệu | Hướng kiểm chứng |
+| Component | Symptoms | How to Verify |
 | --- | --- | --- |
-| Pool wait | Pool busy, active=max, wait tăng | Pool metrics, threads, leak/long borrow |
-| Client encode/decode | JVM CPU/GC tăng, payload lớn | Allocations, profiler, response bytes |
-| Network RTT | CLI/client RTT cao, Redis execution thấp | RTT từ cùng host/AZ, packet loss, TLS |
-| Server queue | P99 tăng khi load cao, CPU bottleneck | QPS, Redis event loop, commandstats |
-| Execution | `SLOWLOG`, `latencystats` tăng | Big key, Lua/Function, key encoding |
-| Background I/O | Spike trùng fork/AOF | `INFO persistence`, OS I/O và CPU |
+| Pool wait | Pool busy, active=max, wait rising | Pool metrics, threads, leaks / long borrows |
+| Client encode/decode | JVM CPU/GC rising, big payloads | Allocations, profiler, response bytes |
+| Network RTT | High CLI/client RTT, low Redis execution | RTT from same host/AZ, packet loss, TLS |
+| Server queue | P99 rises under load, CPU bottleneck | QPS, Redis event loop, `commandstats` |
+| Execution | `SLOWLOG`, `latencystats` rising | Big keys, Lua/Functions, key encodings |
+| Background I/O | Spikes aligned with fork/AOF | `INFO persistence`, OS I/O and CPU |
 
-### 15.1. “SLOWLOG rỗng nhưng API chậm” không mâu thuẫn
+### 15.1. "Empty SLOWLOG While API Is Slow" Is Not a Contradiction
 
-Nếu một `GET` mất 3 µs trong Redis nhưng client chờ 20 ms vì TLS/network, SLOWLOG không ghi gì là hoàn toàn có thể. Tương tự nếu Java mất 100 ms chờ pool trước khi command được gửi, Redis không thể thấy khoảng chờ đó.
+If a `GET` executes in 3 µs inside Redis yet the client waits 20 ms due to TLS/network delays, an empty `SLOWLOG` is completely expected. Similarly, if Java waits 100 ms in a connection pool before sending the command, Redis has no visibility into that wait.
 
-### 15.2. Mạng nội vùng cũng có jitter
+### 15.2. Intra-Region Networks Still Have Jitter
 
-Ngay cả trong một VPC/AZ, mạng có thể chịu packet retransmission, proxy sidecar, LB, CPU throttling và TLS handshake. Không dùng giá trị RTT “trung bình 0,5 ms” để bảo đảm P99 của mọi Redis request là 0,5 ms.
+Even inside a single VPC/AZ, networks experience packet retransmissions, sidecar proxies, load balancers, CPU throttling, and TLS handshakes. Never cite an "average 0.5 ms RTT" to promise every Redis request stays under 0.5 ms at P99.
 
-### 15.3. Little's Law để kiểm tra tính hợp lý
+### 15.3. Little's Law for Sanity Checking
 
-Trong một hệ thống ổn định, Little's Law:
+In a stable system, Little's Law states:
 
 \[
 L = \lambda W
 \]
 
-với \(L\) là số công việc đồng thời trung bình, \(\lambda\) là thông lượng/giây và \(W\) là thời gian trung bình mỗi công việc.
+where \(L\) is average concurrent in-flight operations, \(\lambda\) is throughput per second, and \(W\) is average duration per operation.
 
-Ví dụ application đạt 2.000 Redis operations/s với trung bình 5 ms/operation thì số operations *in flight* trung bình khoảng:
+For example, if an application runs 2,000 Redis operations/s at an average of 5 ms/operation, average *in-flight* operations are roughly:
 
 \[
 2000\times0.005 = 10
 \]
 
-Đây là phép kiểm tra kế hoạch connection pool đơn giản **khi điều kiện áp dụng phù hợp**, không phải quy tắc đặt pool size đúng bằng 10. Bursts, P99, long-blocking operations và connection ownership có thể đòi hỏi dự phòng hoặc pool riêng.
+This is a simple capacity sanity check **when steady-state assumptions hold**, not a rule to size pools at exactly 10. Bursts, P99 tails, blocking calls, and connection ownership often require headroom or dedicated pools.
 
-## 16. Khi ops/s tăng nhưng latency tăng nhanh hơn
+## 16. When Ops/s Rises Slightly Yet Latency Jumps Much Faster
 
-Tại mức tải nhẹ, tăng QPS có thể gần như không làm tăng latency. Khi Redis CPU, network, output buffers hoặc connection pool gần đạt giới hạn, **thời gian chờ** tăng nhanh; throughput có thể chững lại nhưng P99 vẫn tăng.
+At light load, increasing QPS barely affects latency. Once Redis CPU, network, output buffers, or connection pools approach saturation, **queuing time** grows rapidly; throughput plateaus while P99 climbs steeply.
 
 ```mermaid
 flowchart LR
-    A["Traffic tăng"] --> B["Redis CPU / NIC / pool gần ngưỡng"]
-    B --> C["Queueing tăng"]
-    C --> D["P95 / P99 tăng"]
-    D --> E["Timeout + retry"]
-    E --> F["Tải tăng thêm"]
+    A["Traffic increases"] --> B["Redis CPU / NIC / pool nears limit"]
+    B --> C["Queuing grows"]
+    C --> D["P95 / P99 spikes"]
+    D --> E["Timeouts + retries"]
+    E --> F["Load amplifies"]
     F --> B
 ```
 
-Đây là vòng lặp tích cực cần tránh: **retry không giới hạn** khi Redis chậm có thể làm Redis chậm hơn. Ngay cả khi từng retry hợp lệ, tải cộng dồn vẫn có thể vượt năng lực server.
+This is a positive feedback loop to prevent: **unbounded retries** when Redis slows down overload Redis further. Even individually valid retries can collectively overwhelm server capacity.
 
-### 16.1. Phân biệt throughput và capacity
+### 16.1. Distinguishing Throughput from Capacity
 
-- **Throughput thực tế:** số operations/s được Redis/ứng dụng xử lý thành công trong một khoảng.
-- **Offered load:** số requests/s client muốn gửi, có thể lớn hơn throughput thành công.
-- **Capacity:** khối lượng tối đa có thể đáp ứng dưới ràng buộc P99/error/SLO cụ thể.
+- **Achieved throughput:** operations/s successfully completed by Redis/the app in an interval.
+- **Offered load:** requests/s clients attempt to send, which can exceed achieved throughput.
+- **Capacity:** maximum sustainable load under defined P99, error, and SLO constraints.
 
-Nếu công cụ benchmark báo 120.000 ops/s nhưng P99=2 giây và 10% timeout, không nên công bố Redis “đủ capacity 120.000 ops/s” cho một API có yêu cầu P99 dưới 50 ms.
+If a benchmark hits 120,000 ops/s at P99 = 2 seconds with 10% timeouts, never advertise Redis as having "120,000 ops/s capacity" for an API requiring P99 < 50 ms.
 
-### 16.2. Vì sao percentile xấu trước khi ops/s giảm?
+### 16.2. Why Do Percentiles Degrade Before Ops/s Drops?
 
-Khi load tăng, server vẫn nhận nhiều lệnh. Nhưng command queueing, I/O và JVM pools bắt đầu tạo đuôi latency. Counter lệnh có thể tiếp tục tăng cao trong khi người dùng cảm thấy hệ thống chậm. Vì vậy dashboard cần đặt **OPS/s, P99, error rate trên cùng timeline**.
+As load climbs, the server still processes many commands, yet command queuing, I/O, and JVM pools begin stretching the latency tail. Command counters may keep rising while users already perceive slowdowns. Always plot **OPS/s, P99, and error rate on the same timeline**.
 
-### 16.3. Dùng Little's Law để phát hiện nghẽn pool
+### 16.3. Using Little's Law to Spot Pool Saturation
 
-Nếu Java xử lý 4.000 Redis operations/s và thời gian operation trung bình tăng từ 2 ms lên 40 ms:
-
-```text
-Trước: L ≈ 4000 × 0.002 = 8 operations in flight
-Sau:   L ≈ 4000 × 0.040 = 160 operations in flight
-```
-
-Nếu pool chỉ cho tối đa 50 connections và operations giữ connection suốt thời gian đó, application có thể tích tụ pool wait/timeout. **Không lập tức tăng pool lên 160**; cần tìm nguyên nhân latency tăng và cân nhắc backpressure, request coalescing, batching và giới hạn concurrent calls.
-
-## 17. Pipelining và batching thay đổi đường cong RTT
-
-Ví dụ 100 `GET` liên tiếp qua đường mạng có round-trip gần 1 ms:
+Suppose Java serves 4,000 Redis operations/s and mean operation latency jumps from 2 ms to 40 ms:
 
 ```text
-100 GET tuần tự: ~100 lần chờ RTT
-Pipeline 100 GET: có thể giảm đáng kể các lượt chờ
+Before: L ≈ 4000 × 0.002 = 8 operations in flight
+After : L ≈ 4000 × 0.040 = 160 operations in flight
 ```
 
-Pipelining giảm round-trip và overhead protocol ở client, nhưng Redis vẫn thực thi **100 commands**; `total_commands_processed` không trở thành 1 chỉ vì một pipeline được flush một lượt.
+If the pool caps at 50 connections and operations hold connections throughout, pool wait and timeouts build up. **Do not immediately raise the pool to 160**; diagnose why operation latency jumped and consider backpressure, request coalescing, batching, and concurrency limits.
 
-### 17.1. Tại sao OPS/s có thể tăng?
+## 17. Pipelining and Batching Change the RTT Curve
 
-Nếu ứng dụng bị giới hạn bởi network RTT, pipelining giúp giữ Redis bận xử lý thay vì chờ từng phản hồi. Throughput có thể tăng, trong khi:
+Consider 100 sequential `GET` calls over a network with ~1 ms RTT:
 
-- CPU Redis tăng do làm nhiều việc hơn.
-- Output buffers tăng nếu client đọc chậm.
-- Client JVM giữ nhiều pending replies.
-- Tail latency của batch lớn có thể tăng.
+```text
+100 sequential GETs: ~100 RTT waits
+Pipelined 100 GETs : significantly reduces round-trip waits
+```
 
-Đo đồng thời batch size, payload bytes, completed operations/s và P99 per-command/per-batch. Đừng tối ưu chỉ bằng cách tăng `pipelineSize` vô hạn.
+Pipelining cuts network round-trips and client protocol overhead, yet Redis still executes **100 commands**; `total_commands_processed` does not become 1 just because a pipeline flushed once.
 
-### 17.2. Batch latency và command latency không giống nhau
+### 17.1. Why Can OPS/s Rise?
 
-Một batch 100 commands có thể mất 10 ms, nhưng con số đó **không chứng minh mỗi command mất 0,1 ms theo góc nhìn ứng dụng**. Các lệnh có thể chờ trong pipeline, bị head-of-line blocking và trả về cùng lúc.
+If an application is RTT-bound, pipelining keeps Redis busy executing commands instead of idling between round trips. Throughput can increase, while:
 
-Khi benchmark:
+- Redis CPU rises because it performs more work per second.
+- Output buffers grow if the client drains slowly.
+- The client JVM holds more pending replies.
+- Tail latency of large batches can increase.
 
-- Đo thời gian từ trước flush tới khi đọc xong tất cả replies (**batch latency**).
-- Nếu cần per-command end-to-end latency, phải instrument thời điểm gửi/nhận riêng theo contract client.
-- Không dùng `batch_duration/num_commands` làm P99 command.
+Measure batch size, payload bytes, completed operations/s, and both per-command and per-batch P99 together. Never tune by raising `pipelineSize` blindly.
 
-### 17.3. Batching cũng phải có byte budget
+### 17.2. Batch Latency Is Not Per-Command Latency
 
-100 GET với value 100 B khác 100 GET với value 1 MiB. Trong ví dụ thứ hai, response khoảng 100 MiB trước protocol overhead. Một pipeline “100 commands” không còn nhỏ chỉ vì con số 100.
+A batch of 100 commands taking 10 ms **does not prove each command took 0.1 ms from the application's view**. Commands queue inside the pipeline, suffer head-of-line blocking, and return together.
 
-Sử dụng **giới hạn cả số lệnh và tổng bytes dự kiến**, cùng timeout và khả năng hủy batch phù hợp.
+When benchmarking:
 
-## 18. Độ trễ mạng: RTT, bandwidth, TLS và output buffer
+- Measure from before flush until all replies are read (**batch latency**).
+- If per-command end-to-end latency is required, instrument send/receive hooks per the client's contract.
+- Never divide `batch_duration / num_commands` and report it as command P99.
 
-Redis sử dụng giao thức RESP qua network; tổng latency ngoài phần thực thi có thể do đường truyền và client handling.
+### 17.3. Batching Requires a Byte Budget
 
-### 18.1. RTT khi nhiều lệnh tuần tự
+100 `GET`s of 100 B values differ vastly from 100 `GET`s of 1 MiB values. The second case returns ~100 MiB before protocol overhead. A "100-command" pipeline is not small merely because 100 sounds small.
 
-Nếu một API gọi Redis 8 lần tuần tự, mỗi lần có RTT 2 ms, thì chỉ phần network waiting có thể tới khoảng 16 ms, chưa tính execution. Một pipeline hoặc lệnh gộp như `HMGET` thay nhiều `HGET` có thể giảm round-trip nếu semantics và giới hạn payload phù hợp.
+Enforce **limits on both command count and expected total bytes**, alongside batch timeouts and cancellation.
 
-### 18.2. Bandwidth khi payload lớn
+## 18. Network Latency: RTT, Bandwidth, TLS, and Output Buffers
 
-Một API trả 8 MiB dữ liệu Redis trên đường mạng hiệu dụng 100 Mbit/s có thời gian truyền lý tưởng tối thiểu xấp xỉ:
+Redis speaks RESP over the network; total latency outside execution frequently comes from transport and client handling.
+
+### 18.1. RTT Across Sequential Commands
+
+If an API makes 8 sequential Redis calls with a 2 ms RTT each, network waiting alone approaches 16 ms before execution time. Pipelining or batch commands like `HMGET` instead of multiple `HGET`s can cut round trips when semantics and payload budgets allow.
+
+### 18.2. Bandwidth with Large Payloads
+
+An API returning 8 MiB of Redis data over an effective 100 Mbit/s link has an ideal minimum transfer time of roughly:
 
 \[
 \frac{8\times 2^{20}\ \mathrm{bytes}\times8\ \mathrm{bits/byte}}
 {100\times10^6\ \mathrm{bits/s}}\approx0.67\ \mathrm{s}
 \]
 
-Đây là **lower bound lý tưởng**, chưa gồm protocol/TLS, network congestion, retransmission, processing và giới hạn thực tế của đường truyền. Nó cho thấy vì sao một `GET` với độ phức tạp lookup nhỏ vẫn có thể mất hàng trăm ms hoặc hơn.
+This is an **ideal lower bound**, excluding protocol/TLS framing, congestion, retransmissions, processing, and real-world throughput limits. It illustrates why a `GET` with tiny lookup complexity can still take hundreds of milliseconds or more.
 
-### 18.3. TLS overhead
+### 18.3. TLS Overhead
 
-TLS bảo vệ dữ liệu và credential khi ứng dụng kết nối Redis, đặc biệt qua network không hoàn toàn tin cậy. TLS handshake có thể đắt nếu ứng dụng mở **một connection mới cho mỗi API request**, trong khi reuse connections qua pool giúp giảm số lần handshake.
+TLS protects data and credentials in transit, especially across untrusted networks. TLS handshakes are expensive if an application opens **a new connection per API request**, whereas reusing pooled connections amortizes handshake cost.
 
-Không tắt TLS chỉ để giảm latency trước khi đo:
+Never disable TLS solely to reduce latency before measuring:
 
 - Connections created/s.
-- Handshake time và certificate validation.
-- Session reuse/connection keep-alive.
-- CPU của app và Redis.
-- Network packet loss, DNS và proxy.
+- Handshake duration and certificate validation time.
+- Session reuse / connection keep-alive.
+- App and Redis CPU.
+- Network packet loss, DNS, and proxies.
 
-### 18.4. Output buffer growth
+### 18.4. Output Buffer Growth
 
-Khi Redis sản xuất reply nhanh hơn client tiêu thụ, output buffers có thể tăng và dẫn đến disconnection theo `client-output-buffer-limit`.
+When Redis produces replies faster than a client reads them, output buffers grow and can trigger disconnection under `client-output-buffer-limit`.
 
-Quan sát:
+Inspect:
 
 ```redis
 INFO clients
@@ -805,24 +805,24 @@ CLIENT LIST
 INFO stats
 ```
 
-Redis có metric như `client_output_buffer_limit_disconnections` trong `INFO stats` trên phiên bản hỗ trợ. Đối chiếu với `connected_clients`, `mem_clients_normal`, request sizes và loại lệnh lớn.
+Supported Redis versions expose metrics like `client_output_buffer_limit_disconnections` in `INFO stats`. Correlate with `connected_clients`, `mem_clients_normal`, request sizes, and large-reply commands.
 
-**Không mặc định tăng buffer limit để chữa nguyên nhân**; cần sửa response size hoặc client slow consumer. `CLIENT LIST` là thông tin nhạy cảm về địa chỉ/kết nối, chỉ lấy khi có quyền và xử lý logs bảo mật.
+**Do not raise buffer limits by default to hide the symptom**; fix large responses or slow consumers. `CLIENT LIST` exposes sensitive addresses/connections—restrict access and handle logs securely.
 
-### 18.5. Kết nối mới liên tục
+### 18.5. Constant New Connections
 
-Nếu `total_connections_received` tăng nhanh đồng thời application latency tăng, có thể do:
+If `total_connections_received` climbs rapidly alongside rising application latency, check whether:
 
-- Java không reuse pool/connection.
-- Load balancer đóng idle connections.
-- TLS/auth handshake lặp lại.
-- Redis bị chạm `maxclients`/`rejected_connections`.
+- Java fails to reuse pools/connections.
+- A load balancer closes idle connections prematurely.
+- TLS/auth handshakes repeat constantly.
+- Redis is hitting `maxclients` / `rejected_connections`.
 
-Giải pháp cần đo pool utilization, reconnects/s và handshake, không chỉ tăng `maxclients` một cách mù quáng vì RAM/file descriptors cũng có giới hạn.
+Measure pool utilization, reconnects/s, and handshakes rather than blindly raising `maxclients`, since RAM and file descriptors are finite too.
 
-## 19. Java Jedis: thu hai mẫu Redis INFO và tính rate an toàn
+## 19. Java Jedis: Sampling Two Redis INFO Snapshots and Computing Rates Safely
 
-Ví dụ Java 17, Jedis phiên bản hỗ trợ `Jedis.info(String section)`. Chương trình đọc hai mẫu cách nhau khoảng 10 giây từ **cùng Redis instance**, tính commands/s và bytes/s bằng đồng hồ monotonic. Đây là công cụ học/thử nghiệm; production nên dùng Redis exporter/monitoring tập trung thay vì hàng trăm service cùng tự polling.
+Java 17 example using a Jedis version supporting `Jedis.info(String section)`. It reads two snapshots ~10 seconds apart from **the same Redis instance** and calculates commands/s and bytes/s with a monotonic clock. This is a learning/diagnostic tool; production should rely on a centralized Redis exporter rather than having hundreds of app pods poll `INFO`.
 
 ```java
 import java.util.HashMap;
@@ -917,32 +917,32 @@ public final class RedisRateProbe {
 }
 ```
 
-### 19.1. Giải thích những lựa chọn trong mã
+### 19.1. Explaining the Design Choices
 
-- `run_id` giúp nhận ra Redis instance khác hoặc process restart; một pool/reconnect có thể chuyển node giữa hai samples.
-- `System.nanoTime()` đo **khoảng thời gian** monotonic, không dùng timestamp wall clock để trừ khi hệ thống NTP điều chỉnh giờ.
-- Kiểm tra counter giảm để tránh báo tốc độ âm hoặc sai sau `CONFIG RESETSTAT`.
-- Không đoán field không tồn tại là `0`. Ở Redis cũ, công cụ có thể phải **bỏ metric không được hỗ trợ** thay vì bắt buộc nó.
-- `INFO stats` và `INFO server` là **hai command riêng**, không chụp snapshot nguyên tử. Các số rate chỉ xấp xỉ.
-- Khi Redis/Cluster failover, cần route đúng node và dùng nhãn `run_id`/node ID/role.
+- `run_id` detects different Redis instances or process restarts; pools/reconnects could switch nodes between samples.
+- `System.nanoTime()` measures monotonic **elapsed time**, avoiding wall-clock jumps from NTP adjustments.
+- Negative-delta checks prevent negative rates or false spikes after `CONFIG RESETSTAT`.
+- Missing fields are not assumed to be `0`. For older Redis releases, tools may need to **omit unsupported metrics** rather than requiring them.
+- `INFO stats` and `INFO server` are **two separate commands**, not an atomic snapshot; computed rates are approximate.
+- Across Redis/Cluster failovers, target the right node and attach `run_id`, node ID, and role labels.
 
-### 19.2. Chú ý công cụ quan sát cũng tạo tải
+### 19.2. Observability Tools Add Load Too
 
-`jedis.info("stats")` chính là một Redis command, nên công cụ đo có thể góp phần vào `total_commands_processed`. Với tần suất thưa, overhead thường nhỏ so với tải ứng dụng lớn nhưng có thể đáng kể trên môi trường idle/test.
+`jedis.info("stats")` is itself a Redis command, so probing contributes to `total_commands_processed`. At low frequency, overhead is negligible compared to heavy traffic, though noticeable on idle/test instances.
 
-### 19.3. Java code chưa đại diện đầy đủ production
+### 19.3. Demo Code Is Not Production-Complete
 
-Ví dụ dùng localhost và không có auth/TLS để tập trung vào công thức. Trong production cần:
+The example uses `localhost` without auth/TLS to highlight rate formulas. Production needs:
 
-- Connection pool/ACL/TLS/truststore.
-- Timeouts và retry policy được định nghĩa.
-- Không lặp `INFO` quá thường xuyên từ mỗi pod.
-- Bắt exception khi Redis inaccessible và export **scrape failure**, không hiển thị một giá trị cũ như metric mới.
-- Dùng client/exporter phiên bản tương thích các trường Redis đang chạy.
+- Connection pooling, ACLs, TLS, and truststores.
+- Explicit timeouts and retry policies.
+- Avoiding frequent `INFO` calls from every app pod.
+- Catching exceptions when Redis is unreachable and exporting **scrape failures** instead of presenting stale values as fresh.
+- Client/exporter versions compatible with the running Redis fields.
 
-## 20. Instrument độ trễ Java bằng timer và metrics
+## 20. Instrumenting Java Latency with Timers and Metrics
 
-Giả sử ứng dụng dùng Jedis pool. Một phép đo cơ bản có thể tách **pool wait** và **thời gian GET sau khi mượn connection**:
+Suppose an app uses a Jedis pool. Basic instrumentation separates **pool wait** from **GET duration after borrowing**:
 
 ```java
 import redis.clients.jedis.Jedis;
@@ -976,21 +976,21 @@ public final class RedisLatencyProbe {
 }
 ```
 
-### 20.1. Đo cả nhánh lỗi
+### 20.1. Measure Failure Paths Too
 
-Trong ví dụ trên, in timer chỉ ở nhánh success để dễ đọc. **Không đưa nguyên mã làm observability production**: production phải dùng `try/finally`/instrumentation tự động để ghi thời gian cả khi `getResource()` hoặc `get()` ném exception, đồng thời gắn outcome classification.
+For readability, the snippet prints timings only on success. **Do not deploy it verbatim as production observability**: production code must use `try/finally` or automatic instrumentation to record durations even when `getResource()` or `get()` throws, tagged with outcome classification.
 
 ### 20.2. Micrometer/Prometheus
 
-Trong Spring Boot, có thể dùng Micrometer `Timer` hoặc OpenTelemetry instrumentation cho Redis/HTTP. Cần thống nhất:
+In Spring Boot, use Micrometer `Timer` or OpenTelemetry instrumentation for Redis and HTTP. Standardize:
 
-- Unit (thường **seconds** cho Prometheus histogram).
-- Tags ít cardinality: `command`, `outcome`, `service`, `redis_node_role`.
-- Buckets theo SLO, không quá thô quanh P99 mục tiêu.
-- Có error/timeout counts riêng.
-- Không dùng giá trị key hoặc user ID làm tag.
+- Units (typically **seconds** for Prometheus histograms).
+- Low-cardinality tags: `command`, `outcome`, `service`, `redis_node_role`.
+- SLO-aligned buckets with resolution around your target P99.
+- Separate error and timeout counters.
+- Never put key names or user IDs into tags.
 
-Ví dụ ý tưởng (pseudocode, cần registry thực):
+Conceptual sketch (pseudocode; requires an active registry):
 
 ```java
 // Pseudocode:
@@ -1004,59 +1004,59 @@ Ví dụ ý tưởng (pseudocode, cần registry thực):
 // }
 ```
 
-Nếu metrics chỉ ghi success durations, dashboard P99 có thể **đẹp giả** trong incident khi các request chậm nhất đều timeout và bị bỏ qua.
+If metrics only record successful durations, dashboard P99 will look **artificially healthy** during an incident where the slowest requests all time out and get dropped.
 
-### 20.3. Tách HTTP và Redis timer theo semantics
+### 20.3. Separate HTTP and Redis Timers Semantically
 
-Một API có thể gồm:
+An API call might break down as:
 
 ```text
 pool_wait_ms            = 5
 redis_get_call_ms       = 3
 json_parse_ms           = 7
 other_service_wait_ms   = 20
-http_total_ms           = 38 (minh hoa)
+http_total_ms           = 38 (illustrative)
 ```
 
-Không kết luận “Redis chiếm 38 ms” khi chính Redis call được đo là 3 ms. Ngược lại, nếu HTTP total 38 ms nhưng client Redis call 25 ms, Redis path đáng điều tra hơn.
+Never conclude "Redis took 38 ms" when the Redis call itself measured 3 ms. Conversely, if HTTP total is 38 ms and the client Redis call is 25 ms, investigate the Redis path first.
 
-Các khoảng có thể overlap nếu async; phải dựa vào trace waterfall thực.
+Spans can overlap under async execution; inspect actual trace waterfalls.
 
-## 21. Metrics, logs và traces: ba loại bằng chứng bổ sung
+## 21. Metrics, Logs, and Traces: Three Complementary Sources of Evidence
 
-Không một nguồn telemetry nào đủ để trả lời mọi câu hỏi:
+No single telemetry signal answers every question:
 
-| Nguồn | Điểm mạnh | Giới hạn |
+| Source | Strength | Limitation |
 | --- | --- | --- |
-| **Metrics** | Theo dõi xu hướng, rate, P99, alert, capacity | Ít ngữ cảnh từng request |
-| **Logs** | Chi tiết lỗi, client timeout, failover, exception | Khó tổng hợp phân phối nếu không có cấu trúc |
-| **Distributed traces** | Thấy HTTP → Java → Redis và các dependency | Chi phí thu thập và sampling |
+| **Metrics** | Trends, rates, P99, alerts, capacity | Minimal per-request context |
+| **Logs** | Error details, client timeouts, failovers, exceptions | Hard to aggregate distributions if unstructured |
+| **Distributed traces** | Visibility across HTTP -> Java -> Redis and dependencies | Collection overhead and sampling |
 
-Ví dụ timeline **giả định**:
+Hypothetical **timeline example**:
 
 ```text
-09:10:01 Redis OPS tăng 15k -> 22k/s
-09:10:02 HTTP P99 tăng 40 -> 400 ms
-09:10:02 Redis GET P99 server vẫn ~40 us
-09:10:02 Jedis pool wait P99 tăng 300 ms
+09:10:01 Redis OPS rises 15k -> 22k/s
+09:10:02 HTTP P99 jumps 40 -> 400 ms
+09:10:02 Redis server GET P99 remains ~40 us
+09:10:02 Jedis pool wait P99 rises 300 ms
 09:10:03 Logs: connection pool exhausted
 ```
 
-Giả thuyết có cơ sở: **command execution của Redis không phải phần tăng chính**; connection pool, leak hoặc retry storm mới là hướng cần điều tra.
+Well-supported hypothesis: **Redis command execution is not the main bottleneck**; investigate connection pooling, leaks, or retry storms.
 
-### 21.1. Trace span Redis
+### 21.1. Redis Trace Spans
 
-Một span có thể gắn command name, service, route đã chuẩn hóa, Redis node/shard, outcome, elapsed time và trace ID. Với các lỗi `MOVED`, `READONLY`, `NOREPLICAS` và timeout, nên phân biệt loại lỗi và client retry.
+A span should record command name, service, normalized route, Redis node/shard, outcome, elapsed time, and trace ID. For `MOVED`, `READONLY`, `NOREPLICAS`, and timeouts, distinguish error classes and client retries.
 
-**Không gắn nguyên Redis key/value, username, password hoặc dữ liệu người dùng** vào span attributes hay metric labels. Dùng namespace/tên operation đã chuẩn hóa.
+**Never attach raw Redis keys/values, usernames, passwords, or user data** to span attributes or metric labels. Use normalized namespaces and operation names.
 
-### 21.2. Trace sampling
+### 21.2. Trace Sampling
 
-Nếu chỉ lấy 1% request ngẫu nhiên, những sự cố hiếm có thể không nằm trong mẫu. Có thể cân nhắc tail-based sampling cho request chậm/lỗi nếu tracing platform hỗ trợ, nhưng cần budget, retention và kiểm soát dữ liệu nhạy cảm.
+If you sample only 1% randomly, rare spikes may be missed. Tail-based sampling for slow/failing requests can help if supported, subject to budget, retention, and sensitive-data controls.
 
-Metrics histogram đầy đủ vẫn là nền tảng để đánh giá SLO; traces giải thích **vì sao** một nhóm request chậm.
+Full metric histograms remain the foundation for SLO evaluation; traces explain **why** specific requests were slow.
 
-### 21.3. Log có correlation ID
+### 21.3. Logs with Correlation IDs
 
 ```text
 traceId=abc... route=GET_/profile/{id}
@@ -1064,84 +1064,84 @@ redisCommand=HMGET redisNode=redis-primary-a
 outcome=timeout elapsedMs=120 retryCount=1
 ```
 
-Hữu ích hơn log “Redis failed” không có context, nhưng phải ẩn ID cá nhân, token, raw command arguments và secrets.
+Far more actionable than "Redis failed," while still excluding personal IDs, tokens, raw command arguments, and secrets.
 
-## 22. Dashboard tối thiểu cho Redis + Java service
+## 22. Minimal Dashboard for Redis + Java Service
 
-Một dashboard hữu ích nên chia thành **năm vùng**.
+An effective dashboard breaks into **five areas**.
 
-### 22.1. Vùng A — Khối lượng và command mix
+### 22.1. Area A — Volume and Command Mix
 
-| Panel | Metric gợi ý | Câu hỏi |
+| Panel | Suggested Metric | Question |
 | --- | --- | --- |
-| Redis ops/s | `instantaneous_ops_per_sec` hoặc rate `total_commands_processed` | Workload tăng hay giảm? |
-| Commands/s theo loại | Rate `cmdstat_*.calls` | Command nào tăng? |
-| Server execution time/s | Rate `cmdstat_*.usec` | Command nào tiêu thụ nhiều thời gian? |
-| HTTP requests/s | Request counter ứng dụng | Có tương quan với Redis ops không? |
-| Commands/HTTP request | Hai rates cùng phân vùng service | Có N+1 Redis commands không? |
+| Redis ops/s | `instantaneous_ops_per_sec` or rate of `total_commands_processed` | Is workload growing or dropping? |
+| Commands/s by type | Rate of `cmdstat_*.calls` | Which command surged? |
+| Server execution time/s | Rate of `cmdstat_*.usec` | Which command consumes the most execution time? |
+| HTTP requests/s | Application request counter | Does it correlate with Redis ops? |
+| Commands per HTTP request | Both rates scoped to the same service | Is there an N+1 Redis call pattern? |
 
-Không dùng `redis_commands/http_requests` trên một Redis **dùng chung nhiều ứng dụng** để kết luận chắc chắn application A gọi N Redis commands mỗi request. Workers, health checks, Pub/Sub và service khác cũng tạo commands. Muốn phân bổ theo app cần client instrumentation hoặc topology tách biệt.
+Never divide `redis_commands / http_requests` on a Redis instance **shared by multiple applications** to conclude Application A issues N commands per request. Workers, health checks, Pub/Sub, and other services also send commands. Per-app attribution requires client instrumentation or dedicated instances.
 
-### 22.2. Vùng B — Lưu lượng mạng
+### 22.2. Area B — Network Traffic
 
-| Panel | Metric | Diễn giải |
+| Panel | Metric | Interpretation |
 | --- | --- | --- |
-| Input bytes/s | Rate `total_net_input_bytes` | Ingestion/write/query volume |
-| Output bytes/s | Rate `total_net_output_bytes` | Read payload và các luồng outgoing |
-| Replication in/out bytes/s | Rate `total_net_repl_*_bytes` | Replica sync/replication traffic |
-| Network utilization | OS NIC metrics | Gần bão hòa network không? |
-| Output buffer/disconnections | `INFO clients`, `INFO stats` | Client có đọc kịp không? |
+| Input bytes/s | Rate of `total_net_input_bytes` | Ingestion/write/query volume |
+| Output bytes/s | Rate of `total_net_output_bytes` | Read payloads and outbound streams |
+| Replication in/out bytes/s | Rate of `total_net_repl_*_bytes` | Replica sync/replication traffic |
+| Network utilization | OS NIC metrics | Approaching network saturation? |
+| Output buffer / disconnections | `INFO clients`, `INFO stats` | Are clients keeping up? |
 
-### 22.3. Vùng C — Latency
+### 22.3. Area C — Latency
 
-- HTTP P50/P95/P99 theo route đã chuẩn hóa.
-- Redis client operation P50/P95/P99 theo command/outcome.
+- HTTP P50/P95/P99 by normalized route.
+- Redis client operation P50/P95/P99 by command and outcome.
 - Pool acquire time P95/P99, active/idle/waiting connections.
-- Redis `INFO latencystats` theo command.
-- SLOWLOG spikes và `LATENCY LATEST` events.
-- Network RTT, TLS handshake/reconnects.
+- Redis `INFO latencystats` by command.
+- `SLOWLOG` spikes and `LATENCY LATEST` events.
+- Network RTT, TLS handshakes/reconnects.
 
-Đặt time series trên cùng timeline với event/deploy annotations để biết tín hiệu nào bắt đầu tăng trước.
+Align time series on a shared timeline with deploy/event annotations to see which signal moved first.
 
-### 22.4. Vùng D — Độ tin cậy
+### 22.4. Area D — Reliability
 
 - Redis command errors, auth failures, rejected connections.
 - Application Redis timeout rate, retry rate, circuit breaker state.
-- Replica lag, full/partial resync.
-- Role changes, failover, cluster state.
-- RDB/AOF status và fork time khi persistence bật.
+- Replica lag, full/partial resyncs.
+- Role changes, failovers, cluster state.
+- RDB/AOF status and fork times when persistence is enabled.
 
-### 22.5. Vùng E — Tài nguyên
+### 22.5. Area E — Resources
 
-- Redis CPU per node, disk I/O, memory/RSS, cgroup limit.
-- JVM CPU/heap/GC pauses và thread pools.
-- Network bandwidth, retransmissions.
-- Disk IOPS/latency khi AOF/RDB.
-- Số clients, blocked clients và output buffers.
+- Redis CPU per node, disk I/O, memory/RSS, cgroup limits.
+- JVM CPU/heap/GC pauses and thread pools.
+- Network bandwidth and retransmissions.
+- Disk IOPS/latency during AOF/RDB.
+- Client count, blocked clients, and output buffers.
 
-**Redis Cluster phải được quan sát theo từng primary/shard.** Tổng OPS toàn cluster có thể bình thường trong khi một shard bão hòa.
+**Observe Redis Cluster per primary/shard.** Cluster-wide OPS can look fine while one shard saturates.
 
-## 23. Ví dụ Prometheus: counters và histogram
+## 23. Prometheus Examples: Counters and Histograms
 
-Nhiều hệ thống dùng Redis exporter và Micrometer/OpenTelemetry đưa metrics về Prometheus. **Tên metric thực tế phụ thuộc exporter, version và mapping; các câu dưới đây minh họa cấu trúc truy vấn**, không khẳng định mọi deployment có đúng tên đó.
+Many teams ship Redis exporter and Micrometer/OpenTelemetry metrics to Prometheus. **Exact metric names depend on exporter, version, and mapping; the queries below illustrate structure**, not guaranteed names in every deployment.
 
-### 23.1. Rate từ counter
+### 23.1. Rate from Counters
 
-Nếu exporter có `redis_commands_processed_total`:
+If the exporter emits `redis_commands_processed_total`:
 
 ```promql
 rate(redis_commands_processed_total[5m])
 ```
 
-Nếu exporter có `redis_net_output_bytes_total`:
+If the exporter emits `redis_net_output_bytes_total`:
 
 ```promql
 rate(redis_net_output_bytes_total[5m])
 ```
 
-Kiểm tra tên metric thực qua endpoint `/metrics` của exporter và tài liệu của phiên bản đã triển khai.
+Verify actual metric names at the exporter's `/metrics` endpoint and version docs.
 
-### 23.2. Tổng theo instance
+### 23.2. Total by Instance
 
 ```promql
 sum by (instance) (
@@ -1149,20 +1149,20 @@ sum by (instance) (
 )
 ```
 
-Nếu muốn tổng số Redis commands/s của topology, cần tổng hợp đúng các node/role. Phân biệt **physical commands across nodes** với số **business operations unique**.
+To sum Redis commands/s across a topology, aggregate across the appropriate nodes/roles. Distinguish **physical commands across nodes** from **unique business operations**.
 
-### 23.3. Không dùng rate trên gauge như throughput
+### 23.3. Do Not Apply rate() to Gauges as Throughput
 
 ```promql
-# Anti-pattern neu muon do luong bo nho hien tai:
+# Anti-pattern if trying to measure current memory usage:
 rate(redis_memory_used_bytes[5m])
 ```
 
-`used_memory` là gauge. Panel RAM hiện tại nên dùng giá trị gauge hoặc percent of limit; nếu muốn nghiên cứu xu hướng tăng, có thể dùng hàm độ dốc phù hợp, nhưng không gọi đó là ops/s.
+`used_memory` is a gauge. Current RAM panels should plot the raw gauge or percentage of limit; to study growth slope, use an appropriate derivative/regression function rather than treating it as ops/s.
 
-### 23.4. Histogram HTTP P99
+### 23.4. HTTP P99 Histogram
 
-Nếu ứng dụng có `http_server_requests_seconds_bucket` và label `uri`:
+If the app emits `http_server_requests_seconds_bucket` with label `uri`:
 
 ```promql
 histogram_quantile(
@@ -1173,147 +1173,147 @@ histogram_quantile(
 )
 ```
 
-Đây là **application metric**, không phải Redis phát ra mặc định. Tên histogram khác nhau theo Micrometer/Spring version, và native histograms cần cú pháp aggregation phù hợp. Không dùng `avg()` các client-calculated P99 để lấy P99 service.
+This is an **application metric**, not emitted by Redis. Histogram names vary across Micrometer/Spring versions, and native histograms require appropriate aggregation syntax. Never average per-pod client-computed P99s to estimate service P99.
 
-### 23.5. Buckets theo SLO
+### 23.5. SLO-Aligned Buckets
 
-Giả sử SLO yêu cầu 99% API `GET /profile` dưới **100 ms**. Histogram buckets nên có ranh giới gần 0,1 giây để tính tỷ lệ đạt SLO. Nếu chỉ có buckets 0,01 và 1 giây, ước lượng percentile gần ngưỡng này sẽ kém tin cậy.
+Suppose an SLO requires 99% of `GET /profile` requests under **100 ms**. Histogram buckets must include boundaries near 0.1 seconds to calculate SLO compliance accurately. If buckets only have 0.01 and 1 second, quantile interpolation near 100 ms becomes inaccurate.
 
-Thêm error rate, số lượng mẫu và SLO burn-rate; không chỉ alert mỗi con số P99.
+Track error rate, sample counts, and SLO burn rates alongside P99 rather than alerting on P99 alone.
 
-## 24. Thiết kế cảnh báo hữu ích
+## 24. Designing Actionable Alerts
 
-Thay vì chỉ “Redis OPS > 20.000”, cần cảnh báo theo mục tiêu và nguy cơ:
+Instead of alerting solely on "Redis OPS > 20,000," alert on impact and risk:
 
-| Tín hiệu | Cảnh báo có ích | Hành động đầu |
+| Signal | Useful Alert | First Action |
 | --- | --- | --- |
-| HTTP P99 vượt SLO | Kéo dài qua vài cửa sổ đủ mẫu | Kiểm tra pool/Redis/network |
-| Redis client timeouts tăng | Rate vượt baseline | Tách failover, network, pool |
-| Redis `latencystats` P99 command tăng | Cùng command và node | Xem big key/SLOWLOG |
-| Output bytes/s tăng | Kèm network utilization hoặc buffer growth | Tìm large replies/replication |
-| `rejected_connections` tăng | Chạm maxclients | Kiểm tra connection churn/leaks |
-| `total_error_replies` rate tăng | Kèm error class và route | Xác định `OOM`, `READONLY`, `NOREPLICAS` |
-| Throughput giảm trong khi offered load tăng | Kèm P99/error/queueing | Nút thắt capacity, backpressure |
-| Scrape failed | Exporter không truy cập Redis | Xác minh monitoring gap |
+| HTTP P99 breaches SLO | Sustained across multiple windows with sufficient samples | Check pool / Redis / network |
+| Redis client timeouts spike | Rate exceeds baseline | Separate failover, network, and pool |
+| Redis `latencystats` command P99 rises | Specific command and node | Inspect big keys / `SLOWLOG` |
+| Output bytes/s spikes | Paired with NIC saturation or buffer growth | Check large replies / replication |
+| `rejected_connections` rises | Approaching `maxclients` | Check connection churn / leaks |
+| `total_error_replies` rate rises | Grouped by error class and route | Identify `OOM`, `READONLY`, `NOREPLICAS` |
+| Throughput drops while offered load rises | Paired with P99 / errors / queuing | Capacity bottleneck, backpressure |
+| Scrape failed | Exporter cannot reach Redis | Investigate monitoring gap |
 
-### 24.1. Ngưỡng theo SLO
+### 24.1. SLO-Based Thresholds
 
-Ví dụ policy **minh họa, không phải Redis defaults**:
+Illustrative **policy example, not Redis defaults**:
 
 ```text
 Service: profile-api
-SLO: 99.9% HTTP requests < 150 ms (window do to chuc dinh nghia)
-Warning: P99 > 120 ms trong 10 phut khi so mau du
-Critical: P99 > 150 ms va error/timeout rate tang
+SLO: 99.9% HTTP requests < 150 ms (organization-defined window)
+Warning: P99 > 120 ms for 10 min with sufficient samples
+Critical: P99 > 150 ms and error/timeout rate rising
 ```
 
-Không áp ngưỡng này cho mọi route: endpoint batch import và checkout có latency budgets khác nhau. Với sự cố lượng request ít, percentile có thể không ổn định, nên cần một điều kiện tối thiểu về số mẫu hoặc dùng alert dựa trên lỗi cụ thể.
+Never apply the same threshold to every route: batch imports and checkout endpoints have different latency budgets. Under low request volume, percentiles become unstable, so add a minimum sample gate or error-count alert.
 
-### 24.2. Alert fatigue và flapping
+### 24.2. Alert Fatigue and Flapping
 
-Một burst OPS/s ngắn có thể là job định kỳ hợp lệ. Nếu không vi phạm SLO hoặc gần giới hạn capacity, thường nên ghi nhận xu hướng thay vì đánh thức on-call. Dùng baseline, thời gian kéo dài, hysteresis, error/latency phối hợp và runbook.
+A brief OPS/s burst may be a legitimate scheduled job. If SLOs and capacity headroom hold, log the trend rather than paging on-call. Use baselines, sustained duration, hysteresis, combined error/latency signals, and runbooks.
 
-### 24.3. Missing data không phải zero
+### 24.3. Missing Data Is Not Zero
 
-Nếu exporter mất kết nối 10 phút, dashboard hiển thị “0 ops/s” do gán missing thành 0 sẽ **đánh lừa** người vận hành. Phân biệt:
+If the exporter loses connectivity for 10 minutes, displaying "0 ops/s" by replacing missing values with 0 **misleads** operators. Distinguish:
 
 ```text
-OPS thuc = 0
+Actual OPS = 0
 vs
-Khong lay duoc metric tu Redis
+Unable to scrape metrics from Redis
 ```
 
-Theo dõi `up`/scrape status và không đánh dấu service khỏe chỉ vì thiếu số liệu lỗi.
+Monitor `up`/scrape status and never mark a service healthy just because error metrics stopped arriving.
 
-## 25. Runbook chẩn đoán theo triệu chứng
+## 25. Symptom-Based Diagnostic Runbooks
 
-### Tình huống A — OPS/s tăng, HTTP P99 tăng
+### Case A — OPS/s Rises, HTTP P99 Rises
 
-**Giả thuyết:** Redis CPU bão hòa, pool chờ, hoặc payload lớn hơn.
+**Hypotheses:** Redis CPU saturation, pool queuing, or larger payloads.
 
-1. So HTTP offered RPS và Redis ops/s.
-2. Đọc `INFO commandstats`: GET/SET hay HGETALL/SMEMBERS tăng?
-3. Xem `INFO latencystats`, `SLOWLOG GET 20`.
-4. Xem pool wait, JVM GC, app Redis timer.
-5. Xem CPU per Redis node, network in/out và client buffers.
-6. Kiểm tra retry storm khiến commands/request tăng.
+1. Compare HTTP offered RPS against Redis ops/s.
+2. Check `INFO commandstats`: did `GET`/`SET` or `HGETALL`/`SMEMBERS` increase?
+3. Inspect `INFO latencystats` and `SLOWLOG GET 20`.
+4. Inspect pool wait, JVM GC, and app Redis timers.
+5. Inspect per-node Redis CPU, network in/out, and client buffers.
+6. Check for retry storms inflating commands per request.
 
-Nếu pool wait cao mà Redis execution thấp → điều tra pool/leaks/concurrency. Nếu HGETALL execution cao → giới hạn dữ liệu/trả đúng fields. Nếu output saturates NIC → giảm reply, xem network.
+If pool wait is high while Redis execution is low -> investigate pool/leaks/concurrency. If `HGETALL` execution is high -> trim fetched fields. If output saturates NIC -> shrink replies and check network.
 
-### Tình huống B — OPS/s giảm nhưng HTTP P99, timeout tăng
+### Case B — OPS/s Drops While HTTP P99 and Timeouts Rise
 
-Khả năng:
+Possible causes:
 
-- Redis bị một lệnh/script dài chặn execution.
-- Network partition, TLS/connection errors.
-- Pool cạn connection.
-- Redis failover, client reconnect.
-- Upstream không gửi request tới Redis được.
+- Redis is blocked by a long command or script.
+- Network partition or TLS/connection errors.
+- Exhausted connection pool.
+- Redis failover and client reconnects.
+- Upstream cannot deliver requests to Redis.
 
-Kiểm tra trace waterfall, pool wait, `INFO replication`, Redis role, Sentinel/Cluster events, SLOWLOG, `LATENCY DOCTOR`, network telemetry.
+Inspect trace waterfalls, pool wait, `INFO replication`, Redis roles, Sentinel/Cluster events, `SLOWLOG`, `LATENCY DOCTOR`, and network telemetry.
 
-**Ops/s thấp không đồng nghĩa Redis rảnh hoặc hệ thống khỏe.**
+**Low ops/s does not mean Redis is idle or healthy.**
 
-### Tình huống C — Output bytes/s tăng, input ổn
+### Case C — Output Bytes/s Jumps While Input Stays Flat
 
-Khả năng:
+Possible causes:
 
-- Deploy thay `HGET` thành `HGETALL`.
-- API mới trả toàn Set/Sorted Set/Stream.
-- Pub/Sub fan-out tăng.
-- Replica full sync, replication output tăng.
+- Deploy changed `HGET` to `HGETALL`.
+- New API returning entire Sets, Sorted Sets, or Streams.
+- Increased Pub/Sub fan-out.
+- Replica full sync driving replication output.
 
-So command mix, slowlog, response bytes mỗi API, replication counters, replica events và client output buffers. Nếu là full sync, tối ưu query Java có thể không giải quyết vấn đề.
+Compare command mix, slowlog, response bytes per API, replication counters, replica events, and client output buffers. If caused by a full sync, tuning Java queries will not fix it.
 
-### Tình huống D — Redis execution P99 thấp, Java Redis P99 cao
+### Case D — Redis Execution P99 Is Low While Java Redis P99 Is High
 
-Ưu tiên:
+Check first:
 
 - Connection pool wait.
-- RTT/packet loss/proxy/TLS.
-- Payload size và Java deserialization.
-- JVM CPU/GC pauses.
-- Client retry/discovery logic.
+- RTT / packet loss / proxy / TLS.
+- Payload size and Java deserialization.
+- JVM CPU / GC pauses.
+- Client retry and discovery logic.
 
-Đo Redis command RTT **từ cùng network path như app** bằng công cụ hợp lệ, không chỉ từ laptop của kỹ sư.
+Measure Redis command RTT **along the same network path as the application** using valid tools, not just from an engineer's laptop.
 
-### Tình huống E — Redis execution P99 và Java P99 cùng cao
+### Case E — Both Redis Execution P99 and Java P99 Are High
 
-Khả năng:
+Possible causes:
 
-- `HGETALL`, `SMEMBERS`, `KEYS` trên dữ liệu lớn.
-- Lua/Function loop lâu.
-- `DEL` key có nhiều nested elements.
-- Event loop CPU pressure.
-- Fork, AOF fsync, eviction/expiry hoặc OS scheduling.
+- `HGETALL`, `SMEMBERS`, `KEYS` on large datasets.
+- Long-running Lua/Function loops.
+- `DEL` on keys with many nested elements.
+- Event loop CPU saturation.
+- Fork, AOF fsync, eviction/expiration, or OS scheduling.
 
-Đối chiếu SLOWLOG, LATENCY events, persistence, command mix, big keys và OS. Giảm cardinality/response, chọn lệnh khác hoặc điều chỉnh background work theo SLA **sau khi có bằng chứng**.
+Correlate `SLOWLOG`, `LATENCY` events, persistence, command mix, big keys, and OS stats. Reduce cardinality/response size, choose better commands, or tune background work per SLA **only after gathering evidence**.
 
-### Tình huống F — Throughput trung bình ổn nhưng có request 2 giây
+### Case F — Mean Throughput Looks Steady Yet Some Requests Take 2 Seconds
 
-Đây là *tail-only incident*:
+This is a *tail-only incident*:
 
-- Dùng histogram thay average.
-- Lấy traces các request chậm.
-- Instrument cả failed/timeout requests.
-- Đối chiếu GC, fork, network và large replies.
+- Use histograms instead of averages.
+- Capture traces of slow requests.
+- Instrument failed and timed-out requests too.
+- Check GC, fork, network, and large replies.
 
-Chỉ xem `usec_per_call` trung bình rất dễ bỏ sót.
+Looking only at average `usec_per_call` easily misses this.
 
-### Tình huống G — Metrics về 0 sau deploy hoặc failover
+### Case G — Metrics Drop to 0 After Deploy or Failover
 
-Đặt giả thuyết:
+Hypotheses:
 
-1. Exporter scrape lỗi hoặc credentials sai.
-2. Redis process restart/counters reset.
-3. Role chuyển primary ↔ replica hoặc client routing thay node.
-4. Workload thực sự giảm.
+1. Exporter scrape failed or credentials broke.
+2. Redis process restarted and counters reset.
+3. Primary <-> replica role flipped or clients routed elsewhere.
+4. Traffic genuinely dropped.
 
-Kiểm tra exporter health, `run_id`, `uptime_in_seconds`, topology và application RPS trước khi kết luận Redis mất traffic.
+Verify exporter health, `run_id`, `uptime_in_seconds`, topology, and application RPS before assuming Redis lost traffic.
 
-## 26. Redis Cluster, Sentinel và số liệu per-node
+## 26. Redis Cluster, Sentinel, and Per-Node Metrics
 
-Trong Redis Cluster có nhiều primary, mỗi primary có thể sở hữu lượng key và traffic khác nhau.
+In Redis Cluster, multiple primaries hold distinct key volumes and traffic shares.
 
 ```mermaid
 flowchart TD
@@ -1325,63 +1325,63 @@ flowchart TD
     P3 --> R3["Replica C"]
 ```
 
-Tổng khoảng 20.000 ops/s nhưng Primary A phục vụ **75%** số lệnh. Nếu A bão hòa, tăng tài nguyên B/C mà không thay phân bố key/hotspot có thể không cải thiện P99.
+Total load is ~20,000 ops/s, yet Primary A serves **75%** of all commands. If A saturates, scaling B or C without addressing key distribution/hotspots will not improve P99.
 
-### 26.1. Label cho monitoring
+### 26.1. Monitoring Labels
 
-Tối thiểu:
+At minimum:
 
 - `environment`, `redis_instance`/node ID.
-- `role` (primary/replica).
-- `cluster`, `shard`/slot group nếu có.
-- `region`/AZ và `command` cho commandstats.
+- `role` (`primary`/`replica`).
+- `cluster`, `shard`/slot group if applicable.
+- `region`/AZ, and `command` for `commandstats`.
 
-Không dùng tên từng Redis key làm Prometheus label.
+Never put individual Redis key names into Prometheus labels.
 
-### 26.2. Failover làm thay đổi chuỗi
+### 26.2. Failover Changes Series Continuity
 
-Khi Sentinel/Cluster promote replica:
+When Sentinel/Cluster promotes a replica:
 
-- `run_id` Redis process không nhất thiết đổi chỉ vì role đổi.
-- Client chuyển endpoint, làm traffic per-node thay đổi.
-- Replication input/output có thể đảo chiều.
-- Counter gắn với **process/node**, không phải “primary logic” chung bất biến.
+- The Redis process `run_id` does not necessarily change just because its role changed.
+- Clients switch endpoints, shifting per-node traffic.
+- Replication input/output directions reverse.
+- Counters belong to the **process/node**, not an abstract immutable "logical primary."
 
-Không ghép counters hai node thành một counter đơn thuần vì chúng lần lượt giữ role primary. Theo dõi role changes và annotations để hiểu timeline.
+Do not splice two nodes' counters into one continuous series just because they sequentially held the primary role. Track role transitions and annotations to keep timelines clear.
 
-### 26.3. Replica reads và yêu cầu dữ liệu
+### 26.3. Replica Reads and Data Consistency
 
-Ứng dụng đọc từ replicas có thể thấy P99 khác primary do RTT, CPU, replica lag và routing. Ngoài latency phải theo dõi **staleness** và semantics nghiệp vụ; không coi chuyển read sang replica là tối ưu vô hại cho quota/thanh toán.
+Applications reading from replicas can experience different P99 than primary reads due to RTT, CPU, replica lag, and routing. Track **staleness** and business semantics alongside latency; never treat shifting reads to replicas as a harmless optimization for quotas or payments.
 
-### 26.4. Sentinel và Cluster discovery khác nhau
+### 26.4. Sentinel vs. Cluster Discovery
 
-Sentinel-aware client hỏi primary theo master group; Cluster-aware client định tuyến theo hash slots. Khi instrument, gắn node, redirect, role và retry theo đúng loại client dùng; không trộn topology và key routing.
+Sentinel-aware clients look up the primary by master group name; Cluster-aware clients route by hash slots. Instrument node IDs, redirects, roles, and retries tailored to your client type rather than conflating topology and key routing.
 
-## 27. Phòng thí nghiệm: đo tải và latency theo hai góc nhìn
+## 27. Lab: Measuring Load and Latency from Two Perspectives
 
-**Chỉ thực hiện trên Redis test cô lập.** Không tạo tải benchmark hoặc cố tình làm network chậm trên production, không tắt TLS và không thay đổi Redis cấu hình giám sát khi chưa có quyền.
+**Run only in an isolated test Redis.** Never run load benchmarks or inject artificial network latency in production, never disable TLS, and never alter monitoring configs without authorization.
 
-### 27.1. Mục tiêu và giả thuyết
+### 27.1. Goal and Hypotheses
 
-Mục tiêu: so sánh ba workload có cùng khoảng thời gian test nhưng khác số lệnh và kích thước value:
+Goal: compare three workloads over equal test intervals with varying command counts and value sizes:
 
-1. `GET` trên String nhỏ (100–500 bytes).
-2. `GET` trên String lớn (vài trăm KiB hoặc 1 MiB).
-3. `HGETALL` trên Hash nhiều field, sau đó thay bằng `HMGET` vài field.
+1. `GET` on small Strings (100–500 bytes).
+2. `GET` on large Strings (several hundred KiB or 1 MiB).
+3. `HGETALL` on a many-field Hash, compared with `HMGET` for just a few fields.
 
-Giả thuyết:
+Hypotheses:
 
-- Workload 1: ops/s cao, output bytes/operation thấp.
-- Workload 2: ops/s có thể giảm hoặc network bytes/s tăng do payload.
-- Workload 3: `HGETALL` tăng server execution/response; `HMGET` thường giảm bytes và công việc khi chỉ cần vài field.
+- Workload 1: high ops/s, low output bytes/operation.
+- Workload 2: ops/s may drop or network bytes/s rise due to payload size.
+- Workload 3: `HGETALL` increases server execution/response; `HMGET` reduces bytes and work when only a few fields are needed.
 
-**Không xem ba giả thuyết là kết quả benchmark đã đo.** Phải quan sát dữ liệu và biết loại Redis đang chạy.
+**Do not treat these hypotheses as measured benchmark results.** Observe the real measurements and know your Redis build.
 
-### 27.2. Chuẩn bị Redis test
+### 27.2. Preparing Test Redis
 
-Chọn dataset phù hợp RAM và network. Không tạo key quá lớn gây OOM hoặc ảnh hưởng process khác.
+Choose a dataset sized appropriately for RAM and network. Avoid creating giant keys that trigger OOM or affect other processes.
 
-Ví dụ test chức năng:
+Functional sanity check:
 
 ```redis
 SET demo:obs:small "hello"
@@ -1391,9 +1391,9 @@ HMGET demo:obs:user:1 name status
 HGETALL demo:obs:user:1
 ```
 
-Muốn test payload lớn phải tạo qua tool load test phù hợp với giới hạn đã định, thay vì chép một chuỗi 1 MiB trực tiếp vào log hoặc mã nguồn.
+To test large payloads, generate them via an approved load-testing tool within defined limits rather than pasting 1 MiB strings into logs or source code.
 
-### 27.3. Thu baseline
+### 27.3. Collecting Baseline
 
 ```redis
 INFO server
@@ -1405,19 +1405,19 @@ INFO memory
 CONFIG GET slowlog-log-slower-than
 ```
 
-Ghi:
+Record:
 
-- Redis version, `run_id`, role và uptime.
+- Redis version, `run_id`, role, and uptime.
 - Ops/s, input/output bytes/s.
-- `cmdstat_get.calls`/`usec` và các lệnh đang test.
-- P50/P99 server execution theo `latencystats`.
-- JVM timer P50/P95/P99 và pool wait nếu dùng Java.
+- `cmdstat_get.calls`/`usec` and tested commands.
+- Server execution P50/P99 via `latencystats`.
+- JVM timer P50/P95/P99 and pool wait if running Java.
 
-### 27.4. Tải A — String nhỏ
+### 27.4. Load A — Small Strings
 
-Chạy một workload có giới hạn concurrency, chẳng hạn 2–10 client test và số lệnh/giây đã được chọn. Lấy baseline và hai mẫu `INFO stats` cách nhau 10–30 giây; tính rate bằng counter deltas.
+Run a concurrency-bounded workload (e.g., 2–10 test clients at a controlled rate). Take a baseline and two `INFO stats` samples 10–30 seconds apart; compute rates via counter deltas.
 
-Quan sát:
+Observe:
 
 ```text
 redis_commands/s
@@ -1427,283 +1427,283 @@ redis_get_exec_p99_us
 jvm_gc_pause
 ```
 
-### 27.5. Tải B — Payload lớn
+### 27.5. Load B — Large Payloads
 
-Giữ cùng request pattern, thay value size. So bytes/output với network capacity; theo dõi JVM memory/GC, output buffers và Redis CPU. Nếu ops/s giảm nhưng `INFO latencystats get` không tăng nhiều, khả năng **network/client transfer** đáng xem.
+Keep the same request pattern while increasing value size. Compare output bytes against network capacity; monitor JVM memory/GC, output buffers, and Redis CPU. If ops/s drops while `INFO latencystats` for `get` barely changes, suspect **network or client transfer limits**.
 
-### 27.6. Tải C — HGETALL và HMGET
+### 27.6. Load C — HGETALL vs. HMGET
 
-Tạo Hash đủ nhiều fields trong Redis test. So:
+Create a test Hash with many fields. Compare:
 
 ```redis
 HGETALL demo:obs:user:big
 HMGET demo:obs:user:big name status
 ```
 
-Nếu only two fields needed, kiểm tra HMGET còn trả đủ dữ liệu nghiệp vụ không. Đo P99 Redis command, Java call duration và response bytes, đừng chỉ đo số lệnh/giây.
+When only two fields are needed, verify `HMGET` satisfies business logic. Measure Redis command P99, Java call duration, and response bytes rather than ops/s alone.
 
-### 27.7. Tải D — Pipelining
+### 27.7. Load D — Pipelining
 
-Trên dữ liệu tương tự, so:
+On similar data, compare:
 
-- 100 GET tuần tự.
-- GET theo pipeline có giới hạn batch size, đủ response reader capacity.
+- 100 sequential `GET`s.
+- Pipelined `GET`s with a bounded batch size within reader capacity.
 
-Kỳ vọng giảm round-trips nhưng Redis `total_commands_processed` vẫn phản ánh các GET riêng. Nếu P99 hoặc output buffers tăng khi batch quá lớn, cần giảm batch size.
+Expect fewer round trips while Redis `total_commands_processed` still counts individual `GET`s. If P99 or output buffers climb with oversized batches, shrink batch size.
 
-### 27.8. Tải E — Pool saturation
+### 27.8. Load E — Pool Saturation
 
-Trong một Java test app, cố tình giới hạn pool ở mức nhỏ **với load thấp được kiểm soát**, tăng concurrency dần. Đo pool wait và Redis server command P99.
+In a Java test app, intentionally cap the pool at a small size **under controlled low load** and gradually raise concurrency. Measure pool wait and Redis server command P99.
 
-Khi Java pool wait tăng mà Redis execution percentile vẫn thấp, kết luận cần điều tra **application concurrency/pool config** thay vì mặc định Redis slow.
+When Java pool wait spikes while Redis execution percentiles stay low, diagnose **application concurrency and pool configuration** rather than assuming Redis is slow.
 
-### 27.9. Phiếu thu số liệu
+### 27.9. Data Collection Sheet
 
-| Trường | A: GET nhỏ | B: GET lớn | C: HGETALL | C2: HMGET | D: Pipeline |
+| Metric | A: Small GET | B: Large GET | C: HGETALL | C2: HMGET | D: Pipeline |
 | --- | --- | --- | --- | --- | --- |
 | Redis commands/s | … | … | … | … | … |
 | Output bytes/s | … | … | … | … | … |
-| Avg bytes/command (xấp xỉ) | … | … | … | … | … |
+| Avg bytes/command (approx) | … | … | … | … | … |
 | Redis exec P99 (µs) | … | … | … | … | … |
 | Java call P99 (ms) | … | … | … | … | … |
 | HTTP P99 (ms) | … | … | … | … | … |
 | Pool acquire P99 (ms) | … | … | … | … | … |
 | Timeouts/errors | … | … | … | … | … |
 
-Dấu `…` là **ô cần điền bằng kết quả thực nghiệm**, không phải các số đã đo sẵn.
+Cells marked `…` are **placeholders to fill from experimental measurements**, not pre-measured results.
 
-### 27.10. Tiêu chí bài lab hoàn thành
+### 27.10. Lab Completion Criteria
 
-- Có input sizes và version cụ thể.
-- Có ít nhất hai khoảng đo counters đủ dài để tính rate.
-- Có tách microseconds và milliseconds.
-- Có phân biệt Redis execution P99 với Java P99.
-- Có mô tả nguồn khác biệt (network, payload, pool, server).
-- Không dùng kết quả từ Redis test để tuyên bố “production chịu được N ops/s” nếu chưa kiểm tra workload production.
+- Document exact input sizes and Redis version.
+- Use at least two counter intervals long enough to compute stable rates.
+- Separate microseconds from milliseconds accurately.
+- Distinguish Redis execution P99 from Java P99.
+- Identify sources of divergence (network, payload, pool, server).
+- Never extrapolate test Redis results to claim "production supports N ops/s" without testing production-equivalent workloads.
 
-## 28. Những hiểu lầm thường gặp
+## 28. Common Misconceptions
 
-| Ngộ nhận | Giải thích đúng |
+| Misconception | Accurate Explanation |
 | --- | --- |
-| “`total_commands_processed` là OPS/s” | Đây là counter tích lũy, phải tính rate |
-| “`instantaneous_ops_per_sec` là số request HTTP” | Đây là Redis commands/s được xử lý |
-| “Redis ít lệnh nghĩa hệ thống ít người dùng” | Một lệnh có thể phục vụ nhiều request; timeout có thể làm OPS giảm |
-| “OPS/s cao nghĩa Redis đang lỗi” | Phải xem latency, errors và resource saturation |
-| “OPS/s thấp chứng minh Redis khỏe” | Có thể đang block, mạng lỗi, client không gửi được |
-| “`total_net_output_bytes` là MB/s” | Counter bytes tích lũy, phải lấy delta theo thời gian |
-| “KB/s giống kilobits/s” | Byte và bit khác nhau hệ số 8 |
-| “Output tăng nghĩa ứng dụng đọc nhiều hơn” | Có thể replication full sync hoặc Pub/Sub fan-out |
-| “`usec_per_call` là P99” | Là trung bình execution time |
-| “Redis latencystats P99 = Java HTTP P99” | Server command execution không gồm app/network/pool |
-| “SLOWLOG đo cả thời gian gửi reply” | SLOWLOG không bao gồm I/O giao tiếp với client |
-| “LATENCY LATEST rỗng nghĩa Redis không có latency” | Có thể monitoring threshold bị tắt/quá cao |
-| “P99 trên hai pods cộng lại ra P99 service” | Cần raw samples hoặc histogram aggregation |
-| “P99 bằng request chậm nhất” | P99 là phân vị, max là giá trị lớn nhất |
-| “Chỉ log request thành công là đủ để tính latency” | Timeout/lỗi bị bỏ qua làm P99 đẹp giả |
-| “Pipeline 100 lệnh làm Redis xử lý một lệnh” | Redis vẫn xử lý từng command, chỉ giảm round-trip |
-| “Pipeline lớn luôn tốt hơn pipeline nhỏ” | Có thể tăng output buffers và client memory |
-| “HTTP P99 cao thì Redis chắc chắn chậm” | Có thể pool wait, RTT, JVM GC, serialization |
-| “Redis restart thì rate âm là traffic âm” | Counter reset phải được xử lý |
-| “Không lấy được metrics thì ghi zero” | Missing data phải được gắn trạng thái scrape failure |
-| “Có Redis Cluster thì ops/s chia đều giữa primary” | Hot shard có thể tập trung phần lớn traffic |
-| “Tăng maxclients luôn sửa được timeout” | Cần kiểm tra pool/leaks, file descriptors và network |
-| “Có nhiều metrics labels càng tốt” | Raw key labels gây cardinality explosion và lộ dữ liệu |
-| “redis-cli PING nhanh chứng minh mọi API nhanh” | PING payload nhỏ, không đo big replies/Java parsing |
+| "`total_commands_processed` is OPS/s" | It is a cumulative counter; calculate rate from deltas |
+| "`instantaneous_ops_per_sec` is HTTP requests/s" | It measures Redis commands processed per second |
+| "Low Redis command count means few users" | One command can serve multiple requests, or timeouts can suppress OPS |
+| "High OPS/s means Redis is failing" | Check latency, errors, and resource saturation |
+| "Low OPS/s proves Redis is healthy" | Server may be blocked, network down, or clients unable to send |
+| "`total_net_output_bytes` is MB/s" | Cumulative byte counter; divide delta by elapsed seconds |
+| "KB/s is the same as kilobits/s" | Bytes and bits differ by a factor of 8 |
+| "Rising output means the app is reading more" | Could be replication full sync or Pub/Sub fan-out |
+| "`usec_per_call` is P99" | It is mean execution time |
+| "Redis `latencystats` P99 = Java HTTP P99" | Server execution excludes app, network, and pool overhead |
+| "`SLOWLOG` includes reply transfer time" | `SLOWLOG` excludes client I/O communication |
+| "Empty `LATENCY LATEST` means zero latency" | The monitoring threshold may be disabled or set too high |
+| "Summing P99 across two pods gives service P99" | Requires raw samples or histogram bucket aggregation |
+| "P99 equals the slowest request" | P99 is a quantile; max is the highest observed value |
+| "Measuring only successful calls gives true latency" | Dropping timeouts/errors makes P99 look falsely healthy |
+| "A 100-command pipeline executes as one command" | Redis executes each command; pipelining only saves round trips |
+| "Bigger pipelines are always better" | Oversized batches inflate output buffers and client memory |
+| "High HTTP P99 means Redis is definitely slow" | Could be pool wait, RTT, JVM GC, or serialization |
+| "Negative rate on Redis restart means negative traffic" | Counter resets must be handled explicitly |
+| "Missing metrics should be plotted as zero" | Missing data must be flagged as scrape failure |
+| "Redis Cluster spreads ops/s evenly across primaries" | Hot shards can concentrate most traffic |
+| "Raising `maxclients` always fixes timeouts" | Inspect pools, leaks, file descriptors, and network |
+| "More metric labels are always better" | Raw key labels cause cardinality explosion and data leaks |
+| "Fast `redis-cli PING` proves every API is fast" | `PING` has tiny payloads and skips big replies and Java parsing |
 
-## 29. Bài tập tự kiểm tra
+## 29. Self-Test Exercises
 
-### Bài 1 — Tính OPS/s
+### Exercise 1 — Calculating OPS/s
 
-`total_commands_processed` tăng từ 2.000.000 lên 2.090.000 trong 15 giây. OPS/s trung bình?
+`total_commands_processed` increases from 2,000,000 to 2,090,000 over 15 seconds. What is the average OPS/s?
 
-**Đáp án:** `90.000/15=6.000 commands/s`.
+**Answer:** `90,000 / 15 = 6,000 commands/s`.
 
-### Bài 2 — HTTP vs Redis operations
+### Exercise 2 — HTTP vs. Redis Operations
 
-API có 1.000 HTTP requests/s và mỗi request gửi trung bình 4 Redis commands. Xấp xỉ ops/s do API này?
+An API handles 1,000 HTTP requests/s, each issuing an average of 4 Redis commands. Roughly how many ops/s does this API generate?
 
-**Đáp án:** `4.000 commands/s` trước khi tính các nguồn tải khác.
+**Answer:** `4,000 commands/s` before counting other workload sources.
 
-### Bài 3 — Counter reset
+### Exercise 3 — Counter Reset
 
-`total_net_input_bytes` giảm từ 10 GB xuống 100 MB giữa hai mẫu. Có thể dùng phép chia delta âm để báo bandwidth không?
+`total_net_input_bytes` drops from 10 GB to 100 MB between two samples. Can you use the negative delta to report bandwidth?
 
-**Đáp án:** Không. Kiểm tra restart/counter reset/đổi node, bỏ hoặc điều chỉnh cửa sổ theo semantics counter.
+**Answer:** No. Check for restart, counter reset, or node switch, and skip or split the window per counter semantics.
 
-### Bài 4 — Bytes/s
+### Exercise 4 — Bytes/s
 
-`total_net_output_bytes` tăng 40.000.000 byte trong 10 giây. Tốc độ trung bình?
+`total_net_output_bytes` increases by 40,000,000 bytes in 10 seconds. What is the average rate?
 
-**Đáp án:** `4.000.000 bytes/s` ≈ 4 MB/s theo SI (≈ 3,81 MiB/s).
+**Answer:** `4,000,000 bytes/s` ≈ 4 MB/s in SI (≈ 3.81 MiB/s).
 
-### Bài 5 — Byte và bit
+### Exercise 5 — Bytes vs. Bits
 
-5 MB/s tương ứng bao nhiêu Mbit/s theo SI?
+5 MB/s equals roughly how many Mbit/s in SI?
 
-**Đáp án:** Khoảng **40 Mbit/s**.
+**Answer:** Approximately **40 Mbit/s**.
 
-### Bài 6 — instantaneous_ops_per_sec
+### Exercise 6 — instantaneous_ops_per_sec
 
-`instantaneous_ops_per_sec=5000` có nghĩa 5.000 user mỗi giây không?
+Does `instantaneous_ops_per_sec=5000` mean 5,000 users per second?
 
-**Đáp án:** Không. Là số Redis commands được xử lý mỗi giây, không phải user hoặc HTTP request.
+**Answer:** No. It estimates Redis commands processed per second, not users or HTTP requests.
 
-### Bài 7 — Phân loại gauge
+### Exercise 7 — Gauge Classification
 
-`connected_clients` và `used_memory` thuộc counter hay gauge?
+Are `connected_clients` and `used_memory` counters or gauges?
 
-**Đáp án:** Gauge — số hiện tại tại thời điểm lấy mẫu.
+**Answer:** Gauges—point-in-time values at the moment sampled.
 
-### Bài 8 — Server command execution
+### Exercise 8 — Server Command Execution
 
-`cmdstat_hgetall.usec=500000` trên 100 calls. Average time/call?
+`cmdstat_hgetall.usec=500000` across 100 calls. What is the average time per call?
 
-**Đáp án:** `5.000 µs = 5 ms`.
+**Answer:** `5,000 µs = 5 ms`.
 
-### Bài 9 — Lệnh nào đáng điều tra?
+### Exercise 9 — Which Command to Investigate?
 
-`GET` 1.000.000 calls tổng 1 giây CPU; `HGETALL` 100 calls tổng 2 giây CPU. Lệnh nào có chi phí tương đối cao?
+`GET` has 1,000,000 calls totaling 1 CPU second; `HGETALL` has 100 calls totaling 2 CPU seconds. Which command has the higher relative cost?
 
-**Đáp án:** `HGETALL`, dù số calls thấp; cần xem input size, output và P99.
+**Answer:** `HGETALL`, despite far fewer calls; inspect input size, output size, and P99.
 
-### Bài 10 — SLOWLOG
+### Exercise 10 — SLOWLOG
 
-`slowlog-log-slower-than 10000` có nghĩa bao nhiêu ms?
+`slowlog-log-slower-than 10000` corresponds to how many ms?
 
-**Đáp án:** **10 ms**.
+**Answer:** **10 ms**.
 
-### Bài 11 — Tại sao API chậm nhưng SLOWLOG rỗng?
+### Exercise 11 — Slow API with Empty SLOWLOG
 
-Java `GET` mất 100 ms, Redis thực thi 10 µs. Có mâu thuẫn không?
+Java `GET` takes 100 ms while Redis execution takes 10 µs. Is this a contradiction?
 
-**Đáp án:** Không. Network, pool, decode, GC hoặc I/O reply có thể chiếm phần lớn.
+**Answer:** No. Network, pooling, decoding, GC, or reply I/O may account for the bulk of the time.
 
-### Bài 12 — Đọc latencystats
+### Exercise 12 — Reading latencystats
 
-`latency_percentiles_usec_get:p99=1200` nghĩa là bao nhiêu ms?
+`latency_percentiles_usec_get:p99=1200` means how many ms?
 
-**Đáp án:** **1,2 ms** command execution P99.
+**Answer:** **1.2 ms** command execution P99.
 
-### Bài 13 — P99 của hai pods
+### Exercise 13 — P99 Across Two Pods
 
-Pod A P99=10 ms, pod B P99=100 ms. Có được tính tổng P99=(10+100)/2=55 ms không?
+Pod A P99=10 ms, Pod B P99=100 ms. Can you compute overall P99 as `(10 + 100) / 2 = 55 ms`?
 
-**Đáp án:** Không. Cần gộp histogram/raw distribution theo trọng số request.
+**Answer:** No. Merge histograms or raw distributions weighted by request count.
 
-### Bài 14 — Pool wait
+### Exercise 14 — Pool Wait
 
-Redis execution P99 thấp nhưng pool acquire P99 tăng từ 1 ms lên 200 ms. Điều tra ở đâu trước?
+Redis execution P99 is low, yet pool acquire P99 jumps from 1 ms to 200 ms. Where do you investigate first?
 
-**Đáp án:** Java connection pool, concurrency, long borrows, leaks, retry và blocking calls.
+**Answer:** Java connection pool, concurrency, long borrows, leaks, retries, and blocking calls.
 
-### Bài 15 — Network output
+### Exercise 15 — Network Output
 
-Primary output bytes/s tăng gấp 5 lần trong khi HTTP RPS không đổi. Một giả thuyết ngoài API payload?
+Primary output bytes/s surges 5× while HTTP RPS stays constant. Give one hypothesis unrelated to API payload size.
 
-**Đáp án:** Full resync/replication output hoặc Pub/Sub fan-out, cần xem replication counters và events.
+**Answer:** Full resync / replication output or Pub/Sub fan-out; check replication counters and events.
 
-### Bài 16 — Pipeline
+### Exercise 16 — Pipelining
 
-Pipelining 100 GET có làm `total_commands_processed` chỉ tăng 1 không?
+Does pipelining 100 `GET`s increase `total_commands_processed` by only 1?
 
-**Đáp án:** Không. Redis vẫn xử lý 100 commands, trừ trường hợp test/client có behavior khác thực tế gửi lệnh.
+**Answer:** No. Redis still executes 100 commands, unless client/test logic behaves differently when sending commands.
 
-### Bài 17 — Buffer
+### Exercise 17 — Buffers
 
-Client không đọc reply kịp, Redis output buffer tăng. Có phải cứ tăng `client-output-buffer-limit` là xong?
+A client fails to read replies fast enough and Redis output buffers grow. Is raising `client-output-buffer-limit` always sufficient?
 
-**Đáp án:** Không. Cần xử lý slow consumer/response size và đánh giá memory.
+**Answer:** No. Address the slow consumer or response sizes and evaluate memory headroom.
 
-### Bài 18 — Histogram
+### Exercise 18 — Histograms
 
-Vì sao ghi P99 mỗi pod rồi lấy `avg()` là sai?
+Why is recording per-pod P99 and taking `avg()` wrong?
 
-**Đáp án:** Percentiles không có tính cộng; phải gộp histogram buckets hoặc raw samples.
+**Answer:** Percentiles are non-additive; aggregate histogram buckets or raw samples instead.
 
-### Bài 19 — Client timeout
+### Exercise 19 — Client Timeout
 
-Sau `INCR` client bị timeout, metrics nên đánh dấu operation đã thất bại và chắc chắn không tăng counter?
+After sending `INCR`, the client times out. Should metrics mark the operation as failed and definitely not incremented?
 
-**Đáp án:** Không. Outcome có thể chưa xác định; cần idempotency/đối soát.
+**Answer:** No. The outcome is unknown; use idempotency and reconciliation.
 
-### Bài 20 — Alert thiếu dữ liệu
+### Exercise 20 — Missing-Data Alert
 
-Exporter không scrape được Redis nhưng dashboard hiển thị OPS=0. Vấn đề?
+The exporter fails to scrape Redis, yet the dashboard displays `OPS=0`. What is the flaw?
 
-**Đáp án:** Đang nhầm missing data với 0; cần theo dõi scrape health.
+**Answer:** Confusing missing data with `0`; monitor scrape health separately.
 
-### Bài 21 — Cluster
+### Exercise 21 — Cluster
 
-Cluster có ba primaries với 12k, 2k, 2k OPS/s. Tổng 16k có nghĩa ba node cân tải không?
+A Cluster has three primaries at 12k, 2k, and 2k OPS/s. Does the 16k total mean the three nodes are balanced?
 
-**Đáp án:** Không. Node 12k phục vụ 75% tổng và có thể bão hòa trước.
+**Answer:** No. The 12k node handles 75% of traffic and can saturate first.
 
-### Bài 22 — Little's Law
+### Exercise 22 — Little's Law
 
-Ứng dụng 1.000 operations/s, thời gian trung bình mỗi operation 20 ms. Số in-flight trung bình gần bao nhiêu?
+An application runs 1,000 operations/s averaging 20 ms each. Roughly how many operations are in flight on average?
 
-**Đáp án:** `1000×0,020=20`, nếu điều kiện ổn định của mô hình áp dụng.
+**Answer:** `1000 × 0.020 = 20`, assuming steady-state conditions hold.
 
-### Bài 23 — Network bandwidth
+### Exercise 23 — Network Bandwidth
 
-Một GET trả 10 MiB qua đường truyền hiệu dụng 100 Mbit/s. Có thể cam kết client sẽ nhận kết quả dưới 20 ms không?
+A `GET` returns 10 MiB over an effective 100 Mbit/s link. Can you promise clients will receive it in under 20 ms?
 
-**Đáp án:** Không. Thời gian truyền lý tưởng đã khoảng 0,84 giây trước các overhead khác.
+**Answer:** No. Even the ideal transfer time is roughly 0.84 seconds before any other overhead.
 
-### Bài 24 — Chọn hành động
+### Exercise 24 — Choosing the Next Step
 
-HTTP P99 cao, Redis SLOWLOG rỗng, pool wait 180 ms, Redis ops/s thấp. Nên tăng maxmemory Redis hay điều tra pool trước?
+HTTP P99 is high, Redis `SLOWLOG` is empty, pool wait is 180 ms, and Redis ops/s is low. Should you raise Redis `maxmemory` or investigate the pool first?
 
-**Đáp án:** Điều tra pool/connection lifecycle và upstream trước; chưa có bằng chứng Redis thiếu memory.
+**Answer:** Investigate the pool, connection lifecycle, and upstream first; there is no evidence Redis lacks memory.
 
-## 30. Checklist vận hành
+## 30. Operational Checklist
 
-- [ ] Đã xác định Redis node, role, version, topology và phạm vi đo.
-- [ ] Hiểu `instantaneous_ops_per_sec` khác HTTP requests/s.
-- [ ] Theo dõi counter `total_commands_processed` và tính rate theo khoảng thời gian.
-- [ ] Phát hiện counter reset khi Redis restart hoặc thay node.
-- [ ] Dùng đồng hồ phù hợp/Prometheus counter-aware functions để tính rates.
-- [ ] Theo dõi input/output bytes/s theo đơn vị thống nhất; không trộn KB với kbit.
-- [ ] Theo dõi replication input/output để không nhầm toàn bộ traffic là client payload.
-- [ ] Đã xác minh semantics counters trước khi cộng/trừ traffic.
-- [ ] Theo dõi `INFO commandstats` calls/s và delta `usec` theo lệnh.
-- [ ] Đã tách average `usec_per_call` với Redis P99.
-- [ ] Có `INFO latencystats` hoặc server-side latency measurement phù hợp.
-- [ ] Đã hiểu `SLOWLOG` không đo network/client I/O.
-- [ ] Đã ghi ngưỡng microseconds cho SLOWLOG và milliseconds cho latency monitoring.
-- [ ] Không coi `LATENCY LATEST` rỗng là bằng chứng không có latency.
-- [ ] Thu app Redis call duration, HTTP latency và pool acquire time riêng.
-- [ ] Instrument cả success, timeout và failure vào histogram/error metrics.
-- [ ] Dùng histogram buckets theo SLO; không trung bình P99 các pods.
-- [ ] Có phân loại Redis errors, transport outcome unknown và client retry.
-- [ ] Đo connection churn, maxclients, output buffers và TLS/RTT khi cần.
-- [ ] Tránh pipeline không giới hạn về command count và response bytes.
-- [ ] Có dashboard OPS/s + bytes/s + P99 + error rate trên cùng timeline.
-- [ ] Có metrics Redis CPU/memory/cgroup/I/O và JVM GC/CPU.
-- [ ] Theo dõi từng Redis Cluster primary/replica và role changes.
-- [ ] Có alert khi scrape failed, không thay missing metrics bằng 0.
-- [ ] Gắn correlation ID/traces nhưng không lưu raw key/value/password.
-- [ ] Không gắn user IDs/Redis key names vào Prometheus labels.
-- [ ] Có cảnh báo SLO/P99 đi kèm số mẫu và error/timeout rates.
-- [ ] Có runbook phân biệt server execution, pool wait, RTT và serialization.
-- [ ] Đã benchmark với payload, concurrency và replication phù hợp thực tế.
-- [ ] Đã kiểm thử failover/reconnect và counter reset trong pipeline monitoring.
-- [ ] Có cơ chế rollback/change review khi cần điều chỉnh Redis/Java configs.
+- [ ] Identify Redis node, role, version, topology, and measurement scope.
+- [ ] Understand that `instantaneous_ops_per_sec` differs from HTTP requests/s.
+- [ ] Track `total_commands_processed` and compute rates over intervals.
+- [ ] Detect counter resets on Redis restarts or node changes.
+- [ ] Use monotonic clocks or Prometheus counter-aware functions for rates.
+- [ ] Track input/output bytes/s in consistent units; never mix KB with kbit.
+- [ ] Monitor replication input/output to avoid misreading all traffic as client payloads.
+- [ ] Verify counter semantics before adding or subtracting traffic counters.
+- [ ] Track `INFO commandstats` calls/s and `usec` deltas per command.
+- [ ] Separate average `usec_per_call` from Redis P99.
+- [ ] Configure `INFO latencystats` or appropriate server-side latency tracking.
+- [ ] Remember `SLOWLOG` does not measure network or client I/O.
+- [ ] Track units accurately: microseconds for `SLOWLOG`, milliseconds for latency event monitoring.
+- [ ] Never treat an empty `LATENCY LATEST` as proof of zero latency.
+- [ ] Collect Java Redis call duration, HTTP latency, and pool acquire time separately.
+- [ ] Record successes, timeouts, and failures in latency histograms and error metrics.
+- [ ] Align histogram buckets to SLOs; never average pod P99s.
+- [ ] Classify Redis errors, unknown transport outcomes, and client retries.
+- [ ] Measure connection churn, `maxclients`, output buffers, and TLS/RTT when needed.
+- [ ] Bound pipelines by both command count and response bytes.
+- [ ] Plot OPS/s + bytes/s + P99 + error rate on a shared dashboard timeline.
+- [ ] Monitor Redis CPU/memory/cgroup/I/O alongside JVM GC/CPU.
+- [ ] Track each Redis Cluster primary/replica and role changes separately.
+- [ ] Alert on scrape failures; never replace missing metrics with `0`.
+- [ ] Attach correlation IDs/traces without storing raw keys, values, or passwords.
+- [ ] Never attach user IDs or Redis key names as Prometheus labels.
+- [ ] Gate SLO/P99 alerts by sample counts alongside error/timeout rates.
+- [ ] Maintain runbooks distinguishing server execution, pool wait, RTT, and serialization.
+- [ ] Benchmark with production-like payloads, concurrency, and replication.
+- [ ] Test failover/reconnect and counter resets in the monitoring pipeline.
+- [ ] Maintain rollback and change-review processes for Redis/Java tuning.
 
-**Ghi nhớ:** **OPS/s** cho biết Redis đang xử lý bao nhiêu *commands*, **bytes/s** cho biết dữ liệu đang đi qua mạng bao nhiêu, còn **P95/P99 ứng dụng** cho biết người dùng chờ bao lâu. Ba đại lượng phải được xem **cùng nhau** và so với command mix, network, connection pools, JVM, Redis execution latency và sự kiện failover. Sử dụng counters đúng đơn vị và đúng thời gian; không suy P99 ứng dụng từ SLOWLOG hoặc trung bình P99 từng node. Khi có sự cố, tìm tầng phát sinh độ trễ trước khi đổi kiến trúc hoặc tăng tài nguyên.
+**Key Takeaway:** **OPS/s** tells you how many *commands* Redis processes, **bytes/s** tells you how much data crosses the network, and **application P95/P99** tells you how long users wait. All three must be examined **together** alongside command mix, network, connection pools, JVM health, Redis execution latency, and failover events. Use counters with accurate units and time windows; never infer application P99 from `SLOWLOG` or averaged per-node P99s. During incidents, locate the layer introducing latency before changing architectures or adding hardware.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis — INFO: stats, commandstats, latencystats và network metrics](https://redis.io/docs/latest/commands/info/)
-- [Redis — SLOWLOG: đo thời gian thực thi command, không gồm client I/O](https://redis.io/docs/latest/commands/slowlog/)
-- [Redis — SLOWLOG GET: nội dung và định dạng entry](https://redis.io/docs/latest/commands/slowlog-get/)
-- [Redis — LATENCY DOCTOR: phân tích latency events](https://redis.io/docs/latest/commands/latency-doctor/)
-- [Redis — LATENCY LATEST: sự kiện latency gần nhất](https://redis.io/docs/latest/commands/latency-latest/)
-- [Redis — LATENCY HISTORY: lịch sử theo event](https://redis.io/docs/latest/commands/latency-history/)
-- [Redis — Diagnosing latency issues: command, host, network và đo đạc](https://redis.io/docs/latest/management/optimization/latency/)
-- [Redis — Pipelining: hiệu quả round-trip và giới hạn memory](https://redis.io/docs/latest/develop/using-commands/pipelining/)
-- [Redis — CLIENT LIST: chẩn đoán buffers, connection states](https://redis.io/docs/latest/commands/client-list/)
-- [Redis — CONFIG GET: xem ngưỡng SLOWLOG/latency](https://redis.io/docs/latest/commands/config-get/)
-- [Redis — Redis replication: full resync, partial resync và lag](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/)
+- [Redis — INFO: stats, commandstats, latencystats, and network metrics](https://redis.io/docs/latest/commands/info/)
+- [Redis — SLOWLOG: measuring command execution time excluding client I/O](https://redis.io/docs/latest/commands/slowlog/)
+- [Redis — SLOWLOG GET: entry content and formatting](https://redis.io/docs/latest/commands/slowlog-get/)
+- [Redis — LATENCY DOCTOR: analyzing latency events](https://redis.io/docs/latest/commands/latency-doctor/)
+- [Redis — LATENCY LATEST: latest latency events](https://redis.io/docs/latest/commands/latency-latest/)
+- [Redis — LATENCY HISTORY: event-specific history](https://redis.io/docs/latest/commands/latency-history/)
+- [Redis — Diagnosing latency issues: command, host, network, and measurement](https://redis.io/docs/latest/management/optimization/latency/)
+- [Redis — Pipelining: round-trip efficiency and memory bounds](https://redis.io/docs/latest/develop/using-commands/pipelining/)
+- [Redis — CLIENT LIST: diagnosing buffers and connection states](https://redis.io/docs/latest/commands/client-list/)
+- [Redis — CONFIG GET: inspecting SLOWLOG/latency thresholds](https://redis.io/docs/latest/commands/config-get/)
+- [Redis — Redis replication: full resync, partial resync, and lag](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/)
 - [Prometheus — Query functions: rate, histogram_quantile](https://prometheus.io/docs/prometheus/latest/querying/functions/)
-- [Prometheus — Histograms and summaries: phân vị, buckets, aggregation](https://prometheus.io/docs/practices/histograms/)
+- [Prometheus — Histograms and summaries: quantiles, buckets, aggregation](https://prometheus.io/docs/practices/histograms/)

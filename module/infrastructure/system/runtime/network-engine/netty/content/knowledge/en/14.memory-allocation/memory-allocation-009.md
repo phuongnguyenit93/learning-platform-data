@@ -1,31 +1,31 @@
-# Truyền tệp bằng FileRegion và điều kiện áp dụng
+# File Transfer Using FileRegion and Conditions for Applicability
 
-Trong module **`RUNTIME_NETWORK_ENGINE_NETTY`**, chúng ta xây dựng client/server mạng bất đồng bộ bằng Netty, hiểu `EventLoop`, `Channel`, pipeline handler, codec, TCP/UDP; đồng thời thực hành quản lý `ByteBuf`, reference counting, backpressure, TLS, kiểm thử `EmbeddedChannel` và tránh chặn event loop. Ở chương **Cấp phát bộ nhớ**, một bài toán hiệu năng quan trọng là **gửi tệp lớn mà không giữ toàn bộ nội dung tệp trong bộ nhớ ứng dụng**.
+In the **`RUNTIME_NETWORK_ENGINE_NETTY`** module, we build asynchronous network clients/servers with Netty, understanding `EventLoop`, `Channel`, pipeline handlers, codecs, and TCP/UDP; while also practicing `ByteBuf` management, reference counting, backpressure, TLS, `EmbeddedChannel` testing, and avoiding blocking the event loop. In the **Memory Allocation** chapter, an important performance challenge is **sending large files without holding the entire file contents in application memory**.
 
-`FileRegion` của Netty mô tả **một vùng byte của tệp** để transport truyền ra Channel. `DefaultFileRegion` cho phép Netty khai thác cơ chế truyền ít sao chép, chẳng hạn `FileChannel.transferTo(...)` hoặc cơ chế `sendfile` trên một số nền tảng. Nhưng **FileRegion không mặc nhiên đồng nghĩa zero-copy**, đặc biệt khi có TLS, nén, biến đổi nội dung, pipeline không hỗ trợ hoặc transport không có khả năng tương ứng.
+Netty's `FileRegion` describes **a byte range of a file** for the transport to write out to a Channel. `DefaultFileRegion` enables Netty to leverage reduced-copy transfer mechanisms, such as `FileChannel.transferTo(...)` or `sendfile` on certain platforms. However, **`FileRegion` is not automatically synonymous with zero-copy**, especially when TLS, compression, content transformation, unsupported pipelines, or unsupported transports are involved.
 
-Bài này giải thích chính xác `position`, `count`, `transferred`, điều kiện sử dụng, quản lý reference count và vòng đời tệp; minh họa cả TCP server/client, phương án `ChunkedWriteHandler`, kiểm thử `EmbeddedChannel` và cách quan sát backpressure.
+This lesson explains exact semantics of `position`, `count`, and `transferred`, applicability conditions, reference-count and file lifecycle management; it also demonstrates TCP server/client code, the `ChunkedWriteHandler` alternative, `EmbeddedChannel` testing, and observing backpressure.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `FileRegion`/`DefaultFileRegion` với `ByteBuf` và `ChunkedInput`.
-2. Hiểu đường truyền *zero-copy/reduced-copy* và các điều kiện thực tế phụ thuộc OS, transport, pipeline và TLS.
-3. Sử dụng `position()`, `count()` và `transferred()` để mô tả vùng tệp, tránh nhầm offset với length.
-4. Gửi dữ liệu tệp nhị phân bằng Netty TCP NIO mà không đọc nguyên tệp vào một `byte[]` tại server.
-5. Xử lý `ChannelFuture` khi transfer thành công/thất bại và không đánh đồng kết quả ghi với ACK nghiệp vụ.
-6. Bảo đảm ownership của `DefaultFileRegion`, `FileChannel` và những buffer phát sinh trong pipeline.
-7. Chọn streaming `ByteBuf` với `ChunkedWriteHandler`/`ChunkedNioFile` khi phải đi qua TLS hoặc biến đổi nội dung.
-8. Kiểm soát concurrent downloads, pending writes, file descriptors, timeout và client chậm.
-9. Bảo vệ file path/range, phân biệt kiểm thử logic bằng `EmbeddedChannel` và kiểm thử transport thực tế.
-10. Đo lợi ích qua throughput, CPU, memory, latency và tài nguyên, không kết luận chỉ từ tên API.
+1. Distinguish `FileRegion`/`DefaultFileRegion` from `ByteBuf` and `ChunkedInput`.
+2. Understand *zero-copy/reduced-copy* transfer paths and practical constraints imposed by OS, transport, pipeline, and TLS.
+3. Use `position()`, `count()`, and `transferred()` to describe file ranges without confusing offset and length.
+4. Send binary file data using Netty TCP NIO without loading the entire file into a `byte[]` on the server.
+5. Handle `ChannelFuture` when transfers succeed or fail, without equating write completion to a business ACK.
+6. Ensure proper ownership of `DefaultFileRegion`, `FileChannel`, and any buffers created in the pipeline.
+7. Choose `ByteBuf` streaming with `ChunkedWriteHandler`/`ChunkedNioFile` when data must pass through TLS or content transformations.
+8. Control concurrent downloads, pending writes, file descriptors, timeouts, and slow-reading clients.
+9. Protect file paths/ranges, and distinguish logic testing with `EmbeddedChannel` from real transport testing.
+10. Measure gains via throughput, CPU, memory, latency, and resource usage rather than concluding from API names alone.
 
-## 2. FileRegion là gì?
+## 2. What Is FileRegion?
 
-`io.netty.channel.FileRegion` là interface biểu diễn **vùng dữ liệu từ một tệp** có thể được truyền qua Channel thích hợp. Nó thực hiện `ReferenceCounted`; caller có trách nhiệm xác định quyền sở hữu trong suốt quá trình tạo, ghi và dọn tài nguyên.
+`io.netty.channel.FileRegion` is an interface representing **a region of data from a file** that can be transferred over a suitable Channel. It implements `ReferenceCounted`; the caller is responsible for tracking ownership across creation, writing, and resource cleanup.
 
-Một implementation thông dụng là `io.netty.channel.DefaultFileRegion`:
+A common implementation is `io.netty.channel.DefaultFileRegion`:
 
 ```java
 import io.netty.channel.DefaultFileRegion;
@@ -38,56 +38,56 @@ FileRegion region = new DefaultFileRegion(
 channel.writeAndFlush(region);
 ```
 
-Trong ví dụ, `file` là `java.io.File` được kiểm tra và cho phép truy cập, còn `channel` là TCP Channel đã kết nối. Đoạn trích mới minh họa đường thành công; ứng dụng thực cần kiểm tra file size, quyền truy cập, kết quả write future và cleanup nếu **chưa bàn giao** region.
+In this example, `file` is a validated, accessible `java.io.File`, and `channel` is a connected TCP Channel. The snippet illustrates only the happy path; real applications must verify file size, permissions, write future outcome, and cleanup if the region **has not been handed off**.
 
-`FileRegion` **không phải `ByteBuf`**. Nó không có `readableBytes()` để đọc toàn bộ nội dung file trong handler. Nó giữ thông tin về **dải tệp cần gửi và trạng thái transfer**, để transport tự quyết định cách chuyển bytes thích hợp.
+`FileRegion` **is not a `ByteBuf`**. It has no `readableBytes()` to read the entire file contents inside a handler. It holds metadata about the **file range to send and transfer progress**, letting the transport choose an appropriate byte-transfer mechanism.
 
-### Vì sao không đọc nguyên tệp vào ByteBuf?
+### Why Not Load the Entire File into a ByteBuf?
 
 ```text
-Cách nạp toàn bộ:
+Loading everything upfront:
 file -> Files.readAllBytes -> byte[] -> ByteBuf -> TCP socket
                   |
-                  +-- có thể giữ tệp và nhiều bản sao trong RAM
+                  +-- can hold the file and multiple copies in RAM
 
-Cách mô tả vùng tệp:
+Describing a file region:
 file / range -> DefaultFileRegion -> Netty transport -> TCP socket
                                              |
-                                             +-- nếu đủ điều kiện,
-                                                 ít copy qua user space
+                                             +-- when eligible,
+                                                 fewer copies through user space
 ```
 
-Một file 2 GiB không nên bắt ứng dụng tạo mảng 2 GiB cho mỗi client. `FileRegion` cho phép biểu diễn đoạn dữ liệu lớn mà **không phải materialize toàn bộ payload trong bộ nhớ user-space của server**. Tuy vậy, OS page cache, socket send buffer, descriptor và metadata của các lượt truyền vẫn tiêu tốn tài nguyên.
+A 2 GiB file should not force the application to allocate a 2 GiB array per client. `FileRegion` lets you represent a large data segment **without materializing the entire payload in the server's user-space memory**. Nevertheless, OS page cache, socket send buffers, file descriptors, and transfer metadata still consume resources.
 
-## 3. API và ngữ nghĩa của một FileRegion
+## 3. API and Semantics of a FileRegion
 
-| API | Ý nghĩa | Tránh hiểu nhầm |
+| API | Meaning | Misconceptions to Avoid |
 |---|---|---|
-| `position()` | Offset bắt đầu tính từ byte 0 của tệp | Không phải số byte đã gửi |
-| `count()` | **Độ dài** của dải tệp cần truyền | Không phải end offset |
-| `transferred()` | Số byte đã chuyển theo hợp đồng FileRegion | Không phải xác nhận client đã lưu file |
-| `transferTo(target, position)` | Chuyển một phần dải tệp sang `WritableByteChannel`; tham số position là offset **tương đối trong region** | Không phải API để handler tự gọi khi Netty đã quản lý write |
-| `refCnt()` | Số tham chiếu của region theo hợp đồng `ReferenceCounted` | Không phải progress |
-| `retain()/release()` | Thêm/trả quyền sở hữu đối tượng | Không phải tăng throughput |
-| `touch(hint)` | Gợi ý chẩn đoán lifetime khi được hỗ trợ | Không thêm reference |
+| `position()` | Starting offset measured from byte 0 of the file | Not the number of bytes sent |
+| `count()` | **Length** of the file range to transfer | Not the end offset |
+| `transferred()` | Number of bytes transferred per `FileRegion` contract | Not confirmation the client saved the file |
+| `transferTo(target, position)` | Transfers part of the range to a `WritableByteChannel`; `position` is offset **relative to the region** | Not an API for handlers to call manually once Netty manages the write |
+| `refCnt()` | Reference count of the region per `ReferenceCounted` contract | Not transfer progress |
+| `retain()/release()` | Adds/returns object ownership | Does not increase throughput |
+| `touch(hint)` | Diagnostic lifetime hint when supported | Does not add a reference |
 
-Ví dụ:
+Example:
 
 ```text
 File size:               1000 bytes
 Region position:         200
 Region count:            300
-Phạm vi truyền:          [200, 500)
-Byte đầu tiên của range:  file offset 200
-Byte cuối của range:     file offset 499
+Transfer range:          [200, 500)
+First byte of range:     file offset 200
+Last byte of range:      file offset 499
 
-Khi đã transfer 128 bytes:
-Byte tiếp theo ở file offset 200 + 128 = 328
+After transferring 128 bytes:
+Next byte at file offset 200 + 128 = 328
 ```
 
-`position` và `count` không phải cặp `start/end`. Nếu client yêu cầu từ byte 200 với length 300 thì `count=300`, **không phải 500**.
+`position` and `count` are not a `start/end` pair. If a client requests starting at byte 200 with length 300, then `count=300`, **not 500**.
 
-### Validate range mà không gây overflow
+### Validating Ranges Without Overflow
 
 ```java
 import java.nio.file.Files;
@@ -110,13 +110,13 @@ static void validateRange(Path path, long start, long length)
 }
 ```
 
-Kiểm tra `length > size - start` sau khi đã kiểm tra `start <= size` tránh cộng `start + length` trước khi biết có vượt giới hạn `long` hay không.
+Checking `length > size - start` after verifying `start <= size` avoids adding `start + length` before knowing whether it overflows `long`.
 
-**Lưu ý về race:** tệp vẫn có thể bị sửa, rút ngắn, xóa hoặc đổi inode sau khi kiểm tra. Nếu cần nội dung nhất quán, dùng snapshot/versioned immutable file, mở descriptor phù hợp và quy tắc đồng bộ dữ liệu. Chỉ kiểm tra `Files.size` không tạo một snapshot tự động.
+**Note on races:** a file can still be modified, truncated, deleted, or swap inodes after validation. If consistent contents are required, use immutable versioned files/snapshots, open appropriate descriptors, and enforce synchronization rules. Simply calling `Files.size` does not create an automatic snapshot.
 
-## 4. Zero-copy: khả năng tối ưu chứ không phải lời hứa
+## 4. Zero-Copy: An Optimization Opportunity, Not a Guarantee
 
-Trong ngữ cảnh truyền file, *zero-copy* thường ám chỉ đường truyền cho phép OS đưa bytes từ file/page cache sang socket **mà không cần ứng dụng liên tục sao chép dữ liệu vào buffer user-space**.
+In file transfer contexts, *zero-copy* usually refers to a path allowing the OS to move bytes from a file/page cache to a socket **without the application repeatedly copying data into user-space buffers**.
 
 ```mermaid
 flowchart TB
@@ -127,58 +127,58 @@ flowchart TB
     F -->|"read/copy"| U
     U -->|"write/copy"| S
     S --> R
-    F -. "FileRegion + transport phù hợp<br/>có thể truyền ít sao chép" .-> S
+    F -. "FileRegion + supporting transport<br/>can transfer with fewer copies" .-> S
 ```
 
-Điều đó **không có nghĩa** CPU không làm gì, disk không có I/O, OS không dùng page cache hoặc không có DMA/kernel bookkeeping. Cũng không có nghĩa mọi lần gọi `writeAndFlush(FileRegion)` đều kích hoạt cùng một system call trên mọi OS.
+That **does not mean** zero CPU work, zero disk I/O, no OS page cache usage, or no DMA/kernel bookkeeping. Nor does it mean every `writeAndFlush(FileRegion)` triggers the same system call on every OS.
 
-Các yếu tố quyết định:
+Determining factors:
 
-- **Transport:** Netty NIO và các transport native có cách hỗ trợ khác nhau, phụ thuộc JVM/OS.
-- **File source:** nguồn phải là dữ liệu tệp có thể chuyển từ file descriptor/`FileChannel` phù hợp.
-- **Pipeline:** outbound handlers phải hiểu loại message `FileRegion` và không yêu cầu materialize bytes thành `ByteBuf`.
-- **TLS:** `SslHandler` thông thường cần plaintext chunks để mã hóa trước khi gửi, không nên bypass đường mã hóa.
-- **Biến đổi dữ liệu:** gzip, watermark, transcoding, mã hóa tùy biến hoặc sửa nội dung từng byte làm mất tính chất gửi nguyên trạng.
-- **Kích thước & tải:** file nhỏ có thể không hưởng lợi đủ bù overhead quản lý.
-- **Môi trường:** container, filesystem, file cache, native transport, Netty/JDK version ảnh hưởng kết quả.
+- **Transport:** Netty NIO and native transports differ in support depending on JVM/OS.
+- **File source:** source must be file data transferable from a suitable file descriptor/`FileChannel`.
+- **Pipeline:** outbound handlers must understand `FileRegion` messages and not require materializing bytes into `ByteBuf`.
+- **TLS:** standard `SslHandler` needs plaintext chunks to encrypt before sending; do not bypass encryption.
+- **Data transformation:** gzip, watermarking, transcoding, custom encryption, or byte-level edits prevent raw pass-through sending.
+- **Size & load:** tiny files may not benefit enough to offset management overhead.
+- **Environment:** container, filesystem, file cache, native transport, and Netty/JDK versions all affect outcomes.
 
-**Không kết luận zero-copy từ việc gửi file nhanh.** Muốn xác minh, đo/profiling đường vận chuyển thực tế cùng phiên bản Netty, OS và cấu hình pipeline.
+**Do not conclude zero-copy just because file sending is fast.** To verify, measure/profile the actual transfer path with your exact Netty version, OS, and pipeline configuration.
 
-## 5. Điều kiện áp dụng: bảng quyết định
+## 5. Applicability Conditions: Decision Table
 
-| Bối cảnh | FileRegion phù hợp? | Lý do / điều kiện |
-|---|---|---|
-| Plain TCP, truyền file nguyên trạng | **Thường phù hợp** | Transport có thể gửi trực tiếp vùng file |
-| File local đọc được, offset/count hợp lệ | **Bắt buộc** | Không thể gửi đúng khi metadata sai |
-| Transport và outbound pipeline hỗ trợ FileRegion | **Bắt buộc** | Không phải handler nào cũng chấp nhận loại message này |
-| Có `SslHandler` phải mã hóa payload | **Thường chọn chunked ByteBuf** | Đảm bảo dữ liệu đi qua TLS |
-| Compression hoặc transform từng bytes | **Không lý tưởng** | Cần streaming qua codec |
-| Gửi một phần tệp/range | **Có** | `position/count` biểu diễn chính xác dải bytes |
-| HTTP download không TLS | **Có thể** | Còn phải xử lý headers, status, length, keep-alive |
-| HTTPS download | **Cân nhắc chunked streaming** | Không tùy tiện bypass TLS |
-| UDP datagrams | **Không trực tiếp tương đương** | Datagram boundaries và MTU riêng |
-| Tệp nhỏ chỉ gửi thỉnh thoảng | **Tùy benchmark** | ByteBuf đơn giản có thể đủ |
-| Tệp đang được viết/sửa liên tục | **Cần snapshot/version** | Tránh gửi dữ liệu không nhất quán |
-| Nhiều client tải tệp lớn | **Có thể hữu ích** | Vẫn cần quota, fd/timeouts, fairness |
+| Context | Is FileRegion Suitable? | Reason / Condition |
+| --- | --- | --- |
+| Plain TCP, raw unmodified file transfer | **Usually suitable** | Transport can send the file range directly |
+| Readable local file, valid offset/count | **Mandatory** | Cannot send accurately with invalid metadata |
+| Transport and outbound pipeline support `FileRegion` | **Mandatory** | Not every handler accepts this message type |
+| `SslHandler` must encrypt payload | **Usually choose chunked `ByteBuf`** | Ensures data passes through TLS |
+| Compression or byte-by-byte transform | **Not ideal** | Needs streaming through codecs |
+| Sending a partial file/range | **Yes** | `position/count` expresses exact byte range |
+| Plain HTTP download without TLS | **Possible** | Still must handle headers, status, length, keep-alive |
+| HTTPS download | **Consider chunked streaming** | Never arbitrarily bypass TLS |
+| UDP datagrams | **Not directly equivalent** | Separate datagram boundaries and MTU |
+| Small files sent occasionally | **Depends on benchmarks** | Simple `ByteBuf` may suffice |
+| File continuously written/modified | **Needs snapshot/version** | Prevents sending inconsistent data |
+| Many clients downloading large files | **Can be helpful** | Still needs quotas, fd/timeouts, fairness |
 
-Điểm quan trọng: **phải kiểm tra cả đường outbound, không chỉ việc tệp tồn tại**. Chọn FileRegion cho pipeline có handler chỉ chấp nhận `ByteBuf` có thể gây lỗi unsupported message.
+Key point: **check the entire outbound path, not just whether the file exists**. Choosing `FileRegion` for a pipeline containing handlers that accept only `ByteBuf` can cause unsupported-message errors.
 
-## 6. So sánh FileRegion, ByteBuf và ChunkedInput
+## 6. Comparing FileRegion, ByteBuf, and ChunkedInput
 
-| Tiêu chí | `FileRegion` | `ByteBuf` | `ChunkedInput<ByteBuf>` |
-|---|---|---|---|
-| Đại diện | Dải byte trong file | Bytes trong buffer | Nguồn cung cấp nhiều chunks |
-| Bắt ứng dụng nạp hết file? | Không | Có thể nếu thiết kế như vậy | Không |
-| Phù hợp đường file-to-socket reduced-copy | Có khả năng | Không mặc định | Thường đọc từng chunk vào buffer |
-| Qua TLS/codec biến đổi payload | Thường không thích hợp cho raw sendfile | Có | Có |
-| Hỗ trợ range | `position/count` | Tự đọc range phù hợp | Tùy ChunkedInput |
-| Ownership | `ReferenceCounted` | `ReferenceCounted` | Lifecycle của `ChunkedInput` và các ByteBuf chunks |
-| Độ phức tạp | Thấp nếu plain TCP | Thấp cho dữ liệu nhỏ | Cần `ChunkedWriteHandler` và streaming policy |
-| Khả năng kiểm thử | Metadata/ownership + TCP integration | EmbeddedChannel/codec | EmbeddedChannel/TLS integration |
+| Criterion | `FileRegion` | `ByteBuf` | `ChunkedInput<ByteBuf>` |
+| --- | --- | --- | --- |
+| Represents | A byte range inside a file | Bytes in a buffer | A source yielding multiple chunks |
+| Forces loading whole file? | No | Potentially, if designed that way | No |
+| Fits reduced-copy file-to-socket path | Potentially | Not by default | Typically reads chunks into buffers |
+| Works through TLS/transforming codecs | Usually unsuitable for raw `sendfile` | Yes | Yes |
+| Range support | `position/count` | Manual range reading | Depends on `ChunkedInput` |
+| Ownership | `ReferenceCounted` | `ReferenceCounted` | Lifecycle of `ChunkedInput` and `ByteBuf` chunks |
+| Complexity | Low on plain TCP | Low for small data | Needs `ChunkedWriteHandler` and streaming policy |
+| Testability | Metadata/ownership + TCP integration | `EmbeddedChannel`/codecs | `EmbeddedChannel`/TLS integration |
 
-`FileRegion` gửi file bytes **không tự tạo protocol framing**. TCP là byte stream; client cần biết trước độ dài hoặc nhận một header/giao thức xác định kết thúc. `ChunkedWriteHandler` cũng **không tự đồng nghĩa HTTP chunked transfer encoding**; HTTP cần codec và metadata hợp lệ.
+Sending file bytes with `FileRegion` **does not create protocol framing automatically**. TCP is a byte stream; clients must know the length upfront or receive a header/protocol marker indicating completion. `ChunkedWriteHandler` is likewise **not synonymous with HTTP `Transfer-Encoding: chunked`**; HTTP requires codecs and proper metadata.
 
-## 7. Vòng đời của một lần gửi FileRegion
+## 7. Lifecycle of a FileRegion Transfer
 
 ```mermaid
 sequenceDiagram
@@ -192,47 +192,47 @@ sequenceDiagram
     A->>N: writeAndFlush(DefaultFileRegion)
     Note over A,N: transfer ownership
     N->>T: transfer file region
-    T-->>N: progress, partial write hoặc lỗi
+    T-->>N: progress, partial write, or error
     N-->>A: ChannelFuture completion
     T->>C: TCP byte stream
-    C-->>A: ACK/checksum ở tầng protocol (nếu có)
+    C-->>A: protocol-level ACK/checksum (if any)
 ```
 
-Cần phân biệt:
+Distinguish clearly:
 
-1. `writeAndFlush(...)` **trả Future**: Netty đã nhận yêu cầu, thao tác vẫn có thể pending.
-2. `future.isSuccess()`: write hoàn tất theo hợp đồng transport.
-3. **Client nhận đúng số byte và checksum/ACK hợp lệ**: phải có logic giao thức để xác minh độc lập.
+1. `writeAndFlush(...)` **returns a Future**: Netty accepted the request; the operation may still be pending.
+2. `future.isSuccess()`: the write finished per the transport contract.
+3. **The client received exact byte count and valid checksum/ACK**: requires independent protocol logic to verify.
 
-`ChannelFuture.isSuccess()` **không chứng minh** client đã lưu file xuống đĩa hoặc xử lý nội dung. Với file lớn, kết nối có thể đứt sau khi một phần bytes đã được OS chấp nhận. Nếu hỗ trợ resume, cần range, checksum và version/ETag theo giao thức.
+`ChannelFuture.isSuccess()` **does not prove** the client wrote the file to disk or processed its contents. For large files, the connection can drop after the OS accepted part of the bytes. If resume is supported, the protocol needs ranges, checksums, and versions/ETags.
 
-## 8. Partial writes, writability và EventLoop
+## 8. Partial Writes, Writability, and EventLoop
 
-`transferTo(...)` hoặc đường truyền bên dưới có thể transfer ít hơn `count` tại một lần gọi, hoặc tạm thời trả 0 khi socket không thể tiếp nhận thêm bytes.
+`transferTo(...)` or the underlying transport may transfer fewer than `count` bytes per call, or temporarily return 0 when the socket cannot accept more bytes.
 
 ```text
 FileRegion position = 0, count = 1_000_000
 
 Transfer attempt 1: +64_000 bytes
-Transfer attempt 2: +0 bytes (socket không ready)
+Transfer attempt 2: +0 bytes (socket not ready)
 Transfer attempt 3: +128_000 bytes
 ...
-Write future hoàn tất khi transport xử lý toàn bộ region
-hoặc hoàn tất với failure/cancellation theo hợp đồng.
+Write future completes when transport processes entire region
+or completes with failure/cancellation per contract.
 ```
 
-Không tự viết một busy loop trên EventLoop:
+Never write a busy loop on the EventLoop:
 
 ```java
-// SAI trong handler của Netty:
+// WRONG inside a Netty handler:
 while (region.transferred() < region.count()) {
     region.transferTo(target, region.transferred());
 }
 ```
 
-Nếu `transferTo` trả 0, vòng lặp có thể đốt CPU, chặn các Channel khác và tranh quyền điều phối của Netty. Với `channel.writeAndFlush(region)`, **để Netty/transport quản lý partial writes**.
+If `transferTo` returns 0, the loop can burn CPU, starve other Channels, and fight Netty's scheduler. With `channel.writeAndFlush(region)`, **let Netty/transport manage partial writes**.
 
-Cách xử lý bất đồng bộ:
+Asynchronous handling approach:
 
 ```java
 ChannelFuture send = channel.writeAndFlush(region);
@@ -246,52 +246,52 @@ send.addListener((ChannelFutureListener) done -> {
 });
 ```
 
-`channel` và `region` được tạo ở phần trước; `ChannelFutureListener` là `io.netty.channel.ChannelFutureListener`. Callback không gọi `sync()`/`await()` để chờ write khác cùng EventLoop.
+`channel` and `region` were created earlier; `ChannelFutureListener` is `io.netty.channel.ChannelFutureListener`. The callback does not call `sync()`/`await()` to wait on another write on the same EventLoop.
 
-## 9. FileRegion là ReferenceCounted: ai release?
+## 9. FileRegion Is ReferenceCounted: Who Releases?
 
-`FileRegion` thực hiện `ReferenceCounted`; một `DefaultFileRegion` tạo mới thông thường có quyền sở hữu ban đầu thuộc caller. Sau khi chuyển qua outbound pipeline, caller **không tự release thêm** reference đã bàn giao.
+`FileRegion` implements `ReferenceCounted`; a newly created `DefaultFileRegion` starts with initial ownership belonging to the caller. Once passed to the outbound pipeline, the caller **must not manually release** the transferred reference again.
 
-| Tình huống | Chủ sở hữu và cleanup |
-|---|---|
-| Tạo region nhưng chưa write | Caller release nếu hủy hoặc thất bại trước handoff |
-| `channel.writeAndFlush(region)` đã tiếp nhận | Pipeline/transport chịu trách nhiệm release ownership được giao |
-| Một component khác cần giữ riêng region | Cần hợp đồng retain/reference, không tùy tiện chia sẻ progress |
-| Region được gửi thành công | Netty xử lý lifetime của region mà nó đã nhận |
-| Channel đóng trong lúc còn pending | Netty xử lý outbound pending; app dọn những vùng chưa transfer |
-| Region tạo từ `FileChannel` | Thiết kế ownership của file descriptor; release cuối của `DefaultFileRegion` đóng file channel theo implementation |
-| Nhiều client cùng tải file | Nên có region/lifecycle riêng cho từng lượt truyền |
+| Situation | Owner and Cleanup |
+| --- | --- |
+| Region created, not yet written | Caller releases on cancellation or failure before handoff |
+| `channel.writeAndFlush(region)` accepted | Pipeline/transport takes responsibility for releasing handed-off ownership |
+| Another component needs the region separately | Requires explicit retain/reference contract; do not share progress loosely |
+| Region sent successfully | Netty manages lifetime of the region it received |
+| Channel closes while still pending | Netty handles pending outbound; app cleans up untransferred regions |
+| Region constructed from `FileChannel` | Design file descriptor ownership; final release of `DefaultFileRegion` closes the file channel per implementation |
+| Multiple clients downloading the same file | Should use separate regions/lifecycles per transfer |
 
-Sai:
+Wrong:
 
 ```java
 DefaultFileRegion region = new DefaultFileRegion(file, 0, size);
 
 ctx.writeAndFlush(region);
-region.release(); // SAI: double release khi đã bàn giao cho outbound.
+region.release(); // WRONG: double release after handoff to outbound.
 ```
 
-Cũng không nên gọi `while(region.refCnt()>0) region.release()` để “chắc chắn giải phóng” vì có thể phá ownership của thành phần khác.
+Nor should you call `while(region.refCnt()>0) region.release()` to "make sure it frees," as that can break another component's ownership.
 
-### Khởi tạo từ File hay FileChannel
+### Constructing from File vs. FileChannel
 
 ```java
-// File được Netty mở theo đường quản lý của DefaultFileRegion:
+// File opened by Netty along DefaultFileRegion's management path:
 FileRegion byFile = new DefaultFileRegion(file, 0L, file.length());
 
-// FileChannel đã mở bên ngoài:
+// Externally opened FileChannel:
 FileRegion byChannel = new DefaultFileRegion(
     fileChannel, 128L, 512L
 );
 ```
 
-`file` là `java.io.File`, `fileChannel` là một `java.nio.channels.FileChannel` đã mở để đọc. Khi bàn giao region, **không đóng sớm fileChannel** đang được region sử dụng. Với `DefaultFileRegion` xây từ FileChannel, release cuối quản lý đóng channel liên quan. Đừng chia sẻ cùng FileChannel cho nhiều region độc lập nếu từng region có thể đóng nó bất ngờ.
+`file` is a `java.io.File`, and `fileChannel` is a `java.nio.channels.FileChannel` opened for reading. Once handing off the region, **do not prematurely close `fileChannel`** while the region uses it. For `DefaultFileRegion` built from a `FileChannel`, final release manages closing the associated channel. Never share one `FileChannel` across independent regions if any region might unexpectedly close it.
 
-Nếu cần nhiều lượt truyền đồng thời, tạo region và handle riêng hoặc thiết kế shared-resource owner với lifetime chính xác.
+For concurrent transfers, create dedicated regions and handles or design a shared-resource owner with exact lifetime rules.
 
-## 10. Gửi full file và một phần file
+## 10. Sending a Full File vs. a Partial File
 
-Gửi toàn bộ:
+Sending the full file:
 
 ```java
 long size = Files.size(path);
@@ -301,37 +301,37 @@ FileRegion full = new DefaultFileRegion(
 channel.writeAndFlush(full);
 ```
 
-Gửi range:
+Sending a range:
 
 ```java
 long offset = 4096L;
 long count = 8192L;
 
-// Đã validate rằng count <= Files.size(path) - offset.
+// Already validated that count <= Files.size(path) - offset.
 FileRegion portion = new DefaultFileRegion(
     path.toFile(), offset, count
 );
 channel.writeAndFlush(portion);
 ```
 
-Ở đây `count=8192`, không phải `offset+count=12288`.
+Here `count=8192`, not `offset+count=12288`.
 
-Đối với HTTP Range, ứng dụng còn phải xử lý `206 Partial Content`, `Content-Range`, `Content-Length`, `416 Range Not Satisfiable` và điều kiện cache/ETag đúng. `DefaultFileRegion` **không tự phát sinh HTTP status hay header**.
+For HTTP Range requests, the application must also handle `206 Partial Content`, `Content-Range`, `Content-Length`, `416 Range Not Satisfiable`, and cache/ETag preconditions properly. `DefaultFileRegion` **does not generate HTTP statuses or headers**.
 
-### Tệp rỗng
+### Empty Files
 
-Với tệp 0 byte, giao thức cần trả metadata rằng body length = 0 rồi kết thúc response một cách hợp lệ. Không giả định mọi API/transport cần gọi sendfile cho vùng `count=0`; xử lý rõ ở tầng protocol để tránh chờ vô hạn một write “không có bytes”.
+For a 0-byte file, the protocol should send metadata stating body length = 0 and complete the response cleanly. Do not assume every API/transport expects a `sendfile` call for `count=0`; handle it explicitly at the protocol layer to avoid waiting indefinitely on a "zero-byte" write.
 
-## 11. Không biến FileRegion thành một lời gọi chặn
+## 11. Do Not Turn FileRegion into a Blocking Call
 
 ```java
-// Không đưa đoạn này vào channelRead/channelActive của EventLoop:
+// Do not put this inside EventLoop channelRead/channelActive:
 ctx.writeAndFlush(region).sync();
 ```
 
-Dù FileRegion tối ưu memory, `sync()` trong handler có thể **chặn EventLoop**, tạo starvation hoặc deadlock. Netty EventLoop phục vụ nhiều Channel; một client đọc chậm có thể làm ảnh hưởng những client khác.
+Even though `FileRegion` optimizes memory, `sync()` inside a handler can **block the EventLoop**, causing starvation or deadlock. A Netty EventLoop serves many Channels; one slow-reading client can stall all other clients.
 
-Nên dùng listener:
+Use a listener instead:
 
 ```java
 ctx.writeAndFlush(region)
@@ -343,44 +343,44 @@ ctx.writeAndFlush(region)
     });
 ```
 
-`logTransferFailure` do ứng dụng tự định nghĩa. Quyết định đóng Channel sau transfer tùy protocol; server HTTP keep-alive có thể cần giữ Channel sau khi gửi xong và chuẩn bị cho request tiếp theo.
+`logTransferFailure` is application-defined. Whether to close the Channel after transfer depends on the protocol; an HTTP keep-alive server may keep the Channel open after sending to serve the next request.
 
-## 12. Trước khi gửi phải kiểm tra cả đường outbound
+## 12. Check the Entire Outbound Path Before Sending
 
-Không phải pipeline nào cũng có thể chuyển một `FileRegion` đến socket.
+Not every pipeline can deliver a `FileRegion` to the socket.
 
 ```text
-Ứng dụng
+Application
    |
-   +-- Plain TCP, không transform:
-   |      FileRegion -> transport hỗ trợ -> socket
+   +-- Plain TCP, no transformation:
+   |      FileRegion -> supporting transport -> socket
    |
    +-- TLS/Compression/Transform:
-          file -> ByteBuf chunks -> handler biến đổi
+          file -> ByteBuf chunks -> transforming handlers
                               -> SslHandler -> socket
 ```
 
-Các câu hỏi kiểm tra trước khi chọn:
+Checklist before choosing:
 
-1. Tệp có cần mã hóa TLS không?
-2. Có outbound handler nào chỉ chấp nhận `ByteBuf`/`ByteBufHolder`?
-3. Có cần gzip/transcode/chỉnh sửa byte trước khi đưa ra mạng không?
-4. Transport Netty hiện tại có hỗ trợ `FileRegion` cho kết nối đó không?
-5. Tệp có trên filesystem mà Netty/JDK có thể mở thành `FileChannel` không?
-6. Có yêu cầu kiểm soát tốc độ/chia chunk/transform trên đường gửi không?
-7. Có cần framing, content-length và ACK ở giao thức không?
+1. Does the file require TLS encryption?
+2. Does any outbound handler accept only `ByteBuf`/`ByteBufHolder`?
+3. Is gzip, transcoding, or byte-level modification needed before hitting the wire?
+4. Does the active Netty transport support `FileRegion` for that connection?
+5. Is the file on a filesystem Netty/JDK can open as a `FileChannel`?
+6. Are rate limiting, chunking, or transformations required along the send path?
+7. Are framing, content-length, and protocol ACKs needed?
 
-Nếu không trả lời rõ, **streaming ByteBuf có giới hạn** thường dễ kết hợp pipeline hơn; không nên bypass handler mã hóa chỉ để cố dùng zero-copy.
+If any answer is unclear, **bounded `ByteBuf` streaming** generally integrates with pipelines more cleanly; never bypass encryption handlers just to force zero-copy.
 
-## 13. TLS và giới hạn của đường truyền FileRegion
+## 13. TLS and Limitations of the FileRegion Path
 
-`SslHandler` phải mã hóa **plaintext bytes** thành TLS records trước khi gửi. Một đường sendfile nguyên trạng chuyển bytes từ file đến socket mà bỏ qua `SslHandler` sẽ **không đáp ứng yêu cầu mã hóa**, và có thể làm hỏng protocol/bảo mật.
+`SslHandler` must encrypt **plaintext bytes** into TLS records before sending. A raw `sendfile` path moving file bytes straight to the socket while bypassing `SslHandler` will **violate encryption requirements** and can break protocol and security guarantees.
 
-- **Không dùng raw sendfile bypass TLS** chỉ để tăng throughput.
-- **Không giả định `SslHandler` hỗ trợ trực tiếp mọi `FileRegion`** như ByteBuf. Khả năng của handler/transport cần xác minh theo Netty version.
-- Với TLS thông thường, dùng **`ChunkedWriteHandler` + `ChunkedNioFile`** hoặc streaming ByteBuf đi qua `SslHandler`.
-- Native/kernel TLS offload là chủ đề tối ưu riêng; chỉ áp dụng sau khi xác minh stack triển khai thật hỗ trợ và kiểm thử bảo mật.
-- Chọn phương án đúng TLS quan trọng hơn lợi ích giảm copy.
+- **Never use raw `sendfile` to bypass TLS** solely for throughput.
+- **Do not assume `SslHandler` directly supports every `FileRegion`** identically to `ByteBuf`. Verify handler/transport capabilities for your Netty version.
+- For standard TLS, use **`ChunkedWriteHandler` + `ChunkedNioFile`** or stream `ByteBuf` chunks through `SslHandler`.
+- Native/kernel TLS offload is a separate optimization topic; adopt it only after verifying your exact deployment stack supports it and passing security testing.
+- Choosing a TLS-correct path outweighs copy-reduction gains.
 
 ```mermaid
 flowchart LR
@@ -391,37 +391,37 @@ flowchart LR
     T --> E["Encrypted TCP"]
 ```
 
-### HTTP download không có nghĩa có thể bỏ TLS
+### HTTP Downloads Are No Excuse to Drop TLS
 
-Nếu website yêu cầu HTTPS, hãy giữ HTTPS và chọn streaming phù hợp. Không đổi sang HTTP/plain TCP chỉ để đạt sendfile. Bảo vệ certificate, hostname, user authorization, tính toàn vẹn và quyền truy cập phải giữ nguyên.
+If a site requires HTTPS, keep HTTPS and pick appropriate streaming. Never downgrade to HTTP/plain TCP just to use `sendfile`. Certificate validation, hostname checks, user authorization, integrity, and access control must stay intact.
 
-## 14. Bảo mật file path, range và nội dung
+## 14. File Path, Range, and Content Security
 
-Một file server không nên nhận path client cung cấp rồi mở trực tiếp:
+A file server must never take a client-supplied path and open it directly:
 
 ```java
-// NGUY HIỂM nếu filename đến từ request không tin cậy:
+// DANGEROUS if filename comes from an untrusted request:
 Path requested = root.resolve(userProvidedFilename);
 ```
 
-Cần giải quyết:
+Must address:
 
-- **Authorization:** client có quyền tải resource/tenant này hay không?
-- **Path traversal:** chặn `../`, absolute path và escape khỏi thư mục được phép.
-- **Symlink/TOCTOU:** chỉ normalize+startsWith có thể chưa chống được symlink, rename race; cân nhắc file descriptor/sandbox/snapshot.
-- **Regular file:** không vô tình gửi device/socket/pipe nếu policy chỉ cho tệp thông thường.
-- **Immutable version:** file thay đổi trong lúc gửi có thể làm range/checksum không nhất quán.
-- **Quota:** số file đang mở, số lượt tải, kích thước file và tổng bandwidth.
-- **Sensitive data:** không log secret file path hoặc payload; bảo vệ bằng TLS khi giao thức yêu cầu.
+- **Authorization:** is the client allowed to download this resource/tenant?
+- **Path traversal:** block `../`, absolute paths, and escapes outside the allowed root.
+- **Symlinks/TOCTOU:** `normalize + startsWith` alone may not prevent symlink or rename races; consider file descriptors, sandboxing, or snapshots.
+- **Regular files:** avoid accidentally serving device nodes, sockets, or pipes if policy allows regular files only.
+- **Immutable versions:** modifying a file mid-transfer can yield inconsistent ranges/checksums.
+- **Quotas:** open file counts, download concurrency, file sizes, and aggregate bandwidth.
+- **Sensitive data:** never log secret file paths or payloads; protect with TLS when required by protocol.
 
-**Không coi việc truyền byte được tối ưu là lý do bỏ qua xác thực và kiểm soát quyền truy cập.**
-## 15. Ví dụ hoàn chỉnh: gửi file nhị phân qua TCP bằng DefaultFileRegion
+**Never treat optimized byte transfer as an excuse to skip authentication and access control.**
+## 15. Complete Example: Sending a Binary File Over TCP Using DefaultFileRegion
 
-Ví dụ sau dùng **Netty 4.1.x**, Java NIO, chạy TCP server và client trên loopback trong cùng JVM. Nó tạo một tệp tạm trên đĩa, cho server gửi file bằng `DefaultFileRegion` và cho client tính SHA-256 từ các chunk `ByteBuf` nhận được.
+The example below uses **Netty 4.1.x**, Java NIO, running both TCP server and client on loopback within the same JVM. It creates a temporary file on disk, has the server send it via `DefaultFileRegion`, and has the client compute SHA-256 across received `ByteBuf` chunks.
 
-**Giao thức demo cố tình đơn giản:** client biết trước **độ dài và checksum** của file từ `main`. Server chỉ gửi bytes của file, không có header. Trong hệ thống thật, server phải gửi metadata độ dài/range, xác thực yêu cầu và định nghĩa cơ chế kết thúc/ACK ở giao thức. Không dùng demo này nguyên trạng để tải file từ đường dẫn không tin cậy.
+**Demo protocol kept intentionally simple:** the client knows the **length and checksum** of the file upfront from `main`. The server sends raw file bytes with no header. In real systems, the server must send length/range metadata, authorize requests, and define protocol completion/ACKs. Never deploy this demo as-is to serve files from untrusted paths.
 
-Tạo file `FileRegionTcpDemo.java` trong dự án có dependency Netty 4.1.x:
+Create `FileRegionTcpDemo.java` in a project with Netty 4.1.x dependencies:
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -456,7 +456,7 @@ public final class FileRegionTcpDemo {
     private FileRegionTcpDemo() {}
 
     public static void main(String[] args) throws Exception {
-        // Chỉ để kiểm thử: tạo nội dung nhị phân xác định.
+        // Test-only: generate deterministic binary content.
         byte[] content = new byte[256 * 1024 + 17];
         for (int i = 0; i < content.length; i++) {
             content[i] = (byte) (i & 0xff);
@@ -490,7 +490,7 @@ public final class FileRegionTcpDemo {
                     }
                 });
 
-            // Chỉ main được chờ đồng bộ.
+            // Only main may block synchronously.
             listener = server.bind("127.0.0.1", 0)
                 .sync().channel();
 
@@ -538,7 +538,7 @@ public final class FileRegionTcpDemo {
             serverWorkers.shutdownGracefully().syncUninterruptibly();
             boss.shutdownGracefully().syncUninterruptibly();
 
-            // Chỉ xóa sau khi các Channel/loops đã dừng.
+            // Delete only after Channels/loops have stopped.
             Files.deleteIfExists(file);
         }
     }
@@ -563,7 +563,7 @@ public final class FileRegionTcpDemo {
                 );
             }
 
-            // Server không đọc file vào ByteBuf.
+            // Server does not read the file into a ByteBuf.
             DefaultFileRegion region = new DefaultFileRegion(
                 file.toFile(), 0L, expectedSize
             );
@@ -581,8 +581,8 @@ public final class FileRegionTcpDemo {
                         );
                     }
 
-                    // Region đã được transfer ownership cho pipeline;
-                    // KHÔNG release tại listener.
+                    // Region ownership transferred to pipeline;
+                    // DO NOT release in listener.
                     result.channel().close();
                 });
 
@@ -622,7 +622,7 @@ public final class FileRegionTcpDemo {
         @Override
         protected void channelRead0(ChannelHandlerContext ctx,
                                     ByteBuf msg) {
-            // TCP không giữ ranh giới message/file.
+            // TCP does not preserve message/file boundaries.
             while (msg.isReadable()) {
                 int n = Math.min(msg.readableBytes(), 4096);
 
@@ -651,7 +651,7 @@ public final class FileRegionTcpDemo {
                 ctx.close();
             }
 
-            // SimpleChannelInboundHandler auto-release msg.
+            // SimpleChannelInboundHandler auto-releases msg.
         }
 
         @Override
@@ -680,37 +680,37 @@ public final class FileRegionTcpDemo {
 }
 ```
 
-Kết quả minh họa:
+Illustrative output:
 
 ```text
 Server file write completed
 Verified file bytes=262161
 ```
 
-Thứ tự hai dòng log có thể khác do client/server ở hai EventLoop. Số byte **262161** là `256*1024+17`.
+The order of the two log lines may differ because client and server run on separate EventLoops. The byte count **262161** is `256*1024+17`.
 
-### Bài học từ demo
+### Lessons from the Demo
 
-1. Server tạo `DefaultFileRegion` cho toàn file, không gọi `Files.readAllBytes` để chuẩn bị payload trên đường I/O.
-2. Server gọi `writeAndFlush` một lần và dùng listener; **không chặn EventLoop** trong khi socket truyền bytes.
-3. Netty xử lý tiến độ truyền và release ownership của `FileRegion` đã được bàn giao.
-4. Client nhận nhiều `ByteBuf` có kích thước tùy OS/transport, không giả định một lần `channelRead` là toàn file.
-5. Client đọc `readableBytes()`, tính digest tăng dần và xác minh cả **length + SHA-256**.
-6. Client handler auto-release các `ByteBuf` inbound; ứng dụng không giữ chúng sau callback.
-7. `CountDownLatch.await`, `.sync()` và `shutdownGracefully().syncUninterruptibly()` chỉ được gọi trong thread `main`, không đặt trong handler.
-8. Khi kết thúc, chương trình đóng client, listener và các EventLoopGroup trước khi xóa file.
-9. **Bản demo cố ý không TLS/encoder biến đổi**, phù hợp để nghiên cứu đường FileRegion nhưng không tự chứng minh native sendfile đã được dùng.
-10. Trong sản phẩm cần thêm metadata protocol, authorization, file versioning, concurrent download budget và xử lý race giữa close/timeout/late completion.
+1. The server creates a `DefaultFileRegion` for the entire file instead of calling `Files.readAllBytes` to stage payloads on the I/O path.
+2. The server calls `writeAndFlush` once and attaches a listener; it **does not block the EventLoop** while the socket transfers bytes.
+3. Netty manages transfer progress and releases ownership of the handed-off `FileRegion`.
+4. The client receives multiple `ByteBuf` instances sized by the OS/transport, never assuming a single `channelRead` holds the whole file.
+5. The client reads `readableBytes()`, updates the digest incrementally, and verifies both **length + SHA-256**.
+6. The client handler auto-releases inbound `ByteBuf`s; the application does not retain them past the callback.
+7. `CountDownLatch.await`, `.sync()`, and `shutdownGracefully().syncUninterruptibly()` are called only on the `main` thread, never inside handlers.
+8. Upon completion, the program closes client, listener, and EventLoopGroups before deleting the file.
+9. **The demo intentionally omits TLS and transforming encoders**, making it suitable for studying the `FileRegion` path without proving native `sendfile` was invoked.
+10. Production systems must add metadata protocols, authorization, file versioning, concurrent download budgets, and handling races across close/timeout/late completion.
 
-### Giới hạn cần công bố
+### Limitations to State Explicitly
 
-Việc tạo mảng ở `main` chỉ phục vụ bài test tạo fixture và checksum, **không phải mô hình server tải file thực**. Ở hệ thống thật, checksum có thể được lưu kèm version metadata hoặc tính theo một pipeline kiểm soát phù hợp, không cần đọc toàn file trên EventLoop.
+Creating the byte array in `main` only serves test fixture setup and checksum calculation, **not a real file-server model**. In real systems, checksums can be stored alongside version metadata or computed via a controlled pipeline rather than reading the whole file on the EventLoop.
 
-`FileSender` minh họa đường write thông thường; hệ thống sản xuất nên có manager quản lý rõ **mọi trường hợp ném exception trước handoff, Channel đóng trước active, nhiều lượt truyền cùng lúc, bảo toàn snapshot và shutdown có kiểm soát**.
+`FileSender` illustrates the normal write path; production systems need a manager handling **every exception before handoff, Channel closing before active, concurrent transfers, snapshot preservation, and controlled shutdown**.
 
-## 16. Không dùng FileRegion để bỏ qua framing giao thức
+## 16. Do Not Use FileRegion to Skip Protocol Framing
 
-Một TCP connection là **luồng byte không có dấu phân cách file**. Client demo ở mục trước biết file size từ một biến bên ngoài. Trong protocol thật, cần có metadata:
+A TCP connection is **a byte stream without file delimiters**. The demo client above learned the file size from an external variable. In real protocols, metadata is required:
 
 ```text
 Server -> client:
@@ -719,28 +719,28 @@ Header: version=1, fileId=abc, length=262161, sha256=...
 Body:   exactly 262161 bytes
 
 Client:
-  parse và validate header
+  parse and validate header
   receive exactly length bytes
   verify checksum
-  send ACK hoặc trả outcome cho application
+  send ACK or return outcome to application
 ```
 
-Nếu dùng HTTP/1.1:
+If using HTTP/1.1:
 
-- Full file thường cần đúng `Content-Length` và `Content-Type`.
-- Partial range hợp lệ có thể dùng `206 Partial Content` và `Content-Range`.
-- Range không hợp lệ cần response theo protocol, ví dụ `416 Range Not Satisfiable` khi thích hợp.
-- Cần xác định `Connection: close` hay keep-alive, thứ tự nhiều response và điều kiện streaming.
-- Khi đã gửi một phần body rồi mới gặp I/O error, không phải lúc nào cũng có thể gửi một HTTP status mới để sửa response.
-- HTTP/2 và HTTP/3 có framing/flow control riêng; không áp dụng nguyên dạng raw FileRegion write của HTTP/1.1 lên mọi protocol.
+- Full files typically require accurate `Content-Length` and `Content-Type`.
+- Valid partial ranges can use `206 Partial Content` and `Content-Range`.
+- Invalid ranges require protocol-compliant error responses, such as `416 Range Not Satisfiable` when appropriate.
+- Specify `Connection: close` vs. keep-alive, ordering across pipelined responses, and streaming conditions.
+- Once part of the body has been sent and an I/O error occurs, you cannot always emit a new HTTP status to repair the response.
+- HTTP/2 and HTTP/3 have their own framing/flow control; never apply HTTP/1.1's raw `FileRegion` write pattern blindly across all protocols.
 
-Với plain HTTP/1.1 pipeline phù hợp, Netty có thể xử lý header và body file qua các outbound messages theo thứ tự; tuy nhiên phải **kiểm tra encoder/handler có nhận FileRegion hay không**. Đừng viết header đúng nhưng chèn một handler nén hoặc TLS không hỗ trợ FileRegion rồi kỳ vọng nó được biến đổi tự động.
+With a suitable plain HTTP/1.1 pipeline, Netty can process headers and file body across sequential outbound messages; however, **verify whether encoders/handlers accept `FileRegion`**. Never write valid headers and then insert a compression or TLS handler that rejects `FileRegion`, expecting automatic conversion.
 
-## 17. ChunkedWriteHandler và ChunkedNioFile khi có TLS
+## 17. ChunkedWriteHandler and ChunkedNioFile with TLS
 
-Với TLS, dữ liệu cần đi qua `SslHandler` để mã hóa. Một hướng phổ biến là dùng `ChunkedWriteHandler` và `ChunkedNioFile` để đọc file theo các khối `ByteBuf` có giới hạn.
+With TLS, data must pass through `SslHandler` for encryption. A common pattern uses `ChunkedWriteHandler` and `ChunkedNioFile` to read the file in bounded `ByteBuf` chunks.
 
-Sơ đồ pipeline:
+Pipeline diagram:
 
 ```mermaid
 flowchart LR
@@ -751,7 +751,7 @@ flowchart LR
     CH --> CW
 ```
 
-Pipeline xây từ phía inbound/transport:
+Pipeline built from the inbound/transport side:
 
 ```java
 ch.pipeline()
@@ -760,9 +760,9 @@ ch.pipeline()
     .addLast("fileHandler", new FileRequestHandler());
 ```
 
-`sslContext` và `FileRequestHandler` phải do ứng dụng định nghĩa. Khi `fileHandler` gọi `ctx.writeAndFlush(...)`, outbound đi ngược pipeline: qua `ChunkedWriteHandler` rồi `SslHandler`, cuối cùng đến transport.
+`sslContext` and `FileRequestHandler` must be defined by the application. When `fileHandler` calls `ctx.writeAndFlush(...)`, outbound traffic flows backward through the pipeline: via `ChunkedWriteHandler` then `SslHandler`, finally reaching the transport.
 
-### Truyền file theo chunk
+### Streaming a File in Chunks
 
 ```java
 FileChannel fc = FileChannel.open(
@@ -782,7 +782,7 @@ try {
             }
         });
 
-    // Đã bàn giao: không đóng FileChannel ở caller.
+    // Handed off: do not close FileChannel in caller.
     fc = null;
 } finally {
     if (fc != null) {
@@ -791,108 +791,108 @@ try {
 }
 ```
 
-Cần import `FileChannel`, `StandardOpenOption`, `ChunkedNioFile`, `ChunkedWriteHandler` và `ChannelFutureListener`. Đoạn code giả định `ctx` nằm sau ChunkedWriteHandler và `path` đã được validate. Cần thiết kế chính xác ranh giới bàn giao: nếu exception xảy ra trước khi ChunkedWriteHandler nhận ownership, caller phải đóng input/file handle; sau khi đã nhận, handler chịu trách nhiệm hoàn tất/đóng `ChunkedInput` theo hợp đồng.
+Requires importing `FileChannel`, `StandardOpenOption`, `ChunkedNioFile`, `ChunkedWriteHandler`, and `ChannelFutureListener`. The snippet assumes `ctx` sits behind `ChunkedWriteHandler` and `path` has been validated. Design the handoff boundary carefully: if an exception occurs before `ChunkedWriteHandler` accepts ownership, the caller must close the input/file handle; once accepted, the handler is responsible for completing/closing `ChunkedInput` per contract.
 
-**Không dùng `ChunkedWriteHandler` với hy vọng nó tự thực hiện HTTP Transfer-Encoding: chunked.** ChunkedWriteHandler chia nguồn thành ByteBuf chunks ở tầng Netty. HTTP/1.1 có format chunked framing riêng; cần `HttpChunkedInput`/codec và headers tương ứng nếu protocol yêu cầu.
+**Never use `ChunkedWriteHandler` expecting it to emit HTTP `Transfer-Encoding: chunked`.** `ChunkedWriteHandler` splits a source into Netty-level `ByteBuf` chunks. HTTP/1.1 has its own chunked wire framing; use `HttpChunkedInput`/codecs and corresponding headers when required by the protocol.
 
-### Khi nào chọn ChunkedFile thay ChunkedNioFile?
+### When to Choose ChunkedFile Over ChunkedNioFile?
 
-`ChunkedFile` sử dụng nguồn file dạng `RandomAccessFile`, trong khi `ChunkedNioFile` dùng `FileChannel`. Cả hai có thể phù hợp cho streaming theo chunk với pipeline cần ByteBuf. Chọn dựa trên resource API, offset/length support, phiên bản Netty và khả năng cleanup. Không mở nhiều file handles không cần thiết cho mỗi request.
+`ChunkedFile` uses a `RandomAccessFile` source, whereas `ChunkedNioFile` uses a `FileChannel`. Both fit chunked streaming over pipelines requiring `ByteBuf`. Choose based on resource APIs, offset/length support, Netty version, and cleanup mechanics. Avoid opening unnecessary file handles per request.
 
-### Chunk size bao nhiêu là hợp lý?
+### What Chunk Size Is Reasonable?
 
-Một chunk cỡ 8 KiB là ví dụ, không phải giá trị tối ưu tuyệt đối. Chunk quá nhỏ tạo thêm overhead allocator/callback/TLS record; chunk quá lớn làm tăng memory per in-flight transfer và giảm khả năng điều tiết mịn. Hãy đo p95/p99 latency, throughput và peak memory ở kích thước file và concurrency thực.
+An 8 KiB chunk is an example, not a universal optimum. Overly small chunks inflate allocator/callback/TLS-record overhead; overly large chunks raise memory per in-flight transfer and coarsen throttling granularity. Measure p95/p99 latency, throughput, and peak memory for your file sizes and concurrency.
 
-## 18. FileRegion và ChunkedInput khác nhau về ownership
+## 18. FileRegion and ChunkedInput Differ in Ownership
 
-| Đối tượng | Ai sở hữu khi mới tạo? | Handoff và cleanup |
-|---|---|---|
-| `DefaultFileRegion` | Caller | Sau `writeAndFlush(region)`, pipeline giữ ownership của region |
-| `FileChannel` dùng bởi FileRegion | Owner được xác định khi tạo region | Không đóng sớm, tránh share vô điều kiện; release cuối quản lý handle theo implementation |
-| `ChunkedNioFile`/`ChunkedFile` | Caller trước khi write | `ChunkedWriteHandler` quản lý input sau khi nhận, gồm đóng khi hoàn tất/failure theo contract |
-| `ByteBuf` từ từng chunk | Thành phần tạo/chuyển tiếp chunk | Handler/transport tiêu thụ theo ownership |
-| `ByteBuf` còn trong application queue | Chính ứng dụng | Release nếu cancel/timeout trước transfer |
-| `EmbeddedChannel.readOutbound()` trả object | Test/caller sau khi lấy | Phải release/close theo loại object, không trông chờ finish dọn vật đã lấy ra |
+| Object | Who Owns It Upon Creation? | Handoff and Cleanup |
+| --- | --- | --- |
+| `DefaultFileRegion` | Caller | After `writeAndFlush(region)`, pipeline owns the region |
+| `FileChannel` used by `FileRegion` | Owner defined at region creation | Do not close prematurely, avoid unconditional sharing; final release manages handle per implementation |
+| `ChunkedNioFile`/`ChunkedFile` | Caller before write | `ChunkedWriteHandler` manages input once received, including closing on completion/failure per contract |
+| `ByteBuf` per chunk | Component creating/forwarding chunk | Handler/transport consumes per ownership |
+| `ByteBuf` still in app queue | The application itself | Release if cancelled/timed out before transfer |
+| Object returned by `EmbeddedChannel.readOutbound()` | Test/caller after retrieval | Must release/close per object type; do not expect `finish` to clean up retrieved items |
 
-Với `DefaultFileRegion` tạo từ một `FileChannel` đã mở ngoài, phải đảm bảo những nơi khác không còn dùng channel sau lúc region release đóng nó. **Không chia sẻ cùng một FileRegion instance cho nhiều connection chỉ vì file path giống nhau**: progress và lifetime của region không phải state “read-only metadata” có thể tự do dùng lại.
+For a `DefaultFileRegion` created from an externally opened `FileChannel`, ensure nothing else uses the channel after the region's release closes it. **Never share the same `FileRegion` instance across multiple connections just because the file path is the same**: progress and region lifetime are not "read-only metadata" you can freely reuse.
 
-## 19. Backpressure trong truyền tệp
+## 19. Backpressure in File Transfers
 
-Client đọc chậm khiến outbound bytes chưa gửi tích tụ. FileRegion có thể giảm việc tạo ByteBuf user-space nhưng vẫn có thể giữ file descriptors và pending operations rất lâu nếu client nghẽn.
+Slow-reading clients cause unsent outbound bytes to pile up. `FileRegion` can reduce user-space `ByteBuf` allocations, yet can still pin file descriptors and pending operations for long periods if clients stall.
 
 ```text
 File / page cache
         |
         v
-FileRegion hoặc ChunkedInput
+FileRegion or ChunkedInput
         |
         v
-Netty pending outbound -> OS send buffer -> mạng -> client
+Netty pending outbound -> OS send buffer -> network -> client
         ^
         |
 Quota / isWritable / timeout / max concurrent transfers
 ```
 
-Những giới hạn quan trọng:
+Key bounds:
 
-1. **Concurrent transfer budget** theo server, tenant/user, connection và endpoint.
-2. **Pending work limit:** số FileRegion/chunked inputs và write futures chờ.
-3. **File descriptor budget:** tránh giữ hàng nghìn file handles lâu hơn cần thiết.
-4. **Bandwidth/rate budget** nếu phải bảo vệ hệ thống khỏi một client chiếm tài nguyên.
-5. **Deadline và idle timeout:** client quá chậm có thể bị hủy theo policy.
-6. **`channel.isWritable()` và `channelWritabilityChanged(...)`:** tín hiệu điều tiết outbound của Netty.
-7. **`WRITE_BUFFER_WATER_MARK`:** ngưỡng low/high của pending outbound, **không phải hard cap tổng memory**.
-8. **Fairness:** một tệp dài không nên làm các Channel khác mất khả năng xử lý.
+1. **Concurrent transfer budget** per server, tenant/user, connection, and endpoint.
+2. **Pending work limit:** number of pending `FileRegion`/chunked inputs and write futures.
+3. **File descriptor budget:** avoid holding thousands of open file handles longer than necessary.
+4. **Bandwidth/rate budget** when protecting the system from a single client monopolizing resources.
+5. **Deadlines and idle timeouts:** overly slow clients can be terminated per policy.
+6. **`channel.isWritable()` and `channelWritabilityChanged(...)`:** Netty's outbound throttling signals.
+7. **`WRITE_BUFFER_WATER_MARK`:** low/high pending outbound thresholds, **not a hard total memory cap**.
+8. **Fairness:** a single long file must not starve other Channels.
 
-### Hai API isWritable có nghĩa khác nhau
+### Two isWritable APIs Have Different Meanings
 
-`ByteBuf.isWritable()` phản ánh còn chỗ trong buffer từ `writerIndex` đến `capacity`. `Channel.isWritable()` phản ánh trạng thái outbound pending do Netty quản lý. Một buffer còn trống **không chứng minh socket gửi được nhanh**.
+`ByteBuf.isWritable()` reflects remaining room in a buffer between `writerIndex` and `capacity`. `Channel.isWritable()` reflects Netty-managed pending outbound state. Having free buffer room **does not prove the socket can send quickly**.
 
-**Không chặn EventLoop bằng `Thread.sleep` hoặc `writeFuture.sync()`** khi client chậm. Producer cần phản ứng bất đồng bộ; với nguồn chunked, cần giới hạn số request đang phát và không nạp trước toàn bộ chunk vào một queue riêng.
+**Never block the EventLoop with `Thread.sleep` or `writeFuture.sync()`** when a client is slow. Producers must react asynchronously; with chunked sources, bound active requests and avoid preloading all chunks into an internal queue.
 
-## 20. Tính nhất quán của file trong khi truyền
+## 20. File Consistency During Transfer
 
-Kiểm tra `Files.size(path)` rồi tạo `DefaultFileRegion(file,offset,count)` không làm file bất biến.
+Checking `Files.size(path)` and then creating `DefaultFileRegion(file, offset, count)` does not make the file immutable.
 
-Các sự cố có thể xảy ra:
+Failures that can happen:
 
-- File bị **truncate** sau khi lấy size, khiến transfer không hoàn thành như dự kiến.
-- File bị **overwrite** trong lúc gửi, làm client nhận bytes đến từ nhiều phiên bản.
-- File bị **rename/remove** trong môi trường dùng lazy file open, ảnh hưởng khả năng mở đúng file.
-- File path được thay bằng symlink khác sau bước authorization; kết quả có thể vượt quyền truy cập.
-- File nằm trên network filesystem có semantics đọc/thay đổi khác local filesystem.
+- File gets **truncated** after fetching size, preventing the transfer from completing as expected.
+- File gets **overwritten** mid-transfer, causing clients to receive bytes mixed across versions.
+- File gets **renamed/removed** in lazy-file-open setups, breaking file opening.
+- File path is swapped with a different symlink after authorization, potentially bypassing access controls.
+- File resides on a network filesystem whose read/mutation semantics differ from local filesystems.
 
-Một số cách thiết kế:
+Design approaches:
 
-1. **Immutable file versions:** ghi file mới vào location riêng, sau khi hoàn tất mới publish version; transfer chỉ đọc version đó.
-2. **Snapshot:** sử dụng filesystem/object-store snapshot nếu có yêu cầu nhất quán.
-3. **Metadata version/ETag/checksum:** client xác minh version và length, có thể resume có kiểm tra.
-4. **File descriptor ownership:** mở file phù hợp trước khi sử dụng để giảm race với pathname, nhưng vẫn không tự chống nội dung bị sửa.
-5. **Chính sách failure:** khi file changed hoặc transfer không đủ, đóng/cancel đúng cách và báo kết quả phù hợp.
+1. **Immutable file versions:** write new files to a separate staging location, publish the version once complete, and transfer only that immutable version.
+2. **Snapshots:** use filesystem/object-store snapshots when consistency is required.
+3. **Version/ETag/checksum metadata:** client verifies version and length, enabling safe verified resumes.
+4. **File descriptor ownership:** open the file appropriately before use to narrow pathname races, though this alone does not block in-place content edits.
+5. **Failure policy:** when a file changes or a transfer comes up short, close/cancel cleanly and report an accurate outcome.
 
-Với tải file nhạy cảm, **authorization phải áp dụng cho resource thực**, không chỉ cho chuỗi path đầu vào.
+For sensitive file downloads, **authorization must bind to the actual resource**, not just an input path string.
 
-## 21. UDP và những transport không phù hợp với FileRegion
+## 21. UDP and Transports Unsuitable for FileRegion
 
-`FileRegion` phục vụ kiểu truyền vùng tệp trên các Channel có hỗ trợ, thường là TCP stream. UDP truyền các `DatagramPacket` có ranh giới; một tệp lớn phải chia thành datagram nhỏ hơn giới hạn thực tế, với logic reliability/fragmentation và protocol riêng.
+`FileRegion` serves file-region transfers on supporting Channels, typically TCP streams. UDP sends bounded `DatagramPacket`s; a large file must be split into datagrams under practical MTU limits, with custom reliability/fragmentation logic and protocols.
 
-Không suy rằng:
+Never assume:
 
 ```text
 new DefaultFileRegion(file, 0, 1_GiB)
 -> NioDatagramChannel.writeAndFlush(region)
--> remote tự nhận được toàn bộ file
+-> remote automatically receives the whole file
 ```
 
-Cách đó không có semantics TCP stream. Nếu ứng dụng cần chuyển file qua UDP, hãy định nghĩa chunk IDs, checksum, reassembly, retransmission/ordering và cơ chế xác thực/anti-abuse. Những vấn đề đó **không được giải quyết bằng FileRegion**.
+That lacks TCP stream semantics. If your application must transfer files over UDP, define chunk IDs, checksums, reassembly, retransmission/ordering, and authentication/anti-abuse mechanisms. None of those are **solved by `FileRegion`**.
 
-Tương tự, nếu nguồn là object storage HTTP stream, dữ liệu tạo động hay blob trong database, nguồn không có `FileChannel` địa phương để gửi file-to-socket theo cách thông thường; chunked/streaming ByteBuf có thể phù hợp hơn.
+Similarly, if the source is an HTTP object-storage stream, dynamically generated data, or a database blob, there is no local `FileChannel` for standard file-to-socket sending; chunked/streaming `ByteBuf` is generally more appropriate.
 
-## 22. Kiểm thử FileRegion bằng EmbeddedChannel
+## 22. Testing FileRegion with EmbeddedChannel
 
-`EmbeddedChannel` thực thi pipeline trong bộ nhớ. Ta có thể kiểm tra handler tạo outbound `FileRegion` có `position/count` đúng và cleanup reference mà **không mở socket**. Nhưng nó **không chứng minh kernel sendfile thực sự chạy**, không đo throughput mạng và không kiểm tra số byte đã đến client.
+`EmbeddedChannel` executes the pipeline in memory. You can verify that a handler produces an outbound `FileRegion` with accurate `position/count` and cleans up references **without opening a socket**. However, it **does not prove kernel `sendfile` actually runs**, does not measure network throughput, and does not check how many bytes reached a client.
 
-Tạo `FileRegionEmbeddedCheck.java`:
+Create `FileRegionEmbeddedCheck.java`:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -946,10 +946,10 @@ public final class FileRegionEmbeddedCheck {
                     );
                 }
 
-                // Không có socket trong EmbeddedChannel.
-                // Không giả định transferred() bằng count().
+                // No socket inside EmbeddedChannel.
+                // Do not assume transferred() equals count().
             } finally {
-                // readOutbound chuyển ownership cho test.
+                // readOutbound transfers ownership to the test.
                 outbound.release();
             }
         } finally {
@@ -960,208 +960,208 @@ public final class FileRegionEmbeddedCheck {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- Input string `"SEND"` không thực hiện `ReferenceCounted`; `ReferenceCountUtil.release(message)` là no-op với nó.
-- Handler tạo region mô tả bytes offset 1,2,3 của file fixture.
-- `readOutbound()` trả về message mà test phải tự release.
-- `finishAndReleaseAll()` dọn message vẫn **còn** trong queue của EmbeddedChannel; không tự dọn message mà test đã lấy ra.
-- `DefaultFileRegion` có thể mở file lazy khi transfer thực sự xảy ra, nên test metadata thành công **chưa chứng minh** tệp có thể chuyển vào OS socket.
-- Integration test TCP với data verification mới xác nhận đường gửi hoạt động từ đầu tới cuối.
+- The input string `"SEND"` does not implement `ReferenceCounted`; `ReferenceCountUtil.release(message)` is a no-op for it.
+- The handler creates a region describing bytes at offsets 1, 2, 3 of the fixture file.
+- `readOutbound()` returns a message the test must release itself.
+- `finishAndReleaseAll()` cleans up messages still **remaining** in `EmbeddedChannel`'s queues; it does not clean up messages already pulled by the test.
+- `DefaultFileRegion` can open the file lazily when transfer actually starts, so passing a metadata test **does not yet prove** the file can transfer into an OS socket.
+- A TCP integration test with data verification is needed to validate the end-to-end send path.
 
-### Các ca kiểm thử bổ sung
+### Additional Test Cases
 
-| Case | Mục tiêu |
+| Case | Goal |
 |---|---|
-| Full-file trên loopback | Client nhận đúng số byte và checksum |
-| Range giữa tệp | Client chỉ nhận đúng `[position,position+count)` |
-| Header length không phù hợp count | Protocol phải reject hoặc báo lỗi xác minh |
-| Invalid range | Fail trước khi tạo FileRegion |
-| Client đóng giữa chừng | Write future/close path dọn region và file handle |
-| File bị truncate/replace | Chính sách snapshot/failure có kiểm soát |
-| Client đọc chậm | Backpressure, timeout và fd budget |
-| Hàng trăm client cùng tải | Không chia sẻ progress state hoặc giữ vô hạn |
-| TLS enabled | Chunked input hoạt động qua SslHandler |
-| Unsupported outbound message | Bắt failure rõ thay vì im lặng |
-| Shutdown khi còn transfer | Không để worker/timer/file handle treo |
+| Full-file over loopback | Client receives exact byte count and checksum |
+| Mid-file range | Client receives strictly `[position, position+count)` |
+| Header length mismatching `count` | Protocol rejects or fails verification |
+| Invalid range | Fails before creating `FileRegion` |
+| Client disconnects mid-transfer | Write future/close path cleans up region and file handle |
+| File truncated/replaced | Controlled snapshot/failure policy |
+| Slow-reading client | Backpressure, timeouts, and fd budget hold |
+| Hundreds of concurrent downloads | No shared progress state or unbounded retention |
+| TLS enabled | Chunked input works properly through `SslHandler` |
+| Unsupported outbound message | Catch failure explicitly rather than failing silently |
+| Shutdown during active transfers | No dangling workers, timers, or file handles |
 
-## 23. Benchmark zero-copy đúng cách
+## 23. Benchmarking Zero-Copy Properly
 
-Một benchmark tốt so sánh **đường transfer end-to-end**, không chỉ đo thời gian gọi constructor `DefaultFileRegion`.
+A good benchmark compares the **end-to-end transfer path**, not just timing the `DefaultFileRegion` constructor.
 
-| Thước đo | Tại sao cần |
+| Metric | Why Needed |
 |---|---|
-| Throughput theo file size | Lợi ích có thể đổi theo kích thước |
-| p50/p95/p99 download latency | Tránh chỉ tối ưu throughput nhưng tail latency xấu |
-| CPU user/system | Reduced-copy có thể thay đổi tỷ lệ CPU user/kernel |
-| Heap allocation/GC | So tác động so với ByteBuf streaming |
-| Direct/native memory và RSS | Đo footprint ngoài heap và container |
-| File descriptors mở và thời gian giữ | Phát hiện leak/transfer chậm |
-| Pending outbound / Channel writability | Phát hiện client chậm, queue tăng |
-| Page-cache warm/cold | Phân biệt đọc từ cache và từ disk |
-| TLS bật/tắt | TLS thay đổi đường dữ liệu |
-| Netty/JDK/OS/transport | Khả năng sendfile phụ thuộc stack |
-| Nội dung/chunk size/concurrency | Bảo đảm phép so sánh tương đương |
+| Throughput by file size | Gains can shift with size |
+| p50/p95/p99 download latency | Avoid optimizing throughput while degrading tail latency |
+| User/system CPU | Reduced-copy can shift user vs. kernel CPU balance |
+| Heap allocations/GC | Compare impact against `ByteBuf` streaming |
+| Direct/native memory and RSS | Measure off-heap and container footprint |
+| Open file descriptors and hold duration | Detect leaks or slow transfers |
+| Pending outbound / Channel writability | Detect slow clients and queue growth |
+| Warm/cold page cache | Separate cached reads from disk reads |
+| TLS on/off | TLS alters the data path |
+| Netty/JDK/OS/transport | `sendfile` support depends on the stack |
+| Content/chunk size/concurrency | Ensure apples-to-apples comparisons |
 
-Ma trận thử nghiệm gợi ý:
+Suggested test matrix:
 
 ```text
 File sizes:        4 KiB, 1 MiB, 256 MiB
-Concurrency:      1, 16, 128 clients
-Transport:        NIO; native nếu runtime có hỗ trợ
-Transfer method:  FileRegion, ChunkedNioFile, ByteBuf streaming
-Security:         plain TCP và TLS
-Cache state:      warm page cache / cold file cache nếu kiểm soát được
+Concurrency:       1, 16, 128 clients
+Transport:         NIO; native if supported by runtime
+Transfer method:   FileRegion, ChunkedNioFile, ByteBuf streaming
+Security:          plain TCP and TLS
+Cache state:       warm page cache / cold file cache if controllable
 ```
 
-Các con số là **đề xuất bài thử**, không phải ngưỡng tối ưu. Ghi đầy đủ cấu hình và so sánh trên workload đại diện. **Không kết luận OS dùng zero-copy chỉ vì FileRegion chạy nhanh**; để chứng minh đường kernel thực sự, cần tracing/profiling hoặc kiểm tra implementation/capability của transport.
+These numbers are **proposed test cases**, not optimal thresholds. Record full configurations and compare on representative workloads. **Do not conclude the OS used zero-copy merely because `FileRegion` ran fast**; proving the actual kernel path requires tracing/profiling or verifying transport capabilities/implementations.
 
-## 24. Giám sát trong môi trường vận hành
+## 24. Monitoring in Production Operations
 
-Một lượt tải nên có log/metric đủ trả lời *file nào, range nào, connection nào, giai đoạn nào lỗi* mà không lộ dữ liệu nhạy cảm.
+Each download should emit logs/metrics sufficient to answer *which file, which range, which connection, and which phase failed* without leaking sensitive data.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `transferId` và `requestId` | Tương quan một request với write future và ACK |
-| `channel.id()` | Xác định connection ở log/trace |
-| `resourceVersion`/opaque file key | Phân biệt phiên bản file không log raw secret path |
-| `position`, `count` | Dải bytes yêu cầu |
+| `transferId` and `requestId` | Correlates a request with its write future and ACK |
+| `channel.id()` | Identifies connection in logs/traces |
+| `resourceVersion`/opaque file key | Distinguishes file versions without logging raw secret paths |
+| `position`, `count` | Requested byte range |
 | `phase` | authorize, validate, open, write, verify, close |
-| `elapsedMs` | Tính deadline/throughput |
-| `writtenBytes` vs `verifiedBytes` | Phân biệt tiến độ transport và ACK client |
-| `tlsEnabled`/transferStrategy | Xác nhận chọn FileRegion hay chunked |
-| `transport` và Netty/JDK version | Chẩn đoán khác biệt runtime |
-| `cause`/exception type | Phân loại permission, EOF, socket close, unsupported |
-| `activeTransfers`/queue bytes/fd count | Bảo vệ hệ thống khỏi overload |
+| `elapsedMs` | Computes deadline/throughput |
+| `writtenBytes` vs. `verifiedBytes` | Separates transport progress from client ACK |
+| `tlsEnabled`/transferStrategy | Confirms `FileRegion` vs. chunked selection |
+| `transport` and Netty/JDK version | Diagnoses runtime differences |
+| `cause`/exception type | Categorizes permissions, EOF, socket close, unsupported |
+| `activeTransfers`/queue bytes/fd count | Protects system from overload |
 
-Không đưa `ChannelId` riêng mỗi connection làm label metric trên hệ thống lớn, vì cardinality rất cao; dùng nó cho log/trace. Không log token, password, payload file, hoặc đường dẫn nội bộ nhạy cảm.
+Never put per-connection `ChannelId` into metric labels at scale due to extreme cardinality; reserve it for logs/traces. Never log tokens, passwords, file contents, or sensitive internal paths.
 
-### Phân loại các lỗi thường thấy
+### Classifying Common Failures
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remedy |
 |---|---|---|
-| Không mở được file | Không tồn tại, quyền từ chối, path sai | Trả lỗi giao thức thích hợp, không retry mù |
-| Range vượt EOF | Metadata sai hoặc file đã thay đổi | Validate/version trước gửi |
-| Unsupported FileRegion message | Transport/pipeline không hỗ trợ | Chọn streaming ByteBuf path |
-| Write future thất bại | Socket lỗi, peer close, file read/transport lỗi | Cleanup, báo outcome, resume nếu protocol hỗ trợ |
-| Transfer rất chậm | Client chậm, mạng, disk, throttling | Deadline, fairness, quota |
-| Fd count tăng lâu dài | Leak hoặc pending transfers kéo dài | Truy lifecycle của region/file handle |
-| Client checksum sai | File thay đổi, protocol length sai hoặc dữ liệu lỗi | Versioned snapshot, checksum, điều tra |
-| TLS output lỗi | FileRegion đi sai pipeline hoặc TLS config | Chunked qua SslHandler, TLS verification |
-| CPU vẫn cao dù dùng FileRegion | TLS/codec/IO/syscalls, cache miss | Profiling toàn đường |
+| Cannot open file | Missing, permission denied, wrong path | Return protocol error; do not blindly retry |
+| Range past EOF | Bad metadata or file mutated | Validate/version before sending |
+| Unsupported `FileRegion` message | Transport/pipeline lacks support | Choose chunked `ByteBuf` streaming path |
+| Write future fails | Socket error, peer closed, file read/transport error | Clean up, report outcome, resume if protocol allows |
+| Transfer very slow | Slow client, network, disk, throttling | Deadlines, fairness, quotas |
+| Open fd count climbs long-term | Leaks or prolonged pending transfers | Trace region/file handle lifecycles |
+| Client checksum mismatch | File mutated, wrong protocol length, or data error | Versioned snapshots, checksums, investigate |
+| TLS output corrupted/errors | `FileRegion` hit incompatible pipeline or TLS config | Chunk through `SslHandler`, verify TLS setup |
+| CPU stays high despite `FileRegion` | TLS/codecs/IO/syscalls, cache misses | Profile the full path |
 
-## 25. Những sai lầm phổ biến
+## 25. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| `Files.readAllBytes` file lớn trên EventLoop | Blocking, áp lực heap/GC | FileRegion hoặc streaming ngoài EventLoop |
-| Coi FileRegion chắc chắn zero-copy | Kết luận sai về runtime | Xác minh transport/OS/pipeline |
-| Gửi raw FileRegion qua pipeline TLS không tương thích | Lỗi message hoặc phá đường mã hóa | Chunked ByteBuf qua SslHandler |
-| Coi FileRegion là ByteBuf | Sai API và ownership | Sử dụng position/count/transfer semantics |
-| Dùng count là end offset | Sai phạm vi, có thể gửi quá dài | Count là **length** |
-| Không validate negative/overflow/range | Out-of-bounds và lỗi bảo mật | Validate trước tạo region |
-| Dùng `transferred()` như ACK client | Báo hoàn tất sai | Checksum/protocol ACK ở client |
-| Không kiểm tra write future | Nuốt lỗi I/O | Listener success/failure/timeout |
-| Chờ `writeAndFlush(...).sync()` trong handler | Chặn EventLoop/deadlock | Listener và deadline |
-| Release region ngay sau write | Double release/use-after-release | Bàn giao ownership cho pipeline |
-| Không release region chưa transfer mà bị hủy | Leak reference/handle | Cleanup trước handoff |
-| Chia sẻ FileChannel vô điều kiện giữa nhiều region | Region này đóng handle region kia dùng | File handle/lifecycle riêng |
-| Thay đổi file giữa khi gửi | Dữ liệu không nhất quán | Versioned immutable file/snapshot |
-| Không có metadata length/framing | Client không biết file kết thúc ở đâu | Header và protocol validation |
-| Xếp vô hạn FileRegion vào một Channel | Pending descriptors/operations tăng | Quota và backpressure |
-| Bỏ qua slow receiver | Giữ fd lâu, tăng latency | Deadline/rate control |
-| Nghĩ ChunkedWriteHandler tự sinh HTTP chunked framing | HTTP response sai | HTTP codec/HttpChunkedInput phù hợp |
-| Coi EmbeddedChannel test là bằng chứng sendfile native | Không có socket/OS transfer | Integration test và profiling |
-| Bỏ qua authorization khi đọc file | Path traversal/tenant data leak | AuthN/AuthZ, sandbox, snapshot |
-| Tắt TLS để tối ưu file download | Mất bảo mật | Streaming file qua TLS |
-| Dùng chung một FileRegion instance cho nhiều client | Sai progress/lifetime | Region riêng từng lượt truyền |
+| Calling `Files.readAllBytes` on large files on EventLoop | Blocking, heap/GC pressure | `FileRegion` or off-EventLoop streaming |
+| Assuming `FileRegion` always guarantees zero-copy | False runtime assumptions | Verify transport/OS/pipeline |
+| Sending raw `FileRegion` through incompatible TLS pipeline | Message error or broken encryption | Chunked `ByteBuf` through `SslHandler` |
+| Treating `FileRegion` like a `ByteBuf` | Wrong API and ownership handling | Use `position/count/transfer` semantics |
+| Passing end offset as `count` | Wrong range, may send too many bytes | `count` is **length** |
+| Not validating negative/overflow/range | Out-of-bounds and security bugs | Validate before creating region |
+| Treating `transferred()` as client ACK | False completion reporting | Client-side checksum/protocol ACK |
+| Ignoring write future | Silently drops I/O errors | Attach success/failure/timeout listener |
+| Calling `writeAndFlush(...).sync()` inside handler | Blocks EventLoop/deadlock | Listeners and deadlines |
+| Releasing region right after write | Double release/use-after-release | Transfer ownership to pipeline |
+| Failing to release cancelled untransferred region | Reference/handle leak | Clean up before handoff |
+| Sharing a `FileChannel` unconditionally across regions | One region closes handle another uses | Separate file handles/lifecycles |
+| Mutating file mid-transfer | Inconsistent data | Versioned immutable files/snapshots |
+| Omitting length/framing metadata | Client cannot tell where file ends | Header and protocol validation |
+| Queueing unbounded `FileRegion`s on one Channel | Pending descriptors/operations grow | Quotas and backpressure |
+| Ignoring slow receivers | Long-held fds, rising latency | Deadlines/rate control |
+| Thinking `ChunkedWriteHandler` generates HTTP chunked framing | Malformed HTTP responses | Proper HTTP codec/`HttpChunkedInput` |
+| Treating `EmbeddedChannel` tests as proof of native `sendfile` | No real socket/OS transfer | Integration tests and profiling |
+| Skipping authorization on file reads | Path traversal/tenant data leak | AuthN/AuthZ, sandboxing, snapshots |
+| Disabling TLS to optimize file downloads | Lost security | Stream file over TLS |
+| Sharing one `FileRegion` instance across multiple clients | Broken progress/lifetime | Separate region per transfer |
 
-## 26. Bài tập thực hành
+## 26. Hands-On Exercises
 
-### Bài A — Tính FileRegion range
+### Exercise A — Computing FileRegion Ranges
 
-Tệp dài 1.024 byte, client yêu cầu từ offset 100 và length 200. Xác định `position`, `count`, end-exclusive và số bytes client phải nhận. Thử offset 1000, length 100; nêu điều kiện reject.
+A file is 1,024 bytes long; a client requests offset 100 and length 200. Determine `position`, `count`, exclusive end, and how many bytes the client must receive. Try offset 1000, length 100; state the rejection condition.
 
-**Đáp án:** `position=100`, `count=200`, vùng `[100,300)`, nhận 200 byte. `1000+100>1024` nên range thứ hai không hợp lệ.
+**Answer:** `position=100`, `count=200`, range `[100, 300)`, receiving 200 bytes. `1000 + 100 > 1024`, so the second range is invalid.
 
-### Bài B — TCP file transfer và checksum
+### Exercise B — TCP File Transfer and Checksums
 
-Chạy `FileRegionTcpDemo`, đổi tệp thành 1 MiB rồi 16 MiB. Đếm số callback `channelRead0`, so SHA-256 và đo elapsed time. Giải thích vì sao số callback không cố định theo số write ở server.
+Run `FileRegionTcpDemo`, changing file size to 1 MiB and then 16 MiB. Count `channelRead0` callbacks, verify SHA-256, and measure elapsed time. Explain why callback counts do not stay fixed relative to server writes.
 
-### Bài C — Ranged file transfer
+### Exercise C — Ranged File Transfer
 
-Thêm request có `offset`/`length`; trước khi tạo region gọi `validateRange`, gửi metadata length và checksum vùng tương ứng. Kiểm tra start=0, range giữa tệp, request không hợp lệ và close trước khi gửi đủ.
+Add requests with `offset`/`length`; call `validateRange` before creating the region, send length metadata and the range's checksum. Test `start=0`, mid-file range, invalid request, and premature close mid-transfer.
 
-### Bài D — So sánh với TLS
+### Exercise D — Comparing with TLS
 
-Bật `SslHandler` trong pipeline và dùng `ChunkedWriteHandler` + `ChunkedNioFile` cho file. Kiểm tra client nhận bytes qua TLS và checksum trùng. Không bypass chứng chỉ/hostname verification khi mô phỏng production.
+Enable `SslHandler` in the pipeline and use `ChunkedWriteHandler` + `ChunkedNioFile` for the file. Verify the client receives bytes over TLS with matching checksums. Never bypass certificate/hostname verification when simulating production.
 
-### Bài E — Client đọc chậm
+### Exercise E — Slow-Reading Clients
 
-Tạo các client nhận dữ liệu chậm theo kịch bản test, đặt trần transfer đồng thời, timeout và fd budget. Theo dõi `channel.isWritable()`, queue depth, open file count và transfer latency. Không sleep trong EventLoop.
+Create slow-receiving test clients, set concurrent transfer caps, timeouts, and an fd budget. Monitor `channel.isWritable()`, queue depth, open file counts, and transfer latency. Never sleep inside the EventLoop.
 
-### Bài F — Client đóng giữa chừng
+### Exercise F — Client Closing Mid-Transfer
 
-Cho client đóng khi nhận 20% tệp. Kiểm tra write future của server, dọn FileRegion/file handle và tránh retry mù. Thảo luận sự khác nhau giữa bytes Netty chấp nhận gửi và bytes client đã xác nhận.
+Have a client disconnect after receiving 20% of the file. Inspect the server's write future, clean up `FileRegion`/file handles, and avoid blind retries. Discuss the difference between bytes Netty accepted to send and bytes the client confirmed.
 
-### Bài G — EmbeddedChannel và ownership
+### Exercise G — EmbeddedChannel and Ownership
 
-Chạy `FileRegionEmbeddedCheck`, kiểm tra `position/count`. Giải thích tại sao test phải release region lấy từ `readOutbound()` và vì sao `finishAndReleaseAll()` không dọn object đã rời queue.
+Run `FileRegionEmbeddedCheck` and verify `position/count`. Explain why the test must release the region retrieved from `readOutbound()` and why `finishAndReleaseAll()` does not clean up objects already dequeued.
 
-### Bài H — File thay đổi giữa transfer
+### Exercise H — File Mutated Mid-Transfer
 
-Trong một test cô lập, thay thế hoặc truncate file khi một lượt tải đang chạy. Ghi lại failure/checksum và thiết kế snapshot/versioning sao cho cùng transfer luôn là một phiên bản nội dung ổn định.
+In an isolated test, replace or truncate the file while a download runs. Log failures/checksums and design snapshots/versioning so each transfer sees a consistent content version.
 
-### Bài I — HTTP Range
+### Exercise I — HTTP Range
 
-Thiết kế HTTP response cho full file, `206 Partial Content` và `416 Range Not Satisfiable`; đặt `Content-Length` và `Content-Range` đúng. Phân biệt metadata HTTP và `FileRegion.position/count`.
+Design HTTP responses for full files, `206 Partial Content`, and `416 Range Not Satisfiable`; set `Content-Length` and `Content-Range` accurately. Distinguish HTTP metadata from `FileRegion.position/count`.
 
-### Câu hỏi nhanh và đáp án
+### Quick Q&A
 
-1. **FileRegion đại diện cho gì?** Một vùng bytes trong tệp để gửi qua Channel hỗ trợ.
-2. **`position` tính từ đâu?** Từ đầu file, offset tuyệt đối.
-3. **`count` là end offset?** Không, là độ dài.
-4. **`transferred()` cho biết client đã lưu thành công?** Không.
-5. **FileRegion chắc chắn dùng kernel sendfile?** Không, tùy runtime.
-6. **FileRegion là ByteBuf?** Không.
-7. **Có cần load toàn bộ file vào RAM?** Không.
-8. **Có nên raw-send FileRegion qua mọi SslHandler?** Không; thường dùng chunked ByteBuf.
-9. **`writeAndFlush` trả về nghĩa là file đã gửi xong?** Không, Future có thể pending.
-10. **Ai release region sau khi transfer ownership?** Pipeline/transport theo hợp đồng.
-11. **Region bị hủy trước write ai release?** Caller đang sở hữu.
-12. **Một FileChannel có thể dùng chung vô điều kiện cho nhiều region?** Không.
-13. **ChunkedWriteHandler tự tạo HTTP Transfer-Encoding: chunked?** Không.
-14. **TCP có ranh giới file/message?** Không, cần length/framing.
-15. **FileRegion tự giải quyết slow receiver?** Không, cần quota/backpressure.
-16. **EmbeddedChannel chứng minh OS gửi file?** Không.
-17. **ByteBuf.isWritable và Channel.isWritable giống nhau?** Không.
-18. **Có nên tắt TLS để đạt zero-copy?** Không.
-19. **Resume transfer cần gì?** Range, version, checksum và protocol.
-20. **FileRegion luôn nhanh hơn cho file 1 KiB?** Không, phải đo.
+1. **What does `FileRegion` represent?** A byte range inside a file to transfer over a supporting Channel.
+2. **Where is `position` measured from?** From the start of the file, as an absolute offset.
+3. **Is `count` the end offset?** No, it is the length.
+4. **Does `transferred()` mean the client saved the file successfully?** No.
+5. **Does `FileRegion` guarantee kernel `sendfile`?** No, it depends on the runtime.
+6. **Is `FileRegion` a `ByteBuf`?** No.
+7. **Do you need to load the whole file into RAM?** No.
+8. **Should you send raw `FileRegion` through every `SslHandler`?** No; typically use chunked `ByteBuf`.
+9. **Does `writeAndFlush` returning mean the file finished sending?** No, the Future may still be pending.
+10. **Who releases the region after transferring ownership?** The pipeline/transport per contract.
+11. **If a region is cancelled before write, who releases it?** The owning caller.
+12. **Can one `FileChannel` be unconditionally shared across multiple regions?** No.
+13. **Does `ChunkedWriteHandler` automatically generate HTTP `Transfer-Encoding: chunked`?** No.
+14. **Does TCP have file/message boundaries?** No, length/framing is required.
+15. **Does `FileRegion` automatically handle slow receivers?** No, quotas/backpressure are needed.
+16. **Does `EmbeddedChannel` prove OS file sending?** No.
+17. **Are `ByteBuf.isWritable` and `Channel.isWritable` the same?** No.
+18. **Should you disable TLS to achieve zero-copy?** No.
+19. **What does resuming a transfer require?** Range, version, checksum, and protocol support.
+20. **Is `FileRegion` always faster for a 1 KiB file?** No, you must measure.
 
-## 27. Checklist triển khai FileRegion trong Netty
+## 27. Checklist for Implementing FileRegion in Netty
 
-- [ ] Xác định rõ transport, có TLS/transform/codec outbound nào không.
-- [ ] Đã xác minh pipeline và transport hỗ trợ FileRegion cho tình huống thực.
-- [ ] File path/authorization/sandbox đã được kiểm tra đúng yêu cầu bảo mật.
-- [ ] File là regular file phù hợp, size/offset/count hợp lệ và không overflow.
-- [ ] Có snapshot/version nếu tệp có thể bị thay đổi trong lúc gửi.
-- [ ] Có protocol length, checksum hoặc ACK theo yêu cầu, không coi write Future là xác nhận nghiệp vụ.
-- [ ] Region và FileChannel có ownership/lifecycle rõ ràng.
-- [ ] Region đã bàn giao không bị release lần nữa ở caller.
-- [ ] Region chưa bàn giao mà bị lỗi/hủy có cleanup đúng.
-- [ ] Write future có listener success/failure, timeout/cancellation policy rõ.
-- [ ] Không `sync()/await()/Thread.sleep()` trong callback EventLoop.
-- [ ] Giới hạn concurrent transfers, fd count, pending writes và transfer duration.
-- [ ] Có backpressure/rate limit phù hợp cho client đọc chậm.
-- [ ] Với TLS/compression, lựa chọn chunked ByteBuf path và pipeline đúng thứ tự.
-- [ ] Không dựa vào `EmbeddedChannel` để kết luận performance của native transport.
-- [ ] Test đủ full file, range, invalid range, file changed, client disconnect, slow receiver và shutdown.
-- [ ] Có metrics về latency, CPU, heap/direct memory, RSS, file handles và bytes pending.
-- [ ] Không log nội dung hoặc đường dẫn chứa secret và không gán ChannelId vào metric label cardinality cao.
+- [ ] Identify transport clearly and check for any outbound TLS/transforms/codecs.
+- [ ] Verify the pipeline and transport support `FileRegion` for the real scenario.
+- [ ] File paths, authorization, and sandboxing are validated per security requirements.
+- [ ] Target is a valid regular file; size/offset/count are valid without overflow.
+- [ ] Snapshots/versioning exist if files can be modified during transfer.
+- [ ] Protocol length, checksum, or ACK is defined; never treat write Future as business confirmation.
+- [ ] Clear ownership/lifecycle exists for regions and `FileChannel`s.
+- [ ] Already-handed-off regions are not released again by the caller.
+- [ ] Untransferred regions have proper cleanup on error/cancellation.
+- [ ] Write futures attach success/failure listeners and clear timeout/cancellation policies.
+- [ ] No `sync()/await()/Thread.sleep()` inside EventLoop callbacks.
+- [ ] Limit concurrent transfers, fd counts, pending writes, and transfer durations.
+- [ ] Backpressure/rate limits protect against slow-reading clients.
+- [ ] For TLS/compression, pick chunked `ByteBuf` paths with proper pipeline ordering.
+- [ ] Do not rely on `EmbeddedChannel` to claim native transport performance.
+- [ ] Tests cover full files, ranges, invalid ranges, mutated files, client disconnects, slow receivers, and shutdown.
+- [ ] Metrics cover latency, CPU, heap/direct memory, RSS, file handles, and pending bytes.
+- [ ] Never log sensitive file contents or paths, and never put `ChannelId` in high-cardinality metric labels.
 
-## 28. Tổng kết
+## 28. Summary
 
-**`FileRegion` mô tả một vùng tệp để Netty truyền qua outbound Channel; `DefaultFileRegion` là implementation thông dụng, có thể tận dụng đường file-to-socket ít sao chép trên transport và nền tảng phù hợp.** Trường hợp thuận lợi là **plain TCP**, file và range hợp lệ, nội dung gửi nguyên trạng, pipeline hỗ trợ FileRegion và không bắt buộc TLS/transform.
+**`FileRegion` describes a file range for Netty to transmit over an outbound Channel; `DefaultFileRegion` is a common implementation that can leverage reduced-copy file-to-socket paths on supporting transports and platforms.** The ideal scenario is **plain TCP**, valid files and ranges, unmodified contents, a `FileRegion`-compatible pipeline, and no mandatory TLS/transforms.
 
-Khi có TLS, compression, transcoding hoặc nguồn dữ liệu không phù hợp với file-to-socket, chọn **streaming theo chunk** qua `ChunkedWriteHandler`, `ChunkedNioFile` hoặc `ByteBuf` với giới hạn bộ nhớ. Dù chọn cách nào, phải quản lý ownership/reference counting, file handle, write future, deadline và backpressure; đồng thời xác minh checksum/ACK ở tầng ứng dụng khi cần. Kết hợp `EventLoop` bất đồng bộ, pipeline đúng thứ tự và kiểm thử `EmbeddedChannel` lẫn TCP thật sẽ giúp truyền tệp nhanh hơn khi thích hợp, nhưng vẫn đúng giao thức, an toàn và không rò tài nguyên.
+When TLS, compression, transcoding, or non-file sources apply, choose **chunked streaming** via `ChunkedWriteHandler`, `ChunkedNioFile`, or memory-bounded `ByteBuf` instances. Regardless of the path chosen, manage ownership/reference counting, file handles, write futures, deadlines, and backpressure; and verify checksums/ACKs at the application layer when needed. Combining asynchronous `EventLoop`s, properly ordered pipelines, `EmbeddedChannel` tests, and real TCP tests makes file transfers faster where appropriate while keeping protocols correct, secure, and leak-free.

@@ -1,893 +1,893 @@
-# Crystal và lựa chọn cách làm theo quy mô cùng mức độ quan trọng của hệ thống
+# Crystal and Choosing Practices by Team Size and System Criticality
 
-## 1. Tại sao không có một quy trình Agile phù hợp cho mọi nhóm?
+## 1. Why Is There No Single Agile Process Suitable for Every Team?
 
-Một nhóm **5 người** đang thử nghiệm giao diện tìm khóa học và một tổ chức có **nhiều nhóm phối hợp** để vận hành dịch vụ thanh toán không đối mặt với cùng một vấn đề. Cả hai đều cần nhận phản hồi sớm, tạo giá trị và cải tiến liên tục, nhưng mức độ phối hợp, lưu dấu quyết định, kiểm thử và quản lý rủi ro có thể khác xa nhau.
+A **5-person** team experimenting with a course search interface and an organization with **multiple coordinating teams** operating a payment service do not face the same problem. Both need early feedback, value creation, and continuous improvement, yet their levels of coordination, decision traceability, testing, and risk management can differ significantly.
 
-Nếu sao chép nguyên xi một quy trình nhiều bước phê duyệt cho nhóm nhỏ, công việc có thể bị chậm vì thủ tục không tương xứng. Nếu dùng cùng một cơ chế trao đổi miệng của nhóm nhỏ cho sản phẩm lớn với rủi ro nghiêm trọng, những phụ thuộc và quyết định quan trọng có thể bị bỏ sót.
+If you copy a multi-step approval process verbatim for a small team, work can slow down due to disproportionate ceremony. If you use the same informal verbal communication mechanism of a small team for a large product with severe risks, critical dependencies and decisions can be missed.
 
-**Crystal** là một họ phương pháp phát triển phần mềm Agile gắn với **Alistair Cockburn**, nhấn mạnh rằng cách tổ chức công việc cần thích ứng với **con người, quy mô nhóm và mức hậu quả khi hệ thống thất bại**, thay vì áp một quy trình thống nhất lên mọi dự án.
+**Crystal** is a family of Agile software development methodologies associated with **Alistair Cockburn**, emphasizing that the way work is organized should adapt to **people, team size, and the severity of consequences if the system fails**, rather than forcing one uniform process onto every project.
 
-Ý tưởng trung tâm không phải chọn một màu thật đẹp rồi làm theo từng biểu mẫu. Nhóm cần hỏi:
+The central idea is not picking a nice color and following templates one by one. A team needs to ask:
 
-1. **Có bao nhiêu người phải phối hợp** để tạo phần mềm hoạt động?
-2. **Nếu phần mềm sai hoặc không dùng được, hậu quả thực tế nặng tới đâu?**
-3. **Những thực hành tối thiểu nào** giúp nhóm giao sản phẩm đáng tin cậy, trao đổi hiệu quả và học từ phản hồi?
-4. **Bằng chứng nào** cho thấy cách làm hiện tại còn phù hợp, hoặc cần điều chỉnh?
+1. **How many people must coordinate** to produce working software?
+2. **If the software is wrong or unusable, how severe are the real-world consequences?**
+3. **What minimal practices** help the team deliver a reliable product, communicate effectively, and learn from feedback?
+4. **What evidence** shows that the current way of working is still suitable, or needs adjustment?
 
-Trong module **AGILE_DEVELOPMENT**, Crystal bổ sung một góc nhìn khi học user story, backlog, Scrum, Kanban, XP và đo lường dòng công việc: **không chỉ chọn việc gì để làm mà còn chọn cách phối hợp và mức kiểm soát phù hợp với điều kiện của hệ thống**.
+In the **AGILE_DEVELOPMENT** module, Crystal adds another perspective alongside learning user stories, backlog, Scrum, Kanban, XP, and flow metrics: **choose not only what work to do, but also the coordination approach and level of control suited to the system's conditions**.
 
-> **Điểm mấu chốt:** Crystal không khuyến khích quy trình càng nhẹ càng tốt bằng mọi giá. Mục tiêu là **đủ nhẹ để có phản hồi nhanh và đủ chặt để bảo vệ những rủi ro thực tế**.
+> **Key takeaway:** Crystal does not promote making a process as lightweight as possible at all costs. The goal is **light enough for fast feedback and rigorous enough to protect against real risks**.
 
-## 2. Crystal là một *họ phương pháp*, không phải một công thức duy nhất
+## 2. Crystal Is a *Family of Methodologies*, Not a Single Formula
 
-### 2.1. Tại sao có nhiều biến thể Crystal?
+### 2.1. Why Are There Multiple Crystal Variants?
 
-Crystal thường được mô tả như một **family of methodologies** với các tên như **Crystal Clear, Crystal Yellow, Crystal Orange, Crystal Red** và những biến thể khác. Chúng không phải những phiên bản phần mềm nâng cấp từ thấp lên cao. Mỗi tên gợi ý một cách làm dành cho hoàn cảnh có **yêu cầu phối hợp và tính nghiêm trọng khác nhau**.
+Crystal is often described as a **family of methodologies** with names such as **Crystal Clear, Crystal Yellow, Crystal Orange, Crystal Red**, and other variants. They are not software versions upgraded from lower to higher tiers. Each name suggests an approach suited to contexts with **different coordination demands and levels of criticality**.
 
-Chọn biến thể không đơn giản là “công ty có 30 nhân viên thì dùng màu X”. Điều cần nhìn là **số người trực tiếp phối hợp cho phạm vi sản phẩm**, tính chất rủi ro, cấu trúc nhóm, khả năng giao tiếp, năng lực kỹ thuật và các nghĩa vụ kiểm chứng.
+Choosing a variant is not as simple as "the company has 30 employees so use color X." What matters is **the number of people directly coordinating for the product scope**, the nature of the risks, team structure, communication ability, technical capability, and verification obligations.
 
-Theo tinh thần Crystal:
+In the spirit of Crystal:
 
-- **Con người và tương tác thực tế quan trọng:** kỹ năng, niềm tin, khoảng cách giao tiếp và môi trường làm việc ảnh hưởng hiệu quả của quy trình.
-- **Bàn giao phần mềm thường xuyên:** khả năng chạy được giúp kiểm tra giả định và nhận phản hồi sớm.
-- **Cải tiến có phản tư (reflective improvement):** nhóm định kỳ xem điều gì cần thay đổi ở cách làm.
-- **Mức nghi thức và tài liệu cần tương xứng:** hệ thống nhiều hậu quả có thể cần kiểm soát và bằng chứng chặt hơn.
-- **Không giả định mọi dự án giống nhau:** cách làm phải được thiết kế cho hoàn cảnh, không chỉ đổi tên vai trò hoặc cuộc họp.
+- **People and real interactions matter:** skills, trust, communication distance, and working environment affect how well a process works.
+- **Frequent delivery of software:** runnable capability helps test assumptions and gather early feedback.
+- **Reflective improvement:** the team periodically examines what needs to change in how it works.
+- **Proportionality of ceremony and documentation:** systems with higher consequences may require tighter controls and stronger evidence.
+- **Do not assume every project is the same:** the way of working must be designed for the context, not merely by renaming roles or meetings.
 
-### 2.2. Những điều Crystal không tự động quy định
+### 2.2. What Crystal Does Not Automatically Prescribe
 
-Crystal không có nghĩa rằng mọi đội đều phải:
+Crystal does not mean that every team must:
 
-- Tổ chức Sprint cố định hai tuần, có Product Owner và Scrum Master theo định nghĩa của Scrum.
-- Dùng cùng bộ cột Kanban hoặc cùng WIP limit.
-- Viết mọi yêu cầu thành đúng mẫu user story.
-- Dùng một công cụ, ngôn ngữ lập trình hay khung kiểm thử cụ thể.
-- Tránh viết tài liệu, kiến trúc, kiểm soát an toàn hoặc quy trình phê duyệt.
+- Run fixed two-week Sprints with a Product Owner and Scrum Master as defined by Scrum.
+- Use the same set of Kanban columns or the same WIP limit.
+- Write every requirement in the exact user story template.
+- Use a specific tool, programming language, or testing framework.
+- Avoid writing documentation, architecture notes, safety controls, or approval workflows.
 
-Nhóm có thể sử dụng các thực hành Scrum, Kanban, XP hay các kỹ thuật quản trị rủi ro **bổ trợ** cho cách làm Crystal. Nhưng khi áp dụng kết hợp, cần công khai điều gì được dùng, mục đích và ai chịu trách nhiệm; không nên dùng “Crystal linh hoạt” như lý do bỏ chuẩn chất lượng.
+A team can use practices from Scrum, Kanban, XP, or risk management techniques to **complement** its Crystal way of working. However, when combining them, it should make explicit what is used, for what purpose, and who is accountable; "Crystal flexibility" should not be used as an excuse to drop quality standards.
 
-### 2.3. Phương pháp được đánh giá bằng kết quả, không phải tên gọi
+### 2.3. A Methodology Is Judged by Results, Not by Its Name
 
-Một nhóm có thể tự gọi “Crystal Clear” nhưng vẫn:
+A team can call itself "Crystal Clear" and still:
 
-- Giao sản phẩm nhiều tháng mới kiểm tra với người dùng.
-- Không nêu được ai quyết định ưu tiên.
-- Không có cách nhận diện lỗi tích hợp.
-- Không dám nói khi khả năng chưa đạt điều kiện hoàn tất.
+- Deliver software only after many months before checking with users.
+- Be unable to state who decides priorities.
+- Have no way to detect integration defects.
+- Be afraid to speak up when a capability does not meet completion conditions.
 
-Tên phương pháp không khắc phục những vấn đề đó. Điều cần quan sát là **phần mềm có dùng được không, rủi ro có được kiểm soát không, thông tin có tới đúng người không và nhóm có cải tiến dựa trên phản hồi không**.
+The methodology's name does not fix those problems. What needs to be observed is **whether the software is usable, whether risks are controlled, whether information reaches the right people, and whether the team improves based on feedback**.
 
-## 3. Hai trục quan trọng: quy mô nhóm và mức độ hệ trọng
+## 3. Two Crucial Axes: Team Size and Criticality
 
-### 3.1. Trục quy mô: số người phải phối hợp
+### 3.1. The Size Axis: Number of People Who Must Coordinate
 
-Trong các mô tả phổ biến về Crystal, nhóm nhỏ được gắn với các biến thể “nhẹ” như Crystal Clear; khi số người tăng, những biến thể như Yellow, Orange hoặc Red thể hiện nhu cầu tổ chức phối hợp chặt hơn.
+In common descriptions of Crystal, small teams are associated with "lighter" variants like Crystal Clear; as headcount grows, variants like Yellow, Orange, or Red reflect the need to organize tighter coordination.
 
-| Quy mô phối hợp | Rủi ro điển hình | Nhu cầu thực hành thường tăng |
+| Coordination Scale | Typical Risks | Practices Whose Demand Usually Increases |
 | --- | --- | --- |
-| **Nhóm nhỏ** | Thông tin nằm ở một vài người, phụ thuộc cá nhân, thiếu kiểm thử. | Trao đổi trực tiếp, cùng hiểu mục tiêu, giao phần mềm thường xuyên, chia sẻ kiến thức. |
-| **Vài nhóm hoặc một nhóm lớn** | Hợp đồng API khác nhau, handoff và xung đột ưu tiên. | Ranh giới sở hữu, quyết định giao diện, lịch tích hợp, cách truyền thông không đồng bộ. |
-| **Nhiều nhóm phối hợp** | Phụ thuộc chéo, thay đổi phá tương thích, môi trường và release phức tạp. | Điều phối liên nhóm, kiến trúc tích hợp, quản lý phụ thuộc, bằng chứng kiểm chứng và cơ chế phát hành rõ. |
+| **Small team** | Information stays with a few individuals, personal dependencies, lack of testing. | Direct communication, shared understanding of goals, frequent software delivery, knowledge sharing. |
+| **A few teams or one large team** | Divergent API contracts, handoffs, and priority conflicts. | Ownership boundaries, interface decisions, integration cadence, asynchronous communication practices. |
+| **Many coordinating teams** | Cross-team dependencies, breaking changes, complex environments and releases. | Cross-team coordination, integration architecture, dependency management, verification evidence, and clear release mechanisms. |
 
-Quy mô nên tính **những người cần phối hợp chặt để hoàn thành công việc**, không chỉ tổng số nhân viên toàn công ty. Một tổ chức 200 người có một sản phẩm do đội 6 người phụ trách vẫn có những đặc điểm của nhóm nhỏ; ngược lại, 8 người phân tán qua nhiều tổ chức với phụ thuộc khó có thể cần cơ chế phối hợp bổ sung.
+Size should count **the people who must closely coordinate to complete the work**, not simply total company headcount. A 200-person organization with one product owned by a 6-person team still exhibits small-team characteristics; conversely, 8 people distributed across multiple organizations with hard dependencies may need additional coordination mechanisms.
 
-### 3.2. Trục hệ trọng (*criticality*): hậu quả khi hệ thống thất bại
+### 3.2. The Criticality Axis: Consequences When the System Fails
 
-Trong cách phân loại gắn với Crystal, một thang thường được trình bày bằng các chữ:
+In the classification associated with Crystal, one scale is commonly presented with the letters:
 
-| Ký hiệu | Hậu quả minh họa khi thất bại | Ví dụ để suy nghĩ |
+| Symbol | Illustrative Consequence of Failure | Example for Reflection |
 | --- | --- | --- |
-| **C — Comfort** | Mất tiện nghi hoặc gây khó chịu; tác động hạn chế trong bối cảnh đã xét. | Bộ lọc khóa học tải chậm ở bản thử nghiệm không có dữ liệu quan trọng. |
-| **D — Discretionary money** | Mất tiền hoặc nguồn lực có thể chủ động chi tiêu; thiệt hại không đe dọa hoạt động thiết yếu. | Một thử nghiệm khuyến nghị làm giảm hiệu quả chiến dịch nhỏ. |
-| **E — Essential money** | Mất nguồn lực tài chính thiết yếu hoặc đe dọa hoạt động quan trọng. | Thanh toán/hạch toán sai gây tổn thất kinh doanh nghiêm trọng. |
-| **L — Life** | Nguy cơ thiệt hại đến tính mạng con người. | Phần mềm điều khiển chức năng an toàn của một thiết bị y tế. |
+| **C — Comfort** | Loss of comfort or minor inconvenience; limited impact within the considered context. | A course filter loads slowly in a prototype with non-critical data. |
+| **D — Discretionary money** | Loss of discretionary money or resources; damage does not threaten essential operations. | A recommendation experiment reduces the effectiveness of a small campaign. |
+| **E — Essential money** | Loss of essential financial resources or threat to critical operations. | Incorrect payment/accounting causes severe business loss. |
+| **L — Life** | Risk of harm to human life. | Software controlling a safety-critical function of a medical device. |
 
-Các nhãn trên là **mô hình phân loại để thảo luận**, không phải chứng nhận mức an toàn, thang pháp lý hay phép đo chính xác áp dụng cho mọi tổ chức. Việc xếp loại phải dựa trên **hậu quả có thể xảy ra nếu hệ thống sai**, chứ không dựa vào cảm giác “tính năng này quan trọng”.
+The labels above are a **classification model for discussion**, not a safety certification, legal scale, or exact measurement applicable to every organization. Classification must be based on **the plausible consequences if the system fails**, not on a gut feeling that "this feature is important."
 
-Chẳng hạn, một màn hình khóa học có thể rất quan trọng đối với tăng trưởng nhưng lỗi trong bản demo chỉ gây bất tiện. Một API ít người nhìn thấy lại có thể ảnh hưởng nghiêm trọng vì quyết định liên quan thanh toán hoặc dữ liệu riêng tư.
+For instance, a course screen may be very important for growth, yet a bug in a demo only causes inconvenience. An API few people see can still have severe impact if decisions involve payments or private data.
 
-### 3.3. “Hệ trọng” khác “ưu tiên cao”
+### 3.3. "Criticality" Is Different from "High Priority"
 
-Ba câu hỏi dễ bị nhầm:
+Three questions are easily confused:
 
-- **Business value:** làm xong sẽ tạo hoặc bảo vệ giá trị nào?
-- **Urgency / Cost of Delay:** trì hoãn thêm một tuần gây hậu quả ra sao?
-- **Criticality:** nếu chức năng thất bại theo cách có thể xảy ra, mức thiệt hại nghiêm trọng tới đâu?
+- **Business value:** if completed, what value will it create or protect?
+- **Urgency / Cost of Delay:** what happens if it is delayed by another week?
+- **Criticality:** if the function fails in a plausible way, how severe is the damage?
 
-Ví dụ, một banner tuyển sinh cần giao trước tối mai có **tính cấp thiết cao** nhưng lỗi hiển thị có thể chỉ gây thiệt hại nhỏ. Một cơ chế lưu thông tin tài chính có thể **không được đổi thường xuyên**, nhưng khi sai có hậu quả lớn; nó cần mức kiểm soát tương xứng dù không phải PBI đang được ưu tiên cho một tính năng mới.
+For example, an admissions banner needed before tomorrow evening has **high urgency**, yet a display bug may cause only minor harm. A mechanism for storing financial records may **change infrequently**, yet an error carries severe consequences; it requires commensurate controls even when it is not the PBI prioritized for a new feature.
 
-**Không lấy điểm ưu tiên backlog thay cho đánh giá hậu quả thất bại.** Cũng không dùng nhãn Crystal để tự tuyên bố rằng các rủi ro bảo mật, riêng tư hoặc nghĩa vụ tuân thủ đã được kiểm soát.
+**Do not substitute backlog priority scores for failure-consequence assessment.** Nor should you use a Crystal label to declare on your own that security, privacy, or compliance obligations have already been controlled.
 
-### 3.4. Hậu quả phụ thuộc ngữ cảnh sử dụng
+### 3.4. Consequences Depend on Usage Context
 
-Một chức năng có thể mang mức hậu quả khác nhau theo môi trường:
+The same feature can carry different levels of consequence depending on the environment:
 
-| Bối cảnh | Nếu lỗi xảy ra | Điều cần đánh giá |
+| Context | If a Failure Occurs | What Must Be Assessed |
 | --- | --- | --- |
-| Bộ lọc chủ đề trong bản prototype với dữ liệu giả | Người dùng thử chọn nhầm bộ lọc. | Tác động thấp, kiểm tra trải nghiệm và phản hồi sớm. |
-| Đăng ký khóa học thật | Học viên có thể mất chỗ hoặc bị xác nhận trùng. | Tính nhất quán dữ liệu, quyền truy cập, cơ chế xử lý lỗi. |
-| Thu học phí và hoàn tiền | Sai số tiền, ghi nhận thanh toán hai lần hoặc không đối soát được. | Thiệt hại tài chính, hợp đồng tích hợp, bảo mật, audit và khôi phục. |
-| Hệ thống hỗ trợ quyết định y khoa | Một kết quả sai có thể gây hại cho người bệnh. | Phân tích nguy cơ an toàn, xác minh độc lập, quy định chuyên ngành khi áp dụng. |
+| Topic filter in a prototype with fake data | Test users pick the wrong filter. | Low impact; check experience and gather early feedback. |
+| Real course enrollment | Learners may lose a seat or receive duplicate confirmations. | Data consistency, access permissions, error-handling mechanisms. |
+| Tuition collection and refunds | Wrong amount, double-recorded payment, or inability to reconcile. | Financial loss, integration contracts, security, audit, and recovery. |
+| Clinical decision support system | A wrong output could harm a patient. | Safety hazard analysis, independent verification, applicable domain regulations. |
 
-Mức nghiêm trọng phải được đánh giá **theo cách hệ thống thực sự được dùng**, phạm vi triển khai và khả năng gây hại, không dựa riêng vào tên ngành. Hệ thống giáo dục vẫn có dữ liệu cá nhân và nghĩa vụ an toàn; nhãn C hay D không phải lý do bỏ kiểm soát phù hợp.
+Severity must be evaluated **by how the system is actually used**, deployment scope, and potential for harm—not by industry name alone. Educational systems still handle personal data and safety obligations; label C or D is no excuse to skip appropriate controls.
 
-## 4. Hiểu các màu Crystal mà không áp dụng máy móc
+## 4. Understanding Crystal Colors Without Mechanical Application
 
-### 4.1. Các tên biến thể thường được gặp
+### 4.1. Commonly Encountered Variant Names
 
-Các mô tả nhập môn thường liên hệ màu với quy mô phối hợp xấp xỉ như sau:
+Introductory materials often map colors to approximate coordination sizes as follows:
 
-| Tên thường gặp | Quy mô minh họa thường được nhắc tới | Cách tư duy |
+| Common Name | Illustrative Scale Often Mentioned | Mindset |
 | --- | --- | --- |
-| **Crystal Clear** | Đội nhỏ, thường khoảng **6–8 người hoặc ít hơn** trong một số mô tả. | Giao tiếp gần, giao sản phẩm thường xuyên, ít thủ tục nhưng có kiểm soát kỹ thuật. |
-| **Crystal Yellow** | Nhóm lớn hơn, thường được mô tả ở cỡ **vài chục người trở xuống**. | Cần làm rõ thêm vai trò phối hợp, thông tin và điểm giao tiếp. |
-| **Crystal Orange** | Quy mô **vài chục người** với nhiều luồng công việc phụ thuộc. | Nhu cầu điều phối nhóm, quyết định kiến trúc, lịch tích hợp và giao tiếp tăng. |
-| **Crystal Red và các biến thể lớn hơn** | Tổ chức phát triển có **nhiều người/nhóm hơn**. | Mức cấu trúc và quản trị phụ thuộc tăng, vẫn cần phản hồi sớm và cải tiến. |
+| **Crystal Clear** | Small team, often around **6–8 people or fewer** in some descriptions. | Close communication, frequent product delivery, minimal ceremony while keeping technical controls. |
+| **Crystal Yellow** | Larger group, often described around **a couple dozen people or fewer**. | Needs clearer coordination roles, information flow, and communication touchpoints. |
+| **Crystal Orange** | Scale of **several dozen people** with multiple dependent workstreams. | Increased need for team coordination, architectural decisions, integration cadence, and communication. |
+| **Crystal Red and larger variants** | Development organization with **more people/teams**. | Higher structure and dependency governance, while still needing early feedback and improvement. |
 
-**Các khoảng người chỉ là hình dung tham khảo, không phải ranh giới bắt buộc hoặc công thức chính thức để được dùng một tên Crystal.** Tài liệu và cách triển khai Crystal có thể mô tả các ngưỡng khác nhau. Team size không thể quyết định phương pháp khi không xét criticality, kinh nghiệm, phân tán địa lý, phụ thuộc và yêu cầu kiểm chứng.
+**Headcount ranges are only reference illustrations, not mandatory boundaries or an official formula required to use a Crystal name.** Different Crystal writings and implementations may describe different thresholds. Team size cannot determine a methodology without considering criticality, experience, geographic distribution, dependencies, and verification requirements.
 
-Một nhóm 7 người làm thiết bị ảnh hưởng tính mạng **không nên chọn “quy trình nhẹ” chỉ vì đủ nhỏ để gọi Clear**. Ngược lại, 30 người làm những công việc tương đối độc lập có thể không cần sao chép toàn bộ nghi thức của một dự án lớn phụ thuộc chặt chẽ.
+A 7-person team building a life-critical device **should not choose a "lightweight process" merely because it is small enough to be called Clear**. Conversely, 30 people doing relatively independent work may not need to copy every ceremony of a tightly coupled large project.
 
-### 4.2. Màu không phải thang chất lượng hay mức trưởng thành
+### 4.2. Color Is Neither a Quality Scale Nor a Maturity Level
 
-Không đúng khi kết luận:
+It is incorrect to conclude:
 
-- “Red cao cấp hơn Clear nên công ty trưởng thành phải dùng Red.”
-- “Clear là không cần tài liệu và kiểm thử.”
-- “Càng tăng màu càng phải thêm thật nhiều cuộc họp.”
-- “Sản phẩm có rủi ro tài chính cao thì chỉ cần chọn màu đậm là đủ.”
+- "Red is more advanced than Clear, so a mature company must use Red."
+- "Clear means no documentation and no testing."
+- "The darker the color, the more meetings you must add."
+- "A product with high financial risk only needs a darker color selected."
 
-Tên biến thể chỉ hỗ trợ việc **thiết kế phương pháp cho bối cảnh**. Một nhóm trưởng thành có thể dùng cách làm rất nhẹ vì hậu quả thấp và tương tác hiệu quả; một đội nhỏ vẫn cần hồ sơ truy vết và xác minh chặt khi phát triển hệ thống có rủi ro lớn.
+Variant names only help **design a methodology for the context**. A mature team may use a very light approach when consequences are low and interactions are effective; a small team still needs traceability records and strict verification when building a high-risk system.
 
-### 4.3. Mô hình lựa chọn hai trục
+### 4.3. Two-Axis Selection Model
 
 ~~~mermaid
 flowchart TD
-    A["Xác định ranh giới sản phẩm và nhóm"] --> B["Đánh giá quy mô phối hợp"]
-    B --> C["Đánh giá hậu quả khi thất bại"]
-    C --> D{"Quy mô / criticality hiện tại?"}
-    D --> E["Nhỏ, hậu quả thấp: giao tiếp gần, ít nghi thức"]
-    D --> F["Lớn, hậu quả thấp: thêm điều phối và hợp đồng"]
-    D --> G["Nhỏ, hậu quả cao: thêm kiểm soát và bằng chứng"]
-    D --> H["Lớn, hậu quả cao: cả điều phối lẫn assurance"]
-    E --> I["Chọn thử bộ thực hành phù hợp"]
+    A["Define product and team boundaries"] --> B["Assess coordination scale"]
+    B --> C["Assess consequences of failure"]
+    C --> D{"Current scale / criticality?"}
+    D --> E["Small, low consequence: close communication, low ceremony"]
+    D --> F["Large, low consequence: add coordination and contracts"]
+    D --> G["Small, high consequence: add controls and evidence"]
+    D --> H["Large, high consequence: both coordination and assurance"]
+    E --> I["Trial a suitable set of practices"]
     F --> I
     G --> I
     H --> I
-    I --> J["Giao phần mềm, quan sát, cải tiến"]
-    J -. "Đánh giá lại khi bối cảnh đổi" .-> A
+    I --> J["Deliver software, observe, improve"]
+    J -. "Re-evaluate when context changes" .-> A
 ~~~
 
-Đây là sơ đồ **ra quyết định**, không phải thuật toán gán màu. Từ một tên Crystal, nhóm vẫn phải xác định **quy trình cụ thể và bằng chứng cần có**.
+This is a **decision-making** diagram, not a color-assignment algorithm. Even after picking a Crystal name, the team must still specify **concrete processes and required evidence**.
 
-## 5. Ma trận quyết định: thêm gì khi quy mô hoặc hậu quả tăng?
+## 5. Decision Matrix: What to Add When Scale or Consequence Increases?
 
-Một ma trận thực hành hữu ích:
+A practical working matrix:
 
-|  | **Hậu quả thất bại tương đối thấp** | **Hậu quả thất bại tương đối cao** |
+|  | **Relatively Low Failure Consequence** | **Relatively High Failure Consequence** |
 | --- | --- | --- |
-| **Nhóm nhỏ** | Trao đổi trực tiếp, user story đủ rõ, demo/giao sớm, test tự động phù hợp, retro ngắn. | Vẫn giao sớm nhưng thêm phân tích rủi ro, tiêu chí kiểm chứng, review chuyên môn, truy vết thay đổi và kiểm soát phát hành theo nghĩa vụ. |
-| **Nhiều người/nhóm** | Rõ ranh giới sở hữu, hợp đồng tích hợp, điều phối backlog/phụ thuộc, tài liệu tối thiểu có thể tra cứu, CI và lịch tích hợp. | Kết hợp điều phối liên nhóm với quản trị rủi ro, xác minh độc lập khi cần, bằng chứng kiểm thử, quản lý cấu hình và audit, phát hành/khôi phục có kiểm soát. |
+| **Small team** | Direct communication, sufficiently clear user stories, early demos/delivery, appropriate automated tests, short retros. | Still deliver early, but add risk analysis, verification criteria, specialist review, change traceability, and release controls per obligations. |
+| **Many people/teams** | Clear ownership boundaries, integration contracts, backlog/dependency coordination, minimal searchable documentation, CI and integration cadence. | Combine cross-team coordination with risk governance, independent verification when needed, test evidence, configuration management and audit, controlled release/rollback. |
 
-**Ví dụ:** một đội 5 người khám phá giao diện tìm khóa học có thể làm việc trực tiếp với học viên, tích hợp mỗi ngày và cập nhật backlog sau các thử nghiệm nhỏ. Nếu cùng đội này xây tính năng ghi nhận học phí với tác động tài chính lớn, họ cần thêm kiểm tra đối soát, kiểm soát quyền, audit và quy trình rollback phù hợp — **mặc dù số người không đổi**.
+**Example:** a 5-person team exploring a course-search UI can work directly with learners, integrate daily, and update the backlog after small experiments. If that same team builds a tuition-collection feature with major financial impact, they must add reconciliation checks, access controls, audit trails, and an appropriate rollback procedure—**even though the headcount has not changed**.
 
-### 5.1. Điều tăng theo quy mô không chỉ là số cuộc họp
+### 5.1. What Scales with Team Size Is Not Just Meeting Count
 
-Khi nhiều nhóm cùng tạo một sản phẩm, thông tin truyền miệng dễ mất độ tin cậy. Những cơ chế bổ sung có thể gồm:
+When multiple teams build the same product, word-of-mouth easily becomes unreliable. Additional mechanisms may include:
 
-- Một nơi công bố **Product Goal và thứ tự ưu tiên**.
-- Hợp đồng API, schema và chính sách tương thích có người chịu trách nhiệm.
-- Cách thông báo thay đổi ảnh hưởng nhiều nhóm.
-- Định nghĩa Done và kiểm thử tích hợp chung cho phần sản phẩm liên quan.
-- Lịch/điều kiện tích hợp, release và khôi phục được hiểu chung.
-- Quy tắc xử lý blocker và phụ thuộc liên nhóm.
-- Hồ sơ quyết định kiến trúc ngắn cho những quyết định khó đảo ngược.
+- A shared, published place for the **Product Goal and priority order**.
+- Owned API contracts, schemas, and compatibility policies.
+- A way to announce changes affecting multiple teams.
+- A shared Definition of Done and integration testing across related product areas.
+- Commonly understood schedules/conditions for integration, release, and recovery.
+- Rules for handling blockers and cross-team dependencies.
+- Short architecture decision records for hard-to-reverse decisions.
 
-Nếu một cuộc họp có thể thay bằng test hợp đồng và thông báo rõ, không cần giữ cuộc họp chỉ để chứng minh “quy trình chặt”. Ngược lại, một tài liệu thiết kế ngắn có thể cần thiết nếu quyết định ảnh hưởng nhiều nhóm trong thời gian dài.
+If a meeting can be replaced by contract tests and clear announcements, do not keep the meeting just to prove "rigorous process." Conversely, a concise design document may be necessary if a decision affects multiple teams over a long period.
 
-### 5.2. Điều tăng theo criticality là mức tin cậy của bằng chứng
+### 5.2. What Scales with Criticality Is the Confidence Level of Evidence
 
-Với rủi ro nghiêm trọng, nhóm thường cần nâng mức tin cậy thông qua:
+For serious risks, a team typically needs to raise confidence through:
 
-- Phân tích hậu quả và kịch bản thất bại.
-- Điều kiện chấp nhận có thể kiểm chứng, gồm các trường hợp lỗi quan trọng.
-- Kiểm thử tự động và thủ công đúng loại rủi ro.
-- Review độc lập hoặc phân tách nhiệm vụ khi chính sách yêu cầu.
-- Quản lý phiên bản, cấu hình và truy vết từ yêu cầu/rủi ro đến bằng chứng.
-- Kiểm tra an ninh, an toàn, quyền riêng tư và khả năng khôi phục.
-- Quy trình phát hành và giám sát theo mức độ ảnh hưởng.
+- Analysis of consequences and failure scenarios.
+- Verifiable acceptance criteria, including critical failure cases.
+- Automated and manual testing matched to the risk type.
+- Independent review or separation of duties when policy requires it.
+- Version and configuration management, plus traceability from requirements/risks to evidence.
+- Security, safety, privacy, and recovery checks.
+- Release and monitoring procedures matched to impact level.
 
-**Không có phương pháp Agile nào, kể cả Crystal, tự động thay thế tiêu chuẩn an toàn, pháp luật hoặc yêu cầu chứng nhận chuyên ngành.** Với hệ thống có khả năng gây hại đến tính mạng, phải theo quy trình kỹ thuật an toàn và tiêu chuẩn áp dụng, có chuyên gia đủ thẩm quyền đánh giá.
+**No Agile method, including Crystal, automatically replaces safety standards, laws, or domain certification requirements.** For systems that can harm human life, teams must follow safety engineering processes and applicable standards, evaluated by qualified authorities.
 
-## 6. Bảy đặc tính thường được nhắc tới ở Crystal Clear
+## 6. Seven Properties Frequently Highlighted in Crystal Clear
 
-Crystal Clear là biến thể thường được giới thiệu rõ nhất trong các bài nhập môn. Một tập hợp **bảy thuộc tính quan trọng** được Alistair Cockburn trình bày cho môi trường Crystal Clear gồm: **frequent delivery, reflective improvement, osmotic communication, personal safety, focus, easy access to expert users, technical environment with automated tests, configuration management and frequent integration**.
+Crystal Clear is the variant most clearly introduced in introductory texts. A set of **seven key properties** presented by Alistair Cockburn for a Crystal Clear environment includes: **frequent delivery, reflective improvement, osmotic communication, personal safety, focus, easy access to expert users, and a technical environment with automated tests, configuration management, and frequent integration**.
 
-Không nên xem đây là checklist dùng một lần. Mỗi đặc tính nhằm giải quyết một vấn đề cụ thể về tốc độ học hỏi, cộng tác hoặc chất lượng.
+These should not be treated as a one-time checklist. Each property addresses a specific problem of learning speed, collaboration, or quality.
 
-### 6.1. Frequent delivery — bàn giao thường xuyên
+### 6.1. Frequent Delivery
 
-Nhóm đưa phần mềm có thể dùng được đến người có khả năng kiểm chứng **theo nhịp ngắn và đều**, thay vì chờ nhiều tháng mới kết nối các thành phần.
+The team puts usable software into the hands of people able to verify it **on a short, regular cadence**, instead of waiting months to connect components.
 
-**Ví dụ:** trước tiên giao một luồng đăng ký miễn phí đầu cuối, chưa có thanh toán hay SMS. Học viên thử thực hiện thao tác; nhóm biết liệu trạng thái “đăng ký thành công” có dễ hiểu không.
+**Example:** first deliver an end-to-end free enrollment flow, without payment or SMS yet. Learners try using it; the team learns whether the "enrollment succeeded" state is easy to understand.
 
-Nhịp “thường xuyên” cần phù hợp khả năng tích hợp, rủi ro và bối cảnh người dùng; không bắt buộc một số ngày cố định. **Bàn giao không đồng nghĩa bỏ kiểm thử**. Với hệ thống cần phê duyệt phát hành, nhóm có thể tạo các Increment đã được xác minh sớm và tổ chức release theo quy định.
+A "frequent" cadence must fit integration capability, risk, and user context; no fixed number of days is mandatory. **Delivery does not mean skipping testing.** For systems requiring release approval, teams can still produce verified Increments early and organize releases according to regulations.
 
-### 6.2. Reflective improvement — cải tiến có phản tư
+### 6.2. Reflective Improvement
 
-Nhóm định kỳ nhìn lại:
+The team periodically looks back at:
 
-1. Điều gì tạo giá trị hoặc giảm rủi ro?
-2. Điều gì gây chờ đợi, làm lại hoặc hiểu lầm?
-3. Một thay đổi nhỏ nào có khả năng cải thiện?
-4. Làm sao biết thay đổi đó có ích?
+1. What created value or reduced risk?
+2. What caused waiting, rework, or misunderstandings?
+3. What small change is likely to improve things?
+4. How will we know whether that change helped?
 
-**Ví dụ:** review mã thường mất bốn ngày vì chỉ một người có quyền duyệt. Nhóm thử bổ sung người dự phòng và thống nhất điều kiện review, theo dõi thời gian chờ cùng lỗi sau phát hành.
+**Example:** code review often takes four days because only one person has approval authority. The team tries adding a backup reviewer and agreeing on review conditions, tracking wait time and post-release defects.
 
-Mục tiêu là **cải thiện có thể quan sát**, không chỉ tổ chức buổi họp lấy ý kiến rồi bỏ đó.
+The goal is **observable improvement**, not just holding a feedback meeting and leaving it at that.
 
-### 6.3. Osmotic communication — giao tiếp thẩm thấu
+### 6.3. Osmotic Communication
 
-Trong nhóm ngồi gần hoặc có không gian hợp tác phù hợp, thành viên có thể **tình cờ nghe và nắm được bối cảnh công việc liên quan** mà không cần mọi thông tin đều trở thành cuộc họp riêng.
+In a team sitting close together or sharing an appropriate collaboration space, members can **overhear and absorb relevant work context** without turning every piece of information into a separate meeting.
 
-Ví dụ, kỹ sư giao diện nghe cuộc trao đổi rằng API đã đổi cách báo hết chỗ và kịp chỉnh thông báo trước khi tích hợp.
+For example, a UI engineer overhears a discussion that an API changed how it reports full capacity and updates the notification before integration.
 
-Khái niệm này **không có nghĩa ai cũng phải nghe mọi cuộc nói chuyện** hoặc công việc nên bị gián đoạn liên tục. Với nhóm phân tán, có thể tạo những cơ chế tương đương: kênh quyết định rõ, phiên pairing, demo ngắn, bản ghi thay đổi có thể tra cứu, tài liệu thiết kế vừa đủ và những buổi trao đổi đồng bộ khi cần.
+This concept **does not mean everyone must hear every conversation** or that work should be constantly interrupted. For distributed teams, equivalent mechanisms can be created: clear decision channels, pairing sessions, short demos, searchable change logs, just-enough design docs, and synchronous discussions when needed.
 
-Thông tin nhạy cảm, dữ liệu người dùng và quyền truy cập vẫn phải được bảo vệ; không phải mọi chi tiết đều nên phát tán rộng.
+Sensitive information, user data, and access permissions must still be protected; not every detail should be broadcast widely.
 
-### 6.4. Personal safety — an toàn để lên tiếng
+### 6.4. Personal Safety
 
-Thành viên cần có khả năng:
+Members must be able to:
 
-- Báo rằng kế hoạch không còn khả thi.
-- Hỏi khi không hiểu nghiệp vụ hoặc kỹ thuật.
-- Nêu rủi ro bảo mật/chất lượng.
-- Nhận trách nhiệm về sai sót và xin trợ giúp.
-- Phản biện ý kiến có ảnh hưởng lớn bằng bằng chứng.
+- Report that a plan is no longer feasible.
+- Ask when they do not understand business rules or technical details.
+- Raise security or quality risks.
+- Take responsibility for mistakes and ask for help.
+- Challenge high-impact opinions using evidence.
 
-**An toàn để lên tiếng không đồng nghĩa không có trách nhiệm nghề nghiệp.** Nhóm vẫn phải tuân thủ DoD, bảo mật và quy tắc làm việc; nhưng không được làm nhục hay trả đũa người phát hiện lỗi.
+**Personal safety does not mean zero professional accountability.** The team must still adhere to DoD, security, and working agreements; however, people must not be humiliated or retaliated against for surfacing defects.
 
-### 6.5. Focus — sự tập trung
+### 6.5. Focus
 
-Nhóm có điều kiện tập trung vào **một số ít kết quả quan trọng**, hạn chế đổi ngữ cảnh và công việc dở dang. Nếu người quản lý liên tục chen yêu cầu “khẩn cấp”, một nhóm nhỏ cũng có thể mất năng lực giao hàng.
+The team has the conditions to concentrate on **a few important outcomes**, limiting context switching and unfinished work. If managers constantly inject "urgent" requests, even a small team can lose its ability to deliver.
 
-**Ví dụ:** khi kiểm thử đăng ký trùng thất bại, nhóm ưu tiên sửa lỗi và hoàn tất lát cắt đầu tiên thay vì bắt đầu thêm bộ lọc nâng cao, dashboard và SMS cùng lúc.
+**Example:** when duplicate-enrollment testing fails, the team prioritizes fixing the bug and finishing the first slice instead of simultaneously starting advanced filters, a dashboard, and SMS.
 
-Thực hành hỗ trợ gồm mục tiêu ngắn hạn rõ, giới hạn WIP phù hợp, chính sách xử lý việc khẩn cấp và thời gian hợp lý cho kiểm thử/tích hợp.
+Supporting practices include clear short-term goals, appropriate WIP limits, a policy for handling urgent work, and dedicated time for testing and integration.
 
-### 6.6. Easy access to expert users — dễ tiếp cận người hiểu nghiệp vụ
+### 6.6. Easy Access to Expert Users
 
-Nhóm cần kênh phản hồi nhanh từ người **thực sự hiểu nhu cầu và các quy tắc liên quan**, không buộc mọi câu hỏi đi qua quá nhiều lớp chuyển tiếp.
+The team needs a fast feedback channel from people who **truly understand the needs and related rules**, without forcing every question through too many handoff layers.
 
-Ví dụ, trước khi xác định xử lý học viên hủy sau hạn đăng ký, Developers có thể trao đổi với Product Owner và chuyên gia vận hành khóa học để làm rõ ví dụ, hậu quả và người có thẩm quyền quyết định.
+For instance, before deciding how to handle learners canceling past the registration deadline, Developers can speak with the Product Owner and course operations specialist to clarify examples, consequences, and who holds decision authority.
 
-“Tiếp cận dễ” không có nghĩa người dùng phải trực online 24/7 hoặc mọi kỹ sư được quyền yêu cầu dữ liệu cá nhân tùy tiện. Có thể dùng phiên làm rõ định kỳ, ví dụ hành vi, môi trường thử nghiệm và đầu mối phản hồi nhanh.
+"Easy access" does not mean users must be online 24/7 or every engineer can request personal data arbitrarily. Teams can use scheduled clarification sessions, behavioral examples, test environments, and designated fast-response contacts.
 
-### 6.7. Technical environment — môi trường kỹ thuật hỗ trợ chất lượng
+### 6.7. Technical Environment
 
-Một cách làm nhẹ cần **năng lực kỹ thuật đáng tin cậy** để không che giấu lỗi:
+A lightweight way of working requires **reliable technical capability** so defects are not hidden:
 
-- **Automated tests** kiểm chứng các hành vi quan trọng.
-- **Configuration management** giúp theo dõi và tái hiện phiên bản, thay đổi.
-- **Frequent integration** phát hiện xung đột và lỗi tích hợp sớm.
+- **Automated tests** verify critical behaviors.
+- **Configuration management** tracks and reproduces versions and changes.
+- **Frequent integration** surfaces conflicts and integration defects early.
 
-Những thực hành này không thay thế kiểm thử phi chức năng, kiểm tra bảo mật hay yêu cầu chứng nhận khi hệ thống có rủi ro cao. Nhưng thiếu chúng, một nhóm giao tiếp tốt vẫn có thể liên tục giao phần mềm sai.
+These practices do not replace non-functional testing, security checks, or certification requirements when the system carries high risk. Yet without them, a team with great communication can still keep shipping broken software.
 
-### 6.8. Tổng hợp tác dụng
+### 6.8. Summary of Effects
 
-| Thuộc tính | Cần bảo vệ điều gì? | Dấu hiệu đang thiếu |
+| Property | What Does It Protect? | Signs It Is Missing |
 | --- | --- | --- |
-| **Frequent delivery** | Phản hồi giá trị sớm. | Chỉ có demo giả lập, nhiều tháng không có phần chạy được. |
-| **Reflective improvement** | Cách làm được cải tiến qua thực tế. | Lỗi/chờ đợi lặp lại, không có hành động sau retrospective. |
-| **Osmotic communication** | Bối cảnh được chia sẻ với chi phí thấp. | Thay đổi API quan trọng gây bất ngờ tới ngày tích hợp. |
-| **Personal safety** | Rủi ro được nêu đúng lúc. | Người biết lỗi nhưng im lặng do sợ bị quy trách nhiệm. |
-| **Focus** | Năng lực hoàn tất thay vì bắt đầu nhiều việc. | Rất nhiều hạng mục in progress, ít hạng mục Done. |
-| **Access to expert users** | Hiểu đúng vấn đề và quy tắc nghiệp vụ. | Quyết định được đưa ra trên giả định không ai xác nhận. |
-| **Technical environment** | Tính đúng đắn, tích hợp và khả năng đổi hướng. | “Máy tôi chạy được”, phát hiện lỗi hồi quy muộn. |
+| **Frequent delivery** | Early value feedback. | Only mocked demos; months with nothing runnable. |
+| **Reflective improvement** | Ways of working improve through reality. | Recurring defects/waits with no actions after retrospectives. |
+| **Osmotic communication** | Context shared at low cost. | Important API changes come as a surprise on integration day. |
+| **Personal safety** | Risks surfaced on time. | People know about bugs but stay silent for fear of blame. |
+| **Focus** | Ability to finish rather than start many things. | Many items in progress, very few Done. |
+| **Access to expert users** | Accurate understanding of problems and business rules. | Decisions made on unverified assumptions. |
+| **Technical environment** | Correctness, integration, and ability to change direction. | "Works on my machine"; regressions found late. |
 
-## 7. Chọn cách làm cho nhóm nhỏ: thực hành nhẹ nhưng đủ trách nhiệm
+## 7. Choosing Practices for a Small Team: Light Yet Accountable
 
-Giả sử **5 Developers cùng một Product Owner kiêm đầu mối nghiệp vụ** làm một ứng dụng nội bộ thử nghiệm tìm khóa học. Hậu quả khi bộ lọc chưa chính xác là bất tiện; bản thử dùng dữ liệu không nhạy cảm.
+Suppose **5 Developers and one Product Owner who also serves as business contact** build an internal prototype for searching courses. The consequence of an inaccurate filter is inconvenience; the prototype uses non-sensitive data.
 
-Nhóm có thể chọn những thực hành gần tinh thần **Crystal Clear**:
+The team can choose practices close to the spirit of **Crystal Clear**:
 
-- Thống nhất một mục tiêu giá trị ngắn hạn và một backlog có thứ tự.
-- Làm rõ hành vi bằng ví dụ, trao đổi trực tiếp khi phát hiện câu hỏi.
-- Cùng review các thay đổi ảnh hưởng nhiều người.
-- Tích hợp thường xuyên, dùng kiểm thử tự động phù hợp.
-- Giao lát cắt có thể dùng để học từ người thử.
-- Cập nhật trạng thái công việc và trở ngại trên bảng đơn giản.
-- Định kỳ xem lại chất lượng, thời gian chờ và phản hồi người dùng.
+- Agree on one short-term value goal and one ordered backlog.
+- Clarify behavior with examples; speak directly when questions arise.
+- Co-review changes that affect multiple people.
+- Integrate frequently and use appropriate automated tests.
+- Deliver a usable slice to learn from test users.
+- Update work status and impediments on a simple board.
+- Periodically review quality, wait times, and user feedback.
 
-**Không nhất thiết cần:** nhiều nhóm phê duyệt trung gian, biên bản dài cho mọi quyết định nhỏ, cuộc họp đồng bộ hằng ngày kéo dài hoặc hàng chục chỉ số mà không ai dùng.
+**Not necessarily needed:** multiple intermediate approval boards, long minutes for every minor decision, lengthy daily sync meetings, or dozens of metrics nobody uses.
 
-Nhưng nhóm vẫn cần:
+Still, the team needs:
 
-- Quản lý phiên bản và quyền truy cập.
-- Tiêu chí hoàn tất/DoD phù hợp.
-- Cách xử lý khi test không đạt.
-- Đầu mối quyết định ưu tiên và nghiệp vụ.
-- Điều kiện phát hành/khôi phục theo môi trường sử dụng.
+- Version control and access permissions.
+- Appropriate completion criteria / DoD.
+- A way to handle failing tests.
+- A clear decision-maker for priorities and business rules.
+- Release and recovery conditions suited to the usage environment.
 
-Nhóm nhỏ không được miễn các tiêu chuẩn bắt buộc chỉ vì chọn phương pháp nhẹ.
+A small team is not exempt from mandatory standards simply because it chose a lightweight method.
 
-## 8. Khi cùng sản phẩm có nhiều nhóm: tăng cấu trúc để giảm chi phí phối hợp
+## 8. When Multiple Teams Work on the Same Product: Adding Structure to Reduce Coordination Cost
 
-Giả sử nền tảng học trực tuyến phát triển thêm **dịch vụ đăng ký, thanh toán, quản lý lớp, thông báo và hỗ trợ**, với khoảng 30 người chia nhiều nhóm. Hậu quả khi một API đổi hợp đồng mà không thông báo có thể ảnh hưởng đến toàn bộ hành trình người dùng.
+Suppose the online learning platform grows to include **enrollment, payment, class management, notifications, and support services**, with around 30 people across several teams. The consequence of an unannounced API contract change can disrupt the entire user journey.
 
-Không thể trông đợi mọi người “nghe tình cờ” cuộc trao đổi của nhau. Nhóm cần bổ sung **đường truyền thông và bằng chứng có cấu trúc**:
+You cannot expect everyone to "overhear" each other's conversations. Teams must add **structured communication paths and evidence**:
 
-### 8.1. Cấu trúc sản phẩm và trách nhiệm
+### 8.1. Product Structure and Accountability
 
-- Một định hướng sản phẩm và cách quyết định **ưu tiên liên nhóm** không mâu thuẫn.
-- Chủ sở hữu hợp đồng API và các quyết định kiến trúc ảnh hưởng nhiều nhóm.
-- Điểm liên hệ để xử lý blocker, sự cố và phụ thuộc.
-- Lịch/nội dung tích hợp được công bố.
-- Chính sách chất lượng áp dụng cho hành vi xuyên nhiều dịch vụ.
+- One product direction and a conflict-free way to decide **cross-team priorities**.
+- Owners of API contracts and architectural decisions affecting multiple teams.
+- Points of contact to resolve blockers, incidents, and dependencies.
+- Published integration schedules and scope.
+- Quality policies applying to behavior spanning multiple services.
 
-### 8.2. Tài liệu “vừa đủ” khi số người tăng
+### 8.2. "Just-Enough" Documentation as Headcount Grows
 
-Những tài liệu và dấu vết thường có giá trị:
+Artifacts and records that commonly add value:
 
-| Thứ cần lưu | Vấn đề được giảm |
+| What to Record | Problem Reduced |
 | --- | --- |
-| **Hợp đồng API, schema, mã lỗi** | Mỗi nhóm hiểu một cách về dữ liệu và tương tác. |
-| **Quyết định kiến trúc ngắn và lý do** | Quyết định quan trọng bị quên khi người tham gia thay đổi. |
-| **Danh sách phụ thuộc và người phụ trách** | Blocker không rõ đường tháo gỡ. |
-| **Kịch bản tích hợp, contract test, regression** | Lỗi chỉ xuất hiện vào thời điểm release. |
-| **Chính sách triển khai, rollback, sự cố** | Tự ý thay đổi production hoặc phản ứng không nhất quán. |
-| **Mục tiêu, kế hoạch giao phần giá trị** | Mỗi nhóm tối ưu tính năng riêng mà hành trình tổng thể chưa dùng được. |
+| **API contracts, schemas, error codes** | Each team interpreting data and interactions differently. |
+| **Short architecture decisions and rationale** | Key decisions forgotten as participants change. |
+| **Dependency list and owners** | Blockers with no clear path to resolution. |
+| **Integration scenarios, contract tests, regression suites** | Bugs appearing only at release time. |
+| **Deployment, rollback, and incident policies** | Ad-hoc production changes or inconsistent incident response. |
+| **Goals and value-slice delivery plans** | Each team optimizing its own feature while the overall journey remains unusable. |
 
-Crystal không yêu cầu “tài liệu càng dài càng tốt”. **Chi phí viết và giữ tài liệu** nên tương xứng với chi phí hiểu sai, chuyển giao hoặc hậu quả khi tài liệu thiếu. Tài liệu lỗi thời cũng là một nguồn rủi ro.
+Crystal does not demand "the longer the document, the better." **The cost of writing and maintaining documentation** should be proportional to the cost of misunderstanding, handoffs, or consequences of missing records. Outdated documentation is itself a source of risk.
 
-### 8.3. Làm sao không biến phối hợp thành quan liêu?
+### 8.3. How to Keep Coordination from Becoming Bureaucracy?
 
-Nhóm có thể ưu tiên:
+Teams can prioritize:
 
-1. Hợp đồng máy kiểm tra được thay vì cuộc họp kiểm tra thủ công lặp đi lặp lại.
-2. Quyết định kiến trúc ngắn, có đường dẫn và người chịu trách nhiệm.
-3. Demo lát cắt tích hợp theo nhịp đủ ngắn.
-4. Cơ chế nâng cấp blocker rõ thay vì chờ từng tầng quản lý.
-5. Một số ít số đo gắn với chất lượng và dòng giá trị.
+1. Machine-checkable contracts instead of repetitive manual check-in meetings.
+2. Short architecture decisions with a link and an accountable owner.
+3. Integrated slice demos on a sufficiently short cadence.
+4. Clear blocker escalation paths instead of waiting through layers of management.
+5. A small set of metrics tied to quality and value flow.
 
-Nếu tăng từ 5 lên 30 người mà chỉ tăng số cuộc họp, nhóm có thể vẫn gặp lỗi tích hợp; **thêm cấu trúc phải tạo được thông tin tốt hơn hoặc giảm rủi ro, không chỉ tạo dấu vết hoạt động**.
+If growing from 5 to 30 people only increases meeting counts, integration defects may still happen; **added structure must produce better information or reduce risk, not merely create an activity trail**.
 
-## 9. Khi hậu quả thất bại cao: không được dùng “linh hoạt” để bỏ kiểm soát
+## 9. When Failure Consequences Are High: Never Use "Agility" to Drop Controls
 
-### 9.1. Từ mô tả hậu quả tới các rủi ro có thể kiểm chứng
+### 9.1. From Consequence Descriptions to Verifiable Risks
 
-Giả sử sản phẩm có chức năng thu học phí. Những rủi ro có thể gồm:
+Suppose the product includes tuition collection. Potential risks include:
 
-- Thanh toán bị ghi nhận thành công hai lần.
-- Người dùng bị trừ tiền nhưng hệ thống không xác nhận.
-- Lỗi retry tạo giao dịch trùng.
-- Thông tin thanh toán hoặc dữ liệu cá nhân bị truy cập trái quyền.
-- Không thể đối soát hoặc hoàn tiền theo quy định.
+- A payment is recorded as successful twice.
+- A user is charged, but the system does not confirm enrollment.
+- Retries create duplicate transactions.
+- Payment details or personal data are accessed without authorization.
+- Inability to reconcile or issue refunds per policy.
 
-Không đủ khi nói “đây là hạng mục critical E, hãy tăng tài liệu”. Nhóm cần chỉ ra **từng kịch bản thất bại**, tác động, kiểm soát cần thiết, bằng chứng test và chủ sở hữu quyết định.
+Saying "this is criticality E, write more documentation" is not enough. The team must identify **each failure scenario**, its impact, required controls, test evidence, and decision owner.
 
-| Rủi ro | Kiểm soát tham khảo | Bằng chứng cần xem |
+| Risk | Reference Control | Evidence to Inspect |
 | --- | --- | --- |
-| **Giao dịch trùng** | Idempotency, ràng buộc dữ liệu và quy tắc retry phù hợp. | Test lặp request, test cạnh tranh, đối soát. |
-| **Bản ghi thanh toán sai** | Giao dịch nhất quán, theo dõi trạng thái và phục hồi. | Integration test, scenario timeout, thử khôi phục. |
-| **Truy cập trái quyền** | Xác thực, phân quyền, phân tách dữ liệu. | Security test, review quyền và log truy cập phù hợp. |
-| **Thay đổi hợp đồng đối tác** | Versioning, contract test, cơ chế tương thích. | Bộ test hợp đồng và kết quả tích hợp. |
-| **Lỗi sau triển khai** | Quan sát, cảnh báo, rollback và quy trình ứng cứu. | Diễn tập/kiểm tra khôi phục khi rủi ro yêu cầu. |
+| **Duplicate transactions** | Idempotency, data constraints, and proper retry rules. | Repeated-request tests, concurrency tests, reconciliation. |
+| **Incorrect payment records** | Consistent transactions, state tracking, and recovery. | Integration tests, timeout scenarios, recovery drills. |
+| **Unauthorized access** | Authentication, authorization, data isolation. | Security tests, permission reviews, appropriate access logs. |
+| **Partner contract changes** | Versioning, contract tests, compatibility mechanisms. | Contract test suite and integration results. |
+| **Post-deployment defects** | Observability, alerting, rollback, and incident response procedures. | Recovery drills/checks when required by risk. |
 
-Các kỹ thuật trên là gợi ý, không bảo đảm an toàn cho mọi hệ thống; chuyên gia có thẩm quyền cần chọn kiểm soát tương xứng với rủi ro và tiêu chuẩn áp dụng.
+The techniques above are examples, not a guarantee of safety for every system; qualified specialists must choose controls commensurate with risks and applicable standards.
 
-### 9.2. Hệ thống an toàn tính mạng cần cách tiếp cận kỹ thuật chuyên ngành
+### 9.2. Life-Safety Systems Require Domain-Specific Engineering Approaches
 
-Ở mức **L — Life**, hậu quả có thể bao gồm thương tích hoặc tử vong. Một nhóm phải sử dụng **quy trình quản lý rủi ro, xác minh/kiểm định, truy vết, phân tích hazard và chuẩn chuyên ngành phù hợp**, tùy lĩnh vực và pháp luật áp dụng.
+At level **L — Life**, consequences can include injury or death. A team must apply **risk management processes, verification/validation, traceability, hazard analysis, and appropriate industry standards**, depending on the domain and applicable law.
 
-**Không thể chỉ chọn “Crystal Red” hoặc “Crystal Clear có thêm test” rồi coi đáp ứng yêu cầu an toàn.** Những yêu cầu nghiêm ngặt có thể cần đánh giá độc lập, bằng chứng chính thức, kiểm soát thay đổi và phê duyệt. Crystal có thể cung cấp tư duy hợp tác và phản hồi ngắn **bên trong** khung kỹ thuật an toàn được yêu cầu, nhưng không thay thế khung ấy.
+**You cannot simply pick "Crystal Red" or "Crystal Clear with extra tests" and treat safety requirements as satisfied.** Strict requirements may demand independent assessment, formal evidence, change control, and sign-off. Crystal can supply collaborative mindset and short feedback loops **within** the required safety engineering framework, but it does not replace that framework.
 
-### 9.3. Bằng chứng nhiều hơn không đồng nghĩa thay đổi chậm mãi
+### 9.3. More Evidence Does Not Mean Slowing Change Forever
 
-Nhóm có thể vừa nghiêm ngặt về chất lượng vừa nhận phản hồi sớm bằng cách:
+A team can be both rigorous on quality and fast on feedback by:
 
-- Tách các phần hành vi nhỏ nhưng đủ nghĩa để xác minh.
-- Tự động hóa test và truy vết nơi thích hợp.
-- Làm rõ kịch bản lỗi và rủi ro sớm, không chờ cuối dự án.
-- Kiểm tra contract liên nhóm thường xuyên.
-- Sử dụng môi trường thử và dữ liệu an toàn để giảm rủi ro trước release.
-- Phân biệt **Increment đã kiểm chứng** với **quyết định mở sử dụng rộng** khi tổ chức cần release gate.
+- Splitting small yet meaningful pieces of behavior to verify.
+- Automating tests and traceability where appropriate.
+- Clarifying failure scenarios and risks early rather than waiting until project end.
+- Checking cross-team contracts frequently.
+- Using test environments and safe data to lower risk before release.
+- Distinguishing a **verified Increment** from the **decision to open broad usage** when the organization requires release gates.
 
-Mục tiêu là **giảm độ trễ học hỏi mà không bỏ bảo vệ cần thiết**.
+The goal is **reducing learning delay without dropping necessary safeguards**.
 
-## 10. Tình huống xuyên suốt: chọn cách làm Crystal cho nền tảng học trực tuyến
+## 10. End-to-End Scenario: Choosing a Crystal Approach for an Online Learning Platform
 
-### 10.1. Giai đoạn A — Năm người thử nghiệm chức năng tìm khóa học
+### 10.1. Phase A — Five People Testing Course Search
 
-**Bối cảnh giả định:**
+**Hypothetical context:**
 
-- 5 người trực tiếp xây và thử sản phẩm.
-- Học viên dùng bản thử với dữ liệu không nhạy cảm.
-- Chức năng chính là tìm và lọc danh mục khóa học.
-- Nếu bộ lọc thất bại, hậu quả chủ yếu là bất tiện và mất thời gian trong thử nghiệm.
-- Người hiểu nghiệp vụ có thể trao đổi với nhóm hằng tuần hoặc khi phát sinh câu hỏi.
+- 5 people directly building and testing the product.
+- Learners use a trial version with non-sensitive data.
+- Main functionality is searching and filtering the course catalog.
+- If the filter fails, the consequence is mainly inconvenience and lost time during trials.
+- Business experts can meet with the team weekly or when questions arise.
 
-Nhóm cân nhắc cách làm gần **Crystal Clear**. Họ:
+The team considers an approach close to **Crystal Clear**. They:
 
-1. Chọn mục tiêu “học viên thử tìm được khóa phù hợp bằng bộ lọc cơ bản”.
-2. Ghi các khả năng vào backlog, ưu tiên lát cắt nhỏ có thể quan sát.
-3. Thiết lập CI và những test quan trọng của bộ lọc.
-4. Bàn giao bản thử sớm, ghi nhận cách người dùng thao tác.
-5. Cải tiến mỗi tuần dựa trên kết quả và trở ngại thật.
+1. Choose the goal "test learners can find a suitable course using basic filters."
+2. Record capabilities in a backlog, prioritizing small observable slices.
+3. Set up CI and key tests for the filter.
+4. Deliver a trial build early and observe how users interact.
+5. Improve weekly based on real results and obstacles.
 
-Nhóm **không cần tự đặt tên role Scrum Master hoặc Sprint** nếu không áp dụng Scrum. Họ vẫn cần người chịu trách nhiệm ưu tiên, chất lượng và kết quả.
+The team **does not need to invent titles like Scrum Master or Sprint** if it is not using Scrum. It still needs clear accountability for priority, quality, and outcomes.
 
-### 10.2. Giai đoạn B — Sản phẩm có luồng đăng ký thật
+### 10.2. Phase B — The Product Adds Real Enrollment Flow
 
-Sản phẩm mở rộng: học viên đã đăng nhập có thể tự đăng ký khóa miễn phí còn chỗ. Nếu chức năng sai:
+The product expands: logged-in learners can self-enroll in free courses with open seats. If the feature malfunctions:
 
-- Học viên có thể bị xác nhận trùng.
-- Hệ thống có thể nhận vượt sức chứa.
-- Người khác có thể thấy dữ liệu đăng ký trái quyền.
-- Nhân viên hỗ trợ phải sửa dữ liệu thủ công.
+- Learners can receive duplicate confirmations.
+- The system can overbook past capacity.
+- Others may see unauthorized enrollment data.
+- Support staff must fix data manually.
 
-Quy mô người thực hiện **có thể vẫn chỉ 5 người**, nhưng mức hậu quả khác hẳn bản demo. Cách làm cần thêm kiểm soát:
+Team headcount **may still be just 5 people**, yet the consequence level is completely different from the demo. The way of working must add controls:
 
-| Điều trước đây đủ cho bản thử | Điều cần bổ sung khi đăng ký thật |
+| What Sufficed for the Prototype | What Must Be Added for Real Enrollment |
 | --- | --- |
-| Quan sát thao tác lọc trên dữ liệu giả. | Kiểm thử đúng quyền, sức chứa, lỗi mạng, đăng ký lặp và dữ liệu nhất quán. |
-| Có thể sửa nhanh nếu hiển thị sai. | Cần chính sách khôi phục khi dữ liệu đăng ký bị lỗi. |
-| Thảo luận miệng hầu hết quy tắc. | Ghi lại những quy tắc quan trọng thành ví dụ có thể test. |
-| Release bản thử ít rủi ro. | Phân quyền, review và kiểm chứng môi trường sử dụng thực theo chính sách. |
-| Chủ yếu đo khả năng tìm khóa. | Đo tỷ lệ đăng ký hoàn tất, lỗi dữ liệu, thời gian xử lý hỗ trợ và độ tin cậy. |
+| Observing filter interactions on fake data. | Testing permissions, capacity, network errors, duplicate enrollment, and data consistency. |
+| Quick fixes if display is wrong. | A recovery policy when enrollment data becomes corrupted. |
+| Verbal discussion of most rules. | Writing critical rules down as testable examples. |
+| Low-risk prototype release. | Access control, review, and verification in a realistic environment per policy. |
+| Mainly measuring course search capability. | Measuring enrollment completion rate, data errors, support handling time, and reliability. |
 
-**Bài học:** không nhất thiết đổi màu ngay khi quy mô đội giữ nguyên, nhưng **mức kiểm chứng và những ranh giới an toàn phải đổi khi hậu quả đổi**.
+**Lesson:** you do not necessarily change colors just because team size stayed the same, yet **verification rigor and safety boundaries must change when consequences change**.
 
-### 10.3. User story và ví dụ rủi ro
+### 10.3. User Story and Risk Examples
 
 **User story:**
 
-> Là học viên đã đăng nhập, tôi muốn đăng ký khóa miễn phí còn chỗ để tự tham gia học mà không phải nhờ nhân viên hỗ trợ.
+> As a logged-in learner, I want to enroll in a free course with available seats so that I can join on my own without asking support staff.
 
-Nhóm cần thống nhất với người có thẩm quyền nghiệp vụ về hành vi:
+The team must align on behavior with the business authority:
 
 ~~~gherkin
-Feature: Đăng ký khóa học miễn phí
+Feature: Free course enrollment
 
-  Scenario: Đăng ký thành công khi còn chỗ
-    Given học viên A đã đăng nhập và chưa đăng ký khóa X
-    And khóa X còn ít nhất một chỗ
-    When A xác nhận đăng ký khóa X
-    Then hệ thống lưu đúng một đăng ký hiệu lực cho A
-    And A thấy xác nhận thành công
+  Scenario: Successful enrollment when seats are available
+    Given learner A is logged in and not yet enrolled in course X
+    And course X has at least one available seat
+    When A confirms enrollment in course X
+    Then the system saves exactly one active enrollment for A
+    And A sees a success confirmation
 
-  Scenario: Gửi lại yêu cầu không tạo đăng ký trùng
-    Given A đã có đăng ký hiệu lực cho khóa X
-    When A gửi lại yêu cầu đăng ký khóa X
-    Then hệ thống không tạo đăng ký hiệu lực thứ hai
-    And A nhận được trạng thái đăng ký hiện tại
+  Scenario: Resubmitting a request does not create duplicate enrollment
+    Given A already has an active enrollment for course X
+    When A resubmits an enrollment request for course X
+    Then the system does not create a second active enrollment
+    And A receives the current enrollment status
 
-  Scenario: Hai học viên tranh chỗ cuối
-    Given khóa X chỉ còn một chỗ
-    When hai học viên hợp lệ đồng thời xác nhận đăng ký
-    Then tối đa một đăng ký mới được xác nhận
-    And số đăng ký hiệu lực không vượt sức chứa
+  Scenario: Two learners compete for the last seat
+    Given course X has only one seat remaining
+    When two eligible learners confirm enrollment concurrently
+    Then at most one new enrollment is confirmed
+    And the number of active enrollments does not exceed capacity
 
-  Scenario: Truy cập dữ liệu ngoài quyền
-    Given người dùng B không có quyền xem đăng ký của A
-    When B yêu cầu đọc thông tin đăng ký của A
-    Then hệ thống từ chối truy cập
+  Scenario: Unauthorized data access
+    Given user B does not have permission to view A's enrollment
+    When B requests to read A's enrollment details
+    Then the system denies access
 ~~~
 
-Các tình huống trên là **ví dụ hành vi**, chưa phải test tự động nếu chưa nối với mã kiểm thử. Chọn cách làm Crystal nhẹ không làm giảm nhu cầu có bằng chứng test tích hợp và kiểm tra quyền khi hậu quả có thể nghiêm trọng.
+These scenarios are **behavioral examples**, not yet automated tests until wired to test code. Choosing a lightweight Crystal approach does not reduce the need for integration test evidence and permission checks when consequences can be serious.
 
-### 10.4. Giai đoạn C — Nhiều nhóm và tích hợp thanh toán
+### 10.4. Phase C — Multiple Teams and Payment Integration
 
-Sau một giai đoạn phát triển, sản phẩm có khoảng **30 người phối hợp** ở các nhóm danh mục, đăng ký, thanh toán và hỗ trợ. Một tính năng hủy đăng ký có thể liên quan cả quản lý chỗ, đối soát học phí, hoàn tiền và email.
+After a growth phase, the product has around **30 people coordinating** across catalog, enrollment, payment, and support teams. A single cancellation feature may touch seat management, tuition reconciliation, refunds, and emails.
 
-Nhóm cần điều chỉnh **cả hai trục**:
+Teams must adjust **both axes**:
 
-- **Quy mô tăng:** hợp đồng API, trách nhiệm sở hữu, kiểm thử tương thích, phối hợp release và giải quyết phụ thuộc cần rõ hơn.
-- **Hậu quả tăng:** thanh toán sai hoặc mất dữ liệu có thể dẫn đến thiệt hại tài chính, rủi ro pháp lý/riêng tư; cần tăng mức kiểm soát và bằng chứng.
+- **Increased scale:** API contracts, ownership, compatibility testing, release coordination, and dependency resolution must be clearer.
+- **Increased consequences:** wrong payments or data loss can cause financial damage and legal/privacy exposure; controls and evidence must increase.
 
-Một phương án không nên làm:
+An approach to avoid:
 
-> “Vì đã có 30 người, từ nay tất cả thay đổi phải qua bốn hội đồng; không cần giao Increment nhỏ nữa.”
+> "Since we now have 30 people, from now on every change goes through four committees; no need to deliver small Increments anymore."
 
-Một phương án có mục đích hơn:
+A more purposeful approach:
 
-1. Thống nhất ranh giới sản phẩm, mục tiêu và trách nhiệm ưu tiên.
-2. Công bố hợp đồng API cùng chính sách thay đổi và kiểm tra tương thích.
-3. Giao các lát cắt tích hợp nhỏ có thể kiểm chứng.
-4. Dùng test hồi quy/contract/security tương xứng rủi ro.
-5. Công khai phụ thuộc và điều kiện release.
-6. Xem dữ liệu lỗi, thời gian chờ và phản hồi người dùng để điều chỉnh.
+1. Agree on product boundaries, goals, and priority accountability.
+2. Publish API contracts along with change policies and compatibility checks.
+3. Deliver small, verifiable integrated slices.
+4. Use regression/contract/security testing commensurate with risk.
+5. Make dependencies and release conditions visible.
+6. Inspect defect data, wait times, and user feedback to adapt.
 
-### 10.5. Điều gì thay đổi và điều gì phải giữ?
+### 10.5. What Changes and What Must Stay?
 
-| Tính chất | Giai đoạn A: bản thử nhỏ | Giai đoạn B: đăng ký thật | Giai đoạn C: nhiều nhóm + thanh toán |
+| Dimension | Phase A: Small Prototype | Phase B: Real Enrollment | Phase C: Multiple Teams + Payment |
 | --- | --- | --- | --- |
-| **Quy mô phối hợp** | Nhỏ. | Có thể giữ nhỏ. | Lớn hơn, nhiều phụ thuộc. |
-| **Hậu quả lỗi** | Chủ yếu bất tiện. | Dữ liệu sai, mất chỗ, riêng tư. | Có thể thiệt hại tài chính và ảnh hưởng nhiều người. |
-| **Giao tiếp** | Trực tiếp, liên tục. | Trực tiếp + ghi rõ quy tắc quan trọng. | Hợp đồng/tài liệu quyết định tra cứu được, nhịp phối hợp liên nhóm. |
-| **Kiểm chứng** | Test phù hợp, quan sát thử. | Test cạnh tranh, quyền và tích hợp. | Test liên dịch vụ, đối soát, an ninh, khôi phục theo rủi ro. |
-| **Bàn giao** | Bản thử nhỏ thường xuyên. | Increment đăng ký đáng tin cậy. | Increment tích hợp, release có kiểm soát khi cần. |
-| **Cải tiến** | Phản hồi người dùng trực tiếp. | Phản hồi + lỗi dữ liệu và vận hành. | Thêm số đo luồng liên nhóm, chất lượng toàn hành trình. |
+| **Coordination scale** | Small. | Can remain small. | Larger, many dependencies. |
+| **Failure consequence** | Mainly inconvenience. | Wrong data, lost seats, privacy. | Possible financial harm affecting many people. |
+| **Communication** | Direct, continuous. | Direct + clear written record of key rules. | Searchable contracts/decision records, cross-team cadence. |
+| **Verification** | Appropriate tests, trial observation. | Concurrency, permission, and integration tests. | Cross-service, reconciliation, security, recovery tests per risk. |
+| **Delivery** | Frequent small prototypes. | Reliable enrollment Increments. | Integrated Increments, controlled releases when needed. |
+| **Improvement** | Direct user feedback. | Feedback + data and operational defects. | Add cross-team flow metrics, end-to-end journey quality. |
 
-Điều **không đổi** là giá trị Agile: cộng tác, giao phần mềm hoạt động, nhận phản hồi, cải tiến liên tục và tôn trọng người dùng. Điều **phải thích ứng** là mức phối hợp và kiểm soát tương xứng với quy mô/hậu quả.
+What **does not change** are Agile values: collaboration, delivering working software, getting feedback, continuous improvement, and respecting users. What **must adapt** are the levels of coordination and control commensurate with scale and consequences.
 
-## 11. Xây một bộ thực hành tối thiểu cho tình huống của mình
+## 11. Building a Minimal Practice Set for Your Situation
 
-Một đội không cần chọn một phương pháp chỉ bằng tên màu. Họ có thể lập **bảng quyết định thực hành**:
+A team does not need to pick a methodology solely by color name. It can build a **practice decision table**:
 
-| Nhu cầu | Nhóm nhỏ / hậu quả thấp | Khi quy mô hoặc hậu quả tăng |
+| Need | Small Team / Low Consequence | When Scale or Consequence Increases |
 | --- | --- | --- |
-| **Mục tiêu và ưu tiên** | Một mục tiêu ngắn hạn, backlog có thứ tự, người chịu trách nhiệm rõ. | Đồng bộ mục tiêu và phụ thuộc giữa các nhóm, minh bạch quyền ưu tiên. |
-| **Trao đổi** | Trao đổi trực tiếp và demo ngắn. | Ghi quyết định quan trọng, hợp đồng và cơ chế thông báo. |
-| **Làm rõ yêu cầu** | Ví dụ hành vi đủ cho lát cắt sắp làm. | Truy vết thêm các yêu cầu/rủi ro quan trọng và tiêu chí kiểm chứng. |
-| **Tích hợp** | CI, code review, test phù hợp. | Contract test và integration test liên nhóm, phối hợp release. |
-| **Chất lượng** | DoD/điều kiện hoàn tất rõ. | Mức kiểm chứng, review và bằng chứng tăng theo rủi ro. |
-| **Theo dõi công việc** | Bảng đơn giản, ít WIP, chú ý item bị chặn. | Trực quan phụ thuộc, work item age và SLE của chuỗi bàn giao. |
-| **Phát hành** | Đưa bản thử vào sử dụng an toàn khi đạt chuẩn. | Kiểm soát quyền, giám sát, kế hoạch rollback/audit khi cần. |
-| **Cải tiến** | Retro ngắn, thay đổi nhỏ. | Đánh giá cả điểm nghẽn liên nhóm và sự cố hệ thống. |
+| **Goal and priority** | One short-term goal, ordered backlog, clear owner. | Align goals and dependencies across teams; transparent priority authority. |
+| **Communication** | Direct conversation and short demos. | Record key decisions, contracts, and notification mechanisms. |
+| **Requirement clarification** | Behavioral examples sufficient for the upcoming slice. | Add traceability of critical requirements/risks and verification criteria. |
+| **Integration** | CI, code review, appropriate tests. | Cross-team contract tests and integration tests, release coordination. |
+| **Quality** | Clear DoD / completion conditions. | Increase verification, review, and evidence commensurate with risk. |
+| **Work tracking** | Simple board, low WIP, watch blocked items. | Visualize dependencies, work item age, and SLE across handoff chains. |
+| **Release** | Safely put trial builds into use when ready. | Access controls, monitoring, rollback/audit plans when needed. |
+| **Improvement** | Short retros, small changes. | Also evaluate cross-team bottlenecks and system incidents. |
 
-### 11.1. Mẫu quyết định ngắn
+### 11.1. Short Decision Template
 
 ~~~text
-Sản phẩm/phạm vi: Đăng ký và quản lý khóa học trực tuyến
-Người dùng: Học viên đã đăng nhập và nhân viên hỗ trợ
-Quy mô phối hợp: 6 người trực tiếp, 1 dịch vụ ngoài nhóm
-Hậu quả thất bại đáng chú ý:
-  - Đăng ký vượt sức chứa / tạo bản ghi trùng
-  - Quyền truy cập thông tin học viên
-  - Gián đoạn giao tiếp với dịch vụ dữ liệu khóa học
+Product/Scope: Online course enrollment and management
+Users: Logged-in learners and support staff
+Coordination scale: 6 people directly, 1 external service
+Notable failure consequences:
+  - Enrollment exceeding capacity / duplicate records
+  - Access permissions for learner information
+  - Communication disruption with the course data service
 
-Định hướng cách làm:
-  - Giao tiếp gần và demo thường xuyên như nhóm nhỏ
-  - Ghi quy tắc nghiệp vụ bằng ví dụ có thể kiểm chứng
-  - CI + test tích hợp trường hợp đồng thời + kiểm tra quyền
-  - Hợp đồng API với dịch vụ ngoài nhóm
-  - Phần tăng trưởng chỉ Done khi đạt chuẩn chất lượng đã thống nhất
+Working approach:
+  - Close communication and frequent demos like a small team
+  - Capture business rules as verifiable examples
+  - CI + concurrency integration tests + permission checks
+  - API contract with the external service
+  - An Increment is Done only when it meets agreed quality standards
 
-Chính sách phản hồi:
-  - Nhận phản hồi từ học viên thử nghiệm sau Increment dùng được
-  - Xem blocker, lỗi và chất lượng trong buổi cải tiến định kỳ
+Feedback policy:
+  - Gather feedback from pilot learners after usable Increments
+  - Review blockers, defects, and quality in periodic improvement sessions
 
-Điều kiện xem lại:
-  - Khi tăng số nhóm, thêm thanh toán, thay đổi rủi ro,
-    hoặc thời gian chờ/lỗi vượt mức có thể chấp nhận
+Review triggers:
+  - When team count grows, payments are added, risks change,
+    or wait times/defects exceed acceptable levels
 ~~~
 
-Không cần biến bảng này thành tài liệu hàng chục trang. **Một trang quyết định đủ rõ** có thể hữu ích hơn bộ quy trình dài không được áp dụng.
+Do not turn this table into a multi-dozen-page document. **A single clear decision page** can be far more useful than a lengthy process manual nobody follows.
 
-### 11.2. Định nghĩa điều kiện hoàn tất cho từng loại kết quả
+### 11.2. Defining Completion Conditions for Each Result Type
 
-Nếu nhóm dùng Scrum, **Definition of Done (DoD)** là cam kết chính thức của Increment. Nếu không dùng Scrum, nhóm vẫn nên có **chính sách hoàn tất minh bạch** cho công việc và sản phẩm.
+If a team uses Scrum, the **Definition of Done (DoD)** is the formal commitment for the Increment. If not using Scrum, the team should still maintain a **transparent completion policy** for work and product outputs.
 
-Một lát cắt đăng ký có thể yêu cầu:
+An enrollment slice might require:
 
-- [ ] Hành vi và trường hợp lỗi quan trọng đã được xác minh.
-- [ ] Các thành phần giao diện, API và dữ liệu hoạt động cùng nhau.
-- [ ] Không tạo đăng ký trùng hoặc vượt sức chứa trong các trường hợp kiểm thử bắt buộc.
-- [ ] Quyền truy cập và dữ liệu cá nhân được bảo vệ theo chính sách.
-- [ ] Test và review cần thiết đã đạt trên bản tích hợp.
-- [ ] Công cụ giám sát, hợp đồng API/tài liệu chịu ảnh hưởng được cập nhật khi cần.
-- [ ] Có bằng chứng rằng phần mềm có thể sử dụng trong phạm vi công bố.
+- [ ] Core behaviors and critical failure cases verified.
+- [ ] UI, API, and data components work together.
+- [ ] No duplicate enrollments or over-capacity bookings in mandatory test scenarios.
+- [ ] Access permissions and personal data protected per policy.
+- [ ] Required tests and reviews passed on the integrated build.
+- [ ] Monitoring tools and affected API contracts/docs updated as needed.
+- [ ] Evidence that the software is usable within the announced scope.
 
-**Crystal không tạo ra ngoại lệ với chất lượng.** Nếu một yêu cầu quan trọng chưa đạt, phải minh bạch và tiếp tục khắc phục thay vì đổi nhãn trạng thái để báo hoàn thành.
+**Crystal creates no exception for quality.** If an important requirement is not met, be transparent and keep fixing it rather than flipping a status label to report completion.
 
-## 12. Crystal, Scrum, Kanban và XP: khác nhau và bổ trợ thế nào?
+## 12. Crystal, Scrum, Kanban, and XP: How Do They Differ and Complement Each Other?
 
-| Góc nhìn | Crystal | Scrum | Kanban | Extreme Programming (XP) |
+| Perspective | Crystal | Scrum | Kanban | Extreme Programming (XP) |
 | --- | --- | --- | --- | --- |
-| **Câu hỏi trọng tâm** | Chọn và điều chỉnh cách làm nào theo con người, quy mô và criticality? | Tạo giá trị cho vấn đề phức tạp qua khung trách nhiệm, sự kiện và artifact thế nào? | Làm sao định nghĩa, quản lý và cải thiện flow? | Làm sao phát triển phần mềm có phản hồi kỹ thuật và chất lượng cao? |
-| **Cấu trúc** | Họ phương pháp, các biến thể tùy bối cảnh. | Scrum Team, Sprint, 5 events, 3 artifacts và commitments. | Definition of Workflow, quản lý WIP, flow metrics và cải tiến. | Các giá trị, nguyên tắc và thực hành kỹ thuật. |
-| **Nhịp phản hồi** | Bàn giao thường xuyên, reflective improvement. | Sprint có timebox và Review/Retrospective. | Luồng liên tục và các nhịp phản hồi phù hợp. | Test nhanh, tích hợp và phản hồi thường xuyên. |
-| **Định hướng quy mô** | Quy mô và criticality là hai yếu tố chọn biến thể. | Không dùng màu hay ma trận criticality để phân biến thể. | Có thể áp dụng cho nhiều workflow, điều chỉnh chính sách theo thực tế. | Tập trung khả năng phát triển phần mềm, cần thích ứng khi mở rộng phối hợp. |
-| **Kiểm soát chất lượng** | Tăng mức kiểm chứng theo hậu quả; dùng kỹ thuật phù hợp. | DoD chính thức cho Increment. | Chính sách Started/Finished và điều kiện chuyển trạng thái. | TDD, refactoring, CI, pairing và các kỹ thuật tương ứng. |
+| **Central question** | What way of working to select and adapt by people, size, and criticality? | How to create value for complex problems via a framework of accountabilities, events, and artifacts? | How to define, manage, and improve flow? | How to develop software with fast technical feedback and high quality? |
+| **Structure** | Family of methodologies; variants depend on context. | Scrum Team, Sprint, 5 events, 3 artifacts, and commitments. | Definition of Workflow, WIP management, flow metrics, and improvement. | Values, principles, and engineering practices. |
+| **Feedback cadence** | Frequent delivery, reflective improvement. | Timeboxed Sprints plus Review/Retrospective. | Continuous flow and suitable feedback cadences. | Fast tests, integration, and frequent feedback. |
+| **Scaling orientation** | Size and criticality are the two factors for choosing variants. | Does not use colors or a criticality matrix to classify variants. | Applies to many workflows; policies adapt to reality. | Focuses on software engineering capability; must adapt when scaling coordination. |
+| **Quality control** | Increase verification rigor with consequences; choose suited techniques. | Formal DoD for the Increment. | Started/Finished policies and state transition conditions. | TDD, refactoring, CI, pairing, and related techniques. |
 
-### 12.1. Có thể kết hợp mà không nhập nhằng?
+### 12.1. Can They Be Combined Without Ambiguity?
 
-Ví dụ một Scrum Team 7 người có thể:
+For instance, a 7-person Scrum Team can:
 
-- Dùng **Scrum** cho Product Goal, Sprint Goal, Sprint Planning, Review và DoD.
-- Dùng **Kanban** trên Sprint Backlog để giới hạn WIP và thấy item bị chặn.
-- Dùng **XP** cho TDD, CI, pair programming và refactoring.
-- Dùng **tư duy Crystal** để tự hỏi những thực hành này có phù hợp quy mô và hậu quả hệ thống hay chưa.
+- Use **Scrum** for Product Goal, Sprint Goal, Sprint Planning, Review, and DoD.
+- Use **Kanban** on the Sprint Backlog to limit WIP and see blocked items.
+- Use **XP** for TDD, CI, pair programming, and refactoring.
+- Use **Crystal thinking** to ask whether these practices fit current team scale and system consequences.
 
-Nhóm phải làm rõ **thành phần nào là yêu cầu của Scrum đang áp dụng**, thực hành nào là lựa chọn bổ sung. Nếu tuyên bố dùng Scrum nhưng tự ý bỏ các accountability hoặc artifact của nó, không nên mô tả đó là “Scrum đầy đủ” chỉ vì cách kết hợp có tên nghe hợp lý.
+The team must make clear **which parts are required by the Scrum framework being applied** and which practices are optional additions. If claiming to use Scrum while arbitrarily dropping its accountabilities or artifacts, do not describe it as "full Scrum" merely because the combined name sounds reasonable.
 
-### 12.2. Không có phương pháp nào thay thế việc hiểu sản phẩm
+### 12.2. No Methodology Replaces Understanding the Product
 
-Một bộ nghi thức không giúp nhóm biết người học cần gì nếu họ không nhận phản hồi người dùng. Một pipeline test xanh không chứng minh giải pháp có giá trị nếu tính năng ít ai sử dụng. Ngược lại, phản hồi tốt không bù được lỗi dữ liệu hoặc vi phạm quyền truy cập.
+A set of ceremonies cannot tell a team what learners need if it never gets user feedback. A green test pipeline does not prove a solution is valuable if nobody uses the feature. Conversely, positive user feedback does not compensate for corrupted data or broken access controls.
 
-**Lựa chọn phương pháp là phương tiện** để tạo giá trị, có chất lượng và học hỏi trong điều kiện hiện tại, không phải đích đến tự thân.
+**Choosing a methodology is a means** to create value, maintain quality, and learn under current conditions—not an end in itself.
 
-## 13. Nhóm phân tán và kiến thức khó chia sẻ: điều chỉnh Crystal ra sao?
+## 13. Distributed Teams and Hard-to-Share Knowledge: How to Adapt Crystal?
 
-Một nhóm 6 người làm ở ba múi giờ có thể có **chi phí truyền thông** không giống sáu người làm cùng phòng. Khái niệm osmotic communication nhắc ta rằng giao tiếp tốt thường có tính tự nhiên, nhưng không thể dựa vào những cuộc trao đổi tình cờ khi mọi người ít trùng giờ.
+A 6-person team across three time zones can face a very different **communication cost** from six people in the same room. Osmotic communication reminds us that good communication often happens naturally, yet you cannot rely on chance conversations when hours barely overlap.
 
-### 13.1. Tạo cơ chế thay thế giao tiếp thẩm thấu
+### 13.1. Creating Alternatives to Osmotic Communication
 
-| Rủi ro | Thực hành nhẹ có thể dùng |
+| Risk | Lightweight Practice to Try |
 | --- | --- |
-| Quyết định kỹ thuật bị mất sau cuộc gọi | Ghi quyết định và lý do ngắn vào nơi tra cứu chung. |
-| API thay đổi mà nhóm liên quan không biết | Dùng contract test, changelog và kênh thông báo đúng người. |
-| Thành viên mới khó hiểu sản phẩm | Duy trì ví dụ nghiệp vụ, hướng dẫn chạy/test và pairing. |
-| Người cần trả lời ở múi giờ khác | Công bố thời gian phản hồi kỳ vọng, đầu mối dự phòng và câu hỏi có bối cảnh đầy đủ. |
-| Họp quá nhiều làm mất tập trung | Phân biệt nội dung cần trao đổi đồng bộ với thông tin có thể bất đồng bộ. |
-| Lỗi bảo mật/riêng tư bị đưa lên kênh công khai | Định nghĩa kênh và quyền truy cập phù hợp cho dữ liệu nhạy cảm. |
+| Technical decisions lost after a call | Record the decision and brief rationale in a shared searchable location. |
+| API changes unknown to dependent teams | Use contract tests, changelogs, and channels notifying the right people. |
+| New members struggle to understand the product | Maintain behavioral examples, run/test guides, and pairing. |
+| People needed for answers are in another time zone | Publish expected response windows, backup contacts, and full-context questions. |
+| Too many meetings disrupt focus | Distinguish topics needing synchronous discussion from async updates. |
+| Security/privacy bugs posted to public channels | Define dedicated channels and access permissions for sensitive data. |
 
-### 13.2. Không phải mọi vấn đề đều giải quyết bằng công cụ chat
+### 13.2. Not Every Problem Is Solved by Chat Tools
 
-Một kênh chat nhiều tin nhắn nhưng thiếu quyết định cuối cùng có thể gây khó hiểu hơn một tài liệu ngắn. Với những điều quan trọng và lâu dài, cần **ghi kết luận có thể tra cứu**. Với thảo luận phức tạp hoặc nhạy cảm, cần tổ chức cuộc trao đổi có người liên quan, sau đó tóm tắt quyết định và bước tiếp theo.
+A chat channel full of messages without a final decision can be harder to follow than a brief document. For important and long-lived matters, **record conclusions in a searchable place**. For complex or sensitive discussions, hold a conversation with the relevant people, then summarize the decision and next steps.
 
-Độ “nhẹ” của cách làm phải được đánh giá bằng **chi phí giao tiếp và chất lượng quyết định thật**, không bằng số lượng tài liệu ít nhất.
+How "lightweight" an approach is must be judged by **communication cost and real decision quality**, not by having the fewest documents.
 
-## 14. Đánh giá xem phương pháp được chọn có còn phù hợp không
+## 14. Evaluating Whether the Chosen Method Still Fits
 
-Crystal nhấn mạnh **reflective improvement**, vì vậy chọn cách làm không phải quyết định một lần.
+Crystal emphasizes **reflective improvement**, so choosing a way of working is never a one-time decision.
 
-### 14.1. Theo dõi kết quả và chi phí phối hợp
+### 14.1. Tracking Results and Coordination Cost
 
-| Tín hiệu | Câu hỏi cần xem | Lưu ý |
+| Signal | Question to Ask | Note |
 | --- | --- | --- |
-| **Increment/khả năng dùng được** | Đã giao hành vi sản phẩm nào thực sự hoạt động? | Không đếm prototype hoặc mã chưa tích hợp như Increment hoàn tất. |
-| **Thời gian tới phản hồi** | Từ ý tưởng đến lúc học được điều quan trọng mất bao lâu? | Phản hồi nhanh nhưng từ sai đối tượng có thể gây hiểu lầm. |
-| **Cycle time / work item age** | Các hạng mục bị chặn và chờ lâu ở đâu? | Thống nhất mốc Started/Finished. |
-| **WIP và throughput** | Có quá nhiều việc dở hoặc quá ít việc hoàn tất? | Không xem số ticket là giá trị; phụ thuộc cách chia việc. |
-| **Lỗi và rework** | Những sai lệch nào lặp lại, được phát hiện sớm hay muộn? | Tránh dùng số lỗi để quy trách nhiệm cá nhân. |
-| **Thời gian chờ liên nhóm** | Hợp đồng, môi trường và quyết định bị chậm ở bước nào? | Tìm nguyên nhân toàn chuỗi giá trị, không chỉ trong từng team. |
-| **Khả năng truy vết và phục hồi** | Có đủ bằng chứng để hiểu thay đổi và khôi phục sự cố? | Mức yêu cầu tăng theo criticality. |
-| **Outcome người dùng** | Người dùng thực hiện tác vụ tốt hơn, rủi ro giảm không? | Kiểm tra dữ liệu nền và ảnh hưởng ngoại cảnh. |
-| **Sức khỏe nhóm** | Có quá tải, gián đoạn hoặc sợ nêu vấn đề không? | Thông tin cần được sử dụng tôn trọng và bảo mật. |
+| **Increment / usability** | What actually working product behavior was delivered? | Do not count prototypes or unintegrated code as completed Increments. |
+| **Time to feedback** | How long from idea to learning something important? | Fast feedback from the wrong audience can mislead. |
+| **Cycle time / work item age** | Where are items blocked and waiting longest? | Agree on Started/Finished boundaries. |
+| **WIP and throughput** | Is too much work half-done or too little finished? | Do not treat ticket count as value; depends on work splitting. |
+| **Defects and rework** | Which discrepancies recur, and are they found early or late? | Avoid using defect counts to blame individuals. |
+| **Cross-team wait time** | At which step do contracts, environments, and decisions stall? | Look for causes across the whole value chain, not only inside one team. |
+| **Traceability and recovery** | Is there enough evidence to understand changes and recover from incidents? | Required rigor scales with criticality. |
+| **User outcome** | Do users complete tasks better and are risks reduced? | Check baseline data and external factors. |
+| **Team health** | Is there overload, constant interruption, or fear of speaking up? | Use such information respectfully and confidentially. |
 
-### 14.2. Ví dụ phân tích kết quả mà không quy nhân quả vội
+### 14.2. Example of Analyzing Results Without Jumping to Causation
 
-Một nhóm nhỏ có dữ liệu minh họa:
+A small team has illustrative data:
 
-- Trước khi cải tiến, cycle time trung vị của các lát cắt tương tự là **9 ngày**.
-- Sau khi dùng contract test và review sớm, trung vị là **6 ngày**.
-- Số lần lỗi tích hợp được phát hiện sau khi bàn giao cũng giảm.
+- Before improvement, median cycle time for similar slices was **9 days**.
+- After adopting contract tests and early review, median cycle time was **6 days**.
+- Integration defects found after handoff also fell.
 
-Đây có thể là tín hiệu tích cực, nhưng phải kiểm tra **loại/kích thước công việc, mức rủi ro, định nghĩa Done và quy mô nhóm có còn tương đương không**. Nếu giai đoạn sau toàn việc dễ hơn, không thể quy toàn bộ cải thiện cho phương pháp.
+This may be a positive signal, yet you must check **whether work types/sizes, risk level, Definition of Done, and team size remained comparable**. If the later period contained mostly easier work, you cannot attribute all improvement to the method.
 
-### 14.3. Dấu hiệu nên điều chỉnh cách làm
+### 14.3. Signs It Is Time to Adjust the Method
 
-- Sản phẩm từ thử nghiệm chuyển sang xử lý giao dịch hoặc dữ liệu quan trọng.
-- Số nhóm phối hợp tăng, hợp đồng API trở thành nguồn lỗi chính.
-- Có thêm nghĩa vụ kiểm tra, báo cáo hoặc chứng nhận.
-- Nhóm chuyển từ cùng địa điểm sang phân tán.
-- Hạng mục thường bị chặn vì những quyết định không rõ người chịu trách nhiệm.
-- Có nhiều lỗi sau phát hành dù throughput tăng.
-- Người dùng chưa nhận được giá trị dù bảng công việc trông thông suốt.
+- The product moves from prototype to processing transactions or critical data.
+- The number of coordinating teams grows and API contracts become a main source of bugs.
+- New verification, reporting, or certification obligations appear.
+- The team shifts from co-located to distributed.
+- Items frequently stall because decisions lack a clear owner.
+- Post-release defects rise even as throughput increases.
+- Users do not gain value even though the work board looks smooth.
 
-Không phải mọi tín hiệu đều yêu cầu đổi “màu Crystal”. Đôi khi **chỉ một cải tiến nhỏ về test, vai trò quyết định hoặc chính sách tích hợp** đã đủ.
+Not every signal requires changing "Crystal colors." Sometimes **a single small improvement in testing, decision ownership, or integration policy** is enough.
 
-## 15. Quy trình thực hành để chọn và tinh chỉnh cách làm
+## 15. Practical Process to Choose and Tune a Way of Working
 
-### Bước 1 — Xác định sản phẩm và kết quả mong muốn
+### Step 1 — Clarify the Product and Desired Outcomes
 
-Nêu rõ người dùng, ranh giới sản phẩm, mục tiêu giá trị và phần khả năng cần giao. Tránh bắt đầu bằng câu “chúng ta phải dùng Crystal Orange” trước khi biết bài toán.
+State the users, product boundaries, value goals, and capabilities to deliver. Avoid starting with "we must use Crystal Orange" before understanding the problem.
 
-### Bước 2 — Đếm quy mô **phối hợp thực tế**
+### Step 2 — Count the **Actual Coordination Scale**
 
-Ai phải trao đổi để tạo ra phần mềm đúng? Có một đội hay nhiều đội? Những quyết định nào cần cùng hiểu? Nhóm có phân tán hoặc phụ thuộc nhà cung cấp ngoài tổ chức không?
+Who must communicate to build the right software? One team or multiple teams? Which decisions require shared understanding? Is the team distributed or dependent on external vendors?
 
-### Bước 3 — Đánh giá hậu quả của các kịch bản thất bại
+### Step 3 — Assess Consequences of Failure Scenarios
 
-Liệt kê điều có thể sai và ảnh hưởng tới người dùng, tiền, dữ liệu, vận hành hoặc tính mạng. Xác minh với người có thẩm quyền về nghiệp vụ, bảo mật, an toàn và pháp lý nếu cần. Đừng chỉ lấy “độ ưu tiên” hoặc doanh thu của tính năng làm criticality.
+List what could go wrong and affect users, money, data, operations, or life. Verify with business, security, safety, and legal authorities when needed. Do not equate feature "priority" or revenue alone with criticality.
 
-### Bước 4 — Xác định các thực hành cốt lõi
+### Step 4 — Establish the Core Practices
 
-Giữ cơ hội nhận phản hồi sớm, giao phần mềm hoạt động, giao tiếp hiệu quả, an toàn để nêu vấn đề, tập trung và môi trường kỹ thuật hỗ trợ chất lượng.
+Preserve opportunities for early feedback, working software delivery, effective communication, safety to raise concerns, focus, and a technical environment supporting quality.
 
-### Bước 5 — Bổ sung phối hợp và kiểm chứng theo hai trục
+### Step 5 — Add Coordination and Verification Along Both Axes
 
-Quy mô tăng thì thêm hợp đồng, chủ sở hữu và cơ chế phối hợp. Hậu quả tăng thì thêm quản lý rủi ro, kiểm thử, truy vết và kiểm soát. Những điều bổ sung phải có **lý do, người chịu trách nhiệm và bằng chứng**.
+As scale rises, add contracts, owners, and coordination mechanisms. As consequences rise, add risk management, testing, traceability, and controls. Additions must have **a reason, an owner, and evidence**.
 
-### Bước 6 — Thử phương pháp với một phần giá trị có thể giao
+### Step 6 — Trial the Method on a Deliverable Value Slice
 
-Chọn lát cắt nhỏ nhưng có nghĩa, áp dụng chính sách chất lượng, giao cho đối tượng kiểm chứng phù hợp. Nếu công việc chỉ là spike khám phá, mô tả trung thực kết quả học hỏi, không gọi là Increment chức năng khi chưa có khả năng sử dụng.
+Pick a small yet meaningful slice, apply quality policies, and deliver to appropriate validators. If the work is only an exploratory spike, state learning results honestly rather than calling it a functional Increment before it is usable.
 
-### Bước 7 — Kiểm tra và điều chỉnh
+### Step 7 — Inspect and Adapt
 
-Dựa vào lỗi, phản hồi, thời gian chờ, WIP, phụ thuộc và cảm nhận của người trực tiếp làm. Nếu thêm một cuộc họp không giải quyết được vấn đề phối hợp, hãy thay hoặc bỏ nó. Nếu test hiện tại không phát hiện lỗi nghiêm trọng, cần tăng kiểm chứng, không giữ cách làm chỉ vì tên màu.
+Rely on defects, feedback, wait times, WIP, dependencies, and input from the people doing the work. If an added meeting does not solve a coordination problem, replace or drop it. If current tests miss severe bugs, increase verification rather than keeping a practice merely for the color name.
 
 ~~~mermaid
 flowchart LR
-    A["Mục tiêu & người dùng"] --> B["Quy mô phối hợp"]
-    B --> C["Hậu quả khi thất bại"]
-    C --> D["Chọn thực hành & kiểm soát"]
-    D --> E["Giao lát cắt có kiểm chứng"]
-    E --> F["Đo giá trị, flow và chất lượng"]
+    A["Goals & users"] --> B["Coordination scale"]
+    B --> C["Consequences of failure"]
+    C --> D["Select practices & controls"]
+    D --> E["Deliver verified slice"]
+    E --> F["Measure value, flow, and quality"]
     F --> G["Reflective improvement"]
-    G -. "Bối cảnh và rủi ro đổi" .-> B
+    G -. "Context and risks change" .-> B
 ~~~
 
-## 16. Những phản mẫu thường gặp khi áp dụng Crystal
+## 16. Common Anti-Patterns When Applying Crystal
 
-| Phản mẫu | Hậu quả | Cách điều chỉnh |
+| Anti-Pattern | Consequence | Adjustment |
 | --- | --- | --- |
-| **Chọn màu chỉ theo tổng nhân viên công ty** | Không phản ánh quy mô nhóm thực sự phải phối hợp. | Xác định ranh giới sản phẩm và số người phụ thuộc trực tiếp. |
-| **Nhầm màu đậm là trình độ trưởng thành cao** | Thêm thủ tục không cần thiết cho đội nhỏ. | Chọn mức cấu trúc theo chi phí giao tiếp và rủi ro. |
-| **Nhóm nhỏ thì không cần tài liệu/test** | Tri thức bị mất, lỗi khó phát hiện, rủi ro vận hành tăng. | Ghi điều quan trọng và dùng kiểm chứng phù hợp. |
-| **Hậu quả thất bại cao nhưng vẫn dùng quy trình demo** | Không đủ bằng chứng an toàn hoặc chất lượng. | Quản lý rủi ro, tăng kiểm tra và tuân thủ chuẩn chuyên ngành. |
-| **Càng nhiều người càng phải họp nhiều** | Chuyển ngữ cảnh tăng, không giảm lỗi hợp đồng. | Dùng tài liệu, test hợp đồng và kênh quyết định rõ. |
-| **Coi feedback người dùng thay thế review kỹ thuật** | Tính năng được thích nhưng không đáng tin cậy. | Kết hợp outcome, acceptance criteria và kiểm thử chất lượng. |
-| **Đếm story point hoặc ticket làm thước đo duy nhất** | Tối ưu số liệu, không thấy giá trị hoặc lỗi. | Đo Increment, outcome, flow và chất lượng. |
-| **Không có quyền ưu tiên rõ** | Yêu cầu stakeholder mâu thuẫn khiến nhóm đổi hướng liên tục. | Có đầu mối chịu trách nhiệm giá trị và backlog order. |
-| **Áp dụng nguyên kiểu làm việc cùng phòng cho nhóm phân tán** | Quyết định bị bỏ sót, phụ thuộc bị chặn. | Tạo kênh bất đồng bộ và ghi quyết định quan trọng. |
-| **Chỉ giao prototype rồi gọi là đã giao giá trị** | Người dùng không thể sử dụng thật; rủi ro tích hợp đến muộn. | Phân biệt thử nghiệm khám phá và Increment đạt chuẩn. |
-| **Đổi mọi thứ khi có một lỗi** | Tăng biến động, không biết thay đổi nào tạo tác dụng. | Thử cải tiến nhỏ, đo kết quả và kiểm soát rủi ro. |
-| **Né quản lý rủi ro vì “Agile phải nhẹ”** | Có thể gây thiệt hại tài chính, riêng tư hoặc an toàn. | Giữ nguyên các nghĩa vụ bắt buộc, thích ứng hình thức thực hiện. |
-| **Sao chép Crystal Clear như công thức cố định** | Bỏ qua khác biệt về criticality, đội ngũ và phụ thuộc. | Tùy biến trên bằng chứng và đánh giá định kỳ. |
+| **Choosing a color solely by company headcount** | Fails to reflect actual team coordination scale. | Define product boundaries and directly dependent people. |
+| **Mistaking darker colors for higher maturity** | Adds unnecessary overhead for small teams. | Choose structure level based on communication cost and risk. |
+| **Small team needs no documentation or tests** | Knowledge lost, bugs hard to catch, operational risk rises. | Record essentials and apply commensurate verification. |
+| **High failure consequences but still using demo-grade process** | Insufficient safety or quality evidence. | Manage risks, tighten checks, and follow domain standards. |
+| **More people automatically means more meetings** | Context switching rises without reducing contract defects. | Use docs, contract tests, and clear decision channels. |
+| **Treating user feedback as a substitute for technical review** | Liked features that are unreliable. | Combine outcomes, acceptance criteria, and quality testing. |
+| **Counting story points or tickets as the sole metric** | Optimizing numbers without seeing value or bugs. | Measure Increments, outcomes, flow, and quality. |
+| **No clear priority authority** | Conflicting stakeholder asks force constant context switches. | Designate an owner accountable for value and backlog order. |
+| **Applying co-located habits unchanged to distributed teams** | Decisions missed, dependencies blocked. | Build async channels and record key decisions. |
+| **Delivering only prototypes and claiming value delivered** | Users cannot really use it; integration risk arrives late. | Distinguish exploratory experiments from standard-compliant Increments. |
+| **Changing everything after one defect** | Adds instability; impossible to tell which change worked. | Try small improvements, measure results, control risks. |
+| **Avoiding risk management because "Agile must be light"** | Can cause financial, privacy, or safety harm. | Keep mandatory obligations intact; adapt how they are fulfilled. |
+| **Copying Crystal Clear as a fixed recipe** | Ignores differences in criticality, team makeup, and dependencies. | Tailor based on evidence and review periodically. |
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài tập 1 — Chọn cách làm theo hai trục
+### Exercise 1 — Choosing an Approach Along Two Axes
 
-Xét bốn tình huống:
+Consider four situations:
 
-| Tình huống | Quy mô phối hợp | Hậu quả nếu lỗi |
+| Situation | Coordination Scale | Consequence if Broken |
 | --- | --- | --- |
-| A — Prototype bộ lọc khóa học với dữ liệu giả | 5 người | Chủ yếu bất tiện, dễ phục hồi. |
-| B — Hệ thống thu học phí thật | 5 người | Có thể gây thiệt hại tài chính và rủi ro dữ liệu. |
-| C — Trang cung cấp thông tin khóa học có nhiều nhóm biên tập/kỹ thuật | 35 người | Chủ yếu ảnh hưởng trải nghiệm và hiệu quả vận hành. |
-| D — Nền tảng có nhiều nhóm xử lý giao dịch quan trọng | 35 người | Hậu quả tài chính và riêng tư nghiêm trọng. |
+| A — Course filter prototype with fake data | 5 people | Mainly inconvenience, easy recovery. |
+| B — Real tuition collection system | 5 people | Can cause financial loss and data risk. |
+| C — Course info pages across multiple editorial/engineering teams | 35 people | Mainly affects UX and operational efficiency. |
+| D — Multi-team platform handling critical transactions | 35 people | Severe financial and privacy consequences. |
 
-**Yêu cầu:** với mỗi tình huống, nêu những thực hành phối hợp và kiểm chứng tối thiểu. Có nên chọn một màu Crystal chỉ bằng số người không?
+**Task:** for each situation, name minimal coordination and verification practices. Should a Crystal color be chosen by headcount alone?
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
-- **A:** giao tiếp gần, giao bản thử nhỏ thường xuyên, test cơ bản và phản hồi người dùng.
-- **B:** dù quy mô nhỏ, cần tăng review, test giao dịch/đối soát, bảo mật, truy vết và khôi phục theo chính sách.
-- **C:** làm rõ hợp đồng/đầu mối, nhịp tích hợp và cách truyền thông, tránh phê duyệt không cần thiết.
-- **D:** cần **cả** điều phối liên nhóm và các kiểm soát chất lượng/rủi ro nghiêm ngặt.
+- **A:** close communication, frequent small trial deliveries, basic tests, and user feedback.
+- **B:** despite small size, increase review, transaction/reconciliation tests, security, traceability, and recovery per policy.
+- **C:** clarify contracts/contacts, integration cadence, and communication paths; avoid unnecessary approvals.
+- **D:** requires **both** cross-team coordination and strict quality/risk controls.
 
-Không thể suy phương pháp chỉ từ số người; phải đánh giá thêm hậu quả, phụ thuộc và các yêu cầu áp dụng.
+Method cannot be inferred from headcount alone; consequences, dependencies, and applicable requirements must also be evaluated.
 
-### Bài tập 2 — Phân biệt criticality với priority
+### Exercise 2 — Distinguishing Criticality from Priority
 
-Một đội có hai việc:
+A team has two tasks:
 
-1. Giao banner tuyển sinh trước sự kiện ngày mai.
-2. Sửa khả năng ghi nhận thanh toán trùng ở chức năng ít được thay đổi nhưng đang có rủi ro thực.
+1. Deliver an admissions banner before tomorrow's event.
+2. Fix a duplicate-payment recording risk in an infrequently changed feature where real risk exists.
 
-**Câu hỏi:**
+**Questions:**
 
-- Việc nào có tính cấp thiết theo lịch cao?
-- Việc nào có thể có hậu quả lỗi nghiêm trọng?
-- Có thể dùng duy nhất điểm giá trị tính năng để xếp mức kiểm chứng không?
-- Nếu đang xảy ra sự cố thanh toán, ai cần được thông báo và áp dụng quy trình nào?
+- Which item has high schedule urgency?
+- Which item carries severe failure consequences?
+- Can a feature value score alone determine verification rigor?
+- If a payment incident is currently happening, who must be notified and which procedure applies?
 
-**Gợi ý:** banner có deadline rõ nhưng không tự động có criticality cao; lỗi thanh toán có thể gây tổn thất lớn và cần kiểm soát/ứng cứu phù hợp. Ưu tiên và criticality là **hai chiều quyết định khác nhau**; sự cố thực phải được xử lý theo chính sách.
+**Hint:** the banner has a clear deadline but not automatically high criticality; a payment bug can cause major losses and needs commensurate controls and incident response. Priority and criticality are **two distinct decision dimensions**; real incidents must follow policy.
 
-### Bài tập 3 — Chọn thực hành Crystal Clear cho nhóm nhỏ
+### Exercise 3 — Picking Crystal Clear Practices for a Small Team
 
-Một đội 6 người phát triển sản phẩm nội bộ với hậu quả lỗi thấp. Tuy nhiên họ:
+A 6-person team builds an internal product with low failure consequences. However, they:
 
-- Chỉ tích hợp một lần mỗi tháng.
-- Không có test tự động.
-- Người dùng chỉ được xem demo sau ba tháng.
-- Thành viên ngại báo khi ước lượng sai.
+- Integrate only once a month.
+- Have no automated tests.
+- Let users see demos only after three months.
+- Feel afraid to report when estimates were wrong.
 
-**Yêu cầu:** chọn bốn thay đổi gắn với các thuộc tính Crystal Clear, nêu bằng chứng để biết hiệu quả.
+**Task:** choose four changes tied to Crystal Clear properties and state evidence to check effectiveness.
 
-**Gợi ý:** tăng frequent integration và kiểm thử tự động, giao lát cắt nhỏ cho người dùng thường xuyên, tạo an toàn để lên tiếng, tổ chức reflective improvement với hành động cụ thể. Đo thời gian nhận phản hồi, lỗi tích hợp, work item age và số Increment có thể dùng.
+**Hint:** increase frequent integration and automated tests, deliver small slices to users regularly, build safety to speak up, and run reflective improvement with concrete actions. Measure time to feedback, integration bugs, work item age, and usable Increments.
 
-### Bài tập 4 — Từ một nhóm thành ba nhóm
+### Exercise 4 — Growing from One Team to Three Teams
 
-Một sản phẩm phát triển từ 7 người lên ba đội, tổng khoảng 27 người. Những vấn đề xuất hiện:
+A product grows from 7 people to three teams, ~27 people total. Problems emerge:
 
-- API thay đổi nhưng không thông báo.
-- Các nhóm dùng định nghĩa Done khác nhau.
-- Một tính năng được gọi Done ở backend nhưng frontend vẫn chưa dùng được.
-- Release chung bị chậm vì môi trường tích hợp.
+- APIs change without notice.
+- Teams use different Definitions of Done.
+- A feature is marked Done in backend while frontend still cannot use it.
+- Shared releases stall due to the integration environment.
 
-**Yêu cầu:** đề xuất năm cơ chế phối hợp **có mục đích**, và nêu cơ chế nào có thể thay bằng tự động hóa.
+**Task:** propose five **purposeful** coordination mechanisms and identify which can be replaced by automation.
 
-**Gợi ý:** hợp đồng API + contract test; DoD chung cho luồng tích hợp; chủ sở hữu phụ thuộc; tích hợp sớm và môi trường ổn định; lịch/thông báo thay đổi; kiểm tra flow liên nhóm. Có thể tự động hóa nhiều test và kiểm tra schema thay vì tăng họp.
+**Hint:** API contracts + contract tests; shared DoD for integrated flows; dependency owners; early integration and stable environments; change schedules/notifications; cross-team flow checks. Many tests and schema checks can be automated rather than adding meetings.
 
-### Bài tập 5 — Điều chỉnh phương pháp khi hậu quả đổi
+### Exercise 5 — Adjusting the Method When Consequences Change
 
-Một ứng dụng thử nghiệm miễn phí quyết định thêm **thanh toán và hoàn tiền**. Nhóm vẫn chỉ có 6 người, muốn giữ cách làm nhanh và giao tính năng từng phần.
+A free trial app decides to add **payments and refunds**. The team remains 6 people and wants to stay fast and deliver incrementally.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Những kịch bản lỗi mới cần được xem xét?
-2. Những kiểm soát nào có thể bổ sung mà vẫn giữ feedback ngắn?
-3. Khi nào cần chuyên gia hoặc quyết định ngoài quyền nhóm?
-4. Vì sao “vẫn là Crystal Clear nên không cần audit” là lập luận không đúng?
+1. Which new failure scenarios must be considered?
+2. Which controls can be added while keeping feedback loops short?
+3. When are specialists or decisions outside team authority needed?
+4. Why is "we are still Crystal Clear so no audit is needed" an invalid argument?
 
-**Gợi ý:** thêm rủi ro trùng giao dịch, đối soát, hoàn tiền, dữ liệu cá nhân và sự cố; dùng test/idempotency phù hợp, review, quan sát và rollback, tham vấn chủ sở hữu bảo mật/tài chính theo quy định. Số người ít không loại bỏ hậu quả của sai sót.
+**Hint:** add duplicate-transaction, reconciliation, refund, personal data, and incident risks; apply appropriate tests/idempotency, review, observability, and rollback; consult security/finance owners as required. Small team size does not eliminate the consequences of errors.
 
-### Bài tập 6 — Phân tích quyết định chọn quy trình
+### Exercise 6 — Analyzing a Process Selection Decision
 
-Hai phương án cho nhóm 10 người phát triển nền tảng học:
+Two options for a 10-person team building a learning platform:
 
-- **Phương án X:** mọi thay đổi phải qua bốn hội đồng, kiểm thử tích hợp cuối quý; tổng cộng nhiều tài liệu nhưng phản hồi muộn.
-- **Phương án Y:** hợp đồng API được kiểm thử tự động, review rủi ro theo tác động, CI thường xuyên, demo mỗi tuần, những thay đổi nhạy cảm có phê duyệt riêng.
+- **Option X:** every change passes four committees, with integration testing at quarter end; lots of documentation overall, but late feedback.
+- **Option Y:** API contracts tested automatically, risk-based review by impact, frequent CI, weekly demos, separate approval for sensitive changes.
 
-Hãy phân tích:
+Analyze:
 
-- Cái nào có cơ chế giảm **chi phí phối hợp**?
-- Cái nào cho phản hồi sớm hơn?
-- Cơ chế nào bảo vệ hậu quả nghiêm trọng?
-- Có cần kết hợp một số điểm của cả hai tùy lĩnh vực không?
+- Which has mechanisms to reduce **coordination cost**?
+- Which provides earlier feedback?
+- Which mechanisms protect severe consequences?
+- Might elements of both need combining depending on the domain?
 
-**Gợi ý:** Y thường có khả năng cân bằng tốt hơn nếu các kiểm soát áp dụng được chứng minh là đủ. Nhưng không nên kết luận chỉ qua tên phương án; với hệ thống chịu quy định nghiêm ngặt, một số kiểm chứng/chứng nhận chính thức có thể bắt buộc và phải được tích hợp vào quy trình.
+**Hint:** Y typically balances better if applied controls are proven sufficient. Yet do not judge by option names alone; in strictly regulated systems, certain formal verifications or certifications may be mandatory and must be integrated into the workflow.
 
-### Bài tập 7 — Lập phương án tinh chỉnh sau một tháng
+### Exercise 7 — Planning a Refinement After One Month
 
-Nhóm dùng cách làm Crystal nhẹ đã giao bốn Increment. Sau một tháng:
+A team using a lightweight Crystal approach delivered four Increments. After one month:
 
-- Phản hồi người dùng đến sớm hơn.
-- Cycle time trung vị giảm.
-- Lỗi liên nhóm sau phát hành lại tăng.
+- User feedback arrives earlier.
+- Median cycle time decreased.
+- Cross-team post-release defects increased.
 
-Hãy viết một **thử nghiệm cải tiến nhỏ**, gồm giả thuyết, biện pháp, số đo và điều kiện dừng/điều chỉnh. Đừng tự kết luận rằng tốc độ cao nghĩa là phương pháp thành công toàn diện.
+Write a **small improvement experiment**, including hypothesis, action, metrics, and stop/adjust conditions. Do not assume higher speed means total process success.
 
-**Gợi ý:** giả thuyết lỗi đến từ thiếu contract test hoặc giao tiếp thay đổi API; thử thêm contract test và thông báo schema có chủ sở hữu. Theo dõi rework, lỗi production, thời gian review và cycle time. Giữ các chính sách bảo mật/chất lượng bắt buộc.
+**Hint:** hypothesize that defects stem from missing contract tests or uncommunicated API changes; trial adding contract tests and owned schema notifications. Track rework, production defects, review time, and cycle time. Keep mandatory security/quality policies intact.
 
-## 18. Checklist khi chọn Crystal hoặc điều chỉnh một cách làm Agile
+## 18. Checklist When Choosing Crystal or Tailoring an Agile Approach
 
-### Hiểu sản phẩm và nhóm
+### Understanding Product and Team
 
-- [ ] Đã xác định ranh giới sản phẩm, người dùng và mục tiêu giá trị.
-- [ ] Đã phân biệt quy mô phối hợp thực tế với quy mô toàn công ty.
-- [ ] Đã đánh giá hậu quả khi thất bại bằng kịch bản cụ thể.
-- [ ] Đã phân biệt criticality với business priority và deadline.
-- [ ] Đã xác minh những ràng buộc pháp lý, an toàn, bảo mật và tổ chức cần tuân thủ.
-- [ ] Đã tính tới phân tán địa lý, kỹ năng, phụ thuộc và mức tiếp cận người hiểu nghiệp vụ.
+- [ ] Product boundaries, users, and value goals defined.
+- [ ] Actual coordination scale distinguished from company-wide headcount.
+- [ ] Failure consequences evaluated using concrete scenarios.
+- [ ] Criticality distinguished from business priority and deadlines.
+- [ ] Mandatory legal, safety, security, and organizational constraints verified.
+- [ ] Geographic distribution, skills, dependencies, and access to domain experts factored in.
 
-### Chọn thực hành
+### Selecting Practices
 
-- [ ] Có cách giao phần mềm hoạt động và nhận phản hồi đủ thường xuyên.
-- [ ] Có cơ chế minh bạch rủi ro, trở ngại và quyền quyết định.
-- [ ] Người trực tiếp làm có thể lên tiếng và xin hỗ trợ.
-- [ ] Nhóm tập trung hoàn tất phần giá trị, không mở quá nhiều việc.
-- [ ] Môi trường kỹ thuật có test, quản lý cấu hình và tích hợp phù hợp.
-- [ ] Khi quy mô lớn, có hợp đồng, đầu mối phối hợp và thông báo thay đổi rõ.
-- [ ] Khi criticality cao, có kiểm soát, review, truy vết và bằng chứng tương xứng.
-- [ ] Quy định về DoD/hoàn tất và release được hiểu chung.
-- [ ] Không bỏ yêu cầu bắt buộc chỉ vì chọn phương pháp “nhẹ”.
+- [ ] A way to deliver working software and get feedback frequently enough exists.
+- [ ] Mechanisms exist to make risks, blockers, and decision authority transparent.
+- [ ] People doing the work can speak up and ask for help.
+- [ ] The team focuses on finishing valuable slices rather than starting too much work.
+- [ ] Technical environment includes appropriate tests, configuration management, and integration.
+- [ ] At larger scale, contracts, coordination owners, and change announcements are clear.
+- [ ] At high criticality, controls, reviews, traceability, and evidence match the risk.
+- [ ] DoD/completion and release rules are commonly understood.
+- [ ] Mandatory requirements are not dropped merely because a "light" method was chosen.
 
-### Kiểm tra và cải tiến
+### Inspecting and Improving
 
-- [ ] Theo dõi được Increment có thể dùng, phản hồi và kết quả người dùng.
-- [ ] Nhìn thấy thời gian chờ, phụ thuộc, WIP và lỗi chất lượng.
-- [ ] Có nhịp reflective improvement với hành động kiểm chứng được.
-- [ ] Có điều kiện xem lại cách làm khi quy mô, đội ngũ hoặc hậu quả thay đổi.
-- [ ] Những thủ tục bổ sung tạo giá trị bảo vệ hoặc giảm chi phí phối hợp thực tế.
+- [ ] Usable Increments, feedback, and user outcomes are tracked.
+- [ ] Wait times, dependencies, WIP, and quality defects are visible.
+- [ ] A reflective improvement cadence exists with verifiable actions.
+- [ ] Triggers exist to re-evaluate practices when scale, team makeup, or consequences change.
+- [ ] Added formalities actually protect value or reduce coordination cost.
 
-Checklist hỗ trợ một cuộc trao đổi có căn cứ, không phải chứng chỉ “đã áp dụng Crystal”. Với hệ thống chịu rủi ro chuyên ngành, phải bổ sung đánh giá và kiểm chứng của người có thẩm quyền.
+This checklist supports an evidence-based conversation, not a certificate of "having adopted Crystal." For domain-critical systems, reviews and verification by qualified authorities must be included.
 
-## 19. Tổng kết
+## 19. Summary
 
-**Crystal là họ phương pháp Agile** nhấn mạnh lựa chọn và điều chỉnh cách làm theo **quy mô nhóm cần phối hợp** và **mức hậu quả khi hệ thống thất bại**, đồng thời xem trọng con người, giao tiếp, giao sản phẩm thường xuyên, môi trường kỹ thuật đáng tin cậy và cải tiến liên tục.
+**Crystal is a family of Agile methodologies** emphasizing choosing and adapting the way of working based on **the team size that must coordinate** and **the severity of consequences if the system fails**, while valuing people, communication, frequent product delivery, a reliable technical environment, and continuous improvement.
 
-**Crystal Clear** gợi ý những đặc tính cho nhóm nhỏ: frequent delivery, reflective improvement, osmotic communication, personal safety, focus, easy access to expert users và môi trường có test tự động/quản lý cấu hình/tích hợp thường xuyên. Khi số người tăng, cần rõ hơn về phối hợp và hợp đồng. Khi criticality tăng, cần tăng mức kiểm chứng, truy vết và bảo vệ chất lượng — **ngay cả khi nhóm vẫn nhỏ**.
+**Crystal Clear** highlights properties for small teams: frequent delivery, reflective improvement, osmotic communication, personal safety, focus, easy access to expert users, and an environment with automated tests, configuration management, and frequent integration. As headcount grows, clarity on coordination and contracts becomes essential. As criticality rises, verification rigor, traceability, and quality safeguards must increase—**even when the team remains small**.
 
-Tên màu chỉ là phương tiện để suy nghĩ về hoàn cảnh, **không phải cấp bậc trưởng thành hoặc chứng nhận an toàn**. Phương pháp phù hợp là phương pháp giúp nhóm **giao giá trị có thể kiểm chứng, hạn chế rủi ro, phối hợp hiệu quả và thay đổi dựa trên phản hồi**.
+Color names are simply aids to think about context, **not maturity ranks or safety certifications**. A fitting method is one that helps a team **deliver verifiable value, contain risks, coordinate effectively, and adapt based on feedback**.
 
-### Thuật ngữ chính
+### Key Terms
 
-| Thuật ngữ | Ý nghĩa ngắn |
+| Term | Brief Meaning |
 | --- | --- |
-| **Crystal** | Họ phương pháp phát triển phần mềm Agile gắn với Alistair Cockburn, nhấn mạnh thích ứng theo quy mô và hậu quả thất bại. |
-| **Crystal Clear / Yellow / Orange / Red** | Một số tên biến thể Crystal, gợi ý mức phối hợp và cấu trúc cho các bối cảnh khác nhau. |
-| **Team size** | Số người thực tế cần phối hợp để giao sản phẩm trong ranh giới đã chọn. |
-| **Criticality** | Mức nghiêm trọng của hậu quả khi hệ thống thất bại trong bối cảnh sử dụng. |
-| **C / D / E / L** | Các nhãn hậu quả minh họa: Comfort, Discretionary money, Essential money, Life. |
-| **Frequent delivery** | Bàn giao phần mềm dùng được thường xuyên để nhận phản hồi và giảm rủi ro. |
-| **Reflective improvement** | Định kỳ nhìn lại và thay đổi cách làm dựa trên kết quả quan sát. |
-| **Osmotic communication** | Chia sẻ bối cảnh qua tương tác gần/tự nhiên, cần thích ứng với nhóm phân tán. |
-| **Personal safety** | Khả năng lên tiếng, hỏi và báo rủi ro mà không sợ bị làm nhục hoặc trả đũa. |
-| **Focus** | Tập trung vào các mục tiêu và phần việc quan trọng, giảm chuyển ngữ cảnh. |
-| **Expert users** | Những người hiểu nhu cầu hoặc nghiệp vụ, có thể làm rõ và phản hồi sớm. |
-| **Configuration management** | Quản lý phiên bản và trạng thái cấu hình để thay đổi có thể truy vết, tái hiện. |
-| **Frequent integration / CI** | Tích hợp và kiểm tra thay đổi thường xuyên nhằm phát hiện lỗi sớm. |
-| **Contract test** | Kiểm tra một giao diện/hợp đồng giao tiếp giữa các thành phần/dịch vụ. |
-| **Increment** | Phần tăng trưởng sản phẩm tích hợp và có thể sử dụng, đáp ứng chuẩn hoàn tất phù hợp. |
-| **Definition of Done (DoD)** | Cam kết chất lượng của Increment trong Scrum; cũng gợi ý minh bạch hoàn tất cho nhóm khác. |
-| **WIP / cycle time** | Các số đo công việc đang dở và thời gian từ bắt đầu tới hoàn tất theo ranh giới xác định. |
-| **Tailoring** | Tinh chỉnh phương pháp, thực hành và kiểm soát cho bối cảnh thực tế. |
-| **Assurance** | Những hoạt động/bằng chứng nhằm tăng độ tin cậy rằng rủi ro và yêu cầu quan trọng đã được kiểm soát. |
+| **Crystal** | Agile software development methodology family associated with Alistair Cockburn, emphasizing adaptation to scale and failure consequences. |
+| **Crystal Clear / Yellow / Orange / Red** | Crystal variant names suggesting different coordination and structural levels for varied contexts. |
+| **Team size** | Number of people who actually need to coordinate to deliver the product within chosen boundaries. |
+| **Criticality** | Severity of consequences when the system fails in its usage context. |
+| **C / D / E / L** | Illustrative consequence labels: Comfort, Discretionary money, Essential money, Life. |
+| **Frequent delivery** | Regularly delivering usable software to obtain feedback and reduce risk. |
+| **Reflective improvement** | Periodically reviewing and adjusting how the team works based on observed outcomes. |
+| **Osmotic communication** | Sharing context via close, natural interaction; requires adaptation for distributed teams. |
+| **Personal safety** | Ability to speak up, ask questions, and report risks without fear of humiliation or retaliation. |
+| **Focus** | Concentrating on key goals and work items, reducing context switching. |
+| **Expert users** | People who understand user needs or domain rules and can clarify and provide early feedback. |
+| **Configuration management** | Managing versions and configuration state so changes are traceable and reproducible. |
+| **Frequent integration / CI** | Integrating and checking changes frequently to detect defects early. |
+| **Contract test** | Testing an interface/communication contract between components or services. |
+| **Increment** | An integrated, usable product increment meeting appropriate completion standards. |
+| **Definition of Done (DoD)** | Quality commitment for the Increment in Scrum; also guides completion transparency for other teams. |
+| **WIP / cycle time** | Metrics of work in progress and elapsed time from start to finish within defined boundaries. |
+| **Tailoring** | Tuning methodology, practices, and controls to real context. |
+| **Assurance** | Activities/evidence increasing confidence that critical risks and requirements are controlled. |

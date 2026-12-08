@@ -1,70 +1,70 @@
-# Luồng nạp Aggregate, gọi hành vi và lưu thay đổi
+# The Load-Aggregate, Invoke-Behavior, Save-Changes Flow
 
-Trong Domain-Driven Design (DDD), một use case thường cần tìm một Aggregate hiện có, yêu cầu Aggregate thực hiện hành vi nghiệp vụ, rồi lưu trạng thái mới. Luồng này là cách phổ biến để Application Layer phối hợp với Domain Model và Repository:
+In Domain-Driven Design (DDD), a use case often needs to locate an existing Aggregate, ask the Aggregate to perform business behavior, and persist the new state. This flow is the standard way the Application Layer collaborates with the Domain Model and Repositories:
 
-1. Nhận yêu cầu và xác định Aggregate cần xử lý.
-2. Nạp Aggregate Root qua Repository.
-3. Gọi hành vi trên Aggregate để nó tự kiểm tra invariant và thay đổi trạng thái.
-4. Lưu thay đổi trong ranh giới transaction.
-5. Hoàn tất transaction và xử lý những công việc tiếp theo theo cơ chế phù hợp.
+1. Receive a request and identify the Aggregate to process.
+2. Load the Aggregate Root via a Repository.
+3. Invoke behavior on the Aggregate so it checks invariants and transitions state.
+4. Persist changes within a transaction boundary.
+5. Complete the transaction and handle follow-up work using an appropriate mechanism.
 
-Mỗi bước có trách nhiệm riêng. Application Service điều phối use case; Repository cung cấp Aggregate; Aggregate bảo vệ quy tắc nghiệp vụ; Infrastructure thực hiện việc lưu trữ và quản lý transaction. Nếu Application Service tự sửa field của Aggregate, Repository chứa quy tắc nghiệp vụ hoặc Domain Model tự gọi database, ranh giới trách nhiệm sẽ bị mờ.
+Each step has its own responsibility. The Application Service coordinates the use case; the Repository provides the Aggregate; the Aggregate protects business rules; Infrastructure performs storage and transaction management. If the Application Service mutates Aggregate fields directly, the Repository holds business rules, or the Domain Model calls the database itself, responsibility boundaries become blurred.
 
-Bài viết dùng luồng đặt đơn hàng làm ví dụ để giải thích cách tổ chức một use case hoàn chỉnh, cách xử lý lỗi và transaction, cũng như những trường hợp cần chú ý khi có nhiều Aggregate hoặc nhiều yêu cầu đồng thời.
+This article uses an order placement flow as an example to explain how to organize a complete use case, handle errors and transactions, and address scenarios involving multiple Aggregates or concurrent requests.
 
-## 1. Use case là điểm điều phối một mục tiêu nghiệp vụ
+## 1. A Use Case Is the Coordination Point for a Business Goal
 
-Use case mô tả một mục tiêu mà người dùng hoặc hệ thống bên ngoài muốn hoàn thành, chẳng hạn:
+A use case describes a goal that a user or external system wants to complete, such as:
 
-- Đặt một đơn hàng.
-- Hủy một đơn hàng.
-- Xác nhận một khoản thanh toán.
-- Đổi địa chỉ giao hàng.
-- Phê duyệt một yêu cầu tín dụng.
+- Placing an order.
+- Cancelling an order.
+- Confirming a payment.
+- Changing a shipping address.
+- Approving a credit request.
 
-Một use case không đơn giản là một phương thức CRUD. Nó diễn đạt một hành động có ý nghĩa với doanh nghiệp, có đầu vào, quy tắc, kết quả và các tình huống thất bại.
+A use case is not simply a CRUD method. It expresses a meaningful action for the business, complete with inputs, rules, outcomes, and failure scenarios.
 
-Ví dụ, “đặt đơn hàng” có thể yêu cầu đơn đang ở trạng thái Draft, phải có ít nhất một dòng hàng và mỗi dòng phải có số lượng hợp lệ. Use case sẽ tìm đúng đơn, yêu cầu Aggregate đặt đơn và lưu kết quả. Quy tắc “đơn có thể được đặt hay không” thuộc mô hình domain; trình tự tìm đơn và lưu nó thuộc Application Layer.
+For example, "placing an order" may require the order to be in Draft status, have at least one line item, and have valid quantities on every line. The use case finds the right order, asks the Aggregate to place it, and saves the result. The rule "whether an order can be placed" belongs to the domain model; the sequence of locating the order and saving it belongs to the Application Layer.
 
-### 1.1. Phân biệt Command, Use Case và Domain Behavior
+### 1.1. Distinguishing Command, Use Case, and Domain Behavior
 
-Ba khái niệm thường xuất hiện cùng nhau nhưng không đồng nghĩa:
+These three concepts often appear together, yet they are not synonymous:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Command | Dữ liệu diễn đạt ý định thực hiện một hành động | `PlaceOrderCommand` |
-| Use Case / Application Service | Điều phối các bước để hoàn thành ý định | `PlaceOrderUseCase` |
-| Domain Behavior | Hành vi nghiệp vụ và invariant trên mô hình | `order.place()` |
+| Command | Data expressing the intent to perform an action | `PlaceOrderCommand` |
+| Use Case / Application Service | Coordinates the steps to fulfill the intent | `PlaceOrderUseCase` |
+| Domain Behavior | Business behavior and invariants on the model | `order.place()` |
 
-Command thường mang dữ liệu cần thiết để xác định đối tượng và tham số của hành động. Nó không nên chứa logic thay đổi trạng thái domain.
+A Command typically carries the data needed to identify the target and parameters of the action. It should not contain logic that mutates domain state.
 
-Use Case điều phối các thành phần: tải Aggregate, gọi hành vi, lưu thay đổi và phối hợp các port cần thiết.
+The Use Case coordinates the components: loading the Aggregate, invoking behavior, saving changes, and orchestrating any required ports.
 
-Domain Behavior nằm trong Entity, Value Object, Aggregate Root hoặc Domain Service phù hợp. Đây là nơi quyết định một thay đổi có hợp lệ theo quy tắc nghiệp vụ hay không.
+Domain Behavior lives inside an Entity, Value Object, Aggregate Root, or appropriate Domain Service. It is what decides whether a state change is valid under business rules.
 
-### 1.2. Luồng tổng quát
+### 1.2. Overall Flow
 
 ```mermaid
 flowchart TD
-    A["Người dùng / hệ thống ngoài"] --> B["Controller hoặc Inbound Adapter"]
+    A["User / external system"] --> B["Controller or Inbound Adapter"]
     B --> C["Command"]
     C --> D["Application Use Case"]
-    D --> E["Repository: nạp Aggregate"]
+    D --> E["Repository: load Aggregate"]
     E --> F["Aggregate Root"]
-    F --> G["Gọi hành vi domain"]
-    G --> H["Repository: lưu thay đổi"]
+    F --> G["Invoke domain behavior"]
+    G --> H["Repository: save changes"]
     H --> I["Commit transaction"]
-    I --> J["Trả kết quả use case"]
-    I --> K["Xử lý event / tác vụ sau commit"]
+    I --> J["Return use case result"]
+    I --> K["Handle post-commit events / tasks"]
 ```
 
-Sơ đồ mô tả luồng khái niệm. Cách thực thi cụ thể có thể dùng transaction interceptor, Unit of Work, ORM persistence context hoặc một cơ chế lưu trữ khác. Điều quan trọng là toàn bộ thay đổi cần được commit theo ranh giới nhất quán đã xác định.
+The diagram depicts the conceptual flow. Concrete execution may use a transaction interceptor, a Unit of Work, an ORM persistence context, or another storage mechanism. What matters is that all changes commit within the defined consistency boundary.
 
-## 2. Bước 1: Nhận yêu cầu và tạo Command
+## 2. Step 1: Receive the Request and Build the Command
 
-Inbound Adapter, ví dụ REST Controller, nhận dữ liệu từ giao thức bên ngoài và chuyển nó thành input model hoặc Command cho Application Layer.
+An Inbound Adapter, such as a REST Controller, receives data from an external protocol and translates it into an input model or Command for the Application Layer.
 
-Ví dụ, người dùng yêu cầu đặt đơn có sẵn:
+For example, a user requests to place an existing order:
 
 ```java
 public record PlaceOrderCommand(OrderId orderId) {
@@ -74,24 +74,24 @@ public record PlaceOrderCommand(OrderId orderId) {
 }
 ```
 
-Command chứa định danh của đơn cần xử lý. Nếu use case cần thêm dữ liệu, chẳng hạn mã xác nhận hoặc lựa chọn giao hàng, có thể bổ sung các Value Object hoặc kiểu dữ liệu phù hợp.
+The Command holds the identifier of the order to process. If the use case requires additional data, such as a confirmation code or delivery option, appropriate Value Objects or types can be added.
 
-Không nên đưa toàn bộ HTTP request, servlet object hoặc ORM entity vào Command. Command thuộc ranh giới ứng dụng và cần độc lập với giao thức.
+Do not pass the entire HTTP request, servlet objects, or ORM entities into the Command. Commands belong to the application boundary and must remain protocol-independent.
 
-### 2.1. Kiểm tra đầu vào ở đâu?
+### 2.1. Where Should Input Checks Happen?
 
-Có nhiều mức kiểm tra khác nhau:
+There are multiple levels of checks:
 
-- **Kiểm tra cấu trúc:** trường bắt buộc, định dạng ID, giá trị số dương. Có thể thực hiện ở adapter hoặc khi tạo Command/Value Object.
-- **Kiểm tra quyền truy cập:** người gọi có được phép thực hiện use case trên đơn này không. Thường được xử lý ở ranh giới application/security.
-- **Kiểm tra invariant domain:** đơn có đang ở trạng thái cho phép đặt không, có dòng hàng hay không. Phải được Aggregate bảo vệ.
-- **Kiểm tra điều kiện phối hợp:** có cần tải thêm dữ liệu hoặc gọi port khác để hoàn tất use case không. Application điều phối, còn quyết định nghiệp vụ tương ứng cần nằm trong domain model hoặc policy phù hợp.
+- **Structural checks:** required fields, ID formats, positive numeric values. These can be done in the adapter or when constructing the Command/Value Objects.
+- **Access permission checks:** whether the caller is permitted to execute the use case on this order. Usually handled at the application/security boundary.
+- **Domain invariant checks:** whether the order is in a state that allows placing, and whether it has order lines. Must be protected by the Aggregate.
+- **Coordination checks:** whether additional data must be fetched or another port invoked to complete the use case. The application coordinates, while the corresponding business decision belongs in the domain model or an appropriate policy.
 
-Không nên chuyển mọi kiểm tra về Controller. Cùng một use case có thể được gọi từ REST, message consumer, batch job hoặc CLI; quy tắc nghiệp vụ phải được áp dụng bất kể nguồn gọi.
+Do not move all checks into the Controller. The same use case might be invoked from REST, a message consumer, a batch job, or a CLI; business rules must apply regardless of the entry point.
 
-## 3. Bước 2: Nạp Aggregate Root qua Repository
+## 3. Step 2: Load the Aggregate Root via Repository
 
-Sau khi nhận Command, Application Service dùng Repository để nạp Aggregate cần xử lý.
+After receiving the Command, the Application Service uses a Repository to load the target Aggregate.
 
 ```java
 public interface OrderRepository {
@@ -101,36 +101,36 @@ public interface OrderRepository {
 }
 ```
 
-Repository trừu tượng hóa cách tìm và lưu Aggregate. Application chỉ cần biết hợp đồng này, không cần biết dữ liệu nằm trong PostgreSQL, MongoDB hay một implementation trong bộ nhớ.
+The Repository abstracts how Aggregates are found and persisted. The application only needs to know this contract, not whether the data resides in PostgreSQL, MongoDB, or an in-memory implementation.
 
-### 3.1. Vì sao nạp qua Aggregate Root?
+### 3.1. Why Load Through the Aggregate Root?
 
-Aggregate Root là điểm truy cập từ bên ngoài vào Aggregate. Khi use case muốn thay đổi một Order, nó nạp Order Root rồi gọi hành vi trên Root. Nếu Order chứa OrderLine, application không nên tải một OrderLine riêng rồi sửa trực tiếp để bỏ qua invariant của Order.
+The Aggregate Root is the external entry point into the Aggregate. When a use case wants to modify an `Order`, it loads the `Order` Root and invokes behavior on the Root. If `Order` contains `OrderLine`, the application should not load an individual `OrderLine` separately and modify it directly, bypassing `Order`'s invariants.
 
-Ví dụ:
+For example:
 
 ```java
 Order order = orders.findById(command.orderId())
     .orElseThrow(() -> new OrderNotFoundException(command.orderId()));
 ```
 
-Nếu không tìm thấy Aggregate, use case dừng và trả kết quả lỗi phù hợp. Không nên tạo một Order rỗng chỉ để tiếp tục một hành động yêu cầu xử lý đơn đã tồn tại.
+If the Aggregate is not found, the use case stops and returns an appropriate error outcome. Do not fabricate an empty `Order` just to continue an action that requires acting on an existing order.
 
-### 3.2. Nạp đủ dữ liệu để bảo vệ invariant
+### 3.2. Load Enough Data to Protect Invariants
 
-Repository cần tái tạo Aggregate ở trạng thái hợp lệ và cung cấp các thành phần mà hành vi cần để kiểm tra invariant.
+The Repository must reconstitute the Aggregate in a valid state and provide the components that its behavior needs to enforce invariants.
 
-Nếu `order.place()` cần biết các dòng hàng, Aggregate phải có các dòng hàng cần thiết. Tuy nhiên, không có nghĩa repository phải nạp toàn bộ dữ liệu liên quan của mọi Aggregate khác.
+If `order.place()` needs to inspect the order lines, the Aggregate must contain the required order lines. However, that does not mean the repository should load all related data from every other Aggregate.
 
-Ví dụ, Order có thể giữ `CustomerId` và `ProductId` thay vì nạp toàn bộ Customer và Product. Nếu use case cần xác minh một điều kiện từ Inventory, Application có thể gọi một port phù hợp hoặc điều phối quy trình riêng.
+For example, `Order` can hold `CustomerId` and `ProductId` instead of loading the full `Customer` and `Product`. If the use case needs to verify a condition from Inventory, the Application can call an appropriate port or coordinate a separate workflow.
 
-Chỉ nạp dữ liệu cần cho Aggregate và use case. Một object graph khổng lồ làm tăng chi phí truy vấn và dễ vượt qua ranh giới Aggregate.
+Load only the data needed for the Aggregate and use case. A massive object graph increases query costs and easily crosses Aggregate boundaries.
 
-### 3.3. Repository không phải nơi quyết định hành vi
+### 3.3. Repositories Do Not Decide Behavior
 
-Repository chịu trách nhiệm tìm và lưu Aggregate. Nó không nên quyết định đơn có được đặt hay không, đơn có thể hủy không hoặc mức giảm giá nào được áp dụng.
+A Repository is responsible for retrieving and storing Aggregates. It should not decide whether an order can be placed, whether it can be cancelled, or what discount applies.
 
-Tránh những API như:
+Avoid APIs such as:
 
 ```java
 public interface OrderRepository {
@@ -140,7 +140,7 @@ public interface OrderRepository {
 }
 ```
 
-Những phương thức này khiến Repository trở thành nơi chứa quy tắc hoặc thủ tục nghiệp vụ. Thay vào đó, tải Aggregate rồi gọi hành vi tương ứng:
+These methods turn the Repository into a container for business rules or procedures. Instead, load the Aggregate and invoke the corresponding behavior:
 
 ```java
 Order order = orders.findById(id).orElseThrow(...);
@@ -148,17 +148,17 @@ order.place();
 orders.save(order);
 ```
 
-### 3.4. Không phải use case nào cũng cần nạp Aggregate
+### 3.4. Not Every Use Case Needs to Load an Aggregate
 
-Một truy vấn chỉ hiển thị danh sách đơn có thể dùng Query Service hoặc Read Model. Không cần nạp từng Aggregate đầy đủ nếu mục tiêu chỉ là đọc dữ liệu trình bày.
+A query that only displays a list of orders can use a Query Service or Read Model. There is no need to reconstitute full Aggregates if the goal is solely to read presentation data.
 
-Bài này tập trung vào use case làm thay đổi trạng thái nghiệp vụ. Với truy vấn đọc, mô hình đọc riêng thường phù hợp và hiệu quả hơn.
+This article focuses on use cases that mutate business state. For read queries, a dedicated read model is typically more suitable and efficient.
 
-## 4. Bước 3: Gọi hành vi trên Aggregate
+## 4. Step 3: Invoke Behavior on the Aggregate
 
-Sau khi nạp Aggregate, Application Service gọi một phương thức có ý nghĩa nghiệp vụ. Aggregate Root chịu trách nhiệm kiểm tra điều kiện và bảo vệ invariant trước khi thay đổi trạng thái.
+After loading the Aggregate, the Application Service invokes a method with business meaning. The Aggregate Root is responsible for checking conditions and protecting invariants before changing state.
 
-Ví dụ, Order có thể chỉ được đặt khi đang Draft và có ít nhất một dòng hàng:
+For example, an `Order` might only be placed when it is in Draft status and has at least one order line:
 
 ```java
 public enum OrderStatus {
@@ -206,55 +206,55 @@ public class Order {
 }
 ```
 
-Ví dụ được giản lược để tập trung vào luồng use case. Trong domain thực tế, Aggregate có thể cần kiểm tra hạn mức, chính sách giá, trạng thái tồn kho hoặc điều kiện thanh toán. Cần xác định quy tắc nào là invariant nội bộ của Order và quy tắc nào thuộc một Aggregate hoặc Domain Service khác.
+This example is simplified to focus on the use case flow. In a real domain, the Aggregate might need to check credit limits, pricing policies, stock availability, or payment conditions. Determine which rules are internal invariants of `Order` and which belong to another Aggregate or Domain Service.
 
-### 4.1. Vì sao gọi hành vi thay vì gán field?
+### 4.1. Why Invoke Behavior Instead of Setting Fields?
 
-Không nên viết trong Application Service:
+Do not write the following in an Application Service:
 
 ```java
 order.setStatus(OrderStatus.PLACED);
 ```
 
-Cách này bỏ qua quy tắc chuyển trạng thái. Một nơi gọi khác có thể gán PLACED dù đơn chưa có dòng hàng hoặc đang bị hủy.
+This bypasses state transition rules. Another caller could set `PLACED` even if the order has no lines or has already been cancelled.
 
-Phương thức `order.place()` thể hiện ý định nghiệp vụ và tập trung điều kiện hợp lệ tại một nơi. Khi domain thay đổi chính sách, đội phát triển sửa hành vi của Aggregate thay vì tìm mọi nơi đang gán field.
+The `order.place()` method expresses business intent and centralizes validity checks in one place. When domain policy changes, the team updates the Aggregate's behavior rather than hunting down every place setting fields.
 
-### 4.2. Aggregate bảo vệ invariant của chính nó
+### 4.2. The Aggregate Protects Its Own Invariants
 
-Invariant là điều kiện phải luôn đúng tại ranh giới nhất quán của Aggregate. Ví dụ:
+An invariant is a condition that must always hold true within the Aggregate's consistency boundary. For example:
 
-- Order không thể được đặt khi không có dòng hàng.
-- Số lượng của OrderLine phải lớn hơn không.
-- Đơn đã hủy không thể được đặt lại nếu chính sách không cho phép.
-- Tổng tiền phải được tính từ các thành phần hợp lệ theo quy tắc đã thống nhất.
+- An Order cannot be placed without order lines.
+- An OrderLine's quantity must be greater than zero.
+- A cancelled order cannot be re-placed unless policy permits.
+- Totals must be calculated from valid components according to agreed rules.
 
-Application có thể kiểm tra dữ liệu đầu vào hoặc điều phối các điều kiện bên ngoài, nhưng không nên là nơi duy nhất bảo vệ invariant. Nếu nhiều use case có thể thay đổi Order, tất cả đều phải đi qua hành vi của Order Root.
+The Application may validate inputs or coordinate external conditions, but it should never be the sole guardian of invariants. If multiple use cases can modify an Order, all of them must go through the Order Root's behavior.
 
-### 4.3. Khi quy tắc liên quan đến nhiều đối tượng
+### 4.3. When Rules Involve Multiple Objects
 
-Nếu hành vi không thuộc tự nhiên về một Entity hoặc Value Object, Domain Service có thể biểu diễn quyết định đó. Ví dụ, Pricing Service tính giá theo sản phẩm, số lượng và hạng khách hàng.
+If a behavior does not naturally belong to a single Entity or Value Object, a Domain Service can represent that decision. For example, a Pricing Service calculates prices based on product, quantity, and customer tier.
 
-Application Service có thể nạp dữ liệu cần thiết, gọi Pricing Service, rồi truyền kết quả vào hành vi của Aggregate. Domain Service không nên thay Application điều phối repository và transaction.
+The Application Service can load the necessary data, call the Pricing Service, and pass the result into the Aggregate's behavior. A Domain Service should not take over repository and transaction orchestration from the Application.
 
-Nếu quy tắc cần phối hợp nhiều Aggregate, hãy xem xét ranh giới nhất quán. Không nên tải nhiều Aggregate rồi sửa trực tiếp field của chúng trong một service duy nhất chỉ để hoàn thành một phương thức.
+If a rule needs to coordinate multiple Aggregates, examine the consistency boundary. Do not load multiple Aggregates and directly mutate their fields inside a single service just to finish one method.
 
-## 5. Bước 4: Lưu thay đổi qua Repository
+## 5. Step 4: Save Changes via the Repository
 
-Sau khi hành vi domain hoàn tất, Application Service yêu cầu Repository lưu Aggregate:
+After domain behavior completes, the Application Service asks the Repository to save the Aggregate:
 
 ```java
 order.place();
 orders.save(order);
 ```
 
-Lời gọi `save` thể hiện ý định lưu trạng thái mới qua repository contract. Cách implementation thực hiện điều đó phụ thuộc persistence technology.
+Calling `save` expresses the intent to persist the new state through the repository contract. How the implementation carries that out depends on the persistence technology.
 
-### 5.1. Với JDBC hoặc persistence adapter tự quản lý
+### 5.1. With JDBC or Self-Managed Persistence Adapters
 
-Adapter có thể chuyển Aggregate thành persistence model, thực hiện câu lệnh INSERT/UPDATE và ánh xạ kết quả. Repository chịu trách nhiệm lưu trạng thái phù hợp với contract.
+The adapter can map the Aggregate into a persistence model, execute INSERT/UPDATE statements, and map results back. The Repository is responsible for persisting state in accordance with the contract.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 public final class JdbcOrderRepository implements OrderRepository {
@@ -280,44 +280,44 @@ public final class JdbcOrderRepository implements OrderRepository {
 
     @Override
     public void save(Order order) {
-        // INSERT hoặc UPDATE Aggregate theo contract.
-        // Việc thực thi nằm trong transaction hiện hành.
+        // INSERT or UPDATE the Aggregate per contract.
+        // Execution runs within the active transaction.
     }
 }
 ```
 
-Đây chỉ là khung minh họa; adapter thật cần xử lý đầy đủ dòng hàng, mapping, lỗi, optimistic locking và SQL phù hợp với schema. Application không cần biết các chi tiết đó.
+This is merely an illustrative skeleton; a real adapter must handle order lines, mapping, errors, optimistic locking, and SQL tailored to the schema. The application does not need to know those details.
 
-### 5.2. Với JPA và persistence context
+### 5.2. With JPA and a Persistence Context
 
-Khi repository nạp một Aggregate dưới một transaction JPA, các đối tượng có thể trở thành managed entity trong persistence context. Khi hành vi domain thay đổi trạng thái của chúng, ORM có thể phát hiện thay đổi bằng dirty checking và ghi SQL khi flush hoặc commit.
+When a repository loads an Aggregate under a JPA transaction, the objects may become managed entities in the persistence context. When domain behavior mutates their state, the ORM can detect changes via dirty checking and issue SQL upon flush or commit.
 
-Vì vậy, trong một implementation JPA cụ thể, gọi `save(order)` sau khi đã nạp managed Aggregate có thể không cần thiết về mặt kỹ thuật. Tuy nhiên:
+Therefore, in a specific JPA implementation, calling `save(order)` after loading a managed Aggregate may not be technically required. However:
 
-- Repository contract có thể vẫn định nghĩa `save` để thể hiện rõ yêu cầu lưu và giữ cách dùng nhất quán giữa các adapter.
-- Với Aggregate detached hoặc đối tượng mới, adapter có thể cần `persist`, `merge` hoặc cơ chế khác.
-- `save()` thường không đồng nghĩa SQL đã được commit ngay lập tức.
-- Lỗi constraint có thể chỉ xuất hiện khi flush hoặc commit.
+- The Repository contract may still define `save` to make the persistence intent explicit and maintain consistent usage across adapters.
+- For detached Aggregates or new objects, the adapter may need `persist`, `merge`, or another mechanism.
+- `save()` usually does not mean SQL has already been committed immediately.
+- Constraint errors may only surface during flush or commit.
 
-Đừng để application phụ thuộc vào hành vi riêng của một ORM. Hãy xác định semantics repository và transaction rõ ràng trong kiến trúc.
+Do not let the application depend on the specific quirks of a single ORM. Define clear repository and transaction semantics in the architecture.
 
-### 5.3. Lưu Aggregate như một đơn vị nghiệp vụ
+### 5.3. Save the Aggregate as a Business Unit
 
-Nếu Order chứa OrderLine trong cùng Aggregate, việc lưu Order phải bảo toàn trạng thái nhất quán của cả Aggregate. Adapter có thể ghi nhiều bảng, nhưng application thao tác qua Root.
+If `Order` contains `OrderLine` within the same Aggregate, saving `Order` must preserve the consistent state of the entire Aggregate. The adapter may write to multiple tables, but the application interacts through the Root.
 
-Không nên tạo một `OrderLineRepository` riêng chỉ vì OrderLine có bảng riêng. Cấu trúc bảng không quyết định ranh giới Aggregate.
+Do not create a separate `OrderLineRepository` just because `OrderLine` has its own table. Table structure does not dictate Aggregate boundaries.
 
-### 5.4. Không phát sự kiện ra ngoài trước khi commit
+### 5.4. Do Not Publish Events Externally Before Commit
 
-Nếu hành vi domain tạo ra `OrderPlaced`, sự kiện chỉ nên được công bố sau khi thay đổi tương ứng đã được lưu thành công. Nếu gửi message trước commit rồi transaction thất bại, hệ thống khác có thể nhận một sự kiện mô tả trạng thái chưa tồn tại.
+If domain behavior produces `OrderPlaced`, the event should only be published after the corresponding changes have been successfully persisted. If a message is sent before commit and the transaction subsequently fails, another system may receive an event describing a state that never existed.
 
-Một cách phổ biến là lưu Domain Event hoặc Integration Event vào Outbox trong cùng transaction với Aggregate, sau đó một tiến trình riêng phát message sau commit. Với ứng dụng nhỏ, có thể dùng transaction synchronization phù hợp. Cần chọn cơ chế bảo đảm không phát thông báo thành công trước khi dữ liệu nghiệp vụ được commit.
+A common approach is to store Domain Events or Integration Events in an Outbox within the same transaction as the Aggregate, and then have a separate process publish messages after commit. For smaller applications, an appropriate transaction synchronization mechanism can be used. Choose a mechanism that guarantees no success notification is dispatched before business data is committed.
 
-## 6. Bước 5: Xác định ranh giới transaction
+## 6. Step 5: Define the Transaction Boundary
 
-Một use case thay đổi Aggregate thường cần transaction bao quanh việc nạp, thay đổi và lưu Aggregate. Mục tiêu là đảm bảo thao tác được commit nguyên tử theo ranh giới persistence đã chọn.
+A use case that modifies an Aggregate typically needs a transaction wrapping loading, mutating, and saving the Aggregate. The goal is to ensure operations commit atomically within the chosen persistence boundary.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```mermaid
 sequenceDiagram
@@ -329,21 +329,21 @@ sequenceDiagram
     U->>DB: Begin transaction
     U->>R: findById(orderId)
     R->>DB: SELECT Order + OrderLines
-    DB-->>R: Dữ liệu
+    DB-->>R: Data
     R-->>U: Order Aggregate
     U->>A: place()
-    A->>A: Kiểm tra invariant và đổi trạng thái
+    A->>A: Check invariants and transition state
     U->>R: save(order)
-    R->>DB: UPDATE Order / ghi thay đổi
+    R->>DB: UPDATE Order / persist changes
     U->>DB: Commit
-    DB-->>U: Thành công
+    DB-->>U: Success
 ```
 
-Sơ đồ dùng database để minh họa; một repository khác có thể dùng transaction manager hoặc cơ chế lưu trữ tương ứng.
+The diagram uses a database for illustration; another repository might use a transaction manager or corresponding storage mechanism.
 
-### 6.1. Transaction bao quanh use case
+### 6.1. Transactions Wrap the Use Case
 
-Một cách triển khai thường gặp với Spring là đặt ranh giới transaction ở Application Service:
+A common implementation in Spring places the transaction boundary on the Application Service:
 
 ```java
 @Service
@@ -367,89 +367,89 @@ public class PlaceOrderUseCase {
 }
 ```
 
-Annotation là chi tiết của framework. Có thể dùng transaction decorator, interceptor hoặc Unit of Work nếu muốn Application Layer không phụ thuộc trực tiếp Spring. Dù chọn cách nào, ranh giới transaction vẫn cần bao trùm thao tác nghiệp vụ phù hợp.
+The annotation is a framework detail. A transaction decorator, interceptor, or Unit of Work can be used if you want the Application Layer to avoid direct Spring dependencies. Regardless of the approach, the transaction boundary still needs to enclose the relevant business operation.
 
-### 6.2. Đừng giữ transaction mở khi chờ hệ thống bên ngoài
+### 6.2. Do Not Keep Transactions Open While Waiting on External Systems
 
-Gọi Payment Gateway, gửi email hoặc chờ đơn vị vận chuyển có thể mất nhiều thời gian và thất bại độc lập. Không nên mặc định giữ transaction database mở trong toàn bộ thời gian chờ HTTP hoặc message.
+Calling a Payment Gateway, sending an email, or waiting for a shipping carrier can take significant time and fail independently. Do not keep a database transaction open by default throughout an HTTP call or messaging wait.
 
-Nếu use case cần phối hợp nhiều hệ thống, hãy thiết kế workflow bất đồng bộ, trạng thái trung gian, Outbox, Process Manager hoặc Saga theo nhu cầu. Mỗi transaction ngắn bảo vệ một thay đổi nhất quán; quy trình dài được quản lý bằng trạng thái và sự kiện.
+If a use case needs to coordinate multiple systems, design an asynchronous workflow, intermediate states, an Outbox, a Process Manager, or a Saga as needed. Each short transaction protects one consistent change; long-running processes are managed through states and events.
 
-### 6.3. Flush không giống commit
+### 6.3. Flush Is Not the Same as Commit
 
-Trong ORM, `flush` đồng bộ thay đổi từ persistence context xuống database nhưng transaction vẫn có thể chưa commit. Commit mới hoàn tất transaction theo semantics của database.
+In an ORM, `flush` synchronizes changes from the persistence context to the database, yet the transaction may still be uncommitted. Only `commit` finalizes the transaction according to database semantics.
 
-Điều này có nghĩa:
+This means:
 
-- `save()` có thể chỉ đăng ký hoặc chuẩn bị thay đổi.
-- `flush()` có thể khiến SQL được thực thi và phát hiện một số lỗi.
-- `commit()` xác nhận transaction thành công.
-- Sau commit, dữ liệu mới được các transaction khác nhìn thấy theo isolation level tương ứng.
+- `save()` may only register or prepare changes.
+- `flush()` may cause SQL to execute and surface certain errors.
+- `commit()` confirms the transaction succeeded.
+- Only after commit do changes become visible to other transactions according to the configured isolation level.
 
-Không nên trả thông báo “đã đặt đơn thành công” hoặc phát Integration Event trước khi biết transaction đã commit.
+Never return an "order placed successfully" message or publish an Integration Event before knowing the transaction has committed.
 
-## 7. Xử lý lỗi trong luồng use case
+## 7. Error Handling in the Use Case Flow
 
-Một luồng nạp, gọi hành vi và lưu có thể thất bại ở nhiều điểm. Phân loại lỗi giúp application phản hồi chính xác và tránh biến mọi lỗi thành một thông báo chung.
+A load-invoke-save flow can fail at multiple points. Classifying errors helps the application respond accurately and avoids turning every error into a generic message.
 
-| Thời điểm | Ví dụ lỗi | Cách xử lý thường phù hợp |
+| Stage | Error example | Commonly appropriate handling |
 |---|---|---|
-| Nhận Command | ID hoặc tham số sai định dạng | Từ chối đầu vào ở ranh giới |
-| Nạp Aggregate | Không tìm thấy Order | Trả lỗi nghiệp vụ phù hợp, thường là not found |
-| Gọi hành vi | Đơn không ở trạng thái cho phép | Domain từ chối chuyển trạng thái |
-| Lưu thay đổi | Unique constraint hoặc dữ liệu không hợp lệ | Adapter chuyển lỗi persistence theo contract |
-| Commit | Deadlock, timeout hoặc lỗi kết nối | Rollback và áp dụng retry nếu an toàn |
-| Sau commit | Gửi message hoặc thông báo thất bại | Retry qua Outbox hoặc cơ chế giao nhận bền vững |
+| Receive Command | Malformed ID or parameter | Reject input at the boundary |
+| Load Aggregate | Order not found | Return an appropriate business error, usually not found |
+| Invoke behavior | Order is not in an allowed status | Domain rejects the state transition |
+| Save changes | Unique constraint or invalid data | Adapter translates persistence error per contract |
+| Commit | Deadlock, timeout, or connection error | Roll back and apply retry if safe |
+| Post-commit | Message or notification delivery fails | Retry via Outbox or durable delivery mechanism |
 
-### 7.1. Không tìm thấy Aggregate
+### 7.1. Aggregate Not Found
 
-Nếu `findById` trả về rỗng, use case không thể tiếp tục hành vi trên Aggregate. Application có thể ném `OrderNotFoundException` hoặc trả một kết quả lỗi có kiểu.
+If `findById` returns empty, the use case cannot proceed with behavior on the Aggregate. The application can throw `OrderNotFoundException` or return a typed error result.
 
-Không nên để `NullPointerException` trở thành cách biểu diễn tình huống không tìm thấy dữ liệu.
+Do not let `NullPointerException` serve as the representation for missing data.
 
-### 7.2. Domain từ chối hành vi
+### 7.2. Domain Rejects the Behavior
 
-Nếu Order đang ở trạng thái Cancelled, gọi `place()` có thể ném lỗi domain hoặc trả kết quả từ chối. Application chuyển lỗi đó thành phản hồi phù hợp với giao thức, nhưng không nên tự thay đổi trạng thái để “sửa” lỗi.
+If the `Order` is in Cancelled status, calling `place()` may throw a domain error or return a rejection result. The application translates that error into a protocol-appropriate response, but should never alter state on its own to "work around" the error.
 
-### 7.3. Lỗi persistence và rollback
+### 7.3. Persistence Errors and Rollbacks
 
-Nếu ghi dữ liệu thất bại, transaction cần rollback để không để lại một phần thay đổi. Với nhiều bảng trong cùng database transaction, cơ chế transaction bảo vệ tính nguyên tử của các thay đổi đó.
+If writing data fails, the transaction must roll back so partial changes are not left behind. Across multiple tables in the same database transaction, the transaction mechanism protects the atomicity of those changes.
 
-Nếu use case đã gọi hệ thống bên ngoài trước khi database rollback, tác dụng phụ bên ngoài không tự động được hoàn tác. Đây là lý do nên tách tác dụng phụ khỏi transaction hoặc dùng workflow bù trừ.
+If the use case already called an external system before the database rolled back, the external side effect is not automatically undone. This is why side effects should be separated from the transaction or handled via compensating workflows.
 
-### 7.4. Retry chỉ khi hành động an toàn
+### 7.4. Retry Only When the Action Is Safe
 
-Deadlock hoặc lỗi tạm thời có thể được retry. Nhưng không nên retry mù quáng mọi exception.
+Deadlocks or transient errors can be retried. However, do not blindly retry every exception.
 
-Cần xem xét:
+Consider:
 
-- Lỗi có thực sự tạm thời không?
-- Transaction trước đã rollback chắc chắn chưa?
-- Use case có thể chạy lại mà không tạo tác dụng phụ trùng lặp không?
-- Có idempotency key hoặc business key để nhận diện yêu cầu lặp không?
-- Có thể xảy ra optimistic locking conflict do một người khác đã cập nhật Aggregate không?
+- Is the error truly transient?
+- Has the previous transaction definitely rolled back?
+- Can the use case run again without producing duplicate side effects?
+- Is there an idempotency key or business key to identify duplicate requests?
+- Could an optimistic locking conflict occur because another user updated the Aggregate?
 
-Một lần retry phải bắt đầu với transaction mới và tải lại Aggregate mới nhất. Không nên giữ object cũ rồi lặp lại thao tác trên trạng thái đã lỗi thời.
+A retry must start in a fresh transaction and reload the latest Aggregate. Never hold onto a stale object and repeat the operation on outdated state.
 
-## 8. Xử lý nhiều Aggregate trong một use case
+## 8. Handling Multiple Aggregates in One Use Case
 
-Một use case đôi khi cần làm việc với nhiều Aggregate. Ví dụ, đặt đơn có thể cần Order, Inventory và Payment. Tuy nhiên, không nên gom chúng vào một Aggregate chỉ vì cùng tham gia một quy trình.
+A use case sometimes needs to work with multiple Aggregates. For example, placing an order might involve `Order`, `Inventory`, and `Payment`. However, do not merge them into a single Aggregate just because they participate in the same workflow.
 
-### 8.1. Phân biệt invariant nội bộ và quy trình phối hợp
+### 8.1. Distinguishing Internal Invariants from Coordinated Workflows
 
-Nếu một quy tắc phải được bảo vệ tức thời trong một Aggregate, hãy đặt nó trong Aggregate đó.
+If a rule must be protected immediately within one Aggregate, place it inside that Aggregate.
 
-Ví dụ:
+For example:
 
-- Order bảo vệ việc đơn có thể được đặt.
-- Inventory bảo vệ số lượng có thể giữ.
-- Payment bảo vệ trạng thái của giao dịch thanh toán.
+- `Order` protects whether the order can be placed.
+- `Inventory` protects the quantity available to reserve.
+- `Payment` protects the state of the payment transaction.
 
-Application Service điều phối các thao tác theo trình tự. Nếu Inventory giữ hàng thành công nhưng Payment thất bại, workflow cần giải phóng reservation hoặc chuyển sang trạng thái chờ xử lý theo chính sách.
+The Application Service coordinates operations in sequence. If `Inventory` reserves stock successfully but `Payment` fails, the workflow must release the reservation or transition to a pending state according to policy.
 
-### 8.2. Không cập nhật trực tiếp nhiều Aggregate bằng field
+### 8.2. Do Not Directly Update Multiple Aggregates via Fields
 
-Tránh mô hình như:
+Avoid patterns like:
 
 ```java
 order.setStatus(PLACED);
@@ -457,7 +457,7 @@ inventory.setAvailableQuantity(inventory.getAvailableQuantity() - quantity);
 payment.setStatus(AUTHORIZED);
 ```
 
-Cách này phá vỡ quyền bảo vệ invariant của từng Aggregate. Thay vào đó, mỗi Aggregate nhận một hành vi phù hợp qua Root:
+This breaks each Aggregate's authority to protect its own invariants. Instead, each Aggregate exposes appropriate behavior through its Root:
 
 ```java
 order.place();
@@ -465,38 +465,38 @@ inventory.reserve(reservationRequest);
 payment.recordAuthorization(authorizationResult);
 ```
 
-Các hành vi trên vẫn phải được gọi theo đúng quy trình và ranh giới transaction. Nếu các Aggregate thuộc những Bounded Context hoặc database khác nhau, phối hợp thường cần message/event và eventual consistency.
+These behaviors must still be called within the proper workflow and transaction boundaries. If the Aggregates belong to different Bounded Contexts or databases, coordination typically requires messages/events and eventual consistency.
 
-### 8.3. Dùng Process Manager hoặc Saga cho quy trình dài
+### 8.3. Using a Process Manager or Saga for Long Workflows
 
-Một quy trình đặt hàng có thể gồm:
+An order placement workflow might include:
 
-1. Đơn được tạo.
-2. Hàng được giữ.
-3. Thanh toán được ủy quyền.
-4. Đơn được xác nhận.
-5. Shipment được tạo.
+1. Order is created.
+2. Stock is reserved.
+3. Payment is authorized.
+4. Order is confirmed.
+5. Shipment is created.
 
-Nếu một bước thất bại, quy trình có thể cần hành động bù trừ. Process Manager hoặc Saga theo dõi trạng thái quy trình và phát lệnh tiếp theo. Đây là trách nhiệm điều phối dài hạn, không phải invariant của một Aggregate đơn lẻ.
+If a step fails, the workflow may need compensating actions. A Process Manager or Saga tracks workflow state and issues subsequent commands. This is a long-running orchestration responsibility, not an invariant of a single Aggregate.
 
-Không phải mọi use case đều cần Saga. Với thao tác ngắn trong một database và một Aggregate, transaction thông thường thường đủ.
+Not every use case needs a Saga. For short operations within one database and one Aggregate, a regular transaction is usually sufficient.
 
-## 9. Optimistic Locking và yêu cầu đồng thời
+## 9. Optimistic Locking and Concurrent Requests
 
-Khi hai người cùng thao tác một Aggregate, cả hai có thể nạp cùng một phiên bản dữ liệu. Nếu không có cơ chế bảo vệ, lần ghi sau có thể ghi đè thay đổi của lần ghi trước.
+When two users act on the same Aggregate concurrently, both may load the same version of data. Without protection, the second write can overwrite the first write's changes.
 
-Ví dụ:
+For example:
 
-- Nhân viên A nạp Order phiên bản 4.
-- Nhân viên B cũng nạp Order phiên bản 4.
-- A đặt đơn và lưu phiên bản 5.
-- B hủy đơn dựa trên phiên bản 4 rồi cố lưu.
+- Staff member A loads Order version 4.
+- Staff member B also loads Order version 4.
+- A places the order and saves version 5.
+- B cancels the order based on version 4 and tries to save.
 
-Optimistic locking có thể phát hiện phiên bản đã thay đổi và từ chối lần ghi cũ.
+Optimistic locking detects that the version has changed and rejects the stale write.
 
-### 9.1. Version trên Aggregate
+### 9.1. Version on the Aggregate
 
-Một persistence model có thể có cột version:
+A persistence model can include a version column:
 
 ```java
 @Entity
@@ -511,43 +511,43 @@ public class OrderJpaEntity {
 }
 ```
 
-Khi cập nhật, ORM dùng version để xác định dữ liệu có bị thay đổi từ sau lần đọc hay không. Nếu version không còn khớp, thao tác có thể thất bại với optimistic locking exception.
+When updating, the ORM uses the version to verify whether the data changed since it was read. If the version no longer matches, the operation fails with an optimistic locking exception.
 
-`@Version` là chi tiết persistence. Domain không nhất thiết phải phụ thuộc annotation này; adapter ánh xạ và xử lý lỗi phù hợp.
+`@Version` is a persistence detail. The domain does not necessarily need to depend on this annotation; the adapter maps it and handles errors appropriately.
 
-### 9.2. Khi có conflict, tải lại và đánh giá lại
+### 9.2. On Conflict, Reload and Re-Evaluate
 
-Không nên chỉ tăng version rồi ghi đè. Khi có conflict:
+Do not simply bump the version and overwrite. When a conflict occurs:
 
-1. Rollback transaction hiện tại.
-2. Bắt đầu transaction mới.
-3. Nạp Aggregate mới nhất.
-4. Kiểm tra lại hành vi có còn hợp lệ không.
-5. Chỉ thực hiện lại nếu quy tắc nghiệp vụ vẫn cho phép.
+1. Roll back the current transaction.
+2. Start a new transaction.
+3. Reload the latest Aggregate.
+4. Re-check whether the behavior is still valid.
+5. Re-execute only if business rules still allow it.
 
-Ví dụ, nếu một người đã hủy đơn, người khác không thể tự động đặt đơn lại chỉ vì retry. Domain phải đánh giá trạng thái mới.
+For example, if someone already cancelled the order, another user must not automatically re-place it just because of a retry. The domain must evaluate the new state.
 
-## 10. Idempotency và xử lý yêu cầu lặp
+## 10. Idempotency and Handling Duplicate Requests
 
-Trong hệ thống có HTTP retry hoặc message delivery ít nhất một lần, cùng một Command có thể đến nhiều lần. Nếu không có cơ chế nhận diện, use case có thể thực hiện hành động hai lần.
+In systems with HTTP retries or at-least-once message delivery, the same Command can arrive multiple times. Without an identification mechanism, the use case might execute the action twice.
 
-Idempotency có nghĩa việc xử lý lại cùng một yêu cầu được nhận diện và không tạo tác động nghiệp vụ trùng lặp ngoài ý muốn.
+Idempotency means that re-processing the same request is recognized and does not cause unintended duplicate business effects.
 
-Có thể dùng:
+You can use:
 
-- Request ID hoặc idempotency key.
-- Business key có unique constraint.
-- Trạng thái Aggregate để từ chối chuyển trạng thái lặp.
-- Bảng lưu kết quả xử lý command.
-- Inbox/Outbox khi giao tiếp qua message.
+- A Request ID or idempotency key.
+- A business key with a unique constraint.
+- Aggregate state to reject repeated state transitions.
+- A table storing command execution results.
+- Inbox/Outbox when communicating via messages.
 
-Ví dụ, gọi `order.place()` lần thứ hai có thể bị từ chối vì Order đã ở trạng thái Placed. Điều đó bảo vệ invariant, nhưng chưa đủ cho mọi tình huống HTTP retry: client có thể cần nhận lại kết quả thành công ban đầu thay vì lỗi chuyển trạng thái. Khi đó, application có thể lưu idempotency key và kết quả tương ứng.
+For example, calling `order.place()` a second time might be rejected because the `Order` is already in Placed status. That protects the invariant, though it may not suffice for every HTTP retry scenario: the client may need to receive the original success result rather than a state-transition error. In that case, the application can store the idempotency key and its corresponding result.
 
-Idempotency cần được thiết kế theo ý nghĩa của từng use case, không chỉ dựa vào việc phương thức domain có thể gọi nhiều lần hay không.
+Idempotency should be designed around the semantics of each use case, not solely on whether a domain method can be called multiple times.
 
-## 11. Ví dụ đầy đủ: PlaceOrderUseCase
+## 11. Complete Example: PlaceOrderUseCase
 
-Các phần trước có thể kết hợp thành một use case đơn giản:
+The preceding parts can be combined into a simple use case:
 
 ```java
 public record PlaceOrderCommand(OrderId orderId) {
@@ -568,7 +568,7 @@ public final class PlaceOrderUseCase {
         this.orders = Objects.requireNonNull(orders);
     }
 
-    // Ranh giới transaction được cấu hình ở application boundary.
+    // Transaction boundary is configured at the application boundary.
     public PlaceOrderResult handle(PlaceOrderCommand command) {
         Order order = orders.findById(command.orderId())
             .orElseThrow(() ->
@@ -592,38 +592,38 @@ public record PlaceOrderResult(
 ) {}
 ```
 
-Đoạn mã cho thấy trình tự chính:
+The code shows the main sequence:
 
-- Use case nhận Command.
-- Repository nạp Aggregate.
-- Aggregate thực hiện hành vi và bảo vệ invariant.
-- Repository lưu thay đổi.
-- Use case trả kết quả có ý nghĩa.
+- The use case receives a Command.
+- The Repository loads the Aggregate.
+- The Aggregate executes behavior and protects invariants.
+- The Repository saves the changes.
+- The use case returns a meaningful result.
 
-Trong production, transaction boundary cần bao quanh phương thức `handle` hoặc được áp dụng bằng một decorator tương đương. Nếu `save` chỉ đánh dấu thay đổi trong ORM, commit sẽ thực hiện việc ghi cuối cùng. Nếu adapter dùng JDBC, repository có thể thực hiện SQL trong transaction đang mở.
+In production, a transaction boundary must wrap the `handle` method or be applied via an equivalent decorator. If `save` only registers changes in an ORM, `commit` performs the final write. If the adapter uses JDBC, the repository executes SQL within the active transaction.
 
-### 11.1. Điều gì không nên xuất hiện trong use case này?
+### 11.1. What Should Not Appear in This Use Case?
 
-Không nên để use case:
+The use case should not:
 
-- Tự gán `order.status`.
-- Sửa trực tiếp collection `order.lines`.
-- Tự tính lại invariant đã thuộc Order.
-- Gọi SQL trực tiếp.
-- Tạo object JPA để thay cho Aggregate.
-- Phát Integration Event trước khi commit.
-- Nạp toàn bộ Customer, Product, Shipment và Payment nếu không cần cho hành vi.
-- Bắt mọi exception rồi trả về một kết quả thành công giả.
+- Set `order.status` directly.
+- Modify the `order.lines` collection directly.
+- Recompute invariants that belong to `Order`.
+- Execute SQL directly.
+- Construct JPA objects in place of Aggregates.
+- Publish Integration Events before commit.
+- Load full `Customer`, `Product`, `Shipment`, and `Payment` objects when not needed for the behavior.
+- Catch all exceptions and return a fake success result.
 
-Use case cần rõ ràng và có thể đọc như một trình tự nghiệp vụ.
+The use case should be clear and read like a business sequence.
 
-## 12. Kiểm thử luồng nạp, gọi hành vi và lưu
+## 12. Testing the Load, Invoke, and Save Flow
 
-Nên kiểm thử riêng domain behavior và application orchestration.
+Domain behavior and application orchestration should be tested separately.
 
-### 12.1. Unit test cho Aggregate
+### 12.1. Unit Tests for the Aggregate
 
-Kiểm tra Order tự bảo vệ invariant:
+Verify that `Order` protects its own invariants:
 
 ```java
 @Test
@@ -640,11 +640,11 @@ void cannotPlaceAnEmptyOrder() {
 }
 ```
 
-Test này không cần repository, database hoặc framework. Nó xác minh quy tắc thuộc Aggregate.
+This test requires no repository, database, or framework. It verifies a rule belonging to the Aggregate.
 
-### 12.2. Application test với InMemory Repository
+### 12.2. Application Tests with an InMemory Repository
 
-Dùng fake để kiểm tra use case tải và lưu Aggregate:
+Use a fake to verify that the use case loads and saves the Aggregate:
 
 ```java
 @Test
@@ -666,104 +666,103 @@ void placesExistingOrder() {
 }
 ```
 
-Fake cần có semantics phù hợp. Nếu nó giữ cùng mutable reference, test có thể vẫn pass khi use case quên gọi `save`. Có thể dùng copy/snapshot hoặc xác minh tương tác lưu nếu hành vi gọi save là điều cần kiểm tra.
+The fake must have accurate semantics. If it holds the same mutable reference, the test could still pass even if the use case forgets to call `save`. You can use copies/snapshots or verify save interactions if calling `save` is part of the behavior under test.
 
-### 12.3. Integration test cho Repository thật
+### 12.3. Integration Tests for the Real Repository
 
-Integration test cần xác minh:
+Integration tests should verify:
 
-- Aggregate được nạp đầy đủ và đúng mapping.
-- Thay đổi trạng thái được ghi xuống database.
-- Quan hệ với các thành phần của Aggregate được lưu đúng.
-- Transaction rollback khi xảy ra lỗi.
-- Optimistic locking hoạt động khi có cập nhật đồng thời.
-- Constraint và migration phù hợp với schema.
+- The Aggregate is loaded completely and mapped accurately.
+- State changes are written to the database.
+- Relationships with child parts of the Aggregate are persisted properly.
+- Transactions roll back when errors occur.
+- Optimistic locking works under concurrent updates.
+- Constraints and migrations align with the schema.
 
-Fake không thể thay thế những kiểm tra này.
+Fakes cannot replace these checks.
 
-### 12.4. Kiểm thử transaction của use case
+### 12.4. Testing Use Case Transactions
 
-Có thể tạo một tình huống lỗi sau khi Aggregate thay đổi nhưng trước khi transaction commit, rồi xác minh dữ liệu trong database vẫn ở trạng thái cũ sau rollback. Test cần chạy qua transaction manager và persistence adapter thực tế.
+You can simulate a failure after the Aggregate mutates but before the transaction commits, then verify that the database retains the previous state after rollback. Tests should run through the real transaction manager and persistence adapter.
 
-Không nên chỉ kiểm tra rằng một exception được ném ra; cần xác minh trạng thái đã lưu sau khi transaction kết thúc.
+Do not only assert that an exception is thrown; verify the persisted state after the transaction finishes.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-**Để Controller gọi Repository trực tiếp.** Controller trở thành nơi điều phối use case và có thể bỏ qua hành vi domain. Hãy chuyển trình tự vào Application Service.
+**Letting the Controller call the Repository directly.** The Controller becomes the use case coordinator and may bypass domain behavior. Move the sequence into an Application Service.
 
-**Để Repository thực hiện hành vi nghiệp vụ.** Phương thức `placeOrder(id)` che giấu việc tải Aggregate và gọi hành vi. Repository nên tập trung vào lưu/nạp.
+**Letting the Repository execute business behavior.** Methods like `placeOrder(id)` hide loading the Aggregate and invoking behavior. Repositories should focus on loading and saving.
 
-**Application Service sửa field của Aggregate.** Cách này làm invariant bị phân tán. Hãy gọi phương thức domain có ý nghĩa.
+**Application Service mutating Aggregate fields.** This scatters invariants. Invoke meaningful domain methods instead.
 
-**Tải toàn bộ object graph.** Nạp nhiều Aggregate không liên quan làm tăng truy vấn và vượt ranh giới nhất quán. Chỉ nạp dữ liệu cần thiết.
+**Loading the entire object graph.** Loading unrelated Aggregates increases query overhead and crosses consistency boundaries. Load only what is needed.
 
-**Gọi `save()` rồi cho rằng dữ liệu đã commit.** ORM có thể trì hoãn SQL đến flush/commit. Cần hiểu transaction boundary và xử lý lỗi tại đúng thời điểm.
+**Calling `save()` and assuming data is committed.** ORMs may defer SQL until flush/commit. Understand the transaction boundary and handle errors at the right stage.
 
-**Phát event trước commit.** Hệ thống khác có thể nhận thông báo cho một thay đổi đã rollback. Dùng Outbox hoặc cơ chế sau commit.
+**Publishing events before commit.** Other systems may receive notifications for a rolled-back change. Use an Outbox or a post-commit mechanism.
 
-**Giữ transaction mở khi gọi dịch vụ ngoài.** Thời gian chờ dài làm giữ khóa và tài nguyên. Tách workflow hoặc dùng cơ chế bất đồng bộ.
+**Holding transactions open while calling external services.** Long wait times hold locks and resources. Split workflows or use asynchronous mechanisms.
 
-**Gom nhiều Aggregate vào một transaction lớn mà không có lý do.** Transaction kỹ thuật không thay thế ranh giới invariant. Với quy trình dài, dùng trạng thái trung gian và eventual consistency khi phù hợp.
+**Grouping multiple Aggregates into one large transaction without reason.** Technical transactions do not replace invariant boundaries. For long processes, use intermediate states and eventual consistency when appropriate.
 
-**Retry trên Aggregate cũ sau optimistic lock conflict.** Trạng thái cũ không còn đáng tin. Tải lại Aggregate và đánh giá lại hành vi trong transaction mới.
+**Retrying on a stale Aggregate after an optimistic lock conflict.** Stale state is no longer reliable. Reload the Aggregate and re-evaluate behavior in a new transaction.
 
-**Không xử lý Command lặp.** HTTP retry hoặc message redelivery có thể tạo tác động trùng. Xác định idempotency theo use case.
+**Not handling duplicate Commands.** HTTP retries or message redeliveries can create duplicate effects. Define idempotency per use case.
 
-**Chỉ kiểm thử bằng fake.** Test application có thể pass trong khi SQL, mapping, constraint hoặc transaction thật bị lỗi. Cần integration test cho adapter.
+**Testing only with fakes.** Application tests may pass while real SQL, mapping, constraints, or transactions fail. Write integration tests for adapters.
 
-## 14. Checklist thiết kế một use case thay đổi Aggregate
+## 14. Checklist for Designing a Use Case That Mutates an Aggregate
 
-Trước khi hoàn thành use case, hãy rà soát:
+Before finalizing a use case, review:
 
-**Đầu vào và điều phối**
+**Inputs and orchestration**
 
-- Command có biểu diễn đúng ý định nghiệp vụ không?
-- Use case có một mục tiêu rõ ràng không?
-- Controller chỉ chuyển đổi giao thức và gọi use case không?
-- Kiểm tra cấu trúc, quyền truy cập và invariant đã được đặt đúng lớp chưa?
+- Does the Command accurately express business intent?
+- Does the use case have one clear goal?
+- Does the Controller only translate protocols and invoke the use case?
+- Are structural checks, access checks, and invariants placed in the right layers?
 
-**Nạp Aggregate**
+**Loading the Aggregate**
 
-- Đã nạp đúng Aggregate Root chưa?
-- Repository có trả về Aggregate ở trạng thái hợp lệ không?
-- Có nạp đủ thành phần cần để bảo vệ invariant không?
-- Có đang nạp thêm Aggregate khác mà use case không cần không?
-- Trường hợp không tìm thấy đã được xử lý rõ chưa?
+- Is the right Aggregate Root loaded?
+- Does the Repository return the Aggregate in a valid state?
+- Are enough components loaded to protect invariants?
+- Are unnecessary Aggregates being loaded that the use case does not need?
+- Is the not-found case handled explicitly?
 
-**Hành vi domain**
+**Domain behavior**
 
-- Use case gọi phương thức có ý nghĩa nghiệp vụ chưa?
-- Aggregate tự kiểm tra invariant và kiểm soát trạng thái chưa?
-- Có sửa trực tiếp field hoặc collection nội bộ không?
-- Quy tắc liên quan nhiều đối tượng có cần Domain Service hoặc Policy không?
+- Does the use case invoke a method with business meaning?
+- Does the Aggregate check invariants and control state transitions itself?
+- Are internal fields or collections being mutated directly?
+- Do rules spanning multiple objects need a Domain Service or Policy?
 
-**Lưu và transaction**
+**Saving and transactions**
 
-- Repository contract có semantics rõ chưa?
-- Thay đổi được lưu trong transaction phù hợp chưa?
-- Có hiểu khác biệt giữa save, flush và commit không?
-- Rollback có bảo vệ thay đổi khi thao tác thất bại không?
-- Có optimistic locking hoặc cơ chế concurrency phù hợp không?
+- Does the Repository contract have clear semantics?
+- Are changes persisted within an appropriate transaction?
+- Is the difference between `save`, `flush`, and `commit` understood?
+- Does rollback protect changes when an operation fails?
+- Is optimistic locking or an appropriate concurrency mechanism in place?
 
-**Sự kiện và tác dụng phụ**
+**Events and side effects**
 
-- Domain Event có được ghi nhận đúng nơi không?
-- Integration Event có được phát sau commit hoặc qua Outbox không?
-- Có giữ transaction mở trong lúc chờ API ngoài không?
-- Retry và idempotency đã được xem xét chưa?
+- Are Domain Events recorded in the right place?
+- Are Integration Events published after commit or via an Outbox?
+- Are transactions kept open while waiting on external APIs?
+- Have retries and idempotency been considered?
 
-**Kiểm thử**
+**Testing**
 
-- Invariant được unit test trực tiếp trên Aggregate chưa?
-- Luồng Application có test với fake phù hợp chưa?
-- Repository thật có integration test không?
-- Transaction rollback, mapping, constraint và concurrency đã được kiểm chứng ở nơi cần thiết chưa?
+- Are invariants unit tested directly on the Aggregate?
+- Does the application flow have tests with appropriate fakes?
+- Does the real Repository have integration tests?
+- Have transaction rollback, mapping, constraints, and concurrency been verified where needed?
 
-## 15. Kết luận
+## 15. Conclusion
 
-Luồng nạp Aggregate, gọi hành vi và lưu thay đổi là cấu trúc cốt lõi của một use case thay đổi trạng thái trong DDD. Application Service nhận Command và điều phối; Repository nạp Aggregate Root; Aggregate tự bảo vệ invariant và thực hiện hành vi; Repository lưu thay đổi trong transaction phù hợp.
+The load-Aggregate, invoke-behavior, save-changes flow is the core structure of a state-mutating use case in DDD. The Application Service receives a Command and coordinates; the Repository loads the Aggregate Root; the Aggregate protects its invariants and executes behavior; the Repository saves changes within an appropriate transaction.
 
-Ranh giới transaction cần bao quanh phần thay đổi phải được commit cùng nhau. ORM có thể dùng dirty checking, nhưng `save`, `flush` và `commit` vẫn là những khái niệm khác nhau. Sự kiện và tác dụng phụ cần được xử lý sau khi thay đổi đã commit hoặc qua Outbox. Khi use case phối hợp nhiều Aggregate, mỗi Aggregate vẫn phải giữ quyền bảo vệ quy tắc của mình; Application hoặc Process Manager quản lý quy trình tổng thể.
+The transaction boundary should wrap the changes that must commit together. While an ORM may use dirty checking, `save`, `flush`, and `commit` remain distinct concepts. Events and side effects should be handled after changes commit or via an Outbox. When a use case coordinates multiple Aggregates, each Aggregate must retain authority over its own rules; the Application or Process Manager manages the overall workflow.
 
-Một use case tốt có thể được đọc như một trình tự nghiệp vụ ngắn, trong đó mỗi bước gọi đúng thành phần chịu trách nhiệm. Điều này giúp mô hình domain giữ được quy tắc, application giữ được luồng điều phối và infrastructure giữ được chi tiết lưu trữ.
-
+A well-crafted use case reads like a concise business sequence in which each step invokes the component responsible for it. This keeps business rules in the domain model, orchestration flow in the application layer, and persistence details in infrastructure.

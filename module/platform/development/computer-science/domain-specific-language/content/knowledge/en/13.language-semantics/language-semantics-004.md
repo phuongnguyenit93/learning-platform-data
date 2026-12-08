@@ -1,209 +1,209 @@
-# Ngữ nghĩa vận hành
+# Operational Semantics
 
-Trong ngôn ngữ chuyên biệt miền (Domain-Specific Language, DSL), cú pháp quy định chương trình được viết như thế nào, còn ngữ nghĩa xác định chương trình có ý nghĩa gì. Một cách mô tả ngữ nghĩa có nền tảng vững chắc trong khoa học máy tính là **ngữ nghĩa vận hành (operational semantics)**. Phương pháp này giải thích ý nghĩa của chương trình bằng cách mô tả các bước mà một máy trừu tượng thực hiện khi chạy chương trình.
+In a Domain-Specific Language (DSL), syntax prescribes how a program is written, whereas semantics determines what the program means. A well-grounded approach to describing semantics in computer science is **operational semantics**. This method explains the meaning of a program by describing the steps an abstract machine performs when executing the program.
 
-Thay vì chỉ nói một biểu thức “có giá trị là 12” hoặc một quy tắc “cho phép giao hàng”, ngữ nghĩa vận hành chỉ ra trạng thái ban đầu, thao tác được thực hiện, trạng thái tiếp theo và điều kiện để quá trình tiếp tục hoặc kết thúc. Nhờ đó, người thiết kế DSL có thể mô tả chính xác cách biểu thức được đánh giá, biến được cập nhật, điều kiện được kiểm tra, quy tắc được kích hoạt, sự kiện được phát ra và lỗi được xử lý.
+Rather than merely stating that an expression "evaluates to 12" or a rule "permits shipping", operational semantics specifies the initial state, the operation performed, the next state, and the conditions for the process to continue or terminate. Consequently, DSL designers can precisely specify how expressions are evaluated, variables are updated, conditions are checked, rules are triggered, events are emitted, and errors are handled.
 
-Ngữ nghĩa vận hành đặc biệt hữu ích khi DSL có biểu thức, câu lệnh, luồng điều khiển, trạng thái hoặc tác động đến hệ thống bên ngoài. Nó cũng giúp nhóm phát triển xây dựng interpreter, runtime, bộ kiểm thử và tài liệu có cùng một cách hiểu về hành vi của ngôn ngữ.
+Operational semantics is particularly useful when a DSL involves expressions, statements, control flow, state, or effects on external systems. It also helps development teams build interpreters, runtimes, test suites, and documentation with a shared understanding of language behavior.
 
-## 1. Ngữ nghĩa vận hành là gì?
+## 1. What Is Operational Semantics?
 
-**Ngữ nghĩa vận hành** mô tả ý nghĩa của một chương trình thông qua sự tiến triển của nó trong một hệ thống thực thi trừu tượng. Chương trình được xem là một cấu trúc đang được thực hiện; mỗi bước thực thi có thể biến đổi cấu trúc chương trình, trạng thái bộ nhớ hoặc cả hai.
+**Operational semantics** describes the meaning of a program through its progression within an abstract execution system. The program is treated as a structure undergoing execution; each execution step can transform the program structure, the memory state, or both.
 
-Ví dụ, xét một DSL biểu thức đơn giản:
+For example, consider a simple expression DSL:
 
 ```text
 so_luong * don_gia + phi_giao_hang
 ```
 
-Ngữ nghĩa vận hành cần xác định:
+Operational semantics must determine:
 
-1. `so_luong`, `don_gia` và `phi_giao_hang` được tra cứu ở đâu.
-2. Giá trị của từng tên được lấy như thế nào.
-3. Phép nhân được thực hiện trước phép cộng hay không.
-4. Kiểu và đơn vị của các toán hạng có tương thích không.
-5. Phép toán tạo ra giá trị mới hay thay đổi trạng thái nào.
-6. Điều gì xảy ra nếu thiếu biến, sai kiểu hoặc có lỗi số học.
+1. Where `so_luong`, `don_gia`, and `phi_giao_hang` are looked up.
+2. How each name's value is retrieved.
+3. Whether multiplication is performed before addition.
+4. Whether the types and units of operands are compatible.
+5. Whether the operation produces a new value or mutates any state.
+6. What happens if a variable is missing, types mismatch, or an arithmetic error occurs.
 
-Nếu `so_luong = 2`, `don_gia = 100000 VND/đơn_vị` và `phi_giao_hang = 15000 VND`, kết quả có thể là `215000 VND`, với điều kiện DSL định nghĩa phép nhân và cộng tiền tệ theo cách đó. Mô tả vận hành làm rõ quá trình tạo ra kết quả thay vì chỉ đưa ra một ví dụ đầu ra.
+If `so_luong = 2`, `don_gia = 100000 VND/unit`, and `phi_giao_hang = 15000 VND`, the result may be `215000 VND`, provided the DSL defines currency multiplication and addition that way. An operational description clarifies the process that produces the result rather than simply giving a sample output.
 
-### 1.1. Máy trừu tượng
+### 1.1. Abstract Machine
 
-Ngữ nghĩa vận hành thường giả định một **máy trừu tượng (abstract machine)**. Đây không nhất thiết là CPU hay máy ảo được triển khai thật. Nó là mô hình đơn giản hóa những thành phần cần thiết để giải thích hành vi của DSL.
+Operational semantics typically assumes an **abstract machine**. This is not necessarily a physical CPU or an implemented virtual machine. It is a simplified model containing the components needed to explain the DSL's behavior.
 
-Một máy trừu tượng có thể gồm:
+An abstract machine may include:
 
-- Chương trình hoặc biểu thức đang được đánh giá.
-- Môi trường tên (environment) ánh xạ tên biến sang giá trị hoặc vị trí lưu trữ.
-- Bộ nhớ trừu tượng (store) chứa trạng thái có thể thay đổi.
-- Ngăn xếp lời gọi hoặc ngữ cảnh điều khiển nếu DSL có hàm.
-- Tập hàm miền mà chương trình được phép gọi.
-- Hệ thống sự kiện hoặc trạng thái nghiệp vụ nếu DSL mô tả quy trình.
-- Quy tắc lỗi và điều kiện kết thúc.
+- The program or expression currently being evaluated.
+- A name environment mapping variable names to values or storage locations.
+- An abstract store holding mutable state.
+- A call stack or control context if the DSL has functions.
+- A set of domain functions the program is permitted to invoke.
+- An event system or business state if the DSL describes workflows.
+- Error rules and termination conditions.
 
-Máy trừu tượng chỉ cần đủ để định nghĩa những hành vi mà người dùng DSL có thể quan sát. Nếu DSL không có biến thay đổi, có thể không cần store. Nếu DSL chỉ khai báo ràng buộc, máy có thể chỉ cần mô hình dữ liệu và bộ đánh giá biểu thức.
+The abstract machine only needs to be rich enough to define behaviors observable by DSL users. If the DSL has no mutable variables, a store may not be needed. If the DSL only declares constraints, the machine may need only a data model and an expression evaluator.
 
-### 1.2. Ý nghĩa được mô tả bằng bước thực thi
+### 1.2. Meaning Described via Execution Steps
 
-Một bước vận hành có thể được viết bằng mũi tên chuyển trạng thái:
+An operational step can be written with a state-transition arrow:
 
 ```text
-trang_thai_ban_dau  ->  trang_thai_tiep_theo
+initial_state  ->  next_state
 ```
 
-Ví dụ, trong một DSL mệnh lệnh:
+For example, in an imperative DSL:
 
 ```text
 x = 2 + 3
 ```
 
-có thể diễn ra theo các bước trừu tượng:
+may proceed through the abstract steps:
 
 ```text
 x = 2 + 3
     -> x = 5
-    -> trạng thái bộ nhớ có x = 5
+    -> memory state has x = 5
 ```
 
-Mỗi mũi tên biểu diễn một chuyển đổi được ngữ nghĩa cho phép. Các quy tắc phải đủ rõ để hai cách triển khai tuân thủ cùng đặc tả không tự chọn những hành vi khác nhau.
+Each arrow represents a transition permitted by the semantics. Rules must be explicit enough that two implementations conforming to the same specification cannot independently choose differing behaviors.
 
-## 2. Vì sao DSL cần ngữ nghĩa vận hành?
+## 2. Why Does a DSL Need Operational Semantics?
 
-Một DSL có thể có cú pháp ngắn gọn và dễ đọc nhưng vẫn mơ hồ về hành vi. Ngữ nghĩa vận hành cung cấp mô tả chính xác cho runtime và người dùng.
+A DSL can have concise, readable syntax yet remain ambiguous in behavior. Operational semantics supplies an exact specification for both the runtime and users.
 
-### 2.1. Xác định hành vi thực thi
+### 2.1. Defining Execution Behavior
 
-Ngữ nghĩa vận hành trả lời các câu hỏi như:
+Operational semantics answers questions such as:
 
-- Biểu thức được đánh giá theo thứ tự nào?
-- Điều kiện `AND` có đánh giá ngắn mạch không?
-- Câu lệnh gán thay đổi biến ở phạm vi nào?
-- Một quy tắc được áp dụng một lần hay lặp lại khi điều kiện còn đúng?
-- Khi nhiều quy tắc cùng thỏa mãn, quy tắc nào chạy trước?
-- Khi một bước thất bại, chương trình dừng hay tiếp tục?
+- In what order are expressions evaluated?
+- Does `AND` short-circuit?
+- Which scope's variable does an assignment statement modify?
+- Is a rule applied once or repeatedly while its condition holds?
+- When multiple rules are satisfied simultaneously, which runs first?
+- When a step fails, does the program halt or continue?
 
-Đây là những quyết định có thể ảnh hưởng trực tiếp đến kết quả nghiệp vụ.
+These decisions can directly impact business outcomes.
 
-### 2.2. Làm rõ ngữ nghĩa của cấu trúc miền
+### 2.2. Clarifying the Semantics of Domain Constructs
 
-DSL thường có các thao tác mang nghĩa miền như `tinh_phi`, `phe_duyet`, `chuyen_trang_thai`, `phan_bo_tai_nguyen` hoặc `ap_dung_chinh_sach`. Ngữ nghĩa vận hành có thể mô tả dữ liệu được đọc, điều kiện cần, tác động được tạo và kết quả trả về của từng thao tác.
+DSLs often feature domain operations such as `tinh_phi`, `phe_duyet`, `chuyen_trang_thai`, `phan_bo_tai_nguyen`, or `ap_dung_chinh_sach`. Operational semantics can specify the data read, preconditions, produced effects, and return values of each operation.
 
-Ví dụ, `chuyen_trang_thai don_hang den DA_GIAO` có thể chỉ hợp lệ khi đơn đã được bàn giao và có xác nhận giao thành công. Ngữ nghĩa phải nói rõ bước kiểm tra và biến đổi trạng thái.
+For instance, `chuyen_trang_thai don_hang den DA_GIAO` might only be valid once the order has been handed over and delivery confirmation exists. Semantics must state the validation step and state transformation clearly.
 
-### 2.3. Tạo nền tảng cho interpreter và runtime
+### 2.3. Providing a Foundation for Interpreters and Runtimes
 
-Interpreter cần biết cách đánh giá từng node AST. Nếu đặc tả ngữ nghĩa chỉ nói chung chung, mỗi lập trình viên có thể viết evaluator theo một cách khác nhau. Mô tả vận hành cung cấp các quy tắc làm cơ sở cho việc triển khai.
+An interpreter needs to know how to evaluate each AST node. If the semantic specification is vague, different developers may implement the evaluator differently. Operational descriptions supply concrete rules as a basis for implementation.
 
-### 2.4. Hỗ trợ kiểm thử và gỡ lỗi
+### 2.4. Supporting Testing and Debugging
 
-Khi ngữ nghĩa được mô tả bằng các bước và điều kiện, nhóm có thể tạo test cho từng quy tắc, quan sát trạng thái trước và sau, cũng như xác định bước đầu tiên khác với kết quả mong đợi.
+When semantics is described using steps and conditions, teams can write tests for individual rules, inspect before-and-after states, and pinpoint the first step that diverges from expected output.
 
-### 2.5. Phân biệt hành vi hợp lệ và không hợp lệ
+### 2.5. Distinguishing Valid and Invalid Behavior
 
-Ngữ nghĩa vận hành có thể định nghĩa rõ khi nào chương trình tiến triển, khi nào phát sinh lỗi, khi nào bị treo hoặc khi nào kết thúc bình thường. Điều này quan trọng với DSL có quyền tác động đến dữ liệu hoặc quy trình.
+Operational semantics can define precisely when a program makes progress, when it raises an error, when it gets stuck, or when it terminates normally. This is vital for DSLs authorized to modify data or processes.
 
-## 3. Cấu hình thực thi và ký hiệu hình thức
+## 3. Execution Configurations and Formal Notation
 
-Để mô tả ngữ nghĩa vận hành, trước hết cần xác định một **cấu hình (configuration)**. Cấu hình chứa những thành phần đủ để mô tả trạng thái hiện tại của chương trình.
+To describe operational semantics, we first define a **configuration**. A configuration holds enough components to represent the current state of the program.
 
-### 3.1. Cấu hình đơn giản
+### 3.1. Simple Configurations
 
-Với DSL chỉ có biểu thức thuần, cấu hình có thể chỉ là biểu thức đang đánh giá:
+For a DSL with only pure expressions, a configuration may simply be the expression being evaluated:
 
 ```text
 <e>
 ```
 
-Trong đó `e` là một biểu thức. Chuyển đổi từ biểu thức này sang biểu thức khác được ký hiệu:
+Where `e` is an expression. A transition from one expression to another is denoted:
 
 ```text
 e -> e'
 ```
 
-Đọc là “biểu thức `e` thực hiện một bước và trở thành biểu thức `e'`”.
+Read as "expression `e` takes one step and becomes expression `e'`".
 
-### 3.2. Cấu hình có môi trường và bộ nhớ
+### 3.2. Configurations with Environment and Store
 
-Với DSL có biến, một cấu hình có thể được viết:
+For a DSL with variables, a configuration can be written:
 
 ```text
 <c, env, store>
 ```
 
-Trong đó:
+Where:
 
-- `c` là câu lệnh hoặc biểu thức đang thực hiện.
-- `env` ánh xạ tên biến sang vị trí hoặc giá trị.
-- `store` ánh xạ vị trí lưu trữ sang giá trị hiện tại.
+- `c` is the statement or expression currently executing.
+- `env` maps variable names to locations or values.
+- `store` maps storage locations to current values.
 
-Nếu DSL không phân biệt tên và vị trí lưu trữ, có thể gộp `env` và `store` thành một ánh xạ đơn giản. Việc tách chúng hữu ích khi mô tả biến có thể được gán lại, tham chiếu hoặc có phạm vi lồng nhau.
+If the DSL does not distinguish names from storage locations, `env` and `store` can be merged into a single simple mapping. Separating them is useful when modeling reassignable variables, references, or nested scopes.
 
-### 3.3. Quan hệ chuyển trạng thái
+### 3.3. Transition Relation
 
-Một bước thực thi được biểu diễn bằng quan hệ:
+An execution step is represented by the relation:
 
 ```text
 <c, env, store> -> <c', env', store'>
 ```
 
-Nó cho biết cấu hình hiện tại chuyển sang cấu hình tiếp theo. Dấu phẩy trên (`'`) chỉ phiên bản sau của thành phần tương ứng; nó không phải phép đạo hàm.
+This states that the current configuration transitions to the next configuration. The prime (`'`) denotes the subsequent version of the corresponding component; it is not a derivative.
 
-Nếu một lần thực thi cần nhiều bước, ta có thể viết:
+If an execution takes multiple steps, we can write:
 
 ```text
 S0 -> S1 -> S2 -> ... -> Sn
 ```
 
-`S0` là cấu hình ban đầu và `Sn` là cấu hình cuối cùng nếu quá trình kết thúc.
+`S0` is the initial configuration and `Sn` is the final configuration if the process terminates.
 
-### 3.4. Phán đoán (judgment)
+### 3.4. Judgments
 
-Một **phán đoán ngữ nghĩa** là phát biểu hình thức về một chương trình hoặc cấu hình. Ví dụ:
+A **semantic judgment** is a formal statement about a program or configuration. For example:
 
 ```text
 env, store |- e : T
 ```
 
-Đọc là “trong môi trường `env` và bộ nhớ `store`, biểu thức `e` có kiểu `T`”. Đây là phán đoán kiểu, thường thuộc ngữ nghĩa tĩnh hoặc hệ thống kiểu.
+Read as "in environment `env` and store `store`, expression `e` has type `T`". This is a typing judgment, typically part of static semantics or a type system.
 
-Một phán đoán đánh giá big-step có thể viết:
+A big-step evaluation judgment can be written:
 
 ```text
 <e, env, store> ⇓ <v, store'>
 ```
 
-Đọc là “biểu thức `e`, trong môi trường và bộ nhớ ban đầu, được đánh giá thành giá trị `v` và bộ nhớ sau `store'`”.
+Read as "expression `e`, in the initial environment and store, evaluates to value `v` and resulting store `store'`".
 
-Ký hiệu có thể thay đổi giữa các tài liệu. Điều quan trọng là định nghĩa rõ ý nghĩa của từng ký hiệu trước khi dùng.
+Notation varies across documents. What matters is defining the meaning of every symbol clearly before using it.
 
-## 4. Quy tắc suy diễn
+## 4. Inference Rules
 
-Ngữ nghĩa vận hành thường được trình bày bằng **quy tắc suy diễn (inference rule)**. Mỗi quy tắc có các tiền đề ở phía trên gạch ngang và kết luận ở phía dưới.
+Operational semantics is commonly presented using **inference rules**. Each rule has premises above a horizontal bar and a conclusion below it.
 
-Ví dụ dạng tổng quát:
+General form example:
 
 ```text
-Tiền đề 1    Tiền đề 2    ...    Tiền đề n
+Premise 1    Premise 2    ...    Premise n
 -------------------------------------------
-                  Kết luận
+                Conclusion
 ```
 
-Nếu mọi tiền đề đều đúng, kết luận được phép suy ra. Quy tắc không chỉ mô tả kết quả mà còn cho biết điều kiện để kết quả đó hợp lệ.
+If all premises hold, the conclusion may be derived. A rule not only states the result but also specifies the conditions under which that result is valid.
 
-### 4.1. Quy tắc cho literal
+### 4.1. Rule for Literals
 
-Một literal số tự đánh giá thành chính giá trị của nó:
+A numeric literal evaluates to its own value:
 
 ```text
 ---------------------------  (E-Number)
 <n, env, store> ⇓ <n, store>
 ```
 
-Quy tắc này nói rằng giá trị số `n` không cần tra cứu môi trường và không làm thay đổi bộ nhớ.
+This rule states that a numeric value `n` requires no environment lookup and leaves the store unchanged.
 
-### 4.2. Quy tắc cho biến
+### 4.2. Rule for Variables
 
-Giả sử `env(x) = l` và `store(l) = v`, trong đó `l` là vị trí lưu trữ của biến `x`. Khi đó:
+Suppose `env(x) = l` and `store(l) = v`, where `l` is the storage location of variable `x`. Then:
 
 ```text
 env(x) = l       store(l) = v
@@ -211,11 +211,11 @@ env(x) = l       store(l) = v
 <x, env, store> ⇓ <v, store>
 ```
 
-Quy tắc yêu cầu tên biến phải được liên kết đến vị trí hợp lệ và vị trí đó phải có giá trị. Nếu không, ngữ nghĩa cần định nghĩa lỗi tham chiếu hoặc lỗi chưa khởi tạo.
+The rule requires the variable name to be bound to a valid location and that location to hold a value. Otherwise, semantics must define a reference error or uninitialized-variable error.
 
-### 4.3. Quy tắc cho phép cộng
+### 4.3. Rule for Addition
 
-Giả sử cả hai toán hạng được đánh giá thành số và phép cộng được hỗ trợ:
+Suppose both operands evaluate to numbers and addition is supported:
 
 ```text
 <e1, env, store> ⇓ <n1, store1>
@@ -224,13 +224,13 @@ Giả sử cả hai toán hạng được đánh giá thành số và phép cộ
 <e1 + e2, env, store> ⇓ <n1 + n2, store2>
 ```
 
-Quy tắc này minh họa đánh giá trái trước, rồi đánh giá phải trong trạng thái bộ nhớ đã được cập nhật sau vế trái. Nếu DSL chỉ cho phép biểu thức thuần, `store1` và `store2` sẽ bằng `store`.
+This rule illustrates evaluating the left operand first, then evaluating the right operand in the store updated by the left side. If the DSL only allows pure expressions, `store1` and `store2` equal `store`.
 
-Với kiểu miền như `Money`, phép cộng còn cần điều kiện hai giá trị cùng loại tiền tệ hoặc có quy tắc quy đổi rõ ràng. Điều kiện kiểu có thể được bảo đảm ở bước kiểm tra tĩnh hoặc được kiểm tra khi chạy.
+For domain types such as `Money`, addition also requires that both values share the same currency or have an explicit conversion rule. Type constraints may be enforced statically or checked at runtime.
 
-### 4.4. Tiền đề và điều kiện áp dụng
+### 4.4. Premises and Applicability Conditions
 
-Một quy tắc cần nêu đủ điều kiện để tránh hành vi không xác định. Ví dụ, phép chia cần điều kiện mẫu số khác 0. Nếu điều kiện không thỏa mãn, có thể có một quy tắc lỗi riêng:
+A rule must state sufficient conditions to avoid undefined behavior. For example, division requires a non-zero denominator. If the condition is not met, a dedicated error rule can be provided:
 
 ```text
 <e1, env, store> ⇓ <n1, store1>
@@ -239,40 +239,40 @@ Một quy tắc cần nêu đủ điều kiện để tránh hành vi không xá
 <e1 / e2, env, store> ⇓ <error(DIVIDE_BY_ZERO), store2>
 ```
 
-Đây là cách mô tả minh họa. DSL cũng có thể dùng ngoại lệ, kiểu kết quả `Result` hoặc dừng thực thi ngay khi gặp lỗi.
+This is an illustrative notation. A DSL can also use exceptions, a `Result` type, or immediate execution halt on error.
 
-## 5. Ngữ nghĩa big-step
+## 5. Big-Step Semantics
 
-**Ngữ nghĩa big-step** (còn gọi là natural semantics) mô tả mối quan hệ giữa chương trình ban đầu và kết quả cuối cùng của nó. Thay vì ghi lại mọi bước trung gian, nó tập trung vào câu hỏi: chương trình này được đánh giá thành giá trị hoặc trạng thái nào?
+**Big-step semantics** (also called natural semantics) describes the relationship between the initial program and its final result. Instead of recording every intermediate step, it focuses on the question: what value or state does this program evaluate to?
 
-### 5.1. Ký hiệu đánh giá
+### 5.1. Evaluation Notation
 
-Với biểu thức, có thể dùng:
+For expressions, one can write:
 
 ```text
 <e, env, store> ⇓ <v, store'>
 ```
 
-Trong đó `⇓` biểu thị quan hệ đánh giá hoàn tất. Với một biểu thức thuần không thay đổi trạng thái, ký hiệu có thể rút gọn thành:
+Where `⇓` denotes complete evaluation. For a pure expression that does not mutate state, the notation can be shortened to:
 
 ```text
 e ⇓ v
 ```
 
-### 5.2. Ví dụ đánh giá biểu thức số học
+### 5.2. Example Evaluating an Arithmetic Expression
 
-Giả sử DSL có biểu thức `2 + 3 * 4`, và phép nhân có độ ưu tiên cao hơn phép cộng. Các quy tắc big-step có thể cho kết quả:
+Suppose a DSL has the expression `2 + 3 * 4`, and multiplication has higher precedence than addition. Big-step rules can yield:
 
 ```text
 3 * 4 ⇓ 12
 2 + 12 ⇓ 14
 ```
 
-Kết quả toàn biểu thức là `14`. Mô tả big-step không nhất thiết thể hiện từng bước thay thế cú pháp, nhưng có thể trình bày cây suy diễn để cho thấy các quy tắc con đã được áp dụng.
+The overall expression result is `14`. A big-step description does not necessarily depict syntactic substitution steps, though a derivation tree can be drawn to show how sub-rules were applied.
 
-### 5.3. Quy tắc cho điều kiện
+### 5.3. Rules for Conditionals
 
-Với câu lệnh `if`, hai quy tắc big-step cơ bản là:
+For an `if` statement, the two basic big-step rules are:
 
 ```text
 <b, env, store> ⇓ <true, store1>
@@ -288,56 +288,56 @@ Với câu lệnh `if`, hai quy tắc big-step cơ bản là:
 <if b then c1 else c2, env, store> ⇓ <result, store2>
 ```
 
-Hai quy tắc cho biết chỉ nhánh được chọn mới được thực hiện. Nếu `b` không trả về Boolean hợp lệ hoặc trả về `unknown`, DSL cần có quy tắc riêng.
+The two rules state that only the selected branch is executed. If `b` does not return a valid Boolean or returns `unknown`, the DSL needs a separate rule.
 
-### 5.4. Ưu điểm của big-step
+### 5.4. Advantages of Big-Step
 
-- Dễ trình bày kết quả cuối cùng của biểu thức hoặc câu lệnh.
-- Phù hợp với DSL có đánh giá biểu thức và quy tắc tương đối đơn giản.
-- Giúp mô tả quan hệ giữa đầu vào, kết quả và trạng thái sau thực thi.
-- Có thể gần với cách viết evaluator đệ quy.
+- Easy to present the final outcome of an expression or statement.
+- Well suited to DSLs with relatively simple expression evaluation and rules.
+- Clearly expresses the relationship between inputs, results, and post-execution state.
+- Closely mirrors how recursive evaluators are written.
 
-### 5.5. Giới hạn của big-step
+### 5.5. Limitations of Big-Step
 
-Big-step thường không cho thấy các trạng thái trung gian. Nếu một vòng lặp không bao giờ kết thúc, không có quan hệ big-step thành công để mô tả nó. Khi một chương trình chạy vô hạn hoặc mắc kẹt, big-step đơn giản có thể không cho biết nó đã tiến triển đến đâu.
+Big-step typically hides intermediate states. If a loop never terminates, there is no successful big-step derivation describing it. When a program runs forever or gets stuck, simple big-step semantics may fail to show how far it progressed.
 
-Big-step cũng có thể che khuất thời điểm phát sinh tác động phụ, thứ tự gọi hàm hoặc cách một lỗi xuất hiện giữa các bước. Khi những chi tiết đó quan trọng, small-step thường phù hợp hơn.
+Big-step can also obscure when side effects happen, function call ordering, or how an error arises mid-step. When those details matter, small-step is usually a better fit.
 
-## 6. Ngữ nghĩa small-step
+## 6. Small-Step Semantics
 
-**Ngữ nghĩa small-step** mô tả chương trình tiến triển qua từng bước nhỏ. Mỗi bước thay đổi một phần biểu thức hoặc cấu hình. Cách này còn được gọi là structural operational semantics (SOS) khi các quy tắc chuyển trạng thái được xây dựng theo cấu trúc cú pháp.
+**Small-step semantics** describes how a program progresses one small step at a time. Each step modifies part of the expression or configuration. This approach is also called structural operational semantics (SOS) when transition rules are defined over syntactic structure.
 
-### 6.1. Ký hiệu chuyển bước
+### 6.1. Step Transition Notation
 
-Với biểu thức thuần:
+For pure expressions:
 
 ```text
 e -> e'
 ```
 
-Với chương trình có trạng thái:
+For stateful programs:
 
 ```text
 <c, store> -> <c', store'>
 ```
 
-Một chuỗi chuyển bước được ký hiệu:
+A sequence of steps is denoted:
 
 ```text
 S0 -> S1 -> S2 -> ...
 ```
 
-Mỗi mũi tên là một bước nhỏ được một quy tắc cho phép.
+Each arrow is a single small step permitted by a rule.
 
-### 6.2. Quy tắc tính toán cơ bản
+### 6.2. Basic Computation Rules
 
-Ví dụ, phép cộng hai literal có thể được rút gọn:
+For example, adding two literals can be reduced:
 
 ```text
 2 + 3 -> 5
 ```
 
-Với biểu thức lồng nhau:
+With nested expressions:
 
 ```text
 2 + (3 * 4)
@@ -345,11 +345,11 @@ Với biểu thức lồng nhau:
 -> 14
 ```
 
-Small-step thể hiện rõ phép nhân được rút gọn trước khi phép cộng hoàn tất.
+Small-step clearly shows that multiplication reduces before addition completes.
 
-### 6.3. Quy tắc đánh giá bên trái
+### 6.3. Left-to-Right Evaluation Rules
 
-Nếu DSL quy định đánh giá toán hạng trái trước, có thể có quy tắc:
+If the DSL specifies evaluating the left operand first, we can define:
 
 ```text
 e1 -> e1'
@@ -357,7 +357,7 @@ e1 -> e1'
 e1 + e2 -> e1' + e2
 ```
 
-Khi vế trái đã là giá trị `v1`, mới cho phép rút gọn vế phải:
+Only once the left side is a value `v1` may the right side reduce:
 
 ```text
 e2 -> e2'
@@ -365,58 +365,58 @@ e2 -> e2'
 v1 + e2 -> v1 + e2'
 ```
 
-Cuối cùng, khi cả hai vế là số:
+Finally, when both sides are numbers:
 
 ```text
 n1 + n2 -> n3
 -------------------------  (E-AddCompute)
 ```
 
-Trong đó `n3` là kết quả phép cộng được định nghĩa trên kiểu số tương ứng.
+Where `n3` is the addition result defined over the corresponding numeric type.
 
-### 6.4. Trạng thái cuối và trạng thái mắc kẹt
+### 6.4. Final States and Stuck States
 
-Một cấu hình là **trạng thái cuối (final state)** nếu không cần hoặc không thể thực hiện thêm bước nào và nó biểu diễn kết quả hợp lệ.
+A configuration is a **final state** if no further steps are needed or possible and it represents a valid result.
 
-Một cấu hình **mắc kẹt (stuck state)** là cấu hình không phải kết quả hợp lệ nhưng cũng không có bước chuyển tiếp được định nghĩa. Ví dụ, nếu DSL không cho phép cộng Boolean với số mà đặc tả không có quy tắc lỗi, biểu thức `true + 2` có thể bị mắc kẹt.
+A **stuck state** is a configuration that is not a valid result yet has no defined transition. For example, if a DSL forbids adding a Boolean and a number and lacks an error rule, the expression `true + 2` can become stuck.
 
-Một đặc tả tốt nên tránh trạng thái mắc kẹt không chủ đích. Nó có thể định nghĩa lỗi kiểu rõ ràng hoặc bảo đảm mọi chương trình được kiểm tra tĩnh đều không thể đi đến cấu hình sai kiểu.
+A sound specification should avoid unintended stuck states. It can either define explicit type error rules or guarantee that all statically checked programs can never reach an ill-typed configuration.
 
-### 6.5. Ưu điểm của small-step
+### 6.5. Advantages of Small-Step
 
-- Thể hiện được trạng thái trung gian và thứ tự thực hiện.
-- Phù hợp với vòng lặp, đệ quy, điều khiển luồng và tác động phụ.
-- Có thể mô tả chương trình chạy vô hạn hoặc mắc kẹt.
-- Hữu ích cho debugger, trace và kiểm thử từng bước.
-- Giúp phân tích thứ tự đánh giá và tương tác giữa các câu lệnh.
+- Exposes intermediate states and execution order.
+- Suitable for loops, recursion, control flow, and side effects.
+- Can describe non-terminating or stuck programs.
+- Useful for debuggers, traces, and step-by-step testing.
+- Helps analyze evaluation order and interactions between statements.
 
-### 6.6. Giới hạn của small-step
+### 6.6. Limitations of Small-Step
 
-Số lượng quy tắc có thể lớn hơn big-step. Một biểu thức đơn giản cần nhiều quy tắc để mô tả từng vị trí đánh giá. Đặc tả vì vậy có thể dài và khó đọc nếu DSL có nhiều cấu trúc.
+The number of rules can be larger than in big-step. A simple expression needs multiple rules to describe every evaluation position. Specifications can therefore grow long and harder to read when the DSL has many constructs.
 
-## 7. So sánh big-step và small-step
+## 7. Comparing Big-Step and Small-Step
 
-Hai phong cách mô tả bổ sung cho nhau. Không phải DSL chỉ được chọn một; có thể dùng big-step cho phần biểu thức thuần và small-step cho phần trạng thái hoặc tác động phụ.
+The two styles complement each other. A DSL does not have to pick only one; big-step can describe pure expressions while small-step describes state or side effects.
 
-| Tiêu chí | Big-step | Small-step |
+| Criterion | Big-step | Small-step |
 |---|---|---|
-| Trọng tâm | Kết quả cuối cùng | Từng bước chuyển trạng thái |
-| Ký hiệu thường dùng | `⇓` | `->` hoặc `→` |
-| Trạng thái trung gian | Thường không thể hiện | Thể hiện trực tiếp |
-| Vòng lặp vô hạn | Khó mô tả tiến triển | Có thể mô tả chuỗi vô hạn |
-| Lỗi giữa các bước | Có thể được gộp vào kết quả lỗi | Có thể chỉ rõ bước phát sinh |
-| Độ dài đặc tả | Thường ngắn hơn | Thường chi tiết hơn |
-| Ứng dụng | Đánh giá biểu thức, quy tắc thuần | Runtime có trạng thái, luồng điều khiển và tác động |
+| Primary focus | Final result | Individual state transition steps |
+| Common notation | `⇓` | `->` or `→` |
+| Intermediate states | Usually not shown | Shown directly |
+| Infinite loops | Hard to describe progression | Can describe infinite transition sequences |
+| Mid-step errors | May be folded into error result | Can pinpoint the exact failing step |
+| Specification length | Usually shorter | Usually more detailed |
+| Applications | Expression evaluation, pure rules | Stateful runtimes, control flow, and effects |
 
-Ví dụ, với `x = 1; x = x + 1`, big-step có thể mô tả trạng thái cuối `x = 2`. Small-step có thể cho thấy lần lượt biến được khởi tạo thành 1 rồi cập nhật thành 2.
+For example, with `x = 1; x = x + 1`, big-step can describe the final state `x = 2`. Small-step can show first that the variable is initialized to `1` and then updated to `2`.
 
-## 8. Môi trường, bộ nhớ và trạng thái
+## 8. Environment, Store, and State
 
-DSL có biến hoặc đối tượng thay đổi cần một mô hình trạng thái. Ngữ nghĩa vận hành phải nói rõ tên được phân giải thế nào và giá trị được lưu ở đâu.
+DSLs with variables or mutable objects require a state model. Operational semantics must state clearly how names are resolved and where values are stored.
 
 ### 8.1. Environment
 
-Environment (`env`) ánh xạ tên biến sang giá trị hoặc vị trí lưu trữ. Ví dụ:
+The environment (`env`) maps variable names to values or storage locations. Example:
 
 ```text
 env = {
@@ -425,11 +425,11 @@ env = {
 }
 ```
 
-Environment có thể được lồng để hỗ trợ phạm vi cục bộ và toàn cục. Khi tra cứu tên, runtime tìm trong phạm vi hiện tại rồi có thể tiếp tục tìm ở phạm vi cha theo quy tắc scope.
+Environments can be nested to support local and global scopes. During name lookup, the runtime searches the current scope and may continue to parent scopes per scoping rules.
 
 ### 8.2. Store
 
-Store ánh xạ vị trí lưu trữ sang giá trị:
+The store maps storage locations to values:
 
 ```text
 store = {
@@ -438,23 +438,23 @@ store = {
 }
 ```
 
-Khi gán lại biến, environment có thể giữ nguyên ánh xạ tên-vị trí, còn store thay đổi giá trị tại vị trí đó. Cách tách này hữu ích để mô tả tham chiếu và biến có thể thay đổi.
+When a variable is reassigned, the environment can preserve the name-to-location mapping while the store updates the value at that location. This separation helps model references and mutable variables.
 
-### 8.3. Phạm vi biến
+### 8.3. Variable Scope
 
-DSL cần xác định biến tồn tại trong phạm vi nào:
+The DSL must determine the lifetime and visibility of variables:
 
-- Toàn chương trình hoặc module.
-- Trong một hàm.
-- Trong một khối lệnh.
-- Trong một lần thực thi.
-- Trong một phiên workflow kéo dài.
+- Program-wide or module-wide.
+- Within a function.
+- Within a statement block.
+- Within a single execution.
+- Across a long-running workflow session.
 
-Quy tắc phạm vi ảnh hưởng đến việc tra cứu tên, che khuất biến và thời điểm thu hồi giá trị.
+Scoping rules govern name lookup, variable shadowing, and when values are reclaimed.
 
-### 8.4. Gán và cập nhật trạng thái
+### 8.4. Assignment and State Updates
 
-Với câu lệnh `x = e`, runtime đánh giá `e` trước, sau đó cập nhật vị trí lưu trữ của `x`.
+For statement `x = e`, the runtime evaluates `e` first and then updates the storage location of `x`.
 
 Pseudocode:
 
@@ -465,29 +465,29 @@ store2 = store1 updated with l -> v
 result = store2
 ```
 
-Đặc tả cần nói rõ điều gì xảy ra nếu `x` chưa được khai báo, thuộc tính chỉ đọc hoặc kiểu của `v` không phù hợp.
+The specification must state what happens if `x` is undeclared, is a read-only property, or if the type of `v` does not match.
 
-## 9. Ngữ nghĩa vận hành của câu lệnh
+## 9. Operational Semantics of Statements
 
-Biểu thức tạo ra giá trị; câu lệnh thường điều khiển trạng thái hoặc thứ tự thực hiện. Một DSL mệnh lệnh cần quy tắc cho từng loại câu lệnh.
+Expressions produce values; statements typically control state or execution order. An imperative DSL needs rules for each statement type.
 
-### 9.1. Câu lệnh rỗng
+### 9.1. Empty Statement
 
-Câu lệnh rỗng không thay đổi trạng thái:
+An empty statement does not change state:
 
 ```text
 <skip, store> -> <done, store>
 ```
 
-Tên `skip` và `done` chỉ là ký hiệu minh họa.
+The names `skip` and `done` are merely illustrative symbols.
 
-### 9.2. Gán
+### 9.2. Assignment
 
-Với `x = e`, trước tiên đánh giá `e`, sau đó cập nhật `x`. Nếu biểu thức có tác động phụ, thứ tự này phải được công bố.
+For `x = e`, evaluate `e` first, then update `x`. If the expression has side effects, this ordering must be documented.
 
-### 9.3. Tuần tự
+### 9.3. Sequencing
 
-Với `c1; c2`, runtime thực hiện `c1` trước. Khi `c1` hoàn tất bình thường, mới tiếp tục `c2`.
+For `c1; c2`, the runtime executes `c1` first. Only after `c1` completes normally does `c2` proceed.
 
 ```text
 <c1, store> -> <c1', store1>
@@ -495,92 +495,92 @@ Với `c1; c2`, runtime thực hiện `c1` trước. Khi `c1` hoàn tất bình 
 <c1; c2, store> -> <c1'; c2, store1>
 ```
 
-Khi `c1` kết thúc:
+When `c1` finishes:
 
 ```text
 <done; c2, store> -> <c2, store>
 ```
 
-Nếu `c1` phát sinh lỗi hoặc hủy, DSL cần quy định `c2` có được chạy hay không. Thông thường, lỗi không phục hồi sẽ kết thúc chuỗi câu lệnh.
+If `c1` raises an error or cancels, the DSL must define whether `c2` executes. Normally, an unrecovered error terminates the statement sequence.
 
-### 9.4. Điều kiện
+### 9.4. Conditionals
 
-Với `if`, chỉ nhánh tương ứng với giá trị điều kiện được thực hiện. Nếu điều kiện có giá trị unknown, cần một quy tắc bổ sung hoặc lỗi điều kiện chưa xác định.
+For `if`, only the branch corresponding to the condition value executes. If the condition evaluates to `unknown`, an additional rule or an indeterminate-condition error is needed.
 
-### 9.5. Vòng lặp
+### 9.5. Loops
 
-Với `while b do c`, nếu `b` đúng thì thực hiện `c` rồi đánh giá lại `b`; nếu sai thì kết thúc vòng lặp.
+For `while b do c`, if `b` is true, execute `c` and re-evaluate `b`; if false, exit the loop.
 
 ```text
 while true do c
 -> c; while true do c
 ```
 
-Đây là dạng khai triển khái niệm. Khi DSL cho phép vòng lặp, runtime cần giới hạn tài nguyên hoặc cung cấp cơ chế hủy để tránh chạy vô hạn ngoài dự kiến.
+This is a conceptual unfolding. When a DSL permits loops, the runtime needs resource limits or cancellation mechanisms to prevent unintended infinite execution.
 
-### 9.6. Hàm và lời gọi
+### 9.6. Functions and Calls
 
-Ngữ nghĩa lời gọi hàm cần xác định cách đánh giá đối số, tạo phạm vi tham số, thực thi thân hàm, xử lý giá trị trả về và khôi phục môi trường của bên gọi.
+Function-call semantics must define how arguments are evaluated, parameter scopes are created, function bodies execute, return values are handled, and the caller's environment is restored.
 
-Nếu DSL cho phép hàm đệ quy, cần quy định giới hạn stack hoặc cơ chế thực thi tương ứng. Nếu hàm gọi dịch vụ ngoài, cần xác định lỗi và tác động phụ được truyền về như thế nào.
+If the DSL supports recursive functions, stack limits or corresponding execution safeguards must be specified. If functions invoke external services, how errors and side effects propagate must be defined.
 
-## 10. Ngữ nghĩa vận hành cho kiểu dữ liệu miền
+## 10. Operational Semantics for Domain Data Types
 
-DSL thường có kiểu miền như tiền tệ, khoảng cách, thời gian, khối lượng, trạng thái hoặc định danh. Các phép toán trên chúng phải được định nghĩa theo ý nghĩa của miền.
+DSLs often feature domain types such as money, distance, time, weight, status, or identifiers. Operations on them must be defined according to domain meaning.
 
-### 10.1. Tiền tệ
+### 10.1. Currency
 
-Phép cộng hai giá trị tiền tệ thường chỉ hợp lệ khi cùng mã tiền tệ:
+Adding two monetary values is usually valid only when they share the same currency code:
 
 ```text
 Money(100000, VND) + Money(20000, VND)
     -> Money(120000, VND)
 ```
 
-Nếu hai mã tiền khác nhau, DSL có thể báo lỗi kiểu hoặc yêu cầu phép chuyển đổi có tỷ giá và thời điểm rõ ràng. Không nên tự cộng hai con số rồi giữ một mã tiền tùy ý.
+If currency codes differ, the DSL may report a type error or require a conversion specifying an explicit exchange rate and timestamp. You should not blindly add two numbers and keep an arbitrary currency code.
 
-### 10.2. Đơn vị đo
+### 10.2. Units of Measure
 
-Khoảng cách có thể được chuẩn hóa về đơn vị cơ sở trước khi so sánh:
+Distances can be normalized to a base unit before comparison:
 
 ```text
 5 km -> 5000 m
 5000 m == 5 km -> true
 ```
 
-Phép toán phải giữ chiều đại lượng. `5 km + 2 kg` là không hợp lệ dù cả hai có thể được lưu bằng số.
+Operations must preserve dimensionality. `5 km + 2 kg` is invalid even if both are stored numerically.
 
-### 10.3. Thời gian
+### 10.3. Time
 
-Với ngày giờ, cần xác định múi giờ, lịch, độ chính xác và cách tính thời lượng. `DateTime + Duration` có thể tạo thời điểm mới, còn `DateTime - DateTime` có thể tạo `Duration`.
+For dates and times, define time zones, calendars, precision, and duration arithmetic. `DateTime + Duration` can yield a new instant, while `DateTime - DateTime` can yield a `Duration`.
 
-Các phép tính theo tháng hoặc năm không luôn tương đương với số ngày cố định. Ví dụ cộng một tháng vào ngày cuối tháng cần quy tắc lịch rõ ràng.
+Month or year arithmetic does not always correspond to a fixed number of days. For example, adding one month to the end of a month requires explicit calendar rules.
 
-### 10.4. Trạng thái và enum
+### 10.4. Statuses and Enums
 
-Các giá trị enum thường có thể so sánh bằng/khác. Chỉ cho phép thứ tự như `PENDING < APPROVED` nếu mô hình miền định nghĩa rõ thứ tự đó. Thứ tự tên hoặc thứ tự khai báo không tự động là thứ tự nghiệp vụ.
+Enum values can normally be compared for equality/inequality. Ordering such as `PENDING < APPROVED` should be permitted only if the domain model explicitly defines that ordering. Identifier names or declaration order do not automatically imply business ordering.
 
-### 10.5. Tham chiếu đối tượng
+### 10.5. Object References
 
-So sánh hai tham chiếu có thể kiểm tra cùng danh tính, không phải cùng nội dung. DSL cần xác định `==` trên đối tượng là so sánh identity hay structural equality.
+Comparing two references may check identity rather than content equality. The DSL must specify whether `==` on objects checks identity or structural equality.
 
-## 11. Ngữ nghĩa vận hành cho DSL khai báo và DSL quy tắc
+## 11. Operational Semantics for Declarative and Rule DSLs
 
-Không phải DSL nào cũng chạy câu lệnh theo thứ tự. DSL khai báo thường mô tả trạng thái mong muốn hoặc ràng buộc; runtime tìm cách đánh giá, kiểm tra hoặc chuyển mô tả thành hành động.
+Not every DSL executes statements sequentially. Declarative DSLs typically describe desired states or constraints; the runtime determines how to evaluate, verify, or translate those descriptions into actions.
 
-### 11.1. Đánh giá ràng buộc
+### 11.1. Constraint Evaluation
 
-Một ràng buộc như:
+A constraint such as:
 
 ```text
 may_chu.cpu >= 4
 ```
 
-có thể được đánh giá trên mô hình tài nguyên. Kết quả là `true`, `false`, `unknown` hoặc lỗi nếu thuộc tính không hợp lệ, tùy ngữ nghĩa DSL.
+can be evaluated over a resource model. The outcome is `true`, `false`, `unknown`, or an error if the property is invalid, depending on DSL semantics.
 
-### 11.2. Ngữ nghĩa của quy tắc điều kiện
+### 11.2. Semantics of Conditional Rules
 
-Một quy tắc có thể có dạng:
+A rule may take the form:
 
 ```text
 rule mien_phi_giao_hang {
@@ -589,183 +589,183 @@ rule mien_phi_giao_hang {
 }
 ```
 
-Runtime cần định nghĩa:
+The runtime must define:
 
-- Quy tắc được đánh giá trên một đối tượng hay toàn bộ tập dữ liệu.
-- Điều kiện được đánh giá một lần hay mỗi khi dữ liệu thay đổi.
-- Hành động được thực hiện ngay hay chỉ tạo quyết định.
-- Một quy tắc có thể kích hoạt nhiều lần hay chỉ một lần.
-- Nếu nhiều quy tắc cùng kích hoạt, thứ tự hoặc ưu tiên được xác định ra sao.
-- Khi một hành động thay đổi dữ liệu, có đánh giá lại các quy tắc hay không.
+- Is the rule evaluated over a single object or an entire dataset?
+- Is the condition evaluated once or whenever data changes?
+- Does the action execute immediately or merely produce a decision?
+- Can a rule fire multiple times or only once?
+- If multiple rules trigger simultaneously, how is order or priority determined?
+- When an action modifies data, are rules re-evaluated?
 
-### 11.3. Rule engine và vòng lặp suy diễn
+### 11.3. Rule Engines and Inference Loops
 
-Một rule engine có thể thực hiện chu trình:
+A rule engine may run a cycle:
 
-1. Đọc trạng thái dữ liệu hiện tại.
-2. Tìm các quy tắc có điều kiện thỏa mãn.
-3. Tạo tập quy tắc đang chờ kích hoạt (agenda).
-4. Chọn quy tắc theo chiến lược ưu tiên.
-5. Thực hiện hoặc đề xuất hành động.
-6. Cập nhật trạng thái và đánh giá lại nếu cần.
-7. Dừng khi không còn quy tắc phù hợp hoặc đạt điều kiện kết thúc.
+1. Read the current data state.
+2. Find rules whose conditions are satisfied.
+3. Build the agenda of pending rule activations.
+4. Select a rule according to a priority strategy.
+5. Execute or propose the action.
+6. Update state and re-evaluate if needed.
+7. Halt when no matching rules remain or a termination condition is reached.
 
-Đây là một mô hình vận hành có trạng thái. Đặc tả cần tránh kích hoạt lặp vô hạn, xác định thứ tự và giải quyết xung đột.
+This is a stateful operational model. The specification must prevent infinite re-triggering, define ordering, and resolve conflicts.
 
-### 11.4. DSL khai báo hạ tầng
+### 11.4. Declarative Infrastructure DSLs
 
-Với DSL mô tả trạng thái mong muốn, runtime có thể so sánh cấu hình khai báo với trạng thái thực tế rồi lập kế hoạch tạo, cập nhật hoặc xóa tài nguyên. Ngữ nghĩa cần phân biệt việc **tính kế hoạch** với việc **áp dụng kế hoạch**.
+For DSLs describing desired state, the runtime can compare the declared configuration against actual state and generate a plan to create, update, or delete resources. Semantics must distinguish **computing a plan** from **applying a plan**.
 
-Ví dụ, `server.count = 3` có thể nghĩa là mong muốn có ba máy chủ. Runtime không nhất thiết tạo ba máy chủ ngay khi parse; nó có thể tạo plan rồi chờ xác nhận trước khi áp dụng.
+For example, `server.count = 3` means three servers are desired. The runtime does not necessarily provision three servers while parsing; it can generate a plan and await confirmation before applying it.
 
-## 12. Tác động phụ và tương tác với môi trường
+## 12. Side Effects and Environment Interaction
 
-Một chương trình DSL có thể đọc dữ liệu, ghi dữ liệu, gọi dịch vụ, gửi thông báo hoặc thay đổi trạng thái bên ngoài. Những hành vi này là tác động phụ (side effects) và cần được mô tả trong ngữ nghĩa vận hành.
+A DSL program can read data, write data, call services, send notifications, or alter external state. These behaviors are side effects and must be described in operational semantics.
 
-### 12.1. Hàm thuần và hàm có tác động phụ
+### 12.1. Pure Functions vs. Effectful Functions
 
-Hàm thuần chỉ phụ thuộc vào tham số và trả kết quả, không thay đổi trạng thái bên ngoài. Hàm có tác động phụ có thể đọc hoặc ghi hệ thống ngoài.
+Pure functions depend solely on their parameters and return a result without modifying external state. Effectful functions can read or write external systems.
 
-Ví dụ:
+Examples:
 
-- `tinh_tong(a, b)` có thể là hàm thuần.
-- `ghi_nhat_ky(event)` ghi log.
-- `gui_email(address, content)` gửi email.
-- `cap_nhat_ton_kho(sku, amount)` thay đổi dữ liệu kho.
+- `tinh_tong(a, b)` can be a pure function.
+- `ghi_nhat_ky(event)` writes logs.
+- `gui_email(address, content)` sends emails.
+- `cap_nhat_ton_kho(sku, amount)` updates inventory data.
 
-Ngữ nghĩa cần chỉ rõ hàm nào được phép gọi, quyền nào cần có và lỗi được truyền về ra sao.
+Semantics must state which functions are callable, what permissions are required, and how errors propagate.
 
-### 12.2. Tách đánh giá khỏi áp dụng hành động
+### 12.2. Separating Evaluation from Action Application
 
-Với DSL chính sách, một thiết kế an toàn là đánh giá trước để tạo ra quyết định, rồi để ứng dụng chủ áp dụng quyết định đó theo quy trình riêng.
+For policy DSLs, a safe design evaluates first to produce a decision, then lets the host application apply that decision via its own workflow.
 
 ```text
-Chương trình DSL + dữ liệu đầu vào
-              |
-              v
-       Đánh giá quy tắc
-              |
-              v
-      Quyết định / Action Plan
-              |
-              v
-    Kiểm tra quyền và trạng thái
-              |
-              v
-       Áp dụng tác động
+DSL program + input data
+           |
+           v
+    Evaluate rules
+           |
+           v
+  Decision / Action Plan
+           |
+           v
+Check permissions and state
+           |
+           v
+     Apply effects
 ```
 
-Cách tách này hỗ trợ dry run, xem trước và kiểm tra quyết định trước khi ghi dữ liệu.
+This separation supports dry runs, previews, and decision verification before persisting data.
 
-### 12.3. Giao dịch và hoàn tác
+### 12.3. Transactions and Rollback
 
-Nếu một quy tắc tạo nhiều thay đổi, DSL hoặc host cần xác định tính nguyên tử. Ví dụ cập nhật trạng thái đơn hàng và trừ tồn kho có thể phải thành công cùng nhau.
+If a rule makes multiple changes, the DSL or host must define atomicity. For instance, updating order status and deducting inventory may need to succeed together.
 
-Không phải mọi dịch vụ ngoài đều tham gia cùng giao dịch. Với hành động phân tán, ứng dụng chủ có thể cần cơ chế bù trừ hoặc workflow để xử lý trường hợp một bước thành công còn bước khác thất bại.
+Not all external services participate in the same transaction. For distributed actions, the host application may need compensation mechanisms or workflows when one step succeeds and another fails.
 
-### 12.4. Tính xác định
+### 12.4. Determinism
 
-Một chương trình là xác định (deterministic) nếu cùng chương trình và cùng trạng thái đầu vào luôn dẫn đến cùng hành vi/kết quả theo mô hình được định nghĩa. Đọc đồng hồ hệ thống, số ngẫu nhiên, dữ liệu mạng hoặc thứ tự không ổn định có thể làm kết quả thay đổi.
+A program is deterministic if the same program and same input state always yield the same behavior/result under the defined model. Reading the system clock, random numbers, network data, or unstable ordering can cause results to vary.
 
-Nếu DSL cho phép những nguồn không xác định, cần đưa chúng vào execution context hoặc mô tả rõ trong ngữ nghĩa. Điều này giúp kiểm thử, tái lập và audit.
+If the DSL permits non-deterministic sources, they should be placed in the execution context or clearly specified in the semantics. This aids testing, reproducibility, and auditing.
 
-## 13. Ngữ nghĩa lỗi và ngoại lệ
+## 13. Error and Exception Semantics
 
-Ngữ nghĩa vận hành phải định nghĩa điều gì xảy ra khi một bước không thể hoàn tất bình thường.
+Operational semantics must define what happens when a step cannot complete normally.
 
-### 13.1. Các loại lỗi
+### 13.1. Error Categories
 
-- Lỗi cú pháp: chương trình không được parser chấp nhận.
-- Lỗi tham chiếu: tên hoặc đối tượng không tồn tại.
-- Lỗi kiểu: toán hạng không tương thích.
-- Lỗi miền: vi phạm bất biến hoặc quy tắc nghiệp vụ.
-- Lỗi thực thi: chia cho 0, vượt giới hạn hoặc điều kiện không hợp lệ.
-- Lỗi tích hợp: dịch vụ bên ngoài không phản hồi hoặc trả dữ liệu sai.
-- Lỗi quyền: chương trình không được phép thực hiện thao tác.
-- Lỗi hạ tầng: thiếu bộ nhớ, timeout hoặc tiến trình bị gián đoạn.
+- Syntax error: the program is rejected by the parser.
+- Reference error: a name or object does not exist.
+- Type error: operands are incompatible.
+- Domain error: an invariant or business rule is violated.
+- Execution error: division by zero, exceeded limit, or invalid condition.
+- Integration error: an external service does not respond or returns malformed data.
+- Permission error: the program is not authorized to perform the operation.
+- Infrastructure error: out of memory, timeout, or interrupted process.
 
-### 13.2. Ngoại lệ như một kết quả vận hành
+### 13.2. Exceptions as an Operational Outcome
 
-Có thể mô hình hóa kết quả đánh giá bằng hai dạng:
+Evaluation results can be modeled in two forms:
 
 ```text
 Normal(value, state)
 Error(errorInfo, state)
 ```
 
-Khi đó, quy tắc tuần tự cần nói rõ nếu câu lệnh đầu trả `Error` thì câu lệnh tiếp theo có chạy không. Với lỗi không phục hồi, thường không tiếp tục phần còn lại.
+Sequential rules must then clarify whether the next statement runs if the first returns `Error`. For unrecoverable errors, remaining statements are typically skipped.
 
-### 13.3. Xử lý lỗi có thể phục hồi
+### 13.3. Recoverable Error Handling
 
-DSL có thể hỗ trợ cấu trúc `try/catch`, kết quả `Result` hoặc nhánh xử lý lỗi. Cần định nghĩa loại lỗi nào có thể bắt, lỗi nào không thể bắt và trạng thái sau lỗi có còn hợp lệ không.
+A DSL may support `try/catch` constructs, `Result` values, or error-handling branches. You must define which error types are catchable, which are uncatchable, and whether post-error state remains valid.
 
-### 13.4. Lỗi một phần
+### 13.4. Partial Failure
 
-Với DSL thực hiện nhiều hành động, một phần có thể đã thành công trước khi phần sau lỗi. Ngữ nghĩa cần cho biết trạng thái nào được giữ, thao tác nào được hoàn tác và kết quả trả về có đánh dấu partial success hay không.
+For DSLs executing multiple actions, earlier actions may succeed before a later one fails. Semantics must indicate which state is retained, which operations are rolled back, and whether the return value marks partial success.
 
-## 14. Ngữ nghĩa thời gian và sự kiện
+## 14. Time and Event Semantics
 
-DSL quy trình hoặc lịch biểu thường phụ thuộc thời gian và sự kiện. Ngữ nghĩa vận hành cần xác định cách các sự kiện làm thay đổi trạng thái và kích hoạt quy tắc.
+Workflow or scheduling DSLs often depend on time and events. Operational semantics must specify how events mutate state and trigger rules.
 
-### 14.1. Sự kiện
+### 14.1. Events
 
-Sự kiện biểu diễn điều đã xảy ra, chẳng hạn `DonHangDaThanhToan`, `KienHangDaBanGiao` hoặc `PipelineFailed`. Runtime có thể nhận sự kiện, cập nhật mô hình và đánh giá các quy tắc liên quan.
+Events represent facts that have occurred, such as `DonHangDaThanhToan`, `KienHangDaBanGiao`, or `PipelineFailed`. The runtime can ingest events, update the model, and evaluate relevant rules.
 
-### 14.2. Thời điểm và thời lượng
+### 14.2. Instants and Durations
 
-Một biểu thức `now + 24 hours` cần biết `now` lấy từ đâu, múi giờ nào được dùng và đơn vị thời lượng có ý nghĩa gì. Nếu dùng thời gian thực, nên truyền đồng hồ vào context để có thể kiểm thử bằng thời điểm cố định.
+An expression `now + 24 hours` requires knowing where `now` comes from, which time zone is used, and what the duration unit means. When using real time, inject a clock into the context so tests can supply fixed timestamps.
 
-### 14.3. Timeout và deadline
+### 14.3. Timeouts and Deadlines
 
-DSL có thể mô tả một bước phải hoàn tất trước deadline. Runtime cần định nghĩa mốc bắt đầu, cách tính thời gian, hành vi khi deadline bị bỏ lỡ và cách xử lý khi hệ thống tạm dừng.
+A DSL may state that a step must finish before a deadline. The runtime must define the start anchor, how elapsed time is measured, behavior when the deadline is missed, and how system pauses are handled.
 
-### 14.4. Sự kiện trùng lặp và thứ tự đến
+### 14.4. Duplicate Events and Arrival Order
 
-Trong hệ thống phân tán, sự kiện có thể đến trùng hoặc sai thứ tự. Nếu DSL xử lý luồng sự kiện, cần xác định việc khử trùng lặp, khóa thứ tự, cửa sổ thời gian và cách xử lý sự kiện đến muộn.
+In distributed systems, events can arrive duplicated or out of order. If the DSL processes event streams, specify deduplication, ordering keys, time windows, and late-event handling.
 
-## 15. Tính đồng thời và không xác định
+## 15. Concurrency and Non-Determinism
 
-Một số DSL cho phép nhiều tác vụ hoặc quy tắc được thực hiện đồng thời. Khi đó, thứ tự thực hiện có thể ảnh hưởng kết quả.
+Some DSLs allow multiple tasks or rules to execute concurrently. When they do, execution order can affect outcomes.
 
-### 15.1. Thực thi tuần tự
+### 15.1. Sequential Execution
 
-Trong mô hình tuần tự, các bước chạy theo thứ tự đã định. Đây là mô hình đơn giản, dễ dự đoán và thường phù hợp với DSL nhỏ.
+In a sequential model, steps run in a defined order. This is simple, predictable, and often appropriate for small DSLs.
 
-### 15.2. Thực thi song song
+### 15.2. Parallel Execution
 
-Nếu hai tác vụ độc lập, runtime có thể chạy đồng thời. Nhưng nếu chúng cùng đọc hoặc ghi một trạng thái, cần quy tắc đồng bộ và giải quyết xung đột.
+If two tasks are independent, the runtime can run them concurrently. However, if they read or write shared state, synchronization and conflict resolution rules are required.
 
-### 15.3. Race condition
+### 15.3. Race Conditions
 
-Race condition xảy ra khi kết quả phụ thuộc vào thứ tự xen kẽ của các thao tác đồng thời. Ví dụ hai quy tắc cùng kiểm tra số lượng tồn kho là 1 rồi cả hai cùng đặt giữ một sản phẩm có thể dẫn đến số lượng âm.
+A race condition occurs when the result depends on the interleaving order of concurrent operations. For example, two rules both reading stock quantity `1` and reserving one unit can result in negative stock.
 
-Ngữ nghĩa cần quy định khóa, giao dịch, thứ tự ưu tiên hoặc cơ chế xử lý xung đột phù hợp.
+Semantics must prescribe locks, transactions, priority ordering, or appropriate conflict-handling mechanisms.
 
-### 15.4. Tính xác định trong môi trường đồng thời
+### 15.4. Determinism in Concurrent Environments
 
-Một runtime có thể cho phép thực thi song song nhưng vẫn cần bảo đảm kết quả xác định khi các tác vụ độc lập. Nếu thứ tự có ảnh hưởng, đặc tả phải quy định thứ tự hoặc thừa nhận nhiều kết quả hợp lệ.
+A runtime can permit parallel execution while still guaranteeing deterministic results for independent tasks. If ordering affects outcomes, the specification must either mandate an ordering or explicitly allow multiple valid outcomes.
 
-## 16. Ngữ nghĩa vận hành và các cách mô tả ngữ nghĩa khác
+## 16. Operational Semantics vs. Other Semantic Approaches
 
-Ngữ nghĩa vận hành là một trong nhiều cách định nghĩa ý nghĩa ngôn ngữ. Nó có thể kết hợp với ngữ nghĩa denotational và axiomatic.
+Operational semantics is one of several ways to define language meaning. It can be combined with denotational and axiomatic semantics.
 
-### 16.1. Ngữ nghĩa denotational
+### 16.1. Denotational Semantics
 
-Ngữ nghĩa denotational ánh xạ cấu trúc chương trình sang một đối tượng toán học biểu diễn ý nghĩa của nó. Ví dụ một biểu thức có thể được ánh xạ thành một hàm từ môi trường sang giá trị.
+Denotational semantics maps language constructs to mathematical objects representing their meaning. For example, an expression can be mapped to a function from environment to value.
 
-Điểm mạnh là mô tả ý nghĩa ở mức trừu tượng và hỗ trợ lập luận toán học. Nó thường ít tập trung vào từng bước máy thực hiện.
+Its strength lies in describing meaning abstractly and supporting mathematical reasoning. It focuses less on individual machine execution steps.
 
-### 16.2. Ngữ nghĩa axiomatic
+### 16.2. Axiomatic Semantics
 
-Ngữ nghĩa axiomatic mô tả chương trình qua các mệnh đề logic về trạng thái trước và sau khi chạy. Một hình thức phổ biến là Hoare triple:
+Axiomatic semantics describes programs through logical assertions about pre- and post-execution states. A common form is the Hoare triple:
 
 ```text
 {P} C {Q}
 ```
 
-Đọc là: nếu điều kiện trước `P` đúng và câu lệnh `C` kết thúc bình thường, thì điều kiện sau `Q` đúng.
+Read as: if precondition `P` holds and statement `C` terminates normally, then postcondition `Q` holds.
 
-Ví dụ:
+Example:
 
 ```text
 {x = 2}
@@ -773,21 +773,21 @@ x = x + 3
 {x = 5}
 ```
 
-### 16.3. So sánh
+### 16.3. Comparison
 
-| Cách tiếp cận | Trọng tâm | Câu hỏi chính |
+| Approach | Focus | Primary Question |
 |---|---|---|
-| Operational | Các bước thực thi | Chương trình tiến triển như thế nào? |
-| Denotational | Đối tượng toán học biểu diễn ý nghĩa | Chương trình tương ứng với hàm hoặc giá trị nào? |
-| Axiomatic | Điều kiện logic trước/sau | Chương trình bảo đảm thuộc tính nào? |
+| Operational | Execution steps | How does the program progress? |
+| Denotational | Mathematical object representing meaning | Which function or value does the program correspond to? |
+| Axiomatic | Pre/post logical assertions | Which properties does the program guarantee? |
 
-Các cách tiếp cận không loại trừ nhau. Có thể dùng operational semantics để định nghĩa hành vi, Hoare logic để chứng minh một quy tắc bảo toàn bất biến và denotational semantics để nghiên cứu tính tương đương.
+These approaches are not mutually exclusive. Operational semantics can define behavior, Hoare logic can prove a rule preserves invariants, and denotational semantics can study equivalence.
 
-## 17. Từ ngữ nghĩa vận hành đến interpreter
+## 17. From Operational Semantics to an Interpreter
 
-Một interpreter có thể được xây dựng trực tiếp theo các quy tắc vận hành. Mỗi loại node AST được đánh giá theo một hàm hoặc nhánh xử lý tương ứng.
+An interpreter can be built directly from operational rules. Each AST node type is evaluated by a corresponding function or handler branch.
 
-### 17.1. Bộ đánh giá biểu thức
+### 17.1. Expression Evaluator
 
 Pseudocode:
 
@@ -805,11 +805,11 @@ Value evaluate(Expression expression, Environment env) {
 }
 ```
 
-Đây là ví dụ giản lược. Nếu DSL định nghĩa short-circuit cho `AND` hoặc `OR`, evaluator không được đánh giá cả hai toán hạng theo cách trên một cách vô điều kiện. Nó phải đánh giá vế trái trước và chỉ đánh giá vế phải khi cần.
+This is a simplified example. If the DSL defines short-circuiting for `AND` or `OR`, the evaluator must not unconditionally evaluate both operands as shown above. It must evaluate the left side first and evaluate the right side only when needed.
 
-### 17.2. Bộ thực thi câu lệnh
+### 17.2. Statement Executor
 
-Interpreter cho câu lệnh có thể trả về trạng thái mới:
+A statement interpreter can return a new state:
 
 ```java
 ExecutionState execute(Statement statement, ExecutionState state) {
@@ -827,36 +827,36 @@ ExecutionState execute(Statement statement, ExecutionState state) {
 }
 ```
 
-Trong triển khai thật, cần mô hình hóa kết quả lỗi, return, break, continue, tác động phụ, giới hạn tài nguyên và source location.
+In a real implementation, you must also model error results, `return`, `break`, `continue`, side effects, resource limits, and source locations.
 
-### 17.3. Big-step hay small-step khi triển khai?
+### 17.3. Big-Step or Small-Step When Implementing?
 
-Evaluator đệ quy thường gần với big-step: nhận một node và trả kết quả cuối. Một máy ảo hoặc debugger từng bước thường gần với small-step: giữ cấu hình hiện tại và thực hiện một chuyển đổi mỗi lần.
+A recursive evaluator resembles big-step: it takes a node and returns the final result. A virtual machine or step-by-step debugger resembles small-step: it holds the current configuration and performs one transition at a time.
 
-Kiến trúc runtime có thể dùng cả hai. Ví dụ, một biểu thức thuần được đánh giá đệ quy trong khi workflow engine dùng state machine để điều phối các bước dài.
+Runtime architectures can use both. For example, pure expressions are evaluated recursively while a workflow engine uses a state machine to orchestrate long-running steps.
 
-### 17.4. Giữ ánh xạ về mã nguồn
+### 17.4. Preserving Source Code Mappings
 
-AST node nên lưu source span để lỗi runtime trỏ về đúng biểu thức hoặc câu lệnh. Nếu chương trình được biên dịch thành bytecode, cần source map từ instruction về node hoặc vị trí nguồn.
+AST nodes should retain source spans so runtime errors point to the exact expression or statement. If programs compile to bytecode, a source map from instructions back to AST nodes or source positions is needed.
 
-## 18. Kiểm thử ngữ nghĩa vận hành
+## 18. Testing Operational Semantics
 
-Đặc tả ngữ nghĩa cần được chuyển thành các trường hợp kiểm thử có thể chạy. Mỗi quy tắc vận hành nên có ví dụ chứng minh cả điều kiện áp dụng và kết quả.
+A semantic specification must be translated into executable test cases. Each operational rule should have examples demonstrating both applicability conditions and outcomes.
 
-### 18.1. Kiểm thử từng quy tắc
+### 18.1. Testing Individual Rules
 
-Với mỗi loại biểu thức hoặc câu lệnh, kiểm tra:
+For each expression or statement kind, test:
 
-- Trường hợp hợp lệ cơ bản.
-- Trường hợp biên.
-- Kiểu không tương thích.
-- Dữ liệu thiếu hoặc unknown.
-- Lỗi khi đánh giá.
-- Trạng thái trước và sau.
+- Basic valid cases.
+- Edge cases.
+- Incompatible types.
+- Missing or `unknown` data.
+- Evaluation errors.
+- Before and after states.
 
-### 18.2. Kiểm thử chuỗi bước
+### 18.2. Testing Step Sequences
 
-Với small-step, có thể kiểm tra từng trạng thái trung gian. Ví dụ:
+With small-step, intermediate states can be verified directly. Example:
 
 ```text
 <x = 2 + 3, store0>
@@ -864,27 +864,27 @@ Với small-step, có thể kiểm tra từng trạng thái trung gian. Ví dụ
 -> <done, store1>
 ```
 
-Trong đó `store1` chứa giá trị `x = 5`.
+Where `store1` holds `x = 5`.
 
-### 18.3. Kiểm thử tính tương đương big-step và small-step
+### 18.3. Testing Equivalence of Big-Step and Small-Step
 
-Với các chương trình kết thúc bình thường, có thể kiểm tra big-step và small-step cho cùng kết quả cuối. Đây là một cách phát hiện khác biệt giữa hai cách mô tả hoặc hai phần triển khai.
+For normally terminating programs, verify that big-step and small-step yield the same final result. This helps uncover discrepancies between two specifications or two implementation modules.
 
-### 18.4. Kiểm thử bất biến
+### 18.4. Testing Invariants
 
-Nếu DSL có invariant, kiểm tra rằng mọi bước chuyển hợp lệ đều giữ invariant hoặc chỉ cho phép chuyển sang trạng thái thỏa invariant. Ví dụ, số lượng tồn kho không được âm sau thao tác đặt giữ hàng.
+If the DSL has invariants, verify that every valid transition preserves them or only allows transitions to invariant-satisfying states. For example, inventory quantity must never become negative after a reservation operation.
 
-### 18.5. Kiểm thử lỗi và tác động phụ
+### 18.5. Testing Errors and Side Effects
 
-Kiểm tra hàm mở rộng chỉ được gọi khi điều kiện cho phép, hành động không chạy khi dry run, và lỗi giữa chuỗi câu lệnh có đúng chính sách dừng hoặc rollback.
+Verify that extension functions are invoked only when conditions allow, actions do not execute during dry runs, and mid-sequence errors adhere to halt or rollback policies.
 
-### 18.6. Kiểm thử xác định và đồng thời
+### 18.6. Testing Determinism and Concurrency
 
-Chạy lại cùng chương trình với cùng context để xác minh kết quả ổn định. Với tác vụ song song, kiểm tra các thứ tự xen kẽ được cho phép và bảo đảm không phát sinh trạng thái ngoài đặc tả.
+Re-run the same program with the same context to verify stable outputs. For parallel tasks, test permitted interleavings and ensure no out-of-spec states arise.
 
-## 19. Ví dụ xuyên suốt: ngữ nghĩa vận hành của DSL tính phí giao hàng
+## 19. End-to-End Example: Operational Semantics of a Shipping Fee DSL
 
-Giả sử DSL cho phép khai báo quy tắc miễn phí và tính phí vận chuyển:
+Suppose a DSL allows declaring free-shipping rules and fee calculations:
 
 ```text
 policy giao_hang_chuan {
@@ -894,7 +894,7 @@ policy giao_hang_chuan {
 }
 ```
 
-Runtime nhận dữ liệu đơn hàng:
+The runtime receives order data:
 
 ```text
 order = {
@@ -903,9 +903,9 @@ order = {
 }
 ```
 
-### 19.1. Xác định trạng thái ban đầu
+### 19.1. Determining Initial State
 
-Có thể mô hình hóa context:
+The context can be modeled as:
 
 ```text
 env = {
@@ -919,28 +919,28 @@ store = {
 }
 ```
 
-### 19.2. Đánh giá điều kiện miễn phí
+### 19.2. Evaluating the Free-Shipping Condition
 
-Biểu thức:
+Expression:
 
 ```text
 tong_tien >= 500000 VND
 ```
 
-Được đánh giá bằng cách tra cứu `tong_tien`, tạo literal tiền tệ và áp dụng phép so sánh. Vì `650000 >= 500000`, kết quả là `true`.
+Evaluated by looking up `tong_tien`, constructing the currency literal, and applying the comparison. Because `650000 >= 500000`, the result is `true`.
 
-### 19.3. Chọn nhánh chính sách
+### 19.3. Selecting the Policy Branch
 
-Ngữ nghĩa chính sách có thể quy định:
+Policy semantics can specify:
 
 ```text
 if free_when then shipping_fee = 0
 else shipping_fee = base_fee + distance * fee_per_km
 ```
 
-Với điều kiện đúng, runtime chọn nhánh miễn phí và không cần tính nhánh còn lại nếu DSL định nghĩa đánh giá nhánh có điều kiện theo kiểu short-circuit.
+When the condition holds, the runtime takes the free-shipping branch and skips computing the other branch if the DSL specifies short-circuit conditional branch evaluation.
 
-### 19.4. Kết quả
+### 19.4. Result
 
 ```text
 Decision {
@@ -950,11 +950,11 @@ Decision {
 }
 ```
 
-Kết quả trên giả định chính sách miễn phí áp dụng cho toàn bộ phí vận chuyển. Nếu doanh nghiệp vẫn thu phụ phí vùng xa hoặc phụ phí hàng nặng, ngữ nghĩa phải mô tả thứ tự áp dụng và ngoại lệ. Không thể suy ra điều đó chỉ từ cú pháp `free_when`.
+The result above assumes the free-shipping policy applies to the entire shipping fee. If the business still charges remote-area surcharges or heavy-item surcharges, semantics must describe application order and exceptions. That cannot be deduced solely from the `free_when` syntax.
 
-### 19.5. Trường hợp điều kiện không đúng
+### 19.5. When the Condition Is False
 
-Nếu tổng tiền là `400000 VND`, điều kiện miễn phí trả về false. Runtime đánh giá:
+If the order total is `400000 VND`, the free-shipping condition returns `false`. The runtime evaluates:
 
 ```text
 base_fee + distance * fee_per_km
@@ -962,94 +962,94 @@ base_fee + distance * fee_per_km
 = 70000 VND
 ```
 
-Runtime trả phí `70000 VND`. Đặc tả còn cần quy định làm tròn, giới hạn phí, đơn vị khoảng cách và xử lý khi không có `khoang_cach`.
+The runtime returns a fee of `70000 VND`. The specification must also cover rounding, fee caps, distance units, and handling when `khoang_cach` is absent.
 
-## 20. Nguyên tắc viết đặc tả ngữ nghĩa vận hành
+## 20. Principles for Writing Operational Semantic Specifications
 
-Một đặc tả có ích cần vừa chính xác vừa có thể dùng để triển khai và kiểm thử.
+A useful specification should be both precise and actionable for implementation and testing.
 
-### 20.1. Xác định cấu hình
+### 20.1. Define Configurations
 
-Nêu rõ chương trình, môi trường, bộ nhớ, context, dữ liệu miền và thành phần nào thuộc trạng thái thực thi.
+State clearly the program, environment, store, context, domain data, and which parts belong to execution state.
 
-### 20.2. Định nghĩa mọi dạng kết quả
+### 20.2. Define All Result Forms
 
-Phân biệt kết thúc bình thường, giá trị trả về, lỗi, hủy, timeout, trạng thái unknown và tác động một phần nếu DSL có hỗ trợ.
+Distinguish normal termination, return values, errors, cancellations, timeouts, `unknown` states, and partial effects if supported by the DSL.
 
-### 20.3. Quy định thứ tự đánh giá
+### 20.3. Specify Evaluation Order
 
-Nêu rõ thứ tự toán hạng, short-circuit, thứ tự câu lệnh, ưu tiên quy tắc và hành vi khi nhiều tác vụ cùng áp dụng.
+State operand order, short-circuiting, statement ordering, rule priority, and behavior when multiple tasks apply simultaneously.
 
-### 20.4. Định nghĩa kiểu và thao tác miền
+### 20.4. Define Domain Types and Operations
 
-Mỗi toán tử và hàm miền cần hợp đồng kiểu, điều kiện áp dụng, kết quả và lỗi. Đơn vị, múi giờ, enum và định danh phải có ý nghĩa rõ.
+Each operator and domain function needs a type contract, applicability conditions, results, and errors. Units, time zones, enums, and identifiers must have unambiguous meaning.
 
-### 20.5. Mô tả tác động phụ
+### 20.5. Describe Side Effects
 
-Nêu dữ liệu nào được đọc hoặc ghi, quyền nào cần có, giao dịch có nguyên tử không và điều gì xảy ra nếu một bước thất bại.
+Specify which data is read or written, which permissions are required, whether transactions are atomic, and what happens if a step fails.
 
-### 20.6. Tránh hành vi không xác định
+### 20.6. Avoid Undefined Behavior
 
-Nếu một trường hợp không được hỗ trợ, hãy định nghĩa lỗi hoặc hành vi từ chối. Không để runtime tự quyết định theo cách triển khai.
+If a case is unsupported, define an error or rejection behavior. Do not leave it to the runtime's ad-hoc implementation details.
 
-### 20.7. Dùng ví dụ có thể kiểm chứng
+### 20.7. Use Verifiable Examples
 
-Mỗi quy tắc nên đi kèm ví dụ đầu vào, cấu hình ban đầu, kết quả hoặc chuỗi chuyển trạng thái và trường hợp lỗi. Ví dụ nên bao gồm trường hợp biên chứ không chỉ tình huống thuận lợi.
+Each rule should include example inputs, initial configuration, results or state-transition sequences, and error cases. Examples should cover edge cases, not just happy paths.
 
-## 21. Những sai lầm thường gặp
+## 21. Common Mistakes
 
-### 21.1. Chỉ mô tả kết quả mà bỏ qua trạng thái
+### 21.1. Describing Only Results and Omitting State
 
-Với DSL có biến hoặc tác động phụ, kết quả cuối không cho biết các trạng thái trung gian và thứ tự thao tác. Hãy mô tả environment, store hoặc state machine khi chúng ảnh hưởng đến hành vi.
+For DSLs with variables or side effects, final outputs do not reveal intermediate states or operation order. Describe the environment, store, or state machine whenever they affect behavior.
 
-### 21.2. Không định nghĩa thứ tự đánh giá
+### 21.2. Failing to Define Evaluation Order
 
-Hai evaluator có thể gọi hàm theo thứ tự khác nhau và tạo tác động phụ khác nhau. Cần công bố thứ tự và short-circuit.
+Two evaluators may invoke functions in different orders and produce different side effects. Publish evaluation order and short-circuiting rules.
 
-### 21.3. Nhầm lỗi với giá trị false
+### 21.3. Confusing Errors with False
 
-Điều kiện không thỏa mãn, dữ liệu chưa biết và lỗi đánh giá là những trường hợp khác nhau. Không nên tự động biến tất cả thành `false`.
+An unmet condition, unknown data, and an evaluation error are distinct cases. Do not automatically coerce all of them to `false`.
 
-### 21.4. Bỏ qua trạng thái cuối và trạng thái mắc kẹt
+### 21.4. Ignoring Final States vs. Stuck States
 
-Một chương trình không còn bước chuyển không nhất thiết đã kết thúc thành công. Đặc tả cần phân biệt final state với stuck state.
+A program with no remaining transitions has not necessarily terminated successfully. Specifications must distinguish final states from stuck states.
 
-### 21.5. Để hành động bên ngoài chạy ngay trong lúc đánh giá
+### 21.5. Executing External Actions During Evaluation
 
-Điều này làm khó dry run, rollback và kiểm thử. Với DSL chính sách, có thể tách quyết định khỏi bước áp dụng tác động.
+Doing so hinders dry runs, rollbacks, and testing. For policy DSLs, separate decisions from the effect-application step.
 
-### 21.6. Không định nghĩa hành vi khi nhiều quy tắc cùng đúng
+### 21.6. Leaving Multiple Matching Rules Undefined
 
-Rule engine có thể kích hoạt nhiều quy tắc cùng lúc. Cần chính sách ưu tiên, thứ tự hoặc cơ chế giải quyết xung đột.
+A rule engine can activate multiple rules at once. Define priorities, ordering, or conflict-resolution policies.
 
-### 21.7. Dùng ví dụ không đại diện cho quy tắc
+### 21.7. Using Unrepresentative Examples
 
-Một ví dụ tính phí đúng không chứng minh mọi trường hợp đều đúng. Cần thử ngưỡng, đơn vị khác nhau, dữ liệu thiếu, lỗi dịch vụ và ngoại lệ.
+One correct fee calculation does not prove all cases work. Test thresholds, different units, missing data, service failures, and exceptions.
 
-### 21.8. Đặc tả và interpreter không đồng bộ
+### 21.8. Letting Specification and Interpreter Drift Apart
 
-Nếu code runtime thay đổi mà tài liệu không cập nhật, người dùng và người triển khai sẽ có hai cách hiểu. Bộ kiểm thử conformance nên gắn trực tiếp với các quy tắc vận hành.
+If runtime code changes without updating documentation, users and implementers develop conflicting mental models. Conformance test suites should tie directly to operational rules.
 
-## 22. Thuật ngữ cần nhớ
+## 22. Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Operational Semantics | Mô tả ý nghĩa chương trình qua các bước thực thi |
-| Abstract Machine | Máy trừu tượng dùng để mô hình hóa việc chạy chương trình |
-| Configuration | Trạng thái hiện tại của chương trình và môi trường thực thi |
-| Transition Relation | Quan hệ mô tả một cấu hình chuyển sang cấu hình khác |
-| Inference Rule | Quy tắc suy diễn với tiền đề và kết luận |
-| Big-step Semantics | Mô tả quan hệ từ chương trình đến kết quả cuối |
-| Small-step Semantics | Mô tả từng bước tiến triển của chương trình |
-| Structural Operational Semantics (SOS) | Ngữ nghĩa vận hành được định nghĩa theo cấu trúc cú pháp |
-| Environment | Ánh xạ tên biến sang giá trị hoặc vị trí lưu trữ |
-| Store | Ánh xạ vị trí lưu trữ sang giá trị hiện tại |
-| Final State | Cấu hình đã kết thúc theo cách hợp lệ |
-| Stuck State | Cấu hình không phải kết quả hợp lệ và không có bước chuyển được định nghĩa |
-| Side Effect | Tác động quan sát được ngoài giá trị trả về |
-| Determinism | Tính chất cùng đầu vào và trạng thái tạo cùng hành vi/kết quả theo đặc tả |
-| Hoare Triple | Dạng `{P} C {Q}` mô tả điều kiện trước và sau của câu lệnh |
-| Denotational Semantics | Mô tả ý nghĩa bằng cách ánh xạ chương trình sang đối tượng toán học |
-| Axiomatic Semantics | Mô tả tính đúng đắn bằng các mệnh đề logic |
+| Operational Semantics | Describing program meaning through execution steps |
+| Abstract Machine | An abstract machine model used to formalize program execution |
+| Configuration | The current state of the program and execution environment |
+| Transition Relation | A relation describing how one configuration transitions to another |
+| Inference Rule | A deduction rule with premises and a conclusion |
+| Big-step Semantics | Describing the relation from a program to its final result |
+| Small-step Semantics | Describing individual progression steps of a program |
+| Structural Operational Semantics (SOS) | Operational semantics defined over syntactic structure |
+| Environment | Mapping variable names to values or storage locations |
+| Store | Mapping storage locations to current values |
+| Final State | A configuration that has terminated in a valid manner |
+| Stuck State | A configuration that is not a valid result and has no defined transition |
+| Side Effect | An observable effect beyond the returned value |
+| Determinism | The property that the same inputs and state yield the same behavior/outcome per specification |
+| Hoare Triple | The form `{P} C {Q}` describing pre- and postconditions of a statement |
+| Denotational Semantics | Describing meaning by mapping programs to mathematical objects |
+| Axiomatic Semantics | Describing correctness via logical assertions |
 
-Ngữ nghĩa vận hành cung cấp một cách diễn đạt có hệ thống về cách DSL thực sự hoạt động. Bằng cách xác định cấu hình, quy tắc suy diễn, thứ tự đánh giá, trạng thái, tác động và lỗi, nhóm phát triển có thể biến những mô tả ngôn ngữ thành một hợp đồng thực thi rõ ràng. Hợp đồng đó là cơ sở để xây dựng runtime nhất quán, kiểm thử được và có thể giải thích cho người dùng miền.
+Operational semantics provides a systematic way to express how a DSL actually works. By specifying configurations, inference rules, evaluation order, state, effects, and errors, development teams can turn language descriptions into an explicit execution contract. That contract forms the foundation for building a runtime that is consistent, testable, and explainable to domain users.

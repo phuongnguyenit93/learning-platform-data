@@ -1,41 +1,41 @@
-# Giữ constructor dễ sử dụng trong cả mã ứng dụng và kiểm thử
+# Keeping Constructors Easy to Use in Both Application Code and Tests
 
-## 1. Constructor là hợp đồng lắp ghép đối tượng
+## 1. The Constructor Is the Object Wiring Contract
 
-Trong **Dependency Injection (DI)**, constructor không chỉ khởi tạo trạng thái ban đầu. Nó còn là một hợp đồng công khai cho biết đối tượng **cần những dependency nào để hoạt động đúng**. Mã ứng dụng ở **composition root** dùng hợp đồng đó để tạo và nối các đối tượng; mã kiểm thử cũng dùng đúng hợp đồng ấy để cung cấp fake, stub hoặc instance thật có kiểm soát.
+In **Dependency Injection (DI)**, a constructor does more than initialize starting state. It is also a public contract declaring **which dependencies an object needs to operate properly**. Application code at the **composition root** uses that contract to create and connect objects; test code uses that exact same contract to supply fakes, stubs, or controlled real instances.
 
-Ở chương **Thiết kế constructor** của module **Dependency Injection**, mục tiêu là giữ ranh giới này rõ ràng, đặc biệt khi học **Inversion of Control (IoC)** bằng Java thuần trước khi mở rộng sang DI container. Một constructor tốt giúp tách việc *sử dụng dependency* khỏi việc *tạo và lắp ghép dependency*, đồng thời không buộc kiểm thử phải khởi động cả ứng dụng.
+In the **Constructor Design** chapter of the **Dependency Injection** module, the goal is to keep this boundary clear, especially when learning **Inversion of Control (IoC)** in plain Java before extending to DI containers. A good constructor separates *using dependencies* from *creating and wiring dependencies*, without forcing tests to boot the entire application.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận biết khi nào constructor khó gọi, khó kiểm thử hoặc che giấu dependency.
-2. Thiết kế constructor injection với dependency bắt buộc và điều kiện hợp lệ được diễn đạt rõ.
-3. Dùng composition root để cấu hình đối tượng trong ứng dụng, dùng test double và `Clock.fixed` để kiểm thử có tính xác định.
-4. Chọn cách xử lý dependency tùy chọn, cấu hình nhiều tham số, factory và vòng đời mà không biến constructor thành nơi làm toàn bộ công việc.
+1. Recognize when a constructor is awkward to call, hard to test, or hides dependencies.
+2. Design constructor injection with required dependencies and clearly expressed validity rules.
+3. Use a composition root to configure objects in the application, and use test doubles and `Clock.fixed` for deterministic tests.
+4. Choose how to handle optional dependencies, multi-parameter configuration, factories, and lifecycles without turning the constructor into the place doing all the work.
 
-## 2. “Dễ sử dụng” có nghĩa gì?
+## 2. What Does "Easy to Use" Mean?
 
-**Dễ dùng không có nghĩa là constructor nhận càng ít tham số càng tốt.** Ví dụ, `new ReportService(repository, renderer, clock)` có ba dependency thiết yếu nhưng dễ hiểu hơn `new ReportService()` nếu constructor rỗng lại tự tìm repository, đọc biến môi trường và tạo HTTP client bên trong.
+**Easy to use does not mean a constructor takes as few parameters as possible.** For example, `new ReportService(repository, renderer, clock)` has three essential dependencies yet is easier to understand than `new ReportService()` if the empty constructor secretly looks up a repository, reads environment variables, and constructs an HTTP client inside.
 
-Một constructor dễ sử dụng thường có các đặc điểm:
+An easy-to-use constructor typically has these traits:
 
-| Đặc điểm | Khi dùng trong ứng dụng | Khi dùng trong kiểm thử |
+| Trait | In application code | In tests |
 | --- | --- | --- |
-| Dependency bắt buộc hiện rõ trong chữ ký | Composition root biết phải cấp gì | Test nhìn thấy các cộng tác viên cần thay |
-| Tham số có ý nghĩa, không mơ hồ | Tránh đảo nhầm tham số cùng kiểu hoặc cờ `boolean` | Không phải nhớ “`true, false, null`” nghĩa là gì |
-| Không tự tạo/tìm dịch vụ hạ tầng | Root chịu trách nhiệm cấu hình và lắp ghép | Không mở DB, gọi mạng, đọc file khi chỉ muốn test logic |
-| Không làm công việc nặng hoặc có hiệu ứng phụ | Tạo object nhanh, thời điểm bắt đầu xử lý rõ ràng | Khởi tạo test double rẻ và không phụ thuộc môi trường |
-| Kiểm tra invariant sớm, có thông báo rõ | Phát hiện sai cấu hình tại điểm tạo | Test lỗi dễ định vị |
-| Vòng đời dependency được xác định | Root có thể quản lý đóng tài nguyên | Test không bị kẹt vì tài nguyên hoặc luồng chạy ngoài ý muốn |
+| Required dependencies are visible in the signature | Composition root knows what to supply | Tests see which collaborators need substituting |
+| Parameters are meaningful and unambiguous | Prevents swapping same-typed arguments or `boolean` flags | No guessing what "`true, false, null`" means |
+| Does not instantiate/look up infrastructure services | Root owns configuration and wiring | No opening DBs, calling networks, or reading files just to test logic |
+| Performs no heavy work or side effects | Fast object creation, clear moment when processing starts | Cheap test-double instantiation independent of environment |
+| Validates invariants early with clear messages | Catches misconfiguration at creation time | Failure tests are easy to pinpoint |
+| Dependency lifecycles are well-defined | Root can manage closing resources | Tests do not hang due to stray resources or background threads |
 
-Độ dễ dùng được đánh giá từ **cả người gọi lẫn người bảo trì**: constructor có thể ngắn nhưng giấu quá nhiều quyết định, hoặc có thể dài nhưng phơi bày việc một class đang ôm quá nhiều trách nhiệm.
+Usability is judged from **both the caller's and maintainer's perspectives**: a constructor can be short yet hide too many decisions, or long yet expose that a class is carrying too many responsibilities.
 
-## 3. Những thiết kế khiến constructor khó dùng
+## 3. Designs That Make Constructors Hard to Use
 
-### 3.1. Tự tạo dependency trong constructor
+### 3.1. Creating Dependencies Inside the Constructor
 
 ```java
-// Ví dụ nên tránh: service vừa làm nghiệp vụ, vừa chọn hạ tầng.
+// Design to avoid: service handles business logic and selects infrastructure.
 final class PlaceOrderService {
     private final OrderStore store;
     private final ReceiptSender sender;
@@ -47,45 +47,45 @@ final class PlaceOrderService {
 }
 ```
 
-Mã sử dụng `new PlaceOrderService()` rất ngắn, nhưng test cho service có thể phải chuẩn bị database, cấu hình SMTP và kiểm soát lỗi kết nối. Service còn bị buộc vào hai hiện thực cụ thể. Muốn thay hạ tầng, ta phải sửa logic bên trong service.
+Calling `new PlaceOrderService()` looks short, yet testing the service may require preparing a database, configuring SMTP, and handling connection errors. The service is also locked to two concrete implementations. Changing infrastructure forces editing logic inside the service.
 
-Trong DI thủ công, những quyết định đó nên nằm ở composition root; service chỉ nhận `OrderStore` và `ReceiptSender`. Hai class hạ tầng trong ví dụ trên mang tính minh họa, không cần triển khai chúng để hiểu vấn đề.
+In manual DI, those decisions belong in the composition root; the service receives only `OrderStore` and `ReceiptSender`. The two infrastructure classes above are illustrative and need not be implemented to grasp the problem.
 
-### 3.2. Constructor nhiều cờ và giá trị “ma thuật”
+### 3.2. Constructors with Many Flags and "Magic" Values
 
 ```java
-// Khó đọc và dễ đảo tham số:
+// Hard to read and easy to swap arguments:
 new ExportService(repo, client, true, false, 3, 2000, "fast");
 ```
 
-Người đọc không biết `true` bật tính năng gì, `3` là số lần retry hay số luồng, `2000` là mili giây hay kích thước bộ đệm. Nhiều lần overload để thay thế các tổ hợp giá trị mặc định càng làm quy tắc khởi tạo khó đoán.
+Readers cannot tell what feature `true` enables, whether `3` is retry count or thread count, or whether `2000` is milliseconds or buffer size. Numerous overloads to cover combinations of defaults make initialization rules even harder to predict.
 
-Cách xử lý là đặt tên có ý nghĩa cho các cấu hình liên quan, ví dụ `RetryOptions` với `maxAttempts` và `timeoutMillis`, hoặc để factory/root chọn một cấu hình có tên. **Chỉ gom mọi tham số thành một object lớn để làm constructor ngắn đi không giải quyết được class có quá nhiều trách nhiệm.**
+The fix is giving related settings meaningful names, such as `RetryOptions` with `maxAttempts` and `timeoutMillis`, or letting a factory/root pick a named configuration. **Merely bundling every parameter into one big object to shorten the constructor does not fix a class with too many responsibilities.**
 
-### 3.3. Constructor tự làm tác vụ có hiệu ứng phụ
+### 3.3. Constructors Performing Tasks with Side Effects
 
 ```java
 final class MetricsClient {
     MetricsClient(String endpoint) {
-        // Nếu constructor ở đây kết nối mạng, mở luồng nền
-        // hoặc đăng ký callback thì việc tạo object sẽ khó kiểm soát.
+        // If the constructor here connects over the network, spawns background threads,
+        // or registers callbacks, object creation becomes hard to control.
     }
 }
 ```
 
-Không nên mặc định thực hiện mạng, truy vấn DB, gửi thông báo hay chạy background job trong constructor nghiệp vụ. Bên gọi cần biết **khi nào thao tác bắt đầu** và xử lý thất bại như thế nào. Với tài nguyên hạ tầng vốn phải mở lúc khởi tạo, có thể dùng factory tại root và hợp đồng vòng đời rõ ràng, thay vì để service nghiệp vụ âm thầm mở chúng.
+Avoid performing network I/O, database queries, sending notifications, or launching background jobs by default inside business constructors. Callers need to know **when operations start** and how failures are handled. For infrastructure resources that must open at startup, use a factory at the root with an explicit lifecycle contract rather than letting a business service open them silently.
 
-## 4. Mẫu constructor injection gọn và rõ bằng Java thuần
+## 4. Clean and Clear Constructor Injection in Plain Java
 
-Ta xây dựng tình huống đặt hàng tối giản. `PlaceOrderService` có ba dependency:
+Let's build a minimal order-placement scenario. `PlaceOrderService` has three dependencies:
 
-- `OrderStore` lưu đơn hàng.
-- `ReceiptSender` gửi thông báo sau khi lưu.
-- `java.time.Clock` cung cấp thời gian hiện tại, giúp tránh gọi trực tiếp `Instant.now()` phụ thuộc đồng hồ thật trong logic cần kiểm thử.
+- `OrderStore` persists orders.
+- `ReceiptSender` sends notifications after saving.
+- `java.time.Clock` provides the current time, avoiding direct calls to `Instant.now()` tied to the real clock in testable logic.
 
-Đó là ba nhu cầu thực tế của service; không cần tạo thêm abstraction `TimeProvider` chỉ để test khi JDK đã cung cấp `Clock`.
+Those are the service's three genuine needs; there is no need to invent an extra `TimeProvider` abstraction solely for testing when the JDK already supplies `Clock`.
 
-Tạo file **`App.java`**:
+Create file **`App.java`**:
 
 ```java
 import java.time.Clock;
@@ -108,7 +108,7 @@ final class PlaceOrderService {
     private final Clock clock;
 
     PlaceOrderService(OrderStore store, ReceiptSender sender, Clock clock) {
-        // Chỉ xác nhận các dependency bắt buộc và lưu tham chiếu.
+        // Only verify required dependencies and store references.
         this.store = Objects.requireNonNull(store, "store");
         this.sender = Objects.requireNonNull(sender, "sender");
         this.clock = Objects.requireNonNull(clock, "clock");
@@ -124,7 +124,7 @@ final class PlaceOrderService {
     }
 }
 
-// Hiện thực đơn giản chỉ để minh họa cách lắp ghép tại root.
+// Simple implementation solely to demonstrate wiring at the root.
 final class InMemoryOrderStore implements OrderStore {
     private final Map<String, Instant> orders = new LinkedHashMap<>();
 
@@ -147,7 +147,7 @@ final class ConsoleReceiptSender implements ReceiptSender {
 
 public final class App {
     public static void main(String[] args) {
-        // Composition root: quyết định và lắp ghép các hiện thực.
+        // Composition root: choose and wire concrete implementations.
         InMemoryOrderStore store = new InMemoryOrderStore();
         ReceiptSender sender = new ConsoleReceiptSender();
         Clock clock = Clock.systemUTC();
@@ -159,25 +159,25 @@ public final class App {
 }
 ```
 
-Biên dịch và chạy với JDK 8 trở lên:
+Compile and run with JDK 8 or later:
 
 ```bash
 javac App.java
 java App
 ```
 
-Ví dụ in một dòng xác nhận gửi receipt và một mốc thời gian UTC do `Clock.systemUTC()` cung cấp. Kết quả mốc thời gian thay đổi theo lúc chạy.
+The example prints a receipt confirmation line and a UTC timestamp provided by `Clock.systemUTC()`. The printed timestamp changes with each run.
 
-**Quan sát trách nhiệm:**
+**Responsibility observations:**
 
-1. `PlaceOrderService` biết *cách dùng* `OrderStore` và `ReceiptSender`, không biết cách khởi tạo hiện thực cụ thể.
-2. `App.main` là **composition root**: tạo, cấu hình và truyền dependency. Trong hệ thống thực, nơi này có thể tạo adapter DB, HTTP client và các service liên quan.
-3. Constructor lưu ba tham chiếu `final` và kiểm tra `null` ngay. Nó không gọi `save`, `sendReceipt`, hay lấy thời gian.
-4. `place` nhận `orderId` là **dữ liệu cho mỗi thao tác**, nên xác thực ở phương thức nghiệp vụ, không trộn vào constructor.
+1. `PlaceOrderService` knows *how to use* `OrderStore` and `ReceiptSender`, not how concrete implementations are instantiated.
+2. `App.main` is the **composition root**: instantiates, configures, and passes dependencies. In a real system, this is where DB adapters, HTTP clients, and related services can be constructed.
+3. The constructor stores three `final` references and checks `null` immediately. It does not call `save`, `sendReceipt`, or read the time.
+4. `place` takes `orderId` as **per-operation data**, so it validates inside the business method instead of mixing it into the constructor.
 
-Trong ví dụ, lưu đơn rồi gửi receipt là quy trình minh họa, **chưa xử lý tính nguyên tử giữa lưu và gửi**. Ứng dụng thật cần xét lỗi gửi, retry/outbox hoặc ranh giới giao dịch phù hợp. Mục tiêu của đoạn code là cách tổ chức dependency và constructor.
+In the example, saving the order and sending the receipt is an illustrative workflow, **not handling atomicity between saving and sending**. Real applications must consider send failures, retries/outbox, or appropriate transaction boundaries. The goal of this code is organizing dependencies and constructors.
 
-### 4.1. Sơ đồ phụ thuộc
+### 4.1. Dependency Diagram
 
 ```mermaid
 flowchart TB
@@ -187,24 +187,24 @@ flowchart TB
     Clock["Clock.systemUTC()"]
     Service["PlaceOrderService"]
 
-    Root -->|"tạo"| Store
-    Root -->|"tạo"| Sender
-    Root -->|"cung cấp"| Clock
-    Root -->|"gọi constructor"| Service
+    Root -->|"create"| Store
+    Root -->|"create"| Sender
+    Root -->|"provide"| Clock
+    Root -->|"call constructor"| Service
     Service -.->|"OrderStore"| Store
     Service -.->|"ReceiptSender"| Sender
     Service -.->|"Clock"| Clock
 ```
 
-Hai loại mũi tên được tách riêng: root chịu trách nhiệm tạo và nối đối tượng, còn service chỉ sử dụng các dependency đã nhận. Đây là ứng dụng thực tế của **IoC trong việc khởi tạo và lắp ghép**.
+The two arrow types are kept distinct: the root is responsible for creating and connecting objects, while the service merely uses the dependencies it receives. This is a practical application of **IoC in object instantiation and wiring**.
 
-## 5. Cùng constructor ấy giúp kiểm thử đơn giản hơn
+## 5. That Same Constructor Makes Testing Simpler
 
-Một lợi ích trực tiếp của constructor injection là **test không cần khởi tạo hạ tầng thực**. Chỉ cần cung cấp những object đáp ứng đúng hợp đồng.
+A direct benefit of constructor injection is that **tests do not need to spin up real infrastructure**. You only supply objects conforming to the contracts.
 
-Ở ví dụ tiếp theo, `RecordingOrderStore` và `RecordingReceiptSender` là các **fake** ghi nhận lời gọi. `Clock.fixed` làm thời gian trở thành dữ liệu cố định. Ta kiểm tra kết quả nghiệp vụ quan sát được thay vì kiểm tra chi tiết private của service.
+In the next example, `RecordingOrderStore` and `RecordingReceiptSender` are **fakes** that record calls. `Clock.fixed` turns time into fixed data. We assert observable business outcomes rather than private details of the service.
 
-Tạo file **`AppTest.java`** cùng thư mục với `App.java`:
+Create file **`AppTest.java`** in the same folder as `App.java`:
 
 ```java
 import java.time.Clock;
@@ -242,7 +242,7 @@ public final class AppTest {
         Instant fixedTime = Instant.parse("2025-01-01T00:00:00Z");
         Clock clock = Clock.fixed(fixedTime, ZoneOffset.UTC);
 
-        // Cùng constructor mà composition root dùng trong App.java.
+        // Same constructor used by the composition root in App.java.
         PlaceOrderService service = new PlaceOrderService(store, sender, clock);
         service.place("O-101");
 
@@ -252,12 +252,12 @@ public final class AppTest {
         check("O-101".equals(sender.sentId), "wrong receipt id");
         check(sender.sendCount == 1, "unexpected receipt count");
 
-        // Đầu vào sai bị chặn trước khi gọi dependency.
+        // Invalid input is blocked before invoking dependencies.
         try {
             service.place("   ");
             throw new AssertionError("expected IllegalArgumentException");
         } catch (IllegalArgumentException expected) {
-            // Hợp lệ: phương thức đã từ chối orderId rỗng.
+            // Valid: method rejected blank orderId.
         }
         check(store.saveCount == 1, "invalid order was saved");
         check(sender.sendCount == 1, "invalid order sent receipt");
@@ -273,79 +273,79 @@ public final class AppTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac App.java AppTest.java
 java AppTest
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PASS
 ```
 
-Không có DI container, test framework, database hay sleep. Mỗi test double chỉ hiện thực phương thức thực sự mà service cần. Khi chuyển sang JUnit/Mockito, **hợp đồng constructor không cần đổi**; chỉ cách thiết lập test và assertion khác đi.
+No DI container, test framework, database, or sleep. Each test double implements only the methods the service actually needs. When moving to JUnit/Mockito, **the constructor contract needs no changes**; only test setup and assertions differ.
 
-### 5.1. Điều test đang chứng minh
+### 5.1. What the Test Proves
 
-- Service dùng đúng `orderId` và `Instant` nhận từ `Clock` để lưu.
-- Service gọi sender sau khi dữ liệu hợp lệ được chấp nhận.
-- Dữ liệu sai bị chặn trước khi phát sinh tác dụng lên hai dependency.
-- Test được phép chọn toàn bộ dependency mà không phải sửa code của `PlaceOrderService`.
+- The service saves using the exact `orderId` and `Instant` obtained from `Clock`.
+- The service invokes the sender once valid data is accepted.
+- Invalid input is rejected before causing effects on either dependency.
+- The test chooses all dependencies without modifying `PlaceOrderService` code.
 
-Các assertion trên **chưa chứng minh thứ tự gọi giữa store và sender**; để xác minh thứ tự đó, cho cả hai fake ghi vào một danh sách sự kiện chung. Đây là một ví dụ về việc chọn test đúng theo hành vi cần bảo đảm, không nên kiểm tra quá mức chi tiết triển khai nếu không có yêu cầu.
+The assertions above **do not prove call ordering between store and sender**; to verify ordering, have both fakes log into a shared event list. This illustrates testing only the behaviors you need to guarantee, without over-specifying implementation details unless required.
 
-### 5.2. Test dễ viết là phép thử chất lượng của API
+### 5.2. Test Ergonomics Is a Quality Check for the API
 
-Nếu để tạo một service nhằm kiểm tra một nhánh logic mà test phải khai báo hàng chục mock, thiết lập nhiều flag khó hiểu hoặc khởi động một container, hãy xem lại cách phân chia trách nhiệm và cách khai báo dependency. Đừng mặc định thêm “constructor dành riêng cho test” để che giấu vấn đề.
+If creating a service to test one branch of logic forces a test to declare dozens of mocks, configure confusing flags, or boot a container, revisit how responsibilities and dependencies are structured. Do not default to adding a "test-only constructor" to paper over the issue.
 
-Ưu tiên **cùng một API khởi tạo** cho runtime và test. Runtime truyền hiện thực thật đã được cấu hình; test truyền fake hoặc hiện thực đơn giản có thể kiểm soát. Điều này giúp hai môi trường kiểm tra cùng một hợp đồng thiết kế.
+Prefer **the same instantiation API** for runtime and tests. Runtime passes configured real implementations; tests pass fakes or simple controllable implementations. This ensures both environments verify the same design contract.
 
-## 6. Dependency bắt buộc, dependency tùy chọn và giá trị mặc định
+## 6. Required Dependencies, Optional Dependencies, and Defaults
 
-Constructor injection hiệu quả nhất khi mỗi tham số thể hiện **một nhu cầu thật sự bắt buộc** của đối tượng. Với các nhu cầu tùy chọn, có ba cách xử lý thường gặp:
+Constructor injection works best when each parameter represents **a genuinely required need** of the object. For optional needs, three approaches are common:
 
-| Tình huống | Cách cân nhắc | Lưu ý |
+| Situation | Approach to consider | Notes |
 | --- | --- | --- |
-| Chức năng chính luôn cần gửi thông báo | Inject `ReceiptSender` bắt buộc | Không dùng `null` để biểu diễn “không gửi” |
-| Một cấu hình triển khai muốn bỏ qua gửi thông báo | Root chủ động inject `NoOpReceiptSender` nếu nghiệp vụ cho phép | Ý nghĩa không gửi phải rõ ràng, tránh bỏ qua sự kiện quan trọng |
-| Nhiều tùy chọn cấu hình liên quan nhau | Tạo value object bất biến cho nhóm tùy chọn | Không gộp các dependency không liên quan chỉ để giảm số tham số |
-| Sản phẩm thay đổi theo từng request | Inject factory/provider hoặc truyền dữ liệu theo phương thức | Không giữ object sống ngắn trong singleton |
-| Có một số trường tùy chọn do người dùng xây dựng | Cân nhắc builder cho *giá trị cấu hình phức tạp* | Builder không thay thế phân tích trách nhiệm class |
+| Primary feature always requires sending notifications | Inject required `ReceiptSender` | Do not use `null` to represent "do not send" |
+| A deployment configuration wants to skip notifications | Root intentionally injects `NoOpReceiptSender` if business rules allow | Intent of not sending must be clear; avoid dropping critical events |
+| Several related configuration options | Create an immutable value object for the option group | Do not bundle unrelated dependencies just to reduce parameter count |
+| Collaborator varies per request | Inject factory/provider or pass data to methods | Do not keep short-lived objects in a singleton |
+| Several optional fields constructed by callers | Consider a builder for *complex configuration values* | Builders do not replace class responsibility analysis |
 
-Ví dụ rõ ý nghĩa khi cần tắt thông báo trong một chế độ chạy:
+Clear intent when disabling notifications in a particular run mode:
 
 ```java
 final class NoOpReceiptSender implements ReceiptSender {
     @Override
     public void sendReceipt(String orderId) {
-        // Chế độ chạy này cố ý không gửi receipt.
+        // This run mode intentionally does not send receipts.
     }
 }
 
-// Quyết định nằm ở composition root:
+// Decision lives in the composition root:
 ReceiptSender sender = new NoOpReceiptSender();
 PlaceOrderService service = new PlaceOrderService(store, sender, clock);
 ```
 
-Không nên tự động thêm `new NoOpReceiptSender()` khi `sender == null` trong service, vì điều đó làm mất cơ hội phát hiện lắp ghép sai. Chỉ áp dụng Null Object khi **bỏ qua hành vi là một lựa chọn hợp lệ của nghiệp vụ** và người cấu hình nhìn thấy quyết định này.
+Do not automatically substitute `new NoOpReceiptSender()` when `sender == null` inside the service, as that forfeits the chance to catch miswiring. Apply the Null Object pattern only when **skipping behavior is a valid business option** and the configurator sees that choice clearly.
 
-### 6.1. Phân biệt dependency với dữ liệu của một lần gọi
+### 6.1. Distinguishing Dependencies from Per-Call Data
 
-Không phải dữ liệu nào cũng nên đưa vào constructor. Trong ví dụ:
+Not all data belongs in the constructor. In the example:
 
-- `OrderStore`, `ReceiptSender`, `Clock` là các cộng tác viên ổn định trong vòng đời `PlaceOrderService`.
-- `orderId` là dữ liệu thay đổi mỗi lần gọi, nên nằm ở `place(orderId)`.
+- `OrderStore`, `ReceiptSender`, and `Clock` are stable collaborators over the lifetime of `PlaceOrderService`.
+- `orderId` varies per call, so it belongs in `place(orderId)`.
 
-Đưa `orderId` vào constructor sẽ buộc tạo service mới cho mỗi đơn ngay cả khi tất cả dependency còn dùng chung tốt; đồng thời làm chữ ký constructor lẫn lộn giữa *hệ thống được lắp ghép như thế nào* và *lần thao tác này xử lý dữ liệu gì*.
+Putting `orderId` in the constructor would force creating a new service for every order even when all dependencies are safely shared, and would mix *how the system is wired* with *what data this operation processes*.
 
-Tuy nhiên, không phải mọi giá trị vô hướng đều thuộc phương thức. Một timeout hoặc cấu hình vùng được cố định cho cả đời một instance có thể là tham số constructor hợp lệ. Câu hỏi chính là **giá trị được xác định ở thời điểm lắp ghép hay ở thời điểm thực thi thao tác?**
+Still, not every scalar value belongs on a method. A timeout or region configuration fixed for an instance's lifetime can be a valid constructor parameter. The key question is: **is this value determined at wiring time or at operation execution time?**
 
-## 7. Constructor quá dài: cải thiện đúng nguyên nhân
+## 7. Overly Long Constructors: Fix the Root Cause
 
-Giả sử:
+Suppose:
 
 ```java
 final class BillingService {
@@ -363,13 +363,13 @@ final class BillingService {
 }
 ```
 
-Tám dependency không phải là một ngưỡng cấm tuyệt đối, nhưng là **tín hiệu cần điều tra**. Có thể class đang vừa lập hóa đơn, tính giá, thu tiền, gửi thư và ghi audit. Cách sửa thường là tách các trách nhiệm thành cộng tác viên có ý nghĩa, chẳng hạn `InvoiceCalculator` và `PaymentProcessor`; sau đó một orchestration service phối hợp chúng.
+Eight dependencies is not an absolute prohibition, yet it is a **signal to investigate**. The class may simultaneously be generating invoices, pricing, charging, emailing, and logging audits. The fix is usually splitting responsibilities into meaningful collaborators, such as `InvoiceCalculator` and `PaymentProcessor`, with an orchestration service coordinating them.
 
-Đừng che vấn đề bằng một object kiểu `Dependencies` chứa tất cả tám service nếu chúng không tạo thành một khái niệm cohesive. Điều đó khiến constructor trông ngắn hơn nhưng test vẫn phải dựng toàn bộ các dependency và class vẫn ôm quá nhiều việc.
+Do not mask the issue with a `Dependencies` object holding all eight services unless they form a cohesive concept. That makes the constructor look shorter while tests still have to assemble all dependencies and the class still does too much.
 
-### 7.1. Parameter Object khi các giá trị thật sự liên quan
+### 7.1. Parameter Object When Values Genuinely Belong Together
 
-Ngược lại, các cấu hình cùng một mục đích có thể được gom thành một value object:
+Conversely, settings serving a shared purpose can be grouped into a value object:
 
 ```java
 final class RetryOptions {
@@ -385,26 +385,26 @@ final class RetryOptions {
     }
 }
 
-// Đoạn minh họa: giữ cấu hình thành một khái niệm rõ ràng.
+// Illustrative snippet: keeps configuration as one clear concept.
 RetryOptions options = new RetryOptions(3, 2_000);
 ```
 
-`RetryOptions` diễn tả một nhóm cấu hình có invariant chung. Nếu nhiều nơi dùng cùng cấu hình retry, việc gói lại giúp root và test truyền một giá trị dễ hiểu, dễ kiểm tra. Đây là cách giải quyết **nhóm tham số có nghĩa**, không phải cách giấu dependency.
+`RetryOptions` expresses a group of settings with shared invariants. When multiple places share the same retry settings, wrapping them lets the root and tests pass a single readable, validated value. This addresses **cohesive parameter groups**, not hiding dependencies.
 
-### 7.2. Constructor overload, builder và factory
+### 7.2. Constructor Overloads, Builders, and Factories
 
-Không có một lựa chọn duy nhất cho mọi trường hợp:
+No single choice fits every case:
 
-- **Constructor chính:** phù hợp cho số lượng dependency bắt buộc vừa phải. Giữ một điểm kiểm tra invariant và các trường `final`.
-- **Constructor overload:** hữu ích khi có lựa chọn mặc định rất phổ biến và rõ nghĩa. Nếu thêm overload, nên ủy quyền về constructor chính; không để mỗi overload tạo dependency theo cách khác nhau.
-- **Builder:** phù hợp với object cấu hình có nhiều trường tùy chọn hoặc thứ tự tham số khó hiểu. Builder cần xác thực các trường bắt buộc trước khi xây dựng.
-- **Factory:** phù hợp khi việc tạo phức tạp, phải chọn hiện thực theo cấu hình, hoặc phải tạo resource có vòng đời riêng. Factory có thể được gọi ở composition root; với resource theo thao tác thì inject chính factory nếu cần.
+- **Primary constructor:** suits a moderate number of required dependencies. Maintains a single invariant-checking point and `final` fields.
+- **Constructor overloads:** helpful when a very common, well-defined default exists. If adding overloads, delegate to the primary constructor; do not let each overload construct dependencies differently.
+- **Builder:** suits configuration objects with many optional fields or hard-to-follow parameter order. Builders must validate required fields before building.
+- **Factory:** suits complex instantiation, config-driven implementation selection, or creating resources with separate lifecycles. A factory can be called in the composition root; for per-operation resources, inject the factory itself when needed.
 
-Đừng dùng builder chỉ để né một constructor dài nếu class đang thực sự thực hiện nhiều trách nhiệm. Cũng không nên tạo một constructor rỗng rồi yêu cầu gọi một chuỗi setter để object mới hợp lệ: điều đó tạo ra **trạng thái khởi tạo dở dang** và khiến test dễ quên một bước thiết lập.
+Do not use a builder merely to dodge a long constructor when the class is genuinely carrying too many responsibilities. Nor should you create an empty constructor requiring a sequence of setter calls to become valid: that creates **half-initialized state** and makes tests easy to misconfigure.
 
-## 8. Validation trong constructor: kiểm tra đúng thứ
+## 8. Validation in Constructors: Check the Right Things
 
-Constructor nên bảo vệ những invariant cần đúng ngay từ lúc object được tạo:
+A constructor should guard invariants that must hold as soon as the object is created:
 
 ```java
 PlaceOrderService(OrderStore store, ReceiptSender sender, Clock clock) {
@@ -414,18 +414,18 @@ PlaceOrderService(OrderStore store, ReceiptSender sender, Clock clock) {
 }
 ```
 
-Việc kiểm tra `null` cho dependency bắt buộc giúp lỗi xảy ra ở điểm lắp ghép, thay vì dẫn đến `NullPointerException` muộn khi chạy một use case. Thông điệp chứa tên dependency giúp xác định nhanh cấu hình thiếu.
+Checking `null` for required dependencies makes errors fail at the wiring point rather than causing a late `NullPointerException` during a use case. Including the dependency name in the message helps pinpoint missing configuration quickly.
 
-Tuy nhiên, đừng đưa toàn bộ kiểm tra nghiệp vụ hoặc I/O vào constructor. Ví dụ, validate `orderId` tại `place` vì id thuộc lần gọi. Việc constructor truy vấn DB “để chắc chắn kết nối còn sống” có thể khiến test không thể tạo service; kiểm tra health/connectivity nên có bước vận hành hoặc khởi động riêng theo kiến trúc ứng dụng.
+However, do not put all business validation or I/O into the constructor. For example, validate `orderId` in `place` because the ID belongs to the call. Having a constructor query the DB "to make sure the connection is alive" can prevent tests from instantiating the service; health/connectivity checks belong in dedicated operational or startup steps per application architecture.
 
-### 8.1. Không gọi phương thức có thể bị override trong constructor
+### 8.1. Do Not Call Overridable Methods in Constructors
 
-Một lỗi Java phổ biến:
+A common Java pitfall:
 
 ```java
 class BaseProcessor {
     BaseProcessor() {
-        initialize(); // Gọi dynamic dispatch trước khi subclass khởi tạo xong.
+        initialize(); // Dynamic dispatch before subclass finishes initializing.
     }
 
     void initialize() { }
@@ -436,24 +436,24 @@ class CustomProcessor extends BaseProcessor {
 
     @Override
     void initialize() {
-        // prefix có thể vẫn null khi BaseProcessor() đang chạy.
+        // prefix may still be null while BaseProcessor() runs.
         System.out.println(prefix);
     }
 }
 ```
 
-Trong Java, constructor của superclass chạy **trước** bước khởi tạo trường instance của subclass. Gọi phương thức có thể override ở constructor có thể khiến subclass chạy với trạng thái chưa sẵn sàng. Giữ constructor đơn giản và chỉ thiết lập invariant của chính object là lựa chọn an toàn hơn.
+In Java, the superclass constructor runs **before** subclass instance field initialization. Calling an overridable method in a constructor can run subclass code against unready state. Keeping constructors simple and only setting the object's own invariants is much safer.
 
-## 9. Constructor liên quan gì đến scope, ownership và vòng đời?
+## 9. How Do Constructors Relate to Scope, Ownership, and Lifecycle?
 
-Constructor injection giải quyết câu hỏi **“consumer nhận dependency thế nào?”**, không tự giải quyết **“ai sở hữu và khi nào dependency bị đóng?”**.
+Constructor injection answers **"how does a consumer receive dependencies?"**, not **"who owns and when are dependencies closed?"**
 
-Nếu composition root tạo `DataSource` hoặc một client có thể đóng rồi inject vào nhiều service, root phải giữ tài nguyên sống đủ lâu để các service sử dụng và đóng khi chúng ngừng hoạt động. Consumer không nên tự ý đóng dependency chung nếu hợp đồng chỉ cho phép mượn.
+If the composition root creates a `DataSource` or closable client and injects it into multiple services, the root must keep the resource alive as long as the services use it and close it once they stop operating. A consumer should not unilaterally close a shared dependency when the contract only grants borrowed access.
 
-Với tài nguyên sống ngắn, một constructor nhận trực tiếp resource thường dễ dẫn đến lỗi giữ reference quá lâu:
+For short-lived resources, a constructor taking the resource directly often leads to holding references too long:
 
 ```java
-// Có nguy cơ sai scope nếu service tồn tại suốt ứng dụng:
+// Scope mismatch risk if the service lives for the whole application:
 final class ExportService {
     private final java.io.InputStream input;
 
@@ -463,7 +463,7 @@ final class ExportService {
 }
 ```
 
-Nếu `ExportService` được tái sử dụng nhiều lần nhưng stream chỉ hợp lệ cho một export, nên cấp resource theo thao tác qua một factory:
+If `ExportService` is reused repeatedly while a stream is valid for only one export, supply the resource per operation via a factory:
 
 ```java
 interface InputStreamFactory {
@@ -479,7 +479,7 @@ final class ExportService {
     }
 
     int firstByte() throws java.io.IOException {
-        // Mỗi thao tác nhận resource mới và tự đóng trong phạm vi dùng.
+        // Each operation acquires a fresh resource and closes it within usage scope.
         try (java.io.InputStream input = inputFactory.open()) {
             return input.read();
         }
@@ -487,61 +487,61 @@ final class ExportService {
 }
 ```
 
-Ở đây factory được inject vào constructor; **mỗi stream mới thuộc trách nhiệm đóng của phương thức `firstByte`** theo hợp đồng `open()`. Đó là mối liên hệ thực tế giữa DI, factory, scope và quản lý vòng đời, dù chưa dùng container.
+Here the factory is injected into the constructor; **closing each new stream is `firstByte`'s responsibility** per `open()`'s contract. That is the practical connection among DI, factories, scope, and lifecycle management, even without a container.
 
-Một DI container sau này có thể giúp tạo và cấp các instance theo scope, nhưng constructor vẫn là điểm công khai dependency bắt buộc; container không làm biến mất trách nhiệm thiết kế ownership, đặc biệt với object do chương trình tự tạo.
+A DI container later can help instantiate and supply scoped instances, yet the constructor remains the place declaring required dependencies; a container does not eliminate the responsibility of designing ownership, especially for objects created programmatically.
 
-## 10. Những dấu hiệu cần xem lại thiết kế
+## 10. Signs Your Design Needs Review
 
-| Dấu hiệu | Vì sao gây khó khăn | Hướng xử lý |
+| Signal | Why it causes friction | Remedy |
 | --- | --- | --- |
-| Constructor rỗng nhưng service dùng DB/email/clock thật | Dependency bị giấu; test cần hạ tầng | Constructor injection + composition root |
-| Constructor nhận nhiều `boolean` và số không có tên | Lời gọi khó đọc, dễ đảo thứ tự | Cấu hình có tên, value object cohesive |
-| Gọi DB, mạng hoặc khởi chạy background job trong constructor | Tạo object có hiệu ứng phụ; test chậm và khó ổn định | Tách bước thực thi/khởi động; khởi tạo hạ tầng ở root |
-| Dùng `null` để báo “không cần dependency” | Invariant không rõ, dễ gây lỗi muộn | Mô hình hóa lựa chọn thực sự; dùng Null Object nếu hợp lệ |
-| Constructor có rất nhiều service hạ tầng | Có thể vi phạm single responsibility | Tách use case và cộng tác viên theo vai trò |
-| Cần constructor riêng chỉ cho unit test | Hai đường khởi tạo khác nhau dễ lệch logic | Dùng cùng constructor; inject fake |
-| Dùng `ServiceLocator.get(...)` bên trong constructor | Nhu cầu không hiện trong chữ ký | Truyền trực tiếp dependency cần thiết |
-| Singleton giữ resource theo request qua constructor | Dependency hết hạn trước consumer | Inject factory/provider hoặc truyền resource theo thao tác |
-| Tất cả dependency dùng một `Object` / `Map` chung | Mất type safety và khả năng đọc API | Khai báo kiểu cụ thể hoặc abstraction có ý nghĩa |
-| Builder che tám dependency độc lập trong một class | Constructor ngắn nhưng gánh nặng thiết kế vẫn lớn | Phân chia trách nhiệm trước khi tối ưu cú pháp |
+| Empty constructor yet service uses real DB/email/clock | Dependencies are hidden; tests require infrastructure | Constructor injection + composition root |
+| Constructor takes many unnamed `boolean`s and numbers | Call sites hard to read, arguments easy to swap | Named configuration, cohesive value objects |
+| Calls DB, network, or launches background jobs in constructor | Object creation has side effects; slow and flaky tests | Separate execution/startup steps; instantiate infra at root |
+| Uses `null` to signal "dependency not needed" | Unclear invariants, late failures | Model the real option; use Null Object if valid |
+| Constructor has very many infrastructure services | Possible single-responsibility violation | Split use cases and collaborators by role |
+| Needs a separate constructor solely for unit tests | Two diverging initialization paths | Use the same constructor; inject fakes |
+| Calls `ServiceLocator.get(...)` inside constructor | Needs are absent from signature | Pass required dependencies directly |
+| Singleton holds per-request resource via constructor | Dependency expires before consumer | Inject factory/provider or pass resource per operation |
+| All dependencies share a generic `Object` / `Map` | Loses type safety and API readability | Declare concrete types or meaningful abstractions |
+| Builder hides eight independent dependencies in one class | Shorter constructor yet heavy design burden remains | Split responsibilities before optimizing syntax |
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bài 1 — Chuyển sang constructor injection.** Một `NotificationService` trong constructor tự gọi `new SmtpClient()` và `System.currentTimeMillis()`. Hãy đề xuất chữ ký constructor để runtime cấp client, test không gửi mail và thời gian kiểm soát được.
+**Exercise 1 — Convert to constructor injection.** A `NotificationService` calls `new SmtpClient()` and `System.currentTimeMillis()` inside its constructor. Propose a constructor signature so runtime supplies the client, tests send no emails, and time is controllable.
 
-*Gợi ý:* inject một abstraction gửi mail và `Clock`; lấy thời gian từ `Instant.now(clock)` trong phương thức xử lý. Composition root chọn hiện thực thật, test chọn fake và `Clock.fixed`.
+*Hint:* Inject a mail-sending abstraction and `Clock`; obtain time via `Instant.now(clock)` inside the processing method. The composition root picks the real implementation; tests pick a fake and `Clock.fixed`.
 
-**Bài 2 — Constructor với cờ khó hiểu.** Xét `new ReportService(repo, true, false, 5000, 2)`. Hãy viết lại API cho trường hợp `true` nghĩa là xuất CSV, `false` nghĩa là không nén, `5000` là timeout và `2` là số lần thử.
+**Exercise 2 — Constructor with cryptic flags.** Consider `new ReportService(repo, true, false, 5000, 2)`. Rewrite the API where `true` means CSV export, `false` means uncompressed, `5000` is timeout, and `2` is retry count.
 
-*Gợi ý:* phân biệt chính sách định dạng, nén và cấu hình retry/timeouts. Đặt tên cho từng lựa chọn, gộp cấu hình liên quan như `RetryOptions`; không nhất thiết tạo interface cho mọi giá trị.
+*Hint:* Separate formatting policy, compression, and retry/timeout configuration. Give each option an explicit name, grouping related settings like `RetryOptions`; you do not need an interface for every value.
 
-**Bài 3 — Test không cần mạng.** Một `CurrencyConverter` nhận `ExchangeRateClient` trong constructor. Viết fake trả tỉ giá cố định và kiểm tra số tiền đổi, bao gồm trường hợp client báo lỗi.
+**Exercise 3 — Testing without network.** A `CurrencyConverter` receives `ExchangeRateClient` in its constructor. Write a fake returning fixed exchange rates and verify converted amounts, including when the client throws an error.
 
-*Gợi ý:* test dùng cùng constructor như runtime, kiểm soát phản hồi fake; chỉ khởi tạo client thật ở composition root.
+*Hint:* Tests use the exact same constructor as runtime and control the fake's responses; instantiate the real client only in the composition root.
 
-**Bài 4 — Cảnh báo số lượng dependency.** `OrderCoordinator` đang nhận repository, HTTP client, gateway, logger, email sender, tax policy, discount policy, validator và scheduler. Nên làm gì trước khi thêm builder?
+**Exercise 4 — Dependency count warning.** `OrderCoordinator` currently takes a repository, HTTP client, gateway, logger, email sender, tax policy, discount policy, validator, and scheduler. What should you do before adding a builder?
 
-*Gợi ý:* nhóm hành vi theo use case và trách nhiệm; xác định collaborator nào có thể sở hữu từng bước nghiệp vụ. Builder không tự chữa class làm quá nhiều việc.
+*Hint:* Group behaviors by use case and responsibility; identify which collaborators can own individual business steps. A builder will not fix a class doing too much.
 
-**Bài 5 — Resource theo thao tác.** Một singleton `ImportService` nhận `InputStream` trong constructor, xử lý nhiều file tuần tự. Phân tích lỗi và đề xuất lại API.
+**Exercise 5 — Per-operation resource.** A singleton `ImportService` receives an `InputStream` in its constructor and processes multiple files sequentially. Analyze the bug and propose an improved API.
 
-*Gợi ý:* stream thường chỉ dùng được cho một lần đọc; inject factory tạo stream hoặc truyền stream vào từng phương thức, xác định ai đóng, và test bằng `ByteArrayInputStream`.
+*Hint:* A stream is usually readable only once; inject a stream-creating factory or pass the stream to each method, clarify who closes it, and test with `ByteArrayInputStream`.
 
-## 12. Checklist trước khi chốt constructor
+## 12. Checklist Before Finalizing a Constructor
 
-Hãy tự đánh giá nhanh:
+Do a quick self-review:
 
-1. **Mọi dependency bắt buộc đã xuất hiện trong chữ ký?** Service có tự gọi `new` cho adapter hạ tầng hay dùng service locator không?
-2. **Mỗi tham số có mục đích rõ?** Có giá trị `boolean`, `null` hay con số không rõ đơn vị khiến lời gọi khó đọc không?
-3. **Object hợp lệ ngay sau constructor?** Có tình trạng phải gọi thêm setter hoặc `init()` mới dùng được nhưng hợp đồng không nói rõ không?
-4. **Constructor có rẻ và ít hiệu ứng phụ?** Các thao tác I/O, gửi thông báo, retry và background task nằm đúng chỗ chưa?
-5. **Dependency sống đủ lâu và được đóng đúng nơi?** Có resource theo request bị giữ trong service sống lâu không?
-6. **Test có thể lắp ghép service bằng Java thuần?** Có thể cung cấp fake và đồng hồ cố định mà không sửa class hay chạy ứng dụng thật không?
-7. **Số lượng dependency phản ánh trách nhiệm hợp lý?** Nếu quá nhiều, đã cân nhắc tách class thay vì chỉ bọc một object chứa tất cả chưa?
+1. **Do all required dependencies appear in the signature?** Does the service call `new` for infrastructure adapters or use a service locator?
+2. **Does every parameter have a clear purpose?** Are there `boolean`s, `null`s, or unitless numbers making calls hard to read?
+3. **Is the object valid right after the constructor?** Must callers invoke extra setters or `init()` before use without the contract stating so?
+4. **Is the constructor cheap and free of heavy side effects?** Are I/O, notifications, retries, and background tasks placed appropriately?
+5. **Do dependencies live long enough and close in the right place?** Are per-request resources held inside long-lived services?
+6. **Can tests wire the service in plain Java?** Can fakes and a fixed clock be passed without editing the class or booting the real application?
+7. **Does the dependency count reflect sensible responsibilities?** If too high, have you considered splitting the class instead of wrapping everything in one bag object?
 
-## 13. Tổng kết
+## 13. Summary
 
-Constructor tốt làm cho **dependency bắt buộc hiển nhiên, object hợp lệ ngay khi tạo và việc lắp ghép dễ hiểu**. Trong ứng dụng, composition root chọn hiện thực, cấu hình và cấp dependency. Trong kiểm thử, cùng constructor đó nhận fake, stub hoặc các đối tượng có trạng thái xác định như `Clock.fixed`.
+A good constructor makes **required dependencies obvious, objects valid as soon as created, and wiring easy to understand**. In the application, the composition root chooses implementations, configures them, and supplies dependencies. In tests, that same constructor receives fakes, stubs, or deterministic objects like `Clock.fixed`.
 
-Hãy ưu tiên **constructor injection đơn giản, kiểm tra invariant cần thiết, hạn chế hiệu ứng phụ và đặt dependency đúng vòng đời**. Khi constructor phình to, hãy xem lại trách nhiệm và mối quan hệ giữa các cộng tác viên. Các nguyên tắc này giữ nguyên giá trị khi hệ thống phát triển từ Java thuần sang DI container và những cơ chế scope phức tạp hơn.
+Prefer **simple constructor injection, validate essential invariants, limit side effects, and align dependencies with proper lifecycles**. When constructors grow bulky, revisit responsibilities and collaborator relationships. These principles retain their value as systems grow from plain Java to DI containers and more sophisticated scoping mechanisms.

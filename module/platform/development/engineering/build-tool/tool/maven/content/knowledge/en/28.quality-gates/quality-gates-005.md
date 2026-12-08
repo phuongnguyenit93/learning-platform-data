@@ -1,10 +1,10 @@
-# Tích hợp phân tích tĩnh và phân biệt báo cáo với bước chặn build trong Maven
+# Integrating Static Analysis and Distinguishing Reports from Build-Blocking Gates in Maven
 
-## 1. Mục tiêu học tập: report không đồng nghĩa quality gate
+## 1. Learning Objective: A Report Is Not a Quality Gate
 
-Trong nhóm **Cổng chất lượng**, câu hỏi quan trọng không phải chỉ là “dự án đã dùng Checkstyle/PMD chưa?” mà còn là **“phân tích có thật sự chặn một build không đạt chuẩn hay chỉ tạo báo cáo?”**.
+In **Quality Gates**, the key question is not merely "does the project use Checkstyle/PMD?" but **"does the analysis actually block a non-compliant build, or does it only produce a report?"**
 
-Hai luồng khác nhau:
+Two distinct flows:
 
 ```text
 Java source/bytecode
@@ -13,102 +13,102 @@ Java source/bytecode
 Static analysis engine
        |
        +--> REPORT MODE
-       |       -> tạo XML / HTML / findings
-       |       -> để developers đọc và sửa
-       |       -> có findings vẫn có thể BUILD SUCCESS
+       |       -> generates XML / HTML / findings
+       |       -> for developers to read and fix
+       |       -> can still BUILD SUCCESS even with findings
        |
        +--> QUALITY GATE MODE
-               -> đọc/khởi chạy analysis
-               -> đánh giá số vi phạm, severity hoặc threshold
-               -> vượt chính sách -> Maven BUILD FAILURE
-               -> CI nhận exit code khác 0 và chặn bước sau
+               -> reads/launches analysis
+               -> evaluates violation count, severity, or threshold
+               -> exceeds policy -> Maven BUILD FAILURE
+               -> CI receives nonzero exit code and blocks next step
 ```
 
-Báo cáo là **kết quả quan sát**, còn gate là **quyết định theo chính sách**. Một file `target/checkstyle-result.xml` có 10 findings nhưng `mvn site` thành công không có nghĩa 10 findings được cho phép trong một build phát hành. Tương tự, CI job mang tên “Static Analysis” nhưng chỉ xuất HTML report chưa chắc đã áp dụng bất kỳ điều kiện FAIL nào.
+A report is an **observation output**, while a gate is a **policy enforcement decision**. A `target/checkstyle-result.xml` file containing 10 findings alongside a passing `mvn site` does not mean 10 findings are permitted in a release build. Likewise, a CI job named "Static Analysis" that only publishes an HTML report may not enforce any FAIL condition at all.
 
-Trong bài này, bạn sẽ:
+In this lesson, you will:
 
-1. Hiểu static analysis khác compiler, unit tests và coverage.
-2. Phân biệt report goals và check goals của **Maven Checkstyle Plugin**, **Maven PMD Plugin**, **SpotBugs Maven Plugin**.
-3. Cấu hình `checkstyle:check` để chặn build ở phase `verify`.
-4. Tạo dự án Java 17 với POM, ruleset, Java source, JUnit Jupiter tests **chạy được**.
-5. Chủ động tạo violation mà Java vẫn compile và 3 tests vẫn PASS, nhưng Checkstyle quality gate phải FAIL.
-6. Đọc log, báo cáo, ngưỡng, cấu hình CI, profile và các tình huống “build xanh giả”.
-7. Hiểu cách áp dụng quality gate cho multi-module Maven reactor và codebase có nợ kỹ thuật.
+1. Understand how static analysis differs from the compiler, unit tests, and coverage.
+2. Distinguish report goals from check goals in **Maven Checkstyle Plugin**, **Maven PMD Plugin**, and **SpotBugs Maven Plugin**.
+3. Configure `checkstyle:check` to block the build in the `verify` phase.
+4. Create a **runnable** Java 17 project with POM, ruleset, Java sources, and JUnit Jupiter tests.
+5. Deliberately introduce a violation where Java still compiles and 3 tests still PASS, yet the Checkstyle quality gate FAILs.
+6. Read logs, reports, thresholds, CI setups, profiles, and "false green build" scenarios.
+7. Understand how to apply quality gates to multi-module Maven reactors and codebases carrying technical debt.
 
-Các plugin versions trong bài được ghim làm ví dụ tái lập, **không tuyên bố là mới nhất**.
+Plugin versions in this lesson are pinned as reproducible examples, **not claimed to be the latest**.
 
-## 2. Static analysis tìm những vấn đề gì?
+## 2. What Problems Does Static Analysis Find?
 
-**Static analysis** phân tích code mà không cần thực thi luồng nghiệp vụ như khi chạy unit/integration tests. Công cụ có thể đọc Java source/AST hoặc bytecode.
+**Static analysis** examines code without executing business flows as unit/integration tests do. Tools can inspect Java source/AST or bytecode.
 
-| Dạng vấn đề | Ví dụ | Công cụ phù hợp |
+| Issue Category | Example | Appropriate Tool |
 | --- | --- | --- |
-| Coding style | Constant viết sai tên, imports, naming, thiếu cấu trúc tài liệu | Checkstyle |
-| Bug patterns | Một số mẫu code dễ sinh bug/runtime error | PMD, SpotBugs |
-| Maintainability | Complexity, code smells, thiết kế khó bảo trì | PMD |
-| Code duplication | Những đoạn code copy/paste | PMD CPD |
-| Coverage threshold | Số phần trăm code được test đi qua | JaCoCo — **không phải static analysis thuần** |
-| Test correctness | Kết quả thật so với expected output | Surefire/Failsafe — **dynamic tests** |
+| Coding style | Misnamed constants, imports, naming, missing documentation structure | Checkstyle |
+| Bug patterns | Code patterns prone to bugs/runtime errors | PMD, SpotBugs |
+| Maintainability | Complexity, code smells, hard-to-maintain design | PMD |
+| Code duplication | Copy/pasted code blocks | PMD CPD |
+| Coverage threshold | Percentage of code exercised by tests | JaCoCo — **not pure static analysis** |
+| Test correctness | Actual output vs. expected output | Surefire/Failsafe — **dynamic tests** |
 
-Static analysis **không chứng minh chương trình chạy đúng**. Một method đúng style có thể tính sai kết quả; một method đúng thuật toán có thể phạm quy tắc style. Không thể thay compiler/test/security review bằng một công cụ style checker.
+Static analysis **does not prove a program behaves correctly**. A well-styled method can compute the wrong answer; a correct algorithm can violate style rules. You cannot replace the compiler, tests, or security review with a style checker.
 
-Static analysis cũng **khác kiểm tra dependency vulnerabilities**. Một project không bị Checkstyle cảnh báo vẫn có thể dùng thư viện chứa lỗ hổng CVE. Muốn quản lý việc đó phải có công cụ, nguồn advisory và chính sách security riêng.
+Static analysis also **differs from dependency vulnerability checks**. A project with zero Checkstyle warnings can still depend on a library with known CVEs. Managing that requires dedicated tools, advisory feeds, and security policies.
 
-## 3. Những goal nào là report và những goal nào là gate?
+## 3. Which Goals Are Reports and Which Are Gates?
 
-| Maven plugin | Report-oriented goal | Quality gate/check goal | Đặc điểm |
+| Maven Plugin | Report-Oriented Goal | Quality Gate / Check Goal | Characteristics |
 | --- | --- | --- | --- |
-| Apache Maven Checkstyle Plugin | `checkstyle:checkstyle` | `checkstyle:check` | Quy tắc Java style/source |
-| Apache Maven PMD Plugin | `pmd:pmd` | `pmd:check` | Source rules, bug smells và priority |
+| Apache Maven Checkstyle Plugin | `checkstyle:checkstyle` | `checkstyle:check` | Java style/source rules |
+| Apache Maven PMD Plugin | `pmd:pmd` | `pmd:check` | Source rules, bug smells, and priority |
 | Maven PMD Plugin CPD | `pmd:cpd` | `pmd:cpd-check` | Code duplication |
-| SpotBugs Maven Plugin | `spotbugs:spotbugs` | `spotbugs:check` | Phân tích bytecode |
-| JaCoCo Maven Plugin | `jacoco:report` | `jacoco:check` | Coverage, nhóm công cụ khác |
-| Maven test plugins | XML/HTML test reports | Test failures gây build failure theo cấu hình | Thực thi tests, không phải source static analysis |
+| SpotBugs Maven Plugin | `spotbugs:spotbugs` | `spotbugs:check` | Bytecode analysis |
+| JaCoCo Maven Plugin | `jacoco:report` | `jacoco:check` | Coverage, different tool category |
+| Maven test plugins | XML/HTML test reports | Test failures fail build per config | Test execution, not source static analysis |
 
-**Không suy đoán các plugin có chung tham số.** Chẳng hạn Checkstyle có `failOnViolation` và `maxAllowedViolations`; PMD còn có `failurePriority`; SpotBugs dùng các thông số riêng như `failOnError` và `maxAllowedViolations`.
+**Do not assume all plugins share identical parameters.** For example, Checkstyle has `failOnViolation` and `maxAllowedViolations`; PMD also has `failurePriority`; SpotBugs uses its own parameters such as `failOnError` and `maxAllowedViolations`.
 
-### 3.1. Điểm cốt lõi của Checkstyle
+### 3.1. The Core Point of Checkstyle
 
-Tài liệu chính thức Checkstyle Plugin 3.6.0 nêu:
+Official Checkstyle Plugin 3.6.0 documentation states:
 
-- `checkstyle:checkstyle` là **reporting goal**, thực hiện analysis và tạo HTML report.
-- `checkstyle:check` là **ordinary goal** có khả năng in violations hoặc **fail Maven build** khi kết quả không đạt cấu hình.
-- Muốn gate chạy tự động cần bind `check` trong `<build><plugins><executions>` vào phase thích hợp.
-- Chỉ khai báo một report dưới `<reporting>` **không kích hoạt gate ở `mvn verify`**.
+- `checkstyle:checkstyle` is a **reporting goal**, running analysis and producing an HTML report.
+- `checkstyle:check` is an **ordinary goal** capable of printing violations or **failing the Maven build** when results violate configuration.
+- To make the gate run automatically, bind `check` inside `<build><plugins><executions>` to an appropriate phase.
+- Declaring a report solely under `<reporting>` **does not trigger the gate on `mvn verify`**.
 
-Đây là khác biệt chính cần kiểm tra bằng thực nghiệm; sẽ có cả positive case và negative case.
+This is the central distinction to verify empirically; we will demonstrate both a positive case and a negative case.
 
-## 4. Lifecycle phase quyết định gate có được chạy không
+## 4. The Lifecycle Phase Determines Whether a Gate Runs
 
-Một phần Maven default lifecycle:
+Part of the Maven default lifecycle:
 
 ```text
 validate -> compile -> test -> package -> verify -> install -> deploy
 ```
 
-Maven còn nhiều phase trung gian. Trong một dự án dùng Checkstyle gate bind ở `verify`:
+Maven also includes intermediate phases. In a project with a Checkstyle gate bound to `verify`:
 
-| Lệnh | Có biên dịch? | Có unit tests? | Có đóng JAR? | Có Checkstyle gate? |
+| Command | Compiles? | Unit Tests? | Packages JAR? | Checkstyle Gate? |
 | --- | --- | --- | --- | --- |
-| `mvn clean test` | Có | Có | Chưa | **Chưa** |
-| `mvn clean package` | Có | Có | Có | **Chưa** |
-| `mvn clean verify` | Có | Có | Có | **Có** |
-| `mvn clean install` | Có | Có | Có | **Có, trước install** |
-| `mvn clean deploy` | Có | Có | Có | **Có, trước deploy** |
+| `mvn clean test` | Yes | Yes | No | **No** |
+| `mvn clean package` | Yes | Yes | Yes | **No** |
+| `mvn clean verify` | Yes | Yes | Yes | **Yes** |
+| `mvn clean install` | Yes | Yes | Yes | **Yes, before install** |
+| `mvn clean deploy` | Yes | Yes | Yes | **Yes, before deploy** |
 
-**Lựa chọn phase:**
+**Choosing a phase:**
 
-- `validate`: kiểm tra rất sớm, phù hợp một số source-only checks. Khi source còn lỗi cú pháp, static parser có thể báo lỗi trước compiler, làm thông tin ít dễ hiểu hơn.
-- `verify`: phổ biến vì Java đã compile/test và package, tiện kiểm tra trước install/deploy; cũng phù hợp những analyzers cần bytecode.
-- `test`: chạy sớm hơn verify nhưng cần cân nhắc thứ tự so với compiler/test goals.
-- `install` hoặc `deploy`: không nên đợi đến đây mới chặn chất lượng nếu có thể kiểm tra sớm hơn; những phase này tác động repository.
+- `validate`: very early check, suited for some source-only checks. When source has syntax errors, a static parser may fail before the compiler, yielding less helpful diagnostics.
+- `verify`: common choice because Java has already compiled, tested, and packaged, making it convenient before `install`/`deploy`; also suits analyzers requiring bytecode.
+- `test`: runs earlier than `verify`, though execution order relative to compiler/test goals needs care.
+- `install` or `deploy`: do not wait until these phases to block quality if you can check earlier; these phases mutate repositories.
 
-**Nếu CI chỉ chạy `mvn test` mà bạn bind Checkstyle ở `verify`, gate không hề thực thi.** Đừng gọi trạng thái PASS đó là “quality gate đã đạt”.
+**If CI only runs `mvn test` while Checkstyle is bound to `verify`, the gate never executes.** Never describe that PASS as "quality gate passed."
 
-## 5. Dự án Maven Java 17 đầy đủ
+## 5. Complete Maven Java 17 Project
 
-Bài thực hành có:
+The lab contains:
 
 ```text
 quality-gate-lab/
@@ -122,11 +122,11 @@ quality-gate-lab/
         └── CalculatorTest.java
 ```
 
-Cần JDK 17+, Maven 3.9.x tương thích, kết nối repository (hoặc cache đã có) để lấy plugins/JUnit. Mọi file Java mã hóa UTF-8.
+Requires JDK 17+, compatible Maven 3.9.x, and repository connectivity (or local cache) for plugins/JUnit. All Java files are UTF-8 encoded.
 
-### 5.1. POM hoàn chỉnh có build gate lẫn reporting
+### 5.1. Complete POM with Both Build Gate and Reporting
 
-Tạo `quality-gate-lab/pom.xml`:
+Create `quality-gate-lab/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -229,18 +229,18 @@ Tạo `quality-gate-lab/pom.xml`:
 </project>
 ```
 
-**Đọc POM theo hai nhánh:**
+**Reading the POM along two branches:**
 
-1. `<build><plugins>` khai báo Checkstyle Plugin và execution `check` ở phase `verify`. Đây là **gate**, có thể fail build khi `maxAllowedViolations=0` và `failOnViolation=true`.
-2. `<reporting><plugins>` đăng ký báo cáo Checkstyle cho Maven Site Plugin. Đây là **report**, không tự biến `mvn verify` thành gate.
+1. `<build><plugins>` declares the Checkstyle Plugin and a `check` execution at `verify`. This is the **gate**, failing the build when `maxAllowedViolations=0` and `failOnViolation=true`.
+2. `<reporting><plugins>` registers the Checkstyle report for Maven Site Plugin. This is the **report**, and does not turn `mvn verify` into a gate.
 
-Checkstyle Plugin version và `configLocation` được nêu ở cả hai nhánh vì Maven documentation chỉ rõ **configuration trong reporting không tự ảnh hưởng executions trong build**. Vì thế phải giữ ruleset/encoding thống nhất khi dùng cả hai.
+Checkstyle Plugin version and `configLocation` appear in both branches because Maven documentation explicitly notes **configuration inside `<reporting>` does not affect executions inside `<build>`**. Thus you must keep rulesets and encoding synchronized when using both.
 
-Compiler chạy Java release 17; Surefire chạy JUnit Jupiter. Plugin JAR tạo binary JAR thông thường, **không tự làm JAR executable**. Trong ví dụ dùng `java -cp target/classes` khi chạy ứng dụng.
+Compiler targets Java release 17; Surefire runs JUnit Jupiter. The JAR plugin creates a regular binary JAR, **not an executable JAR**. The example uses `java -cp target/classes` to launch the application.
 
-### 5.2. File quy tắc checkstyle.xml
+### 5.2. `checkstyle.xml` Rules File
 
-Tạo `quality-gate-lab/checkstyle.xml`:
+Create `quality-gate-lab/checkstyle.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -258,13 +258,13 @@ Tạo `quality-gate-lab/checkstyle.xml`:
 </module>
 ```
 
-Đây là một ruleset **nhỏ có chủ đích**, chỉ kiểm tra tên constants theo regex. Hợp lệ: `BASE_VALUE`, `MAX_RETRY_2`. Không hợp lệ: `badName`, `retryLimit` nếu là constant thuộc phạm vi check.
+This is an **intentionally small ruleset**, checking only constant names against a regex. Valid: `BASE_VALUE`, `MAX_RETRY_2`. Invalid: `badName`, `retryLimit` when declared as constants within check scope.
 
-**Quy tắc Checkstyle khác compiler:** Java cho phép tên constant `badName` về mặt cú pháp, nhưng project có thể không cho phép về style. Điều này giúp tạo negative test mà không phá unit tests.
+**Checkstyle rules differ from the compiler:** Java allows a constant named `badName` syntactically, while the project's style policy forbids it. This creates a clean negative test without breaking unit tests.
 
-### 5.3. Calculator.java
+### 5.3. `Calculator.java`
 
-Tạo `src/main/java/dev/course/Calculator.java`:
+Create `src/main/java/dev/course/Calculator.java`:
 
 ```java
 package dev.course;
@@ -281,11 +281,11 @@ public final class Calculator {
 }
 ```
 
-Constant `BASE_VALUE` tuân theo regex. Phương thức `add` thuần Java, không phụ thuộc runtime bên ngoài.
+Constant `BASE_VALUE` matches the regex. Method `add` is pure Java with no external runtime dependencies.
 
-### 5.4. App.java
+### 5.4. `App.java`
 
-Tạo `src/main/java/dev/course/App.java`:
+Create `src/main/java/dev/course/App.java`:
 
 ```java
 package dev.course;
@@ -300,15 +300,15 @@ public final class App {
 }
 ```
 
-Stdout **chính xác do ứng dụng tạo**:
+**Exact stdout produced by the application:**
 
 ```text
 RESULT=14
 ```
 
-### 5.5. CalculatorTest.java
+### 5.5. `CalculatorTest.java`
 
-Tạo `src/test/java/dev/course/CalculatorTest.java`:
+Create `src/test/java/dev/course/CalculatorTest.java`:
 
 ```java
 package dev.course;
@@ -335,27 +335,27 @@ class CalculatorTest {
 }
 ```
 
-Đây là **ba unit tests**, đều hợp lệ theo JUnit Jupiter 5. Test source nằm dưới `src/test/java`; cấu hình Checkstyle `includeTestSourceDirectory=false` chỉ nói **Checkstyle không quét test source theo lựa chọn đó**, không làm Surefire skip tests.
+These are **three unit tests**, all valid under JUnit Jupiter 5. Test sources reside under `src/test/java`; Checkstyle's `includeTestSourceDirectory=false` only means **Checkstyle does not scan test sources per that choice**, without causing Surefire to skip tests.
 
-## 6. Positive case: quality gate PASS
+## 6. Positive Case: Quality Gate PASSes
 
-Trong thư mục có POM:
+Inside the directory containing the POM:
 
 ```bash
 mvn -version
 mvn clean verify
 ```
 
-Kỳ vọng khi plugins và dependencies resolve thành công:
+Expected behavior when plugins and dependencies resolve cleanly:
 
-- Java 17 compile các classes.
-- JUnit Jupiter chạy **3 tests**, không có failure/error.
-- Maven JAR Plugin tạo JAR ở `target/quality-gate-lab-1.0.0-SNAPSHOT.jar`.
-- Execution `maven-checkstyle-plugin:3.6.0:check (static-quality-gate)` chạy tại `verify`.
-- Checkstyle không thấy vi phạm của rule `ConstantName` trong mã chính.
-- Maven kết thúc **BUILD SUCCESS**, process exit code **0**.
+- Java 17 compiles the classes.
+- JUnit Jupiter runs **3 tests**, with no failures or errors.
+- Maven JAR Plugin creates the JAR at `target/quality-gate-lab-1.0.0-SNAPSHOT.jar`.
+- Execution `maven-checkstyle-plugin:3.6.0:check (static-quality-gate)` runs at `verify`.
+- Checkstyle finds zero `ConstantName` violations in main source code.
+- Maven finishes with **BUILD SUCCESS**, process exit code **0**.
 
-Log rút gọn để nhận biết:
+Abbreviated log cues to recognize:
 
 ```text
 Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
@@ -363,9 +363,9 @@ Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
-Đây là những dòng đại diện, **không phải nguyên văn full log**.
+These are representative lines, **not verbatim full logs**.
 
-Chạy ứng dụng:
+Run the application:
 
 ```bash
 java -cp target/classes dev.course.App
@@ -377,19 +377,19 @@ Stdout:
 RESULT=14
 ```
 
-Lệnh `java -jar target/quality-gate-lab-1.0.0-SNAPSHOT.jar` không phải lệnh chạy được cam kết vì POM không cấu hình entry `Main-Class`. Điều này tách biệt vấn đề executable packaging khỏi quality gate.
+Running `java -jar target/quality-gate-lab-1.0.0-SNAPSHOT.jar` is not guaranteed to run because the POM does not configure a `Main-Class` entry. This keeps executable packaging separate from quality gates.
 
-## 7. Negative case: code hợp lệ với Java nhưng vi phạm Checkstyle
+## 7. Negative Case: Valid Java Code Violating Checkstyle
 
-**Giữ nguyên Calculator.java**, thêm một field ngay sau `BASE_VALUE`:
+**Keep `Calculator.java` intact**, and add one field right after `BASE_VALUE`:
 
 ```java
 public static final int badName = 99;
 ```
 
-Đây chỉ là **đoạn code thêm vào trong class**, không phải một Java source file độc lập. Field `badName` vẫn hợp lệ với Java compiler, không ảnh hưởng kết quả `Calculator.add`, nhưng vi phạm Checkstyle `ConstantName` vì regex chỉ cho phép UPPER_SNAKE_CASE.
+This is only **a code snippet added inside the class**, not a standalone Java source file. The `badName` field is valid to the Java compiler and does not affect `Calculator.add`, yet it violates Checkstyle `ConstantName` because the regex requires `UPPER_SNAKE_CASE`.
 
-### 7.1. Chạy đến test: test PASS nhưng gate chưa chạy
+### 7.1. Running Up to `test`: Tests PASS, Gate Has Not Run
 
 ```bash
 mvn clean test
@@ -404,63 +404,63 @@ Checkstyle gate: NOT EXECUTED
 Maven build: SUCCESS
 ```
 
-Đây là diễn giải logic; Maven log thực tế có format riêng. **Tại sao build xanh?** Checkstyle check được bind ở phase `verify`, còn command chỉ tới `test`. Không được xem đó là chất lượng đạt gate.
+This is a logical summary; real Maven logs have their own format. **Why is the build green?** Checkstyle `check` is bound to `verify`, while the command stopped at `test`. Never interpret this as passing the quality gate.
 
-### 7.2. Chạy report goal trực tiếp
+### 7.2. Running the Report Goal Directly
 
 ```bash
 mvn org.apache.maven.plugins:maven-checkstyle-plugin:3.6.0:checkstyle
 ```
 
-`checkstyle:checkstyle` tạo báo cáo. Nếu `checkstyle.xml` được nạp đúng, report phải ghi nhận `badName` như một violation theo `ConstantName`. XML result thường có thể kiểm tra tại:
+`checkstyle:checkstyle` generates a report. If `checkstyle.xml` loaded properly, the report should record `badName` as a `ConstantName` violation. The XML result can normally be checked at:
 
 ```text
 target/checkstyle-result.xml
 ```
 
-Vị trí HTML tùy chạy trực tiếp hay qua Maven Site Plugin và cấu hình outputDirectory. **Không chỉ đoán file path; hãy đọc log và output thực**.
+HTML location depends on whether run directly or via Maven Site Plugin and `outputDirectory` configuration. **Do not merely guess file paths; inspect logs and actual outputs.**
 
-Goal báo cáo có thể **BUILD SUCCESS** dù thấy violation vì nó không phải gate `checkstyle:check`. Nếu tool lỗi parser, tải plugin hoặc filesystem thì vẫn có thể FAIL — phải phân biệt lỗi công cụ với policy failure.
+The reporting goal can finish with **BUILD SUCCESS** even when findings exist because it is not the `checkstyle:check` gate. If the tool hits a parser, plugin-download, or filesystem error, it can still FAIL — distinguish tooling errors from policy failures.
 
-### 7.3. Tạo site report
+### 7.3. Generating the Site Report
 
-Vì POM đã có `<reporting>`, chạy:
+Because the POM includes `<reporting>`, run:
 
 ```bash
 mvn site
 ```
 
-Maven Site Plugin có thể tạo Checkstyle HTML trong thư mục site, thường:
+Maven Site Plugin can generate Checkstyle HTML in the site directory, usually:
 
 ```text
 target/site/checkstyle.html
 ```
 
-Đây là báo cáo cho người đọc, không phải bằng chứng gate đã chạy. Nếu Site Plugin lỗi vì cấu hình/version, Doxia, skin hoặc repository, cần sửa lỗi tooling; **không ghi “Checkstyle đã tìm 0 vấn đề” khi report không được tạo**.
+This report is for human reading, not proof a gate ran. If Site Plugin fails due to configuration/version, Doxia, skin, or repository issues, fix the tooling error; **never claim "Checkstyle found 0 issues" when the report was never generated**.
 
-### 7.4. Chạy đến verify: Checkstyle gate FAIL
+### 7.4. Running Through `verify`: Checkstyle Gate FAILs
 
 ```bash
 mvn clean verify
 ```
 
-POM đặt:
+The POM sets:
 
 ```xml
 <failOnViolation>true</failOnViolation>
 <maxAllowedViolations>0</maxAllowedViolations>
 ```
 
-Với một constant tên `badName`:
+With the `badName` constant present:
 
-- Java compiler vẫn PASS.
-- Surefire vẫn chạy **3 tests PASS**.
-- Maven tạo binary JAR trong phase package.
-- Goal `checkstyle:check` chạy ở `verify`.
-- Violation của `ConstantName` vượt ngưỡng 0.
-- Maven trả **BUILD FAILURE**, exit code khác 0.
+- Java compiler still PASSes.
+- Surefire still runs **3 tests PASS**.
+- Maven still packages the binary JAR in `package`.
+- Goal `checkstyle:check` runs at `verify`.
+- The `ConstantName` violation exceeds the 0 threshold.
+- Maven returns **BUILD FAILURE**, nonzero exit code.
 
-Minh họa:
+Illustration:
 
 ```text
 Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
@@ -468,41 +468,41 @@ Checkstyle: ConstantName violation for badName
 BUILD FAILURE
 ```
 
-Không coi ba dòng trên là raw log chuẩn; thông báo/line number thực tế tùy version. Điều cần kiểm tra là **goal Checkstyle gây FAILURE**, không phải test case thất bại.
+Do not treat these three lines as standard raw output; exact messages and line numbers vary by version. What to verify is that **the Checkstyle goal caused FAILURE**, not a failing test case.
 
-**Vì sao có JAR dù build fail?** Checkstyle chạy ở `verify` sau `package`. Artifact có thể đã được đóng gói nhưng **chưa đạt gate**, vì vậy CI phải chặn install/deploy/publish artifact đó.
+**Why is there a JAR even though the build failed?** Checkstyle runs at `verify`, after `package`. An artifact may already be packaged while **failing the gate**, so CI must block installing, deploying, or publishing that artifact.
 
-### 7.5. Sửa để pass
+### 7.5. Fixing It to Pass
 
-Xóa field `badName`, hoặc đổi tên thành:
+Remove the `badName` field, or rename it to:
 
 ```java
 public static final int BAD_NAME = 99;
 ```
 
-Sau đó:
+Then run:
 
 ```bash
 mvn clean verify
 ```
 
-Kỳ vọng **3 tests PASS, Checkstyle PASS, BUILD SUCCESS**. Phép thử PASS/FAIL này có giá trị hơn việc chỉ đọc POM vì nó chứng minh gate thực sự chạy.
+Expect **3 tests PASS, Checkstyle PASS, BUILD SUCCESS**. This PASS/FAIL test is far more valuable than merely reading the POM because it proves the gate actually executes.
 
-## 8. Checkstyle: các tham số chính sách thường dùng
+## 8. Checkstyle: Commonly Used Policy Parameters
 
-Theo Maven Checkstyle Plugin 3.6.0:
+According to Maven Checkstyle Plugin 3.6.0:
 
-| Parameter | Mặc định/ý nghĩa | Lưu ý |
+| Parameter | Default / Meaning | Notes |
 | --- | --- | --- |
-| `failOnViolation` | Mặc định `true` | Có fail khi vi phạm vượt ngưỡng không |
-| `maxAllowedViolations` | Mặc định `0` | Số vi phạm tối đa trước khi check fails |
-| `failsOnError` | Mặc định `false` | Có thể fail sớm vì errors/violations theo plugin, **khác `failOnViolation`** |
-| `logViolationsToConsole` | Mặc định `true` | In chi tiết violations khi check |
-| `includeTestSourceDirectory` | Mặc định `false` | Có quét Java test source |
-| `configLocation` | Quy tắc từ file/resource | Tránh để report/gate dùng khác config |
-| `outputFile` | Thường `target/checkstyle-result.xml` | Tệp output tùy goal và config |
+| `failOnViolation` | Default `true` | Whether to fail when violations exceed threshold |
+| `maxAllowedViolations` | Default `0` | Maximum allowed violations before `check` fails |
+| `failsOnError` | Default `false` | Can fail early on plugin errors/violations, **distinct from `failOnViolation`** |
+| `logViolationsToConsole` | Default `true` | Prints violation details during `check` |
+| `includeTestSourceDirectory` | Default `false` | Whether to scan Java test sources |
+| `configLocation` | Rules from file/resource | Keep report and gate configurations aligned |
+| `outputFile` | Usually `target/checkstyle-result.xml` | Output path varies by goal and config |
 
-Ví dụ ngưỡng cho phép tối đa hai violations:
+Example allowing up to two violations:
 
 ```xml
 <configuration>
@@ -512,22 +512,22 @@ Ví dụ ngưỡng cho phép tối đa hai violations:
 </configuration>
 ```
 
-| Findings được tính | Gate với ngưỡng 2 |
+| Counted Findings | Gate with Threshold 2 |
 | ---: | --- |
 | 0 | PASS |
 | 1 | PASS |
 | 2 | PASS |
 | 3 | FAIL |
 
-Ngưỡng cho phép có thể hữu ích khi xử lý legacy debt theo lộ trình, nhưng **không chứng minh 2 findings là an toàn**. Một vấn đề nghiêm trọng không nên được hợp thức hóa chỉ bằng cách tăng tổng số violations được phép.
+Allowable thresholds can help burn down legacy debt along a roadmap, but **do not prove 2 findings are safe**. A serious bug should never be legitimized simply by raising the total violation cap.
 
-**Tham số `failsOnError` không giống `failOnViolation`**: nó có thể fail trước khi goal thực hiện luồng kiểm đếm/ghi console; đừng bật bừa rồi mong `maxAllowedViolations` có cùng tác dụng.
+**`failsOnError` is not the same as `failOnViolation`**: it can fail before the goal counts findings or logs to the console; do not enable it casually expecting `maxAllowedViolations` to behave identically.
 
-## 9. Chỉ report hay chỉ gate: hai snippet để so sánh
+## 9. Report-Only vs. Gate-Only: Two Snippets to Compare
 
-### 9.1. Report-only configuration
+### 9.1. Report-Only Configuration
 
-Đặt trong `<project>`:
+Placed in `<project>`:
 
 ```xml
 <reporting>
@@ -551,11 +551,11 @@ Ngưỡng cho phép có thể hữu ích khi xử lý legacy debt theo lộ trì
 </reporting>
 ```
 
-Với snippet này, `mvn site` tạo report nếu site tooling hoạt động. **Chưa có execution `check` để chặn `mvn verify`**.
+With this snippet, `mvn site` generates a report if site tooling works. **There is no `check` execution to block `mvn verify`.**
 
-### 9.2. Gate-only configuration
+### 9.2. Gate-Only Configuration
 
-Đặt trong `<build><plugins>`:
+Placed in `<build><plugins>`:
 
 ```xml
 <plugin>
@@ -579,18 +579,18 @@ Với snippet này, `mvn site` tạo report nếu site tooling hoạt động. *
 </plugin>
 ```
 
-Với snippet này, `mvn verify` áp chính sách gate; nó không tự yêu cầu tạo Maven HTML site. Các đoạn trên **là cấu hình so sánh**, không phải hướng dẫn thêm plugin/execution trùng vào POM runnable đã có cả hai nhánh.
+With this snippet, `mvn verify` enforces the gate policy without needing Maven HTML site generation. The snippets above are **for comparison**, not instructions to add duplicate plugins/executions into the runnable POM that already includes both branches.
 
-## 10. PMD: report pmd:pmd và gate pmd:check
+## 10. PMD: Report `pmd:pmd` and Gate `pmd:check`
 
-Maven PMD Plugin 3.28.0 cũng chia hai goals:
+Maven PMD Plugin 3.28.0 likewise separates two goals:
 
-- `pmd:pmd`: reporting goal, tạo PMD report từ source/rulesets.
-- `pmd:check`: check goal bind mặc định ở `verify` khi được cấu hình execution; gọi analysis `pmd` trước khi kiểm tra policy.
-- `pmd:cpd`: report code duplication.
-- `pmd:cpd-check`: gate cho duplication theo rules của CPD.
+- `pmd:pmd`: reporting goal, generates a PMD report from source/rulesets.
+- `pmd:check`: check goal defaulting to `verify` when configured with an execution; invokes `pmd` analysis before enforcing policy.
+- `pmd:cpd`: code duplication report.
+- `pmd:cpd-check`: gate for duplication per CPD rules.
 
-Snippet **tùy chọn**, chỉ áp dụng sau khi đã thống nhất rulesets:
+**Optional** snippet, applied only after agreeing on rulesets:
 
 ```xml
 <plugin>
@@ -614,14 +614,14 @@ Snippet **tùy chọn**, chỉ áp dụng sau khi đã thống nhất rulesets:
 </plugin>
 ```
 
-PMD priorities từ **1 (nghiêm trọng nhất) đến 5 (ít nghiêm trọng nhất)**:
+PMD priorities range from **1 (most severe) to 5 (least severe)**:
 
-- `failurePriority=5`: các priorities 1–5 có thể bị tính như violations gây fail.
-- `failurePriority=3`: chỉ priorities 1–3 có thể làm gate fail; 4–5 có thể hiển thị như warnings.
-- `maxAllowedViolations=0`: không cho phép violation nào **nằm trong tập bị tính là failure**.
-- `failOnViolation=true`: bật quyết định fail theo các điều kiện trên.
+- `failurePriority=5`: priorities 1–5 are counted as failing violations.
+- `failurePriority=3`: only priorities 1–3 can fail the gate; 4–5 may appear as warnings.
+- `maxAllowedViolations=0`: permits zero violations **within the set counted as failures**.
+- `failOnViolation=true`: enables failing the build based on those conditions.
 
-**Không suy luận pmd:pmd là gate** chỉ vì nó xuất hiện trong Maven log; phải có `pmd:check` hoặc một chính sách kiểm tra khác thực sự đánh giá exit status.
+**Do not infer `pmd:pmd` is a gate** just because it appears in Maven logs; you need `pmd:check` or another policy check that actually drives exit status.
 
 PMD reporting snippet:
 
@@ -637,17 +637,17 @@ PMD reporting snippet:
 </reporting>
 ```
 
-Nếu đã có Checkstyle reporting, hãy gộp các report plugins vào **cùng một thẻ `<reporting>`**, không sao chép nhiều thẻ `<reporting>` ở cấp project.
+If Checkstyle reporting is already present, combine report plugins inside **a single `<reporting>` element** rather than duplicating `<reporting>` blocks at project level.
 
-## 11. SpotBugs: phân tích bytecode, không chỉ Java source
+## 11. SpotBugs: Bytecode Analysis, Not Just Java Source
 
-SpotBugs Maven Plugin phân tích **compiled bytecode**. Nó khác Checkstyle naming rules:
+SpotBugs Maven Plugin analyzes **compiled bytecode**. It differs from Checkstyle naming rules:
 
-- `spotbugs:spotbugs`: chạy analysis/tạo kết quả phát hiện bug patterns.
-- `spotbugs:check`: kiểm tra findings theo cấu hình và có thể fail build.
-- Vì cần bytecode, nên không nên bind bước scan vào phase trước compile mà không xem requirements.
+- `spotbugs:spotbugs`: runs analysis/generates results detecting bug patterns.
+- `spotbugs:check`: evaluates findings against configuration and can fail the build.
+- Because it needs bytecode, do not bind the scan before compilation without checking requirements.
 
-Một snippet gate minh họa dùng plugin 4.10.4.1:
+An illustrative gate snippet using plugin 4.10.4.1:
 
 ```xml
 <plugin>
@@ -670,103 +670,103 @@ Một snippet gate minh họa dùng plugin 4.10.4.1:
 </plugin>
 ```
 
-Đây là **snippet nâng cao**, không thuộc POM runnable chính, và không cam kết đoạn Java Calculator luôn tạo một SpotBugs finding. Test goal `spotbugs:check` khi đã có compile output, xem file XML/report thực, rồi quyết định threshold theo loại bug pattern.
+This is an **advanced snippet**, not part of the main runnable POM, and does not guarantee the `Calculator` Java code triggers any SpotBugs finding. Test `spotbugs:check` once compiled output exists, inspect the actual XML/report file, and then decide thresholds per bug pattern.
 
-## 12. Static analysis khác test và coverage gates
+## 12. Static Analysis Differs from Test and Coverage Gates
 
 ```text
 mvn clean verify
    |
-   +-- Maven compiler       -> chặn lỗi Java compile
-   +-- Surefire             -> chặn failed unit tests
-   +-- Failsafe (nếu có)    -> chặn failed integration tests
-   +-- JaCoCo:check (nếu có)-> chặn coverage dưới ngưỡng
-   +-- Checkstyle:check     -> chặn style violations
-   +-- PMD:check (nếu có)   -> chặn selected PMD violations
-   +-- SpotBugs:check       -> chặn selected bug patterns
+   +-- Maven compiler       -> blocks Java compile errors
+   +-- Surefire             -> blocks failed unit tests
+   +-- Failsafe (if present)-> blocks failed integration tests
+   +-- JaCoCo:check (if any)-> blocks coverage below threshold
+   +-- Checkstyle:check     -> blocks style violations
+   +-- PMD:check (if any)   -> blocks selected PMD violations
+   +-- SpotBugs:check       -> blocks selected bug patterns
 ```
 
-Sơ đồ này **chỉ minh họa các loại cổng**, không có nghĩa POM mẫu đã kích hoạt Failsafe, JaCoCo, PMD và SpotBugs.
+This diagram **only illustrates gate categories**; the sample POM does not enable Failsafe, JaCoCo, PMD, or SpotBugs.
 
-- Unit tests chạy code để kiểm tra output/behavior; source có thể test PASS dù style FAIL.
-- JaCoCo đo code coverage khi tests chạy; coverage cao không chứng minh behavior đúng.
-- Static analyzers tìm những patterns source/bytecode mà tests có thể bỏ sót.
-- Dependency security scanning cần thêm nguồn dữ liệu advisory; static analysis một mình không đủ.
-- Manual review vẫn cần thiết cho business logic và security context.
+- Unit tests execute code to verify output/behavior; source can PASS tests while FAILing style.
+- JaCoCo measures code coverage during tests; high coverage does not prove behavior is right.
+- Static analyzers find source/bytecode patterns that tests might miss.
+- Dependency security scanning requires advisory data feeds; static analysis alone is insufficient.
+- Manual review remains essential for business logic and security context.
 
-Một nhóm nên chọn **tập chính sách bổ trợ**, tránh bật trùng các rules làm dev nhận cùng issue nhiều lần từ nhiều tools.
+A team should select a **complementary policy set**, avoiding duplicate rules that bombard developers with the same finding from multiple tools.
 
-## 13. Multi-module reactor: gate cho module nào?
+## 13. Multi-Module Reactor: Gates for Which Modules?
 
-Trong Maven reactor:
+In a Maven reactor:
 
 ```text
 parent/ (packaging=pom)
 ├── core/ (packaging=jar)
-└── app/  (packaging=jar; dependency core)
+└── app/  (packaging=jar; depends on core)
 ```
 
-Một Checkstyle gate được cấu hình tại parent có thể **kế thừa** xuống children theo Maven model, nhưng cần kiểm tra effective POM của từng module:
+A Checkstyle gate configured in the parent can be **inherited** by children per the Maven model, though you must inspect each module's effective POM:
 
 ```bash
 mvn help:effective-pom
 mvn -pl :app -am clean verify
 ```
 
-- `-pl :app` chọn App module.
-- `-am` kéo Core và các module upstream được App dùng trong reactor.
-- Nếu cả Core và App đã kích hoạt Checkstyle gate qua inheritance/effective POM, cả hai có thể được phân tích.
-- Nếu chỉ dùng `-pl :app` mà không có `-am`, Core có thể **không được build**, do đó gate của source Core không chạy trong invocation này.
-- Root `packaging=pom` không nhất thiết có Java sources, nên cần chọn rõ phạm vi kiểm tra.
-- `pluginManagement` chỉ quản lý version/config khi plugin được dùng, không tự bảo đảm mọi child thực thi goal check.
+- `-pl :app` selects the `app` module.
+- `-am` pulls in `core` and upstream modules used by `app` in the reactor.
+- If both `core` and `app` activate the Checkstyle gate via inheritance/effective POM, both are analyzed.
+- If using `-pl :app` without `-am`, `core` may **not be built**, so `core`'s source gate does not run in this invocation.
+- A `packaging=pom` root does not necessarily have Java sources, so define scan scope clearly.
+- `pluginManagement` only manages versions/config when a plugin is used; it does not ensure every child executes the `check` goal.
 
-Checkstyle có reporting goal `checkstyle:checkstyle-aggregate` dành cho báo cáo tổng hợp nhiều modules. **Báo cáo aggregate không tự thay thế gate `checkstyle:check` ở từng module**.
+Checkstyle also has a reporting goal `checkstyle:checkstyle-aggregate` for a combined multi-module report. **An aggregate report does not replace per-module `checkstyle:check` gates.**
 
-Một multi-module build có thể fail fast ở module đầu không đạt, khiến modules phụ thuộc chưa chạy. Nếu cần reports của tất cả module trong cùng một invocation, hãy cân nhắc reactor failure modes/CI jobs phù hợp; đừng đánh giá “chưa thấy report” thành “0 lỗi”.
+A multi-module build may fail fast at the first failing module, preventing dependent modules from running. If you need reports from all modules in one invocation, consider appropriate reactor failure modes or CI jobs; never treat "missing report" as "0 errors."
 
-## 14. Quality gate policy: ruleset, severity và ngưỡng
+## 14. Quality Gate Policy: Ruleset, Severity, and Thresholds
 
-Một policy có ích phải xác định rõ:
+A useful policy explicitly defines:
 
-1. **Ruleset:** tổ chức dùng những rules nào, version Checkstyle/PMD/SpotBugs nào?
-2. **Phạm vi:** quét main source, test source, generated source, các modules nào?
-3. **Vi phạm chặn:** tất cả findings, severity nào, priority nào?
-4. **Threshold:** zero hay baseline cho phép trong giai đoạn chuyển đổi?
-5. **Phase:** gate chạy ở validate/test/verify, CI có thực sự đi tới phase đó?
-6. **Ngoại lệ:** cách ghi lý do và ngày hết hạn, không tắt rộng không cần thiết.
-7. **Artifacts:** báo cáo XML/HTML được lưu để dev sửa khi gate FAIL?
-8. **Ownership:** ai duy trì cấu hình và xử lý false positives?
+1. **Ruleset:** which rules and which Checkstyle/PMD/SpotBugs versions the organization uses.
+2. **Scope:** scanning main source, test source, generated source, and which modules.
+3. **Blocking violations:** all findings, which severities, or which priorities.
+4. **Threshold:** zero or a transitional baseline during onboarding.
+5. **Phase:** whether the gate runs in `validate`/`test`/`verify`, and whether CI reaches that phase.
+6. **Exceptions:** how rationale and expiration dates are recorded without overly broad disabling.
+7. **Artifacts:** whether XML/HTML reports are archived so developers can fix failing gates.
+8. **Ownership:** who maintains configuration and triages false positives.
 
-### 14.1. Lộ trình từ báo cáo tới cổng bắt buộc
+### 14.1. Roadmap from Reports to Mandatory Gates
 
-Với dự án cũ nhiều warnings:
+For legacy projects with many warnings:
 
-- **Giai đoạn A — report only:** khảo sát findings, không lập tức chặn mọi developer.
-- **Giai đoạn B — hiệu chỉnh:** loại rules trùng, sửa false positives, chốt exceptions có lý do.
-- **Giai đoạn C — bảo vệ code mới:** đưa một số rules nghiêm trọng vào gate hoặc giảm ngưỡng vi phạm dần.
-- **Giai đoạn D — siết chính sách:** hướng tới zero cho những rule đã ổn định, giám sát chặt bypass flags.
-- **Giai đoạn E — bảo trì:** nâng plugin versions, rà compatibility, đo tác động thực và kiểm tra lại negative tests.
+- **Phase A — report only:** survey findings without immediately blocking developers.
+- **Phase B — calibration:** remove overlapping rules, resolve false positives, finalize documented exceptions.
+- **Phase C — protect new code:** turn high-severity rules into gates or ratchet thresholds down gradually.
+- **Phase D — tighten policy:** move toward zero on stable rules and strictly monitor bypass flags.
+- **Phase E — maintenance:** upgrade plugin versions, check compatibility, measure real impact, and re-verify negative tests.
 
-Không xem việc tăng `maxAllowedViolations` để “build xanh” là sửa vấn đề. Ngưỡng là chính sách tạm hoặc theo rủi ro, không thể thay code review.
+Do not treat raising `maxAllowedViolations` just to "keep the build green" as fixing problems. Thresholds are temporary or risk-based policies, never a substitute for code review.
 
-### 14.2. Skip flags và profile
+### 14.2. Skip Flags and Profiles
 
-Các tham số kiểu `-Dcheckstyle.skip=true` (tùy plugin) có thể tắt analysis. Đừng dùng skip để âm thầm làm một required CI gate PASS.
+Flags like `-Dcheckstyle.skip=true` (plugin-dependent) can disable analysis. Never use skip flags to silently make a required CI gate PASS.
 
-**Maven profile** có thể bật/tắt plugin execution; CI phải dùng đúng profile. Một build `SUCCESS` sau khi gate bị skip **không tương đương** với PASS do analyzer chạy và không thấy violation.
+**Maven profiles** can toggle plugin executions; CI must run the right profile. A `SUCCESS` build after a gate was skipped **is not equivalent** to PASSing because the analyzer ran and found zero violations.
 
-Cần đặc biệt phân biệt lỗi công cụ:
+Distinguish tooling errors carefully:
 
-- **Plugin config error:** file ruleset không tồn tại hoặc XML sai.
-- **Dependency/repository error:** không tải được plugin/artifact.
-- **Analysis findings:** tool chạy thành công và tìm vi phạm.
-- **Quality gate failure:** findings vượt ngưỡng/chính sách nên trả non-zero.
+- **Plugin config error:** missing ruleset file or malformed XML.
+- **Dependency/repository error:** failed to download plugin/artifact.
+- **Analysis findings:** tool ran cleanly and detected violations.
+- **Quality gate failure:** findings exceeded threshold/policy, causing nonzero exit.
 
-Những lỗi khác nhau cần được ghi log và xử lý khác nhau.
+Different error categories must be logged and handled differently.
 
-## 15. Tích hợp vào CI
+## 15. CI Integration
 
-Một job CI có thể chỉ cần gọi đúng Maven lifecycle:
+A CI job may only need to invoke the right Maven lifecycle:
 
 ```yaml
 name: Java quality gate
@@ -787,11 +787,11 @@ jobs:
         run: mvn -B -ntp clean verify
 ```
 
-Đây là ví dụ GitHub Actions, không phải yêu cầu mọi công ty dùng GitHub. Trên CI thực tế nên ghim action versions/commits theo chính sách supply chain.
+This is a GitHub Actions example, not a mandate that every company use GitHub. In production CI, pin action versions/commits per supply-chain policy.
 
-**Vì sao `clean verify` quan trọng?** POM mẫu bind Checkstyle vào `verify`. Nếu thay bằng `mvn test`, quality gate không chạy. Nếu Checkstyle FAIL, Maven exit code khác 0 và CI step thường FAIL.
+**Why is `clean verify` critical?** The sample POM binds Checkstyle to `verify`. Replacing it with `mvn test` skips the quality gate. If Checkstyle FAILs, Maven exits nonzero and the CI step normally FAILs.
 
-Một pipeline phát hành:
+A release pipeline:
 
 ```text
 checkout
@@ -799,48 +799,48 @@ checkout
   v
 mvn clean verify
   |
-  +-- FAIL -> lưu báo cáo (diagnostic), không deploy
+  +-- FAIL -> archive reports (diagnostic), do not deploy
   |
-  +-- PASS -> sign/package/publish theo release policy
+  +-- PASS -> sign/package/publish per release policy
 ```
 
-Sau gate FAIL, file JAR có thể vẫn tồn tại ở `target/` vì package chạy trước verify. **Không publish JAR chỉ vì file xuất hiện**; phải đợi required gates PASS.
+After a gate FAIL, the JAR file may still exist under `target/` because `package` runs before `verify`. **Never publish a JAR just because the file exists**; wait for required gates to PASS.
 
-Khi gate FAIL, CI vẫn có thể upload XML/HTML reports bằng step chạy ngay cả khi các bước trước thất bại; thao tác upload report **không được làm job required đổi thành xanh**.
+When a gate FAILs, CI can still upload XML/HTML reports in a step configured to run even after prior failures; uploading reports **must never flip a required job's status to green**.
 
-### 15.1. Server-side quality gates khác Maven-local gates
+### 15.1. Server-Side Quality Gates Differ from Maven-Local Gates
 
-Một hệ thống như SonarQube có thể nhận analysis từ scanner, xử lý kết quả trên server và đánh giá quality gate sau đó. **Scanner upload thành công không đảm bảo server đã đánh giá PASS**.
+A system such as SonarQube may receive analysis from a scanner, process results server-side, and evaluate a quality gate afterward. **A successful scanner upload does not guarantee the server evaluated the gate as PASS.**
 
-Nếu muốn chặn CI theo server-side gate, pipeline phải thực sự lấy/chờ trạng thái gate hoặc dùng integration/status-check theo phiên bản hiện hành. Không đồng nhất scanner exit code với kết quả quality gate, cũng không commit credentials vào POM.
+To block CI on a server-side gate, the pipeline must actively fetch/wait for the gate status or use the current integration/status check. Never equate scanner exit code with quality gate status, and never commit credentials in POMs.
 
-Checkstyle gate của ví dụ là **Maven-local**: goal `checkstyle:check` ngay trong `verify` quyết định Maven BUILD FAILURE. Hai cơ chế có thể kết hợp, nhưng khác thời điểm/quy tắc.
+The example's Checkstyle gate is **Maven-local**: the `checkstyle:check` goal directly inside `verify` determines Maven `BUILD FAILURE`. Both mechanisms can be combined, though they differ in timing and rules.
 
-## 16. Lỗi thường gặp và chẩn đoán
+## 16. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| HTML report có violations nhưng `mvn test` PASS | Gate bind ở verify, test chưa tới phase này | Chạy `mvn verify` |
-| `mvn site` có report nhưng `mvn verify` không chặn | Chỉ có reporting, thiếu check execution | Bind `checkstyle:check` |
-| `mvn verify` vẫn PASS dù có findings | Threshold cho phép, scope khác hoặc gate bị skip | Kiểm tra effective POM và config |
-| Unit tests PASS nhưng verify FAIL | Static analysis gate fail, không phải Surefire | Xem goal cuối báo ERROR |
-| Rule `ConstantName` không hoạt động | configLocation sai/ruleset khác | Kiểm tra checkstyle.xml và log |
-| Plugin báo lỗi parser | Source syntax/Checkstyle-Java compatibility | Sửa source hoặc dùng plugin phù hợp |
-| Report và gate đếm khác findings | Reporting/build config khác nhau | Đồng bộ ruleset, source scope, encoding |
-| Test source không có trong Checkstyle report | `includeTestSourceDirectory=false` | Bật khi muốn kiểm tra test source |
-| Gate không chạy trong selected module | `pluginManagement` chưa kích hoạt hoặc reactor selection khác | Xem effective POM và `-pl/-am` |
-| PMD check báo FAIL | Vi phạm vượt threshold/priority | Xem report và `failurePriority` |
-| SpotBugs check báo thiếu classes | Bytecode chưa compile | Chạy sau compile và kiểm tra output |
-| Không có HTML sau verify | Check goal không đồng nghĩa site report | Chạy reporting goal hoặc `mvn site` |
-| Build FAIL do HTTP 429/timeout | Không phân giải plugin/repository | Xử lý network/quota, không gọi là style issue |
-| Checkstyle bị skip trong CI | CLI/profile/environment tắt gate | Loại bypass, xác minh execution |
-| JAR đã tạo nhưng build đỏ | Package trước verify | Không publish artifact thất bại gate |
-| Dashboard báo FAILED nhưng scanner xanh | CI không kiểm tra server-side gate status | Thêm status check/wait |
-| Codebase cũ có quá nhiều warnings | Ruleset quá rộng hoặc legacy debt | Tạo baseline, lộ trình giảm |
-| Generated code gây nhiều noise | Source scope không rõ | Cấu hình excludes có review |
-| Checkstyle/PMD báo lỗi trùng | Overlapping rulesets | Chọn tool owner cho từng quy tắc |
+| HTML report shows violations while `mvn test` PASSes | Gate bound to `verify`, `test` stops short | Run `mvn verify` |
+| `mvn site` has report yet `mvn verify` does not block | Reporting only, missing `check` execution | Bind `checkstyle:check` |
+| `mvn verify` still PASSes despite findings | Permissive threshold, different scope, or gate skipped | Inspect effective POM and config |
+| Unit tests PASS while `verify` FAILs | Static analysis gate failed, not Surefire | Check the final goal reporting ERROR |
+| `ConstantName` rule has no effect | Wrong `configLocation` or different ruleset | Verify `checkstyle.xml` and logs |
+| Plugin reports parser error | Source syntax / Checkstyle-Java compatibility | Fix source or use compatible plugin |
+| Report and gate report different counts | Reporting and build configs diverge | Synchronize ruleset, source scope, encoding |
+| Test sources missing from Checkstyle report | `includeTestSourceDirectory=false` | Enable when test sources should be checked |
+| Gate does not run in selected module | `pluginManagement` unactivated or reactor selection | Check effective POM and `-pl/-am` |
+| PMD check FAILs | Violations exceed threshold/priority | Check report and `failurePriority` |
+| SpotBugs check reports missing classes | Bytecode not compiled yet | Run after compile and inspect output |
+| No HTML generated after `verify` | `check` goal is not the site report | Run reporting goal or `mvn site` |
+| Build FAILs with HTTP 429/timeout | Failed to resolve plugin/repository | Fix network/quota, do not call it a style issue |
+| Checkstyle skipped in CI | CLI/profile/environment disabled gate | Remove bypass, verify execution |
+| JAR created despite red build | `package` precedes `verify` | Do not publish artifacts that failed the gate |
+| Dashboard shows FAILED while scanner is green | CI did not wait/poll server-side gate status | Add status check/wait step |
+| Legacy codebase has too many warnings | Ruleset too broad or legacy debt | Establish baseline and reduction plan |
+| Generated code causes high noise | Unclear source scope | Configure reviewed exclusions |
+| Checkstyle/PMD report duplicate issues | Overlapping rulesets | Assign one tool owner per rule |
 
-Lệnh chẩn đoán:
+Diagnostic commands:
 
 ```bash
 mvn -version
@@ -850,79 +850,79 @@ mvn clean verify
 mvn org.apache.maven.plugins:maven-checkstyle-plugin:3.6.0:checkstyle
 ```
 
-Khi cần log chi tiết:
+When verbose logs are needed:
 
 ```bash
 mvn -X clean verify
 ```
 
-Log debug có thể chứa paths, environment data hoặc repository URLs; xem trước khi chia sẻ.
+Debug logs can include paths, environment data, or repository URLs; review them before sharing.
 
-## 17. Bộ test tối thiểu cho chính quality gate
+## 17. Minimal Test Suite for the Quality Gate Itself
 
-Một gate thật nên có **positive case** và **negative case**:
+A real gate should have both a **positive case** and a **negative case**:
 
-| Case | Source | Expected compiler/tests | Expected gate |
+| Case | Source | Expected Compiler/Tests | Expected Gate |
 | --- | --- | --- | --- |
-| A | `BASE_VALUE` hợp lệ | Compile PASS, 3 tests PASS | Verify PASS |
-| B | Thêm `badName` | Compile PASS, 3 tests PASS | Verify **FAIL** |
-| C | Sửa `badName` thành `BAD_NAME` | Compile PASS, 3 tests PASS | Verify PASS |
-| D | Chỉ chạy `mvn test` với `badName` | Compile PASS, 3 tests PASS | **Gate chưa chạy** |
+| A | Valid `BASE_VALUE` | Compile PASS, 3 tests PASS | Verify PASS |
+| B | Add `badName` | Compile PASS, 3 tests PASS | Verify **FAIL** |
+| C | Rename `badName` to `BAD_NAME` | Compile PASS, 3 tests PASS | Verify PASS |
+| D | Run only `mvn test` with `badName` | Compile PASS, 3 tests PASS | **Gate not executed** |
 
-Thêm một thử nghiệm report:
+Add a report verification step:
 
 ```bash
 mvn org.apache.maven.plugins:maven-checkstyle-plugin:3.6.0:checkstyle
 ```
 
-Nó có thể tạo report có finding `badName` mà không làm build fail, còn:
+It can produce a report showing the `badName` finding without failing the build, whereas:
 
 ```bash
 mvn clean verify
 ```
 
-phải fail khi `failOnViolation=true`, `maxAllowedViolations=0` và rule đang được áp dụng. Đây là cách phát hiện pipeline báo cáo nhưng không có **bước chặn build thực sự**.
+must fail when `failOnViolation=true`, `maxAllowedViolations=0`, and the rule applies. This is how to catch pipelines that generate reports without **an actual build-blocking step**.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-1. Giải thích khác biệt giữa analyzer report và policy gate.
-2. Phân biệt `checkstyle:checkstyle` với `checkstyle:check`.
-3. Chỉ ra hai nhánh `<build>` và `<reporting>` trong POM mẫu, vì sao cả hai cùng dùng `checkstyle.xml`?
-4. Tạo đủ các file POM, checkstyle.xml, Calculator.java, App.java và CalculatorTest.java.
-5. Chạy `mvn clean verify`, kiểm tra ba tests PASS và Checkstyle gate PASS.
-6. Chạy `java -cp target/classes dev.course.App` và ghi stdout chính xác.
-7. Thêm field `badName` vào Calculator, chạy `mvn clean test`. Vì sao Maven vẫn có thể SUCCESS?
-8. Chạy reporting goal, tìm vi phạm trong XML/HTML report.
-9. Chạy `mvn clean verify`, xác định goal gây BUILD FAILURE và nguyên nhân.
-10. Khi gate FAIL nhưng JAR đã có dưới `target/`, pipeline được phép deploy ngay không?
-11. Đặt `maxAllowedViolations=2`; dự đoán hành vi khi có 0, 1, 2, 3 violations.
-12. PMD `failurePriority=3` khác 5 thế nào?
-13. Tại sao SpotBugs thường cần bytecode đã compile?
-14. Một JaCoCo coverage gate có phải static analysis source không?
-15. Một CI chỉ chạy `mvn package` có kích hoạt Checkstyle gate ở verify không?
-16. Làm cách nào xác định effective execution của Checkstyle trong module con?
-17. Vì sao `checkstyle:checkstyle-aggregate` không thay thế per-module gate?
-18. Nếu server-side quality dashboard FAIL nhưng scanner trả 0, CI còn thiếu bước nào?
-19. Phân biệt plugin configuration error với policy violation.
-20. Tại sao cần chạy negative test đối với quality gate trong CI?
+1. Explain the difference between an analyzer report and a policy gate.
+2. Distinguish `checkstyle:checkstyle` from `checkstyle:check`.
+3. Point out the `<build>` and `<reporting>` sections in the sample POM, and explain why both reference `checkstyle.xml`.
+4. Create all required files: POM, `checkstyle.xml`, `Calculator.java`, `App.java`, and `CalculatorTest.java`.
+5. Run `mvn clean verify` and verify three tests PASS and the Checkstyle gate PASSes.
+6. Run `java -cp target/classes dev.course.App` and record the exact stdout.
+7. Add field `badName` to `Calculator` and run `mvn clean test`. Why can Maven still return SUCCESS?
+8. Run the reporting goal and locate the violation inside the XML/HTML report.
+9. Run `mvn clean verify` and identify which goal caused `BUILD FAILURE` and why.
+10. When the gate FAILs yet a JAR already exists under `target/`, is the pipeline allowed to deploy immediately?
+11. Set `maxAllowedViolations=2`; predict behavior with 0, 1, 2, and 3 violations.
+12. How does PMD `failurePriority=3` differ from `5`?
+13. Why does SpotBugs typically require compiled bytecode?
+14. Is a JaCoCo coverage gate static source analysis?
+15. Does a CI running only `mvn package` trigger a Checkstyle gate bound to `verify`?
+16. How do you determine the effective Checkstyle execution in a child module?
+17. Why does `checkstyle:checkstyle-aggregate` not replace per-module gates?
+18. If a server-side quality dashboard shows FAILED while the scanner returned 0, what step is CI missing?
+19. Distinguish a plugin configuration error from a policy violation.
+20. Why should you run a negative test against a quality gate in CI?
 
-## 19. Tổng kết
+## 19. Summary
 
-**Static analysis** giúp phát hiện vấn đề từ source/bytecode. **Report** chỉ cung cấp findings; **quality gate** biến một bộ findings thành kết quả PASS/FAIL có khả năng chặn Maven build.
+**Static analysis** finds issues in source code or bytecode. A **report** only presents findings; a **quality gate** turns a set of findings into a PASS/FAIL decision capable of blocking a Maven build.
 
-Trong Maven:
+In Maven:
 
-- Checkstyle: `checkstyle:checkstyle` tạo report; `checkstyle:check` thực thi gate.
-- PMD: `pmd:pmd` tạo report; `pmd:check` thực thi gate.
-- SpotBugs: `spotbugs:spotbugs` phân tích bytecode; `spotbugs:check` có thể chặn build.
-- Muốn tự động chặn, bind check goal vào lifecycle (thường `verify`) trong `build/plugins/executions`. Chỉ khai báo `reporting` không đủ.
-- Test PASS không đồng nghĩa static gate PASS; JAR đã tạo không đồng nghĩa artifact được phép publish.
+- Checkstyle: `checkstyle:checkstyle` generates reports; `checkstyle:check` enforces the gate.
+- PMD: `pmd:pmd` generates reports; `pmd:check` enforces the gate.
+- SpotBugs: `spotbugs:spotbugs` analyzes bytecode; `spotbugs:check` can block the build.
+- To block builds automatically, bind the `check` goal to the lifecycle (typically `verify`) inside `build/plugins/executions`. Declaring `<reporting>` alone is not enough.
+- Passing tests do not imply the static gate passed; an existing JAR does not imply the artifact is cleared to publish.
 
-Ví dụ Java 17 chứng minh **3 tests PASS** trong khi Checkstyle gate **FAIL** vì constant `badName`. Kết quả là một pipeline đáng tin phải xác minh **goal thực sự chạy**, **rule và ngưỡng đúng**, và **negative test thật sự chặn build**.
+The Java 17 example proves **3 tests PASS** while the Checkstyle gate **FAILs** due to the `badName` constant. Consequently, a trustworthy pipeline verifies **that the goal actually runs**, **rules and thresholds are right**, and **negative tests truly block the build**.
 
-## 20. Tài liệu chính thức
+## 20. Official Documentation
 
-- [Maven Checkstyle Plugin — Usage: reports và checking for violations](https://maven.apache.org/plugins/maven-checkstyle-plugin/usage.html)
+- [Maven Checkstyle Plugin — Usage: reports and checking for violations](https://maven.apache.org/plugins/maven-checkstyle-plugin/usage.html)
 - [Maven Checkstyle Plugin — checkstyle:check](https://maven.apache.org/plugins/maven-checkstyle-plugin/check-mojo.html)
 - [Maven Checkstyle Plugin — checkstyle:checkstyle](https://maven.apache.org/plugins/maven-checkstyle-plugin/checkstyle-mojo.html)
 - [Maven Checkstyle Plugin — FAQ](https://maven.apache.org/plugins/maven-checkstyle-plugin/faq.html)

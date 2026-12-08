@@ -1,31 +1,31 @@
-# Khai báo include và ánh xạ projectDir trong settings của Gradle
+# Declaring `include` and Mapping `projectDir` in Gradle Settings
 
-Trong một **multi-project build**, Gradle phải biết những project nào thuộc cùng một build, tên/đường dẫn logic của từng project, và **thư mục vật lý** chứa build script cùng mã nguồn. Mọi thông tin này được khai báo ở **`settings.gradle`** (Groovy DSL) hoặc **`settings.gradle.kts`** (Kotlin DSL) trước khi Gradle đánh giá build script của các project.
+In a **multi-project build**, Gradle must know which projects belong to the same build, the logical name/path of each project, and the **physical directory** containing the build script and source code. All of this information is declared in **`settings.gradle`** (Groovy DSL) or **`settings.gradle.kts`** (Kotlin DSL) before Gradle evaluates any project build scripts.
 
-Ở cấu trúc đơn giản, `include 'app'` vừa tạo project `:app` vừa mặc định trỏ tới thư mục `app/`. Nhưng trong một monorepo thật, nhóm có thể muốn project path là `:services:api` dù source nằm tại `components/backend/api-gateway/`, hoặc project `:core` dù source nằm tại `modules/domain-core/`. Khi ấy cần phân biệt rõ:
+In a simple layout, `include 'app'` both creates project `:app` and points to the `app/` directory by default. However, in a real monorepo, a team may want the project path to be `:services:api` even though the source lives at `components/backend/api-gateway/`, or project `:core` even though the source lives at `modules/domain-core/`. In such cases, it is important to distinguish clearly:
 
-- **`include`** đăng ký **project identity và logical hierarchy** trong cùng một build.
-- **`project(':path').projectDir = file('...')`** xác định **directory thực tế** của project đã được include.
-- **`project(':path')` trong `dependencies {}`** yêu cầu một **project dependency**, không phải một đường dẫn filesystem.
-- **`includeBuild`** gắn một **build độc lập** vào composite build; không đồng nghĩa `include`.
+- **`include`** registers **project identity and logical hierarchy** within the same build.
+- **`project(':path').projectDir = file('...')`** specifies the **actual directory** of an already included project.
+- **`project(':path')` inside `dependencies {}`** requests a **project dependency**, not a filesystem path.
+- **`includeBuild`** attaches an **independent build** into a composite build; it is not equivalent to `include`.
 
-Bài học thuộc nhóm **Build nhiều dự án** của **Build Tool Gradle**, với chủ đề trực tiếp **“Khai báo include và ánh xạ projectDir trong settings”**. Nội dung trình bày từ cách Gradle dựng project graph, ánh xạ path, project cha, điều kiện directory ở Gradle 9+, đến ví dụ Java 17 hoàn chỉnh gồm ba module có directories không trùng với project paths, Groovy/Kotlin DSL, cách kiểm chứng bằng Wrapper và các lỗi thường gặp.
+This lesson belongs to the **Multi-Project Builds** group of **Build Tool Gradle**, directly covering **“Declaring `include` and Mapping `projectDir` in Settings”**. It covers how Gradle builds the project graph, path mapping, parent projects, directory requirements in Gradle 9+, a complete Java 17 example with three modules whose directories differ from their project paths, Groovy/Kotlin DSL, verification via the Wrapper, and common pitfalls.
 
-## 1. Những khái niệm cần phân biệt
+## 1. Concepts to Distinguish
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 | --- | --- | --- |
-| **Build** | Root chứa `settings.gradle` và Wrapper | Đơn vị có settings, root project, task graph. |
-| **Root project** | `:` | Project gốc luôn tồn tại; `rootProject.name` có thể đặt tên ổn định. |
-| **Subproject** | `:core`, `:services:api` | Project được thêm bằng `Settings.include` vào cùng build. |
-| **Project path** | `:services:api` | Địa chỉ logic trong cây project; dùng khi gọi task và project dependencies. |
-| **Project name** | `api` | Phần tên cuối của path logic. |
-| **Project descriptor** | `project(':services:api')` trong settings | Metadata project trước khi Project object được thiết lập. |
-| **Project directory** | `components/api-gateway` | Directory vật lý của build script, sources, resources và default build output. |
-| **Build directory** | `components/api-gateway/build` | Output của tasks; khác `projectDir`. |
-| **Included build** | `includeBuild('build-logic')` | Một build riêng trong composite build, khác subproject. |
+| **Build** | Root containing `settings.gradle` and Wrapper | Unit having settings, root project, and task graph. |
+| **Root project** | `:` | Always-present top-level project; `rootProject.name` can give it a stable name. |
+| **Subproject** | `:core`, `:services:api` | Project added via `Settings.include` within the same build. |
+| **Project path** | `:services:api` | Logical address in the project tree; used when invoking tasks and project dependencies. |
+| **Project name** | `api` | The final segment name of the logical path. |
+| **Project descriptor** | `project(':services:api')` in settings | Project metadata before the `Project` object is instantiated. |
+| **Project directory** | `components/api-gateway` | Physical directory for the build script, sources, resources, and default build output. |
+| **Build directory** | `components/api-gateway/build` | Task output location; distinct from `projectDir`. |
+| **Included build** | `includeBuild('build-logic')` | A separate build in a composite build, distinct from a subproject. |
 
-Một ví dụ ngắn:
+A short example:
 
 ```groovy
 rootProject.name = 'learning-platform'
@@ -35,7 +35,7 @@ project(':core').projectDir = file('modules/domain-core')
 project(':services:api').projectDir = file('components/api-gateway')
 ```
 
-Kết quả logic:
+Logical result:
 
 ```text
 :
@@ -44,7 +44,7 @@ Kết quả logic:
     └── :services:api
 ```
 
-Kết quả filesystem:
+Filesystem result:
 
 ```text
 learning-platform/
@@ -54,23 +54,23 @@ learning-platform/
 └── components/api-gateway/
 ```
 
-Đường dẫn logic `:services:api` không bắt buộc nằm tại `services/api`. Tuy nhiên project cha `:services` được tạo theo hierarchy và có directory riêng, mặc định `services/`, trừ khi bạn map nó sang directory khác.
+The logical path `:services:api` does not have to live at `services/api`. However, the parent project `:services` is created by the hierarchy and has its own directory, defaulting to `services/`, unless you map it to a different directory.
 
-### Vì sao settings chạy trước build scripts?
+### Why does settings run before build scripts?
 
-Quá trình được giản lược thành:
+The process simplifies to:
 
 ```text
-1. Gradle/Wrapper xác định root build và settings.
-2. settings.gradle(.kts) đăng ký project descriptors bằng include.
-3. Settings cập nhật projectDir và metadata của descriptors.
-4. Gradle xây cây Project tương ứng.
-5. Gradle cấu hình build.gradle(.kts) của các projects.
-6. Gradle giải quyết task request và dependency/task graph.
-7. Gradle chạy những task cần thiết.
+1. Gradle/Wrapper locates the root build and settings.
+2. settings.gradle(.kts) registers project descriptors via include.
+3. Settings updates projectDir and descriptor metadata.
+4. Gradle constructs the corresponding Project tree.
+5. Gradle configures the projects' build.gradle(.kts) scripts.
+6. Gradle resolves the task request and dependency/task graph.
+7. Gradle executes the required tasks.
 ```
 
-Vì thế câu lệnh trong module:
+Therefore, a statement in a module:
 
 ```groovy
 dependencies {
@@ -78,9 +78,9 @@ dependencies {
 }
 ```
 
-**không tự tạo project `:core`**. Nó chỉ dùng `:core` nếu project ấy đã được đăng ký trong cùng build (hoặc có cơ chế dependency substitution được định nghĩa rõ cho composite). Nếu không include, Gradle có thể báo **Project with path ':core' could not be found**.
+**does not create project `:core` by itself**. It only uses `:core` if that project has already been registered in the same build (or a dependency substitution mechanism is explicitly defined for a composite build). Without `include`, Gradle can report **Project with path ':core' could not be found**.
 
-## 2. Cú pháp `include`: dấu hai chấm là project hierarchy
+## 2. `include` Syntax: Colons Represent Project Hierarchy
 
 Groovy DSL:
 
@@ -100,50 +100,50 @@ include(":services:api")
 include(":tools:generator")
 ```
 
-`include` nhận **project paths** với các segments phân cách bằng `:`, không phải paths dạng `services/api` hay `services\\api`.
+`include` accepts **project paths** with segments separated by `:`, not paths like `services/api` or `services\\api`.
 
-| Include | Project path | Default directory (so với root) |
+| Include | Project Path | Default Directory (relative to root) |
 | --- | --- | --- |
 | `include 'core'` | `:core` | `core/` |
 | `include ':app'` | `:app` | `app/` |
 | `include 'services:api'` | `:services:api` | `services/api/` |
 | `include ':a:b:c'` | `:a:b:c` | `a/b/c/` |
 
-Dấu `:` đầu nhấn mạnh path từ root; trong Settings, `'services:api'` và `':services:api'` thường cùng biểu diễn path này. Để tránh nhầm với đường dẫn filesystem, nên nhất quán dùng dấu `:` đầu trong project dependencies và task names.
+A leading `:` emphasizes the path from root; in Settings, `'services:api'` and `':services:api'` normally represent the same path. To avoid confusion with filesystem paths, consistently use the leading `:` in project dependencies and task names.
 
-**Không viết** `include 'services/api'` để yêu cầu một nested project. Đó là sai loại separator; khi muốn đặt source trong `services/api` mà project logic tên `:api`, viết:
+**Do not write** `include 'services/api'` to request a nested project. That uses the wrong separator; when you want sources in `services/api` while naming the logical project `:api`, write:
 
 ```groovy
 include ':api'
 project(':api').projectDir = file('services/api')
 ```
 
-Tức là **project path có thể phẳng trong khi directory có phân cấp**.
+That means **the project path can be flat while the directory is hierarchical**.
 
-### `include` tự tạo descriptors cha
+### `include` automatically creates parent descriptors
 
 ```groovy
 include ':services:api'
 ```
 
-có thể tạo cả project `:services` làm ancestor. Điều này có hậu quả:
+also creates project `:services` as an ancestor. This has consequences:
 
-- `:services` cũng là một project trong build, dù bạn không viết `include ':services'` riêng.
-- Directory mặc định của nó là `<root>/services`.
-- `:services` không mặc nhiên áp dụng Java plugin hoặc phụ thuộc vào `:services:api`.
-- Bạn có thể đặt `services/build.gradle` chỉ chứa comment khi muốn project cha làm grouping.
-- **Gradle 9.0+ yêu cầu directory của project được include phải tồn tại và writable**, nên parent descriptor tự sinh không nên bị bỏ qua.
+- `:services` is also a project in the build, even if you did not write a separate `include ':services'`.
+- Its default directory is `<root>/services`.
+- `:services` does not automatically apply the Java plugin or depend on `:services:api`.
+- You can place a `services/build.gradle` containing only a comment if you want the parent project purely for grouping.
+- **Gradle 9.0+ requires the directory of an included project to exist and be writable**, so auto-generated parent descriptors must not be neglected.
 
-Một cấu hình khác, không tạo parent `:services`:
+An alternative configuration without creating parent `:services`:
 
 ```groovy
 include ':api'
 project(':api').projectDir = file('services/api')
 ```
 
-Cách chọn phụ thuộc việc bạn muốn **project path phân tầng** hay chỉ muốn **filesystem được tổ chức phân tầng**.
+The choice depends on whether you want a **hierarchical project path** or only a **hierarchically organized filesystem**.
 
-## 3. `projectDir` xác định thư mục thật, không đổi project identity
+## 3. `projectDir` Sets the Real Directory Without Changing Project Identity
 
 ```groovy
 rootProject.name = 'example'
@@ -151,80 +151,80 @@ include ':api'
 project(':api').projectDir = file('components/backend/api')
 ```
 
-Đọc đúng semantics:
+Read the semantics accurately:
 
-1. `include ':api'` tạo **ProjectDescriptor** tên/path `:api`.
-2. `project(':api')` trong settings tìm descriptor **đã được include**.
-3. `.projectDir` gán một `File` trỏ đến thư mục nguồn thực.
-4. Gradle tìm `build.gradle(.kts)` tương ứng trong directory ấy.
-5. Khi Java plugin được áp dụng, mặc định main Java source root là `components/backend/api/src/main/java`.
-6. Lệnh task vẫn dùng **`./gradlew :api:build`**.
-7. Project dependency vẫn dùng **`project(':api')`**.
-8. Gradle không tự động move/copy một file nào khi bạn sửa `projectDir`.
+1. `include ':api'` creates a **ProjectDescriptor** named/pathed `:api`.
+2. `project(':api')` in settings looks up the **already included** descriptor.
+3. `.projectDir` assigns a `File` pointing to the actual source folder.
+4. Gradle looks for the corresponding `build.gradle(.kts)` inside that directory.
+5. When the Java plugin is applied, the default main Java source root is `components/backend/api/src/main/java`.
+6. Task commands still use **`./gradlew :api:build`**.
+7. Project dependencies still use **`project(':api')`**.
+8. Gradle does not automatically move or copy any files when you change `projectDir`.
 
-**Thứ tự đúng:** luôn `include` project trước khi cấu hình descriptor của nó. Nếu gọi `project(':api')` trước include, Gradle không có descriptor để cấu hình và có thể báo lỗi.
+**Correct order:** always `include` the project before configuring its descriptor. Calling `project(':api')` before `include` leaves Gradle without a descriptor to configure and can raise an error.
 
-### `file('...')` được tính từ đâu?
+### Where is `file('...')` resolved from?
 
-Trong `settings.gradle(.kts)`, `file('components/backend/api')` resolve tương đối theo **settings directory/root build** của ví dụ, không theo `projectDir` mà bạn chuẩn bị gán.
+In `settings.gradle(.kts)`, `file('components/backend/api')` resolves relative to the **settings directory / root build** of the example, not relative to the `projectDir` you are about to assign.
 
-Trong `components/backend/api/build.gradle`, `file('config/schema.json')` lại thường resolve tương đối theo **physical projectDir** của chính project đó. Đây là hai ngữ cảnh khác nhau. Nếu module đã remap, đừng nhân đôi đường dẫn root trong một build script con:
+In `components/backend/api/build.gradle`, `file('config/schema.json')` instead normally resolves relative to the **physical `projectDir`** of that project itself. These are two different contexts. Once a module is remapped, do not duplicate the root-relative path inside the child build script:
 
 ```groovy
-// Trong build.gradle của physical projectDir components/backend/api:
+// Inside build.gradle of physical projectDir components/backend/api:
 def correct = file('config/schema.json')
 
-// Dễ sai nếu tưởng file() vẫn bắt đầu từ root:
+// Easy mistake if you assume file() still starts from root:
 def duplicated = file('components/backend/api/config/schema.json')
 ```
 
-Cả hai chỉ là **snippet về đường dẫn**, không phải các file bảo đảm tồn tại. Với cấu trúc nguồn ở đường dẫn riêng, có thể dùng `rootProject.file('config/shared.json')` khi thực sự muốn file từ root.
+Both are just **path snippets**, not files guaranteed to exist. With sources at custom paths, you can use `rootProject.file('config/shared.json')` when you genuinely want a file from the root.
 
-Không hard-code `C:\\Users\\...` hoặc `/home/alice/...` vào settings dùng chung: người khác, CI và IDE có thể không có đường dẫn đó.
+Do not hard-code `C:\\Users\\...` or `/home/alice/...` in shared settings: teammates, CI, and IDEs may not have those paths.
 
-## 4. Gradle 9.0+: directory phải có thật và ghi được
+## 4. Gradle 9.0+: Directories Must Exist and Be Writable
 
-Theo tài liệu Gradle, từ **Gradle 9.0.0**, directory của các included projects **phải tồn tại và có quyền ghi**; nếu không, build sẽ fail. Hành vi trước Gradle 9 ít chặt chẽ hơn và từng cho phép/dễ tạo empty project ngoài ý muốn.
+According to Gradle documentation, starting in **Gradle 9.0.0**, directories of included projects **must exist and be writable**; otherwise, the build fails. Behavior prior to Gradle 9 was less strict and allowed/could easily create unintended empty projects.
 
-Ví dụ có vấn đề:
+Problematic example:
 
 ```groovy
 include ':missing'
 ```
 
-Nếu `<root>/missing` không tồn tại, Gradle 9+ sẽ báo lỗi khi xây project hierarchy. Tương tự:
+If `<root>/missing` does not exist, Gradle 9+ will report an error when constructing the project hierarchy. Similarly:
 
 ```groovy
 include ':api'
 project(':api').projectDir = file('components/not-created')
 ```
 
-Mapping là hợp lệ về mặt cú pháp nhưng folder thật không hợp lệ.
+The mapping is syntactically valid, but the real folder is invalid.
 
-Đặc biệt, nếu:
+Specifically, if:
 
 ```groovy
 include ':services:api'
 project(':services:api').projectDir = file('components/api')
 ```
 
-mà project cha `:services` còn trỏ tới directory mặc định `services/`, **cả** `services/` và `components/api/` phải tồn tại (và writable) khi dùng Gradle 9+.
+and parent project `:services` still points to the default `services/` directory, **both** `services/` and `components/api/` must exist (and be writable) when using Gradle 9+.
 
-Có hai hướng tốt:
+Two good options:
 
-- Tạo project cha `services/` thật và có file `services/build.gradle` để Git theo dõi nó.
-- Map parent descriptor riêng sang một directory grouping có thật:
+- Create a real parent `services/` directory with a `services/build.gradle` file so Git tracks it.
+- Map the parent descriptor explicitly to an existing grouping directory:
   ```groovy
   project(':services').projectDir = file('grouping/services')
   ```
 
-Gradle docs còn đưa ví dụ `project(':missing').projectDir.mkdirs()` trong settings để tạo directory, nhưng **không nên dùng `mkdirs()` làm cách che typo của source module**. Trong repository production, file build/source cần được version control hoặc tạo theo một quy trình chuẩn, không dựa vào một thư mục rỗng tự xuất hiện.
+Gradle docs also show `project(':missing').projectDir.mkdirs()` in settings to create directories, but **you should not use `mkdirs()` to mask typos in a source module**. In a production repository, build/source files should be version-controlled or generated by a proper process, not rely on empty directories appearing automatically.
 
-Việc directory writable là yêu cầu riêng của Gradle 9. Đổi `layout.buildDirectory` sang thư mục ghi được có thể không giải quyết được lỗi nếu **chính projectDir** bị xem là read-only.
+Directory writability is a separate Gradle 9 requirement. Changing `layout.buildDirectory` to a writable directory may not solve the error if the **`projectDir` itself** is read-only.
 
-## 5. Lab Java 17 chạy được: logical paths khác physical folders
+## 5. Runnable Java 17 Lab: Logical Paths Different from Physical Folders
 
-Ta xây một dự án gồm ba Java projects:
+We will build a project with three Java projects:
 
 ```text
 Logical Gradle project graph
@@ -236,7 +236,7 @@ Logical Gradle project graph
     └── :apps:cli
 ```
 
-Dependency graph (khác hierarchy):
+Dependency graph (distinct from hierarchy):
 
 ```text
 :apps:cli
@@ -274,16 +274,16 @@ project-dir-lab/
         └── src/main/java/sample/cli/Main.java
 ```
 
-Có các directory `services/` và `apps/` ở root vì đó là **project cha logic dùng đường dẫn mặc định**. Chúng có `build.gradle` comment để Git checkout cũng tạo chúng. Không cần `services/api/` hay `apps/cli/`, vì các project con được ánh xạ sang `components/api-gateway/` và `products/console/`.
+The `services/` and `apps/` directories exist at the root because they are **logical parent projects using default paths**. They have comment-only `build.gradle` files so a Git checkout creates them too. `services/api/` and `apps/cli/` are unnecessary because the child projects are mapped to `components/api-gateway/` and `products/console/`.
 
-Yêu cầu:
+Requirements:
 
-- JDK 17 có sẵn hoặc Java toolchain 17 được provision phù hợp.
-- Gradle Wrapper 8.10.2 hoặc phiên bản tương thích.
-- Không cần Maven Central hoặc external plugin: chỉ dùng `java-library` và `application` là Gradle core plugins.
-- Chạy các lệnh trong root `project-dir-lab/`.
+- JDK 17 available or a Java 17 toolchain properly provisioned.
+- Gradle Wrapper 8.10.2 or a compatible version.
+- No Maven Central or external plugins needed: only `java-library` and `application`, which are Gradle core plugins.
+- Run commands from the `project-dir-lab/` root.
 
-### 5.1. `settings.gradle`: khai báo project graph và mapping
+### 5.1. `settings.gradle`: Declaring the Project Graph and Mapping
 
 ```groovy
 rootProject.name = 'project-dir-lab'
@@ -295,9 +295,9 @@ project(':services:api').projectDir = file('components/api-gateway')
 project(':apps:cli').projectDir = file('products/console')
 ```
 
-Đoạn này có thể hiểu thành bảng:
+This can be understood as a table:
 
-| Logical path | Tên project | Physical directory | Vai trò |
+| Logical Path | Project Name | Physical Directory | Role |
 | --- | --- | --- | --- |
 | `:` | `project-dir-lab` | root | Root project. |
 | `:core` | `core` | `modules/domain-core` | Java library. |
@@ -306,26 +306,26 @@ project(':apps:cli').projectDir = file('products/console')
 | `:apps` | `apps` | `apps` | Ancestor/grouping project. |
 | `:apps:cli` | `cli` | `products/console` | Java application. |
 
-Không đưa physical paths vào `include`. Cũng không cần `include ':services'` và `include ':apps'` lần nữa, vì nested include đã tạo ancestors. Những project cha không phải Java projects trừ khi bạn áp dụng plugins cho chúng.
+Do not pass physical paths to `include`. Nor do you need `include ':services'` and `include ':apps'` separately, since nested includes already create ancestors. Parent projects are not Java projects unless you apply plugins to them.
 
 ### 5.2. Root `build.gradle`
 
 ```groovy
-// Root chỉ điều phối multi-project build.
-// Không cần Java plugin ở root cho lab.
+// Root only coordinates the multi-project build.
+// No Java plugin needed at root for the lab.
 ```
 
-Root không bắt buộc phải chứa Java code. Đừng áp dụng plugin Java hàng loạt vào tất cả projects chỉ vì chúng thuộc cùng một build.
+The root does not have to contain Java code. Do not blindly apply the Java plugin to all projects merely because they belong to the same build.
 
-### 5.3. `services/build.gradle` và `apps/build.gradle`
+### 5.3. `services/build.gradle` and `apps/build.gradle`
 
-Nội dung **cả hai** có thể là:
+The content of **both** can be:
 
 ```groovy
-// Logical grouping project; không áp dụng Java plugin.
+// Logical grouping project; do not apply Java plugin.
 ```
 
-Chúng là file hợp lệ. Vì có mặt trong Git, các directories trung gian được tạo thật khi checkout trên CI.
+They are valid files. Because they are tracked in Git, the intermediate directories are genuinely created during CI checkouts.
 
 ### 5.4. `modules/domain-core/build.gradle`
 
@@ -353,7 +353,7 @@ public record Greeting(String name) {
 }
 ```
 
-Đây là **Java record**, hợp lệ với Java 17. Nó cho phép nhận ra ngay nếu một compiler cũ không hỗ trợ Java 17 language level.
+This is a **Java record**, valid in Java 17. It immediately reveals if an older compiler does not support the Java 17 language level.
 
 ### 5.6. `components/api-gateway/build.gradle`
 
@@ -373,7 +373,7 @@ dependencies {
 }
 ```
 
-`implementation project(':core')` tham chiếu **project path**, không phải `modules/domain-core` trên filesystem.
+`implementation project(':core')` references the **project path**, not `modules/domain-core` on the filesystem.
 
 ### 5.7. `components/api-gateway/src/main/java/sample/api/GreetingService.java`
 
@@ -389,7 +389,7 @@ public final class GreetingService {
 }
 ```
 
-Dùng `implementation` phù hợp vì public method chỉ trả về `String`; kiểu `Greeting` không xuất hiện trong public method signature. Nếu library công khai type `Greeting`, bạn cần cân nhắc `api project(':core')` cho consumer compile classpath.
+Using `implementation` is appropriate because the public method returns only `String`; the `Greeting` type does not appear in the public method signature. If the library exposed the `Greeting` type publicly, you would consider `api project(':core')` for the consumer compile classpath.
 
 ### 5.8. `products/console/build.gradle`
 
@@ -413,7 +413,7 @@ application {
 }
 ```
 
-Application plugin cung cấp task `run`; project dependency được trỏ đúng path `:services:api`, dù source của API nằm ở `components/api-gateway`.
+The Application plugin provides the `run` task; the project dependency points to path `:services:api`, even though the API source resides in `components/api-gateway`.
 
 ### 5.9. `products/console/src/main/java/sample/cli/Main.java`
 
@@ -434,17 +434,17 @@ public final class Main {
 }
 ```
 
-Dòng `Modules=core,api,cli` là chuỗi minh họa được **Java in tường minh**, không phải Gradle tự động truyền thông tin project graph vào main method.
+The line `Modules=core,api,cli` is an illustrative string **explicitly printed by Java**, not project graph information automatically injected by Gradle into the main method.
 
-### 5.10. Tạo Wrapper và chạy Java
+### 5.10. Creating the Wrapper and Running Java
 
-Nếu đây là project mới và máy có Gradle phù hợp, tạo Wrapper một lần:
+If this is a new project and your machine has a suitable Gradle installation, create the Wrapper once:
 
 ```bash
 gradle wrapper --gradle-version 8.10.2 --distribution-type bin
 ```
 
-Các file `gradlew`, `gradlew.bat`, `gradle-wrapper.jar`, `gradle-wrapper.properties` phải được tạo thật, không thay jar bằng file rỗng.
+`gradlew`, `gradlew.bat`, `gradle-wrapper.jar`, and `gradle-wrapper.properties` must be properly generated—never replace the jar with an empty file.
 
 Linux/macOS:
 
@@ -464,32 +464,32 @@ Windows PowerShell:
 .\gradlew.bat -q :apps:cli:run
 ```
 
-Stdout **chính xác từ Java `Main.main`** khi chạy `:apps:cli:run`:
+**Exact stdout from Java `Main.main`** when running `:apps:cli:run`:
 
 ```text
 Hello, Gradle!
 Modules=core,api,cli
 ```
 
-Đây không phải toàn bộ Gradle log. `--version`, `projects` và `build` in các thông tin khác theo Gradle/JDK/cache; `-q` giúp tập trung xem stdout chương trình Java.
+This is not the entire Gradle log. `--version`, `projects`, and `build` print other output depending on Gradle/JDK/cache; `-q` helps focus on the Java program's stdout.
 
-### 5.11. `run` biết tìm các modules bằng cách nào?
+### 5.11. How does `run` know where to find the modules?
 
-Khi chạy `./gradlew :apps:cli:run`:
+When running `./gradlew :apps:cli:run`:
 
-1. Settings đã đăng ký `:apps:cli`, `:services:api`, `:core`.
-2. `:apps:cli` được đánh giá tại `products/console/build.gradle`.
-3. Application plugin tạo task `:apps:cli:run`.
-4. Dependency `project(':services:api')` được Gradle resolve bằng logical path.
-5. Project API thực nằm tại `components/api-gateway`, có `implementation project(':core')`.
-6. `:core` có source ở `modules/domain-core`; Gradle chuẩn bị build outputs/classes theo task dependencies.
-7. Gradle tạo runtime classpath cho app với project variants cần thiết và chạy `sample.cli.Main`.
+1. Settings has registered `:apps:cli`, `:services:api`, and `:core`.
+2. `:apps:cli` is evaluated at `products/console/build.gradle`.
+3. The Application plugin creates task `:apps:cli:run`.
+4. Dependency `project(':services:api')` is resolved by Gradle using its logical path.
+5. The API project actually resides at `components/api-gateway`, which has `implementation project(':core')`.
+6. `:core` has sources at `modules/domain-core`; Gradle prepares build outputs/classes per task dependencies.
+7. Gradle constructs the runtime classpath for the app with the required project variants and runs `sample.cli.Main`.
 
-**Project hierarchy** `:services → :services:api` khác với **Java dependency graph** `:apps:cli → :services:api → :core`. Quan hệ cha–con không tự thêm một project vào classpath; điều đó do `dependencies {}` quyết định.
+The **project hierarchy** `:services → :services:api` is different from the **Java dependency graph** `:apps:cli → :services:api → :core`. A parent–child relationship does not automatically add a project to the classpath; `dependencies {}` determines that.
 
-### 5.12. Outputs nằm dưới physical directories
+### 5.12. Outputs live under physical directories
 
-Output mặc định của Java plugin nằm trong `<projectDir>/build/`:
+Default Java plugin outputs are placed inside `<projectDir>/build/`:
 
 ```text
 modules/domain-core/build/classes/java/main/sample/core/Greeting.class
@@ -497,13 +497,13 @@ components/api-gateway/build/classes/java/main/sample/api/GreetingService.class
 products/console/build/classes/java/main/sample/cli/Main.class
 ```
 
-Ví dụ thư mục JAR của `:services:api` là `components/api-gateway/build/libs/`, **không** phải `services/api/build/libs/`.
+For instance, the JAR directory for `:services:api` is `components/api-gateway/build/libs/`, **not** `services/api/build/libs/`.
 
-Nếu project tùy chỉnh `layout.buildDirectory`, output có thể khác. Đừng suy ra physical output path từ logical `:services:api` khi đã có custom `projectDir`.
+If a project customizes `layout.buildDirectory`, outputs may differ. Do not deduce physical output paths from logical `:services:api` when custom `projectDir` mappings are in place.
 
-### 5.13. Chạy Java 17 bằng `javac`/`java` độc lập với Gradle
+### 5.13. Running Java 17 with `javac`/`java` independently of Gradle
 
-Vì lab không có external dependencies, có thể compile cả ba source files bằng JDK 17 trên PATH.
+Because the lab has no external dependencies, all three source files can be compiled directly with JDK 17 on PATH.
 
 Linux/macOS:
 
@@ -531,11 +531,11 @@ Hello, Gradle!
 Modules=core,api,cli
 ```
 
-Các lệnh thủ công **không đọc `settings.gradle`**, không tạo Gradle project hierarchy hay task graph; `javac` chỉ thấy danh sách file Java được truyền. Điều đó minh họa project identity của Gradle và Java package/classpath là hai tầng khác nhau.
+These manual commands **do not read `settings.gradle`**, nor do they construct a Gradle project hierarchy or task graph; `javac` only sees the passed list of Java files. This illustrates that Gradle project identity and Java packages/classpaths are two distinct layers.
 
-## 6. Kotlin DSL đầy đủ cho cùng lab
+## 6. Complete Kotlin DSL for the Same Lab
 
-Có thể chuyển sang Kotlin DSL bằng cách dùng `settings.gradle.kts` và đổi các `build.gradle` thành `build.gradle.kts`, giữ nguyên source Java.
+You can switch to Kotlin DSL by using `settings.gradle.kts` and renaming `build.gradle` files to `build.gradle.kts`, keeping the Java sources unchanged.
 
 ### `settings.gradle.kts`
 
@@ -549,12 +549,12 @@ project(":services:api").projectDir = file("components/api-gateway")
 project(":apps:cli").projectDir = file("products/console")
 ```
 
-### Root và hai project cha
+### Root and the two parent projects
 
-Các file `build.gradle.kts` tại root, `services` và `apps` có thể chỉ gồm:
+The `build.gradle.kts` files at root, `services`, and `apps` can simply contain:
 
 ```kotlin
-// Root/grouping project, không cần Java plugin.
+// Root/grouping project, no Java plugin needed.
 ```
 
 ### `modules/domain-core/build.gradle.kts`
@@ -611,24 +611,24 @@ application {
 }
 ```
 
-Sự khác nhau chỉ nằm ở cú pháp DSL:
+The differences lie solely in DSL syntax:
 
 - Groovy `include ':core'`, Kotlin `include(":core")`.
 - Groovy `project(':core').projectDir = file('...')`, Kotlin `project(":core").projectDir = file("...")`.
 - Groovy `implementation project(':core')`, Kotlin `implementation(project(":core"))`.
 - Groovy `mainClass = 'sample.cli.Main'`, Kotlin `mainClass.set("sample.cli.Main")`.
 
-**Không giữ đồng thời hai bộ build scripts ở cùng vị trí với kỳ vọng Gradle trộn chúng**. Chọn một DSL nhất quán cho từng project.
+**Do not keep both sets of build scripts in the same location expecting Gradle to merge them.** Choose one consistent DSL per project.
 
-## 7. Cách kiểm chứng mapping một cách khách quan
+## 7. How to Verify Mapping Objectively
 
-### 7.1. `projects` task
+### 7.1. The `projects` task
 
 ```bash
 ./gradlew projects
 ```
 
-Bạn kỳ vọng Gradle có các project paths:
+You expect Gradle to list the project paths:
 
 ```text
 :core
@@ -638,9 +638,9 @@ Bạn kỳ vọng Gradle có các project paths:
 :apps:cli
 ```
 
-Đây là **danh sách kỳ vọng**, không phải stdout đầy đủ của `projects` vì Gradle có banner, tree view và thông tin tùy phiên bản.
+This is the **expected list**, not the complete stdout of `projects`, because Gradle outputs a banner, tree view, and version-dependent details.
 
-### 7.2. `properties` task
+### 7.2. The `properties` task
 
 ```bash
 ./gradlew :core:properties
@@ -648,17 +648,17 @@ Bạn kỳ vọng Gradle có các project paths:
 ./gradlew :apps:cli:properties
 ```
 
-Trong kết quả, tìm `path`, `name` và `projectDir`:
+In the output, look for `path`, `name`, and `projectDir`:
 
-- `:core` có `projectDir` kết thúc bằng `modules/domain-core`.
-- `:services:api` có `projectDir` kết thúc bằng `components/api-gateway`.
-- `:apps:cli` có `projectDir` kết thúc bằng `products/console`.
+- `:core` has `projectDir` ending in `modules/domain-core`.
+- `:services:api` has `projectDir` ending in `components/api-gateway`.
+- `:apps:cli` has `projectDir` ending in `products/console`.
 
-Full path thay đổi theo máy/OS. Đừng chia sẻ toàn bộ `properties` log nếu có giá trị nhạy cảm từ Gradle project/user properties.
+Full paths vary by machine/OS. Do not share entire `properties` logs if they contain sensitive values from Gradle project/user properties.
 
-### 7.3. Một task chẩn đoán tên và directory
+### 7.3. A diagnostic task for name and directory
 
-Thêm **snippet sau** vào `products/console/build.gradle` nếu muốn kiểm tra mapping ngay tại project `:apps:cli`:
+Add the **following snippet** to `products/console/build.gradle` if you want to verify the mapping right inside `:apps:cli`:
 
 ```groovy
 tasks.register('showIdentity') {
@@ -674,7 +674,7 @@ tasks.register('showIdentity') {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew -q :apps:cli:showIdentity
@@ -688,9 +688,9 @@ name=cli
 dirName=console
 ```
 
-Ở đây `name=cli` là tên **logical project**, còn `dirName=console` là tên **physical directory cuối**. Những giá trị được lấy ở configuration time, action chỉ in các chuỗi đã có; không yêu cầu truy cập Project model từ task action.
+Here `name=cli` is the **logical project** name, while `dirName=console` is the final **physical directory** name. These values are captured at configuration time, and the action only prints the pre-captured strings; it does not require accessing the `Project` model from the task action.
 
-### 7.4. Kiểm tra task path chứ không đoán theo folder
+### 7.4. Check task paths instead of guessing from folder names
 
 ```bash
 ./gradlew :core:tasks
@@ -698,29 +698,29 @@ dirName=console
 ./gradlew :apps:cli:run --dry-run
 ```
 
-`--dry-run` chỉ hiển thị task graph dự kiến, **không chứng minh Java chạy được**. Khi chạy thật dùng `./gradlew -q :apps:cli:run`.
+`--dry-run` only shows the planned task graph; **it does not prove Java runs**. To run for real, use `./gradlew -q :apps:cli:run`.
 
-Câu lệnh sai trong lab:
+An invalid command in the lab:
 
 ```bash
 ./gradlew :components:api-gateway:build
 ```
 
-vì không có project path logic đó; chỉ có physical directory `components/api-gateway`.
+because no such logical project path exists; only the physical directory `components/api-gateway` exists.
 
-## 8. Phân biệt `projectDir`, `layout.buildDirectory` và sourceSets
+## 8. Distinguishing `projectDir`, `layout.buildDirectory`, and `sourceSets`
 
-| Cấp | Giá trị thường gặp | Tác dụng |
+| Level | Typical Value | Effect |
 | --- | --- | --- |
-| `projectDir` | `components/api-gateway/` | Nơi Gradle tìm build script và project-relative files. |
-| `layout.buildDirectory` | `components/api-gateway/build/` | Đầu ra mặc định của tasks. |
-| `sourceSets.main.java` | `components/api-gateway/src/main/java` | Nơi Java plugin tìm source Java. |
-| `rootDir` | `project-dir-lab/` | Root filesystem của build. |
-| `project.path` | `:services:api` | Project identity/task path; không phải filesystem path. |
+| `projectDir` | `components/api-gateway/` | Where Gradle looks for the build script and project-relative files. |
+| `layout.buildDirectory` | `components/api-gateway/build/` | Default output location for tasks. |
+| `sourceSets.main.java` | `components/api-gateway/src/main/java` | Where the Java plugin looks for Java sources. |
+| `rootDir` | `project-dir-lab/` | Filesystem root of the build. |
+| `project.path` | `:services:api` | Project identity/task path; not a filesystem path. |
 
-Khi map `:services:api` sang `components/api-gateway`, bạn **không cần** cấu hình lại `sourceSets.main.java.srcDirs` nếu code tuân theo layout chuẩn `src/main/java` **bên trong physical projectDir**.
+When mapping `:services:api` to `components/api-gateway`, you **do not need** to reconfigure `sourceSets.main.java.srcDirs` if the code follows the standard `src/main/java` layout **inside the physical `projectDir`**.
 
-Một lỗi thường gặp là đặt trong `components/api-gateway/build.gradle`:
+A common mistake is putting this in `components/api-gateway/build.gradle`:
 
 ```groovy
 sourceSets {
@@ -730,18 +730,18 @@ sourceSets {
 }
 ```
 
-Đoạn này có thể resolve sai thành `components/api-gateway/components/api-gateway/src/main/java`, vì path trong module build script được tính từ **projectDir**.
+This can misresolve to `components/api-gateway/components/api-gateway/src/main/java`, because paths inside a module build script are calculated from **`projectDir`**.
 
-Chỉ thêm `sourceSets` khi source thật nằm ngoài conventions của project, và phải ghi rõ path scope. Đừng dùng `projectDir` chỉ để đổi thư mục output; `layout.buildDirectory` là một khái niệm riêng.
+Only configure `sourceSets` when actual sources reside outside project conventions, and state the path scope clearly. Do not change `projectDir` merely to relocate outputs; `layout.buildDirectory` is a separate concept.
 
-## 9. includeFlat, includeBuild và include khác nhau ra sao?
+## 9. How Do `includeFlat`, `includeBuild`, and `include` Differ?
 
-| API ở Settings | Ý nghĩa | Directory mặc định |
+| Settings API | Meaning | Default Directory |
 | --- | --- | --- |
-| `include(':api')` | Thêm subproject `:api` cùng build | Root `api/`. |
-| `include(':services:api')` | Thêm nested subproject và ancestors | Root `services/api/`. |
-| `includeFlat('shared')` | Thêm sibling project theo layout ngang cấp | Thường là `../shared/`. |
-| `includeBuild('build-logic')` | Thêm một build độc lập vào composite | Directory build được nêu. |
+| `include(':api')` | Adds subproject `:api` in the same build | Root `api/`. |
+| `include(':services:api')` | Adds nested subproject and ancestors | Root `services/api/`. |
+| `includeFlat('shared')` | Adds sibling project in a flat layout | Typically `../shared/`. |
+| `includeBuild('build-logic')` | Adds an independent build into a composite | The specified build directory. |
 
 ### includeFlat
 
@@ -749,17 +749,17 @@ Chỉ thêm `sourceSets` khi source thật nằm ngoài conventions của projec
 includeFlat 'shared-library'
 ```
 
-có ích khi workspace cũ có:
+is useful when an older workspace has:
 
 ```text
 workspace/
-├── application-root/       # settings.gradle ở đây
+├── application-root/       # settings.gradle is here
 └── shared-library/         # sibling folder
 ```
 
-Nó dùng convention một directory sibling của root, không giống `include ':shared-library'` mặc định tìm `application-root/shared-library/`.
+It uses a sibling directory convention relative to root, unlike `include ':shared-library'` which looks for `application-root/shared-library/` by default.
 
-**Nhược điểm:** phụ thuộc cấu trúc checkout ngoài root; CI hoặc đồng đội có thể không có sibling cùng phiên bản. Với mono-repo mới, nên ưu tiên source trong repo cùng `include`/`projectDir`. Nếu dùng includeFlat, cần tài liệu rõ nguồn và vị trí của sibling.
+**Drawback:** it depends on a checkout structure outside the root; CI or teammates might not have the same sibling version. For new monorepos, prefer keeping sources inside the repository with `include`/`projectDir`. If using `includeFlat`, clearly document the sibling's origin and location.
 
 ### includeBuild
 
@@ -767,22 +767,22 @@ Nó dùng convention một directory sibling của root, không giống `include
 includeBuild('build-logic')
 ```
 
-tạo quan hệ **composite build** với một build độc lập, không phải `:build-logic` subproject của root. Included build có thể có settings riêng, plugins, dependencies và version catalogs riêng. Một use case là build logic được chia riêng để cung cấp Gradle convention plugins.
+creates a **composite build** relationship with an independent build, not a `:build-logic` subproject of the root. An included build can have its own settings, plugins, dependencies, and version catalogs. One use case is isolated build logic providing Gradle convention plugins.
 
-Không thay `include(':api')` bằng `includeBuild('components/api-gateway')` chỉ vì muốn thay location. Nếu một source project cần là **subproject cùng build**, chỉ dùng `projectDir` mapping. Nếu nó thật sự là **build độc lập**, dùng composite/published dependency theo kiến trúc.
+Do not replace `include(':api')` with `includeBuild('components/api-gateway')` just because you want to change its location. If a source project should be a **subproject of the same build**, use `projectDir` mapping. If it is genuinely an **independent build**, use composite or published dependencies according to your architecture.
 
-### ProjectDescriptor trong settings khác Project trong build.gradle
+### `ProjectDescriptor` in settings vs. `Project` in `build.gradle`
 
-Trong `settings.gradle`:
+In `settings.gradle`:
 
 ```groovy
 include ':core'
 project(':core').projectDir = file('modules/domain-core')
 ```
 
-`project(':core')` trả **ProjectDescriptor** để thay path/directory metadata trước khi build projects được tạo.
+`project(':core')` returns a **ProjectDescriptor** to alter path/directory metadata before build projects are instantiated.
 
-Trong `build.gradle`:
+In `build.gradle`:
 
 ```groovy
 dependencies {
@@ -790,20 +790,20 @@ dependencies {
 }
 ```
 
-`project(':core')` tham gia DSL để tạo **project dependency**. Tên method gần giống nhưng scope và trách nhiệm khác nhau.
+`project(':core')` participates in the DSL to create a **project dependency**. The method name looks similar, but scope and responsibility differ.
 
-## 10. buildFileName và tên project khác projectDir
+## 10. `buildFileName` and Project Names Differing from `projectDir`
 
-Ngoài `projectDir`, ProjectDescriptor còn cho phép thay `buildFileName`:
+Beyond `projectDir`, `ProjectDescriptor` also allows changing `buildFileName`:
 
 ```groovy
-// Chỉ là snippet thay thế, không dùng trong lab đầy đủ.
+// Alternative snippet only; not used in the full lab.
 include ':core'
 project(':core').projectDir = file('modules/domain-core')
 project(':core').buildFileName = 'core.gradle'
 ```
 
-Khi đó bạn phải thật sự có file `modules/domain-core/core.gradle`. Đoạn cấu hình **không tự rename** `build.gradle` cũ.
+In that case, you must actually have `modules/domain-core/core.gradle`. This configuration **does not automatically rename** an old `build.gradle`.
 
 Kotlin DSL:
 
@@ -813,13 +813,13 @@ project(":core").projectDir = file("modules/domain-core")
 project(":core").buildFileName = "core.gradle.kts"
 ```
 
-Với dự án mới, thường nên giữ tên `build.gradle(.kts)` mặc định vì dễ đọc và dễ tích hợp IDE. Tùy chỉnh `buildFileName` chỉ khi có lý do thật.
+For new projects, it is usually best to keep the default `build.gradle(.kts)` name for readability and IDE integration. Customize `buildFileName` only when there is a real reason.
 
-**Tên project không phải tên directory:** trong lab `:apps:cli` có logical `name='cli'` trong khi thư mục thật tên `console`. Nếu đóng gói JAR, archive base name mặc định có thể dựa vào project name `cli`, còn output directory nằm dưới `products/console/build/`. Maven artifact coordinates lại có chính sách `group`/`version`/`publication` riêng, không tự là đường dẫn filesystem.
+**Project name is not directory name:** in the lab, `:apps:cli` has logical `name='cli'` while the real folder is named `console`. If packaged into a JAR, the default archive base name may derive from the project name `cli`, whereas the output directory lies under `products/console/build/`. Maven artifact coordinates follow their own `group`/`version`/`publication` policy and are not automatically filesystem paths.
 
-## 11. Di chuyển source mà vẫn giữ project path ổn định
+## 11. Moving Sources While Keeping the Project Path Stable
 
-Giả sử ban đầu:
+Suppose initially:
 
 ```text
 repo/
@@ -829,7 +829,7 @@ repo/
     └── src/main/java/...
 ```
 
-Bạn muốn chuyển source thành:
+You want to relocate the sources to:
 
 ```text
 repo/
@@ -839,43 +839,43 @@ repo/
     └── src/main/java/...
 ```
 
-Chỉ cần giữ logical path và map lại:
+Simply preserve the logical path and remap it:
 
 ```groovy
 include ':api'
 project(':api').projectDir = file('components/backend/api-service')
 ```
 
-Lúc đó:
+Then:
 
-- Gradle task vẫn là `./gradlew :api:build`.
-- Module khác vẫn dùng `implementation project(':api')`.
-- Physical output mặc định chuyển sang `components/backend/api-service/build`.
-- Java packages không đổi nếu bạn không sửa `package` declarations.
-- CI scripts có `cd api` hoặc lấy artifact từ `api/build/libs` **phải cập nhật**, vì chúng dùng filesystem path.
-- IDE phải reload Gradle project model.
+- The Gradle task remains `./gradlew :api:build`.
+- Other modules still use `implementation project(':api')`.
+- Default physical outputs move to `components/backend/api-service/build`.
+- Java packages do not change unless you modify `package` declarations.
+- CI scripts that run `cd api` or fetch artifacts from `api/build/libs` **must be updated**, because they use filesystem paths.
+- The IDE must reload the Gradle project model.
 
-**Không nhầm “giữ project path” với “không cần thay đổi gì”.** Mapping không tự move source/build script, sửa relative file references hoặc thay đường dẫn build artifacts trong CI.
+**Do not confuse “keeping the project path” with “needing no changes anywhere”.** Mapping does not automatically move sources/build scripts, fix relative file references, or update build artifact paths in CI.
 
-### Quy trình migration an toàn
+### Safe migration process
 
-1. Ghi lại `./gradlew :api:build` ở commit trước.
-2. Di chuyển cả build script, sources, resources và test fixtures bằng version control.
-3. Thêm `projectDir` mapping trong settings.
-4. Bảo đảm directory mới tồn tại/writable ở checkout sạch, kể cả Gradle 9.
-5. Kiểm tra `./gradlew projects` và `:api:properties`.
-6. Chạy `:api:build` và các consumer/integration tests.
-7. Sửa CI artifact paths, working directories, codeowners/formatter config.
-8. Reload IntelliJ IDEA/Eclipse/VS Code Gradle model.
-9. Commit move và settings/CI changes cùng một PR.
-10. Thử trên checkout sạch, không phụ thuộc file không được commit ở folder cũ.
+1. Record `./gradlew :api:build` on the previous commit.
+2. Move the build script, sources, resources, and test fixtures via version control.
+3. Add the `projectDir` mapping in settings.
+4. Ensure the new directory exists and is writable on a clean checkout, including under Gradle 9.
+5. Verify with `./gradlew projects` and `:api:properties`.
+6. Run `:api:build` and consumer/integration tests.
+7. Update CI artifact paths, working directories, codeowners, and formatter configs.
+8. Reload the Gradle model in IntelliJ IDEA/Eclipse/VS Code.
+9. Commit the move and settings/CI updates in the same PR.
+10. Test on a clean checkout, without relying on untracked files in the old folder.
 
-## 12. Tự động phát hiện projects từ directory: nên thận trọng
+## 12. Auto-Discovering Projects from Directories: Proceed with Caution
 
-Gradle Settings có thể duyệt thư mục rồi include:
+Gradle Settings can scan directories and include them:
 
 ```groovy
-// Snippet chỉ dùng khi modules/ tồn tại và mỗi directory con là một project.
+// Snippet only for when modules/ exists and every subdirectory is a project.
 file('modules').eachDir { directory ->
     def logicalName = directory.name
     include ':' + logicalName
@@ -883,18 +883,18 @@ file('modules').eachDir { directory ->
 }
 ```
 
-Đoạn này không chứa bất kỳ placeholder thực thi nào, nhưng chỉ có ý nghĩa nếu thư mục `modules/` của repository thực sự gồm các Gradle projects hợp lệ.
+This snippet contains no placeholder code, yet it is only valid if the repository's `modules/` directory genuinely consists of valid Gradle projects.
 
-Rủi ro của dynamic include:
+Risks of dynamic includes:
 
-- Một directory `build`, `.gradle`, cache, generated output xuất hiện bất ngờ có thể bị include thành project.
-- Danh sách projects local/CI có thể khác vì một máy có untracked folder.
-- Tên directory có chữ hoa/dấu cách/định danh trùng không phù hợp conventions.
-- Thứ tự iteration filesystem không nên được dùng làm chính sách business logic.
-- Một folder chưa có `build.gradle` có thể vô tình trở thành empty project.
-- Dễ bỏ qua các project tồn tại nhưng không nằm dưới một `modules/` duy nhất.
+- An unexpected `build`, `.gradle`, cache, or generated output directory may be included as a project.
+- The project list may differ between local and CI if a machine has an untracked folder.
+- Directory names with uppercase letters, spaces, or duplicate identifiers may violate conventions.
+- Filesystem iteration order should not dictate build logic policy.
+- A folder without a `build.gradle` can accidentally become an empty project.
+- Real projects outside that single `modules/` directory are easily missed.
 
-Cách rõ hơn với mapping nhiều module là danh sách có chủ đích:
+A clearer way to map multiple modules is an intentional list:
 
 ```groovy
 def moduleLocations = [
@@ -909,12 +909,12 @@ moduleLocations.each { key, location ->
 }
 ```
 
-**Đây là một thiết kế khác lab**, vì nó tạo flat paths `:core`, `:api`, `:cli`, chứ không tạo `:services:api` và `:apps:cli`. Danh sách explicit dễ review hơn việc quét mọi thư mục, nhưng hãy chọn cấu trúc paths phù hợp với kiến trúc thật.
+**This is a different design from the lab**, because it creates flat paths `:core`, `:api`, `:cli`, rather than `:services:api` and `:apps:cli`. An explicit list is easier to review than scanning every folder, though you should pick the path structure that fits your real architecture.
 
-Kotlin DSL có thể dùng:
+Kotlin DSL can use:
 
 ```kotlin
-// Snippet, chỉ dùng khi modules/ có thật.
+// Snippet, only use when modules/ truly exists.
 file("modules").listFiles()
     ?.filter { it.isDirectory }
     ?.sortedBy { it.name }
@@ -925,26 +925,26 @@ file("modules").listFiles()
     }
 ```
 
-Sort giúp việc đọc/đăng ký predictable, nhưng không giải quyết được việc danh sách folders bị thay đổi ngoài ý muốn. Đừng đánh đồng dynamic discovery với nguồn sự thật về kiến trúc modules.
+Sorting makes reading/registration predictable, but does not prevent unexpected changes in the folder list. Do not equate dynamic discovery with a source of truth for module architecture.
 
-## 13. Paths bên ngoài root và bảo mật
+## 13. Paths Outside the Root and Security
 
-`projectDir` có thể được đặt thành một `File` nằm ngoài root, nhưng điều đó tạo thêm trách nhiệm:
+`projectDir` can be set to a `File` outside the root, but doing so introduces extra responsibilities:
 
-- CI checkout có thể không tạo directory ngoài root.
-- Hai developer có thể có **hai phiên bản source khác nhau** ở sibling folder.
-- Build có thể chạy code chưa qua review cùng repository.
-- Plugin/Gradle tasks có quyền truy cập filesystem của người chạy.
-- IDE/CI portability kém vì absolute paths/permissions khác.
-- Cách xác định provenance từ Git commit khó hơn.
+- CI checkouts might not create directories outside the root.
+- Two developers might have **two different source versions** in sibling folders.
+- The build might execute unreviewed code outside the repository.
+- Plugins/Gradle tasks gain filesystem access under the user's permissions.
+- IDE/CI portability suffers due to differing absolute paths/permissions.
+- Tracing provenance from a Git commit becomes harder.
 
-Nếu thực sự cần source từ independent build, cân nhắc `includeBuild` hoặc artifact đã publish với version xác định. Không dùng `projectDir` để trỏ tới một thư mục cá nhân không được kiểm soát chỉ vì build chạy trên laptop.
+If you truly need sources from an independent build, consider `includeBuild` or a published artifact with a pinned version. Do not point `projectDir` to an uncontrolled personal folder just to make the build pass on a laptop.
 
-Tương tự, **không map hai ProjectDescriptor vào cùng một physical directory** nếu không có lý do và kiểm thử rõ: chúng có thể dùng cùng `build.gradle` và ghi đè outputs dưới `build/`, khiến task/cache state khó kiểm soát.
+Similarly, **do not map two `ProjectDescriptor`s to the same physical directory** without an explicit reason and thorough testing: they could share the same `build.gradle` and overwrite outputs under `build/`, making task/cache state hard to control.
 
-## 14. Settings còn quản lý repositories và plugin resolution
+## 14. Settings Also Manages Repositories and Plugin Resolution
 
-Một settings file có thể mở rộng:
+A settings file can be extended with:
 
 ```groovy
 pluginManagement {
@@ -967,70 +967,70 @@ project(':services:api').projectDir = file('components/api-gateway')
 project(':apps:cli').projectDir = file('products/console')
 ```
 
-Đây là **snippet mở rộng**, không phải thay đổi bắt buộc cho lab dùng core plugins. Phân biệt:
+This is an **extension snippet**, not a mandatory change for the lab using core plugins. Distinguish:
 
-- `pluginManagement.repositories` tìm **plugin dependencies** cho plugins DSL.
-- `dependencyResolutionManagement.repositories` tìm **external library dependencies**.
-- `include` quyết định **project graph**.
-- `projectDir` quyết định **project locations**.
+- `pluginManagement.repositories` resolves **plugin dependencies** for the plugins DSL.
+- `dependencyResolutionManagement.repositories` resolves **external library dependencies**.
+- `include` determines the **project graph**.
+- `projectDir` determines **project locations**.
 
-Chúng là các trách nhiệm khác nhau dù cùng nằm trong settings. Không chữa lỗi `Project path not found` bằng cách thêm `mavenCentral()`; cũng không chữa `Plugin was not found` bằng việc đổi `projectDir` khi mapping đã đúng.
+These are distinct responsibilities even though they coexist in settings. Do not fix `Project path not found` by adding `mavenCentral()`, and do not fix `Plugin was not found` by changing `projectDir` when the mapping is already right.
 
-`pluginManagement {}` là block đặc biệt trong settings cần đặt ở vị trí hợp lệ (thường đầu script) theo Gradle DSL; tránh đưa nó vào một vị trí ngẫu nhiên khi copy/paste.
+`pluginManagement {}` is a special block in settings that must appear in a valid position (typically at the top of the script) per the Gradle DSL; avoid pasting it at a random spot.
 
-## 15. IDE và CI: cùng project graph mới đối chiếu được build
+## 15. IDE and CI: Both Need the Same Project Graph to Compare Builds
 
-IntelliJ IDEA, Eclipse Buildship và VS Code Gradle for Java thường import Gradle model. Một directory tên `components/api-gateway` không có nghĩa IDE chắc chắn tạo project tên `:components:api-gateway`; IDE nên đọc settings để biết project `:services:api`.
+IntelliJ IDEA, Eclipse Buildship, and VS Code Gradle for Java normally import the Gradle model. A directory named `components/api-gateway` does not mean the IDE will create a project named `:components:api-gateway`; the IDE should read settings to discover `:services:api`.
 
-Khi sửa mapping:
+When changing mappings:
 
-1. Mở **root chứa settings** trong IDE.
-2. Chọn **Gradle Wrapper** của repository.
-3. Reload/Sync Gradle model.
-4. Xác minh `:core`, `:services:api`, `:apps:cli` được phát hiện đúng.
-5. Dùng Gradle task `:apps:cli:run` để so với terminal; IDE native Java Run configuration có thể có classpath/JDK/working directory khác.
-6. Kiểm tra CI command dùng **logical task paths**, nhưng artifact upload lấy từ **physical output paths**.
-7. Xác nhận CI checkout tạo mọi project directory có thật, đặc biệt ancestors ở Gradle 9+.
+1. Open the **root containing settings** in the IDE.
+2. Select the repository's **Gradle Wrapper**.
+3. Reload/Sync the Gradle model.
+4. Verify `:core`, `:services:api`, and `:apps:cli` are properly detected.
+5. Use the Gradle task `:apps:cli:run` to match terminal behavior; an IDE native Java Run configuration may have a different classpath, JDK, or working directory.
+6. Verify CI commands use **logical task paths**, while artifact uploads read from **physical output paths**.
+7. Confirm CI checkouts materialize every real project directory, especially ancestors in Gradle 9+.
 
-Ví dụ CI nên chạy:
+Example CI commands:
 
 ```bash
 ./gradlew --version
 ./gradlew :core:build :services:api:build :apps:cli:build
 ```
 
-Lệnh không phụ thuộc shell đang `cd` vào `products/console`. Nếu muốn chạy một task cụ thể:
+The command does not depend on the shell running `cd` into `products/console`. To run a specific task:
 
 ```bash
 ./gradlew :apps:cli:run
 ```
 
-Không dùng `gradle build` toàn cục của máy để thay Wrapper nếu nhóm muốn cùng Gradle distribution version.
+Do not use a machine's global `gradle build` instead of the Wrapper if the team wants a consistent Gradle distribution version.
 
-## 16. Lỗi thường gặp và cách xử lý
+## 16. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Sửa theo bằng chứng |
+| Symptom | Common Cause | Evidence-Based Fix |
 | --- | --- | --- |
-| `Project with path ':api' could not be found` | Quên include, hoặc include `:services:api` nhưng lại gọi `:api` | Dùng đúng path đã đăng ký. |
-| `Project with path ':components:api-gateway' could not be found` | Nhầm physical folder với logical path | Gọi `:services:api`. |
-| `Project directory ... does not exist` | Mapping trỏ directory chưa tạo/commit, ancestor thiếu | Tạo/remap directory có thật; kiểm tra Gradle 9. |
-| `project(':api')` trong settings lỗi | Cấu hình descriptor trước khi include | Include trước. |
-| Build script không được đọc | `projectDir` sai hoặc `buildFileName` tùy chỉnh sai | Kiểm tra directory và tên file thật. |
-| Gradle thấy module nhưng không có `compileJava` | Module không áp dụng Java plugin hoặc trỏ nhầm folder | Kiểm tra build script trong physical projectDir. |
-| `:apps:cli:run` không tồn tại | Không áp dụng Application plugin cho `:apps:cli` | Áp dụng `application`, xem `:apps:cli:tasks`. |
-| `NoClassDefFoundError` | Thiếu project dependency hoặc runtime classpath sai | Kiểm tra `implementation project(':path')` và Java packages. |
-| Output không xuất hiện dưới `services/api/build` | Build output ở mapped projectDir | Xem `components/api-gateway/build`. |
-| Local chạy, CI thiếu module | Absolute path/sibling folder không có trên runner | Dùng relative paths thuộc repo và checkout sạch. |
-| IDE import thiếu modules | Mở physical folder thay vì root settings | Mở root Gradle build, Reload Gradle Project. |
-| Java source nằm sai `src/main/java` | Relative path tính từ projectDir mới | Đặt đúng source root hoặc cấu hình sourceSets có chủ đích. |
-| Dynamic include thêm project lạ | Quét cả temp/cache directories | Dùng danh sách explicit hoặc whitelist. |
-| Grouping parent thiếu trong Gradle 9 | Nested include tự tạo ancestor descriptor | Tạo/remap parent project directory. |
-| `includeBuild` không cho path `:foo` như mong đợi | Included build là build độc lập | Phân biệt composite vs subproject. |
-| Trùng `projectDir` giữa hai projects | Đọc cùng build script, output collision | Tách physical directories. |
-| Windows chạy được, Linux fail | Chữ hoa/thường hoặc separator khác | Chuẩn hóa case và dùng File APIs. |
-| Đổi `projectDir` rồi Maven artifactId khác dự kiến | Nhầm project name với publication coordinates | Cấu hình `group`/`artifactId`/publishing riêng. |
+| `Project with path ':api' could not be found` | Forgot `include`, or included `:services:api` while calling `:api` | Use the exact registered path. |
+| `Project with path ':components:api-gateway' could not be found` | Confused physical folder with logical path | Invoke `:services:api`. |
+| `Project directory ... does not exist` | Mapping points to an uncreated/uncommitted directory, or missing ancestor | Create/remap an existing directory; check Gradle 9 rules. |
+| `project(':api')` in settings errors out | Configured descriptor before `include` | Include first. |
+| Build script is not read | Wrong `projectDir` or wrong custom `buildFileName` | Check the actual directory and file name. |
+| Gradle sees module but `compileJava` is missing | Module lacks Java plugin or points to the wrong folder | Check the build script inside the physical `projectDir`. |
+| `:apps:cli:run` does not exist | Application plugin not applied to `:apps:cli` | Apply `application`, check `:apps:cli:tasks`. |
+| `NoClassDefFoundError` | Missing project dependency or broken runtime classpath | Check `implementation project(':path')` and Java packages. |
+| Output does not appear under `services/api/build` | Build output is under the mapped `projectDir` | Check `components/api-gateway/build`. |
+| Works locally, CI misses module | Absolute path or sibling folder missing on runner | Use repo-relative paths and test on a clean checkout. |
+| IDE import misses modules | Opened physical folder instead of root settings | Open the root Gradle build and Reload Gradle Project. |
+| Java sources in wrong `src/main/java` | Relative path resolved from new `projectDir` | Place under the right source root or configure `sourceSets` intentionally. |
+| Dynamic include adds odd projects | Scanned temp/cache directories | Use an explicit list or whitelist. |
+| Missing grouping parent in Gradle 9 | Nested include auto-generated ancestor descriptor | Create/remap parent project directory. |
+| `includeBuild` does not give `:foo` path as expected | Included build is an independent build | Distinguish composite vs. subproject. |
+| Duplicate `projectDir` across two projects | Reading same build script, output collision | Separate physical directories. |
+| Works on Windows, fails on Linux | Case sensitivity or path separator differences | Normalize case and use File APIs. |
+| Changed `projectDir` and Maven artifactId differs from expected | Confused project name with publication coordinates | Configure `group`/`artifactId`/publishing explicitly. |
 
-### Quy trình debug từng bước
+### Step-by-step debugging workflow
 
 ```bash
 ./gradlew --version
@@ -1041,137 +1041,137 @@ Không dùng `gradle build` toàn cục của máy để thay Wrapper nếu nhó
 ./gradlew -q :apps:cli:run
 ```
 
-Xem:
+Check:
 
-1. Bạn đang dùng đúng Wrapper/build root không?
-2. `:services:api` có xuất hiện trong `projects` không?
-3. `projectDir` của nó có đúng directory thật không?
-4. File `build.gradle(.kts)` ở đó có áp dụng plugin phù hợp không?
-5. Task `run` có tồn tại trên `:apps:cli` không?
-6. Source Java 17 có compile được không?
-7. Có dependency `:apps:cli → :services:api → :core` không?
-8. Có lỗi JDK/toolchain hoặc environment riêng không?
+1. Are you using the right Wrapper and build root?
+2. Does `:services:api` appear in `projects`?
+3. Is its `projectDir` pointing to the real directory?
+4. Does the `build.gradle(.kts)` there apply the appropriate plugin?
+5. Does task `run` exist on `:apps:cli`?
+6. Does the Java 17 source compile?
+7. Does the `:apps:cli → :services:api → :core` dependency exist?
+8. Is there a JDK/toolchain or environment-specific issue?
 
-Tránh xóa toàn bộ `~/.gradle` để chữa một lỗi include/projectDir thuần túy: cache không tạo ra project descriptor chưa được khai báo và không sửa relative path bị viết sai.
+Avoid deleting all of `~/.gradle` to fix a pure `include`/`projectDir` mistake: the cache does not invent an undeclared project descriptor or fix a mistyped relative path.
 
-## 17. Bài tập tự kiểm tra và đáp án
+## 17. Self-Check Exercises and Answers
 
-**Câu 1.** `include ':core'` và `project(':core').projectDir=file('modules/domain-core')` khác nhau ở đâu?
+**Q1.** How do `include ':core'` and `project(':core').projectDir=file('modules/domain-core')` differ?
 
-**Đáp án:** `include` tạo logical project `:core`; `projectDir` cho biết source/build script thực của project ấy nằm ở đâu.
+**Answer:** `include` creates the logical project `:core`; `projectDir` specifies where that project's actual sources and build script reside.
 
-**Câu 2.** Muốn include nested `:services:api`, dùng `include 'services/api'` đúng không?
+**Q2.** To include nested `:services:api`, is `include 'services/api'` correct?
 
-**Đáp án:** Không. Settings.include dùng dấu `:`: `include ':services:api'`.
+**Answer:** No. `Settings.include` uses `:`: `include ':services:api'`.
 
-**Câu 3.** Project path `:apps:cli` có buộc thư mục thật tên `apps/cli` không?
+**Q3.** Does project path `:apps:cli` require the real folder to be named `apps/cli`?
 
-**Đáp án:** Không, nếu mapping `project(':apps:cli').projectDir` đã trỏ tới directory hợp lệ khác.
+**Answer:** No, if `project(':apps:cli').projectDir` maps to another valid directory.
 
-**Câu 4.** Trong lab, `:services:api` có physical folder nào?
+**Q4.** In the lab, what is the physical folder of `:services:api`?
 
-**Đáp án:** `components/api-gateway`.
+**Answer:** `components/api-gateway`.
 
-**Câu 5.** `include ':services:api'` có thể tạo thêm project `:services` không?
+**Q5.** Can `include ':services:api'` also create project `:services`?
 
-**Đáp án:** Có. Đó là ancestor logic; Gradle 9+ còn yêu cầu directory thật hợp lệ.
+**Answer:** Yes. It is a logical ancestor; Gradle 9+ also requires its real directory to be valid.
 
-**Câu 6.** Có cần thư mục `services/api` trong lab không?
+**Q6.** Is the `services/api` directory needed in the lab?
 
-**Đáp án:** Không, vì child `:services:api` được remap. Nhưng `services/` của parent `:services` có thật và là directory mặc định.
+**Answer:** No, because child `:services:api` is remapped. However, parent `:services`'s `services/` directory exists and is the default directory.
 
-**Câu 7.** Trong `products/console/build.gradle`, dependency tới API được ghi như thế nào?
+**Q7.** In `products/console/build.gradle`, how is the dependency on API written?
 
-**Đáp án:** `implementation project(':services:api')`, không phải `project('components/api-gateway')`.
+**Answer:** `implementation project(':services:api')`, not `project('components/api-gateway')`.
 
-**Câu 8.** `./gradlew :apps:cli:run` sẽ chạy chương trình Java ở đâu?
+**Q8.** Where does `./gradlew :apps:cli:run` run the Java program from?
 
-**Đáp án:** Chạy task Application plugin của project logic `:apps:cli`, có source tại `products/console` theo mapping.
+**Answer:** It runs the Application plugin task of logical project `:apps:cli`, whose sources reside at `products/console` per the mapping.
 
-**Câu 9.** Trong lab, stdout Java chính xác là gì?
+**Q9.** In the lab, what is the exact Java stdout?
 
-**Đáp án:**
+**Answer:**
 
 ```text
 Hello, Gradle!
 Modules=core,api,cli
 ```
 
-**Câu 10.** `project(':apps:cli').name` và `projectDir.name` có giống nhau không?
+**Q10.** Are `project(':apps:cli').name` and `projectDir.name` the same?
 
-**Đáp án:** Không: `name=cli`, còn physical directory name là `console`.
+**Answer:** No: `name=cli`, while the physical directory name is `console`.
 
-**Câu 11.** Tại sao Gradle 9+ có thể fail khi chỉ parent `services/` còn thiếu?
+**Q11.** Why can Gradle 9+ fail when only parent `services/` is missing?
 
-**Đáp án:** Nested include tạo descriptor `:services`; directory tương ứng phải tồn tại và writable.
+**Answer:** A nested include creates descriptor `:services`; its corresponding directory must exist and be writable.
 
-**Câu 12.** `projectDir` có tự move `src/main/java` hoặc build.gradle sang folder mới không?
+**Q12.** Does `projectDir` automatically move `src/main/java` or `build.gradle` into the new folder?
 
-**Đáp án:** Không. Nó chỉ thay descriptor metadata; người dùng phải di chuyển files thật.
+**Answer:** No. It only updates descriptor metadata; the user must move the actual files.
 
-**Câu 13.** Dùng `includeFlat` là giải pháp giống `includeBuild` không?
+**Q13.** Is `includeFlat` the same solution as `includeBuild`?
 
-**Đáp án:** Không. `includeFlat` tạo sibling project trong cùng build theo directory convention; `includeBuild` gắn một independent build.
+**Answer:** No. `includeFlat` creates a sibling project within the same build by directory convention; `includeBuild` attaches an independent build.
 
-**Câu 14.** `buildDir` mặc định nằm ở đâu sau khi remap `:core` sang `modules/domain-core`?
+**Q14.** Where is the default `buildDir` located after remapping `:core` to `modules/domain-core`?
 
-**Đáp án:** Thường tại `modules/domain-core/build/`, trừ khi project đổi `layout.buildDirectory`.
+**Answer:** Typically at `modules/domain-core/build/`, unless the project changes `layout.buildDirectory`.
 
-**Câu 15.** Java package `sample.api` có phụ thuộc tên projectDir `api-gateway` không?
+**Q15.** Does Java package `sample.api` depend on the `projectDir` name `api-gateway`?
 
-**Đáp án:** Không. Java package name, Gradle project path và physical directory name có thể khác nhau.
+**Answer:** No. Java package names, Gradle project paths, and physical directory names can all differ.
 
-**Câu 16.** Đổi `buildFileName='core.gradle'` có tự rename `build.gradle` không?
+**Q16.** Does changing `buildFileName='core.gradle'` automatically rename `build.gradle`?
 
-**Đáp án:** Không. File có tên mới phải được cung cấp trong physical projectDir.
+**Answer:** No. A file with the new name must be present in the physical `projectDir`.
 
-**Câu 17.** Tại sao dynamic include mọi folder không an toàn trong monorepo lớn?
+**Q17.** Why is dynamically including every folder unsafe in a large monorepo?
 
-**Đáp án:** Cache/temp/untracked folder có thể xuất hiện và bị đăng ký thành project, khiến graph khác giữa local/CI.
+**Answer:** Cache/temp/untracked folders can appear and get registered as projects, making the graph differ between local and CI.
 
-**Câu 18.** Để kiểm tra projectDir thực của `:services:api`, dùng lệnh nào?
+**Q18.** Which command inspects the actual `projectDir` of `:services:api`?
 
-**Đáp án:** `./gradlew :services:api:properties` và xem `projectDir`, kết hợp `./gradlew projects`.
+**Answer:** `./gradlew :services:api:properties` and check `projectDir`, combined with `./gradlew projects`.
 
-**Câu 19.** `project(':services:api')` trong settings và trong `dependencies {}` có giống vai trò không?
+**Q19.** Do `project(':services:api')` in settings and in `dependencies {}` play the same role?
 
-**Đáp án:** Không. Trong settings đó là ProjectDescriptor để cấu hình location; trong dependencies nó tạo project dependency.
+**Answer:** No. In settings it is a `ProjectDescriptor` for configuring location; in dependencies it creates a project dependency.
 
-**Câu 20.** Một child project có tự phụ thuộc vào parent chỉ vì project hierarchy không?
+**Q20.** Does a child project automatically depend on its parent solely because of the project hierarchy?
 
-**Đáp án:** Không. Project dependency graph phải được khai báo trong `dependencies {}`.
+**Answer:** No. The project dependency graph must be declared inside `dependencies {}`.
 
-**Câu 21.** Khi chuyển `:api` sang `components/api` mà vẫn giữ logical path `:api`, cần đổi gì?
+**Q21.** When moving `:api` to `components/api` while keeping logical path `:api`, what needs to change?
 
-**Đáp án:** Di chuyển source/build script thật, cập nhật `projectDir`, các file paths/CI artifact paths, reload IDE; dependency paths `project(':api')` có thể giữ nguyên.
+**Answer:** Move the actual sources/build script, update `projectDir`, update file paths/CI artifact paths, and reload the IDE; dependency paths `project(':api')` can stay the same.
 
-**Câu 22.** `includeBuild('build-logic')` có tự tạo subproject `:build-logic` của root không?
+**Q22.** Does `includeBuild('build-logic')` automatically create subproject `:build-logic` under root?
 
-**Đáp án:** Không. Nó tạo composite relationship với build có settings scope riêng.
+**Answer:** No. It creates a composite relationship with a build that has its own settings scope.
 
-**Câu 23.** Nếu cả `:core` và `:api` dùng cùng `projectDir`, có rủi ro gì?
+**Q23.** If both `:core` and `:api` use the same `projectDir`, what are the risks?
 
-**Đáp án:** Xung đột build scripts, source roots, output directories và task/cache state; thông thường phải tách directory mỗi project.
+**Answer:** Collisions in build scripts, source roots, output directories, and task/cache state; normally each project must have a separate directory.
 
-**Câu 24.** Tại sao dùng `javac` thủ công cho ba Java files không thể chứng minh settings mapping đúng?
+**Q24.** Why does running `javac` manually on the three Java files not prove the settings mapping is right?
 
-**Đáp án:** `javac` không đọc Gradle settings; nó chỉ compile các file được truyền. Cần thêm `./gradlew projects` và task CLI để xác minh project descriptors.
+**Answer:** `javac` does not read Gradle settings; it only compiles the passed files. You also need `./gradlew projects` and Gradle CLI tasks to verify project descriptors.
 
-**Câu 25.** `include ':api'` có tự xuất hiện dependency `api` trên mọi project khác không?
+**Q25.** Does `include ':api'` automatically add an `api` dependency to every other project?
 
-**Đáp án:** Không. Include đăng ký project trong build, không thêm library vào classpath.
+**Answer:** No. `include` registers the project in the build; it does not add libraries to classpaths.
 
-## 18. Tài liệu chính thức
+## 18. Official Documentation
 
-- [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html): cú pháp include, đường dẫn mặc định, project descriptors, mapping `projectDir`, yêu cầu directory tồn tại của Gradle 9.
-- [Gradle — Structuring Multi-Project Builds](https://docs.gradle.org/current/userguide/intro_multi_project_builds.html): root/subproject hierarchy, path và cách tổ chức.
+- [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html): `include` syntax, default paths, project descriptors, `projectDir` mapping, Gradle 9 directory existence requirement.
+- [Gradle — Structuring Multi-Project Builds](https://docs.gradle.org/current/userguide/intro_multi_project_builds.html): root/subproject hierarchy, paths, and organization.
 - [Gradle — Settings DSL](https://docs.gradle.org/current/dsl/org.gradle.api.initialization.Settings.html): `include`, `includeFlat`, `includeBuild`, `project(path)`.
-- [Gradle — ProjectDescriptor API](https://docs.gradle.org/current/javadoc/org/gradle/api/initialization/ProjectDescriptor.html): `projectDir`, `buildFileName` và tên project.
-- [Gradle — Best Practices for Structuring Builds](https://docs.gradle.org/current/userguide/best_practices_structuring_builds.html): tránh empty projects ngoài ý muốn, project naming và hierarchy.
-- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html): cách phân biệt included builds với subprojects.
-- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): `implementation`, `api` và project dependency variants.
-- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): task `run`, mainClass.
-- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): biên dịch Java 17.
-- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): dùng cùng Gradle version trong terminal, IDE, CI.
+- [Gradle — ProjectDescriptor API](https://docs.gradle.org/current/javadoc/org/gradle/api/initialization/ProjectDescriptor.html): `projectDir`, `buildFileName`, and project name.
+- [Gradle — Best Practices for Structuring Builds](https://docs.gradle.org/current/userguide/best_practices_structuring_builds.html): avoiding unintended empty projects, project naming, and hierarchy.
+- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html): distinguishing included builds from subprojects.
+- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): `implementation`, `api`, and project dependency variants.
+- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `run` task, `mainClass`.
+- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): compiling Java 17.
+- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): using the same Gradle version across terminal, IDE, and CI.
 
-**Ghi nhớ:** `include` tạo **logical project graph** (ví dụ `:services:api`), còn `project(':services:api').projectDir` trỏ tới **physical directory** (ví dụ `components/api-gateway/`). Những dependencies và task paths vẫn dùng logical paths; output file paths thường đi theo physical projectDir. Với nested includes, Gradle có project cha tự sinh; từ Gradle 9, **mọi included project directory phải tồn tại và writable**. Sử dụng Wrapper, `projects`, `properties` và task Java thật để xác minh, không suy đoán từ tên folder trong IDE.
+**Remember:** `include` creates the **logical project graph** (such as `:services:api`), while `project(':services:api').projectDir` points to the **physical directory** (such as `components/api-gateway/`). Dependencies and task paths still use logical paths; output file paths normally follow the physical `projectDir`. With nested includes, Gradle auto-creates parent projects; starting in Gradle 9, **every included project directory must exist and be writable**. Use the Wrapper, `projects`, `properties`, and real Java tasks to verify rather than guessing from folder names in the IDE.

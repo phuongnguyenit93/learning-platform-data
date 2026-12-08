@@ -1,95 +1,95 @@
-# PSUBSCRIBE và định tuyến bằng mẫu kênh
+# PSUBSCRIBE and Pattern-Based Channel Routing
 
-Trong một hệ thống có nhiều dịch vụ, thông báo có thể xuất hiện ở hàng trăm kênh: `orders:created`, `orders:paid`, `orders:cancelled`, `inventory:changed`, `notifications:user:42` hoặc các kênh theo vùng/tenant. Nếu một ứng dụng phải gọi `SUBSCRIBE` riêng cho từng tên kênh và cập nhật danh sách liên tục, việc quản lý có thể trở nên phức tạp. Redis cung cấp **`PSUBSCRIBE`**, cho phép client đăng ký **mẫu tên kênh** (*channel pattern*) và nhận các message phát trên mọi kênh khớp mẫu.
+In a system with many services, notifications may appear across hundreds of channels: `orders:created`, `orders:paid`, `orders:cancelled`, `inventory:changed`, `notifications:user:42`, or region/tenant-scoped channels. If an application had to call `SUBSCRIBE` individually for every channel name and constantly update that list, management would quickly become complex. Redis provides **`PSUBSCRIBE`**, allowing clients to subscribe to **channel patterns** and receive messages published to any channel matching the pattern.
 
-`PSUBSCRIBE` hữu ích cho một bộ định tuyến thông báo, dịch vụ theo dõi thay đổi, hệ thống cập nhật giao diện thời gian thực hoặc các consumer có cùng trách nhiệm trên nhiều kênh. Nhưng cần hiểu giới hạn: Redis Pub/Sub là cơ chế **đẩy message tới subscriber đang kết nối**, không phải hàng đợi bền vững. Nó không tự lưu message, replay, consumer group, xác nhận xử lý hay bảo đảm đúng một lần.
+`PSUBSCRIBE` is useful for notification routers, change-monitoring services, real-time UI updaters, or consumers sharing the same responsibility across many channels. However, you must understand its limits: Redis Pub/Sub is a mechanism for **pushing messages to connected subscribers**, not a durable queue. It does not automatically store messages, support replay, provide consumer groups, acknowledge processing, or guarantee exactly-once delivery.
 
-Bài học thuộc chương **Pub/Sub và thông báo** của mô-đun Redis. Trọng tâm là cú pháp `PSUBSCRIBE`/`PUNSUBSCRIBE`, quy tắc khớp mẫu glob, định tuyến theo namespace, định dạng message `pmessage`, subscription chồng lấn, quan sát trạng thái, thiết kế Java subscriber và lựa chọn giữa Pub/Sub với Redis Streams.
+This lesson belongs to the **Pub/Sub and Notifications** chapter of the Redis module. It focuses on `PSUBSCRIBE`/`PUNSUBSCRIBE` syntax, glob matching rules, namespace-based routing, the `pmessage` format, overlapping subscriptions, state inspection, Java subscriber design, and choosing between Pub/Sub and Redis Streams.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt `SUBSCRIBE` một kênh chính xác với `PSUBSCRIBE` một nhóm kênh theo mẫu.
-- Sử dụng `*`, `?`, `[abc]`, dải ký tự và ký tự escape trong Redis glob.
-- Thiết kế tên kênh có namespace ổn định, tránh đăng ký mẫu quá rộng và nhầm dấu phân cách.
-- Dự đoán message nào được chuyển tới pattern subscriber và giải mã `pmessage`.
-- Phân biệt `message`, `pmessage`, `psubscribe` và `punsubscribe` trong giao thức.
-- Hiểu vì sao **một lần `PUBLISH` có thể tạo nhiều thông báo đến cùng một client** nếu nhiều subscription khớp.
-- Gỡ đúng mẫu bằng `PUNSUBSCRIBE`, hiểu bộ đếm subscription và trạng thái kết nối.
-- Quan sát hệ thống bằng `PUBSUB CHANNELS`, `PUBSUB NUMSUB`, `PUBSUB NUMPAT` mà không suy diễn sai.
-- Viết Java subscriber dùng Jedis, xử lý route, đóng kết nối, reconnect và idempotency khi cần.
-- Chọn **Redis Streams** thay vì Pub/Sub khi cần lưu bền, replay hoặc xử lý lại message.
+- Distinguish exact-channel `SUBSCRIBE` from pattern-based `PSUBSCRIBE`.
+- Use `*`, `?`, `[abc]`, character ranges, and escaping in Redis globs.
+- Design channel names with stable namespaces, avoiding overly broad patterns and delimiter misconceptions.
+- Predict which messages are delivered to a pattern subscriber and decode `pmessage`.
+- Distinguish `message`, `pmessage`, `psubscribe`, and `punsubscribe` in the protocol.
+- Explain why **a single `PUBLISH` can produce multiple notifications to the same client** when multiple subscriptions match.
+- Remove specific patterns with `PUNSUBSCRIBE`, understanding subscription counts and connection state.
+- Inspect the system with `PUBSUB CHANNELS`, `PUBSUB NUMSUB`, and `PUBSUB NUMPAT` without misinterpreting metrics.
+- Write a Java subscriber using Jedis handling routing, connection closing, reconnects, and idempotency when needed.
+- Choose **Redis Streams** instead of Pub/Sub when persistence, replay, or reprocessing is required.
 
-## 2. Ôn lại mô hình Redis Pub/Sub
+## 2. Reviewing the Redis Pub/Sub model
 
-Redis Publish/Subscribe có ba vai trò:
+Redis Publish/Subscribe has three roles:
 
-1. **Publisher:** gửi một payload tới **một tên kênh cụ thể** bằng `PUBLISH channel message`.
-2. **Channel:** tên logic dùng để phân phối; không phải Redis key lưu giá trị.
-3. **Subscriber:** kết nối Redis đang đăng ký trực tiếp một channel hoặc một pattern để nhận message được đẩy tới.
+1. **Publisher:** sends a payload to **one specific channel name** using `PUBLISH channel message`.
+2. **Channel:** a logical name used for delivery; not a Redis key storing values.
+3. **Subscriber:** a Redis connection directly subscribed to a channel or a pattern to receive pushed messages.
 
 ```mermaid
 flowchart LR
     P["Publisher"] -->|"PUBLISH app:orders:created payload"| R["Redis Pub/Sub"]
-    R -->|"Channel khớp app:orders:*"| A["Subscriber A: PSUBSCRIBE"]
-    R -->|"Đúng channel"| B["Subscriber B: SUBSCRIBE app:orders:created"]
-    R -.->|"Không khớp"| C["Subscriber C: PSUBSCRIBE app:users:*"]
+    R -->|"Channel matches app:orders:*"| A["Subscriber A: PSUBSCRIBE"]
+    R -->|"Exact channel"| B["Subscriber B: SUBSCRIBE app:orders:created"]
+    R -.->|"No match"| C["Subscriber C: PSUBSCRIBE app:users:*"]
 ```
 
-Ví dụ:
+Example:
 
 ```redis
 PUBLISH demo:notify:orders:created "{\"orderId\":\"O-101\"}"
 ```
 
-Redis phát message tới những kết nối **đang** subscribe kênh `demo:notify:orders:created` hoặc pattern khớp với tên kênh đó. Publisher không cần biết client nào đang nghe.
+Redis delivers the message to connections **currently** subscribed to `demo:notify:orders:created` or a pattern matching that channel name. The publisher does not need to know which clients are listening.
 
-### 2.1. Channel không phải Redis key
+### 2.1. A channel is not a Redis key
 
-`PUBLISH demo:notify:orders:created "..."` không tạo một Redis String/Hash/Stream key cùng tên. Vì vậy:
+`PUBLISH demo:notify:orders:created "..."` does not create a Redis String/Hash/Stream key with the same name. Thus:
 
 ```redis
 EXISTS demo:notify:orders:created
 GET demo:notify:orders:created
 ```
 
-không phải cách đọc lịch sử Pub/Sub. Nếu không có một key dữ liệu do ứng dụng tạo riêng, `EXISTS` trả `0` và `GET` trả null. Một channel có thể đang có subscriber mà vẫn không có Redis key nào cùng tên.
+is not a way to read Pub/Sub history. Unless the application separately created a data key with that name, `EXISTS` returns `0` and `GET` returns null. A channel can have active subscribers without any Redis key of that name existing.
 
-### 2.2. Có subscriber thì nhận, không có thì bỏ
+### 2.2. Received if subscribed, dropped otherwise
 
-Pub/Sub có ngữ nghĩa **at-most-once delivery**: Redis đẩy message tới các client đăng ký tại thời điểm phân phối; nếu client ngắt kết nối, xử lý lỗi hoặc không nhận được message, Redis không giữ nó để phát lại sau. Do đó:
+Pub/Sub has **at-most-once delivery** semantics: Redis pushes messages to clients subscribed at dispatch time; if a client disconnects, errors during handling, or fails to receive the message, Redis does not keep it for later redelivery. Consequently:
 
-- `PUBLISH` trả thành công **không chứng minh nghiệp vụ của subscriber đã xử lý xong**.
-- Subscriber được khởi động **sau** thời điểm publish không nhận lại message trước đó.
-- Không có `ACK` hoặc `XPENDING` dành riêng cho Pub/Sub.
-- Khi cần retry/replay, dùng Stream hoặc hệ thống message broker có lưu bền.
+- `PUBLISH` returning success **does not prove subscriber business logic completed**.
+- A subscriber started **after** publish time will not receive earlier messages.
+- There is no `ACK` or `XPENDING` specific to Pub/Sub.
+- When retry/replay is required, use Streams or a persistent message broker.
 
-### 2.3. Pattern subscription khác “nhiều consumer cùng phân chia việc”
+### 2.3. Pattern subscriptions differ from "multiple consumers sharing work"
 
-Nếu hai subscriber cùng nghe một pattern:
+If two subscribers listen to the same pattern:
 
 ```redis
 PSUBSCRIBE demo:notify:orders:*
 ```
 
-thì **cả hai** đều nhận message khớp khi đang kết nối. Redis không tự chia message theo kiểu “một trong hai worker xử lý”. Pub/Sub là **fan-out**, không phải queue có load balancing hay consumer group.
+then **both** receive matching messages while connected. Redis does not distribute messages such that "one of the two workers processes it". Pub/Sub is **fan-out**, not a load-balanced queue or consumer group.
 
-## 3. PSUBSCRIBE: cú pháp và hành vi
+## 3. PSUBSCRIBE: syntax and behavior
 
-Cú pháp:
+Syntax:
 
 ```redis
 PSUBSCRIBE pattern [pattern ...]
 ```
 
-Lệnh có từ Redis **2.0.0**. Mỗi tham số là một mẫu glob trên **tên channel**:
+Available since Redis **2.0.0**. Each argument is a glob pattern matched against **channel names**:
 
 ```redis
 PSUBSCRIBE demo:notify:orders:*
 ```
 
-Subscriber nhận các message được publish tới:
+The subscriber receives messages published to:
 
 ```text
 demo:notify:orders:created
@@ -98,7 +98,7 @@ demo:notify:orders:cancelled
 demo:notify:orders:shipping:dispatched
 ```
 
-Không nhận những channel:
+It does not receive channels like:
 
 ```text
 demo:notify:users:created
@@ -106,68 +106,68 @@ demo:cache:orders:changed
 orders:created
 ```
 
-**Quan trọng:** Redis **không** mở một kênh riêng khi subscribe. Nó đăng ký một quy tắc so khớp; khi có `PUBLISH`, Redis so tên channel với các pattern hiện đang được đăng ký.
+**Important:** Redis **does not** open a separate channel upon subscribing. It registers a matching rule; when `PUBLISH` runs, Redis matches the channel name against currently registered patterns.
 
-### 3.1. Một lệnh có thể có nhiều mẫu
+### 3.1. One command can specify multiple patterns
 
 ```redis
 PSUBSCRIBE demo:notify:orders:* demo:notify:inventory:*
 ```
 
-Client này nhận hai nhóm thông báo. Pattern count của kết nối là `2` khi không có subscription nào khác.
+This client receives two groups of notifications. The connection's pattern count is `2` if no other subscriptions exist.
 
-### 3.2. PUBLISH không sử dụng pattern
+### 3.2. PUBLISH does not use patterns
 
-Publisher chỉ phát một channel cụ thể:
+A publisher only publishes to a specific channel:
 
 ```redis
 PUBLISH demo:notify:orders:paid "{\"orderId\":\"O-101\"}"
 ```
 
-Không dùng `PUBLISH demo:notify:orders:* ...` với ý định “gửi đến tất cả kênh orders”. Trong `PUBLISH`, dấu `*` chỉ là một phần **literal của tên channel**. Redis không nở wildcard khi publish.
+Do not call `PUBLISH demo:notify:orders:* ...` expecting to "send to all orders channels". In `PUBLISH`, `*` is simply a **literal part of the channel name**. Redis does not expand wildcards on publish.
 
-### 3.3. Khác với SUBSCRIBE
+### 3.3. Difference from SUBSCRIBE
 
-| Mục tiêu | Lệnh phù hợp | Phạm vi |
+| Goal | Appropriate command | Scope |
 | --- | --- | --- |
-| Nghe đúng `orders:created` | `SUBSCRIBE orders:created` | Tên channel chính xác |
-| Nghe tất cả channel có tiền tố `orders:` | `PSUBSCRIBE orders:*` | Theo glob |
-| Nghe các channel `orders:a1`, `orders:b1` | `PSUBSCRIBE orders:?1` | Theo một ký tự bất kỳ |
-| Nghe nhóm `orders:created` và `inventory:changed` chính xác | `SUBSCRIBE orders:created inventory:changed` | Hai channel cụ thể |
-| Bỏ một mẫu nhưng vẫn nghe những mẫu khác | `PUNSUBSCRIBE pattern` | Gỡ riêng pattern |
+| Listen strictly to `orders:created` | `SUBSCRIBE orders:created` | Exact channel name |
+| Listen to all channels prefixed with `orders:` | `PSUBSCRIBE orders:*` | Glob match |
+| Listen to channels `orders:a1`, `orders:b1` | `PSUBSCRIBE orders:?1` | Single arbitrary character |
+| Listen to exact `orders:created` and `inventory:changed` | `SUBSCRIBE orders:created inventory:changed` | Two specific channels |
+| Remove one pattern while keeping others | `PUNSUBSCRIBE pattern` | Remove specific pattern |
 
-`SUBSCRIBE orders:*` **không** tương đương `PSUBSCRIBE orders:*`: với `SUBSCRIBE`, Redis xem chuỗi `orders:*` là tên channel chính xác.
+`SUBSCRIBE orders:*` is **not** equivalent to `PSUBSCRIBE orders:*`: with `SUBSCRIBE`, Redis treats the string `orders:*` as an exact channel name.
 
-## 4. Quy tắc glob của Redis
+## 4. Redis glob rules
 
-`PSUBSCRIBE` hỗ trợ các quy tắc glob trên tên channel, tương tự nhiều thao tác so khớp mẫu trong Redis. Đây **không phải regex** và không dùng ký hiệu SQL `LIKE`.
+`PSUBSCRIBE` supports glob rules on channel names, similar to many pattern-matching operations in Redis. These are **not regex** and do not use SQL `LIKE` syntax.
 
-| Mẫu | Ý nghĩa | Ví dụ khớp |
+| Pattern | Meaning | Matching examples |
 | --- | --- | --- |
-| `*` | Không hoặc nhiều ký tự | `h*llo` → `hllo`, `hello`, `heeeello` |
-| `?` | Một ký tự bất kỳ | `h?llo` → `hello`, `hallo` |
-| `[ae]` | Một ký tự trong tập | `h[ae]llo` → `hello`, `hallo` |
-| `[a-c]` | Một ký tự trong dải | `event:[a-c]` → `event:a`, `event:b`, `event:c` |
-| `[^ae]` | Một ký tự không thuộc tập | `h[^ae]llo` không khớp `hello` hoặc `hallo` |
-| `\` | Escape metacharacter khi muốn hiểu literal | Cần bảo đảm shell/client giữ đúng byte escape |
+| `*` | Zero or more characters | `h*llo` → `hllo`, `hello`, `heeeello` |
+| `?` | Any single character | `h?llo` → `hello`, `hallo` |
+| `[ae]` | Any character in the set | `h[ae]llo` → `hello`, `hallo` |
+| `[a-c]` | Any character in the range | `event:[a-c]` → `event:a`, `event:b`, `event:c` |
+| `[^ae]` | Any character not in the set | `h[^ae]llo` does not match `hello` or `hallo` |
+| `\` | Escapes metacharacters to match literally | Must ensure shell/client preserves the escape byte |
 
-### 4.1. Dấu * có thể khớp chuỗi rỗng
+### 4.1. `*` can match the empty string
 
 ```redis
 PSUBSCRIBE demo:event:*
 ```
 
-Pattern này có thể khớp cả `demo:event:` (không có hậu tố) cũng như `demo:event:created`. Đừng mặc định `*` bắt buộc có ít nhất một ký tự.
+This pattern can match both `demo:event:` (with no suffix) and `demo:event:created`. Do not assume `*` requires at least one character.
 
-### 4.2. Dấu * không bị giới hạn bởi dấu hai chấm
+### 4.2. `*` is not bounded by colons
 
-Xét pattern:
+Consider the pattern:
 
 ```redis
 PSUBSCRIBE demo:notify:orders:*
 ```
 
-Nó khớp:
+It matches:
 
 ```text
 demo:notify:orders:created
@@ -175,39 +175,39 @@ demo:notify:orders:created:priority:high
 demo:notify:orders:
 ```
 
-Redis **không hiểu dấu `:` như ký tự phân cấp có ngữ nghĩa đặc biệt**. Vì vậy `*` có thể bao phủ nhiều “tầng” do ứng dụng tự quy ước.
+Redis **does not treat `:` as a hierarchical delimiter with special semantics**. Therefore, `*` can span multiple application-defined "levels".
 
-Nếu nghiệp vụ chỉ muốn đúng một cấp suffix, bạn có thể:
+If the business logic only wants a single suffix segment, you can:
 
-- Đặt tên channel theo quy tắc không cho chứa thêm `:` trong đoạn event type.
-- Khi nhận, **kiểm tra lại cấu trúc tên channel** bằng code router.
-- Dùng những channel chính xác nếu tập sự kiện có thể liệt kê rõ ràng.
+- Name channels so the event-type segment never contains extra `:`.
+- Upon receipt, **validate the channel name structure** in router code.
+- Use exact channels if the event set can be enumerated explicitly.
 
-Đừng lấy pattern glob làm trình phân tích JSON hoặc bộ validator schema của tên kênh.
+Do not use glob patterns as a JSON parser or a channel-name schema validator.
 
-### 4.3. Dấu ? và dữ liệu Unicode
+### 4.3. `?` and Unicode data
 
-`?` dùng để biểu diễn một vị trí ký tự trong cơ chế so khớp glob của Redis. Với channel có Unicode nhiều byte, không nên xây logic nghiệp vụ phụ thuộc giả định “một `?` = một chữ tiếng Việt hoàn chỉnh” khi chưa kiểm thử thư viện và cách mã hóa. Tốt nhất dùng tên channel ổn định theo ASCII cho phần routing quan trọng, đặt tên hiển thị tự nhiên trong payload.
+`?` represents one character position in Redis glob matching. For channels with multi-byte Unicode, do not build business logic assuming "one `?` = one complete Vietnamese letter" without testing the library and encoding. It is best to use stable ASCII channel names for critical routing and put natural display names inside the payload.
 
-### 4.4. Escape ký tự đặc biệt
+### 4.4. Escaping special characters
 
-Một hệ thống có channel chứa dấu `*` literal, ví dụ `demo:literal:*`, cần escape khi đăng ký pattern khớp tên đó thay vì dùng dấu `*` như wildcard. Quy tắc backslash có thể bị shell, JSON, Java string literal hoặc Redis CLI xử lý thêm một lớp; kiểm thử byte gửi thực tế.
+A system with channels containing a literal `*`, such as `demo:literal:*`, must escape it when registering a pattern matching that name instead of treating `*` as a wildcard. Backslashes may be processed an extra layer by shells, JSON, Java string literals, or Redis CLI; test the actual bytes transmitted.
 
-Ví dụ ở mức pattern (không phải lệnh shell đầy đủ):
+Pattern-level example (not a full shell command):
 
 ```text
 demo:literal:\*
 ```
 
-Trong một chuỗi Java, muốn gửi backslash, thường phải viết `"demo:literal:\\*"` để giá trị runtime chứa một dấu backslash trước dấu sao. Để tránh nhập nhằng, khi chỉ có một số kênh với tên đặc biệt, cân nhắc `SUBSCRIBE` chính xác thay vì escape pattern.
+In a Java string, to send a backslash you usually must write `"demo:literal:\\*"` so the runtime value contains one backslash before the asterisk. To avoid ambiguity, when only a few channels have special names, consider exact `SUBSCRIBE` instead of pattern escaping.
 
-### 4.5. Pattern nên phân biệt chữ hoa/thường
+### 4.5. Patterns should be treated as case-sensitive
 
-Thông thường Redis glob matching **có phân biệt chữ hoa/thường**. `demo:Orders:*` và `demo:orders:*` không nên được coi là cùng một namespace. Đặt quy ước tên channel bằng lowercase ASCII và kiểm thử đường publish/subscribe để tránh tình trạng không nhận message do viết hoa khác nhau.
+Redis glob matching is normally **case-sensitive**. `demo:Orders:*` and `demo:orders:*` should not be treated as the same namespace. Standardize channel naming on lowercase ASCII and test publish/subscribe paths to avoid missed messages due to casing mismatches.
 
-## 5. Thiết kế namespace kênh cho hệ thống lớn
+## 5. Designing channel namespaces for large systems
 
-Giả sử nền tảng bán hàng có ba nhóm:
+Suppose an e-commerce platform has three groups:
 
 ```text
 demo:notify:orders:created
@@ -221,33 +221,33 @@ demo:notify:users:registered
 demo:notify:users:blocked
 ```
 
-Các subscriber:
+Subscribers:
 
-| Consumer | Pattern | Mục đích |
+| Consumer | Pattern | Purpose |
 | --- | --- | --- |
-| Order notification service | `demo:notify:orders:*` | Nhận thay đổi đơn hàng |
-| Inventory dashboard | `demo:notify:inventory:*` | Cập nhật tình trạng kho |
-| Global monitor | `demo:notify:*` | Quan sát mọi loại thông báo |
-| Exact order-created listener | `SUBSCRIBE demo:notify:orders:created` | Chỉ loại created |
+| Order notification service | `demo:notify:orders:*` | Receive order changes |
+| Inventory dashboard | `demo:notify:inventory:*` | Update stock status |
+| Global monitor | `demo:notify:*` | Observe all notification types |
+| Exact order-created listener | `SUBSCRIBE demo:notify:orders:created` | Only created events |
 
 ```mermaid
 flowchart TD
     P["PUBLISH demo:notify:orders:paid"] --> R["Redis"]
     R --> A["PSUBSCRIBE demo:notify:orders:*"]
     R --> B["PSUBSCRIBE demo:notify:*"]
-    R -.->|"Không khớp"| C["PSUBSCRIBE demo:notify:inventory:*"]
-    R -.->|"Không khớp"| D["SUBSCRIBE demo:notify:orders:created"]
+    R -.->|"No match"| C["PSUBSCRIBE demo:notify:inventory:*"]
+    R -.->|"No match"| D["SUBSCRIBE demo:notify:orders:created"]
 ```
 
-### 5.1. Quy ước đặt tên
+### 5.1. Naming conventions
 
-Một cấu trúc hữu ích:
+A useful structure:
 
 ```text
 <environment>:<service>:<entity>:<event-type>[:<scope>]
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 prod:orders:order:paid
@@ -255,32 +255,32 @@ prod:orders:order:cancelled
 prod:inventory:stock:changed
 ```
 
-Điểm cần xác định rõ trong hợp đồng:
+Details to specify clearly in the contract:
 
-- Độ ưu tiên và ý nghĩa của từng đoạn.
-- Lowercase hay mixed case.
-- Event name dùng dấu `-` hay dấu `_`.
-- Có giới hạn số segment hay không.
-- Tenant và environment có cần tách index/broker hay không.
-- Ai có quyền publish/subscribe nhóm kênh nào.
-- Có cần version hóa event schema hoặc channel name không.
+- Precedence and meaning of each segment.
+- Lowercase vs. mixed case.
+- Whether event names use `-` or `_`.
+- Whether segment count is fixed.
+- Whether tenants and environments need separate instances/brokers.
+- Who has permission to publish/subscribe to which channel groups.
+- Whether event schemas or channel names need versioning.
 
-**Namespace làm routing dễ hiểu hơn, không tự tạo cơ chế bảo mật.** Một pattern rộng có thể nghe nhiều kênh hơn ý định nếu quyền ACL cho phép.
+**Namespaces make routing clearer; they do not automatically create a security boundary.** A broad pattern can listen to more channels than intended if ACL permissions allow it.
 
-### 5.2. Tenant cần được kiểm soát ngoài tên channel
+### 5.2. Tenants must be controlled beyond channel names
 
-Ví dụ:
+Example:
 
 ```text
 tenant:42:orders:paid
 tenant:99:orders:paid
 ```
 
-`PSUBSCRIBE tenant:42:*` chỉ là logic đăng ký. Nếu một client có quyền subscribe rộng và tự gửi `PSUBSCRIBE tenant:*`, việc tách tên channel không ngăn nó thấy thông báo tenant khác. Nên cấu hình **Redis ACL cho channel** và xác thực tenant trong ứng dụng; không dùng tên channel do người dùng cung cấp làm ranh giới duy nhất.
+`PSUBSCRIBE tenant:42:*` is merely subscription logic. If a client has broad subscribe permissions and sends `PSUBSCRIBE tenant:*`, separating channel names does not stop it from seeing other tenants' notifications. Configure **Redis ACLs for channels** and validate tenants in the application; never rely on user-supplied channel names as the sole boundary.
 
-### 5.3. Một tên channel không có schema tự động
+### 5.3. A channel name has no automatic schema
 
-`PUBLISH` nhận payload dạng chuỗi/bytes. Redis không tự xác thực nó có đúng JSON, event type hoặc phiên bản schema. Một thiết kế tin cậy nên định nghĩa envelope:
+`PUBLISH` accepts string/byte payloads. Redis does not validate whether the payload is valid JSON, matches an event type, or follows a schema version. A reliable design defines an envelope:
 
 ```json
 {
@@ -294,21 +294,21 @@ tenant:99:orders:paid
 }
 ```
 
-Lợi ích: router biết loại sự kiện, có ID để chống tác động lặp nếu cần, và consumer có thể loại payload không hợp lệ. **eventId không khiến Pub/Sub tự lưu message hoặc bảo đảm replay**; đó chỉ là metadata ứng dụng có thể sử dụng.
+Benefits: the router knows the event type, has an ID to guard against duplicate effects if needed, and consumers can reject invalid payloads. **`eventId` does not make Pub/Sub store messages or guarantee replay**; it is strictly application metadata.
 
-## 6. Thực hành redis-cli với ba terminal
+## 6. Three-terminal redis-cli lab
 
-Để hiểu luồng message, dùng ba **kết nối riêng** tới cùng một Redis test. Không thực hành trên kênh production có dữ liệu nhạy cảm.
+To understand message flow, use three **separate connections** to the same test Redis. Never practice on production channels carrying sensitive data.
 
-### 6.1. Terminal A: đăng ký pattern
+### 6.1. Terminal A: subscribe to a pattern
 
-Chạy `redis-cli` dạng tương tác:
+Run `redis-cli` interactively:
 
 ```redis
 PSUBSCRIBE demo:notify:orders:*
 ```
 
-Kết quả xác nhận điển hình:
+Typical confirmation output:
 
 ```text
 1) "psubscribe"
@@ -316,11 +316,11 @@ Kết quả xác nhận điển hình:
 3) (integer) 1
 ```
 
-Điểm cần biết: số `1` là **tổng số channel + pattern subscriptions đang hoạt động trên connection A**, không phải số người đang nghe và không phải số event Redis đã gửi.
+Key point: `1` is the **total number of active channel + pattern subscriptions on connection A**, not the number of listeners and not the number of events Redis has sent.
 
-### 6.2. Terminal B: phát các message
+### 6.2. Terminal B: publish messages
 
-Trên một `redis-cli` khác:
+On another `redis-cli`:
 
 ```redis
 PUBLISH demo:notify:orders:created "O-101"
@@ -329,9 +329,9 @@ PUBLISH demo:notify:inventory:changed "SKU-1"
 PUBLISH demo:notify:orders:created:high "O-102"
 ```
 
-Terminal A nhận các message trên kênh `orders:created`, `orders:paid` và `orders:created:high`, nhưng không nhận `inventory:changed`.
+Terminal A receives messages on `orders:created`, `orders:paid`, and `orders:created:high`, but does not receive `inventory:changed`.
 
-Ví dụ phản hồi một message ở A:
+Example message response in A:
 
 ```text
 1) "pmessage"
@@ -340,42 +340,42 @@ Ví dụ phản hồi một message ở A:
 4) "O-101"
 ```
 
-### 6.3. Terminal C: đăng ký chính xác
+### 6.3. Terminal C: exact subscription
 
-Trong một kết nối `redis-cli` thứ ba:
+In a third `redis-cli` connection:
 
 ```redis
 SUBSCRIBE demo:notify:orders:paid
 ```
 
-Sau đó Terminal B lại gửi:
+Then Terminal B publishes again:
 
 ```redis
 PUBLISH demo:notify:orders:paid "O-103"
 ```
 
-Terminal A nhận dạng `pmessage` với cả pattern và channel, còn Terminal C nhận dạng `message` theo channel chính xác.
+Terminal A receives a `pmessage` containing both the pattern and channel, whereas Terminal C receives a `message` for the exact channel.
 
-### 6.4. Tại sao cần các terminal riêng?
+### 6.4. Why separate terminals are needed
 
-Khi connection dùng **RESP2** đã vào trạng thái subscribe, nó không thể chạy tùy ý `SET`, `GET`, `PUBLISH` như connection command thông thường. Các lệnh cho phép trong trạng thái đó gồm `SUBSCRIBE`, `PSUBSCRIBE`, `UNSUBSCRIBE`, `PUNSUBSCRIBE`, `PING`, `QUIT`, `RESET` (và các lệnh sharded tương ứng trên bản Redis hỗ trợ).
+Once a **RESP2** connection enters the subscribed state, it cannot arbitrarily run `SET`, `GET`, or `PUBLISH` like a regular command connection. Allowed commands in that state include `SUBSCRIBE`, `PSUBSCRIBE`, `UNSUBSCRIBE`, `PUNSUBSCRIBE`, `PING`, `QUIT`, `RESET` (and corresponding sharded commands on supported Redis versions).
 
-Với **RESP3**, Redis cho phép client gửi những lệnh khác khi đang subscribed; tuy vậy, trong ứng dụng Java, vẫn nên có **kết nối Pub/Sub riêng** để tránh lẫn vòng đọc push message với request/response thông thường và để quản lý đóng/mở rõ ràng.
+With **RESP3**, Redis permits clients to send other commands while subscribed; nevertheless, in a Java application, you should still use a **dedicated Pub/Sub connection** to avoid mixing the push-message read loop with regular request/response traffic and to manage open/close lifecycles cleanly.
 
-## 7. Định dạng phản hồi: message, pmessage và acknowledgements
+## 7. Response formats: message, pmessage, and acknowledgments
 
-Redis Pub/Sub sử dụng các loại thông báo khác nhau:
+Redis Pub/Sub uses distinct notification types:
 
-| Loại | Các phần tử/giá trị chính | Khi xuất hiện |
+| Type | Key elements/values | When it appears |
 | --- | --- | --- |
-| `subscribe` | `subscribe, channel, count` | Xác nhận đăng ký channel trực tiếp |
-| `psubscribe` | `psubscribe, pattern, count` | Xác nhận đăng ký pattern |
-| `message` | `message, channel, payload` | Message qua subscription chính xác |
-| `pmessage` | `pmessage, pattern, channel, payload` | Message qua pattern |
-| `unsubscribe` | `unsubscribe, channel, count` | Xác nhận gỡ channel |
-| `punsubscribe` | `punsubscribe, pattern, count` | Xác nhận gỡ pattern |
+| `subscribe` | `subscribe, channel, count` | Exact channel subscription ACK |
+| `psubscribe` | `psubscribe, pattern, count` | Pattern subscription ACK |
+| `message` | `message, channel, payload` | Message via exact subscription |
+| `pmessage` | `pmessage, pattern, channel, payload` | Message via pattern |
+| `unsubscribe` | `unsubscribe, channel, count` | Channel removal ACK |
+| `punsubscribe` | `punsubscribe, pattern, count` | Pattern removal ACK |
 
-Sơ đồ dữ liệu:
+Data flow diagram:
 
 ```text
 Publisher:
@@ -391,19 +391,19 @@ Pattern subscriber:
    "O-101"]
 ```
 
-### 7.1. Pattern khác channel
+### 7.1. Pattern differs from channel
 
-Trong `pmessage`:
+In `pmessage`:
 
-- `pattern` là **mẫu gốc đã đăng ký**, chẳng hạn `demo:notify:orders:*`.
-- `channel` là **tên kênh thực sự được publisher sử dụng**, chẳng hạn `demo:notify:orders:paid`.
-- `payload` là message publisher gửi, không phải giá trị của một Redis key.
+- `pattern` is the **original registered pattern**, such as `demo:notify:orders:*`.
+- `channel` is the **actual channel name used by the publisher**, such as `demo:notify:orders:paid`.
+- `payload` is the message sent by the publisher, not the value of a Redis key.
 
-Nếu dùng `pattern` làm tên sự kiện, router sẽ chỉ thấy `demo:notify:orders:*` cho mọi message, không thể phân biệt created với paid. **Định tuyến nghiệp vụ thường phải dựa trên `channel` thực tế**; `pattern` có ích để biết subscription nào gây ra lần nhận đó.
+If you use `pattern` as the event name, the router will only see `demo:notify:orders:*` for every message and won't be able to distinguish `created` from `paid`. **Business routing must normally be based on the actual `channel`**; `pattern` is useful to know which subscription triggered the delivery.
 
-### 7.2. Count là tổng subscription của một connection
+### 7.2. Count is the connection's total subscriptions
 
-Giả sử cùng connection thực hiện:
+Suppose the same connection executes:
 
 ```redis
 SUBSCRIBE demo:notify:orders:paid
@@ -411,29 +411,29 @@ PSUBSCRIBE demo:notify:orders:*
 PSUBSCRIBE demo:notify:inventory:*
 ```
 
-Giá trị `count` trong các phản hồi xác nhận tương ứng thường tăng lên 1, 2, 3 khi đó là ba subscription mới. Nó **không** phản ánh số subscriber trong cả Redis hoặc số message đang chờ.
+The `count` value in the respective confirmation replies typically increases to 1, 2, 3 when these are three new subscriptions. It does **not** reflect total subscribers across Redis or pending message count.
 
-Chỉ khi tất cả channel và pattern subscriptions đều được gỡ thì count về `0`. Gỡ một pattern không có nghĩa connection đã hết ở trạng thái subscribed nếu còn subscription khác.
+Only when all channel and pattern subscriptions are removed does `count` drop to `0`. Removing a single pattern does not exit the subscribed state if other subscriptions remain.
 
-## 8. Subscription chồng lấn: một lần publish có thể nhận nhiều lần
+## 8. Overlapping subscriptions: one publish can be received multiple times
 
-Đây là bẫy quan trọng của `PSUBSCRIBE`.
+This is an important trap with `PSUBSCRIBE`.
 
-### 8.1. Hai pattern trùng phạm vi
+### 8.1. Two patterns with overlapping scope
 
-Trên **cùng một connection**:
+On **the same connection**:
 
 ```redis
 PSUBSCRIBE demo:notify:orders:* demo:notify:*
 ```
 
-Publisher phát một lần:
+The publisher publishes once:
 
 ```redis
 PUBLISH demo:notify:orders:paid "O-501"
 ```
 
-Vì channel khớp **cả hai pattern**, connection có thể nhận hai thông báo `pmessage`:
+Because the channel matches **both patterns**, the connection can receive two `pmessage` notifications:
 
 ```text
 ["pmessage", "demo:notify:orders:*",
@@ -443,16 +443,16 @@ Vì channel khớp **cả hai pattern**, connection có thể nhận hai thông 
  "demo:notify:orders:paid", "O-501"]
 ```
 
-Không được kết luận có hai lần `PUBLISH`. Redis phân phối theo **các subscription khớp**, nên một publish duy nhất cũng có thể tạo nhiều callback phía Java.
+Do not conclude there were two `PUBLISH` calls. Redis dispatches per **matching subscription**, so even a single publish can trigger multiple Java callbacks.
 
-### 8.2. Vừa SUBSCRIBE vừa PSUBSCRIBE
+### 8.2. Both SUBSCRIBE and PSUBSCRIBE
 
 ```redis
 SUBSCRIBE demo:notify:orders:paid
 PSUBSCRIBE demo:notify:orders:*
 ```
 
-Khi publisher gửi lên `demo:notify:orders:paid`, kết nối có thể nhận:
+When a publisher sends to `demo:notify:orders:paid`, the connection can receive:
 
 ```text
 ["message",  "demo:notify:orders:paid", "O-502"]
@@ -460,92 +460,92 @@ Khi publisher gửi lên `demo:notify:orders:paid`, kết nối có thể nhận
  "demo:notify:orders:paid", "O-502"]
 ```
 
-Một callback `onMessage` và một callback `onPMessage` có thể cùng được gọi trên một message nghiệp vụ.
+Both an `onMessage` callback and an `onPMessage` callback can fire for a single business message.
 
-### 8.3. Hệ quả đối với side effect
+### 8.3. Consequences for side effects
 
-Nếu subscriber làm việc có side effect:
+If the subscriber performs actions with side effects:
 
 ```text
-onMessage:  gửi email xác nhận
-onPMessage: gửi email xác nhận
+onMessage:  send confirmation email
+onPMessage: send confirmation email
 ```
 
-người dùng có thể nhận **hai email** dù chỉ một lần `PUBLISH`. Giải pháp:
+the user could receive **two emails** from a single `PUBLISH`. Solutions:
 
-- Thiết kế pattern subscriptions **không chồng lấn** khi có thể.
-- Chỉ định rõ một handler chịu trách nhiệm side effect.
-- Dùng `eventId` và kho deduplication chính xác nếu nghiệp vụ không chấp nhận lặp.
-- Không xem điều kiện “chỉ một client Pub/Sub” là bảo đảm chỉ xử lý một lần.
+- Design **non-overlapping** pattern subscriptions whenever possible.
+- Designate a single handler responsible for side effects.
+- Use `eventId` and an accurate deduplication store if the business logic cannot tolerate duplicates.
+- Do not treat "only one Pub/Sub client" as a guarantee of once-only processing.
 
-Ngoài overlap, publisher có thể phát lặp và subscriber có thể reconnect làm thay đổi thời điểm nhận. Nếu tác động bắt buộc đúng một lần, cần cơ chế giao dịch/idempotency độc lập.
+Beyond overlap, publishers can republish and subscribers can reconnect, altering delivery timing. If an effect must happen strictly once, an independent transaction/idempotency mechanism is required.
 
-### 8.4. Không dùng PUBLISH count làm ACK xử lý
+### 8.4. Do not use PUBLISH count as a processing ACK
 
-`PUBLISH` trả một số nguyên phản ánh việc phân phối message tới các subscriber theo quy tắc Redis. Nó **không** có nghĩa bao nhiêu email được gửi thành công, bao nhiêu database transaction đã commit hay bao nhiêu consumer đã xử lý xong.
+`PUBLISH` returns an integer reflecting message distribution to subscribers per Redis rules. It **does not** indicate how many emails were successfully sent, how many database transactions committed, or how many consumers finished processing.
 
-Đặc biệt khi có subscription chồng lấn và Redis Cluster, không suy từ một giá trị trả về thành **số event nghiệp vụ được thực thi đúng một lần**.
+Especially with overlapping subscriptions and Redis Cluster, never infer the number of **business events executed once** from a single return count.
 
-## 9. PUNSUBSCRIBE: gỡ đúng mẫu
+## 9. PUNSUBSCRIBE: removing exact patterns
 
-Cú pháp:
+Syntax:
 
 ```redis
 PUNSUBSCRIBE [pattern ...]
 ```
 
-Trên connection đã có các pattern:
+On a connection holding these patterns:
 
 ```redis
 PSUBSCRIBE demo:notify:orders:* demo:notify:inventory:*
 ```
 
-Để ngừng nhận nhóm orders:
+To stop receiving the orders group:
 
 ```redis
 PUNSUBSCRIBE demo:notify:orders:*
 ```
 
-Connection vẫn nhận inventory nếu pattern `demo:notify:inventory:*` còn được đăng ký. Nếu không truyền đối số:
+The connection still receives inventory events if `demo:notify:inventory:*` remains registered. With no arguments:
 
 ```redis
 PUNSUBSCRIBE
 ```
 
-Redis gỡ **tất cả pattern subscriptions** của connection, nhưng không tự gỡ các channel subscriptions đã đăng ký bằng `SUBSCRIBE`.
+Redis removes **all pattern subscriptions** on the connection, without automatically removing exact channel subscriptions registered via `SUBSCRIBE`.
 
-### 9.1. PUNSUBSCRIBE khác UNSUBSCRIBE
+### 9.1. PUNSUBSCRIBE differs from UNSUBSCRIBE
 
-| Lệnh | Gỡ cái gì? |
+| Command | What does it remove? |
 | --- | --- |
-| `PUNSUBSCRIBE demo:notify:orders:*` | Chỉ pattern đúng chuỗi này |
-| `PUNSUBSCRIBE` | Tất cả pattern của connection |
-| `UNSUBSCRIBE demo:notify:orders:paid` | Chỉ channel cụ thể |
-| `UNSUBSCRIBE` | Tất cả channel subscriptions trực tiếp |
+| `PUNSUBSCRIBE demo:notify:orders:*` | Only this exact pattern string |
+| `PUNSUBSCRIBE` | All patterns on the connection |
+| `UNSUBSCRIBE demo:notify:orders:paid` | Only this specific channel |
+| `UNSUBSCRIBE` | All direct channel subscriptions |
 
-Nếu client vừa có exact-channel vừa có pattern subscription, muốn kết thúc hết phải gỡ cả hai loại. Trên Redis 6.2+, `RESET` là một cách đưa connection ra khỏi trạng thái subscribed, nhưng trên client Java cần dùng API tương ứng và quản lý resource phù hợp.
+If a client holds both exact-channel and pattern subscriptions, ending all of them requires removing both types. On Redis 6.2+, `RESET` is a way to take a connection out of the subscribed state, though in Java clients you should use the proper API and manage resources cleanly.
 
-### 9.2. Gỡ pattern không dùng cú pháp “ngược phủ định”
+### 9.2. Removing a pattern does not act as a "negative filter"
 
-`PUNSUBSCRIBE demo:notify:orders:*` gỡ **subscription có chuỗi pattern đó**, không có nghĩa “hãy xóa mọi subscription nào đang khớp một channel orders bất kỳ”. Nếu client từng đăng ký thêm `demo:notify:*`, pattern rộng này **vẫn tiếp tục nhận** các message orders cho tới khi nó cũng được gỡ.
+`PUNSUBSCRIBE demo:notify:orders:*` removes **the subscription matching that pattern string**; it does not mean "remove every subscription matching any orders channel". If the client also subscribed to `demo:notify:*`, that broader pattern **continues receiving** orders messages until it is also removed.
 
-Đừng xem `PUNSUBSCRIBE` là thao tác xóa Redis key hoặc thay đổi payload đã publish. Nó chỉ thay đổi danh sách subscription trên connection.
+Do not mistake `PUNSUBSCRIBE` for deleting a Redis key or altering published payloads. It only updates the connection's subscription list.
 
-### 9.3. Giới hạn khi thử PUNSUBSCRIBE từ redis-cli
+### 9.3. Limitation when testing PUNSUBSCRIBE from redis-cli
 
-Trong chế độ subscribed tương tác, một số phiên bản `redis-cli` chỉ hiển thị luồng message và dùng **Ctrl+C để thoát**, không cho nhập tiếp `PUNSUBSCRIBE` như một command line bình thường, dù Redis server vẫn hỗ trợ lệnh đó ở trạng thái subscribed. Đó là **giới hạn giao diện CLI**, không phải hạn chế của giao thức Redis.
+In interactive subscribed mode, some `redis-cli` versions only display the incoming message stream and use **Ctrl+C to exit**, disallowing typing `PUNSUBSCRIBE` like a normal prompt even though the Redis server supports that command while subscribed. That is a **CLI interface limitation**, not a Redis protocol restriction.
 
-Nếu muốn thực hành gỡ một pattern nhưng giữ connection:
+To practice removing one pattern while keeping the connection open:
 
-- Sử dụng một Redis client có API `punsubscribe` cho connection đang nghe.
-- Trong code Java, yêu cầu listener gỡ đúng pattern khi cần.
-- Dùng `redis-cli` để quan sát kết quả một cách an toàn; thoát bằng Ctrl+C khi kết thúc thử nghiệm.
+- Use a Redis client that provides a `punsubscribe` API on the listening connection.
+- In Java code, instruct the listener to remove the exact pattern when needed.
+- Use `redis-cli` safely for observation; exit with Ctrl+C when finished experimenting.
 
-Không mở một `redis-cli` mới và gọi `PUNSUBSCRIBE` với kỳ vọng gỡ subscription của kết nối cũ: danh sách subscriptions gắn với **từng connection**.
+Do not open a second `redis-cli` and call `PUNSUBSCRIBE` expecting to remove the first connection's subscriptions: subscription lists belong to **individual connections**.
 
-## 10. PUBSUB CHANNELS, NUMSUB và NUMPAT: kiểm tra đúng chỉ số
+## 10. PUBSUB CHANNELS, NUMSUB, and NUMPAT: checking the right metrics
 
-Redis cung cấp các lệnh introspection để quan sát Pub/Sub:
+Redis provides introspection commands to observe Pub/Sub:
 
 ```redis
 PUBSUB CHANNELS
@@ -554,93 +554,93 @@ PUBSUB NUMSUB demo:notify:orders:paid
 PUBSUB NUMPAT
 ```
 
-Các lệnh này chạy từ **connection điều khiển riêng** (không cần chính connection đang nhận push message).
+Run these from a **separate control connection** (not the connection actively receiving push messages).
 
-| Lệnh | Thông tin trả về | Điểm dễ nhầm |
+| Command | Information returned | Common confusion |
 | --- | --- | --- |
-| `PUBSUB CHANNELS [pattern]` | Các **channel trực tiếp** đang có ít nhất một exact subscriber, có thể lọc tên bằng glob | **Không liệt kê** channel chỉ có pattern subscriber |
-| `PUBSUB NUMSUB channel...` | Số client **SUBSCRIBE trực tiếp** mỗi channel | **Không cộng** các client chỉ dùng PSUBSCRIBE |
-| `PUBSUB NUMPAT` | Số **mẫu pattern khác nhau** mà client đang đăng ký | Không phải số client và không phải số message |
+| `PUBSUB CHANNELS [pattern]` | **Direct channels** currently having at least one exact subscriber, filterable by glob | **Does not list** channels with only pattern subscribers |
+| `PUBSUB NUMSUB channel...` | Number of clients **directly SUBSCRIBEd** per channel | **Does not add** clients using only PSUBSCRIBE |
+| `PUBSUB NUMPAT` | Number of **distinct patterns** subscribed to by clients | Not client count and not message count |
 
-### 10.1. Tại sao NUMSUB có thể trả 0 mà PSUBSCRIBE vẫn hoạt động?
+### 10.1. Why can NUMSUB return 0 while PSUBSCRIBE still works?
 
-Giả sử hệ thống chỉ có:
+Suppose the system only has:
 
 ```redis
 PSUBSCRIBE demo:notify:orders:*
 ```
 
-và không ai gọi `SUBSCRIBE demo:notify:orders:paid`. Lúc này:
+and nobody called `SUBSCRIBE demo:notify:orders:paid`. Now:
 
 ```redis
 PUBSUB NUMSUB demo:notify:orders:paid
 ```
 
-có thể trả số `0` cho channel đó, dù pattern subscriber **vẫn nhận** message khi publish tới `demo:notify:orders:paid`. Đây là hành vi **đúng theo định nghĩa của NUMSUB**, không phải bằng chứng Redis làm mất subscription.
+can return `0` for that channel, even though the pattern subscriber **still receives** messages published to `demo:notify:orders:paid`. This is **expected behavior by NUMSUB's definition**, not evidence that Redis dropped the subscription.
 
-Tương tự, `PUBSUB CHANNELS "demo:notify:*"` có thể trả danh sách rỗng nếu chỉ có pattern subscribers.
+Similarly, `PUBSUB CHANNELS "demo:notify:*"` can return an empty list when only pattern subscribers exist.
 
-### 10.2. NUMPAT đếm unique patterns, không đếm client
+### 10.2. NUMPAT counts unique patterns, not clients
 
-Nếu ba connection cùng đăng ký đúng pattern:
+If three connections all subscribe to the exact same pattern:
 
 ```text
 demo:notify:orders:*
 ```
 
-thì `PUBSUB NUMPAT` có thể là **1** do chỉ có **một pattern khác nhau** trong các subscriptions, dù cả ba client có đăng ký. Nếu một client đăng ký thêm `demo:notify:inventory:*`, số unique patterns có thể thành `2`.
+then `PUBSUB NUMPAT` can be **1** because there is only **one distinct pattern** among active subscriptions, even though three clients subscribed. If one client additionally subscribes to `demo:notify:inventory:*`, the unique pattern count can become `2`.
 
-Vì vậy không dùng `PUBSUB NUMPAT` làm số lượng instance đang chạy. Để theo dõi sức khỏe subscriber, mỗi application cần tự có health signal, số callback, số reconnect và tuổi message nhận gần nhất.
+Therefore, do not use `PUBSUB NUMPAT` as the count of running instances. To monitor subscriber health, each application should expose its own health signal, callback counts, reconnect counts, and last-received message age.
 
-### 10.3. Thông tin trong Redis Cluster mang tính cục bộ theo node
+### 10.3. Info in Redis Cluster is node-local
 
-Ở Redis Cluster, các lệnh `PUBSUB CHANNELS`, `PUBSUB NUMSUB` và `PUBSUB NUMPAT` báo **trạng thái Pub/Sub của node được hỏi**, không phải một bảng tổng hợp tự động toàn cluster. Cần hiểu topology và query các node liên quan khi xây dashboard vận hành.
+In Redis Cluster, `PUBSUB CHANNELS`, `PUBSUB NUMSUB`, and `PUBSUB NUMPAT` report the **Pub/Sub state of the queried node**, not an automatically aggregated cluster-wide table. Understand the topology and query relevant nodes when building operational dashboards.
 
-## 11. Kiểu kết nối và trạng thái subscribed
+## 11. Connection types and subscribed state
 
-Một Redis connection có hai dòng công việc khác nhau:
+A Redis connection serves two distinct workloads:
 
-- **Request/response:** `GET`, `SET`, `PUBLISH`, kiểm tra `PUBSUB`.
-- **Streaming/push:** `SUBSCRIBE` hoặc `PSUBSCRIBE` để liên tục nhận message.
+- **Request/response:** `GET`, `SET`, `PUBLISH`, inspecting `PUBSUB`.
+- **Streaming/push:** `SUBSCRIBE` or `PSUBSCRIBE` to continuously receive messages.
 
-Thực hành tốt trong Java:
+Best practices in Java:
 
-1. Một connection riêng cho vòng `psubscribe` có thể chặn trong thời gian dài.
-2. Connection/connection pool khác cho publisher và các lệnh dữ liệu.
-3. Callback tránh công việc nặng kéo dài và có xử lý exception.
-4. Có lifecycle rõ cho khởi động, shutdown, unsubscribe và reconnect.
-5. Có health-check riêng; **TCP connected** không đồng nghĩa subscription đã được xác nhận.
+1. One dedicated connection for the potentially long-blocking `psubscribe` loop.
+2. A separate connection / connection pool for publishers and data commands.
+3. Keep callbacks free of long-running heavy work and wrap them with exception handling.
+4. Maintain a clear lifecycle for startup, shutdown, unsubscribing, and reconnecting.
+5. Implement dedicated health checks; **TCP connected** does not mean subscriptions have been confirmed.
 
-### 11.1. Subscribe acknowledgment là một mốc quan trọng
+### 11.1. Subscribe acknowledgment is a critical milestone
 
-Giả sử publisher gửi message trước khi subscriber nhận được phản hồi `psubscribe`. Không có lý do để giả định message ấy sẽ được phát lại sau khi đăng ký hoàn tất.
+Suppose a publisher sends a message before the subscriber receives the `psubscribe` reply. There is no reason to assume that message will be replayed after registration finishes.
 
-Nếu một test cần giao đúng thời điểm, hãy **đợi sự kiện xác nhận `onPSubscribe`** rồi mới publish. Cách này giúp test ổn định, nhưng **không biến Pub/Sub thành lưu bền** khi mất kết nối giữa các thời điểm.
+If a test requires exact timing, **wait for the `onPSubscribe` confirmation event** before publishing. This makes tests deterministic, though it **does not turn Pub/Sub into durable storage** across disconnections.
 
-### 11.2. Khi reconnect cần đăng ký lại
+### 11.2. Re-subscribing is required on reconnect
 
-Nếu connection bị ngắt, các subscription gắn với connection đó chấm dứt. Client hoặc thư viện có thể tự reconnect tùy thiết kế, nhưng logic ứng dụng cần bảo đảm:
+If a connection drops, subscriptions bound to that connection terminate. The client or library may auto-reconnect depending on design, but application logic must ensure:
 
-- Khi kết nối mới mở, **gửi lại** tất cả pattern cần nghe.
-- Đợi xác nhận đăng ký và cập nhật trạng thái readiness.
-- Trong thời gian offline, **không có replay** những message đã publish.
-- Tránh tạo **hai subscriber connection** nghe cùng pattern khi thay thế connection cũ, nếu handler side effect không muốn nhân đôi.
-- Giới hạn retry/backoff để không làm bùng kết nối khi Redis gặp sự cố.
+- When the new connection opens, **re-send** all patterns to listen to.
+- Wait for subscription confirmation and update readiness state.
+- During offline intervals, there is **no replay** of published messages.
+- Avoid creating **two subscriber connections** listening to the same pattern when replacing an old connection if side-effect handlers must not duplicate.
+- Cap retries/backoff to prevent connection storms when Redis has an outage.
 
-### 11.3. Thứ tự message
+### 11.3. Message ordering
 
-Redis phân phối message tới subscriber theo thứ tự được publish trong luồng hoạt động bình thường. Tuy nhiên, không nên mở rộng thành cam kết **thứ tự toàn cục theo thời điểm sự kiện nghiệp vụ** khi nhiều publisher, kết nối và network cùng tham gia.
+Redis delivers messages to subscribers in publish order during normal operation. However, do not extend that into a guarantee of **global business-event timestamp order** when multiple publishers, connections, and networks are involved.
 
-Nếu cần xử lý đúng thứ tự thay đổi của một entity:
+If you need strict ordering of changes for an entity:
 
-- Đưa **sequence/version** trong payload.
-- Kiểm tra event đến muộn hoặc bị lặp.
-- Dùng luồng bền vững với cơ chế offset/ID nếu cần replay.
-- Không kết luận thứ tự chỉ từ thời gian nhận callback ở nhiều thread.
+- Include **sequence/version** in the payload.
+- Check for late-arriving or duplicate events.
+- Use a durable stream with offset/IDs if replay is needed.
+- Do not infer order solely from callback arrival times across multiple threads.
 
-## 12. Java với Jedis: PSUBSCRIBE và onPMessage
+## 12. Java with Jedis: PSUBSCRIBE and onPMessage
 
-Ví dụ dùng **Jedis** với `JedisPubSub`. API `psubscribe(listener, patterns...)` chặn thread gọi cho đến khi subscription được hủy hoặc connection chấm dứt; vì vậy nên chạy trong một worker/thread chuyên dụng trong ứng dụng thực tế.
+Example using **Jedis** with `JedisPubSub`. The `psubscribe(listener, patterns...)` API blocks the calling thread until subscriptions are canceled or the connection ends; therefore, run it on a dedicated worker/thread in real applications.
 
 ```java
 import redis.clients.jedis.Jedis;
@@ -658,7 +658,7 @@ public final class PatternNotificationSubscriber {
         @Override
         public void onPMessage(
                 String pattern, String channel, String message) {
-            // Khong dung pattern de thay cho ten channel thuc.
+            // Do not use pattern as a substitute for the actual channel name.
             if ("demo:notify:orders:created".equals(channel)) {
                 onOrderCreated(message);
             } else if ("demo:notify:orders:paid".equals(channel)) {
@@ -676,7 +676,7 @@ public final class PatternNotificationSubscriber {
 
         private void onOrderCreated(String jsonPayload) {
             System.out.println("created event received");
-            // Parse/validate payload va day cong viec sang worker phu hop.
+            // Parse/validate payload and dispatch work to an appropriate worker.
         }
 
         private void onOrderPaid(String jsonPayload) {
@@ -691,26 +691,26 @@ public final class PatternNotificationSubscriber {
     public static void main(String[] args) {
         RoutingListener listener = new RoutingListener();
 
-        // Dung mot Redis connection rieng cho subscription dai han.
+        // Use a separate Redis connection for long-lived subscriptions.
         try (Jedis subscriber = new Jedis("localhost", 6379)) {
             subscriber.psubscribe(listener, "demo:notify:orders:*");
-            // Loi goi nay block cho den khi unsubscribe/disconnect.
+            // This call blocks until unsubscribe/disconnect.
         }
     }
 }
 ```
 
-Với API này:
+With this API:
 
-- `onPSubscribe` là xác nhận đã đăng ký một pattern.
-- `onPMessage` nhận **pattern, channel, payload**.
-- `onPUnsubscribe` phản ánh việc gỡ pattern.
-- `Jedis.psubscribe(...)` thường chạy dạng blocking; không gọi trên request-handling thread của web server.
-- `listener.punsubscribe(...)` có thể dùng trong quy trình đóng để gỡ pattern đúng cách (kiểm tra cách client version xử lý concurrency).
+- `onPSubscribe` confirms registration of a pattern.
+- `onPMessage` receives **pattern, channel, payload**.
+- `onPUnsubscribe` reflects pattern removal.
+- `Jedis.psubscribe(...)` runs blocking; never invoke it on a web server's request-handling thread.
+- `listener.punsubscribe(...)` can be called during shutdown to cleanly remove patterns (check how your client version handles concurrency).
 
-Ví dụ sử dụng Redis local không có xác thực chỉ để học. Trong production cần TLS, username/password hoặc cơ chế auth, timeout, backoff và kiểm soát quyền. Không in payload khách hàng thật vào log.
+This example uses unauthenticated local Redis strictly for learning. In production, enforce TLS, username/password or auth mechanisms, timeouts, backoff, and access controls. Do not log real customer payloads.
 
-### 12.1. Publisher Java dùng connection khác
+### 12.1. Java publisher uses a different connection
 
 ```java
 import redis.clients.jedis.Jedis;
@@ -730,47 +730,47 @@ public final class NotificationPublisher {
 }
 ```
 
-`recipients` là tín hiệu phân phối Redis, **không** phải số người dùng đã xem thông báo hoặc số business handler xử lý xong.
+`recipients` is a Redis delivery count signal, **not** the number of users who saw the notification or business handlers that finished.
 
-### 12.2. Không làm side effect chậm trong callback
+### 12.2. Do not execute slow side effects in callbacks
 
-Nếu `onPMessage` thực hiện một HTTP request kéo dài nhiều giây hoặc ghi database chậm, vòng nhận Pub/Sub có thể bị nghẽn. Cần cân nhắc:
+If `onPMessage` makes a multi-second HTTP request or slow database write, the Pub/Sub receive loop can stall. Consider:
 
-- Giải mã nhanh và **đưa sang bounded worker queue**.
-- Khi queue đầy, có policy rõ ràng về drop, cảnh báo hoặc chuyển sang nguồn bền vững.
-- Theo dõi backlog và tốc độ xử lý, tránh một subscriber chiếm hàng trăm MB message chưa xử lý.
-- Không giả vờ queue in-memory là kho bền vững sau crash.
+- Decoding quickly and **handing off to a bounded worker queue**.
+- Having a clear policy when the queue is full: drop, alert, or fall back to a durable source.
+- Monitoring backlog and processing throughput so one subscriber doesn't accumulate hundreds of MB of unprocessed messages.
+- Never pretending an in-memory queue is durable storage across crashes.
 
-Với những event **không được mất**, nên thiết kế từ đầu bằng Streams/consumer group hoặc message broker có persistence, thay vì chỉ thêm một queue in-memory sau `PSUBSCRIBE`.
+For events that **must never be lost**, design from the start with Streams/consumer groups or a persistent message broker rather than merely adding an in-memory queue behind `PSUBSCRIBE`.
 
-### 12.3. Định tuyến từ channel hay từ eventType?
+### 12.3. Route by channel or by eventType?
 
-Hai lựa chọn đều có chỗ dùng:
+Both options have a place:
 
-1. **Định tuyến theo channel:** `demo:notify:orders:paid` → handler paid.
-2. **Định tuyến theo envelope:** đọc `eventType="order.paid"` trong JSON.
+1. **Route by channel:** `demo:notify:orders:paid` → paid handler.
+2. **Route by envelope:** read `eventType="order.paid"` from JSON.
 
-Một thiết kế chắc chắn nên kiểm tra **sự nhất quán giữa hai thông tin**: ví dụ payload `eventType="order.cancelled"` nhưng channel là `orders:paid` có thể là bug hoặc dữ liệu không đáng tin. Không thực hiện side effect theo một thông tin đơn lẻ chưa xác thực.
+A robust design checks **consistency between both**: e.g., payload `eventType="order.cancelled"` arriving on `orders:paid` signals a bug or untrusted data. Never trigger side effects based on a single unvalidated field.
 
-### 12.4. Idempotency không được giải quyết bằng Jedis callback
+### 12.4. Idempotency is not solved by Jedis callbacks
 
-Hai callback có cùng payload không thể tự xác định đó là:
+Two callbacks with identical payloads cannot tell you on their own whether it was:
 
-- Một publish được khớp bởi hai pattern.
-- Hai lần publish của publisher.
-- Hai sự kiện khác nhau nhưng có cùng dữ liệu nghiệp vụ.
+- One publish matched by two patterns.
+- Two publishes from the publisher.
+- Two distinct events carrying identical business data.
 
-Đối với side effect phải tránh lặp, cần **event ID và cơ chế đánh dấu xử lý chính xác** theo hợp đồng (database unique constraint, idempotency ledger hoặc tương đương). Không lưu marker bằng thao tác kiểm tra–ghi rời rạc rồi giả định an toàn với concurrency.
+For side effects that must avoid duplication, you need an **event ID and an exact processing-marker mechanism** per contract (database unique constraint, idempotency ledger, or equivalent). Do not store markers using separate check-then-write operations while assuming concurrency safety.
 
-## 13. Redis Cluster: global Pub/Sub và sharded Pub/Sub
+## 13. Redis Cluster: global Pub/Sub and sharded Pub/Sub
 
-Trong Redis Cluster, **global Pub/Sub** dùng `PUBLISH`/`SUBSCRIBE`/`PSUBSCRIBE` có thể phân phối message qua các node. Redis chuyển message theo cơ chế cluster để các subscriber trên node khác cũng nhận được khi chúng đăng ký phù hợp.
+In Redis Cluster, **global Pub/Sub** using `PUBLISH`/`SUBSCRIBE`/`PSUBSCRIBE` can deliver messages across nodes. Redis forwards messages via cluster mechanisms so subscribers on other nodes still receive them when appropriately subscribed.
 
-Đánh đổi: với tải Pub/Sub cao, đặc biệt số kênh, nhiều subscriber và nhiều pattern, việc chuyển message rộng trong cluster có thể làm tăng lưu lượng inter-node.
+Trade-off: under high Pub/Sub load—especially many channels, subscribers, and patterns—cluster-wide message forwarding can increase inter-node traffic.
 
-### 13.1. Sharded Pub/Sub từ Redis 7.0
+### 13.1. Sharded Pub/Sub from Redis 7.0
 
-Redis 7.0 bổ sung:
+Redis 7.0 added:
 
 ```redis
 SSUBSCRIBE shard-channel [shard-channel ...]
@@ -778,38 +778,38 @@ SPUBLISH shard-channel message
 SUNSUBSCRIBE [shard-channel ...]
 ```
 
-*Sharded Pub/Sub* định tuyến theo hash slot của **shard channel**, nhằm hạn chế phạm vi phân phối trong Cluster. Nó không phải một cách viết khác của `PSUBSCRIBE`.
+*Sharded Pub/Sub* routes by the hash slot of the **shard channel**, limiting propagation scope within Cluster. It is not an alternative syntax for `PSUBSCRIBE`.
 
-| Nhu cầu | Global Pub/Sub | Sharded Pub/Sub |
+| Requirement | Global Pub/Sub | Sharded Pub/Sub |
 | --- | --- | --- |
-| Subscribe theo tên channel chính xác | `SUBSCRIBE` | `SSUBSCRIBE` |
+| Subscribe by exact channel name | `SUBSCRIBE` | `SSUBSCRIBE` |
 | Publish | `PUBLISH` | `SPUBLISH` |
-| Subscribe theo wildcard/glob | **`PSUBSCRIBE`** | Không có `SPSUBSCRIBE` tương đương |
-| Phân phối trong Cluster | Có thể lan rộng giữa các node | Theo shard/slot liên quan |
-| Lưu bền, replay | Không | Không |
+| Subscribe by wildcard/glob | **`PSUBSCRIBE`** | No `SPSUBSCRIBE` equivalent |
+| Propagation in Cluster | Can spread across nodes | Scoped to relevant shard/slot |
+| Durability, replay | No | No |
 
-**Không kỳ vọng `PSUBSCRIBE demo:*` nhận message từ `SPUBLISH demo:x ...`**: các lệnh này thuộc các cơ chế Pub/Sub khác nhau. Nếu workload muốn cả wildcard routing và sharded messaging, phải thiết kế cầu nối hoặc danh sách shard channels cụ thể, rồi kiểm tra hiệu năng/đúng đắn.
+**Do not expect `PSUBSCRIBE demo:*` to receive messages from `SPUBLISH demo:x ...`**: these commands belong to different Pub/Sub mechanisms. If a workload needs both wildcard routing and sharded messaging, you must design a bridge or explicit list of shard channels, then verify performance and correctness.
 
-### 13.2. Count trong Cluster
+### 13.2. Counts in Cluster
 
-Tài liệu Redis lưu ý:
+Redis documentation notes:
 
-- `PUBLISH` trong Cluster có thể gửi message tới subscriber trên các node khác, nhưng **số client trả về chỉ tính trên node nhận lệnh publish**, không đại diện tổng subscriber trong cluster.
-- `PUBSUB CHANNELS`, `NUMSUB`, `NUMPAT` báo phạm vi **node đang được hỏi**.
-- Không dùng số này để tính số worker đã xử lý event toàn hệ thống.
+- `PUBLISH` in Cluster can deliver messages to subscribers on other nodes, but **the returned client count only counts clients on the node that received the publish command**, not total cluster subscribers.
+- `PUBSUB CHANNELS`, `NUMSUB`, and `NUMPAT` report within the scope of the **queried node**.
+- Do not use these numbers to count how many workers processed an event system-wide.
 
-Với hệ thống nhiều node, telemetry ứng dụng (số message nhận/xử lý, trạng thái kết nối, lag nội bộ) cần được thu thập trên từng subscriber instance, không chỉ query một Redis node.
+In multi-node systems, application telemetry (messages received/processed, connection state, internal lag) must be collected from each subscriber instance, not solely by querying one Redis node.
 
-## 14. Chi phí xử lý khi có nhiều patterns
+## 14. Processing cost with many patterns
 
-Redis xử lý `PUBLISH` với độ phức tạp thường được mô tả là **O(N + M)**, trong đó:
+Redis handles `PUBLISH` with complexity typically described as **O(N + M)**, where:
 
-- `N` là số client subscribe trực tiếp channel được publish.
-- `M` là tổng số pattern subscriptions Redis phải xem xét để tìm mẫu khớp.
+- `N` is the number of clients directly subscribed to the published channel.
+- `M` is the total number of pattern subscriptions Redis must evaluate for matches.
 
-`PSUBSCRIBE` có chi phí gắn với số pattern được thêm. Nếu có hàng chục nghìn mẫu hoặc quá nhiều subscriber cùng dùng nhiều pattern, mỗi publish có thể phát sinh chi phí so khớp đáng kể.
+`PSUBSCRIBE` carries a cost proportional to the number of added patterns. With tens of thousands of patterns or many subscribers using numerous patterns, every publish can incur substantial matching overhead.
 
-### 14.1. Ví dụ thiết kế quá nhiều pattern
+### 14.1. Example of an over-patterned anti-pattern
 
 Anti-pattern:
 
@@ -820,167 +820,167 @@ PSUBSCRIBE user:000002:*
 PSUBSCRIBE user:999999:*
 ```
 
-Một subscriber cần theo dõi hàng triệu user ID theo cách này có thể tạo overhead lớn cho Redis khi publish và khó vận hành. Cân nhắc:
+A subscriber tracking millions of user IDs this way creates heavy Redis overhead per publish and operational complexity. Consider:
 
-- Gom nhóm theo service/tenant/type nếu quyền truy cập cho phép.
-- Dùng một pattern tương đối hẹp rồi định tuyến theo **channel** trong code.
-- Dùng direct subscriptions khi tập tên kênh nhỏ, rõ và ít thay đổi.
-- Chuyển sang Streams hoặc message broker khác nếu số consumer, đảm bảo và traffic vượt phù hợp của Pub/Sub.
+- Grouping by service/tenant/type when access rules permit.
+- Using a relatively narrow pattern and routing by **channel** in code.
+- Using direct subscriptions when the channel set is small, known, and rarely changes.
+- Moving to Streams or another message broker if consumer count, guarantees, and traffic exceed Pub/Sub's sweet spot.
 
-### 14.2. Tên kênh và payload có tác động đến chi phí
+### 14.2. Channel names and payloads affect cost
 
-Tên channel và pattern quá dài làm tăng công việc so khớp, còn payload lớn làm tăng băng thông và buffer của subscriber. Một vài nguyên tắc:
+Excessively long channel and pattern names increase matching work, while large payloads increase bandwidth and subscriber buffers. Guidelines:
 
-- Giữ tên kênh ngắn, ổn định, có đủ namespace.
-- Tránh gửi nguyên tài liệu lớn nếu chỉ cần event ID.
-- Có giới hạn payload, validate JSON hoặc codec phù hợp.
-- Hạn chế pattern `*` trên Redis dùng chung: nó có thể nhận mọi event thuộc phạm vi ACL cho phép, làm tăng CPU mạng và rủi ro lộ dữ liệu.
+- Keep channel names short, stable, and properly namespaced.
+- Avoid sending entire large documents when only an event ID is needed.
+- Enforce payload size limits and proper JSON/codec validation.
+- Restrict the `*` pattern on shared Redis: it can receive every event allowed by ACLs, raising CPU/network usage and data exposure risk.
 
-### 14.3. Khi một subscriber quá chậm
+### 14.3. When a subscriber is too slow
 
-Pub/Sub không có ACK/backpressure bền vững. Nếu client đọc không theo kịp, bộ đệm đầu ra phía Redis có thể tăng và cuối cùng chạm **client output buffer limit**, khiến Redis đóng connection. Message phát trong thời gian offline sẽ mất đối với client đó.
+Pub/Sub has no durable ACK or backpressure. If a client cannot read fast enough, its Redis output buffer grows and eventually hits the **client output buffer limit**, causing Redis to close the connection. Messages published while disconnected are lost for that client.
 
-Cần theo dõi:
+Monitor:
 
-- Số message/s theo kênh và theo subscriber.
-- P95/P99 thời gian từ publish đến callback.
-- Kích thước và độ đầy queue nội bộ.
-- Số lần disconnect/reconnect.
-- Tình trạng output buffer và network saturation.
-- Tỷ lệ xử lý lỗi/parsing và tần suất event bị drop.
+- Messages/s per channel and per subscriber.
+- P95/P99 time from publish to callback.
+- Internal queue size and utilization.
+- Disconnect/reconnect counts.
+- Output buffer status and network saturation.
+- Parse/processing error rates and dropped event frequency.
 
-Không xử lý tình huống bằng cách tăng vô hạn mọi buffer mà không có giới hạn bộ nhớ và cơ chế kiểm soát tải.
+Never resolve this by endlessly raising all buffers without memory limits and load controls.
 
-## 15. Bảo mật Pub/Sub: ACL và phân vùng namespace
+## 15. Pub/Sub security: ACLs and namespace partitioning
 
-Channel là tên logic, không tự tạo hàng rào bảo mật. Redis có cơ chế **ACL cho Pub/Sub channel** để hạn chế ứng dụng được publish/subscribe kênh nào.
+A channel is a logical name; it does not create a security barrier on its own. Redis provides **ACLs for Pub/Sub channels** to restrict which channels an application may publish or subscribe to.
 
-Ví dụ chính sách theo service:
+Example per-service policy:
 
 ```text
 Order service:
-  có quyền publish demo:notify:orders:*
-  không được publish demo:notify:users:*
+  allowed to publish demo:notify:orders:*
+  denied publishing demo:notify:users:*
 
 Order dashboard:
-  có quyền subscribe demo:notify:orders:*
-  không được subscribe các channel tenant khác
+  allowed to subscribe demo:notify:orders:*
+  denied subscribing to other tenants' channels
 ```
 
-Trong Redis ACL từ các phiên bản hỗ trợ, **`&channel-pattern`** biểu diễn quyền channel phù hợp; nó khác **`~key-pattern`** dùng cho Redis keys. Hãy khai ACL theo nguyên tắc quyền tối thiểu, thử với những tài khoản riêng, và dùng TLS/auth phù hợp.
+In Redis ACLs on supported versions, **`&channel-pattern`** denotes channel permissions; it differs from **`~key-pattern`** used for Redis keys. Define ACLs by least privilege, test with dedicated accounts, and enforce appropriate TLS/auth.
 
-**Lưu ý riêng với `PSUBSCRIBE` và ACL:** theo quy tắc Redis ACL, `PUBLISH` và `SUBSCRIBE` kiểm tra tên channel theo pattern quyền được phép; còn `PSUBSCRIBE` yêu cầu **chuỗi pattern đăng ký khớp nguyên văn với một channel pattern đã được cấp quyền**. Vì vậy ACL `&tenant:42:*` có thể cho phép `PSUBSCRIBE tenant:42:*` nhưng không được mặc định cho phép `PSUBSCRIBE tenant:42:orders:*` chỉ vì đó là phạm vi hẹp hơn. Cần khai báo những pattern mà client thật sự cần dùng, thử bằng tài khoản quyền tối thiểu và kiểm tra trên phiên bản Redis đang triển khai.
+**Special note for `PSUBSCRIBE` and ACLs:** under Redis ACL rules, `PUBLISH` and `SUBSCRIBE` validate channel names against allowed channel patterns; `PSUBSCRIBE`, however, requires the **subscribed pattern string to literally match an authorized channel pattern**. Thus, ACL `&tenant:42:*` may allow `PSUBSCRIBE tenant:42:*`, yet may not automatically allow `PSUBSCRIBE tenant:42:orders:*` merely because its scope is narrower. Explicitly declare the patterns clients actually need, test with least-privilege accounts, and verify against your deployed Redis version.
 
-### 15.1. Không lấy pattern do người dùng nhập làm quyền truy cập
+### 15.1. Do not use user-supplied patterns as access control
 
-Nếu một WebSocket client gửi:
+If a WebSocket client sends:
 
 ```json
 {"subscribePattern":"tenant:*"}
 ```
 
-và backend dùng nguyên `PSUBSCRIBE` này trên Redis connection có quyền rộng, client có thể nhận event của tenant khác.
+and the backend blindly passes it to `PSUBSCRIBE` on a broadly privileged Redis connection, the client can receive other tenants' events.
 
-Thiết kế đúng hơn:
+Better design:
 
-1. Xác thực người dùng và tenant ở API.
-2. Backend quyết định **danh sách channel/pattern được phép** từ role/tenant.
-3. Có Redis ACL tương ứng cho service account.
-4. Với payload nhạy cảm, chỉ gửi thông tin tối thiểu hoặc sử dụng mã hóa/kênh riêng theo yêu cầu.
-5. Không tiết lộ tên channel và eventId nhạy cảm qua log công khai.
+1. Authenticate user and tenant at the API layer.
+2. Backend determines the **allowed channel/pattern list** from role/tenant.
+3. Configure corresponding Redis ACLs for service accounts.
+4. For sensitive payloads, send minimal info or use encryption/dedicated channels as required.
+5. Do not expose sensitive channel names or eventIds in public logs.
 
-### 15.2. Pattern chồng lấn có thể làm lộ dữ liệu theo vai trò
+### 15.2. Overlapping patterns can leak data across roles
 
-Ví dụ một client được cấp quyền đọc cả `tenant:42:orders:*` lẫn `tenant:*` do cấu hình sai. Pattern rộng khiến client nhận mọi tenant dù handler Java sau đó “dự kiến” chỉ xử lý tenant 42. **Dữ liệu đã tới process thì kiểm tra sau callback không còn là cô lập hoàn chỉnh.**
+For example, a client mistakenly granted permission to read both `tenant:42:orders:*` and `tenant:*`. The broad pattern feeds all tenants to the client even if the Java handler intends to only handle tenant 42. **Once data reaches the process, post-callback filtering is no longer complete isolation.**
 
-Phải thiết kế ranh giới truy cập ở **server ACL, kết nối và kiến trúc phân phối**, không chỉ ở câu lệnh switch/case sau khi nhận payload.
+Enforce access boundaries at **server ACLs, connections, and distribution architecture**, not solely in a switch/case after receiving the payload.
 
-## 16. Keyspace notifications cũng dùng Pub/Sub, nhưng khác event nghiệp vụ
+## 16. Keyspace notifications also use Pub/Sub, but differ from business events
 
-Redis có **keyspace/keyevent notifications**, có thể phát thông báo khi lệnh thay đổi khóa hoặc khi key hết hạn. Những sự kiện này cũng sử dụng hệ thống Pub/Sub, nên subscriber có thể dùng cả `SUBSCRIBE` và `PSUBSCRIBE` theo tên kênh quy ước.
+Redis offers **keyspace/keyevent notifications**, emitting events when commands modify keys or keys expire. These also use Pub/Sub, so subscribers can use `SUBSCRIBE` and `PSUBSCRIBE` on conventional channel names.
 
-Ví dụ sau khi cấu hình notifications có tính năng phù hợp:
+Example after enabling the appropriate notification settings:
 
 ```redis
 PSUBSCRIBE "__keyevent@0__:*"
 ```
 
-Pattern này có thể nhận nhiều loại sự kiện Redis key của database 0, **không phải thông báo nghiệp vụ “order.paid”**. Nó có thể tạo lưu lượng rất lớn trong môi trường ghi nhiều key.
+This pattern can receive many Redis key event types from database 0, **not business notifications like "order.paid"**. It can generate heavy traffic in write-intensive environments.
 
-### 16.1. Cần bật cấu hình notify-keyspace-events
+### 16.1. Requires enabling notify-keyspace-events
 
-Redis không mặc định phát tất cả loại notifications. Người vận hành phải cấu hình `notify-keyspace-events` với tổ hợp option tương ứng. Ví dụ flag `E` là keyevent, `x` cho expired events; trong môi trường thử nghiệm có thể dùng:
+Redis does not emit all notification types by default. Operators must configure `notify-keyspace-events` with the appropriate flags. For example, `E` enables keyevent and `x` enables expired events; in a test environment you can run:
 
 ```redis
 CONFIG SET notify-keyspace-events Ex
 SUBSCRIBE "__keyevent@0__:expired"
 ```
 
-Lệnh trên chỉ có thể thành công khi tài khoản có quyền quản trị cấu hình và chính sách môi trường cho phép. **Không bật cấu hình rộng trên production chỉ để thử**, và không giả định thông báo expiration xảy ra chính xác tại millisecond TTL về 0: Redis có cơ chế hết hạn chủ động/thụ động.
+This only succeeds if the account has configuration admin permissions and environment policies allow it. **Do not enable broad settings in production just to experiment**, and do not assume expiration notifications arrive at the exact millisecond TTL hits 0: Redis uses both active and passive expiration.
 
-### 16.2. Keyspace notification không phải audit log
+### 16.2. Keyspace notifications are not an audit log
 
-Sự kiện keyspace cũng đi qua Pub/Sub nên:
+Keyspace events also travel over Pub/Sub, so:
 
-- Subscriber offline thì bỏ lỡ event.
-- Không có replay/ACK.
-- Sự kiện chỉ phản ánh thay đổi Redis key trong phạm vi cấu hình.
-- Không có bảo đảm log nghiệp vụ đầy đủ cho mọi hành động bên ngoài Redis.
+- Offline subscribers miss events.
+- There is no replay or ACK.
+- Events reflect only configured Redis key changes.
+- There is no guarantee of complete business auditing for external actions.
 
-Nếu cần kiểm toán chính xác trạng thái hoặc lịch sử thay đổi, tạo event bền vững riêng và định nghĩa nguồn sự thật.
+If accurate state auditing or change history is needed, emit dedicated durable events and define an authoritative source of truth.
 
-## 17. So sánh với Redis Streams và cơ chế thông báo khác
+## 17. Comparison with Redis Streams and other notification mechanisms
 
-| Tiêu chí | Redis Pub/Sub + PSUBSCRIBE | Redis Streams |
+| Criterion | Redis Pub/Sub + PSUBSCRIBE | Redis Streams |
 | --- | --- | --- |
-| Định tuyến bằng tên channel wildcard | **Có** với `PSUBSCRIBE` | Không theo cách subscription wildcard tương tự |
-| Khi producer phát, consumer đang offline | **Message bị bỏ** đối với consumer đó | Entry có thể còn để đọc lại nếu retention cho phép |
-| Lưu message trong Redis | Không | Có, theo Stream key |
-| ID message và replay | Không có sẵn | Có Stream ID và `XRANGE`/`XREAD` |
-| ACK và pending | Không | Có với `XREADGROUP`/`XACK` |
-| Fan-out tới mọi subscriber hiện có | Có | Cần thiết kế consumer/group/stream theo mục tiêu |
-| Phân chia việc giữa worker cùng group | Không | Có consumer group |
-| Mô hình độ trễ | Đẩy realtime, không lưu bền | Đọc/streaming với trạng thái và lưu giữ |
+| Wildcard channel name routing | **Yes** via `PSUBSCRIBE` | No equivalent wildcard subscription |
+| Consumer offline during publish | **Messages dropped** for that consumer | Entries remain readable while retention allows |
+| Message storage in Redis | No | Yes, per Stream key |
+| Message IDs and replay | Not built-in | Stream IDs and `XRANGE`/`XREAD` |
+| ACK and pending | No | Yes via `XREADGROUP`/`XACK` |
+| Fan-out to all current subscribers | Yes | Requires designing consumers/groups/streams for target |
+| Work sharing across group workers | No | Yes via consumer groups |
+| Latency model | Real-time push, no durability | Streaming/reading with state and retention |
 
-### 17.1. Chọn Pub/Sub khi nào?
+### 17.1. When to choose Pub/Sub?
 
-Phù hợp cho **tín hiệu tạm thời**:
+Suitable for **ephemeral signals**:
 
-- Cập nhật dashboard realtime mà client có thể tải lại trạng thái đầy đủ nếu lỡ message.
-- Thông báo “cache vừa bị invalidate”, nhưng cache có đường tự kiểm tra/fallback an toàn.
-- Live presence/typing indicator, số người online, metric không bắt buộc giữ toàn bộ.
-- Trigger làm mới dữ liệu khi có thể fetch lại từ database chính.
+- Real-time dashboard updates where clients can reload full state if a message is missed.
+- "Cache invalidated" signals where the cache has a safe fallback/reconciliation path.
+- Live presence/typing indicators, online counts, metrics that don't require capturing 100% of events.
+- Triggers to refresh data when it can be re-fetched from the primary database.
 
-Không phù hợp làm **nguồn sự thật duy nhất** cho yêu cầu không được mất:
+Unsuitable as the **sole source of truth** for zero-loss requirements:
 
-- Đơn hàng đã thanh toán cần xử lý fulfillment.
-- Thanh toán, hoàn tiền, khấu trừ hạn mức.
-- Email/notification bắt buộc phải gửi đủ dù worker offline.
-- Dữ liệu audit/compliance cần replay hoặc đối soát.
+- Paid orders requiring fulfillment processing.
+- Payments, refunds, quota deductions.
+- Mandatory emails/notifications that must send even if workers were offline.
+- Audit/compliance data requiring replay or reconciliation.
 
-### 17.2. Kết hợp Stream và Pub/Sub
+### 17.2. Combining Streams and Pub/Sub
 
-Một thiết kế thực tế:
+A practical architecture:
 
 ```mermaid
 flowchart TD
-    A["Service ghi event"] -->|"XADD"| B["Redis Stream / nguồn bền vững"]
-    B -->|"XREADGROUP + ACK"| C["Worker xử lý chính xác theo nghiệp vụ"]
+    A["Service writes event"] -->|"XADD"| B["Redis Stream / durable source"]
+    B -->|"XREADGROUP + ACK"| C["Worker processes reliably per business logic"]
     C -->|"PUBLISH signal"| D["Redis Pub/Sub"]
     D -->|"PSUBSCRIBE demo:ui:*"| E["Realtime gateway"]
-    E -->|"WebSocket/SSE"| F["Trình duyệt"]
-    F -->|"Reload nếu lỡ message"| G["API đọc trạng thái từ DB"]
+    E -->|"WebSocket/SSE"| F["Browser"]
+    F -->|"Reload if message missed"| G["API reads state from DB"]
 ```
 
-Stream giữ lịch sử/khả năng xử lý lại; Pub/Sub chỉ **báo có thay đổi** để UI cập nhật nhanh. Khi gateway mất kết nối, UI có thể đọc lại trạng thái qua API thay vì mong Pub/Sub replay.
+The Stream retains history and reprocessing capability; Pub/Sub merely **signals a change** so the UI updates quickly. If the gateway disconnects, the UI reloads state via API instead of expecting Pub/Sub replay.
 
-Tuy nhiên, `XADD` và `PUBLISH` rời nhau không tự tạo giao dịch xuyên database/Redis, và publisher vẫn có thể mất response. Nếu yêu cầu chặt chẽ, cần quy trình outbox/idempotency/recovery cho đường ghi.
+However, separate `XADD` and `PUBLISH` calls do not form an atomic cross-system transaction, and publishers can still lose responses. Strict requirements need outbox/idempotency/recovery workflows on the write path.
 
-## 18. Bộ kiểm thử định tuyến theo mẫu
+## 18. Pattern-routing test suite
 
-Để kiểm thử, dùng Redis test, ba connection riêng (subscriber, publisher, kiểm tra trạng thái) và **đợi subscribe ACK** trước khi publish. Không giả định timing cố định theo `sleep(100)`.
+To test, use a test Redis instance, three separate connections (subscriber, publisher, state inspector), and **wait for subscribe ACK** before publishing. Do not rely on fixed timings like `sleep(100)`.
 
-### 18.1. Kiểm thử `*`
+### 18.1. Testing `*`
 
 Subscriber:
 
@@ -997,9 +997,9 @@ PUBLISH test:psub:inventory:changed "evt-3"
 PUBLISH test:psub:orders:created:high "evt-4"
 ```
 
-Kỳ vọng callback `pmessage` với các ID `evt-1`, `evt-2`, `evt-4`; không có `evt-3`.
+Expect `pmessage` callbacks with IDs `evt-1`, `evt-2`, `evt-4`; no `evt-3`.
 
-### 18.2. Kiểm thử `?`
+### 18.2. Testing `?`
 
 Subscriber:
 
@@ -1014,262 +1014,262 @@ PUBLISH test:psub:zone:a "one"
 PUBLISH test:psub:zone:ab "two"
 ```
 
-Kỳ vọng chỉ nhận `one` từ channel kết thúc bằng đúng một ký tự ASCII.
+Expect only `one` from the channel ending in exactly one ASCII character.
 
-### 18.3. Kiểm thử tập ký tự
+### 18.3. Testing character sets
 
 ```redis
 PSUBSCRIBE test:psub:region:[ab]
 ```
 
-Publish lên `test:psub:region:a`, `test:psub:region:b` và `test:psub:region:c`. Kỳ vọng nhận hai channel đầu.
+Publish to `test:psub:region:a`, `test:psub:region:b`, and `test:psub:region:c`. Expect the first two channels.
 
-### 18.4. Kiểm thử exact và pattern
+### 18.4. Testing exact + pattern
 
-Một connection đăng ký:
+One connection subscribes to:
 
 ```redis
 SUBSCRIBE test:psub:orders:paid
 PSUBSCRIBE test:psub:orders:*
 ```
 
-Sau đó publish một lần lên `test:psub:orders:paid`. Kỳ vọng nhận **hai thông báo**, một `message` và một `pmessage`. Điều này quan trọng trước khi thiết kế side effect.
+Then publish once to `test:psub:orders:paid`. Expect **two notifications**: one `message` and one `pmessage`. This matters before designing side effects.
 
-### 18.5. Kiểm thử hai pattern chồng lấn
+### 18.5. Testing two overlapping patterns
 
 ```redis
 PSUBSCRIBE test:psub:orders:* test:psub:*
 ```
 
-Gửi một message lên `test:psub:orders:paid`. Kỳ vọng hai callback `pmessage` với **hai giá trị pattern khác nhau nhưng cùng channel/payload**.
+Publish one message to `test:psub:orders:paid`. Expect two `pmessage` callbacks with **different `pattern` values but identical `channel` and `payload`**.
 
-### 18.6. Kiểm thử mất kết nối
+### 18.6. Testing disconnection
 
-Quy trình:
+Procedure:
 
-1. Subscriber A đăng ký và nhận `psubscribe` ACK.
-2. Publisher phát `evt-before`, xác nhận A đã nhận.
-3. Ngắt connection A.
-4. Publisher phát `evt-offline`.
-5. A kết nối mới và đăng ký lại.
-6. Publisher phát `evt-after`.
+1. Subscriber A subscribes and receives `psubscribe` ACK.
+2. Publisher sends `evt-before`; verify A receives it.
+3. Disconnect A.
+4. Publisher sends `evt-offline`.
+5. A opens a new connection and re-subscribes.
+6. Publisher sends `evt-after`.
 
-Kỳ vọng A nhận `evt-after` nhưng **không được Pub/Sub replay `evt-offline`**. Không giả định Redis giữ một hàng đợi bí mật trong thời gian A disconnect.
+Expect A to receive `evt-after` but **no Pub/Sub replay of `evt-offline`**. Never assume Redis keeps a secret queue while A is disconnected.
 
-### 18.7. Kiểm thử NUMSUB và NUMPAT
+### 18.7. Testing NUMSUB and NUMPAT
 
-Khi chỉ có pattern subscriber, query:
+With only a pattern subscriber active, query:
 
 ```redis
 PUBSUB NUMSUB test:psub:orders:paid
 PUBSUB NUMPAT
 ```
 
-Kỳ vọng `NUMSUB` của channel có thể là `0` dù A nhận message; `NUMPAT` phản ánh các unique patterns đang hoạt động trên node được hỏi. Giá trị chính xác phụ thuộc các subscriber khác đang dùng cùng Redis test.
+Expect `NUMSUB` for the channel to possibly be `0` even though A receives messages; `NUMPAT` reflects active unique patterns on the queried node. Exact values depend on any other subscribers sharing the test Redis instance.
 
-### 18.8. Kiểm thử PUNSUBSCRIBE
+### 18.8. Testing PUNSUBSCRIBE
 
-Dùng Redis client hỗ trợ gỡ pattern trên **cùng connection**:
+Using a Redis client capable of removing a pattern on **the same connection**:
 
-1. Đăng ký `test:psub:orders:*` và `test:psub:inventory:*`.
-2. Gỡ riêng `test:psub:orders:*`.
-3. Đợi callback `punsubscribe` ACK.
-4. Phát `orders:paid` và `inventory:changed`.
+1. Subscribe to `test:psub:orders:*` and `test:psub:inventory:*`.
+2. Unsubscribe only `test:psub:orders:*`.
+3. Wait for the `punsubscribe` ACK callback.
+4. Publish `orders:paid` and `inventory:changed`.
 
-Kỳ vọng chỉ nhận event inventory **nếu không còn pattern rộng nào khác khớp orders**.
+Expect only inventory events **if no broader pattern still matches orders**.
 
-### 18.9. Không giả định thứ tự của nhiều kết quả match khi test
+### 18.9. Do not assume order across multiple matches in tests
 
-Khi một channel khớp hai pattern, nên kiểm tra **tập các event được nhận** và các trường `pattern/channel/payload`, tránh cố định thứ tự hai callback nếu bài kiểm thử không cần quy tắc phụ này. Bài kiểm thử nên xác định đủ số lần nhận đúng, không phụ thuộc vào thứ tự nội bộ của pattern matching ngoài hợp đồng Redis.
+When a channel matches two patterns, assert the **set of received events** and their `pattern/channel/payload` fields rather than hardcoding the order of the two callbacks unless your test strictly requires it. Tests should verify the exact expected count without relying on internal pattern-matching order outside the Redis contract.
 
-## 19. Chẩn đoán: PSUBSCRIBE không nhận message
+## 19. Diagnostics: PSUBSCRIBE not receiving messages
 
-Khi subscriber không nhận thông báo, điều tra theo thứ tự:
+When a subscriber receives no notifications, investigate in order:
 
-1. **Đúng Redis instance/Cluster node không?** Publisher và subscriber có kết nối đúng môi trường và đúng topology?
-2. **Đã có xác nhận `psubscribe` chưa?** Nếu publish trước ACK, message không được lưu chờ.
-3. **Pattern và channel có khớp đúng ký tự?** Kiểm tra chữ hoa, dấu `:`, prefix environment, tenant.
-4. **Có dùng nhầm `SUBSCRIBE` thay cho `PSUBSCRIBE`?** Với SUBSCRIBE, dấu `*` là literal.
-5. **Có dùng nhầm `SPUBLISH`?** Sharded Pub/Sub khác global `PUBLISH`.
-6. **Connection còn sống không?** Subscriber có bị timeout, output-buffer-limit disconnect hoặc reconnect chưa đăng ký lại?
-7. **ACL cho phép kênh không?** Kiểm tra quyền subscribe/publish theo channel pattern.
-8. **Callback có xử lý đúng `pmessage` không?** Handler chỉ có `onMessage` sẽ không xử lý callback pattern.
-9. **Payload/parser có throw exception không?** Message có thể tới transport nhưng bị bỏ do xử lý.
-10. **Có nhầm introspection không?** `PUBSUB NUMSUB = 0` không nói pattern subscriber không tồn tại.
-11. **Có pattern rộng khác gây nhận trùng không?** Xem cả các subscriptions trên connection.
-12. **Có mong replay không?** Pub/Sub không phát lại message đã gửi khi subscriber offline.
+1. **Same Redis instance / Cluster node?** Are publisher and subscriber pointed to the right environment and topology?
+2. **Was `psubscribe` ACK received?** If published before the ACK, messages are not queued.
+3. **Do pattern and channel match character-for-character?** Check uppercase, `:`, environment prefixes, tenants.
+4. **Was `SUBSCRIBE` mistakenly used instead of `PSUBSCRIBE`?** With SUBSCRIBE, `*` is literal.
+5. **Was `SPUBLISH` mistakenly used?** Sharded Pub/Sub differs from global `PUBLISH`.
+6. **Is the connection still alive?** Did the subscriber time out, hit output-buffer-limit disconnect, or reconnect without re-subscribing?
+7. **Does ACL permit the channel?** Check subscribe/publish permissions by channel pattern.
+8. **Does the callback handle `pmessage`?** A handler implementing only `onMessage` will miss pattern callbacks.
+9. **Did the payload/parser throw an exception?** The message may have arrived at transport and been dropped during handling.
+10. **Misreading introspection?** `PUBSUB NUMSUB = 0` does not mean no pattern subscriber exists.
+11. **Another broad pattern causing duplicates?** Inspect all subscriptions on the connection.
+12. **Expecting replay?** Pub/Sub does not replay messages sent while offline.
 
-### 19.1. Một số triệu chứng đặc trưng
+### 19.1. Typical symptoms
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `PUBLISH` trả `0`, A không thấy message | Chưa có subscriber tại thời điểm gửi hoặc count trên node hiện tại | Đợi subscribe ACK, xem topology |
-| `PSUBSCRIBE test:*` nhận được, `SUBSCRIBE test:*` không nhận | SUBSCRIBE khớp literal | Dùng PSUBSCRIBE cho glob |
-| `onMessage` không được gọi | Subscriber là pattern, event có dạng `pmessage` | Dùng `onPMessage` |
-| Callback xuất hiện hai lần cùng payload | Pattern overlap hoặc exact + pattern | Sửa phạm vi subscribe, dedupe side effect |
-| NUMSUB = 0 dù callback nhận bình thường | NUMSUB chỉ đếm exact subscribers | Quan sát pattern qua NUMPAT và metrics app |
-| Subscriber reconnect rồi mất sự kiện ở giữa | At-most-once, không replay | Streams hoặc API reload |
-| Kết nối đóng dưới tải cao | Output buffer/CPU callback/network | Tối ưu handler, đo throughput, backpressure |
-| Global PSUBSCRIBE không thấy SPUBLISH | Hai cơ chế Pub/Sub khác nhau | Dùng SSUBSCRIBE tương ứng |
-| Chỉ một tenant thấy event tenant khác | ACL/pattern quá rộng | Khóa quyền channel, phân vùng lại |
+| `PUBLISH` returns `0`, A sees nothing | No subscriber at send time, or count is node-local | Wait for subscribe ACK, check topology |
+| `PSUBSCRIBE test:*` receives, `SUBSCRIBE test:*` does not | SUBSCRIBE matches literally | Use PSUBSCRIBE for globs |
+| `onMessage` not invoked | Pattern subscription emits `pmessage` | Implement `onPMessage` |
+| Callback runs twice with same payload | Pattern overlap or exact + pattern | Fix subscription scopes, deduplicate side effects |
+| NUMSUB = 0 while callbacks work | NUMSUB counts exact subscribers only | Inspect patterns with NUMPAT and app metrics |
+| Subscriber reconnects and misses events in between | At-most-once, no replay | Streams or API reload |
+| Connection closes under heavy load | Output buffer / callback CPU / network | Optimize handlers, measure throughput, apply backpressure |
+| Global PSUBSCRIBE misses SPUBLISH | Two distinct Pub/Sub mechanisms | Use matching SSUBSCRIBE |
+| One tenant sees another tenant's events | Overly broad ACL/pattern | Lock down channel permissions, repartition |
 
-## 20. Những sai lầm thường gặp
+## 20. Common mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Đăng ký `SUBSCRIBE orders:*` rồi kỳ vọng wildcard | Không nhận các channel `orders:paid` | `PSUBSCRIBE orders:*` |
-| Dùng `PUBLISH orders:*` để phát ra mọi kênh | Redis chỉ publish một channel tên chứa `*` | Publish channel cụ thể hoặc nhiều lệnh có kiểm soát |
-| Cho rằng `*` chỉ khớp đúng một segment sau dấu `:` | Nhận cả các kênh nhiều cấp | Validate tên channel trong router |
-| Dùng `pattern` thay `channel` để xác định event type | Mọi event có cùng tên mẫu | Route theo channel thật và envelope |
-| Dùng pattern rộng `*` trên Redis shared | Tốn tải và có thể lộ dữ liệu | Hạn chế phạm vi, cấu hình ACL |
-| Quên pattern chồng lấn | Một publish có nhiều callback | Tránh overlap/dedupe side effect |
-| Dùng `PUBSUB NUMSUB` để đếm PSUBSCRIBE | Báo không có subscriber giả | Dùng NUMPAT và app health |
-| Coi `PUBLISH` result là số xử lý hoàn tất | Số liệu nghiệp vụ sai | Có ACK/idempotency ở tầng phù hợp |
-| Mong message lưu khi subscriber offline | Mất sự kiện quan trọng | Streams/message broker bền vững |
-| Dùng connection subscribe cho GET/SET RESP2 | Lỗi command hoặc client treo | Connection riêng cho Pub/Sub |
-| Không đợi subscribe ACK trong test | Test chập chờn mất message | Đồng bộ hóa test theo event |
-| Tạo callback quá chậm | Disconnect và mất message | Worker queue có giới hạn hoặc chọn Streams |
-| Gỡ một pattern rồi tưởng đã hết tất cả | Pattern rộng khác vẫn nhận | Quản lý toàn bộ subscriptions |
-| Dùng PSUBSCRIBE để nghe SPUBLISH | Không nhận shard message | SSUBSCRIBE cho shard channel |
-| Tin namespace là security boundary | Cross-tenant data leak | Redis ACL và auth backend |
+| Subscribing with `SUBSCRIBE orders:*` expecting wildcards | Misses `orders:paid` channels | Use `PSUBSCRIBE orders:*` |
+| Calling `PUBLISH orders:*` to broadcast to all channels | Redis publishes to a single channel literally named with `*` | Publish to concrete channels or controlled batches |
+| Assuming `*` matches only one segment after `:` | Matches multi-level channels too | Validate channel names in router |
+| Using `pattern` instead of `channel` to identify event type | Every event shares the pattern string | Route by actual channel and envelope |
+| Using broad `*` pattern on shared Redis | Heavy load and potential data leaks | Narrow scope, configure ACLs |
+| Forgetting overlapping patterns | Single publish triggers multiple callbacks | Avoid overlap / deduplicate side effects |
+| Using `PUBSUB NUMSUB` to count PSUBSCRIBE listeners | Reports zero false-negatives | Use NUMPAT and app health checks |
+| Treating `PUBLISH` result as completed processing count | Incorrect business metrics | Implement ACKs/idempotency at the right layer |
+| Expecting messages to be saved while offline | Critical events lost | Use Streams / durable message broker |
+| Using subscriber connection for GET/SET in RESP2 | Command errors or client hangs | Dedicated Pub/Sub connection |
+| Not waiting for subscribe ACK in tests | Flaky tests dropping first message | Synchronize tests on ACK events |
+| Writing slow callbacks | Disconnects and lost messages | Bounded worker queue or choose Streams |
+| Removing one pattern and thinking all stopped | Broader patterns still receive | Manage full subscription set |
+| Using PSUBSCRIBE to listen to SPUBLISH | Shard messages missed | Use SSUBSCRIBE for shard channels |
+| Treating namespaces as security boundaries | Cross-tenant data leaks | Redis ACLs and backend auth |
 
-## 21. Bài tập vận dụng
+## 21. Practice exercises
 
-### Bài 1 — Chọn lệnh đúng
+### Exercise 1 — Choosing the right command
 
-Yêu cầu nhận mọi event `demo:shop:orders:...`. Chọn `SUBSCRIBE` hay `PSUBSCRIBE`?
+Requirement: receive all `demo:shop:orders:...` events. Choose `SUBSCRIBE` or `PSUBSCRIBE`?
 
-**Đáp án:**
+**Answer:**
 
 ```redis
 PSUBSCRIBE demo:shop:orders:*
 ```
 
-### Bài 2 — Dấu sao
+### Exercise 2 — Asterisk wildcard
 
-Pattern `news.*` có khớp `news.tech.redis` không?
+Does pattern `news.*` match `news.tech.redis`?
 
-**Đáp án:** Có. `*` khớp nhiều ký tự, kể cả dấu chấm, vì Redis không quy định ranh giới phân cấp theo dấu phân cách.
+**Answer:** Yes. `*` matches multiple characters, including dots, because Redis enforces no hierarchy boundaries on delimiters.
 
-### Bài 3 — Dấu hỏi
+### Exercise 3 — Question mark wildcard
 
-Pattern `user:?` có khớp `user:a`, `user:ab` và `user:` không?
+Does pattern `user:?` match `user:a`, `user:ab`, and `user:`?
 
-**Đáp án:** Chỉ `user:a` trong ba ví dụ trên.
+**Answer:** Only `user:a` among those three examples.
 
-### Bài 4 — Literal publish
+### Exercise 4 — Literal publish
 
-`PUBLISH news.* "hi"` có phát tới mọi channel bắt đầu bằng `news.` không?
+Does `PUBLISH news.* "hi"` deliver to every channel starting with `news.`?
 
-**Đáp án:** Không. Nó publish tới một channel có tên literal `news.*`.
+**Answer:** No. It publishes to a single channel literally named `news.*`.
 
-### Bài 5 — Đọc pmessage
+### Exercise 5 — Reading pmessage
 
 ```text
 ["pmessage", "orders:*", "orders:paid", "{\"id\":\"1\"}"]
 ```
 
-**Câu hỏi:** Pattern nào khớp, channel nào thực sự nhận publish?
+**Question:** Which pattern matched, and which channel actually received the publish?
 
-**Đáp án:** Pattern `orders:*`; channel `orders:paid`; payload là JSON string.
+**Answer:** Pattern `orders:*`; channel `orders:paid`; payload is the JSON string.
 
-### Bài 6 — Hai patterns
+### Exercise 6 — Two patterns
 
-Một connection đăng ký `orders:*` và `*`. Publisher gửi một lần tới `orders:paid`. Client có thể nhận bao nhiêu `pmessage`?
+One connection subscribes to `orders:*` and `*`. A publisher publishes once to `orders:paid`. How many `pmessage` frames can the client receive?
 
-**Đáp án:** Hai, một cho mỗi pattern khớp.
+**Answer:** Two, one per matching pattern.
 
-### Bài 7 — Exact và pattern
+### Exercise 7 — Exact and pattern
 
-Một client vừa `SUBSCRIBE orders:paid` vừa `PSUBSCRIBE orders:*`. Một publish lên `orders:paid` tạo những loại message gì?
+A client runs both `SUBSCRIBE orders:paid` and `PSUBSCRIBE orders:*`. One publish to `orders:paid` produces what message types?
 
-**Đáp án:** Một `message` và một `pmessage` trên connection đó.
+**Answer:** One `message` and one `pmessage` on that connection.
 
-### Bài 8 — Subscription count
+### Exercise 8 — Subscription count
 
-Một connection có một exact channel và hai patterns. `count` trong `punsubscribe` sau khi gỡ một pattern thường bằng bao nhiêu?
+A connection has one exact channel and two patterns. What is `count` in the `punsubscribe` reply after removing one pattern?
 
-**Đáp án:** `2`, vì còn tổng cộng một channel và một pattern subscription.
+**Answer:** `2`, because one channel subscription and one pattern subscription remain.
 
-### Bài 9 — NUMSUB
+### Exercise 9 — NUMSUB
 
-Chỉ có hai client `PSUBSCRIBE orders:*`. Vì sao `PUBSUB NUMSUB orders:paid` có thể trả `0`?
+Only two clients run `PSUBSCRIBE orders:*`. Why can `PUBSUB NUMSUB orders:paid` return `0`?
 
-**Đáp án:** NUMSUB không tính pattern subscribers.
+**Answer:** NUMSUB does not count pattern subscribers.
 
-### Bài 10 — NUMPAT
+### Exercise 10 — NUMPAT
 
-Năm connection cùng `PSUBSCRIBE orders:*`. `PUBSUB NUMPAT` là 5 hay 1 nếu không có pattern khác trên node?
+Five connections all run `PSUBSCRIBE orders:*`. Is `PUBSUB NUMPAT` 5 or 1 if no other patterns exist on the node?
 
-**Đáp án:** `1` vì đếm **unique patterns**, không đếm kết nối.
+**Answer:** `1` because it counts **unique patterns**, not connections.
 
-### Bài 11 — Mất kết nối
+### Exercise 11 — Disconnection
 
-Subscriber mất mạng trong một phút, publisher gửi 50 message. Sau reconnect, Redis có tự gửi lại 50 message không?
+A subscriber loses network for one minute while the publisher sends 50 messages. After reconnecting, does Redis automatically resend those 50 messages?
 
-**Đáp án:** Không. Pub/Sub không có persistence/replay; chọn Streams nếu không được mất.
+**Answer:** No. Pub/Sub has no persistence/replay; choose Streams if zero loss is required.
 
-### Bài 12 — Java callback
+### Exercise 12 — Java callback
 
-Với `Jedis.psubscribe(listener, "orders:*")`, handler nên override `onMessage` hay `onPMessage` để nhận pattern messages?
+With `Jedis.psubscribe(listener, "orders:*")`, should the handler override `onMessage` or `onPMessage` to receive pattern messages?
 
-**Đáp án:** `onPMessage(String pattern, String channel, String message)`.
+**Answer:** `onPMessage(String pattern, String channel, String message)`.
 
-### Bài 13 — Cluster
+### Exercise 13 — Cluster
 
-Client `PSUBSCRIBE demo:*` có tự nhận mọi `SPUBLISH demo:task ...` trong Redis Cluster không?
+Does a client running `PSUBSCRIBE demo:*` automatically receive all `SPUBLISH demo:task ...` messages in Redis Cluster?
 
-**Đáp án:** Không. `PSUBSCRIBE` là global pattern subscription; `SPUBLISH` thuộc sharded Pub/Sub.
+**Answer:** No. `PSUBSCRIBE` is a global pattern subscription; `SPUBLISH` belongs to sharded Pub/Sub.
 
-### Bài 14 — Chọn hệ thống phù hợp
+### Exercise 14 — Choosing the right system
 
-Một sự kiện `order.paid` phải được xử lý kể cả khi worker offline và cần retry nếu lỗi. Nên dùng Pub/Sub hay Streams?
+An `order.paid` event must be processed even if workers are offline and requires retry on error. Should you use Pub/Sub or Streams?
 
-**Đáp án:** Ưu tiên Streams có retention, consumer group và ACK phù hợp, hoặc message broker bền vững tương đương. Pub/Sub chỉ có thể hỗ trợ tín hiệu realtime bổ sung.
+**Answer:** Prefer Streams with appropriate retention, consumer groups, and ACKs, or an equivalent durable message broker. Pub/Sub should only serve as an optional supplementary real-time signal.
 
-### Bài 15 — Security
+### Exercise 15 — Security
 
-Một tenant có quyền xem `tenant:42:*`. Vì sao không nên để client tự chọn `PSUBSCRIBE tenant:*`?
+A tenant has permission to view `tenant:42:*`. Why shouldn't the client be allowed to select `PSUBSCRIBE tenant:*`?
 
-**Đáp án:** Pattern rộng có thể chuyển event của tenant khác. Phải kiểm soát backend và Redis ACL theo quyền thực.
+**Answer:** A broad pattern can forward other tenants' events. Enforce real permissions in the backend and via Redis ACLs.
 
-## 22. Checklist trước khi dùng PSUBSCRIBE ở production
+## 22. Pre-production checklist for PSUBSCRIBE
 
-- [ ] Đã xác định Pub/Sub là **tín hiệu tạm thời**, không phải kho event có replay/ACK.
-- [ ] Đã chọn `SUBSCRIBE` exact hay `PSUBSCRIBE` glob đúng mục tiêu.
-- [ ] Đã định nghĩa namespace channel, phân cách, case, tenant và version event.
-- [ ] Đã kiểm tra `*` có thể khớp chuỗi rỗng và nhiều segment qua dấu `:`.
-- [ ] Đã kiểm thử `?`, `[abc]`, escape và các trường hợp Unicode cần thiết.
-- [ ] Publisher sử dụng channel cụ thể, không tưởng `PUBLISH` hỗ trợ wildcard.
-- [ ] Parser phân biệt `message` và `pmessage`; route theo **channel thực**.
-- [ ] Đã tránh subscriptions chồng lấn hoặc có idempotency cho side effect.
-- [ ] Không dùng `PUBLISH` return count làm bằng chứng xử lý nghiệp vụ thành công.
-- [ ] Đã hiểu subscription count là số channel + pattern của một connection.
-- [ ] Đã biết `PUBSUB NUMSUB`/`CHANNELS` không tính pattern subscribers; `NUMPAT` đếm unique patterns.
-- [ ] Subscriber giữ dedicated connection và có startup readiness từ subscribe ACK.
-- [ ] Có reconnect/backoff, đăng ký lại và phát hiện khoảng mất message.
-- [ ] Callback gọn, tránh tác vụ blocking dài và có giới hạn queue nội bộ.
-- [ ] Đã theo dõi QPS, độ trễ, disconnect, memory/output buffers và lỗi parse payload.
-- [ ] Đã phân biệt global Pub/Sub với Redis 7+ sharded Pub/Sub; không trộn `PSUBSCRIBE` và `SPUBLISH`.
-- [ ] Với Redis Cluster, đã hiểu các chỉ số `PUBSUB` và `PUBLISH` thường báo phạm vi node liên quan.
-- [ ] Đã phân quyền Redis ACL cho channels, TLS/auth và kiểm tra tenant ở backend.
-- [ ] Không dùng keyspace notifications để thay audit log bền vững.
-- [ ] Với event không được mất hoặc cần xử lý lại, đã chọn Streams hoặc broker bền vững.
-- [ ] Có kiểm thử độc lập cho pattern overlap, subscription ACK, PUNSUBSCRIBE, reconnect và ACL.
+- [ ] Confirmed Pub/Sub is an **ephemeral signal**, not an event store with replay/ACK.
+- [ ] Selected exact `SUBSCRIBE` or glob `PSUBSCRIBE` appropriately.
+- [ ] Defined channel namespace, delimiters, casing, tenant rules, and event versioning.
+- [ ] Verified `*` can match empty strings and span multiple `:` segments.
+- [ ] Tested `?`, `[abc]`, escapes, and Unicode cases if needed.
+- [ ] Publishers use concrete channels rather than expecting `PUBLISH` wildcards.
+- [ ] Parsers distinguish `message` and `pmessage` and route by **actual channel**.
+- [ ] Avoided overlapping subscriptions or implemented idempotency for side effects.
+- [ ] Not treating `PUBLISH` return counts as proof of successful business processing.
+- [ ] Understood subscription count equals total channels + patterns on a single connection.
+- [ ] Recognized `PUBSUB NUMSUB`/`CHANNELS` exclude pattern subscribers; `NUMPAT` counts unique patterns.
+- [ ] Subscribers hold dedicated connections and derive startup readiness from subscribe ACKs.
+- [ ] Implemented reconnect/backoff, re-subscription, and gap detection.
+- [ ] Callbacks are lightweight, avoid long blocking operations, and use bounded internal queues.
+- [ ] Monitored QPS, latency, disconnects, memory/output buffers, and payload parse errors.
+- [ ] Distinguished global Pub/Sub from Redis 7+ sharded Pub/Sub; never mix `PSUBSCRIBE` and `SPUBLISH`.
+- [ ] Understood that in Redis Cluster, `PUBSUB` and `PUBLISH` counts are scoped to the relevant node.
+- [ ] Configured Redis ACLs for channels, TLS/auth, and backend tenant checks.
+- [ ] Not substituting keyspace notifications for a durable audit log.
+- [ ] Chosen Streams or a durable broker for events that must not be lost or need reprocessing.
+- [ ] Written independent tests for pattern overlap, subscription ACKs, PUNSUBSCRIBE, reconnects, and ACLs.
 
-**Ghi nhớ:** `PSUBSCRIBE` là cách Redis cho phép một client nghe **nhiều channel theo mẫu glob**. Redis gửi `pmessage` gồm **pattern khớp, tên channel thực và payload**; `PUNSUBSCRIBE` gỡ đúng mẫu đã đăng ký. Phạm vi các pattern có thể chồng lấn, dẫn tới nhiều callback từ một lần publish. Mọi thiết kế dựa trên PSUBSCRIBE cần nhớ đặc tính **at-most-once**, quản lý connection, quyền truy cập và tải so khớp; nếu yêu cầu nghiệp vụ đòi lưu bền, retry hoặc replay, hãy dùng Redis Streams hay hệ thống message broker phù hợp.
+**Remember:** `PSUBSCRIBE` lets a Redis client listen to **multiple channels via glob patterns**. Redis sends `pmessage` frames containing **the matched pattern, actual channel name, and payload**; `PUNSUBSCRIBE` removes exact registered patterns. Pattern scopes can overlap, causing multiple callbacks from a single publish. Any design built on PSUBSCRIBE must account for **at-most-once** semantics, connection management, access control, and matching overhead; if business requirements demand persistence, retries, or replay, use Redis Streams or an appropriate message broker.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis — Pub/Sub: pattern subscriptions, pmessage và nhận trùng](https://redis.io/docs/latest/develop/pubsub/)
-- [Redis — PSUBSCRIBE: cú pháp glob và trạng thái subscribed](https://redis.io/docs/latest/commands/psubscribe/)
-- [Redis — PUNSUBSCRIBE: gỡ mẫu đã đăng ký](https://redis.io/docs/latest/commands/punsubscribe/)
-- [Redis — PUBLISH: độ phức tạp, số client và Cluster](https://redis.io/docs/latest/commands/publish/)
+- [Redis — Pub/Sub: pattern subscriptions, pmessage, and duplicate delivery](https://redis.io/docs/latest/develop/pubsub/)
+- [Redis — PSUBSCRIBE: glob syntax and subscribed state](https://redis.io/docs/latest/commands/psubscribe/)
+- [Redis — PUNSUBSCRIBE: removing registered patterns](https://redis.io/docs/latest/commands/punsubscribe/)
+- [Redis — PUBLISH: complexity, client count, and Cluster](https://redis.io/docs/latest/commands/publish/)
 - [Redis — PUBSUB CHANNELS: exact subscribers](https://redis.io/docs/latest/commands/pubsub-channels/)
-- [Redis — PUBSUB NUMSUB: không tính pattern listeners](https://redis.io/docs/latest/commands/pubsub-numsub/)
-- [Redis — PUBSUB NUMPAT: số unique patterns](https://redis.io/docs/latest/commands/pubsub-numpat/)
-- [Redis — Sharded Pub/Sub: SSUBSCRIBE, SPUBLISH và Redis Cluster](https://redis.io/docs/latest/commands/ssubscribe/)
-- [Redis — ACL channel patterns và PSUBSCRIBE](https://redis.io/docs/latest/management/security/acl/)
+- [Redis — PUBSUB NUMSUB: excluding pattern listeners](https://redis.io/docs/latest/commands/pubsub-numsub/)
+- [Redis — PUBSUB NUMPAT: unique pattern count](https://redis.io/docs/latest/commands/pubsub-numpat/)
+- [Redis — Sharded Pub/Sub: SSUBSCRIBE, SPUBLISH, and Redis Cluster](https://redis.io/docs/latest/commands/ssubscribe/)
+- [Redis — ACL channel patterns and PSUBSCRIBE](https://redis.io/docs/latest/management/security/acl/)
 - [Redis — Java Jedis Pub/Sub use cases](https://redis.io/docs/latest/develop/use-cases/pub-sub/java-jedis/)
-- [Redis — Keyspace notifications và giới hạn Pub/Sub](https://redis.io/docs/latest/develop/pubsub/keyspace-notifications/)
-- [Redis — Streams: trường hợp cần retention, replay và ACK](https://redis.io/docs/latest/develop/data-types/streams/)
+- [Redis — Keyspace notifications and Pub/Sub limitations](https://redis.io/docs/latest/develop/pubsub/keyspace-notifications/)
+- [Redis — Streams: when retention, replay, and ACK are needed](https://redis.io/docs/latest/develop/data-types/streams/)

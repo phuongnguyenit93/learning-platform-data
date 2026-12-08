@@ -1,25 +1,25 @@
-# Danh sách tham số dài và nhóm dữ liệu đi cùng nhau
+# Long Parameter Lists and Data Clumps
 
-Một lời gọi Java có chín tham số có thể khiến người đọc phải mở định nghĩa phương thức để biết từng giá trị có nghĩa gì. Nghiêm trọng hơn, cùng một bộ ba `countryCode`, `city`, `postalCode` lặp lại trong nhiều phương thức có thể cho thấy chương trình đang thiếu khái niệm **địa chỉ**. Khi sửa quy tắc hợp lệ của địa chỉ, người bảo trì phải tìm và cập nhật từng nơi riêng lẻ.
+A Java call with nine parameters can force readers to open the method definition just to know what each value means. Worse, the same trio `countryCode`, `city`, `postalCode` repeated across many methods can indicate the program is missing an **address** concept. When changing address validation rules, maintainers must locate and update each place individually.
 
-Đó là hai dấu hiệu thường được gọi là **Long Parameter List** (danh sách tham số dài) và **Data Clumps** (những nhóm dữ liệu thường đi cùng nhau). Chúng thuộc chương **Mùi mã** của **CODE_QUALITY_FUNDAMENTALS**, học phần giúp hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không.
+Those two signs are commonly called **Long Parameter List** and **Data Clumps**. They belong to the **Code Smells** chapter of **CODE_QUALITY_FUNDAMENTALS**, the module aimed at understanding the properties that determine whether source code is **reliable, understandable, and easy to change**.
 
-Mùi mã (*code smell*) **không tự chứng minh một lỗi đang tồn tại**. Nó là tín hiệu nên xem xét cấu trúc: người sử dụng API có đang phải ghi nhớ quá nhiều chi tiết không, các trường có bất biến chung không, và một thay đổi nhỏ có lan sang nhiều chữ ký phương thức không?
+A *code smell* **does not by itself prove a bug exists**. It is a signal to inspect structure: are API callers forced to memorize too many details, do fields share invariants, and does a small change ripple across many method signatures?
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện danh sách tham số khó hiểu và những nhóm trường lặp lại theo cùng một ý nghĩa.
-2. Phân biệt **tham số nhiều nhưng hợp lý** với **tham số đang che giấu một khái niệm miền**.
-3. Áp dụng *Introduce Parameter Object*, *Extract Value Object* và những kỹ thuật liên quan đúng bối cảnh.
-4. Dùng Java `record` để đóng gói dữ liệu, kiểm tra bất biến và làm rõ ngữ nghĩa ở nơi gọi.
-5. Chuyển đổi API từng bước, giữ hành vi và tương thích với những caller đã tồn tại.
-6. Tránh giải pháp quá tay như “God parameter object”, đối tượng cấu hình chứa mọi thứ hoặc abstraction chỉ nhằm giảm số tham số.
+1. Recognize confusing parameter lists and field groups repeated with the same meaning.
+2. Distinguish **many yet reasonable parameters** from **parameters hiding a domain concept**.
+3. Apply *Introduce Parameter Object*, *Extract Value Object*, and related techniques in the right context.
+4. Use Java `record` to encapsulate data, validate invariants, and clarify call-site semantics.
+5. Migrate APIs incrementally while preserving behavior and compatibility with existing callers.
+6. Avoid overreactions such as a "God parameter object", a configuration object holding everything, or abstractions added solely to reduce parameter count.
 
-## 1. Long Parameter List là gì?
+## 1. What Is Long Parameter List?
 
-Hãy nhìn một lời gọi minh họa trong ứng dụng đặt phòng:
+Look at an illustrative call in a hotel-booking application:
 
 ```java
 Reservation reservation = factory.create(
@@ -35,24 +35,24 @@ Reservation reservation = factory.create(
 );
 ```
 
-Người đọc có thể đoán hai tham số ngày, nhưng khó trả lời ngay:
+Readers might guess the two date arguments, yet struggle to answer immediately:
 
-- `2` là số người lớn, số trẻ em hay số đêm?
-- `1` là số phòng hay số trẻ em?
-- `true` có nghĩa trả trước, cần ăn sáng hay đồng ý gửi email?
-- `"VN"` là mã quốc gia của địa chỉ thanh toán, nơi lưu trú hay quốc tịch?
-- Hai ngày có được bằng nhau không? Số trẻ em có thể âm không?
+- Does `2` mean adults, children, or nights?
+- Does `1` mean rooms or children?
+- Does `true` mean prepaid, breakfast included, or email opt-in?
+- Is `"VN"` the country code of billing address, stay location, or nationality?
+- Can the two dates be equal? Can child count be negative?
 
-Ở nơi gọi, những giá trị khác loại thì dễ nhận ra hơn, còn **nhiều tham số cùng kiểu** khiến lỗi đảo thứ tự khó bị trình biên dịch phát hiện:
+At call sites, values of different types are easier to tell apart, while **multiple parameters of the same type** make argument-swapping bugs hard for the compiler to catch:
 
 ```java
-// Cùng kiểu int: compiler không biết thứ tự đã bị đảo.
+// Same int type: compiler does not know the order was swapped.
 factory.create(
         "GUEST-42",
         checkIn,
         checkOut,
-        1,  // Người gọi tưởng đây là số trẻ em.
-        2,  // Người gọi tưởng đây là số người lớn.
+        1,  // Caller thought this was children count.
+        2,  // Caller thought this was adults count.
         "VN",
         "Da Nang",
         "550000",
@@ -60,17 +60,17 @@ factory.create(
 );
 ```
 
-**Định nghĩa thực dụng:** danh sách tham số trở thành *mùi mã* khi số lượng, sự giống nhau về kiểu hoặc quan hệ giữa các tham số làm việc sử dụng và thay đổi API dễ sai hơn. Không có một con số cố định (ví dụ “quá bốn tham số”) áp dụng đúng cho mọi phương thức.
+**Pragmatic definition:** a parameter list becomes a *code smell* when parameter count, type similarity, or relationships among parameters make using and evolving the API error-prone. There is no fixed threshold (such as "more than four parameters") that applies cleanly to every method.
 
-### Khi nào nhiều tham số không nhất thiết là xấu?
+### When Are Many Parameters Not Necessarily Bad?
 
-Một hàm thuần phục vụ một phép toán đặc thù có thể cần nhiều thành phần độc lập và có chữ ký rõ ràng. Một API ở ranh giới giao thức đôi khi phải phản ánh chính xác một schema bên ngoài. Tạo thêm kiểu dữ liệu chỉ để giảm “độ dài” có thể khiến người đọc phải đi qua nhiều lớp mà không hiểu rõ hơn.
+A pure function for a specialized calculation may need several independent components and have a clear signature. A protocol-boundary API sometimes has to mirror an external schema directly. Creating extra data types just to shorten "length" can force readers through more classes without improving clarity.
 
-Vì vậy, thay vì chỉ đếm, hãy hỏi **các tham số có hình thành những nhóm ý nghĩa chung và được dùng chung lâu dài hay không**.
+Therefore, rather than merely counting, ask **whether parameters form shared semantic groups used together over time**.
 
-## 2. Data Clumps là gì?
+## 2. What Are Data Clumps?
 
-**Data Clumps** là hiện tượng một nhóm trường thường xuất hiện cạnh nhau trong nhiều khai báo, lời gọi, lớp dữ liệu hoặc bước xử lý, chẳng hạn:
+**Data Clumps** occur when a group of fields routinely appear side by side across multiple declarations, call sites, data classes, or processing steps, for example:
 
 ```java
 void validateAddress(
@@ -84,44 +84,44 @@ void updateBillingAddress(
         String countryCode, String city, String postalCode);
 ```
 
-Ba trường `countryCode`, `city` và `postalCode` lặp lại theo cùng một ý nghĩa: **địa chỉ**. Nếu nghiệp vụ yêu cầu tất cả địa chỉ thanh toán phải có mã quốc gia và thành phố, quy tắc ấy có thể bị kiểm tra ở phương thức đầu nhưng bỏ sót trong phương thức cuối.
+The three fields `countryCode`, `city`, and `postalCode` repeat with the same meaning: **address**. If business rules require every billing address to have a country code and city, that rule might be checked in the first method yet forgotten in the last.
 
-Một dấu hiệu khác là khi sửa một trường, ta thường phải sửa **cả nhóm**. Ví dụ, đổi ngày bắt đầu đặt phòng đôi khi phải kiểm tra ngày kết thúc; đổi số người lớn/trẻ em cần xem giới hạn số khách chung.
+Another sign is that editing one field often requires touching **the whole group**. For example, changing booking start date often requires checking end date; changing adult/child counts requires checking total guest limits.
 
-### Cách nhận diện theo ngữ nghĩa
+### How to Spot Them Semantically
 
-| Dấu hiệu | Ví dụ | Điều cần xem xét |
+| Sign | Example | What to Consider |
 | --- | --- | --- |
-| **Đi cùng nhau** trong nhiều chữ ký. | `checkIn`, `checkOut`. | Có một khái niệm `StayPeriod` không? |
-| **Được truyền nguyên bộ** qua nhiều tầng. | `street`, `city`, `postalCode`, `countryCode`. | Có một value object `PostalAddress` không? |
-| **Được kiểm tra cùng nhau**. | `min`, `max` với điều kiện `min <= max`. | Một kiểu `Range` có thể giữ bất biến? |
-| **Thay đổi cùng lý do**. | `currency` và `amountMinor`. | Có nên biểu diễn chung thành `Money`? |
-| **Có nguy cơ đảo vị trí**. | `startDate`, `endDate` cùng kiểu `LocalDate`. | Tên kiểu mới và factory có làm caller rõ hơn? |
-| **Có hành vi tự nhiên riêng**. | Ngày nhận/trả phòng quyết định số đêm. | `StayPeriod.nights()` có thể là hành vi của nhóm dữ liệu. |
+| **Travel together** across multiple signatures. | `checkIn`, `checkOut`. | Is there a `StayPeriod` concept? |
+| **Passed as a bundle** across many layers. | `street`, `city`, `postalCode`, `countryCode`. | Should there be a `PostalAddress` value object? |
+| **Validated together**. | `min`, `max` with condition `min <= max`. | Can a `Range` type uphold the invariant? |
+| **Change for the same reason**. | `currency` and `amountMinor`. | Should they be represented together as `Money`? |
+| **Risk of swapped positions**. | `startDate`, `endDate` both typed `LocalDate`. | Does a new type name and factory clarify callers? |
+| **Own natural behavior**. | Check-in/check-out dates determine nights. | `StayPeriod.nights()` can be behavior of the data group. |
 
-**Phép thử gợi ý:** nếu bỏ một trường khỏi nhóm, những trường còn lại có mất bớt ý nghĩa hoặc không còn kiểm tra hợp lệ được không? Nếu có, đó là một lý do để xem xét tạo kiểu giá trị chung. Đây chỉ là câu hỏi định hướng, không phải luật.
+**Suggested test:** if you remove one field from the group, do the remaining fields lose meaning or become impossible to validate? If yes, that is a reason to consider a shared value type. This is only a guiding question, not a strict rule.
 
-## 3. Hai mùi mã có liên hệ nhưng không đồng nghĩa
+## 3. Two Related Smells That Are Not Identical
 
-Long Parameter List chú ý tới **một phương thức có bao nhiêu đầu vào và caller phải hiểu chúng ra sao**. Data Clumps chú ý tới **những dữ liệu nào thường cùng xuất hiện ở nhiều nơi**.
+Long Parameter List focuses on **how many inputs one method takes and how callers understand them**. Data Clumps focus on **which pieces of data repeatedly appear together in multiple places**.
 
 ```mermaid
 flowchart TD
-    A["Nhiều tham số ở lời gọi"] --> B{"Có nhóm mang một ý nghĩa chung?"}
-    B -->|Có| C["Xem xét Value Object / Parameter Object"]
-    B -->|Không| D["Xem xét tách trách nhiệm, phương thức hoặc API"]
-    C --> E["Kiểm tra bất biến, hành vi, mức tái sử dụng"]
+    A["Many parameters at call site"] --> B{"Are there groups with a shared meaning?"}
+    B -->|Yes| C["Consider Value Object / Parameter Object"]
+    B -->|No| D["Consider splitting responsibilities, methods, or API"]
+    C --> E["Check invariants, behavior, reuse level"]
     D --> E
-    E --> F["Đánh giá tính rõ ràng và tác động thay đổi"]
+    E --> F["Evaluate clarity and change impact"]
 ```
 
-Một phương thức có nhiều tham số nhưng không có data clump nào: có thể nó đang làm **quá nhiều việc** và cần tách trách nhiệm. Ngược lại, data clump có thể xuất hiện trong nhiều phương thức chỉ có ba tham số: từng chữ ký ngắn nhưng hệ thống vẫn lặp đi lặp lại cùng một nhóm dữ liệu.
+A method may have many parameters with no data clumps at all: it might simply be doing **too many tasks** and need responsibility separation. Conversely, a data clump can appear in many methods with only three parameters: each signature looks short, yet the system still repeats the same data group everywhere.
 
-Điều cần tối ưu không phải “làm chữ ký trông ngắn nhất”, mà là **tạo một API diễn đạt ý định của người dùng và giảm số nơi cần giữ đồng bộ khi nghiệp vụ thay đổi**.
+What should be optimized is not "making signatures look as short as possible", but **creating an API that expresses user intent and reduces the number of places needing synchronization when business rules change**.
 
-## 4. Trước khi refactor: làm rõ hợp đồng thực tế
+## 4. Before Refactoring: Clarify the Actual Contract
 
-Giả sử một chương trình tạo **đối tượng đặt phòng trong bộ nhớ** từ thông tin khách, kỳ lưu trú, số khách, địa chỉ thanh toán và tùy chọn ăn sáng:
+Suppose a program builds an **in-memory reservation object** from guest info, stay period, guest counts, billing address, and breakfast option:
 
 ```java
 Reservation create(
@@ -136,33 +136,33 @@ Reservation create(
         boolean breakfast);
 ```
 
-Theo **quy tắc minh họa** của bài:
+Under this lesson's **illustrative rules**:
 
-1. `guestId` không rỗng.
-2. `checkOut` phải sau `checkIn`; số đêm là hiệu giữa hai ngày.
-3. Có ít nhất một người lớn; số trẻ em không âm.
-4. Địa chỉ thanh toán cần mã quốc gia, thành phố và mã bưu chính không rỗng.
-5. Giá phòng là **800.000 đơn vị tiền nhỏ nhất mỗi đêm**; nếu có ăn sáng, cộng **50.000 mỗi người mỗi đêm**.
-6. Hàm chỉ **tạo giá trị Reservation**, chưa gửi email, chưa giữ chỗ trong database và chưa thu tiền.
+1. `guestId` is non-blank.
+2. `checkOut` must be after `checkIn`; number of nights is the difference between the two dates.
+3. At least one adult; child count is non-negative.
+4. Billing address requires non-blank country code, city, and postal code.
+5. Room rate is **800,000 smallest currency units per night**; if breakfast is selected, add **50,000 per guest per night**.
+6. The method only **constructs a Reservation value**; it does not send email, reserve database stock, or charge money.
 
-Các mức giá này chỉ dùng để minh họa cấu trúc; trong hệ thống thật phải mô hình hóa tiền tệ, thuế, chính sách giá và xác nhận chỗ trống tương ứng.
+These rates only illustrate structure; real systems must model currency, taxes, pricing policies, and availability confirmation appropriately.
 
-Chữ ký ban đầu chứa những nhóm:
+The initial signature contains these groups:
 
-| Nhóm | Trường | Khái niệm có thể đặt tên |
+| Group | Fields | Candidate Named Concept |
 | --- | --- | --- |
-| Kỳ lưu trú | `checkIn`, `checkOut` | `StayPeriod`. |
-| Nhóm khách | `adults`, `children` | `GuestCount`. |
-| Địa chỉ thanh toán | `countryCode`, `city`, `postalCode` | `BillingAddress`. |
-| Danh tính và lựa chọn đặt phòng | `guestId`, `breakfast` cùng các nhóm trên | `ReservationRequest` ở ranh giới use case. |
+| Stay period | `checkIn`, `checkOut` | `StayPeriod`. |
+| Guest party | `adults`, `children` | `GuestCount`. |
+| Billing address | `countryCode`, `city`, `postalCode` | `BillingAddress`. |
+| Identity and booking options | `guestId`, `breakfast` plus the groups above | `ReservationRequest` at the use-case boundary. |
 
-Đây là cơ hội **biểu diễn ý nghĩa** và tập trung quy tắc liên trường, không chỉ thay chín tham số bằng một tên `data`.
+This is an opportunity to **express meaning** and centralize cross-field rules, not merely replace nine parameters with a name like `data`.
 
-## 5. Trích nhóm dữ liệu thành value object Java 17
+## 5. Extracting Data Groups Into Java 17 Value Objects
 
-Java `record` thích hợp cho các nhóm giá trị có tên rõ ràng: nó cung cấp constructor, accessor, so sánh bằng giá trị, `hashCode` và `toString` mặc định.
+A Java `record` fits clearly named value groups: it provides constructor, accessors, value-based equality, `hashCode`, and `toString` out of the box.
 
-### 5.1. `StayPeriod`: hai ngày tạo thành một bất biến
+### 5.1. `StayPeriod`: Two Dates Forming One Invariant
 
 **`StayPeriod.java`:**
 
@@ -187,11 +187,11 @@ public record StayPeriod(LocalDate checkIn, LocalDate checkOut) {
 }
 ```
 
-Điểm thay đổi quan trọng là **không thể tạo một `StayPeriod` hợp lệ với ngày trả trước hoặc bằng ngày nhận**. Bất biến nằm ở nơi tạo nhóm dữ liệu, thay vì lặp lại `if (!checkOut.isAfter(checkIn))` ở mọi phương thức.
+The key change is that **you cannot construct a valid `StayPeriod` whose check-out is before or equal to check-in**. The invariant sits where the data group is created, instead of repeating `if (!checkOut.isAfter(checkIn))` in every method.
 
-Đưa `nights()` vào `StayPeriod` cũng hợp lý vì số đêm là thông tin được tính **chỉ từ hai ngày**. Nếu chính sách tính đêm còn phụ thuộc múi giờ, giờ nhận/trả hoặc quy tắc khách sạn, mô hình phải được mở rộng theo hợp đồng thực tế thay vì áp dụng phép tính này máy móc.
+Putting `nights()` on `StayPeriod` also makes sense because night count is derived **solely from the two dates**. If night-counting policies also depend on timezones, check-in/out hours, or hotel rules, the model must expand to match the real contract rather than mechanically applying this calculation.
 
-### 5.2. `GuestCount`: hai số lượng mang ngữ nghĩa khác nhau
+### 5.2. `GuestCount`: Two Counts Carrying Distinct Semantics
 
 **`GuestCount.java`:**
 
@@ -210,9 +210,9 @@ public record GuestCount(int adults, int children) {
 }
 ```
 
-`totalGuests()` trả `long` để tổng của hai giá trị `int` không bị tràn trong phép cộng. Bản ví dụ chưa đặt giới hạn tối đa sức chứa của phòng; ràng buộc đó có thể phụ thuộc hạng phòng hoặc chính sách khách sạn, nên không được tự thêm một con số cố định nếu chưa có yêu cầu.
+`totalGuests()` returns `long` so adding two `int` values cannot overflow. The example does not set a maximum room capacity; that constraint may depend on room tier or hotel policy, so do not invent a hardcoded limit without a requirement.
 
-### 5.3. `BillingAddress`: nhóm trường lặp lại
+### 5.3. `BillingAddress`: A Repeated Field Group
 
 **`BillingAddress.java`:**
 
@@ -233,11 +233,11 @@ public record BillingAddress(
 }
 ```
 
-Kiểu này diễn đạt **địa chỉ thanh toán**. Không nhất thiết địa chỉ giao hàng, địa chỉ cư trú và địa chỉ thanh toán có cùng quy tắc. Gộp tất cả vào một kiểu `Address` chung chỉ vì cùng có các trường giống nhau có thể làm mất sự khác biệt nghiệp vụ.
+This type expresses **billing address**. Shipping address, residential address, and billing address do not necessarily share the same rules. Merging all of them into a single generic `Address` type just because they have similar fields can erase business distinctions.
 
-Ví dụ cũng không khẳng định mã bưu chính của mọi quốc gia có cùng định dạng. Nếu cần validation theo từng quốc gia, hãy định nghĩa và kiểm thử chính sách riêng. Một value object nên **giữ đúng bất biến đã biết**, không tự bịa ràng buộc.
+Nor does the example claim postal codes across all countries share one format. If per-country validation is needed, define and test a separate policy. A value object should **enforce known invariants**, not invent arbitrary constraints.
 
-### 5.4. `ReservationRequest`: input của use case
+### 5.4. `ReservationRequest`: Use-Case Input
 
 **`ReservationRequest.java`:**
 
@@ -262,16 +262,16 @@ public record ReservationRequest(
 }
 ```
 
-Chú ý sự phân biệt:
+Notice the distinction:
 
-- `StayPeriod`, `GuestCount` và `BillingAddress` là những **khái niệm có bất biến riêng**.
-- `ReservationRequest` là **một thông điệp yêu cầu** gom những dữ liệu cần thiết cho thao tác tạo đặt phòng.
+- `StayPeriod`, `GuestCount`, and `BillingAddress` are **concepts with their own invariants**.
+- `ReservationRequest` is **a request message** bundling the inputs needed for creating a reservation.
 
-Chúng có thể được dùng cùng nhau; không cần cố coi mọi parameter object là thực thể miền sâu sắc. Một request object mỏng vẫn có ích nếu nó làm rõ **ranh giới sử dụng** và có phạm vi hẹp.
+They can be used together; there is no need to force every parameter object into a deep domain entity. A thin request object is still useful when it clarifies **usage boundaries** and has narrow scope.
 
-## 6. Sau refactor: API thể hiện ý định
+## 6. After Refactoring: An API That Expresses Intent
 
-Ví dụ mã ứng dụng có thể dùng một tham số có tên:
+Application code can now pass a single named parameter:
 
 ```java
 ReservationRequest request = new ReservationRequest(
@@ -284,9 +284,9 @@ ReservationRequest request = new ReservationRequest(
 Reservation reservation = factory.create(request);
 ```
 
-Lời gọi dài hơn về số ký tự, nhưng **ít mơ hồ hơn về cấu trúc**. Các giá trị `2` và `1` nằm trong `GuestCount`; hai ngày nằm trong `StayPeriod`; ba chuỗi địa chỉ có phạm vi rõ. Khi một phương thức khác cũng cần kỳ lưu trú, nó chỉ nhận `StayPeriod` thay vì phải nhận hai `LocalDate` độc lập rồi tự kiểm tra lại.
+The call is longer in character count, yet **far less ambiguous structurally**. Values `2` and `1` sit inside `GuestCount`; the two dates sit inside `StayPeriod`; the three address strings have clear scope. When another method also needs the stay period, it takes `StayPeriod` instead of taking two independent `LocalDate`s and re-validating them.
 
-### Hiện thực ví dụ đầy đủ
+### Full Illustrative Implementation
 
 **`Reservation.java`:**
 
@@ -335,21 +335,21 @@ public final class ReservationFactory {
 }
 ```
 
-Hàm `create` chỉ dựng một giá trị đặt phòng. Nó dùng `Math.multiplyExact` và `Math.addExact` để **không âm thầm trả số tiền sai nếu phép tính `long` bị tràn**. Nếu yêu cầu thực tế có giá theo nhiều tiền tệ, nhiều phòng hoặc chương trình khuyến mãi, cần mô hình khác thay vì xem hai hằng số trong ví dụ là quy tắc có thể dùng trực tiếp ở production.
+The `create` method only constructs a reservation value. It uses `Math.multiplyExact` and `Math.addExact` so it **does not silently return wrong amounts if `long` arithmetic overflows**. If real requirements involve multiple currencies, multiple rooms, or promotions, a different model is needed rather than treating the two constants in the example as production rules.
 
-### Điều đã cải thiện
+### What Improved
 
-1. **Điểm tạo dữ liệu được kiểm tra tập trung.** Không thể tạo `StayPeriod` có ngày kết thúc trước ngày bắt đầu qua constructor thông thường.
-2. **Caller ít phụ thuộc thứ tự các giá trị cùng kiểu.** `GuestCount(2, 1)` vẫn cần chú ý, nhưng sai sót được giới hạn ở một khái niệm, không phải toàn chữ ký chín tham số.
-3. **Chữ ký phương thức phản ánh ranh giới use case.** `create(ReservationRequest request)` thể hiện đang nhận một yêu cầu đặt phòng.
-4. **Quy tắc chung có nơi sở hữu.** `nights()` và `totalGuests()` không bị nhân bản ở nhiều service.
-5. **Refactor về sau có phạm vi rõ hơn.** Nếu dữ liệu khách cần mở rộng, có thể sửa kiểu liên quan và những caller thực sự sử dụng nó.
+1. **Data creation points are validated centrally.** You cannot construct a `StayPeriod` with an end date before the start date through its normal constructor.
+2. **Callers depend less on ordering same-typed values.** `GuestCount(2, 1)` still requires attention, yet any mistake is confined to one concept rather than a nine-parameter signature.
+3. **Method signature reflects the use-case boundary.** `create(ReservationRequest request)` clearly indicates it accepts a reservation request.
+4. **Shared rules have an owner.** `nights()` and `totalGuests()` are not duplicated across services.
+5. **Future refactorings have clearer scope.** If guest data expands, you can edit the relevant type and callers actually using it.
 
-Tuy nhiên, việc thêm field vào `ReservationRequest` cũng có thể ảnh hưởng constructor, serializer và caller. **Tạo một object không tự động bảo đảm tương thích API hay ít thay đổi**; lợi ích chỉ xuất hiện khi ranh giới và quy tắc nhóm phù hợp.
+However, adding a field to `ReservationRequest` can still affect constructors, serializers, and callers. **Creating an object does not automatically guarantee API compatibility or fewer edits**; benefits emerge only when boundaries and grouping rules fit.
 
-## 7. Kiểm thử các bất biến và hành vi sau refactor
+## 7. Testing Invariants and Behavior After Refactoring
 
-Khi gom tham số, rủi ro thường gặp là **làm thay đổi thứ tự giá trị, điều kiện biên hoặc cách tính**. Do đó cần có kiểm thử kết quả trước và sau khi chuyển đổi.
+When grouping parameters, a common risk is **changing value ordering, boundary conditions, or formulas**. Therefore tests comparing outcomes before and after migration are needed.
 
 **`ReservationFactoryTest.java` — JUnit 5:**
 
@@ -374,7 +374,7 @@ class ReservationFactoryTest {
         Reservation result = factory.create(new ReservationRequest(
                 "GUEST-42", stay, guests, address, true));
 
-        // 2 đêm x 800_000 + 2 đêm x 3 khách x 50_000.
+        // 2 nights x 800_000 + 2 nights x 3 guests x 50_000.
         assertEquals(1_900_000L, result.totalMinor());
         assertEquals("GUEST-42", result.guestId());
         assertEquals(stay, result.stay());
@@ -420,37 +420,37 @@ class ReservationFactoryTest {
 }
 ```
 
-Các assertion kiểm tra **quy tắc nghiệp vụ đã nêu**, không chỉ xác nhận hàm “chạy được” hoặc trả object khác `null`. Nếu làm refactor mà tính số đêm thành `checkOut - checkIn + 1` hoặc đảo `adults` với `children`, những test có dữ liệu đủ phân biệt sẽ giúp phát hiện thay đổi không mong muốn.
+Assertions verify the **stated business rules**, not merely that the method "runs" or returns non-`null`. If a refactoring changed nights calculation to `checkOut - checkIn + 1` or swapped `adults` with `children`, tests with distinct values catch unintended changes.
 
-### Test nên bao phủ những điểm nào?
+### What Should Tests Cover?
 
-| Nhóm | Ca có giá trị | Vì sao? |
+| Category | Valuable Cases | Why? |
 | --- | --- | --- |
-| Tính hợp lệ | Ngày kết thúc bằng/trước ngày bắt đầu. | Bất biến giữa hai ngày. |
-| Giá trị biên | Một đêm, nhiều đêm, không ăn sáng. | Kiểm tra phép tính không âm và cờ lựa chọn. |
-| Tương quan số lượng | Ít nhất một người lớn; không có số trẻ em âm. | Ngăn trạng thái không hợp lệ. |
-| Dữ liệu theo nhóm | Địa chỉ có đúng quốc gia, thành phố, bưu chính. | Phát hiện đảo vị trí hoặc bỏ sót khi dựng object. |
-| Chuyển đổi API | Lời gọi kiểu cũ và mới cho cùng kết quả theo hợp đồng. | Bảo vệ tương thích trong giai đoạn di trú. |
-| Giá trị lớn | Phép nhân/cộng vượt `long` bị từ chối bằng exception. | Tránh âm thầm tính sai vì tràn số. |
+| Validity | End date equal to or before start date. | Cross-date invariant. |
+| Boundary values | One night, multiple nights, no breakfast. | Verifies non-negative math and option flag. |
+| Quantity correlation | At least one adult; no negative child count. | Prevents invalid states. |
+| Grouped data | Address has right country, city, postal code. | Detects swapped or dropped fields when constructing objects. |
+| API migration | Old and new call styles yield identical contract results. | Protects compatibility during migration. |
+| Large values | Multiplication/addition exceeding `long` throws exception. | Avoids silent miscalculation from overflow. |
 
-Không nhất thiết tạo một test cho **mọi field giống hệt nhau** nếu không mang thêm bằng chứng, nhưng các trường dễ bị đảo thứ tự và các bất biến liên trường cần được kiểm tra rõ ràng.
+You do not necessarily need a separate test for **every identical field** if it adds no extra evidence, yet easily swapped fields and cross-field invariants must be tested explicitly.
 
-## 8. Refactor an toàn khi API đã có nhiều caller
+## 8. Safe Refactoring When an API Already Has Many Callers
 
-Thay thẳng chữ ký public từ chín tham số thành một tham số có thể làm hàng loạt caller không biên dịch, thậm chí phá tương thích nhị phân đối với thư viện đã phát hành.
+Directly changing a public signature from nine parameters to one can break compilation across numerous callers, or even break binary compatibility for released libraries.
 
-Một cách chuyển đổi tăng dần:
+An incremental migration path:
 
-1. Viết **characterization tests** cho hành vi hiện tại cần bảo toàn; đánh dấu rõ hành vi nào đang sai yêu cầu để không vô tình “đóng băng” bug.
-2. Tạo những value object nhỏ với bất biến có chủ đích.
-3. Thêm phương thức mới nhận `ReservationRequest`; giữ phương thức cũ tạm thời dưới dạng adapter.
-4. Chuyển caller theo từng phần sang API mới; bổ sung test so sánh và test biên.
-5. Đánh dấu phương thức cũ là deprecated, công bố kế hoạch bỏ nếu có consumer bên ngoài.
-6. Chỉ xóa API cũ khi hết thời gian hỗ trợ và các caller thuộc phạm vi trách nhiệm đã di trú.
+1. Write **characterization tests** for existing behavior to preserve; clearly flag any behavior violating requirements so you do not accidentally "freeze" a bug.
+2. Create small value objects with intentional invariants.
+3. Add the new method taking `ReservationRequest`; temporarily keep the old method as an adapter.
+4. Migrate callers gradually to the new API; add comparison and boundary tests.
+5. Mark the old method deprecated and announce a removal schedule if external consumers exist.
+6. Remove the old API only after the support window ends and owned callers have migrated.
 
-### Adapter tương thích để di trú
+### Compatibility Adapter for Migration
 
-Thêm overload sau vào bên trong lớp `ReservationFactory` ở mục 6:
+Add the following overload inside `ReservationFactory` from section 6:
 
 ```java
 @Deprecated(since = "2.0", forRemoval = false)
@@ -474,11 +474,11 @@ public Reservation create(
 }
 ```
 
-Đây là **đoạn phương thức để chèn vào lớp**, không phải một file Java độc lập. `since = "2.0"` chỉ là ví dụ cho một kế hoạch versioning; phải dùng phiên bản thực tế của thư viện khi áp dụng.
+This is a **method snippet to insert into the class**, not a standalone Java file. `since = "2.0"` is merely an example for a versioning plan; use the actual library version in practice.
 
-Adapter đưa dữ liệu qua **cùng constructor và invariant mới**. Nếu API cũ từng chấp nhận dữ liệu mà API mới từ chối, đó có thể là **thay đổi hành vi**, không đơn thuần là refactor. Khi ấy cần xác định hợp đồng cũ đúng hay sai, cách chuyển đổi dữ liệu và chính sách tương thích trước khi gộp hai đường.
+The adapter routes inputs through **the same new constructors and invariants**. If the old API previously accepted data that the new API rejects, that may be a **behavior change**, not purely a refactoring. In that case, clarify whether the old contract was right or wrong, how data should convert, and compatibility policies before merging both paths.
 
-### Test so sánh hai đường gọi
+### Test Comparing Both Call Paths
 
 ```java
 @Test
@@ -503,37 +503,37 @@ void oldAndNewApiCreateEquivalentReservation() {
 }
 ```
 
-Đoạn test này giả định được đặt trong `ReservationFactoryTest`, có sẵn biến `factory` và import JUnit 5, `LocalDate` như ở mục 7. Nó giúp phát hiện sai lệch **giữa hai đường API**, nhưng **không đủ để chứng minh cả hai cùng đúng nghiệp vụ**, vì cùng có thể đi qua một implementation sai. Cần giữ những test có kết quả kỳ vọng độc lập.
+This test snippet assumes placement inside `ReservationFactoryTest`, with `factory` and JUnit 5 / `LocalDate` imports from section 7 available. It detects drift **between the two API paths**, yet **is not enough to prove both are business-correct**, as both could go through one buggy implementation. Keep tests whose expected outputs come from business rules independently.
 
-## 9. Chọn kỹ thuật nào cho từng nguyên nhân?
+## 9. Which Technique Fits Each Root Cause?
 
-Không phải danh sách tham số dài nào cũng nên được giải quyết bằng một record duy nhất.
+Not every long parameter list should be solved with a single record.
 
-| Kỹ thuật | Phù hợp khi | Cẩn trọng |
+| Technique | Fits When | Caution |
 | --- | --- | --- |
-| **Introduce Parameter Object** | Nhiều giá trị luôn đi cùng trong một thao tác và cần tên chung. | Đừng tạo object chứa mọi trường không liên quan chỉ để chữ ký ngắn. |
-| **Extract Value Object / Class** | Nhóm dữ liệu có ý nghĩa và bất biến riêng, xuất hiện nhiều nơi. | Đừng nhầm những khái niệm có trường giống nhau nhưng quy tắc khác nhau. |
-| **Preserve Whole Object** | Caller đã có đối tượng chứa chính những dữ liệu callee cần. | Đừng truyền cả entity/aggregate nếu chỉ cần hai trường; tăng coupling. |
-| **Replace Parameter with Query** | Callee có thể lấy một giá trị đáng tin cậy từ đối tượng đã nhận. | Query có I/O, side effect, chi phí lớn hoặc phụ thuộc ngầm có thể làm code khó hiểu hơn. |
-| **Extract Method / Split Responsibilities** | Danh sách dài vì phương thức đang giải quyết nhiều việc khác nhau. | Đừng tách máy móc khiến một use case bị chia vụn và khó đọc. |
-| **Builder** | Nhiều tùy chọn độc lập hoặc trường tùy chọn, cần lời gọi dễ đọc. | Builder không tự kiểm soát bất biến; phải validate khi `build()`. |
-| **Đổi boolean thành enum** | Một cờ không rõ nghĩa hoặc sắp có nhiều trạng thái. | Với một cờ thật sự đơn giản và ổn định, enum có thể là dư thừa. |
+| **Introduce Parameter Object** | Multiple values always travel together in one operation and need a shared name. | Do not create an object holding every unrelated field just for a short signature. |
+| **Extract Value Object / Class** | A data group has distinct meaning and invariants, appearing in many places. | Do not confuse concepts that share field shapes yet have different rules. |
+| **Preserve Whole Object** | The caller already holds an object containing the exact data the callee needs. | Do not pass an entire entity/aggregate if only two fields are needed; raises coupling. |
+| **Replace Parameter with Query** | The callee can reliably derive a value from an object it already receives. | Queries with I/O, side effects, high cost, or hidden dependencies can make code harder to understand. |
+| **Extract Method / Split Responsibilities** | The list is long because the method handles multiple distinct tasks. | Do not split mechanically until one use case becomes fragmented and hard to read. |
+| **Builder** | Many independent or optional choices need readable call sites. | Builders do not enforce invariants automatically; validate inside `build()`. |
+| **Replace boolean with enum** | A flag's meaning is unclear or multiple states are coming. | For one genuinely simple, stable flag, an enum may be overkill. |
 
-Ví dụ:
+Example:
 
 ```java
-// Khó đọc nếu caller chỉ thấy các giá trị:
+// Hard to read if callers only see raw values:
 send(message, true, false, true);
 
-// Dễ thể hiện ý định hơn khi hành vi thực sự có các chế độ:
+// Better expresses intent when behavior truly has modes:
 send(message, DeliveryMode.EXPRESS, ReceiptPolicy.NONE);
 ```
 
-`DeliveryMode` và `ReceiptPolicy` là kiểu minh họa, không phải Java API chuẩn. Nếu có ba boolean có ý nghĩa **độc lập**, một options object với các trường đặt tên rõ có thể hợp lý hơn một enum trộn mọi tổ hợp.
+`DeliveryMode` and `ReceiptPolicy` are illustrative types, not standard Java APIs. If three booleans have **independent** meanings, an options object with clearly named fields may make more sense than an enum mixing all combinations.
 
-### Parameter Object khác “túi dữ liệu” vô hạn
+### Parameter Object vs. Unbounded "Data Bag"
 
-Một giải pháp kém:
+A poor solution:
 
 ```java
 class EverythingContext {
@@ -544,52 +544,52 @@ class EverythingContext {
     String adminToken;
     java.sql.Connection connection;
     Object debugMetadata;
-    // Sau vài tháng: nhiều chục trường của nhiều use case.
+    // After a few months: dozens of fields from many use cases.
 }
 
 void create(EverythingContext context);
 ```
 
-Chữ ký mới nhìn rất ngắn, nhưng:
+The new signature looks short, yet:
 
-- Callee có thể đọc dữ liệu không liên quan, khiến phụ thuộc khó nhận diện.
-- Trạng thái mutable được chia sẻ qua nhiều nơi và thiếu invariant chung.
-- Một object chứa cả token và connection tăng rủi ro tài nguyên/bảo mật.
-- Cùng một kiểu được đưa vào nhiều lớp chỉ để tránh khai báo tham số rõ ràng.
+- Callees can read unrelated data, making dependencies hard to identify.
+- Mutable state is shared across many places and lacks shared invariants.
+- One object holding both tokens and DB connections raises resource/security risks.
+- The same type gets passed into many classes just to avoid declaring explicit parameters.
 
-Đó là **dịch chuyển độ phức tạp khỏi chữ ký**, không phải giảm coupling. `ReservationRequest` tốt hơn vì chỉ chứa dữ liệu của **một use case rõ ràng**, và các thành phần có trách nhiệm riêng.
+That merely **shifts complexity out of the signature**, rather than reducing coupling. `ReservationRequest` is better because it holds only data for **one clear use case**, and components keep distinct responsibilities.
 
-## 10. Khi nào nên giữ tham số riêng?
+## 10. When Should Parameters Stay Separate?
 
-Không phải cứ hai dữ liệu thường xuất hiện cùng nhau là phải tạo kiểu mới.
+Not every pair of values appearing together warrants creating a new type.
 
-Ví dụ:
+Example:
 
 ```java
 double interpolate(double start, double end, double factor);
 ```
 
-Ba tham số này có một công thức toán học rõ ràng; một lớp `InterpolationArguments` có thể chỉ làm API dài thêm mà không bổ sung bất biến hay ý nghĩa mới. Nếu `start` và `end` về sau được dùng như một khoảng có quy tắc riêng, khi ấy mới có lý do tạo `Range`.
+These three parameters form one clear mathematical formula; an `InterpolationArguments` class may only lengthen the API without adding invariants or new meaning. If `start` and `end` later get used as an interval with its own rules, only then is there reason to introduce `Range`.
 
-Một ví dụ khác:
+Another example:
 
 ```java
 void setViewport(int x, int y, int width, int height);
 ```
 
-Đây có thể là API đồ họa tiêu chuẩn, quen thuộc với người dùng thư viện. Một `Rectangle` hay `Viewport` có thể có ích nếu cần tái sử dụng và kiểm tra `width > 0`, `height > 0`, nhưng lợi ích phải cân đối với khả năng tương thích API, chi phí chuyển đổi dữ liệu và cách sử dụng thực tế.
+This may be a standard graphics API familiar to library users. A `Rectangle` or `Viewport` can help if reuse and `width > 0`, `height > 0` checks are needed, yet benefits must be weighed against API compatibility, data conversion overhead, and actual usage.
 
-### Hãy đánh giá theo tác động thay đổi
+### Evaluate by Change Impact
 
-Nếu nhiều phương thức phải sửa đồng thời mỗi khi thêm `postalCode`, việc tạo `BillingAddress` có thể giúp **gom thay đổi vào một khái niệm có tên**. Nhưng nếu chỉ một phương thức nhận bốn giá trị hiếm khi thay đổi và caller rất ít, thêm nhiều record có thể chưa cải thiện khả năng bảo trì.
+If multiple methods must change together whenever `postalCode` is added, creating `BillingAddress` can **consolidate changes into a named concept**. Yet if only one method takes four rarely changing values with very few callers, adding many records may not improve maintainability.
 
-Kỹ thuật tốt là kỹ thuật làm cho mã **dễ hiểu hơn khi đọc từ nơi gọi** và **ít chỗ phải giữ đồng bộ hơn khi yêu cầu thay đổi**.
+Good techniques make code **easier to understand at the call site** and leave **fewer places to keep synchronized when requirements change**.
 
-## 11. Bất biến, bất biến sâu và dữ liệu có thể sửa
+## 11. Immutability, Deep Immutability, and Mutable Data
 
-Java `record` tạo ra đối tượng mà các trường thành phần là `final`, nhưng **không tự biến mọi đối tượng được tham chiếu thành bất biến sâu**. Trong ví dụ trước, `LocalDate` và `String` là kiểu bất biến nên khá phù hợp.
+A Java `record` creates objects whose component fields are `final`, yet **does not automatically make referenced objects deeply immutable**. In the earlier example, `LocalDate` and `String` are immutable types, so they fit nicely.
 
-Nếu một request chứa danh sách mutable:
+If a request contains a mutable list:
 
 ```java
 record BookingBatch(java.util.List<String> guestIds) {
@@ -599,134 +599,134 @@ record BookingBatch(java.util.List<String> guestIds) {
 }
 ```
 
-`List.copyOf` tạo danh sách không cho sửa qua tham chiếu trả về và không chấp nhận phần tử `null`; nó **không bảo đảm bất biến sâu** nếu phần tử là object mutable. Với `String` trong ví dụ, các phần tử cũng bất biến. Nếu yêu cầu cho phép phần tử `null`, phải thiết kế một hợp đồng khác thay vì dùng `List.copyOf` vô điều kiện.
+`List.copyOf` produces an unmodifiable list that rejects `null` elements; it **does not guarantee deep immutability** if elements are mutable objects. With `String` in this example, the elements are immutable too. If requirements allow `null` elements, design another contract rather than unconditionally using `List.copyOf`.
 
-### Tránh truyền cả entity chỉ để giảm tham số
+### Avoid Passing an Entire Entity Just to Reduce Parameters
 
 ```java
-// Hai giá trị thực sự cần cho phép tính:
+// Two values actually needed for the calculation:
 long daysBetween(LocalDate start, LocalDate end);
 
-// Không tự động tốt hơn nếu chỉ để che hai giá trị:
+// Not automatically better just to hide two values:
 long daysBetween(CustomerAccount entireAccount);
 ```
 
-Truyền toàn bộ aggregate khiến hàm thời gian phụ thuộc vào entity khác, vòng đời ORM hoặc dữ liệu mutable ngoài nhu cầu. **Tính đóng gói tốt không đồng nghĩa truyền đối tượng càng lớn càng tốt**.
+Passing an entire aggregate couples a date helper to another entity, ORM lifecycle, or mutable state beyond its needs. **Good encapsulation does not mean passing the largest possible object**.
 
-### Chú ý API serialization và compatibility
+### Watch API Serialization and Compatibility
 
-Khi `ReservationRequest` được dùng trong JSON/HTTP hoặc message, thay constructor Java bằng record có thể cần:
+When `ReservationRequest` is used in JSON/HTTP or messaging, replacing Java parameters with records may require:
 
-- Cập nhật mapping JSON và quy tắc required/nullable.
-- Xác định shape schema có thay đổi hay không; nội bộ có thể dùng record nhưng hợp đồng HTTP vẫn giữ cấu trúc phẳng.
-- Kiểm tra khách hàng cũ, version, backward compatibility và migration.
-- Tránh vô tình để `toString()` của record chứa thông tin nhạy cảm rồi bị log toàn bộ.
+- Updating JSON mappings and required/nullable rules.
+- Deciding whether the external schema shape changes; internals can use records while HTTP contracts retain a flat structure.
+- Checking legacy clients, versions, backward compatibility, and migrations.
+- Avoiding accidentally logging sensitive data via the record's default `toString()`.
 
-Refactor trong bộ nhớ không nhất thiết phải thay đổi **hợp đồng ngoài hệ thống**. Có thể dùng adapter để map JSON phẳng hiện tại sang value object nội bộ cho đến khi có quyết định chuyển đổi API công khai.
+In-memory refactoring does not have to alter **external system contracts**. You can use an adapter to map the existing flat JSON into internal value objects until an explicit decision is made to evolve the public API.
 
-## 12. Cách kiểm chứng refactor thực sự cải thiện chất lượng
+## 12. How to Verify Refactoring Truly Improves Quality
 
-Đếm số tham số trước/sau là dễ, nhưng **không đủ**. Nên đánh giá nhiều tín hiệu:
+Counting parameters before and after is easy, yet **not enough**. Evaluate multiple signals:
 
-| Câu hỏi | Dấu hiệu có cải thiện | Dấu hiệu cần xem lại |
+| Question | Sign of Improvement | Sign to Revisit |
 | --- | --- | --- |
-| Caller có hiểu ý nghĩa ngay không? | `new StayPeriod(start, end)`, `new GuestCount(2, 1)`. | `new Data(a, b, c, d, e)` với tên chung chung. |
-| Bất biến còn bị lặp không? | Kiểm tra ngày ở constructor `StayPeriod`. | Mỗi service vẫn có cùng đoạn kiểm tra ngày. |
-| Thay đổi lan bao xa? | Thay quy tắc kỳ lưu trú không phải sửa mọi chữ ký. | Thêm field vô nghĩa vào object chung gây sửa hàng loạt nơi. |
-| Coupling có giảm không? | Callee chỉ biết `BillingAddress` khi cần địa chỉ. | Callee nhận cả `BookingContext` chứa token, DB, flags. |
-| Test có rõ hơn không? | Kiểm thử giá trị, ranh giới và constructor riêng. | Chỉ assert object khác `null`. |
-| Có giữ hành vi và compatibility không? | Test biên/tương thích đạt, caller cũ di trú có kiểm soát. | API công khai bị đổi ngoài kế hoạch. |
+| Do callers immediately understand meaning? | `new StayPeriod(start, end)`, `new GuestCount(2, 1)`. | `new Data(a, b, c, d, e)` with generic names. |
+| Are invariants still duplicated? | Date checks live in `StayPeriod`'s constructor. | Every service still keeps the same date checks. |
+| How far do changes propagate? | Changing stay rules does not require editing every signature. | Adding unrelated fields to a shared bag triggers mass edits. |
+| Did coupling decrease? | Callee only knows `BillingAddress` when needing an address. | Callee receives `BookingContext` containing tokens, DB, flags. |
+| Are tests clearer? | Value, boundary, and constructor rules tested cleanly. | Only asserting the object is non-`null`. |
+| Are behavior and compatibility preserved? | Boundary/compatibility tests pass, legacy callers migrate cleanly. | Public API breaks unexpectedly. |
 
-Static analyzer có thể đánh dấu phương thức có quá nhiều tham số, nhưng **không quyết định được** một nhóm giá trị có cùng ý nghĩa nghiệp vụ hay không. Một cảnh báo “Parameter count: 9” nên khởi đầu cuộc điều tra, không phải mục tiêu tự động biến mọi chữ ký thành một object.
+A static analyzer can flag methods with too many parameters, yet **cannot decide** whether a group of values shares business meaning. A "Parameter count: 9" warning should start an investigation, not a goal to mechanically collapse every signature into one object.
 
-### Quy trình refactor từng bước
+### Step-by-Step Refactoring Workflow
 
 ```mermaid
 flowchart TD
-    A["Xác định lời gọi khó hiểu / nhóm dữ liệu lặp"] --> B["Ghi hợp đồng và test hành vi"]
-    B --> C["Tách Value Object có bất biến rõ"]
-    C --> D["Thêm API nhận Parameter Object"]
-    D --> E["Giữ adapter tạm cho caller cũ"]
-    E --> F["Chuyển caller theo từng phần"]
-    F --> G["Test lại hành vi và tính tương thích"]
-    G --> H["Xóa API cũ theo kế hoạch hỗ trợ"]
+    A["Identify confusing calls / repeated data clumps"] --> B["Document contract and behavior tests"]
+    B --> C["Extract Value Objects with clear invariants"]
+    C --> D["Add API taking Parameter Object"]
+    D --> E["Keep temporary adapter for legacy callers"]
+    E --> F["Migrate callers incrementally"]
+    F --> G["Re-test behavior and compatibility"]
+    G --> H["Remove old API per support plan"]
 ```
 
-Nếu chưa có test, ưu tiên bổ sung test cho hành vi quan trọng trước khi refactor. Nếu mã ban đầu đã sai yêu cầu, phải phân biệt **sửa bug** với **tái cấu trúc giữ nguyên hành vi**, vì hai thay đổi có rủi ro và cách review khác nhau.
+If tests are missing, prioritize adding tests for critical behavior before refactoring. If the original code already violates requirements, separate **bug fixes** from **behavior-preserving refactoring**, as the two carry different risks and review criteria.
 
-## 13. Những sai lầm phổ biến
+## 13. Common Mistakes
 
-**“Cứ trên bốn tham số là mùi mã chắc chắn.”** Không có ngưỡng tuyệt đối. Cần xem ngữ nghĩa, độ rõ nơi gọi và chi phí thay đổi.
+**"More than four parameters is definitely a code smell."** There is no absolute threshold. Look at semantics, call-site clarity, and cost of change.
 
-**“Gom tất cả tham số vào một lớp là đã giải quyết vấn đề.”** Một data bag quá rộng có thể tăng coupling và khiến invariant khó quản lý hơn.
+**"Putting all parameters into one class solves the problem."** An overly broad data bag can raise coupling and make invariants harder to manage.
 
-**“Hai trường cùng kiểu thì phải thành value object.”** Chưa đủ. Chúng phải có ý nghĩa chung hoặc quy tắc liên quan có giá trị thực sự.
+**"Two fields of the same type must become a value object."** Not enough. They must share real meaning or related rules of actual value.
 
-**“Những trường đi cùng nhau ở một DTO luôn là một khái niệm miền.”** DTO do giao thức quy định có thể chứa nhiều trách nhiệm; không nên trộn boundary contract với domain model mà không suy xét.
+**"Fields appearing together in a DTO are always a domain concept."** Protocol-defined DTOs can mix multiple concerns; do not conflate boundary contracts with domain models without thought.
 
-**“Dùng `record` tự động tạo dữ liệu bất biến an toàn.”** `record` không có bất biến sâu đối với collection hay object mutable; cần defensive copy và hợp đồng rõ.
+**"Using `record` automatically creates safe immutable data."** `record` does not provide deep immutability for mutable collections or objects; defensive copies and clear contracts are still required.
 
-**“Không cần test vì chỉ đổi chữ ký.”** Chuyển nhầm thứ tự `int` hoặc `String`, thay logic validation và serialization vẫn có thể gây lỗi.
+**"No need for tests because only the signature changed."** Swapping `int` or `String` order, altering validation logic, and serialization changes can still introduce bugs.
 
-**“Thêm enum cho mọi boolean.”** Enum hữu ích khi làm rõ ý định hoặc mở rộng trạng thái, nhưng không phải lúc nào cũng cần thiết.
+**"Add an enum for every boolean."** Enums help clarify intent or handle expanding states, yet are not always necessary.
 
-**“Truyền cả entity sẽ giảm nhiều tham số, nên luôn tốt.”** Nó có thể khiến callee phụ thuộc vào rất nhiều dữ liệu không cần thiết và vòng đời của entity.
+**"Passing the whole entity cuts down lots of parameters, so it's always good."** It can couple the callee to unnecessary data and entity lifecycles.
 
-**“Bất biến nhóm dữ liệu càng nhiều càng tốt.”** Thêm ràng buộc không có trong yêu cầu có thể làm từ chối dữ liệu hợp lệ. Value object cần đúng với hợp đồng.
+**"Add as many invariants to the data group as possible."** Adding constraints absent from requirements can reject valid data. Value objects must match the actual contract.
 
-**“Đã refactor xong khi code biên dịch.”** Cần kiểm tra hành vi, trường hợp biên, API compatibility và dữ liệu được chuyển qua đúng vị trí.
+**"Refactoring is done once the code compiles."** Check behavior, boundary cases, API compatibility, and that values route to the right places.
 
-## 14. Checklist cho code review
+## 14. Code Review Checklist
 
-Khi gặp một phương thức có nhiều tham số, hãy hỏi:
+When encountering a method with many parameters, ask:
 
-1. **Tham số nào luôn đi cùng nhau?** Có một thuật ngữ miền chính xác để gọi nhóm đó không?
-2. **Những trường nào được kiểm tra chung?** Có bất biến như `start < end`, `discount <= subtotal` không?
-3. **Caller có thể truyền nhầm thứ tự không?** Đặc biệt `String`, `int`, `boolean` và những kiểu giống nhau.
-4. **Phương thức có đang làm nhiều trách nhiệm?** Nếu có, tạo parameter object thôi chưa chắc đủ.
-5. **Nhóm mới đặt ở tầng nào?** Value object của miền hay DTO/parameter object của một use case?
-6. **Có dữ liệu không cần thiết bị kéo theo không?** Tránh truyền toàn bộ entity hoặc context quá rộng.
-7. **Có đường tương thích cho caller cũ không?** Public API và serialized schema cần kế hoạch di trú.
-8. **Refactor có giữ kết quả và side effect không?** Unit, integration và contract test cần kiểm chứng đúng tầng.
-9. **Có tăng số lớp mà không tăng ý nghĩa không?** Không tạo abstraction chỉ để qua một ngưỡng metric.
-10. **Sau sửa, người mới đọc nơi gọi có hiểu nhanh hơn không?** Đây là phép kiểm thực tế quan trọng.
+1. **Which parameters always travel together?** Is there a precise domain term for that group?
+2. **Which fields are validated together?** Are there invariants like `start < end` or `discount <= subtotal`?
+3. **Can callers accidentally swap order?** Especially `String`, `int`, `boolean`, and same-typed arguments.
+4. **Is the method handling multiple responsibilities?** If so, creating a parameter object alone may not suffice.
+5. **Which layer does the new group belong to?** Domain value object or use-case DTO/parameter object?
+6. **Is unnecessary data pulled along?** Avoid passing full entities or overly broad contexts.
+7. **Is there a compatibility path for existing callers?** Public APIs and serialized schemas need migration plans.
+8. **Does refactoring preserve results and side effects?** Unit, integration, and contract tests must verify the right layers.
+9. **Does class count increase without increasing clarity?** Do not add abstractions merely to satisfy a metric threshold.
+10. **After the edit, can someone new understand call sites faster?** This is an important practical check.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** Một hàm nhận chín tham số, trong đó ba giá trị `countryCode`, `city`, `postalCode` luôn xuất hiện cùng ở bốn hàm khác. Có những dấu hiệu nào?
+**Question 1.** A function takes nine parameters, three of which (`countryCode`, `city`, `postalCode`) always appear together in four other functions. What signs are present?
 
-*Gợi ý:* Long Parameter List tại từng lời gọi và Data Clumps ở nhóm địa chỉ. Có thể tạo `BillingAddress` hoặc một kiểu địa chỉ phù hợp hợp đồng, sau đó kiểm tra phạm vi sử dụng.
+*Hint:* Long Parameter List at individual call sites and Data Clumps for the address group. You could introduce `BillingAddress` or a contract-appropriate address type, then check usage scope.
 
-**Câu 2.** Vì sao `new GuestCount(2, 1)` thường rõ hơn truyền hai `int` đứng liền giữa chín tham số?
+**Question 2.** Why is `new GuestCount(2, 1)` usually clearer than passing two adjacent `int`s among nine parameters?
 
-*Gợi ý:* Nó đặt tên cho ý nghĩa của cặp số và chuyển kiểm tra số lượng về một điểm, dù constructor của `GuestCount` vẫn cần tuân thủ đúng thứ tự.
+*Hint:* It names the meaning of the pair and centralizes count validation in one spot, though `GuestCount`'s constructor still relies on argument order.
 
-**Câu 3.** Sau refactor, một phương thức `create(EverythingContext context)` nhận object chứa mọi dữ liệu ứng dụng. Danh sách tham số đã ngắn; vì sao thiết kế vẫn có thể kém?
+**Question 3.** After refactoring, `create(EverythingContext context)` takes an object holding all application data. The parameter list is short; why might the design still be poor?
 
-*Gợi ý:* Coupling với dữ liệu không liên quan, trạng thái mutable, trách nhiệm không rõ và nguy cơ làm lộ thông tin.
+*Hint:* Coupling to unrelated data, mutable state, unclear responsibilities, and risk of leaking sensitive fields.
 
-**Câu 4.** Hai ngày `checkIn` và `checkOut` có mối quan hệ gì khiến việc tạo `StayPeriod` hữu ích?
+**Question 4.** What relationship between `checkIn` and `checkOut` makes creating `StayPeriod` useful?
 
-*Gợi ý:* Điều kiện ngày trả phải sau ngày nhận và phép tính số đêm chỉ có nghĩa với cả hai giá trị.
+*Hint:* The rule that check-out must be after check-in and the night-count calculation only make sense with both values together.
 
-**Câu 5.** Một API Java đã được nhiều module bên ngoài sử dụng. Có nên xóa ngay phương thức chín tham số khi thêm `ReservationRequest`?
+**Question 5.** A Java API is already used by many external modules. Should the nine-parameter method be deleted immediately when adding `ReservationRequest`?
 
-*Gợi ý:* Cần đánh giá tương thích nguồn và nhị phân, giữ overload adapter tạm thời và kế hoạch deprecation/migration phù hợp.
+*Hint:* Assess source and binary compatibility, keep a temporary adapter overload, and follow a proper deprecation/migration plan.
 
-**Câu 6.** Bộ test so sánh kết quả gọi overload cũ với overload mới, hai kết quả bằng nhau. Đã chứng minh nghiệp vụ đúng chưa?
+**Question 6.** A test suite compares calling the old overload and the new overload, and both results match. Does that prove business correctness?
 
-*Gợi ý:* Chưa. Cả hai có thể cùng đi qua logic sai. Vẫn cần test có expected lấy từ quy tắc nghiệp vụ, nhất là giá trị biên.
+*Hint:* No. Both could go through buggy logic. Tests with expected values derived from business rules, especially boundary values, are still required.
 
-**Câu 7.** Một hàm nội bộ tính công thức với ba tham số độc lập và tên rõ, hiếm khi thay đổi. Có cần tạo parameter object?
+**Question 7.** An internal formula function takes three independent, clearly named parameters and rarely changes. Must a parameter object be created?
 
-*Gợi ý:* Không nhất thiết. Chỉ tạo kiểu mới nếu nó làm rõ ngữ nghĩa, giúp giữ invariant hoặc giảm chi phí thay đổi thực tế.
+*Hint:* Not necessarily. Introduce a new type only if it clarifies semantics, enforces invariants, or reduces actual change cost.
 
-## Ghi nhớ
+## Takeaways
 
-- **Long Parameter List** cảnh báo về chữ ký khó sử dụng; **Data Clumps** cảnh báo những nhóm dữ liệu có thể đang thiếu một tên gọi và ranh giới chung.
-- **Gom theo ý nghĩa, không chỉ theo số lượng.** Value object nên sở hữu những bất biến tự nhiên, còn parameter object gom dữ liệu đúng phạm vi một thao tác.
-- Java `record` có thể giúp biểu diễn những nhóm giá trị nhỏ, rõ, nhưng cần chú ý validation, bất biến sâu và hợp đồng serialization.
-- **Không biến mọi lời gọi thành một context khổng lồ.** Giảm coupling và tăng khả năng hiểu mã là mục tiêu, không phải tối thiểu hóa số tham số bằng mọi giá.
-- **Refactor cần bằng chứng:** test kết quả, bất biến, dữ liệu biên, tác dụng phụ và tương thích caller trước/sau.
+- **Long Parameter List** warns about hard-to-use signatures; **Data Clumps** warn about data groups that may be missing a shared name and boundary.
+- **Group by meaning, not merely by count.** Value objects should own natural invariants, while parameter objects bundle inputs scoped to one operation.
+- Java `record` helps represent small, clear value groups, yet requires attention to validation, deep immutability, and serialization contracts.
+- **Do not turn every call into a giant context.** Reducing coupling and improving readability is the goal, not minimizing parameter count at all costs.
+- **Refactoring requires evidence:** test outputs, invariants, boundary cases, side effects, and caller compatibility before and after.
 
-**Câu hỏi khi quyết định tách nhóm tham số:** “Các giá trị này có cùng đại diện một khái niệm mà người dùng hoặc lập trình viên cần hiểu, kiểm tra và thay đổi như một đơn vị không?”
+**Decision question when extracting parameter groups:** "Do these values together represent a concept that users or developers need to understand, validate, and change as a single unit?"

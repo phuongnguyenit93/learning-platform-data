@@ -1,16 +1,16 @@
-# Rà soát mô hình bằng tình huống cụ thể thay vì chỉ xem sơ đồ lớp
+# Reviewing Models with Concrete Scenarios Instead of Just Class Diagrams
 
-Trong Domain-Driven Design (DDD), mô hình domain phải giải thích được cách nghiệp vụ thực sự vận hành. Một sơ đồ lớp có thể cho thấy `Order` liên kết với `Customer`, `OrderLine` và `Payment`, nhưng chưa trả lời được điều gì xảy ra khi khách đặt đơn cuối cùng của một sản phẩm, thanh toán bị timeout, kho giữ hàng thành công nhưng đơn bị hủy, hoặc nhân viên xử lý một yêu cầu giao hàng đã quá hạn.
+In Domain-Driven Design (DDD), a domain model must explain how the business actually operates. A class diagram may show that `Order` is associated with `Customer`, `OrderLine`, and `Payment`, yet it still fails to answer what happens when a customer places an order for the last unit of a product, a payment times out, the warehouse reserves stock successfully but the order is cancelled, or staff process an overdue delivery request.
 
-Vì vậy, khi rà soát mô hình, hãy dùng **tình huống nghiệp vụ cụ thể** để kiểm tra các khái niệm, hành vi, invariant, ranh giới aggregate và quan hệ giữa Bounded Context. Sơ đồ lớp vẫn hữu ích để trao đổi cấu trúc, nhưng nó chỉ là một góc nhìn. Tình huống cho thấy mô hình có thể giải thích hành vi theo thời gian, quyết định của actor, các điều kiện biên và kết quả sau mỗi bước hay không.
+Therefore, when reviewing a model, use **concrete business scenarios** to test concepts, behaviors, invariants, aggregate boundaries, and relationships between Bounded Contexts. Class diagrams remain useful for discussing structure, but they offer only one perspective. Scenarios show whether the model can explain behavior over time, actor decisions, boundary conditions, and outcomes after each step.
 
-Bài viết hướng dẫn cách chuẩn bị, điều phối và ghi nhận một buổi model review dựa trên scenario; cách biến ví dụ thực tế thành rule, command, event và test; cùng một ví dụ xuyên suốt về đặt hàng, giữ kho và thanh toán. Mục tiêu là giúp domain expert và developer cùng kiểm chứng mô hình bằng những việc thật, thay vì chỉ đánh giá tên class hoặc mũi tên quan hệ.
+This article guides how to prepare, facilitate, and record a scenario-based model review; how to turn real-world examples into rules, commands, events, and tests; along with an end-to-end example covering ordering, inventory reservation, and payment. The goal is to help domain experts and developers validate the model against real work rather than merely judging class names or relationship arrows.
 
-## 1. Vì sao chỉ xem sơ đồ lớp là chưa đủ?
+## 1. Why Viewing Class Diagrams Alone Is Not Enough
 
-Sơ đồ lớp mô tả cấu trúc tại một thời điểm: class nào tồn tại, class nào tham chiếu class nào, quan hệ một-nhiều hoặc kế thừa ra sao. Nhưng nghiệp vụ luôn diễn ra theo thời gian. Một quy trình có thể bắt đầu ở trạng thái này, nhận một sự kiện, kiểm tra policy, thay đổi trạng thái rồi tạo ra nghĩa vụ cho một bộ phận khác.
+A class diagram describes structure at a single point in time: which classes exist, which classes reference which, and what one-to-many or inheritance relationships look like. Yet business operations always unfold over time. A process may start in one state, receive an event, check a policy, transition state, and then create an obligation for another department.
 
-Ví dụ, một sơ đồ có thể thể hiện:
+For example, a diagram might show:
 
 ```mermaid
 classDiagram
@@ -20,383 +20,383 @@ classDiagram
     Order "1" --> "0..1" Shipment
 ```
 
-Sơ đồ trên chưa trả lời:
+The diagram above does not answer:
 
-- Một `Order` có thể tồn tại trước khi có `Payment` hay không?
-- Kho giữ hàng ở thời điểm nào và reservation có hết hạn không?
-- `Payment` ở trạng thái `AUTHORIZED` đã được coi là thanh toán hoàn tất chưa?
-- Nếu payment provider đã xử lý nhưng phản hồi bị timeout, hệ thống nên làm gì?
-- Một đơn có thể tạo nhiều shipment không?
-- Ai được phép hủy đơn sau khi shipment đã bàn giao cho hãng vận chuyển?
-- Khi một thao tác thất bại, trạng thái nào phải được giữ lại để phục hồi?
+- Can an `Order` exist before a `Payment` exists?
+- When does the warehouse reserve stock, and does the reservation expire?
+- Is a `Payment` in the `AUTHORIZED` state already considered payment completion?
+- If the payment provider processed the request but the response timed out, what should the system do?
+- Can one order produce multiple shipments?
+- Who is allowed to cancel an order after the shipment has been handed over to the carrier?
+- When an operation fails, which state must be preserved for recovery?
 
-Nếu nhóm chỉ nhìn cấu trúc, mỗi người có thể tự tưởng tượng một quy trình khác nhau. Code sau đó thường chứa các giả định chưa được domain expert xác nhận.
+If a team looks only at structure, each person can imagine a different process. Subsequent code then often contains assumptions never confirmed by a domain expert.
 
-### 1.1. Cấu trúc không tự chứng minh hành vi hợp lệ
+### 1.1. Structure Does Not Prove Valid Behavior
 
-Một class có field `status` không cho biết những trạng thái nào được phép. Một quan hệ `Order -> Payment` không nói rõ payment có thể được retry, void hoặc capture ra sao. Một association giữa `Order` và `Shipment` không xác định quan hệ một-một hay một-nhiều trong mọi trường hợp.
+A class with a `status` field does not tell you which states are permitted. An `Order -> Payment` relationship does not explain how payment can be retried, voided, or captured. An association between `Order` and `Shipment` does not establish whether the relationship is one-to-one or one-to-many in all cases.
 
-Scenario giúp hỏi trực tiếp: “Khi actor làm việc này trong điều kiện đó, hệ thống phải quyết định gì và trạng thái thay đổi thế nào?”
+Scenarios ask directly: “When an actor does this under these conditions, what must the system decide and how does state change?”
 
-### 1.2. Tên class có thể đúng nhưng semantics vẫn sai
+### 1.2. Class Names Can Be Right While Semantics Are Still Wrong
 
-Hai người có thể đồng ý rằng hệ thống cần class `Reservation`, nhưng một người hiểu đó là số lượng hàng tạm giữ, người khác hiểu là cam kết có identity, thời hạn và trạng thái. Tên giống nhau chưa đủ tạo ra Ubiquitous Language.
+Two people might agree that the system needs a `Reservation` class, yet one understands it as a temporarily held quantity while the other understands it as a commitment with an identity, expiration, and lifecycle state. Identical names are not enough to form a Ubiquitous Language.
 
-Khi mô tả tình huống, domain expert phải giải thích reservation được tạo khi nào, ai sở hữu, điều gì làm nó hết hạn, và hành động nào giải phóng nó. Những câu trả lời này mới kiểm chứng được semantics.
+When walking through a scenario, domain experts must explain when a reservation is created, who owns it, what causes it to expire, and what action releases it. Those answers are what validate semantics.
 
-### 1.3. Scenario phát hiện phần bị thiếu trong mô hình
+### 1.3. Scenarios Expose Missing Parts of the Model
 
-Một mô hình có thể giải thích happy path nhưng không có chỗ biểu diễn kết quả chưa rõ, thao tác lặp, tranh chấp tài nguyên hoặc hành động bù trừ. Tình huống cụ thể làm lộ những khoảng trống đó trước khi chúng trở thành lỗi production.
+A model might explain the happy path yet lack ways to represent unknown outcomes, duplicate operations, resource contention, or compensating actions. Concrete scenarios surface those gaps before they become production incidents.
 
-## 2. Scenario-based model review là gì?
+## 2. What Is a Scenario-Based Model Review?
 
-Scenario-based model review là cách rà soát mô hình bằng một hoặc nhiều tình huống mô tả actor, mục tiêu, điều kiện ban đầu, hành động, quyết định nghiệp vụ và kết quả mong đợi. Nhóm dùng scenario để lần theo model và hỏi xem từng bước được biểu diễn bằng khái niệm, hành vi và ranh giới nào.
+A scenario-based model review is a way to inspect a model using one or more scenarios describing actors, goals, initial conditions, actions, business decisions, and expected outcomes. The group uses scenarios to trace through the model and ask which concepts, behaviors, and boundaries represent each step.
 
-Một scenario tốt không chỉ là một câu user story ngắn. Nó đủ cụ thể để người tham gia có thể thống nhất:
+A good scenario is more than a short user story sentence. It is concrete enough for participants to agree on:
 
-- Ai hoặc hệ thống nào khởi tạo hành động?
-- Họ muốn đạt kết quả gì?
-- Trạng thái và dữ liệu nào đã tồn tại?
-- Điều kiện nào cần được kiểm tra?
-- Quyết định thuộc về context nào?
-- Điều gì thay đổi và điều gì không thay đổi?
-- Sự kiện hoặc thông báo nào được tạo ra?
-- Nếu một bước thất bại, hệ thống phản ứng thế nào?
+- Who or which system initiates the action?
+- What outcome do they want to achieve?
+- What state and data already exist?
+- Which conditions must be checked?
+- Which context owns the decision?
+- What changes and what stays unchanged?
+- Which events or notifications are produced?
+- If a step fails, how does the system react?
 
-### 2.1. Scenario khác use case tổng quát ở mức chi tiết
+### 2.1. Scenarios Differ from General Use Cases in Detail Level
 
-Use case “Đặt hàng” có thể mô tả mục tiêu lớn. Scenario “Khách đặt hai sản phẩm, kho chỉ còn một sản phẩm và không cho phép backorder” là một ví dụ cụ thể để kiểm tra một nhánh nghiệp vụ.
+The use case “Place Order” may describe a broad goal. The scenario “A customer orders two units, the warehouse has only one unit left, and backorders are not allowed” is a concrete example that tests one business branch.
 
-Một use case có thể có nhiều scenario:
+One use case can have many scenarios:
 
-- Đặt hàng thành công.
-- Hết hàng trước khi giữ chỗ.
-- Hai khách đồng thời đặt sản phẩm cuối cùng.
-- Thanh toán bị từ chối.
-- Payment timeout nhưng provider đã authorize.
-- Khách yêu cầu hủy sau khi shipment đã được tạo.
+- Successful order placement.
+- Out of stock before reservation.
+- Two customers concurrently ordering the last unit.
+- Payment declined.
+- Payment timed out, yet the provider authorized it.
+- Customer requests cancellation after shipment has been created.
 
-### 2.2. Scenario không phải bản mô tả implementation
+### 2.2. A Scenario Is Not an Implementation Description
 
-Không nên bắt đầu bằng “controller gọi service A, rồi repository B”. Hãy mô tả điều actor làm và kết quả nghiệp vụ cần có. Sau đó nhóm mới quyết định module, aggregate, application service, event hoặc adapter nào đảm nhiệm.
+Do not start with “controller calls service A, then repository B.” Describe what the actor does and the business outcome required. Only afterward does the team decide which module, aggregate, application service, event, or adapter carries out each responsibility.
 
-## 3. Cấu trúc một scenario đủ tốt để review
+## 3. Structure of a Review-Ready Scenario
 
-Có thể dùng cấu trúc sau:
+The following structure can be used:
 
-| Thành phần | Nội dung cần làm rõ | Ví dụ |
+| Component | What Needs Clarification | Example |
 |---|---|---|
-| Tên | Kết quả hoặc tình huống nổi bật | Thanh toán timeout sau khi provider đã authorize |
-| Actor | Người hoặc hệ thống khởi tạo | Checkout application / khách hàng |
-| Mục tiêu | Điều actor muốn đạt | Hoàn tất đặt hàng mà không authorize trùng |
-| Trigger | Sự kiện bắt đầu | Khách bấm xác nhận đặt hàng |
-| Preconditions | Trạng thái ban đầu | Đơn nháp hợp lệ, reservation đang được giữ |
-| Main flow | Các bước bình thường | Gửi authorization, nhận kết quả, xác nhận đơn |
-| Alternate/exception flow | Nhánh khác hoặc lỗi | Timeout, decline, reservation hết hạn |
-| Business rules | Quy tắc quyết định | Retry phải dùng cùng idempotency key |
-| Postconditions | Trạng thái sau xử lý | Payment có kết quả tra cứu được, order chưa bị xác nhận sai |
-| Evidence | Dấu vết có thể kiểm tra | Payment reference, event ID, audit record |
+| Name | Prominent outcome or situation | Payment times out after provider has authorized |
+| Actor | Person or system initiating | Checkout application / customer |
+| Goal | What the actor wants to achieve | Complete order placement without duplicate authorization |
+| Trigger | Starting event | Customer clicks confirm order |
+| Preconditions | Initial state | Valid draft order, active reservation held |
+| Main flow | Normal steps | Send authorization, receive result, confirm order |
+| Alternate/exception flow | Other branches or errors | Timeout, decline, reservation expired |
+| Business rules | Decision rules | Retries must use the same idempotency key |
+| Postconditions | State after processing | Payment has queryable outcome, order is not falsely confirmed |
+| Evidence | Verifiable trace | Payment reference, event ID, audit record |
 
-Không cần ghi thành biểu mẫu cứng cho mọi scenario. Cấu trúc này giúp tránh thiếu actor, trạng thái ban đầu hoặc kết quả cần kiểm chứng.
+There is no need to force a rigid form for every scenario. This structure helps avoid missing actors, initial states, or verifiable outcomes.
 
-### 3.1. Viết điều kiện bằng dữ kiện cụ thể
+### 3.1. Write Conditions with Concrete Facts
 
-Tránh: “Nếu kho không đủ hàng thì xử lý phù hợp.”
+Avoid: “If stock is insufficient, handle appropriately.”
 
-Nên viết: “Sản phẩm SKU-10 còn một đơn vị khả dụng. Hai yêu cầu đặt mỗi yêu cầu một đơn vị đến gần như đồng thời. Chỉ một reservation được chấp nhận; yêu cầu còn lại nhận kết quả không đủ hàng.”
+Prefer: “Product SKU-10 has one available unit. Two requests for one unit each arrive nearly concurrently. Only one reservation is accepted; the remaining request receives an insufficient-stock result.”
 
-Dữ kiện cụ thể giúp nhóm nhận ra invariant về sức chứa và nhu cầu kiểm soát concurrency.
+Concrete facts help the team recognize capacity invariants and concurrency control needs.
 
-### 3.2. Ghi rõ thời điểm và thứ tự
+### 3.2. Specify Timing and Ordering Explicitly
 
-Nếu quy tắc phụ thuộc thời gian, hãy ghi thời điểm cụ thể và timezone. Nếu hai hành động có thể đồng thời, đừng mô tả một thứ tự tuần tự giả định. Hãy xác định điều gì phải đúng dù thứ tự thực thi thay đổi.
+If a rule depends on time, state exact timestamps and timezone. If two actions can occur concurrently, do not assume a sequential order. Define what must hold true regardless of execution order.
 
-### 3.3. Phân biệt kết quả nghiệp vụ với kết quả kỹ thuật
+### 3.3. Distinguish Business Outcomes from Technical Outcomes
 
-“HTTP 200” là kết quả kỹ thuật. “Payment đã được authorize” là fact nghiệp vụ. “Không nhận được phản hồi trong 3 giây” là quan sát của caller, không chứng minh payment thất bại. Scenario cần phân biệt các mức này.
+“HTTP 200” is a technical outcome. “Payment has been authorized” is a business fact. “No response received within 3 seconds” is the caller’s observation—it does not prove payment failed. Scenarios must keep these levels distinct.
 
-## 4. Chọn scenario để kiểm tra mô hình
+## 4. Choosing Scenarios to Test the Model
 
-Không cần liệt kê mọi khả năng tưởng tượng. Hãy chọn những scenario có khả năng xảy ra, tác động lớn hoặc giúp kiểm tra một quyết định mô hình quan trọng.
+You do not need to enumerate every imaginable possibility. Choose scenarios that are likely, high-impact, or test an important modeling decision.
 
-### 4.1. Happy path
+### 4.1. Happy Path
 
-Kiểm tra luồng nghiệp vụ bình thường từ đầu đến cuối. Nó giúp phát hiện khái niệm và bước chính còn thiếu.
+Tests the normal end-to-end business flow. It helps spot missing core concepts and steps.
 
-### 4.2. Alternate path
+### 4.2. Alternate Path
 
-Kiểm tra biến thể được nghiệp vụ cho phép, ví dụ thanh toán khi nhận hàng hoặc giao thành nhiều đợt.
+Tests business-permitted variations, such as cash on delivery or split shipments.
 
-### 4.3. Rejection path
+### 4.3. Rejection Path
 
-Kiểm tra điều kiện bị từ chối: hết hàng, không đủ hạn mức, actor không đủ quyền hoặc trạng thái không cho phép hành động.
+Tests rejection conditions: out of stock, insufficient credit limit, unauthorized actor, or state disallowing the action.
 
-### 4.4. Boundary case
+### 4.4. Boundary Case
 
-Kiểm tra đúng thời điểm deadline, số lượng bằng ngưỡng, đơn có một dòng hàng, số tiền bằng giới hạn hoặc thay đổi timezone.
+Tests exact deadline moments, threshold quantities, single-line orders, amounts at limits, or timezone changes.
 
-### 4.5. Failure/unknown outcome
+### 4.5. Failure/Unknown Outcome
 
-Kiểm tra timeout, message lặp, consumer dừng giữa chừng, provider không sẵn sàng hoặc kết quả chưa xác định.
+Tests timeouts, duplicate messages, mid-process consumer crashes, unavailable providers, or indeterminate results.
 
-### 4.6. Concurrency scenario
+### 4.6. Concurrency Scenario
 
-Kiểm tra hai actor cùng thay đổi một tài nguyên hoặc cùng thực hiện một hành động. Đây là cách tốt để kiểm tra aggregate boundary và cơ chế bảo vệ invariant.
+Tests two actors modifying the same resource or performing the same action simultaneously. This is an effective way to test aggregate boundaries and invariant protection mechanisms.
 
-### 4.7. Policy-change scenario
+### 4.7. Policy-Change Scenario
 
-Kiểm tra khi một quy tắc thay đổi: phí giao hàng theo vùng, thời hạn giữ chỗ, hạn mức tín dụng hoặc điều kiện hủy. Mô hình có thể biểu diễn thay đổi đó ở đâu?
+Tests when a rule changes: regional shipping fees, reservation hold durations, credit limits, or cancellation conditions. Where in the model can that change be represented?
 
-### 4.8. Recovery scenario
+### 4.8. Recovery Scenario
 
-Kiểm tra quy trình tiếp tục sau khi một phần đã commit và phần sau thất bại. Hành động bù trừ thuộc context nào? Trạng thái workflow được lưu ở đâu?
+Tests how a process resumes after one part has committed and a subsequent part fails. Which context owns compensating actions? Where is workflow state stored?
 
-## 5. Quy trình rà soát mô hình bằng scenario
+## 5. Scenario-Based Model Review Process
 
-Một buổi review có thể được tổ chức theo các bước:
+A review session can be structured in these steps:
 
-1. Chọn một use case và một scenario cụ thể.
-2. Mời domain expert, developer và người hiểu vận hành liên quan.
-3. Đọc scenario bằng ngôn ngữ nghiệp vụ, xác nhận actor và mục tiêu.
-4. Đi từng bước và hỏi khái niệm nào chịu trách nhiệm cho quyết định.
-5. Ghi trạng thái trước/sau, invariant và điều kiện chuyển tiếp.
-6. Xác định event, command, policy và side effect có ý nghĩa.
-7. Kiểm tra ownership: Bounded Context nào quyết định, context nào chỉ tiêu thụ kết quả?
-8. Thử nhánh ngoại lệ, dữ liệu biên và lỗi kỹ thuật.
-9. Ghi câu hỏi chưa được giải đáp thay vì tự giả định.
-10. Cập nhật model, glossary, scenario và test sau khi thống nhất.
+1. Pick one use case and one concrete scenario.
+2. Invite the domain expert, developers, and relevant operations staff.
+3. Read the scenario in business language, confirming the actor and goal.
+4. Walk step by step and ask which concept is responsible for each decision.
+5. Record before/after state, invariants, and transition conditions.
+6. Identify meaningful events, commands, policies, and side effects.
+7. Check ownership: which Bounded Context decides, and which only consumes the outcome?
+8. Test exception branches, boundary data, and technical failures.
+9. Record unanswered questions instead of guessing.
+10. Update the model, glossary, scenarios, and tests once agreed.
 
 ```mermaid
 flowchart TD
-    A[Chọn use case] --> B[Viết scenario cụ thể]
-    B --> C[Domain expert xác nhận semantics]
-    C --> D[Đi từng bước qua model]
-    D --> E[Kiểm tra state, invariant, ownership]
-    E --> F{Mô hình giải thích được?}
-    F -->|Chưa| G[Ghi gap và câu hỏi]
-    G --> H[Đề xuất khái niệm / rule / boundary]
+    A[Select use case] --> B[Write concrete scenario]
+    B --> C[Domain expert confirms semantics]
+    C --> D[Walk step by step through model]
+    D --> E[Check state, invariants, ownership]
+    E --> F{Does model explain it?}
+    F -->|Not yet| G[Record gaps and questions]
+    G --> H[Propose concept / rule / boundary]
     H --> D
-    F -->|Có| I[Chuyển thành test và tài liệu]
-    I --> J[Review lại các scenario liên quan]
+    F -->|Yes| I[Convert to tests and docs]
+    I --> J[Re-review related scenarios]
 ```
 
-### 5.1. Một người dẫn dắt, nhưng không độc quyền câu trả lời
+### 5.1. One Facilitator, But No Monopoly on Answers
 
-Facilitator giữ buổi review tập trung vào scenario, ghi nhận thuật ngữ và ngăn cuộc thảo luận trượt sang tranh luận framework. Domain expert xác nhận nghiệp vụ; developer làm rõ khả năng biểu diễn trong model; vận hành nêu tình huống thực tế và cách phục hồi.
+The facilitator keeps the review focused on the scenario, captures terms, and prevents discussion from drifting into framework debates. Domain experts confirm business rules; developers clarify how to represent them in the model; operations staff raise real-world edge cases and recovery procedures.
 
-Không nên để developer tự trả lời thay domain expert về policy. Cũng không nên để sơ đồ hoặc code hiện tại được coi là bằng chứng cuối cùng rằng quy tắc đúng.
+Do not let developers answer policy questions on behalf of domain experts. Nor should existing diagrams or code be treated as final proof that a rule is right.
 
-### 5.2. Dừng lại khi có câu hỏi chưa được quyết định
+### 5.2. Stop When a Question Is Undecided
 
-Nếu nhóm chưa biết đơn được coi là hết hạn ở đúng thời điểm deadline hay sau deadline, hãy ghi câu hỏi và người có thẩm quyền trả lời. Không tự chọn `>` hay `>=` rồi biến thành quy tắc nghiệp vụ mà chưa xác nhận.
+If the team does not yet know whether an order expires strictly at the deadline or after the deadline, record the question and who has authority to answer it. Do not arbitrarily pick `>` or `>=` and turn it into an unconfirmed business rule.
 
-## 6. Ví dụ xuyên suốt: đặt hàng, giữ kho và thanh toán
+## 6. End-to-End Example: Ordering, Stock Reservation, and Payment
 
-Một cửa hàng trực tuyến cho phép khách đặt sản phẩm. Khi checkout, hệ thống cần giữ hàng, ủy quyền thanh toán và xác nhận đơn. Mỗi Bounded Context sở hữu dữ liệu và invariant riêng:
+An online store allows customers to order products. During checkout, the system must reserve inventory, authorize payment, and confirm the order. Each Bounded Context owns its own data and invariants:
 
-- Sales sở hữu Order và cam kết bán hàng.
-- Inventory sở hữu stock và reservation.
-- Payment sở hữu authorization, capture và refund.
-- Shipping sở hữu shipment và delivery progress.
+- Sales owns Orders and sales commitments.
+- Inventory owns stock and reservations.
+- Payment owns authorizations, captures, and refunds.
+- Shipping owns shipments and delivery progress.
 
-### 6.1. Scenario A — đặt hàng thành công
+### 6.1. Scenario A — Successful Order Placement
 
-**Dữ kiện ban đầu:**
+**Initial facts:**
 
-- Khách hàng C-10 đặt hai đơn vị SKU-10.
-- Inventory có năm đơn vị khả dụng.
-- Giá và địa chỉ giao hợp lệ.
-- Payment provider sẵn sàng.
+- Customer C-10 orders two units of SKU-10.
+- Inventory has five available units.
+- Pricing and shipping address are valid.
+- Payment provider is available.
 
-**Luồng:**
+**Flow:**
 
-1. Checkout nhận yêu cầu đặt hàng.
-2. Sales tạo hoặc chuẩn bị Order theo trạng thái phù hợp.
-3. Sales yêu cầu Inventory giữ hai đơn vị với `reservationId` ổn định.
-4. Inventory xác nhận reservation.
-5. Sales yêu cầu Payment authorize khoản tiền cần thiết.
-6. Payment trả về payment reference và trạng thái authorization.
-7. Sales xác nhận Order và lưu các reference cần truy vết.
-8. Sales phát `OrderConfirmed` để các consumer liên quan phản ứng.
+1. Checkout receives the order request.
+2. Sales creates or prepares the Order in an appropriate state.
+3. Sales requests Inventory to reserve two units with a stable `reservationId`.
+4. Inventory confirms the reservation.
+5. Sales requests Payment to authorize the required amount.
+6. Payment returns the payment reference and authorization status.
+7. Sales confirms the Order and stores traceable references.
+8. Sales emits `OrderConfirmed` for interested consumers to react.
 
-**Câu hỏi model review:**
+**Model review questions:**
 
-- Order được tạo trước hay sau khi giữ kho? Nếu tạo trước, trạng thái ban đầu là gì?
-- Reservation là Entity riêng hay một phần của Stock aggregate?
-- Ai bảo vệ invariant không giữ quá số lượng khả dụng?
-- `PaymentAuthorized` có đồng nghĩa đã thu tiền không?
-- Order chỉ được xác nhận sau khi cả reservation và authorization thành công chứ?
-- Event nào là fact đã xảy ra và event nào chỉ là yêu cầu hành động?
+- Is the Order created before or after stock reservation? If before, what is its initial state?
+- Is `Reservation` a separate Entity or part of the `Stock` aggregate?
+- Who protects the invariant against reserving more than available quantity?
+- Does `PaymentAuthorized` mean funds have already been collected?
+- Is the Order confirmed only after both reservation and authorization succeed?
+- Which events are facts that occurred and which are merely action requests?
 
-### 6.2. Scenario B — hết hàng
+### 6.2. Scenario B — Out of Stock
 
-**Dữ kiện:** SKU-10 chỉ còn một đơn vị, khách yêu cầu hai đơn vị và không cho phép backorder.
+**Facts:** SKU-10 has only one unit left; the customer requests two units and backorders are not permitted.
 
-Inventory từ chối reservation. Sales phải trả kết quả phù hợp cho khách và không được xác nhận Order như thể hàng đã được giữ.
+Inventory rejects the reservation. Sales must return an appropriate outcome to the customer and must not confirm the Order as if stock had been reserved.
 
-**Câu hỏi:**
+**Questions:**
 
-- Có tạo Order ở trạng thái `REJECTED` hoặc `PENDING` không?
-- Nếu Order nháp đã được tạo, nó được giữ lại để khách sửa hay kết thúc?
-- Có phát `OrderConfirmed` không? Câu trả lời phải là không nếu đơn chưa được xác nhận.
-- Inventory có cần lưu lần từ chối hay chỉ trả kết quả cho command?
+- Should an Order be created in `REJECTED` or `PENDING` status?
+- If a draft Order was already created, is it kept for the customer to edit or closed?
+- Should `OrderConfirmed` be emitted? The answer must be no if the order is not confirmed.
+- Does Inventory need to persist the rejection or simply return a result to the command?
 
-Scenario này kiểm tra ranh giới giữa Order và Reservation, cùng semantics của trạng thái đơn.
+This scenario tests the boundary between Order and Reservation, as well as the semantics of order statuses.
 
-### 6.3. Scenario C — payment timeout nhưng provider đã authorize
+### 6.3. Scenario C — Payment Timeout After Provider Authorization
 
-**Dữ kiện:**
+**Facts:**
 
-- Inventory đã giữ hàng thành công.
-- Payment nhận `AuthorizePayment` và provider đã authorize.
-- Response bị mất trên mạng; Sales nhận timeout.
+- Inventory has successfully reserved stock.
+- Payment receives `AuthorizePayment` and the provider authorizes it.
+- The response is lost on the network; Sales experiences a timeout.
 
-Sales không thể kết luận payment thất bại. Nó phải giữ trạng thái kết quả chưa rõ, tra cứu theo operation ID hoặc retry cùng idempotency key. Không được tạo một authorization mới bằng key khác chỉ vì không nhận response.
+Sales cannot conclude that payment failed. It must maintain an unknown-outcome state, query by operation ID, or retry with the same idempotency key. It must not create a new authorization with a different key merely because no response was received.
 
-**Câu hỏi:**
+**Questions:**
 
-- Payment có lưu operation ID trước khi gọi provider không?
-- Ai sở hữu quy trình tra cứu kết quả?
-- Order hiển thị `PAYMENT_PENDING`, `PAYMENT_UNKNOWN` hay trạng thái khác?
-- Reservation có deadline không và xử lý ra sao trong lúc payment chưa rõ?
-- Nếu provider xác nhận authorization đã thành công, bước tiếp theo là gì?
-- Nếu provider xác nhận chưa xử lý, có thể retry an toàn không?
+- Does Payment persist the operation ID before calling the provider?
+- Who owns the outcome lookup process?
+- Does Order display `PAYMENT_PENDING`, `PAYMENT_UNKNOWN`, or another status?
+- Does the reservation have a deadline, and how is it handled while payment is unknown?
+- If the provider confirms authorization succeeded, what is the next step?
+- If the provider confirms it was never processed, is it safe to retry?
 
-### 6.4. Scenario D — hai khách cùng mua đơn vị cuối cùng
+### 6.4. Scenario D — Two Customers Buying the Last Unit
 
-**Dữ kiện:** Inventory có một đơn vị khả dụng. Hai yêu cầu reserve đến gần như đồng thời.
+**Facts:** Inventory has one available unit. Two reservation requests arrive nearly simultaneously.
 
-Kết quả hợp lệ là chỉ một reservation được chấp nhận. Cách triển khai có thể dùng optimistic locking, atomic update, constraint hoặc cơ chế khác, nhưng model review cần xác định invariant và owner trước.
+The only valid outcome is that at most one reservation succeeds. Implementation may use optimistic locking, atomic updates, constraints, or other mechanisms, but the model review must identify the invariant and owner first.
 
-**Câu hỏi:**
+**Questions:**
 
-- Aggregate nào bảo vệ available quantity?
-- Nếu Reservation là aggregate riêng, cơ chế nào ngăn hai aggregate cùng chiếm đơn vị cuối?
-- Kết quả của request thua cuộc được biểu diễn thế nào?
-- Retry có thể biến request từ thất bại thành thành công khi hàng được trả lại không?
-- Có cần phân biệt `OUT_OF_STOCK` với `CONCURRENCY_CONFLICT` không?
+- Which aggregate protects available quantity?
+- If `Reservation` is a separate aggregate, what mechanism prevents two aggregates from claiming the last unit?
+- How is the losing request’s outcome represented?
+- Can a retry turn a failed request into a success if stock is later released?
+- Do we need to distinguish `OUT_OF_STOCK` from `CONCURRENCY_CONFLICT`?
 
-### 6.5. Scenario E — khách hủy sau khi shipment đã bàn giao
+### 6.5. Scenario E — Customer Cancels After Shipment Handover
 
-Shipping đã bàn giao kiện hàng cho hãng vận chuyển. Khách yêu cầu hủy đơn.
+Shipping has already handed the parcel to the carrier. The customer requests cancellation.
 
-Đây không còn là thao tác `Order.cancel()` đơn giản nếu hàng đã đi vào mạng lưới vận chuyển. Có thể cần yêu cầu thu hồi, từ chối giao hoặc quy trình return/refund riêng.
+This is no longer a simple `Order.cancel()` operation once goods are in the carrier network. It may require a recall request, delivery refusal, or a separate return/refund process.
 
-**Câu hỏi:**
+**Questions:**
 
-- Sales có thể chấp nhận yêu cầu hủy nhưng ghi trạng thái `CANCELLATION_REQUESTED` không?
-- Shipping sở hữu quyết định kiện hàng có thể thu hồi không?
-- Khi nào Payment tạo refund?
-- Ai thông báo kết quả cuối cùng cho khách?
-- Nếu thu hồi thất bại, đơn được coi là gì?
+- Can Sales accept the cancellation request while recording `CANCELLATION_REQUESTED`?
+- Does Shipping own deciding whether the parcel can be recalled?
+- When does Payment issue a refund?
+- Who notifies the customer of the final result?
+- If recall fails, what is the order’s status?
 
-Scenario này có thể làm lộ rằng một enum `CANCELLED` duy nhất đang gộp yêu cầu hủy, hủy được xác nhận và quy trình trả hàng.
+This scenario can reveal that a single `CANCELLED` enum value was conflating cancellation requested, confirmed cancellation, and the return process.
 
-## 7. Đi từng bước qua model: câu hỏi cần đặt
+## 7. Stepping Through the Model: Questions to Ask
 
-Khi đọc một scenario, đừng hỏi ngay “class nào xử lý?”. Hãy đi theo các lớp câu hỏi sau.
+When reading a scenario, do not jump immediately to “which class handles this?” Follow these layers of questions.
 
-### 7.1. Câu hỏi về ngôn ngữ
+### 7.1. Questions About Language
 
-- Domain expert gọi hành động này là gì?
-- Thuật ngữ có nghĩa giống nhau ở mọi Bounded Context không?
-- “Đã đặt”, “đã xác nhận”, “đã thanh toán” có phải ba fact khác nhau không?
-- Có từ nào đang được dùng cho cả command và event không?
+- What do domain experts call this action?
+- Does the term mean the same thing across all Bounded Contexts?
+- Are “placed,” “confirmed,” and “paid” three distinct facts?
+- Is any word being used for both a command and an event?
 
-### 7.2. Câu hỏi về trạng thái và lifecycle
+### 7.2. Questions About State and Lifecycle
 
-- Entity nào tồn tại trước và sau hành động?
-- Trạng thái nào được phép?
-- Điều kiện nào làm trạng thái thay đổi?
-- Có deadline, effective date hoặc trạng thái chưa rõ không?
-- Hành động có thể lặp không?
-- Có thể đảo ngược không, và đến thời điểm nào?
+- Which entities exist before and after the action?
+- Which states are allowed?
+- What conditions trigger state transitions?
+- Are there deadlines, effective dates, or unknown states?
+- Can the action be repeated?
+- Can it be reversed, and up until what point?
 
-### 7.3. Câu hỏi về invariant
+### 7.3. Questions About Invariants
 
-- Điều gì phải luôn đúng?
-- Ai có thể làm cho điều đó sai?
-- Invariant cần được bảo vệ trong một transaction hay qua nhiều context?
-- Nếu có hai command đồng thời, kết quả hợp lệ là gì?
-- Có thể biểu diễn trạng thái sai bằng public API không?
+- What must always remain true?
+- Who or what could violate it?
+- Must the invariant hold within one transaction or across multiple contexts?
+- If two commands run concurrently, what is a valid outcome?
+- Can an invalid state be expressed through the public API?
 
-### 7.4. Câu hỏi về ownership
+### 7.4. Questions About Ownership
 
-- Context nào sở hữu quyết định?
-- Context khác cần command, query hay event?
-- Consumer có đang tự tái hiện rule của provider không?
-- Có Entity hoặc ORM model nội bộ nào bị lộ qua boundary không?
-- Ai chịu trách nhiệm khi contract không thể ánh xạ?
+- Which context owns the decision?
+- Do other contexts need a command, a query, or an event?
+- Are consumers re-implementing provider rules on their own?
+- Is any internal Entity or ORM model leaking across the boundary?
+- Who is responsible when a contract cannot be mapped?
 
-### 7.5. Câu hỏi về persistence và phục hồi
+### 7.5. Questions About Persistence and Recovery
 
-- Trạng thái nào phải được lưu trước khi gọi hệ thống ngoài?
-- Nếu process dừng giữa hai bước, làm sao tiếp tục?
-- Event nào phải được ghi cùng transaction?
-- Retry có idempotent không?
-- Có cần compensation hoặc reconciliation không?
+- Which state must be saved before calling an external system?
+- If the process stops between two steps, how does it resume?
+- Which events must be recorded in the same transaction?
+- Are retries idempotent?
+- Is compensation or reconciliation needed?
 
-## 8. Từ scenario đến command, event và policy
+## 8. From Scenarios to Commands, Events, and Policies
 
-Scenario là ngôn ngữ trao đổi. Sau khi semantics được xác nhận, nhóm có thể chuyển từng bước thành mô hình và contract phù hợp.
+Scenarios are the language of discussion. Once semantics are confirmed, the group can translate each step into appropriate models and contracts.
 
-Ví dụ từ Scenario A:
+Example from Scenario A:
 
-| Câu trong scenario | Khái niệm kỹ thuật/domain có thể tương ứng |
+| Sentence in Scenario | Possible Corresponding Domain/Technical Concept |
 |---|---|
-| Khách yêu cầu đặt hàng | `PlaceOrder` command |
-| Sales xác nhận đơn hợp lệ | `Order` aggregate behavior |
-| Yêu cầu giữ hai đơn vị | `ReserveStock` command |
-| Inventory xác nhận giữ hàng | `StockReserved` event/result |
-| Payment authorize thành công | `PaymentAuthorized` event |
-| Sales xác nhận đơn | `OrderConfirmed` event |
-| Hệ thống không nhận response | `UNKNOWN` outcome, query/retry theo operation ID |
+| Customer requests to place order | `PlaceOrder` command |
+| Sales validates the order | `Order` aggregate behavior |
+| Request to reserve two units | `ReserveStock` command |
+| Inventory confirms stock held | `StockReserved` event/result |
+| Payment authorization succeeds | `PaymentAuthorized` event |
+| Sales confirms the order | `OrderConfirmed` event |
+| System receives no response | `UNKNOWN` outcome, query/retry by operation ID |
 
-Không phải mọi bước trong scenario đều cần một class hoặc event riêng. Hãy đặt tên khi nó biểu đạt một ý nghĩa, quyết định hoặc hợp đồng có giá trị. Một bước thuần kỹ thuật như serialize JSON không cần trở thành domain concept.
+Not every step in a scenario needs its own class or event. Name something when it expresses a meaningful concept, decision, or contract. A purely technical step such as JSON serialization does not need to become a domain concept.
 
-### 8.1. Command thể hiện ý định
+### 8.1. Commands Express Intent
 
-`ReserveStock` là yêu cầu thực hiện hành động. Inventory có thể chấp nhận hoặc từ chối. Không nên gọi command đó là `StockReserved` vì tên event phải mô tả điều đã xảy ra.
+`ReserveStock` is a request to perform an action. Inventory may accept or reject it. Do not name that command `StockReserved`, because event names must describe what has already happened.
 
-### 8.2. Event thể hiện fact
+### 8.2. Events Express Facts
 
-`StockReserved` chỉ được phát khi Inventory đã xác nhận reservation. Consumer có thể phản ứng nhưng không được giả định event là một command bắt buộc mọi consumer phải thực hiện theo cùng cách.
+`StockReserved` is emitted only after Inventory has confirmed the reservation. Consumers may react, but must not assume an event is a command forcing every consumer to act the same way.
 
-### 8.3. Policy giải thích quyết định
+### 8.3. Policies Explain Decisions
 
-Nếu đơn chỉ được xác nhận khi reservation còn hiệu lực và payment authorization hợp lệ, policy hoặc application workflow có thể phối hợp các kết quả. Invariant nội tại của từng aggregate vẫn do aggregate tương ứng bảo vệ.
+If an order can be confirmed only when the reservation is active and payment authorization is valid, a policy or application workflow can coordinate the outcomes. Each aggregate’s internal invariants remain protected by that aggregate.
 
-## 9. Kiểm tra Aggregate Boundary bằng tình huống
+## 9. Testing Aggregate Boundaries with Scenarios
 
-Sơ đồ class có thể cho thấy `Order` chứa `OrderLine`, nhưng không cho biết có nên chứa `Payment` hoặc `Reservation` bên trong cùng aggregate hay không.
+A class diagram may show `Order` containing `OrderLine`, yet fail to indicate whether `Payment` or `Reservation` belongs in the same aggregate.
 
-Hãy dùng scenario để hỏi:
+Use scenarios to ask:
 
-- Những dữ liệu nào cần được cập nhật nguyên tử để giữ invariant?
-- Có cần tải toàn bộ object graph để thực hiện hành vi không?
-- Hai phần có vòng đời và owner khác nhau không?
-- Có thể thay đổi độc lập hoặc có tải concurrency khác nhau không?
-- Nếu một phần thất bại, phần còn lại có thể giữ trạng thái trung gian hợp lệ không?
+- Which data must be updated atomically to preserve invariants?
+- Is it necessary to load the entire object graph to execute the behavior?
+- Do the two parts have different lifecycles and owners?
+- Can they change independently or experience different concurrency loads?
+- If one part fails, can the other remain in a valid intermediate state?
 
-Ví dụ `Order` và `InventoryReservation` thường thuộc hai context khác nhau. Một đơn có thể tạo nhiều reservation hoặc reservation có thể hết hạn độc lập. Gom chúng vào một aggregate chỉ vì checkout cần cả hai sẽ kéo invariant của Inventory vào Sales.
+For example, `Order` and `InventoryReservation` usually belong to different contexts. One order can create multiple reservations, or a reservation can expire independently. Merging them into one aggregate merely because checkout needs both pulls Inventory invariants into Sales.
 
-### 9.1. Đừng dùng transaction boundary để che model chưa rõ
+### 9.1. Do Not Use Transaction Boundaries to Hide an Unclear Model
 
-Một transaction lớn cập nhật Order, Inventory và Payment có thể làm luồng happy path đơn giản, nhưng nếu ba context có ownership riêng thì transaction đó làm các boundary phụ thuộc chặt. Scenario failure sẽ cho thấy điều gì xảy ra khi một phần đã commit hoặc một hệ thống ngoài không phản hồi.
+One large transaction updating Order, Inventory, and Payment may make the happy path look simple, but if the three contexts have separate owners, that transaction tightly couples boundaries. Failure scenarios will show what happens when one part commits or an external system fails to respond.
 
-### 9.2. Scenario concurrency là phép thử aggregate quan trọng
+### 9.2. Concurrency Scenarios Are a Key Aggregate Test
 
-Nếu hai khách cùng đặt đơn vị cuối cùng, một mô hình chỉ dựa trên `availableQuantity` được đọc rồi giảm trong memory có thể không bảo vệ invariant khi chạy đồng thời. Hãy kiểm tra bằng integration test với persistence/locking thật sau khi đã xác định rule.
+If two customers buy the last unit at the same time, a model relying solely on reading `availableQuantity` and decrementing it in memory may fail to protect the invariant under concurrency. Verify with integration tests using real persistence/locking once the rule is defined.
 
-## 10. Kết hợp Event Storming và Example Mapping
+## 10. Combining Event Storming and Example Mapping
 
-Scenario-based review có thể dùng cùng các kỹ thuật cộng tác khác.
+Scenario-based review works well alongside other collaborative techniques.
 
 ### 10.1. Event Storming
 
-Event Storming giúp nhóm sắp xếp các domain event trên dòng thời gian, sau đó tìm command, actor, policy và external system liên quan.
+Event Storming helps the group arrange domain events along a timeline, then identify related commands, actors, policies, and external systems.
 
-Với ví dụ đặt hàng, các event có thể gồm:
+For the ordering example, events might include:
 
 ```text
 OrderPlaced
@@ -407,34 +407,34 @@ ShipmentCreated
 ShipmentDelivered
 ```
 
-Các câu hỏi và điểm bất đồng có thể được ghi riêng. Đừng biến mọi sticky note thành event thật trong code; mục tiêu là khám phá ngôn ngữ và luồng nghiệp vụ trước.
+Questions and disagreements can be noted separately. Do not turn every sticky note into an actual event in code; the goal is to discover language and business flow first.
 
 ### 10.2. Example Mapping
 
-Example Mapping thường tách:
+Example Mapping typically separates:
 
-- Story hoặc use case cần hiểu.
-- Rule nghiệp vụ.
-- Example cụ thể chứng minh rule.
-- Question chưa có câu trả lời.
+- Story or use case to understand.
+- Business rules.
+- Concrete examples proving the rules.
+- Unanswered questions.
 
-Ví dụ:
+Example:
 
 | Story | Rule | Example | Question |
 |---|---|---|---|
-| Hủy đơn | Không thể hủy qua luồng thông thường sau khi bàn giao vận chuyển | Shipment đã handed over | Có quy trình thu hồi không? |
-| Giữ kho | Không giữ quá available quantity | Còn 1, hai request cùng đến | Request thua cuộc có được retry không? |
-| Xác nhận đơn | Cần reservation hợp lệ và payment authorization theo policy | Payment timeout | Trạng thái order trong lúc tra cứu là gì? |
+| Cancel order | Cannot cancel via standard flow after shipping handover | Shipment handed over | Is there a recall process? |
+| Reserve stock | Cannot reserve beyond available quantity | 1 left, two concurrent requests | Can the losing request retry? |
+| Confirm order | Requires valid reservation and payment authorization per policy | Payment timeout | What is the order state during lookup? |
 
-### 10.3. Khi nào dùng kỹ thuật nào?
+### 10.3. When to Use Which Technique?
 
-Event Storming phù hợp để khám phá luồng rộng và quan hệ giữa context. Example Mapping phù hợp để làm rõ rule và ví dụ cho một story. Một scenario walkthrough chi tiết phù hợp để lần theo model và xác minh từng quyết định. Có thể kết hợp cả ba theo quy mô buổi làm việc.
+Event Storming is suited for exploring broad flows and cross-context relationships. Example Mapping is suited for clarifying rules and examples for a single story. A detailed scenario walkthrough is suited for tracing through the model and verifying each decision. All three can be combined depending on workshop scope.
 
-## 11. Biến scenario thành acceptance test
+## 11. Turning Scenarios into Acceptance Tests
 
-Sau khi domain expert xác nhận rule, scenario có thể được chuyển thành Given-When-Then hoặc test ở cấp phù hợp.
+Once domain experts confirm a rule, the scenario can be converted into Given-When-Then or tests at the appropriate level.
 
-Ví dụ:
+Example:
 
 ```gherkin
 Feature: Reserve stock during checkout
@@ -447,7 +447,7 @@ Feature: Reserve stock during checkout
     And no accepted reservation is duplicated
 ```
 
-Ví dụ timeout:
+Timeout example:
 
 ```gherkin
 Scenario: Payment authorization response is lost
@@ -459,34 +459,34 @@ Scenario: Payment authorization response is lost
   And no second authorization is created
 ```
 
-Acceptance test mô tả hành vi quan sát được. Không nên ghi chi tiết implementation như tên repository hoặc thứ tự private method vào scenario.
+Acceptance tests describe observable behavior. Do not put implementation details like repository names or private method ordering into scenarios.
 
-### 11.1. Scenario test không thay thế mọi loại test
+### 11.1. Scenario Tests Do Not Replace All Other Test Types
 
-Một acceptance test có thể xác minh luồng xuyên hệ thống, nhưng không thay thế unit test cho invariant hoặc integration test cho locking. Hãy giữ mỗi test ở đúng tầng:
+An acceptance test can verify an end-to-end flow, but it does not replace unit tests for invariants or integration tests for locking. Keep each test at its proper layer:
 
-- Unit test: behavior và invariant của Entity/Aggregate/Policy.
-- Application test: điều phối use case.
-- Integration test: transaction, persistence, unique constraint, optimistic locking.
-- Contract test: producer/consumer hiểu đúng schema và semantics.
-- Acceptance test: kết quả nghiệp vụ mà actor quan sát được.
+- Unit test: behavior and invariants of Entity/Aggregate/Policy.
+- Application test: use case orchestration.
+- Integration test: transactions, persistence, unique constraints, optimistic locking.
+- Contract test: producer/consumer agreement on schema and semantics.
+- Acceptance test: business outcomes observable by actors.
 
-## 12. Ghi nhận gap, quyết định và bất đồng
+## 12. Recording Gaps, Decisions, and Disagreements
 
-Một buổi review có giá trị ngay cả khi chưa giải quyết được mọi câu hỏi. Điều quan trọng là ghi nhận phần đã thống nhất và phần còn chưa rõ.
+A review session is valuable even if not every question is resolved. What matters is capturing what was agreed and what remains open.
 
-### 12.1. Phân loại phát hiện
+### 12.1. Categorizing Findings
 
-- **Confirmed rule:** domain expert đã xác nhận.
-- **Model gap:** scenario không thể biểu diễn rõ bằng model hiện tại.
-- **Ambiguous term:** thuật ngữ có nhiều nghĩa.
-- **Ownership gap:** chưa rõ context/team nào quyết định.
-- **Technical constraint:** yêu cầu persistence, concurrency hoặc integration cần được kiểm tra.
-- **Open question:** câu hỏi cần người có thẩm quyền trả lời.
+- **Confirmed rule:** confirmed by a domain expert.
+- **Model gap:** scenario cannot be clearly represented by the current model.
+- **Ambiguous term:** a term carries multiple meanings.
+- **Ownership gap:** unclear which context/team decides.
+- **Technical constraint:** persistence, concurrency, or integration requirement to verify.
+- **Open question:** question requiring an authoritative answer.
 
-### 12.2. Ghi quyết định thay vì chỉ ghi kết luận
+### 12.2. Record Decisions, Not Just Conclusions
 
-Ví dụ:
+Example:
 
 ```text
 Decision: Payment timeout is an unknown outcome, not a decline.
@@ -496,130 +496,130 @@ Follow-up: Payment team confirms provider lookup semantics and timeout policy.
 Owner: Payment context owner.
 ```
 
-Một quyết định tốt ghi cả lý do, hệ quả và owner. Khi domain hoặc provider thay đổi, nhóm có thể xem lại giả định.
+A good decision records rationale, impact, and an owner. When the domain or provider changes, the team can revisit the assumptions.
 
-### 12.3. Bất đồng cần được làm rõ bằng ví dụ
+### 12.3. Clarify Disagreements Through Examples
 
-Nếu một người nói “đơn được xác nhận khi thanh toán thành công”, người khác nói “đơn được xác nhận khi kho giữ hàng”, hãy yêu cầu mỗi người đưa ví dụ và giải thích nghĩa của “xác nhận”. Có thể họ đang nói về hai trạng thái khác nhau: `PaymentAuthorized` và `OrderConfirmed`.
+If one person says “the order is confirmed when payment succeeds” and another says “the order is confirmed when stock is reserved,” ask each to give an example and explain what “confirmed” means. They may be talking about two different states: `PaymentAuthorized` and `OrderConfirmed`.
 
-Không giải quyết bất đồng bằng cách chọn tên class nhanh hơn. Hãy xác định actor, quyết định, quyền lợi và hệ quả trong từng trường hợp.
+Do not settle disagreements by rushing to pick a class name. Identify the actors, decisions, entitlements, and consequences in each case.
 
-## 13. Tài liệu nên được tạo ra từ model review
+## 13. Documentation That Should Come Out of a Model Review
 
-Tài liệu cộng tác hữu ích nên phản ánh quyết định đã xác nhận và có thể được cập nhật khi mô hình đổi.
+Useful collaboration documentation should reflect confirmed decisions and stay updatable when the model changes.
 
-Một bộ tài liệu gọn có thể gồm:
+A lean documentation set may include:
 
-- Scenario catalog: danh sách scenario quan trọng và owner.
-- Domain glossary: thuật ngữ, định nghĩa và context áp dụng.
-- State transition matrix: trạng thái, hành động, guard và kết quả.
-- Context Map: Bounded Context, quan hệ và contract.
-- Decision record: quyết định, lý do, giả định và tác động.
-- Acceptance examples: scenario có thể kiểm thử.
-- Open questions: câu hỏi chưa có câu trả lời và người chịu trách nhiệm.
+- Scenario catalog: list of key scenarios and owners.
+- Domain glossary: terms, definitions, and applicable contexts.
+- State transition matrix: states, actions, guards, and outcomes.
+- Context Map: Bounded Contexts, relationships, and contracts.
+- Decision record: decisions, rationale, assumptions, and impacts.
+- Acceptance examples: testable scenarios.
+- Open questions: unanswered questions and responsible assignees.
 
-Không cần tạo tài liệu riêng cho mọi cuộc trao đổi. Hãy ưu tiên artefact giúp team hiểu, triển khai, kiểm thử và vận hành domain.
+There is no need to create a separate document for every conversation. Prioritize artifacts that help the team understand, implement, test, and operate the domain.
 
-### 13.1. Tài liệu phải có owner và thời điểm xem lại
+### 13.1. Documentation Must Have Owners and Review Triggers
 
-Một glossary không được cập nhật sẽ nhanh chóng trở thành nguồn hiểu nhầm. Mỗi artefact cần biết ai duy trì và thay đổi nào khiến nó cần review lại.
+An unmaintained glossary quickly becomes a source of misunderstanding. Every artifact needs an owner and clear changes that trigger a review.
 
-### 13.2. Không để sơ đồ thay thế ví dụ
+### 13.2. Do Not Let Diagrams Replace Examples
 
-Sơ đồ cho thấy cấu trúc hoặc luồng tổng quát; scenario cho thấy nghĩa cụ thể. Tài liệu tốt có thể liên kết hai thứ: mỗi aggregate hoặc event quan trọng có scenario chứng minh vì sao nó tồn tại.
+Diagrams show structure or high-level flows; scenarios show concrete meaning. Good documentation links the two: every major aggregate or event has scenarios demonstrating why it exists.
 
-## 14. Đánh giá một mô hình qua nhiều scenario
+## 14. Evaluating a Model Across Multiple Scenarios
 
-Một model không nên được chấp nhận chỉ vì nó giải thích tốt một ví dụ. Hãy chọn một tập scenario bao phủ các quyết định quan trọng.
+A model should not be accepted just because it explains one example well. Select a set of scenarios covering key decisions.
 
-| Nhóm scenario | Điều cần kiểm chứng |
+| Scenario Group | What to Verify |
 |---|---|
-| Happy path | Model có biểu diễn được luồng cốt lõi không? |
-| Alternate path | Biến thể nghiệp vụ có được diễn đạt tự nhiên không? |
-| Rejection | Rule và lý do từ chối có rõ không? |
-| Boundary/time | Deadline, ngưỡng và thời điểm hiệu lực có semantics rõ không? |
-| Concurrency | Invariant có được bảo vệ khi thao tác đồng thời không? |
-| Duplicate/retry | Hành động lặp có an toàn và có kết quả xác định không? |
-| Failure/recovery | Trạng thái một phần và compensation có được mô hình hóa không? |
-| Cross-context | Owner, contract và mapping có rõ không? |
-| Policy change | Quy tắc thay đổi có thể được định vị và kiểm thử không? |
+| Happy path | Does the model express the core flow? |
+| Alternate path | Are business variations expressed naturally? |
+| Rejection | Are rules and rejection reasons clear? |
+| Boundary/time | Do deadlines, thresholds, and effective times have clear semantics? |
+| Concurrency | Are invariants protected under concurrent operations? |
+| Duplicate/retry | Are repeated actions safe and deterministic? |
+| Failure/recovery | Are partial states and compensations modeled? |
+| Cross-context | Are owners, contracts, and mappings clear? |
+| Policy change | Can changing rules be localized and tested? |
 
-### 14.1. Không cần mọi scenario có cùng độ sâu
+### 14.1. Not Every Scenario Needs the Same Depth
 
-Luồng đơn giản có thể chỉ cần một ví dụ Given-When-Then. Scenario về payment timeout hoặc concurrent reservation cần mô tả kỹ hơn vì có rủi ro về tiền và tài nguyên.
+Simple flows may need only a single Given-When-Then example. Scenarios involving payment timeouts or concurrent reservations require deeper detail because money and inventory are at risk.
 
-### 14.2. Ưu tiên scenario làm lộ invariant
+### 14.2. Prioritize Scenarios That Expose Invariants
 
-Nếu một scenario có thể làm hệ thống bán vượt tồn kho, thu tiền hai lần hoặc xác nhận đơn sai, nó có giá trị review cao. Hãy ưu tiên các trường hợp đó trước các chi tiết giao diện ít ảnh hưởng đến model.
+If a scenario could cause overselling, double charging, or confirming invalid orders, it has high review value. Prioritize those cases ahead of UI details that have little impact on the model.
 
-## 15. Các dấu hiệu mô hình chưa vượt qua review
+## 15. Signs a Model Has Not Passed Review
 
-- Người tham gia không thống nhất được nghĩa của trạng thái hoặc thuật ngữ.
-- Happy path chạy được nhưng không giải thích được timeout, hủy hoặc retry.
-- Một scenario buộc nhiều caller tự sửa field nội bộ.
-- Không xác định được context sở hữu quyết định.
-- Không biết aggregate nào bảo vệ invariant.
-- Event được phát trước khi hành động được xác nhận.
-- Không phân biệt command, event và trạng thái hiện tại.
-- Không thể mô tả kết quả khi hai hành động xảy ra đồng thời.
-- Tài liệu chỉ có sơ đồ class mà không có ví dụ hoặc rule.
-- Test kiểm tra implementation nhưng không chứng minh outcome nghiệp vụ.
+- Participants cannot agree on the meaning of a state or term.
+- The happy path works, but timeouts, cancellations, or retries cannot be explained.
+- A scenario forces callers to mutate internal fields directly.
+- No context can be identified as owning the decision.
+- It is unclear which aggregate protects an invariant.
+- Events are emitted before the action is confirmed.
+- Commands, events, and current states are conflated.
+- Outcomes cannot be described when two actions happen concurrently.
+- Documentation consists only of class diagrams without examples or rules.
+- Tests verify implementation details rather than proving business outcomes.
 
-Khi gặp các dấu hiệu này, hãy ghi model gap và điều chỉnh model hoặc scenario. Đừng cố ép scenario vào cấu trúc hiện tại chỉ vì sơ đồ đã được vẽ.
+When these signs appear, record model gaps and adjust the model or scenario. Never force a scenario into the current structure merely because a diagram has already been drawn.
 
-## 16. Anti-pattern trong model review
+## 16. Model Review Anti-Patterns
 
-**Chỉ trình chiếu class diagram.** Người tham gia đánh giá tên class nhưng không kiểm tra hành vi. Hãy walkthrough một scenario từ trigger đến postcondition.
+**Showing only class diagrams.** Participants evaluate class names without checking behavior. Walk through a scenario from trigger to postcondition.
 
-**Bắt đầu từ database schema.** Field và foreign key phản ánh cách lưu trữ, không nhất thiết là khái niệm domain. Hãy hỏi nghiệp vụ trước.
+**Starting from the database schema.** Fields and foreign keys reflect storage, not necessarily domain concepts. Ask about business operations first.
 
-**Dùng ví dụ chung chung.** “Có lỗi thì retry” không đủ. Hãy nêu lỗi gì, side effect đã commit chưa và key nào được giữ.
+**Using vague examples.** “Retry on error” is not enough. Specify what error, whether side effects committed, and which keys are preserved.
 
-**Chỉ review happy path.** Mô hình có thể thất bại ngay khi gặp từ chối, timeout hoặc concurrency. Bổ sung alternate và failure scenario.
+**Reviewing only the happy path.** A model can fail immediately upon rejection, timeout, or concurrency. Include alternate and failure scenarios.
 
-**Để developer tự quyết định semantics.** Developer có thể đề xuất model nhưng domain expert phải xác nhận quy tắc nghiệp vụ.
+**Letting developers decide semantics alone.** Developers can propose models, but domain experts must confirm business rules.
 
-**Để domain expert chỉ xem sơ đồ.** Sơ đồ có thể xa ngôn ngữ hằng ngày. Hãy kể tình huống bằng ví dụ cụ thể và dùng thuật ngữ họ nhận ra.
+**Showing experts only diagrams.** Diagrams may be distant from everyday language. Tell situations using concrete examples and terms they recognize.
 
-**Nhầm HTTP response với fact nghiệp vụ.** Timeout không có nghĩa command thất bại; HTTP 200 cũng không tự định nghĩa domain outcome.
+**Confusing HTTP responses with business facts.** A timeout does not mean a command failed; HTTP 200 does not by itself define a domain outcome.
 
-**Biến mọi bước thành class hoặc event.** Chỉ tạo khái niệm khi nó có semantics hoặc trách nhiệm rõ.
+**Turning every step into a class or event.** Create a concept only when it has clear semantics or responsibility.
 
-**Không ghi open question.** Nhóm tự điền giả định để buổi review kết thúc nhanh, sau đó code khóa giả định sai.
+**Not recording open questions.** The group fills in assumptions to wrap up the review quickly, and code later locks in wrong assumptions.
 
-**Không liên kết scenario với test.** Quy tắc được thống nhất nhưng không có test bảo vệ, khiến hành vi dễ lệch khi code thay đổi.
+**Not linking scenarios to tests.** Rules are agreed upon without tests protecting them, letting behavior drift as code changes.
 
-**Tài liệu không có owner.** Scenario catalog và glossary nhanh chóng lỗi thời nếu không ai cập nhật.
+**Unowned documentation.** Scenario catalogs and glossaries quickly grow stale when nobody maintains them.
 
-## 17. Quy trình chuẩn bị và điều phối buổi review
+## 17. Preparing and Facilitating a Review Session
 
-### Trước buổi review
+### Before the Review
 
-1. Chọn một use case quan trọng và 2–4 scenario đại diện.
-2. Thu thập dữ kiện thật từ vận hành, support hoặc domain expert.
-3. Chuẩn bị glossary hiện tại, Context Map và model liên quan.
-4. Đánh dấu giả định và câu hỏi chưa được trả lời.
-5. Mời đúng người có quyền xác nhận rule và người hiểu đường đi kỹ thuật.
+1. Select one important use case and 2–4 representative scenarios.
+2. Gather real facts from operations, support, or domain experts.
+3. Prepare the current glossary, Context Map, and relevant models.
+4. Highlight assumptions and unanswered questions.
+5. Invite people with rule-confirmation authority and people who understand technical execution paths.
 
-### Trong buổi review
+### During the Review
 
-1. Đọc scenario bằng ngôn ngữ nghiệp vụ.
-2. Xác nhận actor, mục tiêu và precondition.
-3. Đi từng bước; tại mỗi quyết định hỏi “ai quyết định và dựa trên rule nào?”.
-4. Ghi trạng thái, event, invariant và owner.
-5. Thử một nhánh lỗi hoặc boundary case.
-6. Tách fact đã thống nhất khỏi assumption và open question.
-7. Kết thúc mỗi scenario bằng postcondition rõ ràng.
+1. Read the scenario in business language.
+2. Confirm the actor, goal, and preconditions.
+3. Step through one step at a time; at each decision ask “who decides and based on which rule?”
+4. Record states, events, invariants, and owners.
+5. Test an error branch or boundary case.
+6. Separate agreed facts from assumptions and open questions.
+7. End each scenario with clear postconditions.
 
-### Sau buổi review
+### After the Review
 
-1. Cập nhật glossary, model và Context Map nếu có quyết định mới.
-2. Chuyển rule đã xác nhận thành acceptance example hoặc unit test.
-3. Giao owner và deadline cho open question.
-4. Liên kết scenario với ticket hoặc decision record liên quan.
-5. Review lại các scenario bị ảnh hưởng khi model thay đổi.
+1. Update the glossary, model, and Context Map if new decisions were made.
+2. Turn confirmed rules into acceptance examples or unit tests.
+3. Assign owners and deadlines to open questions.
+4. Link scenarios to related tickets or decision records.
+5. Re-review affected scenarios whenever the model changes.
 
-## 18. Ví dụ biên bản review ngắn
+## 18. Short Review Notes Example
 
 ```text
 Scenario: Payment provider timeout after authorization
@@ -646,41 +646,41 @@ Owners:
   - Inventory team: reservation expiry policy.
 ```
 
-Biên bản này ngắn nhưng có thể hành động: nó ghi fact, rule, model impact, câu hỏi và owner. Nhóm không cần ghi lại toàn bộ cuộc hội thoại.
+These notes are brief yet actionable: they record facts, rules, model impact, questions, and owners. The team does not need to transcribe the entire conversation.
 
-## 19. Checklist đánh giá
+## 19. Evaluation Checklist
 
-Trước khi kết thúc một buổi model review, hãy kiểm tra:
+Before concluding a model review, check:
 
-- Scenario có actor, trigger, mục tiêu và precondition cụ thể không?
-- Main flow và ít nhất một alternate/failure path quan trọng đã được xem chưa?
-- Dữ kiện về thời gian, số lượng và thứ tự có rõ không?
-- Domain expert đã xác nhận thuật ngữ và rule chưa?
-- Mỗi quyết định có owner trong đúng Bounded Context không?
-- Trạng thái trước/sau và invariant có được xác định không?
-- Command, event và query có bị nhầm lẫn không?
-- Aggregate boundary có bảo vệ invariant trong tình huống thực tế không?
-- Concurrency, duplicate, timeout và recovery có được xem xét khi liên quan không?
-- Có phân biệt outcome nghiệp vụ với lỗi kỹ thuật không?
-- Model có biểu diễn được scenario mà không cần caller sửa state nội bộ không?
-- Open question và assumption đã được ghi rõ cùng owner chưa?
-- Scenario có được liên kết với test hoặc acceptance criteria không?
-- Glossary, Context Map và decision record có được cập nhật không?
-- Có người chịu trách nhiệm duy trì tài liệu sau review không?
+- Does the scenario have a concrete actor, trigger, goal, and preconditions?
+- Were the main flow and at least one important alternate/failure path examined?
+- Are facts about timing, quantities, and ordering clear?
+- Have domain experts confirmed terms and rules?
+- Does each decision have an owner in the right Bounded Context?
+- Are before/after states and invariants identified?
+- Are commands, events, and queries kept distinct?
+- Do aggregate boundaries protect invariants in real-world situations?
+- Were concurrency, duplicates, timeouts, and recovery considered where relevant?
+- Are business outcomes distinguished from technical errors?
+- Can the model represent the scenario without callers mutating internal state?
+- Are open questions and assumptions clearly recorded with owners?
+- Are scenarios linked to tests or acceptance criteria?
+- Were the glossary, Context Map, and decision records updated?
+- Is someone responsible for maintaining the documentation after the review?
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Vì sao sơ đồ lớp không đủ để chứng minh một domain model phản ánh đúng nghiệp vụ?
-2. Scenario-based model review khác việc đọc use case hoặc xem code như thế nào?
-3. Một scenario nên chứa những thành phần nào để có thể kiểm chứng model?
-4. Vì sao cần phân biệt timeout kỹ thuật với kết quả nghiệp vụ?
-5. Những loại scenario nào giúp kiểm tra model ngoài happy path?
-6. Trong ví dụ đặt hàng, vì sao `PaymentAuthorized` không nhất thiết đồng nghĩa `OrderConfirmed`?
-7. Scenario hai khách cùng mua đơn vị cuối cùng giúp kiểm tra invariant và aggregate boundary ra sao?
-8. Event Storming và Example Mapping hỗ trợ model review ở những bước nào?
-9. Làm thế nào chuyển scenario đã xác nhận thành acceptance test mà không khóa implementation detail?
-10. Cần ghi nhận bất đồng và open question như thế nào để không biến giả định thành rule?
+1. Why is a class diagram insufficient to prove a domain model accurately reflects the business?
+2. How does a scenario-based model review differ from reading use cases or reviewing code?
+3. What components should a scenario contain to effectively validate a model?
+4. Why must technical timeouts be distinguished from business outcomes?
+5. Which types of scenarios help test a model beyond the happy path?
+6. In the ordering example, why does `PaymentAuthorized` not necessarily mean `OrderConfirmed`?
+7. How does the scenario of two customers buying the last unit help test invariants and aggregate boundaries?
+8. At which steps do Event Storming and Example Mapping support model reviews?
+9. How can confirmed scenarios be turned into acceptance tests without locking in implementation details?
+10. How should disagreements and open questions be recorded so assumptions do not turn into rules?
 
-## Kết luận
+## Conclusion
 
-Rà soát mô hình bằng tình huống cụ thể giúp nhóm kiểm tra xem domain model có giải thích được hành vi, quyết định, trạng thái, invariant và ngoại lệ trong nghiệp vụ hay không. Sơ đồ lớp vẫn hữu ích để trao đổi cấu trúc, nhưng scenario mới cho thấy các khái niệm tương tác ra sao theo thời gian và ai sở hữu từng quyết định. Hãy chọn scenario có dữ kiện rõ, đi cùng domain expert qua main flow và failure path, ghi nhận rule cùng câu hỏi chưa được giải đáp, rồi chuyển các ví dụ đã xác nhận thành test và tài liệu có owner. Khi model vượt qua nhiều scenario quan trọng, nhóm có cơ sở tốt hơn để tin rằng nó phản ánh domain và có thể tiếp tục tiến hóa.
+Reviewing a model with concrete scenarios helps a team check whether the domain model explains behaviors, decisions, states, invariants, and business exceptions. Class diagrams remain useful for discussing structure, but scenarios reveal how concepts interact over time and who owns each decision. Choose scenarios with clear facts, walk through main flows and failure paths with domain experts, record rules alongside unanswered questions, and turn confirmed examples into owned tests and documentation. When a model withstands multiple critical scenarios, the team has stronger grounds to trust that it reflects the domain and can continue to evolve.

@@ -1,27 +1,27 @@
-# Đặt tên pointcut để tái sử dụng và diễn đạt ý định
+# Naming Pointcuts for Reuse and Expressing Intent
 
-## 1. Vì sao nên đặt tên pointcut?
+## 1. Why Name Pointcuts?
 
-Trong lập trình hướng khía cạnh (**Aspect-Oriented Programming — AOP**), **pointcut** là một quy tắc chọn những *join point* (điểm trong luồng thực thi có thể được can thiệp) mà advice sẽ áp dụng. Với quy tắc nhỏ, người đọc có thể hiểu ngay một biểu thức kiểm tra chữ ký hoặc phạm vi. Nhưng khi cùng một quy tắc xuất hiện ở nhiều aspect, sao chép biểu thức thường tạo ra **sự trùng lặp và lệch phạm vi**.
+In **Aspect-Oriented Programming (AOP)**, a **pointcut** is a rule that selects *join points* (points in execution flow that can be intercepted) where advice applies. For a small rule, readers can immediately understand an expression checking a signature or scope. Yet when the same rule appears across multiple aspects, copying expressions often causes **duplication and scope drift**.
 
-**Đặt tên pointcut (named pointcut)** là đặt một **tên có ý nghĩa** cho một quy tắc lựa chọn, sau đó **tham chiếu và kết hợp** quy tắc ấy ở những nơi cần dùng. Thay vì yêu cầu người đọc giải mã nhiều điều kiện dài ở từng advice, tên sẽ nói rõ **vì sao nhóm join point được chọn**.
+**Named pointcuts** assign a **meaningful name** to a selection rule, and then **reference and compose** that rule wherever needed. Instead of forcing readers to decode long condition lists on every advice, the name clarifies **why that group of join points is selected**.
 
-Ví dụ, các hành vi audit, ghi chỉ số và tracing cùng cần chọn “những thao tác làm thay đổi đơn hàng đã được đánh dấu cần theo dõi”. Thay vì viết lại ba lần điều kiện khớp chữ ký và annotation, ta đặt một quy tắc `auditableOrderCommands` rồi dùng lại trong cả ba chính sách. Khi ranh giới “thao tác đơn hàng cần audit” thay đổi, một định nghĩa nhất quán có thể cập nhật phạm vi của các nơi tham chiếu.
+For instance, auditing, metrics, and tracing may all need to select "state-changing order operations marked for observation." Rather than rewriting signature and annotation conditions three times, we define one rule `auditableOrderCommands` and reuse it across all three policies. When the boundary of "order operations requiring audit" changes, one consistent definition updates the scope for all referencing places.
 
-Cần phân biệt bốn thành phần:
+Distinguish four components:
 
-| Thành phần | Vai trò | Câu hỏi nó trả lời |
+| Component | Role | Question It Answers |
 | --- | --- | --- |
-| **Join point** | Một điểm thực thi trong chương trình | “Có điểm nào để can thiệp?” |
-| **Pointcut** | Quy tắc chọn tập join point | “Điểm nào được chọn?” |
-| **Named pointcut** | Định danh một quy tắc chọn có thể tái sử dụng | “Nhóm điểm này có ý nghĩa gì?” |
-| **Advice** | Hành vi chạy tại các điểm được chọn | “Khi được chọn, làm gì?” |
+| **Join point** | An execution point in the program | "Is there a point to intercept?" |
+| **Pointcut** | A rule selecting a set of join points | "Which points are selected?" |
+| **Named pointcut** | Identifies a reusable selection rule | "What does this group of points mean?" |
+| **Advice** | Behavior running at selected points | "When selected, what do we do?" |
 
-Một tên pointcut **không tự làm advice chạy**, không tự mở rộng tập join point mà engine AOP hỗ trợ, và không thay thế cơ chế weaving hoặc proxy. Nó là cách tổ chức **ý định lựa chọn**, còn hiệu lực thực thi phụ thuộc việc pointcut thực sự khớp và nằm trong vùng được can thiệp.
+A pointcut name **does not make advice run on its own**, does not expand the join point set supported by the AOP engine, and does not replace weaving or proxies. It is a way to organize **selection intent**, whereas runtime effect depends on whether the pointcut actually matches and lies within the intercepted region.
 
-## 2. Từ biểu thức rời rạc đến một khái niệm có tên
+## 2. From Scattered Expressions to a Named Concept
 
-Giả sử chính sách audit cần áp dụng cho phương thức thuộc hợp đồng dịch vụ đơn hàng, có mức truy cập `public` và được đánh dấu cần ghi nhận. Một biểu thức chọn bằng nhiều điều kiện có thể hình dung như sau:
+Suppose an audit policy must apply to methods belonging to an order service contract, having `public` visibility, and marked for recording. A multi-condition selection expression can be pictured as follows:
 
 ~~~text
 declaringType == OrderApi
@@ -29,9 +29,9 @@ AND visibility == public
 AND hasMarker(Audited)
 ~~~
 
-Đây là **ký pháp mô tả ý định**, không phải cú pháp thực thi của bất kỳ ngôn ngữ pointcut cụ thể nào. Nếu cùng ý định được lặp ở nhiều nơi, chỉ cần một người sửa thiếu điều kiện là audit, metrics và tracing có thể bắt đầu quan sát những tập lời gọi khác nhau.
+This is **intent-describing notation**, not executable syntax for any specific pointcut language. If the same intent is repeated in many places, one person forgetting a condition can cause auditing, metrics, and tracing to start observing different call sets.
 
-Đặt tên cho ý định:
+Naming the intent:
 
 ~~~text
 pointcut publicOrderApi =
@@ -47,69 +47,69 @@ advice audit    applies-to auditableOrderCommands
 advice tracing  applies-to auditableOrderCommands
 ~~~
 
-Các dòng trên là **pseudocode AOP**, không phải cú pháp Java hay một engine cụ thể. Điểm được nhấn mạnh là mối quan hệ: **hai pointcut nhỏ** → **một named pointcut thể hiện ý định** → **nhiều advice tái sử dụng**. Tên gắn với *chính sách áp dụng*, không gắn với việc advice đang làm gì; ví dụ `auditableOrderCommands` có thể dùng cho cả audit và tracing dù tên vốn bắt nguồn từ yêu cầu kiểm toán.
+The lines above are **AOP pseudocode**, not Java or a specific engine's syntax. What is emphasized is the relationship: **two small pointcuts** → **one named pointcut expressing intent** → **multiple reusing advices**. The name attaches to the *policy scope*, not to what a single advice does; for example, `auditableOrderCommands` can serve both auditing and tracing even though the name originated from audit requirements.
 
-Nếu chỉ muốn ghi dấu một nhóm con nhạy cảm, ta tạo thêm:
+If you only want to mark a sensitive subgroup, create another definition:
 
 ~~~text
 pointcut importantOrderCommands =
     auditableOrderCommands AND name == "place"
 ~~~
 
-Ta **không sửa** `auditableOrderCommands` khi cần một nhóm hẹp cho một nhu cầu riêng; thay vào đó, tạo tên mới biểu thị rõ quan hệ “là tập con của”. Điều này tránh vô ý làm thay đổi các advice đang dùng pointcut chung.
+We **do not modify** `auditableOrderCommands` when needing a narrower group for a separate requirement; instead, create a new name explicitly showing the "subset of" relationship. This avoids unintentionally altering other advices relying on the shared pointcut.
 
-## 3. Đặt tên theo ý định, không chỉ diễn đạt cú pháp
+## 3. Name by Intent, Not Just Syntax
 
-Hai tên sau cùng chỉ một điều kiện có thể rất khác nhau về khả năng bảo trì:
+Two names pointing to the exact same condition can differ sharply in maintainability:
 
-| Tên | Người đọc hiểu gì? | Đánh giá |
+| Name | What Does the Reader Understand? | Assessment |
 | --- | --- | --- |
-| `publicMethodsWithMarker` | Các yếu tố kỹ thuật được kiểm tra | Hợp lý ở pointcut nền tảng, nhưng chưa nói vì sao chọn |
-| `auditableOrderCommands` | Các thao tác đơn hàng thuộc chính sách audit | Phù hợp làm tên nghiệp vụ/kỹ thuật có chủ đích |
-| `allMethods` | Một tập rất rộng, chưa có ý nghĩa áp dụng | Chỉ hữu ích nếu thật sự muốn mọi phương thức |
-| `everythingForLogging` | Vừa mô tả quá rộng, vừa gắn chặt với một advice | Khó tái dùng cho chính sách khác |
-| `pointcut1` hoặc `tempRule` | Không truyền đạt ranh giới hay ý định | Nên tránh |
-| `sensitiveOperations` | Ý định rõ nếu thuật ngữ “sensitive” đã có định nghĩa | Cần tài liệu hoặc marker xác định thế nào là nhạy cảm |
+| `publicMethodsWithMarker` | Technical elements checked | Reasonable for foundational pointcuts, yet does not explain why selected |
+| `auditableOrderCommands` | Order operations under the audit policy | Suitable as an intentional business/technical name |
+| `allMethods` | A very broad set without application meaning | Useful only when truly intending all methods |
+| `everythingForLogging` | Both overly broad and tightly coupled to one advice | Hard to reuse for other policies |
+| `pointcut1` or `tempRule` | Conveys neither boundary nor intent | Avoid |
+| `sensitiveOperations` | Clear intent if "sensitive" is already defined | Requires documentation or markers defining what counts as sensitive |
 
-Một tên tốt thường là **cụm danh từ mô tả tập join point**: `publicApiOperations`, `mutatingCommands`, `auditableTransactions`, `readOnlyQueries`, `externalBoundaryCalls`. Tên không nên gợi ý rằng **advice đã chạy**, vì việc matching và weaving vẫn là các bước khác nhau.
+A good name is usually a **noun phrase describing the join point set**: `publicApiOperations`, `mutatingCommands`, `auditableTransactions`, `readOnlyQueries`, `externalBoundaryCalls`. Names should not imply that **advice has already run**, because matching and weaving remain separate steps.
 
-Hãy chọn độ trừu tượng phù hợp:
+Choose an appropriate abstraction level:
 
-- **Pointcut nền tảng:** mô tả tiêu chí kỹ thuật nhỏ, chẳng hạn `publicServiceMethods`, `annotatedOperations` hoặc `inDomainPackage`.
-- **Pointcut theo chính sách:** ghép các tiêu chí nền tảng thành `auditableCommands`, `measuredRequests`, `securedEntryPoints`.
-- **Pointcut chuyên biệt:** thu hẹp một chính sách đã có cho phạm vi cần thiết, chẳng hạn `criticalAuditableCommands`.
+- **Foundational pointcuts:** describe small technical criteria, such as `publicServiceMethods`, `annotatedOperations`, or `inDomainPackage`.
+- **Policy-level pointcuts:** compose foundational criteria into `auditableCommands`, `measuredRequests`, `securedEntryPoints`.
+- **Specialized pointcuts:** narrow an existing policy to a specific scope, such as `criticalAuditableCommands`.
 
-Từ ngữ phải ổn định về mặt nghĩa. Nếu tên là `mutatingCommands` nhưng biểu thức chỉ khớp mọi phương thức có tiền tố `set`, nó có thể bỏ sót `delete` hoặc chọn nhầm phương thức không làm thay đổi dữ liệu. Khi đó tên là lời hứa vượt quá điều kiện thực tế.
+Terminology must remain semantically stable. If a name is `mutatingCommands` yet the expression only matches methods prefixed with `set`, it can miss `delete` or accidentally match non-mutating methods. The name then promises more than the actual condition delivers.
 
-## 4. Named pointcut không đồng nghĩa với một cú pháp chung
+## 4. Named Pointcuts Do Not Imply One Universal Syntax
 
-Các hệ thống AOP có thể cung cấp cách khai báo khác nhau: tên cho biểu thức pointcut, hàm hoặc macro tham chiếu, pointcut trừu tượng được hiện thực ở lớp con, quy tắc chọn bằng object/function, hoặc cấu hình do công cụ tải vào. Có công nghệ hỗ trợ tham số hóa và ghép biểu thức; có công nghệ chỉ cung cấp subset.
+AOP systems may offer different declaration styles: names for pointcut expressions, referenced functions or macros, abstract pointcuts implemented in subclasses, rule objects/functions, or tool-loaded configurations. Some technologies support parameterization and expression composition; some offer only a subset.
 
-Cần xác minh từng khả năng:
+Verify each capability:
 
-1. **Định nghĩa tên:** pointcut được khai báo bằng phương thức, biểu thức, đối tượng hay cấu hình? Tên có nhất thiết trùng tên method không?
-2. **Tham chiếu:** tên được dùng trực tiếp, có prefix theo type/namespace hay phải import?
-3. **Phạm vi hiển thị:** `private`, package-local hoặc `public` trên pointcut mang ý nghĩa tái sử dụng nào? Nó khác với mức truy cập của phương thức target.
-4. **Composition:** có hỗ trợ AND, OR, NOT, phép nhóm ngoặc hoặc đặt một named pointcut trong named pointcut khác không?
-5. **Binding tham số:** tham chiếu named pointcut có truyền biến ngữ cảnh hoặc tham số không? Cách kiểm tra kiểu và tên biến ra sao?
-6. **Độ phủ join point:** pointcut có khớp method call, method execution, constructor hoặc điểm khác không?
-7. **Thời điểm xác định:** quy tắc chỉ theo metadata tĩnh hay có điều kiện runtime? Cách áp dụng khi value `null` hoặc target thay đổi?
+1. **Name definition:** Is a pointcut declared as a method, expression, object, or configuration? Must the name match a method name?
+2. **Referencing:** Is the name used directly, prefixed with type/namespace, or imported?
+3. **Visibility scope:** What reuse semantics do `private`, package-local, or `public` on a pointcut carry? This differs from the target method's visibility.
+4. **Composition:** Are AND, OR, NOT, parenthesized grouping, or nesting one named pointcut inside another supported?
+5. **Parameter binding:** Does referencing a named pointcut pass context variables or parameters? How are types and variable names checked?
+6. **Join point coverage:** Does the pointcut match method call, method execution, constructor, or other points?
+7. **Evaluation time:** Is the rule purely static metadata or does it include runtime conditions? How does it behave when values are `null` or targets change?
 
-**Không sao chép cú pháp pointcut từ hệ thống này sang hệ thống khác** và mặc định nó có cùng ngữ nghĩa. Một ký hiệu wildcard hoặc định dạng signature giống nhau vẫn có thể biểu diễn tập join point khác nhau.
+**Do not copy pointcut syntax from one system to another** assuming identical semantics. Similar wildcard symbols or signature formats can still represent different join point sets.
 
-## 5. Ghép và tái sử dụng: AND, OR, NOT và phép nhóm
+## 5. Composition and Reuse: AND, OR, NOT, and Grouping
 
-Nhìn về mặt tập hợp, mỗi pointcut xác định một tập join point trong vũ trụ các điểm mà engine có thể quan sát. Tên giúp ta diễn đạt các phép biến đổi của tập:
+Viewed as sets, each pointcut defines a set of join points within the universe observable by the engine. Naming helps express set transformations:
 
-| Phép logic | Ý nghĩa trên tập điểm | Trường hợp sử dụng |
+| Logical Operation | Meaning on Point Sets | Use Case |
 | --- | --- | --- |
-| `A AND B` | Chỉ điểm thuộc cả A và B | Public API **và** được đánh dấu audit |
-| `A OR B` | Điểm thuộc A hoặc B | Lời gọi tới hai nhóm thao tác có cùng chính sách |
-| `NOT A` | Điểm không thuộc A trong phạm vi nền | Loại nhóm tiện ích hoặc điểm bị loại trừ |
-| `(A OR B) AND C` | Chọn A/B rồi giới hạn bởi C | Nhiều nhóm thao tác nhưng cùng giới hạn quyền |
-| Tham chiếu `namedA` trong `namedB` | Tái sử dụng điều kiện đã định nghĩa | Pointcut chuyên biệt kế thừa phạm vi điểm gốc |
+| `A AND B` | Only points in both A and B | Public API **and** marked for audit |
+| `A OR B` | Points in A or B | Calls to two operation groups sharing a policy |
+| `NOT A` | Points outside A within a base scope | Exclude utility groups or excluded points |
+| `(A OR B) AND C` | Pick A/B then restrict by C | Multiple operation groups sharing an authorization boundary |
+| Reference `namedA` inside `namedB` | Reuse defined condition | Specialized pointcut inheriting the base point scope |
 
-Ví dụ:
+Example:
 
 ~~~text
 pointcut writeCommands = hasMarker(ChangesState)
@@ -120,17 +120,17 @@ pointcut observableMutations =
     entryPoints AND (writeCommands OR explicitAuditing)
 ~~~
 
-Đây là **pseudocode**, không phải một định dạng khai báo chạy được. Hai điều kiện `ChangesState` và `Audited` chỉ là nhãn khái niệm; ứng dụng có thể định nghĩa marker, metadata hoặc chính sách lựa chọn tương ứng.
+This is **pseudocode**, not a runnable declaration format. `ChangesState` and `Audited` are purely conceptual labels; an application would define corresponding markers, metadata, or selection policies.
 
-Cần nhớ độ ưu tiên toán tử: `A OR B AND C` có thể bị đọc nhầm thành `(A OR B) AND C`, trong khi quy tắc ưu tiên thường cho nghĩa `A OR (B AND C)`. Khi nội dung quan trọng, **dùng ngoặc rõ ràng**, đặt named pointcut trung gian và kèm bảng kiểm thử.
+Remember operator precedence: `A OR B AND C` can be misread as `(A OR B) AND C`, whereas standard precedence usually means `A OR (B AND C)`. When accuracy matters, **use explicit parentheses**, introduce intermediate named pointcuts, and accompany them with test tables.
 
-**NOT cần được giới hạn theo phạm vi.** Một pointcut `NOT internalHelpers` nếu không giao với `publicApi` có thể chọn cực nhiều điểm ngoài mong đợi. Thường nên viết `publicApi AND NOT internalHelpers` để người đọc hiểu tập nền ngay từ đầu.
+**NOT needs scope boundaries.** A pointcut `NOT internalHelpers` without intersecting `publicApi` can select far more points than expected. Typically write `publicApi AND NOT internalHelpers` so readers see the base set upfront.
 
-Đặt tên theo **hành vi ổn định** sẽ tránh hiện tượng quy tắc dài dần thành một chuỗi OR của nhiều ngoại lệ. Nếu logic quá phức tạp, cân nhắc chia thành các pointcut nhỏ và cung cấp tài liệu/kiểm thử cho từng tập.
+Naming by **stable behavior** avoids rules growing into long OR chains of exceptions. If logic grows overly complex, consider splitting into smaller pointcuts and documenting/testing each set.
 
-## 6. Pointcut có tham số: tái sử dụng logic mà vẫn truyền ngữ cảnh
+## 6. Parameterized Pointcuts: Reusing Logic While Passing Context
 
-Trong một số mô hình AOP, named pointcut có thể nhận tham số hoặc binding ngữ cảnh. Ví dụ, một nhóm join point “mọi thao tác trên thực thể với đối số là tài khoản” có thể vừa được dùng cho audit vừa được dùng cho kiểm quyền. Ý định ở đây không chỉ là **chọn phương thức** mà còn là **đưa dữ liệu của lần gọi** vào advice.
+In some AOP models, a named pointcut can accept parameters or bind context. For instance, a join point group "all entity operations taking an account argument" can be reused for both auditing and access checks. The intent here is not only **selecting methods** but also **passing call data** into advice.
 
 Pseudocode:
 
@@ -142,31 +142,31 @@ advice before operationsOnAccount(account):
     auditAccountId(account.id)
 ~~~
 
-`account` chỉ là tên biến ngữ cảnh minh họa. Engine thật có thể yêu cầu khai báo kiểu, kiểm tra vị trí đối số, binding annotation hay một cấu trúc khác.
+`account` is just an illustrative context variable name. A real engine may require type declarations, argument position checks, annotation binding, or another construct.
 
-Khi tham số hóa, cần xác định:
+When parameterizing, verify:
 
-- Tên và kiểu của tham số thuộc **khai báo pointcut**, còn giá trị thực tế thuộc **một lần thực thi**.
-- Nếu nhiều overload có cấu trúc đối số khác nhau, pointcut phải diễn đạt rõ overload nào được phép khớp.
-- `null` có thể làm các phép so kiểu động hoặc truy cập thuộc tính không thực hiện được như kỳ vọng; phải có quy tắc bảo vệ.
-- Không sử dụng thông tin nhạy cảm làm khóa log mặc định; chỉ đưa những trường cần thiết vào advice.
-- Một named pointcut có tham số không nên lén thay đổi input target nếu mục đích của advice chỉ là quan sát.
+- Parameter names and types belong to the **pointcut declaration**, while actual values belong to **a single execution**.
+- If multiple overloads have different argument structures, the pointcut must specify which overloads are permitted to match.
+- `null` may prevent dynamic type checks or property access from working as expected; guard rules are required.
+- Do not use sensitive data as default log keys; pass only needed fields into advice.
+- A parameterized named pointcut must not covertly mutate target inputs if the advice is purely observational.
 
-Khi công cụ không hỗ trợ binding tham số trong pointcut, có thể chọn join point ở mức tĩnh rồi để advice đọc đối số qua API được cung cấp. **Tái sử dụng pointcut** và **tái sử dụng chức năng xử lý ngữ cảnh** là hai vấn đề liên quan nhưng không đồng nhất.
+When a tool does not support parameter binding inside pointcuts, you can select join points statically and let advice read arguments through provided APIs. **Reusing pointcuts** and **reusing context-processing utilities** are related yet distinct concerns.
 
-## 7. Ví dụ Java 17+: đặt tên và ghép pointcut, dùng lại ở hai advice
+## 7. Java 17+ Example: Naming and Composing Pointcuts Reused by Two Advices
 
-Ví dụ sau dùng **Java Reflection, `Predicate<Method>` và JDK dynamic proxy** để hiện thực một *mô hình nhỏ* của named pointcut. Đây là ví dụ chạy độc lập trên Java 17+, nhằm chứng minh cách đặt tên, tham chiếu và ghép các bộ lọc; nó **không phải ngôn ngữ pointcut tổng quát** và proxy không hỗ trợ toàn bộ loại join point.
+The following example uses **Java Reflection, `Predicate<Method>`, and a JDK dynamic proxy** to implement a *miniature model* of named pointcuts. This is a standalone Java 17+ example illustrating how to name, reference, and compose filters; it is **not a general pointcut language**, and proxies do not support all join point kinds.
 
-Ý định:
+Intent:
 
-- `publicOrderApi()` chọn phương thức public khai báo trên interface `Orders`.
-- `markedForAudit()` chọn các phương thức có annotation `@Audited`.
-- `auditableCommands()` **tái sử dụng** hai named predicate và ghép bằng AND.
-- `importantCommands()` thu hẹp `auditableCommands()` chỉ còn `place`.
-- Hai wrapper `AUDIT` và `TRACE` cùng tham chiếu `auditableCommands()`; lời gọi `status()` không được chọn.
+- `publicOrderApi()` selects public methods declared on interface `Orders`.
+- `markedForAudit()` selects methods annotated with `@Audited`.
+- `auditableCommands()` **reuses** both named predicates and combines them with AND.
+- `importantCommands()` narrows `auditableCommands()` to `place` only.
+- Two wrappers `AUDIT` and `TRACE` both reference `auditableCommands()`; calls to `status()` are not selected.
 
-Tạo tệp `NamedPointcutDemo.java`:
+Create file `NamedPointcutDemo.java`:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -278,14 +278,14 @@ public class NamedPointcutDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 NamedPointcutDemo.java
 java NamedPointcutDemo
 ~~~
 
-Kết quả đầu ra đã được kiểm chứng:
+Verified output:
 
 ~~~text
 IMPORTANT place: true
@@ -310,45 +310,45 @@ TRACE failure place
 CALLER quantity must be positive
 ~~~
 
-**Giải thích từng điểm chính:**
+**Key points explained:**
 
-1. `importantCommands()` tham chiếu `auditableCommands()` rồi ghép thêm điều kiện tên `place`. Vì thế `place` trả `true` nhưng `cancel` trả `false`. Cả hai vẫn nằm trong tập `auditableCommands()`.
-2. `status()` không có `@Audited`, do đó cả hai wrapper đều bỏ qua logic bổ sung và chuyển tiếp về target. Ta chỉ thấy `STATUS READY`.
-3. `place("Book", 2)` khớp named pointcut của cả hai wrapper: `TRACE` ở ngoài → `AUDIT` ở trong → nghiệp vụ → `AUDIT` hoàn tất → `TRACE` hoàn tất. Chính vì có hai wrapper, điểm khớp được quan sát bởi **hai hành vi khác nhau** mà không cần lặp định nghĩa bộ chọn.
-4. `cancel("O-7")` cũng được đánh dấu `@Audited` nên được cả `TRACE` và `AUDIT` quan sát, dù không khớp `importantCommands()`.
-5. Với `place("Book", 0)`, target ném `IllegalArgumentException`. `invokeTarget()` bóc `InvocationTargetException` do reflection tạo ra, hai wrapper ghi nhánh thất bại rồi ném tiếp nguyên nhân gốc cho caller. Việc tái sử dụng pointcut không làm mất tính đúng của hợp đồng ngoại lệ.
+1. `importantCommands()` references `auditableCommands()` and composes an added condition for name `place`. Thus `place` returns `true` while `cancel` returns `false`. Both remain in the `auditableCommands()` set.
+2. `status()` lacks `@Audited`, so both wrappers skip the extra logic and forward to the target. We see only `STATUS READY`.
+3. `place("Book", 2)` matches the named pointcut of both wrappers: `TRACE` outer → `AUDIT` inner → business logic → `AUDIT` completes → `TRACE` completes. Because there are two wrappers, the matched point is observed by **two distinct behaviors** without duplicating the selector definition.
+4. `cancel("O-7")` also carries `@Audited`, so both `TRACE` and `AUDIT` observe it, even though it does not match `importantCommands()`.
+5. For `place("Book", 0)`, the target throws `IllegalArgumentException`. `invokeTarget()` unwraps the `InvocationTargetException` produced by reflection, both wrappers log the failure branch, and rethrow the original cause to the caller. Reusing the pointcut preserves the exception contract.
 
-Đây là **mô hình proxy đơn giản**. `Method` mà JDK proxy đưa vào là method của interface, vì vậy `@Audited` được gắn trực tiếp trên interface `Orders`. Một engine AOP thực có thể chọn phương thức trên interface, implementation hoặc join point khác và có quy tắc tra annotation khác. Không nên tự suy ra rằng annotation trên interface luôn được kế thừa và phát hiện như nhau trong mọi cơ chế.
+This is a **simple proxy model**. The `Method` passed to the JDK proxy is the interface method, so `@Audited` is placed directly on the `Orders` interface. A real AOP engine might select methods on interfaces, implementations, or other join points and follow different annotation-lookup rules. Do not assume interface annotations are always inherited and detected identically across every mechanism.
 
-## 8. Tái sử dụng tên không có nghĩa là tái sử dụng trạng thái runtime
+## 8. Reusing a Name Does Not Mean Sharing Runtime State
 
-Một pointcut có tên về bản chất là một **định nghĩa chọn điểm**. Nó không cần lưu bộ đếm sự kiện, kết quả lời gọi hoặc dữ liệu mutable của từng lần chạy. Ví dụ `auditableCommands()` có thể được gọi nhiều lần để tạo ra các predicate tương đương; hai wrapper đang sử dụng các predicate độc lập nhưng cùng có logic và ý định.
+A named pointcut is essentially a **point-selection definition**. It does not need to store event counters, call results, or mutable per-run data. For example, `auditableCommands()` can be called multiple times to create equivalent predicates; both wrappers use independent predicates sharing the same logic and intent.
 
-Nếu ứng dụng cần chia sẻ metrics hay cache, chúng là những **dịch vụ/trạng thái khác**, nên được thiết kế có quy tắc đồng thời và vòng đời riêng. Đừng nhét bộ đếm trạng thái vào phần định nghĩa pointcut rồi mặc định gọi ở bất kỳ thời điểm nào cũng có cùng kết quả: hàm chọn điểm bị phụ thuộc vào trạng thái ngẫu nhiên sẽ khó kiểm thử và có thể thay đổi phạm vi advice giữa các lời gọi.
+If an application needs shared metrics or caches, those are **separate services/state** that should have their own concurrency and lifecycle rules. Do not embed mutable state counters inside pointcut definitions expecting every call at any moment to evaluate identically: a selection function depending on incidental state becomes hard to test and can shift advice scope between calls.
 
-**Named pointcut cũng không mặc nhiên giảm số lần advice chạy.** Nếu hai advice cùng tham chiếu một pointcut, chúng có thể đều chạy trên cùng join point. Tái sử dụng ở đây là tái sử dụng **định nghĩa tập điểm**, không phải tự động loại bỏ một trong các advice.
+**Named pointcuts also do not automatically reduce advice execution counts.** If two advices reference the same pointcut, both can run on the same join point. Reuse here means reusing the **point-set definition**, not automatically suppressing one of the advices.
 
-## 9. Phạm vi truy cập và tổ chức tên giữa nhiều mô-đun
+## 9. Visibility Scope and Name Organization Across Modules
 
-Trong một hệ thống AOP có hỗ trợ named pointcut ở cấp module hoặc class, tác giả thường cần quyết định điểm nào là **API lựa chọn chung** và điểm nào là **chi tiết triển khai riêng**:
+In an AOP system supporting named pointcuts at module or class level, authors must decide which points form a **shared selection API** and which are **private implementation details**:
 
-| Phạm vi ý niệm | Khi phù hợp | Lưu ý |
+| Conceptual Scope | When Appropriate | Notes |
 | --- | --- | --- |
-| Pointcut private/internal | Dùng để ghép các quy tắc trong một aspect | Có thể thay đổi mà không ảnh hưởng tên được công khai |
-| Pointcut chia sẻ trong package/module | Nhiều aspect cùng dùng cùng ranh giới | Cần một chủ sở hữu định nghĩa, quy ước thay đổi |
-| Pointcut public/shared contract | Nhiều thành phần hoặc module khác nhau phụ thuộc | Tên và ý nghĩa chọn điểm trở thành hợp đồng đáng kiểm thử |
+| Private/internal pointcut | Used to compose rules inside one aspect | Can change without breaking publicly exposed names |
+| Package/module-shared pointcut | Multiple aspects share the same boundary | Needs a single definition owner and change convention |
+| Public/shared contract pointcut | Multiple components or modules depend on it | Name and selection semantics become a contract worth testing |
 
-**Quyền truy cập của chính named pointcut** là câu chuyện khác với **modifier truy cập của phương thức target**. Ví dụ, một named pointcut có thể được công bố rộng rãi để mọi aspect dùng, nhưng điều kiện bên trong nó chỉ chọn phương thức target `public`. Ngược lại, một pointcut nội bộ có thể định nghĩa các join point khác nếu engine hỗ trợ.
+**Visibility of the named pointcut itself** is a separate matter from the **access modifier of target methods**. For instance, a named pointcut can be exposed broadly for any aspect to use, while its internal condition selects only `public` target methods. Conversely, an internal pointcut might define other join points if supported by the engine.
 
-Không phải công nghệ nào cũng có khái niệm `public/private` cho named pointcut. Khi công cụ chỉ có hàm, biến hoặc file cấu hình, hãy áp dụng cơ chế xuất/ẩn và quản lý dependency tương ứng. Điều quan trọng là **một nơi sở hữu tập điểm** và các nơi dùng hiểu rõ hợp đồng của tên đó.
+Not every technology has `public`/`private` concepts for named pointcuts. When a tool uses functions, variables, or configuration files, apply corresponding export/hiding and dependency-management practices. What matters is **single ownership of the point set** and consumers understanding that name's contract.
 
-Ví dụ, nếu `auditableCommands` là pointcut chia sẻ cho auditing và tracing, việc thêm `cancel` vào tập này sẽ tác động đến cả hai. Đó là một thay đổi về **phạm vi quan sát** đáng được code review và kiểm thử như sửa một API.
+For example, if `auditableCommands` is a pointcut shared by auditing and tracing, adding `cancel` to it impacts both. That is a change in **observation scope** warranting code review and testing just like an API change.
 
-## 10. Thiết kế pointcut có tên để tránh coupling ẩn
+## 10. Designing Named Pointcuts to Avoid Hidden Coupling
 
-Một biểu thức pointcut rất dài có thể gom nhiều điều kiện thuộc các tầng khác nhau: tên package, modifier, chữ ký, marker và điều kiện runtime. Khi mỗi nhóm điều kiện có tên, người đọc có thể nhận ra **phần nào là ranh giới kỹ thuật, phần nào là chính sách**.
+A very long pointcut expression can lump together conditions from multiple layers: package names, modifiers, signatures, markers, and runtime checks. When each condition group has a name, readers can tell **which part is a technical boundary and which part is policy**.
 
-Ví dụ:
+Example:
 
 ~~~text
 applicationEntryPoints
@@ -361,92 +361,92 @@ auditableTrackedMutations
     = trackedMutations AND requiresAudit
 ~~~
 
-Các tên trên là pseudocode thể hiện quan hệ tập hợp. Sự thay đổi ở `inApplicationBoundary` có thể lan tới cả hai tập dẫn xuất. Vì vậy, một chuỗi tham chiếu có tên tốt giúp thấy **phụ thuộc có chủ đích**; ngược lại, nhiều named pointcut lồng nhau nhưng không rõ người sở hữu cũng dễ khiến người sửa một chỗ làm ảnh hưởng phạm vi rộng.
+These names are pseudocode expressing set relationships. Changes to `inApplicationBoundary` propagate to both derived sets. Thus, a good named reference chain makes **intentional dependencies** visible; conversely, deeply nested named pointcuts without clear ownership can make a single edit affect a wide scope unexpectedly.
 
-Một điểm cân bằng:
+A balanced approach:
 
-- Đặt tên khi điều kiện **được tham chiếu ở nhiều nơi**, khi nó **diễn đạt một khái niệm ổn định**, hoặc khi biểu thức thô **khó đọc đủ để xác minh đúng**.
-- Không cần tạo tên riêng cho mọi toán tử nhỏ nếu tên không giúp giải thích thêm ý nghĩa hoặc chỉ dùng đúng một nơi đơn giản.
-- Tránh tạo **vòng tham chiếu** giữa các named pointcut. Hãy giữ các quy tắc như một đồ thị phụ thuộc rõ, dễ kiểm tra.
-- Hạn chế đặt tên theo người dùng hiện tại của pointcut (`forLoggerOnly`) khi các chính sách khác có thể cần cùng ranh giới.
-- Tài liệu nên nêu điều kiện **phải chọn** và **phải loại trừ**, kể cả ngoại lệ có chủ đích.
+- Name a condition when it is **referenced in multiple places**, when it **expresses a stable concept**, or when the raw expression is **too hard to read accurately for verification**.
+- Do not create separate names for every tiny operator if the name adds no explanatory value or is used simply in one spot.
+- Avoid **circular references** between named pointcuts. Keep rules as a clear, inspectable dependency graph.
+- Avoid naming after the current consumer (`forLoggerOnly`) when other policies may need the same boundary.
+- Documentation should state conditions that **must be selected** and **must be excluded**, including intentional exceptions.
 
-## 11. Kiểm thử ngữ nghĩa của named pointcut
+## 11. Testing the Semantics of Named Pointcuts
 
-Một named pointcut là một hợp đồng về **tập join point**, do đó kiểm thử cần tách **matching** với **advice thực sự chạy**.
+A named pointcut is a contract over a **join point set**, so tests should separate **matching** from **advice actually running**.
 
-| Tình huống | `auditableCommands` | `importantCommands` | Điều cần kiểm tra |
+| Scenario | `auditableCommands` | `importantCommands` | What to Verify |
 | --- | --- | --- | --- |
-| `Orders.place(String,int)` có `@Audited` | Khớp | Khớp | Audit/trace có thể được áp dụng qua proxy |
-| `Orders.cancel(String)` có `@Audited` | Khớp | Không | Chỉ thu hẹp ở tên chuyên biệt |
-| `Orders.status()` không có `@Audited` | Không | Không | Không sinh sự kiện bổ sung |
-| Method public nhưng không thuộc `Orders` | Không trong ví dụ | Không | Điều kiện declaring type phát huy tác dụng |
-| Method cùng tên nhưng khác overload | Tùy marker và hợp đồng | Tùy tên/điều kiện khác | Kiểm tra trường hợp overmatching |
-| Gọi trực tiếp `OrderCore` bỏ qua proxy | Bộ chọn vẫn có thể mô tả chữ ký | Tương tự | Advice trên proxy không chạy |
-| Gọi thất bại qua proxy | Khớp nếu marker/kiểu hợp lệ | Theo tên | Bảo toàn ngoại lệ và kiểm đủ lời gọi |
+| `Orders.place(String,int)` with `@Audited` | Match | Match | Audit/trace can apply through proxy |
+| `Orders.cancel(String)` with `@Audited` | Match | No | Narrowed only in the specialized name |
+| `Orders.status()` without `@Audited` | No | No | Produces no extra events |
+| Public method not in `Orders` | No in example | No | Declaring-type condition works |
+| Same-name method with different overload | Depends on marker and contract | Depends on name/other conditions | Check overmatching cases |
+| Direct call to `OrderCore` bypassing proxy | Selector can still describe signature | Same | Proxy advice does not run |
+| Failing call via proxy | Matches if marker/type valid | By name | Preserves exceptions and checks all calls |
 
-Đối với công cụ AOP thực, cần kiểm thử cả các giới hạn mà chương trình Reflection mô phỏng không đủ: **join point call/execution, self-invocation, inheritance, bridge/synthetic methods, annotation trên interface hay implementation, thứ tự advice và vùng weaving**.
+For real AOP tools, also test boundaries that a simulated Reflection program cannot cover: **`call`/`execution` join points, self-invocation, inheritance, bridge/synthetic methods, annotations on interfaces vs. implementations, advice precedence, and weaving regions**.
 
-Có thể thiết lập hai nhóm test:
+Two test groups can be set up:
 
-1. **Contract test cho named pointcut:** lập danh sách một số chữ ký/join point phải khớp, một số phải bị loại. Khi sửa định nghĩa dùng chung, những test này cho biết tập chọn bị mở rộng hay thu hẹp.
-2. **Integration test cho aspect:** gọi thật qua cơ chế đã weaving/proxy; kiểm tra cả số lần advice chạy, kết quả, ngoại lệ, dữ liệu quan sát và đường không được chọn.
+1. **Contract tests for named pointcuts:** list signatures/join points that must match and those that must be excluded. When editing a shared definition, these tests reveal whether the selected set widened or narrowed.
+2. **Integration tests for aspects:** invoke through the actual woven/proxied mechanism; verify advice run counts, return values, exceptions, observed data, and unselected paths.
 
-Khi cả audit và tracing dùng chung một pointcut, không nên chỉ kiểm tra một trong hai. Tập điểm có thể giống nhau về mặt định nghĩa, nhưng mỗi advice vẫn có thể khác nhau về thứ tự, điều kiện bổ sung hoặc đường lỗi.
+When both audit and tracing share one pointcut, do not test only one of them. Their point sets may match by definition, yet each advice can still differ in ordering, extra conditions, or error paths.
 
-## 12. Một số góc cạnh nâng cao
+## 12. Some Advanced Edge Cases
 
-### 12.1. Tham chiếu quá rộng và độ ổn định của tên
+### 12.1. Overly Broad References and Name Stability
 
-Nếu `applicationOperations` được định nghĩa bằng “mọi method trong một package”, việc chuyển code sang package đó có thể làm phát sinh advice mà người viết method không dự đoán. Một marker có ngữ nghĩa và quy ước rõ có thể ổn định hơn quy tắc tên package, nhưng cũng đòi hỏi kiểm soát cách đánh dấu. Chọn điều kiện theo chính sách của dự án, rồi bảo vệ bằng contract test.
+If `applicationOperations` is defined as "every method in a package," moving code into that package can trigger advice unexpectedly for the method author. A semantic marker with clear conventions can be more stable than package-name rules, though it requires governance over annotation placement. Choose criteria matching project policy, and protect them with contract tests.
 
-### 12.2. Compile-time và runtime matching
+### 12.2. Compile-Time vs. Runtime Matching
 
-Một số điều kiện có thể quyết định từ signature khai báo, còn điều kiện khác phụ thuộc giá trị đối số/đối tượng thực trong lúc chạy. Nếu pointcut có tên chứa cả hai loại điều kiện, hãy nêu rõ phạm vi runtime, hiệu năng và dữ liệu nó được phép truy cập. Đừng hiểu việc chỉ ra được tên một method bằng Reflection là bằng chứng rằng mọi lần gọi sẽ có cùng kết quả matching trong một engine có điều kiện động.
+Some conditions can be decided from declared signatures, while others depend on runtime argument/object values. If a named pointcut contains both, document its runtime scope, performance impact, and permitted data access. Do not treat identifying a method name with Reflection as proof that every call will yield the same match result in an engine with dynamic conditions.
 
-### 12.3. Kiểu trả về và đường bất đồng bộ
+### 12.3. Return Types and Asynchronous Paths
 
-Một named pointcut chọn “mọi phương thức trả `CompletableFuture`” có thể khớp **lần phương thức trả đối tượng Future**, không tự động quan sát khi tác vụ bên trong Future hoàn tất. Nếu chính sách mang tên `completedOperations` mà chỉ đo thời điểm return, tên và ngữ nghĩa đã lệch. Có thể cần một cơ chế quan sát completion riêng.
+A named pointcut selecting "every method returning `CompletableFuture`" can match **when the method returns the Future object**, without automatically observing when the task inside the Future completes. If a policy named `completedOperations` only measures return time, the name and semantics have diverged. A separate completion-observation mechanism may be needed.
 
-### 12.4. Tác dụng phụ và quyền thực thi
+### 12.4. Side Effects and Execution Authorization
 
-Một pointcut dùng lại cho audit và kiểm quyền không có nghĩa các advice đồng nhất. Advice kiểm quyền có thể chặn target; advice audit có thể cần ghi cả trường hợp từ chối. Nếu thứ tự không rõ, named pointcut đúng vẫn có thể dẫn đến log thiếu. Tên pointcut quyết định **tập điểm**, còn precedence/advice quyết định **trình tự và kết quả**.
+Reusing one pointcut for auditing and authorization does not mean both advices behave uniformly. Authorization advice can block the target; audit advice may still need to record denials. If ordering is unclear, a correct named pointcut can still cause missing logs. The pointcut name determines the **point set**, while precedence/advice determines **sequence and outcome**.
 
-### 12.5. Điều kiện phụ thuộc công nghệ
+### 12.5. Technology-Dependent Conditions
 
-Tên pointcut có thể được kiểm tra tại thời điểm biên dịch/weaving hoặc được đánh giá khi chạy. Phạm vi tham chiếu, kiểu binding, wildcard, package/module visibility và xử lý generic/bridge khác nhau theo engine. Khi chuyển nền tảng, giữ **hợp đồng ý nghĩa** và tập trường hợp kiểm thử, sau đó viết lại cú pháp phù hợp thay vì sao chép nguyên biểu thức.
+Pointcut names can be resolved at compile/weaving time or evaluated at runtime. Reference scope, binding style, wildcards, package/module visibility, and generic/bridge handling vary by engine. When changing platforms, preserve the **semantic contract** and test suite, then rewrite expressions in target syntax rather than copying verbatim.
 
-## 13. Sai lầm thường gặp
+## 13. Common Mistakes
 
-- **Dùng tên mơ hồ** như `commonMethods` mà không có hợp đồng tập điểm; không biết mở rộng đến đâu thì hợp lệ.
-- **Đặt tên theo cú pháp nhưng hứa hẹn sai ý nghĩa:** `allWrites` chỉ chọn method `set*` và bỏ `save/delete`.
-- **Sao chép biểu thức thay vì dùng chung tên:** ba advice có ba bộ chọn hơi khác nhau, khiến phạm vi bị lệch.
-- **Sửa pointcut chia sẻ mà không đánh giá tác động:** thêm một điều kiện OR có thể khiến audit/tracing chạy ở những nơi ngoài dự kiến.
-- **Lạm dụng phủ định rộng:** `NOT internal` có thể chọn gần toàn bộ ứng dụng nếu không giới hạn tập nền.
-- **Dựa vào tên để suy ra engine có thể chặn mọi điểm:** proxy và weaving có phạm vi thực thi riêng.
-- **Đánh đồng named pointcut với advice:** định nghĩa lựa chọn điểm không tự sinh hành vi.
-- **Nhầm public/private của pointcut với access modifier của target:** hai phạm vi tiếp cận hoàn toàn khác.
-- **Bỏ qua thứ tự khi nhiều advice dùng chung pointcut:** tập điểm đúng không bảo đảm kết quả quan sát đúng.
-- **Không kiểm thử các trường hợp không được khớp:** các false positive đôi khi gây tác dụng phụ lớn hơn false negative.
-- **Trông chờ generic, marker và overload được suy diễn giống nhau trong mọi công cụ:** cần kiểm tra mô hình join point và kiểu metadata.
+- **Using vague names** like `commonMethods` without a point-set contract; impossible to tell how far expansion is valid.
+- **Naming after syntax while promising wrong semantics:** `allWrites` selecting only `set*` methods and missing `save`/`delete`.
+- **Copying expressions instead of sharing names:** three advices end up with three slightly different selectors, causing scope drift.
+- **Modifying shared pointcuts without impact review:** adding an OR condition can make audit/tracing run in unexpected places.
+- **Abusing broad negations:** `NOT internal` can select nearly the entire application without a bounded positive base.
+- **Inferring from a name that the engine intercepts all points:** proxies and weaving have separate execution scopes.
+- **Equating named pointcuts with advice:** defining a point selection generates no behavior by itself.
+- **Confusing pointcut `public`/`private` with target access modifiers:** two completely different visibility scopes.
+- **Ignoring ordering when multiple advices share a pointcut:** right point set does not guarantee right observation output.
+- **Failing to test non-matching cases:** false positives sometimes cause worse side effects than false negatives.
+- **Expecting generics, markers, and overloads to resolve identically across all tools:** check join point models and metadata rules.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Vì sao `auditableCommands` thường là tên có ý nghĩa hơn `publicMarkedMethods` cho một chính sách chia sẻ?  
-**Trả lời:** Nó thể hiện *mục đích* của tập điểm, còn tên thứ hai chủ yếu mô tả kỹ thuật khớp. Tên có ý nghĩa vẫn phải được bảo đảm bằng định nghĩa và kiểm thử.
+**Question 1.** Why is `auditableCommands` usually a more meaningful name than `publicMarkedMethods` for a shared policy?  
+**Answer:** It expresses the *purpose* of the point set, whereas the second primarily describes matching mechanics. A meaningful name still must be backed by definitions and tests.
 
-**Câu 2.** Hai advice cùng tham chiếu một named pointcut. Một lời gọi khớp sẽ chỉ kích hoạt một advice phải không?  
-**Trả lời:** Không. Tên được tái sử dụng cho **cùng tập điểm**; từng advice vẫn có thể chạy theo quy tắc áp dụng và thứ tự của cơ chế AOP.
+**Question 2.** Two advices reference the same named pointcut. Will a matching call trigger only one advice?  
+**Answer:** No. The name is reused for **the same point set**; each advice can still execute under the AOP mechanism's application and ordering rules.
 
-**Câu 3.** Muốn chỉ lấy nhóm “thao tác quan trọng” từ một pointcut chung nên làm gì?  
-**Trả lời:** Định nghĩa pointcut chuyên biệt bằng cách tham chiếu pointcut chung rồi ghép thêm điều kiện, thay vì tự ý thu hẹp pointcut chung làm ảnh hưởng các chính sách khác.
+**Question 3.** What should you do when you only want a subset of "important operations" from a general pointcut?  
+**Answer:** Define a specialized pointcut by referencing the general pointcut and composing additional conditions, rather than arbitrarily narrowing the shared pointcut and affecting other policies.
 
-**Câu 4.** Nếu `auditableCommands` chọn đúng `privateMethod()` theo metadata, có chắc proxy sẽ chặn được không?  
-**Trả lời:** Không. Matching và interception là hai bước khác nhau; kiểu proxy và weaving quyết định khả năng can thiệp.
+**Question 4.** If `auditableCommands` matches `privateMethod()` by metadata, will a proxy definitely intercept it?  
+**Answer:** No. Matching and interception are two separate steps; proxy style and weaving determine interceptability.
 
-**Câu 5.** Đâu là kiểm thử quan trọng nhất khi thay đổi một named pointcut chia sẻ?  
-**Trả lời:** Kiểm tra tập **phải khớp/không được khớp** và chạy lại tích hợp các advice đang tham chiếu, bao gồm nhánh thành công, thất bại và đường bypass.
+**Question 5.** What is the most important test when modifying a shared named pointcut?  
+**Answer:** Verify the **must-match / must-not-match** sets and re-run integration tests for all referencing advices, including success, failure, and bypass paths.
 
-## 15. Tổng kết
+## 15. Summary
 
-**Đặt tên pointcut để tái sử dụng và diễn đạt ý định** giúp tập trung một quy tắc chọn join point thành một hợp đồng có nghĩa, dễ tham chiếu, dễ ghép và dễ kiểm thử. Nên phân biệt pointcut nền tảng với pointcut theo chính sách, đặt tên phản ánh **tập điểm cần áp dụng**, sử dụng composition để tạo tập con/tập hợp mới, và kiểm soát những nơi cùng phụ thuộc vào định nghĩa chia sẻ. Một named pointcut tốt chỉ là khởi đầu: muốn advice vận hành chính xác, vẫn phải xác minh quy tắc matching, phạm vi can thiệp, thứ tự advice, hành vi lỗi và sự khác biệt giữa các công nghệ AOP.
+**Naming pointcuts for reuse and expressing intent** consolidates a join-point selection rule into a meaningful contract that is easy to reference, compose, and test. Distinguish foundational pointcuts from policy-level pointcuts, pick names reflecting the **target point set**, use composition to build subsets or unions, and govern shared dependencies carefully. A good named pointcut is only the start: for advice to operate accurately, you still must verify matching rules, interception scope, advice ordering, error behavior, and differences across AOP technologies.

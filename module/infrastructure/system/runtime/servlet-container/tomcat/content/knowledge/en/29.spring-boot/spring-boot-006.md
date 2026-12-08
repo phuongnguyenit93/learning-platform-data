@@ -1,47 +1,47 @@
-# Thêm Connector, Valve và cấu hình session
+# Adding Connectors, Valves, and Session Configuration
 
-## 1. Vấn đề cần giải quyết
+## 1. Problem to Solve
 
-Một ứng dụng **Spring Boot sử dụng embedded Apache Tomcat** thường chỉ cần khai báo `server.port` để nhận HTTP request. Khi yêu cầu vận hành phức tạp hơn, đội phát triển có thể cần thêm một Connector HTTPS hoặc HTTP nội bộ, bổ sung một `AccessLogValve` hay `RemoteIpValve`, thay đổi session timeout/cookie, cấu hình Session Manager hoặc dùng session store chia sẻ giữa các replicas.
+A **Spring Boot application using embedded Apache Tomcat** often only needs `server.port` declared to start accepting HTTP requests. As operational requirements grow more complex, the development team may need to add an internal HTTP or HTTPS Connector, attach an `AccessLogValve` or `RemoteIpValve`, adjust session timeout/cookie flags, configure the Session Manager, or share session state across replicas.
 
-Nếu trước đây triển khai WAR vào Tomcat độc lập, các nhu cầu này thường được giải quyết qua `server.xml`, `context.xml` hoặc `web.xml`. Trong Spring Boot chạy `java -jar`, **Spring Boot tạo và sở hữu vòng đời Tomcat**, nên cần dùng **configuration properties, Java customizers và Servlet API**. Sửa `server.xml` của một Tomcat cài bên ngoài không tự làm thay đổi embedded server.
+Previously, when deploying a WAR onto standalone Tomcat, these needs were typically solved in `server.xml`, `context.xml`, or `web.xml`. In Spring Boot running `java -jar`, **Spring Boot creates and owns Tomcat's lifecycle**, so you must use **configuration properties, Java customizers, and the Servlet API**. Editing `server.xml` on an external Tomcat installation does not alter the embedded server.
 
-Bài học thuộc chương **Spring Boot** của module `RUNTIME_SERVLET_CONTAINER_TOMCAT`, trong lộ trình học kiến trúc và vận hành Apache Tomcat như Servlet container cho ứng dụng web Java: từ Connector, Servlet lifecycle, classloader, WAR, session/JNDI đến TLS, logging, giám sát và xử lý sự cố production. Phạm vi trực tiếp là **thêm Connector, lắp Valve đúng cấp và cấu hình HTTP session** cho Spring Boot chạy trên Tomcat.
+This lesson belongs to the **Spring Boot** chapter of module `RUNTIME_SERVLET_CONTAINER_TOMCAT`, within the learning path on Apache Tomcat architecture and operations as a Servlet container for Java web applications: from Connectors, Servlet lifecycle, classloaders, WARs, sessions/JNDI to TLS, logging, monitoring, and production troubleshooting. The immediate scope is **adding Connectors, placing Valves at the right level, and configuring HTTP sessions** for Spring Boot on Tomcat.
 
-**Nguyên tắc xuyên suốt:** dùng Spring Boot properties khi có thể; chỉ can thiệp Tomcat API khi thực sự cần; giữ một nguồn cấu hình có thẩm quyền; xác minh cấu hình đã có hiệu lực qua runtime và test request. Thêm một listener hay Valve mới có thể thay đổi security boundary cho **mọi endpoint**, không chỉ tính năng bạn định bổ sung.
+**Guiding principle:** use Spring Boot properties whenever possible; drop down to the Tomcat API only when truly needed; keep a single authoritative source of configuration; verify effective configuration through runtime checks and test requests. Adding a new listener or Valve can change the security boundary for **every endpoint**, not just the feature you intended to add.
 
-## 2. Mục tiêu học tập
+## 2. Learning Objectives
 
-Sau bài này, người đọc có thể:
+After this lesson, readers can:
 
-1. Mô tả cách Spring Boot tạo `TomcatServletWebServerFactory` và cấu hình Tomcat trong quá trình startup.
-2. Phân biệt **primary Connector**, **additional Connector**, virtual Host, Context, Executor và đường đi của HTTP request.
-3. Thiết lập port, address, threads, connection limits và TLS/HTTP/2 qua properties hoặc Connector customizer.
-4. Thêm một Connector bổ sung bằng `addAdditionalTomcatConnectors`, hiểu tác động tới mọi ứng dụng/routes và giới hạn mạng.
-5. Giải thích thứ tự Catalina pipeline và phân biệt **Engine Valve**, **Host Valve**, **Context Valve** với **Servlet Filter**.
-6. Cấu hình `AccessLogValve`, `RemoteIpValve` và một số Valve khác có chủ đích, tránh ghi secrets hay tin forwarded headers giả.
-7. Đặt session timeout, cookie name/path/Secure/HttpOnly/SameSite và session tracking bằng Spring Boot properties hoặc Servlet API.
-8. Phân biệt Tomcat in-memory sessions, persistence qua restart, sticky sessions và Spring Session/external store.
-9. Hiểu session fixation, session ID rotation, logout invalidation, expiry và những giới hạn của SameSite.
-10. Thiết kế integration tests, JMX/metrics và runbook xử lý cấu hình sai trong production.
+1. Describe how Spring Boot creates `TomcatServletWebServerFactory` and configures Tomcat during startup.
+2. Distinguish **primary Connector**, **additional Connector**, virtual `Host`, `Context`, `Executor`, and the HTTP request path.
+3. Configure port, address, threads, connection limits, and TLS/HTTP/2 via properties or Connector customizers.
+4. Add an extra Connector using `addAdditionalTomcatConnectors`, understanding its impact on all applications/routes and network boundaries.
+5. Explain Catalina pipeline ordering and distinguish **Engine Valve**, **Host Valve**, **Context Valve**, and **Servlet Filter**.
+6. Configure `AccessLogValve`, `RemoteIpValve`, and other Valves intentionally while avoiding logging secrets or trusting spoofed forwarded headers.
+7. Set session timeout, cookie name/path/`Secure`/`HttpOnly`/`SameSite`, and session tracking using Spring Boot properties or the Servlet API.
+8. Distinguish Tomcat in-memory sessions, persistence across restarts, sticky sessions, and Spring Session/external stores.
+9. Understand session fixation, session ID rotation, logout invalidation, expiry, and `SameSite` limitations.
+10. Design integration tests, JMX/metrics, and a production misconfiguration runbook.
 
-## 3. Khung tương thích và thuật ngữ
+## 3. Compatibility Framework and Terminology
 
-Các ví dụ Java trong bài nhắm tới **Spring Boot 3.x với embedded Tomcat 10.1.x và Jakarta Servlet API**, là một bộ phiên bản tham khảo. Spring Boot 4.x, Tomcat 11, JDK mới hoặc một dependency set tùy chỉnh có thể sử dụng API/property tương tự nhưng **không nên giả định tất cả đều giống nhau**. Tomcat 9 và Spring Boot 2.x thuộc giai đoạn `javax.servlet.*`; Tomcat 10+ dùng `jakarta.servlet.*`. Riêng JDBC `javax.sql.DataSource` là Java SE API, không đổi thành `jakarta.sql`.
+Java examples in this lesson target **Spring Boot 3.x with embedded Tomcat 10.1.x and the Jakarta Servlet API** as a reference stack. Spring Boot 4.x, Tomcat 11, newer JDKs, or custom dependency sets may use similar APIs/properties yet **should not be assumed identical**. Tomcat 9 and Spring Boot 2.x belong to the `javax.servlet.*` era; Tomcat 10+ uses `jakarta.servlet.*`. Meanwhile, JDBC `javax.sql.DataSource` is a Java SE API and does not change to `jakarta.sql`.
 
-| Thành phần | Vai trò | Không nhầm với |
+| Component | Role | Do Not Confuse With |
 |---|---|---|
-| **Connector** | Giao thức, socket/listener, HTTP parsing và request processing | Spring MVC controller hoặc port của ingress |
-| **Executor** | Pool xử lý tasks/requests cho Connector theo cấu hình | JDBC connection pool |
-| **Engine** | Catalina container chứa Hosts, pipeline cấp Engine | Servlet Context |
-| **Host** | Virtual host chứa một hoặc nhiều Contexts | DNS/Ingress Host rule |
-| **Context** | Một web application và Catalina pipeline của nó | Spring `ApplicationContext` |
+| **Connector** | Protocol, socket/listener, HTTP parsing, and request processing | Spring MVC controller or ingress port |
+| **Executor** | Pool executing Connector tasks/requests per config | JDBC connection pool |
+| **Engine** | Catalina container holding Hosts, Engine-level pipeline | Servlet Context |
+| **Host** | Virtual host holding one or more Contexts | DNS/Ingress Host rule |
+| **Context** | One web application and its Catalina pipeline | Spring `ApplicationContext` |
 | **Valve** | Tomcat Catalina pipeline component | Jakarta Servlet `Filter` |
-| **Manager** | Tomcat component quản lý `HttpSession` cho Context | Tomcat Manager webapp hoặc Spring Boot Actuator |
-| **CookieProcessor** | Tomcat cookie parsing/generation behavior | Browser cookie store hoặc servlet Cookie object |
-| **Session store** | Nơi lưu trạng thái session | JPA persistence context hoặc Spring bean scope |
+| **Manager** | Tomcat component managing `HttpSession` for a Context | Tomcat Manager webapp or Spring Boot Actuator |
+| **CookieProcessor** | Tomcat cookie parsing/generation behavior | Browser cookie store or servlet `Cookie` object |
+| **Session store** | Storage backing session state | JPA persistence context or Spring bean scope |
 
-### 3.1. Dòng khởi tạo
+### 3.1. Initialization Flow
 
 ~~~mermaid
 flowchart TD
@@ -57,11 +57,11 @@ flowchart TD
     WEB --> SM[Session Manager and cookies]
 ~~~
 
-Giản đồ minh họa các mối quan hệ, không phải thứ tự chính xác của mọi callback khởi tạo. Một số customizers, registration beans và ServletContext initializers được chạy ở các giai đoạn khác nhau; không giả định mọi thành phần có thể sửa sau khi Connector đã bind.
+The diagram illustrates relationships, not the exact invocation order of every initialization callback. Some customizers, registration beans, and `ServletContext` initializers run at different phases; do not assume every component can be modified after the Connector has bound.
 
-### 3.2. Khác Tomcat độc lập ở đâu?
+### 3.2. How Does It Differ from Standalone Tomcat?
 
-Trong standalone Tomcat, bạn có thể viết:
+In standalone Tomcat, you might write:
 
 ~~~xml
 <Connector port="8443" SSLEnabled="true" ... />
@@ -70,16 +70,16 @@ Trong standalone Tomcat, bạn có thể viết:
 </Engine>
 ~~~
 
-Trong embedded Spring Boot, **không copy XML đó vào cạnh JAR rồi chờ Tomcat nạp**. Có hai cách:
+In embedded Spring Boot, **do not copy that XML next to the JAR expecting Tomcat to load it**. There are two mechanisms:
 
 - **Properties**: `server.port`, `server.ssl.*`, `server.tomcat.threads.*`, `server.servlet.session.*`, `server.tomcat.accesslog.*`.
-- **Programmatic**: `WebServerFactoryCustomizer<TomcatServletWebServerFactory>`, `TomcatConnectorCustomizer`, `TomcatContextCustomizer` và Servlet/Filter registration.
+- **Programmatic**: `WebServerFactoryCustomizer<TomcatServletWebServerFactory>`, `TomcatConnectorCustomizer`, `TomcatContextCustomizer`, and Servlet/Filter registrations.
 
-Đội phát triển cần biết chính xác **chỗ nào do Spring Boot quản lý và chỗ nào do Tomcat API quản lý**, để tránh đặt hai giá trị mâu thuẫn.
+The development team must know exactly **what Spring Boot manages and what the Tomcat API manages**, avoiding conflicting values in two places.
 
-## 4. Cấu hình Connector chính bằng Spring Boot
+## 4. Configuring the Primary Connector with Spring Boot
 
-Đây là ví dụ `application.yml` cho ứng dụng web dùng Tomcat NIO:
+Here is an `application.yml` example for a web app using Tomcat NIO:
 
 ~~~yaml
 server:
@@ -96,45 +96,45 @@ server:
     connection-timeout: 20s
 ~~~
 
-Các con số **chỉ minh họa**, không phải baseline tối ưu cho production. Property keys và kiểu dữ liệu phải được kiểm tra trong **Spring Boot Reference/Configuration Metadata của phiên bản đang triển khai**.
+Numbers are **illustrative only**, not an optimal production baseline. Property keys and types must be verified against the **Spring Boot Reference/Configuration Metadata of the deployed version**.
 
-| Thuộc tính | Ý nghĩa | Điều phải kiểm chứng |
+| Property | Meaning | What Must Be Verified |
 |---|---|---|
-| `server.address` | IP/interface cho listener chính khi được hỗ trợ | Bind thực tế trong container/OS |
-| `server.port` | Port Connector chính | Host-port mapping và ingress/service ports |
-| `server.servlet.context-path` | Context path của web application | URL thực tế và proxy rewrite |
-| `server.tomcat.threads.max` | Maximum processing threads của Tomcat theo cấu hình tương ứng | Shared/custom Executor có làm khác đi không |
-| `server.tomcat.threads.min-spare` | Spare threads mục tiêu | JVM threads và memory headroom |
-| `server.tomcat.max-connections` | Giới hạn kết nối theo Connector | TCP connections khác active requests |
-| `server.tomcat.accept-count` | Backlog liên quan nhận connections | OS backlog không phải Servlet work queue |
-| `server.tomcat.connection-timeout` | Timeout liên quan Connector/read theo protocol | Không phải JDBC query timeout |
+| `server.address` | IP/interface for the primary listener when supported | Actual bind inside container/OS |
+| `server.port` | Primary Connector port | Host-port mapping and ingress/service ports |
+| `server.servlet.context-path` | Web application Context path | Actual URL and proxy rewrite |
+| `server.tomcat.threads.max` | Maximum Tomcat processing threads in the corresponding setup | Whether a shared/custom Executor changes behavior |
+| `server.tomcat.threads.min-spare` | Target spare threads | JVM threads and memory headroom |
+| `server.tomcat.max-connections` | Connector connection limit | TCP connections differ from active requests |
+| `server.tomcat.accept-count` | Connection-accept backlog | OS backlog is not a Servlet work queue |
+| `server.tomcat.connection-timeout` | Connector/read timeout per protocol | Not a JDBC query timeout |
 
-### 4.1. Connector khác session
+### 4.1. Connectors Differ from Sessions
 
-Connector quyết định **cách request đến ứng dụng**. Session là dữ liệu có lifecycle ở **Servlet Context/Manager**; thêm một Connector thứ hai thường **không tạo một session store độc lập** nếu cả hai connectors đi vào cùng Context/Manager. Ngược lại, hai JVM replicas với cùng port/cookie name **không tự chia sẻ session state**.
+A Connector governs **how requests reach the application**. A session is data whose lifecycle lives in the **Servlet Context/Manager**; adding a second Connector usually **does not create a separate session store** if both connectors enter the same Context/Manager. Conversely, two JVM replicas using the same port and cookie name **do not automatically share session state**.
 
-### 4.2. HTTP/2, keep-alive và worker threads
+### 4.2. HTTP/2, Keep-Alive, and Worker Threads
 
-Một TCP connection có thể mang nhiều requests theo thời gian; với HTTP/2 có thể có nhiều streams cùng lúc. Tomcat NIO hỗ trợ non-blocking socket processing nhưng không tự biến servlet/JDBC đồng bộ thành non-blocking. Vì vậy `maxConnections`, `maxThreads`, số active requests và JDBC pool size là các tài nguyên/giới hạn khác nhau.
+One TCP connection can carry multiple requests over time; with HTTP/2 it can multiplex concurrent streams. Tomcat NIO supports non-blocking socket processing, yet does not automatically turn synchronous servlets/JDBC into non-blocking I/O. Hence `maxConnections`, `maxThreads`, active request count, and JDBC pool size are distinct resources and limits.
 
-Nếu tăng `maxThreads` để “chữa” JDBC pool exhaustion, bạn có thể chỉ tạo thêm threads chờ `DataSource.getConnection()`. Phải xem CPU, request latency, Executor saturation và downstream connection pools đồng thời.
+Raising `maxThreads` to "cure" JDBC pool exhaustion may simply create more threads waiting on `DataSource.getConnection()`. Inspect CPU, request latency, Executor saturation, and downstream connection pools together.
 
-### 4.3. Đặt Context path không thay đổi port
+### 4.3. Setting a Context Path Does Not Change the Port
 
-Nếu application có MVC mapping `/api/items` và Context path `/orders`, URL trực tiếp là:
+If the app has MVC mapping `/api/items` and Context path `/orders`, the direct URL is:
 
 ~~~http
 GET /orders/api/items HTTP/1.1
 Host: 127.0.0.1:8080
 ~~~
 
-Nếu ingress bỏ prefix hoặc thêm prefix lần nữa, URL công khai có thể khác. Lỗi 404 trong trường hợp này không chứng minh Connector không lắng nghe.
+If ingress strips or duplicates the prefix, the public URL can differ. A 404 in this situation does not prove the Connector is not listening.
 
-## 5. Thêm Connector thứ hai bằng TomcatServletWebServerFactory
+## 5. Adding a Second Connector via `TomcatServletWebServerFactory`
 
-Một số ứng dụng cần thêm listener HTTP nội bộ hoặc thêm endpoint HTTPS ở một port khác. Spring Boot không có một property `server.ports=[8080,9090]` phổ quát cho hai Connector HTTP cùng phục vụ một servlet app. Dùng **additional Tomcat Connector** khi thực sự có yêu cầu và kiểm soát networking rõ ràng.
+Some applications require an extra internal HTTP listener or an HTTPS endpoint on a different port. Spring Boot has no universal `server.ports=[8080,9090]` property to serve one servlet app over two HTTP Connectors. Use an **additional Tomcat Connector** only when genuinely required and with explicit network controls.
 
-### 5.1. Ví dụ tạo listener thứ hai trên loopback
+### 5.1. Example Creating a Second Listener on Loopback
 
 ~~~java
 package com.example.orders.config;
@@ -169,17 +169,17 @@ public class ExtraConnectorConfiguration {
 }
 ~~~
 
-Ý nghĩa và giới hạn:
+Meaning and constraints:
 
-- `server.port=8080` vẫn điều khiển **Connector chính**; snippet thêm Connector TCP HTTP port 9091 cho embedded Tomcat.
-- `127.0.0.1` phù hợp một thí nghiệm cùng network namespace; trong Kubernetes hoặc container, loopback không đồng nghĩa có thể truy cập từ một Pod/sidecar ở network namespace khác. Chọn interface theo kiến trúc thật và firewall/security policy.
-- `Connector.setProperty("address", ...)` chuyển xuống protocol handler tùy version; **phải xác minh** socket thực tế bằng OS/HTTP test, không chỉ tin đoạn Java chạy mà không lỗi.
-- **Mọi routes của cùng embedded web app có thể được phục vụ qua Connector bổ sung**, không chỉ endpoint `/actuator/health`. Đừng thêm listener không mã hóa trên public interface để “mở riêng health”.
-- Java class phía trên không chạy độc lập: phải có Spring Boot servlet application và Tomcat dependency phù hợp.
+- `server.port=8080` still controls the **primary Connector**; the snippet adds a TCP HTTP Connector on port 9091 to embedded Tomcat.
+- `127.0.0.1` suits a same-network-namespace experiment; in Kubernetes or containers, loopback is not reachable from a Pod/sidecar in another network namespace. Choose the interface per real architecture and firewall/security policy.
+- `Connector.setProperty("address", ...)` delegates down to the protocol handler depending on version; **verify** the actual socket with OS/HTTP checks rather than assuming error-free Java execution means it bound as intended.
+- **All routes of the same embedded web app can be served via the additional Connector**, not just `/actuator/health`. Never open an unencrypted listener on a public interface thinking it "only exposes health."
+- The Java class above does not run standalone: a Spring Boot servlet app and matching Tomcat dependency are required.
 
-### 5.2. Cấu hình có điều kiện
+### 5.2. Conditional Configuration
 
-Khi thêm Connector chỉ cho một môi trường, có thể dùng `@ConditionalOnProperty` cùng configuration properties có validate, thay vì hardcode mọi nơi. Ví dụ ý tưởng:
+When adding a Connector for only one environment, you can pair `@ConditionalOnProperty` with validated configuration properties rather than hardcoding everywhere. Conceptual example:
 
 ~~~yaml
 app:
@@ -188,11 +188,11 @@ app:
     port: 9091
 ~~~
 
-`app.extra-connector.*` là namespace **tự định nghĩa**, không phải property mà Spring Boot tự hiểu. Muốn nó hoạt động phải có `@ConfigurationProperties` hoặc code đọc/áp các giá trị. Nếu có thể, giữ disabled theo mặc định và chỉ bật qua cấu hình được phê duyệt.
+`app.extra-connector.*` is a **user-defined** namespace, not properties Spring Boot natively recognizes. To make it work, you need `@ConfigurationProperties` or code reading and applying the values. Where possible, keep it disabled by default and enable only via approved configuration.
 
-### 5.3. Vì sao không dùng additional Connector để “có port chỉ chứa Actuator”?
+### 5.3. Why Not Use an Additional Connector to "Make an Actuator-Only Port"?
 
-Một additional Connector của cùng Tomcat thường ánh xạ vào cùng Engine/Host/Context; nó **không phân tách webapp endpoint permissions theo port**. Nếu mục tiêu là một management listener tách biệt, Spring Boot Actuator có cơ chế `management.server.port` khi hỗ trợ, tạo management web context phù hợp. Bạn vẫn phải bảo vệ authentication, authorization và network policy.
+An additional Connector on the same Tomcat normally maps to the same Engine/Host/Context; it **does not separate webapp endpoint permissions by port**. If the goal is a dedicated management listener, Spring Boot Actuator offers `management.server.port` when supported, creating a separate management web context. You still must protect it with authentication, authorization, and network policy.
 
 ~~~yaml
 management:
@@ -204,19 +204,19 @@ management:
         include: health,info,prometheus
 ~~~
 
-Đây là cấu hình minh họa: để `prometheus` hoạt động phải có Actuator và registry dependency thích hợp, và **exposure không đồng nghĩa authorization**. Management port 9092 không được phép mở công khai chỉ vì được đặt tên “management”.
+Illustrative config: for `prometheus` to work, Actuator and the appropriate registry dependency are required, and **exposure does not equal authorization**. Management port 9092 must never be opened publicly simply because it is labeled "management."
 
-### 5.4. Nếu cần HTTP→HTTPS redirect
+### 5.4. If an HTTP→HTTPS Redirect Is Needed
 
-Một mô hình là primary HTTPS và một secondary HTTP listener chỉ để redirect; nhưng **thêm HTTP Connector không tự tạo redirect**. Cần cấu hình secure scheme/port, Servlet security constraint, proxy/ingress redirect hoặc thành phần xử lý phù hợp, và kiểm thử redirect đối với mọi route.
+One pattern uses a primary HTTPS listener and a secondary HTTP listener solely for redirects; however, **adding an HTTP Connector does not automatically create redirects**. You must configure secure scheme/port, Servlet security constraints, proxy/ingress redirects, or appropriate handlers, and test redirects across all routes.
 
-Trong nhiều hệ thống, xử lý HTTP→HTTPS ở trusted ingress dễ kiểm soát hơn là mở thêm HTTP listener trong embedded JVM. Đừng cấu hình `redirectPort` rồi giả định tất cả requests tự chuyển hướng; Tomcat chỉ dùng cơ chế này trong những trường hợp security constraint tương ứng.
+In many architectures, handling HTTP→HTTPS at trusted ingress is easier to control than opening an extra HTTP listener inside the embedded JVM. Do not set `redirectPort` assuming all requests redirect automatically; Tomcat uses it only under matching security constraints.
 
-## 6. TLS và HTTP/2 cho Connector
+## 6. TLS and HTTP/2 for Connectors
 
-### 6.1. Một HTTPS Connector chính
+### 6.1. A Primary HTTPS Connector
 
-Nếu Tomcat trực tiếp terminate TLS, Spring Boot có thể cấu hình keystore:
+If Tomcat terminates TLS directly, Spring Boot can configure a keystore:
 
 ~~~yaml
 server:
@@ -230,16 +230,16 @@ server:
     enabled: true
 ~~~
 
-Mẫu dành cho lab; keystore, certificate, private key và mật khẩu thật phải được cấp qua secret management và bảo vệ quyền truy cập. Spring Boot ở một số phiên bản có **SSL bundles** cho quản lý certificate khác; dùng API/metadata phù hợp version.
+Lab sample; real keystores, certificates, private keys, and passwords must come from secret management with protected access. Certain Spring Boot versions also support **SSL bundles** for certificate management; use APIs/metadata matching your version.
 
-Lưu ý:
+Notes:
 
-- `server.ssl.*` chủ yếu tác động Connector mà Spring Boot cấu hình; **không giả định** Connector bổ sung ở mục 5 tự nhận toàn bộ SSL settings.
-- HTTP/2 qua TLS cần ALPN/TLS/JDK và client support phù hợp. Đặt `server.http2.enabled=true` không tự bảo đảm phía client thực sự thương lượng `h2`.
-- Nhiều SSL connectors/virtual hosts/certificate rotation cần customization và lifecycle được kiểm chứng, không chỉ thêm `setScheme("https")`.
-- `connector.setSecure(true)` hoặc `setScheme("https")` **không tự tạo TLS handshake**. HTTPS cần protocol handler và SSLHostConfig/certificates được cấu hình đúng.
+- `server.ssl.*` primarily affects the Spring Boot-configured Connector; **do not assume** the additional Connector from section 5 automatically inherits all SSL settings.
+- HTTP/2 over TLS requires compatible ALPN/TLS/JDK and client support. Setting `server.http2.enabled=true` does not guarantee clients actually negotiate `h2`.
+- Multiple SSL connectors, virtual hosts, and certificate rotation require tested customization and lifecycle handling—not merely calling `setScheme("https")`.
+- `connector.setSecure(true)` or `setScheme("https")` **does not establish a TLS handshake**. HTTPS requires a properly configured protocol handler and `SSLHostConfig`/certificates.
 
-### 6.2. TLS termination ở reverse proxy
+### 6.2. TLS Termination at the Reverse Proxy
 
 ~~~mermaid
 flowchart LR
@@ -249,31 +249,31 @@ flowchart LR
     V --> APP[Servlet application]
 ~~~
 
-Khi TLS terminate tại ingress, `server.ssl.enabled` có thể không cần trên backend HTTP nếu security architecture cho phép. Nhưng Tomcat phải hiểu scheme, host, port **của request public** nếu ứng dụng tạo absolute redirects, callback URLs hoặc Secure cookies.
+When TLS terminates at ingress, `server.ssl.enabled` may be unnecessary on the backend HTTP listener if your security architecture allows it. Still, Tomcat needs to know the **public request's** scheme, host, and port if the app generates absolute redirects, callback URLs, or `Secure` cookies.
 
-### 6.3. Thêm HTTPS Connector bổ sung phức tạp hơn mở HTTP port
+### 6.3. Adding a Secondary HTTPS Connector Is More Complex Than Opening HTTP
 
-Đối với Connector bổ sung HTTPS, phải cấu hình `SSLHostConfig`, certificate/key, protocol/ALPN và cipher suites tương thích với Tomcat version, không copy thuộc tính cũ vào `Connector.setProperty` tùy ý. Nên ưu tiên SSL Bundle/framework API được hỗ trợ khi phù hợp; nếu dự án cần nhiều HTTPS listeners phức tạp, kiểm tra tài liệu Tomcat `SSLHostConfig` và yêu cầu vận hành trước khi viết customizer.
+For an additional HTTPS Connector, you must configure `SSLHostConfig`, certificates/keys, protocols/ALPN, and cipher suites compatible with the Tomcat version rather than copying legacy attributes into `Connector.setProperty` arbitrarily. Prefer framework-supported SSL Bundle APIs where appropriate; if complex multi-HTTPS listeners are required, consult Tomcat `SSLHostConfig` docs and ops requirements before writing a customizer.
 
-Không copy private key vào Java source hay log ra giá trị secret. Nên kiểm thử HTTPS với `openssl s_client` hoặc HTTP client được phép và đối chiếu certificate public hostname, SNI và negotiated protocol.
+Never copy private keys into Java source or log secrets. Test HTTPS using `openssl s_client` or an authorized HTTP client, verifying public hostname certificates, SNI, and negotiated protocol.
 
-### 6.4. Phạm vi cấu hình khi có nhiều Connector
+### 6.4. Configuration Scope Across Multiple Connectors
 
-| Cấu hình | Có tác động mọi Connector không? | Cần làm gì? |
+| Setting | Affects All Connectors? | What to Do |
 |---|---|---|
-| Context/session cookie | Thường áp cho cùng Context được phục vụ | Test với từng listener và public URL |
-| Engine/Context Valve | Trong pipeline chung theo level | Kiểm tra request đi qua các level đó |
-| Listener port/bind address | Riêng từng Connector | Kiểm tra mọi socket |
-| TLS/SSLHostConfig | Riêng Connector hoặc cấp TLS host config | Kiểm tra handshake từng port |
-| HTTP/2/ALPN | Theo protocol handler/Connector | Test negotiation riêng |
-| Timeouts/keep-alive | Có thể riêng Connector | Không giả định extra Connector kế thừa |
-| Proxy/ingress exposure | Phụ thuộc routing/network | Network policy, firewall, ingress rules |
+| Context/session cookie | Usually applies to the same served Context | Test per listener and public URL |
+| Engine/Context Valve | Inside the shared pipeline at its level | Verify requests pass those levels |
+| Listener port/bind address | Per Connector | Inspect every socket |
+| TLS/`SSLHostConfig` | Per Connector or TLS host config level | Test handshake per port |
+| HTTP/2/ALPN | Per protocol handler/Connector | Test negotiation separately |
+| Timeouts/keep-alive | Can differ per Connector | Do not assume extra Connectors inherit defaults |
+| Proxy/ingress exposure | Depends on routing/network | Network policy, firewall, ingress rules |
 
-**Cần nhớ:** thêm một Connector không tạo một servlet app mới, nhưng nó có thể tạo **một đường truy cập mới** vào cùng app, có thể bypass authentication/auth proxy đặt ở đường truy cập chính nếu network không được bảo vệ.
+**Remember:** adding a Connector does not create a new servlet app, yet it can create **a new entry path** into the same app, potentially bypassing authentication/auth proxies placed on the primary path if the network is unprotected.
 
-## 7. Valve trong Tomcat là gì?
+## 7. What Is a Valve in Tomcat?
 
-Valve là một thành phần của **Catalina pipeline**, có thể xử lý request trước/sau thành phần tiếp theo trong Engine, Host hoặc Context. Một Valve có thể đọc/thay đổi request metadata, ghi access log, chặn request hoặc làm những hành động container-level khác theo loại.
+A Valve is a component of the **Catalina pipeline** that can process a request before/after the next component inside an Engine, Host, or Context. Depending on type, a Valve can read/modify request metadata, record access logs, reject requests, or perform other container-level actions.
 
 ~~~mermaid
 flowchart TD
@@ -288,33 +288,33 @@ flowchart TD
     HV --> E
 ~~~
 
-Sơ đồ khái niệm; pipeline thực gồm các Valve đặc thù như basic Valve ở từng container và có thể có authentication/realm/caching/error valves. Một request **bị từ chối ở tầng Connector/parser hoặc TLS** có thể chưa đi vào Engine/Context; không Valve nào bắt buộc quan sát được mọi lỗi TCP/TLS.
+Conceptual diagram; the real pipeline includes specialized basic Valves at each container level and may contain authentication/realm/caching/error valves. A request **rejected at the Connector/parser or TLS layer** may never enter Engine/Context; no Valve is guaranteed to observe every TCP/TLS failure.
 
-### 7.1. Valve khác Filter thế nào?
+### 7.1. How Does a Valve Differ from a Filter?
 
-| Thuộc tính | Tomcat Valve | Servlet Filter |
+| Property | Tomcat Valve | Servlet Filter |
 |---|---|---|
 | API | Tomcat Catalina-specific | Jakarta Servlet standard |
-| Được gắn ở | Engine, Host, Context pipeline | Web application / URL, dispatcher mappings |
-| Thời điểm | Có thể trước Servlet filter chain | Sau khi request đã map vào webapp |
-| Phạm vi | Tùy cấp Engine/Host/Context | Theo Filter registration trong app |
-| Portability | Gắn chặt Tomcat | Thường portable giữa Servlet containers |
-| Use cases | Access logging, trusted proxy handling, container-level policies | Request ID, authentication app-level, body validation, MDC |
-| Tương thích | Kiểm tra Tomcat version/native API | Kiểm tra Servlet/Jakarta API version |
+| Attached at | Engine, Host, Context pipeline | Web application / URL, dispatcher mappings |
+| Timing | Can run before the Servlet filter chain | After the request maps to a webapp |
+| Scope | Engine/Host/Context level | Per Filter registration in the app |
+| Portability | Tightly coupled to Tomcat | Generally portable across Servlet containers |
+| Use cases | Access logging, trusted proxy handling, container-level policies | Request IDs, app-level authentication, body validation, MDC |
+| Compatibility | Check Tomcat version/native API | Check Servlet/Jakarta API version |
 
-Khi tính năng hoàn toàn thuộc business/web application, ưu tiên **Filter/Spring Security filter chain** để giảm phụ thuộc vào Tomcat nội bộ. Dùng Valve cho chức năng thật sự cần cấp container, hoặc khi có requirement Tomcat-specific.
+When functionality belongs wholly to the business/web application, prefer **Filters/Spring Security filter chain** to reduce coupling to Tomcat internals. Use Valves for genuinely container-level capabilities or Tomcat-specific requirements.
 
-### 7.2. Engine, Host và Context Valve
+### 7.2. Engine, Host, and Context Valves
 
-- **Engine Valve:** ảnh hưởng pipeline Engine, có thể bao quát nhiều Hosts/Contexts trong cùng Engine.
-- **Host Valve:** áp cho Host nhất định, hữu ích với virtual host/access policy.
-- **Context Valve:** áp cho một web application, thường là scope tự nhiên của Spring Boot embedded.
+- **Engine Valve:** affects the Engine pipeline, potentially covering multiple Hosts/Contexts within the same Engine.
+- **Host Valve:** applies to a specific Host, useful for virtual host/access policies.
+- **Context Valve:** applies to one web application, usually the natural scope for embedded Spring Boot.
 
-Factory của Spring Boot expose các helper như `addEngineValves(...)`, `addContextValves(...)` và `addContextCustomizers(...)`. Cấu hình Host-level phức tạp có thể yêu cầu customizer/biện pháp riêng; không tự sáng tạo một property `server.tomcat.host.valve` nếu Spring Boot không khai báo.
+Spring Boot's factory exposes helpers like `addEngineValves(...)`, `addContextValves(...)`, and `addContextCustomizers(...)`. Complex Host-level config may require dedicated customizers/mechanisms; do not invent a `server.tomcat.host.valve` property if Spring Boot does not declare one.
 
-## 8. Thêm AccessLogValve bằng API
+## 8. Adding an `AccessLogValve` via API
 
-Spring Boot có `server.tomcat.accesslog.*`; trước hết nên cân nhắc dùng property thay vì tự thêm object.
+Spring Boot provides `server.tomcat.accesslog.*`; consider using properties first before manually adding objects.
 
 ~~~yaml
 server:
@@ -327,11 +327,11 @@ server:
       pattern: '%t %m %s %D'
 ~~~
 
-Pattern trên **cố ý bỏ** raw URL path/query, Authorization/Cookie và người dùng: với các hệ thống có token/PII trong URL, `%r`, `%q`, `%U` hoặc `%{Authorization}i` có nguy cơ ghi bí mật. Cần đặt retention/permissions và xác nhận directory hiệu lực trong embedded runtime; relative `logs` không chắc là `$CATALINA_BASE/logs` của một bản cài bên ngoài.
+The pattern above **intentionally omits** raw URL paths/queries, Authorization/Cookie headers, and users: in systems carrying tokens/PII in URLs, `%r`, `%q`, `%U`, or `%{Authorization}i` risk logging secrets. Set retention/permissions and confirm the effective directory in embedded runtime; a relative `logs` directory is not necessarily `$CATALINA_BASE/logs` of an external install.
 
-### 8.1. Thêm một Context AccessLogValve trong Java
+### 8.1. Adding a Context `AccessLogValve` in Java
 
-Nếu cần cấu hình dựa trên logic/attribute mà properties không đáp ứng:
+When logic/attribute-based configuration exceeds what properties express:
 
 ~~~java
 package com.example.orders.config;
@@ -361,11 +361,11 @@ public class SafeAccessLogConfiguration {
 }
 ~~~
 
-**Chọn một trong hai cơ chế cấu hình access log:** nếu `server.tomcat.accesslog.enabled=true` đồng thời customizer thêm một `AccessLogValve` nữa, application có thể ghi **hai bản** cho mỗi request. Cần kiểm tra tất cả Valves ở Engine/Host/Context và các access logs của proxy.
+**Pick one access log mechanism:** if `server.tomcat.accesslog.enabled=true` is set while a customizer adds another `AccessLogValve`, the app may write **two entries** per request. Check all Valves across Engine/Host/Context as well as proxy access logs.
 
-`%{safeRoute}r` và `%{requestId}r` lấy **request attributes** — chỉ an toàn nếu do server-side code tạo, không chép raw path/header do client điều khiển. Nếu Filter chưa chạy vì request bị từ chối sớm, các attribute này có thể không tồn tại; không dùng raw URL làm fallback.
+`%{safeRoute}r` and `%{requestId}r` read **request attributes**—only safe if generated by server-side code without copying raw client-controlled paths/headers. If a Filter did not run because the request was rejected early, these attributes may be absent; do not fall back to raw URLs.
 
-### 8.2. RequestId Filter minh họa
+### 8.2. Illustrative `RequestIdFilter`
 
 ~~~java
 package com.example.orders.web;
@@ -397,9 +397,9 @@ public final class RequestIdFilter implements Filter {
 }
 ~~~
 
-Đoạn trên **chỉ định nghĩa Filter**, chưa đăng ký nó. Trong Spring Boot nên sử dụng `FilterRegistrationBean` hoặc một cơ chế registration framework được hỗ trợ, không giả định một class implements Filter tự được tìm thấy. Với async dispatch, MDC/correlation context cần cơ chế propagation riêng; nếu thêm MDC, cleanup trong `finally`.
+This snippet **only defines the Filter**; it does not register it yet. In Spring Boot use `FilterRegistrationBean` or a supported framework registration mechanism rather than assuming any `Filter` implementation class is auto-discovered. With async dispatch, MDC/correlation context needs separate propagation; if populating MDC, clean up in `finally`.
 
-### 8.3. Đăng ký Filter trong Spring Boot
+### 8.3. Registering the Filter in Spring Boot
 
 ~~~java
 import com.example.orders.web.RequestIdFilter;
@@ -423,26 +423,26 @@ public class WebFilterConfiguration {
 }
 ~~~
 
-Trong ứng dụng Spring MVC, **route template** chỉ được biết sau khi HandlerMapping chọn handler. Nếu muốn log `safeRoute`, lấy nó từ metadata framework khi routing đã hoàn tất hoặc định nghĩa một route code hữu hạn ở controller/interceptor, và đảm bảo thời điểm ghi attribute diễn ra trước AccessLogValve hoàn tất entry. Không chuyển `request.getRequestURI()` nguyên dạng thành `safeRoute`.
+In a Spring MVC app, the **route template** is only known after `HandlerMapping` selects a handler. To log `safeRoute`, read it from framework metadata once routing completes or set a bounded route code inside a controller/interceptor, ensuring the attribute is written before `AccessLogValve` finalizes the entry. Do not copy `request.getRequestURI()` raw into `safeRoute`.
 
-### 8.4. Access log ở Engine hay Context?
+### 8.4. Access Log at Engine or Context?
 
-Một `Context AccessLogValve` tập trung vào requests đã vào Context. Khi cần quan sát các requests không map được vào application, có thể cân nhắc Engine/Host access log theo yêu cầu. Tuy nhiên các request bị lỗi HTTP parser hoặc TLS handshake **chưa chắc đi qua Engine**, nên cần metrics/logs của Connector/proxy riêng; gắn Valve ở cấp rộng hơn không tạo khả năng quan sát mọi TCP event.
+A Context `AccessLogValve` focuses on requests entering that Context. To observe requests that fail to map to the application, consider Engine/Host access logging as needed. However, requests failing HTTP parsing or TLS handshakes **may never reach the Engine**, so separate Connector/proxy metrics and logs are still needed; placing a Valve higher up does not guarantee visibility into all TCP events.
 
-## 9. RemoteIpValve và forwarded headers
+## 9. `RemoteIpValve` and Forwarded Headers
 
-Khi TLS terminate tại reverse proxy, Tomcat có thể thấy scheme `http`, remote address là IP proxy và local port nội bộ. `RemoteIpValve` cho phép diễn giải forwarded headers **trong phạm vi proxies được tin cậy**, giúp những thành phần phía sau nhận đúng client-facing address/scheme theo cấu hình.
+When TLS terminates at a reverse proxy, Tomcat may see scheme `http`, remote address as the proxy IP, and an internal local port. `RemoteIpValve` interprets forwarded headers **within trusted proxy boundaries**, giving downstream components accurate configured client-facing addresses and schemes.
 
-### 9.1. Cách ưu tiên: Spring Boot property
+### 9.1. Preferred Approach: Spring Boot Property
 
 ~~~yaml
 server:
   forward-headers-strategy: native
 ~~~
 
-Ở một số Spring Boot + Tomcat configurations, `native` dùng cơ chế native của Tomcat (chẳng hạn `RemoteIpValve`). `framework` dùng lớp xử lý của Spring Framework. **Không bật cả hai một cách mù quáng**: xử lý forwarded header hai lần hoặc sai trust boundary có thể gây redirect loops, sai client IP và security problems.
+In several Spring Boot + Tomcat configurations, `native` uses Tomcat's native handling (such as `RemoteIpValve`). `framework` uses Spring Framework's handler. **Never enable both blindly**: double processing of forwarded headers or mismatched trust boundaries can cause redirect loops, wrong client IPs, and security flaws.
 
-### 9.2. Thêm RemoteIpValve bằng API khi cần chính sách riêng
+### 9.2. Adding `RemoteIpValve` via API When Custom Policy Is Needed
 
 ~~~java
 package com.example.orders.config;
@@ -463,7 +463,7 @@ public class TrustedProxyConfiguration {
             RemoteIpValve valve = new RemoteIpValve();
             valve.setRemoteIpHeader("x-forwarded-for");
             valve.setProtocolHeader("x-forwarded-proto");
-            // Chỉ minh họa: một ingress IP trong mạng lab.
+            // Illustrative only: one ingress IP in a lab network.
             valve.setInternalProxies("10\\.0\\.0\\.10");
             factory.addEngineValves(valve);
         };
@@ -471,30 +471,30 @@ public class TrustedProxyConfiguration {
 }
 ~~~
 
-Vì đoạn trên là **Java string**, biểu thức regular expression cần escape `\\` thích hợp. Giá trị thực phải lấy từ topology proxy được tin cậy, không copy một regex lab vào production. Phải đảm bảo ingress **xóa/ghi đè forwarded headers do client gửi**, và Tomcat không được trực tiếp truy cập công khai qua một listener mà attacker có thể gửi header giả.
+Because this is a **Java string**, regular expression backslashes must be escaped (`\\`) properly. Real values must match your trusted proxy topology rather than copying a lab regex to production. Ensure ingress **strips/overwrites client-supplied forwarded headers**, and Tomcat is not directly reachable publicly on any listener where attackers could inject fake headers.
 
-**Chỉ chọn một chiến lược:** nếu dùng custom `RemoteIpValve` thủ công, hãy kiểm tra `server.forward-headers-strategy` để tránh một RemoteIpValve thứ hai. Cũng cần test `Forwarded` so với `X-Forwarded-*`, proxies nhiều hop, IP trust list, Secure cookies và URL redirect.
+**Choose only one strategy:** if manually attaching a custom `RemoteIpValve`, check `server.forward-headers-strategy` to prevent a second `RemoteIpValve`. Also test `Forwarded` vs. `X-Forwarded-*`, multi-hop proxies, IP trust lists, `Secure` cookies, and URL redirects.
 
-### 9.3. Vì sao không nên tin tất cả proxies?
+### 9.3. Why Should You Not Trust All Proxies?
 
-Nếu bạn để Tomcat tin `X-Forwarded-For: 127.0.0.1` từ Internet, attacker có thể giả client IP, làm sai audit, rate limiting hoặc logic authorization dựa trên IP. Tương tự `X-Forwarded-Proto: https` giả có thể ảnh hưởng redirects/cookie/security assumptions.
+If you let Tomcat trust `X-Forwarded-For: 127.0.0.1` from the Internet, attackers can spoof client IPs, corrupting audits, rate limiting, or IP-based authorization logic. Similarly, a spoofed `X-Forwarded-Proto: https` can skew redirects, cookies, and security assumptions.
 
-Trust policy phải bắt đầu từ network access thực tế: ai được phép kết nối Connector, proxy nào thêm headers, proxy có loại bỏ headers giả từ user không và ứng dụng có đường bypass proxy không.
+Trust policy must start from actual network access: who can reach the Connector, which proxies add headers, whether proxies strip spoofed user headers, and whether any path bypasses the proxy.
 
-## 10. Custom Valve và trách nhiệm lifecycle
+## 10. Custom Valves and Lifecycle Responsibilities
 
-Các Valves được Tomcat quản lý là components trong Catalina pipeline, có lifecycle và nội bộ version-specific. Khi tự viết Valve, cần cân nhắc:
+Tomcat-managed Valves are Catalina pipeline components with version-specific lifecycles and internals. When writing a custom Valve, account for:
 
-- Thread safety: **một Valve instance có thể xử lý nhiều requests đồng thời**.
-- Không lưu per-request mutable data vào instance fields.
-- Không giữ `Request`/`Response` hoặc `HttpSession` sau khi request hoàn tất.
-- Không block tất cả requests bằng I/O chậm trong Valve.
-- Nếu ghi log, không ghi request body, cookies hay credentials.
-- Hỗ trợ các dispatch/error/async paths theo mục đích.
-- Cleanup resources khi Context/Engine stop/restart.
-- Xử lý thứ tự Valve và không bỏ `getNext().invoke(...)` một cách vô tình.
+- Thread safety: **a single Valve instance can handle many requests concurrently**.
+- Never store mutable per-request data in instance fields.
+- Never retain `Request`/`Response` or `HttpSession` past request completion.
+- Never block all requests with slow I/O inside a Valve.
+- If logging, never log request bodies, cookies, or credentials.
+- Support dispatch/error/async paths as intended.
+- Clean up resources on Context/Engine stop/restart.
+- Respect Valve ordering and never accidentally skip `getNext().invoke(...)`.
 
-### 10.1. Ví dụ Valve chỉ đo duration an toàn
+### 10.1. Example Safe Duration-Measuring Valve
 
 ~~~java
 package com.example.orders.tomcat;
@@ -521,21 +521,21 @@ public final class DurationValve extends ValveBase {
         } finally {
             long elapsedMs = TimeUnit.NANOSECONDS.toMillis(
                     System.nanoTime() - started);
-            // Phát metrics an toàn: duration + status/route code
-            // thay vì log raw query/header/body.
+            // Emit safe metrics: duration + status/route code
+            // instead of logging raw query/header/body.
             recordDuration(elapsedMs, response.getStatus());
         }
     }
 
     private static void recordDuration(long elapsedMs, int status) {
-        // Hook minh họa; tích hợp MeterRegistry trong ứng dụng thật.
+        // Illustrative hook; integrate MeterRegistry in a real application.
     }
 }
 ~~~
 
-Đoạn code minh họa Tomcat API, không phải một server hoàn chỉnh. `getNext()` phải tồn tại trong pipeline được thiết lập đúng; metrics backend có thể lỗi/overhead nên production code cần tránh biến metrics thành nguồn failure cho request. Callback async có thể kết thúc sau khi `invoke` trả về, vì vậy **duration đo quanh invoke chưa chắc là full end-to-end async request time**; dùng HTTP server metrics hỗ trợ async khi cần.
+This snippet illustrates Tomcat's API, not a complete server. `getNext()` must exist in a properly wired pipeline; metrics backends can fail or add overhead, so production code must prevent metrics from failing requests. Async callbacks can finish after `invoke` returns, so **measuring duration around `invoke` may not equal full end-to-end async request time**; use async-aware HTTP server metrics when needed.
 
-### 10.2. Đăng ký Context Valve tự viết
+### 10.2. Registering a Custom Context Valve
 
 ~~~java
 @Bean
@@ -545,15 +545,15 @@ WebServerFactoryCustomizer<TomcatServletWebServerFactory>
 }
 ~~~
 
-Snippet giả định các imports cho bean/customizer đã có. Không đăng ký cùng một Valve instance vào nhiều pipelines nếu class không thiết kế để dùng lại, và tránh duplicate timers/logging khi framework đã có HTTP metrics.
+This snippet assumes bean/customizer imports are present. Do not register the same Valve instance into multiple pipelines unless designed for reuse, and avoid duplicate timers/logging when the framework already emits HTTP metrics.
 
-### 10.3. Không thay thế Spring Security bằng Valve tùy tiện
+### 10.3. Do Not Replace Spring Security with Arbitrary Valves
 
-Valve có thể chặn request ở cấp container nhưng **không tự tích hợp** chính xác với Spring Security authentication context, CSRF, method security hay route authorization. Dùng Spring Security filter chain cho application authn/authz; Valve chỉ nên đóng vai trò bổ sung ở tầng container khi có yêu cầu cụ thể.
+A Valve can block requests at the container level, yet **does not integrate natively** with Spring Security's authentication context, CSRF, method security, or route authorization. Use the Spring Security filter chain for application authn/authz; a Valve should only supplement at the container layer for specific needs.
 
-## 11. Vòng đời HTTP session trong embedded Tomcat
+## 11. HTTP Session Lifecycle in Embedded Tomcat
 
-Khi ứng dụng gọi `request.getSession(true)` hoặc một framework yêu cầu tạo session, Servlet container có thể cấp một `HttpSession` và session identifier. Với cookie-based tracking, identifier thường được gửi qua `Set-Cookie` và browser gửi lại trong `Cookie`. Các request sau tra cứu session qua **Manager của đúng Context**.
+When an app calls `request.getSession(true)` or a framework requires a session, the Servlet container may issue an `HttpSession` and session identifier. With cookie-based tracking, the identifier is usually sent via `Set-Cookie` and returned by the browser in `Cookie`. Subsequent requests look up the session via the **Manager of the matching Context**.
 
 ~~~mermaid
 sequenceDiagram
@@ -573,27 +573,27 @@ sequenceDiagram
     T->>A: Request with session context
 ~~~
 
-Sơ đồ minh họa cookie-based tracking: Tomcat không tự động tạo session cho **mọi** HTTP request; nếu app stateless và không gọi/tác động cơ chế session, có thể không có session. Cookie chỉ chứa **identifier**, thường không phải toàn bộ object state ở server-side `HttpSession`.
+The diagram illustrates cookie-based tracking: Tomcat does not automatically create a session for **every** HTTP request; if an app is stateless and never touches session mechanisms, no session may exist. The cookie holds only an **identifier**, typically not the entire server-side `HttpSession` object state.
 
-### 11.1. Session khác authentication
+### 11.1. Sessions Differ from Authentication
 
-Session lưu trạng thái cho một client; authentication xác nhận identity và cấp quyền. Một session tồn tại không có nghĩa user đã được đăng nhập. Với Spring Security, quá trình tạo/đổi session ID, security context và session fixation protection phụ thuộc security configuration. Không đưa role/permission decisions vào session rồi bỏ qua kiểm tra server-side cần thiết.
+A session stores client state; authentication verifies identity and grants authority. An existing session does not mean the user is logged in. With Spring Security, session ID creation/rotation, security context, and session fixation protection depend on security configuration. Never place role/permission decisions in a session and skip required server-side checks.
 
-### 11.2. Session expiration
+### 11.2. Session Expiration
 
-Session có thể hết hạn do không được truy cập trong một khoảng tối đa (`maxInactiveInterval`), bị `invalidate()` bởi logout hoặc bị Manager/store xóa theo policy. **Timeout thường là inactivity timeout**, không nhất thiết là absolute lifetime hoặc token expiry. Nếu nghiệp vụ yêu cầu absolute login lifetime, hãy triển khai policy riêng ở application/security layer.
+A session can expire after inactivity (`maxInactiveInterval`), via explicit `invalidate()` on logout, or via Manager/store eviction policies. **Timeout is normally an inactivity timeout**, not necessarily an absolute lifetime or token expiry. If business rules require an absolute login lifetime, enforce a separate policy at the application/security layer; `maxInactiveInterval` alone will not enforce it.
 
-Tomcat session expiration có thể được thực thi theo một chu kỳ background process hoặc khi truy cập, tùy Manager/implementation; không kỳ vọng object bị xóa chính xác tại từng mili giây khi tới timeout.
+Tomcat session expiration may run via a background cycle or on access, depending on the Manager/implementation; do not expect objects to be purged at the exact millisecond the timeout expires.
 
-### 11.3. Hai requests dùng cùng session đồng thời
+### 11.3. Concurrent Requests Sharing One Session
 
-Một user có thể gửi hai AJAX requests dùng cùng session. Servlet containers có thể xử lý chúng trên các threads khác nhau, nên **các objects lưu trong session không tự nhiên thread-safe**. Ví dụ lưu `ArrayList` rồi nhiều requests cùng sửa có thể tạo race, mất cập nhật hoặc lỗi.
+A user may send two AJAX requests carrying the same session. Servlet containers can process them on separate threads, so **objects stored in a session are not inherently thread-safe**. For example, storing an `ArrayList` and mutating it across concurrent requests can trigger race conditions, lost updates, or errors.
 
-Đối với session state mutable, ưu tiên state nhỏ, immutable hoặc đồng bộ hóa đúng phạm vi; nếu dùng distributed store, cần biết semantics của concurrent updates/versioning. Đừng đặt một mutable JDBC Connection trong session.
+For mutable session state, prefer small, immutable state or properly scoped synchronization; with distributed stores, understand concurrent update/versioning semantics. Never place a mutable JDBC `Connection` inside a session.
 
-## 12. Session properties trong Spring Boot
+## 12. Session Properties in Spring Boot
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ~~~yaml
 server:
@@ -610,67 +610,67 @@ server:
         path: /orders
 ~~~
 
-Đây là cấu hình minh họa cho Spring Boot version có những keys trên. Cần kiểm tra version và **public URL thật**:
+Illustrative config for Spring Boot versions supporting these keys. Verify your version and **actual public URLs**:
 
-| Thuộc tính | Mục tiêu | Điều cần chú ý |
+| Property | Goal | Things to Watch |
 |---|---|---|
-| `server.servlet.session.timeout` | Thời gian không hoạt động tối đa | Container có thể làm tròn theo phút; xác minh actual |
-| `persistent` | Persistence local của Tomcat session khi runtime hỗ trợ | Không đồng nghĩa distributed shared store |
-| `tracking-modes` | Cách Servlet container theo dõi session | Ưu tiên COOKIE, tránh URL rewriting chứa session ID |
-| `cookie.name` | Tên cookie session | Không phải security barrier giữa hai apps dùng chung domain/path |
-| `cookie.http-only` | Ngăn JavaScript thông thường đọc cookie | Không ngăn cookie được tự gửi tới server hoặc CSRF |
-| `cookie.secure` | Browser chỉ gửi cookie qua kênh bảo mật phù hợp | Cần HTTPS ngoài và proxy topology đúng |
-| `cookie.same-site` | Cross-site cookie behavior | Lax/Strict/None tùy login/SSO workflow |
-| `cookie.path` | Cookie scope theo URL path | Không phải ranh giới bảo mật tuyệt đối giữa apps cùng origin |
+| `server.servlet.session.timeout` | Max inactivity interval | Container may round to minutes; verify actual |
+| `persistent` | Local Tomcat session persistence when supported by runtime | Does not equal a distributed shared store |
+| `tracking-modes` | How the Servlet container tracks sessions | Prefer `COOKIE`, avoid URL rewriting containing session IDs |
+| `cookie.name` | Session cookie name | Not a security barrier between two apps sharing domain/path |
+| `cookie.http-only` | Prevents typical JavaScript from reading the cookie | Does not stop automatic sending or CSRF |
+| `cookie.secure` | Browser sends cookie only over secure channels | Needs external HTTPS and accurate proxy topology |
+| `cookie.same-site` | Cross-site cookie behavior | `Lax`/`Strict`/`None` per login/SSO workflows |
+| `cookie.path` | Cookie URL path scope | Not a strict security boundary across apps on the same origin |
 
-Nếu không chắc `same-site` hay `tracking-modes` có được hỗ trợ ở một Spring Boot minor version, đối chiếu configuration metadata và test `Set-Cookie`. Không coi việc YAML parse thành công là bằng chứng property đã bind.
+If unsure whether `same-site` or `tracking-modes` is supported in a Boot minor version, check configuration metadata and test `Set-Cookie`. YAML parsing cleanly is not proof a property bound.
 
-### 12.1. Timeout và đơn vị
+### 12.1. Timeout and Units
 
-Khai:
+Declaring:
 
 ~~~properties
 server.servlet.session.timeout=30m
 ~~~
 
-thường diễn đạt 30 phút không hoạt động. Servlet Context API `setSessionTimeout(int)` dùng **phút**, còn `HttpSession.setMaxInactiveInterval(int)` dùng **giây**; không copy số `30` giữa hai APIs mà không đổi đơn vị.
+normally expresses 30 minutes of inactivity. The Servlet Context API `setSessionTimeout(int)` uses **minutes**, whereas `HttpSession.setMaxInactiveInterval(int)` uses **seconds**; never copy the number `30` between these two APIs without converting units.
 
-Nếu đặt timeout rất nhỏ như vài giây, Tomcat/Spring Boot có thể có quy tắc làm tròn hoặc minimum/default khác nhau; kiểm chứng `getMaxInactiveInterval()` và expiration behavior trong lab.
+Setting very short timeouts like a few seconds may hit Tomcat/Spring Boot rounding or minimum/default rules; verify `getMaxInactiveInterval()` and expiry behavior in the lab.
 
-### 12.2. Cookie path và context-path
+### 12.2. Cookie Path and `context-path`
 
-Nếu application chạy trên `/orders`, cookie `Path=/orders` thường phù hợp để browser chỉ gửi nó cho URL thuộc prefix đó. Nếu app đổi public URL sang `/api/orders` qua ingress rewrite, phải kiểm thử:
+If the app runs under `/orders`, cookie `Path=/orders` usually ensures browsers send it only to URLs under that prefix. If the public URL changes to `/api/orders` via ingress rewrite, test:
 
-- URL nào browser thật sự thấy và cookie Path nào được gửi?
-- Backend Context path là `/orders` hay `/`?
-- Có một app khác dùng cùng cookie name/path/domain không?
-- Login redirect, logout và callback endpoints có còn nhận cookie không?
+- What URL does the browser actually see and which cookie `Path` is sent?
+- Is the backend Context path `/orders` or `/`?
+- Does another app share the same cookie name/path/domain?
+- Do login redirects, logout, and callback endpoints still receive the cookie?
 
-Đặt `Path=/` có thể khiến cookie được gửi rộng hơn cần thiết; đặt quá hẹp có thể gây mất session trên một số routes. Cookie path **không được coi là security isolation** thay cho host separation và authz.
+Setting `Path=/` can send the cookie more broadly than needed; setting it too narrowly can drop sessions on certain routes. Cookie path **must not be treated as security isolation** in place of host separation and authz.
 
-### 12.3. SameSite chọn ra sao?
+### 12.3. How to Choose `SameSite`?
 
-| Giá trị | Tác dụng tổng quát | Rủi ro/đánh đổi |
+| Value | General Effect | Risks / Tradeoffs |
 |---|---|---|
-| `Strict` | Cookie hạn chế gửi khi điều hướng cross-site | Có thể phá một số login/SSO/return flows |
-| `Lax` | Thường phù hợp nhiều webapps với top-level navigation | Không thay thế CSRF defense |
-| `None` | Cho phép cross-site use cases | Browser hiện đại thường yêu cầu `Secure`, rủi ro CSRF tăng nếu thiếu kiểm soát |
+| `Strict` | Cookie sending restricted on cross-site navigations | May break some login/SSO/return flows |
+| `Lax` | Usually suitable for many webapps using top-level navigation | Does not replace CSRF defenses |
+| `None` | Allows cross-site use cases | Modern browsers usually require `Secure`; higher CSRF risk without controls |
 
-Browser có rules thay đổi theo version; cần test thực tế với OAuth/OpenID Connect, iframe, cross-origin POST và mobile webviews. **SameSite không phải phương án thay thế đầy đủ cho CSRF tokens/Origin checks**, đặc biệt khi có workflow cross-site hợp lệ.
+Browser rules evolve across versions; test live against OAuth/OpenID Connect, iframes, cross-origin POSTs, and mobile webviews. **`SameSite` is not a full substitute for CSRF tokens/Origin checks**, especially when valid cross-site flows exist.
 
-### 12.4. Secure cookie sau TLS termination
+### 12.4. `Secure` Cookies Behind TLS Termination
 
-Khi public website là HTTPS nhưng ingress kết nối HTTP nội bộ tới Tomcat, việc đặt `secure: true` có thể bảo vệ cookie từ browser mà không cần embedded Connector tự terminate TLS. Tuy nhiên application vẫn cần xử lý forwarded scheme/host đúng để generate redirects/links/cookies và không tin spoofed headers.
+When the public site uses HTTPS while ingress connects to Tomcat over internal HTTP, setting `secure: true` protects cookies from browsers without needing the embedded Connector to terminate TLS itself. However, the app still needs accurate forwarded scheme/host handling to emit redirects/links/cookies and must reject spoofed headers.
 
-**Không bật `server.forward-headers-strategy=native` chỉ để sửa một cookie mà bỏ qua trust policy của ingress.**
+**Do not enable `server.forward-headers-strategy=native` just to fix one cookie while ignoring ingress trust policy.**
 
-### 12.5. Cookie name và session collision
+### 12.5. Cookie Name and Session Collisions
 
-Hai applications cùng host/cookie domain có thể gây nhầm lẫn nếu dùng chung cookie name và path. Một tên như `APPSESSION` giúp phân biệt, nhưng attacker hoặc browser vẫn có thể gửi nhiều cookies cùng tên với path khác nhau. Cần kiểm soát domain/path, session ID entropy, host separation và xác thực; đổi tên cookie **không tự ngăn session hijacking**.
+Two applications on the same host/cookie domain can collide if sharing cookie name and path. A distinct name like `APPSESSION` helps differentiate, yet attackers or browsers can still send multiple cookies of the same name with different paths. Control domain/path, session ID entropy, host separation, and authentication; renaming the cookie **does not prevent session hijacking by itself**.
 
-## 13. Thay session settings bằng ServletContextInitializer
+## 13. Changing Session Settings via `ServletContextInitializer`
 
-Spring Boot hỗ trợ `ServletContextInitializer` để cấu hình Servlet context ở thời điểm khởi tạo:
+Spring Boot supports `ServletContextInitializer` to configure the Servlet context at initialization time:
 
 ~~~java
 package com.example.orders.config;
@@ -702,21 +702,21 @@ public class ServletSessionConfiguration {
 }
 ~~~
 
-Điểm cần lưu ý:
+Points to note:
 
-1. Những API của `ServletContext`/`SessionCookieConfig` có **giới hạn thời điểm được gọi**: phải cấu hình trong giai đoạn application initialization trước khi context hoàn tất. Gọi từ một Controller lúc server đã chạy có thể gây `IllegalStateException` hoặc không được áp dụng.
-2. Context path/cookie path phải phản ánh public routing. Không hardcode `/orders` nếu triển khai ở nhiều paths mà chưa có config.
-3. Khi có cả `server.servlet.session.*` và ServletContextInitializer đổi cùng giá trị, phải kiểm chứng thứ tự và **source of truth**; ưu tiên properties đơn giản, dùng code chỉ khi cần.
-4. `setSessionTimeout` tính bằng **phút** và thuộc Servlet API; `HttpSession.setMaxInactiveInterval` tính bằng **giây**.
-5. Các thuộc tính bổ sung như SameSite có thể dùng Spring Boot property hoặc Tomcat CookieProcessor khi thích hợp; `SessionCookieConfig` API khả dụng phụ thuộc Servlet version.
+1. `ServletContext`/`SessionCookieConfig` APIs have **invocation timing restrictions**: they must be configured during application initialization before the context completes. Calling them from a Controller while the server is running can throw `IllegalStateException` or have no effect.
+2. Context path/cookie path must match public routing. Do not hardcode `/orders` when deploying under multiple paths without config.
+3. If both `server.servlet.session.*` and `ServletContextInitializer` change the same value, verify ordering and **source of truth**; prefer simple properties and use code only when needed.
+4. `setSessionTimeout` takes **minutes** in the Servlet API; `HttpSession.setMaxInactiveInterval` takes **seconds**.
+5. Additional attributes such as `SameSite` can use Spring Boot properties or Tomcat `CookieProcessor` where appropriate; `SessionCookieConfig` API availability depends on the Servlet version.
 
-### 13.1. Khi nào nên chọn initializer?
+### 13.1. When to Choose an Initializer?
 
-Ưu tiên khi cần logic dựa trên validated application config, phối hợp session tracking với registration khác, hoặc muốn triển khai một quy tắc khởi tạo portable giữa các Servlet containers. Không tạo ServletContextInitializer chỉ để thay một property mà framework đã hỗ trợ.
+Prefer it when applying logic from validated application config, coordinating session tracking with other registrations, or implementing initialization rules portable across Servlet containers. Do not write a `ServletContextInitializer` merely to set a property already supported by the framework.
 
-## 14. Tùy chỉnh Tomcat Context trực tiếp
+## 14. Customizing the Tomcat Context Directly
 
-Với một số thuộc tính đặc thù Tomcat, có thể dùng `TomcatServletWebServerFactory.addContextCustomizers(...)`.
+For certain Tomcat-specific settings, you can use `TomcatServletWebServerFactory.addContextCustomizers(...)`.
 
 ~~~java
 package com.example.orders.config;
@@ -740,22 +740,22 @@ public class ContextSessionConfiguration {
 }
 ~~~
 
-Đây là **phương án thay thế** cho các cấu hình tương ứng ở mục 12–13, không yêu cầu bật tất cả cùng lúc. `Context` ở đây là `org.apache.catalina.Context`, không phải Spring `ApplicationContext`.
+This is an **alternative** to the corresponding configurations in sections 12–13, not something to enable all at once. Here `Context` is `org.apache.catalina.Context`, not Spring's `ApplicationContext`.
 
-### 14.1. Vấn đề thứ tự customizers
+### 14.1. Customizer Ordering Issues
 
-Spring Boot có thể thực hiện configuration binding, factory customizers, Servlet Context initialization và Tomcat context preparation theo thứ tự được framework quyết định. Nếu nhiều thành phần cùng đổi session timeout/cookie name, **giá trị cuối cùng phụ thuộc thứ tự áp dụng**. Một ví dụ chạy tốt trên Boot minor version này chưa đủ chứng minh luôn tương thích trên version khác.
+Spring Boot runs configuration binding, factory customizers, Servlet Context initialization, and Tomcat context preparation in framework-defined order. If multiple components alter session timeout/cookie name, **the final value depends on application order**. Something working on one Boot minor version does not guarantee identical ordering across another.
 
-Hướng vận hành:
+Operational guidance:
 
-- Dùng một cách cấu hình chính khi có thể.
-- Nếu bắt buộc override, xác định bean ordering và verify effective value.
-- Thử `Set-Cookie`, session creation/timeout và JMX/session manager state.
-- Ghi rõ trong code review tham số nào là Tomcat-specific.
+- Use a single primary configuration approach whenever possible.
+- If overriding is unavoidable, define bean ordering explicitly and verify the effective value.
+- Test `Set-Cookie`, session creation/timeout, and JMX/session manager state.
+- Document in code review which parameters are Tomcat-specific.
 
-### 14.2. CookieProcessor và SameSite ở Tomcat
+### 14.2. `CookieProcessor` and `SameSite` in Tomcat
 
-Tomcat có `org.apache.tomcat.util.http.Rfc6265CookieProcessor` để xử lý cookies và một số tùy chọn về SameSite. Một cách programmatic trên những Tomcat versions hỗ trợ:
+Tomcat has `org.apache.tomcat.util.http.Rfc6265CookieProcessor` to process cookies and `SameSite` options. Programmatic usage on supported Tomcat versions:
 
 ~~~java
 factory.addContextCustomizers(context -> {
@@ -766,22 +766,22 @@ factory.addContextCustomizers(context -> {
 });
 ~~~
 
-Snippet giả định có biến `factory` là `TomcatServletWebServerFactory`. **Không** mặc định lắp CookieProcessor chỉ để set session cookie SameSite nếu `server.servlet.session.cookie.same-site` đã đủ; CookieProcessor có thể ảnh hưởng cách Tomcat xử lý **nhiều cookies** khác, không chỉ session cookie. Kiểm tra interactions với Spring Boot cookie customization và thứ tự khai báo.
+This snippet assumes `factory` is a `TomcatServletWebServerFactory`. **Do not** install a `CookieProcessor` just to set session cookie `SameSite` when `server.servlet.session.cookie.same-site` already suffices; `CookieProcessor` can alter how Tomcat handles **many other cookies**, not only session cookies. Test interactions with Spring Boot cookie customization and ordering.
 
-### 14.3. Thay đổi session Manager bằng API
+### 14.3. Replacing the Session `Manager` via API
 
-Tomcat `Context` có `Manager` (ví dụ `StandardManager` hoặc `PersistentManager`) để quản lý lifecycle và lưu trữ sessions. Customizing Manager có thể cần khi migration legacy, nhưng đó là cấp can thiệp sâu hơn properties:
+A Tomcat `Context` has a `Manager` (such as `StandardManager` or `PersistentManager`) managing session lifecycle and storage. Customizing the `Manager` may be needed for legacy migrations, yet it is a deeper intervention than properties:
 
-- Có thể thay thế default manager do Boot/Tomcat khởi tạo.
-- Phải kiểm tra session ID generator, expiration/background processing, persistence, classloader serialization và shutdown behavior.
-- Có thể xung đột với Spring Session hoặc một framework-specific session resolver.
-- Nếu dùng shared session store, phải bảo vệ credentials, TTL, consistency và outage behavior.
+- It can replace the default manager initialized by Boot/Tomcat.
+- You must verify the session ID generator, expiration/background processing, persistence, classloader serialization, and shutdown behavior.
+- It can conflict with Spring Session or a framework-specific session resolver.
+- If using a shared session store, protect credentials, TTL, consistency, and outage behavior.
 
-**Không tự tạo một Manager mới sau khi Context đã chạy** chỉ để đổi timeout; cách này có thể làm mất active sessions. Ưu tiên đúng lifecycle API/Context customizer và integration tests.
+**Never create a new `Manager` after the Context is running** just to change a timeout; doing so can drop active sessions. Stick to lifecycle APIs/Context customizers and integration tests.
 
-## 15. Cấu hình session theo request: khi nào cần?
+## 15. Per-Request Session Configuration: When Is It Needed?
 
-`HttpSession` cho phép đặt inactivity timeout **cho một phiên cụ thể**:
+`HttpSession` lets you adjust the inactivity timeout **for a specific session**:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -798,33 +798,33 @@ public final class SessionTimeoutService {
 }
 ~~~
 
-Đây là lựa chọn có chủ đích: thay đổi timeout của session dùng chung cho mọi request thuộc session ấy, không chỉ một endpoint. Với Spring Session/external store, phải kiểm tra repository expiration semantics và session mutation persistence của implementation. Không dùng một session timeout ngắn thay cho expiry/revocation của OAuth token hoặc reset token.
+This is an intentional choice: changing the session timeout affects every request sharing that session, not just one endpoint. With Spring Session/external stores, check the implementation's repository expiration semantics and session mutation persistence. Never use a short session timeout as a substitute for OAuth token or reset token expiry/revocation.
 
-### 15.1. Kiểm tra session mà không tạo thêm session
+### 15.1. Checking a Session Without Creating One
 
 ~~~java
 HttpSession existing = request.getSession(false);
 if (existing != null) {
     int seconds = existing.getMaxInactiveInterval();
-    // Chỉ log mức phân loại/giá trị an toàn, không log session ID.
+    // Log only safe classifications/values; never log the session ID.
 }
 ~~~
 
-`request.getSession(false)` giúp kiểm tra session có tồn tại không mà **không ép tạo session mới**. Nếu gọi `getSession(true)` trong health check hay Servlet Filter cho mọi request, bạn có thể tạo số lượng session không cần thiết, tăng heap/Redis traffic và gửi cookies không cần thiết.
+`request.getSession(false)` checks whether a session exists **without forcing creation of a new session**. Calling `getSession(true)` inside a health check or a global Servlet Filter for every request can spawn massive numbers of unnecessary sessions, bloating heap/Redis traffic and emitting needless cookies.
 
-### 15.2. Timeout không phải absolute deadline
+### 15.2. Timeout Is Not an Absolute Deadline
 
-Nếu user liên tục hoạt động, inactivity timeout được reset theo semantics truy cập session. Nghiệp vụ yêu cầu user đăng nhập lại sau 12 giờ dù vẫn active cần absolute lifetime/re-authentication policy trong application/security layer; `maxInactiveInterval` riêng không thỏa điều kiện đó.
+If a user stays continuously active, the inactivity timeout resets per session access semantics. Business rules requiring users to re-authenticate after 12 hours regardless of activity need an absolute lifetime/re-authentication policy in the application/security layer; `maxInactiveInterval` alone will not satisfy that requirement.
 
-## 16. Session fixation, logout và bảo vệ identifier
+## 16. Session Fixation, Logout, and Identifier Protection
 
-Session ID là một **bearer credential** trong nhiều hệ thống: ai có ID hợp lệ có thể tận dụng phiên nếu các cơ chế khác không ngăn. Vì vậy, bảo vệ transport và browser cookie quan trọng nhưng chưa đủ.
+A session ID is a **bearer credential** in many systems: anyone holding a valid ID can use that session unless other controls block them. Thus protecting transport and browser cookies is vital yet insufficient alone.
 
-### 16.1. Đổi session ID sau authentication
+### 16.1. Rotating Session ID After Authentication
 
-Servlet API hỗ trợ `HttpServletRequest.changeSessionId()` khi có session hiện hữu. Trong ứng dụng dùng Spring Security, nên sử dụng **session fixation protection** của framework, tránh tự viết một flow đăng nhập riêng mà bỏ qua CSRF/security context handling.
+The Servlet API supports `HttpServletRequest.changeSessionId()` when a session exists. In applications using Spring Security, rely on the framework's **session fixation protection** rather than rolling your own login flow that bypasses CSRF/security context handling.
 
-Snippet minh họa Servlet API:
+Illustrative Servlet API snippet:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -839,7 +839,7 @@ public final class SessionSecurity {
 }
 ~~~
 
-Chỉ gọi ở bước authentication thành công đã được thiết kế; đừng tự rotate ID trên mọi request. Cần kiểm tra sự kiện session-id-change trong auditing nếu nghiệp vụ yêu cầu, nhưng **không log giá trị session ID cũ/mới**.
+Invoke only at the designed successful-authentication step; do not rotate the ID on every request. Audit session-id-change events if required by business compliance, yet **never log the old or new session ID value**.
 
 ### 16.2. Logout
 
@@ -850,26 +850,26 @@ if (session != null) {
 }
 ~~~
 
-Trong Spring Security, framework logout handlers còn có thể xóa security context, cookies, CSRF state và remember-me tokens. Không thay toàn bộ workflow bằng một dòng `invalidate()` nếu hệ thống có các credential khác còn hiệu lực.
+In Spring Security, framework logout handlers can also clear security contexts, cookies, CSRF state, and remember-me tokens. Do not replace the entire workflow with a bare `invalidate()` call if other credentials remain valid.
 
-### 16.3. Không đưa session ID vào URL
+### 16.3. Do Not Put Session IDs in URLs
 
-Servlet API có cơ chế URL rewriting như `response.encodeURL(...)` và những môi trường legacy dùng `;jsessionid=...` khi cookie unavailable. Đưa session ID vào URL gây nguy cơ lưu trong browser history, proxy/access logs, Referer, analytics và support tickets.
+The Servlet API includes URL rewriting mechanisms like `response.encodeURL(...)`, and legacy environments used `;jsessionid=...` when cookies were unavailable. Putting session IDs in URLs risks leakage in browser history, proxy/access logs, `Referer` headers, analytics, and support tickets.
 
-Ưu tiên `SessionTrackingMode.COOKIE` trong webapp thích hợp; xác minh URL không chứa session ID khi cookies bị tắt. Những ứng dụng có yêu cầu no-cookie hiếm cần đánh giá mối đe dọa riêng, không mặc định dùng URL rewriting để tăng compatibility.
+Prefer `SessionTrackingMode.COOKIE` in appropriate webapps; confirm URLs do not contain session IDs when cookies are disabled. Rare apps requiring cookieless operation must perform a dedicated threat assessment rather than turning on URL rewriting by default for compatibility.
 
-### 16.4. Không coi Secure/HttpOnly/SameSite là authz
+### 16.4. Do Not Mistake `Secure`/`HttpOnly`/`SameSite` for Authz
 
-- `Secure` bảo vệ việc browser gửi cookie trên kênh HTTPS phù hợp.
-- `HttpOnly` giảm khả năng JavaScript trong browser đọc cookie, nhưng không phòng mọi XSS/CSRF.
-- `SameSite` hạn chế một số trường hợp cross-site sending.
-- `Path`/`Domain` điều khiển scope cookie.
+- `Secure` protects browser transmission over matching HTTPS channels.
+- `HttpOnly` reduces browser JavaScript access to cookies, yet does not block all XSS/CSRF.
+- `SameSite` limits certain cross-site cookie transmissions.
+- `Path`/`Domain` control cookie scoping.
 
-Không thuộc tính nào thay thế server-side authentication, authorization, session rotation, TLS và CSRF defense.
+None of these attributes replace server-side authentication, authorization, session rotation, TLS, and CSRF defenses.
 
-## 17. Session persistence cục bộ: có giới hạn
+## 17. Local Session Persistence: Has Limitations
 
-Trong Tomcat độc lập có những cấu hình Manager cho phép lưu phiên khi dừng/restart theo lifecycle nhất định. Spring Boot có lựa chọn session persistence **khi phiên bản và embedded container hỗ trợ**:
+Standalone Tomcat offers Manager options that save sessions across stop/restart under specific lifecycles. Spring Boot offers session persistence options **when supported by the version and embedded container**:
 
 ~~~yaml
 server:
@@ -878,33 +878,33 @@ server:
       persistent: false
 ~~~
 
-Mặc định nên coi in-memory sessions có thể mất khi process chết/restart, trừ khi đã cấu hình persistence và **thử thực tế**.
+By default treat in-memory sessions as lost on process crash/restart unless persistence is configured and **tested in practice**.
 
-### 17.1. Persistence sau restart không phải HA
+### 17.1. Persistence Across Restarts Is Not HA
 
-Một session được serialize ra local disk rồi khôi phục khi cùng instance restart **không tự giải quyết**:
+Serializing sessions to local disk and restoring them when the same instance restarts **does not solve**:
 
-- Node bị xóa cùng ephemeral filesystem/container.
-- Traffic chuyển sang replica khác.
-- Rolling deploy đang chạy song song versions với class/schema session khác.
-- Storage full/permission denied.
-- Failure đột ngột không có clean shutdown.
+- Node deletion along with its ephemeral filesystem/container.
+- Traffic shifting to another replica.
+- Rolling deploys running parallel versions with different session classes/schemas.
+- Disk full/permission denied errors.
+- Abrupt failures without a clean shutdown.
 
-Nếu chọn local persistence, kiểm tra file store directory, permissions, serialization, shutdown behavior, integrity và retention. Session objects có thể chứa PII/credentials; các files đó phải được bảo vệ. Không mount một shared directory cho nhiều Tomcat Managers rồi giả định đọc/ghi đồng thời sẽ an toàn.
+If choosing local persistence, verify the file store directory, permissions, serialization, shutdown behavior, integrity, and retention. Session objects may hold PII/credentials; those files must be protected. Never mount a shared directory across multiple Tomcat Managers assuming concurrent reads/writes are safe.
 
-### 17.2. Chỉ định store directory
+### 17.2. Specifying the Store Directory
 
-Một số Spring Boot versions expose `server.servlet.session.store-dir` đi kèm persistent mode. Cần kiểm tra **đúng property/version** và vị trí runtime: embedded temp directory, writable volume, chỗ log/backup và permissions. Đừng sửa file `SESSIONS.ser` thủ công khi Tomcat còn chạy.
+Some Spring Boot versions expose `server.servlet.session.store-dir` alongside persistent mode. Verify the **exact property/version** and runtime location: embedded temp directory, writable volume, log/backup placement, and permissions. Never manually edit `SESSIONS.ser` while Tomcat is running.
 
-### 17.3. Serialize session có thể thất bại
+### 17.3. Session Serialization Can Fail
 
-Nếu objects đặt trong `HttpSession` không serializable, hoặc chứa references tới file handles, Spring beans, sockets, JDBC connections, executors, classloaders, việc serialize có thể lỗi hoặc tạo dữ liệu không thể dùng sau redeploy. Ngay cả khi implement `Serializable`, tương thích schema/`serialVersionUID` giữa các phiên bản vẫn phải được kiểm tra.
+If objects placed in `HttpSession` are not serializable, or hold references to file handles, Spring beans, sockets, JDBC connections, executors, or classloaders, serialization can fail or produce unusable data after redeploy. Even when implementing `Serializable`, schema/`serialVersionUID` compatibility across releases must be checked.
 
-Thay vì lưu object graph lớn, ưu tiên state nhỏ/ID ổn định hoặc external store có serialization contract rõ ràng.
+Rather than storing huge object graphs, prefer small state/stable IDs or an external store with an explicit serialization contract.
 
-## 18. Nhiều replicas: sticky session, Tomcat cluster hay Spring Session?
+## 18. Multiple Replicas: Sticky Sessions, Tomcat Cluster, or Spring Session?
 
-Một ứng dụng Spring Boot chạy hai instances:
+A Spring Boot app running two instances:
 
 ~~~mermaid
 flowchart TD
@@ -916,19 +916,19 @@ flowchart TD
     MA -.->|Not automatically shared| MB
 ~~~
 
-Nếu request đầu tạo session ở A, request tiếp theo vào B **không mặc định** tìm thấy cùng state, kể cả hai nodes dùng cùng cookie name, code, port và session timeout. Cần lựa chọn có chủ đích.
+If the first request creates a session on A, the next request hitting B **does not find the same state by default**, even when both nodes share cookie name, code, port, and session timeout. An intentional choice is required.
 
-| Giải pháp | Ưu điểm | Hạn chế |
+| Solution | Pros | Limitations |
 |---|---|---|
-| Local session + sticky routing | Đơn giản, không thêm store | Node failure/rebalance làm mất state; khó rolling deploy |
-| Local persistence | Có thể khôi phục trên đúng node/volume | Không cung cấp cross-node sharing |
-| Tomcat clustering/session replication | Có tính năng native Tomcat | Phức tạp về cluster, serialization, failover, networking |
-| **Spring Session với external repository** | Session lifecycle do Spring Session quản lý, dùng chung storage khi cấu hình | Thêm Redis/DB dependency, serialization, TTL, security |
-| Stateless auth/session-less API | Dễ scale replicas khi phù hợp | Credential lifecycle, revocation và CSRF/authorization tradeoffs |
+| Local session + sticky routing | Simple, no extra store | Node failure/rebalance loses state; harder rolling deploys |
+| Local persistence | Can recover on the same node/volume | Provides no cross-node sharing |
+| Tomcat clustering/session replication | Native Tomcat capability | Complex clustering, serialization, failover, networking |
+| **Spring Session with external repository** | Spring Session manages lifecycle, shared storage when configured | Adds Redis/DB dependency, serialization, TTL, security |
+| Stateless auth/session-less API | Scales replicas easily when appropriate | Credential lifecycle, revocation, and CSRF/authorization tradeoffs |
 
-**Chọn một session authority** và biết rõ implementation thực tế. Không giả định bật Spring Session sẽ đồng thời dùng Tomcat StandardManager và hai nơi lưu state nhất quán; Spring Session thường thay thế lớp truy cập session ở Servlet request thông qua filter/repository của nó.
+**Choose one session authority** and know the actual implementation. Do not assume enabling Spring Session simultaneously keeps Tomcat `StandardManager` synced across both places; Spring Session normally wraps Servlet request session access via its own filter/repository.
 
-### 18.1. Spring Session với Redis: ví dụ kiến trúc
+### 18.1. Spring Session with Redis: Architecture Example
 
 ~~~mermaid
 flowchart LR
@@ -941,7 +941,7 @@ flowchart LR
     SC --> R
 ~~~
 
-Với Spring Boot 3.x và dependency management phù hợp, một build Gradle có thể bổ sung các thư viện tương ứng:
+With Spring Boot 3.x and compatible dependency management, a Gradle build might add the corresponding libraries:
 
 ~~~kotlin
 dependencies {
@@ -951,9 +951,9 @@ dependencies {
 }
 ~~~
 
-Đây là **fragment**; dự án cần có Spring Boot plugin, repositories, Java toolchain và Redis client configuration phù hợp. Tùy Spring Boot/Spring Session version, auto-configuration có thể phụ thuộc classpath và một số properties, hoặc cần khai báo repository bằng annotation/config. Không coi việc thêm dependency đã đủ nếu Redis không kết nối được.
+This is a **fragment**; the project needs the Spring Boot plugin, repositories, Java toolchain, and Redis client config. Depending on Spring Boot/Spring Session version, auto-configuration may rely on classpath and properties, or require declaring the repository via annotation/config. Adding the dependency alone is not enough if Redis cannot connect.
 
-Ví dụ cấu hình môi trường lab:
+Illustrative lab environment config:
 
 ~~~yaml
 spring:
@@ -971,86 +971,86 @@ server:
         same-site: lax
 ~~~
 
-Không đặt Redis production credentials vào source. Với Redis ngoài trust boundary, cần TLS/authentication, network ACL, resource limits, availability và monitoring. Nếu Redis chậm hoặc outage, **session-dependent requests có thể bị ảnh hưởng** dù Tomcat workers còn trống.
+Never put production Redis credentials in source. For Redis outside the trust boundary, ensure TLS/authentication, network ACLs, resource limits, high availability, and monitoring. If Redis slows down or goes down, **session-dependent requests can suffer** even when Tomcat workers are free.
 
-### 18.2. Redis TTL có giống session timeout không?
+### 18.2. Is Redis TTL Identical to Session Timeout?
 
-Session expiry có thể liên quan tới maxInactiveInterval/TTL và cách repository refresh access times. Không suy TTL đúng từng giây nếu repository có cleanup jobs/expiry events hoặc lưu auxiliary keys. Test trong staging:
+Session expiry can involve `maxInactiveInterval`/TTL and how the repository refreshes access times. Do not assume exact second-level TTL matches if the repository uses cleanup jobs/expiry events or auxiliary keys. Test in staging:
 
-1. Tạo session.
-2. Gửi request tiếp theo sau một khoảng và xác minh state giữ đúng.
-3. Chờ quá inactive timeout rồi xác minh session không còn hợp lệ.
-4. Restart một Tomcat node nhưng giữ Redis và test session continuity.
-5. Test Redis outage, storage eviction và failover behavior.
+1. Create a session.
+2. Send a follow-up request after an interval and confirm state persists.
+3. Wait past the inactivity timeout and confirm the session is no longer valid.
+4. Restart one Tomcat node while keeping Redis up and test session continuity.
+5. Test Redis outages, storage eviction, and failover behavior.
 
-### 18.3. Session serialization và rolling deploy
+### 18.3. Session Serialization and Rolling Deploys
 
-Nếu session store chứa serialized Java objects, phiên bản A có thể không đọc được objects do phiên bản B ghi khi schema/classnames thay đổi. Ưu tiên cấu trúc session data nhỏ, serializer/schema versioning được quản lý và backward compatibility qua rolling deployment.
+If the session store holds serialized Java objects, version A may fail to read objects written by version B when schemas/classnames change. Prefer compact session structures, managed serializer/schema versioning, and backward compatibility across rolling deployments.
 
-Không lưu full domain entities, JPA lazy proxies, Spring beans, DB connections hoặc file handles trong session. Chuyển sang external session store **không tự giải quyết** object-model coupling hoặc rủi ro deserialization.
+Never store full domain entities, JPA lazy proxies, Spring beans, DB connections, or file handles in sessions. Moving to an external session store **does not automatically resolve** object-model coupling or deserialization risks.
 
-### 18.4. Khi nào stateless tốt hơn?
+### 18.4. When Is Stateless Better?
 
-Đối với API machine-to-machine hoặc JWT-based services được thiết kế stateless, có thể không cần tạo HttpSession. Nhưng token validation, revocation, clock skew, audience/scope, key rotation và authorization vẫn phải được quản lý. “Stateless” không đồng nghĩa bỏ logging/auditing/security.
+For machine-to-machine APIs or stateless JWT-based services, creating an `HttpSession` may be unnecessary. Still, token validation, revocation, clock skew, audience/scope, key rotation, and authorization must all be managed. "Stateless" does not mean skipping logging/auditing/security.
 
-## 19. Tomcat Session Manager và những giới hạn khi tùy chỉnh
+## 19. Tomcat Session `Manager` and Customization Limits
 
-Trong Tomcat, `Manager` thuộc về một `Context`. Với embedded Spring Boot, một Context Manager mặc định thường xử lý sessions nếu không có framework replacement.
+In Tomcat, a `Manager` belongs to a `Context`. With embedded Spring Boot, a default Context Manager usually handles sessions unless replaced by a framework.
 
-### 19.1. Các khía cạnh của Manager
+### 19.1. Aspects of the `Manager`
 
-- Tạo identifier đủ entropy và xác minh session ID.
-- Lưu và tra session theo ID.
-- Theo dõi access/inactivity, expiration và invalidation.
-- Giữ attributes, kích thước state và memory usage.
-- Persistence nếu Manager được cấu hình và hỗ trợ.
-- Metrics như active session count, expired sessions, max active/processing.
+- Generating high-entropy identifiers and validating session IDs.
+- Storing and looking up sessions by ID.
+- Tracking access/inactivity, expiration, and invalidation.
+- Holding attributes, state size, and memory usage.
+- Persistence if the `Manager` is configured and supported.
+- Metrics like active session count, expired sessions, max active/processing.
 
-Không nhầm component này với webapp **Tomcat Manager** (deploy/undeploy WAR), và cũng không nhầm với Spring Boot Actuator.
+Do not confuse this component with the **Tomcat Manager** webapp (deploying/undeploying WARs), nor with Spring Boot Actuator.
 
-### 19.2. Thay Manager có rủi ro gì?
+### 19.2. What Are the Risks of Replacing the `Manager`?
 
-Đối với use case đặc biệt, Tomcat `Context.setManager(...)` có thể nhận một Manager được tạo bằng API trước khi Context hoạt động. Tuy nhiên:
+For special use cases, Tomcat's `Context.setManager(...)` accepts a `Manager` constructed via API before the Context starts. However:
 
-1. Thời điểm thay Manager phải nằm đúng lifecycle.
-2. Manager cần khởi tạo cùng Context và session ID generator.
-3. Một số manager có cấu hình store/serialization/cluster riêng.
-4. Thay Manager khi server đã phục vụ requests có thể **làm mất hoặc không tương thích các sessions hiện hữu**.
-5. Có thể ảnh hưởng Spring Session và custom session wrappers.
+1. Replacement timing must fall in the right lifecycle window.
+2. The `Manager` must initialize alongside the Context and session ID generator.
+3. Some managers have dedicated store/serialization/cluster settings.
+4. Swapping the `Manager` once the server is already serving requests can **lose or break existing sessions**.
+5. It may conflict with Spring Session and custom session wrappers.
 
-Nếu chỉ cần cookie name, timeout và SameSite, **không cần thay Manager**. Nếu cần multi-replica session sharing, nên đánh giá Spring Session/external repository trước khi tự triển khai Tomcat cluster manager.
+If you only need cookie name, timeout, and `SameSite`, **you do not need to replace the `Manager`**. If you need multi-replica session sharing, evaluate Spring Session/external repositories before building a Tomcat cluster manager yourself.
 
-### 19.3. Active sessions không bằng active users
+### 19.3. Active Sessions Do Not Equal Active Users
 
-Một user có thể có nhiều devices, nhiều sessions; một session có thể ẩn danh; client có thể từ chối cookie hoặc bot có thể tạo nhiều sessions. Do đó, `activeSessions=5000` không có nghĩa là 5000 logged-in users. Dùng metrics với mục đích và định nghĩa rõ, và không export session IDs vào labels.
+A single user can hold multiple devices and multiple sessions; a session can be anonymous; clients can reject cookies or bots can spawn many sessions. Thus `activeSessions=5000` does not mean 5,000 logged-in users. Use metrics with clear definitions, and never export session IDs as labels.
 
-### 19.4. Kích thước session và heap
+### 19.4. Session Size and Heap
 
-Nếu 10.000 sessions cùng giữ object graph trung bình 50 KiB, tổng payload logic xấp xỉ **488 MiB** trước overhead của object/class/Manager/GC. Đây là phép minh họa chứ không phải sizing chính xác, vì shared references và object layouts khác nhau.
+If 10,000 sessions each retain an object graph averaging 50 KiB, the logical payload totals roughly **488 MiB** before object/class/Manager/GC overhead. This is an illustration rather than exact sizing, as shared references and object layouts differ.
 
-Nếu app giữ danh sách đơn hàng đầy đủ, cache báo cáo hoặc các đối tượng liên kết lớn trong session, live heap sau GC có thể tăng. Với Redis, bộ nhớ được chuyển sang store chứ không miễn phí; phải theo dõi serialization size, network transfer, eviction và latency.
+If the app holds full order lists, cached reports, or large linked graphs in sessions, live heap after GC can climb. With Redis, memory shifts to the store rather than disappearing; monitor serialization size, network transfer, eviction, and latency.
 
-## 20. Session timeout và session store khi app bị chậm hoặc bị dừng
+## 20. Session Timeout and Store Behavior When the App Slows or Stops
 
-Trong sản xuất, session behavior phải được xem cùng request latency, JVM pauses, thread pool, network và database:
+In production, session behavior interacts with request latency, JVM pauses, thread pools, networks, and databases:
 
-- **GC pause:** có thể kéo dài thời gian request xử lý; không tự reset absolute session TTL policy.
-- **Tomcat worker saturation:** request với cookie hợp lệ có thể đợi quá lâu và hết hạn trước khi được xử lý.
-- **Session store timeout:** nếu Redis/DB chưa trả response, app có thể 5xx; không nên âm thầm tạo session mới làm mất state.
-- **Rolling deploy:** một node bị draining cần hoàn thành các requests đang dùng session hoặc client retry được thiết kế an toàn.
-- **Clock/TTL discrepancies:** các node và store có thể xử lý thời gian khác nhau; cần consistent time and expiry semantics.
+- **GC pauses:** can prolong request processing; do not automatically reset absolute session TTL policies.
+- **Tomcat worker saturation:** requests bearing valid cookies can wait too long and expire before processing.
+- **Session store timeout:** if Redis/DB fails to respond, the app may return 5xx; never silently spawn a brand-new empty session discarding prior state.
+- **Rolling deploy:** a draining node must finish requests using sessions or support safe client retries.
+- **Clock/TTL discrepancies:** nodes and stores may handle time differently; ensure consistent time and expiry semantics.
 
-### 20.1. Session store timeout không phải HTTP connector timeout
+### 20.1. Session Store Timeout Is Not HTTP Connector Timeout
 
-Ví dụ Tomcat `server.tomcat.connection-timeout=20s` không đặt timeout của Redis read, JDBC borrow hoặc HTTP response từ session repository. Mỗi dependency cần timeout/circuit-breaker và failure policy riêng.
+Tomcat's `server.tomcat.connection-timeout=20s` does not configure Redis read timeouts, JDBC borrow timeouts, or HTTP responses from a session repository. Every dependency needs its own timeout/circuit-breaker and failure policy.
 
-### 20.2. Session creation gây memory pressure
+### 20.2. Session Creation Causes Memory Pressure
 
-Nếu filter/health endpoint luôn gọi `getSession(true)`, service có thể tạo nhiều sessions không cần thiết. Với Tomcat local sessions, điều đó tiêu heap và tăng GC pressure; với Redis, tăng writes và TTL keys. Kiểm soát session creation ở controller/security layer; với stateless APIs, cấu hình security context/session creation phù hợp.
+If a filter or health endpoint always calls `getSession(true)`, the service can allocate vast numbers of unneeded sessions. With local Tomcat sessions, that consumes heap and drives GC pressure; with Redis, it amplifies writes and TTL keys. Gate session creation in controllers/security layers; for stateless APIs, configure security context/session creation appropriately.
 
-## 21. Hai Connector cùng một app: phiên có dùng chung không?
+## 21. Two Connectors on One App: Are Sessions Shared?
 
-Giả sử:
+Suppose:
 
 ~~~text
 Connector A: http://127.0.0.1:8080/orders/
@@ -1058,62 +1058,62 @@ Connector B: http://127.0.0.1:9091/orders/
 Same Tomcat Engine/Host/Context and same Session Manager
 ~~~
 
-Cookie matching của browser **không dựa trên TCP port**. Một cookie với domain/path phù hợp có thể được browser gửi tới cả hai ports của cùng host; trong ví dụ lab cùng Context/Manager, chúng có thể cùng tham chiếu một server-side session.
+Browser cookie matching **does not distinguish TCP ports**. A cookie with matching domain/path can be sent by the browser to both ports on the same host; in this lab example sharing the same Context/Manager, both can reference the same server-side session.
 
-**Rủi ro lớn:** nếu port B là HTTP không mã hóa và browser vẫn gửi một session cookie không có `Secure`, session identifier có thể bị lộ trên đường truyền. Với `Secure`, browser thường không gửi cookie qua HTTP nhưng hành vi đối với loopback/localhost có ngoại lệ giữa browsers. Không xem môi trường lab loopback là mô hình security của Internet.
+**Major risk:** if port B is unencrypted HTTP and browsers send a session cookie without `Secure`, the session identifier can leak in transit. With `Secure`, browsers normally withhold cookies over HTTP, though loopback/localhost has exceptions across browsers. Never treat a loopback lab as an Internet security model.
 
-### 21.1. Các khía cạnh phải test
+### 21.1. Aspects to Test
 
-- Cookie `Secure`/`Path`/`Domain` khi đăng nhập qua Connector A.
-- Port B có bị Internet/sidecar/cluster network truy cập hay không?
-- Có bypass ingress auth/WAF/TLS/rate limiting qua port B không?
-- Nếu `X-Forwarded-Proto` xuất hiện, Connector nào được phép tin?
-- Absolute redirects có chuyển sang host/port sai không?
-- Request qua B có cùng Context/Manager hay một custom Host khác?
+- Cookie `Secure`/`Path`/`Domain` after logging in via Connector A.
+- Whether port B is reachable from the Internet/sidecars/cluster network.
+- Whether port B bypasses ingress auth/WAF/TLS/rate limiting.
+- If `X-Forwarded-Proto` arrives, which Connector is permitted to trust it?
+- Do absolute redirects point to the wrong host/port?
+- Do requests on B share the same Context/Manager or hit a custom Host?
 
-Nếu mục tiêu thật là quản trị tách biệt, ưu tiên **management application context/port có bảo vệ** hoặc platform health check, không dùng một secondary Connector làm “security partition”.
+If the actual goal is isolated administration, prefer a **secured management application context/port** or platform health check rather than treating a secondary Connector as a "security partition."
 
-### 21.2. WebSockets và HTTP/2
+### 21.2. WebSockets and HTTP/2
 
-Các listeners có thể khác hỗ trợ WebSocket upgrade, TLS/ALPN và HTTP/2. Một session qua WebSocket handshake phụ thuộc browser cookie/security policy và implementation; không tự đồng nhất session lifetime với WebSocket connection lifetime. Với HTTP/2, nhiều streams trên một TCP connection vẫn có thể truy cập same application session; không giới hạn sessions bằng max TCP connections.
+Listeners can differ in WebSocket upgrade, TLS/ALPN, and HTTP/2 support. A session during a WebSocket handshake depends on browser cookie/security policies and implementation; do not equate session lifetime with WebSocket connection lifetime. Under HTTP/2, multiple streams on one TCP connection can still share the same application session; do not bound sessions by max TCP connections.
 
-## 22. Cấu hình Actuator và metrics cho Connector/session
+## 22. Configuring Actuator and Metrics for Connectors/Sessions
 
-Metrics giúp xác minh runtime không chỉ “đã khởi động” mà còn hoạt động đúng dưới tải.
+Metrics verify that runtime not only "started" but behaves properly under load.
 
-| Nhóm | Quan sát | Ý nghĩa |
+| Group | Observations | Meaning |
 |---|---|---|
-| HTTP latency | p50/p95/p99, RPS, 4xx/5xx | SLO của request qua các Connectors |
+| HTTP latency | p50/p95/p99, RPS, 4xx/5xx | Request SLOs across Connectors |
 | Connector/thread pool | Current/busy threads, open connections, timeouts | Capacity/queueing |
-| Access log | Rate/status, duration, request ID | Điều tra và audit, không ghi bí mật |
-| Valve behavior | Count/latency, forwarded client address sau normalization | Valve có đang áp dụng không |
-| Local sessions | Active/expired sessions, session timeouts | Heap và session retention |
+| Access log | Rate/status, duration, request ID | Investigation and audit without logging secrets |
+| Valve behavior | Count/latency, normalized forwarded client address | Whether the Valve is actively applying |
+| Local sessions | Active/expired sessions, session timeouts | Heap and session retention |
 | Spring Session repository | Store latency, failed operations, Redis connections, key TTL | HA session dependency |
-| JVM | Heap/GC pauses, CPU/memory, threads | Khả năng Tomcat xử lý và giữ session |
+| JVM | Heap/GC pauses, CPU/memory, threads | Tomcat's headroom to process and hold sessions |
 
-Spring Boot Actuator/Micrometer có thể cung cấp metrics cho JVM, Tomcat và HTTP server tùy dependency/version/enablement. Một số Tomcat session/connector metrics cần MBean registry hoặc instrumentation phù hợp; **không giả định mọi metric name xuất hiện tự động**.
+Spring Boot Actuator/Micrometer can provide JVM, Tomcat, and HTTP server metrics depending on dependencies/version/enablement. Certain Tomcat session/connector metrics require the MBean registry or matching instrumentation; **do not assume every metric name appears automatically**.
 
-### 22.1. Tên metric và cardinality
+### 22.1. Metric Names and Cardinality
 
-Một metric ví dụ:
+Example metric:
 
 ~~~text
 http.server.requests{method="GET",route="/orders/{id}",status="200"}
 ~~~
 
-Đây là format minh họa, không phải tên metric cố định của mọi Micrometer/OTel version. **Không đưa session ID, raw URL, email, Access token hoặc `JSESSIONID` vào labels**. Session ID có cardinality cao và là credential nhạy cảm.
+This is an illustrative format, not a fixed metric name across all Micrometer/OTel versions. **Never place session IDs, raw URLs, emails, access tokens, or `JSESSIONID` in labels.** Session IDs have high cardinality and are sensitive credentials.
 
-### 22.2. Bảo vệ Actuator
+### 22.2. Securing Actuator
 
-Management endpoints có thể lộ thông tin vận hành, environment, bean configuration hoặc heap dumps nếu expose sai. Khi dùng `management.server.port`, cần bảo vệ cả network và Spring Security authorization. Đừng bật `/actuator/env` hay `/actuator/heapdump` công khai để kiểm tra session.
+Management endpoints can leak operational details, environment, bean configs, or heap dumps if exposed improperly. When using `management.server.port`, protect both network access and Spring Security authorization. Never open `/actuator/env` or `/actuator/heapdump` publicly just to inspect sessions.
 
-### 22.3. JMX validation
+### 22.3. JMX Validation
 
-Tomcat có MBeans cho ThreadPool, GlobalRequestProcessor, Manager/Context tùy version và cách embedded runtime đăng ký JMX. Nếu dùng exporter, kiểm tra **thực tế object names và attributes**; không viết dashboards giả định naming của standalone luôn giữ nguyên. Với nhiều Connector, metrics phải tách đúng port/protocol và instance.
+Tomcat exposes MBeans for `ThreadPool`, `GlobalRequestProcessor`, and `Manager`/`Context` depending on version and embedded JMX registration. If using an exporter, verify **actual object names and attributes**; do not write dashboards assuming standalone naming stays unchanged. With multiple Connectors, separate metrics by port/protocol and instance.
 
-## 23. Một cấu hình tổng hợp cho ứng dụng Spring Boot
+## 23. Consolidated Configuration for a Spring Boot App
 
-Đây là một **baseline tham khảo**, không phải manifest production hoàn chỉnh:
+This is a **reference baseline**, not a complete production manifest:
 
 ~~~yaml
 server:
@@ -1142,7 +1142,7 @@ server:
       directory: logs
       pattern: '%t %m %s %D'
 
-# Chỉ sử dụng khi ứng dụng ở sau trusted ingress.
+# Use only when the app sits behind trusted ingress.
 server.forward-headers-strategy: native
 
 management:
@@ -1152,18 +1152,18 @@ management:
         include: health,info
 ~~~
 
-**Các giới hạn của mẫu:**
+**Sample limitations:**
 
-- Cookie `Secure` yêu cầu kiểm thử HTTPS public scheme. Nếu môi trường lab chỉ dùng HTTP, browser có thể không gửi cookie như bạn mong đợi; đừng tắt Secure trên production để “sửa” test.
-- `server.forward-headers-strategy=native` chỉ đúng khi proxy trust policy và header normalization được thiết kế/kiểm chứng.
-- `server.tomcat.accesslog.enabled=true` đã tạo access logger; **không thêm AccessLogValve thứ hai** bằng code ở mục 8.
-- Mẫu này **không** thêm Connector 9091, không bật TLS trên Tomcat chính và không cấu hình shared session store.
-- `management.endpoints.web.exposure.include` chỉ điều khiển exposure, **không** tự định nghĩa authentication/authorization.
-- Khi chuyển sang Spring Session, kiểm tra TTL/cookie settings và auto-configuration theo version; không giả định `persistent: false` là policy của Redis store.
+- A `Secure` cookie requires testing under a public HTTPS scheme. If a lab runs only HTTP, browsers may not return the cookie as expected; do not disable `Secure` in production to "fix" tests.
+- `server.forward-headers-strategy=native` is valid only when proxy trust policy and header normalization are designed and verified.
+- `server.tomcat.accesslog.enabled=true` already creates an access logger; **do not add a second `AccessLogValve`** via code from section 8.
+- This sample **does not** add Connector 9091, enable TLS on primary Tomcat, or configure a shared session store.
+- `management.endpoints.web.exposure.include` controls exposure only, **not** authentication/authorization.
+- When moving to Spring Session, verify TTL/cookie settings and version-specific auto-configuration; do not assume `persistent: false` governs the Redis store.
 
-### 23.1. Kiểm tra syntax và precedence
+### 23.1. Checking Syntax and Precedence
 
-Trong YAML, khi thêm trực tiếp một property dạng dotted name như `server.forward-headers-strategy`, Spring Boot có thể bind theo cơ chế property names; tuy nhiên để tránh nguồn cấu hình bị phân tán, dạng cây rõ ràng và **không lặp khóa `server`** sẽ dễ review hơn. Ví dụ bản production nên gộp:
+In YAML, placing a dotted property name directly like `server.forward-headers-strategy` can still bind via Spring Boot property rules; however, to prevent scattered config sources, a clean tree without **repeating the `server` key** is easier to review. For production, merge cleanly:
 
 ~~~yaml
 server:
@@ -1174,11 +1174,11 @@ server:
       timeout: 30m
 ~~~
 
-Hai snippet là **minh họa cách biểu diễn**, không phải yêu cầu khai báo hai lần. Không copy cả hai cấu hình vào cùng một file với key bị lặp và kỳ vọng parser/merge luôn có cùng behavior.
+These two snippets **illustrate syntax**, not a recommendation to declare keys twice. Do not copy both blocks into the same file with duplicate keys expecting identical parser/merge behavior everywhere.
 
-### 23.2. Mẫu Java customizers tối giản
+### 23.2. Minimal Java Customizer Layout
 
-Khi cần thêm **một** Connector nội bộ và **một** custom Valve, tổ chức code theo từng trách nhiệm:
+When needing **one** internal Connector and **one** custom Valve, organize code by responsibility:
 
 ~~~text
 config/
@@ -1188,26 +1188,26 @@ config/
   ServletSessionConfiguration.java
 ~~~
 
-Các tên file trên là ví dụ tổ chức source, **không tạo những file ấy trong bài học**. Không bật cả `SafeAccessLogConfiguration` và `server.tomcat.accesslog.enabled=true`. Không bật `TrustedProxyConfiguration` cùng một native forwarded-header auto-configuration tạo Valve thứ hai.
+These filenames are structural examples; **do not create those files inside this lesson repo**. Never enable both `SafeAccessLogConfiguration` and `server.tomcat.accesslog.enabled=true`. Never enable `TrustedProxyConfiguration` alongside native forwarded-header auto-configuration that spawns a second Valve.
 
-### 23.3. Đặt môi trường có thẩm quyền
+### 23.3. Establishing Authoritative Ownership
 
-| Cấu hình | Nơi ưu tiên sở hữu |
+| Configuration | Preferred Owner |
 |---|---|
-| Mặc định port/timeout/session policy | Spring Boot configuration |
-| Port bổ sung không phổ biến | Typed application configuration + customizer |
-| TLS ở ingress | Ingress secret/routing policy |
-| TLS ở Tomcat | Spring Boot SSL config/SSL Bundle/Tomcat SSLHostConfig |
+| Default port/timeout/session policy | Spring Boot configuration |
+| Uncommon extra port | Typed application configuration + customizer |
+| TLS at ingress | Ingress secret/routing policy |
+| TLS at Tomcat | Spring Boot SSL config/SSL Bundle/Tomcat `SSLHostConfig` |
 | Session Redis credentials | Secret manager + Spring Redis client |
-| HTTP access logging | Tomcat accesslog config hoặc một Valve duy nhất |
-| Trusted proxy list | Platform ingress policy và Tomcat/framework trust settings |
-| JVM heap/GC | Deployment JVM options, không phải Connector properties |
+| HTTP access logging | Tomcat accesslog config or one single Valve |
+| Trusted proxy list | Platform ingress policy and Tomcat/framework trust settings |
+| JVM heap/GC | Deployment JVM options, not Connector properties |
 
-## 24. Bài thực hành: kiểm chứng Connector và Session
+## 24. Hands-On Exercise: Verifying Connectors and Sessions
 
-Các bài tập chỉ thực hiện trên **Tomcat/Spring Boot staging hoặc lab** có quyền truy cập. Không cố tạo sessions vô hạn, mở public management/extra ports, hay gửi cookie/credential thật đến endpoint thử nghiệm.
+Perform exercises only on **authorized Tomcat/Spring Boot staging or lab environments**. Never create unbounded sessions, expose public management/extra ports, or send real cookies/credentials to test endpoints.
 
-### 24.1. Một Controller dùng để kiểm tra session (lab)
+### 24.1. A Lab Controller for Inspecting Sessions
 
 ~~~java
 package com.example.orders.lab;
@@ -1259,43 +1259,43 @@ public class SessionLabController {
 }
 ~~~
 
-Đây là Controller **chỉ dùng trong lab**, tuyệt đối không expose trong production. Nó không trả session ID/cookie value; chỉ trả boolean và timeout. Nếu ứng dụng có Spring Security/CSRF protection, các POST requests cần token hoặc phương thức kiểm thử tương ứng; **không tắt CSRF ở production** chỉ để lệnh curl chạy được.
+This Controller is **for lab use only**; never expose it in production. It returns neither session IDs nor cookie values, only booleans and timeouts. If the app uses Spring Security/CSRF protection, POST requests require tokens or appropriate test mechanisms; **never disable CSRF in production** just to make `curl` work.
 
-### 24.2. Khởi động ứng dụng
+### 24.2. Starting the Application
 
-Trong staging giả sử server chạy ở `8080` với Context `/orders`:
+In staging assume the server runs on `8080` with Context `/orders`:
 
 ~~~bash
 java -jar orders.jar --server.port=8080
 ~~~
 
-Lệnh chỉ minh họa. Nếu port đã được process khác sử dụng, Tomcat sẽ không thể bind; phải xem lỗi cụ thể và OS listener, không thay port tùy tiện trên production.
+Illustrative command only. If the port is occupied by another process, Tomcat cannot bind; inspect the exact error and OS listeners rather than picking an arbitrary production port.
 
-### 24.3. Kiểm tra primary và additional Connector
+### 24.3. Checking Primary and Additional Connectors
 
-Với extra Connector loopback `9091` ở mục 5:
+With the loopback extra Connector `9091` from section 5:
 
 ~~~bash
-# Quan sát các listener TCP trong môi trường lab Linux
+# Inspect TCP listeners in a Linux lab environment
 ss -ltn
 
 # Primary Connector
 curl --silent --show-error --include \
   http://127.0.0.1:8080/orders/lab/session/inspect
 
-# Extra Connector (loopback cùng namespace)
+# Extra Connector (same namespace loopback)
 curl --silent --show-error --include \
   http://127.0.0.1:9091/orders/lab/session/inspect
 ~~~
 
-Nếu extra Connector được bind 127.0.0.1, test từ một host/container khác có thể không kết nối dù server hoạt động đúng. **Port 9091 phục vụ cùng app** theo cấu hình minh họa: bạn phải nhìn thấy đúng route, không chỉ health endpoint. Nếu thật sự muốn chỉ cho health, dùng management architecture khác.
+If the extra Connector binds `127.0.0.1`, tests from another host/container may fail to connect even though the server works fine. **Port 9091 serves the exact same app** in this illustrative setup: you will see the full route, not just a health endpoint. If you truly want health-only, use a different management architecture.
 
-### 24.4. Kiểm tra session creation và cookie flags
+### 24.4. Checking Session Creation and Cookie Flags
 
-Trong môi trường HTTPS staging thích hợp, tạo cookie jar để thử:
+In an appropriate HTTPS staging environment, create a cookie jar to test:
 
 ~~~bash
-# Cookie jar CHỈ chứa session giả trong lab; bảo vệ file và xóa sau thử.
+# Cookie jar holds ONLY dummy lab session; protect file and delete after lab.
 curl --silent --show-error \
   --cookie-jar ./lab-session-cookies.txt \
   -X POST \
@@ -1311,151 +1311,151 @@ curl --silent --show-error \
   https://staging.example.test/orders/lab/session/end
 ~~~
 
-**Không dùng cookie của user thật.** File `lab-session-cookies.txt` vẫn là session credential trong môi trường test nên không commit, không upload vào chat/ticket và phải xóa có kiểm soát sau bài. Với Spring Security, những requests POST có thể yêu cầu CSRF token và authenticating test client; đừng tắt bảo vệ ở production.
+**Never use real user cookies.** The `lab-session-cookies.txt` file is still a test session credential—do not commit it, paste it into chat/tickets, and delete it safely afterward. With Spring Security, POST requests may require CSRF tokens and an authenticated test client; do not disable protections in production.
 
-Khi xem HTTP `Set-Cookie` header trong browser dev tools, kiểm tra tên, Path, Secure, HttpOnly, SameSite. Không copy giá trị session ID vào nhật ký hoặc tài liệu chia sẻ.
+When inspecting the HTTP `Set-Cookie` header in browser dev tools, verify name, `Path`, `Secure`, `HttpOnly`, and `SameSite`. Never copy the session ID value into logs or shared documents.
 
-### 24.5. Đo session timeout
+### 24.5. Measuring Session Timeout
 
-Thử:
+Try:
 
-1. Tạo session và xem `maxInactiveIntervalSeconds`.
-2. Không gửi request tới session trong thời gian dài hơn timeout lab đã đặt.
-3. Gửi `/inspect` với cookie cũ.
-4. Xác minh session không còn active hoặc repository đã expire theo policy.
-5. Thử lại với vài requests trong khoảng timeout để kiểm chứng inactivity behavior.
+1. Create a session and inspect `maxInactiveIntervalSeconds`.
+2. Send no requests for longer than the configured lab timeout.
+3. Send `/inspect` with the old cookie.
+4. Confirm the session is no longer active or the repository expired it per policy.
+5. Repeat while sending periodic requests within the timeout to verify inactivity reset behavior.
 
-Với session store bên ngoài, TTL/repository eviction scheduling có thể tạo độ trễ thực tế so với mốc hết hạn; cần biết chính xác semantic của implementation.
+With an external session store, TTL/repository eviction scheduling can cause slight real-world drift past expiry; know your implementation's exact semantics.
 
-### 24.6. Kiểm tra session failover
+### 24.6. Testing Session Failover
 
-Chạy hai Spring Boot instances A/B có cùng cookie domain/path nhưng **hai local managers**:
+Run two Spring Boot instances A and B with matching cookie domain/path yet **two local managers**:
 
-- Tạo session qua A.
-- Gửi request với cookie ấy tới B.
-- Xác nhận B không tự đọc được state của A.
+- Create a session on A.
+- Send a request carrying that cookie to B.
+- Verify B does not automatically read A's state.
 
-Sau đó trong một lab khác bật **Spring Session shared repository** và kiểm tra lại. Không sử dụng session của khách hàng thật hoặc deploy hai phiên bản có serializer không tương thích.
+Then in a separate lab enable **Spring Session shared repository** and retest. Never use real customer sessions or deploy two versions with incompatible serializers.
 
-### 24.7. Kiểm thử không rò rỉ session ID
+### 24.7. Testing for Zero Session ID Leaks
 
-Xem các nơi ghi log:
+Inspect all log sinks:
 
-- Tomcat AccessLogValve và NGINX/ingress.
+- Tomcat `AccessLogValve` and Nginx/ingress.
 - Spring MVC/application logs.
 - Distributed tracing/APM.
 - Error responses.
-- Metrics labels.
+- Metric labels.
 
-Không để `%{Cookie}i`, `%{JSESSIONID}c`, raw `Set-Cookie` hoặc session ID xuất hiện ở log tập trung. Có thể dùng synthetic canary hoàn toàn vô hiệu để test, không dùng credential thật.
+Ensure `%{Cookie}i`, `%{JSESSIONID}c`, raw `Set-Cookie`, or session IDs never appear in centralized logs. You may test with completely inert synthetic canaries—never real credentials.
 
-## 25. Bài thực hành: Valve và forwarded headers
+## 25. Hands-On Exercise: Valves and Forwarded Headers
 
-### 25.1. Kiểm thử AccessLogValve
+### 25.1. Testing `AccessLogValve`
 
-1. Bật `server.tomcat.accesslog.enabled=true` **hoặc** thêm Valve trong Java, không làm đồng thời.
-2. Gửi request có query canary giả:
+1. Enable `server.tomcat.accesslog.enabled=true` **or** add the Java Valve, never both at once.
+2. Send a request with a dummy canary query parameter:
 
 ~~~bash
 curl --silent --show-error \
   'http://127.0.0.1:8080/orders/lab/session/inspect?token=LAB_CANARY_NOT_A_SECRET'
 ~~~
 
-3. Tìm entry ở sink thật, kiểm tra chỉ có timestamp/method/status/duration, **không chứa query canary**.
-4. Đổi trạng thái 200/404 của request và xem HTTP status ghi đúng.
-5. Xác minh không có một Valve cũ khác ghi raw `%r` hoặc `%q`.
+3. Locate the entry in the actual sink and verify it logs only timestamp/method/status/duration, **never the canary query**.
+4. Test 200/404 status requests and verify accurate HTTP status logging.
+5. Verify no older Valve logs raw `%r` or `%q`.
 
-Không đưa token thật vào URL; HTTPS cũng không bảo đảm endpoint/proxy không ghi query.
+Never put real tokens in URLs; even HTTPS does not prevent endpoints/proxies from logging query strings.
 
-### 25.2. Kiểm thử RemoteIpValve trong staging
+### 25.2. Testing `RemoteIpValve` in Staging
 
-Thiết lập ingress thật sự được tin cậy, gửi request HTTPS công khai rồi kiểm tra:
+Configure a genuinely trusted ingress, send a public HTTPS request, and check:
 
-- Scheme trong application có phản ánh HTTPS ngoài không?
-- Redirect URL có đúng hostname/port không?
-- Cookie `Secure` và OAuth callback có đúng không?
-- Logs ghi remote IP theo policy/trust chain hay đang ghi forged input?
+- Does the scheme inside the app reflect external HTTPS?
+- Do redirect URLs use the right hostname/port?
+- Are `Secure` cookies and OAuth callbacks correct?
+- Do logs record the remote IP per trust chain rather than forged input?
 
-Thử gửi `X-Forwarded-For` giả từ **client nằm ngoài trusted proxy**, xác minh ingress loại bỏ/ghi đè và Tomcat không cho client tự giả IP nội bộ. Với connector exposed trực tiếp, cần xem cách Valve xử lý request không qua proxy.
+Send a forged `X-Forwarded-For` from **a client outside the trusted proxy**; confirm ingress strips/overwrites it and Tomcat does not let clients spoof internal IPs. On directly exposed connectors, verify how the Valve handles non-proxied requests.
 
-### 25.3. Kiểm tra Valve order và duplicate
+### 25.3. Checking Valve Order and Duplication
 
-Trong staging, quan sát:
+In staging, inspect:
 
-1. Có bao nhiêu `AccessLogValve` thực tế ở Engine/Host/Context?
-2. Có bao nhiêu `RemoteIpValve` hoặc framework forwarded-header filters?
-3. Request ID được Filter tạo có sẵn tại thời điểm access logging không?
-4. Exception/timeout và 404 có được ghi đúng level không?
-5. Async request duration từ custom timing Valve có thực sự phản ánh full lifecycle không?
+1. How many `AccessLogValve` instances actually exist across Engine/Host/Context?
+2. How many `RemoteIpValve` or framework forwarded-header filters are active?
+3. Is the Filter-generated request ID available by the time access logging runs?
+4. Are exceptions/timeouts and 404s logged at the right level?
+5. For async requests, does a custom timing Valve truly measure the full lifecycle?
 
-Nếu một request tạo hai access log entries hoặc client IP bị diễn giải hai lần, sửa số lượng và thứ tự cấu hình trước khi tăng log verbosity.
+If a single request creates two access log entries or client IPs are parsed twice, fix component count and order before raising log verbosity.
 
-## 26. Troubleshooting Connector, Valve và session
+## 26. Troubleshooting Connectors, Valves, and Sessions
 
-| Triệu chứng | Giả thuyết khả dĩ | Cách xác minh trước khi sửa |
+| Symptom | Possible Hypotheses | How to Verify Before Fixing |
 |---|---|---|
-| `Address already in use` khi startup | Primary/extra Connector cùng port hoặc trùng process khác | `ss -ltn`, PID/container port mapping |
-| `server.port` đổi nhưng extra port không đổi | Extra Connector bị hardcode `setPort` | Xem customizer và listener thực tế |
-| Thêm Connector nhưng không truy cập được từ ngoài | Bind loopback, firewall/network policy, container mapping | Đối chiếu địa chỉ bind và namespace |
-| Cổng phụ truy cập được mọi route | Connectors cùng đi vào một Context | Đây có thể là hành vi đúng; kiểm soát network/authorization |
-| HTTP vào secondary listener không tự redirect | Thiếu proxy redirect/security constraint | Kiểm tra cấu hình HTTPS routing và redirect mechanism |
-| `setScheme("https")` nhưng TLS handshake fail | Không có SSLHostConfig/certificate thật | Kiểm tra listener TLS, keystore, protocol handler |
-| `server.ssl.*` tác động port chính nhưng không port phụ | SSL config không được áp tự động cho extra Connector | Xem SSL config từng Connector |
-| HTTP/2 không được thương lượng | TLS/ALPN/JDK/Connector chưa phù hợp | Kiểm tra `curl -v --http2`/ALPN và protocol |
-| HTTP 404 dù port lắng nghe | Sai Context path/proxy rewrite | Gọi trực tiếp URL `/orders/...` theo mapping |
-| Access log bị ghi hai lần | Property và Java customizer đều tạo AccessLogValve | Liệt kê active Valves và output sinks |
-| Query/token lộ trong log | Pattern `%r`/`%q` hoặc proxy log | Kiểm tra từng sink, bỏ raw input |
-| Request ID thiếu ở access log | Filter chưa chạy, sai dispatcher/order, request bị reject sớm | Context pipeline, filter registration, error paths |
-| Remote IP vẫn là ingress IP | Chưa bật native strategy hoặc trust config không match | Runtime Valve, network chain, X-Forwarded-For |
-| Remote IP có thể bị client giả | Ingress không sanitize forwarded header | Test spoof trên staging, sửa trust boundary |
-| Redirect loop HTTP↔HTTPS | Scheme/forwarded headers xử lý sai hoặc hai lần | Proxy và Spring Boot strategy/Valve count |
-| Secure cookie không xuất hiện | Cookie config chưa bind hoặc framework tự set khác | HTTP `Set-Cookie` trên public HTTPS flow |
-| Cookie không gửi đến route | Path/Domain/SameSite/Secure không khớp | Browser dev tools, public path, cross-site flow |
-| Session tự mất khi đi node khác | Local sessions không share | Test routing A→B, sticky routing, store |
-| Session mất sau restart | In-memory Manager/ephemeral files | Persistence/Redis config, node lifecycle |
-| `java:comp/env` không thấy resource | JNDI chưa setup, không phải lỗi Session Manager | Kiểm tra naming/ContextResource riêng |
-| Session expiry quá sớm | Timeout units/clock/persistence/redis TTL sai | `getMaxInactiveInterval()`, actual TTL/store behavior |
-| Session không bao giờ hết hạn | App refresh mỗi lần, background requests, timeout quá dài | Access timeline, maxInactiveInterval, repository TTL |
-| JSP page 404 sau đổi context | MVC route/resource/packaging khác | Kiểm tra JSP support và Context path |
-| Tomcat Manager 404 | Embedded JAR không tự deploy Manager | Dùng orchestration/Actuator phù hợp |
-| Spring Boot property không bind | Sai property name cho Boot version | Configuration metadata, startup logs, effective values |
-| Java customizer không chạy | Bean nằm ngoài component scan, wrong server factory | App context, condition report, dependencies |
-| ServletContextInitializer không set cookie | Đăng ký sai hoặc gọi sau initialization | Startup lifecycle, actual Set-Cookie |
-| Valves chạy nhưng metrics không thấy | Chưa bật instrumentation/MBeans hoặc custom metric hook rỗng | Micrometer/JMX config, metric registry |
-| Active session metric khác số user | Anonymous/multi-device/expired sessions | Định nghĩa metric và auth/user mapping |
-| Redis session timeout tăng | Network/pool/store saturation | Redis client timeout, connection pool, health, TTL |
-| OOM khi nhiều sessions | Object graph/session cache quá lớn | Heap/GC/session counts, retained objects |
+| `Address already in use` at startup | Primary/extra Connector port collision or another process | `ss -ltn`, PID/container port mapping |
+| `server.port` changes yet extra port stays same | Extra Connector hardcodes `setPort` | Check customizer and actual listeners |
+| Added Connector unreachable externally | Bound to loopback, firewall/network policy, container mapping | Compare bind address and namespace |
+| Secondary port serves every route | Connectors enter the same Context | Expected behavior; enforce network/authorization controls |
+| HTTP on secondary listener does not redirect | Missing proxy redirect/security constraint | Inspect HTTPS routing and redirect mechanism |
+| `setScheme("https")` yet TLS handshake fails | Missing real `SSLHostConfig`/certificate | Inspect listener TLS, keystore, protocol handler |
+| `server.ssl.*` affects primary yet not extra port | SSL config does not auto-apply to extra Connectors | Inspect per-Connector SSL config |
+| HTTP/2 not negotiated | TLS/ALPN/JDK/Connector mismatch | Run `curl -v --http2`/check ALPN and protocol |
+| HTTP 404 despite port listening | Wrong Context path/proxy rewrite | Call `/orders/...` directly per mapping |
+| Access log written twice per request | Both property and Java customizer create `AccessLogValve` | List active Valves and output sinks |
+| Query/token leaked in logs | Pattern `%r`/`%q` or proxy logs | Audit each sink, remove raw input |
+| Request ID missing in access log | Filter did not run, wrong dispatcher/order, early rejection | Check Context pipeline, filter registration, error paths |
+| Remote IP remains ingress IP | Native strategy disabled or trust config mismatch | Check runtime Valve, network chain, `X-Forwarded-For` |
+| Clients can spoof remote IP | Ingress fails to sanitize forwarded headers | Test spoofing in staging, fix trust boundary |
+| HTTP↔HTTPS redirect loop | Scheme/forwarded headers mishandled or processed twice | Check proxy and Spring Boot strategy/Valve count |
+| `Secure` cookie missing | Cookie config unbound or overwritten by framework | Inspect HTTP `Set-Cookie` over public HTTPS flow |
+| Cookie not sent to route | `Path`/`Domain`/`SameSite`/`Secure` mismatch | Browser dev tools, public path, cross-site flow |
+| Session lost when hitting another node | Unshared local sessions | Test A→B routing, stickiness, store |
+| Session lost after restart | In-memory Manager/ephemeral files | Check persistence/Redis config, node lifecycle |
+| `java:comp/env` missing resource | JNDI not set up, not a Session Manager bug | Inspect naming/`ContextResource` separately |
+| Session expires too early | Wrong timeout units/clock/persistence/Redis TTL | Check `getMaxInactiveInterval()`, actual TTL/store behavior |
+| Session never expires | App refreshes every call, background polling, huge timeout | Check access timeline, `maxInactiveInterval`, repository TTL |
+| JSP page 404 after context change | Different MVC route/resource/packaging | Verify JSP support and Context path |
+| Tomcat Manager 404 | Embedded JAR does not deploy Manager automatically | Use orchestration/Actuator appropriately |
+| Spring Boot property does not bind | Wrong property name for Boot version | Check configuration metadata, startup logs, effective values |
+| Java customizer never runs | Bean outside component scan, wrong server factory | Check app context, condition report, dependencies |
+| `ServletContextInitializer` fails to set cookie | Misregistered or invoked past initialization | Check startup lifecycle, actual `Set-Cookie` |
+| Valves run yet metrics are missing | Instrumentation/MBeans off or empty custom metric hook | Check Micrometer/JMX config, metric registry |
+| Active session metric differs from user count | Anonymous/multi-device/expired sessions | Check metric definition and auth/user mapping |
+| Redis session timeouts spike | Network/pool/store saturation | Check Redis client timeouts, pool, health, TTL |
+| OOM under high session count | Oversized object graph/session cache | Inspect heap/GC/session counts, retained objects |
 
-### 26.1. Khi Spring Boot tạo không đúng server
+### 26.1. When Spring Boot Creates the Wrong Server
 
-Nếu dự án dùng Spring WebFlux/Netty hoặc đã exclude Tomcat starter, bean `WebServerFactoryCustomizer<TomcatServletWebServerFactory>` có thể không chạy hay không ảnh hưởng server thực tế. Kiểm tra dependency graph và startup logs để biết **embedded server thật** trước khi debug thuộc tính `server.tomcat.*`.
+If the project uses Spring WebFlux/Netty or excluded the Tomcat starter, a `WebServerFactoryCustomizer<TomcatServletWebServerFactory>` bean may not run or affect the actual server. Check the dependency graph and startup logs to verify the **real embedded server** before debugging `server.tomcat.*` properties.
 
-### 26.2. Khi Controller dùng một session nhưng custom Valve thấy khác
+### 26.2. When the Controller Sees One Session Yet a Custom Valve Sees Another
 
-Một Tomcat Valve chạy trước Servlet filters có thể chưa thấy request attributes được application set hoặc không thể tương tác với framework-specific session wrappers như bạn kỳ vọng. Nếu Spring Session thay lớp HttpSession ở filter, **đọc/trực tiếp thao tác Tomcat Manager session trong Valve không chắc tương đương session được Controller nhìn thấy**. Đối với app-level session semantics, dùng Servlet Filter/interceptor ở đúng vị trí hoặc API Spring Session, không phụ thuộc vào container internal request details.
+A Tomcat Valve running before Servlet filters may not see application-set request attributes or interact with framework-specific session wrappers as expected. If Spring Session replaces `HttpSession` at the filter level, **reading/mutating Tomcat Manager sessions inside a Valve is unlikely to match the session seen by Controllers**. For app-level session semantics, use Servlet Filters/interceptors at the proper point or Spring Session APIs instead of relying on container internal request details.
 
-### 26.3. Khi thứ tự customizers bị khó đoán
+### 26.3. When Customizer Order Becomes Unpredictable
 
-Nhiều bean cùng tùy chỉnh Connector/Context có thể chạy ở những thứ tự khác nhau theo `@Order`/`Ordered` hoặc framework setup. Đừng trộn ba cơ chế cấu hình cùng một giá trị rồi kỳ vọng nó ổn định qua upgrade. Giải pháp bền vững: chọn **một owner** của mỗi setting và có integration test xác minh hiệu lực.
+Multiple beans customizing Connectors/Contexts can run in varying orders via `@Order`/`Ordered` or framework setup. Do not mix three configuration mechanisms for one value hoping order survives upgrades. Sustainable fix: pick **one owner** per setting and write an integration test verifying effective behavior.
 
-## 27. Ca tình huống: thêm health port nhưng vô tình mở toàn ứng dụng
+## 27. Case Study: Adding a Health Port Accidentally Opened the Entire App
 
-Một đội có:
+A team had:
 
 ~~~text
 Public ingress HTTPS -> Tomcat 8080 -> /orders/**
 Internal monitoring network -> Tomcat 9091
 ~~~
 
-Họ thêm Connector 9091 và nghĩ đây là “port dành riêng cho health”. Kết quả:
+They added Connector 9091 assuming it was a "health-only port." Result:
 
-- `GET /orders/actuator/health` trả health.
-- `GET /orders/api/orders` **cũng được Tomcat phục vụ qua 9091**.
-- Ingress WAF/authentication chỉ áp ở đường 8080, không bảo vệ 9091.
+- `GET /orders/actuator/health` returned health.
+- `GET /orders/api/orders` **was also served by Tomcat on 9091**.
+- Ingress WAF/authentication applied only on path 8080, leaving 9091 unprotected.
 
-**Lỗi kiến trúc:** Connector bổ sung chỉ thêm cổng vào cùng Engine/Context, không tạo access-control boundary cho paths.
+**Architectural mistake:** an additional Connector merely adds a port to the same Engine/Context; it creates no path-level access-control boundary.
 
-### 27.1. Phân tích nguyên nhân
+### 27.1. Root Cause Analysis
 
 ~~~mermaid
 flowchart LR
@@ -1466,76 +1466,76 @@ flowchart LR
     CTX --> API[All mapped application endpoints]
 ~~~
 
-Tách listeners mà không tách security context có thể tạo đường bypass. Nếu network policy của port 9091 không chặt, attacker không cần đi qua ingress authentication layer. Tùy ứng dụng, Spring Security vẫn có thể bảo vệ routes ở layer bên trong; nhưng không được dựa vào điều này nếu chỉ có ingress auth.
+Separating listeners without separating security contexts creates a bypass path. If port 9091's network policy is loose, attackers can skip the ingress authentication layer. Depending on the app, Spring Security may still protect internal routes, yet you must never rely on that when auth lives only at ingress.
 
-### 27.2. Hướng thiết kế tốt hơn
+### 27.2. Better Design Approaches
 
-1. Nếu chỉ cần readiness/liveness: dùng framework/platform health probes và exposure tối thiểu, không tự tạo listener mới nếu không cần.
-2. Nếu management port riêng: cân nhắc `management.server.port`, bảo vệ network + Spring Security cho management application context.
-3. Nếu phải có additional Connector: giới hạn bind/network, kiểm tra từng URL, review WAF/auth policy và tránh assumption “chỉ có health”.
-4. Test từ public, internal và bypass ingress paths theo phạm vi được phép.
+1. If only readiness/liveness is needed: use framework/platform health probes and minimal exposure without adding an unnecessary listener.
+2. If a separate management port is required: consider `management.server.port`, protecting both network and Spring Security for the management application context.
+3. If an additional Connector is strictly required: restrict bind/network, audit every URL, review WAF/auth policy, and drop the "health-only" assumption.
+4. Test via public, internal, and ingress-bypass paths within authorized scope.
 
-### 27.3. Phép kiểm thử chứng minh lỗi
+### 27.3. Verification Test Proving the Flaw
 
-Trong lab, chạy:
+In a lab, run:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/orders/lab/session/inspect
 curl -i http://127.0.0.1:9091/orders/lab/session/inspect
 ~~~
 
-Nếu cả hai đều map tới Controller lab, đó là bằng chứng **cùng Context**. Không tiếp tục chuyển port 9091 ra Internet rồi hy vọng route mapping tự giới hạn.
+If both map to the lab Controller, that proves **they share the same Context**. Never expose port 9091 to the Internet hoping route mappings restrict themselves.
 
-## 28. Ca tình huống: session biến mất khi scale từ một lên ba replicas
+## 28. Case Study: Sessions Vanishing When Scaling from One to Three Replicas
 
-Một ứng dụng Spring Boot MVC trước đây chạy một Tomcat JVM. Sau khi scale thành ba replicas, user đôi khi phải đăng nhập lại, giỏ hàng “biến mất” và session cookie name vẫn không đổi.
+A Spring Boot MVC app previously ran on one Tomcat JVM. After scaling to three replicas, users occasionally had to log in again and shopping carts "disappeared" while the session cookie name stayed identical.
 
-### 28.1. Những giả thuyết
+### 28.1. Hypotheses
 
-| Giả thuyết | Phép kiểm tra |
+| Hypothesis | Verification Check |
 |---|---|
-| Sessions đang local từng JVM | So request A→B và `activeSessions` từng node |
-| Load balancer không sticky hoặc đã bỏ stickiness | Routing trace/sticky cookie policy |
-| Spring Session/Redis chưa được bật | Runtime beans/repository/storage metrics |
-| Redis còn nhưng TTL quá ngắn | Key TTL, session repository timings |
-| Cookie Path/Domain/SameSite sai | Browser dev tools và public route |
-| Cookie Secure bị thiếu sau proxy | `Set-Cookie` qua HTTPS ingress và trust settings |
-| Rolling deploy serializer incompatibility | App versions/schema/session errors |
-| App tạo session mới trên mỗi request | Session creation path, filter/controller code |
-| Authentication session fixation/rotation sai | Spring Security event and config |
+| Sessions are local to each JVM | Compare A→B requests and per-node `activeSessions` |
+| Load balancer lacks stickiness or dropped stickiness | Trace routing/sticky cookie policy |
+| Spring Session/Redis not enabled | Check runtime beans/repository/storage metrics |
+| Redis works yet TTL is too short | Check key TTL, session repository timings |
+| Cookie `Path`/`Domain`/`SameSite` wrong | Check browser dev tools and public routes |
+| `Secure` cookie missing behind proxy | Check `Set-Cookie` over HTTPS ingress and trust settings |
+| Rolling deploy serializer incompatibility | Check app versions/schemas/session errors |
+| App creates a new session on every request | Trace session creation paths, filter/controller code |
+| Auth session fixation/rotation misconfigured | Check Spring Security events and config |
 
-### 28.2. Không dùng “tăng timeout” làm giải pháp chung
+### 28.2. Do Not Use "Increase Timeout" as a Universal Fix
 
-Nếu session bị phân tán giữa nhiều local Managers, kéo `server.servlet.session.timeout` từ 30 phút lên 4 giờ **không làm B nhìn thấy session của A**. Nếu cookie không gửi do wrong Path, tăng timeout cũng vô ích.
+When sessions are fragmented across local Managers, raising `server.servlet.session.timeout` from 30 minutes to 4 hours **does not let B see A's sessions**. If cookies are not sent due to a wrong `Path`, raising timeout is equally useless.
 
-### 28.3. Sửa theo root cause
+### 28.3. Fix the Root Cause
 
-Nếu requirement cần session survive replica failure, chọn shared repository/HA phù hợp và test TTL, consistency, serialized schema, Redis outage. Nếu chỉ cần scale đơn giản với state dễ tái tạo, sticky sessions có thể đủ khi chấp nhận mất phiên lúc node chết. Ghi tradeoff rõ trong SLO và UX.
+If requirements demand sessions survive replica failure, select a shared repository/HA solution and test TTL, consistency, serialized schemas, and Redis outages. If simple scaling with easily recreated state suffices, sticky sessions may work when node-crash session loss is acceptable. Document the tradeoff clearly in SLOs and UX.
 
-## 29. Ca tình huống: cùng một client IP bị ghi khác nhau
+## 29. Case Study: The Same Client IP Logged Differently
 
-Trong staging, logs ở ingress báo client network là `203.0.113.20` (địa chỉ tài liệu ví dụ), nhưng Spring Boot/Tomcat access log ghi `10.0.0.10` — IP của ingress. Một developer thêm `RemoteIpValve` trong code dù `server.forward-headers-strategy=native` đã bật.
+In staging, ingress logs showed client network `203.0.113.20` (documentation example address), yet Spring Boot/Tomcat access logs recorded `10.0.0.10`—the ingress IP. A developer added `RemoteIpValve` in code even though `server.forward-headers-strategy=native` was already enabled.
 
-Sau đó một số redirects sai scheme và remote address trở nên khó giải thích.
+Afterward, several redirects used the wrong scheme and remote addresses became hard to explain.
 
-### 29.1. Cách điều tra
+### 29.1. Investigation Steps
 
-1. Xác định request đi qua những trusted proxies nào.
-2. Xác nhận ingress có xóa/ghi đè `X-Forwarded-*`/`Forwarded` từ Internet không.
-3. Xem Boot native strategy đã tạo Tomcat `RemoteIpValve` hay chưa.
-4. Xem có một Valve thủ công khác hoặc `ForwardedHeaderFilter` do framework tạo không.
-5. Kiểm tra trust list/regex với **IP của hop trực tiếp** tới Tomcat.
-6. Gửi request thật qua ingress và request lab qua direct listener để so behavior.
+1. Identify all trusted proxies the request traverses.
+2. Confirm whether ingress strips/overwrites `X-Forwarded-*`/`Forwarded` from the Internet.
+3. Check whether Boot's native strategy already created a Tomcat `RemoteIpValve`.
+4. Check whether another manual Valve or framework `ForwardedHeaderFilter` exists.
+5. Check the trust list/regex against **the direct hop IP** connecting to Tomcat.
+6. Send real requests through ingress and lab requests to the direct listener to compare behavior.
 
-### 29.2. Sửa đúng
+### 29.2. Proper Fix
 
-Chọn một cơ chế trusted forwarded-header handling, bỏ bộ xử lý trùng lặp, cấu hình trust policy đúng topology. Nếu direct Connector public, khóa đường bypass trước khi tin forwarded headers. Test absolute redirects, Secure cookie và audit logging sau sửa.
+Pick a single trusted forwarded-header handling mechanism, remove the duplicate processor, and align trust policy with topology. If a direct Connector is exposed, close the bypass before trusting forwarded headers. Retest absolute redirects, `Secure` cookies, and audit logs after fixing.
 
-Không dùng `setInternalProxies(".*")` tùy tiện để “cho mọi IP hợp lệ”: như thế có thể tin attacker-supplied forwarded headers nếu Connector reachable từ mạng không tin cậy.
+Never set `setInternalProxies(".*")` loosely to "allow any valid IP": that trusts attacker-supplied forwarded headers if the Connector is reachable from untrusted networks.
 
-## 30. Chuyển từ cấu hình Tomcat standalone sang Spring Boot
+## 30. Migrating from Standalone Tomcat Config to Spring Boot
 
-Một `server.xml` cũ có thể chứa:
+An old `server.xml` might contain:
 
 ~~~xml
 <Service name="Catalina">
@@ -1552,7 +1552,7 @@ Một `server.xml` cũ có thể chứa:
 </Service>
 ~~~
 
-Và một Context descriptor cũ:
+And an old Context descriptor:
 
 ~~~xml
 <Context>
@@ -1561,38 +1561,38 @@ Và một Context descriptor cũ:
 </Context>
 ~~~
 
-Đây là cấu hình minh họa, không phải fragment hoàn chỉnh bảo đảm mọi setting an toàn; không đặt `maxActiveSessions=-1` như khuyến nghị cho production. Với Spring Boot embedded, lập bảng quyết định:
+These are illustrative snippets, not complete safe configurations; do not set `maxActiveSessions=-1` as a production recommendation. With embedded Spring Boot, build a decision table:
 
-| Khả năng cũ | Lớp sở hữu mới | Cách tiếp cận |
+| Legacy Capability | New Ownership Layer | Approach |
 |---|---|---|
-| Cổng HTTP chính | Embedded web server | `server.port` |
-| HTTP phụ | Additional Connector | `addAdditionalTomcatConnectors` + network policy |
-| Worker threads | Connector/Executor | `server.tomcat.threads.max` hoặc supported customizer |
-| Reverse proxy IP/scheme | Trusted network boundary + Tomcat/Framework | `server.forward-headers-strategy` hoặc một RemoteIpValve |
-| Access log | Tomcat Valve | `server.tomcat.accesslog.*` hoặc một Valve programmatic |
+| Primary HTTP port | Embedded web server | `server.port` |
+| Secondary HTTP | Additional Connector | `addAdditionalTomcatConnectors` + network policy |
+| Worker threads | Connector/Executor | `server.tomcat.threads.max` or supported customizer |
+| Reverse proxy IP/scheme | Trusted network boundary + Tomcat/Framework | `server.forward-headers-strategy` or one `RemoteIpValve` |
+| Access log | Tomcat Valve | `server.tomcat.accesslog.*` or one programmatic Valve |
 | Session timeout | Servlet context | `server.servlet.session.timeout` |
-| Cookie name/Secure/HttpOnly/SameSite | Servlet/session config | `server.servlet.session.cookie.*` |
-| Session persistence | Context Manager or Spring Session | Local persistence có giới hạn hoặc external repository |
-| Dynamic WAR deployment | CI/CD/process orchestrator | Artifact/image rollout thay vì tự bật Manager |
-| TLS public | Ingress hoặc embedded Connector | Một chủ sở hữu certificate rõ ràng |
+| Cookie name/`Secure`/`HttpOnly`/`SameSite` | Servlet/session config | `server.servlet.session.cookie.*` |
+| Session persistence | Context `Manager` or Spring Session | Bounded local persistence or external repository |
+| Dynamic WAR deployment | CI/CD/process orchestrator | Artifact/image rollout instead of enabling Manager |
+| Public TLS | Ingress or embedded Connector | One clear certificate owner |
 
-### 30.1. Đừng copy XML nguyên xi sang Java
+### 30.1. Do Not Translate XML Verbatim into Java
 
-Embedded Tomcat không tự đọc `conf/server.xml` của bản cài cũ. Việc viết code tái tạo mọi Engine/Host/Realm/Valve mà không xem còn cần hay không làm tăng coupling và rủi ro nâng cấp. Bỏ các thành phần không còn cần; ưu tiên framework properties và thiết kế security/HA hợp lý.
+Embedded Tomcat does not automatically read `conf/server.xml` from old installations. Writing code to recreate every Engine/Host/Realm/Valve without asking if it is still needed increases coupling and upgrade risk. Drop obsolete components; prefer framework properties and sound security/HA design.
 
-### 30.2. Đừng trộn external WAR và embedded Java execution
+### 30.2. Do Not Mix External WAR and Embedded Java Execution
 
-Nếu cùng một Spring Boot project được build thành executable WAR **và** deploy vào Tomcat external:
+If one Spring Boot project builds as an executable WAR **and** deploys onto external Tomcat:
 
-- Khi `java -jar app.war`, embedded factory/customizers có thể chạy.
-- Khi WAR được deploy vào external Tomcat, server/Connectors đã có trước; **không kỳ vọng `server.port` hoặc addAdditionalTomcatConnectors sửa server.xml ngoài**.
-- Servlet session policy/configuration thuộc ứng dụng có thể vẫn được áp trong một số contexts, nhưng cần test thứ tự container/application configuration và tránh va chạm external `context.xml`/Manager settings.
+- Under `java -jar app.war`, embedded factory/customizers can run.
+- When deployed as a WAR into external Tomcat, server/Connectors already exist; **do not expect `server.port` or `addAdditionalTomcatConnectors` to alter external `server.xml`**.
+- App-level Servlet session policies/configs may still apply in some contexts, yet you must test container/application config order and avoid colliding with external `context.xml`/`Manager` settings.
 
-Ghi rõ deployment mode trong documentation và integration tests; không dùng một kết quả từ executable mode để xác nhận external mode.
+Document the deployment mode explicitly in docs and integration tests; never use an executable-mode test result to sign off on external mode.
 
-## 31. Quy trình xác minh cấu hình sau startup
+## 31. Post-Startup Configuration Verification Workflow
 
-Không đủ để đọc `application.yml` rồi báo “đã cấu hình”. Cần kiểm tra **bốn lớp**:
+Reading `application.yml` and declaring "configured" is insufficient. Verify **four layers**:
 
 ~~~mermaid
 flowchart LR
@@ -1602,21 +1602,21 @@ flowchart LR
     NET --> OBS[Metrics, logs and session validation]
 ~~~
 
-### 31.1. Bước 1 — xác định process và artifact
+### 31.1. Step 1 — Identify Process and Artifact
 
-Tại đúng host/container được phép, xác định:
+On the authorized host/container, check:
 
 ~~~bash
-# Linux lab: JVM processes nếu có JDK tools
+# Linux lab: JVM processes if JDK tools are installed
 jcmd -l
 
-# Cổng listener thực tế
+# Actual listening ports
 ss -ltn
 ~~~
 
-Không suy một Tomcat version từ bản cài `/opt/apache-tomcat` khi ứng dụng đang dùng executable JAR chứa `tomcat-embed-core` riêng. Dùng build dependency tree/SBOM và startup logs an toàn để biết version thực tế.
+Do not infer a Tomcat version from `/opt/apache-tomcat` when the app runs an executable JAR carrying its own `tomcat-embed-core`. Use the build dependency tree/SBOM and safe startup logs to determine the actual version.
 
-### 31.2. Bước 2 — kiểm tra các HTTP listeners
+### 31.2. Step 2 — Check HTTP Listeners
 
 ~~~bash
 curl --silent --show-error --include \
@@ -1626,85 +1626,85 @@ curl --silent --show-error --include \
   http://127.0.0.1:9091/orders/lab/session/inspect
 ~~~
 
-Chỉ test trong lab nơi đã đăng ký SessionLabController. HTTP `404` có thể là sai path/route, còn `connection refused` phản ánh listener/network khác — phải phân biệt.
+Test only in a lab where `SessionLabController` is registered. Distinguish HTTP `404` (wrong path/route) from `connection refused` (listener/network issue).
 
-### 31.3. Bước 3 — xác minh Config binding và customizers
+### 31.3. Step 3 — Verify Config Binding and Customizers
 
-- Kiểm tra tên property theo Boot configuration metadata đúng version.
-- Xác nhận bean `WebServerFactoryCustomizer` nằm trong component scan.
-- Nếu có `@ConditionalOnProperty`, xem condition thực sự matched chưa.
-- Đọc startup logs và actuator config report **trong phạm vi được phép**.
-- Kiểm tra port, threads, valves và session behavior bằng test thực, không in credentials/keystores.
+- Verify property names against Boot configuration metadata for the exact version.
+- Confirm the `WebServerFactoryCustomizer` bean is inside component scan.
+- If using `@ConditionalOnProperty`, confirm the condition actually matched.
+- Read startup logs and actuator config reports **within authorized scope**.
+- Verify ports, threads, valves, and session behavior with real tests without printing credentials/keystores.
 
-Không expose `/actuator/env` công khai hoặc xuất tất cả configuration values để “debug”. Các endpoints ấy có thể chứa thông tin nhạy cảm.
+Never expose `/actuator/env` publicly or dump all configuration values just to "debug." Those endpoints can leak sensitive data.
 
-### 31.4. Bước 4 — kiểm tra lỗi/timeout
+### 31.4. Step 4 — Test Errors/Timeouts
 
-Trong staging, gửi request 200/404/500 giả và xem:
+In staging, send synthetic 200/404/500 requests and check:
 
-- Access log có entry, status/duration đúng không?
-- Có một hay hai entries?
-- Query/header canaries có bị ghi không?
-- Context/Engine Valve có xử lý các nhóm request theo thiết kế không?
-- Có lỗi trước Servlet mà Valve không quan sát được không?
-- Với async request, custom duration Valve có đo toàn bộ request không?
+- Does the access log record entries with accurate status/duration?
+- Are there one or two entries?
+- Are query/header canaries leaked?
+- Do Context/Engine Valves process the intended request groups?
+- Are there pre-Servlet errors that Valves miss?
+- For async requests, does a custom duration Valve measure the full request?
 
-Nếu cần correlation, dùng request ID do server sinh và được kiểm soát định dạng, không log full URL hoặc session ID.
+If correlation is needed, use a server-generated request ID with strict format validation rather than logging full URLs or session IDs.
 
-### 31.5. Bước 5 — xác minh session bằng browser thật
+### 31.5. Step 5 — Verify Sessions in a Real Browser
 
-Cookie `Secure`/`SameSite` behavior tùy browser và cross-site context; không chỉ dựa vào curl. Kiểm tra flow login/logout/refresh, redirects, iframe/SSO nếu có, Path/Domain và behavior khi một node bị rolling restart. Test cùng một browser session từ cả public ingress lẫn các routes liên quan.
+Cookie `Secure`/`SameSite` behavior depends on browsers and cross-site contexts; do not rely solely on `curl`. Test login/logout/refresh flows, redirects, iframes/SSO if used, `Path`/`Domain`, and behavior during a node rolling restart. Test one browser session across both public ingress and related routes.
 
-### 31.6. Bước 6 — kiểm tra performance và capacity
+### 31.6. Step 6 — Verify Performance and Capacity
 
-Một customizer chỉnh `maxThreads`/`maxConnections` có thể làm tình trạng saturation thay đổi. Đo cùng request workload:
+A customizer changing `maxThreads`/`maxConnections` can shift saturation behavior. Measure under a consistent request workload:
 
-- CPU quota/throttling và GC pause.
-- Connector busy threads, connection count, queue/rejections.
+- CPU quotas/throttling and GC pauses.
+- Connector busy threads, connection counts, queues/rejections.
 - JDBC/Redis connection pool pressure.
 - Session count/size/TTL.
-- p95/p99 latency và error rate.
+- p95/p99 latency and error rate.
 
-Không coi tăng thread pool là thành công chỉ vì CPU rảnh: các threads có thể chờ Redis/DB và tail latency xấu hơn.
+Do not declare raising the thread pool a success simply because CPU sits idle: threads may be waiting on Redis/DB while tail latency worsens.
 
-## 32. Runbook production khi thay Connector, Valve hoặc session policy
+## 32. Production Runbook When Changing Connectors, Valves, or Session Policy
 
-### 32.1. Trước khi thay đổi
+### 32.1. Before Making Changes
 
-1. Xác định môi trường và component owner: embedded Tomcat, ingress, Spring Security, Spring Session hay Redis.
-2. Chụp baseline: active listeners, JVM/Tomcat versions, session creation/expiry, p99 latency và errors.
-3. Ghi rõ mục tiêu thay đổi và **điều gì không được thay đổi** (ví dụ không mở thêm application routes ra Internet).
-4. Kiểm tra code/property sources để tránh duplicate Valves hoặc hai session Managers.
-5. Phân tích hậu quả với existing sessions, cookies, load balancer, clients và firewall rules.
-6. Chuẩn bị integration tests, canary rollout và rollback.
+1. Identify environment and component owner: embedded Tomcat, ingress, Spring Security, Spring Session, or Redis.
+2. Capture baseline: active listeners, JVM/Tomcat versions, session creation/expiry, p99 latency, and errors.
+3. Explicitly record the change goal and **what must not change** (e.g., do not expose extra app routes to the Internet).
+4. Audit code/property sources to avoid duplicate Valves or two session Managers.
+5. Analyze impact on existing sessions, cookies, load balancers, clients, and firewall rules.
+6. Prepare integration tests, canary rollout, and rollback.
 
-### 32.2. Khi thêm Connector
+### 32.2. When Adding a Connector
 
-- Bind đúng interface/port; không phải mọi `0.0.0.0` listener đều phù hợp.
-- Kiểm soát firewall/NetworkPolicy/Service/Ingress để không bypass auth/WAF.
-- Nếu HTTPS, test certificate, trust chain, SNI, protocol/ALPN.
-- Test primary và secondary ports ở cả traffic bình thường, lỗi 4xx/5xx và graceful shutdown.
-- Quan sát CPU/threads/connections khi traffic từ hai ports đến cùng Context.
+- Bind the right interface/port; not every `0.0.0.0` listener is appropriate.
+- Enforce firewall/NetworkPolicy/Service/Ingress rules so auth/WAF cannot be bypassed.
+- If HTTPS, test certificates, trust chains, SNI, and protocols/ALPN.
+- Test primary and secondary ports on normal traffic, 4xx/5xx errors, and graceful shutdown.
+- Monitor CPU/threads/connections when traffic hits the same Context from both ports.
 
-### 32.3. Khi thêm Valve
+### 32.3. When Adding a Valve
 
-- Xác định Engine/Host/Context scope.
-- Đảm bảo Valve thread-safe, không chặn request bằng I/O dài.
-- Kiểm tra next Valve được gọi và lỗi được truyền đúng.
-- Không viết headers/body/token ra logs.
-- Kiểm tra duplicate access logs, RemoteIpValve và forwarded-header filters.
-- Test request bị từ chối trước Context, async/error dispatch và HTTP/2 nếu liên quan.
+- Determine Engine/Host/Context scope.
+- Ensure the Valve is thread-safe and does not block requests with long I/O.
+- Verify the next Valve is invoked and errors propagate properly.
+- Do not write headers/bodies/tokens to logs.
+- Check for duplicate access logs, `RemoteIpValve`, and forwarded-header filters.
+- Test pre-Context rejected requests, async/error dispatches, and HTTP/2 if applicable.
 
-### 32.4. Khi đổi session
+### 32.4. When Changing Sessions
 
-- Kiểm tra hiện tại local hay shared store.
-- Tính ảnh hưởng của cookie name/path/domain: user có thể bị logout khi đổi, và session cũ có thể để lại cookie.
-- Tính ảnh hưởng của timeout với user activity, absolute auth lifetime và long-running flows.
-- Với Redis, đánh giá credentials/TLS, connection pool, TTL, HA, disaster recovery và serializer.
-- Test node failure/rolling deployment/session fixation protection.
-- Theo dõi session store latency, heap usage, active sessions và authentication errors.
+- Verify whether storage is currently local or shared.
+- Assess cookie name/path/domain impact: users may be logged out on change, and old sessions may leave cookies behind.
+- Assess timeout effects on user activity, absolute auth lifetime, and long-running flows.
+- With Redis, evaluate credentials/TLS, connection pools, TTL, HA, disaster recovery, and serializers.
+- Test node failures/rolling deployments/session fixation protection.
+- Monitor session store latency, heap usage, active sessions, and authentication errors.
 
-### 32.5. Trong canary
+### 32.5. During Canary
 
 ~~~mermaid
 flowchart TD
@@ -1717,17 +1717,17 @@ flowchart TD
     WIDEN --> FINAL[Verify whole fleet and document]
 ~~~
 
-Đừng chỉ kiểm tra canary HTTP 200 rồi cho 100% traffic. Một thay đổi cookie/forwarded-header có thể gây lỗi chỉ trong login/cross-site flows; một additional Connector có thể tạo bypass route chỉ khi mạng thật có đường đến port phụ.
+Do not check only canary HTTP 200 and then push 100% of traffic. A cookie/forwarded-header change may fail only in login/cross-site flows; an additional Connector may create a bypass route only when real network paths reach the secondary port.
 
-### 32.6. Nếu phải rollback
+### 32.6. If Rollback Is Required
 
-Rollback code/properties không tự khôi phục sessions bị invalidate hoặc schema của Redis session data đã đổi. Khi migration session store, cần có chiến lược compatibility, session drain/expiry, hoặc chủ động chấp nhận re-login với truyền thông phù hợp.
+Rolling back code/properties does not restore invalidated sessions or changed Redis session schemas. When migrating session stores, plan compatibility, session drain/expiry, or an intentional re-login with proper communication.
 
-Với secondary Connector, rollback phải đồng thời xem **Service/Ingress/NetworkPolicy/Firewall** để không để một port cũ exposed khi app đã đổi. Với TLS, credential/certificate rotation có lifecycle riêng.
+For secondary Connectors, rollback must simultaneously review **Service/Ingress/NetworkPolicy/Firewall** rules so no stale port stays exposed after app changes. For TLS, credential/certificate rotation follows its own lifecycle.
 
 ### 32.7. Postmortem
 
-Ghi lại:
+Record:
 
 ~~~text
 Change: Add additional Connector 9091
@@ -1738,150 +1738,150 @@ Mitigation: Close network access to 9091 and remove listener
 Preventive control: Integration test and network security review
 ~~~
 
-Đây là tình huống **giả lập**. Với incident thật, thêm timeline, source evidence, affected users, credentials/log handling và kế hoạch sửa bền vững.
+This is a **simulated** scenario. For a real incident, add timeline, source evidence, affected users, credential/log handling, and durable remediation plans.
 
-## 33. Các anti-pattern cần tránh
+## 33. Anti-Patterns to Avoid
 
-**Anti-pattern 1 — thêm Connector rồi mặc định nó chỉ phục vụ một URL.**  
-Additional Connector thuộc cùng server và có thể truy cập cùng Context/routes. Dùng network controls và management context đúng cấu trúc.
+**Anti-pattern 1 — Adding a Connector and assuming it serves only one URL.**  
+An additional Connector belongs to the same server and can reach the same Context/routes. Use network controls and a proper management context.
 
-**Anti-pattern 2 — dùng `setScheme("https")` để “bật TLS”.**  
-Đặt scheme không tự tạo SSLHostConfig/certificate/handshake. Phải cấu hình HTTPS thật và test.
+**Anti-pattern 2 — Using `setScheme("https")` to "enable TLS."**  
+Setting scheme creates neither `SSLHostConfig`, certificates, nor handshakes. Configure real HTTPS and test it.
 
-**Anti-pattern 3 — copy `server.xml` hoặc `context.xml` của bản Tomcat ngoài cạnh JAR.**  
-Spring Boot embedded không tự đọc toàn bộ file ấy; áp qua properties/API.
+**Anti-pattern 3 — Copying external `server.xml` or `context.xml` next to the JAR.**  
+Embedded Spring Boot does not automatically read those files; configure via properties/API.
 
-**Anti-pattern 4 — đăng ký cùng một AccessLogValve hai lần.**  
-Khi có `server.tomcat.accesslog.enabled=true` cùng một customizer thêm Valve, có thể ghi trùng entries và tăng overhead/leakage risk.
+**Anti-pattern 4 — Registering the same `AccessLogValve` twice.**  
+Combining `server.tomcat.accesslog.enabled=true` with a customizer adding a Valve can duplicate log entries and raise overhead/leakage risk.
 
-**Anti-pattern 5 — bật `server.forward-headers-strategy=native` rồi lại thêm RemoteIpValve không kiểm tra.**  
-Double processing/trust mismatch có thể làm sai scheme/IP/redirect/security.
+**Anti-pattern 5 — Enabling `server.forward-headers-strategy=native` and adding an unchecked `RemoteIpValve`.**  
+Double processing/trust mismatches can break scheme/IP/redirects/security.
 
-**Anti-pattern 6 — tin mọi `X-Forwarded-For`.**  
-Header từ client không phải danh tính thật; chỉ tin trusted proxy sau khi ingress strip/overwrite.
+**Anti-pattern 6 — Trusting all `X-Forwarded-For` headers.**  
+Client-supplied headers are not true identity; trust only trusted proxies after ingress strips/overwrites incoming headers.
 
-**Anti-pattern 7 — dùng Valve thay Spring Security filter chain.**  
-Tomcat Valve không tự tích hợp chính xác session authentication, CSRF, MVC routes và method-level authorization.
+**Anti-pattern 7 — Replacing Spring Security's filter chain with a Valve.**  
+A Tomcat Valve does not automatically integrate with session auth, CSRF, MVC routes, and method-level authorization.
 
-**Anti-pattern 8 — log `Cookie` hoặc `Set-Cookie` để điều tra session.**  
-Session ID là credential nhạy cảm; dùng request ID và trạng thái an toàn thay thế.
+**Anti-pattern 8 — Logging `Cookie` or `Set-Cookie` to debug sessions.**  
+Session IDs are sensitive credentials; use request IDs and safe state flags instead.
 
-**Anti-pattern 9 — thay session timeout trong Controller sau khi user gặp lỗi.**  
-Timeout trong `ServletContext` chỉ đặt trong initialization; per-session `setMaxInactiveInterval` ảnh hưởng toàn bộ session, không chỉ một endpoint.
+**Anti-pattern 9 — Changing session timeout inside a Controller after a user hits an error.**  
+`ServletContext` timeout can only be set during initialization; per-session `setMaxInactiveInterval` alters the entire session, not just one endpoint.
 
-**Anti-pattern 10 — coi `session.persistent=true` là chia sẻ phiên giữa replicas.**  
-Local persistence có thể chỉ tồn tại ở một node/volume, không tự tạo HA.
+**Anti-pattern 10 — Treating `session.persistent=true` as cross-replica session sharing.**  
+Local persistence may live on one node/volume only and provides no HA.
 
-**Anti-pattern 11 — lưu một Object graph lớn trong HttpSession.**  
-Làm tăng live heap, GC, network serialization và Redis memory khi dùng shared store.
+**Anti-pattern 11 — Storing large object graphs in `HttpSession`.**  
+This inflates live heap, GC, network serialization, and Redis memory on shared stores.
 
-**Anti-pattern 12 — SessionCookieConfig.setSecure(false) vì proxy dùng HTTP backend.**  
-Public HTTPS browser vẫn cần `Secure`. Hãy xác nhận trust/forwarding và cookie semantics thay vì bỏ bảo vệ.
+**Anti-pattern 12 — `SessionCookieConfig.setSecure(false)` because the proxy uses HTTP backend.**  
+Public HTTPS browsers still need `Secure`. Fix trust/forwarding and cookie semantics rather than stripping protection.
 
-**Anti-pattern 13 — SameSite=None nhưng không có Secure hoặc CSRF defense.**  
-Nhiều browsers yêu cầu Secure cho None; nó còn cho phép cross-site sending theo policy.
+**Anti-pattern 13 — `SameSite=None` without `Secure` or CSRF defenses.**  
+Most browsers require `Secure` for `None`, and it permits cross-site sending per policy.
 
-**Anti-pattern 14 — đặt session ID vào URL khi browser tắt cookie.**  
-URL rewriting có thể lộ qua history/Referer/access logs và analytics.
+**Anti-pattern 14 — Putting session IDs in URLs when browsers disable cookies.**  
+URL rewriting leaks via history/`Referer`/access logs and analytics.
 
-**Anti-pattern 15 — xem Tomcat Session Manager và Spring Session repository là cùng một store.**  
-Hai layers có lifecycle/metrics khác nhau; đọc container Manager trực tiếp có thể không thấy state mà Spring Session filter quản lý.
+**Anti-pattern 15 — Treating Tomcat's Session `Manager` and Spring Session's repository as the same store.**  
+The two layers have different lifecycles/metrics; reading the container `Manager` directly may miss state managed by Spring Session's filter.
 
-**Anti-pattern 16 — tạo thêm TomcatServletWebServerFactory bean mà không biết effect.**  
-Khai báo factory bean tùy chỉnh có thể thay auto-configured factory hoặc làm thiếu các default/auto-customizers nếu không được áp đúng. Ưu tiên `WebServerFactoryCustomizer` cho chỉnh sửa nhỏ.
+**Anti-pattern 16 — Declaring a custom `TomcatServletWebServerFactory` bean without understanding its impact.**  
+Custom factory beans can replace the auto-configured factory or omit defaults/auto-customizers unless handled properly. Prefer `WebServerFactoryCustomizer` for small adjustments.
 
-**Anti-pattern 17 — tăng maxThreads để chữa Redis outage.**  
-Số threads chờ sẽ tăng; cần store recovery, timeout/circuit breaking và bounded concurrency.
+**Anti-pattern 17 — Raising `maxThreads` to fix a Redis outage.**  
+Blocked threads simply pile up; fix store recovery, timeouts/circuit breaking, and bounded concurrency.
 
-**Anti-pattern 18 — tin config file thay cho runtime test.**  
-Một property sai tên vẫn có thể khiến app dùng default; xác minh listener, Servlet behavior, cookie và metrics.
+**Anti-pattern 18 — Trusting config files over runtime tests.**  
+A misspelled property still leaves the app on defaults; verify listeners, Servlet behavior, cookies, and metrics.
 
-## 34. Checklist production
+## 34. Production Checklist
 
-### 34.1. Version và sở hữu cấu hình
+### 34.1. Versions and Configuration Ownership
 
-- [ ] Xác định Spring Boot, embedded Tomcat, JDK/Jakarta Servlet versions thực sự có trong artifact.
-- [ ] Biết ứng dụng dùng embedded Tomcat, không phải Netty/Jetty/Undertow hoặc external WAR deployment.
-- [ ] Đối chiếu `server.tomcat.*` và `server.servlet.session.*` với configuration metadata của Boot version thật.
-- [ ] Phân biệt property của Spring Boot với code tùy chỉnh Tomcat và config của ingress/load balancer.
-- [ ] Không trông chờ `server.xml`/`context.xml` của một Tomcat standalone khác tự hiệu lực trong executable JAR.
-- [ ] Mỗi cổng, Valve, session policy có một **source of truth** và owner rõ.
-- [ ] Không có customizers đăng ký trùng hoặc thay đổi cùng setting không kiểm soát.
+- [ ] Verified actual Spring Boot, embedded Tomcat, and JDK/Jakarta Servlet versions inside the artifact.
+- [ ] Confirmed the app uses embedded Tomcat, not Netty/Jetty/Undertow or external WAR deployment.
+- [ ] Cross-checked `server.tomcat.*` and `server.servlet.session.*` against configuration metadata of the exact Boot version.
+- [ ] Separated Spring Boot properties from custom Tomcat Java code and ingress/load balancer config.
+- [ ] Not expecting `server.xml`/`context.xml` from a standalone Tomcat to apply to an executable JAR.
+- [ ] Every port, Valve, and session policy has a clear **source of truth** and owner.
+- [ ] No duplicate customizers or conflicting overrides on the same setting.
 
-### 34.2. Connector và TLS
+### 34.2. Connectors and TLS
 
-- [ ] Port chính và bổ sung được xác minh qua OS listener, HTTP request và metrics.
-- [ ] Additional Connector được giới hạn bind address/network policy; không bypass ingress security.
-- [ ] Có lý do vận hành rõ cho extra listener; không dùng nó để giả định chỉ mở management endpoints.
-- [ ] TLS được terminate ở lớp có thẩm quyền, certificate/key không nằm trong source logs.
-- [ ] Nếu dùng embedded HTTPS, SSLHostConfig/keystore/cipher/ALPN được kiểm tra bằng handshake thực.
-- [ ] HTTP/2 được kiểm chứng negotiated protocol, không chỉ một `enabled` property.
-- [ ] Timeouts của Connector, proxy, JDBC/Redis/HTTP client được phân biệt theo đúng tầng.
-- [ ] Đo `maxThreads`/`maxConnections`/`acceptCount` với CPU/DB capacity, không tăng vô điều kiện.
-- [ ] Có kế hoạch rolling restart, readiness và graceful drain cho Connector changes.
+- [ ] Primary and additional ports verified via OS listeners, HTTP requests, and metrics.
+- [ ] Additional Connectors have restricted bind addresses/network policies and cannot bypass ingress security.
+- [ ] Clear operational justification exists for any extra listener; never assume it serves only management endpoints.
+- [ ] TLS terminates at the authoritative layer with certs/keys kept out of source and logs.
+- [ ] If using embedded HTTPS, `SSLHostConfig`/keystore/ciphers/ALPN are verified by real handshakes.
+- [ ] HTTP/2 verified via negotiated protocol, not just an `enabled` property.
+- [ ] Timeouts across Connector, proxy, and JDBC/Redis/HTTP clients are distinct by layer.
+- [ ] `maxThreads`/`maxConnections`/`acceptCount` calibrated against CPU/DB capacity, never raised blindly.
+- [ ] Rolling restart, readiness, and graceful drain plans cover Connector changes.
 
-### 34.3. Valve và proxy headers
+### 34.3. Valves and Proxy Headers
 
-- [ ] Biết cấp Engine/Host/Context của từng Valve và thứ tự thực thi.
-- [ ] Không duplicate AccessLogValve hoặc forwarded-header processing.
-- [ ] `RemoteIpValve`/framework strategy dùng trusted proxy list đúng network topology.
-- [ ] Ingress strip/overwrite headers do client tự gửi khi chúng không đáng tin.
-- [ ] Test scheme, remote address, redirect URL và Secure cookie qua HTTPS ingress.
-- [ ] Access log không chứa tokens, request query, Authorization, Cookie hoặc Set-Cookie.
-- [ ] Custom Valve thread-safe và không giữ per-request state trong shared fields.
-- [ ] Custom Valve không tự tạo bottleneck I/O; xử lý lỗi và `getNext()` đúng.
-- [ ] Đối với app authn/authz, sử dụng Spring Security thay cho Valve tự chế.
-- [ ] Hiểu giới hạn quan sát đối với lỗi trước Servlet/Context hoặc async completion.
+- [ ] Engine/Host/Context scope and execution order of every Valve are documented.
+- [ ] No duplicate `AccessLogValve` or forwarded-header processing.
+- [ ] `RemoteIpValve`/framework strategy uses a trusted proxy list matching network topology.
+- [ ] Ingress strips/overwrites untrusted client-supplied headers.
+- [ ] Verified scheme, remote address, redirect URLs, and `Secure` cookies via HTTPS ingress.
+- [ ] Access logs contain no tokens, request queries, `Authorization`, `Cookie`, or `Set-Cookie`.
+- [ ] Custom Valves are thread-safe with no per-request state in shared fields.
+- [ ] Custom Valves introduce no I/O bottlenecks and handle errors plus `getNext()` properly.
+- [ ] Application authn/authz uses Spring Security rather than homemade Valves.
+- [ ] Visibility limits for pre-Servlet/Context rejections and async completion are understood.
 
-### 34.4. Session và cookie
+### 34.4. Sessions and Cookies
 
-- [ ] `server.servlet.session.timeout` được đo actual và hiểu là inactivity timeout.
-- [ ] Biết Servlet Context timeout dùng phút, `HttpSession.setMaxInactiveInterval` dùng giây.
-- [ ] `Cookie` name, Domain, Path, HttpOnly, Secure và SameSite phù hợp public URLs.
-- [ ] Flow login/logout/refresh/SSO được kiểm thử bằng browser, không chỉ curl.
-- [ ] Session ID được rotate khi authentication theo security framework.
-- [ ] Logout invalidate đúng state và credentials liên quan, không chỉ gửi cookie expired.
-- [ ] URL rewriting không làm lộ session ID vào URL/access logs.
-- [ ] Không đưa session ID/PII vào logs, traces, metrics labels.
-- [ ] Hạn chế session object graph và tránh mutable data race/concurrent updates.
-- [ ] Xác định local Tomcat Manager hay Spring Session; không nhầm hai layers.
-- [ ] Có quyết định rõ về sticky routing, shared session store hoặc stateless design.
-- [ ] Với Spring Session/Redis: TTL, TLS/auth, outage/failover, serialization compatibility được thử.
-- [ ] Persistence local (nếu bật) có storage permissions và không bị hiểu nhầm là HA.
-- [ ] Rolling deployments kiểm tra session continuity hoặc chủ động chấp nhận re-login.
+- [ ] `server.servlet.session.timeout` is measured and understood as inactivity timeout.
+- [ ] Know Servlet Context timeout uses minutes while `HttpSession.setMaxInactiveInterval` uses seconds.
+- [ ] Cookie name, `Domain`, `Path`, `HttpOnly`, `Secure`, and `SameSite` match public URLs.
+- [ ] Login/logout/refresh/SSO flows tested in real browsers, not just `curl`.
+- [ ] Session ID rotates on authentication via the security framework.
+- [ ] Logout invalidates state and related credentials, not merely sending an expired cookie.
+- [ ] URL rewriting does not leak session IDs into URLs/access logs.
+- [ ] Session IDs/PII never enter logs, traces, or metric labels.
+- [ ] Session object graphs are kept small, avoiding mutable data races/concurrent edits.
+- [ ] Explicitly distinguished local Tomcat `Manager` vs. Spring Session without mixing layers.
+- [ ] Clear decision made among sticky routing, shared session store, or stateless design.
+- [ ] With Spring Session/Redis: TTL, TLS/auth, outages/failover, and serialization compatibility are tested.
+- [ ] Local persistence (if enabled) has proper storage permissions and is not mistaken for HA.
+- [ ] Rolling deployments verify session continuity or intentionally plan for re-login.
 
-### 34.5. Observability, testing và release
+### 34.5. Observability, Testing, and Release
 
-- [ ] Có request latency p95/p99, errors, connector/thread metrics và session/store metrics.
-- [ ] Test startup khi port đã có process khác sử dụng, lỗi SSL và forwarded-header spoofing.
-- [ ] Test primary/secondary connectors có cùng app routes và giới hạn exposure đúng.
-- [ ] Test session create/inspect/expire/invalidate mà không ghi ID vào output.
-- [ ] Test nhiều nodes, node shutdown, Redis outage và serializer upgrade.
-- [ ] Test duplicate Valve/logging và absence of sensitive query/header values.
-- [ ] Test Servlet filter registration/dispatcher/async behavior tương ứng.
-- [ ] Có staging/canary rollout, baseline metrics, criteria dừng và rollback.
-- [ ] Patch embedded Tomcat dependency theo support/CVE policy, không chỉ nâng standalone Tomcat ngoài.
-- [ ] Production không expose lab session Controller, heapdump/env/manager endpoints hoặc extra listener trái phép.
+- [ ] Collecting p95/p99 request latency, errors, connector/thread metrics, and session/store metrics.
+- [ ] Tested startup port conflicts, SSL errors, and forwarded-header spoofing.
+- [ ] Verified primary/secondary connectors serve expected app routes with proper exposure limits.
+- [ ] Tested session create/inspect/expire/invalidate without leaking IDs in output.
+- [ ] Tested multi-node, node shutdown, Redis outage, and serializer upgrades.
+- [ ] Tested for duplicate Valves/logging and absence of sensitive query/header values.
+- [ ] Tested Servlet filter registration/dispatcher/async behavior.
+- [ ] Staging/canary rollout, baseline metrics, stop criteria, and rollback exist.
+- [ ] Embedded Tomcat dependency patched per support/CVE policy, not just standalone external Tomcat.
+- [ ] Production exposes no lab session Controllers, heapdump/env/manager endpoints, or unauthorized extra listeners.
 
-## 35. Tóm tắt kiến trúc và những nguyên tắc quyết định
+## 35. Architectural Summary and Decision Principles
 
-### 35.1. Chọn công cụ phù hợp
+### 35.1. Choosing the Right Tool
 
-| Nhu cầu | Phương án ưu tiên | Chỉ chuyển sang API khi |
+| Need | Preferred Option | Drop to API Only When |
 |---|---|---|
-| Đổi HTTP port | `server.port` | Cần additional Connector hoặc special protocol |
-| Chỉnh worker threads | `server.tomcat.threads.*` | Có shared/custom Executor đặc biệt |
-| HTTPS listener chính | `server.ssl.*`/SSL Bundle | Cần cấu hình SSLHostConfig nhiều hosts/certs phức tạp |
-| Forwarded headers | `server.forward-headers-strategy` + trusted ingress | Cần RemoteIpValve với trust policy cụ thể |
-| Access logging | `server.tomcat.accesslog.*` | Cần context/engine placement hoặc custom attributes |
-| Business request handling | Servlet Filter/Spring MVC/Spring Security | Thực sự cần container-level Valve behavior |
-| Session timeout | `server.servlet.session.timeout` | Cần per-session `setMaxInactiveInterval` |
-| Cookie Secure/HttpOnly/SameSite | `server.servlet.session.cookie.*` | Có requirement Tomcat-specific cookie processing |
-| Session create/invalidate | Servlet/Spring Security lifecycle | Có integration đặc thù được review |
-| Session HA | Spring Session/external store hoặc stateless design | Legacy Tomcat cluster requirement đã chứng minh |
-| Management endpoints | Actuator với security | Cần Tomcat-specific management sâu |
+| Change HTTP port | `server.port` | An additional Connector or special protocol is needed |
+| Tune worker threads | `server.tomcat.threads.*` | A special shared/custom Executor is used |
+| Primary HTTPS listener | `server.ssl.*`/SSL Bundle | Complex multi-host/multi-cert `SSLHostConfig` is needed |
+| Forwarded headers | `server.forward-headers-strategy` + trusted ingress | `RemoteIpValve` with specific trust policy is needed |
+| Access logging | `server.tomcat.accesslog.*` | Engine/Context placement or custom attributes are needed |
+| Business request handling | Servlet Filter/Spring MVC/Spring Security | Container-level Valve behavior is genuinely required |
+| Session timeout | `server.servlet.session.timeout` | Per-session `setMaxInactiveInterval` is needed |
+| Cookie `Secure`/`HttpOnly`/`SameSite` | `server.servlet.session.cookie.*` | Tomcat-specific cookie processing is required |
+| Session create/invalidate | Servlet/Spring Security lifecycle | Specific reviewed integration is required |
+| Session HA | Spring Session/external store or stateless design | Proven legacy Tomcat cluster requirement |
+| Management endpoints | Secured Actuator | Deep Tomcat-specific management is required |
 
-### 35.2. Dòng chảy của một thay đổi cấu hình
+### 35.2. Flow of a Configuration Change
 
 ~~~mermaid
 flowchart TD
@@ -1898,32 +1898,32 @@ flowchart TD
     T --> CAN[Canary rollout with rollback]
 ~~~
 
-### 35.3. Ba kết luận cần nhớ
+### 35.3. Three Key Conclusions
 
-**Thứ nhất — Connector không phải webapp.** Thêm Connector 9091 vào embedded Tomcat có thể mở **cùng routes** qua một port mới. TLS, bind address, access policies và timeouts cần được kiểm tra từng Connector; không lấy extra listener làm ranh giới an ninh mặc định.
+**First — A Connector is not a webapp.** Adding Connector 9091 to embedded Tomcat can expose **the exact same routes** over a new port. TLS, bind addresses, access policies, and timeouts must be checked per Connector; never treat an extra listener as a default security boundary.
 
-**Thứ hai — Valve không phải Filter.** Valve nằm trong Catalina pipeline (Engine, Host hoặc Context), còn Servlet Filter thuộc webapp/framework. Dùng `AccessLogValve`/`RemoteIpValve` khi đúng mục đích, tránh duplicate configuration và tin forwarded headers giả; giữ application authorization ở Spring Security.
+**Second — A Valve is not a Filter.** Valves reside in the Catalina pipeline (Engine, Host, or Context), while Servlet Filters belong to the webapp/framework. Use `AccessLogValve`/`RemoteIpValve` purposefully, avoiding duplicate configs and trusting spoofed forwarded headers; keep application authorization in Spring Security.
 
-**Thứ ba — session cookie không phải session store.** Cookie thường chứa session identifier; dữ liệu ở Tomcat Manager hoặc Spring Session repository. Các Connector trong một JVM có thể truy cập cùng Context/Manager, nhưng các JVM replicas không tự có chung sessions. Cookie flags, expiration, session fixation, shared storage và failover là những quyết định tách biệt cần kiểm thử.
+**Third — A session cookie is not a session store.** Cookies usually carry only the session identifier; data lives in the Tomcat `Manager` or Spring Session repository. Connectors in one JVM can reach the same Context/`Manager`, yet separate JVM replicas do not share sessions automatically. Cookie flags, expiration, session fixation, shared storage, and failover are distinct architectural decisions requiring testing.
 
-Việc cấu hình chỉ hoàn thành khi **runtime đã chứng minh đúng hành vi** qua listener inspection, HTTP tests, cookie/TTL checks, JMX/metrics và security review. Chỉnh một property mà chưa quan sát được tác động không phải là xác nhận vận hành thành công.
+Configuration is complete only when **runtime proves the intended behavior** via listener inspection, HTTP tests, cookie/TTL checks, JMX/metrics, and security review. Editing a property without observing its effect is not operational verification.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat — HTTP Connector Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): Connector, thread/connection limits, TLS và timeouts.
-- [Apache Tomcat — Valve Component](https://tomcat.apache.org/tomcat-10.1-doc/config/valve.html): AccessLogValve, RemoteIpValve, Engine/Host/Context pipeline.
-- [Apache Tomcat — Manager Component](https://tomcat.apache.org/tomcat-10.1-doc/config/manager.html): StandardManager, persistence và session management.
-- [Apache Tomcat — Context Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): Context, session cookie, CookieProcessor và application resources.
-- [Apache Tomcat — Executor Component](https://tomcat.apache.org/tomcat-10.1-doc/config/executor.html): request worker threads và shared Executor.
-- [Jakarta Servlet Specification](https://jakarta.ee/specifications/servlet/): session APIs, tracking, listeners, session cookie config và filter lifecycle.
+- [Apache Tomcat — HTTP Connector Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): Connectors, thread/connection limits, TLS, and timeouts.
+- [Apache Tomcat — Valve Component](https://tomcat.apache.org/tomcat-10.1-doc/config/valve.html): `AccessLogValve`, `RemoteIpValve`, Engine/Host/Context pipeline.
+- [Apache Tomcat — Manager Component](https://tomcat.apache.org/tomcat-10.1-doc/config/manager.html): `StandardManager`, persistence, and session management.
+- [Apache Tomcat — Context Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): Context, session cookies, `CookieProcessor`, and application resources.
+- [Apache Tomcat — Executor Component](https://tomcat.apache.org/tomcat-10.1-doc/config/executor.html): request worker threads and shared Executors.
+- [Jakarta Servlet Specification](https://jakarta.ee/specifications/servlet/): session APIs, tracking, listeners, session cookie config, and filter lifecycle.
 - [Spring Boot — Embedded Web Servers](https://docs.spring.io/spring-boot/reference/web/servlet.html#web.servlet.embedded-container): Tomcat customization, embedded servlet container configuration.
 - [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html): `server.tomcat.*`, `server.servlet.session.*`, `server.ssl.*`.
-- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): property sources, precedence và environment binding.
-- [Spring Boot — Actuator](https://docs.spring.io/spring-boot/reference/actuator/index.html): management ports, health, metrics và endpoint exposure.
-- [Spring Boot — Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html): lifecycle/draining khi deploy process.
-- [Spring Session — Reference](https://docs.spring.io/spring-session/reference/): HttpSession integration, Redis-backed sessions, expiration và repository behavior.
+- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): property sources, precedence, and environment binding.
+- [Spring Boot — Actuator](https://docs.spring.io/spring-boot/reference/actuator/index.html): management ports, health, metrics, and endpoint exposure.
+- [Spring Boot — Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html): lifecycle/draining during process deploys.
+- [Spring Session — Reference](https://docs.spring.io/spring-session/reference/): `HttpSession` integration, Redis-backed sessions, expiration, and repository behavior.
 - [Spring Security — Session Management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html): session fixation, session creation, concurrent sessions, logout.
-- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): cookie security, session identifiers, renewal và expiration.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): không ghi session IDs, cookies, secrets vào logs.
+- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): cookie security, session identifiers, renewal, and expiration.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): never log session IDs, cookies, or secrets.
 
-Các mã, địa chỉ, port, timeout, regex proxy, credential placeholders và metrics trong bài là **ví dụ học tập**, không phải cấu hình đã được kiểm chứng trên hạ tầng cụ thể. Trước khi áp dụng, đối chiếu **Spring Boot/Tomcat/JDK/Servlet versions, ingress topology, TLS policy, security configuration và session store đang sử dụng**. Bài học không thực hiện học thuật Content QA/refactor sau khi viết; bước rà soát chuyên môn độc lập sẽ thực hiện theo quy trình tạo nội dung của module.
+Code, addresses, ports, timeouts, proxy regexes, credential placeholders, and metrics in this lesson are **educational examples**, not configs verified on specific infrastructure. Before applying, verify against your **Spring Boot/Tomcat/JDK/Servlet versions, ingress topology, TLS policy, security configuration, and session store**. This lesson did not undergo academic Content QA/refactoring after writing; independent subject-matter review will be performed per the module's content creation workflow.

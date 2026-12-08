@@ -1,32 +1,32 @@
-# Thứ tự xây dựng phụ thuộc và điều kiện hoàn tất khởi tạo
+# Dependency Construction Order and Initialization Completion Conditions
 
-## 1. Object graph là gì và vì sao thứ tự khởi tạo quan trọng?
+## 1. What Is an Object Graph and Why Does Construction Order Matter?
 
-Trong **Dependency Injection (DI)**, một đối tượng nhận các phụ thuộc qua constructor hoặc phương thức, còn việc tạo và lắp ghép các đối tượng được tổ chức bên ngoài. Tập hợp các đối tượng và mối quan hệ phụ thuộc giữa chúng được gọi là **object graph** (đồ thị đối tượng).
+In **Dependency Injection (DI)**, an object receives its dependencies through its constructor or methods, while object creation and wiring are organized outside the object. The set of objects and the dependency relationships between them is called an **object graph**.
 
-Hãy xét một luồng nhận đơn hàng:
+Consider an order intake flow:
 
-- `OrderController` tiếp nhận yêu cầu.
-- `OrderService` thực hiện quy tắc nghiệp vụ.
-- `OrderPolicy` kiểm tra điều kiện đơn hàng.
-- `OrderStore` ghi dữ liệu.
-- `AuditLog` ghi sự kiện.
+- `OrderController` accepts the incoming request.
+- `OrderService` executes business rules.
+- `OrderPolicy` validates order conditions.
+- `OrderStore` persists data.
+- `AuditLog` records events.
 
-`OrderController` không thể được tạo đúng hợp đồng nếu thiếu `OrderService`; `OrderService` lại cần `OrderPolicy`, `OrderStore` và `AuditLog`. Vì vậy, **thứ tự lắp ghép phải tuân theo các quan hệ phụ thuộc**: xây dựng đối tượng được cần đến trước khi truyền nó cho đối tượng sử dụng.
+`OrderController` cannot be constructed according to its contract without `OrderService`; `OrderService` in turn needs `OrderPolicy`, `OrderStore`, and `AuditLog`. Therefore, **wiring order must follow the dependency relationships**: build the required objects before passing them to the object that uses them.
 
-Bài này thuộc chương **Đồ thị đối tượng** của module **DEPENDENCY_INJECTION**. Mục tiêu là xây dựng đồ thị bằng Java thuần, biết khi nào việc khởi tạo được xem là hoàn tất, xử lý thất bại giữa chừng và xác định điểm sẵn sàng chuyển giao ứng dụng cho nơi sử dụng, trước khi cân nhắc tự động hóa bằng DI container.
+This lesson belongs to the **Object Graph** chapter of the **DEPENDENCY_INJECTION** module. The goal is to build the graph in plain Java, know when initialization is considered complete, handle mid-construction failures, and identify the point where the application is ready to hand over to callers, before considering automation with a DI container.
 
-**Một nguyên tắc cơ bản:** nếu `A` nhận `B` qua constructor, `B` phải có sẵn trước khi gọi constructor của `A`. Tuy nhiên, việc phụ thuộc đã được tạo xong **không đồng nghĩa** nó chắc chắn còn hoạt động tốt khi sử dụng về sau; đây là hai cam kết khác nhau.
+**A fundamental rule:** if `A` receives `B` via its constructor, `B` must be available before calling `A`'s constructor. However, the fact that a dependency has finished being created **does not mean** it is guaranteed to keep working properly when used later; those are two different guarantees.
 
-## 2. Đọc đồ thị phụ thuộc: nút, cạnh, chiều mũi tên
+## 2. Reading a Dependency Graph: Nodes, Edges, Arrow Direction
 
-Trong mô hình dùng ở bài này:
+In the model used in this lesson:
 
-- **Nút** là một đối tượng hoặc thành phần cần khởi tạo.
-- **Cạnh `A → B`** nghĩa là *A phụ thuộc vào B*, tức A cần B để được tạo hoặc thực hiện hành vi.
-- **Đường đi phụ thuộc** biểu diễn các tầng phải được chuẩn bị trước khi có thể xây dựng đối tượng phía trên.
+- A **node** is an object or component that needs to be initialized.
+- An **edge `A → B`** means *A depends on B*, i.e., A needs B in order to be constructed or perform its behavior.
+- A **dependency path** represents the layers that must be prepared before the upper object can be built.
 
-Ví dụ:
+For example:
 
 ~~~mermaid
 flowchart TB
@@ -38,87 +38,87 @@ flowchart TB
     Audit --> WriterB["BufferedWriter: events.log"]
 ~~~
 
-Đồ thị dùng **chiều “bên sử dụng → bên được sử dụng”**. Do đó, khi diễn giải **thứ tự xây dựng**, ta đi từ các nút ở cuối đường phụ thuộc lên đầu: mở writer, xây adapter, tạo policy, tạo service và cuối cùng tạo controller.
+The graph uses the **"consumer → dependency" direction**. Accordingly, when interpreting **construction order**, we walk from the nodes at the end of the dependency path upward: open writers, build adapters, create policy, create service, and finally create controller.
 
-Lưu ý rằng không phải mọi cặp nút đều có quan hệ thứ tự. Chẳng hạn `OrderPolicy` và `FileOrderStore` độc lập với nhau nên có thể được tạo theo bất kỳ thứ tự nào, miễn là cả hai tồn tại trước khi tạo `OrderService`.
+Note that not every pair of nodes has an ordering relationship. For instance, `OrderPolicy` and `FileOrderStore` are independent of each other and can be created in either order, as long as both exist before `OrderService` is created.
 
-Không nên nhầm **đồ thị phụ thuộc ở mức kiểu** với **các instance đang tồn tại**: cùng một interface `OrderStore` có thể được hiện thực bởi nhiều adapter, và cùng một instance có thể được chia sẻ cho nhiều service. Đồ thị lúc chạy cần phản ánh chính xác đối tượng **được tạo, chia sẻ và sở hữu vòng đời** nào.
+Do not confuse a **type-level dependency graph** with **live instances**: the same `OrderStore` interface can be implemented by multiple adapters, and the same instance can be shared across multiple services. The runtime graph must accurately reflect which objects are **created, shared, and lifecycle-owned**.
 
-## 3. Thứ tự hợp lệ là thứ tự topo, không nhất thiết là một danh sách cố định
+## 3. A Valid Order Is a Topological Order, Not Necessarily One Fixed List
 
-Khi đồ thị có hướng **không chứa chu trình** (Directed Acyclic Graph – DAG), ta có thể xây dựng theo **thứ tự topo**: mỗi phụ thuộc trực tiếp phải được tạo trước thành phần sử dụng nó.
+When a directed graph **contains no cycles** (Directed Acyclic Graph – DAG), it can be constructed in **topological order**: every direct dependency must be created before the component that uses it.
 
-Với sơ đồ ở trên, một thứ tự hợp lệ là:
+For the diagram above, one valid order is:
 
-1. Xác thực cấu hình đầu vào và tạo `OrderPolicy`.
-2. Mở writer cho `orders.csv`, tạo `FileOrderStore`.
-3. Mở writer cho `events.log`, tạo `FileAuditLog`.
-4. Tạo `OrderService` bằng cách truyền ba phụ thuộc đã có.
-5. Tạo `OrderController` bằng cách truyền `OrderService`.
-6. Trả về một `ApplicationGraph` hoàn chỉnh cho phần khởi động ứng dụng.
+1. Validate input configuration and create `OrderPolicy`.
+2. Open the writer for `orders.csv` and create `FileOrderStore`.
+3. Open the writer for `events.log` and create `FileAuditLog`.
+4. Create `OrderService` by passing the three ready dependencies.
+5. Create `OrderController` by passing `OrderService`.
+6. Return a complete `ApplicationGraph` to the application startup code.
 
-Nếu bước 2 và 3 đổi chỗ, thứ tự vẫn hợp lệ vì hai nhánh độc lập. Quan trọng là giữ đúng điều kiện **“phụ thuộc đã sẵn có trước khi gọi constructor cần nó”**.
+If steps 2 and 3 are swapped, the order remains valid because the two branches are independent. What matters is preserving the condition **"a dependency is already available before calling a constructor that needs it."**
 
 ~~~mermaid
 flowchart LR
-    Config["Cấu hình hợp lệ"] --> Policy["Policy"]
-    Config --> Resources["Tài nguyên I/O"]
+    Config["Valid configuration"] --> Policy["Policy"]
+    Config --> Resources["I/O resources"]
     Resources --> Adapters["Store + Audit"]
     Policy --> Service["OrderService"]
     Adapters --> Service
     Service --> Controller["OrderController"]
-    Controller --> Graph["ApplicationGraph được công bố"]
+    Controller --> Graph["Published ApplicationGraph"]
 ~~~
 
-Thuật toán sắp xếp topo thường xuất hiện trong công cụ build, scheduler hoặc DI container. Trong **lắp ghép thủ công**, bạn không cần tự viết thuật toán: trình tự những lệnh `new` tại composition root đã biểu diễn thứ tự xây dựng. Khi hệ thống tăng quy mô, sơ đồ và cấu trúc hàm factory giúp người đọc kiểm tra thứ tự này.
+Topological sorting algorithms commonly appear in build tools, schedulers, or DI containers. In **manual wiring**, you do not need to write an algorithm yourself: the sequence of `new` statements at the composition root already represents the construction order. As the system grows, diagrams and factory method structure help readers verify this order.
 
-### Hai lỗi xuất hiện khi bỏ qua đồ thị
+### Two Bugs That Appear When Ignoring the Graph
 
-**Thiếu phụ thuộc:** constructor nhận `null` hoặc một tham chiếu chưa hợp lệ chỉ để vượt qua lỗi biên dịch. Lỗi thật có thể chuyển từ lúc khởi động sang lúc xử lý request.
+**Missing dependency:** a constructor receives `null` or an invalid reference just to get past a compile error. The real failure gets deferred from startup to request handling time.
 
-**Tạo trùng thành phần dùng chung:** hai nhánh tự tạo hai client hoặc hai pool riêng mặc dù cấu hình yêu cầu dùng một instance chung. Đồ thị vẫn có thể xây dựng được nhưng tốn tài nguyên, gây lệch cache hoặc làm phân tán trạng thái.
+**Duplicating a shared component:** two branches each instantiate their own client or pool even though the configuration requires a single shared instance. The graph still builds, but it wastes resources, causes cache drift, or fragments state.
 
-Vì vậy, thứ tự topo là **điều kiện cần cho việc lắp ghép**, còn việc chọn đúng instance và scope là quyết định bổ sung.
+Thus, topological order is a **necessary condition for wiring**, while choosing the right instance and scope is an additional design decision.
 
-## 4. Khi nào một đối tượng, một đồ thị và ứng dụng được xem là “đã khởi tạo xong”?
+## 4. When Are an Object, a Graph, and an Application Considered "Initialized"?
 
-Ba mức độ “hoàn tất” cần phân biệt:
+Three levels of "completion" should be distinguished:
 
-| Mức độ | Điều kiện hoàn tất | Điều **chưa** được bảo đảm |
+| Level | Completion condition | What is **not** yet guaranteed |
 | --- | --- | --- |
-| **Một đối tượng** | Constructor hoặc factory trả về thành công; các bất biến nội bộ được kiểm tra | Hệ thống bên ngoài sẽ không lỗi trong tương lai |
-| **Object graph** | Mọi phụ thuộc bắt buộc đã được cấp; entry point được tạo; tài nguyên do graph sở hữu có kế hoạch dọn dẹp; không có đối tượng chưa lắp xong bị công bố | Hệ thống chắc chắn đủ điều kiện nhận lưu lượng thực tế |
-| **Ứng dụng sẵn sàng phục vụ** | Ngoài graph hoàn chỉnh, các điều kiện startup thực sự cần thiết đã đạt (ví dụ cấu hình, schema, khả năng truy cập tài nguyên theo yêu cầu) | Mọi request sau này đều thành công |
+| **A single object** | Constructor or factory returns normally; internal invariants are validated | That external systems will not fail in the future |
+| **Object graph** | All required dependencies are supplied; entry points are created; graph-owned resources have a cleanup plan; no half-built object is published | That the system is definitely fit to serve live traffic |
+| **Application ready to serve** | In addition to a complete graph, required startup conditions are met (e.g., configuration, schema, required resource reachability) | That every subsequent request will succeed |
 
-Ở mức đối tượng, constructor nên **fail fast** nếu thiếu phụ thuộc bắt buộc:
+At the object level, constructors should **fail fast** if a required dependency is missing:
 
 ~~~java
 this.store = java.util.Objects.requireNonNull(store, "store");
 this.policy = java.util.Objects.requireNonNull(policy, "policy");
 ~~~
 
-Ở mức graph, một factory nên **chỉ trả kết quả sau khi toàn bộ nhánh bắt buộc đã lắp thành công**. Không cho một module khác lấy nửa đồ thị rồi tiếp tục cấu hình bằng setter tùy ý. Nếu resource đã mở mà một bước sau thất bại, graph chưa hoàn tất và tài nguyên mở trước đó phải được đóng.
+At the graph level, a factory should **return a result only after all required branches have been wired successfully**. Never let another module grab half a graph and continue configuring it arbitrarily with setters. If a resource was opened and a later step fails, the graph is incomplete and previously opened resources must be closed.
 
-Ở mức ứng dụng, trạng thái “đã khởi tạo object graph” và **readiness** là hai khái niệm riêng. Ví dụ, việc tạo một HTTP client xong không chứng minh endpoint còn sống trong lần request kế tiếp. Một bước kiểm tra kết nối lúc startup có thể hữu ích nếu ứng dụng **thật sự phải dừng khởi động khi phụ thuộc ngoài chưa sẵn sàng**, nhưng sức khỏe của mạng vẫn có thể thay đổi sau kiểm tra. Không nên đưa toàn bộ I/O và retry phức tạp vào mọi constructor.
+At the application level, "object graph initialized" and **readiness** are two separate concepts. For example, finishing the creation of an HTTP client does not prove the remote endpoint will still be alive on the next request. A startup connectivity check can be useful if the application **truly must refuse to start when an external dependency is unavailable**, but network health can still change after the check. Avoid putting heavy I/O and complex retry loops inside every constructor.
 
-### Tránh công bố đối tượng chưa xây dựng xong
+### Avoid Publishing Partially Constructed Objects
 
-Không gọi phương thức của lớp khác có thể giữ tham chiếu đến `this` từ bên trong constructor trước khi invariant hoàn thành, không đăng ký callback chạy ngay hoặc khởi động thread nắm `this` quá sớm. Cách làm này có thể khiến mã khác quan sát trạng thái chưa hoàn thiện.
+Do not call methods on other classes that might retain a reference to `this` from inside a constructor before invariants are established, do not register callbacks that run immediately, and do not start threads holding `this` prematurely. Doing so can expose incomplete state to other code.
 
-Một factory tĩnh là công cụ tốt khi cần nhiều bước tạo object graph:
+A static factory is a good tool when building an object graph takes multiple steps:
 
 ~~~java
 ApplicationGraph graph = ApplicationGraph.start(config);
-// Chỉ tới đây caller mới nhận được graph đã được lắp ghép thành công.
+// Only here does the caller receive a fully wired graph.
 ~~~
 
-Bảo vệ việc công bố hoàn chỉnh cũng liên quan đến đa luồng: nếu một graph được chia sẻ giữa các thread, ứng dụng vẫn phải sử dụng cơ chế **safe publication** phù hợp. Các field `final` và constructor đúng cách giúp bảo vệ trạng thái khởi tạo, nhưng không làm cho mọi trạng thái mutable và việc đóng tài nguyên trở nên thread-safe.
+Protecting complete publication also relates to multithreading: if a graph is shared across threads, the application must still use appropriate **safe publication**. `final` fields and proper constructors protect initialization state, but they do not make all mutable state or resource closing thread-safe.
 
-## 5. Ví dụ đầy đủ: xây dựng đồ thị bằng Java thuần
+## 5. Complete Example: Building the Graph in Plain Java
 
-Ví dụ dùng **Java 11 trở lên** và không cần Spring hoặc container. Hai adapter ghi vào file; `OrderPolicy` kiểm tra dữ liệu; `OrderService` triển khai nghiệp vụ; `OrderController` là điểm gọi từ phía ngoài. `ApplicationGraph` đóng vai trò composition root và quản lý vòng đời tài nguyên.
+This example uses **Java 11 or later** and requires no Spring or container. Two adapters write to files; `OrderPolicy` validates data; `OrderService` implements business logic; `OrderController` is the external entry point. `ApplicationGraph` acts as the composition root and manages resource lifecycles.
 
-Lưu toàn bộ đoạn sau thành `ObjectGraphDemo.java`:
+Save the entire following snippet as `ObjectGraphDemo.java`:
 
 ~~~java
 import java.io.BufferedWriter;
@@ -139,28 +139,28 @@ public final class ObjectGraphDemo {
         void record(String event) throws IOException;
     }
 
-    // Node độc lập: policy thuần túy và bất biến.
+    // Independent node: pure and immutable policy.
     public static final class OrderPolicy {
         private final long minimumVnd;
 
         public OrderPolicy(long minimumVnd) {
             if (minimumVnd <= 0) {
-                throw new IllegalArgumentException("minimumVnd phải dương");
+                throw new IllegalArgumentException("minimumVnd must be positive");
             }
             this.minimumVnd = minimumVnd;
         }
 
         public void validate(String orderId, long amountVnd) {
             if (orderId == null || !orderId.matches("[A-Z0-9-]+")) {
-                throw new IllegalArgumentException("Mã đơn không hợp lệ");
+                throw new IllegalArgumentException("Invalid order ID");
             }
             if (amountVnd < minimumVnd) {
-                throw new IllegalArgumentException("Số tiền dưới mức tối thiểu");
+                throw new IllegalArgumentException("Amount below minimum");
             }
         }
     }
 
-    // Adapter sở hữu BufferedWriter, đồng thời hiện thực OrderStore.
+    // Adapter owns BufferedWriter and implements OrderStore.
     public static final class FileOrderStore
             implements OrderStore, AutoCloseable {
         private final BufferedWriter writer;
@@ -242,7 +242,7 @@ public final class ObjectGraphDemo {
         }
     }
 
-    // Điểm lắp ghép đồng thời là nơi sở hữu tài nguyên cấp ứng dụng.
+    // Composition root and owner of application-level resources.
     public static final class ApplicationGraph implements AutoCloseable {
         private final FileOrderStore store;
         private final FileAuditLog audit;
@@ -262,7 +262,7 @@ public final class ObjectGraphDemo {
                 throws IOException {
             Objects.requireNonNull(directory, "directory");
 
-            // 1. Kiểm tra quy tắc cấu hình trước khi mở tài nguyên.
+            // 1. Validate configuration rules before opening resources.
             OrderPolicy policy = new OrderPolicy(minimumVnd);
             Files.createDirectories(directory);
 
@@ -270,18 +270,18 @@ public final class ObjectGraphDemo {
             FileAuditLog audit = null;
 
             try {
-                // 2. Tạo hai nhánh I/O độc lập của object graph.
+                // 2. Create two independent I/O branches of the object graph.
                 store = new FileOrderStore(directory.resolve("orders.csv"));
                 audit = new FileAuditLog(directory.resolve("events.log"));
 
-                // 3. Lắp các nút phía trên từ phụ thuộc đã hoàn chỉnh.
+                // 3. Wire upper nodes from completed dependencies.
                 OrderService service = new OrderService(policy, store, audit);
                 OrderController controller = new OrderController(service);
 
-                // 4. Chỉ công bố graph khi tất cả bước bắt buộc thành công.
+                // 4. Publish the graph only when all required steps succeed.
                 return new ApplicationGraph(store, audit, controller);
             } catch (IOException | RuntimeException failure) {
-                // Nếu khởi tạo một phần thất bại, thu hồi resource đã mở.
+                // If partial initialization fails, clean up opened resources.
                 closeAfterFailure(audit, failure);
                 closeAfterFailure(store, failure);
                 throw failure;
@@ -302,7 +302,7 @@ public final class ObjectGraphDemo {
 
         public OrderController controller() {
             if (closed) {
-                throw new IllegalStateException("Graph đã đóng");
+                throw new IllegalStateException("Graph is closed");
             }
             return controller;
         }
@@ -316,7 +316,7 @@ public final class ObjectGraphDemo {
 
             IOException firstFailure = null;
 
-            // Đóng theo thứ tự ngược với thứ tự đã mở.
+            // Close in reverse order of opening.
             try {
                 audit.close();
             } catch (IOException failure) {
@@ -342,7 +342,7 @@ public final class ObjectGraphDemo {
     public static void main(String[] args) throws IOException {
         Path directory = Paths.get("object-graph-output");
 
-        // Điểm khởi động chỉ nhận graph hoàn chỉnh.
+        // Startup site receives only a complete graph.
         try (ApplicationGraph graph = ApplicationGraph.start(directory, 1_000)) {
             graph.controller().submit("ORDER-001", 15_000);
             graph.controller().submit("ORDER-002", 20_000);
@@ -351,14 +351,14 @@ public final class ObjectGraphDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac ObjectGraphDemo.java
 java ObjectGraphDemo
 ~~~
 
-Sau khi thực thi thành công:
+After successful execution:
 
 ~~~text
 object-graph-output/
@@ -366,82 +366,82 @@ object-graph-output/
 └── events.log
 ~~~
 
-`orders.csv` có thêm hai dòng:
+`orders.csv` gets two new lines:
 
 ~~~text
 ORDER-001,15000
 ORDER-002,20000
 ~~~
 
-`events.log` có thêm:
+`events.log` gets:
 
 ~~~text
 ORDER_SAVED:ORDER-001
 ORDER_SAVED:ORDER-002
 ~~~
 
-Ví dụ dùng chế độ `APPEND` nên chạy lại sẽ **ghi thêm** hai dòng vào mỗi file. Dữ liệu và tên file chỉ để minh họa object graph và vòng đời; việc ghi hai file **không tạo ra transaction nguyên tử**. Nếu lưu đơn thành công nhưng ghi audit thất bại, phải xử lý tính nhất quán nghiệp vụ bằng một cơ chế phù hợp (ví dụ transaction trên cùng hệ quản trị, retry hoặc outbox).
+Because the example uses `APPEND` mode, running it again will **append** two lines to each file. The data and filenames only illustrate the object graph and lifecycle; writing two files **does not form an atomic transaction**. If saving the order succeeds while recording the audit fails, business consistency must be handled by an appropriate mechanism (such as a transaction on the same database engine, retry, or outbox).
 
-### Đọc lại đúng thứ tự xây dựng trong code
+### Tracing the Exact Construction Order in Code
 
-| Bước | Nút/nhóm nút | Điều kiện cần trước đó |
+| Step | Node / node group | Prerequisite condition |
 | --- | --- | --- |
-| 1 | `OrderPolicy` | Cấu hình `minimumVnd` hợp lệ |
-| 2 | `FileOrderStore` | Thư mục đầu ra tồn tại, mở writer thành công |
-| 3 | `FileAuditLog` | Thư mục đầu ra tồn tại, mở writer thành công |
-| 4 | `OrderService` | Policy, store, audit đã được tạo |
-| 5 | `OrderController` | Service đã được tạo |
-| 6 | `ApplicationGraph` | Tất cả node bắt buộc và tài nguyên sở hữu đã có |
-| 7 | `main` gọi controller | Graph đã được trả về thành công |
+| 1 | `OrderPolicy` | Valid `minimumVnd` configuration |
+| 2 | `FileOrderStore` | Output directory exists, writer opened successfully |
+| 3 | `FileAuditLog` | Output directory exists, writer opened successfully |
+| 4 | `OrderService` | Policy, store, and audit created |
+| 5 | `OrderController` | Service created |
+| 6 | `ApplicationGraph` | All required nodes and owned resources available |
+| 7 | `main` calls controller | Graph returned successfully |
 
-Các dòng `new OrderService(...)` và `new OrderController(...)` là constructor injection. `ApplicationGraph.start(...)` quyết định cách tạo và lắp ghép đối tượng: **Inversion of Control ở ranh giới khởi tạo**, không cần framework.
+The lines `new OrderService(...)` and `new OrderController(...)` are constructor injection. `ApplicationGraph.start(...)` decides how to create and wire objects: **Inversion of Control at the initialization boundary**, without a framework.
 
-## 6. Khởi tạo thành công một phần chưa phải graph hoàn chỉnh
+## 6. Partial Initialization Success Is Not a Complete Graph
 
-Hãy xem hai đường đi khác nhau:
+Compare two paths:
 
-**Đường đi thành công:** policy hợp lệ → mở store → mở audit → tạo service → tạo controller → trả graph → xử lý đơn → đóng graph.
+**Success path:** valid policy → open store → open audit → create service → create controller → return graph → process orders → close graph.
 
-**Đường đi thất bại:** policy hợp lệ → mở store → không mở được audit → đóng store → ném ngoại lệ → không trả graph.
+**Failure path:** valid policy → open store → fail to open audit → close store → throw exception → do not return graph.
 
-Khi constructor hoặc factory của một node ném ngoại lệ, các node đã được tạo trước **không tự biến mất theo nghĩa giải phóng tài nguyên**. Bộ gom rác có thể thu hồi bộ nhớ khi không còn tham chiếu, nhưng không phải cơ chế đủ tin cậy để đóng file, socket hoặc pool đúng lúc.
+When a node's constructor or factory throws an exception, previously created nodes **do not vanish in the sense of releasing resources**. The garbage collector can reclaim memory once references are gone, but it is not a reliable mechanism for closing files, sockets, or pools on time.
 
 ~~~mermaid
 flowchart TD
-    Start["Bắt đầu build graph"] --> Validate{"Cấu hình hợp lệ?"}
-    Validate -->|Không| Fail["Ném lỗi, không tạo graph"]
-    Validate -->|Có| OpenA["Mở store"]
-    OpenA --> OpenB{"Mở audit thành công?"}
-    OpenB -->|Không| Cleanup["Đóng store, giữ lỗi gốc"]
+    Start["Start building graph"] --> Validate{"Valid configuration?"}
+    Validate -->|No| Fail["Throw error, do not create graph"]
+    Validate -->|Yes| OpenA["Open store"]
+    OpenA --> OpenB{"Audit opened successfully?"}
+    OpenB -->|No| Cleanup["Close store, preserve original error"]
     Cleanup --> Fail
-    OpenB -->|Có| Service["Tạo service và controller"]
-    Service --> Publish["Trả ApplicationGraph hoàn chỉnh"]
-    Publish --> Run["Phục vụ tác vụ"]
-    Run --> Stop["Dừng sử dụng và đóng graph"]
+    OpenB -->|Yes| Service["Create service and controller"]
+    Service --> Publish["Return complete ApplicationGraph"]
+    Publish --> Run["Serve workload"]
+    Run --> Stop["Stop using and close graph"]
 ~~~
 
-Trong Java, `try-with-resources` ở `main` giúp đóng **graph đã tạo thành công**; nó không thể đóng một graph chưa bao giờ được trả về. Vì vậy, factory `start(...)` cũng cần nhánh dọn dẹp những tài nguyên đã mở nếu một bước phía sau thất bại.
+In Java, `try-with-resources` in `main` closes a **successfully created graph**; it cannot close a graph that was never returned. Therefore, the `start(...)` factory must also have a cleanup branch for resources already opened when a later step fails.
 
-Trong ví dụ:
+In the example:
 
-- `catch (IOException | RuntimeException failure)` giữ lại lỗi gốc.
-- `closeAfterFailure(...)` cố đóng các tài nguyên đã tạo, theo thứ tự ngược.
-- Nếu đóng cũng thất bại, lỗi đóng được lưu bằng `addSuppressed(...)` thay vì che mất lỗi khởi tạo.
-- `ApplicationGraph.close()` cũng cố đóng cả hai resource dù bước đóng đầu tiên ném lỗi.
+- `catch (IOException | RuntimeException failure)` preserves the original failure.
+- `closeAfterFailure(...)` attempts to close created resources in reverse order.
+- If closing also fails, the close failure is attached via `addSuppressed(...)` rather than masking the initialization error.
+- `ApplicationGraph.close()` likewise attempts to close both resources even if the first close throws an error.
 
-Phạm vi `catch` trong ví dụ xử lý lỗi I/O và lỗi runtime thông thường; các lỗi `Error` nghiêm trọng của JVM được đặt ngoài cơ chế dọn dẹp này. Ở sản phẩm thực tế, cần đối chiếu với loại tài nguyên và yêu cầu vận hành để xây dựng lifecycle manager thích hợp.
+The `catch` scope in the example handles normal I/O and runtime errors; serious JVM `Error`s are left outside this cleanup mechanism. In real production systems, match the lifecycle manager to the resource types and operational requirements.
 
-## 7. Dependency cycle: không có thứ tự khởi tạo constructor hợp lệ
+## 7. Dependency Cycle: No Valid Constructor Initialization Order
 
-Đồ thị đơn giản có chu trình:
+A simple cyclic graph:
 
 ~~~mermaid
 flowchart LR
-    A["ServiceA"] -->|"constructor cần"| B["ServiceB"]
-    B -->|"constructor cần"| A
+    A["ServiceA"] -->|"constructor needs"| B["ServiceB"]
+    B -->|"constructor needs"| A
 ~~~
 
-Giả sử:
+Suppose:
 
 ~~~java
 final class ServiceA {
@@ -452,51 +452,51 @@ final class ServiceB {
 }
 ~~~
 
-Muốn tạo `ServiceA` phải có `ServiceB`; muốn tạo `ServiceB` lại phải có `ServiceA`. Không có thứ tự topo để cấp hai phụ thuộc bắt buộc này bằng constructor thông thường mà không đưa vào một tham chiếu giả hoặc trạng thái chưa hoàn thiện.
+Creating `ServiceA` requires `ServiceB`; creating `ServiceB` requires `ServiceA`. There is no topological order to satisfy both required constructor dependencies with normal constructors without introducing a placeholder reference or incomplete state.
 
-Đây không phải là lý do để tự động truyền `null` rồi setter lại sau. Cách đó khiến mỗi instance có khoảng thời gian chưa hợp lệ, gây khó kiểm thử và có nguy cơ để lộ một phần graph.
+This is not a reason to blindly pass `null` and patch it with a setter later. Doing so leaves each instance in an invalid state for some period, makes testing harder, and risks exposing a partial graph.
 
-Các hướng xử lý có thể cân nhắc:
+Approaches to consider:
 
-1. **Xem lại trách nhiệm:** hai service có thể đang gọi ngược nhau vì phân tách trách nhiệm chưa hợp lý.
-2. **Tách một abstraction chung:** đưa hợp đồng hoặc chức năng được chia sẻ sang thành phần thứ ba, giảm phụ thuộc hai chiều.
-3. **Chuyển thành luồng điều phối một chiều:** một coordinator gọi A và B thay vì A/B gọi vòng.
-4. **Dùng sự kiện hoặc callback có vòng đời rõ ràng** khi thật sự có tương tác ngược mà không cần tham chiếu hai chiều trực tiếp.
+1. **Revisit responsibilities:** the two services may be calling back into each other because responsibilities are poorly split.
+2. **Extract a shared abstraction:** move the shared contract or capability into a third component, reducing bidirectional coupling.
+3. **Convert to a one-way orchestration flow:** a coordinator calls A and B instead of A and B calling in a circle.
+4. **Use events or callbacks with clear lifecycles** when reverse interaction is genuinely needed without direct bidirectional references.
 
-`Supplier<T>`, provider hoặc lazy initialization có thể trì hoãn thời điểm lấy phụ thuộc, nhưng **không tự giải quyết lỗi thiết kế**: nó chỉ thay đổi thời gian cần một đối tượng. Phải phân biệt một chu trình constructor thật với nhu cầu phụ thuộc ở thời điểm runtime có thể được mô hình hóa khác.
+`Supplier<T>`, a provider, or lazy initialization can defer when a dependency is retrieved, but it **does not automatically solve the design flaw**: it only changes the timing of when an object is needed. Distinguish a genuine constructor cycle from a runtime dependency need that can be modeled differently.
 
-## 8. Object graph và scope: tạo một lần hay nhiều lần?
+## 8. Object Graph and Scope: Create Once or Multiple Times?
 
-Thứ tự xây dựng chỉ xác định **ai cần ai trước**; scope xác định **bao nhiêu instance được tạo và được dùng chung cho ai**.
+Construction order only determines **who needs whom first**; scope determines **how many instances are created and whom they are shared with**.
 
-| Scope | Cách lắp ghép | Lưu ý |
+| Scope | Wiring approach | Notes |
 | --- | --- | --- |
-| Theo ứng dụng | Tạo một graph hoặc một nhóm resource ở startup, chia sẻ cho nhiều service | Cần bảo đảm thread safety và shutdown theo thứ tự |
-| Theo request | Mỗi request tạo một nhóm đối tượng có trạng thái riêng | Không giữ tham chiếu đến resource hết hạn sau request |
-| Theo tác vụ | Một job tạo và sở hữu tài nguyên cho đến khi job kết thúc | Sử dụng `try-with-resources` khi phù hợp |
-| Transient | Tạo instance mới mỗi lần cần | Không vô tình nhân bản pool hoặc client đắt tiền |
+| Application-scoped | Create one graph or resource group at startup, shared across services | Must ensure thread safety and ordered shutdown |
+| Request-scoped | Each request creates its own group of stateful objects | Do not retain references to expired resources after the request |
+| Task-scoped | A job creates and owns resources until the job ends | Use `try-with-resources` where appropriate |
+| Transient | Create a new instance each time needed | Avoid accidentally duplicating expensive pools or clients |
 
-Ví dụ, `OrderPolicy` trong đoạn code là immutable và có thể chia sẻ. Hai writer file được mở cho graph và sống đến khi graph đóng. Nếu mở rộng mã thành server xử lý đồng thời, **không được mặc định việc chia sẻ hai `BufferedWriter` là an toàn**: phải đồng bộ, dùng cơ chế ghi tuần tự phù hợp hoặc thay bằng giải pháp lưu trữ được thiết kế cho concurrency.
+For example, `OrderPolicy` in the code is immutable and shareable. The two file writers are opened for the graph and live until the graph closes. If expanding the code into a concurrent server, **do not assume sharing two `BufferedWriter`s is safe**: you must synchronize, use an appropriate sequential writer mechanism, or replace them with a storage solution designed for concurrency.
 
-Một lỗi scope thường gặp là tạo service cấp ứng dụng nhưng tiêm một dependency thuộc request. Khi request đã kết thúc, service vẫn giữ reference tới resource đã đóng. Trật tự topo lúc tạo có thể hoàn toàn đúng nhưng vòng đời vẫn sai.
+A common scope bug is creating an application-scoped service while injecting a request-scoped dependency. Once the request finishes, the service still holds a reference to a closed resource. The topological order at creation time may be completely valid, yet the lifecycle is still broken.
 
-### Tại sao một graph hoàn chỉnh vẫn có thể bị dùng sai?
+### Why Can a Complete Graph Still Be Misused?
 
-Ngay sau `graph.controller()`, caller có thể giữ `OrderController` lâu hơn vòng đời của `ApplicationGraph`. Ví dụ kiểm tra `closed` trong accessor chỉ ngăn **lấy controller mới** khi graph đã đóng; nó không thể thu hồi các tham chiếu đã được truyền đi. Khi shutdown, hệ thống phải ngừng nhận tác vụ và đợi tác vụ đang chạy hoàn tất trước khi đóng resource. Đây là yêu cầu điều phối vòng đời, không giải quyết được chỉ bằng constructor.
+Right after `graph.controller()`, a caller could hold onto `OrderController` longer than the lifetime of `ApplicationGraph`. Checking `closed` in the accessor only prevents **fetching a new controller** after the graph is closed; it cannot revoke references already handed out. During shutdown, the system must stop accepting new work and wait for in-flight tasks to finish before closing resources. That is a lifecycle coordination requirement that constructors alone cannot solve.
 
-## 9. Kiểm thử thứ tự lắp ghép và trạng thái hoàn tất mà không cần DI container
+## 9. Testing Wiring Order and Completion State Without a DI Container
 
-Unit test của logic nghiệp vụ không cần mở file. Ta có thể thay `OrderStore` và `AuditLog` bằng các đối tượng in-memory, kiểm tra rằng một `OrderService` được tạo từ những phụ thuộc hợp lệ hoạt động đúng.
+Unit tests for business logic do not need to open files. We can replace `OrderStore` and `AuditLog` with in-memory objects and verify that an `OrderService` constructed from valid dependencies behaves properly.
 
-Test lắp ghép ở mức cao hơn nên kiểm tra:
+Higher-level wiring tests should verify:
 
-- Graph được trả khi toàn bộ nhánh bắt buộc khởi tạo thành công.
-- Cấu hình không hợp lệ bị từ chối sớm.
-- Nếu một node I/O khởi tạo thất bại sau node khác, lỗi lan ra caller và graph không được trả.
-- Resource cấp ứng dụng được đóng khi sử dụng xong.
-- Hai nhánh độc lập được lắp vào đúng service và không bị tạo thừa.
+- The graph is returned when all required branches initialize successfully.
+- Invalid configuration is rejected early.
+- If an I/O node fails to initialize after another node, the error propagates to the caller and no graph is returned.
+- Application-level resources are closed when finished.
+- Independent branches are wired to the right services without redundant creation.
 
-Tạo `ObjectGraphDemoTest.java` trong cùng thư mục:
+Create `ObjectGraphDemoTest.java` in the same directory:
 
 ~~~java
 import java.io.IOException;
@@ -541,16 +541,16 @@ public final class ObjectGraphDemoTest {
                 new ObjectGraphDemo.OrderService(policy, store, audit);
 
         service.placeOrder("ORDER-010", 3_000);
-        check(store.calls == 1, "Phải lưu đúng một đơn");
-        check("ORDER-010".equals(store.lastOrder), "Sai mã đơn");
-        check(audit.calls == 1, "Phải có một sự kiện audit");
+        check(store.calls == 1, "Must save exactly one order");
+        check("ORDER-010".equals(store.lastOrder), "Wrong order ID");
+        check(audit.calls == 1, "Must record one audit event");
 
         try {
-            service.placeOrder("sai định dạng", 3_000);
-            throw new AssertionError("Dữ liệu không hợp lệ phải bị từ chối");
+            service.placeOrder("invalid format", 3_000);
+            throw new AssertionError("Invalid data must be rejected");
         } catch (IllegalArgumentException expected) {
-            check(store.calls == 1, "Không được lưu đơn sai");
-            check(audit.calls == 1, "Không được audit đơn sai");
+            check(store.calls == 1, "Must not save invalid order");
+            check(audit.calls == 1, "Must not audit invalid order");
         }
     }
 
@@ -567,9 +567,9 @@ public final class ObjectGraphDemoTest {
             List<String> audit = Files.readAllLines(
                     dir.resolve("events.log"), StandardCharsets.UTF_8);
 
-            check(orders.size() == 1, "Phải có đúng một đơn");
-            check("ORDER-020,5000".equals(orders.get(0)), "Sai nội dung");
-            check(audit.size() == 1, "Phải có đúng một sự kiện");
+            check(orders.size() == 1, "Must have exactly one order");
+            check("ORDER-020,5000".equals(orders.get(0)), "Wrong content");
+            check(audit.size() == 1, "Must have exactly one event");
         } finally {
             Files.deleteIfExists(dir.resolve("orders.csv"));
             Files.deleteIfExists(dir.resolve("events.log"));
@@ -580,8 +580,8 @@ public final class ObjectGraphDemoTest {
     static void testFailureDuringBuild() throws IOException {
         Path dir = Files.createTempDirectory("object-graph-fail-");
         try {
-            // Đường dẫn dự kiến dành cho file audit đã là thư mục.
-            // Store được mở trước; mở audit sẽ thất bại.
+            // The path intended for the audit file is already a directory.
+            // Store opens first; opening audit will fail.
             Files.createDirectory(dir.resolve("events.log"));
 
             boolean failed = false;
@@ -590,11 +590,11 @@ public final class ObjectGraphDemoTest {
             } catch (IOException expected) {
                 failed = true;
             }
-            check(failed, "Khởi tạo graph phải thất bại");
+            check(failed, "Graph initialization must fail");
 
-            // Bài test kiểm tra đường lỗi và dọn thư mục sau thử nghiệm.
-            // Việc close tài nguyên nên được kiểm chứng chuyên biệt
-            // bằng resource giả có bộ đếm close trong bộ test lifecycle.
+            // This test checks the failure path and cleans up the test directory.
+            // Resource closing should be verified specifically using fake
+            // resources with a close counter in a lifecycle test suite.
         } finally {
             Files.deleteIfExists(dir.resolve("orders.csv"));
             Files.deleteIfExists(dir.resolve("events.log"));
@@ -606,45 +606,45 @@ public final class ObjectGraphDemoTest {
         testServiceWithInjectedDependencies();
         testCompleteGraph();
         testFailureDuringBuild();
-        System.out.println("Tất cả kiểm thử đều đạt.");
+        System.out.println("All tests passed.");
     }
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac ObjectGraphDemo.java ObjectGraphDemoTest.java
 java ObjectGraphDemoTest
 ~~~
 
-Đường thất bại mô phỏng việc mở file audit khi tên đường dẫn đã thuộc về một thư mục. Đó là một lỗi I/O có chủ ý, để kiểm tra factory không trả về graph nửa vời. Bài test này chưa đo trực tiếp số lần gọi `close()`. Muốn kiểm tra **thứ tự đóng, gọi đúng một lần, vẫn đóng các tài nguyên còn lại khi một lần đóng ném lỗi**, hãy tiêm các resource giả có khả năng ghi lại lifecycle event vào một thành phần quản lý tài nguyên chuyên biệt, thay vì phụ thuộc vào hành vi khóa file khác nhau giữa hệ điều hành.
+The failure path simulates opening the audit file when that path already belongs to a directory. That is an intentional I/O error to test that the factory does not return a half-built graph. This test does not directly measure how many times `close()` is called. To test **close order, calling close exactly once, and still closing remaining resources when one close throws**, inject fake resources capable of recording lifecycle events into a dedicated resource manager component rather than relying on OS-specific file locking behavior.
 
-## 10. Các sai lầm thường gặp khi xây dựng object graph
+## 10. Common Mistakes When Building an Object Graph
 
-| Sai lầm | Biểu hiện | Hướng giải quyết |
+| Mistake | Symptom | Solution |
 | --- | --- | --- |
-| Tạo service trước khi có phụ thuộc bắt buộc | Dùng `null`, setter chắp vá, lỗi xuất hiện ở request đầu tiên | Xây theo thứ tự topo, fail fast tại constructor |
-| Mỗi service tự `new` dependency dùng chung | Tạo trùng pool/client/cache hoặc mâu thuẫn cấu hình | Tập trung lắp ghép tại composition root |
-| Cho graph chạy khi factory vẫn cấu hình nửa chừng | Request thấy trạng thái chưa hoàn tất | Chỉ công bố graph sau khi lắp đủ các nút bắt buộc |
-| Constructor khởi động thread và truyền `this` ra ngoài | Thread có thể nhìn thấy trạng thái chưa ổn định | Tách xây dựng khỏi khởi chạy; công bố an toàn sau khi hoàn tất |
-| Phụ thuộc vòng giữa constructor | Không có thứ tự khởi tạo hợp lệ | Xem lại trách nhiệm, dùng coordinator hoặc tách thành phần |
-| Bỏ qua cleanup nếu bước khởi tạo sau thất bại | Rò rỉ file, socket hoặc connection | Dùng factory dọn tài nguyên đã tạo, suppressed exceptions |
-| Đồng nhất “graph dựng xong” với “mọi hệ thống ngoài khỏe mạnh” | Readiness báo sai, lỗi network vẫn xảy ra | Định nghĩa startup/readiness riêng và xử lý lỗi runtime |
-| Giữ request resource trong singleton | Truy cập tài nguyên đã đóng hoặc dữ liệu request khác | Căn chỉnh scope và ownership |
-| Đóng resource khi còn request đang chạy | Lỗi giữa tác vụ, ghi dữ liệu dở dang | Ngừng nhận việc, chờ tác vụ kết thúc, rồi đóng theo quan hệ phụ thuộc |
-| Không thể giải thích ai tạo và đóng mỗi instance | Khó debug và thay adapter trong test | Ghi nhận object graph và chính sách vòng đời |
+| Creating a service before required dependencies exist | Passing `null`, ad-hoc setters, errors appearing on the first request | Build in topological order, fail fast in constructors |
+| Each service calls `new` on a shared dependency | Duplicate pools/clients/caches or conflicting configurations | Centralize wiring at the composition root |
+| Running the graph while a factory is still half-configuring it | Requests observe incomplete state | Publish the graph only after all required nodes are wired |
+| Constructor starts a thread and leaks `this` | Thread can observe unstable state | Separate construction from startup; publish safely after completion |
+| Circular dependencies between constructors | No valid initialization order | Revisit responsibilities, use a coordinator or split components |
+| Skipping cleanup if a later initialization step fails | Leaked files, sockets, or connections | Use a factory that cleans up created resources, with suppressed exceptions |
+| Equating "graph built" with "all external systems healthy" | False readiness signals, network errors still occur | Define separate startup/readiness checks and handle runtime errors |
+| Keeping a request resource in a singleton | Accessing closed resources or another request's data | Align scopes and ownership |
+| Closing resources while requests are still in flight | Mid-task failures, partial writes | Drain/stop accepting work, wait for in-flight tasks, then close in dependency order |
+| Unable to explain who creates and closes each instance | Hard to debug and swap adapters in tests | Document the object graph and lifecycle policy |
 
-## 11. Thực hành và câu hỏi tự đánh giá
+## 11. Practice and Self-Assessment Questions
 
-**Bài tập 1 — Vẽ đồ thị phụ thuộc.** Cho `InvoiceController` cần `InvoiceService`. Service cần `InvoiceRepository` và `TaxCalculator`. Repository cần `DataSource`. Vẽ mũi tên theo quy ước “bên sử dụng → phụ thuộc”, xác định hai thứ tự xây dựng hợp lệ và giải thích tại sao có thể thay đổi vị trí `TaxCalculator`.
+**Exercise 1 — Draw the dependency graph.** Given `InvoiceController` needs `InvoiceService`. The service needs `InvoiceRepository` and `TaxCalculator`. The repository needs `DataSource`. Draw arrows using the "consumer → dependency" convention, identify two valid construction orders, and explain why `TaxCalculator`'s position can vary.
 
-**Bài tập 2 — Tìm lỗi vòng phụ thuộc.** `EmailService` nhận `UserService` qua constructor; `UserService` lại nhận `EmailService`. Thiết kế một `UserRegistrationCoordinator` hoặc cơ chế phát sự kiện để giảm phụ thuộc hai chiều. Nêu thứ tự xây dựng mới.
+**Exercise 2 — Spot a dependency cycle.** `EmailService` receives `UserService` via its constructor; `UserService` in turn receives `EmailService`. Design a `UserRegistrationCoordinator` or an event-publishing mechanism to eliminate the bidirectional dependency. State the new construction order.
 
-**Bài tập 3 — Khởi tạo một phần thất bại.** Mở ba tài nguyên A, B, C liên tiếp. Giả sử C ném lỗi; B đóng cũng ném lỗi. Thiết kế luồng cleanup bảo đảm tiếp tục đóng A, giữ ngoại lệ khởi tạo C là nguyên nhân chính và ghi lỗi đóng B qua `addSuppressed()`.
+**Exercise 3 — Partial initialization failure.** Open three resources A, B, and C sequentially. Suppose C throws an error, and closing B also throws an error. Design a cleanup flow ensuring A still gets closed, preserving C's initialization exception as the primary cause and recording B's close error via `addSuppressed()`.
 
-**Bài tập 4 — Readiness khác construction.** Graph đã tạo được một HTTP client, nhưng endpoint của đối tác đang ngừng phục vụ. Xác định trường hợp nào nên dừng ứng dụng khi startup, trường hợp nào nên khởi động rồi dùng retry/circuit breaker. Mô tả rõ điều kiện readiness bạn muốn cam kết.
+**Exercise 4 — Readiness differs from construction.** The graph has created an HTTP client, but the partner endpoint is currently down. Determine when the application should refuse to start at startup versus start up and use retries/circuit breakers. Clearly describe the readiness condition you want to commit to.
 
-**Bài tập 5 — Scope và shutdown.** Một singleton `ReportService` nhận một client chia sẻ và một transaction chỉ sống theo request. Chỉ ra điểm bất hợp lý, sửa lại quan hệ phụ thuộc và mô tả thứ tự dừng nhận request, chờ xử lý và đóng resource.
+**Exercise 5 — Scope and shutdown.** A singleton `ReportService` receives a shared client and a request-scoped transaction. Point out what is wrong, fix the dependency relationship, and describe the order for stopping incoming requests, waiting for processing, and closing resources.
 
-Ba câu hỏi cần trả lời khi kiểm tra một object graph là: **(1) Nút nào cần được dựng trước nút nào? (2) Khi factory trả về, các bất biến và phụ thuộc bắt buộc đã hoàn tất chưa? (3) Nếu bất kỳ bước nào thất bại hoặc ứng dụng kết thúc, ai đóng các tài nguyên đã tạo?** Khi hiểu ba câu hỏi này bằng Java thuần, bạn có nền tảng để sử dụng DI container một cách chủ động thay vì dựa vào container để che giấu các quyết định thiết kế.
+Three questions to answer when inspecting an object graph are: **(1) Which node must be built before which node? (2) When the factory returns, are all invariants and required dependencies complete? (3) If any step fails or the application terminates, who closes the created resources?** Understanding these three questions in plain Java gives you the foundation to use a DI container deliberately rather than relying on the container to hide design decisions.

@@ -1,40 +1,40 @@
-# Di chuyển, đổi tên bằng move và ánh xạ tên bằng mapper
+# Moving and Renaming with `move` and Mapping Names with `mapper`
 
-Trong Apache Ant, task `move` dùng để chuyển tệp hoặc nhóm tệp sang vị trí khác. Khi chuyển một tệp đơn, có thể chỉ định trực tiếp tên nguồn và đích. Khi chuyển nhiều tệp, Ant có thể lấy nguồn từ `FileSet` hoặc một ResourceCollection. Nếu cần đổi tên từng tệp theo quy tắc, có thể kết hợp `move` với `mapper`.
+In Apache Ant, the `move` task is used to move a file or group of files to another location. When moving a single file, you can directly specify the source and destination names. When moving multiple files, Ant can take sources from a `FileSet` or a ResourceCollection. If you need to rename individual files according to a rule, you can combine `move` with a `mapper`.
 
-`move` giải quyết thao tác di chuyển; `mapper` giải quyết cách tính tên đích từ tên nguồn. Tách hai trách nhiệm này giúp buildfile mô tả rõ tệp nào được chuyển và mỗi tệp sẽ mang tên gì ở vị trí mới.
+`move` handles the move operation; `mapper` handles how destination names are computed from source names. Separating these two responsibilities allows the buildfile to clearly describe which files are moved and what each file will be named at its new location.
 
-## 1. Di chuyển và đổi tên một tệp bằng move
+## 1. Moving and Renaming a Single File with `move`
 
-Task `move` có thể nhận một tệp nguồn và một đường dẫn đích cụ thể bằng thuộc tính `file` và `tofile`:
+The `move` task can accept a single source file and a specific destination path using the `file` and `tofile` attributes:
 
 ```xml
 <move file="build/report.tmp" tofile="build/report.txt" />
 ```
 
-Ví dụ này chuyển `report.tmp` thành `report.txt` trong cùng thư mục. Vì đích được chỉ định đầy đủ, thao tác vừa di chuyển vừa đổi tên tệp.
+This example converts `report.tmp` into `report.txt` in the same directory. Because the destination is specified in full, the operation both moves and renames the file.
 
-Nếu muốn chuyển tệp vào một thư mục, dùng `file` và `todir`:
+If you want to move a file into a directory, use `file` and `todir`:
 
 ```xml
 <move file="build/report.txt" todir="archive" />
 ```
 
-Ant đặt tệp vào thư mục `archive`, giữ nguyên tên `report.txt`. Nếu cần đổi tên trong khi chuyển, có thể dùng `tofile` để chỉ định đường dẫn đích đầy đủ.
+Ant places the file into the `archive` directory, keeping the name `report.txt`. If you need to rename it while moving, use `tofile` to specify the full destination path.
 
-Hai cách khai báo thường dùng:
+Two common ways to declare this:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `file` | Đường dẫn của một tệp nguồn cụ thể |
-| `tofile` | Đường dẫn đầy đủ của tệp đích; thường dùng khi chuyển một tệp và muốn chỉ định tên đích |
-| `todir` | Thư mục đích; tên tệp thường được giữ nguyên nếu không có mapper thay đổi |
+| `file` | Path of a specific source file |
+| `tofile` | Full path of the destination file; typically used when moving one file and specifying the destination name |
+| `todir` | Destination directory; filename is normally preserved unless changed by a mapper |
 
-Không nên chỉ định đồng thời các thuộc tính nguồn/đích theo những tổ hợp không phù hợp. Với một tệp cụ thể, hãy chọn `file` cùng `tofile` hoặc `todir` theo mục đích. Với nhiều tệp, dùng collection nguồn cùng `todir` và có thể thêm mapper.
+Do not specify source/destination attributes simultaneously in incompatible combinations. For a specific file, choose `file` with `tofile` or `todir` depending on your goal. For multiple files, use a source collection with `todir` and optionally add a mapper.
 
-## 2. Di chuyển nhiều tệp bằng FileSet
+## 2. Moving Multiple Files with FileSet
 
-Khi cần chuyển một nhóm tệp, `FileSet` xác định thư mục gốc và mẫu chọn tệp. `move` xử lý những tệp được collection cung cấp:
+When moving a group of files, `FileSet` defines the root directory and selection patterns. `move` processes the files provided by the collection:
 
 ```xml
 <move todir="archive">
@@ -45,9 +45,9 @@ Khi cần chuyển một nhóm tệp, `FileSet` xác định thư mục gốc v�
 </move>
 ```
 
-Trong ví dụ này, Ant tìm các tệp CSV dưới `incoming`, bỏ qua các tệp nằm trong thư mục `temporary`, rồi chuyển các tệp còn lại sang `archive`. Cấu trúc đường dẫn tương đối của nguồn được dùng để xác định vị trí đích tương ứng.
+In this example, Ant finds CSV files under `incoming`, ignores files inside any `temporary` directory, and moves the remaining files to `archive`. The relative path structure of the source is used to determine the corresponding destination location.
 
-Có thể dùng `move` để tổ chức bước staging sau khi một target đã tạo ra artifact:
+You can use `move` to organize a staging step after a target produces artifacts:
 
 ```xml
 <target name="archive-reports" depends="generate-reports">
@@ -60,34 +60,34 @@ Có thể dùng `move` để tổ chức bước staging sau khi một target đ
 </target>
 ```
 
-`depends` bảo đảm `generate-reports` chạy trước khi target `archive-reports` chuyển các báo cáo đã tạo. Nếu nguồn không tồn tại hoặc không có tệp nào khớp mẫu, không có tệp tương ứng để chuyển.
+`depends` ensures `generate-reports` runs before `archive-reports` moves the generated reports. If the source does not exist or no files match the pattern, there are no corresponding files to move.
 
-## 3. move khác copy như thế nào?
+## 3. How Does `move` Differ from `copy`?
 
-`copy` tạo bản sao ở đích và giữ lại tệp nguồn. `move` chuyển tệp sang đích và xóa nguồn sau khi thao tác chuyển thành công. Vì vậy, lựa chọn task ảnh hưởng trực tiếp tới trạng thái thư mục nguồn sau build.
+`copy` creates a duplicate at the destination and keeps the source file. `move` transfers the file to the destination and deletes the source after the move succeeds. Therefore, the task choice directly affects the state of the source directory after the build.
 
-| Nhu cầu | Task phù hợp | Trạng thái nguồn sau thao tác thành công |
+| Requirement | Suitable task | Source state after successful operation |
 |---|---|---|
-| Tạo bản sao để dùng ở thư mục khác | `copy` | Tệp nguồn còn nguyên |
-| Chuyển tệp sang khu vực lưu trữ | `move` | Tệp nguồn được loại bỏ |
-| Đổi tên tệp trong cùng thư mục | `move` với `file` và `tofile` | Tên cũ không còn; tệp mang tên mới |
-| Tạo artifact mới nhưng vẫn giữ đầu vào để chạy lại | `copy` | Tệp nguồn còn nguyên |
+| Create a duplicate for use in another directory | `copy` | Source file remains intact |
+| Transfer files to an archive area | `move` | Source file is removed |
+| Rename a file within the same directory | `move` with `file` and `tofile` | Old name is gone; file bears the new name |
+| Create a new artifact while keeping inputs for reruns | `copy` | Source file remains intact |
 
-Ví dụ:
+Example:
 
 ```xml
-<!-- Sao chép: cả hai tệp đều tồn tại sau thao tác -->
+<!-- Copy: both files exist after the operation -->
 <copy file="build/app.jar" tofile="release/app.jar" />
 
-<!-- Di chuyển: tệp nguồn được chuyển khỏi build/ -->
+<!-- Move: source file is removed from build/ -->
 <move file="build/app.jar" tofile="release/app.jar" />
 ```
 
-Không dùng `move` chỉ vì muốn đổi tên đầu ra nếu các target sau vẫn cần tệp nguồn ở vị trí cũ. Trong trường hợp đó, `copy` với mapper hoặc một bước tạo artifact mới có thể phù hợp hơn.
+Do not use `move` just to rename output if later targets still need the source file at its old location. In that case, `copy` with a mapper or a separate artifact-generation step may be more appropriate.
 
-## 4. Kiểm soát việc ghi đè và lỗi khi di chuyển
+## 4. Controlling Overwrites and Errors When Moving
 
-Khi tệp đích đã tồn tại, thuộc tính `overwrite` điều khiển việc ghi đè. Mặc định `overwrite` là `false`; Ant không ghi đè một tệp đích mới hơn nguồn. Nếu cần thay thế đích ngay cả khi đích mới hơn, đặt `overwrite="true"`:
+When a destination file already exists, the `overwrite` attribute controls overwriting. By default `overwrite` is `false`; Ant does not overwrite a destination file that is newer than the source. If you need to replace the destination even when it is newer, set `overwrite="true"`:
 
 ```xml
 <move todir="release" overwrite="true">
@@ -97,9 +97,9 @@ Khi tệp đích đã tồn tại, thuộc tính `overwrite` điều khiển vi�
 </move>
 ```
 
-Hãy cân nhắc tác động của việc ghi đè khi thư mục đích chứa artifact do một bước khác tạo ra. Đặc biệt khi mapper có thể tạo cùng một tên đích cho nhiều nguồn, cần tránh cấu hình khiến các tệp lần lượt ghi đè lẫn nhau.
+Consider the impact of overwriting when the destination directory contains artifacts generated by another step. Especially when a mapper can generate the same destination name for multiple sources, avoid configurations that cause files to overwrite one another sequentially.
 
-Task `move` còn có các thuộc tính hỗ trợ xử lý lỗi và theo dõi thao tác. Ví dụ, `failonerror` điều khiển việc build có thất bại khi không thể thực hiện thao tác di chuyển hay không; `verbose` có thể bật thông tin chi tiết về những tệp được xử lý. Khi cần giữ thời gian sửa đổi của tệp, xem xét `preserveLastModified` theo yêu cầu của quy trình.
+The `move` task also has attributes for error handling and tracking operations. For example, `failonerror` controls whether the build fails when a move operation cannot be performed; `verbose` enables detailed output about the files being processed. When file modification timestamps need to be preserved, consider `preserveLastModified` according to workflow requirements.
 
 ```xml
 <move todir="release"
@@ -113,13 +113,13 @@ Task `move` còn có các thuộc tính hỗ trợ xử lý lỗi và theo dõi 
 </move>
 ```
 
-Với một build phát hành, để lỗi di chuyển làm build thất bại thường giúp tránh tạo ra trạng thái phát hành thiếu tệp. Nếu quy trình có yêu cầu xử lý lỗi riêng, hãy đặt chính sách rõ ràng thay vì vô tình bỏ qua lỗi.
+For a release build, letting move errors fail the build helps avoid producing a release state with missing files. If your workflow has custom error handling requirements, set an explicit policy instead of silently ignoring errors.
 
-## 5. Mapper là gì?
+## 5. What Is a Mapper?
 
-Mapper là cơ chế ánh xạ tên nguồn thành một hoặc nhiều tên đích. Một task hỗ trợ mapper có thể dùng quy tắc này để tính đường dẫn đích cho từng tệp trong collection.
+A mapper is a mechanism that maps a source name to one or more destination names. A task that supports mappers can use this rule to compute the destination path for each file in a collection.
 
-Ví dụ, nếu cần chuyển các tệp log và thêm hậu tố `.old`, có thể viết:
+For example, if you need to move log files and append a `.old` suffix, you can write:
 
 ```xml
 <move todir="archive">
@@ -130,30 +130,30 @@ Ví dụ, nếu cần chuyển các tệp log và thêm hậu tố `.old`, có t
 </move>
 ```
 
-Với một nguồn `server.log`, mapper tạo tên đích `server.log.old` dưới thư mục `archive`. Các tệp nguồn khác được ánh xạ theo cùng quy tắc. `todir` xác định gốc đích, còn mapper quyết định tên tương đối của từng tệp.
+For a source `server.log`, the mapper generates the destination name `server.log.old` under the `archive` directory. Other source files are mapped using the same rule. `todir` specifies the destination root, while the mapper determines each file's relative name.
 
-Mapper không chọn tập nguồn. `FileSet` và các mẫu include/exclude quyết định tệp nào được xử lý; mapper chỉ chuyển tên của mỗi tệp đã chọn thành tên đích. Sự phân chia này giúp kiểm soát độc lập phạm vi nguồn và cách đặt tên kết quả.
+A mapper does not select the source set. `FileSet` and include/exclude patterns decide which files are processed; the mapper only transforms each selected file's name into a destination name. This separation allows independent control over source scope and output naming.
 
-## 6. Các loại mapper thường dùng
+## 6. Common Mapper Types
 
-Ant cung cấp nhiều loại mapper để biểu diễn những quy tắc đặt tên khác nhau:
+Ant provides several mapper types to express different naming rules:
 
-| Loại mapper | Cách hoạt động | Trường hợp sử dụng |
+| Mapper type | How it works | Use case |
 |---|---|---|
-| `identity` | Giữ nguyên tên nguồn | Muốn dùng cơ chế mapper nhưng không thay đổi tên |
-| `flatten` | Bỏ các thành phần thư mục, chỉ giữ tên tệp | Gom tệp từ nhiều thư mục về một thư mục đích phẳng |
-| `glob` | Thay phần khớp wildcard trong mẫu `from` bằng phần tương ứng của mẫu `to` | Thêm hậu tố, đổi phần mở rộng hoặc thêm thư mục đích |
-| `regexp` | Dùng biểu thức chính quy để biến đổi tên | Quy tắc đổi tên có cấu trúc phức tạp |
-| `merge` | Ánh xạ các nguồn về một tên đích cố định | Những task phù hợp với việc gộp nhiều nguồn vào một đích |
-| `package` | Ánh xạ tên theo quy tắc package Java và tên lớp | Một số quy trình xử lý cấu trúc package/class |
+| `identity` | Keeps the source name unchanged | Want to use the mapper mechanism without changing names |
+| `flatten` | Strips directory components, keeping only the filename | Gather files from multiple directories into a flat destination directory |
+| `glob` | Replaces the wildcard match in the `from` pattern with the corresponding part in the `to` pattern | Add suffixes, change extensions, or prepend a destination directory |
+| `regexp` | Uses regular expressions to transform names | Complex structured renaming rules |
+| `merge` | Maps sources to a fixed single destination name | Tasks suited to merging multiple sources into one destination |
+| `package` | Maps names following Java package and class naming rules | Workflows processing package/class structures |
 
-Với thao tác move nhiều tệp, `glob` và `flatten` là hai lựa chọn dễ gặp. `regexp` hữu ích khi quy tắc đổi tên cần nhóm bắt hoặc biến đổi phức tạp hơn wildcard. Cần kiểm tra khả năng và cú pháp cụ thể của mapper được chọn trong phiên bản Ant đang dùng.
+For multi-file move operations, `glob` and `flatten` are the two most common choices. `regexp` is useful when renaming rules require capture groups or transformations more complex than wildcards. Check the specific capabilities and syntax of the chosen mapper in your version of Ant.
 
-## 7. Dùng glob mapper để đổi tên theo mẫu
+## 7. Using the `glob` Mapper for Pattern-Based Renaming
 
-`glob` mapper nhận hai mẫu `from` và `to`. Phần wildcard được khớp ở `from` sẽ được thay vào vị trí wildcard tương ứng trong `to`.
+The `glob` mapper takes two patterns: `from` and `to`. The wildcard portion matched in `from` is substituted into the corresponding wildcard position in `to`.
 
-Ví dụ đổi phần mở rộng `.txt` thành `.processed.txt`:
+Example changing `.txt` extension to `.processed.txt`:
 
 ```xml
 <move todir="processed">
@@ -166,17 +166,17 @@ Ví dụ đổi phần mở rộng `.txt` thành `.processed.txt`:
 </move>
 ```
 
-Một số ánh xạ minh họa:
+Illustrative mappings:
 
-| Tên nguồn | Tên đích tương đối do mapper tạo |
+| Source name | Relative destination name generated by mapper |
 |---|---|
 | `orders.txt` | `orders.processed.txt` |
 | `customers.txt` | `customers.processed.txt` |
 | `logs/system.txt` | `logs/system.processed.txt` |
 
-Mẫu `from` phải phù hợp với tên mà task đưa vào mapper. Nếu tên nguồn không khớp mẫu, mapper không tạo tên đích cho nguồn đó; vì vậy, nên giữ `include` nhất quán với mẫu mapper để phạm vi được xử lý dễ hiểu.
+The `from` pattern must match the name passed into the mapper by the task. If a source name does not match the pattern, the mapper produces no destination name for that source; therefore, keep `include` consistent with the mapper pattern so the processed scope is easy to understand.
 
-Có thể thêm thư mục vào mẫu đích để tổ chức lại cây thư mục:
+You can prepend a directory in the destination pattern to reorganize the directory tree:
 
 ```xml
 <move todir="archive">
@@ -189,11 +189,11 @@ Có thể thêm thư mục vào mẫu đích để tổ chức lại cây thư m
 </move>
 ```
 
-Mỗi tên nguồn được ánh xạ vào nhánh `logs` bên dưới thư mục đích. Trước khi dùng quy tắc này cho dữ liệu thật, hãy kiểm tra cấu trúc đích dự kiến để tránh tạo đường dẫn lồng nhau ngoài ý muốn.
+Each source name is mapped into the `logs` branch under the destination directory. Before applying this rule to real data, verify the expected destination structure to avoid creating unintended nested paths.
 
-## 8. Dùng flatten mapper để gom tệp về một thư mục
+## 8. Using the `flatten` Mapper to Consolidate Files into One Directory
 
-`flatten` mapper bỏ các thành phần thư mục khỏi tên nguồn. Nó hữu ích khi muốn lấy tệp từ nhiều nhánh rồi gom về một nơi:
+The `flatten` mapper strips directory components from the source name. It is useful when you want to take files from multiple branches and gather them into one location:
 
 ```xml
 <move todir="archive/all-logs">
@@ -204,7 +204,7 @@ Mỗi tên nguồn được ánh xạ vào nhánh `logs` bên dưới thư mục
 </move>
 ```
 
-Ví dụ, các nguồn sau:
+For example, the following sources:
 
 ```text
 application/
@@ -213,7 +213,7 @@ application/
 └── scheduler/job.log
 ```
 
-được ánh xạ thành tên đích:
+are mapped to destination names:
 
 ```text
 archive/all-logs/
@@ -222,13 +222,13 @@ archive/all-logs/
 └── job.log
 ```
 
-Ví dụ cho thấy rủi ro quan trọng của `flatten`: hai tệp ở hai thư mục khác nhau có thể cùng tên sau khi bỏ đường dẫn. Khi nhiều nguồn ánh xạ tới một đích, kết quả có thể phụ thuộc thứ tự xử lý và chính sách ghi đè. Vì vậy, chỉ dùng `flatten` khi tên tệp là duy nhất trong toàn bộ tập nguồn hoặc khi đã có quy tắc giải quyết xung đột.
+This example highlights an important risk of `flatten`: two files in different directories can end up with the same name after stripping paths. When multiple sources map to one destination, the result can depend on processing order and overwrite policy. Therefore, only use `flatten` when filenames are unique across the entire source set or when conflict resolution rules are already in place.
 
-Nếu cần giữ thông tin nguồn, có thể dùng `glob` mapper để thêm hoặc đổi một phần tên nhưng vẫn bảo toàn cấu trúc thư mục tương đối.
+If you need to preserve source information, use a `glob` mapper to add or alter part of the name while preserving relative directory structure.
 
-## 9. Dùng regexp mapper khi quy tắc đổi tên phức tạp
+## 9. Using the `regexp` Mapper for Complex Renaming Rules
 
-`regexp` mapper dùng biểu thức chính quy để nhận diện tên nguồn và tạo tên đích từ các nhóm bắt. Cú pháp cụ thể phụ thuộc loại mapper và engine regex được Ant sử dụng; ví dụ dưới đây minh họa cách bắt phần tên trước phần mở rộng rồi đổi đuôi:
+The `regexp` mapper uses regular expressions to match source names and build destination names from capture groups. Exact syntax depends on the mapper type and the regex engine used by Ant; the example below illustrates capturing the name before the extension and changing the extension:
 
 ```xml
 <move todir="converted">
@@ -241,15 +241,15 @@ Nếu cần giữ thông tin nguồn, có thể dùng `glob` mapper để thêm 
 </move>
 ```
 
-Biểu thức `^(.*)\.data$` nhận toàn bộ tên kết thúc bằng `.data`; nhóm `(.*)` giữ phần tên đứng trước phần mở rộng. Phần thay thế `\1.txt` tạo tên mới với phần tên đã bắt và đuôi `.txt`.
+The expression `^(.*)\.data$` matches any name ending in `.data`; the `(.*)` group captures the name preceding the extension. The replacement `\1.txt` constructs a new name using the captured name and the `.txt` extension.
 
-Khi dùng regex trong XML, cần chú ý dấu gạch chéo ngược và cú pháp thay thế của Ant. Hãy thử mapper với một tập tệp nhỏ, gồm cả tên có thư mục con và tên không khớp mẫu, trước khi chạy trên tập dữ liệu lớn. Nếu quy tắc chỉ cần wildcard đơn giản, `glob` thường dễ đọc và ít nhầm lẫn hơn.
+When using regex in XML, pay attention to backslashes and Ant's replacement syntax. Test the mapper on a small set of files—including names in subdirectories and names that do not match the pattern—before running on a large dataset. If a rule only needs simple wildcards, `glob` is usually easier to read and less error-prone.
 
-## 10. Kết hợp nhiều mapper
+## 10. Combining Multiple Mappers
 
-Khi cần thực hiện nhiều bước biến đổi tên, Ant hỗ trợ `chainedmapper` để đưa kết quả của mapper trước làm đầu vào cho mapper tiếp theo.
+When multiple name transformation steps are needed, Ant supports `chainedmapper` to pass the output of one mapper as input to the next mapper.
 
-Ví dụ, có thể trước tiên loại bỏ phần thư mục, sau đó thêm hậu tố:
+For example, you can first strip directory paths and then add a suffix:
 
 ```xml
 <move todir="archive">
@@ -263,15 +263,15 @@ Ví dụ, có thể trước tiên loại bỏ phần thư mục, sau đó thêm
 </move>
 ```
 
-Với một tên nguồn `service/api.log`, bước `flattenmapper` tạo `api.log`; bước `globmapper` tiếp tục tạo `api.log.old`. Tên cuối cùng được đặt dưới thư mục `archive`.
+For a source name `service/api.log`, the `flattenmapper` step yields `api.log`; the `globmapper` step then produces `api.log.old`. The final name is placed under the `archive` directory.
 
-`chainedmapper` hữu ích khi mỗi bước biến đổi có một trách nhiệm nhỏ, nhưng cần kiểm tra các bước có thể làm mất thông tin. Trong ví dụ trên, bước flatten bỏ đường dẫn thư mục; nếu nhiều thư mục có cùng tên tệp, xung đột có thể xảy ra trước khi bước đổi phần mở rộng được áp dụng.
+`chainedmapper` is useful when each transformation step has a small responsibility, but you must check for steps that discard information. In the example above, the flatten step removes directory paths; if multiple directories contain files with the same name, a collision can occur before the extension-renaming step is applied.
 
-## 11. Mapper và đường dẫn đích
+## 11. Mappers and Destination Paths
 
-Khi dùng `todir`, đường dẫn mà mapper tạo thường được hiểu tương đối với thư mục đích. Vì vậy, mapper có thể thay đổi tên, giữ cấu trúc tương đối hoặc tạo nhánh con mới.
+When using `todir`, paths generated by the mapper are normally interpreted relative to the destination directory. Therefore, a mapper can change filenames, preserve relative structure, or create new sub-branches.
 
-Ví dụ:
+Example:
 
 ```xml
 <move todir="release">
@@ -284,48 +284,48 @@ Ví dụ:
 </move>
 ```
 
-Với thư mục nguồn `build/output`, mapper đặt các JAR vào nhánh `libraries` dưới `release`, giữ phần tên phù hợp mẫu. Hãy xem `todir` là gốc của cây đích và `to` là quy tắc tạo đường dẫn tương đối bên trong gốc đó.
+With source directory `build/output`, the mapper places JARs into the `libraries` branch under `release`, preserving the part of the name matching the pattern. Think of `todir` as the root of the destination tree and `to` as the rule constructing the relative path inside that root.
 
-Nếu chỉ có một tệp và biết chính xác đường dẫn đích, `file` cùng `tofile` thường rõ ràng hơn. Mapper phù hợp hơn khi quy tắc phải áp dụng lặp lại cho nhiều nguồn.
+If there is only one file and you know the exact destination path, `file` with `tofile` is usually clearer. A mapper is more appropriate when a rule must be applied repeatedly across multiple sources.
 
-## 12. Các lưu ý khi thiết kế thao tác move
+## 12. Considerations When Designing `move` Operations
 
-Di chuyển là thao tác làm thay đổi vị trí nguồn. Một số điểm cần xác định trước:
+Moving is an operation that changes the source location. Several points should be determined upfront:
 
-- **Nguồn có được dùng lại không?** Nếu target khác cần tệp ở vị trí cũ, cân nhắc `copy` thay vì `move`.
-- **Đích đã tồn tại chưa?** Xác định rõ có cho phép ghi đè hay cần giữ bản cũ.
-- **Mapper có ánh xạ duy nhất không?** Hai nguồn không nên vô tình cùng tạo một đường dẫn đích.
-- **Cấu trúc thư mục có cần giữ không?** `flatten` bỏ cấu trúc; `glob` có thể giữ hoặc thay đổi cấu trúc theo mẫu.
-- **Tệp nguồn có được chọn đúng không?** `FileSet` kiểm soát phạm vi; mapper không thay thế include/exclude.
-- **Build có thể chạy lặp lại không?** Sau lần move đầu tiên, tệp không còn ở nguồn. Lần build tiếp theo cần có bước tạo lại nguồn hoặc dùng dữ liệu đầu vào khác.
+- **Will the source be reused?** If another target needs the file in its old location, consider `copy` instead of `move`.
+- **Does the destination already exist?** Clarify whether overwriting is allowed or the old copy must be kept.
+- **Does the mapper produce unique mappings?** Two sources must not accidentally produce the same destination path.
+- **Does the directory structure need to be preserved?** `flatten` drops structure; `glob` can preserve or alter structure according to the pattern.
+- **Are source files selected accurately?** `FileSet` controls scope; mappers do not replace include/exclude.
+- **Can the build run repeatedly?** After the first move, the files are no longer at the source. The next build run needs a step to regenerate the source or use different input data.
 
-Đặc biệt với pipeline nhiều target, hãy phân biệt thư mục nguồn trung gian và thư mục artifact cuối. Chỉ chuyển tệp sau khi mọi bước cần đọc nguồn đã hoàn thành. Nếu cần lưu artifact đồng thời vẫn giữ dữ liệu để tái tạo, hãy sao chép sang vùng lưu trữ.
+Especially in multi-target pipelines, distinguish intermediate source directories from final artifact directories. Only move files after every step that needs to read the source has completed. If you need to archive artifacts while keeping data for regeneration, copy them to the archive area instead.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Tệp được chuyển nhưng không đổi tên | Chưa khai báo mapper hoặc mẫu mapper không khớp tên nguồn | Kiểm tra `type`, `from`, `to` và tên tương đối được đưa vào mapper |
-| Không có tệp nào được chuyển | FileSet không chọn được tệp hoặc mẫu mapper không tạo ánh xạ | Kiểm tra `dir`, include/exclude và thử với một tên nguồn cụ thể |
-| Tệp đích cũ vẫn còn nguyên | Đích đã tồn tại và `overwrite` không cho phép thay thế | Xác định có nên bật `overwrite="true"` hay giữ bản đích hiện tại |
-| Nhiều tệp ghi đè lên nhau | Mapper tạo cùng một tên đích cho các nguồn khác nhau | Giữ cấu trúc thư mục hoặc đưa thông tin phân biệt vào tên đích |
-| Tệp không còn ở thư mục nguồn sau target | `move` đã chuyển và loại bỏ nguồn sau thao tác thành công | Dùng `copy` nếu bước sau vẫn cần nguồn |
-| Đường dẫn đích lồng thêm thư mục ngoài dự kiến | Mẫu `to` đã chứa đường dẫn con trong khi tên nguồn cũng giữ đường dẫn tương đối | Kiểm tra kết quả ánh xạ của một vài đường dẫn mẫu và điều chỉnh `to` |
-| Regex mapper không tạo tên mong muốn | Biểu thức `from` hoặc cú pháp nhóm thay thế `to` không khớp | Kiểm tra biểu thức, ký tự escape và nhóm bắt trên các tên mẫu |
-| Build chạy lần thứ hai không còn tệp đầu vào | Lần chạy trước đã di chuyển nguồn đi | Tạo lại nguồn ở bước trước hoặc chọn copy nếu build cần lặp lại trên cùng đầu vào |
+| Files are moved without being renamed | No mapper declared or mapper pattern does not match source names | Check `type`, `from`, `to`, and relative names passed to the mapper |
+| No files are moved | FileSet selected no files or mapper pattern produced no mapping | Check `dir`, include/exclude, and test with a specific source name |
+| Old destination file remains untouched | Destination already exists and `overwrite` does not allow replacement | Decide whether to enable `overwrite="true"` or preserve the current destination copy |
+| Multiple files overwrite one another | Mapper generates the same destination name for different sources | Preserve directory structure or include distinguishing information in destination names |
+| Files are gone from source directory after target runs | `move` transferred and removed the source upon success | Use `copy` if subsequent steps still need the source |
+| Destination path contains unexpected nested directories | `to` pattern contains subpaths while source names also retain relative paths | Check mapped results for sample paths and adjust `to` |
+| Regex mapper does not generate expected names | `from` expression or `to` capture-group syntax does not match | Check expression, escape characters, and capture groups on sample names |
+| Second build run has no input files | Previous run moved the source files away | Regenerate sources in a prior step or choose `copy` if builds must repeat on the same inputs |
 
-Khi debug, nên kiểm tra theo thứ tự: tập nguồn, tên tương đối đầu vào mapper, kết quả mapper, đường dẫn đích cuối cùng và chính sách overwrite. Điều này tách được lỗi chọn tệp khỏi lỗi ánh xạ tên và lỗi ghi đích.
+When debugging, check in order: source set, relative names entering the mapper, mapper output, final destination path, and overwrite policy. This separates file-selection bugs from name-mapping bugs and destination-writing bugs.
 
-## 14. Trình tự thiết kế move và mapper
+## 14. Sequence for Designing `move` and `mapper`
 
-Khi xây dựng một bước di chuyển tệp trong Ant, có thể thực hiện theo trình tự sau:
+When building a file-move step in Ant, you can follow this sequence:
 
-1. Xác định một tệp đơn hay một nhóm tệp cần chuyển.
-2. Với tệp đơn, chọn `file` cùng `tofile` hoặc `todir`; với nhiều tệp, chọn ResourceCollection như `FileSet` và chỉ định `todir`.
-3. Viết include/exclude để xác định chính xác các nguồn được chuyển.
-4. Nếu cần đổi tên hàng loạt, chọn mapper phù hợp: `glob` cho wildcard, `flatten` để bỏ thư mục, `regexp` cho quy tắc phức tạp hoặc `chainedmapper` cho nhiều bước biến đổi.
-5. Kiểm tra các nguồn khác nhau có thể tạo cùng tên đích hay không.
-6. Xác định chính sách ghi đè, xử lý lỗi và thời gian sửa đổi của tệp.
-7. Chạy target trên tập mẫu nhỏ, kiểm tra cả thư mục đích lẫn việc nguồn đã được di chuyển đúng như dự kiến.
+1. Determine whether a single file or a group of files needs to be moved.
+2. For a single file, choose `file` with `tofile` or `todir`; for multiple files, choose a ResourceCollection such as `FileSet` and specify `todir`.
+3. Write include/exclude rules to precisely define which sources are moved.
+4. If batch renaming is required, choose the appropriate mapper: `glob` for wildcards, `flatten` to drop directories, `regexp` for complex rules, or `chainedmapper` for multi-step transformations.
+5. Verify whether different sources can produce the same destination name.
+6. Define policies for overwriting, error handling, and file modification timestamps.
+7. Run the target on a small sample set, verifying both the destination directory and that the sources were moved as expected.
 
-`move` chịu trách nhiệm chuyển tệp và làm thay đổi vị trí nguồn; `mapper` biến tên tương đối của từng nguồn thành tên đích. Khi tách rõ hai phần này, buildfile có thể di chuyển một tệp đơn, chuyển hàng loạt hoặc tổ chức lại cây thư mục theo quy tắc đặt tên có thể đọc và tái sử dụng.
+`move` is responsible for transferring files and changing the source location; `mapper` transforms each source's relative name into a destination name. By keeping these two parts distinct, a buildfile can move a single file, perform batch moves, or reorganize a directory tree with readable and reusable naming rules.

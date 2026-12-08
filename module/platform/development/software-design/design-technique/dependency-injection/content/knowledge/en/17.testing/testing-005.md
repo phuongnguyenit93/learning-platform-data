@@ -1,52 +1,52 @@
-# Truyền clock, nguồn sinh số hoặc bộ lập lịch để kiểm soát tính không xác định
+# Passing a Clock, Number Generator, or Scheduler to Control Nondeterminism
 
-Trong chương **Kiểm thử** của module **Dependency Injection**, một trong những lợi ích thực tế nhất của **constructor injection** là khả năng tách hành vi nghiệp vụ khỏi những giá trị không thể dự đoán trước. Thời gian hiện tại, số ngẫu nhiên và lịch chạy tác vụ đều có thể làm một bài test hôm nay thành công nhưng ngày mai thất bại, dù mã nghiệp vụ không đổi.
+In the **Testing** chapter of the **Dependency Injection** module, one of the most practical benefits of **constructor injection** is isolating business behavior from unpredictable values. Current time, random numbers, and task execution schedules can all cause a test to pass today and fail tomorrow even when the business code has not changed.
 
-Thay vì gọi `Instant.now()`, `new Random()` hoặc `Executors.newScheduledThreadPool(...)` ngay trong service, ta có thể **truyền nguồn thời gian, nguồn số và bộ lập lịch từ bên ngoài**. **Composition root** chọn implementation dùng trong ứng dụng; bài test cấp phiên bản có thể điều khiển và quan sát. Đó là cách áp dụng **Dependency Injection (DI)** và **Inversion of Control (IoC)** bằng Java thuần trước khi dùng DI container.
+Instead of calling `Instant.now()`, `new Random()`, or `Executors.newScheduledThreadPool(...)` directly inside a service, we can **pass in the time source, number source, and scheduler from the outside**. The **composition root** selects the implementations used by the application; tests supply implementations they can control and observe. That is how you apply **Dependency Injection (DI)** and **Inversion of Control (IoC)** in plain Java before adopting a DI container.
 
-Mục tiêu không phải thay mọi lời gọi JDK bằng một interface tự tạo. Java đã có `java.time.Clock`; với phép sinh số hoặc lập lịch, ta chỉ thêm hợp đồng nhỏ khi hành vi đó thực sự cần được kiểm soát. Kết quả lý tưởng là **test xác định, nhanh, không dùng `Thread.sleep` và không phụ thuộc máy đang chạy vào giờ nào**.
+The goal is not to wrap every JDK call in a custom interface. Java already provides `java.time.Clock`; for number generation or scheduling, we only introduce a small contract when that behavior genuinely needs to be controlled. The ideal outcome is **tests that are deterministic, fast, free of `Thread.sleep`, and independent of what time the machine runs them**.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Nhận diện tính không xác định từ **wall-clock time**, sinh số giả ngẫu nhiên và lịch thực thi tác vụ.
-- Tiêm `Clock`, kiểm tra chính xác ranh giới thời gian và chọn múi giờ hợp lý.
-- Tiêm nguồn sinh số có hợp đồng rõ, phân biệt fake có giá trị định sẵn với pseudo-random có seed.
-- Thiết kế `TaskScheduler` nhỏ, dùng **virtual time** để kiểm tra tác vụ mà không chờ thời gian thật.
-- Tách kiểm thử nghiệp vụ, kiểm thử adapter lập lịch và kiểm thử tích hợp; quản lý vòng đời executor.
-- Tránh ngộ nhận rằng kiểm soát randomness/timing trong unit test đồng nghĩa hệ thống production được bảo đảm an toàn hoặc tin cậy.
+- Identify nondeterminism arising from **wall-clock time**, pseudo-random number generation, and task scheduling.
+- Inject `Clock`, verify exact time boundaries, and choose appropriate time zones.
+- Inject a number generator with a clear contract, distinguishing a preset-value fake from a seeded pseudo-random generator.
+- Design a small `TaskScheduler` and use **virtual time** to test scheduled tasks without waiting in real time.
+- Separate business-logic testing, scheduler-adapter testing, and integration testing; manage executor lifecycles properly.
+- Avoid the misconception that controlling randomness and timing in unit tests automatically guarantees production safety or reliability.
 
-## 1. Ba nguồn không xác định thường gặp
+## 1. Three Common Sources of Nondeterminism
 
-Giả sử ứng dụng thuê xe có ba yêu cầu: ghi lại thời điểm khách giữ xe, phân về một trong ba quầy tiếp nhận và gửi lời nhắc sau 10 phút.
+Suppose a vehicle-rental application has three requirements: record when a customer holds a vehicle, assign one of three pickup desks, and send a reminder after 10 minutes.
 
-Một phiên bản khó kiểm thử:
+A hard-to-test version:
 
 ```java
 final class FragileReservationService {
-    // Chỉ là ví dụ minh họa rủi ro, không phải class chạy độc lập.
+    // Illustrative example of the risk only, not a standalone runnable class.
     Reservation hold(String id) {
         java.time.Instant createdAt = java.time.Instant.now();
         int desk = new java.util.Random().nextInt(3) + 1;
-        // Tạo executor/timer ở đây để gửi nhắc sau 10 phút...
-        // Lưu reservation và trả về...
+        // Create an executor/timer here to send a reminder in 10 minutes...
+        // Save the reservation and return it...
         return null;
     }
 }
 ```
 
-Ba vấn đề khác nhau đang bị trộn vào nghiệp vụ:
+Three distinct concerns are mixed into the business logic:
 
-| Nguồn | Điều không thể đoán chắc trong test | Hướng kiểm soát |
+| Source | What Is Unpredictable in Tests | How to Control It |
 | --- | --- | --- |
-| `Instant.now()` hoặc `LocalDate.now()` | Giá trị phụ thuộc thời điểm chạy, ngày, múi giờ hệ thống | Tiêm `Clock`; test dùng `Clock.fixed(...)` hoặc clock có thể tiến thời gian |
-| `new Random()`, `ThreadLocalRandom.current()` | Kết quả thay đổi giữa các lượt chạy, khó ép nhánh hiếm | Tiêm nguồn sinh số hoặc strategy; fake trả dãy giá trị định sẵn |
-| `ScheduledExecutorService` / timer thật | Thread được lập lịch nhưng có thể chạy trễ; test phải chờ | Tiêm scheduler; fake cho phép tiến **thời gian ảo** và chạy task đến hạn |
+| `Instant.now()` or `LocalDate.now()` | Value depends on execution moment, date, and system timezone | Inject `Clock`; tests pass `Clock.fixed(...)` or an advanceable clock |
+| `new Random()`, `ThreadLocalRandom.current()` | Output varies across runs; hard to force rare branches | Inject a number source or strategy; fakes return preset sequences |
+| `ScheduledExecutorService` / real timer | Scheduled thread can run late; tests have to wait | Inject a scheduler; fakes advance **virtual time** and run due tasks |
 
-Đối tượng nào **cần đọc thời gian hoặc thực hiện quyết định ngẫu nhiên** mới nên nhận dependency tương ứng. Không phải mọi class trong hệ thống đều cần cả ba. Việc truyền source chỉ có ích nếu logic thực sự dùng source được tiêm, không lén gọi lại API toàn cục bên trong.
+Only objects that **need to read time or make random choices** should receive the corresponding dependency. Not every class in a system needs all three. Passing a source only helps if the logic actually uses the injected source rather than secretly calling global APIs internally.
 
-## 2. Truyền `Clock` thay vì đọc đồng hồ toàn cục
+## 2. Passing `Clock` Instead of Reading the Global Clock
 
-Java cung cấp sẵn `java.time.Clock`. Một service chỉ quan tâm thời điểm hiện tại có thể nhận trực tiếp kiểu này:
+Java provides `java.time.Clock` out of the box. A service that only cares about the current instant can take this type directly:
 
 ```java
 import java.time.Clock;
@@ -76,7 +76,7 @@ final class HoldExpiryPolicy {
 }
 ```
 
-**Composition root trong production** có thể truyền `Clock.systemUTC()`. Trong test, ta khóa thời gian tại một thời điểm cụ thể:
+The **production composition root** can pass `Clock.systemUTC()`. In tests, we pin time at a specific instant:
 
 ```java
 Clock fixed = Clock.fixed(
@@ -91,22 +91,22 @@ if (!policy.expiresAt().equals(
 }
 ```
 
-Ví dụ hai khối ở trên được đọc liên tiếp để minh họa API; phần 5 có chương trình đầy đủ tự chứa. Không cần chờ 30 phút: `Clock.fixed` sẽ luôn trả về thời điểm đã chọn.
+The two blocks above are read sequentially to illustrate the API; Section 5 contains the full self-contained program. No 30-minute wait is needed: `Clock.fixed` always returns the chosen instant.
 
-### 2.1. Ranh giới thời gian phải có hợp đồng
+### 2.1. Time Boundaries Must Have an Explicit Contract
 
-Nếu một lượt giữ xe có hạn `08:30:00Z`, xác định rõ thời điểm **bằng** hạn có hết hiệu lực hay không. Trong bài này dùng quy tắc:
+If a reservation expires at `08:30:00Z`, clarify whether being **equal to** the deadline counts as expired. This lesson uses the rule:
 
 ```text
-now < expiresAt  : còn hiệu lực
-now >= expiresAt : hết hiệu lực
+now < expiresAt  : still valid
+now >= expiresAt : expired
 ```
 
-Trong Java, `!now.isBefore(expiresAt)` biểu diễn trường hợp hết hạn. Kiểm thử nên gồm **ngay trước**, **đúng bằng** và **ngay sau** thời điểm hết hạn; không chỉ chọn một thời điểm ở giữa.
+In Java, `!now.isBefore(expiresAt)` expresses expiration. Tests should cover **just before**, **exactly at**, and **just after** expiration rather than picking only a midpoint timestamp.
 
-### 2.2. `Instant`, múi giờ và ngày địa phương
+### 2.2. `Instant`, Time Zones, and Local Dates
 
-Đối với deadline, thời điểm ghi nhận và audit, `Instant` thường là biểu diễn phù hợp vì chỉ một điểm trên trục thời gian. Nếu quy tắc nghiệp vụ là "đến 18:00 theo giờ Hà Nội" hoặc "tính theo ngày địa phương", ta cần `ZoneId` và các kiểu `LocalDate`/`ZonedDateTime` phù hợp:
+For deadlines, timestamps, and audits, `Instant` is usually the right representation because it pinpoints a single moment on the timeline. When a business rule says “until 18:00 Hanoi time” or “grouped by local business day,” we need `ZoneId` and `LocalDate`/`ZonedDateTime`:
 
 ```java
 Clock businessClock = Clock.system(
@@ -115,92 +115,92 @@ java.time.LocalDate businessDate =
         java.time.LocalDate.now(businessClock);
 ```
 
-Trong test, truyền `Clock.fixed(instant, zone)` để kiểm soát **cả thời điểm và múi giờ**. Tránh dùng `LocalDateTime.now()` ngầm lấy timezone mặc định của máy rồi so sánh như thể nó là một `Instant`. Các quy tắc ngày giờ địa phương còn phải xét chuyển ngày và, ở những vùng liên quan, daylight saving time.
+In tests, pass `Clock.fixed(instant, zone)` to control **both the instant and the time zone**. Avoid calling `LocalDateTime.now()` with the machine's implicit default timezone and comparing it as if it were an `Instant`. Local date/time rules must also account for day rollovers and, in applicable regions, daylight saving time.
 
-### 2.3. Đồng hồ thời gian thực khác đồng hồ đo thời lượng
+### 2.3. Wall-Clock Time vs. Elapsed-Time Clocks
 
-`Clock.instant()` và `System.currentTimeMillis()` diễn đạt thời gian thực trên lịch (*wall-clock time*). Đồng hồ máy có thể bị điều chỉnh, do đó chúng không phải lựa chọn lý tưởng để đo **thời gian trôi qua** của một thao tác. Trong Java, `System.nanoTime()` phù hợp hơn cho đo elapsed time trong cùng tiến trình; giá trị tuyệt đối của nó không phải timestamp để lưu vào database.
+`Clock.instant()` and `System.currentTimeMillis()` express calendar/wall-clock time (*wall-clock time*). Machine clocks can be adjusted, making them less than ideal for measuring **elapsed duration** of an operation. In Java, `System.nanoTime()` is better suited for elapsed time within the same process; its absolute value is not a timestamp to persist in a database.
 
-Khi kiểm thử timeout hoặc retry, nên tách rõ **hạn nghiệp vụ theo thời điểm** với **khoảng trễ thực thi**. Với scheduler thật, độ chính xác, độ trễ OS và độ lệch clock vẫn phải được xử lý bằng hợp đồng và kiểm thử tích hợp.
+When testing timeouts or retries, separate **point-in-time business deadlines** from **execution delays**. With real schedulers, timer precision, OS scheduling delays, and clock skew still need to be addressed through contracts and integration tests.
 
-## 3. Truyền nguồn sinh số: kiểm tra kết quả, không cầu may
+## 3. Passing a Number Generator: Test Outcomes, Don't Rely on Luck
 
-Giả sử khách được phân ngẫu nhiên vào **quầy 1, 2 hoặc 3**. Đây là ví dụ về quyết định nghiệp vụ có yếu tố ngẫu nhiên nhưng **không phải mã xác thực bí mật**. Thay vì cho service tự tạo `Random`, có thể định nghĩa hợp đồng tối thiểu:
+Suppose customers are randomly assigned to **desk 1, 2, or 3**. This is an example of a business decision with randomness that is **not a cryptographic security token**. Rather than letting the service instantiate `Random`, define a minimal contract:
 
 ```java
 @FunctionalInterface
 interface IntRandomSource {
-    // Hợp đồng: bound > 0, kết quả thuộc [0, bound).
+    // Contract: bound > 0, result in [0, bound).
     int nextInt(int bound);
 }
 ```
 
-Một adapter production có thể dùng `java.util.Random`; một fake trong test trả dãy `2, 0, 1` để buộc các nhánh quầy `3, 1, 2`. Nhờ đó bài test có thể dự đoán chính xác quầy được chọn và kiểm tra điều kiện biên, thay vì chấp nhận "một quầy bất kỳ".
+A production adapter can use `java.util.Random`; a test fake returns the sequence `2, 0, 1` to force desk branches `3, 1, 2`. That lets tests predict the exact desk chosen and check boundary conditions instead of settling for “some desk.”
 
-### 3.1. Fake giá trị định sẵn hay Random có seed?
+### 3.1. Preset Fake Values or Seeded `Random`?
 
-| Kỹ thuật | Mục đích phù hợp | Hạn chế |
+| Technique | Suitable Purpose | Limitation |
 | --- | --- | --- |
-| Fake trả `2` khi `nextInt(3)` | Kiểm thử một nhánh nghiệp vụ cụ thể, có kỳ vọng rõ | Không mô phỏng phân phối xác suất |
-| Fake trả chuỗi định sẵn | Kiểm tra trình tự nhiều lần gọi, các nhánh hiếm | Phụ thuộc vào thứ tự gọi nếu không thiết kế hợp đồng tốt |
-| `new Random(seed)` | Có thể tái hiện một chuỗi giả ngẫu nhiên khi cùng thuật toán và cách gọi | Dễ tạo test giòn nếu khẳng định chi tiết chuỗi thay vì hành vi |
-| Generator production thông thường | Phân bố giá trị cho chức năng không yêu cầu bảo mật | Không phù hợp tạo token hoặc bí mật xác thực |
-| `SecureRandom` | Nguồn ngẫu nhiên có đặc tính mật mã khi thiết kế bảo mật yêu cầu | Vẫn phải thiết kế token đủ entropy, chống đoán, rate limit và quản lý bí mật |
+| Fake returning `2` for `nextInt(3)` | Testing one specific business branch with clear expectations | Does not simulate probability distribution |
+| Fake returning a preset sequence | Testing a sequence across multiple calls or rare branches | Depends on call order if the contract is poorly designed |
+| `new Random(seed)` | Reproduces a pseudo-random sequence under the same algorithm and call pattern | Produces brittle tests if asserting exact sequence values instead of behavior |
+| Standard production generator | Value distribution for non-security features | Unsuitable for generating tokens or authentication secrets |
+| `SecureRandom` | Cryptographically strong randomness when security design requires it | Still requires sufficient token entropy, brute-force protection, rate limiting, and secret management |
 
-**Không dùng seed cố định của `Random` cho mã OTP, token đăng nhập, khóa hoặc bí mật bảo mật.** Để kiểm thử luồng liên quan đến token, có thể tiêm một token generator có hợp đồng rõ và fake nó trong unit test; production phải sử dụng nguồn sinh bảo mật phù hợp. Không để lựa chọn fake/seed của môi trường test rò sang hệ thống thật.
+**Never use a fixed `Random` seed for OTPs, login tokens, keys, or security secrets.** To test token-related flows, inject a token generator with a clear contract and fake it in unit tests; production must use an appropriate cryptographic source. Never let test fake/seed choices leak into the live system.
 
-### 3.2. Kiểm soát không đồng nghĩa thay đổi hợp đồng
+### 3.2. Control Does Not Mean Breaking the Contract
 
-Nếu `nextInt(bound)` hứa trả kết quả từ `0` đến `bound - 1` thì fake cũng phải tuân thủ. Fake luôn trả `-1` khi bound dương có thể khiến test "đạt" bằng dữ liệu mà adapter thật không thể tạo, tạo cảm giác an toàn giả. Fake nên kiểm tra giới hạn và báo lỗi rõ khi test yêu cầu nhiều giá trị hơn chuỗi đã chuẩn bị.
+If `nextInt(bound)` promises results from `0` to `bound - 1`, the fake must honor that too. A fake that returns `-1` for a positive bound can make a test “pass” using data the real adapter can never emit, giving false confidence. Fakes should validate bounds and fail loudly when tests request more values than prepared.
 
-Nếu quyết định quan trọng là "chọn chính sách nào cho khách doanh nghiệp", không nên dùng randomness chỉ để né việc mô hình hóa quy tắc. Khi đó một policy selector theo dữ liệu nghiệp vụ là lựa chọn rõ hơn.
+If the underlying rule is really “which policy applies to enterprise customers,” do not use randomness merely to avoid modeling the rule. A deterministic policy selector driven by business data is clearer.
 
-## 4. Truyền bộ lập lịch và dùng thời gian ảo
+## 4. Passing a Scheduler and Using Virtual Time
 
-Một service cần gửi lời nhắc sau 10 phút. Nếu nó tự tạo `ScheduledExecutorService` trong constructor, test có thể phải đợi 10 phút hoặc dựa vào `Thread.sleep` với timeout. Cách này làm bài test **chậm, dễ flake và khó quan sát thứ tự task**.
+Suppose a service must send a reminder after 10 minutes. If it creates a `ScheduledExecutorService` in its constructor, tests may have to wait 10 minutes or rely on `Thread.sleep` with timeouts. That makes tests **slow, flaky, and hard to inspect for task ordering**.
 
-Tách một hợp đồng đủ hẹp:
+Extract a narrow contract:
 
 ```java
 @FunctionalInterface
 interface TaskScheduler {
-    // delay phải >= 0; job sẽ được lên lịch sau khoảng delay.
+    // delay must be >= 0; job is scheduled to run after delay.
     void schedule(java.time.Duration delay, Runnable job);
 }
 ```
 
-Đây là interface cho việc **đặt lịch tác vụ**, không phải service locator, cũng không buộc consumer biết thread pool hoạt động ra sao. Trong production, adapter có thể gọi `ScheduledExecutorService.schedule(...)`. Trong unit test, **virtual scheduler** giữ các job trong hàng đợi; test gọi `advanceBy(Duration.ofMinutes(10))` để tiến đồng hồ và thực thi đúng những job đã tới hạn.
+This is an interface for **scheduling tasks**, not a service locator, nor does it expose thread pool internals to the consumer. In production, the adapter can call `ScheduledExecutorService.schedule(...)`. In unit tests, a **virtual scheduler** keeps jobs in a queue; tests call `advanceBy(Duration.ofMinutes(10))` to advance the clock and execute due jobs.
 
-### 4.1. Đồng hồ test và scheduler test phải nhất quán
+### 4.1. Test Clock and Test Scheduler Must Stay Consistent
 
-Nếu service tính `expiresAt` từ một clock, trong khi fake scheduler tiến một bộ đếm thời gian hoàn toàn khác, test có thể chạy reminder khi `Clock.instant()` chưa thay đổi. Nếu callback còn kiểm tra deadline, kết quả sẽ sai hoặc khó hiểu.
+If a service computes `expiresAt` from one clock while a fake scheduler advances an unrelated counter, tests might run a reminder before `Clock.instant()` changes. If the callback also checks the deadline, results will be wrong or confusing.
 
-Một cách thiết kế rõ là cho **clock thay đổi được** và **virtual scheduler** dùng **cùng một nguồn thời gian ảo**. Khi test gọi `advanceBy(...)`, scheduler:
+A clean design shares **the same virtual time source** between an **adjustable clock** and the **virtual scheduler**. When tests call `advanceBy(...)`, the scheduler:
 
-1. Xác định thời điểm mục tiêu.
-2. Lấy lần lượt các task đến hạn theo `dueTime`; nếu trùng hạn thì giữ thứ tự đăng ký.
-3. Đặt clock tại thời điểm đến hạn rồi chạy callback.
-4. Cuối cùng đặt clock tại thời điểm mục tiêu.
+1. Computes the target instant.
+2. Pops due tasks in `dueTime` order; ties preserve registration sequence.
+3. Moves the clock to each task's due time before running its callback.
+4. Finally sets the clock to the target instant.
 
-Như vậy callback nhìn thấy thời gian có nghĩa tại thời điểm nó chạy. Bài test không cần thread hoặc sleep thật. Nếu callback ném exception, fake có thể để lỗi nổi lên ngay tại `advanceBy` để test chẩn đoán trực tiếp.
+This ensures callbacks observe a coherent clock at the moment they run. Tests need no real threads or sleeps. If a callback throws an exception, the fake can let the failure surface directly out of `advanceBy` for immediate diagnosis.
 
-### 4.2. Tác vụ được lên lịch không phải nguồn sự thật duy nhất
+### 4.2. Scheduled Tasks Are Not the Sole Source of Truth
 
-Thực tế một scheduler có thể **chạy trễ**, bị restart, bị hủy hoặc không thực thi vì ứng dụng đã dừng. Do đó, tính hợp lệ của một reservation nên dựa trên `expiresAt` được lưu và thời gian hiện tại, **không phụ thuộc duy nhất vào việc callback hết hạn đã chạy**.
+In reality, a scheduler can **run late**, restart, be canceled, or fail to run because the app stopped. Therefore, whether a reservation is valid should rest on the persisted `expiresAt` and current time, **not solely on whether an expiration callback executed**.
 
-Ví dụ sắp tới dùng task để **gửi lời nhắc**; quy tắc **hết hạn** được kiểm tra trực tiếp qua `Reservation.isExpiredAt(now)`. Với yêu cầu bền vững cao như phát email chắc chắn được xử lý, cần thêm durable queue/outbox, retry và idempotency; một scheduler trong bộ nhớ hoặc fake scheduler không tự cung cấp những bảo đảm này.
+The upcoming example uses a scheduled task to **send a reminder**; **expiration** is checked directly via `Reservation.isExpiredAt(now)`. For high-durability needs like guaranteed email delivery, you need a durable queue/outbox, retries, and idempotency; neither an in-memory scheduler nor a fake scheduler provides those guarantees on its own.
 
-## 5. Ví dụ Java 11 tự chứa: Clock, Random và Scheduler qua constructor
+## 5. Self-Contained Java 11 Example: Clock, Random, and Scheduler via Constructor
 
-Ứng dụng mẫu triển khai luồng giữ xe:
+The sample app implements a vehicle-hold flow:
 
-- Thời điểm giữ xe được lấy từ `Clock`.
-- Một lượt giữ xe hết hạn sau **30 phút**, kiểm tra theo `Instant`.
-- Nguồn sinh số chọn **một trong ba quầy**.
-- Scheduler gửi **lời nhắc sau 10 phút**, nếu lượt giữ vẫn còn hiệu lực.
-- Composition root kiểm thử dùng `AdjustableClock`, `FixedSequenceRandom` và `VirtualTaskScheduler`; không dùng mạng, database hoặc thread thật.
+- Hold creation time comes from `Clock`.
+- A hold expires after **30 minutes**, checked via `Instant`.
+- A number source picks **one of three desks**.
+- A scheduler sends a **reminder after 10 minutes** if the hold is still valid.
+- The test composition root uses `AdjustableClock`, `FixedSequenceRandom`, and `VirtualTaskScheduler`—no network, database, or real threads.
 
-Lưu toàn bộ mã sau vào `DeterministicDependenciesDemo.java`. Biên dịch và chạy với **Java 11 trở lên**:
+Save the entire listing in `DeterministicDependenciesDemo.java`. Compile and run with **Java 11 or later**:
 
 ```bash
 javac DeterministicDependenciesDemo.java
@@ -226,7 +226,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 public final class DeterministicDependenciesDemo {
-    // 1. Hợp đồng của các nguồn không xác định.
+    // 1. Contracts for nondeterministic sources.
     @FunctionalInterface
     interface IntRandomSource {
         int nextInt(int exclusiveBound);
@@ -247,7 +247,7 @@ public final class DeterministicDependenciesDemo {
         Optional<Reservation> find(String reservationId);
     }
 
-    // 2. Entity bất biến; quy tắc hết hạn dựa trên thời điểm tuyệt đối.
+    // 2. Immutable entity; expiration rule uses absolute instants.
     static final class Reservation {
         final String id;
         final Instant createdAt;
@@ -269,7 +269,7 @@ public final class DeterministicDependenciesDemo {
         }
     }
 
-    // 3. Application service nhận đầy đủ phụ thuộc từ ngoài.
+    // 3. Application service receiving all dependencies from outside.
     static final class ReservationService {
         static final Duration HOLD_LIFETIME = Duration.ofMinutes(30);
         static final Duration REMINDER_DELAY = Duration.ofMinutes(10);
@@ -298,14 +298,14 @@ public final class DeterministicDependenciesDemo {
                 throw new IllegalArgumentException("Reservation ID required");
             }
 
-            Instant now = clock.instant(); // Chụp một snapshot thời gian.
+            Instant now = clock.instant(); // Capture a single time snapshot.
             int desk = random.nextInt(3) + 1;
             Reservation reservation =
                     new Reservation(id, now, now.plus(HOLD_LIFETIME), desk);
             repository.save(reservation);
 
             scheduler.schedule(REMINDER_DELAY, () -> {
-                // Callback dùng đồng hồ được inject; không gọi Instant.now().
+                // Callback uses the injected clock; never calls Instant.now().
                 repository.find(id)
                         .filter(found -> !found.isExpiredAt(clock.instant()))
                         .ifPresent(found -> reminders.remind(found.id));
@@ -314,7 +314,7 @@ public final class DeterministicDependenciesDemo {
         }
     }
 
-    // 4. Adapter production cho số giả ngẫu nhiên thông thường.
+    // 4. Production adapter for general pseudo-random numbers.
     static final class JdkRandomSource implements IntRandomSource {
         private final Random random;
 
@@ -328,7 +328,7 @@ public final class DeterministicDependenciesDemo {
         }
     }
 
-    // Adapter production cho scheduling; chủ sở hữu executor nằm ở root.
+    // Production adapter for scheduling; executor ownership stays at root.
     static final class ExecutorTaskScheduler implements TaskScheduler {
         private final ScheduledExecutorService executor;
 
@@ -347,7 +347,7 @@ public final class DeterministicDependenciesDemo {
         }
     }
 
-    // 5. Adapter bộ nhớ cho ví dụ đơn luồng.
+    // 5. In-memory adapter for this single-threaded example.
     static final class MemoryRepository implements ReservationRepository {
         private final Map<String, Reservation> data = new HashMap<>();
 
@@ -365,7 +365,7 @@ public final class DeterministicDependenciesDemo {
         }
     }
 
-    // 6. Clock có thể điều khiển, giữ chung mốc thời gian khi withZone().
+    // 6. Controllable clock, sharing the instant reference across withZone().
     static final class AdjustableClock extends Clock {
         private final AtomicReference<Instant> current;
         private final ZoneId zone;
@@ -401,7 +401,7 @@ public final class DeterministicDependenciesDemo {
         }
     }
 
-    // 7. Fake scheduler: chạy đồng bộ khi test chủ động tiến thời gian.
+    // 7. Fake scheduler: runs synchronously when the test advances time.
     static final class VirtualTaskScheduler implements TaskScheduler {
         static final class Job implements Comparable<Job> {
             final Instant dueAt;
@@ -462,7 +462,7 @@ public final class DeterministicDependenciesDemo {
         }
     }
 
-    // 8. Fake nguồn số: bắt lỗi nếu test dùng hết dãy hoặc sai hợp đồng.
+    // 8. Fake number source: fails if the test exhausts the list or breaks contract.
     static final class FixedSequenceRandom implements IntRandomSource {
         private final int[] values;
         private int position;
@@ -493,7 +493,7 @@ public final class DeterministicDependenciesDemo {
         }
     }
 
-    // 9. Composition root của test: các nguồn đều do test kiểm soát.
+    // 9. Test composition root: every source is controlled by the test.
     public static void main(String[] args) {
         Instant start = Instant.parse("2026-01-15T08:00:00Z");
         AdjustableClock clock = new AdjustableClock(start);
@@ -512,7 +512,7 @@ public final class DeterministicDependenciesDemo {
         check(first.desk == 3, "Random desk should be 3");
         check(scheduler.pendingCount() == 1, "One reminder scheduled");
 
-        // Kiểm tra chính xác ranh giới mà không dùng Thread.sleep().
+        // Verify exact boundaries without Thread.sleep().
         Clock justBeforeExpiry = Clock.fixed(
                 first.expiresAt.minusNanos(1), ZoneOffset.UTC);
         Clock atExpiry = Clock.fixed(first.expiresAt, ZoneOffset.UTC);
@@ -523,20 +523,20 @@ public final class DeterministicDependenciesDemo {
 
         scheduler.advanceBy(Duration.ofMinutes(9));
         check(remindedIds.isEmpty(), "Reminder must not run at minute 9");
-        System.out.println("Phut 9: 0 loi nhac");
+        System.out.println("Minute 9: 0 reminders");
 
         scheduler.advanceBy(Duration.ofMinutes(1));
         check(remindedIds.equals(List.of("BK-001")),
                 "Reminder must run at minute 10");
-        System.out.println("Phut 10: 1 loi nhac");
+        System.out.println("Minute 10: 1 reminder");
 
-        // Tại phút 10, một lượt mới nhận nguồn số tiếp theo là 0.
+        // At minute 10, a new hold consumes the next random value, 0.
         Reservation second = service.hold("BK-002");
         check(second.desk == 1, "Random desk should be 1");
         check(second.createdAt.equals(start.plus(Duration.ofMinutes(10))),
                 "Second reservation time");
 
-        // Tới phút 31: reminder của BK-002 đến hạn ở phút 20.
+        // Advance to minute 31: BK-002's reminder comes due at minute 20.
         scheduler.advanceBy(Duration.ofMinutes(21));
         check(remindedIds.equals(List.of("BK-001", "BK-002")),
                 "Both reminders should have run");
@@ -544,52 +544,52 @@ public final class DeterministicDependenciesDemo {
         check(!second.isExpiredAt(clock.instant()),
                 "Second must still be valid");
         check(scheduler.pendingCount() == 0, "No remaining reminders");
-        System.out.println("Phut 31: BK-001 het han, BK-002 con han");
+        System.out.println("Minute 31: BK-001 expired, BK-002 valid");
 
         check(repository.find("BK-001").orElseThrow() == first,
                 "First reservation was saved");
         check(repository.find("BK-002").orElseThrow() == second,
                 "Second reservation was saved");
-        System.out.println("Kiem thu khong can cho thoi gian that: PASS");
+        System.out.println("Testing without real-time waiting: PASS");
     }
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-Phut 9: 0 loi nhac
-Phut 10: 1 loi nhac
-Phut 31: BK-001 het han, BK-002 con han
-Kiem thu khong can cho thoi gian that: PASS
+Minute 9: 0 reminders
+Minute 10: 1 reminder
+Minute 31: BK-001 expired, BK-002 valid
+Testing without real-time waiting: PASS
 ```
 
-Không có `Thread.sleep`, database hoặc yêu cầu HTTP thật. Thời gian ảo bắt đầu lúc **08:00 UTC**. `BK-001` hết hạn lúc **08:30**, `BK-002` được tạo lúc **08:10** và hết hạn **08:40**. Khi tiến đến phút 31, lượt thứ nhất đã hết hạn còn lượt thứ hai vẫn hợp lệ.
+There is no `Thread.sleep`, database, or real HTTP request. Virtual time starts at **08:00 UTC**. `BK-001` expires at **08:30**, and `BK-002` is created at **08:10** and expires at **08:40**. Advancing to minute 31 leaves the first hold expired while the second remains valid.
 
-### 5.1. Đọc vai trò của từng dependency
+### 5.1. Reading Each Dependency's Role
 
-| Phụ thuộc | Production có thể cấp | Test đã cấp |
+| Dependency | Production Can Supply | Test Supplied |
 | --- | --- | --- |
-| `Clock` | `Clock.systemUTC()` hoặc clock theo zone nghiệp vụ | `AdjustableClock`/`Clock.fixed` |
-| `IntRandomSource` | `JdkRandomSource(new Random())` cho phân quầy không bảo mật | `FixedSequenceRandom(2, 0)` |
-| `TaskScheduler` | `ExecutorTaskScheduler` với `ScheduledExecutorService` | `VirtualTaskScheduler` dùng chung clock ảo |
-| `ReservationRepository` | JDBC adapter hoặc repository thực | `MemoryRepository` đơn giản |
-| `ReminderSink` | Email, message producer hoặc notification adapter | `List<String>::add` để ghi nhận lời gọi |
+| `Clock` | `Clock.systemUTC()` or business-zone clock | `AdjustableClock`/`Clock.fixed` |
+| `IntRandomSource` | `JdkRandomSource(new Random())` for non-security desk assignment | `FixedSequenceRandom(2, 0)` |
+| `TaskScheduler` | `ExecutorTaskScheduler` backed by `ScheduledExecutorService` | `VirtualTaskScheduler` sharing the virtual clock |
+| `ReservationRepository` | JDBC adapter or real repository | Simple `MemoryRepository` |
+| `ReminderSink` | Email, message producer, or notification adapter | `List<String>::add` to record calls |
 
-`ReservationService` không cần biết mình đang chạy trong test hay production. **Constructor thể hiện mọi nguồn không xác định mà nó sử dụng**. Thay triển khai ở composition root không làm thay đổi thuật toán giữ xe.
+`ReservationService` does not need to know whether it is running in a test or in production. **Its constructor declares every nondeterministic source it uses.** Swapping implementations in the composition root leaves the hold algorithm untouched.
 
-### 5.2. Điều bài test kiểm tra, và điều chưa kiểm tra
+### 5.2. What the Test Verifies, and What It Does Not
 
-Test xác nhận thời điểm tạo, thời điểm hết hạn, quầy được chọn, thứ tự gửi nhắc và việc task chưa đến hạn không chạy. Nó còn kiểm tra ranh giới **ngay trước** và **đúng bằng** deadline.
+The test verifies creation time, expiration time, assigned desk, reminder ordering, and that tasks do not run prematurely. It also tests boundaries **just before** and **exactly at** the deadline.
 
-Tuy nhiên, nó **chưa** chứng minh task chạy đúng thời gian khi OS bận, không chứng minh khả năng đồng thời của repository và không chứng minh lời nhắc còn tồn tại sau khi ứng dụng restart. `MemoryRepository` dùng `HashMap` cho ví dụ đơn luồng; `VirtualTaskScheduler` chạy callback trên chính thread test. Những thuộc tính về đồng thời và độ bền cần kiểm thử riêng với adapter thực tế.
+However, it **does not** prove tasks run on time when the OS is busy, does not prove repository concurrency safety, and does not prove reminders survive an application restart. `MemoryRepository` uses a `HashMap` for a single-threaded demo; `VirtualTaskScheduler` executes callbacks on the test thread itself. Concurrency and durability properties must be verified separately with real adapters.
 
-## 6. Composition root trong production và ownership của scheduler
+## 6. Production Composition Root and Scheduler Ownership
 
-Ở ứng dụng thật, việc chọn nguồn thời gian, số và scheduler diễn ra một lần ở composition root hoặc module assembler:
+In a real application, choosing the clock, random source, and scheduler happens once in the composition root or assembler module:
 
 ```java
-// Minh họa wiring bên ngoài consumer, dùng các kiểu ở phần 5.
+// Illustrates wiring outside the consumer, using types from Section 5.
 Clock clock = Clock.systemUTC();
 IntRandomSource random =
         new JdkRandomSource(new java.util.Random());
@@ -603,41 +603,41 @@ TaskScheduler scheduler = new ExecutorTaskScheduler(pool);
 // ReservationService service = new ReservationService(
 //         clock, random, scheduler, repository, sink);
 //
-// Khi shutdown: ngừng nhận yêu cầu, xử lý các job đã nhận theo chính sách,
-// rồi shutdown/awaitTermination pool và các tài nguyên mà job đang sử dụng.
+// On shutdown: stop accepting requests, handle accepted jobs per policy,
+// then shutdown/awaitTermination on the pool and resources used by jobs.
 ```
 
-Đoạn trên chỉ minh họa cách tạo adapter; không phải chương trình production hoàn chỉnh, vì không tạo repository/sink thật hay thực hiện đường shutdown. **`ReservationService` không sở hữu `ScheduledExecutorService`** và không tự gọi `shutdown()` sau mỗi yêu cầu. Runtime/composition root quản lý vòng đời của pool, đồng thời xác định thứ tự dừng nhận request, xử lý task đang chạy rồi đóng các network/database client mà task có thể còn sử dụng.
+The snippet above only illustrates creating adapters; it is not a complete production program because it omits creating real repository/sink instances and shutdown handling. **`ReservationService` does not own `ScheduledExecutorService`** and never calls `shutdown()` after each request. The runtime/composition root manages the pool's lifecycle and dictates the sequence: stop accepting requests, drain running tasks, and then close network/database clients that tasks might still be using.
 
-Với `ScheduledExecutorService`, `shutdown()` chỉ ngừng nhận task mới; còn task đã đặt lịch có thể được tiếp tục hoặc bị hủy tùy implementation và chính sách shutdown được cấu hình. `awaitTermination(...)` chờ executor kết thúc trong thời hạn; `shutdownNow()` chỉ cố gắng ngắt/hủy công việc. **Không được xem việc gọi shutdown là bằng chứng mọi reminder đều đã được gửi.**
+With `ScheduledExecutorService`, `shutdown()` only stops accepting new tasks; already scheduled tasks may proceed or be canceled depending on the implementation and configured shutdown policy. `awaitTermination(...)` waits up to a timeout for termination; `shutdownNow()` merely attempts to interrupt/cancel work. **Never treat calling `shutdown` as proof that every reminder was delivered.**
 
-### 6.1. Những khác biệt giữa scheduler thật và giả
+### 6.1. Differences Between Virtual and Real Schedulers
 
-| Thuộc tính | Virtual scheduler trong test | Scheduler thật |
+| Property | Virtual Scheduler in Tests | Real Scheduler |
 | --- | --- | --- |
-| Thời điểm chạy | Chính xác theo thời gian ảo và quy tắc fake | Có độ trễ thực thi và ảnh hưởng từ tải, thread, OS |
-| Thread | Chạy đồng bộ trong test | Có thể chạy trên worker thread khác |
-| Thứ tự task trùng deadline | Fake cố định thứ tự đăng ký | Không nên dựa vào thứ tự nếu API không cam kết |
-| Tác vụ mới được đặt trong callback | Fake thêm vào hàng đợi ảo | Bị chi phối bởi executor và chính sách nhận task |
-| Lỗi trong callback | Có thể nổi ngay tại `advanceBy` | Phải được theo dõi bằng Future, logging/handler phù hợp |
-| Restart/durable delivery | Chỉ tồn tại trong bộ nhớ test | Executor trong bộ nhớ cũng không tự có tính bền vững |
+| Execution timing | Exact per virtual time and fake rules | Subject to execution lag and load, thread, and OS effects |
+| Thread | Runs synchronously in the test | Can run on different worker threads |
+| Ordering for identical deadlines | Fake fixes registration order | Never rely on ordering unless API guarantees it |
+| New tasks scheduled inside callbacks | Fake inserts into the virtual queue | Governed by executor and task-acceptance policies |
+| Callback errors | Can surface directly out of `advanceBy` | Must be tracked via `Future`, logging/handlers |
+| Restart/durable delivery | Lives only in test memory | An in-memory executor also lacks durability on its own |
 
-Trong `ExecutorTaskScheduler` ở ví dụ, `delay.toMillis()` đổi Duration sang mili giây; độ chính xác nhỏ hơn mili giây có thể bị làm tròn. Duration cực lớn còn có thể gây lỗi tràn khi chuyển đổi. Adapter production cần xác định giới hạn delay, xử lý kết quả Future nếu cần cancellation, và nêu rõ cách báo lỗi từ task.
+In `ExecutorTaskScheduler`, `delay.toMillis()` converts `Duration` to milliseconds; sub-millisecond precision is truncated. Extremely large durations can also overflow upon conversion. Production adapters must specify delay limits, handle `Future` results if cancellation is needed, and specify how task exceptions are reported.
 
-## 7. Kiểm thử thứ gì ở lớp nào?
+## 7. What Should Be Tested at Which Layer?
 
-Tách mục tiêu test để không biến mọi unit test thành kiểm thử scheduler hoặc network:
+Separate test goals so not every unit test turns into a scheduler or network test:
 
-| Lớp kiểm thử | Công cụ | Mục tiêu |
+| Test Layer | Tools | Objective |
 | --- | --- | --- |
-| **Quy tắc thời gian** | `Clock.fixed(...)` hoặc gọi hàm với `Instant` đã chọn | Kiểm tra deadline, biên bằng và trước/sau |
-| **Thuật toán sử dụng randomness** | `FixedSequenceRandom`, fake theo kịch bản | Kiểm tra nhánh và bất biến của kết quả |
-| **Luồng lên lịch** | Virtual scheduler + adjustable clock | Kiểm tra delay, thứ tự callback, điều kiện không chạy sớm |
-| **Logic application service** | Fake repository, fake sink và các nguồn có kiểm soát | Kiểm tra side effect đúng, input sai và xử lý lỗi |
-| **Adapter `ScheduledExecutorService`** | Test với executor thật, timeout ngắn có kiểm soát | Kiểm tra thread, cancellation, lỗi task và shutdown |
-| **End-to-end/integration** | Adapter mạng/database/queue thật hoặc test environment phù hợp | Kiểm tra retry, tính bền vững, transaction, clock skew và vận hành |
+| **Time rules** | `Clock.fixed(...)` or passing chosen `Instant` parameters | Verify deadlines, exact-boundary equality, and before/after |
+| **Algorithms using randomness** | `FixedSequenceRandom`, scripted fakes | Verify branches and output invariants |
+| **Scheduling flows** | Virtual scheduler + adjustable clock | Verify delays, callback order, and no early execution |
+| **Application service logic** | Fake repository, fake sink, and controlled sources | Verify correct side effects, invalid inputs, and error handling |
+| **`ScheduledExecutorService` adapter** | Tests against a real executor with short controlled timeouts | Verify threading, cancellation, task failures, and shutdown |
+| **End-to-end/integration** | Real network/database/queue adapters or suitable test environments | Verify retries, durability, transactions, clock skew, and operations |
 
-Với một hàm thuần nhận `Instant now` làm tham số, đôi khi **không cần inject cả `Clock`**:
+For a pure function taking `Instant now` as a parameter, sometimes you **do not even need to inject `Clock`**:
 
 ```java
 static boolean isExpired(Instant now, Instant deadline) {
@@ -645,87 +645,87 @@ static boolean isExpired(Instant now, Instant deadline) {
 }
 ```
 
-Nếu caller đã sở hữu snapshot thời gian của giao dịch, truyền `Instant` vào một hàm thuần có thể còn đơn giản hơn. `Clock` phù hợp khi một service cần **tự đọc thời điểm hiện tại** nhưng muốn nguồn thời gian có thể thay trong test. Chọn đúng mức trừu tượng thay vì thêm wrapper máy móc cho mọi API JDK.
+If the caller already owns the transaction's time snapshot, passing `Instant` to a pure function can be even simpler. `Clock` fits when a service needs to **read the current time itself** while keeping the time source swappable in tests. Pick the right abstraction level instead of mechanically wrapping every JDK API.
 
-## 8. Các giới hạn quan trọng của tính xác định
+## 8. Important Limits of Determinism
 
-### 8.1. Nguồn ngẫu nhiên có seed không thay test cho concurrency
+### 8.1. A Seeded Random Source Doesn't Make Concurrency Deterministic
 
-Một `Random` với seed cố định giúp tái hiện chuỗi sinh số trong một số điều kiện, nhưng **không làm lịch chạy thread trở nên xác định**. Nếu nhiều thread cùng gọi một generator chia sẻ, thứ tự tiêu thụ số có thể khác nhau giữa các lần chạy dù seed giống nhau. Khi kiểm tra logic dựa trên từng request, nên truyền generator có scope phù hợp hoặc fake theo kịch bản; khi kiểm tra race condition, cần test đồng thời và thiết kế đồng bộ riêng.
+A fixed-seed `Random` reproduces a number sequence under controlled conditions, yet **it does not make thread scheduling deterministic**. If multiple threads invoke a shared generator, consumption order can vary across runs even with the same seed. When testing per-request logic, pass an appropriately scoped generator or scripted fake; when testing race conditions, use dedicated concurrency tests and proper synchronization.
 
-### 8.2. Virtual time không tự chứng minh thread-safety
+### 8.2. Virtual Time Doesn't Prove Thread Safety
 
-Fake scheduler chạy đồng bộ dễ kiểm tra logic, nhưng có thể bỏ sót race condition hoặc vấn đề visibility giữa thread thật. Nếu tác vụ chạy đồng thời và truy cập mutable state như `HashMap`, production cần repository/adapters thread-safe hoặc transaction đúng cách. Test virtual giúp kiểm tra **quy tắc về thời điểm**, không chứng minh mọi cam kết thực thi đồng thời.
+A synchronous fake scheduler makes logic easy to test, yet can hide race conditions or memory visibility bugs across real threads. If concurrent tasks touch mutable state like a `HashMap`, production needs thread-safe repositories/adapters or proper transactions. Virtual-time tests check **timing rules**, not concurrent execution guarantees.
 
-### 8.3. Deadline thật không nên phụ thuộc duy nhất vào timer
+### 8.3. Real Deadlines Must Not Rely Solely on Timers
 
-Nếu một tác vụ "đánh dấu hết hạn" bị lỡ khi ứng dụng restart, một reservation quá hạn vẫn cần được coi là không hợp lệ. Mã sử dụng `Instant expiresAt` và `Clock` nên xác định tính hợp lệ **khi đọc hoặc xử lý yêu cầu**. Timer dùng cho notification, cleanup hoặc tác vụ phụ trợ; nếu cần xử lý chắc chắn phải có dữ liệu bền vững, cơ chế retry/outbox hoặc scheduler bền vững phù hợp.
+If an “expire now” job is missed during an application restart, an overdue reservation must still be treated as invalid. Code using `Instant expiresAt` and `Clock` should evaluate validity **when reading or handling a request**. Timers serve for notifications, cleanup, or auxiliary tasks; reliable execution requires durable data, retry/outbox mechanisms, or a suitable persistent scheduler.
 
-### 8.4. Lỗi sau khi ghi dữ liệu nhưng trước khi lên lịch
+### 8.4. Failure After Saving Data But Before Scheduling
 
-Trong `ReservationService.hold`, repository được gọi trước `scheduler.schedule`. Nếu scheduler từ chối tác vụ sau khi reservation đã lưu, có thể tạo trạng thái **đã giữ xe nhưng chưa có reminder**. Bài học không dùng transaction để che tình huống này. Với yêu cầu reminder đáng tin cậy, nên xem xét **transactional outbox**, enqueue bền vững, retry và idempotency. DI chỉ giúp thay adapter và kiểm thử các nhánh lỗi; nó **không tự biến hai thao tác I/O thành một giao dịch nguyên tử**.
+In `ReservationService.hold`, the repository is called before `scheduler.schedule`. If the scheduler rejects the task after the reservation is persisted, the system can end up with a **saved hold without a reminder**. This lesson does not use transactions to mask that scenario. For reliable reminders, consider a **transactional outbox**, durable enqueuing, retries, and idempotency. DI helps swap adapters and test failure branches; it **does not automatically turn two I/O calls into an atomic transaction**.
 
-## 9. Những lỗi thường gặp khi kiểm soát tính không xác định
+## 9. Common Mistakes When Controlling Nondeterminism
 
-| Lỗi | Hệ quả | Hướng cải thiện |
+| Mistake | Consequence | How to Improve |
 | --- | --- | --- |
-| Gọi `Instant.now()` rải rác trong cùng một use case | Các bước có thể dùng timestamp khác nhau, test khó cố định | Tiêm `Clock` và lấy một snapshot `now` khi cần nhất quán |
-| Dùng `LocalDate.now()` với múi giờ mặc định của máy | Test khác kết quả khi chạy ở vùng khác | Truyền `Clock`/`ZoneId` theo quy tắc nghiệp vụ |
-| Dùng `Thread.sleep(...)` để chờ task trong unit test | Test chậm và dễ flake | Virtual scheduler và kiểm tra kết quả sau `advanceBy` |
-| Tự tạo `new Random()` trong phương thức nghiệp vụ | Không ép được nhánh cụ thể | Tiêm nguồn sinh số hoặc strategy |
-| Tin rằng `Random(seed)` phù hợp tạo token bảo mật | Có thể dự đoán bí mật | Dùng nguồn mật mã đúng trong production, fake ở test |
-| Fake trả giá trị nằm ngoài hợp đồng của generator | Test thông qua dữ liệu không thể xảy ra thật | Fake xác thực bound và số lần gọi |
-| Tiến clock ảo nhưng không tiến scheduler ảo | Callback quan sát thời gian sai | Dùng cùng nguồn thời gian và một API advance rõ |
-| Virtual scheduler giả định thứ tự giống hệt thread pool thật | Bỏ sót tương tranh và khác biệt execution order | Tách unit test timing khỏi integration/concurrency test |
-| Service gọi `executor.shutdown()` sau một request | Các consumer khác không còn dùng được executor | Composition root/runtime sở hữu shutdown |
-| Dựa vào reminder để quyết định reservation đã hết hạn | Restart hoặc task chạy trễ làm sai nghiệp vụ | Kiểm tra deadline bằng `Clock` và trạng thái lưu bền vững |
-| Coi kết quả test deterministic là bằng chứng delivery đáng tin cậy | Bỏ sót lỗi mạng, queue, transaction và retry | Bổ sung integration và failure-path tests |
+| Calling `Instant.now()` in multiple places within one use case | Steps observe inconsistent timestamps; hard to pin in tests | Inject `Clock` and capture one `now` snapshot when consistency is needed |
+| Using `LocalDate.now()` with the machine's default timezone | Tests produce different results across regions | Pass `Clock`/`ZoneId` per business rules |
+| Using `Thread.sleep(...)` to wait for tasks in unit tests | Slow and flaky tests | Use a virtual scheduler and inspect results after `advanceBy` |
+| Calling `new Random()` inside business methods | Cannot force specific branches | Inject a number source or strategy |
+| Believing `Random(seed)` is safe for security tokens | Secrets become predictable | Use an appropriate cryptographic source in production, fake in tests |
+| Fake returns values outside the generator's contract | Tests pass on data that can never happen in reality | Fake validates bounds and call count |
+| Advancing the virtual clock without advancing the virtual scheduler | Callbacks observe the wrong time | Share one time source and a single explicit advance API |
+| Assuming virtual scheduler order matches real thread pools | Misses contention and execution-order differences | Separate timing unit tests from integration/concurrency tests |
+| Service calls `executor.shutdown()` after one request | Other consumers can no longer use the executor | Composition root/runtime owns shutdown |
+| Relying on reminders to decide whether a reservation expired | Restarts or late jobs corrupt business state | Check deadlines using `Clock` and persisted state |
+| Treating deterministic test passes as proof of reliable delivery | Misses network, queue, transaction, and retry failures | Add integration and failure-path tests |
 
-## 10. Bài tập tự đánh giá
+## 10. Self-Assessment Exercises
 
-**Bài 1 — Kiểm tra ranh giới.** Reservation hết hạn lúc `2026-01-15T08:30:00Z`. Theo hợp đồng bài học, nó còn hiệu lực ở `08:29:59.999999999Z` không? Có còn hiệu lực tại đúng `08:30:00Z` không?
+**Exercise 1 — Boundary check.** A reservation expires at `2026-01-15T08:30:00Z`. Under the lesson's contract, is it still valid at `08:29:59.999999999Z`? Is it still valid at exactly `08:30:00Z`?
 
-*Gợi ý:* Còn hiệu lực ngay trước deadline, hết hiệu lực tại thời điểm bằng deadline. Trong code: `!now.isBefore(expiresAt)` biểu diễn hết hạn.
+*Hint:* Still valid immediately before the deadline, expired at the exact deadline. In code: `!now.isBefore(expiresAt)` expresses expiration.
 
-**Bài 2 — Clock nào?** Một service kiểm tra hạn thanh toán theo timestamp UTC, còn một báo cáo nhóm doanh thu theo ngày tại Việt Nam. Hai trường hợp nên sử dụng kiểu thời gian nào?
+**Exercise 2 — Which clock?** One service checks payment deadlines in UTC timestamps, while a report groups revenue by calendar day in Vietnam. Which time types should each use?
 
-*Gợi ý:* Với deadline dùng `Instant` và `Clock` phù hợp. Với quy tắc theo ngày địa phương, dùng `LocalDate` theo `ZoneId.of("Asia/Ho_Chi_Minh")`, tránh lấy timezone ngầm của máy.
+*Hint:* For deadlines, use `Instant` and an appropriate `Clock`. For local-day rules, use `LocalDate` with `ZoneId.of("Asia/Ho_Chi_Minh")`, avoiding the machine's implicit timezone.
 
-**Bài 3 — Random có hợp đồng.** Một fake `nextInt(3)` trả `3` để thử quầy thứ tư. Điều gì sai?
+**Exercise 3 — Contract-respecting random.** A fake `nextInt(3)` returns `3` to test a fourth desk. What is wrong?
 
-*Gợi ý:* `nextInt(3)` chỉ cho kết quả `0`, `1`, `2`. Fake phải giữ đúng hợp đồng; nếu muốn kiểm tra dữ liệu sai, nên kiểm thử riêng validation ở ranh giới nhận dữ liệu.
+*Hint:* `nextInt(3)` may only return `0`, `1`, or `2`. Fakes must uphold the contract; to test invalid data, test validation separately at the data-ingestion boundary.
 
-**Bài 4 — Không chờ thời gian thật.** Có yêu cầu gửi reminder sau 15 phút. Làm sao kiểm tra rằng reminder chưa chạy ở phút 14 nhưng đã chạy ở phút 15 mà không dùng `Thread.sleep`?
+**Exercise 4 — No waiting on wall time.** A requirement calls for sending a reminder after 15 minutes. How do you verify that the reminder has not run at minute 14 but has run at minute 15 without `Thread.sleep`?
 
-*Gợi ý:* Inject `TaskScheduler`, dùng virtual scheduler, `advanceBy(Duration.ofMinutes(14))` rồi kiểm tra không có event; tiến thêm 1 phút và kiểm tra đúng một event.
+*Hint:* Inject `TaskScheduler`, use a virtual scheduler, call `advanceBy(Duration.ofMinutes(14))` and verify zero events; advance by 1 more minute and verify one event.
 
-**Bài 5 — Scope và thread-safety.** Một singleton service giữ `Random` và scheduler dùng chung. Nếu hai request đồng thời tiêu thụ cùng một nguồn số, liệu seed cố định có đảm bảo hai request luôn nhận cùng kết quả khi chạy test lần nữa?
+**Exercise 5 — Scope and thread safety.** A singleton service holds a shared `Random` and scheduler. If two concurrent requests consume from the same number source, does a fixed seed ensure both requests always get the same numbers on re-runs?
 
-*Gợi ý:* Không, vì thứ tự các thread gọi nguồn số có thể khác. Cần phân biệt repeatability của generator với repeatability của lịch chạy và chọn scope/fake phù hợp.
+*Hint:* No, because the order in which threads call the number source can vary. Distinguish generator repeatability from execution-schedule repeatability, and pick an appropriate scope or fake.
 
-**Bài 6 — Nhắc trễ.** Scheduler gửi lời nhắc sau 45 phút, nhưng reservation hết hạn sau 30 phút. Nên làm gì?
+**Exercise 6 — Delayed reminder.** The scheduler fires the reminder after 45 minutes, while the reservation expired after 30 minutes. What should happen?
 
-*Gợi ý:* Callback kiểm tra lại thời điểm hiện tại và trạng thái reservation trước khi gửi; tránh nhắc cho lượt đã hết hạn. Đừng coi lịch chạy là chính xác tuyệt đối.
+*Hint:* The callback re-checks the current time and reservation state before sending; avoid reminding for an already-expired hold. Never treat scheduled firing times as exact.
 
-**Bài 7 — Executor shutdown.** Trong production, một service tự gọi `shutdownNow()` sau khi đặt lịch reminder. Điều gì có thể xảy ra?
+**Exercise 7 — Executor shutdown.** In production, a service calls `shutdownNow()` after scheduling a reminder. What can go wrong?
 
-*Gợi ý:* Task chưa chạy có thể bị hủy, task đang chạy có thể bị ngắt và các service khác không đặt thêm task được. Vòng đời executor thuộc composition root/runtime.
+*Hint:* Pending tasks may be canceled, running tasks interrupted, and other services blocked from scheduling tasks. Executor lifecycles belong to the composition root/runtime.
 
-**Bài 8 — Test dự đoán được nhưng mạng vẫn lỗi.** Unit test với fake reminder chạy đúng trong virtual time. Có thể kết luận email thật được gửi chắc chắn trong 10 phút không?
+**Exercise 8 — Deterministic test passes, yet the network fails.** A unit test with a fake reminder passes under virtual time. Does this prove real emails are guaranteed to arrive within 10 minutes?
 
-*Gợi ý:* Không. Cần kiểm thử adapter, queue, mạng, retry, idempotency và các cam kết độ trễ vận hành. Virtual time chỉ xác minh logic lập lịch của use case.
+*Hint:* No. You still need tests for adapters, queues, networking, retries, idempotency, and operational latency guarantees. Virtual time only verifies use-case scheduling logic.
 
-## 11. Checklist trước khi kết thúc một bài test có thời gian/ngẫu nhiên
+## 11. Checklist Before Finishing a Time/Randomness Test
 
-- Consumer đã nhận **`Clock` hoặc snapshot `Instant`** thay vì gọi thời gian toàn cục trong logic cần kiểm thử chưa?
-- Quy tắc mốc thời gian đã định nghĩa **bằng deadline có hết hạn hay không** chưa?
-- Múi giờ nghiệp vụ đã được chỉ rõ, không phụ thuộc timezone của máy chạy test chưa?
-- Sinh số có **hợp đồng về bound, tính bảo mật và scope** không? Fake có giữ đúng hợp đồng không?
-- Service có nhận scheduler qua constructor nếu nó cần đặt lịch tác vụ không?
-- Test có tiến **clock và scheduler ảo nhất quán**, không dùng `Thread.sleep` hoặc chờ job thật không?
-- Test đã bao gồm trường hợp **chưa đến hạn, đúng hạn, trễ hạn, tạo lỗi hoặc callback lỗi** theo nhu cầu chưa?
-- Có tách logic hết hạn khỏi việc task callback thực sự được chạy không?
-- Composition root/runtime có sở hữu thread pool và quản lý shutdown đúng vòng đời không?
-- Có kiểm thử tích hợp cho execution order, concurrency, queue/network failure và tính bền vững khi các yếu tố đó quan trọng không?
+- Does the consumer accept a **`Clock` or `Instant` snapshot** instead of calling global time inside logic under test?
+- Does the deadline rule explicitly define **whether exact equality counts as expired**?
+- Is the business timezone explicit rather than relying on the test machine's timezone?
+- Does number generation have **a clear contract for bounds, security suitability, and scope**, and does the fake respect it?
+- Does the service receive a scheduler via its constructor if it needs to schedule tasks?
+- Does the test advance **virtual clock and virtual scheduler consistently**, without `Thread.sleep` or waiting on real jobs?
+- Does the test cover **before deadline, at deadline, past deadline, creation errors, and callback errors** as needed?
+- Is expiration logic decoupled from whether the scheduled callback actually ran?
+- Does the composition root/runtime own thread pools and manage shutdown according to lifecycle?
+- Are integration tests present for execution ordering, concurrency, queue/network failures, and durability when those properties matter?
 
-**Truyền clock, nguồn sinh số và bộ lập lịch** qua constructor giúp đưa những yếu tố khó dự đoán vào **ranh giới có thể thay thế và kiểm thử**. Unit test chọn thời gian, chuỗi số và thời điểm thực thi, còn composition root chọn adapter production và quản lý vòng đời. Cách làm này kết hợp được **DI, IoC, kiểm thử Java thuần và thiết kế scope** trước khi dùng DI container, đồng thời giữ rõ giới hạn: *test xác định giúp chứng minh logic trong các kịch bản đã chọn, không tự chứng minh độ tin cậy của hệ thống thực tế*.
+**Passing a clock, number generator, and scheduler** via constructors moves unpredictable factors behind **replaceable, testable boundaries**. Unit tests pick timestamps, number sequences, and execution times, while the composition root selects production adapters and manages lifecycles. This approach combines **DI, IoC, plain Java testing, and scope design** before adopting a DI container, while keeping the boundary clear: *deterministic tests prove logic across chosen scenarios, not the reliability of the live system on its own*.

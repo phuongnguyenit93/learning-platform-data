@@ -1,152 +1,152 @@
-# Quản lý data disk, filesystem và mount trên Alibaba Cloud ECS
+# Managing Data Disks, Filesystems, and Mounts on Alibaba Cloud ECS
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud, từ tài khoản, RAM, VPC, ECS và OSS đến cơ sở dữ liệu, container, serverless và tích hợp sự kiện. Một máy chủ ECS chạy ổn định không chỉ cần CPU và RAM: dữ liệu ứng dụng, log, tệp tải lên và trạng thái dịch vụ còn phải được lưu trên những thiết bị lưu trữ được **cấp phát, gắn, định dạng, mount, sao lưu và mở rộng** đúng cách.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate applications on Alibaba Cloud, from accounts, RAM, VPC, ECS, and OSS to databases, containers, serverless, and event integration. A stable ECS server needs more than CPU and RAM: application data, logs, uploaded files, and service state must reside on storage devices that are properly **provisioned, attached, formatted, mounted, backed up, and expanded**.
 
-Bài học thuộc chương **Máy chủ ảo ECS** này tập trung vào **data disk** (ổ dữ liệu) của **Elastic Compute Service** trên Linux. Người học sẽ phân biệt cloud disk với filesystem, thiết lập mount bền vững bằng UUID, quản lý vòng đời data disk, mở rộng dung lượng an toàn và tránh các lỗi dễ gây mất dữ liệu khi dùng lệnh `mkfs`, `parted` hoặc chỉnh `/etc/fstab`.
+This lesson in the **ECS Virtual Machines** chapter focuses on Linux **data disks** in **Elastic Compute Service**. Learners will distinguish cloud disks from filesystems, configure persistent UUID mounts, manage data disk lifecycles, safely expand storage capacity, and avoid data-destroying mistakes when running `mkfs`, `parted`, or editing `/etc/fstab`.
 
-**Tình huống xuyên suốt:** một ECS chạy API của nền tảng học tập cần lưu file ứng dụng tại `/data`. Khi khởi tạo, ECS có **system disk** để chạy hệ điều hành và một **data disk** 100 GiB độc lập. Sau vài tháng, lượng dữ liệu tăng; quản trị viên phải nâng lên 200 GiB mà không làm mất nội dung, đồng thời bảo đảm ổ đĩa tự mount lại sau reboot.
+**Running scenario:** an ECS running the learning platform API needs to store application files under `/data`. At creation, the ECS has a **system disk** for the operating system and an independent **100 GiB data disk**. Months later, data grows; the administrator must expand it to 200 GiB without losing contents, while ensuring the disk automatically remounts after reboots.
 
-> **Cảnh báo:** các lệnh tạo partition, tạo filesystem, thay UUID, rollback snapshot, re-initialize và release disk có thể làm mất dữ liệu **không thể khôi phục**. Ví dụ dùng thiết bị `/dev/vdb` chỉ để minh họa. Trên máy thật, phải đối chiếu **Disk ID trong ECS Console**, serial/size/device, trạng thái mount và bản sao lưu; **không chạy lệnh có tính phá hủy trước khi xác định chính xác thiết bị**.
+> **Warning:** commands that create partitions, create filesystems, change UUIDs, roll back snapshots, re-initialize, or release disks can cause **irreversible** data loss. Examples using `/dev/vdb` are illustrative only. On real servers, cross-check the **Disk ID in the ECS Console**, serial/size/device, mount state, and backups; **never run destructive commands before identifying the exact device**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **system disk**, **data disk**, **cloud disk**, **local disk**, **partition**, **filesystem** và **mount point**.
-2. Mô tả vòng đời cloud disk từ **create → attach → initialize → mount → operate → resize/snapshot → detach/release**.
-3. Nhận diện thiết bị dữ liệu trên Linux bằng `lsblk`, `blkid`, `findmnt`, `fdisk` và đối chiếu với ECS Console.
-4. Tạo **GPT partition** và filesystem **ext4/XFS** trên **data disk hoàn toàn mới và rỗng**, sau đó mount tại `/data`.
-5. Dùng **filesystem UUID** trong `/etc/fstab` để tự mount khi khởi động, kiểm thử mà không làm ECS mắc kẹt ở bước boot.
-6. Mở rộng cloud disk và phân biệt **tăng block capacity**, **mở rộng partition**, **mở rộng filesystem** và trường hợp có **LVM**.
-7. Tạo snapshot/backup, tháo data disk khỏi ECS an toàn, chuyển sang ECS khác khi điều kiện Zone cho phép.
-8. Giám sát dung lượng, IOPS, latency, quyền truy cập và chi phí; xử lý các lỗi thường gặp liên quan đến mount và filesystem.
+1. Distinguish **system disk**, **data disk**, **cloud disk**, **local disk**, **partition**, **filesystem**, and **mount point**.
+2. Describe the cloud disk lifecycle from **create → attach → initialize → mount → operate → resize/snapshot → detach/release**.
+3. Identify storage devices on Linux using `lsblk`, `blkid`, `findmnt`, `fdisk`, and cross-check with the ECS Console.
+4. Create a **GPT partition** and **ext4/XFS** filesystem on a **brand-new, empty data disk**, then mount it at `/data`.
+5. Use **filesystem UUIDs** in `/etc/fstab` for automatic mounting at boot, and test without leaving the ECS stuck during startup.
+6. Expand a cloud disk and distinguish **block capacity expansion**, **partition expansion**, **filesystem expansion**, and **LVM** cases.
+7. Create snapshots/backups, safely detach a data disk from an ECS, and move it to another ECS when Zone constraints allow.
+8. Monitor capacity, IOPS, latency, permissions, and costs; troubleshoot common mount and filesystem issues.
 
-## 2. Hiểu đúng các lớp lưu trữ trên ECS
+## 2. Understanding Storage Layers on ECS
 
-Một **cloud disk** là **block device** do Alibaba Cloud cung cấp cho ECS. Máy chủ nhìn thấy các block có thể đọc/ghi; filesystem giúp hệ điều hành tổ chức chúng thành file và thư mục. **Mount** nối filesystem vào cây thư mục Linux để ứng dụng truy cập.
+A **cloud disk** is a **block device** provided by Alibaba Cloud to an ECS. The server sees readable/writable blocks; a filesystem organizes them into files and directories. **Mounting** attaches the filesystem into the Linux directory tree so applications can access it.
 
 ~~~mermaid
 flowchart TB
-  APP["Ứng dụng / container / người quản trị"] --> PATH["Thư mục /data (mount point)"]
-  PATH --> FS["Filesystem ext4 hoặc XFS"]
+  APP["Application / container / administrator"] --> PATH["Directory /data (mount point)"]
+  PATH --> FS["ext4 or XFS filesystem"]
   FS --> PART["Partition /dev/vdb1 (GPT)"]
   PART --> DEV["Linux block device /dev/vdb"]
-  DEV --> CLOUD["ECS cloud data disk — ví dụ d-xxxx"]
-  CLOUD --> SNAP["Snapshot / policy sao lưu"]
+  DEV --> CLOUD["ECS cloud data disk — e.g., d-xxxx"]
+  CLOUD --> SNAP["Snapshot / backup policy"]
   ECS["ECS instance"] -.-> DEV
 ~~~
 
-Lớp **partition** không bắt buộc: Linux có thể tạo filesystem trực tiếp trên cả raw disk, ví dụ `/dev/vdb`. Phân vùng có ích nếu cần chia không gian hoặc quản lý LVM; với ứng dụng chỉ có một volume, cả hai phương án có thể phù hợp. Dù chọn cách nào, phải duy trì cùng mô hình khi mở rộng và cấu hình mount.
+The **partition** layer is optional: Linux can create a filesystem directly on a raw disk such as `/dev/vdb`. Partitioning helps if splitting space or managing LVM; for apps needing a single volume, either approach can work. Whichever model you choose, keep it consistent during expansion and mount configuration.
 
-### 2.1. System disk và data disk
+### 2.1. System Disk vs. Data Disk
 
-| Đặc điểm | System disk | Data disk |
+| Characteristic | System Disk | Data Disk |
 | --- | --- | --- |
-| Mục đích chính | Hệ điều hành, bootloader, thư mục hệ thống | Dữ liệu ứng dụng, uploads, log, cơ sở dữ liệu, backup tạm |
-| Lúc tạo ECS | Được tạo và gắn cùng instance | Có thể tạo cùng ECS hoặc tạo độc lập rồi attach |
-| File system | Thường đã được image/hệ thống chuẩn bị | Data disk mới, rỗng thường phải initialize/mount |
-| Phân biệt trong Linux | Thường là thiết bị chứa root `/` | Có thể là `/dev/vdb`, `/dev/nvme1n1`,... |
-| Khi release ECS | Theo thiết lập vòng đời system disk và instance | Có thể **release cùng ECS** hoặc **giữ lại** theo tùy chọn |
-| Cách chuyển dữ liệu | Snapshot/image và quy trình riêng | Có thể detach/attach khi điều kiện đĩa, Zone và billing cho phép |
+| Primary purpose | Operating system, bootloader, system directories | Application data, uploads, logs, databases, temporary backups |
+| At ECS creation | Created and attached with the instance | Can be created with ECS or created independently and attached |
+| Filesystem | Usually prepared by the image/system | New, empty data disks normally must be initialized/mounted |
+| Identifying in Linux | Usually the device containing root `/` | May be `/dev/vdb`, `/dev/nvme1n1`, etc. |
+| On ECS release | Governed by system disk and instance lifecycle settings | Can be **released with ECS** or **retained** per option |
+| Moving data | Separate snapshot/image procedures | Can be detached/attached when disk, Zone, and billing conditions permit |
 
-**Không gọi một ổ “data disk” chỉ vì nó mang tên `/dev/vdb`.** Trên các instance family khác nhau, tên thiết bị và thứ tự nhận diện có thể thay đổi. Phải kiểm tra **mount root `/`**, kích thước, serial, ECS Disk ID và mọi partition hiện có.
+**Never call a disk a "data disk" simply because it is named `/dev/vdb`.** Across different instance families, device names and enumeration order can change. Always inspect the **`/` root mount**, size, serial, ECS Disk ID, and existing partitions.
 
-### 2.2. Cloud disk và local disk không tương đương
+### 2.2. Cloud Disks and Local Disks Are Not Equivalent
 
-- **Cloud disk** là dịch vụ block storage với các loại hiệu năng/dung lượng, snapshot, thao tác attach/detach và resize theo hỗ trợ sản phẩm.
-- **Local disk** sử dụng thiết bị lưu trữ cục bộ của host ở những instance family có hỗ trợ. Vòng đời, độ bền dữ liệu, khả năng detach/snapshot và xử lý khi host lỗi có **ràng buộc khác**, không áp dụng máy móc hướng dẫn chuyển cloud disk.
-- **OSS** là object storage để lưu và phân phối object qua API/HTTP, **không** phải cloud disk có thể `mkfs` hoặc mount như ext4/XFS theo cơ chế block device thông thường.
-- **Apsara File Storage NAS** là file storage chia sẻ qua giao thức mạng, thích hợp cho nhiều máy cần cùng một filesystem; không giống gắn một cloud disk ext4 thường cho nhiều ECS.
+- **Cloud disk:** a block storage service offering performance tiers/capacities, snapshots, attach/detach, and resizing per product support.
+- **Local disk:** uses physical host-local storage on supported instance families. Lifecycle, data durability, detach/snapshot support, and host failure behavior have **different constraints**; do not mechanically apply cloud disk migration steps to local disks.
+- **OSS:** object storage for storing and serving objects via API/HTTP—**not** a cloud disk you can `mkfs` or mount as ext4/XFS like a standard block device.
+- **Apsara File Storage NAS:** network-shared file storage suited for multiple machines sharing one filesystem; unlike attaching a single standard ext4 cloud disk to multiple ECS instances.
 
-### 2.3. Giới hạn Region, Zone, loại disk và instance
+### 2.3. Region, Zone, Disk Type, and Instance Limits
 
-Cloud disk gắn với **Region**; với phần lớn loại cloud disk, chỉ attach được vào ECS trong **cùng Zone**. Một số **zone-redundant ESSD** có ngoại lệ gắn vào instance ở các Zone được hỗ trợ trong cùng Region. Dung lượng, số disk tối đa có thể gắn và loại disk hỗ trợ phụ thuộc **ECS instance type**, Zone và trạng thái tài nguyên. Không mặc định di chuyển trực tiếp một disk qua Region.
+Cloud disks are **Region-scoped**; for most disk types, they can attach only to ECS instances in the **same Zone**. Certain **zone-redundant ESSDs** are exceptions that attach across supported Zones in the same Region. Max capacity, max attachable disk count, and supported disk categories depend on the **ECS instance type**, Zone, and resource availability. Do not assume direct cross-Region disk moves.
 
-Các loại disk phổ biến có thể gồm **ESSD**, **ESSD AutoPL**, **ESSD Entry**, **ESSD PL-X** hoặc các dòng cloud disk khác tùy Region và thời điểm. Chọn dựa trên **IOPS**, throughput, latency, dung lượng, tính năng snapshot/multi-attach và chi phí, thay vì chỉ nhìn giá mỗi GiB.
+Common disk types may include **ESSD**, **ESSD AutoPL**, **ESSD Entry**, **ESSD PL-X**, or other cloud disk lines depending on Region and time. Choose based on **IOPS**, throughput, latency, capacity, snapshot/multi-attach features, and cost rather than per-GiB price alone.
 
-## 3. Vòng đời một data disk và quyết định có cần initialize hay không
+## 3. Data Disk Lifecycle and Deciding Whether to Initialize
 
 ~~~mermaid
 flowchart TD
-  CREATE["Tạo data disk / chọn disk từ snapshot"] --> ATTACH["Attach vào ECS phù hợp"]
-  ATTACH --> INSPECT["Xác minh disk ID, device, partition, filesystem"]
-  INSPECT --> Q{"Disk thực sự trống?"}
-  Q -->|"Có, xác nhận không có dữ liệu cần giữ"| INIT["Chọn GPT hoặc raw disk, mkfs"]
-  Q -->|"Không: disk cũ / snapshot / đã dùng"| EXIST["Giữ nguyên partition & filesystem; chỉ mount"]
-  INIT --> MOUNT["Mount tại thư mục ứng dụng"]
+  CREATE["Create data disk / create disk from snapshot"] --> ATTACH["Attach to compatible ECS"]
+  ATTACH --> INSPECT["Verify disk ID, device, partition, filesystem"]
+  INSPECT --> Q{"Is disk genuinely empty?"}
+  Q -->|"Yes, confirmed no data to keep"| INIT["Choose GPT or raw disk, mkfs"]
+  Q -->|"No: old disk / snapshot / previously used"| EXIST["Preserve partition & filesystem; mount only"]
+  INIT --> MOUNT["Mount at application directory"]
   EXIST --> MOUNT
-  MOUNT --> FSTAB["UUID trong /etc/fstab + kiểm thử"]
-  FSTAB --> OPS["Giám sát, backup, mã hóa, resize khi cần"]
-  OPS --> RETIRE["Ngừng ghi → umount → detach → retain/release có kiểm soát"]
+  MOUNT --> FSTAB["UUID in /etc/fstab + test"]
+  FSTAB --> OPS["Monitor, back up, encrypt, resize as needed"]
+  OPS --> RETIRE["Stop writes → umount → detach → retain/release carefully"]
 ~~~
 
-Trước khi làm, hãy xác định disk thuộc nhóm nào:
+Before acting, determine which category the disk belongs to:
 
-| Tình huống | Có được tạo filesystem bằng `mkfs`? | Lựa chọn đúng |
+| Scenario | May You Run `mkfs`? | Correct Action |
 | --- | --- | --- |
-| **Data disk mới và trống** | **Có**, sau khi đối chiếu danh tính disk | Tạo partition tùy chọn, tạo ext4/XFS, mount |
-| Data disk từ **snapshot** | **Không** | Đã có dữ liệu/partition/filesystem; kiểm tra rồi mount |
-| Disk tách từ ECS cũ, còn file | **Không** | Attach, kiểm tra UUID và mount lại |
-| Disk raw dùng trực tiếp bởi database/storage engine | **Không tự ý** | Theo quy trình của engine; có thể không cần filesystem |
-| Disk đã mount vào thư mục khác | **Không** | Xác nhận owner, unmount/migrate theo kế hoạch |
-| Disk có bảng partition/FS nhưng “trông trống” trong `df -h` | **Không** | `df` chỉ hiện filesystem đã mount; phải dùng `lsblk -f`, `blkid`, `wipefs -n` để xác minh |
+| **Brand-new, empty data disk** | **Yes**, after verifying disk identity | Optionally create partition, format ext4/XFS, mount |
+| Data disk from a **snapshot** | **No** | Already has data/partitions/filesystem; inspect and mount |
+| Disk detached from old ECS with files | **No** | Attach, verify UUID, and remount |
+| Raw disk used directly by a database/storage engine | **Not arbitrarily** | Follow the engine's workflow; may require no filesystem |
+| Disk already mounted elsewhere | **No** | Confirm owner, unmount/migrate per plan |
+| Disk has partition table/FS yet "looks absent" in `df -h` | **No** | `df` shows only mounted filesystems; verify with `lsblk -f`, `blkid`, `wipefs -n` |
 
-**Quy tắc an toàn:** không suy ra disk rỗng chỉ vì `df -h` không hiển thị. Một cloud disk được tạo từ snapshot có thể không được mount nhưng vẫn chứa toàn bộ database. Lệnh `mkfs.ext4`, `mkfs.xfs` hoặc `parted mklabel` trên thiết bị đó có thể phá dữ liệu.
+**Safety rule:** never conclude a disk is empty just because `df -h` does not list it. A cloud disk created from a snapshot might be unmounted while containing an entire database. Running `mkfs.ext4`, `mkfs.xfs`, or `parted mklabel` on it will destroy data.
 
-## 4. Chuẩn bị môi trường và nhận diện đúng thiết bị
+## 4. Preparing the Environment and Identifying the Exact Device
 
-### 4.1. Môi trường bài thực hành
+### 4.1. Lab Environment
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Thành phần | Giá trị mẫu |
+| Component | Sample Value |
 | --- | --- |
 | Region | `ap-southeast-1` (Singapore) |
-| ECS | `i-xxxxxxxx` chạy Linux |
-| System disk | Ví dụ `/dev/vda` với root `/dev/vda1` |
-| Data disk mới | 100 GiB, Disk ID `d-xxxxxxxx` |
-| Data disk device được quan sát | `/dev/vdb` (chỉ ví dụ) |
-| Partition dự kiến | `/dev/vdb1` |
+| ECS | `i-xxxxxxxx` running Linux |
+| System disk | E.g. `/dev/vda` with root `/dev/vda1` |
+| New data disk | 100 GiB, Disk ID `d-xxxxxxxx` |
+| Observed data disk device | `/dev/vdb` (example only) |
+| Planned partition | `/dev/vdb1` |
 | Filesystem | ext4 |
 | Mount point | `/data` |
-| Tài khoản Linux ứng dụng | `appuser` (đã tồn tại trước khi đổi owner) |
+| Application Linux account | `appuser` (already exists before changing ownership) |
 
-**Chi phí:** cả ECS, data disk và snapshot đều có thể phát sinh phí; chỉ tạo trong tài khoản/Region được ủy quyền, gắn tag chủ sở hữu và có kế hoạch thu hồi.
+**Cost:** ECS, data disks, and snapshots can all incur charges; create only in authorized accounts/Regions, attach owner tags, and plan cleanup.
 
-### 4.2. Tạo và attach disk bằng ECS Console
+### 4.2. Creating and Attaching a Disk in the ECS Console
 
-1. Mở **ECS Console → Block Storage → Cloud Disks** hoặc tab **Block Storage** của ECS.
-2. Chọn đúng Region và Zone. Tạo cloud disk trống có dung lượng phù hợp hoặc chọn disk đã có. Kiểm tra loại disk được instance family hỗ trợ.
-3. Với disk độc lập, chọn **Attach Disk** và ECS đích; xác nhận tùy chọn **Release Disk with Instance** đúng chính sách dữ liệu.
-4. Kiểm tra Cloud Disk chuyển sang trạng thái **In Use** sau khi attach. Ghi lại **Disk ID** và ECS Instance ID để đối chiếu với thông tin trong Linux.
-5. Nếu Console hỗ trợ **Cloud Assistant initialize/mount**, có thể dùng sau khi kiểm tra disk mới/trống. Tuy nhiên mount qua console có thể **chỉ là tạm thời**; vẫn phải cấu hình tự mount bằng UUID để tồn tại sau reboot.
+1. Open **ECS Console → Block Storage → Cloud Disks** or the ECS instance's **Block Storage** tab.
+2. Select the right Region and Zone. Create an empty cloud disk of suitable size or pick an existing disk. Verify the disk category is supported by the instance family.
+3. For a standalone disk, choose **Attach Disk** and target ECS; confirm the **Release Disk with Instance** setting matches your data retention policy.
+4. Verify the Cloud Disk transitions to **In Use** after attachment. Record **Disk ID** and ECS Instance ID to cross-check inside Linux.
+5. If the Console offers **Cloud Assistant initialize/mount**, use it only after verifying the disk is new and empty. Note that console mounting may be **temporary**; still configure persistent UUID mounting for reboots.
 
-**Đặc biệt:** với disk tạo từ snapshot hoặc disk đã sử dụng, không chọn một thao tác initialize mặc định mà chưa kiểm tra dữ liệu. Để di chuyển data disk giữa hai ECS, đa số trường hợp ECS đích phải ở **cùng Zone** (trừ loại disk zone-redundant được hỗ trợ).
+**Especially important:** for disks created from snapshots or previously used disks, never run a default initialize wizard before inspecting the data. To move a data disk between two ECS instances, in most cases the target ECS must be in the **same Zone** (unless using a supported zone-redundant disk).
 
-### 4.3. Đọc thông tin Linux trước mọi lệnh ghi
+### 4.3. Reading Linux State Before Any Write Command
 
-Đăng nhập ECS qua phương thức đã được ủy quyền (ví dụ Workbench, Bastionhost hoặc SSH riêng) và chạy **lệnh chỉ đọc**:
+Log into the ECS via an authorized path (e.g., Workbench, Bastionhost, or private SSH) and run **read-only commands**:
 
 ~~~bash
-# Liệt kê thiết bị, filesystem, UUID và mount point.
+# List devices, filesystems, UUIDs, and mount points.
 lsblk -o NAME,SIZE,TYPE,FSTYPE,UUID,MOUNTPOINTS
 sudo lsblk -f
 
-# Xác nhận root filesystem hiện nằm ở đâu.
+# Confirm where the root filesystem currently resides.
 findmnt /
 df -hT /
 
-# Xem bảng partition và tên thiết bị:
+# Inspect partition tables and device names:
 sudo fdisk -l
 
-# Xem chữ ký filesystem/partition mà KHÔNG xóa chúng.
+# Inspect filesystem/partition signatures WITHOUT erasing them.
 sudo wipefs -n /dev/vdb
 
-# Một số môi trường có thể cung cấp serial và model để đối chiếu Disk ID.
+# Some environments expose serial and model to cross-check Disk ID.
 lsblk -o NAME,SIZE,TYPE,SERIAL,MODEL
 ~~~
 
-Ví dụ đầu ra **minh họa**, không phải dữ liệu thực:
+**Illustrative** sample output, not live data:
 
 ~~~text
 NAME   SIZE TYPE FSTYPE UUID                                  MOUNTPOINTS
@@ -155,182 +155,182 @@ vda     40G disk
 vdb    100G disk
 ~~~
 
-Chỉ khi đối chiếu Disk ID và dung lượng với ECS Console, xác nhận `/dev/vdb` **không có partition, filesystem, dữ liệu cần giữ, mount point hoặc cấu hình LVM**, mới được tiếp tục bước khởi tạo. Nếu có thông tin bất thường, **dừng bước ghi và kiểm tra nguồn disk**.
+Only after matching the Disk ID and capacity against the ECS Console and confirming `/dev/vdb` has **no partitions, filesystems, data to keep, mount points, or LVM structures** may you proceed to initialization. If anything looks unexpected, **stop writing and inspect the disk's origin**.
 
-### 4.4. Tên thiết bị có thể khác
+### 4.4. Device Names Can Differ
 
-| Giao thức/kiểu instance | Tên Linux thường gặp | Tên partition số 1 |
+| Protocol / Instance Type | Common Linux Device Names | Partition 1 Name |
 | --- | --- | --- |
-| Virtio block trên nhiều ECS I/O-optimized | `/dev/vdb`, `/dev/vdc` | `/dev/vdb1`, `/dev/vdc1` |
-| NVMe trên instance/disk hỗ trợ | `/dev/nvme1n1`, `/dev/nvme2n1` | `/dev/nvme1n1p1` |
-| Một số instance đời cũ non-I/O-optimized | `/dev/xvdb`, `/dev/xvdc` | `/dev/xvdb1` |
+| Virtio block on many I/O-optimized ECS | `/dev/vdb`, `/dev/vdc` | `/dev/vdb1`, `/dev/vdc1` |
+| NVMe on supported instances/disks | `/dev/nvme1n1`, `/dev/nvme2n1` | `/dev/nvme1n1p1` |
+| Some legacy non-I/O-optimized instances | `/dev/xvdb`, `/dev/xvdc` | `/dev/xvdb1` |
 
-Đừng hardcode tên block device trong script chạy hàng loạt. Thứ tự gắn disk có thể thay đổi sau detach/attach hoặc reboot; **filesystem UUID** hoặc định danh ổ phù hợp đáng tin cậy hơn để cấu hình mount lâu dài.
+Never hardcode block device names in fleet-wide scripts. Attachment order can shift after detach/attach or reboots; **filesystem UUIDs** or stable disk identifiers are far more reliable for persistent mount configs.
 
-## 5. Khởi tạo data disk Linux mới: GPT, ext4 và mount
+## 5. Initializing a New Linux Data Disk: GPT, ext4, and Mount
 
-### 5.1. Bước 1 — Chọn GPT hay ghi filesystem lên raw disk?
+### 5.1. Step 1 — GPT Partition or Raw Disk Filesystem?
 
-- **GPT** được khuyến nghị, đặc biệt khi disk **lớn hơn 2 TiB** hoặc có khả năng tăng quá 2 TiB. GPT cũng giúp quản lý nhiều partition.
-- **MBR** có giới hạn cỡ khoảng **2 TiB** cho partition thông thường; không nên chọn nếu có kế hoạch mở rộng lớn.
-- **Raw disk filesystem**, ví dụ format trực tiếp `/dev/vdb`, có thể dùng nếu chỉ cần một filesystem và không cần partition. Khi đó, không tồn tại `/dev/vdb1` để chạy `growpart` sau này.
+- **GPT** is recommended, especially for disks **larger than 2 TiB** or likely to grow past 2 TiB. GPT also supports managing multiple partitions.
+- **MBR** has roughly a **2 TiB** limit for standard partitions; avoid it if large expansion is planned.
+- **Raw disk filesystem** (formatting `/dev/vdb` directly) can be used if only one filesystem is needed and no partitions are desired. Note that `/dev/vdb1` will not exist for `growpart` later.
 
-Bài này dùng **GPT + một partition ext4** để minh họa ranh giới rõ giữa **block disk**, **partition**, **filesystem**. Đây không phải điều kiện bắt buộc cho mọi data disk.
+This lesson uses **GPT + one ext4 partition** to illustrate the clear boundary between **block disk**, **partition**, and **filesystem**. That layout is not mandatory for every data disk.
 
-### 5.2. Bước 2 — Tạo GPT và partition (chỉ trên disk rỗng đã xác minh)
+### 5.2. Step 2 — Creating GPT and Partition (Verified Empty Disk Only)
 
-> **LỆNH CÓ TÍNH PHÁ HỦY — CHỈ DÀNH CHO DATA DISK MỚI RỖNG.** Thay `/dev/vdb` bằng tên thiết bị đã **đối chiếu thủ công**. Tuyệt đối không áp dụng vào disk root, disk từ snapshot hoặc disk đã chứa dữ liệu.
+> **DESTRUCTIVE COMMANDS — ONLY FOR BRAND-NEW EMPTY DATA DISKS.** Replace `/dev/vdb` with the device name you **manually verified**. Never run on the root disk, snapshot disks, or disks containing data.
 
 ~~~bash
-# (1) Kiểm tra lại thiết bị trong cùng phiên SSH.
+# (1) Re-verify the device inside the same SSH session.
 sudo lsblk -f
 sudo wipefs -n /dev/vdb
 
-# (2) Tạo bảng GPT. LỆNH NÀY THAY BẢNG PARTITION HIỆN CÓ.
+# (2) Create a GPT table. THIS REPLACES ANY EXISTING PARTITION TABLE.
 sudo parted --script /dev/vdb mklabel gpt
 
-# (3) Tạo một partition bắt đầu từ mốc 1 MiB và dùng hết không gian.
+# (3) Create one partition starting at 1 MiB using 100% of space.
 sudo parted --script /dev/vdb mkpart primary ext4 1MiB 100%
 
-# (4) Đọc lại partition table; một số OS cần kernel cập nhật partition.
+# (4) Re-read partition table; some OSes need kernel partition refresh.
 sudo partprobe /dev/vdb
 lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS /dev/vdb
 ~~~
 
-Kết quả thường gồm `/dev/vdb` và child `/dev/vdb1`. Trên thiết bị NVMe, tên partition là `/dev/nvme1n1p1`. Nếu không thấy partition mới hoặc kernel báo đang bận, **không lặp lệnh tạo bảng partition bừa bãi**; kiểm tra trạng thái thiết bị và điều kiện hệ điều hành.
+Expected output shows `/dev/vdb` and child `/dev/vdb1`. On NVMe devices, the partition name is `/dev/nvme1n1p1`. If the new partition does not appear or the kernel reports the device is busy, **do not blindly repeat partition-table commands**; inspect device status and OS state.
 
-### 5.3. Bước 3 — Tạo ext4 (chỉ trên partition mới, chưa có dữ liệu)
+### 5.3. Step 3 — Creating ext4 (New, Empty Partition Only)
 
 ~~~bash
-# LỆNH CÓ TÍNH PHÁ HỦY: tạo filesystem ext4 trên partition MỚI RỖNG.
+# DESTRUCTIVE COMMAND: creates an ext4 filesystem on a NEW EMPTY partition.
 sudo mkfs.ext4 -L appdata /dev/vdb1
 
-# Kiểm tra loại filesystem và UUID đã tạo.
+# Verify the created filesystem type and UUID.
 sudo blkid /dev/vdb1
 sudo lsblk -f /dev/vdb
 ~~~
 
-Nếu chọn **XFS** thay ext4, dùng `sudo mkfs.xfs -L appdata /dev/vdb1` nhưng **chỉ khi disk hoàn toàn rỗng và bạn đã quyết định sử dụng XFS**. Không chạy cả hai lệnh trên cùng một partition đã có dữ liệu. Không dùng tùy chọn `-f` để cưỡng ép format nếu công cụ cảnh báo filesystem đã tồn tại.
+If choosing **XFS** instead of ext4, run `sudo mkfs.xfs -L appdata /dev/vdb1`, **only when the disk is completely empty and you have decided on XFS**. Never run both commands on the same partition with data. Never pass `-f` to force formatting if the tool warns an existing filesystem was detected.
 
-### 5.4. Bước 4 — Tạo mount point và mount thủ công
+### 5.4. Step 4 — Creating the Mount Point and Mounting Manually
 
 ~~~bash
-# Tạo thư mục dự kiến dùng cho ứng dụng.
+# Create the target directory for the application.
 sudo mkdir -p /data
 
-# Xem trước thư mục có file hay mount khác hay chưa.
+# Check beforehand whether the directory already has files or another mount.
 sudo ls -la /data
 findmnt /data || true
 
-# Sau khi xác minh /data an toàn để mount:
+# After verifying /data is safe to mount onto:
 sudo mount /dev/vdb1 /data
 
-# Xác minh chính xác filesystem hiện đứng sau /data.
+# Verify the exact filesystem backing /data.
 findmnt -T /data -o TARGET,SOURCE,FSTYPE,OPTIONS
 df -hT /data
 sudo lsblk -f
 ~~~
 
-**Hiệu ứng quan trọng:** mount một filesystem lên **thư mục đã có file** sẽ làm những file cũ trong thư mục đó **bị che khuất** khi mount đang hoạt động (không tự động bị xóa). Ứng dụng có thể “không thấy” dữ liệu cũ hoặc bắt đầu ghi vào sai nơi nếu mount thất bại. Do đó, nên dùng **mount point trống**; nếu chuyển dữ liệu từ thư mục hiện có thì làm riêng bằng quy trình backup/copy/kiểm tra và cắt dịch vụ.
+**Important effect:** mounting a filesystem onto a **directory that already holds files** **hides** the existing files beneath the mount while active (without deleting them). The application may "not see" old data or start writing to the wrong place if the mount fails. Therefore, use an **empty mount point**; if migrating data from an existing directory, follow a separate backup/copy/verify/cutover procedure.
 
-### 5.5. Bước 5 — Xác lập quyền truy cập thư mục
+### 5.5. Step 5 — Setting Directory Permissions
 
-Filesystem mới có thể được mount với thư mục gốc thuộc `root`. Không mở quyền `777` chỉ để ứng dụng ghi được dữ liệu.
+A newly mounted filesystem may have its root directory owned by `root`. Never set `777` just to let the application write data.
 
 ~~~bash
-# Chạy CHỈ khi tài khoản và nhóm appuser thực sự đã tồn tại.
+# Run ONLY when user and group appuser already exist.
 id appuser
 
-# Trao quyền cho ứng dụng ở đúng mount point:
+# Grant access to the application at the mount point:
 sudo chown appuser:appuser /data
 sudo chmod 750 /data
 
-# Xem owner và permission sau khi mount.
+# Check owner and permissions after mounting.
 ls -ld /data
 ~~~
 
-Với ứng dụng chạy dưới container, cần đối chiếu UID/GID giữa host và container; có thể phải gán quyền theo UID/GID và chính sách bảo mật filesystem, không đơn giản chmod 777. Nếu dữ liệu nhạy cảm, xem thêm mount options, SELinux/AppArmor và mã hóa ổ đĩa theo yêu cầu.
+For containerized applications, align UID/GID between host and container; assign permissions by UID/GID and filesystem security policies rather than blindly running `chmod 777`. For sensitive data, also review mount options, SELinux/AppArmor, and disk encryption per requirements.
 
-## 6. Mount tự động sau reboot bằng UUID và `/etc/fstab`
+## 6. Persistent Auto-Mount Across Reboots via UUID and `/etc/fstab`
 
-Lệnh `mount /dev/vdb1 /data` chỉ có tác dụng cho phiên hệ thống hiện tại; một lần reboot có thể khiến `/data` trở lại thư mục trống trên root disk. Khi đó ứng dụng có thể ghi dữ liệu **nhầm lên system disk**, gây đầy `/` và mất dấu dữ liệu khi disk được mount lại. Cần thêm entry **UUID** trong `/etc/fstab`.
+Running `mount /dev/vdb1 /data` applies only for the current boot session; a reboot can leave `/data` as an empty directory on the root disk. Applications may then write data **accidentally onto the system disk**, filling `/` and hiding files once the data disk remounts. Add a **UUID** entry to `/etc/fstab`.
 
-### 6.1. Vì sao không dùng `/dev/vdb1` trong `fstab`?
+### 6.1. Why Avoid `/dev/vdb1` in `fstab`?
 
-Tên thiết bị có thể thay đổi khi nhiều disk được attach/detach, do thứ tự NVMe, instance family hoặc thao tác hệ thống. UUID của filesystem bền vững hơn khi tên device thay đổi.
+Device names can shift as disks are attached/detached, across NVMe enumeration, instance families, or OS changes. A filesystem UUID remains stable even when device names change.
 
-**Chú ý trường hợp snapshot clone:** nếu cùng lúc attach **hai bản sao của một filesystem**, chúng có thể có **cùng UUID**, gây xung đột mount. Trước khi gắn clone vào cùng ECS, phải có kế hoạch kiểm tra và thay UUID trên bản sao theo **hướng dẫn ext4/XFS**, khi filesystem chưa được mount; việc thay UUID không phải thao tác thông thường với bản gốc.
+**Watch out for snapshot clones:** if you attach **two copies of the same filesystem** simultaneously, they may share the **exact same UUID**, causing mount conflicts. Before attaching a clone to the same ECS, plan to inspect and change the UUID on the copy following **ext4/XFS instructions** while unmounted; never change UUIDs casually on the primary disk.
 
-### 6.2. Lấy UUID và sửa `fstab` an toàn
+### 6.2. Retrieving the UUID and Editing `fstab` Safely
 
 ~~~bash
-# Lấy UUID, kiểu filesystem và mount hiện tại.
+# Get UUID, filesystem type, and current mount.
 sudo blkid /dev/vdb1
 findmnt /data
 
-# Sao lưu fstab trước khi sửa.
+# Back up fstab before editing.
 sudo cp -a /etc/fstab "/etc/fstab.bak.$(date +%Y%m%d-%H%M%S)"
 
-# Mở bằng editor có hỗ trợ quyền root.
+# Edit using a root-safe editor wrapper.
 sudoedit /etc/fstab
 ~~~
 
-Thêm **một dòng** tương tự dưới đây, thay UUID bằng **giá trị thật do `blkid` trả**:
+Append **one line** like the following, replacing the UUID with the **actual value returned by `blkid`**:
 
 ~~~fstab
-# UUID này chỉ là ví dụ; KHÔNG sao chép vào ECS thật.
+# This UUID is an example only; DO NOT copy into a real ECS.
 UUID=12345678-1234-1234-1234-123456789abc  /data  ext4  defaults,nofail  0  2
 ~~~
 
-Ý nghĩa sáu trường:
+Meaning of the six fields:
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 | --- | --- | --- |
-| 1. `fs_spec` | `UUID=...` | Filesystem cần mount; không phụ thuộc tên `/dev/vdb1` |
-| 2. `fs_file` | `/data` | Điểm mount tồn tại trong Linux |
-| 3. `fs_vfstype` | `ext4` | Phải khớp loại filesystem thực tế; XFS dùng `xfs` |
-| 4. `fs_mntops` | `defaults,nofail` | Tùy chọn mount; `nofail` không buộc boot lỗi khi thiếu disk |
-| 5. `fs_freq` | `0` | Cấu hình cũ cho `dump`, thường đặt 0 |
-| 6. `fs_passno` | `2` | Ưu tiên kiểm tra filesystem lúc boot; ext4 data disk thường 2; XFS thường dùng 0 theo chính sách |
+| 1. `fs_spec` | `UUID=...` | Filesystem to mount; independent of `/dev/vdb1` naming |
+| 2. `fs_file` | `/data` | Existing mount point directory in Linux |
+| 3. `fs_vfstype` | `ext4` | Must match the actual filesystem; XFS uses `xfs` |
+| 4. `fs_mntops` | `defaults,nofail` | Mount options; `nofail` avoids halting boot if the disk is absent |
+| 5. `fs_freq` | `0` | Legacy `dump` setting, typically `0` |
+| 6. `fs_passno` | `2` | Boot-time fsck order; ext4 data disks typically `2`; XFS commonly `0` per policy |
 
-**Không copy UUID mẫu.** Với XFS, ví dụ `UUID=<uuid-thực> /data xfs defaults,nofail 0 0`.
+**Never copy the sample UUID.** For XFS, use e.g. `UUID=<real-uuid> /data xfs defaults,nofail 0 0`.
 
-### 6.3. Kiểm thử `fstab` trước khi reboot
+### 6.3. Testing `fstab` Before Rebooting
 
 ~~~bash
-# Kiểm tra cú pháp/quan hệ mount nếu phiên bản mount hỗ trợ.
+# Check syntax/mount relationships if your mount version supports it.
 sudo findmnt --verify --verbose
 
-# Đối với /data chưa mount: sudo mount -a sẽ thử mount theo fstab.
-# Nếu /data đang mount sẵn, cần kiểm tra entry và quy trình unmount trong thời gian bảo trì.
+# For an unmounted /data: sudo mount -a attempts to mount all fstab entries.
+# If /data is already mounted, test the entry and unmount flow during a maintenance window.
 sudo mount -a
 
-# Xác minh chắc chắn đang thấy DISK ĐÚNG, không chỉ thư mục tồn tại.
+# Confirm the RIGHT DISK is backing /data, not just an existing folder.
 findmnt -T /data -o SOURCE,TARGET,FSTYPE,UUID,OPTIONS
 df -hT /data
 lsblk -f
 ~~~
 
-Nếu `fstab` sai, khôi phục bản backup và sửa **trước** khi reboot. Với production, chỉ thử `umount /data` sau khi dừng tiến trình/ghi dữ liệu và có kế hoạch downtime.
+If `fstab` is wrong, restore the backup and fix it **before** rebooting. In production, run `umount /data` only after stopping writer processes and scheduling downtime.
 
-**Cạm bẫy của `nofail`:** tùy chọn này giúp hệ điều hành vẫn boot nếu không có disk, nhưng **ứng dụng không được chạy “bình thường” khi `/data` chưa mount**. Cần check `findmnt -T /data` trong readiness/startup, cảnh báo mount thiếu và có thể cấu hình `RequiresMountsFor=/data` trong service `systemd` để ràng buộc service với mount đúng. Đừng chọn `nofail` rồi để ứng dụng âm thầm ghi dữ liệu vào root disk.
+**The `nofail` pitfall:** `nofail` lets the OS finish booting if the disk is missing, yet **the application must not run "normally" when `/data` is unmounted**. Check `findmnt -T /data` in startup/readiness checks, alert on missing mounts, and consider setting `RequiresMountsFor=/data` in the `systemd` unit to bind the service to the mount. Never enable `nofail` and let apps silently fill the root disk.
 
-### 6.4. Kiểm thử sau reboot và systemd
+### 6.4. Post-Reboot Verification and systemd
 
-Chỉ reboot khi đã có kế hoạch thử và quyền thực hiện:
+Reboot only with an approved plan and permission:
 
 ~~~bash
-# Chỉ trong maintenance/lab và sau khi đã xác minh fstab.
+# Only in maintenance/lab, after verifying fstab.
 sudo reboot
 
-# Sau khi ECS lên lại, kiểm tra:
+# After the ECS comes back online, verify:
 findmnt -T /data -o SOURCE,TARGET,FSTYPE
 df -hT /data
 systemctl --failed
 journalctl -b -p warning --no-pager
 ~~~
 
-Ví dụ bổ sung vào unit file của dịch vụ do tổ chức quản lý:
+Example addition to an organization-managed service unit file:
 
 ~~~ini
 [Unit]
@@ -343,35 +343,35 @@ ExecStart=/usr/local/bin/learning-api
 Restart=on-failure
 ~~~
 
-Đây là **mẫu phân đoạn unit**, không phải service hoàn chỉnh có thể chạy nguyên trạng; cần cấu hình đường dẫn binary, dependencies, restart policy và cách kiểm tra file system theo môi trường thực tế.
+This is a **unit snippet**, not a complete production-ready service; configure binary paths, dependencies, restart policies, and filesystem checks for your environment.
 
-## 7. Chọn filesystem: ext4, XFS, GPT và tùy chọn LVM
+## 7. Choosing a Filesystem: ext4, XFS, GPT, and Optional LVM
 
-### 7.1. ext4 và XFS
+### 7.1. ext4 vs. XFS
 
-| Tiêu chí | ext4 | XFS |
+| Criterion | ext4 | XFS |
 | --- | --- | --- |
-| Mức độ phổ biến | Rất phổ biến trên Linux | Phổ biến cho file lớn, workload song song |
+| Popularity | Very common across Linux | Popular for large files, parallel workloads |
 | Format | `mkfs.ext4 /dev/vdb1` | `mkfs.xfs /dev/vdb1` |
-| Tăng dung lượng | `resize2fs` sau khi disk/partition tăng | `xfs_growfs` trên **mount point đã mount** |
-| Thu nhỏ filesystem | Có khả năng trong một số điều kiện **offline** | Không hỗ trợ shrink theo quy trình thông thường |
-| Kiểm tra/sửa lỗi | `e2fsck` khi filesystem **unmounted** | `xfs_repair` khi filesystem **unmounted** |
-| Dùng cho | General-purpose app, log, dữ liệu vừa/nhỏ | Dữ liệu lớn, thao tác song song, hệ thống ghi nhiều |
-| Lưu ý | Cần cân nhắc inode, reserved blocks, kernel | Không thể shrink; mount và công cụ phải tương thích |
+| Grow capacity | `resize2fs` after disk/partition expansion | `xfs_growfs` on the **mounted mount point** |
+| Shrink filesystem | Possible under some **offline** conditions | Shrinking is not supported via standard procedures |
+| Check/repair | `e2fsck` when filesystem is **unmounted** | `xfs_repair` when filesystem is **unmounted** |
+| Best suited for | General-purpose apps, logs, small/medium files | Large datasets, parallel I/O, write-heavy systems |
+| Notes | Mind inode counts, reserved blocks, kernel | Cannot shrink; mount options and tools must match |
 
-Không chọn filesystem dựa vào câu “XFS luôn nhanh hơn ext4”. Hiệu năng thực tế còn phụ thuộc **IOPS/throughput của cloud disk, instance I/O quota, block size, fsync, queue depth, workload và cache**. Hãy benchmark workload trong môi trường giống production.
+Never pick a filesystem based on "XFS is always faster than ext4." Real performance also depends on **cloud disk IOPS/throughput, instance I/O quotas, block size, fsync, queue depth, workload pattern, and caching**. Benchmark your workload in a production-like environment.
 
-### 7.2. Vì sao GPT được khuyến nghị?
+### 7.2. Why Is GPT Recommended?
 
-GPT có khả năng quản lý disk lớn hơn MBR và linh hoạt khi thay đổi partition. Với disk mới có khả năng vượt **2 TiB**, khởi tạo bằng GPT ngay từ đầu tránh phải chuyển đổi MBR gây phức tạp hoặc mất dữ liệu. Tuy nhiên:
+GPT supports disks larger than MBR and offers flexibility when resizing partitions. For new disks that may grow past **2 TiB**, initializing with GPT upfront avoids complex or risky MBR conversions later. However:
 
-- **GPT không tự mở rộng filesystem** khi tăng disk capacity.
-- Nếu filesystem nằm trực tiếp trên raw disk, không có partition để `growpart`.
-- Nếu dùng **LVM**, partition chỉ là Physical Volume đầu vào; cần mở rộng thêm PV/VG/LV.
+- **GPT does not automatically expand the filesystem** when disk capacity increases.
+- If the filesystem sits directly on a raw disk, there is no partition for `growpart`.
+- If using **LVM**, the partition is only an input Physical Volume; you must also expand PV/VG/LV.
 
-### 7.3. LVM cần khi nào?
+### 7.3. When Is LVM Needed?
 
-**Logical Volume Manager (LVM)** tạo một tầng logic giữa physical block device và filesystem:
+**Logical Volume Manager (LVM)** adds a logical layer between physical block devices and filesystems:
 
 ~~~mermaid
 flowchart TB
@@ -385,38 +385,38 @@ flowchart TB
   LV2 --> FS2["ext4 mounted /logs"]
 ~~~
 
-LVM có ích khi cần quản lý dung lượng linh hoạt, nhiều logical volume hoặc gộp khả năng lưu trữ. Đổi lại, nó tăng độ phức tạp backup, monitoring và thao tác scale. Nếu một volume LVM **trải trên nhiều cloud disks**, mất một disk có thể làm ảnh hưởng toàn bộ volume; **LVM không tự thay RAID/backup**.
+LVM helps when flexible volume management, multiple logical volumes, or pooled capacity is required. On the other hand, it increases complexity for backups, monitoring, and scaling. If an LVM volume **spans multiple cloud disks**, losing one disk can corrupt the entire volume; **LVM does not replace RAID or backups**.
 
-Không cần triển khai LVM cho mọi ECS một disk. Bài thực hành chính dùng một partition ext4 trực tiếp để dễ kiểm tra.
+You do not need LVM on every single-disk ECS. The main practice exercises use one direct ext4 partition for clarity.
 
-## 8. Mở rộng data disk: bốn lớp cần tăng theo thứ tự
+## 8. Expanding a Data Disk: Four Layers to Grow in Order
 
-Một lỗi phổ biến là tăng dung lượng cloud disk từ 100 lên 200 GiB trong ECS Console, nhưng `df -h /data` vẫn chỉ hiển thị 100 GiB. Nguyên nhân là dung lượng cloud disk tăng **không tự động làm filesystem lớn lên**.
+A common mistake is resizing a cloud disk from 100 GiB to 200 GiB in the ECS Console, only to see `df -h /data` still reporting 100 GiB. Increasing cloud disk capacity **does not automatically grow the filesystem**.
 
 ~~~mermaid
 flowchart LR
-  C["ECS Console / API: 100 GiB → 200 GiB"] --> B["Kernel nhìn thấy block device 200 GiB"]
-  B --> P["Mở rộng partition GPT /dev/vdb1"]
-  P --> L{"Có LVM?"}
-  L -->|"Không"| F["Mở rộng ext4/XFS"]
-  L -->|"Có"| V["pvresize → lvextend → tăng filesystem"]
+  C["ECS Console / API: 100 GiB → 200 GiB"] --> B["Kernel sees 200 GiB block device"]
+  B --> P["Grow GPT partition /dev/vdb1"]
+  P --> L{"Using LVM?"}
+  L -->|"No"| F["Grow ext4/XFS"]
+  L -->|"Yes"| V["pvresize → lvextend → grow filesystem"]
   V --> F
-  F --> DF["df -hT /data xác nhận dung lượng sử dụng được"]
+  F --> DF["df -hT /data confirms usable capacity"]
 ~~~
 
-**Cloud disk không hỗ trợ giảm dung lượng theo cách thu nhỏ trực tiếp**; nếu cần giảm, thường phải tạo disk nhỏ hơn và **di chuyển dữ liệu** theo quy trình an toàn. Với ext4 có một số thao tác shrink offline ở cấp filesystem, điều đó **không có nghĩa** dịch vụ cloud disk cho phép thu nhỏ capacity.
+**Cloud disks do not support shrinking capacity directly**; to downsize, you normally create a smaller disk and **migrate data** safely. Even though ext4 supports offline shrinking at the filesystem layer, that **does not mean** the cloud disk service lets you shrink disk billing size.
 
-### 8.1. Bước 0 — Tiền kiểm tra và snapshot
+### 8.1. Step 0 — Pre-Checks and Snapshot
 
-Trước khi tăng dung lượng:
+Before expanding capacity:
 
-1. Ghi nhận **Disk ID, ECS Instance ID, device, partition, UUID, filesystem type, mount point, filesystem usage**.
-2. Kiểm tra disk được attach và loại instance/kernel hỗ trợ **online resize** hay cần offline.
-3. Tạo **snapshot** gần thời điểm thao tác; với database, đảm bảo snapshot nhất quán ở cấp ứng dụng hoặc sử dụng backup gốc của database.
-4. Đảm bảo dung lượng mở rộng được hỗ trợ, quota/billing/Region phù hợp.
-5. Nếu là hệ thống nhạy cảm, lập kế hoạch **maintenance**, rollback, giám sát và người phê duyệt.
+1. Record **Disk ID, ECS Instance ID, device, partition, UUID, filesystem type, mount point, and filesystem usage**.
+2. Check whether the attached disk and instance/kernel support **online resize** or require offline resizing.
+3. Take a recent **snapshot**; for databases, ensure application-consistent snapshots or native database backups.
+4. Confirm target capacity is supported and matches quotas, billing, and Region rules.
+5. For sensitive systems, schedule **maintenance**, rollback plans, monitoring, and approvals.
 
-Lệnh đọc trạng thái:
+Read-only status checks:
 
 ~~~bash
 lsblk -o NAME,SIZE,TYPE,FSTYPE,UUID,MOUNTPOINTS
@@ -425,217 +425,217 @@ findmnt -T /data -o SOURCE,TARGET,FSTYPE,OPTIONS
 sudo parted -s /dev/vdb print
 ~~~
 
-**Lưu ý dữ liệu lớn:** tài liệu ECS cảnh báo một số **kernel cũ** kết hợp **ext4 disk trước mở rộng lớn hơn 16 TiB** và kích thước không chia hết cho 8 GiB có thể xảy ra corruption khi mở rộng online. Với hệ thống lớn, phải rà soát bản kernel/OS theo tài liệu resize trước khi thao tác.
+**Large-data warning:** ECS documentation warns that certain **older kernels** combined with **pre-resize ext4 disks larger than 16 TiB** and sizes not divisible by 8 GiB can suffer corruption during online expansion. For large volumes, review kernel/OS compatibility in official resize documentation first.
 
-### 8.2. Bước 1 — Tăng cloud disk capacity tại Alibaba Cloud
+### 8.2. Step 1 — Increase Cloud Disk Capacity in Alibaba Cloud
 
-Trong **ECS Console → Block Storage → Cloud Disks**, chọn đúng Disk ID và thao tác **Resize/Scale Out**. Chọn online hoặc offline theo tính năng hỗ trợ và điều kiện vận hành.
+In **ECS Console → Block Storage → Cloud Disks**, select the target Disk ID and choose **Resize/Scale Out**. Select online or offline per supported features and operational rules.
 
-- **Online**: có thể tăng capacity khi disk đang gắn với ECS/đang chạy nếu cấu hình hỗ trợ, sau đó tiếp tục tăng partition/filesystem.
-- **Offline**: nếu sản phẩm/hệ điều hành yêu cầu, có thể phải dừng hoặc khởi động lại ECS ở thời điểm phù hợp.
-- Một số cấu hình cho phép **Cloud Assistant** mở rộng partition và filesystem ngay từ console; kiểm tra kết quả. Nếu đã dùng công cụ tự động, **không chạy tiếp lệnh growpart bừa bãi** khi partition đã mở rộng.
+- **Online:** expands capacity while attached to a running ECS if supported, followed by growing the partition/filesystem.
+- **Offline:** if required by the product/OS, you may need to stop or restart the ECS at a planned window.
+- Some setups allow **Cloud Assistant** to expand partitions and filesystems directly from the console; inspect the result. If automated expansion succeeded, **do not blindly run `growpart` again** afterward.
 
-Kiểm tra dung lượng block device sau thao tác:
+Verify block device capacity afterward:
 
 ~~~bash
 lsblk -b -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS
 sudo parted -s /dev/vdb print
 ~~~
 
-Nếu Linux chưa nhìn thấy capacity mới, cần xử lý bước scan/reboot theo hệ điều hành, kernel và hướng dẫn ECS. **Không sửa partition khi kernel chưa nhận đúng kích thước disk.**
+If Linux does not see the new capacity yet, follow OS/kernel rescan or reboot steps per ECS guidance. **Never modify partitions while the kernel still reports the old disk size.**
 
-### 8.3. Bước 2 — Mở rộng partition GPT (ví dụ `/dev/vdb1`)
+### 8.3. Step 2 — Grow the GPT Partition (e.g., `/dev/vdb1`)
 
-Giả sử cloud disk **đã tăng** và partition 1 là **partition cuối cùng**, toàn bộ phần trống nằm ngay sau nó; không có LVM và không có partition khác ở phía sau.
+Assuming the cloud disk **has grown**, partition 1 is the **last partition**, all free space sits immediately behind it, and there is no LVM or trailing partition:
 
 ~~~bash
-# Kiểm tra trước; chỉ làm khi Disk ID và partition đã xác minh.
+# Check first; proceed only after verifying Disk ID and partition.
 lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS /dev/vdb
 sudo parted -s /dev/vdb print free
 
-# Sau khi snapshot và xác nhận layout hỗ trợ, tăng partition 1.
-# Cần cài growpart (ví dụ package cloud-guest-utils / cloud-utils-growpart).
+# After snapshot and verifying layout compatibility, grow partition 1.
+# Requires growpart (e.g., package cloud-guest-utils / cloud-utils-growpart).
 sudo growpart /dev/vdb 1
 
-# Kiểm tra partition đã lớn hơn trước:
+# Verify the partition is now larger:
 lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS /dev/vdb
 ~~~
 
-Lệnh cho NVMe **khác tên partition**, ví dụ `sudo growpart /dev/nvme1n1 1` rồi thao tác filesystem trên `/dev/nvme1n1p1`. Với layout có **nhiều partition**, phân vùng GPT phức tạp, LVM hoặc công cụ không hỗ trợ online, cần quy trình riêng; không cứ thế grow “partition 1”.
+NVMe uses **different partition names**, e.g., `sudo growpart /dev/nvme1n1 1` followed by filesystem growth on `/dev/nvme1n1p1`. For **multi-partition** layouts, complex GPT layouts, LVM, or tools lacking online support, follow a tailored plan; never blindly grow "partition 1."
 
-### 8.4. Bước 3a — Mở rộng ext4
+### 8.4. Step 3a — Grow ext4
 
-Với filesystem **ext4 nằm trên `/dev/vdb1`**, sau khi partition đã lớn lên:
+For an **ext4 filesystem on `/dev/vdb1`**, after the partition has grown:
 
 ~~~bash
-# Khi đã sao lưu, xác nhận EXT4 + đúng partition:
+# After backup, confirming EXT4 + exact partition:
 sudo blkid /dev/vdb1
 sudo resize2fs /dev/vdb1
 
-# Xác minh kernel và filesystem thấy dung lượng mới:
+# Verify kernel and filesystem see the new capacity:
 df -hT /data
 lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS /dev/vdb
 ~~~
 
-`resize2fs` có thể mở rộng ext4 đang mount online trong điều kiện kernel/filesystem hỗ trợ; các hệ thống cũ hoặc layout đặc biệt có thể cần offline. **Không dùng `resize2fs` cho XFS**.
+`resize2fs` can grow mounted ext4 filesystems online when supported by the kernel and filesystem; older systems or special layouts may require offline resizing. **Never run `resize2fs` on XFS.**
 
-### 8.5. Bước 3b — Mở rộng XFS
+### 8.5. Step 3b — Grow XFS
 
-Nếu filesystem trên `/dev/vdb1` là **XFS** và đã được mount tại `/data`, sau khi partition tăng:
+If `/dev/vdb1` uses **XFS** and is mounted at `/data`, after the partition grows:
 
 ~~~bash
 sudo blkid /dev/vdb1
 findmnt /data
 
-# XFS được grow bằng mount point đang hoạt động:
+# XFS grows by passing the active mount point path:
 sudo xfs_growfs /data
 
 df -hT /data
 ~~~
 
-**Không chạy `xfs_growfs /dev/vdb1` theo thói quen copy lệnh ext4**: trên các phiên bản hiện hành, tham số thường là **đường dẫn mount point**. XFS không hỗ trợ thu nhỏ filesystem bằng quy trình thông thường.
+**Do not run `xfs_growfs /dev/vdb1` out of habit from ext4**: in current versions, the argument is normally the **mount point path**. XFS does not support shrinking filesystems via standard procedures.
 
-### 8.6. Nếu filesystem nằm trực tiếp trên raw disk
+### 8.6. If the Filesystem Sits Directly on a Raw Disk
 
-Với một raw disk đã format trực tiếp như `/dev/vdb`, **không có `/dev/vdb1` để growpart**. Khi capacity block device đã tăng, dùng công cụ tương ứng trên raw device:
+For a raw disk formatted directly like `/dev/vdb`, **there is no `/dev/vdb1` for `growpart`**. Once block capacity increases, run the filesystem-specific command on the raw device or mount point:
 
 ~~~bash
-# Ví dụ CHỈ nếu /dev/vdb thực sự là ext4, không phải partition container:
+# Example ONLY if /dev/vdb itself is ext4, not a partition container:
 sudo resize2fs /dev/vdb
 
-# Nếu /dev/vdb là XFS, đã mount tại /data:
+# If /dev/vdb is XFS, mounted at /data:
 sudo xfs_growfs /data
 ~~~
 
-Hai lệnh là **hai trường hợp loại trừ**, không chạy nối tiếp trên cùng filesystem.
+These two commands are **mutually exclusive branches**; never run both sequentially on the same filesystem.
 
-### 8.7. Nếu dùng LVM
+### 8.7. If Using LVM
 
-Khi filesystem nằm trên `/dev/vgdata/lvdata` và PV là `/dev/vdb1`:
+When the filesystem resides on `/dev/vgdata/lvdata` backed by PV `/dev/vdb1`:
 
 ~~~bash
-# Sau khi cloud disk và partition đã được tăng:
+# After cloud disk and partition have grown:
 sudo pvs
 sudo vgs
 sudo lvs
 
-# Mở rộng physical volume.
+# Grow the physical volume.
 sudo pvresize /dev/vdb1
 
-# Mở rộng LV, ví dụ dùng toàn bộ free extents của VG.
+# Grow the LV, e.g., consuming 100% of free extents in the VG.
 sudo lvextend -l +100%FREE /dev/vgdata/lvdata
 
-# Chọn DUY NHẤT lệnh ứng với filesystem:
-# Nếu ext4:
+# Choose ONLY the command matching your filesystem:
+# If ext4:
 sudo resize2fs /dev/vgdata/lvdata
 
-# Nếu XFS đang mount tại /data:
+# If XFS mounted at /data:
 sudo xfs_growfs /data
 ~~~
 
-Đây là **sơ đồ thao tác giả định**. Trên production, phải đọc layout thực tế bằng `pvs/vgs/lvs` và **chỉ chạy đúng một nhánh filesystem**. Nếu VG còn nhiều PV và LV hoặc có snapshots/RAID/thin provisioning, cần lập kế hoạch riêng. Không thay đổi UUID/fstab nếu filesystem không được tái tạo và mount source vẫn hợp lệ.
+This is an **illustrative operation template**. In production, inspect the actual layout via `pvs/vgs/lvs` and **run only the matching filesystem branch**. If the VG has multiple PVs/LVs or snapshots/RAID/thin provisioning, plan separately. Do not alter UUIDs/`fstab` if the filesystem was not recreated and the mount source remains valid.
 
-## 9. Snapshot, data consistency và khôi phục
+## 9. Snapshots, Data Consistency, and Recovery
 
-### 9.1. Snapshot phục vụ những việc gì?
+### 9.1. What Are Snapshots Used For?
 
-ECS cloud disk snapshot ghi trạng thái block disk tại một thời điểm, hữu ích để:
+ECS cloud disk snapshots capture block disk state at a point in time, useful for:
 
-- Khôi phục dữ liệu trước lỗi thao tác filesystem hoặc triển khai phần mềm.
-- Tạo data disk mới từ snapshot, sao chép dữ liệu giữa những môi trường được phép.
-- Thực hiện backup định kỳ kết hợp **automatic snapshot policy** và quy định retention.
-- Chuẩn bị điểm khôi phục trước resize, thay đổi partition, release hoặc migration.
+- Recovering data before filesystem mistakes or software deployments.
+- Creating new data disks from snapshots to clone data across authorized environments.
+- Scheduled periodic backups via **automatic snapshot policies** and retention rules.
+- Preparing restore points before resizing, repartitioning, releasing, or migrating.
 
-**Snapshot không đồng nghĩa backup có tính nhất quán nghiệp vụ.** Nếu database đang ghi transaction hoặc nhiều disk tạo thành một dataset, snapshot đơn lẻ có thể mới nhất ở mức crash-consistent hoặc không bảo đảm nhất quán giữa nhiều dịch vụ. Cần dùng cơ chế **quiesce**, backup native (như database backup), transaction/log backup và thử restore định kỳ.
+**Snapshots do not equal application-consistent business backups.** If a database has active transactions or multiple disks form one dataset, a single snapshot may only be crash-consistent or lack cross-service consistency. Use **quiescing**, native backups (such as database backups), transaction/log backups, and periodic restore drills.
 
-### 9.2. Trước khi tạo snapshot quan trọng
+### 9.2. Before Taking a Critical Snapshot
 
-1. Xác nhận **snapshot thuộc đúng Disk ID** và tài khoản/Region.
-2. Nếu cần application-consistent, tạm dừng/flush những ghi quan trọng hoặc dùng giải pháp backup/database được hỗ trợ.
-3. Tạo snapshot và theo dõi tác vụ hoàn tất trước khi thực hiện thay đổi có rủi ro.
-4. Gắn tag/cấu trúc tên, retention theo yêu cầu; theo dõi chi phí lưu trữ snapshot.
-5. Thử **tạo disk mới từ snapshot và mount kiểm tra** trong môi trường cách ly trước khi tin rằng có thể khôi phục.
+1. Confirm the **snapshot targets the right Disk ID**, account, and Region.
+2. If application consistency is required, pause/flush critical writes or use a supported application/database backup method.
+3. Create the snapshot and wait for completion before starting risky changes.
+4. Apply naming/tags and retention rules; monitor snapshot storage costs.
+5. Test **creating a new disk from the snapshot and mounting it** in an isolated environment before trusting recoverability.
 
-### 9.3. Disk tạo từ snapshot đã có dữ liệu
+### 9.3. Disks Created from Snapshots Already Contain Data
 
-Không chạy `mkfs` với disk từ snapshot. Chỉ:
+Never run `mkfs` on a disk created from a snapshot. Instead:
 
 ~~~bash
 sudo lsblk -f
 sudo blkid
 sudo wipefs -n /dev/vdc
-# Chỉ mount đúng partition và filesystem đã xác nhận từ snapshot.
+# Mount only the verified partition and filesystem from the snapshot.
 sudo mkdir -p /mnt/restore-check
-# Ví dụ: sudo mount -o ro /dev/vdc1 /mnt/restore-check
+# Example: sudo mount -o ro /dev/vdc1 /mnt/restore-check
 ~~~
 
-**Quan trọng:** snapshot clone có thể mang **cùng filesystem UUID với disk gốc**. Nếu attach clone vào ECS đang có disk gốc, cần nhận diện chính xác device và xử lý UUID conflict theo hướng dẫn Alibaba Cloud trước khi đưa vào `fstab`; với XFS, có thể cần tùy chọn mount đặc biệt hoặc thay UUID trên bản sao trong trạng thái offline. Không “format để hết trùng UUID”.
+**Important:** a snapshot clone may carry the **same filesystem UUID as the original disk**. If you attach the clone to an ECS still holding the original disk, identify devices carefully and resolve UUID conflicts per Alibaba Cloud guidance before adding to `fstab`; with XFS, you may need special mount options or an offline UUID change on the clone. Never "reformat to remove duplicate UUIDs."
 
-**Rollback snapshot lên disk hiện tại** có thể ghi đè trạng thái hiện hữu, gây mất tất cả thay đổi sau thời điểm snapshot. Đây là **thao tác khôi phục có ảnh hưởng dữ liệu**, phải có phê duyệt và backup phù hợp.
+**Rolling back a snapshot onto an existing disk** overwrites its current state, losing all changes made after the snapshot. This is a **data-impacting recovery operation** requiring approval and proper backups.
 
-## 10. Tháo, chuyển và giải phóng data disk an toàn
+## 10. Safely Detaching, Moving, and Releasing Data Disks
 
-### 10.1. Quy trình detach trên Linux
+### 10.1. Detach Procedure on Linux
 
-Ví dụ di chuyển `/dev/vdb1` đang mount tại `/data` sang ECS khác:
+Example moving `/dev/vdb1` mounted at `/data` to another ECS:
 
-1. Thông báo maintenance; **dừng ứng dụng**, queue workers, cron jobs và những tiến trình ghi vào `/data`.
-2. Sao lưu/snapshot và kiểm tra mọi dữ liệu còn đang ghi.
-3. Dùng `lsof`/`fuser` để phát hiện tiến trình sử dụng mount.
-4. Gỡ mount **ở Linux** bằng `umount`, xác nhận không còn mount.
-5. Nếu `fstab` còn entry auto-mount cho disk sẽ chuyển đi, **comment/xóa đúng entry** để tránh lần reboot sau mount sai hoặc tạo mount rỗng.
-6. **Detach** disk ở ECS Console, đợi trạng thái **Unattached**.
-7. Attach vào ECS đích **cùng Zone hoặc theo ngoại lệ zone-redundant được hỗ trợ**; kiểm tra UUID, mount point, quyền người dùng rồi kiểm thử dữ liệu.
+1. Announce maintenance; **stop applications**, queue workers, cron jobs, and any processes writing to `/data`.
+2. Back up/snapshot and verify no active writes remain.
+3. Use `lsof`/`fuser` to detect processes holding the mount open.
+4. Unmount **inside Linux** using `umount`, confirming it is no longer mounted.
+5. If `fstab` has an auto-mount entry for the disk being moved, **comment out or remove that exact entry** so future reboots don't mount the wrong disk or fail.
+6. **Detach** the disk in the ECS Console and wait for **Unattached** state.
+7. Attach to the target ECS in the **same Zone (or under supported zone-redundant exceptions)**; verify UUID, mount point, permissions, and test data.
 
-Lệnh kiểm tra:
+Inspection commands:
 
 ~~~bash
-# Xác minh mount và tiến trình đang dùng.
+# Verify mount and active processes using it.
 findmnt -T /data
 sudo fuser -vm /data
 
-# Chỉ sau khi ứng dụng đã dừng, không còn write I/O:
+# Only after apps have stopped and write I/O has ceased:
 sudo sync
 sudo umount /data
 
-# Kiểm tra lại trước khi Detach trên Console.
+# Re-check before clicking Detach in Console.
 findmnt /data || true
 lsblk -f
 ~~~
 
-Nếu `umount` báo `target is busy`, **không cưỡng bức unmount** hay detach khi còn dữ liệu đang ghi. Xác định tiến trình, dừng sạch và thực hiện lại; lệnh `umount -l` có thể trì hoãn tháo nhưng không phải giải pháp an toàn mặc định để chuyển disk đang được sử dụng.
+If `umount` reports `target is busy`, **never force-unmount** or force-detach while writes are ongoing. Find the process, stop it cleanly, and retry; `umount -l` delays detachment and is not a safe default for moving an active disk.
 
-### 10.2. Detach không đồng nghĩa release
+### 10.2. Detach Does Not Mean Release
 
-- **Detach:** tách cloud disk khỏi ECS; disk độc lập còn tồn tại và **có thể tiếp tục phát sinh phí**.
-- **Release:** xóa cloud disk theo điều kiện sản phẩm và billing; dữ liệu trên disk bị mất nếu không có bản sao/khôi phục.
-- **Release Disk With Instance:** quyết định một data disk có bị xóa cùng ECS hay không. Cần kiểm tra lúc tạo/attach, đặc biệt với data quan trọng.
-- **Automatic snapshots:** tùy chọn xóa snapshot tự động khi release disk có thể ảnh hưởng đến khả năng khôi phục; phải đọc rõ trước khi xác nhận.
+- **Detach:** disconnects the cloud disk from the ECS; the standalone disk persists and **may continue incurring charges**.
+- **Release:** deletes the cloud disk per product and billing terms; data on the disk is lost without external copies/recovery.
+- **Release Disk With Instance:** controls whether a data disk is deleted alongside the ECS. Verify at creation/attachment time, especially for critical data.
+- **Automatic snapshots:** options that delete automatic snapshots when releasing a disk can affect recoverability; read carefully before confirming.
 
-Không dùng disk auto-release cho dữ liệu quan trọng nếu tổ chức yêu cầu giữ disk sau khi instance bị thu hồi; đồng thời không giữ vô thời hạn những disk/snapshot không còn owner vì có thể tăng chi phí.
+Avoid auto-release disks for critical data when organizational policy requires keeping disks after instance termination; conversely, do not keep unowned disks/snapshots indefinitely and inflate bills.
 
-### 10.3. Giới hạn multi-attach
+### 10.3. Multi-Attach Limitations
 
-Một số loại **ESSD/ESSD AutoPL**, trên những ECS instance hỗ trợ **NVMe**, có thể bật tính năng **multi-attach** ngay khi tạo disk. Điều này **không có nghĩa** hai ECS được an toàn mount cùng một filesystem ext4 hoặc XFS thông thường rồi ghi đồng thời. File system truyền thống không điều phối metadata giữa nhiều host, có thể gây **corruption**.
+Certain **ESSD/ESSD AutoPL** types on **NVMe-supported** ECS instances can enable **multi-attach** at creation. This **does not mean** two ECS instances can safely mount the same standard ext4 or XFS filesystem and write concurrently. Standard filesystems do not coordinate metadata across hosts, causing **corruption**.
 
-Để nhiều ECS cùng ghi một disk, cần giải pháp **cluster-aware filesystem** và cơ chế phối hợp do nhà cung cấp hỗ trợ. Trong phần lớn ứng dụng cần chia sẻ file giữa máy, hãy đánh giá **NAS** hoặc object storage OSS thay cho multi-attach.
+To write concurrently to one disk from multiple ECS instances, you need a vendor-supported **cluster-aware filesystem** and coordination layer. For most shared-file needs, evaluate **NAS** or **OSS** object storage instead of multi-attach.
 
-## 11. Giám sát, hiệu năng, bảo mật và chi phí
+## 11. Monitoring, Performance, Security, and Cost
 
-### 11.1. Những chỉ số cần quan sát
+### 11.1. Metrics to Watch
 
-| Lớp | Lệnh/nguồn quan sát | Cần phát hiện |
+| Layer | Inspection Command / Source | What to Detect |
 | --- | --- | --- |
-| Filesystem capacity | `df -hT /data`, `df -i /data` | Cạn byte **hoặc inode**, dù cloud disk còn capacity lý thuyết |
-| File/directory growth | `du -sh /data/*`, `find`, log rotation | Thư mục và log nào tăng nhanh, file nào bị giữ mở |
-| Block I/O | `iostat -xz 1`, `lsblk`, ECS disk metrics | Latency, IOPS, throughput, queue depth và saturation |
-| CPU/memory/OS | `top`, `vmstat`, OS journal | Nghẽn ứng dụng chứ không phải disk |
-| Cloud disk state | ECS Console, CloudMonitor/CloudMonitor Agent | Disk offline/unattached, lỗi health, vượt quota/IOPS |
-| Application mounts | `findmnt -T /data`, kiểm tra systemd readiness | Mount bị thiếu và ứng dụng đang ghi nhầm vào root disk |
-| Snapshot & backup | ECS snapshot task/policy, thử restore | Backup không chạy, snapshot cũ quá hạn, không restore được |
-| Chi phí | Billing/Cost Management, tags | Cloud disk unattached, snapshot giữ lâu, data disk quá lớn |
+| Filesystem capacity | `df -hT /data`, `df -i /data` | Exhausting bytes **or inodes**, even when disk space remains |
+| File/directory growth | `du -sh /data/*`, `find`, log rotation | Rapidly growing folders/logs, deleted files still held open |
+| Block I/O | `iostat -xz 1`, `lsblk`, ECS disk metrics | Latency, IOPS, throughput, queue depth, and saturation |
+| CPU/memory/OS | `top`, `vmstat`, OS journal | App bottlenecks rather than disk bottlenecks |
+| Cloud disk state | ECS Console, CloudMonitor/CloudMonitor Agent | Offline/unattached disk, health errors, exceeding quotas/IOPS |
+| Application mounts | `findmnt -T /data`, systemd readiness checks | Missing mount causing apps to write onto the root disk |
+| Snapshots & backups | ECS snapshot tasks/policies, restore tests | Stalled backups, expired snapshots, failed restores |
+| Cost | Billing/Cost Management, tags | Unattached cloud disks, long-retained snapshots, oversized disks |
 
-Ví dụ kiểm tra:
+Example checks:
 
 ~~~bash
 df -hT /data /
@@ -643,117 +643,117 @@ df -i /data
 findmnt -T /data -o SOURCE,TARGET,FSTYPE,OPTIONS
 sudo du -sh /data/* 2>/dev/null
 
-# Cần cài package sysstat nếu hệ điều hành chưa có iostat.
+# Install the sysstat package if iostat is not present.
 iostat -xz 1
 ~~~
 
-**Lưu ý:** metric **filesystem usage** như % sử dụng `/data` không nhất thiết có sẵn từ các metric cloud disk bên ngoài ECS. Có thể cần CloudMonitor Agent hoặc công cụ observability trong OS để gửi thông tin mount point, inode và dung lượng đã dùng.
+**Note:** **filesystem usage** metrics such as `% used` on `/data` are not necessarily visible from external cloud disk metrics alone. CloudMonitor Agent or an in-OS observability tool may be needed to report mount points, inodes, and used space.
 
-### 11.2. IOPS, throughput và latency
+### 11.2. IOPS, Throughput, and Latency
 
-- **IOPS**: số operation đọc/ghi mỗi giây, quan trọng với random I/O và file nhỏ.
-- **Throughput**: lượng dữ liệu đọc/ghi mỗi giây, quan trọng với file lớn, media và backup.
-- **Latency**: thời gian hoàn thành I/O, thường ảnh hưởng trực tiếp thời gian phản hồi database/API.
-- **Queue depth / utilization**: lượng I/O chờ, giúp nhận diện điểm nghẽn.
+- **IOPS:** read/write operations per second, critical for random I/O and small files.
+- **Throughput:** data transferred per second, critical for large files, media, and backups.
+- **Latency:** completion time per I/O operation, directly impacting database/API response times.
+- **Queue depth / utilization:** pending I/O depth, helpful for spotting saturation.
 
-Hiệu năng tổng thể bị giới hạn bởi **min(disk capability, instance I/O capability, OS/filesystem/application)** và cấu hình cụ thể. Thêm dung lượng disk không chắc tăng IOPS theo tỷ lệ tuyến tính; kiểm tra loại ESSD, Performance Level, quota và chính sách phí.
+Overall performance is bounded by **min(disk capability, instance I/O capability, OS/filesystem/application)** and exact settings. Increasing disk capacity does not necessarily scale IOPS linearly; check ESSD tier, Performance Level, quotas, and pricing rules.
 
-### 11.3. Bảo mật dữ liệu
+### 11.3. Data Security
 
-- **RAM least privilege:** chỉ những operator/automation cần thiết mới được tạo, attach, detach, resize, release cloud disk hoặc quản lý snapshot.
-- **Encryption at rest:** dùng tính năng mã hóa cloud disk với **Key Management Service (KMS)** khi yêu cầu. Với customer-managed key, phải quản lý RAM/KMS permissions, lifecycle và chính sách rotate.
-- **Encryption không thay thế authorization:** ứng dụng có quyền đọc filesystem đã được mount vẫn đọc được dữ liệu sau giải mã bởi dịch vụ.
-- **Linux access controls:** owner/group, POSIX mode, ACL, SELinux/AppArmor và secret management bảo vệ file theo ứng dụng.
-- **Backup & recovery:** kiểm tra phục hồi trước khi chấp nhận một hệ thống dữ liệu quan trọng.
-- **Data residency:** cloud disk và snapshot tuân theo Region/Zone, chính sách sao chép và yêu cầu vị trí lưu dữ liệu của tổ chức.
+- **RAM least privilege:** only authorized operators/automation may create, attach, detach, resize, release cloud disks, or manage snapshots.
+- **Encryption at rest:** enable cloud disk encryption with **Key Management Service (KMS)** when required. For customer-managed keys, manage RAM/KMS permissions, lifecycle, and rotation policies.
+- **Encryption does not replace authorization:** applications permitted to read a mounted filesystem still read decrypted data from the service.
+- **Linux access controls:** owner/group, POSIX modes, ACLs, SELinux/AppArmor, and secret hygiene protect files per application.
+- **Backup & recovery:** verify restore procedures before signing off on critical data systems.
+- **Data residency:** cloud disks and snapshots obey Region/Zone, copy policies, and organizational data-residency requirements.
 
-### 11.4. Chi phí và vòng đời
+### 11.4. Cost and Lifecycle
 
-Cloud disk có phí theo **loại disk, capacity, phương thức thanh toán, tùy chọn hiệu năng** và các dịch vụ đi kèm; snapshot cũng có chi phí theo chính sách hiện hành. Tạo disk xong mà quên release vẫn có thể tốn phí **khi chưa attach**. Chọn policy retain/release dựa trên nhu cầu giữ dữ liệu, đặt tag `owner`, `environment`, `cost-center`, `retention`, và có lịch rà soát disk unattached.
+Cloud disks incur fees by **disk type, capacity, billing method, performance options**, and attached services; snapshots also incur charges per current policy. Creating a disk and forgetting to release it can still incur charges **while unattached**. Choose retain/release policies based on data retention needs, tag `owner`, `environment`, `cost-center`, `retention`, and schedule unattached-disk reviews.
 
-Đừng dùng “format nhanh rồi rollback snapshot” như một cách thử miễn phí; thao tác vẫn phát sinh rủi ro dữ liệu và chi phí snapshot/IO. Đừng xóa snapshot cuối cùng khi chưa kiểm tra có backup thay thế.
+Do not treat "quick format then snapshot rollback" as a free experiment; it still carries data risk and snapshot/I/O costs. Never delete the last snapshot before confirming an alternative backup exists.
 
-## 12. Lỗi thường gặp và thứ tự chẩn đoán
+## 12. Common Errors and Diagnostic Sequence
 
-| Triệu chứng | Khả năng nguyên nhân | Hướng kiểm tra |
+| Symptom | Likely Cause | Diagnostic Direction |
 | --- | --- | --- |
-| Cloud disk đã attach nhưng `df -h` không thấy | Chưa có filesystem hoặc chưa mount | `lsblk -f`, `blkid`, `findmnt`; không tự format nếu disk có dữ liệu |
-| `mkfs` báo filesystem đã có | Disk đã được initialize hoặc chứa dữ liệu snapshot | **Dừng**, kiểm tra nguồn disk; không thêm `-F`/`-f` để ép |
-| `mount: unknown filesystem type` | Sai type, thiếu driver/tool, FS bị hỏng | `blkid`, `dmesg`, journal; dùng loại FS thật |
-| Mount báo `wrong fs type, bad superblock` | Dùng sai partition, lỗi filesystem, dữ liệu bị hỏng | Snapshot, xác minh device/FS; fsck/repair offline theo quy trình |
-| ECS reboot xong `/data` rỗng | Chưa có `fstab`, entry sai hoặc mount fail | `findmnt -T /data`, `systemctl status data.mount`, `journalctl -b` |
-| Boot chậm hoặc vào emergency mode | UUID sai, thiếu disk, `fstab` lỗi/duplicate | Dùng VNC/Workbench emergency, sửa `fstab` từ backup |
-| `nofail` khiến app ghi lên `/` | Mount chưa có nhưng app vẫn chạy | Check mount trước khi chạy; `RequiresMountsFor`, health check |
-| Tên `/dev/vdb` thay đổi | Thứ tự block device khác sau attach/reboot | `lsblk`, serial/UUID; dùng UUID thay vì device trong `fstab` |
-| `umount: target is busy` | App/container/process còn dùng `/data` | `fuser -vm /data`, dừng dịch vụ; không force detach |
-| Mua thêm 100 GiB nhưng `df -h` không tăng | Chỉ tăng cloud disk capacity, chưa grow partition/filesystem | So `lsblk` với `df`; áp dụng `growpart`/`resize2fs` hoặc `xfs_growfs` đúng loại |
-| `resize2fs: Bad magic number` | Đang trỏ XFS/khác type hoặc sai device | `blkid`, `lsblk -f`; XFS dùng `xfs_growfs` trên mount point |
-| `growpart` không làm tăng | Disk capacity chưa nhận, partition không cuối, layout phức tạp | `parted print free`, kiểm tra resize Console/kernel |
-| Dung lượng còn nhưng ghi file lỗi `No space left on device` | Hết inode, quota hoặc root disk bị ghi nhầm | `df -i`, `df -hT /data /`, kiểm tra mount thật |
-| Permission denied tại `/data` | Thư mục gốc thuộc root, UID/GID container không khớp | `ls -ld`, `id`, ACL; không mở quyền 777 |
-| Gắn disk snapshot vào cùng ECS, mount lỗi duplicate UUID | Clone có UUID giống disk gốc | Đối chiếu device, đổi UUID clone offline theo tài liệu |
-| Disk không attach vào ECS khác | Khác Zone, billing/type/instance không hỗ trợ | Kiểm tra Zone, instance compatibility, trạng thái disk |
-| Disk detach rồi vẫn bị tính phí | Detach không xóa resource | Billing, danh sách Unattached disk; release có kiểm soát |
-| Hai ECS ghi cùng disk và dữ liệu hỏng | Dùng ext4/XFS thông thường trên multi-attach | Dừng I/O, phục hồi từ backup, thiết kế cluster FS/NAS |
+| Cloud disk attached, missing in `df -h` | Unformatted or unmounted | `lsblk -f`, `blkid`, `findmnt`; never format if disk has data |
+| `mkfs` warns filesystem already exists | Disk already initialized or from snapshot | **Stop**, check disk origin; never add `-F`/`-f` to force |
+| `mount: unknown filesystem type` | Wrong type, missing driver/tool, corrupt FS | `blkid`, `dmesg`, journal; specify actual FS type |
+| Mount reports `wrong fs type, bad superblock` | Wrong partition, FS corruption, damaged data | Snapshot, verify device/FS; offline fsck/repair per procedure |
+| After ECS reboot, `/data` is empty | Missing `fstab`, bad entry, or failed mount | `findmnt -T /data`, `systemctl status data.mount`, `journalctl -b` |
+| Slow boot or dropped to emergency mode | Wrong UUID, missing disk, broken/duplicate `fstab` | Use VNC/Workbench emergency console, restore `fstab` from backup |
+| `nofail` lets app write onto `/` | Mount absent yet app starts anyway | Verify mount before starting; use `RequiresMountsFor`, health checks |
+| `/dev/vdb` name changed | Block device order shifted after attach/reboot | `lsblk`, serial/UUID; use UUID instead of device names in `fstab` |
+| `umount: target is busy` | App/container/process still holds `/data` | `fuser -vm /data`, stop services; do not force detach |
+| Added 100 GiB, `df -h` unchanged | Only cloud disk resized; partition/FS unexpanded | Compare `lsblk` vs. `df`; run `growpart`/`resize2fs` or `xfs_growfs` per type |
+| `resize2fs: Bad magic number` | Targeting XFS/other type or wrong device | `blkid`, `lsblk -f`; XFS uses `xfs_growfs` on mount point |
+| `growpart` does not expand | Kernel hasn't seen capacity, non-last partition, complex layout | `parted print free`, check Console/kernel resize |
+| Space remains, yet `No space left on device` | Out of inodes, quota, or accidentally writing to root disk | `df -i`, `df -hT /data /`, verify active mount |
+| `Permission denied` at `/data` | Root directory owned by root, container UID/GID mismatch | `ls -ld`, `id`, ACLs; avoid chmod 777 |
+| Snapshot disk attached to same ECS fails mount (duplicate UUID) | Clone shares UUID with source disk | Identify device, change clone UUID offline per docs |
+| Disk won't attach to another ECS | Different Zone, unsupported billing/type/instance | Check Zone, instance compatibility, disk status |
+| Detached disk still billed | Detach does not delete resource | Check Billing, Unattached disks list; release carefully |
+| Two ECS instances write same disk, data corrupts | Standard ext4/XFS used on multi-attach | Stop I/O, restore from backup, redesign with cluster FS/NAS |
 
-**Quy trình xử lý theo thứ tự:** xác định Disk ID trong Console → kiểm tra `lsblk/blkid` → xác định partition và filesystem → xác định mount point/UUID/fstab → kiểm tra quyền ứng dụng → kiểm tra I/O metrics và log kernel → kiểm tra snapshot, billing và lifecycle. Mọi thao tác sửa filesystem phải **có snapshot/backup và cửa sổ bảo trì** tương ứng.
+**Ordered troubleshooting sequence:** verify Disk ID in Console → inspect `lsblk/blkid` → identify partition and filesystem → check mount point/UUID/`fstab` → check app permissions → check I/O metrics and kernel logs → check snapshots, billing, and lifecycle. Any filesystem modification must have a **snapshot/backup and maintenance window**.
 
-## 13. Bài thực hành tổng hợp: tạo disk, mount, resize và di chuyển
+## 13. Comprehensive Lab: Creating, Mounting, Resizing, and Moving a Disk
 
-### Tình huống
+### Scenario
 
-Một nền tảng học tập sử dụng ECS Linux chạy ứng dụng Spring Boot. Log và tệp upload hiện được ghi vào root filesystem, làm đầy system disk sau mỗi đợt tải cao. Đội vận hành quyết định tạo **data disk 100 GiB**, mount `/data`, đưa dữ liệu ứng dụng vào đó, cấu hình tự mount, rồi mở rộng lên **200 GiB** khi cần. Sau đó phải diễn tập detach và attach sang một ECS dự phòng trong cùng Zone.
+A learning platform runs a Spring Boot application on Linux ECS. Logs and uploads are currently written to the root filesystem, filling up the system disk during traffic spikes. Operations decides to provision a **100 GiB data disk**, mount `/data`, move app data there, configure auto-mount, and later expand it to **200 GiB** as needed. Afterward, rehearse detaching and attaching it to a standby ECS in the same Zone.
 
-### Nhiệm vụ
+### Tasks
 
-1. Vẽ sơ đồ từ **ECS instance → cloud disk → partition → ext4/XFS → mount point → application**, cho thấy system disk và data disk được tách biệt.
-2. Lập checklist đối chiếu **Disk ID, instance ID, Region, Zone, device, filesystem và backup** trước khi chạy `parted` hoặc `mkfs`.
-3. Tạo GPT partition và ext4 **trên data disk mới rỗng**, mount `/data`; xác minh `findmnt` và `df -hT`.
-4. Lấy filesystem UUID, thêm `fstab` và kiểm thử sao cho ECS tự mount sau reboot. Giải thích `nofail` và rủi ro ứng dụng ghi nhầm root disk.
-5. Chuyển dữ liệu upload/log hiện có sang data disk bằng một kế hoạch có **pause writes → copy/preserve metadata → verify → switch path → rollback**; không xóa bản gốc khi chưa xác minh.
-6. Dựng kịch bản tăng disk từ 100 lên 200 GiB. Phân biệt sự tăng ở **block disk**, **partition** và **filesystem**; ghi lệnh cho ext4 và XFS dưới dạng **hai nhánh riêng**.
-7. Xây dựng monitoring cho `/data` gồm **% byte, % inode, IOPS, latency, snapshot age, mount absent** và cảnh báo chi phí.
-8. Diễn tập detach: dừng Spring Boot và container dùng `/data`, xem `fuser`, `umount`, sửa `fstab`, detach và attach vào ECS dự phòng cùng Zone; kiểm tra dữ liệu.
-9. Đánh giá rủi ro nếu đồng thời gắn data disk ext4 lên hai ECS; giải thích khi nào nên chuyển sang NAS hoặc OSS.
-10. Tạo kế hoạch backup/restore và kiểm tra tình huống “disk mới tạo từ snapshot có **UUID trùng** với disk gốc”.
+1. Draw a diagram from **ECS instance → cloud disk → partition → ext4/XFS → mount point → application**, clearly separating system disk and data disk.
+2. Build a checklist cross-referencing **Disk ID, instance ID, Region, Zone, device, filesystem, and backup** before running `parted` or `mkfs`.
+3. Create a GPT partition and ext4 **on a new, empty data disk**, mount `/data`, and verify `findmnt` and `df -hT`.
+4. Retrieve the filesystem UUID, update `fstab`, and test so ECS auto-mounts after reboot. Explain `nofail` and the risk of writing to the root disk.
+5. Migrate existing uploads/logs to the data disk using a plan with **pause writes → copy/preserve metadata → verify → switch path → rollback**; do not delete originals until verified.
+6. Walk through expanding the disk from 100 to 200 GiB. Distinguish growth across **block disk**, **partition**, and **filesystem**; write ext4 and XFS commands as **two separate branches**.
+7. Set up monitoring for `/data` covering **% bytes, % inodes, IOPS, latency, snapshot age, missing mount**, and cost alerts.
+8. Rehearse detaching: stop Spring Boot and containers using `/data`, run `fuser`, `umount`, edit `fstab`, detach, and attach to a standby ECS in the same Zone; verify data.
+9. Assess the risks of mounting one ext4 data disk on two ECS instances simultaneously; explain when to switch to NAS or OSS.
+10. Build a backup/restore plan and analyze the case "a new disk created from a snapshot has a **duplicate UUID** with the original disk."
 
-### Ma trận kiểm chứng kết quả
+### Verification Matrix
 
-| Hạng mục | Bằng chứng PASS |
+| Item | PASS Evidence |
 | --- | --- |
-| Nhận diện đúng disk | Disk ID/size/serial khớp giữa Console và OS; không đụng system disk |
-| Initialize an toàn | Chỉ disk mới rỗng được `mkfs`; disk snapshot không bị format |
-| Mount | `findmnt -T /data` trỏ đúng filesystem, type và UUID |
-| Persistence | `fstab` chứa UUID thật; sau reboot `/data` vẫn mount |
-| Permissions | Ứng dụng ghi được vào đúng thư mục mà không cần chmod 777 |
-| Resize | `lsblk` và `df -hT /data` đều phản ánh dung lượng mới |
-| Backup | Snapshot hoàn tất và có bằng chứng kiểm tra restore |
-| Detach | Không còn I/O, `umount` thành công trước khi detach |
-| Monitoring & cost | Có cảnh báo byte/inode, mount absent và disk unattached có phí |
-| Security | IAM/KMS và OS permission phù hợp dữ liệu ứng dụng |
+| Accurate disk identification | Disk ID/size/serial match between Console and OS; system disk untouched |
+| Safe initialization | Only verified empty new disks run `mkfs`; snapshot disks never formatted |
+| Mount | `findmnt -T /data` points to the right filesystem, type, and UUID |
+| Persistence | `fstab` has real UUID; `/data` stays mounted after reboot |
+| Permissions | Application writes to directory without `chmod 777` |
+| Resize | Both `lsblk` and `df -hT /data` reflect new capacity |
+| Backup | Snapshot completed with restore test evidence |
+| Detach | Zero active I/O, `umount` succeeded prior to detach |
+| Monitoring & cost | Alerts configured for bytes/inodes, missing mount, and unattached disk costs |
+| Security | IAM/KMS and OS permissions align with application data sensitivity |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Data disk vừa attach chưa xuất hiện trong `df -h` có chắc là disk trống và cần `mkfs` không?
-2. Đâu là khác biệt giữa cloud disk capacity, partition size và filesystem size?
-3. Vì sao nên dùng `UUID=...` trong `/etc/fstab` thay vì `/dev/vdb1`?
-4. Nếu mount `/data` lên một thư mục đã có file, các file cũ có bị xóa ngay không?
-5. Tại sao đặt `nofail` có thể giúp ECS boot nhưng chưa đủ để bảo vệ dữ liệu ứng dụng?
-6. Lệnh mở rộng filesystem ext4 và XFS khác nhau như thế nào?
-7. Khi một disk đã tăng 100 → 200 GiB, tại sao `df -h` vẫn có thể chỉ thấy 100 GiB?
-8. Snapshot có tự bảo đảm tính nhất quán của database đang có transaction ghi hay không?
-9. Disk đã detach có tự ngừng bị tính phí không?
-10. Vì sao hai ECS không nên đồng thời mount read-write cùng một disk với ext4 thông thường?
-11. Nếu tạo disk mới từ snapshot rồi attach vào ECS chứa disk gốc, có rủi ro gì về UUID?
-12. Khi có lỗi `No space left on device` dù `df -h /data` còn trống, kiểm tra chỉ số nào tiếp theo?
+1. If a newly attached data disk does not appear in `df -h`, is it definitely empty and ready for `mkfs`?
+2. What is the difference between cloud disk capacity, partition size, and filesystem size?
+3. Why should `/etc/fstab` use `UUID=...` instead of `/dev/vdb1`?
+4. If `/data` is mounted over a folder that already contains files, are the old files immediately deleted?
+5. Why is `nofail` helpful for booting ECS yet insufficient to protect application data?
+6. How do filesystem expansion commands differ between ext4 and XFS?
+7. After a disk grows from 100 → 200 GiB, why might `df -h` still show 100 GiB?
+8. Do snapshots automatically guarantee transactional consistency for a database actively processing writes?
+9. Does detaching a disk automatically stop billing for it?
+10. Why shouldn't two ECS instances simultaneously mount the same standard ext4 disk read-write?
+11. If you create a disk from a snapshot and attach it to the ECS containing the original disk, what UUID risk arises?
+12. When `No space left on device` occurs even though `df -h /data` shows free space, what should you check next?
 
-**Định hướng đáp án:** (1) Không; dùng `lsblk/blkid` kiểm tra; (2) ba lớp phải được mở rộng đúng trình tự; (3) thiết bị có thể đổi tên; (4) bị che khuất khi mount; (5) ứng dụng có thể ghi vào root disk nếu mount fail; (6) `resize2fs` với ext4, `xfs_growfs` trên mount point với XFS; (7) chưa grow partition/filesystem; (8) không, cần quy trình application-consistent; (9) không; (10) dễ hỏng metadata do không có cluster coordination; (11) xung đột UUID; (12) `df -i`, quota và mount point thực.
+**Answer guidance:** (1) No; inspect with `lsblk/blkid`; (2) all three layers must expand in order; (3) device names can change; (4) they are hidden while mounted; (5) apps can write to the root disk if mount fails; (6) `resize2fs` for ext4, `xfs_growfs` on mount point for XFS; (7) partition/filesystem not grown yet; (8) no, requires application-consistent backups; (9) no; (10) metadata corruption without cluster coordination; (11) UUID conflict; (12) `df -i`, quotas, and the actual mount point.
 
-## 14. Tổng kết và tài liệu chính thức
+## 14. Summary and Official Documentation
 
-**Data disk trên ECS là block storage; Linux chỉ sử dụng như thư mục sau khi có filesystem và được mount.** Quy trình an toàn là **nhận diện chính xác Disk ID → kiểm tra đã có dữ liệu chưa → initialize nếu thực sự trống → mount → cấu hình UUID/fstab → bảo vệ quyền và snapshot → giám sát → mở rộng đúng các lớp → unmount trước detach/release**. Với hệ thống production, phải ưu tiên khả năng phục hồi dữ liệu hơn tốc độ thao tác và tuyệt đối không nhầm data disk với system disk.
+**An ECS data disk is block storage; Linux only uses it as a directory after formatting a filesystem and mounting it.** The safe workflow is **identify exact Disk ID → verify whether data exists → initialize only if genuinely empty → mount → configure UUID/fstab → secure permissions and snapshots → monitor → expand layers in order → unmount before detach/release**. In production, prioritize data recoverability over speed and never confuse a data disk with the system disk.
 
-### Nguồn tài liệu Alibaba Cloud để kiểm chứng theo phiên bản hiện hành
+### Official Alibaba Cloud References to Verify Current Behavior
 
 - [ECS — Create and use data disks](https://www.alibabacloud.com/help/en/ecs/user-guide/create-and-use-a-data-disk)
 - [ECS — Data disk initialization overview](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-27)

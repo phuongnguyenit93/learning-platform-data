@@ -1,14 +1,14 @@
-# Counter, gauge, histogram và cách đọc tốc độ thay đổi
+# Counters, Gauges, Histograms, and How to Read Rates of Change
 
-Hệ thống quan sát thường thu thập các chỉ số (metrics) để trả lời những câu hỏi như: dịch vụ đang xử lý bao nhiêu yêu cầu mỗi giây, có bao nhiêu kết nối đang mở, hàng đợi đang dài đến mức nào và 95% yêu cầu hoàn tất trong bao lâu. Muốn đọc đúng các chỉ số này, cần hiểu loại dữ liệu mà metric biểu diễn.
+Observability systems typically collect metrics to answer questions such as: how many requests per second is a service handling, how many connections are open, how deep is a queue, and how long do 95% of requests take to complete. Reading these indicators accurately requires understanding the type of data a metric represents.
 
-Ba loại metric phổ biến là **counter**, **gauge** và **histogram**. Counter ghi nhận tổng tích lũy của sự kiện; gauge biểu diễn một giá trị có thể tăng hoặc giảm; histogram mô tả phân bố của nhiều lần đo. Chọn sai loại metric hoặc dùng sai phép tính có thể tạo ra biểu đồ gây hiểu nhầm, cảnh báo sai và quyết định vận hành không chính xác.
+Three common metric types are **counters**, **gauges**, and **histograms**. A counter records a cumulative total of events; a gauge represents a value that can increase or decrease; a histogram describes the distribution of multiple measurements. Choosing the wrong metric type or applying the wrong calculation can produce misleading charts, false alerts, and poor operational decisions.
 
-## 1. Metric và time series
+## 1. Metrics and Time Series
 
-Metric là một phép đo có tên, đơn vị và ý nghĩa xác định. Hệ thống thu thập metric theo thời gian, tạo thành một **time series** (chuỗi thời gian). Một chuỗi thường được nhận diện bởi tên metric cùng tập nhãn (labels) của nó.
+A metric is a measurement with a defined name, unit, and meaning. Systems collect metrics over time, forming a **time series**. A series is typically identified by the metric name together with its set of labels.
 
-Ví dụ, metric `http_requests_total` có thể được chia theo dịch vụ và mã trạng thái:
+For example, the metric `http_requests_total` can be broken down by service and status code:
 
 ```text
 http_requests_total{service="checkout", status="200"}  1250
@@ -16,91 +16,91 @@ http_requests_total{service="checkout", status="500"}    12
 http_requests_total{service="catalog",  status="200"}  4870
 ```
 
-Mỗi tổ hợp nhãn là một chuỗi riêng. Các điểm dữ liệu được ghi nhận tại những thời điểm khác nhau, chẳng hạn mỗi 15 giây. Nhìn một điểm đơn lẻ thường chưa đủ để hiểu tình trạng hệ thống; ta cần xem cách giá trị thay đổi theo thời gian và kết hợp với loại metric.
+Each label combination is a separate series. Data points are recorded at different timestamps, such as every 15 seconds. Looking at a single point is usually not enough to understand system health; you need to observe how values change over time in light of the metric type.
 
-Các ví dụ truy vấn trong bài dùng cú pháp Prometheus/PromQL. Tên hàm hoặc cách lưu trữ có thể khác ở nền tảng quan sát khác, nhưng ý nghĩa của counter, gauge và histogram vẫn là nền tảng chung.
+Query examples in this article use Prometheus/PromQL syntax. Function names or storage mechanisms may differ in other observability platforms, but the semantics of counters, gauges, and histograms remain foundational.
 
-## 2. Counter: đếm tổng tích lũy
+## 2. Counter: Counting Cumulative Totals
 
-**Counter** là metric biểu diễn một tổng tích lũy chỉ tăng trong suốt vòng đời của nó, hoặc được đặt lại khi ứng dụng khởi động lại hay khi bộ đếm được khởi tạo lại. Counter phù hợp để đếm những sự kiện xảy ra theo thời gian.
+A **counter** is a metric representing a cumulative total that only increases during its lifetime, or resets when the application restarts or the counter is reinitialized. Counters are suitable for counting events that occur over time.
 
-Ví dụ:
+Examples:
 
-- Tổng số yêu cầu HTTP đã nhận.
-- Tổng số lỗi đã phát sinh.
-- Tổng số byte đã gửi hoặc nhận.
-- Tổng số tác vụ đã hoàn thành.
-- Tổng số lần thử kết nối tới dịch vụ khác.
+- Total HTTP requests received.
+- Total errors occurred.
+- Total bytes sent or received.
+- Total tasks completed.
+- Total connection attempts to another service.
 
-Tên counter thường có hậu tố `_total` trong quy ước Prometheus, ví dụ `http_requests_total` hoặc `jobs_completed_total`.
+Counter names often carry the `_total` suffix in Prometheus conventions, such as `http_requests_total` or `jobs_completed_total`.
 
-Giả sử một tiến trình ghi nhận số yêu cầu như sau:
+Suppose a process records request counts as follows:
 
-| Thời điểm | Giá trị counter |
+| Timestamp | Counter Value |
 | --- | ---: |
-| 10:00:00 | 1.000 |
-| 10:00:15 | 1.075 |
-| 10:00:30 | 1.160 |
-| 10:00:45 | 1.240 |
+| 10:00:00 | 1,000 |
+| 10:00:15 | 1,075 |
+| 10:00:30 | 1,160 |
+| 10:00:45 | 1,240 |
 
-Trong 45 giây, counter tăng từ 1.000 lên 1.240, tức có thêm 240 yêu cầu. Tuy nhiên, giá trị 1.240 tự nó không cho biết hệ thống đang xử lý nhanh hay chậm. Để biết tốc độ, cần tính mức tăng theo thời gian.
+In 45 seconds, the counter rose from 1,000 to 1,240, meaning 240 additional requests occurred. However, the value 1,240 alone does not tell whether the system is processing quickly or slowly. To know the speed, you must compute the increase over time.
 
-### Counter reset khi tiến trình khởi động lại
+### Counter Resets on Process Restart
 
-Counter trong bộ nhớ của một tiến trình thường bắt đầu lại từ 0 khi tiến trình khởi động lại. Ví dụ:
+An in-memory counter in a process typically restarts from 0 when the process restarts. For example:
 
-| Thời điểm | Giá trị counter | Diễn giải |
+| Timestamp | Counter Value | Interpretation |
 | --- | ---: | --- |
-| 10:00:00 | 1.000 | Tiến trình đang chạy. |
-| 10:00:15 | 1.075 | Có thêm 75 sự kiện. |
-| 10:00:30 | 0 | Tiến trình vừa khởi động lại, counter reset. |
-| 10:00:45 | 40 | Có thêm 40 sự kiện sau khi khởi động. |
+| 10:00:00 | 1,000 | Process is running. |
+| 10:00:15 | 1,075 | 75 more events occurred. |
+| 10:00:30 | 0 | Process just restarted; counter reset. |
+| 10:00:45 | 40 | 40 more events after restart. |
 
-Việc giá trị giảm từ 1.075 xuống 0 không có nghĩa đã xảy ra sự kiện âm. Đó là dấu hiệu reset. Các hàm như `rate()` và `increase()` trong Prometheus được thiết kế để nhận diện counter reset trong chuỗi mẫu và ước lượng mức tăng tương ứng.
+A drop from 1,075 to 0 does not mean negative events occurred. It is a reset signal. Functions like `rate()` and `increase()` in Prometheus are designed to detect counter resets in a sample series and estimate the corresponding increase.
 
-Không nên tự lấy giá trị hiện tại trừ giá trị trước đó rồi coi kết quả âm là tốc độ âm. Cũng không nên cộng các giá trị counter thô từ nhiều tiến trình nếu muốn đo tổng sự kiện trong một khoảng thời gian; trước hết cần tính tốc độ hoặc mức tăng trên từng chuỗi, rồi mới tổng hợp.
+Do not manually subtract the previous value from the current value and treat negative results as negative rates. Likewise, do not sum raw counter values across multiple processes to measure total events over a time window; first compute the rate or increase on each series, then aggregate.
 
-## 3. Rate: đọc tốc độ thay đổi của counter
+## 3. Rate: Reading a Counter's Rate of Change
 
-**Rate** biểu diễn mức tăng trung bình trên một đơn vị thời gian. Với counter, cách đọc thường gặp là số sự kiện mỗi giây.
+**Rate** represents the average increase per unit of time. For counters, a common reading is events per second.
 
-Nếu counter tăng từ 1.000 lên 1.240 trong 45 giây, tốc độ trung bình đơn giản là:
+If a counter rises from 1,000 to 1,240 in 45 seconds, the simple average rate is:
 
 \[
 \text{rate} = \frac{1240 - 1000}{45}
 = \frac{240}{45}
-\approx 5.33\ \text{yêu cầu/giây}
+\approx 5.33\ \text{requests/second}
 \]
 
-Trong PromQL:
+In PromQL:
 
 ```promql
 rate(http_requests_total[5m])
 ```
 
-Truy vấn này ước lượng số yêu cầu mỗi giây dựa trên các mẫu counter trong 5 phút gần nhất. `rate()` có xử lý counter reset và điều chỉnh theo ranh giới cửa sổ dựa trên các mẫu có sẵn; vì vậy kết quả có thể khác phép trừ hai điểm đầu-cuối đơn giản.
+This query estimates requests per second based on counter samples in the last 5 minutes. `rate()` handles counter resets and adjusts to window boundaries based on available samples; therefore, the result may differ from a simple subtraction of the first and last points.
 
-### `rate()`, `increase()` và `irate()`
+### `rate()`, `increase()`, and `irate()`
 
-| Hàm | Ý nghĩa | Khi nào hữu ích |
+| Function | Meaning | When Useful |
 | --- | --- | --- |
-| `rate(counter[5m])` | Tốc độ tăng trung bình mỗi giây trong cửa sổ | Dashboard và cảnh báo cần xu hướng tương đối ổn định. |
-| `increase(counter[5m])` | Mức tăng ước lượng trong toàn bộ cửa sổ | Trả lời có bao nhiêu sự kiện xảy ra trong khoảng thời gian. |
-| `irate(counter[5m])` | Tốc độ dựa trên hai mẫu mới nhất trong cửa sổ | Quan sát biến động rất gần hiện tại; dễ dao động hơn. |
+| `rate(counter[5m])` | Average rate of increase per second over the window | Dashboards and alerts needing relatively stable trends. |
+| `increase(counter[5m])` | Estimated total increase over the entire window | Answering how many events occurred during a period. |
+| `irate(counter[5m])` | Rate based on the two most recent samples in the window | Observing very recent fluctuations; more volatile. |
 
-Ví dụ, nếu `rate(http_requests_total[5m])` bằng 20, có thể đọc là hệ thống nhận trung bình khoảng 20 yêu cầu mỗi giây trong cửa sổ 5 phút. Nếu `increase(http_requests_total[5m])` bằng 6.000, có thể đọc là counter tăng khoảng 6.000 yêu cầu trong 5 phút.
+For instance, if `rate(http_requests_total[5m])` equals 20, it can be read as the system receiving an average of about 20 requests per second over the 5-minute window. If `increase(http_requests_total[5m])` equals 6,000, the counter increased by roughly 6,000 requests in 5 minutes.
 
-`rate()` thường phù hợp hơn cho cảnh báo vì làm mượt biến động ngắn. `irate()` phản ứng nhanh với thay đổi gần nhất nhưng dễ tạo biểu đồ gập ghềnh nếu tải không đều. `increase()` hữu ích khi muốn diễn giải theo tổng sự kiện trong một khoảng, nhưng kết quả là ước lượng dựa trên mẫu và có thể là số thập phân.
+`rate()` is generally better suited for alerting because it smooths short spikes. `irate()` reacts quickly to the latest changes but produces jagged graphs under uneven load. `increase()` is useful when interpreting total events in a window, though its result is an estimate based on samples and can be fractional.
 
-### Chọn cửa sổ thời gian
+### Choosing the Time Window
 
-Cửa sổ `[5m]` không phải con số bắt buộc. Cửa sổ quá ngắn có thể có quá ít mẫu, tạo kết quả nhiễu hoặc không đủ dữ liệu. Cửa sổ quá dài làm đường biểu diễn mượt hơn nhưng phản ứng chậm với sự cố mới.
+The `[5m]` window is not mandatory. Too short a window may have too few samples, producing noisy results or missing data. Too long a window smooths the curve but reacts slowly to new incidents.
 
-Hãy xét chu kỳ scrape, độ biến động của tải và mục tiêu sử dụng. Với hệ thống scrape mỗi 15 giây, cửa sổ 5 phút chứa nhiều mẫu để ước lượng xu hướng. Nếu cần phát hiện thay đổi nhanh, có thể chọn cửa sổ ngắn hơn nhưng phải chấp nhận độ nhiễu và bảo đảm đủ mẫu.
+Consider the scrape interval, load variability, and use case. With a 15-second scrape interval, a 5-minute window contains many samples to estimate trends. If rapid detection is needed, you can pick a shorter window while accepting more noise and ensuring sufficient samples.
 
-## 4. Tổng hợp counter từ nhiều instance
+## 4. Aggregating Counters Across Multiple Instances
 
-Một dịch vụ có thể chạy nhiều bản sao. Mỗi instance có chuỗi counter riêng, ví dụ:
+A service may run multiple replicas. Each instance has its own counter series, for example:
 
 ```text
 http_requests_total{instance="app-1"}  1200
@@ -108,7 +108,7 @@ http_requests_total{instance="app-2"}   900
 http_requests_total{instance="app-3"}  1500
 ```
 
-Để đo tổng tốc độ yêu cầu của dịch vụ, trong PromQL nên tính `rate()` trên từng chuỗi trước, sau đó cộng các tốc độ:
+To measure the service's total request rate, compute `rate()` on each series first in PromQL, then sum the rates:
 
 ```promql
 sum by (service) (
@@ -116,9 +116,9 @@ sum by (service) (
 )
 ```
 
-Thứ tự này quan trọng vì từng instance có thể reset độc lập. Nếu cộng counter thô trước rồi mới tính chênh lệch, reset của một instance có thể che khuất mức tăng của instance khác hoặc tạo ra mức tăng sai.
+This order matters because each instance can reset independently. Summing raw counters first and taking differences afterward lets one instance's reset mask another instance's increase or produce bogus spikes.
 
-Có thể giữ lại nhãn `status` để xem tốc độ theo mã trạng thái:
+You can preserve the `status` label to inspect rates by status code:
 
 ```promql
 sum by (service, status) (
@@ -126,7 +126,7 @@ sum by (service, status) (
 )
 ```
 
-Để tính tỷ lệ lỗi 5xx trên tổng yêu cầu:
+To compute the 5xx error ratio over total requests:
 
 ```promql
 sum by (service) (
@@ -138,35 +138,35 @@ sum by (service) (
 )
 ```
 
-Kết quả là tỷ lệ từ 0 đến 1; nhân với 100 nếu muốn hiển thị phần trăm. Cần bảo đảm cả tử số và mẫu số cùng phạm vi dịch vụ, thời gian và định nghĩa yêu cầu.
+The result is a ratio from 0 to 1; multiply by 100 to display as a percentage. Ensure both numerator and denominator share the same service scope, time range, and request definition.
 
-## 5. Gauge: giá trị có thể tăng hoặc giảm
+## 5. Gauge: Values That Can Increase or Decrease
 
-**Gauge** biểu diễn giá trị hiện tại có thể tăng, giảm hoặc giữ nguyên. Gauge phù hợp với trạng thái tại một thời điểm, không phải tổng sự kiện tích lũy.
+A **gauge** represents a current value that can go up, go down, or stay the same. Gauges fit point-in-time state rather than cumulative event totals.
 
-Ví dụ:
+Examples:
 
-- Số kết nối đang mở.
-- Số tác vụ hiện nằm trong hàng đợi.
-- Mức sử dụng bộ nhớ hiện tại.
-- Nhiệt độ CPU.
-- Số worker đang hoạt động.
-- Dung lượng đĩa còn trống.
+- Number of open connections.
+- Number of tasks currently in a queue.
+- Current memory usage.
+- CPU temperature.
+- Number of active workers.
+- Free disk space.
 
-Ví dụ về số kết nối đang mở:
+Example of open connections:
 
-| Thời điểm | Gauge `active_connections` |
+| Timestamp | Gauge `active_connections` |
 | --- | ---: |
 | 10:00:00 | 120 |
 | 10:00:15 | 145 |
 | 10:00:30 | 98 |
 | 10:00:45 | 110 |
 
-Gauge có thể tăng từ 120 lên 145 rồi giảm xuống 98. Đây là hành vi bình thường của giá trị trạng thái.
+A gauge can rise from 120 to 145 and then drop to 98. This is normal behavior for state values.
 
-### Đọc gauge đúng cách
+### Reading Gauges Properly
 
-Gauge thường được hiển thị trực tiếp để biết giá trị hiện tại. Có thể dùng các phép tổng hợp theo thời gian như:
+Gauges are commonly displayed directly to show current state. Time-based aggregations can also be used, such as:
 
 ```promql
 avg_over_time(active_connections[5m])
@@ -174,69 +174,69 @@ max_over_time(queue_depth[15m])
 min_over_time(free_disk_bytes[1h])
 ```
 
-- `avg_over_time()` cho biết giá trị trung bình của các mẫu trong cửa sổ.
-- `max_over_time()` cho biết mức cao nhất đã quan sát trong cửa sổ.
-- `min_over_time()` cho biết mức thấp nhất đã quan sát trong cửa sổ.
+- `avg_over_time()` gives the average value of samples in the window.
+- `max_over_time()` gives the highest value observed in the window.
+- `min_over_time()` gives the lowest value observed in the window.
 
-Nếu cần xem xu hướng tăng/giảm của gauge, có thể dùng phép đạo hàm như `deriv()` với chuỗi gauge phù hợp. Tuy nhiên, không nên áp dụng `rate()` cho gauge chỉ vì muốn có một con số “mỗi giây”; `rate()` được thiết kế cho counter và giả định giá trị không giảm trừ khi reset.
+To examine a gauge's upward or downward trend, you can use a derivative function such as `deriv()` on suitable gauge series. However, do not apply `rate()` to a gauge just to get a “per second” figure; `rate()` is designed for counters and assumes values never decrease unless reset.
 
-Ví dụ, số kết nối đang mở giảm từ 200 xuống 100 là trạng thái giảm 100 kết nối, không phải counter reset. Nếu dùng `rate()` cho gauge này, hệ thống có thể diễn giải sai phần giảm như một lần reset và tạo kết quả không phản ánh ý nghĩa của gauge.
+For instance, open connections dropping from 200 to 100 is a state decrease of 100 connections, not a counter reset. Applying `rate()` to this gauge can cause the system to misinterpret the drop as a reset and return results that do not reflect the gauge's meaning.
 
-## 6. Histogram: mô tả phân bố của nhiều lần đo
+## 6. Histogram: Describing Distributions of Multiple Measurements
 
-**Histogram** gom nhiều giá trị đo thành các khoảng (buckets), đồng thời theo dõi tổng số quan sát và tổng giá trị. Histogram hữu ích khi cần hiểu phân bố độ trễ, kích thước phản hồi, thời gian xử lý hoặc kích thước tác vụ.
+A **histogram** groups measured values into intervals (buckets) while also tracking the total count and sum of observations. Histograms are useful for understanding distributions of latency, response sizes, processing durations, or task sizes.
 
-Ví dụ, dịch vụ đo thời gian xử lý yêu cầu bằng giây. Một histogram có thể định nghĩa các ngưỡng bucket:
+For example, a service measures request processing time in seconds. A histogram might define bucket thresholds:
 
 ```text
-0.1 giây
-0.25 giây
-0.5 giây
-1 giây
+0.1 seconds
+0.25 seconds
+0.5 seconds
+1 second
 +Inf
 ```
 
-Với histogram cổ điển của Prometheus, mỗi quan sát được cộng vào mọi bucket có giới hạn trên lớn hơn hoặc bằng giá trị quan sát. Vì vậy, bucket là **tích lũy**: bucket `le="0.5"` đếm số quan sát nhỏ hơn hoặc bằng 0,5 giây, bao gồm cả những quan sát đã nằm trong bucket 0,1 và 0,25 giây.
+In classic Prometheus histograms, each observation is added to every bucket whose upper bound is greater than or equal to the observed value. Thus, buckets are **cumulative**: the `le="0.5"` bucket counts observations less than or equal to 0.5 seconds, including those already counted in the 0.1 and 0.25 second buckets.
 
-Prometheus thường xuất ra các chuỗi:
+Prometheus typically exposes these series:
 
-- `http_request_duration_seconds_bucket{le="..."}`: số quan sát nằm dưới hoặc bằng ngưỡng bucket.
-- `http_request_duration_seconds_count`: tổng số quan sát.
-- `http_request_duration_seconds_sum`: tổng các giá trị đã quan sát.
+- `http_request_duration_seconds_bucket{le="..."}`: count of observations less than or equal to the bucket bound.
+- `http_request_duration_seconds_count`: total number of observations.
+- `http_request_duration_seconds_sum`: sum of all observed values.
 
-Bucket `le="+Inf"` chứa tất cả quan sát và thường bằng `_count`.
+The `le="+Inf"` bucket contains all observations and typically equals `_count`.
 
-### Ví dụ đọc bucket
+### Example Reading Buckets
 
-Giả sử trong một khoảng có 100 yêu cầu với số liệu histogram:
+Suppose a window has 100 requests with these histogram counts:
 
-| Bucket giới hạn trên | Số quan sát tích lũy |
+| Bucket Upper Bound | Cumulative Observations |
 | ---: | ---: |
-| `le="0.1"` giây | 20 |
-| `le="0.25"` giây | 55 |
-| `le="0.5"` giây | 85 |
-| `le="1"` giây | 98 |
+| `le="0.1"` s | 20 |
+| `le="0.25"` s | 55 |
+| `le="0.5"` s | 85 |
+| `le="1"` s | 98 |
 | `le="+Inf"` | 100 |
 
-Có thể diễn giải:
+This can be interpreted as:
 
-- 20 yêu cầu hoàn tất trong tối đa 0,1 giây.
-- 55 yêu cầu hoàn tất trong tối đa 0,25 giây; con số này đã bao gồm 20 yêu cầu ở bucket trước.
-- 85 yêu cầu hoàn tất trong tối đa 0,5 giây.
-- 98 yêu cầu hoàn tất trong tối đa 1 giây.
-- 2 yêu cầu mất hơn 1 giây.
+- 20 requests completed in at most 0.1 seconds.
+- 55 requests completed in at most 0.25 seconds; this already includes the 20 requests in the previous bucket.
+- 85 requests completed in at most 0.5 seconds.
+- 98 requests completed in at most 1 second.
+- 2 requests took longer than 1 second.
 
-Không cộng các bucket tích lũy với nhau để tính tổng, vì một quan sát được tính trong nhiều bucket. Tổng số quan sát là giá trị ở bucket `+Inf` hoặc `_count`.
+Do not sum cumulative buckets together to get a total, because a single observation is counted in multiple buckets. The total observation count is the value in `+Inf` or `_count`.
 
-## 7. Đọc trung bình và percentile từ histogram
+## 7. Reading Averages and Percentiles from Histograms
 
-Nếu histogram ghi nhận thời gian xử lý không âm, có thể ước lượng thời gian trung bình bằng tổng thời gian chia tổng số yêu cầu:
+If a histogram records non-negative processing durations, the average duration can be estimated by dividing the total duration by the total request count:
 
 \[
 \text{average} = \frac{\text{sum of observations}}{\text{count of observations}}
 \]
 
-Trong PromQL, tốc độ trung bình của thời gian xử lý trong 5 phút có thể tính như sau:
+In PromQL, the average processing time over 5 minutes can be computed as:
 
 ```promql
 rate(http_request_duration_seconds_sum[5m])
@@ -244,13 +244,13 @@ rate(http_request_duration_seconds_sum[5m])
 rate(http_request_duration_seconds_count[5m])
 ```
 
-Tử số có đơn vị giây mỗi giây; mẫu số có đơn vị yêu cầu mỗi giây. Tỷ số có đơn vị giây mỗi yêu cầu.
+The numerator has units of seconds per second; the denominator has units of requests per second. The ratio has units of seconds per request.
 
-### Percentile và p95
+### Percentiles and p95
 
-**Percentile thứ p** là ngưỡng mà khoảng p phần trăm số quan sát nằm ở hoặc dưới ngưỡng đó. Ví dụ, p95 là giá trị mà khoảng 95% yêu cầu có thời gian xử lý không vượt quá.
+The **p-th percentile** is the threshold at or below which roughly p percent of observations fall. For example, p95 is the value exceeded by only about 5% of requests.
 
-Với histogram cổ điển trong Prometheus, có thể ước lượng p95 bằng:
+With classic Prometheus histograms, p95 can be estimated by:
 
 ```promql
 histogram_quantile(
@@ -261,86 +261,86 @@ histogram_quantile(
 )
 ```
 
-`rate()` được tính trên từng chuỗi bucket trước, sau đó các bucket được cộng theo `service` và `le`. Giữ nhãn `le` là cần thiết để hàm phân vị biết các ranh giới bucket.
+`rate()` is evaluated on each bucket series first, and then buckets are summed by `service` and `le`. Keeping the `le` label is required so the quantile function knows the bucket boundaries.
 
-Giả sử 85% quan sát không quá 0,5 giây và 98% không quá 1 giây. p95 nằm trong khoảng trên 0,5 giây đến 1 giây. Histogram chỉ lưu số đếm theo bucket, nên p95 được nội suy theo giả định của thuật toán; nó không nhất thiết bằng thời gian của một yêu cầu thực tế.
+Suppose 85% of observations are at most 0.5 seconds and 98% are at most 1 second. Then p95 lies between above 0.5 seconds and 1 second. Because histograms only store bucket counts, p95 is interpolated according to the algorithm's assumptions; it does not necessarily equal the exact duration of any real request.
 
-Độ chính xác của percentile phụ thuộc cách chọn bucket. Nếu cần quan sát rõ vùng 0,5–1 giây, nên có thêm các ngưỡng phù hợp trong vùng đó. Bucket quá thưa khiến ước lượng percentile kém chính xác; quá nhiều bucket làm tăng số chuỗi và chi phí lưu trữ.
+Percentile accuracy depends on bucket selection. If you need clear visibility in the 0.5–1 second range, include suitable thresholds in that range. Buckets that are too sparse yield imprecise percentile estimates; too many buckets increase series count and storage cost.
 
-Histogram cổ điển và native histogram có cách biểu diễn khác nhau. Các ví dụ `_bucket`, `_count`, `_sum` và `le` trong bài mô tả histogram cổ điển; khi dùng native histogram hoặc nền tảng khác, cần theo cú pháp và ngữ nghĩa truy vấn tương ứng.
+Classic histograms and native histograms have different representations. The `_bucket`, `_count`, `_sum`, and `le` examples here describe classic histograms; when using native histograms or other platforms, follow their corresponding query syntax and semantics.
 
-## 8. Chọn đúng loại metric cho câu hỏi
+## 8. Choosing the Right Metric Type for the Question
 
-| Câu hỏi cần trả lời | Loại metric phù hợp | Ví dụ |
+| Question to Answer | Appropriate Metric Type | Example |
 | --- | --- | --- |
-| Đã nhận tổng cộng bao nhiêu yêu cầu? | Counter | `http_requests_total` |
-| Hiện có bao nhiêu kết nối đang mở? | Gauge | `active_connections` |
-| Tốc độ yêu cầu hiện tại là bao nhiêu? | Counter + `rate()` | `rate(http_requests_total[5m])` |
-| Hàng đợi đã từng dài tối đa bao nhiêu? | Gauge + `max_over_time()` | `max_over_time(queue_depth[15m])` |
-| p95 thời gian xử lý là bao nhiêu? | Histogram + quantile | `histogram_quantile(...)` |
-| Tổng byte đã gửi trong 10 phút? | Counter + `increase()` | `increase(bytes_sent_total[10m])` |
+| How many total requests were received? | Counter | `http_requests_total` |
+| How many connections are currently open? | Gauge | `active_connections` |
+| What is the current request rate? | Counter + `rate()` | `rate(http_requests_total[5m])` |
+| What was the maximum queue depth? | Gauge + `max_over_time()` | `max_over_time(queue_depth[15m])` |
+| What is the p95 processing duration? | Histogram + quantile | `histogram_quantile(...)` |
+| Total bytes sent over 10 minutes? | Counter + `increase()` | `increase(bytes_sent_total[10m])` |
 
-Một lỗi phổ biến là dùng counter cho trạng thái hiện tại hoặc dùng gauge cho tổng sự kiện. Ví dụ, `active_connections_total` thường là tên gây nhầm nếu giá trị thực tế tăng khi mở kết nối và giảm khi đóng kết nối; đây là gauge và nên đặt tên như `active_connections`.
+A common mistake is using a counter for current state or a gauge for cumulative events. For example, `active_connections_total` is a misleading name if the actual value increases when connections open and decreases when they close; that is a gauge and should be named something like `active_connections`.
 
-Ngược lại, số lượng yêu cầu đã xử lý từ khi tiến trình khởi động là counter, kể cả khi ứng dụng có thể xử lý nhiều yêu cầu cùng lúc. Tốc độ xử lý được suy ra bằng `rate()` chứ không cần biến bộ đếm thành gauge.
+Conversely, the count of requests processed since process startup is a counter, even when the application handles many concurrent requests. Processing rate is derived using `rate()` rather than turning the counter into a gauge.
 
-## 9. Đơn vị, tên và nhãn của metric
+## 9. Metric Units, Names, and Labels
 
-Metric cần có tên và đơn vị rõ ràng. Ví dụ:
+Metrics need clear names and units. Examples:
 
-- `process_resident_memory_bytes`: bộ nhớ resident, đơn vị byte.
-- `http_request_duration_seconds`: thời gian xử lý, đơn vị giây.
-- `network_transmit_bytes_total`: tổng byte đã truyền.
-- `queue_depth`: số phần tử hiện có trong hàng đợi.
+- `process_resident_memory_bytes`: resident memory, in bytes.
+- `http_request_duration_seconds`: processing duration, in seconds.
+- `network_transmit_bytes_total`: total bytes transmitted.
+- `queue_depth`: number of items currently in the queue.
 
-Trong Prometheus, tên metric thường thể hiện đơn vị ở hậu tố như `_seconds`, `_bytes` và `_total`. Không nên trộn nhiều đơn vị trong cùng một metric hoặc đặt tên mơ hồ như `duration` mà không cho biết đơn vị.
+In Prometheus, metric names usually express units via suffixes like `_seconds`, `_bytes`, and `_total`. Avoid mixing multiple units in one metric or using vague names like `duration` without specifying the unit.
 
-Nhãn giúp chia nhỏ dữ liệu theo các chiều hữu ích như `service`, `method`, `status` hoặc `region`. Tuy nhiên, mỗi tổ hợp nhãn tạo một time series riêng. Nếu nhãn có quá nhiều giá trị khác nhau, **cardinality** tăng cao và làm tăng chi phí RAM, CPU, lưu trữ và truy vấn.
+Labels slice data along useful dimensions such as `service`, `method`, `status`, or `region`. However, each label combination creates a separate time series. If a label has too many distinct values, **cardinality** rises sharply, increasing RAM, CPU, storage, and query costs.
 
-Tránh dùng các giá trị có độ đa dạng gần như không giới hạn làm nhãn, chẳng hạn:
+Avoid using nearly unbounded values as labels, such as:
 
-- `user_id` hoặc `session_id`.
-- `request_id` hoặc trace ID.
-- URL đầy đủ có ID tài nguyên hoặc query string tùy ý.
-- Nội dung lỗi tự do hoặc tên tệp do người dùng cung cấp.
+- `user_id` or `session_id`.
+- `request_id` or trace ID.
+- Full URLs with resource IDs or arbitrary query strings.
+- Free-form error messages or user-supplied filenames.
 
-Thay vào đó, dùng nhãn có tập giá trị giới hạn như `route="/orders/{id}"`, `status="2xx"` hoặc `method="GET"`, tùy nhu cầu phân tích. Thông tin định danh từng request thường phù hợp với log hoặc trace hơn là metric có nhãn cardinality cao.
+Instead, use labels with bounded value sets such as `route="/orders/{id}"`, `status="2xx"`, or `method="GET"`, depending on analysis needs. Per-request identifiers fit logs or traces better than high-cardinality metric labels.
 
-## 10. Chọn bucket cho histogram
+## 10. Choosing Histogram Buckets
 
-Bucket nên phản ánh ngưỡng có ý nghĩa với người dùng và mục tiêu dịch vụ. Nếu mục tiêu là 95% yêu cầu hoàn tất trong 300 ms, các ngưỡng quanh 0,3 giây cần đủ chi tiết để nhận ra sự thay đổi.
+Buckets should reflect thresholds meaningful to users and service objectives. If the target is 95% of requests completing within 300 ms, thresholds around 0.3 seconds need enough granularity to detect shifts.
 
-Một tập bucket ví dụ cho thời gian phản hồi:
+Example bucket set for response time:
 
 ```text
-0.025, 0.05, 0.1, 0.2, 0.3, 0.5, 1, 2.5, 5, +Inf (giây)
+0.025, 0.05, 0.1, 0.2, 0.3, 0.5, 1, 2.5, 5, +Inf (seconds)
 ```
 
-Không nên sao chép máy móc tập bucket này cho mọi dịch vụ. API nội bộ, tác vụ nền và truy vấn cơ sở dữ liệu có phân bố thời gian khác nhau. Hãy chọn bucket theo dữ liệu thực tế và ngưỡng vận hành cần quan sát.
+Do not copy this bucket set mechanically for every service. Internal APIs, background jobs, and database queries have different timing distributions. Choose buckets based on real data and operational thresholds you need to observe.
 
-Bucket phải bao phủ cả vùng giá trị bình thường lẫn vùng chậm bất thường. Nếu hầu hết yêu cầu nằm dưới bucket nhỏ nhất hoặc trên bucket lớn nhất hữu hạn, histogram sẽ cung cấp ít thông tin ở vùng cần quan sát.
+Buckets should cover both normal ranges and abnormally slow ranges. If most requests fall below the smallest bucket or above the largest finite bucket, the histogram provides little information where observation is needed.
 
-## 11. Đọc biểu đồ và cảnh báo một cách thận trọng
+## 11. Reading Charts and Alerts Carefully
 
-Một biểu đồ counter thô thường chỉ tăng theo thời gian nên ít hữu ích để nhìn tải tức thời. Biểu đồ `rate()` cho thấy tốc độ sự kiện, còn `increase()` cho thấy tổng mức tăng trong một cửa sổ.
+A raw counter chart normally only rises over time, making it poorly suited for seeing instantaneous load. A `rate()` chart shows event velocity, while `increase()` shows total growth over a window.
 
-Gauge cho biết trạng thái hiện tại, nhưng một giá trị trung bình có thể che khuất đỉnh ngắn. Ví dụ, hàng đợi trung bình 20 phần tử trong 5 phút vẫn có thể từng tăng lên 500. Với tài nguyên dễ cạn, nên xem thêm max, percentile hoặc thời gian duy trì trên ngưỡng.
+Gauges show current state, but an average can mask short peaks. For example, a queue averaging 20 items over 5 minutes might still have spiked to 500. For exhaustible resources, also examine max, percentiles, or duration above a threshold.
 
-Histogram giúp nhìn phân bố, nhưng p95 có thể che giấu 5% yêu cầu chậm nhất. Khi vận hành dịch vụ, nên kết hợp p50, p95, p99, throughput và tỷ lệ lỗi. Một dịch vụ có p95 ổn định nhưng số yêu cầu tăng đột biến vẫn có thể quá tải ở một thành phần khác.
+Histograms reveal distributions, yet p95 can hide the slowest 5% of requests. In service operations, combine p50, p95, p99, throughput, and error rate. A service with stable p95 under surging request volume can still saturate downstream components.
 
-Khi thiết kế cảnh báo:
+When designing alerts:
 
-- Dùng `rate()` trên counter để cảnh báo tốc độ lỗi hoặc lưu lượng.
-- Dùng gauge để cảnh báo trạng thái như bộ nhớ còn trống hoặc hàng đợi vượt ngưỡng.
-- Dùng histogram để cảnh báo phân vị độ trễ hoặc tỷ lệ quan sát vượt một ngưỡng bucket.
-- Chọn cửa sổ đủ dài để giảm nhiễu nhưng đủ ngắn để phát hiện sự cố trong thời gian chấp nhận được.
-- Kết hợp thời gian duy trì điều kiện (for duration) để tránh cảnh báo chỉ do một mẫu bất thường, nếu phù hợp với mục tiêu vận hành.
+- Use `rate()` on counters to alert on error rate or traffic.
+- Use gauges to alert on states like low free memory or queue depth exceeding thresholds.
+- Use histograms to alert on latency percentiles or the ratio of observations exceeding a bucket threshold.
+- Pick a window long enough to reduce noise yet short enough to detect incidents within an acceptable timeframe.
+- Combine a sustained condition duration (`for` duration) to avoid paging on a single anomalous sample, when appropriate for operational goals.
 
-Không nên cảnh báo chỉ vì counter có giá trị lớn. Một counter lớn có thể chỉ cho biết dịch vụ đã chạy lâu; điều cần quan tâm thường là tốc độ tăng, tỷ lệ lỗi hoặc thay đổi so với mức nền.
+Do not alert merely because a counter has a large value. A large counter may simply mean the service has been running a long time; what usually matters is the rate of increase, error ratio, or deviation from baseline.
 
-## 12. Ví dụ tổng hợp: quan sát một API
+## 12. Comprehensive Example: Observing an API
 
-Giả sử một API xuất ra ba metric:
+Suppose an API exposes three metrics:
 
 ```text
 http_requests_total{service="orders", status="200"}
@@ -349,15 +349,15 @@ active_connections{service="orders"}
 http_request_duration_seconds_bucket{service="orders", le="..."}
 ```
 
-Ta có thể trả lời các câu hỏi vận hành như sau:
+We can answer operational questions as follows:
 
-**API nhận bao nhiêu yêu cầu mỗi giây?**
+**How many requests per second is the API receiving?**
 
 ```promql
 sum by (service) (rate(http_requests_total[5m]))
 ```
 
-**Tỷ lệ phản hồi 5xx là bao nhiêu?**
+**What is the 5xx response ratio?**
 
 ```promql
 sum by (service) (rate(http_requests_total{status=~"5.."}[5m]))
@@ -365,13 +365,13 @@ sum by (service) (rate(http_requests_total{status=~"5.."}[5m]))
 sum by (service) (rate(http_requests_total[5m]))
 ```
 
-**Hiện có bao nhiêu kết nối đang mở?**
+**How many connections are currently open?**
 
 ```promql
 active_connections
 ```
 
-**p95 thời gian xử lý trong 5 phút là bao nhiêu?**
+**What is the 5-minute p95 processing time?**
 
 ```promql
 histogram_quantile(
@@ -382,14 +382,14 @@ histogram_quantile(
 )
 ```
 
-Ba loại metric bổ sung cho nhau: counter cho biết thông lượng và lỗi, gauge cho biết tải đang tồn tại, histogram cho biết phân bố thời gian xử lý. Kết hợp chúng giúp phân biệt tình huống lưu lượng tăng, kết nối bị dồn ứ hay một phần yêu cầu trở nên chậm.
+The three metric types complement one another: counters show throughput and errors, gauges show active load, and histograms show processing-time distributions. Combining them helps distinguish rising traffic from connection pileups or subsets of requests slowing down.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Counter là tổng tích lũy tăng theo thời gian và có thể reset khi tiến trình khởi động lại; dùng `rate()` hoặc `increase()` để đọc mức tăng trong một cửa sổ.
-- Gauge biểu diễn trạng thái có thể tăng hoặc giảm; thường đọc trực tiếp hoặc dùng các phép tổng hợp theo thời gian như average, min và max.
-- Histogram gom nhiều lần đo vào các bucket, đồng thời lưu count và sum; bucket cổ điển của Prometheus là bucket tích lũy.
-- `rate()` tính trên từng chuỗi counter trước khi tổng hợp để xử lý reset độc lập giữa các instance.
-- Percentile từ histogram là ước lượng phụ thuộc ranh giới bucket; chọn bucket quanh ngưỡng vận hành quan trọng.
-- Tên metric, đơn vị và nhãn phải rõ ràng; tránh nhãn cardinality cao như user ID, request ID hoặc URL tùy ý.
-- Hãy chọn loại metric theo câu hỏi cần trả lời và đọc biểu đồ trong ngữ cảnh tải, lỗi, thời gian và trạng thái hệ thống.
+- A counter is a cumulative total that increases over time and may reset on process restart; use `rate()` or `increase()` to read growth over a window.
+- A gauge represents state that can rise or fall; usually read it directly or apply time aggregations like average, min, and max.
+- A histogram groups measurements into buckets while tracking count and sum; classic Prometheus buckets are cumulative.
+- Evaluate `rate()` on each counter series before aggregating to handle independent resets across instances.
+- Percentiles from histograms are estimates dependent on bucket boundaries; place buckets around key operational thresholds.
+- Metric names, units, and labels must be clear; avoid high-cardinality labels like user ID, request ID, or arbitrary URLs.
+- Choose the metric type based on the question you need to answer and read charts in the context of load, errors, time, and system state.

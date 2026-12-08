@@ -1,32 +1,32 @@
-# Cây aggregation, bucket, metric và phạm vi dữ liệu đầu vào
+# Aggregation Tree, Buckets, Metrics, and Input Data Scope
 
-## 1. Aggregation dùng để trả lời câu hỏi nào?
+## 1. What Questions Do Aggregations Answer?
 
-Trong module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, Elasticsearch hỗ trợ lập chỉ mục document, tìm kiếm toàn văn, Query DSL, relevance scoring, aggregation, vector search và tích hợp Java hoặc Spring Data Elasticsearch. Search query thường trả về danh sách document phù hợp. Hệ thống phân tích còn cần trả lời các câu hỏi tổng hợp:
+In the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, Elasticsearch supports document indexing, full-text search, Query DSL, relevance scoring, aggregations, vector search, and Java or Spring Data Elasticsearch integration. A search query typically returns a list of matching documents. Analytical systems also need to answer aggregate questions:
 
-- Có bao nhiêu đơn hàng theo từng danh mục?
-- Tổng doanh thu và giá trị đơn hàng trung bình của mỗi danh mục là bao nhiêu?
-- Doanh thu theo trạng thái và khu vực thay đổi thế nào?
-- Trong tháng nào số đơn tăng mạnh?
-- SKU nào xuất hiện nhiều nhất trong các dòng hàng?
+- How many orders are there in each category?
+- What is the total revenue and average order value for each category?
+- How does revenue vary by status and region?
+- In which month did order volume surge?
+- Which SKU appears most frequently across line items?
 
-**Aggregation** là cơ chế phân tích dữ liệu ngay trong Elasticsearch. Một request có thể vừa tìm document, vừa gom nhóm chúng thành bucket, vừa tính các metric trên từng nhóm.
+**Aggregations** are the built-in data analytics mechanism in Elasticsearch. A single request can simultaneously search for documents, group them into buckets, and compute metrics over each group.
 
-Trọng tâm bài học là ba thành phần:
+The lesson focuses on three core components:
 
-1. **Aggregation tree**: cấu trúc cây gồm aggregation cha, aggregation con và các nhánh cùng cấp.
-2. **Bucket aggregation**: chia tập document thành các nhóm theo điều kiện hoặc giá trị.
-3. **Metric aggregation**: tính toán một hoặc nhiều giá trị trên tập document hiện tại.
+1. **Aggregation tree**: a tree structure consisting of parent aggregations, child aggregations, and sibling branches.
+2. **Bucket aggregation**: partitions a document set into groups based on conditions or values.
+3. **Metric aggregation**: computes one or more values over the current document set.
 
-Ngoài cấu trúc cây, phải hiểu **phạm vi dữ liệu đầu vào**. Query ở cấp search, `global`, `filter`, `post_filter`, `nested` và `reverse_nested` có thể làm aggregation nhìn thấy những tập document khác nhau.
+Beyond tree structure, you must understand **input data scope**. A search-level query, `global`, `filter`, `post_filter`, `nested`, and `reverse_nested` can cause aggregations to see different document sets.
 
-Sau bài học, người học có thể đọc và thiết kế aggregation tree; phân biệt bucket với metric; chọn `terms`, `range`, `histogram`, `date_histogram`, `filter` và `filters`; dùng `sum`, `avg`, `min`, `max`, `value_count`, `cardinality`, `stats` và `percentiles`; đồng thời giải thích query scope, filter bucket, global scope, post-filter scope và nested scope.
+After this lesson, you will be able to read and design an aggregation tree; distinguish buckets from metrics; choose `terms`, `range`, `histogram`, `date_histogram`, `filter`, and `filters`; use `sum`, `avg`, `min`, `max`, `value_count`, `cardinality`, `stats`, and `percentiles`; and explain query scope, filter bucket, global scope, post-filter scope, and nested scope.
 
-## 2. Cây aggregation gồm những gì?
+## 2. What Does an Aggregation Tree Consist Of?
 
-Aggregation được khai báo trong phần `aggs` hoặc `aggregations` của search request. Mỗi aggregation có tên do ứng dụng đặt, một loại aggregation và các tham số riêng. Một bucket aggregation có thể chứa aggregation con trong `aggs`.
+Aggregations are declared in the `aggs` or `aggregations` section of a search request. Each aggregation has an application-defined name, an aggregation type, and its own parameters. A bucket aggregation can contain child aggregations inside `aggs`.
 
-Ví dụ:
+Example:
 
 ```http
 GET /orders/_search
@@ -66,7 +66,7 @@ GET /orders/_search
 }
 ```
 
-Cây logic:
+Logical tree:
 
 ```mermaid
 flowchart TD
@@ -77,22 +77,22 @@ flowchart TD
     E --> F["status_revenue<br/>sum metric"]
 ```
 
-- `by_category` tạo bucket cho mỗi giá trị category.
-- `revenue` và `average_order` tính trên document trong bucket category tương ứng.
-- `by_status` tiếp tục chia document của từng category theo status.
-- `status_revenue` tính tổng amount trong từng bucket status.
+- `by_category` creates a bucket for each category value.
+- `revenue` and `average_order` compute over the documents in the corresponding category bucket.
+- `by_status` further splits the documents of each category by status.
+- `status_revenue` computes the sum of `amount` in each status bucket.
 
-### 2.1. Aggregation cha và aggregation con
+### 2.1. Parent and Child Aggregations
 
-Aggregation con được thực hiện trên **phạm vi document mà bucket cha đã tạo ra**. Vì `by_status` nằm bên trong `by_category`, nó chỉ phân nhóm status của document thuộc category hiện tại.
+A child aggregation is executed on the **document scope produced by its parent bucket**. Because `by_status` sits inside `by_category`, it only groups the statuses of documents belonging to the current category.
 
-Nếu `by_status` nằm ngang hàng với `by_category`, cả hai chạy trên cùng phạm vi đầu vào của aggregation tree. Vị trí trong cây vì thế mang ý nghĩa về phạm vi, không chỉ là cách trình bày JSON.
+If `by_status` is placed as a sibling of `by_category`, both run on the same input scope of the aggregation tree. Position in the tree therefore carries scoping semantics, not just JSON formatting.
 
-Một bucket aggregation có thể chứa metric aggregation, bucket aggregation khác hoặc pipeline aggregation. Pipeline aggregation tham chiếu kết quả bằng `buckets_path`; phần này sẽ được học sâu hơn ở chủ đề pipeline aggregation.
+A bucket aggregation can contain metric aggregations, other bucket aggregations, or pipeline aggregations. Pipeline aggregations reference results using `buckets_path`; this topic will be covered in depth in the pipeline aggregations lesson.
 
-### 2.2. Tên aggregation và kiểu aggregation
+### 2.2. Aggregation Names and Aggregation Types
 
-Tên như `by_category`, `revenue` hoặc `average_order` do ứng dụng tự đặt. Kiểu aggregation là tên API như `terms`, `sum` hoặc `avg`.
+Names such as `by_category`, `revenue`, or `average_order` are chosen by the application. The aggregation type is the API name such as `terms`, `sum`, or `avg`.
 
 ```json
 {
@@ -104,17 +104,17 @@ Tên như `by_category`, `revenue` hoặc `average_order` do ứng dụng tự �
 }
 ```
 
-Ở đây `revenue` là tên kết quả trong response; `sum` mới là kiểu metric aggregation. Có thể đổi tên `revenue` thành `total_sales` mà không thay đổi phép tính.
+Here `revenue` is the result name in the response; `sum` is the actual metric aggregation type. You can rename `revenue` to `total_sales` without changing the calculation.
 
-## 3. Bucket aggregation: chia document thành các nhóm
+## 3. Bucket Aggregations: Partitioning Documents into Groups
 
-Bucket aggregation tạo nhóm document dựa trên giá trị field, khoảng giá trị hoặc điều kiện. Mỗi bucket có `doc_count`, tức số document thuộc bucket trong phạm vi hiện tại.
+Bucket aggregations create groups of documents based on field values, value ranges, or conditions. Each bucket has a `doc_count`, which is the number of documents belonging to that bucket in the current scope.
 
-`doc_count` không phải tổng số giá trị trong field và cũng không phải số document của toàn index. Nó đếm document trong bucket đang xét. Với nested aggregation, document được đếm có thể là nested document thay vì root document.
+`doc_count` is neither the total number of values in the field nor the total number of documents in the entire index. It counts documents within the bucket under consideration. For nested aggregations, the counted documents may be nested documents rather than root documents.
 
-### 3.1. Terms: nhóm theo giá trị rời rạc
+### 3.1. Terms: Grouping by Discrete Values
 
-Dùng `terms` để nhóm theo category, status, region, brand hoặc field có tập giá trị rời rạc:
+Use `terms` to group by category, status, region, brand, or any field with a discrete set of values:
 
 ```http
 GET /orders/_search
@@ -134,22 +134,22 @@ GET /orders/_search
 }
 ```
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `field` | Field dùng để phân nhóm. |
-| `size` | Số bucket tối đa trả về. |
-| `order` | Sắp xếp theo `_count`, `_key` hoặc metric con. |
-| `min_doc_count` | Số document tối thiểu để bucket được trả về. |
-| `missing` | Giá trị thay thế để gom document thiếu field vào một bucket. |
-| `show_term_doc_count_error` | Yêu cầu hiển thị thông tin sai số đếm bucket trong một số trường hợp phân tán. |
+| `field` | Field used for grouping. |
+| `size` | Maximum number of buckets returned. |
+| `order` | Sort by `_count`, `_key`, or a child metric. |
+| `min_doc_count` | Minimum number of documents required for a bucket to be returned. |
+| `missing` | Fallback value to group documents missing the field into one bucket. |
+| `show_term_doc_count_error` | Requests displaying bucket count error information in certain distributed scenarios. |
 
-`terms` mặc định trả về tối đa 10 bucket có document count cao nhất; nó không mặc nhiên trả về mọi giá trị trong index. Khi có nhiều shard, Elasticsearch thu thập candidate terms từ shard rồi hợp nhất ở coordinating node; `doc_count` có thể thiếu một phần trong trường hợp phân tán. Xem `doc_count_error_upper_bound` và `sum_other_doc_count` khi cần hiểu độ đầy đủ của kết quả.
+By default, `terms` returns at most the 10 buckets with the highest document counts; it does not automatically return every value in the index. When there are multiple shards, Elasticsearch collects candidate terms from each shard and merges them on the coordinating node; `doc_count` may be partially understated in distributed execution. Check `doc_count_error_upper_bound` and `sum_other_doc_count` when you need to understand result completeness.
 
-Nếu cần liệt kê lượng giá trị rất lớn theo từng trang, hãy tìm hiểu `composite` aggregation. Không tăng `terms.size` tùy tiện lên hàng chục nghìn vì có thể tăng bộ nhớ và chi phí phối hợp giữa shard.
+If you need to paginate through a very large number of values, look into the `composite` aggregation. Do not arbitrarily raise `terms.size` to tens of thousands because doing so can increase memory usage and cross-shard coordination overhead.
 
-### 3.2. Chọn field có thể aggregate
+### 3.2. Choosing Aggregatable Fields
 
-`terms` thường dùng với `keyword`, numeric, boolean hoặc field có kiểu phù hợp. Với text field, mapping mặc định không bật fielddata vì việc xây dựng fielddata có thể tiêu tốn nhiều heap.
+`terms` is commonly used with `keyword`, numeric, boolean, or other compatible field types. For `text` fields, the default mapping disables `fielddata` because building fielddata can consume significant heap memory.
 
 ```json
 {
@@ -169,11 +169,11 @@ Nếu cần liệt kê lượng giá trị rất lớn theo từng trang, hãy t
 }
 ```
 
-Tìm kiếm toàn văn dùng `title`; aggregation hoặc sort theo toàn bộ giá trị title có thể dùng `title.keyword`. Không bật `fielddata: true` trên text field chỉ để làm aggregation chạy được nếu multi-field keyword giải quyết được bài toán.
+Full-text search uses `title`; aggregations or sorting on the full title value can use `title.keyword`. Do not enable `fielddata: true` on a `text` field just to make an aggregation work when a `keyword` multi-field solves the problem.
 
-### 3.3. Range: nhóm theo khoảng số hoặc ngày
+### 3.3. Range: Grouping by Numeric or Date Intervals
 
-`range` tạo bucket theo những khoảng do ứng dụng khai báo:
+`range` creates buckets according to intervals declared by the application:
 
 ```http
 GET /orders/_search
@@ -195,9 +195,9 @@ GET /orders/_search
 }
 ```
 
-`from` được tính vào khoảng, còn `to` là cận trên loại trừ. Vì vậy amount bằng 500.000 thuộc bucket `medium`, và amount bằng 1.000.000 thuộc bucket `large`.
+`from` is inclusive, while `to` is an exclusive upper bound. Therefore, an amount of 500,000 belongs to the `medium` bucket, and an amount of 1,000,000 belongs to the `large` bucket.
 
-`range` cũng dùng được với date field:
+`range` can also be used with date fields:
 
 ```json
 {
@@ -221,11 +221,11 @@ GET /orders/_search
 }
 ```
 
-`range` phù hợp khi ranh giới bucket mang ý nghĩa nghiệp vụ cố định, chẳng hạn mức giá, độ tuổi hoặc kỳ báo cáo.
+`range` is suitable when bucket boundaries carry fixed business meaning, such as price tiers, age brackets, or reporting periods.
 
-### 3.4. Histogram: chia số thành các khoảng đều
+### 3.4. Histogram: Dividing Numbers into Equal Intervals
 
-Nếu muốn tạo bucket theo khoảng số có cùng kích thước, dùng `histogram`:
+If you want to create buckets using numeric intervals of equal width, use `histogram`:
 
 ```http
 GET /orders/_search
@@ -247,13 +247,13 @@ GET /orders/_search
 }
 ```
 
-`interval` là độ rộng bucket. `min_doc_count: 0` cho phép trả về bucket rỗng trong phạm vi được tạo; `extended_bounds` mở rộng khoảng bucket cần hiển thị, kể cả khi không có document ở hai đầu. `extended_bounds` không phải filter loại document và không thay thế query/range.
+`interval` is the bucket width. `min_doc_count: 0` allows empty buckets to be returned within the generated range; `extended_bounds` extends the range of buckets to display even when there are no documents at either end. `extended_bounds` is not a filter that excludes documents and does not replace a query or range filter.
 
-Nếu cần giới hạn cứng phạm vi bucket được tạo, xem xét `hard_bounds`. `extended_bounds` có thể mở rộng bucket để hiển thị, còn `hard_bounds` giới hạn bucket ở phạm vi chỉ định.
+If you need a hard limit on the generated bucket range, consider `hard_bounds`. `extended_bounds` can expand the displayed buckets, whereas `hard_bounds` restricts buckets to the specified range.
 
-### 3.5. Date histogram: nhóm theo thời gian
+### 3.5. Date Histogram: Grouping by Time
 
-`date_histogram` là dạng histogram dành cho date field:
+`date_histogram` is a histogram tailored for date fields:
 
 ```http
 GET /orders/_search
@@ -279,18 +279,18 @@ GET /orders/_search
 }
 ```
 
-| Loại interval | Ví dụ | Cách hiểu |
+| Interval type | Examples | Interpretation |
 | --- | --- | --- |
-| `calendar_interval` | `day`, `week`, `month`, `quarter`, `year` | Theo lịch, có xét độ dài tháng/năm và quy tắc múi giờ. |
-| `fixed_interval` | `1h`, `15m`, `7d` | Khoảng thời gian cố định theo đơn vị thời gian. |
+| `calendar_interval` | `day`, `week`, `month`, `quarter`, `year` | Calendar-aware, accounting for month/year lengths and time zone rules. |
+| `fixed_interval` | `1h`, `15m`, `7d` | Fixed duration in time units. |
 
-Không dùng `calendar_interval` và `fixed_interval` cùng lúc trong một aggregation. Với báo cáo theo tháng, `calendar_interval: month` thường phù hợp hơn khoảng cố định 30 ngày. Chọn `time_zone` rõ ràng để ngày/tháng trong báo cáo khớp múi giờ nghiệp vụ.
+Do not use `calendar_interval` and `fixed_interval` together in the same aggregation. For monthly reporting, `calendar_interval: month` is usually more appropriate than a fixed 30-day interval. Explicitly set `time_zone` so dates and months in reports align with the business time zone.
 
-Có thể dùng `extended_bounds` để hiển thị những tháng không có đơn hàng và `min_doc_count: 0` để tạo bucket rỗng. Nếu không giới hạn khoảng ngày bằng query hoặc bounds, không nên kỳ vọng aggregation tự sinh toàn bộ những khoảng thời gian mà người dùng muốn xem.
+You can use `extended_bounds` to display months with zero orders and `min_doc_count: 0` to generate empty buckets. Without bounding the date range via a query or bounds, you should not expect the aggregation to automatically generate every time period a user wants to view.
 
-### 3.6. Filter và filters: nhóm theo điều kiện
+### 3.6. Filter and Filters: Grouping by Conditions
 
-`filter` tạo một bucket duy nhất từ những document thỏa một query:
+`filter` creates a single bucket from documents that match a query:
 
 ```http
 GET /orders/_search
@@ -315,7 +315,7 @@ GET /orders/_search
 }
 ```
 
-`filters` tạo nhiều bucket theo nhiều điều kiện:
+`filters` creates multiple buckets based on multiple conditions:
 
 ```json
 {
@@ -340,11 +340,11 @@ GET /orders/_search
 }
 ```
 
-Mỗi filter bucket có thể chứa metric con. Các filter trong `filters` có thể chồng lấn: một document có thể xuất hiện trong nhiều bucket nếu thỏa nhiều điều kiện. `other_bucket` gom document không khớp filter nào.
+Each filter bucket can contain child metrics. Filters inside `filters` can overlap: a document can appear in multiple buckets if it satisfies multiple conditions. `other_bucket` groups documents that do not match any filter.
 
-### 3.7. Bucket cho document thiếu giá trị
+### 3.7. Buckets for Missing Field Values
 
-Một document thiếu field phân nhóm sẽ không tự động xuất hiện như một giá trị terms thông thường. Có thể dùng `missing` để gom các document thiếu giá trị vào một bucket:
+A document missing the grouping field will not automatically appear as a regular terms value. You can use `missing` to group documents with missing values into one bucket:
 
 ```json
 {
@@ -357,24 +357,24 @@ Một document thiếu field phân nhóm sẽ không tự động xuất hiện 
 }
 ```
 
-`missing` là nhãn thay thế trong aggregation; nó không ghi dữ liệu mặc định vào `_source` và không sửa mapping.
+`missing` is a fallback label inside the aggregation; it does not write default data to `_source` and does not modify the mapping.
 
-## 4. Metric aggregation: tính số liệu trên document
+## 4. Metric Aggregations: Computing Statistics Over Documents
 
-Metric aggregation tính giá trị số từ các document trong phạm vi hiện tại. Một metric có thể trả một số hoặc một nhóm số liệu.
+Metric aggregations compute numeric values from the documents in the current scope. A metric can return a single number or a set of statistics.
 
-### 4.1. Single-value metrics
+### 4.1. Single-Value Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `sum` | Tổng giá trị của field số. |
-| `avg` | Trung bình các giá trị có mặt. |
-| `min` | Giá trị nhỏ nhất. |
-| `max` | Giá trị lớn nhất. |
-| `value_count` | Đếm số giá trị của field, kể cả khi field là multi-valued. |
-| `cardinality` | Ước lượng số giá trị khác nhau. |
+| `sum` | Sum of values of a numeric field. |
+| `avg` | Arithmetic mean of present values. |
+| `min` | Minimum value. |
+| `max` | Maximum value. |
+| `value_count` | Counts the number of field values, including when the field is multi-valued. |
+| `cardinality` | Estimates the number of distinct values. |
 
-Ví dụ:
+Example:
 
 ```http
 GET /orders/_search
@@ -415,13 +415,13 @@ GET /orders/_search
 }
 ```
 
-`value_count` không phải số document khác nhau. Nếu một document có ba giá trị trong field multi-valued, nó đóng góp ba vào `value_count`. `doc_count` của bucket vẫn đếm document.
+`value_count` is not the number of distinct documents. If one document has three values in a multi-valued field, it contributes three to `value_count`. The bucket's `doc_count` still counts documents.
 
-`cardinality` sử dụng thuật toán ước lượng để cân bằng độ chính xác và bộ nhớ. Nó hữu ích cho distinct count trên tập dữ liệu lớn, nhưng không nên dùng như phép đếm chính xác tuyệt đối. Có thể điều chỉnh `precision_threshold` để thay đổi đánh đổi giữa độ chính xác và bộ nhớ.
+`cardinality` uses an approximation algorithm to balance accuracy and memory. It is useful for distinct counts on large datasets, but should not be used as an exact count. You can adjust `precision_threshold` to tune the trade-off between accuracy and memory.
 
-### 4.2. Multi-value metrics
+### 4.2. Multi-Value Metrics
 
-`stats` trả nhiều thống kê trong một aggregation:
+`stats` returns multiple statistics in a single aggregation:
 
 ```json
 {
@@ -433,9 +433,9 @@ GET /orders/_search
 }
 ```
 
-Kết quả thường gồm `count`, `min`, `max`, `avg` và `sum`.
+The result typically includes `count`, `min`, `max`, `avg`, and `sum`.
 
-`extended_stats` bổ sung các thống kê như độ lệch chuẩn và phương sai:
+`extended_stats` adds statistics such as standard deviation and variance:
 
 ```json
 {
@@ -448,7 +448,7 @@ Kết quả thường gồm `count`, `min`, `max`, `avg` và `sum`.
 }
 ```
 
-`percentiles` ước lượng các percentile:
+`percentiles` estimates percentiles:
 
 ```json
 {
@@ -461,28 +461,28 @@ Kết quả thường gồm `count`, `min`, `max`, `avg` và `sum`.
 }
 ```
 
-Percentile hữu ích khi trung bình không mô tả tốt phân bố, ví dụ giá trị đơn hàng có ngoại lệ rất lớn hoặc latency có đuôi dài. Đây là phép tính ước lượng trên tập dữ liệu lớn; nếu cần độ chính xác hoặc thuật toán khác, hãy kiểm tra các tùy chọn và giới hạn theo phiên bản đang chạy.
+Percentiles are useful when the average does not describe the distribution well, such as order values with extreme outliers or long-tailed latencies. This is an approximate calculation on large datasets; if you need higher precision or another algorithm, check the options and limits for the Elasticsearch version you are running.
 
-### 4.3. Field thiếu giá trị và mẫu số metric
+### 4.3. Missing Fields and Metric Denominators
 
-Metric thường bỏ qua document không có giá trị ở field đang tính. Ví dụ `avg(amount)` chia cho số giá trị amount hợp lệ, không mặc định chia cho toàn bộ `doc_count` nếu có document thiếu amount.
+Metrics typically skip documents that have no value for the target field. For example, `avg(amount)` divides by the count of valid `amount` values, not automatically by the full `doc_count` if some documents lack `amount`.
 
-Phải phân biệt:
+You must distinguish:
 
-- `doc_count`: số document trong bucket.
-- `value_count`: số giá trị field được đếm.
-- `cardinality`: ước lượng số giá trị khác nhau.
-- `avg`: trung bình trên những giá trị hợp lệ.
+- `doc_count`: number of documents in the bucket.
+- `value_count`: number of field values counted.
+- `cardinality`: estimated number of distinct values.
+- `avg`: mean over valid values.
 
-Khi báo cáo tỷ lệ hoặc trung bình, phải xác định rõ mẫu số nghiệp vụ. Không suy ra số đơn hàng từ `value_count` nếu field có thể chứa nhiều giá trị trên một document.
+When reporting ratios or averages, clearly define the business denominator. Do not infer order count from `value_count` if a field can contain multiple values per document.
 
-## 5. Phạm vi dữ liệu đầu vào của aggregation
+## 5. Input Data Scope of Aggregations
 
-Phạm vi dữ liệu là phần dễ nhầm nhất khi thiết kế aggregation tree. Một metric có thể đúng về công thức nhưng sai về ý nghĩa nếu nó nhận nhầm tập document.
+Data scope is the easiest part to get wrong when designing an aggregation tree. A metric can have the right formula yet produce the wrong business meaning if it receives the wrong document set.
 
-### 5.1. Top-level query giới hạn đầu vào của aggregation
+### 5.1. Top-Level Query Constrains Aggregation Input
 
-Khi search request có `query`, query được áp dụng trước khi tính aggregation. Các aggregation thông thường nhận document match query:
+When a search request includes a `query`, the query is applied before computing aggregations. Regular aggregations receive the documents matching the query:
 
 ```http
 GET /orders/_search
@@ -510,13 +510,13 @@ GET /orders/_search
 }
 ```
 
-Ở đây `by_region` chỉ thống kê những đơn hàng đã thanh toán. Nếu một region có nhiều đơn cancelled, những đơn đó không được đưa vào bucket vì đã bị top-level query loại trước.
+Here `by_region` only aggregates paid orders. If a region has many cancelled orders, those orders are excluded from the buckets because they were already filtered out by the top-level query.
 
-`size: 0` chỉ ẩn danh sách hits trong response; nó không làm aggregation nhận tập rỗng. Search query vẫn chạy và aggregation vẫn tính trên document match.
+`size: 0` only hides the hits list in the response; it does not make aggregations receive an empty set. The search query still runs and aggregations still compute over the matching documents.
 
-### 5.2. Filter aggregation tạo phạm vi con
+### 5.2. Filter Aggregations Create Sub-Scopes
 
-Top-level query có thể chọn tập dữ liệu chung, sau đó mỗi `filter` bucket tạo một phạm vi hẹp hơn:
+A top-level query can select the overall dataset, and each `filter` bucket then creates a narrower scope:
 
 ```http
 GET /orders/_search
@@ -560,13 +560,13 @@ GET /orders/_search
 }
 ```
 
-Cả hai filter aggregation chỉ nhận đơn hàng ở `north`, vì top-level query đã giới hạn region. Sau đó mỗi bucket lọc thêm status riêng. Đây là cách tính nhiều số liệu trên cùng một tập đầu vào chung.
+Both filter aggregations only receive orders in `north`, because the top-level query has already constrained `region`. Each bucket then filters by its own `status`. This is a way to compute multiple metrics over the same shared input set.
 
-Nếu cần nhiều điều kiện lọc song song, có thể dùng `filters` aggregation để tránh lặp cấu trúc bucket và dễ so sánh từng nhóm.
+If you need multiple parallel filter conditions, you can use the `filters` aggregation to avoid repeating bucket structures and make group comparisons easier.
 
-### 5.3. Global: bỏ qua top-level query
+### 5.3. Global: Bypassing the Top-Level Query
 
-`global` aggregation tạo phạm vi gồm tất cả document trong search context của index, bỏ qua top-level query. Nó chỉ được đặt ở cấp aggregation cao nhất, không thể lồng bên trong một bucket aggregation khác:
+The `global` aggregation creates a scope comprising all documents in the index's search context, ignoring the top-level query. It can only be placed at the top level of aggregations and cannot be nested inside another bucket aggregation:
 
 ```http
 GET /orders/_search
@@ -602,14 +602,14 @@ GET /orders/_search
 }
 ```
 
-Hai nhánh có phạm vi khác nhau:
+The two branches have different scopes:
 
-- `paid_scope` nhận document match query `status=paid`.
-- `all_orders` nhận toàn bộ document của index, kể cả cancelled và shipped.
+- `paid_scope` receives documents matching `status=paid`.
+- `all_orders` receives all documents in the index, including cancelled and shipped orders.
 
-`global` không thay đổi hits của search request. Nó chỉ thay đổi phạm vi cho nhánh aggregation bên trong nó. Nếu cần global scope nhưng vẫn muốn áp dụng một điều kiện chung khác, hãy thêm `filter` aggregation bên trong `global` để thiết lập lại điều kiện đó.
+`global` does not alter the search request's hits. It only changes the scope for the aggregation branch inside it. If you need global scope while still applying another common condition, add a `filter` aggregation inside `global` to re-establish that condition.
 
-Ví dụ muốn đếm tất cả đơn hàng thuộc khu vực north, bất kể status:
+For example, to count all orders in the `north` region regardless of status:
 
 ```json
 {
@@ -635,9 +635,9 @@ Ví dụ muốn đếm tất cả đơn hàng thuộc khu vực north, bất k�
 }
 ```
 
-### 5.4. Post filter: lọc hits nhưng giữ aggregation facets
+### 5.4. Post Filter: Filtering Hits While Preserving Aggregation Facets
 
-`post_filter` được áp dụng sau khi aggregation đã được tính. Nó lọc danh sách hits trả về, nhưng không lọc đầu vào của aggregation:
+`post_filter` is applied after aggregations have been computed. It filters the returned hits list, but does not filter the input to aggregations:
 
 ```http
 GET /products/_search
@@ -662,20 +662,20 @@ GET /products/_search
 }
 ```
 
-Hits chỉ gồm sản phẩm thương hiệu Acme, nhưng aggregation `brands` vẫn thống kê các thương hiệu trong tập document match query `description`. Đây là mẫu thường dùng cho faceted navigation: người dùng chọn một facet để thu hẹp danh sách sản phẩm, trong khi các facet khác vẫn hiển thị số lượng trên tập kết quả nền.
+Hits only include products from brand Acme, while the `brands` aggregation still counts brands across the document set matching the `description` query. This is a common pattern for faceted navigation: the user selects a facet to narrow the product list while other facets continue showing counts over the base result set.
 
-| Cơ chế | Hits | Aggregations thông thường |
+| Mechanism | Hits | Regular aggregations |
 | --- | --- | --- |
-| Top-level `query` | Được lọc | Được lọc cùng phạm vi |
-| `post_filter` | Được lọc thêm | Không bị ảnh hưởng |
-| `filter` aggregation | Không tự lọc hits | Chỉ bucket đó và aggregation con bị lọc |
-| `global` aggregation | Không thay đổi hits | Nhánh global bỏ qua top-level query |
+| Top-level `query` | Filtered | Filtered with the same scope |
+| `post_filter` | Additionally filtered | Unaffected |
+| `filter` aggregation | Does not filter hits | Only that bucket and its child aggregations are filtered |
+| `global` aggregation | Does not change hits | Global branch ignores the top-level query |
 
-Không thay top-level query bằng `post_filter` nếu mục tiêu là giảm cả số document mà aggregation phải phân tích. `post_filter` chủ yếu phục vụ trường hợp hits và facets cần phạm vi khác nhau.
+Do not replace a top-level query with `post_filter` if your goal is also to reduce the number of documents analyzed by aggregations. `post_filter` is primarily meant for cases where hits and facets need different scopes.
 
-### 5.5. Nested và reverse_nested: chuyển phạm vi giữa root và nested documents
+### 5.5. Nested and reverse_nested: Switching Scope Between Root and Nested Documents
 
-Khi mapping khai báo một object là `nested`, Elasticsearch lưu nested object như document Lucene riêng để bảo toàn quan hệ giữa các field trong cùng object. Muốn aggregate các field bên trong nested path, cần dùng `nested` aggregation:
+When a mapping declares an object as `nested`, Elasticsearch stores each nested object as a separate Lucene document to preserve relationships between fields within the same object. To aggregate fields inside a nested path, you need a `nested` aggregation:
 
 ```http
 GET /orders/_search
@@ -715,20 +715,20 @@ GET /orders/_search
 }
 ```
 
-Phạm vi thay đổi theo cây:
+The scope changes along the tree:
 
-1. Search query chọn root order documents.
-2. `nested` chuyển sang nested documents ở path `items`.
-3. `by_sku` nhóm các line item theo SKU.
-4. `item_revenue` tính trên line item.
-5. `reverse_nested` quay lại root order documents tương ứng với bucket SKU.
-6. `order_revenue` tính trên những order root đó.
+1. The search query selects root order documents.
+2. `nested` switches to nested documents at path `items`.
+3. `by_sku` groups line items by SKU.
+4. `item_revenue` computes over line items.
+5. `reverse_nested` returns to the root order documents corresponding to the SKU bucket.
+6. `order_revenue` computes over those root orders.
 
-`doc_count` của bucket `by_sku` đếm nested line item. `doc_count` của bucket `parent_orders` sau `reverse_nested` đếm root order document. Hai con số có đơn vị khác nhau, cần ghi rõ khi hiển thị báo cáo.
+`doc_count` of the `by_sku` bucket counts nested line items. `doc_count` of the `parent_orders` bucket after `reverse_nested` counts root order documents. The two numbers have different units and must be labeled clearly in reports.
 
-## 6. Đọc response aggregation
+## 6. Reading Aggregation Responses
 
-Với aggregation tree ở phần trước, response thường có dạng:
+For the aggregation tree shown earlier, the response typically looks like:
 
 ```json
 {
@@ -762,29 +762,29 @@ Với aggregation tree ở phần trước, response thường có dạng:
 }
 ```
 
-Các thành phần:
+Components:
 
-- `aggregations`: gốc của cây kết quả.
-- `by_category`: tên aggregation do request khai báo.
-- `buckets`: danh sách nhóm được tạo.
-- `key`: giá trị hoặc key của bucket.
-- `doc_count`: số document thuộc bucket.
-- `revenue.value`: giá trị metric con.
-- `by_status.buckets`: các bucket con nằm trong phạm vi category hiện tại.
+- `aggregations`: root of the result tree.
+- `by_category`: aggregation name declared in the request.
+- `buckets`: list of created groups.
+- `key`: bucket value or key.
+- `doc_count`: number of documents belonging to the bucket.
+- `revenue.value`: child metric value.
+- `by_status.buckets`: child buckets within the current category scope.
 
-Metric đơn thường có `value`. Bucket aggregation thường có `buckets`. Metric nhiều giá trị như `stats` trả object có nhiều thuộc tính, còn percentile trả các percentile trong cấu trúc `values`.
+Single-value metrics typically have `value`. Bucket aggregations typically have `buckets`. Multi-value metrics such as `stats` return an object with multiple properties, whereas `percentiles` returns percentiles inside a `values` structure.
 
-## 7. Thực hành REST API: phân tích đơn hàng
+## 7. REST API Practice: Order Analysis
 
-Bài lab dùng index riêng `lab_basic_aggregations_001`. Chạy riêng request `HEAD` ở bước 1 trước. Chỉ chạy `PUT` nếu index chưa tồn tại; nếu tên đã được sử dụng bởi người khác, chọn tên khác và thay nhất quán mọi request. Các thao tác tạo/xóa chỉ dành cho môi trường học tập.
+This lab uses a dedicated index `lab_basic_aggregations_001`. Run the `HEAD` request in step 1 first. Only run `PUT` if the index does not yet exist; if the name is already used by someone else, choose a different name and replace it consistently across all requests. Creation/deletion operations are for learning environments only.
 
-### Bước 1 — Kiểm tra và tạo index
+### Step 1 — Check and Create the Index
 
 ```http
 HEAD /lab_basic_aggregations_001
 ```
 
-Nếu index chưa tồn tại:
+If the index does not exist:
 
 ```http
 PUT /lab_basic_aggregations_001
@@ -817,9 +817,9 @@ PUT /lab_basic_aggregations_001
 }
 ```
 
-Lab dùng một primary shard và không có replica để chạy trên môi trường một node. Trong production, cấu hình shard/replica cần dựa trên dung lượng, khả năng mở rộng và yêu cầu sẵn sàng.
+The lab uses one primary shard and zero replicas to run on a single-node environment. In production, shard and replica configuration should be based on capacity, scalability, and availability requirements.
 
-### Bước 2 — Index sáu đơn hàng mẫu
+### Step 2 — Index Six Sample Orders
 
 ```http
 PUT /lab_basic_aggregations_001/_doc/o-001?refresh=wait_for
@@ -914,9 +914,9 @@ PUT /lab_basic_aggregations_001/_doc/o-006?refresh=wait_for
 }
 ```
 
-Các ID cố định giúp chạy lại request ghi mà không tạo document trùng. `refresh=wait_for` giúp dữ liệu sẵn sàng cho bước search của lab; không nên ép refresh sau từng document trong ingest workload production.
+Fixed IDs let you re-run write requests without creating duplicate documents. `refresh=wait_for` makes data immediately available for the lab's search steps; do not force refreshes after every document in production ingest workloads.
 
-### Bước 3 — Tạo aggregation tree theo category và status
+### Step 3 — Build an Aggregation Tree by Category and Status
 
 ```http
 GET /lab_basic_aggregations_001/_search
@@ -962,19 +962,19 @@ GET /lab_basic_aggregations_001/_search
 }
 ```
 
-Kết quả kỳ vọng:
+Expected results:
 
-| Category | Số đơn | Tổng amount | Trung bình amount |
+| Category | Orders | Total amount | Average amount |
 | --- | ---: | ---: | ---: |
-| electronics | 3 | 3.400.000 | 1.133.333,33 |
-| books | 2 | 400.000 | 200.000 |
-| home | 1 | 600.000 | 600.000 |
+| electronics | 3 | 3,400,000 | 1,133,333.33 |
+| books | 2 | 400,000 | 200,000 |
+| home | 1 | 600,000 | 600,000 |
 
-`order_count` đếm giá trị `order_id`; do mỗi đơn hàng có đúng một ID, nó bằng số đơn trong lab. Trong trường hợp tổng quát, `doc_count` của bucket đã đếm document, không cần thêm `value_count` nếu chỉ muốn đếm document.
+`order_count` counts `order_id` values; because each order has exactly one ID, it equals the number of orders in the lab. In general, a bucket's `doc_count` already counts documents, so there is no need to add `value_count` if you only want to count documents.
 
-### Bước 4 — So sánh query scope và filter aggregation
+### Step 4 — Compare Query Scope and Filter Aggregation
 
-Chỉ thống kê đơn đã thanh toán:
+Aggregate only paid orders:
 
 ```http
 GET /lab_basic_aggregations_001/_search
@@ -1002,13 +1002,13 @@ GET /lab_basic_aggregations_001/_search
 }
 ```
 
-Kết quả chỉ tính 4 đơn paid:
+The results only include the 4 paid orders:
 
-- electronics: 2 đơn, 2.600.000.
-- books: 1 đơn, 250.000.
-- home: 1 đơn, 600.000.
+- electronics: 2 orders, 2,600,000.
+- books: 1 order, 250,000.
+- home: 1 order, 600,000.
 
-Tiếp theo, bỏ top-level query và tạo hai filter bucket song song:
+Next, remove the top-level query and create two parallel filter buckets:
 
 ```http
 GET /lab_basic_aggregations_001/_search
@@ -1047,9 +1047,9 @@ GET /lab_basic_aggregations_001/_search
 }
 ```
 
-Hai nhánh cùng bắt đầu từ toàn bộ sáu đơn, sau đó mỗi filter tạo phạm vi riêng. `paid` có 4 đơn; `cancelled` có 1 đơn với amount 150.000.
+Both branches start from all six orders, and then each filter creates its own scope. `paid` has 4 orders; `cancelled` has 1 order with an amount of 150,000.
 
-### Bước 5 — Dùng global để so sánh toàn index với query scope
+### Step 5 — Use global to Compare Full Index vs. Query Scope
 
 ```http
 GET /lab_basic_aggregations_001/_search
@@ -1085,9 +1085,9 @@ GET /lab_basic_aggregations_001/_search
 }
 ```
 
-`paid_scope` chỉ nhận 4 đơn paid. `all_orders` bỏ qua query và nhận cả sáu đơn, có tổng amount 4.400.000. Hai nhánh trong cùng một aggregation tree có thể có phạm vi đầu vào khác nhau.
+`paid_scope` only receives the 4 paid orders. `all_orders` ignores the query and receives all six orders, with a total amount of 4,400,000. Two branches in the same aggregation tree can have different input scopes.
 
-### Bước 6 — Dùng post_filter để làm facets
+### Step 6 — Use post_filter for Facets
 
 ```http
 GET /lab_basic_aggregations_001/_search
@@ -1110,9 +1110,9 @@ GET /lab_basic_aggregations_001/_search
 }
 ```
 
-Hits chỉ còn ba đơn electronics, nhưng aggregation `categories` vẫn có bucket electronics, books và home vì `post_filter` không thu hẹp đầu vào aggregation.
+Hits only include the three electronics orders, while the `categories` aggregation still contains buckets for electronics, books, and home because `post_filter` does not narrow aggregation input.
 
-### Bước 7 — Nhóm theo khoảng amount và tháng
+### Step 7 — Group by Amount Ranges and Months
 
 Range:
 
@@ -1160,9 +1160,9 @@ GET /lab_basic_aggregations_001/_search
 }
 ```
 
-Kỳ vọng tháng 01/2026 có 4 đơn với tổng 2.400.000; tháng 02/2026 có 2 đơn với tổng 2.000.000.
+Expected results: January 2026 has 4 orders totaling 2,400,000; February 2026 has 2 orders totaling 2,000,000.
 
-### Bước 8 — Aggregate nested line items và quay lại order
+### Step 8 — Aggregate Nested Line Items and Return to Orders
 
 ```http
 GET /lab_basic_aggregations_001/_search
@@ -1196,82 +1196,82 @@ GET /lab_basic_aggregations_001/_search
 }
 ```
 
-Kỳ vọng:
+Expected results:
 
-| SKU | Nested line items | Tổng line_total | Root orders |
+| SKU | Nested line items | Total line_total | Root orders |
 | --- | ---: | ---: | ---: |
-| hp-01 | 2 | 2.600.000 | 2 |
-| hp-02 | 1 | 800.000 | 1 |
-| bk-01 | 2 | 300.000 | 2 |
-| bk-02 | 1 | 100.000 | 1 |
-| hm-01 | 1 | 600.000 | 1 |
+| hp-01 | 2 | 2,600,000 | 2 |
+| hp-02 | 1 | 800,000 | 1 |
+| bk-01 | 2 | 300,000 | 2 |
+| bk-02 | 1 | 100,000 | 1 |
+| hm-01 | 1 | 600,000 | 1 |
 
-`by_sku.doc_count` đếm line item; `parent_orders.doc_count` đếm order root có SKU tương ứng. Hai cấp này có đơn vị đếm khác nhau.
+`by_sku.doc_count` counts line items; `parent_orders.doc_count` counts root orders containing the corresponding SKU. These two levels have different counting units.
 
-### Bước 9 — Kiểm tra và dọn lab
+### Step 9 — Verify and Clean Up the Lab
 
 ```http
 GET /lab_basic_aggregations_001/_count
 GET /lab_basic_aggregations_001/_mapping
 ```
 
-Chỉ xóa khi đã xác nhận index chứa đúng dữ liệu thực hành của mình và không còn cần đối chiếu:
+Only delete after confirming the index contains only your practice data and is no longer needed for reference:
 
 ```http
 DELETE /lab_basic_aggregations_001
 ```
 
-Lệnh này xóa toàn bộ index, đơn hàng, nested items và mapping. Không dùng wildcard, không xóa index ứng dụng hoặc data directory/Docker volume để dọn bài học.
+This command deletes the entire index, orders, nested items, and mapping. Do not use wildcards, and do not delete application indices or data directories/Docker volumes to clean up a lesson.
 
-## 8. Những lỗi thường gặp
+## 8. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `terms` báo field không aggregatable | Dùng `text` field không có fielddata | Dùng multi-field `keyword` hoặc field có kiểu phù hợp. |
-| Chỉ thấy 10 bucket | `terms.size` mặc định là 10 | Tăng `size` có kiểm soát hoặc dùng `composite` khi cần phân trang bucket lớn. |
-| Tổng số bucket thấp hơn dự kiến | `terms` chỉ trả top terms; dữ liệu phân tán có thể có count error | Kiểm tra `sum_other_doc_count`, `doc_count_error_upper_bound`, shard và tham số terms. |
-| Metric trung bình thấp hoặc cao bất thường | Document thiếu giá trị bị bỏ qua khỏi metric | So sánh `doc_count`, `value_count` và số giá trị hợp lệ. |
-| Cardinality không bằng số distinct chính xác | Đây là metric ước lượng | Điều chỉnh `precision_threshold` hoặc dùng cách đếm khác nếu cần chính xác tuyệt đối. |
-| Bucket ngày lệch ngày/tháng | Chưa đặt `time_zone` phù hợp | Chọn múi giờ nghiệp vụ và interval đúng. |
-| Histogram không có bucket rỗng mong muốn | Thiếu `min_doc_count: 0` hoặc bounds | Dùng `min_doc_count`, `extended_bounds` và khi cần `hard_bounds`. |
-| Aggregation tính cả document không mong muốn | Top-level query chưa giới hạn scope hoặc đã dùng `global` | Kiểm tra query scope; thêm filter bucket bên trong global nếu cần. |
-| Hits đã lọc nhưng facet không đổi | Đang dùng `post_filter` | Đây là hành vi dự kiến; aggregation không nhận post_filter. |
-| Nested bucket count lớn hơn số order | `doc_count` đang đếm nested documents | Dùng `reverse_nested` để quay lại root document khi cần đếm order. |
-| Tổng doanh thu bị nhân đôi | Metric được tính trên phạm vi nested/root không phù hợp hoặc field tổng bị lặp | Xác định rõ đơn vị dữ liệu và scope trước khi tính. |
+| `terms` reports field is not aggregatable | Using a `text` field without fielddata | Use a `keyword` multi-field or an appropriately typed field. |
+| Only 10 buckets returned | Default `terms.size` is 10 | Increase `size` in a controlled way or use `composite` for large bucket pagination. |
+| Total bucket count lower than expected | `terms` only returns top terms; distributed data can have count errors | Check `sum_other_doc_count`, `doc_count_error_upper_bound`, shards, and terms parameters. |
+| Average metric abnormally low or high | Documents missing values are excluded from the metric | Compare `doc_count`, `value_count`, and the count of valid values. |
+| Cardinality does not equal exact distinct count | It is an approximate metric | Adjust `precision_threshold` or use another counting method if exact precision is required. |
+| Date buckets shifted by day/month | Appropriate `time_zone` not set | Specify the business time zone and proper interval. |
+| Histogram lacks desired empty buckets | Missing `min_doc_count: 0` or bounds | Use `min_doc_count`, `extended_bounds`, and `hard_bounds` when needed. |
+| Aggregation includes unwanted documents | Top-level query does not restrict scope or `global` was used | Check query scope; add a filter bucket inside `global` if needed. |
+| Hits are filtered but facets do not change | `post_filter` is being used | This is expected behavior; aggregations do not receive `post_filter`. |
+| Nested bucket count exceeds order count | `doc_count` is counting nested documents | Use `reverse_nested` to return to root documents when counting orders. |
+| Total revenue is doubled | Metric computed at the wrong nested/root scope or total field duplicated | Clearly define the data unit and scope before computing. |
 
-## 9. Checklist thiết kế aggregation
+## 9. Aggregation Design Checklist
 
-Trước khi viết aggregation, trả lời lần lượt:
+Before writing an aggregation, answer these questions in order:
 
-1. Người dùng cần danh sách document hay chỉ cần số liệu? Nếu chỉ cần số liệu, đặt `size: 0`.
-2. Tập document đầu vào là toàn index hay chỉ kết quả match query?
-3. Có cần `global`, `filter`, `filters` hoặc `post_filter` để tạo các scope khác nhau không?
-4. Bucket chia theo giá trị rời rạc, khoảng số, thời gian hay điều kiện?
-5. Field có kiểu aggregatable phù hợp không?
-6. Mỗi bucket cần metric nào? `doc_count`, `sum`, `avg`, distinct count hay percentile?
-7. Aggregation con có thực sự cần nằm dưới bucket cha không?
-8. Có nguy cơ quá nhiều bucket, terms count error hoặc cardinality tốn bộ nhớ không?
-9. Nếu dùng nested field, metric đang đếm nested item hay root document?
-10. Múi giờ, ranh giới range và đơn vị metric có khớp nghiệp vụ không?
+1. Does the user need a list of documents or only metrics? If only metrics, set `size: 0`.
+2. Is the input document set the entire index or only documents matching a query?
+3. Do you need `global`, `filter`, `filters`, or `post_filter` to create different scopes?
+4. Should buckets be split by discrete values, numeric ranges, time, or conditions?
+5. Do the fields have compatible aggregatable types?
+6. Which metrics does each bucket need? `doc_count`, `sum`, `avg`, distinct count, or percentiles?
+7. Does a child aggregation truly belong under the parent bucket?
+8. Is there a risk of too many buckets, terms count errors, or high cardinality memory usage?
+9. If using nested fields, is the metric counting nested items or root documents?
+10. Do time zones, range boundaries, and metric units match business requirements?
 
-Tên aggregation nên mô tả rõ ý nghĩa, ví dụ `monthly_revenue`, `orders_by_region`, `paid_orders`, thay vì `agg1` hoặc `metric2`. Cấu trúc tên rõ giúp ứng dụng đọc response và bảo trì query template dễ hơn.
+Aggregation names should clearly describe their meaning, such as `monthly_revenue`, `orders_by_region`, or `paid_orders`, instead of `agg1` or `metric2`. Clear naming makes it easier for applications to parse responses and maintain query templates.
 
-## 10. Bài tập củng cố
+## 10. Practice Exercises
 
-1. **Cây aggregation:** viết cây `category → status → region`, mỗi bucket có metric tổng amount và trung bình amount. Giải thích phạm vi của từng metric.
-2. **Bucket và metric:** với sáu đơn hàng lab, tính số đơn theo category bằng `terms`, tổng amount bằng `sum` và giá trị trung bình bằng `avg`. Đối chiếu với bảng kết quả.
-3. **Range boundary:** đặt amount đúng bằng 500.000 và 1.000.000. Xác định bucket nào nhận từng giá trị và giải thích quy tắc `from` inclusive, `to` exclusive.
-4. **Histogram:** nhóm amount theo interval 250.000; thử `min_doc_count`, `extended_bounds` và `hard_bounds`.
-5. **Date histogram:** so sánh `calendar_interval: month` với `fixed_interval: 30d`; giải thích vì sao hai loại bucket không tương đương.
-6. **Scope:** dùng top-level query `status=paid`, sau đó dùng `global` để tính doanh thu toàn index. Giải thích vì sao hai nhánh trả số liệu khác nhau.
-7. **Facets:** viết request dùng `post_filter` để hits chỉ còn category electronics trong khi aggregation vẫn đếm đủ category.
-8. **Nested:** aggregate doanh thu theo SKU trong `items`, sau đó dùng `reverse_nested` để đếm số order root.
-9. **Cardinality:** so sánh `value_count(customer_id)` và `cardinality(customer_id)`. Vì sao hai metric không cùng ý nghĩa?
-10. **Tối ưu:** một index có hàng chục nghìn brand. Đánh giá rủi ro tăng `terms.size` và đề xuất cách phân trang bucket.
+1. **Aggregation tree:** write a `category → status → region` tree where each bucket has total amount and average amount metrics. Explain the scope of each metric.
+2. **Buckets and metrics:** using the six lab orders, compute order counts by category with `terms`, total amount with `sum`, and average value with `avg`. Cross-check with the result table.
+3. **Range boundaries:** set amounts equal to 500,000 and 1,000,000. Determine which bucket receives each value and explain the `from` inclusive, `to` exclusive rule.
+4. **Histogram:** group `amount` with an interval of 250,000; experiment with `min_doc_count`, `extended_bounds`, and `hard_bounds`.
+5. **Date histogram:** compare `calendar_interval: month` with `fixed_interval: 30d`; explain why the two bucket types are not equivalent.
+6. **Scope:** use a top-level query `status=paid`, then use `global` to compute full-index revenue. Explain why the two branches return different figures.
+7. **Facets:** write a request using `post_filter` so hits only contain the electronics category while aggregations still count all categories.
+8. **Nested:** aggregate revenue by SKU in `items`, then use `reverse_nested` to count root orders.
+9. **Cardinality:** compare `value_count(customer_id)` and `cardinality(customer_id)`. Why do these two metrics not mean the same thing?
+10. **Optimization:** an index has tens of thousands of brands. Evaluate the risks of increasing `terms.size` and propose a bucket pagination approach.
 
-**Tiêu chí hoàn thành:** người học đọc được aggregation tree, phân biệt bucket và metric, dự đoán đúng phạm vi dữ liệu của query/filter/global/post_filter/nested, chọn đúng aggregation cho giá trị rời rạc/khoảng/thời gian và giải thích được `doc_count` so với các metric đếm giá trị.
+**Completion criteria:** learners can read an aggregation tree, distinguish buckets from metrics, accurately predict the data scope of query/filter/global/post_filter/nested, choose the right aggregation for discrete/range/time values, and explain `doc_count` compared to value-counting metrics.
 
-## 11. Tài liệu tham khảo chính thức
+## 11. Official References
 
 - [Elastic — Aggregations](https://www.elastic.co/docs/explore-analyze/query-filter/aggregations)
 - [Elastic — Bucket aggregations](https://www.elastic.co/docs/reference/aggregations/bucket)
@@ -1282,4 +1282,4 @@ Tên aggregation nên mô tả rõ ý nghĩa, ví dụ `monthly_revenue`, `order
 - [Elastic — Nested aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-nested-aggregation)
 - [Elastic — Reverse nested aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-reverse-nested-aggregation)
 
-Các tham số, giới hạn bucket, cách tính metric và cấu trúc response cần được đối chiếu với **phiên bản Elasticsearch đang chạy**. Hãy kiểm thử trên dữ liệu có phân bố gần production, nhất là khi dùng `terms`, `cardinality`, histogram hoặc nested aggregation với số lượng lớn.
+Parameters, bucket limits, metric calculations, and response structures should be verified against the **Elasticsearch version currently running**. Test on data whose distribution resembles production, especially when using `terms`, `cardinality`, histograms, or nested aggregations at large scale.

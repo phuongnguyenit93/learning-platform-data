@@ -1,8 +1,8 @@
-# Phiên bản release và SNAPSHOT trong phát triển nhiều mô-đun Maven
+# Release and SNAPSHOT Versions in Multi-Module Maven Development
 
-## 1. Mục tiêu và vấn đề thực tế
+## 1. Goal and Real-World Problem
 
-Một reactor Maven có parent/aggregator, thư viện và ứng dụng:
+A Maven reactor has a parent/aggregator, a library, and an application:
 
 ~~~text
 hello-parent  1.3.0-SNAPSHOT   packaging=pom
@@ -11,21 +11,21 @@ hello-cli     1.3.0-SNAPSHOT   packaging=jar
   └── depends on hello-api:1.3.0-SNAPSHOT
 ~~~
 
-Khi phát hành `1.3.0`, không chỉ root `<version>` cần thay đổi: hai child `<parent><version>` cũng cần trỏ đúng parent mới, còn CLI phải yêu cầu đúng phiên bản API. Nếu CLI tiếp tục yêu cầu `hello-api:1.3.0-SNAPSHOT`, nó có thể tải một SNAPSHOT cũ trong local/remote repository, thậm chí khi module API `1.3.0` vừa được build.
+When releasing `1.3.0`, not only does the root `<version>` need to change: the two child `<parent><version>` elements must also point to the new parent, and the CLI must request the right API version. If the CLI continues to request `hello-api:1.3.0-SNAPSHOT`, it can download an old SNAPSHOT from the local/remote repository, even when the `1.3.0` API module has just been built.
 
-Một vòng đời minh họa:
+An illustrative lifecycle:
 
 ~~~text
 1.3.0-SNAPSHOT (development) -> 1.3.0 (release) -> 1.4.0-SNAPSHOT (next development)
 ~~~
 
-Phiên bản sau release có thể là `1.3.1-SNAPSHOT`, `1.4.0-SNAPSHOT` hoặc `2.0.0-SNAPSHOT` theo kế hoạch; **Maven không tự bắt buộc nâng minor/patch như trong ví dụ**.
+The post-release version can be `1.3.1-SNAPSHOT`, `1.4.0-SNAPSHOT`, or `2.0.0-SNAPSHOT` according to plan; **Maven does not automatically enforce bumping minor/patch as in the example**.
 
-**Quy tắc cốt lõi:** project version là một phần của **Maven artifact coordinates**. Reactor không tự thay thế dependency có sai version chỉ vì hai artifactIds nằm trong cùng `<modules>`. Bài này hướng dẫn chiến lược phát triển/phát hành, mô hình POM nhất quán và cách kiểm chứng thực tế trên Maven 3 + Java 17.
+**Core rule:** the project version is part of the **Maven artifact coordinates**. The reactor does not automatically substitute a dependency that has a mismatched version just because the two artifactIds are listed in the same `<modules>`. This lesson guides you through the development/release strategy, a consistent POM model, and practical verification on Maven 3 + Java 17.
 
-## 2. Maven coordinates và phiên bản
+## 2. Maven Coordinates and Versions
 
-Một POM có:
+A POM has:
 
 ~~~xml
 <groupId>org.example.versions</groupId>
@@ -34,55 +34,55 @@ Một POM có:
 <packaging>jar</packaging>
 ~~~
 
-Tọa độ chính của artifact:
+Main coordinates of the artifact:
 
 ~~~text
 org.example.versions:hello-api:1.3.0-SNAPSHOT
 ~~~
 
-Trong khi đó release tương ứng là một tọa độ **khác**:
+Meanwhile, the corresponding release is a **different** coordinate:
 
 ~~~text
 org.example.versions:hello-api:1.3.0
 ~~~
 
-Maven có thể resolve hai artifacts khác nhau, đặt ở những repository folders khác nhau. Artifact coordinates gồm groupId, artifactId, version và có thể xét thêm type/extension, classifier. `packaging` nói về loại sản phẩm/lifecycle, `build.finalName` ảnh hưởng tên file được đóng gói trong `target/`, nhưng **đổi filename bằng shell không đổi version GAV**.
+Maven can resolve these two distinct artifacts, placed in different repository folders. Artifact coordinates consist of groupId, artifactId, version, and may also consider type/extension and classifier. `packaging` specifies the product/lifecycle type, and `build.finalName` affects the packaged filename in `target/`, but **renaming a filename via shell does not change the GAV version**.
 
-Những khái niệm version khác nhau:
+Different version concepts:
 
-- `project.version=1.3.0-SNAPSHOT`: định danh Maven artifact.
-- `maven.compiler.release=17`: cấu hình Java language/API/bytecode target.
-- `maven-compiler-plugin:3.13.0`: version của build plugin.
-- `junit-jupiter:5.11.4`: version của một test dependency.
-- `hello-api:1.3.0-SNAPSHOT`: version của dependency nội bộ.
+- `project.version=1.3.0-SNAPSHOT`: Maven artifact identifier.
+- `maven.compiler.release=17`: Java language/API/bytecode target configuration.
+- `maven-compiler-plugin:3.13.0`: version of a build plugin.
+- `junit-jupiter:5.11.4`: version of a test dependency.
+- `hello-api:1.3.0-SNAPSHOT`: version of an internal dependency.
 
-Đừng dùng một con số phiên bản cho tất cả chỉ vì chúng cùng được ghi trong POM.
+Do not use a single version number for all of them just because they are written in the same POM.
 
-## 3. Release và SNAPSHOT khác nhau về hợp đồng
+## 3. Release and SNAPSHOT Differ in Contract
 
-| Thuộc tính | SNAPSHOT | Release |
+| Attribute | SNAPSHOT | Release |
 | --- | --- | --- |
-| Ví dụ | `1.3.0-SNAPSHOT` | `1.3.0` |
-| Ý nghĩa | Phiên bản đang phát triển. | Phiên bản đã được công bố. |
-| Tính ổn định bytes | Có thể thay đổi sau mỗi lần deploy snapshot mới. | **Nên bất biến** theo repository policy. |
-| Nơi phân phối thường gặp | Snapshot repository. | Release repository. |
-| File remote | Có thể mang timestamp/build number. | Thường tên `artifactId-version.jar`. |
-| Cache | Metadata/updatePolicy ảnh hưởng phiên bản snapshot đang resolve. | Consumer kỳ vọng cùng coordinates là cùng bytes. |
-| Rủi ro | Hai build cùng source/POM có thể tải binary khác. | Repo cho overwrite có thể phá tính bất biến. |
+| Example | `1.3.0-SNAPSHOT` | `1.3.0` |
+| Meaning | Version under active development. | Published version. |
+| Byte stability | May change after each new snapshot deployment. | **Should be immutable** per repository policy. |
+| Typical distribution target | Snapshot repository. | Release repository. |
+| Remote file | May carry a timestamp/build number. | Typically named `artifactId-version.jar`. |
+| Cache | Metadata/updatePolicy affects which snapshot version is resolved. | Consumers expect the same coordinates to yield the same bytes. |
+| Risk | Two builds from the same source/POM can download different binaries. | A repository allowing overwrites can break immutability. |
 
-Tài liệu Apache Maven Getting Started coi SNAPSHOT là một bản đang phát triển, không cam kết nội dung không đổi. Bản release thể hiện mốc phát hành đáng tin cậy hơn, nhưng **không có nghĩa tự động không còn bug**.
+The Apache Maven Getting Started documentation treats SNAPSHOT as a version in development, with no guarantee of unchanging contents. A release version represents a more trustworthy milestone, but **does not automatically mean bug-free**.
 
-Không có suffix `-SNAPSHOT` **không tự khóa quyền ghi repository**. Cần cấu hình release repo chặn overwrite, lưu artifact checksum, source tag và provenance nếu muốn bảo đảm có thể kiểm toán và tái lập.
+Omitting the `-SNAPSHOT` suffix **does not automatically lock repository write permissions**. You must configure the release repo to block overwrites, and store artifact checksums, source tags, and provenance if you want auditability and reproducibility.
 
-## 4. Parent, aggregator và dependency không phải một
+## 4. Parent, Aggregator, and Dependency Are Not the Same
 
-Trong multi-module Maven có ba mối quan hệ:
+In multi-module Maven, there are three distinct relationships:
 
-1. **Parent inheritance:** child khai báo `<parent>` để kế thừa `groupId`, `version`, properties, dependency/plugin management.
-2. **Aggregator:** root khai báo `<modules>` để Maven reactor thu thập/build những project con.
-3. **Dependency:** CLI khai báo `<dependencies>` để thực sự dùng API JAR.
+1. **Parent inheritance:** a child declares `<parent>` to inherit `groupId`, `version`, properties, and dependency/plugin management.
+2. **Aggregator:** the root declares `<modules>` so the Maven reactor collects/builds those subprojects.
+3. **Dependency:** the CLI declares `<dependencies>` to actually use the API JAR.
 
-Ví dụ aggregator:
+Aggregator example:
 
 ~~~xml
 <modules>
@@ -91,7 +91,7 @@ Ví dụ aggregator:
 </modules>
 ~~~
 
-Ví dụ dependency trong CLI:
+Dependency example in CLI:
 
 ~~~xml
 <dependency>
@@ -101,24 +101,24 @@ Ví dụ dependency trong CLI:
 </dependency>
 ~~~
 
-Maven reactor sắp build API trước CLI nếu dependency thật trỏ đúng artifact/module API đang có trong reactor. Nếu CLI yêu cầu API `1.2.0-SNAPSHOT` trong khi API reactor đang là `1.3.0-SNAPSHOT`, hai tọa độ không khớp; Maven có thể dùng artifact cũ từ repository hoặc fail. Đổi thứ tự danh sách modules **không khắc phục** lỗi GAV.
+The Maven reactor schedules building API before CLI if the actual dependency points to the exact API artifact/module present in the reactor. If CLI requests API `1.2.0-SNAPSHOT` while the reactor API is `1.3.0-SNAPSHOT`, the two coordinates do not match; Maven may use an old artifact from the repository or fail. Changing the order of the `<modules>` list **does not fix** a GAV mismatch.
 
-`dependencyManagement` quản lý version nhưng không tự tạo dependency. `pluginManagement` quản lý plugin configuration nhưng không tự tạo mọi custom execution. Reactor ưu tiên những quan hệ project đã được khai báo thực sự.
+`dependencyManagement` manages versions but does not add dependencies by itself. `pluginManagement` manages plugin configurations but does not automatically bind custom executions. The reactor prioritizes the project relationships that are actually declared.
 
-## 5. Unified versions so với independent versions
+## 5. Unified Versions vs. Independent Versions
 
-| Tiêu chí | Unified/lockstep | Independent |
+| Criterion | Unified/lockstep | Independent |
 | --- | --- | --- |
-| Ví dụ | Parent/API/CLI cùng `1.3.0-SNAPSHOT`. | Parent `3.2.0`, API `2.1.0-SNAPSHOT`, CLI `5.0.0-SNAPSHOT`. |
-| Phù hợp | Một sản phẩm, cùng release cadence. | Các thư viện phát hành riêng/ownership riêng. |
-| Dependency giữa child | Có thể dùng `${project.version}` nếu đúng là đồng version. | Phải chỉ version API cụ thể hoặc property/BOM phù hợp. |
-| Ưu điểm | Bump và release đồng loạt đơn giản. | Không nâng module không đổi chỉ vì app release. |
-| Đánh đổi | Tất cả modules tăng version cùng nhau. | Quản lý dependency graph phức tạp hơn. |
-| Sai lầm | Quên cập nhật parent reference của child. | Nhầm consumer version thành provider version. |
+| Example | Parent/API/CLI all share `1.3.0-SNAPSHOT`. | Parent `3.2.0`, API `2.1.0-SNAPSHOT`, CLI `5.0.0-SNAPSHOT`. |
+| Best fit | Single product, shared release cadence. | Libraries with separate releases/ownership. |
+| Cross-child dependencies | Can use `${project.version}` if truly lockstep-versioned. | Must specify the exact API version or an appropriate property/BOM. |
+| Advantage | Bumping and releasing together is simple. | Avoids bumping unchanged modules just for an app release. |
+| Trade-off | All modules increment versions together. | Dependency graph management is more complex. |
+| Common mistake | Forgetting to update child parent references. | Confusing the consumer version with the provider version. |
 
-Maven hỗ trợ cả hai mô hình. **Chọn trước khi chạy công cụ đổi version hàng loạt**. Ví dụ runnable sau dùng **unified versions** để dễ quan sát SNAPSHOT → release.
+Maven supports both models. **Choose one before running bulk version-changing tools**. The runnable example below uses **unified versions** to make the SNAPSHOT → release transition easy to observe.
 
-## 6. Cấu trúc ví dụ Java 17 runnable
+## 6. Runnable Java 17 Example Structure
 
 ~~~text
 snapshot-reactor-demo/
@@ -132,11 +132,11 @@ snapshot-reactor-demo/
     └── src/main/java/org/example/versions/cli/Main.java
 ~~~
 
-Yêu cầu JDK 17+, Maven 3.9.x tương thích, các Maven plugins/JUnit artifacts có thể được tải hoặc đã nằm trong cache. Root là **parent + aggregator**, API là library, CLI dùng API và cả hai child thừa kế version `1.3.0-SNAPSHOT`.
+Requires JDK 17+, compatible Maven 3.9.x, and Maven plugins/JUnit artifacts downloadable or already cached. Root is **parent + aggregator**, API is a library, CLI uses API, and both children inherit version `1.3.0-SNAPSHOT`.
 
-Ví dụ này không dùng Java Platform Module System `module-info.java`; “module” trong bài là **Maven project module**.
+This example does not use the Java Platform Module System `module-info.java`; “module” in this lesson refers to a **Maven project module**.
 
-## 7. Root pom.xml hoàn chỉnh
+## 7. Complete Root pom.xml
 
 `snapshot-reactor-demo/pom.xml`:
 
@@ -196,16 +196,16 @@ Ví dụ này không dùng Java Platform Module System `module-info.java`; “mo
 </project>
 ~~~
 
-Phân tích:
+Analysis:
 
-- Root version `1.3.0-SNAPSHOT` là version parent POM dùng để xác định parent coordinates.
-- Packaging `pom` có nghĩa root **không tự tạo một main JAR**.
-- `<modules>` gom hai child; ở đây root cũng là parent do các child sẽ có `<parent>` trỏ tới.
-- `dependencyManagement` chỉ quản lý JUnit version; child cần khai báo JUnit trong `<dependencies>` nếu có tests.
-- `pluginManagement` giúp pin versions của các plugin được Maven jar lifecycle sử dụng.
-- Không cần một dependency root → API/CLI: root chỉ cấu hình/build aggregator.
+- Root version `1.3.0-SNAPSHOT` is the parent POM version used to identify parent coordinates.
+- Packaging `pom` means the root **does not produce a main JAR itself**.
+- `<modules>` aggregates the two children; here root is also the parent because the children have `<parent>` pointing to it.
+- `dependencyManagement` only manages the JUnit version; a child still needs to declare JUnit in `<dependencies>` if it has tests.
+- `pluginManagement` pins the versions of plugins used by the Maven jar lifecycle.
+- No root → API/CLI dependency is needed: root only configures and aggregates the build.
 
-## 8. hello-api/pom.xml hoàn chỉnh
+## 8. Complete hello-api/pom.xml
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -233,11 +233,11 @@ Phân tích:
 </project>
 ~~~
 
-Child không khai báo `groupId`, `version` của chính nó vì kế thừa từ parent. Nhưng **`<parent><version>1.3.0-SNAPSHOT</version>` vẫn là một tham chiếu có version cần quản lý** khi root parent đổi version.
+The child does not declare its own `groupId` or `version` because it inherits them from the parent. However, **`<parent><version>1.3.0-SNAPSHOT</version>` is still a versioned reference that must be managed** when the root parent changes version.
 
-JUnit Jupiter có version `5.11.4` do parent dependencyManagement quy định; nếu bỏ dependency khỏi child hoàn toàn, compiler test không tự import JUnit chỉ nhờ management.
+JUnit Jupiter gets version `5.11.4` as specified by parent dependencyManagement; if you remove the dependency from the child completely, the test compiler will not automatically import JUnit from management alone.
 
-## 9. hello-cli/pom.xml hoàn chỉnh
+## 9. Complete hello-cli/pom.xml
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -265,11 +265,11 @@ JUnit Jupiter có version `5.11.4` do parent dependencyManagement quy định; n
 </project>
 ~~~
 
-Dependency `hello-api` **có thật** trong CLI. Vì hai modules kế thừa cùng version từ parent, `${project.version}` khi resolve ở CLI có giá trị `1.3.0-SNAPSHOT`, khớp API reactor.
+The `hello-api` dependency is **actually declared** in CLI. Because both modules inherit the same version from the parent, `${project.version}` resolved in CLI evaluates to `1.3.0-SNAPSHOT`, matching the reactor API.
 
-Nếu nhóm dùng independent versions, cần **không dùng công thức này** khi API và CLI version khác nhau; mục 22 giải thích trường hợp đó.
+If a team uses independent versions, they must **not use this formula** when the API and CLI versions differ; Section 22 explains that case.
 
-## 10. Java 17 source và unit test
+## 10. Java 17 Source and Unit Test
 
 `hello-api/src/main/java/org/example/versions/api/Greeting.java`:
 
@@ -324,11 +324,11 @@ public final class Main {
 }
 ~~~
 
-Ba tệp source trên **hoàn chỉnh**. `String.strip()` có trong Java 11+ và chạy được trên JDK 17. Test JUnit Jupiter `GreetingTest` có 1 method, 2 assertions; tên class khớp quy tắc Surefire `*Test`. `Greeting.greet` giả định input không null vì đây là ví dụ đơn giản.
+The three source files above are **complete**. `String.strip()` exists in Java 11+ and runs on JDK 17. The JUnit Jupiter test `GreetingTest` has 1 method and 2 assertions; the class name matches Surefire's `*Test` convention. `Greeting.greet` assumes non-null input because this is a minimal example.
 
-## 11. Build SNAPSHOT và chạy chương trình
+## 11. Build the SNAPSHOT and Run the Program
 
-Tại root có parent `pom.xml`:
+At the root containing parent `pom.xml`:
 
 ~~~bash
 mvn --version
@@ -337,7 +337,7 @@ javac --version
 mvn -B -ntp clean verify
 ~~~
 
-Maven thu thập root và hai child, build API trước CLI vì dependency CLI → API. Main JAR output được kỳ vọng:
+Maven collects the root and both children, building API before CLI because of the CLI → API dependency. Expected main JAR outputs:
 
 ~~~text
 hello-api/target/hello-api-1.3.0-SNAPSHOT.jar
@@ -345,7 +345,7 @@ hello-cli/target/hello-cli-1.3.0-SNAPSHOT.jar
 hello-api/target/surefire-reports/
 ~~~
 
-Danh sách trên là **các output trọng tâm**, không phải tất cả files được Maven tạo. Parent packaging POM không tạo main JAR. Build pass nếu các plugins/JUnit resolve được và test có kết quả đúng như source.
+The list above shows the **key outputs**, not every file generated by Maven. The parent with POM packaging does not create a main JAR. The build passes if plugins/JUnit resolve and the tests produce the results matching the source.
 
 Linux/macOS:
 
@@ -359,52 +359,52 @@ Windows PowerShell/CMD:
 java -cp "hello-cli\target\hello-cli-1.3.0-SNAPSHOT.jar;hello-api\target\hello-api-1.3.0-SNAPSHOT.jar" org.example.versions.cli.Main
 ~~~
 
-**Stdout chính xác của riêng chương trình Java:**
+**Exact stdout of the Java program itself:**
 
 ~~~text
 message=Hello, Maven!
 ~~~
 
-Không dùng `java -jar hello-cli-...jar` theo mẫu này: JAR chưa khai báo `Main-Class` và chưa bundle API. Cách chạy là `java -cp` với **cả hai** JAR. Suffix SNAPSHOT không làm đổi Java runtime behavior; đó là Maven artifact version.
+Do not use `java -jar hello-cli-...jar` with this setup: the JAR does not declare `Main-Class` and does not bundle the API. The way to run it is `java -cp` with **both** JARs. The SNAPSHOT suffix does not alter Java runtime behavior; it is a Maven artifact version.
 
-## 12. Kiểm effective versions và dependency graph
+## 12. Check Effective Versions and Dependency Graph
 
-Kiểm từng module từ root:
+Inspect each module from the root:
 
 ~~~bash
 mvn -B -ntp -pl :hello-api org.apache.maven.plugins:maven-help-plugin:3.5.1:evaluate -Dexpression=project.version -q -DforceStdout
 mvn -B -ntp -pl :hello-cli org.apache.maven.plugins:maven-help-plugin:3.5.1:evaluate -Dexpression=project.version -q -DforceStdout
 ~~~
 
-**Mỗi lệnh riêng** có kết quả mong đợi:
+Expected output for **each individual command**:
 
 ~~~text
 1.3.0-SNAPSHOT
 ~~~
 
-Kiểm CLI có thật sự yêu cầu API version đúng:
+Verify that CLI actually requests the right API version:
 
 ~~~bash
 mvn -B -ntp -pl :hello-cli org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ~~~
 
-Trong dependency graph cần có dòng ý nghĩa tương tự:
+The dependency graph should contain a line equivalent in meaning to:
 
 ~~~text
 org.example.versions:hello-api:jar:1.3.0-SNAPSHOT:compile
 ~~~
 
-Đây là **dòng trích ý nghĩa**, không phải log Maven toàn bộ. Nó quan trọng hơn việc chỉ nhìn `<modules>`: nếu CLI yêu cầu API version cũ, Maven có thể resolve từ repository chứ không tự chuyển sang API reactor.
+This is a **meaningful excerpt**, not the full Maven log. It matters more than just looking at `<modules>`: if CLI requests an older API version, Maven can resolve it from the repository instead of switching to the reactor API.
 
-## 13. Local SNAPSHOT install
+## 13. Local SNAPSHOT Install
 
-Chạy:
+Run:
 
 ~~~bash
 mvn -B -ntp clean install
 ~~~
 
-Lệnh đi qua lifecycle và cài parent POM + child artifacts/POMs vào **local Maven repository**. Đường dẫn mặc định cho API thường giống:
+The command runs through the lifecycle and installs the parent POM + child artifacts/POMs into the **local Maven repository**. The default path for API typically looks like:
 
 ~~~text
 ~/.m2/repository/org/example/versions/hello-api/1.3.0-SNAPSHOT/
@@ -412,19 +412,19 @@ Lệnh đi qua lifecycle và cài parent POM + child artifacts/POMs vào **local
     hello-api-1.3.0-SNAPSHOT.pom
 ~~~
 
-Nếu dùng `settings.xml` hoặc `-Dmaven.repo.local`, local repository path có thể khác. `mvn install` **không tự publish cho đồng đội**.
+If `settings.xml` or `-Dmaven.repo.local` is used, the local repository path may differ. `mvn install` **does not automatically publish for teammates**.
 
-So sánh:
+Comparison:
 
-- `mvn package`: tạo file trong `target/`.
-- `mvn install`: đặt artifact trong local repository trên máy build.
-- `mvn deploy`: công bố lên remote repository được cấu hình bằng `distributionManagement`/settings/credentials.
+- `mvn package`: produces files in `target/`.
+- `mvn install`: places artifacts in the local repository on the build machine.
+- `mvn deploy`: publishes to the remote repository configured via `distributionManagement`/settings/credentials.
 
-Khi build cả reactor từ source, không cần `install` riêng chỉ để CLI tìm API trong chính reactor.
+When building the entire reactor from source, a separate `install` is not needed just so CLI can find API within the same reactor.
 
-## 14. Timestamped SNAPSHOT trong remote repository
+## 14. Timestamped SNAPSHOTs in a Remote Repository
 
-Một remote SNAPSHOT repository có thể lưu:
+A remote SNAPSHOT repository may store:
 
 ~~~text
 org/example/versions/hello-api/1.3.0-SNAPSHOT/
@@ -433,17 +433,17 @@ org/example/versions/hello-api/1.3.0-SNAPSHOT/
     maven-metadata.xml
 ~~~
 
-**Timestamp và build number ở đây chỉ là ví dụ minh họa**, không có artifact thật được tạo trong bài. Trong POM consumer vẫn dùng `1.3.0-SNAPSHOT` là **baseVersion**, còn repository có thể lưu các **unique timestamped snapshot versions**.
+**The timestamp and build number here are illustrative examples only**; no real artifacts are generated in this lesson. In the consumer POM, `1.3.0-SNAPSHOT` is still used as the **baseVersion**, whereas the repository may store **unique timestamped snapshot versions**.
 
-Maven version-level `maven-metadata.xml` cung cấp thông tin snapshot/time/build và mapping artifacts theo extension/classifier để resolver chọn file phù hợp.
+The Maven version-level `maven-metadata.xml` provides snapshot/time/build information and maps artifacts by extension/classifier so the resolver picks the matching file.
 
-Điều này giải thích vì sao **cùng một dependency version string** có thể tải binary mới hơn sau khi nhóm deploy một SNAPSHOT khác. Hai bản timestamped có thể khác source commit hoặc dependencies, nên bản SNAPSHOT không mang hợp đồng bất biến.
+This explains why **the same dependency version string** can download a newer binary after the team deploys another SNAPSHOT. Two timestamped builds can come from different source commits or dependencies, so a SNAPSHOT does not carry an immutability contract.
 
-Khi cần điều tra một build, lưu Git commit ID, resolved snapshot timestamp, checksum, remote repository và CI run ID. Chỉ ghi “đã dùng 1.3.0-SNAPSHOT” có thể không đủ.
+When investigating a build, record the Git commit ID, resolved snapshot timestamp, checksum, remote repository, and CI run ID. Merely noting “used 1.3.0-SNAPSHOT” may not be sufficient.
 
-## 15. Update policy, -U và offline mode
+## 15. Update Policy, -U, and Offline Mode
 
-Mảnh cấu hình repository minh họa:
+Illustrative repository configuration snippet:
 
 ~~~xml
 <repository>
@@ -457,92 +457,92 @@ Mảnh cấu hình repository minh họa:
 </repository>
 ~~~
 
-`example.invalid` là URL giả để đào tạo, không dùng nguyên trong production. Repo thực thường được quy định bởi công ty trong settings/mirror.
+`example.invalid` is a dummy URL for training; do not use it as-is in production. Real repositories are typically configured by the organization in settings/mirrors.
 
-Maven hỗ trợ các giá trị policy như:
+Maven supports policy values such as:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `always` | Thử kiểm update theo policy mỗi lần thích hợp. |
-| `daily` | Kiểm theo chu kỳ ngày. |
-| `interval:X` | Kiểm sau X phút. |
-| `never` | Không tự cập nhật theo policy. |
+| `always` | Attempts to check for updates per policy every applicable time. |
+| `daily` | Checks on a daily cycle. |
+| `interval:X` | Checks after X minutes. |
+| `never` | Does not auto-update per policy. |
 
-Lệnh:
+The command:
 
 ~~~bash
 mvn -B -ntp -U clean verify
 ~~~
 
-buộc Maven **kiểm cập nhật snapshots** theo resolver/repository policies; không đổi `<dependency><version>` trong POM và không chắc vượt qua mọi caching layer/mirror.
+forces Maven to **check for snapshot updates** according to resolver/repository policies; it does not change `<dependency><version>` in the POM and is not guaranteed to bypass every caching layer/mirror.
 
-Lệnh:
+The command:
 
 ~~~bash
 mvn -B -ntp -o clean verify
 ~~~
 
-chạy offline; có thể dùng cached snapshot cũ nếu đã tồn tại hoặc fail khi thiếu artifact. `-o` không thể bảo đảm “bản mới nhất remote”.
+runs offline; it may use an old cached snapshot if present, or fail if an artifact is missing. `-o` cannot guarantee “the latest remote version”.
 
-**Sai lầm phổ biến:** lạm dụng `-U` để chữa version mismatch giữa CLI và API. Phải sửa GAV hoặc chọn đúng reactor modules, không chỉ tăng tần suất kiểm cache.
+**Common mistake:** overusing `-U` to cure a version mismatch between CLI and API. You must fix the GAV or select the right reactor modules, not just increase cache check frequency.
 
-## 16. Vì sao SNAPSHOT gây build không tái lập?
+## 16. Why Do SNAPSHOTs Cause Non-Reproducible Builds?
 
-Giả sử remote snapshot repo có hai lần publish:
+Suppose the remote snapshot repo has two publishes:
 
 ~~~text
 Build A: hello-api-1.3.0-20261110.100000-1.jar
 Build B: hello-api-1.3.0-20261110.160000-2.jar
 ~~~
 
-Hai file có thể được tạo từ hai source revisions khác nhau nhưng cùng base GAV `hello-api:1.3.0-SNAPSHOT`. CLI source/POM không đổi, song test ở thời điểm khác nhau có thể dùng A hoặc B.
+The two files may have been built from two different source revisions while sharing the same base GAV `hello-api:1.3.0-SNAPSHOT`. CLI source/POM does not change, yet tests run at different times may use A or B.
 
-Trong multi-module, còn có thể xảy ra **version skew**: core được lấy từ SNAPSHOT mới, integration adapter vẫn lấy SNAPSHOT cũ, dẫn tới lỗi API/binary compatibility không xuất hiện khi build cả graph cùng commit.
+In multi-module setups, **version skew** can also happen: core is fetched from a new SNAPSHOT while an integration adapter still uses an old SNAPSHOT, causing API/binary compatibility errors that do not appear when building the entire graph from the same commit.
 
-Cách giảm rủi ro:
+Ways to reduce risk:
 
-1. Build project dependencies trong cùng một reactor từ source commit thống nhất.
-2. Dùng `-pl :hello-cli -am` khi chỉ kiểm một downstream module.
-3. Ghi resolved artifacts + checksums trong CI.
-4. Không dùng external SNAPSHOT mutable cho bản release cần audit.
-5. Nếu buộc dùng một snapshot cụ thể, dùng quản lý version/timestamp lock có chủ đích và kiểm repository policy.
-6. Giữ artifact publication/CI provenance để biết source nào sinh ra từng binary.
+1. Build project dependencies in the same reactor from a single unified source commit.
+2. Use `-pl :hello-cli -am` when checking only one downstream module.
+3. Record resolved artifacts + checksums in CI.
+4. Do not use mutable external SNAPSHOTs for a release requiring auditability.
+5. If forced to use a specific snapshot, use intentional version management/timestamp locking and check repository policy.
+6. Retain artifact publication/CI provenance to know which source produced each binary.
 
-SNAPSHOT hữu ích cho phát triển nhanh, nhưng **không thay thế reproducible build policy**.
+SNAPSHOTs are useful for rapid development, but **do not replace a reproducible build policy**.
 
-## 17. Release repository không được bị overwrite tùy tiện
+## 17. A Release Repository Must Not Be Arbitrarily Overwritten
 
-Sau khi publish `hello-api:1.3.0`, consumer kỳ vọng cùng tọa độ là cùng binary. Một repository manager nếu cho overwrite release có thể tạo tình huống:
+Once `hello-api:1.3.0` is published, consumers expect the same coordinates to yield the same binary. A repository manager that allows overwriting releases can create this situation:
 
 ~~~text
-Máy A: tải 1.3.0 với checksum X
-Máy B: tải 1.3.0 sau khi bị overwrite -> checksum Y
-Cả hai đều gọi artifact "1.3.0"
+Machine A: downloads 1.3.0 with checksum X
+Machine B: downloads 1.3.0 after overwrite -> checksum Y
+Both call the artifact "1.3.0"
 ~~~
 
-Điều này phá khả năng truy vết/rollback. Vì vậy quy trình release nên:
+This breaks traceability and rollback. Therefore, the release process should:
 
-- Khóa overwrites/redeploy release trong repository manager.
-- Sửa bug bằng version mới, không thay bytes của cùng GAV.
-- Lưu source tag, artifact checksum, CI run ID và license/provenance.
-- Kiểm cả JAR, POM, attached classifiers/sources/javadoc nếu chúng là một phần release set.
-- Thử consumer resolve dependencies và parent POM từ environment sạch.
+- Disable release overwrites/redeploys in the repository manager.
+- Fix bugs with a new version, never by replacing bytes at the same GAV.
+- Store source tags, artifact checksums, CI run IDs, and license/provenance.
+- Verify the JAR, POM, and attached classifiers/sources/javadoc if they are part of the release set.
+- Test that a consumer resolves dependencies and parent POM from a clean environment.
 
-**Lưu ý:** Một release không tự trở nên “ổn định” về chất lượng nếu test thiếu; bất biến là **quản trị artifact**, không phải chứng nhận không có lỗi.
+**Note:** A release does not automatically become “stable” in quality if tests are missing; immutability is **artifact governance**, not a certification of being bug-free.
 
-## 18. Bump version bằng Versions Maven Plugin
+## 18. Bump Version Using Versions Maven Plugin
 
-MojoHaus Versions Maven Plugin có goal `versions:set` để thay project version và cập nhật các references cần thiết theo module matching/layout của plugin.
+MojoHaus Versions Maven Plugin provides the `versions:set` goal to change the project version and update necessary references according to the plugin's module matching/layout rules.
 
-Từ root của demo, khi team quyết định phát hành `1.3.0`:
+From the demo root, when the team decides to release `1.3.0`:
 
 ~~~bash
 mvn -B -ntp org.codehaus.mojo:versions-maven-plugin:2.22.0:set -DnewVersion=1.3.0 -DgenerateBackupPoms=false
 ~~~
 
-Lệnh này **sửa POM trên working tree**. Nó **không** tự tạo Git tag, không deploy lên remote repository và không bảo đảm mọi module trong mọi layout đã được cập nhật hoàn hảo.
+This command **edits POMs in the working tree**. It does **not** automatically create a Git tag, deploy to a remote repository, or guarantee that every module in every layout was updated perfectly.
 
-Sau lệnh, review mục tiêu:
+After the command, review the target state:
 
 ~~~text
 root/pom.xml
@@ -557,32 +557,32 @@ hello-cli/pom.xml
                 <version>${project.version}</version></dependency>
 ~~~
 
-`${project.version}` trong CLI dependency **vẫn để nguyên** vì nó sẽ resolve thành effective version `1.3.0`. Các parent references trong child POMs phải được cập nhật. Nếu chúng còn `1.3.0-SNAPSHOT`, **chưa đạt** release consistency.
+`${project.version}` in the CLI dependency **stays unchanged** because it will resolve to effective version `1.3.0`. Parent references in child POMs must be updated. If they still read `1.3.0-SNAPSHOT`, release consistency is **not achieved**.
 
-### Tách invocation sửa POM và build
+### Separate the POM-Editing Invocation from the Build Invocation
 
 ~~~bash
 git diff -- pom.xml hello-api/pom.xml hello-cli/pom.xml
 mvn -B -ntp clean verify
 ~~~
 
-Hãy chạy `versions:set` **trước, ở Maven invocation riêng**, rồi chạy `clean verify`. Maven đã load project model ở đầu invocation và không bảo đảm tự reload sau khi Versions Plugin sửa file trên disk.
+Run `versions:set` **first, in a separate Maven invocation**, then run `clean verify`. Maven loads the project model at the start of an invocation and is not guaranteed to reload it automatically after Versions Plugin edits files on disk.
 
-`processAllModules=true` là một option cho Versions Plugin khi cần xử lý các modules không match theo GAV mặc định. **Đừng bật bừa bãi** trong reactor có modules dùng independent versions. Luôn review docs của plugin version đang pin và `git diff`.
+`processAllModules=true` is an option for Versions Plugin when you need to process modules that do not match the default GAV criteria. **Do not enable it indiscriminately** in a reactor with modules using independent versions. Always review the docs for the pinned plugin version and check `git diff`.
 
-### Backup và rollback
+### Backup and Rollback
 
-Lệnh demo đặt `-DgenerateBackupPoms=false` nên **không tạo file `pom.xml.versionsBackup`**. Không dùng `versions:revert` rồi mong plugin tìm được backup không tồn tại. Dùng Git để review/rollback an toàn theo quy trình nhóm, không chạy `git reset --hard` trên workspace có thay đổi chưa commit của người khác.
+The demo command sets `-DgenerateBackupPoms=false`, so it **does not create `pom.xml.versionsBackup` files**. Do not run `versions:revert` expecting the plugin to find backups that do not exist. Use Git to review/roll back safely according to team workflow; do not run `git reset --hard` on a workspace containing someone else's uncommitted changes.
 
-## 19. Verify release build sau khi đổi version
+## 19. Verify the Release Build After Changing Versions
 
-Sau khi root và child references đã chuyển sang release `1.3.0`, chạy:
+After root and child references have switched to release `1.3.0`, run:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Output theo default finalName:
+Outputs under default finalName:
 
 ~~~text
 hello-api/target/hello-api-1.3.0.jar
@@ -595,34 +595,34 @@ Linux/macOS:
 java -cp "hello-cli/target/hello-cli-1.3.0.jar:hello-api/target/hello-api-1.3.0.jar" org.example.versions.cli.Main
 ~~~
 
-**Stdout vẫn chính xác:**
+**Stdout remains exact:**
 
 ~~~text
 message=Hello, Maven!
 ~~~
 
-Đổi Maven artifact version không tự nhúng version vào Java runtime output.
+Changing the Maven artifact version does not automatically embed the version into Java runtime output.
 
-Quality gate trước khi publish: root/child effective versions đúng, inter-module dependency tree đúng, không còn SNAPSHOT ngoại lai trái policy, tests pass, source release/tag/commit xác định, checksum và repository publication policy đã sẵn sàng.
+Quality gates before publishing: root/child effective versions are correct, inter-module dependency tree is correct, no disallowed external SNAPSHOTs remain, tests pass, release/tag/commit source is identified, and checksums and repository publication policy are ready.
 
-Lệnh `mvn deploy` là hành động remote publication đòi quyền/credentials; ví dụ không yêu cầu thực thi nó.
+`mvn deploy` is a remote publication action requiring permissions/credentials; this example does not require executing it.
 
-## 20. Bump next development version
+## 20. Bump the Next Development Version
 
-Sau khi release `1.3.0` được chốt, một chiến lược phát triển tiếp theo có thể dùng `1.4.0-SNAPSHOT`:
+Once release `1.3.0` is finalized, a next development strategy might use `1.4.0-SNAPSHOT`:
 
 ~~~bash
 mvn -B -ntp org.codehaus.mojo:versions-maven-plugin:2.22.0:set -DnewVersion=1.4.0-SNAPSHOT -DgenerateBackupPoms=false
 ~~~
 
-Kiểm lại trong invocation riêng:
+Verify again in a separate invocation:
 
 ~~~bash
 git diff -- pom.xml hello-api/pom.xml hello-cli/pom.xml
 mvn -B -ntp clean verify
 ~~~
 
-Mục tiêu của unified reactor:
+Target state of the unified reactor:
 
 ~~~text
 hello-parent = 1.4.0-SNAPSHOT
@@ -631,16 +631,16 @@ hello-cli    = 1.4.0-SNAPSHOT
 hello-cli -> hello-api:1.4.0-SNAPSHOT
 ~~~
 
-Không chỉnh version của release đã được tag/publish để mô phỏng next development. Version tiếp theo cần dựa trên release plan, không dựa vào giả định “Maven tự tăng patch/minor”.
+Do not alter the version of a release that has already been tagged/published to simulate next development. The next version should follow the release plan, not an assumption that “Maven auto-increments patch/minor”.
 
-## 21. Maven Release Plugin: khác với versions:set
+## 21. Maven Release Plugin: How It Differs from versions:set
 
-Release Plugin hỗ trợ SCM-integrated release workflow:
+Release Plugin supports an SCM-integrated release workflow:
 
-- `release:prepare` kiểm những điều kiện release như source/SCM state, snapshot dependencies, biến đổi project versions, chạy kiểm thử/verify theo cấu hình, commit và tag source, rồi chuyển working copy sang next development version.
-- `release:perform` checkout một release tag và build/deploy theo release configuration.
+- `release:prepare` checks release preconditions such as source/SCM state and snapshot dependencies, transforms project versions, runs configured tests/verify, commits and tags source, and transitions the working copy to the next development version.
+- `release:perform` checks out a release tag and builds/deploys according to release configuration.
 
-Với unified multi-module có thể cấu hình tùy chọn:
+For unified multi-module builds, an optional configuration is:
 
 ~~~xml
 <plugin>
@@ -653,9 +653,9 @@ Với unified multi-module có thể cấu hình tùy chọn:
 </plugin>
 ~~~
 
-Đây là **mảnh plugin config tùy chọn**, không thuộc POM runnable của demo. `autoVersionSubmodules=true` giúp xử lý các child versions theo cùng release/development version của parent trong một release plan lockstep.
+This is an **optional plugin config snippet**, not part of the demo's runnable POM. `autoVersionSubmodules=true` handles child versions using the same release/development version as the parent in a lockstep release plan.
 
-Các lệnh là **tài liệu tham khảo**, không chạy tùy tiện trên repository có quyền publish:
+These commands are **for reference only**; do not run them carelessly on a repository with publish rights:
 
 ~~~bash
 mvn -B -ntp release:prepare -DdryRun=true
@@ -663,13 +663,13 @@ mvn -B -ntp release:prepare
 mvn -B -ntp release:perform
 ~~~
 
-Prepare thực tế có thể sửa POM/commit/tag; perform có thể deploy remote artifact. Dry run có thể sinh file tạm và cần review, nhưng không thực hiện SCM commit/tag thật theo semantics của plugin.
+Actual prepare can modify POMs/commit/tag; perform can deploy remote artifacts. A dry run may generate temporary files that need review, but it does not perform actual SCM commits/tags per plugin semantics.
 
-Maven Release Plugin thường kiểm SNAPSHOT dependencies, đặc biệt những dependency bên ngoài chưa thành release; không bỏ qua policy này chỉ để build xanh. Nếu nhóm đã dùng Versions Plugin + Git/CI publish tùy biến, không tự chạy Release Plugin tiếp như một bước máy móc gây double bump/tag.
+Maven Release Plugin typically checks SNAPSHOT dependencies, especially external ones not yet released; do not bypass this policy just to get a green build. If the team already uses Versions Plugin + custom Git/CI publishing, do not mechanically run Release Plugin afterward and cause a double bump/tag.
 
-## 22. Independent versions: lỗi project.version trong dependency
+## 22. Independent Versions: The project.version Error in Dependencies
 
-Mô hình độc lập:
+Independent model:
 
 ~~~text
 company-build-parent:3.2.0
@@ -678,7 +678,7 @@ hello-cli:5.0.0-SNAPSHOT
 hello-cli -> hello-api:2.1.0-SNAPSHOT
 ~~~
 
-Nếu CLI ghi:
+If CLI writes:
 
 ~~~xml
 <dependency>
@@ -688,9 +688,9 @@ Nếu CLI ghi:
 </dependency>
 ~~~
 
-thì Maven yêu cầu API `5.0.0-SNAPSHOT` vì đó là **version của CLI**, không phải `2.1.0-SNAPSHOT` của API.
+then Maven requests API `5.0.0-SNAPSHOT` because that is **CLI's version**, not API's `2.1.0-SNAPSHOT`.
 
-Cách quản lý phù hợp hơn trong independent release plan:
+A more suitable approach in an independent release plan:
 
 ~~~xml
 <properties>
@@ -706,11 +706,11 @@ Cách quản lý phù hợp hơn trong independent release plan:
 </dependencies>
 ~~~
 
-Đây chỉ là **mảnh minh họa chiến lược khác**; không thay POM runnable unified. Có thể dùng parent dependencyManagement hoặc BOM nếu tổ chức muốn quản lý versions tập trung. Reactor vẫn yêu cầu **dependency GAV chính xác**, dù modules cùng aggregator.
+This is merely an **illustrative snippet of another strategy**; do not replace the unified runnable POM with it. Parent dependencyManagement or a BOM can be used if the organization wants centralized version management. The reactor still requires **exact dependency GAVs**, even when modules share the same aggregator.
 
-## 23. CI-friendly versions trong Maven 3
+## 23. CI-Friendly Versions in Maven 3
 
-Maven 3 hỗ trợ đặc biệt các placeholders version:
+Maven 3 specially supports these version placeholders:
 
 ~~~text
 revision
@@ -718,7 +718,7 @@ sha1
 changelist
 ~~~
 
-Mảnh cấu hình **CI-friendly alternative**:
+**CI-friendly alternative** configuration snippet:
 
 ~~~xml
 <version>${revision}${changelist}</version>
@@ -728,13 +728,13 @@ Mảnh cấu hình **CI-friendly alternative**:
 </properties>
 ~~~
 
-Default effective version là `1.3.0-SNAPSHOT`. CI có thể build release hiệu lực bằng:
+The default effective version is `1.3.0-SNAPSHOT`. CI can build an effective release using:
 
 ~~~bash
 mvn -B -ntp -Drevision=1.3.0 -Dchangelist= clean verify
 ~~~
 
-Trong Maven 3 multi-module, child parent version có thể khai báo:
+In Maven 3 multi-module builds, a child parent version can declare:
 
 ~~~xml
 <parent>
@@ -745,15 +745,15 @@ Trong Maven 3 multi-module, child parent version có thể khai báo:
 </parent>
 ~~~
 
-Còn inter-module dependency dùng:
+And inter-module dependencies use:
 
 ~~~xml
 <version>${project.version}</version>
 ~~~
 
-Theo tài liệu CI Friendly Maven, không thay `${project.version}` bằng `${revision}` ở dependency inter-module một cách tùy tiện. Trong Maven 3, để **install/deploy published POM consumable**, tài liệu chính thức hướng dẫn dùng **Flatten Maven Plugin** để resolve CI-friendly placeholders, ví dụ với mode `resolveCiFriendliesOnly`.
+Per the Maven CI Friendly documentation, do not arbitrarily replace `${project.version}` with `${revision}` in inter-module dependencies. In Maven 3, to **install/deploy a consumable published POM**, the official documentation instructs using **Flatten Maven Plugin** to resolve CI-friendly placeholders, for example with mode `resolveCiFriendliesOnly`.
 
-Mảnh config tham khảo (không thuộc demo chính):
+Reference config snippet (not part of the main demo):
 
 ~~~xml
 <plugin>
@@ -779,11 +779,11 @@ Mảnh config tham khảo (không thuộc demo chính):
 </plugin>
 ~~~
 
-Khi dùng, phải cấu hình đúng parent/child inheritance, plugin lifecycle và xác minh published POM từ một consumer sạch. **Đừng coi build bằng `-Drevision` là đã phát hành release**, cũng không trộn một cách máy móc chiến lược CI-friendly với Versions/Release Plugin workflow. Maven 4 có thay đổi riêng về version resolution và subprojects; bài tập này dành cho Maven 3.
+When using it, you must properly configure parent/child inheritance and plugin lifecycle, and verify the published POM from a clean consumer. **Do not treat building with `-Drevision` as having published a release**, nor mechanically mix the CI-friendly strategy with the Versions/Release Plugin workflow. Maven 4 has its own changes regarding version resolution and subprojects; this exercise is targeted at Maven 3.
 
-## 24. External SNAPSHOT dependencies trong một release
+## 24. External SNAPSHOT Dependencies in a Release
 
-Dù tất cả modules trong reactor đã chuyển sang `1.3.0`:
+Even if all modules in the reactor have moved to `1.3.0`:
 
 ~~~text
 hello-cli:1.3.0
@@ -791,121 +791,121 @@ hello-cli:1.3.0
         └── org.example.common:utils:4.0.0-SNAPSHOT
 ~~~
 
-một **external SNAPSHOT** vẫn khiến build có thể tải bytes khác nhau trong các lần chạy khác nhau.
+an **external SNAPSHOT** still allows builds to download different bytes across different runs.
 
-Trước release cần review:
+Before releasing, review:
 
-- Direct project dependencies ở từng child.
-- Resolved transitive graph bằng Maven Dependency Plugin.
-- BOM và `dependencyManagement` versions.
-- Build plugin dependencies/extensions theo release policy.
-- Test-only snapshots nếu ảnh hưởng QA reproducibility.
-- Repo metadata, update policy và remote mirrors.
+- Direct project dependencies in each child.
+- Resolved transitive graph using Maven Dependency Plugin.
+- BOM and `dependencyManagement` versions.
+- Build plugin dependencies/extensions per release policy.
+- Test-only snapshots if they affect QA reproducibility.
+- Repo metadata, update policy, and remote mirrors.
 
-Lệnh:
+The command:
 
 ~~~bash
 mvn -B -ntp -pl :hello-cli org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ~~~
 
-giúp thấy dependency coordinates, nhưng **không tự xác nhận** binary đã ký hoặc reproducible. Nên lưu resolved artifact checksums và thông tin build provenance nếu cần audit.
+reveals dependency coordinates, but **does not verify** signed or reproducible binaries by itself. Record resolved artifact checksums and build provenance if auditing is required.
 
-## 25. Khi chạy child độc lập, cache dễ che version skew
+## 25. When Running a Child Standalone, Cache Easily Masks Version Skew
 
-Từ root:
+From the root:
 
 ~~~bash
 mvn -B -ntp -pl :hello-cli -am clean verify
 ~~~
 
-Maven có thể build API cùng CLI vì API là reactor dependency của CLI.
+Maven can build API alongside CLI because API is a reactor dependency of CLI.
 
-Nhưng khi vào riêng thư mục `hello-cli/` và chạy:
+However, when entering `hello-cli/` directly and running:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Maven không tự tạo full reactor từ root chỉ vì CLI có parent ở `../pom.xml`. Nếu local repo còn cached `hello-api:1.3.0-SNAPSHOT` cũ, CLI có thể dùng binary khác API source bạn vừa sửa; nếu không có artifact phù hợp, build có thể fail.
+Maven does not automatically assemble the full reactor from root just because CLI has a parent at `../pom.xml`. If the local repo still holds an old cached `hello-api:1.3.0-SNAPSHOT`, CLI may use a binary different from the API source you just edited; if no matching artifact exists, the build may fail.
 
-**Ưu tiên:** build từ aggregator root với `-pl/-am` hoặc có quy trình install/deploy rõ ràng. Không tin rằng `-U` tự compile source module bạn chưa chọn.
+**Preferred:** build from the aggregator root with `-pl/-am` or establish an explicit install/deploy workflow. Do not assume `-U` will compile source modules you did not select.
 
-## 26. Các lỗi thường gặp
+## 26. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| CLI vẫn dùng API `1.2.0-SNAPSHOT`. | Dependency version hard-code cũ. | Kiểm CLI POM và effective dependency tree. |
-| `Non-resolvable parent POM` sau bump. | Child parent refs hoặc relativePath còn version cũ/sai. | Sửa đúng GAV của parent. |
-| Root build pass, build riêng CLI fail. | API chưa có ở repository, không chạy `-am`. | Build từ root `-pl :hello-cli -am`. |
-| SNAPSHOT hôm nay khác hôm qua. | Remote timestamped SNAPSHOT mới. | Xem metadata, checksum, source SHA. |
-| `-U` không đổi API version. | Option update snapshots không sửa POM. | Đồng bộ dependency GAV bằng release/version policy. |
-| Offline build fail. | Thiếu cached artifact/plugin. | Bảo đảm cache hoặc chạy online qua repo đúng. |
-| `mvn install` pass, máy khác không resolve. | Local install không phải remote deploy. | Dùng release/snapshot repo theo chính sách. |
-| Remote từ chối deploy lại version release. | Release repo immutable. | Tăng version, không overwrite. |
-| `versions:set` chỉ đổi vài POM. | GAV matching/scope plugin khác kỳ vọng. | Review `git diff` và goal options. |
-| `versions:set clean verify` không thấy model mới. | Maven invocation không reload POM. | Chạy hai lệnh Maven riêng. |
-| Release Plugin yêu cầu SCM/tag. | Workflow SCM-integrated. | Config SCM và dùng dry run trước. |
-| Release bị chặn vì external snapshot. | Mutable dependency trái quality gate. | Chuyển sang release/giải quyết policy. |
-| Maven 3 CI-friendly deploy POM không consumable. | Chưa flatten version placeholders. | Flatten và test consumer sạch. |
-| Module A và CLI version khác nhau. | Có thể là independent versioning hợp lệ. | Kiểm chính sách và GAV, không ép bằng nhau máy móc. |
-| Java version khác Maven artifact version. | Hai hệ thống version độc lập. | Kiểm compiler/toolchain và GAV riêng. |
+| CLI still uses API `1.2.0-SNAPSHOT`. | Old hardcoded dependency version. | Inspect CLI POM and effective dependency tree. |
+| `Non-resolvable parent POM` after bump. | Child parent refs or relativePath still have old/wrong version. | Fix parent GAV properly. |
+| Root build passes, standalone CLI build fails. | API not in repository, `-am` not used. | Build from root with `-pl :hello-cli -am`. |
+| Today's SNAPSHOT differs from yesterday's. | Newer remote timestamped SNAPSHOT. | Inspect metadata, checksum, and source SHA. |
+| `-U` does not change API version. | Snapshot update option does not edit POM. | Align dependency GAV per release/version policy. |
+| Offline build fails. | Missing cached artifact/plugin. | Ensure cache is populated or run online against proper repo. |
+| `mvn install` passes, another machine cannot resolve. | Local install is not remote deploy. | Use release/snapshot repo per policy. |
+| Remote rejects redeploying release version. | Release repo is immutable. | Increment version; do not overwrite. |
+| `versions:set` only updates some POMs. | Plugin GAV matching/scope differs from expectation. | Review `git diff` and goal options. |
+| `versions:set clean verify` does not see new model. | Maven invocation does not reload POM. | Run two separate Maven commands. |
+| Release Plugin requires SCM/tag. | SCM-integrated workflow. | Configure SCM and use dry run first. |
+| Release blocked by external snapshot. | Mutable dependency violates quality gate. | Switch to release/resolve policy. |
+| Maven 3 CI-friendly deployed POM not consumable. | Version placeholders not flattened. | Flatten and test with a clean consumer. |
+| Module A and CLI versions differ. | May be valid independent versioning. | Check policy and GAV; do not force equality mechanically. |
+| Java version differs from Maven artifact version. | Two independent versioning systems. | Check compiler/toolchain and GAV separately. |
 
-**Thứ tự điều tra:** root + child effective versions → parent refs → internal GAV → reactor selection → local/remote metadata/cache → source tests và binaries → published POM/tag/checksum.
+**Investigation order:** root + child effective versions → parent refs → internal GAV → reactor selection → local/remote metadata/cache → source tests and binaries → published POM/tag/checksum.
 
-## 27. Checklist release/SNAPSHOT nhiều mô-đun
+## 27. Multi-Module Release/SNAPSHOT Checklist
 
-- [ ] Đã chọn **unified** hay **independent** versions và có lý do rõ.
-- [ ] Root parent và child effective versions đúng release plan.
-- [ ] Child `<parent><version>` trỏ đúng parent version.
-- [ ] Inter-module dependency GAV khớp producer artifact.
-- [ ] `${project.version}` chỉ được dùng cho producer và consumer cùng version.
-- [ ] Test và app runnable từ source trong một reactor build.
-- [ ] Build riêng modules dùng `-pl/-am` nếu cần upstream source.
-- [ ] `dependency:tree` và `help:evaluate` xác nhận graph/version.
-- [ ] External mutable SNAPSHOTs được kiểm trước release.
-- [ ] `-U`/offline/updatePolicy được hiểu đúng, không dùng để che POM mismatch.
-- [ ] Release repository có policy không overwrite.
-- [ ] Source tag, checksum, CI run ID và artifact version có thể truy vết.
-- [ ] `versions:set` được review với Git diff trước khi build tiếp.
-- [ ] Dùng Release Plugin thì hiểu prepare/perform và quyền SCM/deploy.
-- [ ] Maven 3 CI-friendly project được flatten thành published POM consumable.
-- [ ] Java/compiler/plugin versions không bị nhầm với project GAV.
-- [ ] Test consumer resolution từ local repository sạch khi publish ra bên ngoài.
-- [ ] Next development version được tăng sau khi release hoàn tất.
+- [ ] Chosen **unified** or **independent** versions with clear rationale.
+- [ ] Root parent and child effective versions match the release plan.
+- [ ] Child `<parent><version>` points to the correct parent version.
+- [ ] Inter-module dependency GAV matches the producer artifact.
+- [ ] `${project.version}` is only used when producer and consumer share the same version.
+- [ ] Tests and app are runnable from source in a single reactor build.
+- [ ] Module-specific builds use `-pl/-am` when upstream source is needed.
+- [ ] `dependency:tree` and `help:evaluate` confirm the graph/version.
+- [ ] Mutable external SNAPSHOTs are audited before release.
+- [ ] `-U`/offline/updatePolicy are properly understood and not used to mask POM mismatches.
+- [ ] Release repository has a no-overwrite policy.
+- [ ] Source tag, checksum, CI run ID, and artifact version are traceable.
+- [ ] `versions:set` is reviewed with Git diff before building further.
+- [ ] If using Release Plugin, prepare/perform and SCM/deploy permissions are understood.
+- [ ] Maven 3 CI-friendly projects are flattened into a consumable published POM.
+- [ ] Java/compiler/plugin versions are not confused with project GAV.
+- [ ] Consumer resolution is tested from a clean local repository when publishing externally.
+- [ ] Next development version is incremented after release completion.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-1. **`1.3.0-SNAPSHOT` và `1.3.0` có phải một Maven version?** Không; chúng là hai GAV khác nhau.
-2. **SNAPSHOT có bảo đảm nội dung bất biến?** Không; remote snapshot repository có thể công bố các timestamped builds mới.
-3. **Release có tự bất biến chỉ bằng việc bỏ SNAPSHOT?** Không; cần repository policy.
-4. **Chỉ thêm `<module>hello-api</module>` thì CLI tự import được API?** Không; cần dependency thật với đúng GAV.
-5. **Dùng `${project.version}` ở CLI dependency khi nào?** Khi API/CLI cùng effective version theo unified strategy.
-6. **API `2.1.0-SNAPSHOT` nhưng CLI `5.0.0-SNAPSHOT` có nên dùng `${project.version}` để tham chiếu API?** Không; phải dùng version của API.
-7. **Sau khi bump root POM, child parent refs có tự cập nhật trên disk?** Không nếu không dùng tool/sửa phù hợp; phải kiểm chúng.
-8. **`mvn install` có xuất bản lên remote repo không?** Không; chỉ local install.
-9. **Timestamped SNAPSHOT được resolve nhờ gì?** Maven repository metadata và resolver policy.
-10. **`-U` có đổi dependency version trong POM?** Không.
-11. **`versions:set` có tạo SCM tag và deploy remote release?** Không.
-12. **Vì sao tách `versions:set` và `verify` thành invocations riêng?** Vì Maven project model không tự reload sau khi plugin sửa POM.
-13. **`autoVersionSubmodules` thuộc plugin nào?** Maven Release Plugin.
-14. **CI-friendly Maven 3 có placeholders nào?** `revision`, `sha1`, `changelist`.
-15. **Vì sao CI-friendly Maven 3 cần xem Flatten Plugin khi deploy?** Để published POM có versions đã resolve, consumer đọc được.
-16. **Maven `maven.compiler.release=17` có quyết định SNAPSHOT/release không?** Không; đó là Java target.
-17. **Build xanh có đủ công bố release?** Không; còn versions, tests, repository policy và artifact provenance.
+1. **Are `1.3.0-SNAPSHOT` and `1.3.0` the same Maven version?** No; they are two distinct GAVs.
+2. **Does SNAPSHOT guarantee immutable contents?** No; a remote snapshot repository can publish newer timestamped builds.
+3. **Does a release become immutable merely by dropping SNAPSHOT?** No; repository policy is required.
+4. **Does simply adding `<module>hello-api</module>` allow CLI to import API?** No; an actual dependency with the right GAV is required.
+5. **When should `${project.version}` be used in the CLI dependency?** When API/CLI share the same effective version under a unified strategy.
+6. **If API is `2.1.0-SNAPSHOT` and CLI is `5.0.0-SNAPSHOT`, should `${project.version}` be used to reference API?** No; the API's version must be used.
+7. **After bumping the root POM, do child parent refs update automatically on disk?** Not without using an appropriate tool/edit; you must verify them.
+8. **Does `mvn install` publish to a remote repo?** No; it only installs locally.
+9. **How is a timestamped SNAPSHOT resolved?** Via Maven repository metadata and resolver policy.
+10. **Does `-U` change dependency versions in the POM?** No.
+11. **Does `versions:set` create an SCM tag and deploy a remote release?** No.
+12. **Why separate `versions:set` and `verify` into distinct invocations?** Because the Maven project model does not automatically reload after the plugin edits POMs.
+13. **Which plugin owns `autoVersionSubmodules`?** Maven Release Plugin.
+14. **Which placeholders exist in Maven 3 CI-friendly versions?** `revision`, `sha1`, `changelist`.
+15. **Why must Maven 3 CI-friendly builds consider Flatten Plugin when deploying?** So the published POM contains resolved versions that consumers can read.
+16. **Does Maven `maven.compiler.release=17` determine SNAPSHOT/release?** No; that is the Java target.
+17. **Is a green build enough to publish a release?** No; versions, tests, repository policy, and artifact provenance are also required.
 
-## 29. Tài liệu chính thức
+## 29. Official Documentation
 
-- [Apache Maven — Getting Started Guide](https://maven.apache.org/guides/getting-started/index.html) — ý nghĩa SNAPSHOT và artifact versions.
-- [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html) — reactor sort và `-pl/-am`.
+- [Apache Maven — Getting Started Guide](https://maven.apache.org/guides/getting-started/index.html) — meaning of SNAPSHOT and artifact versions.
+- [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html) — reactor sorting and `-pl/-am`.
 - [Apache Maven — Maven Metadata](https://maven.apache.org/repositories/metadata.html) — timestamped SNAPSHOT mapping.
-- [Apache Maven — POM Reference](https://maven.apache.org/pom.html) — version, parent, modules và dependency management.
-- [Apache Maven — Settings Reference](https://maven.apache.org/settings.html) — snapshot/release policies và updatePolicy.
+- [Apache Maven — POM Reference](https://maven.apache.org/pom.html) — version, parent, modules, and dependency management.
+- [Apache Maven — Settings Reference](https://maven.apache.org/settings.html) — snapshot/release policies and updatePolicy.
 - [Apache Maven — CI Friendly Versions](https://maven.apache.org/guides/mini/guide-maven-ci-friendly.html) — `revision`/`sha1`/`changelist`, multi-module, Flatten Plugin.
 - [MojoHaus — Versions Maven Plugin, versions:set](https://www.mojohaus.org/versions/versions-maven-plugin/set-mojo.html) — version-change goal options.
-- [MojoHaus — Versions Maven Plugin Usage](https://www.mojohaus.org/versions/versions-maven-plugin/usage.html) — backups và separate invocations.
-- [Apache Maven Release Plugin — Prepare Release](https://maven.apache.org/maven-release/maven-release-plugin/usage/prepare-release.html) — release prepare và autoVersionSubmodules.
+- [MojoHaus — Versions Maven Plugin Usage](https://www.mojohaus.org/versions/versions-maven-plugin/usage.html) — backups and separate invocations.
+- [Apache Maven Release Plugin — Prepare Release](https://maven.apache.org/maven-release/maven-release-plugin/usage/prepare-release.html) — release prepare and autoVersionSubmodules.
 - [Apache Maven Release Plugin — Introduction](https://maven.apache.org/components/maven-release/maven-release-plugin/) — release prepare/perform.
 - [Apache Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html) — resolved dependency graph.
 - [Apache Maven Help Plugin — help:evaluate](https://maven.apache.org/plugins/maven-help-plugin/evaluate-mojo.html) — effective child project versions.
 
-**Kết luận:** `-SNAPSHOT` là development version có thể được deploy nhiều lần với remote timestamped snapshots; release cần repository policy bất biến. Trong multi-module, kiểm version đồng bộ của parent/children và Maven dependency GAV; dùng reactor để build đúng source, Versions Plugin để đổi POM có review, Release Plugin cho quy trình SCM và Flatten Maven Plugin khi công bố Maven 3 CI-friendly versions. Đừng coi `BUILD SUCCESS` hoặc tên JAR là bằng chứng đủ cho một release đúng.
+**Conclusion:** `-SNAPSHOT` is a development version that can be deployed multiple times with remote timestamped snapshots; releases require an immutable repository policy. In multi-module builds, verify synchronized parent/children versions and Maven dependency GAVs; use the reactor to build from source properly, Versions Plugin for reviewed POM edits, Release Plugin for SCM workflows, and Flatten Maven Plugin when publishing Maven 3 CI-friendly versions. Never treat `BUILD SUCCESS` or a JAR filename as sufficient proof of a valid release.

@@ -1,24 +1,24 @@
-﻿# Các lớp của một DSL
+﻿# Layers of a DSL
 
-Ngôn ngữ miền chuyên biệt (Domain-Specific Language, DSL) được xây dựng để người dùng mô tả một nhóm công việc trong một miền cụ thể. Để một mô tả DSL có thể đi từ văn bản người dùng viết đến hành vi có ý nghĩa, hệ thống cần nhiều thành phần phối hợp: nhận diện cú pháp, hiểu khái niệm miền, kiểm tra quy tắc, xác định cách thực thi và kết nối với môi trường bên ngoài. Có thể tổ chức các thành phần đó thành những lớp với trách nhiệm và giao diện rõ ràng.
+A Domain-Specific Language (DSL) is built so users can describe a group of tasks within a specific domain. For a DSL description to move from user-written text to meaningful behavior, the system needs multiple coordinating components: recognizing syntax, understanding domain concepts, checking rules, determining how to execute, and connecting with the external environment. Those components can be organized into layers with clear responsibilities and interfaces.
 
-Kiến trúc phân lớp giúp tách câu hỏi “người dùng viết gì”, “mô tả đó có ý nghĩa gì” và “hệ thống thực hiện nó như thế nào”. Nhờ vậy, nhóm phát triển có thể thay đổi cú pháp mà ít ảnh hưởng đến logic miền, thêm một nền tảng thực thi mới mà không phải viết lại toàn bộ ngôn ngữ, hoặc cải thiện công cụ hỗ trợ mà không làm thay đổi ngữ nghĩa chương trình.
+A layered architecture helps separate the questions of "what the user writes", "what that description means", and "how the system carries it out". As a result, the development team can change syntax with minimal impact on domain logic, add a new execution platform without rewriting the entire language, or improve tooling without changing program semantics.
 
-## 1. Nhìn tổng thể kiến trúc DSL
+## 1. Overview of DSL Architecture
 
-Một DSL thường có thể được phân chia thành các lớp chính sau:
+A DSL can typically be divided into the following main layers:
 
-1. **Lớp ngôn ngữ bề mặt:** quy định cách người dùng viết chương trình, bao gồm từ khóa, biểu thức và cấu trúc cú pháp.
-2. **Lớp phân tích:** đọc văn bản, kiểm tra cấu trúc và chuyển nó thành biểu diễn có cấu trúc như cây cú pháp trừu tượng.
-3. **Lớp ngữ nghĩa và mô hình miền:** xác định ý nghĩa của các cấu trúc, liên kết tên với khái niệm miền, kiểm tra kiểu và quy tắc nghiệp vụ.
-4. **Lớp biểu diễn trung gian:** chuẩn hóa chương trình thành mô hình ổn định hơn để phân tích, tối ưu hoặc chuyển đổi.
-5. **Lớp thực thi hoặc sinh mã:** diễn giải mô hình, biên dịch thành mã khác hoặc tạo cấu hình cho một nền tảng.
-6. **Lớp tích hợp và môi trường:** kết nối DSL với ứng dụng chủ, dữ liệu, dịch vụ, hệ điều hành hoặc nền tảng đích.
-7. **Lớp công cụ phát triển:** hỗ trợ soạn thảo, gợi ý, định dạng, kiểm tra và giải thích lỗi.
+1. **Surface language layer:** defines how users write programs, including keywords, expressions, and syntactic structures.
+2. **Parsing layer:** reads text, checks structure, and converts it into a structured representation such as an abstract syntax tree.
+3. **Semantic and domain model layer:** determines the meaning of constructs, binds names to domain concepts, and checks types and business rules.
+4. **Intermediate representation layer:** normalizes the program into a more stable model for analysis, optimization, or transformation.
+5. **Execution or code generation layer:** interprets the model, compiles it into another language, or generates configuration for a platform.
+6. **Integration and environment layer:** connects the DSL with the host application, data, services, operating system, or target platform.
+7. **Developer tooling layer:** supports editing, completion, formatting, validation, and error explanation.
 
-Không phải DSL nào cũng triển khai từng lớp thành một module riêng. Một DSL nhỏ có thể kết hợp parser và kiểm tra ngữ nghĩa trong một thư viện. Một nền tảng lớn có thể tách từng lớp thành dịch vụ hoặc gói độc lập. Điều quan trọng là trách nhiệm của từng phần được xác định rõ, để thay đổi ở một phần không tạo ra tác động dây chuyền khó kiểm soát.
+Not every DSL implements each layer as a separate module. A small DSL may combine the parser and semantic checks in a single library. A large platform may separate each layer into independent services or packages. What matters is that the responsibility of each part is clearly defined, so a change in one part does not create an uncontrollable ripple effect.
 
-Sơ đồ dưới đây thể hiện một luồng xử lý phổ biến:
+The diagram below illustrates a common processing flow:
 
 ```mermaid
 flowchart TD
@@ -34,13 +34,13 @@ flowchart TD
     F --> I
 ```
 
-Các mũi tên mô tả luồng dữ liệu chính. Thông báo lỗi có thể được tạo ở nhiều giai đoạn, không chỉ ở parser. Công cụ soạn thảo cũng có thể gọi parser và phân tích ngữ nghĩa từng phần để cung cấp phản hồi khi người dùng đang viết.
+The arrows describe the main data flow. Error messages can be produced at multiple stages, not only in the parser. Editing tools can also invoke the parser and partial semantic analysis to provide feedback while the user is writing.
 
-## 2. Lớp ngôn ngữ bề mặt
+## 2. Surface Language Layer
 
-Lớp ngôn ngữ bề mặt (surface language) là phần người dùng nhìn thấy và trực tiếp viết. Nó xác định từ vựng, quy tắc cú pháp và phong cách diễn đạt của DSL. Mục tiêu của lớp này là giúp người dùng mô tả công việc bằng khái niệm gần với miền, đồng thời giữ cho chương trình nhất quán và dễ đọc.
+The surface language layer is the part users see and write directly. It defines the vocabulary, syntactic rules, and expressive style of the DSL. The goal of this layer is to help users describe work using concepts close to the domain while keeping programs consistent and readable.
 
-Ví dụ một DSL triển khai dịch vụ có thể dùng cú pháp:
+For example, a service deployment DSL might use the syntax:
 
 ```text
 service "catalog" {
@@ -50,53 +50,53 @@ service "catalog" {
 }
 ```
 
-Người viết tập trung vào các khái niệm `service`, `image`, `replicas` và `port`. Họ không cần khai báo cách tạo socket, khởi chạy tiến trình hay gọi API của nền tảng triển khai. Những chi tiết đó thuộc các lớp phía sau.
+The author focuses on the concepts `service`, `image`, `replicas`, and `port`. They do not need to declare how to create sockets, start processes, or call APIs of the deployment platform. Those details belong to the layers behind it.
 
-Khi thiết kế lớp bề mặt, cần quyết định:
+When designing the surface layer, it is necessary to decide:
 
-- Từ khóa và tên định danh nào thuộc ngôn ngữ?
-- Giá trị, biểu thức và phép toán được viết theo quy tắc nào?
-- Khối lệnh, danh sách và cấu trúc lồng nhau được biểu diễn ra sao?
-- Có cho phép chú thích, macro hoặc phần mở rộng cú pháp không?
-- Người dùng miền có thể đọc và hiểu chương trình mà không phải biết chi tiết triển khai đến mức nào?
+- Which keywords and identifiers belong to the language?
+- By what rules are values, expressions, and operations written?
+- How are blocks, lists, and nested structures represented?
+- Are comments, macros, or syntax extensions allowed?
+- To what extent can domain users read and understand the program without knowing implementation details?
 
-Một cú pháp tốt không nhất thiết phải giống ngôn ngữ tự nhiên hoàn toàn. Cú pháp cần đủ gần với tư duy miền để dễ hiểu, nhưng vẫn đủ chính xác để parser có thể nhận diện và công cụ có thể đưa ra thông báo lỗi rõ ràng.
+A good syntax does not have to look completely like natural language. The syntax needs to be close enough to domain thinking to be easy to understand, yet precise enough for the parser to recognize and for tools to produce clear error messages.
 
-## 3. Lớp phân tích cú pháp
+## 3. Parsing Layer
 
-Lớp phân tích (front end hoặc parsing layer) tiếp nhận văn bản DSL và xác định cấu trúc của nó. Nhiều hệ thống chia lớp này thành phân tích từ vựng và phân tích cú pháp.
+The parsing layer (front end) receives DSL text and determines its structure. Many systems divide this layer into lexical analysis and syntactic parsing.
 
-### 3.1. Phân tích từ vựng
+### 3.1. Lexical Analysis
 
-Bộ phân tích từ vựng (lexer hoặc tokenizer) đọc chuỗi ký tự và nhóm chúng thành các token, chẳng hạn từ khóa, tên định danh, số, chuỗi ký tự, toán tử và dấu phân cách.
+The lexical analyzer (lexer or tokenizer) reads a character stream and groups characters into tokens, such as keywords, identifiers, numbers, strings, operators, and delimiters.
 
-Với biểu thức:
+For the expression:
 
 ```text
 replicas = 3 + 1
 ```
 
-Lexer có thể tạo ra chuỗi token gồm `IDENTIFIER(replicas)`, `EQUALS`, `NUMBER(3)`, `PLUS` và `NUMBER(1)`. Lexer cũng xử lý khoảng trắng, chú thích và các quy tắc nhận diện chuỗi.
+The lexer can produce a token stream consisting of `IDENTIFIER(replicas)`, `EQUALS`, `NUMBER(3)`, `PLUS`, and `NUMBER(1)`. The lexer also handles whitespace, comments, and string recognition rules.
 
-### 3.2. Phân tích cú pháp
+### 3.2. Syntactic Parsing
 
-Bộ phân tích cú pháp (parser) nhận các token và kiểm tra chúng có tuân theo ngữ pháp DSL hay không. Kết quả thường là cây cú pháp trừu tượng (Abstract Syntax Tree, AST), biểu diễn cấu trúc chương trình mà không cần giữ lại mọi chi tiết trình bày.
+The parser receives tokens and checks whether they conform to the DSL grammar. The result is usually an Abstract Syntax Tree (AST), which represents program structure without retaining every formatting detail.
 
-Ví dụ, đoạn `replicas = 3 + 1` có thể tạo ra một nút gán với vế trái là tên `replicas` và vế phải là nút cộng gồm hai giá trị số. AST cho phép các lớp tiếp theo thao tác trên cấu trúc thay vì phải đọc lại chuỗi văn bản.
+For example, the snippet `replicas = 3 + 1` can produce an assignment node whose left-hand side is the name `replicas` and whose right-hand side is an addition node containing two numeric values. The AST allows subsequent layers to operate on structure rather than re-reading raw text.
 
-Parser cần phát hiện lỗi như thiếu dấu đóng khối, dùng toán tử sai vị trí hoặc đặt một khai báo ở nơi ngữ pháp không cho phép. Một parser hữu ích nên giữ thông tin vị trí nguồn (source location) của các nút để thông báo lỗi có thể chỉ đúng dòng và cột.
+The parser needs to detect errors such as missing closing braces, operators in invalid positions, or declarations placed where the grammar does not allow them. A useful parser should retain source location information on nodes so error messages can point to the exact line and column.
 
-### 3.3. AST không phải là toàn bộ ý nghĩa
+### 3.3. The AST Is Not the Whole Meaning
 
-AST cho biết chương trình có cấu trúc cú pháp nào, nhưng chưa chắc đã xác định chương trình có hợp lệ trong miền hay không. Ví dụ, `replicas = -2` có thể tạo ra AST hợp lệ nếu ngữ pháp cho phép số âm. Quy tắc miền có thể yêu cầu số bản sao không âm hoặc phải lớn hơn không. Việc kiểm tra đó thuộc lớp ngữ nghĩa.
+The AST tells us what syntactic structure a program has, but does not necessarily determine whether the program is valid in the domain. For example, `replicas = -2` can produce a valid AST if the grammar allows negative numbers. Domain rules may require the replica count to be non-negative or greater than zero. That check belongs to the semantic layer.
 
-Tách AST khỏi ngữ nghĩa giúp parser tập trung vào cấu trúc văn bản. Cùng một AST có thể được phân tích theo nhiều chính sách hoặc được chuyển sang các backend khác nhau, miễn là ngữ nghĩa DSL được giữ nhất quán.
+Separating the AST from semantics lets the parser focus on text structure. The same AST can be analyzed under multiple policies or lowered to different backends, provided that DSL semantics remain consistent.
 
-## 4. Lớp ngữ nghĩa và mô hình miền
+## 4. Semantic and Domain Model Layer
 
-Lớp ngữ nghĩa (semantic layer) xác định ý nghĩa của cấu trúc cú pháp trong miền. Nó liên kết tên định danh với đối tượng, kiểm tra kiểu, áp dụng quy tắc nghiệp vụ và xác nhận các quan hệ giữa những thành phần trong chương trình.
+The semantic layer determines the meaning of syntactic constructs within the domain. It binds identifiers to objects, checks types, applies business rules, and validates relationships between components in the program.
 
-Ví dụ, với khai báo:
+For example, given the declaration:
 
 ```text
 service "catalog" {
@@ -105,129 +105,129 @@ service "catalog" {
 }
 ```
 
-Lớp ngữ nghĩa có thể kiểm tra rằng:
+The semantic layer can check that:
 
-- `service` là một loại đối tượng được DSL hỗ trợ.
-- Tên `catalog` không bị trùng trong phạm vi yêu cầu duy nhất.
-- `replicas` nhận một số nguyên trong giới hạn cho phép.
-- `port` là số nguyên thuộc miền cổng hợp lệ.
-- Những trường bắt buộc khác đã được khai báo hoặc có giá trị mặc định.
+- `service` is an object type supported by the DSL.
+- The name `catalog` is not duplicated within the scope where uniqueness is required.
+- `replicas` accepts an integer within the allowed range.
+- `port` is an integer within the valid port range.
+- Other required fields have been declared or have default values.
 
-Lớp này thường cần một mô hình miền (domain model) thể hiện các khái niệm như dịch vụ, tài nguyên, chính sách, trạng thái hoặc quy tắc. Mô hình miền giúp chuyển cấu trúc cú pháp thành các đối tượng có ý nghĩa, chẳng hạn `ServiceDefinition` với thuộc tính `replicaCount` và `containerImage`.
+This layer often needs a domain model representing concepts such as services, resources, policies, states, or rules. The domain model helps transform syntactic structures into meaningful objects, such as `ServiceDefinition` with properties `replicaCount` and `containerImage`.
 
-### 4.1. Phân giải tên và phạm vi
+### 4.1. Name Resolution and Scope
 
-Phân giải tên (name resolution) xác định một tên trong chương trình tham chiếu đến khai báo nào. DSL có thể có phạm vi toàn cục, phạm vi khối, module hoặc namespace. Nếu một quy tắc tham chiếu đến dịch vụ `catalog`, hệ thống phải tìm được khai báo tương ứng và báo lỗi nếu không tồn tại hoặc có nhiều khai báo mơ hồ.
+Name resolution determines which declaration a name in the program refers to. A DSL may have global scope, block scope, modules, or namespaces. If a rule references the service `catalog`, the system must find the corresponding declaration and report an error if it does not exist or if multiple ambiguous declarations exist.
 
-### 4.2. Kiểm tra kiểu
+### 4.2. Type Checking
 
-Hệ thống kiểu (type system) quy định kiểu dữ liệu nào được sử dụng ở từng vị trí và phép toán nào hợp lệ. Ví dụ, không nên cộng trực tiếp một giá trị tiền tệ với một thời điểm. Với DSL nghiệp vụ, kiểu có thể bao gồm kiểu miền như `Money`, `Date`, `Duration`, `EmailAddress` hoặc `CustomerId`, thay vì chỉ dùng số và chuỗi tổng quát.
+The type system specifies which data types may be used in each position and which operations are valid. For example, a monetary value should not be added directly to a point in time. In a business DSL, types may include domain types such as `Money`, `Date`, `Duration`, `EmailAddress`, or `CustomerId`, rather than using only general numbers and strings.
 
-Kiểm tra kiểu có thể phát hiện lỗi trước khi thực thi, giảm tình huống chương trình chạy một phần rồi mới thất bại vì dữ liệu không phù hợp.
+Type checking can detect errors before execution, reducing cases where a program runs partially and then fails because of incompatible data.
 
-### 4.3. Kiểm tra quy tắc miền
+### 4.3. Domain Rule Checking
 
-Ngoài kiểu dữ liệu, lớp ngữ nghĩa kiểm tra bất biến và điều kiện nghiệp vụ. Ví dụ, một dịch vụ công khai phải khai báo cổng, một quy trình không được tham chiếu đến trạng thái chưa định nghĩa, hoặc một quy tắc chiết khấu không được có mức giảm vượt giới hạn chính sách.
+In addition to data types, the semantic layer checks invariants and business conditions. For example, a public service must declare a port, a workflow must not reference an undefined state, or a discount rule must not have a discount rate exceeding policy limits.
 
-Cần phân biệt lỗi ngữ nghĩa tĩnh với điều kiện chỉ có thể xác định khi chạy. Một tham chiếu đến tên không tồn tại thường có thể phát hiện ngay khi phân tích. Việc một tài khoản có đủ số dư tại thời điểm giao dịch lại phụ thuộc vào dữ liệu thực tế và thường cần kiểm tra trong runtime.
+It is important to distinguish static semantic errors from conditions that can only be determined at runtime. A reference to a nonexistent name can usually be detected during analysis. Whether an account has sufficient balance at transaction time depends on actual data and usually needs to be checked at runtime.
 
-## 5. Lớp biểu diễn trung gian
+## 5. Intermediate Representation Layer
 
-Biểu diễn trung gian (Intermediate Representation, IR) là mô hình có cấu trúc được tạo ra sau khi chương trình đã được phân tích và hiểu về mặt ngữ nghĩa. IR có thể đơn giản hơn AST, ít phụ thuộc vào cách người dùng viết cú pháp và thuận tiện cho việc tối ưu hoặc chuyển đổi.
+An Intermediate Representation (IR) is a structured model created after a program has been parsed and semantically understood. An IR can be simpler than an AST, less dependent on how the user wrote the syntax, and convenient for optimization or transformation.
 
-Ví dụ, người dùng có thể viết một biểu thức ngắn:
+For example, a user may write a short expression:
 
 ```text
 replicas = 2 + 1
 ```
 
-Sau khi phân tích và kiểm tra kiểu, IR có thể lưu thuộc tính `replicaCount` với biểu thức số học đã được chuẩn hóa. Một DSL khác có thể cho phép cú pháp khai báo hoặc cú pháp dạng bảng nhưng cùng chuyển về một IR thống nhất.
+After analysis and type checking, the IR can store the `replicaCount` property with a normalized arithmetic expression. Another DSL might allow either declarative syntax or tabular syntax while lowering both into a single unified IR.
 
-IR hữu ích khi DSL có nhiều cú pháp bề mặt hoặc nhiều nền tảng đích. Front end chịu trách nhiệm chuyển từng kiểu cú pháp sang IR; backend chỉ cần xử lý IR. Nhờ đó, thêm một cú pháp mới không nhất thiết đòi hỏi viết lại toàn bộ backend.
+An IR is useful when a DSL has multiple surface syntaxes or multiple target platforms. The front end is responsible for translating each syntax style into the IR; the backend only needs to process the IR. As a result, adding a new syntax does not necessarily require rewriting the entire backend.
 
-Một IR tốt cần:
+A good IR needs to:
 
-- Biểu diễn đủ thông tin ngữ nghĩa cần thiết cho việc thực thi.
-- Có cấu trúc ổn định, không phụ thuộc quá nhiều vào cách trình bày văn bản.
-- Giữ nguồn gốc vị trí để có thể liên kết lỗi backend với dòng trong tệp DSL.
-- Có phiên bản hoặc quy tắc tương thích nếu được lưu hoặc trao đổi giữa các thành phần.
-- Không đưa vào những chi tiết triển khai không cần thiết ở cấp mô hình miền.
+- Represent sufficient semantic information required for execution.
+- Have a stable structure that does not depend heavily on text formatting.
+- Preserve source origin so backend errors can be linked back to lines in the DSL file.
+- Have versioning or compatibility rules if stored or exchanged between components.
+- Avoid introducing unnecessary implementation details at the domain model level.
 
-Không phải DSL nhỏ nào cũng cần IR riêng. Nếu AST đã đủ rõ, ổn định và phù hợp cho runtime, có thể dùng trực tiếp AST đã được kiểm tra. IR trở nên hữu ích khi cần nhiều backend, tối ưu hóa, phân tích sâu hoặc tách front end khỏi runtime.
+Not every small DSL needs a separate IR. If the AST is already clear, stable, and suitable for the runtime, the validated AST can be used directly. An IR becomes useful when multiple backends, optimization, deep analysis, or decoupling the front end from the runtime are needed.
 
-## 6. Lớp thực thi và sinh mã
+## 6. Execution and Code Generation Layer
 
-Sau khi chương trình được phân tích và xác nhận hợp lệ, hệ thống cần biến mô hình thành hành vi. Lớp thực thi (execution layer) hoặc lớp backend có thể dùng một trong các cách sau.
+Once a program is parsed and validated, the system must turn the model into behavior. The execution layer (or backend layer) can use one of the following approaches.
 
-### 6.1. Thông dịch
+### 6.1. Interpretation
 
-Bộ thông dịch (interpreter) duyệt AST hoặc IR và thực hiện từng thao tác theo ngữ nghĩa DSL. Cách này phù hợp khi muốn chạy chương trình trực tiếp, xây dựng nhanh hoặc hỗ trợ môi trường tương tác.
+An interpreter traverses the AST or IR and performs each operation according to the DSL semantics. This approach fits when you want to run programs directly, build quickly, or support an interactive environment.
 
-Ví dụ, một DSL tính giá có thể đọc quy tắc chiết khấu trong IR, lấy dữ liệu đơn hàng từ ngữ cảnh và tính ra giá cuối cùng. Interpreter cần quản lý môi trường thực thi, giá trị, lỗi và giới hạn tài nguyên.
+For example, a pricing DSL can read discount rules from the IR, retrieve order data from the context, and compute the final price. The interpreter needs to manage the execution environment, values, errors, and resource limits.
 
-### 6.2. Biên dịch thành mã khác
+### 6.2. Compilation to Another Language
 
-Compiler chuyển DSL thành mã của một ngôn ngữ hoặc định dạng khác. Ví dụ, DSL truy vấn có thể được biên dịch thành SQL; DSL giao diện có thể sinh mã HTML/CSS; DSL triển khai có thể sinh cấu hình cho nền tảng điều phối container.
+A compiler translates the DSL into code of another language or format. For example, a query DSL can be compiled into SQL; a UI DSL can generate HTML/CSS; a deployment DSL can generate configuration for a container orchestration platform.
 
-Biên dịch có thể giúp tận dụng runtime và công cụ sẵn có của nền tảng đích. Tuy nhiên, backend phải bảo toàn ngữ nghĩa DSL. Nếu hai nền tảng có khả năng khác nhau, compiler cần báo rõ tính năng nào không được hỗ trợ hoặc cần cách ánh xạ thay thế.
+Compilation makes it possible to leverage existing runtimes and tooling of the target platform. However, the backend must preserve DSL semantics. If two platforms have different capabilities, the compiler must clearly report which features are unsupported or require alternative mappings.
 
-### 6.3. Sinh cấu hình hoặc kế hoạch thực thi
+### 6.3. Generating Configuration or Execution Plans
 
-Một DSL khai báo có thể không sinh mã chương trình mà sinh một kế hoạch hoặc cấu hình. Ví dụ, mô tả quy trình dữ liệu có thể được chuyển thành DAG (Directed Acyclic Graph) gồm các bước và quan hệ phụ thuộc. Bộ lập lịch hoặc runtime của nền tảng sẽ thực hiện kế hoạch đó.
+A declarative DSL might not generate program code, but rather a plan or configuration. For example, a data pipeline description can be transformed into a DAG (Directed Acyclic Graph) consisting of steps and dependencies. The platform's scheduler or runtime will execute that plan.
 
-### 6.4. Tách ngữ nghĩa khỏi backend
+### 6.4. Separating Semantics from Backends
 
-Một DSL có thể hỗ trợ nhiều backend: chạy mô phỏng cục bộ, tạo SQL cho nhiều hệ quản trị cơ sở dữ liệu hoặc sinh cấu hình cho nhiều môi trường triển khai. Lớp ngữ nghĩa cần xác định ý nghĩa chung; mỗi backend chịu trách nhiệm ánh xạ ý nghĩa đó sang khả năng của nền tảng đích.
+A DSL can support multiple backends: running local simulations, generating SQL for multiple database management systems, or generating configuration for multiple deployment environments. The semantic layer needs to define the common meaning; each backend is responsible for mapping that meaning to the capabilities of the target platform.
 
-Nếu một backend không thể thực hiện một cấu trúc, nó nên phát sinh lỗi hoặc cảnh báo có vị trí nguồn rõ ràng. Không nên âm thầm bỏ qua cấu trúc vì kết quả chạy có thể khác với điều người dùng mong đợi.
+If a backend cannot execute a construct, it should emit an error or warning with a clear source location. Constructs should not be silently ignored, because the runtime outcome may differ from what the user expects.
 
-## 7. Lớp tích hợp và môi trường thực thi
+## 7. Integration and Execution Environment Layer
 
-Lớp tích hợp (integration layer) kết nối DSL với những thành phần mà nó cần để hoàn thành công việc. Các thành phần đó có thể là ngôn ngữ chủ, thư viện, cơ sở dữ liệu, dịch vụ mạng, hệ điều hành hoặc nền tảng triển khai.
+The integration layer connects the DSL with the components it needs to complete its work. Those components may be a host language, libraries, databases, network services, the operating system, or a deployment platform.
 
-Ví dụ, một DSL quy tắc nghiệp vụ có thể nhận đối tượng đơn hàng từ ứng dụng Java, đánh giá quy tắc và trả về quyết định. Ứng dụng chủ chịu trách nhiệm lấy dữ liệu, gọi DSL và thực hiện hành động như lưu đơn hàng hoặc gửi thông báo.
+For example, a business rules DSL may receive an order object from a Java application, evaluate rules, and return a decision. The host application is responsible for fetching data, invoking the DSL, and performing actions such as saving the order or sending notifications.
 
-Hợp đồng tích hợp cần làm rõ:
+The integration contract should clarify:
 
-- Dữ liệu đầu vào và kết quả đầu ra có cấu trúc gì?
-- Kiểu dữ liệu miền được chuyển đổi sang kiểu của ngôn ngữ chủ ra sao?
-- Lỗi phân tích, lỗi nghiệp vụ và lỗi runtime được biểu diễn thế nào?
-- Thành phần nào quản lý giao dịch, tài nguyên và quyền truy cập?
-- Hiệu ứng phụ nào được phép và cách xử lý khi chúng thất bại?
-- Có thể hủy, giới hạn thời gian hoặc giới hạn tài nguyên khi thực thi không?
+- What structure do the input data and output results have?
+- How are domain data types converted to host-language types?
+- How are parsing errors, business errors, and runtime errors represented?
+- Which component manages transactions, resources, and access permissions?
+- Which side effects are allowed, and how are failures handled?
+- Can execution be cancelled, time-bounded, or resource-bounded?
 
-Một lớp tích hợp được thiết kế tốt giúp DSL tập trung vào miền. DSL có thể đưa ra quyết định hoặc tạo kế hoạch, còn ứng dụng chủ thực hiện các công việc chung như quản lý vòng đời, giao tiếp mạng, xác thực người dùng hoặc ghi dữ liệu.
+A well-designed integration layer lets the DSL focus on the domain. The DSL can make decisions or produce plans, while the host application handles general tasks such as lifecycle management, network communication, user authentication, or persisting data.
 
-## 8. Lớp công cụ phát triển và chẩn đoán
+## 8. Developer Tooling and Diagnostics Layer
 
-DSL không chỉ gồm ngữ pháp và runtime. Người dùng còn cần công cụ để viết, hiểu và sửa chương trình. Lớp công cụ có thể bao gồm trình soạn thảo, định dạng mã, kiểm tra tĩnh, gợi ý hoàn thành, điều hướng đến khai báo và tài liệu tham chiếu.
+A DSL consists of more than grammar and runtime. Users also need tools to write, understand, and fix programs. The tooling layer may include an editor, code formatter, static checks, auto-completion, go-to-definition navigation, and reference documentation.
 
-### 8.1. Thông báo lỗi
+### 8.1. Error Messages
 
-Lỗi có thể xuất hiện ở nhiều lớp:
+Errors can occur at multiple layers:
 
-| Lớp | Ví dụ lỗi | Thông tin nên cung cấp |
+| Layer | Example error | Information that should be provided |
 |---|---|---|
-| Lexer/parser | Thiếu dấu đóng khối | Vị trí, token mong đợi và đoạn mã liên quan |
-| Phân giải tên | Tham chiếu đến dịch vụ chưa khai báo | Tên không tìm thấy và phạm vi tra cứu |
-| Kiểu/ngữ nghĩa | Gán chuỗi cho trường cần số nguyên | Kiểu mong đợi, kiểu nhận được và vị trí |
-| Backend | Tính năng không hỗ trợ trên nền tảng đích | Tính năng, backend và cách xử lý khả thi |
-| Runtime | Thiếu dữ liệu bắt buộc khi đánh giá | Quy tắc, dữ liệu thiếu và ngữ cảnh thực thi |
-| Tích hợp | Dịch vụ bên ngoài không phản hồi | Thành phần lỗi, loại lỗi và khả năng thử lại |
+| Lexer/parser | Missing closing brace | Location, expected token, and relevant code snippet |
+| Name resolution | Reference to an undeclared service | Name not found and lookup scope |
+| Type/semantics | Assigning a string to a field requiring an integer | Expected type, actual type, and location |
+| Backend | Unsupported feature on target platform | Feature, backend, and possible workarounds |
+| Runtime | Missing required data during evaluation | Rule, missing data, and execution context |
+| Integration | External service not responding | Failing component, error type, and retryability |
 
-Thông báo “chương trình không hợp lệ” thường không đủ để người dùng tự sửa. Thông báo nên chỉ rõ nguyên nhân, vị trí và gợi ý phù hợp. Nếu lỗi phát sinh trong IR hoặc backend, thông tin nguồn cần được giữ lại từ các lớp trước để liên kết lỗi với đoạn DSL ban đầu.
+An "invalid program" message is usually not enough for users to fix the issue themselves. Messages should clearly state the cause, location, and appropriate hints. If an error occurs in the IR or backend, source information should be preserved from earlier layers to link the error back to the original DSL snippet.
 
-### 8.2. Hỗ trợ trong trình soạn thảo
+### 8.2. Editor Support
 
-Parser và mô hình ngữ nghĩa có thể được dùng để cung cấp tô màu cú pháp, gợi ý tên trường, hoàn thành từ khóa và hiển thị kiểu dữ liệu. Nếu DSL hỗ trợ phân tích từng phần, công cụ có thể đưa ra phản hồi ngay khi tài liệu chưa hoàn chỉnh.
+The parser and semantic model can be used to provide syntax highlighting, field name suggestions, keyword completion, and data type display. If the DSL supports partial parsing, tools can provide feedback even when the document is incomplete.
 
-### 8.3. Tài liệu và định dạng
+### 8.3. Documentation and Formatting
 
-Formatter giúp chương trình tuân theo một phong cách trình bày thống nhất. Tài liệu tham chiếu nên mô tả cú pháp, kiểu, ý nghĩa của từng cấu trúc và các giới hạn của backend. Ví dụ mẫu cần có thể chạy hoặc được kiểm tra tự động để tránh tài liệu lệch khỏi hành vi thực tế.
+A formatter helps programs follow a consistent presentation style. Reference documentation should describe the syntax, types, meaning of each construct, and backend limitations. Examples should be runnable or automatically tested to prevent documentation from drifting away from actual behavior.
 
-## 9. Ví dụ luồng qua các lớp
+## 9. Example Flow Through the Layers
 
-Giả sử một DSL mô tả quy tắc miễn phí vận chuyển:
+Suppose a DSL describes a free-shipping rule:
 
 ```text
 rule "free-shipping" {
@@ -236,70 +236,70 @@ rule "free-shipping" {
 }
 ```
 
-Cùng một đoạn mã được xử lý qua các lớp như sau:
+The same snippet is processed through the layers as follows:
 
-1. **Ngôn ngữ bề mặt:** người dùng viết `rule`, `when`, `then`, tên trường và giá trị tiền tệ.
-2. **Lexer:** nhận diện từ khóa, định danh, toán tử so sánh và literal tiền tệ.
-3. **Parser:** tạo AST gồm khai báo quy tắc, điều kiện so sánh và phép gán kết quả.
-4. **Phân tích ngữ nghĩa:** xác nhận `order.total` và `order.shippingFee` tồn tại, cả hai có kiểu tiền tệ tương thích, và đơn vị tiền tệ được xác định.
-5. **IR:** chuẩn hóa quy tắc thành một điều kiện trên tổng đơn hàng và một hành động cập nhật phí vận chuyển.
-6. **Backend/runtime:** đánh giá điều kiện với dữ liệu đơn hàng và tạo kết quả quyết định hoặc lệnh cập nhật.
-7. **Tích hợp:** ứng dụng nhận kết quả, lưu phí vận chuyển và tiếp tục quy trình xác nhận đơn.
-8. **Công cụ và chẩn đoán:** nếu trường `shippingFee` không tồn tại, hệ thống chỉ ra vị trí tham chiếu trong tệp DSL.
+1. **Surface language:** the user writes `rule`, `when`, `then`, field names, and monetary values.
+2. **Lexer:** recognizes keywords, identifiers, comparison operators, and monetary literals.
+3. **Parser:** builds an AST containing the rule declaration, comparison condition, and result assignment.
+4. **Semantic analysis:** confirms that `order.total` and `order.shippingFee` exist, both have compatible monetary types, and the currency unit is defined.
+5. **IR:** normalizes the rule into a condition on the order total and an action updating the shipping fee.
+6. **Backend/runtime:** evaluates the condition against order data and produces a decision result or update command.
+7. **Integration:** the application receives the result, saves the shipping fee, and continues the order confirmation workflow.
+8. **Tooling and diagnostics:** if the `shippingFee` field does not exist, the system points to the reference location in the DSL file.
 
-Nếu `order.total` có kiểu `Money` nhưng giá trị ngưỡng không có đơn vị, lớp ngữ nghĩa có thể từ chối trước khi chạy. Nếu dịch vụ dữ liệu không cung cấp đơn hàng khi runtime đánh giá, đó là lỗi ngữ cảnh thực thi hoặc tích hợp. Phân lớp giúp xác định lỗi thuộc giai đoạn nào và thành phần nào có trách nhiệm xử lý.
+If `order.total` has type `Money` but the threshold value lacks a unit, the semantic layer can reject it before execution. If the data service fails to provide the order at runtime evaluation, that is an execution context or integration error. Layering helps identify which stage an error belongs to and which component is responsible for handling it.
 
-## 10. Các kiểu tổ chức kiến trúc DSL
+## 10. Architectural Styles for Organizing a DSL
 
-Các lớp có thể được triển khai theo nhiều kiểu kiến trúc, tùy thuộc quy mô và môi trường sử dụng.
+The layers can be implemented in several architectural styles, depending on scale and usage environment.
 
-### 10.1. DSL nhúng
+### 10.1. Embedded DSL
 
-DSL nhúng (embedded DSL) được xây dựng bên trong một ngôn ngữ chủ. Nó sử dụng cú pháp, hệ thống kiểu và công cụ của ngôn ngữ chủ để biểu diễn khái niệm miền. Ví dụ, một thư viện Java có thể cung cấp API dạng fluent để mô tả truy vấn hoặc quy tắc.
+An embedded DSL is built inside a host language. It uses the host language's syntax, type system, and tooling to represent domain concepts. For example, a Java library can provide a fluent API to describe queries or rules.
 
-Ưu điểm là dễ tích hợp, tái sử dụng compiler và công cụ của ngôn ngữ chủ. Giới hạn là cú pháp DSL bị ảnh hưởng bởi cú pháp chủ và có thể không thật sự tự nhiên với chuyên gia miền.
+The advantage is easy integration and reuse of the host language's compiler and tools. The limitation is that DSL syntax is constrained by the host syntax and may not feel truly natural to domain experts.
 
-### 10.2. DSL độc lập
+### 10.2. External DSL
 
-DSL độc lập (external DSL) có cú pháp và parser riêng, thường được viết trong tệp hoặc tài liệu cấu hình độc lập. Nó có thể dùng cú pháp gần với miền hơn và không buộc người viết phải biết ngôn ngữ chủ.
+An external DSL has its own syntax and parser, typically written in standalone files or configuration documents. It can use syntax closer to the domain and does not force authors to know the host language.
 
-Đổi lại, nhóm phát triển phải xây dựng và duy trì lexer, parser, kiểm tra ngữ nghĩa, công cụ soạn thảo và cơ chế tích hợp. Các lớp kiến trúc đã nêu thường được nhìn thấy rõ hơn trong kiểu DSL này.
+In return, the development team must build and maintain the lexer, parser, semantic checks, editing tools, and integration mechanisms. The architectural layers described above are usually more clearly visible in this style of DSL.
 
-### 10.3. Kiến trúc nhỏ và kiến trúc mở rộng
+### 10.3. Small vs. Extensible Architecture
 
-Một DSL dùng cho một tác vụ nhỏ có thể chỉ cần parser, mô hình miền và interpreter. Một nền tảng DSL phục vụ nhiều nhóm có thể cần IR ổn định, plugin, nhiều backend, hệ thống phiên bản, công cụ soạn thảo và cơ chế quản lý quyền.
+A DSL used for a small task may only need a parser, domain model, and interpreter. A DSL platform serving multiple teams may need a stable IR, plugins, multiple backends, a versioning system, editing tools, and permission management.
 
-Không nên thêm lớp chỉ vì muốn kiến trúc trông phức tạp. Mỗi lớp cần giải quyết một nhu cầu cụ thể như giảm phụ thuộc, hỗ trợ nhiều nền tảng, tăng khả năng kiểm thử hoặc tạo hợp đồng tích hợp rõ ràng.
+Layers should not be added just to make the architecture look sophisticated. Each layer must address a concrete need such as reducing coupling, supporting multiple platforms, improving testability, or establishing clear integration contracts.
 
-## 11. Nguyên tắc thiết kế và kiểm thử kiến trúc phân lớp
+## 11. Design and Testing Principles for Layered Architecture
 
-Để các lớp phối hợp ổn định, nên áp dụng những nguyên tắc sau:
+For the layers to coordinate reliably, the following principles should be applied:
 
-- **Trách nhiệm rõ ràng:** mỗi lớp giải quyết một loại vấn đề và công bố đầu vào, đầu ra cụ thể.
-- **Phụ thuộc có kiểm soát:** lớp bề mặt không cần biết chi tiết database hoặc API của backend; lớp ngữ nghĩa làm việc với mô hình miền.
-- **Bảo toàn ngữ nghĩa:** thay đổi cú pháp hoặc backend không được làm thay đổi ý nghĩa chương trình ngoài những thay đổi được công bố.
-- **Giữ thông tin nguồn:** AST và IR nên giữ vị trí nguồn để chẩn đoán lỗi ở mọi giai đoạn.
-- **Hợp đồng dữ liệu ổn định:** các lớp cần thống nhất kiểu, đơn vị, quy ước lỗi và phiên bản mô hình.
-- **Khả năng thay thế:** có thể thay parser hoặc backend khi cần mà không phải viết lại toàn bộ hệ thống.
-- **Kiểm soát hiệu ứng:** runtime và lớp tích hợp cần giới hạn quyền, tài nguyên và hành động bên ngoài.
+- **Clear responsibilities:** each layer solves one kind of problem and publishes concrete inputs and outputs.
+- **Controlled dependencies:** the surface layer does not need to know database details or backend APIs; the semantic layer works with the domain model.
+- **Semantic preservation:** changing syntax or backend must not alter program meaning beyond explicitly published changes.
+- **Preserving source information:** the AST and IR should retain source locations for error diagnostics at every stage.
+- **Stable data contracts:** layers must agree on types, units, error conventions, and model versions.
+- **Replaceability:** it should be possible to replace the parser or backend when needed without rewriting the entire system.
+- **Effect control:** the runtime and integration layer must bound permissions, resources, and external actions.
 
-Kiểm thử nên được tổ chức theo lớp và theo luồng đầu cuối. Kiểm thử lexer/parser xác nhận cú pháp tạo ra AST đúng. Kiểm thử ngữ nghĩa xác nhận tên, kiểu và quy tắc miền. Kiểm thử IR xác nhận quá trình chuẩn hóa. Kiểm thử backend xác nhận ánh xạ sang nền tảng đích. Kiểm thử tích hợp xác nhận dữ liệu và lỗi được truyền đúng giữa DSL và ứng dụng chủ.
+Testing should be organized by layer and end-to-end flow. Lexer/parser tests verify that syntax produces the right AST. Semantic tests verify names, types, and domain rules. IR tests verify normalization. Backend tests verify mapping to the target platform. Integration tests verify that data and errors are passed accurately between the DSL and host application.
 
-Ngoài ra, nên có một số chương trình DSL mẫu được chạy xuyên suốt tất cả các lớp. Các ví dụ này giúp phát hiện trường hợp parser và backend hiểu khác nhau về cùng một cấu trúc. Khi thay đổi ngữ nghĩa, bộ kiểm thử hồi quy cần xác nhận các chương trình cũ vẫn cho kết quả mong đợi hoặc có cảnh báo tương thích rõ ràng.
+In addition, there should be a set of sample DSL programs executed across all layers. These examples help detect cases where the parser and backend interpret the same construct differently. When semantics change, regression test suites must verify that existing programs still produce expected results or emit clear compatibility warnings.
 
-## 12. Khi nào cần tách hoặc gộp các lớp?
+## 12. When to Split or Merge Layers
 
-Quyết định phân lớp cần dựa trên độ phức tạp và nhu cầu thay đổi. Nếu DSL chỉ có vài cấu trúc, một parser đơn giản có thể tạo trực tiếp mô hình miền và interpreter có thể thực thi mô hình đó. Tách thêm IR hoặc backend riêng có thể chưa mang lại lợi ích.
+Layering decisions should be based on complexity and change requirements. If a DSL has only a few constructs, a simple parser can directly construct the domain model and an interpreter can execute that model. Separating out an IR or dedicated backend may not yet provide value.
 
-Khi DSL có nhiều cú pháp bề mặt, nhiều nền tảng đích hoặc cần phân tích và tối ưu độc lập, IR và backend tách biệt sẽ giúp giảm phụ thuộc. Khi nhiều ứng dụng cần dùng cùng ngữ nghĩa, lớp mô hình miền và API tích hợp ổn định giúp tránh sao chép logic. Khi người dùng không chuyên về lập trình cần viết DSL, công cụ soạn thảo và chẩn đoán trở thành phần quan trọng của kiến trúc.
+When a DSL has multiple surface syntaxes, multiple target platforms, or needs independent analysis and optimization, a separate IR and backend help reduce coupling. When multiple applications need to share the same semantics, a stable domain model layer and integration API prevent logic duplication. When non-programming users need to author the DSL, editing tools and diagnostics become a critical part of the architecture.
 
-Có thể dùng các câu hỏi sau để đánh giá:
+You can use the following questions to evaluate:
 
-- Thành phần nào thay đổi thường xuyên nhất: cú pháp, quy tắc miền hay nền tảng thực thi?
-- Có cần hỗ trợ nhiều kiểu đầu vào hoặc nhiều backend không?
-- Người dùng có cần kiểm tra chương trình mà không thực thi không?
-- Có cần lưu hoặc trao đổi biểu diễn trung gian giữa các công cụ không?
-- Lỗi có thể được truy ngược về đúng vị trí trong tài liệu DSL không?
-- Có thể kiểm thử từng trách nhiệm mà không khởi động toàn bộ hệ thống không?
+- Which component changes most frequently: syntax, domain rules, or execution platform?
+- Is there a need to support multiple input styles or multiple backends?
+- Do users need to validate programs without executing them?
+- Is there a need to store or exchange an intermediate representation between tools?
+- Can errors be traced back to the exact location in the DSL document?
+- Can each responsibility be tested without starting the entire system?
 
-Một kiến trúc tốt giữ cho mỗi lớp có nhiệm vụ dễ giải thích và có hợp đồng rõ ràng với lớp kế tiếp. Lớp bề mặt giúp người dùng diễn đạt, lớp phân tích tạo cấu trúc, lớp ngữ nghĩa hiểu miền, IR chuẩn hóa ý nghĩa, backend tạo hành vi, lớp tích hợp kết nối môi trường và công cụ phát triển giúp người dùng làm việc hiệu quả. Mức độ tách biệt có thể thay đổi theo quy mô, nhưng việc phân định trách nhiệm ngay từ đầu giúp DSL dễ mở rộng, kiểm thử và duy trì.
+A good architecture keeps each layer's job easy to explain and maintains a clear contract with the next layer. The surface layer helps users express intent, the parsing layer builds structure, the semantic layer understands the domain, the IR normalizes meaning, the backend creates behavior, the integration layer connects the environment, and developer tooling helps users work productively. The degree of separation can vary with scale, but defining responsibilities early makes a DSL easier to extend, test, and maintain.

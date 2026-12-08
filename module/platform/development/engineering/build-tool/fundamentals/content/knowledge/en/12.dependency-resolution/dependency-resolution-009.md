@@ -1,51 +1,51 @@
-# Phân biệt đồ thị được khai báo với các tệp thực tế được nạp
+# Distinguishing the Declared Graph from the Actual Loaded Files
 
-Khi khai báo dependency trong Gradle, ta thường viết tọa độ thư viện như `org.example:service-client:2.0`. Nhưng một tọa độ không phải là một file JAR, và danh sách dependency trong build script cũng chưa phải là danh sách file mà một task hoặc JVM thực sự sử dụng.
+When declaring a dependency in Gradle, we commonly write library coordinates such as `org.example:service-client:2.0`. Yet coordinates are not a JAR file, and the list of dependencies in a build script is not yet the list of files that a task or JVM actually uses.
 
-Để hiểu chính xác dependency của một project, cần phân biệt nhiều lớp: **khai báo dependency**, **đồ thị dependency sau khi Gradle phân giải**, **artifact/file được resolve**, **classpath được cung cấp cho task**, và **class mà JVM thực sự nạp khi chương trình chạy**. Các lớp này có liên quan nhưng không tương đương. Nhầm chúng với nhau dễ dẫn đến kết luận sai khi debug lỗi thiếu class, xung đột phiên bản, dung lượng artifact hoặc hành vi runtime.
+To understand a project's dependencies accurately, you must distinguish several layers: **dependency declarations**, **the dependency graph after Gradle resolution**, **resolved artifacts/files**, **the classpath supplied to a task**, and **the classes the JVM actually loads at runtime**. These layers are related, not equivalent. Confusing them easily leads to wrong conclusions when debugging missing classes, version conflicts, artifact size, or runtime behavior.
 
-## 1. Năm lớp cần phân biệt
+## 1. Five layers to distinguish
 
-Có thể theo dõi dependency qua luồng tổng quát:
+You can trace dependencies through this general flow:
 
 ~~~text
 dependencies { ... }
-Khai báo trực tiếp và quy tắc dependency
+Direct declarations and dependency rules
               |
               v
 Dependency resolution
-Chọn component, phiên bản và variant
+Select components, versions, and variants
               |
               v
 Resolved dependency graph
-Các node và cạnh sau khi giải quyết
+Nodes and edges after resolution
               |
               v
 Resolved artifacts / files
-JAR, ZIP, directory hoặc file đã transform
+JARs, ZIPs, directories, or transformed files
               |
               v
 Task classpath / packaged artifact
-Tập file task sử dụng hoặc đóng gói
+Set of files consumed by task or packaged
               |
               v
 Runtime classloader
-Nạp class/resource khi chương trình cần
+Loads classes/resources when needed by program
 ~~~
 
-| Lớp | Câu hỏi được trả lời | Ví dụ |
+| Layer | Question answered | Example |
 |---|---|---|
-| Khai báo | Project yêu cầu dependency nào? | `implementation 'org.example:client:2.0'` |
-| Resolved graph | Gradle đã chọn component và phiên bản nào, theo quan hệ nào? | `client:2.0` kéo theo `http-core:5.1` |
-| Artifact/file | Những artifact cụ thể nào được resolve? | `client-2.0.jar`, `http-core-5.1.jar` |
-| Classpath/đóng gói | Task hoặc ứng dụng được cung cấp những file nào? | `runtimeClasspath` hoặc nội dung `bootJar` |
-| Class loading | JVM thực sự nạp class/resource nào trong lần chạy? | `Client.class` được nạp khi code gọi đến |
+| Declaration | Which dependencies does the project request? | `implementation 'org.example:client:2.0'` |
+| Resolved graph | Which components and versions did Gradle select, and by what relationships? | `client:2.0` pulls in `http-core:5.1` |
+| Artifact/file | Which concrete artifacts were resolved? | `client-2.0.jar`, `http-core-5.1.jar` |
+| Classpath/packaging | Which files are supplied to a task or application? | `runtimeClasspath` or `bootJar` contents |
+| Class loading | Which classes/resources does the JVM actually load during execution? | `Client.class` is loaded when code invokes it |
 
-Điểm quan trọng là một dependency được khai báo không nhất thiết tương ứng với đúng một file; một component trong graph có thể không cung cấp file runtime; một artifact có thể chứa rất nhiều class; và JVM thường chỉ nạp một phần các class có sẵn trên classpath.
+The key takeaway is that a declared dependency does not necessarily correspond to a single file; a component in the graph might provide no runtime file; a single artifact can contain thousands of classes; and the JVM normally loads only a fraction of the classes available on the classpath.
 
-## 2. Khai báo dependency chưa phải dependency graph đã resolve
+## 2. Dependency declarations are not yet the resolved dependency graph
 
-Khối `dependencies` mô tả yêu cầu của project. Ví dụ:
+The `dependencies` block describes the project's requests. For example:
 
 ~~~groovy
 plugins {
@@ -59,24 +59,24 @@ dependencies {
 }
 ~~~
 
-Đây là những dependency trực tiếp được khai báo. Khi đọc đoạn này, ta biết project yêu cầu:
+These are the directly declared dependencies. Reading this snippet tells us the project requests:
 
-- Service client dùng trong compile và runtime theo configuration `implementation`.
-- Database driver chỉ tham gia runtime classpath theo `runtimeOnly`.
-- Test fixtures phục vụ test theo `testImplementation`.
+- Service client for compile and runtime via `implementation`.
+- Database driver on the runtime classpath only via `runtimeOnly`.
+- Test fixtures for testing via `testImplementation`.
 
-Tuy nhiên, đoạn khai báo chưa cho biết toàn bộ dependency bắc cầu mà Gradle sẽ chọn. `service-client` có thể phụ thuộc vào HTTP client, logging API hoặc thư viện serialization. Những dependency đó có thể xuất hiện trong graph dù không được viết trực tiếp trong khối `dependencies`.
+However, this declaration block does not reveal every transitive dependency Gradle will select. `service-client` might depend on an HTTP client, logging API, or serialization library. Those dependencies can appear in the graph even though they are not written directly in the `dependencies` block.
 
-Khai báo cũng có thể đi kèm constraints, platforms, exclusions, substitutions, dependency locking và attributes. Những quy tắc này ảnh hưởng kết quả phân giải.
+Declarations may also be accompanied by constraints, platforms, exclusions, substitutions, dependency locking, and attributes. Those rules influence resolution outcomes.
 
-### Dependency trực tiếp và dependency bắc cầu
+### Direct dependencies and transitive dependencies
 
-**Dependency trực tiếp** là dependency được project khai báo rõ ràng. **Dependency bắc cầu** là dependency được yêu cầu bởi một dependency khác thông qua metadata của module hoặc quan hệ project.
+A **direct dependency** is a dependency explicitly declared by the project. A **transitive dependency** is a dependency requested by another dependency through module metadata or project relationships.
 
-Ví dụ:
+For example:
 
 ~~~text
-Ứng dụng
+Application
   |
   +--> service-client:2.0
           |
@@ -85,16 +85,16 @@ Ví dụ:
           +--> logging-api:2.0
 ~~~
 
-Project chỉ khai báo `service-client:2.0`, nhưng graph có thể có thêm `http-core` và `logging-api`. Đây là lý do danh sách tọa độ trong build script thường ngắn hơn dependency graph đã resolve.
+The project declares only `service-client:2.0`, yet the graph can also include `http-core` and `logging-api`. This is why the coordinate list in the build script is usually shorter than the resolved dependency graph.
 
-Dependency bắc cầu được xác định dựa trên metadata được cung cấp bởi module, chẳng hạn Gradle Module Metadata hoặc Maven POM. Nếu metadata không khai báo đúng, graph được xây dựng có thể không phản ánh đầy đủ những thư viện mà code thực sự cần.
+Transitive dependencies are determined from metadata provided by modules, such as Gradle Module Metadata or a Maven POM. If metadata is declared inaccurately, the constructed graph may not fully reflect the libraries the code actually requires.
 
-### Một khai báo có thể bị thay đổi trong quá trình resolution
+### A declaration can be altered during resolution
 
-Yêu cầu phiên bản trong build script không luôn là phiên bản cuối cùng được chọn. Ví dụ, nhiều nhánh có thể yêu cầu các phiên bản khác nhau của cùng module:
+A version request in the build script is not always the final selected version. For example, multiple branches may request different versions of the same module:
 
 ~~~text
-Ứng dụng
+Application
   |
   +--> feature-a
   |      |
@@ -105,27 +105,27 @@ Yêu cầu phiên bản trong build script không luôn là phiên bản cuối 
          +--> shared-core:2.1
 ~~~
 
-Gradle áp dụng quy tắc version selection, constraints và metadata để chọn phiên bản phù hợp. Với quy tắc mặc định thông thường cho cùng module, phiên bản cao hơn có thể được chọn; nhưng rich version constraints, platforms, strict constraints, capabilities hoặc resolution rules có thể làm kết quả khác đi.
+Gradle applies version selection rules, constraints, and metadata to pick a suitable version. Under ordinary default rules for the same module, the higher version may be chosen; however, rich version constraints, platforms, strict constraints, capabilities, or resolution rules can produce a different outcome.
 
-Do đó, cần phân biệt **requested version** và **selected version**. Đọc tọa độ trong build script chỉ cho biết yêu cầu; dependency report mới cho biết kết quả phân giải.
+Therefore, distinguish **requested version** from **selected version**. Reading coordinates in the build script tells you only the request; the dependency report shows the resolution outcome.
 
-## 3. Resolved dependency graph biểu diễn component và quan hệ
+## 3. The resolved dependency graph represents components and relationships
 
-Sau khi một configuration được resolve, Gradle có dependency graph thể hiện những component được chọn và các quan hệ giữa chúng.
+Once a configuration is resolved, Gradle holds a dependency graph showing selected components and relationships among them.
 
-Một node trong graph có thể đại diện cho:
+A node in the graph can represent:
 
-- External module dependency được lấy từ repository.
-- Project dependency đến một project khác trong build.
-- File dependency được khai báo trực tiếp.
-- Platform hoặc component tham gia quản lý version/variant.
-- Component được chọn sau substitution hoặc resolution rule.
+- An external module dependency fetched from a repository.
+- A project dependency pointing to another project in the build.
+- A directly declared file dependency.
+- A platform or component participating in version/variant management.
+- A component selected after substitution or a resolution rule.
 
-Một cạnh biểu diễn quan hệ dependency giữa component yêu cầu và component được chọn. Graph cũng có thể phản ánh dependency bị loại bỏ, constraint, version conflict hoặc lựa chọn variant thông qua metadata và báo cáo resolution.
+An edge represents a dependency relationship between a requesting component and a selected component. The graph can also reflect excluded dependencies, constraints, version conflicts, or variant selections through metadata and resolution reports.
 
-### Graph không phải danh sách đường dẫn file
+### The graph is not a list of file paths
 
-Ví dụ graph:
+Graph example:
 
 ~~~text
 :app
@@ -139,35 +139,35 @@ Ví dụ graph:
   +--> org.example:json-api:1.4
 ~~~
 
-Graph cho biết component nào liên kết với component nào. Nó không trực tiếp cho biết file nằm ở đường dẫn cache nào, file đó được transform ra sao hoặc JVM đã nạp class nào.
+The graph tells you which components link to which components. It does not directly tell you which cache path holds the files, how those files were transformed, or which classes the JVM loaded.
 
-Cùng một component có thể có nhiều artifact. Ngược lại, một artifact có thể chứa nhiều package/class. Một platform/BOM có thể tham gia graph để cung cấp constraints nhưng không nhất thiết tạo ra một JAR runtime tương ứng.
+One component can have multiple artifacts. Conversely, one artifact can hold many packages/classes. A platform/BOM can participate in the graph to supply constraints without necessarily producing a corresponding runtime JAR.
 
-### Variant selection là một phần của resolution
+### Variant selection is part of resolution
 
-Một module có thể cung cấp nhiều variant, chẳng hạn variant dành cho compile và runtime hoặc cho những phiên bản JVM khác nhau. Gradle dùng attributes của consumer configuration và producer variant để chọn thành phần phù hợp.
+A module can provide multiple variants, such as variants for compile and runtime or for different JVM versions. Gradle matches consumer configuration attributes against producer variants to select the appropriate one.
 
-Ví dụ, `compileClasspath` thường yêu cầu usage dành cho compile, còn `runtimeClasspath` yêu cầu usage dành cho runtime. Cùng một module có thể được chọn qua variant tương ứng. Artifact cuối cùng có thể khác nhau theo variant.
+For instance, `compileClasspath` typically requests compile usage, whereas `runtimeClasspath` requests runtime usage. The same module can be resolved via different variants, and final artifacts can differ by variant.
 
-Vì vậy, hai configuration có thể resolve graph tương tự nhưng lấy artifact khác nhau. Để hiểu kết quả, cần xem cả dependency graph và variant/artifact selection.
+Consequently, two configurations can resolve similar graphs yet retrieve different artifacts. To understand the result, examine both the dependency graph and variant/artifact selection.
 
-## 4. Artifact là file được component cung cấp
+## 4. Artifacts are the files provided by components
 
-**Artifact** là nội dung file hoặc output mà component cung cấp cho consumer. Trong Java build, artifact thường là JAR, nhưng không phải lúc nào cũng chỉ có một JAR.
+An **artifact** is the file content or output supplied by a component to a consumer. In Java builds, an artifact is usually a JAR, though not always just one JAR.
 
-Một component có thể cung cấp:
+A component can provide:
 
-- Một JAR chính.
-- Nhiều artifact, ví dụ JAR chính và artifact bổ sung.
-- Artifact có classifier như sources hoặc javadoc.
-- Một directory hoặc file đã được biến đổi theo artifact type/attributes.
-- Metadata/variant không cung cấp artifact runtime như một thư viện Java thông thường.
+- A primary JAR.
+- Multiple artifacts, such as a primary JAR and an auxiliary artifact.
+- Artifacts with classifiers such as `sources` or `javadoc`.
+- A directory or a file transformed according to artifact type/attributes.
+- Metadata/variants that provide no runtime artifact like a typical Java library.
 
-Artifact selection phụ thuộc configuration, variant, attributes, artifact type và yêu cầu của consumer.
+Artifact selection depends on configuration, variants, attributes, artifact types, and consumer requirements.
 
-### Một component không luôn tương ứng một file
+### One component does not always correspond to one file
 
-Ví dụ một module có thể có nhiều artifact:
+For example, a single module may have multiple artifacts:
 
 ~~~text
 org.example:compiler-tools:3.0
@@ -179,52 +179,52 @@ org.example:compiler-tools:3.0
     +--> compiler-tools-3.0-sources.jar
 ~~~
 
-Tùy configuration và yêu cầu, Gradle có thể resolve artifact phù hợp. Không nên đếm số node trong graph rồi kết luận đó là số file JAR cuối cùng.
+Depending on configuration and requirements, Gradle resolves the matching artifacts. Do not count nodes in the graph and conclude that is the final number of JAR files.
 
-Một platform/BOM có thể xuất hiện trong graph nhưng vai trò của nó là cung cấp version constraints. Nó không nhất thiết xuất hiện như một JAR trên runtime classpath. Một dependency có thể được chọn nhưng không có artifact phù hợp cho mục đích runtime nếu metadata/variant không cung cấp file cần thiết.
+A platform/BOM can appear in the graph whose role is providing version constraints. It does not necessarily show up as a JAR on the runtime classpath. A dependency can be selected yet have no artifact suitable for runtime use if metadata/variants provide no corresponding file.
 
-### Artifact transform có thể tạo file khác với file tải về
+### Artifact transforms can produce files different from downloaded files
 
-Gradle hỗ trợ artifact transforms để chuyển đổi artifact từ dạng này sang dạng khác theo yêu cầu của consumer. Ví dụ, plugin hoặc build có thể yêu cầu dạng artifact đã giải nén hoặc đã được biến đổi.
+Gradle supports artifact transforms to convert artifacts from one form to another per consumer requirements. For example, a plugin or build may request an extracted or transformed artifact format.
 
-Khi đó cần phân biệt:
+In that case, distinguish:
 
-- File gốc được tải từ repository và lưu trong dependency cache.
-- Output được tạo bởi artifact transform.
-- File mà task cuối cùng nhận được trên classpath hoặc file collection.
+- Original files downloaded from a repository and stored in the dependency cache.
+- Outputs generated by an artifact transform.
+- Files ultimately received by the task on its classpath or file collection.
 
-File task sử dụng có thể là output transform trong Gradle cache, không nhất thiết trùng với đường dẫn file archive gốc đã tải.
+The file used by a task may be a transform output inside the Gradle cache rather than the path to the original downloaded archive.
 
-## 5. Dependency cache, artifact file và output của project
+## 5. Dependency cache, artifact files, and project outputs
 
-Có ba vùng file thường bị nhầm lẫn:
+Three file areas are frequently confused:
 
-| Vùng | Chứa gì? | Ví dụ |
+| Area | What does it contain? | Example |
 |---|---|---|
-| Gradle dependency cache | Metadata và artifact được tải từ repository; có thể có dữ liệu transform | Gradle User Home |
-| Project build directory | Output do task của project tạo ra | `build/classes`, `build/libs` |
-| Runtime/package directory | File hoặc archive được triển khai/chạy | `app.jar`, thư mục distribution |
+| Gradle dependency cache | Metadata and artifacts downloaded from repositories; may also hold transform data | Gradle User Home |
+| Project build directory | Outputs produced by the project's tasks | `build/classes`, `build/libs` |
+| Runtime/package directory | Files or archives deployed or executed | `app.jar`, distribution directory |
 
-Một dependency được tải về không có nghĩa nó đã được đóng gói vào artifact của ứng dụng. Nó có thể chỉ được dùng trong compile classpath, test classpath hoặc một task build riêng.
+A downloaded dependency is not necessarily packaged into the application's artifact. It might be used only in the compile classpath, test classpath, or a separate build task.
 
-Tương tự, một JAR trong `build/libs` có thể là artifact do project tạo ra, không phải dependency bên ngoài được tải về.
+Similarly, a JAR in `build/libs` may be an artifact built by the project itself, not a downloaded external dependency.
 
-### File trong cache không đồng nghĩa file đang được sử dụng
+### A file in the cache does not mean the file is currently used
 
-Gradle có thể giữ nhiều phiên bản của cùng một module trong cache vì các build khác nhau cần những phiên bản khác nhau. Một file JAR nằm trong Gradle User Home không có nghĩa configuration hiện tại đã resolve nó hoặc task đang sử dụng nó.
+Gradle can keep multiple versions of the same module in its cache because different builds require different versions. Finding a JAR file in Gradle User Home does not mean the current configuration resolved it or the task is using it.
 
-Muốn biết file nào thuộc một configuration cụ thể, hãy xem file collection hoặc artifact result của chính configuration đó. Không nên dùng việc tìm file trong cache làm bằng chứng duy nhất về classpath.
+To find which files belong to a specific configuration, inspect that configuration's file collection or artifact results. Never rely on finding a file in the cache as sole proof of classpath membership.
 
-## 6. Classpath là tập file có thể cung cấp class/resource
+## 6. The classpath is a set of files that can supply classes/resources
 
-**Classpath** là danh sách các vị trí mà compiler hoặc JVM có thể tìm class và resource. Trong Java build, Gradle thường xây dựng compile classpath và runtime classpath cho từng source set.
+A **classpath** is the list of locations where the compiler or JVM can search for classes and resources. In Java builds, Gradle typically constructs compile and runtime classpaths per source set.
 
-- Compile classpath cung cấp class cần thiết cho compiler.
-- Runtime classpath cung cấp class/resource cho ứng dụng hoặc test khi chạy.
-- Annotation processor path cung cấp processor cho compiler; đây là một môi trường riêng, không nên đánh đồng với runtime classpath của ứng dụng.
-- Plugin/build logic có classpath riêng phục vụ Gradle.
+- The compile classpath supplies classes needed by the compiler.
+- The runtime classpath supplies classes/resources to the application or tests when running.
+- The annotation processor path supplies processors to the compiler; this is a separate environment and should not be equated with the application's runtime classpath.
+- Plugins/build logic have their own classpaths serving Gradle.
 
-Ví dụ, `runtimeClasspath` có thể chứa:
+For example, `runtimeClasspath` might contain:
 
 ~~~text
 build/classes/java/main/
@@ -235,13 +235,13 @@ build/resources/main/
 ~/.gradle/caches/.../database-driver-4.1.jar
 ~~~
 
-Đây là ví dụ minh họa. Đường dẫn thực tế phụ thuộc hệ điều hành, Gradle User Home, version, artifact transform và cấu hình project.
+This is an illustrative example. Actual paths depend on OS, Gradle User Home, versions, artifact transforms, and project configuration.
 
-Classpath có thể chứa directory output của project, không chỉ JAR. Vì vậy, nếu chỉ lọc file có phần mở rộng `.jar`, có thể bỏ sót class được cung cấp từ thư mục output hoặc directory dependency.
+A classpath can include project output directories, not only JARs. Therefore, filtering only for files with the `.jar` extension can miss classes provided by output directories or directory dependencies.
 
-### Compile classpath và runtime classpath khác nhau
+### Compile classpath and runtime classpath differ
 
-Ví dụ:
+For example:
 
 ~~~groovy
 dependencies {
@@ -251,17 +251,17 @@ dependencies {
 }
 ~~~
 
-Compile classpath có thể nhìn thấy `core-api` và `container-api`. Runtime classpath thông thường có `core-api` và `database-driver`; `container-api` được kỳ vọng do môi trường runtime cung cấp nếu ứng dụng cần nó.
+The compile classpath can see `core-api` and `container-api`. The typical runtime classpath has `core-api` and `database-driver`; `container-api` is expected to be provided by the runtime environment if the application needs it.
 
-Do đó, file xuất hiện trong compile classpath không nhất thiết xuất hiện trong runtime classpath. File xuất hiện trong runtime classpath cũng không nhất thiết được compiler nhìn thấy.
+Thus, a file present on the compile classpath is not necessarily on the runtime classpath. Likewise, a file present on the runtime classpath is not necessarily visible to the compiler.
 
-## 7. Classpath không đồng nghĩa với class thực sự được JVM nạp
+## 7. Classpath membership does not mean classes are actually loaded by the JVM
 
-Đây là một ranh giới rất quan trọng.
+This is a critical boundary.
 
-Nếu một JAR nằm trên runtime classpath, JVM có thể tìm class trong JAR đó. Điều này không có nghĩa mọi class bên trong JAR đều được đọc hoặc nạp ngay khi chương trình bắt đầu.
+If a JAR is on the runtime classpath, the JVM can locate classes inside that JAR. This does not mean every class inside the JAR is read or loaded as soon as the program starts.
 
-JVM và classloader thường nạp class khi code cần đến class đó. Các class không được sử dụng có thể không bao giờ được nạp trong lần chạy đó. Resource cũng chỉ được đọc khi ứng dụng hoặc framework yêu cầu.
+The JVM and classloaders generally load classes when code needs them. Unused classes may never be loaded during that execution. Resources are similarly read only when the application or framework requests them.
 
 ~~~text
 runtimeClasspath
@@ -275,36 +275,36 @@ runtimeClasspath
           +--> D.class
           +--> E.class
 
-Ứng dụng thực thi:
-  - A.class được tham chiếu -> có thể được load
-  - B.class không được dùng -> có thể chưa từng được load
-  - C.class chỉ dùng ở nhánh hiếm -> chỉ load nếu nhánh đó chạy
-  - D.class được framework phát hiện -> có thể được load
-  - E.class không được tham chiếu -> có thể chưa được load
+Application execution:
+  - A.class is referenced -> may be loaded
+  - B.class is unused -> may never be loaded
+  - C.class used only in rare branch -> loaded only if that branch runs
+  - D.class discovered by framework -> may be loaded
+  - E.class unreferenced -> may never be loaded
 ~~~
 
-Vì thế, cần dùng từ chính xác:
+Therefore, use precise terminology:
 
-- **Resolved/downloaded**: Gradle đã phân giải hoặc lấy artifact.
-- **On classpath**: file/directory có sẵn cho compiler hoặc classloader.
-- **Packaged**: nội dung đã được đưa vào artifact phân phối.
-- **Loaded**: JVM đã nạp class vào một classloader.
-- **Initialized**: class đã trải qua quá trình khởi tạo theo quy tắc JVM.
-- **Executed**: method hoặc code cụ thể đã được thực thi.
+- **Resolved/downloaded:** Gradle resolved or retrieved the artifact.
+- **On classpath:** file/directory is available to the compiler or classloader.
+- **Packaged:** contents were included in the distribution artifact.
+- **Loaded:** the JVM loaded the class into a classloader.
+- **Initialized:** the class underwent initialization according to JVM rules.
+- **Executed:** a specific method or code path was executed.
 
-Những trạng thái này không thể thay thế cho nhau.
+These states are not interchangeable.
 
-### Classloader ảnh hưởng class nào được nạp
+### Classloaders affect which classes are loaded
 
-Ứng dụng Java có thể dùng nhiều classloader, chẳng hạn classloader của ứng dụng, plugin framework, application server hoặc module system. Hai class cùng tên đầy đủ nhưng được nạp bởi hai classloader khác nhau có thể được JVM xem là hai kiểu khác nhau.
+A Java application can use multiple classloaders, such as an application classloader, plugin framework, application server, or module system. Two classes with the same fully qualified name loaded by two different classloaders can be treated by the JVM as two distinct types.
 
-Do đó, chỉ biết một JAR có trên classpath chưa chắc giải thích đầy đủ class nào được nạp nếu ứng dụng có classloader tùy chỉnh, module layer hoặc container.
+Thus, knowing a JAR is on the classpath does not necessarily explain everything about class loading if the application uses custom classloaders, module layers, or containers.
 
-Nếu điều tra lỗi `ClassNotFoundException`, `NoClassDefFoundError` hoặc `ClassCastException`, cần xem classpath, classloader và thời điểm code truy cập class, không chỉ nhìn dependency graph.
+When investigating `ClassNotFoundException`, `NoClassDefFoundError`, or `ClassCastException`, inspect the classpath, classloaders, and the moment code accesses the class—not just the dependency graph.
 
-## 8. Ví dụ: graph có nhiều dependency hơn phần khai báo
+## 8. Example: graph contains more dependencies than declared
 
-Giả sử ứng dụng khai báo:
+Suppose an application declares:
 
 ~~~groovy
 dependencies {
@@ -312,7 +312,7 @@ dependencies {
 }
 ~~~
 
-Metadata của module cho biết:
+Module metadata shows:
 
 ~~~text
 order-client:3.0
@@ -321,7 +321,7 @@ order-client:3.0
           +--> logging-api:2.1
 ~~~
 
-Graph sau resolution có thể là:
+The resolved graph may be:
 
 ~~~text
 :app
@@ -335,7 +335,7 @@ Graph sau resolution có thể là:
                   +--> logging-api:2.1
 ~~~
 
-Runtime artifacts tương ứng có thể gồm:
+Corresponding runtime artifacts may include:
 
 ~~~text
 order-client-3.0.jar
@@ -344,13 +344,13 @@ http-transport-4.0.jar
 logging-api-2.1.jar
 ~~~
 
-Build script chỉ khai báo một dependency trực tiếp, nhưng runtime classpath có nhiều file do dependency bắc cầu.
+The build script declares only one direct dependency, yet the runtime classpath contains multiple files due to transitive dependencies.
 
-Nếu `http-transport` đồng thời kéo theo một phiên bản `logging-api` khác, Gradle sẽ giải quyết xung đột theo quy tắc và constraints. File cuối cùng trên runtime classpath là artifact của phiên bản được chọn, không phải mọi phiên bản được yêu cầu ban đầu.
+If `http-transport` simultaneously pulls in a different version of `logging-api`, Gradle resolves the conflict according to rules and constraints. The final file on the runtime classpath is the artifact of the selected version, not every originally requested version.
 
-## 9. Ví dụ: graph có component không trở thành runtime JAR
+## 9. Example: graph contains a component that does not become a runtime JAR
 
-Một project có thể khai báo platform:
+A project may declare a platform:
 
 ~~~groovy
 dependencies {
@@ -360,19 +360,19 @@ dependencies {
 }
 ~~~
 
-BOM cung cấp constraints để quản lý version cho các module liên quan. Nó tham gia quá trình resolution và có thể xuất hiện trong báo cáo graph, nhưng không nhất thiết trở thành một JAR mà ứng dụng cần nạp lúc chạy.
+The BOM provides constraints to manage versions for related modules. It participates in resolution and can appear in graph reports, yet does not necessarily become a JAR that the application loads at runtime.
 
-Các module `service-api` và `service-json` mới là những dependency cung cấp artifact tương ứng cho compile/runtime theo variant của chúng.
+The `service-api` and `service-json` modules are the dependencies that actually supply artifacts for compile/runtime according to their variants.
 
-Điều này cho thấy số component trong graph và số file trên classpath không nhất thiết bằng nhau.
+This illustrates that the number of components in the graph and the number of files on the classpath do not necessarily match.
 
-## 10. Exclusion, constraint và substitution làm graph khác khai báo ban đầu
+## 10. Exclusions, constraints, and substitutions make the graph differ from initial declarations
 
-Khai báo dependency không phải lúc nào cũng được giữ nguyên y như yêu cầu ban đầu. Một số cơ chế có thể thay đổi graph.
+Dependency declarations are not always kept verbatim as originally written. Several mechanisms can reshape the graph.
 
 ### Exclusion
 
-Có thể loại một dependency bắc cầu khỏi một nhánh:
+A transitive dependency can be excluded from a branch:
 
 ~~~groovy
 dependencies {
@@ -382,13 +382,13 @@ dependencies {
 }
 ~~~
 
-Exclusion tác động đến graph được xây dựng từ dependency đó. Tuy nhiên, nếu một nhánh khác vẫn yêu cầu cùng module, module có thể tiếp tục xuất hiện trong graph qua nhánh kia.
+The exclusion affects the graph built from that dependency. However, if another branch still requests the same module, the module can continue to appear in the graph through that other branch.
 
-Không nên dùng exclusion chỉ để che một lỗi version conflict mà chưa hiểu component nào đang cần module bị loại.
+Do not use exclusions merely to hide a version conflict error before understanding which components require the excluded module.
 
 ### Dependency constraint
 
-Constraint có thể ảnh hưởng version được chọn mà không nhất thiết thêm một dependency mới như một yêu cầu trực tiếp:
+A constraint can influence the selected version without adding a new dependency as a direct request:
 
 ~~~groovy
 dependencies {
@@ -400,61 +400,61 @@ dependencies {
 }
 ~~~
 
-Constraint tham gia version resolution. Nó có thể nâng, giới hạn hoặc yêu cầu version tùy loại constraint và cách khai báo.
+Constraints participate in version resolution. They can upgrade, restrict, or require versions depending on constraint type and declaration.
 
 ### Dependency substitution
 
-Resolution rule hoặc composite build có thể thay một module dependency bằng project dependency hoặc một component khác. Khi đó tọa độ được khai báo ban đầu không còn chỉ ra trực tiếp artifact cuối cùng.
+Resolution rules or composite builds can replace a module dependency with a project dependency or another component. In that case, the originally declared coordinates no longer point directly to the final artifact.
 
-Ví dụ, trong quá trình phát triển, một module bên ngoài có thể được thay bằng project local. Dependency graph sẽ phản ánh component được chọn sau substitution.
+For example, during development, an external module can be substituted with a local project. The dependency graph will reflect the component chosen after substitution.
 
-### Version conflict và dynamic version
+### Version conflicts and dynamic versions
 
-Nếu khai báo dynamic version như `2.+` hoặc sử dụng version thay đổi, kết quả resolution có thể thay đổi theo metadata/repository ở các lần chạy khác nhau. Dependency locking và version catalog có thể giúp quản lý version rõ ràng hơn, nhưng version catalog tự nó không khóa toàn bộ graph.
+If dynamic versions such as `2.+` or changing versions are declared, resolution outcomes can vary with metadata/repository state across runs. Dependency locking and version catalogs help manage versions more clearly, though a version catalog by itself does not lock the entire graph.
 
-Khi cần tái lập build, hãy xem selected versions và cân nhắc dependency locking/verification phù hợp.
+When build reproducibility matters, inspect selected versions and consider appropriate dependency locking/verification.
 
-## 11. Xem dependency graph bằng Gradle
+## 11. Inspecting the dependency graph with Gradle
 
-Gradle có task báo cáo dependency graph.
+Gradle has tasks to report the dependency graph.
 
-### Xem graph của runtime classpath
+### Inspecting the runtime classpath graph
 
 ~~~shell
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ~~~
 
-Report hiển thị các dependency trực tiếp và bắc cầu được resolve cho runtime classpath của project `app`. Ký hiệu trong report có thể cho biết dependency bị conflict, bị thay thế hoặc có trạng thái đặc biệt.
+The report displays direct and transitive dependencies resolved for the `app` project's runtime classpath. Symbols in the report indicate conflicted, substituted, or specially handled dependencies.
 
-### Xem graph của compile classpath
+### Inspecting the compile classpath graph
 
 ~~~shell
 ./gradlew :app:dependencies --configuration compileClasspath
 ~~~
 
-So sánh compile với runtime giúp xác định dependency nào chỉ cần khi biên dịch và dependency nào có mặt khi chạy.
+Comparing compile and runtime helps identify which dependencies are compile-only and which are present at runtime.
 
-### Xem vì sao một version được chọn
+### Seeing why a version was selected
 
 ~~~shell
 ./gradlew :app:dependencyInsight --dependency logging-api --configuration runtimeClasspath
 ~~~
 
-`dependencyInsight` tập trung vào một module, hiển thị các đường đi yêu cầu nó và lý do Gradle chọn version/variant tương ứng. Đây là công cụ hữu ích khi nghi ngờ version conflict hoặc dependency bắc cầu không mong muốn.
+`dependencyInsight` focuses on one module, showing the paths requesting it and why Gradle chose that version/variant. It is useful when suspecting a version conflict or unwanted transitive dependency.
 
-### Xem các configuration
+### Viewing configurations
 
 ~~~shell
 ./gradlew :app:dependencies
 ~~~
 
-Lệnh này báo cáo các configuration dependency của project. Với project lớn, nên chỉ định configuration cần điều tra để output ngắn gọn và dễ đọc.
+This command reports dependency configurations of the project. In large projects, specify the configuration to investigate so output stays concise and readable.
 
-## 12. Xem các artifact/file thực tế đã resolve
+## 12. Inspecting actual resolved artifacts and files
 
-Graph cho biết component và quan hệ; khi cần biết file thực tế, hãy inspect artifact hoặc file collection của configuration.
+The graph tells you components and relationships; when you need actual files, inspect the configuration's artifacts or file collection.
 
-Ví dụ đơn giản trong Groovy build script:
+Simple Groovy build script example:
 
 ~~~groovy
 tasks.register('printRuntimeFiles') {
@@ -468,13 +468,13 @@ tasks.register('printRuntimeFiles') {
 }
 ~~~
 
-Khi chạy task này, Gradle resolve `runtimeClasspath` và in các file trong file collection. Kết quả có thể bao gồm JAR, file hoặc directory tùy dependency và variant.
+Running this task resolves `runtimeClasspath` and prints files in its file collection. Output can include JARs, files, or directories depending on dependencies and variants.
 
-Đây là ví dụ phục vụ quan sát. Trong task type dùng thật, nên khai báo classpath bằng property phù hợp như `@Classpath` hoặc `ConfigurableFileCollection` để Gradle quản lý input và dependency đúng cách; tránh resolve configuration quá sớm trong configuration phase.
+This example is for observation. In production task types, declare classpaths using proper properties such as `@Classpath` or `ConfigurableFileCollection` so Gradle manages inputs and dependencies properly; avoid resolving configurations eagerly during the configuration phase.
 
-### Inspect artifact result và component identity
+### Inspecting artifact results and component identity
 
-Gradle API còn cho phép xem artifact result của một configuration:
+Gradle APIs also allow inspecting artifact results of a configuration:
 
 ~~~groovy
 tasks.register('printResolvedArtifacts') {
@@ -487,11 +487,11 @@ tasks.register('printResolvedArtifacts') {
 }
 ~~~
 
-Cách này giúp nối thông tin component với file artifact mà Gradle cung cấp. Khi cần điều tra sâu hơn, có thể xem thêm variant và artifact identifier từ API tương ứng.
+This connects component information to the artifact file Gradle supplies. For deeper investigation, you can inspect variant and artifact identifiers from the corresponding APIs.
 
-### Xem graph bằng ResolutionResult
+### Inspecting the graph with ResolutionResult
 
-Có thể đọc các component và quan hệ dependency từ `ResolutionResult`:
+You can read components and dependency relationships from `ResolutionResult`:
 
 ~~~groovy
 import org.gradle.api.artifacts.result.ResolvedDependencyResult
@@ -513,147 +513,147 @@ tasks.register('printResolvedGraph') {
 }
 ~~~
 
-Đây là ví dụ quan sát graph ở mức component. Nó không in đường dẫn file; muốn xem file, cần inspect artifact results hoặc file collection như phần trước.
+This example observes the graph at the component level. It does not print file paths; to see files, inspect artifact results or file collections as shown previously.
 
-Trong build logic thực tế, cần lưu ý rằng việc truy cập `resolutionResult` hoặc file collection sẽ kích hoạt resolution của configuration. Hãy chỉ resolve configuration có chủ đích, thường trong task execution hoặc nơi API cho phép, và không truy cập cấu hình không dành cho resolution.
+In real build logic, keep in mind that accessing `resolutionResult` or a file collection triggers configuration resolution. Resolve configurations intentionally—typically during task execution or where APIs allow—and avoid accessing configurations not meant for resolution.
 
-## 13. So sánh graph, artifact và runtime class loading khi debug
+## 13. Comparing graph, artifacts, and runtime class loading when debugging
 
-Mỗi loại lỗi cần kiểm tra đúng lớp.
+Each error type calls for checking the right layer.
 
-| Triệu chứng | Lớp cần kiểm tra đầu tiên | Công cụ/hướng kiểm tra |
+| Symptom | First layer to check | Tools/inspection direction |
 |---|---|---|
-| Không tìm thấy dependency trong repository | Repository và resolution | Log `--info`, repository/credential |
-| Chọn sai phiên bản | Resolved graph | `dependencies`, `dependencyInsight` |
-| Graph có module nhưng không thấy file mong muốn | Variant và artifact selection | Dependency report, artifact results, attributes |
-| Compiler không tìm thấy class | Compile classpath | `compileClasspath`, task compile log |
-| Ứng dụng thiếu class lúc chạy | Runtime classpath/packaged artifact | `runtimeClasspath`, nội dung artifact, classloader |
-| Test chạy thiếu class | Test runtime classpath | `testRuntimeClasspath`, test worker log |
-| File có trong classpath nhưng class vẫn không load | Class name, classloader, module access, runtime path | JVM diagnostics, classloader logging |
-| Có nhiều JAR cùng chứa một class | Classpath order, shading, duplicate classes | Phân tích nội dung JAR và classloader |
-| Artifact triển khai thiếu dependency | Packaging/distribution | Kiểm tra JAR/WAR/distribution thực tế |
+| Dependency not found in repository | Repository and resolution | `--info` logs, repositories/credentials |
+| Wrong version selected | Resolved graph | `dependencies`, `dependencyInsight` |
+| Graph has module yet expected file is missing | Variant and artifact selection | Dependency report, artifact results, attributes |
+| Compiler cannot find class | Compile classpath | `compileClasspath`, compile task logs |
+| Application missing class at runtime | Runtime classpath/packaged artifact | `runtimeClasspath`, artifact contents, classloader |
+| Tests missing class when running | Test runtime classpath | `testRuntimeClasspath`, test worker logs |
+| File on classpath yet class still fails to load | Class name, classloader, module access, runtime path | JVM diagnostics, classloader logging |
+| Multiple JARs contain the same class | Classpath order, shading, duplicate classes | Inspect JAR contents and classloaders |
+| Deployed artifact missing dependency | Packaging/distribution | Inspect actual JAR/WAR/distribution |
 
-### Trường hợp compile thành công nhưng runtime lỗi
+### Compile succeeds yet runtime fails
 
-Ví dụ, project khai báo dependency bằng `compileOnly`. Compiler tìm thấy class nên compile thành công. Nhưng runtime environment không cung cấp class đó. Khi code cần class, JVM có thể ném `ClassNotFoundException` hoặc `NoClassDefFoundError`.
+For instance, a project declares a dependency with `compileOnly`. The compiler finds the class so compilation succeeds, yet the runtime environment does not provide that class. When code needs the class, the JVM can throw `ClassNotFoundException` or `NoClassDefFoundError`.
 
-Graph compile có thể có dependency đó, trong khi runtime classpath không có. Kiểm tra mỗi compile graph sẽ không phát hiện được vấn đề triển khai.
+The compile graph contains that dependency while the runtime classpath does not. Checking only the compile graph will miss this deployment issue.
 
-### Trường hợp dependency có trên runtime classpath nhưng không nằm trong JAR ứng dụng
+### Dependency is on the runtime classpath yet missing from the application JAR
 
-Nếu tạo JAR thông thường bằng Java plugin, task `jar` thường đóng gói class/resource của project, không tự động gom tất cả dependency vào một JAR duy nhất. Dependency vẫn có thể nằm riêng trên runtime classpath và cần được cung cấp khi chạy.
+When building a plain JAR with the Java plugin, the `jar` task normally packages only the project's classes/resources and does not automatically bundle all dependencies into a single JAR. Dependencies still live separately on the runtime classpath and must be supplied at launch.
 
-Với executable/fat JAR hoặc distribution plugin, cách đóng gói có thể khác. Ví dụ Spring Boot plugin có task `bootJar` để đóng gói ứng dụng cùng dependency theo cấu trúc executable archive. Cần kiểm tra artifact được tạo thực tế thay vì suy luận từ runtime graph.
+With executable/fat JARs or distribution plugins, packaging differs. For instance, the Spring Boot plugin has a `bootJar` task that packages the application together with dependencies in an executable archive layout. Always inspect the actual generated artifact rather than inferring from the runtime graph.
 
-### Trường hợp file có trên classpath nhưng JVM không nạp class
+### File is on classpath yet the JVM does not load a class
 
-Một JAR có thể chứa hàng nghìn class, trong khi lần chạy hiện tại chỉ dùng một phần nhỏ. Nếu một class không được tham chiếu, framework không quét đến hoặc nhánh code không chạy, JVM có thể không nạp class đó.
+A JAR can contain thousands of classes while a given execution uses only a small subset. If a class is never referenced, not scanned by a framework, or sits on an unexecuted code branch, the JVM may never load that class.
 
-Vì vậy, danh sách file runtime classpath không phải bằng chứng về danh sách class đã được load. Muốn biết class nào thực sự được nạp, cần dùng thông tin runtime của JVM hoặc công cụ quan sát class loading.
+Therefore, the runtime classpath file list is not proof of which classes were loaded. To know which classes were actually loaded, use JVM runtime diagnostics or class-loading inspection tools.
 
-## 14. Kiểm tra file trong artifact đã đóng gói
+## 14. Inspecting files inside packaged artifacts
 
-Nếu vấn đề xuất hiện sau deploy, cần kiểm tra artifact đầu ra chứ không chỉ dependency report.
+If issues appear after deployment, inspect the output artifact rather than only dependency reports.
 
-Với JAR thông thường, có thể liệt kê nội dung:
+For a regular JAR, you can list contents:
 
 ~~~shell
 jar tf build/libs/app.jar
 ~~~
 
-Với ZIP:
+For a ZIP:
 
 ~~~shell
 unzip -l build/distributions/app.zip
 ~~~
 
-Lệnh cụ thể phụ thuộc công cụ có sẵn trên hệ điều hành. Với Windows, có thể dùng công cụ JDK hoặc tiện ích archive tương ứng.
+Exact commands depend on tools available on your OS. On Windows, you can use JDK tools or appropriate archive utilities.
 
-Kiểm tra artifact giúp xác nhận:
+Inspecting the artifact confirms:
 
-- Class của project đã được đóng gói chưa.
-- Resource có xuất hiện không.
-- Dependency có được đóng gói cùng không, nếu loại archive được cấu hình như vậy.
-- Metadata như manifest có đúng không.
-- Có nhầm artifact cũ hoặc file từ lần build trước không.
+- Whether project classes were packaged.
+- Whether resources are present.
+- Whether dependencies were bundled, if the archive type is configured to do so.
+- Whether metadata such as the manifest is correct.
+- Whether an old artifact or stale files from a previous build were picked up by mistake.
 
-Một JAR thông thường có thể không chứa dependency bên ngoài. Nếu ứng dụng được triển khai bằng một thư mục lib riêng hoặc classpath do container cung cấp, phải kiểm tra cả cấu trúc distribution và lệnh khởi chạy.
+A regular JAR may not contain external dependencies. If the application is deployed with a separate `lib` directory or container-provided classpath, inspect both the distribution layout and launch command.
 
-## 15. Vì sao số dependency và số file không bằng nhau?
+## 15. Why do dependency counts and file counts not match?
 
-Có nhiều lý do:
+There are many reasons:
 
-1. Một dependency khai báo trực tiếp có thể kéo theo nhiều dependency bắc cầu.
-2. Nhiều nhánh có thể yêu cầu cùng một module; graph có thể có nhiều cạnh nhưng chỉ chọn một component/version phù hợp.
-3. Một component có thể cung cấp nhiều artifact hoặc artifact classifier.
-4. Một platform/BOM có thể tham gia graph mà không tạo JAR runtime.
-5. Artifact transform có thể tạo file mới từ artifact gốc.
-6. Một project dependency có thể cung cấp output directory hoặc nhiều artifact.
-7. File collection có thể chứa directory, không chỉ archive.
-8. Một số file trên classpath không được JVM nạp trong lần chạy.
-9. Một file JAR có thể chứa nhiều class và resource.
-10. Một archive ứng dụng có thể gói nhiều dependency vào một file phân phối.
+1. One directly declared dependency can pull in many transitive dependencies.
+2. Multiple branches may request the same module; the graph may have multiple edges while selecting only one matching component/version.
+3. One component can supply multiple artifacts or classifier artifacts.
+4. A platform/BOM can participate in the graph without producing a runtime JAR.
+5. An artifact transform can create new files from an original artifact.
+6. A project dependency can supply an output directory or multiple artifacts.
+7. A file collection can contain directories, not just archives.
+8. Some files on the classpath are never loaded by the JVM during a run.
+9. One JAR file can contain many classes and resources.
+10. An application archive can bundle many dependencies into a single distribution file.
 
-Vì vậy, không nên dùng số dòng trong dependency tree, số file trong Gradle cache, số JAR trên classpath hoặc số class đã load như những con số có thể thay thế nhau.
+Therefore, never treat line counts in a dependency tree, file counts in the Gradle cache, JAR counts on the classpath, or loaded class counts as interchangeable numbers.
 
-## 16. Một quy trình điều tra từ khai báo đến file thực tế
+## 16. A layer-by-layer investigation workflow from declaration to actual files
 
-Khi cần xác định một thư viện có thực sự được dùng hay không, hãy đi từng lớp:
+When determining whether a library is genuinely used, step through the layers:
 
-**Bước 1 — Tìm khai báo trực tiếp**
+**Step 1 — Locate direct declarations**
 
-Xem khối `dependencies`, version catalog, platform và các cấu hình được áp dụng. Xác định dependency được khai báo trực tiếp ở project/source set nào.
+Inspect the `dependencies` block, version catalog, platforms, and applied configurations. Identify which project/source set declares the dependency directly.
 
-**Bước 2 — Xem graph đã resolve**
+**Step 2 — Inspect the resolved graph**
 
-Chạy `dependencies` cho đúng configuration. Xác định module bắc cầu, version được chọn, nhánh dependency và các dấu hiệu conflict/substitution.
+Run `dependencies` for the exact configuration. Identify transitive modules, selected versions, dependency paths, and indicators of conflicts/substitutions.
 
-**Bước 3 — Xem lý do chọn module**
+**Step 3 — Check module selection reasons**
 
-Dùng `dependencyInsight` để hiểu vì sao một version được chọn, dependency đến từ đâu và constraint nào có ảnh hưởng.
+Use `dependencyInsight` to understand why a version was selected, where the dependency came from, and which constraints took effect.
 
-**Bước 4 — Xem artifact/file**
+**Step 4 — Inspect artifacts/files**
 
-Inspect `configuration.incoming.artifacts` hoặc file collection tương ứng. Xác định file nào được resolve, file có được transform hay không và có phải directory dependency không.
+Inspect `configuration.incoming.artifacts` or the corresponding file collection. Identify which files were resolved, whether any were transformed, and whether any are directory dependencies.
 
-**Bước 5 — Xem classpath của task**
+**Step 5 — Inspect the task's classpath**
 
-Kiểm tra task compile, test hoặc run đang dùng configuration nào. Không giả định task nào cũng dùng `runtimeClasspath`; từng task có thể có classpath riêng.
+Check which configuration the compile, test, or run task uses. Do not assume every task uses `runtimeClasspath`; individual tasks can have their own classpaths.
 
-**Bước 6 — Xem artifact được đóng gói**
+**Step 6 — Inspect packaged artifacts**
 
-Liệt kê nội dung JAR/WAR/ZIP hoặc distribution. Xác định dependency được đóng gói, đặt ở thư mục riêng hay do runtime environment cung cấp.
+List contents of the JAR/WAR/ZIP or distribution. Determine whether dependencies are bundled, placed in a separate folder, or provided by the runtime environment.
 
-**Bước 7 — Xem class loading khi runtime**
+**Step 7 — Inspect runtime class loading**
 
-Nếu file đã có trên classpath nhưng lỗi vẫn xảy ra, điều tra classloader, module access, tên class, classpath order và thời điểm nạp class. Khi cần, bật logging/diagnostics của JVM phù hợp với môi trường.
+If the file is already on the classpath yet errors persist, investigate classloaders, module access, class names, classpath ordering, and class loading timing. When needed, enable JVM logging/diagnostics suitable for the environment.
 
-## 17. Những nhầm lẫn thường gặp
+## 17. Common misconceptions
 
-| Dễ nhầm | Cách hiểu đúng |
+| Easily confused | Correct understanding |
 |---|---|
-| Một dòng dependency tương ứng một file JAR | Dependency có thể kéo theo nhiều component bắc cầu hoặc không cung cấp JAR runtime |
-| Dependency tree là danh sách file trên disk | Tree biểu diễn component và quan hệ sau resolution |
-| Version ghi trong build script luôn là version được dùng | Gradle có thể chọn version khác theo conflict, constraint và resolution rules |
-| Component xuất hiện trong graph chắc chắn có file trên runtime classpath | Platform/constraint hoặc variant có thể không cung cấp runtime JAR |
-| File trong Gradle cache chắc chắn đang được dùng | Cache có thể giữ nhiều version/artifact của những build khác |
-| File trên classpath nghĩa là JVM đã load mọi class trong file | JVM thường nạp class theo nhu cầu |
-| Runtime classpath giống nội dung của JAR ứng dụng | Archive plugin quyết định cách đóng gói; JAR thường không tự chứa mọi dependency |
-| Compile classpath và runtime classpath giống nhau | `compileOnly`, `runtimeOnly`, variant và plugin tạo ra khác biệt |
-| Một module chỉ có một artifact | Component có thể cung cấp nhiều artifact hoặc variant |
-| File tải về luôn là file task sử dụng | Artifact transform có thể tạo output khác cho consumer |
+| One dependency line corresponds to one JAR file | A dependency may pull in multiple transitive components or supply no runtime JAR |
+| The dependency tree is a list of files on disk | The tree represents components and relationships after resolution |
+| The version in the build script is always the version used | Gradle may pick another version due to conflicts, constraints, and resolution rules |
+| A component in the graph definitely has a file on the runtime classpath | Platforms/constraints or variants may not supply a runtime JAR |
+| A file in the Gradle cache is definitely being used | The cache can hold multiple versions/artifacts from other builds |
+| A file on the classpath means the JVM loaded every class inside it | The JVM typically loads classes on demand |
+| Runtime classpath equals the contents of the application JAR | Archive plugins govern packaging; a plain JAR usually does not bundle dependencies |
+| Compile classpath and runtime classpath are identical | `compileOnly`, `runtimeOnly`, variants, and plugins create differences |
+| One module has only one artifact | A component can provide multiple artifacts or variants |
+| Downloaded files are always the exact files tasks consume | Artifact transforms can produce different outputs for consumers |
 
-## 18. Bảng tra cứu nhanh
+## 18. Quick lookup table
 
-| Muốn biết... | Xem ở đâu |
+| Want to know... | Where to look |
 |---|---|
-| Project khai báo dependency nào? | `dependencies { }` và version catalog |
-| Dependency bắc cầu nào được chọn? | `dependencies --configuration ...` |
-| Vì sao một version được chọn? | `dependencyInsight` |
-| Component nào thuộc resolved graph? | `ResolutionResult` |
-| File artifact nào được resolve? | `incoming.artifacts` |
-| File/directory nào nằm trên classpath? | File collection của configuration/task |
-| Artifact ứng dụng chứa những gì? | Liệt kê nội dung JAR/WAR/ZIP/distribution |
-| Class nào JVM thực sự nạp? | JVM class-loading diagnostics hoặc công cụ runtime |
+| Which dependencies does the project declare? | `dependencies { }` and version catalog |
+| Which transitive dependencies were selected? | `dependencies --configuration ...` |
+| Why was a version selected? | `dependencyInsight` |
+| Which components belong to the resolved graph? | `ResolutionResult` |
+| Which artifact files were resolved? | `incoming.artifacts` |
+| Which files/directories are on the classpath? | File collection of the configuration/task |
+| What does the application artifact contain? | List contents of JAR/WAR/ZIP/distribution |
+| Which classes did the JVM actually load? | JVM class-loading diagnostics or runtime tools |
 
-Khi điều tra dependency, hãy luôn nói rõ mình đang đề cập đến khai báo, graph đã resolve, artifact/file, classpath hay class đã được JVM nạp. Cách gọi tên chính xác này giúp xác định đúng công cụ cần dùng và tránh nhầm một component trong dependency tree với một file thực tế hoặc một class đã chạy trong ứng dụng.
+When investigating dependencies, always state explicitly whether you are referring to declarations, the resolved graph, artifacts/files, the classpath, or classes loaded by the JVM. Precise terminology helps you pick the right tool and avoid mistaking a component in the dependency tree for a physical file or an executed class in the application.

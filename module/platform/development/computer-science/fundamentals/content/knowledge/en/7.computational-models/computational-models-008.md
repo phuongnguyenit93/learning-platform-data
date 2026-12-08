@@ -1,194 +1,194 @@
-# Bài toán dừng và giới hạn của việc tự động phân tích mọi chương trình
+# The Halting Problem and the Limits of Automatically Analyzing Every Program
 
-Một lập trình viên hỏi: “Có thể viết một công cụ luôn cho biết chương trình bất kỳ sẽ chạy xong hay chạy mãi không?”. Câu hỏi nghe giống một yêu cầu kiểm thử thông thường: đọc mã, phân tích vòng lặp, rồi trả lời **DỪNG** hoặc **KHÔNG DỪNG**. Nhưng trong lý thuyết tính toán, không tồn tại thuật toán tổng quát vừa **luôn kết thúc** vừa **luôn trả lời đúng** câu hỏi ấy cho **mọi chương trình có khả năng tính toán tổng quát và mọi đầu vào**.
+A programmer asks: "Can we write a tool that always tells whether any program will finish running or run forever?" The question sounds like an ordinary testing task: read the code, analyze loops, and answer **HALTS** or **DOES NOT HALT**. Yet in computation theory, no general algorithm exists that both **always finishes** and **always answers rightly** for **all generally computable programs and all inputs**.
 
-Đây là **bài toán dừng** (*halting problem*), một kết quả nền tảng của khoa học máy tính. Nó lý giải vì sao không thể mong đợi công cụ tự động chứng minh tất cả chương trình đều đúng, không có lỗi, không có vòng lặp vô hạn. Tuy vậy, kết quả này **không** có nghĩa việc phân tích chương trình là vô ích: với những chương trình, điều kiện, ngôn ngữ hoặc phạm vi cụ thể, ta vẫn có thể kiểm tra tính dừng, chứng minh thuộc tính, phát hiện lỗi và xây dựng công cụ hữu ích.
+This is the **halting problem**, a foundational result of computer science. It explains why we cannot expect an automated tool to prove all programs are bug-free and free of infinite loops. However, this result does **not** mean program analysis is useless: for specific programs, conditions, languages, or bounded scopes, we can still verify termination, prove properties, catch bugs, and build effective tools.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **bài toán quyết định**, **thuật toán quyết định**, **bài toán có thể quyết định** và **bài toán không thể quyết định**.
-2. Phát biểu chính xác bài toán dừng theo **chương trình cùng đầu vào**.
-3. Giải thích chứng minh phản chứng bằng chương trình tự tham chiếu hoặc kỹ thuật đường chéo.
-4. Phân biệt **không thể quyết định về mặt lý thuyết** với **chạy quá chậm hoặc thiếu tài nguyên**.
-5. Nhận biết các giới hạn liên quan khi phân tích hành vi chương trình và hiểu phạm vi áp dụng của định lý Rice.
-6. Chọn biện pháp thực tế: timeout, kiểm thử, phân tích tĩnh, chứng minh biến giảm, kiểm chứng mô hình trong miền hữu hạn và kết hợp công cụ với đánh giá con người.
+1. Distinguish **decision problem**, **decider algorithm**, **decidable problem**, and **undecidable problem**.
+2. State the halting problem precisely in terms of **program together with input**.
+3. Explain the proof by contradiction using a self-referential program or diagonalization.
+4. Distinguish **theoretically undecidable** from **running too slowly or lacking resources**.
+5. Recognize related limits when analyzing program behavior and understand the scope of Rice's theorem.
+6. Choose practical measures: timeouts, testing, static analysis, ranking-function proofs, finite-domain model checking, and combining tools with human judgment.
 
-## 1. Tại sao câu hỏi “chương trình có chạy xong không?” quan trọng?
+## 1. Why Does the Question "Will This Program Finish?" Matter?
 
-Trong một nền tảng học tập, chương trình có thể chạy vòng lặp để xử lý bài nộp, tìm kiếm tài liệu, phân trang truy vấn hoặc chờ phản hồi từ mạng. Nếu vòng lặp không kết thúc, người dùng có thể thấy giao diện quay mãi, hệ thống giữ CPU, tăng chi phí hoặc không thể giải phóng tài nguyên.
+In a learning platform, programs run loops to grade submissions, search documents, paginate queries, or await network responses. If a loop fails to terminate, users may see an endless spinner, while the system ties up CPU, drives up costs, or fails to release resources.
 
-Ta muốn biết trước khi chạy:
+We want to know before running:
 
-- Với một đầu vào cụ thể, hàm có trả về kết quả hoặc kết thúc bằng lỗi trong số hữu hạn bước không?
-- Với **mọi** đầu vào hợp lệ, hàm có kết thúc không?
-- Với một vòng lặp cụ thể, có thể chứng minh điều kiện dừng luôn đạt được không?
-- Có thể xây dựng một công cụ tự động trả lời chính xác mọi câu hỏi trên cho mọi chương trình không?
+- For a specific input, does the function return a result or fail with an error in finitely many steps?
+- For **all** valid inputs, does the function terminate?
+- For a specific loop, can we prove the stopping condition is always reached?
+- Can we build an automated tool answering all of the above accurately for every program?
 
-Câu hỏi cuối cùng có câu trả lời **không** nếu ngôn ngữ có khả năng biểu diễn các tính toán tổng quát và không giới hạn các chương trình/đầu vào theo một miền hữu hạn đã biết. Để hiểu tại sao, trước hết cần định nghĩa “giải được” theo nghĩa hình thức.
+The last question has answer **no** if the language can express general computation without restricting programs/inputs to a known finite domain. To see why, we first need a formal definition of "solvable."
 
-## 2. Bài toán quyết định và khái niệm có thể quyết định
+## 2. Decision Problems and Decidability
 
-Một **bài toán quyết định** yêu cầu câu trả lời thuộc hai giá trị, chẳng hạn **Có/Không** hoặc **Đúng/Sai**. Một thể hiện bài toán là bộ dữ liệu đầu vào cụ thể.
+A **decision problem** requires a two-valued answer, such as **Yes/No** or **True/False**. A problem instance is a concrete input dataset.
 
-**Thuật toán quyết định** (*decider*) cho một bài toán là thuật toán:
+A **decider** for a problem is an algorithm that:
 
-1. Nhận mọi đầu vào hợp lệ thuộc miền bài toán.
-2. **Luôn kết thúc** sau hữu hạn bước trên mỗi đầu vào ấy.
-3. Trả lời **đúng** Có hoặc Không theo đặc tả.
+1. Accepts any valid input belonging to the problem domain.
+2. **Always terminates** after finitely many steps on each such input.
+3. Answers **accurately** Yes or No per specification.
 
-Nếu tồn tại thuật toán như vậy, bài toán được gọi là **có thể quyết định** (*decidable*). Nếu không thể tồn tại thuật toán nào đáp ứng đồng thời ba điều kiện, đó là bài toán **không thể quyết định** (*undecidable*).
+If such an algorithm exists, the problem is **decidable**. If no algorithm can satisfy all three conditions simultaneously, the problem is **undecidable**.
 
-| Tình huống | Có phải lời giải quyết định tổng quát? | Vì sao? |
+| Situation | Is it a general decision solution? | Why? |
 | --- | :---: | --- |
-| Chương trình luôn dừng, luôn trả đúng Có/Không | Có | Đáp ứng cả tính dừng và tính đúng |
-| Chương trình luôn dừng, nhưng đôi khi đoán sai | Không | Không đáp ứng tính đúng |
-| Chương trình trả đúng khi có câu trả lời, nhưng đôi khi chạy mãi | Không | Không đáp ứng yêu cầu luôn dừng |
-| Chương trình chỉ trả đúng cho một số lớp đầu vào | Không, nếu đặc tả yêu cầu mọi đầu vào | Phạm vi bao phủ chưa đầy đủ |
-| Chương trình trả “Chưa biết” khi không chứng minh được | Không phải bộ quyết định hai giá trị cho toàn bài toán | Nhưng có thể là công cụ phân tích thực tế hữu ích |
+| Program always halts and always returns accurate Yes/No | Yes | Satisfies both termination and correctness |
+| Program always halts, yet sometimes guesses wrongly | No | Fails correctness |
+| Program answers rightly when it replies, yet sometimes runs forever | No | Fails the always-halt requirement |
+| Program answers rightly only for some input classes | No, if specification requires all inputs | Incomplete coverage |
+| Program returns "Unknown" when unable to prove | Not a binary decider for the whole problem | Yet can be a useful practical analyzer |
 
-**Khả năng tính toán** khác **hiệu quả tính toán**. Một bài toán có thể quyết định nhưng cần rất nhiều thời gian hoặc bộ nhớ khi dữ liệu lớn. Ngược lại, bài toán không thể quyết định **không thể** được giải đúng cho mọi đầu vào bằng bất kỳ thuật toán nào, dù ta cho thêm thời gian và phần cứng hữu hạn tùy ý.
+**Computability** differs from **computational efficiency**. A decidable problem may require huge time or memory on large data. Conversely, an undecidable problem **cannot** be solved accurately for all inputs by any algorithm, even given arbitrarily large finite time and hardware.
 
-## 3. Mô hình hóa bài toán dừng
+## 3. Modeling the Halting Problem
 
-Trong lý thuyết, ta xem chương trình như một mô tả hữu hạn (mã nguồn, mã máy hoặc một chuỗi biểu diễn máy Turing) và đầu vào là một chuỗi hữu hạn.
+In theory, we view a program as a finite description (source code, machine code, or a string representing a Turing machine) and an input as a finite string.
 
-Ký hiệu:
+Notation:
 
 \[
 \operatorname{HALT}(P,x)=
 \begin{cases}
-\text{Có}, & \text{nếu chương trình }P\text{ dừng trên đầu vào }x,\\
-\text{Không}, & \text{nếu }P\text{ chạy vô hạn trên đầu vào }x.
+\text{Yes}, & \text{if program }P\text{ halts on input }x,\\
+\text{No}, & \text{if }P\text{ runs infinitely on input }x.
 \end{cases}
 \]
 
-Ở đây **dừng** nghĩa là phép tính kết thúc trong hữu hạn bước theo mô hình thực thi, chẳng hạn trả kết quả, kết thúc bằng thông báo lỗi hoặc đi tới trạng thái kết thúc. Quy ước cụ thể cần được xác định cho ngôn ngữ/mô hình; bài toán chuẩn không đồng nhất “dừng” với “cho kết quả thành công”.
+Here **halt** means the computation finishes in finitely many steps under the execution model—such as returning a value, terminating with an error message, or reaching a halting state. Specific conventions must be defined for the language/model; the standard problem does not equate "halting" with "returning a successful result."
 
-**Giả sử** tồn tại một chương trình phân tích tổng quát `H(P, x)` với đặc tính:
+**Suppose** a general analyzer `H(P, x)` exists with properties:
 
-- Nhận **mã biểu diễn P** và **đầu vào x**.
-- Luôn kết thúc để trả một trong hai đáp án `True` / `False`.
-- Trả `True` **khi và chỉ khi** P thực sự dừng trên x.
-- Đúng cho **mọi** cặp chương trình và đầu vào hợp lệ trong một mô hình tính toán tổng quát.
+- Takes **program representation P** and **input x**.
+- Always finishes by returning `True` or `False`.
+- Returns `True` **if and only if** P actually halts on x.
+- Is accurate for **all** valid program–input pairs in a general model of computation.
 
-Nếu H tồn tại, ta có thể dùng nó để biết trước một chương trình bất kỳ có bị mắc vòng lặp vô hạn không. Chứng minh tiếp theo chỉ ra những yêu cầu đó dẫn tới **mâu thuẫn**, nên H không thể tồn tại.
+If H existed, we could use it in advance to tell whether any program gets stuck in an infinite loop. The next proof shows those requirements lead to a **contradiction**, so H cannot exist.
 
-### 3.1. Vì sao đưa cả chương trình vào làm dữ liệu?
+### 3.1. Why Pass a Program Itself as Data?
 
-Chương trình là một chuỗi ký hiệu hữu hạn; vì vậy một chương trình khác có thể đọc và xử lý mô tả của nó. Đây là ý tưởng quen thuộc với **trình biên dịch**, **trình thông dịch**, **công cụ phân tích mã nguồn** và **trình kiểm tra bảo mật**.
+A program is a finite string of symbols; hence another program can read and process its description. This idea is familiar from **compilers**, **interpreters**, **source-code analyzers**, and **security scanners**.
 
-Một chương trình đủ tổng quát còn có thể nhận **mô tả của chính mình** làm dữ liệu. Cơ chế này được dùng trong chứng minh về bài toán dừng; đó không phải sự thần bí hay yêu cầu mọi chương trình phải tự biết danh tính của mình.
+A sufficiently general program can even accept **its own description** as data. This mechanism is used in the halting problem proof; it involves no mysticism and does not require programs to inherently "know their own identity."
 
-## 4. Chứng minh bài toán dừng không thể quyết định
+## 4. Proving the Halting Problem Is Undecidable
 
-Ta chứng minh bằng **phản chứng**: giả sử tồn tại H luôn dừng và luôn đúng như trên, rồi xây dựng chương trình khiến H buộc phải tự mâu thuẫn.
+We prove by **contradiction**: assume an always-halting, always-accurate H exists as above, and construct a program forcing H to contradict itself.
 
-### Bước 1 — Giả sử có bộ tiên đoán hoàn hảo
-
-~~~text
-H(P, x) -> True   nếu P dừng khi nhận x
-H(P, x) -> False  nếu P không dừng khi nhận x
-
-H luôn trả lời sau hữu hạn bước, cho mọi P và x.
-~~~
-
-### Bước 2 — Xây dựng chương trình đảo ngược tiên đoán
-
-Định nghĩa chương trình `D(s)` nhận một chuỗi biểu diễn chương trình `s`, rồi hỏi H rằng chương trình `s` có dừng khi nhận **chính s** làm đầu vào hay không.
+### Step 1 — Assume a Perfect Predictor Exists
 
 ~~~text
-CHƯƠNG TRÌNH D(s):
-    NẾU H(s, s) == True:
-        LẶP VÔ HẠN
-    NGƯỢC LẠI:
-        DỪNG
+H(P, x) -> True   if P halts when given x
+H(P, x) -> False  if P does not halt when given x
+
+H always answers after finitely many steps, for all P and x.
 ~~~
 
-Nói cách khác:
+### Step 2 — Construct a Program That Reverses the Prediction
 
-- Nếu H nói `s` dừng trên `s`, D **cố tình chạy mãi**.
-- Nếu H nói `s` chạy mãi trên `s`, D **cố tình dừng**.
+Define program `D(s)` taking a string representation of a program `s`, and asking H whether `s` halts when given **s itself** as input.
 
-D là một chương trình có mô tả hữu hạn nếu H tồn tại, vì nó chỉ gọi H, chọn nhánh và thực hiện một hành động đơn giản. Chương trình `D` không cần tự thực thi `s`; nó chỉ dùng dự đoán được giả định của H.
+~~~text
+PROGRAM D(s):
+    IF H(s, s) == True:
+        LOOP FOREVER
+    ELSE:
+        HALT
+~~~
 
-### Bước 3 — Cho D nhận mã của chính D
+In other words:
 
-Gọi \(\langle D\rangle\) là chuỗi mã hóa chương trình D. Ta xét:
+- If H says `s` halts on `s`, D **deliberately runs forever**.
+- If H says `s` runs forever on `s`, D **deliberately halts**.
+
+D is a finitely describable program if H exists, because it merely calls H, branches, and performs a simple action. Program `D` does not need to execute `s` itself; it only uses H's assumed prediction.
+
+### Step 3 — Feed D Its Own Code
+
+Let \(\langle D\rangle\) be the encoded string of program D. Consider:
 
 \[
 D(\langle D\rangle).
 \]
 
-Khi chạy, D gọi `H(⟨D⟩, ⟨D⟩)`. Theo giả thiết, H **bắt buộc** trả một trong hai đáp án.
+When running, D calls `H(⟨D⟩, ⟨D⟩)`. By assumption, H **must** return one of the two answers.
 
-| H dự đoán về D nhận chính mã D | D làm theo định nghĩa | Kết quả đối chiếu |
+| H's prediction for D receiving D's own code | What D does by definition | Comparison outcome |
 | --- | --- | --- |
-| **True**: D sẽ dừng | D đi vào vòng lặp vô hạn | H **sai** |
-| **False**: D không dừng | D kết thúc ngay | H **sai** |
+| **True**: D will halt | D enters an infinite loop | H is **wrong** |
+| **False**: D does not halt | D terminates immediately | H is **wrong** |
 
-Trong **cả hai trường hợp**, H trả sai trên cặp \((\langle D\rangle,\langle D\rangle)\), mâu thuẫn với giả thiết H đúng trên mọi đầu vào.
+In **both cases**, H answers wrongly on \((\langle D\rangle,\langle D\rangle)\), contradicting the assumption that H is right on all inputs.
 
-**Kết luận:** không tồn tại thuật toán H vừa luôn dừng vừa quyết định chính xác tính dừng của **mọi chương trình** với **mọi đầu vào** trong một mô hình tính toán tổng quát.
+**Conclusion:** no algorithm H exists that both always halts and accurately decides halting for **all programs** and **all inputs** in a general model of computation.
 
 ~~~mermaid
 flowchart TD
-    A["Giả sử H luôn dự đoán đúng<br/>và luôn kết thúc"] --> B["D hỏi H: D có dừng<br/>khi nhận chính mã D?"]
-    B --> C{"H trả gì?"}
-    C -- "Có, sẽ dừng" --> D["D chạy mãi"]
-    C -- "Không, sẽ chạy mãi" --> E["D dừng ngay"]
-    D --> F["H dự đoán sai"]
+    A["Assume H always predicts rightly<br/>and always halts"] --> B["D asks H: does D halt<br/>when given D's own code?"]
+    B --> C{"What does H return?"}
+    C -- "Yes, will halt" --> D["D runs forever"]
+    C -- "No, will run forever" --> E["D halts immediately"]
+    D --> F["H predicted wrongly"]
     E --> F
-    F --> G["Mâu thuẫn: H không thể tồn tại"]
+    F --> G["Contradiction: H cannot exist"]
 ~~~
 
-### 4.1. Tại sao chứng minh không chỉ nói về “vòng lặp khó phát hiện”?
+### 4.1. Why Does the Proof Not Just Talk About "Hard-to-Detect Loops"?
 
-Đây không phải trường hợp một bộ phân tích thiếu thông minh hoặc có lỗi kỹ thuật. Ta đã **giả định** H có thể đọc mọi chương trình, chạy nhanh hay chậm tùy ý, dùng bất kỳ phương pháp tính toán nào và vẫn luôn đúng. Chính giả định quá mạnh tạo ra mâu thuẫn logic.
+This is not a case of a naive analyzer or a coding bug. We **assumed** H could inspect any program, run arbitrarily fast or slow, use any computation method, and still always be right. That overly strong assumption creates the logical contradiction.
 
-Kỹ thuật dựng một đối tượng “làm ngược lại dự đoán về chính nó” thường được gọi là **lập luận đường chéo** (*diagonalization*). Nó xuất hiện trong nhiều chứng minh giới hạn của tính toán.
+Constructing an object that "does the opposite of the prediction about itself" is called a **diagonalization argument**. It appears in many proofs about computational limits.
 
-### 4.2. Những điều kiện quan trọng của kết quả
+### 4.2. Important Conditions of the Result
 
-Kết luận phụ thuộc vào việc ta xét **mọi chương trình trong một mô hình có khả năng tính toán tổng quát** (chẳng hạn mô hình Turing) và **mọi đầu vào**. Nó **không** phủ định khả năng:
+The conclusion relies on considering **all programs in a generally computable model** (such as Turing machines) and **all inputs**. It does **not** rule out:
 
-- Quyết định tính dừng của một **chương trình cụ thể** bằng chứng minh riêng.
-- Quyết định tính dừng cho **một lớp chương trình bị giới hạn**.
-- Phát hiện nhiều vòng lặp vô hạn phổ biến hoặc chứng minh nhiều vòng lặp chắc chắn dừng.
-- Dùng công cụ trả thêm kết quả **KHÔNG BIẾT** thay vì buộc phải đoán Có/Không.
+- Deciding termination of a **specific program** via a dedicated proof.
+- Deciding termination for a **restricted class of programs**.
+- Catching many common infinite loops or proving many loops definitely halt.
+- Using tools that can additionally return **UNKNOWN** rather than forcing a Yes/No guess.
 
-## 5. Bài toán dừng không phải bài toán “chạy đủ lâu là biết”
+## 5. The Halting Problem Is Not "Just Run Long Enough to Know"
 
-Giả sử ta chạy một chương trình trong 10 giây, thấy nó chưa dừng. Ta **chưa biết**:
+Suppose we run a program for 10 seconds and see it has not halted yet. We **do not yet know**:
 
-- Nó sẽ dừng sau 11 giây hay sau nhiều năm.
-- Nó đang chờ phản hồi từ mạng, truy vấn dữ liệu hay đang tính toán rất lâu.
-- Nó thực sự đang đi vào một vòng lặp vô hạn.
+- Whether it will finish at 11 seconds or after many years.
+- Whether it is waiting on a network reply, querying data, or computing heavily.
+- Whether it is truly stuck in an infinite loop.
 
-Một **timeout** chỉ chứng minh rằng chương trình **chưa hoàn tất trước ngưỡng thời gian đã đặt trong lần chạy quan sát được**. Nó **không** chứng minh không bao giờ dừng trong mô hình lý thuyết.
+A **timeout** only proves the program **did not finish before the set time threshold in the observed run**. It **does not** prove non-termination in the theoretical model.
 
-| Hiện tượng quan sát | Kết luận hợp lệ | Kết luận chưa được phép |
+| Observed phenomenon | Valid conclusion | Unwarranted conclusion |
 | --- | --- | --- |
-| Chương trình dừng sau 2 giây | Nó đã dừng trên đầu vào và điều kiện chạy đó | Nó sẽ dừng trên mọi đầu vào |
-| Chương trình chưa dừng sau 10 giây | Chưa quan sát được việc dừng trong 10 giây | Nó chắc chắn chạy vô hạn |
-| Chứng minh vòng lặp có biến giảm hữu hạn | Vòng lặp ấy dừng dưới các tiền đề của chứng minh | Mọi lời gọi và thành phần ngoài vòng lặp đều đúng |
-| Công cụ phân tích trả “không biết” | Công cụ chưa thiết lập được kết luận | Chương trình có lỗi hoặc không dừng |
+| Program stops after 2 seconds | It halted on that input and run setup | It halts on all inputs |
+| Program still running after 10 seconds | No halt observed within 10 seconds | It definitely runs infinitely |
+| Proved loop has a finite ranking variant | That loop halts under the proof's premises | Every external call and component is bug-free |
+| Analyzer returns "unknown" | Tool could not establish a conclusion | Program has a bug or never halts |
 
-### Ví dụ: vòng lặp dài nhưng có điểm dừng
+### Example: A Long Loop That Still Terminates
 
 ~~~python
 def countdown(n: int) -> None:
     if n < 0:
-        raise ValueError("n phải không âm")
+        raise ValueError("n must be non-negative")
 
     while n > 0:
         n -= 1
 ~~~
 
-Với **n là số nguyên không âm**, có thể chứng minh hàm dừng: mỗi vòng giảm n đi 1 và không cho n thấp hơn 0 trước khi kết thúc. Tuy nhiên nếu n rất lớn, thời gian thực thi vẫn có thể vượt giới hạn thực tế. **Chứng minh dừng** không tương đương **chạy nhanh**.
+When **n is a non-negative integer**, we can prove the function halts: each iteration reduces n by 1 and stops before going below 0. Yet if n is huge, actual runtime can still exceed practical limits. **Proving termination** is not the same as **running fast**.
 
-### Ví dụ: vòng lặp không có đường thoát
+### Example: A Loop with No Exit Path
 
 ~~~python
 def spin_forever() -> None:
@@ -196,24 +196,24 @@ def spin_forever() -> None:
         pass
 ~~~
 
-Không có nhánh thoát hay tác dụng phụ ảnh hưởng đến điều kiện vòng lặp. Trong ngữ nghĩa trừu tượng của đoạn mã, vòng lặp này không kết thúc. Trong thực tế, hệ điều hành có thể dừng tiến trình vì hết hạn CPU hoặc người dùng hủy chạy; đó là **can thiệp từ môi trường**, không chứng minh chương trình tự đi đến trạng thái kết thúc.
+There is no exit branch or side effect affecting the loop condition. In the abstract semantics of this code, the loop never terminates. In reality, the OS may kill the process due to CPU quotas or user cancellation; that is **external intervention**, not proof that the program reaches a halting state on its own.
 
-## 6. Tính dừng của một đầu vào và tính dừng của mọi đầu vào
+## 6. Halting on One Input vs. Halting on All Inputs
 
-Hai câu hỏi thường bị lẫn:
+Two questions are often confused:
 
-1. **Tính dừng trên đầu vào cụ thể:** chương trình P có dừng khi nhận x không?
-2. **Tính dừng trên mọi đầu vào:** với mọi x hợp lệ, P có dừng không?
+1. **Halting on a specific input:** does program P halt when given x?
+2. **Halting on all inputs:** for every valid x, does P halt?
 
-Câu hỏi thứ hai có dạng:
+The second question has the form:
 
 \[
-\forall x,\ \operatorname{HALT}(P,x)=\text{Có}\;?
+\forall x,\ \operatorname{HALT}(P,x)=\text{Yes}\;?
 \]
 
-Đây là một thuộc tính mạnh hơn yêu cầu dừng trên một đầu vào riêng. Kiểm thử thành công hàng nghìn giá trị **không tự động chứng minh** tính dừng cho vô số đầu vào có thể.
+This is a stronger property than halting on one specific input. Passing thousands of test values **does not automatically prove** termination across infinitely many possible inputs.
 
-Ví dụ:
+Example:
 
 ~~~python
 def countdown_if_positive(n: int) -> None:
@@ -221,150 +221,150 @@ def countdown_if_positive(n: int) -> None:
         n -= 1
 ~~~
 
-- Với n = 3: vòng lặp chạy 3 bước rồi dừng.
-- Với n = 0: dừng ngay.
-- Với n = -1: n lần lượt thành -2, -3, -4, ... và **không bao giờ bằng 0** trong mô hình số nguyên không bị chặn.
+- For n = 3: the loop runs 3 steps and halts.
+- For n = 0: halts immediately.
+- For n = -1: n becomes -2, -3, -4, ... and **never equals 0** in an unbounded integer model.
 
-Một điều kiện trước đơn giản như **n ≥ 0** làm thay đổi phạm vi mà ta có thể chứng minh tính dừng. Khi đọc tài liệu đặc tả, luôn hỏi: **“Cho mọi đầu vào nào?”**
+A simple precondition such as **n ≥ 0** changes the scope over which we can prove termination. When reading specifications, always ask: **"For which set of all inputs?"**
 
-## 7. Tính nhận biết được và tính quyết định được
+## 7. Recognizability and Decidability
 
-Mặc dù không thể có bộ quyết định tổng quát cho bài toán dừng, ta có một thủ tục **nhận biết trường hợp dừng**:
+Although no general decider exists for the halting problem, we do have a procedure to **recognize halting cases**:
 
 ~~~text
 NHẬN_BIẾT_DỪNG(P, x):
-    Mô phỏng P trên x, từng bước một.
-    Nếu P kết thúc:
-        TRẢ VỀ Có.
-    Nếu P chạy vô hạn:
-        thủ tục mô phỏng cũng tiếp tục chạy.
+    Simulate P on x, step by step.
+    If P finishes:
+        RETURN Yes.
+    If P runs infinitely:
+        simulation also keeps running.
 ~~~
 
-Thủ tục này:
+This procedure:
 
-- **Luôn trả đúng Có khi P dừng**, vì sau hữu hạn bước sẽ thấy P kết thúc.
-- **Có thể không trả lời** khi P không dừng.
+- **Always returns Yes rightly when P halts**, because after finitely many steps it observes P finishing.
+- **May never respond** when P does not halt.
 
-Một bài toán được gọi là **nhận biết được** (*recognizable*, hoặc *recursively enumerable / semidecidable*) khi có một máy kết thúc và chấp nhận chính xác các đầu vào thuộc tập Có, nhưng được phép chạy vô hạn trên một số đầu vào không thuộc tập đó.
+A problem is called **recognizable** (*recursively enumerable / semidecidable*) when a machine halts and accepts precisely the Yes instances, while being allowed to run infinitely on some instances outside that set.
 
-**Bài toán dừng là nhận biết được nhưng không quyết định được.**
+**The halting problem is recognizable yet undecidable.**
 
-Điểm phân biệt cốt lõi: một bộ nhận biết có thể **xác nhận trường hợp dừng** bằng cách mô phỏng, nhưng không có nghĩa nó luôn **bác bỏ được trường hợp không dừng**.
+Core distinction: a recognizer can **confirm halting cases** via simulation, yet cannot always **refute non-halting cases**.
 
-### 7.1. Vì sao điều này hữu ích?
+### 7.1. Why Is This Useful?
 
-Nó giải thích sự khác nhau giữa các công cụ:
+It explains the difference among tools:
 
-- Công cụ **chạy chương trình** có thể chứng kiến việc dừng của một lần chạy cụ thể.
-- Công cụ **chứng minh** có thể xác nhận một số chương trình chắc chắn dừng.
-- Công cụ **đo thời gian** có thể phát hiện vi phạm ngưỡng vận hành.
-- Không công cụ tổng quát nào có thể hoàn thành chính xác **mọi** câu hỏi dừng/không dừng bằng thuật toán luôn kết thúc.
+- **Program runners** can witness termination of a concrete run.
+- **Provers** can confirm certain programs definitely halt.
+- **Timers** can catch violations of operational thresholds.
+- No universal tool can accurately resolve **every** halting/non-halting question via an always-halting algorithm.
 
-## 8. Từ bài toán dừng tới giới hạn phân tích thuộc tính chương trình
+## 8. From the Halting Problem to Limits of Analyzing Program Properties
 
-Bài toán dừng là một ví dụ nổi bật, nhưng còn nhiều câu hỏi chung về hành vi chương trình cũng không thể được giải quyết tự động trên **mọi** chương trình.
+The halting problem is a prominent example, yet many other general questions about program behavior cannot be resolved automatically across **all** programs either.
 
-Ví dụ, ta có thể muốn kiểm tra:
+For example, we might want to check:
 
-- Chương trình có **bao giờ in ra** chuỗi “SUCCESS” không?
-- Chương trình có **trả về 0** cho ít nhất một đầu vào không?
-- Hai chương trình có tính **cùng một hàm** trên mọi đầu vào không?
-- Chương trình có **không bao giờ** chạm tới một thao tác nguy hiểm không?
-- Một nhánh mã có thể được **thực thi** với đầu vào nào đó không?
+- Does the program **ever print** the string `"SUCCESS"`?
+- Does the program **return 0** for at least one input?
+- Do two programs compute **the exact same function** on all inputs?
+- Does the program **never** reach a dangerous operation?
+- Can a code branch be **executed** under some input?
 
-Độ khó của những câu hỏi này phụ thuộc vào **mô hình**, **ngữ nghĩa**, **miền đầu vào** và **cách định nghĩa thuộc tính**. Trong các ngôn ngữ tổng quát, nhiều thuộc tính ngữ nghĩa không tầm thường là không thể quyết định.
+The difficulty of these questions depends on the **model**, **semantics**, **input domain**, and **property definition**. In general-purpose languages, many non-trivial semantic properties are undecidable.
 
-### 8.1. Minh họa quy giảm từ bài toán dừng
+### 8.1. Illustrating Reduction from the Halting Problem
 
-Giả sử ta có công cụ `PRINTS_SUCCESS(P, x)` luôn quyết định đúng liệu việc chạy P trên x **cuối cùng có in ra** chuỗi `SUCCESS` hay không.
+Suppose we had a tool `PRINTS_SUCCESS(P, x)` that always decides accurately whether running P on x **eventually prints** `"SUCCESS"`.
 
-Với một cặp (P, x) bất kỳ, ta có thể dựng chương trình mới W:
+Given any pair (P, x), we can build a new program W:
 
 ~~~text
-CHƯƠNG TRÌNH W:
-    Mô phỏng P trên x.
-    Nếu P dừng:
-        IN "SUCCESS"
-        DỪNG
+PROGRAM W:
+    Simulate P on x.
+    If P halts:
+        PRINT "SUCCESS"
+        HALT
 ~~~
 
-Khi P chạy mãi, W không bao giờ đến lệnh in. Khi P dừng, W in `SUCCESS`. Vì vậy:
+When P runs forever, W never reaches the print command. When P halts, W prints `SUCCESS`. Thus:
 
 ~~~text
-W có in "SUCCESS"  ⇔  P dừng trên x.
+W prints "SUCCESS"  ⇔  P halts on x.
 ~~~
 
-Nếu ta quyết định được câu hỏi in `SUCCESS` cho mọi W, ta cũng quyết định được bài toán dừng, mâu thuẫn với kết quả ở phần 4. Do đó **bài toán “có bao giờ in SUCCESS” với chương trình tổng quát cũng không thể quyết định tổng quát**.
+If we could decide printing `SUCCESS` for every W, we could also decide the halting problem, contradicting Section 4. Therefore, **the problem "does it ever print SUCCESS" for general programs is also undecidable in general**.
 
-Phương pháp biến một bài toán đã biết khó hoặc không thể quyết định thành trường hợp của bài toán khác được gọi là **quy giảm** (*reduction*). Quy giảm là công cụ quan trọng để phân loại giới hạn tính toán.
+Turning a problem already known to be hard or undecidable into an instance of another problem is called **reduction**. Reduction is a fundamental tool for classifying computational limits.
 
-### 8.2. Phát biểu thận trọng về định lý Rice
+### 8.2. Careful Statement of Rice's Theorem
 
-**Định lý Rice** nói rằng, với các chương trình biểu diễn các **hàm tính toán từng phần** trong một mô hình tính toán tổng quát, **mọi thuộc tính ngữ nghĩa không tầm thường của hàm được tính** đều không thể quyết định được bằng một thuật toán tổng quát.
+**Rice's theorem** states that for programs representing **partial computable functions** in a general model of computation, **every non-trivial semantic property of the computed function** is undecidable by a general algorithm.
 
-Hiểu các điều kiện:
+Understanding the conditions:
 
-- **Thuộc tính ngữ nghĩa:** phụ thuộc vào **hàm mà chương trình tính**, không phụ thuộc cách viết hay tên biến. Nếu hai chương trình tính đúng cùng một hàm từng phần, chúng phải đồng ý về thuộc tính.
-- **Không tầm thường (*nontrivial*):** có ít nhất một hàm tính toán thỏa thuộc tính và ít nhất một hàm không thỏa.
-- **Mô hình tổng quát:** chương trình đủ năng lực biểu diễn mọi hàm tính toán từng phần trong lớp đang xét.
+- **Semantic property:** depends on the **function the program computes**, not on syntax style or variable names. If two programs compute the exact same partial function, they must agree on the property.
+- **Non-trivial:** at least one computable function satisfies the property and at least one does not.
+- **General model:** programs are expressive enough to represent all partial computable functions in the class under consideration.
 
-Ví dụ thuộc tính “hàm có trả về 0 trên ít nhất một đầu vào không?” là thuộc tính ngữ nghĩa không tầm thường. Nhưng “mã nguồn có chứa từ khóa `while` không?” là thuộc tính **cú pháp**, nên có thể quyết định bằng cách đọc chuỗi ký tự; định lý Rice **không** nói rằng mọi câu hỏi về mã nguồn đều bất khả thi.
+For instance, "does the function return 0 on at least one input?" is a non-trivial semantic property. By contrast, "does the source code contain the keyword `while`?" is a **syntactic** property, decidable by scanning the character string; Rice's theorem does **not** say every question about source code is impossible.
 
-**Giới hạn áp dụng:** không được suy từ định lý Rice rằng “không thể phân tích được bất kỳ thuộc tính nào của bất kỳ chương trình nào”. Những lớp chương trình hạn chế hoặc thuộc tính cú pháp vẫn có thể quyết định được.
+**Scope limit:** do not conclude from Rice's theorem that "no property of any program can ever be analyzed." Restricted program classes or syntactic properties remain decidable.
 
-## 9. Các cấp độ bảo đảm của công cụ phân tích
+## 9. Assurance Levels of Analysis Tools
 
-Khi một công cụ báo **“an toàn”**, **“có lỗi”**, **“sẽ dừng”** hoặc **“không rõ”**, cần hiểu chính xác **loại bảo đảm** mà công cụ đưa ra.
+When a tool reports **"safe,"** **"buggy,"** **"terminates,"** or **"unknown,"** one must understand the exact **kind of guarantee** the tool provides.
 
-| Cách tiếp cận | Cung cấp điều gì? | Giới hạn cần đọc trong tài liệu |
+| Approach | What does it provide? | Limits to check in documentation |
 | --- | --- | --- |
-| Chạy kiểm thử | Hành vi thật trên những đầu vào đã chạy | Không chứng minh được mọi đầu vào |
-| Timeout, giám sát tài nguyên | Phát hiện vượt ngưỡng thời gian/bộ nhớ | Không chứng minh không dừng trong mô hình lý thuyết |
-| Phân tích tĩnh | Suy luận hành vi mà không cần chạy từng đầu vào | Có thể bảo thủ, báo động giả hoặc để lại trạng thái chưa biết tùy thiết kế |
-| Kiểm chứng mô hình hữu hạn | Duyệt/khám phá các trạng thái trong mô hình hữu hạn | Chỉ đúng cho mô hình và các giả định đã biểu diễn |
-| Chứng minh hình thức | Bảo đảm thuộc tính theo tiên đề, điều kiện trước và ngữ nghĩa mô hình | Có thể cần người hỗ trợ; sai tiền đề/mô hình làm kết luận mất hiệu lực |
-| Bộ giải SMT/SAT | Chứng minh một số công thức thỏa/không thỏa | Cần bài toán được mã hóa đúng, lý thuyết và phạm vi được hỗ trợ |
+| Running tests | Actual behavior on executed inputs | Does not prove behavior for all inputs |
+| Timeouts, resource monitors | Detects exceeding time/memory limits | Does not prove non-termination in theory |
+| Static analysis | Infers behavior without running every input | May be conservative, report false alarms, or yield unknown depending on design |
+| Finite model checking | Explores states in a finite model | Holds only for the modeled abstractions and assumptions |
+| Formal proof | Guarantees properties from axioms, preconditions, and model semantics | May need human guidance; wrong premises/model invalidate conclusions |
+| SMT/SAT solvers | Proves certain formulas satisfiable/unsatisfiable | Requires accurate problem encoding and supported theories/scope |
 
-Một công cụ **hữu ích** không nhất thiết giải được toàn bộ bài toán tổng quát. Nó có thể chủ động giới hạn phạm vi, chọn cách xấp xỉ bảo thủ hoặc công bố rõ kết quả chưa biết.
+A **useful** tool need not solve the entire general problem. It can intentionally restrict scope, choose conservative approximations, or explicitly report unknown outcomes.
 
-### 9.1. Soundness và completeness: từ này phải gắn với loại kết luận
+### 9.1. Soundness and Completeness Must Be Tied to Conclusion Types
 
-Trong ngữ cảnh một bộ chứng minh tính dừng:
+In the context of a termination prover:
 
-- **Sound đối với kết luận “DỪNG”**: mỗi khi công cụ khẳng định dừng, chương trình thực sự dừng theo các giả định.
-- **Complete đối với trường hợp dừng**: mọi chương trình thực sự dừng trong phạm vi xét cuối cùng đều được công cụ xác nhận.
+- **Sound for "HALTS" conclusions**: whenever the tool asserts termination, the program truly halts under the stated assumptions.
+- **Complete for halting cases**: every program that truly halts within scope is eventually confirmed by the tool.
 
-Với công cụ tìm lỗi, cách gọi **sound/complete** có thể được quy ước theo tập **hành vi lỗi** hoặc **tập kết luận công cụ trả ra**, nên cần đọc định nghĩa của công cụ trước khi diễn giải. Một bộ phân tích bảo thủ có thể cho nhiều **cảnh báo giả** vì nó xem xét cả các hành vi mà chương trình thực tế không thể đi tới, nhưng nhờ vậy không bỏ sót lỗi trong phạm vi mô hình nếu bảo đảm sound đã được thiết lập.
+For bug finders, **sound/complete** may be defined relative to **buggy behaviors** or **reported conclusions**, so check a tool's definitions before interpreting results. A conservative analyzer may produce many **false positives** because it considers behaviors the real program cannot reach, thereby avoiding missed bugs within the model scope once soundness is established.
 
-### 9.2. Vì sao thường cần đáp án thứ ba?
+### 9.2. Why a Third Answer Is Often Needed
 
-Một công cụ phân tích thực tế có thể trả:
+A practical analyzer can return:
 
 ~~~text
-PROVED_TERMINATES   — Có chứng minh tính dừng theo điều kiện đã nêu.
-PROVED_NONTERMINATES — Có chứng minh tính không dừng theo điều kiện đã nêu.
-UNKNOWN             — Chưa chứng minh được một trong hai kết luận.
+PROVED_TERMINATES    — Termination proven under stated conditions.
+PROVED_NONTERMINATES — Non-termination proven under stated conditions.
+UNKNOWN              — Neither conclusion proven yet.
 ~~~
 
-**UNKNOWN không phải là thất bại logic.** Nó thể hiện đúng giới hạn bằng chứng hiện có. Không được đổi UNKNOWN thành “không dừng” hoặc “an toàn” chỉ vì cần quyết định nhanh.
+**UNKNOWN is not a logical failure.** It faithfully reflects the limit of available evidence. Never turn UNKNOWN into "does not halt" or "safe" merely out of haste for a quick decision.
 
-## 10. Chứng minh tính dừng cho những vòng lặp cụ thể
+## 10. Proving Termination for Specific Loops
 
-Một trong những công cụ quan trọng nhất là **biến giảm** (*ranking function*, hoặc biến thể vòng lặp).
+One of the most important tools is a **ranking function** (or loop variant).
 
-Đối với vòng lặp:
+For a loop:
 
-1. Xác định một đại lượng nhận giá trị trong một tập **có thứ tự tốt** (*well-founded*), thường là số nguyên không âm.
-2. Chứng minh đại lượng ấy **giảm nghiêm ngặt** sau mỗi bước lặp.
-3. Chứng minh không thể giảm nghiêm ngặt vô hạn trong tập đó.
-4. Kết hợp với tính đúng của điều kiện trước, bất biến và ngữ nghĩa của chương trình.
+1. Identify a quantity taking values in a **well-founded** set, typically non-negative integers.
+2. Prove that quantity **strictly decreases** on each loop iteration.
+3. Prove there cannot be an infinite strictly decreasing sequence in that set.
+4. Combine with precondition validity, invariants, and program semantics.
 
-### 10.1. Vòng lặp giảm số nguyên không âm
+### 10.1. Loop Decrementing a Non-Negative Integer
 
 ~~~python
 def steps_until_zero(n: int) -> int:
     if n < 0:
-        raise ValueError("n phải không âm")
+        raise ValueError("n must be non-negative")
 
     steps = 0
     while n > 0:
@@ -373,11 +373,11 @@ def steps_until_zero(n: int) -> int:
     return steps
 ~~~
 
-**Biến giảm:** \(\rho=n\). Khi vòng lặp còn chạy, n > 0. Mỗi lượt giảm n đúng 1, và n không âm; vậy vòng lặp có nhiều nhất n lượt ban đầu rồi dừng.
+**Ranking variant:** \(\rho=n\). While the loop runs, n > 0. Each iteration reduces n by exactly 1, and n remains non-negative; thus the loop executes at most the initial n iterations and halts.
 
-**Bất biến:** \(\text{steps} + n = n_0\), với \(n_0\) là giá trị đầu vào hợp lệ. Khi dừng, n = 0, suy ra \(\text{steps}=n_0\). Như vậy ta không chỉ chứng minh dừng, mà còn chứng minh giá trị kết quả.
+**Invariant:** \(\text{steps} + n = n_0\), where \(n_0\) is the valid initial input. Upon halting, n = 0, so \(\text{steps}=n_0\). Thus we prove not only termination, but also the output value.
 
-### 10.2. Một phép đo không giảm không đủ chứng minh dừng
+### 10.2. A Non-Decreasing Measure Cannot Prove Termination
 
 ~~~python
 def cycle() -> None:
@@ -386,63 +386,63 @@ def cycle() -> None:
         x = 1 - x
 ~~~
 
-Giá trị x cứ luân phiên 0 và 1. Nếu thử dùng “x nằm trong một tập hữu hạn” làm chứng minh dừng, ta sẽ thất bại: **trạng thái hữu hạn có thể lặp lại mãi**. Cần có điểm thoát, chứng minh biến giảm hoặc một lý do khác bảo đảm không thể chạy vô hạn.
+The value x alternates between 0 and 1. Trying to use "x stays in a finite set" to prove termination fails: **finite states can repeat forever**. We need an exit condition, a decreasing variant proof, or another guarantee ruling out infinite repetition.
 
-### 10.3. Vòng lặp lồng nhau và biến giảm theo bộ
+### 10.3. Nested Loops and Tuple Variants
 
-Với hai vòng lặp hữu hạn, đôi khi cần biến giảm là **một bộ giá trị** \((a,b)\) theo **thứ tự từ điển** thay vì một số đơn giản. Một bước có thể giảm a, đồng thời đặt lại b lớn hơn; hoặc giữ a và giảm b. Nếu mọi bước giảm nghiêm ngặt trong thứ tự có nền tảng tốt và các thành phần có chặn thích hợp, tính dừng có thể được chứng minh.
+For two nested finite loops, we sometimes need a **tuple** \((a,b)\) under **lexicographic order** instead of a single number. One step might decrease a while resetting b higher, or keep a fixed while decreasing b. If every step strictly decreases in a well-founded order and components are suitably bounded, termination can be proven.
 
-**Cẩn trọng:** không phải cứ “một giá trị nào đó giảm” là đủ. Giá trị ấy phải giảm theo một quan hệ không có chuỗi giảm vô hạn và phải tuân thủ mọi nhánh thực thi có thể xảy ra.
+**Caution:** merely "some value decreases" is not enough. That value must decrease along a relation with no infinite descending chains and hold across every possible execution branch.
 
-## 11. Miền hữu hạn và các bài toán có thể quyết định
+## 11. Finite Domains and Decidable Problems
 
-Nếu một chương trình được mô hình hóa thành **máy trạng thái hữu hạn** với số trạng thái hữu hạn và quan hệ chuyển trạng thái có thể tính toán, ta có thể kiểm tra một số tính chất bằng cách khám phá đồ thị trạng thái.
+If a program is modeled as a **finite-state machine** with finitely many states and a computable transition relation, certain properties can be checked by exploring the state graph.
 
-Ví dụ, chương trình tất định có trạng thái thuộc tập \(\{0,1,2,3\}\):
+For example, a deterministic program with states in \(\{0,1,2,3\}\):
 
 ~~~text
-Trạng thái đầu: 0
+Initial state: 0
 0 → 1
 1 → 2
 2 → 3
-3 → DỪNG
+3 → HALT
 ~~~
 
-Thuật toán lần theo trạng thái sẽ thấy DỪNG. Nếu thay quy tắc `2 → 3` bằng `2 → 1`, trạng thái 1 xuất hiện lần thứ hai; với một **máy tất định, trạng thái đã bao gồm toàn bộ thông tin cần cho bước kế tiếp**, sự lặp này chứng minh đường chạy sẽ lặp vô hạn nếu chưa đi qua trạng thái dừng.
+Tracing states reaches HALT. If we change rule `2 → 3` to `2 → 1`, state 1 occurs a second time; for a **deterministic machine whose state captures all information needed for the next step**, this repetition proves the run will loop forever without hitting a halting state.
 
 ~~~mermaid
 flowchart LR
     A["0"] --> B["1"]
     B --> C["2"]
     C --> D["3"]
-    D --> E["DỪNG"]
+    D --> E["HALT"]
 ~~~
 
-### 11.1. Vì sao thuật toán kiểm tra dừng được trong mô hình hữu hạn?
+### 11.1. Why Is Termination Checking Decidable in Finite Models?
 
-Với N trạng thái, mỗi trạng thái có thể xác định hoàn toàn bước tiếp theo:
+With N states, each state fully determines its next step:
 
-- Nếu gặp **trạng thái dừng**, kết luận DỪNG.
-- Nếu gặp lại **một trạng thái đã thấy**, kết luận KHÔNG DỪNG cho đường chạy tất định đó.
-- Nếu cả hai chưa xảy ra, tiếp tục đến trạng thái mới. Sau nhiều nhất N trạng thái khác nhau, bắt buộc gặp dừng hoặc lặp.
+- If a **halting state** is reached, conclude HALTS.
+- If a **previously seen state** is revisited, conclude DOES NOT HALT for that deterministic run.
+- If neither has happened, advance to a new state. After at most N distinct states, either halting or repetition must occur.
 
-Với hệ **không tất định**, cần xác định câu hỏi là “có tồn tại đường đi tới dừng?”, “mọi đường chạy đều dừng?” hay “mọi đường chạy công bằng đều dừng?”. Các câu hỏi này khác nhau, dù đồ thị hữu hạn vẫn cho phép dùng những thuật toán đồ thị phù hợp để phân tích.
+For **nondeterministic** systems, we must clarify whether the question is "does there exist a path to halt?", "do all runs halt?", or "do all fair runs halt?" These questions differ, though the finite graph still allows appropriate graph algorithms for analysis.
 
-### 11.2. Hệ điều hành thật có bộ nhớ hữu hạn thì sao?
+### 11.2. What About Real Operating Systems Having Finite Memory?
 
-Trong một phần cứng vật lý với **giới hạn tài nguyên cố định**, tập trạng thái vật lý có thể là hữu hạn về nguyên tắc. Tuy nhiên:
+On physical hardware with **fixed resource limits**, the physical state set may be finite in principle. However:
 
-- Mô hình chương trình tổng quát thường **không cố định một giới hạn bộ nhớ đủ nhỏ** hoặc một tập trạng thái hữu hạn dùng chung cho mọi đầu vào.
-- Kiểm tra theo trạng thái vật lý của một thiết bị cụ thể có thể đòi hỏi số trạng thái khổng lồ và không có giá trị thực dụng.
-- Tác động từ môi trường, mạng, thiết bị ngoại vi và cách mô hình hóa thời gian có thể khiến câu hỏi “dừng” khác đi.
+- General program models usually **do not fix a small memory cap** or a single finite state set shared across all inputs.
+- Checking the physical states of a real machine can require astronomically many states and have no practical value.
+- External inputs, networks, peripherals, and time modeling can change the meaning of "halting."
 
-Không nên dùng lập luận “máy thật hữu hạn” để phủ nhận kết quả về **mô hình tính toán tổng quát**, cũng không nên áp kết quả lý thuyết mà bỏ qua giới hạn hữu hạn của một hệ thống chuyên biệt.
+Do not use "real machines are finite" to dismiss results about **general models of computation**, nor blindly apply theoretical results while ignoring finite limits of a specialized system.
 
-## 12. Phân tích tĩnh và trừu tượng hóa
+## 12. Static Analysis and Abstraction
 
-**Phân tích tĩnh** (*static analysis*) nghiên cứu chương trình mà không cần chạy mọi trường hợp đầu vào. Một kỹ thuật quan trọng là **trừu tượng hóa**: thay rất nhiều trạng thái cụ thể bằng những trạng thái tổng quát chứa thông tin cần cho thuộc tính muốn kiểm tra.
+**Static analysis** examines a program without running every input case. A key technique is **abstraction**: replacing huge sets of concrete states with generalized states carrying just the information needed for the target property.
 
-Ví dụ, thay vì theo dõi một số nguyên có vô hạn giá trị, bộ phân tích có thể dùng ba miền trừu tượng:
+For instance, rather than tracking an integer across infinitely many values, an analyzer might use three abstract domains:
 
 ~~~text
 NEGATIVE  (x < 0)
@@ -450,7 +450,7 @@ ZERO      (x = 0)
 POSITIVE  (x > 0)
 ~~~
 
-Với đoạn mã:
+For the code:
 
 ~~~python
 if x > 0:
@@ -459,45 +459,45 @@ else:
     y = 0
 ~~~
 
-Một bộ phân tích miền dấu có thể xác định **y không âm** nếu phân tích phép trừ và điều kiện thích hợp. Nhưng chỉ biết x dương không đủ để kết luận y dương: với x = 1 thì y = 0. Nếu miền trừu tượng quá thô, công cụ có thể phải trả một tập kết quả lớn hơn hành vi thực tế để giữ bảo đảm.
+A sign-domain analyzer can determine **y is non-negative** if subtraction and conditionals are modeled appropriately. Knowing x is positive is not enough to conclude y is positive: at x = 1, y = 0. If the abstract domain is too coarse, the tool must return a larger result set than actual behavior to remain sound.
 
-### 12.1. Cảnh báo giả và bỏ sót lỗi
+### 12.1. False Positives and False Negatives
 
-Trong một phân tích **quá xấp xỉ** (*over-approximation*) sound của các trạng thái có thể đạt:
+In a sound **over-approximation** of reachable states:
 
-- Công cụ bao phủ mọi trạng thái thực sự có thể đạt theo mô hình.
-- Có thể bao gồm thêm **trạng thái giả** không thể đạt.
-- Nếu chứng minh được **không trạng thái nào trong tập xấp xỉ vi phạm điều kiện an toàn**, ta có cơ sở xác nhận an toàn trong mô hình.
-- Nếu tìm thấy trạng thái vi phạm trong tập xấp xỉ, đó có thể là **cảnh báo thật hoặc cảnh báo giả**; cần kiểm tra tính khả đạt.
+- The tool covers all states actually reachable in the model.
+- It may also include **spurious states** that are unreachable.
+- If **no state in the approximation violates safety**, we have grounds to confirm safety in the model.
+- If a violating state appears in the approximation, it could be a **true positive or false positive**; reachability must be checked.
 
-Với cách phân tích **thiếu xấp xỉ** (*under-approximation*), công cụ có thể tìm được đường chạy lỗi thật, nhưng thường không bao phủ đủ để kết luận không tồn tại lỗi.
+With **under-approximation**, a tool can find real buggy traces, yet usually lacks coverage to conclude no bugs exist.
 
-### 12.2. Hợp đồng, tiền điều kiện và bất biến
+### 12.2. Contracts, Preconditions, and Invariants
 
-Khi biết **miền dữ liệu đầu vào**, **kiểu dữ liệu** hoặc **bất biến**, việc phân tích trở nên mạnh hơn. Ví dụ:
+When **input domains**, **data types**, or **invariants** are known, analysis becomes much stronger. Example:
 
 ~~~text
-Tiền điều kiện: n là số nguyên, n >= 0.
-Vòng lặp: while n > 0: n -= 1
-Bất biến: n >= 0.
-Biến giảm: n.
-Kết luận: vòng lặp dừng theo tiền điều kiện.
+Precondition: n is an integer, n >= 0.
+Loop: while n > 0: n -= 1
+Invariant: n >= 0.
+Variant: n.
+Conclusion: loop halts under the precondition.
 ~~~
 
-Vì vậy xác định đặc tả chính xác quan trọng không kém thuật toán phân tích. Một chứng minh là kết luận **theo các giả định**, không phải giấy phép bỏ qua tính hợp lệ của giả định.
+Thus, specifying exact contracts matters as much as the analysis algorithm. A proof is a conclusion **under stated assumptions**, not a license to ignore whether those assumptions hold.
 
-## 13. Kiểm thử, model checking và chứng minh hình thức
+## 13. Testing, Model Checking, and Formal Proofs
 
-Ba nhóm kỹ thuật phục vụ các mục đích khác nhau:
+Three categories of techniques serve different goals:
 
-### 13.1. Kiểm thử bằng thực thi
+### 13.1. Execution Testing
 
-**Kiểm thử** chạy chương trình trên các đầu vào cụ thể rồi đối chiếu với kết quả mong đợi. Nó có thể phát hiện lỗi rõ ràng và cung cấp bằng chứng cụ thể.
+**Testing** runs the program on concrete inputs and checks expected outputs. It detects obvious bugs and gives concrete evidence.
 
 ~~~python
 def bounded_sum(n: int) -> int:
     if n < 0:
-        raise ValueError("n phải không âm")
+        raise ValueError("n must be non-negative")
     total = 0
     for k in range(n + 1):
         total += k
@@ -508,115 +508,115 @@ assert bounded_sum(3) == 6
 assert bounded_sum(10) == 55
 ~~~
 
-Các `assert` là **ví dụ kiểm thử để người học chạy thử**, không phải bằng chứng rằng hàm dừng và đúng với **mọi** số nguyên không âm. Muốn chứng minh tổng quát, có thể dùng bất biến hoặc phép quy nạp.
+These `assert`s are **test examples for learners to run**, not proof that the function halts and is right for **every** non-negative integer. General proof requires invariants or induction.
 
-### 13.2. Model checking trên mô hình hữu hạn
+### 13.2. Model Checking on Finite Models
 
-**Kiểm chứng mô hình** (*model checking*) biểu diễn hệ thống thành các trạng thái và chuyển trạng thái, rồi khám phá hoặc kiểm tra những thuộc tính như:
+**Model checking** represents a system as states and transitions, then explores or checks properties such as:
 
-- Không có trạng thái “đã thanh toán và chưa ghi nhận” trong phạm vi mô hình.
-- Từ trạng thái yêu cầu hợp lệ có đường đi tới trạng thái hoàn thành.
-- Không có deadlock trong mô hình đã định nghĩa.
-- Một thuộc tính an toàn hoặc sống (*safety/liveness*) có đúng dưới giả định về lập lịch hay không.
+- No state exists where "paid yet unrecorded" occurs within the model scope.
+- From a valid request state, a path leads to completion.
+- No deadlock exists in the defined model.
+- A **safety or liveness** property holds under scheduling assumptions.
 
-**An toàn** thường diễn đạt “điều xấu không xảy ra”; **tính sống** thường diễn đạt “điều tốt cuối cùng xảy ra”. Để kiểm chứng tính sống trong hệ thống có lập lịch không tất định, có thể cần **giả định công bằng** (*fairness*) và định nghĩa rõ đường chạy vô hạn.
+**Safety** typically states "nothing bad happens"; **liveness** typically states "something good eventually happens." Checking liveness in systems with nondeterministic scheduling may require **fairness assumptions** and clear definitions of infinite paths.
 
-### 13.3. Chứng minh hình thức
+### 13.3. Formal Proofs
 
-Với **bộ ba Hoare**:
+With a **Hoare triple**:
 
 \[
 \{P\}\;C\;\{Q\},
 \]
 
-ta muốn lập luận rằng nếu tiền điều kiện P đúng, thì mọi lần chạy C **kết thúc bình thường** đều đạt hậu điều kiện Q. Đây là **tính đúng một phần**. Để chứng minh **tính đúng toàn phần**, cần bổ sung bằng chứng C kết thúc với mọi đầu vào thỏa P.
+we argue that if precondition P holds, every **normally terminating** run of C satisfies postcondition Q. This is **partial correctness**. Proving **total correctness** adds proof that C terminates for all inputs satisfying P.
 
-Không thể có một máy tổng quát tự động chứng minh đầy đủ mọi thuộc tính đúng của mọi chương trình, nhưng có nhiều hệ thống hỗ trợ người dùng viết hợp đồng, bất biến, định lý phụ và kiểm tra bằng chứng.
+No universal machine can automatically prove every true property of every program, yet many systems help users write contracts, invariants, lemmas, and verify proofs.
 
-## 14. Tình huống ứng dụng: nền tảng chấm bài tự động
+## 14. Applied Scenario: Automated Grading Platform
 
-Hãy tưởng tượng một dịch vụ nhận mã nguồn của học viên, chạy bộ kiểm thử rồi trả điểm. Dịch vụ muốn:
+Imagine a service receiving student code, running test suites, and returning scores. The service wants to:
 
-1. Không để bài nộp chạy vô thời hạn.
-2. Không để bài nộp dùng quá mức CPU/bộ nhớ.
-3. Kiểm tra câu trả lời trên một bộ dữ liệu đại diện.
-4. Thông báo lý do thất bại theo khả năng quan sát.
+1. Prevent submissions from running indefinitely.
+2. Prevent submissions from consuming excessive CPU/memory.
+3. Check answers against a representative dataset.
+4. Report failure reasons observability-wise.
 
-Một **chiến lược thực tế** là dùng tiến trình hoặc container cách ly, hạn mức thời gian/bộ nhớ, kiểm thử, kiểm tra tĩnh khi phù hợp và trạng thái kết quả tường minh.
+A **practical strategy** uses isolated processes or containers, time/memory quotas, test suites, static checks where suitable, and explicit outcome statuses.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận bài nộp"] --> B["Kiểm tra định dạng và quyền"]
-    B --> C["Chạy trong môi trường cách ly<br/>với giới hạn tài nguyên"]
-    C --> D{"Quan sát kết quả"}
-    D -- "Hoàn thành" --> E["Đối chiếu bài kiểm thử"]
-    D -- "Timeout" --> F["Báo vượt giới hạn thời gian"]
-    D -- "Lỗi runtime" --> G["Ghi nhận lỗi thực thi"]
-    E --> H["Trả đánh giá có phạm vi rõ ràng"]
+    A["Receive submission"] --> B["Check format and permissions"]
+    B --> C["Run in isolated environment<br/>with resource limits"]
+    C --> D{"Observe result"}
+    D -- "Completed" --> E["Compare against test cases"]
+    D -- "Timeout" --> F["Report time limit exceeded"]
+    D -- "Runtime error" --> G["Record execution error"]
+    E --> H["Return clearly scoped evaluation"]
     F --> H
     G --> H
 ~~~
 
-Trong thiết kế ấy:
+In this design:
 
-- **Timeout** là công cụ quản lý tài nguyên và trải nghiệm; **không phải chứng minh không dừng**.
-- **Bộ kiểm thử** có thể chứng minh một số kết quả sai bằng phản ví dụ; vượt qua mọi kiểm thử chỉ cho thấy **chưa phát hiện lỗi trong tập đã thử**.
-- **Phân tích tĩnh** có thể tìm những mẫu lỗi hoặc khẳng định một số tính chất theo mô hình, nhưng phải công bố phạm vi.
-- **Hệ điều hành** chịu trách nhiệm quản lý tiến trình, CPU, bộ nhớ và cơ chế cách ly; **mạng** có thể khiến tác vụ chờ phản hồi; **cơ sở dữ liệu** lưu trạng thái chấm bài và cần xử lý cập nhật nhất quán.
+- **Timeout** is a resource and UX management tool; **not a proof of non-termination**.
+- **Test suites** can prove wrong outputs via counterexamples; passing all tests only shows **no bug was found in the tested set**.
+- **Static analysis** can flag bug patterns or assert model properties, yet must disclose scope.
+- The **OS** manages processes, CPU, memory, and isolation; the **network** may cause tasks to wait on replies; the **database** stores grading state and needs consistent updates.
 
-Không nên hiển thị nhãn **“vòng lặp vô hạn”** chỉ vì một bài nộp bị timeout. Thông báo phù hợp hơn là **“vượt giới hạn thời gian thực thi”**; có thể kèm gợi ý kiểm tra thuật toán, vòng lặp và dữ liệu đầu vào.
+Never display **"infinite loop"** merely because a submission timed out. A more accurate message is **"execution time limit exceeded,"** optionally with hints to review algorithms, loops, and inputs.
 
-### 14.1. Phân biệt kết quả hệ thống và thuộc tính lý thuyết
+### 14.1. Distinguishing System Outcomes from Theoretical Properties
 
-| Trạng thái dịch vụ | Kết luận có thể phát biểu |
+| Service status | Valid conclusion to state |
 | --- | --- |
-| Hoàn tất với đầu ra đúng trên bộ kiểm thử | Bài nộp vượt qua các ca thử đã chạy |
-| Hoàn tất nhưng đầu ra sai | Có ít nhất một phản ví dụ đối với đặc tả đã kiểm tra |
-| Chạm timeout | Không hoàn thành trong giới hạn thực tế |
-| Bị dừng do thiếu bộ nhớ | Vượt giới hạn tài nguyên trên môi trường chạy |
-| Phân tích tĩnh không chứng minh được | Chưa có kết luận trong phạm vi công cụ |
-| Có chứng minh hình thức tính dừng | Dừng cho những đầu vào thỏa tiền điều kiện theo mô hình chứng minh |
+| Finished with right output on tests | Submission passed the executed test cases |
+| Finished with wrong output | At least one counterexample exists against checked spec |
+| Hit timeout | Did not complete within practical time limit |
+| Killed due to out-of-memory | Exceeded resource quota in the execution environment |
+| Static analysis could not prove | No conclusion reached within tool scope |
+| Formal termination proof exists | Halts for inputs satisfying preconditions under proof model |
 
-Một quy trình đáng tin cậy cần giữ đúng **mức độ bảo đảm** của từng kết quả, đặc biệt nếu dùng chúng để quyết định cấp điểm, chặn phần mềm hoặc báo cáo bảo mật.
+A trustworthy workflow preserves the **assurance level** of each result, especially when grading, gating software, or issuing security reports.
 
-## 15. Sai lầm thường gặp khi hiểu bài toán dừng
+## 15. Common Misconceptions About the Halting Problem
 
-| Nhận định sai | Vì sao sai? | Cách hiểu chính xác |
+| Wrong claim | Why it is wrong? | Accurate understanding |
 | --- | --- | --- |
-| “Không ai biết chương trình nào có dừng không” | Nhiều chương trình đơn giản có thể chứng minh dừng | Không tồn tại **thuật toán quyết định đúng và luôn dừng cho mọi chương trình** |
-| “Cứ chạy đủ lâu sẽ chứng minh không dừng” | Chưa dừng có thể chỉ là dừng rất muộn | Timeout cho biết vượt ngưỡng quan sát |
-| “Bài toán dừng không thể giải vì máy quá yếu” | Chứng minh dùng mâu thuẫn logic, không dựa vào tốc độ | Đây là giới hạn về khả năng quyết định tổng quát |
-| “Kiểm thử thành công trên 1.000 ca chứng minh không có vòng lặp vô hạn” | Còn nhiều đầu vào và đường chạy khác | Kiểm thử cung cấp bằng chứng trên các ca đã xét |
-| “Công cụ phân tích cảnh báo tức chắc chắn có lỗi” | Phân tích bảo thủ có thể báo động giả | Xem loại bảo đảm và chứng cứ của công cụ |
-| “Rice nói không thể kiểm tra bất kỳ điều gì về mã” | Thuộc tính cú pháp và lớp chương trình hạn chế vẫn quyết định được | Rice áp dụng cho thuộc tính ngữ nghĩa không tầm thường của hàm tính toán |
-| “Nếu một chương trình chưa trả lời thì chắc chắn không dừng” | Có thể còn đang tính hoặc chờ I/O | Chỉ khẳng định điều được quan sát |
-| “Máy trạng thái hữu hạn cũng chịu cùng giới hạn tổng quát” | Một mô hình hữu hạn cố định có thể được khám phá đầy đủ | Phân biệt mô hình hữu hạn với tính toán tổng quát |
-| “Không thể phân tích mọi chương trình nên phân tích tĩnh vô ích” | Công cụ có thể đưa ra kết luận đúng trên nhiều trường hợp | Định nghĩa và dùng phạm vi bảo đảm phù hợp |
+| "Nobody knows if any program halts" | Many simple programs can be proven to halt | No **always-halting, always-right decider exists for all programs** |
+| "Running long enough proves non-termination" | Not halting yet could just mean halting very late | Timeout only indicates exceeding the observation threshold |
+| "Halting problem is unsolvable because machines are too weak" | Proof uses logical contradiction, not speed | This is a limit on general decidability |
+| "Passing 1,000 tests proves no infinite loops exist" | Other inputs and paths remain | Testing provides evidence only on tested cases |
+| "A static analyzer warning means a definite bug" | Conservative analysis can yield false positives | Check the tool's guarantee level and evidence |
+| "Rice says nothing about code can ever be checked" | Syntactic properties and restricted program classes remain decidable | Rice applies to non-trivial semantic properties of computable functions |
+| "If a program hasn't answered yet, it definitely doesn't halt" | It may still be computing or waiting on I/O | State only what was observed |
+| "Finite-state machines face the same general limit" | A fixed finite model can be exhaustively explored | Distinguish finite models from general computation |
+| "Because not all programs can be analyzed, static analysis is useless" | Tools give sound conclusions on many cases | Define and use appropriate guarantee scopes |
 
-## 16. Bài tập vận dụng
+## 16. Practice Exercises
 
-### Bài 1 — Phân loại câu hỏi
+### Exercise 1 — Classifying Questions
 
-Với mỗi yêu cầu, hãy cho biết đó là bài toán dừng trên một đầu vào, bài toán dừng trên mọi đầu vào hay một thuộc tính hành vi khác:
+For each requirement, state whether it is halting on one input, halting on all inputs, or another behavioral property:
 
-1. “Hàm xử lý chuỗi có kết thúc khi nhận chuỗi rỗng không?”
-2. “Hàm xử lý chuỗi có kết thúc với mọi chuỗi UTF-8 hợp lệ không?”
-3. “Chương trình có bao giờ in chuỗi SUCCESS không?”
-4. “Hàm có chứa từ khóa while trong mã nguồn không?”
+1. "Does the string-processing function terminate when given the empty string?"
+2. "Does the string-processing function terminate for all valid UTF-8 strings?"
+3. "Does the program ever print the string SUCCESS?"
+4. "Does the function contain the keyword `while` in its source code?"
 
-Giải thích yêu cầu nào có thể quyết định đơn giản bằng **phân tích cú pháp**, và vì sao không nên đồng nhất nó với tính dừng.
+Explain which requirement can be decided simply by **syntactic analysis**, and why it must not be equated with termination.
 
-### Bài 2 — Diễn giải chứng minh phản chứng
+### Exercise 2 — Interpreting the Proof by Contradiction
 
-Giả sử H luôn trả lời đúng về tính dừng của mọi cặp chương trình và đầu vào. Viết lại hai nhánh của D bằng lời. Tại sao khi chạy `D(⟨D⟩)`, cả dự đoán True và False của H đều dẫn đến mâu thuẫn?
+Suppose H always answers rightly about halting for every program–input pair. Restate D's two branches in words. When running `D(⟨D⟩)`, why do both True and False predictions by H lead to contradictions?
 
-### Bài 3 — Không nhầm timeout với vòng lặp vô hạn
+### Exercise 3 — Do Not Confuse Timeout with Infinite Loops
 
-Một học viên nộp thuật toán có vòng lặp chạy \(10^9\) lần rồi kết thúc. Hệ thống chấm giới hạn 2 giây và báo TIMEOUT. Kết luận nào được phép đưa ra? Làm thế nào để cải thiện thông báo mà không suy diễn vượt quá bằng chứng?
+A student submits an algorithm with a loop running \(10^9\) iterations and then finishing. The grader sets a 2-second limit and reports TIMEOUT. What conclusion may be stated? How can the message be improved without overclaiming beyond evidence?
 
-### Bài 4 — Biến giảm và bất biến
+### Exercise 4 — Ranking Function and Invariant
 
-Cho:
+Given:
 
 ~~~python
 def reduce_by_two(n):
@@ -625,69 +625,69 @@ def reduce_by_two(n):
     return n
 ~~~
 
-Giả sử n là số nguyên. Hàm có dừng với mọi n không? Hãy chỉ ra một biến giảm không âm khi vòng lặp còn chạy và giải thích vì sao nó giảm. Đầu ra có nhất thiết bằng 0 không?
+Assume n is an integer. Does the function halt for all n? Give a non-negative ranking variant while the loop runs and explain why it decreases. Does the output necessarily equal 0?
 
-*Gợi ý đối chiếu:* Hàm dừng với mọi số nguyên n. Khi n > 0, lấy \(\rho=\lceil n/2\rceil\); sau mỗi lượt \(\rho\) giảm 1. Với n lẻ dương, kết quả cuối có thể là -1, nên “dừng” không đồng nghĩa “trả về 0”.
+*Cross-check hint:* The function halts for all integers n. When n > 0, take \(\rho=\lceil n/2\rceil\); after each iteration \(\rho\) decreases by 1. For positive odd n, the final result can be -1, so "halting" does not mean "returning 0."
 
-### Bài 5 — Trường hợp cụ thể và mọi đầu vào
+### Exercise 5 — Specific Case vs. All Inputs
 
-Xét `countdown_if_positive` ở phần 6. Hãy xây dựng ba đầu vào, một đầu vào dừng ngay, một đầu vào dừng sau nhiều bước và một đầu vào không dừng. Nếu thêm tiền điều kiện “n là số nguyên không âm”, ta chứng minh được điều gì?
+Consider `countdown_if_positive` in Section 6. Construct three inputs: one halting immediately, one halting after several steps, and one never halting. If we add the precondition "n is a non-negative integer," what can we prove?
 
-### Bài 6 — Quy giảm bài toán
+### Exercise 6 — Problem Reduction
 
-Giả sử công cụ X luôn quyết định đúng “chương trình có in SUCCESS không?”. Hãy mô tả cách dùng X để quyết định bài toán dừng bất kỳ. Vì sao điều đó dẫn đến mâu thuẫn?
+Suppose tool X always decides accurately "does the program print SUCCESS?" Describe how to use X to decide any halting problem instance. Why does that lead to a contradiction?
 
-### Bài 7 — Miền hữu hạn
+### Exercise 7 — Finite Domains
 
-Cho một máy có các trạng thái A, B, C, D. Mỗi trạng thái có đúng một bước chuyển:
+Consider a machine with states A, B, C, D. Each state has exactly one transition:
 
 ~~~text
 A → B
 B → C
 C → B
-D → DỪNG
+D → HALT
 ~~~
 
-Với trạng thái đầu A, máy có dừng không? Với trạng thái đầu D thì sao? Nêu vì sao việc gặp lại một trạng thái chứng minh vòng lặp trong **mô hình tất định với trạng thái đầy đủ**.
+Starting from A, does the machine halt? What about starting from D? Explain why revisiting a state proves a loop in a **deterministic model with full state**.
 
-### Bài 8 — Phân tích một công cụ tĩnh
+### Exercise 8 — Analyzing a Static Tool
 
-Một công cụ báo có khả năng chia cho 0 tại một dòng chương trình nhưng không cung cấp đầu vào tái hiện được. Hãy giải thích thế nào là cảnh báo giả, tại sao phân tích bảo thủ có thể sinh cảnh báo giả và cần kiểm tra gì trước khi khẳng định có lỗi thật.
+A tool reports potential division by zero on a line of code without providing a reproducible input. Explain what a false positive is, why conservative analysis can produce false positives, and what to check before confirming a real bug.
 
-### Bài 9 — Thiết kế hệ thống chấm bài
+### Exercise 9 — Designing a Grading System
 
-Hãy đề xuất các trạng thái thông báo của hệ thống khi bài nộp: hoàn thành đúng, hoàn thành sai, lỗi runtime, quá thời gian, thiếu bộ nhớ. Với mỗi trạng thái, nêu điều đã quan sát được và điều không nên kết luận về tính dừng tổng quát.
+Propose status messages when a submission: passes, finishes with wrong output, has a runtime error, times out, runs out of memory. For each status, state what was observed and what must not be inferred about general halting.
 
-### Bài 10 — Phạm vi của định lý Rice
+### Exercise 10 — Scope of Rice's Theorem
 
-Phân biệt hai câu hỏi:
+Distinguish two questions:
 
-- “Mã nguồn có chứa từ khóa `return` không?”
-- “Hàm do chương trình tính có trả về số 0 cho ít nhất một đầu vào không?”
+- "Does the source code contain the keyword `return`?"
+- "Does the function computed by the program return 0 for at least one input?"
 
-Vì sao câu hỏi thứ nhất có thể quyết định bằng cách kiểm tra cú pháp, còn câu hỏi thứ hai là thuộc tính ngữ nghĩa không tầm thường trong mô hình tổng quát?
+Why is the first decidable by syntactic inspection, while the second is a non-trivial semantic property in general models?
 
-## 17. Checklist khi đánh giá một kết luận về chương trình
+## 17. Checklist When Evaluating a Claim About a Program
 
-1. **Đối tượng kiểm tra là gì?** Một chương trình, một đầu vào hay mọi đầu vào?
-2. **Khái niệm dừng được định nghĩa ra sao?** Trả kết quả, kết thúc bằng lỗi, hay có cả tác động môi trường?
-3. **Mô hình thực thi nào được giả định?** Số nguyên không bị chặn, máy trạng thái hữu hạn, giới hạn bộ nhớ cố định hay tác vụ có I/O?
-4. **Công cụ trả lời nhị phân hay cho phép UNKNOWN?** Có đảm bảo dừng và tính đúng không?
-5. **Kết luận được quan sát hay chứng minh?** Một ca kiểm thử khác một chứng minh với mọi đầu vào.
-6. **Nếu chứng minh dừng, biến giảm và tiền điều kiện là gì?** Có nhánh nào phá vỡ lập luận không?
-7. **Nếu nhận cảnh báo, có phản ví dụ thực hay chỉ một khả năng do xấp xỉ?**
-8. **Nếu giới hạn thời gian/tài nguyên, đã báo đúng “quá giới hạn” thay vì “không dừng” chưa?**
-9. **Nếu dùng kiểm chứng hình thức, mô hình có phản ánh những hành vi cần quan tâm không?**
-10. **Khi đưa vào hệ thống thật, trạng thái của hệ điều hành, mạng và cơ sở dữ liệu ảnh hưởng gì đến kết quả?**
+1. **What is being checked?** One program, one input, or all inputs?
+2. **How is halting defined?** Returning a value, failing with an error, or environmental effects?
+3. **Which execution model is assumed?** Unbounded integers, finite-state machine, fixed memory limits, or I/O tasks?
+4. **Does the tool answer binary Yes/No or allow UNKNOWN?** Does it guarantee termination and correctness?
+5. **Is the conclusion observed or proven?** A test case differs from a proof over all inputs.
+6. **If proving termination, what are the ranking variant and precondition?** Can any branch break the argument?
+7. **If a warning is raised, is there a real counterexample or just an approximation possibility?**
+8. **If time/resources are capped, did it report "limit exceeded" rather than "does not halt"?**
+9. **If using formal verification, does the model capture the behaviors of interest?**
+10. **When deployed in a real system, how do OS, network, and database states affect the result?**
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Bài toán dừng** hỏi chương trình P có kết thúc khi nhận đầu vào x hay không. Không tồn tại thuật toán tổng quát **luôn dừng và luôn trả đúng** Có/Không cho mọi cặp \((P,x)\) trong mô hình tính toán tổng quát.
-- **Chứng minh phản chứng** giả sử có H hoàn hảo, dựng D **làm ngược dự đoán** của H về chính D, rồi tạo mâu thuẫn ở `D(⟨D⟩)`.
-- **Không thể quyết định** khác **khó tính toán** hoặc **vượt thời gian**. Timeout không chứng minh vòng lặp vô hạn.
-- Có thể **nhận biết trường hợp dừng** bằng mô phỏng, nhưng thủ tục ấy được phép không kết thúc với trường hợp không dừng.
-- **Nhiều thuộc tính ngữ nghĩa không tầm thường** của chương trình tổng quát cũng không thể quyết định, theo tinh thần của quy giảm và định lý Rice; thuộc tính cú pháp hoặc lớp chương trình hạn chế vẫn có thể phân tích được.
-- Với chương trình cụ thể, **biến giảm, bất biến, đặc tả, kiểm thử, phân tích tĩnh và kiểm chứng hình thức** tạo ra bằng chứng hữu ích trong phạm vi điều kiện được nêu rõ.
-- Trong hệ thống thực tế, cần phân biệt **kết quả tính toán**, **quan sát khi chạy**, **kết luận đã chứng minh** và **trạng thái chưa biết** để xử lý đúng tài nguyên, lỗi mạng và dữ liệu.
+- The **halting problem** asks whether program P finishes on input x. No general algorithm **always halts and always answers rightly** Yes/No for all pairs \((P,x)\) in a general model of computation.
+- The **proof by contradiction** assumes a perfect H, builds D **doing the opposite of H's prediction** on D itself, and reaches a contradiction at `D(⟨D⟩)`.
+- **Undecidable** differs from **computationally hard** or **timed out**. A timeout does not prove an infinite loop.
+- We can **recognize halting cases** by simulation, yet that procedure is allowed not to terminate on non-halting cases.
+- **Many non-trivial semantic properties** of general programs are also undecidable, in the spirit of reductions and Rice's theorem; syntactic properties or restricted program classes remain analyzable.
+- For concrete programs, **ranking variants, invariants, specifications, tests, static analysis, and formal verification** yield useful evidence within clearly stated conditions.
+- In real systems, distinguish **computational outputs**, **runtime observations**, **proven conclusions**, and **unknown statuses** to handle resources, network errors, and data properly.
 
-**Câu hỏi tự kiểm tra:** Nếu một công cụ khẳng định “mọi chương trình trên mọi đầu vào đều được tôi phân tích và kết luận chính xác là dừng hay chạy mãi”, bạn sẽ dùng ý tưởng nào để bác bỏ tuyên bố đó, và vì sao cùng lúc vẫn có thể tin dùng các công cụ phân tích tĩnh với phạm vi bảo đảm rõ ràng?
+**Self-check question:** If a tool claims "every program on every input is analyzed and classified accurately by me as halting or running forever," what idea would you use to refute that claim, and why can you simultaneously trust static analysis tools that state clear guarantee scopes?

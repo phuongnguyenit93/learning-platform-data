@@ -1,83 +1,83 @@
-# Quản lý kết quả trung gian và kiểm tra tính đầy đủ
+# Managing Intermediate Results and Completeness Verification
 
-Trong thuật toán **ngoài bộ nhớ (external-memory algorithms)**, khối dữ liệu có thể lớn hơn RAM nhiều lần. Một phép sắp xếp, ghép dữ liệu, dựng chỉ mục, phân vùng hoặc tổng hợp thường không hoàn thành trong một lần xử lý liên tục; nó tạo ra hàng loạt **kết quả trung gian** nằm trên đĩa: những run đã sắp, các bucket, các file tạm, bảng băm phân vùng, checkpoint và manifest. Lỗi nghiêm trọng nhất đôi khi không phải thuật toán tính sai giá trị, mà là **chương trình công bố đã hoàn tất dù còn thiếu file, thiếu bản ghi, bản sao không nhất quán hoặc một lần ghi bị ngắt giữa chừng**.
+In **external-memory algorithms**, datasets can be many times larger than RAM. Sorting, joining, indexing, partitioning, or aggregating rarely completes in a single continuous in-RAM step; instead, it produces numerous **intermediate results** on disk: sorted runs, buckets, temporary files, partitioned hash tables, checkpoints, and manifests. Sometimes the gravest bug is not computing the wrong value, but **declaring completion while missing a file, missing records, holding inconsistent copies, or leaving a write interrupted mid-flight**.
 
-Bài **“Quản lý kết quả trung gian và kiểm tra tính đầy đủ”** thuộc nhóm **Ngoài bộ nhớ** của Computer Science Algorithms. Bài dạy thiết kế vòng đời một kết quả trung gian; cách đặt tên, ghi tạm, commit; cách lưu **manifest** chứa nguồn gốc, số bản ghi và dấu vân tay; cách so sánh số lượng đầu vào/đầu ra; cách kiểm tra bất biến của mỗi giai đoạn; các chiến lược checkpoint, phục hồi khi crash, và cách đánh giá những gì thực sự được bảo đảm. Ví dụ xuyên suốt là **external merge sort**: chia dữ liệu thành nhiều run nhỏ đã sắp rồi k-way merge bằng hàng đợi ưu tiên.
+The lesson **"Managing Intermediate Results and Completeness Verification"** belongs to **External Memory** in Computer Science Algorithms. It teaches designing the lifecycle of intermediate artifacts; naming, temporary writing, and committing; maintaining **manifests** with provenance, record counts, and fingerprints; reconciling input/output counts; verifying per-stage invariants; checkpointing and crash-recovery strategies; and evaluating what is actually guaranteed. The running example is **external merge sort**: splitting data into small sorted runs and k-way merging via a priority queue.
 
-Bài có chương trình **Java 17+ tự chứa**, chạy thật với dữ liệu trên đĩa tạm, mỗi run có số bản ghi và **SHA-256**, manifest được công bố qua đổi tên nguyên tử, kết quả cuối có **DONE marker** và readback để xác nhận. Bộ test gồm **364 dãy vét cạn**, **250 dãy có seed**, một dãy **10.000 bản ghi**, và fault injection sửa file trung gian, sửa dữ liệu nguồn, vượt giới hạn fan-in, tạo input sai. Các oracle exact lưu toàn bộ dữ liệu **chỉ trong test**, không làm thay đổi nguyên tắc giới hạn bộ nhớ của pipeline chính.
+The lesson includes a self-contained **Java 17+ program** running on real temporary disk files, tracking per-run record counts and **SHA-256**, publishing manifests via atomic renames, writing a final **DONE marker**, and performing readback validation. The test suite runs **364 exhaustive sequences**, **250 seeded sequences**, a **10,000-record** stream, and fault injection that tampers with intermediate files, mutates source data, exceeds fan-in limits, and supplies malformed inputs. Exact RAM oracles exist **strictly inside tests**, preserving the bounded-memory discipline of the main pipeline.
 
-## 1. Vì sao phải quản lý kết quả trung gian?
+## 1. Why Must Intermediate Results Be Managed?
 
-Xét việc sắp xếp N=10 tỷ bản ghi khi máy chỉ đủ RAM giữ vài triệu bản ghi. Ta không thể đọc hết và sort trực tiếp trong bộ nhớ. Thay vào đó:
+Consider sorting N=10 billion records on a machine with RAM for only a few million records. Everything cannot be read and sorted in memory at once. Instead:
 
 ~~~text
-Nguồn lớn trên đĩa
+Large source on disk
       |
       v
-Đọc từng buffer vừa RAM
+Read RAM-sized buffers
       |
       v
-Sắp từng buffer và ghi run
+Sort each buffer and write a run
       |
       v
-Danh sách run-000000, run-000001, ...
+List of run-000000, run-000001, ...
       |
       v
-K-way merge hoặc merge nhiều lượt
+K-way merge or multi-pass merge
       |
       v
-Tập dữ liệu đã sắp hoàn chỉnh
+Complete sorted dataset
 ~~~
 
-Những run là **kết quả trung gian**. Chúng không phải output cuối nhưng cũng không thể coi là rác: nếu mất một run, lần merge sau sẽ mất một phần dữ liệu. Nếu lặp lại một run hai lần, đầu ra sẽ bị nhân đôi một nhóm bản ghi.
+The runs are **intermediate results**. They are neither final output nor disposable scratch: losing one run loses part of the dataset during merge. Including one run twice duplicates a group of records in the output.
 
-Một hệ thống chỉ kiểm tra “file cuối có tồn tại” rất dễ báo thành công sai. Thiết kế tốt phải mô tả rõ **trạng thái từng giai đoạn** và điều kiện để chuyển sang giai đoạn kế tiếp.
+A system checking only "does the final file exist?" easily reports false success. Good design explicitly models **per-stage state** and preconditions before advancing to the next stage.
 
-## 2. Phân biệt tính hợp lệ, tính toàn vẹn và tính đầy đủ
+## 2. Distinguishing Validity, Integrity, and Completeness
 
-Ba câu hỏi khác nhau:
+Three distinct questions:
 
-1. **Hợp lệ (validity):** mỗi bản ghi có đúng schema, mỗi run có thứ tự đúng, phép merge có giữ tiêu chí sort hay không?
-2. **Toàn vẹn nội dung (integrity):** byte file hiện tại có khớp với bản đã công bố trước đó hay không? Một checksum/hash hỗ trợ phát hiện thay đổi.
-3. **Đầy đủ (completeness):** tất cả đầu vào dự kiến đã được xử lý đúng một lần và đầu ra không thiếu/không thừa bản ghi hay phân vùng nào?
+1. **Validity:** does each record match the schema, is each run properly ordered, and does the merge preserve sort criteria?
+2. **Content integrity:** do the file's current bytes match what was previously published? A checksum/hash helps detect alterations.
+3. **Completeness:** was every expected input processed exactly once, with no missing or extra records or partitions in the output?
 
-Ví dụ file A và file B cùng có 100 dòng nhưng B bỏ dòng thứ 7 và nhân đôi dòng thứ 8. **Count bằng nhau, completeness sai**. B có thể vẫn đã sắp theo thứ tự, nên kiểm tra sortedness cũng chưa đủ.
+For example, file A and file B both have 100 lines, yet B dropped line 7 and duplicated line 8. **Counts match, completeness fails**. B can even still be sorted, so sortedness checks fail to catch it.
 
-Một dấu SHA-256 ghi sau khi tạo B sẽ mô tả B rất chính xác, nhưng tự nó **không biết** B có phải kết quả đúng từ A hay không. Vì thế cần **kết hợp provenance, count, hash, bất biến toán học và kiểm thử độc lập**.
+A SHA-256 computed after generating B accurately fingerprints B, yet **cannot by itself tell** whether B is the faithful output of A. Hence we must **combine provenance, counts, hashes, mathematical invariants, and independent testing**.
 
-## 3. Bất biến kế toán dữ liệu theo mỗi stage
+## 3. Per-Stage Data Accounting Invariants
 
-Giả sử đầu vào có N bản ghi và stage chia thành r run. Nếu mọi bản ghi thuộc đúng một run thì:
+Suppose input has N records and a stage splits it into r runs. If every record enters exactly one run:
 
 ~~~text
 N_source = sum_(i=1)^r N_run_i.
 ~~~
 
-Sau một phép merge không lọc và không gộp bản ghi:
+After a merge that neither filters nor collapses records:
 
 ~~~text
 N_output = sum_(i=1)^r N_run_i.
 ~~~
 
-Do đó một điều kiện cần là:
+Thus a necessary condition is:
 
 ~~~text
 N_source = sum(N_run_i) = N_output.
 ~~~
 
-Đây là **cận kiểm tra cần thiết, không đủ** để chứng minh output chứa đúng mọi bản ghi. Kèm theo đó phải biết mỗi run có dữ liệu đúng, được merge đúng một lần và không thay đổi âm thầm sau kiểm tra.
+This is a **necessary check, not sufficient** to prove output holds the exact right records. In addition, each run must contain valid data, be merged once, and stay unmodified after verification.
 
-Với stage được thiết kế để **lọc** hoặc **khử trùng lặp**, công thức thay đổi. Ví dụ:
+For stages designed to **filter** or **deduplicate**, the equation changes. For instance:
 
 ~~~text
 N_input = N_output + N_filtered + N_rejected.
 ~~~
 
-Nếu kết quả sau join có thể nhân số lượng dòng, không được dùng đẳng thức N_input=N_output. Phải viết **phương trình kế toán phù hợp ngữ nghĩa stage**, tránh áp một quy tắc chung sai.
+When a join multiplies row counts, never assert `N_input=N_output`. Write an **accounting equation matching the stage's semantics** rather than applying a single rule blindly.
 
-## 4. Manifest là hợp đồng của giai đoạn
+## 4. The Manifest as a Stage Contract
 
-**Manifest** là file metadata liệt kê những artifact thuộc một kết quả đã commit. Ví dụ run manifest dạng văn bản:
+A **manifest** is a metadata file listing the artifacts belonging to a committed stage result. Example text run manifest:
 
 ~~~text
 RUNS_V1
@@ -88,19 +88,19 @@ RUN run-000002.dat 1 <run2-sha256>
 END 7 3
 ~~~
 
-Trong chương trình, các trường được phân tách bằng tab. Mỗi run lưu:
+In the program, fields are tab-delimited. Each run entry records:
 
-- **Tên file:** cùng quy ước, không chứa đường dẫn tùy ý.
-- **Số bản ghi:** để so với số hàng thực khi quét file.
-- **SHA-256:** để xác nhận byte file lúc kiểm tra khớp với byte file đã commit.
+- **Filename:** matching a strict naming convention without arbitrary path traversal.
+- **Record count:** compared against actual line counts when scanning the file.
+- **SHA-256:** confirming file bytes at check time match committed bytes.
 
-Header của manifest còn chứa **tổng số dòng nguồn** và **hash của file nguồn**. Dòng END tái khẳng định tổng bản ghi và số run. Nếu một run không được liệt kê, không được coi là một phần của stage đã commit.
+The manifest header also records **total source line count** and **source file hash**. The `END` line re-asserts total records and run count. Any file not listed must never be treated as part of the committed stage.
 
-Manifest phải đủ để **khôi phục danh sách artifact mà không quét đoán tên mọi file còn sót trong thư mục**. Một file `run-000123.dat.partial` tồn tại do crash không tự động trở thành run hợp lệ.
+A manifest must suffice to **recover the exact artifact list without scanning and guessing leftover files in the directory**. A leftover `run-000123.dat.partial` from a crash must never become a valid run automatically.
 
-## 5. Định danh bản ghi để giữ được nguồn gốc
+## 5. Record Identifiers to Preserve Provenance
 
-Mỗi dòng nguồn trong ví dụ chứa một số nguyên long là **sort key**. Khi đọc, chương trình gắn thêm **position** là số thứ tự dòng ban đầu:
+Each source line in the example holds a `long` integer as the **sort key**. Upon reading, the program attaches **`position`**, the original 0-based line number:
 
 ~~~text
 Input keys: 9,1,5,5,-3,12,1.
@@ -110,20 +110,20 @@ Rows:
 (-3,4), (12,5), (1,6).
 ~~~
 
-Mỗi `Row(key, position)` là một bản ghi riêng, kể cả khi key trùng. Chính sách sort:
+Each `Row(key, position)` is a distinct record even when keys repeat. Sort policy:
 
 ~~~text
-Sắp tăng theo key.
-Nếu key bằng nhau, sắp tăng theo position.
+Sort ascending by key.
+If keys are equal, sort ascending by position.
 ~~~
 
-Quy tắc này tạo **thứ tự toàn phần** và giữ tính ổn định theo vị trí gốc của các key bằng nhau. Không được biến List bản ghi thành Set theo key rồi đánh mất những bản sao cùng giá trị.
+This defines a **total order** and preserves original-position stability among equal keys. Never turn a `List` of records into a `Set` keyed by key and lose duplicate values.
 
-Trong một pipeline thực, có thể dùng `(source-file-id, offset)` hoặc `(partition-id, ordinal)` để làm định danh ổn định. Cần có chính sách khi nguồn được đọc lại hoặc retry, để cùng một bản ghi không bị gắn ID khác và âm thầm đưa vào hai lần.
+In a real pipeline, `(source-file-id, offset)` or `(partition-id, ordinal)` can serve as a stable identifier. Establish a clear policy when inputs are re-read or retried so the same record is never assigned a new ID and silently ingested twice.
 
-## 6. Đọc nguồn theo buffer, không tải hết lên RAM
+## 6. Buffered Source Reading Without Loading All into RAM
 
-Mô hình bên ngoài bộ nhớ cho phép RAM chứa B_rec bản ghi ở một thời điểm, trong khi tổng N lớn hơn B_rec nhiều lần. Ta đọc tuần tự từng dòng, gắn `position`, thêm vào buffer; đủ B_rec bản ghi thì sort và **flush** thành một run.
+The out-of-memory model lets RAM hold B_rec records at once while total N is much larger than B_rec. We read lines sequentially, attach `position`, append to a buffer, and once B_rec records accumulate, sort and **flush** as one run.
 
 ~~~text
 buffer = []
@@ -139,35 +139,35 @@ if buffer not empty:
     flushOneRun(buffer)
 ~~~
 
-Bộ nhớ buffer là O(B_rec). Sau khi ghi, buffer được tái sử dụng; chương trình không cần nhớ nội dung của mọi run, chỉ cần metadata tên/count/hash. Dù thế **metadata có r=ceil(N/B_rec) phần tử**, nên vẫn cần O(r) bộ nhớ cho danh sách run.
+Buffer memory is O(B_rec). After writing, the buffer is reused; the program retains no run contents in memory, only name/count/hash metadata. Even then, **metadata has `r=ceil(N/B_rec)` entries**, requiring O(r) memory for the run list.
 
-Bản Java dùng `BufferedReader` và `BufferedWriter` UTF-8; nó không đọc tất cả các dòng nguồn bằng `readAllLines`. Các bộ test mới giữ toàn bộ dãy để có oracle exact.
+The Java code uses UTF-8 `BufferedReader` and `BufferedWriter`; it never reads all source lines via `readAllLines`. Only the test suite holds whole sequences for an exact oracle.
 
-## 7. Tạo run đúng và theo thứ tự
+## 7. Creating Valid Ordered Runs
 
-Mỗi run là một file văn bản gồm các dòng:
+Each run is a text file with lines formatted as:
 
 ~~~text
 key<TAB>position
 ~~~
 
-Quy trình flush:
+Flush procedure:
 
-1. Sort buffer bằng comparator `(key,position)` tăng dần.
-2. Ghi từng Row ra file `run-xxxxxx.dat.partial`.
-3. Đóng writer, để toàn bộ dữ liệu đã truyền qua API ghi hoàn tất.
-4. Đổi tên file pending sang `run-xxxxxx.dat`.
-5. Tính SHA-256 file đã commit và ghi số bản ghi vào metadata.
+1. Sort buffer by ascending `(key,position)`.
+2. Write each `Row` to `run-xxxxxx.dat.partial`.
+3. Close writer so all buffered API writes finish.
+4. Rename the pending file to `run-xxxxxx.dat`.
+5. Compute SHA-256 of the committed file and record its count in metadata.
 
-Từng run được **sắp đúng độc lập**. Sau này, k-way merge dựa vào giả thiết mỗi luồng đầu vào đã có thứ tự. Nếu một run bị mất tính sortedness, heap merge không còn chứng minh được output đã sort.
+Each run is **independently sorted**. Later, k-way merge relies on every input stream being ordered. If a run loses sortedness, heap merging can no longer guarantee sorted output.
 
-Không dùng một file vừa đang ghi dở làm input của stage sau. Tên `.partial` chính là cách nhắc hệ thống: “artifact này chưa thể dùng”.
+Never pass an in-progress file as input to the next stage. The `.partial` suffix tells the system: "this artifact is not yet ready for use."
 
-## 8. Ghi file và công bố stage phải tách biệt
+## 8. Decoupling File Writes from Stage Publication
 
-Việc tạo đủ r run file **không tự chứng minh** tất cả đã thành công. Ta cần một điểm **commit** rõ ràng cho cả stage.
+Creating r run files **does not prove** all succeeded. An explicit **commit point** for the whole stage is required.
 
-Trong chương trình:
+In the program:
 
 ~~~text
 run-000000.dat.partial -> run-000000.dat
@@ -176,86 +176,86 @@ run-000001.dat.partial -> run-000001.dat
 runs.manifest.partial -> runs.manifest
 ~~~
 
-Manifest chỉ được công bố **sau khi tất cả các run có tên chính thức, hash và count đã biết**. Điều này tạo quy ước:
+The manifest is published **only after every run's final filename, hash, and count are known**. This establishes the rule:
 
 ~~~text
-Không có runs.manifest hợp lệ
-    => stage RUNS chưa được commit.
-Có runs.manifest hợp lệ
-    => phải kiểm tra tất cả artifact được liệt kê.
+No valid runs.manifest
+    => RUNS stage is not committed.
+Valid runs.manifest present
+    => verify every listed artifact.
 ~~~
 
-`Files.move(..., ATOMIC_MOVE)` yêu cầu filesystem hỗ trợ rename nguyên tử **trong cùng vùng lưu trữ**. Chương trình **fail fast** nếu không hỗ trợ, không âm thầm đổi sang rename không nguyên tử rồi tuyên bố crash-safe.
+`Files.move(..., ATOMIC_MOVE)` requires filesystem support for atomic renames **within the same storage volume**. The program **fails fast** if unsupported rather than silently falling back to a non-atomic move and claiming crash safety.
 
-Đổi tên nguyên tử giúp người đọc không thấy một file đang được thay thế nửa chừng; tuy nhiên **không tự bảo đảm durable sau khi mất điện**. Hệ thống production còn cần chính sách `fsync`/force dữ liệu và metadata thư mục, kiểm tra hệ thống file, quyền truy cập và tính nhất quán khi nhiều writer.
+Atomic renaming prevents readers from seeing half-replaced files; however, it **does not guarantee durability across power loss**. Production systems also need `fsync`/force policies for file data and directory metadata, filesystem checks, permissions, and writer concurrency control.
 
-## 9. Kiểm tra một manifest đã được tải lại
+## 9. Validating a Reloaded Manifest
 
-Sau khi tạo manifest, chương trình có thể giải phóng bộ nhớ hoặc khởi động lại tiến trình. Một bước resume phải **đọc manifest đã lưu** chứ không chỉ dựa vào object đang còn trong RAM.
+After writing the manifest, the program may free memory or restart. A resume step must **read the persisted manifest** rather than trusting stale in-RAM objects.
 
-Khi `loadRuns`:
+When `loadRuns` runs:
 
-- Header phải có đúng phiên bản.
-- SOURCE phải có tổng số bản ghi hợp lệ.
-- Mỗi RUN phải có tên đúng định dạng, count dương và hash.
-- Không chấp nhận tên run bị lặp.
-- Kiểm tra tổng các count không tràn long.
-- Dòng END phải khớp tổng và số run.
-- Với input rỗng, danh sách run rỗng và tổng bằng 0 là hợp lệ.
+- Header must match the exact expected version.
+- `SOURCE` must carry a valid total record count.
+- Every `RUN` must have a valid filename format, positive count, and hash.
+- Duplicate run names are rejected.
+- Sum of run counts is checked against `long` overflow.
+- `END` line must match total count and run count.
+- For empty input, an empty run list summing to 0 is valid.
 
-Ví dụ `runs.manifest` còn tồn tại nhưng một dòng RUN bị xóa; nếu END không khớp, loader phải dừng. Nếu file manifest đầy đủ nhưng một run bị mất hoặc hỏng, bước verify file thực tế phải phát hiện tiếp.
+Suppose `runs.manifest` exists yet a `RUN` line was deleted; the `END` check halts the loader. If the manifest is intact while a run file is missing or altered, artifact verification catches it next.
 
-**Khác biệt giữa parse và verify:** parse chứng minh metadata **có hình dạng hợp lệ**; verify đọc file thật để biết metadata **có khớp artifact hay không**.
+**Difference between parse and verify:** parsing proves metadata **is structurally well-formed**; verification reads the real files to confirm metadata **matches the artifacts**.
 
-## 10. Kiểm tra nguồn trước khi khôi phục
+## 10. Verifying the Source Before Recovery
 
-Một pipeline có thể bị lỗi dù mọi run còn nguyên nếu **nguồn đã thay đổi** sau khi checkpoint. Ví dụ ETL chạy trên file nguồn bị cập nhật giữa hai lần thực thi; việc ghép run cũ với nguồn mới sẽ tạo dữ liệu không cùng phiên bản.
+A pipeline can fail even when all runs are intact if **the source changed** after checkpointing. For example, if an ETL source file is modified between runs, mixing old runs with a new source corrupts version consistency.
 
-Bản Java kiểm tra:
+The Java code verifies:
 
 ~~~text
 sha256(source_now) == manifest.sourceHash.
 number_of_lines(source_now) == manifest.sourceCount.
 ~~~
 
-Nếu hash hoặc số dòng không khớp, từ chối resume. Điều này đòi **nguồn được coi là bất biến sau checkpoint**.
+If either hash or line count mismatches, resume is refused. This requires **treating the source as immutable after checkpointing**.
 
-Lưu ý: tính hash sau khi quét nguồn và kiểm tra lại **không tự tạo một snapshot nguyên tử** nếu một writer khác vẫn đang chỉnh nguồn đồng thời. Để có bảo đảm nhất quán mạnh trong production, cần snapshot version, file nguồn immutable, khóa ghi hoặc nguồn có generation ID và phiên bản dữ liệu rõ ràng.
+Note: hashing after scanning and re-checking **does not create an atomic snapshot** if another writer mutates the source concurrently. Strong consistency in production requires snapshot versions, immutable source objects, write locks, or explicit generation IDs.
 
-## 11. Kiểm tra từng run trước khi merge
+## 11. Verifying Each Run Before Merging
 
-Với mỗi RunMeta đã load:
+For every loaded `Run`:
 
 ~~~text
-1. File phải tồn tại.
-2. SHA-256 file thực tế = hash khai báo.
-3. Đọc và parse từng dòng theo schema key<TAB>position.
-4. Tất cả row phải theo thứ tự (key,position) không giảm.
-5. position thuộc [0,N_source).
-6. Số row thực tế = count khai báo.
+1. File must exist.
+2. Actual file SHA-256 == declared hash.
+3. Read and parse each line per schema key<TAB>position.
+4. All rows must be nondecreasing in (key,position).
+5. position in [0,N_source).
+6. Actual row count == declared count.
 ~~~
 
-Khi phát hiện một trong các lỗi trên, từ chối merge. Không sửa file trung gian bằng phỏng đoán, không giảm count manifest để “cho vừa”, không bỏ qua file lỗi rồi tiếp tục như thể dữ liệu đầy đủ.
+On any violation, refuse to merge. Never patch intermediate files by guesswork, adjust manifest counts to "make it match," or skip a broken file and pretend data is complete.
 
-Mẫu kiểm tra này áp dụng rộng hơn sort: một bucket join có thể cần count, key-range, partition-id, min/max key; một aggregate cần tổng count đầu vào, số nhóm và phạm vi hỗ trợ; một chỉ mục cần số key, số page và bất biến liên kết giữa node.
+This validation pattern extends beyond sorting: a hash-join bucket may check count, key range, partition ID, and min/max keys; an aggregate checks input count, group count, and domain bounds; an index checks key count, page count, and node-link invariants.
 
-## 12. Cộng tổng các run: điều kiện cần cho completeness
+## 12. Summing Run Counts: Necessary Condition for Completeness
 
-Cho n là tổng record input và n_i của các run:
+Given total input records n and run counts n_i:
 
 ~~~text
 assert sum_i n_i == n
 ~~~
 
-Chương trình **đọc lại count thực tế** của từng run rồi cộng để so với sourceCount. Đây là một kiểm tra mạnh hơn việc chỉ tin vào số count đã lưu trong manifest.
+The program **re-counts actual rows** in each run and compares the sum against `sourceCount`. This is stronger than trusting counts written in the manifest alone.
 
-Nếu một run bị cắt ngắn nhưng manifest vẫn giữ count cũ, readback phát hiện. Nếu file bị chỉnh nhưng giữ nguyên số dòng, SHA-256 phát hiện thay đổi byte khi manifest ban đầu vẫn được tin cậy.
+If a run is truncated while the manifest retains the old count, readback catches it. If a file is edited while preserving line count, SHA-256 catches the byte change when the initial manifest is trusted.
 
-Tuy vậy, cả `sum count` và hash đều cần một **điểm tham chiếu tin cậy**: hash của file sai nhưng được ghi vào manifest như thể đúng không tự chứng minh sự tương đương ngữ nghĩa với nguồn. Chính vì vậy pipeline phải định nghĩa và bảo toàn cách **ánh xạ từng dòng nguồn sang run**.
+Still, both `sum count` and hashes depend on a **trusted baseline**: computing a hash from an already-wrong file and writing it to a manifest proves nothing about semantic equivalence to the source. Hence the pipeline must define and preserve how **each source line maps to a run**.
 
-## 13. K-way merge là tiêu thụ từng run chính xác một lần
+## 13. K-Way Merge Consumes Each Run Exactly Once
 
-Khi r run đã sắp và r nằm trong giới hạn số file có thể mở, ta mở một **Cursor** trên mỗi run và đưa bản ghi đầu vào `PriorityQueue` theo comparator `(key,position)`.
+Given r sorted runs within the open-file limit, open one **`Cursor`** per run and insert first records into a `PriorityQueue` ordered by `(key,position)`.
 
 ~~~text
 for each run:
@@ -270,108 +270,108 @@ while heap not empty:
         heap.add(c)
 ~~~
 
-Bất biến: mỗi cursor chứa **bản ghi chưa xuất tiếp theo** của run đó. Bản ghi nhỏ nhất toàn cục trong những bản ghi chưa xuất chính là minimum của các đầu run, do mỗi run đã sorted.
+Invariant: each cursor holds **the next unemitted record** of its run. The global minimum across unemitted records is the minimum of these heads because each run is sorted.
 
-Sau mỗi lần lấy một cursor, chương trình ghi đúng **một** bản ghi của cursor ấy, rồi chỉ đọc **bản ghi kế tiếp từ chính run đó**. Bởi thế không có lý do để đọc lại bản ghi cũ hay bỏ qua một bản ghi nào nếu cursor và vòng lặp hoạt động đúng.
+Each time a cursor is popped, the program writes **one** record from that cursor and reads **the next record solely from that same run**. Thus no record is re-read or skipped if cursors and the loop operate properly.
 
-Bộ đếm `consumed` của mỗi cursor được đối chiếu với count manifest ngay tại EOF và khi đọc quá count; mọi sai lệch đều là lỗi. Đây là phép kiểm tra vận hành, không chỉ là báo cáo kích thước.
+Each cursor's `consumed` counter is checked against its manifest count both at EOF and on over-read; any mismatch throws an error. This is a runtime invariant check, not merely a size report.
 
-## 14. Bất biến chứng minh output đã sắp
+## 14. Invariant Proof That Output Is Sorted
 
-Trước mỗi vòng lặp, heap chứa phần tử nhỏ nhất chưa xuất của mỗi run còn dữ liệu. Gọi m là phần tử nhỏ nhất trong heap. Với mọi run, mọi phần tử chưa xuất đều không nhỏ hơn phần tử đầu đang nằm trong heap (vì run đã sorted). Vì m không lớn hơn mọi đầu run, m **không lớn hơn bất cứ phần tử chưa xuất nào** trên tất cả run.
+Before each iteration, the heap holds the smallest unemitted element of every non-empty run. Let m be the heap minimum. Within any run, all unemitted elements are no smaller than that run's head in the heap (since each run is sorted). Because m is no greater than any head, m **is no greater than any unemitted element** across all runs.
 
-Xuất m giữ thứ tự output không giảm. Sau khi advance cursor nguồn của m, heap tiếp tục đại diện đúng các đầu run. Quy nạp tới khi heap rỗng, toàn bộ output đã được sắp.
+Emitting m preserves nondecreasing output order. Advancing m's source cursor keeps the heap representing all run heads accurately. By induction until the heap empties, the entire output is sorted.
 
-Comparator dùng **key trước, position sau**, bảo đảm hai bản ghi có key bằng nhau vẫn có thứ tự ổn định theo input gốc. Đây là kết quả quan trọng của cách gắn định danh cho record từ đầu pipeline.
+The comparator checks **key first, position second**, ensuring equal-key records retain original input order—a key payoff of tagging record provenance at pipeline entry.
 
-## 15. Output không được xem là xong chỉ vì có file
+## 15. Output Is Not Done Just Because a File Exists
 
-Lần merge tạo:
+Merging writes:
 
 ~~~text
 sorted.dat.partial
 ~~~
 
-Chỉ sau khi viết xong, đóng writer và kiểm tra tổng số record bằng sourceCount, chương trình mới đổi tên thành:
+Only after finishing writes, closing the writer, and verifying total record count equals `sourceCount` does the program rename it to:
 
 ~~~text
 sorted.dat
 ~~~
 
-Sau đó tính SHA-256 file kết quả và ghi một marker cuối:
+It then computes SHA-256 of the output file and writes a final marker:
 
 ~~~text
 done.manifest.partial
   -> done.manifest
 ~~~
 
-Marker DONE trong demo chứa:
+The `DONE` marker in the demo contains:
 
 ~~~text
 DONE_V1 <output-count> <sha256(sorted.dat)>
 ~~~
 
-Khi khôi phục hoặc khi một process khác muốn tiêu thụ output, phải kiểm tra **có DONE marker hợp lệ**, số bản ghi trong DONE trùng sourceCount, SHA-256 file output trùng marker, số dòng thực tế trùng count và output đã sắp theo comparator.
+On recovery or when a downstream consumer reads output, verify **a valid `DONE` marker exists**, `DONE` count matches `sourceCount`, output file SHA-256 matches the marker, actual line count matches `count`, and output is sorted by the comparator.
 
-Nếu mới có `sorted.dat` nhưng **chưa có DONE**, quy trình chưa được xác nhận hoàn thành. Điều này xử lý crash ở khoảng giữa đổi tên output và công bố kết quả.
+If `sorted.dat` exists **without `DONE`**, the process is not confirmed complete. This catches crashes occurring between renaming output and publishing completion.
 
-## 16. Kiểm tra nội dung đã ghi: readback độc lập
+## 16. Verifying Written Contents: Independent Readback
 
-Không nên giả định lời gọi ghi thành công đồng nghĩa nội dung đã bền vững và đúng. Một bước readback tốt kiểm tra **đúng đối tượng đã ghi**:
+Never assume a successful write call guarantees durable, accurate contents. Thorough readback inspects **the exact written artifact**:
 
 ~~~text
-Output file thật:
-  - SHA-256 khớp DONE?
-  - Số dòng khớp?
-  - Format mỗi dòng hợp lệ?
-  - Thứ tự mỗi cặp bản ghi hợp lệ?
-  - Tổng khớp run manifest?
+Actual output file:
+  - Does SHA-256 match DONE?
+  - Does line count match?
+  - Is every line's schema valid?
+  - Is every adjacent pair ordered validly?
+  - Does total match run manifest?
 ~~~
 
-Trong ví dụ, `verifyDone` đọc lại file kết quả và đối chiếu những điều kiện đó. Việc đọc lại giúp phát hiện lỗi ở giữa stage hoặc file bị thay đổi sau khi ghi.
+In the example, `verifyDone` re-reads the output file and verifies these checks. Re-reading detects mid-stage corruption or post-write tampering.
 
-Trong ứng dụng chịu lỗi cao, cần lưu kết quả verify kèm `jobId`, `sourceVersion`, code version và timestamp, sau đó kiểm chứng lại khi artifact được sử dụng lâu về sau. Không nên xem một lần verify như giấy phép bất biến mãi mãi nếu người khác vẫn có quyền sửa file.
+In high-reliability applications, record verification results with `jobId`, `sourceVersion`, code version, and timestamp, and re-verify when consuming artifacts later. Never treat a one-time check as a permanent guarantee if other actors still have write access.
 
-## 17. Vì sao chỉ có tổng số dòng vẫn thiếu?
+## 17. Why Total Line Count Alone Is Insufficient
 
-Giả sử input là ba bản ghi phân biệt:
+Suppose the input consists of three distinct records:
 
 ~~~text
 A, B, C.
 ~~~
 
-Một output sai có thể là:
+An erroneous output might be:
 
 ~~~text
 A, B, B.
 ~~~
 
-Cả hai có count=3. Nếu thứ tự sort không phân biệt B/C theo key (ví dụ key đều bằng 5), output còn có thể qua kiểm tra sort. Vì thế cần bổ sung một trong những cách xác minh mạnh hơn:
+Both have `count=3`. If the sort key does not distinguish B from C (e.g., both share key 5), the output even passes sortedness checks. Stronger verification approaches are needed:
 
-- Theo dõi **ID nguồn duy nhất** và chứng minh mỗi ID đi qua stage đúng một lần.
-- Với tập kiểm thử vừa RAM, sort full input/output bằng oracle độc lập rồi so **toàn bộ multiset**.
-- Với input thực lớn, làm **đối soát ngoài bộ nhớ**: sort thêm theo ID, so từng dòng ID với chuỗi ID nguồn, hoặc external join output với ledger nguồn để kiểm tra đúng một lần.
-- Dùng checksum/hàm fingerprint giao hoán làm tín hiệu phát hiện sai lệch, nhưng không nhầm chúng với bằng chứng tuyệt đối nếu có collision.
+- Track **unique source IDs** and verify every ID traverses the stage once.
+- On RAM-sized test suites, sort full input/output with an independent oracle and compare **entire multisets**.
+- On huge real inputs, run **out-of-memory reconciliation**: secondary-sort by ID and diff ID streams against the source, or external-join output against a source ledger to verify one-to-one coverage.
+- Use commutative checksums/fingerprints as a fast mismatch signal without mistaking them for collision-free proof.
 
-Chương trình kiểm thử thật sự so từng `Row(key,position)` đầu ra với một bản `List<Row>` exact sorted trong bộ test. Nhưng thuật toán production của demo không giữ toàn bộ input trong RAM để làm oracle; tính đầy đủ dựa trên sự đúng đắn của code tạo run và code merge, kết hợp manifest/readback và tính bất biến của nguồn.
+The test suite here compares every output `Row(key,position)` against an exact sorted `List<Row>` inside tests. The main pipeline never keeps all inputs in RAM for an oracle; completeness rests on run-generation/merge correctness paired with manifests, readback, and source immutability.
 
-## 18. SHA-256 xác nhận những gì và không xác nhận những gì?
+## 18. What Does SHA-256 Prove, and What Does It Not Prove?
 
-SHA-256 của một file giúp nhận ra thay đổi byte với xác suất va chạm cực nhỏ khi ta có **digest gốc tin cậy**. Nó hữu ích khi file có cùng số dòng nhưng giá trị bên trong bị sửa, khi đường truyền hoặc đĩa bị lỗi, hoặc khi một artifact được sao chép qua nơi khác.
+A file's SHA-256 detects byte alterations with negligible collision probability given a **trusted baseline digest**. It catches silent edits preserving line counts, storage/network corruption, or copying errors.
 
-Nhưng cần giới hạn tuyên bố:
+Keep its guarantees bounded:
 
-- SHA-256 của file output **không chứng minh output là kết quả đúng của thuật toán**.
-- SHA-256 được tính lại từ **chính file đã hỏng** rồi cập nhật manifest theo thì cả hai vẫn “khớp”.
-- Nếu đối thủ có quyền chỉnh cả artifact lẫn manifest, hash không có khóa **không phải chữ ký xác thực**; cần cơ chế tin cậy như chữ ký, HMAC hoặc kho metadata kiểm soát quyền.
-- Hash và count không thay thế kiểm tra schema, sortedness, partition invariants hoặc tính bảo toàn dòng.
-- Kiểm tra digest trước khi merge mà một writer khác vẫn có quyền sửa file sau đó tồn tại rủi ro **TOCTOU**; cần khóa/snapshot/immutable object để bảo đảm read đúng bản đã verify.
+- SHA-256 of an output file **does not prove the output was computed correctly**.
+- Recomputing SHA-256 from an **already-corrupted file** and updating the manifest makes both "match."
+- If an adversary can edit both artifacts and manifests, an unkeyed hash **is not an authentication signature**; use signatures, HMACs, or access-controlled metadata stores.
+- Hashes and counts do not replace schema, sortedness, partition-invariant, or conservation checks.
+- Verifying digests before merging when another writer can still modify files leaves a **TOCTOU** gap; use locks, snapshots, or immutable objects so reads match verified bytes.
 
-Vì vậy manifest và SHA-256 là **một lớp kiểm tra**, không phải toàn bộ chứng minh completeness.
+Thus manifests and SHA-256 provide **one verification layer**, not a complete proof of correctness on their own.
 
-## 19. Test tính đầy đủ bằng oracle khác với production
+## 19. Oracle Completeness Testing vs. Production
 
-Khi n nhỏ, một oracle đơn giản có thể lưu tất cả Row vào RAM, sort bằng comparator rồi so từng phần tử với output:
+When n is small, a simple oracle stores all `Row`s in RAM, sorts with the comparator, and compares element-by-element against output:
 
 ~~~text
 oracle = originalRows.clone()
@@ -380,23 +380,23 @@ oracle.sort(by key, then by position)
 assert actualOutput.equals(oracle)
 ~~~
 
-Điều này phát hiện **thiếu, trùng, sai key, sai ID hoặc sai thứ tự**. Nó độc lập với cách external merge chia run và cách heap hoạt động.
+This catches **drops, duplicates, wrong keys, wrong IDs, and misordering**, independently of how external merge splits runs or operates its heap.
 
-Nhưng nếu n là hàng tỷ, oracle full RAM không còn phù hợp mục tiêu ngoài bộ nhớ. Khi ấy dùng chứng minh theo stage, ledger theo ID, đối chiếu bằng external sort/join riêng, hoặc kiểm toán theo partition. **Tách rõ code test** và **code đường dữ liệu chính** giúp tránh nhầm lẫn “ví dụ có oracle” với “pipeline lúc chạy giữ toàn bộ dữ liệu”.
+When n reaches billions, full-RAM oracles violate out-of-core goals. Switch to per-stage proofs, ID ledgers, external sort/join audits, or partition-level verification. **Separating test code** from **main data-path code** prevents confusing "the test uses an oracle" with "the runtime pipeline holds all data in RAM."
 
-## 20. Fan-in và số file mở là tài nguyên hữu hạn
+## 20. Fan-In and Open Files Are Finite Resources
 
-K-way merge trực tiếp cần giữ tối đa r con trỏ đang mở và một heap cỡ r. Nếu r lớn hơn giới hạn file descriptor, mỗi cursor buffer hoặc memory budget, không thể mở tất cả run cùng lúc.
+Direct k-way merging holds up to r open cursors and a heap of size r. If r exceeds file descriptor limits, per-cursor buffers, or memory budgets, all runs cannot open simultaneously.
 
-Chương trình có tham số `maxFanIn`. Khi `runCount > maxFanIn`, nó **ném IOException và không tạo DONE**:
+The program accepts a `maxFanIn` parameter. When `runCount > maxFanIn`, it **throws `IOException` and never writes `DONE`**:
 
 ~~~text
 fan-in exceeded: multi-pass required
 ~~~
 
-Đây là hành vi đúng hơn so với lén bỏ một số run để “vừa RAM”, vì bỏ run sẽ khiến completeness thất bại.
+Failing explicitly is vastly better than silently dropping runs to "fit RAM," which destroys completeness.
 
-Giải pháp production là **multi-pass merging**: chia r run thành nhóm tối đa F, merge từng nhóm thành run của lượt sau, commit **manifest cho mỗi lượt**, rồi tiếp tục cho tới khi còn một run hoặc số run không vượt F.
+The production solution is **multi-pass merging**: group r runs into batches of at most F, merge each batch into a next-pass run, commit a **manifest per pass**, and continue until one run or ≤F runs remain.
 
 ~~~text
 Pass 0: 100 runs.
@@ -405,162 +405,162 @@ Pass 1: 10 merged runs.
 Pass 2: 1 final run.
 ~~~
 
-Đối với mỗi pass, phải giữ invariant tổng record, hash và metadata của các run mới. Bản Java demo cố ý giới hạn một pass cuối, **không cài multi-pass**; nếu vượt fan-in thì từ chối rõ ràng.
+Every pass must preserve record-count invariants, hashes, and metadata for new runs. The Java demo deliberately limits itself to one final merge pass and **does not implement multi-pass**; exceeding fan-in fails loudly.
 
-## 21. Độ phức tạp tính toán và I/O
+## 21. Computational and I/O Complexity
 
-Gọi N là tổng số bản ghi, b là số bản ghi vừa trong buffer, r=ceil(N/b) (với N=0 thì r=0).
+Let N be total records, b records fitting in a buffer, `r=ceil(N/b)` (with r=0 for N=0).
 
-**Run generation**:
+**Run generation:**
 
-- Đọc N bản ghi tuần tự từ đĩa.
-- Mỗi buffer sort tối đa b phần tử: tổng O(N log b) phép so sánh.
-- Ghi N bản ghi thành r run.
-- Bộ nhớ nội dung khoảng O(b), thêm O(r) metadata.
+- Reads N records sequentially from disk.
+- Each buffer sorts up to b elements: O(N log b) comparisons total.
+- Writes N records across r runs.
+- Content buffer memory is O(b), plus O(r) metadata.
 
-**K-way merge một lượt** khi r≤F:
+**Single-pass k-way merge** when r≤F:
 
-- Đọc N bản ghi từ r run.
-- Mỗi pop/push heap O(log max(1,r)); tổng O(N log max(2,r)) CPU.
-- Ghi N bản ghi vào output.
-- Cần O(r) cursor/heap và các buffer I/O.
+- Reads N records across r runs.
+- Heap push/pop costs O(log max(1,r)); total O(N log max(2,r)) CPU.
+- Writes N records to output.
+- Needs O(r) cursors/heap entries plus I/O buffers.
 
-**I/O theo khối:** nếu bộ nhớ trong có thể chứa M bản ghi và kích thước block là B bản ghi, external merge sort tối ưu nhiều pass có độ phức tạp I/O điển hình:
+**Block I/O:** with internal memory holding M records and block size B records, multi-pass optimal external merge sort has typical I/O complexity:
 
 ~~~text
 O((N/B) * log_(M/B)(N/B))
 ~~~
 
-với các giả thiết chuẩn M/B≥2 và N đủ lớn. Đây là **mô hình số lần truyền block**, khác với độ phức tạp CPU O(N log N) của sort thông thường.
+under standard conditions `M/B≥2` and sufficiently large N. This measures **block transfers**, distinct from standard O(N log N) CPU sorting time.
 
-Code demo dùng file văn bản và `BufferedReader`, kèm các lần verify hash/sortedness nên thực tế sẽ có **thêm lượt đọc**. Những lượt đó đổi throughput I/O để lấy khả năng phát hiện lỗi; cần tính vào ngân sách thời gian.
+The demo uses text files and `BufferedReader`, plus extra verification scans for hashing and sortedness, incurring **additional read passes**. Those trade I/O throughput for fault detection and must be budgeted in runtime estimates.
 
-## 22. Disk space, memory và file lifecycle
+## 22. Disk Space, Memory, and File Lifecycle
 
-Bài ngoài bộ nhớ có thể không thiếu RAM nhưng **hết đĩa tạm**:
+Out-of-memory jobs may have plenty of RAM yet **run out of temporary disk**:
 
 ~~~text
-Source: xấp xỉ N records.
-Runs đang tồn tại: xấp xỉ N records.
-Output đang ghi: tối đa N records.
-Pass trung gian mới: có thể thêm một bản sao N records.
+Source: roughly N records.
+Active runs: roughly N records.
+Output being written: up to N records.
+New intermediate pass: can add another N-record copy.
 ~~~
 
-Trước khi bắt đầu, nên ước lượng dung lượng tạm và dung lượng cao điểm. Không xóa run cũ trước khi run mới đã được commit và verify; nếu xóa sớm rồi crash, không thể phục hồi từ checkpoint cũ.
+Before starting, estimate temporary and peak disk space. Never delete old runs until new runs are committed and verified; deleting early then crashing prevents checkpoint recovery.
 
-Tách **đường dữ liệu đang xây** (`.partial`) khỏi **dữ liệu đã commit** (`.dat`, manifest). Chỉ tiến hành garbage collection khi biết artifact không còn được manifest của stage đang sử dụng hoặc checkpoint phục hồi cần tới.
+Separate **in-flight paths** (`.partial`) from **committed data** (`.dat`, manifests). Garbage-collect artifacts only when no active manifest or recovery checkpoint references them.
 
-Trên máy nhiều job, tên thư mục nên có jobId và attemptId; quota và tự dọn theo TTL phải không xóa nhầm một job vẫn hoạt động.
+On shared hosts, include `jobId` and `attemptId` in directory names; quotas and TTL sweeps must never delete active jobs' files.
 
-## 23. Bảng tình huống crash và cách xử lý
+## 23. Crash Scenarios and Safe Handling
 
-| Điểm crash | Trạng thái có thể nhìn thấy | Cách xử lý an toàn |
+| Crash point | Observable state | Safe handling |
 | --- | --- | --- |
-| Đang ghi một run | Chỉ có file `.partial` | Chưa tính vào stage; tạo lại từ nguồn/checkpoint |
-| Đã ghi vài run, chưa có manifest | Có vài `.dat` nhưng không có danh sách commit | Không tự đoán đã đủ, kiểm tra/khởi tạo lại stage |
-| Có manifest, mất một run | Manifest liệt kê file không tồn tại | Verify thất bại; phục hồi run hoặc dựng lại |
-| Một run bị sửa nội dung | Count có thể không đổi | SHA-256 không khớp; reject |
-| Nguồn đổi sau checkpoint | Hash nguồn không khớp | Reject; chọn nguồn version nhất quán |
-| Đang merge | `sorted.dat.partial` | Không công bố output |
-| Đã rename output, chưa có DONE | `sorted.dat` nhưng không có `done.manifest` | Coi chưa commit; verify/recover theo quy trình |
-| Có DONE nhưng output bị sửa | DONE vẫn tồn tại | Verify checksum/count/sortedness từ chối |
-| Số run vượt giới hạn F | Thiếu đủ tài nguyên mở file | Fail fast, lập kế hoạch multi-pass |
+| Mid-run write | Only `.partial` file exists | Excluded from stage; regenerate from source/checkpoint |
+| Some runs written, no manifest | Some `.dat` files exist without commit list | Never guess completeness; verify/recreate stage |
+| Manifest present, run missing | Manifest lists missing file | Verification fails; restore run or rebuild |
+| Run tampered/corrupted | Count may look unchanged | SHA-256 mismatch; reject |
+| Source changed post-checkpoint | Source hash mismatch | Reject; pick consistent source version |
+| Mid-merge | `sorted.dat.partial` | Output not published |
+| Output renamed, no DONE | `sorted.dat` without `done.manifest` | Treat as uncommitted; verify/recover per protocol |
+| DONE present, output altered | DONE exists | Checksum/count/sortedness check rejects |
+| Runs exceed fan-in F | Insufficient open-file resources | Fail fast, plan multi-pass |
 
-Đây là **bảng trạng thái logic**. Các chi tiết recover phụ thuộc hệ thống file, quyền truy cập, khả năng atomic rename, tính durable và cách giữ file nguồn.
+This is a **logical state table**. Exact recovery mechanics depend on filesystem semantics, permissions, atomic rename guarantees, durability, and source retention.
 
-## 24. Khôi phục và tính idempotent
+## 24. Recovery and Idempotency
 
-Một tác vụ **idempotent** cho cùng một input version và cấu hình phải có khả năng chạy lại mà không làm dữ liệu xuất hiện hai lần. Kỹ thuật phổ biến:
+An **idempotent** task on a given input version and config can re-run without duplicating output data. Common techniques:
 
-1. Mỗi attempt viết vào **thư mục/tên artifact riêng**.
-2. Trước khi dùng checkpoint, load và verify manifest đã commit.
-3. Không đọc file partial như artifact hoàn chỉnh.
-4. Không tự động append vào output đã hoàn thành.
-5. Chỉ publish pointer/marker tới kết quả mới **sau khi verify**, và tránh hai writer cùng commit bằng khóa hoặc compare-and-swap phiên bản.
-6. Khi retry, dùng **source snapshot/version** và cùng quy tắc đánh ID để không đổi nghĩa input.
+1. Each attempt writes into its **own artifact/attempt directory**.
+2. Before using a checkpoint, load and verify the committed manifest.
+3. Never read `.partial` files as completed artifacts.
+4. Never append blindly to an already-completed output.
+5. Publish pointers/markers to new results **only after verification**, preventing concurrent-writer races via locks or versioned compare-and-swap.
+6. On retries, bind to the exact **source snapshot/version** and deterministic ID rules so input meaning never drifts.
 
-Bản demo dùng thư mục tạm **mới** cho mỗi test/run, và `CREATE_NEW` để tránh ghi đè artifact cùng tên. Nó trình diễn checkpoint và readback, **không** tự động resume nửa chừng cùng thư mục, không có distributed locking hay compare-and-swap. Đó là giới hạn được công bố rõ, thay vì giả định mọi lỗi crash đều được phục hồi tự động.
+The demo creates a **fresh** temp directory per run/test and uses `CREATE_NEW` to avoid collisions. It demonstrates checkpoints and readback, **without** mid-directory automatic resume, distributed locking, or CAS—an explicit scope limit rather than pretending every crash recovers automatically.
 
-## 25. Áp dụng ngoài external merge sort
+## 25. Applications Beyond External Merge Sort
 
-**Hash join ngoài bộ nhớ:** sau partitioning, mỗi bucket của hai phía nên có manifest, số row, hash, partition key. Kết quả join không nhất thiết có count bằng tổng hai phía; completeness phải dựa trên số cặp khớp và bất biến partition.
+**External hash join:** after partitioning, each side's buckets should carry manifests, row counts, hashes, and partition keys. Join cardinality need not equal input sums; completeness rests on matched pair counts and partition invariants.
 
-**MapReduce/ETL:** từng mapper ghi shard với `attemptId`; reducer chỉ nhận những shard thuộc một danh sách commit thống nhất, tránh đọc cả output từ attempt thất bại và attempt retry.
+**MapReduce/ETL:** mappers write shards tagged with `attemptId`; reducers read only shards in a committed list, avoiding mixing failed and retried outputs.
 
-**Dựng chỉ mục:** file page/segment được ghi riêng, rồi commit manifest trỏ đúng generation; chỉ khi các page và liên kết hợp lệ mới publish version chỉ mục.
+**Index building:** page/segment files are written separately, then a manifest commits the exact generation; the index version publishes only after page and link invariants pass.
 
-**Aggregation:** đối soát số record đầu vào bằng tổng `countByGroup`, kiểm tra key-range/partition coverage, nhưng không dùng COUNT một mình để khẳng định mỗi giá trị tổng đúng.
+**Aggregation:** reconcile input record counts against summed `countByGroup`, check key-range/partition coverage, while never relying on `COUNT` alone to prove aggregate sum values.
 
-**External graph algorithms:** frontier hoặc adjacency shard của mỗi vòng lặp cần checkpoint, tổng vertex/edge theo đúng quy tắc stage và cơ chế tránh lặp một vertex ngoài ý muốn.
+**External graph algorithms:** per-iteration frontiers or adjacency shards require checkpoints, stage-consistent vertex/edge accounting, and safeguards against duplicate vertex emission.
 
-Mẫu chung là **lập manifest cho một tập artifact thống nhất, viết bất biến của phép biến đổi, verify rồi mới publish**.
+The shared pattern is **building a manifest for a consistent artifact set, stating transformation invariants, verifying, and then publishing**.
 
-## 26. Security, đường dẫn và provenance
+## 26. Security, Paths, and Provenance
 
-Một manifest lấy từ dữ liệu không tin cậy có thể chứa tên file như đường dẫn đi lên thư mục cha. Vì vậy loader demo chỉ chấp nhận tên run khớp định dạng nghiêm:
+An untrusted manifest could contain path traversal entries climbing into parent directories. Therefore, the demo loader accepts only run names matching a strict pattern:
 
 ~~~text
 run-[0-9]{6}.dat
 ~~~
 
-và chặn tên trùng. Không cho manifest tự chọn đường dẫn tuyệt đối để đọc/xóa file tùy ý. Một hệ thống production còn cần kiểm tra symlink, realpath, quyền folder và ranh giới tenant.
+and rejects duplicates. Never let manifests supply arbitrary absolute paths to read or delete files. Production systems must also check symlinks, canonical `realpath`, directory permissions, and tenant boundaries.
 
-Hash SHA-256 đủ giúp phát hiện lỗi thông thường nhưng **không thay thế xác thực nguồn**. Nếu dữ liệu đến từ nhiều tổ chức hoặc môi trường không tin cậy, cần metadata có nguồn xác thực, chữ ký/HMAC, ACL và audit log.
+SHA-256 detects accidental corruption yet **does not authenticate origin**. In multi-tenant or untrusted environments, use authenticated metadata, digital signatures/HMACs, ACLs, and audit logs.
 
-Provenance không chỉ là tên file: bao gồm input version, job/attempt ID, phiên bản code, cấu hình sort/merge, schema, số record và thời điểm commit. Thiếu provenance khiến một manifest hợp lệ về định dạng vẫn có thể bị dùng sai cho một lần chạy khác.
+Provenance goes beyond filenames: include input version, job/attempt ID, code version, sort/merge config, schema, record counts, and commit timestamps. Without provenance, a syntactically valid manifest from another run can still be misapplied.
 
-## 27. Ví dụ nhỏ: bảy số và ba run
+## 27. Small Trace Example: Seven Numbers and Three Runs
 
-Dữ liệu nguồn:
+Source data:
 
 ~~~text
 9,1,5,5,-3,12,1
 ~~~
 
-Buffer capacity = 3. Các run trước khi merge:
+Buffer capacity = 3. Runs before merge:
 
 ~~~text
-Run 0 từ 9,1,5:
+Run 0 from 9,1,5:
     (1,1),(5,2),(9,0).
 
-Run 1 từ 5,-3,12:
+Run 1 from 5,-3,12:
     (-3,4),(5,3),(12,5).
 
-Run 2 từ 1:
+Run 2 from 1:
     (1,6).
 ~~~
 
-Ở mỗi cặp `(key,position)`, position là thứ tự dòng nguồn bắt đầu từ 0. K-way merge theo `(key,position)` tạo:
+In each `(key,position)` pair, `position` is the 0-based source line index. K-way merge by `(key,position)` yields:
 
 ~~~text
 (-3,4),(1,1),(1,6),(5,2),
 (5,3),(9,0),(12,5).
 ~~~
 
-Khi chỉ in key, output là:
+Printing only keys yields:
 
 ~~~text
 [-3, 1, 1, 5, 5, 9, 12]
 ~~~
 
-Có **7 bản ghi** đầu vào và **7 bản ghi** đầu ra; ba run đều được tiêu thụ hoàn toàn. Kiểm tra lại cặp position bảo đảm hai số 1 và hai số 5 không bị đánh tráo hoặc bỏ bớt một bản sao.
+There are **7 input records** and **7 output records**; all three runs are completely consumed. Checking `position` pairs confirms the two 1s and two 5s were neither swapped nor dropped.
 
-## 28. Mã Java 17+ hoàn chỉnh
+## 28. Complete Java 17+ Code
 
-Lưu mã dưới đây thành **ExternalRunCompleteness.java**. Mã không cần thư viện ngoài, dùng JDK 17 hoặc mới hơn. `Path`, `Files`, `BufferedReader`, `MessageDigest`, `HexFormat` và `PriorityQueue` đều có trong thư viện Java chuẩn.
+Save the code below as **ExternalRunCompleteness.java**. No external libraries are needed, using JDK 17 or newer. `Path`, `Files`, `BufferedReader`, `MessageDigest`, `HexFormat`, and `PriorityQueue` all belong to the Java standard library.
 
-**Những API quan trọng:**
+**Key APIs:**
 
-- `writeInput`: tạo file nguồn thử nghiệm, một long mỗi dòng.
-- `makeRuns`: chỉ giữ buffer giới hạn, sort, flush từng run, sau đó commit manifest stage.
-- `loadRuns`: đọc một checkpoint từ đĩa và kiểm tra phiên bản, tên file, count, tổng count và uniqueness.
-- `verifyRuns`: kiểm tra nguồn, từng run, checksum, row count, thứ tự sort và miền position.
-- `merge`: mở tối đa `maxFanIn` run, dùng heap để merge, ghi output partial rồi commit cùng DONE marker.
-- `verifyDone`: đọc lại marker và file cuối để đối chiếu SHA-256, tổng row và sortedness.
-- `test` và `verify`: dùng oracle full sort **chỉ trong test** và fault injection.
-- `cleanup`: xóa **thư mục tạm do chính chương trình tạo ra** sau khi thử nghiệm.
+- `writeInput`: creates a test source file, one `long` per line.
+- `makeRuns`: retains only a bounded buffer, sorts, flushes each run, then commits the stage manifest.
+- `loadRuns`: loads a checkpoint from disk and validates version, filenames, counts, sum total, and uniqueness.
+- `verifyRuns`: validates source, each run, checksums, row counts, sort order, and position bounds.
+- `merge`: opens up to `maxFanIn` runs, heap-merges them, writes partial output, and commits alongside the `DONE` marker.
+- `verifyDone`: re-reads the marker and final file to verify SHA-256, total rows, and sortedness.
+- `test` and `verify`: use a full-sort oracle **strictly inside tests** alongside fault injection.
+- `cleanup`: deletes **the temporary directory created by the program itself** after testing.
 
-Bản demo yêu cầu filesystem hỗ trợ `ATOMIC_MOVE` cho các đường dẫn trong thư mục tạm. Nó không gọi `FileChannel.force` hoặc đồng bộ metadata thư mục và không hỗ trợ tự recovery khi crash; **atomic rename không đồng nghĩa với durability hoàn chỉnh khi mất điện**. Mô hình một lượt merge cũng giới hạn fan-in; dữ liệu cần nhiều pass sẽ bị từ chối để tránh kết quả thiếu.
+The demo requires a filesystem supporting `ATOMIC_MOVE` within the temp directory. It does not invoke `FileChannel.force` or directory-metadata sync and does not provide automatic crash recovery; **atomic rename does not equal full power-loss durability**. Single-pass merge also enforces fan-in; inputs requiring multiple passes are rejected rather than returning incomplete results.
 
 ~~~java
 import java.io.*;
@@ -1026,14 +1026,14 @@ public final class ExternalRunCompleteness {
 }
 ~~~
 
-Lệnh biên dịch/chạy:
+Compile and run command:
 
 ~~~bash
 javac ExternalRunCompleteness.java
 java ExternalRunCompleteness
 ~~~
 
-**Stdout thực tế đã quan sát được khi chạy chương trình:**
+**Actual stdout observed when running the program:**
 
 ~~~text
 Input rows: 7
@@ -1046,162 +1046,162 @@ External merge n=10000 buffer=256: PASS
 Manifest tamper, missing DONE, fan-in and bad source: PASS
 ~~~
 
-Lần chạy JShell để kiểm thử hiển thị một cảnh báo BOM ở phần khởi động shell, nhưng mã chương trình đã chạy và in đúng toàn bộ các dòng trên; các phép thử đều PASS.
+The JShell verification run displayed a BOM warning during shell startup, yet the program compiled/ran and printed all lines above identically; all checks passed.
 
-## 29. Kiểm thử độc lập 364 dãy nhỏ
+## 29. Independent Exhaustive Testing on 364 Small Sequences
 
-Chương trình sinh mọi dãy độ dài n từ 0 tới 5 trên bảng giá trị:
+The program generates all sequences of lengths n from 0 to 5 over the alphabet:
 
 ~~~text
 {-1,0,1}
 ~~~
 
-Có 3^n dãy độ dài n, tổng:
+There are 3^n sequences of length n, totaling:
 
 ~~~text
 1 + 3 + 9 + 27 + 81 + 243
     = 364.
 ~~~
 
-Mỗi dãy được xử lý thật qua file nguồn, run files, manifest, readback, merge và DONE. Oracle độc lập:
+Each sequence is processed end-to-end through real source files, run files, manifest, readback, merge, and `DONE`. Independent oracle:
 
-1. Tạo danh sách `(key,originalPosition)` đầy đủ trong **bộ test**.
-2. Sort danh sách bằng comparator `(key,position)`.
-3. Đọc output `sorted.dat` từ đĩa.
-4. So **toàn bộ List<Row>**: không thiếu, không thừa, không nhân đôi, không đảo vị trí record trùng key.
+1. Construct the full `(key,originalPosition)` list inside **the test**.
+2. Sort the list using comparator `(key,position)`.
+3. Read output `sorted.dat` from disk.
+4. Compare **the entire `List<Row>`**: no missing, extra, duplicated, or reordered equal-key records.
 
-Bộ test còn xác nhận manifest sau khi load giống metadata vừa commit, mỗi run hợp lệ, marker DONE được đọc lại đúng. **364 dãy PASS**. Bao gồm input rỗng, chỉ một phần tử, giá trị trùng và trật tự nguồn bất kỳ.
+The suite also confirms the reloaded manifest matches the committed metadata, every run is valid, and `DONE` reads back cleanly. **364 sequences PASS**, covering empty input, single elements, duplicates, and arbitrary input orderings.
 
-## 30. Kiểm thử random 250 bộ và luồng 10.000 bản ghi
+## 30. 250 Random Cases and 10,000-Record Stream Testing
 
-Với `Random(5202026L)`, bộ test sinh **250 dãy** dài từ 0 tới 60, luân phiên:
+With `Random(5202026L)`, the suite generates **250 sequences** of lengths 0 to 60, cycling through:
 
-- Giá trị trong miền nhỏ nhiều trùng.
-- Giá trị long ngẫu nhiên trên toàn miền 64-bit.
-- Xen kẽ Long.MIN_VALUE và Long.MAX_VALUE.
-- Dãy giảm theo index.
+- Narrow-domain values with heavy duplicates.
+- Full 64-bit random `long` values.
+- Alternating `Long.MIN_VALUE` and `Long.MAX_VALUE`.
+- Descending index sequences.
 
-Dung lượng buffer được chọn từ 1 tới 10, tạo nhiều cấu hình số run và thứ tự merge khác nhau. Mỗi bộ vẫn so **toàn bộ output** với oracle exact. **250 bộ PASS**.
+Buffer capacity varies from 1 to 10, exercising diverse run counts and merge orders. Each run still checks **full output** against the exact oracle. **250 cases PASS**.
 
-Bài stress n=10.000 với giá trị:
+The `n=10,000` stress case uses:
 
 ~~~text
 key[i] = ((i*37) % 101) - 50.
 Buffer capacity = 256.
 ~~~
 
-Có nhiều key lặp, tổng 10.000 bản ghi, chia thành 40 run (39 run 256 bản ghi và run cuối 16 bản ghi). Với `maxFanIn=128`, chương trình merge trực tiếp và kiểm tra output exact; **PASS**.
+With heavy duplicate keys totaling 10,000 records, this splits into 40 runs (39 runs of 256 records and a final 16-record run). With `maxFanIn=128`, the program merges directly and checks exact output; **PASS**.
 
-Số run là 40 chứ không phải 39 vì ceil(10000/256)=40. Bộ test này có tính năng quan trọng: nhiều bản ghi key giống nhau nhưng position khác nhau, nên có thể xác minh ổn định theo thứ tự gốc.
+The run count is 40 rather than 39 because `ceil(10000/256)=40`. This test is valuable because many records share identical keys with distinct positions, verifying stability relative to original arrival order.
 
-## 31. Fault injection: cố tình gây lỗi phải bị phát hiện
+## 31. Fault Injection: Intentional Failures Must Be Caught
 
-Bên cạnh test “đầu vào tốt”, chương trình tạo các trường hợp lỗi:
+Alongside "happy-path" tests, the program injects faults:
 
-1. **Append vào run sau khi manifest đã commit:** SHA-256 run không khớp; verify phải ném IOException.
-2. **Thử đọc DONE chưa tồn tại:** khi stage chưa xuất ra kết quả, verifyDone phải thất bại; không thể công bố completed.
-3. **Append dữ liệu vào file nguồn sau checkpoint:** hash nguồn khác, verifyStage từ chối.
-4. **Run count vượt maxFanIn:** merge fail fast với IOException, và không sinh DONE marker.
-5. **Nguồn có dòng trống không thể parse long:** tạo run phải từ chối, không gọi đó là stage hợp lệ.
-6. **Buffer capacity bằng 0:** API ném IllegalArgumentException.
+1. **Append to a run after manifest commit:** run SHA-256 mismatches; verification throws `IOException`.
+2. **Read `DONE` before completion:** when the stage has not produced final output, `verifyDone` must fail rather than reporting completion.
+3. **Append to source after checkpoint:** source hash differs; verification rejects.
+4. **Run count exceeds `maxFanIn`:** merge fails fast with `IOException` and emits no `DONE` marker.
+5. **Source contains blank line failing `long` parse:** run generation rejects instead of treating the stage as valid.
+6. **Buffer capacity equals 0:** API throws `IllegalArgumentException`.
 
-Đây là **fault injection có kiểm soát** trong các thư mục tạm do test tự tạo. Không sửa dữ liệu của người dùng hoặc file thật của repo. Kết quả chương trình ghi:
+This is **controlled fault injection** inside test-created temporary directories, without altering user data or repository files. Program output reports:
 
 ~~~text
 Manifest tamper, missing DONE, fan-in and bad source: PASS
 ~~~
 
-Những test này không thay thế mô phỏng crash ở mức hệ điều hành, hỏng page/sector hay storage distributed; chúng kiểm tra các bất biến có thể tạo tình huống lỗi từ trong Java.
+These tests do not replace OS-level crash simulations, page/sector corruption, or distributed storage faults; they verify Java-level invariants under induced error conditions.
 
-## 32. Những lỗi triển khai phổ biến
+## 32. Common Implementation Mistakes
 
-1. **Coi file tạm tồn tại là hoàn thành**, dù writer chưa đóng hoặc chưa có commit.
-2. **Không có manifest**, nên không biết một run bị thiếu hay là chưa từng tồn tại.
-3. **Đưa file `.partial` vào danh sách merge** trước khi commit.
-4. **Ghi manifest trước khi tất cả run sẵn sàng**, cho reader thấy stage chưa đủ.
-5. **Chỉ so tổng count**, không phát hiện một dòng bị lặp và một dòng khác bị mất.
-6. **Chỉ so hash output với hash vừa tự tính từ chính output**, không có metadata gốc đáng tin.
-7. **Ghi hash run nhưng không verify trước khi đọc lại**.
-8. **Tin count khai báo mà không đọc count thực tế** của file.
-9. **Không kiểm tra run đã sorted**, khiến heap merge tạo output sai.
-10. **Quên tie-break position**, mất tính stable khi key trùng.
-11. **Gộp trùng key bằng Set**, mất bản ghi hợp lệ.
-12. **Dùng Int count ở nơi tổng row có thể vượt 2^31**, gây overflow.
-13. **Dùng phép trừ key1-key2 làm comparator long**, gây overflow.
-14. **Mở tất cả run không giới hạn**, vượt số file handle hoặc RAM.
-15. **Im lặng bỏ run khi không mở nổi file**, vi phạm completeness.
-16. **Xóa run đầu vào trước khi output mới commit**, khiến crash không có cách resume.
-17. **Xóa artifact từ một checkpoint còn được tham chiếu**, phá khả năng phục hồi.
-18. **Cho rằng ATOMIC_MOVE tự đồng bộ mọi dữ liệu xuống đĩa**, nhầm atomicity với durability.
-19. **Cho rằng manifest có hash là đã chống mọi thay đổi độc hại**, dù cả manifest có thể bị sửa.
-20. **Dùng đường dẫn file từ manifest tùy ý**, tạo nguy cơ path traversal.
-21. **Trộn run từ hai input version** khác nhau mà không kiểm tra provenance.
-22. **Tự động append vào output khi retry**, dẫn tới record trùng.
-23. **Công bố DONE trước khi tính và kiểm tra output count**, báo thành công quá sớm.
-24. **Không xử lý input rỗng**, dù một output rỗng hợp lệ vẫn phải có DONE.
-25. **Đánh đồng thử nghiệm full oracle trong RAM với runtime production ngoài bộ nhớ**.
-26. **Dùng count equality cho phép filter/join mà không có phương trình kế toán riêng**.
-27. **Chỉ thử dữ liệu có key phân biệt**, không phát hiện sai stable sort.
-28. **Không test giá trị Long.MIN/MAX và tên file thiếu/trùng**, bỏ qua input biên.
-29. **Không có generation/jobId/attemptId**, khiến retry ghi đè lên kết quả đang dùng.
-30. **Không giới hạn độ dài manifest và số artifact**, có thể vượt RAM khi metadata quá lớn.
-31. **Tin file vẫn bất biến sau hash nhưng người khác còn quyền ghi**, có nguy cơ TOCTOU.
-32. **Không ghi rõ loại lỗi cần retry hay dừng vĩnh viễn**, khiến dữ liệu sai được chạy lại nhiều lần.
-33. **Không tính disk space tạm và peak usage**, hết đĩa giữa một pass.
-34. **Lấy số dòng từ input đang bị chỉnh đồng thời mà không snapshot**, khiến một lần đọc không nhất quán.
-35. **Không kiểm tra output sau rename và DONE**, bỏ mất bước readback cuối cùng.
+1. **Treating an existing temp file as complete** even when the writer has not closed or committed.
+2. **Lacking a manifest**, making it impossible to distinguish a missing run from one never created.
+3. **Including `.partial` files in merge inputs** before commit.
+4. **Writing the manifest before all runs are ready**, exposing an incomplete stage to readers.
+5. **Comparing only total counts**, missing cases where one row dropped and another duplicated.
+6. **Comparing output hashes against hashes freshly computed from that same output** without trusted baseline metadata.
+7. **Recording run hashes without verifying them before re-reading**.
+8. **Trusting declared manifest counts without counting actual rows** in the files.
+9. **Skipping sortedness checks on runs**, letting heap merge emit wrong order.
+10. **Omitting position tie-breaking**, losing stability on duplicate keys.
+11. **Collapsing duplicate keys via a `Set`**, dropping valid records.
+12. **Using `int` counts where row totals can exceed 2^31**, causing overflow.
+13. **Using `key1-key2` subtraction as a `long` comparator**, causing overflow.
+14. **Opening all runs unboundedly**, exhausting file handles or RAM.
+15. **Silently skipping a run when opening its file fails**, violating completeness.
+16. **Deleting input runs before new output commits**, preventing checkpoint recovery on crash.
+17. **Deleting artifacts still referenced by a live checkpoint**, breaking recoverability.
+18. **Assuming `ATOMIC_MOVE` flushes data durably to disk**, confusing atomicity with durability.
+19. **Assuming hashed manifests defeat malicious tampering** when manifests themselves are unprotected.
+20. **Accepting arbitrary file paths from manifests**, creating path traversal vulnerabilities.
+21. **Merging runs from two different input versions** without provenance checks.
+22. **Appending to output automatically on retries**, duplicating records.
+23. **Publishing `DONE` before computing and verifying output count**, declaring completion prematurely.
+24. **Failing on empty input**, whereas valid empty output still requires a `DONE` marker.
+25. **Confusing full in-RAM test oracles with out-of-memory production pipelines**.
+26. **Applying `N_in = N_out` accounting to filter/join stages** without stage-specific equations.
+27. **Testing only distinct keys**, missing broken stable sorting.
+28. **Omitting tests for `Long.MIN_VALUE`/`MAX_VALUE` and missing/duplicate filenames**, leaving boundary bugs.
+29. **Lacking generation/`jobId`/`attemptId` isolation**, letting retries overwrite active results.
+30. **Leaving manifest length and artifact count unbounded**, risking RAM exhaustion on huge metadata.
+31. **Trusting a file stays immutable after hashing while writers still have access**, creating TOCTOU bugs.
+32. **Failing to distinguish retryable vs. fatal errors**, causing infinite retries on corrupt data.
+33. **Ignoring temporary disk space and peak usage**, filling storage mid-pass.
+34. **Counting lines on a concurrently mutating input without a snapshot**, getting inconsistent reads.
+35. **Skipping final readback after rename and `DONE`**, omitting end-to-end validation.
 
-## 33. Bài tập tự luyện
+## 33. Practice Exercises
 
-**Bài 1 — Run:** với đầu vào 9,1,5,5,-3,12,1 và buffer 3, tự tính ba run chứa các cặp `(key,position)`, rồi k-way merge.
+**Exercise 1 — Runs:** Given input `9,1,5,5,-3,12,1` and buffer capacity 3, compute by hand the three runs of `(key,position)` pairs, then trace k-way merge.
 
-**Bài 2 — Count:** với N=1000, các run có count 250,250,240,260. Kiểm tra stage count; chỉ ra vì sao kết luận đầy đủ vẫn cần giả thiết khác.
+**Exercise 2 — Counts:** With N=1000 and run counts 250, 250, 240, 260, check stage counts; explain why concluding completeness still needs further assumptions.
 
-**Bài 3 — Counterexample:** dựng hai multiset có count bằng nhau và thứ tự sorted hợp lệ nhưng nội dung khác nhau.
+**Exercise 3 — Counterexample:** Construct two multisets with identical counts and valid sorted order yet different contents.
 
-**Bài 4 — Manifest:** viết một định dạng header/RUN/END chứa version, source digest và số dòng; đề xuất cách phát hiện run bị bỏ khỏi manifest.
+**Exercise 4 — Manifest:** Design a header/`RUN`/`END` format holding version, source digest, and line count; explain how to detect a run omitted from the manifest.
 
-**Bài 5 — Crash:** mô phỏng crash sau khi ghi một `.partial` nhưng trước rename; khi resume được phép đọc artifact nào?
+**Exercise 5 — Crash:** Simulate crashing after writing a `.partial` file yet before rename; which artifacts may resume read?
 
-**Bài 6 — Commit:** vẽ state machine `NEW -> RUNS_READY -> RUNS_VERIFIED -> OUTPUT_READY -> DONE`, quy định file/manifest cần tồn tại ở mỗi trạng thái.
+**Exercise 6 — Commit:** Draw the state machine `NEW -> RUNS_READY -> RUNS_VERIFIED -> OUTPUT_READY -> DONE`, specifying which files/manifests must exist in each state.
 
-**Bài 7 — Durable:** tìm hiểu khác biệt giữa flush của BufferedWriter, rename nguyên tử và FileChannel.force(true) trên filesystem thực.
+**Exercise 7 — Durability:** Research the difference between `BufferedWriter.flush`, atomic rename, and `FileChannel.force(true)` on a real filesystem.
 
-**Bài 8 — Fan-in:** với N=100 triệu, buffer chứa 1 triệu bản ghi và F=10, tính số run đầu tiên và số pass merge tối thiểu nếu mỗi pass giảm run theo nhóm 10.
+**Exercise 8 — Fan-in:** With N=100 million, 1-million-record buffers, and F=10, compute initial runs and minimum merge passes if each pass merges groups of 10.
 
-**Bài 9 — Stable sort:** chứng minh comparator `(key,originalPosition)` giữ thứ tự các key bằng nhau sau mọi pass merge.
+**Exercise 9 — Stable sort:** Prove comparator `(key,originalPosition)` preserves equal-key arrival order across arbitrary merge passes.
 
-**Bài 10 — Independent oracle:** với N≤100, sort toàn bộ Row trong RAM và so mọi row với output đã merge.
+**Exercise 10 — Independent oracle:** For N≤100, sort all `Row`s in RAM and compare every row against merged output.
 
-**Bài 11 — Fault injection:** sửa một byte trong run nhưng giữ số dòng; bước kiểm tra nào phát hiện? Sửa manifest cùng lúc có thể vượt qua điều kiện nào?
+**Exercise 11 — Fault injection:** Modify one byte in a run while keeping line count unchanged; which check detects it? If the manifest is also edited simultaneously, which checks could pass?
 
-**Bài 12 — Audit:** thêm sourceVersion và jobAttempt vào manifest, viết quy tắc không trộn hai phiên bản khác nhau.
+**Exercise 12 — Audit:** Add `sourceVersion` and `jobAttempt` to the manifest and write a rule rejecting mixed versions.
 
-**Bài 13 — Delete:** xác định các file được phép xóa sau khi DONE đã được verify mà vẫn giữ khả năng resume/replay như yêu cầu vận hành.
+**Exercise 13 — Deletion:** Identify which files may be deleted after `DONE` is verified while preserving operational replay/resume requirements.
 
-**Bài 14 — ETL filter:** nếu 10.000 input có 100 rejected và 900 filtered, output phải có bao nhiêu? Viết đẳng thức kế toán.
+**Exercise 14 — ETL filter:** If 10,000 inputs have 100 rejected and 900 filtered, how many outputs must result? Write the accounting equation.
 
-**Bài 15 — Multi-pass:** hiện thực merge từng nhóm tối đa F run thành một run mới và commit manifest cho **mỗi pass**, không xóa run cũ trước khi pass kế đã verify.
+**Exercise 15 — Multi-pass:** Implement merging groups of up to F runs into new runs with a committed manifest **per pass**, never deleting old runs until the next pass is verified.
 
-**Bài 16 — Zero input:** giải thích vì sao manifest không có RUN, sorted.dat rỗng và DONE count0 vẫn là output hợp lệ.
+**Exercise 16 — Zero input:** Explain why a manifest with zero `RUN` lines, an empty `sorted.dat`, and a `DONE` count of 0 is a valid output.
 
-**Bài 17 — I/O cost:** với block B và memory M, phân biệt thời gian CPU với số lần truyền block trong external sort.
+**Exercise 17 — I/O cost:** Given block B and memory M, distinguish CPU time from block transfers in external sorting.
 
-**Bài 18 — Readback:** khi DONE ghi count và SHA-256, liệt kê thêm những kiểm tra phải thực hiện để biết output có sortedness đúng.
+**Exercise 18 — Readback:** Given a `DONE` marker recording count and SHA-256, list what additional checks are needed to verify output sortedness.
 
-## 34. Checklist cuối bài và kết luận
+## 34. Final Checklist and Conclusion
 
-Trước khi công bố một giai đoạn xử lý ngoài bộ nhớ hoàn thành, cần trả lời:
+Before declaring an external-memory processing stage complete, verify:
 
-- **Nguồn nào?** Có source version/snapshot và provenance rõ không?
-- **Stage tạo bao nhiêu artifact?** Manifest có đủ danh sách và tên duy nhất không?
-- **Artifact đã commit chưa?** Có tách file `.partial` khỏi bản sẵn sàng không?
-- **Có kiểm tra bytes và nội dung?** SHA-256, count, schema, sortedness hoặc bất biến chuyên biệt có đúng không?
-- **Các bản ghi đi đâu?** Có phương trình bảo toàn và chứng cứ không mất/nhân đôi record không?
-- **Fan-in và bộ nhớ có đủ?** Nếu không đủ thì fail fast hoặc lên kế hoạch multi-pass.
-- **Kết quả cuối đã verify chưa?** Có DONE marker, readback count/hash và kiểm tra tính hợp lệ của output không?
-- **Nếu crash thì sao?** File nào có thể dùng lại, file nào là orphan, checkpoint nào còn hiệu lực?
-- **Nếu có đối thủ hoặc writer cạnh tranh?** Manifest/hash có nguồn tin cậy và cơ chế bất biến dữ liệu không?
-- **Đã test được tình huống lỗi chưa?** Có oracle độc lập và fault injection cho file hỏng, thiếu DONE, nguồn đổi và dữ liệu biên không?
+- **Which source?** Are source version/snapshot and provenance explicitly recorded?
+- **How many artifacts did the stage produce?** Does the manifest list all of them with unique names?
+- **Are artifacts committed?** Are `.partial` files strictly separated from ready files?
+- **Are bytes and contents verified?** Do SHA-256, counts, schemas, sortedness, and operator invariants pass?
+- **Where did every record go?** Is there an accounting equation and evidence against dropped/duplicated records?
+- **Are fan-in and memory sufficient?** If not, fail fast or plan multi-pass merging.
+- **Is final output verified?** Do a `DONE` marker, count/hash readback, and output validity checks pass?
+- **What if a crash occurs?** Which files are reusable, which are orphans, and which checkpoint remains valid?
+- **What if adversaries or concurrent writers exist?** Are manifests/hashes backed by trusted origins and data immutability?
+- **Have failure modes been tested?** Do independent oracles and fault injection test corrupted files, missing `DONE`, mutated sources, and boundary inputs?
 
-**Kết luận:** Trong các thuật toán ngoài bộ nhớ, quản lý kết quả trung gian là một phần của **tính đúng**, không phải chuyện dọn file tạm sau khi thuật toán đã xong. Manifest giúp biết artifact nào thuộc một stage; count và SHA-256 phát hiện nhiều lỗi, nhưng phải kết hợp với **bất biến thuật toán và provenance** để chứng minh completeness. Chỉ sau khi các artifact đã được ghi, verify, commit, và output cuối được readback đúng thì pipeline mới có thể báo hoàn thành. Đó là nền tảng để xây external sort, ETL, MapReduce và các hệ thống xử lý dữ liệu lớn có khả năng phục hồi.
+**Conclusion:** In external-memory algorithms, managing intermediate results is part of **correctness**, not an afterthought of cleaning up temp files once an algorithm finishes. Manifests tell you which artifacts belong to a stage; counts and SHA-256 catch many failures, yet must pair with **algorithmic invariants and provenance** to establish completeness. Only after artifacts are written, verified, committed, and the final output passes readback can a pipeline safely declare completion. That discipline underpins resilient external sorting, ETL, MapReduce, and large-scale data processing systems.

@@ -1,31 +1,31 @@
 # Service worker registration
 
-> **Chương:** Service worker  
-> **Chủ đề:** Service worker registration  
-> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly. Thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+> **Chapter:** Service worker  
+> **Topic:** Service worker registration  
+> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — analyze security boundaries between the browser, origin, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms. Practice defending against XSS, CSRF, and clickjacking using CSP, Trusted Types, security headers, and verifying real-world behavior.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích điều kiện bảo mật để đăng ký Service Worker.
-2. Dùng `navigator.serviceWorker.register()` với URL script và scope phù hợp.
-3. Phân tích quan hệ giữa vị trí file worker, phạm vi kiểm soát và header `Service-Worker-Allowed`.
-4. Đọc trạng thái registration và vòng đời `installing`, `waiting`, `active`.
-5. Theo dõi worker controller, sự kiện `updatefound` và kiểm tra phiên bản mới.
-6. Chọn `type` và `updateViaCache` theo cách đóng gói script.
-7. Hủy đăng ký đúng cách và hiểu vì sao Cache Storage vẫn còn.
-8. Bảo vệ endpoint script worker, scope và nội dung mà worker được phép cache.
+1. Explain the security requirements for registering a Service Worker.
+2. Use `navigator.serviceWorker.register()` with an appropriate script URL and scope.
+3. Analyze the relationship between the worker file location, control scope, and the `Service-Worker-Allowed` header.
+4. Read registration status and the `installing`, `waiting`, `active` lifecycle.
+5. Track the worker controller, the `updatefound` event, and check for new versions.
+6. Choose `type` and `updateViaCache` based on how scripts are bundled.
+7. Unregister properly and understand why Cache Storage remains.
+8. Protect the worker script endpoint, scope, and the content the worker is permitted to cache.
 
-## 1. Service Worker registration là gì?
+## 1. What is a Service Worker registration?
 
-Service Worker là một worker chạy trong browser, tách khỏi trang web và có thể nhận các sự kiện như install, activate, fetch, message và push. Browser quản lý vòng đời worker; nó có thể dừng worker khi không hoạt động rồi khởi động lại khi có sự kiện cần xử lý.
+A Service Worker is a worker running in the browser, separate from the web page, that can receive events such as install, activate, fetch, message, and push. The browser manages the worker's lifecycle; it can terminate the worker when idle and restart it when there is an event to handle.
 
-**Registration** là đối tượng browser lưu để liên kết một script Service Worker với một phạm vi URL (scope) trên cùng origin. Khi đăng ký thành công, browser tải script, cài đặt worker và kích hoạt nó theo vòng đời. Worker đang active có thể điều khiển các client nằm trong scope, ví dụ tab hoặc trang đang mở.
+A **registration** is the object stored by the browser to associate a Service Worker script with a URL range (scope) on the same origin. Upon successful registration, the browser downloads the script, installs the worker, and activates it according to the lifecycle. An active worker can control clients within its scope, such as open tabs or pages.
 
-Đăng ký không đồng nghĩa worker lập tức kiểm soát trang hiện tại. Trang vừa tải lần đầu có thể chưa có controller; sau khi worker activate và claim client, hoặc sau lần điều hướng/tải lại tiếp theo, trang mới được điều khiển.
+Registering does not mean the worker immediately controls the current page. A page loaded for the first time may not yet have a controller; once the worker activates and claims clients, or on the next navigation/reload, the page becomes controlled.
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ```js
 if ('serviceWorker' in navigator) {
@@ -34,65 +34,65 @@ if ('serviceWorker' in navigator) {
 }
 ```
 
-Registration được browser lưu theo origin và scope. Khi ứng dụng gọi lại register với cùng script và scope, browser thường tái sử dụng registration hiện có và kiểm tra cập nhật thay vì tạo một worker độc lập mới cho mỗi lần gọi.
+Registrations are stored by the browser per origin and scope. When an application calls register again with the same script and scope, the browser typically reuses the existing registration and checks for updates rather than creating a new independent worker on every call.
 
-Service Worker không phải tiến trình chạy liên tục. Không dùng biến global trong worker để lưu trạng thái lâu dài; browser có thể terminate worker bất cứ lúc nào khi không có event đang xử lý. Dữ liệu cần bền vững nên đặt trong Cache Storage hoặc IndexedDB với thiết kế phù hợp.
+A Service Worker is not a continuously running process. Do not use global variables in the worker to store long-lived state; the browser can terminate the worker at any time when no event is being processed. Data that needs to persist should be placed in Cache Storage or IndexedDB with an appropriate design.
 
-Worker chạy trong global scope riêng, thường dùng đối tượng `self`; nó không có `window`, `document` hoặc `localStorage` như trang. Vì vậy, không truy cập DOM trực tiếp từ worker. Trang và worker trao đổi qua message, còn dữ liệu cần chia sẻ phải đi qua API phù hợp như IndexedDB hoặc Cache Storage.
+The worker runs in its own global scope, typically accessed via the `self` object; it has no `window`, `document`, or `localStorage` like a page. Therefore, do not access the DOM directly from the worker. The page and worker communicate via messages, while shared data must go through appropriate APIs such as IndexedDB or Cache Storage.
 
-## 2. Điều kiện để đăng ký
+## 2. Requirements for registration
 
 ### 2.1. Secure context
 
-Service Worker chỉ hoạt động trong secure context. Website production cần HTTPS với certificate hợp lệ. Các địa chỉ loopback như `http://localhost` được browser hiện đại xem là đáng tin cậy cho phát triển local.
+Service Workers only operate in a secure context. Production websites require HTTPS with a valid certificate. Loopback addresses like `http://localhost` are treated as trustworthy by modern browsers for local development.
 
-| URL | Khả năng đăng ký |
+| URL | Registration capability |
 |---|---|
-| `https://app.example.test` | Có, nếu certificate hợp lệ và browser hỗ trợ |
-| `http://localhost:3000` | Thường được phép trong môi trường phát triển |
-| `http://127.0.0.1:3000` | Thường được xem là loopback đáng tin cậy |
-| `http://192.168.1.20` | Thông thường không phải secure context |
-| `file:///C:/project/index.html` | Không phải môi trường triển khai Service Worker thông thường |
+| `https://app.example.test` | Yes, if the certificate is valid and the browser supports it |
+| `http://localhost:3000` | Usually allowed in development environments |
+| `http://127.0.0.1:3000` | Usually treated as a trustworthy loopback |
+| `http://192.168.1.20` | Typically not a secure context |
+| `file:///C:/project/index.html` | Not a standard Service Worker deployment environment |
 
-Kiểm tra nhanh:
+Quick check:
 
 ```js
 console.log(window.isSecureContext);
 console.log('serviceWorker' in navigator);
 ```
 
-Nếu API không tồn tại, hãy kiểm tra secure context, browser support và chính sách của môi trường trước khi điều tra code worker.
+If the API does not exist, check the secure context, browser support, and environment policies before investigating worker code.
 
-### 2.2. Script phải cùng origin
+### 2.2. Script must be same-origin
 
-URL script Service Worker phải cùng origin với trang đăng ký. Origin gồm scheme, hostname và port. Một trang tại `https://app.example.test` không thể đăng ký worker từ `https://cdn.example.test/sw.js` hoặc một port khác.
+The Service Worker script URL must be same-origin with the registering page. Origin consists of scheme, hostname, and port. A page at `https://app.example.test` cannot register a worker from `https://cdn.example.test/sw.js` or a different port.
 
-Các ví dụ:
+Examples:
 
-| Trang đăng ký | Script | Kết quả |
+| Registering page | Script | Result |
 |---|---|---|
-| `https://app.example.test` | `https://app.example.test/sw.js` | Cùng origin |
-| `https://app.example.test` | `https://app.example.test:8443/sw.js` | Khác origin do port |
-| `https://app.example.test` | `http://app.example.test/sw.js` | Khác origin do scheme |
-| `https://app.example.test` | `https://cdn.example.test/sw.js` | Khác origin do hostname |
+| `https://app.example.test` | `https://app.example.test/sw.js` | Same-origin |
+| `https://app.example.test` | `https://app.example.test:8443/sw.js` | Cross-origin due to port |
+| `https://app.example.test` | `http://app.example.test/sw.js` | Cross-origin due to scheme |
+| `https://app.example.test` | `https://cdn.example.test/sw.js` | Cross-origin due to hostname |
 
-Không lấy URL worker từ query string, nội dung CMS hoặc dữ liệu do người dùng kiểm soát. Hãy dùng đường dẫn cố định trong code và phục vụ script từ origin đáng tin cậy. Worker có quyền xử lý request của các trang trong scope; đăng ký nhầm script có thể ảnh hưởng rộng tới ứng dụng.
+Do not obtain the worker URL from a query string, CMS content, or user-controlled data. Use a fixed path in code and serve the script from a trusted origin. A worker has authority to handle requests for pages in its scope; registering the wrong script can have broad impact on the application.
 
-### 2.3. Response phải là JavaScript hợp lệ
+### 2.3. Response must be valid JavaScript
 
-Browser phải tải được script worker từ URL đã đăng ký. Kiểm tra:
+The browser must be able to load the worker script from the registered URL. Check:
 
-- Response thành công và nội dung thực sự là JavaScript.
-- `Content-Type` là MIME JavaScript phù hợp, ví dụ `text/javascript` hoặc `application/javascript`.
-- Server không trả HTML của SPA fallback cho URL `/sw.js`.
-- Không redirect script sang origin khác.
-- URL không bị CDN hoặc reverse proxy thay nội dung ngoài dự kiến.
+- The response succeeds and the content is actually JavaScript.
+- `Content-Type` is an appropriate JavaScript MIME type, e.g., `text/javascript` or `application/javascript`.
+- The server does not return SPA fallback HTML for the `/sw.js` URL.
+- The script does not redirect to another origin.
+- The URL is not unexpectedly altered in content by a CDN or reverse proxy.
 
-Một lỗi phổ biến là route worker không tồn tại nhưng server trả `index.html` với status 200. Network có thể cho thấy request thành công, nhưng browser từ chối cài đặt vì MIME type hoặc nội dung không phải script.
+A common mistake is when the worker route does not exist and the server returns `index.html` with status 200. Network may show the request succeeded, but the browser rejects installation because the MIME type or content is not a script.
 
-## 3. Đăng ký bằng navigator.serviceWorker.register()
+## 3. Registering with navigator.serviceWorker.register()
 
-Phương thức `register()` nhận URL script và một đối tượng options:
+The `register()` method accepts a script URL and an options object:
 
 ```js
 const registration = await navigator.serviceWorker.register(
@@ -105,38 +105,38 @@ const registration = await navigator.serviceWorker.register(
 );
 ```
 
-Các option quan trọng:
+Important options:
 
-| Option | Giá trị | Ý nghĩa |
+| Option | Value | Meaning |
 |---|---|---|
-| `scope` | URL path cùng origin | Giới hạn các client mà registration có thể điều khiển |
-| `type` | `classic` hoặc `module` | Chọn classic worker hoặc module worker; mặc định là `classic` |
-| `updateViaCache` | `all`, `imports`, `none` | Điều khiển cách HTTP cache được dùng khi kiểm tra script worker và các script import |
+| `scope` | Same-origin URL path | Limits which clients the registration can control |
+| `type` | `classic` or `module` | Selects a classic worker or module worker; defaults to `classic` |
+| `updateViaCache` | `all`, `imports`, `none` | Controls how the HTTP cache is used when checking the worker script and imported scripts |
 
-`register()` trả về Promise resolve thành `ServiceWorkerRegistration`. Promise này không có nghĩa mọi client đã được worker điều khiển. Hãy đọc `registration.installing`, `registration.waiting`, `registration.active` và `navigator.serviceWorker.controller` để hiểu trạng thái hiện tại.
+`register()` returns a Promise that resolves to a `ServiceWorkerRegistration`. This Promise does not mean all clients are already controlled by the worker. Inspect `registration.installing`, `registration.waiting`, `registration.active`, and `navigator.serviceWorker.controller` to understand the current state.
 
-### 3.1. URL script tương đối và tuyệt đối
+### 3.1. Relative and absolute script URLs
 
-Có thể truyền URL tương đối:
+You can pass a relative URL:
 
 ```js
 await navigator.serviceWorker.register('/sw.js');
 ```
 
-Hoặc tạo URL từ origin hiện tại:
+Or build a URL from the current origin:
 
 ```js
 const workerUrl = new URL('/sw.js', window.location.origin);
 await navigator.serviceWorker.register(workerUrl);
 ```
 
-Không ghép chuỗi từ input tùy ý. URL cần được kiểm tra trước khi đăng ký; việc dùng path cố định giúp review và deploy dễ hơn.
+Do not concatenate strings from arbitrary input. URLs should be validated before registration; using fixed paths makes review and deployment easier.
 
-### 3.2. Đăng ký lặp lại
+### 3.2. Repeated registration
 
-Đặt lời gọi register trong luồng khởi tạo ứng dụng, không tạo scope ngẫu nhiên mỗi lần render component. Gọi lặp cùng scope/script thường được browser xử lý như kiểm tra registration hiện có và cập nhật nếu cần, nhưng nhiều lời gọi không cần thiết làm luồng khởi tạo khó quan sát.
+Place the register call in the application initialization flow, rather than generating random scopes on every component render. Repeated calls with the same scope/script are typically handled by the browser as checking the existing registration and updating if needed, but unnecessary calls make the initialization flow harder to observe.
 
-Ví dụ khởi tạo có kiểm tra:
+Example initialization with checks:
 
 ```js
 async function registerAppWorker() {
@@ -159,25 +159,25 @@ async function registerAppWorker() {
 }
 ```
 
-Không nuốt lỗi hoàn toàn trong production. Ghi nhận loại lỗi và thông tin triển khai cần thiết, nhưng không ghi token, cookie hoặc dữ liệu người dùng vào log.
+Do not silently swallow errors in production. Log the error type and necessary deployment details, but do not log tokens, cookies, or user data.
 
-## 4. Scope quyết định worker kiểm soát URL nào
+## 4. Scope determines which URLs a worker controls
 
-Scope là URL path trên cùng origin. Worker chỉ có thể điều khiển các client có URL nằm trong phạm vi scope của registration. Khi nhiều scope cùng khớp, registration có scope path cụ thể hơn (dài hơn) được ưu tiên.
+Scope is a URL path on the same origin. The worker can only control clients whose URLs fall within the registration's scope. When multiple scopes match, the registration with the more specific (longer) scope path takes precedence.
 
-Ví dụ:
+Examples:
 
-| Script URL | Scope mặc định | URL thường nằm trong phạm vi |
+| Script URL | Default scope | URLs typically within range |
 |---|---|---|
 | `/sw.js` | `/` | `/`, `/products/1`, `/account/` |
 | `/app/sw.js` | `/app/` | `/app/`, `/app/orders/` |
 | `/admin/sw.js` | `/admin/` | `/admin/`, `/admin/users/` |
 
-Nếu script ở `/app/sw.js`, scope mặc định là `/app/`. Nó không tự điều khiển `/` hoặc `/admin/`.
+If the script is at `/app/sw.js`, the default scope is `/app/`. It does not automatically control `/` or `/admin/`.
 
-### 4.1. Scope không phải đường dẫn của file script
+### 4.1. Scope is not the script file's path
 
-Có thể chỉ định scope hẹp hơn:
+You can specify a narrower scope:
 
 ```js
 await navigator.serviceWorker.register('/sw.js', {
@@ -185,13 +185,13 @@ await navigator.serviceWorker.register('/sw.js', {
 });
 ```
 
-Trong ví dụ này, script nằm ở root nhưng chỉ điều khiển các URL dưới `/shop/`. Cách này hữu ích khi một origin host nhiều ứng dụng độc lập.
+In this example, the script is at the root but only controls URLs under `/shop/`. This is useful when one origin hosts multiple independent applications.
 
-### 4.2. Mở rộng scope bằng Service-Worker-Allowed
+### 4.2. Expanding scope with Service-Worker-Allowed
 
-Theo mặc định, scope tối đa bị giới hạn bởi thư mục chứa script. Server có thể cho phép scope rộng hơn bằng response header `Service-Worker-Allowed` trên chính response của file worker.
+By default, the maximum scope is bounded by the directory containing the script. The server can permit a broader scope via the `Service-Worker-Allowed` response header on the worker file's response itself.
 
-Ví dụ script ở `/assets/sw.js` nhưng cần scope `/`:
+For example, the script is at `/assets/sw.js` but needs scope `/`:
 
 ```http
 HTTP/1.1 200 OK
@@ -199,7 +199,7 @@ Content-Type: text/javascript
 Service-Worker-Allowed: /
 ```
 
-Sau đó:
+Then:
 
 ```js
 await navigator.serviceWorker.register('/assets/sw.js', {
@@ -207,34 +207,34 @@ await navigator.serviceWorker.register('/assets/sw.js', {
 });
 ```
 
-Header này chỉ mở rộng giới hạn scope tối đa mà browser cho phép; nó không cấp quyền cross-origin và không vượt qua secure-context requirement. Chỉ mở rộng khi ứng dụng thật sự cần worker quản lý các URL đó.
+This header only widens the maximum scope allowed by the browser; it does not grant cross-origin permissions and does not bypass the secure-context requirement. Only widen when the application genuinely needs the worker to manage those URLs.
 
-### 4.3. Chọn scope theo ranh giới ứng dụng
+### 4.3. Choose scope according to application boundaries
 
-Không đăng ký scope `/` theo thói quen nếu worker chỉ phục vụ một ứng dụng nằm dưới `/app/`. Một worker ở scope rộng có thể nhận fetch event từ nhiều route hơn, làm tăng tác động của lỗi cache hoặc logic định tuyến.
+Do not register scope `/` out of habit if the worker only serves an app under `/app/`. A worker with a broad scope can receive fetch events from more routes, increasing the impact of cache bugs or routing logic flaws.
 
-Hãy xác định:
+Determine:
 
-- Những trang nào cần được điều khiển?
-- Các route đăng nhập, quản trị và thanh toán có nên đi qua cùng worker không?
-- Worker có thể phục vụ nhầm HTML/cache của ứng dụng khác trên cùng origin không?
-- Có route nào cần chính sách cache hoặc cập nhật riêng không?
+- Which pages need to be controlled?
+- Should login, admin, and payment routes go through the same worker?
+- Could the worker accidentally serve HTML/cache from another application on the same origin?
+- Are there routes requiring separate caching or update policies?
 
-Scope là ranh giới định tuyến, không phải ranh giới authorization. Server vẫn phải xác thực và phân quyền cho mọi request.
+Scope is a routing boundary, not an authorization boundary. The server must still authenticate and authorize every request.
 
-## 5. Registration và vòng đời worker
+## 5. Registration and worker lifecycle
 
-Một registration có thể chứa worker đang cài đặt, đang chờ hoặc đang active. Một worker riêng có các state:
+A registration can hold an installing, waiting, or active worker. An individual worker has states:
 
-| State | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `installing` | Browser đang cài worker mới và xử lý sự kiện `install` |
-| `installed` | Cài đặt hoàn tất; worker mới có thể đang chờ activate |
-| `activating` | Browser đang chạy sự kiện `activate` |
-| `activated` | Worker đã active và có thể xử lý event cho client được điều khiển |
-| `redundant` | Worker không còn được sử dụng, ví dụ cài đặt thất bại hoặc bị thay thế |
+| `installing` | The browser is installing the new worker and processing the `install` event |
+| `installed` | Installation complete; the new worker may be waiting to activate |
+| `activating` | The browser is running the `activate` event |
+| `activated` | The worker is active and can handle events for controlled clients |
+| `redundant` | The worker is no longer in use, e.g., installation failed or it was replaced |
 
-Các thuộc tính registration thường được kiểm tra:
+Commonly inspected registration properties:
 
 - `registration.installing`
 - `registration.waiting`
@@ -244,7 +244,7 @@ Các thuộc tính registration thường được kiểm tra:
 
 ### 5.1. install
 
-Khi script mới được cài, browser phát sự kiện `install`. Worker có thể dùng `event.waitUntil()` để báo browser chờ hoàn tất công việc cần thiết, ví dụ tạo cache shell tối thiểu.
+When a new script is installed, the browser fires the `install` event. The worker can use `event.waitUntil()` to instruct the browser to wait for essential work to complete, such as creating a minimal shell cache.
 
 ```js
 self.addEventListener('install', (event) => {
@@ -255,19 +255,19 @@ self.addEventListener('install', (event) => {
 });
 ```
 
-Nếu Promise truyền vào `waitUntil()` reject, install có thể thất bại và worker trở thành `redundant`. Chỉ pre-cache tài nguyên cần thiết; một file sai đường dẫn hoặc response lỗi có thể làm hỏng toàn bộ bước cài đặt.
+If the Promise passed to `waitUntil()` rejects, install may fail and the worker becomes `redundant`. Only pre-cache essential resources; a single wrong file path or error response can break the entire installation step.
 
-### 5.2. waiting và cập nhật phiên bản
+### 5.2. waiting and version updates
 
-Khi đã có worker active, một worker mới có thể cài xong nhưng ở trạng thái waiting trong khi các client còn được worker cũ điều khiển. Browser chờ để tránh thay worker giữa chừng làm các trang đang mở dùng lẫn logic hoặc cache không tương thích.
+When an active worker already exists, a new worker may finish installing and enter the waiting state while clients are still controlled by the old worker. The browser waits to avoid swapping workers mid-session and causing open pages to mix incompatible logic or caches.
 
-Đây là hành vi bình thường. Không nên tự động gọi `skipWaiting()` cho mọi bản cập nhật nếu phiên bản mới không tương thích với trang đang chạy.
+This is normal behavior. You should not automatically call `skipWaiting()` on every update if the new version is incompatible with running pages.
 
-Nếu sản phẩm có nút “Cập nhật ứng dụng”, hãy thông báo người dùng và phối hợp reload khi phiên bản mới sẵn sàng. Trước khi activate ngay, bảo đảm API, cache schema và HTML/JS cũ có thể hoạt động với nhau.
+If the product has an "Update app" button, notify the user and coordinate a reload when the new version is ready. Before activating immediately, ensure APIs, cache schemas, and old HTML/JS can work together.
 
 ### 5.3. activate
 
-Khi worker mới được phép active, browser phát sự kiện `activate`. Đây là thời điểm phù hợp để dọn cache phiên bản cũ hoặc thực hiện migration có kiểm soát.
+When the new worker is allowed to become active, the browser fires the `activate` event. This is the right moment to clean up caches from older versions or perform controlled migrations.
 
 ```js
 self.addEventListener('activate', (event) => {
@@ -283,11 +283,11 @@ self.addEventListener('activate', (event) => {
 });
 ```
 
-`clients.claim()` yêu cầu worker active nhận quyền điều khiển các client hiện có nằm trong scope. Trang có thể nhận sự kiện `controllerchange`. Không dùng claim để bỏ qua kiểm thử tương thích; một trang đang chạy code cũ có thể bắt đầu gửi request qua worker mới.
+`clients.claim()` asks the active worker to take control of existing clients within scope. The page may receive a `controllerchange` event. Do not use claim to bypass compatibility testing; a page running old code could start sending requests through the new worker.
 
-### 5.4. ready và controller
+### 5.4. ready and controller
 
-`navigator.serviceWorker.ready` trả Promise chờ một registration active có thể dùng cho trang hiện tại:
+`navigator.serviceWorker.ready` returns a Promise that waits for an active registration usable by the current page:
 
 ```js
 const registration = await navigator.serviceWorker.register('/sw.js');
@@ -297,9 +297,9 @@ console.log('Active worker:', readyRegistration.active?.state);
 console.log('Current controller:', navigator.serviceWorker.controller);
 ```
 
-`ready` không phải timeout hay trạng thái lỗi; Promise có thể tiếp tục pending nếu chưa có active worker phù hợp. `navigator.serviceWorker.controller` là worker hiện đang điều khiển document. Giá trị này có thể là `null` trong lần tải đầu trước khi worker kiểm soát client.
+`ready` is neither a timeout nor an error state; the Promise can remain pending if no matching active worker exists yet. `navigator.serviceWorker.controller` is the worker currently controlling the document. This value can be `null` on first load before a worker controls the client.
 
-Theo dõi thay đổi controller:
+Track controller changes:
 
 ```js
 navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -307,13 +307,13 @@ navigator.serviceWorker.addEventListener('controllerchange', () => {
 });
 ```
 
-Không dùng `registration.active !== null` để kết luận trang hiện tại đã được kiểm soát. Hãy kiểm tra `navigator.serviceWorker.controller`.
+Do not use `registration.active !== null` to conclude that the current page is controlled. Check `navigator.serviceWorker.controller`.
 
-## 6. Theo dõi registration và update
+## 6. Monitoring registrations and updates
 
-### 6.1. updatefound và statechange
+### 6.1. updatefound and statechange
 
-Sự kiện `updatefound` của registration báo rằng một worker mới bắt đầu cài đặt. Có thể theo dõi state của worker đó:
+The registration's `updatefound` event signals that a new worker has started installing. You can track that worker's state:
 
 ```js
 function observeRegistration(registration) {
@@ -335,11 +335,11 @@ function observeRegistration(registration) {
 }
 ```
 
-State có thể thay đổi nhanh. UI nên hiển thị trạng thái có ý nghĩa như “Đang cài đặt”, “Có bản cập nhật đang chờ” hoặc “Đã sẵn sàng”, thay vì phụ thuộc vào một lần đọc duy nhất.
+States can change quickly. The UI should display meaningful statuses such as "Installing", "Update waiting", or "Ready", rather than relying on a single point-in-time read.
 
-### 6.2. Chủ động kiểm tra update
+### 6.2. Proactively checking for updates
 
-Browser tự kiểm tra cập nhật theo lịch và trong một số điều kiện như điều hướng tới trang nằm trong scope. Ứng dụng cũng có thể yêu cầu kiểm tra:
+The browser checks for updates automatically on a schedule and under certain conditions such as navigating to an in-scope page. The application can also request a check:
 
 ```js
 const registration = await navigator.serviceWorker.getRegistration('/');
@@ -349,21 +349,21 @@ if (registration) {
 }
 ```
 
-`update()` kích hoạt quy trình kiểm tra script mới. Nó không bảo đảm luôn có phiên bản mới và không có nghĩa worker mới đã active ngay khi Promise resolve.
+`update()` triggers the check for a new script. It does not guarantee a new version exists and does not mean a new worker is active right when the Promise resolves.
 
-Không gọi update liên tục theo timer ngắn. Việc kiểm tra quá thường xuyên làm tăng request và có thể tạo tải không cần thiết cho server.
+Do not call update repeatedly on a short timer. Checking too frequently increases requests and can create unnecessary server load.
 
-### 6.3. HTTP cache và updateViaCache
+### 6.3. HTTP cache and updateViaCache
 
-`updateViaCache` quyết định browser sử dụng HTTP cache thế nào khi kiểm tra worker script và các script được import:
+`updateViaCache` determines how the browser uses the HTTP cache when checking the worker script and imported scripts:
 
-| Giá trị | Script chính | Script import |
+| Value | Main script | Imported scripts |
 |---|---|---|
-| `all` | Có thể dùng HTTP cache | Có thể dùng HTTP cache |
-| `imports` (mặc định) | Không dùng HTTP cache | Có thể dùng HTTP cache |
-| `none` | Không dùng HTTP cache | Không dùng HTTP cache |
+| `all` | May use HTTP cache | May use HTTP cache |
+| `imports` (default) | Does not use HTTP cache | May use HTTP cache |
+| `none` | Does not use HTTP cache | Does not use HTTP cache |
 
-Ví dụ:
+Example:
 
 ```js
 await navigator.serviceWorker.register('/sw.js', {
@@ -371,13 +371,13 @@ await navigator.serviceWorker.register('/sw.js', {
 });
 ```
 
-Với script worker chính, server thường nên trả `Cache-Control: no-cache` để browser có thể revalidate khi kiểm tra update. Điều này khác `no-store`: no-cache cho phép lưu nhưng yêu cầu kiểm tra lại trước khi dùng; no-store yêu cầu không lưu response trong HTTP cache.
+For the main worker script, the server should usually return `Cache-Control: no-cache` so the browser can revalidate when checking for updates. This differs from `no-store`: no-cache allows storing the response while requiring revalidation before reuse; no-store instructs caches not to store the response in the HTTP cache.
 
-Không nhầm HTTP cache của file script với Cache Storage do code worker quản lý. Hai cơ chế có vòng đời và API khác nhau.
+Do not confuse the HTTP cache for the script file with Cache Storage managed by worker code. The two mechanisms have different lifecycles and APIs.
 
-## 7. Classic worker, module worker và import
+## 7. Classic worker, module worker, and imports
 
-Mặc định, `register()` dùng `type: 'classic'`. Classic worker có thể dùng `importScripts()` để nạp script bổ sung.
+By default, `register()` uses `type: 'classic'`. A classic worker can use `importScripts()` to load additional scripts.
 
 ```js
 await navigator.serviceWorker.register('/sw.js', {
@@ -385,7 +385,7 @@ await navigator.serviceWorker.register('/sw.js', {
 });
 ```
 
-Nếu dự án đóng gói worker theo ES module, có thể đăng ký:
+If the project bundles the worker as an ES module, you can register:
 
 ```js
 await navigator.serviceWorker.register('/sw.js', {
@@ -393,13 +393,13 @@ await navigator.serviceWorker.register('/sw.js', {
 });
 ```
 
-Module worker sử dụng cú pháp import của JavaScript module. Kiểm tra browser support, đường dẫn import và cách build/deploy trước khi chuyển type. Không trộn `importScripts()` với module worker.
+A module worker uses JavaScript module import syntax. Check browser support, import paths, and build/deploy setups before switching types. Do not mix `importScripts()` with a module worker.
 
-Dù dùng classic hay module, script worker vẫn phải tuân thủ yêu cầu secure context, same-origin và MIME type. Các file import cũng cần được phục vụ đúng nội dung và cập nhật đồng bộ với worker chính.
+Whether using classic or module, the worker script must still comply with secure context, same-origin, and MIME type requirements. Imported files must also be served with accurate content and updated in sync with the main worker.
 
-## 8. Hủy đăng ký và dọn dữ liệu
+## 8. Unregistering and cleaning up data
 
-`registration.unregister()` yêu cầu browser hủy registration:
+`registration.unregister()` asks the browser to remove the registration:
 
 ```js
 const registration = await navigator.serviceWorker.getRegistration('/');
@@ -410,9 +410,9 @@ if (registration) {
 }
 ```
 
-Giá trị trả về cho biết registration có được hủy hay không. Hủy registration không đồng nghĩa worker lập tức biến mất khỏi các tab đang mở. Các client hiện tại có thể tiếp tục được worker đã active điều khiển cho tới khi chúng đóng hoặc rời phạm vi; browser sẽ không dùng registration đã hủy để điều khiển các client mới theo cách thông thường.
+The return value indicates whether the registration was removed. Removing a registration does not mean the worker immediately disappears from open tabs. Existing clients may continue being controlled by the active worker until they close or leave scope; the browser will not use the removed registration to control new clients under normal flow.
 
-Unregister cũng không xóa Cache Storage. Nếu ứng dụng cần dọn cache, phải làm riêng và giới hạn đúng prefix do ứng dụng sở hữu:
+Unregistering also does not delete Cache Storage. If the application needs to clean caches, do so separately and restrict to the exact prefix owned by the application:
 
 ```js
 const keys = await caches.keys();
@@ -424,102 +424,102 @@ await Promise.all(
 );
 ```
 
-Không xóa toàn bộ cache của origin nếu cùng origin có nhiều ứng dụng. Đặt tên cache có namespace để tránh xóa nhầm dữ liệu của thành phần khác.
+Do not delete all caches on the origin if multiple applications share the same origin. Namespace cache names to avoid deleting data belonging to other components.
 
-## 9. Bảo mật khi đăng ký Service Worker
+## 9. Security when registering a Service Worker
 
-Service Worker có thể trở thành lớp trung gian cho các request của trang trong scope. Nếu script worker bị thay thế hoặc triển khai sai, nó có thể trả nội dung giả, phục vụ cache cũ, làm lộ dữ liệu hoặc gây gián đoạn ứng dụng.
+A Service Worker can become an intermediary for requests from pages within its scope. If the worker script is replaced or misconfigured, it can return forged content, serve stale caches, leak data, or disrupt the application.
 
-### 9.1. Bảo vệ script worker
+### 9.1. Protecting the worker script
 
-- Phục vụ script từ origin của ứng dụng và URL cố định.
-- Không cho người dùng upload hoặc chỉnh sửa file được dùng làm worker script.
-- Bảo vệ pipeline build, CDN, reverse proxy và quyền deploy.
-- Đặt MIME type JavaScript chính xác.
-- Dùng `Cache-Control: no-cache` phù hợp cho script chính để hỗ trợ update check.
-- Kiểm soát redirect và đảm bảo endpoint không trả SPA fallback.
-- Review mọi thay đổi worker như thay đổi mã chạy ở ranh giới network của ứng dụng.
+- Serve the script from the application's origin and a fixed URL.
+- Do not allow users to upload or modify files used as worker scripts.
+- Protect the build pipeline, CDN, reverse proxy, and deployment permissions.
+- Set the correct JavaScript MIME type.
+- Use an appropriate `Cache-Control: no-cache` for the main script to support update checks.
+- Control redirects and ensure the endpoint does not return an SPA fallback.
+- Review every worker change as code running at the application's network boundary.
 
-Một XSS hoặc dependency bị chiếm có thể tạo điều kiện cho attacker thực thi JavaScript cùng origin. Nếu ứng dụng cho phép đăng ký worker từ một đường dẫn mà attacker có thể ghi nội dung, rủi ro có thể kéo dài qua các lần điều hướng. Không phục vụ nội dung upload không tin cậy dưới đường dẫn có thể trở thành worker script.
+An XSS or compromised dependency can allow an attacker to execute same-origin JavaScript. If the application allows registering a worker from a path where an attacker can write content, the risk can persist across navigations. Do not serve untrusted uploaded content under paths that could become a worker script.
 
-### 9.2. Giới hạn nguồn worker bằng CSP
+### 9.2. Restricting worker sources with CSP
 
-CSP có directive `worker-src` để giới hạn nguồn worker script:
+CSP provides the `worker-src` directive to restrict worker script sources:
 
 ```http
 Content-Security-Policy: worker-src 'self'
 ```
 
-Directive này áp dụng cho nguồn worker như Worker, SharedWorker và Service Worker trong browser hỗ trợ. CSP của document cũng cần cho phép script ứng dụng gọi API đăng ký; response của worker có thể có CSP riêng để giới hạn hành vi trong worker global.
+This directive applies to worker sources such as Worker, SharedWorker, and Service Worker in supporting browsers. The document's CSP must also allow application scripts to call the registration API; the worker's response can carry its own CSP to restrict behavior inside the worker global.
 
-`worker-src 'self'` không bảo vệ khỏi script độc hại đã được phép chạy cùng origin nếu origin có một file worker không đáng tin cậy. Hãy kiểm soát nội dung và quyền ghi của endpoint worker ở server.
+`worker-src 'self'` does not protect against malicious scripts already allowed to run same-origin if the origin hosts an untrusted worker file. Control the content and write permissions of the worker endpoint on the server.
 
-### 9.3. Không cache dữ liệu nhạy cảm theo cách dùng chung
+### 9.3. Do not cache sensitive data in a shared way
 
-Worker có thể ghi response vào Cache Storage. Không mặc định cache:
+A worker can write responses to Cache Storage. Do not cache by default:
 
-- Response chứa thông tin cá nhân hoặc dữ liệu tài khoản.
-- API response phụ thuộc session/cookie hoặc authorization.
-- Nội dung quản trị, hóa đơn, thông tin thanh toán.
-- Response có token hoặc credential trong body/header.
+- Responses containing personal information or account data.
+- API responses that depend on session/cookies or authorization.
+- Admin content, invoices, or payment details.
+- Responses with tokens or credentials in the body/headers.
 
-Nếu buộc phải cache dữ liệu cá nhân, phải có thiết kế phân tách theo người dùng/phiên, chính sách xóa khi logout, xử lý account switch và kiểm tra response trước khi phát lại. Không dùng cache làm nơi lưu access token hoặc refresh token.
+If caching personal data is unavoidable, design per-user/session partitioning, logout cleanup policies, account switching handling, and pre-replay response checks. Do not use the cache as storage for access tokens or refresh tokens.
 
-### 9.4. Server vẫn là nơi thực thi authorization
+### 9.4. The server remains the place that enforces authorization
 
-Service Worker không thay thế authentication hoặc authorization ở server. Người dùng có thể bỏ qua worker, xóa registration, gọi API trực tiếp hoặc dùng client khác. Mọi endpoint nhạy cảm vẫn phải xác minh session/token và quyền trên mỗi request.
+A Service Worker does not replace authentication or authorization on the server. Users can bypass the worker, remove the registration, call APIs directly, or use another client. Every sensitive endpoint must still verify the session/token and permissions on each request.
 
-Scope chỉ quyết định URL client nào có thể bị worker điều khiển; nó không cấp quyền đọc dữ liệu server và không phải ranh giới phân quyền.
+Scope only decides which client URLs a worker can control; it does not grant permission to read server data and is not an access-control boundary.
 
-## 10. Chẩn đoán lỗi registration
+## 10. Diagnosing registration errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| `navigator.serviceWorker` không tồn tại | Trang không ở secure context hoặc browser không hỗ trợ | Kiểm tra `window.isSecureContext`, URL và browser |
-| `register()` reject | URL sai, script khác origin, policy chặn hoặc response không hợp lệ | Đọc exception, Console và Network |
-| MIME type error | Server trả HTML hoặc content type không phải JavaScript | Kiểm tra response body và `Content-Type` của `/sw.js` |
-| Scope bị từ chối | Scope rộng hơn giới hạn thư mục script | Kiểm tra vị trí script và header `Service-Worker-Allowed` |
-| Worker không activate | `install` thất bại hoặc Promise trong `waitUntil()` reject | Xem state `redundant`, Console và request pre-cache |
-| Worker ở waiting | Client cũ vẫn đang được worker active điều khiển | Kiểm tra tab đang mở và quy trình update |
-| Trang không có controller | Worker chưa active/claim hoặc trang nằm ngoài scope | Kiểm tra `navigator.serviceWorker.controller` và `registration.scope` |
-| Update không xuất hiện | Script chưa đổi, HTTP cache/CDN giữ bản cũ hoặc browser chưa kiểm tra | Gọi `registration.update()`, kiểm tra response và `updateViaCache` |
-| Unregister nhưng worker vẫn chạy ở tab hiện tại | Client cũ vẫn được worker điều khiển | Đóng các tab thuộc scope rồi mở lại |
-| Offline page không xuất hiện | Navigation chưa được điều khiển hoặc fallback chưa được cache | Reload sau khi activate, kiểm tra Cache Storage và fetch handler |
+| `navigator.serviceWorker` does not exist | Page is not in a secure context or browser lacks support | Check `window.isSecureContext`, URL, and browser |
+| `register()` rejects | Wrong URL, cross-origin script, blocked by policy, or invalid response | Read exception, Console, and Network |
+| MIME type error | Server returns HTML or non-JavaScript content type | Inspect response body and `Content-Type` of `/sw.js` |
+| Scope rejected | Scope broader than script directory limit | Check script location and `Service-Worker-Allowed` header |
+| Worker does not activate | `install` failed or Promise inside `waitUntil()` rejected | Check `redundant` state, Console, and pre-cache requests |
+| Worker is waiting | Old clients are still controlled by the active worker | Check open tabs and the update workflow |
+| Page has no controller | Worker is not active/claimed or page is outside scope | Check `navigator.serviceWorker.controller` and `registration.scope` |
+| Update does not appear | Script unchanged, HTTP cache/CDN holds old version, or browser hasn't checked | Call `registration.update()`, inspect response and `updateViaCache` |
+| Unregistered but worker still runs in current tab | Old client is still controlled by the worker | Close tabs in scope and reopen |
+| Offline page does not appear | Navigation is not controlled or fallback was not cached | Reload after activation, inspect Cache Storage and fetch handler |
 
-### 10.1. Kiểm tra bằng DevTools
+### 10.1. Inspecting with DevTools
 
-Trong Chromium-based browser:
+In a Chromium-based browser:
 
-1. Mở DevTools → Application → Service Workers.
-2. Xem script URL, scope, trạng thái worker và client đang được điều khiển.
-3. Dùng Update hoặc kiểm tra update để xác minh worker mới.
-4. Xem Cache Storage để kiểm tra cache do worker tạo.
-5. Mở Network, bật Preserve log và kiểm tra request tới script worker.
-6. Thử Offline sau khi trang đã được worker điều khiển.
-7. Khi debug, dùng Unregister hoặc Clear site data có chủ đích; thao tác này có thể xóa storage khác của origin.
+1. Open DevTools → Application → Service Workers.
+2. View the script URL, scope, worker state, and controlled clients.
+3. Use Update or trigger an update check to verify the new worker.
+4. View Cache Storage to inspect caches created by the worker.
+5. Open Network, enable Preserve log, and inspect requests to the worker script.
+6. Test Offline once the page is controlled by the worker.
+7. When debugging, use Unregister or Clear site data deliberately; this action may delete other storage for the origin.
 
-Tên và vị trí mục DevTools có thể khác giữa browser. Hãy phân biệt lỗi đăng ký với lỗi fetch handler: worker có thể đăng ký thành công nhưng logic xử lý request vẫn sai.
+DevTools tab names and locations can vary by browser. Distinguish registration failures from fetch handler bugs: a worker can register successfully while its request-handling logic is still broken.
 
-## 11. Thực hành: lab Service Worker registration với Node.js
+## 11. Practice: Service Worker registration lab with Node.js
 
-Lab dùng Node.js built-in, không cần package ngoài. Server chạy trên `http://localhost:3000`, một secure context được browser hiện đại cho phép trong môi trường phát triển.
+The lab uses built-in Node.js modules with no external packages. The server runs on `http://localhost:3000`, a secure context permitted by modern browsers in development.
 
-Lab giúp quan sát:
+The lab lets you observe:
 
-- Đăng ký script `/sw.js` với scope `/`.
-- Theo dõi registration, state và controller.
-- Kiểm tra bản cập nhật bằng `registration.update()`.
-- Hủy registration.
-- Cache trang shell và trả trang offline khi navigation không kết nối được server.
+- Registering script `/sw.js` with scope `/`.
+- Monitoring registration, states, and controller.
+- Checking for updates via `registration.update()`.
+- Removing a registration.
+- Caching a shell page and returning an offline page when navigation cannot reach the server.
 
-### Bước 1 — Tạo file `service-worker-registration-lab.cjs`
+### Step 1 — Create file `service-worker-registration-lab.cjs`
 
 ```js
 const http = require('node:http');
 
 const page = [
   '<!doctype html>',
-  '<html lang="vi"><head><meta charset="utf-8">',
+  '<html lang="en"><head><meta charset="utf-8">',
   '<meta name="viewport" content="width=device-width, initial-scale=1">',
   '<title>Service Worker registration lab</title></head><body>',
   '<h1>Service Worker registration lab</h1>',
@@ -529,7 +529,7 @@ const page = [
   '<button id="update" type="button">Check update</button>',
   '<button id="unregister" type="button">Unregister</button>',
   '<button id="clear-cache" type="button">Clear lab cache</button>',
-  '<p id="controller">Controller: chưa kiểm tra</p>',
+  '<p id="controller">Controller: not checked</p>',
   '<pre id="log"></pre>',
   '<script>',
   "const output = document.querySelector('#log');",
@@ -548,7 +548,7 @@ const page = [
   '  });',
   '}',
   'async function inspectRegistration(registration) {',
-  '  if (!registration) { log("Không tìm thấy registration."); return; }',
+  '  if (!registration) { log("Registration not found."); return; }',
   '  currentRegistration = registration;',
   '  log("scope: " + registration.scope);',
   '  log("installing: " + workerState(registration.installing));',
@@ -558,7 +558,7 @@ const page = [
   '}',
   "document.querySelector('#register').addEventListener('click', async () => {",
   "  if (!('serviceWorker' in navigator)) {",
-  '    log("Browser không hỗ trợ Service Worker.");',
+  '    log("Browser does not support Service Worker.");',
   '    return;',
   '  }',
   '  try {',
@@ -594,9 +594,9 @@ const page = [
   '  try {',
   '    const registration = currentRegistration ||',
   '      await navigator.serviceWorker.getRegistration("/");',
-  '    if (!registration) { log("Chưa có registration."); return; }',
+  '    if (!registration) { log("No registration yet."); return; }',
   '    await registration.update();',
-  '    log("Đã yêu cầu kiểm tra update.");',
+  '    log("Requested update check.");',
   '    await inspectRegistration(registration);',
   '  } catch (error) { log("update failed: " + error.name); }',
   '});',
@@ -604,17 +604,17 @@ const page = [
   '  try {',
   '    const registration = currentRegistration ||',
   '      await navigator.serviceWorker.getRegistration("/");',
-  '    if (!registration) { log("Không có registration để hủy."); return; }',
+  '    if (!registration) { log("No registration to unregister."); return; }',
   '    const removed = await registration.unregister();',
   '    log("unregister returned: " + removed);',
-  '    log("Tab hiện tại có thể vẫn được worker cũ điều khiển cho tới khi rời scope.");',
+  '    log("The current tab may still be controlled by the old worker until it leaves scope.");',
   '  } catch (error) { log("unregister failed: " + error.name); }',
   '});',
   "document.querySelector('#clear-cache').addEventListener('click', async () => {",
   '  const keys = await caches.keys();',
   '  const labKeys = keys.filter((key) => key.startsWith("registration-lab-"));',
   '  await Promise.all(labKeys.map((key) => caches.delete(key)));',
-  '  log("Đã xóa lab caches: " + labKeys.join(", "));',
+  '  log("Deleted lab caches: " + labKeys.join(", "));',
   '});',
   'showController();',
   '</script>',
@@ -661,12 +661,12 @@ const worker = [
 
 const offlinePage = [
   '<!doctype html>',
-  '<html lang="vi"><meta charset="utf-8">',
+  '<html lang="en"><meta charset="utf-8">',
   '<meta name="viewport" content="width=device-width, initial-scale=1">',
   '<title>Offline</title><body>',
-  '<h1>Đang offline</h1>',
-  '<p>Service Worker đã trả trang dự phòng từ Cache Storage.</p>',
-  '<a href="/">Thử tải lại</a>',
+  '<h1>You are offline</h1>',
+  '<p>The Service Worker returned the fallback page from Cache Storage.</p>',
+  '<a href="/">Try reloading</a>',
   '</body></html>',
 ].join('\n');
 
@@ -711,100 +711,100 @@ server.listen(3000, 'localhost', () => {
 });
 ```
 
-### Bước 2 — Chạy lab
+### Step 2 — Run the lab
 
 ```sh
 node service-worker-registration-lab.cjs
 ```
 
-Mở `http://localhost:3000`. Nếu cổng 3000 đang được sử dụng, đổi cổng trong server và các URL tương ứng trong ví dụ worker/page.
+Open `http://localhost:3000`. If port 3000 is already in use, change the port in the server and the corresponding URLs in the worker/page example.
 
-### Bước 3 — Đăng ký và quan sát scope
+### Step 3 — Register and observe scope
 
-1. Nhấn **Register**.
-2. Quan sát log `scope` phải là `http://localhost:3000/`.
-3. Quan sát các state installing, waiting và active khi browser cài worker.
-4. Sau activate, `controllerchange` có thể xuất hiện vì worker gọi `clients.claim()`.
-5. Nhấn **Inspect registration** để đọc lại trạng thái và controller.
+1. Click **Register**.
+2. Observe that the `scope` log should be `http://localhost:3000/`.
+3. Observe the installing, waiting, and active states as the browser installs the worker.
+4. After activation, `controllerchange` may appear because the worker calls `clients.claim()`.
+5. Click **Inspect registration** to re-read the status and controller.
 
-Nếu lần đầu `controller` là none, chờ activate hoặc tải lại trang. Registration có thể đã tồn tại dù document hiện tại chưa được điều khiển.
+If `controller` is none at first, wait for activation or reload the page. A registration may already exist even if the current document is not yet controlled.
 
-### Bước 4 — Kiểm tra offline fallback
+### Step 4 — Test offline fallback
 
-1. Đăng ký worker và đợi active.
-2. Mở DevTools → Network, bật Offline.
-3. Tải lại trang trong scope `/`.
-4. Browser phải nhận trang `/offline.html` từ Cache Storage.
-5. Tắt Offline và tải lại để trở về trang lab.
+1. Register the worker and wait until it is active.
+2. Open DevTools → Network and enable Offline.
+3. Reload the page within scope `/`.
+4. The browser should receive `/offline.html` from Cache Storage.
+5. Disable Offline and reload to return to the lab page.
 
-Nếu offline fallback không xuất hiện, xác minh trang đã có controller trước khi chuyển Offline và bước install đã cache thành công cả `/` lẫn `/offline.html`.
+If the offline fallback does not appear, verify that the page had a controller before switching Offline and that the install step successfully cached both `/` and `/offline.html`.
 
-### Bước 5 — Kiểm tra update
+### Step 5 — Test updates
 
-Đổi chuỗi `registration-lab-v1` trong worker thành `registration-lab-v2`, lưu file lab và khởi động lại Node server để endpoint `/sw.js` trả nội dung mới. Sau đó nhấn **Check update**. Browser sẽ tải và cài phiên bản mới. Quan sát `updatefound` và state change. Nếu còn client cũ, worker mới có thể ở waiting.
+Change the string `registration-lab-v1` in the worker to `registration-lab-v2`, save the lab file, and restart the Node server so the `/sw.js` endpoint serves the new content. Then click **Check update**. The browser will download and install the new version. Observe `updatefound` and state changes. If old clients remain, the new worker may stay in waiting.
 
-Lab không tự gọi `skipWaiting()`: người học có thể thấy hành vi chờ update và hiểu vì sao browser không thay worker đang điều khiển các tab ngay lập tức.
+The lab does not automatically call `skipWaiting()`: learners can observe the update waiting behavior and understand why the browser does not swap the worker controlling open tabs immediately.
 
-### Bước 6 — Unregister và dọn cache
+### Step 6 — Unregister and clear cache
 
-1. Nhấn **Unregister** để hủy registration.
-2. Tab hiện tại có thể vẫn được worker cũ điều khiển; đóng tab hoặc tải lại sau khi worker không còn client.
-3. Nhấn **Clear lab cache** để xóa các cache có prefix riêng của lab.
-4. Kiểm tra Application → Service Workers và Cache Storage để xác nhận trạng thái.
+1. Click **Unregister** to remove the registration.
+2. The current tab may still be controlled by the old worker; close the tab or reload after the worker has no remaining clients.
+3. Click **Clear lab cache** to delete caches with the lab's dedicated prefix.
+4. Check Application → Service Workers and Cache Storage to confirm the state.
 
-Unregister và xóa cache là hai thao tác riêng. Không xóa mọi cache của origin trong môi trường có ứng dụng khác cùng chạy.
+Unregistering and clearing caches are two separate operations. Do not delete all origin caches in an environment where other applications are running.
 
-## 12. Checklist triển khai registration
+## 12. Registration deployment checklist
 
-- [ ] Trang được phục vụ trong secure context.
-- [ ] Script worker dùng URL cố định và cùng origin với trang đăng ký.
-- [ ] Server trả JavaScript với MIME type chính xác, không trả SPA fallback.
-- [ ] Redirect và CDN không thay đổi nội dung worker ngoài dự kiến.
-- [ ] Scope chỉ bao phủ các route cần được điều khiển.
-- [ ] Nếu mở rộng scope vượt thư mục script, `Service-Worker-Allowed` được cấu hình có chủ đích.
-- [ ] Registration được gọi trong luồng khởi tạo phù hợp, không tạo scope ngẫu nhiên.
-- [ ] UI phân biệt registration active với controller của document hiện tại.
-- [ ] Install dùng `waitUntil()` và chỉ pre-cache tài nguyên bắt buộc.
-- [ ] Update được kiểm thử với tab cũ, worker waiting và tương thích phiên bản.
-- [ ] `updateViaCache` và HTTP cache headers được chọn có chủ đích.
-- [ ] Unregister không bị nhầm với xóa Cache Storage.
-- [ ] CSP `worker-src` giới hạn nguồn worker phù hợp.
-- [ ] Endpoint worker không cho người dùng hoặc nội dung upload kiểm soát.
-- [ ] Cache không chứa token hoặc response cá nhân dùng chung ngoài thiết kế.
-- [ ] Server vẫn xác thực và phân quyền độc lập với Service Worker.
+- [ ] The page is served in a secure context.
+- [ ] The worker script uses a fixed URL and is same-origin with the registering page.
+- [ ] The server returns JavaScript with the correct MIME type, not an SPA fallback.
+- [ ] Redirects and CDNs do not unexpectedly modify the worker content.
+- [ ] The scope covers only the routes that need to be controlled.
+- [ ] If expanding scope beyond the script directory, `Service-Worker-Allowed` is intentionally configured.
+- [ ] Registration is called during an appropriate initialization flow, without generating random scopes.
+- [ ] The UI distinguishes an active registration from the current document's controller.
+- [ ] Install uses `waitUntil()` and pre-caches only mandatory resources.
+- [ ] Updates are tested with old tabs, waiting workers, and version compatibility.
+- [ ] `updateViaCache` and HTTP cache headers are chosen intentionally.
+- [ ] Unregistering is not confused with deleting Cache Storage.
+- [ ] CSP `worker-src` restricts worker sources appropriately.
+- [ ] The worker endpoint cannot be controlled by users or uploaded content.
+- [ ] Caches do not store tokens or shared personal responses outside the design.
+- [ ] The server still authenticates and authorizes independently of the Service Worker.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-**1.** Service Worker registration liên kết những thành phần nào?  
-**Trả lời:** Script Service Worker với một scope URL trên cùng origin, để browser quản lý vòng đời và các client có thể được điều khiển.
+**1.** What components does a Service Worker registration associate?  
+**Answer:** A Service Worker script with a scope URL on the same origin, so the browser can manage the worker's lifecycle and eligible clients that can be controlled.
 
-**2.** Vì sao Service Worker cần secure context?  
-**Trả lời:** Worker có thể can thiệp request của trang trong scope nên browser yêu cầu kênh và môi trường tin cậy; HTTPS và localhost là các trường hợp thường dùng.
+**2.** Why does a Service Worker require a secure context?  
+**Answer:** Because the worker can intercept requests from pages in scope, the browser requires a trusted channel and environment; HTTPS and localhost are the common cases.
 
-**3.** URL script khác origin có đăng ký được không?  
-**Trả lời:** Không. Script worker phải cùng origin với document đăng ký.
+**3.** Can a cross-origin script URL be registered?  
+**Answer:** No. The worker script must be same-origin with the registering document.
 
-**4.** Scope mặc định của `/assets/sw.js` là gì?  
-**Trả lời:** `/assets/`; muốn scope rộng hơn cần cấu hình header `Service-Worker-Allowed` phù hợp.
+**4.** What is the default scope of `/assets/sw.js`?  
+**Answer:** `/assets/`; obtaining a broader scope requires configuring an appropriate `Service-Worker-Allowed` header.
 
-**5.** `Service-Worker-Allowed` làm gì?  
-**Trả lời:** Đặt giới hạn scope tối đa mà script được phép đăng ký; nó không cấp quyền cross-origin.
+**5.** What does `Service-Worker-Allowed` do?  
+**Answer:** It sets the maximum scope limit that the script is allowed to register; it does not grant cross-origin permissions.
 
-**6.** `registration.active` khác `navigator.serviceWorker.controller` thế nào?  
-**Trả lời:** active là worker active của registration; controller là worker hiện đang điều khiển document cụ thể.
+**6.** How does `registration.active` differ from `navigator.serviceWorker.controller`?  
+**Answer:** active is the registration's active worker; controller is the worker currently controlling a specific document.
 
-**7.** Vì sao worker mới có thể ở trạng thái waiting?  
-**Trả lời:** Worker cũ vẫn đang điều khiển client mở; browser chờ client cũ rời đi để tránh thay worker giữa chừng.
+**7.** Why might a new worker stay in the waiting state?  
+**Answer:** The old worker is still controlling open clients; the browser waits for old clients to leave so it does not swap workers mid-session.
 
-**8.** `updateViaCache` điều khiển điều gì?  
-**Trả lời:** Cách HTTP cache được sử dụng khi kiểm tra script Service Worker chính và các script được import.
+**8.** What does `updateViaCache` control?  
+**Answer:** How the HTTP cache is used when checking the main Service Worker script and imported scripts.
 
-**9.** Unregister có xóa Cache Storage không?  
-**Trả lời:** Không. Hủy registration và xóa cache là hai thao tác độc lập.
+**9.** Does unregistering delete Cache Storage?  
+**Answer:** No. Removing a registration and deleting caches are two independent operations.
 
-**10.** Service Worker scope có thay thế authorization ở server không?  
-**Trả lời:** Không. Scope chỉ xác định client URL nào có thể được worker điều khiển; server vẫn phải xác thực và phân quyền từng request.
+**10.** Does Service Worker scope replace server-side authorization?  
+**Answer:** No. Scope only determines which client URLs a worker can control; the server must still authenticate and authorize every request.
 
-## Tổng kết
+## Summary
 
-Service Worker registration là bước browser liên kết một script cùng origin với scope URL để quản lý vòng đời worker và các client được điều khiển. Đăng ký cần secure context, script JavaScript hợp lệ và scope nằm trong giới hạn cho phép. Hãy theo dõi installing/waiting/active, phân biệt registration với controller, kiểm soát update và cache, cũng như hiểu rằng unregister không tự xóa Cache Storage. Vì worker có thể can thiệp request trong phạm vi của nó, script, scope và cache cần được bảo vệ như một thành phần bảo mật quan trọng; authorization vẫn phải được thực thi ở server.
+Service Worker registration is the step where the browser binds a same-origin script to a scope URL to manage the worker's lifecycle and controlled clients. Registration requires a secure context, a valid JavaScript script, and a scope within permitted bounds. Track installing/waiting/active, distinguish the registration from the controller, manage updates and caches, and understand that unregistering does not automatically clear Cache Storage. Because a worker can intercept requests within its range, the script, scope, and cache must be protected as a critical security component; authorization must still be enforced on the server.

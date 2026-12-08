@@ -1,28 +1,28 @@
-# Thiết kế hợp đồng tìm theo định danh và tiêu chí nghiệp vụ
+# Designing Lookup Contracts by Identity and Business Criteria
 
-Trong Domain-Driven Design (DDD), Repository cung cấp một cách làm việc với aggregate như thể chúng được lấy từ một tập hợp trong bộ nhớ. Người gọi quan tâm đến aggregate cần cho nghiệp vụ và ý nghĩa của thao tác tìm kiếm, không cần biết dữ liệu nằm trong PostgreSQL, MongoDB hay một hệ thống lưu trữ khác.
+In Domain-Driven Design (DDD), a Repository provides a way to work with aggregates as if they were retrieved from an in-memory collection. Callers care about the aggregate needed for business operations and the meaning of the search, without needing to know whether data resides in PostgreSQL, MongoDB, or another storage system.
 
-Hai nhu cầu tìm kiếm thường gặp là tìm theo **định danh** và tìm theo **tiêu chí nghiệp vụ**. Tìm theo định danh trả lời câu hỏi “đây có phải aggregate cụ thể mà tôi cần không?”. Tìm theo tiêu chí trả lời câu hỏi “aggregate nào thỏa điều kiện nghiệp vụ này?”. Hai nhu cầu có thể cùng xuất hiện trong một Repository, nhưng hợp đồng cần thể hiện rõ tính duy nhất, số lượng kết quả, ý nghĩa của điều kiện và cách xử lý khi không tìm thấy.
+Two common lookup needs are lookup by **identity** and lookup by **business criteria**. Lookup by identity answers the question "is this the specific aggregate I need?". Lookup by criteria answers the question "which aggregates satisfy this business condition?". Both needs can appear in the same Repository, but the contract must clearly express uniqueness, result cardinality, condition semantics, and how absence is handled.
 
-Một hợp đồng tốt giúp application service diễn đạt use case bằng ngôn ngữ miền, bảo vệ ranh giới aggregate và không làm lộ chi tiết truy vấn của hạ tầng. Với truy vấn đọc phức tạp, phân trang hoặc tổng hợp dữ liệu, một query service/read model riêng thường phù hợp hơn Repository chuyên tải và lưu aggregate.
+A good contract enables the application service to express use cases in domain language, protects aggregate boundaries, and prevents infrastructure query details from leaking out. For complex read queries, pagination, or data aggregation, a separate query service/read model is usually more appropriate than a Repository dedicated to loading and saving aggregates.
 
-## Sau bài học này
+## After This Lesson
 
-Bạn có thể:
+You will be able to:
 
-- Phân biệt tìm aggregate theo định danh với tìm theo tiêu chí nghiệp vụ.
-- Thiết kế tên phương thức và kiểu tham số theo ngôn ngữ của bounded context.
-- Chọn kiểu kết quả phù hợp với số lượng kết quả và tính duy nhất.
-- Biểu diễn tiêu chí tìm kiếm bằng value object hoặc kiểu truy vấn có ý nghĩa.
-- Phân biệt Repository của aggregate với query service phục vụ màn hình và báo cáo.
-- Tránh để SQL, ORM, framework hoặc cấu trúc database rò rỉ vào hợp đồng.
-- Xử lý không tìm thấy, dữ liệu trùng, phân trang, tính nhất quán và cập nhật đồng thời.
+- Distinguish aggregate lookup by identity from lookup by business criteria.
+- Design method names and parameter types in the language of the bounded context.
+- Choose return types suited to result cardinality and uniqueness.
+- Express search criteria using value objects or meaningful query types.
+- Distinguish an aggregate Repository from a query service serving screens and reports.
+- Avoid leaking SQL, ORM, framework, or database structure details into the contract.
+- Handle not-found cases, duplicate data, pagination, consistency, and concurrent updates.
 
-## 1. Repository là hợp đồng làm việc với aggregate
+## 1. A Repository Is a Contract for Working with Aggregates
 
-Repository là abstraction cho phép tải và lưu aggregate root. Nó thường được thiết kế giống một tập hợp các aggregate mà application có thể tìm, thêm hoặc cập nhật thông qua các thao tác có ý nghĩa.
+A Repository is an abstraction that allows loading and saving aggregate roots. It is typically designed like a collection of aggregates that the application can find, add, or update through meaningful operations.
 
-Ví dụ:
+For example:
 
 ```java
 public interface OrderRepository {
@@ -31,25 +31,25 @@ public interface OrderRepository {
 }
 ```
 
-Application service có thể tải `Order` bằng `OrderId`, gọi hành vi miền như `confirm()` rồi lưu aggregate. Repository adapter chịu trách nhiệm chuyển đổi giữa mô hình miền và cơ chế persistence.
+The application service can load `Order` by `OrderId`, invoke domain behavior such as `confirm()`, and then save the aggregate. The Repository adapter is responsible for converting between the domain model and the persistence mechanism.
 
-Repository trong DDD không đơn giản là một lớp CRUD được sinh cho từng bảng. Nó tập trung vào aggregate root và cách ứng dụng cần truy cập aggregate để thực hiện nghiệp vụ. Nếu `OrderLine` là entity con bên trong aggregate `Order`, caller thường không cần một `OrderLineRepository` độc lập để sửa dòng hàng; thay đổi nên đi qua `Order` để bảo vệ invariant.
+A Repository in DDD is not simply a CRUD class generated per table. It focuses on the aggregate root and how the application needs to access the aggregate to perform business logic. If `OrderLine` is a child entity inside the `Order` aggregate, callers generally do not need an independent `OrderLineRepository` to edit order lines; changes should go through `Order` to protect invariants.
 
-### Hợp đồng Repository thuộc layer nào?
+### Which Layer Does the Repository Contract Belong To?
 
-Trong cách tổ chức DDD cổ điển, interface Repository thường nằm trong domain layer vì nó diễn đạt cách mô hình miền truy cập tập hợp aggregate. Trong kiến trúc ports-and-adapters, một port chỉ phục vụ điều phối use case cũng có thể được khai báo ở application layer. Hãy đặt interface ở phía sở hữu ý nghĩa của hợp đồng: `OrderRepository` có thể thuộc domain; `OrderQueries` phục vụ màn hình thường thuộc application. Adapter triển khai cả hai nằm ở infrastructure. Dù đặt ở đâu, hợp đồng không nên phụ thuộc ORM hoặc kiểu dữ liệu persistence.
+In classic DDD organization, the Repository interface usually lives in the domain layer because it expresses how the domain model accesses a collection of aggregates. In a ports-and-adapters architecture, a port serving only use case orchestration may also be declared in the application layer. Place the interface on the side that owns the meaning of the contract: `OrderRepository` may belong to domain; `OrderQueries` serving screens typically belongs to application. Adapters implementing both reside in infrastructure. Regardless of placement, the contract should not depend on ORM or persistence data types.
 
-### Repository không phải công cụ truy vấn tổng quát
+### Repositories Are Not General-Purpose Query Engines
 
-Một màn hình có thể cần lọc hàng nghìn đơn theo nhiều trường, sắp xếp theo doanh thu, nối dữ liệu khách hàng và phân trang. Đây là nhu cầu đọc có thể phù hợp với query service hoặc read model.
+A screen may need to filter thousands of orders across many fields, sort by revenue, join customer data, and paginate. That is a read requirement better suited to a query service or read model.
 
-Repository aggregate thường tập trung vào việc tải root để thực hiện hành vi và bảo vệ tính nhất quán. Không nên biến nó thành nơi chứa mọi truy vấn báo cáo chỉ vì dữ liệu cuối cùng nằm trong cùng database.
+Aggregate repositories usually focus on loading the root to execute behavior and protect consistency. Do not turn them into a home for every reporting query just because the data ultimately sits in the same database.
 
-## 2. Tìm theo định danh: lấy đúng một aggregate cụ thể
+## 2. Lookup by Identity: Retrieving One Specific Aggregate
 
-Định danh (identity) trả lời câu hỏi “đây là aggregate nào?”. Trong một bounded context, mỗi aggregate root có một định danh ổn định để phân biệt nó với những aggregate khác.
+Identity answers the question "which aggregate is this?". Within a bounded context, each aggregate root has a stable identifier distinguishing it from other aggregates.
 
-Ví dụ:
+For example:
 
 ```java
 public record OrderId(UUID value) {
@@ -63,17 +63,17 @@ public interface OrderRepository {
 }
 ```
 
-`OrderId` thể hiện rõ kiểu định danh mà Repository cần. Nó ngăn việc truyền nhầm `CustomerId`, `PaymentId` hoặc một UUID không rõ ý nghĩa.
+`OrderId` clearly expresses the identifier type the Repository requires. It prevents accidentally passing a `CustomerId`, `PaymentId`, or an untyped UUID.
 
-### Định danh không phải tiêu chí tìm kiếm thông thường
+### Identity Is Not an Ordinary Search Criterion
 
-Khi đã có `OrderId`, caller muốn lấy chính aggregate đó. Repository không nên âm thầm áp thêm điều kiện như “chỉ tìm đơn chưa hủy” trừ khi tên phương thức và use case thể hiện rõ ý nghĩa ấy.
+Once a caller has an `OrderId`, it wants that exact aggregate. The Repository should not silently apply extra filters such as "only find non-canceled orders" unless the method name and use case explicitly state that meaning.
 
-Ví dụ, `findById(orderId)` tìm đơn theo identity. Quyền truy cập đơn của người gọi là một chính sách khác; application cần kiểm tra actor có được phép xem hoặc thao tác trên đơn hay không. Không nên làm cho `findById` có ngữ nghĩa thay đổi tùy người dùng mà không thể hiện điều đó trong hợp đồng.
+For example, `findById(orderId)` retrieves the order by identity. Whether the caller has permission to access that order is a separate policy; the application needs to check whether the actor is authorized to view or act on the order. Do not make `findById`'s semantics vary by user without expressing that in the contract.
 
-### Identity và natural key
+### Identity and Natural Keys
 
-Một số khái niệm nghiệp vụ có mã tự nhiên như số đơn hàng, mã hợp đồng hoặc mã đăng ký. Chúng có thể được dùng để tìm aggregate nếu có quy tắc duy nhất rõ ràng:
+Some business concepts have natural codes such as order number, contract number, or registration code. They can be used to look up aggregates if uniqueness rules are clear:
 
 ```java
 public interface OrderRepository {
@@ -82,33 +82,33 @@ public interface OrderRepository {
 }
 ```
 
-`OrderNumber` có thể là mã người dùng nhìn thấy và tra cứu. Nó không nhất thiết thay thế `OrderId` nội bộ. Nếu số đơn có thể thay đổi, có thể trùng giữa các chi nhánh hoặc chỉ duy nhất trong một phạm vi, kiểu và hợp đồng cần thể hiện phạm vi đó, ví dụ `OrderNumber` kèm `SalesChannelId`.
+`OrderNumber` may be a user-visible code used for lookup. It does not necessarily replace the internal `OrderId`. If an order number can change, collide across branches, or be unique only within a scope, the type and contract must express that scope—for instance, `OrderNumber` paired with `SalesChannelId`.
 
-Không nên dùng email, số điện thoại hoặc tên người làm identity nếu nghiệp vụ cho phép chúng thay đổi, được dùng chung hoặc được tái cấp. Một natural key chỉ phù hợp khi quy tắc duy nhất và vòng đời của nó đã được xác định.
+Do not use email addresses, phone numbers, or people's names as identity if business rules allow them to change, be shared, or be reassigned. A natural key is suitable only when its uniqueness rule and lifecycle are well defined.
 
-### Hợp đồng tìm theo định danh
+### Identity Lookup Contract Characteristics
 
-Một phương thức tìm theo định danh thường có các đặc điểm:
+An identity-based lookup method typically has these characteristics:
 
-- Nhận một kiểu ID rõ ràng, không nhận một chuỗi tùy ý nếu có thể dùng value object.
-- Trả về tối đa một aggregate.
-- Diễn đạt rõ trường hợp không tồn tại.
-- Không để lộ cách lưu trữ hoặc kiểu ID của database.
-- Không tự thực hiện một hành vi nghiệp vụ như xác nhận, hủy hoặc thanh toán.
+- Accepts an explicit ID type rather than an arbitrary string when a value object can be used.
+- Returns at most one aggregate.
+- Expresses the non-existence case clearly.
+- Does not expose storage layout or database ID types.
+- Does not itself execute business behavior such as confirming, canceling, or paying.
 
-## 3. Tìm theo tiêu chí nghiệp vụ: tìm aggregate thỏa một điều kiện có ý nghĩa
+## 3. Lookup by Business Criteria: Finding Aggregates Matching a Meaningful Condition
 
-Không phải lúc nào caller cũng biết ID. Có lúc use case cần tìm aggregate theo một điều kiện được diễn đạt bằng nghiệp vụ.
+Callers do not always know the ID. Sometimes a use case needs to find aggregates matching a condition expressed in business terms.
 
-Ví dụ:
+For example:
 
-- Tìm hợp đồng đang có hiệu lực của khách hàng tại một thời điểm.
-- Tìm đăng ký còn đủ điều kiện gia hạn.
-- Tìm khoản giữ hàng đã hết hạn để giải phóng.
-- Tìm đơn đang chờ thanh toán theo số đơn do khách cung cấp.
-- Tìm chính sách giá áp dụng cho một nhóm khách hàng và một ngày bán.
+- Find a customer's currently active contract at a specific point in time.
+- Find subscriptions eligible for renewal.
+- Find expired stock reservations to release.
+- Find orders awaiting payment by a customer-provided order number.
+- Find the pricing policy applicable to a customer group and sale date.
 
-Các phương thức nên thể hiện ý nghĩa điều kiện thay vì tên cột hoặc cấu trúc SQL:
+Methods should express the meaning of the condition rather than column names or SQL structure:
 
 ```java
 public interface SubscriptionRepository {
@@ -120,66 +120,66 @@ public interface SubscriptionRepository {
 }
 ```
 
-Tên `findCurrentFor` nói rõ mục đích nghiệp vụ: tìm đăng ký hiện hành cho khách hàng và sản phẩm tại một thời điểm. Người gọi không cần biết adapter lọc theo cột `valid_from`, `valid_to` hay `status_code`.
+The name `findCurrentFor` clearly states the business intent: finding the current subscription for a customer and product at a given point in time. Callers do not need to know whether the adapter filters by `valid_from`, `valid_to`, or `status_code`.
 
-### Tiêu chí nghiệp vụ cần có định nghĩa chính xác
+### Business Criteria Need Precise Definitions
 
-Một cụm từ như “đơn gần đây”, “khách hàng đang hoạt động” hoặc “hợp đồng hợp lệ” có thể được hiểu khác nhau giữa các nhóm. Trước khi đưa vào tên phương thức hoặc kiểu tiêu chí, hãy xác nhận:
+Phrases like "recent orders", "active customers", or "valid contracts" can be interpreted differently across teams. Before putting them into a method name or criteria type, verify:
 
-- “Hiện hành” được tính theo ngày bắt đầu và ngày kết thúc nào?
-- Mốc kết thúc có được bao gồm không?
-- “Đang hoạt động” có phụ thuộc vào lần giao dịch gần nhất hay trạng thái tài khoản?
-- “Đủ điều kiện gia hạn” có yêu cầu thanh toán đầy đủ hoặc không có tranh chấp không?
-- Nếu có nhiều kết quả phù hợp, nghiệp vụ cho phép nhiều hay yêu cầu duy nhất?
+- Which start and end dates define "current"?
+- Is the end boundary inclusive?
+- Does "active" depend on the most recent transaction or account status?
+- Does "eligible for renewal" require full payment or no open disputes?
+- If multiple matching results exist, does the business allow multiples or require uniqueness?
 
-Hợp đồng Repository chỉ tốt khi thuật ngữ trong nó có nghĩa ổn định trong bounded context.
+A Repository contract is only as good as the stability of its terminology within the bounded context.
 
-## 4. Chọn kiểu kết quả theo số lượng và tính duy nhất
+## 4. Choosing Return Types Based on Cardinality and Uniqueness
 
-Kiểu trả về phải thể hiện cardinality (số lượng kết quả) mà nghiệp vụ mong đợi. Không nên dùng một `List` cho mọi trường hợp hoặc lấy phần tử đầu tiên để che giấu dữ liệu trùng.
+The return type must express the cardinality (number of results) expected by the business. Do not use `List` for every case or take the first element to hide duplicate data.
 
-| Số kết quả kỳ vọng | Kiểu kết quả thường phù hợp | Ý nghĩa |
+| Expected Result Count | Typical Return Type | Meaning |
 | --- | --- | --- |
-| Không hoặc đúng một | `Optional<T>` | Không có kết quả là tình huống có thể xảy ra; nếu có thì chỉ có một. |
-| Chính xác một theo hợp đồng | `T` hoặc một kết quả bắt buộc | Caller kỳ vọng tồn tại; cần quy ước rõ cách biểu diễn khi thiếu. |
-| Không hoặc nhiều | `List<T>` | Có thể không có phần tử hoặc có nhiều kết quả. |
-| Nhiều kết quả, tập dữ liệu lớn | `Page<T>`, `Slice<T>` hoặc kiểu cursor riêng | Có phân trang, giới hạn hoặc tiếp tục đọc. |
-| Chỉ cần biết có tồn tại | `boolean` | Không cần tải aggregate nếu chỉ kiểm tra sự tồn tại. |
+| Zero or exactly one | `Optional<T>` | Absence is a possible outcome; if present, there is only one. |
+| Exactly one by contract | `T` or a required result | Caller expects existence; conventions for missing data must be explicit. |
+| Zero or many | `List<T>` | There may be no elements or multiple results. |
+| Many results, large dataset | `Page<T>`, `Slice<T>`, or custom cursor type | Has pagination, limits, or continuation reading. |
+| Only need to check existence | `boolean` | No need to load the aggregate if only checking existence. |
 
-### Dùng Optional cho kết quả không hoặc một
+### Using Optional for Zero-or-One Results
 
 ```java
 Optional<Order> findByOrderNumber(OrderNumber number);
 ```
 
-`Optional.empty()` thể hiện không tìm thấy. Application service quyết định điều đó có phải lỗi use case hay không:
+`Optional.empty()` indicates not found. The application service decides whether that constitutes a use case error:
 
 ```java
 Order order = orders.findByOrderNumber(number)
     .orElseThrow(() -> new OrderNotFoundException(number));
 ```
 
-Repository không nhất thiết phải ném `OrderNotFoundException` cho mọi trường hợp. Cùng một kết quả “không có” có thể là bình thường với một use case kiểm tra trước, nhưng là lỗi với use case cần thao tác trên đơn đã tồn tại.
+The Repository does not necessarily have to throw `OrderNotFoundException` in every case. The same "absent" result might be normal for a pre-check use case, yet an error for a use case acting on an existing order.
 
-### Khi hợp đồng yêu cầu đúng một kết quả
+### When the Contract Requires Exactly One Result
 
-Nếu một customer chỉ được có một subscription hiện hành cho một product tại một thời điểm, `findCurrentFor(...)` có thể trả `Optional<Subscription>`. Nếu không có thì có thể tạo mới; nếu có nhiều hơn một thì dữ liệu vi phạm invariant về tính duy nhất.
+If a customer can have only one current subscription for a product at a time, `findCurrentFor(...)` can return `Optional<Subscription>`. If absent, a new one can be created; if more than one exists, the data violates the uniqueness invariant.
 
-Adapter không nên gọi `findFirst()` hoặc `LIMIT 1` rồi giả vờ kết quả duy nhất. Nếu dữ liệu trùng là bất khả thi theo nghiệp vụ, cần phát hiện và báo lỗi toàn vẹn dữ liệu. Cơ sở dữ liệu nên có unique constraint phù hợp để bảo vệ trước cập nhật đồng thời.
+The adapter should not call `findFirst()` or `LIMIT 1` and pretend the result is unique. If duplicate data is impossible according to business rules, it must be detected and reported as a data integrity error. The database should have an appropriate unique constraint to protect against concurrent updates.
 
-### Khi có nhiều kết quả
+### When Multiple Results Exist
 
-Nếu nghiệp vụ cho phép nhiều kết quả, trả `List<T>` hoặc kiểu phân trang phù hợp. Nếu caller cần thứ tự, hợp đồng phải định nghĩa thứ tự đó. Không nên dựa vào thứ tự mặc định của database.
+If business rules allow multiple results, return `List<T>` or an appropriate paginated type. If callers rely on ordering, the contract must define that order. Do not rely on the database's default order.
 
-## 5. Biểu diễn tiêu chí tìm kiếm bằng kiểu có ý nghĩa
+## 5. Expressing Search Criteria with Meaningful Types
 
-Khi một truy vấn có nhiều điều kiện, truyền nhiều tham số rời rạc có thể làm chữ ký dài và dễ nhầm thứ tự:
+When a query has multiple conditions, passing many individual parameters can make signatures long and error-prone in parameter ordering:
 
 ```java
 findOrders(customerId, from, to, statuses, channel, page, size, sort);
 ```
 
-Một kiểu tiêu chí có thể nhóm các điều kiện liên quan:
+A criteria type can group related conditions:
 
 ```java
 public record SubscriptionLookup(
@@ -199,13 +199,13 @@ public interface SubscriptionRepository {
 }
 ```
 
-Kiểu `SubscriptionLookup` gom các giá trị tạo thành một câu hỏi nghiệp vụ có tên. Nó có thể kiểm tra dữ liệu bắt buộc và làm rõ ý nghĩa của mốc thời gian.
+`SubscriptionLookup` bundles values forming a named business question. It can validate required data and clarify the meaning of the timestamp.
 
-### Phân biệt tiêu chí miền với bộ lọc giao diện
+### Distinguishing Domain Criteria from UI Filters
 
-Không phải mọi tập điều kiện tìm kiếm đều là khái niệm miền. Một màn hình quản trị có thể cho phép lọc theo nhiều cột tùy chọn, sắp xếp theo bất kỳ trường nào và phân trang. Đây thường là query model của application, không nhất thiết là hợp đồng Repository của aggregate.
+Not every set of search conditions is a domain concept. An admin screen may allow filtering by numerous optional columns, sorting by any field, and paginating. This is usually an application query model rather than an aggregate Repository contract.
 
-Ví dụ:
+For example:
 
 ```java
 public record OrderSearch(
@@ -229,37 +229,37 @@ public record OrderSearch(
 }
 ```
 
-Kiểu này có thể phù hợp với `OrderQueries.search(...)` trả về `Page<OrderSummary>`. `page`, `pageSize` và cách sắp xếp là yêu cầu truy vấn của caller; chúng thường không thuộc mô hình miền của `Order`.
+This type fits `OrderQueries.search(...)` returning `Page<OrderSummary>`. `page`, `pageSize`, and sorting are query requirements of the caller; they typically do not belong to `Order`'s domain model.
 
-## 6. Thiết kế tên phương thức theo ngôn ngữ nghiệp vụ
+## 6. Designing Method Names in Business Language
 
-Tên phương thức nên mô tả điều caller đang hỏi, không mô tả cấu trúc vật lý của database.
+Method names should describe what the caller is asking for, not the physical structure of the database.
 
-| Tên quá kỹ thuật hoặc mơ hồ | Tên thể hiện ý nghĩa rõ hơn |
+| Overly Technical or Vague Name | Clearer Meaningful Name |
 | --- | --- |
 | `findByStatusAndDate(...)` | `findOrdersAwaitingPaymentBefore(...)` |
 | `getByCustomerAndProduct(...)` | `findCurrentFor(customerId, productId, at)` |
-| `findActive(...)` | `findActiveSubscriptionsAt(customerId, at)` nếu “active” được định nghĩa rõ |
+| `findActive(...)` | `findActiveSubscriptionsAt(customerId, at)` if "active" is clearly defined |
 | `findByCode(...)` | `findByOrderNumber(orderNumber)` |
 | `findByFlag(true)` | `findEligibleForRenewalAt(at)` |
 
-Không cần biến tên phương thức thành một câu dài. Nếu điều kiện phức tạp, dùng một kiểu tiêu chí có tên rõ và tài liệu ngắn mô tả ngữ nghĩa.
+Do not turn method names into long sentences. If conditions are complex, use a clearly named criteria type and brief documentation describing its semantics.
 
-### Tránh những tên không xác định nghĩa
+### Avoid Ambiguous Names
 
-Các tên `findLatest`, `findValid`, `findActive` hoặc `findEligible` cần trả lời: mới nhất theo thời gian nào, hợp lệ theo chính sách nào, hoạt động theo trạng thái nào và đủ điều kiện theo quy tắc nào? Nếu không định nghĩa được, tên đó dễ gây hiểu lầm.
+Names like `findLatest`, `findValid`, `findActive`, or `findEligible` raise questions: latest by which timestamp, valid under which policy, active by which status, and eligible under which rules? If left undefined, such names easily cause misunderstandings.
 
-### Không để tên phương thức phản ánh tên cột
+### Do Not Let Method Names Reflect Column Names
 
-Một method `findByStatusCodeAndValidToGreaterThan(...)` làm lộ cấu trúc persistence. Khi schema thay đổi, caller có thể phải đổi theo dù ý nghĩa nghiệp vụ không đổi. Hãy dùng tên miền như `findCurrentFor(...)` và để adapter ánh xạ sang cột.
+A method like `findByStatusCodeAndValidToGreaterThan(...)` leaks persistence structure. When the schema changes, callers may have to change even when business meaning stays the same. Use domain names like `findCurrentFor(...)` and let the adapter map them to columns.
 
-## 7. Tiêu chí thời gian, trạng thái và chuẩn hóa
+## 7. Time Criteria, Statuses, and Normalization
 
-Tìm theo tiêu chí nghiệp vụ thường có những chi tiết biên dễ gây lỗi. Hợp đồng cần định nghĩa rõ thay vì để mỗi adapter tự suy đoán.
+Searching by business criteria often involves subtle boundary details prone to bugs. The contract should define them clearly instead of letting each adapter guess.
 
-### Khoảng thời gian
+### Time Intervals
 
-Nên chọn quy ước khoảng thời gian rõ ràng. Ví dụ `[fromInclusive, toExclusive)` bao gồm thời điểm bắt đầu và loại trừ thời điểm kết thúc. Quy ước này giúp ghép hai khoảng liên tiếp mà không trùng ở ranh giới.
+Choose explicit time interval conventions. For example, `[fromInclusive, toExclusive)` includes the start timestamp and excludes the end timestamp. This convention allows stitching two consecutive intervals together without boundary overlap.
 
 ```java
 public record TimeWindow(Instant fromInclusive, Instant toExclusive) {
@@ -273,25 +273,25 @@ public record TimeWindow(Instant fromInclusive, Instant toExclusive) {
 }
 ```
 
-Nếu nghiệp vụ làm việc theo ngày địa phương, cần xác định múi giờ hoặc `BusinessDate` tương ứng. Không nên chuyển ngày địa phương sang UTC một cách tùy tiện rồi thay đổi ý nghĩa “trong ngày”.
+If the business operates on local calendar dates, specify the timezone or corresponding `BusinessDate`. Do not arbitrarily convert local dates to UTC and alter the meaning of "within the day".
 
-### Trạng thái và vòng đời
+### Statuses and Lifecycles
 
-Một tiêu chí như “đơn chưa hoàn tất” có thể bao gồm nhiều trạng thái. Đội nên định nghĩa tập trạng thái theo vòng đời, thay vì chỉ tìm `status != COMPLETED` nếu các trạng thái như `CANCELLED`, `REJECTED` hoặc `EXPIRED` không được xem là đang xử lý.
+A criterion like "incomplete orders" may span multiple statuses. Teams should define status sets according to lifecycle rather than querying `status != COMPLETED` if statuses such as `CANCELLED`, `REJECTED`, or `EXPIRED` are not considered in-progress.
 
-Nếu nhóm trạng thái có ý nghĩa ổn định, có thể dùng value object hoặc specification có tên, chẳng hạn `OrderAwaitingFulfillment`. Nếu nó chỉ là lựa chọn lọc trên màn hình, có thể để ở query model.
+If a status group has a stable meaning, a value object or named specification such as `OrderAwaitingFulfillment` can be used. If it is merely a UI filter choice, it can remain in the query model.
 
-### Chuẩn hóa khóa tìm kiếm
+### Normalizing Search Keys
 
-Nếu mã đơn không phân biệt hoa thường, cần chuẩn hóa nhất quán khi tạo `OrderNumber` và khi truy vấn. Nếu mã có số 0 đầu, không được parse thành số nguyên làm mất số 0. Nếu tìm theo tên, cần thống nhất có phân biệt dấu, chữ hoa/thường và khoảng trắng hay không.
+If order numbers are case-insensitive, normalize consistently when constructing `OrderNumber` and when querying. If codes have leading zeros, do not parse them as integers and drop the zeros. When searching by name, agree on accent sensitivity, case sensitivity, and whitespace handling.
 
-Những quy tắc này nên được quyết định trong bounded context và phản ánh trong kiểu dữ liệu hoặc hợp đồng, không rải rác trong các câu SQL.
+These rules should be decided within the bounded context and reflected in data types or contracts, not scattered across SQL queries.
 
-## 8. Specification: biểu diễn một tiêu chí miền có thể tái sử dụng
+## 8. Specification: Expressing Reusable Domain Criteria
 
-Khi một điều kiện nghiệp vụ được dùng ở nhiều nơi, có thể cân nhắc Specification Pattern. Specification mô tả một điều kiện có tên và có thể được đánh giá trên đối tượng miền hoặc được adapter chuyển thành truy vấn phù hợp.
+When a business condition is used in multiple places, the Specification Pattern can be considered. A Specification describes a named condition that can be evaluated against a domain object or translated by an adapter into an appropriate query.
 
-Ví dụ về ý nghĩa:
+Conceptual example:
 
 ```java
 public interface Specification<T> {
@@ -313,21 +313,21 @@ public final class EligibleForRenewal
 }
 ```
 
-Đây là specification có thể đánh giá trên một đối tượng đã tải. Nếu Repository cần thực thi điều kiện ở database để tránh tải quá nhiều aggregate, adapter có thể ánh xạ specification sang truy vấn tương ứng. Việc ánh xạ phải giữ cùng ngữ nghĩa với `isSatisfiedBy`.
+This is a specification evaluable on an already-loaded object. If the Repository needs to execute the condition in the database to avoid loading too many aggregates, the adapter can map the specification to an equivalent query. That mapping must preserve the exact same semantics as `isSatisfiedBy`.
 
-Một interface chỉ có `isSatisfiedBy(T)` không cung cấp đủ thông tin để tự động dịch mọi điều kiện thành SQL. Adapter chỉ có thể tối ưu nếu nó nhận diện được kiểu specification cụ thể hoặc có một biểu diễn điều kiện (expression/AST) mà nó hiểu. Nếu không có cơ chế đó, phải tải đối tượng rồi đánh giá trong bộ nhớ, điều này có thể tốn kém. Với truy vấn database thực tế, method mang tên nghiệp vụ hoặc query criteria có cấu trúc rõ thường đơn giản và an toàn hơn.
+An interface having only `isSatisfiedBy(T)` does not provide enough information to automatically translate arbitrary conditions into SQL. An adapter can optimize only if it recognizes specific specification types or has an expression/AST representation it understands. Without such a mechanism, objects must be loaded and evaluated in memory, which can be expensive. For practical database queries, domain-named methods or structured query criteria are often simpler and safer.
 
-Không nên đưa `JpaSpecification`, `Predicate<OrderEntity>`, `CriteriaBuilder`, biểu thức SQL hoặc một query DSL của ORM vào domain contract. Đó là chi tiết hạ tầng. Nếu specification chỉ là bộ lọc động cho một màn hình, nó thường thuộc application/query layer.
+Do not place `JpaSpecification`, `Predicate<OrderEntity>`, `CriteriaBuilder`, SQL expressions, or an ORM query DSL into the domain contract. Those are infrastructure details. If a specification is merely a dynamic screen filter, it generally belongs in the application/query layer.
 
-### Không lạm dụng Specification tổng quát
+### Do Not Overuse Generic Specifications
 
-Một interface `findAll(Specification<T> specification)` có vẻ linh hoạt nhưng có thể khiến hợp đồng không còn diễn đạt nghiệp vụ. Nếu caller có thể kết hợp tùy ý mọi field, Repository trở thành một query engine và khó biết tiêu chí nào có ý nghĩa miền.
+An interface `findAll(Specification<T> specification)` looks flexible but can strip the contract of business expression. If callers can arbitrarily combine any fields, the Repository becomes a query engine and it becomes hard to see which criteria carry domain meaning.
 
-Hãy ưu tiên các method có tên miền rõ. Dùng specification khi điều kiện thực sự là khái niệm có thể tái sử dụng và có định nghĩa ổn định.
+Prefer methods with clear domain names. Use specifications when a condition is genuinely a reusable concept with a stable definition.
 
-## 9. Tách Repository aggregate và query service
+## 9. Separating Aggregate Repositories and Query Services
 
-Một hệ thống thường có cả thao tác tải aggregate để thay đổi và truy vấn dữ liệu để hiển thị. Hai mục tiêu này có thể cần hợp đồng khác nhau.
+A system often needs both loading aggregates for modification and querying data for display. These two goals may require different contracts.
 
 ```java
 public interface OrderRepository {
@@ -342,40 +342,40 @@ public interface OrderQueries {
 }
 ```
 
-`OrderRepository` trả aggregate để thực hiện hành vi miền. `OrderQueries` trả projection phục vụ đọc, có thể kết hợp nhiều bảng hoặc bounded context, có phân trang và sắp xếp.
+`OrderRepository` returns aggregates for executing domain behavior. `OrderQueries` returns projections for reading, potentially combining multiple tables or bounded contexts with pagination and sorting.
 
-### Vì sao query service có thể tốt hơn?
+### Why Can a Query Service Be Better?
 
-- Không phải tải toàn bộ aggregate chỉ để hiển thị vài trường.
-- Có thể tối ưu SQL cho màn hình, báo cáo và tìm kiếm toàn văn.
-- Có thể trả DTO/read model thay vì domain entity.
-- Không làm Repository của aggregate chứa hàng chục method truy vấn không liên quan đến thay đổi nghiệp vụ.
-- Có thể dùng CQRS ở mức đơn giản mà không bắt buộc tách database hoặc dùng Event Sourcing.
+- Avoids loading an entire aggregate just to display a few fields.
+- Enables optimizing SQL for screens, reports, and full-text search.
+- Can return DTOs/read models instead of domain entities.
+- Keeps the aggregate Repository from accumulating dozens of query methods unrelated to business mutations.
+- Allows lightweight CQRS without requiring separate databases or Event Sourcing.
 
-Nếu query cần dữ liệu từ nhiều bounded context, read model có thể được cập nhật từ integration event hoặc các nguồn dữ liệu được phép. Không nên để Repository của một context truy cập trực tiếp bảng nội bộ của context khác rồi gọi đó là một truy vấn miền.
+If a query needs data from multiple bounded contexts, the read model can be updated from integration events or authorized data sources. A Repository of one context should not directly query internal tables of another context and call that a domain query.
 
-### Phân trang và sắp xếp
+### Pagination and Sorting
 
-Với tập dữ liệu lớn, nên giới hạn số lượng trả về. `Page` có tổng số phần tử nhưng có thể yêu cầu truy vấn count bổ sung; `Slice` chỉ cần biết còn trang tiếp theo hay không; cursor/keyset pagination có thể ổn định và hiệu quả hơn trên tập dữ liệu thay đổi lớn.
+For large datasets, limit the number of returned items. `Page` includes total element counts but may require an extra count query; `Slice` only checks whether a next page exists; cursor/keyset pagination can be more stable and efficient on rapidly changing datasets.
 
-Thứ tự sắp xếp cần xác định rõ. Nếu nhiều bản ghi có cùng `createdAt`, nên thêm khóa phụ ổn định như ID để tránh phần tử bị lặp hoặc bỏ sót giữa các trang. Những chi tiết này thường thuộc query contract, không phải invariant của aggregate.
+Sort order must be explicitly defined. If multiple records share the same `createdAt`, add a stable secondary tie-breaker key such as ID to avoid duplicate or skipped items across pages. These details typically belong to the query contract, not aggregate invariants.
 
-Nếu muốn query port không phụ thuộc Spring Data, có thể định nghĩa kiểu `PageResult<T>` hoặc `SliceResult<T>` của ứng dụng thay vì trả trực tiếp `Page`/`Pageable` từ framework. Adapter chuyển đổi kiểu phân trang kỹ thuật sang kiểu kết quả mà application sở hữu.
+If you want the query port to stay independent of Spring Data, define application-owned types such as `PageResult<T>` or `SliceResult<T>` instead of returning framework `Page`/`Pageable` types directly. The adapter converts technical pagination types into application-owned result types.
 
-## 10. Không để lộ chi tiết persistence trong hợp đồng
+## 10. Do Not Leak Persistence Details into the Contract
 
-Repository contract nên dùng kiểu và khái niệm của bounded context. Tránh các kiểu chỉ có ý nghĩa với một công nghệ:
+Repository contracts should use types and concepts of the bounded context. Avoid types that only make sense to a specific technology:
 
 ```java
-// Không nên đưa các chi tiết này vào domain contract
+// Do not put these details into the domain contract
 Page<OrderEntity> findAll(Pageable pageable);
 List<OrderEntity> findByCriteria(CriteriaBuilder builder);
 Stream<OrderEntity> executeNativeQuery(String sql);
 ```
 
-Những kiểu này làm application hoặc domain phụ thuộc vào ORM, entity persistence và cấu trúc SQL. Nếu đổi công nghệ, nhiều lớp phía trên có thể phải thay đổi theo.
+These types make the application or domain depend on ORM, persistence entities, and SQL structure. If technologies change, many upper layers may have to change along with them.
 
-Hãy chuyển thành hợp đồng phù hợp với trách nhiệm:
+Transform them into contracts matching responsibilities:
 
 ```java
 public interface OrderQueries {
@@ -383,59 +383,59 @@ public interface OrderQueries {
 }
 ```
 
-Adapter có thể dùng Spring Data `Pageable`, JPA Criteria hoặc SQL nội bộ, rồi chuyển kết quả sang `Page<OrderSummary>` hoặc kiểu phân trang do ứng dụng định nghĩa. Caller chỉ thấy hợp đồng ổn định của mình.
+The adapter can use Spring Data `Pageable`, JPA Criteria, or internal SQL, then convert results into `Page<OrderSummary>` or an application-defined pagination type. Callers see only their own stable contract.
 
-### Tránh trả persistence entity
+### Avoid Returning Persistence Entities
 
-Không nên trả `OrderJpaEntity` từ Repository miền. Persistence entity có thể chứa lazy proxy, annotation, quan hệ hai chiều và trạng thái ORM. Hãy trả aggregate domain đã được khôi phục hợp lệ hoặc projection phù hợp.
+Do not return `OrderJpaEntity` from a domain Repository. Persistence entities may carry lazy proxies, annotations, bidirectional relationships, and ORM state. Return properly reconstituted domain aggregates or appropriate projections.
 
-## 11. Xử lý không tìm thấy, dữ liệu trùng và tiêu chí không hợp lệ
+## 11. Handling Not Found, Duplicate Data, and Invalid Criteria
 
-Các trường hợp này cần được phân biệt:
+These cases must be distinguished:
 
-- **Không có kết quả:** tiêu chí hợp lệ nhưng không có aggregate phù hợp.
-- **Tiêu chí sai:** tham số không đáp ứng định nghĩa, ví dụ khoảng ngày đảo ngược hoặc ID null.
-- **Dữ liệu vi phạm tính duy nhất:** hợp đồng kỳ vọng tối đa một kết quả nhưng persistence có nhiều bản ghi.
-- **Lỗi hạ tầng:** database không sẵn sàng hoặc truy vấn timeout.
-- **Không đủ quyền:** caller không được phép truy cập aggregate dù nó tồn tại.
+- **No results:** criteria are valid, but no aggregate matches.
+- **Invalid criteria:** parameters violate definitions, such as an inverted date range or null ID.
+- **Uniqueness violation:** the contract expects at most one result, yet persistence has multiple records.
+- **Infrastructure error:** the database is unavailable or a query times out.
+- **Insufficient permissions:** the caller is not authorized to access the aggregate even though it exists.
 
-Không nên gom tất cả thành `Optional.empty()` hoặc `null`. `Optional.empty()` thường phù hợp cho trường hợp không có kết quả hợp lệ; dữ liệu trùng hoặc lỗi hạ tầng cần được biểu diễn riêng để không che giấu lỗi hệ thống.
+Do not collapse all of these into `Optional.empty()` or `null`. `Optional.empty()` is typically appropriate for a valid empty result; duplicate data or infrastructure failures should be represented separately so system errors are not masked.
 
-### Ai chịu trách nhiệm báo lỗi không tìm thấy?
+### Who Is Responsible for Reporting Not Found?
 
-Repository có thể trả `Optional.empty()`. Application service biết use case cần gì:
+The Repository can return `Optional.empty()`. The application service knows what the use case requires:
 
-- Với `GetOrderDetails`, không có đơn có thể trở thành `OrderNotFound`.
-- Với `CreateSubscription`, không có subscription hiện tại có thể là điều kiện để tạo mới.
-- Với `CheckExistingRegistration`, không có kết quả có thể chỉ là `false`.
+- For `GetOrderDetails`, a missing order may become `OrderNotFound`.
+- For `CreateSubscription`, no current subscription may be the precondition for creating a new one.
+- For `CheckExistingRegistration`, no result may simply mean `false`.
 
-Đừng ép Repository quyết định ngữ nghĩa HTTP hoặc thông báo người dùng. Controller có thể ánh xạ lỗi use case thành HTTP 404, 409 hoặc mã phù hợp.
+Do not force the Repository to decide HTTP semantics or user-facing messages. Controllers can map use case errors to HTTP 404, 409, or appropriate codes.
 
-### existsBy không thay thế ràng buộc duy nhất
+### existsBy Does Not Replace Uniqueness Constraints
 
-Một luồng “kiểm tra chưa tồn tại rồi tạo mới” có thể gặp race condition: hai request cùng kiểm tra thấy chưa có, sau đó cùng tạo. `existsBy...` chỉ hữu ích để phản hồi sớm; nó không bảo vệ tính duy nhất dưới cập nhật đồng thời.
+A "check not exists then create" flow can suffer from race conditions: two requests both check and see nothing exists, then both create. `existsBy...` is useful only for early feedback; it does not protect uniqueness under concurrent updates.
 
-Nếu nghiệp vụ yêu cầu duy nhất, cần ràng buộc unique ở persistence và xử lý xung đột khi ghi. Nếu có thể, định danh hoặc reservation nên được tạo theo cách an toàn với cạnh tranh.
+If business rules require uniqueness, enforce unique constraints at persistence and handle write conflicts. Where possible, identifiers or reservations should be generated in a concurrency-safe manner.
 
-## 12. Tìm theo tiêu chí qua bounded context
+## 12. Criteria Lookup Across Bounded Contexts
 
-Repository thuộc một bounded context và chỉ nên truy cập mô hình mà context đó sở hữu. Nếu use case cần tìm dữ liệu do context khác sở hữu, hãy dùng hợp đồng tích hợp, API hoặc read model được phép.
+A Repository belongs to one bounded context and should only access models owned by that context. If a use case needs data owned by another context, use integration contracts, APIs, or authorized read models.
 
-Ví dụ, `OrderRepository` không nên tự join trực tiếp bảng `BillingAccount` nội bộ của Kế toán chỉ để tìm các đơn có tài khoản thanh toán đang hoạt động. Tùy yêu cầu, có thể:
+For example, `OrderRepository` should not directly join Accounting's internal `BillingAccount` table just to find orders with active billing accounts. Depending on requirements, you can:
 
-- Gọi `BillingAccountProvider` hoặc application port để lấy trạng thái có thẩm quyền.
-- Tiêu thụ integration event để duy trì một projection cục bộ.
-- Tạo query service kết hợp dữ liệu đã được công bố và chấp nhận độ trễ tương ứng.
+- Call `BillingAccountProvider` or an application port to obtain authoritative status.
+- Consume integration events to maintain a local projection.
+- Build a query service combining published data while accepting the corresponding latency.
 
-Nếu cần quyết định có hậu quả nghiệp vụ ngay lập tức, không nên dùng một projection có thể trễ mà không có bước xác nhận với context sở hữu.
+If a decision has immediate business consequences, do not rely on a potentially stale projection without a confirmation step with the owning context.
 
-## 13. Ví dụ xuyên suốt: tìm subscription hiện hành và tìm đơn để hiển thị
+## 13. End-to-End Example: Finding Current Subscriptions and Searching Orders for Display
 
-Giả sử hệ thống quản lý thuê bao. Một khách hàng có thể có nhiều subscription theo sản phẩm, nhưng chỉ được có tối đa một subscription hiện hành cho mỗi cặp khách hàng/sản phẩm tại một thời điểm.
+Suppose a subscription management system exists. A customer may have multiple subscriptions per product, but at most one current subscription per customer/product pair at any given point in time.
 
-### Tìm subscription cho một quyết định nghiệp vụ
+### Finding a Subscription for a Business Decision
 
-Use case gia hạn cần tìm subscription hiện hành tại thời điểm xử lý:
+The renewal use case needs to find the current subscription at processing time:
 
 ```java
 public interface SubscriptionRepository {
@@ -447,16 +447,16 @@ public interface SubscriptionRepository {
 }
 ```
 
-Hợp đồng có nghĩa:
+Contract semantics:
 
-- Trả `Optional.empty()` nếu không có subscription hiện hành.
-- Trả một aggregate nếu có đúng một.
-- Nếu có nhiều aggregate cùng thỏa điều kiện duy nhất, đó là lỗi toàn vẹn dữ liệu cần phát hiện.
-- `at` là thời điểm nghiệp vụ được dùng để đánh giá hiệu lực, không phải thời điểm database tự chọn.
+- Returns `Optional.empty()` if there is no current subscription.
+- Returns one aggregate if exactly one exists.
+- If multiple aggregates satisfy the uniqueness condition, that is a data integrity error to be detected.
+- `at` is the business point in time used to evaluate validity, not a timestamp chosen implicitly by the database.
 
-Adapter có thể truy vấn theo `valid_from <= at` và `valid_to > at`, nhưng cách lưu cột không xuất hiện trong hợp đồng. Nếu quy tắc bao gồm ngày kết thúc, biểu thức và tên tham số phải được điều chỉnh tương ứng.
+The adapter might query `valid_from <= at` and `valid_to > at`, but column storage does not appear in the contract. If rules include the end date, the expression and parameter names must be adjusted accordingly.
 
-Application service có thể dùng kết quả:
+The application service can use the result:
 
 ```java
 Subscription subscription = subscriptions
@@ -467,11 +467,11 @@ subscription.requestRenewal(decisionTime);
 subscriptions.save(subscription);
 ```
 
-Aggregate `Subscription` tự kiểm tra có thể gia hạn hay không. Repository chỉ tìm đúng aggregate theo tiêu chí.
+The `Subscription` aggregate itself checks whether renewal is allowed. The Repository simply locates the right aggregate by criteria.
 
-### Tìm đơn cho màn hình quản trị
+### Searching Orders for an Admin Screen
 
-Màn hình quản trị cần tìm các đơn của một khách hàng, lọc theo nhiều trạng thái, khoảng ngày và phân trang. Đây là query service:
+An admin screen needs to search orders for a customer, filtering by multiple statuses, date ranges, and pagination. This is a query service:
 
 ```java
 public interface OrderQueries {
@@ -479,86 +479,86 @@ public interface OrderQueries {
 }
 ```
 
-`OrderSummary` chỉ chứa dữ liệu cần hiển thị. Adapter có thể tối ưu truy vấn bằng index, join và projection. Kết quả không được dùng để sửa trạng thái đơn trực tiếp; nếu nhân viên chọn xác nhận một đơn, application cần tải aggregate qua `OrderRepository` và gọi `order.confirm()`.
+`OrderSummary` contains only display data. The adapter can optimize queries with indexes, joins, and projections. Results must not be used to modify order status directly; if staff choose to confirm an order, the application must load the aggregate via `OrderRepository` and call `order.confirm()`.
 
-## 14. Kiểm thử hợp đồng Repository
+## 14. Testing Repository Contracts
 
-Repository interface cần được kiểm tra thông qua các test cho adapter và use case.
+Repository interfaces should be verified through adapter and use case tests.
 
-### Kiểm thử adapter
+### Adapter Testing
 
-- Tìm đúng aggregate theo ID.
-- Trả empty khi không tồn tại.
-- Tìm theo natural key đã chuẩn hóa.
-- Áp dụng đúng biên thời gian và trạng thái.
-- Phát hiện dữ liệu trùng khi hợp đồng kỳ vọng duy nhất.
-- Khôi phục aggregate với invariant hợp lệ.
-- Lưu aggregate và đọc lại được các thay đổi.
-- Không trả persistence entity hoặc lazy proxy ra ngoài adapter.
+- Finds the exact aggregate by ID.
+- Returns empty when absent.
+- Finds by normalized natural key.
+- Applies time boundaries and status filters accurately.
+- Detects duplicate data when the contract expects uniqueness.
+- Reconstitutes aggregates with valid invariants.
+- Saves aggregates and reads back changes.
+- Does not leak persistence entities or lazy proxies outside the adapter.
 
-### Kiểm thử application
+### Application Testing
 
-- Không tìm thấy được chuyển thành kết quả use case phù hợp.
-- Khi tìm thấy, use case gọi đúng hành vi aggregate.
-- Caller không có quyền không thể thao tác chỉ bằng cách biết ID.
-- Kết quả tìm nhiều phần tử có thứ tự và phân trang đúng theo hợp đồng.
-- Lỗi persistence hoặc timeout được phân biệt với không tìm thấy.
+- Not found is translated into the appropriate use case outcome.
+- When found, the use case invokes the right aggregate behavior.
+- Unauthorized callers cannot operate merely by knowing an ID.
+- Multi-item lookup results have correct ordering and pagination per the contract.
+- Persistence errors or timeouts are distinguished from not found.
 
-### Kiểm thử tính duy nhất dưới cạnh tranh
+### Testing Uniqueness Under Concurrency
 
-Với tiêu chí cần duy nhất, nên có kiểm thử tích hợp xác nhận unique constraint thực sự bảo vệ dữ liệu khi hai thao tác tạo/cập nhật đồng thời. Một unit test cho `existsBy...` không thể chứng minh điều đó.
+For criteria requiring uniqueness, integration tests should confirm that unique constraints genuinely protect data when two create/update operations run concurrently. A unit test for `existsBy...` cannot prove that.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-- **Một method `findByCriteria` chung cho mọi thứ:** không nói tiêu chí có ý nghĩa gì và biến Repository thành query engine.
-- **Dùng chuỗi hoặc UUID không kiểu cho mọi ID:** dễ truyền nhầm định danh giữa các aggregate.
-- **Trả `null`:** caller phải tự đoán trường hợp không có kết quả và dễ phát sinh NullPointerException.
-- **Trả List dù chỉ được phép có một kết quả:** dữ liệu trùng bị che giấu hoặc caller tùy tiện lấy phần tử đầu.
-- **Dùng `findFirst` để che lỗi duy nhất:** thứ tự database không bảo đảm và vi phạm dữ liệu không được phát hiện.
-- **Tên method dựa trên tên cột:** hợp đồng rò rỉ schema và khó thay đổi persistence.
-- **Đưa `Pageable`, JPA Specification hoặc SQL vào domain:** tầng nghiệp vụ phụ thuộc framework.
-- **Dùng Repository aggregate cho mọi báo cáo:** tải quá nhiều object và làm interface phình to.
-- **Trả persistence entity:** lazy loading và chi tiết ORM lan ra ngoài infrastructure.
-- **Dùng `existsBy` để bảo vệ duy nhất:** có race condition khi nhiều request cùng tạo.
-- **Không định nghĩa biên thời gian và timezone:** kết quả khác nhau giữa các adapter hoặc môi trường.
-- **Truy vấn trực tiếp dữ liệu context khác:** phá quyền sở hữu và làm mô hình phụ thuộc cấu trúc nội bộ.
-- **Nhầm không tìm thấy với không đủ quyền:** có thể làm lộ sự tồn tại của dữ liệu hoặc tạo lỗi bảo mật.
+- **A single generic `findByCriteria` method for everything:** obscures what criteria mean and turns the Repository into a query engine.
+- **Using untyped strings or UUIDs for all IDs:** makes it easy to mix up identifiers across aggregates.
+- **Returning `null`:** forces callers to guess the absent case and invites `NullPointerException`.
+- **Returning `List` when only one result is allowed:** hides duplicate data or lets callers arbitrarily pick the first element.
+- **Using `findFirst` to hide uniqueness violations:** database order is not guaranteed and data violations go undetected.
+- **Naming methods after column names:** leaks schema into the contract and makes persistence hard to evolve.
+- **Putting `Pageable`, JPA Specification, or SQL in the domain:** ties the business layer to frameworks.
+- **Using aggregate Repositories for all reports:** loads too many objects and bloats the interface.
+- **Returning persistence entities:** leaks lazy loading and ORM details outside infrastructure.
+- **Using `existsBy` to enforce uniqueness:** introduces race conditions when multiple requests create concurrently.
+- **Failing to define time boundaries and timezones:** produces inconsistent results across adapters or environments.
+- **Querying another context's data directly:** violates ownership and couples the model to internal structures.
+- **Confusing not found with unauthorized:** can leak resource existence or create security vulnerabilities.
 
-## 16. Quy trình thiết kế một hợp đồng tìm kiếm
+## 16. Process for Designing a Lookup Contract
 
-Khi cần thêm một phương thức tìm kiếm, hãy thực hiện theo các bước:
+When adding a lookup method, follow these steps:
 
-1. **Xác định mục tiêu caller:** cần tải aggregate để thay đổi hay chỉ cần dữ liệu để đọc?
-2. **Phân loại câu hỏi:** tìm đúng một aggregate theo identity, tìm theo natural key, tìm theo tiêu chí nghiệp vụ hay truy vấn hiển thị?
-3. **Xác nhận ngữ nghĩa:** định nghĩa thuật ngữ, phạm vi, thời điểm, trạng thái và quy tắc chuẩn hóa.
-4. **Xác định cardinality:** không/có một, chính xác một, nhiều hay chỉ cần biết có tồn tại.
-5. **Chọn kiểu tham số:** ID/value object, tham số miền hoặc criteria object có tên.
-6. **Chọn kiểu kết quả:** `Optional`, aggregate, list, page, projection hoặc boolean theo đúng nhu cầu.
-7. **Đặt tên theo nghiệp vụ:** không đưa tên cột, bảng hoặc câu SQL vào hợp đồng.
-8. **Xác định quyền sở hữu:** dữ liệu thuộc bounded context nào và nguồn nào có thẩm quyền?
-9. **Định nghĩa lỗi:** không tìm thấy, tiêu chí sai, dữ liệu trùng, không đủ quyền và lỗi hạ tầng phải phân biệt.
-10. **Kiểm tra tính duy nhất và cạnh tranh:** dùng constraint hoặc cơ chế ghi an toàn nếu nghiệp vụ yêu cầu.
-11. **Tách query phức tạp:** dùng query service/read model khi cần projection, join, phân trang hoặc báo cáo.
-12. **Viết test hợp đồng:** xác nhận adapter giữ đúng ý nghĩa và use case xử lý đúng kết quả.
+1. **Identify caller intent:** does it need to load an aggregate for mutation or merely read data?
+2. **Classify the question:** finding one specific aggregate by identity, finding by natural key, finding by business criteria, or querying for display?
+3. **Confirm semantics:** define terms, scope, timestamps, statuses, and normalization rules.
+4. **Determine cardinality:** zero/one, exactly one, many, or existence check only.
+5. **Choose parameter types:** ID/value objects, domain parameters, or a named criteria object.
+6. **Choose return type:** `Optional`, aggregate, list, page, projection, or boolean as appropriate.
+7. **Name in business terms:** do not put column names, table names, or SQL into the contract.
+8. **Identify ownership:** which bounded context owns the data and which source is authoritative?
+9. **Define error cases:** distinguish not found, invalid criteria, duplicate data, unauthorized access, and infrastructure errors.
+10. **Check uniqueness and concurrency:** use constraints or safe write mechanisms if business rules require it.
+11. **Separate complex queries:** use query services/read models when projections, joins, pagination, or reporting are needed.
+12. **Write contract tests:** verify the adapter preserves semantics and the use case handles outcomes properly.
 
-## Checklist rà soát
+## Review Checklist
 
-- [ ] Repository được thiết kế quanh aggregate root.
-- [ ] Tìm theo ID dùng kiểu định danh rõ ràng.
-- [ ] Natural key có quy tắc duy nhất và phạm vi rõ.
-- [ ] Tiêu chí tìm kiếm có định nghĩa nghiệp vụ được xác nhận.
-- [ ] Kiểu trả về phản ánh đúng cardinality.
-- [ ] Không dùng `null` hoặc `findFirst` để che trường hợp bất thường.
-- [ ] Tên phương thức diễn đạt ý nghĩa miền, không lộ tên cột.
-- [ ] Criteria object bất biến và kiểm tra các điều kiện cấu trúc cần thiết.
-- [ ] Biên thời gian, trạng thái, timezone và chuẩn hóa đã rõ.
-- [ ] Query báo cáo/hiển thị được tách khỏi Repository aggregate khi phù hợp.
-- [ ] Không đưa kiểu ORM, SQL hoặc persistence entity vào hợp đồng.
-- [ ] Dữ liệu của bounded context khác được truy cập qua hợp đồng được phép.
-- [ ] Quy tắc duy nhất được bảo vệ ở persistence khi có cập nhật đồng thời.
-- [ ] Không tìm thấy, lỗi dữ liệu, quyền truy cập và lỗi hạ tầng được phân biệt.
-- [ ] Adapter và use case có kiểm thử phù hợp.
+- [ ] Repository is designed around the aggregate root.
+- [ ] ID lookups use explicit identifier types.
+- [ ] Natural keys have clear uniqueness rules and scopes.
+- [ ] Lookup criteria have confirmed business definitions.
+- [ ] Return types reflect the true cardinality.
+- [ ] `null` or `findFirst` are not used to mask abnormal cases.
+- [ ] Method names express domain meaning without leaking column names.
+- [ ] Criteria objects are immutable and validate necessary structural invariants.
+- [ ] Time boundaries, statuses, timezones, and normalization are clear.
+- [ ] Reporting/display queries are separated from aggregate Repositories when appropriate.
+- [ ] ORM types, SQL, or persistence entities are excluded from the contract.
+- [ ] Data from other bounded contexts is accessed through authorized contracts.
+- [ ] Uniqueness rules are enforced at persistence under concurrent updates.
+- [ ] Not found, data integrity errors, access permissions, and infrastructure errors are distinguished.
+- [ ] Adapters and use cases have appropriate tests.
 
-## Kết luận
+## Conclusion
 
-Hợp đồng Repository nên diễn đạt rõ hai câu hỏi: cần lấy aggregate nào theo định danh, hay cần aggregate nào thỏa một tiêu chí nghiệp vụ đã được định nghĩa? Tìm theo identity thường trả về không hoặc một aggregate; tìm theo tiêu chí phải thể hiện rõ cardinality, thời điểm, trạng thái và quy tắc duy nhất. Khi nhu cầu chủ yếu là hiển thị, tìm kiếm linh hoạt hoặc báo cáo, query service/read model giúp giữ Repository tập trung vào aggregate root. Đặt tên theo ngôn ngữ miền, chọn kiểu kết quả chính xác và giữ chi tiết persistence trong adapter sẽ giúp hợp đồng ổn định, dễ kiểm thử và bảo vệ ranh giới của bounded context.
+A Repository contract should clearly answer two questions: which specific aggregate is needed by identity, or which aggregates satisfy a defined business criterion? Identity lookups typically return zero or one aggregate; criteria lookups must clarify cardinality, point in time, statuses, and uniqueness rules. When the primary need is display, flexible search, or reporting, query services/read models keep Repositories focused on aggregate roots. Naming in domain language, choosing exact return types, and keeping persistence details inside adapters keep contracts stable, testable, and protective of bounded context boundaries.

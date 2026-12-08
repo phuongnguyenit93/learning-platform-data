@@ -1,26 +1,26 @@
-# Virtual thread trong tác vụ nghiệp vụ và giới hạn đối với EventLoop
+# Virtual Threads in Business Tasks and Limits Relative to the EventLoop
 
-## 1. Bài toán và mục tiêu
+## 1. Problem and goal
 
-Trong module **RUNTIME_NETWORK_ENGINE_NETTY**, chúng ta xây dựng client/server mạng bất đồng bộ bằng `EventLoop`, `Channel` và `ChannelPipeline`; xử lý TCP/UDP, codec, `ByteBuf`, reference counting, backpressure, TLS và kiểm thử bằng `EmbeddedChannel`. Một đặc điểm nền tảng của Netty là **một EventLoop có thể phục vụ nhiều kết nối**, vì vậy tác vụ blocking trên EventLoop có thể làm chậm hàng loạt kết nối.
+In the **RUNTIME_NETWORK_ENGINE_NETTY** module, we build asynchronous network clients/servers with `EventLoop`, `Channel`, and `ChannelPipeline`; handling TCP/UDP, codecs, `ByteBuf`, reference counting, backpressure, TLS, and testing with `EmbeddedChannel`. A foundational characteristic of Netty is that **one EventLoop can serve many connections**, so blocking tasks on the EventLoop can slow down numerous connections simultaneously.
 
-Java 21 đưa **virtual thread** vào nền tảng Java như một tính năng chính thức (JEP 444). Virtual thread cho phép viết mã nghiệp vụ theo phong cách đồng bộ, trực quan, đồng thời giảm chi phí phải dành riêng một platform thread cho nhiều tác vụ đang **chờ I/O**. Điều này đặc biệt hữu ích khi hệ thống vẫn phải dùng JDBC, SDK HTTP đồng bộ hoặc thư viện blocking.
+Java 21 introduced **virtual threads** to the Java platform as an official feature (JEP 444). Virtual threads enable writing business code in a straightforward synchronous style while reducing the cost of dedicating a platform thread to many tasks **waiting on I/O**. This is especially useful when systems still rely on JDBC, synchronous HTTP SDKs, or blocking libraries.
 
-Tuy nhiên, virtual thread **không tự biến callback EventLoop thành non-blocking**, cũng không thay thế chính sách giới hạn tải. Đối với Netty, mô hình thực dụng là:
+However, virtual threads **do not automatically turn EventLoop callbacks non-blocking**, nor do they replace load-limiting policies. For Netty, the pragmatic model is:
 
-- EventLoop nhận, giải mã và kiểm tra yêu cầu nhanh.
-- Tác vụ nghiệp vụ có thể chờ được đưa sang virtual thread.
-- Kết quả quay về đúng `Channel`/stream thông qua callback hoặc tác vụ chạy trên ngữ cảnh thích hợp.
-- Ứng dụng giới hạn số tác vụ được nhận, số kết quả đang chờ, kích thước response và áp lực ghi.
-- Khi Channel đóng, request hết hạn hoặc hệ thống shutdown, kết quả đến muộn được xử lý theo chính sách.
+- The EventLoop receives, decodes, and performs fast request validation.
+- Potentially waiting business tasks are offloaded to virtual threads.
+- Results return to the right `Channel`/stream via callbacks or tasks executed in the proper context.
+- The application bounds accepted tasks, pending results, response sizes, and write pressure.
+- When a Channel closes, requests expire, or the system shuts down, late results are handled per policy.
 
-Sau bài học, bạn cần phân biệt được virtual thread với platform thread, hiểu giới hạn của EventLoop, triển khai offload đúng cách trong Netty và kiểm tra hệ thống dưới tải thay vì chỉ dựa trên số lượng thread tạo được.
+After this lesson, you should be able to distinguish virtual threads from platform threads, understand EventLoop limits, implement offloading properly in Netty, and test the system under load rather than judging solely by how many threads can be created.
 
-## 2. EventLoop, platform thread và virtual thread
+## 2. EventLoop, platform threads, and virtual threads
 
-### 2.1. Vì sao EventLoop không nên chờ blocking?
+### 2.1. Why should the EventLoop not wait on blocking calls?
 
-Một `NioEventLoop` thường chạy trên một platform thread và lặp lại công việc I/O, sự kiện Channel, scheduled task và callback. Một EventLoop có thể phụ trách nhiều Channel.
+A `NioEventLoop` typically runs on one platform thread and loops over I/O work, Channel events, scheduled tasks, and callbacks. One EventLoop can manage many Channels.
 
 ```text
                   NioEventLoop (platform thread)
@@ -28,65 +28,65 @@ Một `NioEventLoop` thường chạy trên một platform thread và lặp lạ
          ┌──────────┼──────────┐
          ▼          ▼          ▼
       Channel A  Channel B  Channel C
-       đọc TCP    ghi TCP   TLS handshake
+      TCP read   TCP write  TLS handshake
          │
-         └── channelRead0() chờ JDBC 400 ms
+         └── channelRead0() waits 400 ms on JDBC
                    │
-                   └── Những Channel cùng EventLoop bị ảnh hưởng
+                   └── All Channels on same EventLoop are affected
 ```
 
-Nếu `channelRead0()` gọi `Thread.sleep(...)`, `Future.get()`, JDBC đồng bộ hoặc I/O mạng blocking, thread đang chạy EventLoop bị giữ lại. Trong khoảng đó EventLoop khó xử lý những sự kiện khác đúng hạn. Hệ quả có thể là tăng latency, chậm flush, timeout TLS, mất nhịp heartbeat hoặc tích tụ `ByteBuf`.
+If `channelRead0()` calls `Thread.sleep(...)`, `Future.get()`, synchronous JDBC, or blocking network I/O, the thread running the EventLoop is held. During that interval, the EventLoop cannot handle other events promptly. Consequences include higher latency, delayed flushes, TLS timeouts, missed heartbeats, or `ByteBuf` accumulation.
 
-Lỗi không nằm ở cú pháp đồng bộ, mà ở **việc chờ trong đúng thread cần tiến hành I/O cho nhiều kết nối**.
+The bug is not synchronous syntax itself, but **waiting on the exact thread responsible for advancing I/O across many connections**.
 
-### 2.2. Virtual thread là gì?
+### 2.2. What is a virtual thread?
 
-Virtual thread là `java.lang.Thread` do JVM quản lý với chi phí nhỏ hơn platform thread trong nhiều tình huống. Khi virtual thread thực hiện **thao tác blocking được JVM hỗ trợ**, JVM thường có thể tạm dừng virtual thread và nhường platform thread đang chạy nó (carrier) cho công việc khác. Khi I/O sẵn sàng, virtual thread được lên lịch chạy tiếp.
+A virtual thread is a JVM-managed `java.lang.Thread` with lower overhead than a platform thread in many scenarios. When a virtual thread executes a **JVM-supported blocking operation**, the JVM can typically park the virtual thread and yield its underlying platform thread (carrier) to other work. Once I/O is ready, the virtual thread is scheduled to resume.
 
 ```text
 Platform thread / carrier pool
       │             │
-      ├── VT-1: query DB → park (đang chờ)
-      ├── VT-2: gọi API → park (đang chờ)
-      ├── VT-3: xử lý ngắn → chạy
-      └── VT-4: chờ tiếp → park
+      ├── VT-1: query DB → park (waiting)
+      ├── VT-2: call API → park (waiting)
+      ├── VT-3: short work → running
+      └── VT-4: wait again → park
 ```
 
-Virtual thread vẫn có call stack, exception, `ThreadLocal` và cách lập trình gần giống thread truyền thống. Nó phù hợp với **task-per-request**, nhất là tác vụ có nhiều thời gian chờ.
+Virtual threads still have call stacks, exceptions, `ThreadLocal`, and programming semantics close to traditional threads. They suit **task-per-request** workloads, especially those with substantial waiting time.
 
-Nhưng virtual thread không làm CPU chạy nhanh hơn. Một phép nén 500 ms CPU vẫn tiêu tốn năng lực CPU tương ứng; tạo thêm 100.000 virtual thread chạy CPU không tạo thêm lõi xử lý.
+Yet virtual threads do not make CPUs run faster. A 500 ms CPU compression task still consumes the same CPU capacity; spawning 100,000 CPU-bound virtual threads creates zero extra CPU cores.
 
-### 2.3. Bảng so sánh trong ứng dụng Netty
+### 2.3. Comparison table in a Netty application
 
-| Thuộc tính | Netty EventLoop | Platform worker thread | Virtual worker thread |
+| Property | Netty EventLoop | Platform worker thread | Virtual worker thread |
 |---|---|---|---|
-| Vai trò chính | Quản lý nhiều kết nối I/O bất đồng bộ | Chạy tác vụ trong pool hữu hạn | Chạy một tác vụ kiểu blocking theo luồng nhẹ |
-| Chờ I/O đồng bộ | Cần tránh | Có thể, nhưng chiếm một OS thread | Có thể hiệu quả nếu thao tác hỗ trợ parking/unmount |
-| CPU-bound kéo dài | Cần tránh | Có thể với pool sizing thích hợp | Không tăng năng lực CPU; vẫn cần giới hạn |
-| Số lượng | Thường tương ứng quy mô CPU/I/O | Hữu hạn, theo policy | Có thể nhiều, nhưng không được nhận việc vô hạn |
-| State theo Channel | Vị trí thích hợp để tuần tự hóa | Cần phối hợp/đồng bộ | Cần chuyển kết quả về nơi quản lý state |
-| Backpressure | Qua writability, read control, protocol | Do ứng dụng cấu hình | Do ứng dụng cấu hình; VT không tự tạo backpressure |
+| Primary role | Manages many async I/O connections | Runs tasks in a bounded pool | Runs one blocking-style task on a lightweight thread |
+| Synchronous I/O wait | Avoid | Possible, but ties up an OS thread | Efficient if operation supports parking/unmounting |
+| Long CPU-bound work | Avoid | Suitable with proper pool sizing | Adds no CPU capacity; still requires limits |
+| Count | Typically proportional to CPU/I/O scale | Bounded per policy | Can be numerous, yet must not admit unbounded work |
+| Per-Channel state | Ideal place to serialize | Needs coordination/synchronization | Must return results to state-owning context |
+| Backpressure | Via writability, read control, protocol | Application-configured | Application-configured; VTs do not create backpressure |
 
-**Ý cần nhớ:** Netty đã sử dụng I/O không chặn thông qua event-driven model. Virtual thread phát huy giá trị ở **phần nghiệp vụ phụ thuộc API blocking**, không nhất thiết ở chính cơ chế socket I/O của Netty.
+**Key takeaway:** Netty already uses non-blocking I/O via its event-driven model. Virtual threads deliver value in **business logic that depends on blocking APIs**, not in replacing Netty's own socket I/O engine.
 
-## 3. Ngữ cảnh thực thi nào nên chạy công việc gì?
+## 3. Which execution context should run which work?
 
-Một đường xử lý request có thể có các giai đoạn:
+A request-processing pipeline can contain these stages:
 
-| Công việc | Ngữ cảnh nên cân nhắc | Vì sao |
+| Work | Context to consider | Why |
 |---|---|---|
-| Nhận socket bytes, TLS unwrap, decode frame | Netty EventLoop | Đây là công việc của I/O pipeline |
-| Kiểm tra cú pháp ngắn, giới hạn kích thước, request ID | EventLoop | Ít CPU, cần thao tác nhanh với state kết nối |
-| JDBC blocking, gọi HTTP client đồng bộ, chờ SDK | Virtual thread hoặc worker phù hợp | Có thể chờ lâu mà không giữ platform thread riêng nếu thư viện/JVM hỗ trợ |
-| Mã hóa ảnh, tính toán mật mã nặng, xử lý CPU dài | CPU pool hữu hạn | Virtual thread không thay đổi số lõi CPU |
-| Tạo phản hồi nhỏ, kiểm tra Channel còn sống | Channel EventLoop | Dễ bảo toàn state và thứ tự |
-| Ghi/flush response về pipeline | Netty outbound trên đúng Channel | Đảm bảo đi qua encoder/TLS đúng vị trí |
-| Quan sát kết quả ghi | `ChannelFuture` listener | Ghi bất đồng bộ; không block để đợi |
-| Cleanup timeout và Channel lifecycle | EventLoop/tầng quản lý request | Tránh race và gửi response sau khi đã hủy |
+| Reading socket bytes, TLS unwrap, frame decoding | Netty EventLoop | Core I/O pipeline work |
+| Short syntax validation, size caps, request ID checks | EventLoop | Low CPU, needs fast access to connection state |
+| Blocking JDBC, sync HTTP calls, waiting on SDKs | Virtual thread or suitable worker | Can wait long without pinning a dedicated OS thread if supported by library/JVM |
+| Image encoding, heavy cryptography, long CPU work | Bounded CPU pool | Virtual threads do not increase CPU core count |
+| Building small replies, checking Channel liveness | Channel EventLoop | Easy to preserve state and ordering |
+| Writing/flushing responses into pipeline | Netty outbound on right Channel | Ensures traversal through encoders/TLS in proper order |
+| Observing write outcomes | `ChannelFuture` listener | Asynchronous write; never block waiting |
+| Timeout cleanup and Channel lifecycle | EventLoop/request-management layer | Prevents races and sending responses after cancellation |
 
-Nguyên tắc thực hiện: **công việc có thể blocking đi ra ngoài EventLoop; việc điều khiển state của một Channel quay lại EventLoop**.
+Execution principle: **potentially blocking work leaves the EventLoop; Channel state control returns to the EventLoop**.
 
-### 3.1. Sơ đồ xử lý đề xuất
+### 3.1. Recommended processing diagram
 
 ```mermaid
 sequenceDiagram
@@ -97,24 +97,24 @@ sequenceDiagram
     Client->>EL: Request bytes
     Note over EL: Decoder, validate, bounded admission
     EL->>VT: executor.execute(task)
-    Note over EL: Tiếp tục I/O cho các Channel
+    Note over EL: Continue I/O for Channels
     VT->>DB: JDBC query
-    Note over VT: Park khi chờ I/O (nếu được hỗ trợ)
+    Note over VT: Park on I/O wait (if supported)
     DB-->>VT: Business result
     Note over VT: Release business permit
     VT->>EL: channel.eventLoop().execute(callback)
-    Note over EL: Kiểm tra Channel/state/backpressure
-    EL-->>Client: writeAndFlush(response) qua pipeline
-    Note over EL: Theo dõi ChannelFuture
+    Note over EL: Check Channel/state/backpressure
+    EL-->>Client: writeAndFlush(response) via pipeline
+    Note over EL: Observe ChannelFuture
 ```
 
-Mũi tên từ virtual thread về EventLoop là thao tác **lập lịch callback**, không phải chờ đồng bộ. Kết quả có thể đến sau khi client đã đóng kết nối, nên callback phải kiểm tra trạng thái ở thời điểm ghi.
+The arrow from virtual thread back to EventLoop is a **callback scheduling** operation, not a synchronous wait. Results can arrive after the client closes the connection, so the callback must check state at write time.
 
-## 4. Khởi tạo và sử dụng virtual thread trong Java 21+
+## 4. Creating and using virtual threads in Java 21+
 
-Virtual thread là API của Java, không phải tính năng riêng của Netty. Hai cách phổ biến:
+Virtual threads are a Java API, not a Netty-specific feature. Two common ways:
 
-### 4.1. Tạo một virtual thread cho một công việc nhỏ
+### 4.1. Starting a virtual thread for a small task
 
 ```java
 Thread task = Thread.startVirtualThread(() -> {
@@ -123,9 +123,9 @@ Thread task = Thread.startVirtualThread(() -> {
 });
 ```
 
-`Thread.startVirtualThread(...)` tạo và bắt đầu một virtual thread. Đoạn mã chỉ minh họa API; trong Netty, việc gọi `System.out.println` trên đường nóng, không giới hạn số task hoặc không xử lý exception không phải kiến trúc sản xuất.
+`Thread.startVirtualThread(...)` creates and starts a virtual thread. This snippet only demonstrates the API; in Netty, calling `System.out.println` on the hot path, leaving task count unbounded, or omitting exception handling is not production architecture.
 
-### 4.2. Dùng ExecutorService theo mô hình mỗi tác vụ một virtual thread
+### 4.2. Using an ExecutorService with one virtual thread per task
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -135,90 +135,90 @@ ExecutorService businessTasks =
         Executors.newVirtualThreadPerTaskExecutor();
 
 businessTasks.execute(() -> {
-    // Có thể chạy JDBC/SDK blocking đã được lựa chọn cẩn thận.
+    // Can run carefully chosen blocking JDBC/SDK calls.
     processBusinessRequest();
 });
 ```
 
-Executor này tạo virtual thread mới cho từng task được nhận. Nó khác với `Executors.newFixedThreadPool(n)`: tham số giới hạn số worker **không tồn tại** trong `newVirtualThreadPerTaskExecutor()`. Vì thế, nếu 100.000 request đến cùng lúc và cứ gọi `execute(...)`, ứng dụng có thể tạo 100.000 tác vụ và gây quá tải database, connection pool, memory hoặc downstream.
+This executor creates a new virtual thread for each admitted task. Unlike `Executors.newFixedThreadPool(n)`, there is **no worker-count cap parameter** on `newVirtualThreadPerTaskExecutor()`. Thus, if 100,000 requests arrive simultaneously and you blindly call `execute(...)`, the app spawns 100,000 tasks and can overwhelm databases, connection pools, memory, or downstream services.
 
-**Không dùng số virtual thread làm cơ chế giới hạn tải.** Hãy giới hạn việc nhận công việc bằng semaphore, bounded queue, credit, rate limiter, số request in-flight hoặc chính sách reject.
+**Never use virtual thread count as a load-limiting mechanism.** Bound task admission with semaphores, bounded queues, credits, rate limiters, max in-flight limits, or rejection policies.
 
-### 4.3. Vòng đời executor
+### 4.3. Executor lifecycle
 
-Tạo executor ở vòng đời ứng dụng/service và dùng chung giữa nhiều Channel. Khi shutdown, cần:
+Create the executor at the application/service lifecycle and share it across Channels. On shutdown:
 
-1. Ngừng nhận request mới.
-2. Đặt thời hạn drain/cancel task còn lại.
-3. Đóng Channel theo đúng giao thức.
-4. Shutdown executor và tài nguyên downstream.
+1. Stop accepting new requests.
+2. Enforce a deadline to drain/cancel remaining tasks.
+3. Close Channels cleanly per protocol.
+4. Shut down executors and downstream resources.
 
-Trên Java 21+, `ExecutorService.close()` có thể **chờ các tác vụ còn chạy kết thúc**. Không gọi `close()` hoặc `awaitTermination()` ngay trong EventLoop. Việc shutdown/đợi nên được điều phối bởi luồng quản lý vòng đời ứng dụng.
+On Java 21+, `ExecutorService.close()` can **wait for running tasks to finish**. Never call `close()` or `awaitTermination()` directly on the EventLoop. Shutdown/waiting must be orchestrated by the application lifecycle thread.
 
-## 5. Vì sao không thay Netty EventLoop bằng virtual thread?
+## 5. Why not replace Netty's EventLoop with virtual threads?
 
-Netty `EventLoop` điều phối readiness của socket, event dispatch, handler pipeline và scheduler trong một mô hình có tính nhất quán rõ. Virtual thread là một **đơn vị chạy tác vụ** theo API Java; hai cơ chế giải quyết những bài toán khác nhau.
+Netty's `EventLoop` coordinates socket readiness, event dispatch, handler pipelines, and schedulers within a cohesive model. A virtual thread is a **task execution unit** in Java's API; the two solve different problems.
 
-Không nên thực hiện các suy luận sau:
+Avoid these flawed lines of reasoning:
 
-- "Virtual thread nhẹ nên có thể `Thread.sleep(...)` trong `channelRead0()`." Callback vẫn đang chạy trên **EventLoop hiện tại**, không tự chuyển thành virtual thread.
-- "Chỉ cần `Thread.ofVirtual()` cho toàn bộ EventLoopGroup." Cách này không tự biến pipeline thành task-per-request, và có thể đi ngược giả định vòng đời/thread của transport. Đừng thay EventLoop implementation của Netty tùy tiện.
-- "Có virtual thread thì không cần `ChannelFuture`." Netty write vẫn là bất đồng bộ; future ghi và khả năng peer nhận/ACK là các vấn đề riêng.
-- "Tạo một virtual thread cho mỗi `ByteBuf` inbound là luôn tối ưu." Cần xem framing, kích thước message, quota, ordering, flow control và chi phí task scheduling.
+- "Virtual threads are lightweight, so calling `Thread.sleep(...)` in `channelRead0()` is fine." Callbacks still run on **the current EventLoop**, not magically on a virtual thread.
+- "Just swap the entire `EventLoopGroup` to `Thread.ofVirtual()`." That does not turn a pipeline into task-per-request and can violate transport lifecycle/thread assumptions. Do not swap Netty's EventLoop implementations arbitrarily.
+- "With virtual threads, `ChannelFuture` is unnecessary." Netty writes remain asynchronous; write futures and peer receipt/ACK remain separate concerns.
+- "Spawning a virtual thread for every inbound `ByteBuf` is always optimal." Consider framing, message sizes, quotas, ordering, flow control, and task scheduling costs.
 
-Có thể thiết kế một Netty handler được dispatch qua `EventExecutorGroup` riêng, nhưng `ctx.executor()` khi đó có thể **không phải Channel I/O EventLoop**. Virtual thread executor cho business task và `DefaultEventExecutorGroup` cho callback handler là hai mô hình khác nhau; cần hiểu rõ ngữ cảnh thực thi trước khi kết hợp.
+You can configure a Netty handler to dispatch via a separate `EventExecutorGroup`, though `ctx.executor()` may then **not be the Channel I/O EventLoop**. A virtual thread executor for business tasks and `DefaultEventExecutorGroup` for handler callbacks are distinct patterns; understand execution contexts before combining them.
 
-## 6. Thiết kế luồng TCP request/response có giới hạn
+## 6. Designing a bounded TCP request/response flow
 
-Ta xây dựng ví dụ:
+Let us build an example:
 
-- Server nhận request text một dòng, ví dụ `LOOKUP item-42\n`.
-- Decoder giới hạn tối đa 4 KiB mỗi request.
-- Một `BlockingBusinessService` có thể thực hiện JDBC/HTTP đồng bộ.
-- Mỗi Channel xử lý tối đa **một request đang chờ** trong ví dụ.
-- Toàn service cho tối đa 64 tác vụ nghiệp vụ đồng thời.
-- Kết quả được đưa về EventLoop, ghi qua `StringEncoder`.
-- Nếu hệ thống bận, trả `BUSY\n`; nếu Channel đóng trước, bỏ kết quả.
-- Khi write future hoàn tất, mới cho Channel nhận request tiếp.
+- Server receives single-line text requests, e.g., `LOOKUP item-42\n`.
+- Decoder limits each request to at most 4 KiB.
+- A `BlockingBusinessService` may run synchronous JDBC/HTTP.
+- Each Channel processes at most **one pending request** in this example.
+- Service-wide, at most 64 concurrent business tasks are allowed.
+- Results return to the EventLoop and are written via `StringEncoder`.
+- If busy, return `BUSY\n`; if the Channel already closed, discard the result.
+- Only when the write future succeeds does the Channel accept the next request.
 
-**Đây là một policy single-flight cho giao thức TCP đơn giản.** HTTP/2, WebSocket và giao thức có pipelining cần cơ chế cấp quota riêng phù hợp với frame/control stream và request ID.
+**This is a single-flight policy for a simple TCP protocol.** HTTP/2, WebSocket, and pipelined protocols need dedicated quota mechanisms tailored to control frames/streams and request IDs.
 
-### 6.1. Khởi tạo tài nguyên ở mức server
+### 6.1. Initializing server-level resources
 
 ```java
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 
-// Khởi tạo một lần khi server bắt đầu.
+// Initialized once at server startup.
 ExecutorService virtualTasks =
         Executors.newVirtualThreadPerTaskExecutor();
 
 Semaphore businessSlots = new Semaphore(64, true);
 
-// Service dùng chung, phải thread-safe hoặc có concurrency contract riêng.
+// Shared service; must be thread-safe or have an explicit concurrency contract.
 BlockingBusinessService service = new DatabaseLookupService();
 
-// Khi shutdown: ngừng nhận request rồi shutdown executor có thời hạn.
-// Không await hoặc close executor ngay trong Netty EventLoop.
+// On shutdown: stop accepting requests then shut down executor with deadline.
+// Never await or close executor directly inside Netty EventLoop.
 ```
 
-`Semaphore(64, true)` là giới hạn **tác vụ nghiệp vụ đang chạy/đang được nhận**. Dùng `tryAcquire()` trước khi submit từ EventLoop để **không chặn EventLoop**. Tham số fairness chỉ ảnh hưởng cách cấp permit khi có người chờ; `tryAcquire()` không tạo queue chờ theo policy này.
+`Semaphore(64, true)` caps **running/admitted business tasks**. Use `tryAcquire()` before submitting from the EventLoop so you **never block the EventLoop**. The fairness flag only governs waiter ordering when threads block; `tryAcquire()` builds no waiting queue under this policy.
 
-Hạn mức 64 là ví dụ. Nếu JDBC connection pool chỉ có 16 connection, việc nhận 64 task có thể khiến 48 task chờ connection pool. Cần lựa chọn concurrency theo năng lực thực của downstream, không dựa vào khả năng tạo virtual thread của JVM.
+The limit of 64 is illustrative. If the JDBC connection pool holds only 16 connections, admitting 64 tasks leaves 48 tasks waiting on the connection pool. Size concurrency to actual downstream capacity, not to the JVM's ability to spawn virtual threads.
 
-### 6.2. Interface nghiệp vụ
+### 6.2. Business interface
 
 ```java
 interface BlockingBusinessService {
-    // Không chạy method blocking này trên EventLoop.
+    // Never run this blocking method on the EventLoop.
     String lookup(String key) throws Exception;
 }
 ```
 
-Trong ví dụ, `DatabaseLookupService` là implementation do ứng dụng cung cấp; việc truy vấn thực cần timeout và xử lý lỗi ở chính driver/client.
+In this example, `DatabaseLookupService` is an application-provided implementation; real queries need timeouts and error handling at the driver/client layer.
 
-### 6.3. Cấu hình pipeline
+### 6.3. Pipeline configuration
 
 ```java
 import io.netty.channel.ChannelInitializer;
@@ -249,20 +249,20 @@ final class BusinessInitializer extends ChannelInitializer<SocketChannel> {
     protected void initChannel(SocketChannel ch) {
         ChannelPipeline p = ch.pipeline();
 
-        // Nếu dùng TLS, đặt SslHandler trước các decoder plaintext.
+        // If using TLS, place SslHandler before plaintext decoders.
         p.addLast("frame", new LineBasedFrameDecoder(4096));
         p.addLast("decode", new StringDecoder(StandardCharsets.UTF_8));
         p.addLast("encode", new StringEncoder(StandardCharsets.UTF_8));
-        // Mỗi Channel nhận một handler có state riêng.
+        // Each Channel gets a stateful handler instance.
         p.addLast("business", new VirtualThreadBusinessHandler(
                 tasks, slots, service));
     }
 }
 ```
 
-`LineBasedFrameDecoder` cung cấp framing dòng; `StringDecoder` chuyển `ByteBuf` thành `String` bất biến trước khi bàn giao cho nghiệp vụ. `StringEncoder` xử lý chiều outbound. Ví dụ tập trung vào luồng xử lý, không bao gồm `ServerBootstrap`, bind, TLS certificates hoặc DI framework.
+`LineBasedFrameDecoder` provides line framing; `StringDecoder` turns `ByteBuf` into immutable `String` before handing off to business logic. `StringEncoder` handles outbound encoding. This example focuses on the execution flow, omitting `ServerBootstrap`, binding, TLS certificates, or DI frameworks.
 
-### 6.4. Handler offload và gửi kết quả về đúng Channel
+### 6.4. Handler offloading and returning results to the right Channel
 
 ```java
 import io.netty.channel.Channel;
@@ -283,7 +283,7 @@ final class VirtualThreadBusinessHandler
     private final Semaphore businessSlots;
     private final BlockingBusinessService service;
 
-    // State riêng từng Channel, chỉ được truy cập trên EventLoop.
+    // Per-Channel state, accessed only on the EventLoop.
     private boolean requestInFlight;
 
     VirtualThreadBusinessHandler(
@@ -300,7 +300,7 @@ final class VirtualThreadBusinessHandler
         Channel ch = ctx.channel();
 
         if (requestInFlight) {
-            // Protocol ví dụ không chấp nhận request pipelining.
+            // Example protocol does not accept request pipelining.
             ch.close();
             return;
         }
@@ -308,14 +308,14 @@ final class VirtualThreadBusinessHandler
             return;
         }
 
-        // Không chặn EventLoop bằng acquire().
+        // Never block EventLoop with acquire().
         if (!businessSlots.tryAcquire()) {
             ctx.writeAndFlush("BUSY\n");
             return;
         }
 
         requestInFlight = true;
-        ch.config().setAutoRead(false); // Chính sách riêng cho TCP single-flight.
+        ch.config().setAutoRead(false); // Policy specific to single-flight TCP.
 
         final String immutableRequest = request.strip();
         try {
@@ -338,22 +338,22 @@ final class VirtualThreadBusinessHandler
                     Thread.currentThread().interrupt();
                     response = "ERROR_INTERRUPTED\n";
                 } catch (Exception failure) {
-                    // Không trả stack trace hoặc chi tiết database về client.
+                    // Never leak stack traces or database details to clients.
                     response = "ERROR\n";
                 } finally {
-                    // Permit giới hạn concurrency của business task.
+                    // Permit bounds concurrency of business tasks.
                     businessSlots.release();
                 }
 
                 try {
-                    // Trở về EventLoop trước khi chạm Channel state.
+                    // Return to EventLoop before touching Channel state.
                     ch.eventLoop().execute(() -> {
                         if (!ch.isActive()) {
-                            // Kết quả đến muộn; chặn gửi trên Channel đã đóng.
+                            // Late result; avoid writing to closed Channel.
                             return;
                         }
                         if (!ch.isWritable()) {
-                            // Ví dụ chọn ngắt client bị nghẽn outbound.
+                            // Example chooses to drop clients with outbound congestion.
                             ch.close();
                             return;
                         }
@@ -370,12 +370,12 @@ final class VirtualThreadBusinessHandler
                         });
                     });
                 } catch (RejectedExecutionException eventLoopStopped) {
-                    // EventLoop đang shutdown; response là String nên
-                    // không có ByteBuf riêng cần giải phóng.
+                    // EventLoop shutting down; response is String so
+                    // no separate ByteBuf needs releasing.
                 }
             });
         } catch (RejectedExecutionException executorStopped) {
-            // Task không được nhận: trả lại permit.
+            // Task not accepted: return permit.
             businessSlots.release();
             ctx.writeAndFlush("BUSY\n").addListener(future -> {
                 requestInFlight = false;
@@ -390,59 +390,59 @@ final class VirtualThreadBusinessHandler
 }
 ```
 
-### 6.5. Từng quyết định trong ví dụ
+### 6.5. Each decision in the example
 
-**A. Admission được quyết định trên EventLoop.** `businessSlots.tryAcquire()` thành công thì mới submit. Không có hàng nghìn virtual thread được tạo chỉ để đứng chờ `Semaphore.acquire()`; hệ thống từ chối sớm khi downstream đã đầy.
+**A. Admission decided on EventLoop.** Submit happens only if `businessSlots.tryAcquire()` succeeds. Thousands of virtual threads are never created just to wait on `Semaphore.acquire()`; the system rejects early when downstream is full.
 
-**B. DTO trước worker.** `String` là bất biến, không có reference counting như `ByteBuf`. Worker được phép giữ `immutableRequest` sau khi callback inbound kết thúc.
+**B. DTO before worker.** `String` is immutable and has no reference counting like `ByteBuf`. Workers may safely hold `immutableRequest` after the inbound callback returns.
 
-**C. Worker xử lý blocking.** `service.lookup(...)` chạy trên virtual thread. Nếu JDBC driver hoặc SDK có thao tác chờ được hỗ trợ, JVM có thể park/unmount virtual thread. Việc này không làm cho truy vấn DB nhanh hơn, nên cần timeout và hạn mức connection pool.
+**C. Worker handles blocking.** `service.lookup(...)` runs on a virtual thread. If the JDBC driver or SDK supports parkable waiting, the JVM can park/unmount the virtual thread. This does not make DB queries faster, so timeouts and connection pool limits remain necessary.
 
-**D. Permit luôn được trả.** Khối `finally` giải phóng quota nghiệp vụ kể cả khi service throw exception. Nếu executor từ chối task trước lúc chạy, nhánh `catch` bên ngoài giải phóng permit.
+**D. Permit is always returned.** The `finally` block releases the business quota even if the service throws an exception. If the executor rejects the task before running, the outer `catch` block releases the permit.
 
-**E. Kết quả quay lại EventLoop.** State `requestInFlight` và việc bật lại đọc được thực hiện trên EventLoop, sau khi write future thông báo hoàn tất. Worker không trực tiếp sửa state của handler.
+**E. Results return to EventLoop.** `requestInFlight` state and re-enabling reads occur on the EventLoop after the write future reports completion. Workers never mutate handler state directly.
 
-**F. Kiểm tra lifecycle và writability.** Trong thời gian worker chạy, client có thể đóng. Mẫu này bỏ kết quả nếu Channel không active; khi outbound unwritable thì đóng theo policy minh họa. Production có thể dùng bounded result queue và `channelWritabilityChanged(...)` thay cho việc đóng.
+**F. Lifecycle and writability checks.** While the worker runs, the client may disconnect. This pattern discards results if the Channel is inactive; when outbound is unwritable, it closes per illustrative policy. Production code can use bounded result queues and `channelWritabilityChanged(...)` instead of closing.
 
-**G. Điều khiển inbound read.** `setAutoRead(false)` hạn chế đọc thêm request trong protocol TCP single-flight. Nó **không thu hồi** những request đã được decode hoặc inbound data đã sẵn có; nhánh `requestInFlight` xử lý trường hợp nhiều message đến trong cùng lượt read.
+**G. Inbound read control.** `setAutoRead(false)` throttles further socket reads in this single-flight TCP protocol. It **does not retract** already-decoded requests or buffered inbound data; the `requestInFlight` branch handles multiple messages arriving in the same read burst.
 
-**H. Đường write đúng pipeline.** Từ `BusinessHandler` ở sau `StringEncoder`, `ctx.writeAndFlush(String)` đi ngược qua encoder. Nếu có TLS, `SslHandler` phải nằm trước decoder/encoder plaintext để outbound được mã hóa.
+**H. Right pipeline write path.** From `BusinessHandler` placed after `StringEncoder`, `ctx.writeAndFlush(String)` traverses backward through the encoder. With TLS, `SslHandler` must sit ahead of plaintext decoders/encoders so outbound data is encrypted.
 
-### 6.6. Những giới hạn quan trọng của ví dụ
+### 6.6. Important limitations of the example
 
-Đoạn code chỉ minh họa đường đi end-to-end. Trước production cần hoàn thiện:
+This code illustrates only the end-to-end path. Before production, add:
 
-- Timeout tác vụ nghiệp vụ; nếu client đóng, vẫn cần hạn chế thời gian query và hủy khi API cho phép.
-- Quota kết quả đã xử lý nhưng chưa ghi, tổng số Channel đang single-flight và pending outbound bytes.
-- Chính sách retry, idempotency, error code và truy vết request ID.
-- Timeout write, overload response, client đọc chậm và graceful shutdown.
-- Kiểm soát quyền khi dùng `setAutoRead(false)`; với TLS/WebSocket/HTTP/2, việc dừng đọc có thể giữ cả control frame, không áp dụng nguyên mẫu.
-- Tính thread-safe của service và mọi shared state. Virtual thread không biến object shared thành an toàn tự động.
+- Business task timeouts; if the client disconnects, still bound query duration and cancel when APIs allow.
+- Quotas for processed-but-unwritten results, total single-flight Channels, and pending outbound bytes.
+- Retry policies, idempotency, error codes, and request ID tracing.
+- Write timeouts, overload responses, slow-reading clients, and graceful shutdown.
+- Caution when using `setAutoRead(false)`; for TLS/WebSocket/HTTP/2, pausing reads can stall control frames, so do not copy the single-flight pattern verbatim.
+- Thread safety of the service and all shared state. Virtual threads do not make shared mutable objects thread-safe automatically.
 
-## 7. Backpressure: virtual thread không làm biến mất nút nghẽn
+## 7. Backpressure: virtual threads do not eliminate bottlenecks
 
-Một hệ thống có thể tạo hàng chục nghìn virtual thread đang chờ I/O mà không cần hàng chục nghìn platform thread. Nhưng downstream vẫn có giới hạn: số kết nối database, tốc độ disk, số request API/giây và memory.
+A system can spawn tens of thousands of virtual threads waiting on I/O without needing tens of thousands of platform threads. Yet downstream remains bounded: database connections, disk speed, API requests/second, and memory.
 
-Nếu mọi request được nhận vô hạn, số tác vụ đang chờ vẫn có thể tăng khổng lồ.
+If every request is admitted without bound, waiting task counts can still explode.
 
-### 7.1. Phân biệt ba loại giới hạn
+### 7.1. Distinguishing three types of limits
 
-| Nguồn áp lực | Ví dụ | Cơ chế nên dùng |
+| Pressure source | Example | Mechanism to use |
 |---|---|---|
-| **Admission** | 100.000 request chờ DB | `tryAcquire()`, bounded queue, rate limit, số in-flight tối đa |
-| **Business resource** | JDBC pool chỉ có 16 connection | Connection pool limit, timeout, circuit breaker |
-| **Outbound response** | Client TCP đọc chậm | `Channel.isWritable()`, `WriteBufferWaterMark`, bounded response buffer, timeout |
+| **Admission** | 100,000 requests waiting on DB | `tryAcquire()`, bounded queues, rate limits, max in-flight |
+| **Business resource** | JDBC pool has only 16 connections | Connection pool limits, timeouts, circuit breakers |
+| **Outbound response** | Slow-reading TCP client | `Channel.isWritable()`, `WriteBufferWaterMark`, bounded response buffers, timeouts |
 
-Có thể dùng `Semaphore` theo từng downstream, đồng thời giữ quota riêng cho mỗi Channel và quota tổng theo server. Không nên lấy `Thread.activeCount()` hoặc số virtual thread làm chỉ số duy nhất của áp lực hệ thống.
+You can place a `Semaphore` per downstream while keeping per-Channel quotas and server-wide quotas. Never treat `Thread.activeCount()` or virtual thread count as the sole metric of system pressure.
 
-### 7.2. Lỗi phổ biến: chuyển chỗ hàng đợi
+### 7.2. Common bug: merely moving the queue
 
-**Sai về mô hình:**
+**Flawed model:**
 
 ```java
-// Tạo virtual thread vô hạn, rồi mới đứng chờ quota trong mỗi task.
+// Spawn unbounded virtual threads, then wait for quota inside each task.
 virtualTasks.execute(() -> {
-    semaphore.acquire(); // Hàng nghìn VT có thể đợi ở đây.
+    semaphore.acquire(); // Thousands of VTs can pile up waiting here.
     try {
         callDatabase();
     } finally {
@@ -451,9 +451,9 @@ virtualTasks.execute(() -> {
 });
 ```
 
-Đoạn mã minh họa có cả vấn đề `InterruptedException` chưa được xử lý để biên dịch; điều quan trọng hơn là **đặt quota sau submit** khiến lượng task đã tạo chưa được giới hạn.
+Aside from the unhandled `InterruptedException` to compile, the deeper issue is **checking quota after submitting**, leaving created tasks unbounded.
 
-**Thích hợp hơn trong handler Netty:**
+**Better suited for a Netty handler:**
 
 ```java
 if (!semaphore.tryAcquire()) {
@@ -474,41 +474,41 @@ try {
 }
 ```
 
-`rejectOrPauseProducer()` là hàm nghiệp vụ giả định. Quan trọng là **không dùng `acquire()` trên EventLoop**. Bản production vẫn cần giới hạn response chưa gửi, xử lý timeout và thread interruption.
+`rejectOrPauseProducer()` is a hypothetical business helper. The key is **never calling `acquire()` on the EventLoop**. Production code still needs unsent response bounds, timeouts, and thread-interruption handling.
 
-### 7.3. Kết quả xếp hàng sau worker cũng cần giới hạn
+### 7.3. Queued results after workers also need limits
 
-Giới hạn chỉ tác vụ đang chạy chưa chắc chặn toàn bộ áp lực. Nếu EventLoop bị nghẽn và các virtual thread liên tục hoàn tất, callback kết quả có thể tích tụ trong hàng đợi task của EventLoop hoặc queue của ứng dụng.
+Bounding only running tasks does not stop all backpressure issues. If the EventLoop stalls while virtual threads keep finishing, completion callbacks can pile up in the EventLoop's task queue or application queues.
 
-Vì vậy:
+Therefore:
 
-1. Giữ response nhỏ hoặc kiểm tra kích thước trước khi tạo `ByteBuf`.
-2. Hạn chế request in-flight theo Channel, theo người dùng và tổng service.
-3. Nếu cần lưu response chờ write, dùng queue có giới hạn theo **số phần tử và số byte**.
-4. Khi `Channel.isWritable() == false`, dừng hoặc giảm đầu vào; không busy-wait hay reschedule response vô hạn.
-5. Theo dõi event-loop lag, callback queue, outbound pending bytes, số lượng virtual tasks và latency.
+1. Keep responses small or validate sizes before allocating `ByteBuf`s.
+2. Limit in-flight requests per Channel, per user, and service-wide.
+3. If responses must wait to write, use queues bounded by both **item count and byte size**.
+4. When `Channel.isWritable() == false`, pause or slow inputs; never busy-wait or endlessly reschedule responses.
+5. Monitor event-loop lag, callback queues, outbound pending bytes, virtual task counts, and latency.
 
-Virtual thread làm rẻ hơn việc **chờ trên thread**, nhưng không làm rẻ đi dung lượng dữ liệu phải giữ hay khả năng thực tế của peer.
+Virtual threads make **waiting on a thread** cheaper, not the memory of buffered data or the peer's actual receiving capacity.
 
-## 8. ByteBuf và quyền sở hữu khi vượt ranh giới thread
+## 8. ByteBuf and ownership across thread boundaries
 
-### 8.1. Lỗi nguy hiểm khi giữ ByteBuf inbound
+### 8.1. Dangerous bug when keeping inbound ByteBuf
 
-`SimpleChannelInboundHandler<ByteBuf>` thường tự release inbound buffer khi `channelRead0(...)` kết thúc. Nếu chỉ chuyền tham chiếu đến virtual thread, callback có thể truy cập dữ liệu đã được giải phóng:
+`SimpleChannelInboundHandler<ByteBuf>` typically auto-releases inbound buffers when `channelRead0(...)` exits. Passing just the reference to a virtual thread lets the callback access freed memory:
 
 ```java
 @Override
 protected void channelRead0(ChannelHandlerContext ctx, ByteBuf input) {
     virtualTasks.execute(() -> {
-        // SAI: input có thể đã auto-release.
+        // WRONG: input may already be auto-released.
         consume(input);
     });
 }
 ```
 
-Đây là lỗi reference counting, hoàn toàn không liên quan tới việc virtual thread có nhẹ hay không.
+This is a reference-counting bug, completely unrelated to how lightweight virtual threads are.
 
-### 8.2. Cách khuyến nghị: tạo dữ liệu nghiệp vụ độc lập
+### 8.2. Recommended approach: build independent business data
 
 ```java
 @Override
@@ -521,15 +521,15 @@ protected void channelRead0(ChannelHandlerContext ctx, ByteBuf input) {
     byte[] copy = new byte[input.readableBytes()];
     input.getBytes(input.readerIndex(), copy);
 
-    // Tạo DTO bất biến từ copy trên EventLoop nếu bước parse ngắn;
-    // hoặc giao copy cho worker nếu parse tốn CPU nhưng có quota.
+    // Build an immutable DTO from copy on EventLoop if parsing is short;
+    // or pass copy to worker if parsing is CPU-heavy, with quotas.
     submitBoundedBusinessWork(ctx.channel(), copy);
 }
 ```
 
-Bản sao thuộc quyền sở hữu của ứng dụng, không bị ảnh hưởng bởi auto-release của inbound `ByteBuf`. Cần hạn chế kích thước trước khi cấp phát để tránh payload khổng lồ.
+The copy belongs to the application, unaffected by inbound `ByteBuf` auto-release. Bound size before allocating to prevent huge payloads.
 
-### 8.3. Khi cần retain buffer
+### 8.3. When retaining the buffer is needed
 
 ```java
 @Override
@@ -556,13 +556,13 @@ protected void channelRead0(ChannelHandlerContext ctx, ByteBuf input) {
 }
 ```
 
-`retainedDuplicate()` cho phép giữ view có reference count phù hợp, nhưng vùng nhớ bên dưới vẫn có thể được chia sẻ. Không đồng thời sửa/đọc cùng vùng memory mà thiếu quy tắc ownership. Nếu nhiệm vụ bất đồng bộ có thể kéo dài, giữ direct buffer lâu cũng có chi phí; copy DTO nhỏ đôi khi dễ dự đoán hơn.
+`retainedDuplicate()` keeps a properly reference-counted view, though underlying memory may still be shared. Never read and mutate the same memory concurrently without ownership rules. If async tasks can run long, holding direct buffers for a long time carries cost; copying small DTOs is often more predictable.
 
-**Quy tắc chung:** caller chỉ được `release()` buffer vẫn do mình sở hữu. Khi chuyển buffer vào `ctx.write(...)`, pipeline nhận quyền sở hữu. Nếu kết quả không được gửi do Channel đã đóng, ứng dụng phải giải phóng buffer được tạo trước đó mà chưa chuyển vào pipeline. Tạo response buffer sau bước kiểm tra `isActive()` trên EventLoop là cách đơn giản hơn để giảm nhánh dọn dẹp.
+**General rule:** a caller may only `release()` a buffer it still owns. Passing a buffer to `ctx.write(...)` transfers ownership to the pipeline. If a result cannot be sent because the Channel closed, the application must release buffers allocated earlier that never entered the pipeline. Allocating response buffers only after confirming `isActive()` on the EventLoop simplifies cleanup paths.
 
-## 9. Kết quả đến muộn, timeout và cancellation
+## 9. Late results, timeouts, and cancellation
 
-Một virtual thread không gắn với vòng đời của `Channel` nếu ứng dụng không thiết kế quan hệ đó.
+A virtual thread is not tied to the `Channel` lifecycle unless the application designs that relationship.
 
 ```mermaid
 sequenceDiagram
@@ -575,26 +575,26 @@ sequenceDiagram
     VT->>DB: Blocking query
     Client-xEL: Disconnect
     Note over EL: channelInactive
-    DB-->>VT: Result đến muộn
+    DB-->>VT: Late result arrives
     VT->>EL: Schedule callback
     Note over EL: channel.isActive() == false
     Note over EL: Drop result + cleanup/metric
 ```
 
-Các trường hợp cần xử lý:
+Cases to handle:
 
-- **Client disconnect:** kết quả không còn đích, nhưng nghiệp vụ đã gửi có thể vẫn đang chạy.
-- **Request deadline:** kết quả hoàn tất sau hạn không nên gửi như response thành công.
-- **Cancellation:** `Future.cancel(true)` có thể interrupt virtual thread, nhưng JDBC/SDK chưa chắc hỗ trợ hủy tức thời. Đặt timeout trong thư viện downstream.
-- **Server shutdown:** ngừng admission, quản lý task còn chạy, tránh đóng executor blocking trên EventLoop.
-- **Business side effect:** ví dụ đặt vé hoặc thanh toán có thể đã commit trước khi client ngắt; retry cần idempotency key, không thể lấy trạng thái Channel làm bằng chứng giao dịch chưa diễn ra.
+- **Client disconnect:** the result has no destination, though submitted work may still be running.
+- **Request deadline:** results finishing past the deadline must not be sent as successful responses.
+- **Cancellation:** `Future.cancel(true)` can interrupt a virtual thread, yet JDBC/SDKs may not abort immediately. Set timeouts inside downstream libraries.
+- **Server shutdown:** stop admission, manage running tasks, avoid blocking-closing executors on the EventLoop.
+- **Business side effects:** booking a ticket or charging a payment may have committed before the client disconnected; retries need idempotency keys rather than treating Channel state as proof the transaction never occurred.
 
-### 9.1. Deadline an toàn với state theo Channel
+### 9.1. Safe deadlines with Channel-scoped state
 
-Một request có thể mang `requestId`, `deadlineNanos` và cờ `completed/cancelled`. Những cờ ảnh hưởng Channel state nên được cập nhật nhất quán trên EventLoop.
+A request can carry `requestId`, `deadlineNanos`, and `completed`/`cancelled` flags. Flags affecting Channel state should be updated consistently on the EventLoop.
 
 ```java
-// Pseudocode: chạy trên Channel EventLoop.
+// Pseudocode: runs on Channel EventLoop.
 if (!channel.isActive()
         || requestState.cancelled
         || System.nanoTime() > requestState.deadlineNanos) {
@@ -605,28 +605,28 @@ if (!channel.isActive()
 writeResponse(result);
 ```
 
-Nếu deadline được quản lý bởi scheduled task, nên đặt timer trên EventLoop hoặc đồng bộ state đúng cách. Không chỉ dựa vào `isActive()`: Channel vẫn active nhưng request có thể đã timeout/cancel.
+If deadlines are managed by scheduled tasks, place timers on the EventLoop or synchronize state properly. Never rely solely on `isActive()`: the Channel may remain active while the request has already timed out or been cancelled.
 
-### 9.2. Đừng chờ Future đồng bộ trên EventLoop
+### 9.2. Never wait synchronously on Futures on the EventLoop
 
 ```java
-// SAI trong channelRead0() / callback EventLoop:
+// WRONG in channelRead0() / EventLoop callback:
 Future<String> future = virtualTasks.submit(() -> service.lookup("item"));
-String result = future.get();    // Chặn EventLoop!
+String result = future.get();    // Blocks EventLoop!
 ctx.writeAndFlush(result);
 ```
 
-Việc gọi task bằng virtual thread **không giải quyết được blocking** nếu EventLoop vẫn `get()` để chờ. Cách đúng là dùng completion callback, một virtual thread gửi kết quả về EventLoop hoặc một cơ chế request state bất đồng bộ.
+Running the task on a virtual thread **does not solve blocking** if the EventLoop still calls `get()` to wait. The right way is using completion callbacks, having the virtual thread post results back to the EventLoop, or an asynchronous request state machine.
 
-## 10. CompletableFuture và cách chọn completion executor
+## 10. CompletableFuture and choosing completion executors
 
-Không phải service nào cũng cần virtual thread. Nếu downstream có API non-blocking thật sự, hãy sử dụng trực tiếp API đó.
+Not every service needs virtual threads. If downstream offers a truly non-blocking API, use it directly.
 
 ```java
 CompletionStage<String> stage = asyncService.lookup(request);
 
 stage.whenComplete((value, error) -> {
-    // Callback có thể chạy ngay trên thread hoàn tất future.
+    // Callback may run directly on whichever thread completes the future.
     Channel ch = ctx.channel();
     try {
         ch.eventLoop().execute(() -> {
@@ -639,79 +639,79 @@ stage.whenComplete((value, error) -> {
             ctx.writeAndFlush(response);
         });
     } catch (RejectedExecutionException shuttingDown) {
-        // EventLoop không nhận thêm task; cleanup nếu cần.
+        // EventLoop no longer accepting tasks; clean up if needed.
     }
 });
 ```
 
-*`asyncService`, `request` và `ctx` ở đây là thành phần giả định của ứng dụng.* Mẫu chỉ minh họa vị trí callback; production cần thêm quota, giới hạn response, xử lý lỗi ghi và timeout.
+*`asyncService`, `request`, and `ctx` here are hypothetical application components.* The snippet illustrates only callback placement; production requires quotas, response bounds, write error handling, and timeouts.
 
-Với API nghiệp vụ blocking, có thể dùng virtual thread trong `CompletableFuture.supplyAsync(..., virtualTasks)`. Nhưng điều này **chỉ chuyển thao tác blocking sang virtual thread**; nếu gọi `join()` sau đó từ EventLoop thì vẫn là lỗi.
+For blocking business APIs, you can use virtual threads in `CompletableFuture.supplyAsync(..., virtualTasks)`. However, this **only moves the blocking operation to a virtual thread**; calling `join()` afterward on the EventLoop is still a bug.
 
-Một số điểm cần nhớ:
+Key points to remember:
 
-- `whenComplete(...)` không cam kết callback chạy trên một thread cụ thể.
-- `whenCompleteAsync(..., executor)` dùng executor chỉ định; không tự suy ra đó là Channel EventLoop trừ khi truyền đúng executor.
-- `ctx.executor()` có thể khác `channel.eventLoop()` nếu handler được gắn với `EventExecutorGroup`.
-- Khi state theo Channel cần nhất quán, đưa callback về `channel.eventLoop()` hoặc cùng một ngữ cảnh đã được định nghĩa trong kiến trúc.
-- Nếu cần đảm bảo thứ tự response, không chỉ dựa vào thứ tự các future hoàn tất.
+- `whenComplete(...)` does not promise which thread runs the callback.
+- `whenCompleteAsync(..., executor)` uses the specified executor; never assume it is the Channel EventLoop unless that exact executor was passed.
+- `ctx.executor()` can differ from `channel.eventLoop()` if the handler has an `EventExecutorGroup`.
+- When Channel state needs consistency, return callbacks to `channel.eventLoop()` or the single context defined by your architecture.
+- When response order matters, never rely solely on future completion order.
 
-## 11. Thứ tự phản hồi và mô hình concurrency
+## 11. Response ordering and concurrency models
 
-Giả sử Channel nhận ba yêu cầu liên tiếp:
+Suppose a Channel receives three consecutive requests:
 
-| Request | Thời gian business task | Thời điểm hoàn thành |
+| Request | Business task duration | Completion order |
 |---|---:|---|
-| A | 300 ms | Cuối cùng |
-| B | 20 ms | Đầu tiên |
-| C | 70 ms | Thứ hai |
+| A | 300 ms | Last |
+| B | 20 ms | First |
+| C | 70 ms | Second |
 
-Ba virtual thread có thể xử lý song song và trả kết quả theo thứ tự **B, C, A**. Lập lịch callback về cùng EventLoop làm việc cập nhật Channel state có thứ tự, nhưng không tự phục hồi thứ tự request A, B, C.
+Three virtual threads can execute in parallel and return results in order **B, C, A**. Scheduling callbacks to the same EventLoop serializes Channel state updates, yet does not restore request order A, B, C.
 
-Có ba lựa chọn thường dùng:
+Three common options:
 
-1. **Single-flight:** tối đa một tác vụ đang xử lý trên Channel như ví dụ ở mục 6, đơn giản và giữ thứ tự.
-2. **Correlation ID:** mỗi response mang request ID để client ghép lại, cho phép hoàn tất đảo thứ tự.
-3. **Ordered emission:** gán sequence khi nhận; giữ kết quả đến sớm trong map/queue bounded và gửi khi mọi sequence trước đã sẵn.
+1. **Single-flight:** at most one active task per Channel as in Section 6; simple and preserves order.
+2. **Correlation ID:** each response carries a request ID so the client correlates replies, permitting out-of-order completion.
+3. **Ordered emission:** assign sequences on receipt; buffer early results in a bounded map/queue and emit once all prior sequences are ready.
 
-Khi dùng ordered emission, một request A bị kẹt có thể giữ hàng loạt response B/C trong memory; cần deadline và policy khi một sequence không hoàn tất.
+With ordered emission, a stalled request A can pin numerous B/C responses in memory; enforce deadlines and policies when a sequence fails to finish.
 
-Với HTTP/2, các request thuộc **stream** khác nhau; thứ tự và flow control chủ yếu được quản lý theo stream/connection. Không áp đặt một hàng đợi thứ tự chung cho mọi stream nếu giao thức không yêu cầu.
+In HTTP/2, requests belong to separate **streams**; ordering and flow control are primarily managed per stream/connection. Never force a single global ordering queue across all streams unless the protocol requires it.
 
-## 12. Giới hạn tài nguyên và các tình huống pinning
+## 12. Resource limits and pinning scenarios
 
-### 12.1. Virtual thread có thể bị pin hoặc không nhường carrier khi chờ
+### 12.1. Virtual threads can pin or fail to yield their carrier when waiting
 
-Virtual thread hoạt động hiệu quả nhất khi thao tác blocking cho phép JVM park và nhường carrier. Tuy vậy, có những tình huống không thể unmount như mong đợi, chẳng hạn một số thao tác native/foreign-function hoặc đoạn code phụ thuộc runtime và thư viện.
+Virtual threads perform best when blocking operations allow the JVM to park and unmount from the carrier. However, cases exist where unmounting cannot occur as expected, such as certain native/foreign-function calls or runtime- and library-dependent code paths.
 
-**Khác biệt theo phiên bản JDK:**
+**Differences across JDK versions:**
 
-- Trên **JDK 21–23**, virtual thread có thể bị pin vào carrier khi thực hiện blocking trong phạm vi một số đoạn `synchronized`, nên cần đánh giá JFR/diagnostics và thư viện có liên quan.
-- **JDK 24** đưa cải tiến *Synchronize Virtual Threads without Pinning* (JEP 491), giảm nguyên nhân pinning liên quan tới monitor. Điều này **không xóa mọi nguyên nhân pinning hoặc mọi loại contention**.
-- Dù dùng phiên bản nào, giữ lock quá lâu, I/O native blocking, callback CPU nặng hoặc contention cao vẫn có thể gây nghẽn hệ thống. Không khẳng định mọi hàm blocking đều nhường carrier.
+- On **JDK 21–23**, a virtual thread can pin to its carrier when blocking inside certain `synchronized` blocks, so evaluate with JFR/diagnostics and check libraries involved.
+- **JDK 24** introduced *Synchronize Virtual Threads without Pinning* (JEP 491), eliminating monitor-related pinning causes. This **does not remove all pinning causes or all forms of contention**.
+- Regardless of JDK version, holding locks for a long time, blocking native I/O, heavy CPU callbacks, or high contention can still bottleneck the system. Never assert that every blocking function yields its carrier.
 
-Ví dụ trên JDK cũ cần đặc biệt để ý:
+Older-JDK patterns requiring special care:
 
 ```java
 synchronized (sharedLock) {
-    // Không nên thực hiện I/O blocking dài khi giữ lock chung.
+    // Never run long blocking I/O while holding a shared lock.
     remoteSdk.callBlocking();
 }
 ```
 
-Ngay cả khi JDK đã cải thiện unmount, đoạn mã vẫn giữ lock suốt thời gian chờ, làm các tác vụ khác phải chờ lock. Giải pháp là giảm phạm vi lock, tách I/O khỏi critical section và kiểm tra hành vi thực tế của thư viện.
+Even when the JDK improves unmounting, that code still holds the lock for the entire wait, forcing other tasks to queue on the lock. Narrow lock scope, move I/O out of critical sections, and inspect actual library behavior.
 
-### 12.2. Không pool virtual thread theo kiểu cũ
+### 12.2. Do not pool virtual threads the old way
 
-Virtual thread rẻ hơn cho tác vụ chờ I/O nên mô hình thường là **một virtual thread cho một task**; pooling một lượng nhỏ virtual thread để "tái sử dụng" thường không mang lại lợi ích như pooling platform thread.
+Virtual threads are cheap for I/O waits, so the standard model is **one virtual thread per task**; pooling a small set of virtual threads for "reuse" generally brings none of the benefits of pooling platform threads.
 
-Tuy nhiên, điều này không đồng nghĩa **không cần giới hạn concurrency**. Chọn semaphore hoặc quota theo resource để chỉ cho phép số lượng business task thích hợp. Ví dụ: 16 JDBC connections, 32 concurrent queries, 1.000 request in-flight tổng cộng là những quyết định khác nhau cần được đo/thiết kế rõ.
+However, this does not mean **concurrency needs no bounds**. Use semaphores or resource-aligned quotas to permit only appropriate business concurrency. For instance, 16 JDBC connections, 32 concurrent queries, and 1,000 total in-flight requests are distinct design parameters to measure and specify explicitly.
 
-### 12.3. ThreadLocal và tracing
+### 12.3. ThreadLocal and tracing
 
-Virtual thread vẫn hỗ trợ `ThreadLocal`, nhưng nhiều virtual thread cùng giữ dữ liệu lớn trong ThreadLocal có thể gây áp lực memory. Ngữ cảnh MDC, bảo mật và tracing **không tự động** được truyền đúng giữa EventLoop và virtual thread trong mọi thư viện.
+Virtual threads still support `ThreadLocal`, yet millions/thousands of virtual threads holding large objects in `ThreadLocal` create memory pressure. MDC, security, and tracing contexts **do not automatically** propagate cleanly between EventLoop and virtual threads across every library.
 
-Hãy truyền context bất biến và rõ ràng:
+Pass an immutable, explicit context:
 
 ```java
 record RequestContext(
@@ -721,67 +721,67 @@ record RequestContext(
 ) {}
 ```
 
-Khi dùng logging MDC trong virtual task, khôi phục/xóa context trong `finally`. Không sao chép token, private key hoặc dữ liệu nhạy cảm vào log và không dùng ThreadLocal cũ của EventLoop như bằng chứng danh tính request.
+When using logging MDC inside a virtual task, restore/clear context in `finally`. Never copy tokens, private keys, or sensitive data into logs, and never rely on a stale EventLoop `ThreadLocal` as proof of request identity.
 
-`record` là cú pháp Java hiện đại, tương thích với bài dùng Java 21+. Nếu module chạy trên JDK cũ hơn, cần lớp immutable tương đương và không thể dùng trực tiếp API virtual thread chuẩn của Java 21.
+`record` is modern Java syntax compatible with Java 21+ used in this lesson. If a module runs on an older JDK, use an equivalent immutable class—and standard Java 21 virtual thread APIs would not be directly available either.
 
-## 13. Virtual thread và các giao thức Netty
+## 13. Virtual threads and Netty protocols
 
 ### 13.1. TCP
 
-TCP là byte stream. Dù business task chạy trong virtual thread, ứng dụng vẫn phải dùng decoder/framing (`LineBasedFrameDecoder`, `LengthFieldBasedFrameDecoder`...) để xác định ranh giới request. Không lấy số lần `writeAndFlush()` làm bằng chứng số TCP packet hay message nhận được.
+TCP is a byte stream. Even when business tasks run in virtual threads, the application must still use decoders/framing (`LineBasedFrameDecoder`, `LengthFieldBasedFrameDecoder`, etc.) to define request boundaries. Never equate the number of `writeAndFlush()` calls with received TCP packets or messages.
 
 ### 13.2. TLS
 
-`SslHandler` thực hiện TLS handshake/mã hóa/giải mã trong pipeline. Virtual thread không thay thế `SslHandler`, cũng không tự xác thực certificate. Trước khi gửi response, phải bảo đảm pipeline outbound đi qua TLS đúng cách.
+`SslHandler` performs TLS handshakes/encryption/decryption in the pipeline. Virtual threads do not replace `SslHandler`, nor do they verify certificates automatically. Before sending responses, ensure outbound passes properly through TLS.
 
-Đừng đưa TLS handshake vào virtual task rồi block `handshakeFuture().sync()` trên EventLoop. Dùng event/future của Netty theo cơ chế bất đồng bộ.
+Never push a TLS handshake into a virtual task and block `handshakeFuture().sync()` on the EventLoop. Use Netty's events/futures asynchronously.
 
 ### 13.3. WebSocket
 
-Dữ liệu ứng dụng được đóng trong `TextWebSocketFrame`/`BinaryWebSocketFrame`; response tạo từ worker cần gửi đúng đối tượng frame. Giữ WebSocket Ping/Pong/Close và các control frame theo quy tắc. Tắt `AUTO_READ` vì một business task chậm có thể làm chậm tiếp nhận control frames; thường cần in-flight quota ở mức message trong khi vẫn để pipeline xử lý control frame.
+Application data is wrapped in `TextWebSocketFrame`/`BinaryWebSocketFrame`; responses generated by workers must be sent as proper frame objects. Preserve WebSocket Ping/Pong/Close and control frames per specification. Turning off `AUTO_READ` because of a slow business task can delay receiving control frames; typically you want message-level in-flight quotas while letting the pipeline continue processing control frames.
 
-### 13.4. HTTP/1.1 và HTTP/2
+### 13.4. HTTP/1.1 and HTTP/2
 
-Với HTTP/1.1, phải hiểu keep-alive, request pipelining và response ordering. Với HTTP/2, một Channel có nhiều stream; virtual task có thể gắn với mỗi stream nhưng phải trả kết quả về **đúng stream context**. HTTP/2 flow control có thể chặn một stream ngay khi parent Channel còn writable.
+For HTTP/1.1, handle keep-alive, request pipelining, and response ordering. For HTTP/2, one Channel holds many streams; virtual tasks can attach per stream, yet must return results to **the exact stream context**. HTTP/2 flow control can stall a single stream even while the parent Channel remains writable.
 
 ### 13.5. UDP
 
-UDP là datagram, không có TCP connection lifecycle giống `SocketChannel`. Khi offload xử lý một `DatagramPacket`, phải copy hoặc retain dữ liệu theo ownership rõ ràng và lưu đúng `sender()` để gửi phản hồi về địa chỉ nguồn. Virtual thread không cung cấp delivery guarantee hoặc ordering cho UDP.
+UDP uses datagrams and lacks a TCP connection lifecycle like `SocketChannel`. When offloading a `DatagramPacket`, copy or retain data with clear ownership and save the `sender()` address to reply to the source. Virtual threads provide neither delivery guarantees nor ordering for UDP.
 
-## 14. Quan sát hiệu năng: đo cái gì?
+## 14. Performance observability: what to measure?
 
-Thay platform worker bằng virtual thread có thể cải thiện mức sử dụng thread và throughput trong workload I/O chờ lâu, nhưng nếu bottleneck là database thì việc tạo thêm task không tăng năng lực xử lý.
+Replacing platform workers with virtual threads can improve thread efficiency and throughput in I/O-wait-heavy workloads, yet if the database is the bottleneck, spawning more tasks will not increase throughput.
 
-Các metric nên theo dõi:
+Metrics to monitor:
 
-| Metric | Giá trị cần hiểu |
+| Metric | What it reveals |
 |---|---|
-| `event_loop_lag_ms` | EventLoop có bị block/bận không |
-| `business_tasks_in_flight` | Số business task đã được nhận và chưa hoàn tất |
-| `business_rejected_total` | Số lần admission bị từ chối do quá tải |
-| `business_wait_ms` / `business_exec_ms` | Thời gian chờ quota/connection pool và chạy nghiệp vụ |
-| `database_pool_active` / `database_pool_pending` | Downstream thực sự có đủ capacity không |
-| `virtual_thread_count` (qua công cụ/JFR thích hợp) | Lượng virtual task đang tồn tại, không dùng làm quota duy nhất |
-| `jdk.VirtualThreadPinned` / JFR events khi runtime hỗ trợ | Dấu hiệu pinning cần điều tra theo phiên bản JDK |
-| `channel_unwritable_ms` | Đầu ra client chậm hoặc outbound queue nghẽn |
-| `late_results_dropped` | Response đến sau Channel close/timeout |
-| `write_failures_total` | Lỗi ghi response qua pipeline |
-| `direct_memory_used` / GC | Áp lực từ buffer/response/task |
+| `event_loop_lag_ms` | Whether EventLoops are blocked/busy |
+| `business_tasks_in_flight` | Admitted business tasks not yet completed |
+| `business_rejected_total` | Admissions rejected due to overload |
+| `business_wait_ms` / `business_exec_ms` | Time waiting on quotas/connection pools vs. executing business logic |
+| `database_pool_active` / `database_pool_pending` | Whether downstream actually has spare capacity |
+| `virtual_thread_count` (via proper tools/JFR) | Active virtual tasks; never use as sole quota |
+| `jdk.VirtualThreadPinned` / JFR events when supported | Pinning signals to investigate per JDK version |
+| `channel_unwritable_ms` | Slow client reads or outbound queue congestion |
+| `late_results_dropped` | Responses arriving after Channel close/timeout |
+| `write_failures_total` | Response write failures through pipeline |
+| `direct_memory_used` / GC | Memory pressure from buffers/responses/tasks |
 
-Khi benchmark, nên so sánh trên **cùng workload và giới hạn downstream**:
+When benchmarking, compare under **identical workloads and downstream limits**:
 
-- Platform worker pool hữu hạn.
+- Bounded platform worker pool.
 - Virtual-thread-per-task + bounded admission.
-- Async database/HTTP client thực sự non-blocking (nếu có).
+- Truly non-blocking async database/HTTP client (if available).
 
-Đo throughput, p50/p95/p99 latency, CPU, memory, tail latency khi downstream chậm, error/rejection rate và khả năng recovery. Không chỉ đo "số thread có thể tạo".
+Measure throughput, p50/p95/p99 latency, CPU, memory, tail latency under slow downstream, error/rejection rates, and recovery behavior. Never measure only "how many threads can be created."
 
-## 15. Kiểm thử với EmbeddedChannel
+## 15. Testing with EmbeddedChannel
 
-`EmbeddedChannel` là công cụ tốt để kiểm tra **đường bất đồng bộ từ completion về outbound pipeline**, nhưng một `EmbeddedChannel` không mô phỏng chi phí carrier/parking của virtual thread hoặc socket thật. Nên kiểm thử logic handler bằng future điều khiển được, sau đó dùng integration/load test với virtual executor và downstream blocking giả lập.
+`EmbeddedChannel` is great for testing **the asynchronous path from completion back to the outbound pipeline**, though `EmbeddedChannel` does not simulate virtual-thread carrier/parking costs or real sockets. Test handler logic with controllable futures, then run integration/load tests with a virtual executor and simulated blocking downstream.
 
-### 15.1. Handler tối giản để test completion về EventLoop
+### 15.1. Minimal handler to test EventLoop completion
 
 ```java
 import io.netty.channel.Channel;
@@ -816,16 +816,16 @@ final class CompletionBridgeHandler
                     ctx.writeAndFlush(reply);
                 });
             } catch (RejectedExecutionException shuttingDown) {
-                // EventLoop không còn nhận callback.
+                // EventLoop no longer accepting callbacks.
             }
         });
     }
 }
 ```
 
-Đây là helper **dành riêng cho test luồng callback**, chưa có admission control, giới hạn response, ordering hay timeout như handler ở mục 6.
+This helper is **solely for testing the callback flow**, omitting admission control, response caps, ordering, and timeouts shown in Section 6's handler.
 
-### 15.2. Kiểm tra không gửi trước khi business task hoàn tất
+### 15.2. Verifying nothing is sent before business completion
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -869,82 +869,82 @@ class CompletionBridgeHandlerTest {
 }
 ```
 
-Test khẳng định response chỉ xuất hiện sau completion và đi qua `StringEncoder` thành `ByteBuf` outbound. `readOutbound()` chuyển ownership cho test; phải release đối tượng nhận được. Với worker pool thật, cần thêm cơ chế đồng bộ test có timeout; không sử dụng sleep tùy tiện để "hy vọng" task đã xong.
+The test confirms the response appears only after completion and traverses `StringEncoder` into an outbound `ByteBuf`. `readOutbound()` transfers ownership to the test; the received object must be released. With real worker pools, add bounded test synchronization with timeouts; never rely on arbitrary `Thread.sleep` hoping a task has finished.
 
-### 15.3. Ma trận kiểm thử vận hành
+### 15.3. Operational test matrix
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Business task ngắn | Response về đúng Channel, EventLoop không chờ đồng bộ |
-| Service blocking 500 ms | Các Channel khác trên cùng EventLoop vẫn có thể tiến hành I/O |
-| Đủ 64 permit | Task mới bị từ chối/điều tiết theo policy, không tạo virtual thread vô hạn |
-| Executor shutdown lúc submit | Permit được trả, state Channel được xử lý |
-| Client ngắt trước completion | Không gửi vào Channel đóng, không leak response buffer |
-| Một request timeout nhưng business hoàn tất sau | Bỏ late result, không phát response trùng |
-| Worker ném exception | Gửi lỗi chuẩn hóa, không lộ exception nội bộ |
-| Inbound `ByteBuf` auto-release | Copy hoặc retain/release đúng trong mọi nhánh |
-| Nhiều request hoàn tất đảo thứ tự | Thứ tự hoặc correlation ID theo policy |
-| Client đọc chậm | `isWritable` và bounded queue làm backpressure thực sự |
-| JDBC pool nhỏ hơn concurrency limit | Đo pending connection, điều chỉnh quota và timeout |
-| JDK khác nhau | Quan sát pinning/monitor behavior và latency bằng JFR khi hỗ trợ |
-| TLS / WebSocket / HTTP/2 | Response đi qua đúng encoder/stream và TLS |
-| Graceful shutdown | Không block EventLoop khi đóng executor, không bỏ sót cleanup |
+| Short business task | Response returns to right Channel; EventLoop never waits synchronously |
+| Blocking 500 ms service | Other Channels on the same EventLoop keep making I/O progress |
+| All 64 permits occupied | New tasks rejected/throttled per policy; no unbounded virtual threads created |
+| Executor shuts down during submit | Permit returned, Channel state handled |
+| Client disconnects before completion | No write to closed Channel, no leaked response buffer |
+| Request times out while business finishes later | Late result discarded, no duplicate response emitted |
+| Worker throws exception | Normalized error sent, internal exception not exposed |
+| Inbound `ByteBuf` auto-release | Copy or proper `retain`/`release` on every path |
+| Multiple requests complete out of order | Ordering or correlation ID matches policy |
+| Slow-reading client | `isWritable` and bounded queues provide real backpressure |
+| JDBC pool smaller than concurrency limit | Pending connections measured; quotas and timeouts tuned |
+| Different JDK versions | Pinning/monitor behavior and latency observed via JFR where supported |
+| TLS / WebSocket / HTTP/2 | Responses pass through proper encoders/streams and TLS |
+| Graceful shutdown | Never block EventLoop closing executor; zero missed cleanup |
 
-### 15.4. Kiểm thử tải cần chứng minh điều gì?
+### 15.4. What must load testing prove?
 
-Một benchmark có ý nghĩa phải chứng minh **Netty EventLoop vẫn phản hồi** khi hàng nghìn business task đang chờ I/O, rằng số tác vụ đã được nhận có giới hạn, và rằng deadline, error rate, tail latency và memory vẫn trong ngân sách.
+A meaningful benchmark must prove that **Netty's EventLoop remains responsive** while thousands of business tasks wait on I/O, that admitted work is bounded, and that deadlines, error rates, tail latency, and memory remain within budget.
 
-Nếu p99 tăng, phân rã theo: thời gian chờ admission, JDBC connection pool wait, query latency, độ trễ callback về EventLoop, outbound writability và thời gian ghi. Chỉ thấy số carrier thread ít không đủ để kết luận kiến trúc tốt.
+If p99 rises, break it down into: admission wait, JDBC connection pool wait, query latency, EventLoop callback delay, outbound writability, and write duration. Seeing few carrier threads busy is not enough to conclude the architecture is healthy.
 
-## 16. Các sai lầm phổ biến
+## 16. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Gọi JDBC đồng bộ ngay trong `channelRead0` | Block EventLoop và những Channel khác | Offload task sang VT hoặc API async |
-| Tạo virtual thread rồi `future.get()` trên EventLoop | EventLoop vẫn block | Completion callback, schedule về EventLoop |
-| Tạo VT vô hạn rồi mới `Semaphore.acquire()` | Hàng đợi VT/task lớn, áp lực bộ nhớ | `tryAcquire()` trước khi submit, reject khi hết quota |
-| Tưởng VT thay thế `WriteBufferWaterMark` | Client chậm vẫn làm outbound pending tăng | Quản lý writability, queue bounded, timeout |
-| Dùng chung một `Channel` biến toàn cục cho nhiều request | Response nhầm client | Giữ Channel/stream context của request |
-| Thay I/O EventLoopGroup bằng VT tùy tiện | Sai mô hình event-driven, khó bảo đảm thread semantics | Giữ Netty I/O EventLoop; VT cho business work |
-| Dùng `ByteBuf` sau auto-release | `IllegalReferenceCountException` | Copy DTO hoặc retain/release |
-| Trả response theo thứ tự hoàn thành khi protocol yêu cầu thứ tự nhận | Response sai pairing | Single-flight, ID hoặc ordered emission |
-| Không kiểm tra timeout/lifecycle khi worker xong | Gửi kết quả muộn hoặc trùng | Request state, deadline, cancellation |
-| Ghi ByteBuf thô vào WebSocket/HTTP/2 | Sai framing/protocol | Ghi đúng frame/object stream |
-| Dùng shared mutable service thiếu synchronization | Race và data corruption | Thiết kế service thread-safe/isolated |
-| Dùng ThreadLocal lớn trên lượng VT khổng lồ | Tăng memory, context sai | Truyền immutable request context, cleanup |
-| Bỏ qua pinning/native blocking khi benchmark | Tắc carrier/throughput thấp ở runtime nhất định | Quan sát JFR và behavior theo JDK |
-| Đóng ExecutorService trên EventLoop | Có thể giữ I/O thread chờ task hoàn tất | Điều phối shutdown ở application lifecycle |
+| Calling synchronous JDBC right inside `channelRead0` | Blocks EventLoop and other Channels | Offload to VT or async API |
+| Spawning virtual thread then calling `future.get()` on EventLoop | EventLoop still blocks | Completion callback scheduled back to EventLoop |
+| Spawning unbounded VTs then calling `Semaphore.acquire()` | Huge VT/task backlog, memory pressure | `tryAcquire()` before submit, reject when quota full |
+| Assuming VTs replace `WriteBufferWaterMark` | Slow clients still bloat outbound pending | Manage writability, bounded queues, timeouts |
+| Sharing one global `Channel` variable across requests | Responses go to wrong client | Keep request's Channel/stream context |
+| Swapping I/O `EventLoopGroup` for VTs arbitrarily | Breaks event-driven model and thread semantics | Keep Netty I/O EventLoop; use VTs for business work |
+| Using `ByteBuf` after auto-release | `IllegalReferenceCountException` | Copy DTO or `retain`/`release` |
+| Sending responses in completion order when receive order is required | Mismatched responses | Single-flight, IDs, or ordered emission |
+| Skipping timeout/lifecycle checks when worker finishes | Sends late or duplicate results | Request state, deadlines, cancellation |
+| Writing raw `ByteBuf` on WebSocket/HTTP/2 | Framing/protocol corruption | Write proper frame/stream objects |
+| Sharing mutable service without synchronization | Races and data corruption | Design service thread-safe/isolated |
+| Storing large `ThreadLocal`s across massive VT counts | High memory, wrong context | Pass immutable request context, clean up |
+| Ignoring pinning/native blocking during benchmarks | Carrier stalls / low throughput on certain runtimes | Monitor JFR and per-JDK behavior |
+| Closing `ExecutorService` on EventLoop | Can pin I/O thread waiting for tasks to finish | Coordinate shutdown in application lifecycle |
 
-## 17. Bài tập thiết kế
+## 17. Design exercise
 
-**Tình huống:** server Netty phục vụ 30.000 thiết bị IoT kết nối TCP/TLS. Mỗi thiết bị gửi lệnh tra cứu hoặc cập nhật trạng thái, một số tác vụ gọi JDBC đồng bộ (thường 20 ms, đôi khi 1 giây). Dịch vụ có pool 24 database connections và cần bảo đảm không làm chậm TLS heartbeat của những thiết bị khác. Một số client gửi liên tục, một số ngắt kết nối khi request vẫn chạy.
+**Scenario:** a Netty server serves 30,000 IoT devices connected over TCP/TLS. Each device sends lookup or status-update commands, some calling synchronous JDBC (typically 20 ms, occasionally 1 second). The service has a pool of 24 database connections and must ensure TLS heartbeats for other devices are never delayed. Some clients stream rapidly while others disconnect mid-request.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Vẽ sơ đồ từ `SslHandler`, framing/decoder, handler, admission quota, virtual-thread executor tới database và đường response quay về EventLoop.
-2. Chọn giới hạn số business task đồng thời có cân nhắc pool 24 connections. Nêu hành vi khi hết quota: `BUSY`, delay có hạn hoặc close.
-3. Xác định công việc nào được chạy trên EventLoop và công việc nào trên virtual thread, vì sao.
-4. Thiết kế request ID, immutable DTO và deadline; chỉ rõ ai sở hữu mỗi `ByteBuf`.
-5. Đặt chính sách khi client ngắt, worker hoàn tất quá hạn hoặc executor bị shutdown; tránh gửi response thứ hai.
-6. Nếu cần cho nhiều request/Channel, chọn correlation ID hoặc ordered emission và giải thích giới hạn bộ nhớ.
-7. Thiết kế HTTP/2 hoặc WebSocket adaptation, lưu ý control frame và flow control.
-8. Viết `EmbeddedChannel` test chứng minh callback chỉ ghi sau completion và response đi qua encoder.
-9. Đề xuất benchmark so sánh platform worker, virtual thread và async client; đo JFR/pinning, event-loop lag, DB pool wait, p99 và rejection.
+1. Draw the flow from `SslHandler`, framing/decoder, handler, admission quota, and virtual-thread executor to the database, and the response path back to the EventLoop.
+2. Choose the concurrent business task cap considering the 24-connection pool. Specify behavior when quota is exhausted: `BUSY`, bounded delay, or close.
+3. Identify which work runs on the EventLoop versus virtual threads, and why.
+4. Design request IDs, immutable DTOs, and deadlines; specify who owns every `ByteBuf`.
+5. Define policies when clients disconnect, workers finish past deadline, or executors shut down; prevent sending a second response.
+6. If multiple requests per Channel are needed, choose correlation IDs or ordered emission and explain memory bounds.
+7. Design an HTTP/2 or WebSocket adaptation, accounting for control frames and flow control.
+8. Write an `EmbeddedChannel` test proving callbacks write only after completion and responses traverse encoders.
+9. Propose a benchmark comparing platform workers, virtual threads, and async clients; measure JFR/pinning, event-loop lag, DB pool wait, p99, and rejections.
 
-**Tiêu chí đạt:** không có blocking wait trên EventLoop, không có task/queue vô hạn, result đi đúng Channel/stream, ByteBuf không bị dùng sau release, request timeout và disconnect được xử lý, tài nguyên shutdown đúng vòng đời.
+**Pass criteria:** zero blocking waits on EventLoop, zero unbounded tasks/queues, replies reach the right Channel/stream, no `ByteBuf` used after release, request timeouts and disconnects handled, and resources shut down per lifecycle.
 
-## 18. Kết luận và ghi nhớ
+## 18. Conclusion and takeaways
 
-- **Virtual thread** phù hợp với tác vụ nghiệp vụ có nhiều thời gian chờ blocking khi dùng Java 21+; không tăng sức mạnh CPU hoặc capacity của database.
-- **Netty EventLoop** vẫn giữ vai trò I/O và state theo Channel; không đợi task virtual thread đồng bộ trong callback EventLoop.
-- **Bounded admission trước khi submit** quyết định hệ thống có kiểm soát quá tải hay không. `newVirtualThreadPerTaskExecutor()` không tự đặt giới hạn số tác vụ.
-- **Gửi kết quả về đúng ngữ cảnh** bằng `channel.eventLoop().execute(...)` khi state theo Channel cần tuần tự hóa; luôn kiểm tra lifecycle/deadline trước khi write.
-- **ByteBuf ownership** phải rõ khi vượt ranh giới callback và thread, đặc biệt với `SimpleChannelInboundHandler` auto-release.
-- **Backpressure** phải được kiểm soát ở đầu vào, downstream và outbound Channel; virtual thread không làm biến mất `WriteBufferWaterMark` hoặc hàng đợi ứng dụng.
-- **JDK/runtime và thư viện quyết định hành vi parking/pinning**; đo trên phiên bản thực tế với JFR và workload tương ứng.
-- Hoàn thành `ChannelFuture` chỉ phản ánh kết quả write theo Netty, không phải bằng chứng peer đã xử lý nghiệp vụ.
+- **Virtual threads** fit business tasks with heavy blocking I/O waits on Java 21+; they do not boost CPU power or database capacity.
+- **Netty EventLoop** retains its role for I/O and per-Channel state; never synchronously await virtual thread tasks inside EventLoop callbacks.
+- **Bounded admission before submitting** determines whether the system controls overload. `newVirtualThreadPerTaskExecutor()` imposes no task count limit itself.
+- **Return results to the right context** via `channel.eventLoop().execute(...)` when per-Channel state must be serialized; always verify lifecycle/deadlines before writing.
+- **`ByteBuf` ownership** must be explicit across callback and thread boundaries, especially under `SimpleChannelInboundHandler` auto-release.
+- **Backpressure** must be controlled on input, downstream, and outbound Channel; virtual threads do not eliminate `WriteBufferWaterMark` or application queues.
+- **JDK/runtime and libraries govern parking/pinning behavior**; measure on your target version with JFR and realistic workloads.
+- `ChannelFuture` completion reflects only Netty's write outcome, not proof that the peer processed the business action.
 
-### Tài liệu tham khảo
+### References
 
 - [JEP 444 — Virtual Threads (Java 21)](https://openjdk.org/jeps/444)
 - [JEP 491 — Synchronize Virtual Threads without Pinning (Java 24)](https://openjdk.org/jeps/491)

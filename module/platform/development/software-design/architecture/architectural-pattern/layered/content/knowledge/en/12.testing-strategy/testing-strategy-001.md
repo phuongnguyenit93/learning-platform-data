@@ -1,62 +1,62 @@
-# Lập chiến lược kiểm thử theo ranh giới và rủi ro của từng tầng
+# Designing a Testing Strategy Around Layer Boundaries and Risks
 
-Bài học này thuộc module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, trong chương **Chiến lược kiểm thử**. Module hướng tới cách tổ chức phần mềm theo kiến trúc phân tầng, trong đó presentation tiếp nhận giao tiếp bên ngoài, application điều phối ca sử dụng, business/domain bảo vệ quy tắc và data access/infrastructure làm việc với cơ sở dữ liệu hoặc hệ thống khác. Chiến lược kiểm thử cần phản ánh các ranh giới này: kiểm tra đúng trách nhiệm ở đúng nơi, chọn mức kiểm thử theo rủi ro và giữ được phản hồi đủ nhanh để nhóm phát hiện lỗi thường xuyên.
+This lesson belongs to the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module, in the **Testing Strategy** chapter. The module focuses on organizing software using a layered architecture, where presentation handles external communication, application orchestrates use cases, business/domain protects rules, and data access/infrastructure works with databases or other systems. A testing strategy must reflect these boundaries: verifying the right responsibilities in the right places, choosing test levels based on risk, and keeping feedback fast enough for the team to catch defects frequently.
 
-Không có một tỷ lệ unit test, integration test hay end-to-end test bắt buộc cho mọi dự án. Một hệ thống CRUD nhỏ và một hệ thống tài chính có nhiều quy tắc, tích hợp và giao dịch sẽ có hồ sơ rủi ro khác nhau. Mục tiêu là tạo bằng chứng đáng tin cậy rằng các hành vi quan trọng hoạt động đúng, các hợp đồng giữa tầng không bị phá vỡ và thay đổi ở một tầng không âm thầm làm hỏng tầng khác.
+There is no mandatory ratio of unit tests, integration tests, or end-to-end tests for every project. A small CRUD system and a financial system with complex rules, integrations, and transactions have different risk profiles. The goal is to produce reliable evidence that critical behaviors work correctly, contracts between layers are not broken, and changes in one layer do not silently break another.
 
-## 1. Bắt đầu từ rủi ro và hành vi cần bảo vệ
+## 1. Start from risks and behaviors to protect
 
-Kiểm thử có giá trị khi trả lời một câu hỏi cụ thể: điều gì có thể sai, hậu quả ra sao và kiểm thử nào phát hiện lỗi đó với chi phí hợp lý?
+Testing is valuable when it answers a specific question: what could go wrong, what is the consequence, and which test detects that failure at a reasonable cost?
 
-Trong hệ thống đặt hàng, một số rủi ro có thể là:
+In an ordering system, some risks might include:
 
-- API chấp nhận số lượng âm hoặc trả sai mã HTTP.
-- Application service lưu đơn hàng nhưng quên giữ chỗ tồn kho.
-- Domain cho phép chuyển đơn hàng từ trạng thái đã giao về trạng thái nháp.
-- Mapper làm mất tiền tệ hoặc ánh xạ sai mã sản phẩm.
-- Repository truy vấn sai dữ liệu hoặc tạo ra N+1 query.
-- Hai yêu cầu đồng thời cùng đặt vượt quá số lượng tồn.
-- Một thay đổi package làm tầng domain phụ thuộc trực tiếp vào Spring MVC hoặc JPA.
-- Hệ thống phát thông báo thành công dù transaction đã rollback.
+- The API accepts negative quantities or returns the wrong HTTP status code.
+- The application service saves the order but forgets to reserve inventory.
+- The domain allows transitioning an order from delivered back to draft.
+- The mapper drops the currency or maps the wrong product code.
+- The repository queries the wrong data or creates N+1 queries.
+- Two concurrent requests together place orders exceeding available stock.
+- A package change makes the domain layer depend directly on Spring MVC or JPA.
+- The system emits a success notification even though the transaction rolled back.
 
-Mức ưu tiên kiểm thử phụ thuộc vào xác suất xảy ra và tác động của lỗi. Một lỗi hiển thị sai nhãn trên màn hình quản trị có thể có tác động thấp; một lỗi tính sai số tiền, bỏ qua quyền truy cập hoặc ghi nhận thanh toán hai lần có thể có tác động rất cao.
+Test prioritization depends on the likelihood and impact of a failure. A label rendering glitch on an admin screen may have low impact; miscalculating amounts, bypassing access control, or recording a payment twice can have very high impact.
 
-Có thể lập ma trận rủi ro đơn giản:
+You can build a simple risk matrix:
 
-| Rủi ro | Hậu quả | Bằng chứng cần có |
+| Risk | Consequence | Evidence needed |
 |---|---|---|
-| Quy tắc nghiệp vụ sai | Dữ liệu hoặc quyết định kinh doanh không hợp lệ | Unit test domain với trường hợp đúng, sai và biên |
-| Điều phối thiếu bước | Ca sử dụng hoàn thành một phần hoặc gọi sai thứ tự | Unit test application và integration test transaction |
-| Hợp đồng HTTP sai | Client không thể dùng API hoặc nhận dữ liệu sai | Web-layer/contract test |
-| Ánh xạ dữ liệu sai | Mất trường, đổi nghĩa tiền hoặc trạng thái | Mapper test và persistence integration test |
-| Truy vấn sai/chậm | Thiếu dữ liệu, N+1, hiệu năng kém | Repository test với database phù hợp và kiểm tra query |
-| Cạnh tranh đồng thời | Mất cập nhật, đặt vượt tồn kho | Concurrency test và kiểm tra locking |
-| Phụ thuộc kiến trúc bị đảo | Thay đổi kỹ thuật lan vào nghiệp vụ | Architecture test hoặc dependency rule |
-| Tích hợp ngoài lỗi | Giao dịch không đồng bộ, tác động lặp | Contract test, outbox/consumer test và kiểm thử phục hồi |
+| Incorrect business rule | Invalid data or business decisions | Domain unit tests covering valid, invalid, and boundary cases |
+| Missing orchestration step | Use case completes partially or calls steps in wrong order | Application unit tests and transaction integration tests |
+| Incorrect HTTP contract | Client cannot use the API or receives wrong data | Web-layer/contract tests |
+| Incorrect data mapping | Missing fields, altered meaning of money or status | Mapper tests and persistence integration tests |
+| Incorrect/slow query | Missing data, N+1, poor performance | Repository tests with an appropriate database and query inspection |
+| Concurrency race condition | Lost updates, overselling inventory | Concurrency tests and locking verification |
+| Inverted architectural dependency | Technical changes leak into business logic | Architecture tests or dependency rules |
+| External integration failure | Out-of-sync transactions, duplicate side effects | Contract tests, outbox/consumer tests, and recovery testing |
 
-Ma trận không phải tài liệu phải duy trì nặng nề cho mọi thay đổi. Với một tính năng nhỏ, vài dòng ghi nhận rủi ro trong pull request có thể đủ. Với luồng quan trọng, nên xác định rõ rủi ro, kiểm thử bảo vệ và cách quan sát khi chạy thật.
+The matrix is not a heavyweight document to maintain for every change. For a small feature, a few lines noting risks in a pull request may be enough. For critical flows, clearly identify the risks, the protective tests, and how to observe behavior in production.
 
-## 2. Ánh xạ trách nhiệm của tầng với loại kiểm thử
+## 2. Map layer responsibilities to test types
 
-Một chiến lược phân tầng thường kết hợp nhiều loại kiểm thử. Mỗi loại có phạm vi và chi phí khác nhau.
+A layered strategy typically combines multiple types of tests. Each type has a different scope and cost.
 
-| Phần được kiểm thử | Điều cần xác minh | Loại kiểm thử thường phù hợp |
+| Component under test | What to verify | Commonly suitable test type |
 |---|---|---|
-| Presentation | HTTP contract, validation, status code, serialization | Web slice hoặc contract test |
-| Application | Điều phối ca sử dụng, thứ tự bước, xử lý lỗi, transaction boundary | Unit test với collaborator giả; integration test cho hành vi hạ tầng |
-| Business/domain | Quy tắc, bất biến, chuyển trạng thái và tính toán | Unit test thuần Java |
-| Data access | SQL, mapping ORM, transaction, khóa và migration | Repository/persistence integration test |
-| Adapter tích hợp | Request/response tới dịch vụ ngoài, message schema, lỗi mạng | Contract test, adapter test với stub hoặc môi trường thử nghiệm |
-| Toàn hệ thống | Luồng quan trọng qua nhiều tầng | Một số end-to-end test chọn lọc |
-| Cấu trúc kiến trúc | Hướng phụ thuộc và ranh giới package/module | Architecture test hoặc static analysis |
+| Presentation | HTTP contract, validation, status codes, serialization | Web slice or contract test |
+| Application | Use case orchestration, step ordering, error handling, transaction boundaries | Unit tests with test doubles; integration tests for infrastructure behavior |
+| Business/domain | Rules, invariants, state transitions, and calculations | Pure Java unit tests |
+| Data access | SQL, ORM mapping, transactions, locking, and migrations | Repository/persistence integration tests |
+| Integration adapter | Requests/responses to external services, message schemas, network errors | Contract tests, adapter tests with stubs or test environments |
+| Entire system | Critical flows across multiple layers | A few selective end-to-end tests |
+| Architectural structure | Dependency direction and package/module boundaries | Architecture tests or static analysis |
 
-Không cần tạo một loại test riêng cho mỗi class. Hãy kiểm thử hành vi và hợp đồng có ý nghĩa. Ví dụ, một DTO chỉ chứa các trường đơn giản có thể được kiểm tra qua web test; không nhất thiết cần một bộ unit test cho từng getter.
+You do not need a separate test type for every class. Test meaningful behaviors and contracts. For example, a simple DTO holding plain fields can be verified through web tests; you do not necessarily need a suite of unit tests for every getter.
 
-## 3. Unit test cho business/domain
+## 3. Unit tests for business/domain
 
-Unit test phù hợp với quy tắc có thể kiểm tra mà không cần Spring, database, filesystem hoặc mạng. Đây thường là mức kiểm thử nhanh và ổn định nhất cho domain model.
+Unit tests are well suited for rules that can be verified without Spring, a database, the filesystem, or the network. This is usually the fastest and most stable test level for the domain model.
 
-Ví dụ, đơn hàng chỉ được xác nhận khi đang ở trạng thái nháp và có ít nhất một dòng hợp lệ:
+For example, an order can only be confirmed when it is in draft status and has at least one valid line:
 
 ```java
 class OrderTest {
@@ -90,23 +90,23 @@ class OrderTest {
 }
 ```
 
-Ví dụ giả định domain cung cấp các factory và exception tương ứng. Điều quan trọng là test thể hiện quy tắc qua hành vi công khai của domain, không kiểm tra chi tiết private field hoặc số lần gọi getter.
+This example assumes the domain provides the corresponding factory and exceptions. What matters is that the tests express rules through the domain's public behavior, rather than inspecting private fields or counting getter calls.
 
-Nên bao phủ:
+You should cover:
 
-- Trường hợp hợp lệ thường gặp.
-- Trường hợp vi phạm từng bất biến quan trọng.
-- Giá trị biên như số lượng bằng 0, giới hạn tối đa, tổng tiền bằng ngưỡng.
-- Chuyển trạng thái hợp lệ và không hợp lệ.
-- Quy tắc làm tròn, tiền tệ, ngày giờ và null nếu chúng thuộc nghiệp vụ.
+- Common valid cases.
+- Cases violating each important invariant.
+- Boundary values such as quantity equal to 0, maximum limits, and total amounts at thresholds.
+- Valid and invalid state transitions.
+- Rounding rules, currencies, date/time handling, and nulls if they belong to the business logic.
 
-Không cần test mọi tổ hợp đầu vào một cách máy móc. Chọn các trường hợp phân biệt được hành vi và có khả năng phát hiện lỗi. Với thuật toán tính toán nhiều nhánh, property-based test hoặc kiểm thử theo bảng dữ liệu có thể bổ sung giá trị.
+You do not need to mechanically test every combination of inputs. Choose cases that distinguish behaviors and are likely to catch bugs. For multi-branch calculation algorithms, property-based tests or data-table tests can add extra value.
 
-## 4. Unit test cho application service
+## 4. Unit tests for application services
 
-Application service điều phối các bước của ca sử dụng. Test ở mức này có thể dùng mock hoặc fake cho repository, gateway và publisher để tập trung vào luồng điều khiển.
+Application services orchestrate the steps of a use case. Tests at this level can use mocks or fakes for repositories, gateways, and publishers to focus on control flow.
 
-Ví dụ, khi đặt hàng, application service phải tải sản phẩm, kiểm tra tồn kho, tạo đơn và lưu kết quả. Một unit test có thể xác minh khi tồn kho không đủ thì không lưu đơn:
+For example, when placing an order, the application service must load the product, check inventory, create the order, and persist the result. A unit test can verify that when inventory is insufficient, the order is not saved:
 
 ```java
 @ExtendWith(MockitoExtension.class)
@@ -136,24 +136,24 @@ class PlaceOrderServiceTest {
 }
 ```
 
-Test này kiểm tra quyết định điều phối ở tình huống tồn kho không đủ. Nó không chứng minh SQL, transaction hay locking hoạt động đúng; các nội dung đó cần integration test với hạ tầng thực.
+This test verifies the orchestration decision when inventory is insufficient. It does not prove that SQL, transactions, or locking work correctly; those require integration tests with real infrastructure.
 
-Khi dùng mock, chỉ kiểm tra những tương tác có ý nghĩa đối với hợp đồng ca sử dụng. Nếu test xác minh từng lời gọi nội bộ, thứ tự getter hoặc mọi chi tiết triển khai, refactor nhỏ có thể làm test hỏng dù hành vi không đổi. Fake repository đơn giản có thể hữu ích khi cần kiểm thử luồng nghiệp vụ nhiều bước mà không muốn tạo quá nhiều cấu hình mock.
+When using mocks, verify only interactions that are meaningful to the use case contract. If tests verify every internal call, getter order, or every implementation detail, minor refactorings can break tests even when behavior has not changed. Simple fake repositories can be useful when testing multi-step business flows without creating excessive mock setup.
 
-Application service thường cũng là nơi đặt transaction boundary. Unit test với mock không thể chứng minh nhiều repository cùng commit hoặc rollback. Cần có test tích hợp cho transaction, propagation và lỗi commit nếu đó là rủi ro quan trọng.
+Application services are also typically where transaction boundaries live. Unit tests with mocks cannot prove that multiple repositories commit or roll back together. Integration tests are needed for transactions, propagation, and commit failures when those represent significant risks.
 
-## 5. Web-layer test cho presentation
+## 5. Web-layer tests for presentation
 
-Presentation chịu trách nhiệm chuyển đổi giao thức HTTP thành lời gọi application và chuyển kết quả thành response. Web-layer test nên xác minh:
+Presentation is responsible for translating HTTP protocol requests into application calls and converting results into responses. Web-layer tests should verify:
 
-- Endpoint đúng method và path.
-- Request JSON được deserialize đúng.
-- Validation ở biên hoạt động.
-- Status code, header và response body đúng hợp đồng.
-- Lỗi nghiệp vụ được chuyển thành HTTP response phù hợp.
-- Trường nội bộ không bị lộ ra response.
+- Endpoints match the expected HTTP method and path.
+- Request JSON deserializes properly.
+- Boundary validation works.
+- Status codes, headers, and response bodies match the contract.
+- Business errors are translated into appropriate HTTP responses.
+- Internal fields are not leaked in responses.
 
-Với Spring Boot, `@WebMvcTest` có thể nạp một lát cắt MVC và mock application service. Ví dụ:
+With Spring Boot, `@WebMvcTest` can load an MVC slice and mock the application service. For example:
 
 ```java
 @WebMvcTest(OrderController.class)
@@ -184,17 +184,17 @@ class OrderControllerTest {
 }
 ```
 
-Ví dụ dùng `@MockitoBean` ở các phiên bản Spring Framework/Spring Boot hỗ trợ; dự án dùng phiên bản cũ có thể dùng annotation mock bean tương ứng. Test nên tập trung vào hợp đồng HTTP, không cần khởi động toàn bộ hệ thống nếu không có lý do.
+The example uses `@MockitoBean` in supported Spring Framework/Spring Boot versions; projects on older versions can use the corresponding mock bean annotation. Tests should focus on the HTTP contract and do not need to start the entire system without reason.
 
-Cũng cần kiểm tra request không hợp lệ, chẳng hạn thiếu customer ID hoặc quantity không dương. Validation annotation có thể phát hiện lỗi cấu trúc tại biên; các bất biến nghiệp vụ vẫn cần được bảo vệ trong domain/application vì ca sử dụng có thể được gọi từ nơi khác.
+You should also test invalid requests, such as a missing customer ID or a non-positive quantity. Validation annotations can catch structural errors at the boundary; business invariants still need protection in domain/application because use cases may be invoked from elsewhere.
 
-## 6. Integration test cho repository và data access
+## 6. Integration tests for repositories and data access
 
-Repository test xác minh adapter thật sự làm việc với database như dự kiến. Mock Spring Data repository không kiểm tra được SQL, mapping JPA, ràng buộc, transaction hoặc hành vi của database.
+Repository tests verify that the real adapter works with the database as expected. Mocking a Spring Data repository does not test SQL, JPA mapping, constraints, transactions, or database behavior.
 
-Với Spring Data JPA, `@DataJpaTest` thường phù hợp để kiểm tra repository trong lát cắt persistence. Tuy nhiên, cần chọn database phù hợp với rủi ro. Database nhúng như H2 có thể nhanh, nhưng khác PostgreSQL/MySQL/SQL Server về kiểu dữ liệu, cú pháp SQL, locking, collation và transaction behavior. Nếu ứng dụng phụ thuộc vào đặc tính cụ thể của database sản xuất, nên chạy integration test với cùng loại database, thường qua Testcontainers hoặc môi trường CI tương đương.
+With Spring Data JPA, `@DataJpaTest` is typically suitable for testing repositories in the persistence slice. However, choose a database suited to the risks. Embedded databases like H2 can be fast, but they differ from PostgreSQL/MySQL/SQL Server in data types, SQL syntax, locking, collation, and transaction behavior. If the application depends on specific characteristics of the production database, run integration tests against the same database type, typically via Testcontainers or an equivalent CI environment.
 
-Ví dụ:
+For example:
 
 ```java
 @DataJpaTest
@@ -217,54 +217,54 @@ class OrderRepositoryTest {
 }
 ```
 
-Tùy cấu hình dự án, `@DataJpaTest` thường chạy trong transaction test và rollback sau mỗi test. Điều này tiện cho cô lập dữ liệu, nhưng không tự chứng minh hành vi commit/rollback của application service bên ngoài. Với test transaction, cần chủ động kiểm soát transaction của test và đọc lại dữ liệu trong transaction mới khi xác minh trạng thái sau commit.
+Depending on project configuration, `@DataJpaTest` typically runs inside a test transaction and rolls back after each test. This is convenient for data isolation, but it does not by itself prove commit/rollback behavior of an outer application service. For transaction tests, actively control the test transaction and re-read data in a new transaction when verifying post-commit state.
 
-Nên kiểm tra:
+You should check:
 
-- Điều kiện truy vấn và phân trang.
-- Mapping entity, enum, tiền, ngày giờ và quan hệ.
-- Unique constraint, foreign key và nullability.
-- Lazy/eager loading và nguy cơ N+1.
-- Optimistic/pessimistic locking nếu nghiệp vụ cần.
-- Migration schema và khả năng đọc dữ liệu cũ.
+- Query conditions and pagination.
+- Entity, enum, money, date/time, and relationship mappings.
+- Unique constraints, foreign keys, and nullability.
+- Lazy/eager loading and N+1 query risks.
+- Optimistic/pessimistic locking if required by the business logic.
+- Schema migrations and compatibility with existing data.
 
-## 7. Contract test giữa các tầng và hệ thống
+## 7. Contract tests between layers and systems
 
-Mỗi ranh giới đều có một hợp đồng. Hợp đồng có thể là kiểu Java, method signature, JSON schema, message payload, interface repository hoặc quy tắc lỗi. Test hợp đồng giúp phát hiện khi một phía thay đổi nhưng phía còn lại chưa cập nhật.
+Every boundary has a contract. A contract can be Java types, method signatures, JSON schemas, message payloads, repository interfaces, or error rules. Contract tests help detect when one side changes while the other has not been updated.
 
-Ví dụ:
+For example:
 
-- Presentation và application thống nhất command/result, validation và ý nghĩa lỗi.
-- Application và repository thống nhất cách truy vấn, lưu và xử lý không tìm thấy dữ liệu.
-- Producer và consumer thống nhất schema message, version và semantics của event.
-- Service gọi và service được gọi thống nhất HTTP status, timeout, authentication và error body.
+- Presentation and application agree on command/result types, validation, and error semantics.
+- Application and repository agree on querying, saving, and handling missing data.
+- Producer and consumer agree on message schema, versioning, and event semantics.
+- Calling service and called service agree on HTTP status codes, timeouts, authentication, and error bodies.
 
-Với API công khai hoặc tích hợp giữa nhiều nhóm, contract test có thể chạy độc lập với end-to-end test. Consumer-driven contract test là một lựa chọn khi consumer cần mô tả phần hợp đồng mà nó thực sự sử dụng. Tuy nhiên, không phải mọi ứng dụng nội bộ đều cần một framework contract testing riêng; test serialization, schema compatibility hoặc adapter test có thể đủ.
+For public APIs or cross-team integrations, contract tests can run independently of end-to-end tests. Consumer-driven contract testing is an option when consumers need to describe the portion of the contract they actually rely on. However, not every internal application needs a dedicated contract-testing framework; serialization tests, schema compatibility checks, or adapter tests may be sufficient.
 
-Đặc biệt, test hợp đồng nên bao gồm lỗi và trường hợp biên, không chỉ response thành công. Ví dụ HTTP 404, 409, 429, timeout, message phiên bản cũ và trường tùy chọn bị thiếu có thể ảnh hưởng đáng kể đến cách tầng gọi xử lý.
+In particular, contract tests should include error and boundary cases, not just success responses. For instance, HTTP 404, 409, 429, timeouts, older message versions, and missing optional fields can significantly affect how the calling layer behaves.
 
-## 8. End-to-end test: ít nhưng bảo vệ luồng quan trọng
+## 8. End-to-end tests: few in number, protecting critical flows
 
-End-to-end (E2E) test chạy qua nhiều tầng với hạ tầng gần thực tế hơn, thường từ HTTP endpoint tới database và đôi khi cả dịch vụ phụ thuộc. Nó có thể phát hiện lỗi tích hợp mà unit hoặc slice test không thấy.
+End-to-end (E2E) tests run across multiple layers with more realistic infrastructure, usually from the HTTP endpoint down to the database and sometimes dependent services. They can catch integration issues that unit or slice tests miss.
 
-Ví dụ một luồng đặt hàng E2E có thể xác minh:
+For example, an E2E ordering flow might verify:
 
-1. Client gửi request hợp lệ.
-2. API trả về mã tạo thành công và mã đơn hàng.
-3. Đơn hàng được lưu với các dòng đúng.
-4. Tồn kho được cập nhật.
-5. Một outbox record được tạo nếu quy trình dùng outbox.
-6. Request gửi lại với cùng idempotency key không tạo đơn hàng thứ hai.
+1. The client sends a valid request.
+2. The API returns a created status code and order ID.
+3. The order is saved with the correct lines.
+4. Inventory is updated.
+5. An outbox record is created if the workflow uses an outbox.
+6. Re-sending the request with the same idempotency key does not create a second order.
 
-E2E test có chi phí cao hơn: khởi động nhiều thành phần, tạo dữ liệu, dọn trạng thái, dễ bị ảnh hưởng bởi môi trường và khó định vị lỗi. Vì vậy, chỉ nên giữ một số lượng chọn lọc cho các hành trình nghiệp vụ quan trọng hoặc rủi ro cao. Không nên dùng E2E để kiểm tra mọi tổ hợp logic có thể được kiểm tra nhanh hơn ở domain hoặc application.
+E2E tests are more expensive: they start more components, set up data, clean up state, are sensitive to environment issues, and are harder to diagnose on failure. Therefore, keep only a selective number for critical or high-risk business journeys. Do not use E2E tests to verify every logic combination that can be tested much faster in domain or application tests.
 
-Một E2E test thất bại có thể do API, database, cấu hình, dịch vụ ngoài hoặc dữ liệu test. Test cần log, correlation ID và thông tin chẩn đoán đủ để xác định nguyên nhân.
+A failing E2E test could be caused by the API, database, configuration, external services, or test data. Tests need sufficient logs, correlation IDs, and diagnostic details to pinpoint the cause.
 
-## 9. Kiểm thử ranh giới kiến trúc
+## 9. Testing architectural boundaries
 
-Ngoài hành vi, kiến trúc phân tầng còn có các quy tắc về phụ thuộc. Ví dụ, domain không nên phụ thuộc controller hoặc entity JPA; presentation nên gọi application contract thay vì truy vấn database trực tiếp; adapter persistence triển khai abstraction phù hợp với hướng phụ thuộc đã chọn.
+Beyond behavior, a layered architecture also has dependency rules. For example, the domain should not depend on controllers or JPA entities; presentation should call application contracts rather than querying the database directly; persistence adapters should implement abstractions consistent with the chosen dependency direction.
 
-Có thể dùng architecture test hoặc static analysis để kiểm tra các quy tắc này. Một ví dụ với ArchUnit:
+You can use architecture tests or static analysis to verify these rules. An example with ArchUnit:
 
 ```java
 @AnalyzeClasses(packages = "com.example.orders")
@@ -285,104 +285,103 @@ class LayerDependencyTest {
 }
 ```
 
-Tên package và cấu trúc ở đây chỉ là ví dụ. Dự án có thể dùng package, module hoặc quy tắc phụ thuộc khác. Không nên áp đặt một sơ đồ tầng cố định nếu kiến trúc thực tế có adapter hoặc module khác. Điều cần kiểm tra là các quy tắc phụ thuộc mà nhóm đã quyết định bảo vệ.
+The package names and structure here are only examples. A project may use different packages, modules, or dependency rules. Do not force a rigid layer diagram if the actual architecture has different adapters or modules. What needs to be checked are the dependency rules the team has decided to protect.
 
-Architecture test có thể phát hiện một import vô tình kéo framework vào domain trước khi thay đổi lan rộng. Nó không chứng minh toàn bộ kiến trúc tốt; chỉ chứng minh các quy tắc đã viết trong test đang được tuân thủ.
+Architecture tests can catch an accidental import pulling a framework into the domain before the change spreads. They do not prove the entire architecture is good; they only prove the rules written in the tests are being followed.
 
-## 10. Test pyramid là gợi ý về chi phí, không phải tỷ lệ bắt buộc
+## 10. The test pyramid as a cost guideline, not a mandatory ratio
 
-Một mô hình thường dùng là test pyramid:
+A commonly used model is the test pyramid:
 
 ```text
             /\
-           /E2E\        Ít, chậm, kiểm tra luồng quan trọng
+           /E2E\        Few, slow, verifying critical flows
           /------\
-         /Contract\     Một số, xác minh hợp đồng
-        /Integration\   Chọn lọc, kiểm tra adapter và hạ tầng
+         /Contract\     Some, verifying contracts
+        /Integration\   Selective, verifying adapters and infrastructure
        /--------------\
-      /   Unit tests   \ Nhiều, nhanh, kiểm tra quy tắc và logic
+      /   Unit tests   \ Many, fast, verifying rules and logic
      /__________________\
 ```
 
-Ý nghĩa chính là kiểm tra càng rộng thường càng tốn thời gian và khó chẩn đoán, nên các quy tắc nhỏ nên được kiểm thử ở mức hẹp khi có thể. Tuy nhiên, không cần đạt một tỷ lệ cố định như 70/20/10. Một ứng dụng tích hợp nhiều giao thức hoặc phụ thuộc mạnh vào database có thể cần nhiều integration test hơn một thư viện tính toán thuần Java.
+The core idea is that broader tests are generally slower and harder to diagnose, so small rules should be tested at a narrower level when possible. However, you do not need to hit a fixed ratio like 70/20/10. An application integrating many protocols or relying heavily on the database may need more integration tests than a pure Java calculation library.
 
-Một số dự án dùng test trophy hoặc mô hình khác để nhấn mạnh integration test. Hãy chọn cấu trúc phản ánh nơi rủi ro thực sự nằm. Điều quan trọng là không bỏ trống ranh giới quan trọng và không tạo nhiều test đắt tiền chỉ để tăng số lượng.
+Some projects use the test trophy or other models that emphasize integration tests. Choose a structure that reflects where the real risks lie. What matters is leaving no critical boundary uncovered and not writing expensive tests just to inflate numbers.
 
-## 11. Dữ liệu kiểm thử và tính ổn định
+## 11. Test data and stability
 
-Một test đáng tin cậy cần dữ liệu đầu vào rõ ràng và kết quả có thể dự đoán. Nên:
+A reliable test requires clear input data and predictable outcomes. You should:
 
-- Tạo dữ liệu tối thiểu cho từng kịch bản, tránh phụ thuộc vào thứ tự test.
-- Dùng factory hoặc builder để tạo object hợp lệ với tên gọi diễn đạt ý nghĩa.
-- Cô lập dữ liệu database theo test hoặc theo suite.
-- Dùng clock giả hoặc truyền thời gian vào khi kiểm tra logic phụ thuộc ngày giờ.
-- Dùng stub server hoặc fake cho dịch vụ ngoài thay vì gọi dịch vụ thật trong unit test.
-- Không phụ thuộc vào dữ liệu ngẫu nhiên khó tái tạo; nếu cần random, cố định seed khi kiểm thử.
-- Dọn tài nguyên và trạng thái sau test, đặc biệt với message broker, filesystem và cache.
+- Create minimal data per scenario and avoid depending on test execution order.
+- Use factories or builders to create valid objects with expressive names.
+- Isolate database data per test or per suite.
+- Use a fake clock or pass time in when testing date/time-dependent logic.
+- Use a stub server or fake for external services instead of calling real services in unit tests.
+- Avoid relying on hard-to-reproduce random data; if randomness is needed, fix a seed during testing.
+- Clean up resources and state after tests, especially for message brokers, filesystems, and caches.
 
-Tránh dùng một fixture khổng lồ chung cho mọi test. Khi một trường không liên quan thay đổi, nhiều test có thể hỏng dây chuyền. Factory nên cung cấp giá trị mặc định hợp lệ và cho phép test chỉ rõ những trường liên quan tới hành vi đang kiểm tra.
+Avoid using a giant shared fixture for all tests. When an unrelated field changes, many tests can break in a cascade. Factories should provide valid defaults and allow each test to specify only the fields relevant to the behavior under test.
 
-Test không ổn định (flaky test) làm giảm niềm tin vào pipeline. Nguyên nhân thường gặp gồm sleep cố định để chờ bất đồng bộ, phụ thuộc thứ tự chạy, race condition trong test, đồng hồ thật, gọi mạng thật và chia sẻ dữ liệu. Hãy chờ theo điều kiện có timeout, cô lập trạng thái và làm rõ nguyên nhân thay vì retry test thất bại vô hạn.
+Flaky tests erode trust in the pipeline. Common causes include fixed sleeps to wait for async work, execution-order dependencies, race conditions in tests, real clocks, real network calls, and shared data. Wait on conditions with timeouts, isolate state, and investigate root causes instead of endlessly retrying failing tests.
 
-## 12. Tổ chức kiểm thử trong CI
+## 12. Organizing tests in CI
 
-Một pipeline có thể chia kiểm thử theo thời gian và mục đích:
+A pipeline can split tests by timing and purpose:
 
-| Giai đoạn | Kiểm thử thường chạy | Mục tiêu |
+| Stage | Tests typically run | Goal |
 |---|---|---|
-| Khi phát triển/commit | Compile, unit test, static checks, architecture rules | Phản hồi nhanh |
-| Pull request | Unit, web slice, repository integration, contract test quan trọng | Phát hiện lỗi trước khi hợp nhất |
-| Build chính hoặc trước phát hành | Integration test rộng, migration, một số E2E | Xác minh tương tác gần thực tế |
-| Môi trường staging | Smoke test, luồng nghiệp vụ quan trọng, kiểm tra cấu hình | Xác minh bản triển khai |
-| Sau phát hành | Health check, synthetic check và quan sát vận hành | Phát hiện lỗi trong môi trường thật |
+| During development/commit | Compile, unit tests, static checks, architecture rules | Fast feedback |
+| Pull request | Unit, web slice, repository integration, key contract tests | Catch defects before merging |
+| Main build or pre-release | Broad integration tests, migrations, selective E2E tests | Verify realistic interactions |
+| Staging environment | Smoke tests, critical business flows, configuration checks | Verify the deployment |
+| Post-release | Health checks, synthetic checks, and operational observability | Detect issues in production |
 
-Không phải mọi nhóm cần đủ các giai đoạn trên. Có thể chạy tất cả test trên PR nếu thời gian hợp lý, hoặc chia suite khi tích hợp hạ tầng tốn thời gian. Cần có quy tắc rõ về test bắt buộc, test chậm và cách xử lý khi môi trường test gặp sự cố.
+Not every team needs all the stages above. You can run all tests on PRs if execution time is reasonable, or split suites when infrastructure integration takes time. Establish clear rules on mandatory tests, slow tests, and how to handle test environment failures.
 
-Coverage đo phần mã được thực thi trong test, nhưng không đo trực tiếp chất lượng của assertion hay mức độ bảo vệ rủi ro. Một test chạy qua mọi dòng mà không xác minh kết quả có thể tạo coverage cao nhưng giá trị thấp. Dùng coverage để tìm vùng logic chưa được kiểm tra, không biến nó thành mục tiêu duy nhất hoặc lý do để viết test hình thức.
+Coverage measures the code executed during tests, but it does not directly measure assertion quality or risk protection. A test that runs through every line without verifying results can yield high coverage with low value. Use coverage to find untested logic regions, not as the sole target or a reason to write superficial tests.
 
-Khi một bug được phát hiện, nên thêm test tái hiện lỗi ở mức phù hợp trước hoặc cùng lúc sửa lỗi. Test hồi quy giúp bảo đảm cùng lỗi không quay lại khi thay đổi tầng liên quan.
+When a bug is discovered, add a test reproducing the defect at the appropriate level before or alongside fixing it. Regression tests help ensure the same bug does not return when modifying related layers.
 
-## 13. Chọn mức kiểm thử theo tình huống
+## 13. Choosing test levels by scenario
 
-Một số ví dụ giúp lựa chọn nhanh:
+A few examples to help choose quickly:
 
-| Thay đổi | Kiểm thử ưu tiên | Bổ sung khi rủi ro cao |
+| Change | Priority tests | Additions for high risk |
 |---|---|---|
-| Sửa công thức chiết khấu | Domain unit test với giá trị biên | Property-based test, regression test |
-| Thêm field vào REST response | Web-layer/contract test và mapper test nếu có logic | E2E cho luồng client quan trọng |
-| Sửa truy vấn repository | Repository integration test | Kiểm tra query count, execution plan ở môi trường phù hợp |
-| Thay đổi transaction nhiều repository | Application test và integration test rollback | Concurrency test, failure injection |
-| Đổi schema hoặc migration | Migration test và repository integration test | Test nâng cấp từ dữ liệu phiên bản trước |
-| Thêm message consumer | Unit test xử lý message và contract test | Integration test broker, redelivery/idempotency |
-| Chuyển package hoặc module | Architecture test, compile và test liên quan | Kiểm tra module boundary toàn bộ |
-| Thêm retry/timeout | Unit test policy và adapter test | Integration test timeout, idempotency, load behavior |
+| Modifying discount formula | Domain unit tests with boundary values | Property-based tests, regression tests |
+| Adding a field to REST response | Web-layer/contract tests and mapper tests if logic exists | E2E for critical client flows |
+| Modifying a repository query | Repository integration tests | Check query count, execution plan in an appropriate environment |
+| Changing a multi-repository transaction | Application tests and rollback integration tests | Concurrency tests, failure injection |
+| Changing schema or migration | Migration tests and repository integration tests | Upgrade tests from previous version data |
+| Adding a message consumer | Message-handling unit tests and contract tests | Broker integration tests, redelivery/idempotency |
+| Moving packages or modules | Architecture tests, compilation, and related tests | Full module boundary verification |
+| Adding retry/timeout | Policy unit tests and adapter tests | Integration tests for timeout, idempotency, load behavior |
 
-Chọn test hẹp nhất có thể phát hiện lỗi một cách đáng tin cậy. Nếu rủi ro nằm ở tương tác giữa hai tầng, cần test qua ranh giới đó. Nếu rủi ro nằm trong một quy tắc thuần, không cần khởi động cả ứng dụng để kiểm tra.
+Choose the narrowest test that can reliably detect the failure. If the risk lies in the interaction between two layers, test across that boundary. If the risk lies in a pure rule, do not start the entire application to test it.
 
-## 14. Checklist lập chiến lược kiểm thử
+## 14. Testing strategy checklist
 
-Trước khi hoàn thành một tính năng, hãy tự hỏi:
+Before completing a feature, ask yourself:
 
-1. Quy tắc nghiệp vụ nào có hậu quả lớn nếu sai? Đã có unit test cho trường hợp đúng, sai và biên chưa?
-2. Application service có nhiều bước hoặc nhiều repository không? Đã kiểm tra điều phối và transaction bằng mức test phù hợp chưa?
-3. Hợp đồng HTTP/message có thay đổi không? Đã kiểm tra serialization, validation, status code và lỗi chưa?
-4. Mapper có thể làm mất hoặc đổi nghĩa dữ liệu không? Đã kiểm tra null, enum, tiền, thời gian và collection cần thiết chưa?
-5. Repository có truy vấn, locking hoặc migration đặc thù không? Đã kiểm tra với database phù hợp chưa?
-6. Có ranh giới kiến trúc cần bảo vệ bằng dependency rule không?
-7. Luồng đầu cuối nào quan trọng nhất với người dùng hoặc nghiệp vụ? Có E2E test chọn lọc không?
-8. Test có độc lập, ổn định, có thể chạy lại và chẩn đoán được khi thất bại không?
-9. CI có chạy các test quan trọng đủ sớm để phản hồi trước khi phát hành không?
-10. Khi bug được sửa, có test hồi quy để giữ lại hành vi mong muốn không?
+1. Which business rules have severe consequences if wrong? Are there unit tests for valid, invalid, and boundary cases?
+2. Does the application service involve multiple steps or multiple repositories? Have orchestration and transactions been tested at the right levels?
+3. Did HTTP/message contracts change? Have serialization, validation, status codes, and errors been tested?
+4. Could mappers drop or alter data meaning? Have nulls, enums, money, time, and collections been tested as needed?
+5. Does the repository have specific queries, locking, or migrations? Has it been tested against an appropriate database?
+6. Are there architectural boundaries that should be protected by dependency rules?
+7. Which end-to-end flows are most critical to users or the business? Are there selective E2E tests?
+8. Are the tests independent, stable, repeatable, and diagnosable when they fail?
+9. Does CI run critical tests early enough to give feedback before release?
+10. When a bug is fixed, is there a regression test preserving the intended behavior?
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- Lập chiến lược kiểm thử từ rủi ro và hành vi cần bảo vệ, không bắt đầu bằng một tỷ lệ test cố định.
-- Domain unit test phù hợp với quy tắc và bất biến; application test kiểm tra điều phối; web test kiểm tra hợp đồng HTTP.
-- Repository integration test cần database phù hợp với đặc tính mà ứng dụng phụ thuộc; mock không chứng minh SQL, transaction hay locking đúng.
-- Contract test bảo vệ giao tiếp giữa các tầng và dịch vụ; E2E test nên chọn lọc cho hành trình quan trọng.
-- Architecture test có thể giữ hướng phụ thuộc và ranh giới module không bị phá vỡ.
-- Test pyramid là gợi ý về chi phí và phạm vi, không phải công thức số lượng bắt buộc.
-- Dữ liệu test cần độc lập, dễ hiểu và tái tạo; tránh phụ thuộc thứ tự, sleep cố định và dịch vụ mạng thật trong unit test.
-- Coverage chỉ là tín hiệu; chất lượng assertion và khả năng phát hiện lỗi mới quyết định giá trị của test.
-- Chạy kiểm thử theo nhiều giai đoạn CI và bổ sung regression test khi sửa lỗi.
-
+- Build your testing strategy from risks and behaviors to protect, not from a fixed test ratio.
+- Domain unit tests fit rules and invariants; application tests verify orchestration; web tests verify the HTTP contract.
+- Repository integration tests need a database matching the features the application relies on; mocks do not prove SQL, transactions, or locking are correct.
+- Contract tests protect communication between layers and services; E2E tests should be selective for critical journeys.
+- Architecture tests can prevent dependency direction and module boundaries from being broken.
+- The test pyramid is a guideline for cost and scope, not a mandatory numerical formula.
+- Test data should be independent, readable, and reproducible; avoid order dependencies, fixed sleeps, and real network services in unit tests.
+- Coverage is only a signal; assertion quality and defect-detection capability determine a test's value.
+- Run tests across CI stages and add regression tests when fixing bugs.

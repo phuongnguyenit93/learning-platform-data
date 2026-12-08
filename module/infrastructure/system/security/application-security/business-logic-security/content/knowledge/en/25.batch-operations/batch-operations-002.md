@@ -1,78 +1,78 @@
-# Batch item isolation — Cô lập từng phần tử trong xử lý hàng loạt
+# Batch item isolation
 
-## 1. Cô lập item bảo vệ điều gì?
+## 1. What does item isolation protect?
 
-Trong chương **Batch Operations** của Business Logic Security, batch item isolation là việc giữ cho danh tính, dữ liệu đầu vào, quyết định quyền, thay đổi trạng thái, lỗi và kết quả của từng phần tử không bị lẫn sang phần tử khác.
+In the **Batch Operations** chapter of Business Logic Security, batch item isolation means keeping the identity, input data, authorization decisions, state transitions, errors, and results of each element from bleeding into another element.
 
-Một vòng `for` chưa tạo ra sự cô lập. Mỗi item chạy trên một thread riêng cũng chưa đủ. Lỗi có thể xuất hiện ở nhiều lớp: dùng nhầm tenant từ item trước, dùng lại entity đã bị sửa, rollback chung ngoài ý muốn, ghi trạng thái thành công trước commit hoặc retry cả batch làm lặp tác động của item đã hoàn tất.
+A `for` loop does not create isolation. Running each item on a separate thread is also not enough. Bugs can appear across many layers: accidentally using the tenant from the previous item, reusing a mutated entity, unintended shared rollback, recording a success status before commit, or retrying the entire batch and repeating the effects of already-completed items.
 
-Xét API hủy nhiều đơn hàng. Hợp đồng của ví dụ là xử lý độc lập từng đơn đủ điều kiện:
+Consider an API to cancel multiple orders. The contract of the example is to process each eligible order independently:
 
-| Item | Dữ liệu ban đầu | Kết quả mong đợi |
+| Item | Initial data | Expected result |
 | --- | --- | --- |
-| A | Actor được hủy, đơn còn chờ và phiên bản đúng | Hủy đơn, giải phóng reservation đúng một lần |
-| B | Đơn thuộc tenant khác | Không tác động, không tiết lộ dữ liệu của đơn |
-| C | Actor được hủy nhưng phiên bản đã cũ | Không ghi theo dữ liệu cũ |
-| D | Actor được hủy, dữ liệu hợp lệ | Vẫn có thể thành công dù B và C bị từ chối |
+| A | Actor permitted to cancel, order pending and version matches | Cancel order, release reservation exactly once |
+| B | Order belongs to another tenant | No effect, do not disclose order details |
+| C | Actor permitted to cancel, but version is stale | Do not write based on stale data |
+| D | Actor permitted to cancel, data valid | Can still succeed even though B and C are rejected |
 
-Mục tiêu của bài là thiết kế ranh giới xử lý để giữ các invariant như quyền theo đối tượng, state machine, số lượng giữ kho, transaction và idempotency khi một request chứa nhiều lệnh.
+The goal of this lesson is to design processing boundaries to uphold invariants such as per-object authorization, state machines, inventory reservation counts, transactions, and idempotency when a single request contains multiple commands.
 
-## 2. Trước hết phải xác định đơn vị nghiệp vụ độc lập
+## 2. First, define the independent business unit
 
-### 2.1. Item của JSON chưa chắc là đơn vị transaction
+### 2.1. A JSON item is not necessarily the transaction unit
 
-Một item có thể chứa nhiều thay đổi cần đi cùng nhau. Hủy một đơn có thể cần:
+One item may involve multiple changes that must go together. Canceling an order may require:
 
 ```text
-chuyển trạng thái đơn
-+ ghi biên bản hủy
-+ đánh dấu reservation đã giải phóng
-+ cập nhật số lượng liên quan
-+ ghi outbox
-+ ghi receipt chống xử lý trùng
+transition order state
++ record cancellation log
++ mark reservation released
++ update related quantities
++ write outbox
++ write deduplication receipt
 ```
 
-Nếu chỉ trạng thái đơn được commit còn reservation không được xử lý, item chưa hoàn tất dù vòng lặp đã đi tới phần tử tiếp theo.
+If only the order state is committed while the reservation is left unhandled, the item is incomplete even though the loop has moved on to the next element.
 
-Ngược lại, hai item có thể cùng thuộc một aggregate hoặc cùng đáp ứng một điều kiện toàn nhóm. Ví dụ, chuyển hai phần tài sản tạo thành một giao dịch cân bằng không thể được coi là hai lệnh độc lập chỉ vì client gửi hai dòng.
+Conversely, two items may belong to the same aggregate or jointly satisfy a group-wide condition. For example, transferring two legs of an asset to form a balanced transaction cannot be treated as two independent commands just because the client sent two lines.
 
-### 2.2. Phân biệt ba mô hình xử lý
+### 2.2. Distinguish three processing models
 
-| Mô hình | Ranh giới thành công | Ý nghĩa khi một phần tử thất bại |
+| Model | Success boundary | Meaning when one element fails |
 | --- | --- | --- |
-| Toàn batch nguyên tử | Tất cả item cùng chấp nhận hoặc cùng rollback | Không item nào được giữ lại thay đổi nghiệp vụ |
-| Mỗi item độc lập | Một transaction cho một đơn vị nghiệp vụ hoàn chỉnh | Item khác có thể thành công theo hợp đồng |
-| Theo nhóm phụ thuộc | Một transaction cho một nhóm đã xác định | Cả nhóm rollback, các nhóm độc lập khác có thể tiếp tục |
+| Whole batch atomic | All items accepted together or rolled back together | No item retains business changes |
+| Per-item independent | One transaction per complete business unit | Other items may succeed per contract |
+| Per-dependent-group | One transaction per defined group | Whole group rolls back; other independent groups can proceed |
 
-Bài này tập trung mô hình mỗi item độc lập và nhóm độc lập. Không áp dụng transaction riêng cho từng item vào một API đã cam kết nguyên tử toàn batch rồi coi đó là tối ưu nội bộ.
+This lesson focuses on the per-item independent and independent-group models. Do not apply separate per-item transactions to an API that promises whole-batch atomicity and treat it as an internal optimization.
 
-### 2.3. Cô lập không làm biến mất tài nguyên dùng chung
+### 2.3. Isolation does not eliminate shared resources
 
-Hai item độc lập về kết quả vẫn có thể cùng tiêu thụ một hạn mức hoặc thay đổi một dòng tồn kho. Ràng buộc tổng cần được bảo vệ bằng lock, cập nhật có điều kiện, constraint hoặc cơ chế đồng thời phù hợp ở tài nguyên dùng chung.
+Two items that are independent in outcome can still consume the same quota or modify the same inventory row. Total constraints must be protected using locks, conditional updates, constraints, or appropriate concurrency mechanisms on the shared resource.
 
-Nếu cả A và D được hủy và giải phóng hai reservation khác nhau, mỗi reservation cần đúng một lần giải phóng. Nếu cùng trỏ tới một reservation do dữ liệu đầu vào bất thường, cơ chế domain không được cộng số lượng hai lần. Ranh giới aggregate phải phản ánh quan hệ thực, không chỉ quan hệ do client tuyên bố.
+If both A and D are canceled and release two different reservations, each reservation needs exactly one release. If both point to the same reservation due to anomalous input data, the domain mechanism must not add the quantity back twice. Aggregate boundaries must reflect real relationships, not just client-claimed ones.
 
-## 3. Những lớp thông tin cần được cô lập
+## 3. Information layers that must be isolated
 
-| Lớp | Lỗi điển hình | Cơ chế thiết kế |
+| Layer | Typical bug | Design mechanism |
 | --- | --- | --- |
-| Danh tính và tenant | Item sau dùng tenant hoặc đặc quyền item trước | Context tin cậy, rõ phạm vi, được truyền có chủ đích |
-| Payload | Dùng lại DTO/builder làm ID hoặc số tiền bị ghi đè | Input bất biến, kiểm tra cấu trúc từng item |
-| Quyền đối tượng | Kiểm tra item đầu rồi áp cho tất cả | Quyết định actor–action–resource cho từng đơn vị |
-| Transaction | Lỗi B rollback cả A hoặc B commit dở | Ranh giới transaction đúng hợp đồng |
-| Bộ nhớ ORM | Entity lỗi còn trong context rồi bị flush ở item sau | Persistence context phù hợp transaction, không chia sẻ entity giữa worker |
-| Kết quả | Gắn kết quả B vào ID của A | Tham chiếu item ổn định và đối chiếu ánh xạ |
-| Retry | Thử lại batch làm lặp item đã thành công | Receipt và idempotency ở đơn vị lệnh |
-| Tác động ngoài | Item bị từ chối vẫn đã gửi email/thu tiền | Outbox, consumer khử trùng và cơ chế đối soát |
-| Tài nguyên chạy | Một item lớn chiếm toàn bộ worker | Giới hạn công việc, thời hạn và mức đồng thời |
+| Identity and tenant | Later item uses previous item's tenant or privileges | Trusted, explicitly scoped context passed intentionally |
+| Payload | Reused DTO/builder causes ID or amount overwrite | Immutable input, per-item structural validation |
+| Object permission | Checks first item and applies to all | Per-unit actor–action–resource decision |
+| Transaction | Failure in B rolls back A, or B commits partially | Contract-aligned transaction boundaries |
+| ORM memory | Failed entity remains in context and flushes on next item | Transaction-scoped persistence context, never share entities across workers |
+| Result | Attaches B's outcome to A's ID | Stable item reference and verified mapping |
+| Retry | Retrying batch repeats already-completed items | Receipt and idempotency at the command unit level |
+| External effects | Rejected item still sent email/charged payment | Outbox, deduplicating consumer, and reconciliation mechanism |
+| Runtime resources | One oversized item starves all workers | Work limits, deadlines, and concurrency caps |
 
-Kiểm tra quyền theo đối tượng vẫn là bắt buộc. [OWASP API1:2023 — Broken Object Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/) mô tả nguy cơ khi ứng dụng nhận ID mà không xác minh quyền thực hiện action trên đối tượng. Với batch, lỗi có thể bị che vì phần lớn item trong cùng request là hợp lệ.
+Object-level authorization checks remain mandatory. [OWASP API1:2023 — Broken Object Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/) describes the risk when an application accepts an ID without verifying permission to perform the action on the object. In batch operations, this flaw can be masked because most items in the same request are valid.
 
-## 4. Hợp đồng input, tham chiếu và kết quả từng item
+## 4. Input, reference, and per-item result contracts
 
-### 4.1. Dùng tham chiếu ổn định
+### 4.1. Use stable references
 
-Ví dụ request:
+Example request:
 
 ```json
 {
@@ -93,27 +93,27 @@ Ví dụ request:
 }
 ```
 
-`clientRef` dùng ánh xạ kết quả, không phải bằng chứng quyền. `operationId` nhận diện ý định lệnh để hỗ trợ gửi lại trong phạm vi được server quy định. `orderId` và `expectedVersion` vẫn là input không tin cậy cần kiểm tra.
+`clientRef` is used to map results, not as proof of permission. `operationId` identifies command intent to support retries within server-defined scope. `orderId` and `expectedVersion` remain untrusted inputs that must be verified.
 
-Trong hợp đồng minh họa:
+In the illustrative contract:
 
-- `clientRef` phải duy nhất trong một request và có giới hạn độ dài.
-- Hai lệnh cùng đối tượng trong cùng batch bị từ chối ở bước xác thực envelope để tránh thứ tự ngầm.
-- Cùng `operationId` nhưng payload khác bị coi là xung đột, không chọn tùy tiện một payload.
-- Actor và tenant lấy từ ngữ cảnh xác thực, không được item tự ghi đè.
-- Thứ tự hoàn thành có thể khác thứ tự gửi; kết quả luôn có tham chiếu rõ ràng.
+- `clientRef` must be unique within a request and have a length limit.
+- Two commands targeting the same object in the same batch are rejected during envelope validation to avoid implicit ordering.
+- Same `operationId` with a different payload is treated as a conflict rather than arbitrarily picking one payload.
+- Actor and tenant come from the authenticated context and cannot be overridden by an item.
+- Completion order may differ from submission order; results always carry explicit references.
 
-Nếu nghiệp vụ cho phép nhiều lệnh tuần tự trên cùng đối tượng, cần mô tả thứ tự và điều kiện phụ thuộc thành một workflow riêng. Không dựa vào việc stream hiện tại tình cờ chạy tuần tự.
+If business rules allow multiple sequential commands on the same object, model the order and dependency conditions as an explicit workflow. Do not rely on the current stream happening to run sequentially.
 
-### 4.2. Tách lỗi envelope khỏi lỗi nghiệp vụ item
+### 4.2. Separate envelope errors from item business errors
 
-Một body không parse được, danh sách vượt giới hạn hoặc không có quyền dùng chức năng batch có thể làm cả request bị từ chối trước khi xử lý. Không nên bắt đầu ghi item A trong khi vẫn chưa biết phần còn lại của cấu trúc request có hợp lệ hay không, trừ khi API streaming đã định nghĩa rõ cơ chế đó.
+An unparseable body, an over-limit list, or lack of permission to use the batch feature can cause the entire request to be rejected before processing. Do not start writing item A before knowing whether the rest of the request structure is valid, unless a streaming API explicitly defines that mechanism.
 
-Khi envelope hợp lệ, các lỗi như item không được phép, phiên bản cũ hoặc trạng thái không hủy được mới được ánh xạ theo hợp đồng từng item.
+Once the envelope is valid, errors such as unauthorized item, stale version, or non-cancellable state are mapped according to the per-item contract.
 
-### 4.3. Đừng gắn thành công của item với HTTP chung
+### 4.3. Do not tie item success to the overall HTTP status
 
-Response của batch có thể mô tả nhiều kết quả:
+A batch response can describe multiple outcomes:
 
 ```json
 {
@@ -124,13 +124,13 @@ Response của batch có thể mô tả nhiều kết quả:
 }
 ```
 
-Đây là định dạng ví dụ, không phải schema chuẩn áp dụng cho mọi API. Mã lỗi phải phản ánh mức thông tin người gọi được biết. Với một ID ngoài tenant, không trả kèm owner, trạng thái hoặc giá trị đơn chỉ để giải thích vì sao không xử lý.
+This is an example format, not a standard schema for every API. Error codes must reflect what the caller is authorized to know. For a cross-tenant ID, do not return owner, state, or order amount just to explain why it was not processed.
 
-Nếu job chạy bất đồng bộ, việc job đã được tiếp nhận chưa có nghĩa item đã thành công. Client cần theo dõi kết quả sau commit và có cách đối soát khi mất kết nối.
+If a job runs asynchronously, job acceptance does not mean items have succeeded. The client needs to track post-commit results and have a way to reconcile after disconnects.
 
-## 5. Tách transaction để lỗi không lan sai phạm vi
+## 5. Separate transactions so errors do not spread beyond scope
 
-### 5.1. Vòng lặp trong một transaction chung
+### 5.1. Looping inside a shared transaction
 
 ```java
 @Transactional
@@ -146,29 +146,29 @@ public List<ItemResult> processBatch(List<CancelItem> items) {
 }
 ```
 
-Đoạn mã này không chứng minh mỗi item có transaction riêng. Một thao tác bên trong có thể đánh dấu transaction chung rollback-only; những kết quả “thành công” thu thập trước đó sẽ không được commit. Hoặc nếu exception bị nuốt trước khi cơ chế rollback nhận biết, các thay đổi dở có thể vẫn được giữ lại.
+This code does not prove each item has its own transaction. An inner operation can mark the shared transaction rollback-only; earlier "succeeded" results collected in memory will not commit. Or if the exception is swallowed before the rollback mechanism notices, partial changes may still persist.
 
-Không giải quyết bằng cách bắt mọi exception rồi tiếp tục. Cần kiểm soát ranh giới transaction và chỉ chuyển thành kết quả item sau khi đã biết transaction tương ứng kết thúc ra sao.
+Do not solve this by catching every exception and continuing. Control transaction boundaries explicitly and only convert to an item result after knowing how the corresponding transaction ended.
 
-### 5.2. Ý nghĩa propagation trong Spring
+### 5.2. Meaning of propagation in Spring
 
-`REQUIRED` có thể tham gia transaction đang có. `REQUIRES_NEW` dùng transaction vật lý độc lập. `NESTED` thường dựa trên savepoint trong một transaction chung, nên phần đã qua savepoint vẫn có thể mất khi transaction ngoài rollback. Khả năng hỗ trợ phụ thuộc transaction manager. Xem [Spring Framework — Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html).
+`REQUIRED` can join an existing transaction. `REQUIRES_NEW` uses an independent physical transaction. `NESTED` typically relies on savepoints inside a shared transaction, so work past a savepoint can still be lost if the outer transaction rolls back. Support depends on the transaction manager. See [Spring Framework — Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html).
 
-Với batch best-effort đồng bộ, một cấu trúc dễ kiểm soát là coordinator không giữ transaction nghiệp vụ toàn batch, còn mỗi item mở transaction riêng qua service proxy hoặc `TransactionTemplate`.
+For synchronous best-effort batches, a controllable structure is having the coordinator hold no batch-wide business transaction, while each item opens its own transaction via a service proxy or `TransactionTemplate`.
 
-Nếu dùng annotation ở một phương thức item, không gọi `this.processItem(...)` rồi giả định đã đi qua proxy. Hành vi self-invocation trong proxy mode được mô tả tại [Spring Framework — Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
+If using annotations on an item method, do not call `this.processItem(...)` and assume it went through the proxy. Self-invocation behavior in proxy mode is documented at [Spring Framework — Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
 
-### 5.3. Không trả thành công trước commit
+### 5.3. Do not return success before commit
 
-Trong callback của transaction, một lệnh `save()` chưa chắc đã flush hoặc commit. Receipt gửi ra ngoài phải dựa trên kết quả transaction đã hoàn tất. Lỗi constraint, deadlock hoặc kết nối tại commit có thể xuất hiện sau khi callback đã tạo đối tượng kết quả trong bộ nhớ.
+Inside a transaction callback, calling `save()` does not guarantee it has flushed or committed. Outgoing receipts must be based on a completed transaction outcome. Constraint violations, deadlocks, or connection drops at commit can occur after the callback has already constructed an in-memory result object.
 
-Nếu việc commit có kết quả không xác định từ phía ứng dụng, không đánh dấu item chắc chắn thất bại rồi tạo một lệnh mới. Cần tra receipt, trạng thái domain hoặc cơ chế reconciliation để xác định kết quả trước khi tiếp tục.
+If the commit outcome is indeterminate from the application's perspective, do not mark the item definitely failed and create a new command. Check receipts, domain state, or reconciliation mechanisms to determine the outcome before continuing.
 
-## 6. Minh họa Java với TransactionTemplate
+## 6. Java illustration with TransactionTemplate
 
-Ví dụ sau xử lý từng lệnh hủy độc lập trên một database. Không gọi dịch vụ bên ngoài trong transaction; thay vào đó ghi outbox. Các kiểu repository và domain là thành phần ứng dụng cần tự hiện thực.
+The following example processes each cancel command independently against a single database. No external services are called inside the transaction; instead, an outbox entry is written. Repository and domain types are application components to be implemented.
 
-Cấu hình template chuyên cho item:
+Configuring a dedicated template for items:
 
 ```java
 @Bean
@@ -180,7 +180,7 @@ TransactionTemplate batchItemTransaction(PlatformTransactionManager manager) {
 }
 ```
 
-Luồng xử lý minh họa:
+Illustrative processing flow:
 
 ```java
 public ItemResult processItem(TrustedBatchContext context, CancelItem input) {
@@ -223,45 +223,45 @@ public ItemResult processItem(TrustedBatchContext context, CancelItem input) {
 }
 ```
 
-Trong ví dụ, `ItemNotProcessableException` và `StaleVersionException` là runtime exception và thoát khỏi callback để transaction rollback trước khi được chuyển thành kết quả. Các lỗi persistence, mất kết nối hoặc kết quả commit không rõ không bị gộp vào hai nhánh từ chối nghiệp vụ này.
+In the example, `ItemNotProcessableException` and `StaleVersionException` are runtime exceptions that exit the callback so the transaction rolls back before being mapped to a result. Persistence errors, connection drops, or indeterminate commit outcomes are not lumped into these two business rejection branches.
 
-`TransactionTemplate` cung cấp callback cho luồng imperative và xử lý ranh giới transaction quanh callback, theo [Spring Framework — Programmatic Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html).
+`TransactionTemplate` provides a callback for imperative flows and manages transaction boundaries around the callback, per [Spring Framework — Programmatic Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html).
 
-Những điều kiện quan trọng của ví dụ:
+Important conditions of the example:
 
-1. `TrustedBatchContext` được tạo từ request đã xác thực hoặc bản ghi job tin cậy. Client không được tự tạo context với actor/tenant tùy ý.
-2. `requireCancelPermission` kiểm tra quyền trên đối tượng và cơ chế thu hồi phù hợp. Điều kiện domain “đơn đang hủy được” được kiểm tra riêng sau khi tìm receipt, để replay thành công không bị hiểu thành một lần hủy mới.
-3. Quyền truy xuất receipt vẫn phải phù hợp chính sách hiện hành. Không trả receipt của actor/tenant khác chỉ vì trùng chuỗi operation ID.
-4. `releaseOnce` bảo vệ trạng thái reservation và số lượng ở database; đây không phải lời gọi kho ngoài không thể rollback.
-5. Receipt, đơn, reservation và outbox dùng cùng transaction phù hợp. Constraint duy nhất bảo vệ khóa lệnh và định danh sự kiện.
-6. Fingerprint do server tính từ ý định được chuẩn hóa, gồm đối tượng và phiên bản liên quan; không tin một giá trị hash client tự khai. `clientRef` chỉ để ánh xạ kết quả, không làm thay đổi ý nghĩa lệnh.
-7. Entity và `EntityManager` không được chia sẻ giữa các task xử lý item. Giá trị trả về là DTO bất biến, không giữ entity để serialize sau transaction.
+1. `TrustedBatchContext` is built from an authenticated request or trusted job record. The client cannot construct a context with an arbitrary actor/tenant.
+2. `requireCancelPermission` checks object permissions and appropriate revocation mechanisms. The domain condition "order is cancellable" is checked separately after looking up the receipt so a valid replay is not misinterpreted as a new cancellation attempt.
+3. Permission to retrieve a receipt must still comply with current policy. Never return another actor/tenant's receipt just because the operation ID string matches.
+4. `releaseOnce` protects reservation state and quantity in the database; it is not an un-rollbackable external warehouse call.
+5. Receipt, order, reservation, and outbox share the same appropriate transaction. Unique constraints protect the command key and event identifier.
+6. The fingerprint is computed by the server from the normalized intent, including target object and relevant version; do not trust a client-supplied hash. `clientRef` is only for result mapping and does not alter command semantics.
+7. Entities and `EntityManager` are not shared across item-processing tasks. Return values are immutable DTOs, never holding onto entities to serialize after the transaction.
 
-Nếu hai request cạnh tranh cùng key nhưng khác đối tượng, constraint có thể phát hiện xung đột tại insert/commit. Luồng xử lý xung đột cần đọc lại receipt trong transaction mới, đối chiếu fingerprint và quyền trước khi quyết định trả kết quả cũ hay lỗi; không thử lại mù quáng với key mới.
+If two concurrent requests share a key but differ in target object, a constraint may detect the conflict at insert/commit. The conflict handler must re-read the receipt in a new transaction and verify fingerprint and permissions before deciding whether to return the prior result or an error; do not blindly retry with a new key.
 
-Coordinator chỉ tiếp tục khi đã có kết quả được phân loại đáng tin cậy. Với lỗi hạ tầng ảnh hưởng toàn hệ thống, có thể dừng nhận item mới và chuyển các item chưa có kết quả sang trạng thái chờ xử lý hoặc đối soát, thay vì ghi hàng loạt kết quả từ chối sai.
+The coordinator proceeds only once it has reliably classified outcomes. On system-wide infrastructure errors, it may stop accepting new items and move unresolved items to pending or reconciliation status rather than recording bulk false rejections.
 
-## 7. Cô lập context, payload và bộ nhớ giữa các item
+## 7. Isolate context, payload, and memory between items
 
-### 7.1. Truyền context có chủ đích
+### 7.1. Pass context intentionally
 
-Một batch thông thường hoạt động trong một tenant đã xác thực. Nếu batch quản trị được phép chứa nhiều tenant, mỗi item phải có phạm vi thực thi được server kiểm chứng riêng. Không lấy tenant của item đầu rồi sử dụng cho những item còn lại.
+A typical batch operates within one authenticated tenant. If an administrative batch is allowed to span multiple tenants, each item must have a server-verified execution scope of its own. Do not take the first item's tenant and reuse it for the remaining items.
 
-Context nên bất biến và tối thiểu: actor tham chiếu, tenant, action đã giới hạn, batch ID, item ID hoặc delegation được xác minh. Nó không nên chứa một field `isAdmin` do client gửi hoặc một entity mutable được item khác sửa.
+Context should be immutable and minimal: actor reference, tenant, restricted action, batch ID, item ID, or verified delegation. It should not carry a client-sent `isAdmin` field or a mutable entity modified by other items.
 
-Nếu worker dùng tài khoản dịch vụ, phân biệt danh tính kỹ thuật của worker với chủ thể được ủy quyền thực hiện nghiệp vụ. Quyền truy cập database rộng của worker không cho phép nó bỏ qua quyền đối tượng của người yêu cầu.
+If a worker uses a service account, distinguish the worker's technical identity from the principal delegated to perform the business action. Broad database access held by the worker does not permit bypassing the requester's object permissions.
 
-### 7.2. Cẩn thận với ThreadLocal và thread pool
+### 7.2. Be careful with ThreadLocal and thread pools
 
-`ThreadLocal` gắn giá trị với thread; `remove()` xóa giá trị của thread hiện hành. Tài liệu Java mô tả hành vi này tại [Java SE — ThreadLocal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ThreadLocal.html).
+`ThreadLocal` binds a value to a thread; `remove()` clears the value for the current thread. Java documentation describes this behavior in [Java SE — ThreadLocal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ThreadLocal.html).
 
-Suy ra trong thiết kế worker dùng lại thread, context đặt cho item A có thể còn tồn tại khi thread nhận item B nếu không được quản lý đúng vòng đời. Truyền context tường minh thường dễ kiểm chứng hơn. Nếu buộc phải bind context vào thread, dùng cơ chế đặt/khôi phục hoặc xóa trong `finally`, kể cả đường exception và hủy task.
+Consequently, in worker designs that reuse threads, context set for item A can still linger when the thread picks up item B unless lifecycle is managed properly. Passing context explicitly is usually easier to verify. If thread-binding is unavoidable, use set/restore or clear in `finally`, including on exception and task cancellation paths.
 
-Việc chạy task trên thread khác cũng không có nghĩa thread đó tự nhận đầy đủ session, tenant hoặc transaction của request gốc. Dùng cơ chế truyền context được framework hỗ trợ và kiểm thử kết quả thực tế. Không dùng `parallelStream()` như một cách tự động làm batch an toàn.
+Running a task on another thread also does not mean that thread automatically inherits the original request's session, tenant, or transaction. Use framework-supported context propagation mechanisms and test actual behavior. Do not treat `parallelStream()` as a way to automatically make batches safe.
 
-### 7.3. Không tái sử dụng dữ liệu mutable một cách mơ hồ
+### 7.3. Do not ambiguously reuse mutable data
 
-Ví dụ lỗi:
+Buggy example:
 
 ```java
 MutableCommand command = new MutableCommand();
@@ -271,45 +271,45 @@ for (CancelItem item : items) {
 }
 ```
 
-Các task cùng tham chiếu một object; nhiều task có thể nhìn thấy ID của item cuối. Đổi sang một command bất biến riêng cho mỗi task và chỉ truyền những giá trị cần thiết.
+All tasks reference the same object; multiple tasks may see the last item's ID. Switch to a distinct immutable command per task and pass only the required values.
 
-Tương tự, cache quyết định quyền không được chỉ dùng key `APPROVE=true` hoặc `tenantId`. Nếu cache, key và chính sách hết hiệu lực phải phản ánh actor, action, đối tượng, phiên bản policy và các thuộc tính thực sự chi phối quyền. Với yêu cầu thu hồi tức thời, cần cơ chế nhất quán đáp ứng yêu cầu đó.
+Similarly, an authorization decision cache must not key solely on `APPROVE=true` or `tenantId`. If caching is used, keys and invalidation policies must reflect actor, action, object, policy version, and the attributes actually governing permission. Immediate revocation requirements need a consistency mechanism that meets those requirements.
 
-## 8. Lỗi, retry và kết quả không xác định
+## 8. Errors, retries, and indeterminate outcomes
 
-### 8.1. Phân loại theo điều có thể chứng minh
+### 8.1. Classify by what can be proven
 
-| Loại | Ví dụ | Hướng xử lý |
+| Category | Example | Handling approach |
 | --- | --- | --- |
-| Từ chối nghiệp vụ xác định | Sai quyền, trạng thái không phù hợp, phiên bản cũ | Rollback item; trả lỗi an toàn theo hợp đồng |
-| Lỗi tạm thời và biết chưa commit | Deadlock đã rollback rõ ràng | Retry có giới hạn, dùng cùng định danh lệnh |
-| Kết quả commit chưa xác định | Mất kết nối tại thời điểm xác nhận commit | Đối soát receipt/domain trước khi thực thi lại |
-| Lỗi cấu hình hoặc lỗi hệ thống rộng | Không kết nối được database, schema không tương thích | Dừng hoặc giảm xử lý; không coi mọi item là sai nghiệp vụ |
+| Definitive business rejection | Missing permission, invalid state, stale version | Roll back item; return safe error per contract |
+| Transient error known not committed | Deadlock clearly rolled back | Bounded retry using the same command identifier |
+| Indeterminate commit outcome | Connection lost during commit confirmation | Reconcile receipt/domain before re-executing |
+| Configuration or system-wide error | Database unreachable, incompatible schema | Halt or throttle processing; do not treat all items as business-invalid |
 
-Không phân loại mọi timeout thành “chưa xảy ra gì”. Request có thể đã commit rồi mất response. Chính receipt và trạng thái domain mới giúp chứng minh kết quả.
+Do not classify every timeout as "nothing happened." The request may have committed and then lost the response. Receipts and domain state are what prove the outcome.
 
-### 8.2. Idempotency nằm ở đơn vị lệnh ổn định
+### 8.2. Idempotency belongs to a stable command unit
 
-Chỉ dùng `(batchId, index)` làm khóa chống trùng có thể thất bại khi client tạo batch mới hoặc thay thứ tự item. `operationId` nên nhận diện cùng ý định lệnh trong phạm vi tenant, actor/action đã định nghĩa, kể cả khi item được gửi lại qua một batch khác.
+Using only `(batchId, index)` as a deduplication key fails when the client creates a new batch or reorders items. `operationId` should identify the same command intent within the defined tenant and actor/action scope, even when the item is resubmitted in another batch.
 
-Tuy nhiên, định danh lệnh không thay thế invariant domain. Một người gọi có thể tạo operation ID mới liên tục; state machine và ràng buộc giải phóng reservation vẫn phải ngăn hủy/hoàn tác lặp trái phép.
+However, a command identifier does not replace domain invariants. A caller can continuously generate new operation IDs; the state machine and reservation release constraints must still prevent unauthorized repeated cancellations or reversals.
 
-Quy tắc với key cần rõ:
+Rules for keys must be clear:
 
-- Cùng key, cùng nội dung, cùng phạm vi được phép: trả kết quả đã ghi nhận hoặc tiếp tục đối soát.
-- Cùng key nhưng nội dung khác: từ chối xung đột, không sửa lệnh đã hoàn tất.
-- Khác tenant hoặc actor: không truy cập nhầm receipt của nhau.
-- Quyền đã đổi: việc thực thi mới và việc xem receipt áp dụng đúng chính sách hiện hành đã công bố.
+- Same key, same payload, same permitted scope: return the recorded result or continue reconciliation.
+- Same key, different payload: reject as conflict, do not modify an already-completed command.
+- Different tenant or actor: never cross-access each other's receipts.
+- Changed permissions: new executions and receipt reads apply the current published policy.
 
-### 8.3. Không reset cả batch khi một item cần retry
+### 8.3. Do not reset the whole batch when one item needs retry
 
-Giả sử A đã commit, B bị deadlock, C chưa chạy. Retry cả batch bằng key mới có thể làm A giải phóng kho lần hai. Cần giữ kết quả A, thử lại B bằng định danh cũ và tiếp tục C theo trạng thái riêng.
+Suppose A committed, B hit a deadlock, and C has not run yet. Retrying the entire batch with new keys could cause A to release inventory a second time. Preserve A's result, retry B using its prior identifier, and continue C according to its own state.
 
-Nếu client không biết A đã thành công do response bị mất, server tra receipt để trả kết quả đã có. Đừng yêu cầu client đoán từ mã HTTP chung hoặc tự suy ra từ thứ tự trong mảng response.
+If the client does not know A succeeded because the response was lost, the server looks up the receipt to return the existing outcome. Do not ask the client to guess from a generic HTTP code or infer from position in the response array.
 
-## 9. Job bền vững: kết quả phải sống qua việc worker chết
+## 9. Durable jobs: outcomes must survive worker crashes
 
-Đối với xử lý bất đồng bộ, có thể lưu trạng thái từng item như:
+For asynchronous processing, per-item state can be stored such as:
 
 ```text
 PENDING → RUNNING → SUCCEEDED
@@ -318,108 +318,108 @@ PENDING → RUNNING → SUCCEEDED
                   → NEEDS_RECONCILIATION
 ```
 
-Đây là state machine minh họa. Các transition quay lại xử lý cần được định nghĩa rõ; không cho sửa một item SUCCEEDED thành PENDING chỉ vì toàn job được gửi lại.
+This is an illustrative state machine. Re-processing transitions must be clearly defined; never reset a `SUCCEEDED` item back to `PENDING` just because the whole job was resubmitted.
 
-### 9.1. Ghi nhận kết quả cùng bằng chứng nghiệp vụ
+### 9.1. Record outcomes alongside business evidence
 
-Nếu worker commit hủy đơn rồi chết trước khi ghi trạng thái item, lần chạy sau phải tìm được receipt thay vì hủy lại. Có hai cách thiết kế phổ biến trong phạm vi bài:
+If a worker commits an order cancellation and crashes before updating the item status, the next run must find the receipt instead of canceling again. There are two common designs within this lesson's scope:
 
-- Khi cùng database, cập nhật trạng thái thành công của item, receipt, domain và outbox trong một transaction phù hợp.
-- Nếu trạng thái job ở kho khác, receipt nghiệp vụ là bằng chứng bền vững; trạng thái job được đối soát hoặc tái dựng từ bằng chứng đó.
+- When in the same database, update item success state, receipt, domain, and outbox in one appropriate transaction.
+- If job state lives in a separate store, the business receipt is the durable evidence; job state is reconciled or reconstructed from that evidence.
 
-Không tuyên bố nguyên tử giữa hai hệ lưu trữ chỉ vì hai lời gọi được đặt cạnh nhau trong Java.
+Do not claim atomicity across two storage systems simply because two calls sit next to each other in Java.
 
-### 9.2. Claim và lease không đủ nếu thiếu chống worker cũ
+### 9.2. Claims and leases are insufficient without stale-worker protection
 
-Hai worker có thể cùng thấy item đang chờ, hoặc một worker cũ tiếp tục chạy sau khi lease đã hết và worker mới đã nhận lại item. Cần claim nguyên tử và cơ chế chống thực thi trùng tại điểm commit, chẳng hạn khóa bản ghi lệnh, ràng buộc duy nhất, kiểm tra fencing token phù hợp hoặc kết hợp các cơ chế này.
+Two workers may both see a pending item, or an old worker may keep running after its lease expired and a new worker has picked up the item. You need atomic claiming plus duplicate-execution prevention at commit time, such as locking the command record, unique constraints, verifying an appropriate fencing token, or combining these mechanisms.
 
-Nếu dùng fencing token, tài nguyên thực sự bị ghi phải kiểm chứng token; chỉ ghi token vào log không ngăn worker cũ sửa dữ liệu. Trạng thái thành công đã ghi không được bị một attempt thất bại đến muộn ghi đè.
+If using a fencing token, the actual resource being written must validate the token; merely logging the token does not stop a stale worker from mutating data. A recorded success state must not be overwritten by a late-arriving failed attempt.
 
-### 9.3. Tác động ngoài cần định danh và đối soát riêng
+### 9.3. External effects need separate identifiers and reconciliation
 
-Email, kho ngoài hoặc cổng thanh toán không cùng transaction database. Ghi ý định qua outbox, gửi kèm định danh lệnh ổn định khi dịch vụ đích hỗ trợ và xử lý delivery trùng ở consumer.
+Email, external warehouses, or payment gateways do not share the database transaction. Record intent via an outbox, send a stable command identifier when the target service supports it, and handle duplicate delivery on the consumer side.
 
-Khi bên ngoài có thể đã thực hiện nhưng response không rõ, chuyển sang đối soát thay vì phát một lệnh mới không liên quan. Nếu nghiệp vụ cần bù, thao tác bù là một lệnh có quyền, điều kiện và idempotency riêng; không phải rollback database từ xa.
+When an external system may have executed but the response is unclear, move to reconciliation rather than issuing a new unrelated command. If the business requires compensation, the compensating action is its own command with its own permissions, preconditions, and idempotency; it is not a remote database rollback.
 
-## 10. Cô lập tài nguyên và bảo vệ tính công bằng
+## 10. Resource isolation and fairness protection
 
-Một item có thể hợp lệ nhưng rất tốn tài nguyên: danh sách dòng hàng lớn, nhiều đối tượng liên quan hoặc dịch vụ phụ thuộc chậm. Nếu không giới hạn, nó có thể chặn các item khác hoặc chiếm toàn bộ worker của tenant khác.
+An item may be valid yet resource-intensive: a huge line-item list, many related objects, or a slow downstream service. Without limits, it can block other items or starve workers across other tenants.
 
-Thiết kế các giới hạn phù hợp:
+Design appropriate limits:
 
-- Số item mỗi batch và kích thước từng item.
-- Số task đồng thời toàn hệ thống và theo tenant/actor.
-- Thời gian thực thi, thời gian giữ lock và ngân sách retry.
-- Số đối tượng liên quan, kích thước kết quả và dữ liệu audit.
-- Backoff có giới hạn và cơ chế dừng nhận việc mới khi phụ thuộc đang lỗi.
+- Items per batch and size of each item.
+- Concurrent tasks globally and per tenant/actor.
+- Execution time, lock hold duration, and retry budget.
+- Related object count, result size, and audit payload size.
+- Bounded backoff and circuit-breaking when dependencies are failing.
 
-Đừng tạo một thread hoặc một connection mới không giới hạn cho mỗi item. Với transaction riêng, số connection và thời gian giữ tài nguyên vẫn cần được tính toán. Đặc biệt tránh một coordinator giữ transaction ngoài rồi chờ nhiều transaction con lấy thêm connection.
+Do not spawn an unbounded thread or database connection per item. Even with separate transactions, connection counts and resource hold durations must still be budgeted. In particular, avoid holding an outer transaction in a coordinator while waiting for multiple child transactions to acquire additional connections.
 
-Timeout hoặc hủy task không chứng minh database đã rollback hay dịch vụ ngoài chưa chạy. Đường hủy cũng cần đi qua cơ chế xác định kết quả và đối soát như các lỗi vận chuyển khác.
+Timeouts or task cancellations do not prove the database rolled back or the external service did not run. Cancellation paths must also go through outcome determination and reconciliation just like other transport errors.
 
-## 11. Kiểm thử sự cô lập bằng dữ liệu đã commit
+## 11. Testing isolation with committed data
 
-### 11.1. Oracle cho từng item và tài nguyên chung
+### 11.1. Oracles for individual items and shared resources
 
-Chuẩn bị fixture riêng có actor, tenant, đơn, reservation và phiên bản xác định. Bản chụp trước/sau nên bao gồm:
+Prepare dedicated fixtures with defined actor, tenant, orders, reservations, and versions. Before/after snapshots should include:
 
 ```text
-Theo đơn: trạng thái, phiên bản, người thực hiện, biên bản hủy
-Theo reservation: lượng giữ, trạng thái release, số lần áp dụng
-Theo lệnh: receipt, fingerprint, operation ID trong đúng phạm vi
-Theo tác động: outbox và kết quả consumer
-Theo job: trạng thái hiện hành và lịch sử attempt
-Theo tài nguyên chung: tồn kho/hạn mức sau tổng các item thực sự thành công
+Per order: state, version, actor, cancellation record
+Per reservation: held quantity, release state, application count
+Per command: receipt, fingerprint, operation ID within the right scope
+Per effect: outbox and consumer results
+Per job: current state and attempt history
+Per shared resource: inventory/quota after summing actually succeeded items
 ```
 
-Đọc lại qua transaction mới sau khi xử lý, không dùng cùng entity đang được ORM quản lý. Không kết luận từ transaction test tự rollback. Những log truy cập hoặc audit từ chối được phép phát sinh cần được phân biệt với thay đổi nghiệp vụ bị cấm.
+Re-read via a new transaction after processing, not using the same ORM-managed entity. Do not draw conclusions from an auto-rolling-back test transaction. Permissible access logs or rejection audits must be distinguished from forbidden business mutations.
 
-### 11.2. Ma trận tình huống
+### 11.2. Scenario matrix
 
-| Tình huống | Cách kích hoạt | Bằng chứng mong đợi |
+| Scenario | How to trigger | Expected evidence |
 | --- | --- | --- |
-| B sai quyền giữa A và D hợp lệ | Đổi thứ tự B ở đầu/giữa/cuối | A, D đúng hợp đồng; B không đổi và không phát lệnh |
-| Lỗi khi ghi B | Fault injection sau khi sửa entity nhưng trước commit | Toàn bộ tác động B rollback; kết quả A không bị mất |
-| Transaction rollback-only | Gây lỗi persistence trong một item | Không báo success cho dữ liệu chưa commit; item sau xử lý đúng phạm vi |
-| Context còn sót | Cùng thread xử lý tuần tự hai tenant | Item sau không nhận quyền hoặc dữ liệu item trước |
-| DTO dùng chung | Cho task chạy trễ sau khi vòng lặp đổi ID | Mỗi tác động vẫn gắn đúng order và clientRef |
-| Response đảo thứ tự | Cho item sau hoàn thành trước | ClientRef/receipt không bị gán chéo |
-| Gửi lại một item | Retry cùng operation ID qua batch mới | Một receipt và một tác động nghiệp vụ |
-| Cùng key khác payload | Đổi order hoặc phiên bản | Xung đột theo hợp đồng, không thực thi ý định mới |
-| Worker chết sau commit | Dừng sau ghi domain/receipt, trước cập nhật projection job | Chạy lại tìm được kết quả, không hủy lần hai |
-| Lease hết hạn | Worker cũ và mới cùng tới điểm ghi | Chỉ tác động hợp lệ được commit, kết quả cuối không bị ghi đè sai |
-| Dịch vụ ngoài trả lời không rõ | Fake đã thực hiện nhưng làm mất response | Đối soát theo định danh, không tạo lệnh mới mù quáng |
-| Tài nguyên dùng chung | Nhiều item cạnh tranh tồn kho/hạn mức | Invariant tổng vẫn đúng sau tất cả commit |
+| Unauthorized B between valid A and D | Vary B's position at start/middle/end | A, D follow contract; B unchanged and issues no command |
+| Failure writing B | Fault injection after entity mutation before commit | All B effects rolled back; A's commit not lost |
+| Rollback-only transaction | Cause persistence error inside one item | No success reported for uncommitted data; next item scoped cleanly |
+| Lingering context | Same thread processes two tenants sequentially | Later item receives no permissions or data from earlier item |
+| Shared DTO | Delay task until after loop mutates ID | Each effect remains bound to the right order and clientRef |
+| Out-of-order responses | Have later item finish first | ClientRef/receipt never cross-assigned |
+| Resubmitting one item | Retry same operation ID in a new batch | One receipt and one business effect |
+| Same key, different payload | Change order or version | Conflict per contract, new intent not executed |
+| Worker crash after commit | Stop after domain/receipt write, before updating job projection | Re-run finds result, does not cancel a second time |
+| Expired lease | Old and new workers both reach write point | Only valid effect commits; final outcome not overwritten wrongly |
+| Indeterminate external reply | Fake executes but drops response | Reconciles by identifier, no blind new command |
+| Shared resource | Multiple items contend for inventory/quota | Aggregate invariant still holds after all commits |
 
-Mỗi test quyền cần positive control: cùng cách đăng nhập, body hợp lệ và cấu hình thật nhưng dùng một đối tượng được phép thì lệnh thành công. Nếu request bị chặn bởi JSON hỏng hoặc thiếu CSRF trước khi tới service, nó chưa chứng minh được cô lập quyền theo item.
+Every authorization test needs a positive control: same login, valid body, and real configuration, but targeting an allowed object so the command succeeds. If the request is blocked by malformed JSON or missing CSRF before reaching the service, it does not prove per-item authorization isolation.
 
-Để kiểm tra race, dùng barrier/latch ở điểm cạnh tranh đã kiểm soát. Để kiểm tra tác động muộn, xử lý hết outbox liên quan bằng consumer kiểm soát được rồi đọc lại dữ liệu. Đừng chỉ chờ một khoảng thời gian tùy ý rồi khẳng định không còn việc nào có thể chạy.
+To test races, use barriers/latches at controlled contention points. To test delayed effects, drain all related outbox entries through a controlled consumer and re-read data. Do not merely wait an arbitrary duration and assert nothing more can run.
 
-### 11.3. Tổng hợp job phải khớp trạng thái item
+### 11.3. Job aggregation must match item states
 
-Mỗi item có đúng một trạng thái hiện hành. Tổng số item của job phải khớp tổng các nhóm trạng thái không giao nhau; lịch sử nhiều attempt không được làm tăng số item.
+Each item has exactly one current state. Total job item count must match the sum of disjoint state buckets; multiple attempt histories must not inflate the item count.
 
-Một job có A thành công và B bị từ chối không được hiển thị như mọi item đều đã thành công. Nếu còn item cần đối soát, job phải thể hiện điều đó theo mô hình trạng thái đã chọn. Quyền đọc, tải lỗi, retry và hủy job vẫn phải kiểm tra theo actor và tenant của job cụ thể.
+A job where A succeeded and B was rejected must not be displayed as all items succeeded. If items still need reconciliation, the job must reflect that according to the chosen state model. Permissions to read, download errors, retry, and cancel a job must still be verified against the specific job's actor and tenant.
 
-## 12. Bài tập thực hành
+## 12. Practical exercise
 
-Một hệ thống hủy đơn hàng loạt có các đặc điểm sau:
+A batch order cancellation system has the following characteristics:
 
 ```text
-- Coordinator có @Transactional.
-- processItem có @Transactional(REQUIRES_NEW) nhưng được gọi bằng this.processItem.
-- Mọi task dùng chung một MutableCommand.
-- Khi timeout, client gửi lại toàn bộ batch với operation ID mới.
-- Worker lưu trạng thái SUCCEEDED trước khi transaction nghiệp vụ commit.
+- The coordinator has @Transactional.
+- processItem has @Transactional(REQUIRES_NEW) but is called via this.processItem.
+- All tasks share one MutableCommand.
+- On timeout, the client resends the entire batch with new operation IDs.
+- The worker saves SUCCEEDED state before the business transaction commits.
 ```
 
-Hãy thiết kế lại luồng với các yêu cầu:
+Redesign the flow to meet these requirements:
 
-1. A hợp lệ được hủy, B sai quyền không thay đổi, C hợp lệ vẫn được xử lý theo hợp đồng best-effort.
-2. Lỗi persistence của B không để lại reservation đã release dở và không làm mất commit của A.
-3. Task của tenant B không sử dụng ngữ cảnh tenant A trên cùng thread pool.
-4. Chết worker sau commit không làm lặp tác động khi item được nhận lại.
-5. Mất response của dịch vụ ngoài tạo ra trạng thái cần đối soát phù hợp, không bị gắn nhãn thất bại chắc chắn.
-6. Kết quả của từng item luôn ánh xạ đúng tham chiếu đầu vào, kể cả khi hoàn thành khác thứ tự.
+1. Valid A is canceled, unauthorized B is unchanged, and valid C is still processed under the best-effort contract.
+2. A persistence failure on B leaves no partially released reservation and does not lose A's commit.
+3. Tenant B's task never uses tenant A's context on the same thread pool.
+4. A worker crash after commit does not repeat the effect when the item is picked up again.
+5. Losing an external service response produces an appropriate needs-reconciliation state rather than labeling it definitively failed.
+6. Each item's result always maps to the right input reference, even when completing out of order.
 
-Với từng yêu cầu, chỉ rõ đơn vị transaction, nguồn context tin cậy, định danh chống trùng, dữ liệu quan sát sau commit và cách kích hoạt lỗi trong test. Cô lập item được chứng minh bằng quyền và tác động đúng phạm vi của từng đơn vị nghiệp vụ, đồng thời giữ nguyên các invariant của những tài nguyên mà chúng cùng sử dụng.
+For each requirement, specify the transaction unit, trusted context source, deduplication identifier, post-commit observable data, and how to trigger the fault in tests. Item isolation is proven by scoped permissions and effects on each business unit while preserving the invariants of the resources they share.

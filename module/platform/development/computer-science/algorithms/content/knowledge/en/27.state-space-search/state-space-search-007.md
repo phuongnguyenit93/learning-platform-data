@@ -1,212 +1,212 @@
-# A* với heuristic chấp nhận được và nhất quán
+# A* with Admissible and Consistent Heuristics
 
-Trong nhóm **Tìm kiếm trạng thái** của Computer Science Algorithms, A* (đọc là “A-star”) là một thuật toán tìm đường đi có chi phí nhỏ nhất, kết hợp chi phí đã trả từ điểm xuất phát với một **ước lượng** chi phí còn lại đến mục tiêu. Sức mạnh của A* không đến từ việc “đoán đúng đường” một cách thần kỳ: nó dựa trên điều kiện toán học chính xác của **heuristic**. Hai tính chất cần hiểu rõ là **chấp nhận được (admissible)** và **nhất quán (consistent/monotone)**.
+Within the **State-Space Search** topic of Computer Science Algorithms, A* (pronounced "A-star") is a minimum-cost pathfinding algorithm that combines the cost already paid from the start with an **estimate** of the remaining cost to the goal. A*'s strength does not come from magically "guessing the right path": it rests on precise mathematical properties of the **heuristic**. Two properties that must be understood clearly are **admissible** and **consistent (monotone)**.
 
-Bài học **“A* với heuristic chấp nhận được và nhất quán”** đi từ mô hình không gian trạng thái, biểu thức **f(n)=g(n)+h(n)**, cách tổ chức open/closed, điều kiện dừng khi lấy goal khỏi hàng đợi ưu tiên, đến chứng minh bảo đảm tối ưu. Trọng tâm đặc biệt là khác biệt: *admissible* không nhất thiết *consistent*, vì vậy nếu đóng vĩnh viễn trạng thái với heuristic không nhất quán thì có thể trả lời sai; bản A* an toàn trong trường hợp đó phải hỗ trợ **mở lại trạng thái** khi tìm thấy g tốt hơn.
+This lesson **"A* with Admissible and Consistent Heuristics"** progresses from the state-space model, the formula **f(n)=g(n)+h(n)**, open/closed set organization, and the termination condition when popping the goal from the priority queue, to the proof of optimality. A special focus is the distinction: *admissible* does not imply *consistent*, so permanently closing states with an inconsistent heuristic can produce the wrong answer; a safe A* in that case must support **reopening states** when a better g is found.
 
-Có hai ví dụ đối chiếu: một đồ thị bốn đỉnh trong đó thuật toán **không mở lại** trả chi phí 5 thay vì tối ưu 4, và một bản đồ đi bốn hướng có vật cản, trong đó Manhattan h(start)=4 nhưng đường ngắn nhất có chi phí 8. Chương trình Java 17+ độc lập ở cuối bài kiểm chứng cả hai và kiểm tra A* với Bellman–Ford trên **4.113 đồ thị nhỏ vét cạn và 700 đồ thị sinh có seed**.
+There are two reference examples: a four-vertex graph where an algorithm **without reopening** returns cost 5 instead of the optimal 4, and a 4-directional grid map with obstacles where Manhattan h(start)=4 while the shortest path costs 8. The standalone Java 17+ program at the end verifies both and checks A* against Bellman–Ford across **4,113 exhaustive small graphs and 700 seeded random graphs**.
 
-## 1. Bài toán tìm kiếm trạng thái và đường đi chi phí nhỏ nhất
+## 1. The state-space search and minimum-cost path problem
 
-Ta mô hình hóa bài toán thành đồ thị có hướng G=(V,E). Mỗi **đỉnh** đại diện cho một trạng thái; mỗi **cạnh có hướng** u→v là một phép chuyển trạng thái hợp lệ với chi phí c(u,v). Cho trạng thái xuất phát s và trạng thái mục tiêu t, cần tìm một chuỗi chuyển hợp lệ có **tổng chi phí nhỏ nhất**.
+We model the problem as a directed graph G=(V,E). Each **vertex** represents a state; each **directed edge** u→v is a valid state transition with cost c(u,v). Given a start state s and a goal state t, we want a valid transition sequence with the **lowest total cost**.
 
-Trong phạm vi bài và chương trình mẫu:
+Within the scope of this lesson and sample program:
 
-- Số trạng thái **hữu hạn** và có thể lưu với chỉ số từ 0 tới n−1.
-- Chi phí cạnh **không âm**, bao gồm khả năng bằng 0.
-- Một trạng thái xuất phát và một mục tiêu cố định.
-- Nếu không có đường s→t, trả **INF** (không thể tới).
-- Nếu s=t, đường đi dài 0 cạnh có chi phí 0.
+- The number of states is **finite** and indexable from 0 to n−1.
+- Edge costs are **non-negative**, including possibly 0.
+- One start state and one fixed goal state.
+- If no path s→t exists, return **INF** (unreachable).
+- If s=t, the 0-edge path has cost 0.
 
-A* không mặc định phù hợp với đồ thị có cạnh âm. Nếu có cạnh âm hoặc chu trình âm, cần xem lại định nghĩa bài toán và chọn thuật toán phù hợp, như Bellman–Ford trong các trường hợp cho phép. Trạng thái trong ứng dụng có thể là một vị trí bản đồ, một cấu hình puzzle, một trạng thái robot hoặc một bước trong trò chơi; **cạnh phải phản ánh chính xác hành động được phép**.
+A* is not suitable by default for graphs with negative edges. If negative edges or negative cycles exist, revisit the problem definition and choose an appropriate algorithm, such as Bellman–Ford when permitted. States in applications can be map locations, puzzle configurations, robot states, or game steps; **edges must accurately reflect allowed actions**.
 
-## 2. Ba đại lượng g, h và f
+## 2. The three quantities g, h, and f
 
-Với mỗi trạng thái v:
+For each state v:
 
 ~~~text
-g(v) = chi phí của đường đi s → v tốt nhất
-       mà thuật toán hiện biết.
+g(v) = cost of the best path s -> v
+       currently known by the algorithm.
 
-h(v) = ước lượng chi phí từ v → t
-       do người thiết kế heuristic cung cấp.
+h(v) = estimated cost from v -> t
+       provided by the heuristic designer.
 
 f(v) = g(v) + h(v).
 ~~~
 
-A* đặt trong **hàng đợi ưu tiên (open set)** các trạng thái có thể mở rộng, ưu tiên trạng thái có **f nhỏ nhất**. g là chi phí thực của một đường đã biết; h là dự báo tương lai; f là đánh giá tổng chi phí của đường qua v.
+A* keeps expandable states in a **priority queue (open set)**, prioritizing states with the **smallest f**. g is the actual cost of a known path; h is the future forecast; f is the estimated total cost of a path passing through v.
 
-**Đừng nhầm g(v) với g*(v):** g*(v) là chi phí tối ưu thật từ s đến v, thường chưa biết. Trong khi chạy, g(v) có thể lớn hơn g*(v) và về sau được giảm khi phát hiện đường tốt hơn. Tương tự, h*(v)=d(v,t) là chi phí nhỏ nhất thật sự còn lại; heuristic chỉ cần thỏa những tính chất nhất định chứ không nhất thiết bằng h*(v).
+**Do not confuse g(v) with g*(v):** g*(v) is the true optimal cost from s to v, usually unknown. During execution, g(v) can be larger than g*(v) and later decrease when a better path is discovered. Similarly, h*(v)=d(v,t) is the true minimum remaining cost; the heuristic only needs to satisfy certain properties rather than equaling h*(v).
 
-Với bản A* graph search dùng parent, mỗi lần tìm được đường mới đến v tốt hơn trước:
+In graph-search A* with parents, each time a better path to v is found:
 
 ~~~text
 tentative = g(u) + c(u,v).
 
-Nếu tentative < g(v):
+If tentative < g(v):
     g(v) = tentative.
     parent(v) = u.
-    đưa v vào open với khóa f(v)=g(v)+h(v).
+    insert v into open with key f(v)=g(v)+h(v).
 ~~~
 
-Việc giảm **g** phải kéo theo cập nhật **f** và parent. Không được lấy **h** làm trọng số cạnh hoặc cập nhật h bằng tổng đường đi; h là một hàm ước lượng được xác định theo trạng thái.
+Decreasing **g** must update **f** and parent accordingly. Never use **h** as an edge weight or update h with path totals; h is an estimation function determined by the state.
 
-## 3. Heuristic chấp nhận được (admissible)
+## 3. Admissible heuristics
 
-Heuristic là **chấp nhận được** khi nó **không bao giờ ước lượng cao hơn chi phí tối ưu còn lại**:
+A heuristic is **admissible** when it **never overestimates the true optimal remaining cost**:
 
 ~~~text
 h(v) <= h*(v) = d(v,t)
-              với mọi v có đường tới t.
+              for all v that have a path to t.
 
-h(t) = 0 trong quy ước thông dụng.
+h(t) = 0 by standard convention.
 ~~~
 
-Với trạng thái không thể tới t, h*(v)=INF nên một giá trị h(v) hữu hạn, không âm luôn là một lower bound theo quy ước này.
+For states that cannot reach t, h*(v)=INF, so any finite, non-negative h(v) is a lower bound under this convention.
 
-**Ý nghĩa:** h không được quá lạc quan theo nghĩa ngôn ngữ thông thường? Thực tế, heuristic chấp nhận được phải **lạc quan về chi phí**: dự đoán có thể *thấp hơn*, nhưng không được *cao hơn* chi phí tối ưu. Một heuristic 0 ở mọi đỉnh luôn admissible nếu chi phí không âm, nhưng h=0 không tận dụng được thông tin về mục tiêu.
+**Meaning:** "optimistic" in ordinary language? Indeed, an admissible heuristic must be **optimistic about cost**: predictions can be *lower*, never *higher*, than the optimal cost. A heuristic of 0 at all vertices is always admissible when costs are non-negative, though h=0 exploits no goal information.
 
-Ví dụ một trạng thái A có chi phí thật để đến t là 2:
+Example for a state A whose true cost to reach t is 2:
 
 ~~~text
-h(A)=0: admissible, dự đoán yếu.
+h(A)=0: admissible, weak prediction.
 h(A)=1: admissible.
-h(A)=2: admissible, chính xác.
-h(A)=3: không admissible, đã ước lượng quá cao.
+h(A)=2: admissible, exact.
+h(A)=3: inadmissible, overestimated.
 ~~~
 
-Phải xác định **hướng của chi phí**: trong đồ thị có hướng, d(v,t) không nhất thiết bằng d(t,v). Lấy khoảng cách theo chiều ngược mà không chứng minh quan hệ lower bound có thể phá tính admissible.
+You must pay attention to **cost direction**: in directed graphs, d(v,t) need not equal d(t,v). Using reverse-direction distance without proving a lower-bound relation can break admissibility.
 
-## 4. Heuristic nhất quán (consistent/monotone)
+## 4. Consistent (monotone) heuristics
 
-Heuristic là **nhất quán** khi với **mọi cạnh chuyển trạng thái** u→v có chi phí c(u,v):
+A heuristic is **consistent** if for **every transition edge** u→v with cost c(u,v):
 
 ~~~text
 h(u) <= c(u,v) + h(v).
 
-Kèm điều kiện h(t)=0.
+Along with h(t)=0.
 ~~~
 
-Đây là một bất đẳng thức giống **bất đẳng thức tam giác**: dự đoán từ u không được lớn hơn chi phí bước đầu u→v cộng với dự đoán từ v.
+This is an inequality resembling the **triangle inequality**: the prediction from u cannot exceed the first step cost u→v plus the prediction from v.
 
-Ta có thể kiểm tra consistency **cục bộ qua từng cạnh**, trong O(|E|) thời gian nếu tất cả trạng thái/cạnh đã hiện hữu. Không cần biết đường đi ngắn nhất thực sự. Hàm isConsistent trong chương trình Java kiểm tra h(t)=0, miền h, rồi duyệt từng cạnh để kiểm tra điều kiện trên.
+Consistency can be checked **locally edge by edge** in O(|E|) time if all states/edges are explicit. There is no need to know true shortest paths. The `isConsistent` method in the Java program checks h(t)=0, the range of h, and iterates over every edge to verify this condition.
 
-Ví dụ khi c(u,v)=1:
+Example when c(u,v)=1:
 
 ~~~text
-h(u)=4, h(v)=3  => 4 <= 1+3: đúng.
-h(u)=4, h(v)=4  => 4 <= 1+4: đúng.
-h(u)=4, h(v)=2  => 4 <= 1+2: sai.
+h(u)=4, h(v)=3  => 4 <= 1+3: holds.
+h(u)=4, h(v)=4  => 4 <= 1+4: holds.
+h(u)=4, h(v)=2  => 4 <= 1+2: fails.
 ~~~
 
-Một heuristic có thể admissible tại cả u và v nhưng vẫn **không consistent** trên cạnh u→v. Sự khác biệt này quyết định có thể đóng vĩnh viễn một trạng thái sau lần mở rộng đầu tiên hay không.
+A heuristic can be admissible at both u and v yet still **inconsistent** on edge u→v. That difference determines whether a state can be permanently closed after its first expansion.
 
-## 5. Chứng minh consistency suy ra admissibility
+## 5. Proof that consistency implies admissibility
 
-Giả sử h(t)=0 và với mọi cạnh u→v, h(u)≤c(u,v)+h(v). Xét một đường bất kỳ:
+Suppose h(t)=0 and for every edge u→v, h(u)≤c(u,v)+h(v). Consider any path:
 
 ~~~text
 v0 → v1 → v2 → ... → vk=t.
 ~~~
 
-Lặp bất đẳng thức consistency:
+Chaining the consistency inequality:
 
 ~~~text
 h(v0) <= c(v0,v1) + h(v1)
       <= c(v0,v1) + c(v1,v2) + h(v2)
       ...
       <= Σ c(vi,vi+1) + h(t)
-       = tổng chi phí của đường đang xét.
+       = total cost of the path under consideration.
 ~~~
 
-Vì h(v0) nhỏ hơn hoặc bằng **chi phí của mọi đường từ v0 tới t**, nó nhỏ hơn hoặc bằng **chi phí nhỏ nhất**:
+Since h(v0) is less than or equal to the **cost of every path from v0 to t**, it is less than or equal to the **minimum cost**:
 
 ~~~text
 h(v0) <= h*(v0).
 ~~~
 
-Vậy **consistent + h(goal)=0 ⇒ admissible**. Điều ngược lại **không đúng**: h có thể không vượt h* ở từng đỉnh mà vẫn giảm quá mạnh giữa hai đầu một cạnh, vi phạm h(u)≤c+h(v).
+Thus **consistent + h(goal)=0 ⇒ admissible**. The converse **does not hold**: h may stay below h* at every vertex while dropping too sharply across an edge, violating h(u)≤c+h(v).
 
-Đối với những đỉnh không có đường tới goal, không có đường để áp dụng chuỗi bất đẳng thức; mọi h hữu hạn không âm đều thỏa upper-bound INF theo quy ước. Mã dùng h hữu hạn ở mọi đỉnh để giữ ưu tiên f trong miền long.
+For vertices with no path to the goal, there is no path to chain the inequality along; any finite non-negative h satisfies the INF upper bound by convention. The code uses finite h on all vertices to keep priority f within `long` bounds.
 
-## 6. Vì sao consistency khiến f không giảm dọc đường?
+## 6. Why consistency makes f non-decreasing along a path
 
-Nếu từ u đến v qua cạnh c(u,v) trong một quá trình mở rộng đường đi, chi phí đường theo cạnh là g(v)=g(u)+c(u,v). Khi đó:
+If moving from u to v via edge c(u,v) while extending a path, the path cost along that edge is g(v)=g(u)+c(u,v). Then:
 
 ~~~text
 f(v) = g(u)+c(u,v)+h(v).
 
 Consistency: h(u) <= c(u,v)+h(v).
 
-Suy ra:
+Therefore:
 f(v) >= g(u)+h(u) = f(u).
 ~~~
 
-Với một đường đi được kéo dài **theo các cạnh và chi phí g của chính đường đó**, giá trị f là **không giảm**. Đây là tính chất **monotonicity**, cũng là lý do thuật toán dùng heuristic nhất quán có thể xử lý trạng thái theo hướng “chốt” một lần.
+Along a path extended **by its own edges and g cost**, the value of f is **non-decreasing**. This is **monotonicity**, which is also why an algorithm using a consistent heuristic can process states by "settling" them once.
 
-**Lưu ý về cách diễn đạt:** trong code, g(v) toàn cục có thể được cải thiện bởi một đường đến v khác, khiến bản ghi ưu tiên cũ trở nên lỗi thời. Vì thế mệnh đề f không giảm nói về **các bước nối dài một đường dưới một heuristic nhất quán**, không có nghĩa mọi bản ghi được push vào heap đều phải có f lớn hơn mọi bản ghi push trước đó.
+**Note on wording:** in code, global g(v) may be improved by another path to v, making an older priority entry stale. Hence the statement that f is non-decreasing refers to **extending a single path under a consistent heuristic**, not that every entry pushed onto the heap must have a larger f than every earlier push.
 
-## 7. A* graph search với open, closed và parent
+## 7. A* graph search with open, closed, and parent
 
-Một cách cài phổ biến lưu:
+A common implementation stores:
 
-- **g[v]**: chi phí tốt nhất đã biết từ s tới v; ban đầu g[s]=0, đỉnh khác INF.
-- **h[v]**: lower bound cho chi phí v→t, theo đúng hợp đồng heuristic.
-- **parent[v]**: đỉnh ngay trước v trên đường tốt nhất đang biết để khôi phục đường.
-- **open**: priority queue sắp theo f=g+h, có thể chứa nhiều bản ghi của cùng v.
-- **closed[v]**: v đã được mở rộng với bản g hiện tại.
-- **reopened**: số lần một đỉnh closed bị mở lại khi tìm thấy g nhỏ hơn.
+- **g[v]**: best known cost from s to v; initially g[s]=0, others INF.
+- **h[v]**: lower bound for v→t cost, matching the heuristic contract.
+- **parent[v]**: vertex immediately before v on the best known path, for reconstruction.
+- **open**: priority queue ordered by f=g+h, which may hold multiple entries for the same v.
+- **closed[v]**: v has been expanded at its current g.
+- **reopened**: count of how many times a closed vertex is reopened when a smaller g is found.
 
-Pseudo-code cho bản **consistent**:
+Pseudocode for the **consistent** version:
 
 ~~~text
 g[s] = 0, parent[s] = -1, push (s, f=h[s]).
-while open không rỗng:
-    lấy bản ghi có f nhỏ nhất
-    nếu bản ghi cũ (không còn bằng g[v]): bỏ qua
-    nếu v đã closed: bỏ qua
+while open is not empty:
+    pop entry with smallest f
+    if stale entry (no longer equals g[v]): continue
+    if v is closed: continue
 
-    đánh dấu closed[v]
-    nếu v == goal: trả g[v] và đường parent
+    mark closed[v]
+    if v == goal: return g[v] and parent path
 
-    với mỗi cạnh v -> w:
-        nếu w đã closed: bỏ qua (chỉ an toàn nếu h consistent)
+    for each edge v -> w:
+        if w is closed: continue (safe only if h is consistent)
         tentative = g[v] + cost(v,w)
-        nếu tentative < g[w]:
+        if tentative < g[w]:
             g[w] = tentative
             parent[w] = v
             push (w, f=g[w]+h[w])
 
-Nếu open rỗng: không có đường, trả INF.
+If open empties: no path, return INF.
 ~~~
 
-Khi heuristic consistent, việc không mở lại closed được bảo đảm đúng. Với heuristic chỉ admissible, cần dùng biến thể ở mục 10: cho phép cải thiện g[w] **ngay cả khi w đã closed** và đặt closed[w]=false để w được mở rộng lại.
+When the heuristic is consistent, skipping closed vertices is guaranteed to be right. With a merely admissible heuristic, use the variant in Section 10: allow improving g[w] **even when w is closed** and reset closed[w]=false so w can be re-expanded.
 
-## 8. Vì sao chỉ dừng khi lấy goal ra khỏi open?
+## 8. Why stop only when popping the goal from open?
 
-Một lỗi thường gặp là **dừng ngay khi phát hiện goal là hàng xóm** của đỉnh đang mở rộng. Khi mới tìm ra một đường tới goal, đường ấy chỉ là một ứng viên; có thể tồn tại đường khác rẻ hơn vẫn đang chờ trong open.
+A common mistake is **stopping as soon as the goal is seen as a neighbor** of the currently expanding vertex. When a path to the goal is first discovered, it is merely a candidate; a cheaper path may still be waiting in open.
 
-Điều kiện dừng tiêu chuẩn cho graph search đúng giả thiết là:
+The standard stopping condition for graph search meeting its assumptions is:
 
 ~~~text
-Lấy một bản ghi hợp lệ của goal
-ra khỏi priority queue với f nhỏ nhất,
-sau khi loại các bản ghi g lỗi thời.
+Pop a valid entry for goal
+from the priority queue with smallest f,
+after skipping stale g entries.
 ~~~
 
-Vì h(goal)=0, với goal ta có f(goal)=g(goal). Khi heuristic admissible và thuật toán hỗ trợ reopen nếu cần, nếu còn một đường tối ưu tốt hơn thì trên đường đó sẽ có một trạng thái biên chưa được xử lý với **f không vượt giá trị tối ưu C***. Bản goal mang chi phí lớn hơn C* không thể là bản có f nhỏ nhất hợp lệ ở thời điểm đó.
+Because h(goal)=0, for the goal we have f(goal)=g(goal). When the heuristic is admissible and the algorithm supports reopening if needed, if a better optimal path still existed, there would be an unprocessed frontier state on that path with **f not exceeding the optimal value C***. A goal entry with cost greater than C* cannot be the smallest valid f entry at that moment.
 
-Với heuristic consistent, điều kiện còn mạnh hơn: **lần đầu lấy một đỉnh khỏi open để mở rộng, g của đỉnh ấy đã là tối ưu**. Khi goal được lấy ra, ta chắc chắn tìm được đường ngắn nhất. Không được dùng điều kiện dừng “vừa push goal thì xong”, trừ khi có một chứng minh riêng của bài đặc biệt.
+With a consistent heuristic, an even stronger property holds: **the first time a vertex is popped from open for expansion, its g is already optimal**. When the goal is popped, we are guaranteed to have found a shortest path. Never use a "stop as soon as goal is pushed" rule unless a separate problem-specific proof justifies it.
 
-## 9. Bất biến và chứng minh A* với heuristic consistent
+## 9. Invariant and proof of A* with a consistent heuristic
 
-Giả sử tất cả cạnh có chi phí không âm, h(t)=0 và h consistent.
+Assume all edges have non-negative cost, h(t)=0, and h is consistent.
 
-**Bất biến khi mở rộng:** một đỉnh đã được lấy khỏi open bằng bản g hợp lệ và chốt closed sẽ có g đúng bằng **chi phí tối ưu thật** từ s tới đỉnh đó.
+**Invariant on expansion:** any vertex popped from open with a valid g and marked closed has g equal to the **true optimal cost** from s to that vertex.
 
-Phác thảo chứng minh phản chứng. Giả sử u là đỉnh đầu tiên bị chốt với g(u)>g*(u). Xét một đường tối ưu s→...→u; vì u chưa được đi tới theo chi phí tối ưu, tồn tại một đỉnh x đầu tiên trên đường ấy chưa được chốt, trong khi tiền nhiệm của nó đã được chốt với chi phí tối ưu. Bước relax đã đưa x vào open với chi phí đúng g*(x) (hoặc tốt hơn).
+Proof sketch by contradiction. Suppose u is the first vertex settled with g(u)>g*(u). Consider an optimal path s→...→u; since u has not been reached at optimal cost, there exists a first vertex x on that path not yet settled, while its predecessor has already been settled at optimal cost. Relaxation placed x into open with exact cost g*(x) (or better).
 
-Do h consistent, khi so f của x với bất kỳ đường đi qua các đỉnh tiếp theo trên đường tối ưu tới u, h(x) bị chặn bởi chi phí phần đường x→u cộng h(u). Do đó:
+By consistency of h, comparing f of x with any continuation along the optimal path to u, h(x) is bounded by the cost of subpath x→u plus h(u). Therefore:
 
 ~~~text
 f(x)=g*(x)+h(x)
@@ -214,270 +214,270 @@ f(x)=g*(x)+h(x)
     <  g(u)+h(u)=f(u).
 ~~~
 
-Vậy x có ưu tiên nhỏ hơn u, mâu thuẫn với việc u được lấy ra để chốt trước x. Bất biến giữ cho mọi lần mở rộng.
+Thus x has smaller priority than u, contradicting that u was popped to be settled before x. The invariant holds across all expansions.
 
-**Hệ quả:** khi consistent, một đỉnh không cần được mở lại vì một đường rẻ hơn; thuật toán có thể dùng closed như tập chốt vĩnh viễn. Khi goal được lấy ra, g(goal)=g*(goal), nên tối ưu.
+**Corollary:** when consistent, a vertex never needs to be reopened for a cheaper path; the algorithm can treat closed as permanent settling. When the goal is popped, g(goal)=g*(goal), hence optimal.
 
-## 10. Admissible nhưng không consistent: phải cho phép reopen
+## 10. Admissible but inconsistent: reopening must be allowed
 
-Admissible chỉ yêu cầu h(v)≤h*(v), không ép chênh lệch h giữa hai đầu cạnh bị giới hạn. Vì vậy một đỉnh u có thể bị mở rộng theo đường **chưa tối ưu**, rồi sau đó có một đường khác đi qua v làm g(u) giảm.
+Admissibility only requires h(v)≤h*(v); it does not bound the difference in h across an edge. Hence a vertex u can be expanded along a **suboptimal** path, and later another path through v reduces g(u).
 
-Nếu code **đóng vĩnh viễn u**, bỏ qua mọi đường tốt hơn tới u khi u đã closed, nó có thể không gửi cải thiện đó tới các đỉnh tiếp theo và trả goal với chi phí sai.
+If the code **permanently closes u**, ignoring better paths to u once u is closed, it may fail to propagate that improvement to subsequent vertices and return the goal with the wrong cost.
 
-Bản A* hỗ trợ **reopen** dùng:
+A* supporting **reopen** uses:
 
 ~~~text
-Nếu tentative < g[w]:
+If tentative < g[w]:
     g[w] = tentative
     parent[w] = v
 
-    nếu closed[w]:
+    if closed[w]:
         closed[w] = false
         reopened++
 
     push (w, g[w]+h[w]).
 ~~~
 
-Mỗi lần giảm g mới có quyền mở lại, không phải cứ gặp cạnh tới closed là mở lại. Trong đồ thị hữu hạn có chi phí không âm và heuristic admissible, phiên bản này giữ khả năng lan truyền những đường tốt hơn và có thể dừng đúng lúc goal được lấy ra hợp lệ.
+Only strictly decreasing g may reopen a node, not merely encountering an edge into a closed node. On finite graphs with non-negative costs and an admissible heuristic, this variant preserves propagation of better paths and stops accurately when the goal is validly popped.
 
-**Phạm vi bảo đảm:** nếu h **không admissible**, reopen cũng **không tự cứu** tính tối ưu; heuristic có thể đẩy những nhánh của đường tối ưu về sau goal sai. Vì vậy điều kiện chấp nhận được và cơ chế reopen là **hai vấn đề khác nhau**.
+**Scope of guarantee:** if h is **inadmissible**, reopening **cannot rescue** optimality either; the heuristic can push branches of optimal paths behind a wrong goal. Thus admissibility and reopening are **two distinct issues**.
 
-## 11. Phản ví dụ bốn đỉnh có thể chạy tay
+## 11. Four-vertex counterexample traceable by hand
 
-Xét đồ thị có hướng s=0, a=1, b=2, t=3:
+Consider directed graph s=0, a=1, b=2, t=3:
 
 ~~~text
-Các cạnh:
+Edges:
 s -> a: 3
 s -> b: 1
 b -> a: 1
 a -> t: 2
 b -> t: 10
 
-Chi phí tối ưu thật tới goal:
+True optimal remaining costs to goal:
 h*(s)=4, h*(a)=2, h*(b)=3, h*(t)=0.
 
-Đường tối ưu:
+Optimal path:
 s -> b -> a -> t
-tổng = 1+1+2 = 4.
+total = 1+1+2 = 4.
 ~~~
 
-Heuristic thứ nhất:
+First heuristic:
 
 ~~~text
 h(s)=4, h(a)=0, h(b)=3, h(t)=0.
 ~~~
 
-Nó **admissible**, vì ở mọi đỉnh đều h≤h*. Nhưng nó **inconsistent**:
+It is **admissible**, since h≤h* at every vertex. Yet it is **inconsistent**:
 
 ~~~text
-Cạnh s -> a có cost=3:
+Edge s -> a has cost=3:
 h(s)=4 > 3+h(a)=3.
 
-Cạnh b -> a có cost=1:
+Edge b -> a has cost=1:
 h(b)=3 > 1+h(a)=1.
 ~~~
 
-Với h này, A* từ s đưa a vào open với g(a)=3, f(a)=3; b với g(b)=1, f(b)=4. A* chọn **a trước b**, dù đường tốt nhất đến a phải đi qua b.
+With this h, A* from s inserts a into open with g(a)=3, f(a)=3; b with g(b)=1, f(b)=4. A* selects **a before b**, even though the best path to a goes through b.
 
-## 12. Vết mở rộng: closed sai và reopen đúng
+## 12. Expansion trace: buggy closed vs. correct reopen
 
-Sau khi a được mở rộng với g=3, thuật toán tìm được t theo đường s→a→t chi phí **5**. Lúc này t có f=5, còn b có f=4 nên b vẫn được mở rộng trước t.
+After a is expanded with g=3, the algorithm finds t via s→a→t of cost **5**. Now t has f=5 while b has f=4, so b is still expanded before t.
 
-Từ b ta phát hiện đường tốt hơn tới a:
+From b we discover a better path to a:
 
 ~~~text
-g mới của a = g(b)+cost(b,a) = 1+1 = 2
-< g cũ của a = 3.
+new g of a = g(b)+cost(b,a) = 1+1 = 2
+< old g of a = 3.
 ~~~
 
-**Nếu không cho mở lại a**: vì a đã closed, cải thiện bị bỏ qua. Cuối cùng t được pop với g=5, sai vì đường s→b→a→t có chi phí 4.
+**If a cannot be reopened**: because a is already closed, the improvement is ignored. Eventually t is popped with g=5, wrong because s→b→a→t costs 4.
 
-**Nếu cho reopen a**: cập nhật g(a)=2, parent[a]=b, closed[a]=false và push a với f=2. A được mở rộng lại và cải thiện g(t) từ 5 xuống 4. T được pop với g=4, đúng.
+**If a is reopened**: update g(a)=2, parent[a]=b, closed[a]=false, and push a with f=2. a is re-expanded and lowers g(t) from 5 to 4. t is popped with g=4, correct.
 
-| Sự kiện | g(a) | g(t) | Kết quả |
+| Event | g(a) | g(t) | Result |
 | --- | ---: | ---: | --- |
-| Pop s, phát hiện a,b | 3 | INF | a có f=3, b có f=4 |
-| Pop a lần đầu | 3 | 5 | a từng bị chốt non |
-| Pop b | 2 nếu reopen; giữ 3 nếu không | 5 | Cạnh b→a tạo đường rẻ hơn |
-| Pop a lần hai (reopen) | 2 | 4 | Truyền cải thiện tới t |
-| Pop t | 2 | 4 | Đường [0,2,1,3] tối ưu |
+| Pop s, discover a, b | 3 | INF | a has f=3, b has f=4 |
+| First pop of a | 3 | 5 | a was settled prematurely |
+| Pop b | 2 if reopen; stays 3 if not | 5 | Edge b→a creates cheaper path |
+| Second pop of a (reopen) | 2 | 4 | Propagates improvement to t |
+| Pop t | 2 | 4 | Path [0,2,1,3] optimal |
 
-Vậy **admissible không đủ** để dùng closed vĩnh viễn. Trong code, ví dụ không reopen **cố tình đặt tên unsafeNoReopenForDemonstration**, là một trường hợp sai được đưa vào riêng cho mục đích giáo dục; không dùng nó làm API giải bài toán với heuristic bất nhất.
+Thus **admissibility is not enough** for permanent closing. In the code, the no-reopen example is **intentionally named `unsafeNoReopenForDemonstration`**, a faulty case included purely for educational demonstration; never use it as a solver API for inconsistent heuristics.
 
-## 13. Cùng đồ thị, heuristic consistent
+## 13. Same graph, consistent heuristic
 
-Với cùng đồ thị, chọn h đúng bằng chi phí thật còn lại:
+On the same graph, set h equal to the true remaining cost:
 
 ~~~text
 h(s)=4, h(a)=2, h(b)=3, h(t)=0.
 ~~~
 
-Kiểm tra mọi cạnh:
+Check every edge:
 
 ~~~text
-s->a: 4 <= 3+2 đúng.
-s->b: 4 <= 1+3 đúng.
-b->a: 3 <= 1+2 đúng.
-a->t: 2 <= 2+0 đúng.
-b->t: 3 <=10+0 đúng.
+s->a: 4 <= 3+2 holds.
+s->b: 4 <= 1+3 holds.
+b->a: 3 <= 1+2 holds.
+a->t: 2 <= 2+0 holds.
+b->t: 3 <=10+0 holds.
 ~~~
 
-Heuristic consistent và admissible. Sau khi mở rộng s:
+The heuristic is consistent and admissible. After expanding s:
 
 ~~~text
 b: g=1, h=3, f=4.
 a: g=3, h=2, f=5.
 ~~~
 
-B được chọn trước a, phát hiện đường tốt hơn s→b→a, giảm g(a)=2 và f(a)=4 **trước khi a được closed**. Khi a mở rộng, nó tạo t với g=4. Kết quả tối ưu, và **reopened=0**.
+b is picked before a, discovers the better path s→b→a, and reduces g(a)=2 and f(a)=4 **before a is closed**. When a expands, it generates t with g=4. The result is optimal, and **reopened=0**.
 
-Trong thực tế, nếu đã biết chính xác h*(v) cho mọi v thì chi phí tính h có thể lớn tương đương giải bài ngắn nhất từ mọi đỉnh; đây là ví dụ lý thuyết để chứng minh tính chất, không phải khuyến nghị “luôn tính h chính xác bằng thuật toán tốn kém”.
+In practice, if exact h*(v) were already known for all v, computing h would cost roughly as much as solving all-pairs/to-goal shortest paths; this is a theoretical example illustrating the property, not a recommendation to "always compute exact h via an expensive algorithm."
 
-## 14. Manhattan cho lưới bốn hướng
+## 14. Manhattan for 4-directional grids
 
-Xét trạng thái là ô (r,c) trên lưới, chỉ được đi **lên, xuống, trái, phải** mỗi bước chi phí 1; ô cản không được đi qua. Goal ở (rg,cg).
+Consider states as grid cells (r,c), allowed to move only **up, down, left, right** at cost 1 per step; obstacle cells cannot be entered. Goal is at (rg,cg).
 
-Heuristic **Manhattan distance**:
+**Manhattan distance** heuristic:
 
 ~~~text
 h(r,c) = |r-rg| + |c-cg|.
 ~~~
 
-**Admissible:** để tới goal, dù có vật cản hay không, ta phải thay đổi tổng cộng ít nhất |r−rg| hàng và |c−cg| cột bằng các bước đơn vị. Vật cản chỉ có thể làm đường dài **hơn**, không thể làm đường hợp lệ ngắn hơn lower bound đó.
+**Admissible:** to reach the goal, regardless of obstacles, one must change rows by at least |r−rg| and columns by at least |c−cg| using unit steps. Obstacles can only make paths **longer**, never shorter than that lower bound.
 
-**Consistent:** một bước bốn hướng chi phí 1 làm Manhattan thay đổi nhiều nhất 1. Vì thế h(u)≤1+h(v) trên mọi cạnh đi được; h(goal)=0. Loại bỏ các cạnh bị tường cản không thể phá một bất đẳng thức từng đúng trên tất cả bước hợp lệ.
+**Consistent:** a 4-directional unit-cost step changes Manhattan by at most 1. Hence h(u)≤1+h(v) on every walkable edge; h(goal)=0. Removing edges blocked by walls cannot break an inequality that held across all valid moves.
 
-Manhattan **không tự động admissible** nếu cho phép nhảy qua nhiều ô, đi chéo cùng chi phí 1, dịch chuyển tức thời hoặc có cạnh chi phí nhỏ hơn bước dịch chuyển mà heuristic giả định. Luôn gắn heuristic với **phép chuyển hợp lệ và đơn vị chi phí** của bài.
+Manhattan is **not automatically admissible** if multi-cell jumps, cost-1 diagonals, teleports, or edges cheaper than the unit step assumed by the heuristic are allowed. Always tie the heuristic to the **valid transitions and cost units** of the problem.
 
-## 15. Ví dụ lưới có vật cản buộc đi vòng
+## 15. Grid example with obstacles forcing a detour
 
-Đồ thị ô 3 hàng × 5 cột:
+3-row × 5-column grid:
 
 ~~~text
 S . # . G
 . . # . .
 . . . . .
 
-S ở (0,0), G ở (0,4).
-# là ô cấm.
-Mỗi bước bốn hướng có giá 1.
+S at (0,0), G at (0,4).
+# is a forbidden cell.
+Each 4-directional step costs 1.
 ~~~
 
-Khoảng Manhattan từ S tới G là 4. Nhưng hai ô tường tại (0,2) và (1,2) chặn đường đi gần như thẳng. Để sang phải, phải xuống hàng 2 rồi đi ngược lên hàng 0.
+Manhattan distance from S to G is 4. Yet two wall cells at (0,2) and (1,2) block the nearly straight path. To cross right, one must go down to row 2 and back up to row 0.
 
-Một đường hợp lệ ngắn nhất dài **8 bước**:
+A valid shortest path takes **8 steps**:
 
 ~~~text
 (0,0) → (0,1) → (1,1) → (2,1)
 → (2,2) → (2,3) → (1,3) → (0,3) → (0,4).
 
-ID mỗi ô = r*5+c:
+Cell ID = r*5+c:
 [0,1,6,11,12,13,8,3,4].
 ~~~
 
-Ở đây h(S)=4 và d(S,G)=8 nên h **đánh giá thấp** chi phí thật nhưng vẫn admissible và consistent. Đây chính là tình huống thường gặp: heuristic bỏ qua một số ràng buộc như tường cản để tạo **cận dưới** nhanh và an toàn.
+Here h(S)=4 and d(S,G)=8, so h **underestimates** the true cost while remaining admissible and consistent. This is the typical situation: the heuristic ignores constraints like walls to form a fast and safe **lower bound**.
 
-Bản Java xây lưới thành đồ thị có hướng hai chiều giữa các ô kề hợp lệ, dùng A* với Manhattan và kiểm tra lại bằng Bellman–Ford. Nó chỉ in một đường tối ưu; trong trường hợp có nhiều đường đồng chi phí, thứ tự tie-break của heap có thể chọn đường khác nhưng tổng chi phí phải bằng 8.
+The Java code turns the grid into a bidirectional directed graph between valid adjacent cells, runs A* with Manhattan, and verifies with Bellman–Ford. It prints only one optimal path; when multiple equal-cost paths exist, heap tie-breaking may select another path, though total cost must still equal 8.
 
-## 16. Chọn heuristic nào cho bài của mình?
+## 16. Which heuristic should you choose for your problem?
 
-**Bài lưới bốn hướng với giá 1:** Manhattan là lựa chọn mặc định, vì cả admissible lẫn consistent.
+**4-directional grid with cost 1:** Manhattan is the default choice, being both admissible and consistent.
 
-**Lưới tám hướng, đi chéo giá 1:** Manhattan thường **ước lượng cao hơn chi phí thật**; ví dụ từ (0,0) tới (1,1), Manhattan=2 nhưng đi chéo một bước giá 1. Lựa chọn lower bound phù hợp là **Chebyshev** max(|Δr|,|Δc|) khi mọi bước tám hướng giá 1.
+**8-directional grid with diagonal cost 1:** Manhattan often **overestimates the true cost**; e.g., from (0,0) to (1,1), Manhattan=2 whereas one diagonal step costs 1. A suitable lower bound is **Chebyshev** max(|Δr|,|Δc|) when all 8 directions cost 1.
 
-**Lưới tám hướng, chéo giá √2, ngang/dọc giá 1:** dùng khoảng **octile**: max(dx,dy)+(√2−1)min(dx,dy), dưới những giả thiết chuẩn về bước di chuyển.
+**8-directional grid with diagonal √2, orthogonal 1:** use **octile** distance: max(dx,dy)+(√2−1)min(dx,dy), under standard movement assumptions.
 
-**Đồ thị tọa độ Euclidean:** khoảng cách đường thẳng là lower bound khi **chi phí mỗi cạnh không nhỏ hơn độ dài hình học của cạnh** theo cùng đơn vị. Khi ấy bất đẳng thức tam giác của khoảng cách hình học đem lại consistency.
+**Euclidean coordinate graphs:** straight-line distance is a lower bound when **every edge cost is at least its geometric length** in the same units. Then the triangle inequality of geometric distance provides consistency.
 
-**Puzzle và trạng thái tổ hợp:** có thể lấy lời giải **bài toán thư giãn** (bỏ bớt ràng buộc) làm heuristic. Vì bài thư giãn cho nhiều lựa chọn hơn, đáp án tối ưu thư giãn thường là lower bound của bài thật. Tuy nhiên phải chứng minh theo chính định nghĩa trạng thái/chuyển chi phí, không chỉ thấy số dự báo “có vẻ hợp lý”.
+**Puzzles and combinatorial states:** solutions to a **relaxed problem** (dropping constraints) can serve as heuristics. Since the relaxed problem allows more choices, its optimal cost is typically a lower bound on the real problem. However, you must prove it against the exact state/transition cost definitions, not merely pick numbers that "look reasonable."
 
-**Thận trọng với làm tròn:** làm tròn **lên** một khoảng cách thực có thể biến một lower bound thành overestimate. Tùy kiểu dữ liệu, dùng giới hạn chính xác, làm tròn xuống được chứng minh hoặc biểu diễn phù hợp.
+**Beware of rounding:** rounding **up** a real-valued distance can turn a lower bound into an overestimate. Depending on data types, use exact bounds, proven floor rounding, or an appropriate representation.
 
-## 17. So sánh h=0, h tốt, h quá cao và h không nhất quán
+## 17. Comparing h=0, good h, overestimate h, and inconsistent h
 
-| Heuristic | Có admissible? | Có consistent? | Hành vi cần lưu ý |
+| Heuristic | Admissible? | Consistent? | Notable behavior |
 | --- | --- | --- | --- |
-| h(v)=0 mọi đỉnh (cạnh không âm) | Có | Có | A* tương đương Dijkstra theo thứ tự g, khác tie-break có thể ảnh hưởng số mở rộng |
-| h(v)=h*(v) khi xác định được | Có | Có (với goal=0 và cạnh hợp lệ) | Heuristic hoàn hảo nhưng thường đắt để biết trước |
-| Manhattan trên lưới bốn hướng giá≥1/ô, không shortcut | Có | Có | Bỏ qua tường cản, vẫn là lower bound |
-| Một h≤h* nhưng vi phạm triangle condition | Có | Không | Muốn tối ưu phải cho phép **reopen** |
-| Một h>h* ở trạng thái liên quan | Không | Có thể có/không, nhưng nếu consistent và h(goal)=0 thì không thể >h* | Không có bảo đảm tối ưu của A* tiêu chuẩn |
-| w·h với w>1 | Không được bảo đảm | Không được bảo đảm | Weighted A* đánh đổi tốc độ/chất lượng; không coi là A* tối ưu thông thường |
+| h(v)=0 for all vertices (non-negative edges) | Yes | Yes | A* matches Dijkstra in g order; tie-break differences may affect expanded count |
+| h(v)=h*(v) when known | Yes | Yes (with goal=0 and valid edges) | Perfect heuristic, usually too expensive to know upfront |
+| Manhattan on 4-directional grid with cost≥1/cell, no shortcuts | Yes | Yes | Ignores walls, still a lower bound |
+| Some h≤h* violating triangle condition | Yes | No | Requires **reopen** for optimality |
+| Some h>h* on a relevant state | No | Possibly yes/no, though if consistent and h(goal)=0 it cannot be >h* | Standard A* optimality guarantee lost |
+| w·h with w>1 | Not guaranteed | Not guaranteed | Weighted A* trades quality for speed; not standard optimal A* |
 
-Một heuristic càng gần h* có thể hướng việc tìm kiếm tốt hơn, nhưng **không thể khẳng định số đỉnh mở rộng sẽ luôn ít hơn** trong mọi trường hợp và mọi quy tắc xử lý hòa f, đặc biệt khi các heuristic có tính chất khác nhau hoặc có nhiều đường đồng chi phí.
+A heuristic closer to h* guides the search better, yet **one cannot claim expanded count will strictly decrease** in every case and under all f tie-breaking rules, especially when heuristics have different structures or many equal-cost paths exist.
 
-Khái niệm **domination**: h2 dominates h1 nếu với mọi v, h2(v)≥h1(v) mà h2 vẫn admissible. Điều đó biểu thị h2 là lower bound nhiều thông tin hơn, nhưng cần xét điều kiện của bài và tie-breaking trước khi đưa ra kết luận tuyệt đối về số lần mở rộng thực tế.
+**Domination:** h2 dominates h1 if for all v, h2(v)≥h1(v) while h2 remains admissible. That indicates h2 is a more informative lower bound, though problem structure and tie-breaking must be checked before making absolute claims about actual expansion counts.
 
-## 18. Priority queue, stale entry và tie-break
+## 18. Priority queue, stale entries, and tie-breaking
 
-Java PriorityQueue không có sẵn thao tác giảm khóa (*decrease-key*) hiệu quả cho từng phần tử. Một kỹ thuật phổ biến là **push thêm** bản ghi mới khi g giảm, và bỏ qua bản ghi cũ lúc pop.
+Java's PriorityQueue lacks an efficient per-element decrease-key operation. A common technique is to **push a new entry** whenever g decreases and skip older entries on pop.
 
-Trong code:
+In code:
 
 ~~~text
-Khi relax tốt hơn:
+On improving relaxation:
     best[v] = newG
     push(State(v, newG, newG+h[v])).
 
-Khi pop State(u, recordedG, recordedF):
-    nếu recordedG != best[u]:
-        đây là bản cũ, bỏ qua.
-    nếu closed[u]:
-        bỏ qua bản ghi đã chốt tương ứng.
+On popping State(u, recordedG, recordedF):
+    if recordedG != best[u]:
+        this is an old entry, skip.
+    if closed[u]:
+        skip corresponding settled entry.
 ~~~
 
-Comparator ưu tiên theo f nhỏ nhất, sau đó g nhỏ nhất và ID nhỏ nhất để kết quả demo có thể lặp lại. Nhưng **tie-break không thay thế điều kiện admissible/consistent**. Hai cách tie-break có thể làm khác số đỉnh mở rộng hoặc một đường tối ưu được chọn, không được biến một A* sai thành bảo đảm đúng.
+The comparator orders by smallest f, then smallest g, and smallest ID so demo outputs are reproducible. However, **tie-breaking does not replace admissibility/consistency**. Two tie-breaking rules can change the number of expanded vertices or which optimal path is chosen, never turning a buggy A* into a guaranteed correct one.
 
-Trong bản reopen, khi phát hiện g tốt hơn cho một đỉnh closed, phải **đặt closed[v]=false** trước khi push bản mới, nếu không bản tốt hơn cũng sẽ bị bỏ qua ngay lúc pop. Tránh dùng điều kiện cập nhật g mới **<=** g cũ khi có cạnh cost=0, vì xử lý đường bằng nhau có thể tạo nhiều bản ghi thừa hoặc làm parent lặp. Mã chỉ cập nhật khi **newG < oldG**.
+In the reopen variant, when a better g is found for a closed vertex, you must **set closed[v]=false** before pushing the new entry; otherwise the better entry would be skipped immediately upon popping. Avoid updating when new g **<=** old g in the presence of cost-0 edges, as equal-cost processing can create redundant pushes or parent cycles. The code updates only when **newG < oldG**.
 
-## 19. Khôi phục đường đi và kiểm tra kết quả
+## 19. Path reconstruction and result verification
 
-Mỗi lần giảm g(v), ghi parent[v]=u với cạnh đang relax u→v. Khi goal được pop đúng điều kiện:
+Whenever g(v) decreases, record parent[v]=u for the relaxed edge u→v. Once the goal is properly popped:
 
 ~~~text
 pathReversed = []
 current = goal
 while current != -1:
-    append current vào pathReversed
+    append current to pathReversed
     current = parent[current]
 
-đảo ngược pathReversed.
+reverse pathReversed.
 ~~~
 
-Đường bắt đầu tại s và kết thúc tại t. Nếu s=t, parent[s]=−1 và đường trả [s], chi phí 0. Nếu goal không thể tới, trả **INF và danh sách đường rỗng**.
+The path starts at s and ends at t. If s=t, parent[s]=−1 and the path returns [s] with cost 0. If the goal is unreachable, return **INF and an empty path list**.
 
-Với đồ thị có **cạnh song song cùng đầu mút**, để kiểm chứng chi phí đường một cách chính xác trong một hệ thống lưu lịch sử cạnh, có thể lưu **ID cạnh cha** thay vì chỉ parent vertex. Bản demo dùng chi phí rẻ nhất của một cặp u→v khi kiểm chứng, vì mọi g cải thiện theo các cạnh không âm đều được relax, và matching đường ngắn nhất không cần chọn cạnh song song đắt hơn nếu có cạnh rẻ hơn.
+For graphs with **parallel edges sharing endpoints**, to verify path cost accurately in an edge-history system, one can store **parent edge ID** instead of just parent vertex. The demo uses the cheapest edge for a pair u→v when validating, because all improvements over non-negative edges are relaxed, and matching a shortest path need not pick a more expensive parallel edge when a cheaper one exists.
 
-Một bài production nên bổ sung kiểm tra **tràn số**, đường đi chứa cạnh thật, tổng trọng số bằng g(goal), và giao kèo rõ khi không có đường.
+Production code should also check **overflow**, verify edges exist in the graph, check total weight equals g(goal), and have a clear contract when no path exists.
 
-## 20. Phân tích độ phức tạp
+## 20. Complexity analysis
 
-Với **đồ thị hữu hạn đã hiện ra**, n=|V| đỉnh, m=|E| cạnh:
+For an **explicit finite graph** with n=|V| vertices and m=|E| edges:
 
-- Kiểm tra consistency bằng cách duyệt các cạnh: **O(m)**.
-- Trường hợp heuristic consistent và A* có closed chốt một lần: mỗi đỉnh được mở rộng tối đa một lần, quét tối đa m cạnh. Bản heap có thể chứa bản ghi cũ khi giảm g, nên cận đơn giản thời gian **O((n+m)log(n+m))**, bộ nhớ **O(n+m)** nếu đếm cả cạnh và các entry heap có thể đọng lại.
-- Với heuristic admissible nhưng không consistent và cho phép reopen, một đỉnh có thể được mở rộng **nhiều lần**. Không được tự gán cận “mỗi đỉnh đúng một lần” hay cận O((n+m)log n) của trường hợp consistent; số lần reopen phụ thuộc dữ liệu và có thể rất lớn.
-- Khi h=0, A* về cơ bản là Dijkstra trên đồ thị chi phí không âm (đổi các chi tiết tie-break/kiểm tra h).
-- Với **cây tìm kiếm trạng thái được sinh động**, số trạng thái duyệt có thể tăng theo cấp số mũ với độ sâu lời giải; A* có thể sử dụng nhiều bộ nhớ vì giữ frontier và best g, ngay cả khi heuristic tốt.
+- Checking consistency by scanning all edges: **O(m)**.
+- Consistent heuristic and single-close A*: each vertex is expanded at most once, scanning at most m edges. The heap may accumulate old entries when g decreases, giving a simple time bound of **O((n+m)log(n+m))** and space **O(n+m)** counting edges and retained heap entries.
+- With an admissible-but-inconsistent heuristic allowing reopening, a vertex can be expanded **multiple times**. Do not automatically claim the "once per vertex" or O((n+m)log n) consistent bound; reopen count is data-dependent and can be huge.
+- When h=0, A* is essentially Dijkstra on non-negative graphs (modulo tie-break/h checks).
+- For **dynamically generated state-space search trees**, explored states can grow exponentially with solution depth; A* can consume large memory holding open and best g, even with a good heuristic.
 
-**Chi phí đánh giá heuristic cũng quan trọng:** nếu h(v) rất tốn kém và được tính lại nhiều lần, cộng thêm phần này vào thời gian. Với heuristic từ tọa độ, h thường O(1); với một bài thư giãn phức tạp, cần lưu cache hoặc cân nhắc chi phí tính h.
+**Heuristic evaluation cost matters too:** if h(v) is expensive and recomputed repeatedly, add that to runtime. Coordinate heuristics are typically O(1); complex relaxations need caching or cost-benefit evaluation.
 
-## 21. Java 17+: hai phiên bản an toàn và một đối chứng cố ý sai
+## 21. Java 17+: two safe versions and one intentionally buggy baseline
 
-Lưu chương trình dưới đây thành **AStarHeuristicLesson.java**. Code thể hiện trực tiếp những khác biệt về điều kiện toán học:
+Save the program below as **AStarHeuristicLesson.java**. The code directly demonstrates the mathematical distinctions:
 
-- **aStarConsistent(g,s,t,h):** xác nhận consistency trên mọi cạnh và goal h=0, sau đó dùng closed **không mở lại**.
-- **aStarReopen(g,s,t,h):** dành cho heuristic **đã được chứng minh admissible**, cho phép mở lại closed nếu g giảm. Code không tự chứng nhận admissibility của h đầu vào vì điều đó có thể cần giải chính bài shortest path.
-- **unsafeNoReopenForDemonstration:** hàm **private và cố ý không an toàn**, chỉ dùng cho phản ví dụ để thấy kết quả 5 thay vì 4.
-- **bellmanFordOracle:** bộ tính khoảng cách tham chiếu độc lập trên đồ thị trọng số không âm, dùng cho kiểm thử.
-- **exactFiniteHeuristic:** lấy khoảng cách thật tới goal bằng BF trên đồ thị đảo; với những đỉnh không thể tới goal, dùng max hữu hạn thay vì INF để giữ consistency trong demo.
-- **validateWitness:** kiểm tra endpoints, cạnh thật và tổng chi phí đường tái hiện khớp đáp án.
-- **grid():** tạo đồ thị 3×5 gồm các ô hợp lệ và bốn hướng, thử Manhattan.
+- **aStarConsistent(g,s,t,h):** verifies consistency on every edge and h(goal)=0, then uses closed **without reopening**.
+- **aStarReopen(g,s,t,h):** for heuristics **proven admissible**, allowing closed states to reopen if g decreases. The code does not verify admissibility of input h on its own, as doing so can require solving the shortest-path problem itself.
+- **unsafeNoReopenForDemonstration:** **private and intentionally unsafe**, used solely for the counterexample showing result 5 instead of 4.
+- **bellmanFordOracle:** independent reference distance solver on non-negative graphs, used for testing.
+- **exactFiniteHeuristic:** computes true distances to the goal via BF on the reversed graph; for vertices unable to reach the goal, uses a finite maximum instead of INF to preserve consistency in the demo.
+- **validateWitness:** checks endpoints, real edges, and that total cost of the reconstructed path matches the answer.
+- **grid():** builds a 3×5 grid of valid cells and 4 directions, testing Manhattan.
 
-**Miền đầu vào demo:** n từ 1 đến 500; cạnh có hướng chi phí nguyên trong [0,1.000.000]; heuristic là long không âm và không vượt 10^12, h(goal)=0; start/goal là ID hợp lệ. INF dùng Long.MAX_VALUE/4; với giới hạn trên, chi phí một đường ngắn nhất đơn không vượt 499×1.000.000, nên cách dùng INF an toàn cho kết quả chuẩn. Mã dùng Math.addExact khi cộng chi phí mở rộng và h để không âm thầm tràn long.
+**Demo input domain:** n from 1 to 500; directed edges with integer cost in [0,1,000,000]; heuristic is non-negative long up to 10^12, h(goal)=0; valid start/goal IDs. INF uses Long.MAX_VALUE/4; within these bounds, a simple shortest path costs at most 499×1,000,000, so INF is safe for exact results. The code uses Math.addExact when adding expansion costs and h so long never overflows silently.
 
-**Quan trọng:** h(goal)=0 và tất cả h≥0 được kiểm tra, nhưng **aStarReopen không thể biết h có admissible thật hay không**. Khi dùng API này, người gọi cần có chứng minh lower bound. Nếu không có heuristic đáng tin, dùng h=0 (Dijkstra) hoặc xây heuristic hợp lệ theo mô hình.
+**Important:** h(goal)=0 and all h≥0 are checked, yet **aStarReopen cannot verify whether h is truly admissible**. When calling this API, the caller must hold a lower-bound proof. Without a trustworthy heuristic, use h=0 (Dijkstra) or build a valid model-based heuristic.
 
 ~~~java
 import java.util.*;
@@ -860,14 +860,14 @@ public final class AStarHeuristicLesson {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ~~~bash
 javac AStarHeuristicLesson.java
 java AStarHeuristicLesson
 ~~~
 
-**Stdout chính xác quan sát được:**
+**Exact observed stdout:**
 
 ~~~text
 Consistent A*: distance=4 path=[0, 2, 1, 3] reopened=0
@@ -883,121 +883,121 @@ Grid Manhattan heuristic: PASS
 Invalid-input cases: PASS
 ~~~
 
-Dòng **Unsafe no-reopen: distance=5** là kết quả **sai có chủ ý** của bản đối chứng để minh họa điều kiện cần; không phải đầu ra được coi là tối ưu. Hai bản an toàn trả 4. Các dòng PASS ở cuối đến từ việc thử thuật toán với oracle độc lập.
+The line **Unsafe no-reopen: distance=5** is the **intentionally wrong** output of the baseline illustrating the necessary condition; it is not an optimal output. Both safe versions return 4. The PASS lines at the end come from testing the algorithm against an independent oracle.
 
-## 22. Kiểm thử vét cạn 4.113 đồ thị nhỏ
+## 22. Exhaustive testing of 4,113 small graphs
 
-Bộ kiểm thử tạo các đồ thị có hướng đơn với n=1,2,3; với mỗi cung u→v khác self-loop, có bốn lựa chọn:
+The test suite generates simple directed graphs with n=1, 2, 3; for each non-self-loop arc u→v, there are four options:
 
 ~~~text
-1. Không có cạnh.
-2. Có cạnh cost 0.
-3. Có cạnh cost 1.
-4. Có cạnh cost 2.
+1. No edge.
+2. Edge with cost 0.
+3. Edge with cost 1.
+4. Edge with cost 2.
 ~~~
 
-Với n đỉnh có n(n−1) cặp u≠v có hướng, nên số cấu hình:
+With n vertices there are n(n−1) directed pairs u≠v, so the number of configurations is:
 
 ~~~text
 n=1: 4^0 =    1.
 n=2: 4^2 =   16.
 n=3: 4^6 = 4096.
 
-Tổng = 4113 đồ thị.
+Total = 4113 graphs.
 ~~~
 
-Cho **từng cặp start,goal** trong mỗi đồ thị, chương trình so A* với kết quả **Bellman–Ford** tính độc lập. Ba nhánh A* được thử:
+For **every start, goal pair** in each graph, the program compares A* against independently computed **Bellman–Ford** results. Three A* branches are tested:
 
-1. h=0, consistent, không reopen.
-2. h từ **khoảng cách thật tới goal**, có điều chỉnh hữu hạn ở trạng thái không tới goal, consistent, không reopen.
-3. h≤h*(v) theo cách sinh ngẫu nhiên bị chặn, admissible nhưng không bắt buộc consistent, **có reopen**.
+1. h=0, consistent, no reopen.
+2. h from **true distance to goal**, finitely adjusted on states that cannot reach the goal, consistent, no reopen.
+3. Randomly generated bounded h≤h*(v), admissible yet not necessarily consistent, **with reopen**.
 
-Bộ test cũng xác minh đường mà A* trả thực sự nối start tới goal, chỉ dùng cạnh có thật, tổng chi phí bằng đáp án và không dài bất thường. Nếu start=goal, đường một đỉnh và chi phí 0; nếu không thể tới goal, đường phải rỗng.
+The test suite also verifies that the path returned by A* actually connects start to goal, uses only real edges, sums to the reported cost, and is not abnormally long. When start=goal, a single-vertex path with cost 0 is expected; when unreachable, the path must be empty.
 
-Điểm mạnh của phép thử là sử dụng **Bellman–Ford**, không dùng một bản A* khác làm oracle; nhờ đó kiểm tra được những lỗi logic thuộc riêng cơ chế ưu tiên/closed/reopen.
+The strength of this test is using **Bellman–Ford** rather than another A* variant as the oracle; thus it exposes bugs specific to priority/closed/reopen mechanics.
 
-## 23. Kiểm thử 700 đồ thị có seed và trường hợp biên
+## 23. Testing 700 seeded graphs and boundary cases
 
-Mã dùng Random(3592026L), tạo **100 đồ thị cho mỗi n=2..8**, tổng 700 đồ thị có hướng. Số cạnh được chọn ngẫu nhiên, hai đầu cạnh chọn độc lập nên có cả **self-loop và cạnh song song**; trọng số nguyên trong [0,10], bao gồm cạnh cost=0.
+The code uses `Random(3592026L)` to generate **100 graphs for each n=2..8**, totaling 700 directed graphs. Edge counts are random and endpoints are chosen independently, producing **self-loops and parallel edges**; integer weights lie in [0,10], including cost-0 edges.
 
-Với mỗi graph, mỗi đích và mỗi nguồn, so A* với Bellman–Ford cho ba họ heuristic như phần vét cạn. Đường đi được kiểm chứng bằng thuật toán duyệt cạnh, tách biệt với các bước relax của A*.
+For each graph, goal, and start, A* is compared against Bellman–Ford for the same three heuristic families as in exhaustive testing. Paths are verified by an edge-walking validator separate from A*'s relaxation steps.
 
-Các ca đặc biệt bổ sung:
+Additional special cases:
 
-- **Phản ví dụ h admissible nhưng inconsistent:** reopen trả 4, no-reopen trả 5; kiểm tra đúng một lần reopen trong demo.
-- **Kiểm tra consistency:** bản aStarConsistent từ chối h không nhất quán bằng IllegalArgumentException.
-- **Lưới Manhattan:** h(start)=4, chi phí thật=8, đường A* khớp.
-- **Input lỗi:** graph n=0, cạnh âm, start âm, h âm, độ dài h sai.
-- **Đồ thị không liên thông:** nhiều trường hợp INF được kiểm tra trong tập vét cạn và seeded.
-- **Đường cost=0:** những cạnh giá 0 và self-loop không được tạo vòng lặp parent do chỉ relax khi giảm g nghiêm ngặt.
+- **Admissible-but-inconsistent counterexample:** reopen returns 4, no-reopen returns 5; verifies exactly one reopen in the demo.
+- **Consistency check:** `aStarConsistent` rejects inconsistent h with IllegalArgumentException.
+- **Manhattan grid:** h(start)=4, true cost=8, A* path matches.
+- **Invalid inputs:** graph n=0, negative edge, negative start, negative h, wrong h length.
+- **Disconnected graphs:** many INF cases verified across exhaustive and seeded sets.
+- **Cost-0 paths:** cost-0 edges and self-loops must not create parent cycles because relaxation requires strict g reduction.
 
-Các PASS không thay thế chứng minh tính tối ưu, nhưng tăng độ tin cậy của hiện thực trên nhiều cấu trúc trạng thái khác nhau. Nếu cần đưa vào ứng dụng cụ thể, hãy thêm kiểm thử về đơn vị chi phí, ràng buộc chuyển trạng thái, giới hạn n và những heuristic tự thiết kế.
+Passing tests do not replace the optimality proof, yet they raise confidence in the implementation across diverse state structures. For production applications, add tests for cost units, state transition constraints, n limits, and custom heuristics.
 
-## 24. Hạn chế, mở rộng và câu hỏi thiết kế
+## 24. Limitations, extensions, and design questions
 
-**Nhiều goal:** nếu có tập mục tiêu T, có thể đặt h(v) là lower bound tới **bất kỳ goal nào** và bảo đảm h(goal)=0 với mọi goal; điều kiện dừng thường là khi pop một trạng thái nằm trong T. Không nên giữ h(goal)=0 chỉ cho một goal nếu thuật toán được kỳ vọng nhận một tập khác.
+**Multiple goals:** if a goal set T exists, h(v) can be a lower bound to **any goal** while ensuring h(goal)=0 for all goals; stopping normally happens when popping a state in T. Never keep h(goal)=0 for just one goal if the algorithm is expected to accept a set.
 
-**Heuristic tính động:** nếu giá trị h(v) phụ thuộc lịch sử đường đi chứ không chỉ trạng thái v, nó không còn là một hàm của state đúng nghĩa. Có thể cần **mở rộng trạng thái** (ví dụ vị trí và lượng nhiên liệu) để bảo đảm quan hệ chuyển và đánh giá trạng thái hợp lệ.
+**History-dependent heuristics:** if h(v) depends on path history rather than state v alone, it is no longer a true state function. You may need to **augment the state** (e.g., position and remaining fuel) to keep transitions and state evaluations valid.
 
-**Weighted A*:** dùng f=g+w·h, w>1 có thể ưu tiên hướng goal hơn, nhưng **không còn thuộc bảo đảm tối ưu tiêu chuẩn** của heuristic admissible h không trọng số. Một số biến thể có cận chất lượng khi thỏa điều kiện riêng, không nên coi mọi bản nhân h đều có bảo đảm như nhau.
+**Weighted A\*:** using f=g+w·h with w>1 can steer more aggressively toward the goal, yet **no longer falls under the standard optimality guarantee** of unweighted admissible A*. Some variants carry bounded-suboptimality guarantees under specific conditions; never assume all scaled heuristics share identical guarantees.
 
-**Bidirectional A*:** tìm kiếm từ hai phía cần định nghĩa điều kiện dừng và heuristic phù hợp hơn là chỉ mở hai heap A* độc lập rồi dừng khi gặp đỉnh đầu tiên.
+**Bidirectional A\*:** searching from both ends requires a more careful stopping criterion and heuristic design than simply running two independent A* heaps and stopping at the first common vertex.
 
-**Memory-bounded search:** A* có thể dùng nhiều RAM vì giữ open, closed, best và parent. IDA* hoặc các biến thể giới hạn bộ nhớ có thể hữu ích, nhưng thay đổi cách duyệt, lặp và phân tích.
+**Memory-bounded search:** A* can consume large RAM storing open, closed, best, and parent. IDA* or memory-bounded variants can help, though they change traversal, revisiting, and analysis.
 
-**Tìm kiếm trong môi trường thay đổi:** nếu chi phí cạnh hoặc chướng ngại thay đổi giữa lúc chạy, các g, closed và heuristic cũ có thể không còn đúng; cần tái lập hoặc áp dụng thuật toán incremental search với hợp đồng riêng.
+**Dynamic environments:** if edge costs or obstacles change mid-search, old g, closed, and heuristics may become stale; replanning or incremental search algorithms with their own contracts are needed.
 
-## 25. Các lỗi thường gặp
+## 25. Common mistakes
 
-1. Chọn heuristic “gần goal” theo trực giác nhưng không chứng minh **h≤h***.
-2. Nhầm **admissible** với **consistent**; hai tính chất không tương đương.
-3. Cho rằng admissible tự đủ để **không reopen** mọi closed state.
-4. Quên yêu cầu **h(goal)=0** trong phiên bản chứng minh và API đang dùng.
-5. Dùng Manhattan cho lưới có bước chéo cost 1, gây overestimate.
-6. Dùng khoảng cách Euclidean nhưng cạnh có chi phí rẻ hơn độ dài hình học mà không có hệ số phù hợp.
-7. Dùng heuristic trên đơn vị mét trong khi g đo giây, cộng đại lượng khác đơn vị.
-8. Dừng khi **vừa nhìn thấy goal**, thay vì khi bản ghi hợp lệ của goal được pop.
-9. Bỏ qua residual? A* không dùng khái niệm residual của bài luồng; chỉ cần **đồ thị chuyển trạng thái với cạnh có chi phí** và relax đúng. Không nên trộn thuật toán khác vào mô hình.
-10. Khi best g giảm, chỉ cập nhật g mà không cập nhật parent hoặc f.
-11. Dùng closed trước khi loại **stale heap entry**, dẫn tới bỏ qua bản đúng hoặc mở rộng lại bản sai.
-12. Với heuristic không nhất quán, thấy đường tốt hơn tới closed mà không đặt closed=false.
-13. Không xét trường hợp s=t và trạng thái không thể tới goal.
-14. Không xử lý cạnh song song hoặc self-loop giá 0, tạo parent cycle do cập nhật khi bằng nhau.
-15. Cộng INF với một cạnh hoặc h như số hữu hạn, gây tràn số.
-16. Giả định A* có O(E log V) cho mọi heuristic admissible, kể cả khi reopen nhiều lần.
-17. Giả định heuristic trội hơn luôn giảm số expanded trong mọi trường hợp và tie-break.
-18. Lấy đường không có trong graph vì parent lưu đỉnh nhưng không xác nhận cạnh.
-19. Không phân biệt **trạng thái** và **lịch sử** khi chi phí/điều kiện chuyển phụ thuộc lịch sử.
-20. Lấy kết quả h=0 làm bằng chứng heuristic khác chắc chắn admissible.
-21. Dùng heuristic không nhất quán nhưng API cấm reopen, rồi tin rằng kết quả vẫn đúng do các ví dụ nhỏ tình cờ PASS.
-22. Kiểm thử chỉ một bản đồ dễ, không có vật cản, không unreachable hay cost 0.
-23. So hai bản A* với nhau mà không có oracle shortest path độc lập.
-24. Không nêu rõ goal đơn hay nhiều, directed hay undirected, và giới hạn miền chi phí.
+1. Choosing a "close to goal" heuristic intuitively without proving **h≤h***.
+2. Confusing **admissible** with **consistent**; the two properties are not equivalent.
+3. Assuming admissibility alone suffices to **never reopen** closed states.
+4. Forgetting the **h(goal)=0** requirement in the proof and API being used.
+5. Using Manhattan on grids with cost-1 diagonal steps, causing overestimation.
+6. Using Euclidean distance when edges cost less than geometric length without a proper scaling factor.
+7. Using a heuristic in meters while g measures seconds, adding incompatible units.
+8. Stopping as soon as the **goal is seen**, rather than when a valid goal entry is popped.
+9. Mixing in unrelated concepts like residuals: A* does not use flow residuals; it only needs a **state-transition graph with edge costs** and proper relaxation. Do not conflate different algorithm models.
+10. When best g decreases, updating g without updating parent or f.
+11. Checking closed before filtering **stale heap entries**, causing valid entries to be skipped or stale ones expanded.
+12. With an inconsistent heuristic, finding a better path to a closed node without setting closed=false.
+13. Failing to handle s=t and states unable to reach the goal.
+14. Mishandling parallel edges or cost-0 self-loops, creating parent cycles via equality updates.
+15. Adding an edge or h to INF as if it were a finite number, causing overflow.
+16. Assuming A* takes O(E log V) for all admissible heuristics, even with repeated reopening.
+17. Assuming a dominating heuristic always reduces expanded counts in all cases and tie-breaks.
+18. Producing a path not in the graph because parent stores vertices without edge verification.
+19. Failing to distinguish **state** from **history** when costs/transitions depend on history.
+20. Treating h=0 passing as proof that another heuristic is definitely admissible.
+21. Using an inconsistent heuristic with a no-reopen API and trusting it because small examples happened to PASS.
+22. Testing only one easy map without obstacles, unreachability, or cost 0.
+23. Comparing two A* implementations against each other without an independent shortest-path oracle.
+24. Failing to specify single vs. multiple goals, directed vs. undirected edges, and cost bounds.
 
-## 26. Bài tập tự luyện
+## 26. Self-practice exercises
 
-**Bài 1 — Tính f:** với đồ thị bốn đỉnh s,a,b,t ở mục 11 và heuristic [4,0,3,0], ghi bảng g,h,f của các đỉnh sau mỗi lần pop. Giải thích vì sao a được mở rộng trước b ở lần đầu.
+**Exercise 1 — Computing f:** on the four-vertex graph s,a,b,t from Section 11 with heuristic [4,0,3,0], write the g, h, f table after each pop. Explain why a is expanded before b the first time.
 
-**Bài 2 — Reopen:** chạy lại ví dụ bằng tay với và không với cơ chế reopen. Ở bước nào g(a) giảm từ 3 xuống 2? Vì sao nếu không mở lại a, goal có thể bị pop với chi phí 5?
+**Exercise 2 — Reopen:** trace the example by hand with and without reopening. At which step does g(a) drop from 3 to 2? Why can the goal be popped with cost 5 if a is not reopened?
 
-**Bài 3 — Kiểm tra bất đẳng thức:** với h=[4,2,3,0], kiểm tra h(u)≤cost(u,v)+h(v) cho mọi cạnh. Dùng tính chất consistency để chứng minh h≤h*.
+**Exercise 3 — Checking the inequality:** with h=[4,2,3,0], check h(u)≤cost(u,v)+h(v) on every edge. Use consistency to prove h≤h*.
 
-**Bài 4 — Tự tạo heuristic sai:** trên một đồ thị đơn giản có đường A→G cost 2, thử h(A)=3. Phân biệt lỗi admissibility với lỗi consistency khi h(G)=0.
+**Exercise 4 — Crafting a bad heuristic:** on a simple graph with edge A→G of cost 2, try h(A)=3. Distinguish the admissibility failure from the consistency failure when h(G)=0.
 
-**Bài 5 — Bản đồ:** với lưới S.#.G / ..#.. / ....., tính Manhattan và tìm đường ngắn nhất theo bốn hướng. Vì sao độ dài thực tế 8 dù heuristic start chỉ bằng 4?
+**Exercise 5 — Grid map:** on grid S.#.G / ..#.. / ....., compute Manhattan and find the shortest 4-directional path. Why is the actual length 8 even though start's heuristic is 4?
 
-**Bài 6 — Bước chéo:** xây lưới 8 hướng cost 1, chứng minh Manhattan có thể overestimate bằng cặp (0,0)→(1,1). Thử heuristic Chebyshev và tự kiểm tra consistency trên từng bước.
+**Exercise 6 — Diagonal moves:** construct an 8-directional grid with cost 1, prove Manhattan can overestimate via (0,0)→(1,1). Try the Chebyshev heuristic and verify consistency on every step.
 
-**Bài 7 — Dijkstra:** đặt h=0 trong A*, chạy trên đồ thị ví dụ, so đường và số expanded với h chính xác; giải thích vai trò tie-break khi có nhiều bản ghi cùng f.
+**Exercise 7 — Dijkstra:** set h=0 in A*, run on the example graph, and compare path and expanded count with exact h; explain the role of tie-breaking when multiple entries share the same f.
 
-**Bài 8 — Đồ thị không liên thông:** thêm một goal không reachable, xác nhận thuật toán trả INF và path rỗng. Kiểm tra sự cần thiết của phép so g với INF trước khi cộng.
+**Exercise 8 — Disconnected graph:** add an unreachable goal and confirm the algorithm returns INF and an empty path. Check the necessity of comparing g with INF before adding.
 
-**Bài 9 — Oracle:** viết Bellman–Ford độc lập rồi sinh tất cả đồ thị 3 đỉnh có cung absent hoặc cost 0/1/2. So ba phiên bản A* và kiểm tra đường trả có chi phí đúng.
+**Exercise 9 — Oracle:** write an independent Bellman–Ford and generate all 3-vertex graphs with absent or cost-0/1/2 edges. Compare the three A* variants and verify returned path costs.
 
-**Bài 10 — Parent:** với một đường có cạnh song song, sửa code lưu cả edge ID làm predecessor. So chi phí của đường tái hiện với bestG[goal].
+**Exercise 10 — Parent:** for a graph with parallel edges, modify the code to store edge ID as predecessor. Compare the reconstructed path's cost with bestG[goal].
 
-**Bài 11 — Heuristic thư giãn:** chọn một trò chơi trạng thái, bỏ một ràng buộc để tạo bài dễ hơn. Chứng minh khoảng cách tối ưu của bài thư giãn là lower bound, kiểm tra consistency theo phép chuyển cụ thể.
+**Exercise 11 — Relaxed heuristic:** pick a state-space game and drop a constraint to form an easier problem. Prove the relaxed optimal distance is a lower bound, and check consistency under exact transitions.
 
-**Bài 12 — So chi phí:** đo số expanded và thời gian của h=0, Manhattan, và một heuristic mạnh hơn trong nhiều bản đồ có tường. Không kết luận từ một mẫu duy nhất; giữ cố định quy tắc tie-break và kiểm soát thời gian tính h.
+**Exercise 12 — Measuring cost:** measure expanded count and runtime for h=0, Manhattan, and a stronger heuristic across multiple grids with walls. Do not conclude from a single sample; hold tie-breaking fixed and account for h computation time.
 
-**Kết luận:** A* dùng **f=g+h** để ưu tiên những trạng thái có chi phí đã trả thấp và ước lượng tới goal thấp. Heuristic **admissible** không bao giờ vượt chi phí thật còn lại; heuristic **consistent** còn thỏa bất đẳng thức qua từng cạnh, suy ra admissible và giúp chốt closed vĩnh viễn. Nếu heuristic **admissible nhưng inconsistent**, muốn giữ tính tối ưu trong graph search phải **reopen** khi g được cải thiện. Một cách thiết kế heuristic an toàn là xuất phát từ **cận dưới được chứng minh** theo mô hình chuyển trạng thái, như Manhattan trên lưới bốn hướng. Kết hợp chứng minh, vết chạy phản ví dụ, kiểm tra đường và oracle độc lập là cách học A* vững chắc hơn việc chỉ học thuộc công thức f=g+h.
+**Conclusion:** A* uses **f=g+h** to prioritize states with low spent cost and low estimated cost to the goal. An **admissible** heuristic never exceeds true remaining cost; a **consistent** heuristic also satisfies the per-edge inequality, implying admissibility and allowing permanent closing. If a heuristic is **admissible yet inconsistent**, preserving optimality in graph search requires **reopening** when g improves. A safe way to design heuristics is from a **proven lower bound** matching the state-transition model, such as Manhattan on 4-directional grids. Combining proofs, counterexample traces, path validation, and independent oracles builds a much firmer grasp of A* than merely memorizing f=g+h.

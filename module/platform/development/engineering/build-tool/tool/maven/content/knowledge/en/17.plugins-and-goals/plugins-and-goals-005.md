@@ -1,46 +1,46 @@
-# Plugin goal được gọi trực tiếp và goal được gắn vào vòng đời Maven
+# Directly Invoked Plugin Goals and Lifecycle-Bound Goals in Maven
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể giải thích sự khác biệt giữa **gọi một Maven plugin goal trực tiếp** và **để Maven gọi goal khi thực thi một build phase**, đọc cấu hình `<executions>`, nhận ra execution ID trong log và lựa chọn lệnh đúng khi build/test/phát hành dự án.
+After this lesson, you will be able to explain the difference between **invoking a Maven plugin goal directly** and **letting Maven invoke a goal while executing a build phase**, read `<executions>` configurations, recognize execution IDs in logs, and choose the right command when building, testing, or releasing a project.
 
-Hai lệnh sau **không tương đương về quy trình**:
+The following two commands are **not equivalent in workflow**:
 
 ~~~bash
 mvn compiler:compile
 mvn compile
 ~~~
 
-Ở lệnh đầu, `compiler:compile` là **goal** của Maven Compiler Plugin được gọi trực tiếp. Ở lệnh sau, `compile` là **phase** trong default lifecycle. Maven đi qua các phase từ đầu vòng đời đến `compile`, gọi mọi goal đã được gắn vào những phase ấy.
+In the first command, `compiler:compile` is a **goal** of the Maven Compiler Plugin invoked directly. In the second command, `compile` is a **phase** in the default lifecycle. Maven traverses the phases from the beginning of the lifecycle up to `compile`, invoking every goal bound to those phases.
 
-Với project `jar` thông thường, `mvn compile` có thể thực hiện `resources:resources` ở `process-resources` rồi mới `compiler:compile`. Còn `mvn compiler:compile` không mặc nhiên xử lý các resource hoặc goal tạo source đã được bind ở các phase trước. Đôi khi cả hai vẫn tạo được cùng một file `.class` trong dự án đơn giản; kết quả giống nhau **không chứng minh cách thực thi giống nhau**.
+For a typical `jar` project, `mvn compile` can run `resources:resources` at `process-resources` before running `compiler:compile`. Meanwhile, `mvn compiler:compile` does not automatically handle resources or source-generating goals bound to earlier phases. Sometimes both still produce the same `.class` file in a simple project; identical output **does not prove identical execution**.
 
-Điều tương tự xảy ra với:
+The same applies to:
 
 ~~~bash
 mvn surefire:test
 mvn test
 ~~~
 
-`mvn test` đi theo lifecycle, thường bao gồm biên dịch mã chính, biên dịch test và chạy Surefire. Gọi riêng `surefire:test` thường không tự tạo lại test classes từ mã nguồn; nếu project vừa được `clean`, lệnh có thể không tìm thấy test để chạy hoặc thất bại tùy cấu hình. Do đó **thành công của một goal được gọi trực tiếp không có nghĩa toàn bộ lifecycle đã qua kiểm tra**.
+`mvn test` follows the lifecycle, typically compiling main code, compiling tests, and running Surefire. Invoking `surefire:test` alone usually does not recompile test classes from source; if the project was just `clean`ed, the command may find no tests to run or fail depending on configuration. Therefore, **the success of a directly invoked goal does not mean the entire lifecycle passed verification**.
 
-## 2. Ba khái niệm phải phân biệt
+## 2. Three Concepts to Distinguish
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Lifecycle** | Chuỗi có trật tự các phase phục vụ một quy trình build | `default`, `clean`, `site` |
-| **Phase** | Mốc trong lifecycle, nơi một hay nhiều goal có thể được gắn vào | `compile`, `test`, `package`, `verify` |
-| **Plugin goal (Mojo)** | Hành động cụ thể do Maven plugin thực thi | `compiler:compile`, `surefire:test`, `jar:jar` |
-| **Plugin execution** | Cấu hình xác định các goal, phase và tham số cho một lần thực thi | `<execution><id>verify-jar</id>...` |
-| **Binding** | Mối liên hệ khiến goal được Maven gọi khi đến phase | `jar:jar` ở `package` cho packaging `jar` |
+| **Lifecycle** | Ordered sequence of phases serving a build workflow | `default`, `clean`, `site` |
+| **Phase** | Milestone in a lifecycle where zero, one, or more goals can be bound | `compile`, `test`, `package`, `verify` |
+| **Plugin goal (Mojo)** | Specific action executed by a Maven plugin | `compiler:compile`, `surefire:test`, `jar:jar` |
+| **Plugin execution** | Configuration specifying goals, phase, and parameters for an execution | `<execution><id>verify-jar</id>...` |
+| **Binding** | Association causing Maven to invoke a goal when reaching a phase | `jar:jar` at `package` for `jar` packaging |
 
-Maven plugin có thể chứa nhiều goals. Maven Compiler Plugin có `compile` và `testCompile`; Maven Resources Plugin có `resources` và `testResources`. Tên goal và tên phase có thể trùng một phần nhưng **không có quan hệ một-một**.
+A Maven plugin can contain multiple goals. Maven Compiler Plugin has `compile` and `testCompile`; Maven Resources Plugin has `resources` and `testResources`. Goal names and phase names can partially overlap, yet **there is no one-to-one relationship**.
 
-Trong POM, `<build><plugins>` là nơi khai báo/cấu hình plugin; `<executions>` là nơi thường dùng để **gắn goal vào phase**. Còn `<pluginRepositories>` chỉ mô tả nơi Maven có thể tìm plugin, không phải nơi gắn goal vào lifecycle.
+In the POM, `<build><plugins>` is where plugins are declared/configured; `<executions>` is normally where **goals are bound to phases**. Meanwhile, `<pluginRepositories>` only specifies where Maven can find plugins, not where goals bind to the lifecycle.
 
-## 3. Maven đi qua những phase nào?
+## 3. Which Phases Does Maven Traverse?
 
-Maven có ba lifecycle tích hợp: `clean`, `default` và `site`. Chuỗi dưới đây là các mốc chính của **default lifecycle**, không phải toàn bộ phase:
+Maven has three built-in lifecycles: `clean`, `default`, and `site`. The sequence below shows key milestones of the **default lifecycle**, not every phase:
 
 ~~~text
 validate
@@ -70,27 +70,27 @@ install
 deploy
 ~~~
 
-Giữa những mốc trên còn nhiều phase như `initialize`, `generate-sources`, `process-sources` và `prepare-package`. Một phase có thể có **không, một hoặc nhiều goal**. Maven đến một phase không có goal được bind thì không tự thực thi một phép kiểm tra đặc biệt.
+Between those milestones sit additional phases such as `initialize`, `generate-sources`, `process-sources`, and `prepare-package`. A phase can have **zero, one, or multiple goals**. When Maven reaches a phase with no bound goals, it does not automatically perform any special check.
 
-Khi chạy:
+When running:
 
 ~~~bash
 mvn verify
 ~~~
 
-Maven đi qua những phase của default lifecycle đến `verify` và thực thi các goal đã được bind. Khi chạy:
+Maven traverses the phases of the default lifecycle up to `verify` and executes the bound goals. When running:
 
 ~~~bash
 mvn clean verify
 ~~~
 
-Maven thực thi clean lifecycle đến `clean` rồi default lifecycle đến `verify`. `clean` là phase của một lifecycle **khác**, không phải phase đứng trước `validate` trong default lifecycle.
+Maven executes the clean lifecycle up to `clean`, then the default lifecycle up to `verify`. `clean` is a phase of a **different** lifecycle, not a phase preceding `validate` in the default lifecycle.
 
-## 4. Mapping mặc định phụ thuộc packaging
+## 4. Default Mappings Depend on Packaging
 
-Với `<packaging>jar</packaging>`, Maven cung cấp các binding thông dụng:
+With `<packaging>jar</packaging>`, Maven provides common bindings:
 
-| Phase | Goal thường được gọi |
+| Phase | Goal typically invoked |
 | --- | --- |
 | `process-resources` | `resources:resources` |
 | `compile` | `compiler:compile` |
@@ -101,15 +101,15 @@ Với `<packaging>jar</packaging>`, Maven cung cấp các binding thông dụng:
 | `install` | `install:install` |
 | `deploy` | `deploy:deploy` |
 
-Với JAR project thông thường, phase `verify` **không tự chạy mọi loại scanner/integration test chỉ vì tên phase mang nghĩa kiểm chứng**. Muốn kiểm tra độ phủ, integration tests hoặc quy tắc chất lượng, dự án cần plugin/goals phù hợp được cấu hình và bind.
+For a standard JAR project, the `verify` phase **does not automatically run scanners or integration tests just because the phase name implies verification**. To run coverage checks, integration tests, or quality rules, the project must configure and bind the appropriate plugins/goals.
 
-Packaging khác sẽ có mapping khác. `war` có goal đóng gói WAR, còn `pom` không mặc nhiên biên dịch Java và tạo JAR. Vì vậy đừng khẳng định rằng mọi `mvn package` đều gọi `jar:jar`.
+Different packagings have different mappings. `war` has a WAR packaging goal, while `pom` does not by default compile Java and produce a JAR. Hence, never assert that every `mvn package` invokes `jar:jar`.
 
-Các binding mặc định cũng có **execution ID**. Ví dụ compiler goal trong packaging JAR thường hiện dưới ID `default-compile`, Surefire là `default-test`, JAR plugin là `default-jar`. ID giúp chẩn đoán đó là một goal được gọi từ mapping hay từ execution tự đặt.
+Default bindings also carry **execution IDs**. For example, the compiler goal in JAR packaging typically appears under ID `default-compile`, Surefire under `default-test`, and JAR plugin under `default-jar`. The ID helps diagnose whether a goal came from default mapping or a custom execution.
 
-## 5. Cú pháp gọi goal trực tiếp
+## 5. Direct Goal Invocation Syntax
 
-Dạng thường gặp:
+Common forms:
 
 ~~~bash
 mvn compiler:compile
@@ -118,27 +118,27 @@ mvn dependency:tree
 mvn help:effective-pom
 ~~~
 
-Trong `compiler:compile`, `compiler` là plugin prefix và `compile` là goal name. Maven phải tìm được plugin phù hợp từ metadata, plugin group, plugin repositories và POM.
+In `compiler:compile`, `compiler` is the plugin prefix and `compile` is the goal name. Maven must locate the matching plugin via metadata, plugin groups, plugin repositories, and the POM.
 
-Muốn ghi rõ cả version:
+To specify the version explicitly:
 
 ~~~bash
 mvn org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile
 ~~~
 
-Cú pháp tổng quát:
+General syntax:
 
 ~~~text
 groupId:artifactId:version:goal
 ~~~
 
-Đây vẫn là **gọi goal trực tiếp**, không biến thành phase `compile`. Dùng fully qualified goal hữu ích khi muốn tránh nhầm plugin prefix/version; nó không thay thế các phase prerequisite của project.
+This is still a **direct goal invocation**; it does not turn into the `compile` phase. Using a fully qualified goal helps avoid prefix/version ambiguity; it does not substitute for a project's prerequisite phases.
 
-Một số goal chẩn đoán như `dependency:tree`, `help:effective-pom` có ích khi gọi riêng. Những goal xử lý artifact như `jar:jar` hoặc chạy test như `surefire:test` thường phụ thuộc vào đầu ra của những bước trước; gọi trực tiếp từ trạng thái sạch có thể cho kết quả không đầy đủ.
+Diagnostic goals such as `dependency:tree` and `help:effective-pom` are useful when invoked standalone. Goals that process artifacts like `jar:jar` or run tests like `surefire:test` usually depend on outputs from earlier steps; invoking them directly from a clean state may yield incomplete results.
 
-## 6. Gắn goal vào lifecycle bằng `<executions>`
+## 6. Binding a Goal to the Lifecycle with `<executions>`
 
-Một plugin được khai báo trong `<build><plugins>` **không nhất thiết tự chạy**. Để bảo đảm một goal chạy khi đến phase cụ thể, thường khai báo execution:
+Declaring a plugin in `<build><plugins>` **does not necessarily make it run automatically**. To ensure a goal runs at a specific phase, declare an execution:
 
 ~~~xml
 <plugin>
@@ -167,21 +167,21 @@ Một plugin được khai báo trong `<build><plugins>` **không nhất thiết
 </plugin>
 ~~~
 
-Đây là **đoạn XML bên trong `<build><plugins>`**, chưa phải POM độc lập. Maven Antrun Plugin có goal `antrun:run`, cho phép chạy Ant tasks. Trong đoạn trên:
+This is an **XML snippet inside `<build><plugins>`**, not a standalone POM. Maven AntRun Plugin has the `antrun:run` goal, allowing Ant tasks to execute. In the snippet above:
 
-- `<id>verify-jar</id>` đặt tên execution để dễ nhận diện và chọn cấu hình.
-- `<phase>verify</phase>` là thời điểm Maven tự gọi goal trong lifecycle.
-- `<goals><goal>run</goal></goals>` chỉ định thực thi `antrun:run`.
-- `<target>` gồm ba Ant tasks: `available` xem JAR có tồn tại, `fail` dừng build nếu không có, `echo` in xác nhận nếu có.
-- `${project.build.directory}` và `${project.build.finalName}` là các giá trị model Maven; theo POM demo sẽ trỏ tới `target/goal-lifecycle-lab-1.0.0.jar`.
+- `<id>verify-jar</id>` names the execution for identification and configuration targeting.
+- `<phase>verify</phase>` specifies when Maven automatically invokes the goal in the lifecycle.
+- `<goals><goal>run</goal></goals>` specifies executing `antrun:run`.
+- `<target>` contains three Ant tasks: `available` checks if the JAR exists, `fail` stops the build if missing, and `echo` prints confirmation if found.
+- `${project.build.directory}` and `${project.build.finalName}` are Maven model properties; in the demo POM, this resolves to `target/goal-lifecycle-lab-1.0.0.jar`.
 
-**Cảnh báo phạm vi:** check này chỉ chứng minh **file JAR có mặt**, chưa chứng minh JAR đúng nội dung, dependency an toàn hay integration tests đạt yêu cầu. Mục đích là minh họa rõ binding/phase và direct invocation.
+**Scope warning:** this check only proves **the JAR file exists**; it does not prove the JAR has valid contents, safe dependencies, or passing integration tests. The purpose is to clearly demonstrate phase binding vs. direct invocation.
 
-Trong `mvn verify` của JAR project, goal đóng gói JAR thường chạy ở `package` trước khi `verify-jar` kiểm tra. Nhưng gọi riêng `antrun:run` **không có nghĩa Maven tự chạy tới `package`**.
+During `mvn verify` on a JAR project, the JAR packaging goal normally runs at `package` before `verify-jar` checks. However, invoking `antrun:run` alone **does not mean Maven automatically runs up to `package`**.
 
-## 7. Dự án Java 17 hoàn chỉnh để thực hành
+## 7. Complete Java 17 Project for Practice
 
-Ta dùng project đơn giản có một class chính, một bài JUnit test và execution kiểm tra JAR ở phase `verify`. Cấu trúc:
+We use a simple project with a main class, a JUnit test, and an execution checking the JAR at the `verify` phase. Structure:
 
 ~~~text
 goal-lifecycle-lab/
@@ -191,9 +191,9 @@ goal-lifecycle-lab/
     └── test/java/demo/goals/AppTest.java
 ~~~
 
-Yêu cầu JDK 17+, Maven 3.9+ hoặc Maven tương thích với các plugin đã khai báo, cùng khả năng tải artifact từ Maven Central/repository được cấu hình. Các phiên bản plugin dưới đây là **version ví dụ đã cố định**, không phải khẳng định bản mới nhất.
+Requires JDK 17+, Maven 3.9+ or a Maven version compatible with the declared plugins, and the ability to download artifacts from Maven Central or a configured repository. Plugin versions below are **fixed example versions**, not claims of being the latest releases.
 
-### 7.1. Toàn bộ `pom.xml`
+### 7.1. Complete `pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -265,7 +265,7 @@ Yêu cầu JDK 17+, Maven 3.9+ hoặc Maven tương thích với các plugin đ�
 </project>
 ~~~
 
-POM này có các plugin Compiler, Surefire và JAR cho lifecycle mặc định; AntRun có execution riêng tại `verify`. Maven dùng Compiler Plugin để biên dịch Java 17 và Surefire chạy test JUnit 5. Plugin AntRun chỉ dùng cho bước kiểm tra file demo.
+This POM uses Compiler, Surefire, and JAR plugins for the default lifecycle; AntRun has a dedicated execution at `verify`. Maven uses Compiler Plugin to compile Java 17 and Surefire to run JUnit 5 tests. AntRun Plugin is solely for the demo file-check step.
 
 ### 7.2. `src/main/java/demo/goals/App.java`
 
@@ -286,7 +286,7 @@ public final class App {
 }
 ~~~
 
-Class chỉ dùng thư viện chuẩn JDK, giúp người học chạy được trực tiếp từ `target/classes` sau khi compile mà không cần lắp thêm runtime JAR.
+The class uses only the standard JDK library, letting learners run it directly from `target/classes` after compilation without assembling additional runtime JARs.
 
 ### 7.3. `src/test/java/demo/goals/AppTest.java`
 
@@ -304,62 +304,62 @@ class AppTest {
 }
 ~~~
 
-Unit test thuộc `src/test/java`. JUnit Jupiter dùng scope `test`, không phải dependency runtime thông thường của `App.main`.
+Unit test in `src/test/java`. JUnit Jupiter uses `test` scope, not a normal runtime dependency of `App.main`.
 
-## 8. Thử nghiệm A: gọi trực tiếp Compiler Plugin
+## 8. Experiment A: Invoking Compiler Plugin Directly
 
-Từ thư mục chứa POM:
+From the directory containing the POM:
 
 ~~~bash
 mvn -B -ntp clean compiler:compile
 ~~~
 
-Lệnh thực hiện clean lifecycle rồi gọi **một goal** `compiler:compile`:
+The command runs the clean lifecycle and then invokes **one goal**, `compiler:compile`:
 
-1. `clean` xóa output cũ trong `target` theo cấu hình thông thường.
-2. `compiler:compile` biên dịch mã trong `src/main/java`.
-3. Goal testCompile, Surefire, JAR Plugin và AntRun execution ở verify **không được lệnh này yêu cầu**.
+1. `clean` removes old outputs in `target` under standard configuration.
+2. `compiler:compile` compiles code in `src/main/java`.
+3. `testCompile`, Surefire, JAR Plugin, and the AntRun execution at `verify` **are not requested by this command**.
 
-Dự kiến file `target/classes/demo/goals/App.class` được tạo. Từ trạng thái clean, **chưa có** `target/test-classes/demo/goals/AppTest.class` và `target/goal-lifecycle-lab-1.0.0.jar`.
+Expected output: `target/classes/demo/goals/App.class` is created. From a clean state, `target/test-classes/demo/goals/AppTest.class` and `target/goal-lifecycle-lab-1.0.0.jar` **do not yet exist**.
 
-Chạy chương trình:
+Run the program:
 
 ~~~bash
 java -cp target/classes demo.goals.App
 ~~~
 
-**Stdout chính xác của ứng dụng:**
+**Exact stdout of the application:**
 
 ~~~text
 Hello, Maven
 ~~~
 
-`mvn compiler:compile` **không tự gọi** `App.main`; dòng này đến từ lệnh `java` riêng. Trong project demo không cần generated resources, direct goal đủ biên dịch App. Nhưng với project có source generation ở `generate-sources` hoặc resource filtering ở `process-resources`, gọi riêng compiler có thể bỏ sót đầu vào quan trọng.
+`mvn compiler:compile` **does not automatically invoke `App.main`**; this line comes from the separate `java` command. In the demo project, no generated resources are needed, so the direct goal suffices to compile `App`. However, in projects with source generation at `generate-sources` or resource filtering at `process-resources`, invoking compiler alone can miss essential inputs.
 
-## 9. Thử nghiệm B: gọi phase `compile`
+## 9. Experiment B: Invoking the `compile` Phase
 
 ~~~bash
 mvn -B -ntp clean compile
 ~~~
 
-Lệnh yêu cầu clean lifecycle rồi default lifecycle đến `compile`. Với packaging `jar`, Maven thường đi qua `process-resources` và gọi `resources:resources` trước `compiler:compile`.
+This command requests the clean lifecycle followed by the default lifecycle up to `compile`. With `jar` packaging, Maven normally passes through `process-resources` and invokes `resources:resources` before `compiler:compile`.
 
-Bảng đối chiếu từ một project clean:
+Comparison table starting from a clean project:
 
-| Kết quả | `mvn clean compiler:compile` | `mvn clean compile` |
+| Outcome | `mvn clean compiler:compile` | `mvn clean compile` |
 | --- | --- | --- |
-| Xóa output cũ | Có | Có |
-| Gọi goal `compiler:compile` | Có | Có (theo lifecycle binding) |
-| Thực thi các goals đã bind trước phase `compile` | Không mặc nhiên | Có |
-| Chạy JUnit test | Không | Không |
-| Đóng gói JAR | Không | Không |
-| AntRun execution ở `verify` | Không | Không |
+| Deletes old outputs | Yes | Yes |
+| Invokes `compiler:compile` goal | Yes | Yes (via lifecycle binding) |
+| Executes goals bound before `compile` phase | Not by default | Yes |
+| Runs JUnit tests | No | No |
+| Packages JAR | No | No |
+| AntRun execution at `verify` | No | No |
 
-Đối với ví dụ không có resource, hai lệnh có thể tạo `App.class` giống nhau. **Sự khác biệt nằm ở execution plan**, không nhất thiết nằm ở nội dung class trong ví dụ nhỏ.
+For an example without resources, both commands may produce identical `App.class` files. **The difference lies in the execution plan**, not necessarily in the class content of a small example.
 
-## 10. Thử nghiệm C: phase `test`, `package`, `verify`
+## 10. Experiment C: `test`, `package`, `verify` Phases
 
-Chạy từng lệnh sau **riêng biệt** để so từ trạng thái sạch:
+Run each command **separately** to compare from a clean state:
 
 ~~~bash
 mvn -B -ntp clean test
@@ -369,119 +369,119 @@ mvn -B -ntp clean verify
 
 ### 10.1. `mvn clean test`
 
-Maven thực thi những binding trước và tại phase `test`: main compile, test compile và Surefire. Unit test `greetsWithNormalizedName` PASS.
+Maven executes bindings before and at the `test` phase: main compile, test compile, and Surefire. The `greetsWithNormalizedName` unit test PASSES.
 
-Một đoạn kết quả test dự kiến:
+Expected test summary snippet:
 
 ~~~text
 Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ~~~
 
-Maven chưa đến `package` và `verify`, nên không yêu cầu tạo JAR, cũng không gọi execution `verify-jar`.
+Maven has not reached `package` and `verify`, so it does not request JAR creation nor invoke the `verify-jar` execution.
 
 ### 10.2. `mvn clean package`
 
-Maven chạy các phase đến `package`:
+Maven runs phases up to `package`:
 
-- Chạy compilation và test như trên.
-- Maven JAR Plugin đóng gói `target/goal-lifecycle-lab-1.0.0.jar`.
-- **Không tự chạy** AntRun execution vì nó được bind ở phase `verify`, nằm **sau** `package`.
+- Runs compilation and tests as above.
+- Maven JAR Plugin packages `target/goal-lifecycle-lab-1.0.0.jar`.
+- **Does not automatically run** the AntRun execution because it is bound to the `verify` phase, which comes **after** `package`.
 
-Đây là ví dụ vì sao “đã có file JAR” không tương đương “mọi bước kiểm chứng sau khi đóng gói đều đã chạy”.
+This illustrates why "a JAR file exists" is not equivalent to "every post-packaging verification step ran."
 
 ### 10.3. `mvn clean verify`
 
-Maven chạy các phase đến `verify`, nên trong project demo:
+Maven runs phases up to `verify`, so in the demo project:
 
-- Compiler tạo `App.class` và test class.
-- Surefire chạy một JUnit test.
-- JAR Plugin tạo JAR.
-- AntRun execution `verify-jar` được gọi; `available` tìm thấy file, `fail` không kích hoạt và `echo` in:
+- Compiler produces `App.class` and the test class.
+- Surefire runs one JUnit test.
+- JAR Plugin creates the JAR.
+- AntRun execution `verify-jar` is invoked; `available` finds the file, `fail` does not trigger, and `echo` prints:
 
 ~~~text
 [echo] VERIFY-JAR: expected archive exists
 ~~~
 
-Dòng này thuộc **log của AntRun**, không phải stdout của `App.main`. Dấu `[echo]` là dạng hiển thị thường gặp; Maven còn in thông tin plugin/version/timing. Nếu các bước thành công, lệnh kết thúc bằng `BUILD SUCCESS`.
+This line belongs to **AntRun's log**, not `App.main`'s stdout. The `[echo]` prefix is a common display format; Maven also prints plugin/version/timing info. If all steps succeed, the command ends with `BUILD SUCCESS`.
 
-### 10.4. Bảng ghi nhớ
+### 10.4. Summary Table
 
-| Lệnh từ trạng thái clean | Main compile | Chạy test | Tạo JAR | Chạy `verify-jar` |
+| Command from clean state | Main compile | Run tests | Build JAR | Run `verify-jar` |
 | --- | :---: | :---: | :---: | :---: |
-| `mvn clean compile` | Có | Không | Không | Không |
-| `mvn clean test` | Có | Có | Không | Không |
-| `mvn clean package` | Có | Có | Có | Không |
-| `mvn clean verify` | Có | Có | Có | Có |
+| `mvn clean compile` | Yes | No | No | No |
+| `mvn clean test` | Yes | Yes | No | No |
+| `mvn clean package` | Yes | Yes | Yes | No |
+| `mvn clean verify` | Yes | Yes | Yes | Yes |
 
-Bảng chỉ áp dụng cho **cấu hình project demo**. Một POM khác có thể bind additional goals ở bất kỳ phase nào hoặc dùng packaging khác.
+This table applies only to **the demo project configuration**. Another POM may bind additional goals at any phase or use a different packaging.
 
-## 11. Thử nghiệm D: gọi trực tiếp goal đã được bind ở `verify`
+## 11. Experiment D: Directly Invoking a Goal Bound to `verify`
 
-Đây là phần bộc lộ sự khác biệt rõ nhất. AntRun goal có cấu hình riêng trong execution `verify-jar`. Từ Maven 3.3.1, Maven hỗ trợ cú pháp **`goal@executionId`** khi gọi goal trực tiếp:
+This exposes the sharpest difference. The AntRun goal has its own configuration inside the `verify-jar` execution. Since Maven 3.3.1, Maven supports the **`goal@executionId`** syntax for direct goal invocation:
 
 ~~~bash
 mvn -B -ntp clean antrun:run@verify-jar
 ~~~
 
-Lệnh có thứ tự:
+Execution order:
 
-1. Chạy clean lifecycle đến `clean`, xóa JAR từ lần build trước.
-2. Gọi riêng `antrun:run`, lấy cấu hình của execution có ID `verify-jar`.
-3. Không yêu cầu default lifecycle tới `package` nên JAR chưa tồn tại.
-4. Ant task `available` không đặt property `jar.ready`; `fail unless="jar.ready"` làm goal thất bại.
+1. Runs the clean lifecycle up to `clean`, deleting the JAR from the prior build.
+2. Directly invokes `antrun:run`, picking up the configuration of execution ID `verify-jar`.
+3. Does not request the default lifecycle up to `package`, so the JAR does not exist yet.
+4. Ant task `available` does not set property `jar.ready`; `fail unless="jar.ready"` fails the goal.
 
-Đoạn thông báo lỗi **dự kiến**:
+**Expected** error snippet:
 
 ~~~text
 Expected JAR is missing
 BUILD FAILURE
 ~~~
 
-Đây là lỗi **được thiết kế có chủ ý** trong ví dụ. Nó không chứng tỏ POM hỏng; nó chứng minh rằng `@verify-jar` **chỉ chọn cấu hình execution, không tự chạy tới phase `verify`**.
+This failure is **deliberately designed** in the example. It does not prove the POM is broken; it proves that `@verify-jar` **only selects the execution's configuration, without automatically running up to the `verify` phase**.
 
-Sau đó chạy:
+Next, run:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Kết quả dự kiến là `BUILD SUCCESS`, vì Maven đã tạo JAR trong phase `package` trước khi execution AntRun ở `verify` kiểm tra.
+Expected result is `BUILD SUCCESS`, because Maven created the JAR during the `package` phase before the AntRun execution at `verify` checked for it.
 
-### Vậy `mvn antrun:run` không có `@verify-jar` thì sao?
+### What About `mvn antrun:run` Without `@verify-jar`?
 
 ~~~bash
 mvn -B -ntp antrun:run
 ~~~
 
-Trong ví dụ, `<target>` chỉ nằm trong execution `verify-jar`, không có plugin-level `<configuration>` hoặc execution `default-cli`. Vì vậy **không được giả định** lệnh này chạy logic kiểm tra JAR. AntRun Plugin 3.1.0 có thể chạy goal mà không có `<target>` cấu hình và khi đó không thực hiện Ant task hữu ích.
+In the example, `<target>` resides only inside execution `verify-jar`, with no plugin-level `<configuration>` or `default-cli` execution. Therefore, **do not assume** this command runs the JAR-check logic. AntRun Plugin 3.1.0 can run the goal without a configured `<target>` and perform no useful Ant task in that case.
 
-Phân biệt:
+Distinguish:
 
-- `mvn verify`: Maven đi theo lifecycle và **tự gọi** execution `verify-jar` tại phase `verify`.
-- `mvn antrun:run@verify-jar`: Maven **gọi trực tiếp** goal cùng cấu hình execution ấy, **không tự đi qua các phase trước**.
-- `mvn antrun:run`: Maven **gọi trực tiếp** goal nhưng sử dụng cấu hình CLI/định nghĩa chung, không tự lấy cấu hình của execution ID khác.
+- `mvn verify`: Maven follows the lifecycle and **automatically invokes** execution `verify-jar` at the `verify` phase.
+- `mvn antrun:run@verify-jar`: Maven **directly invokes** the goal with that execution's configuration, **without automatically running prior phases**.
+- `mvn antrun:run`: Maven **directly invokes** the goal using CLI/shared configuration, without automatically pulling configuration from another execution ID.
 
-## 12. `default-cli` và `default-compile`
+## 12. `default-cli` and `default-compile`
 
-Maven dùng execution ID để xác định cấu hình cho từng lần gọi:
+Maven uses execution IDs to identify configuration for each invocation:
 
-- **`default-cli`**: ID dành cho goal được gọi trực tiếp từ command line khi không chỉ rõ execution ID.
-- **`default-<goalName>`**: ID cho goal được bind từ default lifecycle mapping của packaging. Ví dụ `default-compile` cho `compiler:compile` và `default-testCompile` cho `compiler:testCompile`.
-- **ID tự đặt**: ví dụ `verify-jar`, `check-style`, `integration-test`.
+- **`default-cli`**: ID for a goal invoked directly from the command line when no execution ID is specified.
+- **`default-<goalName>`**: ID for a goal bound by the packaging's default lifecycle mapping. For instance, `default-compile` for `compiler:compile` and `default-testCompile` for `compiler:testCompile`.
+- **Custom IDs**: e.g., `verify-jar`, `check-style`, `integration-test`.
 
-Đây là các ID **của execution**, không phải tên phase. Trong Maven log, một dòng có thể gần như:
+These are **execution IDs**, not phase names. In Maven logs, lines may look roughly like:
 
 ~~~text
 --- compiler:3.13.0:compile (default-compile) @ goal-lifecycle-lab ---
 --- antrun:3.1.0:run (verify-jar) @ goal-lifecycle-lab ---
 ~~~
 
-Mẫu trên chỉ minh họa cách nhận diện, không phải transcript từ một lần chạy cụ thể. Version/format và plugin khác có thể làm log khác.
+The pattern above illustrates how to identify them, not a verbatim transcript from a specific run. Different versions/formats and plugins can alter log output.
 
-### Ví dụ cấu hình CLI riêng
+### Example Dedicated CLI Configuration
 
-Đoạn XML dưới đây là **một cấu hình thay thế để minh họa**, không nên ghép nguyên vào POM hoàn chỉnh ở mục 7 nếu chưa hiểu tác động:
+The XML below is an **alternative configuration for illustration**; do not paste it straight into the complete POM in Section 7 without understanding its effect:
 
 ~~~xml
 <plugin>
@@ -501,13 +501,13 @@ Mẫu trên chỉ minh họa cách nhận diện, không phải transcript từ 
 </plugin>
 ~~~
 
-Khi gọi trực tiếp `antrun:run`, Maven có thể lấy cấu hình `default-cli` để in `DIRECT INVOCATION`. Nhưng chỉ có execution `default-cli` **không tự bind goal vào phase `verify`**.
+When directly invoking `antrun:run`, Maven can pick up the `default-cli` configuration to print `DIRECT INVOCATION`. However, having only a `default-cli` execution **does not automatically bind the goal to the `verify` phase**.
 
-`default-cli` thường hữu ích khi muốn tham số của một goal khác đi giữa cách gọi trực tiếp và cách gọi từ lifecycle mà không phải sao chép cả POM.
+`default-cli` is often useful when a goal's parameters should differ between direct invocation and lifecycle invocation without duplicating the whole POM.
 
-## 13. Plugin-level config khác execution-level config
+## 13. Plugin-Level Config vs. Execution-Level Config
 
-Hai vị trí quan trọng:
+Two important locations:
 
 ~~~xml
 <plugin>
@@ -538,26 +538,26 @@ Hai vị trí quan trọng:
 </plugin>
 ~~~
 
-Đoạn này chỉ để học cách cấu hình, **không thay thế trực tiếp POM demo**. Thông thường:
+This snippet is only for learning configuration structure, **not a direct replacement for the demo POM**. Normally:
 
-- Plugin-level `<configuration>` đặt tham số chung cho các invocation của plugin.
-- Execution-level `<configuration>` chứa các tham số riêng của execution được chọn.
-- Maven merge cấu hình theo quy tắc model/Plexus configuration; một số phần tử có thể được hợp nhất thay vì chỉ thay cả khối.
-- Khi parent/child POM cùng cấu hình plugin, inheritance và execution ID có thể thay đổi cấu hình hiệu lực.
+- Plugin-level `<configuration>` sets shared parameters across plugin invocations.
+- Execution-level `<configuration>` holds parameters specific to the chosen execution.
+- Maven merges configurations according to model/Plexus configuration rules; certain elements can be merged rather than replaced wholesale.
+- When parent/child POMs both configure a plugin, inheritance and execution IDs can change the effective configuration.
 
-**Không kết luận mọi execution-level config tự được áp dụng khi gọi `plugin:goal`.** Với direct invocation thông thường, hãy tìm `default-cli`/plugin-level hoặc gọi `goal@executionId` có chủ đích.
+**Do not conclude that every execution-level config automatically applies when invoking `plugin:goal`.** For typical direct invocations, check `default-cli`/plugin-level configuration or deliberately invoke `goal@executionId`.
 
-## 14. Binding theo packaging, POM execution và default phase
+## 14. Packaging Bindings, POM Executions, and Default Phases
 
-Có ít nhất ba nguồn khiến goal chạy khi đến một phase:
+There are at least three sources that cause a goal to run when a phase is reached:
 
-1. **Default lifecycle mapping theo packaging**. Với `jar`, Maven đã bind `compiler:compile` vào phase `compile`.
-2. **Execution khai báo phase trong POM**. Ví dụ `<phase>verify</phase>` cùng `antrun:run` trong bài.
-3. **Default phase từ goal descriptor**, khi một execution hợp lệ khai báo goal có defaultPhase mà không tự nêu `<phase>`.
+1. **Default lifecycle mapping by packaging**. With `jar`, Maven already binds `compiler:compile` to the `compile` phase.
+2. **Execution declaring a phase in the POM**. E.g., `<phase>verify</phase>` with `antrun:run` in this lesson.
+3. **Default phase from the goal descriptor**, when a valid execution declares a goal having a `defaultPhase` without specifying `<phase>` itself.
 
-Trường hợp thứ ba dễ nhầm. Một goal có default phase trong metadata **không đồng nghĩa nó tự chạy trong mọi dự án chỉ vì plugin có mặt trong POM**. Phải có execution/binding hợp lệ hoặc lời gọi trực tiếp phù hợp.
+The third case is easy to misunderstand. A goal having a default phase in metadata **does not mean it runs automatically in every project merely because the plugin is present in the POM**. There must be a valid execution/binding or an explicit direct invocation.
 
-Đừng tự viết:
+Do not write:
 
 ~~~xml
 <execution>
@@ -566,11 +566,11 @@ Trường hợp thứ ba dễ nhầm. Một goal có default phase trong metadat
 </execution>
 ~~~
 
-rồi mặc nhiên khẳng định goal `check` sẽ chạy ở `verify`. Trước hết phải biết plugin nào cung cấp goal `check`, metadata default phase của goal đó và execution có được Maven bind hay không. Khi muốn một mốc cụ thể, khai báo `<phase>` rõ ràng thường dễ kiểm tra hơn.
+and blindly assert that `check` will run at `verify`. First you must know which plugin provides `check`, that goal's default phase metadata, and whether Maven binds the execution. When targeting a specific milestone, explicitly declaring `<phase>` is usually easier to verify.
 
-## 15. Một phase có thể gọi nhiều goals
+## 15. One Phase Can Invoke Multiple Goals
 
-Không có quy tắc “một phase chỉ chạy một goal”. Ví dụ nhiều executions trên cùng phase (đây là đoạn nằm trong một plugin đã định nghĩa):
+There is no rule saying "one phase runs only one goal." For example, multiple executions on the same phase (a snippet inside an already-defined plugin):
 
 ~~~xml
 <executions>
@@ -593,62 +593,62 @@ Không có quy tắc “một phase chỉ chạy một goal”. Ví dụ nhiều
 </executions>
 ~~~
 
-Maven có thể thực thi `antrun:run` hai lần tại `verify`, mỗi lần với ID và target khác nhau. Mỗi execution ID phải là duy nhất **trong cùng plugin declaration**. Khi kế thừa parent/child, các execution cùng ID có thể được merge/override theo quy tắc Maven.
+Maven can execute `antrun:run` twice at `verify`, each with a different ID and target. Each execution ID must be unique **within the same plugin declaration**. Under parent/child inheritance, executions sharing the same ID can merge/override according to Maven rules.
 
-Nếu muốn sử dụng một plugin hai lần, không nên khai báo trùng plugin thành hai entry độc lập trong `<build><plugins>`. Cách rõ ràng là **một plugin với nhiều executions**.
+If you want to use a plugin twice, do not duplicate the plugin as two separate entries in `<build><plugins>`. The clean approach is **one plugin with multiple executions**.
 
-Thứ tự giữa các goal ở cùng phase có thể chịu ảnh hưởng của default bindings, thứ tự khai báo và inheritance. Khi thứ tự thật sự quan trọng, hãy kiểm tra lifecycle execution plan và log trên Maven đang dùng, không suy ra từ một trích đoạn POM chưa có context.
+Ordering among goals in the same phase can be influenced by default bindings, declaration order, and inheritance. When ordering truly matters, inspect the lifecycle execution plan and logs on your Maven version rather than inferring from an isolated POM snippet.
 
-## 16. Trộn phase và goal trên một command line
+## 16. Mixing Phases and Goals on One Command Line
 
-Maven cho phép:
+Maven allows:
 
 ~~~bash
 mvn clean dependency:tree package
 ~~~
 
-Thứ tự thực thi là:
+Execution order is:
 
-1. Chạy clean lifecycle đến `clean`.
-2. Gọi trực tiếp goal `dependency:tree`.
-3. Chạy default lifecycle đến `package`.
+1. Run the clean lifecycle up to `clean`.
+2. Directly invoke the `dependency:tree` goal.
+3. Run the default lifecycle up to `package`.
 
-Một lệnh khác:
+A different command:
 
 ~~~bash
 mvn clean package dependency:tree
 ~~~
 
-sẽ gọi `dependency:tree` **sau** bước đóng gói. Sự khác biệt có thể quan trọng đối với goal cần output từ bước trước.
+invokes `dependency:tree` **after** the packaging step. That difference can matter for goals needing outputs from earlier steps.
 
-Đừng nhầm `mvn package clean` với `mvn clean package`. Lệnh đầu có thể tạo JAR rồi xóa output sau đó, vì yêu cầu phase theo thứ tự không mong muốn.
+Do not confuse `mvn package clean` with `mvn clean package`. The former can build the JAR and then delete outputs afterward because phases were requested in an unintended order.
 
-Đồng thời không cần chạy `mvn compile test` nếu mục tiêu chỉ là đến phase `test`: `mvn test` đã đi qua `compile`. Gọi thêm phase có thể làm một số goal chạy lại mà không mang thêm giá trị.
+Likewise, there is no need to run `mvn compile test` when the goal is simply reaching the `test` phase: `mvn test` already traverses `compile`. Specifying extra phases can cause some goals to run again without adding value.
 
-## 17. Ngoại lệ: goal trực tiếp có thể fork lifecycle
+## 17. Exception: Direct Goals Can Fork a Lifecycle
 
-Nói “gọi goal trực tiếp **không bao giờ** chạy phase khác” là phát biểu quá tuyệt đối. Một số plugin goals có thể yêu cầu **forked lifecycle** qua metadata riêng (chẳng hạn cơ chế `@Execute` của Maven Plugin API), khiến Maven thực hiện phase/goal bổ sung trong quá trình chạy.
+Saying "invoking a goal directly **never** runs other phases" is too absolute. Some plugin goals can request a **forked lifecycle** via dedicated metadata (such as the Maven Plugin API's `@Execute` mechanism), causing Maven to run additional phases/goals during execution.
 
-Nhưng đó là **hành vi riêng của goal**, không phải vì mọi lệnh `plugin:goal` đều là alias của phase. Khi cần biết chắc:
+However, that is **goal-specific behavior**, not because every `plugin:goal` command is an alias for a phase. To be certain:
 
-- Đọc tài liệu của goal và plugin descriptor.
-- Xem goal có fork lifecycle hoặc điều kiện chuẩn bị nào không.
-- Đọc log của invocation thực tế.
-- Phân biệt goal yêu cầu **dependency resolution** với goal yêu cầu **chạy trước các phase**; hai việc này không giống nhau.
+- Read the goal's documentation and plugin descriptor.
+- Check whether the goal forks a lifecycle or requires preparatory conditions.
+- Inspect logs of an actual invocation.
+- Distinguish a goal requiring **dependency resolution** from a goal requiring **prior phases to run**; those two are not the same.
 
-Chẳng hạn `compiler:compile` trực tiếp vẫn không nên được dùng như tên thay thế cho toàn bộ `mvn compile` trong project có source/resource generation.
+For instance, direct `compiler:compile` should still not be used as a substitute for full `mvn compile` in projects with source/resource generation.
 
-## 18. Cách chẩn đoán execution thực sự được gọi
+## 18. How to Diagnose Which Execution Actually Ran
 
-### 18.1. Đọc build log
+### 18.1. Reading Build Logs
 
-Chạy:
+Run:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Tìm những dòng theo dạng:
+Look for lines matching:
 
 ~~~text
 ... resources:...:resources (default-resources) ...
@@ -660,7 +660,7 @@ Tìm những dòng theo dạng:
 [echo] VERIFY-JAR: expected archive exists
 ~~~
 
-Dấu ba chấm biểu thị những thành phần log khác nhau tùy Maven/plugin. Cái cần kiểm tra là **plugin goal + execution ID + kết quả thực thi**.
+Ellipses represent log details that vary by Maven/plugin. What you need to verify is **plugin goal + execution ID + execution result**.
 
 ### 18.2. Effective POM
 
@@ -668,27 +668,27 @@ Dấu ba chấm biểu thị những thành phần log khác nhau tùy Maven/plu
 mvn -B -ntp help:effective-pom -Doutput=effective-pom.xml
 ~~~
 
-Trong file hiệu lực, tìm `maven-antrun-plugin`, `verify-jar`, `<phase>verify</phase>` và `<goal>run</goal>`. Nếu plugin/goal được khai báo trong profile hoặc parent, effective POM phản ánh những thay đổi đã áp dụng theo ngữ cảnh.
+In the effective file, search for `maven-antrun-plugin`, `verify-jar`, `<phase>verify</phase>`, and `<goal>run</goal>`. If a plugin/goal is declared in a profile or parent, the effective POM reflects the applied context.
 
-Với Help Plugin hỗ trợ verbose:
+With Help Plugin supporting verbose mode:
 
 ~~~bash
 mvn -B -ntp help:effective-pom -Dverbose=true -Doutput=effective-verbose.xml
 ~~~
 
-Các comment bổ sung có thể giúp truy nguồn một số phần tử. **Effective POM cho biết cấu hình**, không chứng minh execution đã chạy; phải đối chiếu với log, test report và artifact.
+Additional comments can help trace the origin of elements. **The effective POM shows configuration**, not proof an execution ran; cross-check with logs, test reports, and artifacts.
 
-### 18.3. Describe goal và parameter
+### 18.3. Describing Goals and Parameters
 
 ~~~bash
 mvn -B -ntp help:describe -Dplugin=org.apache.maven.plugins:maven-compiler-plugin -Dgoal=compile -Ddetail
 ~~~
 
-Help Plugin có thể trình bày tham số và một số metadata của goal. Không đoán tùy tiện rằng tham số `<foo>` luôn có thể cấu hình bằng `-Dfoo=...`; property expression được plugin khai báo có thể khác tên XML parameter.
+Help Plugin can display parameters and goal metadata. Do not blindly guess that parameter `<foo>` can always be configured via `-Dfoo=...`; the property expression declared by the plugin may differ from the XML parameter name.
 
-### 18.4. Profile và module đúng
+### 18.4. Right Profile and Module
 
-Nếu goal chỉ được cấu hình trong profile `ci`, cần chẩn đoán với đúng cờ:
+If a goal is configured only inside a `ci` profile, diagnose with the matching flags:
 
 ~~~bash
 mvn -Pci help:active-profiles
@@ -696,110 +696,110 @@ mvn -Pci help:effective-pom -Doutput=effective-ci.xml
 mvn -Pci verify
 ~~~
 
-Trong multi-module, module con có thể có effective POM/executions khác root. Khi điều tra, xem **đúng module**, command line `-pl`/`-am` và execution ID trong log, không chỉ đọc `pom.xml` của aggregator.
+In multi-module builds, child modules can have different effective POMs/executions from the root. When investigating, inspect the **right module**, `-pl`/`-am` CLI flags, and execution IDs in logs rather than reading only the aggregator's `pom.xml`.
 
-## 19. Khắc phục lỗi theo triệu chứng
+## 19. Troubleshooting by Symptom
 
-| Triệu chứng | Khả năng thường gặp | Cách xử lý |
+| Symptom | Common possibilities | Resolution |
 | --- | --- | --- |
-| `mvn surefire:test` không chạy test nào | Test classes chưa được biên dịch, plugin detection khác hoặc test bị skip | Dùng `mvn test`, kiểm tra `target/test-classes` và Surefire reports |
-| `mvn compiler:compile` không thấy source sinh tự động | Goal ở `generate-sources` bị bỏ qua | Dùng `mvn compile`; kiểm tra source-generation execution |
-| `mvn jar:jar` tạo JAR thiếu class | Gọi JAR goal trước compile | Dùng `mvn package` sau clean |
-| `mvn verify` không chạy quality scanner | Plugin chưa bind goal hoặc profile không active | Xem `<executions>` và effective POM |
-| `mvn antrun:run` không chạy `verify-jar` | Execution-level config không phải `default-cli` | Chạy phase `verify` hoặc direct `antrun:run@verify-jar` |
-| `antrun:run@verify-jar` fail thiếu JAR | Direct goal không tự chạy package | Dùng `mvn clean verify` hoặc tạo artifact trước |
-| Goal thực thi hai lần | Bound lifecycle và bị gọi trực tiếp thêm, hoặc có nhiều executions | So command line và execution IDs |
-| Maven không tìm được plugin prefix | Plugin metadata/group/repository không phù hợp | Dùng fully qualified goal để phân biệt lỗi prefix |
-| Goal chạy ở phase lạ | Sai phase, defaultPhase hoặc packaging mapping | Kiểm tra descriptor, effective POM, log |
-| Local khác CI | Profile, parent, plugin versions, settings hoặc Maven/JDK khác | Tái hiện bằng cùng cờ `-P`/`-D`/`-s` và đúng version |
+| `mvn surefire:test` runs no tests | Test classes not compiled, different plugin detection, or tests skipped | Use `mvn test`, check `target/test-classes` and Surefire reports |
+| `mvn compiler:compile` misses generated sources | Goal in `generate-sources` was skipped | Use `mvn compile`; check source-generation execution |
+| `mvn jar:jar` builds JAR missing classes | Invoked JAR goal before compile | Run `mvn package` after clean |
+| `mvn verify` skips quality scanner | Plugin goal not bound or profile inactive | Check `<executions>` and effective POM |
+| `mvn antrun:run` does not run `verify-jar` | Execution-level config is not `default-cli` | Run `verify` phase or direct `antrun:run@verify-jar` |
+| `antrun:run@verify-jar` fails missing JAR | Direct goal does not run package automatically | Use `mvn clean verify` or build the artifact first |
+| Goal executes twice | Bound to lifecycle and also invoked directly, or multiple executions | Compare command line and execution IDs |
+| Maven cannot find plugin prefix | Plugin metadata/group/repository mismatch | Use fully qualified goal to isolate prefix errors |
+| Goal runs at unexpected phase | Wrong phase, defaultPhase, or packaging mapping | Check descriptor, effective POM, and logs |
+| Local differs from CI | Different profile, parent, plugin versions, settings, or Maven/JDK | Reproduce with same `-P`/`-D`/`-s` flags and versions |
 
-Trước khi sửa cấu hình, hãy **xác định lỗi xảy ra trong goal nào**. `PluginResolutionException` do Maven không tải được plugin khác với goal đã tải nhưng execution không được bind. Một log `BUILD SUCCESS` cũng không đảm bảo plugin mong đợi đã được gọi.
+Before editing configuration, **pinpoint which goal failed**. A `PluginResolutionException` where Maven cannot download a plugin differs from a downloaded plugin whose execution is unbound. A `BUILD SUCCESS` log also does not guarantee the expected plugin ran.
 
-## 20. Trường hợp integration-test và verify
+## 20. The `integration-test` and `verify` Case
 
-Với kiểm thử tích hợp, các phase có thể có mục đích khác nhau:
+For integration testing, phases serve distinct purposes:
 
 ~~~text
-pre-integration-test  → chuẩn bị môi trường
-integration-test      → chạy kiểm thử tích hợp
-post-integration-test → dọn môi trường và thu thập kết quả
-verify                → đánh giá kết quả, thực hiện kiểm tra cuối
+pre-integration-test  → prepare environment
+integration-test      → run integration tests
+post-integration-test → clean up environment and collect results
+verify                → evaluate results, perform final checks
 ~~~
 
-Đừng kết thúc pipeline ở `mvn integration-test` nếu dự án cần cleanup/đánh giá ở phase sau. Thường chọn `mvn verify` và bind những goals cần thiết, ví dụ Failsafe Plugin có `integration-test` và `verify` goals.
+Do not stop the pipeline at `mvn integration-test` if the project needs cleanup/evaluation in later phases. Typically choose `mvn verify` and bind the needed goals—for example, Failsafe Plugin provides `integration-test` and `verify` goals.
 
-Tương tự, gọi thẳng `failsafe:integration-test` hoặc `failsafe:verify` không phải lúc nào cũng tái tạo toàn bộ quy trình chuẩn bị/chạy/dọn môi trường trong lifecycle. Tài liệu plugin và POM thực tế quyết định những bước nào phải được chạy.
+Likewise, invoking `failsafe:integration-test` or `failsafe:verify` directly does not always reproduce the full lifecycle setup/run/teardown workflow. Plugin documentation and the actual POM govern which steps must run.
 
-## 21. Thiết kế pipeline và tránh chạy thừa
+## 21. Designing Pipelines and Avoiding Redundant Runs
 
-Với mục tiêu **kiểm chứng từ trạng thái sạch**:
+For **verifying from a clean state**:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-là lựa chọn phù hợp khi dự án đã cấu hình đầy đủ các checks cần thiết. Không cần tự viết một chuỗi các goal lẻ `compiler:compile` → `surefire:test` → `jar:jar` → custom check để mô phỏng lifecycle; chuỗi ấy rất dễ quên generated resources, test compilation, Failsafe cleanup và executions tùy POM.
+is an appropriate choice when the project properly configures all required checks. There is no need to hand-craft a chain of standalone goals `compiler:compile` → `surefire:test` → `jar:jar` → custom check to mimic the lifecycle; such a chain easily omits generated resources, test compilation, Failsafe cleanup, and POM-specific executions.
 
-Với mục tiêu **chẩn đoán**, gọi goal trực tiếp là hợp lý:
+For **diagnostics**, direct goal invocation is appropriate:
 
 ~~~bash
 mvn -B -ntp dependency:tree
 mvn -B -ntp help:effective-pom
 ~~~
 
-Với mục tiêu **chạy một check theo yêu cầu**, có thể dùng `goal@executionId` nếu hiểu preconditions. Ví dụ kiểm tra JAR ở mục 7 cần artifact đã tồn tại trước khi gọi trực tiếp.
+For **running a check on demand**, `goal@executionId` can be used if preconditions are understood. For instance, the JAR check in Section 7 requires the artifact to already exist before calling it directly.
 
-Khi bind một goal có tác dụng phụ (upload, gọi API, sửa file ngoài `target`), phải review an toàn và vị trí phase cẩn thận. Cấu hình trong POM khiến goal có thể được gọi tự động trong CI ở bất kỳ môi trường nào chạy tới phase đó.
+When binding a goal with side effects (uploads, API calls, modifying files outside `target`), carefully review safety and phase placement. Configuring it in the POM means the goal may execute automatically in CI whenever any environment runs up to that phase.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. **`mvn compile` và `mvn compiler:compile` khác nhau thế nào?** Lệnh đầu yêu cầu phase và mọi binding trước/tại đó; lệnh sau yêu cầu goal trực tiếp.
-2. **`mvn test` có tự đi qua `compile` trong default lifecycle không?** Có, theo thứ tự phase.
-3. **`mvn surefire:test` có bảo đảm test được biên dịch từ source sạch không?** Không nên giả định.
-4. **Một plugin được đặt trong `<build><plugins>` có tự chạy ở verify không?** Không, trừ khi có binding/execution phù hợp hoặc được gọi riêng.
-5. **`mvn package` trong demo có chạy `verify-jar` không?** Không, vì execution được bind ở phase `verify`.
-6. **`mvn verify` trong demo chạy những bước gì?** Compile, test, đóng gói JAR rồi chạy AntRun `verify-jar` và các binding liên quan.
-7. **Vì sao `mvn clean antrun:run@verify-jar` cố ý fail?** Vì clean xóa artifact và direct goal không chạy package trước.
-8. **`goal@executionId` có đồng nghĩa chạy lifecycle đến phase của execution không?** Không, nó chọn execution config cho direct invocation.
-9. **Gọi goal trực tiếp thường có execution ID nào?** `default-cli`.
-10. **Execution ID mặc định thường dùng cho compiler compile trong JAR lifecycle?** `default-compile`.
-11. **`<pluginManagement>` có tự bind mọi plugin tới phase không?** Không, nó quản lý version/cấu hình để dùng khi plugin được áp dụng.
-12. **Muốn cùng goal chạy hai lần trong cùng phase, làm gì?** Tạo hai executions với ID riêng bên trong một plugin declaration.
-13. **Muốn tra version/goal/phase hiệu lực dùng công cụ nào?** `help:effective-pom` và build log.
-14. **Có goal trực tiếp nào vẫn có thể chạy lifecycle khác không?** Có, nếu goal được thiết kế fork lifecycle; phải đọc metadata/documentation.
-15. **Vì sao `mvn compile test` thường không cần thiết khi mục tiêu là test?** `mvn test` đã đi qua compile.
-16. **Khi plugin đã tải nhưng không chạy, có nên sửa pluginRepositories trước không?** Không. Kiểm tra execution binding và profile trước.
-17. **Khi một goal chỉ có configuration trong execution `verify-jar`, `mvn antrun:run` tự dùng config ấy?** Không mặc nhiên; xem `default-cli` và plugin-level configuration.
-18. **Trong demo, dòng `VERIFY-JAR` là stdout Java App?** Không. Đó là log từ AntRun; App chỉ in `Hello, Maven` khi được chạy bằng `java`.
-19. **Một phase có thể không có goal nào không?** Có. Phase trống không tự thực hiện kiểm tra.
-20. **Khi phát hành, nên dùng riêng `jar:jar` hay `verify`?** Thường nên dùng lifecycle phase phù hợp để các bước kiểm chứng đã bind có cơ hội chạy; `jar:jar` đơn lẻ không thay thế toàn bộ kiểm chứng.
+1. **How do `mvn compile` and `mvn compiler:compile` differ?** The first requests the phase and all bindings prior/at it; the second requests the goal directly.
+2. **Does `mvn test` automatically pass through `compile` in the default lifecycle?** Yes, following phase order.
+3. **Does `mvn surefire:test` guarantee tests are compiled from clean sources?** You should not assume so.
+4. **Does placing a plugin in `<build><plugins>` make it run automatically at `verify`?** No, unless there is a matching binding/execution or it is invoked separately.
+5. **Does `mvn package` in the demo run `verify-jar`?** No, because that execution is bound to the `verify` phase.
+6. **What steps does `mvn verify` run in the demo?** Compile, test, package JAR, then AntRun `verify-jar` and related bindings.
+7. **Why does `mvn clean antrun:run@verify-jar` intentionally fail?** Because clean deletes the artifact and the direct goal does not run package first.
+8. **Does `goal@executionId` mean running the lifecycle up to the execution's phase?** No, it selects the execution config for a direct invocation.
+9. **What execution ID does a directly invoked goal usually get?** `default-cli`.
+10. **What is the usual default execution ID for compiler compile in the JAR lifecycle?** `default-compile`.
+11. **Does `<pluginManagement>` automatically bind every plugin to a phase?** No, it manages versions/configurations to be used when plugins are applied.
+12. **To run the same goal twice in the same phase, what do you do?** Create two executions with distinct IDs inside a single plugin declaration.
+13. **Which tools inspect effective versions, goals, and phases?** `help:effective-pom` and build logs.
+14. **Can a direct goal still run another lifecycle?** Yes, if the goal is designed to fork a lifecycle; check metadata/documentation.
+15. **Why is `mvn compile test` usually unnecessary when the target is testing?** `mvn test` already passes through `compile`.
+16. **When a plugin downloads yet does not run, should you fix `pluginRepositories` first?** No. Inspect execution bindings and profiles first.
+17. **When a goal only has configuration inside execution `verify-jar`, does `mvn antrun:run` automatically use that config?** Not automatically; check `default-cli` and plugin-level configuration.
+18. **In the demo, is the `VERIFY-JAR` line stdout from the Java App?** No. It is a log line from AntRun; App only prints `Hello, Maven` when run with `java`.
+19. **Can a phase have zero goals?** Yes. An empty phase performs no automatic checks.
+20. **When releasing, should you run `jar:jar` alone or `verify`?** Usually run an appropriate lifecycle phase so configured verification steps have a chance to run; `jar:jar` alone does not replace full verification.
 
-## 23. Checklist khi cấu hình Maven plugin
+## 23. Checklist When Configuring Maven Plugins
 
-- [ ] Đã xác định mục đích: gọi một goal hay chạy toàn bộ phase/lifecycle.
-- [ ] Đã đọc tài liệu goal, parameter và điều kiện đầu vào cần thiết.
-- [ ] Đã kiểm tra `packaging` cùng default lifecycle mapping.
-- [ ] Nếu muốn chạy tự động, đã khai báo `<executions>`, `<phase>` và `<goals>` rõ ràng.
-- [ ] Mỗi execution dùng ID dễ hiểu; nhiều executions nằm dưới một plugin declaration.
-- [ ] Không nhầm plugin-level configuration, execution-level configuration và `default-cli`.
-- [ ] Với direct `goal@executionId`, đã xác nhận Maven hỗ trợ và output prerequisite có sẵn.
-- [ ] Đã ghim plugin versions quan trọng để tránh kết quả khác nhau theo môi trường.
-- [ ] Đã xem `help:effective-pom`, active profiles và log execution IDs.
-- [ ] Đã kiểm tra test reports, generated resources và artifact thực tế.
-- [ ] Đã lưu ý goal có thể fork lifecycle nếu plugin thiết kế như vậy.
-- [ ] Đã phân biệt project multi-module/parent inheritance với root aggregator.
-- [ ] Đã tránh đưa token/password vào POM hay log debug.
-- [ ] Với CI, đã chạy phase kiểm chứng phù hợp thay vì chỉ gọi những goal tiện tay.
+- [ ] Clearly identified intent: invoking a single goal or running a full phase/lifecycle.
+- [ ] Read goal documentation, parameters, and required input preconditions.
+- [ ] Checked `packaging` and its default lifecycle mapping.
+- [ ] If automatic execution is desired, explicitly declared `<executions>`, `<phase>`, and `<goals>`.
+- [ ] Each execution uses a clear ID; multiple executions sit under a single plugin declaration.
+- [ ] Distinguished plugin-level configuration, execution-level configuration, and `default-cli`.
+- [ ] For direct `goal@executionId`, verified Maven support and prerequisite outputs exist.
+- [ ] Pinned important plugin versions to avoid environment-dependent discrepancies.
+- [ ] Inspected `help:effective-pom`, active profiles, and logged execution IDs.
+- [ ] Verified test reports, generated resources, and actual artifacts.
+- [ ] Checked whether goals fork a lifecycle if designed to do so by the plugin.
+- [ ] Distinguished multi-module/parent inheritance from root aggregation.
+- [ ] Avoided placing tokens/passwords in POMs or debug logs.
+- [ ] For CI, executed appropriate verification phases rather than convenient isolated goals.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phase, goal, thứ tự, default bindings và các cách kết hợp lệnh.
-- [Apache Maven — Guide to Configuring Plugins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html): `<executions>`, `<phase>`, goal default phase và `goal@executionId`.
-- [Apache Maven — Configuring Default Mojo Executions](https://maven.apache.org/guides/mini/guide-default-execution-ids.html): `default-cli` và `default-compile`.
-- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): `<build><plugins>`, executions, inheritance và pluginManagement.
-- [Maven AntRun Plugin — Usage](https://maven.apache.org/plugins-archives/maven-antrun-plugin-3.1.0/usage.html): goal `antrun:run` và cấu hình `<target>`.
-- [Apache Ant — Available](https://ant.apache.org/manual/Tasks/available.html) và [Fail](https://ant.apache.org/manual/Tasks/fail.html): kiểm tra file và fail build khi điều kiện không đạt.
-- [Maven Help Plugin — effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): quan sát POM hiệu lực.
-- [Maven Help Plugin — describe](https://maven.apache.org/plugins/maven-help-plugin/describe-mojo.html): quan sát goal và tham số plugin.
+- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phases, goals, ordering, default bindings, and command combinations.
+- [Apache Maven — Guide to Configuring Plugins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html): `<executions>`, `<phase>`, goal default phase, and `goal@executionId`.
+- [Apache Maven — Configuring Default Mojo Executions](https://maven.apache.org/guides/mini/guide-default-execution-ids.html): `default-cli` and `default-compile`.
+- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): `<build><plugins>`, executions, inheritance, and pluginManagement.
+- [Maven AntRun Plugin — Usage](https://maven.apache.org/plugins-archives/maven-antrun-plugin-3.1.0/usage.html): `antrun:run` goal and `<target>` configuration.
+- [Apache Ant — Available](https://ant.apache.org/manual/Tasks/available.html) and [Fail](https://ant.apache.org/manual/Tasks/fail.html): checking files and failing builds when conditions are unmet.
+- [Maven Help Plugin — effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): viewing the effective POM.
+- [Maven Help Plugin — describe](https://maven.apache.org/plugins/maven-help-plugin/describe-mojo.html): viewing plugin goals and parameters.
 
-**Kết luận:** `mvn plugin:goal` là lời gọi **một tác vụ cụ thể**; `mvn phase` yêu cầu Maven đi qua **chuỗi phase** và chạy mọi goal đã được bind trên đường đi. `<executions>` kết nối goal với thời điểm lifecycle, còn `goal@executionId` chọn cấu hình của execution khi gọi trực tiếp, **không tự chạy các phase trước đó**. Khi kiểm chứng hoặc phát hành, hãy ưu tiên phase đích với quality gates đã cấu hình và xác minh goal thực sự chạy qua log/report.
+**Conclusion:** `mvn plugin:goal` invokes **one specific task**; `mvn phase` asks Maven to traverse a **sequence of phases** and execute all bound goals along the way. `<executions>` connects goals to lifecycle timing, while `goal@executionId` selects an execution's configuration during direct invocation **without automatically running earlier phases**. When verifying or releasing, prefer target phases with configured quality gates and confirm goals actually ran via logs and reports.

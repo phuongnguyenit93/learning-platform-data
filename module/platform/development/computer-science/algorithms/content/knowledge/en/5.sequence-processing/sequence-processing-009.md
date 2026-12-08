@@ -1,34 +1,34 @@
-# Ngăn xếp đơn điệu và phần tử gần nhất thỏa điều kiện
+# Monotonic Stack and Nearest Qualifying Element
 
-Khi xử lý dãy, nhiều bài toán hỏi: “phần tử **gần vị trí i nhất** ở bên trái hoặc bên phải có giá trị **lớn hơn/nhỏ hơn** a[i] là phần tử nào?”. Ví dụ: ngày tiếp theo có nhiệt độ cao hơn, giá cổ phiếu gần nhất ở quá khứ cao hơn giá hôm nay, hoặc thanh biểu đồ gần nhất có chiều cao thấp hơn để xác định độ rộng một hình chữ nhật.
+In sequence processing, many problems ask: "which element **closest to position `i`** on the left or right has a value **greater/smaller** than `a[i]`?" Examples include the next day with a warmer temperature, the most recent past stock price higher than today's price, or the nearest shorter histogram bar to determine a rectangle's width.
 
-Nếu với mỗi i ta quét tuyến tính đến khi gặp phần tử phù hợp, độ phức tạp có thể đạt **O(n²)**. **Ngăn xếp đơn điệu (monotonic stack)** khai thác quan hệ thứ tự để xử lý toàn bộ n vị trí trong **O(n)** thời gian.
+If for each `i` we scan linearly until finding a matching element, complexity can reach **O(n²)**. A **monotonic stack** exploits order relations to process all `n` positions in **O(n)** time.
 
-## 1. Định nghĩa chính xác “phần tử gần nhất”
+## 1. Precise Definition of "Nearest Element"
 
-Cho dãy a[0..n−1]. “Gần nhất” là **gần theo chỉ số trong dãy**, không phải phần tử có giá trị gần a[i] nhất. Khi hỏi bên trái, chỉ xét j < i và chọn j **lớn nhất** thỏa điều kiện; khi hỏi bên phải, chỉ xét j > i và chọn j **nhỏ nhất** thỏa điều kiện.
+Given sequence `a[0..n−1]`, "nearest" means **nearest by index in the sequence**, not nearest in numeric value to `a[i]`. When querying to the left, consider only `j < i` and pick the **largest** `j` satisfying the condition; when querying to the right, consider only `j > i` and pick the **smallest** `j` satisfying the condition.
 
-Bốn dạng thường gặp:
+Four common variants:
 
-| Dạng truy vấn tại i | Điều kiện của vị trí j | Chọn j |
+| Query type at `i` | Condition on position `j` | Choice of `j` |
 | --- | --- | --- |
-| **Previous Greater Element (PGE)** – lớn hơn gần nhất bên trái | j < i và a[j] > a[i] | j lớn nhất |
-| **Next Greater Element (NGE)** – lớn hơn gần nhất bên phải | j > i và a[j] > a[i] | j nhỏ nhất |
-| **Previous Smaller Element (PSE)** – nhỏ hơn gần nhất bên trái | j < i và a[j] < a[i] | j lớn nhất |
-| **Next Smaller Element (NSE)** – nhỏ hơn gần nhất bên phải | j > i và a[j] < a[i] | j nhỏ nhất |
+| **Previous Greater Element (PGE)** – nearest greater on the left | `j < i` and `a[j] > a[i]` | largest `j` |
+| **Next Greater Element (NGE)** – nearest greater on the right | `j > i` and `a[j] > a[i]` | smallest `j` |
+| **Previous Smaller Element (PSE)** – nearest smaller on the left | `j < i` and `a[j] < a[i]` | largest `j` |
+| **Next Smaller Element (NSE)** – nearest smaller on the right | `j > i` and `a[j] < a[i]` | smallest `j` |
 
-Bảng dùng so sánh **nghiêm ngặt** (> hoặc <). Nếu đề hỏi **lớn hơn hoặc bằng** (≥) hay **nhỏ hơn hoặc bằng** (≤), điều kiện loại phần tử khỏi stack sẽ thay đổi.
+The table uses **strict** comparisons (`>` or `<`). If the problem asks for **greater than or equal** (`≥`) or **less than or equal** (`≤`), the condition for popping elements from the stack changes.
 
-Ví dụ với dãy:
+Example with sequence:
 
 ~~~text
 index:    0  1  2  3  4  5
 a[index]: 2  1  2  4  3  4
 ~~~
 
-Các chỉ số kết quả là:
+The resulting indices are:
 
-| i | a[i] | PGE | NGE | PSE | NSE |
+| `i` | `a[i]` | PGE | NGE | PSE | NSE |
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 0 | 2 | −1 | 3 | −1 | 1 |
 | 1 | 1 | 0 | 2 | −1 | −1 |
@@ -37,134 +37,134 @@ Các chỉ số kết quả là:
 | 4 | 3 | 3 | 5 | 2 | −1 |
 | 5 | 4 | −1 | −1 | 4 | −1 |
 
-**−1** là ký hiệu “không tồn tại”. Chẳng hạn tại i = 4, a[i] = 3: phần tử lớn hơn gần nhất bên trái là a[3] = 4; phần tử lớn hơn gần nhất bên phải là a[5] = 4. Tại i = 2, giá trị a[0] = 2 **không** được tính là “lớn hơn” a[2] = 2 do hai giá trị bằng nhau.
+**−1** denotes "does not exist." For example, at `i = 4`, `a[i] = 3`: the nearest greater element on the left is `a[3] = 4`; the nearest greater element on the right is `a[5] = 4`. At `i = 2`, `a[0] = 2` is **not** counted as "greater than" `a[2] = 2` because the two values are equal.
 
-Một bài có thể yêu cầu **chỉ số**, **giá trị** hoặc **khoảng cách**:
+A problem may ask for the **index**, **value**, or **distance**:
 
-- Chỉ số: trả j (hoặc −1 nếu không có).
-- Giá trị: trả a[j] khi j tồn tại.
-- Khoảng cách: bên phải là j − i; bên trái là i − j.
+- Index: return `j` (or `−1` if none exists).
+- Value: return `a[j]` when `j` exists.
+- Distance: to the right is `j − i`; to the left is `i − j`.
 
-Giữ **chỉ số** trong stack thường linh hoạt hơn giữ riêng giá trị, vì từ chỉ số có thể lấy cả giá trị và khoảng cách.
+Storing **indices** in the stack is usually more flexible than storing values alone, because both value and distance can be obtained from the index.
 
-## 2. Bất biến của ngăn xếp đơn điệu
+## 2. Invariant of a Monotonic Stack
 
-Stack thường được biểu diễn bằng cấu trúc **LIFO**: phần tử thêm sau nằm trên đỉnh và được lấy ra trước. Với ngăn xếp đơn điệu, ta chủ động **pop** những ứng viên không còn hữu ích để giá trị ứng với các chỉ số còn trong stack duy trì một thứ tự nhất định.
+A stack follows **LIFO**: the most recently pushed element sits on top and is popped first. With a monotonic stack, we proactively **pop** candidates that are no longer useful so the values corresponding to indices remaining on the stack maintain a specific order.
 
-- **Stack giảm dần theo giá trị**: từ đáy đến đỉnh, giá trị giảm dần; hữu ích khi tìm phần tử **lớn hơn**.
-- **Stack tăng dần theo giá trị**: từ đáy đến đỉnh, giá trị tăng dần; hữu ích khi tìm phần tử **nhỏ hơn**.
+- **Decreasing stack by value**: from bottom to top, values decrease; useful when finding **greater** elements.
+- **Increasing stack by value**: from bottom to top, values increase; useful when finding **smaller** elements.
 
-Cụm từ “stack tăng/giảm” dễ gây nhầm nếu người nói tính từ **đỉnh đến đáy**; ở đây mọi mô tả đều tính **từ đáy đến đỉnh**. Với bài strict, quy tắc pop được chọn để các giá trị còn lại là **strictly increasing/decreasing**. Với phiên bản không nghiêm ngặt, stack có thể giữ các giá trị bằng nhau.
+Phrases like "increasing/decreasing stack" can cause confusion if someone reads from **top to bottom**; here all descriptions read **from bottom to top**. For strict problems, the pop rule is chosen so remaining values are **strictly increasing/decreasing**. For non-strict variants, the stack may retain equal values.
 
-Nguyên tắc nền tảng: một ứng viên cũ có thể bị loại nếu đã có ứng viên mới **gần hơn** và có giá trị ít nhất phù hợp bằng ứng viên cũ cho mọi so sánh tiếp theo.
+Core principle: an older candidate can be discarded once a newer candidate is **closer** and at least as favorable as the older one for all future comparisons.
 
-### Tại sao có thể bỏ phần tử bị pop?
+### Why Can Popped Elements Be Discarded?
 
-Khi quét trái sang phải để tìm **lớn hơn gần nhất bên trái**, giả sử đang xử lý a[i] và đỉnh stack là j < i với **a[j] ≤ a[i]**. Ta có thể pop j:
+When scanning left to right to find the **nearest greater element on the left**, suppose we are processing `a[i]` and the stack top is `j < i` with **a[j] ≤ a[i]**. We can pop `j`:
 
-- j không thể là đáp án của i vì a[j] không lớn hơn a[i].
-- Với bất cứ vị trí tương lai k > i, nếu a[j] > a[k] thì a[i] ≥ a[j] > a[k], đồng thời i nằm gần k hơn j. Vì vậy j sẽ không thể thắng i trong vai trò phần tử lớn hơn gần nhất bên trái của k.
+- `j` cannot be the answer for `i` because `a[j]` is not greater than `a[i]`.
+- For any future position `k > i`, if `a[j] > a[k]`, then `a[i] ≥ a[j] > a[k]`, and `i` is closer to `k` than `j` is. Thus `j` can never beat `i` as the nearest greater element on the left of `k`.
 
-Đây là lập luận **ứng viên bị ứng viên khác che khuất (dominated)**. Sau khi loại các ứng viên bị che khuất, phần tử còn trên đỉnh là phần tử phù hợp gần nhất.
+This is the **dominated candidate** argument. After removing dominated candidates, the element remaining on top is the nearest qualifying element.
 
-## 3. Công thức quét một chiều cho bốn trường hợp
+## 3. One-Way Scan Recipes for All Four Cases
 
-Ta lưu **index** trong một **Deque<Integer>** (Java), dùng thao tác push/pop/peek tại cùng một đầu.
+We store **indices** in a Java **`Deque<Integer>`**, using push/pop/peek at the same end.
 
-| Truy vấn strict | Hướng quét | Pop khi | Đáp án sau khi pop |
+| Strict query | Scan direction | Pop when | Answer after popping |
 | --- | --- | --- | --- |
-| **PGE: previous >** | Trái → phải | a[top] ≤ a[i] | Chỉ số trên đỉnh còn lại |
-| **NGE: next >** | Phải → trái | a[top] ≤ a[i] | Chỉ số trên đỉnh còn lại |
-| **PSE: previous <** | Trái → phải | a[top] ≥ a[i] | Chỉ số trên đỉnh còn lại |
-| **NSE: next <** | Phải → trái | a[top] ≥ a[i] | Chỉ số trên đỉnh còn lại |
+| **PGE: previous >** | Left → right | `a[top] ≤ a[i]` | Remaining top index |
+| **NGE: next >** | Right → left | `a[top] ≤ a[i]` | Remaining top index |
+| **PSE: previous <** | Left → right | `a[top] ≥ a[i]` | Remaining top index |
+| **NSE: next <** | Right → left | `a[top] ≥ a[i]` | Remaining top index |
 
-Sau khi xác định đáp án (hoặc −1 nếu stack trống), **push i**.
+After determining the answer (or `−1` if the stack is empty), **push `i`**.
 
-Để dễ nhớ: muốn tìm **lớn hơn nghiêm ngặt**, loại các phần tử **≤** giá trị hiện tại; muốn tìm **nhỏ hơn nghiêm ngặt**, loại các phần tử **≥** giá trị hiện tại. Muốn tìm **previous** thì duyệt từ trái qua; muốn tìm **next** bằng phương pháp “đỉnh sau khi pop” thì duyệt từ phải qua.
+Easy mnemonic: to find **strictly greater**, pop elements **≤** the current value; to find **strictly smaller**, pop elements **≥** the current value. To find **previous**, scan left to right; to find **next** with the "top after popping" method, scan right to left.
 
-### Giả mã: lớn hơn gần nhất bên trái
+### Pseudocode: Nearest Greater on the Left
 
 ~~~text
-stack = ngăn xếp rỗng chứa chỉ số
+stack = empty stack storing indices
 answer[0..n-1] = -1
 
 for i = 0..n-1:
-    while stack không rỗng và a[stack.top] <= a[i]:
+    while stack is not empty and a[stack.top] <= a[i]:
         stack.pop()
-    if stack không rỗng:
+    if stack is not empty:
         answer[i] = stack.top
     stack.push(i)
 ~~~
 
-Các phần tử bị pop không quay lại stack. Một chỉ số chỉ được push **một lần** và pop **tối đa một lần**.
+Popped elements never re-enter the stack. Each index is pushed **once** and popped **at most once**.
 
-### Truy vết từng bước với dãy [2, 1, 2, 4, 3, 4]
+### Step-by-Step Trace on `[2, 1, 2, 4, 3, 4]`
 
-Tìm **PGE** (lớn hơn strict gần nhất bên trái), mô tả stack theo thứ tự đáy → đỉnh:
+Finding **PGE** (nearest strictly greater on the left), showing stack from bottom → top:
 
-| i | a[i] | Pop do ≤ a[i] | PGE[i] | Stack sau khi push i (dạng chỉ số) |
+| `i` | `a[i]` | Popped due to `≤ a[i]` | `PGE[i]` | Stack after pushing `i` (indices) |
 | ---: | ---: | --- | ---: | --- |
-| 0 | 2 | Không | −1 | [0] |
-| 1 | 1 | Không | 0 | [0, 1] |
-| 2 | 2 | 1, 0 | −1 | [2] |
-| 3 | 4 | 2 | −1 | [3] |
-| 4 | 3 | Không | 3 | [3, 4] |
-| 5 | 4 | 4, 3 | −1 | [5] |
+| 0 | 2 | None | −1 | `[0]` |
+| 1 | 1 | None | 0 | `[0, 1]` |
+| 2 | 2 | `1, 0` | −1 | `[2]` |
+| 3 | 4 | `2` | −1 | `[3]` |
+| 4 | 3 | None | 3 | `[3, 4]` |
+| 5 | 4 | `4, 3` | −1 | `[5]` |
 
-Khi i = 2, a[2] = 2, việc pop cả chỉ số 1 (giá trị 1) và chỉ số 0 (giá trị 2) cho thấy **phần tử bằng nhau không được xem là lớn hơn strict**.
+At `i = 2`, `a[2] = 2`, popping both index `1` (value `1`) and index `0` (value `2`) shows that **equal elements do not count as strictly greater**.
 
-## 4. Phân biệt strict và không strict khi có phần tử bằng nhau
+## 4. Distinguishing Strict vs. Non-Strict with Equal Elements
 
-Đây là một trong các nguồn gây sai đáp án thường gặp nhất.
+This is one of the most common sources of wrong answers.
 
-| Muốn tìm | Giữ lại đỉnh nếu | Pop khi |
+| Want to find | Keep top if | Pop when |
 | --- | --- | --- |
-| Lớn hơn **>** | a[top] > a[i] | a[top] ≤ a[i] |
-| Lớn hơn hoặc bằng **≥** | a[top] ≥ a[i] | a[top] < a[i] |
-| Nhỏ hơn **<** | a[top] < a[i] | a[top] ≥ a[i] |
-| Nhỏ hơn hoặc bằng **≤** | a[top] ≤ a[i] | a[top] > a[i] |
+| Greater **>** | `a[top] > a[i]` | `a[top] ≤ a[i]` |
+| Greater or equal **≥** | `a[top] ≥ a[i]` | `a[top] < a[i]` |
+| Smaller **<** | `a[top] < a[i]` | `a[top] ≥ a[i]` |
+| Smaller or equal **≤** | `a[top] ≤ a[i]` | `a[top] > a[i]` |
 
-Quy tắc này áp dụng cho cách làm **pop rồi lấy đỉnh** ở mục 3, bất kể duyệt từ phía nào. Ví dụ, với **[5, 5, 3]**:
+This rule applies to the **pop-then-peek** pattern in Section 3 regardless of scan direction. For example, with **`[5, 5, 3]`**:
 
-- Previous greater **strict** của phần tử ở i = 1 là **−1**, bởi 5 không lớn hơn 5.
-- Previous greater **or equal** của i = 1 là chỉ số **0**.
-- Next smaller strict của i = 0 là chỉ số **2**, vì a[1] = 5 bằng nhau còn a[2] = 3 nhỏ hơn.
-- Next smaller or equal của i = 0 là chỉ số **1**, vì a[1] = 5 thỏa ≤ 5 và gần hơn.
+- Previous **strictly** greater of `i = 1` is **−1**, since `5` is not greater than `5`.
+- Previous greater **or equal** of `i = 1` is index **0**.
+- Next strictly smaller of `i = 0` is index **2**, because `a[1] = 5` is equal while `a[2] = 3` is smaller.
+- Next smaller or equal of `i = 0` is index **1**, because `a[1] = 5` satisfies `≤ 5` and is closer.
 
-Không nên chọn dấu pop theo tên “stack tăng dần” mà quên so sánh **nghiêm ngặt** hay **không nghiêm ngặt** trong đề bài.
+Never choose the pop operator based solely on the name "increasing stack" without checking whether the specification is **strict** or **non-strict**.
 
-## 5. Hai cách phổ biến để tìm phần tử bên phải
+## 5. Two Common Ways to Find Elements on the Right
 
-Có hai khuôn mẫu đều có thể chạy **O(n)**.
+Both templates run in **O(n)**.
 
-### Cách A: quét phải → trái rồi lấy đỉnh
+### Approach A: Scan Right → Left and Peek Top
 
-Đây là cách trong bảng ở mục 3. Khi tới i, stack chứa ứng viên ở **bên phải** i; loại các ứng viên không thỏa điều kiện rồi lấy đỉnh làm đáp án. Sau đó push i.
+This is the approach in the table in Section 3. Upon reaching `i`, the stack holds candidates **to the right** of `i`; pop non-qualifying candidates and take the top as the answer. Then push `i`.
 
-Ví dụ tìm next greater strict, dùng quy tắc pop **a[top] ≤ a[i]**.
+For example, for next strictly greater, pop when **`a[top] ≤ a[i]`**.
 
-### Cách B: quét trái → phải, giải đáp cho chỉ số khi nó bị pop
+### Approach B: Scan Left → Right, Resolving Each Index When Popped
 
 ~~~text
 answer[0..n-1] = -1
-stack = rỗng
+stack = empty
 
 for i = 0..n-1:
-    while stack không rỗng và a[i] > a[stack.top]:
+    while stack is not empty and a[i] > a[stack.top]:
         j = stack.pop()
         answer[j] = i
     stack.push(i)
 ~~~
 
-Ở cách B, các chỉ số còn trên stack **đang chờ** một phần tử lớn hơn ở bên phải. Khi a[i] thực sự lớn hơn a[j], i là phần tử đầu tiên thỏa điều kiện cho j vì mọi vị trí trung gian đã được xử lý mà chưa khiến j bị pop.
+In Approach B, indices remaining on the stack are **waiting** for a larger element to their right. When `a[i]` is strictly greater than `a[j]`, `i` is the first qualifying element for `j` because all intermediate positions were processed without causing `j` to be popped.
 
-Điểm dễ nhầm: **dấu so sánh trong vòng while của cách B đảo vị trí hai toán hạng** so với cách A. Với “next greater strict”, cách A pop khi **a[top] ≤ a[i]** trong vòng quét ngược; cách B pop khi **a[i] > a[top]** trong vòng quét xuôi. Ở cách B, phần tử **bằng nhau vẫn được giữ chờ**, vì không thỏa “lớn hơn strict”.
+Easy pitfall: **the comparison operands in Approach B's `while` loop are swapped** compared to Approach A. For "next strictly greater", Approach A pops when **`a[top] ≤ a[i]`** during a reverse scan; Approach B pops when **`a[i] > a[top]`** during a forward scan. In Approach B, **equal elements stay waiting**, because they do not satisfy "strictly greater".
 
-Cách B đặc biệt thuận tiện cho dạng bài “bao nhiêu ngày nữa nhiệt độ cao hơn?”, vì ngay khi pop j, có thể gán **answer[j] = i − j**.
+Approach B is especially convenient for problems like "how many days until a warmer temperature?", because immediately upon popping `j`, you can set **`answer[j] = i − j`**.
 
-## 6. Java 17+: cài đặt đầy đủ bốn dạng và bài toán nhiệt độ
+## 6. Java 17+: Complete Implementation of All Four Variants and Temperatures
 
-Mã dưới đây là một chương trình độc lập. Tất cả kết quả nearest đều là **chỉ số 0-based**; **−1** nghĩa là không có phần tử thỏa. Bốn hàm đầu áp dụng khuôn mẫu A, còn hàm **daysUntilWarmer** áp dụng khuôn mẫu B.
+The code below is a standalone program. All nearest results are **0-based indices**; **−1** means no qualifying element exists. The first four methods use Template A, while **`daysUntilWarmer`** uses Template B.
 
 ~~~java
 import java.util.ArrayDeque;
@@ -173,7 +173,7 @@ import java.util.Deque;
 
 public class MonotonicStackDemo {
 
-    // Chỉ số lớn hơn strict gần nhất bên trái.
+    // Nearest strictly greater index on the left.
     static int[] previousGreater(int[] a) {
         int[] answer = new int[a.length];
         Arrays.fill(answer, -1);
@@ -191,7 +191,7 @@ public class MonotonicStackDemo {
         return answer;
     }
 
-    // Chỉ số lớn hơn strict gần nhất bên phải.
+    // Nearest strictly greater index on the right.
     static int[] nextGreater(int[] a) {
         int[] answer = new int[a.length];
         Arrays.fill(answer, -1);
@@ -209,7 +209,7 @@ public class MonotonicStackDemo {
         return answer;
     }
 
-    // Chỉ số nhỏ hơn strict gần nhất bên trái.
+    // Nearest strictly smaller index on the left.
     static int[] previousSmaller(int[] a) {
         int[] answer = new int[a.length];
         Arrays.fill(answer, -1);
@@ -227,7 +227,7 @@ public class MonotonicStackDemo {
         return answer;
     }
 
-    // Chỉ số nhỏ hơn strict gần nhất bên phải.
+    // Nearest strictly smaller index on the right.
     static int[] nextSmaller(int[] a) {
         int[] answer = new int[a.length];
         Arrays.fill(answer, -1);
@@ -245,7 +245,7 @@ public class MonotonicStackDemo {
         return answer;
     }
 
-    // Số ngày phải chờ để có nhiệt độ lớn hơn strict.
+    // Number of days to wait for a strictly higher temperature.
     static int[] daysUntilWarmer(int[] temperatures) {
         int[] answer = new int[temperatures.length];
         Deque<Integer> waiting = new ArrayDeque<>();
@@ -258,7 +258,7 @@ public class MonotonicStackDemo {
             }
             waiting.push(i);
         }
-        return answer; // Vị trí không có ngày ấm hơn giữ giá trị 0.
+        return answer; // Positions without a warmer day keep 0.
     }
 
     public static void main(String[] args) {
@@ -280,14 +280,14 @@ public class MonotonicStackDemo {
 }
 ~~~
 
-Lưu tệp với tên đúng **MonotonicStackDemo.java**, sau đó biên dịch và chạy với JDK 17 hoặc mới hơn:
+Save the file with the exact name **MonotonicStackDemo.java**, then compile and run with JDK 17 or newer:
 
 ~~~bash
 javac MonotonicStackDemo.java
 java MonotonicStackDemo
 ~~~
 
-Đầu ra dự kiến chính xác:
+Expected exact stdout:
 
 ~~~text
 Gia tri: [2, 1, 2, 4, 3, 4]
@@ -298,133 +298,133 @@ Sau nho hon: [1, -1, -1, 4, -1, -1]
 Ngay cho am hon: [1, 1, 4, 2, 1, 1, 0, 0]
 ~~~
 
-Giải thích đầu ra:
+Output explanation:
 
-- Tại i = 2, a[i] = 2, **PGE = −1** vì giá trị 2 ở vị trí 0 không lớn hơn nghiêm ngặt.
-- Tại i = 3, a[i] = 4, **NGE = −1** vì phần tử 4 ở vị trí 5 bằng 4.
-- Tại i = 4, a[i] = 3, **NGE = 5**; khoảng cách là 5 − 4 = 1.
-- Với chuỗi nhiệt độ, ngày i = 2 có nhiệt độ 75; ngày i = 6 mới có 76 > 75, nên phải chờ **4 ngày**.
-- Giá trị mặc định 0 của **daysUntilWarmer** không có nghĩa là một ngày có độ chênh bằng 0; nó báo **không tồn tại ngày ấm hơn ở phía sau** theo quy ước của bài này.
+- At `i = 2`, `a[i] = 2`, **PGE = −1** because value `2` at index `0` is not strictly greater.
+- At `i = 3`, `a[i] = 4`, **NGE = −1** because element `4` at index `5` equals `4`.
+- At `i = 4`, `a[i] = 3`, **NGE = 5**; distance is `5 − 4 = 1`.
+- For the temperatures sequence, day `i = 2` has temperature `75`; day `i = 6` finally reaches `76 > 75`, so the wait is **4 days**.
+- The default value `0` in **daysUntilWarmer** does not mean a day has a temperature difference of `0`; it signals **no warmer day exists ahead** per this problem's convention.
 
-Trong Java, **ArrayDeque** được ưu tiên cho thao tác stack phổ biến thay cho lớp **Stack** cũ. Không dùng **peek()** khi stack rỗng; các vòng lặp kiểm tra **!stack.isEmpty()** trước khi truy cập đỉnh.
+In Java, **`ArrayDeque`** is preferred for general stack operations over the legacy **`Stack`** class. Never call **`peek()`** when the stack is empty; the loops check **`!stack.isEmpty()`** before accessing the top.
 
-## 7. Vì sao tổng thời gian là O(n), dù có vòng while lồng nhau?
+## 7. Why Is Total Time O(n), Even with Nested `while` Loops?
 
-Nhìn vào mã sẽ thấy vòng **for** và một vòng **while** bên trong, nhưng không thể kết luận ngay O(n²).
+Looking at the code shows a **`for`** loop with an inner **`while`** loop, yet one cannot immediately conclude O(n²).
 
-Trong một lượt xử lý:
+In a single pass:
 
-1. Mỗi chỉ số i được **push đúng một lần**.
-2. Một chỉ số đã pop không được push lại trong lượt đó.
-3. Vì vậy tổng số lần pop trong cả vòng for là **tối đa n**, dù tại một i có thể pop rất nhiều chỉ số.
-4. Mỗi push, pop và peek của ArrayDeque có chi phí O(1) theo phân tích thông thường.
+1. Each index `i` is **pushed exactly once**.
+2. Once popped, an index is never pushed back during that pass.
+3. Hence the total number of pops across the entire `for` loop is **at most `n`**, even though a single `i` may pop many indices.
+4. Each `ArrayDeque` `push`, `pop`, and `peek` takes O(1) under standard analysis.
 
-Tổng cộng có n lần push và tối đa n lần pop → **O(n) thời gian** để tạo n kết quả. Đây là **phân tích chi phí khấu hao (amortized analysis)**: một vòng while đơn lẻ có thể làm O(n) việc, nhưng không thể làm vậy tại mọi i.
+In total, there are `n` pushes and at most `n` pops → **O(n) time** to produce `n` results. This is **amortized analysis**: a single `while` loop can do O(n) work, yet it cannot do so at every `i`.
 
-Bộ nhớ phụ: **O(n)** trong trường hợp xấu nhất cho stack. Mảng answer thêm **O(n)** đầu ra. Nếu phải giữ toàn bộ n đáp án, bộ nhớ tổng cũng là O(n).
+Auxiliary space: **O(n)** in the worst case for the stack. The `answer` array adds **O(n)** output space. If all `n` answers must be stored, total space is also O(n).
 
-Đối với dãy rỗng, các hàm Java trả mảng rỗng; đối với dãy chỉ có một phần tử, cả bốn truy vấn nearest strict trả **[−1]**. Với dữ liệu toàn phần tử bằng nhau, truy vấn strict không tìm được phần tử lớn hơn/nhỏ hơn; nên tất cả chỉ số nearest là −1.
+For an empty sequence, the Java methods return an empty array; for a single-element sequence, all four strict nearest queries return **`[−1]`**. When all elements are equal, strict queries find no greater/smaller element, so all nearest indices are `−1`.
 
-## 8. Ứng dụng: stock span và vùng hình chữ nhật lớn nhất
+## 8. Applications: Stock Span and Largest Rectangle in Histogram
 
-### 8.1. Stock span: liên tiếp bao nhiêu ngày trước có giá ≤ hôm nay?
+### 8.1. Stock Span: How Many Consecutive Prior Days Had Price ≤ Today's?
 
-Cho giá cổ phiếu từng ngày, **span[i]** là số ngày liên tiếp tính cả hôm nay và đi ngược về trước mà giá **≤ price[i]**.
+Given daily stock prices, **`span[i]`** is the number of consecutive days including today and going backward where price is **≤ `price[i]`**.
 
-Ví dụ:
+Example:
 
 ~~~text
 price: [100, 80, 60, 70, 60, 75, 85]
 span:  [  1,  1,  1,  2,  1,  4,  6]
 ~~~
 
-Tìm **previous greater strict** j (giá > price[i]); khi không có, đặt j = −1. Khi đó:
+Find the **previous strictly greater** index `j` (`price > price[i]`); if none exists, set `j = −1`. Then:
 
-**span[i] = i − j**.
+**`span[i] = i − j`**.
 
-Vì các ngày nằm giữa j và i (nếu có) không có giá cao hơn giá hôm nay, chúng thuộc khoảng span. Ngày tại j bị loại vì có giá lớn hơn.
+Because days strictly between `j` and `i` (if any) do not have a higher price than today, they belong to the span. Day `j` is excluded because its price is strictly higher.
 
-Ví dụ i = 5, price[5] = 75; previous greater strict nằm tại i = 1 (giá 80), nên span = 5 − 1 = 4, ứng với các ngày 2, 3, 4, 5. Nếu thay điều kiện thành “giá thấp hơn strict” thì công thức cho bài stock span này sẽ sai ở trường hợp giá bằng nhau.
+For example, at `i = 5`, `price[5] = 75`; previous strictly greater is at `i = 1` (price `80`), so `span = 5 − 1 = 4`, covering days `2, 3, 4, 5`. Changing the condition to "strictly lower price" would make this stock span formula wrong when prices are equal.
 
-### 8.2. Largest rectangle in histogram: thanh thấp hơn gần nhất
+### 8.2. Largest Rectangle in Histogram: Nearest Shorter Bars
 
-Cho biểu đồ với chiều cao không âm **h[0..n−1]**, các thanh có bề rộng đơn vị. Muốn tìm hình chữ nhật diện tích lớn nhất nằm hoàn toàn trong các thanh, ta có thể chọn mỗi vị trí i làm **chiều cao tối thiểu h[i]**.
+Given a histogram with non-negative heights **`h[0..n−1]`**, each bar having unit width, to find the largest rectangle area contained completely within the bars, we can choose each position `i` as the **minimum height `h[i]`**.
 
-Gọi:
+Let:
 
-- **L[i]**: chỉ số thanh thấp hơn strict (< h[i]) gần nhất ở bên trái, hoặc −1 nếu không có.
-- **R[i]**: chỉ số thanh thấp hơn strict (< h[i]) gần nhất ở bên phải, hoặc n nếu không có.
+- **`L[i]`**: index of the nearest **strictly shorter** (`< h[i]`) bar on the left, or `−1` if none exists.
+- **`R[i]`**: index of the nearest **strictly shorter** (`< h[i]`) bar on the right, or `n` if none exists.
 
-Khi đó:
+Then:
 
-**width[i] = R[i] − L[i] − 1**,  
-**area[i] = h[i] × width[i]**,  
-**answer = max area[i]**.
+**`width[i] = R[i] − L[i] − 1`**,  
+**`area[i] = h[i] × width[i]`**,  
+**`answer = max area[i]`**.
 
-Ví dụ:
+Example:
 
 ~~~text
 h: [2, 1, 5, 6, 2, 3]
           ^
-   hai thanh 5 và 6 tạo hình chữ nhật cao 5, rộng 2
+   bars 5 and 6 form a rectangle of height 5, width 2
 ~~~
 
-Đối với h[2] = 5, L[2] = 1 (cao 1), R[2] = 4 (cao 2), nên width = 4 − 1 − 1 = 2 và area = 5 × 2 = **10**. Đây là diện tích lớn nhất của ví dụ.
+For `h[2] = 5`, `L[2] = 1` (height `1`), `R[2] = 4` (height `2`), so `width = 4 − 1 − 1 = 2` and `area = 5 × 2 = 10`. This is the largest area in the example.
 
-**Với thanh bằng chiều cao:** nếu tính biên bằng phần tử thấp hơn **strict**, các thanh bằng nhau vẫn được xem là thuộc vùng có chiều cao tối thiểu ấy. Một cách giải tương đương có thể dùng quy ước bất đối xứng giữa hai phía (một bên strict, bên kia không strict), miễn là chiều rộng và cách xử lý các phần tử bằng nhau nhất quán. Khi sử dụng **−1** ở trái và **n** ở phải làm sentinel, không được nhầm sentinel này với quy ước **−1** cho cả hai phía của hàm nearest thông thường.
+**With equal-height bars:** if boundaries are computed using **strictly** shorter elements, equal bars are treated as part of the region sharing that minimum height. An equivalent solution can use an asymmetric convention between the two sides (one strict, the other non-strict), as long as width calculation and equal-bar handling are consistent. When using **`−1`** on the left and **`n`** on the right as sentinels, do not confuse these sentinels with the **`−1`** convention on both sides of standard nearest-element functions.
 
-## 9. Khi nào ngăn xếp đơn điệu không phải lựa chọn đúng?
+## 9. When Is a Monotonic Stack Not the Right Choice?
 
-Ngăn xếp đơn điệu giải tốt bài toán mà **điều kiện thứ tự cho phép loại bỏ vĩnh viễn ứng viên bị che khuất**. Không nên mặc định nó giải mọi câu hỏi “gần nhất”.
+A monotonic stack excels on problems where **an order relation lets you permanently eliminate dominated candidates**. Do not assume it solves every "nearest" question.
 
-- **Nearest greater/smaller theo chỉ số**: phù hợp, vì điều kiện so sánh tạo được tính chất che khuất.
-- **Giá trị gần nhất theo độ lớn |a[j] − a[i]|**: đó là bài toán khác; chỉ số gần nhất theo vị trí và giá trị gần nhất là hai khái niệm khác nhau.
-- **Phần tử có tổng chữ số thỏa một ràng buộc tùy ý**: không thể lấy một quy tắc pop greater/smaller rồi mặc định đúng; cần chứng minh điều kiện loại bỏ ứng viên.
-- **Cực đại/cực tiểu trong cửa sổ trượt độ dài k**: thường dùng **deque đơn điệu** (monotonic deque), vì phải loại phần tử đã **ra ngoài cửa sổ ở đầu deque**, bên cạnh việc loại phần tử kém ưu thế ở đuôi.
-- **Truy vấn cập nhật điểm và hỏi max/min trên nhiều đoạn tùy ý**: có thể cần segment tree hoặc cấu trúc truy vấn đoạn, thay vì chạy lại một stack từ đầu cho mỗi truy vấn.
+- **Nearest greater/smaller by index**: suitable, because comparison creates the dominance property.
+- **Nearest value by magnitude `|a[j] − a[i]|`**: that is a different problem; nearest index by position and nearest value by magnitude are distinct concepts.
+- **Elements whose digit sums satisfy an arbitrary constraint**: you cannot take a greater/smaller pop rule and assume it works; you must prove candidate elimination holds.
+- **Max/min in a fixed-length-`k` sliding window**: typically uses a **monotonic deque**, because elements **leaving the window at the front** must be evicted alongside dominated elements at the back.
+- **Point update queries and arbitrary range max/min queries**: may require a segment tree or range-query structure rather than re-running a stack from scratch on every query.
 
-Ngăn xếp đơn điệu cũng không có nghĩa là dữ liệu đầu vào đã được sắp xếp. Chính **tập ứng viên còn lại trên stack** mới duy trì thứ tự đơn điệu.
+A monotonic stack also does not mean the input data is sorted. Rather, the **set of candidates remaining on the stack** maintains monotonic order.
 
-## 10. Quy trình giải một bài nearest element
+## 10. Workflow for Solving a Nearest-Element Problem
 
-1. **Đặc tả đầu ra.** Cần chỉ số, giá trị, khoảng cách, số ngày chờ hay độ rộng? Với trường hợp không tồn tại dùng −1, 0 hay n?
-2. **Xác định hướng tìm.** “Trước/bên trái” khác “sau/bên phải”; chọn hướng quét hoặc chọn khuôn mẫu gán kết quả khi pop.
-3. **Xác định dấu so sánh.** Strict >, strict <, ≥ và ≤ cho bốn quy tắc pop khác nhau. Dùng một ca có hai giá trị bằng nhau để tự kiểm tra.
-4. **Chọn bất biến stack.** Với truy vấn greater, giữ ứng viên có giá trị giảm dần từ đáy đến đỉnh; với smaller, giữ tăng dần, theo quy ước mục 2.
-5. **Lưu chỉ số.** Từ index có thể tính value, distance; tránh mất thông tin khi giá trị trùng nhau.
-6. **Chốt xử lý không tồn tại.** Với nearest thông thường, điền −1; với daily temperatures, 0; với histogram, biên phải dùng n.
-7. **Kiểm tra ca đặc biệt.** n = 0, n = 1, tất cả bằng nhau, tăng nghiêm ngặt, giảm nghiêm ngặt, có số âm, phần tử cực trị nằm ở đầu/cuối.
-8. **Chứng minh.** Giải thích vì sao phần tử bị pop không thể là đáp án trong tương lai và vì sao phần tử còn trên đỉnh là gần nhất hợp lệ. Sau đó phân tích push/pop để ra O(n).
+1. **Specify the output.** Do you need index, value, distance, days waited, or width? When none exists, use `−1`, `0`, or `n`?
+2. **Determine search direction.** "Previous/left" differs from "next/right"; pick the scan direction or the pop-on-resolve template.
+3. **Determine comparison operator.** Strict `>`, strict `<`, `≥`, and `≤` give four distinct pop rules. Check with a test case containing two equal values.
+4. **Choose stack invariant.** For greater queries, keep candidates decreasing from bottom to top; for smaller, keep them increasing per Section 2's convention.
+5. **Store indices.** From an index you can compute value and distance, avoiding information loss on duplicate values.
+6. **Lock in non-existent sentinel.** Standard nearest uses `−1`; daily temperatures uses `0`; histogram right boundary uses `n`.
+7. **Check edge cases.** `n = 0`, `n = 1`, all equal, strictly increasing, strictly decreasing, negative numbers, extrema at start/end.
+8. **Prove.** Explain why popped elements can never be future answers and why the remaining top is the nearest valid one. Then analyze pushes/pops to establish O(n).
 
-### Các lỗi thường gặp
+### Common Mistakes
 
-- **Dùng >= thay vì > (hoặc ngược lại).** Dãy có phần tử bằng nhau sẽ cho đáp án khác.
-- **Trả giá trị thay vì chỉ số.** Nếu đề cần khoảng cách, chỉ giá trị không đủ để tính i − j.
-- **Nhầm hướng duyệt.** Quét trái → phải và lấy đỉnh tạo đáp án bên trái; muốn đáp án bên phải bằng cách ấy phải duyệt ngược hoặc dùng cơ chế trả lời khi pop.
-- **Quên khởi tạo sentinel.** Các chỉ số không bao giờ tìm thấy ứng viên phải mang giá trị không tồn tại đúng quy ước.
-- **Không pop hết ứng viên bị che khuất.** Chỉ kiểm tra một lần bằng if không bảo đảm bất biến; cần while.
-- **Đếm O(n²) chỉ từ vòng lặp lồng nhau.** Cần phân tích tổng số lần push/pop trong suốt vòng for.
-- **Dùng quy tắc histogram không thống nhất với trùng chiều cao.** Kiểm tra bằng [2, 2], [2, 2, 2] và các thanh lặp.
-- **Tràn số khi tính diện tích/khoảng cách lớn.** Nếu h[i] và n lớn, dùng long cho phép nhân **(long) h[i] × width[i]** dù chỉ số vẫn là int.
-- **Sửa dãy sau khi dựng kết quả.** Mảng nearest đã tính dựa trên dữ liệu cũ; khi dữ liệu thay đổi, phải cập nhật hoặc tính lại bằng cơ chế phù hợp.
+- **Using `>=` instead of `>` (or vice versa).** Sequences with equal elements will produce different answers.
+- **Returning values instead of indices.** If distance is needed, values alone cannot compute `i − j`.
+- **Wrong scan direction.** Scanning left → right and peeking top yields left-side answers; getting right-side answers this way requires scanning backward or answering on pop.
+- **Forgetting sentinel initialization.** Indices that never find a candidate must hold the agreed "not found" sentinel.
+- **Not popping all dominated candidates.** Checking once with `if` breaks the invariant; `while` is required.
+- **Counting O(n²) solely from nested loops.** Analyze total pushes/pops across the entire `for` loop.
+- **Inconsistent histogram rules on equal heights.** Verify with `[2, 2]`, `[2, 2, 2]`, and repeated bars.
+- **Overflow when computing large areas/distances.** If `h[i]` and `n` are large, use `long` for **`(long) h[i] × width[i]`** even if indices are `int`.
+- **Mutating the sequence after building results.** Precomputed nearest arrays reflect the old data; if data changes, update or recompute appropriately.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-**Câu 1.** Với a = [4, 4, 2], next smaller strict của i = 0 là chỉ số nào?  
-**Đáp án:** 2, vì phần tử ở i = 1 bằng 4 nên không thỏa dấu <.
+**Question 1.** Given `a = [4, 4, 2]`, what is the next strictly smaller index for `i = 0`?  
+**Answer:** `2`, because `a[1] = 4` does not satisfy `<`.
 
-**Câu 2.** Với a = [4, 4, 2], next smaller or equal của i = 0 là chỉ số nào?  
-**Đáp án:** 1, vì a[1] = 4 ≤ a[0] = 4 và là phần tử gần nhất ở bên phải.
+**Question 2.** Given `a = [4, 4, 2]`, what is the next smaller-or-equal index for `i = 0`?  
+**Answer:** `1`, because `a[1] = 4 ≤ a[0] = 4` and it is the nearest one on the right.
 
-**Câu 3.** Với a = [1, 3, 2], previous greater strict của phần tử a[2] = 2 là gì?  
-**Đáp án:** Chỉ số 1, giá trị 3; khoảng cách bên trái là 2 − 1 = 1.
+**Question 3.** Given `a = [1, 3, 2]`, what is the previous strictly greater element for `a[2] = 2`?  
+**Answer:** Index `1`, value `3`; distance to the left is `2 − 1 = 1`.
 
-**Câu 4.** Vì sao thuật toán có while bên trong for vẫn O(n)?  
-**Đáp án:** Trong một lần quét, mỗi chỉ số được push đúng một lần và pop tối đa một lần; tổng số lần pop bị chặn bởi n.
+**Question 4.** Why is the algorithm still O(n) despite having a `while` inside a `for`?  
+**Answer:** In a single pass, each index is pushed once and popped at most once; total pops are bounded by `n`.
 
-**Câu 5.** Stock span có cần gộp các ngày có giá **bằng** giá hôm nay không?  
-**Đáp án:** Có, theo định nghĩa span sử dụng điều kiện giá ≤ giá hôm nay. Vì vậy phải tìm previous **strictly greater**, không phải previous greater-or-equal.
+**Question 5.** Does stock span include prior days with price **equal** to today's price?  
+**Answer:** Yes, by definition span uses price `≤` today's price. Thus we must find the previous **strictly greater** day, not previous greater-or-equal.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-**Ngăn xếp đơn điệu** biến n lần tìm phần tử gần nhất theo quan hệ lớn/nhỏ thành một lượt quét **O(n)** bằng cách lưu chỉ số các ứng viên còn hữu ích. Trước khi viết code, luôn chốt ba điều: **trái hay phải**, **lớn hay nhỏ**, **nghiêm ngặt hay cho phép bằng nhau**. Quy tắc pop đúng, sentinel đúng và lập luận “mỗi chỉ số push một lần, pop tối đa một lần” là ba yếu tố quan trọng nhất để cài đặt và chứng minh thuật toán.
+A **monotonic stack** turns `n` nearest greater/smaller queries into a single **O(n)** pass by storing indices of still-useful candidates. Before writing code, always lock down three choices: **left or right**, **greater or smaller**, and **strict or non-strict**. The right pop rule, the right sentinel, and the argument "each index is pushed once and popped at most once" are the three essentials for implementing and proving the algorithm.

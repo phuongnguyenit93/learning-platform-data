@@ -1,46 +1,46 @@
-# Elasticsearch như mô hình đọc và vai trò của nguồn dữ liệu gốc
+# Elasticsearch as a Read Model and the Role of the Source of Truth
 
-Trong nhiều hệ thống, Elasticsearch được dùng để tìm kiếm nhanh, lọc dữ liệu, xếp hạng kết quả và tổng hợp thông tin. Tuy nhiên, dữ liệu trong Elasticsearch thường được đồng bộ từ một hệ thống khác như PostgreSQL, MySQL, hệ thống đơn hàng hoặc nền tảng nghiệp vụ. Khi đó, cần xác định rõ hệ thống nào là **nguồn dữ liệu gốc (source of truth)** và Elasticsearch đang giữ **mô hình đọc (read model/projection)** phục vụ truy vấn.
+In many systems, Elasticsearch is used for fast search, data filtering, result ranking, and information aggregation. However, data in Elasticsearch is usually synchronized from another system such as PostgreSQL, MySQL, an order system, or a business domain platform. In that setup, it is necessary to clearly identify which system is the **source of truth** and that Elasticsearch holds a **read model (projection)** serving queries.
 
-Nếu không phân biệt hai vai trò này, ứng dụng dễ gặp các lỗi như ghi dữ liệu vào Elasticsearch rồi quên cập nhật cơ sở dữ liệu, dữ liệu tìm kiếm bị ghi đè bởi một sự kiện cũ, document đã xóa xuất hiện trở lại sau khi replay, hoặc một đợt rebuild làm mất các cập nhật mới. Thiết kế đồng bộ tốt phải xác định nơi sở hữu dữ liệu, cách phát sự kiện, cách áp dụng thay đổi theo thứ tự, cách phát hiện sai lệch và cách dựng lại read model khi cần.
+If these two roles are not distinguished, applications easily run into bugs such as writing data to Elasticsearch and forgetting to update the database, search data being overwritten by an old event, deleted documents reappearing after a replay, or a rebuild losing recent updates. A good synchronization design must define where data ownership resides, how events are emitted, how changes are applied in order, how drift is detected, and how to rebuild the read model when needed.
 
-## 1. Source of truth và read model là gì?
+## 1. What Are the Source of Truth and the Read Model?
 
-**Source of truth** là hệ thống có thẩm quyền đối với trạng thái nghiệp vụ. Nó chịu trách nhiệm xác nhận và lưu các thay đổi chính thức, ví dụ trạng thái thanh toán, số dư, quyền sở hữu đơn hàng hoặc hồ sơ khách hàng. Với một ứng dụng thương mại điện tử, cơ sở dữ liệu giao dịch thường là nguồn dữ liệu gốc của đơn hàng và thanh toán.
+The **source of truth** is the authoritative system for business state. It is responsible for validating and persisting official changes—for example, payment status, account balance, order ownership, or customer profiles. For an e-commerce application, the transactional database is typically the source of truth for orders and payments.
 
-**Read model** là cấu trúc dữ liệu được tạo ra để phục vụ cách đọc cụ thể. Nó có thể tổng hợp nhiều bảng, sao chép một phần dữ liệu, làm phẳng quan hệ hoặc bổ sung trường phục vụ search. Elasticsearch thường đóng vai trò này: document được tối ưu cho truy vấn và có thể được xây dựng lại từ nguồn dữ liệu gốc cùng các sự kiện cần thiết.
+A **read model** is a data structure created to serve a specific read pattern. It may aggregate multiple tables, duplicate a subset of data, flatten relationships, or add fields to support search. Elasticsearch commonly plays this role: documents are optimized for querying and can be rebuilt from the source of truth together with the required events.
 
-Ví dụ, cơ sở dữ liệu giao dịch có các bảng `orders`, `order_items`, `customers` và `payments`. Ứng dụng tìm kiếm đơn hàng có thể cần một document chứa tên khách hàng, trạng thái thanh toán, tổng tiền, danh sách sản phẩm và thời điểm đặt hàng. Một projection trong Elasticsearch gom các thông tin đó thành một document để truy vấn bằng một request.
+For example, a transactional database has `orders`, `order_items`, `customers`, and `payments` tables. An order search application may need a document containing the customer's name, payment status, total amount, list of products, and order timestamp. A projection in Elasticsearch combines that information into a single document to be queried in one request.
 
-| Khía cạnh | Nguồn dữ liệu gốc | Elasticsearch read model |
+| Aspect | Source of Truth | Elasticsearch Read Model |
 | --- | --- | --- |
-| Vai trò | Sở hữu trạng thái nghiệp vụ chính thức | Phục vụ tìm kiếm, lọc, xếp hạng và tổng hợp |
-| Quyết định ghi | Xác nhận command và quy tắc nghiệp vụ | Nhận projection từ luồng đồng bộ |
-| Mô hình dữ liệu | Chuẩn hóa theo transaction và quan hệ | Thường denormalize theo truy vấn |
-| Tính nhất quán | Transaction theo khả năng của nguồn | Thường eventual consistency và near-real-time search |
-| Khi có sai lệch | Là căn cứ để xác định trạng thái đúng | Có thể rebuild hoặc replay để sửa |
-| Vòng đời | Được bảo vệ như dữ liệu nghiệp vụ gốc | Có thể tạo lại nếu giữ đủ nguồn và lịch sử cần thiết |
+| Role | Owns official business state | Serves search, filtering, ranking, and aggregation |
+| Write decision | Validates commands and business rules | Receives projections from the sync stream |
+| Data model | Normalized around transactions and relationships | Typically denormalized around queries |
+| Consistency | Transactional according to source capabilities | Typically eventual consistency and near-real-time search |
+| On drift | Serves as the basis to determine the true state | Can be rebuilt or replayed to fix |
+| Lifecycle | Protected as primary business data | Can be recreated if sufficient source data and required history are retained |
 
-Không phải mọi hệ thống đều dùng relational database làm source of truth. Nguồn gốc có thể là một service sở hữu dữ liệu, event store, object storage hoặc một nền tảng nghiệp vụ khác. Điều quan trọng là phải chỉ rõ chủ sở hữu của từng loại dữ liệu và quy trình nào có quyền thay đổi trạng thái chính thức.
+Not every system uses a relational database as its source of truth. The source may be a service that owns the data, an event store, object storage, or another business platform. What matters is explicitly specifying the owner of each type of data and which process has authority to change official state.
 
-## 2. Vì sao Elasticsearch thường là read model?
+## 2. Why Is Elasticsearch Typically a Read Model?
 
-Elasticsearch được thiết kế để lập chỉ mục và tìm kiếm document trên nhiều shard. Nó hỗ trợ full-text search, filter, scoring, aggregation, vector search và các kiểu truy vấn phục vụ phân tích. Những đặc tính này phù hợp với read-heavy workload, nhưng không tự biến Elasticsearch thành nơi thích hợp để quản lý mọi transaction nghiệp vụ.
+Elasticsearch is designed to index and search documents across multiple shards. It supports full-text search, filtering, scoring, aggregations, vector search, and analytical query patterns. These characteristics fit read-heavy workloads, but do not by themselves make Elasticsearch suitable for managing every business transaction.
 
-Một read model trong Elasticsearch có các lợi ích:
+A read model in Elasticsearch offers the following benefits:
 
-- **Tối ưu theo truy vấn:** document có thể chứa dữ liệu đã ghép từ nhiều nguồn, giảm số bước đọc khi phục vụ một màn hình hoặc API.
-- **Tách tải đọc khỏi hệ thống ghi:** search traffic không cần truy vấn trực tiếp cơ sở dữ liệu transaction.
-- **Tìm kiếm toàn văn:** analyzer, inverted index, relevance scoring và synonym phục vụ tìm kiếm văn bản.
-- **Tổng hợp nhanh:** bucket/metric aggregations hỗ trợ dashboard và phân tích.
-- **Nhiều projection:** cùng một nguồn có thể phát sinh read model riêng cho catalog, đơn hàng, khách hàng hoặc báo cáo.
-- **Có thể rebuild:** khi mapping hoặc cấu trúc document thay đổi, có thể tạo index mới từ nguồn dữ liệu và chuyển alias sau khi kiểm tra.
+- **Query-optimized:** Documents can contain data joined from multiple sources, reducing the number of read steps required to serve a screen or API.
+- **Offloads reads from the write system:** Search traffic does not need to query the transactional database directly.
+- **Full-text search:** Analyzers, inverted indexes, relevance scoring, and synonyms support text search.
+- **Fast aggregations:** Bucket and metric aggregations support dashboards and analytics.
+- **Multiple projections:** The same source can produce separate read models for catalogs, orders, customers, or reporting.
+- **Rebuildable:** When mappings or document structures change, a new index can be built from the source data and the alias switched after verification.
 
-Đổi lại, read model có thể trễ so với nguồn, nhận sự kiện trùng, sự kiện đến sai thứ tự hoặc thiếu một phần dữ liệu trong lúc pipeline gặp sự cố. Ứng dụng phải xác định độ trễ chấp nhận được và không dùng kết quả search cũ làm căn cứ duy nhất cho quyết định cần tính đúng tức thời.
+In return, the read model can lag behind the source, receive duplicate events, receive out-of-order events, or miss a portion of data while the pipeline experiences an outage. The application must define an acceptable lag and never rely solely on stale search results for decisions that require immediate correctness.
 
-## 3. Kiến trúc đồng bộ tổng quát
+## 3. High-Level Synchronization Architecture
 
-Một luồng đồng bộ phổ biến gồm hệ thống ghi, cơ chế phát thay đổi, bộ xử lý projection và Elasticsearch:
+A common synchronization flow consists of the write system, a change emission mechanism, a projection processor, and Elasticsearch:
 
 ```mermaid
 flowchart LR
@@ -57,37 +57,37 @@ flowchart LR
     J --> F
 ```
 
-Luồng này có thể triển khai bằng Debezium, Kafka Connect, Kafka hoặc một message broker khác. Với hệ thống nhỏ, có thể dùng transactional outbox kết hợp worker đọc bảng outbox. Với hệ thống có log-based CDC, connector đọc transaction log của database và phát change event.
+This flow can be implemented using Debezium, Kafka Connect, Kafka, or another message broker. For smaller systems, a transactional outbox combined with a worker polling the outbox table can be used. For systems using log-based CDC, a connector reads the database transaction log and emits change events.
 
-Điểm quan trọng là thay đổi nghiệp vụ và thông điệp cần đồng bộ phải được ghi nhận một cách nguyên tử tại nguồn. Nếu ứng dụng commit database rồi gọi Elasticsearch trực tiếp, hai thao tác không nằm trong cùng transaction; một bên thành công và bên kia thất bại sẽ tạo sai lệch.
+The crucial point is that the business change and the message to be synchronized must be recorded atomically at the source. If the application commits to the database and then calls Elasticsearch directly, the two operations are not in the same transaction; one succeeding while the other fails will create drift.
 
-## 4. Quy tắc sở hữu dữ liệu và đường đi của command/query
+## 4. Data Ownership Rules and Command/Query Paths
 
-Nên tách hai luồng:
+The two paths should be separated:
 
-- **Command/write path:** ứng dụng gửi command đến service sở hữu dữ liệu. Service xác thực quyền, kiểm tra quy tắc nghiệp vụ, ghi transaction vào source of truth và phát sự kiện thay đổi.
-- **Query/read path:** ứng dụng tìm kiếm hoặc đọc dữ liệu đã được projection vào Elasticsearch. Read service có thể chấp nhận độ trễ đồng bộ theo freshness SLO.
+- **Command/write path:** The application sends a command to the service that owns the data. The service authorizes permissions, validates business rules, writes the transaction to the source of truth, and emits a change event.
+- **Query/read path:** The application searches or reads data that has been projected into Elasticsearch. The read service can tolerate synchronization lag according to its freshness SLO.
 
-Ví dụ người dùng đổi địa chỉ giao hàng:
+For example, when a user updates their shipping address:
 
-1. API gọi Order Service hoặc Customer Service sở hữu địa chỉ.
-2. Service kiểm tra các quy tắc nghiệp vụ thuộc phạm vi sở hữu và quyền thay đổi.
-3. Database cập nhật địa chỉ cùng một bản ghi outbox trong cùng transaction.
-4. CDC phát sự kiện `CustomerAddressChanged`.
-5. Projection consumer cập nhật các document đơn hàng/catalog cần hiển thị địa chỉ mới.
-6. Search API trả dữ liệu mới sau khi Elasticsearch refresh.
+1. The API calls the Order Service or Customer Service that owns the address.
+2. The service validates the business rules within its ownership scope and permission to modify.
+3. The database updates the address along with an outbox record in the same transaction.
+4. CDC emits the `CustomerAddressChanged` event.
+5. The projection consumer updates the order/catalog documents that need to display the new address.
+6. The Search API returns the new data after Elasticsearch refreshes.
 
-Nếu người dùng ngay lập tức cần xác nhận địa chỉ vừa lưu, write API nên trả kết quả từ source of truth hoặc trạng thái command. Không nên đọc lại Elasticsearch rồi giả định projection đã cập nhật ngay lập tức.
+If the user immediately needs confirmation of the newly saved address, the write API should return the result from the source of truth or the command status. It should not read back from Elasticsearch and assume the projection has updated instantaneously.
 
-Chỉ cập nhật địa chỉ hiện tại trong các projection có ý nghĩa hiển thị địa chỉ hiện tại. Địa chỉ giao hàng đã chốt trong một đơn hàng lịch sử thường là snapshot nghiệp vụ tại thời điểm đặt hàng; không nên ghi đè nó chỉ vì hồ sơ khách hàng vừa đổi địa chỉ.
+Only update the current address in projections intended to display the current address. A shipping address finalized in a historical order is typically a business snapshot at the time of ordering; it should not be overwritten just because the customer profile changed its address.
 
-Với quyết định nhạy cảm như trừ tiền, giới hạn tồn kho, cấp quyền hoặc xác nhận thanh toán, service sở hữu dữ liệu phải kiểm tra source of truth. Elasticsearch có thể hỗ trợ tìm kiếm và hiển thị, nhưng projection trễ không đủ để bảo đảm invariant nghiệp vụ.
+For sensitive decisions such as deducting funds, enforcing inventory limits, granting permissions, or confirming payment, the service owning the data must check the source of truth. Elasticsearch can assist with finding candidates or displaying data, but a lagging projection is insufficient to guarantee business invariants.
 
-## 5. Mô hình document cho read model
+## 5. Document Modeling for the Read Model
 
-Read model được thiết kế theo câu hỏi cần trả lời. Một document có thể gom nhiều thông tin để tránh join ở thời điểm search.
+A read model is designed around the questions it needs to answer. A single document can combine multiple pieces of information to avoid joins at search time.
 
-Ví dụ document đơn hàng:
+Example order document:
 
 ```json
 {
@@ -116,47 +116,47 @@ Ví dụ document đơn hàng:
 }
 ```
 
-Một số nguyên tắc thiết kế:
+Design principles:
 
-- Dùng `_id` ổn định, thường lấy từ primary key hoặc business key đã được chuẩn hóa ở nguồn.
-- Lưu `tenant_id` hoặc scope cần thiết để filter và bảo vệ dữ liệu đa tenant.
-- Có timestamp nghiệp vụ và timestamp đồng bộ riêng nếu cần phân tích độ trễ.
-- Lưu `source_version`, sequence hoặc revision đơn điệu để chống ghi đè bằng sự kiện cũ.
-- Có `projection_version` hoặc schema version để phân biệt phiên bản cấu trúc document.
-- Denormalize các trường thường được đọc cùng nhau, nhưng xác định rõ nguồn sở hữu từng trường.
-- Chỉ đưa vào document dữ liệu cần cho use case; tránh sao chép bí mật hoặc dữ liệu cá nhân không cần thiết.
+- Use a stable `_id`, typically derived from the source primary key or normalized business key.
+- Store `tenant_id` or the necessary scope to filter and isolate multi-tenant data.
+- Keep business timestamps and synchronization timestamps separate if latency analysis is needed.
+- Store a monotonic `source_version`, sequence, or revision to guard against overwrites by old events.
+- Include a `projection_version` or schema version to distinguish document structure versions.
+- Denormalize fields that are frequently read together, while clearly identifying the owning source for each field.
+- Include only the data needed for the use case in the document; avoid copying secrets or unnecessary personal data.
 
-Một read model có thể chứa thông tin từ nhiều service. Khi đó, cần định nghĩa cách xử lý nếu một phần nguồn cập nhật trước phần còn lại. Có thể chấp nhận trạng thái kết hợp trong thời gian ngắn, dùng version theo từng aggregate hoặc tạo projection chỉ công bố khi đã nhận đủ các dependency cần thiết.
+A read model may contain information from multiple services. In that case, define how to handle situations where one source updates before the others. You may accept a combined state for a brief period, track versions per aggregate, or build a projection that only publishes once all required dependencies have arrived.
 
-## 6. Chọn cơ chế đồng bộ
+## 6. Choosing a Synchronization Mechanism
 
-Không có một cơ chế phù hợp cho mọi workload. Chọn dựa trên độ trễ yêu cầu, volume, khả năng replay, độ phức tạp vận hành và yêu cầu audit.
+No single mechanism fits every workload. Choose based on latency requirements, volume, replayability, operational complexity, and audit requirements.
 
-| Cơ chế | Cách hoạt động | Ưu điểm | Rủi ro/giới hạn |
+| Mechanism | How It Works | Pros | Risks / Limitations |
 | --- | --- | --- | --- |
-| Dual write trực tiếp | Ứng dụng ghi DB rồi ghi Elasticsearch trong cùng request | Dễ bắt đầu, ít thành phần | Không nguyên tử giữa hai hệ thống; timeout/retry có thể gây lệch dữ liệu |
-| Polling | Worker định kỳ đọc các row thay đổi theo `updated_at` hoặc watermark | Dễ triển khai, phù hợp volume nhỏ | Có thể bỏ sót nếu watermark không ổn định; polling tạo tải và cần xử lý overlap |
-| Transactional outbox | Ghi domain state và event vào cùng transaction; worker/CDC phát event | Tránh mất event giữa commit và publish | Cần quản lý outbox, cleanup, retry và schema event |
-| Log-based CDC | Đọc transaction log/binlog/WAL của database | Độ trễ thấp, lấy thay đổi ở tầng database | Cần connector, quyền replication, quản lý offset và schema evolution |
-| Batch snapshot | Đọc toàn bộ hoặc một phần nguồn theo lịch và nạp lại | Hữu ích cho bootstrap, reconciliation và rebuild | Không phù hợp làm luồng duy nhất nếu cần freshness thấp |
-| Event sourcing | Event log là nguồn trạng thái chính thức; projection consume event | Replay và tạo nhiều read model thuận tiện | Yêu cầu thiết kế event store và domain event ngay từ đầu |
+| Direct dual write | Application writes to DB then writes to Elasticsearch in the same request | Easy to start, few components | Not atomic across both systems; timeouts/retries can cause data drift |
+| Polling | Worker periodically reads changed rows by `updated_at` or watermark | Easy to implement, suitable for low volume | Can miss rows if watermark is unstable; polling adds load and requires overlap handling |
+| Transactional outbox | Writes domain state and event in the same transaction; worker/CDC emits event | Avoids losing events between commit and publish | Requires outbox management, cleanup, retries, and event schemas |
+| Log-based CDC | Reads database transaction log / binlog / WAL | Low latency, captures changes at the database layer | Requires connectors, replication privileges, offset management, and schema evolution |
+| Batch snapshot | Reads all or part of the source on a schedule and reloads | Useful for bootstrap, reconciliation, and rebuilds | Not suitable as the sole pipeline if low freshness lag is needed |
+| Event sourcing | Event log is the official source of state; projections consume events | Convenient for replay and creating multiple read models | Requires designing an event store and domain events from the start |
 
-### 6.1. Vì sao dual write dễ gây sai lệch?
+### 6.1. Why Does Dual Write Easily Cause Drift?
 
-Ví dụ ứng dụng thực hiện:
+Suppose an application executes:
 
-1. Commit cập nhật đơn hàng trong database.
-2. Gọi Elasticsearch để cập nhật document.
+1. Commit an order update in the database.
+2. Call Elasticsearch to update the document.
 
-Nếu bước 1 thành công nhưng bước 2 timeout, database đã đổi còn Elasticsearch chưa đổi. Nếu ứng dụng retry toàn bộ request, có thể lặp lại nghiệp vụ hoặc tạo một lần ghi khác. Nếu ghi Elasticsearch trước rồi database rollback, read model lại hiển thị trạng thái chưa được xác nhận.
+If step 1 succeeds but step 2 times out, the database has changed while Elasticsearch has not. If the application retries the entire request, the business operation might be repeated or create another write. If it writes to Elasticsearch first and the database rolls back, the read model displays an unconfirmed state.
 
-Một distributed transaction có thể phối hợp nhiều hệ thống trong một số kiến trúc, nhưng thường phức tạp và không phải lựa chọn mặc định cho đồng bộ read model. Transactional outbox là cách phổ biến để bảo đảm sự kiện được lưu cùng transaction nguồn, sau đó publish bất đồng bộ.
+A distributed transaction can coordinate multiple systems in certain architectures, but it is usually complex and is not the default choice for read model synchronization. Transactional outbox is a common pattern to ensure the event is stored in the same source transaction and then published asynchronously.
 
-## 7. Transactional outbox và CDC
+## 7. Transactional Outbox and CDC
 
-Transactional outbox dùng một bảng event nằm trong cùng database với dữ liệu nghiệp vụ. Trong một transaction, service cập nhật aggregate và insert event vào outbox. Nếu transaction rollback, cả hai thay đổi đều rollback. Nếu commit, event vẫn tồn tại để worker hoặc CDC phát đi sau đó.
+A transactional outbox uses an event table located in the same database as the business data. Within a single transaction, the service updates the aggregate and inserts an event into the outbox. If the transaction rolls back, both changes roll back. If it commits, the event persists so a worker or CDC can emit it afterward.
 
-Ví dụ schema outbox đơn giản dưới đây dùng kiểu dữ liệu PostgreSQL (`UUID`, `JSONB`):
+The simple outbox schema example below uses PostgreSQL data types (`UUID`, `JSONB`):
 
 ```sql
 CREATE TABLE outbox_event (
@@ -172,7 +172,7 @@ CREATE TABLE outbox_event (
 );
 ```
 
-Ví dụ transaction cập nhật đơn hàng và ghi event:
+Example transaction updating an order and writing an event:
 
 ```sql
 BEGIN;
@@ -213,13 +213,13 @@ FROM changed;
 COMMIT;
 ```
 
-CTE `changed` trả về version vừa được tăng từ database và dùng chính version đó trong outbox event. Nếu câu `UPDATE` không tìm thấy order, `changed` không có dòng và không tạo event giả. Trong hệ thống thực tế, chỉ phát `OrderPaid` sau khi transaction đã xác nhận đủ điều kiện thanh toán theo quy tắc nghiệp vụ.
+The `changed` CTE returns the newly incremented version from the database and uses that exact version in the outbox event. If the `UPDATE` statement finds no matching order, `changed` produces no rows and no spurious event is created. In a production system, only emit `OrderPaid` after the transaction has verified all payment conditions according to business rules.
 
-Worker hoặc CDC connector đọc outbox rồi publish event đến broker. Với Debezium, Outbox Event Router có thể dùng `event_id` làm message header để hỗ trợ deduplication, `aggregate_id` làm message key để các event cùng aggregate đi vào cùng Kafka partition, từ đó giữ thứ tự trong partition. Cần kiểm tra cấu hình connector, topic partitioning và consumer concurrency để không phá thứ tự sau khi nhận message.
+A worker or CDC connector reads the outbox and publishes the event to the broker. With Debezium, the Outbox Event Router can use `event_id` as a message header to support deduplication and `aggregate_id` as the message key so events for the same aggregate land in the same Kafka partition, thereby preserving per-partition ordering. You must verify connector configuration, topic partitioning, and consumer concurrency so ordering is not broken after receiving messages.
 
-### 7.1. Event contract cần có gì?
+### 7.1. What Should an Event Contract Contain?
 
-Một event nên chứa đủ metadata để consumer xử lý độc lập:
+An event should contain enough metadata for a consumer to process it independently:
 
 ```json
 {
@@ -241,63 +241,63 @@ Một event nên chứa đủ metadata để consumer xử lý độc lập:
 }
 ```
 
-Ý nghĩa của các trường:
+Field meanings:
 
-- `event_id`: định danh duy nhất để nhận diện event và hỗ trợ deduplication.
-- `aggregate_id`: khóa của đối tượng nghiệp vụ; thường dùng làm message key để giữ thứ tự theo aggregate.
-- `aggregate_version`: version đơn điệu của trạng thái aggregate hoặc projection; dùng để từ chối sự kiện cũ.
-- `schema_version`: phiên bản contract để consumer xử lý thay đổi schema.
-- `occurred_at`: thời điểm nghiệp vụ xảy ra, không nhất thiết là thời điểm consumer nhận được event.
-- `tenant_id`: phạm vi sở hữu dữ liệu nếu hệ thống multi-tenant.
-- `payload`: dữ liệu hoặc thông tin đủ để dựng projection.
+- `event_id`: Unique identifier to recognize the event and support deduplication.
+- `aggregate_id`: Key of the business entity; typically used as the message key to preserve per-aggregate ordering.
+- `aggregate_version`: Monotonic version of the aggregate or projection state; used to reject stale events.
+- `schema_version`: Contract version so consumers can handle schema changes.
+- `occurred_at`: Time when the business event occurred, not necessarily when the consumer received the event.
+- `tenant_id`: Data ownership scope if the system is multi-tenant.
+- `payload`: Data or information sufficient to build the projection.
 
-Không dùng timestamp đơn thuần làm version nếu đồng hồ có thể lệch hoặc nhiều event có cùng độ phân giải thời gian. Sequence/version do nguồn dữ liệu tạo ra đáng tin cậy hơn.
+Do not rely solely on a timestamp as a version if clocks can drift or multiple events can share the same time resolution. A sequence/version generated by the data source is more reliable.
 
-### 7.2. Event đầy đủ hay event chỉ chứa ID?
+### 7.2. Full-State Events or ID-Only Events?
 
-Hai kiểu event thường gặp:
+Two common event styles:
 
-- **State-carrying event:** chứa các trường cần để cập nhật projection. Consumer có thể xử lý mà không phải đọc lại source database.
-- **Notification event:** chỉ thông báo entity thay đổi và mang ID/version. Consumer phải đọc lại nguồn để lấy trạng thái mới nhất.
+- **State-carrying event:** Contains the fields needed to update the projection. The consumer can process it without querying the source database again.
+- **Notification event:** Only notifies that an entity changed and carries its ID/version. The consumer must query the source to fetch the latest state.
 
-State-carrying event giảm số lần gọi nguồn nhưng cần quản lý payload, schema và quyền riêng tư. Notification event giữ payload nhỏ và giảm sao chép dữ liệu, nhưng tạo thêm tải đọc và có thể gặp race nếu consumer đọc trạng thái mới hơn event đang xử lý. Có thể kết hợp cả hai tùy use case.
+State-carrying events reduce calls to the source but require managing payloads, schemas, and privacy. Notification events keep payloads small and reduce data duplication, but add read load and can introduce races if the consumer reads a state newer than the event being processed. Both styles can be combined depending on the use case.
 
-## 8. Bootstrap: nạp dữ liệu ban đầu trước khi chạy CDC
+## 8. Bootstrap: Initial Data Load Before Running CDC
 
-Khi tạo read model mới, cần nạp dữ liệu hiện có và tiếp tục nhận thay đổi mới mà không tạo khoảng trống. Một quy trình bootstrap an toàn cần có checkpoint/offset xác định ranh giới giữa snapshot ban đầu và event stream.
+When creating a new read model, existing data must be loaded while continuing to receive new changes without creating gaps. A safe bootstrap process needs a checkpoint/offset defining the boundary between the initial snapshot and the event stream.
 
-Một cách triển khai tổng quát:
+A general implementation approach:
 
-1. Chọn một snapshot nhất quán của source database và ghi nhận log position/CDC offset tương ứng.
-2. Nạp các record từ snapshot vào Elasticsearch bằng bulk indexing.
-3. Consumer bắt đầu xử lý các event sau checkpoint đã xác định.
-4. Nếu snapshot và CDC có vùng overlap, dùng aggregate version để event cũ không ghi đè projection mới.
-5. Đối chiếu số lượng record, watermark và một tập ID đại diện.
-6. Chỉ mở read traffic sau khi lag và chất lượng dữ liệu đạt tiêu chí.
+1. Take a consistent snapshot of the source database and record the corresponding log position/CDC offset.
+2. Load records from the snapshot into Elasticsearch via bulk indexing.
+3. Have the consumer start processing events after the established checkpoint.
+4. If the snapshot and CDC overlap, use aggregate versions so old events do not overwrite newer projections.
+5. Reconcile record counts, watermarks, and a representative set of IDs.
+6. Only open read traffic after lag and data quality meet criteria.
 
-Với connector hỗ trợ initial snapshot cùng log-based CDC, dùng cơ chế snapshot/offset do connector quản lý thay vì tự ghép hai luồng không có checkpoint. Nếu tự xây dựng, cần chứng minh rằng không có thay đổi nào bị mất giữa thời điểm đọc snapshot và thời điểm bắt đầu stream.
+With connectors that support initial snapshots alongside log-based CDC, use the snapshot/offset mechanism managed by the connector rather than stitching together two streams without a checkpoint. If building a custom solution, you must prove that no changes are lost between snapshot read time and stream start time.
 
-## 9. Idempotency: xử lý event trùng an toàn
+## 9. Idempotency: Handling Duplicate Events Safely
 
-Message broker và CDC pipeline thường được thiết kế để có thể giao lại event khi consumer restart, mất acknowledgement hoặc retry. Vì vậy, hãy giả định một event có thể được nhận nhiều lần. Không dựa vào giả định “mỗi event chỉ đến đúng một lần” cho tính đúng của projection.
+Message brokers and CDC pipelines are commonly designed to redeliver events on consumer restarts, lost acknowledgements, or retries. Therefore, assume an event can be delivered multiple times. Do not rely on an "exactly-once delivery" assumption for projection correctness.
 
-Các cách xây dựng idempotency:
+Ways to build idempotency:
 
-- Dùng document `_id` ổn định từ source primary key hoặc aggregate ID.
-- Lưu `event_id` đã xử lý nếu cần deduplicate ở consumer hoặc side effect khác.
-- Dùng `aggregate_version`/source version để loại event cũ.
-- Xây projection theo kiểu replace-state khi event mang trạng thái đầy đủ, thay vì cộng/trừ mù quáng.
-- Với phép cộng dồn, cần lưu event ID hoặc sequence đã áp dụng để không cộng cùng event hai lần.
+- Use a stable document `_id` derived from the source primary key or aggregate ID.
+- Record processed `event_id` values if deduplication is needed at the consumer or for other side effects.
+- Use `aggregate_version`/source version to discard old events.
+- Build projections using replace-state semantics when events carry full state, rather than blindly adding/subtracting.
+- For cumulative additions, record applied event IDs or sequences so the same event is not added twice.
 
-Ví dụ hai lần nhận cùng event `OrderPaid` với aggregate version 17 không được tạo hai document hoặc tăng tổng doanh thu hai lần. Nếu projection chỉ index trạng thái hiện tại của order theo `_id = order_id`, việc ghi lại cùng state/version có thể được xử lý bằng version check.
+For example, receiving the same `OrderPaid` event with aggregate version 17 twice must not create two documents or double-count total revenue. If the projection only indexes the current order state under `_id = order_id`, re-writing the same state/version can be handled via version checks.
 
-## 10. Thứ tự sự kiện và chống ghi đè dữ liệu cũ
+## 10. Event Ordering and Preventing Stale Overwrites
 
-Các event có thể đến sai thứ tự do retry, consumer concurrency, rebalance, nhiều partition hoặc các luồng xử lý song song. Nếu không có version guard, event `OrderUpdated` version 16 có thể ghi sau version 17 và làm read model lùi về trạng thái cũ.
+Events can arrive out of order due to retries, consumer concurrency, rebalances, multiple partitions, or parallel processing paths. Without a version guard, an `OrderUpdated` event with version 16 could be written after version 17 and regress the read model to an old state.
 
-Elasticsearch hỗ trợ external versioning. Khi gửi `version_type=external`, request chỉ được chấp nhận nếu version mới lớn hơn version đang lưu. Cơ chế này phù hợp khi source database quản lý một version/sequence đơn điệu cho mỗi entity.
+Elasticsearch supports external versioning. When sending `version_type=external`, the request is accepted only if the incoming version is strictly greater than the stored version. This mechanism fits well when the source database maintains a monotonic version/sequence per entity.
 
-Ví dụ index một projection theo source version:
+Example indexing a projection with source version:
 
 ```http
 PUT orders-read-v1/_doc/ORD-2026-00125?version=17&version_type=external
@@ -309,25 +309,25 @@ PUT orders-read-v1/_doc/ORD-2026-00125?version=17&version_type=external
 }
 ```
 
-Nếu version 16 đến sau, Elasticsearch trả version conflict thay vì ghi đè version 17. Consumer cần phân biệt conflict do event cũ (có thể bỏ qua sau khi xác minh) với conflict do hai event cùng version nhưng payload khác nhau (cần cảnh báo hoặc điều tra contract).
+If version 16 arrives afterward, Elasticsearch returns a version conflict instead of overwriting version 17. The consumer must distinguish conflicts caused by stale events (which can be ignored after verification) from conflicts caused by two events sharing the same version with different payloads (which require alerting or contract investigation).
 
-`external_gte` cho phép version bằng hoặc lớn hơn version đang lưu. Chỉ dùng khi payload của cùng một version chắc chắn giống nhau hoặc khi semantics của pipeline yêu cầu ghi lại cùng version. Dùng sai có thể làm mất dữ liệu vì một payload cũ nhưng cùng version vẫn ghi đè payload mới.
+`external_gte` allows incoming versions greater than or equal to the stored version. Use it only when payloads for the same version are guaranteed to be identical or when pipeline semantics explicitly require rewriting the same version. Misusing it can cause data loss if an older payload with the same version overwrites a newer one.
 
-### 10.1. Version phải đại diện cho điều gì?
+### 10.1. What Must the Version Represent?
 
-Version cần tăng đơn điệu cho cùng một document/projection. Nếu một order phát ra nhiều event nhưng mỗi event dùng cùng `aggregate_version`, external versioning sẽ xem chúng là cùng một revision. Có thể dùng:
+The version must increase monotonically for the same document/projection. If an order emits multiple events that all share the same `aggregate_version`, external versioning will treat them as the same revision. You can use:
 
-- Version trạng thái aggregate tăng sau mỗi transaction làm thay đổi projection.
-- Source sequence hoặc commit sequence nếu phù hợp với phạm vi document.
-- Một projection sequence riêng được tạo bởi service sở hữu read model.
+- An aggregate state version incremented after each transaction that changes the projection.
+- A source sequence or commit sequence if it aligns with the document scope.
+- A dedicated projection sequence generated by the service that owns the read model.
 
-Không dùng offset Kafka toàn topic làm version cho từng document nếu các event của nhiều aggregate xen kẽ và không cùng một thứ tự nghiệp vụ. Message key và partition giữ thứ tự tương đối theo aggregate; version guard bảo vệ thêm khi có replay hoặc nhiều đường ghi.
+Do not use topic-wide Kafka offsets as per-document versions if events from multiple aggregates are interleaved and do not share a single business order. Message keys and partitions provide relative per-aggregate ordering; a version guard provides additional protection during replays or multiple write paths.
 
-## 11. Delete, tombstone và nguy cơ document xuất hiện trở lại
+## 11. Deletes, Tombstones, and Document Resurrection Risks
 
-Xóa dữ liệu cần được biểu diễn rõ trong event contract. Nếu consumer chỉ xử lý create/update mà bỏ qua delete, document đã xóa ở nguồn vẫn tồn tại trong Elasticsearch.
+Data deletions must be explicitly represented in the event contract. If a consumer only handles creates/updates and ignores deletes, documents deleted at the source remain in Elasticsearch.
 
-Ví dụ event xóa:
+Example delete event:
 
 ```json
 {
@@ -343,34 +343,34 @@ Ví dụ event xóa:
 }
 ```
 
-Có hai chiến lược thường dùng:
+Two common strategies exist:
 
-1. **Hard delete:** gửi Delete API với version/điều kiện phù hợp để loại document khỏi index.
-2. **Soft delete/tombstone projection:** index một document trạng thái đã xóa với version mới, sau đó filter khỏi truy vấn thông thường hoặc cleanup theo chính sách.
+1. **Hard delete:** Send the Delete API with an appropriate version/condition to remove the document from the index.
+2. **Soft delete/tombstone projection:** Index a deleted-state document with the new version, then filter it out of normal queries or clean it up per policy.
 
-Nếu document hiện có source version 17 và event xóa mang version 18, có thể dùng external versioning cho Delete API:
+If the document currently has source version 17 and the delete event carries version 18, external versioning can be used on the Delete API:
 
 ```http
 DELETE orders-read-v1/_doc/ORD-2026-00125?version=18&version_type=external
 ```
 
-Thao tác chỉ được chấp nhận khi version nguồn mới hơn version đang lưu. Nếu dùng custom routing khi index document, phải truyền cùng routing value khi xóa.
+The operation is accepted only when the source version is newer than the stored version. If custom routing was used when indexing the document, the exact same routing value must be passed when deleting.
 
-Hard delete đơn giản cho search nhưng Elasticsearch chỉ giữ thông tin version của deleted document trong khoảng thời gian `index.gc_deletes`. Nếu một event upsert cũ được replay sau khi delete tombstone đã hết thời gian giữ, document có thể được tạo lại nếu không còn cơ chế version guard khác. Với yêu cầu chống resurrection dài hạn, cân nhắc soft-delete/tombstone hoặc deletion ledger lưu version đã xóa ở nguồn/consumer.
+Hard delete keeps search simple, but Elasticsearch retains version information for deleted documents only for the duration of `index.gc_deletes`. If an old upsert event is replayed after the delete tombstone retention expires, the document can be recreated if no other version guard exists. For long-term protection against resurrection, consider soft-delete/tombstones or a deletion ledger storing deleted versions at the source/consumer.
 
-Không xóa vĩnh viễn tombstone ngay khi vừa xử lý nếu pipeline còn khả năng replay event cũ. Thời gian giữ tombstone phải dài hơn khoảng replay/retention có thể xảy ra, hoặc consumer phải đối chiếu trạng thái xóa mới nhất từ source of truth.
+Do not permanently remove tombstones immediately after processing if the pipeline can still replay old events. Tombstone retention must exceed the possible replay/retention window, or the consumer must verify the latest deletion state from the source of truth.
 
-### 11.1. Data stream có phù hợp cho entity mutable không?
+### 11.1. Are Data Streams Suitable for Mutable Entities?
 
-Data stream được thiết kế chủ yếu cho dữ liệu time-series append-only như log, metric và event. Không thể gửi update/delete trực tiếp tới tên data stream như với index thông thường; thao tác thay đổi document phải nhắm backing index. Nếu thường xuyên cập nhật cùng một `_id` theo semantics last-write-wins, Elastic khuyến nghị cân nhắc index alias với write index.
+Data streams are designed primarily for append-only time-series data such as logs, metrics, and events. You cannot send updates/deletes directly to a data stream name as with a regular index; operations modifying documents must target the backing index. If you frequently update the same `_id` with last-write-wins semantics, Elastic recommends considering an index alias with a write index.
 
-Với projection của order/customer/product thường xuyên thay đổi, regular index hoặc index alias thường phù hợp hơn data stream. Với audit event, clickstream hoặc event history bất biến, data stream là lựa chọn tự nhiên hơn.
+For order/customer/product projections that change frequently, a regular index or index alias is usually more suitable than a data stream. For audit events, clickstreams, or immutable event histories, a data stream is a more natural fit.
 
-## 12. Bulk indexing và xử lý lỗi từng item
+## 12. Bulk Indexing and Per-Item Error Handling
 
-Projection consumer thường xử lý nhiều event theo batch để giảm overhead. Bulk API cho phép gửi nhiều thao tác trong một request, nhưng kết quả được trả riêng cho từng item. HTTP request có thể thành công trong khi một số item bên trong bị lỗi.
+Projection consumers typically batch multiple events to reduce overhead. The Bulk API lets you send multiple operations in one request, but results are returned per item. The HTTP request can succeed while some items inside fail.
 
-Ví dụ Bulk NDJSON có external version:
+Example Bulk NDJSON with external versioning:
 
 ```http
 POST _bulk
@@ -382,78 +382,78 @@ Content-Type: application/x-ndjson
 { "order_id": "ORD-2026-00126", "status": "PENDING", "source_version": 9 }
 ```
 
-Consumer phải kiểm tra trường `errors` và kết quả từng item:
+The consumer must inspect the `errors` field and each item's result:
 
-- `2xx`: thao tác đã được chấp nhận.
-- `409 version_conflict_engine_exception`: có thể là event cũ hoặc cạnh tranh version; chỉ bỏ qua nếu đã xác minh version đang lưu mới hơn.
-- `429` hoặc lỗi quá tải tạm thời: retry với exponential backoff và jitter.
-- `400` mapping/parsing error: thường là lỗi dữ liệu hoặc schema; chuyển vào dead-letter queue sau khi ghi đủ context.
-- `401/403`: lỗi credential hoặc privilege; cần xử lý cấu hình, không retry liên tục.
-- `5xx`/network timeout: kết quả có thể chưa rõ; retry phải idempotent và có version guard.
+- `2xx`: The operation was accepted.
+- `409 version_conflict_engine_exception`: May be a stale event or version contention; ignore only after verifying the stored version is newer.
+- `429` or transient overload errors: Retry with exponential backoff and jitter.
+- `400` mapping/parsing error: Usually a data or schema error; send to a dead-letter queue after recording sufficient context.
+- `401/403`: Credential or privilege error; fix configuration rather than retrying continuously.
+- `5xx`/network timeout: Outcome may be ambiguous; retries must be idempotent and guarded by versions.
 
-Không đánh dấu cả batch thành công chỉ vì HTTP status là `200`. Cũng không retry vô hạn một item sai mapping vì nó có thể làm consumer kẹt tại cùng offset.
+Do not mark an entire batch as successful just because the HTTP status is `200`. Likewise, do not infinitely retry an item with a mapping error, as it can stall the consumer at the same offset.
 
-## 13. Retry, dead-letter queue và replay
+## 13. Retries, Dead-Letter Queues, and Replay
 
-Một pipeline cần phân biệt lỗi tạm thời và lỗi vĩnh viễn:
+A pipeline must distinguish between transient and permanent errors:
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error Category | Examples | Handling Approach |
 | --- | --- | --- |
-| Transient | 429, node unavailable, network reset, timeout | Retry có giới hạn, exponential backoff và jitter |
-| Version conflict cũ | Event version 15 đến sau version 17 | Xác minh version hiện tại rồi đánh dấu event stale đã xử lý |
-| Schema/data error | Field sai kiểu, thiếu required field, parse lỗi | Gửi DLQ, lưu event gốc và lỗi, sửa projection/contract rồi replay |
-| Authorization/config | 401/403, alias sai, index chưa tồn tại | Dừng hoặc pause consumer, sửa cấu hình, sau đó resume |
-| Permanent business error | Entity bị loại theo chính sách hoặc event không hợp lệ | Đưa vào quarantine/DLQ và có owner quyết định xử lý |
+| Transient | 429, node unavailable, network reset, timeout | Bounded retries with exponential backoff and jitter |
+| Stale version conflict | Event version 15 arrives after version 17 | Verify current version then mark stale event as handled |
+| Schema/data error | Wrong field type, missing required field, parse failure | Send to DLQ, save original event and error, fix projection/contract then replay |
+| Authorization/config | 401/403, wrong alias, missing index | Stop or pause consumer, fix configuration, then resume |
+| Permanent business error | Entity excluded by policy or invalid event | Route to quarantine/DLQ and have an owner decide resolution |
 
-Dead-letter record nên giữ event ID, aggregate ID, version, topic/partition/offset, thời điểm, lỗi Elasticsearch, số lần retry và payload gốc theo chính sách bảo mật. Cần có công cụ replay có kiểm soát, tránh gửi lại một lượng lớn event sai vào production mà không giới hạn tốc độ.
+Dead-letter records should retain the event ID, aggregate ID, version, topic/partition/offset, timestamp, Elasticsearch error, retry count, and original payload in compliance with security policies. Controlled replay tooling is needed to avoid flooding production with large volumes of broken events without rate limits.
 
-Offset chỉ nên được commit sau khi event đã được áp dụng thành công hoặc được đưa vào một trạng thái xử lý lỗi bền vững có thể khôi phục. Nếu commit offset trước khi ghi Elasticsearch và consumer crash, event có thể bị mất khỏi luồng xử lý. Nếu ghi Elasticsearch xong nhưng chưa commit offset, event có thể được giao lại; idempotency/versioning xử lý trường hợp này.
+Offsets should only be committed after events have been successfully applied or placed into a durable, recoverable error state. If the offset is committed before writing to Elasticsearch and the consumer crashes, events can be lost from processing. If Elasticsearch is written before committing the offset, events may be redelivered; idempotency and versioning handle this case.
 
-## 14. Eventual consistency và freshness contract
+## 14. Eventual Consistency and Freshness Contracts
 
-Sau khi source transaction commit, event phải đi qua outbox/CDC, broker, consumer, Bulk API và refresh cycle trước khi search nhìn thấy document mới. Vì vậy, thời điểm write API trả thành công không đồng nghĩa search index đã phản ánh thay đổi.
+After a source transaction commits, the event must pass through the outbox/CDC, broker, consumer, Bulk API, and refresh cycle before search sees the new document. Therefore, a write API returning success does not mean the search index already reflects the change.
 
-Độ trễ end-to-end có thể gồm:
+End-to-end latency may include:
 
 `source commit → CDC capture → broker lag → consumer queue → bulk request → shard indexing → refresh → searchable`
 
-Ứng dụng nên công bố freshness contract. Ví dụ: “95% thay đổi xuất hiện trong search trong vòng 5 giây; 99,9% trong vòng 30 giây”. Các con số cần dựa trên đo đạc và SLO của hệ thống.
+Applications should publish a freshness contract. For example: "95% of changes appear in search within 5 seconds; 99.9% within 30 seconds." Numbers must be based on measurements and system SLOs.
 
-### 14.1. Khi nào cần read-after-write?
+### 14.1. When Is Read-After-Write Needed?
 
-Nếu một luồng người dùng vừa cập nhật dữ liệu rồi ngay lập tức mở trang tìm kiếm, có thể cần một cách xử lý rõ ràng:
+If a user flow updates data and immediately opens a search page, explicit handling may be required:
 
-- Trả trạng thái vừa lưu từ source service trong response write.
-- Hiển thị trạng thái “đang đồng bộ” dựa trên event/projection watermark.
-- Chờ consumer xử lý event cụ thể rồi mới báo projection đã sẵn sàng.
-- Với request ghi Elasticsearch trực tiếp, có thể dùng refresh policy phù hợp như `wait_for` khi thật sự cần visibility, nhưng không bật refresh immediate cho mọi thao tác vì ảnh hưởng throughput.
+- Return the newly saved state from the source service in the write response.
+- Display a "syncing" status based on an event/projection watermark.
+- Wait for the consumer to process the specific event before reporting the projection as ready.
+- For direct Elasticsearch write requests, an appropriate refresh policy such as `wait_for` can be used when visibility is truly needed, but do not enable immediate refresh for every operation as it impacts throughput.
 
-Không dùng polling liên tục vào Elasticsearch để chờ một document xuất hiện mà không có timeout hoặc backoff. Nếu cần xác nhận projection theo event, nên có cơ chế acknowledgement/watermark rõ ràng.
+Do not continuously poll Elasticsearch waiting for a document to appear without timeouts or backoff. If event-based projection confirmation is needed, provide an explicit acknowledgement/watermark mechanism.
 
-### 14.2. Không dùng read model để quyết định invariant tức thời
+### 14.2. Do Not Use Read Models to Enforce Immediate Invariants
 
-Một đơn hàng có thể vừa chuyển sang `CANCELLED` ở database nhưng projection vẫn hiển thị `PAID` trong vài giây. Nếu luồng nghiệp vụ cho phép hoàn tiền hoặc giao hàng dựa trên trạng thái đó, service sở hữu order phải đọc trạng thái gốc và kiểm tra version/transaction trước khi hành động.
+An order may have just transitioned to `CANCELLED` in the database while the projection still shows `PAID` for a few seconds. If a business flow authorizes a refund or shipment based on that status, the service owning the order must read the authoritative state and check the version/transaction before acting.
 
-Elasticsearch phù hợp để tìm ứng viên hoặc hiển thị dữ liệu. Khi cần quyết định có tính ràng buộc, hãy xác nhận lại ở source of truth.
+Elasticsearch is suitable for finding candidates or displaying data. When making binding decisions, re-verify against the source of truth.
 
-## 15. Rebuild read model khi mapping hoặc logic thay đổi
+## 15. Rebuilding the Read Model When Mappings or Logic Change
 
-Khi mapping, analyzer, document schema hoặc business projection thay đổi, không phải lúc nào cũng có thể sửa trực tiếp index cũ. Một chiến lược phổ biến là tạo index version mới, backfill dữ liệu và chuyển alias sau khi xác minh.
+When mappings, analyzers, document schemas, or business projections change, modifying the old index in place is not always possible. A common strategy is creating a new index version, backfilling data, and switching the alias after verification.
 
-Quy trình blue/green projection:
+Blue/green projection workflow:
 
-1. Tạo index mới `orders-read-v2` với mapping/settings/template mới.
-2. Chọn snapshot/checkpoint nguồn và bắt đầu backfill dữ liệu vào v2.
-3. Tiếp tục capture các event phát sinh sau checkpoint.
-4. Áp dụng event vào v2 theo version để không ghi đè dữ liệu mới bằng snapshot cũ.
-5. Đối soát document count, version, aggregate và query nghiệp vụ.
-6. Chạy shadow queries hoặc so sánh kết quả giữa v1 và v2.
-7. Chuyển alias đọc sang v2 bằng một thao tác aliases atomic.
-8. Nếu có write alias, cập nhật đích ghi theo kế hoạch đồng bộ.
-9. Theo dõi lỗi và latency sau cutover; giữ v1 trong khoảng rollback được phê duyệt.
-10. Xóa index cũ sau khi hết thời gian rollback và hoàn tất kiểm tra.
+1. Create a new index `orders-read-v2` with the new mapping/settings/template.
+2. Select a source snapshot/checkpoint and start backfilling data into v2.
+3. Continue capturing events generated after the checkpoint.
+4. Apply events to v2 using versioning so stale snapshots do not overwrite newer data.
+5. Verify document counts, versions, aggregates, and business queries.
+6. Run shadow queries or compare results between v1 and v2.
+7. Switch the read alias to v2 using an atomic aliases operation.
+8. If there is a write alias, update the write target according to the sync plan.
+9. Monitor errors and latency after cutover; keep v1 for the approved rollback window.
+10. Delete the old index after the rollback window expires and checks are complete.
 
-Ví dụ chuyển read alias:
+Example switching the read alias:
 
 ```http
 POST _aliases?must_exist=true
@@ -465,125 +465,125 @@ POST _aliases?must_exist=true
 }
 ```
 
-Alias cho phép đổi index đích mà ứng dụng tiếp tục dùng một tên ổn định. Reindex API có thể copy document từ index/alias/data stream sang destination, nhưng không tự copy settings hoặc mappings từ nguồn; destination phải được chuẩn bị trước. Nếu backfill từ database thay vì `_reindex`, cần lưu checkpoint và replay CDC để không mất thay đổi trong lúc nạp dữ liệu.
+Aliases allow changing the target index while applications continue using a stable name. The Reindex API can copy documents from an index/alias/data stream to a destination, but does not automatically copy settings or mappings from the source; the destination must be prepared beforehand. If backfilling from a database instead of `_reindex`, record a checkpoint and replay CDC so changes are not lost while loading data.
 
-### 15.1. Tránh khoảng trống giữa backfill và CDC
+### 15.1. Avoiding Gaps Between Backfill and CDC
 
-Không thực hiện “copy toàn bộ database xong rồi mới bật CDC” nếu database vẫn có ghi trong khoảng thời gian đó. Thay đổi phát sinh trong khoảng trống sẽ không có trong snapshot và cũng không nằm trong stream nếu offset bắt đầu quá muộn.
+Do not "copy the entire database first and then turn on CDC" if the database still receives writes during that interval. Changes occurring in the gap will neither be in the snapshot nor in the stream if the offset starts too late.
 
-Hãy dùng một ranh giới snapshot/log position rõ ràng. Nếu không có công cụ đảm bảo snapshot và CDC liên tục, có thể tạm dừng ghi trong thời gian ngắn theo quy trình được chấp thuận, hoặc dùng watermark/overlap có version guard và reconciliation để chứng minh không mất thay đổi.
+Use a clear snapshot/log position boundary. If no tool guarantees seamless snapshot and CDC continuity, pause writes briefly under an approved procedure, or use watermarks/overlaps with version guards and reconciliation to prove no changes were lost.
 
-## 16. Reconciliation: phát hiện và sửa sai lệch
+## 16. Reconciliation: Detecting and Fixing Drift
 
-Event pipeline có thể báo thành công nhưng vẫn có sai lệch do bug mapping, event bị bỏ qua, DLQ chưa replay hoặc source record không phát event. Reconciliation là quá trình so sánh read model với nguồn dữ liệu gốc để phát hiện và sửa những chênh lệch đó.
+An event pipeline may report success yet still have drift due to mapping bugs, skipped events, un-replayed DLQ items, or source records that failed to emit events. Reconciliation is the process of comparing the read model against the source of truth to detect and repair those discrepancies.
 
-Các chiến lược:
+Strategies:
 
-- **Count comparison:** so sánh số lượng record theo tenant, ngày hoặc trạng thái; hữu ích để phát hiện lệch lớn nhưng không chứng minh nội dung đúng.
-- **Watermark comparison:** so sánh source version/sequence lớn nhất đã áp dụng với nguồn.
-- **Sample verification:** chọn ngẫu nhiên hoặc theo nhóm ID, đọc source và Elasticsearch rồi so sánh field quan trọng.
-- **Aggregate comparison:** so sánh tổng tiền, số đơn hàng, số lượng trạng thái hoặc checksum theo partition.
-- **Full scan/rebuild:** dựng lại projection từ nguồn khi phát hiện sai lệch diện rộng.
+- **Count comparison:** Compare record counts by tenant, date, or status; useful for detecting large gaps but does not prove content correctness.
+- **Watermark comparison:** Compare the highest applied source version/sequence against the source.
+- **Sample verification:** Select randomly or by ID groups, read from both source and Elasticsearch, and compare key fields.
+- **Aggregate comparison:** Compare total amounts, order counts, status counts, or per-partition checksums.
+- **Full scan/rebuild:** Reconstruct projections from the source when widespread drift is detected.
 
-Không chỉ so sánh `updated_at` vì đồng hồ, precision và late-arriving event có thể làm timestamp không phản ánh thứ tự chính xác. Dùng version/sequence nếu nguồn hỗ trợ.
+Do not rely solely on comparing `updated_at`, as clock skew, precision, and late-arriving events can prevent timestamps from reflecting exact order. Use versions/sequences if the source provides them.
 
-Reconciliation phải có giới hạn tải để không làm quá tải database nguồn hoặc Elasticsearch. Có thể chạy theo tenant/date partition, rate limit và ghi nhận số record kiểm tra, mismatch, repaired và unresolved.
+Reconciliation must be rate-limited to avoid overloading the source database or Elasticsearch. It can run per tenant/date partition, apply rate limits, and record checked, mismatched, repaired, and unresolved counts.
 
-## 17. Schema evolution và tương thích event
+## 17. Schema Evolution and Event Compatibility
 
-Event và projection tồn tại lâu hơn một lần deploy. Producer và consumer có thể được nâng cấp ở thời điểm khác nhau; vì vậy, event contract cần chính sách tương thích.
+Events and projections outlive a single deployment. Producers and consumers may be upgraded at different times; therefore, event contracts require a compatibility policy.
 
-Các nguyên tắc thường dùng:
+Common principles:
 
-- Thêm field optional với default rõ ràng thường dễ tương thích hơn đổi kiểu hoặc xóa field.
-- Không đổi nghĩa của field hiện có mà giữ nguyên schema version.
-- Consumer phải xử lý field không biết nếu contract cho phép mở rộng.
-- Khi đổi cấu trúc lớn, tăng schema version và có mapper chuyển đổi.
-- Giữ event cũ đủ lâu để replay hoặc lưu trữ theo chính sách audit.
-- Mapping Elasticsearch phải tương thích với dữ liệu cũ và mới trong thời gian rolling deploy.
-- Nếu một field đổi từ `long` sang `keyword`, tạo index mới và rebuild thay vì cố sửa type trực tiếp trên field đã có dữ liệu.
+- Adding optional fields with clear defaults is generally more compatible than changing types or removing fields.
+- Do not change the semantics of an existing field while keeping the same schema version.
+- Consumers must ignore unknown fields if the contract allows extensibility.
+- For major structural changes, increment the schema version and provide transformation mappers.
+- Retain old events long enough for replay or archive them per audit policy.
+- Elasticsearch mappings must be compatible with both old and new data during rolling deploys.
+- If a field changes from `long` to `keyword`, create a new index and rebuild rather than attempting to alter the type directly on a field that already holds data.
 
-Với nhiều consumer, schema registry hoặc contract test giúp phát hiện thay đổi không tương thích trước khi publish. Producer không nên giả định mọi consumer đều deploy đồng thời.
+With multiple consumers, a schema registry or contract tests help catch incompatible changes before publishing. Producers should not assume all consumers deploy simultaneously.
 
-## 18. Xử lý dữ liệu đến từ nhiều nguồn
+## 18. Handling Data from Multiple Sources
 
-Một projection có thể ghép order, customer, product và payment. Mỗi domain có source of truth riêng. Khi customer đổi tên, nhiều projection có thể cần cập nhật; khi product đổi giá, đơn hàng lịch sử có thể vẫn cần giữ giá tại thời điểm mua.
+A projection may combine order, customer, product, and payment data. Each domain has its own source of truth. When a customer changes their name, multiple projections may need updating; when a product changes price, historical orders may still need to preserve the price at the time of purchase.
 
-Trước khi đồng bộ, xác định:
+Before synchronizing, determine:
 
-- Service nào sở hữu từng field.
-- Field nào là snapshot lịch sử, field nào là giá trị hiện tại.
-- Event nào kích hoạt cập nhật projection.
-- Có cần join dữ liệu tại consumer hay query từ nhiều read model.
-- Nếu một nguồn tạm thời không khả dụng, projection giữ trạng thái cũ hay đánh dấu stale.
-- Có cần version/checkpoint riêng cho từng nguồn.
+- Which service owns each field.
+- Which fields are historical snapshots and which are current values.
+- Which events trigger projection updates.
+- Whether to join data in the consumer or query across multiple read models.
+- Whether a projection retains stale values or marks itself stale if one source is temporarily unavailable.
+- Whether separate versions/checkpoints are needed per source.
 
-Không cập nhật toàn bộ document bằng payload từ một nguồn nếu payload đó chỉ chứa một phần field. Có thể tạo projection consumer đọc lại trạng thái hợp nhất từ các source service, hoặc áp dụng patch có kiểm soát theo field ownership. Tránh việc event customer cũ ghi đè trạng thái order mới.
+Do not overwrite an entire document with a payload from one source if that payload only contains a subset of fields. You can have the projection consumer re-read consolidated state from the source services, or apply controlled patches according to field ownership. Avoid letting an old customer event overwrite a newer order status.
 
-## 19. Monitoring cho data synchronization
+## 19. Monitoring for Data Synchronization
 
-Theo dõi cả pipeline và chất lượng read model. Một consumer không có lỗi nhưng bị lag 20 phút vẫn có thể vi phạm freshness SLO.
+Monitor both the pipeline and read model quality. A consumer with zero errors that lags by 20 minutes can still violate the freshness SLO.
 
-| Chỉ số | Ý nghĩa | Cảnh báo khi |
+| Metric | Meaning | Alert When |
 | --- | --- | --- |
-| CDC capture lag | Độ trễ từ source commit đến lúc connector phát event | Tăng liên tục hoặc vượt ngưỡng freshness |
-| Broker consumer lag | Khoảng cách giữa offset mới nhất và offset đã xử lý | Không giảm sau khi tải bình thường trở lại |
-| Event age | Tuổi event khi consumer bắt đầu xử lý | p95/p99 vượt freshness SLO |
-| Bulk latency | Thời gian ghi batch vào Elasticsearch | Tăng kéo dài hoặc có timeout |
-| Item failure rate | Tỷ lệ bulk item thất bại | Tăng theo mapping, permission hoặc overload |
-| Version conflict rate | Tỷ lệ event bị từ chối do version | Tăng bất thường hoặc có conflict cùng version |
-| DLQ size/age | Số event lỗi chưa replay | Tăng hoặc event cũ vượt thời hạn xử lý |
-| Projection freshness | Thời điểm/version mới nhất đã áp dụng | Chậm hơn nguồn quá giới hạn |
-| Reconciliation mismatch | Số record hoặc aggregate lệch | Tăng theo partition/tenant |
-| Document count drift | Chênh lệch số document giữa nguồn và read model | Tăng liên tục hoặc vượt tolerance |
+| CDC capture lag | Delay from source commit to when the connector emits the event | Continuously rising or exceeding freshness threshold |
+| Broker consumer lag | Gap between latest offset and processed offset | Fails to decrease after load returns to normal |
+| Event age | Age of the event when the consumer begins processing | p95/p99 exceeds freshness SLO |
+| Bulk latency | Time to write batches to Elasticsearch | Sustained increase or timeouts |
+| Item failure rate | Percentage of bulk items failing | Spikes due to mapping, permissions, or overload |
+| Version conflict rate | Percentage of events rejected due to version | Unusual spikes or same-version conflicts |
+| DLQ size/age | Un-replayed failed events | Growing or oldest event exceeds handling SLA |
+| Projection freshness | Latest applied timestamp/version | Lags behind source past limit |
+| Reconciliation mismatch | Number of mismatched records or aggregates | Increases per partition/tenant |
+| Document count drift | Difference in document count between source and read model | Continuously growing or exceeding tolerance |
 
-Nên gắn `event_id`, `aggregate_id`, `aggregate_version`, topic/partition/offset, projection index và consumer instance vào log/tracing. Không ghi payload chứa dữ liệu nhạy cảm đầy đủ vào log nếu không cần thiết.
+Include `event_id`, `aggregate_id`, `aggregate_version`, topic/partition/offset, projection index, and consumer instance in logs/traces. Do not log full payloads containing sensitive data unless necessary.
 
-## 20. Bảo mật và quyền riêng tư khi tạo read model
+## 20. Security and Privacy When Building Read Models
 
-Read model thường chứa bản sao dữ liệu từ nhiều hệ thống. Quyền đọc Elasticsearch vì vậy có thể mở ra nhiều dữ liệu hơn một màn hình hoặc API cụ thể cần.
+Read models often contain copies of data from multiple systems. Read access to Elasticsearch can therefore expose more data than a specific screen or API requires.
 
-- Chỉ index các field cần thiết cho truy vấn.
-- Dùng role/index privilege, document-level security hoặc application-level tenant filter theo mô hình bảo mật đã thiết kế.
-- Không coi filter do client tự gửi là ranh giới bảo mật; tenant scope phải được áp dụng ở server.
-- Bảo vệ event broker, outbox, CDC connector và DLQ vì chúng có thể chứa payload nhạy cảm.
-- Dùng TLS, secret manager và service account riêng cho từng consumer.
-- Có quy trình xóa/ẩn dữ liệu cá nhân ở mọi projection liên quan khi nguồn phát lệnh xóa hợp lệ.
-- Đặt retention cho outbox, event broker, DLQ và index phù hợp với nghĩa vụ pháp lý.
-- Ghi audit log cho thao tác quản trị và truy cập dữ liệu nhạy cảm.
+- Index only the fields needed for queries.
+- Use role/index privileges, document-level security, or application-level tenant filters according to the designed security model.
+- Do not treat client-supplied filters as a security boundary; tenant scope must be enforced server-side.
+- Protect event brokers, outbox tables, CDC connectors, and DLQs because they may contain sensitive payloads.
+- Use TLS, a secret manager, and dedicated service accounts per consumer.
+- Establish a process to delete/anonymize personal data across all relevant projections when the source issues a valid deletion command.
+- Set retention policies for outbox tables, event brokers, DLQs, and indexes that comply with legal obligations.
+- Record audit logs for administrative operations and sensitive data access.
 
-Nếu dữ liệu nguồn bị xóa vì yêu cầu pháp lý hoặc chính sách retention, cần lan truyền việc xóa đến mọi read model và bản sao có liên quan. Một snapshot Elasticsearch cũ hoặc event archive còn lưu payload có thể vẫn chứa dữ liệu đã xóa; retention và deletion policy phải bao quát cả các lớp đó.
+If source data is deleted for legal requirements or retention policies, propagate the deletion to all related read models and replicas. An old Elasticsearch snapshot or event archive still storing payloads may contain deleted data; retention and deletion policies must cover all those layers as well.
 
-## 21. Các anti-pattern thường gặp
+## 21. Common Anti-Patterns
 
-| Anti-pattern | Hậu quả | Cách cải thiện |
+| Anti-Pattern | Consequence | Improvement |
 | --- | --- | --- |
-| Ghi DB và Elasticsearch trực tiếp không có outbox | Một bên commit, bên kia thất bại | Transactional outbox hoặc CDC có checkpoint |
-| Dùng Elasticsearch làm nơi xác nhận transaction nghiệp vụ | Quyết định dựa trên projection trễ hoặc thiếu dữ liệu | Command đi qua service sở hữu source of truth |
-| Không có stable document ID | Retry tạo duplicate document | Dùng source primary key/aggregate ID |
-| Không có version guard | Event cũ ghi đè trạng thái mới | External versioning hoặc OCC phù hợp |
-| Dùng timestamp làm version duy nhất | Clock skew và precision gây sai thứ tự | Source sequence/aggregate version |
-| Bỏ qua delete event | Document cũ tồn tại mãi | Tombstone/delete propagation và reconciliation |
-| Commit broker offset trước khi ghi ES | Crash có thể làm mất event khỏi consumer | Commit sau khi apply hoặc lưu lỗi bền vững |
-| Retry vô hạn lỗi mapping | Một event poison làm kẹt partition | DLQ, sửa contract và replay có kiểm soát |
-| Rebuild không có checkpoint CDC | Mất thay đổi trong lúc backfill | Snapshot/log position và versioned replay |
-| Dùng data stream cho entity update liên tục | Update/delete phức tạp qua backing indices | Regular index hoặc write alias cho mutable entity |
-| Chỉ so sánh document count | Bỏ sót sai field hoặc nội dung | Version, sample, aggregate và checksum reconciliation |
-| Sửa document trực tiếp trong ES | Projection lệch nguồn và bị ghi đè lần sync sau | Sửa ở source of truth rồi phát event |
+| Writing to DB and Elasticsearch directly without an outbox | One side commits while the other fails | Transactional outbox or checkpointed CDC |
+| Using Elasticsearch to validate business transactions | Decisions based on lagging or incomplete projections | Route commands through the service owning the source of truth |
+| No stable document ID | Retries create duplicate documents | Use source primary key / aggregate ID |
+| No version guard | Old events overwrite newer state | External versioning or appropriate OCC |
+| Using timestamps as the sole version | Clock skew and precision cause ordering errors | Source sequence / aggregate version |
+| Ignoring delete events | Deleted documents remain forever | Tombstone/delete propagation and reconciliation |
+| Committing broker offsets before writing to ES | Crashes can lose events from the consumer | Commit after applying or durably persisting errors |
+| Infinite retries on mapping errors | One poison event stalls the partition | DLQ, contract fix, and controlled replay |
+| Rebuilding without a CDC checkpoint | Changes lost during backfill | Snapshot/log position and versioned replay |
+| Using data streams for continuously updated entities | Complex updates/deletes via backing indices | Regular index or write alias for mutable entities |
+| Comparing document counts only | Misses field or content errors | Version, sample, aggregate, and checksum reconciliation |
+| Editing documents directly in ES | Projection drifts from source and gets overwritten on next sync | Fix at source of truth and emit events |
 
-## 22. Lab: xây dựng read model đơn hàng
+## 22. Lab: Building an Order Read Model
 
-Lab này minh họa luồng đồng bộ đơn hàng từ database sang Elasticsearch. Có thể dùng PostgreSQL, một worker đơn giản hoặc Kafka/Debezium tùy môi trường.
+This lab illustrates an order synchronization flow from a database to Elasticsearch. You can use PostgreSQL, a simple worker, or Kafka/Debezium depending on your environment.
 
-### Bước 1: Xác định nguồn dữ liệu gốc
+### Step 1: Define the Source of Truth
 
-Tạo bảng `orders` có `order_id`, `status`, `total_amount`, `updated_at` và `version`. Chỉ Order Service được quyền thay đổi các field nghiệp vụ của order.
+Create an `orders` table with `order_id`, `status`, `total_amount`, `updated_at`, and `version`. Only the Order Service is authorized to modify business fields on an order.
 
-### Bước 2: Tạo outbox
+### Step 2: Create the Outbox
 
-Tạo bảng `outbox_event` theo schema ở phần trên. Mỗi transaction thay đổi order tăng `version` và insert event cùng transaction.
+Create an `outbox_event` table following the schema above. Every transaction modifying an order increments `version` and inserts an event in the same transaction.
 
-### Bước 3: Tạo index read model
+### Step 3: Create the Read Model Index
 
 ```http
 PUT orders-read-v1
@@ -602,7 +602,7 @@ PUT orders-read-v1
 }
 ```
 
-### Bước 4: Áp dụng event có version
+### Step 4: Apply a Versioned Event
 
 ```http
 PUT orders-read-v1/_doc/ORD-1001?version=4&version_type=external
@@ -617,79 +617,79 @@ PUT orders-read-v1/_doc/ORD-1001?version=4&version_type=external
 }
 ```
 
-### Bước 5: Gửi lại event cũ
+### Step 5: Resend an Old Event
 
-Thử gửi cùng document với `version=3`. Elasticsearch phải từ chối vì version 3 nhỏ hơn version 4. Consumer cần ghi nhận đây là event stale sau khi xác nhận trạng thái hiện tại.
+Try sending the same document with `version=3`. Elasticsearch must reject it because version 3 is lower than version 4. The consumer must record this as a stale event after confirming the current state.
 
-### Bước 6: Gửi event trùng
+### Step 6: Send a Duplicate Event
 
-Gửi lại event version 4 với `version_type=external`. Request sẽ conflict vì version phải lớn hơn version hiện tại. Kiểm tra consumer không coi conflict stale này là lỗi cần retry vô hạn.
+Resend event version 4 with `version_type=external`. The request will conflict because the version must be strictly greater than the current version. Verify that the consumer does not treat this stale conflict as an error requiring infinite retries.
 
-### Bước 7: Kiểm thử delete
+### Step 7: Test Deletions
 
-Phát event `OrderDeleted` version 5. Thử hard delete có version hoặc index tombstone version 5. Sau đó replay event upsert version 4 và xác nhận document không quay lại trạng thái cũ.
+Emit an `OrderDeleted` event at version 5. Test either a versioned hard delete or indexing a version 5 tombstone. Afterward, replay the version 4 upsert event and confirm the document does not revert to its old state.
 
-### Bước 8: Kiểm tra freshness
+### Step 8: Check Freshness
 
-Ghi timestamp source commit, event publish, consumer start, bulk completion và thời điểm document search được. Tính p50/p95/p99 end-to-end lag và so sánh với freshness SLO.
+Record timestamps for source commit, event publish, consumer start, bulk completion, and when the document becomes searchable. Calculate p50/p95/p99 end-to-end lag and compare against the freshness SLO.
 
-### Bước 9: Rebuild v2
+### Step 9: Rebuild v2
 
-Tạo `orders-read-v2`, backfill source state theo checkpoint, replay CDC mới hơn checkpoint, đối chiếu count/version và query mẫu.
+Create `orders-read-v2`, backfill source state at a checkpoint, replay CDC newer than the checkpoint, and verify counts/versions and sample queries.
 
-### Bước 10: Cutover alias
+### Step 10: Alias Cutover
 
-Tạo alias `orders-read` trỏ v1, chạy test trên v2 rồi đổi alias bằng `_aliases` atomic action. Xác nhận ứng dụng không cần đổi tên index và rollback vẫn có thể thực hiện trong thời hạn đã thống nhất.
+Create an `orders-read` alias pointing to v1, run tests against v2, and swap the alias using an atomic `_aliases` action. Confirm applications do not need to change index names and rollback remains possible within the agreed window.
 
 ## 23. Troubleshooting
 
-### Elasticsearch có document cũ dù database đã cập nhật
+### Elasticsearch Has Stale Documents Even Though the Database Updated
 
-Kiểm tra CDC lag, consumer lag, DLQ, bulk item errors và refresh visibility. Tìm event theo aggregate ID/version. Nếu event mới đã được xử lý nhưng projection vẫn cũ, kiểm tra mapping, routing, index đích và version conflict.
+Check CDC lag, consumer lag, DLQ, bulk item errors, and refresh visibility. Look up the event by aggregate ID/version. If the new event was processed but the projection remains stale, inspect mappings, routing, target index, and version conflicts.
 
-### Document bị ghi lùi trạng thái
+### Documents Regress to an Older State
 
-Kiểm tra consumer có xử lý song song cùng aggregate, event có aggregate version đơn điệu và Bulk action có external version hay không. Xác minh nguồn tạo version, không dùng timestamp không đáng tin cậy.
+Check whether consumers process the same aggregate in parallel, whether events carry a monotonic aggregate version, and whether Bulk actions include external versions. Verify the version generator; do not use unreliable timestamps.
 
-### Document đã xóa xuất hiện lại
+### Deleted Documents Reappear
 
-Kiểm tra delete event, tombstone retention, DLQ/replay và các consumer khác còn gửi upsert không. Nếu hard-delete tombstone đã hết `index.gc_deletes`, cần đối chiếu deletion ledger hoặc source state trước khi chấp nhận upsert cũ.
+Check delete events, tombstone retention, DLQ/replays, and whether other consumers are still sending upserts. If a hard-delete tombstone has exceeded `index.gc_deletes`, check a deletion ledger or source state before accepting old upserts.
 
-### Số lượng document giữa source và Elasticsearch khác nhau
+### Document Counts Differ Between Source and Elasticsearch
 
-Phân nhóm theo tenant/time/status, so sánh source version và watermark, kiểm tra event bị lọt vào DLQ hoặc bị bỏ qua do filter. Count khác nhau không luôn là lỗi nếu projection cố ý lọc record; cần đối chiếu theo đúng projection contract.
+Group by tenant/time/status, compare source versions and watermarks, and check for events routed to the DLQ or dropped by filters. Count differences are not always bugs if the projection intentionally filters records; verify against the exact projection contract.
 
-### Bulk API trả HTTP 200 nhưng có document lỗi
+### Bulk API Returns HTTP 200 but Some Documents Failed
 
-Đọc `errors` và từng phần tử trong `items`. Retry chỉ item có lỗi tạm thời; lỗi mapping hoặc dữ liệu cần DLQ. Không retry cả batch nếu đã có item thành công mà không có idempotency/version guard.
+Inspect `errors` and each entry in `items`. Retry only items with transient errors; send mapping or data errors to the DLQ. Do not retry the whole batch if some items already succeeded without idempotency/version guards.
 
-### Rebuild v2 thiếu cập nhật mới
+### Rebuild v2 Is Missing Recent Updates
 
-Kiểm tra snapshot/log checkpoint, consumer offset, thời điểm bắt đầu CDC và khoảng overlap. Dùng version guard để xử lý event overlap, chạy reconciliation trước cutover và không xóa v1 cho đến khi v2 được xác minh.
+Check the snapshot/log checkpoint, consumer offsets, CDC start time, and overlap window. Use version guards to handle overlapping events, run reconciliation before cutover, and do not delete v1 until v2 is verified.
 
-## 24. Checklist production
+## 24. Production Checklist
 
-- [ ] Xác định source of truth và owner của từng field nghiệp vụ.
-- [ ] Tách command/write path khỏi query/read path.
-- [ ] Thiết kế document theo truy vấn, dùng stable `_id` và mapping có chủ đích.
-- [ ] Chọn polling, outbox, CDC hoặc event sourcing theo yêu cầu freshness và khả năng vận hành.
-- [ ] Nếu dùng outbox, ghi domain change và event trong cùng transaction.
-- [ ] Event có event ID, aggregate ID, version/sequence, schema version và timestamp.
-- [ ] Partition/key giữ thứ tự theo aggregate khi cần; consumer vẫn có version guard.
-- [ ] Xử lý event trùng idempotent và không giả định exactly-once end-to-end.
-- [ ] Dùng external versioning/OCC để ngăn event cũ ghi đè trạng thái mới.
-- [ ] Có chiến lược delete/tombstone và chống resurrection khi replay.
-- [ ] Kiểm tra từng bulk item; retry 429/network có backoff; lỗi vĩnh viễn vào DLQ.
-- [ ] Commit offset sau khi apply hoặc lưu lỗi bền vững.
-- [ ] Có bootstrap snapshot + CDC checkpoint không tạo khoảng trống.
-- [ ] Định nghĩa eventual consistency và freshness SLO.
-- [ ] Có reconciliation theo version, sample, aggregate hoặc checksum.
-- [ ] Rebuild index mới và cutover alias có kế hoạch rollback.
-- [ ] Theo dõi CDC lag, consumer lag, event age, bulk failures, DLQ và mismatch.
-- [ ] Bảo vệ tenant scope, payload, secrets và yêu cầu xóa dữ liệu cá nhân.
-- [ ] Không dùng Elasticsearch làm nơi xác nhận invariant nghiệp vụ cần tính đúng tức thời.
+- [ ] Identify the source of truth and owner of each business field.
+- [ ] Separate the command/write path from the query/read path.
+- [ ] Design documents for queries, using a stable `_id` and intentional mappings.
+- [ ] Choose polling, outbox, CDC, or event sourcing based on freshness and operational capabilities.
+- [ ] If using an outbox, write domain changes and events in the same transaction.
+- [ ] Events include event ID, aggregate ID, version/sequence, schema version, and timestamp.
+- [ ] Partitions/keys preserve per-aggregate ordering when needed; consumers still enforce version guards.
+- [ ] Handle duplicate events idempotently and do not assume end-to-end exactly-once delivery.
+- [ ] Use external versioning/OCC to prevent old events from overwriting newer state.
+- [ ] Have a delete/tombstone strategy preventing resurrection during replays.
+- [ ] Inspect every bulk item; retry 429/network errors with backoff; route permanent errors to DLQ.
+- [ ] Commit offsets only after applying or durably persisting errors.
+- [ ] Have a gapless bootstrap snapshot + CDC checkpoint process.
+- [ ] Define eventual consistency and freshness SLOs.
+- [ ] Have reconciliation by version, sample, aggregate, or checksum.
+- [ ] Rebuild new indexes and cut over aliases with a rollback plan.
+- [ ] Monitor CDC lag, consumer lag, event age, bulk failures, DLQ, and mismatches.
+- [ ] Protect tenant scope, payloads, secrets, and personal data deletion requirements.
+- [ ] Never use Elasticsearch to enforce business invariants requiring immediate correctness.
 
-## Tài liệu tham khảo
+## References
 
 - [Elastic Docs: The Elasticsearch data store](https://www.elastic.co/docs/manage-data/data-store)
 - [Elastic Docs: Data streams](https://www.elastic.co/docs/manage-data/data-store/data-streams)
@@ -702,4 +702,4 @@ Kiểm tra snapshot/log checkpoint, consumer offset, thời điểm bắt đầu
 - [Elastic Docs: Transform checkpoints](https://www.elastic.co/docs/explore-analyze/transforms/transform-checkpoints)
 - [Debezium Docs: Outbox Event Router](https://debezium.io/documentation/reference/stable/transformations/outbox-event-router.html)
 
-Elasticsearch read model có thể được tối ưu mạnh cho search, nhưng trạng thái nghiệp vụ chính thức vẫn phải có một chủ sở hữu rõ ràng. Khi thiết kế pipeline dựa trên outbox/CDC, version, idempotency, delete propagation, replay và reconciliation, đội ngũ có thể chấp nhận eventual consistency mà vẫn kiểm soát được tính đúng, khả năng phục hồi và độ mới của dữ liệu.
+An Elasticsearch read model can be heavily optimized for search, yet official business state must still have a clear owner. By designing the pipeline around outbox/CDC, versioning, idempotency, delete propagation, replay, and reconciliation, teams can embrace eventual consistency while retaining control over correctness, recoverability, and data freshness.

@@ -1,12 +1,12 @@
-# Chứng minh kết thúc bằng đại lượng giảm
+# Proving Termination with Decreasing Measures
 
-**Chứng minh kết thúc** (*termination proof*) trả lời câu hỏi: với mọi đầu vào thỏa tiền điều kiện, thuật toán có dừng sau hữu hạn bước hay không? Một kỹ thuật nền tảng là tìm **đại lượng giảm** (*decreasing measure*, còn gọi là *ranking function* hoặc *loop variant*): một số hoặc bộ giá trị biểu diễn phần việc còn lại, luôn nằm trong một tập có thứ tự không thể giảm mãi và **giảm nghiêm ngặt mỗi khi thuật toán tiếp tục**.
+A **termination proof** answers the question: for every input satisfying the preconditions, does the algorithm stop after a finite number of steps? A foundational technique is finding a **decreasing measure** (also called a *ranking function* or *loop variant*): a number or tuple of values representing the remaining work, always residing in an ordered set that cannot decrease forever, and **strictly decreasing whenever the algorithm continues**.
 
-Trong nhóm kiến thức **tính đúng và chi phí**, cần phân biệt ba việc: chứng minh thuật toán **dừng**, chứng minh **khi dừng thì kết quả đúng**, và phân tích **tốn bao nhiêu thời gian/bộ nhớ**. Chúng liên quan nhau nhưng không thay thế nhau. Một vòng lặp dừng ngay vẫn có thể trả kết quả sai; một vòng lặp trả lời đúng nếu có dừng vẫn có thể chạy mãi.
+Within **correctness and cost**, three tasks must be distinguished: proving the algorithm **terminates**, proving **when it terminates the result is correct**, and analyzing **how much time/memory it consumes**. They are related but do not replace one another. A loop that stops immediately can still return the wrong answer; a loop that answers correctly if it stops can still run forever.
 
-## 1. Trực giác: không thể đếm ngược mãi trong tập số tự nhiên
+## 1. Intuition: You Cannot Count Down Forever in the Natural Numbers
 
-Xét đoạn mã minh họa Java:
+Consider this illustrative Java snippet:
 
 ```java
 int remaining = 5;
@@ -15,47 +15,47 @@ while (remaining > 0) {
 }
 ```
 
-Giá trị `remaining` qua các lần kiểm tra điều kiện là `5, 4, 3, 2, 1, 0`. Ta biết vòng lặp dừng vì ba lý do:
+The values of `remaining` across condition checks are `5, 4, 3, 2, 1, 0`. We know the loop stops for three reasons:
 
-1. Khi vòng lặp còn chạy, `remaining` là số nguyên dương.
-2. Mỗi lượt, `remaining` giảm đúng một đơn vị.
-3. Giá trị này không thể giảm vô hạn mà vẫn là số nguyên không âm.
+1. While the loop keeps running, `remaining` is a positive integer.
+2. Each iteration, `remaining` decreases by exactly one unit.
+3. This value cannot decrease infinitely while remaining a nonnegative integer.
 
-Điểm mấu chốt **không phải** nhìn thấy một biến mang tên `remaining` hay có toán tử `--`. Cần chứng minh đại lượng giảm **theo đúng mọi nhánh chạy**, có **cận dưới** và thuộc miền **không có chuỗi giảm nghiêm ngặt vô hạn**.
+The key point is **not** seeing a variable named `remaining` or a `--` operator. You must prove the measure decreases **along every execution branch**, has a **lower bound**, and belongs to a domain with **no infinite strictly descending chains**.
 
-Ví dụ, `while (x != 0) { x -= 2; }` với `int x = 5` không kết thúc: các giá trị luôn lẻ (kể cả sau khi số nguyên Java tràn vòng), nên không bao giờ bằng 0. Dù “trừ 2” có vẻ đang giảm, ta thiếu một đại lượng nguyên không âm luôn giảm trên các trạng thái tiếp tục.
+For instance, `while (x != 0) { x -= 2; }` starting with `int x = 5` never terminates: the values remain odd (even after Java integer wrap-around overflow), so they never reach 0. Although "subtract 2" looks like it is decreasing, we lack a nonnegative integer measure that always decreases across continuing states.
 
-## 2. Phát biểu chính xác: hàm xếp hạng
+## 2. Precise Formulation: Ranking Function
 
-Gọi `s` là trạng thái ở đầu một vòng lặp, `G(s)` là điều kiện tiếp tục, và `s'` là trạng thái sau khi thân vòng lặp chạy xong. Ta cần chọn một hàm `V(s)` làm **đại lượng giảm**. Trường hợp dễ dùng nhất là `V(s)` nhận giá trị trong tập số nguyên không âm `N = {0, 1, 2, ...}`.
+Let `s` be the state at the start of a loop iteration, `G(s)` the continuation condition, and `s'` the state after the loop body finishes. We need to choose a function `V(s)` as the **decreasing measure**. The easiest case to use is `V(s)` taking values in the nonnegative integers `N = {0, 1, 2, ...}`.
 
-Để chứng minh, cần bảo đảm các điều kiện sau cho mọi trạng thái có thể đạt được theo tiền điều kiện:
+To prove termination, the following conditions must hold for every state reachable under the preconditions:
 
-- **Tính xác định và cận dưới:** `V(s) >= 0` ở các điểm kiểm tra tương ứng. Nếu dùng biểu thức có phép toán số học trong chương trình, phải xét cả tính tràn số và điều kiện định nghĩa của biểu thức.
-- **Giảm nghiêm ngặt:** Khi `G(s)` đúng và thân vòng hoàn thành mà không kết thúc hàm ngay, thì `V(s') < V(s)`. Với số nguyên, điều này đồng nghĩa giảm ít nhất 1, không phải chỉ không tăng.
-- **Mỗi bước hữu hạn:** Một lượt thân vòng thực hiện hữu hạn thao tác. Nếu thân chứa vòng lặp, đệ quy hoặc lời gọi con có nguy cơ không kết thúc, cần chứng minh phần đó riêng.
-- **Tiền điều kiện đủ mạnh:** Các lập luận trên phải đúng cho tất cả đầu vào hợp lệ. Ví dụ, không được giả định `n >= 0` nếu hàm chấp nhận cả n âm mà không xử lý.
+- **Well-definedness and lower bound:** `V(s) >= 0` at the corresponding checkpoints. If the expression uses arithmetic operations in the program, overflow and domain conditions of the expression must also be examined.
+- **Strict decrease:** Whenever `G(s)` is true and the loop body completes without returning from the function immediately, `V(s') < V(s)`. For integers, this means decreasing by at least 1, not merely non-increasing.
+- **Finite work per step:** One iteration of the loop body executes finitely many operations. If the body contains another loop, recursion, or a subcall at risk of non-termination, that part must be proven separately.
+- **Sufficiently strong preconditions:** The arguments above must hold for all valid inputs. For instance, you cannot assume `n >= 0` if the function accepts negative `n` without handling it.
 
-**Chứng minh phản chứng:** Giả sử tồn tại một đường chạy vô hạn. Vì mỗi vòng giảm nghiêm ngặt, ta thu được `V(s₀) > V(s₁) > V(s₂) > ... >= 0`. Không có chuỗi số nguyên không âm giảm nghiêm ngặt vô hạn. Vậy giả sử chạy vô hạn là sai, nên vòng lặp kết thúc.
+**Proof by contradiction:** Suppose an infinite execution path exists. Since each iteration strictly decreases the measure, we obtain `V(s₀) > V(s₁) > V(s₂) > ... >= 0`. There is no infinite strictly decreasing sequence of nonnegative integers. Thus the assumption of an infinite run is false, so the loop terminates.
 
-Vòng lặp có thể **trả về sớm** khi tìm được kết quả. Nhánh `return` đã kết thúc hàm; chỉ những nhánh **tiếp tục chạy vòng sau** mới cần chứng minh giảm đại lượng. Nhánh `throw` cũng chấm dứt đường chạy đang xét, nhưng có đáp ứng đặc tả hàm hay không lại là câu hỏi tính đúng riêng biệt.
+A loop may **return early** when a result is found. A `return` branch already exits the function; only branches that **continue to the next iteration** require proving that the measure decreases. A `throw` branch also terminates the execution path under consideration, though whether it meets the function specification is a separate correctness question.
 
-### Cách viết một chứng minh hoàn chỉnh
+### How to Write a Complete Proof
 
-Một bài giải rõ ràng nên ghi:
+A clear proof should state:
 
-1. **Tiền điều kiện**: ví dụ `n >= 0`, mảng đã sắp xếp, số chia khác 0.
-2. **Chọn đại lượng**: `V = ...`; mô tả nó đại diện cho phần việc còn lại.
-3. **Chứng minh không âm**: vì sao `V >= 0` trước và sau các lượt hợp lệ.
-4. **Chứng minh giảm nghiêm ngặt**: xét mọi nhánh điều khiển mà sau đó vòng lặp có thể tiếp tục.
-5. **Kết luận**: tập giá trị của V không có dãy giảm vô hạn, nên vòng lặp phải dừng.
-6. **Sau đó mới chứng minh kết quả và chi phí**: dùng bất biến/hậu điều kiện để kiểm tra tính đúng; đếm số vòng và chi phí mỗi vòng để đánh giá hiệu năng.
+1. **Preconditions**: e.g., `n >= 0`, array is sorted, divisor is nonzero.
+2. **Choice of measure**: `V = ...`; describe what remaining work it represents.
+3. **Proof of nonnegativity**: why `V >= 0` holds before and after valid iterations.
+4. **Proof of strict decrease**: check every control-flow branch after which the loop can continue.
+5. **Conclusion**: the value domain of V has no infinite descending sequence, so the loop must stop.
+6. **Only then prove result correctness and cost**: use invariants/postconditions to verify correctness; count iterations and cost per iteration to evaluate performance.
 
-**Lưu ý:** Nếu V là số nguyên không âm, giảm ít nhất 1 ở mỗi vòng, thì số vòng có thể bị chặn bởi V ban đầu (khi các điều kiện trên giữ ở mỗi lần kiểm tra). Đó là **cận số vòng**, chưa chắc là cận thời gian O(V ban đầu) nếu thân mỗi vòng có chi phí thay đổi. Đặc biệt, một cận đúng có thể lỏng hơn độ phức tạp thực tế.
+**Note:** If V is a nonnegative integer that decreases by at least 1 each iteration, then the number of iterations can be bounded by the initial value of V (when the above conditions hold at each check). That is a **bound on iteration count**, not necessarily a time bound O(initial V) if the cost per loop body varies. In particular, a valid bound may be looser than the actual complexity.
 
-## 3. Ví dụ cơ bản: tổng từ 1 đến n
+## 3. Basic Example: Sum from 1 to n
 
-Bài toán: với `n >= 0`, tính `1 + 2 + ... + n`.
+Problem: for `n >= 0`, compute `1 + 2 + ... + n`.
 
 ```java
 static long sumToN(int n) {
@@ -73,22 +73,22 @@ static long sumToN(int n) {
 }
 ```
 
-Đây là **đoạn phương thức minh họa**, chưa phải tệp độc lập; chương trình hoàn chỉnh có trong phần 7.
+This is an **illustrative method snippet**, not a standalone file; the complete program is in Section 7.
 
-**Chứng minh kết thúc:**
+**Termination proof:**
 
-- Tiền điều kiện sau khi kiểm tra `n`: `n >= 0`.
-- Chọn `V = remaining`. Ban đầu `V = n >= 0`.
-- Mỗi vòng chỉ chạy nếu `remaining > 0`. Sau đó `remaining` giảm một và vẫn không âm.
-- Vì `V_mới = V_cũ - 1 < V_cũ`, vòng lặp dừng sau n lượt; nếu `n = 0`, vòng lặp không chạy.
+- Precondition after checking `n`: `n >= 0`.
+- Choose `V = remaining`. Initially `V = n >= 0`.
+- Each iteration runs only if `remaining > 0`. Afterward `remaining` decreases by one and stays nonnegative.
+- Because `V_new = V_old - 1 < V_old`, the loop stops after n iterations; if `n = 0`, the loop does not run.
 
-**Chứng minh tính đúng:** Trước mỗi vòng, `sum` là tổng các giá trị đã duyệt từ n xuống `remaining + 1`. Sau câu lệnh cộng rồi giảm `remaining`, tính chất này còn đúng. Khi `remaining = 0`, toàn bộ các số 1..n đã được cộng, nên hàm trả `n(n + 1)/2`.
+**Correctness proof:** Before each iteration, `sum` is the sum of traversed values from n down to `remaining + 1`. After adding and decrementing `remaining`, this property still holds. When `remaining = 0`, all numbers 1..n have been added, so the function returns `n(n + 1)/2`.
 
-**Chi phí:** Mỗi vòng O(1), số vòng n, tổng thời gian O(n), bộ nhớ phụ O(1). Giá trị kết quả tối đa với n thuộc kiểu `int` không âm vẫn nằm trong phạm vi `long`.
+**Cost:** Each iteration is O(1), n iterations, total time O(n), auxiliary space O(1). The maximum result value for nonnegative `int` n still fits within the `long` range.
 
-## 4. Ví dụ quan trọng: tìm kiếm nhị phân dùng đại lượng biểu thức
+## 4. Key Example: Binary Search Using an Expression Measure
 
-Tìm kiếm nhị phân duy trì một khoảng vị trí `[left, right]` trên mảng **đã sắp xếp tăng dần**:
+Binary search maintains a position interval `[left, right]` on an **ascending sorted** array:
 
 ```java
 static int binarySearch(int[] sorted, int target) {
@@ -110,24 +110,24 @@ static int binarySearch(int[] sorted, int target) {
 }
 ```
 
-Chọn **đại lượng `V = right - left + 1`** — số phần tử còn có thể chứa `target`. Ta không cần có một biến đếm `remaining` trong chương trình.
+Choose **measure `V = right - left + 1`** — the number of elements that could still contain `target`. We do not need an explicit `remaining` counter variable in the program.
 
-- **Khởi đầu:** `left = 0`, `right = sorted.length - 1`; do đó `V = sorted.length >= 0`, kể cả mảng rỗng.
-- **Trước lượt lặp:** Điều kiện `left <= right` cho biết `V >= 1`.
-- **Tìm thấy:** `return mid` làm hàm kết thúc ngay.
-- **Giá trị giữa nhỏ hơn target:** `left` trở thành `mid + 1`. Vì `mid >= left_cũ`, cận trái tăng ít nhất 1; V giảm nghiêm ngặt.
-- **Giá trị giữa lớn hơn target:** `right` trở thành `mid - 1`. Vì `mid <= right_cũ`, cận phải giảm ít nhất 1; V giảm nghiêm ngặt.
-- **Khi không còn ứng viên:** `left = right + 1`, V bằng 0, điều kiện sai và hàm trả -1.
+- **Start:** `left = 0`, `right = sorted.length - 1`; hence `V = sorted.length >= 0`, even for an empty array.
+- **Before an iteration:** The condition `left <= right` implies `V >= 1`.
+- **Found:** `return mid` terminates the function immediately.
+- **Middle value less than target:** `left` becomes `mid + 1`. Because `mid >= left_old`, the left bound increases by at least 1; V strictly decreases.
+- **Middle value greater than target:** `right` becomes `mid - 1`. Because `mid <= right_old`, the right bound decreases by at least 1; V strictly decreases.
+- **When no candidates remain:** `left = right + 1`, V equals 0, the condition fails, and the function returns -1.
 
-Mọi nhánh còn tiếp tục đều giảm V. V không âm, vậy vòng lặp kết thúc.
+Every continuing branch decreases V. V is nonnegative, so the loop terminates.
 
-**Bất biến tính đúng:** Nếu `target` còn tồn tại mà chưa được tìm thấy thì phải còn một vị trí chứa nó trong khoảng `[left, right]`. Do mảng đã sắp xếp, loại bỏ nửa khoảng theo so sánh với `sorted[mid]` là an toàn. Khi khoảng rỗng, trả -1 là đúng. **Chứng minh kết thúc không tự chứng minh điều này:** nếu mảng không sắp xếp, khoảng vẫn thu hẹp và thuật toán vẫn dừng, nhưng có thể trả lời sai.
+**Correctness invariant:** If `target` still exists and has not been found yet, there must be a position holding it within `[left, right]`. Because the array is sorted, discarding half the interval based on comparing with `sorted[mid]` is safe. When the interval is empty, returning -1 is right. **Termination proof does not automatically prove this:** if the array is unsorted, the interval still shrinks and the algorithm still stops, yet it may return the wrong answer.
 
-**Cận thời gian:** Việc giảm ít nhất 1 chỉ đủ chứng minh kết thúc và cho một cận số vòng lỏng. Mỗi lượt thực tế loại bỏ khoảng một nửa ứng viên, nên số lượt là O(log n) với n > 0; bộ nhớ phụ của phiên bản lặp là O(1). Công thức tính `mid` tránh tràn ở phép cộng `left + right`.
+**Time bound:** Decreasing by at least 1 is enough to prove termination and gives a loose iteration bound. Each iteration actually eliminates roughly half the candidates, so the iteration count is O(log n) for n > 0; auxiliary space of the iterative version is O(1). The `mid` formula avoids overflow in `left + right`.
 
-## 5. Ví dụ đại lượng giảm không đều: thuật toán Euclid
+## 5. Example of Uneven Decrease: Euclid's Algorithm
 
-Thuật toán Euclid tính ƯCLN của hai số nguyên không âm, không đồng thời bằng 0:
+Euclid's algorithm computes the GCD of two nonnegative integers, not both zero:
 
 ```java
 static int gcd(int a, int b) {
@@ -144,17 +144,17 @@ static int gcd(int a, int b) {
 }
 ```
 
-Chọn **V = b**. Khi vào thân vòng, `b > 0`. Với `a >= 0` và `b > 0`, phép chia lấy dư thỏa `0 <= a % b < b`. Sau cập nhật, `b_mới = a_cũ % b_cũ`; do đó `0 <= V_mới < V_cũ`. Thuật toán dừng vì b không thể giảm nghiêm ngặt mãi trong số nguyên không âm.
+Choose **V = b**. Upon entering the loop body, `b > 0`. With `a >= 0` and `b > 0`, integer remainder satisfies `0 <= a % b < b`. After the updates, `b_new = a_old % b_old`; thus `0 <= V_new < V_old`. The algorithm stops because b cannot strictly decrease forever in the nonnegative integers.
 
-Với `gcd(48, 18)`, dãy giá trị đại lượng là `18 → 12 → 6 → 0`. Điều kiện vòng lặp không còn đúng ở giá trị 0.
+For `gcd(48, 18)`, the sequence of measure values is `18 → 12 → 6 → 0`. The loop condition no longer holds at 0.
 
-**Chứng minh kết quả đúng:** Tính chất toán học `gcd(a, b) = gcd(b, a mod b)` khi b > 0 bảo đảm ƯCLN không đổi qua mỗi lượt. Khi b = 0, kết quả là a. Với `gcd(0, 7)`, một lượt cho cặp (7, 0), nên trả 7. Cặp (0, 0) bị loại khỏi đặc tả.
+**Result correctness proof:** The mathematical identity `gcd(a, b) = gcd(b, a mod b)` for b > 0 guarantees the GCD is preserved across each iteration. When b = 0, the result is a. For `gcd(0, 7)`, one iteration produces the pair (7, 0), so it returns 7. The pair (0, 0) is excluded by the specification.
 
-**Chi phí:** Đại lượng b giảm cho thấy kết thúc, nhưng số bước thực tế được chặn chặt hơn bởi O(log max(a, b)) trong mô hình phép số học có chi phí hằng số đối với các số nguyên độ dài từ cố định.
+**Cost:** Decreasing b shows termination, but the actual number of steps is bounded more tightly by O(log max(a, b)) in a model where arithmetic operations on fixed-word-length integers have constant cost.
 
-## 6. Đệ quy: mỗi lời gọi con phải tiến gần trường hợp cơ sở
+## 6. Recursion: Every Subcall Must Advance Toward the Base Case
 
-Với đệ quy, đại lượng giảm có thể là kích thước tham số bài toán con. Xét tính `n!` khi `n >= 0`:
+For recursion, the decreasing measure can be the size of the subproblem parameter. Consider computing `n!` for `n >= 0`:
 
 ```java
 static java.math.BigInteger factorial(int n) {
@@ -168,15 +168,15 @@ static java.math.BigInteger factorial(int n) {
 }
 ```
 
-Chọn **V(n) = n**. Với `n = 0`, hàm kết thúc ngay. Với `n > 0`, chỉ có lời gọi `factorial(n - 1)` và `0 <= n - 1 < n`. Do mỗi lời gọi con giảm đại lượng trong số nguyên không âm, chuỗi gọi đệ quy hữu hạn.
+Choose **V(n) = n**. For `n = 0`, the function stops immediately. For `n > 0`, there is only the call `factorial(n - 1)` and `0 <= n - 1 < n`. Because each subcall decreases the measure within the nonnegative integers, the recursive call chain is finite.
 
-Với một hàm có nhiều lời gọi đệ quy, phải chứng minh **từng lời gọi con** giảm đại lượng tương ứng. Một cây gọi có thể chứa rất nhiều nhánh, nhưng nếu mỗi nút sinh hữu hạn lời gọi con và độ sâu bị chặn bởi đại lượng giảm thì toàn bộ cây vẫn hữu hạn.
+For a function with multiple recursive calls, you must prove that **each subcall** decreases the corresponding measure. A call tree may contain many branches, yet if each node spawns finitely many subcalls and the depth is bounded by a decreasing measure, the entire tree remains finite.
 
-**Phân biệt chứng minh toán học và giới hạn JVM:** Hàm đệ quy về mặt thuật toán có chiều sâu hữu hạn; với n đủ lớn, Java có thể ném `StackOverflowError` trước khi trả kết quả bình thường do giới hạn stack. `BigInteger` giúp tránh tràn số của kết quả giai thừa nhưng không loại bỏ giới hạn stack, RAM và thời gian. Khi cần xử lý n rất lớn, phiên bản lặp có thể phù hợp hơn.
+**Distinguishing mathematical proof from JVM limits:** Algorithmically the recursive function has finite depth; for sufficiently large n, Java may throw `StackOverflowError` before returning normally due to stack limits. `BigInteger` avoids numeric overflow of the factorial result, but does not eliminate stack, RAM, or time limits. When very large n must be handled, an iterative version may be more appropriate.
 
-## 7. Chương trình Java 17+ hoàn chỉnh
+## 7. Complete Java 17+ Program
 
-Lưu tệp **`TerminationWithVariant.java`**. Ví dụ bao gồm đếm ngược, thuật toán Euclid, tìm kiếm nhị phân và đệ quy. Có thể biên dịch/chạy trên JDK 17 trở lên.
+Save the file as **`TerminationWithVariant.java`**. The examples include countdown, Euclid's algorithm, binary search, and recursion. It can be compiled and run on JDK 17 or later.
 
 ```java
 import java.math.BigInteger;
@@ -251,7 +251,7 @@ public class TerminationWithVariant {
 }
 ```
 
-Lệnh chạy:
+Run commands:
 
 ```bash
 javac TerminationWithVariant.java
@@ -271,87 +271,87 @@ binarySearch(empty, 1) = -1
 factorial(5) = 120
 ```
 
-Giải thích: Tổng từ 1 đến 5 bằng 15; ƯCLN của 48 và 18 bằng 6; mảng tăng dần có giá trị 8 ở chỉ số 3 (đếm từ 0), còn 7 không có; mảng rỗng cũng không có phần tử cần tìm; 5! bằng 120.
+Explanation: The sum from 1 to 5 is 15; the GCD of 48 and 18 is 6; the ascending array has value 8 at index 3 (0-based), while 7 is absent; an empty array also lacks the target; 5! is 120.
 
-## 8. Vòng lặp lồng nhau và đại lượng nhiều thành phần
+## 8. Nested Loops and Multi-Component Measures
 
-Một biến không nhất thiết giảm trong **mọi thao tác** nếu xét toàn bộ chương trình phức tạp. Khi đó có thể chứng minh từng vòng lặp riêng hoặc dùng đại lượng dạng bộ.
+A single variable need not decrease in **every operation** across a complex program. In such cases, we can prove each loop separately or use a tuple-valued measure.
 
-Ví dụ:
+Example:
 
 ```java
 for (int i = 0; i < n; i++) {
     for (int j = i + 1; j < n; j++) {
-        // Xử lý hữu hạn bước với cặp (i, j)
+        // Finite steps processing pair (i, j)
     }
 }
 ```
 
-Giả sử `n >= 0`. Với **i cố định**, đại lượng của vòng trong là `n - j`, không âm và giảm 1 sau mỗi lần j tăng. Vòng trong kết thúc. Với vòng ngoài, đại lượng là `n - i`; sau mỗi lượt vòng ngoài hoàn tất, i tăng 1, nên đại lượng giảm. Vậy vòng ngoài có hữu hạn lượt và mỗi lượt có hữu hạn bước, nên chương trình kết thúc.
+Assume `n >= 0`. For a **fixed i**, the inner loop measure is `n - j`, which is nonnegative and decreases by 1 each time j increments. The inner loop terminates. For the outer loop, the measure is `n - i`; after each outer iteration finishes, i increments by 1, so the measure decreases. Thus the outer loop has finitely many iterations and each iteration takes finitely many steps, so the program terminates.
 
-Việc j được khởi tạo lại ở vòng ngoài tiếp theo không mâu thuẫn: chứng minh hai mức độc lập đã đủ. Nếu cần mô hình thứ tự toàn cục, dùng **thứ tự từ điển** trên bộ số nguyên không âm như `(n - i, n - j)` ở các điểm điều khiển thích hợp: thành phần đầu giảm khi i tăng; nếu thành phần đầu không đổi, thành phần thứ hai giảm khi j tăng. Thứ tự từ điển trên `N × N` cũng không có dãy giảm nghiêm ngặt vô hạn.
+Reinitializing j on the next outer iteration causes no contradiction: a two-level independent proof is already sufficient. If a global order model is desired, use **lexicographic order** on nonnegative integer pairs such as `(n - i, n - j)` at appropriate control points: the first component decreases when i increases; when the first component is unchanged, the second component decreases when j increases. Lexicographic order on `N × N` likewise has no infinite strictly descending sequence.
 
-Các trường hợp khác có thể cần **đại lượng nhiều pha**, chẳng hạn cặp `(số pha còn lại, số bước còn lại của pha hiện tại)`. Một thành phần có thể tăng lại khi chuyển pha nhưng thành phần đứng trước giảm. Phải chứng minh thứ tự trên toàn bộ bộ thực sự có cơ sở tốt (*well-founded*) và mọi bước có thể tiếp tục đều làm bộ giảm theo thứ tự đó.
+Other cases may require a **multi-phase measure**, such as the pair `(remaining phases, remaining steps in current phase)`. One component may reset upward when switching phases while the preceding component decreases. You must prove that the ordering on the entire tuple is genuinely *well-founded* and that every continuing step decreases the tuple under that order.
 
-**Chi phí khác kết thúc:** Với vòng lặp cặp chỉ số ở trên, tổng số lượt thân trong là `n(n - 1)/2`, tức O(n²) nếu mỗi thao tác xử lý cặp là O(1). Chứng minh “mỗi vòng trong dừng và vòng ngoài dừng” chỉ kết luận hữu hạn; để ra O(n²), cần đếm số lần thực hiện.
+**Cost differs from termination:** For the index-pair loop above, the total number of inner body executions is `n(n - 1)/2`, or O(n²) if each pair operation is O(1). Proving "each inner loop stops and the outer loop stops" only establishes finiteness; to obtain O(n²), you must count execution counts.
 
-## 9. Phản ví dụ và lỗi lập luận thường gặp
+## 9. Counterexamples and Common Reasoning Errors
 
-| Phát biểu/đoạn mã | Vì sao chưa đủ hoặc sai? | Cách khắc phục |
+| Statement / Code snippet | Why it is insufficient or wrong | How to fix |
 | --- | --- | --- |
-| “Biến thay đổi ở mỗi vòng” | Có thể dao động giữa hai giá trị hoặc thay đổi mà không tiến đến điều kiện dừng | Tìm đại lượng có thứ tự giảm nghiêm ngặt |
-| “Giá trị không tăng” | `V_mới = V_cũ` có thể xảy ra mãi | Chứng minh `V_mới < V_cũ` mỗi khi vòng lặp có thể tiếp tục |
-| `while (x > 0) { if (x % 2 == 0) x--; }` | Với x lẻ dương, không có bước tiến | Bổ sung xử lý mọi nhánh hoặc thay đổi thuật toán |
-| `while (x != 0) { x -= 2; }`, x khởi đầu bằng 5 | Giá trị luôn lẻ và không thể bằng 0, kể cả khi tràn vòng trong `int` Java | Với mục tiêu đếm xuống từ x không âm: `while (x > 0) x = Math.max(0, x - 2);` |
-| “V giảm và có cận dưới nên chắc dừng” với V là số thực | Dãy toán học `1, 1/2, 1/4, ...` dương và giảm mãi nhưng không chạm 0 | Dùng tập giá trị well-founded hoặc chứng minh có bước giảm tối thiểu dương phù hợp |
-| “Đã chứng minh nhánh A làm V giảm” | Nhánh B có thể tăng hoặc giữ V không đổi | Kiểm tra **mọi** nhánh còn tiếp tục |
-| “Kích thước đầu vào hữu hạn” | Một chương trình vẫn có thể lặp vô hạn trên một đầu vào hữu hạn | Chứng minh tiến triển và điều kiện dừng |
-| “Có hàm giảm nghĩa là kết quả đúng” | Chỉ biết thuật toán dừng, chưa biết trả về giá trị theo đặc tả | Cần thêm bất biến vòng lặp và hậu điều kiện |
+| "A variable changes on every iteration" | It might oscillate between two values or change without approaching the exit condition | Find a measure with a strictly decreasing order |
+| "The value is non-increasing" | `V_new = V_old` could happen forever | Prove `V_new < V_old` whenever the loop can continue |
+| `while (x > 0) { if (x % 2 == 0) x--; }` | For positive odd x, there is no progress | Handle all branches or change the algorithm |
+| `while (x != 0) { x -= 2; }`, starting with x = 5 | Value remains odd and can never equal 0, even under Java `int` wrap-around | To count down from nonnegative x: `while (x > 0) x = Math.max(0, x - 2);` |
+| "V decreases and has a lower bound so it must stop" when V is a real number | The mathematical sequence `1, 1/2, 1/4, ...` is positive and decreases forever without reaching 0 | Use a well-founded value set or prove an appropriate positive minimum step decrease |
+| "Proven that branch A decreases V" | Branch B might increase or leave V unchanged | Check **every** continuing branch |
+| "Input size is finite" | A program can still loop infinitely on a finite input | Prove progress and exit condition |
+| "Having a decreasing function means the result is right" | Only shows the algorithm stops, not that it returns the specified value | Loop invariants and postconditions are also needed |
 
-**Chú ý số thực và số dấu phẩy động:** Về mặt toán học, dãy liên tục chia đôi một số thực dương không bao giờ bằng 0, nên “dương và giảm” không đủ. Với `double` Java, phép chia đôi có thể làm tròn/underflow về 0, nhưng còn xuất hiện giá trị đặc biệt như NaN, vô cực hoặc các phép toán không tạo tiến triển như mong muốn. Không thể áp dụng nguyên xi chứng minh với số thực lý tưởng cho số dấu phẩy động; phải kiểm tra ngữ nghĩa thực tế.
+**Caution on real numbers and floating-point numbers:** Mathematically, repeatedly halving a positive real number never reaches 0, so "positive and decreasing" is not enough. With Java `double`, halving can round/underflow to 0, yet special values like NaN, infinity, or operations making no intended progress can also appear. Proofs over ideal real numbers cannot be applied verbatim to floating-point numbers; actual semantics must be checked.
 
-**Tràn số nguyên:** Khi biểu thức đại lượng tính bằng `int`, phép toán có thể tràn và phá vỡ chứng minh không âm hoặc giảm. Ví dụ `x -= 2` với x lẻ âm mãi sẽ tràn; việc biểu diễn lại một giá trị không làm nó trở thành hàm xếp hạng hợp lệ. Nếu định nghĩa bằng số tự nhiên trong chứng minh, cần giải thích vì sao toán học và phép tính Java tương ứng trên mọi trạng thái hợp lệ.
+**Integer overflow:** When the measure expression is computed in `int`, arithmetic can overflow and break nonnegativity or decrease. For example, `x -= 2` for negative odd x will repeatedly wrap around; re-representing a value does not make it a valid ranking function. If defined over natural numbers in the proof, explain why the math and Java arithmetic match across all valid states.
 
-## 10. Tính đúng toàn phần, tính kết thúc và phân tích chi phí
+## 10. Total Correctness, Termination, and Cost Analysis
 
-Bảng sau giúp tách ba loại lập luận:
+The following table separates the three kinds of reasoning:
 
-| Câu hỏi | Công cụ chính | Kết luận |
+| Question | Primary tool | Conclusion |
 | --- | --- | --- |
-| Nếu hàm dừng, kết quả có đúng không? | Tiền điều kiện, bất biến, hậu điều kiện, chứng minh toán học | Tính đúng một phần |
-| Có chắc dừng với mọi đầu vào hợp lệ không? | Đại lượng giảm, cận dưới, thứ tự well-founded, trường hợp cơ sở | Kết thúc |
-| Tổng công việc tốn bao nhiêu? | Đếm lượt lặp/lời gọi, chi phí mỗi lượt, bộ nhớ và tiền xử lý | Độ phức tạp thời gian, không gian |
+| If the function stops, is the result right? | Preconditions, invariants, postconditions, mathematical proof | Partial correctness |
+| Does it definitely stop for all valid inputs? | Decreasing measure, lower bound, well-founded order, base cases | Termination |
+| How much total work does it cost? | Iteration/call counts, cost per step, memory and preprocessing | Time and space complexity |
 
-**Tính đúng toàn phần** yêu cầu cả tính đúng một phần và kết thúc trên cùng miền đầu vào hợp lệ. Một đại lượng giảm là phương tiện chứng minh kết thúc hữu ích nhưng không thay thế phần chứng minh bất biến hoặc phân tích chi phí.
+**Total correctness** requires both partial correctness and termination on the same valid input domain. A decreasing measure is a useful tool for proving termination, yet it does not replace invariant proofs or cost analysis.
 
-Trong triển khai, còn cần cân nhắc giới hạn RAM/stack, thời gian chạy thực tế, thao tác I/O hoặc chờ tài nguyên ngoài. Chứng minh lý thuyết về một vòng lặp không tự bảo đảm toàn bộ hệ thống bên ngoài sẽ đáp ứng trong thời gian hữu hạn nếu có lời gọi chờ vô hạn.
+In real implementations, RAM/stack limits, actual runtime, I/O operations, or waiting on external resources must also be considered. A theoretical proof of a loop does not by itself guarantee an external system will respond in finite time if there are unbounded blocking waits.
 
-## 11. Bài tập có đáp án
+## 11. Exercises with Answers
 
-**Bài 1.** Với tìm kiếm nhị phân, vì sao dùng `V = left` không phù hợp, còn `V = right - left + 1` phù hợp?
+**Exercise 1.** For binary search, why is `V = left` unsuitable, whereas `V = right - left + 1` works?
 
-**Đáp án:** `left` có thể tăng hoặc đứng yên, không phải đại lượng giảm. Độ dài đoạn còn lại luôn không âm và giảm trong mọi nhánh chưa trả kết quả.
+**Answer:** `left` may increase or stay unchanged, so it is not a decreasing measure. The remaining segment length is always nonnegative and decreases in every branch that does not return a result.
 
-**Bài 2.** Vòng lặp có đại lượng nguyên không âm V, giảm ít nhất 1 mỗi lượt, và V ban đầu bằng n. Có thể suy ra thời gian O(n) ngay không?
+**Exercise 2.** A loop has a nonnegative integer measure V that decreases by at least 1 each iteration, with initial V equal to n. Can we immediately deduce O(n) time?
 
-**Đáp án:** Chỉ suy ra số lượt không quá n theo các giả định đã nêu. Nếu thân mỗi lượt tốn O(n), tổng có thể O(n²). Muốn chứng minh cận thời gian phải phân tích chi phí mỗi lượt.
+**Answer:** Under the stated assumptions, we only deduce that the number of iterations is at most n. If each iteration body takes O(n), total time can be O(n²). To prove a time bound, cost per iteration must be analyzed.
 
-**Bài 3.** Xét `int x = 7; while (x > 0) { if (x % 2 == 0) x--; }`. V = x có chứng minh kết thúc được không?
+**Exercise 3.** Consider `int x = 7; while (x > 0) { if (x % 2 == 0) x--; }`. Can V = x prove termination?
 
-**Đáp án:** Không. x lẻ ngay từ đầu nên thân không thay đổi x, điều kiện vẫn đúng và V không giảm.
+**Answer:** No. x is odd from the start, so the body does not modify x, the condition stays true, and V does not decrease.
 
-**Bài 4.** Chọn đại lượng cho hàm đệ quy tính giai thừa và chỉ ra tiền điều kiện.
+**Exercise 4.** Choose a measure for the recursive factorial function and state the precondition.
 
-**Đáp án:** V(n) = n; tiền điều kiện n là số nguyên không âm. Khi n = 0, trả về; khi n > 0, lời gọi con có đối số n − 1, vẫn không âm và giảm nghiêm ngặt. Cần phân biệt kết thúc toán học với nguy cơ hết stack nếu n rất lớn trên JVM.
+**Answer:** V(n) = n; precondition is that n is a nonnegative integer. When n = 0, return; when n > 0, the subcall has argument n − 1, which remains nonnegative and strictly decreases. Mathematical termination must be distinguished from stack exhaustion risk if n is very large on the JVM.
 
-**Bài 5.** Với Euclid bắt đầu `a=48, b=18`, hãy liệt kê giá trị V và giải thích phần nào chứng minh đúng kết quả.
+**Exercise 5.** For Euclid starting at `a=48, b=18`, list the values of V and explain which part proves result correctness.
 
-**Đáp án:** V=b lần lượt là 18, 12, 6, 0. Bất đẳng thức `0 <= a % b < b` chứng minh kết thúc. Đẳng thức `gcd(a,b)=gcd(b,a mod b)` chứng minh ƯCLN được bảo toàn, giúp kết luận kết quả cuối đúng.
+**Answer:** V=b takes values 18, 12, 6, 0. The inequality `0 <= a % b < b` proves termination. The identity `gcd(a,b)=gcd(b,a mod b)` proves the GCD is preserved, allowing us to conclude the final result is right.
 
-**Bài 6.** Trong vòng lặp lồng nhau, vòng trong được khởi tạo lại mỗi khi vòng ngoài tăng. Điều này có phá chứng minh kết thúc không?
+**Exercise 6.** In nested loops, the inner loop is reinitialized whenever the outer loop increments. Does this break the termination proof?
 
-**Đáp án:** Không, nếu chứng minh mỗi vòng trong dừng với i cố định và vòng ngoài có hữu hạn lượt. Có thể dùng thứ tự từ điển để tổng quát: thành phần thứ nhất giảm khi chuyển vòng ngoài; thành phần thứ hai giảm trong vòng trong.
+**Answer:** No, provided we prove each inner loop stops for fixed i and the outer loop has finitely many iterations. Lexicographic ordering can generalize this: the first component decreases on outer transitions; the second component decreases inside the inner loop.
 
-## Ghi nhớ
+## Key Takeaways
 
-Chứng minh kết thúc bằng đại lượng giảm gồm ba điều cốt lõi: **đại lượng có cận dưới trên một thứ tự không thể giảm vô hạn**, **giảm nghiêm ngặt ở mọi bước có thể tiếp tục**, và **các điều kiện đầu vào/thân bước làm lập luận hợp lệ**. Đại lượng có thể là một biến, một biểu thức như độ dài khoảng tìm kiếm, hoặc một bộ nhiều thành phần. Sau đó vẫn phải chứng minh tính đúng của kết quả và đánh giá chi phí nếu bài toán yêu cầu.
+Proving termination with a decreasing measure has three core elements: **the measure is bounded below on an order that cannot descend infinitely**, **it strictly decreases at every continuing step**, and **input/step conditions keep the argument valid**. The measure can be a variable, an expression like search-interval length, or a multi-component tuple. Afterward, result correctness must still be proven and cost evaluated if required by the problem.

@@ -1,91 +1,91 @@
-# Quan sát tiến trình, bộ nhớ, tệp và kết nối mạng của ứng dụng
+# Observing Process, Memory, Files, and Network Connections of an Application
 
-Khi một ứng dụng chạy, hệ điều hành phải cấp tài nguyên và theo dõi trạng thái của nó: **tiến trình** nào đang thực thi, **bộ nhớ** nào được sử dụng, **tệp** nào đang mở, **socket** nào đang chờ hoặc trao đổi dữ liệu qua mạng. Việc quan sát các tài nguyên đó là kỹ năng nền tảng khi kiểm tra hiệu năng, tìm nguyên nhân chương trình bị treo, xác minh một dịch vụ đã khởi động hoặc xử lý lỗi “cổng mạng đang được sử dụng”.
+When an application runs, the operating system allocates resources and tracks its state: which **process** is executing, what **memory** it uses, which **files** are open, and which **sockets** are listening or exchanging data over the network. Observing these resources is a foundational skill when investigating performance, diagnosing hangs, verifying a service has started, or resolving "address/port already in use" errors.
 
-Bài thực hành thuộc chương **Thực hành nền tảng** của học phần **Computer Science Fundamentals**. Bạn sẽ vận dụng kiến thức về biểu diễn thông tin, cấu trúc dữ liệu, thuật toán, hệ điều hành và mạng máy tính để **đo và giải thích các dấu hiệu thực tế của cùng một ứng dụng**. Ta tạo một chương trình Python đơn giản, rồi quan sát nó bằng công cụ có sẵn trên Linux, macOS hoặc Windows.
+This practice lesson belongs to the **Fundamentals Practice** chapter of **Computer Science Fundamentals**. You will apply knowledge of information representation, data structures, algorithms, operating systems, and computer networks to **measure and explain real signals of the same application**. We create a simple Python program and observe it using built-in tools on Linux, macOS, or Windows.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Tìm đúng tiến trình bằng PID và xác định trạng thái, tiến trình cha, thời gian chạy và CPU.
-2. Phân biệt kích thước bộ nhớ ảo, phần bộ nhớ đang cư trú và các bộ đếm bộ nhớ thường gặp.
-3. Nhận diện tệp đang mở, file descriptor/handle và quan hệ giữa đường dẫn với tiến trình.
-4. Gắn một kết nối TCP hoặc cổng đang lắng nghe với tiến trình sở hữu.
-5. Thực hiện chuỗi quan sát **trước – trong – sau** một yêu cầu mạng và giải thích kết quả.
-6. Sử dụng số đo để kiểm chứng giả thuyết, tránh những kết luận sai khi chẩn đoán lỗi.
+1. Locate the exact process by PID and identify its state, parent process, uptime, and CPU usage.
+2. Distinguish virtual memory size, resident memory, and common memory counters.
+3. Identify open files, file descriptors/handles, and the relationship between file paths and processes.
+4. Associate a TCP connection or listening port with its owning process.
+5. Perform a **before – during – after** observation sequence around a network request and explain the results.
+6. Use measurements to verify hypotheses and avoid false diagnostic conclusions.
 
-> **Phạm vi:** Bài sử dụng một ứng dụng thử nghiệm do chính bạn chạy trên máy cá nhân và chỉ lắng nghe tại `127.0.0.1`. Các lệnh trong bài mang tính quan sát; không cần quét hay can thiệp tiến trình của người khác. Tên công cụ và quyền truy cập có thể khác nhau theo phiên bản hệ điều hành.
+> **Scope:** This lesson uses a test application run by you on your personal machine, listening only on `127.0.0.1`. The commands here are strictly observational; never scan or interfere with other people's processes. Tool names and access permissions may vary across OS versions.
 
-## 1. Bốn loại tài nguyên cần quan sát
+## 1. Four Resource Categories to Observe
 
-### 1.1. Tiến trình không đồng nhất với tệp chương trình
+### 1.1. A Process Is Not Identical to a Program File
 
-**Chương trình (program)** là mã và dữ liệu được lưu, ví dụ tệp `observe_app.py`. **Tiến trình (process)** là một thực thể thực thi của chương trình, có trạng thái và tài nguyên do hệ điều hành quản lý.
+A **program** is stored code and data, such as `observe_app.py`. A **process** is an executing instance of a program, with state and resources managed by the operating system.
 
-Một tiến trình thường có:
+A process typically has:
 
-- **PID (process identifier):** định danh do hệ điều hành gán trong lúc tiến trình tồn tại.
-- **PPID (parent process identifier):** PID của tiến trình cha, khi hệ điều hành cung cấp thông tin này.
-- **Luồng (thread):** đơn vị thực thi được lập lịch trong tiến trình; một tiến trình có thể có nhiều luồng.
-- **Không gian địa chỉ ảo:** vùng địa chỉ mà mã, dữ liệu, heap, stack và bộ nhớ ánh xạ có thể sử dụng.
-- **Tay nắm tài nguyên:** file descriptor trên hệ Unix hoặc handle trong Windows để truy cập tệp, socket và các đối tượng khác.
-- **Trạng thái:** đang chạy, đang chờ, bị dừng hoặc đã kết thúc tùy mô hình hệ điều hành.
+- **PID (process identifier):** an ID assigned by the OS while the process exists.
+- **PPID (parent process identifier):** PID of the parent process, when exposed by the OS.
+- **Threads:** schedulable execution units within the process; one process may have multiple threads.
+- **Virtual address space:** address ranges usable for code, data, heap, stack, and memory mappings.
+- **Resource handles:** file descriptors on Unix systems or handles on Windows for accessing files, sockets, and other objects.
+- **State:** running, waiting/sleeping, stopped, or terminated depending on the OS process model.
 
-Chạy hai lần `observe_app.py` sẽ tạo **hai tiến trình khác nhau**, dù cùng dựa trên một tệp. PID có thể được **tái sử dụng sau khi tiến trình kết thúc**; khi điều tra lâu dài, nên ghi thêm thời điểm khởi chạy và phiên bản ứng dụng.
+Running `observe_app.py` twice creates **two distinct processes**, even from the same file. PIDs can be **reused after a process exits**; for long-term investigation, record start time and application version as well.
 
-### 1.2. Bộ nhớ được biểu diễn bằng nhiều số khác nhau
+### 1.2. Memory Is Represented by Multiple Distinct Numbers
 
-Không có một cột “Memory” duy nhất có thể mô tả mọi thứ:
+No single "Memory" column describes everything:
 
-| Chỉ số | Ý nghĩa | Điều không nên suy ra |
+| Metric | Meaning | What Not to Infer |
 |---|---|---|
-| **VSZ/VIRT/Virtual size** | Lượng không gian địa chỉ ảo đang được tiến trình ánh xạ hoặc dự trữ theo cách hệ điều hành/công cụ báo cáo | Không phải toàn bộ số byte đang nằm trong RAM |
-| **RSS (resident set size)** | Ước lượng kích thước các trang bộ nhớ của tiến trình đang cư trú trong RAM | Không phải toàn bộ RAM chỉ riêng tiến trình này sở hữu; có thể gồm trang chia sẻ |
-| **Working set (Windows)** | Các trang bộ nhớ của tiến trình hiện nằm trong bộ nhớ vật lý theo định nghĩa của Windows | Không hoàn toàn tương đương với “bộ nhớ riêng” |
-| **Private bytes / private commit** | Bộ nhớ riêng đã được hệ thống cam kết cho tiến trình theo bộ đếm tương ứng | Không nhất thiết đang chiếm chừng ấy RAM tại thời điểm đo |
-| **CPU time** | Tổng thời gian CPU đã sử dụng trong đời tiến trình | Không phải phần trăm CPU tức thời |
-| **CPU %** | Tỷ lệ sử dụng CPU trong một khoảng lấy mẫu, theo quy ước công cụ | Không luôn so sánh trực tiếp giữa hai công cụ có cách chuẩn hóa khác nhau |
+| **VSZ/VIRT/Virtual size** | Amount of virtual address space mapped or reserved as reported by the OS/tool | Not all of those bytes reside in RAM |
+| **RSS (resident set size)** | Estimated size of process memory pages currently resident in RAM | Not all RAM belongs exclusively to this process; may include shared pages |
+| **Working set (Windows)** | Process memory pages currently in physical memory as defined by Windows | Not strictly equivalent to "private memory" |
+| **Private bytes / private commit** | Private memory committed to the process per that counter | Not necessarily occupying that much physical RAM at measurement time |
+| **CPU time** | Cumulative CPU time consumed over the process's lifetime | Not instantaneous CPU percentage |
+| **CPU %** | CPU utilization ratio over a sampling interval per tool convention | Not always directly comparable across tools with different normalization |
 
-Số `16 MiB` được cấp phát trong chương trình không có nghĩa RSS sẽ tăng đúng `16 MiB`: còn có trình thông dịch, bộ nhớ dùng chung, căn chỉnh trang, cơ chế cấp phát, nhu cầu bộ nhớ của hệ thống và thời điểm lấy mẫu. Việc **ghi dữ liệu vào từng trang** giúp phép thử tạo ra thay đổi quan sát được rõ ràng hơn.
+Allocating `16 MiB` in code does not mean RSS rises by exactly `16 MiB`: interpreter overhead, shared memory, page alignment, allocator behavior, system memory pressure, and sampling timing all play a role. **Writing data into each page** makes the test produce a more clearly observable change.
 
-### 1.3. Tệp và socket đều đi qua cơ chế tài nguyên của hệ điều hành
+### 1.3. Both Files and Sockets Go Through OS Resource Mechanisms
 
-Khi chương trình mở một tệp nhật ký, hệ điều hành cấp cho tiến trình một **file descriptor** (Unix) hoặc một **handle** (Windows). Tiến trình có thể tiếp tục đọc/ghi qua tài nguyên này cho đến khi đóng hoặc kết thúc, tùy hệ điều hành.
+When a program opens a log file, the OS grants the process a **file descriptor** (Unix) or a **handle** (Windows). The process reads/writes through that resource until closed or terminated, depending on the OS.
 
-**Socket** cũng là đối tượng được quản lý để chương trình giao tiếp qua mạng. Một dịch vụ TCP có thể có một socket ở trạng thái `LISTEN` (chờ kết nối). Khi khách kết nối, dịch vụ thường tạo hoặc nhận một socket khác để trao đổi dữ liệu ở trạng thái `ESTABLISHED`. Trạng thái của kết nối có thể thay đổi rất nhanh, nên ảnh chụp trạng thái không nhất thiết bắt gặp mọi kết nối.
+A **socket** is likewise an OS-managed object for network communication. A TCP service may have a socket in the `LISTEN` state (awaiting connections). When a client connects, the service typically creates or accepts another socket in the `ESTABLISHED` state for data transfer. Connection states can change rapidly, so a point-in-time snapshot may not catch every connection.
 
 ~~~mermaid
 flowchart TD
-    P[Tiến trình Python với PID] --> M[Không gian địa chỉ và các trang bộ nhớ]
-    P --> F[Handle / file descriptor mở tới tệp log]
-    P --> L[Socket TCP LISTEN tại 127.0.0.1:PORT]
-    C[Trình duyệt hoặc HTTP client] -->|TCP qua loopback| L
-    L --> S[Socket trao đổi với client]
-    P -->|Ghi khi có yêu cầu| F
+    P[Python process with PID] --> M[Address space and memory pages]
+    P --> F[Open handle / file descriptor to log file]
+    P --> L[TCP LISTEN socket at 127.0.0.1:PORT]
+    C[Browser or HTTP client] -->|TCP over loopback| L
+    L --> S[Socket exchanging data with client]
+    P -->|Writes on request| F
 ~~~
 
-Dòng mũi tên trên mô tả quan hệ logic. Một kết nối TCP thực tế có hai đầu cuối và được điều phối bởi ngăn xếp mạng của hệ điều hành; socket `LISTEN` không phải cùng một đối tượng với socket đã được `accept`.
+The arrows above depict logical relationships. A real TCP connection has two endpoints coordinated by the OS network stack; the `LISTEN` socket is not the same object as the `accept`ed connection socket.
 
-## 2. Chuẩn bị môi trường quan sát
+## 2. Setting Up the Observation Environment
 
-### 2.1. Yêu cầu tối thiểu
+### 2.1. Minimum Requirements
 
-Bạn cần:
+You need:
 
-- Máy Windows, Linux hoặc macOS, có một terminal (PowerShell, Terminal hay shell tương ứng).
-- Python 3 có trong đường dẫn chạy lệnh. Trên một số máy dùng `python3`, `python` hoặc `py -3`.
-- Quyền xem **tiến trình do chính bạn khởi tạo**.
-- Một trình duyệt hoặc HTTP client để gửi yêu cầu tới `127.0.0.1`.
+- A Windows, Linux, or macOS machine with a terminal (PowerShell, Terminal, or equivalent shell).
+- Python 3 on PATH. On some machines use `python3`, `python`, or `py -3`.
+- Permission to inspect **processes you launched yourself**.
+- A browser or HTTP client to send requests to `127.0.0.1`.
 
-Thực hành sử dụng **chỉ thư viện chuẩn Python**; không yêu cầu cài gói bên ngoài. Công cụ hệ điều hành như `lsof` hoặc `ss` có thể chưa được cài sẵn. Nếu thiếu công cụ, dùng lựa chọn khác trong bảng lệnh tương ứng.
+This practice uses **only the Python standard library**; no external packages are required. OS utilities like `lsof` or `ss` may not be preinstalled. If a tool is missing, use an alternative from the corresponding command table.
 
-Mở **hai cửa sổ terminal**. Terminal A dành cho ứng dụng thử nghiệm, terminal B dành cho lệnh quan sát. Giữ terminal A chạy trong lúc thực hiện các bước.
+Open **two terminal windows**. Terminal A runs the test application; Terminal B runs observation commands. Keep Terminal A running throughout the steps.
 
-### 2.2. Tạo chương trình nhỏ có thể quan sát
+### 2.2. Creating a Small Observable Program
 
-Lưu nội dung sau thành tệp `observe_app.py` trong thư mục thực hành của bạn.
+Save the following as `observe_app.py` in your practice directory.
 
 ~~~python
-"""Chương trình quan sát tiến trình, bộ nhớ, tệp và TCP loopback."""
+"""Observable program for processes, memory, files, and loopback TCP."""
 import os
 import socket
 import tempfile
@@ -95,12 +95,12 @@ MIB = 1024 * 1024
 
 
 def touch_pages(block):
-    """Ghi 1 byte ở mỗi trang 4 KiB để bộ nhớ được truy cập thực sự."""
+    """Write 1 byte per 4 KiB page so memory is actually faulted in."""
     for offset in range(0, len(block), 4096):
         block[offset] = 1
 
 
-# Duy trì một vùng nhớ lớn trong suốt thời gian chạy.
+# Retain a large memory region for the entire runtime.
 base_memory = bytearray(16 * MIB)
 touch_pages(base_memory)
 extra_memory = None
@@ -108,10 +108,10 @@ extra_memory = None
 pid = os.getpid()
 log_path = Path(tempfile.gettempdir()) / f"cs-observe-{pid}.log"
 
-# Giữ cả tệp log lẫn socket mở để có thể quan sát.
+# Keep both the log file and socket open for observation.
 with log_path.open("a", encoding="utf-8", buffering=1) as log:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
-        server.bind(("127.0.0.1", 0))  # Cổng 0: hệ điều hành chọn cổng trống.
+        server.bind(("127.0.0.1", 0))  # Port 0: OS selects a free port.
         server.listen(5)
         port = server.getsockname()[1]
 
@@ -119,8 +119,8 @@ with log_path.open("a", encoding="utf-8", buffering=1) as log:
         print(f"PID={pid}", flush=True)
         print(f"PORT={port}", flush=True)
         print(f"LOG={log_path}", flush=True)
-        print("Mở http://127.0.0.1:PORT/ hoặc /grow (thay PORT).")
-        print("Nhấn Ctrl+C trong terminal này để kết thúc.")
+        print("Open http://127.0.0.1:PORT/ or /grow (substitute PORT).")
+        print("Press Ctrl+C in this terminal to stop.")
 
         try:
             while True:
@@ -157,97 +157,97 @@ with log_path.open("a", encoding="utf-8", buffering=1) as log:
                     except OSError as exc:
                         log.write(f"NETWORK_ERROR {type(exc).__name__}\n")
         except KeyboardInterrupt:
-            print("\nDừng ứng dụng theo yêu cầu.")
+            print("\nStopping application as requested.")
 ~~~
 
-**Chương trình thực hiện bốn việc có chủ đích:**
+**The program intentionally performs four actions:**
 
-1. Khởi động thành **một tiến trình** và in `PID`.
-2. Cấp phát `16 MiB` bộ nhớ, chạm vào các trang để dễ quan sát RSS/working set. Khi gọi đường dẫn `/grow` lần đầu, cấp thêm `8 MiB` và giữ vùng nhớ ấy cho tới khi kết thúc.
-3. Mở tệp `cs-observe-<PID>.log` trong thư mục tạm của hệ điều hành và giữ tệp mở trong lúc chạy.
-4. Tạo TCP server chỉ trên `127.0.0.1` với **cổng ngẫu nhiên còn trống** do hệ điều hành chọn. Trả lời `OK` hoặc `GROWN` và ghi nhật ký mỗi yêu cầu nhận được.
+1. Starts as **one process** and prints `PID`.
+2. Allocates `16 MiB` of memory and touches its pages so RSS/working set increases visibly. On the first `/grow` request, allocates an extra `8 MiB` and keeps it alive until exit.
+3. Opens `cs-observe-<PID>.log` in the OS temporary directory and holds it open while running.
+4. Creates a TCP server bound only to `127.0.0.1` on an **OS-assigned ephemeral port**. Replies `OK` or `GROWN` and logs every request received.
 
-`127.0.0.1` là địa chỉ **loopback**: kết nối từ cùng máy đến chính máy đó. Bài không cần công khai cổng trên mạng LAN hoặc Internet. Khi hai ứng dụng demo chạy đồng thời, mỗi tiến trình thường có PID và cổng được cấp riêng.
+`127.0.0.1` is the **loopback** address: connections from the local machine to itself. The exercise does not expose any port on LAN or the Internet. If two demo instances run concurrently, each process receives its own PID and port.
 
-### 2.3. Khởi chạy và ghi lại ba thông tin
+### 2.3. Launching and Recording Three Values
 
-Trong terminal A:
+In Terminal A:
 
 ~~~bash
 python observe_app.py
 ~~~
 
-Nếu máy cài Python dưới tên `python3`, dùng `python3 observe_app.py`; trên Windows có thể dùng `py -3 observe_app.py`.
+If Python is invoked as `python3`, run `python3 observe_app.py`; on Windows you can use `py -3 observe_app.py`.
 
-Ví dụ đầu ra, **chỉ là số minh họa**:
+Sample output, **illustrative numbers only**:
 
 ~~~text
 PID=23842
 PORT=49371
 LOG=/tmp/cs-observe-23842.log
-Mở http://127.0.0.1:PORT/ hoặc /grow (thay PORT).
-Nhấn Ctrl+C trong terminal này để kết thúc.
+Open http://127.0.0.1:PORT/ or /grow (substitute PORT).
+Press Ctrl+C in this terminal to stop.
 ~~~
 
-Hãy thay `<PID>`, `<PORT>` và `<LOG_PATH>` trong những lệnh bên dưới bằng **giá trị thực** mà ứng dụng in ra; đường dẫn log trên Windows thường nằm trong thư mục tạm của người dùng thay vì `/tmp`.
+Replace `<PID>`, `<PORT>`, and `<LOG_PATH>` in the commands below with the **actual values** printed by your application; on Windows the log path usually resides in the user temp directory rather than `/tmp`.
 
-| Thông tin | Ghi lại | Dùng để |
+| Item | Record | Used To |
 |---|---|---|
-| PID | Ví dụ `23842` | Truy vấn chính xác tiến trình |
-| PORT | Ví dụ `49371` | Tìm socket đang lắng nghe và gọi HTTP |
-| LOG | Ví dụ `/tmp/cs-observe-23842.log` | Tìm tệp đang mở và kiểm tra nội dung log |
+| PID | E.g., `23842` | Query the exact process |
+| PORT | E.g., `49371` | Find the listening socket and send HTTP requests |
+| LOG | E.g., `/tmp/cs-observe-23842.log` | Verify the open file and inspect log contents |
 
-Giữ terminal A hoạt động. Nếu kết thúc rồi chạy lại, hãy lấy **PID, PORT và LOG mới**. Không dùng ví dụ `23842` như thể đó là PID cố định.
+Keep Terminal A running. If you stop and restart it, grab the **new PID, PORT, and LOG**. Never treat `23842` as a fixed PID.
 
-## 3. Quan sát tiến trình trên Linux
+## 3. Observing Processes on Linux
 
-Terminal B dùng shell trên máy Linux. Các lệnh dưới đây chỉ xem tiến trình của ứng dụng thử nghiệm.
+Terminal B uses a shell on Linux. The commands below inspect only the test application's process.
 
-### 3.1. Xem PID, tiến trình cha, CPU và bộ nhớ
+### 3.1. Viewing PID, Parent Process, CPU, and Memory
 
 ~~~bash
 ps -p <PID> -o pid,ppid,stat,etime,%cpu,%mem,rss,vsz,comm
 ~~~
 
-Giải thích các cột thường gặp:
+Common columns explained:
 
-| Cột | Nội dung |
+| Column | Content |
 |---|---|
-| `PID` | PID đang được truy vấn |
-| `PPID` | PID của tiến trình cha (ví dụ shell đã khởi chạy Python) |
-| `STAT` | Ký hiệu trạng thái; `S` thường chỉ đang ngủ/chờ, `R` là đang chạy |
-| `ELAPSED`/`ETIME` | Thời gian trôi qua từ khi tiến trình bắt đầu |
-| `%CPU` | Tỷ lệ CPU theo quy ước của `ps`; thường phản ánh trung bình qua thời gian, không phải chỉ số tức thời |
-| `%MEM` | Ước lượng tỷ lệ bộ nhớ vật lý được ghi nhận cho tiến trình |
-| `RSS` | Resident set size; trên Linux với `ps` thường tính bằng **KiB** |
-| `VSZ` | Dung lượng bộ nhớ ảo; trên Linux với `ps` thường tính bằng **KiB** |
-| `COMMAND`/`COMM` | Tên lệnh; có thể chỉ là `python`, không phải tên script |
+| `PID` | Queried process ID |
+| `PPID` | Parent process ID (e.g., the shell that launched Python) |
+| `STAT` | Status code; `S` usually indicates sleeping/waiting, `R` indicates running |
+| `ELAPSED`/`ETIME` | Elapsed time since process start |
+| `%CPU` | CPU percentage per `ps` convention; typically an average over lifetime, not instantaneous |
+| `%MEM` | Estimated percentage of physical memory attributed to the process |
+| `RSS` | Resident set size; on Linux `ps`, usually reported in **KiB** |
+| `VSZ` | Virtual memory size; on Linux `ps`, usually reported in **KiB** |
+| `COMMAND`/`COMM` | Command name; may be just `python`, not the script name |
 
-Để xem các chỉ số trạng thái bộ nhớ Linux dưới dạng dễ đọc hơn:
+To view Linux memory status fields in a more readable form:
 
 ~~~bash
 cat /proc/<PID>/status
 ~~~
 
-Trong đầu ra, chú ý các trường như `Name`, `State`, `Pid`, `PPid`, `VmSize`, `VmRSS`, `Threads`. Một số trường hoặc cách tính có thể khác theo kernel; giá trị có thể thay đổi giữa hai lệnh.
+In the output, note fields such as `Name`, `State`, `Pid`, `PPid`, `VmSize`, `VmRSS`, and `Threads`. Some fields or calculations vary across kernels; values can change between commands.
 
-Để quan sát cập nhật liên tục nếu đã cài:
+For continuous updates if installed:
 
 ~~~bash
 top -p <PID>
 ~~~
 
-Nhấn `q` để thoát `top` (không làm dừng ứng dụng). Công cụ `top` lấy mẫu theo chu kỳ; `ps` chỉ cung cấp **ảnh chụp tại thời điểm gọi**.
+Press `q` to quit `top` (without stopping the application). `top` samples periodically; `ps` provides only a **point-in-time snapshot**.
 
-### 3.2. Xem các tệp và tài nguyên đang mở
+### 3.2. Viewing Open Files and Resources
 
-Trên Linux, thư mục `/proc/<PID>/fd` thường chứa các liên kết tượng trưng từ **số file descriptor** tới tài nguyên đang mở:
+On Linux, `/proc/<PID>/fd` usually contains symlinks from **file descriptor numbers** to open resources:
 
 ~~~bash
 ls -l /proc/<PID>/fd
 ~~~
 
-Bạn có thể thấy đầu ra có dạng:
+You may see output like:
 
 ~~~text
 0 -> /dev/pts/0
@@ -257,68 +257,68 @@ Bạn có thể thấy đầu ra có dạng:
 4 -> socket:[...]
 ~~~
 
-Các số descriptor **chỉ mang tính minh họa**: `0`, `1` và `2` thường tương ứng stdin, stdout, stderr nhưng không phải lúc nào chúng cũng dẫn tới terminal như ví dụ. Số descriptor của log và socket phụ thuộc môi trường, thư viện và thời điểm.
+Descriptor numbers are **illustrative only**: `0`, `1`, and `2` normally correspond to stdin, stdout, stderr, though they do not always point to a terminal as shown. Descriptor numbers for the log and socket depend on the environment, libraries, and timing.
 
-Nếu có `lsof` (List Open Files), xem:
+If `lsof` (List Open Files) is available:
 
 ~~~bash
 lsof -nP -p <PID>
 ~~~
 
-Trong `lsof`, tệp log thường có kiểu `REG` (regular file), socket có thể hiển thị như `IPv4` và những mục như `cwd`, `txt`, thư viện dùng chung có thể xuất hiện. `-nP` giúp tránh tra cứu DNS hoặc tên dịch vụ khi hiển thị địa chỉ/cổng.
+In `lsof`, the log file typically appears as type `REG` (regular file), sockets may appear as `IPv4`, and entries like `cwd`, `txt`, and shared libraries may appear. `-nP` skips DNS and service-name lookups for addresses and ports.
 
-**Lưu ý:** một tệp **tồn tại trên ổ đĩa** không nhất thiết đang được tiến trình mở; thao tác liệt kê tệp đang mở cho biết mối liên hệ hiện hành giữa tiến trình và tài nguyên. Quyền xem một số thông tin `/proc` hoặc `lsof` có thể bị hạn chế dù tiến trình vẫn đang chạy.
+**Note:** a file **existing on disk** is not necessarily open by the process; listing open files shows active associations between the process and resources. Permissions on `/proc` or `lsof` may restrict certain details even while the process runs.
 
-### 3.3. Tìm socket TCP thuộc tiến trình
+### 3.3. Finding the Process's TCP Socket
 
-Trên hệ Linux có lệnh `ss`:
+On Linux systems with `ss`:
 
 ~~~bash
 ss -ltnp
 ~~~
 
-Ý nghĩa một số cờ: `-l` chỉ socket đang lắng nghe, `-t` chọn TCP, `-n` hiện địa chỉ/cổng dạng số, `-p` yêu cầu thông tin tiến trình. Tìm hàng có `127.0.0.1:<PORT>`. Trong một số cấu hình, phần thông tin `pid=...` bị ẩn vì quyền truy cập.
+Flags: `-l` for listening sockets, `-t` for TCP, `-n` for numeric addresses/ports, `-p` for process information. Look for the row with `127.0.0.1:<PORT>`. On some configurations, `pid=...` is hidden due to permissions.
 
-Nếu đã có `lsof`, kết hợp PID và TCP:
+With `lsof`, combine PID and TCP filtering:
 
 ~~~bash
 lsof -nP -a -p <PID> -iTCP
 ~~~
 
-Một dòng điển hình sẽ biểu diễn tiến trình `python`, giao thức TCP, địa chỉ `127.0.0.1:<PORT>` và trạng thái `LISTEN`. `-a` yêu cầu các bộ lọc được áp dụng đồng thời.
+A typical line shows process `python`, protocol TCP, address `127.0.0.1:<PORT>`, and state `LISTEN`. `-a` applies the filters together (logical AND).
 
-Không nên tìm duy nhất theo số cổng rồi gán nhầm ứng dụng: một công cụ khác có thể hiển thị cổng từ thời điểm khác, PID có thể thay đổi và socket có thể kết thúc trước khi lệnh chạy xong. Đối chiếu **PID, địa chỉ cục bộ, cổng và trạng thái**.
+Never match solely by port number and assume the owning app: another tool may reflect a different moment, PIDs can change, and sockets can close before a command completes. Cross-check **PID, local address, port, and state**.
 
-## 4. Quan sát trên macOS
+## 4. Observing on macOS
 
-macOS cũng dùng các khái niệm tiến trình, bộ nhớ ảo và file descriptor, nhưng không có hệ thống `/proc/<PID>/fd` theo kiểu Linux trong cài đặt thông thường. Có thể dùng các công cụ sau.
+macOS shares the concepts of processes, virtual memory, and file descriptors, though standard installations lack Linux-style `/proc/<PID>/fd`. Use the following tools.
 
-### 4.1. Tiến trình và bộ nhớ
+### 4.1. Processes and Memory
 
 ~~~bash
 ps -p <PID> -o pid,ppid,stat,etime,%cpu,rss,vsz,comm
 ~~~
 
-`rss` và `vsz` được `ps` hiển thị theo đơn vị KiB trên các phiên bản thông dụng; các con số không hoàn toàn đồng nghĩa với số đo trong Activity Monitor. Mở **Activity Monitor** (Giám sát hoạt động), tìm tiến trình Python theo PID trong danh sách nếu giao diện cho phép hiển thị cột PID, rồi xem các trường CPU, Memory và số luồng.
+`rss` and `vsz` are shown by `ps` in KiB on common versions; these numbers are not identical to Activity Monitor metrics. Open **Activity Monitor**, locate the Python process by PID (enabling the PID column if needed), and inspect CPU, Memory, and Threads.
 
-Trên macOS, **Activity Monitor** trình bày khái niệm “Memory” với các phân loại như Real Memory; không nên so sánh giá trị màn hình với `VSZ` mà không hiểu bộ đếm tương ứng.
+On macOS, **Activity Monitor** presents "Memory" using classifications like Real Memory; avoid comparing its display values directly with `VSZ` without understanding each counter.
 
-### 4.2. Tệp và kết nối TCP
+### 4.2. Files and TCP Connections
 
 ~~~bash
 lsof -nP -p <PID>
 lsof -nP -a -p <PID> -iTCP
 ~~~
 
-Lệnh đầu liệt kê tài nguyên đang mở, lệnh sau tập trung vào những socket TCP của tiến trình. Tìm tệp `cs-observe-<PID>.log` và địa chỉ `127.0.0.1:<PORT>`.
+The first lists open resources; the second focuses on the process's TCP sockets. Locate `cs-observe-<PID>.log` and `127.0.0.1:<PORT>`.
 
-Trong Activity Monitor, chọn tiến trình và xem phần **Open Files and Ports** nếu phiên bản đang dùng cung cấp. Công cụ đồ họa và `lsof` có thể hiển thị tập thông tin khác nhau do thời điểm lấy mẫu và quyền truy cập.
+In Activity Monitor, select the process and inspect **Open Files and Ports** if available in your version. GUI tools and `lsof` may display slightly different sets due to sampling time and permissions.
 
-## 5. Quan sát trên Windows
+## 5. Observing on Windows
 
-Sử dụng **PowerShell** trong terminal B. Các lệnh bên dưới giả định bạn thay `<PID>` bằng số PID thực.
+Use **PowerShell** in Terminal B. Commands below assume you substitute the actual `<PID>`.
 
-### 5.1. Xem tiến trình và bộ nhớ
+### 5.1. Viewing Process and Memory
 
 ~~~powershell
 Get-Process -Id <PID> |
@@ -327,35 +327,35 @@ Get-Process -Id <PID> |
         @{Name="Threads";Expression={$_.Threads.Count}}
 ~~~
 
-Giải thích:
+Explanation:
 
-- `Id` là PID; `ProcessName` thường là `python`.
-- `CPU` của `Get-Process` thường là **tổng số giây thời gian CPU tích lũy**, không phải “% CPU hiện tại”.
-- `WorkingSet64` là kích thước working set tính bằng **byte** tại thời điểm đọc.
-- `PrivateMemorySize64` là bộ đếm bộ nhớ riêng theo cơ chế Windows, không có nghĩa tất cả đang nằm trong RAM.
-- `Handles` là tổng số handle do công cụ báo cáo; nó **không** liệt kê chi tiết tên từng tệp.
-- `Threads` là số luồng đang được ghi nhận.
+- `Id` is the PID; `ProcessName` is usually `python`.
+- `CPU` in `Get-Process` is normally **total cumulative CPU seconds**, not current "% CPU".
+- `WorkingSet64` is the working set size in **bytes** at read time.
+- `PrivateMemorySize64` is Windows' private committed memory counter; it does not mean all of it is currently in physical RAM.
+- `Handles` is the total handle count reported by the tool; it **does not** list individual file names.
+- `Threads` is the reported thread count.
 
-Muốn tìm PID cha và đường lệnh qua WMI/CIM khi được phép:
+To query parent PID and command line via WMI/CIM when permitted:
 
 ~~~powershell
 Get-CimInstance Win32_Process -Filter "ProcessId = <PID>" |
     Select-Object ProcessId, ParentProcessId, CommandLine
 ~~~
 
-`CommandLine` có thể chứa đường dẫn hoặc tham số nhạy cảm trong ứng dụng thật; bài thực hành chỉ dùng với tiến trình của chính mình. Một số thông tin có thể bị ẩn bởi giới hạn quyền.
+`CommandLine` may contain sensitive paths or arguments in production apps; in this practice use only your own test process. Some fields may be hidden by permission limits.
 
-**Task Manager**: mở `Ctrl + Shift + Esc`, vào tab **Details** (Chi tiết), tìm PID đã in và quan sát CPU/Memory; có thể bật thêm cột theo phiên bản Windows. **Resource Monitor** (chạy `resmon`) hỗ trợ xem hoạt động CPU, bộ nhớ, đĩa và mạng theo tiến trình. Các nhãn giao diện có thể khác giữa phiên bản.
+**Task Manager**: press `Ctrl + Shift + Esc`, open the **Details** tab, locate the printed PID, and observe CPU/Memory; additional columns can be enabled depending on Windows version. **Resource Monitor** (run `resmon`) lets you inspect CPU, memory, disk, and network activity per process. UI labels may vary across versions.
 
-### 5.2. Tìm tệp và handle
+### 5.2. Finding Files and Handles
 
-Trên Windows, `Get-Process` cho thấy **số lượng handle**, nhưng không có lệnh PowerShell chuẩn đơn giản nào tương đương hoàn toàn `lsof -p PID` để liệt kê tất cả đường dẫn tệp của một tiến trình.
+On Windows, `Get-Process` shows **handle count**, yet there is no simple built-in PowerShell equivalent to `lsof -p PID` listing every open file path of a process.
 
-Có thể dùng **Resource Monitor → CPU → Associated Handles** để tìm tên tệp `cs-observe-<PID>.log`, hoặc công cụ **Process Explorer** của Microsoft Sysinternals nếu sẵn có. Công cụ chuyên dụng có thể cần quyền cao hơn; hãy dùng đúng quyền được cấp và chỉ xem tiến trình thử nghiệm.
+Use **Resource Monitor → CPU → Associated Handles** to search for `cs-observe-<PID>.log`, or Microsoft Sysinternals **Process Explorer** if available. Specialized tools may require elevated privileges; use only granted permissions and inspect only your test process.
 
-Phân biệt **handle** với **đường dẫn tệp**: cùng một tệp có thể được mở nhiều lần qua nhiều handle; số handle gồm cả những đối tượng không phải tệp. Nếu không thấy đường dẫn trong một công cụ, chưa thể kết luận chương trình không giữ tệp mở.
+Distinguish a **handle** from a **file path**: the same file can be opened multiple times via separate handles, and handle counts include non-file kernel objects. Not seeing a path in one tool does not prove the program closed the file.
 
-### 5.3. Xem cổng TCP và tiến trình sở hữu
+### 5.3. Viewing TCP Ports and Owning Process
 
 ~~~powershell
 Get-NetTCPConnection -OwningProcess <PID> |
@@ -363,37 +363,37 @@ Get-NetTCPConnection -OwningProcess <PID> |
         RemoteAddress, RemotePort, State, OwningProcess
 ~~~
 
-Tìm hàng có `LocalAddress` là `127.0.0.1`, `LocalPort` bằng `<PORT>`, `State` là `Listen` và `OwningProcess` bằng PID của chương trình.
+Locate the row with `LocalAddress` `127.0.0.1`, `LocalPort` `<PORT>`, `State` `Listen`, and `OwningProcess` matching your PID.
 
-Nếu `Get-NetTCPConnection` không khả dụng trong môi trường hiện tại, có thể xem qua **Resource Monitor → Network → Listening Ports** hoặc chạy `netstat -ano -p tcp` rồi tự đối chiếu cổng và PID. Kết quả có thể thay đổi theo quyền truy cập, thời điểm và phiên bản hệ thống.
+If `Get-NetTCPConnection` is unavailable in your environment, inspect **Resource Monitor → Network → Listening Ports** or run `netstat -ano -p tcp` and match port and PID manually. Output may vary by permissions, timing, and OS version.
 
-## 6. Thực hành quan sát trước – trong – sau
+## 6. Before – During – After Observation Practice
 
-Các bước sau phù hợp cho cả ba hệ điều hành. Ở mỗi bước, dùng những công cụ tương ứng ở các mục 3, 4 hoặc 5.
+These steps apply across all three operating systems using the corresponding tools from Sections 3, 4, or 5.
 
-### Bước 1 — Ghi số đo ban đầu
+### Step 1 — Record Baseline Measurements
 
-Khi server đã khởi chạy nhưng chưa có yêu cầu, hãy quan sát:
+Once the server is running with no requests sent yet, observe:
 
-- PID và PPID; tiến trình có còn tồn tại không?
-- CPU đang bận hay phần lớn thời gian chờ?
-- RSS trên Linux/macOS hoặc WorkingSet64 trên Windows.
-- Tệp log `<LOG_PATH>` đang mở.
-- Socket `127.0.0.1:<PORT>` ở trạng thái `LISTEN`.
+- PID and PPID; is the process alive?
+- Is CPU busy or mostly idle?
+- RSS on Linux/macOS or WorkingSet64 on Windows.
+- Open log file `<LOG_PATH>`.
+- Socket `127.0.0.1:<PORT>` in `LISTEN` state.
 
-Không cần mọi giá trị chính xác tuyệt đối. Điều quan trọng là lập **mốc đo ban đầu** và ghi công cụ/đơn vị của mỗi số.
+Exact numbers are not needed. What matters is recording a **baseline** with each tool and unit noted.
 
-### Bước 2 — Gửi yêu cầu bình thường
+### Step 2 — Send a Normal Request
 
-Trong trình duyệt trên **cùng máy**, mở:
+In a browser on **the same machine**, open:
 
 ~~~text
 http://127.0.0.1:<PORT>/
 ~~~
 
-Với `<PORT>` thay bằng cổng thực, bạn sẽ nhận được `OK`. Chương trình ghi một dòng `REQUEST` vào tệp log nếu nhận và xử lý yêu cầu thành công.
+With `<PORT>` replaced by the actual port, you receive `OK`. The program appends a `REQUEST` line to the log file when a request is successfully received and handled.
 
-Kiểm tra nội dung log bằng lệnh của hệ điều hành:
+Inspect the log contents using your OS command:
 
 Linux/macOS:
 
@@ -407,243 +407,243 @@ Windows PowerShell:
 Get-Content -LiteralPath "<LOG_PATH>"
 ~~~
 
-Khi đường dẫn chứa dấu cách, cần đặt trong dấu nháy đúng cách ở shell. Dòng log giúp đối chiếu **yêu cầu ứng dụng đã thực sự nhận**, trong khi bảng kết nối mạng chỉ phản ánh những socket đang tồn tại khi lấy mẫu.
+If the path contains spaces, quote it properly for your shell. Log lines verify **what requests the application actually received**, whereas network tables reflect only sockets existing at sampling time.
 
-### Bước 3 — Quan sát kết nối ngắn hạn
+### Step 3 — Observe Short-Lived Connections
 
-Trước khi gửi yêu cầu tiếp, có thể mở công cụ theo dõi socket hoặc lặp lại `ss`/`lsof`/`Get-NetTCPConnection`. Khi gửi HTTP, có thể xuất hiện trạng thái `ESTABLISHED` rồi biến mất rất nhanh sau khi trao đổi hoàn tất. Tùy hệ điều hành và thời điểm, bạn cũng có thể thấy `TIME_WAIT` tại một đầu kết nối.
+Before sending another request, keep a socket inspection tool ready or re-run `ss`/`lsof`/`Get-NetTCPConnection`. During an HTTP call, an `ESTABLISHED` state may briefly appear and vanish right after the exchange finishes. Depending on OS and timing, you may also see `TIME_WAIT` at one endpoint.
 
-**Nếu không kịp nhìn thấy `ESTABLISHED`, điều đó không chứng minh không có kết nối.** Chương trình chỉ gửi phản hồi nhỏ và đóng socket, nên thời gian trao đổi có thể ngắn hơn khoảng lấy mẫu của công cụ. Dùng log và kết quả HTTP để kiểm chứng rằng yêu cầu đã được xử lý.
+**Missing `ESTABLISHED` does not prove no connection occurred.** The program sends a small response and closes the socket, so the exchange may be shorter than your tool's sampling interval. Use the log and HTTP response to confirm the request was handled.
 
-### Bước 4 — Tạo thay đổi bộ nhớ có chủ đích
+### Step 4 — Trigger an Intentional Memory Change
 
-Trong trình duyệt, truy cập:
+In the browser, visit:
 
 ~~~text
 http://127.0.0.1:<PORT>/grow
 ~~~
 
-Máy chủ trả về `GROWN` và cấp thêm **8 MiB** khi xử lý yêu cầu `/grow` **lần đầu tiên**. Quan sát lại RSS hoặc WorkingSet64. Vì chương trình tiếp tục giữ tham chiếu `extra_memory`, có cơ sở kỳ vọng bộ nhớ đang cư trú sẽ tăng, nhưng **không có yêu cầu số đo tăng đúng 8 MiB**.
+The server replies `GROWN` and allocates an additional **8 MiB** on the **first** `/grow` request. Check RSS or WorkingSet64 again. Because the program retains a reference via `extra_memory`, resident memory is expected to grow, though **measurements need not increase by exactly 8 MiB**.
 
-Các lần gọi `/grow` tiếp theo **không** tạo thêm 8 MiB, vì biến `extra_memory` đã được gán. Thiết kế này giúp thực hành có giới hạn bộ nhớ và dễ giải thích.
+Subsequent `/grow` calls do **not** allocate another 8 MiB because `extra_memory` is already set. This design keeps memory bounded and easy to explain.
 
-So sánh:
+Compare:
 
 \[
-\Delta M = M_{\text{sau /grow}} - M_{\text{trước /grow}}.
+\Delta M = M_{\text{after /grow}} - M_{\text{before /grow}}.
 \]
 
-Nếu muốn đổi từ byte sang MiB, dùng:
+To convert bytes to MiB:
 
 \[
 M_{\text{MiB}} = \frac{M_{\text{byte}}}{1024^2}.
 \]
 
-Với `rss` hoặc `vsz` từ `ps` thường tính theo **KiB**, đổi sang MiB bằng cách chia `1024`. Không trừ lẫn số đo byte với số đo KiB.
+Since `rss` and `vsz` in `ps` are normally in **KiB**, divide by `1024` to get MiB. Never subtract KiB from bytes directly.
 
-### Bước 5 — Kết thúc và quan sát sự thay đổi
+### Step 5 — Stop and Observe the State Change
 
-Quay lại terminal A rồi nhấn **Ctrl+C**. Vì ứng dụng dùng các khối `with`, luồng chạy bình thường sẽ thoát và các đối tượng tệp/socket được đóng.
+Return to Terminal A and press **Ctrl+C**. Because the app uses `with` blocks, normal exit closes the file and socket objects.
 
-Kiểm tra lại bằng các công cụ cũ:
+Re-run the same observation commands:
 
-- Truy vấn theo PID thường không còn tìm thấy tiến trình đang chạy.
-- Socket `LISTEN` ở `127.0.0.1:<PORT>` không còn do tiến trình đó sở hữu.
-- Tệp log **vẫn có thể tồn tại trên ổ đĩa**, dù handle đã đóng. Đây là khác biệt giữa *tệp tồn tại* và *tệp đang mở*.
-- Có thể còn trạng thái kết nối TCP tạm thời do hệ điều hành duy trì, nhưng đó không có nghĩa tiến trình Python vẫn còn lắng nghe.
+- Querying by PID normally finds no running process.
+- The `LISTEN` socket on `127.0.0.1:<PORT>` is no longer owned by that process.
+- The log file **still exists on disk**, even though the handle is closed. This illustrates the difference between *a file existing* and *a file being open*.
+- Temporary OS-managed TCP states may linger briefly, which does not mean the Python process is still listening.
 
-Chỉ xóa **tệp log đúng đường dẫn mà chương trình in ra** sau khi đã xem xong nếu muốn dọn dữ liệu thực hành. Không xóa toàn bộ thư mục tạm và không kết thúc các tiến trình Python không thuộc bài thực hành.
+Delete **only the exact log file printed by the program** afterward if you want to clean up practice artifacts. Never wipe the entire temp directory or kill unrelated Python processes.
 
-### Mẫu ghi nhận kết quả
+### Personal Observation Log Template
 
-| Quan sát | Ban đầu | Sau khi gọi `/` | Sau `/grow` | Sau khi dừng |
+| Observation | Initial | After `/` | After `/grow` | After Stopping |
 |---|---|---|---|---|
-| Tiến trình PID tồn tại | Có | Có | Có | Thường không |
-| Bộ nhớ cư trú / working set | Mốc ban đầu | Thay đổi nhỏ hoặc không đáng kể | Có thể tăng đáng kể | Không còn số đo tiến trình |
-| Tệp log đang mở | Có | Có | Có | Đóng |
-| Nội dung tệp log | Dòng `START` | Có `REQUEST` | Có thêm `REQUEST` | Các dòng đã ghi vẫn được lưu |
-| TCP `LISTEN` trên cổng demo | Có | Có | Có | Không còn |
-| TCP `ESTABLISHED` | Thường không | Có thể rất ngắn | Có thể rất ngắn | Không còn kết nối ứng dụng đang hoạt động |
+| Process PID exists | Yes | Yes | Yes | Usually no |
+| Resident memory / working set | Baseline | Little or no change | May increase noticeably | No process metric |
+| Log file open | Yes | Yes | Yes | Closed |
+| Log file contents | `START` line | Includes `REQUEST` | Additional `REQUEST` | Written lines remain persisted |
+| TCP `LISTEN` on demo port | Yes | Yes | Yes | Gone |
+| TCP `ESTABLISHED` | Usually no | Possibly fleeting | Possibly fleeting | No active app connections |
 
-Bảng nêu **kỳ vọng**, không phải giá trị đã đo trên máy của bạn. Kết quả cụ thể thay đổi theo hệ điều hành, các ứng dụng khác, thời điểm lấy mẫu và chính sách quản lý tài nguyên.
+This table states **expectations**, not measurements from your machine. Actual numbers vary with OS, background apps, sampling times, and resource management policies.
 
-## 7. Đọc số liệu đúng: ảnh chụp trạng thái và phép đo theo thời gian
+## 7. Interpreting Metrics Properly: Snapshots vs. Time Series
 
-### 7.1. Một lần đo chưa chứng minh được nguyên nhân
+### 7.1. A Single Measurement Does Not Prove Root Cause
 
-Giả sử bạn thấy RSS từ `26 MiB` tăng lên `34 MiB` sau `/grow`. Đây là chứng cứ phù hợp với việc cấp thêm bộ nhớ, nhưng nếu chỉ xem hai con số ấy mà không biết chương trình đã làm gì, ta chưa thể kết luận có “rò rỉ bộ nhớ”.
+Suppose RSS rises from `26 MiB` to `34 MiB` after `/grow`. That evidence is consistent with the extra allocation, yet looking at two numbers without knowing what the program did cannot justify calling it a "memory leak".
 
-**Rò rỉ bộ nhớ (memory leak)** thường được hiểu là bộ nhớ được giữ lại hoặc không được thu hồi khi không còn cần thiết, khiến mức dùng tài nguyên tăng hoặc không trở về mức hợp lý theo vòng đời ứng dụng. Trong bài này, `extra_memory` được **cố tình giữ lại**, nên sự tăng một lần là hành vi dự kiến. Một xu hướng tăng liên tục qua hàng nghìn yêu cầu cần phân tích khác.
+A **memory leak** generally refers to memory retained or unfreed when no longer needed, causing resource consumption to grow or fail to return to expected baselines over the application's lifecycle. Here, `extra_memory` is **intentionally retained**, so a one-time jump is expected behavior. Continuous upward drift across thousands of requests warrants a different investigation.
 
-Tương tự, CPU thấp khi server đợi `accept()` là bình thường; lệnh gọi đang chờ hoạt động mạng, không có nghĩa chương trình đã dừng hay bị treo.
+Likewise, low CPU while the server blocks in `accept()` is normal; the call is waiting on network activity, not hung or dead.
 
-### 7.2. Các bộ đếm không giống nhau giữa nền tảng
+### 7.2. Counters Differ Across Platforms
 
-| Hiện tượng cần xác nhận | Nguồn quan sát | Những điều có thể gây hiểu nhầm |
+| Fact to Verify | Observation Source | Common Sources of Misinterpretation |
 |---|---|---|
-| Tiến trình còn chạy không? | PID, thời gian bắt đầu, trạng thái, log | PID có thể được tái sử dụng sau khi tiến trình thoát |
-| Chương trình đang dùng CPU nhiều? | `top`/Task Manager, biểu đồ trong một khoảng thời gian | CPU time tích lũy và CPU % khác nhau; số CPU logic ảnh hưởng cách báo % |
-| Bộ nhớ có tăng? | RSS hoặc WorkingSet64 theo chuỗi thời gian | Cấp phát, thu hồi trang, bộ nhớ dùng chung và cache làm số đo dao động |
-| Có mở đúng tệp log không? | `lsof`, `/proc/PID/fd`, Resource Monitor | Tên đường dẫn có thể khác, cần quyền phù hợp; tệp còn trên đĩa không nghĩa còn mở |
-| Ứng dụng đang chờ kết nối? | `ss`, `lsof`, `Get-NetTCPConnection` | Cần phân biệt `LISTEN` với `ESTABLISHED` và quan sát đúng PID |
-| Một yêu cầu HTTP có hoàn thành? | Phản hồi từ client, log ứng dụng | Một socket xuất hiện không bảo đảm ứng dụng đã xử lý thành công |
+| Is the process still running? | PID, start time, state, logs | PIDs can be reused after process exit |
+| Is the program using heavy CPU? | `top`/Task Manager, time-window graphs | Cumulative CPU time vs. CPU %; logical CPU count affects % scaling |
+| Is memory growing? | RSS or WorkingSet64 time series | Allocations, page reclamation, shared pages, and caches cause fluctuation |
+| Is the right log file open? | `lsof`, `/proc/PID/fd`, Resource Monitor | Paths may differ, permissions required; file on disk does not imply open |
+| Is the app awaiting connections? | `ss`, `lsof`, `Get-NetTCPConnection` | Distinguish `LISTEN` from `ESTABLISHED` and verify matching PID |
+| Did an HTTP request finish? | Client response, application logs | Seeing a socket does not guarantee the app completed processing |
 
-### 7.3. Tiến trình, luồng và thao tác I/O
+### 7.3. Processes, Threads, and I/O Operations
 
-Một tiến trình đang chạy có thể **không liên tục chiếm CPU**. Trong vòng lặp ứng dụng:
+A running process does **not occupy the CPU continuously**. In the server loop:
 
 ~~~text
-CPU chuẩn bị xử lý
+CPU prepares work
     |
     v
-accept() --chờ yêu cầu mạng--> nhận kết nối
+accept() --waiting for network request--> accepts connection
     |
     v
-recv()   --chờ dữ liệu-------> đọc request
+recv()   --waiting for data-------------> reads request
     |
     v
-ghi log / gửi phản hồi
+writes log / sends response
     |
     v
-quay lại accept()
+loops back to accept()
 ~~~
 
-Khi chờ I/O, luồng thường ở trạng thái ngủ/chờ theo cơ chế lập lịch. Vì vậy, một tiến trình `S` trên Linux hoặc CPU gần 0 trên Windows vẫn có thể đang hoạt động **đúng thiết kế**.
+While waiting on I/O, the thread enters a sleeping/waiting state under the scheduler. Thus a process in state `S` on Linux or near 0 CPU on Windows can be operating **exactly as designed**.
 
-Mặt khác, một ứng dụng có **nhiều luồng** có thể sử dụng nhiều CPU logic. Công cụ khác nhau có quy ước hiển thị CPU % khác nhau; khi so số liệu phải xem chú thích và cách tổng hợp.
+Conversely, a **multithreaded** application can use multiple logical CPUs. Different tools normalize CPU % differently; always check tool documentation and aggregation conventions when comparing numbers.
 
-## 8. Tình huống chẩn đoán lỗi bằng bộ chứng cứ tối thiểu
+## 8. Troubleshooting Scenarios Using Minimum Evidence
 
-### 8.1. Ứng dụng không khởi động được vì “Address already in use”
+### 8.1. Application Fails to Start with "Address already in use"
 
-Giả sử một ứng dụng muốn lắng nghe tại cổng cố định `8080` và báo lỗi trùng địa chỉ.
+Suppose a service wants to bind fixed port `8080` and fails with an address-conflict error.
 
-**Quy trình điều tra:**
+**Investigation steps:**
 
-1. Kiểm tra địa chỉ lắng nghe thực tế: `127.0.0.1:8080` hay `0.0.0.0:8080`, và giao thức TCP hay UDP.
-2. Dùng `ss`, `lsof` hoặc `Get-NetTCPConnection` để tìm socket `LISTEN` trên cổng đó.
-3. Đối chiếu PID và tên tiến trình; kiểm tra đây có phải tiến trình bạn quản lý không.
-4. Nếu đó là một dịch vụ hợp lệ, chọn cổng khác hoặc điều chỉnh cấu hình. Không vội dừng tiến trình chỉ vì nó sở hữu cổng.
+1. Check the exact bind address: `127.0.0.1:8080` vs. `0.0.0.0:8080`, and TCP vs. UDP.
+2. Run `ss`, `lsof`, or `Get-NetTCPConnection` to find the `LISTEN` socket on that port.
+3. Cross-check the PID and process name; verify whether it is a process you manage.
+4. If it is a legitimate service, choose another port or adjust configuration. Do not blindly kill an unknown process merely because it holds the port.
 
-Một cổng đang trong trạng thái `TIME_WAIT` **khác với socket `LISTEN`**. Tùy hệ điều hành và cách ứng dụng thiết lập tùy chọn socket, hậu quả với thao tác bind cũng khác. Nên quan sát trước khi quyết định cách khắc phục.
+A port in `TIME_WAIT` **differs from a `LISTEN` socket**. Depending on OS and socket options, the effect on `bind` differs. Always inspect first before deciding how to resolve.
 
-### 8.2. Ứng dụng “chậm” nhưng CPU thấp
+### 8.2. Application Is "Slow" While CPU Is Low
 
-Nguyên nhân có thể là chờ I/O đĩa, chờ mạng, khóa đồng bộ, dịch vụ phụ thuộc hoặc cơ sở dữ liệu trả lời chậm. CPU thấp chỉ cho biết tiến trình không bận tính toán trong phần lớn khoảng đo; nó **không** chỉ ra chính xác đang chờ việc gì.
+Possible causes include disk I/O waits, network latency, lock contention, slow downstream services, or slow database queries. Low CPU merely indicates the process was not compute-bound during most of the interval; it **does not** identify what it was waiting on.
 
-Hãy kết hợp:
+Combine:
 
-- Trạng thái tiến trình và luồng.
-- Độ trễ request trong log.
-- Hoạt động tệp/đĩa hoặc socket và trạng thái kết nối.
-- Độ trễ của dịch vụ phụ thuộc nếu có dữ liệu quan sát thích hợp.
+- Process and thread states.
+- Request latencies in logs.
+- File/disk activity or socket and connection states.
+- Downstream service latency if appropriate telemetry exists.
 
-Một hệ thống phân tán cần thêm timestamp đồng bộ, mã định danh yêu cầu và thời gian chờ tại từng bước. Việc có kết nối TCP hoạt động không chứng minh dịch vụ từ xa đã xử lý thành công.
+Distributed systems need synchronized timestamps, request IDs, and per-step timings. Having an active TCP connection does not prove the remote service finished handling the request.
 
-### 8.3. Dung lượng bộ nhớ tăng dần
+### 8.3. Memory Usage Steadily Climbs
 
-Theo dõi theo **nhiều thời điểm** và cùng một đơn vị:
+Track across **multiple timestamps** in consistent units:
 
-| Thời điểm | RSS ví dụ |
+| Time | Example RSS |
 |---|---:|
-| 0 phút | 45 MiB |
-| 5 phút | 52 MiB |
-| 10 phút | 66 MiB |
-| 15 phút | 80 MiB |
+| 0 min | 45 MiB |
+| 5 min | 52 MiB |
+| 10 min | 66 MiB |
+| 15 min | 80 MiB |
 
-Nếu xu hướng tiếp diễn, cần hỏi có lưu cache, xử lý dữ liệu lớn, giữ tham chiếu không cần thiết hay rò rỉ tài nguyên không. Chỉ số RSS tăng là **tín hiệu**, chưa phải kết luận. Có thể cần profiler hoặc heap snapshot để xác định đối tượng chiếm bộ nhớ, đồng thời so sánh tải công việc qua các thời điểm.
+If growth persists, investigate caches, large inputs, retained references, or resource leaks. Rising RSS is a **signal**, not a diagnosis. A profiler or heap snapshot may be needed alongside comparing workload volume over time.
 
-## 9. Cách thiết kế một phép đo có thể giải thích được
+## 9. Designing Explainable Measurements
 
-Một phương pháp thực nghiệm đơn giản gồm:
+A simple experimental method:
 
-1. **Nêu giả thuyết.** Ví dụ: “Gọi `/grow` lần đầu sẽ làm bộ nhớ cư trú của tiến trình tăng”.
-2. **Xác định biến kiểm soát.** Dùng cùng PID, cùng ứng dụng, cùng công cụ và cùng đơn vị trong khoảng thử nghiệm ngắn.
-3. **Lấy mốc trước.** Ghi PID, thời điểm, bộ đếm và điều kiện tải.
-4. **Thực hiện một thay đổi.** Gọi `/grow` đúng một lần.
-5. **Đo lại bằng cùng cách.** So giá trị sau vài nhịp lấy mẫu, nếu cần.
-6. **Đối chiếu nhiều nguồn.** Xác nhận HTTP trả `GROWN`, log có dòng request và bộ nhớ biến động phù hợp.
-7. **Nêu giới hạn.** Không kết luận số byte chính xác do khác biệt giữa cấp phát và bộ nhớ vật lý; không gán sự tăng một lần thành memory leak.
+1. **State a hypothesis.** E.g., "Calling `/grow` the first time increases the process's resident memory."
+2. **Identify control variables.** Keep the same PID, application, tool, and unit over a short test window.
+3. **Take a baseline.** Record PID, timestamp, counter values, and load conditions.
+4. **Apply one change.** Call `/grow` exactly once.
+5. **Remeasure the same way.** Compare values over a few sampling ticks if needed.
+6. **Corroborate across sources.** Confirm HTTP returned `GROWN`, the log recorded the request, and memory shifted accordingly.
+7. **State limitations.** Do not claim exact byte equality given allocation vs. physical memory differences; do not label a one-time allocation a memory leak.
 
-Tư duy này liên hệ với **thuật toán và độ phức tạp**: phân tích lý thuyết dự đoán tài nguyên tăng theo kích thước đầu vào, còn đo đạc giúp kiểm tra xem chương trình thực tế có biểu hiện tương ứng không. Ví dụ, thuật toán lưu `n` phần tử thường dùng không gian `O(n)` cho dữ liệu chính, nhưng RSS còn phụ thuộc overhead của runtime, bộ cấp phát và bố trí cấu trúc dữ liệu.
+This connects to **algorithms and complexity**: theory predicts resource growth with input size, while measurement verifies how a concrete program behaves in practice. For example, an `O(n)` structure typically uses `O(n)` space for primary data, while actual RSS also reflects runtime overhead, allocator strategy, and memory layout.
 
-Một phép đo tốt có thể **lặp lại**, có ghi bối cảnh, nêu rõ đơn vị và phân biệt tín hiệu quan sát với diễn giải nguyên nhân.
+Good measurements are **reproducible**, record context, state units explicitly, and separate raw observations from causal interpretation.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “Tệp `observe_app.py` là một tiến trình.” | Tệp là chương trình; mỗi lần chạy tạo một thực thể tiến trình có PID riêng |
-| “CPU 0% tức là ứng dụng đã chết.” | Ứng dụng có thể đang chờ mạng hoặc tệp |
-| “VSZ 2 GiB nghĩa là app chiếm 2 GiB RAM.” | VSZ biểu diễn không gian địa chỉ ảo, khác RSS/working set |
-| “Windows PrivateMemorySize64 và Linux RSS là cùng một số đo.” | Chúng biểu diễn những khái niệm khác nhau; cần biết đơn vị/định nghĩa |
-| “Tệp log vẫn tồn tại nên ứng dụng vẫn đang mở tệp.” | Tệp trên đĩa có thể tồn tại sau khi handle đã đóng |
-| “Một cổng TCP là một kết nối duy nhất.” | Có thể có socket lắng nghe và nhiều kết nối với cùng cổng cục bộ nhưng endpoint từ xa khác nhau |
-| “Không nhìn thấy `ESTABLISHED` tức không hề có request.” | Kết nối có thể diễn ra ngắn hơn chu kỳ lấy mẫu |
-| “TCP `LISTEN` nghĩa là bất kỳ ai trên Internet cũng truy cập được.” | Địa chỉ bind, firewall và cấu hình mạng quyết định phạm vi; `127.0.0.1` chỉ nhận kết nối loopback |
-| “PID tìm thấy là đủ xác định cùng một tiến trình mãi mãi.” | PID có thể tái sử dụng; cần thêm thời điểm khởi chạy khi đối chiếu lâu dài |
-| “Sau `/grow` bộ nhớ tăng thì ứng dụng bị memory leak.” | Trong ví dụ đây là cấp phát và giữ bộ nhớ có chủ đích |
-| “Công cụ không hiện file/socket nghĩa là chúng không có.” | Có thể do quyền truy cập, công cụ, bộ lọc hoặc thời điểm quan sát |
+| "`observe_app.py` is a process." | The file is a program; each run spawns a process instance with its own PID |
+| "0% CPU means the app is dead." | The app may simply be waiting on network or disk I/O |
+| "2 GiB VSZ means the app uses 2 GiB RAM." | VSZ reflects virtual address space, unlike RSS/working set |
+| "Windows PrivateMemorySize64 and Linux RSS are the same metric." | They measure different concepts; check exact definitions and units |
+| "The log file still exists so the app still holds it open." | Files on disk persist after handles are closed |
+| "One TCP port equals one connection." | One listening socket and many connections can share a local port with distinct remote endpoints |
+| "Didn't see `ESTABLISHED`, so no request happened." | The connection may have completed faster than the sampling interval |
+| "TCP `LISTEN` means anyone on the Internet can connect." | Bind address, firewall, and network config govern reachability; `127.0.0.1` accepts loopback only |
+| "Recording the PID identifies the exact process forever." | PIDs can be recycled; record start time for long-term tracking |
+| "Memory grew after `/grow`, so there is a memory leak." | In this example it is an intentional retained allocation |
+| "Tool didn't show the file/socket, so none exists." | May be due to permissions, tool scope, filters, or timing |
 
-## 11. Quyền truy cập, tính riêng tư và an toàn thực hành
+## 11. Permissions, Privacy, and Safe Practice
 
-Công cụ quan sát hệ điều hành có thể tiết lộ **đường dẫn thư mục riêng, tên người dùng, tham số dòng lệnh, tên máy, địa chỉ mạng** và đôi khi dữ liệu nhạy cảm khác. Trong môi trường học hoặc làm việc:
+OS observation tools can expose **private directory paths, usernames, CLI arguments, hostnames, network addresses**, and sometimes sensitive data. In study or work settings:
 
-- Chỉ quan sát tiến trình, tệp và cổng do bạn tạo hoặc được phép kiểm tra.
-- Tránh chia sẻ nguyên văn `CommandLine`, log hay ảnh chụp màn hình nếu chúng có chứa token, mật khẩu, thông tin khách hàng hoặc dữ liệu cá nhân.
-- Không dùng quyền quản trị chỉ để vượt qua giới hạn của máy người khác; thử các công cụ trên tiến trình của chính mình trước.
-- Khi dùng công cụ giám sát có cờ liên quan đến network payload hoặc dump bộ nhớ, cần hiểu dữ liệu được thu thập. Bài này **không yêu cầu** các thao tác ấy.
-- Giữ server demo trên `127.0.0.1`; không tự sửa thành `0.0.0.0` để mở cho cả mạng nếu không có lý do và kiểm soát phù hợp.
-- Không kết thúc tiến trình hệ thống, dịch vụ sản xuất hoặc xóa tệp của chương trình khác để hoàn thành bài thực hành.
+- Inspect only processes, files, and ports you own or are authorized to examine.
+- Avoid sharing raw `CommandLine`, logs, or screenshots containing tokens, passwords, customer data, or PII.
+- Never elevate privileges just to bypass access boundaries on shared machines; test tools on your own processes first.
+- When using monitoring flags that capture network payloads or memory dumps, understand what data is collected. This lesson **requires none** of those operations.
+- Keep the demo server bound to `127.0.0.1`; do not change it to `0.0.0.0` to expose it across the network without proper justification and controls.
+- Never terminate system processes, production services, or delete another program's files to complete an exercise.
 
-Giới hạn của bài là quan sát tài nguyên cấp hệ điều hành. Với lỗi ứng dụng phức tạp, cần thêm **application logs, metrics, tracing, profiler và công cụ kiểm thử** để liên kết mức hệ điều hành với từng hàm, request hoặc giao dịch.
+This lesson is scoped to OS-level resource observation. Complex application bugs require **application logs, metrics, tracing, profilers, and test suites** to link OS metrics back to specific functions, requests, or transactions.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Bài 1 — Phân biệt chương trình và tiến trình.** Mở hai lần `observe_app.py` trong hai terminal riêng. Hãy ghi lại PID, PORT và LOG của từng lần chạy. Vì sao tên chương trình giống nhau mà hai dòng kết quả lại khác?
+**Exercise 1 — Distinguishing Program and Process.** Launch `observe_app.py` twice in two separate terminals. Record PID, PORT, and LOG for each run. Why do the two outputs differ when the filename is the same?
 
-*Gợi ý:* Mỗi thực thể chạy có tài nguyên và bộ định danh riêng. Cổng bằng `0` được hệ điều hành chọn cho mỗi socket.
+*Hint:* Each executing instance receives its own resources and identifiers. Port `0` asks the OS to pick an available port per socket.
 
-**Bài 2 — Dấu hiệu bộ nhớ tăng.** Đo RSS/working set trước và sau khi gọi `/grow`. Gọi `/grow` lần thứ hai và đo tiếp. Vì sao lần đầu có thể tăng còn lần sau có thể không tăng đáng kể?
+**Exercise 2 — Memory Growth Signals.** Measure RSS/working set before and after calling `/grow`. Call `/grow` a second time and measure again. Why can the first call rise while the second shows little or no further growth?
 
-*Gợi ý:* Biến `extra_memory` chỉ được cấp phát một lần; mọi số đo còn có sai khác do chính sách cấp phát của hệ điều hành.
+*Hint:* `extra_memory` is allocated only once; measurements also fluctuate with OS allocation policies.
 
-**Bài 3 — Tệp mở và tệp tồn tại.** Ghi tên tệp log khi ứng dụng đang chạy, dừng ứng dụng, sau đó xem lại tệp. Hãy giải thích vì sao tệp còn nội dung dù tiến trình không còn.
+**Exercise 3 — Open File vs. Existing File.** Note the log filename while running, stop the app, then inspect the file again. Explain why its contents remain even though the process is gone.
 
-*Gợi ý:* Việc đóng descriptor/handle không đồng nghĩa xóa tệp khỏi hệ thống tệp.
+*Hint:* Closing a descriptor/handle does not unlink the file from the filesystem.
 
-**Bài 4 — Kết nối mạng ngắn.** Chạy lệnh quan sát socket vài lần trong lúc gọi `/`. Nếu chỉ thấy `LISTEN` và không thấy `ESTABLISHED`, có thể kết luận request thất bại không?
+**Exercise 4 — Short-Lived Network Connections.** Run socket inspection commands several times while calling `/`. If you see only `LISTEN` and never `ESTABLISHED`, can you conclude the request failed?
 
-*Gợi ý:* So kết quả HTTP và nhật ký với thời điểm lấy mẫu. Kết nối có thể đóng rất nhanh.
+*Hint:* Cross-check HTTP response and log entries against sampling timing. Connections can close very rapidly.
 
-**Bài 5 — Phân tích tình huống vận hành.** Một dịch vụ HTTP vẫn có PID, CPU gần 0%, đang `LISTEN`, nhưng trình duyệt báo chờ quá lâu. Hãy nêu ít nhất ba phép quan sát tiếp theo và loại giả thuyết mà mỗi phép có thể kiểm tra.
+**Exercise 5 — Operational Triage Scenario.** An HTTP service still has a PID, ~0% CPU, and a `LISTEN` socket, yet browsers time out waiting. List at least three follow-up observations and the hypothesis each one tests.
 
-*Gợi ý:* Kiểm tra số kết nối, độ trễ log, trạng thái luồng/chờ I/O, kết nối tới dịch vụ phụ thuộc và giới hạn tài nguyên. Trạng thái `LISTEN` không chứng minh request được xử lý hoàn tất.
+*Hint:* Check connection counts, request latency logs, thread/I/O wait states, downstream connections, and resource limits. `LISTEN` alone does not prove requests are finishing.
 
-### Bảng ghi kết quả cá nhân
+### Personal Observation Table
 
-| Thuộc tính | Giá trị đo được | Thời điểm/công cụ | Nhận xét |
+| Attribute | Measured Value | Timestamp / Tool | Notes |
 |---|---|---|---|
-| PID, PPID, thời gian chạy | … | … | … |
-| CPU, trạng thái | … | … | … |
-| RSS/working set trước `/grow` | … | … | … |
-| RSS/working set sau `/grow` | … | … | … |
-| Tệp log đang mở | … | … | … |
-| TCP `LISTEN` và cổng | … | … | … |
-| Dòng log sau HTTP | … | … | … |
-| Trạng thái sau Ctrl+C | … | … | … |
+| PID, PPID, uptime | … | … | … |
+| CPU, state | … | … | … |
+| RSS / working set before `/grow` | … | … | … |
+| RSS / working set after `/grow` | … | … | … |
+| Open log file | … | … | … |
+| TCP `LISTEN` and port | … | … | … |
+| Log line after HTTP | … | … | … |
+| State after Ctrl+C | … | … | … |
 
-## 13. Liên hệ kiến thức nền tảng
+## 13. Connecting to Foundational Computer Science Concepts
 
-| Khái niệm khoa học máy tính | Điều được nhìn thấy trong thực hành |
+| CS Concept | What Was Observed in Practice |
 |---|---|
-| **Biểu diễn thông tin** | Các bộ đếm CPU, RSS, VSZ, byte, KiB, MiB đều là phép đo cần giải thích đơn vị |
-| **Hệ điều hành** | PID, PPID, luồng, bộ nhớ ảo, descriptor/handle, cơ chế lập lịch và trạng thái chờ I/O |
-| **Cấu trúc dữ liệu** | `bytearray` chiếm bộ nhớ; vùng nhớ cần được cấp phát và truy cập qua địa chỉ |
-| **Thuật toán và độ phức tạp** | Lượng bộ nhớ tăng khi thêm dữ liệu; lý thuyết `O(n)` cần được kiểm chứng trên số đo thực |
-| **Hệ thống tệp** | Tên tệp, đường dẫn, nội dung và descriptor/handle là các khái niệm có quan hệ nhưng khác nhau |
-| **Mạng máy tính** | TCP, địa chỉ loopback, cổng, socket `LISTEN`, kết nối ngắn hạn và HTTP |
-| **Cơ sở dữ liệu và dịch vụ** | Nhật ký, số đo và request là các nguồn chứng cứ giúp phân tích hệ thống hoạt động |
-| **Tư duy tính toán** | Đặt giả thuyết, tách biến, đo trước/sau và rút kết luận có giới hạn |
+| **Information representation** | CPU, RSS, VSZ, bytes, KiB, MiB are measurements requiring explicit unit interpretation |
+| **Operating systems** | PID, PPID, threads, virtual memory, descriptors/handles, scheduling, and I/O wait states |
+| **Data structures** | `bytearray` occupies memory; memory regions are allocated and addressed |
+| **Algorithms & complexity** | Memory grows with allocated data; `O(n)` theory checked against real measurements |
+| **Filesystems** | Filenames, paths, file contents, and descriptors/handles are related yet distinct |
+| **Computer networks** | TCP, loopback address, ports, `LISTEN` sockets, short-lived connections, and HTTP |
+| **Databases & services** | Logs, metrics, and requests form evidence for analyzing system behavior |
+| **Computational thinking** | Formulating hypotheses, isolating variables, measuring before/after, and stating bounded conclusions |
 
-**Kết luận:** Quan sát một ứng dụng là quá trình nối **mã nguồn** với **tài nguyên thật** mà hệ điều hành cấp phát. PID cho biết thực thể đang chạy; bộ đếm CPU và bộ nhớ phản ánh việc sử dụng tài nguyên; tệp và handle cho biết những tài nguyên đang được mở; địa chỉ, cổng và trạng thái socket cho biết ứng dụng tham gia giao tiếp mạng như thế nào. Khi đo đúng tiến trình, đúng thời điểm, đúng đơn vị và đối chiếu nhiều nguồn chứng cứ, bạn có thể chuyển từ cảm giác “ứng dụng có vấn đề” sang một giả thuyết kỹ thuật cụ thể và kiểm chứng được.
+**Conclusion:** Observing an application bridges **source code** and the **actual resources** allocated by the operating system. PID identifies the running instance; CPU and memory counters reflect resource usage; files and handles reveal open resources; addresses, ports, and socket states show how the app participates in networking. By measuring the right process, at the right time, in consistent units, and corroborating across multiple sources, you turn a vague hunch that "something is wrong" into a concrete, testable engineering hypothesis.

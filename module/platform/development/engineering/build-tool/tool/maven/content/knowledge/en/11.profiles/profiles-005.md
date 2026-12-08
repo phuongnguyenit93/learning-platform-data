@@ -1,42 +1,42 @@
-# activeByDefault và ảnh hưởng của các profile khác trong cùng POM
+# activeByDefault and the Impact of Other Profiles in the Same POM
 
-## 1. Vấn đề: vì sao profile “mặc định” đột nhiên không còn hiệu lực?
+## 1. The Problem: Why Does the "Default" Profile Suddenly Lose Effect?
 
-Trong Maven, **build profile** là một tập thay đổi cấu hình chỉ áp dụng khi profile được kích hoạt: properties, dependencies, repositories, plugin configuration, plugin executions, build options... Một cách kích hoạt là viết `<activeByDefault>true</activeByDefault>` trong `<activation>` của profile ở `pom.xml`.
+In Maven, a **build profile** is a set of configuration changes applied only when the profile is activated: properties, dependencies, repositories, plugin configuration, plugin executions, build options, and more. One way to activate a profile is by writing `<activeByDefault>true</activeByDefault>` inside `<activation>` of a profile in `pom.xml`.
 
-Tuy nhiên, `activeByDefault` **không có nghĩa là profile luôn hoạt động**. Maven dùng nó như một cấu hình dự phòng: nếu **không có profile khác được kích hoạt trong cùng POM**, các profile được đánh dấu `activeByDefault=true` có thể hoạt động. Khi **một profile khác trong chính POM đó** được kích hoạt rõ ràng hoặc qua điều kiện, các profile chỉ active-by-default của POM ấy bị **tự động vô hiệu hóa**.
+However, `activeByDefault` **does not mean the profile is always active**. Maven uses it as a fallback configuration: if **no other profile is activated in the same POM**, profiles marked `activeByDefault=true` can take effect. When **another profile in that same POM** is activated explicitly or conditionally, profiles that are only active-by-default in that POM are **automatically deactivated**.
 
-Ví dụ nhóm định nghĩa:
+For example, suppose a team defines:
 
-- `local`: mặc định cho lập trình viên.
-- `ci`: chủ động bật bằng `-Pci` khi chạy pipeline.
-- `cloud`: tự bật khi có CLI property `-Dtarget.env=cloud`.
+- `local`: default for developers.
+- `ci`: explicitly enabled with `-Pci` when running the pipeline.
+- `cloud`: automatically enabled when the CLI property `-Dtarget.env=cloud` is present.
 
-Nếu `local` là active-by-default, Maven có thể xử lý như sau:
+If `local` is active-by-default, Maven can behave as follows:
 
 ~~~text
-Không -P, không trigger khác
-    -> local hoạt động
+No -P, no other trigger
+    -> local is active
 
 -Pci
-    -> ci hoạt động; local tự tắt
+    -> ci is active; local turns off automatically
 
 -Dtarget.env=cloud
-    -> cloud hoạt động; local tự tắt
+    -> cloud is active; local turns off automatically
 
 -Pci -Dtarget.env=cloud
-    -> ci và cloud cùng hoạt động; local tự tắt
+    -> ci and cloud are both active; local turns off automatically
 
 -Plocal,ci
-    -> local được bật tường minh và ci cùng hoạt động
-       (không còn chỉ dựa vào activeByDefault của local)
+    -> local is explicitly enabled and ci is also active
+       (no longer relying solely on local's activeByDefault)
 ~~~
 
-Đây là hành vi quan trọng khi profile `local` đặt một property mà nhóm nghĩ “lúc nào cũng tồn tại”. Khi bật `ci`, property ấy có thể biến mất hoặc quay về giá trị từ POM cơ sở, và build đổi hành vi.
+This behavior is critical when the `local` profile sets a property the team assumes "always exists". When `ci` is enabled, that property can vanish or fall back to the base POM value, changing the build's behavior.
 
-## 2. Cú pháp activeByDefault đúng trong pom.xml
+## 2. Correct activeByDefault Syntax in pom.xml
 
-Một profile được khai báo dưới mục `<profiles>` của POM:
+A profile is declared under `<profiles>` in the POM:
 
 ~~~xml
 <profiles>
@@ -52,22 +52,22 @@ Một profile được khai báo dưới mục `<profiles>` của POM:
 </profiles>
 ~~~
 
-Đây là **mảnh POM**; phải đặt trong phần tử gốc `<project>` của `pom.xml` hợp lệ.
+This is a **POM fragment**; it must be placed inside the root `<project>` element of a valid `pom.xml`.
 
-Giải thích từng mục:
+Explanation of each element:
 
-- `<id>local</id>`: định danh profile, dùng để chọn bằng `-Plocal` hoặc vô hiệu hóa tường minh.
-- `<activation>`: nhóm quy tắc xác định khi nào Maven chọn profile.
-- `<activeByDefault>true</activeByDefault>`: profile là ứng viên mặc định **nếu không có profile khác được kích hoạt trong cùng POM**.
-- `<properties>`: một phần tác động của profile khi đang active. Trong ví dụ, `demo.mode` được gán `local`.
+- `<id>local</id>`: profile identifier, used to select it via `-Plocal` or explicitly deactivate it.
+- `<activation>`: group of rules determining when Maven selects the profile.
+- `<activeByDefault>true</activeByDefault>`: the profile is a default candidate **if no other profile is activated in the same POM**.
+- `<properties>`: part of the profile's effect when active. In this example, `demo.mode` is set to `local`.
 
-Nếu không khai báo `activeByDefault`, giá trị mặc định của cờ này là `false`. Maven không tự kích hoạt profile chỉ vì nó đứng đầu file hoặc có tên `local`/`default`.
+If `activeByDefault` is omitted, its default value is `false`. Maven does not automatically activate a profile just because it appears first in the file or is named `local`/`default`.
 
-**Phân biệt với** `settings.xml`: một profile có thể được kích hoạt bằng danh sách `<activeProfiles>` trong settings, nhưng đó là cách **chủ động kích hoạt**, không phải cùng một ý nghĩa với `activeByDefault` đặt trong POM. Cách giải quyết profile ở các nguồn khác nhau cần xem theo đúng “profile container” và phiên bản Maven.
+**Distinction from `settings.xml`:** a profile can be activated via `<activeProfiles>` in settings, but that is an **explicit activation**, not the same meaning as `activeByDefault` placed in a POM. How profiles from different sources are resolved should be checked according to the exact "profile container" and Maven version.
 
-## 3. Quy tắc cốt lõi: profile khác trong cùng POM sẽ tắt activeByDefault
+## 3. Core Rule: Another Profile in the Same POM Disables activeByDefault
 
-Giả sử chính một POM có ba profile:
+Suppose a single POM contains three profiles:
 
 ~~~xml
 <profiles>
@@ -103,43 +103,43 @@ Giả sử chính một POM có ba profile:
 </profiles>
 ~~~
 
-Đây cũng là một **mảnh POM**, chưa phải `pom.xml` đầy đủ. Có thể suy ra:
+This is also a **POM fragment**, not a complete `pom.xml`. We can deduce:
 
-1. `local` chỉ active-by-default. Nếu không có profile nào khác ở POM này active, Maven dùng nó.
-2. `ci` không có `<activation>`; khi chạy `mvn -Pci ...`, nó được bật **tường minh**.
-3. `cloud` có activation theo property; khi Maven thấy `target.env=cloud` trong nguồn phù hợp (ví dụ CLI `-Dtarget.env=cloud`), profile này tự active.
-4. Khi `ci` hoặc `cloud` active, `local` bị tắt nếu **nó chỉ được bật nhờ activeByDefault**.
-5. Nếu người dùng bật lại `local` bằng `-Plocal`, nó trở thành profile **active tường minh**; có thể cùng tồn tại với `ci` hoặc `cloud`.
-6. Nếu `ci` và `cloud` cùng active, Maven **gộp tác động của cả hai**; không có quy tắc “chỉ chọn duy nhất một profile”.
+1. `local` is only active-by-default. If no other profile in this POM is active, Maven uses it.
+2. `ci` has no `<activation>`; when running `mvn -Pci ...`, it is **explicitly** enabled.
+3. `cloud` has property-based activation; when Maven sees `target.env=cloud` from an appropriate source (such as CLI `-Dtarget.env=cloud`), this profile activates automatically.
+4. When `ci` or `cloud` is active, `local` is turned off if **it was only enabled via activeByDefault**.
+5. If a user re-enables `local` via `-Plocal`, it becomes an **explicitly active** profile and can coexist with `ci` or `cloud`.
+6. If both `ci` and `cloud` are active, Maven **merges the effects of both**; there is no rule saying "pick only one profile".
 
-**Quan trọng: phạm vi “cùng POM”.** Profile ở POM con, POM cha, settings.xml hoặc module khác không mặc nhiên có cùng quan hệ loại trừ với active-by-default profile ở một POM bất kỳ. Hãy phân tích activation tại **POM khai báo profile**, rồi xem effective model kết quả; đừng tưởng mọi profile đang có trong toàn reactor đều thuộc một nhóm độc quyền duy nhất.
+**Important: "same POM" scope.** Profiles in a child POM, parent POM, `settings.xml`, or another module do not inherently have the same mutual-exclusion relationship with an active-by-default profile in any given POM. Analyze activation within the **POM declaring the profile**, then inspect the resulting effective model; do not assume all profiles across the reactor belong to a single mutually exclusive group.
 
-## 4. Bảng tình huống kích hoạt trong cùng một POM
+## 4. Table of Activation Scenarios in the Same POM
 
-Dùng đúng thứ tự ba profile `local`, `ci`, `cloud` ở mục 3, giả sử không có activation bổ sung từ môi trường hay settings.
+Using the exact order of the three profiles `local`, `ci`, `cloud` in Section 3, assuming no additional environment or settings activations:
 
-| Lệnh | Profile có hiệu lực trong POM ví dụ | Lý do |
+| Command | Effective Profiles in Example POM | Reason |
 | --- | --- | --- |
-| `mvn verify` | `local` | Không profile khác active; `local` được chọn mặc định. |
-| `mvn -Pci verify` | `ci` | `ci` được bật tường minh; `local` auto-off. |
-| `mvn -Dtarget.env=cloud verify` | `cloud` | Property kích hoạt `cloud`; `local` auto-off. |
-| `mvn -Pcloud verify` | `cloud` | Chỉ định `cloud` tường minh, không cần trigger property. |
-| `mvn -Pci -Dtarget.env=cloud verify` | `ci` + `cloud` | Hai nguồn activation cùng có hiệu lực; `local` auto-off. |
-| `mvn -Plocal,ci verify` | `local` + `ci` | `local` được bật **tường minh**, không chỉ nhờ default. |
-| `mvn -P=-local verify` | Không profile nào trong ba profile active | Cú pháp tắt `local`; giả sử không có trigger khác. |
-| `mvn -Pci,cloud verify` | `ci` + `cloud` | Kích hoạt hai profile bằng danh sách CSV. |
+| `mvn verify` | `local` | No other profile active; `local` is chosen by default. |
+| `mvn -Pci verify` | `ci` | `ci` is explicitly enabled; `local` auto-offs. |
+| `mvn -Dtarget.env=cloud verify` | `cloud` | Property activates `cloud`; `local` auto-offs. |
+| `mvn -Pcloud verify` | `cloud` | Explicitly specifies `cloud`, no property trigger needed. |
+| `mvn -Pci -Dtarget.env=cloud verify` | `ci` + `cloud` | Both activation sources take effect; `local` auto-offs. |
+| `mvn -Plocal,ci verify` | `local` + `ci` | `local` is **explicitly** enabled, not relying solely on default. |
+| `mvn -P=-local verify` | None of the three profiles active | Syntax to disable `local`; assuming no other triggers. |
+| `mvn -Pci,cloud verify` | `ci` + `cloud` | Activates two profiles via CSV list. |
 
-Ở hàng `-P=-local`, các **properties cơ sở bên ngoài profile** vẫn tồn tại. “Không profile nào active” không có nghĩa Maven mất toàn bộ `pom.xml` hay mất Super POM.
+In the `-P=-local` row, **base properties outside profiles** still exist. "No profile active" does not mean Maven loses the entire `pom.xml` or the Super POM.
 
-Trong thực tế, profile có thể còn được bật bởi `settings.xml`, JDK, hệ điều hành, tệp hoặc property khác; vì thế trạng thái ngoài ví dụ phải được **xác minh bằng công cụ** chứ không đoán từ mỗi lệnh.
+In practice, profiles may also be enabled by `settings.xml`, JDK, OS, files, or other properties; therefore, states outside the example must be **verified with tools** rather than guessed from the command alone.
 
-## 5. Ví dụ hoàn chỉnh chạy được bằng Maven và Java 17
+## 5. Complete Runnable Example Using Maven and Java 17
 
-Ví dụ nhỏ dưới đây cho phép nhìn thấy trực tiếp cách `activeByDefault` bị ảnh hưởng: ba profile thay đổi `demo.mode`; Maven lọc biểu thức trong resource khi build; chương trình Java 17 đọc resource đó và in kết quả.
+The small example below lets you observe directly how `activeByDefault` is affected: three profiles modify `demo.mode`; Maven filters the expression in a resource during the build; a Java 17 program reads that resource and prints the result.
 
-Dự án sử dụng Maven 3.9.x tương thích, JDK 17+, Maven Compiler Plugin và Resources Plugin đã pin phiên bản. Không dùng thư viện Java bên ngoài.
+The project uses compatible Maven 3.9.x, JDK 17+, and pinned versions of the Maven Compiler Plugin and Resources Plugin. No external Java libraries are used.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 maven-profile-default-demo/
@@ -152,7 +152,7 @@ maven-profile-default-demo/
             └── app.properties
 ~~~
 
-### 5.1. pom.xml hoàn chỉnh
+### 5.1. Complete pom.xml
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -226,27 +226,27 @@ maven-profile-default-demo/
 </project>
 ~~~
 
-Trong POM này:
+In this POM:
 
-- `demo.mode=base` nằm ở **model cơ sở**, không thuộc profile nào. Đây là giá trị dự phòng khi `local` không active và chưa có profile khác gán lại.
-- `local` có `activeByDefault=true` và đặt `demo.mode=local` khi được chọn.
-- `ci` chỉ được kích hoạt tường minh bằng `-Pci` hoặc một nguồn activation thích hợp.
-- `cloud` có điều kiện property `target.env=cloud`, không yêu cầu đặt `-Pcloud` nếu điều kiện đã thỏa mãn.
-- Cả ba profile chỉ sửa một property dễ quan sát; không tự thực hiện deploy hoặc truy cập cloud thật.
+- `demo.mode=base` sits in the **base model**, outside any profile. It is the fallback value when `local` is inactive and no other profile reassigns it.
+- `local` has `activeByDefault=true` and sets `demo.mode=local` when selected.
+- `ci` is activated only explicitly via `-Pci` or an applicable activation source.
+- `cloud` has the property condition `target.env=cloud`, requiring no `-Pcloud` when the condition is met.
+- All three profiles modify only a single easy-to-observe property; none actually deploy or access a real cloud.
 
-### 5.2. Resource cần lọc: app.properties
+### 5.2. Resource to Filter: app.properties
 
-Tạo `src/main/resources/app.properties`:
+Create `src/main/resources/app.properties`:
 
 ~~~properties
 mode=${demo.mode}
 ~~~
 
-Maven Resources Plugin với `filtering=true` sẽ thay `${demo.mode}` bằng giá trị mà Maven xác định cho lần build. Đây là **resource filtering tại build time**: chương trình Java đọc file đã được xử lý, không tự tham gia đánh giá profile.
+The Maven Resources Plugin with `filtering=true` replaces `${demo.mode}` with the value Maven determines for the build. This is **build-time resource filtering**: the Java program reads the processed file and does not participate in evaluating profiles.
 
-### 5.3. Java source: ProfileApp.java
+### 5.3. Java Source: ProfileApp.java
 
-Tạo `src/main/java/org/example/ProfileApp.java`:
+Create `src/main/java/org/example/ProfileApp.java`:
 
 ~~~java
 package org.example;
@@ -275,79 +275,79 @@ public final class ProfileApp {
 }
 ~~~
 
-Đây là lớp Java độc lập có `main`, tên package và đường dẫn thư mục khớp nhau; code biên dịch được với Java 17 và không dùng thư viện bên ngoài.
+This is a standalone Java class with `main`, matching package name and directory path; it compiles with Java 17 and uses no external libraries.
 
-### 5.4. Kịch bản A: chỉ có profile mặc định
+### 5.4. Scenario A: Only the Default Profile
 
-Từ thư mục chứa `pom.xml`:
+From the directory containing `pom.xml`:
 
 ~~~bash
 mvn -B -ntp clean package
 java -cp target/classes org.example.ProfileApp
 ~~~
 
-Với môi trường không có activation khác, profile `local` active. **Stdout chính xác của riêng lệnh `java`**:
+In an environment with no other activations, the `local` profile is active. **Exact stdout of just the `java` command**:
 
 ~~~text
 mode=local
 ~~~
 
-Lệnh Maven có log riêng; ví dụ không cố định log của Maven vì nó thay đổi theo phiên bản/plugin/cache.
+The Maven command produces its own logs; the example does not fix Maven logs because they vary by version/plugin/cache.
 
-### 5.5. Kịch bản B: bật profile khác bằng -P
+### 5.5. Scenario B: Enabling Another Profile with -P
 
 ~~~bash
 mvn -B -ntp -Pci clean package
 java -cp target/classes org.example.ProfileApp
 ~~~
 
-`ci` được bật tường minh. `local` chỉ active-by-default nên tự bị tắt. Giá trị `demo.mode` đến từ `ci`; stdout của riêng lệnh Java:
+`ci` is explicitly enabled. Because `local` is only active-by-default, it turns off automatically. `demo.mode` comes from `ci`; stdout of just the Java command:
 
 ~~~text
 mode=ci
 ~~~
 
-### 5.6. Kịch bản C: bật profile khác bằng property
+### 5.6. Scenario C: Enabling Another Profile via Property
 
 ~~~bash
 mvn -B -ntp -Dtarget.env=cloud clean package
 java -cp target/classes org.example.ProfileApp
 ~~~
 
-`target.env=cloud` thỏa điều kiện kích hoạt `cloud`; `local` bị tắt. Stdout của lệnh Java:
+`target.env=cloud` satisfies the activation condition for `cloud`; `local` is turned off. Stdout of the Java command:
 
 ~~~text
 mode=cloud
 ~~~
 
-Lưu ý: property `target.env` dùng để **kích hoạt profile**; nó không tự biến Maven thành công cụ triển khai cloud. Trong ví dụ chỉ có xử lý resource.
+Note: the `target.env` property is used to **activate a profile**; it does not turn Maven into a cloud deployment tool. In this example, only resource processing occurs.
 
-### 5.7. Kịch bản D: tắt local mà không bật profile khác
+### 5.7. Scenario D: Disabling local Without Enabling Another Profile
 
 ~~~bash
 mvn -B -ntp -P=-local clean package
 java -cp target/classes org.example.ProfileApp
 ~~~
 
-Với Maven hỗ trợ cú pháp tắt profile và không có nguồn activation khác, `local` bị loại. Không profile nào trong ba profile cung cấp `demo.mode`; giá trị cơ sở `base` vẫn tồn tại. Stdout của Java:
+With a Maven version supporting profile deactivation syntax and no other activation sources, `local` is excluded. None of the three profiles supplies `demo.mode`; the base value `base` remains in effect. Java stdout:
 
 ~~~text
 mode=base
 ~~~
 
-`-P=-local` là cú pháp vô hiệu hóa profile `local` (dạng có `=` tránh các vấn đề parse khi value bắt đầu bằng dấu trừ). Trên Bash/Zsh cũng có thể dùng tiền tố `!` nhưng phải quote/escape vì có xử lý history; dạng `-P=-local` đơn giản hơn.
+`-P=-local` is the syntax for deactivating the `local` profile (the form with `=` avoids CLI parsing issues when a value starts with a minus sign). On Bash/Zsh, the `!` prefix can also be used but must be quoted/escaped due to history expansion; `-P=-local` is simpler.
 
-**Tại sao phải chạy `clean package` trước mỗi lệnh `java`?** Ứng dụng đọc `target/classes/app.properties` đã được Maven tạo trong lần build. Nếu chỉ thay `-P` mà không build lại, Java có thể vẫn đọc resource của lần chạy trước, dẫn đến kết luận sai về profile.
+**Why must `clean package` be run before each `java` command?** The application reads `target/classes/app.properties` generated by Maven during the build. If you only change `-P` without rebuilding, Java may continue reading the resource from the previous run, leading to wrong conclusions about the profile.
 
-## 6. Quan sát profile đang active: help:active-profiles
+## 6. Observing Active Profiles: help:active-profiles
 
-Không suy đoán profile từ file XML khi có parent POM, `settings.xml` hoặc CI. Maven Help Plugin có goal:
+Do not guess profiles from XML files when parent POMs, `settings.xml`, or CI are involved. The Maven Help Plugin provides the goal:
 
 ~~~bash
 mvn help:active-profiles
 ~~~
 
-Kiểm tra cùng dự án mẫu:
+Test with the same sample project:
 
 ~~~bash
 mvn -Pci help:active-profiles
@@ -356,9 +356,9 @@ mvn -Pci -Dtarget.env=cloud help:active-profiles
 mvn -P=-local help:active-profiles
 ~~~
 
-Khi không có nguồn kích hoạt khác, bạn sẽ thấy lần lượt danh sách tương ứng với `ci`, `cloud`, `ci + cloud`, hoặc không có profile trong ba profile ví dụ. Help Plugin có thể in thêm project, đường dẫn source và log tùy Maven version, nên **không khẳng định toàn bộ stdout cố định**.
+Without other activation sources, you will see lists corresponding to `ci`, `cloud`, `ci + cloud`, or none of the three example profiles respectively. The Help Plugin may print additional project info, source paths, and logs depending on Maven version, so **do not assert fixed entire stdout**.
 
-Để xem một property cụ thể:
+To inspect a specific property:
 
 ~~~bash
 mvn -q -Dexpression=demo.mode -DforceStdout help:evaluate
@@ -366,22 +366,22 @@ mvn -q -Pci -Dexpression=demo.mode -DforceStdout help:evaluate
 mvn -q -Dtarget.env=cloud -Dexpression=demo.mode -DforceStdout help:evaluate
 ~~~
 
-Với cấu hình mẫu, các **giá trị được đánh giá** lần lượt là `local`, `ci`, `cloud`. Đây là một cách nhanh để xác nhận trước khi chạy toàn bộ lifecycle, nhưng plugin vẫn cần được tải và Maven phải resolve được POM.
+With the sample setup, the **evaluated values** are `local`, `ci`, and `cloud` respectively. This is a quick check before running the full lifecycle, though the plugin still needs to be downloaded and Maven must resolve the POM.
 
-Kiểm tra bản model có hiệu lực:
+Inspect the effective model:
 
 ~~~bash
 mvn -Pci help:effective-pom
 mvn -Dtarget.env=cloud help:effective-pom
 ~~~
 
-`help:effective-pom` là công cụ hữu ích để xem properties, plugin executions, repositories và những thay đổi sau khi áp dụng profile. Nó không thay việc chạy test thực tế: profile active chưa bảo đảm mọi plugin goal sẽ thành công.
+`help:effective-pom` is a useful tool to view properties, plugin executions, repositories, and changes after applying profiles. It does not replace running actual tests: an active profile does not guarantee all plugin goals will succeed.
 
-## 7. Khi nhiều profile trong cùng POM cùng active: có phải profile bật sau sẽ thắng?
+## 7. When Multiple Profiles in the Same POM Are Active: Does the Later-Enabled One Win?
 
-**Không thể dùng đơn giản thứ tự người dùng gõ `-P` để xác định thứ tự ưu tiên.** Maven gộp các tác động của nhiều profile active; khi cùng định nghĩa một giá trị scalar như một property và cùng nằm trong một POM, **profile được khai báo sau trong POM có thể ghi đè profile trước** đối với phần tử trùng tên.
+**You cannot simply use the order in which a user types `-P` to determine precedence.** Maven merges the effects of multiple active profiles; when defining the same scalar value such as a property within the same POM, **the profile declared later in the POM can override the earlier one** for colliding elements.
 
-Trong POM mẫu thứ tự khai báo là:
+In the sample POM, the declaration order is:
 
 ~~~text
 1. local
@@ -389,58 +389,58 @@ Trong POM mẫu thứ tự khai báo là:
 3. cloud
 ~~~
 
-Các ví dụ sau giả sử không có `-Ddemo.mode=...` hay nguồn override khác.
+The following examples assume no `-Ddemo.mode=...` or other override sources.
 
-| Cách kích hoạt | Các profile active | Kết quả của demo.mode | Giải thích |
+| Activation Method | Active Profiles | Resulting `demo.mode` | Explanation |
 | --- | --- | --- | --- |
-| `mvn -Pci,cloud ...` | `ci` + `cloud` | `cloud` | Trong POM, `cloud` khai báo sau `ci`. |
-| `mvn -Pcloud,ci ...` | `cloud` + `ci` | `cloud` | Đảo thứ tự CSV của `-P` không đảo thứ tự khai báo POM. |
-| `mvn -Pci -Dtarget.env=cloud ...` | `ci` + `cloud` | `cloud` | `cloud` được kích hoạt bởi property, cùng gán `demo.mode`. |
-| `mvn -Plocal,ci ...` | `local` + `ci` | `ci` | `local` được bật tường minh, nhưng `ci` đứng sau trong POM. |
-| `mvn -Plocal,cloud ...` | `local` + `cloud` | `cloud` | Giá trị trùng của profile đứng sau được áp dụng. |
+| `mvn -Pci,cloud ...` | `ci` + `cloud` | `cloud` | In the POM, `cloud` is declared after `ci`. |
+| `mvn -Pcloud,ci ...` | `cloud` + `ci` | `cloud` | Reversing CSV order in `-P` does not reverse POM declaration order. |
+| `mvn -Pci -Dtarget.env=cloud ...` | `ci` + `cloud` | `cloud` | `cloud` is activated by property and also sets `demo.mode`. |
+| `mvn -Plocal,ci ...` | `local` + `ci` | `ci` | `local` is explicitly enabled, but `ci` appears later in the POM. |
+| `mvn -Plocal,cloud ...` | `local` + `cloud` | `cloud` | The colliding value from the later-declared profile applies. |
 
-Ví dụ chạy:
+Example run:
 
 ~~~bash
 mvn -B -ntp -Pci,cloud clean package
 java -cp target/classes org.example.ProfileApp
 ~~~
 
-Stdout của lệnh Java, khi dùng đúng POM mẫu:
+Stdout of the Java command, using the exact sample POM:
 
 ~~~text
 mode=cloud
 ~~~
 
-**Hạn chế của quy tắc ưu tiên:** không phải mọi thứ là “profile cuối thắng toàn bộ”. Các danh sách dependency, repository, plugin, executions và cấu hình XML có quy tắc **merge** khác nhau. Một profile có thể bổ sung thành phần thay vì thay thế hoàn toàn. Khi thấy mâu thuẫn, dùng `help:effective-pom` và xem goal thật sự chạy.
+**Limitation of the precedence rule:** not everything is "last profile wins everything". Dependency lists, repositories, plugins, executions, and XML configurations have different **merge** rules. One profile may append elements rather than replacing them entirely. When conflicts arise, inspect `help:effective-pom` and observe which goals actually run.
 
-Một trường hợp khác là **nhiều profile cùng `activeByDefault=true` trong cùng POM**. Nếu không có profile khác được kích hoạt, chúng có thể cùng active. Nếu chúng ghi đè cùng tên property, thứ tự trong POM sẽ ảnh hưởng kết quả. Đừng dựa vào tên `default1`/`default2` để cho rằng chỉ có một profile mặc định duy nhất.
+Another case is **multiple profiles with `activeByDefault=true` in the same POM**. If no other profile is activated, they can all be active together. If they override the same property name, their order in the POM affects the outcome. Do not rely on names like `default1`/`default2` to assume only one default profile exists.
 
-## 8. -P và điều kiện activation khác nhau thế nào?
+## 8. How Do -P and Activation Conditions Differ?
 
-Có nhiều cách khiến một profile active:
+There are several ways a profile becomes active:
 
-| Cơ chế | Ví dụ | Điều cần nhớ |
+| Mechanism | Example | Things to Remember |
 | --- | --- | --- |
-| `activeByDefault` | `<activeByDefault>true</activeByDefault>` | Dự phòng khi không có profile khác active trong cùng POM. |
-| CLI `-P` | `mvn -Pci verify` | Kích hoạt profile theo id một cách tường minh. |
-| CLI property | `mvn -Dtarget.env=cloud verify` | Chỉ hoạt động khi profile có `<activation><property>` phù hợp. |
-| `settings.xml` activeProfiles | `<activeProfiles><activeProfile>ci</activeProfile></activeProfiles>` | Kích hoạt profile qua settings và phạm vi id tương ứng. |
-| JDK | `<jdk>[17,)</jdk>` | Điều kiện khớp JDK mà Maven dùng; kiểm tra phiên bản/thứ tự ở tài liệu chính thức. |
-| OS | `<os><family>Windows</family></os>` | Điều kiện phụ thuộc môi trường host. |
-| File | `<file><exists>...` hoặc `<missing>...` | Điều kiện dựa trên trạng thái file tại lúc model được dựng. |
+| `activeByDefault` | `<activeByDefault>true</activeByDefault>` | Fallback when no other profile is active in the same POM. |
+| CLI `-P` | `mvn -Pci verify` | Explicitly activates a profile by id. |
+| CLI property | `mvn -Dtarget.env=cloud verify` | Works only when a profile has a matching `<activation><property>`. |
+| `settings.xml` activeProfiles | `<activeProfiles><activeProfile>ci</activeProfile></activeProfiles>` | Activates a profile via settings and its corresponding id scope. |
+| JDK | `<jdk>[17,)</jdk>` | Matches the JDK used by Maven; check version/order in official docs. |
+| OS | `<os><family>Windows</family></os>` | Condition depends on the host environment. |
+| File | `<file><exists>...` or `<missing>...` | Condition based on file state when the model is built. |
 
-Không phải cứ viết property `target.env` trong `<properties>` của POM thì nó sẽ trở thành điều kiện kích hoạt được Maven 3 dùng ngay: việc kích hoạt profile xảy ra sớm và các giá trị dùng cho activation có giới hạn về nguồn/khả năng interpolation. Trong Maven 3, cách ổn định để minh họa property activation là truyền `-Dtarget.env=cloud` hoặc dùng nguồn system property phù hợp; **Maven 4.1 bổ sung cơ chế cascading activation** giữa các profile trong cùng POM, nên khi dùng phiên bản mới phải đọc tài liệu đúng phiên bản.
+Merely defining a `target.env` property inside `<properties>` of the POM will not make it immediately usable as an activation condition in Maven 3: profile activation happens early, and values used for activation have restrictions on sources and interpolation. In Maven 3, the reliable way to demonstrate property activation is passing `-Dtarget.env=cloud` or using an appropriate system property source; **Maven 4.1 adds cascading activation** between profiles in the same POM, so consult documentation matching your exact version when using newer releases.
 
-Nếu một profile có nhiều điều kiện activation cùng loại hoặc khác loại, cách kết hợp và hỗ trợ còn tùy phiên bản Maven; không tùy tiện ghép nhiều `<property>` vào một profile rồi cho rằng đó là cú pháp Maven hỗ trợ.
+If a profile has multiple activation conditions of the same or different types, combination behavior and support depend on the Maven version; do not arbitrarily stack multiple `<property>` tags into one profile assuming Maven supports that syntax.
 
-**Tác động quan trọng:** `activeByDefault` không phải chiến lược “luôn cộng thêm các thuộc tính chung” cho mọi profile. Khi cần bất biến, hãy đặt cấu hình chung **ngoài `<profiles>`** hoặc trong parent/pluginManagement; dùng profile cho phần biến thiên theo môi trường.
+**Key impact:** `activeByDefault` is not a strategy to "always add common properties" to every profile. When invariants are needed, place shared configuration **outside `<profiles>`** or in parent/pluginManagement; use profiles for environment-varying parts.
 
-## 9. Thiết kế POM tốt: đặt baseline ngoài profile, override trong profile
+## 9. Good POM Design: Put Baseline Outside Profiles, Override Inside Profiles
 
-Đây là mẫu thường dễ bảo trì hơn nếu bạn có cả cấu hình chung lẫn cấu hình riêng theo môi trường.
+This pattern is usually easier to maintain if you have both shared and environment-specific configurations.
 
-**Mẫu dễ gây bất ngờ:**
+**Pattern prone to surprises:**
 
 ~~~xml
 <profiles>
@@ -457,9 +457,9 @@ Nếu một profile có nhiều điều kiện activation cùng loại hoặc kh
 </profiles>
 ~~~
 
-Khi chạy `-Pci` và `ci` là profile khác trong cùng POM, `local` sẽ tự tắt. Nếu `ci` không khai báo lại các thông số cần thiết, build có thể mất cấu hình Java release/encoding mong đợi.
+When running `-Pci` where `ci` is another profile in the same POM, `local` automatically turns off. If `ci` does not redeclare the needed settings, the build can lose the expected Java release/encoding configuration.
 
-**Mẫu an toàn hơn:**
+**Safer pattern:**
 
 ~~~xml
 <properties>
@@ -486,21 +486,21 @@ Khi chạy `-Pci` và `ci` là profile khác trong cùng POM, `local` sẽ tự 
 </profiles>
 ~~~
 
-Đây là **mảnh XML** đặt trong `<project>`; nó là nguyên tắc thiết kế đã áp dụng trong POM hoàn chỉnh ở mục 5.
+This is an **XML fragment** placed inside `<project>`; it is the design principle applied in the complete POM in Section 5.
 
-- Java release và source encoding là **baseline luôn tồn tại trong model**, không phụ thuộc profile mặc định.
-- Profile chỉ đổi `demo.mode`, là dữ liệu có ý nghĩa biến thiên.
-- Khi cả `local` lẫn `ci` không active, `demo.mode=base` vẫn là giá trị hợp lệ.
-- Khi thêm một profile mới, bạn không buộc phải sao chép mọi property chung vào đó.
+- Java release and source encoding are **a baseline always present in the model**, independent of the default profile.
+- Profiles only change `demo.mode`, which is data meant to vary.
+- When neither `local` nor `ci` is active, `demo.mode=base` remains a valid value.
+- When adding a new profile, you are not forced to duplicate every shared property into it.
 
-Với cấu hình quan trọng như code signing, license scan hoặc policy của CI, không nên dựa **duy nhất** vào một profile active-by-default rồi giả định tác vụ luôn chạy. Đặt policy ở cấu hình chung hoặc có bước kiểm tra bắt buộc, tùy yêu cầu dự án.
+For critical configurations like code signing, license scanning, or CI policies, do not rely **solely** on an active-by-default profile assuming the task always runs. Place policies in shared configuration or mandatory check steps depending on project requirements.
 
-## 10. Parent POM, child POM, settings.xml và dự án nhiều module
+## 10. Parent POM, Child POM, settings.xml, and Multi-Module Projects
 
-Quy tắc “cùng POM” càng quan trọng trong một build nhiều module:
+The "same POM" rule becomes even more important in a multi-module build:
 
 ~~~text
-root/pom.xml                <-- POM cha / aggregator
+root/pom.xml                <-- Parent / aggregator POM
 ├── <profiles>
 │   └── parent-default (activeByDefault)
 │
@@ -509,20 +509,20 @@ root/pom.xml                <-- POM cha / aggregator
 │       ├── local (activeByDefault)
 │       └── ci
 │
-└── service/pom.xml         <-- Child POM khác
+└── service/pom.xml         <-- Another Child POM
     └── <profiles>
         └── service-ci
 ~~~
 
-**Inheritance (kế thừa)** và **aggregation (gom reactor)** không đồng nghĩa profile definitions được copy nguyên vẹn từ parent sang child:
+**Inheritance** and **aggregation** do not mean profile definitions are copied intact from parent to child:
 
-- Profile definitions không được kế thừa nguyên khối. **Tác động của các profile đã active** trong parent có thể được kế thừa vào model con.
-- `local` và `ci` khai báo trong `library/pom.xml` tương tác theo quy tắc **cùng POM của library**.
-- `service-ci` của `service/pom.xml` không tự tắt `local` tại `library/pom.xml` chỉ vì cùng một reactor.
-- `parent-default` của `root/pom.xml` cần được đánh giá trong ngữ cảnh parent, không coi activation ở mọi child là một công tắc chung duy nhất.
-- Một profile trong `settings.xml` có phạm vi cấu hình riêng. Đừng mặc định rằng mọi profile settings đang active sẽ tự tắt active-by-default profile ở tất cả POM. Điều cần xác minh là **profile nào thực sự active trong POM chứa default**, cùng với cơ chế activation từ Maven/settings thực tế.
+- Profile definitions are not inherited as monolithic blocks. **The effects of already active profiles** in the parent can be inherited into the child model.
+- `local` and `ci` declared in `library/pom.xml` interact under `library`'s **same POM** rule.
+- `service-ci` in `service/pom.xml` does not automatically disable `local` in `library/pom.xml` just for being in the same reactor.
+- `parent-default` in `root/pom.xml` must be evaluated in the parent context rather than treating activation across all children as a single global switch.
+- A profile in `settings.xml` has its own configuration scope. Do not assume every active settings profile automatically turns off active-by-default profiles in all POMs. What must be verified is **which profiles are actually active in the POM containing the default**, along with actual Maven/settings activation mechanics.
 
-Từ root của reactor, có thể kiểm tra model theo module:
+From the reactor root, you can inspect the model per module:
 
 ~~~bash
 mvn -pl :library help:active-profiles
@@ -530,33 +530,33 @@ mvn -pl :library help:effective-pom
 mvn -pl :service help:active-profiles
 ~~~
 
-Đây là **lệnh minh họa** cho dự án thực sự có module `library`/`service` như sơ đồ; không phải các lệnh sẽ chạy được trong dự án mẫu một module ở mục 5.
+These are **illustrative commands** for an actual project having `library`/`service` modules as in the diagram; they are not commands runnable in the single-module sample project from Section 5.
 
-**Profile cùng id ở nhiều POM** không mặc nhiên là cùng một definition. Khi dùng `-Pci` trong reactor, Maven có thể áp dụng activation theo những nơi có id tương ứng; cần xem log của từng module thay vì kết luận dựa trên một dòng hiển thị chung.
+**Profiles with the same id across multiple POMs** are not automatically the same definition. When using `-Pci` in a reactor, Maven may apply activation wherever matching ids exist; read logs for each module rather than concluding from a single summary line.
 
-## 11. Tắt profile tường minh và lưu ý dấu nháy của shell
+## 11. Explicitly Disabling a Profile and Shell Quoting Notes
 
-Maven cho phép vô hiệu hóa profile bằng tiền tố `!` hoặc `-` trước id. Dạng thuận tiện khi chạy đa shell là:
+Maven allows deactivating a profile with the `!` or `-` prefix before the id. A convenient cross-shell form is:
 
 ~~~bash
 mvn -P=-local help:active-profiles
 ~~~
 
-Với Bash/Zsh, dấu `!` có thể có ý nghĩa history expansion, nên nếu dùng dạng `!local` phải **quote hoặc escape**. Không sao chép bừa lệnh có `!` từ CMD sang Bash.
+In Bash/Zsh, `!` can trigger history expansion, so if you use `!local`, you must **quote or escape** it. Do not blindly copy commands containing `!` from CMD to Bash.
 
-Cú pháp `-P=-local` hữu ích khi:
+The `-P=-local` syntax is useful when:
 
-1. Muốn kiểm tra giá trị POM cơ sở khi không áp dụng default profile.
-2. Cần tắt một profile có activation tự động nhưng vẫn giữ các profile khác.
-3. Muốn thử một tổ hợp profile mà không sửa tệp `pom.xml`.
+1. You want to inspect base POM values without applying the default profile.
+2. You need to disable an automatically activated profile while keeping other profiles.
+3. You want to test a profile combination without editing `pom.xml`.
 
-Nếu bạn muốn **bật lại profile mặc định cùng profile khác**, dùng `-Plocal,ci` như mục 4. Dấu `activeByDefault` chỉ quyết định trạng thái **mặc định**, không cấm explicit activation của chính profile đó.
+If you want to **re-enable the default profile alongside another profile**, use `-Plocal,ci` as in Section 4. The `activeByDefault` flag only controls the **default** state; it does not forbid explicit activation of that profile.
 
-Với Maven 4, việc chọn id profile **không tồn tại** có thể làm build bị từ chối. Tài liệu Maven 4 có cú pháp `?profile-id` để đánh dấu profile tùy chọn. Không sử dụng cú pháp này bừa bãi cho Maven 3 và không coi profile chưa tồn tại là cấu hình đúng.
+With Maven 4, selecting a **nonexistent** profile id may cause the build to be rejected. Maven 4 documentation provides the `?profile-id` syntax to mark an optional profile. Do not use this syntax haphazardly on Maven 3 or treat missing profiles as valid configuration.
 
-## 12. Thực hành CI: chọn profile rõ ràng, không dựa vào mặc định
+## 12. CI Practice: Select Profiles Explicitly Instead of Relying on Defaults
 
-Ví dụ dự án mẫu có Maven Wrapper và JDK 17 trên GitHub Actions:
+Example for a sample project with Maven Wrapper and JDK 17 on GitHub Actions:
 
 ~~~yaml
 name: Verify Maven profiles
@@ -580,90 +580,90 @@ jobs:
         run: ./mvnw -B -ntp -Pci clean verify
 ~~~
 
-Đây là workflow minh họa cho repository đã commit `mvnw`/`mvnw.cmd` và cấu hình Wrapper phù hợp. `setup-java` chọn JDK; Maven Wrapper pin bản Maven. `-Pci` xác định profile cần dùng. Vì `ci` active, `local` active-by-default trong cùng POM không được tính thêm.
+This illustrative workflow assumes the repository has committed `mvnw`/`mvnw.cmd` and an appropriate Wrapper config. `setup-java` selects the JDK; Maven Wrapper pins the Maven version. `-Pci` determines the desired profile. Because `ci` is active, the `local` active-by-default profile in the same POM is not included.
 
-Với property activation:
+With property activation:
 
 ~~~yaml
 - name: Build cloud mode
   run: ./mvnw -B -ntp -Dtarget.env=cloud clean verify
 ~~~
 
-Lệnh trên kích hoạt `cloud` theo cấu hình POM mẫu; nó **không deploy ứng dụng lên cloud**. Việc deploy cần plugin/pipeline phù hợp và thông tin xác thực an toàn.
+This command activates `cloud` per the sample POM; it **does not deploy the application to the cloud**. Deployment requires suitable plugins/pipelines and secure credentials.
 
-Để tránh khác biệt máy phát triển – CI:
+To avoid developer-machine vs. CI discrepancies:
 
-- Ghi rõ profile được chạy trong tài liệu, script và CI.
-- Pin plugin versions trong POM và Maven version qua Wrapper nếu dự án dùng.
-- Tránh đặt giá trị bất biến quan trọng chỉ trong active-by-default profile.
-- Không gắn bí mật vào `-Dpassword=...` vì dễ lọt vào history hoặc CI log.
-- Dùng `help:active-profiles`/`help:effective-pom` khi behavior khác kỳ vọng.
+- Document the profiles executed in docs, scripts, and CI.
+- Pin plugin versions in the POM and Maven version via Wrapper if used by the project.
+- Avoid placing critical invariant values solely in an active-by-default profile.
+- Do not pass secrets via `-Dpassword=...` as they can leak into shell history or CI logs.
+- Use `help:active-profiles`/`help:effective-pom` when behavior differs from expectations.
 
-## 13. Lỗi thường gặp và cách chẩn đoán
+## 13. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| Không bật `-Pci` nhưng `local` chạy bình thường; bật `-Pci` thì Java release thiếu | Java release chỉ đặt trong `local` active-by-default, bị tắt khi `ci` active cùng POM. | Đặt release chung ngoài profiles hoặc bổ sung đúng cấu hình; so effective POM. |
-| `local` mất hiệu lực khi truyền `-Dtarget.env=cloud` | Property kích hoạt profile `cloud` khác cùng POM, khiến `local` auto-off. | Dùng `help:active-profiles` và xem activation của `cloud`. |
-| `-Plocal,ci` khiến cả hai cùng active | `local` đã được chọn tường minh; không còn chỉ phụ thuộc cờ default. | Xem hai profile trong `help:active-profiles`. |
-| `-Pci,cloud` và `-Pcloud,ci` vẫn ra cùng một property | Thứ tự khai báo profile trong POM quan trọng hơn thứ tự CSV của `-P` khi merge tên trùng. | Mở `pom.xml` và `help:effective-pom`. |
-| Có hai profile active-by-default cùng hoạt động | Không có profile khác được kích hoạt trong POM ấy, và cả hai đều đánh dấu default. | Xem danh sách active profiles, kiểm tra cấu hình trùng nhau. |
-| Đổi `settings.xml` nhưng profile trong module khác không như dự đoán | Nguồn profile và phạm vi container khác nhau. | Xem `help:active-profiles` theo module và kích hoạt thật. |
-| Chạy riêng module khác chạy từ root reactor | Parent, settings, profile activation hoặc dependency context khác. | Chạy cùng Maven version, options, JDK và so effective POM. |
-| Đổi `-P` nhưng Java vẫn in mode của lần build cũ | Chưa chạy lại Maven Resources Plugin/`package`. | Chạy `clean package` rồi chạy Java, kiểm tra `target/classes/app.properties`. |
-| Lệnh `-P!local` bị lỗi/biến mất ký tự trên Bash | `!` có thể kích hoạt lịch sử lệnh. | Dùng `-P=-local` hoặc quote/escape đúng shell. |
-| `-Punknown` không hoạt động như mong muốn | Profile id không tồn tại hoặc Maven version khác quy tắc. | Kiểm tra danh sách profile/id; Maven 4 có yêu cầu chặt hơn. |
-| `help:active-profiles` không tải được | Help Plugin chưa được cache hoặc repository lỗi. | Kiểm tra Maven/plugin/repository; không kết luận ngay về activation. |
+| Without `-Pci`, `local` runs fine; with `-Pci`, Java release is missing | Java release was only set in `local` active-by-default, which turned off when `ci` activated in the same POM. | Put shared release outside profiles or add proper config; compare effective POMs. |
+| `local` loses effect when passing `-Dtarget.env=cloud` | Property activates another profile `cloud` in the same POM, causing `local` to auto-off. | Run `help:active-profiles` and check `cloud`'s activation. |
+| `-Plocal,ci` makes both active | `local` was explicitly selected; no longer relying solely on the default flag. | Verify both profiles in `help:active-profiles`. |
+| `-Pci,cloud` and `-Pcloud,ci` yield the same property | Declaration order in the POM outweighs CSV order in `-P` when merging colliding names. | Inspect `pom.xml` and `help:effective-pom`. |
+| Two active-by-default profiles both activate | No other profile is activated in that POM, and both are marked default. | Check active profiles list and inspect overlapping configs. |
+| Changing `settings.xml` does not affect a module's profile as expected | Profile sources and container scopes differ. | Run `help:active-profiles` per module and check real activations. |
+| Running a single module differs from running from the root reactor | Parent, settings, profile activation, or dependency context differs. | Use the same Maven version, options, JDK, and compare effective POMs. |
+| Changed `-P` but Java still prints the previous build's mode | Maven Resources Plugin/`package` was not re-run. | Run `clean package` then run Java; inspect `target/classes/app.properties`. |
+| `-P!local` fails or drops characters in Bash | `!` can trigger shell history expansion. | Use `-P=-local` or proper shell quoting/escaping. |
+| `-Punknown` does not behave as expected | Profile id does not exist or Maven version rules differ. | Check profile/id list; Maven 4 enforces stricter validation. |
+| `help:active-profiles` fails to download | Help Plugin is not cached or repository error occurred. | Check Maven/plugin/repository; do not jump to conclusions about activation. |
 
-Khi điều tra lỗi, đi theo thứ tự: **xác định POM/module chứa profile** → **liệt kê profiles active** → **xác định nguồn kích hoạt** → **đọc effective POM** → **chạy lại build sạch và xem kết quả**. Cách này phân biệt lỗi activation với lỗi merge cấu hình hoặc file `target/` đã cũ.
+When investigating errors, follow this order: **identify the POM/module declaring the profile** → **list active profiles** → **identify activation sources** → **read the effective POM** → **run a clean build and inspect results**. This distinguishes activation issues from configuration merge issues or stale `target/` files.
 
-## 14. Checklist cấu hình activeByDefault an toàn
+## 14. Checklist for Safe activeByDefault Configuration
 
-- [ ] Profile có `<id>` rõ ràng và mục đích sử dụng cụ thể.
-- [ ] `activeByDefault` chỉ dành cho cấu hình dự phòng, không dành cho policy bắt buộc phải chạy mọi nơi.
-- [ ] Các cấu hình bắt buộc như source encoding, Java release hoặc plugin version nền tảng được đặt **ngoài profile mặc định** nếu cần áp dụng cho mọi môi trường.
-- [ ] Mọi profile có thể được kích hoạt trong **cùng POM** đã được xem xét về tác động làm default tắt.
-- [ ] Nếu có nhiều profile ghi cùng property, thứ tự khai báo và kết quả merge đã được kiểm tra.
-- [ ] CI gọi `-P` hoặc điều kiện activation rõ ràng, không phụ thuộc vào trạng thái mặc định mơ hồ.
-- [ ] Dùng `help:active-profiles` và `help:effective-pom` để kiểm tra đúng module/POM.
-- [ ] Kiểm tra lại output hoặc test sau khi thay profile; không dùng dữ liệu `target/` của lần trước để kết luận.
-- [ ] Với parent/child đa module, phân biệt profile definition và tác động kế thừa.
-- [ ] Nếu người dùng cần tắt profile mặc định, kiểm tra lệnh `-P=-profile-id` trong Maven version của dự án.
+- [ ] Profile has a clear `<id>` and concrete purpose.
+- [ ] `activeByDefault` is used only for fallback configuration, not for mandatory policies that must run everywhere.
+- [ ] Mandatory settings like source encoding, Java release, or baseline plugin versions are placed **outside the default profile** if needed across all environments.
+- [ ] Every profile that can be activated in the **same POM** has been reviewed for its effect of disabling the default.
+- [ ] If multiple profiles write the same property, declaration order and merge results have been verified.
+- [ ] CI invokes `-P` or explicit activation conditions rather than relying on ambiguous default state.
+- [ ] `help:active-profiles` and `help:effective-pom` have been checked on the target module/POM.
+- [ ] Outputs or tests are re-verified after changing profiles; never draw conclusions from stale `target/` data.
+- [ ] For multi-module parent/child setups, profile definitions are distinguished from inherited effects.
+- [ ] If users need to disable the default profile, `-P=-profile-id` has been tested on the project's Maven version.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. **`local` có `activeByDefault=true`. Chạy `mvn -Pci verify`, với `ci` cùng POM, `local` có tiếp tục active không?**  
-   Không, nếu `local` chỉ được kích hoạt do cờ default. `ci` active tường minh sẽ làm `local` tự tắt.
+1. **`local` has `activeByDefault=true`. Running `mvn -Pci verify` with `ci` in the same POM, does `local` remain active?**  
+   No, if `local` was only activated by the default flag. Explicitly active `ci` causes `local` to turn off automatically.
 
-2. **Có thể buộc `local` và `ci` cùng active không?**  
-   Có: `mvn -Plocal,ci verify`. Cả hai được chọn tường minh. Khi chúng ghi cùng property, cần áp dụng quy tắc merge, không chỉ nhìn danh sách active.
+2. **Can `local` and `ci` be forced to be active together?**  
+   Yes: `mvn -Plocal,ci verify`. Both are explicitly selected. When they write to the same property, merge rules apply rather than just looking at the active list.
 
-3. **`cloud` được bật khi `-Dtarget.env=cloud`, `local` sẽ ra sao?**  
-   Trong POM mẫu, `cloud` active theo property và `local` active-by-default bị tắt.
+3. **When `cloud` is enabled via `-Dtarget.env=cloud`, what happens to `local`?**  
+   In the sample POM, `cloud` activates by property and `local` (active-by-default) is turned off.
 
-4. **Khi không có profile nào active, những giá trị trong `<properties>` ngoài `<profiles>` có biến mất không?**  
-   Không. Đây là cấu hình cơ sở. Trong ví dụ mục 5, `demo.mode=base` vẫn có hiệu lực.
+4. **When no profile is active, do values in `<properties>` outside `<profiles>` disappear?**  
+   No. That is the base configuration. In the Section 5 example, `demo.mode=base` remains in effect.
 
-5. **`mvn -Pci,cloud` và `mvn -Pcloud,ci` có bắt buộc cho thứ tự ưu tiên ngược nhau không?**  
-   Không. Với các profile trong cùng POM và property trùng tên, thứ tự khai báo trong POM mới là yếu tố quyết định theo quy tắc Maven.
+5. **Do `mvn -Pci,cloud` and `mvn -Pcloud,ci` necessarily give opposite precedence?**  
+   No. For profiles in the same POM with colliding property names, declaration order inside the POM determines precedence under Maven rules.
 
-6. **Chạy `mvn -Ddemo.mode=custom ...` có nhất thiết kích hoạt `ci` hoặc `cloud` không?**  
-   Không. Nó là một user property, nhưng các profile ở POM mẫu chỉ có điều kiện riêng: `cloud` đòi `target.env=cloud`; `ci` đòi active tường minh. Một property khác không tự kích hoạt chúng.
+6. **Does running `mvn -Ddemo.mode=custom ...` necessarily activate `ci` or `cloud`?**  
+   No. It sets a user property, whereas the sample POM profiles have their own conditions: `cloud` requires `target.env=cloud`, and `ci` requires explicit activation. Another property does not activate them.
 
-7. **Vì sao phát sinh khác biệt khi bật một profile ở child, còn default profile nằm ở parent?**  
-   Vì các profile được đánh giá trong container/POM tương ứng; profile definitions không được copy nguyên trạng như một danh sách chung. Cần kiểm tra trạng thái từng POM và tác động kế thừa.
+7. **Why do differences arise when enabling a profile in a child while the default profile lives in the parent?**  
+   Because profiles are evaluated within their respective container/POM; profile definitions are not copied verbatim into a single shared list. Check each POM's state and inherited effects.
 
-8. **Đâu là cách xem trạng thái thật thay vì đoán từ tên profile?**  
-   `mvn help:active-profiles` để biết profile nào active, `mvn help:effective-pom` để biết giá trị model cuối và lệnh build/test để xác nhận hành vi.
+8. **What is the right way to inspect actual state instead of guessing from profile names?**  
+   `mvn help:active-profiles` to see which profiles are active, `mvn help:effective-pom` to inspect final model values, and running build/test commands to confirm behavior.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
-- [Apache Maven — Introduction to Build Profiles](https://maven.apache.org/guides/introduction/introduction-to-profiles.html) — mục *Active by default*, *Explicit profile activation*, *Profile Order* và *Profile Inheritance*.
-- [Apache Maven — Settings Reference](https://maven.apache.org/settings.html) — profile và `<activeProfiles>` trong `settings.xml`.
-- [Apache Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html) — quan hệ POM, parent và aggregation.
-- [Apache Maven Help Plugin — active-profiles](https://maven.apache.org/plugins/maven-help-plugin/active-profiles-mojo.html) — liệt kê các profile đang hoạt động.
-- [Apache Maven Help Plugin — effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html) — kiểm tra model đã áp dụng.
-- [Apache Maven Help Plugin — evaluate](https://maven.apache.org/plugins/maven-help-plugin/evaluate-mojo.html) — xem property sau khi profile được áp dụng.
-- [Apache Maven Resources Plugin — filtering](https://maven.apache.org/plugins/maven-resources-plugin/examples/filter.html) — cơ chế nội suy resource trong ví dụ.
+- [Apache Maven — Introduction to Build Profiles](https://maven.apache.org/guides/introduction/introduction-to-profiles.html) — sections *Active by default*, *Explicit profile activation*, *Profile Order*, and *Profile Inheritance*.
+- [Apache Maven — Settings Reference](https://maven.apache.org/settings.html) — profiles and `<activeProfiles>` in `settings.xml`.
+- [Apache Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html) — POM relationships, parent, and aggregation.
+- [Apache Maven Help Plugin — active-profiles](https://maven.apache.org/plugins/maven-help-plugin/active-profiles-mojo.html) — listing active profiles.
+- [Apache Maven Help Plugin — effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html) — inspecting the applied model.
+- [Apache Maven Help Plugin — evaluate](https://maven.apache.org/plugins/maven-help-plugin/evaluate-mojo.html) — inspecting a property after profiles apply.
+- [Apache Maven Resources Plugin — filtering](https://maven.apache.org/plugins/maven-resources-plugin/examples/filter.html) — resource interpolation mechanism used in the example.
 
-**Ghi nhớ:** `activeByDefault=true` nghĩa là **mặc định khi chưa có profile khác active trong cùng POM**, không phải “luôn bật”. Một profile được kích hoạt bằng `-P` hoặc điều kiện có thể làm default profile của POM ấy tự tắt. Khi nhiều profile cùng active, Maven hợp nhất cấu hình theo quy tắc model và thứ tự khai báo. Hãy đặt các cài đặt quan trọng dùng chung ngoài profiles, và xác minh bằng `help:active-profiles` cùng `help:effective-pom`.
+**Remember:** `activeByDefault=true` means **default when no other profile is active in the same POM**, not "always on". A profile activated via `-P` or a condition can automatically disable that POM's default profile. When multiple profiles are active simultaneously, Maven merges configurations according to model rules and declaration order. Put shared critical settings outside profiles, and verify with `help:active-profiles` and `help:effective-pom`.

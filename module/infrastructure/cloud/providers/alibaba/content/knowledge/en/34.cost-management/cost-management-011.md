@@ -1,52 +1,52 @@
-# Lập TCO và kiểm chứng chi phí trước khi mở rộng hệ thống trên Alibaba Cloud
+# Building TCO and Verifying Costs Before Scaling Up on Alibaba Cloud
 
-## 1. Bối cảnh, mục tiêu và cách học
+## 1. Context, Objectives, and Approach
 
-Trong module `CLOUD_PROVIDERS_ALIBABA`, người học triển khai và vận hành ứng dụng trên **Alibaba Cloud**: tài khoản và phân quyền **RAM**, mạng **VPC**, máy chủ **ECS**, lưu trữ **OSS**, cơ sở dữ liệu **RDS**, container **ACK**, serverless và các luồng tích hợp sự kiện. Khi hệ thống tăng từ vài nghìn lên hàng triệu giao dịch, việc bổ sung ECS hoặc tăng replicas chỉ là một phần của chi phí. Các hóa đơn còn có thể phát sinh từ truyền dữ liệu ra Internet, ALB, NAT, backup, snapshots, log, hoạt động bảo mật, thời gian kỹ sư, cam kết mua tài nguyên và cả chi phí vận hành sự cố.
+In module `CLOUD_PROVIDERS_ALIBABA`, learners deploy and operate applications on **Alibaba Cloud**: accounts and **RAM** permissions, **VPC** networking, **ECS** compute, **OSS** storage, **RDS** databases, **ACK** containers, serverless, and event integration flows. As a system scales from thousands to millions of transactions, adding ECS instances or Pod replicas is only part of the spend. Invoices also reflect Internet egress, ALB, NAT, backups, snapshots, logs, security operations, engineering labor, resource commitments, and incident costs.
 
-**Total Cost of Ownership (TCO)** là tổng chi phí sở hữu, triển khai, vận hành, bảo vệ và kết thúc vòng đời một hệ thống **trong một khoảng thời gian rõ ràng**. TCO trả lời câu hỏi rộng hơn hóa đơn cloud: liệu tăng quy mô có hợp lý với tăng trưởng doanh thu/giá trị nghiệp vụ và các yêu cầu độ tin cậy hay không?
+**Total Cost of Ownership (TCO)** is the comprehensive cost to own, deploy, operate, secure, and retire a system **over a clearly defined horizon**. TCO answers a broader question than the cloud invoice alone: does scaling up align with business revenue/value growth and reliability requirements?
 
-Bài học thuộc chương **Quản lý chi phí**, tập trung vào **“Lập TCO và kiểm chứng chi phí trước khi mở rộng hệ thống”**. Sau bài học, người học có thể:
+This lesson belongs to the **Cost Management** chapter, focusing on **"Building TCO and Verifying Costs Before Scaling Up."** Afterward, learners can:
 
-1. Xác định **phạm vi, kỳ tính, đơn vị tiền tệ, giả định tải và quyền sở hữu chi phí** để không bỏ sót tài nguyên liên quan.
-2. Xây bảng TCO gồm **compute, database, storage, network, backup/DR, security, observability, nhân công, migration và commitments**, phân biệt CapEx/OpEx theo cách hạch toán tổ chức.
-3. Quy đổi RPS, số giao dịch, kích thước payload, retention và autoscaling thành **driver sử dụng (node-hours, GB-month, requests, LCU/CU, GB egress)**.
-4. Lập các kịch bản **baseline, tăng trưởng và đỉnh tải**, tách chi phí cố định, biến đổi và chi phí theo bậc năng lực.
-5. Kiểm chứng dự toán bằng **Alibaba Cloud Expenses and Costs, Bill Details, Cost Analysis, Cost Allocation Tags/Financial Units**, số liệu vận hành thực tế và báo giá theo region.
-6. Tính **unit economics** như USD/1.000 đơn hàng hợp lệ, USD/1 triệu request và chi phí tăng thêm cho mỗi 1.000 giao dịch.
-7. Đặt **budget, cảnh báo, điều kiện go/no-go, cách thu hồi tài nguyên thử nghiệm** và kiểm tra sau mở rộng để tránh chi phí bất ngờ.
+1. Define **scope, time horizon, currency, load assumptions, and cost ownership** so no related resources are overlooked.
+2. Construct a TCO sheet covering **compute, database, storage, network, backup/DR, security, observability, labor, migration, and commitments**, distinguishing CapEx/OpEx per organizational accounting rules.
+3. Translate RPS, transaction counts, payload sizes, retention, and autoscaling into **usage drivers (node-hours, GB-months, requests, LCU/CU, egress GB)**.
+4. Model **baseline, growth, and burst** scenarios while separating fixed, variable, and step-function costs.
+5. Verify estimates against **Alibaba Cloud Expenses and Costs, Bill Details, Cost Analysis, Cost Allocation Tags/Financial Units**, live telemetry, and regional quotes.
+6. Compute **unit economics** such as USD/1,000 valid orders, USD/1 million requests, and marginal cost per 1,000 additional transactions.
+7. Set **budgets, alerts, go/no-go gates, test-resource cleanup plans**, and post-scale verification to avoid surprise bills.
 
-**Tình huống xuyên suốt:** hệ thống Spring Boot `order-platform` phục vụ API trên **ACK**, worker trên ECS, dữ liệu giao dịch tại **ApsaraDB RDS MySQL**, object tại **OSS**, lưu cache ở Redis/Tair, dùng ALB và NAT, log/trace bằng SLS/ARMS và lưu bản backup phục hồi. Nhóm muốn tăng thông lượng từ 30 triệu request/tháng lên 90 triệu request/tháng và cần đề xuất ngân sách, kiểm thử tải, đánh giá SLO và kiểm chứng hóa đơn trước khi mở rộng production.
+**Running scenario:** a Spring Boot system `order-platform` serves APIs on **ACK**, workers on ECS, transactional data in **ApsaraDB RDS MySQL**, objects in **OSS**, caching in Redis/Tair, ALB and NAT networking, logs/traces in SLS/ARMS, and disaster backups. The team aims to scale throughput from 30 million requests/month to 90 million requests/month and must submit a budget proposal, run load tests, verify SLOs, and reconcile bills before scaling production.
 
-> **Quan trọng:** tất cả **đơn giá bằng USD** và các con số TCO trong bài là **số giả lập để dạy cách tính**, không phải giá niêm yết, báo giá hay cam kết từ Alibaba Cloud. Giá thật thay đổi theo region, thời điểm, phiên bản sản phẩm, hình thức thanh toán, thuế, ngoại tệ, coupon và hợp đồng. Không mua gói cam kết hoặc mở rộng production chỉ dựa trên bảng mô phỏng.
+> **Important:** all **USD unit rates** and TCO figures in this lesson are **synthetic numbers for learning calculations**, not Alibaba Cloud list prices, quotes, or commitments. Real prices vary by region, date, product edition, billing method, taxes, FX, coupons, and contracts. Never buy commitments or scale production solely from synthetic tables.
 
-## 2. Phân biệt giá niêm yết, hóa đơn, dự toán và TCO
+## 2. Distinguishing List Price, Bills, Estimates, and TCO
 
-| Khái niệm | Định nghĩa | Ví dụ | Giới hạn |
+| Concept | Definition | Example | Limitations |
 | --- | --- | --- | --- |
-| **List price** | Giá tham chiếu sản phẩm theo region/edition | Đơn giá ECS theo giờ | Có thể khác giá thanh toán thực tế |
-| **Quotation / pricing estimate** | Giá ước tính cho cấu hình/tải giả định | Cấu hình 8 ECS + RDS + ALB | Không đo chính xác usage chưa biết |
-| **Actual billed cost** | Giá trị đã được lập hóa đơn theo kỳ và loại phí | Bill Details của resource thật | Dữ liệu trong kỳ chưa chắc đã final |
-| **Amortized cost** | Phân bổ khoản trả trước/cam kết cho thời gian hoặc tài nguyên sử dụng | Subscription chia 12 tháng để tính unit cost | Khác dòng tiền trả ngay; phương pháp tùy báo cáo |
-| **Marginal cost** | Chi phí phát sinh khi thêm một đơn vị tải/khách hàng | Thêm 1 triệu request/tháng | Không nhất thiết tuyến tính do autoscaling theo bậc |
-| **TCO** | Tổng sở hữu toàn vòng đời gồm cloud và chi phí khác | Cloud + kỹ sư + DR + kiểm thử + migration | Phải công bố phạm vi, tránh vừa tính thật vừa tính giả |
+| **List price** | Reference product rate by region/edition | Hourly ECS rate | Can differ from net payable price |
+| **Quotation / pricing estimate** | Estimated price for assumed specs/load | Config of 8 ECS + RDS + ALB | Does not capture unknown real usage |
+| **Actual billed cost** | Charges billed per period and item | Bill Details of live resources | Intra-month data may not be finalized |
+| **Amortized cost** | Spreading upfront/commitment costs across usage time/resources | 12-month subscription divided monthly for unit cost | Differs from upfront cash flow; method varies by report |
+| **Marginal cost** | Added cost per extra unit of load/customer | Adding 1M requests/month | Non-linear due to step-function autoscaling |
+| **TCO** | Full-lifecycle ownership including cloud and non-cloud costs | Cloud + engineering + DR + testing + migration | Must disclose scope; never mix real and synthetic rates |
 
-Một **hóa đơn ECS rẻ hơn** chưa đủ chứng minh TCO thấp hơn. Ví dụ giảm một ECS có thể làm p99 tăng, tăng lỗi đặt hàng, gây mất doanh thu hoặc vi phạm RTO; chi phí sự cố và vận hành cao hơn mức tiết kiệm. TCO là một **mô hình ra quyết định có giả định**, không phải con số “đúng tuyệt đối”.
+A **lower ECS bill** does not prove lower TCO. Dropping one ECS instance might spike p99 latency, raise order failures, lose revenue, or violate RTO—making incident and operational costs exceed compute savings. TCO is an **assumption-backed decision model**, not an "absolute truth."
 
-### 2.1. Ba góc nhìn tài chính không được trộn
+### 2.1. Three Financial Perspectives Not to Mix
 
-- **Cash flow:** tiền thực trả vào ngày mua subscription, savings plan hoặc resource plan.
-- **Economic cost:** phân bổ chi phí theo kỳ sử dụng, kể cả khoản trả trước/cam kết không dùng hết.
-- **Invoice payable:** số tiền phải thanh toán trên hóa đơn với discount/credit/tax tùy quy định.
+- **Cash flow:** actual cash paid on the day a subscription, savings plan, or resource plan is bought.
+- **Economic cost:** cost attributed across usage periods, including unused portions of prepayments/commitments.
+- **Invoice payable:** net due on the bill after discounts, credits, and taxes per rules.
 
-Một tài nguyên được Savings Plan bù trừ có thể có **pay-as-you-go list cost** dương nhưng khoản phải trả thêm gần bằng 0 ở billing item; **đừng coi tài nguyên đó miễn phí trong TCO** vì commitment đã có chi phí cơ hội hoặc đã được thanh toán.
+A resource offset by a Savings Plan may show positive **pay-as-you-go list cost** while incurring nearly zero incremental line charge; **never treat it as free in TCO**, because the commitment carries cash outlay and opportunity cost.
 
-## 3. Chốt phạm vi và kỳ phân tích trước khi lấy giá
+## 3. Locking Scope and Analysis Horizon Before Gathering Prices
 
-### 3.1. Mẫu phạm vi TCO
+### 3.1. TCO Scope Template
 
 ```yaml
-# Schema lập kế hoạch nội bộ, KHÔNG phải API Alibaba Cloud.
+# Internal planning schema, NOT an Alibaba Cloud API.
 study_id: tco-order-platform-2026
 owner: platform-finops
 business_owner: order-commerce
@@ -72,55 +72,55 @@ exclusion_register:
 approval_roles: [engineering-owner, SRE, security, finance]
 ```
 
-**Kỳ phân tích 36 tháng** phù hợp để đánh giá kiến trúc lâu dài, nhưng phải có bảng **dòng tiền từng tháng** nếu dùng commitment trả trước. Với sản phẩm có mức sử dụng theo giờ, chọn 720 giờ cho **tháng mô phỏng 30 ngày**; khi đối chiếu hóa đơn thật dùng số giờ lịch, múi giờ của billing và billing cycles đúng thực tế.
+A **36-month horizon** suits long-term architecture evaluation, paired with **monthly cash-flow schedules** when using upfront commitments. For hourly products, use 720 hours for a **30-day model month**; when reconciling real bills, use exact calendar hours, billing timezones, and billing cycles.
 
-### 3.2. Chốt ranh giới hệ thống
+### 3.2. Defining System Boundaries
 
-Gồm các thành phần **trực tiếp** phục vụ order-platform và **phần phân bổ** của tài nguyên dùng chung:
+Include both **direct** components of `order-platform` and **allocated shares** of shared resources:
 
-- **Production:** ECS/ACK worker nodes, RDS, OSS, ALB/NAT/EIP, network, log/monitoring, bảo mật.
-- **Non-production:** staging, QA, test, CI builders, dữ liệu thử, environment dùng cho kiểm thử tải.
-- **Resilience:** HA multi-zone, backup, DR region, snapshot, retention và diễn tập.
-- **Dịch vụ chung:** VPC shared NAT, DNS, SLS Project, ARMS, KMS, WAF/Cloud Firewall, cache, queue khi dùng.
-- **People and operations:** kỹ sư on-call, incident response, patching, migration, audit/compliance.
-- **Lifecycle:** triển khai ban đầu, đào tạo, thay đổi kiến trúc, decommission/exit hoặc chi phí chuyển dữ liệu.
+- **Production:** ECS/ACK worker nodes, RDS, OSS, ALB/NAT/EIP, networking, logs/monitoring, security.
+- **Non-production:** staging, QA, test, CI runners, test datasets, load-test environments.
+- **Resilience:** multi-zone HA, backups, DR region, snapshots, retention, and drills.
+- **Shared services:** shared VPC NAT, DNS, SLS projects, ARMS, KMS, WAF/Cloud Firewall, caches, queues where used.
+- **People and operations:** SRE on-call, incident response, patching, migrations, audits/compliance.
+- **Lifecycle:** initial setup, training, architectural refactoring, decommissioning/exit, or data-egress costs.
 
-Không cộng “toàn bộ NAT của tài khoản công ty” vào dự án nếu nhiều hệ thống dùng chung; cần phương pháp **allocate shared cost** theo lưu lượng, node-hours, request hoặc tỉ lệ được phê duyệt. Ngược lại, không bỏ qua toàn bộ shared cost vì “một nhóm khác thanh toán”.
+Never dump "the entire company's NAT Gateway" onto one project when multiple systems share it; **allocate shared costs** by traffic, node-hours, requests, or approved weights. Equally, never zero out shared costs just because "another team pays the bill."
 
-### 3.3. Inventory có thể kiểm toán
+### 3.3. Auditable Inventory
 
-| Cột | Ví dụ | Nguồn xác minh |
+| Column | Example | Verification Source |
 | --- | --- | --- |
-| `account_id / region` | Tài khoản prod, Singapore | Resource Directory, console |
+| `account_id / region` | Prod account, Singapore | Resource Directory, console |
 | `resource_id / type` | ECS `i-...`, OSS bucket, RDS ID | Asset inventory/API |
 | `environment` | production/staging/DR | Tags, account/CMDB |
-| `service_owner` | order-platform | Tag `service`/Cost Center |
+| `service_owner` | order-platform | `service` tag / Cost Center |
 | `billing_owner` | finance-unit-commerce | Financial Units/Cost Allocation |
 | `configuration` | CPU/RAM, disk GiB, class, AZ | ECS/RDS/OSS/ACK details |
 | `billing_method` | Subscription, PAYG, Spot, Savings Plan | Bill Details, Orders |
 | `usage_driver` | instance-hours, GB-month, requests | Billing item + monitoring |
-| `monthly_billed / amortized` | Giá trị được xuất thực tế | Cost Analysis/Cost Details |
-| `shared_allocation_method` | 30% theo egress | Quy tắc cost allocation |
-| `pricing_timestamp` | UTC + region + source | Báo giá/bảng giá tại thời điểm tính |
+| `monthly_billed / amortized` | Exported actual amounts | Cost Analysis/Cost Details |
+| `shared_allocation_method` | 30% by egress | Cost allocation policy |
+| `pricing_timestamp` | UTC + region + source | Quote/pricing sheet at calculation time |
 
-Dùng **physical resource ID** để map bill và actual assets. Chỉ nhìn nhãn display name không đủ, vì resource có thể được đổi tên hoặc tái tạo.
+Key bills and live assets by **physical resource ID**. Display names alone are unreliable because resources can be renamed or recreated.
 
-## 4. Dự báo tải: từ nghiệp vụ sang đơn vị đo tính phí
+## 4. Load Forecasting: From Business Volume to Billable Units
 
-### 4.1. Workload profile phải có nhiều chiều
+### 4.1. Multi-Dimensional Workload Profiles
 
-Chỉ biết “90 triệu request/tháng” không đủ để sizing. Cần tối thiểu:
+Knowing only "90 million requests/month" is insufficient for sizing. Capture at least:
 
-1. **Request mix:** GET read, POST write, upload/download, sync/async.
-2. **Traffic shape:** average RPS, P95/P99 1 phút, hệ số peak, weekend/seasonal campaigns.
-3. **Payload size:** trung bình và p95 request/response, tỉ lệ gzip/CDN/cache.
+1. **Request mix:** GET reads, POST writes, uploads/downloads, sync/async.
+2. **Traffic shape:** average RPS, 1-minute P95/P99, peak factor, weekend/seasonal campaigns.
+3. **Payload size:** average and p95 request/response sizes, gzip/CDN/cache hit rates.
 4. **Service time:** CPU-ms/request, DB queries/request, external calls/request.
-5. **Storage growth:** GB mới/ngày, tỉ lệ versioning, số ngày giữ object/log/backup.
-6. **Concurrency:** arrival rate × latency, connection pools và HTTP keep-alive.
-7. **Resilience:** yêu cầu multi-zone, RTO/RPO, replica tối thiểu và capacity dự phòng.
-8. **Business volume:** số đơn hợp lệ, tỉ lệ chuyển đổi, chi phí/đơn thay vì chỉ API requests.
+5. **Storage growth:** new GB/day, versioning churn, object/log/backup retention days.
+6. **Concurrency:** arrival rate × latency, connection pools, HTTP keep-alive.
+7. **Resilience:** multi-zone mandates, RTO/RPO, min replicas, failover capacity.
+8. **Business volume:** valid orders, conversion rates, cost/order rather than raw API hits alone.
 
-### 4.2. Các công thức cơ sở
+### 4.2. Baseline Conversion Formulas
 
 ```text
 request_per_month = avg_rps × seconds_per_day × days_per_month
@@ -128,8 +128,8 @@ request_per_month = avg_rps × seconds_per_day × days_per_month
 avg_rps = request_per_month / (30 × 86,400)
 
 peak_rps = avg_rps × peak_factor
-# Không đồng nghĩa peak CPU = avg CPU × peak_factor;
-# còn phụ thuộc request mix và xử lý bất đồng bộ.
+# Does NOT mean peak CPU = avg CPU × peak_factor;
+# depends on request mix and async processing.
 
 internet_egress_GiB =
     total_response_bytes_to_internet / 2^30
@@ -147,62 +147,62 @@ total_BOM_cost =
     SUM(resource_usage_quantity × unit_price_in_matching_units)
 ```
 
-Cần phân biệt **GB (10^9 bytes)** và **GiB (2^30 bytes)**; tài liệu sản phẩm có thể dùng các hệ đơn vị khác nhau. Dùng **đơn vị ghi trên billing item** thay vì tự nhân đôi. Ví dụ thành phần network có thể tính byte egress, LCU/CU theo công thức riêng và phí EIP; việc cùng lưu lượng tham gia nhiều **phí khác loại** không phải lập hóa đơn trùng, nhưng không tự tính **hai lần cùng một phí egress**.
+Distinguish **GB (10^9 bytes)** from **GiB (2^30 bytes)**; product docs may use either convention. Use the **exact unit printed on each billing item** instead of guessing. Networking can bill egress bytes, LCU/CU per separate formulas, and EIP fees; the same traffic crossing multiple **distinct charge types** is not duplicate billing, yet never double-count **the exact same egress charge**.
 
-### 4.3. Ví dụ quy đổi tải
+### 4.3. Load Conversion Example
 
-Giả định có **30.000.000 API requests/tháng**, 30 ngày:
+Assume **30,000,000 API requests/month** over 30 days:
 
 ```text
 average RPS = 30,000,000 / 2,592,000 ≈ 11.57 RPS
 
-peak_factor = 12  =>  peak RPS giả định ≈ 139 RPS
+peak_factor = 12  =>  hypothetical peak RPS ≈ 139 RPS
 
-response trung bình = 20 KiB / request
+average response = 20 KiB / request
 uncompressed outbound ≈
   30,000,000 × 20 × 1,024 / 1,073,741,824
-  ≈ 572.2 GiB/tháng
+  ≈ 572.2 GiB/month
 
-Nếu CDN cache 40% payload và gzip giảm thêm 30%
-trên phần còn lại, egress tại origin chỉ là một ước lượng
-cần đo với distribution/headers thực tế, không nhân hệ số
-một cách máy móc cho mọi request.
+If CDN caches 40% of payload and gzip trims another 30%
+of the remainder, origin egress is only an estimate requiring
+measurement of real distributions/headers—never multiply
+factors mechanically across all requests.
 ```
 
-Khi tăng lên 90 triệu request/tháng, **không được** mặc định số node, lượng data egress hoặc số DB queries tăng chính xác 3 lần: cache hit, batch processing, HPA thresholds, SQL plans và connection pooling có thể làm đường chi phí **phi tuyến**.
+When scaling to 90 million requests/month, **never** assume node counts, egress bytes, or DB queries triple linearly: cache hits, batching, HPA thresholds, SQL plans, and connection pooling make cost curves **non-linear**.
 
-## 5. Bản đồ các mục tính phí Alibaba Cloud cần đưa vào TCO
+## 5. Map of Alibaba Cloud Cost Components to Include in TCO
 
-### 5.1. Compute: ECS và ACK
+### 5.1. Compute: ECS and ACK
 
-| Thành phần | Driver tính phí | Chi phí thường quên |
+| Component | Cost Driver | Frequently Forgotten Costs |
 | --- | --- | --- |
-| **ECS compute** | Instance family/type, region, usage duration, billing method | CPU/RAM idle vẫn có phí khi instance đang tồn tại và billable |
-| **ECS system/data disk** | ESSD/disk type, capacity, performance tier, snapshots | Storage có thể còn tính phí khi compute đã stop tùy cấu hình |
-| **EIP/public traffic** | Bandwidth hoặc traffic tùy loại thanh toán | Cross-zone/Internet egress, phí EIP không biến mất vì có NAT |
-| **ACK managed cluster** | Cluster management fee với loại cluster tính phí | Managed Pro cluster fee **ngoài** ECS worker nodes |
-| **ACK node pools** | ECS nodes/node-hours, disk/storage | Overprovisioning, cluster autoscaler maxNodes, daemonsets |
-| **ACK dedicated cluster** | Master/control-plane ECS do người dùng quản lý và worker ECS | Managed Pro và dedicated có cấu trúc chi phí khác |
-| **Container images** | ACR edition, image storage/pull và tính năng bổ sung | Scan/replication/traffic cross-region |
-| **Elastic Container Instance/ECI** nếu dùng | Pod/container resource và usage | Khác bài toán pricing với ECS node pool |
+| **ECS compute** | Instance family/type, region, duration, billing method | Idle CPU/RAM still bills while instance stays running/billable |
+| **ECS system/data disks** | ESSD/disk type, capacity, performance tier, snapshots | Storage can continue billing when compute stops |
+| **EIP/public traffic** | Bandwidth or traffic by payment mode | Cross-zone/Internet egress; EIP fees persist behind NAT |
+| **ACK managed cluster** | Cluster management fee for billable cluster types | Managed Pro cluster fee sits **on top of** ECS workers |
+| **ACK node pools** | ECS nodes/node-hours, disks/storage | Over-provisioning, cluster autoscaler `maxNodes`, DaemonSets |
+| **ACK dedicated cluster** | Customer-managed master/control-plane ECS + worker ECS | Dedicated differs structurally from managed Pro |
+| **Container images** | ACR edition, storage/pulls, add-ons | Scanning, replication, cross-region transfer |
+| **Elastic Container Instance (ECI)** if used | Pod/container specs and runtime | Different pricing model from ECS node pools |
 
-Theo tài liệu ACK 2026, **ACK managed Pro** có **cluster management fee** bên cạnh cloud resources; managed Basic và dedicated có cách tính khác. Đừng đưa cùng một phí cluster management vào tất cả editions. Với ACK dedicated, compute control plane có thể là ECS của khách hàng. Phải đọc bill đúng **cluster type** đang chạy.
+Per 2026 ACK docs, **ACK managed Pro** charges a **cluster management fee** alongside cloud resources; managed Basic and dedicated differ. Never plug identical management fees into every edition. For ACK dedicated, control-plane compute may be customer ECS instances. Match bills to your exact **cluster type**.
 
-### 5.2. Cơ sở dữ liệu và cache
+### 5.2. Databases and Caches
 
-| Thành phần | Driver | Lưu ý về TCO |
+| Component | Driver | TCO Caveats |
 | --- | --- | --- |
-| **RDS MySQL** | Instance compute/storage, billing method, HA/replicas | Read-only instances và database proxy có thể tính phí riêng |
-| **RDS backup** | Backup storage vượt quota, log retention, cross-region backup | RPO nhỏ thường kéo theo log/retention dài và nhu cầu DR |
-| **SQL Audit/Explorer/monitoring** | Tính năng/tần suất theo edition | Bật audit không miễn phí trong mọi lựa chọn |
-| **Tair/Redis** | Instance tier/capacity/traffic theo sản phẩm | Cache rẻ hơn DB chưa chắc nếu cache quá lớn hoặc thấp hit ratio |
-| **Queue/Event service** | Publish/consume requests, messages, storage, throughput/edition | Retry/DLQ và retention khi lỗi kéo dài |
+| **RDS MySQL** | Instance compute/storage, billing method, HA/replicas | Read-only replicas and database proxies may bill separately |
+| **RDS backups** | Over-quota backup storage, log retention, cross-region backups | Tight RPO implies longer logs/retention and DR costs |
+| **SQL Audit/Explorer/monitoring** | Features/frequency by edition | Auditing is not free across all options |
+| **Tair/Redis** | Instance tier/capacity/traffic by product | Cache may not beat DB cost if oversized or hit ratio is low |
+| **Queue/Event service** | Publish/consume requests, messages, storage, throughput/edition | Retries/DLQs and retention during prolonged outages |
 
-**Không cắt backup hoặc HA chỉ để đạt ngân sách** khi RPO/RTO và chính sách bảo vệ dữ liệu yêu cầu. Phải báo rõ sự đánh đổi về độ tin cậy và rủi ro doanh thu.
+**Never slash backups or HA just to fit a budget** when RPO/RTO and data-protection policies require them. Report reliability trade-offs and revenue risk explicitly.
 
-### 5.3. OSS và vòng đời dữ liệu
+### 5.3. OSS and Data Lifecycle
 
-OSS có nhiều thành phần phí: **storage duration**, requests (PUT/GET/LIST theo quy tắc), **Internet outbound traffic**, retrieval/early deletion của một số storage classes, transfer acceleration, image processing, replication và tính năng gia tăng. Ghi theo:
+OSS includes multiple charge components: **storage duration**, requests (PUT/GET/LIST per rules), **Internet outbound traffic**, retrieval/early-deletion on colder classes, transfer acceleration, image processing, replication, and value-added features. Model as:
 
 ```text
 OSS_monthly_cost =
@@ -213,32 +213,32 @@ OSS_monthly_cost =
   + replication_and_value_added_services
 ```
 
-Object Versioning tăng lượng dữ liệu của **noncurrent versions**; lifecycle policy cần kiểm tra minimum storage duration của các class lưu trữ lạnh. Tính chi phí **truy xuất và thời gian khôi phục** trước khi chuyển toàn bộ hóa đơn đang cần đọc nhanh sang class rẻ hơn.
+Object Versioning grows **noncurrent version** volume; lifecycle policies must respect minimum durations on cold classes. Budget **retrieval fees and restore times** before shifting frequently accessed invoices to cheaper classes.
 
-### 5.4. ALB, NAT Gateway, mạng
+### 5.4. ALB, NAT Gateway, and Networking
 
-- **ALB:** gồm **instance fee**, **Load Balancer Capacity Unit (LCU) fee** và phí Internet data transfer cho ALB public thông qua EIP theo cấu hình. LCU theo các chiều **new connections, concurrent connections, processed bytes, rule evaluations**; không suy LCU chỉ từ request count.
-- **NAT Gateway:** có **instance fee + Capacity Unit (CU) fee**, Internet NAT Gateway còn dùng EIP với billing riêng. Công thức CU và mức tính có thể thay đổi theo thời điểm; kiểm tra tài liệu NAT chính thức mới nhất.
-- **EIP và Internet traffic:** giá phụ thuộc vùng, billed bandwidth/traffic, kết nối và network path.
-- **Inter-region/cross-zone:** chi phí network/replication/transfer có thể tăng khi dùng DR, đa vùng hoặc gửi data giữa các sản phẩm.
-- **CDN/WAF/Cloud Firewall/DDoS:** là chi phí bảo mật, truyền dữ liệu và license riêng theo thiết kế.
+- **ALB:** **instance fee**, **Load Balancer Capacity Unit (LCU) fee**, and EIP Internet data transfer for public ALBs. LCU evaluates **new connections, concurrent connections, processed bytes, and rule evaluations**—never derive LCU from request count alone.
+- **NAT Gateway:** **instance fee + Capacity Unit (CU) fee**, plus separately billed EIPs on Internet NAT Gateways. CU formulas and rates evolve over time; check current official NAT docs.
+- **EIP and Internet traffic:** rates vary by region, bandwidth/traffic mode, bindings, and network paths.
+- **Inter-region/cross-zone:** network/replication/transfer fees rise with DR, multi-region designs, or cross-product transfers.
+- **CDN/WAF/Cloud Firewall/DDoS:** separate security, delivery, and licensing costs per design.
 
-**Không cộng dồn “GB traffic × 3 đơn giá” mà chưa xem đường đi gói tin.** Vẽ tuyến `Client → ALB → ACK → NAT/OSS/RDS` và đánh dấu **phần nào tạo phí nào**, sản phẩm nào lập hóa đơn.
+**Never multiply "traffic GB × 3 rates" without tracing packet paths.** Draw `Client → ALB → ACK → NAT/OSS/RDS` and mark **which hop generates which fee under which product**.
 
-### 5.5. Observability, security, DR và vận hành
+### 5.5. Observability, Security, DR, and Operations
 
-- **SLS:** ingestion, index, storage, log retention, query/transfer theo edition/chế độ; volume log tăng theo request.
-- **ARMS/CloudMonitor:** tracing, APM, alerts, dashboards/paid features nếu kích hoạt; sampling giảm data không có nghĩa giảm nhu cầu quan sát quan trọng.
-- **Security Center/KMS/WAF:** protection edition, keys/API requests, audit và tính năng bảo vệ dữ liệu.
-- **Snapshots/Cloud Backup/DR:** backup storage, cross-region replication, restore drills và warm standby.
-- **CI/CD:** build minutes, test/staging clusters, image registry, runners, artifacts.
-- **Human operations:** trực SRE, cập nhật Kubernetes/OS, điều tra sự cố, audit, đào tạo, chuyển đổi kiến trúc.
+- **SLS:** ingestion, indexing, storage, retention, queries/transfers per edition/mode; log volume grows with requests.
+- **ARMS/CloudMonitor:** tracing, APM, alerts, dashboards/paid features if enabled; cutting sampling saves money without eliminating essential visibility.
+- **Security Center/KMS/WAF:** edition tiers, keys/API calls, audits, data protection.
+- **Snapshots/Cloud Backup/DR:** backup storage, cross-region replication, restore drills, warm standby.
+- **CI/CD:** build minutes, test/staging clusters, image registries, runners, artifacts.
+- **Human operations:** SRE on-call, Kubernetes/OS patching, incident response, audits, training, refactoring.
 
-Nếu nhiều sản phẩm có phí đặc thù theo quota/edition, ghi **hạng mục kiểm chứng** thay vì tự đoán đơn giá.
+Where edition/quota rates are unverified, mark **to be verified** rather than guessing prices.
 
-## 6. Công thức TCO toàn vòng đời
+## 6. Full-Lifecycle TCO Formula
 
-### 6.1. Tách chi phí một lần và chi phí định kỳ
+### 6.1. Separating One-Time and Recurring Costs
 
 ```text
 TCO(horizon_months) =
@@ -263,42 +263,42 @@ cloud_component_monthly =
   + attributable_shared_cost
 ```
 
-**Không nhân đôi khoản trả trước:** nếu bảng tháng đã có amortized commitment, đừng cộng thêm toàn bộ subscription upfront vào TCO kinh tế. Dòng tiền cần một bảng riêng ghi **khi nào chi ra tiền**. Cũng không cộng đồng thời chi phí “ECS PAYG list price” và “giá được Savings Plan bù” cho cùng node-hours.
+**Avoid double-counting prepayments:** if the monthly table amortizes commitments, do not add the full upfront subscription again into economic TCO. Track **when cash leaves the bank** in a separate cash-flow schedule. Likewise, never sum "ECS PAYG list price" and "Savings Plan offset price" for the same node-hours.
 
-### 6.2. CapEx/OpEx và nhân công
+### 6.2. CapEx/OpEx and Labor
 
-Trong báo cáo quản trị:
+In management reporting:
 
-- Chi phí cloud vận hành định kỳ thường được theo dõi như **OpEx**, nhưng cách phân loại kế toán phải theo chuẩn và chính sách tổ chức.
-- Chi phí migration/thiết lập, license trả trước, nhân công xây dựng ban đầu có thể được hạch toán khác nhau.
-- Đối với TCO ra quyết định, **giá trị thời gian kỹ sư** cần được tính kể cả khi không có hóa đơn nhà cung cấp riêng.
+- Ongoing cloud consumption is commonly tracked as **OpEx**, though accounting classification must follow corporate standards.
+- Migration/setup, prepaid licenses, and initial build engineering may be capitalized or expensed differently.
+- For decision TCO, include **engineering time value** even though no cloud vendor invoice arrives for it.
 
-Ví dụ: 0,25 FTE platform/SRE × cost fully loaded USD 4.000/FTE/tháng = **USD 1.000/tháng** chi phí nhân công phân bổ, *chỉ là ví dụ*. Không cộng toàn bộ lương team cho mọi ứng dụng nếu người đó vận hành nhiều dịch vụ.
+Example: 0.25 FTE platform/SRE × fully loaded USD 4,000/FTE/month = **USD 1,000/month** allocated labor (*illustrative only*). Never allocate 100% of a shared team's salaries to one app when they support many services.
 
-### 6.3. Chi phí dự phòng và rủi ro
+### 6.3. Contingency Reserves and Risk
 
-Một **contingency reserve** có thể được đặt, ví dụ 10–15% phần chi phí chưa chắc chắn, nhưng phải ghi rõ khoản nào được áp dụng. Không dùng phần trăm tùy tiện như “giá Alibaba Cloud”. Phần dự phòng **không thay** kế hoạch DR, SLO, security control hoặc đàm phán hợp đồng.
+A **contingency reserve** (e.g., 10–15% on uncertain items) may be added with explicit scope. Never label arbitrary percentages as "Alibaba Cloud pricing." Reserves **do not replace** DR plans, SLOs, security controls, or contract negotiation.
 
-Tách hai biến khác nhau:
+Keep two variables separate:
 
-1. **Expected service cost:** dự toán vận hành theo giá và driver.
-2. **Expected loss/risk exposure:** xác suất × hậu quả của sự cố, với bất định lớn, phục vụ so sánh phương án.
+1. **Expected service cost:** operational estimate based on rates and drivers.
+2. **Expected loss/risk exposure:** probability × outage consequence (higher uncertainty), used to compare architectures.
 
-Không “bù” việc thiếu backup/HA bằng một dòng contingency rồi cho rằng hai kiến trúc có cùng mức độ an toàn.
+Never "compensate" for missing backups/HA with a contingency line and claim two architectures carry equal safety.
 
-## 7. Ví dụ tính TCO theo ba kịch bản
+## 7. Three-Scenario TCO Calculation Example
 
-### 7.1. Giả định duy nhất cho bài tập
+### 7.1. Single Set of Exercise Assumptions
 
-**Tất cả giá dưới đây là giả định, không phải giá Alibaba Cloud:**
+**All rates below are hypothetical, not Alibaba Cloud prices:**
 
-- Một node ECS được quy đổi **USD 80/720 node-hours** trong tháng mô phỏng (giả lập gồm compute, chưa tách hết disk).
-- **Baseline:** 4 nodes chạy 720 giờ; **30 triệu requests/tháng**.
-- **Growth:** 8 nodes chạy 720 giờ; **90 triệu requests/tháng**.
-- **Burst:** 4 nodes chạy cả tháng + **8 nodes bổ sung chạy 6 giờ/ngày × 30 ngày**; **60 triệu requests/tháng**.
-- Các khoản RDS, OSS, ALB/NAT, Internet egress, monitoring, backup và people là **định mức giả lập từng kịch bản**, không phải hàm giá chính thức.
-- Một ACK managed Pro cluster giả lập có khoản cluster management **USD 70/tháng**. Mục đích chỉ để thể hiện đây là **dòng phí riêng**, không ám chỉ mức niêm yết.
-- Đơn giá đã quy đổi theo cùng tiền tệ USD, **chưa tính thuế, không có voucher/commitment** trong bảng mô phỏng.
+- One ECS node converts to **USD 80/720 node-hours** in the model month (synthetic compute bundle, disks not fully broken out).
+- **Baseline:** 4 nodes × 720 hours; **30 million requests/month**.
+- **Growth:** 8 nodes × 720 hours; **90 million requests/month**.
+- **Burst:** 4 nodes full-month + **8 extra nodes × 6 hours/day × 30 days**; **60 million requests/month**.
+- RDS, OSS, ALB/NAT, Internet egress, monitoring, backups, and labor use **synthetic scenario allocations**, not official pricing functions.
+- One hypothetical ACK managed Pro cluster carries **USD 70/month** cluster management solely to show it as a **separate line**, implying no list price.
+- All rates normalized to USD, **excluding taxes, vouchers, and commitments**.
 
 ```text
 Compute baseline = 4 × 720 × (80/720) = USD 320
@@ -310,11 +310,11 @@ Compute burst    = (4×720 + 8×6×30) × (80/720)
                  = USD 480
 ```
 
-### 7.2. Bảng chi phí tháng giả lập
+### 7.2. Synthetic Monthly Cost Table
 
-| Hạng mục (USD/tháng, **giả định**) | Baseline 30M req | Growth 90M req | Burst 60M req |
+| Line Item (USD/month, **hypothetical**) | Baseline 30M req | Growth 90M req | Burst 60M req |
 | --- | ---: | ---: | ---: |
-| ECS/ACK nodes theo node-hours | 320 | 640 | 480 |
+| ECS/ACK nodes by node-hours | 320 | 640 | 480 |
 | ACK cluster management | 70 | 70 | 70 |
 | RDS/cache | 300 | 450 | 300 |
 | OSS + storage/requests | 100 | 150 | 130 |
@@ -323,59 +323,59 @@ Compute burst    = (4×720 + 8×6×30) × (80/720)
 | SLS/ARMS/CloudMonitor | 60 | 130 | 110 |
 | Backup/DR/security allocation | 80 | 120 | 90 |
 | Operations/engineering allocation | 350 | 500 | 400 |
-| **Tổng chi phí/tháng** | **1.490** | **2.570** | **2.020** |
-| **USD/1 triệu request** | **49,67** | **28,56** | **33,67** |
+| **Total Monthly Cost** | **1,490** | **2,570** | **2,020** |
+| **USD / 1M requests** | **49.67** | **28.56** | **33.67** |
 
-**Kiểm tra tổng:** baseline = `320+70+300+100+120+90+60+80+350=1.490`; growth = `640+70+450+150+360+150+130+120+500=2.570`; burst = `480+70+300+130+260+180+110+90+400=2.020`.
+**Sum check:** baseline = `320+70+300+100+120+90+60+80+350 = 1,490`; growth = `640+70+450+150+360+150+130+120+500 = 2,570`; burst = `480+70+300+130+260+180+110+90+400 = 2,020`.
 
-Đây là mô hình **minh họa phép tính**, không suy ra cloud thật sẽ có unit cost giảm theo mức này. Chú ý **growth** có cost/request thấp hơn vì phần chi phí cố định phân bổ trên nhiều request; đồng thời **total bill vẫn tăng**.
+This model **illustrates calculation mechanics** without claiming live cloud unit costs drop identically. Notice **growth** lowers cost/request because fixed costs spread across more requests, while the **total invoice still rises**.
 
-### 7.3. TCO 36 tháng cho một kịch bản không đổi
+### 7.3. 36-Month TCO for a Static Scenario
 
-Nếu chi phí baseline 1.490 USD/tháng giữ nguyên 36 tháng, migration/setup một lần là USD 3.000 và decommission/exit là USD 1.000 (đều giả định):
+If baseline USD 1,490/month held flat for 36 months with USD 3,000 one-time migration/setup and USD 1,000 exit/decommission (all hypothetical):
 
 ```text
 36-month TCO before contingency =
     36 × 1,490 + 3,000 + 1,000
   = USD 57,640
 
-Nếu đặt contingency 15% trên toàn bộ số này để minh họa:
+With an illustrative 15% contingency across the total:
   contingency = 0.15 × 57,640 = USD 8,646
   planning total = USD 66,286
 ```
 
-Đây **không phải forecast thực tế**: traffic, đơn giá, chi phí nhân công, chiết khấu và exchange rate sẽ thay đổi. Khi tính dự toán thật, lập **cash flow từng tháng** theo growth curve và discount contract, không chỉ nhân một monthly snapshot với 36.
+This is **not a realistic forecast**: traffic, unit prices, wages, discounts, and FX change. Real budgets model **monthly cash flows** along growth curves and discount contracts rather than multiplying one static snapshot by 36.
 
-### 7.4. Marginal cost và hiệu quả mở rộng
+### 7.4. Marginal Cost and Scaling Efficiency
 
-Với hai kịch bản baseline và growth giả định:
+Comparing hypothetical baseline and growth:
 
 ```text
 Delta total monthly cost = 2,570 - 1,490 = USD 1,080
 Delta requests           = 90M - 30M = 60M
 
-Marginal cost trên 1 triệu requests bổ sung =
-  1,080 / 60 = USD 18 / 1 triệu requests
+Marginal cost per extra 1M requests =
+  1,080 / 60 = USD 18 / 1M requests
 ```
 
-Không suy từ ví dụ rằng mỗi 1 triệu request thực tế chỉ tốn USD 18. Nếu phải nâng RDS tier, mở thêm AZ, tăng quota hoặc trả phí network theo bậc, **marginal cost tăng vọt tại ngưỡng**. Sử dụng **load testing** để tìm breakpoint.
+Never assume every real incremental 1M requests costs USD 18. Upgrading RDS tiers, adding AZs, raising quotas, or crossing network tiers causes **marginal cost to jump sharply at thresholds**. Use **load testing** to locate breakpoints.
 
-## 8. Kiểm chứng đơn giá trên Alibaba Cloud trước khi chốt mô hình
+## 8. Verifying Unit Prices on Alibaba Cloud Before Locking the Model
 
-### 8.1. Quy trình báo giá
+### 8.1. Quoting Workflow
 
-1. Chọn **region và zone**, billing currency, sản phẩm/edition, loại tài nguyên.
-2. Trong Alibaba Cloud **Pricing Calculator / trang mua sản phẩm / bảng giá chính thức**, ghi cấu hình và quantity ở đúng đơn vị.
-3. Kiểm tra **PAYG, subscription, spot, savings plans, resource plans và reserved instances** khi thật sự áp dụng.
-4. Với mỗi hạng mục, ghi **giá theo giờ/tháng, đơn vị (GB/GiB/LCU/CU/requests), thời điểm, đường dẫn nguồn và hạn sử dụng**.
-5. Thêm network routes, egress, log, backup, load balancer và charge của dịch vụ đi kèm.
-6. Đánh dấu **chưa có giá** nếu chưa xác định; không “làm tròn bằng 0”.
-7. Dùng **bảng chi phí sau discount/tax** riêng, tránh trộn giá niêm yết với giá payable.
+1. Select **region and zone**, billing currency, product/edition, and resource types.
+2. In Alibaba Cloud **Pricing Calculator / purchase screen / official price tables**, enter specs and quantities in matching units.
+3. Evaluate **PAYG, subscription, spot, savings plans, resource plans, and reserved instances** where genuinely applicable.
+4. For each line, record **hourly/monthly rate, unit (GB/GiB/LCU/CU/requests), timestamp, source URL, and validity**.
+5. Add network paths, egress, logs, backups, load balancers, and supporting service charges.
+6. Mark **price unverified** if unknown; never "round to 0."
+7. Maintain a separate **post-discount/post-tax** table to keep list prices distinct from payable amounts.
 
-Ví dụ record báo giá nội bộ:
+Example internal quote record:
 
 ```yaml
-# Chỉ là mẫu thu thập báo giá, không có API key hay giá thật.
+# Quote-collection template only; contains no API keys or real rates.
 item: ACK_ECS_worker
 region: ap-southeast-1
 sku: "<actual-instance-family-and-size>"
@@ -390,61 +390,61 @@ owner: platform-finops
 confidence: pending
 ```
 
-### 8.2. Cần tách rõ hình thức mua tài nguyên
+### 8.2. Separating Purchasing Mechanisms
 
-| Phương thức | Thích hợp | Điều kiểm chứng trước khi dùng |
+| Mechanism | Fits | Pre-Use Verification |
 | --- | --- | --- |
-| **PAYG** | Tải mới, cần linh hoạt hoặc thử nghiệm | Phí thực mỗi giờ, storage/network liên quan, stop/release |
-| **Subscription** | Tải tương đối ổn định, có kế hoạch dài hạn | Trả trước, gia hạn, refund/upgrade conditions, unused capacity |
-| **Savings Plans** | Cam kết mức chi tiêu giờ cho ECS/ECI PAYG được hỗ trợ | Thời hạn 1/3 năm, coverage, utilization, không áp dụng Spot |
-| **Reserved Instances** | Discount cho ECS PAYG matching theo thông số | Scope/region/instance matching, quyền lợi và thời hạn |
-| **Spot** | Jobs có checkpoint, có thể gián đoạn | Giá dao động, interruption/reclamation, thời gian hoàn thành |
-| **Resource plans** | OSS/ALB/NAT hoặc item được hỗ trợ có usage ổn định | **Đúng loại fee** được offset, expiry và phần overage |
+| **PAYG** | New loads, flexibility, trials | Real hourly rate, attached storage/network, stop/release rules |
+| **Subscription** | Relatively steady loads with long-term plans | Prepayment, renewal, refund/upgrade rules, idle capacity |
+| **Savings Plans** | Hourly spend commitments for eligible ECS/ECI PAYG | 1/3-year terms, coverage, utilization, excludes Spot |
+| **Reserved Instances** | Discounts on matching ECS PAYG specs | Region/instance matching scope, benefits, term |
+| **Spot** | Checkpointed, interruptible jobs | Fluctuating rates, reclamation, completion deadlines |
+| **Resource plans** | Steady OSS/ALB/NAT or eligible items | **Exact offset fee type**, expiration, overage |
 
-**Savings Plan không phải capacity reservation.** Không mua commitment để “bảo đảm ECS có sẵn” khi bạn thực sự cần capacity/reservation; xem khả năng bảo đảm của sản phẩm tương ứng. Cũng không mua gói 1–3 năm trước khi đo traffic đủ để phân biệt baseline ổn định với peak.
+**Savings Plans are not capacity reservations.** Never buy commitments expecting "guaranteed ECS availability" when capacity reservations are needed; check product-specific reservation options. Likewise, never sign 1–3 year commitments before measuring enough traffic to separate steady baselines from peaks.
 
-### 8.3. Nguyên tắc về giá 2026
+### 8.3. 2026 Pricing Principles
 
-Theo tài liệu ECS 2026, **Savings Plans** có phạm vi ECS/ECI PAYG được hỗ trợ và **không bù trừ Spot**. Spot có khả năng bị reclaim; sử dụng cho job không trạng thái hoặc có checkpoint. ACK managed Pro có phí quản lý cluster riêng, trong khi các nodes và nhiều sản phẩm kèm theo tính phí khác. ALB LCU và NAT CU phải lấy đúng công thức và billable dimensions của ngày ước tính.
+Per 2026 ECS docs, **Savings Plans** cover eligible ECS/ECI PAYG and **do not offset Spot**. Spot is reclaimable and suits stateless or checkpointed jobs. ACK managed Pro carries a separate cluster management fee alongside nodes and ancillary services. ALB LCU and NAT CU must follow the exact formula and billable dimensions as of the estimation date.
 
-**Không cố định mức USD/giờ vào tài liệu kiến thức:** nếu cần số tiền chính xác, tính trực tiếp từ giá trong tài khoản mua, hợp đồng và region tại thời điểm dự án quyết định.
+**Never hardcode USD/hour rates into long-lived architecture docs:** for accurate figures, pull live rates from your account, contract, and target region at decision time.
 
-## 9. So sánh kiến trúc trước khi scale
+## 9. Comparing Architectures Before Scaling
 
-### 9.1. Giữ nguyên ECS, mở rộng ACK hay dùng serverless?
+### 9.1. Keep Pure ECS, Expand ACK, or Go Serverless?
 
-| Kiến trúc | Lợi thế có thể có | Chi phí/rủi ro cần đo |
+| Architecture | Potential Benefits | Costs / Risks to Measure |
 | --- | --- | --- |
-| **ECS thuần + SLB** | Đơn giản hơn với ít service, ổn định 24/7 | Quản lý OS/patching/HA, scaling và capacity dự phòng |
-| **ACK managed Pro + ECS nodes** | Rolling update, HPA, cluster autoscaler, multi-service | Cluster fee, worker capacity, overprovisioning, DaemonSet, node/network |
-| **ACK + ECI/virtual nodes** | Burst theo container không phải giữ tất cả ECS node 24/7 | Unit cost/limits theo profile; init/pull image, networking |
-| **Function Compute (FC)** nếu workload phù hợp | Charge theo mức dùng cho event-driven/nhàn rỗi | Cold start, execution duration, concurrency, request cost, limits |
-| **Hybrid fixed + burst/Spot** | Giảm chi phí ở phần tải chịu được gián đoạn | Workload placement, reclaim, fallback capacity và độ tin cậy |
-| **Managed RDS vs self-hosted DB** | RDS giảm nhiều công vận hành và có HA/backup | Giá compute/storage/add-ons; giới hạn tùy engine |
+| **Pure ECS + SLB** | Simpler for few services, steady 24/7 | OS patching/HA ops, scaling, standby capacity |
+| **ACK managed Pro + ECS nodes** | Rolling updates, HPA, cluster autoscaler, multi-service | Cluster fee, worker capacity, over-provisioning, DaemonSets, networking |
+| **ACK + ECI/virtual nodes** | Container burst without 24/7 idle ECS nodes | Per-profile unit rates/limits, image pull/init, networking |
+| **Function Compute (FC)** if workload fits | Pay-per-use for event-driven/idle-heavy | Cold starts, duration, concurrency, request fees, limits |
+| **Hybrid fixed + burst/Spot** | Cuts spend on interruption-tolerant load | Placement, preemption, fallback capacity, reliability |
+| **Managed RDS vs. self-hosted DB** | Cuts DB ops toil with built-in HA/backups | Compute/storage/add-on fees; engine limits |
 
-Không phải ứng dụng Java nhiều traffic luôn nên dùng serverless; cold starts, request duration, memory requirements và concurrency có thể tăng chi phí/latency. Đặt **cùng input workload và cùng SLO/RTO/RPO** khi so sánh, nếu không kết luận TCO không công bằng.
+High-traffic Java apps aren't automatically cheaper on serverless; cold starts, execution time, memory footprints, and concurrency can raise cost/latency. Enforce **identical input workloads and SLO/RTO/RPO targets** when comparing, or TCO comparisons turn unfair.
 
-### 9.2. So sánh chi phí không được đánh đổi độ tin cậy một cách âm thầm
+### 9.2. Cost Comparisons Must Never Silently Trade Away Reliability
 
-Ví dụ phương án A dùng 1 node, phương án B dùng 3 nodes multi-AZ. Phương án A rẻ hơn về compute nhưng thiếu khả năng chịu lỗi node/AZ theo yêu cầu. Trước khi so:
+Suppose Option A uses 1 node and Option B uses 3 multi-AZ nodes. Option A saves compute while failing node/AZ fault tolerance. Before comparing, equalize:
 
-- Cùng **availability/error budget** và thời gian khôi phục.
-- Cùng **security posture** (WAF/KMS/backup/audit).
-- Cùng nhu cầu về **data retention/residency**.
-- Cùng thời gian on-call, bảo trì, nâng cấp và incident response.
-- Cùng mức hỗ trợ và nhu cầu vận hành tài nguyên trên nhiều account/region.
+- **Availability/error budget** and recovery times.
+- **Security posture** (WAF/KMS/backups/audits).
+- **Data retention/residency** requirements.
+- On-call, maintenance, upgrade, and incident-response effort.
+- Support tiers and multi-account/multi-region operational requirements.
 
-Nếu một phương án không đáp ứng điều kiện bắt buộc, **loại khỏi vòng chọn**, không lấy điểm giá rẻ bù cho thiếu yêu cầu pháp lý hoặc dữ liệu.
+If an option breaches mandatory requirements, **disqualify it** rather than letting a low price excuse missing legal or data-safety controls.
 
-## 10. Rightsizing và chi phí scale theo bậc
+## 10. Rightsizing and Step-Function Scaling Costs
 
-### 10.1. Từ load test đến node count
+### 10.1. From Load Tests to Node Counts
 
-Một mô hình thô để quyết định capacity:
+Rough capacity sizing model:
 
 ```text
 observed_sustainable_rps_per_node =
-  RPS giữ SLO, CPU, memory, DB pool trong ngưỡng trên node test
+  RPS maintaining SLO, CPU, memory, DB pool bounds on test node
 
 required_nodes_for_peak =
   ceil(projected_peak_rps / sustainable_rps_per_node)
@@ -457,30 +457,30 @@ estimated_node_hours =
   SUM(nodes(t) × duration_hours(t))
 ```
 
-**Không biến công thức này thành guarantee.** Node không chỉ chạy một workload, HPA scaling có độ trễ, pod placement không cân đối và một zone failure có thể giảm năng lực. Dùng **headroom measured by failure drills**, không chỉ cộng 20% theo cảm tính.
+**Do not treat this formula as a guarantee.** Nodes run mixed workloads, HPA lags, pod placement skews, and zone losses slash capacity. Size **headroom from failure drills**, not an arbitrary "+20% gut feel."
 
-### 10.2. Những giới hạn có thể khiến chi phí phi tuyến
+### 10.2. Bottlenecks Driving Non-Linear Costs
 
-- **RDS:** connection pool quá tải, IOPS/CPU bão hòa hoặc phải nâng instance tier/add read replicas.
-- **ALB:** new connection peaks, concurrent connections, rule evaluation và LCU theo giờ.
-- **NAT:** tổng bytes xử lý/CU và phí EIP/egress.
-- **OSS:** requests, small-object overhead, lifecycle class/retrieval và traffic.
-- **ACK:** min nodes/PDB, pod bin-packing, daemonset overhead, node bootstrap, scale-down delay.
-- **SLS/ARMS:** mỗi request sinh nhiều log spans; nếu sampling không có policy, ingest tăng nhanh.
-- **Security/DR:** footprint region thứ hai, backup/replication tăng theo dữ liệu.
-- **People:** khi vượt khả năng on-call hoặc compliance requirements, cần thêm nhân lực/quy trình.
+- **RDS:** exhausted connection pools, saturated IOPS/CPU, forcing tier upgrades or read replicas.
+- **ALB:** new-connection spikes, concurrent connections, rule evaluations, hourly LCU.
+- **NAT:** total processed bytes/CU and EIP/egress fees.
+- **OSS:** requests, tiny-object minimums, lifecycle classes/retrieval, traffic.
+- **ACK:** min nodes/PDBs, bin packing, DaemonSet overhead, node boot latency, scale-down lag.
+- **SLS/ARMS:** heavy per-request log spans inflating ingestion if unthrottled by sampling policies.
+- **Security/DR:** secondary-region footprint, backups/replication scaling with stored data.
+- **People:** exceeding on-call bandwidth or compliance scope requires added staffing/process.
 
-Dự toán cần có **capacity thresholds** và **trigger để mua thêm bậc mới**, không kéo thẳng đường đơn giá từ 30 lên 90 triệu requests.
+Models must mark **capacity thresholds** and **step-upgrade triggers**, rather than extrapolating straight lines from 30M to 90M requests.
 
-### 10.3. Autoscaling giảm hoặc tăng TCO?
+### 10.3. Does Autoscaling Lower or Raise TCO?
 
-Tăng replicas theo tải giúp tận dụng capacity, nhưng HPA/Cluster Autoscaler có thể **scale-up nhanh, scale-down chậm**, giữ node dư nhiều giờ. Một job chỉ chạy 6 giờ/ngày không chắc chỉ trả 6 giờ compute nếu giữ volume/IP, warm nodes và extra reservations.
+Scaling replicas to load saves capacity, yet HPA/Cluster Autoscaler often **scales up fast and scales down slowly**, leaving spare nodes billing for hours. A 6-hour/day job rarely bills only 6 compute hours if volumes, IPs, warm nodes, or extra reservations linger.
 
-Đo thực tế:
+Measure empirically:
 
 ```text
 compute_utilization_efficiency =
-  billed_node_hours_that_are_attributable_to_useful_work
+  billed_node_hours_attributable_to_useful_work
   / total_billed_node_hours
 
 provisioned_headroom_ratio =
@@ -490,40 +490,40 @@ cost_per_successful_order =
   allocated_total_cost / number_of_valid_completed_orders
 ```
 
-**Hiệu suất sử dụng** không nên tối đa 100%: hệ thống production cần headroom để chịu spike và lỗi zone/node. Mục tiêu là **điểm cân bằng hiệu quả – SLO – resilience**, không chỉ CPU cao.
+**Utilization** should never target 100%: production needs headroom for bursts and node/zone failures. Aim for the **balance of efficiency, SLOs, and resilience**, not maximum CPU%.
 
-## 11. Kiểm chứng chi phí thực tế: Expenses and Costs
+## 11. Verifying Real Costs: Expenses and Costs
 
-### 11.1. Ba báo cáo phải dùng đúng vai trò
+### 11.1. Three Reports Used in Their Proper Roles
 
-**Expenses and Costs → Bills / Bill Details** cung cấp các khoản tính phí thực theo resource và billing item; dùng để **đối chiếu hóa đơn**. **Cost Analysis** hỗ trợ nhìn xu hướng/forecast theo account, region, product, billing item, tags và financial unit. **Cost Details** trong giao diện mới hỗ trợ phân bổ/amortize cost theo các cơ chế thanh toán khi tài khoản có chức năng tương ứng.
+**Expenses and Costs → Bills / Bill Details** shows actual resource and billing-item charges for **invoice reconciliation**. **Cost Analysis** tracks trends/forecasts by account, region, product, billing item, tags, and financial units. **Cost Details** in the newer UI supports cost allocation/amortization across payment types where enabled on the account.
 
-Không dùng Cost Analysis như nguồn real-time duy nhất. Theo tài liệu 2026, dữ liệu phân tích **có độ trễ** sau khi phát sinh; tổng tháng chỉ chính thức sau bước chốt bill. Đối chiếu **billing period, time zone UTC+8**, loại số tiền (list/discount/payable/amortized/tax) và trạng thái finalized.
+Never treat Cost Analysis as a standalone real-time meter. Per 2026 docs, analytical data **lags** usage; monthly totals finalize only after settlement. Verify **billing period, UTC+8 time zone**, amount type (list/discount/payable/amortized/tax), and finalization status.
 
-| Nguồn | Trả lời | Mục đích |
+| Source | Question Answered | Purpose |
 | --- | --- | --- |
-| **Bill Overview/Monthly Bill** | Tháng này phải trả bao nhiêu? | Tài chính và đối soát tổng |
-| **Bill Details / billing item details** | Khoản nào, resource ID nào, usage bao nhiêu? | Kiểm chứng từng dòng TCO |
-| **Split Bill** | Phân bổ chi phí dịch vụ/tài nguyên dùng chung ra sao? | Chargeback/showback |
-| **Cost Analysis** | Trend, forecast, sản phẩm/region/owner nào tăng? | Phân tích và optimization |
-| **Cost Details** | Subscription/plan được amortize vào resource ra sao? | Unit economics theo thời gian |
-| **Budgets/Cost Alerts** | Có vượt ngưỡng thực tế hoặc dự báo không? | Cảnh báo quản trị sớm |
-| **CloudMonitor/ARMS/SLS** | Tài nguyên có thực sự cần mức capacity đó không? | Nối cost với usage và SLO |
+| **Bill Overview/Monthly Bill** | How much is due this month? | Finance and total reconciliation |
+| **Bill Details / billing item details** | Which items, resource IDs, usage volumes? | Line-by-line TCO validation |
+| **Split Bill** | How are shared services/resources split? | Chargeback/showback |
+| **Cost Analysis** | Trends, forecasts, which product/region/owner climbed? | Analysis and optimization |
+| **Cost Details** | How do subscriptions/plans amortize onto resources? | Time-aligned unit economics |
+| **Budgets/Cost Alerts** | Are actuals or forecasts crossing limits? | Early governance warnings |
+| **CloudMonitor/ARMS/SLS** | Did resources actually need that provisioned capacity? | Link spend to usage and SLOs |
 
-### 11.2. Quy trình đối chiếu từng billable item
+### 11.2. Line-by-Line Reconciliation Workflow
 
-1. Chọn **cùng account, region, ngày và currency** như bảng TCO.
-2. Xuất **Bill Details CSV**, đúng kỳ finalized nếu so sánh tổng tháng.
-3. Nhóm theo **product, billing item, resource ID, billing method**; đối chiếu mapping với inventory.
-4. Gán allocation tags/Financial Units và phần shared costs đã có policy.
-5. Lấy **usage actual** (instance-hours, GB-month, requests, LCU/CU...) và **unit rate thực tế** nếu báo cáo có.
-6. So sánh với model driver ở cùng đơn vị; phân biệt **usage variance**, **price variance**, **discount variance** và **scope variance**.
-7. Kiểm tra thuế, credits, refund, savings plan/resource plan usage và trùng dòng amortized.
-8. Đánh dấu line items **unallocated** hoặc không map được: đây là finding để điều tra, không mặc định bằng 0.
+1. Match **exact account, region, dates, and currency** to the TCO sheet.
+2. Export **Bill Details CSV**, using finalized cycles for monthly totals.
+3. Group by **product, billing item, resource ID, billing method**; reconcile against asset inventory.
+4. Apply allocation tags/Financial Units and documented shared-cost policies.
+5. Extract **actual usage** (instance-hours, GB-months, requests, LCU/CU...) and **effective unit rates** where shown.
+6. Compare against model drivers in identical units; separate **usage variance**, **price variance**, **discount variance**, and **scope variance**.
+7. Check taxes, credits, refunds, savings plan/resource plan utilization, and duplicate amortized lines.
+8. Flag **unallocated** or unmapped items for investigation rather than zeroing them out.
 
-Các sản phẩm dùng chung có thể xuất trên split bill theo bucket/item chứ không gắn trực tiếp một ECS resource ID. Cần xử lý data mapping riêng thay vì bỏ qua.
+Shared products may appear on split bills by bucket/item without a single ECS resource ID—build dedicated mapping rules instead of skipping them.
 
-### 11.3. Ví dụ phương trình variance
+### 11.3. Variance Equation Example
 
 ```text
 Actual cost - Planned cost =
@@ -539,19 +539,19 @@ Example:
   Variance                   = +USD 340
   Variance rate              = 340 / 2,570 × 100 ≈ 13.23%
 
-Không kết luận "ECS quá đắt" nếu +340 xuất phát từ
-OSS Internet egress, SLS ingestion và staging bị quên tắt.
+Do not blame "ECS is too expensive" if +340 actually came from
+OSS Internet egress, SLS ingestion, and forgotten staging nodes.
 ```
 
-### 11.4. Lưu ý độ trễ báo cáo
+### 11.4. Reporting Latency Caveat
 
-Một số sản phẩm ghi bill theo giờ, một số bảng phân tích cập nhật T+1/T+2 hoặc chậm hơn khi split billing. Với cảnh báo ngay lúc load test, dùng **CloudMonitor usage + giới hạn duration/budget** bên cạnh bill; **Budget Management là cơ chế cảnh báo, không tự chặn resource hoặc bảo đảm hard spending cap**.
+Some products meter hourly, while analytical views update at T+1/T+2 or slower for split billing. During live load tests, combine **CloudMonitor usage + duration/budget caps** alongside billing; **Budget Management only alerts and does not block resources or enforce hard spending caps**.
 
-## 12. Gắn cost với owner: tags, Financial Units và shared cost
+## 12. Linking Costs to Owners: Tags, Financial Units, and Shared Costs
 
-### 12.1. Taxonomy tag
+### 12.1. Tag Taxonomy
 
-Gợi ý:
+Suggested tags:
 
 ```text
 service       = order-platform
@@ -564,42 +564,42 @@ data-tier     = confidential
 lifecycle     = long-lived
 ```
 
-Không dùng tag chứa user PII, AccessKey hoặc nội dung bí mật. Tags cần được gắn từ IaC/creation policy, vì tài nguyên tạo bởi Auto Scaling/ACK có thể đổi ID liên tục. Kiểm tra sản phẩm nào hỗ trợ cost allocation tags và thời điểm tag bắt đầu hiện trong báo cáo.
+Never place user PII, AccessKeys, or secrets in tags. Enforce tags via IaC/creation policies because Auto Scaling/ACK constantly rotate resource IDs. Check product support for cost allocation tags and when newly enabled tags start appearing in reports.
 
-### 12.2. Cost Allocation Tags vs Financial Units
+### 12.2. Cost Allocation Tags vs. Financial Units
 
-- **Cost Allocation Tags:** phù hợp phân loại theo một chiều tag; bật tag làm dimension trên bill/cost analysis nếu sản phẩm hỗ trợ.
-- **Financial Units/Cost Center:** quy tắc theo account, resource group, tags, products, region và phân bổ shared resource; thích hợp đa nhóm/đa dự án.
-- **Shared resource allocation:** có thể theo CPU/node-hours, traffic bytes, request count, bộ nhớ, dung lượng hoặc tỉ lệ chi phí theo policy. Phải đủ ổn định để audit.
+- **Cost Allocation Tags:** suited for single-dimension slicing by tag once enabled for billing/cost analysis where supported.
+- **Financial Units/Cost Centers:** rules combining accounts, resource groups, tags, products, regions, and shared-resource splits; suited to multi-team enterprises.
+- **Shared resource allocation:** split by CPU/node-hours, traffic bytes, request counts, memory, storage, or policy ratios—stable enough to audit.
 
-Ví dụ giả định NAT dùng chung có phí USD 500/tháng, `order-platform` sử dụng 30% lưu lượng được chứng minh:
+Suppose a shared NAT costs USD 500/month and `order-platform` accounts for 30% of measured traffic:
 
 ```text
 Allocated NAT cost to order-platform =
   USD 500 × 30% = USD 150/month
 ```
 
-Không dùng một tỉ lệ 30% cố định sau khi traffic tăng gấp 3 nếu shared resource contribution thay đổi. Với các sản phẩm shared như NAT/OSS/SLS, phải ghi phương pháp đo và người duyệt.
+Never freeze a 30% weight after traffic triples if shared traffic shares shifted. Document measurement methods and approvers for shared NAT/OSS/SLS.
 
-### 12.3. Không tính double counting
+### 12.3. Preventing Double-Counting
 
-Kiểm tra:
+Check:
 
-- Cost Center aggregate đã phân bổ shared cost hay bảng TCO vẫn cộng nguyên tổng NAT?
-- Savings Plan đã được phân bổ cho ECS bill chưa hay vẫn cộng PAYG list price?
-- SLS Project chung có được tính cho từng service cùng lúc?
-- Cloud Backup và ECS snapshot có cùng backup data nhưng bị gộp 2 lần khi report?
-- Nhân công engineering FTE có nằm trong support contract/managed service hay chưa?
+- Did Cost Centers already allocate shared NAT while the TCO sheet also added 100% of NAT?
+- Were Savings Plans already allocated onto ECS bills, or are PAYG list prices still added alongside them?
+- Is a shared SLS Project counted in full for multiple services simultaneously?
+- Are Cloud Backup and ECS snapshots for the same backups summed twice?
+- Is engineering FTE labor already bundled inside a support/managed-service contract?
 
-Quy tắc đơn giản: **mỗi khoản billable/human allocation xuất hiện đúng một lần trong tổng TCO**, nhưng một traffic event có thể phát sinh **nhiều loại phí hợp lệ**.
+Simple rule: **every billable or human allocation enters the TCO sum exactly once**, while one traffic event may legitimately trigger **multiple distinct charge types**.
 
-## 13. Unit economics: quyết định scale theo giá trị nghiệp vụ
+## 13. Unit Economics: Scaling Decisions Driven by Business Value
 
-### 13.1. Tại sao không chỉ dùng cost/request?
+### 13.1. Why Cost/Request Alone Is Not Enough
 
-API health check, bot traffic, cache hits và batch requests có cost khác nhau. Một request thành công cũng chưa phải một đơn hàng đã thanh toán.
+Health checks, bots, cache hits, and batch jobs carry vastly different costs. A successful HTTP request is not necessarily a paid order.
 
-Nên theo dõi song song:
+Track together:
 
 ```text
 cost_per_1m_requests =
@@ -618,268 +618,267 @@ incremental_cost_per_1000_orders =
   × 1,000
 ```
 
-**Contribution margin** phải có nguồn từ dữ liệu kinh doanh; cloud cost không thay tổng chi phí bán hàng, thanh toán, marketing và chăm sóc khách hàng. Nếu đơn hàng trả tiền là “valid order” thì không cộng canceled/failed đơn vào mẫu số.
+**Contribution margin** must come from business finance data; cloud bills exclude merchandising, payment fees, marketing, and support. If "valid order" means paid orders, exclude canceled/failed orders from the denominator.
 
-### 13.2. Ví dụ
+### 13.2. Example
 
-Giả định baseline có 60.000 đơn hoàn tất/tháng, chi phí đã phân bổ đúng **USD 1.490**:
+Assume baseline handles 60,000 completed orders/month at **USD 1,490** allocated cost:
 
 ```text
 cost/order = 1,490 / 60,000 ≈ USD 0.0248
 
-Nếu mở rộng đạt 150,000 đơn/tháng và chi phí TCO tháng
-là USD 2,570 (giả định):
+Scaling to 150,000 orders/month at hypothetical
+USD 2,570 monthly TCO:
 cost/order = 2,570 / 150,000 ≈ USD 0.0171
 
-TCO tổng tăng nhưng cost/order giảm.
+Total TCO rose while cost/order fell.
 ```
 
-Nhưng nếu hệ thống tăng requests do retry storm, chỉ số cost/request có thể **giảm giả tạo** hoặc tăng khó hiểu, trong khi không có đơn hàng mới. Cần **business denominator** và metrics retry/failed requests.
+Conversely, if requests surge from a retry storm, cost/request can **drop artificially** or swing wildly while zero new orders arrive. Pair **business denominators** with retry/failure metrics.
 
-## 14. Kiểm thử tải để hiệu chỉnh mô hình trước mở rộng
+## 14. Load Testing to Calibrate Models Before Scaling
 
-### 14.1. Không lấy kết quả từ một bài benchmark duy nhất
+### 14.1. Never Rely on One Single Benchmark
 
-Một kế hoạch xác minh đáng tin:
+A trustworthy verification plan:
 
-1. **Baseline production read-only:** lấy 2–4 tuần request mix, peak RPS, p95/p99, node CPU/memory, DB pool, ALB LCU, NAT traffic, OSS GET/PUT, SLS ingest. Không cần sao chép dữ liệu nhạy cảm.
-2. **Canary/clone staging:** cùng family ECS, cấu hình RDS/OSS tương đương khi có thể, network path và image digest; dùng test data.
-3. **Step load:** 1× → 1,5× → 2× → 3× hoặc đến capacity trigger, giữ mỗi cấp đủ lâu để ổn định.
-4. **Spike/soak:** kiểm tra autoscale-up/down, memory leak, connection pool, database IO và lưu lượng Internet.
-5. **Dependency fault:** kiểm tra khi RDS/OSS chậm, circuit breaker/retry có làm bão request và cost không.
-6. **Cost collection:** đo **node-hours theo thời gian, throughput, payload, bytes egress, LCU/CU và log volume**, gắn với workload ID.
-7. **Reconcile:** so sánh projection từ telemetry với các billable items khi chi phí đủ thời gian xuất hiện.
-8. **Gate:** chỉ nâng scale nếu SLO, data integrity, quota, budget và unit economics đạt.
+1. **Read-only production baseline:** pull 2–4 weeks of request mix, peak RPS, p95/p99, node CPU/memory, DB pools, ALB LCU, NAT traffic, OSS GET/PUT, and SLS ingest without copying sensitive data.
+2. **Staging clone/canary:** match ECS family, comparable RDS/OSS configs, network paths, and image digests using synthetic test data.
+3. **Step load:** 1× → 1.5× → 2× → 3× or up to target triggers, holding each step long enough to stabilize.
+4. **Spike/soak:** verify scale-up/scale-down, memory leaks, connection pools, DB IO, and Internet egress.
+5. **Dependency faults:** slow down RDS/OSS and verify circuit breakers/retries do not trigger request and cost storms.
+6. **Cost collection:** record **time-series node-hours, throughput, payloads, egress bytes, LCU/CU, and log volumes** tagged by workload ID.
+7. **Reconcile:** compare telemetry-derived projections against settled billable items once billing data populates.
+8. **Gate:** approve scaling only when SLOs, data integrity, quotas, budgets, and unit economics pass.
 
-### 14.2. Bảng test results mẫu
+### 14.2. Sample Test Results Table
 
-| Cấp tải | RPS đạt khi giữ SLO | App CPU p95 | DB connections peak | SLS GB/ngày | Kết luận |
+| Load Step | RPS at Passing SLO | App p95 CPU | Peak DB Connections | SLS GB/Day | Verdict |
 | --- | ---: | ---: | ---: | ---: | --- |
 | 1× | 120 | 43% | 80 | 8 | Baseline |
-| 1,5× | 180 | 57% | 120 | 12 | PASS |
-| 2× | 240 | 71% | 175 | 17 | PASS có headroom |
-| 3× | 360 | 93% | 290 | 27 | FAIL: p99 hoặc DB pool vượt ngưỡng |
+| 1.5× | 180 | 57% | 120 | 12 | PASS |
+| 2× | 240 | 71% | 175 | 17 | PASS with headroom |
+| 3× | 360 | 93% | 290 | 27 | FAIL: p99 or DB pool breached |
 
-**Bảng hoàn toàn mô phỏng.** Không khuyến nghị tăng ECS lên 3× chỉ vì không lỗi HTTP: có thể phải tối ưu SQL, cache, connection pooling, batching, ALB ingress trước. Kiểm tra **thời gian scale-out, startup Pod, image pull và zone failure headroom** bên cạnh RPS.
+**Entirely synthetic table.** Never scale ECS blindly to 3× just because HTTP stayed 200: SQL tuning, caching, pooling, batching, or ALB tuning may come first. Check **scale-out lag, Pod startup, image pulls, and zone-loss headroom** alongside RPS.
 
-### 14.3. Tách measured usage khỏi dự báo billing
+### 14.3. Separating Measured Usage from Billing Projections
 
-- **Observed:** CPU time, load, node up/down time, bytes network, requests, latencies.
-- **Derived:** node-hours ước tính, GiB egress, LCU/CU estimator, GB-month storage.
-- **Billed:** số tiền và usage được provider charge theo item.
-- **Amortized:** chi phí kinh tế sau phân bổ commitments/subscriptions.
+- **Observed:** CPU time, load, node uptime, network bytes, requests, latencies.
+- **Derived:** estimated node-hours, egress GiB, LCU/CU estimates, storage GB-months.
+- **Billed:** provider-charged usage and amounts per item.
+- **Amortized:** economic cost after spreading commitments/subscriptions.
 
-Không gọi “ước tính node-hours × list price” là **actual bill**. Chạy pilot đủ dài để bắt các chi phí theo giờ, snapshot/log retention, resource plans và ảnh hưởng cuối chu kỳ billing.
+Never call "estimated node-hours × list price" an **actual bill**. Run pilots long enough to capture hourly billing, snapshot/log retention, resource plans, and end-of-cycle settlement effects.
 
-## 15. Sensitivity analysis và điểm gãy kinh tế
+## 15. Sensitivity Analysis and Economic Breakpoints
 
-### 15.1. Những biến có ảnh hưởng lớn
+### 15.1. High-Impact Variables
 
-| Driver thay đổi | Kịch bản cần kiểm tra | Mức ảnh hưởng |
+| Varying Driver | Scenarios to Test | Impact Area |
 | --- | --- | --- |
-| Peak factor | 6× / 12× / 20× average RPS | Cần thêm replicas/nodes, ALB LCU |
-| Avg response size | 10 / 20 / 50 KiB | Internet egress, NAT/ALB data processed |
-| DB queries/request | 1 / 3 / 8 | DB CPU/IOPS và thời điểm phải scale tier |
+| Peak factor | 6× / 12× / 20× average RPS | Extra replicas/nodes, ALB LCU |
+| Avg response size | 10 / 20 / 50 KiB | Internet egress, NAT/ALB processed data |
+| DB queries/request | 1 / 3 / 8 | DB CPU/IOPS and tier-upgrade triggers |
 | Cache hit ratio | 60 / 85 / 95% | RDS read load, Redis cost |
-| Log/traces per request | 0,5 / 2 / 10 KiB | SLS/ARMS storage/ingest |
-| Retention | 7 / 30 / 180 ngày | OSS/SLS/snapshots/backup |
+| Logs/traces per request | 0.5 / 2 / 10 KiB | SLS/ARMS storage/ingestion |
+| Retention | 7 / 30 / 180 days | OSS/SLS/snapshots/backups |
 | Paid commitment coverage | 40 / 70 / 90% | Savings Plan utilization, unused commitment |
-| Production SLO | 99,9 / 99,95 / 99,99% | Replica/AZ/DR/support footprint |
+| Production SLO | 99.9 / 99.95 / 99.99% | Replicas/AZs/DR/support footprint |
 
-**Sensitivity** cần có bảng hoặc đồ thị `cost(driver)` và đánh dấu các **step function**: nâng RDS tier, thêm cluster/node pool, mua dedicated security product hoặc mở DR region. Đây là những điểm mà “marginal cost” thay đổi mạnh.
+**Sensitivity** needs tables or `cost(driver)` curves highlighting **step functions**: upgrading RDS tiers, adding clusters/node pools, buying dedicated security tiers, or opening DR regions—points where marginal cost jumps sharply.
 
-### 15.2. Rủi ro của dự báo một con số
+### 15.2. Risk of Single-Point Forecasts
 
-Khuyến nghị trình bày ít nhất ba kịch bản:
+Present at least three scenarios:
 
-- **Base:** forecast trung tâm, tải dự kiến và giá được xác minh.
-- **High demand:** peak/kích thước payload/DB IOPS tăng, có headroom.
-- **Adverse cost:** giá effective cao hơn, giảm savings-plan utilization, egress lớn, log volume cao.
+- **Base:** central forecast with expected load and verified quotes.
+- **High demand:** higher peaks/payloads/DB IOPS, including headroom.
+- **Adverse cost:** higher effective rates, lower savings-plan utilization, heavy egress, verbose logs.
 
-Thêm **confidence** theo dữ liệu: High nếu có actual bills và load tests tương đương; Medium nếu có telemetry nhưng chưa có quote; Low nếu dựa trên giả định hoặc dịch vụ chưa từng dùng. Đừng che sự bất định bằng số thập phân chính xác tới cent.
+Tag **confidence levels**: High when backed by actual bills and matching load tests; Medium with telemetry lacking quotes; Low when built on assumptions or unfamiliar services. Never disguise uncertainty behind false cent-level precision.
 
-## 16. Governance: budget, anomaly detection và guardrails
+## 16. Governance: Budgets, Anomaly Detection, and Guardrails
 
-### 16.1. Budget không phải giới hạn cứng
+### 16.1. Budgets Are Not Hard Caps
 
-Alibaba Cloud **Budget Management** có thể đặt budget theo tài khoản, sản phẩm, thời gian và cảnh báo khi chi phí actual hoặc forecasted vượt threshold. **Budget alerts thường có độ trễ**; chúng **không tự dừng ECS/ACK/OSS** khi chạm trần.
+Alibaba Cloud **Budget Management** configures budgets by account, product, and period, alerting when actual or forecasted spend crosses thresholds. **Budget alerts have latency** and **never automatically stop ECS/ACK/OSS** at the threshold.
 
-Các mức cảnh báo **ví dụ nội bộ**:
+Illustrative **internal alert thresholds**:
 
-| Mốc | Điều kiện | Hành động |
+| Milestone | Condition | Action |
 | --- | --- | --- |
-| 50% budget | Đầu kỳ đã dùng nhanh hơn kế hoạch | Review run rate |
-| 80% budget | Dự báo có thể vượt ngân sách | Báo owner/FinOps, khóa mở rộng tùy quy trình |
-| 100% budget | Vượt ngân sách | Escalation finance + SRE, xem nguyên nhân |
-| +20% daily run rate | Phát sinh đột ngột ngoài forecast | Điều tra inventory/usage; không đợi bill cuối tháng |
+| 50% budget | Early cycle burn faster than plan | Review run rate |
+| 80% budget | Forecast threatens budget overrun | Notify owner/FinOps; freeze non-essential expansion per workflow |
+| 100% budget | Budget breached | Escalate Finance + SRE; diagnose cause |
+| +20% daily run rate | Sudden unforecasted jump | Inspect inventory/usage immediately without waiting for month-end |
 
-Không gán các mức này thành policy có sẵn của Alibaba Cloud. Thiết lập người nhận, tiếng chuông đúng kênh, alert on actual và forecast, đồng thời xây **ứng phó chi phí bất thường**.
+Do not treat these levels as built-in Alibaba Cloud policies. Configure verified recipients, routing channels, both actual and forecast alerts, and an **anomaly response workflow**.
 
-### 16.2. Guardrails trước khi cấp quyền scale
+### 16.2. Guardrails Before Granting Scale Permissions
 
-- **Resource quotas:** hạn chế số ECS/ACK nodes, EIP, RDS instance và sản phẩm theo region.
-- **IaC plan approval:** mọi tăng node max, thay instance family, tạo RDS replica/ALB/NAT mới phải review chi phí.
-- **Tags và owner:** tài nguyên thiếu `service`/`environment`/`cost-center` phải được gắn owner hoặc chặn create theo policy đã duyệt.
-- **Auto Scaling limits:** min/max nodes, cooldown, scale-down validation, max Pod replicas và resource requests hợp lý.
-- **Billing alarms:** Budget/Cost Anomaly Detection và thêm monitor usage real-time trong giai đoạn test.
-- **Resource cleanup TTL:** staging/test ECS/RDS snapshots, temporary ALB/NAT/EIP/image copies có thời hạn; yêu cầu xác nhận ID trước khi xóa.
-- **Exceptions:** có chủ sở hữu và ngày hết hạn nếu cần giữ tài nguyên thử lâu hơn.
+- **Resource quotas:** cap ECS/ACK nodes, EIPs, RDS instances, and regional products.
+- **IaC plan approval:** raising max nodes, swapping instance families, or adding RDS replicas/ALBs/NATs requires cost review.
+- **Tags and owners:** block or auto-assign owners on resources missing `service`/`environment`/`cost-center` per approved policy.
+- **Auto Scaling limits:** sensible min/max nodes, cooldowns, scale-down checks, max Pod replicas, and resource requests.
+- **Billing alarms:** Budget/Cost Anomaly Detection paired with near-real-time usage monitors during tests.
+- **Resource cleanup TTL:** expiration deadlines on staging/test ECS/RDS snapshots and temp ALB/NAT/EIP/image copies, requiring ID confirmation before deletion.
+- **Exceptions:** require named owner and expiry date to keep test assets longer.
 
-**Không tạo script tự động xóa mọi tài nguyên có tag `test`:** sai tag có thể xóa dữ liệu thật. Dùng allowlist ID, đánh giá dependency, backup/restore policy và approval cho destructive action.
+**Never script auto-deletion of everything tagged `test`:** one mistyped tag wipes real data. Enforce ID allowlists, dependency checks, backup/restore policies, and approvals on destructive actions.
 
-## 17. Quy trình phê duyệt scale: checklist go/no-go
+## 17. Scale Approval Workflow: Go / No-Go Checklist
 
-### 17.1. Cổng quyết định
+### 17.1. Decision Gate
 
 ```mermaid
 flowchart TD
-    A["Nhu cầu tăng trưởng / mùa cao điểm"] --> B["Lập workload profile + inventory"]
-    B --> C["Báo giá/driver theo region và billing model"]
-    C --> D["TCO base/growth/burst + sensitivity"]
-    D --> E["Load test, fault/DR assumptions, SLO"]
+    A["Growth demand / peak season"] --> B["Workload profile + inventory"]
+    B --> C["Quotes/drivers by region and billing model"]
+    C --> D["Base/growth/burst TCO + sensitivity"]
+    D --> E["Load tests, fault/DR assumptions, SLOs"]
     E --> F["Actual bill reconciliation + unit economics"]
-    F --> G{"Gate đầy đủ?"}
-    G -->|Không| H["Tối ưu/giảm scope, đo lại"]
+    F --> G{"All gates pass?"}
+    G -->|No| H["Optimize/narrow scope, re-measure"]
     H --> C
-    G -->|Có| I["PR IaC, finance/security/SRE approval"]
-    I --> J["Canary scale → quan sát → rollout"]
-    J --> K["Bill + SLI variance trong 7–30 ngày"]
-    K --> L["Ổn định hoặc rollback; cập nhật forecast"]
+    G -->|Yes| I["IaC PR, finance/security/SRE sign-off"]
+    I --> J["Canary scale → observe → rollout"]
+    J --> K["Bill + SLI variance over 7–30 days"]
+    K --> L["Stabilize or roll back; update forecast"]
 ```
 
-**Go** khi:
+**Go** when:
 
-1. Business demand có forecast hợp lệ và nguồn số liệu.
-2. Region, product/edition, quotas và giá đã xác minh.
-3. TCO 12/36 tháng, cash flow, unit cost và commitment exposure đã được review.
-4. Load test đạt throughput/p95/p99, có HA headroom và không làm RDS/OSS/ALB/NAT cạn quota.
-5. Security, backup, retention, compliance và RTO/RPO không bị cắt giảm trái policy.
-6. Có ngân sách được duyệt, monitoring và phương án rollback.
-7. Có owner, finance approver và thời điểm đánh giá sau rollout.
+1. Business demand has a documented forecast and data source.
+2. Regions, products/editions, quotas, and prices are verified.
+3. 12/36-month TCO, cash flow, unit costs, and commitment exposure are reviewed.
+4. Load tests meet throughput/p95/p99 with HA headroom and safe RDS/OSS/ALB/NAT quotas.
+5. Security, backups, retention, compliance, and RTO/RPO remain intact.
+6. Approved budget, monitoring, and rollback plans exist.
+7. Owner, finance approver, and post-rollout review date are assigned.
 
-**No-go** khi dự toán thiếu các hạng mục lớn, không đủ dữ liệu để tính egress/DB throughput, chưa biết chính sách mua resource plan hoặc kết quả thử tải không đạt SLO. Có thể **go có điều kiện** với canary nhỏ, maxNodes thấp và checkpoint đánh giá rõ ràng.
+**No-go** when major cost items are missing, egress/DB data is insufficient, resource-plan rules are unknown, or load tests fail SLOs. **Conditional go** works with a small canary, tight `maxNodes`, and explicit checkpoints.
 
-### 17.2. Cách mở rộng theo đợt
+### 17.2. Phased Rollout
 
-- Thay đổi **IaC/GitOps** qua PR; pin image digest, lưu config revision.
-- Mở canary pool hoặc chỉ tăng max autoscaling theo bậc nhỏ, không mở cả 3 vùng/cụm cùng lúc.
-- Quan sát 24 giờ với traffic thực sau rollout (hoặc đến khi đủ dữ liệu đại diện), sau đó đánh giá tiếp trong các chu kỳ hóa đơn.
-- So sánh SLO, hiệu năng, cost/request và cost/valid order.
-- Nếu scale không tạo thêm throughput hữu ích hoặc phí tăng quá ngưỡng, rollback hoặc tối ưu theo change process.
-- Cập nhật **TCO model bằng actual usage**, không giữ nguyên forecast cũ cho vòng scale tiếp.
+- Apply **IaC/GitOps** changes via PR; pin image digests and archive config revisions.
+- Expand canary pools or raise autoscaling caps incrementally—never unlock all 3 regions/clusters simultaneously.
+- Observe 24 hours of live traffic post-rollout (or one representative cycle), then reconcile across billing cycles.
+- Compare SLOs, performance, cost/request, and cost/valid order.
+- If scaling adds no useful throughput or costs breach thresholds, roll back or optimize via change management.
+- Update the **TCO model with actual usage** before the next scaling wave.
 
-## 18. Runbook khi chi phí tăng bất thường sau mở rộng
+## 18. Runbook for Unexpected Post-Scale Cost Spikes
 
-### 18.1. Tình huống: hóa đơn tăng 35% không rõ nguyên nhân
+### 18.1. Scenario: Unexplained 35% Bill Jump
 
-**Bước 1 – Chặn suy đoán:** xác minh đây là **bill thực, cost analysis delayed hay metric usage**; chọn cùng billing month, account/currency.
+**Step 1 – Stop guessing:** determine whether it is **actual settled billing, delayed Cost Analysis, or usage metrics**; align billing month and account/currency.
 
-**Bước 2 – Diff inventory:** liệt kê tài nguyên phát sinh/tăng size (ECS, node pools, ALB, NAT, EIP, RDS read replicas, OSS buckets, backup vaults).
+**Step 2 – Diff inventory:** list newly added or upsized resources (ECS, node pools, ALB, NAT, EIP, RDS read replicas, OSS buckets, backup vaults).
 
-**Bước 3 – Phân loại item:** compute node-hours, storage GB-month, Internet egress, ALB LCU, NAT CU, OSS request fees, SLS ingest, ARMS, backups, discount coverage.
+**Step 3 – Classify items:** compute node-hours, storage GB-months, Internet egress, ALB LCU, NAT CU, OSS requests, SLS ingest, ARMS, backups, discount coverage.
 
-**Bước 4 – Tìm thay đổi:** so PR Terraform/ROS/GitOps, ASG/ACK HPA events, CI jobs và ActionTrail, chú ý scale-down không xảy ra.
+**Step 4 – Find changes:** inspect Terraform/ROS/GitOps PRs, ASG/ACK HPA events, CI jobs, and ActionTrail, checking for failed scale-downs.
 
-**Bước 5 – Đối chiếu kỹ thuật:** CloudMonitor/ARMS/RDS QPS, network bytes, payload size, retry amplification và log sampling.
+**Step 5 – Cross-check engineering telemetry:** CloudMonitor/ARMS/RDS QPS, network bytes, payload sizes, retry amplification, and log sampling.
 
-**Bước 6 – Hành động:** giảm resource lãng phí có kiểm soát, sửa retry storm, giải quyết query chậm, chỉnh TTL/log volume, tắt staging không cần thiết. **Không xóa backup hoặc giảm security** trong lúc chưa được duyệt.
+**Step 6 – Act:** safely trim idle resources, stop retry storms, fix slow queries, tune TTLs/log volumes, shut down unused staging. **Never delete backups or weaken security** without approval.
 
-**Bước 7 – Verify:** theo dõi billed usage và invoice khi đã finalized, cập nhật unit cost và dự báo, đóng ticket với cause/owner.
+**Step 7 – Verify:** track billed usage and finalized invoices, update unit costs and forecasts, and close the ticket with root cause/owner.
 
-### 18.2. Những nguyên nhân rất dễ bỏ sót
+### 18.2. Easy-to-Miss Root Causes
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Kiểm tra |
+| Symptom | Likely Causes | Check |
 | --- | --- | --- |
-| ECS billed node-hours cao dù RPS không đổi | HPA/Cluster Autoscaler không scale-down, min nodes tăng | Node-hours, requests/resource, ASG policies |
-| ALB/NAT tăng nhưng CPU ít đổi | Payload lớn, keepalive/connections, traffic bot | LCU/CU, EIP egress, ALB metrics |
-| RDS tăng mạnh | Read-only instance/proxy/SQL Audit, backup vượt quota | Bill Details item và RDS usage |
-| OSS tăng nhưng bucket size ít đổi | GET/PUT requests, Internet egress, retrieval, object versions | Requests/traffic by bucket |
-| SLS tăng sau rollout | Debug logging hoặc trace sampling thay đổi | SLS ingest/index/retention |
-| Chi phí không giảm sau tắt ECS | Disk/EIP/snapshot vẫn tồn tại, billing method khác | Resource inventory và stop billing rule |
-| Invoice cao hơn Cost Analysis | Data lag, invoice timing, discounts/taxes | Bill Details, Currency/timezone, final month |
-| Savings Plan đã mua nhưng vẫn thấy PAYG | Không match/coverage thiếu, commitment dùng hết | Plan coverage/utilization và eligible resources |
-| CPU giảm nhưng cost/order tăng | Nhiều requests lỗi/retry; đơn thành công giảm | Business denominator + retry metrics |
+| High ECS billed node-hours at flat RPS | HPA/Cluster Autoscaler failing to scale down; raised min nodes | Node-hours, requests/limits, ASG policies |
+| ALB/NAT rose while CPU barely moved | Large payloads, keepalive/connections, bot traffic | LCU/CU, EIP egress, ALB metrics |
+| RDS jumped sharply | Read-only replicas/proxy/SQL Audit, over-quota backups | Bill Details items and RDS usage |
+| OSS rose while bucket size stayed flat | GET/PUT requests, Internet egress, retrievals, object versions | Per-bucket requests/traffic |
+| SLS jumped post-rollout | Debug logging or trace sampling bumped | SLS ingest/index/retention |
+| Spend stays high after stopping ECS | Retained disks/EIPs/snapshots, non-economical billing mode | Resource inventory and stop billing rules |
+| Invoice exceeds Cost Analysis | Data lag, invoice timing, discounts/taxes | Bill Details, currency/timezone, finalized month |
+| Purchased Savings Plan yet PAYG persists | Matching/coverage gaps, commitment exhausted | Plan coverage/utilization and eligible items |
+| CPU dropped yet cost/order rose | High error/retry rates; successful orders dropped | Business denominator + retry metrics |
 
-## 19. Bài thực hành tổng hợp
+## 19. Comprehensive Lab Exercise
 
-### Phần A – Inventory và cost drivers
+### Part A – Inventory and Cost Drivers
 
-1. Vẽ sơ đồ Alibaba Cloud của `order-platform` gồm ACK/ECS, RDS, OSS, ALB, NAT, SLS, KMS, backup và staging.
-2. Tạo bảng tài sản có owner, region, billing method, unit price source, unit và thời điểm báo giá.
-3. Đánh dấu phần tài nguyên shared, cách allocate và từng item cần xuất từ bill.
+1. Diagram `order-platform` on Alibaba Cloud covering ACK/ECS, RDS, OSS, ALB, NAT, SLS, KMS, backups, and staging.
+2. Build an asset table with owner, region, billing method, unit price source, unit, and quote timestamp.
+3. Flag shared resources, allocation rules, and exact bill items to extract.
 
-### Phần B – Mô hình TCO giả lập
+### Part B – Synthetic TCO Model
 
-1. Dùng kịch bản 30M/90M/60M requests/tháng ở mục 7, tính `node-hours` và tổng cost.
-2. Kiểm tra bảng tổng **1.490 / 2.570 / 2.020 USD/tháng** theo các khoản giả định.
-3. Tính cost/request, marginal cost, TCO 36 tháng, xác định phần cash flow khác amortized cost.
-4. Thay đổi peak factor, payload và retention để tạo adverse cost scenario.
-5. Ghi rõ biến nào còn confidence thấp và không kết luận bằng giá thật.
+1. Using Section 7's 30M/90M/60M request scenarios, calculate `node-hours` and total cost.
+2. Verify the **USD 1,490 / 2,570 / 2,020/month** totals from the synthetic inputs.
+3. Compute cost/request, marginal cost, 36-month TCO, and distinguish cash flow from amortized cost.
+4. Vary peak factor, payload size, and retention to create an adverse-cost scenario.
+5. Flag low-confidence variables and avoid claiming live-price conclusions.
 
-### Phần C – Kiểm chứng trên Alibaba Cloud (nếu có quyền)
+### Part C – Verification on Alibaba Cloud (If Authorized)
 
-1. Vào **Expenses and Costs → Bill Details / Cost Analysis**, xem 1–3 tháng chi phí **đã finalized**.
-2. Bật **cost allocation tags** của vài resource staging có quyền, kiểm tra cost dimensions sau khi dữ liệu được đồng bộ.
-3. Xuất bill CSV về kho nội bộ được bảo vệ và đối chiếu resource IDs, billing items, usage và effective cost.
-4. Đo 1 ngày node-hours/pod-hours, RDS QPS, OSS requests, Internet egress, ALB LCU/NAT CU, SLS GB ingestion.
-5. Viết variance report `planned vs actual`, nêu rõ data lag và khoản không được phân bổ.
+1. Open **Expenses and Costs → Bill Details / Cost Analysis** and review 1–3 **finalized** months.
+2. Enable **cost allocation tags** on permitted staging resources and check dimensions post-sync.
+3. Export bill CSVs to a secured internal location and reconcile resource IDs, billing items, usage, and effective rates.
+4. Measure 1 day of node-hours/pod-hours, RDS QPS, OSS requests, Internet egress, ALB LCU/NAT CU, and SLS ingest GB.
+5. Write a `planned vs. actual` variance report noting data lag and unallocated spend.
 
-### Phần D – Sizing và kiểm thử
+### Part D – Sizing and Load Testing
 
-1. Thiết kế tải đại diện (read/write mix, peak, payload), tạo test data.
-2. Chạy load test trên **staging có quota/budget**; không stress production đột ngột.
-3. Ghi p95/p99, RDS connections, ALB/NAT, node-hours và autoscaling behavior.
-4. Xác định breakpoint làm phải tăng RDS tier hoặc node pool.
-5. Đề xuất ít nhất hai cách giảm TCO mà **không vi phạm SLO/RPO/RTO**.
+1. Design a representative load mix (read/write, peaks, payloads) with synthetic test data.
+2. Run load tests in **staging with quotas/budgets**; never stress production unannounced.
+3. Record p95/p99, RDS connections, ALB/NAT, node-hours, and autoscaling behavior.
+4. Identify breakpoints forcing RDS tier or node-pool expansion.
+5. Propose at least two TCO reductions that **preserve SLOs/RPO/RTO**.
 
-### Phần E – Governance
+### Part E – Governance
 
-1. Tạo đề xuất budget theo cost-center, 80% warning/forecast và người nhận.
-2. Định nghĩa maxNodes, resource TTL, nhãn ownership và chính sách approval.
-3. Chuẩn bị một **go/no-go memo** có monthly TCO, 36-month TCO, sensitivity, risks, SLO và kế hoạch rollback.
-4. Nếu không có tài khoản cloud hoặc chưa có giá, chỉ đánh dấu **mô phỏng**; không báo là đã đối chiếu hóa đơn thật.
+1. Draft cost-center budget proposals with 80% warning/forecast thresholds and verified recipients.
+2. Define `maxNodes`, resource TTLs, ownership tags, and approval workflows.
+3. Write a **go/no-go memo** covering monthly TCO, 36-month TCO, sensitivity, risks, SLOs, and rollback plan.
+4. Without a cloud account or live quotes, label outputs **simulated**—never claim real-bill reconciliation.
 
-**Tiêu chí nghiệm thu:** có phạm vi TCO đầy đủ; nguồn và thời điểm giá được ghi; dự báo tải quy đổi đúng đơn vị; không bỏ sót managed cluster/database/network/observability/backup/people; mô hình không tính trùng chi phí; có ít nhất ba kịch bản, unit economics và sensitivity; có bằng chứng load test/bill reconciliation nếu làm thực tế; có budget guardrails và quyết định go/no-go có owner.
+**Acceptance criteria:** complete TCO scope; cited rate sources and timestamps; load forecasts converted to right units; managed cluster/DB/network/observability/backup/labor included; zero double-counting; at least three scenarios, unit economics, and sensitivity; load-test/reconciliation evidence where executed; budget guardrails and owner-backed go/no-go decision.
 
-## 20. Câu hỏi ôn tập
+## 20. Review Questions
 
-1. TCO khác hóa đơn cloud tháng gần nhất ở những khoản nào?
-2. Tại sao monthly bill, amortized cost và cash flow trả trước cần bảng riêng?
-3. Vì sao một ACK managed Pro cluster vẫn có bill ECS, ALB, NAT và SLS riêng?
-4. Những yếu tố nào khiến tổng NAT/ALB tăng khi CPU của ứng dụng không tăng nhiều?
-5. Tại sao lưu lượng 90 triệu requests không nhất thiết tiêu thụ gấp 3 số ECS của 30 triệu?
-6. Savings Plan có áp dụng cho ECS Spot không? Commitment có bảo đảm capacity không?
-7. Với một ứng dụng có 3 triệu requests lỗi lặp lại, vì sao cost/request không đủ đo unit economics?
-8. Khi scaling làm node-hours tăng nhưng doanh thu không đổi, những metric nào cần kiểm tra?
-9. Vì sao Cost Analysis không thể dùng để kết luận ngay “chi phí hôm nay bằng 0”?
-10. Tại sao bỏ khoản shared NAT vào TCO có thể vừa thiếu, vừa double count?
-11. Nếu một cấu hình mới có cost thấp nhưng vi phạm RTO, có nên chọn không?
-12. Điều gì cần được phê duyệt trước khi mua Savings Plan 3 năm?
-13. Làm thế nào xác định chi phí tăng là do usage variance hay price/discount variance?
-14. Một budget alert 100% có tự khóa tài nguyên hoặc chặn thanh toán không?
-15. Những điều kiện nào khiến quyết định scale là **No-go** dù projected monthly cost nằm trong ngân sách?
+1. How does TCO differ from last month's cloud invoice?
+2. Why do monthly bills, amortized costs, and upfront cash flows need separate tables?
+3. Why does an ACK managed Pro cluster still generate separate ECS, ALB, NAT, and SLS bills?
+4. What causes NAT/ALB bills to climb even when app CPU barely rises?
+5. Why don't 90 million requests automatically consume 3× the ECS instances of 30 million?
+6. Do Savings Plans apply to ECS Spot? Do commitments guarantee capacity?
+7. If an app suffers 3 million looping error requests, why does cost/request misrepresent unit economics?
+8. When scaling increases node-hours while revenue stays flat, which metrics should you inspect?
+9. Why can't Cost Analysis immediately prove "today's cost is 0"?
+10. Why can dumping shared NAT into TCO both under-report and double-count if done carelessly?
+11. If a cheaper configuration breaches RTO, should you adopt it?
+12. What approvals are needed before purchasing a 3-year Savings Plan?
+13. How do you distinguish usage variance from price/discount variance when costs rise?
+14. Does a 100% budget alert automatically lock resources or block billing?
+15. Which conditions force a **No-go** scaling decision even when projected monthly cost fits the budget?
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official References
 
-- [Alibaba Cloud Expenses and Costs — Product overview](https://www.alibabacloud.com/help/en/user-center/product-overview/billings-and-costs-product-introduction/): theo dõi, phân bổ, tối ưu và dự báo chi phí.
-- [Expenses and Costs — Cost Analysis](https://www.alibabacloud.com/help/en/user-center/cost-analysis/): xu hướng, dimension, cost forecasting và độ trễ cập nhật.
-- [Expenses and Costs — Bill Overview](https://www.alibabacloud.com/help/en/user-center/bill-overview): đọc monthly bill và thời điểm chốt.
-- [Expenses and Costs — View bills and details](https://www.alibabacloud.com/help/en/user-center/bill-view): billing items, cost allocation và đối soát.
-- [Expenses and Costs — Cost Details](https://www.alibabacloud.com/help/en/user-center/cost-breakdown): amortization, payments và phạm vi hỗ trợ theo billing version.
-- [Expenses and Costs — Cost Allocation Tags](https://www.alibabacloud.com/help/en/user-center/cost-label): tag dimensions và cách kích hoạt.
-- [Expenses and Costs — Financial Units/Cost Center](https://www.alibabacloud.com/help/en/user-center/cost-center-1): quy tắc phân bổ và tài nguyên dùng chung.
-- [Expenses and Costs — Budget Management](https://www.alibabacloud.com/help/en/user-center/how-to-manage-a-budget): budget theo cost/usage và alerts.
-- [Expenses and Costs — Cost Alerts](https://www.alibabacloud.com/help/en/user-center/cost-alert): ngưỡng và kênh thông báo chi phí bất thường.
-- [Expenses and Costs — Export and subscribe bills](https://www.alibabacloud.com/help/en/user-center/export-and-subscribe-bills/): CSV/bill export và subscribe qua OSS hoặc MaxCompute.
-- [ECS — Billing methods](https://www.alibabacloud.com/help/en/ecs/overview-of-billing-methods): PAYG, subscription, Spot và charge components.
-- [ECS — Savings Plans](https://www.alibabacloud.com/help/en/ecs/savings-plans): commitment và eligibility.
-- [ECS — Reserved Instances](https://www.alibabacloud.com/help/en/ecs/reserved-instances): matching và discount.
-- [ACK — Managed/Dedicated cluster billing](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/product-overview/ack-pro-cluster-billing): cluster management và compute resources.
-- [ACK — Cloud resource costs](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/product-overview/billing-of-cloud-services): ECS/SLB/NAT và các resource đi kèm.
-- [ALB — Billing rules](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-billing-rules): instance fee, LCU và Internet traffic.
-- [NAT Gateway — Billing](https://www.alibabacloud.com/help/en/nat-gateway/nat-gateway-billing): instance fee, CU và EIP.
-- [OSS — Billing overview](https://www.alibabacloud.com/help/en/oss/billing-overview): storage, requests, outbound traffic và tính năng bổ sung.
-- [ApsaraDB RDS — Billing FAQ](https://www.alibabacloud.com/help/en/rds/product-overview/billing-faq): backup storage, database proxy, SQL audit và read replicas.
+- [Alibaba Cloud Expenses and Costs — Product overview](https://www.alibabacloud.com/help/en/user-center/product-overview/billings-and-costs-product-introduction/): tracking, allocating, optimizing, and forecasting spend.
+- [Expenses and Costs — Cost Analysis](https://www.alibabacloud.com/help/en/user-center/cost-analysis/): trends, dimensions, forecasting, and update lag.
+- [Expenses and Costs — Bill Overview](https://www.alibabacloud.com/help/en/user-center/bill-overview): reading monthly bills and finalization timing.
+- [Expenses and Costs — View bills and details](https://www.alibabacloud.com/help/en/user-center/bill-view): billing items, cost allocation, and reconciliation.
+- [Expenses and Costs — Cost Details](https://www.alibabacloud.com/help/en/user-center/cost-breakdown): amortization, payments, and version support.
+- [Expenses and Costs — Cost Allocation Tags](https://www.alibabacloud.com/help/en/user-center/cost-label): tag dimensions and activation.
+- [Expenses and Costs — Financial Units/Cost Center](https://www.alibabacloud.com/help/en/user-center/cost-center-1): allocation rules and shared resources.
+- [Expenses and Costs — Budget Management](https://www.alibabacloud.com/help/en/user-center/how-to-manage-a-budget): cost/usage budgets and alerts.
+- [Expenses and Costs — Cost Alerts](https://www.alibabacloud.com/help/en/user-center/cost-alert): thresholds and notification channels for cost anomalies.
+- [Expenses and Costs — Export and subscribe bills](https://www.alibabacloud.com/help/en/user-center/export-and-subscribe-bills/): CSV/bill exports and OSS/MaxCompute subscriptions.
+- [ECS — Billing methods](https://www.alibabacloud.com/help/en/ecs/overview-of-billing-methods): PAYG, subscription, Spot, and charge components.
+- [ECS — Savings Plans](https://www.alibabacloud.com/help/en/ecs/savings-plans): commitments and eligibility.
+- [ECS — Reserved Instances](https://www.alibabacloud.com/help/en/ecs/reserved-instances): matching and discounts.
+- [ACK — Managed/Dedicated cluster billing](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/product-overview/ack-pro-cluster-billing): cluster management and compute resources.
+- [ACK — Cloud resource costs](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/product-overview/billing-of-cloud-services): ECS/SLB/NAT and attached resources.
+- [ALB — Billing rules](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-billing-rules): instance fees, LCU, and Internet traffic.
+- [NAT Gateway — Billing](https://www.alibabacloud.com/help/en/nat-gateway/nat-gateway-billing): instance fees, CU, and EIPs.
+- [OSS — Billing overview](https://www.alibabacloud.com/help/en/oss/billing-overview): storage, requests, outbound traffic, and add-on features.
+- [ApsaraDB RDS — Billing FAQ](https://www.alibabacloud.com/help/en/rds/product-overview/billing-faq): backup storage, database proxy, SQL audit, and read replicas.
 
-*Tài liệu biên soạn dựa trên tài liệu Alibaba Cloud được kiểm tra đến ngày **29/11/2026**. Trước khi cam kết ngân sách, kiểm tra báo giá, region, edition, billing method, currency, FX, tax và điều khoản khách hàng thực tế. Ví dụ số ở đây chỉ nhằm học cách xây mô hình, không phải dự toán cho tài khoản nào. Bước này hoàn thành phần viết knowledge; vòng đánh giá Content QA học thuật sẽ được thực hiện riêng theo quy trình.*
-
+*Document compiled from Alibaba Cloud documentation verified through **29/11/2026**. Before committing budgets, verify live quotes, regions, editions, billing methods, currencies, FX, taxes, and customer contract terms. Numerical examples teach modeling mechanics and are not budgets for any real account. This step completes knowledge authoring; academic Content QA review is conducted separately per workflow.*

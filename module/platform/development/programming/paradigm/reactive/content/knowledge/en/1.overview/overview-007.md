@@ -1,37 +1,37 @@
-# Lợi ích, chi phí và những trường hợp không phù hợp
+# Benefits, costs, and unsuitable cases
 
-Reactive Programming giúp mô hình hóa dữ liệu và sự kiện đến theo thời gian, đặc biệt khi một ứng dụng phải chờ nhiều nguồn I/O, xử lý luồng dữ liệu liên tục hoặc phối hợp các tác vụ bất đồng bộ. Với Java, Reactor cung cấp `Mono` và `Flux` để biểu diễn các pipeline; Reactive Streams định nghĩa hợp đồng trao đổi dữ liệu giữa `Publisher` và `Subscriber`, trong đó subscriber có thể điều tiết nhu cầu bằng backpressure.
+Reactive Programming helps model data and events arriving over time, especially when an application must wait on multiple I/O sources, process continuous data streams, or coordinate asynchronous tasks. In Java, Reactor provides `Mono` and `Flux` to represent pipelines; Reactive Streams defines the data-exchange contract between `Publisher` and `Subscriber`, in which subscribers can regulate demand via backpressure.
 
-Những khả năng này có thể giúp hệ thống sử dụng tài nguyên hiệu quả, phản hồi sớm và kiểm soát luồng dữ liệu. Tuy nhiên, reactive không tự động làm chương trình nhanh hơn, không biến một thư viện blocking thành non-blocking và cũng không loại bỏ độ phức tạp. Chọn reactive là quyết định về mô hình thực thi và cách tổ chức toàn bộ đường đi của dữ liệu. Cần cân nhắc lợi ích đối với tải thực tế, chi phí triển khai và năng lực vận hành của đội ngũ.
+These capabilities can help a system use resources efficiently, respond early, and control data flow. However, reactive does not automatically make a program faster, does not turn a blocking library into a non-blocking one, and does not eliminate complexity. Choosing reactive is a decision about execution models and how the entire data path is organized. You must weigh benefits against actual workload, implementation cost, and the team's operational readiness.
 
-## 1. Reactive giải quyết vấn đề nào?
+## 1. What problem does reactive solve?
 
-Trong mô hình đồng bộ truyền thống, một luồng thường gọi hàm, chờ kết quả rồi mới thực hiện bước tiếp theo. Khi lời gọi phải chờ mạng, cơ sở dữ liệu hoặc một dịch vụ bên ngoài, luồng thực thi có thể bị giữ lại dù CPU không làm việc. Nếu mỗi request chiếm một thread trong suốt thời gian chờ, số lượng thread và bộ nhớ dành cho chúng có thể tăng nhanh khi tải đồng thời tăng.
+In the traditional synchronous model, a thread typically calls a function, waits for the result, and then proceeds to the next step. When a call must wait for the network, a database, or an external service, the execution thread can remain tied up even while the CPU is idle. If each request occupies a thread for the entire wait duration, thread counts and the memory reserved for them can grow rapidly as concurrent load increases.
 
-Mô hình bất đồng bộ cho phép đăng ký công việc và tiếp tục xử lý khi kết quả sẵn sàng. Reactive bổ sung cách biểu diễn kết quả như một luồng tín hiệu có thể kết hợp bằng toán tử, có thể hủy và có thể điều tiết nhu cầu. Trong Reactor:
+The asynchronous model allows registering work and continuing processing when results become ready. Reactive adds a way to represent results as a stream of signals that can be composed with operators, canceled, and demand-regulated. In Reactor:
 
-- `Mono<T>` biểu diễn không hoặc một phần tử, kèm tín hiệu hoàn tất hoặc lỗi.
-- `Flux<T>` biểu diễn không, một hoặc nhiều phần tử, sau đó có thể hoàn tất hoặc lỗi.
-- `Publisher` phát các tín hiệu đến `Subscriber` theo hợp đồng Reactive Streams.
-- `Subscription` cho phép subscriber yêu cầu một số lượng phần tử (`request(n)`) hoặc hủy đăng ký (`cancel()`).
+- `Mono<T>` represents zero or one element, accompanied by a completion or error signal.
+- `Flux<T>` represents zero, one, or many elements, after which it can complete or error.
+- `Publisher` emits signals to `Subscriber` according to the Reactive Streams contract.
+- `Subscription` lets the subscriber request a number of elements (`request(n)`) or cancel the subscription (`cancel()`).
 
-Một pipeline `Mono` hoặc `Flux` thường chỉ mô tả công việc. Nó bắt đầu thực thi khi có subscriber đăng ký, chẳng hạn khi framework web đăng ký kết quả trả về hoặc khi chương trình gọi một thao tác kết thúc như `subscribe` hay `block`. Vì vậy, việc xây dựng pipeline và việc kích hoạt pipeline là hai việc khác nhau.
+A `Mono` or `Flux` pipeline usually only describes work. It begins executing when a subscriber subscribes, such as when a web framework subscribes to the returned result or when the program calls a terminal operation like `subscribe` or `block`. Therefore, constructing a pipeline and triggering a pipeline are two distinct steps.
 
-Reactive Streams quy định giao thức truyền tín hiệu và backpressure. Reactor là một thư viện triển khai các kiểu và toán tử phù hợp với giao thức đó. Spring WebFlux, WebClient và nhiều thư viện khác có thể tích hợp với Reactor, nhưng việc dùng một API trả về `Mono` hoặc `Flux` chưa đủ để bảo đảm toàn bộ ứng dụng đều non-blocking. Các thành phần ở hai đầu pipeline cũng phải hỗ trợ mô hình này hoặc được cô lập đúng cách.
+Reactive Streams defines the signal-passing and backpressure protocol. Reactor is a library implementing types and operators compliant with that protocol. Spring WebFlux, WebClient, and many other libraries integrate with Reactor, yet using an API that returns `Mono` or `Flux` is not enough to guarantee that the entire application is non-blocking. Components at both ends of the pipeline must also support this model or be properly isolated.
 
-## 2. Lợi ích khi áp dụng đúng
+## 2. Benefits when applied properly
 
-### 2.1. Sử dụng tài nguyên hiệu quả khi chờ I/O
+### 2.1. Efficient resource utilization during I/O waits
 
-Với I/O bất đồng bộ và non-blocking, một số lượng thread giới hạn có thể phục vụ nhiều tác vụ đang chờ mạng hoặc cơ sở dữ liệu. Thread không cần nằm chờ riêng cho từng request trong toàn bộ thời gian I/O. Điều này có thể giảm áp lực lên thread, stack memory và chi phí chuyển đổi ngữ cảnh khi ứng dụng có nhiều kết nối đồng thời.
+With asynchronous, non-blocking I/O, a bounded number of threads can serve many tasks waiting on the network or databases. Threads do not need to sit idle dedicated to each request throughout the entire I/O duration. This can reduce pressure on thread counts, stack memory, and context-switching overhead when the application handles many concurrent connections.
 
-Lợi ích rõ nhất thường xuất hiện ở hệ thống có thời gian chờ I/O lớn so với thời gian xử lý CPU, chẳng hạn API tổng hợp dữ liệu từ nhiều dịch vụ, gateway, hệ thống thông báo hoặc ứng dụng duy trì nhiều kết nối lâu dài. Kết quả phụ thuộc vào driver, client HTTP, connection pool, giới hạn tài nguyên và cấu hình scheduler. Chỉ đổi controller sang kiểu trả về `Mono` trong khi vẫn gọi JDBC blocking trên event-loop không tạo ra lợi ích này.
+The clearest benefits typically appear in systems where I/O wait time dominates CPU processing time, such as APIs aggregating data from multiple services, gateways, notification systems, or applications maintaining many long-lived connections. Actual outcomes depend on drivers, HTTP clients, connection pools, resource limits, and scheduler configurations. Merely changing a controller to return `Mono` while still calling blocking JDBC on the event loop produces none of these benefits.
 
-### 2.2. Kết hợp nhiều tác vụ bất đồng bộ một cách rõ ràng
+### 2.2. Clear composition of multiple asynchronous tasks
 
-Các toán tử Reactor thể hiện quan hệ giữa các bước trong pipeline. Có thể ánh xạ dữ liệu bằng `map`, chuyển sang publisher khác bằng `flatMap`, kết hợp các kết quả độc lập bằng `zip`, gom nhóm bằng `buffer`, hoặc xử lý từng phần tử bằng `concatMap` hay `flatMap` tùy yêu cầu về thứ tự và mức đồng thời.
+Reactor operators express relationships between steps in a pipeline. You can map data with `map`, switch to another publisher with `flatMap`, combine independent results with `zip`, group with `buffer`, or process elements with `concatMap` or `flatMap` depending on ordering and concurrency needs.
 
-Ví dụ, một API cần lấy hồ sơ người dùng và danh sách đơn hàng từ hai endpoint độc lập có thể khởi chạy hai request, sau đó ghép kết quả:
+For example, an API needing to fetch a user profile and an order list from two independent endpoints can launch both requests and then combine the results:
 
 ```java
 Mono<User> user = webClient.get()
@@ -49,24 +49,24 @@ return Mono.zip(user, orders)
     .map(result -> new UserOverview(result.getT1(), result.getT2()))
     .timeout(Duration.ofSeconds(2))
     .onErrorMap(TimeoutException.class,
-        error -> new UpstreamTimeoutException("Dịch vụ phản hồi quá chậm", error));
+        error -> new UpstreamTimeoutException("Service responded too slowly", error));
 ```
 
-Ví dụ giả định `webClient`, `userId`, các kiểu dữ liệu và ngoại lệ đã được khai báo. `Mono.zip` phát kết quả khi cả hai nguồn phát ra giá trị; nếu một nguồn lỗi thì pipeline kết hợp cũng lỗi. `timeout` đặt giới hạn thời gian cho kết quả kết hợp, còn `onErrorMap` chuyển lỗi timeout thành lỗi miền nghiệp vụ. Cách viết này làm lộ rõ quan hệ giữa hai tác vụ, thời hạn chờ và cách chuyển lỗi.
+The example assumes `webClient`, `userId`, types, and exceptions are already declared. `Mono.zip` emits a result once both sources emit values; if either source errors, the combined pipeline errors as well. `timeout` sets a time limit for the combined result, while `onErrorMap` translates a timeout error into a domain exception. This style makes the relationship between both tasks, the deadline, and error translation explicit.
 
-Khi thứ tự là bắt buộc, `concatMap` thường phù hợp hơn `flatMap`, vì `flatMap` có thể xử lý các publisher con đồng thời và phát kết quả theo thứ tự hoàn tất. Toán tử cần được chọn theo ngữ nghĩa nghiệp vụ, không chỉ theo số dòng code.
+When ordering is mandatory, `concatMap` is usually more suitable than `flatMap`, because `flatMap` can execute inner publishers concurrently and emit results in completion order. Choose operators based on business semantics, not just line count.
 
-### 2.3. Xử lý dữ liệu từng phần tử và phản hồi sớm
+### 2.3. Element-by-element processing and early responses
 
-Với `Flux`, ứng dụng có thể xử lý từng phần tử khi nó đến thay vì đợi tải toàn bộ dữ liệu vào một collection. Cách này hữu ích cho nhập dữ liệu, đọc log, xử lý sự kiện, kết quả tìm kiếm lớn, luồng thông báo hoặc server-sent events. Người dùng có thể nhận kết quả đầu tiên trước khi toàn bộ nguồn hoàn tất.
+With `Flux`, an application can process each element as it arrives rather than waiting to load an entire dataset into a collection. This helps with data ingestion, log reading, event processing, large search results, notification streams, or server-sent events. Users can receive the first result before the entire source finishes.
 
-Xử lý theo luồng cũng có thể giảm nhu cầu giữ toàn bộ dữ liệu trong bộ nhớ. Tuy nhiên, lợi ích này chỉ có khi pipeline không âm thầm gom tất cả phần tử vào một cấu trúc không giới hạn. Các thao tác như `collectList`, `cache` hoặc `onBackpressureBuffer` có thể làm tăng bộ nhớ đáng kể nếu nguồn lớn hoặc không có giới hạn.
+Streaming processing can also reduce the need to hold all data in memory. However, this benefit only holds if the pipeline does not silently accumulate every element into an unbounded structure. Operations like `collectList`, `cache`, or `onBackpressureBuffer` can significantly increase memory usage if the source is large or unbounded.
 
-### 2.4. Điều tiết tốc độ và hủy công việc
+### 2.4. Rate regulation and work cancellation
 
-Backpressure cho phép subscriber cho publisher biết mình sẵn sàng nhận bao nhiêu phần tử. Thay vì để producer phát nhanh hơn khả năng xử lý của consumer, pipeline có thể truyền nhu cầu ngược về phía nguồn và hạn chế lượng dữ liệu đang chờ. Đây là công cụ quan trọng khi tốc độ sinh sự kiện và tốc độ xử lý không ổn định.
+Backpressure lets a subscriber tell a publisher how many elements it is ready to receive. Instead of letting a producer emit faster than a consumer can handle, the pipeline can propagate demand back toward the source and limit the amount of queued data. This is critical when event generation and processing rates fluctuate.
 
-Ví dụ dưới đây yêu cầu từng phần tử sau khi xử lý xong. `BaseSubscriber` cho phép điều khiển demand rõ ràng:
+The example below requests one element at a time after processing finishes. `BaseSubscriber` allows explicit demand control:
 
 ```java
 Flux.range(1, 1_000)
@@ -85,61 +85,61 @@ Flux.range(1, 1_000)
     });
 ```
 
-Trong ví dụ, subscriber yêu cầu một phần tử khi đăng ký và chỉ yêu cầu phần tử tiếp theo sau khi `persist` hoàn tất. Đây là minh họa cho demand; trong ứng dụng thực tế cần xử lý lỗi khi ghi, quyết định có tiếp tục yêu cầu hay hủy subscription, và tránh để thao tác blocking chạy trên event-loop.
+In the example, the subscriber requests one element upon subscription and only requests the next element after `persist` completes. This illustrates demand; in production code you must handle write failures, decide whether to keep requesting or cancel the subscription, and avoid running blocking operations on an event loop.
 
-Khả năng hủy cũng hữu ích khi client đóng kết nối, người dùng rời màn hình hoặc kết quả không còn cần thiết. Khi cancellation được truyền đến nguồn, các công việc chưa cần thiết có thể dừng và giải phóng tài nguyên. Hiệu quả thực tế tùy thuộc vào việc publisher và các adapter có hỗ trợ hủy hay không; một lời gọi bên ngoài đã được gửi đi có thể không thể thu hồi.
+Cancellation is also useful when a client closes a connection, a user leaves a screen, or results are no longer needed. When cancellation propagates to the source, unneeded work can stop and release resources. Actual effectiveness depends on whether the publisher and adapters support cancellation; an external call already dispatched may not be retractable.
 
-### 2.5. Mô tả chính sách lỗi và thời gian chờ trong cùng pipeline
+### 2.5. Expressing error and timeout policies in the same pipeline
 
-Reactor cung cấp các toán tử như `timeout`, `retryWhen`, `onErrorResume`, `onErrorReturn` và `onErrorMap`. Chúng giúp thể hiện rõ chính sách khi một bước thất bại: chuyển sang nguồn dự phòng, thử lại có giới hạn, ánh xạ sang lỗi miền nghiệp vụ hoặc trả về giá trị thay thế.
+Reactor provides operators like `timeout`, `retryWhen`, `onErrorResume`, `onErrorReturn`, and `onErrorMap`. They make failure policies explicit: switching to a fallback source, retrying with bounds, mapping to a business error, or returning a replacement value.
 
-Những toán tử này không làm cho lỗi biến mất. Ví dụ, retry một thao tác ghi có thể tạo bản ghi trùng nếu lần đầu đã thành công ở hệ thống đích nhưng phản hồi bị mất. Chính sách thử lại cần xét loại lỗi, số lần thử, khoảng nghỉ, timeout, idempotency và ngân sách thời gian tổng thể. Khi được thiết kế đúng, pipeline giúp nhìn thấy chính sách xử lý lỗi ở gần luồng công việc; khi thiết kế thiếu cẩn trọng, nó có thể che giấu lỗi hoặc khuếch đại tải lên dịch vụ đang gặp sự cố.
+These operators do not make errors disappear. For example, retrying a write operation can create duplicate records if the first attempt succeeded on the target system but the response was lost. Retry policies must account for error types, attempt counts, backoff intervals, timeouts, idempotency, and overall time budgets. When designed properly, pipelines expose error handling close to the workflow; when designed carelessly, they can mask failures or amplify load on an already struggling service.
 
-## 3. Chi phí và độ phức tạp phải chấp nhận
+## 3. Costs and complexity to accept
 
-### 3.1. Khó theo dõi luồng điều khiển hơn
+### 3.1. Harder-to-trace control flow
 
-Trong mã đồng bộ, stack trace thường cho thấy chuỗi lời gọi dẫn đến kết quả. Trong pipeline bất đồng bộ, một bước có thể được đăng ký ở thread này, thực thi ở thread khác và phát tín hiệu sau một khoảng thời gian. Stack trace tại thời điểm lỗi có thể không thể hiện đầy đủ lịch sử đăng ký. Việc đọc log theo thứ tự thời gian cũng khó hơn khi nhiều request xen kẽ.
+In synchronous code, a stack trace usually shows the call chain leading to a result. In an asynchronous pipeline, one step may be subscribed on one thread, execute on another thread, and emit signals after a delay. A stack trace at error time may not reflect the full subscription history. Reading logs chronologically also becomes harder when multiple requests interleave.
 
-Đội ngũ cần có correlation ID, log có cấu trúc, tracing xuyên dịch vụ và cách ghi nhận ngữ cảnh phù hợp. Các thao tác debug phải hiểu được signal, subscription và ranh giới scheduler. Đây là chi phí thiết kế và vận hành lâu dài, không chỉ là chi phí học cú pháp.
+Teams need correlation IDs, structured logging, distributed tracing, and proper context propagation. Debugging requires understanding signals, subscriptions, and scheduler boundaries. This is a long-term design and operational cost, not merely a syntax learning curve.
 
-### 3.2. Quản lý scheduler và ranh giới thread
+### 3.2. Managing schedulers and thread boundaries
 
-Reactive không đồng nghĩa với việc mỗi toán tử chạy trên một thread riêng. Nhiều toán tử chạy trên thread đang phát tín hiệu cho đến khi pipeline gặp một ranh giới scheduler. Reactor cung cấp các scheduler thường dùng như:
+Reactive does not mean every operator runs on its own thread. Many operators execute on the thread emitting the signal until the pipeline crosses a scheduler boundary. Reactor provides common schedulers such as:
 
-| Scheduler | Mục đích thường gặp | Lưu ý |
+| Scheduler | Common purpose | Notes |
 | --- | --- | --- |
-| `Schedulers.parallel()` | Công việc CPU-bound có thể chạy song song | Không dùng để chờ I/O blocking |
-| `Schedulers.boundedElastic()` | Cô lập các lời gọi blocking khó loại bỏ | Có giới hạn tài nguyên; cần theo dõi tải và hàng đợi |
-| `Schedulers.single()` | Công việc cần thực thi trên một luồng tuần tự | Có thể trở thành nút thắt nếu nhận quá nhiều việc |
-| `Schedulers.immediate()` | Thực thi ngay trên thread hiện tại | Không tạo ranh giới chuyển thread |
+| `Schedulers.parallel()` | CPU-bound work that can run in parallel | Do not use for blocking I/O waits |
+| `Schedulers.boundedElastic()` | Isolating hard-to-remove blocking calls | Resource-bounded; monitor load and queues |
+| `Schedulers.single()` | Work requiring execution on a single sequential thread | Can become a bottleneck if overloaded |
+| `Schedulers.immediate()` | Executes immediately on the current thread | Creates no thread-switching boundary |
 
-`subscribeOn` ảnh hưởng đến nơi subscription bắt đầu và quá trình upstream được khởi động. `publishOn` tạo ranh giới thực thi cho các toán tử downstream kể từ vị trí đặt nó. Đặt scheduler sai có thể làm nghẽn event-loop, tăng số lần chuyển thread hoặc tạo hàng đợi lớn. Việc truyền ngữ cảnh như thông tin xác thực, tracing và transaction qua ranh giới bất đồng bộ cũng cần được kiểm tra với cơ chế context phù hợp; không nên mặc định rằng `ThreadLocal` luôn có giá trị ở mọi thread.
+`subscribeOn` affects where subscription begins and upstream initialization runs. `publishOn` creates an execution boundary for downstream operators starting from where it is placed. Misplacing schedulers can block the event loop, increase thread switches, or build large queues. Propagating context such as authentication, tracing, and transactions across asynchronous boundaries must also be verified with proper context mechanisms; never assume `ThreadLocal` is present across every thread.
 
-Nếu buộc phải gọi thư viện blocking, có thể cô lập lời gọi đó:
+If calling a blocking library is unavoidable, that call can be isolated:
 
 ```java
 Mono<Result> result = Mono.fromCallable(() -> legacyClient.fetch(key))
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Đoạn mã giúp lời gọi blocking không chiếm event-loop của pipeline gọi nó, nhưng bản thân `legacyClient.fetch` vẫn blocking. Khi phần lớn ứng dụng dựa vào các thư viện đồng bộ, việc bọc từng lời gọi theo cách này có thể làm tăng độ phức tạp mà không đạt được hiệu quả của một hệ thống non-blocking xuyên suốt.
+This code keeps the blocking call from occupying the calling pipeline's event loop, yet `legacyClient.fetch` itself remains blocking. When most of an application relies on synchronous libraries, wrapping every call this way can increase complexity without achieving the efficiency of an end-to-end non-blocking system.
 
-### 3.3. Backpressure cần chính sách ở mọi ranh giới
+### 3.3. Backpressure requires policies at every boundary
 
-Backpressure chỉ có tác dụng khi nguồn dữ liệu và các adapter tham gia đúng hợp đồng. Một nguồn callback, message broker hoặc API bên ngoài có thể không hỗ trợ demand theo Reactive Streams. Khi chuyển đổi nguồn đó thành `Flux`, ứng dụng phải chọn cách xử lý khi consumer chậm: buffer, bỏ phần tử mới, bỏ phần tử cũ, giữ phần tử mới nhất hay làm chậm nguồn nếu nguồn cho phép.
+Backpressure only works when data sources and adapters participate properly in the contract. A callback source, message broker, or external API might not support Reactive Streams demand. When adapting such a source into a `Flux`, the application must choose how to handle slow consumers: buffer, drop new elements, drop old elements, keep the latest element, or slow down the source if permitted.
 
-Mỗi lựa chọn có hệ quả nghiệp vụ. Buffer không giới hạn có thể làm cạn bộ nhớ; bỏ phần tử có thể làm mất sự kiện; giữ giá trị mới nhất có thể không phù hợp với luồng giao dịch; làm chậm nguồn có thể gây tăng độ trễ hoặc ảnh hưởng hệ thống upstream. Vì vậy, cần xác định giới hạn buffer, số lượng phần tử được yêu cầu trước, hành vi khi quá tải và cách quan sát số liệu. Backpressure là một giao thức điều tiết, không phải bảo đảm rằng bộ nhớ không bao giờ tăng.
+Every choice has business consequences. Unbounded buffering can exhaust memory; dropping elements can lose events; keeping the latest value may not suit transactional streams; slowing the source can increase latency or impact upstream systems. Thus, define buffer limits, prefetch counts, overload behavior, and metric observability. Backpressure is a throttling protocol, not a guarantee that memory will never grow.
 
-### 3.4. Ngữ nghĩa lỗi và retry dễ gây sai lệch nghiệp vụ
+### 3.4. Error semantics and retries can easily distort business logic
 
-Trong Reactor, lỗi là một tín hiệu kết thúc pipeline hiện tại. Nếu muốn tiếp tục với một giá trị thay thế hoặc một publisher khác, cần thể hiện điều đó bằng toán tử phù hợp. Đặt `onErrorResume` quá rộng có thể biến lỗi nghiêm trọng thành kết quả có vẻ hợp lệ. Retry không giới hạn có thể giữ tài nguyên quá lâu và làm tăng tải khi dịch vụ đích đang lỗi.
+In Reactor, an error is a terminal signal for the current pipeline. To continue with a replacement value or another publisher, you must express that using the right operator. Placing an overly broad `onErrorResume` can turn severe failures into seemingly valid results. Unbounded retries can hold resources too long and increase load when the target service is failing.
 
-Các thao tác có tác dụng phụ như thanh toán, gửi email hoặc ghi dữ liệu cần được thiết kế idempotent nếu có thể bị thử lại. Cần phân biệt lỗi tạm thời với lỗi không thể phục hồi, đặt giới hạn retry và timeout tổng, đồng thời ghi log đủ thông tin để điều tra. Không nên dùng xử lý lỗi như một cách che đi vi phạm hợp đồng dữ liệu.
+Operations with side effects—such as payments, sending emails, or writing data—must be designed to be idempotent if they can be retried. Distinguish transient errors from non-recoverable errors, cap retry counts and total timeouts, and log enough context for investigation. Never use error handling to hide data-contract violations.
 
-### 3.5. Kiểm thử và bảo trì đòi hỏi công cụ chuyên biệt
+### 3.5. Testing and maintenance require specialized tooling
 
-Kiểm thử pipeline cần xác minh cả giá trị, thứ tự, thời điểm phát, tín hiệu hoàn tất, lỗi và cancellation. Reactor Test cung cấp `StepVerifier` để kiểm tra các tín hiệu của `Mono` và `Flux` mà không cần dựa vào thời gian chờ tùy tiện.
+Pipeline testing must verify values, order, emission timing, completion signals, errors, and cancellation. Reactor Test provides `StepVerifier` to inspect signals from `Mono` and `Flux` without relying on arbitrary sleep durations.
 
 ```java
 StepVerifier.create(service.findEvents())
@@ -151,66 +151,66 @@ StepVerifier.create(service.loadMissingItem())
     .verify();
 ```
 
-Với pipeline dùng delay hoặc timer, `StepVerifier.withVirtualTime` có thể kiểm thử thời gian ảo để tránh làm bài test chậm. Các test vẫn cần được thiết kế để kiểm tra hành vi quan trọng, chẳng hạn giới hạn concurrency, thứ tự, retry và backpressure; chỉ xác minh rằng pipeline phát ra một giá trị là chưa đủ cho những luồng phức tạp.
+For pipelines using delays or timers, `StepVerifier.withVirtualTime` can test virtual time to avoid slowing down test suites. Tests still must be designed to verify critical behaviors such as concurrency limits, ordering, retries, and backpressure; verifying only that a pipeline emits a value is insufficient for complex flows.
 
-Đội ngũ cũng cần thống nhất quy ước về tên biến publisher, nơi kết thúc subscription, cách xử lý context và cách đặt scheduler. Nếu mỗi thành viên dùng toán tử theo phong cách riêng, code review và bảo trì sẽ khó hơn đáng kể.
+Teams also need conventions for publisher variable naming, where subscriptions terminate, context handling, and scheduler placement. If every developer uses operators in an inconsistent style, code review and maintenance become significantly harder.
 
-### 3.6. Tích hợp hệ sinh thái có thể làm mất lợi ích
+### 3.6. Ecosystem integration can negate benefits
 
-Một ứng dụng chỉ non-blocking ở một vài lớp nhưng gọi JDBC, JPA hoặc thư viện blocking ở các điểm nóng vẫn phải trả chi phí chờ blocking. Khi đó, hệ thống có thể phải duy trì cả mô hình reactive lẫn imperative, cùng các adapter và quy tắc vận hành cho cả hai. Việc chuyển đổi dữ liệu, transaction, bảo mật và context giữa hai mô hình làm tăng số trường hợp cần kiểm thử.
+An application that is non-blocking in only a few layers while calling JDBC, JPA, or blocking libraries on hot paths still pays blocking wait costs. In that situation, the system may have to maintain both reactive and imperative models, along with adapters and operational rules for both. Converting data, transactions, security, and context between the two models multiplies the cases requiring testing.
 
-Trước khi chọn reactive, cần kiểm tra khả năng hỗ trợ của driver cơ sở dữ liệu, client HTTP, message broker, thư viện bảo mật, tracing và các framework đang dùng. Nếu những phụ thuộc quan trọng chưa có tích hợp non-blocking đáng tin cậy, lợi ích tổng thể có thể thấp hơn chi phí chuyển đổi.
+Before choosing reactive, check support across database drivers, HTTP clients, message brokers, security libraries, tracing, and frameworks in use. If critical dependencies lack reliable non-blocking integrations, overall gains may be smaller than migration costs.
 
-### 3.7. Có overhead và không tự tăng tốc công việc CPU-bound
+### 3.7. Runtime overhead and no automatic speedup for CPU-bound work
 
-Pipeline, subscription, điều phối tín hiệu, hàng đợi và chuyển thread đều có chi phí. Với tác vụ nhỏ, hữu hạn và ít đồng thời, cách viết imperative hoặc Java Stream có thể đơn giản và nhanh hơn. Reactive cũng không làm phép tính CPU nặng hoàn thành nhanh hơn chỉ vì nó được viết bằng `Flux`; muốn tận dụng nhiều lõi cần lựa chọn chiến lược song song phù hợp và đo lường overhead.
+Pipelines, subscriptions, signal coordination, queues, and thread switching all carry overhead. For small, finite tasks with low concurrency, imperative code or Java Streams can be simpler and faster. Reactive also does not make heavy CPU calculations finish faster simply because they are written with `Flux`; utilizing multiple cores requires choosing an appropriate parallel strategy and measuring overhead.
 
-Hiệu năng phải được đánh giá bằng tải gần với thực tế: thông lượng, độ trễ p95/p99, số kết nối, mức sử dụng CPU và heap, số thread, độ dài hàng đợi, tỷ lệ timeout và hành vi khi phụ thuộc bên ngoài chậm. Một benchmark chỉ đo đường đi thành công trong điều kiện lý tưởng không phản ánh được khả năng chịu tải của hệ thống.
+Performance must be evaluated under realistic workloads: throughput, p95/p99 latency, connection counts, CPU and heap usage, thread counts, queue lengths, timeout rates, and behavior when external dependencies slow down. A benchmark measuring only the happy path under ideal conditions does not reflect a system's load capacity.
 
-## 4. Những trường hợp reactive thường không phù hợp
+## 4. Cases where reactive is usually unsuitable
 
-Reactive không phải lựa chọn mặc định cho mọi ứng dụng Java. Các tình huống sau thường nên bắt đầu bằng mô hình imperative hoặc một giải pháp đơn giản hơn:
+Reactive is not the default choice for every Java application. The following situations are usually better started with an imperative model or a simpler solution:
 
-1. **CRUD đơn giản, tải vừa phải và ít I/O đồng thời.** Nếu request chủ yếu đọc hoặc ghi một vài bảng, thời gian xử lý ngắn và mô hình thread-per-request đáp ứng được tải, Spring MVC cùng JDBC/JPA thường dễ phát triển, debug và tuyển người bảo trì hơn.
-2. **Phần lớn phụ thuộc đều blocking.** Nếu cơ sở dữ liệu, SDK và dịch vụ nội bộ đều dùng API đồng bộ, việc bọc chúng bằng `Mono.fromCallable` không biến hệ thống thành non-blocking. Có thể dùng một thread pool được giới hạn rõ ràng trong kiến trúc imperative để kiểm soát tải với ít khái niệm hơn.
-3. **Tác vụ CPU-bound thuần túy.** Mã hóa, nén, xử lý ảnh hoặc tính toán lớn cần chiến lược phân chia công việc CPU và giới hạn song song. Reactive có thể giúp kết hợp kết quả bất đồng bộ, nhưng không tự làm phép tính nhanh hơn. Một executor hoặc parallel stream phù hợp có thể dễ hiểu hơn.
-4. **Luồng công việc ngắn, tuần tự và hữu hạn.** Một quy trình vài bước phải chạy lần lượt, không có nhiều nguồn sự kiện và không cần phát kết quả từng phần thường dễ biểu diễn bằng hàm đồng bộ. Thêm publisher, scheduler và operator có thể làm luồng điều khiển khó đọc.
-5. **Batch nhỏ hoặc script chạy theo lịch.** Với tập dữ liệu hữu hạn có kích thước vừa phải, vòng lặp hoặc Java Stream thường đủ rõ ràng. Chỉ nên dùng `Flux` khi có yêu cầu thực tế về streaming, giới hạn demand, nguồn dữ liệu bất đồng bộ hoặc tích hợp với một pipeline reactive hiện hữu.
-6. **Đội ngũ chưa có thời gian xây dựng năng lực vận hành.** Nếu hệ thống không có logging, tracing, kỹ năng debug bất đồng bộ và quy ước kiểm thử phù hợp, chi phí xử lý sự cố có thể vượt lợi ích về tài nguyên. Có thể triển khai theo phạm vi nhỏ để tích lũy kinh nghiệm trước khi mở rộng.
+1. **Simple CRUD with moderate load and low concurrent I/O.** If requests mainly read or write a few tables, processing times are short, and the thread-per-request model handles the load, Spring MVC with JDBC/JPA is usually easier to develop, debug, and staff for maintenance.
+2. **Most dependencies are blocking.** If databases, SDKs, and internal services all use synchronous APIs, wrapping them with `Mono.fromCallable` does not make the system non-blocking. A clearly bounded thread pool in an imperative architecture can control load with fewer concepts.
+3. **Purely CPU-bound tasks.** Encryption, compression, image processing, or heavy computation require CPU work-partitioning strategies and bounded parallelism. Reactive can help combine asynchronous results, but does not inherently speed up computation. A suitable executor or parallel stream can be easier to understand.
+4. **Short, sequential, finite workflows.** A multi-step workflow that must run sequentially, lacks multiple event sources, and does not need incremental streaming results is usually clearer as synchronous functions. Adding publishers, schedulers, and operators can obscure control flow.
+5. **Small batches or scheduled scripts.** For finite datasets of moderate size, loops or Java Streams are usually clear enough. Only use `Flux` when there is a real requirement for streaming, demand limiting, asynchronous data sources, or integration with an existing reactive pipeline.
+6. **The team lacks time to build operational capability.** If the system lacks structured logging, tracing, asynchronous debugging skills, and proper testing conventions, incident-handling costs can outweigh resource savings. You can adopt it in a small scope to build experience before expanding.
 
-Những trường hợp này không phải lệnh cấm tuyệt đối. Một ứng dụng CRUD vẫn có thể có một luồng sự kiện cần reactive; một hệ thống reactive vẫn có thể gọi một thành phần blocking đã được cô lập. Quyết định nên dựa trên đặc tính của từng luồng xử lý và khả năng của toàn bộ chuỗi phụ thuộc.
+These cases are not absolute prohibitions. A CRUD application may still have one event stream needing reactive; a reactive system may still call one isolated blocking component. Decisions should rest on the characteristics of each processing flow and the capabilities of the entire dependency chain.
 
-## 5. Cách chọn mô hình cho một bài toán
+## 5. How to choose a model for a problem
 
-Trước khi đưa Reactive Programming vào một module, hãy trả lời các câu hỏi sau:
+Before introducing Reactive Programming into a module, answer these questions:
 
-| Câu hỏi đánh giá | Dấu hiệu nghiêng về reactive | Dấu hiệu nghiêng về imperative |
+| Evaluation question | Signals leaning toward reactive | Signals leaning toward imperative |
 | --- | --- | --- |
-| Dữ liệu đến theo cách nào? | Luồng sự kiện liên tục, nhiều phần tử, cần xử lý khi dữ liệu đến | Một request tạo ra một kết quả hữu hạn |
-| Thời gian chủ yếu được dùng vào đâu? | Chờ nhiều I/O đồng thời | Tính toán CPU hoặc ít thao tác I/O |
-| Có cần điều tiết tốc độ? | Producer và consumer có tốc độ khác nhau; cần demand, buffer có giới hạn hoặc cancellation | Dữ liệu nhỏ, hữu hạn và không có vấn đề quá tải |
-| Các phụ thuộc hỗ trợ ra sao? | Driver và client chính có API non-blocking, tích hợp Reactor tốt | Hầu hết thư viện quan trọng đều blocking |
-| Có cần phát kết quả từng phần? | Có, client có thể tiêu thụ kết quả dần | Không, chỉ cần kết quả cuối cùng |
-| Đội ngũ có thể vận hành không? | Có logging, tracing, kiểm thử và kinh nghiệm bất đồng bộ | Chưa có công cụ hoặc thời gian để xây dựng năng lực đó |
+| How does data arrive? | Continuous event streams, many elements, needs processing as data arrives | One request produces one finite result |
+| Where is most time spent? | Waiting on high concurrent I/O | CPU computation or few I/O operations |
+| Is rate regulation needed? | Producers and consumers have mismatched speeds; requires demand, bounded buffers, or cancellation | Small, finite data with no overload concerns |
+| How do dependencies support it? | Key drivers and clients have non-blocking APIs with good Reactor integration | Most critical libraries are blocking |
+| Is incremental output needed? | Yes, clients can consume results progressively | No, only the final result is needed |
+| Can the team operate it? | Has logging, tracing, testing, and asynchronous experience | Lacks tooling or time to build that capability |
 
-Một quyết định hợp lý nên bắt đầu từ yêu cầu có thể đo được, chẳng hạn số request đồng thời, tỷ lệ thời gian chờ I/O, kích thước luồng dữ liệu, giới hạn bộ nhớ hoặc độ trễ mục tiêu. Sau đó xây một lát cắt nhỏ đại diện cho đường đi thật: nhận request, gọi phụ thuộc, xử lý kết quả, xử lý lỗi và trả response. Đo cả trường hợp bình thường lẫn khi một phụ thuộc chậm hoặc lỗi.
+A sound decision should start from measurable requirements, such as concurrent requests, I/O wait ratio, data stream size, memory limits, or target latency. Then build a small representative slice of the real path: receiving requests, calling dependencies, processing results, handling errors, and returning responses. Measure both normal operation and scenarios where a dependency is slow or failing.
 
-Nếu chọn reactive, hãy giữ pipeline ở ranh giới có ý nghĩa: trả `Mono` hoặc `Flux` từ lớp service, để framework hoặc lớp điều phối phù hợp đăng ký subscription, giới hạn concurrency và buffer, đồng thời ghi nhận context. Tránh gọi `block()` giữa pipeline vì nó biến một bước thành chờ đồng bộ và có thể làm nghẽn event-loop. Cũng tránh gọi `subscribe()` tùy tiện bên trong service, vì việc tự tạo subscription có thể tách công việc khỏi lifecycle của request, làm khó quản lý lỗi và cancellation.
+If choosing reactive, keep pipelines at meaningful boundaries: return `Mono` or `Flux` from the service layer, let the framework or appropriate orchestration layer manage subscriptions, limit concurrency and buffers, and record context. Avoid calling `block()` inside pipelines because it turns a step into a synchronous wait and can stall the event loop. Also avoid calling `subscribe()` arbitrarily inside services, as creating independent subscriptions detaches work from request lifecycles, complicating error management and cancellation.
 
-Nếu chọn imperative, hãy dùng thread pool và connection pool có giới hạn, đặt timeout cho lời gọi bên ngoài và đo tải. Imperative không đồng nghĩa với việc bỏ qua concurrency hoặc quản lý tài nguyên. Hai mô hình đều cần giới hạn, timeout, quan sát và chính sách lỗi rõ ràng.
+If choosing imperative, use bounded thread pools and connection pools, set timeouts on external calls, and measure under load. Imperative does not mean ignoring concurrency or resource management. Both models require limits, timeouts, observability, and clear error policies.
 
-## 6. Một số dấu hiệu thiết kế cần xem lại
+## 6. Design warning signs to review
 
-- **Có `block()` trong một pipeline đang chạy trên event-loop:** kiểm tra xem có thể compose publisher xuyên suốt hay cần cô lập lời gọi blocking bằng scheduler phù hợp.
-- **Có `subscribe()` trong lớp nghiệp vụ:** kiểm tra ai sở hữu lifecycle, lỗi và cancellation của subscription; thông thường lớp nghiệp vụ nên trả publisher để caller điều phối.
-- **Dùng `flatMap` nhưng nghiệp vụ yêu cầu thứ tự:** cân nhắc `concatMap` hoặc một chiến lược giới hạn concurrency và sắp xếp kết quả phù hợp.
-- **Buffer tăng liên tục khi consumer chậm:** xác định giới hạn bộ nhớ và chính sách quá tải; không dùng buffer vô hạn để che giấu chênh lệch tốc độ.
-- **Retry làm phát sinh dữ liệu trùng hoặc tải tăng đột biến:** kiểm tra idempotency, loại lỗi, số lần thử, backoff và timeout tổng.
-- **Pipeline chạy trên scheduler không phù hợp:** tách rõ công việc CPU-bound, I/O non-blocking và lời gọi blocking; chỉ chuyển thread khi có lý do cụ thể.
-- **Log khó nối các bước của một request:** bổ sung correlation ID, tracing và cơ chế truyền context xuyên các ranh giới bất đồng bộ.
+- **Having `block()` inside a pipeline running on an event loop:** check whether publishers can be composed end to end or whether blocking calls need isolation on an appropriate scheduler.
+- **Having `subscribe()` inside a business layer:** verify who owns the subscription's lifecycle, errors, and cancellation; normally the business layer should return publishers for the caller to coordinate.
+- **Using `flatMap` when business rules require ordering:** consider `concatMap` or an appropriate strategy for limiting concurrency and ordering results.
+- **Buffers growing continuously when consumers are slow:** define memory limits and overflow policies; never use unbounded buffers to hide speed mismatches.
+- **Retries causing duplicate data or load spikes:** check idempotency, error types, attempt limits, backoff, and total timeouts.
+- **Pipelines running on an unsuitable scheduler:** clearly separate CPU-bound work, non-blocking I/O, and blocking calls; switch threads only for specific reasons.
+- **Logs hard to correlate across steps of a request:** add correlation IDs, tracing, and context propagation across asynchronous boundaries.
 
-## 7. Kết luận
+## 7. Conclusion
 
-Reactive Programming có giá trị khi bài toán thực sự có luồng dữ liệu bất đồng bộ, nhiều I/O đồng thời, nhu cầu phát kết quả từng phần hoặc cần điều tiết producer và consumer. `Mono`, `Flux`, các toán tử kết hợp và backpressure cung cấp một cách diễn đạt thống nhất cho những luồng đó. Lợi ích về tài nguyên và khả năng chịu tải chỉ xuất hiện khi các thành phần quan trọng hỗ trợ non-blocking và pipeline được giới hạn, quan sát, kiểm thử đúng cách.
+Reactive Programming is valuable when a problem truly involves asynchronous data streams, high concurrent I/O, incremental result emission, or producer–consumer rate regulation. `Mono`, `Flux`, combining operators, and backpressure provide a unified way to express those flows. Resource and load-handling benefits materialize only when critical components support non-blocking execution and pipelines are properly bounded, observed, and tested.
 
-Đổi lại, nhóm phát triển phải hiểu subscription, signal, scheduler, cancellation, context, backpressure và ngữ nghĩa lỗi. Nếu công việc nhỏ, tuần tự, CPU-bound hoặc phụ thuộc chủ yếu vào thư viện blocking, mô hình imperative thường có tổng chi phí thấp hơn. Hãy chọn theo đặc tính tải và yêu cầu nghiệp vụ, thử nghiệm bằng số liệu, rồi mở rộng reactive ở những nơi nó giải quyết được vấn đề cụ thể.
+In return, the development team must understand subscriptions, signals, schedulers, cancellation, context, backpressure, and error semantics. When work is small, sequential, CPU-bound, or dominated by blocking libraries, the imperative model usually carries lower total cost. Choose based on workload characteristics and business requirements, validate with measurements, and expand reactive where it solves concrete problems.

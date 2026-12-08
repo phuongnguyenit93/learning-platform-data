@@ -1,54 +1,54 @@
-# Kiểm thử HTTP và dữ liệu phản ứng bằng hạ tầng tích hợp
+# Testing HTTP and Reactive Data with Integration Infrastructure
 
-Trong chương **Kiểm thử**, bài học này trình bày cách kiểm tra một ứng dụng reactive qua ranh giới HTTP và database bằng hạ tầng tích hợp thật. Một unit test có thể xác nhận mapper hoặc toán tử hoạt động đúng, nhưng chưa chứng minh controller, HTTP server, codec, repository, driver và transaction phối hợp chính xác khi một request đi qua toàn bộ ứng dụng.
+In the **Testing** chapter, this lesson covers how to test a reactive application across HTTP and database boundaries using real integration infrastructure. A unit test can verify that a mapper or operator works, yet it does not prove that the controller, HTTP server, codecs, repository, driver, and transaction collaborate properly when a request traverses the whole application.
 
-Bài học thuộc module **REACTIVE_PROGRAMMING**. Module hướng dẫn: “Học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Thực hành Mono, Flux, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java.” Vì vậy, bài kiểm thử tích hợp cần quan sát cả hợp đồng HTTP, tín hiệu reactive, dữ liệu đã ghi xuống database, hành vi khi lỗi và việc hủy subscription.
+This lesson belongs to the **REACTIVE_PROGRAMMING** module. The module guides: "Learn reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure. Practice Mono, Flux, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem." Accordingly, integration tests should observe the HTTP contract, reactive signals, data persisted to the database, error behavior, and subscription cancellation.
 
-## 1. Kiểm thử tích hợp xác nhận điều gì?
+## 1. What Does Integration Testing Verify?
 
-Một request reactive thường đi qua nhiều thành phần trước khi tạo response:
+A reactive request typically traverses multiple components before producing a response:
 
 ```mermaid
 flowchart LR
-    A["WebTestClient / HTTP client"] --> B["HTTP server và router"]
+    A["WebTestClient / HTTP client"] --> B["HTTP server and router"]
     B --> C["Controller / Handler"]
-    C --> D["Service reactive"]
+    C --> D["Reactive service"]
     D --> E["Repository"]
-    E --> F["Driver và database"]
+    E --> F["Driver and database"]
     F --> E
     E --> D
     D --> C
-    C --> G["Codec và HTTP response"]
+    C --> G["Codecs and HTTP response"]
     G --> A
 ```
 
-Kiểm thử tích hợp nên xác nhận những hợp đồng nằm giữa các thành phần:
+Integration tests should verify the contracts standing between components:
 
-- HTTP method, path, status code, header và content type có đúng không.
-- Request body được decode thành dữ liệu đúng và validation được áp dụng.
-- Publisher được subscribe và hoàn tất theo hành vi mong đợi.
-- Repository dùng driver thực tế để đọc hoặc ghi dữ liệu.
-- Transaction commit hoặc rollback theo kết quả nghiệp vụ.
-- Lỗi từ database hoặc dịch vụ ngoài được chuyển thành HTTP response phù hợp.
-- Stream phát phần tử theo thứ tự, và cancellation được truyền đến nguồn khi client ngừng nhận.
-- Các tài nguyên test được tạo và đóng đúng vòng đời.
+- Are HTTP method, path, status code, headers, and content type right?
+- Is the request body decoded into valid data and is validation applied?
+- Is the Publisher subscribed to and completed per expected behavior?
+- Does the repository use the real driver to read or write data?
+- Do transactions commit or roll back according to business outcomes?
+- Are database or external-service errors mapped into appropriate HTTP responses?
+- Do streams emit elements in order, and does cancellation propagate to the source when the client stops reading?
+- Are test resources created and closed with proper lifecycles?
 
-Không phải mọi test đều cần khởi động toàn bộ hệ thống. Unit test vẫn phù hợp với mapper, predicate và phép biến đổi thuần. Integration test tập trung vào các ranh giới mà mock không thể chứng minh, chẳng hạn giao thức HTTP, codec, SQL, driver và transaction.
+Not every test needs to boot the whole system. Unit tests remain suitable for mappers, predicates, and pure transformations. Integration tests focus on boundaries mocks cannot prove, such as HTTP protocol handling, codecs, SQL, drivers, and transactions.
 
-## 2. Chọn mức tích hợp phù hợp
+## 2. Choosing the Right Integration Level
 
-Spring WebFlux cung cấp nhiều cách tạo `WebTestClient`. Cách chọn phụ thuộc vào ranh giới cần kiểm tra:
+Spring WebFlux provides multiple ways to create `WebTestClient`. Your choice depends on the boundary you want to verify:
 
-| Cách khởi tạo | Hạ tầng được chạy | Phù hợp khi |
+| Initialization Style | Infrastructure Executed | Suitable When |
 |---|---|---|
-| `WebTestClient.bindToController(...)` | Controller được bind trực tiếp | Kiểm tra nhanh handler và mapping đơn giản |
-| `WebTestClient.bindToApplicationContext(...)` | ApplicationContext và WebFlux infrastructure | Kiểm tra router, filter, controller và codec trong context |
-| `@SpringBootTest(webEnvironment = MOCK)` kết hợp WebTestClient | Spring context với web environment mô phỏng | Kiểm tra tích hợp trong ứng dụng mà không mở cổng HTTP thật |
-| `@SpringBootTest(webEnvironment = RANDOM_PORT)` | Ứng dụng và HTTP server thật trên cổng ngẫu nhiên | Kiểm tra request qua network stack và server thực tế |
+| `WebTestClient.bindToController(...)` | Directly bound controller | Quickly testing handlers and simple mappings |
+| `WebTestClient.bindToApplicationContext(...)` | ApplicationContext and WebFlux infrastructure | Testing routers, filters, controllers, and codecs in context |
+| `@SpringBootTest(webEnvironment = MOCK)` with WebTestClient | Spring context with mocked web environment | Testing integration inside the app without opening a real HTTP port |
+| `@SpringBootTest(webEnvironment = RANDOM_PORT)` | Full application and real HTTP server on a random port | Testing requests across the real network stack and server |
 
-Khi cần xác minh HTTP server, codec và hành vi response trên kết nối thực, dùng `RANDOM_PORT`. Khi chỉ cần kiểm tra cấu hình Spring và handler mà không cần socket thật, web environment mô phỏng thường nhanh hơn.
+When you need to verify the HTTP server, codecs, and response behavior over a real connection, use `RANDOM_PORT`. When you only need to check Spring configuration and handlers without real sockets, a mocked web environment is typically faster.
 
-Ví dụ khởi tạo test với server thật:
+Example test setup with a real server:
 
 ```java
 @SpringBootTest(
@@ -62,13 +62,13 @@ class OrderHttpIntegrationTest {
 }
 ```
 
-`WebTestClient` gửi request và cung cấp API assertion tương tự WebFlux client. Với môi trường `RANDOM_PORT`, request đi qua server đang chạy trong test context. Không cần tự chọn một cổng cố định; Spring quản lý cổng ngẫu nhiên để tránh xung đột giữa các test.
+`WebTestClient` sends requests and provides a fluent assertion API similar to WebFlux's client. Under `RANDOM_PORT`, requests pass through the running server in the test context. You do not pick a fixed port manually; Spring manages random ports to prevent conflicts across tests.
 
-## 3. Dùng database thật bằng Testcontainers
+## 3. Using a Real Database with Testcontainers
 
-Một repository trả về `Mono` hoặc `Flux` chưa chứng minh SQL, schema, driver và transaction hoạt động đúng. Nếu ứng dụng chạy PostgreSQL qua R2DBC, integration test nên khởi động PostgreSQL tương thích bằng Testcontainers thay vì thay repository bằng mock.
+A repository returning `Mono` or `Flux` does not by itself prove SQL, schemas, drivers, and transactions work properly. If the application runs PostgreSQL via R2DBC, integration tests should start a compatible PostgreSQL instance with Testcontainers instead of mocking the repository.
 
-Ví dụ dùng JUnit 5 và PostgreSQL container:
+Example using JUnit 5 and a PostgreSQL container:
 
 ```java
 @Testcontainers
@@ -104,19 +104,19 @@ class OrderHttpIntegrationTest {
 }
 ```
 
-Container được khởi động cho test class; các thuộc tính R2DBC được cung cấp trước khi Spring tạo connection factory. Cấu hình này cần driver R2DBC PostgreSQL và các dependency Testcontainers JUnit Jupiter/PostgreSQL tương ứng trong dự án.
+The container starts for the test class; R2DBC properties are supplied before Spring builds the connection factory. This setup requires the R2DBC PostgreSQL driver and corresponding Testcontainers JUnit Jupiter/PostgreSQL dependencies in the project.
 
-Dùng đúng loại URL của driver. PostgreSQL container thường cung cấp JDBC URL, nhưng ứng dụng R2DBC cần URL có scheme `r2dbc:postgresql://`. Không đưa JDBC URL vào thuộc tính `spring.r2dbc.url`.
+Use the exact URL scheme for the driver. PostgreSQL containers normally expose a JDBC URL, whereas an R2DBC application needs a URL with the `r2dbc:postgresql://` scheme. Do not pass a JDBC URL into `spring.r2dbc.url`.
 
-### Schema và migration
+### Schema and Migrations
 
-Test cần tạo schema bằng cùng cơ chế migration mà ứng dụng sử dụng. Nếu production chạy Flyway hoặc Liquibase, hãy cấu hình migration cho test container để kiểm tra schema thực tế. Với ứng dụng dùng Flyway JDBC để migration và R2DBC để truy vấn, hai kết nối có thể dùng chung host, port, database và credentials nhưng URL/driver khác nhau.
+Tests should create schemas using the same migration mechanism the application uses. If production runs Flyway or Liquibase, configure migrations for the test container to verify the real schema. For applications using JDBC Flyway for migrations and R2DBC for queries, the two connections can share host, port, database, and credentials with different URLs/drivers.
 
-Tránh tạo schema thủ công trong test nếu cách đó khác với migration production. Một test có thể xanh trên schema tự dựng nhưng thất bại khi deploy vì thiếu index, constraint hoặc kiểu dữ liệu.
+Avoid hand-crafting schemas in tests if that diverges from production migrations. A test might pass against a custom schema and fail on deployment due to missing indexes, constraints, or data types.
 
-## 4. Gửi HTTP request và xác nhận dữ liệu đã được lưu
+## 4. Sending HTTP Requests and Verifying Persisted Data
 
-Một test tích hợp có giá trị cần đi qua HTTP endpoint, rồi xác nhận dữ liệu trong database. Ví dụ endpoint tạo đơn hàng:
+A valuable integration test goes through the HTTP endpoint and then checks the data in the database. Example of an order creation endpoint:
 
 ```java
 @Test
@@ -147,22 +147,22 @@ void createsOrderAndPersistsIt() {
 }
 ```
 
-Test này xác nhận nhiều lớp cùng hoạt động:
+This test verifies multiple layers working together:
 
-1. HTTP request được gửi đúng method, path và JSON body.
-2. Controller nhận request và gọi service.
-3. Service thực hiện thao tác repository.
-4. Database thật lưu bản ghi.
-5. Response được encode thành JSON với status và content type mong đợi.
-6. Repository đọc lại dữ liệu đã commit.
+1. The HTTP request uses the right method, path, and JSON body.
+2. The controller receives the request and invokes the service.
+3. The service executes the repository operation.
+4. The real database persists the record.
+5. The response is encoded as JSON with the expected status and content type.
+6. The repository reads back the committed data.
 
-Dùng `StepVerifier` để kiểm tra publisher của repository mà không cần chặn thread bằng `block()`. `verifyComplete()` xác nhận luồng đọc kết thúc bình thường; `assertNext` kiểm tra nội dung phần tử.
+Use `StepVerifier` to inspect the repository's publisher without blocking threads via `block()`. `verifyComplete()` confirms the read stream ends normally; `assertNext` checks the element's content.
 
-Nếu endpoint trả `Mono<Void>`, hãy xác nhận status và kiểm tra side effect qua repository hoặc một truy vấn phù hợp. Đừng chỉ kiểm tra HTTP 204 rồi kết luận dữ liệu đã được ghi.
+If an endpoint returns `Mono<Void>`, verify the status and check side effects via the repository or an appropriate query. Do not check HTTP 204 alone and conclude data was persisted.
 
-## 5. Kiểm tra validation và lỗi HTTP
+## 5. Testing Validation and HTTP Errors
 
-Integration test nên bao phủ cả request hợp lệ lẫn request không hợp lệ. Ví dụ:
+Integration tests should cover both valid and invalid requests. For example:
 
 ```java
 @Test
@@ -178,24 +178,24 @@ void rejectsInvalidOrderRequest() {
 }
 ```
 
-Test xác nhận validation, exception handler và codec phối hợp để tạo phản hồi lỗi. Cấu trúc JSON lỗi cần khớp hợp đồng API của ứng dụng; không nên kiểm tra một chuỗi message phụ thuộc môi trường nếu API chỉ cam kết error code.
+The test verifies that validation, exception handlers, and codecs collaborate to produce the error response. The error JSON structure must match the application's API contract; avoid asserting environment-dependent message text if the API guarantees only an error code.
 
-Cần kiểm tra các trường hợp khác nhau:
+Test different failure cases:
 
-- JSON sai cú pháp hoặc body không decode được.
-- Thiếu field bắt buộc hoặc vi phạm validation.
-- Bản ghi không tồn tại và service trả empty.
-- Lỗi nghiệp vụ được ánh xạ thành status phù hợp.
-- Database không khả dụng hoặc transaction thất bại.
-- Dependency HTTP bên ngoài timeout hoặc trả lỗi.
+- Malformed JSON or undecodable body.
+- Missing required fields or validation violations.
+- Record not found when the service returns empty.
+- Business errors mapped to appropriate statuses.
+- Database unavailability or transaction failure.
+- External HTTP dependencies timing out or returning errors.
 
-Phân biệt empty với error trong test. Một repository trả `Mono.empty()` có thể được service chuyển thành 404; lỗi kết nối database thường cần response lỗi hạ tầng khác. Không nên biến mọi lỗi thành 404 hoặc response rỗng vì sẽ che giấu sự cố.
+Distinguish empty from error in tests. A repository returning `Mono.empty()` might be translated by the service into a 404; database connection failures typically require a distinct infrastructure error response. Do not turn every failure into a 404 or empty response, which hides real incidents.
 
-## 6. Kiểm tra transaction bằng dữ liệu thật
+## 6. Testing Transactions with Real Data
 
-Để xác nhận transaction, cần kiểm tra kết quả quan sát được từ database sau khi request kết thúc. Ví dụ service lưu đơn hàng và audit trong cùng transaction; nếu bước audit lỗi, cả hai thao tác phải rollback theo cấu hình transaction manager.
+To verify transactions, inspect observable database state after the request finishes. For example, a service saves an order and an audit entry in the same transaction; if the audit step fails, both operations must roll back per the transaction manager configuration.
 
-Một integration test có thể kích hoạt lỗi có chủ đích ở bước audit:
+An integration test can deliberately trigger a failure in the audit step:
 
 ```java
 @Test
@@ -215,26 +215,26 @@ void rollsBackOrderWhenAuditWriteFails() {
 }
 ```
 
-Ví dụ giả định service trả lỗi audit sau khi đã thực hiện lệnh lưu đơn trong cùng reactive transaction. Truy vấn sau đó xác nhận đơn hàng không tồn tại vì transaction đã rollback.
+The example assumes the service emits an audit error after issuing the order insert within the same reactive transaction. The subsequent query confirms the order does not exist because the transaction rolled back.
 
-Không nên mặc định `@Transactional` trên phương thức test sẽ rollback mọi request HTTP được gửi qua `WebTestClient`. Với server thật, request được xử lý trong subscription và transaction context riêng của server; transaction quản lý test không tự bao quanh subscription đó. Hãy dùng dữ liệu định danh riêng cho từng test, dọn dữ liệu qua repository hoặc SQL sau test, và kiểm tra commit/rollback từ phía database.
+Do not assume `@Transactional` on a test method rolls back HTTP requests sent via `WebTestClient`. With a real server, requests run in the server's own subscription and transaction context; test-managed transactions do not automatically wrap that subscription. Use unique identifiers per test, clean up data via repositories or SQL afterward, and verify commit/rollback from the database side.
 
-Nếu test cần xác minh transaction boundary ở service, gọi publisher service trực tiếp bằng `StepVerifier` trong test và đọc lại database sau khi publisher kết thúc. Nếu cần xác minh HTTP path, gửi request qua server thật rồi kiểm tra kết quả persistence bằng một kết nối độc lập.
+If a test needs to verify a service's transaction boundary, invoke the service publisher directly with `StepVerifier` and query the database after the publisher finishes. If testing the HTTP path, send requests through the real server and verify persistence using an independent query.
 
-## 7. Cô lập test và dọn dữ liệu
+## 7. Test Isolation and Data Cleanup
 
-Test tích hợp thường chạy song song hoặc dùng chung container giữa nhiều test method. Dữ liệu của test này không được làm test khác thất bại.
+Integration tests often run in parallel or share a container across multiple test methods. One test's data must not break another test.
 
-Một số cách cô lập phổ biến:
+Common isolation practices:
 
-- Dùng UUID hoặc mã định danh duy nhất cho mỗi test.
-- Tạo dữ liệu cần thiết ngay trong test thay vì phụ thuộc thứ tự chạy.
-- Xóa dữ liệu được test tạo ra trong cleanup.
-- Dùng schema/database riêng nếu test suite cần cô lập mạnh.
-- Không giả định thứ tự test hoặc trạng thái còn lại từ test trước.
-- Giữ migration và cấu hình database gần với production.
+- Use UUIDs or unique identifiers per test.
+- Create needed data inside the test rather than relying on execution order.
+- Delete test-created data during cleanup.
+- Use separate schemas/databases if the suite needs strict isolation.
+- Never assume test execution order or leftover state from prior tests.
+- Keep migrations and database configuration close to production.
 
-Ví dụ cleanup bằng repository reactive trong JUnit:
+Example cleanup using a reactive repository in JUnit:
 
 ```java
 @AfterEach
@@ -245,40 +245,40 @@ void cleanUp() {
 }
 ```
 
-Cách xóa toàn bộ chỉ phù hợp khi database container được dành riêng cho test class và không có test chạy đồng thời dùng chung dữ liệu. Trong suite lớn, nên xóa theo ID hoặc tenant test cụ thể để tránh xóa dữ liệu của test khác.
+Deleting everything works only when the database container is dedicated to the test class and no concurrent tests share the data. In larger suites, delete by specific test ID or tenant so you do not delete another test's data.
 
-Không dựa vào `Thread.sleep` để chờ dữ liệu được ghi hoặc để cleanup hoàn tất. Publisher của thao tác ghi cần được subscribe và xác nhận hoàn tất; các test HTTP cần đợi response trước khi kiểm tra dữ liệu.
+Do not rely on `Thread.sleep` to wait for writes or cleanup to finish. Write publishers must be subscribed to and verified complete; HTTP tests must await responses before inspecting data.
 
-## 8. Kiểm thử dịch vụ HTTP bên ngoài bằng server giả lập
+## 8. Testing External HTTP Services with a Mock Server
 
-Một integration test không nhất thiết phải gọi dịch vụ bên thứ ba thật. Có thể chạy một HTTP server giả lập như MockWebServer hoặc WireMock để kiểm tra giao tiếp HTTP thật ở phía client mà vẫn kiểm soát response.
+An integration test does not have to call real third-party services. You can run a mock HTTP server such as MockWebServer or WireMock to verify real client-side HTTP communication while controlling responses.
 
-Ví dụ luồng cần xác minh:
+Flow to verify:
 
-1. Ứng dụng nhận request từ `WebTestClient`.
-2. Service gọi `WebClient` đến server giả lập.
-3. Server giả lập trả JSON, lỗi 503 hoặc giữ response để mô phỏng timeout.
-4. Ứng dụng chuyển kết quả thành response cho client.
-5. Test xác nhận request outbound có path, header và body đúng.
+1. The application receives a request from `WebTestClient`.
+2. The service calls `WebClient` against the mock server.
+3. The mock server returns JSON, a 503 error, or delays the response to simulate a timeout.
+4. The application transforms the result into a response for the client.
+5. The test verifies the outbound request had the right path, headers, and body.
 
-Với server giả lập, hãy kiểm tra cả request được gửi đi và response nhận về. Một mock method trên service không kiểm tra được URL, codec, header hoặc cách WebClient xử lý status code.
+With a mock server, check both the outbound request and the received response. Mocking a service method cannot check URLs, codecs, headers, or how WebClient handles status codes.
 
-Các trường hợp nên có:
+Cases to include:
 
-- Response thành công với JSON hợp lệ.
-- Response 4xx và 5xx.
-- Body sai định dạng.
-- Timeout hoặc kết nối bị đóng.
-- Retry có giới hạn và backoff nếu service được cấu hình retry.
-- Cancellation khi client inbound đã ngắt kết nối.
+- Successful response with valid JSON.
+- 4xx and 5xx responses.
+- Malformed body.
+- Timeouts or closed connections.
+- Bounded retries with backoff if the service is configured to retry.
+- Cancellation when the inbound client disconnects.
 
-Đặt server giả lập ở địa chỉ động và cung cấp base URL qua cấu hình test. Tránh dùng cổng cố định có thể xung đột khi test chạy song song.
+Bind the mock server to a dynamic port and inject its base URL via test configuration. Avoid fixed ports that collide when tests run in parallel.
 
-## 9. Kiểm tra response streaming và cancellation
+## 9. Testing Streaming Responses and Cancellation
 
-Nếu endpoint trả `Flux<T>`, test cần xác minh media type và các phần tử như một stream. `expectBodyList` gom response thành danh sách, nên không phù hợp khi cần kiểm tra dữ liệu được tiêu thụ từng phần tử.
+If an endpoint returns `Flux<T>`, tests should verify the media type and elements as a stream. `expectBodyList` collects the response into a list, making it unsuitable when verifying element-by-element consumption.
 
-Ví dụ với NDJSON:
+Example with NDJSON:
 
 ```java
 FluxExchangeResult<OrderEvent> result =
@@ -298,15 +298,15 @@ StepVerifier.create(result.getResponseBody())
     .verify();
 ```
 
-Test này kiểm tra response stream phát hai sự kiện theo thứ tự rồi mô phỏng client hủy subscription. Với nguồn có cleanup, hãy quan sát callback `doFinally` hoặc một resource spy để xác nhận cancellation đến nguồn.
+This test verifies that the response stream emits two events in order and then simulates the client cancelling the subscription. For sources with cleanup, observe a `doFinally` callback or a resource spy to confirm cancellation reaches the source.
 
-Đối với SSE, xác nhận `text/event-stream`, event ID, event name và payload. Nếu endpoint phát vô hạn, không chờ `verifyComplete()`; hãy dùng `thenCancel()` sau số sự kiện cần kiểm tra.
+For SSE, verify `text/event-stream`, event IDs, event names, and payloads. If the endpoint streams infinitely, do not wait on `verifyComplete()`; use `thenCancel()` after checking the needed number of events.
 
-Một test nhận được hai phần tử chưa chứng minh proxy hoặc client production flush từng phần tử ngay lập tức. Nếu latency giữa các event là yêu cầu quan trọng, cần kiểm tra qua môi trường gần production và đo thời điểm client thực sự nhận byte.
+A test receiving two elements does not prove proxies or production clients flush every element immediately. If inter-event latency is a critical requirement, test in a production-like environment and measure when the client actually receives bytes.
 
-## 10. Kiểm tra backpressure và client chậm
+## 10. Testing Backpressure and Slow Clients
 
-Backpressure là hợp đồng demand giữa subscriber và publisher. Một integration test có thể mô phỏng subscriber yêu cầu dữ liệu theo từng phần tử bằng `StepVerifier` khi kiểm tra publisher nguồn:
+Backpressure is the demand contract between subscriber and publisher. An integration test can simulate a subscriber requesting elements one at a time via `StepVerifier` when inspecting a source publisher:
 
 ```java
 StepVerifier.create(eventService.stream(), 0)
@@ -318,15 +318,15 @@ StepVerifier.create(eventService.stream(), 0)
     .verify();
 ```
 
-Test này xác nhận nguồn chỉ được tiêu thụ theo demand được yêu cầu trong trường hợp publisher hỗ trợ backpressure. Với HTTP response, server, codec, socket và proxy có thể thêm buffer; vì vậy không nên suy luận rằng mỗi `request(1)` ở test publisher tương ứng đúng một packet mạng.
+This test verifies that the source is consumed strictly according to requested demand when the publisher supports backpressure. Over HTTP responses, servers, codecs, sockets, and proxies may add buffering; therefore, do not deduce that every `request(1)` on a test publisher maps to a single network packet.
 
-Khi cần kiểm tra client chậm, hãy thiết kế nguồn có thể quan sát demand hoặc hàng đợi, sau đó kiểm tra giới hạn buffer, cancellation và việc không tiếp tục tạo dữ liệu vô hạn sau khi client rời đi. Đo heap và queue size dưới tải nếu mục tiêu là xác nhận giới hạn tài nguyên.
+When testing slow clients, design sources whose demand or queues are observable, then check buffer bounds, cancellation, and that unbounded generation stops once the client leaves. Measure heap and queue sizes under load if the goal is confirming resource bounds.
 
-## 11. Dùng thời gian ảo đúng phạm vi
+## 11. Using Virtual Time Within Its Proper Scope
 
-`StepVerifier.withVirtualTime` phù hợp để kiểm thử toán tử thời gian trong publisher, ví dụ `delayElements`, `timeout` hoặc retry backoff. Nó không thay thế thời gian thực của một HTTP server, database container hoặc socket network.
+`StepVerifier.withVirtualTime` fits testing time-based operators inside a publisher, such as `delayElements`, `timeout`, or retry backoff. It does not replace real time for an HTTP server, database container, or network socket.
 
-Dùng virtual time cho logic publisher thuần:
+Use virtual time for pure publisher logic:
 
 ```java
 StepVerifier.withVirtualTime(() ->
@@ -337,54 +337,54 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ```
 
-Với integration test qua HTTP và database thật, dùng timeout thực tế có giới hạn, tránh `Thread.sleep`, và chờ kết quả qua API kiểm thử. Nếu test một HTTP dependency giả lập có độ trễ, hãy điều khiển nó bằng latch hoặc cơ chế đồng bộ phù hợp thay vì giả định virtual scheduler điều khiển được server ngoài tiến trình.
+For integration tests over real HTTP and databases, use realistic bounded timeouts, avoid `Thread.sleep`, and await outcomes via test APIs. If testing a delayed mock HTTP dependency, coordinate it with latches or appropriate synchronization rather than assuming a virtual scheduler controls an out-of-process server.
 
-## 12. Quy trình kiểm thử một endpoint reactive
+## 12. Workflow for Testing a Reactive Endpoint
 
-Có thể áp dụng trình tự sau cho một endpoint:
+You can follow this sequence for an endpoint:
 
-1. **Chuẩn bị hạ tầng:** khởi động database container, migration và server giả lập cho dependency ngoài nếu cần.
-2. **Tạo dữ liệu đầu vào:** dùng ID duy nhất và tạo fixture qua repository hoặc API.
-3. **Gửi request HTTP:** xác nhận method, path, header, content type và body.
-4. **Kiểm tra response:** xác nhận status, header, JSON hoặc stream theo hợp đồng.
-5. **Kiểm tra persistence:** đọc lại dữ liệu qua repository hoặc truy vấn database.
-6. **Kiểm tra transaction và lỗi:** tạo điều kiện để một bước thất bại rồi xác nhận rollback hoặc error mapping.
-7. **Kiểm tra cancellation:** hủy response stream hoặc ngắt request và xác nhận cleanup.
-8. **Dọn dữ liệu và đóng hạ tầng:** kết thúc publisher cleanup, dừng server giả lập và để Testcontainers đóng container.
+1. **Prepare infrastructure:** start the database container, migrations, and mock servers for external dependencies if needed.
+2. **Create input data:** use unique IDs and set up fixtures via repositories or APIs.
+3. **Send HTTP request:** verify method, path, headers, content type, and body.
+4. **Verify response:** verify status, headers, JSON, or stream per contract.
+5. **Verify persistence:** read data back via repositories or database queries.
+6. **Verify transactions and errors:** trigger a failure in one step and verify rollback or error mapping.
+7. **Verify cancellation:** cancel the response stream or disconnect the request and confirm cleanup.
+8. **Clean up data and shut down infrastructure:** complete cleanup publishers, stop mock servers, and let Testcontainers shut down containers.
 
-Một test nên kiểm tra một hành vi chính với assertion đủ cụ thể. Không gom quá nhiều tình huống vào một test dài khiến lỗi khó xác định.
+Each test should verify one primary behavior with specific assertions. Avoid stuffing too many scenarios into one long test where failures become hard to diagnose.
 
-## 13. Những lỗi thường gặp
+## 13. Common Pitfalls
 
-- **Mock repository trong test cần xác minh database.** Mock không kiểm tra SQL, schema, driver hoặc transaction.
-- **Chỉ test bằng controller binding khi cần xác minh HTTP server.** Dùng server thật với `RANDOM_PORT` nếu network stack là một phần của yêu cầu.
-- **Dùng JDBC URL cho R2DBC.** URL và driver phải khớp connection factory thực tế.
-- **Dùng schema khác production.** Hãy chạy migration tương ứng trên test database.
-- **Cho rằng test-level transaction rollback request HTTP.** Request server có subscription và transaction context riêng.
-- **Dùng `block()` trong code ứng dụng để làm test dễ viết.** Dùng `StepVerifier` để kiểm tra publisher; blocking ở test thread chỉ nên là lựa chọn có chủ đích tại biên đồng bộ.
-- **Gom stream bằng `expectBodyList` khi cần kiểm tra streaming.** Dùng `returnResult` và `StepVerifier`.
-- **Chờ bằng `Thread.sleep`.** Chờ publisher hoặc dùng cơ chế đồng bộ rõ ràng.
-- **Không cô lập dữ liệu.** Test phụ thuộc thứ tự hoặc xóa dữ liệu dùng chung có thể lỗi ngẫu nhiên.
-- **Chỉ kiểm tra status code.** Hãy kiểm tra persistence, error body, media type và side effect theo hợp đồng.
-- **Dùng virtual time cho I/O thật.** Virtual scheduler không điều khiển database container hoặc socket bên ngoài.
+- **Mocking repositories in tests meant to verify the database.** Mocks do not check SQL, schemas, drivers, or transactions.
+- **Testing only with controller binding when the HTTP server must be verified.** Use a real server with `RANDOM_PORT` if the network stack is part of the requirement.
+- **Using a JDBC URL for R2DBC.** URLs and drivers must match the real connection factory.
+- **Using a different schema from production.** Run matching migrations on the test database.
+- **Assuming test-level transactions roll back HTTP requests.** Server requests have their own subscription and transaction contexts.
+- **Using `block()` in application code to make tests easier to write.** Use `StepVerifier` to inspect publishers; blocking on a test thread should only be an intentional choice at synchronous boundaries.
+- **Collecting streams with `expectBodyList` when testing streaming.** Use `returnResult` and `StepVerifier`.
+- **Waiting with `Thread.sleep`.** Await publishers or use explicit synchronization primitives.
+- **Failing to isolate data.** Order-dependent tests or shared cleanup can fail intermittently.
+- **Checking only status codes.** Verify persistence, error bodies, media types, and side effects per contract.
+- **Using virtual time for real I/O.** Virtual schedulers do not control database containers or external sockets.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercise
 
-Một API WebFlux tạo đơn hàng, đọc thông tin khách hàng từ một dịch vụ HTTP khác và lưu đơn cùng các dòng hàng trong PostgreSQL qua R2DBC. Khi dịch vụ khách hàng lỗi, API phải trả lỗi phù hợp và không để lại đơn hàng dở dang.
+A WebFlux API creates orders, fetches customer details from another HTTP service, and saves the order and line items in PostgreSQL via R2DBC. When the customer service fails, the API must return an appropriate error and leave no partial order behind.
 
-Hãy xây dựng bộ integration test với các yêu cầu:
+Build an integration test suite meeting these requirements:
 
-1. Khởi động PostgreSQL bằng Testcontainers và chạy migration production trên container.
-2. Khởi động ứng dụng bằng `@SpringBootTest(webEnvironment = RANDOM_PORT)` và gửi request bằng `WebTestClient`.
-3. Dùng HTTP server giả lập cho dịch vụ khách hàng; xác nhận request outbound có đúng path và header.
-4. Với request hợp lệ, kiểm tra status, response body và đọc lại đơn cùng dòng hàng qua repository.
-5. Với dịch vụ khách hàng trả 503 hoặc timeout, xác nhận error mapping và transaction rollback.
-6. Kiểm tra request sai dữ liệu được trả 400 mà không ghi database.
-7. Với endpoint stream sự kiện, xác nhận media type, thứ tự phần tử và cancellation.
-8. Dùng `StepVerifier` cho publisher repository và stream; dùng virtual time chỉ cho logic thời gian không phụ thuộc I/O thật.
-9. Cô lập dữ liệu bằng ID duy nhất và cleanup sau mỗi test.
-10. Xác nhận container, server giả lập và tài nguyên test được đóng khi suite kết thúc.
+1. Start PostgreSQL via Testcontainers and run production migrations on the container.
+2. Boot the application with `@SpringBootTest(webEnvironment = RANDOM_PORT)` and send requests with `WebTestClient`.
+3. Use a mock HTTP server for the customer service; verify outbound requests have the expected path and headers.
+4. For valid requests, check status, response body, and read back the order and line items via the repository.
+5. When the customer service returns 503 or times out, verify error mapping and transaction rollback.
+6. Verify invalid requests return 400 without writing to the database.
+7. For the event-streaming endpoint, verify media type, element order, and cancellation.
+8. Use `StepVerifier` for repository and stream publishers; use virtual time only for timing logic independent of real I/O.
+9. Isolate data using unique IDs and clean up after each test.
+10. Confirm containers, mock servers, and test resources close when the suite finishes.
 
-Sau khi hoàn thành, hãy giải thích test nào cần server thật, test nào có thể dùng application context mô phỏng, vì sao mock repository không đủ để chứng minh transaction và driver hoạt động, và cách phân biệt lỗi HTTP với lỗi persistence.
+Afterward, explain which tests require a real server, which can use a mocked application context, why mocking repositories is insufficient to prove transactions and drivers work, and how to distinguish HTTP errors from persistence errors.
 
-Một integration test reactive đáng tin cậy đi qua đúng ranh giới cần xác minh, chờ tín hiệu bằng công cụ phù hợp, kiểm tra dữ liệu sau commit hoặc rollback và luôn kiểm soát vòng đời của hạ tầng test.
+A reliable reactive integration test crosses the exact boundaries needing verification, awaits signals with the right tools, inspects data after commit or rollback, and always manages the lifecycle of test infrastructure.

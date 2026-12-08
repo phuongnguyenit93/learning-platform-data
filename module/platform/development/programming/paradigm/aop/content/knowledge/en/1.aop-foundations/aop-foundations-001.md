@@ -1,17 +1,17 @@
-# Lập trình hướng khía cạnh (AOP) là gì?
+# What Is Aspect-Oriented Programming (AOP)?
 
-**Aspect-Oriented Programming (AOP)**, hay *lập trình hướng khía cạnh*, là cách tổ chức phần mềm để gom và áp dụng những hành vi xuất hiện ở nhiều nơi — chẳng hạn ghi log, đo thời gian, kiểm tra quyền truy cập, theo dõi lỗi — quanh các điểm thực thi được chọn. Những hành vi ấy thường được gọi là **mối quan tâm xuyên suốt** (*cross-cutting concerns*). AOP bổ sung cho cách tổ chức chương trình theo lớp, đối tượng và hàm; mục tiêu là giữ logic nghiệp vụ dễ đọc, đồng thời làm cho quy tắc chung nhất quán và có nơi quản lý rõ ràng.
+**Aspect-Oriented Programming (AOP)** is a way of organizing software to group and apply behaviors that appear in multiple places — such as logging, timing, access control, and error tracking — around selected execution points. Those behaviors are often called **cross-cutting concerns**. AOP complements organizing a program around classes, objects, and functions; the goal is to keep business logic readable while making shared rules consistent and clearly managed in one place.
 
-Một cách hình dung: phương thức `transferMoney()` chịu trách nhiệm chuyển tiền. Việc ghi nhận thời gian chạy hoặc lưu vết một yêu cầu có thể cần thiết nhưng không tạo nên nghiệp vụ “chuyển tiền”. Thay vì sao chép mã ghi log vào mọi phương thức, ta định nghĩa quy tắc “bao quanh các lần thực thi đã chọn” để hệ thống tự áp dụng hành vi chung.
+One way to picture this: the `transferMoney()` method is responsible for transferring money. Recording execution duration or tracing a request may be necessary, yet it does not define the "transfer money" business operation itself. Instead of copying logging code into every method, we define a rule "around selected executions" so the system applies the shared behavior automatically.
 
-> **Phân biệt ngay từ đầu:** AOP là một mô hình lập trình; không đồng nghĩa với một thư viện, một cơ chế chặn lời gọi, hay một cú pháp cụ thể. Khả năng chặn những điểm thực thi nào, và thời điểm kết hợp mã AOP vào chương trình, phụ thuộc công cụ triển khai.
+> **Distinguish from the start:** AOP is a programming paradigm; it is not synonymous with a library, a call-interception mechanism, or a specific syntax. Which execution points can be intercepted, and when AOP code is combined into the program, depend on the implementation tool.
 
-## 1. Vì sao AOP xuất hiện?
+## 1. Why Did AOP Emerge?
 
-Giả sử ứng dụng có các nghiệp vụ tạo đơn hàng, thanh toán và tìm kiếm. Cả ba đều cần ghi log thời gian xử lý:
+Suppose an application has business operations for creating orders, processing payments, and searching. All three need to log processing time:
 
 ```java
-// Mã minh họa: phần ghi thời gian bị lặp trong nhiều phương thức.
+// Illustrative code: timing logic is duplicated across many methods.
 long start = System.nanoTime();
 try {
     return executeBusinessOperation();
@@ -21,174 +21,174 @@ try {
 }
 ```
 
-Nếu viết đoạn này trong hàng chục phương thức, một thay đổi về định dạng log, chính sách loại trừ dữ liệu nhạy cảm hoặc cách tính số liệu buộc ta sửa nhiều chỗ. Cấu trúc code sẽ có hai lớp trách nhiệm đan vào nhau: **làm việc nghiệp vụ** và **thực hiện chính sách kỹ thuật dùng chung**.
+If this snippet is written across dozens of methods, a change to log format, sensitive-data exclusion policy, or metric calculation forces edits in many places. The code structure ends up with two intertwined layers of responsibility: **doing business work** and **enforcing a shared technical policy**.
 
-Hai triệu chứng điển hình:
+Two classic symptoms appear:
 
-- **Scattering (phân tán):** cùng một quan tâm xuất hiện ở nhiều lớp hoặc phương thức.
-- **Tangling (đan xen):** một phương thức chứa cả nghiệp vụ và nhiều xử lý phụ trợ, làm khó hiểu luồng chính.
+- **Scattering:** the same concern appears across many classes or methods.
+- **Tangling:** a single method contains both business logic and multiple auxiliary concerns, making the main flow harder to understand.
 
-AOP giải quyết chúng bằng cách mô tả “làm gì” và “làm ở đâu” tương đối độc lập. Ví dụ: “trước và sau khi chạy các phương thức xử lý đơn hàng, ghi mốc thời gian và kết quả”. Việc kết hợp hai phần này được gọi là *weaving*.
+AOP addresses them by describing "what to do" and "where to do it" relatively independently. For example: "before and after running order-processing methods, record timestamps and outcomes." Combining these two parts is called *weaving*.
 
-Tuy vậy, **không phải mọi đoạn mã dùng lại nhiều lần đều nên thành aspect**. Phép tính giá, thuật toán xác thực chữ ký hoặc quy tắc nghiệp vụ có đầu vào/đầu ra rõ ràng thường phù hợp với hàm, lớp, đối tượng dịch vụ hay thành phần được gọi tường minh. AOP có ích nhất khi hành vi cần bám theo *ranh giới thực thi* của nhiều vị trí.
+However, **not every piece of reusable code should become an aspect**. Price calculations, signature verification algorithms, or business rules with clear inputs/outputs usually belong in functions, classes, service objects, or explicitly called components. AOP is most useful when behavior needs to follow the *execution boundaries* of many locations.
 
-## 2. Mối quan hệ giữa OOP và AOP
+## 2. The Relationship Between OOP and AOP
 
-**Lập trình hướng đối tượng (OOP)** tổ chức dữ liệu và hành vi theo các đối tượng, trách nhiệm và mối quan hệ. Ví dụ, `OrderService` chứa quy trình đặt hàng và `OrderRepository` lưu dữ liệu đơn hàng. Điều này vẫn là nền tảng thiết kế.
+**Object-Oriented Programming (OOP)** organizes data and behavior around objects, responsibilities, and relationships. For example, `OrderService` contains the order-placement workflow and `OrderRepository` persists order data. This remains the design foundation.
 
-**AOP** cung cấp thêm một cách mô-đun hóa theo *quy tắc áp dụng xuyên qua nhiều đối tượng*. Một aspect về đo thời gian có thể tác động lên các phương thức được chọn từ nhiều lớp. AOP không làm biến mất các lớp nghiệp vụ và cũng không thay thế interface, composition hay dependency injection.
+**AOP** provides an additional way to modularize according to *rules applied across multiple objects*. A timing aspect can affect selected methods from multiple classes. AOP does not eliminate business classes, nor does it replace interfaces, composition, or dependency injection.
 
-| Câu hỏi | Tổ chức thông thường | Tổ chức theo AOP |
+| Question | Conventional Organization | AOP Organization |
 | --- | --- | --- |
-| “Phần mềm thực hiện nghiệp vụ gì?” | Phương thức/lớp thực hiện nghiệp vụ | Vẫn do phương thức/lớp thực hiện |
-| “Tất cả thao tác này cần ghi log như thế nào?” | Từng nơi gọi hàm ghi log hoặc wrapper | Aspect chọn điểm áp dụng và gắn lời khuyên |
-| “Luồng chạy có nhìn thấy toàn bộ trong mã nghiệp vụ?” | Thường tường minh hơn | Có thể bị bổ sung hành vi bên ngoài |
-| “Tác động ở vị trí nào?” | Vị trí gọi hàm trực tiếp | Do tập điểm thực thi được chọn quyết định |
+| "What business operation does the software perform?" | Methods/classes execute the business logic | Still executed by methods/classes |
+| "How should all these operations be logged?" | Each call site invokes logging or a wrapper | An aspect selects application points and attaches advice |
+| "Is the entire execution flow visible inside business code?" | Usually more explicit | External behavior may be added |
+| "Where does the effect occur?" | Direct function call sites | Determined by the selected set of execution points |
 
-Đổi lại khả năng tách biệt, AOP có chi phí về **khả năng quan sát luồng điều khiển**: đọc riêng một phương thức có thể chưa thấy tất cả công việc diễn ra trước, sau hoặc quanh phương thức đó. Bởi vậy aspect cần có phạm vi rõ, tên dễ hiểu và cách kiểm chứng được.
+In exchange for separation, AOP has a cost in **control-flow observability**: reading a single method alone may not reveal all the work happening before, after, or around it. Therefore, an aspect needs a clear scope, an understandable name, and a way to be verified.
 
-## 3. Sáu thuật ngữ cốt lõi
+## 3. Six Core Terms
 
-### 3.1. Join point — điểm có thể tham gia
+### 3.1. Join point — a point where behavior can join
 
-**Join point** là một sự kiện/vị trí được mô hình AOP cho phép tác động: thường gặp nhất là *thực thi phương thức*. Tùy công cụ, nó còn có thể là *lời gọi phương thức*, khởi tạo đối tượng, truy cập trường dữ liệu, bắt ngoại lệ hoặc các điểm khác.
+A **join point** is an event/location that the AOP model allows acting upon: most commonly *method execution*. Depending on the tool, it can also be a *method call*, object instantiation, field access, exception handling, or other points.
 
-Ví dụ, việc đi vào thân `PaymentService.pay()` có thể là một join point kiểu **method execution**. Trong một số mô hình, vị trí mã thực hiện lệnh `paymentService.pay()` cũng có thể là một join point kiểu **method call**. Hai khái niệm này khác nhau: execution thuộc lần chạy của phương thức; call thuộc chỗ phát sinh lời gọi. Không phải công cụ AOP nào cũng hỗ trợ cả hai.
+For example, entering the body of `PaymentService.pay()` can be a **method execution** join point. In some models, the code location executing `paymentService.pay()` can also be a **method call** join point. These two concepts differ: execution belongs to the running of the method; call belongs to the site issuing the call. Not every AOP tool supports both.
 
-### 3.2. Pointcut — quy tắc chọn join point
+### 3.2. Pointcut — the rule for selecting join points
 
-**Pointcut** mô tả tập join point mà aspect cần xử lý. Một pointcut có thể dựa vào tên, kiểu, chữ ký, annotation, phạm vi package hoặc điều kiện thực thi; mức hỗ trợ phụ thuộc kỹ thuật weaving.
+A **pointcut** describes the set of join points an aspect should handle. A pointcut can match by name, type, signature, annotation, package scope, or runtime condition; the level of support depends on the weaving technique.
 
-Ví dụ ở mức ý tưởng:
+Conceptual examples:
 
-- Chọn các lần thực thi phương thức công khai thuộc nhóm thao tác thanh toán.
-- Chọn những phương thức được đánh dấu bằng annotation `@Audited`.
-- Chọn các thao tác có ngữ cảnh yêu cầu hợp lệ để thu thập trace.
+- Select executions of public methods belonging to payment operations.
+- Select methods marked with the `@Audited` annotation.
+- Select operations that have a valid request context for trace collection.
 
-**Pointcut là bộ lọc; join point là một điểm thực thi cụ thể.** Cú pháp `execution(...)` hoặc các biểu thức tương tự là cú pháp của từng công cụ, không phải cú pháp bắt buộc của toàn bộ AOP.
+**A pointcut is a filter; a join point is a specific execution point.** Syntax such as `execution(...)` or similar expressions belongs to individual tools, not to all of AOP as a mandatory syntax.
 
-### 3.3. Advice — hành vi bổ sung
+### 3.3. Advice — additional behavior
 
-**Advice** là đoạn xử lý chạy liên quan đến join point đã chọn. Các loại phổ biến:
+**Advice** is the processing logic executed in relation to selected join points. Common kinds:
 
-| Loại advice | Thời điểm/ý nghĩa |
+| Advice Type | Timing / Meaning |
 | --- | --- |
-| **Before** | Chạy trước thao tác được chọn. |
-| **After returning** | Chạy khi thao tác hoàn thành bình thường; có thể xem kết quả nếu công cụ hỗ trợ. |
-| **After throwing** | Chạy khi thao tác kết thúc bằng ngoại lệ; phạm vi loại ngoại lệ bắt được tùy công cụ. |
-| **After/finally** | Chạy khi rời thao tác, dù bình thường hay có ngoại lệ. |
-| **Around** | Bao quanh thao tác, có thể chủ động quyết định khi nào tiếp tục, có gọi tiếp hay không, và kết quả/ngoại lệ trả ra. |
+| **Before** | Runs before the selected operation. |
+| **After returning** | Runs when the operation completes normally; may inspect the result if the tool supports it. |
+| **After throwing** | Runs when the operation ends with an exception; the scope of catchable exception types depends on the tool. |
+| **After/finally** | Runs when leaving the operation, whether normally or via an exception. |
+| **Around** | Wraps the operation and can actively decide when to proceed, whether to invoke it, and what result/exception to return. |
 
-Cần phân biệt **after returning** với **finally**: một lời gọi ném lỗi sẽ không đi qua nhánh “trả về bình thường”, nhưng vẫn có thể đi qua phần dọn dẹp “finally”.
+It is important to distinguish **after returning** from **finally**: a call that throws an error does not go through the "normal return" branch, yet it can still go through the "finally" cleanup section.
 
-### 3.4. Aspect — đơn vị đóng gói quy tắc
+### 3.4. Aspect — the unit encapsulating rules
 
-Một **aspect** thường kết hợp pointcut với một hoặc nhiều advice để thể hiện một quan tâm xuyên suốt, ví dụ `ExecutionTiming` hoặc `AuditTrail`. Nó là đơn vị tổ chức mã/khai báo, không nhất thiết là kiểu class đặc biệt trong mọi triển khai.
+An **aspect** typically combines a pointcut with one or more pieces of advice to represent a cross-cutting concern, such as `ExecutionTiming` or `AuditTrail`. It is a unit of code/declaration organization, not necessarily a special class type in every implementation.
 
-### 3.5. Target — đối tượng/thao tác đích
+### 3.5. Target — the target object/operation
 
-**Target** là phần chương trình gốc mà advice được áp dụng lên. Nếu một proxy đứng trước `InventoryService`, service thật thường là target; proxy đóng vai trò trung gian chuyển tiếp lời gọi. Khi weaving ở mức bytecode, có thể không tồn tại một đối tượng proxy độc lập.
+The **target** is the original part of the program to which advice is applied. If a proxy stands in front of `InventoryService`, the real service is usually the target; the proxy acts as an intermediary forwarding calls. With bytecode-level weaving, a standalone proxy object might not exist.
 
-### 3.6. Weaving — kết hợp hành vi
+### 3.6. Weaving — combining behavior
 
-**Weaving** là quá trình gắn advice vào các join point được chọn. Có thể hình dung:
-
-```text
-Người gọi
-   |
-   v
-Điểm thực thi được chọn
-   |
-   +--> Advice trước
-   |
-   +--> Logic nghiệp vụ gốc
-   |
-   +--> Advice sau / xử lý lỗi / dọn dẹp
-   |
-   v
-Kết quả hoặc ngoại lệ quay về người gọi
-```
-
-Sơ đồ chỉ là trường hợp đơn giản. Với **around advice**, logic nghiệp vụ có thể không chạy, chạy một lần, hoặc (nếu thiết kế cho phép) được gọi nhiều lần; các thành phần có thể được lồng nhau và thay đổi thứ tự thực tế.
-
-## 4. AOP vận hành như thế nào?
-
-Một đường đi phổ biến khi có nhiều advice:
-
-1. Chương trình đi đến một join point, chẳng hạn gọi một thao tác của đối tượng.
-2. Cơ chế AOP xác định join point này có khớp pointcut hay không.
-3. Các advice áp dụng được xếp thành chuỗi theo quy tắc thứ tự của hệ thống.
-4. Advice ở phía ngoài thực thi phần **before**, sau đó chuyển tiếp vào thành phần kế tiếp hoặc nghiệp vụ gốc.
-5. Khi thành phần bên trong hoàn tất, phần **after returning**, **after throwing** hoặc **finally** được thực thi tương ứng.
-6. Người gọi nhận kết quả cuối cùng hoặc ngoại lệ đã được chuyển tiếp/biến đổi.
-
-Ví dụ một chuỗi lồng nhau:
+**Weaving** is the process of attaching advice to selected join points. It can be visualized as:
 
 ```text
 Caller
-  -> Audit around: bắt đầu
-      -> Timing around: bắt đầu
-          -> Business operation
-      <- Timing around: kết thúc
-  <- Audit around: kết thúc
-Caller nhận kết quả
+   |
+   v
+Selected execution point
+   |
+   +--> Before advice
+   |
+   +--> Original business logic
+   |
+   +--> After / error-handling / cleanup advice
+   |
+   v
+Result or exception returns to caller
 ```
 
-Ở đây `Audit` và `Timing` cùng áp dụng lên một thao tác. Vì advice có thể lồng nhau, **thứ tự quyết định** việc đo thời gian bao gồm hay không bao gồm chi phí ghi audit. Không có một thứ tự advice phổ quát áp dụng cho mọi thư viện; phải xem quy tắc precedence/order của cơ chế đang dùng.
+This diagram shows only the simple case. With **around advice**, the business logic may not run at all, may run once, or (if designed to allow it) may be called multiple times; components can be nested and alter the actual order.
 
-### Ví dụ nghiệp vụ: đo thời gian một thao tác
+## 4. How Does AOP Operate?
 
-Tưởng tượng `calculateQuote()` chỉ quan tâm công thức tính báo giá. Một aspect đo thời gian có thể:
+A common path when multiple pieces of advice are present:
 
-- Ghi mốc `System.nanoTime()` ngay trước khi chuyển tiếp thao tác.
-- Cho phép thao tác chạy và giữ nguyên giá trị trả về.
-- Trong nhánh `finally`, tính độ dài khoảng thời gian bằng nanosecond.
-- Gửi metric với tên thao tác đã được chuẩn hóa và thông tin ngữ cảnh cho phép.
+1. The program reaches a join point, such as calling an operation on an object.
+2. The AOP mechanism determines whether this join point matches a pointcut.
+3. Applicable advice is ordered into a chain according to the system's ordering rules.
+4. Outer advice executes its **before** portion, then forwards to the next component or the original business logic.
+5. When the inner component finishes, the **after returning**, **after throwing**, or **finally** portion runs accordingly.
+6. The caller receives the final result or the forwarded/transformed exception.
 
-**Vì sao dùng `System.nanoTime()`?** Đây là đồng hồ phù hợp để đo khoảng thời gian đã trôi qua trong cùng tiến trình; không sử dụng để suy ra giờ lịch hoặc dấu thời gian UTC. Đo “toàn bộ lời gọi” cũng không đồng nghĩa “chỉ thời gian CPU”, và metric tổng thể có thể bao gồm thời gian chờ I/O hoặc xử lý của advice khác.
-
-## 5. Những cách triển khai AOP
-
-AOP là ý tưởng; mỗi kỹ thuật triển khai đánh đổi phạm vi join point, thời điểm can thiệp và chi phí vận hành.
-
-| Kỹ thuật | Diễn ra lúc nào? | Đặc trưng |
-| --- | --- | --- |
-| **Compile-time weaving** | Khi biên dịch | Kết hợp advice vào mã đầu ra; có thể tác động ở nhiều vị trí theo công cụ biên dịch. |
-| **Post-compile/binary weaving** | Sau khi đã có bytecode, trước khi chạy | Biến đổi artifact đã biên dịch; cần quản lý tương thích bản build. |
-| **Load-time weaving** | Khi JVM nạp class | Có thể dùng bộ biến đổi bytecode/class loader/agent; cần bảo đảm quy tắc nạp lớp và cấu hình nhất quán. |
-| **Runtime proxy/interception** | Khi lời gọi đi qua lớp trung gian lúc chạy | Dễ hình dung; chỉ bắt được các lời gọi thực sự đi qua điểm trung gian đó. |
-
-### 5.1. Proxy và giới hạn của nó
-
-Một **proxy** là đối tượng nhận lời gọi thay cho target, thực hiện hành vi bổ sung rồi chuyển tiếp. Trong Java, `java.lang.reflect.Proxy` tạo proxy động dựa trên **interface**. Nếu đối tượng gọi trực tiếp target hoặc một phương thức khác gọi nội bộ qua `this` mà không quay qua proxy, interceptor bên ngoài có thể không được kích hoạt.
-
-Ví dụ:
+Example of a nested chain:
 
 ```text
-caller -> proxy -> target.publicOperation()    [được trung gian quan sát]
-
-caller -> target.publicOperation()             [bỏ qua proxy]
-
-target.publicOperation() -> this.helper()      [lời gọi nội bộ không quay qua proxy]
+Caller
+  -> Audit around: start
+      -> Timing around: start
+          -> Business operation
+      <- Timing around: end
+  <- Audit around: end
+Caller receives result
 ```
 
-Với dynamic proxy dựa trên interface, chỉ những phương thức của giao diện proxy được gọi qua proxy mới đi vào handler. Cách tạo lớp con trung gian có giới hạn khác, chẳng hạn không thể override một phương thức `final`. Weaving ở mức bytecode có thể bao phủ nhiều tình huống hơn, nhưng không mặc nhiên hỗ trợ mọi join point hay miễn phí về hiệu năng.
+Here `Audit` and `Timing` both apply to the same operation. Because advice can be nested, **ordering determines** whether timing includes or excludes the cost of recording audit logs. There is no universal advice order across all libraries; you must inspect the precedence/order rules of the mechanism in use.
 
-**Bài học thiết kế:** không kết luận “đã khai báo aspect” là “mọi lời gọi liên quan đều bị chặn”. Phải hiểu cơ chế kết hợp và đường gọi thực tế.
+### Business example: timing an operation
 
-### 5.2. Interception và instrumentation khác nhau thế nào?
+Imagine `calculateQuote()` only cares about the quote-calculation formula. A timing aspect can:
 
-- **Interception** tập trung vào việc chặn/chuyển tiếp lời gọi tại một ranh giới; proxy là một cách làm.
-- **Instrumentation** là bổ sung mã/quan sát vào chương trình, có thể bằng bytecode transformation hoặc các cơ chế khác.
-- **AOP** là mô hình biểu diễn các mối quan tâm và điểm áp dụng. Một công cụ AOP có thể dùng interception hoặc instrumentation để hiện thực.
+- Record `System.nanoTime()` right before forwarding the operation.
+- Let the operation run and preserve its return value.
+- In the `finally` branch, compute the elapsed duration in nanoseconds.
+- Emit a metric with a normalized operation name and allowed context information.
 
-Ba khái niệm có liên hệ nhưng không đồng nghĩa.
+**Why use `System.nanoTime()`?** It is the appropriate clock for measuring elapsed time within the same process; do not use it to derive wall-clock time or UTC timestamps. Measuring the "whole call" also does not mean "CPU time only," and the total metric may include I/O wait time or processing from other advice.
 
-## 6. Ví dụ Java 17+ chạy được: AOP tối giản bằng dynamic proxy
+## 5. Ways to Implement AOP
 
-Ví dụ dưới đây tự xây một lớp advice quanh lời gọi phương thức bằng API chuẩn Java. Nó **minh họa Before, After returning, After throwing và Finally**. Đây là một cách thực hiện interception nhỏ gọn; chưa phải một ngôn ngữ pointcut hay công cụ weaving hoàn chỉnh.
+AOP is a concept; each implementation technique trades off join-point scope, intervention timing, and operational overhead.
 
-Lưu thành tệp `AopBasicsDemo.java`:
+| Technique | When does it happen? | Characteristics |
+| --- | --- | --- |
+| **Compile-time weaving** | During compilation | Combines advice into output code; can affect many locations depending on the compiler tool. |
+| **Post-compile/binary weaving** | After bytecode exists, before running | Transforms compiled artifacts; requires managing build compatibility. |
+| **Load-time weaving** | When the JVM loads classes | Can use bytecode transformers/class loaders/agents; requires consistent class-loading rules and configuration. |
+| **Runtime proxy/interception** | When calls pass through an intermediary at runtime | Easy to reason about; intercepts only calls that actually pass through that intermediary point. |
+
+### 5.1. Proxies and Their Limitations
+
+A **proxy** is an object that receives calls on behalf of a target, executes additional behavior, and then forwards the call. In Java, `java.lang.reflect.Proxy` creates dynamic proxies based on **interfaces**. If code calls the target directly, or another method makes an internal call via `this` without going back through the proxy, external interceptors may not be triggered.
+
+Example:
+
+```text
+caller -> proxy -> target.publicOperation()    [observed by intermediary]
+
+caller -> target.publicOperation()             [bypasses proxy]
+
+target.publicOperation() -> this.helper()      [internal call does not go back through proxy]
+```
+
+With interface-based dynamic proxies, only methods of the proxied interface invoked through the proxy enter the handler. Subclass-based proxy approaches have different limitations, such as being unable to override a `final` method. Bytecode-level weaving can cover more scenarios, but it does not automatically support every join point or come with zero performance cost.
+
+**Design takeaway:** do not conclude that "an aspect is declared" means "every relevant call is intercepted." You must understand the combination mechanism and actual call paths.
+
+### 5.2. How Do Interception and Instrumentation Differ?
+
+- **Interception** focuses on intercepting/forwarding calls at a boundary; a proxy is one way to do this.
+- **Instrumentation** adds code/observation to a program, via bytecode transformation or other mechanisms.
+- **AOP** is a model for expressing concerns and application points. An AOP tool may use interception or instrumentation to realize it.
+
+The three concepts are related, not synonymous.
+
+## 6. Runnable Java 17+ Example: Minimal AOP with a Dynamic Proxy
+
+The example below builds an advice layer around method calls using standard Java APIs. It **demonstrates Before, After returning, After throwing, and Finally**. This is a compact interception implementation; it is not yet a pointcut expression language or full weaving tool.
+
+Save as `AopBasicsDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -204,12 +204,12 @@ public class AopBasicsDemo {
     public static class GreetingServiceImpl implements GreetingService {
         @Override
         public String greet(String name) {
-            return "Xin chào, " + name;
+            return "Hello, " + name;
         }
 
         @Override
         public void reject() {
-            throw new IllegalArgumentException("Từ chối thao tác");
+            throw new IllegalArgumentException("Operation rejected");
         }
     }
 
@@ -257,52 +257,52 @@ public class AopBasicsDemo {
 }
 ```
 
-Biên dịch và chạy trong thư mục chứa tệp (terminal lưu tệp bằng UTF-8):
+Compile and run in the directory containing the file (terminal saving files as UTF-8):
 
 ```bash
 javac -encoding UTF-8 AopBasicsDemo.java
 java AopBasicsDemo
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
 [before] greet
 [after-returning] greet
 [finally] greet
-Xin chào, Lan
+Hello, Lan
 [before] reject
 [after-throwing] reject
 [finally] reject
-[caller] Từ chối thao tác
+[caller] Operation rejected
 ```
 
-Giải thích từng điểm:
+Point-by-point explanation:
 
-1. `GreetingServiceImpl` là **target** chứa nghiệp vụ thật.
-2. Đối tượng do `Proxy.newProxyInstance(...)` trả về là **proxy** triển khai interface `GreetingService`; người gọi làm việc với proxy.
-3. `InvocationHandler` đóng vai trò **around interceptor**: in dòng before, gọi phương thức gốc, xử lý hai kết thúc thành công/thất bại rồi chạy finally.
-4. `Method.invoke(...)` bọc ngoại lệ ném từ phương thức đích trong `InvocationTargetException`. `callTarget` mở lớp bọc để người gọi nhận lại `IllegalArgumentException` ban đầu.
-5. `method.getDeclaringClass() == Object.class` tránh gắn log demo vào các lời gọi `Object` như `toString()`. Trong hệ thống thực, cách xử lý `equals`/`hashCode`/`toString` phải được thiết kế nhất quán.
+1. `GreetingServiceImpl` is the **target** containing the real business logic.
+2. The object returned by `Proxy.newProxyInstance(...)` is the **proxy** implementing the `GreetingService` interface; the caller interacts with the proxy.
+3. `InvocationHandler` acts as an **around interceptor**: it prints the before line, invokes the original method, handles both success/failure outcomes, and then runs finally.
+4. `Method.invoke(...)` wraps exceptions thrown by the target method in `InvocationTargetException`. `callTarget` unwraps it so the caller receives the original `IllegalArgumentException`.
+5. `method.getDeclaringClass() == Object.class` avoids attaching demo logs to `Object` calls like `toString()`. In a real system, handling `equals`/`hashCode`/`toString` must be designed consistently.
 
-Ví dụ cố ý áp dụng handler cho mọi phương thức interface, tức **pointcut rất rộng**. Một ứng dụng thực tế có thể kiểm tra metadata của `method` để chỉ xử lý tập phương thức cần thiết. **Không suy ra** rằng mọi công cụ AOP dùng reflection, và ví dụ không minh họa weaving vào lời gọi nội bộ hoặc truy cập trường.
+The example intentionally applies the handler to every interface method, i.e., a **very broad pointcut**. A real application can inspect `method` metadata to handle only the required set of methods. **Do not infer** that all AOP tools use reflection, and the example does not illustrate weaving into internal calls or field accesses.
 
-## 7. Thiết kế pointcut sao cho đúng phạm vi
+## 7. Designing Pointcuts with the Right Scope
 
-Pointcut tốt phải đủ ổn định khi mã được tái cấu trúc. Một số chiến lược:
+A good pointcut must remain stable enough as code is refactored. Some strategies:
 
-- **Theo chữ ký hoặc kiểu:** phù hợp khi các thao tác được chọn có một giao diện/contract rõ ràng. Cần chú ý overload và phương thức được kế thừa.
-- **Theo annotation:** dễ diễn đạt ý định như “thao tác này cần audit”; nhưng phải quy định annotation có hiệu lực ở đâu, có được kế thừa không và công cụ đọc annotation trên interface hay implementation.
-- **Theo package/module:** thuận tiện cho chính sách phủ rộng, nhưng dễ kéo cả phương thức không mong muốn vào phạm vi khi tổ chức package thay đổi.
-- **Theo điều kiện tại thời điểm chạy:** có thể cần để xét đối số, trạng thái hoặc ngữ cảnh; tốn chi phí đánh giá và phải kiểm soát tính nhất quán khi chạy song song.
+- **By signature or type:** suitable when selected operations share a clear interface/contract. Watch out for overloads and inherited methods.
+- **By annotation:** clearly expresses intent such as "this operation needs auditing"; however, you must specify where the annotation is valid, whether it is inherited, and whether the tool reads annotations from interfaces or implementations.
+- **By package/module:** convenient for broad policies, though it can easily pull unwanted methods into scope when package structure changes.
+- **By runtime condition:** may be needed to inspect arguments, state, or context; incurs evaluation cost and requires controlling consistency under concurrent execution.
 
-Điểm cần kiểm tra là **khớp thừa** (*false positive*, advice chạy ở nơi không cần) và **khớp thiếu** (*false negative*, nơi cần nhưng không có advice). Tên phương thức chỉ là một tín hiệu; việc đặt tên lại có thể vô tình phá quy tắc nếu pointcut phụ thuộc vào tên.
+Two things to check are **over-matching** (*false positive*, advice runs where not needed) and **under-matching** (*false negative*, advice is missing where needed). Method names alone are only a signal; renaming can accidentally break rules if a pointcut relies on names.
 
-Một cách kiểm thử hữu ích: lập bảng các phương thức *phải* được áp dụng và *không được* áp dụng, gọi qua đúng đường đi thực tế, rồi xác minh advice có/không chạy tương ứng.
+A useful testing technique: make a table of methods that *must* have advice applied and *must not* have advice applied, invoke them through the actual call path, and verify that advice runs or does not run accordingly.
 
-## 8. Mức nâng cao: around advice và chuỗi advice
+## 8. Advanced Level: Around Advice and Advice Chains
 
-**Around advice** có sức mạnh lớn vì nó kiểm soát việc tiếp tục thao tác. Pseudocode sau mô tả mô hình chung, **không phải mã Java độc lập**:
+**Around advice** has significant power because it controls continuing the operation. The following pseudocode describes the general model and is **not standalone Java code**:
 
 ```text
 around(joinPoint):
@@ -314,9 +314,9 @@ around(joinPoint):
         recordDuration(monotonicClock() - begin)
 ```
 
-Lệnh `proceed` là khái niệm “đi tiếp tới advice bên trong hoặc thao tác gốc”. Tên hàm/cú pháp thay đổi theo công cụ. Nếu không gọi `proceed`, nghiệp vụ có thể không chạy; nếu gọi hai lần, nghiệp vụ có thể thực thi hai lần. Điều đó đặc biệt nguy hiểm với thanh toán, ghi dữ liệu, gửi thông báo và những thao tác có tác dụng phụ.
+`proceed` represents the concept of "continuing to inner advice or the original operation." Function names and syntax vary by tool. If `proceed` is not called, the business logic may not run; if called twice, the business logic may execute twice. This is especially dangerous for payments, data writes, notifications, and operations with side effects.
 
-**Thứ tự và nesting.** Cho hai advice `A` và `B` đều bao quanh `operation`:
+**Ordering and nesting.** Given two pieces of advice `A` and `B` both wrapping `operation`:
 
 ```text
 A.before
@@ -326,78 +326,78 @@ A.before
 A.after
 ```
 
-Đây là cấu trúc ngăn xếp: phần vào đi từ ngoài vào trong; phần ra đi ngược lại. Nếu `B` ném ngoại lệ, `A` chỉ chạy phần xử lý phù hợp với ngoại lệ/`finally`, không tự động chạy “after returning”.
+This is a stack structure: entry goes from outer to inner; exit goes in reverse. If `B` throws an exception, `A` runs only the handlers appropriate for exceptions/`finally`, and does not automatically run "after returning."
 
-**Biến đổi kết quả và lỗi.** Một around advice có thể thay thế kết quả, ánh xạ ngoại lệ, chặn thao tác hoặc thử lại. Nhưng quyền kỹ thuật không đồng nghĩa hành vi ấy luôn đúng. Chẳng hạn, retry một thao tác không idempotent có thể tạo tác dụng phụ trùng lặp. Khi một aspect thay đổi semantics của nghiệp vụ, contract phải mô tả rõ để người dùng API và người viết test biết điều gì có thể xảy ra.
+**Transforming results and errors.** An around advice can replace results, map exceptions, block operations, or retry. Yet technical capability does not mean that behavior is always right. For instance, retrying a non-idempotent operation can cause duplicate side effects. When an aspect alters business semantics, the contract must clearly describe it so API users and test authors know what can happen.
 
-**Tái nhập và đệ quy.** Nếu advice ghi log thông qua một phương thức cũng khớp chính pointcut của nó, hệ thống có thể ghi log lặp vô hạn. Thiết kế có thể giới hạn phạm vi pointcut, loại trừ thành phần hạ tầng của advice, hoặc kiểm soát guard theo ngữ cảnh. Tránh dùng biến static chung để đánh dấu “đang chạy” trong môi trường đa luồng.
+**Reentrancy and recursion.** If advice logs through a method that also matches its own pointcut, the system can log in an infinite loop. Design can restrict pointcut scope, exclude infrastructure components used by advice, or enforce context-based guards. Avoid using a shared static flag to mark "currently running" in a multithreaded environment.
 
-## 9. Những mối quan tâm phù hợp với AOP
+## 9. Concerns Well Suited to AOP
 
-### 9.1. Logging, tracing và metrics
+### 9.1. Logging, tracing, and metrics
 
-Aspect có thể tạo một luồng quan sát nhất quán: tên thao tác, trạng thái thành công/thất bại, thời gian chạy và mã tương quan. Tuy nhiên:
+An aspect can produce a consistent observability stream: operation name, success/failure status, execution duration, and correlation ID. However:
 
-- Không tự động ghi toàn bộ đối số hoặc giá trị trả về: chúng có thể chứa mật khẩu, token hoặc dữ liệu cá nhân.
-- Không đưa giá trị có số lượng khác biệt không giới hạn (như ID từng đơn hàng) vào nhãn metric, vì có thể tạo **cardinality** rất lớn.
-- Thời gian đo tại ranh giới aspect là thời gian quan sát được từ ranh giới đó; chưa hẳn phản ánh riêng thời gian xử lý lõi.
-- Khi chuyển luồng hoặc chạy bất đồng bộ, ngữ cảnh trace có thể cần được truyền rõ ràng; dữ liệu gắn với thread không luôn đi theo công việc.
+- Do not automatically log all arguments or return values: they may contain passwords, tokens, or personal data.
+- Do not put unbounded high-distinct-count values (such as individual order IDs) into metric labels, as this can cause very high **cardinality**.
+- Duration measured at an aspect boundary is the duration observed from that boundary; it may not reflect core processing time alone.
+- When switching threads or running asynchronously, trace context may need explicit propagation; thread-bound data does not always follow the work.
 
-### 9.2. Kiểm soát quyền truy cập
+### 9.2. Access control
 
-Advice có thể kiểm tra chính sách trước khi cho phép một thao tác tiếp tục. Tuy nhiên, **ranh giới bảo mật phải thật sự bao phủ mọi đường truy cập**. Nếu có đường gọi bỏ qua proxy hoặc một endpoint không khớp pointcut, kiểm tra quyền chỉ đặt ở aspect có thể bị né tránh. Những điều kiện bảo mật cốt lõi cần được áp dụng tại điểm tin cậy phù hợp và được kiểm thử theo các đường gọi thực tế.
+Advice can check policies before allowing an operation to continue. However, **the security boundary must genuinely cover every access path**. If there is a call path bypassing the proxy or an endpoint that does not match the pointcut, permission checks placed solely in an aspect can be bypassed. Core security conditions must be enforced at an appropriate trust boundary and tested across actual call paths.
 
-### 9.3. Quản lý tài nguyên, giao dịch và retry
+### 9.3. Resource management, transactions, and retries
 
-Các bước mở/đóng ngữ cảnh, đo thời gian, thực hiện chính sách giao dịch hoặc retry có thể được bao quanh thao tác. Cần xác định chính xác **phạm vi commit/rollback**, điều kiện lỗi, idempotency, thời hạn chờ và hành vi khi hủy tác vụ. Không mặc định rằng “đặt advice trước/sau” tự bảo đảm tính nguyên tử giao dịch hay thu hồi tài nguyên đúng trong mọi trường hợp.
+Opening/closing contexts, timing, transaction policies, or retry policies can wrap operations. You must define exact **commit/rollback scope**, failure conditions, idempotency, timeouts, and cancellation behavior. Do not assume that "putting before/after advice" automatically guarantees transactional atomicity or proper resource cleanup in every case.
 
-### 9.4. Audit và tuân thủ
+### 9.4. Audit and compliance
 
-Audit ghi nhận *ai thực hiện thao tác nào, khi nào, kết quả gì* ở ranh giới được chọn. Audit khác log chẩn đoán: có thể cần tính toàn vẹn, truy vết và quy tắc lưu giữ riêng. Nếu audit là yêu cầu bắt buộc, phải cân nhắc điều gì xảy ra khi ghi audit thất bại và liệu nghiệp vụ có được phép hoàn tất hay không.
+Auditing records *who performed which operation, when, and with what outcome* at chosen boundaries. Auditing differs from diagnostic logs: it may require integrity, traceability, and dedicated retention rules. If auditing is mandatory, you must consider what happens when recording the audit fails and whether the business operation is allowed to complete.
 
-## 10. Các giới hạn và lỗi thường gặp
+## 10. Limitations and Common Mistakes
 
-1. **Cho rằng mọi phương thức đều là join point.** Tập join point phụ thuộc cơ chế triển khai; proxy dựa trên interface khác weaving bytecode.
-2. **Gọi thẳng target nên bỏ qua advice.** Khi dùng proxy, lời gọi phải đi qua proxy. Lời gọi nội bộ qua `this` cũng có thể bỏ qua interceptor.
-3. **Dùng pointcut quá rộng.** Phương thức không liên quan bị ghi log, bị đo hoặc bị thay đổi hành vi, gây nhiễu và hao tài nguyên.
-4. **Giấu quy tắc nghiệp vụ cốt lõi vào aspect.** Người bảo trì không nhìn thấy điều kiện thiết yếu ngay ở nơi sử dụng; behavior trở nên khó dự đoán.
-5. **Bắt và nuốt ngoại lệ.** Advice khiến API báo thành công giả hoặc làm mất stack trace. Chỉ biến đổi ngoại lệ khi đó là contract có chủ đích.
-6. **Dùng around advice nhưng quên tiếp tục.** Nghiệp vụ không chạy hoặc chạy nhiều lần; đặc biệt nguy hiểm với thao tác có tác dụng phụ.
-7. **Bỏ qua precedence.** Hai advice thay đổi cách đo thời gian, ngữ cảnh bảo mật hoặc transaction boundary, tạo kết quả khác nhau dù cùng pointcut.
-8. **Ghi dữ liệu nhạy cảm vào log.** AOP làm logging phủ rộng nên tác hại của một chính sách ghi dữ liệu sai cũng lan rộng.
-9. **Lạm dụng reflection/đánh giá điều kiện động.** Advice chạy trên đường nóng có thể làm tăng độ trễ đáng kể; cần đo trên tải thực.
-10. **Không kiểm thử hành vi khi lỗi và chạy đồng thời.** Một aspect “đúng lúc thành công” có thể rò ngữ cảnh, bỏ dọn dẹp hoặc làm sai số liệu khi có ngoại lệ và nhiều luồng.
+1. **Assuming every method is a join point.** The available set of join points depends on the implementation mechanism; interface-based proxies differ from bytecode weaving.
+2. **Calling the target directly and bypassing advice.** When using proxies, calls must go through the proxy. Internal calls via `this` can also bypass interceptors.
+3. **Using overly broad pointcuts.** Unrelated methods get logged, measured, or altered in behavior, causing noise and wasted resources.
+4. **Hiding core business rules inside aspects.** Maintainers cannot see essential conditions right where they are used; behavior becomes unpredictable.
+5. **Catching and swallowing exceptions.** Advice makes APIs report false success or loses stack traces. Transform exceptions only when it is an intentional contract.
+6. **Using around advice and forgetting to proceed.** Business logic fails to run or runs multiple times; especially dangerous for operations with side effects.
+7. **Ignoring precedence.** Two pieces of advice altering timing, security context, or transaction boundaries yield different results even with the same pointcut.
+8. **Logging sensitive data.** Because AOP spreads logging broadly, the harm of a faulty data-logging policy spreads broadly too.
+9. **Overusing reflection/dynamic condition evaluation.** Advice running on hot paths can add significant latency; measure under realistic load.
+10. **Failing to test error and concurrent behavior.** An aspect that "works on success" may leak context, skip cleanup, or corrupt metrics under exceptions and multiple threads.
 
-## 11. Khi nào nên và không nên dùng AOP?
+## 11. When Should and Shouldn't You Use AOP?
 
-**Nên cân nhắc AOP** khi một chính sách thật sự xuyên qua nhiều thành phần, có ranh giới áp dụng rõ, có thể biểu diễn bằng pointcut ổn định, và lợi ích từ việc quản lý tập trung lớn hơn chi phí hiểu luồng chạy. Ví dụ điển hình: đo thời gian cho một nhóm API, thống nhất audit ở ranh giới dịch vụ, hay thu thập trace ở điểm ra/vào.
+**Consider AOP** when a policy truly cuts across many components, has clear application boundaries, can be expressed with a stable pointcut, and the benefits of centralized management outweigh the cost of understanding control flow. Typical examples: timing a group of APIs, standardizing audits at service boundaries, or collecting traces at entry/exit points.
 
-**Ưu tiên lời gọi tường minh hoặc composition** khi hành vi là bước nghiệp vụ quan trọng, thứ tự thực hiện phải hiển thị ngay trong mã, hoặc quyết định cần được kiểm soát riêng theo từng trường hợp. Một wrapper/decorator bình thường đôi khi đủ để tái sử dụng code mà không cần một cơ chế chọn join point.
+**Prefer explicit calls or composition** when behavior is an important business step, execution order must be visible right in the code, or decisions need case-by-case control. An ordinary wrapper/decorator is sometimes enough to reuse code without needing a join-point selection mechanism.
 
-Có thể áp dụng cả hai: giữ quy trình nghiệp vụ tường minh, gom thao tác kỹ thuật lặp lại vào thành phần riêng, rồi dùng AOP có phạm vi hẹp để áp dụng chúng ở những ranh giới phù hợp.
+You can combine both: keep the business workflow explicit, group repeated technical operations into dedicated components, and use narrowly scoped AOP to apply them at appropriate boundaries.
 
-### Checklist trước khi đưa một aspect vào dự án
+### Checklist before introducing an aspect into a project
 
-- **Concern:** Quy tắc đang tách ra là hành vi xuyên suốt hay là bước nghiệp vụ thiết yếu?
-- **Join points:** Chính xác những đường gọi nào được bao phủ? Có đường nào bỏ qua cơ chế AOP?
-- **Pointcut:** Khi refactor, thêm overload hoặc di chuyển package, tập khớp có còn đúng?
-- **Advice:** Có cần thay đổi kết quả/ngoại lệ hay chỉ quan sát? Có dùng `finally` để dọn dẹp?
-- **Order:** Những advice khác kết hợp theo thứ tự nào, thứ tự ấy có ảnh hưởng semantics không?
-- **Vận hành:** Chi phí, recursion, reentrancy, concurrency và dữ liệu nhạy cảm được xử lý ra sao?
-- **Kiểm thử:** Đã có ca thành công, lỗi, không khớp pointcut, lời gọi nội bộ và chạy đồng thời chưa?
+- **Concern:** Is the rule being extracted a cross-cutting behavior or an essential business step?
+- **Join points:** Exactly which call paths are covered? Are any paths bypassing the AOP mechanism?
+- **Pointcut:** When refactoring, adding overloads, or moving packages, does the matched set remain accurate?
+- **Advice:** Does it need to alter results/exceptions or only observe? Does it use `finally` for cleanup?
+- **Order:** In what order do other pieces of advice combine, and does that order affect semantics?
+- **Operations:** How are overhead, recursion, reentrancy, concurrency, and sensitive data handled?
+- **Testing:** Are there tests for success, error, non-matching pointcuts, internal calls, and concurrent execution?
 
-## 12. Tự luyện tập để hiểu bản chất
+## 12. Self-Practice to Understand the Fundamentals
 
-Dựa trên `AopBasicsDemo.java` ở trên:
+Based on `AopBasicsDemo.java` above:
 
-1. Sửa handler để chỉ ghi log cho phương thức `greet` bằng cách kiểm tra `method.getName()`; khi gọi `reject`, xác minh không còn các dòng advice. Đây là **mô phỏng pointcut**, chưa phải bộ diễn giải biểu thức pointcut.
-2. Thêm phép đo `System.nanoTime()` trong khối `finally`. Không in một con số thời gian “dự đoán” cố định: thời gian chạy biến thiên từng lần.
-3. Gọi trực tiếp `target.greet("Lan")` và so sánh với `service.greet("Lan")` để thấy đường gọi có hoặc không đi qua proxy.
-4. Tạo một phương thức trong implementation gọi nội bộ đến phương thức khác; quan sát rằng lần gọi qua `this` không tạo thêm lượt callback của dynamic proxy.
-5. Viết test cho hai nhánh thành công và ném lỗi, rồi kiểm tra số lần mỗi advice được gọi và ngoại lệ ban đầu có giữ nguyên không.
+1. Modify the handler to log only for the `greet` method by checking `method.getName()`; when calling `reject`, verify that advice lines no longer appear. This is **pointcut simulation**, not a full pointcut expression evaluator.
+2. Add `System.nanoTime()` measurement inside the `finally` block. Do not print a fixed "predicted" duration number: runtime varies per execution.
+3. Call `target.greet("Lan")` directly and compare with `service.greet("Lan")` to see call paths that do or do not go through the proxy.
+4. Create a method in the implementation that internally calls another method; observe that calls via `this` do not trigger another dynamic-proxy callback.
+5. Write tests for both success and exception-throwing branches, then verify how many times each advice runs and whether the original exception is preserved.
 
-**Câu hỏi tự kiểm tra:** “Một pointcut là join point hay điều kiện chọn join point?”, “After returning có chạy khi target ném ngoại lệ không?”, “Tại sao quanh một lời gọi có thể có nhiều advice lồng nhau?”, “Tại sao đi thẳng vào target lại bỏ qua proxy?”, “Khi nào ghi log trong aspect có thể trở thành rủi ro bảo mật?”
+**Self-check questions:** "Is a pointcut a join point or a condition selecting join points?", "Does after returning run when the target throws an exception?", "Why can multiple nested pieces of advice surround one call?", "Why does calling the target directly bypass the proxy?", "When can logging inside an aspect become a security risk?"
 
-## Kết luận
+## Conclusion
 
-AOP tách các **mối quan tâm xuyên suốt** thành những **aspect** và áp dụng chúng lên **join point** được chọn bằng **pointcut**, thông qua các **advice** được kết hợp bằng cơ chế **weaving** hoặc trung gian tương đương. Sức mạnh của AOP là tăng tính nhất quán cho những chính sách chung; điểm cần kiểm soát là phạm vi khớp, đường gọi thực tế, thứ tự advice và sự thay đổi hành vi khi có lỗi. Hiểu rõ các ranh giới đó quan trọng hơn việc thuộc cú pháp của bất kỳ thư viện AOP cụ thể nào.
+AOP separates **cross-cutting concerns** into **aspects** and applies them to **join points** selected by **pointcuts**, via **advice** combined through **weaving** or an equivalent intermediary. AOP's strength lies in increasing consistency for shared policies; what requires control is matching scope, actual call paths, advice ordering, and behavioral changes when errors occur. Understanding those boundaries matters more than memorizing the syntax of any particular AOP library.

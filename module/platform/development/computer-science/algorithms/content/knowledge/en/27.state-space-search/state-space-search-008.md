@@ -1,90 +1,90 @@
-# Mở lại trạng thái và điều kiện dừng của A*
+# State Reopening and Termination Conditions of A*
 
-> **Chủ đề:** Computer Science Algorithms → **Tìm kiếm trạng thái** (*State-Space Search*).  
-> **Bài học:** Khi nào thuật toán **A\*** phải **mở lại trạng thái đã đóng** (*reopen a closed state*)? Khi nào có thể **dừng** mà vẫn bảo đảm đường đi tối ưu? Phân biệt heuristic **chấp nhận được** (*admissible*) với heuristic **nhất quán** (*consistent*), xử lý priority queue có **bản ghi cũ** (*stale entries*), và kiểm chứng bằng ví dụ Java 17.
+> **Topic:** Computer Science Algorithms → **State-Space Search**.  
+> **Lesson:** When must **A\*** **reopen a closed state**? When can it **terminate** while still guaranteeing an optimal path? Distinguish **admissible** from **consistent** heuristics, handle priority queues with **stale entries**, and verify with Java 17 examples.
 
-## 1. Mô hình A* và bốn khái niệm cần tách
+## 1. The A* model and four concepts to separate
 
-Cho đồ thị trạng thái có hướng `G=(V,E)`, trạng thái bắt đầu s, một trạng thái đích t, và chi phí cạnh **không âm** `c(u,v)≥0`. Ta cần tìm đường s→t có **tổng chi phí nhỏ nhất**; nếu không có đường thì báo không tìm thấy.
+Given a directed state graph `G=(V,E)`, start state s, a goal state t, and **non-negative** edge costs `c(u,v)≥0`, we want a path s→t of **minimum total cost**; if no path exists, report not found.
 
-A* sử dụng:
+A* uses:
 
-- `g(v)`: **chi phí nhỏ nhất đã biết** của một đường thật sự từ s đến v. Giá trị **có thể giảm** khi có đường khác tốt hơn.
-- `h(v)`: ước lượng chi phí còn lại từ v đến t; đây là tri thức heuristic, không phải độ dài đã đi.
-- `f(v)=g(v)+h(v)`: độ ưu tiên trong hàng đợi `OPEN`.
-- `parent(v)`: tiền nhiệm tạo đường đạt `g(v)` hiện hành, dùng dựng lời giải.
+- `g(v)`: **smallest known cost** of an actual path from s to v. This value **can decrease** when a better path is discovered.
+- `h(v)`: estimated remaining cost from v to t; this is heuristic knowledge, not traveled distance.
+- `f(v)=g(v)+h(v)`: priority in the `OPEN` queue.
+- `parent(v)`: predecessor creating the path achieving current `g(v)`, used for solution reconstruction.
 
-`OPEN` là hàng đợi ưu tiên lấy **f nhỏ nhất**. `CLOSED` là tập trạng thái đã được **lấy ra và mở rộng** (*expanded*) với g đang biết.
+`OPEN` is a priority queue extracting the **smallest f**. `CLOSED` is the set of states already **popped and expanded** at their currently known g.
 
-**Bốn động từ không đồng nghĩa:**
+**Four non-synonymous verbs:**
 
-1. **Generate/discover:** mới nhìn thấy một trạng thái khi xét cạnh từ đỉnh đang mở rộng.
-2. **Relax/update:** tìm được `candidate=g(u)+c(u,v)` nhỏ hơn g(v) đã lưu và cập nhật g(v), parent(v).
-3. **Pop/extract-min:** lấy một entry có độ ưu tiên nhỏ nhất trong OPEN, **sau khi bỏ các entry stale**.
-4. **Expand/close:** xét các cạnh xuất phát từ state vừa pop hợp lệ rồi đánh dấu trạng thái đã được xử lý ở g đó.
+1. **Generate/discover:** first seeing a state when inspecting an edge from an expanding vertex.
+2. **Relax/update:** finding `candidate=g(u)+c(u,v)` strictly smaller than stored g(v) and updating g(v), parent(v).
+3. **Pop/extract-min:** extracting an entry with minimum priority from OPEN, **after skipping stale entries**.
+4. **Expand/close:** scanning outgoing edges from a validly popped state and marking the state as processed at that g.
 
-**Reopen** nghĩa là một đỉnh đã ở CLOSED được phát hiện đường mới rẻ hơn: `candidate < bestG[v]`; khi ấy xóa cờ CLOSED và đưa lại v vào OPEN.
+**Reopen** means a vertex already in CLOSED has a cheaper path discovered: `candidate < bestG[v]`; then clear its CLOSED flag and re-insert v into OPEN.
 
-**Stale entry** là bản ghi trong priority queue giữ một `g` cũ khác `bestG[v]`, hoặc một bản ghi trùng cho đỉnh đã được close ở cùng g. Entry stale **không được expand** hay dùng làm lý do dừng.
+**Stale entry** is a priority queue record holding an outdated `g` different from `bestG[v]`, or a duplicate record for a vertex already closed at the same g. Stale entries **must never be expanded** or used to trigger termination.
 
-### 1.1. Vì sao không dùng `visited` đơn giản?
+### 1.1. Why not use a simple `visited` flag?
 
-Trạng thái “đã được nhìn thấy” **không có nghĩa** đã tìm được đường rẻ nhất đến nó. Thậm chí với heuristic không nhất quán, trạng thái **đã pop và close** cũng có thể được tìm thấy với g tốt hơn. Gộp cả hai ý nghĩa vào một `visited` rồi từ chối mọi đường mới là một lỗi phổ biến.
+A state having been "seen" **does not mean** the cheapest path to it has been found. Even with an inconsistent heuristic, a state **already popped and closed** can still be reached with a better g. Conflating both into a single `visited` flag and rejecting all new paths is a common bug.
 
-### 1.2. A* khi `h=0`
+### 1.2. A* when `h=0`
 
-Nếu h(v)=0 trên toàn bộ V thì f=g, thứ tự tìm kiếm như **Dijkstra**, với điều kiện chi phí cạnh không âm. Một trạng thái được pop hợp lệ lần đầu đã đạt g tối ưu, nên **không cần reopen**. Tuy vậy vẫn phải loại bỏ **stale PQ entries** nếu triển khai bằng cách push một entry mới thay vì decrease-key.
+If h(v)=0 across all V, then f=g, and the search order matches **Dijkstra** provided edge costs are non-negative. The first time a state is validly popped, it has already achieved optimal g, so **no reopening is needed**. Still, **stale PQ entries** must be skipped if implemented by pushing new entries rather than decrease-key.
 
-### 1.3. Giả thiết của bảo đảm tối ưu
+### 1.3. Assumptions behind the optimality guarantee
 
-Trong bài học này, các định lý áp dụng cho đồ thị trạng thái hữu hạn, chi phí cạnh **không âm**, h cố định theo trạng thái, **`h(t)=0`**, h không âm, và tìm kiếm không bị chặn tùy tiện bởi thời gian hay bộ nhớ. Cạnh cost 0 **hợp lệ**; cạnh âm không thuộc mô hình chứng minh Dijkstra/A* chuẩn ở đây.
+In this lesson, theorems apply to finite state graphs, **non-negative** edge costs, static state-dependent h, **`h(t)=0`**, non-negative h, and searches not arbitrarily halted by time or memory caps. Cost-0 edges are **valid**; negative edges fall outside the standard Dijkstra/A* proof model here.
 
-Nếu các điều kiện đổi (weighted heuristic, trạng thái động, edge cost thay đổi, âm, tìm beam/approximate), phải chứng minh lại tính đúng theo bài toán mới.
+If those conditions change (weighted heuristic, dynamic states, changing or negative edge costs, beam/approximate search), correctness must be re-proven for the new setting.
 
-## 2. Heuristic admissible và consistent
+## 2. Admissible and consistent heuristics
 
-Đặt `d*(v,t)` là chi phí đường ngắn nhất từ v tới t, và bằng ∞ nếu không có đường.
+Let `d*(v,t)` be the shortest-path cost from v to t, and ∞ if unreachable.
 
-### 2.1. Admissible — không dự đoán quá cao
+### 2.1. Admissible — never overestimating
 
-Heuristic **admissible** khi:
+A heuristic is **admissible** if:
 
-`0 ≤ h(v) ≤ d*(v,t)` cho mọi state có đường đến t, và `h(t)=0`.
+`0 ≤ h(v) ≤ d*(v,t)` for all states with a path to t, and `h(t)=0`.
 
-Điều này nói h là **cận dưới** cho chi phí còn lại thực sự. Nếu g(v) là chi phí một đường s→v có thật, thì `g(v)+h(v)` là cận dưới cho chi phí của lời giải hoàn thiện đường ấy đến t.
+This states h is a **lower bound** on the true remaining cost. If g(v) is the cost of a real s→v path, then `g(v)+h(v)` is a lower bound on any solution completing that path to t.
 
-**Không** suy ra rằng h tuân theo bất đẳng thức tam giác trên từng cạnh. Vì vậy f có thể **giảm** sau một bước.
+It does **not** follow that h obeys the triangle inequality on every edge. Hence f can **decrease** after a step.
 
-### 2.2. Consistent — nhất quán giữa hai state kề nhau
+### 2.2. Consistent — consistent across adjacent states
 
-Heuristic **consistent** nếu trên **mọi cạnh có hướng** u→v:
+A heuristic is **consistent** if on **every directed edge** u→v:
 
 `h(u) ≤ c(u,v) + h(v)`,
 
-đồng thời `h(t)=0`.
+along with `h(t)=0`.
 
-Đi dọc một đường với chi phí tích lũy g, ta có:
+Moving along a path with accumulated cost g, we have:
 
 `g(u)+h(u) ≤ g(u)+c(u,v)+h(v)`.
 
-Vì vậy **f không giảm dọc phép mở rộng cạnh** khi xét cùng đường đi. Tính chất này giúp chứng minh: **lần pop hợp lệ đầu tiên của một trạng thái có g tối ưu**.
+Thus **f never decreases along edge expansion** when extending the same path. This property proves: **the first valid pop of a state has optimal g**.
 
-Với cạnh không âm và h(t)=0, **consistent ⇒ admissible**: cộng các bất đẳng thức cạnh dọc đường ngắn nhất đến t. Nhưng **admissible không kéo theo consistent**.
+With non-negative edges and h(t)=0, **consistent ⇒ admissible**: sum the edge inequalities along a shortest path to t. Yet **admissible does not imply consistent**.
 
-### 2.3. Bảng quyết định
+### 2.3. Decision table
 
-| Điều kiện h | CLOSED khóa vĩnh viễn? | Có thể dừng ở goal pop hợp lệ? |
+| Condition on h | CLOSED locked permanently? | Can stop on valid goal pop? |
 |---|---|---|
-| h=0 | Có | Có |
-| h **consistent** | Có | Có |
-| h **admissible nhưng inconsistent** | **Không bảo đảm**; cần reopen | Có, **nếu reopen đúng** |
-| h có thể **overestimate** | Reopen không đủ để cứu bảo đảm | Goal pop có thể **không tối ưu** |
+| h=0 | Yes | Yes |
+| h **consistent** | Yes | Yes |
+| h **admissible yet inconsistent** | **Not guaranteed**; requires reopen | Yes, **if reopened properly** |
+| h can **overestimate** | Reopening cannot rescue guarantee | Popped goal may be **suboptimal** |
 
-Điều kiện “goal pop” luôn giả định `h(goal)=0` và trọng số cạnh không âm. Mọi câu khẳng định tối ưu còn dựa trên việc không cắt tỉa những state cần thiết.
+The "goal pop" condition always assumes `h(goal)=0` and non-negative edge weights. Every optimality claim also relies on not pruning needed states.
 
-## 3. Phản ví dụ đầy đủ: admissible nhưng không nhất quán
+## 3. Complete counterexample: admissible yet inconsistent
 
-Xét bốn state `S` (start), `A`, `B`, `G` (goal):
+Consider four states `S` (start), `A`, `B`, `G` (goal):
 
 ```text
              3                2
@@ -95,16 +95,16 @@ Xét bốn state `S` (start), `A`, `B`, `G` (goal):
             B ------+
 ```
 
-Các cạnh có hướng:
+Directed edges:
 
-| Cạnh | Cost |
+| Edge | Cost |
 |---|---:|
 | S→A | 3 |
 | S→B | 1 |
 | B→A | 1 |
 | A→G | 2 |
 
-Chi phí thật còn lại:
+True remaining costs:
 
 | v | `d*(v,G)` |
 |---|---:|
@@ -113,91 +113,91 @@ Chi phí thật còn lại:
 | B | 3 |
 | G | 0 |
 
-Đường tối ưu là `S→B→A→G` có tổng **4**. Đường `S→A→G` có tổng **5**.
+The optimal path is `S→B→A→G` with total **4**. Path `S→A→G` has total **5**.
 
-Chọn heuristic:
+Choose heuristic:
 
 `h(S)=3`, `h(A)=0`, `h(B)=3`, `h(G)=0`.
 
-Từng giá trị đều không vượt chi phí thật, nên heuristic **admissible**.
+Every value does not exceed true cost, so the heuristic is **admissible**.
 
-Nhưng cạnh B→A cost1 vi phạm consistency:
+Yet edge B→A of cost 1 violates consistency:
 
 `h(B)=3 > c(B,A)+h(A)=1+0=1`.
 
-Heuristic **inconsistent**.
+The heuristic is **inconsistent**.
 
-### 3.1. Chạy A* có reopen
+### 3.1. Running A* with reopening
 
-Ban đầu `S(g=0,h=3,f=3)`. Expand S tạo:
+Initially `S(g=0,h=3,f=3)`. Expanding S generates:
 
 - `A(g=3,h=0,f=3)`.
 - `B(g=1,h=3,f=4)`.
 
-A được pop trước B vì f(A)=3 <f(B)=4. Expand A tạo G(g=5,f=5), rồi đóng A ở g=3.
+A is popped before B because f(A)=3 < f(B)=4. Expanding A generates G(g=5,f=5), then closes A at g=3.
 
-B được pop tiếp. Từ B→A, chi phí mới:
+B is popped next. Across B→A, the new cost is:
 
 `g(B)+c(B,A)=1+1=2 < g(A)=3`.
 
-A đã closed, nhưng đường mới tốt hơn. **Reopen A**:
+A is already closed, yet the new path is better. **Reopen A**:
 
 - `g(A)=2`.
 - `parent(A)=B`.
 - `closed[A]=false`.
-- Thêm entry A(g=2,f=2) vào OPEN.
+- Push entry A(g=2,f=2) into OPEN.
 
-A pop và expand **lần thứ hai**, cập nhật G từ g5 xuống **g4**. Goal G được pop hợp lệ với f=g=4, trả `S→B→A→G`.
+A is popped and expanded **a second time**, updating G from g=5 down to **g=4**. Goal G is validly popped with f=g=4, returning `S→B→A→G`.
 
-| Lượt expand | State | g | f | Sự kiện |
+| Expand turn | State | g | f | Event |
 |---:|---|---:|---:|---|
-| 1 | S | 0 | 3 | Generate A và B |
-| 2 | A | 3 | 3 | Generate G(g5), close A |
-| 3 | B | 1 | 4 | Cải thiện A từ g3 xuống g2, **reopen** |
-| 4 | A | 2 | 2 | Cải thiện G từ g5 xuống g4 |
-| 5 | G | 4 | 4 | Pop goal hợp lệ, dừng tối ưu |
+| 1 | S | 0 | 3 | Generate A and B |
+| 2 | A | 3 | 3 | Generate G(g=5), close A |
+| 3 | B | 1 | 4 | Improve A from g=3 to g=2, **reopen** |
+| 4 | A | 2 | 2 | Improve G from g=5 to g=4 |
+| 5 | G | 4 | 4 | Valid goal pop, stop optimally |
 
-Lưu ý **f giảm** từ f(B)=4 xuống f(A)=2 sau bước B→A. Đây chính là hành vi heuristic inconsistent cho phép.
+Note that **f decreases** from f(B)=4 down to f(A)=2 after step B→A. This is precisely the behavior an inconsistent heuristic permits.
 
-### 3.2. Cấm reopen trả sai cost
+### 3.2. Forbidding reopening returns the wrong cost
 
-Nếu A bị khóa vĩnh viễn sau lượt expand ở g3, B phát hiện đường tới A giá2 nhưng bị bỏ qua vì A closed. Thuật toán cuối cùng pop G(g5), trả `S→A→G`, **cost 5**.
+If A is locked permanently after being expanded at g=3, B discovers the cost-2 path to A yet skips it because A is closed. The algorithm eventually pops G(g=5), returning `S→A→G`, **cost 5**.
 
-Đây không phải lỗi ở tính **admissible**; lỗi là dùng quy tắc CLOSED chỉ an toàn khi heuristic **consistent**.
+This is not a failure of **admissibility**; the mistake is applying a CLOSED rule that is safe only when the heuristic is **consistent**.
 
-### 3.3. Thay h bằng heuristic consistent
+### 3.3. Replacing h with a consistent heuristic
 
-Chọn:
+Choose:
 
 `h(S)=4`, `h(A)=2`, `h(B)=3`, `h(G)=0`.
 
-Đây là chi phí ngắn nhất còn lại thực sự. Kiểm:
+This is the true remaining shortest cost. Check:
 
 - S→A: 4≤3+2.
 - S→B: 4≤1+3.
 - B→A: 3≤1+2.
 - A→G: 2≤2+0.
 
-Tất cả thỏa consistency. A* chạy tới cost4 **không reopen**.
+All satisfy consistency. A* reaches cost 4 with **no reopening**.
 
-### 3.4. Admissible không đồng nghĩa tối ưu nếu đóng sai
+### 3.4. Admissible does not mean optimal if closing is wrong
 
-Khi cài đặt A* graph search, phát biểu “h admissible thì A* luôn tối ưu” cần gắn với **cách xử lý các trạng thái trùng**. Bản không reopen ở graph có h inconsistent **không** có cam kết đó. Bản cho phép cải thiện g và mở lại trạng thái mới giữ bảo đảm tối ưu cho graph search chuẩn.
+When implementing graph-search A*, the statement "if h is admissible, A* is always optimal" must be paired with **how duplicate states are handled**. A no-reopen version on graphs with inconsistent h carries **no** such guarantee. Only a version allowing g improvement and state reopening maintains the standard graph-search optimality guarantee.
 
-## 4. Nguyên tắc reopen và lazy priority queue
+## 4. Reopening rules and lazy priority queues
 
-A* nên giữ ba cấu trúc tách biệt:
+A* should keep three distinct structures:
 
-- `bestG[state]`: đường tốt nhất được tìm thấy.
-- `closed[state]`: trạng thái đã được expand ở lần g hiện hành.
-- `OPEN`: priority queue chứa các entry `(state,gSnapshot,fSnapshot)`.
+- `bestG[state]`: best path cost discovered so far.
+- `closed[state]`: whether state has already been expanded at its current g.
+- `OPEN`: priority queue holding `(state,gSnapshot,fSnapshot)` entries.
 
-### 4.1. Pseudocode relax đúng
+### 4.1. Correct relaxation pseudocode
 
 ```text
 tentative = bestG[u] + cost(u,v)
 
-if chưa thấy v OR tentative < bestG[v]:
+if v not yet seen OR tentative < bestG[v]:
     bestG[v] = tentative
     parent[v] = u
 
@@ -207,58 +207,58 @@ if chưa thấy v OR tentative < bestG[v]:
     OPEN.push(v, tentative, tentative + h[v])
 ```
 
-**Chỉ cải thiện khi nhỏ hơn nghiêm ngặt**. Với cạnh cost0 và chu trình có cost0, dùng `<=` và push lại liên tục có thể lặp vô hạn hoặc phát sinh rất nhiều bản ghi trùng không cần thiết.
+**Improve only on strict inequality**. With cost-0 edges and cost-0 cycles, using `<=` and pushing repeatedly can loop infinitely or generate excessive redundant entries.
 
-### 4.2. Pseudocode pop đúng
+### 4.2. Correct pop pseudocode
 
 ```text
-while OPEN không rỗng:
+while OPEN not empty:
     entry = OPEN.popMinF()
     u = entry.state
 
     if entry.gSnapshot != bestG[u] OR closed[u]:
-        continue                      // Bỏ entry stale.
+        continue                      // Skip stale entry.
 
     closed[u] = true
     if u == goal:
         return bestG[u], reconstruct(parent)
 
-    for mỗi cạnh u->v:
+    for each edge u->v:
         relax(u,v)
 ```
 
-Kiểm **stale trước** kiểm goal. Nếu không, một entry goal cũ có thể được dùng như kết quả cuối sau khi goal đã có g tốt hơn.
+Check **staleness before** checking goal. Otherwise an outdated goal entry could be treated as the final answer after the goal has already received a better g.
 
-### 4.3. Vì sao Java PriorityQueue thường có duplicate?
+### 4.3. Why does Java PriorityQueue often contain duplicates?
 
-Trong Java, `PriorityQueue` không có một thao tác decrease-key thuận tiện theo khóa state. Khi tìm g mới rẻ hơn cho v, cách thông dụng là **push entry mới** và để entry cũ ở heap. Lúc pop phải so snapshot với bestG hiện tại.
+In Java, `PriorityQueue` lacks a convenient decrease-key operation keyed by state. When a cheaper new g is found for v, the standard technique is to **push a new entry** and leave the old entry in the heap. On pop, compare the snapshot against current bestG.
 
-Stale entry **không nhất thiết đồng nghĩa reopen**. Khi một state vẫn ở OPEN mà nhận g tốt hơn, entry cũ đã stale dù nó **chưa bao giờ closed**.
+Stale entries **do not necessarily mean reopening**. When a state is still in OPEN and receives a better g, its old entry becomes stale even though it was **never closed**.
 
-### 4.4. Parent phải cập nhật cùng g
+### 4.4. Parent must be updated together with g
 
-Nếu `bestG[A]` đổi từ 3 sang 2 qua B, phải đổi `parent[A]` từ S sang B. Nếu chỉ cập nhật g, chương trình có thể báo cost4 nhưng in path `S→A→G` thực tế cost5.
+If `bestG[A]` changes from 3 to 2 via B, `parent[A]` must change from S to B. Updating only g can cause the program to report cost 4 while printing path `S→A→G` which actually costs 5.
 
-### 4.5. Trạng thái phải là khóa đầy đủ
+### 4.5. State must be a complete key
 
-Khi áp dụng A* cho robot hoặc puzzle, khóa state phải gồm mọi thông tin ảnh hưởng hành động tương lai: vị trí, chìa khóa, nhiên liệu, trạng thái công tắc, lượt đi, v.v. Hai state cùng tọa độ nhưng khác chìa khóa **không được gộp** vào cùng CLOSED nếu bước đi hợp lệ khác nhau.
+When applying A* to robots or puzzles, the state key must include all information affecting future actions: position, keys, fuel, switch states, turn, etc. Two states at the same coordinate with different keys **must not be merged** into the same CLOSED entry if valid moves differ.
 
-## 5. Dừng A* như thế nào mới đúng?
+## 5. How to terminate A* properly?
 
-Có hai thời điểm khác nhau khi xử lý đích t:
+There are two distinct moments when handling goal t:
 
-- **Goal generated:** vừa tìm được một đường đến t và đưa t vào OPEN.
-- **Goal popped:** t được lấy khỏi OPEN bằng một entry **hợp lệ**, đang có f tối thiểu.
+- **Goal generated:** a path to t was just found and t was pushed onto OPEN.
+- **Goal popped:** t is extracted from OPEN via a **valid** entry currently holding minimum f.
 
-### 5.1. Quy tắc dừng chuẩn
+### 5.1. Standard stopping rule
 
-Với h **admissible**, h(t)=0, chi phí cạnh không âm, relax và reopen đúng khi cần, có thể **dừng ngay khi goal được pop hợp lệ**. Giá trị g(t) khi ấy là chi phí tối ưu.
+With **admissible** h, h(t)=0, non-negative edge costs, and proper relaxation and reopening when needed, you can **stop immediately when the goal is validly popped**. Its g(t) at that moment is the optimal cost.
 
-Nếu h **consistent**, không cần reopen trạng thái đã closed nhưng vẫn chỉ nên dừng khi goal được pop hợp lệ, không phải ngay khi generate.
+If h is **consistent**, closed states never need reopening, yet you still must stop only when the goal is validly popped, not immediately on generation.
 
-### 5.2. Phản ví dụ dừng khi generate — ngay cả h=0
+### 5.2. Counterexample to stopping on generation — even with h=0
 
-Đồ thị:
+Graph:
 
 ```text
 S → G : 10
@@ -266,91 +266,91 @@ S → X :  1
 X → G :  1
 ```
 
-Tất cả h=0, tức admissible và consistent.
+All h=0, hence admissible and consistent.
 
-Nếu xét cạnh S→G trước và dừng **ngay lúc nhìn thấy goal**, đáp án là **10**. Nhưng đường `S→X→G` có cost **2**.
+If edge S→G is examined first and we stop **as soon as the goal is seen**, the answer is **10**. Yet path `S→X→G` costs **2**.
 
-Thuật toán đúng sau khi expand S giữ trong OPEN:
+The correct algorithm after expanding S holds in OPEN:
 
-`X(g=1,f=1)` và `G(g=10,f=10)`.
+`X(g=1,f=1)` and `G(g=10,f=10)`.
 
-X được pop trước, tìm đường mới tới G cost2. Khi entry G(g=2) được pop hợp lệ, đáp án **2**.
+X is popped first, finding a new path to G of cost 2. When entry G(g=2) is validly popped, the answer is **2**.
 
-**Tính nhất quán không làm quy tắc goal-generation trở nên an toàn.**
+**Consistency does not make a goal-generation stopping rule safe.**
 
-### 5.3. Lập luận tối ưu tại thời điểm goal pop
+### 5.3. Optimality argument at goal pop time
 
-Giả sử goal t được pop hợp lệ với g=C, do h(t)=0 nên f(t)=C.
+Suppose goal t is validly popped with g=C; since h(t)=0, f(t)=C.
 
-Nếu còn đường tối ưu chưa được phát hiện có cost C*<C, trên đường đó phải có một trạng thái ở **frontier OPEN** đạt đường prefix tốt nhất, hoặc một trạng thái đã được cải thiện và được **reopen**. Nếu không, các relax dọc đường đã đưa goal với cost≤C* vào OPEN từ trước.
+If an undiscovered optimal path existed with cost C*<C, along that path there must exist a state on the **OPEN frontier** holding the optimal prefix cost, or a state that improved and was **reopened**. Otherwise relaxations along the path would have already placed the goal with cost≤C* into OPEN.
 
-Với trạng thái frontier x và h admissible:
+For that frontier state x and admissible h:
 
 `f(x)=g*(x)+h(x) ≤ g*(x)+d*(x,t) = C* < C`.
 
-Nhưng OPEN lấy f nhỏ nhất, không thể pop t có f=C trước entry x có f<C. Mâu thuẫn. Vậy **C là tối ưu**.
+Yet OPEN extracts minimum f, so it cannot pop t with f=C before entry x with f<C. Contradiction. Thus **C is optimal**.
 
-Trong chứng minh này, việc **reopen** bảo đảm một đỉnh từng được closed ở g quá cao không bị loại vĩnh viễn khỏi phần frontier cần thiết.
+In this argument, **reopening** ensures a vertex previously closed at too high a g is not permanently excluded from the needed frontier.
 
-### 5.4. Điều kiện dừng theo incumbent
+### 5.4. Incumbent-based stopping condition
 
-Thay vì chờ pop goal, có thể lưu `bestGoalCost` khi **tìm được một đường hoàn chỉnh tới goal**. Đặt:
+Instead of waiting to pop the goal, one can store `bestGoalCost` once **a complete path to the goal is found**. Let:
 
-`LB = min { bestG(x)+h(x) : x còn là entry OPEN hợp lệ }`.
+`LB = min { bestG(x)+h(x) : x is still a valid OPEN entry }`.
 
-Nếu **`bestGoalCost ≤ LB`**, lời giải goal hiện có đã đạt cận dưới của mọi lời giải chưa xét. Khi h admissible và xử lý reopen đầy đủ, có thể dừng và công bố **chi phí tối ưu**.
+If **`bestGoalCost ≤ LB`**, the current goal solution already matches the lower bound of all unexplored solutions. With admissible h and complete reopening handling, search can stop and declare the **optimal cost**.
 
-Nếu OPEN không còn entry hợp lệ, quy ước `LB=∞`.
+If no valid entries remain in OPEN, take `LB=∞`.
 
-Ví dụ ở phần 3, khi lần đầu thấy G cost5, OPEN vẫn có B với f4:
+In the Section 3 example, when G is first seen at cost 5, OPEN still contains B with f=4:
 
-`bestGoalCost=5`, `LB=4`, nên **không được dừng**.
+`bestGoalCost=5`, `LB=4`, so search **must not stop**.
 
-Lưu ý phải loại các entry stale và closed không hợp lệ trước khi tính LB. Nếu yêu cầu **liệt kê tất cả đường tối ưu** hoặc tiêu chí phụ giữa các đường cùng cost, điều kiện bằng nhau có thể chưa đủ để thu thập mọi nghiệm.
+Note that stale and invalid closed entries must be filtered before measuring LB. If **enumerating all optimal paths** or secondary tie-breaking among equal-cost paths is required, equality may not suffice to collect all solutions.
 
-### 5.5. Dừng khi OPEN cạn
+### 5.5. Stopping when OPEN empties
 
-Nếu OPEN hết entry hợp lệ mà chưa từng tìm ra goal, **không có đường** từ s đến t trong đồ thị đã mô hình hóa. Trả trạng thái `NOT_FOUND`, không trả `Long.MAX_VALUE` như thể đó là chi phí thật.
+If OPEN runs out of valid entries without ever finding the goal, **no path exists** from s to t in the modeled graph. Return `NOT_FOUND`, never `Long.MAX_VALUE` as if it were a real cost.
 
-### 5.6. Timeout và giới hạn bộ nhớ
+### 5.6. Timeouts and memory limits
 
-Dừng khi quá N expansions, hết thời gian hoặc dùng beam width có thể trả **một nghiệm đang có**, nhưng không tự động chứng minh tối ưu. Hãy tách `FOUND_UNPROVEN` khỏi `FOUND_OPTIMAL` trong API ứng dụng.
+Stopping after N expansions, on timeout, or via beam width can return **a candidate solution**, yet does not automatically prove optimality. Keep `FOUND_UNPROVEN` separate from `FOUND_OPTIMAL` in application APIs.
 
-## 6. Inadmissible: reopen vẫn không bảo đảm tối ưu
+## 6. Inadmissible: reopening still cannot guarantee optimality
 
-Trở lại graph bốn trạng thái, chọn:
+Returning to the four-state graph, choose:
 
 `h(S)=0`, `h(A)=0`, `h(B)=10`, `h(G)=0`.
 
-Chi phí thật từ B tới G bằng3, nên `h(B)=10` **ước lượng quá cao**, heuristic không admissible.
+The true cost from B to G is 3, so `h(B)=10` **overestimates**; the heuristic is inadmissible.
 
-Sau expand S:
+After expanding S:
 
 - A: `g=3,f=3`.
 - B: `g=1,f=11`.
 
-A pop trước, generate G(g5,f5). G có f5 nhỏ hơn B f11, nên **goal được pop với cost5** dù đường tối ưu qua B chỉ cost4.
+A is popped first, generating G(g=5,f=5). G's f=5 is smaller than B's f=11, so **the goal is popped with cost 5** even though the optimal path through B costs only 4.
 
-Ở đây việc cài reopen hoàn chỉnh cũng **không cứu được** chứng minh tối ưu, vì bản thân h đã vi phạm lower bound.
+Here even complete reopening **cannot rescue** the optimality proof, because h itself violated the lower bound.
 
-**Weighted A\*** dùng `f_w=g+w·h` với w>1 có thể rơi vào tình huống tương tự: thứ tự goal-pop theo f_w **không chứng minh tối ưu chính xác** bằng định lý A* admissible chuẩn. Những bảo đảm xấp xỉ, nếu có, thuộc các giả thiết và phân tích riêng.
+**Weighted A\*** using `f_w=g+w·h` with w>1 can fall into the same situation: goal-pop order under f_w **does not prove exact optimality** by the standard admissible A* theorem. Approximation bounds, if any, rely on separate assumptions and analyses.
 
-### 6.1. Heuristic từ khoảng cách hình học
+### 6.1. Geometric distance heuristics
 
-Manhattan distance thường admissible và consistent cho lưới bốn hướng, mỗi bước chi phí ít nhất1. Nhưng nếu graph có cổng dịch chuyển cost0, đường tắt rất rẻ hoặc cho di chuyển nhanh hơn mô hình Manhattan, dùng nguyên khoảng cách ấy có thể **overestimate**. Không kết luận heuristic tốt chỉ vì nó quen thuộc; phải so với **cost thực tế của các chuyển trạng thái**.
+Manhattan distance is generally admissible and consistent for 4-directional grids with step cost at least 1. However, if the graph has cost-0 teleports, very cheap shortcuts, or faster moves than Manhattan models, using that raw distance can **overestimate**. Do not assume a heuristic is safe just because it is familiar; verify it against **actual transition costs**.
 
-## 7. Java 17 — A* cho phép reopen và bỏ stale entry
+## 7. Java 17 — A* supporting reopen and stale-entry skipping
 
-Chương trình đầu tiên bao gồm:
+The first program includes:
 
-- `bestG`, `reached`, `closed` độc lập.
-- `PriorityQueue` sắp `f`, rồi `g`, ID state, serial.
-- Ghi `parent` ngay lúc relax tốt hơn.
-- Cho phép **reopen** một state closed nếu g mới nhỏ hơn.
-- Bỏ **stale entry** trước khi xét goal.
-- Tùy chọn `allowReopen=false` **chỉ để minh họa sai lầm** trên h inconsistent.
+- Independent `bestG`, `reached`, and `closed`.
+- `PriorityQueue` ordered by `f`, then `g`, state ID, serial.
+- Recording `parent` immediately upon improving relaxation.
+- Allowing **reopen** of a closed state if new g is smaller.
+- Skipping **stale entries** before checking the goal.
+- Option `allowReopen=false` **solely to demonstrate the bug** on inconsistent h.
 
-Lưu thành **AStarReopenStatesDemo.java**:
+Save as **AStarReopenStatesDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -428,7 +428,7 @@ public class AStarReopenStatesDemo {
             closed[u] = true;
             expanded++;
 
-            // Kiểm goal SAU KHI pop hợp lệ.
+            // Check goal AFTER valid pop.
             if (u == goal) {
                 List<Integer> path = new ArrayList<>();
                 for (int v = goal; v != -1; v = parent[v]) {
@@ -442,7 +442,7 @@ public class AStarReopenStatesDemo {
             for (Edge edge : graph.get(u)) {
                 int v = edge.to();
                 if (closed[v] && !allowReopen) {
-                    continue; // Chế độ cố ý sai khi h inconsistent.
+                    continue; // Intentionally wrong mode when h is inconsistent.
                 }
 
                 long candidate = Math.addExact(bestG[u], edge.cost());
@@ -520,7 +520,7 @@ public class AStarReopenStatesDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 AStarReopenStatesDemo.java
@@ -539,31 +539,31 @@ No path: none expanded=2
 Start equals goal: cost=0 path=S expanded=1 reopened=0 stale=0
 ```
 
-### 7.1. Giải thích `expanded=5` và `reopened=1`
+### 7.1. Explaining `expanded=5` and `reopened=1`
 
-Có 4 state phân biệt nhưng A được mở rộng **hai lần**. Trình tự là `S,A,B,A,G`, nên expanded=5; state A được reopen **một lần**.
+There are 4 distinct states, yet A is expanded **twice**. The sequence is `S,A,B,A,G`, giving expanded=5; state A was reopened **once**.
 
-### 7.2. Vì sao `stale=1` khi h=0?
+### 7.2. Why is `stale=1` when h=0?
 
-Khi S expand, entry A(g3) và B(g1) vào OPEN. B được pop trước và cải thiện A thành g2, push **entry A(g2)**. A(g2) được expand; entry cũ A(g3) sau đó bị pop và bỏ qua vì `entry.g != bestG[A]`, nên `stale=1`. A chưa từng closed trước khi g được cải thiện nên `reopened=0`.
+When S expands, entries A(g=3) and B(g=1) enter OPEN. B is popped first and improves A to g=2, pushing **entry A(g=2)**. A(g=2) is expanded; the old entry A(g=3) is later popped and skipped because `entry.g != bestG[A]`, giving `stale=1`. A was never closed before its g improved, so `reopened=0`.
 
-### 7.3. Math.addExact để làm gì?
+### 7.3. What is Math.addExact for?
 
-Khi chi phí lớn, `g+c` hoặc `g+h` tràn long có thể thành số âm, khiến heap ưu tiên sai. `Math.addExact` báo lỗi rõ thay vì âm thầm sai kết quả. Với cost có thể vượt miền long, thay bằng kiểu số lớn, ví dụ `BigInteger`. Comparator dùng `comparingLong`, không viết `a.f-b.f` rồi ép int.
+With large costs, `g+c` or `g+h` overflowing `long` can turn negative, corrupting heap priority. `Math.addExact` fails loudly instead of silently returning wrong answers. If costs can exceed `long`, switch to a larger numeric type such as `BigInteger`. Comparators use `comparingLong`, never `(int)(a.f - b.f)`.
 
-### 7.4. Tại sao cần reset dữ liệu giữa các lần chạy?
+### 7.4. Why must data be reset between runs?
 
-`bestG`, `closed`, `reached`, `parent` và heap thuộc **một phiên tìm kiếm**. Chương trình tạo mới các mảng trong `search`; nếu tái sử dụng cờ closed từ lần chạy heuristic trước thì dễ trả sai.
+`bestG`, `closed`, `reached`, `parent`, and the heap belong to **one search session**. The program allocates fresh arrays inside `search`; reusing closed flags from a prior heuristic run easily returns wrong answers.
 
-### 7.5. Đừng dùng `allowReopen=false` với h chưa được chứng minh consistent
+### 7.5. Do not use `allowReopen=false` with h not proven consistent
 
-Chế độ false trong demo là **một thí nghiệm so sánh**, không phải đề xuất production. Nếu chỉ biết h admissible hoặc nghi ngờ inconsistent, bật reopen. Chỉ tối ưu bỏ reopen sau khi có chứng minh consistency của heuristic trên mọi chuyển trạng thái.
+The false mode in the demo is **a comparative experiment**, not a production recommendation. If h is only known to be admissible or suspected inconsistent, enable reopening. Optimize away reopening only after proving consistency across all state transitions.
 
-## 8. Java 17 — dừng khi goal generate hay goal pop?
+## 8. Java 17 — stop on goal generate or goal pop?
 
-Ví dụ thứ hai cố ý dùng h=0 để cho thấy lỗi dừng sớm **không phụ thuộc vào heuristic inconsistent**.
+The second example intentionally uses h=0 to show that the early-stop bug **does not depend on an inconsistent heuristic**.
 
-Lưu thành **AStarGoalStopDemo.java**:
+Save as **AStarGoalStopDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -578,7 +578,7 @@ public class AStarGoalStopDemo {
     static List<List<Edge>> sample() {
         List<List<Edge>> g = new ArrayList<>();
         for (int i = 0; i < 3; i++) g.add(new ArrayList<>());
-        g.get(0).add(new Edge(2, 10)); // S->G đầu tiên
+        g.get(0).add(new Edge(2, 10)); // S->G first
         g.get(0).add(new Edge(1, 1));  // S->X
         g.get(1).add(new Edge(2, 1));  // X->G
         return g;
@@ -601,7 +601,7 @@ public class AStarGoalStopDemo {
         while (!pq.isEmpty()) {
             Entry x = pq.poll();
             if (x.g() != dist[x.u()]) continue; // Stale.
-            if (x.u() == 2) return x.g();       // Goal pop hợp lệ.
+            if (x.u() == 2) return x.g();       // Valid goal pop.
 
             for (Edge e : g.get(x.u())) {
                 long candidate = Math.addExact(x.g(), e.cost());
@@ -625,14 +625,14 @@ public class AStarGoalStopDemo {
         while (!pq.isEmpty()) {
             while (!pq.isEmpty()
                     && pq.peek().g() != dist[pq.peek().u()]) {
-                pq.poll(); // Bỏ stale trước khi đo min OPEN.
+                pq.poll(); // Skip stale before measuring min OPEN.
             }
             if (pq.isEmpty()) break;
 
             long lowerBound = pq.peek().g(); // h=0.
             if (bestGoal != Long.MAX_VALUE
                     && bestGoal <= lowerBound) {
-                return bestGoal; // Đã chứng minh tối ưu theo cost.
+                return bestGoal; // Proven cost-optimal.
             }
 
             Entry x = pq.poll();
@@ -664,7 +664,7 @@ public class AStarGoalStopDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 AStarGoalStopDemo.java
@@ -679,24 +679,24 @@ Correct goal popped: 2
 Safe lower bound stop: 2
 ```
 
-**Giải thích:** ngay sau khi thấy goal cost10, OPEN vẫn có X(g1), nên lower bound 1 < incumbent10 và không được dừng. Sau khi mở rộng X, goal được cải thiện xuống cost2; lúc này min hợp lệ của OPEN đã bằng2, nên điều kiện `incumbent≤LB` được thỏa.
+**Explanation:** right after seeing goal at cost 10, OPEN still has X(g=1), so lower bound 1 < incumbent 10 and search must not stop. After expanding X, goal improves to cost 2; now the valid min of OPEN equals 2, satisfying `incumbent≤LB`.
 
-`Long.MAX_VALUE` chỉ là sentinel tiện dụng cho demo nhỏ. Nếu đường thật có chi phí đúng bằng giá trị này, cần cờ `reached` riêng hoặc kiểu số tùy ý như ở mã A* chính.
+`Long.MAX_VALUE` is just a convenient sentinel for a small demo. If real paths can have cost equal to this value, use a separate `reached` flag or wider numeric type as in the main A* code.
 
-## 9. Java 17 — audit heuristic bằng khoảng cách thật trên graph đảo
+## 9. Java 17 — auditing heuristics via true distances on the reversed graph
 
-Để phân biệt admissibility và consistency trên graph nhỏ, có thể tính `d*(v,goal)` **độc lập**:
+To distinguish admissibility from consistency on small graphs, one can compute `d*(v,goal)` **independently**:
 
-1. Đảo chiều mỗi cạnh có hướng u→v thành v→u, giữ nguyên chi phí.
-2. Chạy Dijkstra từ goal trên **graph đảo**.
-3. Khoảng cách từ goal đến v trong graph đảo là `d*(v,goal)` của graph ban đầu.
+1. Reverse every directed edge u→v to v→u, keeping costs unchanged.
+2. Run Dijkstra from goal on the **reversed graph**.
+3. The distance from goal to v in the reversed graph equals `d*(v,goal)` in the original graph.
 
-Sau đó:
+Then:
 
-- Admissible: `h(v)≤d*(v,goal)` khi v reachable tới goal.
-- Consistent: `h(u)≤c(u,v)+h(v)` với **từng cạnh gốc**.
+- Admissible: `h(v)≤d*(v,goal)` whenever v can reach goal.
+- Consistent: `h(u)≤c(u,v)+h(v)` for **every original edge**.
 
-Lưu thành **AStarHeuristicCheckDemo.java**:
+Save as **AStarHeuristicCheckDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -815,7 +815,7 @@ public class AStarHeuristicCheckDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 AStarHeuristicCheckDemo.java
@@ -832,375 +832,375 @@ Consistent: admissible=true, consistent=true
 Overestimate: admissible=false, consistent=false
 ```
 
-### 9.1. Tại sao đảo cạnh?
+### 9.1. Why reverse the edges?
 
-Dijkstra từ goal trên graph gốc có hướng tính các đường **đi từ goal**, trong khi ta cần chi phí **đi từ từng state tới goal**. Graph đảo là cách chuyển đúng bài toán. Nếu graph vô hướng, việc đảo thường không làm thay đổi khoảng cách, nhưng không được dựa vào điều này khi graph có hướng.
+Dijkstra from goal on the original directed graph computes paths **leaving goal**, whereas we need costs **from each state to goal**. Reversing the graph transforms the problem properly. On undirected graphs, reversal does not change distances, yet you must never rely on that when a graph is directed.
 
-### 9.2. Consistency dễ kiểm hơn admissibility trên graph tường minh
+### 9.2. Consistency is easier to check than admissibility on explicit graphs
 
-Để kiểm consistency chỉ cần duyệt mỗi cạnh một lần và so `h(u)≤c+h(v)`. Để kiểm admissibility, cần chi phí thật `d*(u,t)` cho tất cả u, vốn tương đương giải shortest paths ngược về goal. Vì thế audit admissibility thường dùng để **thử graph nhỏ** chứ không nhất thiết dùng trong A* production.
+Checking consistency only scans each edge once and compares `h(u)≤c+h(v)`. Checking admissibility requires true costs `d*(u,t)` for all u, equivalent to solving backward shortest paths to the goal. Hence auditing admissibility is typically used for **testing small graphs**, not necessarily inside production A*.
 
-## 10. Chứng minh vì sao h consistent không cần reopen
+## 10. Proof of why consistent h needs no reopening
 
-Giả sử h consistent và mọi chi phí cạnh không âm. Ta xét state u được pop hợp lệ **lần đầu**. Giả sử `g(u)>g*(u)`, với g* là chi phí ngắn nhất thật từ start.
+Suppose h is consistent and all edge costs are non-negative. Consider state u validly popped **for the first time**. Assume for contradiction that `g(u)>g*(u)`, where g* is the true shortest cost from start.
 
-Xét một đường s→u tối ưu. Trước thời điểm pop u, trên đường này phải có một trạng thái y ở biên OPEN có g bằng chi phí prefix tối ưu: lấy đỉnh đầu tiên chưa được mở rộng với g tối ưu; tiền nhiệm đã được mở rộng tối ưu và relax đúng nên đã đưa y vào OPEN.
+Consider an optimal path s→u. Before u is popped, on this path there must be a state y on the OPEN frontier holding its optimal prefix cost: take the first vertex not yet expanded at optimal g; its predecessor was already expanded optimally and relaxed properly, placing y into OPEN.
 
-Theo consistency, cộng dọc đoạn đường từ y tới u:
+By consistency, summing along the subpath from y to u:
 
 `h(y) ≤ cost(path y→u)+h(u)`.
 
-Do đó:
+Hence:
 
 `f(y)=g*(y)+h(y) ≤ g*(u)+h(u) < g(u)+h(u)=f(u)`.
 
-Như vậy OPEN có entry y có f nhỏ hơn u, trái với việc u được pop có f nhỏ nhất. Mâu thuẫn. Vậy g(u) đã tối ưu lần đầu pop; **không cần reopen** state closed.
+Thus OPEN contains entry y with smaller f than u, contradicting that u was popped with smallest f. Therefore g(u) is already optimal on first pop; closed states **need no reopening**.
 
-Nếu h chỉ admissible, ta **không** có bất đẳng thức consistency trên đoạn y→u và lập luận “first pop của u tối ưu” có thể thất bại. Vì vậy phải cho phép reopen.
+If h is merely admissible, we **lack** the consistency inequality along y→u and the "u's first pop is optimal" argument can fail. Hence reopening must be allowed.
 
-### 10.1. Consistent vẫn có thể có stale PQ entry
+### 10.1. Consistent can still produce stale PQ entries
 
-Một state có thể nhận g tốt hơn **trước lần pop đầu**. Ví dụ h=0, S→A3, S→B1, B→A1. B được pop trước A, giảm g(A) từ3 xuống2. Bản ghi A(g3) trong PQ trở nên stale. Điều này **không phải reopen CLOSED** vì A chưa từng được expand.
+A state can receive a better g **before its first pop**. Example: h=0, S→A(3), S→B(1), B→A(1). B is popped before A, lowering g(A) from 3 to 2. Entry A(g=3) in the PQ becomes stale. This is **not reopening CLOSED**, because A was never expanded yet.
 
-### 10.2. Reopen làm độ phức tạp thay đổi
+### 10.2. Reopening changes complexity
 
-Với consistent h, mỗi state được expand tối đa một lần; heap và adjacency cho chặn thường dùng `O((V+E)log(V+E))` thời gian cho graph tường minh với các entry duplicate, bộ nhớ `O(V+E)` trong cách cài phổ biến.
+With consistent h, each state is expanded at most once; heap and adjacency give a common bound of `O((V+E)log(V+E))` time for explicit graphs with duplicate entries, and `O(V+E)` space in standard implementations.
 
-Với inconsistent h và reopen, một state có thể expand nhiều lần. Không được tuyên bố “mỗi đỉnh chỉ mở rộng một lần”; trường hợp xấu có thể có rất nhiều lần reopen, thậm chí tăng theo hàm mũ ở một số họ graph.
+With inconsistent h and reopening, a state can be expanded many times. Never claim "each vertex is expanded at most once"; in the worst case there can be many reopens, even exponential in certain graph families.
 
-Với graph hữu hạn, cost không âm và chỉ cập nhật khi g **giảm nghiêm ngặt**, chu trình cost0 không tự gây lặp vô hạn. Thực tế cần đo số lần expanded/reopened để đánh giá hiệu năng heuristic.
+On finite graphs with non-negative costs and updates only when g **strictly decreases**, cost-0 cycles cannot cause infinite looping on their own. In practice, measure expanded/reopened counts to evaluate heuristic performance.
 
-## 11. Điều kiện dừng theo mục đích sản phẩm
+## 11. Termination conditions by product goal
 
-### 11.1. Một goal
+### 11.1. Single goal
 
-Nếu chỉ cần **chi phí và một đường tối ưu**, goal pop hợp lệ là điều kiện đơn giản nhất. Nếu cần thoát sớm bằng `bestGoal≤minValidOpenF`, phải duy trì đúng cận dưới và không bỏ sót state cần reopen.
+If only **cost and one optimal path** are needed, valid goal pop is the simplest stopping condition. If exiting early via `bestGoal≤minValidOpenF`, maintain the lower bound accurately and do not miss states needing reopening.
 
-### 11.2. Nhiều goal
+### 11.2. Multiple goals
 
-Với tập đích `G_goal`, có thể dừng ở **goal bất kỳ đầu tiên được pop hợp lệ** nếu h là cận dưới tới **goal rẻ nhất trong tập**, bằng0 ở các goal, và reopen đúng. Nếu yêu cầu một goal **cụ thể**, không được dừng khi chạm goal khác.
+Given goal set `G_goal`, you can stop at the **first validly popped goal** if h is a lower bound to the **cheapest goal in the set**, equals 0 at all goals, and reopening is handled properly. If a **specific** goal is required, do not stop upon hitting another goal.
 
-### 11.3. Nhiều đường cùng chi phí
+### 11.3. Multiple equal-cost paths
 
-Tie-break giữa các entry cùng f có thể thay đổi path in ra nhưng không làm thay đổi chi phí tối ưu dưới các tiền đề A* đúng. Nếu đề yêu cầu đường lexicographic nhỏ nhất hoặc **liệt kê mọi đường tối ưu**, có thể cần tiếp tục xử lý khi bound bằng incumbent và lưu nhiều parent. Điều kiện dừng theo cost không tự giải quyết yêu cầu phụ này.
+Tie-breaking among equal-f entries can change the printed path without changing the optimal cost under valid A* premises. If the problem asks for the lexicographically smallest path or **enumerating all optimal paths**, you may need to continue processing when the bound equals the incumbent and store multiple parents. Cost-based stopping alone does not satisfy this extra requirement.
 
-### 11.4. Đồ thị/cost động
+### 11.4. Dynamic graphs/costs
 
-A* chuẩn giả định heuristic và chi phí cạnh **ổn định trong lần chạy**. Khi robot phát hiện vật cản mới, graph/cost thay đổi, một đường đã được chứng minh tối ưu cho graph cũ không còn nhất thiết tối ưu cho graph mới. Đây là bài toán **replanning**, nên dùng thuật toán thích hợp hoặc chạy lại với mô hình được cập nhật.
+Standard A* assumes heuristic and edge costs are **static during a run**. When a robot discovers new obstacles and the graph/costs change, a path proven optimal for the old graph need no longer be optimal for the new graph. That is a **replanning** problem, requiring an incremental search algorithm or rerunning on the updated model.
 
-### 11.5. Trạng thái học được
+### 11.5. Learned/changing heuristics
 
-Nếu h được cập nhật trong lúc tìm kiếm, một entry đã push với f cũ có thể không còn đúng thứ tự mới. Chỉ reopen khi g giảm **không tự động** bảo đảm A* như thể h cố định. Phải quản lý lại priority hoặc dùng thuật toán có chứng minh riêng.
+If h is updated mid-search, entries already pushed with old f may no longer be in valid priority order. Reopening only when g decreases **does not automatically** preserve A* guarantees as with static h. Priorities must be managed or an algorithm with its own proof used.
 
-## 12. Những sai lầm thường gặp
+## 12. Common mistakes
 
-### Lỗi 1 — Nhầm admissible và consistent
+### Mistake 1 — Confusing admissible with consistent
 
-Admissible là `h≤chi phí thật`. Consistent là điều kiện trên **từng cạnh**. Ví dụ B→A chứng minh một heuristic admissible vẫn inconsistent.
+Admissible is `h≤true cost`. Consistent is a condition on **every edge**. The B→A example proves an admissible heuristic can still be inconsistent.
 
-### Lỗi 2 — Khóa CLOSED mãi mãi
+### Mistake 2 — Locking CLOSED forever
 
-A được pop ở g3 rồi B tìm g2, nếu bỏ qua sẽ trả cost5 thay vì4. **Sửa:** reopen A khi g được cải thiện.
+A is popped at g=3 and then B finds g=2; skipping it returns cost 5 instead of 4. **Fix:** reopen A when g improves.
 
-### Lỗi 3 — Chỉ push lại state mà quên xóa CLOSED
+### Mistake 3 — Pushing the state again without clearing CLOSED
 
-Entry mới A(g2) vào heap nhưng cờ closed[A] vẫn true, nên lúc pop bị bỏ qua. Cần `closed[A]=false` trước khi xử lý entry mới.
+New entry A(g=2) enters the heap while closed[A] stays true, so it gets skipped on pop. Set `closed[A]=false` before processing the new entry.
 
-### Lỗi 4 — Update khi `candidate≤bestG`
+### Mistake 4 — Updating when `candidate≤bestG`
 
-Cạnh cost0 và cycle có thể tạo các lần push ngang giá vô ích, thậm chí lặp. Nếu chỉ cần một đường tối ưu, cập nhật khi `candidate<bestG`.
+Cost-0 edges and cycles can trigger useless equal-cost pushes or even loops. When one optimal path suffices, update only when `candidate<bestG`.
 
-### Lỗi 5 — Không bỏ stale entries
+### Mistake 5 — Not discarding stale entries
 
-Entry cũ còn trong PQ không phản ánh bestG mới. Kiểm gSnapshot và closed **trước** expand và trước điều kiện dừng goal.
+Old entries still in the PQ do not reflect the latest bestG. Check gSnapshot and closed **before** expanding and before the goal-stop check.
 
-### Lỗi 6 — Dừng ngay khi goal vừa được generate
+### Mistake 6 — Stopping immediately when goal is generated
 
-S→G10 có thể được thấy trước S→X→G cost2 dù h consistent. **Sửa:** goal pop hoặc incumbent≤LB.
+S→G(10) may be seen before S→X(1), X→G(1) even with consistent h. **Fix:** stop on goal pop or `incumbent≤LB`.
 
-### Lỗi 7 — Overestimate h rồi vẫn cam kết optimal
+### Mistake 7 — Overestimating h while still claiming optimality
 
-Heuristic h(B)=10 trong graph mẫu làm goal cost5 được pop trước đường4. Reopen không sửa được h inadmissible.
+Heuristic h(B)=10 in the sample graph causes the cost-5 goal to be popped before the cost-4 path. Reopening cannot fix an inadmissible h.
 
-### Lỗi 8 — Xếp hàng theo h thay vì g+h
+### Mistake 8 — Ordering by h instead of g+h
 
-Chỉ xét h là greedy best-first, không có bảo đảm tối ưu của A* chuẩn.
+Looking only at h is greedy best-first search, lacking standard A*'s optimality guarantee.
 
-### Lỗi 9 — Không cập nhật parent
+### Mistake 9 — Forgetting to update parent
 
-Cải thiện g(v) mà giữ predecessor cũ khiến path và chi phí không nhất quán.
+Improving g(v) while keeping the old predecessor makes path and cost inconsistent.
 
-### Lỗi 10 — Lẫn state với ô tọa độ
+### Mistake 10 — Conflating state with grid coordinates
 
-Cùng vị trí nhưng khác chìa khóa/nhiên liệu có thể dẫn tới tương lai khác nhau. State key phải chứa đủ thông tin.
+Same position with different keys or fuel can lead to different futures. State keys must carry full information.
 
-### Lỗi 11 — Dùng cạnh cost âm
+### Mistake 11 — Using negative-cost edges
 
-Chứng minh A* như Dijkstra cần cost không âm. Negative edges/cycles đòi mô hình và thuật toán khác.
+The Dijkstra-style A* proof requires non-negative costs. Negative edges/cycles require a different model and algorithm.
 
-### Lỗi 12 — Không bảo đảm `h(goal)=0`
+### Mistake 12 — Failing to ensure `h(goal)=0`
 
-Nếu h(goal) khác0, `f(goal)` không bằng g(goal), nên luật goal-pop/lower bound chuẩn phải được xem lại.
+If h(goal) is nonzero, `f(goal)` does not equal g(goal), so standard goal-pop/lower-bound rules must be revisited.
 
-### Lỗi 13 — Overflow trong `g+c` hoặc `g+h`
+### Mistake 13 — Overflow in `g+c` or `g+h`
 
-Dùng `Math.addExact`, miền cost rõ ràng, hoặc BigInteger nếu cần. Overflow có thể khiến priority thành số âm.
+Use `Math.addExact`, clear cost bounds, or BigInteger if needed. Overflow can flip priorities negative.
 
-### Lỗi 14 — Comparator dùng phép trừ
+### Mistake 14 — Subtraction in comparators
 
-`(int)(f1-f2)` có thể overflow. Dùng `Comparator.comparingLong`.
+`(int)(f1-f2)` can overflow. Use `Comparator.comparingLong`.
 
-### Lỗi 15 — So expanded với số đỉnh khác nhau
+### Mistake 15 — Equating expanded count with distinct vertices
 
-Khi reopen, một state có thể được expand nhiều lần. Ví dụ có 4 state nhưng 5 expansions.
+With reopening, one state can be expanded multiple times. For example, 4 states yet 5 expansions.
 
-### Lỗi 16 — Coi `stale` là `reopen`
+### Mistake 16 — Treating `stale` as `reopen`
 
-Stale xuất hiện khi g giảm lúc state **chưa closed**. Reopen chỉ tính khi state closed nhận đường g tốt hơn.
+Stale happens when g drops while a state is **not yet closed**. Reopen counts only when an already closed state gets a better g.
 
-### Lỗi 17 — Dùng min OPEN tính cả entry stale làm bound
+### Mistake 17 — Including stale entries when taking min OPEN as bound
 
-Dùng những entry hợp lệ sau khi loại stale. Không tự coi tất cả bản ghi trong heap là frontier thật.
+Use only valid entries after skipping stale ones. Never assume every heap record belongs to the true frontier.
 
-### Lỗi 18 — Giả định path duy nhất
+### Mistake 18 — Assuming the path is unique
 
-Nhiều đường cost bằng nhau có thể dẫn tới parent khác nhau. Một đường tối ưu bất kỳ là hợp lệ trừ khi đề yêu cầu tie-break.
+Multiple equal-cost paths can lead to different parents. Any optimal path is valid unless the problem specifies a tie-breaker.
 
-### Lỗi 19 — Dừng do timeout mà không phân biệt trạng thái bảo đảm
+### Mistake 19 — Stopping on timeout without distinguishing guarantee status
 
-Nghiệm hiện có có thể chưa tối ưu. Báo `UNPROVEN` thay vì `OPTIMAL`.
+The current solution may be suboptimal. Report `UNPROVEN` rather than `OPTIMAL`.
 
-### Lỗi 20 — Quên reset khi chạy lại
+### Mistake 20 — Forgetting to reset between runs
 
-Lần chạy heuristic mới phải tạo bestG/closed/parent/OPEN mới, không dùng trạng thái cũ.
+A new heuristic run must create fresh bestG/closed/parent/OPEN, never reusing old state.
 
-### Lỗi 21 — Tin heuristic “tốt trung bình”
+### Mistake 21 — Trusting a heuristic that is "good on average"
 
-Admissibility là yêu cầu không overestimate trên **mọi state**, không phải sai số trung bình nhỏ.
+Admissibility requires no overestimation on **every state**, not small average error.
 
-### Lỗi 22 — Kiểm consistency sai chiều cạnh
+### Mistake 22 — Checking consistency in the wrong edge direction
 
-Với graph có hướng, chỉ xét cạnh thực tế u→v. Không được tự suy tồn tại v→u để áp bất đẳng thức ngược.
+On directed graphs, check actual edges u→v. Never assume v→u exists to apply the inequality in reverse.
 
-### Lỗi 23 — Kiểm admissibility bằng Dijkstra từ goal trên graph gốc
+### Mistake 23 — Checking admissibility via Dijkstra from goal on the original graph
 
-Muốn tính `d*(v,goal)`, chạy Dijkstra từ goal trên **graph đảo cạnh**. Chạy trên graph gốc có hướng tính chiều ngược mục tiêu.
+To compute `d*(v,goal)`, run Dijkstra from goal on the **reversed-edge graph**. Running on the original directed graph computes distances in the opposite direction.
 
-### Lỗi 24 — Dùng weighted priority làm lower bound chính xác
+### Mistake 24 — Using weighted priority as an exact lower bound
 
-`g+w·h` khi w>1 có thể lớn hơn chi phí thực còn lại; không dùng min weighted-f như min admissible-f để chứng minh optimal chính xác.
+`g+w·h` for w>1 can exceed true remaining cost; never use min weighted-f like min admissible-f to prove exact optimality.
 
-## 13. Bộ kiểm thử tối thiểu
+## 13. Minimum test suite
 
-| Tình huống | Kết quả đúng |
+| Scenario | Expected result |
 |---|---|
-| Mẫu h admissible inconsistent `[3,0,3,0]` | Reopen ⇒ cost4, path S→B→A→G |
-| Mẫu ấy, **cố ý cấm reopen** | Có thể sai: cost5 |
-| Mẫu h consistent `[4,2,3,0]` | No-reopen ⇒ cost4, reopen0 |
-| Mẫu h0 | Cost4; có thể xuất hiện stale A(g3) |
-| Mẫu h overestimate `[0,0,10,0]` | Goal-pop có thể sai: cost5 |
-| S→G10, S→X1, X→G1, h0 | Generate sai10; pop đúng2 |
-| Start cũng là goal | Cost0, path chỉ chứa start |
-| Goal không reachable | None |
-| Cạnh cost0 và vòng cost0 | Không lặp do equal-cost relax |
-| Cạnh song song | Relax chọn g tốt hơn; entry cũ stale |
-| Hai lời giải bằng chi phí | Một đường tối ưu bất kỳ |
-| Gần giới hạn long | Không overflow âm thầm |
-| Graph có hướng | Kiểm consistency đúng chiều cạnh |
+| Admissible inconsistent sample `[3,0,3,0]` | Reopen ⇒ cost 4, path S→B→A→G |
+| Same sample, **intentionally forbidding reopen** | Can fail: cost 5 |
+| Consistent sample `[4,2,3,0]` | No-reopen ⇒ cost 4, reopen 0 |
+| Sample h=0 | Cost 4; stale A(g=3) may occur |
+| Overestimate sample `[0,0,10,0]` | Goal-pop can fail: cost 5 |
+| S→G(10), S→X(1), X→G(1), h=0 | Generate wrong 10; pop right 2 |
+| Start is also goal | Cost 0, path contains only start |
+| Unreachable goal | None |
+| Cost-0 edges and cost-0 cycles | No loops from equal-cost relax |
+| Parallel edges | Relax picks better g; old entry stale |
+| Two equal-cost solutions | Any optimal path |
+| Near long limit | No silent overflow |
+| Directed graph | Consistency checked in true edge direction |
 
-### 13.1. Oracle độc lập
+### 13.1. Independent oracle
 
-Một test tự động đáng tin:
+A reliable automated test:
 
-1. Sinh directed graph nhỏ có 2–7 trạng thái, cost trong `0..6`, cho phép self-loop, cạnh song song và goal không reachable.
-2. Tính shortest path thật bằng **Floyd–Warshall** hoặc Dijkstra độc lập.
-3. Tính khoảng cách từ từng state tới goal, rồi sinh `h(v)` ngẫu nhiên trong `[0,d*(v,t)]` nếu có đường, ngược lại h=0.
-4. Chạy A* với **reopen**, so cost với oracle.
-5. Chạy `h=0` và no-reopen, so với oracle.
-6. Nếu heuristic do test sinh ra **consistent**, kiểm reopenCount=0.
-7. Kiểm path bắt đầu s, kết thúc t và tổng chi phí cạnh đúng.
-8. Chạy riêng phản ví dụ để chắc chắn phát hiện sai no-reopen.
-9. Không ép hai thuật toán in cùng path nếu có nhiều nghiệm tối ưu.
+1. Generate small directed graphs with 2–7 states and costs in `0..6`, allowing self-loops, parallel edges, and unreachable goals.
+2. Compute true shortest paths via independent **Floyd–Warshall** or Dijkstra.
+3. Compute distances from every state to goal, then randomly generate `h(v)` in `[0,d*(v,t)]` if reachable, else h=0.
+4. Run A* with **reopen**, comparing cost with the oracle.
+5. Run `h=0` with no-reopen, comparing against the oracle.
+6. If the test-generated heuristic is **consistent**, verify `reopenCount=0`.
+7. Check path starts at s, ends at t, and total edge cost matches.
+8. Run the counterexample separately to ensure the buggy no-reopen behavior is caught.
+9. Do not force two algorithms to print the exact same path when multiple optimal solutions exist.
 
-Các test này xác nhận triển khai trên mẫu cụ thể; chứng minh vẫn cần để khẳng định mọi input thỏa tiền đề.
+These tests validate the implementation on concrete samples; proofs are still required for all inputs satisfying the premises.
 
-## 14. Bài tập tự luyện có đáp án
+## 14. Self-practice exercises with answers
 
-### Bài 1 — Tính f
+### Exercise 1 — Computing f
 
-Trạng thái x có `g(x)=7`, `h(x)=4`. `f(x)` bằng?
+State x has `g(x)=7`, `h(x)=4`. What is `f(x)`?
 
-**Đáp án:** 11.
+**Answer:** 11.
 
-### Bài 2 — Admissibility
+### Exercise 2 — Admissibility
 
-Chi phí thật từ B tới G là3, `h(B)=3`. Có admissible tại B?
+True cost from B to G is 3, `h(B)=3`. Is it admissible at B?
 
-**Đáp án:** có, vì h không vượt chi phí thật; phải kiểm các state khác để kết luận toàn heuristic.
+**Answer:** Yes, since h does not exceed true cost; other states must still be checked to judge the whole heuristic.
 
-### Bài 3 — Consistency
+### Exercise 3 — Consistency
 
-B→A cost1, h(B)=3, h(A)=0. Có consistent trên cạnh?
+B→A cost 1, h(B)=3, h(A)=0. Is it consistent on this edge?
 
-**Đáp án:** không, `3>1+0`.
+**Answer:** No, `3>1+0`.
 
-### Bài 4 — Suy ra từ consistency
+### Exercise 4 — Implication of consistency
 
-Với h(goal)=0 và edge cost không âm, consistent có suy ra admissible?
+With h(goal)=0 and non-negative edge costs, does consistency imply admissibility?
 
-**Đáp án:** có, do cộng bất đẳng thức dọc đường ngắn nhất.
+**Answer:** Yes, by summing the inequality along a shortest path.
 
-### Bài 5 — Chiều ngược
+### Exercise 5 — Converse
 
-Admissible có nhất thiết consistent không?
+Must an admissible heuristic be consistent?
 
-**Đáp án:** không, mẫu S,A,B,G là phản ví dụ.
+**Answer:** No; the S,A,B,G sample is a counterexample.
 
-### Bài 6 — Reopen
+### Exercise 6 — Reopen
 
-A đã closed ở g3, B tìm g2. Bước đúng?
+A was closed at g=3, B finds g=2. What is the right step?
 
-**Đáp án:** cập nhật g(A)=2, parent(A)=B, bỏ closed[A] và push A mới.
+**Answer:** Update g(A)=2, parent(A)=B, clear closed[A], and push the new A entry.
 
-### Bài 7 — Cost bằng nhau
+### Exercise 7 — Equal cost
 
-A closed ở g2, đường khác cũng tới A cost2. Có cần reopen để tìm một lời giải tối ưu?
+A is closed at g=2, another path also reaches A at cost 2. Must we reopen to find one optimal solution?
 
-**Đáp án:** không; dùng relax **nhỏ hơn nghiêm ngặt**.
+**Answer:** No; use **strictly smaller** relaxation.
 
-### Bài 8 — Path tối ưu
+### Exercise 8 — Optimal path
 
-Đường nào tốt nhất trong mẫu bốn state và cost?
+What is the best path in the four-state sample and its cost?
 
-**Đáp án:** S→B→A→G, `1+1+2=4`.
+**Answer:** S→B→A→G, `1+1+2=4`.
 
-### Bài 9 — Cấm reopen
+### Exercise 9 — Forbidding reopen
 
-Nếu bỏ cải thiện A g3 thành g2, kết quả?
+If improving A from g=3 to g=2 is skipped, what is the result?
 
-**Đáp án:** S→A→G cost5, không tối ưu.
+**Answer:** S→A→G cost 5, suboptimal.
 
-### Bài 10 — h=0
+### Exercise 10 — h=0
 
-A* với h=0 tương đương?
+What is A* with h=0 equivalent to?
 
-**Đáp án:** Dijkstra với nonnegative edge costs.
+**Answer:** Dijkstra with non-negative edge costs.
 
-### Bài 11 — Stale entry
+### Exercise 11 — Stale entry
 
-PQ có A(g3), A(g2), bestG[A]=2. Pop entry g3 làm gì?
+PQ holds A(g=3), A(g=2), bestG[A]=2. What do we do when popping the g=3 entry?
 
-**Đáp án:** bỏ qua, không expand.
+**Answer:** Skip it, do not expand.
 
-### Bài 12 — Dừng khi generate
+### Exercise 12 — Stop on generate
 
-S→G cost10 được thấy đầu tiên nhưng S→X1,X→G1. Có nên dừng với10?
+S→G cost 10 is seen first, while S→X(1), X→G(1). Should we stop with 10?
 
-**Đáp án:** không, optimum2.
+**Answer:** No, optimum is 2.
 
-### Bài 13 — Dừng goal pop
+### Exercise 13 — Goal-pop stop
 
-H admissible, reopen đúng, goal pop ở cost C. C tối ưu?
+h is admissible, reopening is correct, goal pops at cost C. Is C optimal?
 
-**Đáp án:** có dưới tiền đề chuẩn (chi phí không âm, h(goal)=0, graph tĩnh, không cắt tỉa sai).
+**Answer:** Yes, under standard assumptions (non-negative costs, h(goal)=0, static graph, no invalid pruning).
 
-### Bài 14 — Lower bound
+### Exercise 14 — Lower bound
 
-Incumbent goal9, minValidOpenF7. Có dừng?
+Incumbent goal 9, minValidOpenF 7. Can we stop?
 
-**Đáp án:** không, vì 9>7.
+**Answer:** No, because 9>7.
 
-### Bài 15 — Bound bằng incumbent
+### Exercise 15 — Bound equals incumbent
 
-Incumbent9, mọi OPEN valid có f≥9. Có thể dừng về **giá trị tối ưu**?
+Incumbent 9, all valid OPEN have f≥9. Can we stop for **optimal cost**?
 
-**Đáp án:** có nếu h admissible và reopen/relax đúng.
+**Answer:** Yes, if h is admissible and reopening/relaxation are right.
 
-### Bài 16 — Heuristic quá cao
+### Exercise 16 — Overestimating heuristic
 
-B có true distance3 nhưng h(B)=10. Có admissible?
+B has true distance 3 yet h(B)=10. Is it admissible?
 
-**Đáp án:** không.
+**Answer:** No.
 
-### Bài 17 — Mục tiêu đã là start
+### Exercise 17 — Goal is already start
 
-Nếu s=t và h(t)=0, cost?
+If s=t and h(t)=0, what is the cost?
 
-**Đáp án:** 0, đường chỉ chứa s.
+**Answer:** 0, path containing only s.
 
-### Bài 18 — Chu trình cost0
+### Exercise 18 — Cost-0 cycles
 
-Vì sao chỉ relax khi g mới nhỏ hơn g cũ?
+Why relax only when new g is strictly less than old g?
 
-**Đáp án:** tránh push lại vô hạn những đường cùng chi phí qua vòng cost0.
+**Answer:** To avoid endlessly pushing equal-cost paths around cost-0 cycles.
 
-### Bài 19 — Parent
+### Exercise 19 — Parent
 
-G giảm g từ5 xuống4 mà parent không đổi, nguy cơ gì?
+G's g drops from 5 to 4 without updating parent; what is the risk?
 
-**Đáp án:** đường in ra có thể không khớp cost mới.
+**Answer:** The printed path may not match the new cost.
 
-### Bài 20 — Consistent và stale
+### Exercise 20 — Consistency and stale entries
 
-Heuristic consistent có thể vẫn có stale PQ entry không?
+Can a consistent heuristic still produce stale PQ entries?
 
-**Đáp án:** có; g có thể được cải thiện khi state còn ở OPEN.
+**Answer:** Yes; g can improve while the state is still in OPEN.
 
-### Bài 21 — Reopen count
+### Exercise 21 — Reopen count
 
-Mẫu có 4 state nhưng 5 expansions. Vì sao?
+The sample has 4 states yet 5 expansions. Why?
 
-**Đáp án:** A được expand hai lần sau reopen.
+**Answer:** A was expanded twice after reopening.
 
-### Bài 22 — Audit heuristic có hướng
+### Exercise 22 — Auditing directed heuristics
 
-Tính chi phí từ mọi v tới goal bằng Dijkstra như thế nào?
+How do you compute the cost from every v to goal using Dijkstra?
 
-**Đáp án:** đảo cạnh gốc rồi chạy từ goal.
+**Answer:** Reverse the original edges and run from goal.
 
-### Bài 23 — Weighted A*
+### Exercise 23 — Weighted A*
 
-Dùng `g+2h` rồi dừng goal pop có chắc tối ưu chính xác?
+Using `g+2h` and stopping on goal pop: is it guaranteed exact-optimal?
 
-**Đáp án:** không; weighted heuristic có thể overestimate và cần phân tích bảo đảm riêng.
+**Answer:** No; a weighted heuristic can overestimate and requires separate guarantee analysis.
 
-### Bài 24 — State key
+### Exercise 24 — State key
 
-Hai trạng thái cùng vị trí nhưng khác chìa khóa có thể gộp CLOSED không?
+Can two states at the same position with different keys be merged in CLOSED?
 
-**Đáp án:** không nếu chìa khóa ảnh hưởng bước đi/cost tương lai.
+**Answer:** No, if keys affect future moves or costs.
 
-### Bài 25 — Timeout
+### Exercise 25 — Timeout
 
-Đã thấy một đường tới goal nhưng hết thời gian, có báo OPTIMAL không?
+A path to the goal was found before timeout; should we report OPTIMAL?
 
-**Đáp án:** chỉ khi đã có chứng chỉ goal-pop hợp lệ hoặc incumbent≤lower bound; nếu không, báo chưa chứng minh tối ưu.
+**Answer:** Only if a valid goal-pop or incumbent≤lower bound certificate was achieved; otherwise report optimality unproven.
 
-## 15. Checklist trước khi nộp lời giải A*
+## 15. Pre-submission checklist for A* solutions
 
-1. Chi phí cạnh có **không âm** theo tiền đề A* không?
-2. State key có phân biệt đủ mọi yếu tố ảnh hưởng tương lai?
-3. `h(goal)=0`, `h≥0` và có bằng chứng **admissible**?
-4. Heuristic có bằng chứng **consistent** không?
-5. Nếu chưa chứng minh consistent, đã hỗ trợ **reopen**?
-6. Dùng `f=g+h`, không phải h?
-7. Có `bestG`, `reached`, `closed` rõ ràng?
-8. Relax khi `candidate<bestG`, không dùng ≤?
-9. Khi cập nhật g, có cập nhật parent?
-10. Nếu state closed được cải thiện, có xóa closed và push entry mới?
-11. Có bỏ stale entries theo gSnapshot và trạng thái closed?
-12. Goal được xét **sau pop hợp lệ**, không phải generate?
-13. Nếu dùng incumbent, có đo `minValidOpenF` với h admissible?
-14. Có tránh sai bảo đảm với weighted/inadmissible heuristic?
-15. OPEN rỗng, goal chưa thấy có trả none?
-16. Timeout hay beam search có đánh dấu chưa chứng minh tối ưu?
-17. Có bảo vệ overflow trong cộng g/cost/h?
-18. Comparator có dùng so long an toàn?
-19. Có reset toàn bộ state giữa các lượt tìm?
-20. Có kiểm path tái dựng đúng tổng g(goal)?
-21. Có kiểm trường hợp goal=start, graph disconnected, cost0, parallel edges?
-22. Có chạy Dijkstra/Floyd độc lập đối chiếu graph nhỏ?
-23. Có dùng phản ví dụ admissible-inconsistent để kiểm reopen thật sự hoạt động?
-24. Có kiểm heuristic nhất quán theo **đúng hướng** cạnh?
+1. Are edge costs **non-negative** per A* assumptions?
+2. Does the state key distinguish all factors affecting the future?
+3. Is `h(goal)=0`, `h≥0`, and is there proof of **admissibility**?
+4. Is there proof of **consistency**?
+5. If consistency is unproven, is **reopening** enabled?
+6. Are you using `f=g+h`, not h alone?
+7. Are `bestG`, `reached`, and `closed` clearly separated?
+8. Does relaxation check `candidate<bestG`, not ≤?
+9. When g updates, does parent update too?
+10. If a closed state improves, is closed cleared and a new entry pushed?
+11. Are stale entries skipped by gSnapshot and closed status?
+12. Is the goal checked **after valid pop**, not on generation?
+13. If using an incumbent, is `minValidOpenF` measured with admissible h?
+14. Are guarantee mistakes avoided with weighted/inadmissible heuristics?
+15. When OPEN empties without seeing the goal, is none returned?
+16. Do timeouts or beam search mark optimality as unproven?
+17. Is overflow guarded when adding g, cost, and h?
+18. Does the comparator use safe `long` comparisons?
+19. Are all structures reset between searches?
+20. Is the reconstructed path verified to sum to g(goal)?
+21. Were goal=start, disconnected graphs, cost 0, and parallel edges tested?
+22. Was an independent Dijkstra/Floyd oracle run on small graphs?
+23. Was an admissible-inconsistent counterexample used to verify reopening actually works?
+24. Was heuristic consistency checked in the **true** edge direction?
 
-**Ghi nhớ:** A* chọn `f=g+h`. Nếu h **consistent**, lần đầu pop một trạng thái hợp lệ đã có g tối ưu, có thể khóa CLOSED. Nếu h **admissible nhưng inconsistent**, g của một state closed vẫn có thể giảm, nên phải **mở lại state**. Trong mọi trường hợp dùng lazy priority queue, phải **bỏ entry stale** trước khi xử lý. Không dừng khi goal **vừa được generate**; chỉ dừng ở **goal pop hợp lệ** hoặc khi có chứng chỉ `bestGoalCost≤minValidOpenF` với lower bound admissible và xử lý reopen đúng.
+**Key takeaways:** A* chooses by `f=g+h`. If h is **consistent**, the first valid pop of a state already has optimal g and can be permanently closed. If h is **admissible yet inconsistent**, a closed state's g can still drop, so the state must be **reopened**. Whenever using a lazy priority queue, **skip stale entries** before processing. Never stop when the goal is **first generated**; stop only on **valid goal pop** or when certified by `bestGoalCost≤minValidOpenF` with an admissible lower bound and proper reopening.

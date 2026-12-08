@@ -1,74 +1,74 @@
-# Thiết kế mô đun để giảm phụ thuộc và giới hạn tác động thay đổi
+# Modular Design to Reduce Dependencies and Limit Change Impact
 
-> **Chương:** Thiết kế tiến hóa  
-> **Học phần:** **AGILE_DEVELOPMENT** — vận dụng giá trị và nguyên tắc Agile để phát triển phần mềm thích ứng nhờ phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục; thực hành user story, backlog, Scrum, Kanban, XP và đo lường dòng công việc để lựa chọn cách phối hợp phù hợp.
+> **Chapter:** Evolutionary Design  
+> **Module:** **AGILE_DEVELOPMENT** — applying Agile values and principles to develop adaptive software through early feedback, incremental product delivery, and continuous improvement; practicing user stories, backlogs, Scrum, Kanban, XP, and workflow measurement to select effective ways of collaborating.
 
-Một hệ thống đặt lịch tư vấn đang chạy ổn định. Product Owner nhận phản hồi rằng khi mạng yếu, khách gửi lại yêu cầu đặt lịch và đôi khi nhận hai cuộc hẹn. Developers dự định sửa logic chống trùng. Nhưng thay vì thay đổi một khu vực rõ ràng, họ phải sửa màn hình, bộ điều khiển HTTP, nhiều dịch vụ nghiệp vụ, lớp lưu trữ, bộ gửi thông báo và hàng loạt bài kiểm thử phụ thuộc cấu trúc nội bộ. Mỗi thay đổi tạo thêm lỗi ngoài dự kiến.
+A consultation booking system is running steadily. The Product Owner receives feedback that on weak networks, clients resend booking requests and sometimes receive two appointments. Developers plan to fix the deduplication logic. Yet instead of editing one clear area, they must modify screens, HTTP controllers, multiple business services, persistence layers, notification senders, and dozens of tests coupled to internal structure. Every change introduces unexpected bugs.
 
-Đây là vấn đề của **phụ thuộc khó kiểm soát** và **phạm vi ảnh hưởng của thay đổi** (*change impact* hoặc *blast radius*). Trong Agile, yêu cầu mới, kết quả thử nghiệm và phản hồi người dùng sẽ liên tục làm kế hoạch thay đổi. Nếu cấu trúc phần mềm khiến một chỉnh sửa nhỏ lan qua nhiều nơi, nhóm khó giao Increment nhỏ, khó dự báo và có thể sợ thay đổi.
+This is a problem of **uncontrolled dependencies** and **change impact** (or *blast radius*). In Agile, new requirements, experiment outcomes, and user feedback continually shift plans. When software structure causes a small edit to ripple across many places, the team struggles to ship small Increments, loses predictability, and begins fearing change.
 
-**Thiết kế mô đun (modular design)** nhằm chia hệ thống thành những phần có **trách nhiệm rõ, tính gắn kết bên trong cao, phụ thuộc bên ngoài hợp lý và hợp đồng tương tác đủ ổn định**. Nhờ vậy, khi một quy tắc thay đổi, nhóm biết **nơi cần sửa**, **những điều không được phá** và **cách kiểm chứng tác động**. Đây là nền tảng của **thiết kế tiến hóa (evolutionary design)**: kiến trúc được điều chỉnh từng bước theo bằng chứng, không đóng băng quá sớm cũng không chấp nhận cấu trúc hỗn loạn.
+**Modular design** divides a system into parts with **clear responsibilities, high internal cohesion, reasonable external dependencies, and sufficiently stable interaction contracts**. As a result, when a rule changes, the team knows **where to edit**, **what must not break**, and **how to verify impact**. This is the foundation of **evolutionary design**: architecture adjusts step by step based on evidence, neither freezing prematurely nor accepting chaotic structure.
 
-Mô đun hóa không đồng nghĩa “chia thành thật nhiều microservice” hoặc “mỗi class đều phải có interface”. Thiết kế tốt là **tạo ranh giới đúng cho những lý do thay đổi quan trọng**, đồng thời tránh chi phí trừu tượng và vận hành không cần thiết.
+Modularization does not mean "splitting into as many microservices as possible" or "giving every class an interface." Good design **establishes the right boundaries for important reasons to change**, while avoiding unnecessary abstraction and operational costs.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **cohesion**, **coupling**, **information hiding**, **encapsulation** và **change impact** bằng ví dụ phần mềm.
-2. Phân biệt mô đun nghiệp vụ với package, class, thư viện, dịch vụ triển khai và mô đun của công cụ build; nhận ra vì sao chia thư mục chưa đủ tạo ranh giới thật.
-3. Xác định ranh giới theo **trách nhiệm và lý do thay đổi**, vẽ sơ đồ phụ thuộc và phát hiện vòng phụ thuộc hoặc truy cập xuyên ranh giới.
-4. Thiết kế **hợp đồng giao tiếp** che giấu chi tiết triển khai, dùng **Dependency Inversion** khi có lợi, đồng thời kiểm soát phụ thuộc dữ liệu và thời gian.
-5. Đề xuất cách tách một hệ thống đặt lịch thành các mô đun có trách nhiệm rõ, xử lý quy tắc chống trùng và tích hợp API đối tác mà không lan thay đổi bất hợp lý.
-6. Thực hiện refactoring từng bước với kiểm thử bảo vệ hành vi, kiểm thử hợp đồng và cơ chế đo tác động, thay vì viết lại toàn bộ.
-7. Đánh giá đánh đổi giữa **modular monolith**, thư viện chung và microservices; kết nối kỹ thuật mô đun hóa với Scrum, Kanban, XP và phản hồi sớm.
+1. Explain **cohesion**, **coupling**, **information hiding**, **encapsulation**, and **change impact** with software examples.
+2. Distinguish business modules from packages, classes, libraries, deployable services, and build-tool modules; recognize why folder splits alone do not create real boundaries.
+3. Identify boundaries based on **responsibilities and reasons to change**, draw dependency diagrams, and spot circular dependencies or cross-boundary access.
+4. Design **communication contracts** hiding implementation details, apply **Dependency Inversion** when beneficial, and control data and temporal coupling.
+5. Propose how to split a booking system into modules with clear responsibilities, handling deduplication rules and partner API integrations without unreasonable change propagation.
+6. Execute incremental refactoring backed by behavior-protecting tests, contract tests, and impact measurement instead of full rewrites.
+7. Evaluate trade-offs among **modular monolith**, shared libraries, and microservices; connect modularization practices with Scrum, Kanban, XP, and early feedback.
 
-## 2. Tối ưu cho thay đổi, không chỉ cho sơ đồ đẹp
+## 2. Optimizing for Change, Not Just Pretty Diagrams
 
-### 2.1. Tại sao giới hạn tác động thay đổi lại quan trọng?
+### 2.1. Why Does Limiting Change Impact Matter?
 
-Giả sử hệ thống có ba khu vực:
+Suppose a system has three areas:
 
-- **Booking:** tạo, giữ, xác nhận, đổi và hủy lịch.
-- **Notification:** gửi email/SMS và theo dõi thông báo.
-- **Availability:** tính giờ có thể đặt.
+- **Booking:** create, hold, confirm, reschedule, and cancel appointments.
+- **Notification:** send emails/SMS and track notifications.
+- **Availability:** compute bookable time slots.
 
-Khách hàng yêu cầu thay mẫu email. Nếu thiết kế rõ ràng, việc sửa chủ yếu ở Notification; Booking chỉ cung cấp dữ kiện hoặc một sự kiện có ý nghĩa. Nếu Booking trực tiếp ghép HTML, biết cấu hình SMTP và truy vấn bảng mẫu email, một yêu cầu trình bày đơn giản có thể đụng cả nghiệp vụ đặt lịch.
+Customers request an email template change. With a clear design, edits stay primarily in Notification; Booking merely supplies facts or a meaningful event. If Booking directly builds HTML, knows SMTP settings, and queries the email template table, a simple presentation change touches core booking logic.
 
-Ngược lại, nếu Product Owner thay quy tắc **“một chuyên gia không được có hai lịch đã xác nhận giao nhau”**, đó là thay đổi thuộc Booking và có thể ảnh hưởng Availability ở **hợp đồng nghiệp vụ đã xác định**. Không nên che giấu tác động cần thiết: thay đổi quy tắc quan trọng phải được kiểm tra tại mọi nơi nó thực sự áp dụng. Mô đun hóa giúp phân biệt **tác động bắt buộc vì thay đổi ý nghĩa** với **tác động tình cờ vì cấu trúc phụ thuộc kém**.
+Conversely, if the Product Owner changes the rule **"a consultant cannot have two overlapping confirmed appointments,"** that change belongs to Booking and may affect Availability at a **defined business contract**. Necessary impact should never be hidden: changing a key rule must be checked everywhere it truly applies. Modularization separates **legitimate impact due to changed business meaning** from **accidental impact due to poor dependency structure**.
 
-### 2.2. Ba kiểu thay đổi cần phân biệt
+### 2.2. Three Types of Change to Distinguish
 
-| Loại thay đổi | Ví dụ | Thiết kế mô đun tốt giúp gì? |
+| Change type | Example | How good modular design helps |
 | --- | --- | --- |
-| **Thay đổi chính sách nghiệp vụ** | Không cho đổi lịch trong vòng hai giờ trước phiên. | Đặt quy tắc ở mô đun có trách nhiệm, cập nhật kiểm thử hành vi và hợp đồng liên quan. |
-| **Thay đổi hạ tầng/kỹ thuật** | Chuyển nhà cung cấp SMS, đổi thư viện HTTP. | Giữ logic nghiệp vụ không phụ thuộc trực tiếp SDK, cấu hình hay payload riêng của nhà cung cấp. |
-| **Thay đổi cách người dùng tương tác** | Thêm ứng dụng di động bên cạnh giao diện web. | Tái sử dụng hành vi nghiệp vụ qua API/use case rõ mà không sao chép quy tắc vào từng UI. |
+| **Business policy change** | Disallow rescheduling within two hours before a session. | Place the rule in the responsible module; update related behavioral tests and contracts. |
+| **Infrastructure/technical change** | Switch SMS provider, swap HTTP client library. | Keep business logic decoupled from provider-specific SDKs, configs, or payloads. |
+| **User interaction change** | Add a mobile app alongside the web UI. | Reuse business behavior via clean APIs/use cases instead of duplicating rules in each UI. |
 
-Mục tiêu không phải thay đổi một dòng mã trong mọi trường hợp. Một quy tắc mới ảnh hưởng nhiều hành vi có thể cần sửa nhiều nơi hợp lệ. Mục tiêu là **tác động có thể dự đoán, có lý do và được kiểm chứng**, không phát tán ngẫu nhiên.
+The goal is not changing a single line of code in every situation. A new rule affecting multiple behaviors may legitimately require edits in several places. The goal is **predictable, justified, and verifiable impact**, not random sprawl.
 
-### 2.3. Phạm vi ảnh hưởng là gì?
+### 2.3. What Is Change Impact?
 
-**Change impact** có thể hiểu theo nhiều chiều:
+**Change impact** can be understood across multiple dimensions:
 
-1. **Mã nguồn:** Bao nhiêu lớp, package và mô đun phải chỉnh sửa?
-2. **Kiểm thử:** Bao nhiêu bài kiểm thử hỏng vì đổi hành vi, bao nhiêu bài hỏng vì phụ thuộc chi tiết nội bộ?
-3. **Triển khai:** Cần xây, phát hành hoặc đồng bộ bao nhiêu thành phần?
-4. **Dữ liệu và hợp đồng:** Có cần di chuyển dữ liệu, thay API, cập nhật người tiêu dùng không?
-5. **Con người:** Bao nhiêu nhóm phải phối hợp, chờ review hoặc phê duyệt?
-6. **Vận hành:** Có ảnh hưởng giám sát, rollback, quyền truy cập và khả năng khôi phục không?
+1. **Source code:** How many classes, packages, and modules must change?
+2. **Tests:** How many tests break due to changed behavior versus coupling to internal details?
+3. **Deployment:** How many components must be built, released, or synchronized?
+4. **Data and contracts:** Must data migrate, APIs change, or consumers update?
+5. **People:** How many teams must coordinate, wait for reviews, or approve?
+6. **Operations:** Does it affect monitoring, rollback, permissions, and recoverability?
 
-**Số file thay đổi thấp** không tự động chứng minh thiết kế tốt: một file khổng lồ xử lý cả hệ thống có thể chỉ cần sửa một nơi nhưng rất khó hiểu và dễ gây lỗi. Đánh giá phải xem **phạm vi trách nhiệm, mức lan truyền thực tế, chất lượng và chi phí phối hợp**.
+**A low count of edited files** does not automatically prove good design: one giant file running the whole system requires editing one place yet is hard to understand and error-prone. Evaluation must examine **responsibility scope, actual propagation, quality, and coordination cost**.
 
-## 3. Các nguyên tắc nền tảng của thiết kế mô đun
+## 3. Core Principles of Modular Design
 
-### 3.1. Cohesion — gắn kết cao bên trong mô đun
+### 3.1. Cohesion — Strong Internal Focus Within a Module
 
-**Cohesion** trả lời: *Những trách nhiệm trong mô đun có thực sự thuộc về cùng một mục đích không?*
+**Cohesion** answers: *Do the responsibilities inside this module genuinely belong to the same purpose?*
 
-Mô đun **Booking** có thể bao gồm yêu cầu đặt lịch, chính sách xác nhận, xử lý chống trùng và vòng đời Appointment vì các khái niệm này phối hợp để bảo đảm một lịch hợp lệ. Nếu Booking cũng quản lý bản tin marketing, hóa đơn lương và cấu hình giao diện, ranh giới đang quá rộng.
+The **Booking** module can include booking requests, confirmation policies, deduplication handling, and Appointment lifecycle because these concepts collaborate to ensure valid appointments. If Booking also manages marketing newsletters, payroll invoices, and UI themes, its boundary is far too broad.
 
-**Ví dụ không tốt:**
+**Poor example:**
 
 ~~~text
 utils/
@@ -79,9 +79,9 @@ utils/
   CalendarUtil
 ~~~
 
-Tên **utils** nói rất ít về người chịu trách nhiệm hay lý do thay đổi. Một số hàm nhỏ không có trạng thái có thể nằm ở thư viện chung khi thực sự ổn định, nhưng việc gom mọi quy tắc nghiệp vụ vào “utils” sẽ làm mờ ranh giới.
+The name **utils** says very little about ownership or reason to change. A few small stateless helpers may live in a shared library when truly stable, yet dumping all business rules into "utils" blurs boundaries.
 
-**Ví dụ có chủ đích hơn:**
+**More intentional example:**
 
 ~~~text
 booking/
@@ -98,121 +98,121 @@ notification/
   MessageTemplate
 ~~~
 
-Đây vẫn chỉ là sơ đồ minh họa: chất lượng của mô đun phụ thuộc vào **ai được phép gọi gì và quy tắc nằm ở đâu**, không phải tên folder.
+This is still only an illustrative layout: module quality depends on **who is allowed to call what and where rules live**, not folder names.
 
-### 3.2. Coupling — phụ thuộc giữa các mô đun
+### 3.2. Coupling — Dependencies Between Modules
 
-**Coupling** là mức một phần của hệ thống cần biết hoặc dựa vào chi tiết của phần khác. Không thể có hệ thống hữu ích với **không phụ thuộc nào cả**; mô đun phải cộng tác để tạo tính năng. Điều cần giảm là **phụ thuộc không cần thiết, phụ thuộc vào chi tiết dễ đổi và phụ thuộc vòng**.
+**Coupling** is the degree to which one part of a system must know or rely on details of another. A useful system cannot have **zero dependencies**; modules must collaborate to deliver features. What must be reduced are **unnecessary dependencies, dependencies on volatile details, and circular dependencies**.
 
-| Cấu trúc | Đánh giá |
+| Structure | Assessment |
 | --- | --- |
-| Booking gọi một hợp đồng Availability trả về khả năng đặt giờ. | Phụ thuộc có mục đích, có thể kiểm soát. |
-| Booking import kiểu dữ liệu nội bộ của SDK SMS. | Phụ thuộc sai lý do: thay nhà cung cấp làm Booking phải sửa. |
-| Notification đọc/ghi trực tiếp bảng Appointment để quyết định trạng thái. | Rò rỉ quyền sở hữu dữ liệu và quy tắc nghiệp vụ. |
-| Booking gọi Notification; Notification lại gọi Booking để kết thúc transaction. | Nguy cơ phụ thuộc vòng và khó hiểu thứ tự thực hiện. |
-| Một thư viện chung chứa mọi entity và business rule của cả công ty. | Có thể khiến thay đổi nhỏ kéo theo build/release hàng loạt. |
+| Booking calls an Availability contract returning slot bookability. | Purposeful, controllable dependency. |
+| Booking imports internal types from the SMS SDK. | Dependency for the wrong reason: changing providers forces edits in Booking. |
+| Notification directly reads/writes the Appointment table to decide status. | Leaks data ownership and business rules. |
+| Booking calls Notification; Notification calls Booking back to finish a transaction. | Risk of circular dependency and unclear execution order. |
+| One shared library holds every entity and business rule across the entire company. | Small changes can force cascading builds and releases. |
 
-### 3.3. Encapsulation và information hiding
+### 3.3. Encapsulation and Information Hiding
 
-**Encapsulation** gom trạng thái và hành vi liên quan cùng nơi, cung cấp những thao tác hợp lệ. **Information hiding** là chủ đích **che giấu quyết định triển khai có khả năng thay đổi** để mô đun bên ngoài không phụ thuộc chúng.
+**Encapsulation** groups related state and behavior together and exposes valid operations. **Information hiding** deliberately **conceals implementation decisions likely to change** so external modules do not depend on them.
 
-Ví dụ, mô đun Booking có thể cung cấp thao tác **requestBooking(...)** với kết quả rõ, còn việc dùng bảng SQL, khóa idempotency và transaction nội bộ là chi tiết không nên để controller hay Notification trực tiếp thao tác. Khi thay cấu trúc lưu trữ, hợp đồng nghiệp vụ có cơ hội được giữ.
+For instance, Booking can expose **requestBooking(...)** with a clear outcome, while SQL tables, idempotency keys, and internal transactions remain details that controllers or Notification never manipulate directly. When storage structures change, the business contract has a chance to stay intact.
 
-**Giới hạn:** Che giấu chi tiết không có nghĩa giấu **ý nghĩa nghiệp vụ**. Nếu khách có thể nhận trạng thái Pending, hợp đồng trả kết quả phải công khai điều này; không thể đặt tên thao tác là Confirmed rồi âm thầm che việc còn chờ.
+**Limit:** Hiding details does not mean hiding **business meaning**. If a client can receive a Pending status, the return contract must expose it openly; you cannot name an operation Confirmed while silently hiding that it is still waiting.
 
-### 3.4. Separation of concerns — tách các mối quan tâm
+### 3.4. Separation of Concerns
 
-Các quy tắc về xác nhận lịch, hiển thị giao diện, gửi thông báo, lưu trữ và quan sát lỗi có lý do thay đổi khác nhau. Tách chúng theo **concern** giúp mô đun chuyên trách không phải hiểu mọi chi tiết.
+Rules for booking confirmation, UI rendering, sending notifications, persistence, and error observability change for different reasons. Separating them by **concern** keeps specialized modules from needing to understand every detail.
 
-Nhưng phân tầng thuần kỹ thuật kiểu **controllers/services/repositories** trải rộng toàn bộ sản phẩm không tự bảo đảm tách tốt nghiệp vụ. Nếu mọi use case phải đi qua một **CommonService** biết tất cả domain entity, phụ thuộc vẫn dày đặc.
+Yet purely technical layering like **controllers/services/repositories** spread across the entire product does not automatically ensure good business separation. If every use case passes through a **CommonService** aware of every domain entity, coupling remains dense.
 
-### 3.5. Single Responsibility ở cấp mô đun
+### 3.5. Single Responsibility at the Module Level
 
-Một cách áp dụng **Single Responsibility Principle** là hỏi: *Mô đun này có bao nhiêu nhóm lý do độc lập có thể buộc nó thay đổi?*
+One way to apply the **Single Responsibility Principle** is to ask: *How many independent groups of reasons can force this module to change?*
 
-Ví dụ:
+For example:
 
-- Chính sách “được hủy trước bao lâu” do nghiệp vụ đặt lịch thay đổi.
-- Nội dung email do đội truyền thông thay đổi.
-- Thư viện gửi email do nhà cung cấp thay đổi.
+- Policies on "how far in advance cancellations are allowed" change via booking business rules.
+- Email copy changes via communications teams.
+- Email transport libraries change via providers.
 
-Nếu cả ba đòi sửa một mô đun chung, ranh giới cần xem lại. Tuy nhiên, không nên tách **mỗi phương thức** thành một mô đun: quá nhiều ranh giới mỏng có thể tạo chi phí điều phối và debug không cần thiết.
+If all three force edits to the same shared module, revisit the boundary. Still, do not split **every method** into its own module: excessive thin boundaries create needless coordination and debugging overhead.
 
-### 3.6. Nguyên tắc thiết kế tiến hóa
+### 3.6. Evolutionary Design Principles
 
-Thiết kế tiến hóa không đòi phải dự báo mọi thay đổi trong mười năm. Nhóm:
+Evolutionary design does not require predicting every change for the next ten years. The team:
 
-1. Bắt đầu với **thiết kế đơn giản đáp ứng yêu cầu đã biết**.
-2. Đặt ranh giới rõ ở những khu vực **có lý do thay đổi khác nhau hoặc có rủi ro cao**.
-3. Dùng **kiểm thử và tích hợp liên tục** để có khả năng sửa cấu trúc an toàn.
-4. Thu thập phản hồi, phát hiện điểm đau thực.
-5. **Refactor** khi bằng chứng cho thấy cấu trúc hiện tại cản trở thay đổi.
+1. Starts with a **simple design meeting known requirements**.
+2. Places clear boundaries where **reasons to change differ or risks are high**.
+3. Uses **testing and continuous integration** to enable safe structural edits.
+4. Gathers feedback and spots real pain points.
+5. **Refactors** when evidence shows current structure impedes change.
 
-Một mô đun có thể cần tách sau vài vòng phát triển; một mô đun khác có thể nên được gộp lại vì ranh giới cũ gây giao tiếp quá mức. **Khả năng sửa thiết kế** là phẩm chất quan trọng không kém sơ đồ thiết kế ban đầu.
+One module may need splitting after a few iterations; another may deserve merging because an old boundary causes excessive chatter. **Ability to revise design** is as vital a quality as the initial design diagram.
 
-## 4. Chọn ranh giới mô đun theo lý do thay đổi
+## 4. Choosing Module Boundaries by Reasons to Change
 
-### 4.1. Bắt đầu từ ngôn ngữ nghiệp vụ
+### 4.1. Start from the Business Language
 
-Với hệ thống đặt lịch, hãy hỏi chuyên gia miền và người chịu trách nhiệm sản phẩm:
+For a booking system, ask domain experts and product owners:
 
-- “Khung giờ khả dụng” khác “giữ chỗ” và “lịch đã xác nhận” như thế nào?
-- Ai quyết định một Appointment có hợp lệ không?
-- Nếu đổi nhà cung cấp thông báo, quy tắc đặt lịch có cần thay không?
-- Nếu thay chính sách hủy, hệ thống thanh toán và thông báo cần nhận thông tin gì?
-- Những bất biến nào phải được bảo vệ trong cùng giao dịch?
+- How does an "available slot" differ from a "hold" and a "confirmed appointment"?
+- Who decides whether an Appointment is valid?
+- If we switch notification providers, should booking rules change?
+- If cancellation policies change, what information do payment and notification systems need?
+- Which invariants must be protected inside the same transaction?
 
-Các câu trả lời giúp vẽ **ranh giới trách nhiệm**, sau đó mới quyết định cách tổ chức package, module của build hoặc service triển khai.
+The answers sketch **responsibility boundaries**, after which you decide how to organize packages, build modules, or deployable services.
 
-### 4.2. Mẫu ranh giới cho hệ thống đặt lịch
+### 4.2. Example Boundary Layout for a Booking System
 
-| Mô đun | Trách nhiệm chính | Điều nó nên che giấu | Hợp đồng mô đun khác cần biết |
+| Module | Primary responsibility | What it should hide | Contract other modules need to know |
 | --- | --- | --- | --- |
-| **Booking** | Nhận yêu cầu, kiểm tra và tạo/hủy/đổi lịch, bảo vệ bất biến chống trùng. | Cơ chế transaction, schema lưu lịch, thuật toán xử lý retry. | Kết quả tạo lịch, trạng thái và những sự kiện nghiệp vụ công khai. |
-| **Availability** | Tính giờ có thể đặt từ lịch làm việc và các điều kiện liên quan. | Cách tổng hợp lịch làm việc, ngày nghỉ và dữ liệu đầu vào. | Truy vấn thời gian khả dụng với ý nghĩa rõ. |
-| **Notification** | Biên soạn và gửi thông báo theo kết quả nghiệp vụ. | SDK SMTP/SMS, retry thông báo, template rendering. | Yêu cầu thông báo với loại và dữ liệu cần thiết. |
-| **Identity/Authorization** | Xác thực và xác định quyền cho các thao tác. | Nhà cung cấp danh tính, token/cấu hình cụ thể. | Nhận diện chủ thể và quyết định quyền có căn cứ. |
-| **Partner Integration** | Chuyển đổi hợp đồng giữa ứng dụng và hệ thống đối tác. | Payload, mã lỗi, SDK, retry/timeout đặc thù đối tác. | Cổng giao tiếp và kiểu kết quả theo ngữ nghĩa nội bộ. |
+| **Booking** | Accept requests, validate and create/cancel/reschedule bookings, protect anti-overlap invariants. | Transaction mechanics, booking storage schema, retry handling algorithms. | Booking creation outcomes, states, and public domain events. |
+| **Availability** | Calculate bookable slots from schedules and relevant conditions. | How work calendars, holidays, and raw inputs are aggregated. | Availability queries with clear semantics. |
+| **Notification** | Compose and deliver notifications based on business outcomes. | SMTP/SMS SDKs, notification retries, template rendering. | Notification requests with type and required data. |
+| **Identity/Authorization** | Authenticate and authorize actions. | Identity provider, specific tokens/configs. | Subject identity and justified permission decisions. |
+| **Partner Integration** | Translate contracts between application and partner systems. | Partner-specific payloads, error codes, SDKs, retry/timeout policies. | Gateway ports and result types expressed in internal semantics. |
 
-Đây là **cách phân rã gợi ý**, không phải kiến trúc chuẩn bắt buộc. Với hệ thống nhỏ, Availability và Booking có thể nằm trong cùng mô đun nếu chúng phải thay đổi cùng nhau và tách ra tạo giao tiếp phức tạp. Trong các miền đặc biệt, Notification có thể chịu những nghĩa vụ nghiệp vụ riêng, không chỉ là adapter kỹ thuật.
+This is a **suggested decomposition**, not a mandatory standard architecture. In a small system, Availability and Booking can reside in the same module if they change together and splitting introduces complex chatter. In specialized domains, Notification may carry its own business obligations rather than being purely a technical adapter.
 
-### 4.3. Đừng nhầm bounded context với microservice
+### 4.3. Do Not Confuse Bounded Context with Microservice
 
-**Bounded context** trong Domain-Driven Design (DDD) là một ranh giới mà mô hình/thuật ngữ có nghĩa nhất quán. Nó có thể giúp tìm ứng viên mô đun, nhưng **không đồng nghĩa mỗi bounded context phải là một microservice**. Một hệ thống đơn khối được tổ chức thành mô đun rõ ràng (*modular monolith*) vẫn có thể có nhiều vùng ngôn ngữ nghiệp vụ.
+A **bounded context** in Domain-Driven Design (DDD) is a boundary within which a model/terminology has consistent meaning. It helps identify module candidates, yet **does not mean every bounded context must be a microservice**. A cleanly structured monolith (*modular monolith*) can contain multiple domain language regions.
 
-Ví dụ, “Khách hàng” trong Booking có thể là danh tính và quyền đặt lịch, còn trong Billing có thể là chủ thể thanh toán. Không nên bắt hai vùng dùng cùng một object chứa hàng chục thuộc tính chỉ vì tên giống nhau. Hợp đồng giữa các vùng cần dữ liệu tối thiểu với **ngữ nghĩa rõ**, không chia sẻ toàn bộ mô hình nội bộ.
+For example, "Customer" in Booking may mean booking identity and permissions, whereas in Billing it means a payment subject. Never force both areas to share one object carrying dozens of fields merely because the name matches. Contracts across regions need minimal data with **clear semantics**, not shared internal models.
 
-### 4.4. Phân tích lý do thay đổi bằng ma trận
+### 4.4. Analyzing Reasons to Change with a Matrix
 
-Giả sử các thay đổi dự kiến gồm:
+Suppose expected changes include:
 
-| Thay đổi | Booking | Availability | Notification | Partner Integration |
+| Change | Booking | Availability | Notification | Partner Integration |
 | --- | --- | --- | --- | --- |
-| Đổi mẫu email | Không cần sửa | Không cần sửa | **Sửa** | Không cần sửa |
-| Đổi thuật toán tính ngày nghỉ | Có thể ảnh hưởng hợp đồng nếu nghĩa đổi | **Sửa** | Không cần sửa | Không cần sửa |
-| Đổi SDK nhà cung cấp lịch đối tác | Không cần sửa nếu hợp đồng ổn | Không cần sửa nếu hợp đồng ổn | Không cần sửa | **Sửa** |
-| Thêm trạng thái Pending vào quy trình đặt lịch | **Sửa** | Có thể đổi quy tắc giữ chỗ | Có thể thêm thông báo phù hợp | Có thể cập nhật mapping |
-| Thêm bảo vệ tạo trùng khi retry | **Sửa và kiểm chứng bất biến** | Có thể cần kiểm thử tích hợp | Không nên đổi logic email | Có thể cần hỗ trợ idempotency |
+| Update email template | No edit needed | No edit needed | **Edit** | No edit needed |
+| Change holiday calculation algorithm | May affect contract if meaning shifts | **Edit** | No edit needed | No edit needed |
+| Swap partner calendar SDK | No edit if contract holds | No edit if contract holds | No edit needed | **Edit** |
+| Add Pending state to booking flow | **Edit** | May adjust hold rules | May add suitable notification | May update mapping |
+| Add duplicate-creation guard on retries | **Edit and verify invariant** | May need integration tests | Should not change email logic | May need idempotency support |
 
-Những ô “có thể” là **tác động có chủ đích cần đánh giá**, không phải minh chứng thiết kế lỗi. Nếu một thay đổi **chỉ về giao diện email** buộc sửa Booking và database Appointment, đó mới là dấu hiệu phụ thuộc bất hợp lý.
+The "May" cells represent **intentional impacts to evaluate**, not proof of flawed design. When a change **purely to email layout** forces edits to Booking and the Appointment database, that is the signal of unreasonable coupling.
 
-## 5. Nhìn phụ thuộc như một mạng, không chỉ import code
+## 5. Seeing Dependencies as a Network, Not Just Code Imports
 
-### 5.1. Các loại coupling cần nhận biết
+### 5.1. Types of Coupling to Recognize
 
-| Kiểu phụ thuộc | Ví dụ | Nguy cơ | Cách giảm có chủ đích |
+| Coupling type | Example | Danger | Intentional mitigation |
 | --- | --- | --- | --- |
-| **Compile-time/code** | Booking import class SDK của SMS. | Thay thư viện buộc rebuild/sửa nhiều mô đun. | Dùng hợp đồng miền hoặc adapter tại ranh giới. |
-| **Data/schema** | Notification cập nhật trực tiếp bảng Appointment. | Thay schema phá mô đun khác và vi phạm quyền sở hữu dữ liệu. | Dùng API/query projection/event đúng nhu cầu. |
-| **Temporal** | Booking chỉ hoạt động nếu SMS trả lời tức thì. | Lỗi thông báo làm chặn đặt lịch. | Xem thông báo bất đồng bộ nếu nghiệp vụ cho phép; dùng retry/outbox khi cần. |
-| **Behavioral/semantic** | Hai mô đun hiểu Pending với nghĩa khác nhau. | Hợp đồng có thể compile nhưng xử lý sai. | Ví dụ nghiệp vụ, contract tests, phiên bản và ngôn ngữ chung. |
-| **Deployment** | Thay template email buộc triển khai đồng thời nhiều dịch vụ. | Khó phát hành độc lập và rollback. | Giảm shared libraries dễ đổi; giữ hợp đồng tương thích. |
-| **Organizational** | Chỉ một người được sửa mọi lớp Booking. | Chờ review và phụ thuộc tri thức. | Pairing, người dự phòng, chính sách review hợp lý. |
-| **Operational** | Mỗi yêu cầu UI gọi đồng bộ qua năm dịch vụ. | Độ trễ, nhiều điểm lỗi và khó quan sát. | Giảm chuỗi đồng bộ; thiết kế ranh giới theo luồng thực tế. |
+| **Compile-time/code** | Booking imports SMS SDK classes. | Library swap forces rebuild/edits across modules. | Use domain contracts or boundary adapters. |
+| **Data/schema** | Notification directly updates the Appointment table. | Schema edits break other modules and violate data ownership. | Use APIs/query projections/events suited to the need. |
+| **Temporal** | Booking only succeeds if SMS responds immediately. | Notification outage blocks bookings. | Consider async notifications if domain allows; use retry/outbox when needed. |
+| **Behavioral/semantic** | Two modules interpret Pending differently. | Contracts compile yet misbehave. | Business examples, contract tests, versioning, and shared language. |
+| **Deployment** | Editing an email template forces deploying multiple services together. | Hard to release and roll back independently. | Minimize volatile shared libraries; maintain contract compatibility. |
+| **Organizational** | Only one person may edit any Booking class. | Review queues and knowledge bottlenecks. | Pairing, backup owners, reasonable review policies. |
+| **Operational** | Every UI request synchronously chains across five services. | High latency, many failure points, hard to trace. | Shorten synchronous chains; align boundaries with real flows. |
 
-**Không có kỹ thuật duy nhất giải quyết tất cả coupling.** Interface có thể giảm phụ thuộc vào một SDK, nhưng không sửa được nghĩa Pending bị hiểu khác hoặc một shared database mà mọi đội đều sửa.
+**No single technique eliminates every form of coupling.** An interface reduces SDK coupling, yet cannot fix inconsistent definitions of Pending or a shared database edited by every team.
 
-### 5.2. Sơ đồ hướng phụ thuộc
+### 5.2. Dependency Direction Diagram
 
 ~~~mermaid
 flowchart LR
@@ -229,19 +229,19 @@ flowchart LR
     STORE["Booking Persistence Adapter"] -. "implements" .-> REPO
 ~~~
 
-Sơ đồ tách **cách Booking mô tả nhu cầu** khỏi **cách một adapter đáp ứng nhu cầu**. Các interface/port được đặt ở ranh giới phù hợp để phần nghiệp vụ không phải import SDK đối tác. Sơ đồ không có nghĩa phải tạo một class interface cho mọi phương thức hoặc chia mỗi ô thành microservice.
+The diagram separates **how Booking states its needs** from **how adapters satisfy those needs**. Interfaces/ports sit at appropriate boundaries so business logic avoids importing partner SDKs. The diagram does not mean creating an interface for every method or turning each box into a microservice.
 
-### 5.3. Vòng phụ thuộc làm thay đổi lan xa
+### 5.3. Circular Dependencies Spread Changes Widely
 
-**Ví dụ xấu:**
+**Bad example:**
 
 ~~~text
 booking -> notification -> customer -> booking
 ~~~
 
-Booking muốn sửa khái niệm Customer có thể gặp vòng import hoặc vòng trách nhiệm; việc build/test/tái sử dụng khó tách. Một module dependency graph nên được hướng theo **lớp trừu tượng và trách nhiệm** có chủ đích.
+When Booking updates the Customer concept, circular imports or responsibility loops appear; building, testing, and reuse become entangled. A module dependency graph should follow intentional **abstraction layers and responsibilities**.
 
-**Một hướng tách:**
+**One way to decouple:**
 
 ~~~text
 booking -> notification-contract
@@ -251,38 +251,38 @@ booking -> customer-identity-contract
 customer-identity-adapter -> customer-identity-contract
 ~~~
 
-Tuy nhiên, việc tạo thư viện contract chung cũng có chi phí: phiên bản, nghĩa nghiệp vụ và ownership. **Đừng tạo một common-contract khổng lồ** làm thay đổi một enum phải rebuild mọi ứng dụng. Hợp đồng nên **hẹp, ổn định theo người tiêu dùng và được quản lý phiên bản**.
+However, shared contract libraries also carry costs: versioning, domain semantics, and ownership. **Do not create a giant common-contract** where changing one enum forces rebuilding every app. Contracts should stay **narrow, consumer-stable, and versioned**.
 
-### 5.4. Sơ đồ không thể thay thế kiểm chứng
+### 5.4. Diagrams Cannot Replace Verification
 
-Một sơ đồ không có mũi tên vòng **không chứng minh** hệ thống không phụ thuộc vòng ở runtime. Ví dụ Booking phát sự kiện, Notification xử lý rồi đồng bộ gọi lại Booking để “xác nhận tiếp” vẫn tạo vòng hành vi. Nhóm cần xem:
+A diagram without cyclic arrows **does not prove** the system has no runtime cycles. For instance, Booking publishes an event, Notification handles it and synchronously calls Booking back to "finalize confirmation," creating a behavioral cycle. The team must check:
 
-- Quan hệ import/build (tĩnh).
-- Luồng gọi đồng bộ hoặc bất đồng bộ (thời gian chạy).
-- Ai sở hữu schema/trạng thái.
-- Các sự kiện và chuỗi xử lý khi lỗi.
-- Các phụ thuộc triển khai, cấu hình và vận hành.
+- Import/build relationships (static).
+- Synchronous or asynchronous call flows (runtime).
+- Schema/state ownership.
+- Events and failure-handling chains.
+- Deployment, configuration, and operational dependencies.
 
-## 6. Hợp đồng mô đun: ổn định ở điều có ý nghĩa, linh hoạt ở triển khai
+## 6. Module Contracts: Stable in Meaning, Flexible in Implementation
 
-### 6.1. Hợp đồng phải nói rõ hành vi chứ không chỉ chữ ký
+### 6.1. Contracts Must Clarify Behavior, Not Only Signatures
 
-Một interface như **book(request): AppointmentId** chưa nói:
+An interface like **book(request): AppointmentId** does not state:
 
-- Nếu không còn giờ, kết quả ra sao?
-- Nếu client gửi lại cùng yêu cầu sau timeout, có tạo trùng không?
-- Nếu lịch đang Pending, có trả một AppointmentId chưa Confirmed không?
-- Ai có quyền đặt cho người khác?
-- Thông báo thất bại có ảnh hưởng sự hợp lệ của lịch không?
+- If no slots remain, what happens?
+- If the client resends the same request after timeout, is a duplicate created?
+- If the appointment is Pending, is an unconfirmed AppointmentId returned?
+- Who is authorized to book on someone else's behalf?
+- Does notification failure affect appointment validity?
 
-Hợp đồng tốt phải mô tả **đầu vào, ý nghĩa kết quả, lỗi, bất biến và điều kiện thời gian**. Java interface giúp kiểm tra chữ ký, nhưng **không tự chứng minh tương thích về nghiệp vụ**.
+Good contracts specify **inputs, outcome semantics, errors, invariants, and timing conditions**. A Java interface checks signatures, yet **does not prove business compatibility**.
 
-### 6.2. Một mô hình cổng giao tiếp hẹp
+### 6.2. A Narrow Port Model
 
-Giả sử Booking cần kiểm tra lịch làm việc của chuyên gia. Cổng giao tiếp có thể diễn đạt theo thuật ngữ nghiệp vụ:
+Suppose Booking needs to check a consultant's schedule. The port can be expressed in business terms:
 
 ~~~java
-// Pseudocode Java minh họa, bỏ qua phần định nghĩa kiểu cụ thể.
+// Illustrative Java pseudocode, omitting concrete type definitions.
 public interface AvailabilityReader {
     AvailabilityDecision checkBookable(
         ConsultantId consultantId,
@@ -296,15 +296,15 @@ public record AvailabilityDecision(
 ) {}
 ~~~
 
-Đây là hợp đồng ở **mức thảo luận**; trong sản phẩm thật cần xem chính sách thời gian, múi giờ, lỗi hệ thống và việc hai yêu cầu đồng thời có thể vượt qua kiểm tra trước khi lưu. **checkBookable** chỉ cung cấp một thông tin; Booking vẫn phải bảo vệ bất biến khi ghi lịch ở nơi có thẩm quyền.
+This is a **discussion-level** contract; in a real product consider timing policies, timezones, system failures, and the fact that two concurrent requests may pass the check before saving. **checkBookable** only provides information; Booking must still enforce invariants authoritatively when recording the appointment.
 
-Thiết kế không tốt là để Booking nhận **VendorCalendarSdkResponse** chứa mã lỗi đặc thù, metadata HTTP, kiểu ngày riêng và token của đối tác. Khi nhà cung cấp đổi, cả nghiệp vụ phải sửa.
+Poor design passes **VendorCalendarSdkResponse** carrying vendor-specific error codes, HTTP metadata, custom date types, and partner tokens into Booking. When the provider changes, all business code must change.
 
 ### 6.3. Dependency Inversion Principle (DIP)
 
-**DIP** gợi ý rằng các phần chính sách cấp cao không nên phụ thuộc trực tiếp vào chi tiết triển khai cấp thấp; cả hai hướng tới một trừu tượng phù hợp. Trừu tượng phải phản ánh **nhu cầu của bên sử dụng** hơn là chỉ bọc nguyên giao diện nhà cung cấp.
+**DIP** suggests high-level policy modules should not depend directly on low-level implementation details; both should depend on suitable abstractions. Abstractions should reflect **the caller's needs** rather than merely wrapping a vendor interface verbatim.
 
-**Trước khi đảo hướng phụ thuộc:**
+**Before inverting dependencies:**
 
 ~~~java
 public final class BookingService {
@@ -314,12 +314,12 @@ public final class BookingService {
     public void book(BookingCommand command) {
         VendorSlotResponse result =
             client.reserveSlot(command.toVendorPayload());
-        // Logic miền phụ thuộc SDK, payload và mã lỗi cụ thể.
+        // Domain logic coupled to SDK, payloads, and specific error codes.
     }
 }
 ~~~
 
-**Sau khi làm rõ ranh giới:**
+**After clarifying boundaries:**
 
 ~~~java
 public interface PartnerReservationPort {
@@ -334,14 +334,14 @@ public final class BookingService {
     }
 
     public BookingOutcome book(BookingCommand command) {
-        // Kiểm tra quyền và bất biến nghiệp vụ ở vị trí phù hợp.
+        // Check permissions and business invariants at the appropriate layer.
         PartnerReservationResult result =
             reservationPort.reserve(command.toReservationRequest());
         return mapBusinessOutcome(result);
     }
 }
 
-// Adapter ở mép hệ thống: chuyển đổi payload/lỗi của nhà cung cấp.
+// Edge adapter: translates provider payloads and errors.
 public final class VendorReservationAdapter
         implements PartnerReservationPort {
     private final VendorCalendarClient vendor;
@@ -352,63 +352,63 @@ public final class VendorReservationAdapter
 
     @Override
     public PartnerReservationResult reserve(ReservationRequest request) {
-        // Mapping có kiểm thử: timeout, retry, từ chối, trạng thái chưa rõ.
+        // Tested mapping: timeout, retry, rejection, unknown state.
         return mapVendorResponse(vendor.reserve(request));
     }
 }
 ~~~
 
-Đây là **mã minh họa ý tưởng, chưa đủ để biên dịch hoặc dùng production**: các kiểu, quyền truy cập, xử lý lỗi và cơ chế nhất quán chưa được định nghĩa. Điểm cần học là Booking **không tự tạo SDK cụ thể và không dùng payload đối tác làm ngôn ngữ miền**.
+This is **conceptual illustrative code, not complete enough to compile or run in production**: types, permissions, error handling, and consistency mechanisms are omitted. The lesson is that Booking **never instantiates specific SDKs and never uses partner payloads as domain language**.
 
-### 6.4. Dependency Injection khác Dependency Inversion
+### 6.4. Dependency Injection Differs from Dependency Inversion
 
-**Dependency Injection (DI)** là kỹ thuật cung cấp đối tượng phụ thuộc từ bên ngoài, chẳng hạn truyền adapter vào constructor. **Dependency Inversion (DIP)** là nguyên tắc về **hướng phụ thuộc và mức độ trừu tượng**.
+**Dependency Injection (DI)** is a technique supplying dependencies from outside, such as passing an adapter into a constructor. **Dependency Inversion (DIP)** is a principle about **dependency direction and abstraction level**.
 
-Một lớp được DI trực tiếp một **VendorCalendarClient** vẫn có thể phụ thuộc chặt vào SDK nếu logic miền sử dụng mã lỗi và kiểu dữ liệu của nhà cung cấp. DI giúp thay thế lúc chạy và kiểm thử; nó không tự tạo hợp đồng đúng.
+A class receiving a **VendorCalendarClient** directly via DI remains tightly coupled to the SDK if domain logic uses vendor error codes and data types. DI aids runtime substitution and testing; it does not automatically create the right contract.
 
-### 6.5. Trừu tượng hợp lý khác overengineering
+### 6.5. Reasonable Abstraction vs. Overengineering
 
-Nếu hệ thống chỉ có một thuật toán tính giá đơn giản, ổn định và không có lý do thay đổi độc lập, tạo **PricingStrategyFactoryProviderRegistry** cùng bảy interface có thể làm thiết kế khó hiểu hơn. Hãy hỏi:
+If a system has a single simple, stable pricing formula with no independent reason to change, creating **PricingStrategyFactoryProviderRegistry** with seven interfaces makes the design harder to grasp. Ask:
 
-- Có **ít nhất một lý do thay đổi hoặc nhu cầu kiểm thử** cần ranh giới này không?
-- Hợp đồng có che một chi tiết dễ đổi **thực sự** không?
-- Người dùng hợp đồng có ít cần hiểu hơn trước không?
-- Khi thêm một biến thể, cần sửa bao nhiêu nơi?
-- Chi phí đọc, điều tra lỗi và cấu hình có tăng quá lợi ích không?
+- Is there **at least one real reason to change or testing need** requiring this boundary?
+- Does the contract hide a **genuinely volatile** detail?
+- Do callers need to understand less than before?
+- When adding a variant, how many places must be edited?
+- Do reading, debugging, and configuration costs outweigh the benefits?
 
-**Thiết kế tiến hóa ưu tiên ranh giới cần thiết hôm nay và khả năng thêm ranh giới ngày mai**, không tạo mọi trừu tượng giả định từ đầu.
+**Evolutionary design prioritizes boundaries needed today and the ability to add boundaries tomorrow**, rather than inventing every speculative abstraction upfront.
 
-## 7. Tách phụ thuộc dữ liệu: ai sở hữu thông tin và quy tắc?
+## 7. Separating Data Dependencies: Who Owns Information and Rules?
 
-Rất nhiều hệ thống có các package đẹp nhưng vẫn phụ thuộc chặt vì **mọi mô đun cùng đọc và sửa một tập bảng**. Đổi một cột khiến báo cáo, thông báo, lịch hẹn và tích hợp đối tác cùng bị ảnh hưởng. Như vậy, ranh giới ở code chưa phải ranh giới dữ liệu thực.
+Many systems have tidy packages yet stay tightly coupled because **every module reads and writes the same set of tables**. Changing one column breaks reporting, notifications, appointments, and partner integrations together. Code boundaries are not yet real data boundaries.
 
-### 7.1. Ownership dữ liệu không nhất thiết là database riêng
+### 7.1. Data Ownership Does Not Require Separate Databases
 
-**Data ownership** nghĩa là một mô đun có **trách nhiệm giải thích và bảo vệ ý nghĩa/trạng thái** của dữ liệu trong phạm vi của nó. Mô đun khác tương tác qua hợp đồng được thỏa thuận.
+**Data ownership** means one module holds **responsibility for interpreting and protecting the meaning/state** of data within its scope. Other modules interact through agreed contracts.
 
-Trong một **modular monolith**, các mô đun có thể dùng **cùng database server** và thậm chí cùng một database vật lý nhưng:
+In a **modular monolith**, modules can share **the same database server** and even the same physical database while ensuring:
 
-- Booking sở hữu việc tạo, xác nhận, hủy Appointment và bất biến chống trùng.
-- Notification không trực tiếp cập nhật trạng thái Appointment.
-- Reporting được cung cấp projection/query có ngữ nghĩa rõ hoặc bản sao đọc phù hợp.
-- Migration schema được kiểm tra với các consumer trước khi đổi.
+- Booking owns Appointment creation, confirmation, cancellation, and anti-overlap invariants.
+- Notification never directly updates Appointment status.
+- Reporting receives semantically clear projections/queries or suitable read replicas.
+- Schema migrations are checked with consumers before changes.
 
-Không cần tạo nhiều database độc lập chỉ để thể hiện tính mô đun. Ngược lại, với microservices, việc chia database vật lý cũng **không tự bảo đảm** tính độc lập nếu các dịch vụ vẫn gọi chéo đồng bộ để đọc mọi trường nội bộ.
+You do not need separate physical databases merely to demonstrate modularity. Conversely, with microservices, separate physical databases **do not guarantee** independence if services synchronously cross-call each other to read every internal field.
 
-### 7.2. Tác hại của truy cập xuyên ranh giới
+### 7.2. Harm of Cross-Boundary Data Access
 
-**Trước cải tiến:**
+**Before improvement:**
 
 ~~~sql
--- Ví dụ mô đun Notification truy vấn trực tiếp bảng nội bộ của Booking:
+-- Example: Notification module querying Booking's internal table directly:
 SELECT customer_email, start_time, status
 FROM appointments
 WHERE appointment_id = :id;
 ~~~
 
-Giả sử Booking đổi cấu trúc bảng, tách customer_email sang nơi khác hoặc thêm trạng thái **Pending**. Notification có thể xử lý sai mà compiler không phát hiện.
+Suppose Booking restructures its table, moves `customer_email` elsewhere, or adds a **Pending** status. Notification can misbehave silently without the compiler noticing.
 
-**Hướng thay thế:** Booking công bố một **BookingConfirmed** event hoặc cung cấp **AppointmentSummary** với các trường và ngữ nghĩa đủ dùng:
+**Alternative direction:** Booking publishes a **BookingConfirmed** event or provides an **AppointmentSummary** with sufficient fields and semantics:
 
 ~~~json
 {
@@ -421,88 +421,88 @@ Giả sử Booking đổi cấu trúc bảng, tách customer_email sang nơi kh�
 }
 ~~~
 
-Payload chỉ minh họa. Không nên phát cả hồ sơ khách hàng hoặc token vào sự kiện để “tránh phải gọi API”. Notification cần có cách lấy/biên soạn địa chỉ nhận hợp lệ với chính sách quyền riêng tư và quyền truy cập. **Event mô tả sự thật nghiệp vụ đã xảy ra**, không phải lệnh bí mật cho Notification tự sửa Appointment.
+Payload is illustrative only. Do not dump full customer profiles or tokens into events just to "avoid an API call." Notification must obtain or format recipient addresses legitimately under privacy and access policies. **Events describe business facts that happened**, not secret commands for Notification to mutate Appointment.
 
-### 7.3. Event-driven có thể giảm coupling nhưng tăng độ phức tạp
+### 7.3. Event-Driven Design Reduces Coupling Yet Adds Complexity
 
-Nếu Booking gọi đồng bộ SMS để hoàn tất transaction, lỗi mạng của dịch vụ SMS có thể chặn việc đặt lịch. Phát một sự kiện sau khi lịch được xác nhận và gửi thông báo bất đồng bộ có thể giảm **temporal coupling** nếu nghiệp vụ cho phép.
+If Booking calls SMS synchronously inside a transaction, SMS network failures can block bookings. Emitting an event after booking confirmation and sending notifications asynchronously can reduce **temporal coupling** when business rules permit.
 
-Nhưng cách này tạo các câu hỏi mới:
+Yet this introduces new questions:
 
-- Sự kiện có thể bị giao **ít nhất một lần**; consumer có xử lý trùng an toàn không?
-- Hệ thống có đảm bảo không mất sự kiện khi database commit thành công nhưng process chết trước khi gửi không?
-- Khi nào trạng thái ở consumer mới được cập nhật, và độ trễ nào chấp nhận được?
-- Nếu message đến sai thứ tự hoặc có schema mới, consumer xử lý thế nào?
-- Nếu notification thất bại, lịch có cần bị hủy không?
+- Events may be delivered **at least once**; do consumers handle duplicates safely?
+- Does the system prevent lost events if the DB commits successfully and the process crashes before publishing?
+- When does consumer state update, and what lag is acceptable?
+- If messages arrive out of order or with new schemas, how do consumers react?
+- If notification fails, should the booking be cancelled?
 
-**Transactional outbox** là một cách thường dùng để ghi thay đổi nghiệp vụ và ý định phát sự kiện trong cùng transaction dữ liệu, sau đó chuyển sự kiện đi bằng cơ chế đáng tin. Nó không đem lại “exactly once end-to-end” miễn phí: cần định danh sự kiện, idempotent consumer, monitoring và retry phù hợp.
+**Transactional outbox** is a common way to record business changes and event-publishing intent in the same data transaction, then dispatch reliably. It does not grant free "end-to-end exactly-once": event IDs, idempotent consumers, monitoring, and suitable retries are still needed.
 
-### 7.4. Chọn nhất quán mạnh cho bất biến thực sự
+### 7.4. Choose Strong Consistency for True Invariants
 
-Một **bất biến không được tạo hai lịch cho một chỗ** có thể cần kiểm soát nhất quán tại nơi sở hữu trạng thái đặt lịch. Không nên vô tình tách bước “kiểm tra còn chỗ” và “ghi lịch” qua hai dịch vụ chỉ giao tiếp bất đồng bộ mà không có cơ chế giữ chỗ/điều phối thích hợp.
+The **invariant prohibiting two appointments for one slot** may require strong consistency control where booking state is owned. Do not accidentally split "check availability" and "save booking" across two asynchronously communicating services without proper reservation/coordination mechanisms.
 
-Có thể dùng transaction và constraint trong một mô đun, hoặc một giao thức giữ chỗ, idempotency và đối soát rõ ràng khi hệ thống phân tán. **Không có nguyên tắc mô đun hóa nào cho phép bỏ qua tính đúng đắn chỉ để giảm phụ thuộc code.**
+You can use transactions and constraints within one module, or explicit reservation, idempotency, and reconciliation protocols in distributed systems. **No modularization principle permits sacrificing correctness just to reduce code coupling.**
 
-### 7.5. Cơ chế tránh lan thay đổi schema
+### 7.5. Mechanisms to Avoid Spreading Schema Changes
 
-Nếu cần chuyển từ trường **status** dạng chuỗi sang mô hình trạng thái có phiên bản, có thể dùng chiến lược **expand–migrate–contract**:
+When transitioning from a string **status** field to a versioned state model, use **expand–migrate–contract**:
 
-1. **Expand:** thêm cấu trúc mới theo cách vẫn hỗ trợ consumer cũ.
-2. **Migrate:** chuyển dữ liệu và chuyển các consumer sang cách dùng mới; đo lỗi và độ phủ.
-3. **Contract:** chỉ bỏ cấu trúc cũ sau khi chắc chắn không còn consumer phụ thuộc.
+1. **Expand:** add new structures while continuing to support legacy consumers.
+2. **Migrate:** convert data and move consumers to the new usage; measure errors and coverage.
+3. **Contract:** drop old structures only once confident zero consumers depend on them.
 
-Trong hệ thống nhiều dịch vụ, cần tính cả consumer không triển khai đồng thời. Nếu có bảng dùng chung bất đắc dĩ, phải xác định rõ ai chịu trách nhiệm tương thích và lịch loại bỏ phụ thuộc, không giả định chỉ cần đổi tên cột là an toàn.
+In multi-service systems, account for consumers that do not deploy simultaneously. If a shared table exists unavoidably, define clearly who owns compatibility and the deprecation timeline rather than assuming column renames are safe.
 
-## 8. Mô đun và ranh giới chạy: modular monolith hay microservices?
+## 8. Modules vs. Runtime Boundaries: Modular Monolith or Microservices?
 
-**Mô đun** là ranh giới trách nhiệm và phụ thuộc. **Microservice** là một kiểu ranh giới triển khai và vận hành riêng. Hai khái niệm không đồng nghĩa.
+A **module** is a boundary of responsibility and dependencies. A **microservice** is a separate deployment and operational boundary. The two concepts are not synonymous.
 
-### 8.1. Modular monolith
+### 8.1. Modular Monolith
 
-Một **modular monolith** là ứng dụng được triển khai như một đơn vị chính nhưng tổ chức thành các mô đun với API và ranh giới dữ liệu/nội bộ rõ. Nó có thể tận dụng transaction nội bộ, IDE refactoring, kiểm thử tích hợp đơn giản hơn và ít thành phần vận hành hơn.
+A **modular monolith** is an application deployed as one primary unit yet organized into modules with clear APIs and data/internal boundaries. It benefits from local transactions, IDE refactoring, simpler integration testing, and fewer operational moving parts.
 
-**Điểm mạnh:**
+**Strengths:**
 
-- Dễ thay đổi cấu trúc code và mô hình trong cùng repository/process.
-- Tránh overhead network cho các lời gọi nội bộ.
-- Có thể bảo vệ một số bất biến bằng transaction cục bộ rõ.
-- Dễ bắt đầu nhỏ và tách dần khi có lý do thực tế.
+- Easy to evolve code structure and models inside one repository/process.
+- Avoids network overhead for internal calls.
+- Protects key invariants using clear local transactions.
+- Easy to start small and split gradually when real reasons emerge.
 
-**Giới hạn:** Triển khai chung có thể kéo theo nhiều mô đun cùng lúc; code có thể bị gọi trực tiếp xuyên ranh giới nếu không kiểm soát bằng kiến trúc, package visibility, module tests hoặc quy tắc build. Một “monolith” với phụ thuộc vòng dày đặc **không tự thành modular monolith** chỉ vì đổi tên thư mục.
+**Limitations:** Shared deployment can couple release timing across modules; code may get called directly across boundaries if not guarded by architecture rules, package visibility, module tests, or build checks. A "monolith" packed with circular dependencies **does not become a modular monolith** simply by renaming folders.
 
 ### 8.2. Microservices
 
-Các dịch vụ độc lập về triển khai có thể hữu ích khi có:
+Independently deployable services are helpful when there are:
 
-- Nhu cầu triển khai/thay đổi từng phần thực sự khác nhau.
-- Năng lực tổ chức, vận hành và giám sát phân tán đủ mạnh.
-- Ranh giới nghiệp vụ/dữ liệu tương đối ổn định.
-- Nhu cầu mở rộng tải, bảo mật hoặc vòng đời riêng đáng kể.
+- Genuinely distinct deployment/change cadences across parts.
+- Strong organizational, operational, and distributed monitoring capabilities.
+- Relatively stable business/data boundaries.
+- Significant independent scaling, security, or lifecycle needs.
 
-**Chi phí phải tính:** mạng và timeout, quan sát xuyên dịch vụ, dữ liệu phân tán, hợp đồng phiên bản, triển khai nhiều đơn vị, bảo mật giao tiếp, retry, xử lý lỗi và tính nhất quán. **Chia sai ranh giới thành microservices** có thể làm một thay đổi nhỏ phải phối hợp nhiều đội và phát hành nhiều nơi — đúng điều mô đun hóa muốn tránh.
+**Costs to account for:** networking and timeouts, cross-service observability, distributed data, contract versioning, multi-unit deployments, secure inter-service communication, retries, error handling, and consistency. **Splitting microservices along the wrong boundaries** forces small changes to coordinate multiple teams and deploy multiple services—precisely what modularization aimed to avoid.
 
-### 8.3. So sánh theo mục đích
+### 8.3. Purpose-Based Comparison
 
-| Câu hỏi | Modular monolith | Microservices |
+| Question | Modular monolith | Microservices |
 | --- | --- | --- |
-| Có thể tổ chức mô đun nghiệp vụ rõ không? | **Có.** | **Có**, nhưng không tự động. |
-| Triển khai độc lập từng mô đun? | Thường không: chủ yếu một đơn vị deploy. | Có thể, nếu hợp đồng và dữ liệu thật sự đủ độc lập. |
-| Transaction xuyên ranh giới? | Dễ quản lý hơn nếu cùng process/database và luật ownership phù hợp. | Cần thiết kế nhất quán phân tán hoặc chuyển luồng nghiệp vụ. |
-| Chi phí vận hành? | Thường thấp hơn ở quy mô nhỏ/vừa. | Cao hơn do mạng, quan sát và nhiều thành phần. |
-| Nguy cơ phụ thuộc sai? | Import trực tiếp, shared tables, common classes. | Đồng bộ nhiều cuộc gọi, shared schema, phiên bản API và triển khai dây chuyền. |
-| Khi nào đáng chọn? | Cần tốc độ học, tính nhất quán, ít overhead. | Có nhu cầu độc lập rõ và năng lực quản lý hệ phân tán. |
+| Can clear business modules be organized? | **Yes.** | **Yes**, though not automatically. |
+| Independent deployment per module? | Usually no: primarily one deploy unit. | Possible, if contracts and data are truly independent. |
+| Cross-boundary transactions? | Easier to manage within same process/DB under sound ownership rules. | Requires distributed consistency design or workflow redesign. |
+| Operational overhead? | Typically lower at small/medium scale. | Higher due to networking, observability, and many moving parts. |
+| Coupling hazards? | Direct imports, shared tables, common classes. | Synchronous call chains, shared schemas, API versioning, lockstep deploys. |
+| When worth choosing? | Need learning speed, consistency, low overhead. | Clear independence needs and capability to run distributed systems. |
 
-**Lựa chọn tối ưu không được suy ra từ quy mô repository hoặc số Developer một cách máy móc.** Một sản phẩm nhỏ nhưng nhiều quy tắc nhất quán có thể nên giữ monolith; một tổ chức lớn có thể cần nhiều dịch vụ — nhưng cả hai vẫn cần thiết kế mô đun tốt.
+**The optimal choice cannot be deduced mechanically from repository size or Developer headcount.** A small product with strict consistency rules may belong in a monolith; a large organization may need multiple services—yet both still need solid modular design.
 
-### 8.4. Đừng tối ưu độc lập triển khai bằng mọi giá
+### 8.4. Do Not Optimize Independent Deployment at All Costs
 
-Nếu mỗi user story “đặt lịch” đòi thay API Booking, Availability, Notification và Customer rồi triển khai bốn service cùng ngày, hệ thống có nhiều microservices nhưng **khả năng thay đổi độc lập thấp**. Khi đo chất lượng kiến trúc, hãy hỏi **tần suất một thay đổi thông thường yêu cầu đồng bộ nhiều thành phần**, không chỉ đếm số service.
+If every "book appointment" user story requires editing Booking, Availability, Notification, and Customer APIs and deploying four services on the same day, the system has many microservices yet **low independent changeability**. When evaluating architectural quality, ask **how often a typical change requires synchronizing multiple components**, rather than counting services.
 
-## 9. Tình huống xuyên suốt: đổi nhà cung cấp lịch mà không sửa nghiệp vụ
+## 9. End-to-End Scenario: Swapping Calendar Providers Without Editing Business Logic
 
-Giả sử Booking hiện tích hợp một API bên ngoài để giữ giờ tư vấn. Nhà cung cấp hiện tại thay đổi chính sách giá và Product Owner muốn thử một nhà cung cấp khác. Đồng thời, khách hàng đang báo lỗi xác nhận sau timeout.
+Suppose Booking currently integrates an external API to hold consultation slots. The current provider changes pricing policies, and the Product Owner wants to trial another provider. Meanwhile, customers are reporting confirmation bugs after timeouts.
 
-### 9.1. Kiến trúc trước: phụ thuộc SDK lan khắp hệ thống
+### 9.1. Before Architecture: SDK Coupling Spreads Across the System
 
 ~~~mermaid
 flowchart LR
@@ -515,33 +515,33 @@ flowchart LR
     VENDOR --> API["Vendor API"]
 ~~~
 
-Các vấn đề:
+Problems:
 
-- Controller và Notification đều dùng kiểu phản hồi SDK.
-- Mã lỗi riêng của nhà cung cấp được giải thích ở nhiều lớp.
-- Logic timeout/retry có nhiều bản sao.
-- Muốn thử nhà cung cấp mới phải sửa cả UI, service và test.
-- Một yêu cầu nghiệp vụ “không đặt trùng” chưa có nơi chịu trách nhiệm rõ.
+- Both Controller and Notification use SDK response types.
+- Vendor-specific error codes are interpreted in multiple layers.
+- Timeout/retry logic is duplicated.
+- Testing a new provider requires changing UI, service, and tests.
+- The business rule "no double booking" lacks a clear single owner.
 
-**Khi thay nhà cung cấp, phạm vi sửa lớn không phải vì nghiệp vụ thay đổi, mà vì quyết định kỹ thuật đã rò rỉ qua nhiều nơi.**
+**When swapping providers, the large blast radius comes not from changed business rules, but from technical decisions leaking everywhere.**
 
-### 9.2. Bước một: viết test bảo vệ hành vi
+### 9.2. Step One: Write Behavior-Protecting Tests
 
-Trước khi chuyển cấu trúc, nhóm ghi lại hành vi hiện tại bằng **characterization tests** (kiểm thử đặc tả hành vi đang có) và xác định đâu là hành vi **mong muốn**:
+Before restructuring, the team captures existing behavior with **characterization tests** and defines **desired** behavior:
 
-- Gửi một yêu cầu hợp lệ tạo một kết quả đặt lịch đúng.
-- Hai request cạnh tranh không tạo hai lịch được xác nhận cho cùng chỗ.
-- Gửi lại cùng mã nhận diện không tạo thêm lịch.
-- Timeout sau khi đã xử lý phải trả **trạng thái chưa xác định hoặc đối soát**, không tự khẳng định thất bại.
-- Nhà cung cấp từ chối giờ đã chiếm phải được ánh xạ sang kết quả nghiệp vụ rõ.
-- Notification không được phát thông báo Confirmed khi lịch còn Pending.
+- Submitting a valid request yields one accurate booking outcome.
+- Two competing requests do not create two confirmed bookings for the same slot.
+- Resending the same identifier does not create extra bookings.
+- Timeout after server processing returns **unknown or reconciliation status**, never assuming failure.
+- Vendor rejection of an occupied slot maps to a clear business outcome.
+- Notification never sends a Confirmed message while the booking is Pending.
 
-**Phân biệt:** Characterization test giúp thấy hệ thống **đang hành xử thế nào**, không chứng nhận hành vi đó đúng. Khi phát hiện lỗi hiện tại, đội cần có test mới mô tả **hành vi đúng** trước hoặc trong quá trình sửa.
+**Distinction:** Characterization tests show **how the system currently behaves**, without certifying that behavior as correct. When uncovering existing bugs, add new tests describing **correct behavior** before or during the fix.
 
-### 9.3. Bước hai: tạo cổng có ngữ nghĩa nội bộ
+### 9.3. Step Two: Create a Port with Internal Semantics
 
 ~~~java
-// Giao diện minh họa, kiểu dữ liệu chỉ nêu ý nghĩa.
+// Illustrative interface; types express intent only.
 public interface ReservationGateway {
     ReservationResult submit(ReservationAttempt attempt);
     ReservationStatus query(ReservationReference reference);
@@ -561,35 +561,35 @@ public record Unknown(String correlationId)
         implements ReservationResult {}
 ~~~
 
-Đoạn code chỉ minh họa trên các phiên bản Java hỗ trợ sealed interface/record; chưa phải mã hoàn chỉnh. Nó thể hiện **các kết quả có ý nghĩa với Booking**, thay vì ép Booking xử lý hàng chục mã lỗi HTTP và payload của từng vendor.
+This snippet illustrates Java versions supporting sealed interfaces/records; it is not complete production code. It expresses **outcomes meaningful to Booking**, rather than forcing Booking to handle dozens of vendor-specific HTTP codes and payloads.
 
-**Điểm quan trọng:** Nếu vendor không thể truy vấn lại kết quả khi timeout, interface không được giả vờ cung cấp khả năng chắc chắn. Cần biểu diễn tình trạng **Unknown** và chính sách đối soát/phục hồi phù hợp.
+**Key point:** If a vendor cannot query outcomes after a timeout, the interface must not pretend to offer certainty. Model the **Unknown** state and suitable reconciliation/recovery policies.
 
-### 9.4. Bước ba: chuyển đổi bằng adapter
+### 9.4. Step Three: Translate via an Adapter
 
-Adapter của nhà cung cấp hiện tại ánh xạ những trạng thái, lỗi và payload đặc thù thành hợp đồng nội bộ. Nhóm viết **contract tests** để kiểm tra:
+The current provider's adapter maps vendor-specific states, errors, and payloads into the internal contract. The team writes **contract tests** verifying:
 
-| Tình huống | Kết quả cổng nội bộ kỳ vọng |
+| Scenario | Expected internal port result |
 | --- | --- |
-| Vendor xác nhận thành công | **Accepted(reference)**. |
-| Vendor trả kết quả cần chờ | **Pending(reference)**. |
-| Vendor từ chối theo quy tắc | **Rejected(reason)**. |
-| Timeout nhưng không biết yêu cầu đã xử lý chưa | **Unknown(correlationId)**, không mặc định Rejected. |
-| Gửi lại cùng mã idempotency, vendor cam kết xử lý idempotent | Một kết quả tương thích với lần trước; không tạo thêm lịch ở phía đối tác. |
+| Vendor confirms success | **Accepted(reference)**. |
+| Vendor reports waiting needed | **Pending(reference)**. |
+| Vendor rejects per rule | **Rejected(reason)**. |
+| Timeout with unknown processing outcome | **Unknown(correlationId)**, never defaulting to Rejected. |
+| Resend same idempotency key with idempotent vendor | Result compatible with prior attempt; no extra booking created on partner side. |
 
-Kiểm thử với mock chỉ chứng minh adapter tuân thủ dữ kiện giả lập. Muốn biết vendor **thực sự** xử lý như vậy, cần kiểm thử sandbox/hợp đồng thật, dữ liệu phù hợp và đánh giá giới hạn môi trường.
+Mock tests only prove the adapter matches simulated responses. To know whether the vendor **truly** behaves that way, run sandbox/real contract tests with appropriate data and evaluate environment limits.
 
-### 9.5. Bước bốn: chuyển caller, đo và tháo phụ thuộc cũ
+### 9.5. Step Four: Migrate Callers, Measure, and Remove Legacy Dependencies
 
-Nhóm chuyển BookingService qua ReservationGateway, rồi sửa controller và Notification để không nhập kiểu SDK. Việc này có thể thực hiện **theo lát cắt**, không cần viết lại đồng thời tất cả phần mềm.
+The team migrates `BookingService` to `ReservationGateway`, then updates controllers and Notification so they no longer import SDK types. This can happen **slice by slice**, without rewriting everything at once.
 
 ~~~text
-Trước:
+Before:
 UI -> Controller -> BookingService -> Vendor SDK
        \---------------------------> Vendor SDK
 Notification ----------------------> Vendor SDK
 
-Sau:
+After:
 UI -> Booking API -> Booking Application -> ReservationGateway
                                                   ^
                                                   |
@@ -597,98 +597,98 @@ UI -> Booking API -> Booking Application -> ReservationGateway
 Booking (Confirmed event) -> Notification
 ~~~
 
-Sau khi consumer đã chuyển và test phù hợp, nhóm loại bỏ import/thư viện cũ không còn dùng. Có thể thử adapter mới sau feature flag và rollout có kiểm soát **nếu hệ thống cho phép**; không được dùng feature flag để âm thầm thực hiện hai giao dịch đặt lịch thực trên hai nhà cung cấp mà không có cơ chế ngăn đặt trùng.
+Once consumers migrate and tests pass, remove unused imports/libraries. You can trial the new adapter behind a feature flag and controlled rollout **if the system permits**; never use a feature flag to silently execute real duplicate bookings across two providers without overlap protection.
 
-### 9.6. Kiểm chứng lợi ích
+### 9.6. Verifying the Benefits
 
-Để biết việc tách mô đun hữu ích, nhóm xem:
+To confirm modularization helped, check:
 
-- Thay đổi SDK có còn buộc sửa Booking domain và UI không?
-- Số khu vực chỉnh sửa và nhóm cần phối hợp cho một yêu cầu tích hợp điển hình có giảm không?
-- Contract test của cả hai adapter có cùng ý nghĩa nghiệp vụ không?
-- Thời gian từ yêu cầu sửa một trường hợp retry đến khi giao an toàn có giảm không?
-- Lỗi dữ liệu trùng, timeout chưa giải quyết hoặc notification sai có tăng không?
+- Do SDK changes still force edits to Booking domain and UI?
+- Did the number of edited areas and coordinating teams drop for typical integration changes?
+- Do contract tests for both adapters share identical business meaning?
+- Did the lead time from requesting a retry fix to safe delivery decrease?
+- Did duplicate data bugs, unresolved timeouts, or wrong notifications rise?
 
-Không kết luận từ việc “số class tăng 12 nên kiến trúc tốt hơn”. Một số class mới giúp cô lập trách nhiệm; quá nhiều lớp ủy quyền vô nghĩa có thể làm chi phí đọc và điều tra lỗi tăng.
+Never conclude "class count grew by 12, so architecture improved." Some new classes isolate responsibilities; too many pointless pass-through wrappers increase reading and debugging costs.
 
-## 10. Kiểm thử tại ranh giới: kiểm tra điều đúng nhưng không khóa chi tiết nội bộ
+## 10. Boundary Testing: Verify the Right Things Without Locking Internal Details
 
-Mô đun hóa làm tăng hiệu quả khi **test mô tả hợp đồng và bất biến**, thay vì sao chép cấu trúc triển khai. Nếu thay tên private helper khiến hàng trăm test hỏng dù hành vi không đổi, bộ test đang làm tăng coupling.
+Modularization works best when **tests specify contracts and invariants** instead of mirroring implementation structure. If renaming a private helper breaks hundreds of tests even though behavior is unchanged, the test suite increases coupling.
 
-### 10.1. Một chiến lược kiểm thử cân bằng
+### 10.1. A Balanced Testing Strategy
 
-| Tầng kiểm tra | Điều cần chứng minh | Ví dụ |
+| Test layer | What to prove | Example |
 | --- | --- | --- |
-| **Unit tests của domain** | Quy tắc, trạng thái, tính toán cốt lõi đúng. | Không cho hủy ngoài thời hạn, quy tắc không đặt trùng trong các trường hợp logic. |
-| **Module/service tests** | API công khai của Booking đúng ở nhiều tình huống. | **requestBooking** trả Accepted/Pending/Rejected đúng và không làm rò SDK. |
-| **Contract tests** | Bên cung cấp và bên tiêu thụ thống nhất hình dạng và **ngữ nghĩa** giao tiếp. | Adapter mapping timeout, retry, lỗi nghiệp vụ. |
-| **Integration tests** | DB, queue, API và transaction thực phối hợp đúng. | Hai yêu cầu đồng thời không lưu hai lịch xung đột. |
-| **End-to-end tests chọn lọc** | Lát cắt quan trọng từ UI tới trạng thái dùng được. | Khách đặt lịch và nhận trạng thái đúng qua các bước thực tế. |
-| **Quan sát production** | Hành vi vận hành thật không lệch ngoài giả định. | Mức lỗi trùng, độ trễ, tỷ lệ Unknown, số sự kiện retry. |
+| **Domain unit tests** | Core rules, states, and calculations are right. | Reject cancellation past deadline; logical anti-overlap checks. |
+| **Module/service tests** | Booking public API behaves across scenarios. | **requestBooking** returns Accepted/Pending/Rejected cleanly without leaking SDKs. |
+| **Contract tests** | Provider and consumer align on shape and **semantics**. | Adapter maps timeouts, retries, and business errors. |
+| **Integration tests** | Real DB, queues, APIs, and transactions work together. | Two concurrent requests do not persist conflicting bookings. |
+| **Selective end-to-end tests** | Critical slice from UI to usable state. | Customer books and receives accurate status through real steps. |
+| **Production observability** | Real operational behavior stays within assumptions. | Duplicate rate, latency, Unknown rate, retry counts. |
 
-Không cần viết hàng nghìn E2E test cho mọi nhánh nhỏ. Các điều kiện nghiệp vụ có thể được chứng minh ở **tầng thấp nhất có đủ thông tin**, rồi dùng một số test tích hợp/đầu-cuối để kiểm chứng ranh giới thực.
+Do not write thousands of E2E tests for every tiny branch. Business conditions can be proven at the **lowest layer with sufficient context**, supplemented by targeted integration/end-to-end tests for real boundaries.
 
-### 10.2. Kiểm thử hợp đồng khác kiểm thử giả lập
+### 10.2. Contract Testing Differs from Mocked Testing
 
-Giả sử unit test của Booking dùng một **fake ReservationGateway** trả Accepted. Nó chứng minh Booking xử lý Accepted theo cách mong muốn. Nó **không chứng minh** VendorReservationAdapter luôn trả đúng kết quả khi vendor timeout.
+Suppose Booking unit tests use a **fake ReservationGateway** returning Accepted. That proves Booking handles Accepted as desired. It **does not prove** `VendorReservationAdapter` always returns the right result on vendor timeouts.
 
-Cần kiểm tra ít nhất:
+Verify at least:
 
-1. Contract của ReservationGateway định nghĩa các kết quả gì?
-2. Adapter thực tế có ánh xạ đúng những tình huống nhận được không?
-3. Vendor có đáp ứng những giả định mà adapter dựa vào không?
-4. Nếu hợp đồng thay phiên bản, consumer cũ có còn dùng được không?
+1. Which outcomes does `ReservationGateway`'s contract define?
+2. Does the real adapter map received situations accurately?
+3. Does the vendor uphold the assumptions the adapter relies on?
+4. When contracts change versions, do legacy consumers keep working?
 
-**Contract tests không thay thế** kiểm thử an toàn thông tin, bảo vệ bất biến giữa các giao dịch hoặc đo kết quả người dùng.
+**Contract tests do not replace** security testing, cross-transaction invariant enforcement, or user outcome tracking.
 
-### 10.3. Bảo vệ ranh giới bằng kiểm tra tự động
+### 10.3. Guarding Boundaries with Automated Checks
 
-Ở hệ thống Java, nhóm có thể chọn:
+In Java systems, teams can use:
 
-- **Package visibility / Java modules** khi có ích để giới hạn API lộ ra.
-- **Quy tắc phụ thuộc trong build**, chỉ cho module được phép nhập module tương ứng.
-- **Architecture tests** (ví dụ ArchUnit) để kiểm tra package/module không có vòng hoặc domain không phụ thuộc adapter.
-- **CI** để kiểm tra refactoring không phá hợp đồng và hồi quy.
-- **Code review** tập trung vào rò rỉ dữ liệu/kiểu SDK, vòng phụ thuộc và thay đổi nghĩa nghiệp vụ.
+- **Package visibility / Java modules** where helpful to limit exposed APIs.
+- **Build-level dependency rules**, allowing modules to import only permitted modules.
+- **Architecture tests** (such as ArchUnit) verifying no package/module cycles and that domain never depends on adapters.
+- **CI** ensuring refactorings do not break contracts or cause regressions.
+- **Code reviews** watching for data/SDK leaks, circular dependencies, and semantic shifts.
 
-**Quy tắc kiến trúc không nên quá cứng.** Nếu exception là cần thiết do quyết định thiết kế có căn cứ, ghi lý do, người chịu trách nhiệm và kế hoạch xem lại; không dùng việc tắt tất cả test như cách mặc định để “chạy cho xong”.
+**Architecture rules should not be overly rigid.** When an exception is justified by a reasoned design decision, document the rationale, owner, and review plan; never disable all tests as a shortcut to "make it green."
 
-### 10.4. Ví dụ quy tắc kiến trúc ở mức khái niệm
+### 10.4. Conceptual Architecture Rules Example
 
 ~~~text
-Rule A: booking.domain KHÔNG import notification.*, vendor.sdk.*, web.*
-Rule B: booking.application CHỈ truy cập booking.domain và các port rõ.
-Rule C: adapter có thể phụ thuộc port, nhưng port không phụ thuộc adapter.
-Rule D: Không có chu trình phụ thuộc giữa các module cấp cao.
-Rule E: Chỉ module sở hữu dữ liệu mới trực tiếp sửa bảng/trạng thái của nó.
+Rule A: booking.domain MUST NOT import notification.*, vendor.sdk.*, web.*
+Rule B: booking.application ONLY accesses booking.domain and explicit ports.
+Rule C: adapters may depend on ports, but ports do not depend on adapters.
+Rule D: No dependency cycles among high-level modules.
+Rule E: Only the data-owning module directly modifies its tables/state.
 ~~~
 
-Chúng là quy tắc minh họa cần điều chỉnh theo kiến trúc thật. Ví dụ nếu một thư viện kiểu giá trị cơ bản được dùng nhiều nơi, nhóm có thể chấp nhận phụ thuộc chung. Quan trọng là **lý do được hiểu và kiểm chứng được**, thay vì chỉ là sơ đồ mong muốn.
+These are illustrative rules to adapt to the real architecture. For example, if a core value-type library is shared widely, the team may permit that shared dependency. What matters is **understood, verifiable rationale**, rather than an aspirational diagram.
 
-## 11. Refactor mô đun từng bước mà vẫn giao giá trị
+## 11. Incremental Module Refactoring While Delivering Value
 
-**Refactoring** là thay đổi cấu trúc code mà **giữ hành vi quan sát được** trong phạm vi đã định. Thay quy tắc đặt lịch từ “Confirmed ngay” thành “Pending” là **thay đổi hành vi**, có thể đi kèm refactoring nhưng phải có yêu cầu và kiểm thử rõ; không nên gọi tất cả thay đổi là refactor để tránh thảo luận nghiệp vụ.
+**Refactoring** changes code structure while **preserving observable behavior** within a defined scope. Changing booking policy from "immediate Confirmed" to "Pending" is a **behavior change**—it may accompany refactoring yet needs explicit requirements and tests; never label everything a refactor to skip business discussions.
 
-### 11.1. Trình tự tách một mô đun đang bị coupling cao
+### 11.1. Sequence for Decoupling a Tightly Coupled Module
 
-1. **Chọn lát cắt có lý do rõ:** Một yêu cầu gần đây lan sang nhiều nơi, một lỗi thường tái diễn hoặc một vùng đang chặn việc giao.
-2. **Vẽ dependency map thực tế:** Import, gọi runtime, shared schema, điểm triển khai chung, người phải review.
-3. **Nêu hành vi cần giữ:** Lập test đặc tả hành vi đang có, bổ sung test yêu cầu đúng nếu phát hiện bug.
-4. **Tạo hợp đồng hẹp:** API/port theo nhu cầu consumer, gồm lỗi và bất biến quan trọng.
-5. **Tách adapter hoặc logic theo trách nhiệm:** Di chuyển từng phần qua ranh giới mới.
-6. **Chuyển consumer tăng dần:** Một đường gọi hoặc một use case trước; giữ backward compatibility khi cần.
-7. **Kiểm tra CI, contract, integration và dữ liệu:** Không chỉ nhìn unit test.
-8. **Loại phụ thuộc cũ:** Sau khi tất cả đường dùng đã chuyển và được xác minh.
-9. **Đo kết quả:** Thời gian thay đổi, test bị ảnh hưởng, lỗi, work item age và phản hồi Developers.
+1. **Pick a justified slice:** a recent request that hit many places, a recurring bug, or a delivery bottleneck.
+2. **Map actual dependencies:** imports, runtime calls, shared schemas, shared deployment units, review bottlenecks.
+3. **Specify behavior to preserve:** write characterization tests for current behavior, plus tests for correct behavior if bugs appear.
+4. **Define a narrow contract:** consumer-oriented API/port including errors and key invariants.
+5. **Separate adapters or logic by responsibility:** move parts across the new boundary incrementally.
+6. **Migrate consumers progressively:** one call path or use case first; keep backward compatibility as needed.
+7. **Verify CI, contracts, integration, and data:** look beyond unit tests alone.
+8. **Remove old dependencies:** once all call paths have migrated and been verified.
+9. **Measure results:** change lead time, impacted tests, bugs, work item age, and Developer feedback.
 
-### 11.2. Strangler pattern và anti-corruption layer
+### 11.2. Strangler Pattern and Anti-Corruption Layer
 
-Khi một hệ thống lớn không thể thay đồng loạt, nhóm có thể dùng **strangler pattern**: đặt đường chuyển tiếp, phát triển phần mới ở ranh giới rõ rồi chuyển dần từng chức năng, cuối cùng rút bỏ phần cũ.
+When a large system cannot change all at once, the team can apply the **strangler pattern**: place a routing seam, build new functionality behind a clear boundary, migrate features gradually, and eventually retire the legacy code.
 
-Một **anti-corruption layer (ACL)** giúp dịch nghĩa giữa mô hình mới và mô hình cũ/đối tác, để những thuật ngữ hoặc hạn chế kỹ thuật từ phía ngoài không lây vào domain. ACL có thể là một adapter/mapping hẹp, không nhất thiết là một service độc lập.
+An **anti-corruption layer (ACL)** translates between the new model and legacy/partner models so external terms or technical quirks do not infect the domain. An ACL can be a narrow adapter/mapper, not necessarily an independent service.
 
 ~~~text
-Booking Domain (ngôn ngữ nội bộ)
+Booking Domain (internal language)
        |
        v
 Reservation Port
@@ -697,311 +697,311 @@ Reservation Port
 Anti-Corruption / Vendor Adapter
        |
        v
-Legacy / Partner API (ngôn ngữ riêng)
+Legacy / Partner API (external language)
 ~~~
 
-**Cảnh báo:** Nếu lớp chuyển đổi bắt đầu chứa mọi logic nghiệp vụ của Booking và các quyết định ưu tiên sản phẩm, ta chỉ chuyển “god module” sang chỗ khác. Giữ ACL phục vụ **dịch hợp đồng, giới hạn ảnh hưởng và giao tiếp**, không biến nó thành nơi duy nhất biết tất cả.
+**Warning:** If the translation layer starts accumulating all Booking business logic and product decisions, you merely moved the "god module" elsewhere. Keep the ACL focused on **contract translation, blast-radius containment, and communication**, not knowing everything.
 
-### 11.3. Giữ thay đổi nhỏ và có khả năng quay lại
+### 11.3. Keep Changes Small and Reversible
 
-Một kế hoạch tách mô đun mười hai tuần chỉ merge vào ngày cuối có rủi ro cao. Nên ưu tiên:
+A twelve-week modularization branch merged only on the final day carries high risk. Prefer:
 
-- Tạo một port và adapter cho một use case quan trọng trước.
-- Đưa các test bảo vệ vào CI rồi mới chuyển dependency.
-- Tránh thay schema và thay hợp đồng công khai đồng thời nếu không bắt buộc.
-- Dùng **expand–migrate–contract** khi có consumer cũ.
-- Dùng feature flag/canary nếu phù hợp với an toàn giao dịch; có kế hoạch rollback.
-- Xem lại mô hình theo phản hồi thay vì chờ toàn bộ chương trình refactor xong.
+- Creating one port and adapter for one key use case first.
+- Getting protective tests into CI before shifting dependencies.
+- Avoiding changing schemas and public contracts simultaneously unless required.
+- Using **expand–migrate–contract** when legacy consumers exist.
+- Using feature flags/canaries where transaction safety allows, with rollback plans.
+- Reviewing the model from feedback instead of waiting for an entire refactoring program to end.
 
-**Không mọi thay đổi đều đảo ngược dễ dàng**: migration dữ liệu, giao dịch đã phát hành, thông báo đã gửi và API công khai có thể để lại hậu quả. Phải đánh giá khả năng rollback trước, không chỉ bật một cờ là xong.
+**Not every change reverses easily:** data migrations, committed transactions, sent notifications, and public APIs leave lasting effects. Evaluate rollback feasibility upfront rather than assuming flipping a flag suffices.
 
-### 11.4. Khi nào không nên tách mô đun ngay?
+### 11.4. When Not to Split Modules Immediately
 
-Không phải một lớp dài hoặc một import xuyên package đều phải được sửa trong Sprint hiện tại. Nên hoãn hoặc chỉ thử nhỏ nếu:
+Not every long class or cross-package import must be fixed in the current Sprint. Defer or trial narrowly when:
 
-- Chưa có bằng chứng ranh giới hiện tại gây lỗi/chi phí đáng kể.
-- Phần mềm còn ở giai đoạn rất sớm và mô hình chưa ổn định.
-- Một thay đổi dự kiến không thể được kiểm chứng an toàn trong năng lực hiện tại.
-- Tách ranh giới sẽ tạo chuỗi gọi mạng, transaction phân tán và chi phí mới lớn hơn lợi ích.
+- No evidence shows current boundaries cause notable bugs or costs.
+- Software is very early-stage and the domain model has not settled.
+- A proposed split cannot be verified safely with current team capabilities.
+- Splitting boundaries introduces network chains, distributed transactions, and new costs exceeding benefits.
 
-**Không hành động chỉ để theo đuổi “kiến trúc sạch” trên sơ đồ.** Nhưng cũng không chờ tới khi thay đổi trở nên bất khả thi mới đầu tư. Xem lại **tần suất thay đổi, mức lan truyền và rủi ro** định kỳ.
+**Never act solely to chase "clean architecture" on a diagram.** Yet also do not wait until change becomes nearly impossible before investing. Revisit **change frequency, propagation, and risk** periodically.
 
-## 12. Phân tích ảnh hưởng thay đổi bằng một bài tập cụ thể
+## 12. Change Impact Analysis Through a Concrete Exercise
 
-Giả sử Product Owner đề xuất yêu cầu:
+Suppose the Product Owner proposes:
 
-> “Khách có thể đổi lịch trước giờ tư vấn ít nhất hai giờ; việc đổi phải bảo đảm không phát sinh hai lịch đã xác nhận cùng lúc.”
+> "Customers can reschedule at least two hours before consultation start; rescheduling must ensure no two confirmed appointments overlap."
 
-### 12.1. Xác định hành vi và điều kiện
+### 12.1. Define Behavior and Conditions
 
-**Đầu tiên, hỏi về nghiệp vụ:**
+**First, ask business questions:**
 
-- “Ít nhất hai giờ” tính theo thời gian server, múi giờ khách hay giờ của Consultant?
-- Có bao gồm đúng mốc **120 phút** không?
-- Trạng thái **Pending** có được đổi không?
-- Việc đổi có giữ lịch cũ nếu không giữ được lịch mới không?
-- Có phí hoặc thông báo cần gửi sau đổi không?
-- Nếu hai lần đổi được gửi đồng thời, trạng thái cuối cùng là gì?
+- Is "at least two hours" measured by server time, customer timezone, or Consultant timezone?
+- Is the exact **120-minute** boundary included?
+- Can a **Pending** appointment be rescheduled?
+- Does rescheduling preserve the old slot if the new slot fails to reserve?
+- Are fees or notifications triggered upon rescheduling?
+- If two reschedule requests arrive concurrently, what is the final state?
 
-Những câu hỏi có thể **mở rộng hợp đồng nghiệp vụ**. Mô đun hóa không thể thay thế quyết định chính sách chưa được làm rõ.
+These questions can **expand the business contract**. Modularization cannot substitute for unclarified policy decisions.
 
-### 12.2. Bản đồ tác động theo mô đun
+### 12.2. Module Impact Map
 
-| Mô đun | Có thể cần thay gì? | Không nên tự nhiên phải thay gì? |
+| Module | What may need to change? | What should not spontaneously need changes? |
 | --- | --- | --- |
-| **Booking** | Chính sách đổi lịch, kiểm soát cạnh tranh, giao dịch và trạng thái kết quả. | Cấu hình SMTP và cách render email. |
-| **Availability** | Tra cứu giờ thay thế; nếu quy tắc giữ chỗ đổi thì cập nhật hợp đồng. | Nhà cung cấp SMS. |
-| **Notification** | Thêm mẫu thông báo đổi lịch sau khi thành công. | Bất biến chống trùng và ghi trực tiếp Appointment. |
-| **Partner Integration** | Mapping thao tác đổi/giữ chỗ, timeout và đối soát nếu API yêu cầu. | Quy tắc hiển thị màu của giao diện. |
-| **UI / API** | Hành vi chọn giờ mới, hiển thị trạng thái và thông báo lỗi phù hợp. | Nội bộ transaction, truy vấn schema của Booking. |
-| **Tests/observability** | Boundary tests, contract tests, integration concurrency và đo lỗi. | Chi tiết private helper không ảnh hưởng hợp đồng. |
+| **Booking** | Reschedule policy, concurrency control, transactions, and outcome states. | SMTP config and email rendering. |
+| **Availability** | Look up alternative slots; update contract if hold rules change. | SMS provider. |
+| **Notification** | Add reschedule confirmation template after success. | Anti-overlap invariants and direct Appointment writes. |
+| **Partner Integration** | Map reschedule/hold operations, timeouts, and reconciliation if API requires. | UI color display rules. |
+| **UI / API** | New slot selection flow, status display, and clear error messages. | Internal transactions, Booking schema queries. |
+| **Tests/observability** | Boundary tests, contract tests, concurrent integration, error tracking. | Private helpers not affecting contracts. |
 
-Không nên dùng bảng để nói “chỉ Booking được thay”. Một thay đổi **end-to-end** có những điểm tác động hợp lý. Mục tiêu là **giới hạn nơi phải sửa vì trách nhiệm thực**, không phải phủ nhận nhu cầu thay đổi ở nơi nhận kết quả.
+Do not use this table to insist "only Booking may change." An **end-to-end** change has legitimate touchpoints. The goal is **bounding edits to real responsibilities**, not denying changes in modules that consume outcomes.
 
-### 12.3. Ma trận kiểm thử các trường hợp biên
+### 12.3. Boundary Case Test Matrix
 
-| Dữ kiện | Kỳ vọng cần thống nhất |
+| Condition | Expectation to align on |
 | --- | --- |
-| Đổi còn 121 phút | Hợp lệ nếu các điều kiện khác cho phép. |
-| Đổi đúng 120 phút | Hợp lệ khi chính sách là “ít nhất hai giờ”; cần quy ước thời gian chính xác. |
-| Đổi còn 119 phút | Từ chối với lý do rõ. |
-| Giờ mới vừa bị khách khác chiếm | Không tạo lịch mới xung đột; lịch cũ được giữ hay hủy theo hợp đồng đã chọn. |
-| Retry sau timeout | Không đổi hai lần ngoài ý muốn; có trạng thái đối soát. |
-| Gửi thông báo thất bại | Không làm sai kết quả đổi lịch đã commit; có cơ chế retry phù hợp. |
-| Người khác muốn đổi lịch không thuộc quyền | Từ chối và không lộ thông tin nhạy cảm. |
+| Reschedule at 121 minutes remaining | Allowed if other rules pass. |
+| Reschedule at exactly 120 minutes | Allowed under "at least two hours"; needs exact time convention. |
+| Reschedule at 119 minutes | Rejected with clear reason. |
+| New slot just taken by another customer | No conflicting booking created; old booking kept or cancelled per chosen contract. |
+| Retry after timeout | Does not reschedule twice accidentally; offers reconciliation state. |
+| Notification delivery fails | Does not corrupt committed reschedule result; handled with suitable retries. |
+| Another user attempts to reschedule someone else's appointment | Rejected without leaking sensitive info. |
 
-**Lưu ý:** Việc thử đúng mốc thời gian cần kiểm soát đồng hồ trong test và dùng kiểu thời gian phù hợp; chỉ so chuỗi ngày giờ có thể sai vì múi giờ hoặc DST. Quy tắc quyền truy cập và tính nhất quán phải được bảo vệ ở server, không chỉ UI.
+**Note:** Testing exact time boundaries requires controlling clocks in tests and using proper time types; comparing date strings can fail across timezones or DST. Access control and consistency rules must be enforced server-side, not just in UI.
 
-### 12.4. Thế nào là kết quả tốt?
+### 12.4. What Does a Good Outcome Look Like?
 
-Sau một Sprint hoặc một vòng giao hàng nhỏ, nhóm có thể chứng minh:
+After a Sprint or small delivery cycle, the team can demonstrate:
 
-- Quy tắc đổi trước hai giờ được kiểm tra nhất quán qua các entry point.
-- Cơ chế chống trùng và đối soát có test đồng thời/timeout.
-- Notification không trực tiếp sửa Booking, SDK vendor không rò vào domain.
-- Không cần sửa các mô đun không liên quan.
-- Increment hoặc feature đạt tiêu chí chất lượng và có phản hồi sử dụng thực.
+- The two-hour reschedule rule is enforced consistently across entry points.
+- Deduplication and reconciliation have concurrency/timeout tests.
+- Notification never mutates Booking directly, and vendor SDKs never leak into the domain.
+- Unrelated modules needed no edits.
+- The Increment or feature meets quality criteria and receives real usage feedback.
 
-Nếu phần mềm chạy đúng nhưng phải sửa toàn bộ hệ thống mỗi lần thay một chính sách giờ, đó là tín hiệu cần điều chỉnh cấu trúc. Nếu cấu trúc đẹp nhưng **không đảm bảo bất biến**, đó cũng chưa phải thiết kế tốt.
+If software runs accurately yet changing one time policy requires editing the entire system, structure needs adjustment. If structure looks neat yet **fails to protect invariants**, it is still not a good design.
 
-## 13. Đo khả năng thay đổi và thiết lập architecture fitness functions
+## 13. Measuring Adaptability and Establishing Architecture Fitness Functions
 
-Một sơ đồ module đẹp không chứng minh cấu trúc sẽ giúp nhóm phát triển trong sáu tháng tới. Cần quan sát **thay đổi thực tế** và, nơi có thể, tự động kiểm tra ranh giới bằng **architecture fitness functions** — các phép kiểm tra/quan sát giúp biết kiến trúc còn đáp ứng thuộc tính mong muốn không.
+A neat module diagram does not prove structure will help the team six months from now. Observe **actual changes** and, where feasible, automate boundary checks with **architecture fitness functions**—checks/observations verifying whether the architecture still upholds desired properties.
 
-### 13.1. Nhóm chỉ số cần cân bằng
+### 13.1. Balanced Metric Groups
 
-| Góc nhìn | Tín hiệu gợi ý | Điều nó giúp phát hiện | Giới hạn |
+| Perspective | Suggested signal | What it helps detect | Limitation |
 | --- | --- | --- | --- |
-| **Change impact** | Số mô đun phải sửa cho một thay đổi thuộc một trách nhiệm rõ. | Mức lan truyền bất thường và phụ thuộc sai. | Một tính năng end-to-end có thể cần nhiều mô đun hợp lý. |
-| **Dependency health** | Vòng phụ thuộc, import vào internals, độ phụ thuộc build. | Ranh giới bị xuyên hoặc hướng phụ thuộc bất hợp lý. | Không đo đủ coupling dữ liệu/runtime. |
-| **Contract stability** | Số consumer phải đổi đồng thời khi một API thay. | Hợp đồng công khai dễ vỡ hoặc thiếu tương thích. | Hợp đồng ổn định có thể vẫn sai về nghiệp vụ. |
-| **Delivery flow** | Cycle time, WIP, throughput, work item age, chờ review/owner. | Kiến trúc có làm chậm giao thay đổi không? | Bị ảnh hưởng bởi loại việc, đội ngũ và ưu tiên. |
-| **Quality** | Lỗi hồi quy, lỗi dữ liệu, sự cố, mức kiểm chứng bất biến. | Tách mô đun có bảo vệ tính đúng đắn không? | Cần xem mức độ nghiêm trọng và cách phát hiện. |
-| **Outcome** | Tỷ lệ hoàn tất tác vụ, phản hồi người dùng, thời gian nhận giá trị. | Cải tiến có giúp sản phẩm hữu ích hơn không? | Thay đổi outcome không tự chứng minh nguyên nhân kiến trúc. |
-| **Developer experience** | Thời gian hiểu nơi sửa, số bước phối hợp, thời gian onboarding. | Chi phí nhận thức, phụ thuộc con người. | Tín hiệu định tính cần lấy từ nhiều người. |
+| **Change impact** | Number of modules edited for a single-responsibility change. | Abnormal propagation and wrong coupling. | Legitimate end-to-end features may touch multiple modules. |
+| **Dependency health** | Dependency cycles, internal imports, build coupling. | Breached boundaries or inverted dependency directions. | Does not fully measure data/runtime coupling. |
+| **Contract stability** | Consumers forced to change simultaneously on an API edit. | Brittle public contracts or missing compatibility. | Stable contracts can still carry wrong business rules. |
+| **Delivery flow** | Cycle time, WIP, throughput, work item age, review/owner waits. | Whether architecture slows change delivery. | Affected by work type, team, and priorities. |
+| **Quality** | Regressions, data errors, incidents, invariant verification depth. | Whether modularization preserves correctness. | Must inspect severity and detection methods. |
+| **Outcome** | Task completion rate, user feedback, time to value. | Whether improvements make the product more useful. | Outcome shifts alone do not prove architectural causation. |
+| **Developer experience** | Time to locate edit points, coordination steps, onboarding speed. | Cognitive load, people bottlenecks. | Qualitative signals require broad sampling. |
 
-Không nên đặt mục tiêu “mọi pull request chỉ sửa một mô đun”. Một thay đổi bổ sung trạng thái **Pending** có lý do để sửa Booking, API và giao diện. Quan trọng là **mức độ lan truyền có thể giải thích và không phá các mô đun không liên quan**.
+Do not set a goal that "every pull request edits only one module." Adding a **Pending** state legitimately touches Booking, API, and UI. What matters is **explainable propagation that leaves unrelated modules intact**.
 
-### 13.2. Fitness functions minh họa
+### 13.2. Illustrative Fitness Functions
 
 ~~~text
-FF-01: Không có chu trình phụ thuộc trực tiếp giữa các business modules.
-FF-02: booking.domain không import vendor.sdk, notification.adapter, web.
-FF-03: Chỉ booking.persistence được trực tiếp ghi trạng thái Appointment.
-FF-04: Mọi adapter ReservationGateway phải thỏa bộ contract tests chung.
-FF-05: Trường hợp hai yêu cầu đồng thời không tạo hai lịch đã xác nhận trùng.
-FF-06: Thêm một template email không đòi sửa hoặc redeploy Booking domain.
-FF-07: Khi đổi vendor, mã lỗi riêng không xuất hiện trong API/domain công khai.
+FF-01: No direct dependency cycles among business modules.
+FF-02: booking.domain never imports vendor.sdk, notification.adapter, or web.
+FF-03: Only booking.persistence directly writes Appointment state.
+FF-04: Every ReservationGateway adapter passes the shared contract test suite.
+FF-05: Concurrent requests never create two overlapping confirmed bookings.
+FF-06: Adding an email template never requires editing or redeploying Booking domain.
+FF-07: Swapping vendors never exposes vendor-specific error codes in public API/domain.
 ~~~
 
-Những phép kiểm tra có thể thuộc nhiều dạng:
+Checks can take several forms:
 
-- **Tĩnh:** kiểm tra import, dependency graph, package visibility và API công khai.
-- **Động:** chạy contract tests, concurrency tests, fault injection ở môi trường an toàn.
-- **Vận hành:** kiểm tra cách rollout, tỷ lệ lỗi, độ trễ và hành vi sau khi thay đổi.
-- **Thực nghiệm định kỳ:** lấy một thay đổi điển hình, ghi nơi phải sửa và thời gian từ hiểu yêu cầu tới giao.
+- **Static:** import analysis, dependency graphs, package visibility, and public API checks.
+- **Dynamic:** contract tests, concurrency tests, fault injection in safe environments.
+- **Operational:** rollout checks, error rates, latency, and post-change behavior.
+- **Periodic empirical checks:** take a typical change, record edit locations and lead time from clarification to delivery.
 
-Không nên chọn fitness function chỉ vì dễ tự động hóa. Một quy tắc **không có import vòng** hữu ích, nhưng chưa bảo đảm không có vòng workflow do event/call runtime. Cần kết hợp nhiều bằng chứng.
+Do not pick fitness functions solely because they are easy to automate. A **zero import cycles** rule is useful, yet does not rule out runtime event/call cycles. Combine multiple sources of evidence.
 
-### 13.3. Ví dụ thử “đổi nhà cung cấp SMS”
+### 13.3. Trial Example: "Swap SMS Provider"
 
-Nhóm chọn một thay đổi mô phỏng:
+The team runs a simulated change:
 
-> “Chuyển từ nhà cung cấp SMS A sang B nhưng giữ nguyên quy tắc đặt lịch và nội dung thông báo.”
+> "Switch from SMS provider A to B while keeping booking rules and notification copy identical."
 
-**Kỳ vọng kiến trúc:** Chủ yếu sửa adapter/cấu hình/kiểm thử của Notification; Booking không biết payload và SDK của nhà cung cấp. Nếu phải sửa Appointment, BookingPolicy và các trang UI dù **ý nghĩa nghiệp vụ không đổi**, đó là dấu hiệu rò rỉ chi tiết.
+**Architectural expectation:** Edits stay largely in Notification adapter/config/tests; Booking knows nothing about provider payloads or SDKs. If Appointment, BookingPolicy, and UI pages must change even though **business meaning is unchanged**, details have leaked.
 
-**Lưu ý:** Một nhà cung cấp SMS mới có khả năng, giới hạn hoặc nghĩa vụ khác, vì vậy hợp đồng nội bộ có thể **thực sự cần đổi**. Mục tiêu không phải giấu sự khác biệt quan trọng, mà tránh để thông tin kỹ thuật không cần thiết lan tràn.
+**Note:** A new SMS provider might introduce new capabilities, limits, or obligations, meaning internal contracts might **genuinely need changes**. The goal is not hiding important differences, but stopping needless technical details from spilling over.
 
-### 13.4. Không biến chỉ số kiến trúc thành mục tiêu dễ bị thao túng
+### 13.4. Do Not Turn Architectural Metrics into Gameable Targets
 
-Nếu khen thưởng theo **số interface tạo ra**, Developers có thể dựng nhiều lớp vô nghĩa. Nếu phạt theo **số module sửa trên một PR**, nhóm có thể gom mọi thứ vào một module khổng lồ. Nếu đo **số test xanh** mà bỏ qua kiểm thử tích hợp, hệ thống có thể vẫn sai khi nhiều request đến đồng thời.
+Rewarding **interface counts** leads Developers to build pointless wrappers. Penalizing **modules edited per PR** pushes teams to merge everything into one giant module. Measuring **green test counts** while skipping integration tests leaves concurrency bugs undetected.
 
-Sử dụng số liệu như **công cụ chẩn đoán và học**, không như bảng xếp hạng cá nhân hay bộ định nghĩa “kiến trúc sạch” duy nhất.
+Use metrics as **diagnostic and learning tools**, never as individual leaderboards or the sole definition of "clean architecture."
 
-## 14. Vòng thiết kế tiến hóa trong một nhịp phát triển Agile
+## 14. The Evolutionary Design Loop in an Agile Cadence
 
-Thiết kế mô đun phát huy tác dụng khi là một phần của **vòng lặp sản phẩm và kỹ thuật**, thay vì một dự án kiến trúc tách khỏi mọi phản hồi thực.
+Modular design pays off when embedded inside the **product and engineering loop**, rather than run as an isolated architecture project detached from real feedback.
 
 ~~~mermaid
 flowchart TD
-    A["Nhu cầu mới / lỗi / phản hồi"] --> B["Làm rõ hành vi và bất biến"]
-    B --> C["Vẽ impact và phụ thuộc hiện tại"]
-    C --> D{"Cấu trúc đủ để thay đổi an toàn?"}
-    D -->|Có| E["Thực hiện lát cắt nhỏ"]
-    D -->|Chưa| F["Test bảo vệ rồi refactor ranh giới"]
+    A["New need / bug / feedback"] --> B["Clarify behavior and invariants"]
+    B --> C["Map impact and current dependencies"]
+    C --> D{"Is structure adequate to change safely?"}
+    D -->|Yes| E["Implement small slice"]
+    D -->|No| F["Add protective tests and refactor boundaries"]
     F --> E
     E --> G["Unit + contract + integration tests"]
-    G --> H["Giao có kiểm soát và quan sát"]
-    H --> I["Đo outcome, flow, lỗi và chi phí thay đổi"]
-    I --> J["Cập nhật backlog và hiểu biết kiến trúc"]
-    J -. "Vòng tiếp theo" .-> A
+    G --> H["Controlled delivery and observation"]
+    H --> I["Measure outcomes, flow, bugs, and change cost"]
+    I --> J["Update backlog and architectural understanding"]
+    J -. "Next iteration" .-> A
 ~~~
 
-### 14.1. Thay đổi do phản hồi người dùng
+### 14.1. Changes Driven by User Feedback
 
-Giả sử khách muốn **đổi lịch** và nhóm nhận ra logic Appointment đang nằm rải rác ở controller, notification handler và database trigger. Thay vì viết thêm bản sao quy tắc ở giao diện mới, nhóm:
+Suppose customers want to **reschedule** and the team realizes Appointment logic is scattered across controllers, notification handlers, and database triggers. Instead of duplicating the rule in a new UI, the team:
 
-1. Xác định chính sách đổi lịch cùng Product Owner và người hiểu nghiệp vụ.
-2. Đánh dấu những nơi đang áp dụng quy tắc.
-3. Viết test có thể chứng minh trạng thái đúng.
-4. Tập trung quy tắc ở Booking phù hợp.
-5. Tạo API/use case rõ cho giao diện cũ và mới.
-6. Giao lát cắt nhỏ, xem lỗi và phản hồi người dùng.
+1. Clarifies reschedule policy with the Product Owner and domain experts.
+2. Marks every place currently enforcing the rule.
+3. Writes tests proving accurate states.
+4. Centralizes the rule inside Booking cleanly.
+5. Exposes clear APIs/use cases for old and new UIs.
+6. Ships a small slice and monitors bugs and user feedback.
 
-Nhóm có thể cần một phần **refactor đi kèm feature**. Không nên ghi toàn bộ công việc chất lượng là “không tạo giá trị” chỉ vì người dùng không nhìn thấy class mới; giảm lỗi và tăng khả năng đổi hướng là một phần của giá trị.
+The team may include **feature-enabling refactoring**. Never dismiss all quality work as "non-value-adding" simply because users cannot see a new class; reducing defects and increasing adaptability is part of value.
 
-### 14.2. Thay đổi chỉ ở kiến trúc khi nào hợp lý?
+### 14.2. When Are Architecture-Only Changes Justified?
 
-Không phải mọi cải tiến kỹ thuật đều phải đi kèm một feature ngay hôm nay. Nếu một nút thắt build, schema hoặc code coupling thường xuyên làm chậm các Sprint, một hạng mục kiến trúc độc lập có thể hợp lý. Cần diễn đạt:
+Not every technical improvement must ride alongside a feature today. When a build bottleneck, schema flaw, or code coupling repeatedly slows Sprints, a standalone architectural item may be justified. Articulate:
 
-- **Vấn đề hiện tại:** Ví dụ mọi thay đổi SMS làm Booking phải rebuild.
-- **Chi phí có bằng chứng:** Số lần sửa dây chuyền, lỗi hoặc thời gian chờ.
-- **Phương án nhỏ nhất:** Tách một adapter/hợp đồng trước.
-- **Lợi ích kỳ vọng:** Chuyển vendor không sửa nghiệp vụ, test adapter độc lập.
-- **Cách kiểm chứng:** Thử thay provider hoặc kiểm tra dependency graph/contract tests.
+- **Current problem:** e.g., every SMS change forces Booking rebuilds.
+- **Evidenced cost:** cascading edit counts, defects, or wait time.
+- **Smallest option:** extract one adapter/contract first.
+- **Expected benefit:** swap vendors without touching business logic; test adapters independently.
+- **Verification:** trial provider swap or inspect dependency graphs and contract tests.
 
-Điều cần tránh là “viết lại toàn bộ để sạch hơn” mà không có ranh giới, tiêu chí thành công hoặc kế hoạch rollback.
+Avoid "rewrite everything to be cleaner" without clear boundaries, success criteria, or rollback plans.
 
-### 14.3. Scrum: giới hạn tác động thay đổi để giữ Sprint Goal
+### 14.3. Scrum: Limiting Change Impact to Protect the Sprint Goal
 
-Trong Scrum:
+In Scrum:
 
-- **Product Owner** chịu trách nhiệm tối đa hóa giá trị và quản lý hiệu quả Product Backlog.
-- **Developers** lựa chọn công việc cho Sprint, tạo Sprint Backlog, giữ chất lượng và tạo Increment.
-- **Scrum Master** giúp nhóm vận dụng Scrum và cải tiến hiệu quả.
+- **Product Owner** is accountable for maximizing value and effective Product Backlog management.
+- **Developers** select Sprint work, create the Sprint Backlog, maintain quality, and build the Increment.
+- **Scrum Master** helps the team apply Scrum and improve effectiveness.
 
-Một thay đổi về yêu cầu có thể làm Developers xem lại cấu trúc mô đun, thương lượng phạm vi với Product Owner khi học thêm và **không giảm Definition of Done**. Các kỹ thuật refactoring và test giúp tạo Increment có ích mà không phải sửa cả hệ thống mỗi lần thay Sprint Backlog.
+A requirement change may prompt Developers to revisit module structure, negotiate scope with the Product Owner as understanding grows, and **never lower the Definition of Done**. Refactoring and tests enable useful Increments without modifying the whole system every time the Sprint Backlog shifts.
 
-**Sprint Goal** cung cấp trọng tâm; nó không biến mọi item ban đầu thành danh sách bất biến. Đổi cấu trúc có giới hạn để bảo vệ tính đúng đắn có thể hỗ trợ mục tiêu tốt hơn việc đánh dấu Done nhiều ticket nhưng vẫn có bug.
+The **Sprint Goal** provides focus; it does not freeze initial backlog items into an immutable list. Bounded structural improvements protecting correctness can serve the goal far better than marking buggy tickets Done.
 
-### 14.4. Kanban: nhìn thấy chi phí phối hợp của phụ thuộc
+### 14.4. Kanban: Exposing Coordination Costs of Dependencies
 
-Kanban có thể trực quan hóa việc đang chờ **review class owner**, **kiểm thử liên mô đun**, **đổi schema** hoặc **phê duyệt đối tác**. Thực hành giới hạn WIP và kéo việc theo khả năng hoàn tất giúp tránh mở thêm feature khi những thay đổi cũ đang bị chặn.
+Kanban can visualize work waiting on **class owner review**, **cross-module testing**, **schema changes**, or **partner approvals**. Limiting WIP and pulling work based on completion capacity prevent starting new features while existing changes remain blocked.
 
-Nếu work item age tăng mạnh tại bước review của một mô đun dùng chung, đó có thể là **dấu hiệu coupling tổ chức/kiến trúc**. Đội cần kiểm tra cả quyền sở hữu, kiến thức và ranh giới module, không chỉ tăng số cuộc họp.
+If work item age spikes at the review step of a shared module, it may signal **organizational/architectural coupling**. Inspect ownership, knowledge sharing, and module boundaries rather than merely scheduling more meetings.
 
-### 14.5. XP: khả năng sửa kiến trúc an toàn
+### 14.5. XP: Safe Architectural Changeability
 
-**TDD, CI, refactoring và pair programming** của Extreme Programming bổ trợ thiết kế tiến hóa:
+Extreme Programming's **TDD, CI, refactoring, and pair programming** reinforce evolutionary design:
 
-- TDD cho những quy tắc đã rõ tạo lưới bảo vệ khi sửa cấu trúc.
-- CI phát hiện lỗi tích hợp sớm giữa các mô đun.
-- Refactoring liên tục tránh dồn nợ cấu trúc tới cuối dự án.
-- Pairing và chia sẻ tri thức giảm phụ thuộc một người hiểu một module.
-- Các lát cắt nhỏ giúp nhận phản hồi trước khi hướng thiết kế trở nên quá khó sửa.
+- TDD for clear rules builds a safety net for structural changes.
+- CI surfaces cross-module integration bugs early.
+- Continuous refactoring prevents structural debt from accumulating until project end.
+- Pairing and knowledge sharing reduce single-owner module bottlenecks.
+- Small slices provide feedback before design direction hardens too far.
 
-**TDD không tự chứng minh kiến trúc đúng**, nhưng kiểm thử chất lượng là một điều kiện quan trọng để cải tiến ranh giới mà không phải đánh cược với dữ liệu người dùng.
+**TDD alone does not prove architecture right**, yet quality tests are essential for improving boundaries without gambling with user data.
 
-## 15. Những phản mẫu thường khiến mô đun hóa thất bại
+## 15. Anti-Patterns That Commonly Sabotage Modularization
 
-| Phản mẫu | Dấu hiệu | Hệ quả | Điều chỉnh |
+| Anti-pattern | Symptom | Consequence | Adjustment |
 | --- | --- | --- | --- |
-| **God module / God service** | Một nơi chứa booking, email, thanh toán, báo cáo. | Mọi thay đổi đều ảnh hưởng cùng nơi; khó hiểu và kiểm thử. | Tìm trách nhiệm và lý do thay đổi khác nhau, tách lát cắt có test. |
-| **Shared kernel quá rộng** | Mọi module cùng sửa mô hình Customer/Appointment chung. | Thay một field gây rebuild/deploy hàng loạt. | Chia shared contract nhỏ, ổn định hoặc mapping theo consumer. |
-| **Anemic domain bị dàn trải** | Quy tắc nghiệp vụ bị viết lặp ở controller, UI, trigger, adapter. | Bất biến không nhất quán khi một đường gọi thay đổi. | Quy định nơi sở hữu nghiệp vụ; API phục vụ hành vi. |
-| **Interface cho mọi class** | Nhiều lớp chỉ ủy quyền một dòng, không có biến thể hoặc boundary. | Khó đọc và debug, chi phí thiết kế tăng. | Chỉ trừu tượng hóa phụ thuộc có lý do rõ. |
-| **Microservices quá sớm** | Một tính năng cần gọi/triển khai đồng thời nhiều service nhỏ. | Network coupling, transaction phân tán, phí vận hành cao. | Cân nhắc modular monolith và ranh giới dữ liệu trước. |
-| **Truy cập bảng xuyên module** | Notification sửa trực tiếp Appointment. | Lộ schema, phá bất biến và migration khó. | API/event/projection có hợp đồng rõ, ownership dữ liệu. |
-| **Event không có ngữ nghĩa ổn định** | Tên EventChanged chung, payload nguyên object nội bộ. | Consumer lệ thuộc cấu trúc và thứ tự xử lý. | Event nói sự thật nghiệp vụ, phiên bản và schema tối thiểu. |
-| **Bỏ qua trạng thái chưa xác định** | Timeout được xem là thất bại chắc chắn. | Retry tạo trùng giao dịch hoặc sai dữ liệu. | Mô hình Unknown/Pending, idempotency, đối soát. |
-| **Test khóa private details** | Đổi tên helper làm hàng trăm test thất bại. | Cản refactor ngay cả khi hành vi giữ nguyên. | Test hợp đồng/hành vi; internal test đúng mức cần thiết. |
-| **Phụ thuộc vòng tĩnh** | Booking → Notification → Booking. | Khó build độc lập, khó định trách nhiệm. | Đổi hướng dependency, port/adapter hoặc tách trách nhiệm. |
-| **Phụ thuộc vòng runtime** | Event handler gọi ngược để hoàn tất transaction ban đầu. | Khó truy vết, timeout và lỗi lan rộng. | Xác định owner của workflow, rút chuỗi đồng bộ nếu phù hợp. |
-| **Module được định nghĩa bằng tổ chức** | Team A/Team B là tên package, không theo miền/lý do đổi. | Tái tổ chức nhân sự gây đổi cấu trúc phần mềm. | Thiết kế quanh trách nhiệm bền vững và giao tiếp có nghĩa. |
-| **Tách mọi mô đun giống nhau** | Mỗi module đúng ba file và một interface. | Ranh giới hình thức không phản ánh độ phức tạp. | Điều chỉnh kích thước theo cohesive responsibility. |
-| **Big-bang rewrite** | Viết lại hàng tháng, ít giao Increment, rollback khó. | Rủi ro cao và mất phản hồi. | Refactor/strangler theo lát cắt, CI và phép đo rõ. |
-| **Chỉ đo số file thay đổi** | Tăng điểm kiến trúc khi gom mọi thứ vào một file. | Che rủi ro tích hợp/độ phức tạp. | Đo change impact cùng hành vi, flow và chất lượng. |
+| **God module / God service** | One place handles booking, email, payments, reporting. | Every edit touches the same spot; hard to understand and test. | Identify distinct responsibilities and reasons to change; extract tested slices. |
+| **Bloated shared kernel** | Every module shares and edits a giant Customer/Appointment model. | Adding one field triggers mass rebuilds/deploys. | Split into small, stable contracts or map per consumer. |
+| **Scattered anemic domain** | Business rules duplicated across controllers, UI, triggers, adapters. | Invariants diverge when one path changes. | Assign clear domain ownership; APIs serve behavior. |
+| **Interface for every class** | Many classes are one-line pass-throughs with no variants or boundaries. | Harder reading and debugging; higher design cost. | Abstract dependencies only with clear justification. |
+| **Premature microservices** | One feature requires calling/deploying multiple small services together. | Network coupling, distributed transactions, high ops cost. | Consider modular monolith and data boundaries first. |
+| **Cross-module table access** | Notification directly updates Appointment. | Exposes schema, breaks invariants, complicates migrations. | Clear API/event/projection contracts and data ownership. |
+| **Events lacking stable semantics** | Generic EventChanged names dumping internal objects. | Consumers couple to internal structure and ordering. | Events state business facts with versioning and minimal schemas. |
+| **Ignoring unknown states** | Timeouts assumed to be definite failures. | Retries create duplicate transactions or corrupted data. | Model Unknown/Pending, idempotency, and reconciliation. |
+| **Tests locked to private details** | Renaming helpers breaks hundreds of tests. | Blocks refactoring even when behavior is intact. | Test contracts/behaviors; keep internal tests proportionate. |
+| **Static dependency cycles** | Booking → Notification → Booking. | Hard to build or assign responsibility independently. | Invert dependencies, use ports/adapters, or split responsibilities. |
+| **Runtime dependency cycles** | Event handlers synchronously call back to finish initial transactions. | Hard to trace, timeouts, cascading failures. | Clarify workflow owner; shorten synchronous chains where suitable. |
+| **Org-chart modules** | Packages named TeamA/TeamB instead of domain/change drivers. | Reorgs force software restructuring. | Design around durable responsibilities and meaningful communication. |
+| **Uniform cookie-cutter modules** | Every module has exactly three files and one interface. | Cosmetic boundaries ignore real complexity. | Size modules by cohesive responsibility. |
+| **Big-bang rewrite** | Months of rewriting, few Increments, hard rollback. | High risk and lost feedback. | Incremental refactoring/strangler, CI, and clear measurements. |
+| **Measuring only edited file counts** | Architecture scores rise by cramming everything into one file. | Masks integration risks and complexity. | Measure change impact alongside behavior, flow, and quality. |
 
-### 15.1. Một dấu hiệu nhanh: sửa một thứ nhưng test nơi khác cùng hỏng
+### 15.1. Quick Warning Sign: Editing One Thing Breaks Tests Elsewhere
 
-Giả sử thay cách gửi SMS nhưng unit tests của BookingPolicy hỏng vì import một DTO của SDK. Đây là tín hiệu module Booking đã phụ thuộc vào chi tiết Notification. Hãy tìm **đường truyền phụ thuộc thực**, không chỉ đổi package của DTO sang tên **common**.
+Suppose changing SMS delivery breaks `BookingPolicy` unit tests because it imported an SDK DTO. That signals Booking coupled to Notification internals. Trace the **actual dependency path**, rather than just moving the DTO into a package named **common**.
 
-Ngược lại, nếu thay chính sách hủy và kiểm thử Booking lẫn phần thông báo về hủy cùng thay, đó có thể là **tác động có ý nghĩa nghiệp vụ**. Phân loại đúng mới tránh “sửa cấu trúc” nhằm che mối liên hệ cần thiết.
+Conversely, if changing cancellation policy updates both Booking tests and cancellation-notice tests, that may be a **meaningful business impact**. Classifying accurately prevents "restructuring" merely to hide necessary domain relationships.
 
-### 15.2. Hệ quả của “đưa mọi thứ vào common”
+### 15.2. Consequences of "Putting Everything in Common"
 
-Thư viện dùng chung giúp giảm lặp **khi thật sự là khái niệm chung ổn định** như một kiểu giá trị số học hoặc công cụ serialization đã chuẩn hóa. Nhưng nếu đặt toàn bộ Customer, Appointment, NotificationMessage, VendorResponse, BusinessRule và các enum vào một common module, mọi nhóm phải theo phiên bản mới cùng nhau.
+Shared libraries reduce duplication **when concepts are genuinely stable**, like numeric value types or standardized serialization helpers. Placing all Customer, Appointment, NotificationMessage, VendorResponse, BusinessRule classes, and enums into one common module forces every team onto lockstep version upgrades.
 
-**Lặp một lượng nhỏ cấu trúc đơn giản qua ranh giới** đôi khi rẻ hơn tạo shared semantic model dễ vỡ. Chọn dựa trên **chi phí thay đổi và khả năng tương thích**, không chỉ đếm dòng code trùng nhau.
+**Duplicating a small, simple structure across a boundary** is sometimes cheaper than a brittle shared semantic model. Choose based on **cost of change and compatibility**, not duplicated line counts alone.
 
-### 15.3. Đừng đổi hướng phụ thuộc chỉ để giấu vòng
+### 15.3. Do Not Invert Dependencies Merely to Hide a Cycle
 
-Nếu Booking và Notification đang gọi nhau vì quy trình nghiệp vụ chưa xác định ai chịu trách nhiệm, tạo thêm hai interface có thể làm **vòng import biến mất** nhưng **vòng runtime vẫn còn**. Cần trả lời:
+If Booking and Notification call each other because workflow ownership is unresolved, adding two interfaces might make the **import cycle vanish** while the **runtime cycle remains**. Answer:
 
-- Ai là chủ sở hữu trạng thái cuối cùng?
-- Đâu là hành động nghiệp vụ chủ đạo?
-- Thành phần nào chỉ phản ứng sau kết quả?
-- Điều gì được phép eventual, điều gì phải có nhất quán mạnh?
-- Khi một bước thất bại, ai quyết định retry, hủy bù hoặc đối soát?
+- Who owns the final state?
+- What is the primary business action?
+- Which component merely reacts to outcomes?
+- What may be eventual versus requiring strong consistency?
+- When a step fails, who decides retries, compensating cancellations, or reconciliation?
 
-Chỉ sau khi rõ luồng mới chọn interface, event hay transaction.
+Only after clarifying the flow should you choose interfaces, events, or transactions.
 
-## 16. Ra quyết định về ranh giới bằng ma trận đánh đổi
+## 16. Making Boundary Decisions Using a Trade-Off Matrix
 
-Không có thiết kế “ít phụ thuộc nhất” đúng cho mọi tình huống. Một số phụ thuộc trực tiếp là hợp lý nếu hai phần luôn đổi cùng nhau và cần transaction đơn giản. Một số ranh giới phải chịu chi phí phối hợp vì cần bảo mật hoặc tổ chức độc lập.
+No "least-coupled" design fits every situation. Direct coupling is sensible when two parts always change together and need simple transactions. Other boundaries justify coordination overhead for security or independent team lifecycles.
 
-| Phương án | Lợi ích | Chi phí/rủi ro | Khi nào đáng thử |
+| Option | Benefits | Costs/risks | When worth trying |
 | --- | --- | --- | --- |
-| **Giữ hai logic trong một mô đun cohesive** | Ít overhead, dễ giữ transaction, debug đơn giản. | Ranh giới có thể rộng nếu lý do đổi bắt đầu tách. | Khái niệm gắn chặt, thường thay cùng nhau. |
-| **Tách hai mô đun trong cùng ứng dụng** | API rõ, kiểm soát import, dễ refactor/tích hợp. | Cần quản lý giao tiếp và visibility. | Hai trách nhiệm có lý do đổi khác nhau. |
-| **Dùng port + adapter** | Che nhà cung cấp/chi tiết hạ tầng, test linh hoạt. | Tăng số type, mapping và trừu tượng. | Chi tiết biến động cao hoặc là boundary quan trọng. |
-| **Dùng event bất đồng bộ** | Giảm chờ đồng bộ, phân tách một số thời điểm xử lý. | Eventual consistency, retry, idempotency, quan sát khó hơn. | Consumer phản ứng sau sự thật nghiệp vụ, độ trễ chấp nhận được. |
-| **Tách thành service triển khai riêng** | Deploy/scale/vòng đời độc lập nếu thiết kế đúng. | Network, ops, dữ liệu và contract complexity. | Nhu cầu độc lập rõ, tổ chức đủ năng lực vận hành. |
-| **Gộp những mô đun bị gọi chéo liên tục** | Giảm chuỗi gọi, đơn giản hóa bất biến và ownership. | Có thể mất độc lập phát hành ở một số nơi. | Ranh giới hiện tại cắt ngang một trách nhiệm chung. |
+| **Keep two pieces in one cohesive module** | Low overhead, easy transactions, simple debugging. | Boundary may broaden if change drivers diverge later. | Closely tied concepts changing together. |
+| **Split two modules in the same app** | Clear APIs, controlled imports, easy refactoring/integration. | Requires managing communication and visibility. | Two responsibilities with distinct reasons to change. |
+| **Use port + adapter** | Hides providers/infra details, flexible testing. | Extra types, mapping, and abstraction. | High volatility or critical external boundary. |
+| **Use async events** | Reduces synchronous waiting, decouples execution timing. | Eventual consistency, retries, idempotency, harder tracing. | Consumers react after business facts; lag acceptable. |
+| **Split into independently deployed service** | Independent deploy/scale/lifecycle if designed well. | Network, ops, data, and contract complexity. | Clear independence need and strong ops readiness. |
+| **Merge overly chatty modules** | Shortens call chains, simplifies invariants and ownership. | May trade off partial release independence. | Current boundary slices across one shared responsibility. |
 
-### 16.1. Sáu câu hỏi trước khi tách
+### 16.1. Six Questions Before Splitting
 
-1. Hai phần có **thay đổi vì cùng một lý do** không?
-2. Có **bất biến nào buộc chúng phải nhất quán** tại một thời điểm không?
-3. Bên sử dụng có thực sự cần biết **chi tiết nội bộ** của bên cung cấp không?
-4. Mô đun sẽ có **hợp đồng đủ nhỏ và đủ rõ** sau khi tách chứ?
-5. Nếu tách, **số lần gọi, mapping, retry, vận hành và số nhóm phối hợp** tăng tới đâu?
-6. Có thể **thử một lát cắt** với test rồi đánh giá thực tế thay vì cam kết viết lại không?
+1. Do the two parts **change for the same reason**?
+2. Is there an **invariant forcing atomic consistency** at one point in time?
+3. Does the caller truly need to know the provider's **internal details**?
+4. Will the resulting module have a **small, clear contract**?
+5. If split, how much do **calls, mappings, retries, ops, and coordinating teams** grow?
+6. Can we **trial one slice** with tests and evaluate empirically instead of committing to a rewrite?
 
-### 16.2. Quy tắc thực dụng: hoãn trừu tượng nhưng không hoãn tính đúng
+### 16.2. Pragmatic Rule: Defer Abstraction, Never Defer Correctness
 
-Với một phần hệ thống chưa có nhu cầu tách rõ, giữ thiết kế đơn giản có thể hợp lý. Nhưng **không trì hoãn kiểm soát quyền truy cập, bất biến dữ liệu hoặc chuẩn chất lượng** chỉ vì “sau này mới cần kiến trúc”.
+When a part has no clear need to split, keeping the design simple makes sense. Yet **never defer access controls, data invariants, or quality standards** claiming "we'll add architecture later."
 
-Một chiến lược là **chừa đường thay đổi** ở boundary có rủi ro (ví dụ SDK đối tác) bằng adapter nhỏ, nhưng không dựng framework plugin tổng quát cho mười provider chưa từng tồn tại.
+A practical strategy is **leaving a seam** at risky boundaries (like partner SDKs) with a small adapter, without building a generic plugin framework for ten nonexistent providers.
 
-## 17. Bài tập tình huống và đáp án định hướng
+## 17. Case Studies and Guided Solutions
 
-### Tình huống A — Thay email buộc sửa Booking
+### Case A — Changing Email Forces Booking Edits
 
-Một nhóm muốn thêm ngôn ngữ tiếng Việt và tiếng Anh cho email xác nhận. Họ phải sửa BookingService vì BookingService đang tự ghép nội dung HTML, lưu SMTP settings và gọi API đặt lịch.
+A team wants to add Vietnamese and English confirmation emails. They have to edit `BookingService` because it constructs HTML, stores SMTP settings, and calls the booking API.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Những trách nhiệm nào đang trộn trong BookingService?
-2. Có thể tách hợp đồng giữa Booking và Notification ra sao?
-3. Cần kiểm thử gì để bảo đảm không gửi email “đã xác nhận” khi lịch Pending?
+1. Which responsibilities are mixed inside `BookingService`?
+2. How can the contract between Booking and Notification be separated?
+3. What tests guarantee no "confirmed" email sends while an appointment is Pending?
 
-**Hướng giải:** Booking sở hữu trạng thái lịch, Notification sở hữu rendering và gửi tin. Booking có thể công bố **BookingConfirmed** sau khi trạng thái đã commit; Notification xử lý template/ngôn ngữ và retry. Kiểm thử phải xác minh chỉ có thông báo đúng trạng thái, không dựa vào việc controller tự gắn email ngay khi người dùng nhấn nút.
+**Guidance:** Booking owns appointment state; Notification owns rendering and delivery. Booking can publish **BookingConfirmed** after state commits; Notification handles templates/languages and retries. Tests must verify notifications align with committed state rather than letting a controller fire emails on button click.
 
-### Tình huống B — Vòng phụ thuộc giữa ba mô đun
+### Case B — Circular Dependency Across Three Modules
 
-Dependency graph có đường:
+The dependency graph has:
 
 ~~~text
 booking -> notification
@@ -1009,196 +1009,196 @@ notification -> customer
 customer -> booking
 ~~~
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao vòng phụ thuộc gây khó khăn khi thay đổi?
-2. Nếu chỉ chuyển những lời gọi vào interface chung mà nghiệp vụ vẫn gọi vòng, đã giải quyết chưa?
-3. Mô đun nào nên sở hữu kết quả đặt lịch và Notification cần dữ kiện gì?
+1. Why do circular dependencies make changes harder?
+2. If calls move behind shared interfaces while business flow still loops, is the problem solved?
+3. Which module should own booking outcomes, and what facts does Notification need?
 
-**Hướng giải:** Vòng tĩnh và runtime cần được phân tích riêng. Booking phải sở hữu trạng thái lịch; Notification nhận kết quả đã xác nhận qua hợp đồng/sự kiện. Customer/Identity cung cấp thông tin nhận diện theo nhu cầu, tránh trả toàn bộ đối tượng nội bộ. Interface chỉ có ích khi thay **hướng phụ thuộc và trách nhiệm thật**, không che vòng nghiệp vụ.
+**Guidance:** Static and runtime cycles need separate analysis. Booking must own appointment state; Notification receives confirmed outcomes via contracts/events. Customer/Identity supplies identity facts as needed rather than returning full internal objects. Interfaces only help when altering **real dependency directions and responsibilities**, not masking business loops.
 
-### Tình huống C — Tách microservice để “đỡ phụ thuộc”
+### Case C — Splitting Microservices to "Reduce Coupling"
 
-Một ứng dụng đơn khối có hai mô đun Booking và Availability. Người quản lý muốn tách ngay thành hai microservices. Nhưng mỗi lần tạo lịch phải kiểm tra và giữ chỗ nhất quán, cùng một bảng và cần transaction. Đội chưa có distributed tracing hoặc quy trình rollout hợp đồng.
+A monolith has Booking and Availability modules. A manager wants to split them into two microservices immediately. However, creating an appointment requires atomic availability checks and slot holds on the same table within a transaction. The team lacks distributed tracing and contract rollout pipelines.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Tách dịch vụ lúc này sẽ thêm các loại coupling/rủi ro nào?
-2. Có thể cải tiến mô đun trong cùng ứng dụng trước không?
-3. Bằng chứng nào khiến việc tách triển khai độc lập trở nên đáng cân nhắc?
+1. What new coupling/risks does splitting services introduce now?
+2. Can modules improve inside the same application first?
+3. What evidence would justify independent deployment later?
 
-**Hướng giải:** Tách quá sớm có thể tạo phân tán transaction, lỗi mạng, chia quyền sở hữu dữ liệu khó và deploy phối hợp. Nên xác định nghiệp vụ/ownership và có test bảo vệ bất biến trong modular monolith trước. Khi có nhu cầu scale/vòng đời/phân quyền độc lập rõ và năng lực quan sát/contract, mới cân nhắc service riêng.
+**Guidance:** Splitting prematurely introduces distributed transactions, network failures, awkward data ownership splits, and lockstep deploys. Clarify domain ownership and invariant tests inside a modular monolith first. Revisit separate services when clear scaling/lifecycle/security independence and observability/contract readiness exist.
 
-### Tình huống D — Test hỏng hàng loạt sau refactor không đổi hành vi
+### Case D — Massive Test Breakage After a Behavior-Preserving Refactor
 
-Developers đổi tên private method trong BookingService để làm rõ trách nhiệm. Hai trăm unit tests hỏng vì mock trực tiếp private implementation và assert trình tự gọi các helper. Không có hành vi người dùng nào đổi.
+Developers rename a private method in `BookingService` for clarity. Two hundred unit tests fail because they mocked private helpers directly and asserted helper call order. No user behavior changed.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Bộ test đang phụ thuộc vào điều gì?
-2. Nên giữ test nào và viết lại test nào?
-3. Làm sao vẫn chứng minh việc đặt lịch chống trùng và kiểm thử cạnh tranh đúng?
+1. What were the tests coupled to?
+2. Which tests should stay and which should be rewritten?
+3. How do we still prove anti-overlap booking and concurrency correctness?
 
-**Hướng giải:** Test đã khóa vào chi tiết triển khai. Chuyển trọng tâm sang API/use case, quy tắc domain và hợp đồng observable, giữ unit test nội bộ cho thuật toán phức tạp khi có ích. Thêm integration tests cho transaction và concurrent booking; không đơn giản xóa hết test để build xanh.
+**Guidance:** Tests locked onto implementation details. Refocus tests on APIs/use cases, domain rules, and observable contracts, keeping internal unit tests only where complex algorithms benefit. Add integration tests for transactions and concurrent bookings; never simply delete failing tests to get a green build.
 
-### Tình huống E — Mã nhà cung cấp rò vào domain
+### Case E — Vendor Codes Leaking into the Domain
 
-Nhà cung cấp lịch trả các mã **E17, E23, E99**, và BookingPolicy dùng trực tiếp những mã này để quyết định trạng thái. Nhà cung cấp mới có mã lỗi khác, nhưng ý nghĩa nghiệp vụ giống nhau.
+A calendar vendor returns codes **E17, E23, E99**, and `BookingPolicy` checks them directly to decide status. A new vendor uses different codes with identical business meanings.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao đây là coupling theo hợp đồng/semantics?
-2. Tạo abstraction thế nào để không làm mất thông tin quan trọng?
-3. Những trường hợp nào cần kiểm thử với adapter thật?
+1. Why is this contract/semantic coupling?
+2. How should an abstraction avoid losing important details?
+3. Which cases require testing against a real adapter?
 
-**Hướng giải:** Chuyển mã lỗi vendor sang kết quả miền có nghĩa như Accepted, Rejected, Pending, Unknown qua adapter; giữ thông tin cần đối soát/log an toàn. Viết contract tests cho mapping, thử timeout/retry/idempotency với sandbox phù hợp và đo các tình huống chưa xác định. Đừng ánh xạ mọi lỗi thành “Rejected” vì như vậy có thể gây gửi lặp và tạo trùng.
+**Guidance:** Translate vendor error codes into meaningful domain outcomes like Accepted, Rejected, Pending, Unknown inside the adapter; preserve details safely for reconciliation/logging. Write mapping contract tests, test timeouts/retries/idempotency in an appropriate sandbox, and track unknown outcomes. Never map all errors to "Rejected," which triggers retries and duplicate bookings.
 
-### Tình huống F — Thêm chính sách hủy trước hai giờ
+### Case F — Adding a Two-Hour Cancellation Policy
 
-Yêu cầu mới: Khách được hủy lịch trước khi phiên bắt đầu ít nhất hai giờ; lịch chưa xác nhận có quy tắc khác. Hiện code kiểm tra điều kiện hủy ở UI và một cron job, còn Booking chỉ lưu trạng thái.
+New rule: customers can cancel at least two hours before session start; unconfirmed bookings follow different rules. Currently UI and a cron job enforce cancellation checks while Booking only saves state.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Nơi nào nên sở hữu quy tắc nghiệp vụ?
-2. Những mốc thời gian biên cần kiểm thử?
-3. Nếu UI mobile và web dùng chung API, thiết kế nào giảm nguy cơ hai nơi xử lý khác nhau?
+1. Where should the business rule live?
+2. Which boundary timestamps need testing?
+3. If mobile and web UIs share an API, what design keeps them from diverging?
 
-**Hướng giải:** Đưa chính sách vào domain/module có thẩm quyền, công bố hành vi kiểm tra/hủy rõ cho các entry point. Test 119/120/121 phút, quyền, múi giờ, trạng thái Pending và điều kiện cạnh tranh. UI có thể hiển thị thông tin hướng dẫn, nhưng server phải tự bảo vệ quy tắc.
+**Guidance:** Move the policy into the authoritative domain/module and expose clear check/cancel behavior to entry points. Test 119/120/121 minutes, permissions, timezones, Pending states, and concurrent races. UI may display helpful guidance, yet the server must enforce the rule itself.
 
-### Tình huống G — Một shared library đổi kéo theo cả tổ chức
+### Case G — One Shared Library Change Ripples Across the Organization
 
-Tất cả sản phẩm cùng dùng module **shared-model**, chứa hàng trăm DTO và enum. Thêm một trạng thái Appointment khiến hơn mười nhóm phải cập nhật dependency, chạy build và đôi khi thay cách parse dù không dùng Booking.
+All products share a **shared-model** module containing hundreds of DTOs and enums. Adding one Appointment status forces over ten teams to bump dependencies, rebuild, and sometimes adjust parsers despite not using Booking.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Những coupling nào đang xảy ra?
-2. Có nên đưa tất cả DTO sang một service chung không?
-3. Làm sao chia hợp đồng theo consumer và chuyển đổi tăng dần?
+1. Which types of coupling are occurring?
+2. Should all DTOs move into a shared service instead?
+3. How should contracts be split by consumer and transitioned incrementally?
 
-**Hướng giải:** Shared model quá rộng gây coupling build, semantics và phát hành. Phân tách hợp đồng có sở hữu rõ, chỉ công bố kiểu cần thiết; dùng version/adapter và hỗ trợ tương thích khi chuyển consumer. Đổi tất cả sang một shared service có thể chỉ chuyển coupling sang runtime, không giải quyết gốc rễ.
+**Guidance:** Overbroad shared models cause build, semantic, and release coupling. Separate contracts with clear ownership exposing only needed types; use versioning/adapters and compatibility windows while migrating consumers. Moving everything to one shared service merely shifts coupling to runtime without fixing root causes.
 
-### Bài tập tính độ lan truyền và chi phí phối hợp
+### Propagation and Coordination Cost Exercise
 
-Một thay đổi **đổi nhà cung cấp SMS** trong hệ thống cũ buộc sửa **6 mô đun**, cần review của **4 đội** và mất **8 ngày làm việc** từ bắt đầu đến kiểm chứng. Sau khi tạo boundary Notification, một lần đổi provider tương đương yêu cầu sửa **2 mô đun**, có **2 đội** tham gia và mất **4 ngày**.
+Changing **SMS providers** in the legacy system required editing **6 modules**, reviews from **4 teams**, and **8 working days** from start to verification. After introducing a Notification boundary, an equivalent provider swap required editing **2 modules**, **2 teams**, and **4 days**.
 
-1. Số mô đun bị ảnh hưởng giảm bao nhiêu phần trăm?
-2. Thời gian thay đổi giảm bao nhiêu phần trăm?
-3. Vì sao không thể khẳng định chính boundary mới gây ra toàn bộ mức cải thiện?
-4. Cần đối chiếu những tín hiệu chất lượng và kết quả nào?
+1. By what percentage did affected modules decrease?
+2. By what percentage did change duration decrease?
+3. Why can we not claim the new boundary alone caused 100% of the improvement?
+4. Which quality and outcome signals should be cross-checked?
 
-**Đáp án tham khảo:** (1) \((6-2)/6\times100\%\approx66{,}7\%\); (2) \((8-4)/8\times100\%=50\%\); (3) loại thay đổi, năng lực, độ phức tạp, môi trường và đối tác có thể khác; (4) contract tests, lỗi thông báo, tỷ lệ giao đúng, dữ liệu riêng tư, thời gian phục hồi và kết quả người dùng.
+**Reference answers:** (1) \((6-2)/6\times100\%\approx66{,}7\%\); (2) \((8-4)/8\times100\%=50\%\); (3) change type, team skill, complexity, environment, and vendor differences may vary; (4) contract tests, notification failures, delivery accuracy, data privacy, recovery time, and user outcomes.
 
-## 18. Workshop: phân rã mô đun từ một user story
+## 18. Workshop: Decomposing Modules from a User Story
 
-### 18.1. Đề bài
+### 18.1. Prompt
 
-Một nhóm năm Developers và Product Owner đang xây hệ thống đặt lịch. Ban đầu:
+A team of five Developers and a Product Owner are building a booking system. Currently:
 
-- **BookingService** xử lý đặt lịch, hủy, tạo email và gọi SDK đối tác.
-- **CalendarUtil** chứa cả tính giờ trống và chuyển đổi múi giờ.
-- **NotificationService** đọc và ghi trực tiếp bảng Appointment.
-- Controller gọi database để xem còn giờ, rồi gọi BookingService ghi lịch.
-- Một class owner duy nhất được quyền sửa BookingService.
+- **BookingService** handles bookings, cancellations, HTML email creation, and partner SDK calls.
+- **CalendarUtil** holds both slot availability calculations and timezone conversions.
+- **NotificationService** directly reads and writes the Appointment table.
+- The controller queries the database for open slots, then calls `BookingService` to save.
+- One single class owner is permitted to edit `BookingService`.
 
-Yêu cầu mới:
+New requirement:
 
-> “Khách có thể đổi lịch trước giờ bắt đầu ít nhất hai giờ, trong khi yêu cầu gửi lặp và API đối tác timeout không được tạo lịch trùng.”
+> "Customers can reschedule at least two hours before start time, while duplicate requests and partner API timeouts must not create duplicate bookings."
 
-### 18.2. Các bước thực hành 60–75 phút
+### 18.2. 60–75 Minute Practice Steps
 
-| Thời lượng gợi ý | Công việc nhóm | Đầu ra |
+| Suggested time | Team activity | Output |
 | --- | --- | --- |
-| 0–10 phút | Viết kết quả người dùng, quy tắc và các tình huống chưa rõ. | Một mục tiêu và bảng giả định/bất biến. |
-| 10–25 phút | Vẽ sơ đồ phụ thuộc code, runtime và dữ liệu hiện tại. | Dependency map, các vòng và chỗ rò chi tiết. |
-| 25–40 phút | Đề xuất ranh giới dựa trên trách nhiệm và lý do thay đổi. | Bảng các mô đun, dữ liệu sở hữu, API công khai. |
-| 40–50 phút | Chọn một port/adapter và diễn giải kết quả khi timeout. | Hợp đồng đầu vào/đầu ra, lỗi và trạng thái chưa xác định. |
-| 50–60 phút | Thiết kế test bảo vệ hành vi, bản đồ impact và bước refactor đầu. | Test cases, một lát cắt có thể làm an toàn. |
-| 60–75 phút (nếu có) | Thử thay đổi giả định và phản biện mô hình. | Quyết định giữ/sửa ranh giới và phép đo. |
+| 0–10 min | Write user outcomes, rules, and unclear cases. | Clear goal and assumptions/invariants list. |
+| 10–25 min | Map current code, runtime, and data dependencies. | Dependency map, cycles, and leaked details. |
+| 25–40 min | Propose boundaries by responsibility and reason to change. | Module table, owned data, public APIs. |
+| 40–50 min | Design one port/adapter and define timeout outcomes. | Input/output contracts, errors, and unknown states. |
+| 50–60 min | Design protective tests, impact map, and first refactor step. | Test cases and a safe actionable slice. |
+| 60–75 min (optional) | Stress-test assumptions and critique the model. | Decisions to keep/revise boundaries and metrics. |
 
-### 18.3. Mẫu quyết định kỹ thuật
+### 18.3. Technical Decision Sheet
 
-| Hạng mục | Ghi chép của nhóm |
+| Item | Team notes |
 | --- | --- |
-| Người dùng cần kết quả nào? | ... |
-| Bất biến nghiệp vụ phải bảo vệ? | ... |
-| Những thay đổi dự kiến và lý do thay đổi? | ... |
-| Các mô đun hiện tại và phụ thuộc sai? | ... |
-| Các mô đun đề xuất và owner? | ... |
-| API/port công khai, input/output và lỗi? | ... |
-| Ai được đọc/ghi dữ liệu nào? | ... |
-| Đồng bộ hay bất đồng bộ, vì sao? | ... |
-| Những test behavior/contract/integration cần bổ sung? | ... |
-| Chi phí/mối nguy mới do tách mô đun? | ... |
-| Bước refactor có thể đảo ngược trước? | ... |
-| Tín hiệu nào chứng minh impact giảm? | ... |
+| Which user outcome is required? | ... |
+| Which business invariants must be protected? | ... |
+| Expected changes and reasons to change? | ... |
+| Current modules and bad dependencies? | ... |
+| Proposed modules and owners? | ... |
+| Public APIs/ports, inputs/outputs, and errors? | ... |
+| Who may read/write which data? | ... |
+| Synchronous or asynchronous, and why? | ... |
+| Which behavior/contract/integration tests are needed? | ... |
+| New costs/hazards introduced by splitting modules? | ... |
+| First reversible refactoring step? | ... |
+| Signals proving reduced impact? | ... |
 
-### 18.4. Một phương án tham khảo
+### 18.4. One Reference Solution
 
-1. **Booking** sở hữu Appointment, quyền và quy tắc đổi lịch, transaction chống trùng.
-2. **Availability** cung cấp truy vấn giờ hợp lệ; ranh giới cần làm rõ khi nào việc kiểm tra khả dụng là thông tin tham khảo và khi nào phải giữ chỗ nguyên tử.
-3. **Partner Integration** dịch SDK đối tác sang ReservationGateway, bao gồm Accepted/Pending/Rejected/Unknown.
-4. **Notification** nhận yêu cầu gửi dựa trên kết quả đã commit, không sửa bảng Booking.
-5. **UI** chỉ dùng API đặt/đổi lịch với lỗi có nghĩa, không tự quyết định tính hợp lệ cuối cùng.
-6. **Tests** bảo vệ quyền, mốc giờ, retry, concurrent requests và timeout; architecture checks ngăn SDK lan ngược vào domain.
+1. **Booking** owns Appointment, permissions, reschedule policy, and anti-overlap transactions.
+2. **Availability** exposes valid slot queries; boundaries clarify when checks are advisory versus requiring atomic holds.
+3. **Partner Integration** translates vendor SDKs into `ReservationGateway`, covering Accepted/Pending/Rejected/Unknown.
+4. **Notification** receives send triggers from committed outcomes without editing Booking tables.
+5. **UI** uses booking/reschedule APIs with meaningful errors rather than deciding final validity itself.
+6. **Tests** protect permissions, time boundaries, retries, concurrency, and timeouts; architecture checks block SDKs from entering domain packages.
 
-Trước khi triển khai tách service, nhóm có thể làm các ranh giới trên trong cùng một ứng dụng, kiểm tra độ phức tạp và chi phí. **Đáp án khác có thể đúng** nếu giải thích được bất biến, trách nhiệm, hợp đồng và đánh đổi.
+Before deploying separate services, the team can implement these boundaries inside one application and evaluate complexity and cost. **Other answers can be valid** if invariants, responsibilities, contracts, and trade-offs are well justified.
 
-## 19. Checklist cho một thay đổi có kiểm soát
+## 19. Checklist for Controlled Change
 
-### Khi xác định ranh giới
+### When Defining Boundaries
 
-- [ ] Đã biết **người dùng/miền** cần kết quả gì và quy tắc nào phải luôn đúng.
-- [ ] Các mô đun được nhóm theo trách nhiệm và lý do thay đổi, không chỉ theo tầng kỹ thuật.
-- [ ] Có người chịu trách nhiệm làm rõ nghĩa của mỗi hợp đồng và dữ liệu.
-- [ ] Phụ thuộc tĩnh, runtime, dữ liệu và triển khai quan trọng đã được xem xét.
-- [ ] Không có vòng phụ thuộc không chủ đích; các trường hợp phải giữ vòng được hiểu và quản lý.
-- [ ] Quyết định trừu tượng hóa có lý do cụ thể, không tạo interface chỉ để tăng số interface.
-- [ ] Đã cân nhắc modular monolith trước khi chấp nhận chi phí phân tán.
+- [ ] We know which **user/domain** outcomes are needed and which rules must always hold.
+- [ ] Modules are grouped by responsibility and reason to change, not only technical layers.
+- [ ] Someone owns clarifying the semantics of each contract and dataset.
+- [ ] Key static, runtime, data, and deployment dependencies have been examined.
+- [ ] No unintended circular dependencies exist; unavoidable loops are understood and managed.
+- [ ] Abstraction decisions have concrete rationale rather than padding interface counts.
+- [ ] Modular monolith was weighed before accepting distributed system costs.
 
-### Khi thiết kế và thực hiện
+### When Designing and Implementing
 
-- [ ] Hợp đồng ghi rõ hành vi, kết quả, trường hợp lỗi, quyền và trạng thái chưa xác định.
-- [ ] Domain không nhập trực tiếp payload và kiểu của các SDK bên ngoài nếu không cần thiết.
-- [ ] Các bất biến quan trọng được bảo vệ ở nơi có thẩm quyền, không chỉ ở UI.
-- [ ] Dữ liệu nội bộ không bị mô đun khác sửa tùy tiện.
-- [ ] Nếu dùng event, có chính sách giao lại, idempotency, đối soát, quyền và quan sát.
-- [ ] Có test bảo vệ hành vi trước khi refactor, test hợp đồng và integration tại ranh giới.
-- [ ] Thay đổi được chia nhỏ, có kế hoạch chuyển consumer/schema và rollback phù hợp.
-- [ ] Không hạ chuẩn chất lượng để làm tiến độ hoặc sơ đồ trông đẹp hơn.
+- [ ] Contracts state behavior, outcomes, error cases, permissions, and unknown states.
+- [ ] Domain avoids importing external SDK payloads and types unnecessarily.
+- [ ] Key invariants are enforced authoritatively, not only in the UI.
+- [ ] Internal data cannot be mutated arbitrarily by other modules.
+- [ ] If using events, redelivery, idempotency, reconciliation, permissions, and monitoring policies exist.
+- [ ] Behavior-protecting tests exist before refactoring, alongside contract and integration tests at boundaries.
+- [ ] Changes are sliced small with consumer/schema transition and rollback plans.
+- [ ] Quality bars are never lowered to make schedules or diagrams look good.
 
-### Khi kiểm chứng giá trị
+### When Validating Value
 
-- [ ] Một thay đổi thường gặp có cần ít mô đun/đội phối hợp hơn không?
-- [ ] Tác động còn lại có giải thích được bằng lý do nghiệp vụ không?
-- [ ] Thời gian từ yêu cầu tới Increment/phát hành an toàn có được cải thiện?
-- [ ] Lỗi hồi quy, lỗi dữ liệu, rủi ro bảo mật và chi phí vận hành có được theo dõi?
-- [ ] Developers có dễ hiểu nơi cần thay đổi và khả năng kiểm thử hơn không?
-- [ ] Những quy tắc kiến trúc cần thiết đã được kiểm tra tự động trong CI?
-- [ ] Nhóm có thể thay đổi ranh giới khi học thêm, thay vì xem sơ đồ ban đầu là bất biến?
+- [ ] Do typical changes require fewer coordinating modules/teams?
+- [ ] Is remaining impact explainable by business reasons?
+- [ ] Has time from request to safe Increment/release improved?
+- [ ] Are regressions, data defects, security risks, and ops costs monitored?
+- [ ] Can Developers locate edit points and test more easily?
+- [ ] Are key architectural rules checked automatically in CI?
+- [ ] Can the team revise boundaries as understanding grows instead of treating initial diagrams as immutable?
 
-## 20. Ghi nhớ cốt lõi
+## 20. Core Takeaways
 
-**Thiết kế mô đun để giảm phụ thuộc** không có nghĩa chia phần mềm thành nhiều mảnh nhất có thể. Nó có nghĩa **đặt đúng trách nhiệm đúng chỗ, bảo vệ chi tiết dễ thay đổi sau hợp đồng rõ và kiểm soát những chỗ các phần cần phối hợp**.
+**Modular design to reduce dependencies** does not mean splitting software into as many tiny pieces as possible. It means **putting the right responsibilities in the right places, shielding volatile details behind clear contracts, and controlling where parts must collaborate**.
 
-Nhớ năm câu hỏi:
+Remember five questions:
 
-1. **Mô đun này chịu trách nhiệm về điều gì?** Các thành phần bên trong có cùng lý do thay đổi không?
-2. **Nó phụ thuộc vào điều gì?** Phụ thuộc vào ngữ nghĩa cần thiết hay chi tiết công nghệ dễ đổi?
-3. **Nó sở hữu trạng thái và bất biến nào?** Có mô đun khác được phép sửa trực tiếp không?
-4. **Nếu thay một quy tắc, ảnh hưởng sẽ lan tới đâu?** Có cách nào tách tác động tình cờ mà vẫn giữ tương tác nghiệp vụ cần thiết?
-5. **Làm sao chứng minh thiết kế mới tốt hơn?** Kiểm thử hành vi, contract, integration, dữ liệu flow, lỗi và outcome thay vì đếm package/interface.
+1. **What is this module responsible for?** Do its internals share the same reason to change?
+2. **What does it depend on?** Essential domain semantics or volatile technology details?
+3. **Which state and invariants does it own?** Can other modules mutate them directly?
+4. **If one rule changes, how far does impact spread?** Can accidental propagation be separated while preserving needed business interactions?
+5. **How do we prove the new design is better?** Behavioral, contract, and integration tests, flow data, defect rates, and outcomes—rather than counting packages or interfaces.
 
-**Thiết kế tiến hóa** là lặp lại vòng **hiểu nhu cầu → xác định ranh giới → giao lát cắt nhỏ → kiểm chứng → refactor khi có bằng chứng**. Các mô đun có tính gắn kết cao, hợp đồng có nghĩa, phụ thuộc đúng hướng và lưới kiểm thử vững sẽ giúp nhóm đón nhận yêu cầu mới **mà không phải sửa dây chuyền hoặc đánh cược chất lượng**.
+**Evolutionary design** repeats the cycle **understand needs → set boundaries → ship small slices → verify → refactor with evidence**. High-cohesion modules, meaningful contracts, sound dependency directions, and sturdy test nets let teams welcome new requirements **without cascading edits or gambling with quality**.
 
-Scrum giúp đặt **mục tiêu và nhịp kiểm tra–thích ứng**; Kanban giúp nhìn **điểm chặn, WIP và thời gian tới giá trị**; XP giúp **test, tích hợp và refactor an toàn**. Thiết kế mô đun tạo nền để cả ba cách tiếp cận ấy có thể giao phần mềm tăng dần, học từ người dùng và cải tiến liên tục.
+Scrum sets **goals and inspect-and-adapt cadence**; Kanban exposes **bottlenecks, WIP, and time to value**; XP provides **safe testing, integration, and refactoring**. Modular design lays the groundwork for all three approaches to deliver software incrementally, learn from users, and continuously improve.
 
-### Tài liệu tham khảo để tìm hiểu sâu
+### Further Reading
 
-- David L. Parnas (1972), *On the Criteria To Be Used in Decomposing Systems into Modules* — nguyên tắc mô đun hóa dựa trên việc che giấu những quyết định thiết kế có khả năng thay đổi.
-- Robert C. Martin, *Clean Architecture* (2017) — hướng phụ thuộc, ranh giới và nguyên tắc phân tách chính sách với chi tiết.
-- Martin Fowler, *Refactoring: Improving the Design of Existing Code*, 2nd edition (2018) — thay đổi cấu trúc theo các bước nhỏ với kiểm thử bảo vệ.
-- Eric Evans, *Domain-Driven Design: Tackling Complexity in the Heart of Software* (2003) — mô hình miền, ngôn ngữ chung và ranh giới ngữ nghĩa.
-- Neal Ford, Rebecca Parsons và Patrick Kua, *Building Evolutionary Architectures* — architecture fitness functions và phương pháp phát triển kiến trúc thích ứng.
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Increment, Definition of Done, Sprint Goal và kiểm tra–thích ứng trong Scrum.
-- [The Kanban Guide](https://kanbanguides.org/) — Definition of Workflow, WIP, cycle time, throughput và work item age.
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [12 nguyên tắc](https://agilemanifesto.org/principles.html) — phần mềm hoạt động, chất lượng kỹ thuật, tính đơn giản và thay đổi dựa trên phản hồi.
+- David L. Parnas (1972), *On the Criteria To Be Used in Decomposing Systems into Modules* — modularization based on hiding design decisions likely to change.
+- Robert C. Martin, *Clean Architecture* (2017) — dependency direction, boundaries, and separating policy from details.
+- Martin Fowler, *Refactoring: Improving the Design of Existing Code*, 2nd edition (2018) — small structural changes protected by tests.
+- Eric Evans, *Domain-Driven Design: Tackling Complexity in the Heart of Software* (2003) — domain modeling, ubiquitous language, and semantic boundaries.
+- Neal Ford, Rebecca Parsons, and Patrick Kua, *Building Evolutionary Architectures* — architecture fitness functions and adaptive architecture methods.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Increment, Definition of Done, Sprint Goal, and empiricism in Scrum.
+- [The Kanban Guide](https://kanbanguides.org/) — Definition of Workflow, WIP, cycle time, throughput, and work item age.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [12 Principles](https://agilemanifesto.org/principles.html) — working software, technical excellence, simplicity, and responding to change.

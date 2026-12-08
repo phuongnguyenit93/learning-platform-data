@@ -1,254 +1,254 @@
-# Ẩn dụ hệ thống và ngôn ngữ chung để định hướng thiết kế
+# System Metaphor and Shared Language to Guide Design
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích **System Metaphor (ẩn dụ hệ thống)** trong Extreme Programming (XP): một câu chuyện/so sánh dễ hiểu giúp cả đội hình dung cách hệ thống hoạt động và trao đổi về thiết kế.
-- Phân biệt **ẩn dụ, mô hình miền nghiệp vụ, ngôn ngữ chung, sơ đồ kiến trúc và quy tắc nghiệp vụ**; biết ẩn dụ hỗ trợ tư duy nhưng không thay thế kiểm chứng.
-- Cùng người làm sản phẩm, Developers, kiểm thử và vận hành thống nhất thuật ngữ cho một hành trình người dùng, từ user story tới mã nguồn và kiểm thử.
-- Sử dụng ẩn dụ để gợi ý **ranh giới trách nhiệm, cách đặt tên, nơi đặt hành vi và hướng chia nhỏ thay đổi**, mà không cưỡng ép mọi lớp phần mềm thành đồ vật trong phép so sánh.
-- Thực hành qua ví dụ **nền tảng học trực tuyến**: xây ngôn ngữ chung về khóa học, ghi danh, bài học, tiến độ và quyền truy cập.
-- Nhận diện khi một ẩn dụ trở nên gây hiểu nhầm, biết sửa hoặc bỏ nó bằng **phản hồi, kiểm thử và refactoring**.
-- Kết nối kỹ thuật này với các thực hành XP như **simple design, pair programming, collective ownership, TDD, continuous integration**, đồng thời vận dụng trong Scrum/Kanban khi phù hợp.
+- Explain **System Metaphor** in Extreme Programming (XP): an understandable story or comparison that helps the entire team visualize how the system works and discuss design.
+- Distinguish **metaphor, domain model, shared language, architecture diagrams, and business rules**; understand that metaphor supports thinking without replacing verification.
+- Align product specialists, Developers, testers, and operations on terminology across a user journey, from user story to source code and tests.
+- Use metaphor to suggest **responsibility boundaries, naming, where behavior lives, and how to slice changes**, without forcing every software class to mimic physical objects in the comparison.
+- Practice via an **online learning platform** example: building a shared language around courses, enrollments, lessons, progress, and access control.
+- Spot when a metaphor becomes misleading and know how to revise or discard it using **feedback, tests, and refactoring**.
+- Connect this technique with XP practices such as **simple design, pair programming, collective ownership, TDD, and continuous integration**, while applying it in Scrum/Kanban when fitting.
 
-## 1. Một nhóm có thể viết đúng mã nhưng hiểu sai cùng một từ
+## 1. A Team Can Write Clean Code Yet Misunderstand the Same Word
 
-Giả sử đội phát triển nền tảng học Java có ba cách nói:
+Suppose a team building a Java learning platform speaks in three ways:
 
-- Product Owner: “Khi học viên **hoàn thành bài**, hãy mở bài tiếp theo.”
-- Developer: “Hoàn thành bài nghĩa là đã **xem hết video**.”
-- Người kiểm thử: “Tôi tưởng phải **đạt câu hỏi kiểm tra cuối bài**.”
-- Người thiết kế trải nghiệm: “Tôi chỉ định đánh dấu bài **đã xem**, chưa gọi là hoàn thành.”
+- Product Owner: "Once a learner **completes a lesson**, unlock the next lesson."
+- Developer: "Completing a lesson means they **watched the full video**."
+- Tester: "I thought they had to **pass the end-of-lesson quiz**."
+- UX Designer: "I only meant marking the lesson **viewed**, not completed."
 
-Mỗi người dùng cùng một cụm từ nhưng nghĩ đến **một trạng thái khác nhau**. Nếu đội đi thẳng vào lập trình, họ có thể tạo API, giao diện và kiểm thử theo ba quy tắc không tương thích.
+Everyone uses the exact same phrase while picturing **different states**. If the team jumps straight to coding, they may build APIs, UIs, and tests around three incompatible rules.
 
-Đó là một trong những vấn đề mà XP muốn giảm bằng **trao đổi trực tiếp, phản hồi nhanh và một cách kể chung về hệ thống**.
+That is one problem XP targets through **direct dialogue, fast feedback, and a shared story about the system**.
 
-Một ẩn dụ đơn giản cho trải nghiệm học tập có thể là:
+A simple metaphor for the learning experience might be:
 
-> “Người học đi qua một **lộ trình** gồm những **chặng học tập**. Hệ thống ghi nhớ người học đang ở đâu và điều kiện để họ đi tiếp.”
+> "Learners travel along a **learning path** made of **learning stages**. The system remembers where the learner is and what conditions let them move forward."
 
-Câu chuyện này giúp mọi người hỏi cùng một loại câu hỏi:
+This story gets everyone asking the same kinds of questions:
 
-- “Một **chặng** tương ứng với bài học hay cả chương?”
-- “Lộ trình này có bắt buộc đi theo thứ tự không?”
-- “Đã **đi qua** chặng nghĩa là xem nội dung, làm bài hay đạt điểm?”
-- “Một người đang ở hai lộ trình thì tiến độ được lưu ra sao?”
-- “Ghi danh có giống một tấm vé để **truy cập** hay không, và vé có thể hết hiệu lực không?”
+- "Does one **stage** map to a lesson or an entire chapter?"
+- "Must this path be followed strictly in order?"
+- "Does **passing** a stage mean viewing content, doing exercises, or earning a score?"
+- "If someone is on two paths, how is progress stored?"
+- "Is enrollment like a pass granting **access**, and can that pass expire?"
 
-**Ẩn dụ tốt mở ra các câu hỏi đúng**. Nó chưa tự trả lời những câu hỏi đó. Nhóm vẫn phải thống nhất **quy tắc nghiệp vụ cụ thể** và kiểm chứng bằng ví dụ.
+**A good metaphor opens the right questions.** It does not answer them automatically. The team still must agree on **concrete business rules** and verify them with examples.
 
-Điểm quan trọng: XP không dùng ẩn dụ để biến lập trình thành thơ văn. Mục tiêu là **giảm khoảng cách hiểu biết giữa người nói về nhu cầu và người hiện thực phần mềm**, tạo một hướng thiết kế đủ rõ để mọi người cùng cải tiến.
+Key point: XP does not use metaphors to turn programming into poetry. The goal is **shrinking the comprehension gap between people describing needs and people building software**, creating a clear enough design direction for everyone to improve together.
 
-## 2. System Metaphor là gì trong XP?
+## 2. What Is System Metaphor in XP?
 
-Trong cách trình bày XP kinh điển, **System Metaphor** là một thực hành giúp tạo **câu chuyện đơn giản mà cả nhóm có thể kể** về việc hệ thống vận hành. Câu chuyện này định hướng khái niệm, cách gọi tên và sự hình dung chung về trách nhiệm của những phần quan trọng trong hệ thống.
+In classic XP accounts, **System Metaphor** is a practice that creates a **simple story the whole team can tell** about how the system operates. That story guides concepts, naming, and shared intuition about where major responsibilities sit.
 
-Một ẩn dụ có thể mượn hình ảnh quen thuộc như **thư viện, dòng chảy, dây chuyền, hành trình, trạm trung chuyển**. Nó cũng có thể là **một mô tả miền nghiệp vụ trực tiếp**, không nhất thiết là so sánh văn chương.
+A metaphor can borrow familiar imagery like a **library, stream, assembly line, journey, or transit hub**. It can also be a **direct domain description**, not necessarily a literary analogy.
 
-Ví dụ:
+Examples:
 
-- “Hệ thống quản lý học tập giống **thư viện cho mượn quyền truy cập**”: giúp nghĩ về danh mục, người được phép xem và hạn sử dụng.
-- “Người học đi theo một **lộ trình**”: giúp nghĩ về bài học, tiến độ và điều kiện chuyển bước.
-- “Yêu cầu hỗ trợ đi qua một **dòng công việc**”: giúp nghĩ về trạng thái, hàng đợi, người xử lý và điểm hoàn thành.
+- "A learning management system works like a **library lending access passes**": prompts thinking about catalogs, authorized viewers, and expiration.
+- "Learners follow a **learning path**": prompts thinking about lessons, progress, and step transitions.
+- "Support requests move along a **workflow stream**": prompts thinking about statuses, queues, handlers, and completion points.
 
-Mỗi hình ảnh chỉ có ích ở **một số khía cạnh**. “Thư viện” có thể gợi nhầm rằng mọi quyền truy cập đều hết hạn; “lộ trình” có thể khiến người nghe tưởng mọi khóa học bắt buộc học tuần tự. Các giả định này phải được **hỏi lại, không tự đưa vào code**.
+Each image helps only in **certain aspects**. "Library" might falsely suggest every access expires; "path" might mislead listeners into thinking every course enforces sequential locking. Those assumptions must be **questioned, never coded blindly**.
 
-### 2.1. Một ẩn dụ hệ thống hữu ích thường có đặc điểm gì?
+### 2.1. What Makes a System Metaphor Useful?
 
-1. **Ngắn, dễ kể lại:** người hiểu nghiệp vụ lẫn người viết mã có thể giải thích nó bằng một vài câu.
-2. **Gắn với hành vi quan trọng:** giúp người nghe liên hệ tới những việc hệ thống thật sự làm.
-3. **Gợi ý trách nhiệm và tên gọi:** hỗ trợ hình dung đâu là khái niệm chính và nơi đặt hành vi.
-4. **Đủ nhất quán:** không dùng cùng một từ cho hai quy tắc khác nhau mà không phân biệt.
-5. **Có giới hạn rõ:** nói được chỗ phép so sánh **không còn đúng**.
-6. **Dễ điều chỉnh:** khi người dùng hoặc phần mềm cho thấy cách hiểu sai, nhóm sẵn sàng sửa tên, đổi mô hình hoặc bỏ ẩn dụ.
-7. **Không chiếm chỗ của bằng chứng:** cần user story, ví dụ, kiểm thử và phản hồi để xác nhận.
+1. **Short, easy to retell:** both domain experts and coders can explain it in a few sentences.
+2. **Tied to key behaviors:** helps listeners connect to what the system genuinely does.
+3. **Suggests responsibilities and names:** helps picture core concepts and where behavior belongs.
+4. **Sufficiently consistent:** avoids using one word for two distinct rules without differentiation.
+5. **Clear boundaries:** states explicitly where the comparison **breaks down**.
+6. **Easy to adjust:** when users or software expose misunderstandings, the team readily renames, revises models, or drops the metaphor.
+7. **Never replaces evidence:** still requires user stories, examples, tests, and feedback to confirm.
 
-Một ẩn dụ có thể rất dễ nhớ nhưng **không giúp ra quyết định thiết kế nào**. Khi đó nó chưa có nhiều giá trị thực hành.
+A metaphor can be memorable yet **offer zero design guidance**. In that case it carries little practical value.
 
-### 2.2. Ẩn dụ hệ thống không phải bản thiết kế cố định
+### 2.2. System Metaphor Is Not a Fixed Blueprint
 
-Ẩn dụ **không quy định** ngôn ngữ lập trình, cơ sở dữ liệu, số microservice, framework hay cấu trúc mọi package. Ví dụ nói “lộ trình học” không có nghĩa phải xây lớp `Train`, `Station`, `Ticket`, `Conductor` trong hệ thống học tập.
+A metaphor **does not dictate** programming language, database, microservice count, framework, or package layout. Saying "learning journey" does not mean creating `Train`, `Station`, `Ticket`, and `Conductor` classes in a learning platform.
 
-Nó định hướng câu hỏi và ngôn ngữ; **thiết kế cụ thể** phải dựa trên nhu cầu, dữ liệu, tương tác, chất lượng và phản hồi kỹ thuật.
+It guides questions and vocabulary; **concrete design** must rest on needs, data, interactions, quality, and technical feedback.
 
-Một cách nhớ:
+A helpful reminder:
 
-> **Ẩn dụ giúp đội nhìn cùng một bức tranh; mô hình và mã nguồn phải mô tả chính xác thế giới sản phẩm.**
+> **A metaphor helps the team picture the same landscape; models and source code must accurately describe the real product domain.**
 
-## 3. Phân biệt ẩn dụ, ngôn ngữ chung và mô hình nghiệp vụ
+## 3. Distinguishing Metaphor, Shared Language, and Domain Model
 
-Các khái niệm liên quan nhưng không đồng nhất:
+These concepts relate closely yet are not identical:
 
-| Khái niệm | Mục đích | Ví dụ trong nền tảng học |
-| --- | --- | --- |
-| **System Metaphor** | Câu chuyện/hình ảnh giúp hình dung hệ thống, giao tiếp và gợi hướng thiết kế. | “Người học đi trên lộ trình và hệ thống nhớ chặng đã đi.” |
-| **Ngôn ngữ chung (shared language)** | Bộ thuật ngữ có nghĩa thống nhất khi mọi người trao đổi. | “Ghi danh”, “quyền truy cập”, “bài đã bắt đầu”, “bài đã hoàn thành”. |
-| **Mô hình miền (domain model)** | Biểu diễn các khái niệm, trạng thái, quan hệ và quy tắc thực của nghiệp vụ. | `Enrollment`, `Course`, `LessonProgress`, quy tắc xác định trạng thái hoàn thành. |
-| **User story và acceptance criteria** | Nêu ai cần kết quả gì, với những hành vi có thể kiểm chứng. | Học viên đang học dở mở đúng bài gần nhất theo quy tắc đã chốt. |
-| **Kiến trúc phần mềm** | Tổ chức các thành phần kỹ thuật, dữ liệu và giao tiếp để đáp ứng yêu cầu chất lượng. | Dịch vụ ghi danh, lưu tiến độ, kiểm soát quyền, giao diện học tập. |
-| **Thiết kế và mã nguồn** | Hiện thực hóa hành vi, ràng buộc và tương tác trong phần mềm. | Mã xử lý `EnrollmentStatus.ACTIVE`, kiểm thử quyền truy cập. |
+| Concept | Purpose | Example in Learning Platform |
+|---|---|---|
+| **System Metaphor** | Story/image helping visualize the system, communicate, and suggest design direction. | "Learners travel along a path and the system remembers stages passed." |
+| **Shared language** | Vocabulary with agreed meaning whenever people communicate. | "Enrollment," "access," "lesson started," "lesson completed." |
+| **Domain model** | Represents real concepts, states, relationships, and business rules. | `Enrollment`, `Course`, `LessonProgress`, completion status rules. |
+| **User story & acceptance criteria** | States who needs what outcome, with verifiable behaviors. | In-progress learner opens latest lesson per agreed rules. |
+| **Software architecture** | Organizes technical components, data, and communication for quality needs. | Enrollment service, progress store, access guard, learning UI. |
+| **Design and source code** | Implements behaviors, constraints, and interactions in software. | Code handling `EnrollmentStatus.ACTIVE`, access-control tests. |
 
-**Shared language** là mục tiêu rất gần với ý tưởng *ubiquitous language* trong Domain-Driven Design (DDD): thuật ngữ miền được dùng nhất quán trong trao đổi và mô hình. Tuy nhiên, **DDD và XP không phải cùng một phương pháp**; không nên tuyên bố mọi khái niệm của DDD đều bắt buộc trong XP hoặc ngược lại.
+**Shared language** aligns closely with *ubiquitous language* in Domain-Driven Design (DDD): domain terms used consistently across conversations and models. However, **DDD and XP are not the same method**; never claim all DDD concepts are mandatory in XP or vice versa.
 
-### 3.1. Khi nào chỉ cần thuật ngữ trực tiếp, không cần ẩn dụ?
+### 3.1. When Direct Domain Terms Suffice Without a Metaphor
 
-Nếu đội đã hiểu rõ nghiệp vụ **đơn hàng, hóa đơn, thanh toán, hoàn tiền**, chính những thuật ngữ đó có thể là ngôn ngữ chung tốt nhất. Gắn thêm hình ảnh “đường ray” hoặc “nhà kho” có thể tạo nhầm lẫn.
+If a team already has clear domain mastery of **orders, invoices, payments, and refunds**, those exact terms may form the best shared language. Adding imagery of "train tracks" or "warehouses" could create confusion.
 
-Đừng tìm ẩn dụ chỉ để “đúng quy trình”. Trong thực hành XP hiện đại, các đội có thể đạt mục đích giao tiếp của System Metaphor bằng **câu chuyện hệ thống rõ ràng và mô hình miền dùng chung**, ngay cả khi không có một phép so sánh đầy màu sắc.
+Do not hunt for a metaphor merely to "follow the rulebook." In modern XP practice, teams achieve System Metaphor's communication goal through a **clear system story and shared domain model**, even without colorful analogies.
 
-### 3.2. Từ ngữ giống nhau chưa bảo đảm cùng ý nghĩa
+### 3.2. Same Words Do Not Guarantee Same Meaning
 
-Hai bên có thể đều dùng từ “tiến độ” nhưng:
+Both sides may say "progress," yet:
 
-- Product Owner hiểu **phần trăm chương đã hoàn tất**.
-- Developer hiểu **vị trí video được phát gần nhất**.
-- Giảng viên hiểu **tỷ lệ đạt bài kiểm tra**.
+- Product Owner means **percentage of chapters completed**.
+- Developer means **latest video playback timestamp**.
+- Instructor means **quiz pass rate**.
 
-Chọn một từ chung chưa đủ. Cần làm rõ:
+Picking one shared word is not enough. Clarify:
 
-1. Định nghĩa cụ thể.
-2. Đối tượng liên quan.
-3. Quy tắc tính hoặc chuyển trạng thái.
-4. Trường hợp không áp dụng.
-5. Ví dụ để phát hiện cách hiểu khác nhau.
+1. Concrete definition.
+2. Associated entities.
+3. Calculation or state-transition rules.
+4. Non-applicable cases.
+5. Examples exposing differing interpretations.
 
-Ngôn ngữ chung cần **được kiểm chứng trong trao đổi và trong hành vi phần mềm**, không chỉ nằm ở bảng thuật ngữ.
+Shared language must be **verified in dialogue and software behavior**, not sit passively in a glossary.
 
-## 4. Vì sao XP coi cách kể chung là hữu ích?
+## 4. Why Does XP Value a Shared Story?
 
-XP tập trung vào khả năng thay đổi phần mềm với **chi phí phản hồi thấp**. Khi mọi người có một hình dung chung về hệ thống, họ có thể phối hợp qua nhiều thực hành XP.
+XP focuses on changing software at **low feedback cost**. When everyone shares a mental picture of the system, they coordinate more smoothly across XP practices.
 
-### 4.1. Whole Team và trao đổi trực tiếp
+### 4.1. Whole Team and Direct Dialogue
 
-Người đưa ra nhu cầu, Developers và người kiểm thử có thể cùng hỏi: “Điều gì xảy ra khi học viên mất quyền truy cập giữa chừng?” Thay vì dịch qua nhiều tài liệu và phòng ban, họ dùng **cùng thuật ngữ** để giải quyết quy tắc.
+Product specialists, Developers, and testers can jointly ask: "What happens when a learner loses access mid-course?" Instead of translating through layers of docs and departments, they use **shared terms** to settle the rule.
 
-Ẩn dụ hỗ trợ trao đổi nhưng **không thay người hiểu nghiệp vụ**. Mọi quy tắc quan trọng cần được xác nhận với người có thẩm quyền phù hợp.
+Metaphor aids communication yet **never replaces domain experts**. Important rules must be confirmed by authorized stakeholders.
 
-### 4.2. Simple Design — thiết kế đơn giản
+### 4.2. Simple Design
 
-Một ngôn ngữ chung giúp nhóm tránh tạo những lớp hoặc abstraction chưa cần thiết. Nếu sản phẩm chỉ cần ghi nhận bài đã hoàn thành, đội có thể bắt đầu bằng mô hình `LessonProgress` rõ ràng thay vì thiết kế một “máy điều phối hành trình vạn năng” với hàng chục trạng thái chưa có yêu cầu.
+A shared language keeps teams from inventing unneeded classes or abstractions. If the product only tracks completed lessons, the team can start with a clean `LessonProgress` model rather than building an "all-purpose journey orchestrator" with dozens of unrequested states.
 
-Đơn giản không đồng nghĩa bỏ qua rủi ro hoặc chất lượng. Nó nghĩa là **đủ đúng cho nhu cầu hiện tại, dễ hiểu, dễ thay đổi**, không đầu tư sớm vào khả năng giả định.
+Simplicity does not mean ignoring risks or quality. It means **accurate enough for current needs, easy to understand, easy to change**, without upfront bets on hypothetical capabilities.
 
-### 4.3. Pair Programming và Collective Code Ownership
+### 4.3. Pair Programming and Collective Code Ownership
 
-Khi hai người cùng làm một phần mã, một hệ thuật ngữ thống nhất giúp họ hiểu trách nhiệm của lớp, tên phương thức và quy tắc được hiện thực. Đội có thể cải thiện mã của nhau mà ít lệ thuộc vào “người duy nhất hiểu module này”.
+When two people work on code together, consistent terminology clarifies class responsibilities, method names, and implemented rules. The team can improve one another's code without relying on "the only person who understands this module."
 
-**Collective code ownership** trong XP giúp giảm các vùng mã độc quyền theo cá nhân. Nhưng nó đòi hỏi kiểm thử, giao tiếp và tiêu chuẩn thiết kế đủ tốt; không có nghĩa ai cũng được sửa tùy tiện mà bỏ qua sự kiểm chứng cần thiết.
+**Collective code ownership** in XP removes single-owner code silos. Still, it demands solid tests, communication, and design standards—never reckless edits bypassing needed verification.
 
-### 4.4. Test-Driven Development (TDD) và kiểm thử hành vi
+### 4.4. Test-Driven Development (TDD) and Behavioral Tests
 
-Nếu quy tắc được nói bằng ngôn ngữ chung, tên kiểm thử và các ví dụ có thể diễn đạt nghiệp vụ dễ hiểu hơn:
+When rules use shared language, test names and examples express domain intent naturally:
 
-- “Học viên đã ghi danh được mở bài học.”
-- “Học viên chưa ghi danh không được xem bài riêng.”
-- “Hoàn thành bài theo quy tắc đã thống nhất mới cập nhật tiến độ.”
+- "Enrolled learners can open lessons."
+- "Unenrolled users cannot view private lessons."
+- "Completing a lesson per agreed rules updates progress."
 
-TDD là thực hành kỹ thuật thiết kế vòng lặp kiểm thử–mã–refactor. **Ẩn dụ không thay kiểm thử**, nhưng giúp nhóm đặt tên hành vi và phát hiện một phép trừu tượng đang che giấu nghiệp vụ.
+TDD is a technical practice shaping test–code–refactor loops. **Metaphor does not replace tests**, yet helps teams name behaviors and spot abstractions obscuring the domain.
 
-### 4.5. Refactoring và Continuous Integration
+### 4.5. Refactoring and Continuous Integration
 
-Khi mô hình chung thay đổi, nhóm cần đủ an toàn để **đổi tên, tách trách nhiệm hoặc bỏ abstraction cũ**. Kiểm thử tự động và tích hợp thường xuyên giúp phát hiện hệ quả của việc sửa ngôn ngữ trong mã.
+When shared models evolve, the team needs safety to **rename, split responsibilities, or drop old abstractions**. Automated tests and frequent integration catch the ripple effects of updating language in code.
 
-Một ẩn dụ bị biến thành kiến trúc bất biến sẽ đi ngược tinh thần phản hồi và thay đổi của XP. **Ẩn dụ là giả thuyết thiết kế có thể học lại**, không phải lý do từ chối refactor.
+A metaphor turned into rigid architecture contradicts XP's spirit of feedback and change. **A metaphor is a revisable design hypothesis**, never an excuse to refuse refactoring.
 
-## 5. Chọn một ẩn dụ cho nền tảng học trực tuyến
+## 5. Choosing a Metaphor for an Online Learning Platform
 
-Ta sẽ sử dụng ví dụ xuyên suốt:
+Let us trace an end-to-end example:
 
-**Người dùng chính:** học viên tự học Java căn bản.
+**Primary user:** self-paced Java fundamentals learner.
 
-**Mục tiêu:** tìm khóa phù hợp, ghi danh, mở bài học, quay lại bài đang dở và nhìn thấy tiến độ theo quy tắc rõ ràng.
+**Goal:** find a suitable course, enroll, open lessons, return to an unfinished lesson, and see progress under clear rules.
 
-**Ẩn dụ đề xuất:**
+**Proposed metaphor:**
 
-> “Mỗi khóa học tạo một **lộ trình học**. Học viên được phép vào lộ trình khi có **ghi danh hợp lệ**; họ học các bài trong lộ trình và hệ thống giữ lại **dấu mốc tiến độ** để họ có thể tiếp tục.”
+> "Each course forms a **learning path**. Learners enter the path with a **valid enrollment**; they study lessons along the path while the system keeps **progress milestones** so they can continue."
 
-Ẩn dụ này có ích vì gợi được ba nhóm câu hỏi:
+This metaphor helps because it raises three clusters of questions:
 
-- **Truy cập:** ai được phép học lộ trình nào?
-- **Cấu trúc:** lộ trình gồm bài nào, có thứ tự hay nhánh rẽ không?
-- **Tiến độ:** làm thế nào biết người học đã bắt đầu, đang dở hoặc hoàn thành?
+- **Access:** who may enter which path?
+- **Structure:** which lessons make up the path; are there sequences or branches?
+- **Progress:** how do we know someone started, is in progress, or finished?
 
-### 5.1. Vẽ một bức tranh dễ kể
+### 5.1. Drawing an Easy-to-Tell Picture
 
 ```mermaid
 flowchart LR
-    A["Học viên"] --> B["Ghi danh hợp lệ"]
-    B --> C["Khóa học / lộ trình"]
-    C --> D["Bài học"]
-    D --> E["Bài đang học dở"]
-    E --> F["Tiến độ theo quy tắc"]
-    F --> G["Tiếp tục hoặc hoàn thành"]
+    A["Learner"] --> B["Valid enrollment"]
+    B --> C["Course / learning path"]
+    C --> D["Lesson"]
+    D --> E["Lesson in progress"]
+    E --> F["Rule-based progress"]
+    F --> G["Continue or complete"]
 ```
 
-Sơ đồ thể hiện **câu chuyện tổng quát**, không phải khẳng định mọi sản phẩm đều có cùng luồng. Các điều kiện như bắt buộc học tuần tự, giới hạn thời gian, bài kiểm tra và thanh toán phải được xác định từ thực tế của sản phẩm.
+The diagram shows a **high-level story**, not a claim that every product follows an identical flow. Conditions like mandatory ordering, time limits, quizzes, and payments must come from actual product rules.
 
-### 5.2. Phân biệt từ của ẩn dụ với khái niệm thực
+### 5.2. Separating Metaphor Words from Real Concepts
 
-| Hình ảnh trong câu chuyện | Câu hỏi do ẩn dụ gợi ra | Thuật ngữ nghiệp vụ nên dùng trong hệ thống | Giới hạn của ẩn dụ |
-| --- | --- | --- | --- |
-| **Lộ trình** | Học viên muốn học theo cấu trúc nào? | `Course` hoặc `LearningPath`, tùy chính sách sản phẩm. | Khóa học không nhất thiết chỉ có một đường đi. |
-| **Chặng** | Đơn vị nội dung nhỏ nhất cần theo dõi là gì? | `Lesson`, `Module`, `Unit` theo định nghĩa đã chốt. | Chặng không tự đồng nghĩa một bài học. |
-| **Quyền vào lộ trình** | Khi nào học viên được mở nội dung? | `Enrollment`, `AccessPolicy` hoặc khái niệm quyền cụ thể. | Ghi danh không tự đồng nghĩa trả phí. |
-| **Dấu mốc** | Trạng thái nào cần được lưu? | `LessonProgress`, `CompletionRecord`. | Vị trí xem gần nhất không tự đồng nghĩa hoàn thành. |
-| **Đi tiếp** | Có điều kiện chuyển sang bài khác không? | `CompletionRule`, `Prerequisite`, `NextLessonPolicy` nếu nghiệp vụ cần. | Không mặc nhiên khóa bài sau khi chưa xong bài trước. |
-| **Kết thúc hành trình** | Khi nào được gọi là hoàn thành khóa? | `CourseCompletion` và quy tắc tương ứng. | Chưa chắc phải có chứng chỉ hoặc điểm thi. |
+| Story Imagery | Question Raised by Metaphor | Domain Term to Use in System | Metaphor Limitation |
+|---|---|---|---|
+| **Learning path** | How do learners want to structure study? | `Course` or `LearningPath`, per product policy. | A course does not guarantee one linear route. |
+| **Stage** | What is the smallest trackable content unit? | `Lesson`, `Module`, `Unit` per agreed definition. | A stage is not automatically one lesson. |
+| **Entry pass** | When may a learner open content? | `Enrollment`, `AccessPolicy`, or explicit permission concept. | Enrollment does not imply payment. |
+| **Milestone** | Which state needs persisting? | `LessonProgress`, `CompletionRecord`. | Latest viewed position does not equal completion. |
+| **Moving onward** | Are there rules to unlock subsequent items? | `CompletionRule`, `Prerequisite`, `NextLessonPolicy` if needed. | Never lock next lessons by default unless required. |
+| **End of journey** | When is a course considered complete? | `CourseCompletion` and corresponding rules. | May not require certificates or final exams. |
 
-**Thiết kế không nên có các class `Station` và `Ticket` chỉ vì phép ví von.** Tên mã nguồn nên phản ánh ngôn ngữ miền mà người liên quan hiểu chính xác.
+**Design should not contain `Station` and `Ticket` classes merely for the analogy.** Source-code names should reflect domain terms stakeholders understand accurately.
 
-### 5.3. Định nghĩa ngôn ngữ chung ban đầu
+### 5.3. Initial Shared Language Glossary
 
-Một bảng thuật ngữ có thể bắt đầu như sau:
+A working glossary might start like this:
 
-| Thuật ngữ | Định nghĩa làm việc | Ví dụ cụ thể | Câu hỏi còn mở |
-| --- | --- | --- | --- |
-| **Khóa học** | Tập nội dung đào tạo được cung cấp theo một cấu trúc và quy tắc riêng. | “Java nhập môn”. | Có phiên bản khóa học không? |
-| **Ghi danh** | Quan hệ giữa học viên và khóa học theo các trạng thái đã thỏa thuận. | Lan có ghi danh `ACTIVE` ở khóa Java. | Khi hủy, tiến độ được xử lý thế nào? |
-| **Quyền truy cập** | Quy tắc xác định ai được mở nội dung tại thời điểm yêu cầu. | Lan còn ghi danh hợp lệ nên mở được bài riêng. | Ghi danh có đủ để cấp quyền không? |
-| **Bài học** | Đơn vị nội dung trong cấu trúc khóa, có mã nhận diện ổn định. | Bài “Biến và kiểu dữ liệu”. | Bài có thể thuộc nhiều khóa không? |
-| **Đang học dở** | Bài đã bắt đầu nhưng chưa đạt điều kiện hoàn thành theo quy tắc đã chốt. | Lan mở bài 3 nhưng chưa hoàn thành. | “Bắt đầu” xảy ra khi mở trang hay thao tác nào? |
-| **Hoàn thành bài** | Trạng thái được ghi khi học viên đáp ứng quy tắc hoàn thành của bài. | Đã đạt bài kiểm tra, nếu bài quy định phải đạt. | Có bài chỉ yêu cầu đọc/xem không? |
-| **Hoàn thành khóa** | Đáp ứng các điều kiện kết thúc khóa đã xác định. | Các bài bắt buộc đã hoàn thành và bài kiểm tra cuối khóa đạt, nếu áp dụng. | Có điều kiện ngoài hệ thống không? |
-| **Tiếp tục học** | Đưa học viên tới bước học phù hợp dựa trên quyền và tiến độ. | Mở đúng bài đang dở theo chính sách. | Nếu có nhiều bài dở, chọn bài nào? |
+| Term | Working Definition | Concrete Example | Open Question |
+|---|---|---|---|
+| **Course** | Training content collection offered with its own structure and rules. | "Java Fundamentals." | Are courses versioned? |
+| **Enrollment** | Relationship between learner and course under agreed states. | Lan has an `ACTIVE` enrollment in Java. | On cancellation, what happens to progress? |
+| **Access** | Rule determining who may open content at request time. | Lan holds valid enrollment, so private lessons open. | Is enrollment alone sufficient for access? |
+| **Lesson** | Content unit within course structure with stable ID. | "Variables and Data Types." | Can one lesson belong to multiple courses? |
+| **In progress** | Lesson started yet not meeting completion criteria. | Lan opened lesson 3 without finishing. | Does "started" trigger on page load or an action? |
+| **Lesson completed** | State recorded when learner satisfies lesson completion rules. | Passed quiz, if quiz passing is required. | Do some lessons only require reading/watching? |
+| **Course completed** | Satisfies defined course completion conditions. | All mandatory lessons finished and final exam passed, if applicable. | Are there external offline conditions? |
+| **Resume learning** | Routes learner to appropriate step based on access and progress. | Reopens exact unfinished lesson per policy. | If multiple lessons are unfinished, which wins? |
 
-Đây là các **định nghĩa giả định cho bài thực hành**, không phải tiêu chuẩn của mọi LMS. Một từ có thể cần thay đổi khi người dùng hoặc chuyên gia nghiệp vụ xác nhận quy tắc khác.
+These are **hypothetical definitions for practice**, not universal LMS standards. Any term may change when users or domain specialists confirm different rules.
 
-## 6. Ngôn ngữ chung được dùng ở đâu?
+## 6. Where Is Shared Language Used?
 
-Một hệ thuật ngữ thực sự hữu ích cần đi qua các lớp trao đổi và phần mềm, không chỉ tồn tại trên bảng workshop.
+A genuinely useful vocabulary flows across communication and software layers, not just workshop whiteboards.
 
-### 6.1. Trong user story và Product Backlog
+### 6.1. In User Stories and Product Backlog
 
-Mô tả mơ hồ:
+Vague description:
 
-> “Thêm nút đi tiếp cho học viên.”
+> "Add a continue button for learners."
 
-Mô tả rõ hơn:
+Clearer description:
 
-> “Là một học viên đang theo học, tôi muốn **tiếp tục bài chưa hoàn thành gần nhất** để không phải tìm lại nội dung khi quay lại khóa.”
+> "As an active learner, I want to **resume my most recently accessed incomplete lesson** so I do not have to hunt for content when returning."
 
-Từ **“chưa hoàn thành gần nhất”** phải có quy tắc nếu có nhiều bài dở. Ẩn dụ “dấu mốc trên hành trình” giúp nhóm nhận ra câu hỏi đó, nhưng **không quyết định thay người làm sản phẩm**.
+The phrase **"most recently accessed incomplete"** needs a rule when multiple lessons are in progress. The "milestones along a path" metaphor reminds the team to ask that question, yet **does not decide on the product owner's behalf**.
 
-### 6.2. Trong tên mô hình và mã nguồn
+### 6.2. In Model and Code Names
 
-Nên cân nhắc những tên phản ánh thuật ngữ đã thống nhất:
+Favor names reflecting agreed terms:
 
 - `Course`, `Lesson`, `Enrollment`.
 - `LessonProgress`, `ProgressStatus`.
-- `LessonAccessPolicy` hoặc tên phù hợp cách quản lý quyền thực tế.
-- `findLastIncompleteLesson` nếu đó đúng là quy tắc.
-- `isEligibleToOpenLesson` nếu nghiệp vụ cần kiểm tra điều kiện truy cập.
+- `LessonAccessPolicy` or names matching real permission modeling.
+- `findLastIncompleteLesson` if that matches the rule.
+- `isEligibleToOpenLesson` if domain checks eligibility.
 
-Không nên dùng tên **chung chung** như `DataManager`, `Handler2`, `ProcessThing` cho mọi hành vi; chúng không giúp người đọc nhận ra trách nhiệm hoặc quy tắc.
+Avoid **generic** names like `DataManager`, `Handler2`, `ProcessThing` for everything; they obscure responsibilities and rules.
 
-Cũng không nên đặt tên **quá cụ thể theo ẩn dụ** nếu nó gây lệch nghĩa, ví dụ `buyTicketToStation` cho thao tác ghi danh một khóa miễn phí.
+Also avoid **overly literal metaphor names** that distort meaning, such as `buyTicketToStation` for enrolling in a free course.
 
-### 6.3. Trong kiểm thử và báo lỗi
+### 6.3. In Tests and Error Reports
 
-Tên kiểm thử hữu ích:
+Helpful test names:
 
 ```text
 givenActiveEnrollment_whenOpeningPrivateLesson_thenAccessAllowed
@@ -256,28 +256,28 @@ givenCancelledEnrollment_whenOpeningPrivateLesson_thenAccessDenied
 givenIncompleteLesson_whenReturningToCourse_thenContinueLinkTargetsThatLesson
 ```
 
-Những tên này giúp người đọc nhìn thấy **hành vi nghiệp vụ**, nhưng cần nhất quán với quy tắc thật: ví dụ `Cancelled` có nghĩa thu hồi quyền ngay hay có thời gian ân hạn? Nếu chính sách chưa chốt, không nên tự lập trình suy đoán.
+These names expose **business behavior** to readers, yet must align with true rules: for example, does `Cancelled` revoke access immediately or allow a grace period? If policy is unsettled, do not guess in code.
 
-### 6.4. Trong giao diện và tài liệu hỗ trợ
+### 6.4. In UI and Support Documentation
 
-Nếu giao diện hiển thị **“Hoàn thành”**, API ghi `watched` và báo cáo gọi `passed`, người dùng và đội vận hành có thể hiểu sai kết quả.
+If the UI shows **"Completed"**, the API stores `watched`, and reports label it `passed`, users and support teams misread outcomes.
 
-Một bản đồ từ vựng nên nêu:
+A vocabulary map should document:
 
-- Tên người dùng nhìn thấy.
-- Tên nghiệp vụ nội bộ.
-- Tên trường/API nếu khác vì lý do kỹ thuật hoặc tương thích.
-- Quy tắc ánh xạ khi cần hỗ trợ nhiều phiên bản hoặc đa ngôn ngữ.
+- User-facing label.
+- Internal domain term.
+- API/field name if different for technical or compatibility reasons.
+- Mapping rules when supporting multiple versions or languages.
 
-**Không nhất thiết tên tiếng Việt và tên biến tiếng Anh phải giống hệt nhau**; chúng phải **cùng diễn đạt đúng một khái niệm** và có quy tắc chuyển đổi rõ ràng.
+**UI copy and English code identifiers need not be character-identical**; they must **express the exact same concept** with clear translation rules.
 
-## 7. Ví dụ thiết kế Java: đặt tên theo miền, không theo đồ vật ẩn dụ
+## 7. Java Design Example: Naming After the Domain, Not Metaphor Props
 
-Giả sử đội thống nhất một quy tắc tối thiểu cho bài học **chỉ dành cho người đã ghi danh**:
+Suppose the team agrees on one minimal rule for **enrolled-only** lessons:
 
-> “Một học viên được mở bài riêng của khóa khi có ghi danh `ACTIVE` cho đúng khóa và đúng tài khoản.”
+> "A learner may open a course's private lesson when holding an `ACTIVE` enrollment for that exact course and account."
 
-Đoạn Java sau chỉ minh họa cách thuật ngữ miền có thể xuất hiện trong thiết kế. Nó **không đại diện toàn bộ chính sách quyền truy cập** của một nền tảng thực tế.
+The Java snippet below illustrates domain naming in design. It **does not represent a complete access-control policy** for a production platform.
 
 ```java
 import java.util.Objects;
@@ -310,7 +310,7 @@ final class LessonAccessPolicy {
         Objects.requireNonNull(lesson);
 
         if (!lesson.privateContent()) {
-            // Chính sách nội dung công khai cần được làm rõ riêng.
+            // Public content policy must be clarified separately.
             return false;
         }
 
@@ -322,425 +322,425 @@ final class LessonAccessPolicy {
 }
 ```
 
-**Giải thích giới hạn của ví dụ:**
+**Explaining the example's boundaries:**
 
-- Phương thức được đặt tên `canOpenPrivateLesson`, nên với bài công khai nó trả `false`; mã **không định nghĩa chính sách truy cập bài công khai**.
-- Quy tắc về khóa hết hạn, người quản trị, khóa có phí, điều kiện tiên quyết hoặc quyền truy cập tạm thời **chưa được bao phủ**.
-- `requestingLearnerId` phải đến từ **ngữ cảnh xác thực đáng tin**, không phải tham số người dùng tùy ý có thể giả mạo; ví dụ này chưa mô tả cơ chế xác thực.
-- Hệ thống thật phải kiểm chứng dữ liệu, trạng thái nhất quán và các rủi ro liên quan trước khi đưa vào sản phẩm.
+- The method is named `canOpenPrivateLesson`, so for public lessons it returns `false`; the code **does not define public-lesson access policy**.
+- Rules for expired courses, administrators, paid courses, prerequisites, or temporary access are **not yet covered**.
+- `requestingLearnerId` must come from a **trusted authentication context**, not an arbitrary spoofable client parameter; this snippet omits authentication.
+- A real system must validate data, state consistency, and related risks before production use.
 
-### 7.1. Điều ẩn dụ đã giúp ở thiết kế này là gì?
+### 7.1. What Did the Metaphor Contribute Here?
 
-Ẩn dụ **“đi vào lộ trình”** làm đội nhớ hỏi về quyền bước vào hành trình. Nhưng quy tắc được hiện thực bằng **ngôn ngữ thực**: `Enrollment`, `Lesson`, `LessonAccessPolicy`, không phải `Ticket` hay `Gatekeeper`.
+The **"entering the path"** metaphor prompted the team to ask about permission to step onto the path. Yet the rule itself uses **real domain language**: `Enrollment`, `Lesson`, `LessonAccessPolicy`—not `Ticket` or `Gatekeeper`.
 
-Đồng thời, đoạn mã đặt ra những câu hỏi cần đưa lại cho người hiểu sản phẩm:
+At the same time, the code prompts questions to bring back to product experts:
 
-- `CANCELLED` có luôn đồng nghĩa mất quyền truy cập ngay không?
-- Bài công khai có cần ghi danh không?
-- Nếu người dùng đã ghi danh hợp lệ nhưng khóa không còn mở, có được truy cập bài cũ?
-- Một khóa có nhiều phiên bản nội dung thì quyền liên kết với phiên bản nào?
+- Does `CANCELLED` always revoke access immediately?
+- Do public lessons require enrollment?
+- If a learner holds a valid enrollment yet the course closes, can they still view old lessons?
+- If a course has multiple content versions, which version does access bind to?
 
-Một **mô hình có giá trị** là mô hình tạo ra các câu hỏi hữu ích và dễ sửa khi câu trả lời thay đổi.
+A **valuable model** raises useful questions and stays easy to adjust when answers change.
 
-### 7.2. Kiểm thử hành vi từ ngôn ngữ chung
+### 7.2. Behavioral Tests Built from Shared Language
 
 ```gherkin
-Feature: Quyền truy cập bài học riêng
+Feature: Private lesson access
 
-  Scenario: Học viên có ghi danh hợp lệ
-    Given Lan đã đăng nhập vào tài khoản của mình
-    And Lan có ghi danh ACTIVE cho khóa "Java nhập môn"
-    And bài "Biến và kiểu dữ liệu" là nội dung riêng của khóa đó
-    When Lan yêu cầu mở bài học
-    Then Lan được phép xem nội dung bài
+  Scenario: Learner with valid enrollment
+    Given Lan is signed into her account
+    And Lan has an ACTIVE enrollment for "Java Fundamentals"
+    And lesson "Variables and Data Types" is private content in that course
+    When Lan requests to open the lesson
+    Then Lan is allowed to view the lesson content
 
-  Scenario: Người yêu cầu là tài khoản khác
-    Given Lan có ghi danh ACTIVE cho khóa "Java nhập môn"
-    And Nam đã đăng nhập vào tài khoản của Nam
-    When Nam yêu cầu mở bài riêng bằng thông tin ghi danh của Lan
-    Then Nam không được phép xem nội dung riêng của bài
+  Scenario: Requester is another account
+    Given Lan has an ACTIVE enrollment for "Java Fundamentals"
+    And Nam is signed into Nam's account
+    When Nam requests to open the private lesson using Lan's enrollment info
+    Then Nam is not allowed to view the private lesson content
 
-  Scenario: Ghi danh đã bị hủy
-    Given Lan có ghi danh CANCELLED cho khóa "Java nhập môn"
-    And bài "Biến và kiểu dữ liệu" là nội dung riêng của khóa đó
-    When Lan yêu cầu mở bài
-    Then hệ thống từ chối truy cập theo quy tắc đã thống nhất
+  Scenario: Enrollment has been cancelled
+    Given Lan has a CANCELLED enrollment for "Java Fundamentals"
+    And lesson "Variables and Data Types" is private content in that course
+    When Lan requests to open the lesson
+    Then the system denies access per agreed rules
 ```
 
-Đây là **ví dụ nghiệp vụ cần được người có thẩm quyền xác nhận**. Nếu hủy ghi danh vẫn cho quyền xem tới cuối tháng, tình huống thứ ba phải được sửa trước khi phát triển và kiểm thử theo quy tắc mới.
+These are **business examples needing confirmation by authorized roles**. If cancelled enrollments retain access until month-end, scenario three must be updated before building and testing the new rule.
 
-Từ ẩn dụ đến kiểm thử có một chuỗi:
+There is a chain from metaphor to tests:
 
 ```text
-Câu chuyện chung → câu hỏi nghiệp vụ → thuật ngữ đã định nghĩa
-                  → tiêu chí chấp nhận → mô hình/mã
-                  → kiểm thử và phản hồi
+Shared story → business questions → defined terms
+             → acceptance criteria → model/code
+             → tests and feedback
 ```
 
-Nếu có mâu thuẫn, đội quay lại **cách hiểu và ví dụ**, chứ không cố bảo vệ câu chuyện ví von ban đầu.
+When conflicts arise, revisit **understanding and examples**, rather than defending the initial analogy.
 
-## 8. Dùng ẩn dụ để định hướng trách nhiệm và ranh giới thiết kế
+## 8. Using Metaphor to Guide Responsibilities and Design Boundaries
 
-Một sai lầm phổ biến là biến ẩn dụ thành **sơ đồ các lớp một–một**. Cách có ích hơn là dùng nó để hỏi hệ thống có những **trách nhiệm nào cần được tách rõ**.
+A common mistake is turning a metaphor into a **one-to-one class diagram**. Far more helpful is using it to ask which **responsibilities the system should separate clearly**.
 
-Trong ví dụ lộ trình học:
+In the learning-path example:
 
-| Câu hỏi từ câu chuyện | Trách nhiệm nghiệp vụ có thể phát sinh | Rủi ro thiết kế cần xem xét |
-| --- | --- | --- |
-| Ai được bước vào lộ trình? | Xác minh quyền truy cập khóa và bài học. | Không được đồng nhất thanh toán, ghi danh và quyền truy cập. |
-| Lộ trình có những chặng nào? | Quản lý cấu trúc khóa/chương/bài và phiên bản. | Bài học có thể được tái sử dụng hoặc thay đổi vị trí. |
-| Người học đang ở đâu? | Lưu và đọc tiến độ, bài học đang dở. | Tiến độ theo bài có khác vị trí phát video không? |
-| Khi nào được đi tiếp? | Quy tắc hoàn thành và điều kiện tiên quyết. | Không giả định bắt buộc tuần tự nếu khóa cho phép học tự do. |
-| Nếu quay lại sau một tháng? | Khôi phục trạng thái theo quyền và nội dung hiện hành. | Khóa có thể bị thay đổi/thu hồi, tiến độ cũ phải được xử lý nhất quán. |
-| Nếu học trên hai thiết bị? | Xử lý cập nhật đồng thời và đồng bộ. | Mất dữ liệu khi một thiết bị ghi đè trạng thái mới hơn. |
+| Question from Story | Potential Domain Responsibility | Design Risk to Weigh |
+|---|---|---|
+| Who may step onto the path? | Verify course and lesson access permissions. | Never conflate payment, enrollment, and access control. |
+| Which stages form the path? | Manage course/chapter/lesson structure and versions. | Lessons might be reused or reordered. |
+| Where is the learner right now? | Save and read progress and active lessons. | Does lesson progress differ from video playback timestamp? |
+| When may they advance? | Completion rules and prerequisites. | Do not assume strict sequence if free-navigation courses exist. |
+| What if they return next month? | Restore state against current permissions and content. | Courses may change or retire; old progress needs consistent handling. |
+| What if they study on two devices? | Handle concurrent updates and sync. | Data loss if one device overwrites newer state. |
 
-Cách sử dụng đúng không phải ngay lập tức tạo sáu microservice. Một sản phẩm nhỏ có thể triển khai các trách nhiệm trên trong một ứng dụng được chia module rõ ràng. **Số lượng thành phần kỹ thuật là quyết định thiết kế riêng**, dựa trên độ phức tạp, nhu cầu vận hành và năng lực đội.
+Proper usage does not mean spinning up six microservices immediately. A small product can express those responsibilities inside one cleanly modularized application. **Technical component count is a separate architectural decision** grounded in complexity, operational needs, and team capability.
 
-### 8.1. Simple design: tránh xây quá sớm
+### 8.1. Simple Design: Avoid Building Too Early
 
-Giả sử lát phát hành đầu chỉ cần:
+Suppose release one only needs:
 
-1. Học viên tìm khóa miễn phí.
-2. Ghi danh hợp lệ.
-3. Mở bài đầu tiên.
-4. Xem tiến độ cơ bản.
+1. Learner finds a free course.
+2. Enrolls validly.
+3. Opens first lesson.
+4. Sees basic progress.
 
-Nếu nhóm thiết kế ngay hệ thống hỗ trợ **mười kiểu chặng, nhiều tuyến song song, cơ chế nhảy trạm có điều kiện, gợi ý AI và bản đồ toàn cầu**, phần lớn chỉ là suy đoán từ ẩn dụ.
+If the team immediately designs for **ten stage types, parallel tracks, conditional station-skipping, AI recommendations, and a global map**, most of it is speculation from the metaphor.
 
-Một hướng XP phù hợp hơn:
+A more XP-aligned path:
 
-- Chọn **lát giá trị dọc nhỏ**.
-- Làm rõ quy tắc cần dùng ngay.
-- Viết kiểm thử thích hợp.
-- Triển khai thiết kế đơn giản có khả năng sửa.
-- Refactor khi thông tin mới cho thấy cần một abstraction khác.
+- Pick a **small vertical value slice**.
+- Clarify rules needed right now.
+- Write appropriate tests.
+- Implement a simple, changeable design.
+- Refactor when new evidence warrants a different abstraction.
 
-Ẩn dụ định hướng **tư duy**, không phải một lời hứa rằng sản phẩm sẽ có đủ mọi chức năng giống thế giới được đem ra so sánh.
+Metaphor guides **thinking**, not a promise that the product will mirror every detail of the real-world object used for comparison.
 
-### 8.2. Đặt tên phản ánh trách nhiệm, không che giấu nó
+### 8.2. Naming Reflects Responsibility, Not Hiding It
 
-So sánh:
+Compare:
 
-| Tên khó hiểu hoặc lệch nghĩa | Tên miền có thể rõ hơn | Vì sao? |
-| --- | --- | --- |
-| `JourneyManager` quản lý mọi thứ | `EnrollmentService`, `ProgressService` nếu trách nhiệm thực sự được tách như vậy | Một “Manager” bao trùm dễ tích tụ logic không liên quan. |
-| `Ticket` dùng cho cả thanh toán và ghi danh | `Payment`, `Enrollment`, `AccessGrant` nếu miền cần | Thanh toán thành công, ghi danh và quyền truy cập là các sự kiện/quan hệ khác nhau. |
-| `StationReached` | `LessonCompleted` khi đúng là sự kiện đó | Tên trực tiếp gắn với điều nghiệp vụ cần kiểm chứng. |
-| `isDone` không có bối cảnh | `hasCompletedLesson`, `hasPassedAssessment` | “Done” có thể chỉ nhiều trạng thái. |
-| `goNext` | `findNextRequiredLesson` nếu có quy tắc bài bắt buộc | Tên biểu lộ chính sách, không chỉ thao tác điều hướng. |
+| Confusing or Misleading Name | Clearer Domain Name | Why? |
+|---|---|---|
+| `JourneyManager` handles everything | `EnrollmentService`, `ProgressService` if responsibilities truly split so | An all-purpose "Manager" collects unrelated logic. |
+| `Ticket` used for both payment and enrollment | `Payment`, `Enrollment`, `AccessGrant` if domain distinguishes them | Payment success, enrollment, and access are distinct events/relations. |
+| `StationReached` | `LessonCompleted` when that is the real event | Ties directly to the business condition needing verification. |
+| `isDone` with no context | `hasCompletedLesson`, `hasPassedAssessment` | "Done" can mean multiple states. |
+| `goNext` | `findNextRequiredLesson` if mandatory-order rules exist | Name reveals policy, not just navigation UI. |
 
-Không phải lúc nào cũng cần tạo service riêng cho từng dòng; bảng minh họa **khả năng đặt tên và tách trách nhiệm**. Đừng tạo abstraction chỉ để trùng với cột trong bảng.
+You do not always need a separate service class per table row; the table illustrates **naming and responsibility separation**. Never invent abstractions just to match rows in a table.
 
-## 9. Ẩn dụ trở nên nguy hiểm khi bị hiểu theo nghĩa đen
+## 9. When Metaphor Becomes Dangerous by Being Taken Literally
 
-Một ẩn dụ ban đầu giúp giao tiếp có thể bắt đầu gây hại khi sản phẩm phức tạp hơn.
+A metaphor that helped early communication can turn harmful as a product grows complex.
 
-### 9.1. “Lộ trình” không có nghĩa phải đi theo thứ tự
+### 9.1. "Path" Does Not Mean Strictly Sequential
 
-Một số khóa học cho phép người dùng học bài bất kỳ; một số khóa yêu cầu hoàn thành chương trước. Nếu ẩn dụ “chặng nối tiếp” khiến nhóm **mặc định khóa mọi bài sau**, họ đã áp đặt quy tắc chưa được người dùng xác nhận.
+Some courses allow studying any lesson; others require finishing prior chapters. If the "consecutive stages" metaphor causes the team to **lock all subsequent lessons by default**, they imposed an unconfirmed rule.
 
-**Cách sửa:** phân biệt `LessonOrder` (thứ tự hiển thị) và `PrerequisitePolicy` (điều kiện được phép mở), nếu miền thực sự có hai khái niệm đó.
+**Fix:** distinguish `LessonOrder` (display order) from `PrerequisitePolicy` (unlock conditions), if the domain genuinely has both.
 
-### 9.2. “Tấm vé” không có nghĩa trả phí
+### 9.2. "Ticket" Does Not Mean Paid
 
-Khóa miễn phí cũng có thể yêu cầu ghi danh; khóa trả phí có thể có quyền dùng thử, học bổng hoặc quyền đã mua qua tổ chức. Nếu gọi mọi `Enrollment` là `TicketPurchase`, thiết kế dễ gắn quyền truy cập nhầm với giao dịch.
+Free courses may still require enrollment; paid courses may have trials, scholarships, or institutional licenses. Calling every `Enrollment` a `TicketPurchase` tangles access permissions with financial transactions.
 
-**Cách sửa:** mô hình hóa `Enrollment`, `Payment` và `AccessPolicy` theo quan hệ nghiệp vụ đã xác nhận.
+**Fix:** model `Enrollment`, `Payment`, and `AccessPolicy` according to confirmed business relationships.
 
-### 9.3. “Đánh dấu chặng” không có nghĩa hoàn thành học tập
+### 9.3. "Checking Off a Stage" Does Not Mean Learning Mastery
 
-Một bài xem hết video chưa chắc đã **đạt bài kiểm tra** hoặc **đủ điều kiện cấp chứng chỉ**. Hệ thống cần các trạng thái và quy tắc được định nghĩa rõ.
+Finishing a video does not automatically mean **passing a quiz** or **qualifying for a certificate**. The system needs clearly defined states and rules.
 
-**Cách sửa:** không dùng `completed=true` chung cho mọi khía cạnh nếu nghiệp vụ thực sự phân biệt **đã xem**, **đã hoàn thành yêu cầu**, **đã đạt đánh giá**.
+**Fix:** avoid a single generic `completed=true` flag if the domain separates **viewed**, **requirements completed**, and **assessment passed**.
 
-### 9.4. “Một hành trình” không có nghĩa chỉ một khóa đang học
+### 9.4. "One Journey" Does Not Mean One Active Course
 
-Người học có thể ghi danh nhiều khóa và học song song, đôi khi có một bài trong nhiều chương. Một mô hình ép học viên chỉ có một `currentCourse` toàn hệ thống sẽ hạn chế sản phẩm sai.
+Learners can enroll in multiple courses concurrently, and one lesson may even appear across tracks. A model forcing one global `currentCourse` per learner cripples the product.
 
-**Cách sửa:** làm rõ tiến độ thuộc **học viên–khóa–bài** hay thực thể khác theo quy tắc thực.
+**Fix:** scope progress to **learner–course–lesson** or whichever entity matches real rules.
 
-### 9.5. Dấu hiệu cần sửa hoặc bỏ ẩn dụ
+### 9.5. Signs a Metaphor Needs Revision or Retirement
 
-- Người làm nghiệp vụ liên tục phải giải thích “đừng hiểu từ ấy theo nghĩa này”.
-- Tên mã gây nhầm lẫn với tên trên giao diện và tài liệu sản phẩm.
-- Đội tạo lớp chỉ để “cho đúng hình ảnh”, dù không có hành vi thực tế.
-- Một thay đổi nhỏ liên tục buộc cập nhật nhiều thành phần không liên quan.
-- Ẩn dụ khiến đội bỏ qua ngoại lệ quan trọng về quyền, dữ liệu hoặc giá trị người dùng.
-- Phản hồi thực tế cho thấy cách kể không phản ánh hành trình người dùng.
+- Business stakeholders constantly explain "don't take that word literally."
+- Code names clash with UI labels and product docs.
+- The team creates classes purely to "stay faithful to the imagery" despite having no real behavior.
+- Small changes force edits across unrelated components.
+- The metaphor causes the team to overlook key edge cases around permissions, data, or user value.
+- Real feedback shows the story no longer matches actual user journeys.
 
-Khi gặp các dấu hiệu này, **không cần giữ ẩn dụ vì đã đầu tư nhiều vào sơ đồ**. Thay đổi hệ từ vựng, refactor mô hình hoặc trở về ngôn ngữ miền trực tiếp.
+When these signs appear, **never cling to a metaphor just because diagrams already exist**. Update the vocabulary, refactor the model, or switch to direct domain language.
 
-## 10. Workshop xây ẩn dụ và ngôn ngữ chung cùng đội
+## 10. Workshop: Building a Metaphor and Shared Language Together
 
-Một buổi làm việc có thể diễn ra trong khoảng phù hợp năng lực nhóm; **XP không bắt buộc một mẫu workshop hoặc timebox cố định** cho System Metaphor. Điều cần là có người hiểu mục tiêu sản phẩm, kỹ thuật và cách kiểm chứng.
+A working session can fit the team's schedule; **XP mandates no fixed workshop script or timebox** for System Metaphor. What matters is including people who understand product goals, engineering, and verification.
 
-### Bước 1 — Chọn một mục tiêu người dùng rõ ràng
+### Step 1 — Pick One Clear User Goal
 
-Ví dụ: “Học viên đã ghi danh quay lại được bài đang học dở và tiếp tục với quyền hợp lệ.”
+Example: "Enrolled learners return to their unfinished lesson and continue with valid access."
 
-Nếu bắt đầu bằng “hãy thiết kế kiến trúc tổng thể LMS năm năm tới”, nhóm sẽ dễ lao vào các giả định chưa cần thiết. Chọn **hành trình cụ thể** giúp câu chuyện chung có thể được kiểm chứng.
+Starting with "let's design the grand LMS architecture for the next five years" invites unneeded guesses. Picking a **concrete journey** keeps the shared story testable.
 
-### Bước 2 — Để mọi người kể hành trình bằng từ của mình
+### Step 2 — Let Everyone Tell the Journey in Their Own Words
 
-Hỏi người hiểu sản phẩm: “Người học làm gì đầu tiên? Khi nào việc đó được coi là thành công? Khi nào không được phép?”
+Ask product experts: "What does the learner do first? When does it count as success? When is it forbidden?"
 
-Ghi lại các từ hiện có, **không chuẩn hóa quá sớm**. Các khác biệt như “đã học” và “đã xem” là tín hiệu có giá trị.
+Capture existing words **without prematurely standardizing**. Differences like "learned" vs. "viewed" are valuable signals.
 
-### Bước 3 — Đề xuất một hoặc hai hình ảnh đơn giản
+### Step 3 — Propose One or Two Simple Images
 
-Ví dụ:
+Examples:
 
-- Lộ trình và dấu mốc tiến độ.
-- Danh mục khóa, quyền truy cập và nhật ký học tập.
+- Learning path and progress milestones.
+- Course catalog, access passes, and study log.
 
-Chọn hình ảnh giúp đặt câu hỏi hữu ích, chứ không phải hình ảnh vui nhất. Nếu không tìm được phép ví von tốt, dùng **một câu chuyện miền trực tiếp**.
+Pick imagery that raises useful questions, not the cleverest pun. If no good analogy fits, use a **direct domain story**.
 
-### Bước 4 — Lập bảng từ vựng: định nghĩa và phản ví dụ
+### Step 4 — Build a Vocabulary Table: Definitions and Counterexamples
 
-Với mỗi thuật ngữ chính, ghi:
+For each key term, record:
 
-- Định nghĩa một câu.
-- Một ví dụ **đúng**.
-- Một phản ví dụ **không đúng**.
-- Câu hỏi chưa chốt.
-- Người có thể xác nhận quy tắc.
+- A one-sentence definition.
+- One **valid** example.
+- One **invalid** counterexample.
+- Open questions.
+- Who can confirm the rule.
 
-Ví dụ “hoàn thành bài”:
+Example for "lesson completed":
 
-> Đúng: học viên đã đạt điều kiện hoàn thành được quy định cho bài.
-> Không đủ: học viên chỉ mở trang bài trong một giây, nếu điều kiện hoàn thành không phải là mở trang.
+> Valid: learner satisfied the completion rule configured for that lesson.  
+> Insufficient: learner merely opened the page for one second, if completion requires more than opening.
 
-### Bước 5 — Kết nối với luồng và trách nhiệm phần mềm
+### Step 5 — Connect to Flows and Software Responsibilities
 
-Vẽ bước chính của người dùng, dữ liệu và điểm phải ra quyết định. Đánh dấu:
+Map main user steps, data, and decision points. Mark:
 
-- Quy tắc nghiệp vụ.
-- Kiểm soát quyền.
-- Trạng thái và chuyển trạng thái.
-- Tích hợp hoặc dữ liệu bên ngoài.
-- Điểm có thể gây sai lệch giữa ngôn ngữ và mã.
+- Business rules.
+- Permission checks.
+- States and transitions.
+- External integrations or data.
+- Spots prone to drift between language and code.
 
-Không cần xây một sơ đồ UML quá lớn. Bắt đầu với các khái niệm đủ dùng cho những câu chuyện sắp triển khai.
+No massive UML diagram needed. Start with concepts sufficient for upcoming stories.
 
-### Bước 6 — Kiểm chứng bằng ví dụ biên
+### Step 6 — Test Against Boundary Examples
 
-Cùng thử các tình huống:
+Walk through scenarios together:
 
-- Hai bài học đều đang dở, bài nào được tiếp tục?
-- Học viên đổi thiết bị khi đang lưu tiến độ thì sao?
-- Học viên đã trả phí nhưng ghi danh chưa được kích hoạt?
-- Khóa cho phép học tự do, còn ẩn dụ “chặng” liệu có còn đúng?
-- Quyền truy cập hết hạn nhưng vẫn còn dữ liệu tiến độ?
+- Two lessons are both unfinished—which resumes?
+- What if the learner switches devices while saving progress?
+- What if the learner paid, yet enrollment is not active yet?
+- For self-directed free-navigation courses, does the "stage" metaphor still hold?
+- What if access expired while historical progress remains?
 
-Những ví dụ này giúp phát hiện **giới hạn của ẩn dụ** và tinh chỉnh ngôn ngữ chung.
+These examples expose **metaphor boundaries** and sharpen shared language.
 
-### Bước 7 — Gắn thuật ngữ vào hiện vật làm việc
+### Step 7 — Embed Terms into Working Artifacts
 
-Đưa những từ đã thống nhất vào:
+Carry agreed terms into:
 
-- Product Backlog Items và tiêu chí chấp nhận.
-- Tên class/method/sự kiện miền nếu phù hợp.
-- Kiểm thử và log quan trọng.
-- Giao diện, hướng dẫn hỗ trợ và báo cáo.
-- Sơ đồ ngắn và bảng thuật ngữ dùng chung.
+- Product Backlog Items and acceptance criteria.
+- Class/method/domain-event names where appropriate.
+- Automated tests and key logs.
+- UI copy, support guides, and reports.
+- Short diagrams and shared glossaries.
 
-Không bắt buộc thay tên toàn bộ codebase ngay lập tức. Dùng refactoring có kiểm thử và **quản lý tương thích dữ liệu/API** khi đổi tên khái niệm đã công khai.
+No need to rename the whole codebase overnight. Use test-backed refactoring and **manage API/data compatibility** when renaming public concepts.
 
-### Bước 8 — Xem lại sau khi giao một lát giá trị
+### Step 8 — Review After Delivering a Value Slice
 
-Sau bản dùng thử, xem người học thực sự thực hiện hành trình như giả định không. Nếu thuật ngữ hay mô hình không còn đúng, ghi rõ điều học được và cập nhật.
+After a trial, observe whether learners actually follow the assumed journey. If terms or models miss the mark, document what was learned and update them.
 
-**Một workshop thành công không phải tạo nhiều sơ đồ, mà giúp đội quyết định tốt hơn ở lần phát triển tiếp theo.**
+**A successful workshop is not measured by diagram count, but by helping the team make better decisions in the next iteration.**
 
-## 11. Mẫu trao đổi ba góc nhìn để phát hiện cách hiểu khác nhau
+## 11. Three-Perspective Conversation Example to Catch Divergent Meanings
 
-Tình huống: Product Owner yêu cầu tính năng **“tiếp tục bài đang học”**.
+Scenario: Product Owner asks for **"resume active lesson."**
 
-**Người làm nghiệp vụ:** “Khi học viên quay lại, hãy đưa họ đến bài học gần nhất mà họ chưa hoàn thành.”
+**Business expert:** "When a learner returns, take them to the latest lesson they haven't finished."
 
-**Developer:** “Nếu Lan đã mở bài 5 rồi quay lại bài 2 để xem lại, ‘gần nhất’ nghĩa là theo thời điểm truy cập hay theo thứ tự trong khóa?”
+**Developer:** "If Lan opened lesson 5 and then revisited lesson 2 to review, does 'latest' mean by access time or by course order?"
 
-**Người kiểm thử:** “Nếu bài 5 đã hoàn thành nhưng bài 4 chưa hoàn thành, hệ thống sẽ chọn bài nào? Nếu Lan bị hủy ghi danh thì có được mở lại bài không?”
+**Tester:** "If lesson 5 is complete while lesson 4 is unfinished, which does the system pick? If Lan's enrollment was cancelled, can she reopen lessons?"
 
-**Người làm nghiệp vụ:** “Hãy chọn bài chưa hoàn thành được truy cập gần nhất, nhưng chỉ khi học viên còn quyền vào khóa. Nếu chưa có bài đang dở thì hiển thị ‘Bắt đầu học’ theo quy tắc của khóa.”
+**Business expert:** "Pick the most recently accessed incomplete lesson, only while the learner still holds course access. If none are in progress, show 'Start learning' per course rules."
 
-**Developer:** “Chúng ta cần lưu thời điểm truy cập đáng tin và trạng thái hoàn thành theo từng học viên–bài. Tôi sẽ kiểm tra hệ thống hiện tại đã có dữ liệu nào.”
+**Developer:** "We need reliable access timestamps and completion states per learner–lesson. I'll check what data our system already tracks."
 
-**Người kiểm thử:** “Tôi sẽ viết ví dụ cho nhiều bài dở, không có bài dở và hết quyền truy cập. Chúng ta cũng cần chốt cách xử lý khi hai thiết bị gửi dữ liệu cùng lúc.”
+**Tester:** "I'll write examples for multiple unfinished lessons, zero unfinished lessons, and expired access. We also need to lock how concurrent updates from two devices behave."
 
-Kết quả của cuộc đối thoại:
+Outcomes of the conversation:
 
-1. Cùng một cách dùng từ **“bài chưa hoàn thành được truy cập gần nhất”**.
-2. Một số quy tắc đã được xác nhận và một số câu hỏi vẫn mở.
-3. Các ví dụ có thể trở thành **tiêu chí chấp nhận**.
-4. Thiết kế dữ liệu và phương pháp kiểm thử có hướng rõ hơn.
-5. Ẩn dụ “dấu mốc trên lộ trình” vẫn giúp giải thích, nhưng không thay các quy tắc trên.
+1. Shared agreement on **"most recently accessed incomplete lesson."**
+2. Several rules confirmed and remaining open questions identified.
+3. Examples ready to become **acceptance criteria**.
+4. Clearer direction for data design and test strategy.
+5. The "milestones along a path" metaphor still aids explanation without replacing those rules.
 
-Đây là tinh thần **cộng tác và phản hồi sớm** của Agile. Chỉ viết câu “hành trình học thông minh” trên bảng sẽ không tạo ra kết quả tương tự.
+This reflects Agile's **collaboration and early feedback** spirit. Writing "smart learning journey" on a whiteboard alone would never achieve this.
 
-## 12. Gắn ẩn dụ với user story, backlog và lát phát hành
+## 12. Linking Metaphor to User Stories, Backlog, and Release Slices
 
-Ẩn dụ hệ thống có thể giúp nhóm thấy **mối nối giữa những user story**, nhưng không thay công việc xếp thứ tự và lựa chọn phạm vi.
+A system metaphor helps the team spot **connections between user stories**, without replacing ordering and scope choices.
 
-Ví dụ Product Goal là giúp học viên **tự bắt đầu và tiếp tục học**.
+Suppose the Product Goal is helping learners **self-start and continue studying**.
 
-| Hành trình | PBI có thể xem xét | Liên hệ với ngôn ngữ chung | Có thể thuộc lát nào? |
-| --- | --- | --- | --- |
-| Khám phá | Xem mô tả khóa học. | `Course`, điều kiện tham gia. | Lát 1 — tìm và chọn khóa. |
-| Ghi danh | Ghi danh khóa miễn phí còn mở. | `Enrollment`, trạng thái ghi danh. | Lát 1 — bắt đầu học. |
-| Truy cập | Mở bài đầu với quyền hợp lệ. | `LessonAccessPolicy`, `Lesson`. | Lát 1 — bắt đầu học. |
-| Quay lại học | Tiếp tục bài chưa hoàn thành gần nhất. | `LessonProgress`, quy tắc chọn bài. | Lát 2 — duy trì học tập. |
-| Đánh giá | Hoàn thành bài kiểm tra cuối chương. | `Assessment`, tiêu chí đạt. | Lát sau theo bằng chứng giá trị. |
-| Hoàn thành | Xác nhận hoàn thành khóa. | `CourseCompletion`, quy tắc học tập. | Lát sau theo mục tiêu. |
+| Journey Step | Candidate PBI | Link to Shared Language | Candidate Slice |
+|---|---|---|---|
+| Discovery | View course description. | `Course`, entry conditions. | Slice 1 — find and pick course. |
+| Enrollment | Enroll in open free course. | `Enrollment`, enrollment status. | Slice 1 — start studying. |
+| Access | Open first lesson with valid permission. | `LessonAccessPolicy`, `Lesson`. | Slice 1 — start studying. |
+| Return | Resume most recent incomplete lesson. | `LessonProgress`, selection rule. | Slice 2 — sustain learning. |
+| Assessment | Complete end-of-chapter quiz. | `Assessment`, pass criteria. | Later slice based on value evidence. |
+| Completion | Confirm course completion. | `CourseCompletion`, study rules. | Later slice per goals. |
 
-Các lát là **ví dụ lựa chọn sản phẩm**, không phải thứ tự bắt buộc. Product Owner hoặc người chịu trách nhiệm ưu tiên cần dựa vào giá trị, rủi ro, mức cần thiết và phản hồi.
+Slices are **product selection examples**, not a mandatory order. The Product Owner or priority owner decides based on value, risk, necessity, and feedback.
 
-Ẩn dụ có thể làm lộ một **khoảng trống trong hành trình**: nếu có “ghi danh” và “tiếp tục học” nhưng chưa xác định “ai được mở bài”, đội có thể phải bổ sung PBI liên quan quyền truy cập vào lát đầu. Nó cũng có thể giúp chia lớn thành nhỏ: thay vì “xây toàn bộ lộ trình học”, nhóm giao một **luồng giá trị xuyên suốt** có thể kiểm chứng.
+A metaphor can reveal a **gap in the journey**: if "enroll" and "resume" exist without defining "who may open lessons," the team may add an access-control PBI to slice one. It also helps break big into small: instead of "build the entire learning path," the team ships one verifiable **end-to-end value flow**.
 
-## 13. Kết hợp System Metaphor với Scrum và Kanban
+## 13. Combining System Metaphor with Scrum and Kanban
 
-Ẩn dụ hệ thống là thực hành được gắn với XP. Đội có thể sử dụng nó **bên cạnh Scrum, Kanban hoặc quy trình đang có**, không cần tuyên bố rằng Scrum hay Kanban bắt buộc dùng System Metaphor.
+System Metaphor is an XP-associated practice. Teams can apply it **alongside Scrum, Kanban, or existing processes** without claiming Scrum or Kanban mandates System Metaphor.
 
-### 13.1. Với Scrum
+### 13.1. With Scrum
 
-- Trong **Product Backlog refinement**, câu chuyện chung và ngôn ngữ miền giúp Product Owner và Developers làm rõ các Product Backlog Items.
-- Trong **Sprint Planning**, Developers dùng hiểu biết chung để đề xuất cách triển khai và chia nhỏ công việc; **Sprint Goal** vẫn là cam kết của Sprint.
-- Trong **Daily Scrum**, nếu nhiều hạng mục cùng phụ thuộc một quy tắc “ghi danh hợp lệ”, ngôn ngữ chung giúp phát hiện và giải quyết điểm nghẽn.
-- Trong **Sprint Review**, nhóm xem sản phẩm chạy được và trao đổi bằng từ người dùng hiểu, không chỉ trình bày module kỹ thuật.
-- Trong **Sprint Retrospective**, đội có thể cải thiện các nhầm lẫn thuật ngữ hoặc thiết kế đã gây công việc làm lại.
+- In **Product Backlog refinement**, a shared story and domain language help the Product Owner and Developers clarify Product Backlog Items.
+- In **Sprint Planning**, Developers use shared understanding to plan implementation and split tasks; the **Sprint Goal** remains the Sprint commitment.
+- In **Daily Scrum**, when multiple items depend on a "valid enrollment" rule, shared language exposes and resolves bottlenecks faster.
+- In **Sprint Review**, the team inspects working software and speaks in terms users understand rather than merely showing technical modules.
+- In **Sprint Retrospective**, the team fixes terminology or model confusion that caused rework.
 
-**System Metaphor không thay Product Goal, Sprint Goal, Increment hay Definition of Done.** Nếu một hạng mục chưa đạt DoD, việc mọi người kể cùng câu chuyện cũng không biến nó thành Increment hoàn thành.
+**System Metaphor does not replace Product Goal, Sprint Goal, Increment, or Definition of Done.** Even if everyone tells the exact same story, an item failing DoD is not a finished Increment.
 
-### 13.2. Với Kanban
+### 13.2. With Kanban
 
-Một nhóm dùng Kanban quản lý luồng công việc có thể chọn thuật ngữ chung cho các loại việc, trạng thái và điều kiện kết thúc:
+A team managing workflow with Kanban can align shared terms for work types, states, and completion rules:
 
-- “Đã bắt đầu” nghĩa là gì?
-- “Chờ kiểm thử” khác “Đang kiểm thử” ra sao?
-- “Hoàn thành” nghĩa là code xong hay đã có phần mềm tích hợp và kiểm chứng?
-- Những loại PBI nào cần chính sách xử lý đặc biệt?
+- What does "Started" mean?
+- How does "Waiting for Test" differ from "In Test"?
+- Does "Done" mean coding finished or integrated and verified software?
+- Which PBI types need special handling policies?
 
-**Definition of Workflow** của Kanban và **System Metaphor** là hai khái niệm khác nhau. DoW xác định cách công việc chảy qua hệ thống; ẩn dụ giúp hiểu **chính sản phẩm và các khái niệm quan trọng**. Cả hai có thể tăng tính minh bạch nhưng không nên đánh đồng.
+Kanban's **Definition of Workflow** and XP's **System Metaphor** are distinct concepts. DoW governs how work flows across the board; metaphor clarifies **the product itself and its core domain concepts**. Both boost transparency without being interchangeable.
 
-## 14. Khi nào ẩn dụ không hữu ích, hoặc cần ngừng sử dụng?
+## 14. When Is a Metaphor Unhelpful or Time to Retire?
 
-Không phải đội nào cũng cần một ẩn dụ nổi bật. Hãy so sánh chi phí tạo thêm thuật ngữ với giá trị mà nó mang lại.
+Not every team needs a prominent metaphor. Weigh the cost of introducing extra imagery against the clarity it brings.
 
-| Dấu hiệu | Cách phản ứng |
-| --- | --- |
-| Ngôn ngữ miền đã rõ và đủ trực tiếp. | Giữ thuật ngữ trực tiếp; không thêm so sánh không cần thiết. |
-| Các chuyên môn hiểu khác nhau về cùng khái niệm. | Tổ chức trao đổi ví dụ, thống nhất định nghĩa; ẩn dụ có thể hỗ trợ. |
-| Sản phẩm có nhiều trạng thái và phụ thuộc khó kể. | Dùng sơ đồ hành trình, bảng trạng thái hoặc mô hình miền bên cạnh một câu chuyện ngắn. |
-| Ẩn dụ khiến người dùng hiểu sai quy tắc. | Sửa hoặc bỏ phần gây nhầm; ưu tiên từ vựng nghiệp vụ được xác nhận. |
-| Một lớp kỹ thuật được đặt tên theo ẩn dụ nhưng làm quá nhiều việc. | Refactor theo trách nhiệm thực, kiểm thử trước/sau khi sửa. |
-| Tên API công khai đã được dùng rộng rãi. | Lập kế hoạch tương thích/di trú; không đổi tên tùy tiện chỉ để đẹp mô hình. |
-| Các nhóm trong tổ chức dùng từ giống nhau với nghĩa khác nhau. | Nêu ranh giới ngữ cảnh; không ép một định nghĩa cho mọi bộ phận khi miền thực sự khác. |
+| Signal | Response |
+|---|---|
+| Domain language is already clear and direct. | Keep direct domain terms; avoid unnecessary analogies. |
+| Disciplines interpret the same concept differently. | Discuss examples and align definitions; a metaphor may help. |
+| Product has complex states and dependencies hard to narrate. | Use journey maps, state tables, or domain models alongside a brief story. |
+| Metaphor misleads users or team on rules. | Revise or drop the misleading part; favor confirmed business terms. |
+| A class named after the metaphor grows bloated. | Refactor by real responsibilities with before/after tests. |
+| Public API names already have wide consumers. | Plan compatibility/migration; never rename arbitrarily for model purity. |
+| Org groups use identical words with different meanings. | Define context boundaries; avoid forcing one definition across truly distinct domains. |
 
-### 14.1. Ngôn ngữ chung không nhất thiết thống nhất toàn công ty
+### 14.1. Shared Language Need Not Be Uniform Company-Wide
 
-Ví dụ từ “đã đăng ký” có thể nghĩa:
+For example, "registered" could mean:
 
-- Đã ghi danh một khóa học.
-- Đã tạo tài khoản hệ thống.
-- Đã đăng ký tham dự buổi học trực tiếp.
+- Enrolled in a course.
+- Created a platform account.
+- Booked a seat in a live session.
 
-Đội phải nêu **ngữ cảnh**: `Enrollment` khác `AccountRegistration` và `SessionBooking`. Khái niệm này tương thích với tư duy ranh giới ngữ cảnh của DDD, nhưng không có nghĩa mọi đội XP phải áp dụng toàn bộ bộ kỹ thuật DDD.
+The team must state **context**: `Enrollment` differs from `AccountRegistration` and `SessionBooking`. This aligns with bounded-context thinking in DDD, yet does not mean every XP team must adopt all DDD machinery.
 
-### 14.2. Không lấy ẩn dụ làm bằng chứng
+### 14.2. Never Treat a Metaphor as Proof
 
-Một so sánh có thể nghe rất thuyết phục nhưng chưa được kiểm chứng. Ví dụ “học viên có đường đi tuần tự nên chắc chắn muốn khóa bài sau” là **suy đoán**. Cần quan sát hành vi, phỏng vấn, thử nghiệm hoặc quy tắc sản phẩm đã chốt.
+An analogy can sound convincing yet remain untested. Saying "learners follow a sequential path so they obviously want next lessons locked" is **speculation**. Observe real behavior, interview users, run tests, or confirm product rules.
 
-Nếu dữ liệu cho thấy người học cần mở các bài theo thứ tự tự do, thiết kế phải thích nghi, kể cả khi điều đó làm mất vẻ đẹp của ẩn dụ ban đầu.
+If data shows learners need free navigation across lessons, adapt the design—even if doing so spoils the elegance of the original metaphor.
 
-## 15. Sai lầm thường gặp khi sử dụng System Metaphor
+## 15. Common Mistakes When Using System Metaphor
 
-### Sai lầm 1 — Chọn ẩn dụ quá xa lạ
+### Mistake 1 — Picking an Overly Alien Metaphor
 
-**Biểu hiện:** cả nhóm mất nhiều thời gian học hình ảnh ví von trước khi bàn được nghiệp vụ.
+**Symptom:** the team spends ages learning the analogy before discussing actual business rules.
 
-**Điều chỉnh:** chọn câu chuyện **gần với công việc người dùng** hoặc dùng ngôn ngữ miền trực tiếp.
+**Adjustment:** pick a story **close to users' real work** or use direct domain language.
 
-### Sai lầm 2 — Cưỡng ép một–một từ ẩn dụ sang lớp mã
+### Mistake 2 — Forcing a One-to-One Mapping from Metaphor to Classes
 
-**Biểu hiện:** mọi khái niệm trong phép ví von đều phải có một class riêng.
+**Symptom:** every prop in the analogy gets its own class.
 
-**Điều chỉnh:** chỉ hiện thực khái niệm khi có trách nhiệm hoặc dữ liệu thực. Đặt tên theo quy tắc nghiệp vụ thay vì đồ vật tưởng tượng.
+**Adjustment:** model concepts only when real behavior or data exists. Name after business rules rather than imaginary props.
 
-### Sai lầm 3 — Mọi người dùng một từ nhưng không thống nhất quy tắc
+### Mistake 3 — Everyone Uses One Word Without Agreeing on Rules
 
-**Biểu hiện:** ai cũng nói “hoàn thành bài”, trong khi người này hiểu “đã xem”, người khác hiểu “đạt điểm”.
+**Symptom:** everyone says "lesson completed" while one means "watched" and another means "passed quiz."
 
-**Điều chỉnh:** viết ví dụ cụ thể, phản ví dụ và tiêu chí chấp nhận cho những chỗ mơ hồ.
+**Adjustment:** write concrete examples, counterexamples, and acceptance criteria for ambiguous spots.
 
-### Sai lầm 4 — Đóng băng ẩn dụ từ đầu dự án
+### Mistake 4 — Freezing the Day-One Metaphor
 
-**Biểu hiện:** dù sản phẩm đã có học song song và nhiều kiểu bài, đội vẫn ép mọi thứ theo “một đường ray”.
+**Symptom:** even after parallel tracks and multiple lesson types appear, everything is forced onto "one railway track."
 
-**Điều chỉnh:** xem ẩn dụ như giả thuyết cần **cập nhật cùng kiến thức mới**; dùng refactoring và kiểm thử để thay đổi an toàn.
+**Adjustment:** treat the metaphor as a hypothesis **updated alongside new learning**; use refactoring and tests to evolve safely.
 
-### Sai lầm 5 — Dùng ẩn dụ thay kiểm thử hoặc thiết kế
+### Mistake 5 — Substituting Metaphor for Testing or Design
 
-**Biểu hiện:** “Vì có trạm kiểm soát nên chắc chắn không có lỗi quyền truy cập.”
+**Symptom:** "Since we have a checkpoint guard, there cannot be access bugs."
 
-**Điều chỉnh:** chính sách quyền phải được mô tả và kiểm chứng bằng hành vi, dữ liệu và kiểm thử thực tế.
+**Adjustment:** authorization policies must be specified and verified through behavior, data, and real tests.
 
-### Sai lầm 6 — Tạo từ vựng chỉ dành cho kỹ sư
+### Mistake 6 — Creating Engineer-Only Vocabulary
 
-**Biểu hiện:** Product Owner không hiểu tên lớp, người kiểm thử phải liên tục dịch ngược sang thuật ngữ nghiệp vụ.
+**Symptom:** the Product Owner cannot understand class names; testers constantly translate back to business terms.
 
-**Điều chỉnh:** phát triển ngôn ngữ chung cùng người hiểu người dùng. Tên mã có thể dùng tiếng Anh nhưng phải phản ánh khái niệm được xác nhận.
+**Adjustment:** co-develop shared language with user-facing roles. Code identifiers can be in English while faithfully reflecting confirmed concepts.
 
-### Sai lầm 7 — Đổi tên mọi thứ ngay lập tức
+### Mistake 7 — Renaming Everything Overnight
 
-**Biểu hiện:** đội đổi đồng loạt API, bảng dữ liệu, log và giao diện cho khớp ẩn dụ mới, gây lỗi tích hợp.
+**Symptom:** the team renames APIs, tables, logs, and UI simultaneously to match a new metaphor, breaking integrations.
 
-**Điều chỉnh:** ưu tiên thay đổi nhỏ, có kiểm thử hồi quy và kế hoạch tương thích; đổi những tên gây hiểu sai hoặc tạo chi phí bảo trì thực sự.
+**Adjustment:** favor small steps with regression tests and compatibility plans; rename what actually causes confusion or maintenance cost.
 
-### Sai lầm 8 — Đánh giá workshop bằng số sơ đồ đã tạo
+### Mistake 8 — Judging Workshops by Diagram Count
 
-**Biểu hiện:** có nhiều bản vẽ đẹp nhưng user story vẫn mơ hồ và lỗi nghiệp vụ vẫn lọt.
+**Symptom:** pretty drawings abound, yet user stories stay vague and business bugs still escape.
 
-**Điều chỉnh:** đo dấu hiệu thiết thực: giảm câu hỏi lặp lại, ít hiểu sai acceptance criteria, ít sửa đi sửa lại do lệch ngôn ngữ và nhanh phát hiện rủi ro hơn.
+**Adjustment:** measure practical signs: fewer repeat questions, fewer AC misunderstandings, less language-driven rework, and faster risk discovery.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài tập A — Tìm giới hạn của một phép ẩn dụ
+### Exercise A — Finding the Limits of a Metaphor
 
-Đội nói: “Nền tảng học của chúng ta là **chuyến tàu**, học viên đi từ ga bài đầu đến ga cuối.”
+A team says: "Our learning platform is a **train ride**; learners travel from the first lesson station to the final station."
 
-Hãy trả lời:
+Answer:
 
-1. Ẩn dụ gợi ra **ba câu hỏi hữu ích** về hành trình học tập nào?
-2. Nó có thể gây ra **ba giả định sai** nào về học tuần tự, ghi danh hay hoàn thành?
-3. Những thuật ngữ nghiệp vụ nào nên thay cho `Train`, `Station`, `Ticket` trong mã?
-4. Khi nào nên giữ ẩn dụ ở mức thảo luận nhưng **không sử dụng tên ẩn dụ trong code**?
-5. Hãy viết lại một câu ẩn dụ đủ đúng cho sản phẩm có thể học bài tự do.
+1. Name **three useful questions** this metaphor raises about the learning journey.
+2. Name **three false assumptions** it might cause regarding sequential locking, enrollment, or completion.
+3. Which domain terms should replace `Train`, `Station`, and `Ticket` in code?
+4. When should a metaphor stay in conversation yet **stay out of code identifiers**?
+5. Rewrite a brief metaphor accurate enough for a product allowing free-order study.
 
-**Gợi ý:** ẩn dụ giúp hỏi về trình tự, điểm bắt đầu và tiến độ; nhưng không tự quyết quy tắc bắt buộc học tuần tự, thanh toán hay cấp chứng chỉ.
+**Hint:** the metaphor helps ask about sequence, entry points, and progress; yet it cannot decide sequential locking, payments, or certificates.
 
-### Bài tập B — Lập ngôn ngữ chung cho nền tảng học Java
+### Exercise B — Building Shared Language for a Java Learning Platform
 
-Nhóm có các từ: **đăng ký, ghi danh, bắt đầu, đã xem, hoàn thành, đạt, quyền truy cập, tiếp tục học**.
+The team uses: **sign up, enroll, start, viewed, completed, passed, access, resume learning**.
 
-Hãy tạo bảng gồm:
+Build a table with:
 
-| Thuật ngữ | Định nghĩa | Ví dụ đúng | Phản ví dụ | Câu hỏi cần xác nhận |
-| --- | --- | --- | --- | --- |
-| Ghi danh | ... | ... | ... | ... |
-| Hoàn thành bài | ... | ... | ... | ... |
-| Tiếp tục học | ... | ... | ... | ... |
+| Term | Definition | Valid Example | Counterexample | Question to Confirm |
+|---|---|---|---|---|
+| Enroll | ... | ... | ... | ... |
+| Complete lesson | ... | ... | ... | ... |
+| Resume learning | ... | ... | ... | ... |
 
-Yêu cầu thêm:
+Additional tasks:
 
-1. Chỉ rõ **“đăng ký tài khoản” khác “ghi danh khóa học”**.
-2. Phân biệt **“đã xem video”** với **“đạt bài kiểm tra”** nếu sản phẩm cần.
-3. Viết hai tiêu chí chấp nhận cho trường hợp người học quay lại bài dở.
-4. Nêu một tình huống cần kiểm thử quyền truy cập.
-5. Đề xuất ba tên class/method phản ánh từ vựng đã chốt.
+1. Distinguish **"account registration" from "course enrollment."**
+2. Separate **"watched video"** from **"passed quiz"** if the product needs both.
+3. Write two acceptance criteria for returning to an unfinished lesson.
+4. State one scenario requiring access-control testing.
+5. Propose three class/method names reflecting the agreed vocabulary.
 
-### Bài tập C — Review thiết kế và sửa tên
+### Exercise C — Design Review and Renaming
 
-Một đoạn thiết kế của đội có các thành phần:
+A team design includes:
 
 ```text
 TicketManager
@@ -753,82 +753,82 @@ DataManager
   - saveData(anything)
 ```
 
-Nhưng sản phẩm hỗ trợ cả khóa miễn phí và học không theo thứ tự.
+However, the product supports free courses and non-sequential learning.
 
-Hãy phân tích:
+Analyze:
 
-- Tên nào áp đặt quy tắc không tồn tại?
-- Những trách nhiệm nào đang **bị gộp** vào cùng lớp?
-- Nên đề xuất tên miền nào thay thế?
-- Cần thêm **thông tin nghiệp vụ nào** trước khi tách thiết kế?
-- Có thể refactor từng bước thế nào với kiểm thử để tránh làm hỏng hành vi?
+- Which names impose nonexistent rules?
+- Which responsibilities are **lumped** into the same class?
+- Which domain names would you propose instead?
+- What **business details** are needed before splitting the design?
+- How can you refactor step-by-step with tests to avoid breaking behavior?
 
-**Gợi ý:** `buyTicket` không đại diện được ghi danh miễn phí; `goNext` chưa rõ quy tắc; `DataManager` không mô tả trách nhiệm. Không cần tạo hàng chục lớp mới trước khi hiểu quan hệ miền thực tế.
+**Hint:** `buyTicket` misrepresents free enrollment; `goNext` hides unspecified rules; `DataManager` reveals no responsibility. Do not spin up dozens of classes before grasping real domain relationships.
 
-### Bài tập D — Workshop vai trò chéo
+### Exercise D — Cross-Role Workshop
 
-Chia nhóm thành bốn vai: Product Owner, Developer, người kiểm thử và người thiết kế trải nghiệm. Tình huống:
+Split into four roles: Product Owner, Developer, tester, UX designer. Scenario:
 
-> “Học viên muốn tiếp tục học từ nơi đã dừng.”
+> "Learners want to resume from where they stopped."
 
-Trong buổi trao đổi:
+During the discussion:
 
-1. Mỗi người viết cách hiểu riêng của cụm “nơi đã dừng”.
-2. Thống nhất **một câu chuyện chung** và đánh dấu nơi câu chuyện chưa đúng hoàn toàn.
-3. Viết bảng thuật ngữ cho `LessonProgress`, `InProgress`, `Completed`, `AccessAllowed` nếu phù hợp.
-4. Tạo ít nhất **ba ví dụ Given–When–Then**: có bài đang dở, chưa học bài nào, hết quyền truy cập.
-5. Chỉ ra một rủi ro khi **hai thiết bị cập nhật đồng thời**.
-6. Đề xuất một **lát triển khai nhỏ** có thể kiểm chứng trong thời gian ngắn.
-7. Nêu khi nào ẩn dụ cần được đánh giá lại sau phản hồi người dùng.
+1. Each person writes their own interpretation of "where they stopped."
+2. Agree on **one shared story** and mark where the story breaks down.
+3. Draft glossary entries for `LessonProgress`, `InProgress`, `Completed`, `AccessAllowed` if suitable.
+4. Write at least **three Given–When–Then examples**: unfinished lesson, zero started lessons, expired access.
+5. Identify one risk when **two devices update concurrently**.
+6. Propose a **small implementation slice** verifiable quickly.
+7. State when the metaphor should be re-evaluated after user feedback.
 
-**Tiêu chí thành công:** các vai có thể kể lại cùng một câu chuyện, đồng ý với các ví dụ và chỉ ra câu hỏi chưa có câu trả lời; không phải là tạo được hình ảnh ví von hay nhất.
+**Success criteria:** roles can retell the same story, agree on examples, and surface unanswered questions—not inventing the cleverest analogy.
 
-### Bài tập E — XP và quy trình Agile hiện có
+### Exercise E — XP and Existing Agile Processes
 
-Một Scrum Team dùng Kanban để xem WIP, nhưng phát hiện lỗi nghiệp vụ liên tục do hai người hiểu sai từ “hoàn thành khóa”.
+A Scrum Team uses Kanban to monitor WIP, yet repeatedly suffers business bugs because two people interpret "course completed" differently.
 
-Hãy đề xuất cách kết hợp:
+Propose how to combine:
 
-- **System Metaphor/shared language** để thống nhất câu chuyện và từ vựng.
-- **User story + acceptance criteria** để biến cách hiểu thành ví dụ.
-- **TDD/kiểm thử tự động** để giữ hành vi đúng.
-- **Pair programming + collective ownership** để chia sẻ hiểu biết và sửa mô hình.
-- **Refactoring + CI** để cập nhật tên, cấu trúc một cách an toàn.
-- **Sprint Review hoặc vòng phản hồi liên tục** để kiểm tra với người dùng; theo dõi cả lỗi và dòng công việc.
+- **System Metaphor / shared language** to align the story and terms.
+- **User story + acceptance criteria** to turn understanding into examples.
+- **TDD / automated tests** to preserve accurate behavior.
+- **Pair programming + collective ownership** to spread insight and fix the model.
+- **Refactoring + CI** to update names and structure safely.
+- **Sprint Review or continuous feedback loops** to validate with users while tracking defects and workflow.
 
-Nêu cụ thể **việc nào là thành phần Scrum, việc nào là thực hành Kanban, việc nào gắn với XP**, và vì sao chúng có thể bổ sung mà không thay thế lẫn nhau.
+Explicitly identify **what belongs to Scrum, what is Kanban practice, and what links to XP**, and why they complement rather than replace each other.
 
-### Bảng tự đánh giá
+### Self-Assessment Table
 
-| Câu hỏi | Biểu hiện nắm vững |
-| --- | --- |
-| System Metaphor giúp gì? | Nêu được câu chuyện chung, giao tiếp, định hướng tên và trách nhiệm. |
-| Ẩn dụ có bắt buộc trở thành tên class? | Trả lời không; ưu tiên ngôn ngữ miền chính xác. |
-| Shared language đã đủ nếu chỉ thống nhất từ? | Trả lời chưa; cần định nghĩa, ví dụ, phản ví dụ và kiểm chứng. |
-| Khi nào ẩn dụ cần thay đổi? | Khi khác hành vi người dùng, gây hiểu sai hoặc cản trở thiết kế. |
-| XP giúp cải tiến ngôn ngữ/mã thế nào? | Kết nối pair programming, test, refactoring và CI. |
-| Có thể dùng với Scrum/Kanban không? | Có, nhưng không gọi System Metaphor là quy định bắt buộc của Scrum/Kanban. |
-| Dấu hiệu giá trị thực là gì? | Ít hiểu sai hơn, dễ thay đổi, giao lát hữu dụng có chất lượng và nhận phản hồi nhanh. |
+| Question | Sign of Mastery |
+|---|---|
+| What does System Metaphor help with? | Explains shared story, communication, and guiding names and responsibilities. |
+| Must a metaphor become class names? | Answers no; favors accurate domain language. |
+| Is shared language complete once words are picked? | Answers no; needs definitions, examples, counterexamples, and verification. |
+| When must a metaphor change? | When it diverges from user behavior, misleads, or obstructs design. |
+| How does XP evolve language/code? | Connects pair programming, tests, refactoring, and CI. |
+| Can it work with Scrum/Kanban? | Yes, without calling System Metaphor a Scrum/Kanban mandate. |
+| What signals real value? | Fewer misunderstandings, easier changes, quality usable slices, faster feedback. |
 
-## 17. Tổng kết
+## 17. Summary
 
-- **System Metaphor trong XP** là một câu chuyện hoặc so sánh đơn giản giúp mọi người hình dung và trao đổi về hệ thống, từ đó gợi ý thiết kế và cách đặt tên.
-- **Ẩn dụ không phải bản thiết kế kỹ thuật**. Nó phải giúp tìm đúng câu hỏi, không được cưỡng ép các lớp, quy tắc hoặc kiến trúc vào hình ảnh ví von.
-- **Ngôn ngữ chung** đòi hỏi nhiều hơn dùng cùng một từ: phải có định nghĩa, ngữ cảnh, ví dụ đúng/sai và cách kiểm chứng.
-- **Mô hình miền và mã nguồn** nên phản ánh khái niệm nghiệp vụ chính xác. Khi ẩn dụ và thực tế mâu thuẫn, hãy sửa ẩn dụ hoặc mô hình dựa trên bằng chứng.
-- **Simple design, pair programming, collective ownership, TDD, refactoring và continuous integration** giúp đội biến hiểu biết chung thành phần mềm có thể thay đổi an toàn.
-- **Scrum và Kanban có thể dùng cùng các thực hành XP**, nhưng mỗi cách làm có khung, trách nhiệm và mục đích riêng.
-- Cách làm Agile hiệu quả là **kể chung một câu chuyện → xác minh bằng ví dụ → giao lát nhỏ → kiểm chứng → cải tiến**. Đừng biến một ẩn dụ đẹp thành lý do bỏ qua rủi ro hoặc cứng nhắc với thay đổi.
+- **System Metaphor in XP** is a simple story or comparison helping everyone visualize and discuss the system, guiding design and naming.
+- **A metaphor is not a technical blueprint.** It must surface the right questions rather than forcing classes, rules, or architecture into analogy props.
+- **Shared language** requires more than matching words: it needs definitions, context, valid/invalid examples, and verification.
+- **Domain models and source code** should reflect accurate business concepts. When metaphor and reality clash, update the metaphor or model based on evidence.
+- **Simple design, pair programming, collective ownership, TDD, refactoring, and continuous integration** turn shared understanding into software that stays safe to change.
+- **Scrum and Kanban work cleanly alongside XP practices**, each retaining its distinct framework, accountabilities, and purpose.
+- Effective Agile work flows as **shared story → example verification → small slices → validation → improvement**. Never let a pretty metaphor justify ignoring risks or resisting change.
 
-Hãy tự hỏi trước khi thêm một khái niệm vào hệ thống: **“Người hiểu sản phẩm có gọi nó như vậy không, nó mô tả đúng quy tắc nào và kiểm thử nào chứng minh cách hiểu của chúng ta là đúng?”**
+Before adding a new concept to the system, ask: **"Would product experts call it this, which exact rule does it describe, and which test proves our understanding is right?"**
 
-## Nguồn tham khảo
+## References
 
-- Kent Beck, *Extreme Programming Explained: Embrace Change*, ấn bản đầu (1999), Addison-Wesley — mô tả các thực hành XP kinh điển, trong đó có **System Metaphor**.
-- Kent Beck và Cynthia Andres, *Extreme Programming Explained: Embrace Change*, ấn bản thứ hai (2004), Addison-Wesley — diễn giải XP theo giá trị, nguyên tắc và thực hành thích ứng.
-- [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — khái niệm và nguồn tham khảo về XP.
-- Eric Evans, *Domain-Driven Design: Tackling Complexity in the Heart of Software* (2003), Addison-Wesley — ngôn ngữ chung và mô hình miền; **tài liệu DDD bổ trợ, không phải bộ quy tắc XP**.
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Product Goal, Sprint Goal, Increment, Definition of Done khi kết hợp kỹ thuật XP với Scrum.
-- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/) — Definition of Workflow, WIP và các thước đo flow khi quản lý công việc.
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [12 nguyên tắc Agile](https://agilemanifesto.org/principles.html) — cộng tác, phần mềm hoạt động được, đón nhận thay đổi và cải tiến liên tục.
-- [Cucumber — Gherkin Reference](https://cucumber.io/docs/gherkin/reference/) — cách diễn đạt hành vi bằng ví dụ Given–When–Then.
+- Kent Beck, *Extreme Programming Explained: Embrace Change*, 1st ed. (1999), Addison-Wesley — classic XP practices, including **System Metaphor**.
+- Kent Beck and Cynthia Andres, *Extreme Programming Explained: Embrace Change*, 2nd ed. (2004), Addison-Wesley — XP framed around values, principles, and adaptive practices.
+- [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — concepts and reference resources on XP.
+- Eric Evans, *Domain-Driven Design: Tackling Complexity in the Heart of Software* (2003), Addison-Wesley — ubiquitous language and domain modeling; **supplementary DDD reading, not an XP rulebook**.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Product Goal, Sprint Goal, Increment, Definition of Done when pairing XP engineering with Scrum.
+- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/) — Definition of Workflow, WIP, and flow metrics for managing work.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [12 Agile Principles](https://agilemanifesto.org/principles.html) — collaboration, working software, welcoming change, and continuous improvement.
+- [Cucumber — Gherkin Reference](https://cucumber.io/docs/gherkin/reference/) — expressing behavior through Given–When–Then examples.

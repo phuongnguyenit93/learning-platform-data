@@ -1,20 +1,20 @@
-# Đơn giản hóa điều kiện và loại bỏ trạng thái không cần thiết
+# Simplifying Conditions and Eliminating Unnecessary State
 
-> **Chương:** Độ phức tạp  
-> **Học phần:** CODE_QUALITY_FUNDAMENTALS — Hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Complexity  
+> **Module:** CODE_QUALITY_FUNDAMENTALS — Understanding the attributes that determine whether source code is reliable, understandable, and modifiable.
 
-Một phương thức có thể chỉ dài vài dòng nhưng vẫn khó hiểu nếu chứa nhiều nhánh phủ định, những điều kiện lặp lại hoặc các biến trạng thái phải luôn được cập nhật đồng bộ. Khi sửa một quy tắc nhỏ, người bảo trì phải tìm xem mọi nhánh và mọi cờ liên quan đã được sửa đúng chưa. Đây là một dạng **độ phức tạp không cần thiết**: mã buộc người đọc suy luận về nhiều trường hợp hơn số trường hợp nghiệp vụ thực sự có.
+A method can be only a few lines long yet still be hard to understand if it contains multiple negated branches, repeated conditions, or state variables that must always be updated in sync. When fixing a small rule, the maintainer has to search whether every branch and every related flag was updated properly. This is a form of **unnecessary complexity**: the code forces the reader to reason about more cases than the business domain actually has.
 
-Hai cách cải thiện quan trọng là:
+Two important ways to improve it are:
 
-1. **Đơn giản hóa điều kiện** để các quyết định thể hiện trực tiếp ý định, không có nhánh hoặc phép so sánh dư thừa.
-2. **Loại bỏ trạng thái không cần thiết** để tránh lưu nhiều biểu diễn của cùng một sự thật và giảm số tổ hợp trạng thái có thể xuất hiện.
+1. **Simplifying conditions** so decisions directly express intent without redundant branches or comparisons.
+2. **Eliminating unnecessary state** to avoid storing multiple representations of the same fact and reduce the number of possible state combinations.
 
-Mục tiêu không phải số dòng ít nhất. Mục tiêu là khiến mã **dễ giải thích, khó rơi vào trạng thái mâu thuẫn và có thể thay đổi mà không làm sai hợp đồng**. Bài học tập trung vào Java, nhưng cách suy nghĩ áp dụng cho nhiều ngôn ngữ và mô hình ứng dụng.
+The goal is not the fewest lines. The goal is to make the code **easy to explain, hard to put into contradictory states, and modifiable without breaking the contract**. This lesson focuses on Java, though the reasoning applies across many languages and application models.
 
-## 1. Độ phức tạp đến từ quyết định và trạng thái
+## 1. Complexity Coming from Decisions and State
 
-Xét hai phương thức trả cùng một điều kiện nghiệp vụ giả định: một tài khoản chỉ được thao tác khi đang hoạt động và không bị khóa.
+Consider two methods returning the same hypothetical business condition: an account may proceed only when active and not locked.
 
 ```java
 boolean canProceed(boolean active, boolean locked) {
@@ -36,69 +36,69 @@ boolean canProceed(boolean active, boolean locked) {
 }
 ```
 
-Với hai đầu vào Boolean thuần túy, hai phiên bản cho cùng kết quả. Phiên bản sau giúp người đọc nhận ra quy tắc ngay từ biểu thức thay vì lần qua nhiều đường `return`.
+For two pure Boolean inputs, both versions yield the same result. The latter lets readers grasp the rule directly from the expression instead of tracing multiple `return` paths.
 
-Nhưng số nhánh chỉ là một phần. Giả sử đối tượng còn lưu ba trường:
+Yet branch count is only part of the picture. Suppose the object also stores three fields:
 
 ```java
 boolean active;
 boolean locked;
-boolean canProceed; // Được cập nhật từ active và locked ở nơi khác.
+boolean canProceed; // Updated from active and locked elsewhere.
 ```
 
-Giá trị `canProceed` có thể được tính từ hai trường đầu. Nếu cả ba đều được ghi và sửa độc lập, ứng dụng có nguy cơ gặp trạng thái `active == false`, `locked == false`, `canProceed == true`. Vấn đề không nằm ở cú pháp `if` mà ở **hai nơi cùng tuyên bố một sự thật**.
+The value of `canProceed` can be derived from the first two fields. If all three are written and edited independently, the application risks reaching `active == false`, `locked == false`, `canProceed == true`. The problem does not lie in `if` syntax, but in **two places claiming the same truth**.
 
-| Nguồn độ phức tạp | Biểu hiện | Câu hỏi cần đặt ra |
+| Source of complexity | Symptom | Question to ask |
 | --- | --- | --- |
-| Điều kiện lặp hoặc phủ định nhiều tầng | Khó biết khi nào một nhánh chạy | Có thể diễn đạt cùng quy tắc ngắn, rõ hơn không? |
-| Nhánh không thể xảy ra | Mã chứa trường hợp bị bất biến loại trừ | Có thể thể hiện bất biến ở một ranh giới đáng tin cậy không? |
-| Nhiều cờ biểu diễn một trạng thái | Có thể xuất hiện tổ hợp mâu thuẫn | Có nên dùng một kiểu trạng thái loại trừ nhau không? |
-| Dữ liệu dẫn xuất được lưu riêng | Cần đồng bộ ở nhiều nơi | Có thể tính từ nguồn sự thật hiện có không? |
-| Trạng thái thay đổi qua nhiều bước | Người đọc phải nhớ giá trị tạm thời | Có thể giảm phạm vi biến hoặc tạo giá trị bất biến không? |
-| Điều kiện gắn với tác dụng phụ | Đổi thứ tự có thể đổi hành vi | Có thể tách phần tính quyết định khỏi phần thực hiện không? |
+| Repeated or multi-level negated conditions | Hard to tell when a branch runs | Can the same rule be expressed shorter and clearer? |
+| Unreachable branches | Code contains cases excluded by invariants | Can the invariant be enforced at a reliable boundary? |
+| Multiple flags representing one state | Contradictory combinations can occur | Should a mutually exclusive state type be used? |
+| Derived data stored separately | Must be synchronized in many places | Can it be computed from the existing source of truth? |
+| State mutated across multiple steps | Reader must track intermediate values | Can variable scope be narrowed or immutable values created? |
+| Conditions tied to side effects | Reordering can change behavior | Can deciding be separated from executing? |
 
-Hai hướng cải thiện có liên hệ: **điều kiện đơn giản hơn khi mô hình trạng thái biểu diễn đúng miền nghiệp vụ**, và mô hình trạng thái tốt giúp ít cần điều kiện phòng vệ trước những tổ hợp bất hợp lý.
+The two directions are connected: **conditions simplify when the state model accurately reflects the business domain**, and a sound state model reduces defensive checks against absurd combinations.
 
-## 2. Đơn giản hóa logic Boolean mà vẫn giữ đúng nghĩa
+## 2. Simplifying Boolean Logic While Preserving Meaning
 
-### 2.1. Bỏ phép so sánh Boolean dư thừa
+### 2.1. Remove Redundant Boolean Comparisons
 
 ```java
-// Dài hơn mức cần thiết:
+// Longer than necessary:
 if (hasPermission == true && isBlocked == false) {
     grantAccess();
 }
 
-// Cùng ý nghĩa với các biến boolean:
+// Same meaning for primitive boolean variables:
 if (hasPermission && !isBlocked) {
     grantAccess();
 }
 ```
 
-Không nên áp dụng máy móc cho kiểu `Boolean` có thể chứa `null`: khi tự động unbox một `Boolean` bằng `if (flag)`, Java có thể ném `NullPointerException`. Hãy quyết định rõ `null` có hợp lệ hay không, rồi chuẩn hóa hoặc xử lý tại ranh giới thích hợp.
+Do not apply this mechanically to boxed `Boolean` types that may hold `null`: auto-unboxing a `Boolean` in `if (flag)` throws `NullPointerException`. Decide explicitly whether `null` is valid, then normalize or handle it at the proper boundary.
 
-### 2.2. Dùng các quy tắc Boolean khi toán hạng thuần túy
+### 2.2. Apply Boolean Rules When Operands Are Pure
 
-| Biểu thức | Có thể viết lại | Điều kiện áp dụng |
+| Expression | Can be rewritten as | Condition to apply |
 | --- | --- | --- |
-| `!!a` | `a` | `a` là giá trị Boolean đã xác định |
-| `!(a && b)` | `!a || !b` | Tương đương về giá trị và cách đánh giá khi dùng các toán tử logic tương ứng |
-| `!(a || b)` | `!a && !b` | Quy tắc De Morgan |
-| `a && true` | `a` | Không cần kiểm tra hằng `true` |
-| `a || false` | `a` | Không cần nhánh `false` |
-| `a && !a` | `false` | `a` phải là một giá trị đã tính ổn định, không phải hai lần gọi hàm có tác dụng phụ |
-| `a || !a` | `true` | Cùng điều kiện về giá trị ổn định |
+| `!!a` | `a` | `a` is a defined boolean value |
+| `!(a && b)` | `!a || !b` | Equivalent in value and evaluation with corresponding logical operators |
+| `!(a || b)` | `!a && !b` | De Morgan's law |
+| `a && true` | `a` | No need to test constant `true` |
+| `a || false` | `a` | No need for `false` branch |
+| `a && !a` | `false` | `a` must be a stable computed value, not two side-effecting calls |
+| `a || !a` | `true` | Same requirement on stable value |
 
-Ví dụ, với hai biến kiểu nguyên thủy:
+For example, with two primitive variables:
 
 ```java
 boolean canAccess = !(expired || suspended);
 boolean canAccessSimplified = !expired && !suspended;
 ```
 
-Hai biểu thức cho cùng kết quả. Tuy nhiên, việc viết lại **không nhất thiết khiến mã dễ hiểu hơn**: chọn cách gần với ngôn ngữ nghiệp vụ nhất. Có những trường hợp tên `isEligibleForRefund()` diễn đạt tốt hơn cả một biểu thức lặp lại trong nhiều chỗ.
+Both expressions give the same result. Still, rewriting **does not automatically make code easier to read**: pick whichever stays closest to business language. In some cases a name like `isEligibleForRefund()` communicates far better than repeating an expression in multiple places.
 
-### 2.3. Tránh phép phủ định kép
+### 2.3. Avoid Double Negation
 
 ```java
 if (!account.isNotVerified()) {
@@ -106,12 +106,12 @@ if (!account.isNotVerified()) {
 }
 ```
 
-Nếu mô hình cho phép, một tên như `account.isVerified()` thường dễ hiểu hơn. Tuy nhiên, **“không phải chưa xác minh” không luôn đồng nghĩa “đã xác minh”** nếu miền nghiệp vụ còn trạng thái `PENDING` hoặc `UNKNOWN`. Trước khi đổi tên hoặc gộp điều kiện, cần xác định tập trạng thái thực tế.
+If the model allows, a name like `account.isVerified()` is usually easier to understand. However, **“not unverified” does not always mean “verified”** if the domain also has `PENDING` or `UNKNOWN` states. Before renaming or merging conditions, verify the actual state set.
 
-### 2.4. Loại bỏ nhánh trùng nhau
+### 2.4. Eliminate Duplicate Branches
 
 ```java
-// Hai nhánh cùng thực hiện một kết quả:
+// Two branches produce the exact same result:
 if (priorityCustomer) {
     feeVnd = 0L;
 } else if (promotionEligible) {
@@ -120,19 +120,19 @@ if (priorityCustomer) {
     feeVnd = STANDARD_FEE_VND;
 }
 
-// Nếu việc đánh giá hai điều kiện chỉ là đọc dữ liệu thuần:
+// If evaluating both conditions is purely reading data:
 feeVnd = (priorityCustomer || promotionEligible)
         ? 0L
         : STANDARD_FEE_VND;
 ```
 
-Phiên bản sau nêu quy tắc “đủ một trong hai điều kiện thì được miễn phí” mà không lặp lệnh gán. Khi một nhánh còn ghi log, gửi sự kiện hoặc cần ghi nhận **lý do** miễn phí, hai nhánh có thể mang ý nghĩa khác nhau và không được tự ý gộp.
+The second version states the rule “satisfying either condition waives the fee” without duplicating the assignment. When one branch also writes logs, emits an event, or needs to record **why** the fee was waived, the two branches carry distinct meanings and must not be merged arbitrarily.
 
-## 3. Trong Java, đổi thứ tự điều kiện có thể đổi hành vi
+## 3. In Java, Reordering Conditions Can Change Behavior
 
-Với biến Boolean thuần túy, `a && b` và `b && a` có cùng bảng chân trị. Nhưng với biểu thức Java thực tế, toán tử `&&` và `||` đánh giá từ trái qua phải và **dừng sớm** (*short-circuit*). Vì vậy, thứ tự còn ảnh hưởng đến ngoại lệ và tác dụng phụ.
+With pure Boolean variables, `a && b` and `b && a` have identical truth tables. In real Java expressions, however, `&&` and `||` evaluate left-to-right and **short-circuit**. Hence ordering also affects exceptions and side effects.
 
-### 3.1. Kiểm tra `null` trước khi truy cập
+### 3.1. Check `null` Before Accessing Members
 
 ```java
 boolean canNotify(User user) {
@@ -140,17 +140,17 @@ boolean canNotify(User user) {
 }
 ```
 
-Phiên bản sau **không tương đương**:
+The following version is **not equivalent**:
 
 ```java
 boolean canNotify(User user) {
-    return user.isActive() && user != null; // Có thể ném NullPointerException.
+    return user.isActive() && user != null; // May throw NullPointerException.
 }
 ```
 
-Trong bản đầu, nếu `user == null`, Java không gọi `user.isActive()`. Ở bản sau, lời gọi diễn ra trước khi kiểm tra `null`.
+In the first version, when `user == null`, Java never calls `user.isActive()`. In the second, the call executes before the `null` check.
 
-### 3.2. Không di chuyển lời gọi có tác dụng phụ một cách tùy tiện
+### 3.2. Do Not Arbitrarily Move Calls with Side Effects
 
 ```java
 if (isEligible(order) && reserveInventory(order)) {
@@ -158,9 +158,9 @@ if (isEligible(order) && reserveInventory(order)) {
 }
 ```
 
-Nếu `reserveInventory(order)` thay đổi tồn kho, hoán đổi hai điều kiện sẽ khiến thao tác giữ hàng xảy ra **trước khi** xác minh điều kiện đủ. Gộp, tách hoặc di chuyển điều kiện chỉ an toàn khi đã hiểu các lời gọi và hợp đồng của chúng.
+If `reserveInventory(order)` mutates inventory, swapping the two conditions makes reservation happen **before** verifying eligibility. Merging, splitting, or moving conditions is safe only once you understand the calls and their contracts.
 
-Việc tách thành các bước có thể làm rõ ý định:
+Splitting into sequential steps can clarify intent:
 
 ```java
 if (!isEligible(order)) {
@@ -175,27 +175,27 @@ if (!inventoryReserved) {
 confirm(order);
 ```
 
-Hai phiên bản tương đương về **thứ tự gọi các phương thức đã nêu** khi `return` được phép theo hợp đồng của phương thức bao quanh và không có công việc cần chạy ở phía sau. Với mã thực tế, còn phải kiểm tra tác dụng phụ, cleanup, ngoại lệ và giá trị trả về.
+Both versions are equivalent in **call order of the stated methods** when `return` is allowed by the enclosing method's contract and no trailing work remains. In real code, check side effects, cleanup, exceptions, and return values as well.
 
-### 3.3. Không đồng nhất `&&` với `&`
+### 3.3. Do Not Confuse `&&` with `&`
 
-Với toán hạng kiểu `boolean`, `&` cũng tính toán phép AND nhưng **đánh giá cả hai vế**; `&&` có thể bỏ qua vế phải. Tương tự, `|` khác `||` về việc đánh giá đầy đủ. Nếu vế phải có khả năng ném lỗi hoặc thay đổi trạng thái, thay toán tử có thể đổi hành vi.
+For `boolean` operands, `&` also computes logical AND yet **evaluates both sides**; `&&` can skip the right side. Likewise, `|` differs from `||` by performing full evaluation. If the right side can throw or mutate state, swapping operators alters behavior.
 
-### 3.4. So sánh “số lượng ít nhất” ở giá trị biên
+### 3.4. “At Least Quantity” Comparisons at Boundary Values
 
 ```java
 if (quantity >= MINIMUM_QUANTITY) {
-    // Hợp lệ ngay tại ngưỡng.
+    // Valid right at the threshold.
 }
 ```
 
-Viết lại thành `quantity > MINIMUM_QUANTITY` tuy ngắn tương đương về hình thức nhưng khác quy tắc ở đúng ngưỡng. Khi đơn giản hóa điều kiện, **trường hợp biên** phải được xác nhận bằng đặc tả và kiểm thử.
+Rewriting to `quantity > MINIMUM_QUANTITY` looks structurally as short yet changes the rule at the exact threshold. When simplifying conditions, **boundary cases** must be confirmed against specifications and tests.
 
-## 4. Giảm số cờ để loại bỏ trạng thái không hợp lệ
+## 4. Reduce Flag Counts to Eliminate Invalid States
 
-Giả sử một hồ sơ chỉ được ở đúng một trong ba trạng thái: **đang chờ**, **đã duyệt** hoặc **bị từ chối**.
+Suppose an application record can be in only one of three states: **pending**, **approved**, or **rejected**.
 
-Một thiết kế dễ gây mâu thuẫn:
+An error-prone design:
 
 ```java
 class ReviewRequest {
@@ -205,20 +205,20 @@ class ReviewRequest {
 }
 ```
 
-Ba cờ độc lập cho phép tới `2^3 = 8` tổ hợp, trong khi đặc tả chỉ cho phép **ba trạng thái**. Năm tổ hợp còn lại không có nghĩa hoặc mâu thuẫn, ví dụ `approved == true` đồng thời `rejected == true`, hoặc cả ba cùng `false`.
+Three independent flags allow up to `2^3 = 8` combinations, while the spec permits only **three states**. The other five combinations are meaningless or contradictory—such as `approved == true` with `rejected == true`, or all three being `false`.
 
-| `pending` | `approved` | `rejected` | Theo đặc tả |
+| `pending` | `approved` | `rejected` | Per specification |
 | :---: | :---: | :---: | --- |
-| `true` | `false` | `false` | Đang chờ — hợp lệ |
-| `false` | `true` | `false` | Đã duyệt — hợp lệ |
-| `false` | `false` | `true` | Bị từ chối — hợp lệ |
-| `false` | `false` | `false` | Không xác định — không hợp lệ |
-| `true` | `true` | `false` | Hai trạng thái cùng lúc — không hợp lệ |
-| `true` | `false` | `true` | Hai trạng thái cùng lúc — không hợp lệ |
-| `false` | `true` | `true` | Hai trạng thái cùng lúc — không hợp lệ |
-| `true` | `true` | `true` | Ba trạng thái cùng lúc — không hợp lệ |
+| `true` | `false` | `false` | Pending — valid |
+| `false` | `true` | `false` | Approved — valid |
+| `false` | `false` | `true` | Rejected — valid |
+| `false` | `false` | `false` | Undefined — invalid |
+| `true` | `true` | `false` | Two states at once — invalid |
+| `true` | `false` | `true` | Two states at once — invalid |
+| `false` | `true` | `true` | Two states at once — invalid |
+| `true` | `true` | `true` | Three states at once — invalid |
 
-Nếu các trạng thái thực sự loại trừ nhau, một `enum` diễn đạt miền giá trị chính xác hơn:
+If the states are truly mutually exclusive, an `enum` expresses the value domain accurately:
 
 ```java
 enum ReviewStatus {
@@ -243,33 +243,33 @@ final class ReviewRequest {
 }
 ```
 
-Giờ `isApproved()` được **suy ra** từ `status`, không được lưu như một cờ thứ hai. Phương thức `approve()` kiểm tra điều kiện chuyển trạng thái, tránh âm thầm duyệt lại một hồ sơ đã xử lý.
+Now `isApproved()` is **derived** from `status`, rather than stored as a second flag. The `approve()` method guards the state transition, preventing an already-processed record from being silently approved again.
 
-Lưu ý hai ranh giới:
+Note two boundaries:
 
-- Trường tham chiếu `ReviewStatus` vẫn có thể là `null` nếu nhà phát triển cho phép gán `null` qua một API hoặc khi ánh xạ dữ liệu bên ngoài. Ví dụ trên chỉ giữ trường ở trạng thái hợp lệ thông qua các thao tác được trình bày; dữ liệu đầu vào/khôi phục cần kiểm tra riêng.
-- Không nên thay nhiều cờ bằng một `enum` nếu chúng đại diện cho **những chiều độc lập**. Ví dụ “đã thanh toán” và “đã giao” có thể cần kết hợp với “đã hoàn tiền”; gom tất cả vào một enum sẽ tạo quá nhiều tổ hợp tên trạng thái hoặc làm mất thông tin.
+- A `ReviewStatus` reference field can still be `null` if developers allow assigning `null` via an API or external data mapping. The example above keeps the field valid only through the shown operations; input/deserialization paths need separate checks.
+- Do not replace multiple flags with one `enum` when they represent **independent dimensions**. For example, “paid” and “shipped” might need to combine with “refunded”; cramming everything into a single enum creates too many state names or loses information.
 
-### Tại sao ít trạng thái hơn giúp đơn giản hóa điều kiện?
+### Why Do Fewer States Simplify Conditions?
 
-Với ba cờ, trước khi xét `approved`, người đọc còn phải tự hỏi có thể có `approved && rejected` hay không. Với một giá trị `status` được kiểm soát, điều kiện `status == ReviewStatus.APPROVED` đã diễn đạt trọn vẹn quyết định. Ta giảm cả số điều kiện phòng vệ lẫn số kịch bản cần cân nhắc.
+With three flags, before checking `approved`, a reader still wonders whether `approved && rejected` is possible. With a controlled `status` value, `status == ReviewStatus.APPROVED` expresses the whole decision. We cut both defensive checks and scenarios to reason about.
 
-## 5. Không lưu riêng dữ liệu có thể suy ra an toàn
+## 5. Do Not Store Separately What Can Be Derived Safely
 
-Một dạng dư thừa khác là lưu **kết quả tính toán** đồng thời với nguồn đầu vào:
+Another form of redundancy is storing **computed results** alongside their source inputs:
 
 ```java
 class PriceSummary {
     long subtotalVnd;
     long discountVnd;
-    long payableVnd;    // Có thể không khớp với hai trường trên.
-    boolean hasDiscount; // Có thể không khớp với discountVnd.
+    long payableVnd;    // Can go out of sync with the two fields above.
+    boolean hasDiscount; // Can go out of sync with discountVnd.
 }
 ```
 
-Nếu chỉ có một quy tắc `payableVnd = subtotalVnd - discountVnd`, hai trường cuối là dữ liệu dẫn xuất. Cập nhật `discountVnd` mà quên cập nhật `payableVnd` hoặc `hasDiscount` sẽ tạo ra trạng thái không nhất quán.
+If the single rule is `payableVnd = subtotalVnd - discountVnd`, the last two fields are derived data. Updating `discountVnd` while forgetting to update `payableVnd` or `hasDiscount` creates inconsistent state.
 
-Một mô hình gọn hơn:
+A cleaner model:
 
 ```java
 public final class PriceSummary {
@@ -295,20 +295,20 @@ public final class PriceSummary {
 }
 ```
 
-Hợp đồng đầu vào cho phép tính tiền không âm và không tràn số tại phép trừ. Cả hai kết quả `hasDiscount()` và `payableVnd()` đều được suy ra từ một nguồn dữ liệu ổn định. Không có đường cập nhật riêng khiến chúng lệch nhau.
+The input contract ensures non-negative amounts and no overflow on subtraction. Both `hasDiscount()` and `payableVnd()` are derived from one stable data source. There is no separate mutation path that lets them drift apart.
 
-**Nhưng không phải lúc nào cũng nên tính lại.** Giá trị dẫn xuất có thể được lưu có chủ đích khi:
+**Yet recomputing is not always right.** Derived values can be stored intentionally when:
 
-- Việc tính rất tốn kém và có bằng chứng hiệu năng cần cache.
-- Cần một **ảnh chụp lịch sử**: giá trị hóa đơn tại thời điểm giao dịch phải được giữ nguyên dù quy tắc thuế hoặc bảng giá sau này thay đổi.
-- Cần lưu một giá trị đã được hệ thống bên ngoài xác nhận độc lập, không chỉ là phép tính từ các trường hiện tại.
-- Cần một cột tổng hợp phục vụ truy vấn nhưng có cơ chế đồng bộ, tái tạo và đối soát rõ.
+- Computation is very expensive and performance evidence justifies caching.
+- A **historical snapshot** is needed: invoice amounts at transaction time must stay fixed even if tax rules or price tables later change.
+- A value independently confirmed by an external system must be stored, rather than merely calculated from current fields.
+- An aggregated column supports queries, backed by clear synchronization, rebuild, and reconciliation mechanisms.
 
-Khi đó, giá trị lưu thêm không còn là “thừa” theo nghĩa thiết kế; nó có một **hợp đồng riêng**. Cần chỉ rõ nguồn sự thật, thời điểm cập nhật, quy tắc làm mới, và xử lý khi dữ liệu không khớp.
+In those cases, the stored value is no longer “redundant” in design terms; it holds its own **explicit contract**. Specify the source of truth, update timing, refresh rules, and handling when data diverges.
 
-## 6. Ví dụ Java tổng hợp: chính sách cho phép xuất kho
+## 6. Comprehensive Java Example: Warehouse Dispatch Eligibility Policy
 
-Giả sử quy trình đơn hàng đơn giản của một ứng dụng bán hàng có các giai đoạn loại trừ nhau:
+Suppose a simple e-commerce order workflow has mutually exclusive stages:
 
 ```text
 CREATED -> PAID -> PACKED -> SHIPPED
@@ -316,9 +316,9 @@ CREATED -> PAID -> PACKED -> SHIPPED
            -> CANCELLED
 ```
 
-Sơ đồ chỉ mang tính gợi ý; chính sách hủy thực tế phải nói rõ giai đoạn nào được hủy và các tác động hoàn tiền. Với bài học này, **đơn chỉ được gửi đi khi ở trạng thái `PACKED`, địa chỉ đã được xác minh và tồn kho đã được giữ**. Quy trình giả định bảo đảm `PACKED` chỉ đạt được sau khi thanh toán thành công.
+This diagram is illustrative; a real cancellation policy must state which stages permit cancellation and refund implications. For this lesson, **an order may ship only when in `PACKED` status, with address verified and inventory reserved**. The assumed workflow guarantees `PACKED` is reached only after successful payment.
 
-### 6.1. Thiết kế dùng nhiều cờ và điều kiện lặp
+### 6.1. Design Using Many Flags and Repeated Conditions
 
 ```java
 boolean canShip(
@@ -335,9 +335,9 @@ boolean canShip(
 }
 ```
 
-Điều kiện về mặt Boolean không quá dài, nhưng bộ đầu vào cho phép những trạng thái vô nghĩa: vừa hủy vừa đã giao, đã đóng gói mà chưa trả tiền, hoặc đã giao nhưng chưa đóng gói. Muốn đảm bảo đúng, các nơi cập nhật cả sáu cờ phải phối hợp với nhau.
+Boolean-wise this condition is not huge, yet the inputs allow nonsensical states: both cancelled and shipped, packed without being paid, or shipped without being packed. To stay correct, every place updating the six flags must coordinate.
 
-### 6.2. Thể hiện một giai đoạn nghiệp vụ bằng một giá trị
+### 6.2. Representing a Business Stage with One Value
 
 ```java
 import java.util.Objects;
@@ -387,20 +387,20 @@ public final class ShippingEligibility {
 }
 ```
 
-Đoạn mã trên vẫn giữ hai cờ `addressVerified` và `inventoryReserved` vì chúng mô tả **hai sự thật độc lập** với giai đoạn của đơn. Chúng có thể thay đổi theo quy tắc riêng và chưa chắc được suy ra chỉ từ `PACKED`. Ngược lại, những cờ `paid`, `packed`, `shipped`, `cancelled` cùng mô tả **một giai đoạn độc quyền** theo đặc tả đơn giản nên được thay bằng `OrderStatus`.
+This code keeps `addressVerified` and `inventoryReserved` as flags because they describe **two facts independent** of the order stage. They can change under their own rules and cannot reliably be inferred from `PACKED` alone. Conversely, `paid`, `packed`, `shipped`, and `cancelled` jointly describe **one exclusive stage** in the simple spec and are replaced by `OrderStatus`.
 
-**Đây là một thay đổi mô hình dữ liệu, không chỉ đổi cú pháp.** Hai phiên bản chỉ được xem tương đương trên những trạng thái đầu vào hợp lệ đã được đặc tả. Khi chuyển từ mô hình cờ sang enum trong dự án thật, cần xác định:
+**This is a data-model change, not just a syntax change.** The two versions are equivalent only over valid input states defined by the spec. When migrating from flags to an enum in a real project, clarify:
 
-1. Những tổ hợp cờ nào đang tồn tại trong dữ liệu cũ; xử lý giá trị mâu thuẫn hoặc thiếu thế nào?
-2. Những luồng nào chuyển trạng thái, và ai được phép thực hiện chúng?
-3. Những đặc điểm nào thực sự là các chiều độc lập, chẳng hạn hoàn tiền, giữ kho hoặc xác minh địa chỉ?
-4. Cần chuyển đổi dữ liệu lưu trữ, giao diện API hoặc sự kiện tích hợp ra sao?
+1. Which flag combinations currently exist in legacy data; how should contradictory or missing values be handled?
+2. Which flows transition states, and who is authorized to perform them?
+3. Which attributes are genuinely independent dimensions, such as refunds, inventory holds, or address verification?
+4. How must persisted schemas, API payloads, or integration events be migrated?
 
-Không thể kết luận an toàn chỉ vì phương thức `canShip(...)` của phiên bản mới ngắn hơn.
+Safety cannot be inferred merely because `canShip(...)` in the new version is shorter.
 
-### 6.3. Kiểm thử quy tắc và các giới hạn
+### 6.3. Testing the Rule and Its Boundaries
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -444,11 +444,11 @@ class ShippingEligibilityTest {
 }
 ```
 
-Các kiểm thử xác minh **quy tắc quyết định**, không tự bảo đảm quy trình cập nhật trạng thái ở cơ sở dữ liệu là đúng. Nếu nghiệp vụ còn cần chống gửi trùng, kiểm soát đồng thời hoặc xử lý lỗi dịch vụ vận chuyển, phải kiểm thử thêm ở lớp thực hiện tác dụng phụ.
+These tests verify the **decision rule**, not database state-transition updates. If the business also needs duplicate-dispatch protection, concurrency control, or carrier API error handling, test those at the side-effecting layer.
 
-## 7. Đặt tên điều kiện giúp giảm tải nhận thức
+## 7. Naming Conditions Reduces Cognitive Load
 
-Một biểu thức đơn giản về mặt toán học vẫn có thể khó hiểu khi chứa nhiều khái niệm nghiệp vụ:
+A mathematically simple expression can still be hard to read when it combines multiple business concepts:
 
 ```java
 if (user != null && user.isActive()
@@ -458,7 +458,7 @@ if (user != null && user.isActive()
 }
 ```
 
-Khi quy tắc được dùng ở nhiều nơi hoặc cần được giải thích với nghiệp vụ, một hàm có tên rõ có thể hữu ích:
+When a rule is reused or needs to be explained to domain stakeholders, a clearly named function helps:
 
 ```java
 boolean canViewReport(User user) {
@@ -469,13 +469,13 @@ boolean canViewReport(User user) {
 }
 ```
 
-Tên `canViewReport` diễn đạt ý định, còn phần cài đặt giữ các điều kiện ở cùng một chỗ. Tuy nhiên, khi chuyển từ biểu thức đầu sang hàm, phải xem các lời gọi `isActive()`, `hasPremiumPlan()`, `isInTrial()`, `isSuspended()` có thuần túy và ổn định hay không: thứ tự hai điều kiện cuối đã thay đổi. Nếu chúng có tác dụng phụ, có thể ném ngoại lệ hoặc đọc trạng thái đang biến động, nên giữ thứ tự ban đầu hoặc phân tích hợp đồng trước khi hoán đổi.
+The name `canViewReport` states the intent while keeping the conditions in one place. However, when converting from the first expression to the method, check whether `isActive()`, `hasPremiumPlan()`, `isInTrial()`, and `isSuspended()` are pure and stable: the order of the last two checks changed. If any of them have side effects, throw exceptions, or read volatile state, preserve the original order or analyze contracts before swapping.
 
-Đặt tên không có nghĩa phải tạo hàm mới cho mỗi phép so sánh. Một điều kiện như `quantity > 0` có thể dễ đọc ngay tại nơi dùng. Nên trích thành tên riêng khi người đọc được hưởng lợi từ **một khái niệm nghiệp vụ thực sự**, không chỉ để giấu cú pháp.
+Naming does not mean creating a new function for every comparison. A check like `quantity > 0` is readable right where it stands. Extract a dedicated name when readers gain **a real business concept**, not merely to hide syntax.
 
-## 8. Giảm trạng thái thay đổi bên trong phương thức
+## 8. Reduce Mutable State Inside Methods
 
-Không chỉ các trường dữ liệu lâu dài mới gây phức tạp. Một biến cục bộ bị gán lại qua nhiều nhánh cũng buộc người đọc theo dõi lịch sử giá trị:
+Long-lived fields are not the only source of state complexity. A local variable reassigned across multiple branches also forces readers to trace value history:
 
 ```java
 long shippingFeeVnd = 30_000L;
@@ -487,7 +487,7 @@ if (!express && payableVnd >= 500_000L) {
 }
 ```
 
-Nếu hai nhánh là những lựa chọn loại trừ nhau theo đặc tả, có thể viết:
+If the branches represent mutually exclusive choices under the spec, write:
 
 ```java
 final long shippingFeeVnd;
@@ -500,84 +500,84 @@ if (express) {
 }
 ```
 
-Giờ mỗi đường đi chỉ gán `shippingFeeVnd` một lần. Từ khóa `final` ngăn gán lại biến sau khi đã khởi tạo; nó không tự làm đối tượng được tham chiếu trở nên bất biến.
+Now each execution path assigns `shippingFeeVnd` once. The `final` keyword prevents reassigning the variable after initialization; it does not by itself make a referenced object immutable.
 
-Khi quy tắc này được sử dụng nhiều lần, việc đưa vào `calculateShippingFeeVnd(payableVnd, express)` còn giúp tập trung chính sách và kiểm thử riêng. Cần tránh tạo state tạm chỉ để truyền tiếp giữa nhiều phương thức nếu một kết quả trực tiếp là đủ.
+When this rule is used multiple times, moving it into `calculateShippingFeeVnd(payableVnd, express)` also centralizes the policy for isolated testing. Avoid creating temporary state just to pass along between methods when a direct return value suffices.
 
-### State machine hay hàm thuần?
+### State Machine or Pure Function?
 
-Nếu phương thức chỉ quyết định một giá trị từ đầu vào, **hàm thuần** thường là lựa chọn đơn giản: không cần cờ nội bộ, ít tác dụng phụ và dễ kiểm thử. Nếu nghiệp vụ thực sự có vòng đời hoặc chuyển trạng thái, **state machine** với các chuyển đổi hợp lệ rõ ràng có thể tốt hơn nhiều cờ độc lập.
+If a method simply derives a value from inputs, a **pure function** is usually simplest: no internal flags, fewer side effects, and easy to test. If the domain genuinely has a lifecycle or state transitions, a **state machine** with explicit valid transitions beats multiple independent flags.
 
-Đừng ép mọi nghiệp vụ vào một hàm thuần, cũng đừng tạo state machine cho phép tính không có vòng đời. Chọn mô hình bám sát các sự thật mà hệ thống cần lưu và các quyết định mà hệ thống phải thực hiện.
+Do not force every domain concept into a pure function, and do not build a state machine for stateless calculations. Pick the model that mirrors the facts the system must store and the decisions it must make.
 
-## 9. Phân biệt đơn giản hóa hợp lệ với thay đổi hành vi
+## 9. Distinguish Valid Simplification from Behavioral Change
 
-Khi refactor, cần kiểm tra ít nhất bốn lớp hành vi:
+When refactoring, verify at least four layers of behavior:
 
-| Phần cần giữ | Sai lầm dễ gặp |
+| What to preserve | Common mistake |
 | --- | --- |
-| **Giá trị trả về** | Đổi ngưỡng `>=` thành `>`, gộp sai nhóm điều kiện |
-| **Ngoại lệ** | Đổi thứ tự kiểm tra khiến `NullPointerException` xuất hiện trước lỗi nghiệp vụ |
-| **Tác dụng phụ** | Hoán đổi hai lời gọi, đổi số lần hoặc điều kiện gọi dịch vụ |
-| **Trạng thái quan sát được** | Bỏ cờ được hệ thống khác đọc, làm lệch dữ liệu lưu hoặc thay đổi chuyển trạng thái hợp lệ |
+| **Return values** | Changing `>=` to `>`, misgrouping conditions |
+| **Exceptions** | Reordering checks so `NullPointerException` triggers before a business validation error |
+| **Side effects** | Swapping two calls, changing call frequency or conditions |
+| **Observable state** | Dropping a flag read by another system, skewing stored data, or altering valid transitions |
 
-Một biểu thức Boolean tương đương không bảo đảm cả phương thức tương đương nếu hai vế gọi những hàm có tác dụng phụ. Một mô hình ít trường hơn không bảo đảm tương thích với dữ liệu, API và sự kiện hiện tại. Hãy phân biệt **refactor giữ hành vi** với **thay đổi nghiệp vụ hoặc chuyển đổi mô hình dữ liệu** để thiết kế kiểm tra phù hợp.
+An equivalent Boolean expression does not guarantee equivalent method behavior if operands invoke side-effecting methods. A model with fewer fields does not guarantee compatibility with existing data, APIs, and events. Separate **behavior-preserving refactoring** from **business rule changes or data-model migrations** so verification matches the scope.
 
-### Những kiểm tra thực dụng
+### Practical Checks
 
-1. Viết lại quy tắc bằng lời, xác định đầu vào hợp lệ và bất biến.
-2. Xác định điều kiện nào là Boolean thuần, điều kiện nào đọc dữ liệu biến động hoặc có thể ném ngoại lệ.
-3. Tạo bảng trường hợp quan trọng, gồm ngưỡng biên, `null`, trạng thái loại trừ và dữ liệu bất thường.
-4. Đối chiếu kết quả, ngoại lệ, thứ tự/số lần tác dụng phụ trước và sau thay đổi.
-5. Với thay đổi mô hình trạng thái, kiểm tra đường chuyển đổi dữ liệu cũ và cách ngăn tổ hợp không hợp lệ về sau.
-6. Chỉ kết luận cải thiện khi **mã dễ giải thích hơn và bằng chứng xác nhận hành vi cần giữ**.
+1. Restate the rule in plain words, noting valid inputs and invariants.
+2. Identify which conditions are pure Booleans versus reading mutable data or potentially throwing exceptions.
+3. Build a table of key cases, including thresholds, `null`, mutually exclusive states, and abnormal data.
+4. Compare outputs, exceptions, and order/count of side effects before and after the change.
+5. For state-model changes, verify legacy data migration paths and how invalid combinations are blocked going forward.
+6. Declare an improvement only when **the code is easier to explain and evidence confirms preserved behavior**.
 
-Nếu cần một bảng chân trị cho ba biến Boolean, tối đa tám tổ hợp vẫn có thể kiểm tra bằng tay. Với nhiều biến hơn, nên ưu tiên kiểm thử các tổ hợp có ý nghĩa, ranh giới và bất biến, kết hợp các kỹ thuật kiểm thử phù hợp thay vì dựa hoàn toàn vào việc liệt kê mọi tổ hợp.
+When a truth table covers three Boolean variables, up to eight combinations can still be verified by hand. With more variables, prioritize meaningful combinations, boundaries, and invariants using appropriate test techniques rather than relying solely on exhaustive enumeration.
 
-## 10. Những ngộ nhận thường gặp
+## 10. Common Misconceptions
 
-### “Ít `if` hơn nghĩa là ít phức tạp hơn”
+### “Fewer `if`s Means Less Complexity”
 
-Một biểu thức ba ngôi dài hoặc chuỗi toán tử lồng nhau có thể khó đọc hơn vài nhánh có tên rõ. Ít nhánh có thể giúp giảm một phần độ phức tạp luồng điều khiển, nhưng **độ khó hiểu** còn đến từ trạng thái, tác dụng phụ, tên gọi và số giả định cần nhớ.
+A long ternary expression or nested operator chain can be harder to read than a few well-named branches. Fewer branches may reduce control-flow metrics slightly, while **comprehension difficulty** also depends on state, side effects, naming, and assumptions to remember.
 
-### “Gộp mọi điều kiện thành một dòng là tối ưu”
+### “Combining All Conditions onto One Line Is Optimal”
 
-Độ dài không phải mục tiêu. Biểu thức cần thể hiện đúng các quy tắc; với nhiều điều kiện độc lập, dùng biến có tên hoặc phương thức nghiệp vụ có thể giảm tải nhận thức tốt hơn.
+Line length is not the goal. Expressions should accurately reflect rules; with many independent conditions, named variables or domain methods can lower cognitive load better.
 
-### “Một `enum` luôn thay thế được nhiều cờ”
+### “An `enum` Can Always Replace Multiple Flags”
 
-Chỉ nên gộp các trạng thái **loại trừ nhau**. Nếu các cờ là những chiều độc lập, một enum tổ hợp có thể làm mô hình phình to và che mất ý nghĩa.
+Combine only **mutually exclusive** states. If flags represent independent dimensions, a combinatorial enum bloats the model and obscures meaning.
 
-### “Giá trị tính được thì không bao giờ nên lưu”
+### “Derived Values Should Never Be Stored”
 
-Một ảnh chụp giá trị tại thời điểm giao dịch hoặc một cache được quản lý có thể là dữ liệu cần thiết. Câu hỏi là liệu giá trị đó có hợp đồng riêng và cơ chế nhất quán đáng tin hay không.
+A transactional snapshot or managed cache may be essential data. The real question is whether that value has a clear contract and reliable consistency mechanism.
 
-### “Biểu thức Boolean tương đương thì cách viết luôn tương đương”
+### “Equivalent Boolean Expressions Always Yield Equivalent Code”
 
-Trong Java, thứ tự đánh giá, short-circuit, unboxing, ngoại lệ và tác dụng phụ đều có thể tạo khác biệt. Chứng minh Boolean là một phần, không thay thế đánh giá hành vi chương trình.
+In Java, evaluation order, short-circuiting, unboxing, exceptions, and side effects can all create differences. Boolean equivalence is only part of verifying program behavior.
 
-### “Trạng thái không hợp lệ sẽ không bao giờ xuất hiện”
+### “Invalid States Will Never Appear”
 
-Khi dữ liệu đến từ API, cơ sở dữ liệu hoặc sự kiện ngoài hệ thống, phải xác minh điều kiện vào. Sử dụng enum hoặc constructor kiểm tra dữ liệu giúp giảm lỗi, nhưng không tự sửa được dữ liệu lịch sử, lỗi tích hợp hay những đường cập nhật bỏ qua bất biến.
+When data arrives from APIs, databases, or external events, validate inputs at entry. Using enums or validating constructors reduces bugs, yet cannot fix historical records, integration bugs, or update paths that bypass invariants.
 
-## 11. Checklist dành cho người review
+## 11. Reviewer Checklist
 
-| Câu hỏi | Dấu hiệu cần xem lại |
+| Question | Sign to inspect |
 | --- | --- |
-| Điều kiện có thể phát biểu thành một câu nghiệp vụ không? | Nhiều phủ định và giá trị “ma thuật” |
-| Có so sánh `boolean == true/false` hoặc nhánh trả cùng kết quả không? | Phép so sánh hoặc nhánh có thể dư thừa |
-| Có đổi thứ tự những lời gọi có thể ném lỗi hoặc tạo tác dụng phụ không? | Refactor có thể làm đổi hành vi |
-| Có kiểm tra `null` trước khi truy cập dữ liệu không? | Có nguy cơ `NullPointerException` |
-| Nhiều cờ có đang biểu diễn một trạng thái loại trừ nhau không? | Tổ hợp không hợp lệ có thể tồn tại |
-| Có trường nào chỉ là kết quả tính từ các trường khác không? | Phải đồng bộ cùng một sự thật ở nhiều nơi |
-| Nếu lưu giá trị dẫn xuất, hợp đồng và cách cập nhật của nó đã rõ chưa? | Cache hoặc ảnh chụp có thể sai lệch |
-| Các biến cục bộ có bị gán lại qua nhiều nhánh khó theo dõi không? | Người đọc phải nhớ lịch sử trạng thái |
-| Khi dữ liệu cũ hoặc đầu vào bất thường xuất hiện, mô hình mới xử lý ra sao? | Tích hợp và migration có thể hỏng |
-| Đã kiểm tra trường hợp biên, ngoại lệ và tác dụng phụ chưa? | Bài kiểm thử chỉ bao phủ kết quả “đẹp” |
+| Can the condition be stated as a single business sentence? | Multiple negations and “magic” values |
+| Are there redundant `boolean == true/false` comparisons or branches returning identical results? | Comparisons or branches may be redundant |
+| Were calls that can throw or produce side effects reordered? | Refactoring may have altered behavior |
+| Is `null` checked before accessing fields/methods? | Risk of `NullPointerException` |
+| Are multiple flags representing a single mutually exclusive state? | Invalid combinations may exist |
+| Is any field merely derived from other fields? | Same truth must be synchronized in multiple places |
+| If derived values are stored, are their contract and update mechanism clear? | Caches or snapshots may drift |
+| Are local variables reassigned across hard-to-follow branches? | Readers must track state history |
+| How does the new model handle legacy data or anomalous inputs? | Integrations and migrations may break |
+| Are edge cases, exceptions, and side effects tested? | Tests cover only “happy” cases |
 
-## 12. Bài tập áp dụng
+## 12. Practice Exercise
 
-Một tài khoản có các trường:
+An account has the following fields:
 
 ```java
 class Account {
@@ -589,19 +589,19 @@ class Account {
 }
 ```
 
-Quy tắc giả định: tài khoản chỉ ở một trong ba trạng thái **đang chờ**, **hoạt động**, **bị đình chỉ**. Chỉ tài khoản đang hoạt động mới được chuyển tiền, và mỗi giao dịch chuyển cần được kiểm tra thêm điều kiện số dư đủ tại thời điểm thực hiện.
+Hypothetical rule: an account is in exactly one of three states: **pending**, **active**, or **suspended**. Only active accounts may transfer money, and each transfer must also verify sufficient balance at execution time.
 
-Hãy giải quyết:
+Tasks:
 
-1. Liệt kê những tổ hợp ba cờ trạng thái không hợp lệ. Có bao nhiêu tổ hợp có thể biểu diễn, và bao nhiêu tổ hợp nghiệp vụ chấp nhận?
-2. Đề xuất `AccountStatus` và thay ba cờ loại trừ nhau bằng một trường `status`. Khi đó, `canTransfer` có nên lưu độc lập không? Điều gì xảy ra nếu quyền chuyển tiền còn phụ thuộc một cờ tuân thủ khác ngoài `status`?
-3. Viết phương thức trả về điều kiện **được phép bắt đầu kiểm tra chuyển tiền**, sau đó tách riêng bước xác minh số dư. Tránh hiểu nhầm kết quả “được phép” với “giao dịch đã thành công”.
-4. Viết ca kiểm thử khi tài khoản ở `PENDING`, `ACTIVE`, `SUSPENDED` và số dư ngay dưới/đúng bằng số tiền cần chuyển.
-5. Giả sử hệ thống cũ đã lưu hai cờ `active == true` và `suspended == true`. Mô tả cách phát hiện và xử lý dữ liệu mâu thuẫn khi chuyển đổi mô hình; không âm thầm chọn một trạng thái nếu chưa có quy tắc nghiệp vụ.
-6. Giải thích vì sao việc đọc số dư rồi chuyển tiền qua hai thao tác độc lập vẫn có thể gặp lỗi đồng thời. Cần thêm biện pháp gì để bảo đảm tiền không bị trừ vượt số dư?
+1. List the invalid combinations of the three status flags. How many combinations can be represented, and how many does the business accept?
+2. Propose an `AccountStatus` enum and replace the three mutually exclusive flags with a single `status` field. Should `canTransfer` then be stored independently? What changes if transfer eligibility also depends on a separate compliance flag besides `status`?
+3. Write a method returning whether the account is **eligible to initiate a transfer check**, separating the balance verification step. Avoid confusing “eligible” with “transfer succeeded.”
+4. Write test cases for `PENDING`, `ACTIVE`, `SUSPENDED`, and balances just below versus equal to the transfer amount.
+5. Suppose the legacy system persisted `active == true` and `suspended == true`. Describe how to detect and handle conflicting data during model migration without silently guessing a state absent a business rule.
+6. Explain why checking balance and transferring money as two separate operations can still suffer concurrency bugs. What additional measures ensure balance is never overdrawn?
 
-**Gợi ý:** sự chuyển đổi từ nhiều cờ sang một trạng thái có ý nghĩa làm giảm số tổ hợp vô lý, nhưng giao dịch tiền còn phụ thuộc vào kiểm tra quyền, dữ liệu hiện tại và cập nhật nguyên tử. Giảm độ phức tạp mô hình là điều kiện giúp suy luận rõ hơn; nó không tự cung cấp an toàn giao dịch.
+**Hint:** Moving from multiple flags to one meaningful status cuts absurd combinations, yet money transfers also depend on permission checks, fresh data, and atomic updates. Reducing model complexity makes reasoning clearer; it does not by itself provide transactional safety.
 
-## Ghi nhớ
+## Key Takeaways
 
-Đơn giản hóa điều kiện giúp người đọc nhìn thấy **quy tắc thực sự**, còn loại bỏ trạng thái không cần thiết giúp giảm những **tổ hợp phải duy trì và kiểm thử**. Hãy gộp các điều kiện tương đương khi giữ nguyên ngữ nghĩa Java; dùng một kiểu trạng thái cho những tình huống thật sự loại trừ nhau; tính từ nguồn sự thật khi không cần lưu kết quả dẫn xuất; và bảo toàn hành vi, ngoại lệ, tác dụng phụ khi refactor. Một thiết kế tốt không chỉ ngắn hơn mà còn làm cho trạng thái sai khó biểu diễn và quyết định đúng dễ kiểm chứng.
+Simplifying conditions exposes **the real rules**, while removing unnecessary state reduces **combinations to maintain and test**. Collapse equivalent conditions while preserving Java semantics; use one typed state for truly mutually exclusive situations; compute from the source of truth when derived values do not need storage; and preserve return values, exceptions, and side effects during refactoring. Good design is not merely shorter—it makes invalid states hard to represent and right decisions easy to verify.

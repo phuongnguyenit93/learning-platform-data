@@ -1,12 +1,12 @@
-# Không tin request nội bộ chỉ vì đi qua network
+# Do Not Trust Internal Requests Just Because They Traverse the Network
 
-Một request đi từ service này sang service khác vẫn là request cần được xác thực và phân quyền. Việc hai service nằm trong cùng VPC, cùng Kubernetes cluster, cùng subnet hoặc cùng trung tâm dữ liệu không chứng minh rằng caller đáng tin cậy. Một workload có thể bị chiếm quyền, credential có thể bị đánh cắp, cấu hình mạng có thể thay đổi và một endpoint nội bộ có thể bị gọi thông qua SSRF hoặc một service trung gian.
+A request sent from one service to another is still a request that requires authentication and authorization. The fact that two services reside in the same VPC, Kubernetes cluster, subnet, or data center does not prove that the caller is trustworthy. A workload can be compromised, credentials can be stolen, network configurations can drift, and an internal endpoint can be invoked via SSRF or an intermediary service.
 
-Đối với API Security, cần xem giao tiếp service-to-service là một ranh giới bảo mật thực sự. Mỗi service phải có danh tính riêng, chỉ nhận request từ caller được xác thực, kiểm tra quyền theo hành động và tài nguyên, giới hạn phạm vi token, bảo vệ dữ liệu trên đường truyền và ghi lại hoạt động đủ để điều tra. Network segmentation và private network là lớp giảm bề mặt tấn công; chúng không thay thế identity và authorization ở cấp ứng dụng.
+For API Security, service-to-service communication must be treated as a real security boundary. Each service must have its own identity, accept requests only from authenticated callers, enforce permissions by action and resource, constrain token scopes, protect data in transit, and record sufficient activity for investigation. Network segmentation and private networks are layers that reduce the attack surface; they do not replace application-level identity and authorization.
 
-## 1. Vì sao request nội bộ vẫn có thể nguy hiểm?
+## 1. Why Can Internal Requests Still Be Dangerous?
 
-Trong một kiến trúc nhiều service, request có thể đi qua nhiều thành phần:
+In a multi-service architecture, a request can traverse many components:
 
 ```text
 Mobile/Web Client
@@ -24,96 +24,96 @@ Mobile/Web Client
  External Payment Provider
 ```
 
-Các service thường gọi nhau qua HTTP, gRPC, message broker hoặc một giao thức nội bộ khác. Nếu hệ thống mặc định tin mọi request đến từ mạng nội bộ, chỉ cần một workload bị chiếm quyền là kẻ tấn công có thể thử gọi các endpoint nội bộ khác, đọc dữ liệu hoặc thực hiện hành động vượt quyền.
+Services commonly call each other over HTTP, gRPC, message brokers, or other internal protocols. If a system implicitly trusts every request originating from the internal network, compromising just one workload allows an attacker to probe other internal endpoints, read data, or perform unauthorized actions.
 
-Một số tình huống thường gặp:
+Common scenarios include:
 
-- Một pod bị khai thác qua lỗ hổng ứng dụng. Kẻ tấn công dùng pod đó dò DNS nội bộ và gọi trực tiếp các service khác.
-- Một endpoint nhận URL để tải ảnh hoặc webhook bị khai thác SSRF, khiến server gửi request tới địa chỉ quản trị hoặc API nội bộ.
-- Một service có quyền quá rộng bị xâm nhập. Kẻ tấn công sử dụng credential của service để đọc dữ liệu hoặc gọi chức năng không liên quan.
-- Gateway xác thực người dùng nhưng backend tin các header như `X-User-Id` hoặc `X-Role` mà caller có thể tự đặt.
-- Một token hợp lệ được phát hành cho `inventory-service` lại được chấp nhận tại `payment-service` vì resource server không kiểm tra audience.
-- Một message được gửi vào queue có thể bị giả mạo hoặc phát lại nếu consumer không xác minh producer, chữ ký hoặc quyền xử lý.
+- A pod is exploited through an application vulnerability. The attacker uses that pod to enumerate internal DNS and call other services directly.
+- An endpoint accepting a URL to fetch images or webhooks is exploited via SSRF, causing the server to send requests to administrative addresses or internal APIs.
+- An overly privileged service is compromised. The attacker uses the service's credentials to read unrelated data or call unrelated functions.
+- A gateway authenticates users, but the backend trusts headers such as `X-User-Id` or `X-Role` that a caller can set arbitrarily.
+- A valid token issued for `inventory-service` is accepted at `payment-service` because the resource server does not validate audience.
+- A message placed into a queue can be forged or replayed if the consumer does not verify the producer, signature, or processing permissions.
 
-Do đó, câu hỏi bảo mật không chỉ là “request có đến từ mạng nội bộ không?” mà là “workload nào đang gọi, nó đại diện cho ai, được phép thực hiện hành động gì, trên tài nguyên nào và trong ngữ cảnh nào?”.
+Therefore, the security question is not merely "did the request come from the internal network?" but rather "which workload is calling, whom does it represent, what action is it allowed to perform, on which resource, and in what context?".
 
-## 2. Phân biệt network trust, authentication và authorization
+## 2. Distinguishing Network Trust, Authentication, and Authorization
 
-Ba lớp này giải quyết các vấn đề khác nhau:
+These three layers solve different problems:
 
-| Lớp | Câu hỏi | Ví dụ kiểm soát |
+| Layer | Question | Control Examples |
 |---|---|---|
-| Network security | Kết nối có được phép đi tới service không? | Firewall, security group, network policy, private subnet |
-| Authentication | Ai hoặc workload nào đang kết nối? | mTLS, workload identity, OAuth 2.0 client authentication |
-| Authorization | Caller được phép làm gì trên tài nguyên nào? | Scope, role, policy theo service, tenant, object và hành động |
+| Network security | Is the connection allowed to reach the service? | Firewalls, security groups, network policies, private subnets |
+| Authentication | Who or which workload is connecting? | mTLS, workload identity, OAuth 2.0 client authentication |
+| Authorization | What is the caller allowed to do on which resources? | Scopes, roles, policies by service, tenant, object, and action |
 
-Network policy có thể chặn một workload không cần thiết kết nối tới database. Nhưng nếu một service được phép kết nối tới `payment-service`, điều đó chưa có nghĩa service đó được phép hoàn tiền hoặc xem thông tin thẻ. Authentication xác định caller; authorization quyết định quyền của caller.
+A network policy can block an unrelated workload from connecting to a database. However, if a service is allowed to connect to `payment-service`, that does not mean it is permitted to issue refunds or view card details. Authentication identifies the caller; authorization determines the caller's permissions.
 
-TLS bảo vệ tính bí mật và toàn vẹn của dữ liệu trên kết nối. mTLS bổ sung xác thực certificate ở cả client và server. Tuy nhiên, một certificate hợp lệ chỉ chứng minh danh tính gắn với certificate theo trust configuration; nó không tự cấp mọi quyền trong ứng dụng.
+TLS protects the confidentiality and integrity of data on the wire. mTLS adds certificate authentication for both client and server. Even so, a valid certificate only proves the identity bound to that certificate under the trust configuration; it does not automatically grant all permissions inside the application.
 
-## 3. Mỗi workload cần một danh tính riêng
+## 3. Each Workload Needs a Distinct Identity
 
-Service identity là danh tính đại diện cho một ứng dụng hoặc workload, ví dụ `order-service`, `inventory-service` hoặc `report-worker`. Mỗi workload nên có identity riêng để server có thể phân biệt caller và áp dụng chính sách phù hợp.
+Service identity is the identity representing an application or workload, such as `order-service`, `inventory-service`, or `report-worker`. Each workload should have its own identity so the server can distinguish callers and enforce appropriate policies.
 
-Không nên dùng một credential chung cho toàn bộ cluster hoặc nhiều service không liên quan. Nếu mọi workload dùng cùng một API key, client secret hoặc certificate, khi một service bị xâm nhập sẽ khó giới hạn phạm vi ảnh hưởng và khó xác định nguồn request.
+Do not share a single credential across an entire cluster or across unrelated services. If all workloads share the same API key, client secret, or certificate, compromising one service makes it difficult to contain the blast radius and attribute request origins.
 
-Một service identity có thể được biểu diễn bằng:
+A service identity can be represented by:
 
-- Service account hoặc workload identity do nền tảng cấp.
-- Subject trong certificate mTLS.
-- OAuth 2.0 client ID và token được phát hành cho client đó.
-- SPIFFE ID hoặc một định danh workload theo chuẩn của hạ tầng.
-- Danh tính producer/consumer được xác minh khi giao tiếp qua message broker.
+- A service account or workload identity issued by the platform.
+- A subject in an mTLS certificate.
+- An OAuth 2.0 client ID and tokens issued for that client.
+- A SPIFFE ID or standardized infrastructure workload identifier.
+- A verified producer/consumer identity when communicating via a message broker.
 
-Ví dụ, hai workload có thể có danh tính riêng:
+For example, two workloads can have distinct identities:
 
 ```text
 spiffe://company.example/ns/orders/sa/order-service
 spiffe://company.example/ns/inventory/sa/inventory-service
 ```
 
-Định danh cần ổn định theo workload và môi trường, không phụ thuộc vào IP hoặc tên pod có thể thay đổi. IP giúp định tuyến và có thể hỗ trợ network policy, nhưng không nên được dùng làm danh tính duy nhất của service.
+Identifiers should remain stable per workload and environment, independent of volatile IPs or pod names. IPs aid routing and can support network policies, but they should not serve as a service's sole identity.
 
-### Service identity khác user identity
+### Service Identity Differs from User Identity
 
-`order-service` là workload đang gửi request. Người dùng `user-42` có thể là người khởi tạo thao tác đặt hàng. Hai danh tính này trả lời hai câu hỏi khác nhau:
+`order-service` is the workload sending the request. User `user-42` may be the person who initiated the order action. These two identities answer different questions:
 
-- Service identity: service nào chịu trách nhiệm gửi request tới service đích?
-- User identity: thao tác đang được thực hiện thay mặt người dùng nào, nếu có?
+- Service identity: which service is responsible for sending the request to the target service?
+- User identity: on whose behalf is the operation being performed, if any?
 
-Không nên gộp hai danh tính thành một chuỗi header tự khai báo. Resource server cần xác minh service principal và, khi nghiệp vụ yêu cầu, xác minh ngữ cảnh người dùng được ủy quyền.
+Do not merge both identities into a self-declared header string. The resource server must verify the service principal and, when business logic requires, verify the delegated user context.
 
-## 4. Xác thực service-to-service bằng mTLS
+## 4. Service-to-Service Authentication with mTLS
 
-Mutual TLS (mTLS) là TLS trong đó cả server và client đều xác thực certificate. Khi `order-service` kết nối tới `inventory-service`, server kiểm tra certificate của client theo CA hoặc trust bundle được cấu hình. Client đồng thời kiểm tra certificate của server để tránh kết nối tới endpoint giả mạo.
+Mutual TLS (mTLS) is TLS in which both server and client verify certificates. When `order-service` connects to `inventory-service`, the server checks the client's certificate against a configured CA or trust bundle. The client simultaneously verifies the server's certificate to avoid connecting to spoofed endpoints.
 
-Luồng khái quát:
+High-level flow:
 
-1. Client mở kết nối TLS tới service đích.
-2. Server gửi certificate để client xác minh danh tính server.
-3. Server yêu cầu client gửi certificate.
-4. Client gửi certificate và chứng minh quyền sở hữu private key trong handshake.
-5. Hai phía xác minh chuỗi certificate, thời hạn, mục đích sử dụng và trust policy.
-6. Service đích ánh xạ identity của certificate thành service principal.
-7. Ứng dụng kiểm tra principal đó có quyền gọi endpoint và hành động tương ứng không.
+1. The client opens a TLS connection to the target service.
+2. The server sends its certificate so the client can verify the server's identity.
+3. The server requests a client certificate.
+4. The client sends its certificate and proves possession of the private key during the handshake.
+5. Both sides verify the certificate chain, validity period, key usage, and trust policy.
+6. The target service maps the certificate identity to a service principal.
+7. The application checks whether that principal has permission to call the endpoint and perform the corresponding action.
 
-Ví dụ một certificate có thể mang Subject Alternative Name (SAN) nhận diện workload. Chính sách cần ràng buộc SAN hoặc SPIFFE ID với service cụ thể, tránh chỉ kiểm tra certificate được ký bởi một CA chung rồi cho phép mọi workload.
+For example, a certificate can carry a Subject Alternative Name (SAN) identifying the workload. Policies must bind the SAN or SPIFFE ID to a specific service, rather than only checking that the certificate was signed by a shared CA and allowing all workloads.
 
-### mTLS không thay thế authorization
+### mTLS Does Not Replace Authorization
 
-Giả sử `report-service` có certificate hợp lệ và kết nối được tới `payment-service`. Điều đó không có nghĩa `report-service` được phép gọi `POST /refunds`. `payment-service` vẫn phải kiểm tra service identity có quyền `payments:read` hay `refunds:create` hay không, đồng thời kiểm tra phạm vi object và điều kiện nghiệp vụ.
+Suppose `report-service` holds a valid certificate and can connect to `payment-service`. That does not mean `report-service` is allowed to call `POST /refunds`. `payment-service` must still check whether the service identity holds `payments:read` or `refunds:create`, as well as verify object scope and business conditions.
 
-### Quản lý certificate
+### Certificate Management
 
-Certificate workload nên có thời hạn ngắn phù hợp, được cấp và gia hạn tự động, có rotation và thu hồi. Private key phải được bảo vệ bằng cơ chế của nền tảng hoặc secret manager; không đóng gói private key production trong source code hay image container dùng chung.
+Workload certificates should have an appropriately short lifetime, be automatically provisioned and renewed, and support rotation and revocation. Private keys must be protected using platform mechanisms or a secret manager; never bundle production private keys in source code or shared container images.
 
-Khi certificate hết hạn hoặc bị thu hồi, service phải từ chối kết nối theo chính sách. Cần giám sát lỗi gia hạn và thời gian còn lại trước expiry để tránh sự cố vận hành khiến toàn bộ giao tiếp nội bộ bị gián đoạn.
+When a certificate expires or is revoked, the service must reject connections per policy. Monitor renewal failures and time remaining before expiry to prevent operational outages that break all internal communication.
 
-## 5. Xác thực service bằng OAuth 2.0 Client Credentials
+## 5. Service Authentication with OAuth 2.0 Client Credentials
 
-Với giao tiếp máy-với-máy không có người dùng trực tiếp, OAuth 2.0 Client Credentials Grant là một lựa chọn phổ biến. Client xác thực với authorization server, xin access token cho resource server và gửi token trong header `Authorization`.
+For machine-to-machine communication without a direct end user, the OAuth 2.0 Client Credentials Grant is a common choice. The client authenticates with the authorization server, requests an access token for the resource server, and sends the token in the `Authorization` header.
 
-Luồng cơ bản:
+Basic flow:
 
 ```mermaid
 sequenceDiagram
@@ -127,15 +127,15 @@ sequenceDiagram
     I-->>O: Stock response or authorization error
 ```
 
-Token nên được giới hạn theo:
+Tokens should be constrained by:
 
-- `client_id` hoặc service subject nhận diện workload gọi.
-- `aud` xác định resource server được nhận token.
-- `scope` giới hạn hành động được cấp.
-- `exp` giới hạn thời gian token có hiệu lực.
-- Các claim bổ sung cần thiết để áp dụng policy như tenant, environment hoặc delegation context.
+- `client_id` or service subject identifying the calling workload.
+- `aud` identifying the resource server permitted to accept the token.
+- `scope` limiting granted actions.
+- `exp` limiting how long the token remains valid.
+- Additional claims needed for policy enforcement, such as tenant, environment, or delegation context.
 
-Ví dụ request token theo Client Credentials:
+Example Client Credentials token request:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -146,9 +146,9 @@ Authorization: Basic <client-credentials>
 grant_type=client_credentials&scope=stock.read
 ```
 
-Client secret trong ví dụ chỉ là một phương thức client authentication. Với hệ thống có khả năng, có thể dùng `private_key_jwt`, mTLS client authentication hoặc workload identity để giảm việc lưu secret tĩnh. Không đưa client secret vào frontend hoặc ứng dụng phân phối cho người dùng cuối.
+The client secret in the example is just one client authentication method. Where supported, use `private_key_jwt`, mTLS client authentication, or workload identity to reduce static secret storage. Never embed client secrets in frontends or applications distributed to end users.
 
-Khi gọi API:
+When calling the API:
 
 ```http
 GET /api/v1/stock/SKU-100 HTTP/1.1
@@ -157,45 +157,45 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-`inventory-service` cần xác minh token, issuer, audience, thời hạn, loại token và scope. Token phát hành cho `inventory-api` không được tự động chấp nhận tại `payment-api`.
+`inventory-service` must verify the token, issuer, audience, expiration, token type, and scope. A token issued for `inventory-api` must not be automatically accepted at `payment-api`.
 
-## 6. Giới hạn audience và scope cho từng service
+## 6. Constraining Audience and Scope per Service
 
-Audience trả lời token được phát hành cho resource server nào. Scope trả lời token được phép thực hiện hành động chức năng nào. Hai điều kiện này nên được dùng đồng thời.
+Audience answers which resource server a token was issued for. Scope answers which functional actions the token is allowed to perform. Both constraints should be enforced together.
 
-Ví dụ policy:
+Example policy:
 
-| Caller | Resource server | Scope được cấp | Ví dụ hành động |
+| Caller | Resource Server | Granted Scope | Example Action |
 |---|---|---|---|
-| `order-service` | `inventory-api` | `stock.read`, `reservation.create` | Đọc tồn kho và giữ hàng |
-| `order-service` | `payment-api` | `payment.intent.create` | Tạo yêu cầu thanh toán |
-| `report-service` | `orders-api` | `orders.summary.read` | Đọc dữ liệu tổng hợp |
-| `report-service` | `payment-api` | Không cấp | Không được truy cập dữ liệu thanh toán |
-| `notification-worker` | `notification-api` | `message.send` | Gửi thông báo qua service thông báo |
+| `order-service` | `inventory-api` | `stock.read`, `reservation.create` | Read stock and reserve items |
+| `order-service` | `payment-api` | `payment.intent.create` | Create payment intent |
+| `report-service` | `orders-api` | `orders.summary.read` | Read aggregated order data |
+| `report-service` | `payment-api` | None | No access to payment data |
+| `notification-worker` | `notification-api` | `message.send` | Send notifications via notification service |
 
-Không cấp một token `internal:full_access` cho mọi service chỉ để đơn giản hóa tích hợp. Khi một service cần thêm chức năng, hãy cấp scope cụ thể và đánh giá lại lý do, resource server cùng tác động nếu credential bị lộ.
+Do not grant an `internal:full_access` token to every service simply to ease integration. When a service needs new functionality, grant specific scopes and review the justification, target resource server, and blast radius if credentials leak.
 
-Scope vẫn chưa đủ để quyết định quyền trên từng object. `order-service` có thể được phép gọi `reservation.create`, nhưng chỉ được giữ hàng cho đơn hàng thuộc tenant hoặc project được phép. Service đích cần kiểm tra resource constraint và trạng thái nghiệp vụ.
+Scopes alone are still insufficient to determine permissions on individual objects. `order-service` may be permitted to call `reservation.create`, yet only for orders belonging to an authorized tenant or project. The target service must verify resource constraints and business state.
 
-## 7. Phân quyền tại service đích
+## 7. Authorization at the Target Service
 
-Service đích là nơi cuối cùng thực thi hành động và có trách nhiệm áp dụng policy cho tài nguyên mà nó sở hữu. Gateway hoặc caller có thể kiểm tra trước để giảm request không hợp lệ, nhưng không nên là lớp duy nhất quyết định quyền.
+The target service is the final executor of the action and is responsible for enforcing policies over the resources it owns. A gateway or caller may perform preliminary checks to reject invalid requests early, but should not be the sole authority deciding permissions.
 
-Một quyết định authorization thường xét:
+An authorization decision typically evaluates:
 
-1. **Principal:** service identity nào đang gọi?
-2. **Action:** đang đọc, tạo, cập nhật, xóa, phê duyệt hay thực hiện lệnh nào?
-3. **Resource:** object hoặc tập dữ liệu nào bị tác động?
-4. **Context:** tenant, environment, trạng thái nghiệp vụ, thời gian và mục đích gọi là gì?
-5. **Delegation:** request có đang thay mặt user hoặc service khác không, và quyền ủy quyền có hợp lệ không?
+1. **Principal:** which service identity is calling?
+2. **Action:** is it reading, creating, updating, deleting, approving, or executing a command?
+3. **Resource:** which object or dataset is affected?
+4. **Context:** what are the tenant, environment, business state, time, and call purpose?
+5. **Delegation:** is the request acting on behalf of a user or another service, and is that delegation valid?
 
-Ví dụ `inventory-service` có thể cho `order-service` tạo reservation nhưng không cho `report-service` thay đổi tồn kho. `report-service` có thể đọc dữ liệu tổng hợp đã được lọc nhưng không được đọc từng bản ghi có dữ liệu cá nhân.
+For example, `inventory-service` may allow `order-service` to create reservations while forbidding `report-service` from modifying inventory. `report-service` may read filtered summary data while being barred from reading individual records containing personal data.
 
-Nên áp dụng nguyên tắc mặc định từ chối (deny by default). Chỉ cấp quyền khi policy xác định rõ caller, hành động và resource. Nếu không xác minh được danh tính, token thiếu claim bắt buộc hoặc policy engine không sẵn sàng, hãy chọn hành vi fail-closed cho hành động nhạy cảm.
+Apply deny by default. Grant access only when policy explicitly permits the caller, action, and resource. If identity cannot be verified, a token lacks required claims, or the policy engine is unavailable, fail closed for sensitive actions.
 
-## 8. Không tin header danh tính do caller tự gửi
+## 8. Never Trust Self-Asserted Identity Headers from Callers
 
-Một lỗi thường gặp là gateway xác thực người dùng rồi thêm header:
+A common mistake occurs when a gateway authenticates a user and attaches headers:
 
 ```http
 X-User-Id: user-42
@@ -203,54 +203,54 @@ X-Role: ADMIN
 X-Tenant-Id: tenant-a
 ```
 
-Backend đọc các header này và tin rằng chúng do gateway tạo. Nếu backend có thể được truy cập trực tiếp, hoặc gateway không xóa header do client gửi trước khi ghi giá trị đáng tin cậy, caller có thể tự đặt `X-Role: ADMIN` hoặc đổi tenant.
+The backend reads these headers assuming the gateway created them. If the backend can be reached directly, or if the gateway fails to strip client-supplied headers before inserting trusted values, a caller can inject `X-Role: ADMIN` or switch tenants.
 
-Biện pháp cần thiết:
+Required safeguards:
 
-- Backend không nên tin các header identity từ mọi kết nối. Chỉ tin metadata được tạo bởi proxy/gateway đã xác thực và có ranh giới tin cậy được bảo vệ.
-- Gateway phải xóa hoặc ghi đè các header danh tính do client cung cấp trước khi thêm thông tin đã xác minh.
-- Hạn chế truy cập trực tiếp backend bằng network policy và đồng thời yêu cầu service authentication ở backend.
-- Khi cần truyền danh tính người dùng qua nhiều service, dùng token đã ký, có audience, thời hạn và claim rõ ràng hoặc cơ chế token exchange.
-- Không dùng `X-Request-Id`, `X-Forwarded-For` hay header tùy chỉnh làm bằng chứng xác thực.
+- Backends must not trust identity headers from arbitrary connections. Only trust metadata generated by an authenticated proxy/gateway across a protected trust boundary.
+- Gateways must strip or overwrite client-supplied identity headers before adding verified attributes.
+- Restrict direct backend access with network policies and also require service authentication at the backend.
+- When propagating user identity across multiple services, use signed tokens with explicit audience, expiry, and claims, or use a token exchange mechanism.
+- Never use `X-Request-Id`, `X-Forwarded-For`, or custom headers as proof of authentication.
 
-Private network không làm cho header trở nên đáng tin cậy. Một workload nội bộ bị chiếm quyền cũng có thể tự tạo request với header giả mạo.
+A private network does not make headers trustworthy. A compromised internal workload can craft requests with spoofed headers just as easily.
 
-## 9. Truyền ngữ cảnh người dùng giữa các service
+## 9. Propagating User Context Across Services
 
-Nhiều luồng bắt đầu từ người dùng và đi qua nhiều service. Ví dụ:
+Many flows start from a user and traverse multiple services. Example:
 
 ```text
 User -> API Gateway -> Order Service -> Inventory Service
                                   \-> Payment Service
 ```
 
-`order-service` cần gọi `inventory-service` và `payment-service` để hoàn thành đơn hàng. Có hai danh tính cần phân biệt: `order-service` là caller kỹ thuật, còn user là chủ thể khởi tạo hành động.
+`order-service` needs to call `inventory-service` and `payment-service` to complete the order. Two identities must be kept distinct: `order-service` is the technical caller, while the user is the initiator of the action.
 
-### Service gọi bằng danh tính riêng
+### Service Calling Under Its Own Identity
 
-Với Client Credentials, `order-service` lấy access token đại diện cho chính nó. Service đích biết caller là `order-service`. Nếu nghiệp vụ chỉ cần service-to-service, đây có thể là mô hình phù hợp.
+With Client Credentials, `order-service` obtains an access token representing itself. The target service knows the caller is `order-service`. If the business flow is purely service-to-service, this model can be appropriate.
 
-### Service gọi thay mặt người dùng
+### Service Calling on Behalf of a User
 
-Nếu quyền người dùng phải được duy trì ở service đích, hệ thống cần truyền user context theo cách có thể xác minh. Có thể dùng token exchange hoặc cơ chế delegation phù hợp của authorization server để đổi token đầu vào thành token dành cho resource server đích, với audience và scope giới hạn.
+If user permissions must be preserved at the target service, the system must pass user context in a verifiable way. Token exchange or an appropriate authorization server delegation flow can exchange the incoming token for a token targeted at the downstream resource server with constrained audience and scopes.
 
-Không nên gửi một access token bất kỳ tới tất cả service. Token có audience cho `orders-api` không mặc nhiên được dùng ở `inventory-api`. Cũng không nên chuyển tiếp raw token của người dùng nếu service đích không phải audience dự kiến.
+Do not send an arbitrary access token to every service. A token with audience `orders-api` is not implicitly valid at `inventory-api`. Nor should a raw user token be forwarded when the target service is not its intended audience.
 
-### Tránh confused deputy
+### Avoiding Confused Deputy
 
-Confused deputy xảy ra khi service có quyền rộng sử dụng quyền của chính nó để thực hiện yêu cầu thay mặt một caller không có quyền tương ứng. Ví dụ, `report-service` có quyền đọc dữ liệu toàn công ty; một user thông thường yêu cầu báo cáo cho tenant khác; service dùng quyền rộng của nó mà không kiểm tra quyền của user hoặc phạm vi báo cáo.
+Confused deputy occurs when a service with broad privileges exercises its own permissions to fulfill a request on behalf of a caller that lacks corresponding permission. For instance, `report-service` has permission to read company-wide data; a regular user requests a report for another tenant; the service uses its broad privileges without checking user permissions or report scope.
 
-Để giảm rủi ro:
+To reduce risk:
 
-- Xác minh caller service và ngữ cảnh user/delegation riêng biệt.
-- Giới hạn token hoặc quyền của service theo đúng chức năng.
-- Kiểm tra tenant/object theo cả quyền service lẫn quyền người dùng khi thao tác được thực hiện thay mặt user.
-- Không nhận `userId`, `tenantId` hoặc `role` do caller tự khai báo làm bằng chứng duy nhất.
-- Ghi audit cả actor (người dùng), client/caller (service) và hành động thực tế.
+- Verify the calling service and the user/delegation context separately.
+- Scope service tokens or permissions strictly to required functionality.
+- Check tenant/object against both service permissions and user permissions when acting on behalf of a user.
+- Never accept self-asserted `userId`, `tenantId`, or `role` as sole proof.
+- Audit both the actor (user), client/caller (service), and actual action.
 
-## 10. Ví dụ cấu hình Resource Server trong Spring Security
+## 10. Spring Security Resource Server Configuration Example
 
-Một service Spring Boot có thể xác minh JWT access token bằng Spring Security Resource Server. Ví dụ cấu hình cơ bản:
+A Spring Boot service can verify JWT access tokens using Spring Security Resource Server. Basic configuration example:
 
 ```yaml
 spring:
@@ -261,7 +261,7 @@ spring:
           issuer-uri: https://identity.example.com
 ```
 
-Sau đó cấu hình audience và quyền ở cấp HTTP:
+Then configure audience and HTTP-level authorization:
 
 ```java
 @Bean
@@ -300,9 +300,9 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Ví dụ minh họa cần các import và dependency Spring Security OAuth2 Resource Server phù hợp với phiên bản dự án. `issuer-uri` phải trỏ tới authorization server được tin cậy; decoder cần xác minh chữ ký, issuer, thời hạn và audience. Cấu hình `denyAll()` cho các route còn lại giúp tránh vô tình mở endpoint mới mà chưa có policy.
+This illustrative example requires the Spring Security OAuth2 Resource Server imports and dependencies matching your project version. `issuer-uri` must point to a trusted authorization server; the decoder must validate signature, issuer, expiration, and audience. Configuring `denyAll()` for remaining routes helps avoid accidentally exposing new endpoints without policies.
 
-Kiểm tra scope ở filter chain chỉ là kiểm tra chức năng. Service vẫn phải kiểm tra quyền object và tenant:
+Scope checks in the filter chain are only functional checks. The service must still verify object and tenant permissions:
 
 ```java
 @PreAuthorize("hasAuthority('SCOPE_reservation.create')")
@@ -322,124 +322,124 @@ public Reservation createReservation(
 }
 ```
 
-Trong code thực tế, `tenantId` phải đến từ principal hoặc context đã xác minh, không phải tham số tùy ý do client gửi. Nếu đây là service-to-service call thay mặt user, service phải xác minh delegation context theo token hoặc policy tương ứng.
+In production code, `tenantId` must come from a verified principal or context, not an arbitrary parameter supplied by the client. If this is a service-to-service call on behalf of a user, the service must verify the delegation context against the corresponding token or policy.
 
-Nếu dùng `@PreAuthorize` trên service method, cần bật method security bằng `@EnableMethodSecurity` trong cấu hình Spring. Không bật annotation rồi mặc định rằng mọi method đã được bảo vệ; nên có test xác nhận proxy method security đang hoạt động trong cấu hình thực tế.
+When using `@PreAuthorize` on service methods, enable method security with `@EnableMethodSecurity` in the Spring configuration. Never add annotations and assume every method is protected; write tests confirming that method security proxies are active in the real configuration.
 
-## 11. Service mesh và network policy là lớp bổ sung
+## 11. Service Meshes and Network Policies Are Complementary Layers
 
-Service mesh có thể cung cấp mTLS giữa workload, cấp identity, quản lý certificate, mã hóa kết nối và áp dụng một số policy ở proxy sidecar hoặc node proxy. Network policy, firewall và security group giúp giới hạn workload nào có thể kết nối tới cổng nào.
+A service mesh can provide mTLS between workloads, issue identities, manage certificates, encrypt traffic, and enforce policies at sidecar or node proxies. Network policies, firewalls, and security groups restrict which workloads can connect to which ports.
 
-Các lớp này hữu ích nhưng cần hiểu đúng giới hạn:
+These layers are helpful, but their limitations must be understood:
 
-- mTLS xác thực peer và bảo vệ kết nối; application authorization vẫn cần xác định hành động, resource và object.
-- Policy ở mesh có thể giới hạn service A gọi service B, nhưng thường không đủ để phân biệt `GET /orders` với `POST /refunds` hoặc quyền trên từng order ID.
-- Nếu sidecar, node, control plane hoặc trust bundle bị cấu hình sai, ranh giới bảo mật có thể bị suy yếu.
-- Nếu service có thể bị gọi qua một đường mạng khác không đi qua mesh, policy mesh không bảo vệ đường đó.
-- Network segmentation làm giảm khả năng di chuyển ngang nhưng không ngăn một caller hợp lệ lạm dụng quyền ứng dụng.
+- mTLS authenticates peers and secures connections; application authorization must still govern actions, resources, and objects.
+- Mesh policies can restrict service A calling service B, but are usually insufficient to distinguish `GET /orders` from `POST /refunds` or permissions on individual order IDs.
+- If sidecars, nodes, the control plane, or trust bundles are misconfigured, security boundaries can weaken.
+- If a service is reachable via another network path bypassing the mesh, mesh policies will not protect that path.
+- Network segmentation reduces lateral movement but does not stop an authorized caller from abusing application permissions.
 
-Nên kết hợp network policy, mTLS/workload identity, token có audience/scope và authorization ở service đích. Đảm bảo mọi đường vào service đều đi qua cơ chế kiểm soát tương đương.
+Combine network policies, mTLS/workload identity, tokens with audience/scope, and authorization at the target service. Ensure every entry path into a service passes through equivalent controls.
 
-## 12. Bảo vệ giao tiếp qua message broker
+## 12. Securing Communication via Message Brokers
 
-Không phải giao tiếp nội bộ nào cũng là HTTP. Service có thể gửi command hoặc event qua Kafka, RabbitMQ, cloud queue hay hệ thống streaming. Việc message nằm trong broker riêng không tự chứng minh producer đáng tin cậy.
+Not all internal communication is HTTP. Services may send commands or events via Kafka, RabbitMQ, cloud queues, or streaming platforms. Placing a message in a private broker does not automatically prove the producer is trustworthy.
 
-Consumer cần xác minh:
+Consumers must verify:
 
-- Producer nào được phép publish vào topic/queue này?
-- Consumer/service account nào được phép đọc và xử lý message?
-- Message có đúng schema, kích thước và phiên bản được hỗ trợ không?
-- Message có chữ ký hoặc nguồn gốc đáng tin khi nghiệp vụ yêu cầu không?
-- Có thể phát lại message không, và consumer xử lý idempotent thế nào?
-- Tenant, object ID và actor trong payload có được xác minh theo dữ liệu server-side không?
+- Which producers are permitted to publish to this topic/queue?
+- Which consumer/service accounts are permitted to read and process messages?
+- Does the message match expected schema, size, and supported version?
+- Does the message carry a signature or trusted provenance when business rules require?
+- Can messages be replayed, and how does the consumer handle idempotency?
+- Are tenant, object ID, and actor in the payload validated against server-side data?
 
-Broker ACL giúp giới hạn producer/consumer ở cấp topic. Tuy nhiên, quyền trên object và nghiệp vụ vẫn cần được kiểm tra trong consumer. Không tin `userId`, `tenantId`, `approvedBy` hoặc trạng thái do payload tự khai báo nếu producer chưa được xác thực và policy chưa cho phép.
+Broker ACLs restrict producers/consumers at the topic level. However, object and business permissions must still be verified inside the consumer. Never trust self-declared `userId`, `tenantId`, `approvedBy`, or status fields in the payload unless the producer is authenticated and policy permits it.
 
-Với event quan trọng, nên ghi nhận producer identity, event ID, correlation ID, actor/delegation context và thời điểm phát sinh. Chống phát lại bằng event ID/idempotency và trạng thái xử lý đã lưu, không chỉ dựa vào timestamp do message gửi lên.
+For critical events, record producer identity, event ID, correlation ID, actor/delegation context, and timestamp. Defend against replay using event IDs/idempotency and stored processing state, rather than relying solely on message-supplied timestamps.
 
-## 13. SSRF và đường gọi nội bộ
+## 13. SSRF and Internal Call Paths
 
-Một endpoint cho phép server tải URL, gọi webhook, tạo preview hoặc nhập dữ liệu từ địa chỉ bên ngoài có thể trở thành cầu nối tới service nội bộ. Nếu ứng dụng không giới hạn đích, attacker có thể khiến server gửi request tới metadata endpoint, control plane hoặc API nội bộ.
+An endpoint allowing the server to fetch URLs, invoke webhooks, generate previews, or import data from external addresses can become a bridge to internal services. If the application does not restrict destinations, an attacker can force the server to send requests to metadata endpoints, control planes, or internal APIs.
 
-Các biện pháp giảm SSRF:
+SSRF mitigations:
 
-1. Ưu tiên allowlist hostname/service đích đã biết.
-2. Chỉ cho phép scheme cần thiết và từ chối URL không hợp lệ.
-3. Phân giải DNS và kiểm tra IP đích; chặn loopback, private, link-local và dải hạ tầng nhạy cảm theo chính sách.
-4. Kiểm tra lại đích sau redirect và xử lý thay đổi DNS/rebinding.
-5. Đặt timeout, giới hạn response size và số redirect.
-6. Giới hạn outbound network của workload bằng network policy hoặc egress gateway.
-7. Nếu phải gọi service nội bộ, vẫn yêu cầu workload identity và authorization tại service đích.
+1. Prefer an allowlist of known destination hostnames/services.
+2. Allow only required schemes and reject malformed URLs.
+3. Resolve DNS and inspect destination IPs; block loopback, private, link-local, and sensitive infrastructure ranges per policy.
+4. Re-validate destinations after redirects and defend against DNS changes/rebinding.
+5. Set timeouts, response size limits, and redirect limits.
+6. Restrict workload outbound networking via network policies or an egress gateway.
+7. Even when calling internal services legitimately, still enforce workload identity and authorization at the target service.
 
-Không coi việc endpoint chỉ truy cập được từ private network là đủ. SSRF chạy từ chính một workload nội bộ có thể vượt qua ranh giới mạng đó.
+Do not assume an endpoint reachable only from a private network is safe. SSRF triggered from an internal workload can cross that network boundary.
 
-## 14. Quản lý credential, rotation và thu hồi
+## 14. Credential Management, Rotation, and Revocation
 
-Credential service-to-service cần có vòng đời tương tự credential người dùng, nhưng thường được tự động hóa theo workload:
+Service-to-service credentials need lifecycle management comparable to user credentials, typically automated per workload:
 
-- Ưu tiên workload identity hoặc certificate ngắn hạn thay vì secret tĩnh dài hạn.
-- Nếu dùng client secret, lưu trong secret manager, giới hạn quyền đọc và xoay vòng định kỳ.
-- Cấp token ngắn hạn theo audience/scope; không lưu token trong image, source code hoặc log.
-- Thu hồi credential khi service bị xâm nhập, owner thay đổi hoặc integration không còn cần thiết.
-- Theo dõi certificate/token sắp hết hạn và lỗi refresh để rotation không gây outage.
-- Tách identity giữa development, staging và production.
-- Có quy trình cấp lại identity khi workload được tạo mới, scale hoặc di chuyển môi trường.
+- Prefer workload identities or short-lived certificates over long-lived static secrets.
+- When using client secrets, store them in a secret manager, restrict read access, and rotate them periodically.
+- Issue short-lived tokens scoped by audience/scope; never store tokens in container images, source code, or logs.
+- Revoke credentials when a service is compromised, ownership changes, or an integration is no longer needed.
+- Monitor upcoming certificate/token expirations and refresh errors so rotation does not cause outages.
+- Separate identities across development, staging, and production.
+- Have procedures to re-provision identities when workloads are recreated, scaled, or migrated.
 
-Khi thu hồi một service identity, cần xác minh tất cả instance, gateway, cache và consumer đều ngừng chấp nhận credential cũ. Với JWT tự xác minh, cân nhắc thời hạn ngắn, introspection, denylist hoặc cơ chế thu hồi theo session/workload tùy yêu cầu.
+When revoking a service identity, verify that all instances, gateways, caches, and consumers stop accepting the old credential. For self-validating JWTs, consider short lifetimes, introspection, denylists, or session/workload revocation mechanisms as required.
 
-## 15. Kiểm thử authorization giữa các service
+## 15. Testing Authorization Between Services
 
-Kiểm thử cần bao phủ cả danh tính service, token, object và đường mạng:
+Testing must cover service identity, tokens, objects, and network paths:
 
-| Nhóm test | Tình huống |
+| Test Category | Scenario |
 |---|---|
-| Service identity | Service không có credential, certificate sai, workload identity không hợp lệ |
-| Audience | Token của `inventory-api` gửi tới `payment-api` |
-| Scope | `report-service` thử gọi `reservation.create` hoặc `refunds.create` |
-| Object/tenant | Service có scope hợp lệ nhưng truy cập order hoặc tenant ngoài phạm vi |
-| Header spoofing | Caller tự gửi `X-User-Id`, `X-Role`, `X-Tenant-Id` hoặc `X-Forwarded-For` |
-| Delegation | User token sai audience, token exchange thiếu scope, service dùng quyền rộng thay mặt user không đủ quyền |
-| Network | Pod không thuộc allowlist thử kết nối trực tiếp service; thử đường vào bỏ qua gateway/mesh |
-| SSRF | URL trỏ tới loopback, private IP, metadata endpoint, redirect hoặc DNS rebinding |
-| Message broker | Producer trái phép publish, consumer không có ACL, message bị phát lại hoặc giả actor |
-| Rotation/revocation | Token/certificate cũ vẫn được chấp nhận sau thu hồi hoặc cache chưa invalidated |
-| Failure mode | Authorization server hoặc policy engine không sẵn sàng; xác nhận hành động nhạy cảm fail-closed |
+| Service identity | Service without credentials, wrong certificate, invalid workload identity |
+| Audience | Token for `inventory-api` sent to `payment-api` |
+| Scope | `report-service` attempts to call `reservation.create` or `refunds.create` |
+| Object/tenant | Service holds valid scope but accesses an order or tenant out of bounds |
+| Header spoofing | Caller sends `X-User-Id`, `X-Role`, `X-Tenant-Id`, or `X-Forwarded-For` |
+| Delegation | User token with wrong audience, token exchange lacking scope, over-privileged service acting for unprivileged user |
+| Network | Non-allowlisted pod attempts direct service connection; testing paths bypassing gateway/mesh |
+| SSRF | URL pointing to loopback, private IP, metadata endpoint, redirect, or DNS rebinding |
+| Message broker | Unauthorized producer publishes, consumer lacks ACL, replayed message, or spoofed actor |
+| Rotation/revocation | Old token/certificate still accepted after revocation or stale cache |
+| Failure mode | Authorization server or policy engine unavailable; verify sensitive actions fail closed |
 
-Test tích hợp nên dùng ít nhất hai service identity với quyền khác nhau và dữ liệu thuộc nhiều tenant. Kiểm tra cả status code, response body, database và side effect. Một request trả `403` nhưng vẫn tạo reservation hoặc phát message là lỗi nghiêm trọng.
+Integration tests should use at least two service identities with differing permissions and data across multiple tenants. Inspect status codes, response bodies, database state, and side effects. A request returning `403` that still creates a reservation or emits a message is a severe bug.
 
-## 16. Giám sát và audit giao tiếp nội bộ
+## 16. Monitoring and Auditing Internal Communication
 
-Log và telemetry cần cho biết service nào gọi service nào, dùng identity nào, thực hiện hành động gì và kết quả ra sao. Các trường hữu ích gồm:
+Logs and telemetry should indicate which service called which service, using which identity, performing which action, and with what outcome. Useful fields include:
 
-- Caller service identity và resource server identity.
-- Subject/actor của người dùng nếu có delegation.
-- Audience, scope đã ánh xạ và policy decision.
-- Route template, HTTP method hoặc tên RPC/topic.
-- Tenant/resource identifier ở dạng được phép ghi log.
-- Request/correlation ID, event ID và thời điểm.
-- Status code, latency, số lần retry và lý do từ chối đã chuẩn hóa.
+- Caller service identity and resource server identity.
+- User subject/actor when delegation is present.
+- Audience, mapped scopes, and policy decision.
+- Route template, HTTP method, or RPC/topic name.
+- Tenant/resource identifiers in log-safe form.
+- Request/correlation ID, event ID, and timestamp.
+- Status code, latency, retry count, and standardized denial reason.
 
-Không ghi raw access token, client secret, private key, certificate private material hoặc dữ liệu nhạy cảm đầy đủ. Bảo vệ audit log khỏi chỉnh sửa và giới hạn người có quyền đọc. Với hành động như thanh toán, hoàn tiền, thay đổi quyền hoặc xuất dữ liệu, audit cần nối được actor, caller service và resource bị tác động.
+Never log raw access tokens, client secrets, private keys, certificate private material, or full sensitive data. Protect audit logs from tampering and restrict read permissions. For actions such as payments, refunds, permission changes, or data exports, audits must link actor, calling service, and affected resource.
 
-Các dấu hiệu cần cảnh báo có thể gồm một service gọi endpoint ngoài baseline, số lần `401`/`403` tăng, token sai audience, một workload kết nối tới service chưa từng gọi, lượng dữ liệu đọc tăng đột biến hoặc nhiều request truy cập object chéo tenant. Cần xem xét bối cảnh triển khai và thay đổi lưu lượng hợp lệ trước khi kết luận có xâm nhập.
+Alertworthy signals may include a service calling endpoints outside its baseline, rising `401`/`403` counts, wrong-audience tokens, a workload connecting to a previously uncalled service, sudden spikes in read volume, or repeated cross-tenant object access attempts. Evaluate deployment context and legitimate traffic shifts before concluding an intrusion occurred.
 
-## 17. Checklist thiết kế service authorization
+## 17. Service Authorization Design Checklist
 
-- [ ] Mỗi workload có service identity riêng, không dùng credential chung cho toàn cluster.
-- [ ] Mọi kết nối service-to-service được xác thực; private network không được coi là bằng chứng tin cậy.
-- [ ] TLS được cấu hình đúng; dùng mTLS khi cần xác thực hai chiều và bảo vệ danh tính workload.
-- [ ] OAuth token hoặc credential có audience, scope, thời hạn và issuer rõ ràng.
-- [ ] Resource server kiểm tra danh tính, token, audience và scope trước khi xử lý.
-- [ ] Service đích kiểm tra quyền theo action, object, tenant và trạng thái nghiệp vụ.
-- [ ] Service identity và user identity được phân biệt; delegation được xác minh bằng token hoặc cơ chế tin cậy.
-- [ ] Backend không tin header identity do caller tự gửi; gateway xóa/ghi đè header không đáng tin.
-- [ ] Network policy, service mesh và egress control được dùng như lớp phòng thủ bổ sung.
-- [ ] Message producer/consumer có identity và ACL; consumer kiểm tra schema, object, replay và nghiệp vụ.
-- [ ] Endpoint gọi URL ngoài có biện pháp chống SSRF và hạn chế outbound network.
-- [ ] Credential được lưu an toàn, rotation/expiry/revocation được kiểm soát và giám sát.
-- [ ] Có test cho caller trái quyền, token sai audience, object chéo tenant, header spoofing và đường gọi bỏ qua gateway.
-- [ ] Log/audit ghi nhận caller, actor, resource và quyết định quyền mà không lưu bí mật.
+- [ ] Each workload has a distinct service identity; no cluster-wide shared credentials.
+- [ ] Every service-to-service connection is authenticated; private networks are never treated as proof of trust.
+- [ ] TLS is properly configured; mTLS is used where mutual authentication and workload identity protection are needed.
+- [ ] OAuth tokens or credentials carry explicit audience, scope, lifetime, and issuer.
+- [ ] Resource servers verify identity, token, audience, and scope before processing.
+- [ ] Target services check permissions by action, object, tenant, and business state.
+- [ ] Service identity and user identity are kept distinct; delegation is verified via tokens or trusted mechanisms.
+- [ ] Backends do not trust self-asserted caller identity headers; gateways strip/overwrite untrusted headers.
+- [ ] Network policies, service mesh, and egress controls serve as complementary defense layers.
+- [ ] Message producers/consumers have identities and ACLs; consumers validate schema, objects, replay, and business logic.
+- [ ] Endpoints making external URL calls enforce SSRF protections and outbound network restrictions.
+- [ ] Credentials are stored securely, and rotation/expiry/revocation are controlled and monitored.
+- [ ] Tests cover unauthorized callers, wrong-audience tokens, cross-tenant objects, header spoofing, and gateway-bypass paths.
+- [ ] Logs/audits record caller, actor, resource, and authorization decisions without storing secrets.
 
-## Kết luận
+## Conclusion
 
-Request nội bộ vẫn có thể đến từ workload bị chiếm quyền, credential bị đánh cắp hoặc một đường gọi bị khai thác. Mỗi service cần xác minh danh tính của caller, giới hạn token theo audience và scope, rồi tự kiểm tra quyền trên hành động, object và ngữ cảnh nghiệp vụ mà nó xử lý. mTLS, workload identity, OAuth 2.0, service mesh và network policy tạo thành các lớp bảo vệ bổ sung; không lớp nào thay thế trách nhiệm authorization của service đích. Khi phân biệt rõ service identity với user identity, kiểm soát delegation và giám sát giao tiếp nội bộ, hệ thống sẽ hạn chế được di chuyển ngang và giảm tác động khi một thành phần bị xâm nhập.
+Internal requests can still originate from compromised workloads, stolen credentials, or exploited call paths. Every service must verify the caller's identity, constrain tokens by audience and scope, and independently check permissions on the actions, objects, and business context it handles. mTLS, workload identity, OAuth 2.0, service meshes, and network policies form complementary defense layers; none replaces the target service's authorization responsibility. By clearly separating service identity from user identity, controlling delegation, and monitoring internal traffic, systems contain lateral movement and limit damage if a component is compromised.

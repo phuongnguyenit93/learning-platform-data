@@ -1,138 +1,138 @@
-# Đổi chứng chỉ, gia hạn và kế hoạch kiểm chứng
+# Certificate Replacement, Renewal, and Verification Plans
 
-Chứng chỉ TLS là một phần quan trọng của đường truy cập HTTPS tới ứng dụng web chạy trên Apache Tomcat. Chứng chỉ có ngày hết hạn, có thể phải thay khi đổi tên miền, chuyển nhà cung cấp CA, thay thuật toán khóa hoặc xử lý sự cố lộ private key. Nếu chỉ copy file chứng chỉ mới lên server rồi cho rằng đã xong, hệ thống vẫn có thể trả **chứng chỉ cũ**, thiếu intermediate certificate, không khớp hostname hoặc gián đoạn khi restart.
+TLS certificates are a vital part of the HTTPS access path to web applications running on Apache Tomcat. Certificates expire and may need replacement when domains change, when switching CAs, when changing key algorithms, or when responding to a private key compromise. Simply copying a new certificate file onto a server and assuming the job is done can leave the system serving the **old certificate**, missing intermediate certificates, failing hostname matches, or suffering downtime on restart.
 
-Thay chứng chỉ an toàn là một **quy trình phát hành có kiểm chứng**: xác định đúng nơi kết thúc TLS, chuẩn bị certificate/key/chain, kiểm tra trước khi cài, kích hoạt trên từng điểm phục vụ, thử kết nối với SNI và hostname thật, theo dõi lỗi, rồi lưu hồ sơ để gia hạn lần sau. Trong Tomcat, việc kích hoạt có thể là cấu hình `SSLHostConfig`/`Certificate` trên HTTPS Connector; trong kiến trúc có reverse proxy hoặc load balancer kết thúc TLS, chứng chỉ công khai lại nằm **ngoài Tomcat**.
+Safe certificate replacement is a **verified release workflow**: identify exactly where TLS terminates, prepare the certificate/key/chain, validate before installation, activate on each serving point, test fresh connections with real SNI and hostnames, monitor for errors, and record metadata for the next renewal. In Tomcat, activation may involve `SSLHostConfig`/`Certificate` settings on the HTTPS Connector; in architectures where a reverse proxy or load balancer terminates TLS, public certificates sit **outside Tomcat**.
 
-## 1. Xác định nơi TLS thực sự kết thúc
+## 1. Identify Where TLS Actually Terminates
 
-Trước khi thay bất kỳ tệp nào, phải vẽ được đường đi HTTPS của người dùng. Có ba kiểu phổ biến:
+Before touching any files, map the user's HTTPS traffic path. Three common patterns exist:
 
-| Kiến trúc | Nơi dùng chứng chỉ người dùng nhìn thấy | Việc cần cập nhật |
+| Architecture | Where User-Visible Certificate Lives | What Needs Updating |
 |---|---|---|
-| Browser → **Tomcat HTTPS Connector** | Tomcat trên cổng HTTPS, ví dụ 8443 hoặc 443 | Cấu hình chứng chỉ/keystore của Tomcat và cơ chế reload/restart |
-| Browser → **load balancer/reverse proxy (TLS offload)** → Tomcat HTTP | Listener TLS của proxy/LB | Chứng chỉ ở proxy/LB; cấu hình HTTP và forwarded headers tới Tomcat vẫn phải an toàn |
-| Browser → **load balancer HTTPS** → **Tomcat HTTPS** (TLS re-encryption) | Chứng chỉ public ở LB và chứng chỉ backend ở Tomcat | Quản lý **hai** quan hệ tin cậy, hai bộ certificate và thời hạn riêng |
+| Browser → **Tomcat HTTPS Connector** | Tomcat on HTTPS port, e.g., 8443 or 443 | Tomcat's certificate/keystore config and reload/restart mechanism |
+| Browser → **load balancer/reverse proxy (TLS offload)** → Tomcat HTTP | TLS listener on the proxy/LB | Certificate on the proxy/LB; HTTP and forwarded headers to Tomcat must stay secure |
+| Browser → **HTTPS load balancer** → **Tomcat HTTPS** (TLS re-encryption) | Public cert on LB and backend cert on Tomcat | Manage **two** trust relationships, two certificate sets, and separate expiries |
 
 ```mermaid
 flowchart TD
-    U[Browser dùng https://app.example.test] --> P{TLS kết thúc ở đâu?}
-    P -->|Tại Tomcat| T[Tomcat HTTPS Connector: SSLHostConfig]
-    P -->|Tại proxy/LB| L[Proxy/LB TLS listener]
-    L -->|HTTP nội bộ| H[Tomcat HTTP Connector]
-    L -->|HTTPS backend| B[Tomcat HTTPS Connector thứ hai]
+    U[Browser visits https://app.example.test] --> P{Where does TLS terminate?}
+    P -->|At Tomcat| T[Tomcat HTTPS Connector: SSLHostConfig]
+    P -->|At proxy/LB| L[Proxy/LB TLS listener]
+    L -->|Internal HTTP| H[Tomcat HTTP Connector]
+    L -->|Backend HTTPS| B[Second Tomcat HTTPS Connector]
     T --> APP[Web application / WAR]
     H --> APP
     B --> APP
 ```
 
-**Không suy đoán bằng URL `https://...`:** browser thấy HTTPS không chứng minh Tomcat sở hữu private key hay chứng chỉ công khai. Kiểm tra tài liệu kiến trúc triển khai, cấu hình listener và backend thực tế. Nếu chứng chỉ được quản lý tại CDN, ingress controller hoặc cloud load balancer, thay file trong `$CATALINA_BASE/conf` không làm chứng chỉ browser thay đổi.
+**Do not guess from the `https://...` URL:** browsers showing HTTPS do not prove Tomcat holds the public certificate or private key. Check deployment architecture docs, listener configs, and live backends. If certificates are managed at a CDN, ingress controller, or cloud load balancer, swapping files in `$CATALINA_BASE/conf` will not change what browsers see.
 
-Với TLS offload, vẫn cần kiểm tra Tomcat hiểu đúng request scheme, `isSecure()`, redirect, cookie `Secure` và HTTPS URL được tạo. Chỉ tin `Forwarded`/`X-Forwarded-*` từ reverse proxy đã được cấu hình tin cậy; không nhận tùy ý header do client gửi trực tiếp.
+With TLS offloading, still confirm Tomcat accurately recognizes request scheme, `isSecure()`, redirects, `Secure` cookies, and generated HTTPS URLs. Trust `Forwarded`/`X-Forwarded-*` headers only from explicitly trusted reverse proxies; never accept arbitrary client-supplied headers directly.
 
-## 2. Những thành phần phải phân biệt
+## 2. Components to Distinguish
 
-Một bộ tài liệu TLS thường có:
+A typical set of TLS material includes:
 
-| Thành phần | Ý nghĩa | Cách xử lý |
+| Component | Meaning | Handling |
 |---|---|---|
-| **Leaf/server certificate** | Chứng chỉ cấp cho tên miền dịch vụ; chứa public key và thông tin danh tính | Có thể công khai; cần kiểm tra SAN, hạn sử dụng và thuật toán |
-| **Private key** | Khóa bí mật tương ứng với public key của leaf certificate | Phải được bảo vệ nghiêm ngặt; không commit Git, không ghi log |
-| **Intermediate CA certificates** | Các chứng chỉ trung gian tạo chuỗi tin cậy từ leaf đến trust anchor | Server thường cần gửi chain phù hợp cho client |
-| **Root CA** | Trust anchor do client/trust store tin cậy | Thường không cần gửi root trong TLS chain |
-| **Trust store** | Danh sách CA mà một phía tin tưởng | Cần kiểm tra khi dùng private CA hoặc mutual TLS |
-| **Keystore** | Tập tin chứa private key và chứng chỉ, ví dụ PKCS#12 | Có password/quyền file; cần chọn alias đúng |
+| **Leaf/server certificate** | Certificate issued for the service domain; holds public key and identity | Can be public; verify SAN, expiration, and algorithm |
+| **Private key** | Secret key paired with the leaf certificate's public key | Must be strictly protected; never commit to Git or log |
+| **Intermediate CA certificates** | Intermediate certificates forming a trust chain from leaf to trust anchor | Server usually must send the right chain to clients |
+| **Root CA** | Trust anchor trusted by clients/trust stores | Normally need not be sent in the TLS chain |
+| **Trust store** | List of CAs trusted by a party | Inspect when using private CAs or mutual TLS |
+| **Keystore** | File bundling private key and certificates, e.g., PKCS#12 | Has password/file permissions; verify exact alias |
 
-### 2.1. SAN quan trọng hơn tên file
+### 2.1. SAN Matters More Than Filename
 
-Hostname HTTPS phải khớp `Subject Alternative Name` (SAN) của leaf certificate. File tên `app.example.test.pem` không làm chứng chỉ trở nên hợp lệ cho tên miền đó. Ví dụ leaf có:
+The HTTPS hostname must match the leaf certificate's `Subject Alternative Name` (SAN). Naming a file `app.example.test.pem` does not make the certificate valid for that domain. Suppose the leaf contains:
 
 ```text
 X509v3 Subject Alternative Name:
     DNS:app.example.test, DNS:api.example.test
 ```
 
-Chứng chỉ trên phù hợp cho hai DNS name nêu trong SAN theo quy tắc hostname verification. Chứng chỉ wildcard như `*.example.test` thường chỉ khớp một cấp tên bên dưới `example.test`, **không** tự bao phủ `example.test` hay `a.b.example.test`. Nên dựa vào hostname verification của TLS client, không cố sửa lỗi bằng cách vô hiệu kiểm tra certificate.
+This certificate is valid for both listed DNS names under standard hostname verification. A wildcard certificate like `*.example.test` normally matches one label beneath `example.test` and **does not** automatically cover `example.test` or `a.b.example.test`. Rely on TLS client hostname verification rather than disabling certificate checks.
 
-### 2.2. Certificate chain phải đúng thứ tự và đủ trung gian
+### 2.2. Certificate Chains Must Be Ordered and Complete
 
-Nếu CA cung cấp `leaf.pem` và `intermediates.pem`, hãy lưu chúng có phân biệt rõ. Trong trường hợp dùng file full chain, chuỗi thường bắt đầu bằng leaf, sau đó là intermediate phù hợp; không ghép tùy ý nhiều root hoặc các intermediate không liên quan. Chuỗi đầy đủ không thay thế việc client phải tin cậy root CA.
+If the CA delivers `leaf.pem` and `intermediates.pem`, keep them clearly distinguished. In full-chain files, the order normally starts with the leaf followed by the matching intermediates; never append arbitrary roots or unrelated intermediates. A complete chain does not substitute for clients trusting the root CA.
 
-Một browser có thể thành công nhờ intermediate đã cache trong khi một HTTP client Java hoặc công cụ kiểm thử mới lại báo thiếu chain. Vì vậy, **không dùng một browser đã từng truy cập thành công làm kiểm chứng duy nhất**.
+A browser may succeed using cached intermediates while a Java HTTP client or fresh CLI tool fails with a missing chain error. Consequently, **never use a single cached browser success as sole verification**.
 
-### 2.3. Chứng chỉ khác private key
+### 2.3. Certificates Differ from Private Keys
 
-Certificate là tài liệu public được CA ký. Private key là bí mật phải khớp với public key trong leaf. Nếu cập nhật certificate mà giữ một private key không tương ứng, HTTPS Connector có thể không khởi tạo được hoặc handshake thất bại. Đổi chứng chỉ theo **cùng key** và đổi chứng chỉ theo **key mới** là hai quy trình khác nhau; khi nghi ngờ khóa cũ bị lộ, phải tạo khóa mới và xử lý thu hồi chứng chỉ cũ theo chính sách CA.
+A certificate is a CA-signed public document. A private key is a secret that must match the leaf's public key. Updating a certificate while keeping a non-matching private key will stop the HTTPS Connector from initializing or fail handshakes. Renewing with the **same key** vs. rotating to a **new key** are distinct workflows; when old-key compromise is suspected, generate a fresh key and revoke the old certificate per CA policy.
 
-## 3. Kiểm kê trước khi gia hạn hoặc thay thế
+## 3. Inventory Before Renewing or Replacing
 
-Trước khi thao tác, lập danh sách toàn bộ endpoint TLS, không chỉ URL chính:
+Before making changes, inventory all TLS endpoints—not just the main URL:
 
-1. Public hostname, port và các alias như `www`, `api`, tên miền khu vực hoặc endpoint cũ.
-2. Nơi TLS kết thúc tại từng hop: CDN, LB, reverse proxy, ingress hay Tomcat.
-3. Tên SSL virtual host/SNI, certificate alias và kiểu lưu trữ PEM, PKCS#12 hoặc JKS.
-4. CA phát hành, serial/fingerprint, SAN và thời điểm `notBefore`/`notAfter`.
-5. Cơ chế cấp/gia hạn: ACME, cổng CA nội bộ hoặc quy trình doanh nghiệp.
-6. Quyền sở hữu DNS và phương án chứng minh quyền kiểm soát tên miền.
-7. Danh sách node/instance và cách cập nhật: rolling, blue-green hoặc thay trên listener tập trung.
-8. Cơ chế reload TLS của phiên bản Tomcat/LB đang dùng, yêu cầu restart và drain window.
-9. Phạm vi trust của các client: browser, mobile, Java runtime cũ, partner và hệ thống gọi nội bộ.
-10. Điều kiện rollback, nơi lưu bộ chứng chỉ cũ và cách thu hồi khi có sự cố khóa bị lộ.
+1. Public hostnames, ports, and aliases (`www`, `api`, regional domains, or legacy endpoints).
+2. Where TLS terminates on every hop: CDN, LB, reverse proxy, ingress, or Tomcat.
+3. SSL virtual host/SNI names, certificate aliases, and storage format (PEM, PKCS#12, or JKS).
+4. Issuing CA, serial/fingerprint, SANs, and `notBefore`/`notAfter` timestamps.
+5. Issuance/renewal mechanism: ACME, internal CA portal, or enterprise workflow.
+6. DNS ownership and domain validation method.
+7. List of nodes/instances and update method: rolling, blue-green, or centralized listener swap.
+8. TLS reload mechanism on your exact Tomcat/LB version, restart needs, and drain windows.
+9. Client trust scope: browsers, mobile apps, older Java runtimes, partners, and internal callers.
+10. Rollback conditions, location of previous bundles, and revocation procedure on key compromise.
 
-Trong production có thể tồn tại nhiều certificate khác nhau cho cùng hệ thống. Ví dụ browser truy cập `shop.example.test:443`, health check nội bộ dùng `shop-internal.example.test:8443`, còn Tomcat giao tiếp với database qua TLS khác. **Không thay nhầm chứng chỉ server HTTPS bằng trust store client** hoặc ngược lại.
+Production often runs several distinct certificates for one system. For example, browsers visit `shop.example.test:443`, internal health checks hit `shop-internal.example.test:8443`, and Tomcat talks to databases over another TLS config. **Never mix up the HTTPS server certificate with an outbound client trust store** or vice versa.
 
-## 4. Thiết kế vòng đời gia hạn
+## 4. Designing a Renewal Lifecycle
 
-Đừng đợi đến ngày hết hạn mới chạy thủ tục renew. Một quy trình có thể gồm các mốc minh họa:
+Do not wait until expiration day to start renewals. An illustrative milestone schedule:
 
-| Mốc | Hành động | Điều kiện đạt |
+| Milestone | Action | Exit Criteria |
 |---|---|---|
-| Trước hạn khoảng 30 ngày | Cảnh báo, xác nhận ownership và phương thức renew | Có người/nhóm chịu trách nhiệm, biết nơi TLS kết thúc |
-| Trước hạn khoảng 14 ngày | Thử renewal, kiểm tra CA/DNS challenge và tạo bundle ứng viên | Chứng chỉ mới hợp lệ, không có lỗi cấp phát |
-| Trước hạn khoảng 7 ngày | Kiểm chứng trên staging/canary, lên kế hoạch deploy | SAN/key/chain đúng, các client tiêu biểu kết nối được |
-| Trong cửa sổ phát hành | Chuyển từng listener/node sang bộ mới | Không tăng TLS handshake failure, 5xx hoặc timeout |
-| Sau phát hành | Kiểm tra từng node và truy cập thực tế, lưu fingerprint mới | Tất cả endpoint đã trình đúng certificate mới |
-| Sau đó liên tục | Giám sát expiry, thử định kỳ automation và khôi phục | Có thể lặp lại mà không phụ thuộc thao tác thủ công |
+| ~30 days before expiry | Alert, confirm ownership and renewal method | Assigned owner, known TLS termination point |
+| ~14 days before expiry | Run renewal, verify CA/DNS challenge, build candidate bundle | New certificate valid, zero issuance errors |
+| ~7 days before expiry | Verify on staging/canary, schedule deploy | SAN/key/chain verified; representative clients connect |
+| During release window | Shift listeners/nodes one by one to new bundle | No spike in TLS handshake failures, 5xx, or timeouts |
+| Post-release | Check every node and live traffic, record new fingerprint | All endpoints serve the new certificate cleanly |
+| Ongoing afterward | Monitor expiry, test automation and recovery periodically | Repeatable without manual heroics |
 
-Các mốc chỉ minh họa; cần phù hợp thời hạn certificate, tốc độ xử lý CA, lịch release và SLO. Chứng chỉ hết hạn hôm nay, hoặc nghi ngờ khóa bị xâm phạm, đòi hỏi quy trình ứng cứu nhanh hơn. Automation phải chạy **trước** khi hạn cuối đến và có cảnh báo khi gia hạn không thành công.
+These intervals are illustrative; adapt them to certificate lifetimes, CA lead times, release calendars, and SLOs. A certificate expiring today—or a suspected key compromise—requires an expedited emergency workflow. Automation must run **well ahead** of expiry and alert immediately if renewal fails.
 
-### 4.1. Phân biệt renew, reissue và key rotation
+### 4.1. Renewal vs. Reissue vs. Key Rotation
 
-- **Renewal:** xin chứng chỉ mới cho cùng bộ tên miền khi chứng chỉ cũ gần hết hạn; CA có thể yêu cầu chứng minh quyền kiểm soát tên miền lại.
-- **Reissue:** phát hành lại khi cần đổi SAN, CA, chính sách hoặc thông tin certificate.
-- **Key rotation:** tạo private key mới và nhận leaf certificate tương ứng; nên có kế hoạch định kỳ và bắt buộc khi nghi ngờ key cũ bị lộ.
+- **Renewal:** requesting a new certificate for the same domains as the old one nears expiry; the CA may require re-validating domain control.
+- **Reissue:** re-issuing when SANs, CA, policy, or certificate metadata need changes.
+- **Key rotation:** generating a new private key and obtaining a matching leaf certificate; schedule periodically and mandate immediately on suspected compromise.
 
-Không giả định mọi CA đều giữ nguyên serial, fingerprint, issuer hoặc chain qua lần renew. Hãy coi certificate mới là **artifact mới**, dù tên file mà ACME client sử dụng vẫn giống trước.
+Never assume a CA preserves serials, fingerprints, issuers, or intermediate chains across renewals. Treat every renewed certificate as a **brand-new artifact**, even if an ACME client writes to the same filename.
 
-## 5. Chuẩn bị bộ chứng chỉ ứng viên an toàn
+## 5. Preparing a Candidate Certificate Bundle Safely
 
-Ví dụ CA cấp các file:
+Suppose the CA provides:
 
 ```text
 tls-candidate/
-├── leaf.pem              # Chứng chỉ cho app.example.test
-├── intermediates.pem     # CA intermediate hợp lệ
-└── private.key           # Private key khớp với leaf, quyền truy cập hạn chế
+├── leaf.pem              # Certificate for app.example.test
+├── intermediates.pem     # Valid CA intermediates
+└── private.key           # Private key matching leaf, restricted permissions
 ```
 
-Đây là tên file minh họa. Không đặt bộ chứng chỉ dưới `webapps/`, `WEB-INF` công khai qua ứng dụng sai cấu hình, thư mục chứa artifact được tải xuống hay repository. Hãy lưu trong vùng dành cho vận hành TLS và cấp quyền tối thiểu cho tiến trình thực sự đọc khóa.
+Filenames are illustrative. Never store certificate bundles under `webapps/`, misconfigured public `WEB-INF` paths, downloadable artifact folders, or repositories. Keep them in a dedicated TLS operations area with least-privilege permissions for the process reading the key.
 
-### 5.1. Kiểm tra hostname, issuer và thời hạn
+### 5.1. Checking Hostname, Issuer, and Expiry
 
 ```bash
-# In thông tin công khai, không in private key.
+# Print public metadata only; never print private keys.
 openssl x509 -in leaf.pem -noout \
   -subject -issuer -serial -dates -ext subjectAltName
 
-# Kiểm tra certificate còn giá trị sau 30 ngày tới hay không.
+# Check whether the certificate remains valid 30 days from now.
 openssl x509 -in leaf.pem -noout -checkend 2592000
 ```
 
-`-checkend` trả exit status cho biết chứng chỉ có hết hạn trong khoảng giây được cung cấp hay không. Kết quả này chỉ kiểm tra thời hạn, **không** chứng minh SAN, chain, key hay trạng thái thu hồi đã hợp lệ.
+`-checkend` exits non-zero if the certificate expires within the given seconds. This checks only time validity; it **does not** validate SANs, chains, keys, or revocation status.
 
-### 5.2. Kiểm tra certificate và private key có cùng public key
+### 5.2. Verifying Certificate and Private Key Share the Same Public Key
 
-Với OpenSSL hỗ trợ `pkey`, có thể so fingerprint của **public key** rút từ hai nguồn:
+With OpenSSL supporting `pkey`, compare **public key** digests from both files:
 
 ```bash
 openssl x509 -in leaf.pem -pubkey -noout \
@@ -143,11 +143,11 @@ openssl pkey -in private.key -pubout -outform DER \
   | openssl dgst -sha256
 ```
 
-Hai digest phải giống nhau. Phương pháp này dùng được cho các loại key phổ biến như RSA và EC, không dựa vào `openssl rsa -modulus` vốn chỉ phù hợp RSA. Với private key có mã hóa, OpenSSL có thể yêu cầu passphrase tương ứng. **Không dùng tùy chọn in nội dung private key ra log, CI output hoặc ticket.**
+Both digests must match. This works across RSA and EC keys without relying on RSA-only `openssl rsa -modulus`. For encrypted private keys, OpenSSL prompts for the passphrase. **Never use options that print private key contents to logs, CI output, or tickets.**
 
-### 5.3. Kiểm tra chuỗi CA
+### 5.3. Checking the CA Chain
 
-Với một trust anchor phù hợp đã được cung cấp và kiểm tra riêng, có thể thử:
+Using a verified trust anchor supplied independently:
 
 ```bash
 openssl verify \
@@ -156,15 +156,15 @@ openssl verify \
   leaf.pem
 ```
 
-Chỉ dùng đúng CA/trust anchor được chính sách client tin cậy; không lấy root CA từ nguồn ngẫu nhiên rồi kết luận chuỗi hợp lệ. Lệnh này xác minh đường tin cậy theo OpenSSL tại môi trường chạy lệnh; việc client Java/browsers khác tin cùng root hay không còn phụ thuộc trust store riêng của chúng. Kiểm tra hostname với TLS client ở bước triển khai vẫn là bắt buộc.
+Use only CAs/trust anchors trusted under client policy; never grab random root CAs to force validation to pass. This verifies the path via OpenSSL in that shell environment; whether browsers and Java clients trust the same root still depends on their own trust stores. Hostname checks with a TLS client during deployment remain mandatory.
 
-### 5.4. Kiểm tra thuật toán và khả năng tương thích
+### 5.4. Checking Algorithms and Compatibility
 
-Chứng chỉ RSA và ECDSA có đặc điểm hỗ trợ client khác nhau; TLS 1.2/1.3, cipher suites, protocol và JDK/Connector có thể đặt thêm giới hạn. Nếu thay từ RSA sang ECDSA hoặc đổi CA chain, hãy thử với các client thực sự được hỗ trợ, kể cả Java runtime, thiết bị và hệ thống partner. Không bật lại protocol đã lỗi thời chỉ để làm một client cũ kết nối được mà không có đánh giá an ninh.
+RSA and ECDSA certificates have different client compatibility profiles; TLS 1.2/1.3, cipher suites, protocols, and JDK/Connectors add further constraints. When switching from RSA to ECDSA or changing CA chains, test across real supported clients—including Java runtimes, devices, and partner systems. Never re-enable deprecated protocols just to support an old client without a security review.
 
-## 6. Cấu hình HTTPS trực tiếp trên Tomcat bằng PEM
+## 6. Configuring Direct HTTPS on Tomcat with PEM
 
-Khi Tomcat là điểm kết thúc TLS, cấu hình điển hình dùng `<Connector>`, `<SSLHostConfig>` và `<Certificate>` trong `server.xml` của instance. Ví dụ khái niệm cho Tomcat hiện đại có thể dùng PEM:
+When Tomcat terminates TLS, typical configuration uses `<Connector>`, `<SSLHostConfig>`, and `<Certificate>` in the instance's `server.xml`. Conceptual example for modern Tomcat supporting PEM:
 
 ```xml
 <Connector port="8443"
@@ -183,41 +183,41 @@ Khi Tomcat là điểm kết thúc TLS, cấu hình điển hình dùng `<Connec
 </Connector>
 ```
 
-Ý nghĩa chính:
+Key attributes:
 
-- `SSLEnabled="true"`: bật TLS cho Connector.
-- `SSLHostConfig`: tập cấu hình TLS theo tên host, liên quan SNI; `_default_` là cấu hình mặc định cho các trường hợp phù hợp.
-- `certificateFile`: leaf certificate theo định dạng được Connector hỗ trợ.
-- `certificateKeyFile`: private key khớp với leaf certificate.
-- `certificateChainFile`: intermediate chain theo cách định dạng/phiên bản Tomcat yêu cầu.
-- `type="RSA"`: mô tả loại certificate/key trong ví dụ. Khi dùng ECDSA hoặc nhiều certificate trên cùng SSLHostConfig phải cấu hình loại và phiên bản hỗ trợ cho đúng.
-- `protocols`: ví dụ chỉ cho TLS 1.2 và 1.3; danh sách thực tế phải phù hợp JDK, connector implementation và chính sách tổ chức.
+- `SSLEnabled="true"`: enables TLS on the Connector.
+- `SSLHostConfig`: TLS settings per hostname (SNI); `_default_` serves as default config where applicable.
+- `certificateFile`: leaf certificate in Connector-supported format.
+- `certificateKeyFile`: private key paired with the leaf.
+- `certificateChainFile`: intermediate chain formatted as required by your Tomcat version.
+- `type="RSA"`: describes the example's certificate/key type. For ECDSA or multiple certificates per `SSLHostConfig`, configure types and supported versions accurately.
+- `protocols`: example restricts to TLS 1.2 and 1.3; real lists must match your JDK, Connector implementation, and organizational policy.
 
-**Đây là một đoạn cấu hình minh họa**, không phải `server.xml` hoàn chỉnh hay lệnh đảm bảo chạy trên mọi nhánh Tomcat. Các tham số PEM, định dạng chain và hỗ trợ TLS phụ thuộc phiên bản Tomcat, JSSE/OpenSSL implementation và JDK. Cần kiểm tra tài liệu chính thức của nhánh Tomcat đang dùng trước khi áp dụng. Tomcat phục vụ TLS ở cổng 8443 trong ví dụ; người dùng public có thể truy cập cổng 443 qua một thiết bị mạng khác.
+**This is an illustrative snippet**, not a complete `server.xml` nor guaranteed across every Tomcat branch. PEM attributes, chain format, and TLS support depend on Tomcat version, JSSE/OpenSSL implementation, and JDK. Consult official docs for your exact Tomcat branch before applying. Tomcat serves TLS on port 8443 here; public traffic on 443 can route through an upstream network device.
 
-### 6.1. Nhiều hostname: SNI và chứng chỉ mặc định
+### 6.1. Multiple Hostnames: SNI and Default Certificate
 
-Khi một HTTPS Connector phục vụ nhiều tên miền, TLS SNI cho phép client gửi tên hostname trong handshake để server chọn `SSLHostConfig` tương ứng. Cần có certificate khớp SAN của từng hostname, kiểm tra đường đi request vào đúng Host và xác định hành vi với client không gửi SNI.
+When one HTTPS Connector serves multiple domains, TLS SNI lets clients send the target hostname during the handshake so the server picks the matching `SSLHostConfig`. Ensure each hostname has a SAN-matched certificate, verify routing into the right `Host`, and define fallback behavior for non-SNI clients.
 
-Ví dụ về yêu cầu kiểm chứng:
+Verification expectations example:
 
 ```text
-app.example.test    -> certificate SAN có app.example.test
-api.example.test    -> certificate SAN có api.example.test
-No SNI / unknown SNI -> xử lý theo default SSLHostConfig của Connector
+app.example.test    -> certificate with SAN app.example.test
+api.example.test    -> certificate with SAN api.example.test
+No SNI / unknown SNI -> handled by Connector's default SSLHostConfig
 ```
 
-Không kiểm tra certificate chỉ bằng IP rồi kết luận cấu hình hostname đúng. Kết nối không gửi SNI có thể thấy certificate mặc định khác với certificate browser nhận khi dùng DNS name. Cần kiểm tra từng hostname bằng SNI thật và hostname verification.
+Never test by raw IP alone and conclude hostname configs are right. Non-SNI connections may receive a different default certificate than browsers see over DNS. Always test every hostname with real SNI and hostname verification.
 
-### 6.2. Reload hay restart để certificate mới có hiệu lực?
+### 6.2. Reload or Restart for New Certificates to Take Effect?
 
-**Chỉ thay file trên đĩa không chứng minh Tomcat đã dùng certificate mới cho handshake.** Connector có thể giữ key/certificate đã được nạp vào cấu trúc TLS khi khởi động. Một số phiên bản Tomcat hỗ trợ reload SSL host configuration qua chức năng quản trị/JMX thích hợp; trường hợp khác hoặc quy trình của đơn vị có thể cần restart Connector/Tomcat.
+**Replacing files on disk does not guarantee Tomcat uses the new certificate for handshakes.** Connectors can retain startup-loaded keys/certificates in memory. Some Tomcat versions support reloading SSL host configs via admin/JMX interfaces; others or organizational procedures require restarting the Connector or Tomcat.
 
-Trước khi triển khai, phải xác định cách kích hoạt được hỗ trợ bởi **đúng version và Connector implementation** đang chạy. Không tự gọi một endpoint/JMX operation chưa được xác minh, không giả định auto-reload theo symlink, và không thay toàn bộ node cùng lúc nếu cần duy trì availability. Sau reload/restart, **bắt buộc kiểm tra fingerprint và thời hạn của certificate được server thực sự trình ra**.
+Before deploying, confirm the activation mechanism supported by **your exact Tomcat version and Connector implementation**. Never invoke unverified endpoints/JMX operations, never assume automatic symlink watching, and never restart every cluster node simultaneously when availability matters. After reload/restart, **always inspect the fingerprint and expiry of the live certificate presented by the server**.
 
-## 7. Cấu hình PKCS#12 keystore
+## 7. Configuring a PKCS#12 Keystore
 
-Trong môi trường Java, Tomcat cũng có thể đọc private key và certificate chain từ keystore PKCS#12 (`.p12`/`.pfx`). Khi certificate và private key được cấp dưới dạng PEM, có thể tạo một PKCS#12 candidate:
+In Java environments, Tomcat can also read private keys and certificate chains from PKCS#12 keystores (`.p12`/`.pfx`). Starting from PEM certificates and keys, build a PKCS#12 candidate:
 
 ```bash
 openssl pkcs12 -export \
@@ -228,7 +228,7 @@ openssl pkcs12 -export \
   -out https-candidate.p12
 ```
 
-OpenSSL yêu cầu nhập mật khẩu bảo vệ keystore; không đặt mật khẩu trong source code, command history, pipeline log hoặc shell argument nếu không cần thiết. Sau khi tạo, xem nội dung public metadata/alias bằng `keytool`:
+OpenSSL prompts for a keystore password; keep passwords out of source code, command history, pipeline logs, and shell arguments. Afterward, inspect public metadata/aliases using `keytool`:
 
 ```bash
 keytool -list -v \
@@ -236,7 +236,7 @@ keytool -list -v \
   -storetype PKCS12
 ```
 
-Một Connector cấu hình PKCS#12 có dạng minh họa:
+Illustrative PKCS#12 Connector configuration:
 
 ```xml
 <Connector port="8443"
@@ -255,33 +255,33 @@ Một Connector cấu hình PKCS#12 có dạng minh họa:
 </Connector>
 ```
 
-`${tls.keystore.password}` ở đây là **placeholder**, không phải cú pháp tự lấy mật khẩu từ một secret manager. Trước khi sử dụng, hệ thống phải cấu hình rõ nguồn property replacement mà phiên bản Tomcat đang hỗ trợ, chẳng hạn Java system property được truyền an toàn vào process. Nếu placeholder không được resolve, keystore có thể không mở được. Không lộ secret qua `server.xml`, access log, command line bị đọc bởi user khác hoặc log của hệ thống triển khai.
+`${tls.keystore.password}` is a **placeholder**, not magic syntax that queries a secret manager automatically. Configure a Tomcat-supported property replacement source, such as securely passed Java system properties. If the placeholder fails to resolve, the keystore fails to open. Keep secrets out of `server.xml`, access logs, broadly readable command lines, and deployment logs.
 
-PKCS#12 có thể chứa nhiều alias và certificate chain. Nếu cấu hình alias sai, có thể chọn nhầm certificate hoặc Connector không khởi động. Khi migrate từ JKS sang PKCS#12, phải kiểm tra password, entry type, alias, chain, file permission và khả năng đọc trên JDK hiện tại; đừng chỉ đổi đuôi file.
+PKCS#12 files can hold multiple aliases and chains. A wrong alias picks the wrong certificate or prevents Connector startup. When migrating JKS to PKCS#12, check passwords, entry types, aliases, chains, file permissions, and readability on your target JDK; never merely rename file extensions.
 
-## 8. TLS ở reverse proxy, ingress hoặc load balancer
+## 8. TLS at a Reverse Proxy, Ingress, or Load Balancer
 
-Nếu browser → proxy HTTPS → Tomcat HTTP, chứng chỉ public nằm trên listener của proxy. Khi đó:
+In Browser → HTTPS proxy → HTTP Tomcat setups, public certificates sit on the proxy listener. Therefore:
 
-1. Cập nhật certificate tại kho quản lý của proxy/LB/cloud service, không phải trong WAR.
-2. Kiểm tra việc binding certificate vào đúng hostname/SNI của listener.
-3. Xác định reload/hot swap của proxy có làm gián đoạn connection đang tồn tại hay không.
-4. Dùng HTTPS hostname công khai để kiểm chứng certificate được trình cho client.
-5. Kiểm tra redirect, cookie `Secure`, host header và proxy-trust configuration tới Tomcat.
+1. Update certificates in the proxy/LB/cloud service store, not inside the WAR.
+2. Verify certificate binding to the right listener hostname/SNI.
+3. Check whether proxy reloads/hot-swaps drop active connections.
+4. Test with the public HTTPS hostname to verify the client-facing certificate.
+5. Check redirects, `Secure` cookies, `Host` headers, and proxy-trust configs toward Tomcat.
 
-Khi có **TLS re-encryption** đến Tomcat, cần quản lý cả backend certificate và chính sách trust từ proxy đến Tomcat. Proxy phải xác thực hostname/certificate của backend theo cấu hình an toàn; không vô hiệu backend verification chỉ để vượt lỗi CA. Với certificate nội bộ do private CA cấp, trust store của proxy cần chứa CA phù hợp; nếu backend là Tomcat gọi dịch vụ TLS khác, JVM trust store của Tomcat process lại là một đối tượng riêng.
+With **TLS re-encryption** to Tomcat, manage both the backend certificate and proxy-to-Tomcat trust policy. The proxy must validate the backend's hostname/certificate securely; never disable backend verification to silence CA errors. For internal CAs, load the right CA into the proxy's trust store; outbound HTTPS calls made by Tomcat apps use the Tomcat JVM's trust store separately.
 
-| Vị trí kiểm chứng | Câu hỏi |
+| Verification Point | Question |
 |---|---|
-| Browser → public LB | Người dùng nhìn thấy certificate mới đúng SAN/issuer/chain chưa? |
-| LB → Tomcat HTTPS | Backend certificate còn hợp lệ và LB tin CA tương ứng không? |
-| Tomcat → service ngoài | HTTP client Java còn tin certificate của upstream không? |
+| Browser → public LB | Do users see the new certificate with valid SAN/issuer/chain? |
+| LB → Tomcat HTTPS | Is the backend certificate valid and does the LB trust its CA? |
+| Tomcat → external service | Does the Java HTTP client still trust the upstream's certificate? |
 
-Không lấy kết quả `curl` qua CDN để kết luận Tomcat backend đã đổi certificate. Và ngược lại, backend 8443 đã đúng cũng không chứng minh LB public 443 đã dùng certificate mới.
+Never run `curl` through a CDN and assume Tomcat's backend cert changed. Conversely, verifying backend port 8443 does not prove public LB port 443 serves the new certificate.
 
-## 9. Kích hoạt an toàn: prepare, validate, switch, verify
+## 9. Safe Activation: Prepare, Validate, Switch, Verify
 
-Quy trình phát hành nên tách certificate **ứng viên** khỏi certificate đang được phục vụ:
+Deployment layouts should isolate **candidate** certificates from currently active ones:
 
 ```text
 /etc/tomcat/tls/
@@ -297,44 +297,44 @@ Quy trình phát hành nên tách certificate **ứng viên** khỏi certificate
 └── current -> releases/release-old
 ```
 
-Đây là một ví dụ về **bố cục triển khai**, không phải yêu cầu bắt buộc. Đối với PKCS#12, mỗi release có thể chứa `https.p12` thay cho các file PEM. Nếu dùng symlink, cập nhật con trỏ release bằng một thao tác phù hợp với filesystem và nền tảng; không thay từng file key/cert riêng lẻ trên đường dẫn đang phục vụ theo cách tạo ra tổ hợp lệch nhau giữa chừng.
+This is an example **deployment layout**, not a rigid mandate. With PKCS#12, each release holds `https.p12` instead of PEMs. When using symlinks, update the pointer atomically per filesystem/platform rules rather than overwriting active key and cert files piecemeal in a way that leaves mismatched pairs mid-deploy.
 
-Các bước nên là:
+Recommended steps:
 
-1. **Prepare:** nhận certificate mới, private key, chain, lưu ở release directory chỉ người được phép truy cập.
-2. **Validate offline:** kiểm tra SAN, time, public key match, chain và các client/JDK cần hỗ trợ.
-3. **Stage:** đưa bộ file lên node thử nghiệm hoặc vào nơi backend sẽ đọc, bảo đảm owner và file permission đúng.
-4. **Switch:** đổi tham chiếu tới release mới theo một thao tác có kiểm soát; dùng reload TLS hoặc restart đã được xác minh.
-5. **Verify:** kết nối đến **đúng node** với SNI và hostname verification, đối chiếu fingerprint/serial/expiry.
-6. **Expand rollout:** đưa thêm node sang release mới nếu các chỉ số vẫn đạt ngưỡng.
-7. **Record:** lưu version, fingerprint và kết quả test; bảo vệ key và giữ release trước theo chính sách rollback.
+1. **Prepare:** stage new cert, private key, and chain in a restricted release directory.
+2. **Validate offline:** verify SAN, dates, public key match, chain, and client/JDK compatibility.
+3. **Stage:** copy files to a canary node or backend target with proper ownership and permissions.
+4. **Switch:** point to the new release cleanly; trigger a verified TLS reload or restart.
+5. **Verify:** connect to the **exact node** with SNI and hostname verification; compare fingerprint/serial/expiry.
+6. **Expand rollout:** promote remaining nodes once metrics stay healthy.
+7. **Record:** log version, fingerprint, and test outcomes; safeguard keys and retain the prior release per rollback policy.
 
-**Không đặt private key trong `/webapps`, không làm file world-readable và không dùng khóa/chứng chỉ từ nguồn không xác minh.** Trên Linux, quyền file có thể tham khảo owner là user/group vận hành Tomcat với quyền đọc tối thiểu; trên Windows, áp dụng ACL tương đương. Cần kiểm tra runtime thực sự đọc được file sau khi khởi động, không chỉ tài khoản admin có quyền.
+**Never place private keys in `/webapps`, never make them world-readable, and never install unverified certs/keys.** On Linux, grant least-privilege read access to the Tomcat service user/group; on Windows, set equivalent ACLs. Confirm the running service user—not just an admin shell—can read the files on startup.
 
-### 9.1. Rolling update nhiều Tomcat instance
+### 9.1. Rolling Updates Across Multiple Tomcat Instances
 
 ```mermaid
 flowchart TD
-    A[Inventory TLS nodes + baseline] --> B[Chuẩn bị candidate key/cert/chain]
-    B --> C{Offline validation đạt?}
-    C -->|Không| X[Không phát hành, sửa candidate]
-    C -->|Có| D[Drain hoặc cô lập node canary]
-    D --> E[Switch bundle + reload/restart có kiểm soát]
-    E --> F[Kiểm chứng SNI, chain, SAN, fingerprint trên node]
-    F --> G{TLS + smoke tests đạt?}
-    G -->|Không| R[Rollback an toàn hoặc chuyển node ra khỏi pool]
-    G -->|Có| H[Đưa node vào pool và quan sát]
-    H --> I[Tiếp tục node tiếp theo]
-    I --> J[Kiểm chứng toàn bộ listener và endpoint]
+    A[Inventory TLS nodes + baseline] --> B[Prepare candidate key/cert/chain]
+    B --> C{Offline validation passed?}
+    C -->|No| X[Do not release; fix candidate]
+    C -->|Yes| D[Drain or isolate canary node]
+    D --> E[Switch bundle + controlled reload/restart]
+    E --> F[Verify SNI, chain, SAN, fingerprint on node]
+    F --> G{TLS + smoke tests pass?}
+    G -->|No| R[Safe rollback or pull node from pool]
+    G -->|Yes| H[Return node to pool and monitor]
+    H --> I[Proceed to next node]
+    I --> J[Verify all listeners and endpoints]
 ```
 
-Trước khi drain, xác nhận capacity còn đủ cho các node khác. Tránh restart tất cả node đồng thời khiến LB không còn backend healthy. TLS handshake mới có thể gặp lỗi dù những HTTPS connection đã mở trước đó vẫn chạy; vì vậy phải tạo **kết nối mới** khi kiểm chứng chứ không chỉ tải lại một trang dùng kết nối cũ.
+Before draining, confirm remaining nodes have capacity. Avoid restarting every node together and leaving the LB with zero healthy backends. New TLS handshakes can fail even while pre-existing keep-alive HTTPS connections stay open; always open **fresh connections** when verifying rather than refreshing an already-open tab.
 
-## 10. Kiểm chứng certificate từ góc nhìn client
+## 10. Verifying Certificates from the Client Side
 
-### 10.1. OpenSSL s_client với SNI và kiểm tra hostname
+### 10.1. OpenSSL `s_client` with SNI and Hostname Checking
 
-Ví dụ endpoint mà Tomcat trực tiếp sở hữu TLS:
+Example for an endpoint where Tomcat terminates TLS directly:
 
 ```bash
 openssl s_client \
@@ -345,19 +345,19 @@ openssl s_client \
   -showcerts < /dev/null
 ```
 
-Các tùy chọn quan trọng:
+Key flags:
 
-- `-connect`: đích mạng thực sự kết nối.
-- `-servername`: gửi SNI để server chọn certificate của hostname cần kiểm tra.
-- `-verify_hostname`: kiểm tra certificate có hợp lệ cho hostname này theo OpenSSL hiện có.
-- `-verify_return_error`: kết thúc lỗi khi xác minh chain không đạt thay vì chỉ ghi cảnh báo.
-- `-showcerts`: hiển thị chain server gửi, giúp phát hiện thiếu intermediate hoặc chọn sai certificate.
+- `-connect`: actual network target to connect to.
+- `-servername`: sends SNI so the server picks the certificate for that hostname.
+- `-verify_hostname`: checks whether the certificate is valid for this hostname per OpenSSL.
+- `-verify_return_error`: exits with error on chain verification failure instead of merely warning.
+- `-showcerts`: prints the server-sent chain to spot missing intermediates or wrong certs.
 
-Kiểm tra `Verify return code: 0 (ok)` khi môi trường tin cậy CA tương ứng. Kết quả hợp lệ còn phụ thuộc trust store của OpenSSL ở máy thử, thời gian hệ thống và phiên bản công cụ. Với private CA, cần cung cấp CA phù hợp bằng tùy chọn trust tương ứng thay vì dùng chế độ bỏ qua xác minh.
+Look for `Verify return code: 0 (ok)` when the client environment trusts the CA. Passing depends on OpenSSL's trust store, system clock, and tool version. For private CAs, supply the right CA via trust options rather than disabling verification.
 
-Nếu chỉ mở kết nối TCP tới IP mà không gửi `-servername`, bạn có thể thấy certificate default khác và đưa ra kết luận sai. Kiểm chứng cần đủ cả **đích kết nối, SNI, hostname verification và trust chain**.
+Connecting by raw IP without `-servername` may show a different default certificate and mislead you. Verification must cover **network target, SNI, hostname verification, and trust chain**.
 
-### 10.2. Lấy leaf certificate mà server thực sự trả
+### 10.2. Extracting the Exact Leaf Certificate Served
 
 ```bash
 echo | openssl s_client \
@@ -366,197 +366,197 @@ echo | openssl s_client \
   | openssl x509 -noout -subject -issuer -serial -dates -fingerprint -sha256
 ```
 
-Đoạn lệnh trên trích thông tin certificate đầu tiên được trình trong handshake để so với candidate đã chuẩn bị. **Nó không thay thế xác minh hostname/chain** ở bước trước; pipeline `openssl x509` chỉ đọc public certificate. Với proxy/CDN, kết quả tại 443 là certificate do listener đó trình, không nhất thiết do Tomcat backend trình.
+This extracts the first certificate presented in the handshake to compare against your candidate. **It does not replace hostname/chain verification** from the prior step; `openssl x509` only parses public certificate fields. With proxies/CDNs, port 443 shows the listener's cert, not necessarily Tomcat's backend cert.
 
-Khi kiểm tra nhiều node sau LB, kết nối qua hostname chung có thể liên tục rơi vào một backend. Cần một cách định tuyến kiểm thử đến từng node (địa chỉ backend được cho phép, LB test route hoặc canary listener), đồng thời giữ SNI/hostname đúng.
+Behind an LB with multiple backends, hitting the shared hostname can repeatedly land on one node. Route tests to each individual node (authorized backend IPs, LB test routes, or canary listeners) while keeping SNI/hostname intact.
 
-### 10.3. curl kiểm tra HTTPS ứng dụng và node cụ thể
+### 10.3. Using `curl` to Verify Application HTTPS and Specific Nodes
 
 ```bash
-# Kiểm tra TLS lẫn HTTP status qua hostname public.
+# Check both TLS and HTTP status via public hostname.
 curl -Iv https://app.example.test/health/ready
 
-# Ví dụ IP thuộc dải tài liệu, thay bằng địa chỉ backend/route test hợp lệ.
-# Giữ URL hostname để curl vẫn dùng SNI và verify hostname tương ứng.
+# Documentation IP example; substitute valid backend/test route IP.
+# Preserves URL hostname so curl still sends SNI and verifies hostname.
 curl --resolve app.example.test:443:203.0.113.10 \
   -Iv https://app.example.test/health/ready
 ```
 
-`--resolve` ánh xạ tên host sang địa chỉ chỉ định trong lệnh, không đổi hostname của URL. Cơ chế proxy được cấu hình sẵn trong môi trường `curl` có thể ảnh hưởng tuyến kết nối; cần biết request thật đang đến đâu. Nếu client thuộc mạng nội bộ sử dụng private CA, cấu hình trust store hoặc `--cacert` với CA đã được tin cậy, **không dùng `curl -k`/`--insecure` làm tiêu chí đạt production**.
+`--resolve` maps the hostname to the given IP without altering the URL hostname. Pre-configured environment proxies in `curl` can redirect traffic elsewhere; know your real network path. On internal networks with private CAs, configure trust stores or pass `--cacert` with a trusted CA—**never use `curl -k`/`--insecure` as production acceptance criteria**.
 
-### 10.4. Test HTTP sau TLS
+### 10.4. Testing HTTP Beyond TLS
 
-Một certificate đúng vẫn chưa chứng minh ứng dụng hoạt động. Kiểm tra thêm:
+A valid certificate alone does not prove the app works. Also verify:
 
-- Endpoint readiness trả đúng status và payload mong đợi.
-- Redirect HTTP → HTTPS không tạo vòng lặp hoặc chuyển về scheme sai.
-- `Secure` cookie, login/session và authorization hoạt động sau chuyển certificate.
-- API client Java, mobile và partner thực sự hoàn tất handshake và request.
-- HTTP/2/ALPN và HTTP/1.1 fallback hoạt động theo các protocol được hỗ trợ.
-- LB health check không đánh dấu backend unhealthy do trust hoặc hostname mismatch.
+- Readiness endpoints return expected status codes and payloads.
+- HTTP → HTTPS redirects neither loop nor drop schemes.
+- `Secure` cookies, login/sessions, and authorization still work after cert changes.
+- Java, mobile, and partner API clients complete handshakes and requests.
+- HTTP/2/ALPN and HTTP/1.1 fallbacks work per supported protocols.
+- LB health checks do not mark backends unhealthy due to trust or hostname mismatches.
 
-## 11. Gia hạn tự động bằng ACME và deploy hook
+## 11. Automated Renewal with ACME and Deploy Hooks
 
-ACME (ví dụ một ACME client như Certbot) tự động hóa việc chứng minh quyền kiểm soát tên miền và xin chứng chỉ mới. Có nhiều challenge như HTTP-01 hoặc DNS-01; chọn challenge phụ thuộc DNS, firewall, kiến trúc LB/CDN và chính sách CA.
+ACME (e.g., an ACME client like Certbot) automates domain control validation and certificate issuance. Challenges like HTTP-01 or DNS-01 depend on DNS, firewalls, LB/CDN architecture, and CA policies.
 
-Nếu hệ thống sử dụng Certbot đã được cấu hình đúng, có thể kiểm tra luồng gia hạn:
+Where Certbot is properly configured, test renewal flows with:
 
 ```bash
-# Môi trường đã có Certbot và renewal configuration hợp lệ.
+# Environment with existing valid Certbot renewal config.
 sudo certbot renew --dry-run
 
-# Gia hạn thật theo lịch tự động được quản lý bởi hệ thống.
+# Actual renewal under system-managed schedule.
 sudo certbot renew
 ```
 
-Không dùng ví dụ như hướng dẫn cài Certbot cho mọi Tomcat instance. Nơi cấp và nơi kích hoạt certificate có thể khác nhau; một node phụ trách renewal rồi phân phối bundle an toàn tới các listener. Nếu DNS challenge cần token API, quản lý credential bằng secret store và quyền tối thiểu; đừng đặt token DNS vào source hoặc gửi kèm log.
+Do not treat this as advice to install Certbot on every Tomcat node. Issuance and activation can live separately: one node handles renewals and distributes bundles securely to listeners. If DNS challenges need API tokens, store credentials in secret stores with least privilege—never in source code or logs.
 
-**Gia hạn thành công không đồng nghĩa listener đã dùng certificate mới.** Với Tomcat đọc PEM/PKCS#12, còn phải có deploy hook hoặc pipeline phát hành đáng tin cậy:
+**Successful renewal does not mean the listener is serving the new certificate.** With Tomcat reading PEM/PKCS#12, pair it with a reliable deploy hook or release pipeline:
 
 ```text
-ACME/CA renew thành công
-  -> nhận leaf + chain + private key (hoặc key đã chọn)
-  -> xác minh SAN/expiry/key/chain
-  -> tạo bundle candidate và kiểm tra quyền file
-  -> switch một node/listener và reload/restart được hỗ trợ
-  -> TLS handshake mới với SNI/hostname verification
-  -> nếu PASS, rollout tiếp; nếu FAIL, cô lập/rollback có kiểm soát
-  -> cập nhật inventory/fingerprint và metric expiry
+ACME/CA renewal succeeds
+  -> receive leaf + chain + private key (or chosen key)
+  -> verify SAN/expiry/key/chain
+  -> build candidate bundle and check file permissions
+  -> switch one node/listener and trigger supported reload/restart
+  -> fresh TLS handshake with SNI/hostname verification
+  -> if PASS, continue rollout; if FAIL, isolate/controlled rollback
+  -> update inventory/fingerprint and expiry metrics
 ```
 
-Với Certbot, `deploy-hook` có thể được cấu hình để chỉ thực hiện hành động sau renewal thành công theo hợp đồng công cụ. Hook production nên gọi quy trình triển khai đã kiểm soát, thay vì restart tất cả Tomcat node ngay lập tức, không drain và không xác minh. Cần thử kịch bản renewal thất bại, hook không chạy, hook chạy lại, disk full, permission sai và một node offline.
+With Certbot, a `deploy-hook` runs only after a successful renewal per tool contract. Production hooks should trigger a controlled deployment workflow rather than abruptly restarting all Tomcat nodes at once without draining or verification. Test failure cases: renewal failure, skipped hook, repeated hook runs, full disk, wrong permissions, and offline nodes.
 
-## 12. Rollback chứng chỉ: điều gì được phép quay lui?
+## 12. Certificate Rollback: What May Be Reverted?
 
-Rollback TLS có ràng buộc đặc biệt: không phải bất kỳ certificate cũ nào cũng còn đáng tin hoặc còn hạn.
+TLS rollbacks carry special constraints: not every prior certificate remains valid or safe.
 
-| Tình huống | Hướng khôi phục |
+| Scenario | Recovery Action |
 |---|---|
-| Bundle mới bị sai path/alias, certificate cũ còn hạn và key an toàn | Có thể chuyển lại release cũ theo quy trình, reload/restart và xác minh |
-| Bundle mới thiếu intermediate, key vẫn đúng | Sửa chain candidate, kiểm chứng rồi triển khai lại; không cần thay private key nếu không có sự cố key |
-| Certificate cũ đã hết hạn | **Không** rollback về certificate hết hạn như phương án vận hành bình thường; cần phát hành và triển khai bộ hợp lệ |
-| Private key cũ bị lộ hoặc certificate đã bị thu hồi | **Không** tái sử dụng khóa/chứng chỉ bị nghi xâm phạm; rotate key, reissue và thực hiện quy trình incident response |
-| Lỗi chỉ xảy ra ở một Tomcat node | Loại node khỏi LB, kiểm tra path/permissions/keystore, giữ node khác phục vụ |
-| Browser thấy chứng chỉ cũ sau khi Tomcat backend đã đổi | Kiểm tra LB/CDN/proxy/SNI/cache TLS và endpoint public, đừng rollback Tomcat khi chưa tìm đúng điểm kết thúc TLS |
+| New bundle has wrong path/alias; old cert is unexpired and key is safe | Switch back to old release per procedure, reload/restart, and verify |
+| New bundle lacks intermediate; key is valid | Fix candidate chain, validate, and redeploy; no need to rotate private key if uncompromised |
+| Old certificate already expired | **Never** roll back to an expired certificate as normal operations; issue and deploy a valid one |
+| Old private key compromised or certificate revoked | **Never** reuse suspected compromised keys/certs; rotate key, reissue, and follow incident response |
+| Error affects only one Tomcat node | Drain node from LB, fix path/permissions/keystore, keep healthy nodes serving |
+| Browsers show old cert after Tomcat backend updated | Inspect LB/CDN/proxy/SNI/TLS caches and public endpoint; do not roll back Tomcat before finding the true TLS terminator |
 
-Kế hoạch rollback cần ghi trước:
+Document your rollback plan beforehand:
 
-1. Ai có quyền thay certificate, trigger reload và điều chỉnh LB.
-2. Bộ chứng chỉ cũ nào còn thời hạn, còn khóa an toàn, nằm tại đâu và được truy cập thế nào.
-3. Cách chuyển traffic ra khỏi node lỗi trong lúc sửa.
-4. Lệnh hoặc quy trình phục hồi phù hợp **phiên bản Tomcat/LB đang chạy**.
-5. Cách kiểm chứng bằng fresh handshake/SNI/fingerprint sau rollback.
-6. Khi nào phải dừng rollback và chuyển sang reissue/emergency certificate.
+1. Who is authorized to swap certificates, trigger reloads, and adjust the LB.
+2. Which prior certificate bundle is still valid, safe, where it lives, and how it is accessed.
+3. How to drain traffic away from a failing node while fixing it.
+4. Exact recovery commands/steps matching the **active Tomcat/LB version**.
+5. How to verify post-rollback using fresh handshakes, SNI, and fingerprints.
+6. When to stop rolling back and pivot to emergency reissuance.
 
-Không xóa ngay candidate đã thất bại nếu cần phục vụ điều tra, nhưng không để private key nằm trong nơi lưu trữ debug không được bảo vệ. Không đưa private key vào ticket hoặc artifact của pipeline để chứng minh rollback.
+Keep failed candidates briefly if needed for post-mortem, but never leave private keys in unprotected debug storage. Never paste private keys into tickets or CI artifacts as rollback evidence.
 
-## 13. Monitoring và cảnh báo hết hạn
+## 13. Monitoring and Expiration Alerts
 
-Nên theo dõi ít nhất hai nguồn:
+Monitor at least two sources:
 
-- **Certificate inventory:** certificate dự kiến trong kho cấp phát, gồm SAN, CA, serial, fingerprint, `notAfter` và người chịu trách nhiệm.
-- **Certificate đang phục vụ:** certificate thực sự được public endpoint và từng backend trình trên TLS handshake mới.
+- **Certificate inventory:** expected certificates in issuance stores, including SAN, CA, serial, fingerprint, `notAfter`, and owner.
+- **Live served certificates:** actual certificates presented by public endpoints and individual backends on fresh TLS handshakes.
 
-Hai nguồn có thể không giống nhau nếu renewal đã chạy nhưng reload thất bại, LB vẫn dùng binding cũ hoặc một node bị bỏ sót. Vì vậy, metric expiry cần được thu thập **từ endpoint thật**, không chỉ đọc file certificate trên disk.
+These two can diverge if renewal ran while reload failed, an LB kept an old binding, or one node was skipped. Therefore, collect expiry metrics **from live endpoints**, not solely from disk files.
 
-| Chỉ số / cảnh báo | Lý do quan trọng |
+| Metric / Alert | Why It Matters |
 |---|---|
-| Days until expiry của endpoint public | Cảnh báo trước khi người dùng thấy lỗi chứng chỉ hết hạn |
-| Days until expiry của backend HTTPS | Phát hiện certificate nội bộ bị bỏ sót khi có TLS re-encryption |
-| Handshake error rate theo listener/SNI | Phát hiện certificate/chain/algorithm hoặc protocol không tương thích |
-| Certificate fingerprint/serial mismatch giữa nodes | Phát hiện rollout không đồng đều |
-| ACME renew failure và lần renewal thành công cuối | Phát hiện pipeline ngừng chạy trước khi certificate hết hạn |
-| LB backend unhealthy / 502, 503, 504 | Phát hiện lỗi TLS backend và ảnh hưởng dịch vụ |
-| HTTP login/redirect error sau deploy | Phát hiện cấu hình proxy, scheme, cookie bị ảnh hưởng |
+| Days until expiry on public endpoints | Alerts before users hit expired certificate errors |
+| Days until expiry on backend HTTPS | Catches forgotten internal certs in TLS re-encryption setups |
+| Handshake error rate per listener/SNI | Spots cert/chain/algorithm or protocol incompatibilities |
+| Certificate fingerprint/serial mismatch across nodes | Spots uneven rollouts |
+| ACME renewal failures and last successful renewal | Catches broken pipelines long before expiry |
+| LB unhealthy backends / 502, 503, 504 | Spots backend TLS faults impacting traffic |
+| HTTP login/redirect errors post-deploy | Spots disrupted proxy, scheme, or cookie configs |
 
-Ngưỡng cảnh báo có thể thiết kế theo nhiều mức (ví dụ 30 ngày, 14 ngày và 7 ngày), với escalation rõ ràng khi renewal không thành công. Khi kỳ hạn certificate ngắn hơn, điều chỉnh ngưỡng theo chu kỳ thực tế. Tránh chỉ có một cảnh báo tới mailbox không ai theo dõi.
+Configure tiered alert thresholds (e.g., 30 days, 14 days, 7 days) with clear escalation when renewals fail. For shorter-lived certificates, scale thresholds accordingly. Never route critical alerts solely to an unmonitored mailbox.
 
-### 13.1. Có nên giám sát certificate trong file?
+### 13.1. Should You Also Monitor Certificate Files?
 
-Có, nhưng chỉ để kiểm tra chuẩn bị release. Ví dụ lệnh:
+Yes, for release-readiness checks. Example:
 
 ```bash
 openssl x509 -in /etc/tomcat/tls/current/leaf.pem \
   -noout -enddate -fingerprint -sha256
 ```
 
-Kết quả này mô tả file tại đường dẫn đó, **không chứng minh Connector hiện tại đã nạp nó**. Phải song song kiểm chứng qua hostname+SNI trên port thực tế.
+This describes the file on disk, **not whether the active Connector has loaded it**. Pair it with live hostname+SNI checks on the active port.
 
-## 14. Các lỗi hay gặp khi thay chứng chỉ
+## 14. Common Errors During Certificate Replacement
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra đầu tiên |
+| Symptom | Possible Cause | First Check |
 |---|---|---|
-| `certificate has expired` | Leaf hoặc một thành phần chain hết hạn, client/server sai thời gian | Đọc `notAfter` của certificate đang phục vụ, kiểm tra chain và đồng hồ |
-| `hostname mismatch` | SAN không có hostname, SNI/hostname sai hoặc chọn default certificate | Dùng `-servername`, `-verify_hostname`, kiểm tra SSLHostConfig và SAN |
-| `unable to get local issuer certificate` | Server thiếu intermediate hoặc client thiếu trust anchor | Xem `-showcerts`, đối chiếu chain và trust store của client |
-| Tomcat không khởi động HTTPS Connector | Private key/certificate không khớp, file permission sai, keystore password/alias sai | Đọc startup log TLS, so public-key digests, kiểm tra quyền và keystore |
-| Tomcat chạy nhưng vẫn trình cert cũ | Chưa reload SSL config, đang kết nối tới node/proxy khác hoặc SNI chọn cấu hình khác | Đối chiếu fingerprint endpoint với bundle, kiểm tra listener/hop |
-| Chỉ client Java cũ lỗi | Trust store JDK, TLS protocol/cipher, chain hoặc thuật toán không tương thích | Test bằng đúng JDK/client version và trust store thực tế |
-| Chỉ một backend báo 502/SSL handshake failed | LB không tin backend CA, hostname không khớp hoặc backend cert hết hạn | Test TLS LB → đúng backend với trust/hostname tương ứng |
-| Certificate PEM hợp lệ nhưng `.p12` lỗi | Alias, password, entry type hoặc chain sai khi export | `keytool -list -v` và kiểm tra config Certificate trong Tomcat |
-| Gia hạn ACME thành công nhưng public endpoint hết hạn | Deploy hook/reload thất bại hoặc cert cập nhật sai listener | So serial/fingerprint tại file, LB và từng node |
-| Đổi TLS certificate kéo theo login/redirect loop | Proxy scheme/secure headers sai, cookie Secure/Domain/Path thay đổi | Kiểm tra URL redirect, `Set-Cookie`, trusted proxy và Context |
-| Test bằng IP báo sai cert, browser dùng hostname lại đúng | Không gửi SNI khi test | Test lại với DNS hostname/SNI và hostname verification |
-| Sau rollout chỉ vài client thất bại | Thiếu intermediate, mTLS trust, client pinning hoặc thuật toán mới | Thu thập handshake alert theo client, kiểm tra policy và pinning |
+| `certificate has expired` | Expired leaf or chain cert, or skewed clock | Check `notAfter` of live served cert, chain, and clocks |
+| `hostname mismatch` | SAN omits hostname, wrong SNI/host, or default cert hit | Run `-servername` and `-verify_hostname`; inspect `SSLHostConfig` and SAN |
+| `unable to get local issuer certificate` | Server missing intermediate or client missing trust anchor | Run `-showcerts`; compare chain and client trust store |
+| Tomcat fails to start HTTPS Connector | Key/cert mismatch, wrong permissions, bad keystore password/alias | Read TLS startup logs, compare public-key digests, check permissions/keystore |
+| Tomcat runs yet still serves old cert | SSL config not reloaded, hitting another node/proxy, or wrong SNI config | Compare endpoint fingerprint with bundle; check listener/hop |
+| Only older Java clients fail | JDK trust store, TLS protocol/cipher, chain, or algorithm mismatch | Test using exact JDK/client version and trust store |
+| Only one backend returns 502 / SSL handshake failed | LB distrusts backend CA, hostname mismatch, or expired backend cert | Test LB → that backend TLS with matching trust and hostname |
+| PEM cert valid yet `.p12` fails | Wrong alias, password, entry type, or chain during export | Run `keytool -list -v` and verify Tomcat `Certificate` config |
+| ACME renewal succeeded yet public endpoint expired | Deploy hook/reload failed or updated wrong listener | Compare serial/fingerprint across files, LB, and every node |
+| Cert change triggers login/redirect loops | Wrong proxy scheme/secure headers or changed cookie `Secure`/Domain/Path | Inspect redirect URLs, `Set-Cookie`, trusted proxies, and Context |
+| IP test gets wrong cert while browser by hostname works | Tested without SNI | Re-test with DNS hostname/SNI and hostname verification |
+| Only a few clients fail post-rollout | Missing intermediate, mTLS trust, client pinning, or new algorithm | Capture per-client handshake alerts; check policy and pinning |
 
-Không chẩn đoán bằng cách lập tức tắt certificate verification hoặc bật các protocol lỗi thời. Làm như vậy che giấu nguyên nhân và có thể tạo lỗ hổng bảo mật. Cần xác định lỗi thuộc certificate/chain/key, trust store, SNI, TLS protocol hay routing trước khi thay đổi.
+Never troubleshoot by immediately disabling certificate verification or enabling deprecated protocols. Doing so hides root causes and opens security gaps. Isolate whether the fault sits in cert/chain/key, trust store, SNI, TLS protocol, or routing before changing configs.
 
-## 15. Kế hoạch kiểm chứng thực tế sau triển khai
+## 15. Post-Deployment Verification Plan
 
-Một kế hoạch tốt cần thử từ **nhiều điểm nhìn**:
+A sound verification plan checks from **multiple vantage points**:
 
-### A. Kiểm chứng trước khi kích hoạt
+### A. Pre-Activation Checks
 
-- [ ] SAN bao phủ tất cả hostname dự kiến và certificate có thời hạn hợp lệ.
-- [ ] Private key khớp public key của leaf, được lưu với quyền tối thiểu.
-- [ ] Intermediate chain đúng và trust anchor phù hợp với các client cần hỗ trợ.
-- [ ] Đã kiểm tra phiên bản Tomcat, JDK, Connector và phương thức SSL reload/restart.
-- [ ] Certificate alias hoặc cấu hình PEM path đúng, không trộn key/cert của hai release.
-- [ ] Có bản cấu hình và certificate trước phát hành còn hợp lệ nếu cần rollback.
+- [ ] SAN covers all expected hostnames and validity dates are sound.
+- [ ] Private key matches leaf public key and has least-privilege permissions.
+- [ ] Intermediate chain is complete and trust anchors suit supported clients.
+- [ ] Checked Tomcat, JDK, Connector versions, and SSL reload/restart method.
+- [ ] Certificate alias or PEM paths verified without mixing keys/certs across releases.
+- [ ] Valid prior configuration and certificate retained if rollback is needed.
 
-### B. Kiểm chứng trên node canary
+### B. Canary Node Checks
 
-- [ ] Node đã được drain/cô lập trước thao tác có thể ngắt kết nối.
-- [ ] TLS listener khởi động, Connector không có lỗi nạp key/keystore.
-- [ ] Handshake mới với SNI và hostname verification thành công.
-- [ ] Serial/fingerprint của certificate đang phục vụ khớp candidate.
-- [ ] Chuỗi chứng chỉ server gửi đầy đủ, client Java/browser được hỗ trợ kết nối được.
-- [ ] Readiness endpoint, login/session và smoke test nghiệp vụ đều đạt.
-- [ ] Không tăng handshake failure, error rate, latency hoặc restart count.
+- [ ] Node drained/isolated ahead of connection-disrupting operations.
+- [ ] TLS listener starts; Connector shows zero key/keystore load errors.
+- [ ] Fresh handshake with SNI and hostname verification passes.
+- [ ] Live served certificate serial/fingerprint matches candidate.
+- [ ] Full certificate chain sent; supported Java clients and browsers connect.
+- [ ] Readiness endpoints, login/session, and smoke tests pass.
+- [ ] No increase in handshake failures, error rates, latency, or restart counts.
 
-### C. Kiểm chứng sau khi chuyển toàn bộ traffic
+### C. Post-Traffic-Cutover Checks
 
-- [ ] Kiểm tra certificate public tại mọi hostname, port, SNI và endpoint quan trọng.
-- [ ] Kiểm tra từng backend HTTPS, không chỉ đi qua một VIP/load balancer duy nhất.
-- [ ] Nếu TLS re-encryption, kiểm tra riêng public và backend chain/trust.
-- [ ] Không còn node đang trình certificate cũ ngoài thời gian chuyển tiếp được phê duyệt.
-- [ ] Đã kiểm chứng cookie `Secure`, redirect HTTPS và HTTP/2 hoặc HTTP/1.1 theo yêu cầu.
-- [ ] Monitoring expiry và renewal automation đang nhìn **certificate thực sự được trình**.
-- [ ] Ghi lại version, fingerprint, thời điểm, người thực hiện và kết quả release gate.
+- [ ] Public certificate verified across all key hostnames, ports, SNIs, and endpoints.
+- [ ] Every HTTPS backend checked individually, not only via one VIP/load balancer.
+- [ ] If using TLS re-encryption, public and backend chains/trust checked separately.
+- [ ] Zero nodes still serving the old certificate past the approved transition window.
+- [ ] `Secure` cookies, HTTPS redirects, and HTTP/2 or HTTP/1.1 verified as required.
+- [ ] Expiry monitoring and renewal automation track **live served certificates**.
+- [ ] Recorded version, fingerprint, timestamp, operator, and release gate results.
 
-### D. Kiểm chứng khả năng ứng cứu
+### D. Resilience Verification
 
-- [ ] Có thể tách một node TLS lỗi khỏi pool mà không dừng toàn bộ dịch vụ.
-- [ ] Biết khi nào được rollback certificate cũ và khi nào phải reissue/rotate khẩn cấp.
-- [ ] Đã thử renewal dry-run và đường báo động khi CA challenge thất bại.
-- [ ] Không có private key, password hay cookie nhạy cảm trong log, ticket hoặc artifact không được bảo vệ.
-- [ ] Người trực vận hành có hướng dẫn kiểm tra `s_client`, `curl`, keytool và quy trình escalation.
+- [ ] Can pull a failing TLS node from the pool without full service outage.
+- [ ] Clear criteria on when rolling back is permitted vs. emergency reissue/rotation.
+- [ ] Tested renewal dry-run and alert paths when CA challenges fail.
+- [ ] No private keys, passwords, or sensitive cookies in logs, tickets, or unprotected artifacts.
+- [ ] On-call operators have instructions for `s_client`, `curl`, `keytool`, and escalation.
 
-## 16. Tình huống minh họa: thay chứng chỉ cho cụm Tomcat ba node
+## 16. Illustrative Scenario: Replacing Certificates on a Three-Node Tomcat Cluster
 
-Giả sử `portal.example.test` chạy sau load balancer, TLS được giải mã trực tiếp tại ba Tomcat backend `app-1`, `app-2`, `app-3`; LB chỉ phân phối kết nối đến các backend HTTPS. Chứng chỉ hiện tại sẽ hết hạn trong vài tuần, bản mới đã được CA cấp với SAN đúng.
+Suppose `portal.example.test` sits behind a load balancer, with TLS decrypted directly by three Tomcat backends `app-1`, `app-2`, and `app-3`; the LB simply distributes connections to those HTTPS backends. The current certificate expires in a few weeks, and a new CA-issued cert with matching SANs is ready.
 
-1. Tạo release certificate mới trên vùng lưu trữ được bảo vệ; xác minh key/chain/SAN/expiry.
-2. Kiểm tra cấu hình SSLHostConfig và cơ chế reload trên phiên bản Tomcat của ba node.
-3. Drain `app-1`, đưa bundle mới vào đúng path, kích hoạt SSL config bằng phương thức đã phê duyệt.
-4. Kết nối trực tiếp đến `app-1` qua tuyến được phép, gửi SNI `portal.example.test`; kiểm tra hostname, trust chain, serial và fingerprint.
-5. Chạy smoke test login, API và readiness, đưa `app-1` lại vào LB, quan sát TLS errors và 5xx.
-6. Lặp lại với `app-2` và `app-3`, mỗi lần bảo đảm cluster còn capacity.
-7. Từ mạng client, kiểm tra lại `https://portal.example.test/` qua LB và từng endpoint phụ.
-8. Xác nhận cả ba node trình đúng certificate mới; lưu kết quả và theo dõi expiry.
+1. Stage the new certificate release in protected storage; verify key/chain/SAN/expiry.
+2. Confirm `SSLHostConfig` settings and the reload method on the Tomcat version running on all three nodes.
+3. Drain `app-1`, install the new bundle at the target path, and activate SSL config using the approved method.
+4. Connect directly to `app-1` over an authorized route sending SNI `portal.example.test`; verify hostname, trust chain, serial, and fingerprint.
+5. Run login, API, and readiness smoke tests; return `app-1` to the LB and watch TLS errors and 5xx rates.
+6. Repeat for `app-2` and `app-3`, preserving cluster capacity at each step.
+7. From a client network, re-verify `https://portal.example.test/` through the LB and across secondary endpoints.
+8. Confirm all three nodes serve the new certificate; log results and monitor expiry.
 
-Nếu chứng chỉ được terminate ngay ở **LB** thay vì Tomcat, quy trình sẽ đổi: chỉ thay binding certificate ở LB, nhưng vẫn phải kiểm chứng backend connectivity và public HTTPS. Sự khác biệt ấy là lý do bước đầu tiên luôn phải xác định **đúng nơi TLS kết thúc**.
+If TLS instead terminated directly at the **LB**, the procedure shifts: update only the cert binding on the LB, while still verifying backend connectivity and public HTTPS. That difference is why Step 1 must always identify **exactly where TLS terminates**.
 
-## Kết luận
+## Conclusion
 
-Đổi hoặc gia hạn chứng chỉ TLS cho ứng dụng chạy trên Apache Tomcat không đơn thuần là thay tệp `.pem` hay `.p12`. Cần biết nơi TLS kết thúc, kiểm tra leaf certificate, SAN, private key, intermediate chain, trust store và sự tương thích với JDK/Connector. Sau khi kích hoạt, phải thực hiện fresh TLS handshake với **SNI, hostname verification và trust validation**, so sánh fingerprint certificate đang phục vụ, thử API/nghiệp vụ và kiểm tra từng node hoặc listener. Một quy trình tốt luôn có lịch gia hạn sớm, tự động hóa kèm giám sát, rollout từng bước và phương án rollback **không tái sử dụng certificate hết hạn hoặc key đã bị lộ**. Chỉ khi certificate mới được xác nhận ở đúng endpoint và toàn bộ dịch vụ vẫn hoạt động, việc thay chứng chỉ mới thực sự hoàn tất.
+Replacing or renewing TLS certificates for Apache Tomcat applications is more than swapping `.pem` or `.p12` files. You must know where TLS terminates and verify the leaf certificate, SAN, private key, intermediate chain, trust store, and JDK/Connector compatibility. After activation, run fresh TLS handshakes with **SNI, hostname verification, and trust validation**, match served fingerprints, test APIs/business flows, and verify every node or listener. A resilient process combines early renewal schedules, monitored automation, staged rollouts, and a rollback plan that **never reuses expired certificates or compromised keys**. Only once the new certificate is confirmed on the right endpoint and all services behave properly is certificate replacement truly complete.

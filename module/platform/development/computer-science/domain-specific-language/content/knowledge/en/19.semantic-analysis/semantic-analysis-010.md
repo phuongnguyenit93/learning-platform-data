@@ -1,16 +1,16 @@
-﻿# Kiểm chứng mô hình
+﻿# Model Validation
 
-Trong một ngôn ngữ miền chuyên biệt (Domain-Specific Language, DSL), parser chuyển văn bản thành cây cú pháp (AST), sau đó các bước phân giải tên và kiểm tra kiểu tạo ra một mô hình có ý nghĩa trong miền. **Kiểm chứng mô hình (model validation)** là quá trình xác nhận mô hình đó thỏa mãn các quy tắc cấu trúc, quan hệ và bất biến nghiệp vụ trước khi được thực thi, sinh mã hoặc lưu thành cấu hình chính thức.
+In a Domain-Specific Language (DSL), the parser transforms text into a syntax tree (AST), after which name resolution and type checking produce a meaningful domain model. **Model validation** is the process of confirming that the model satisfies structural rules, relationship constraints, and business invariants before it is executed, used for code generation, or saved as an official configuration.
 
-Một tài liệu DSL có thể đúng cú pháp nhưng vẫn mô tả một mô hình không hợp lệ. Ví dụ, workflow có thể chứa task phụ thuộc vào task không tồn tại; một dịch vụ có thể yêu cầu số bản sao âm; một quy trình thanh toán có thể chuyển từ trạng thái `DRAFT` thẳng sang `SHIPPED`; hoặc đồ thị tác vụ có thể chứa chu trình khiến không thể xác định thứ tự thực thi. Parser không nhất thiết phát hiện được các lỗi này vì chúng không phải lỗi grammar. Chúng thuộc phạm vi kiểm tra ngữ nghĩa và kiểm chứng mô hình.
+A DSL document can be syntactically valid yet still describe an invalid model. For example, a workflow might contain a task depending on a non-existent task; a service might request a negative replica count; a payment flow might transition directly from `DRAFT` to `SHIPPED`; or a task graph might contain a cycle making execution order impossible to determine. The parser does not necessarily catch these errors because they are not grammar errors. They belong to semantic analysis and model validation.
 
-Kiểm chứng mô hình giúp hệ thống phát hiện vấn đề sớm, đưa ra chẩn đoán có thể hành động và bảo đảm runtime chỉ nhận những mô hình đã vượt qua các điều kiện cần thiết. Để làm được điều đó, cần xác định rõ mô hình nào được kiểm tra, quy tắc nào áp dụng, dữ liệu nào cần có, lỗi được tổng hợp ra sao và những điều kiện nào chỉ có thể xác nhận khi chạy.
+Model validation helps the system catch issues early, produce actionable diagnostics, and ensure the runtime receives only models that have passed all required conditions. To achieve this, one must clearly specify which model is validated, which rules apply, what input data is required, how errors are aggregated, and which conditions can only be verified at execution time.
 
-## 1. Mô hình là gì trong một DSL?
+## 1. What is a model in a DSL?
 
-Mô hình (model) là biểu diễn có cấu trúc của các khái niệm thuộc miền mà DSL mô tả. Nó thường gồm đối tượng, thuộc tính, kiểu dữ liệu, quan hệ và các tham chiếu giữa đối tượng.
+A **model** is a structured representation of the concepts belonging to the domain the DSL describes. It typically consists of objects, attributes, data types, relationships, and references between objects.
 
-Ví dụ, DSL triển khai có thể mô tả:
+For example, a deployment DSL might describe:
 
 ```text
 application "shop" {
@@ -27,13 +27,13 @@ application "shop" {
 }
 ```
 
-Sau khi phân tích, mô hình có thể chứa một `Application` với hai `Service`. Mỗi service có tên, số bản sao, cổng và danh sách phụ thuộc. Tham chiếu `"catalog"` có thể được phân giải thành liên kết trực tiếp tới đối tượng service `catalog`.
+After analysis, the model may contain an `Application` with two `Service` objects. Each service has a name, replica count, port, and dependency list. The `"catalog"` reference can be resolved into a direct link to the `catalog` service object.
 
-Mô hình khác với văn bản nguồn ở chỗ nó tập trung vào ý nghĩa. Mô hình thường không cần giữ khoảng trắng, dấu xuống dòng hoặc cách người dùng sắp xếp thuộc tính. Nó có thể chứa thêm thông tin được suy ra trong quá trình phân tích, như kiểu đã xác định, tham chiếu đã phân giải hoặc giá trị mặc định.
+A model differs from source text in that it focuses on meaning. A model normally does not need to retain whitespace, line breaks, or the order in which a user wrote attributes. It can carry derived information computed during analysis, such as resolved types, resolved references, or default values.
 
-## 2. Kiểm chứng mô hình khác gì với parsing và type checking?
+## 2. How does model validation differ from parsing and type checking?
 
-Một pipeline DSL thường có nhiều bước kiểm tra với mục đích khác nhau:
+A DSL pipeline typically includes multiple checking stages with distinct purposes:
 
 ```mermaid
 flowchart TD
@@ -50,76 +50,76 @@ flowchart TD
     G --> W[Model diagnostics]
 ```
 
-- **Parsing:** xác nhận token và cấu trúc tuân theo grammar. Ví dụ, khai báo service thiếu dấu `}` là lỗi cú pháp.
-- **Name resolution:** xác định tên tham chiếu đến khai báo nào. Ví dụ, `depends_on = ["unknown"]` tham chiếu đến service chưa khai báo.
-- **Type checking:** xác nhận giá trị và biểu thức có kiểu phù hợp. Ví dụ, `replicas = "three"` không hợp lệ nếu trường cần số nguyên.
-- **Model validation:** xác nhận toàn bộ mô hình hoặc các nhóm đối tượng thỏa mãn quy tắc miền. Ví dụ, số bản sao phải dương, cổng không được trùng trong cùng một phạm vi hoặc đồ thị phụ thuộc không có chu trình.
+- **Parsing:** confirms tokens and structure follow the grammar. For example, a `service` declaration missing `}` is a syntax error.
+- **Name resolution:** determines which declaration a name refers to. For example, `depends_on = ["unknown"]` references an undeclared service.
+- **Type checking:** confirms values and expressions have compatible types. For example, `replicas = "three"` is invalid if the field requires an integer.
+- **Model validation:** confirms the entire model or groups of objects satisfy domain rules. For example, replica counts must be positive, ports must not collide within the same scope, or the dependency graph must be acyclic.
 
-Ranh giới giữa các bước có thể khác nhau theo kiến trúc. Một số kiểm tra mô hình đơn giản có thể được thực hiện ngay trong semantic analysis. Tuy nhiên, việc phân biệt trách nhiệm giúp tổ chức diagnostics, kiểm thử và các quy tắc phụ thuộc vào nhiều đối tượng.
+Boundaries between these steps can vary by architecture. Some simple model checks can happen right inside semantic analysis. Still, separating responsibilities helps organize diagnostics, testing, and rules spanning multiple objects.
 
-## 3. Các cấp độ kiểm chứng
+## 3. Levels of validation
 
-Có thể chia kiểm chứng mô hình thành nhiều cấp độ, từ cục bộ đến toàn cục.
+Model validation can be divided into levels ranging from local to global.
 
-### 3.1. Kiểm tra thuộc tính đơn lẻ
+### 3.1. Single-attribute checks
 
-Kiểm tra một giá trị độc lập với các đối tượng khác:
+Validating a single value independently of other objects:
 
-- Số lượng phải lớn hơn 0.
-- Tên không được rỗng.
-- Cổng mạng nằm trong khoảng cho phép.
-- Chuỗi có độ dài không vượt giới hạn.
-- Thời gian chờ không âm.
+- Quantity must be greater than 0.
+- Name must not be empty.
+- Network port falls within the permitted range.
+- String length does not exceed limits.
+- Timeout is non-negative.
 
-Ví dụ, `replicas = -2` có thể đúng kiểu `Integer` nhưng vi phạm quy tắc miền.
+For example, `replicas = -2` has a valid `Integer` type yet violates a domain rule.
 
-### 3.2. Kiểm tra quan hệ giữa các thuộc tính
+### 3.2. Cross-attribute checks
 
-Một số quy tắc phụ thuộc vào nhiều trường của cùng một đối tượng:
+Some rules depend on multiple fields of the same object:
 
-- `startDate` phải trước `endDate`.
-- Nếu `enabled = true`, trường `endpoint` phải được cung cấp.
-- Nếu phương thức thanh toán là `BANK_TRANSFER`, thông tin tài khoản ngân hàng phải có.
-- `minReplicas` không được lớn hơn `maxReplicas`.
+- `startDate` must precede `endDate`.
+- If `enabled = true`, `endpoint` must be supplied.
+- If payment method is `BANK_TRANSFER`, bank account details must be present.
+- `minReplicas` must not exceed `maxReplicas`.
 
-Các quy tắc này thường được gọi là cross-field constraints.
+These rules are often called cross-field constraints.
 
-### 3.3. Kiểm tra quan hệ giữa các đối tượng
+### 3.3. Cross-object relationship checks
 
-Mô hình thường có tham chiếu và quan hệ giữa nhiều đối tượng:
+Models commonly contain references and relationships across multiple objects:
 
-- Mỗi dependency phải trỏ đến task tồn tại.
-- Mỗi đơn hàng phải tham chiếu đến một khách hàng hợp lệ.
-- Một cổng hoặc tên tài nguyên phải duy nhất trong phạm vi xác định.
-- Quan hệ cha-con phải tuân theo cardinality được quy định.
+- Every dependency must point to an existing task.
+- Every order must reference a valid customer.
+- A port or resource name must be unique within a defined scope.
+- Parent–child relationships must obey specified cardinalities.
 
-### 3.4. Kiểm tra toàn mô hình
+### 3.4. Whole-model checks
 
-Một số điều kiện chỉ có thể xác định khi xem toàn bộ mô hình:
+Some conditions can be evaluated only when viewing the entire model:
 
-- Đồ thị phụ thuộc không có chu trình.
-- Mọi thành phần bắt buộc đều có thể truy cập từ entry point.
-- Không có hai tài nguyên chiếm cùng một định danh duy nhất.
-- Các bước trong quy trình có thể được sắp xếp thành một thứ tự thực thi hợp lệ.
-- Mọi tham chiếu liên module đều nằm trong tập module được phép.
+- The dependency graph contains no cycles.
+- All required components are reachable from the entry point.
+- No two resources claim the same unique identifier.
+- Workflow steps can be ordered into a valid execution sequence.
+- All cross-module references fall within permitted modules.
 
-### 3.5. Kiểm tra theo môi trường thực thi
+### 3.5. Execution-environment checks
 
-Một số quy tắc phụ thuộc vào thông tin bên ngoài như quyền, tài nguyên, phiên bản dịch vụ hoặc trạng thái hệ thống. Ví dụ, tài khoản triển khai có quyền tạo service hay không chỉ có thể xác nhận khi biết danh tính và môi trường chạy. Đây thường là runtime validation hoặc preflight validation, không phải kiểm tra tĩnh thuần túy.
+Some rules depend on external context such as permissions, capacity, service versions, or system state. For example, whether a deployment account has permission to create a service can only be verified once runtime identity and target environment are known. These are typically runtime or preflight validation, not pure static checks.
 
-## 4. Bất biến miền (domain invariants)
+## 4. Domain invariants
 
-Bất biến miền là điều kiện phải luôn đúng đối với một đối tượng hoặc mô hình trong phạm vi mà nó đại diện. Nếu bất biến bị vi phạm, mô hình không thể được xem là hợp lệ.
+A **domain invariant** is a condition that must always hold true for an object or model within the scope it represents. If an invariant is violated, the model cannot be considered valid.
 
-Ví dụ với đơn hàng:
+Order domain examples:
 
-- Số lượng mỗi mặt hàng phải dương.
-- Tổng tiền không được âm.
-- Đơn hàng đã giao phải có địa chỉ giao hàng.
-- Đơn hàng đã thanh toán phải có giao dịch thanh toán tương ứng.
-- Trạng thái `CANCELLED` không được đồng thời có trạng thái giao hàng `DELIVERED`.
+- Every line item quantity must be positive.
+- Order total cannot be negative.
+- A shipped order must have a shipping address.
+- A paid order must have a corresponding payment transaction.
+- Status `CANCELLED` must not coexist with shipping status `DELIVERED`.
 
-Có thể mô tả một số bất biến trong DSL:
+Some invariants can be expressed directly in the DSL:
 
 ```text
 entity Order {
@@ -132,61 +132,61 @@ entity Order {
 }
 ```
 
-Cú pháp cụ thể tùy ngôn ngữ. Điểm quan trọng là bất biến được gắn với khái niệm miền mà nó bảo vệ, thay vì phân tán ở nhiều nơi không rõ trách nhiệm.
+Exact syntax depends on the language. What matters is attaching invariants to the domain concepts they protect rather than scattering them across unclear responsibilities.
 
-### 4.1. Bất biến cục bộ và bất biến toàn cục
+### 4.1. Local invariants vs. global invariants
 
-Bất biến cục bộ chỉ cần dữ liệu của một đối tượng, ví dụ `quantity > 0`. Bất biến toàn cục cần xem nhiều đối tượng, ví dụ tất cả `service.port` trong một application phải duy nhất.
+A local invariant needs only one object's data, such as `quantity > 0`. A global invariant inspects multiple objects, such as ensuring every `service.port` in an application is unique.
 
-Bất biến cục bộ thường dễ kiểm tra ngay khi tạo đối tượng. Bất biến toàn cục cần một bước duyệt hoặc chỉ mục trên toàn mô hình. Cần tránh đưa kiểm tra toàn cục vào constructor của từng đối tượng nếu điều đó khiến đối tượng phải truy cập trạng thái toàn hệ thống.
+Local invariants are easy to check upon object creation. Global invariants require a whole-model traversal or index. Avoid placing global checks inside individual object constructors if doing so forces objects to query global system state.
 
-### 4.2. Bất biến phải được bảo vệ ở đâu?
+### 4.2. Where should invariants be enforced?
 
-Nếu mô hình có thể được tạo từ nhiều nguồn (DSL, API, biểu mẫu, import dữ liệu), không nên chỉ dựa vào parser để bảo vệ bất biến. Mô hình miền hoặc lớp validation dùng chung cần bảo đảm quy tắc được áp dụng bất kể nguồn đầu vào.
+If models can be constructed from multiple inputs (DSL, API, forms, data imports), do not rely solely on the parser to enforce invariants. The domain model or a shared validation layer must enforce rules regardless of input channel.
 
-Parser có thể phát hiện lỗi sớm để chỉ vị trí trong văn bản, nhưng lớp mô hình vẫn cần bảo vệ những điều kiện quan trọng trước khi dữ liệu được lưu hoặc thực thi.
+The parser can catch errors early to pinpoint text locations, yet the model layer must still guard critical conditions before persistence or execution.
 
-## 5. Ràng buộc cấu trúc và cardinality
+## 5. Structural constraints and cardinality
 
-Ràng buộc cấu trúc xác định những đối tượng nào phải có, có thể có bao nhiêu và chúng được lồng ghép ra sao.
+Structural constraints define which objects must exist, how many may exist, and how they nest.
 
-Ví dụ:
+Examples:
 
-- Một application phải có ít nhất một service.
-- Một service có đúng một tên và một image.
-- Một task có thể có không hoặc nhiều dependency.
-- Mỗi workflow có đúng một entry task.
-- Một quan hệ `parent` chỉ được trỏ đến tối đa một đối tượng cha.
+- An application must have at least one service.
+- A service has exactly one name and one image.
+- A task may have zero or more dependencies.
+- Every workflow has exactly one entry task.
+- A `parent` relation can point to at most one parent object.
 
-Có thể mô tả cardinality bằng ký hiệu:
+Cardinality can be expressed using standard notation:
 
-| Ký hiệu | Ý nghĩa | Ví dụ |
+| Notation | Meaning | Example |
 |---|---|---|
-| `0..1` | Không hoặc một | Một service có thể có health check |
-| `1` | Chính xác một | Mỗi task có một tên |
-| `0..*` | Không hoặc nhiều | Một workflow có danh sách task |
-| `1..*` | Ít nhất một | Một application cần ít nhất một service |
+| `0..1` | Zero or one | A service may have a health check |
+| `1` | Exactly one | Every task has one name |
+| `0..*` | Zero or more | A workflow has a list of tasks |
+| `1..*` | At least one | An application needs at least one service |
 
-Ví dụ, nếu `Application.services` có cardinality `1..*`, mô hình rỗng cần bị từ chối dù nó có thể được tạo ra từ một cấu trúc cú pháp hợp lệ.
+For example, if `Application.services` has cardinality `1..*`, an empty model must be rejected even if parsed from syntactically valid blocks.
 
-## 6. Tính duy nhất và ràng buộc khóa
+## 6. Uniqueness and key constraints
 
-Tên hoặc định danh có thể phải duy nhất trong một phạm vi cụ thể. Cần xác định rõ phạm vi của tính duy nhất:
+Names or identifiers may have to be unique within a specific scope. Clearly define the scope of uniqueness:
 
-- Duy nhất trong một khối.
-- Duy nhất trong một module.
-- Duy nhất trong toàn application.
-- Duy nhất theo một tổ hợp trường.
+- Unique within a block.
+- Unique within a module.
+- Unique across the entire application.
+- Unique across a combination of fields.
 
-Ví dụ, hai service có thể cùng tên nếu nằm ở hai namespace khác nhau, nhưng không thể trùng tên trong cùng application nếu tên là khóa tra cứu.
+For example, two services may share a name if they live in different namespaces, yet cannot share a name inside the same application if name serves as the lookup key.
 
-Một ràng buộc duy nhất theo tổ hợp có thể áp dụng cho cặp `(region, serviceName)`: cùng tên service được phép ở region khác nhau, nhưng không được trùng trong một region. Bộ kiểm chứng cần xây dựng khóa tương ứng thay vì chỉ so sánh từng trường riêng lẻ.
+A composite uniqueness constraint can apply to `(region, serviceName)`: identical service names are allowed in different regions, yet forbidden twice in the same region. The validator must construct composite keys rather than comparing fields individually.
 
-## 7. Toàn vẹn tham chiếu
+## 7. Referential integrity
 
-Toàn vẹn tham chiếu (referential integrity) bảo đảm mọi quan hệ trong mô hình đều trỏ đến đối tượng hợp lệ.
+Referential integrity guarantees every relationship in the model points to a valid object.
 
-Ví dụ DSL workflow:
+Workflow DSL example:
 
 ```text
 workflow "release" {
@@ -200,23 +200,23 @@ workflow "release" {
 }
 ```
 
-Các tham chiếu `compile` và `test` phải được phân giải thành task thực sự. Nếu `publish` phụ thuộc vào `package` nhưng không có task `package`, mô hình vi phạm toàn vẹn tham chiếu.
+The references `compile` and `test` must resolve to actual tasks. If `publish` depends on `package` while no `package` task exists, the model violates referential integrity.
 
-Kiểm chứng cần xác nhận:
+Validation must confirm:
 
-- Đối tượng đích tồn tại.
-- Đối tượng đích có đúng loại mà quan hệ yêu cầu.
-- Đối tượng đích có nằm trong phạm vi được phép tham chiếu.
-- Quan hệ không vi phạm cardinality hoặc quy tắc miền.
-- Nếu có quy tắc chống phụ thuộc vòng, đồ thị quan hệ phải không có chu trình.
+- The target object exists.
+- The target object has the kind required by the relationship.
+- The target object lies within a referencable scope.
+- The relationship obeys cardinality and domain rules.
+- If cyclic dependencies are forbidden, the relationship graph is acyclic.
 
-Nên phân giải tên trước khi chạy các validator cần truy cập đối tượng đích. Nếu tham chiếu chưa được giải quyết, validator cần tránh phát thêm hàng loạt lỗi phụ như “thiếu thuộc tính của đối tượng không tồn tại”.
+Resolve names before running validators that inspect target attributes. If a reference remains unresolved, validators should avoid emitting cascading secondary errors such as "missing attribute on non-existent object".
 
-## 8. Kiểm chứng đồ thị phụ thuộc
+## 8. Dependency graph validation
 
-Nhiều DSL mô tả workflow, pipeline, build hoặc triển khai bằng đồ thị. Mỗi đối tượng là một đỉnh (vertex), quan hệ phụ thuộc là một cạnh (edge). Một workflow có thể chạy theo thứ tự topo nếu đồ thị có hướng không chu trình (DAG).
+Many DSLs model workflows, pipelines, builds, or deployments as graphs. Each object is a vertex, and each dependency is an edge. A workflow can execute in topological order if the graph is a directed acyclic graph (DAG).
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
@@ -225,9 +225,9 @@ flowchart LR
     C --> D[publish]
 ```
 
-Đồ thị này không có chu trình và có thứ tự thực thi hợp lệ: `compile`, `test`, `package`, `publish`.
+This graph is acyclic and admits a valid execution order: `compile`, `test`, `package`, `publish`.
 
-Nếu có thêm quan hệ `compile depends_on publish`, đồ thị sẽ tạo chu trình:
+Adding `compile depends_on publish` creates a cycle:
 
 ```mermaid
 flowchart LR
@@ -237,29 +237,29 @@ flowchart LR
     D --> A
 ```
 
-Không thể tìm thứ tự thực thi thỏa mãn tất cả phụ thuộc.
+No execution order can satisfy all dependencies.
 
-### 8.1. Phát hiện chu trình bằng DFS
+### 8.1. Cycle detection via DFS
 
-Một thuật toán phổ biến dùng ba trạng thái cho mỗi đỉnh:
+A standard algorithm tracks three states per vertex:
 
-- `WHITE`: chưa thăm.
-- `GRAY`: đang nằm trên đường DFS hiện tại.
-- `BLACK`: đã xử lý xong.
+- `WHITE`: unvisited.
+- `GRAY`: currently on the active DFS path.
+- `BLACK`: completely processed.
 
-Nếu DFS đi đến một đỉnh `GRAY`, nó đã tìm thấy cạnh quay về tổ tiên và phát hiện chu trình. Với adjacency list, thời gian là `O(V + E)`, trong đó `V` là số đỉnh và `E` là số cạnh.
+If DFS encounters a `GRAY` vertex, it has found a back edge to an ancestor and detected a cycle. Using adjacency lists, time complexity is `O(V + E)`, where `V` is vertices and `E` is edges.
 
 ### 8.2. Topological sort
 
-Kahn's algorithm dùng bậc vào (in-degree). Bắt đầu từ các đỉnh có in-degree bằng 0, lần lượt đưa chúng vào hàng đợi và giảm bậc vào của các đỉnh phụ thuộc. Nếu xử lý được tất cả `V` đỉnh, đồ thị là DAG. Nếu còn đỉnh chưa xử lý, đồ thị có chu trình.
+Kahn's algorithm uses in-degrees. Starting from vertices with in-degree 0, enqueue them sequentially and decrement the in-degrees of dependent vertices. If all `V` vertices are processed, the graph is a DAG. If vertices remain unprocessed, the graph contains a cycle.
 
-Topological sort vừa giúp xác nhận tính hợp lệ vừa tạo thứ tự thực thi. Tuy nhiên, nếu có nhiều thứ tự topo, DSL cần quyết định runtime có thể chọn bất kỳ thứ tự nào hay phải dùng một quy tắc ổn định như thứ tự khai báo hoặc thứ tự tên.
+Topological sorting both validates acyclicity and produces an execution order. However, when multiple valid topological orders exist, the DSL must decide whether the runtime may pick any valid order or must follow a deterministic rule such as declaration order or name order.
 
-## 9. Ràng buộc liên trường và điều kiện có điều kiện
+## 9. Cross-field and conditional constraints
 
-Một số quy tắc phụ thuộc vào sự kết hợp của nhiều thuộc tính.
+Some rules depend on combinations of multiple attributes.
 
-Ví dụ:
+Example:
 
 ```text
 service "api" {
@@ -269,23 +269,23 @@ service "api" {
 }
 ```
 
-Nếu `exposure = PUBLIC`, trường `certificate` có thể bắt buộc. Nếu `exposure = INTERNAL`, trường đó có thể không cần thiết. Đây là conditional constraint.
+If `exposure = PUBLIC`, `certificate` may be mandatory. If `exposure = INTERNAL`, it may be optional. This is a conditional constraint.
 
-Có thể mô tả bằng logic:
+Expressed logically:
 
 \[
 exposure = PUBLIC \Rightarrow certificate \neq null
 \]
 
-Tương tự, nếu `retryPolicy.enabled = false`, các trường `maxAttempts` hoặc `backoff` có thể không cần; nếu bật retry, chúng phải có giá trị hợp lệ.
+Similarly, if `retryPolicy.enabled = false`, `maxAttempts` or `backoff` may be optional; if retries are enabled, they must hold valid values.
 
-Khi thiết kế validator, nên gom các quy tắc liên quan thành nhóm có tên miền rõ ràng. Tránh viết một hàm kiểm tra khổng lồ chứa mọi điều kiện vì khó kiểm thử và khó giải thích lỗi.
+When designing validators, organize related rules into domain-named groups. Avoid one giant validation function stuffed with every conditional check, which becomes hard to test and explain.
 
-## 10. Ràng buộc trạng thái và chuyển trạng thái
+## 10. State and state-transition constraints
 
-Một mô hình có thể chứa trạng thái của đối tượng hoặc quy trình. Việc giá trị trạng thái thuộc enum chưa đủ bảo đảm trạng thái hợp lệ trong lịch sử chuyển đổi.
+A model may track the state of objects or processes. Belonging to a valid enum alone does not ensure a state is valid given transition history.
 
-Ví dụ trạng thái đơn hàng:
+Order status example:
 
 ```text
 DRAFT -> PENDING_PAYMENT -> PAID -> SHIPPED -> DELIVERED
@@ -293,29 +293,29 @@ DRAFT -> PENDING_PAYMENT -> PAID -> SHIPPED -> DELIVERED
     -> CANCELLED            -> CANCELLED
 ```
 
-Một đơn hàng ở `DRAFT` có thể được chuyển sang `PENDING_PAYMENT`; không nên chuyển thẳng sang `DELIVERED`. Validator có thể kiểm tra trạng thái hiện tại và các sự kiện/chuyển đổi được mô hình mô tả.
+An order in `DRAFT` may transition to `PENDING_PAYMENT`; it should not jump straight to `DELIVERED`. Validators can check current states as well as modeled events/transitions.
 
-Cần phân biệt:
+Distinguish between:
 
-- **State validity:** trạng thái có thuộc tập trạng thái hợp lệ không?
-- **Transition validity:** chuyển từ trạng thái trước sang trạng thái sau có được phép không?
-- **Historical validity:** chuỗi sự kiện đã xảy ra có thể tạo ra trạng thái hiện tại theo quy tắc không?
+- **State validity:** does the state belong to the valid state set?
+- **Transition validity:** is moving from the previous state to the next state permitted?
+- **Historical validity:** could the recorded event sequence yield the current state under the rules?
 
-Nếu DSL chỉ mô tả trạng thái đích, có thể kiểm tra state validity và các bất biến hiện tại. Nếu DSL mô tả workflow hoặc event history, cần kiểm tra transition và thứ tự sự kiện.
+If the DSL models only desired target states, check state validity and current invariants. If the DSL models workflows or event histories, check transitions and event ordering as well.
 
-## 11. Ràng buộc kiểu và miền giá trị
+## 11. Type and value-range constraints
 
-Type checking xác nhận biểu thức có kiểu phù hợp; model validation có thể bổ sung các miền giá trị (value ranges) và quy tắc phụ thuộc ngữ cảnh.
+Type checking confirms expressions have matching types; model validation can enforce value ranges and context-dependent rules.
 
-Ví dụ:
+Examples:
 
-- `replicas` là Integer và phải thuộc `[1, 100]`.
-- `port` là Integer và phải thuộc `[1, 65535]`.
-- `timeout` là Duration và phải lớn hơn 0.
-- `percentage` là Decimal và nằm trong `[0, 100]`.
-- `currency` phải nằm trong tập mã tiền tệ được hỗ trợ.
+- `replicas` is an `Integer` in `[1, 100]`.
+- `port` is an `Integer` in `[1, 65535]`.
+- `timeout` is a `Duration` greater than 0.
+- `percentage` is a `Decimal` in `[0, 100]`.
+- `currency` belongs to the supported currency codes.
 
-Có thể mô tả giới hạn đơn giản trong schema:
+Simple bounds can be declared in a schema:
 
 ```text
 field replicas: Integer {
@@ -324,36 +324,36 @@ field replicas: Integer {
 }
 ```
 
-Nhưng giới hạn có thể phụ thuộc môi trường. Ví dụ, môi trường development cho phép tối đa 5 replica, production cho phép 50. Khi đó validator cần nhận một context hoặc policy tương ứng, và kết quả phải ghi rõ đã được kiểm tra theo môi trường nào.
+However, bounds may depend on environment. For instance, `development` allows at most 5 replicas while `production` allows 50. The validator then needs an environment context or policy, and validation results should note which environment was checked.
 
-## 12. Kiểm chứng theo schema và quy tắc tùy chỉnh
+## 12. Schema-based validation vs. custom rules
 
-Một DSL có thể dùng schema để mô tả cấu trúc và constraint cơ bản:
+A DSL can use schemas to express structure and basic constraints:
 
-- Trường bắt buộc hoặc tùy chọn.
-- Kiểu dữ liệu.
-- Cardinality của danh sách.
-- Giá trị mặc định.
-- Giới hạn số hoặc chuỗi.
-- Enum và tập giá trị cho phép.
-- Quan hệ giữa các trường ở mức đơn giản.
+- Required or optional fields.
+- Data types.
+- List cardinality.
+- Default values.
+- Numeric or string bounds.
+- Enums and allowed value sets.
+- Simple cross-field relationships.
 
-Schema validator hữu ích cho các quy tắc khai báo lặp lại. Tuy nhiên, quy tắc phức tạp như đồ thị không chu trình, trạng thái chuyển hợp lệ hoặc điều kiện phụ thuộc nhiều đối tượng thường cần validator chuyên biệt.
+Schema validators work well for repetitive declarative rules. However, complex rules—such as acyclic graphs, valid state transitions, or multi-object conditions—typically require specialized validators.
 
-Một kiến trúc thường tách:
+A common architecture separates:
 
-1. Schema validation cho cấu trúc và thuộc tính cơ bản.
-2. Reference validation cho quan hệ và định danh.
-3. Domain validators cho bất biến nghiệp vụ.
-4. Environment validators cho điều kiện phụ thuộc môi trường.
+1. Schema validation for structure and basic properties.
+2. Reference validation for relationships and identifiers.
+3. Domain validators for business invariants.
+4. Environment validators for environment-dependent conditions.
 
-Cách tách này giúp xác định validator nào chạy ở giai đoạn nào và dữ liệu đầu vào cần thiết là gì.
+This separation clarifies which validator runs in which stage and what inputs it needs.
 
-## 13. Thiết kế validator và kết quả kiểm chứng
+## 13. Designing validators and validation results
 
-Một validator nên có đầu vào rõ ràng và tạo ra kết quả có cấu trúc. Thay vì trả về một boolean duy nhất, hệ thống thường cần danh sách diagnostics để giải thích tất cả vấn đề có thể phát hiện.
+A validator should take clear inputs and produce structured results. Rather than returning a single boolean, systems usually need a list of diagnostics explaining every detected issue.
 
-Ví dụ Java giản lược:
+Simplified Java example:
 
 ```java
 record Diagnostic(
@@ -374,7 +374,7 @@ interface ModelValidator<T> {
 }
 ```
 
-Một validator có thể kiểm tra số bản sao:
+A validator checking replica counts:
 
 ```java
 final class ReplicaValidator implements ModelValidator<Service> {
@@ -395,174 +395,174 @@ final class ReplicaValidator implements ModelValidator<Service> {
 }
 ```
 
-Các kiểu `Service`, `ValidationContext` và `SourceSpan` là mô hình minh họa. Trong hệ thống thực tế, validator nên tránh sửa mô hình trong lúc kiểm tra; đầu ra nên mô tả vấn đề thay vì âm thầm thay đổi dữ liệu.
+`Service`, `ValidationContext`, and `SourceSpan` are illustrative types. In practice, validators should avoid mutating the model during validation; outputs should describe issues rather than silently altering data.
 
-### 13.1. Boolean hay danh sách diagnostics?
+### 13.1. Boolean or diagnostic list?
 
-Một hàm `isValid(model)` có thể hữu ích khi caller chỉ cần quyết định có cho phép bước tiếp theo hay không. Nhưng trong công cụ dành cho người viết DSL, chỉ trả `false` không đủ để sửa lỗi. Một kết quả phong phú hơn có thể gồm:
+An `isValid(model)` helper is useful when callers only need a gate decision. Yet in tooling for DSL authors, returning `false` alone gives no guidance on how to fix errors. Richer results can include:
 
-- Trạng thái hợp lệ tổng thể.
-- Danh sách lỗi, cảnh báo và thông tin.
-- Vị trí nguồn và đối tượng mô hình liên quan.
-- Mã quy tắc đã vi phạm.
-- Giá trị mong đợi hoặc gợi ý khắc phục.
+- Overall validity status.
+- Lists of errors, warnings, and info notes.
+- Source locations and related model objects.
+- Violated rule codes.
+- Expected values or fix suggestions.
 
-Có thể tính trạng thái hợp lệ từ diagnostics: mô hình không hợp lệ nếu có ít nhất một diagnostic mức `ERROR`. Cảnh báo không nhất thiết chặn thực thi, tùy policy của ứng dụng.
+Overall validity can be derived from diagnostics: a model is invalid if at least one `ERROR`-level diagnostic exists. Warnings do not necessarily block execution depending on application policy.
 
 ### 13.2. Validation context
 
-Một số validator cần thông tin ngoài mô hình như phiên bản DSL, profile triển khai, capability của nền tảng hoặc chính sách tổ chức. Nên truyền những dữ liệu đó qua một `ValidationContext` bất biến, thay vì đọc biến toàn cục hoặc gọi dịch vụ bên ngoài tùy tiện trong từng validator.
+Some validators require external information such as DSL version, deployment profile, platform capabilities, or organizational policies. Pass these through an immutable `ValidationContext` rather than reading global variables or calling external services arbitrarily inside validators.
 
-Context cần ghi rõ nguồn và phiên bản của dữ liệu phụ thuộc. Nếu policy thay đổi, kết quả kiểm chứng cũ có thể không còn đúng.
+The context should record the origin and version of dependent data. If policies change, cached validation outcomes may become stale.
 
-## 14. Thứ tự chạy các bước kiểm chứng
+## 14. Ordering validation steps
 
-Thứ tự kiểm chứng ảnh hưởng đến chất lượng diagnostics. Ví dụ, nếu tham chiếu chưa được phân giải mà validator vẫn cố truy cập thuộc tính của đối tượng đích, nó có thể phát sinh lỗi thứ cấp không hữu ích.
+Validation order directly impacts diagnostic quality. For instance, if a validator inspects attributes of an unresolved target reference, it risks emitting unhelpful secondary errors.
 
-Một trình tự thường dùng:
+A typical sequence:
 
-1. Xác nhận cấu trúc mô hình và các trường bắt buộc.
-2. Xác nhận kiểu dữ liệu và miền giá trị cục bộ.
-3. Phân giải và xác nhận tham chiếu.
-4. Kiểm tra uniqueness và cardinality trên phạm vi phù hợp.
-5. Kiểm tra quan hệ liên đối tượng và đồ thị.
-6. Kiểm tra bất biến toàn mô hình.
-7. Chạy kiểm tra phụ thuộc môi trường nếu có context.
-8. Tổng hợp diagnostics và quyết định có thể tiếp tục hay không.
+1. Validate model structure and required fields.
+2. Validate data types and local value ranges.
+3. Resolve and validate references.
+4. Check uniqueness and cardinality within appropriate scopes.
+5. Check cross-object relationships and graphs.
+6. Check whole-model invariants.
+7. Run environment-dependent checks if context is available.
+8. Aggregate diagnostics and decide whether to proceed.
 
-Không phải mọi dự án đều cần chính xác thứ tự này. Một số hệ thống phân giải tên trước type checking; một số schema validator chạy ngay sau parsing. Điều quan trọng là các validator khai báo phụ thuộc của chúng và không tạo lỗi dây chuyền khi dữ liệu nền chưa hợp lệ.
+Not every project needs this exact sequence. Some resolve names before type checking; some run schema validation immediately after parsing. What matters is that validators declare dependencies and avoid cascading errors when underlying data is already broken.
 
-## 15. Kiểm chứng toàn phần và kiểm chứng gia tăng
+## 15. Full validation vs. incremental validation
 
-### 15.1. Kiểm chứng toàn phần
+### 15.1. Full validation
 
-Full validation duyệt toàn bộ mô hình và chạy các quy tắc cần thiết. Cách này đơn giản, phù hợp với CLI, build, lưu cấu hình hoặc mô hình có kích thước vừa phải.
+Full validation traverses the entire model and evaluates all required rules. It is straightforward and works well for CLIs, builds, configuration saves, or moderately sized models.
 
-Ưu điểm là kết quả dễ tái lập và ít phải quản lý cache phụ thuộc. Hạn chế là có thể tốn thời gian khi mô hình rất lớn hoặc người dùng chỉ thay đổi một trường nhỏ.
+Its advantages are reproducible results and minimal cache-dependency management. Its drawback is latency on huge models or tiny single-field edits.
 
-### 15.2. Kiểm chứng gia tăng
+### 15.2. Incremental validation
 
-Incremental validation chỉ chạy lại những validator bị ảnh hưởng bởi thay đổi. Ví dụ, đổi `replicas` có thể chỉ cần chạy validator của service và một số quy tắc tổng số tài nguyên; không nhất thiết kiểm tra lại đồ thị phụ thuộc nếu quan hệ không đổi.
+Incremental validation re-runs only validators impacted by an edit. For instance, changing `replicas` may require re-running service-level validators and total-resource budget checks without re-validating the dependency graph if relationships stayed unchanged.
 
-Để làm được điều đó, hệ thống cần biết:
+To achieve this, the system must track:
 
-- Validator phụ thuộc vào trường hoặc đối tượng nào.
-- Quan hệ nào bị ảnh hưởng khi một khai báo thay đổi.
-- Kết quả trước đó còn hợp lệ với revision hiện tại hay không.
-- Khi thay đổi một đối tượng, các đối tượng tham chiếu đến nó có cần kiểm tra lại không.
+- Which fields or objects each validator depends on.
+- Which relationships are affected when a declaration changes.
+- Whether prior outcomes remain valid for the current revision.
+- Whether objects referencing a modified object must be re-validated.
 
-Incremental validation cải thiện phản hồi IDE, nhưng tăng độ phức tạp của dependency tracking và cache invalidation. Nếu phụ thuộc không được khai báo đầy đủ, hệ thống có thể bỏ sót lỗi. Với DSL nhỏ, full validation thường là lựa chọn tốt để bắt đầu.
+Incremental validation improves IDE responsiveness at the cost of dependency-tracking and cache-invalidation complexity. Missing dependencies can silently skip errors. For small DSLs, starting with full validation is usually best.
 
-## 16. Kiểm chứng và sửa đổi mô hình
+## 16. Validation vs. modifying the model
 
-Validation nên có tính quan sát và dự đoán được. Một validator lý tưởng chỉ đọc mô hình và trả diagnostics. Nếu tự sửa mô hình, nó có thể làm thay đổi ý định người dùng hoặc khiến lần chạy sau có kết quả khác.
+Validation should be observable and predictable. An ideal validator only reads the model and returns diagnostics. Mutating the model inside validation can subvert user intent or cause subsequent runs to yield different results.
 
-Cần phân biệt:
+Distinguish clearly among:
 
-- **Validation:** phát hiện và báo vấn đề.
-- **Normalization:** chuyển mô hình sang dạng chuẩn tương đương về ý nghĩa, ví dụ sắp xếp thuộc tính hoặc điền giá trị mặc định.
-- **Repair:** đề xuất hoặc áp dụng thay đổi để mô hình trở nên hợp lệ.
+- **Validation:** detecting and reporting problems.
+- **Normalization:** converting the model into a semantically equivalent canonical form, such as sorting attributes or materializing defaults.
+- **Repair:** suggesting or applying edits to make an invalid model valid.
 
-Có thể cung cấp quick fix, nhưng nên thể hiện đó là một thao tác riêng có thể xem trước và chấp nhận. Ví dụ, nếu thiếu giá trị `timeout`, IDE có thể gợi ý `timeout = 30s` dựa trên default đã công bố. Người dùng cần biết giá trị được thêm vào và có thể chấp nhận hoặc từ chối.
+Quick fixes can be offered, provided they appear as separate previewable and confirmable operations. For instance, if `timeout` is missing, the IDE can suggest `timeout = 30s` from the published default. Users see what is added and choose to accept or reject it.
 
-Nếu hệ thống có normalization tự động, cần xác định nó có chạy trước hay sau validation. Một giá trị mặc định có thể làm mô hình hợp lệ sau normalization; diagnostics cần giải thích rõ giá trị đó được suy ra chứ không được viết trong nguồn.
+If automatic normalization runs, specify whether it happens before or after validation. A default may render a model valid post-normalization; diagnostics should make clear that the value was inferred rather than written in source.
 
-## 17. Chẩn đoán lỗi mô hình
+## 17. Diagnosing model errors
 
-Diagnostic hữu ích cần chỉ rõ quy tắc bị vi phạm, đối tượng liên quan và cách khắc phục có thể thực hiện.
+Helpful diagnostics identify the violated rule, affected objects, and actionable remediation.
 
-Ví dụ không đủ rõ:
+Insufficient message:
 
 ```text
 Invalid model
 ```
 
-Thông báo tốt hơn:
+Better message:
 
 ```text
 workflow.dsl:12:9: error MODEL-UNKNOWN-DEPENDENCY
 Task "publish" depends on task "package", but no task named "package" exists in workflow "release".
 ```
 
-Một diagnostic có thể chứa:
+A diagnostic may include:
 
-- Mã quy tắc ổn định.
-- Severity: error, warning hoặc info.
-- Thông điệp mô tả điều kiện bị vi phạm.
-- Source span của trường hoặc quan hệ liên quan.
-- Đối tượng mô hình hoặc ID nội bộ.
-- Vị trí khai báo khác nếu lỗi liên quan nhiều đối tượng.
-- Gợi ý sửa hoặc tài liệu quy tắc.
+- Stable rule code.
+- Severity: error, warning, or info.
+- Message describing the violated condition.
+- Source span of the relevant field or link.
+- Model object or internal ID.
+- Related locations if multiple objects participate.
+- Fix suggestions or rule documentation.
 
-Với lỗi toàn cục như chu trình phụ thuộc, không có một vị trí duy nhất. Có thể chỉ ra các cạnh hoặc task tham gia chu trình và gắn nhiều related locations. Điều này giúp người dùng lần theo quan hệ gây lỗi.
+Global errors such as dependency cycles lack a single unique location. Point to participating edges or tasks via multiple related locations so users can trace the faulty relationship.
 
-## 18. Phân biệt lỗi, cảnh báo và thông tin
+## 18. Distinguishing errors, warnings, and info
 
-Không phải mọi vi phạm quy tắc đều cần chặn thực thi. Một hệ thống có thể phân loại:
+Not every rule violation must block execution. A system can classify:
 
-- **Error:** mô hình không thể được thực thi hoặc không bảo đảm đúng nghĩa.
-- **Warning:** mô hình vẫn có thể chạy nhưng có rủi ro, cấu hình không khuyến nghị hoặc khả năng tương thích thấp.
-- **Info:** thông tin hữu ích như giá trị mặc định được áp dụng hoặc tính năng sắp bị loại bỏ.
+- **Error:** the model cannot execute or lacks semantic soundness.
+- **Warning:** the model can run, yet carries risk, non-recommended settings, or low compatibility.
+- **Info:** useful context such as applied defaults or upcoming deprecations.
 
-Ví dụ, service không có tên là error; service dùng phiên bản image cũ có thể là warning; trường `timeout` được đặt về giá trị mặc định có thể là info.
+For example, an unnamed service is an error; a service using an old image tag may be a warning; an omitted `timeout` receiving its default may be info.
 
-Severity có thể phụ thuộc policy. Một cảnh báo về image không ký số có thể trở thành error trong môi trường production. Nếu severity thay đổi theo profile, diagnostics cần ghi nhận profile đã dùng để kết quả có thể giải thích và tái lập.
+Severity can depend on policy. A warning about an unsigned image may become an error in production. If severity varies by profile, diagnostics must record the active profile so results stay explainable and reproducible.
 
-## 19. Kiểm chứng mô hình với dữ liệu và môi trường bên ngoài
+## 19. Validating models against external data and environments
 
-Một số điều kiện không thể xác nhận chỉ từ mô hình tĩnh:
+Some conditions cannot be verified from a static model alone:
 
-- Tên miền hoặc endpoint có truy cập được không.
-- Tài khoản có đủ quyền triển khai không.
-- Cơ sở dữ liệu có tồn tại schema yêu cầu không.
-- Tài nguyên còn đủ dung lượng không.
-- Secret có tồn tại trong vault không.
-- Phiên bản runtime có hỗ trợ tính năng được khai báo không.
+- Is a domain name or endpoint reachable?
+- Does the account hold deployment permissions?
+- Does the database contain the required schema?
+- Do resources have sufficient capacity?
+- Does the secret exist in the vault?
+- Does the runtime version support declared features?
 
-Có thể thực hiện preflight validation trước khi triển khai. Tuy nhiên, những kiểm tra này phụ thuộc vào môi trường và có thể thay đổi giữa thời điểm kiểm tra và thời điểm thực thi. Vì vậy, runtime vẫn cần xử lý lỗi và kiểm tra quyền tại thời điểm hành động.
+Preflight validation can run before deployment. However, environment checks depend on live state that can shift between check time and execution time. Consequently, the runtime must still handle failures and enforce permissions at execution time.
 
-Nên phân biệt rõ:
+Distinguish clearly:
 
-- **Static model validation:** chỉ dùng mô hình và schema/policy đã biết.
-- **Environment validation:** dùng thông tin môi trường được cung cấp hoặc truy vấn.
-- **Runtime enforcement:** kiểm tra điều kiện ngay tại thời điểm thực hiện hành động.
+- **Static model validation:** uses only the model and known schemas/policies.
+- **Environment validation:** uses supplied or queried environment metadata.
+- **Runtime enforcement:** checks conditions right when executing actions.
 
-Không nên để validator tĩnh gọi mạng hoặc truy vấn tài nguyên tùy tiện vì điều đó làm kết quả không xác định, chậm và khó kiểm thử.
+Never let static validators make arbitrary network calls or resource queries, as that makes validation nondeterministic, slow, and hard to test.
 
-## 20. Tính xác định và khả năng tái lập
+## 20. Determinism and reproducibility
 
-Cùng một mô hình, cùng phiên bản quy tắc và cùng validation context nên tạo cùng kết quả kiểm chứng. Nếu validator phụ thuộc vào thời gian hiện tại, thứ tự duyệt map không ổn định hoặc dữ liệu bên ngoài không được phiên bản hóa, diagnostics có thể thay đổi giữa các lần chạy.
+Identical models, rule versions, and validation contexts should produce identical validation outputs. If a validator depends on wall-clock time, unstable map iteration order, or unversioned external data, diagnostics can fluctuate across runs.
 
-Để tăng tính xác định:
+To ensure determinism:
 
-- Sắp xếp diagnostics theo source location và mã quy tắc.
-- Không phụ thuộc vào thứ tự duyệt không được bảo đảm của collection.
-- Ghi nhận phiên bản schema, DSL và policy.
-- Đưa các giá trị môi trường cần thiết vào validation context.
-- Tách kiểm tra thuần khỏi truy vấn bên ngoài.
-- Cache kết quả theo revision và toàn bộ phụ thuộc liên quan.
+- Sort diagnostics by source location and rule code.
+- Never rely on unspecified collection iteration orders.
+- Record schema, DSL, and policy versions.
+- Pass required environment values explicitly via `ValidationContext`.
+- Separate pure checks from external queries.
+- Key caches by revision and all influencing dependencies.
 
-Tính xác định rất quan trọng với build reproducible, CI và kiểm toán cấu hình. Người dùng cần có khả năng hiểu vì sao cùng một mô hình bị chấp nhận hoặc từ chối.
+Determinism is crucial for reproducible builds, CI, and configuration audits. Users must be able to see why a model was accepted or rejected.
 
-## 21. Kiểm chứng bảo mật và ranh giới tin cậy
+## 21. Security validation and trust boundaries
 
-Mô hình DSL có thể chứa tên file, URL, plugin, script, tài nguyên cloud hoặc tham chiếu secret. Không nên coi mô hình hợp lệ về cấu trúc là an toàn để thực thi.
+A DSL model may specify filenames, URLs, plugins, scripts, cloud resources, or secret references. Never assume a structurally valid model is safe to execute.
 
-Một số kiểm tra bảo mật có thể gồm:
+Security checks may include:
 
-- Chỉ cho phép loại plugin hoặc extension nằm trong allowlist.
-- Giới hạn đường dẫn file trong thư mục được phép.
-- Từ chối URL hoặc scheme không được hỗ trợ.
-- Kiểm tra quyền truy cập tài nguyên theo danh tính runtime.
-- Không đưa secret thực vào diagnostics hoặc log.
-- Giới hạn kích thước, số lượng đối tượng và độ sâu mô hình.
-- Xác nhận các tham chiếu không vượt qua ranh giới tenant hoặc project.
+- Allowing only allowlisted plugin or extension kinds.
+- Confining file paths within permitted directories.
+- Rejecting unsupported URLs or schemes.
+- Checking resource permissions against runtime identity.
+- Never logging raw secret values in diagnostics or logs.
+- Bounding model size, object counts, and nesting depth.
+- Confirming references never cross tenant or project boundaries.
 
-Các quy tắc này nên được đặt ở đúng tầng. Một số có thể kiểm tra tĩnh từ mô hình; quyền truy cập thực tế vẫn cần enforcement trong runtime. Validation không thay thế sandbox hoặc kiểm soát quyền.
+Place checks in the right layer. Some can be verified statically on the model; live access control still demands runtime enforcement. Validation does not replace sandboxing or authorization.
 
-## 22. Ví dụ tổng hợp: kiểm chứng workflow
+## 22. Comprehensive example: validating a workflow
 
-Xét DSL:
+Consider the DSL:
 
 ```text
 workflow "release" {
@@ -581,7 +581,7 @@ workflow "release" {
 }
 ```
 
-Sau parsing và name resolution, mô hình có bốn task. Các tham chiếu `compile`, `test`, `package` và `publish` có thể được phân giải nếu tên tồn tại. Tuy nhiên, validation toàn mô hình phát hiện chu trình giữa `publish` và `package`:
+After parsing and name resolution, the model contains four tasks. The references `compile`, `test`, `package`, and `publish` all resolve because those names exist. However, whole-model validation detects a cycle between `publish` and `package`:
 
 ```mermaid
 flowchart LR
@@ -591,20 +591,20 @@ flowchart LR
     D --> C
 ```
 
-Một bộ validator có thể chạy:
+A validator suite can run:
 
-1. Kiểm tra `retries` là số nguyên không âm.
-2. Kiểm tra mỗi task có tên duy nhất trong workflow.
-3. Kiểm tra mọi dependency tham chiếu đến task tồn tại.
-4. Xây đồ thị phụ thuộc.
-5. Chạy thuật toán phát hiện chu trình.
-6. Báo lỗi gắn với các task hoặc cạnh tạo chu trình.
+1. Check `retries` is a non-negative integer.
+2. Check each task has a unique name within the workflow.
+3. Check every dependency points to an existing task.
+4. Build the dependency graph.
+5. Run cycle detection.
+6. Emit errors attached to the tasks or edges forming the cycle.
 
-Mô hình không hợp lệ vì không thể xác định thứ tự thực thi thỏa mãn mọi phụ thuộc. Runtime không nên chạy workflow này cho đến khi người dùng sửa chu trình.
+The model is invalid because no execution order satisfies all dependencies. The runtime must refuse to run this workflow until the user breaks the cycle.
 
-## 23. Tổ chức nhiều validator
+## 23. Organizing multiple validators
 
-Trong DSL lớn, có thể chia validator thành các nhóm theo đối tượng hoặc loại quy tắc:
+In large DSLs, validators can be grouped by object kind or rule category:
 
 ```mermaid
 flowchart TD
@@ -619,67 +619,67 @@ flowchart TD
     F --> G[Validation result]
 ```
 
-Mỗi validator nên có trách nhiệm hẹp và khai báo dữ liệu cần thiết. Một registry có thể đăng ký validator theo loại mô hình hoặc theo phase. Diagnostic collector tổng hợp kết quả, loại bỏ trùng lặp theo quy tắc đã định và sắp xếp theo vị trí nguồn.
+Each validator should hold narrow responsibilities and declare its required inputs. A registry can register validators by model type or phase. The diagnostic collector aggregates outputs, deduplicates per defined rules, and sorts by source location.
 
-Nếu validator chạy song song, cần bảo đảm chúng không sửa mô hình dùng chung và kết quả được tổng hợp theo thứ tự ổn định. Một validator phụ thuộc vào kết quả của validator khác cần được đặt ở phase sau hoặc khai báo dependency rõ ràng.
+If validators run in parallel, ensure they never mutate shared models and collect results in deterministic order. Any validator relying on another's results must run in a later phase or declare explicit dependencies.
 
-## 24. Kiểm thử quy tắc kiểm chứng
+## 24. Testing validation rules
 
-Kiểm thử model validation cần bao gồm trường hợp hợp lệ, trường hợp vi phạm và tương tác giữa nhiều quy tắc.
+Model validation tests must cover valid cases, violations, and interactions between rules.
 
-### 24.1. Kiểm thử đơn vị
+### 24.1. Unit tests
 
-Mỗi validator nên có ví dụ mô hình thỏa mãn và vi phạm quy tắc. Ví dụ `ReplicaValidator` kiểm tra `replicas = 1`, `replicas = 100` và `replicas = 0` nếu giới hạn là từ 1 đến 100.
+Every validator should have cases satisfying and violating its rule. For example, `ReplicaValidator` tests `replicas = 1`, `replicas = 100`, and `replicas = 0` when bounds are 1 to 100.
 
-### 24.2. Kiểm thử tích hợp
+### 24.2. Integration tests
 
-Dùng tài liệu DSL hoàn chỉnh để xác nhận parser, name resolution, type checking và model validation phối hợp đúng. Kiểm tra diagnostics có vị trí nguồn chính xác và không phát lỗi dây chuyền khi tham chiếu chưa được phân giải.
+Use complete DSL documents to verify that parsing, name resolution, type checking, and model validation work together properly. Verify diagnostics carry exact source spans and avoid cascading errors when references fail to resolve.
 
-### 24.3. Kiểm thử đồ thị
+### 24.3. Graph tests
 
-Với dependency graph, kiểm tra:
+For dependency graphs, test:
 
-- Đồ thị rỗng hoặc chỉ có một đỉnh.
-- Chuỗi phụ thuộc không chu trình.
-- Nhiều task độc lập.
-- Chu trình gồm hai hoặc nhiều đỉnh.
-- Self-dependency.
-- Tham chiếu đến task không tồn tại.
+- Empty or single-vertex graphs.
+- Acyclic dependency chains.
+- Multiple independent tasks.
+- Cycles of two or more vertices.
+- Self-dependencies.
+- References to non-existent tasks.
 
-### 24.4. Kiểm thử tính chất
+### 24.4. Property-based tests
 
-Có thể sinh mô hình ngẫu nhiên trong giới hạn rồi xác nhận validator không bị treo, không thay đổi mô hình đầu vào và luôn trả kết quả có cấu trúc. Với validator đồ thị, có thể tạo DAG ngẫu nhiên và thêm cạnh tạo chu trình để kiểm tra khả năng phát hiện.
+Generate random bounded models and verify the validator never hangs, never mutates the input model, and always returns structured results. For graph validators, generate random DAGs and inject cycle-closing edges to verify detection.
 
-### 24.5. Kiểm thử tái lập
+### 24.5. Reproducibility tests
 
-Chạy cùng mô hình và cùng context nhiều lần để xác nhận diagnostics và thứ tự kết quả ổn định. Nếu kết quả phụ thuộc policy hoặc phiên bản schema, cần kiểm thử thay đổi đó được phản ánh đúng.
+Run the same model and context repeatedly to confirm identical diagnostics and stable ordering. When outcomes depend on policies or schema versions, test that changes reflect accurately.
 
-## 25. Quy trình xây dựng model validation
+## 25. Process for building model validation
 
-Có thể triển khai theo trình tự:
+Implementation can follow this sequence:
 
-1. **Xác định mô hình miền:** liệt kê đối tượng, thuộc tính, quan hệ và định danh.
-2. **Thu thập quy tắc:** phân loại quy tắc thuộc tính, liên trường, tham chiếu, đồ thị, trạng thái và môi trường.
-3. **Đặt quy tắc vào đúng tầng:** parsing, name resolution, type checking, model validation hay runtime enforcement.
-4. **Thiết kế validator nhỏ:** mỗi validator có đầu vào, phụ thuộc và kết quả rõ ràng.
-5. **Tạo ValidationContext:** truyền schema, policy, profile và phiên bản cần thiết.
-6. **Định nghĩa diagnostics:** mã lỗi, severity, thông điệp, source span và related locations.
-7. **Chọn thứ tự chạy:** bảo đảm validator không phụ thuộc dữ liệu chưa được xác nhận.
-8. **Quyết định full hay incremental:** bắt đầu với full validation nếu chưa có nhu cầu hiệu năng rõ.
-9. **Ngăn thực thi mô hình lỗi:** chỉ đưa mô hình qua cổng thực thi khi các điều kiện bắt buộc đã đạt.
-10. **Kiểm thử và theo dõi:** kiểm tra quy tắc riêng, toàn pipeline, hiệu năng và tính tái lập.
+1. **Define the domain model:** list objects, attributes, relationships, and identifiers.
+2. **Gather rules:** classify attribute, cross-field, reference, graph, state, and environment rules.
+3. **Assign rules to layers:** parsing, name resolution, type checking, model validation, or runtime enforcement.
+4. **Design small validators:** each with explicit inputs, dependencies, and outputs.
+5. **Create `ValidationContext`:** supply schemas, policies, profiles, and versions.
+6. **Define diagnostics:** error codes, severities, messages, source spans, and related locations.
+7. **Determine execution order:** ensure validators never depend on unverified data.
+8. **Choose full vs. incremental:** start with full validation unless clear latency demands dictate otherwise.
+9. **Gate execution on valid models:** allow models across the execution boundary only when mandatory checks pass.
+10. **Test and monitor:** test individual rules, full pipeline, performance, and reproducibility.
 
-## 26. Nguyên tắc thiết kế
+## 26. Design principles
 
-- **Kiểm tra đúng lớp:** grammar, kiểu, tham chiếu và bất biến miền có trách nhiệm khác nhau.
-- **Bảo vệ bất biến ở mô hình:** không phụ thuộc duy nhất vào một parser hoặc giao diện đầu vào.
-- **Tách validator:** quy tắc nhỏ, có tên và có thể kiểm thử độc lập.
-- **Không sửa dữ liệu âm thầm:** validation báo vấn đề; normalization và repair là thao tác riêng.
-- **Tổng hợp nhiều diagnostics:** giúp người dùng sửa nhiều vấn đề trong một lượt.
-- **Giữ nguồn gốc:** liên kết lỗi mô hình với vị trí DSL và đối tượng liên quan.
-- **Quản lý phụ thuộc:** chạy kiểm tra tham chiếu và toàn cục sau khi dữ liệu nền đã sẵn sàng.
-- **Phân biệt tĩnh và runtime:** điều kiện phụ thuộc môi trường hoặc quyền cần được kiểm tra đúng thời điểm.
-- **Bảo đảm tính xác định:** cùng mô hình, policy và context tạo cùng kết quả.
-- **Chỉ thực thi mô hình hợp lệ:** AST một phần hoặc mô hình còn lỗi không được xem là cấu hình đã được xác nhận.
+- **Validate at the right layer:** grammar, types, references, and domain invariants carry distinct responsibilities.
+- **Protect invariants in the model:** never rely solely on one parser or UI input path.
+- **Keep validators modular:** small, named rules testable in isolation.
+- **Never mutate silently:** validation reports issues; normalization and repair are separate actions.
+- **Aggregate diagnostics:** let users fix multiple issues in one pass.
+- **Preserve provenance:** link model errors back to DSL source spans and participating objects.
+- **Manage dependencies:** run reference and global checks after underlying data is ready.
+- **Separate static from runtime:** environment and permission conditions must run at the proper time.
+- **Ensure determinism:** identical model, policy, and context yield identical output.
+- **Execute only valid models:** partial ASTs or models with errors must never be treated as validated configurations.
 
-Kiểm chứng mô hình là bước bảo đảm một DSL không chỉ được viết đúng cú pháp mà còn mô tả một cấu trúc có ý nghĩa và tuân thủ các quy tắc của miền. Bằng cách kiểm tra thuộc tính, quan hệ, tham chiếu, đồ thị, trạng thái và policy theo từng cấp độ; tổ chức validator độc lập; giữ diagnostics gắn với nguồn; và phân biệt kiểm tra tĩnh với điều kiện runtime, hệ thống có thể phát hiện lỗi sớm và chỉ đưa mô hình hợp lệ sang bước thực thi hoặc sinh mã.
+Model validation is the step ensuring a DSL is not only syntactically well-formed, but describes a meaningful structure compliant with domain rules. By validating attributes, relationships, references, graphs, states, and policies across levels, organizing independent validators, anchoring diagnostics to source locations, and separating static checks from runtime conditions, a system catches errors early and passes only valid models downstream to execution or code generation.

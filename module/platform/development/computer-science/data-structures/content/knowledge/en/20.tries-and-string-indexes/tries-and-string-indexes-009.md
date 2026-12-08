@@ -1,41 +1,41 @@
-# Cây tìm kiếm ba nhánh cho ký tự
+# Ternary Search Tries for Characters
 
-## 1. Tìm kiếm chuỗi mà không phải lưu một mảng con trỏ rất rộng
+## 1. Searching Strings Without Storing Wide Pointer Arrays
 
-Một trie thông thường biểu diễn chuỗi theo từng ký tự. Mỗi nút có thể có một nhánh cho mỗi ký tự tiếp theo trong bảng chữ cái. Cách này hỗ trợ tìm kiếm tiền tố rất tự nhiên, nhưng nếu bảng chữ cái lớn và mỗi nút chỉ có vài nhánh thực sự được dùng, một mảng con trỏ cố định cho mọi ký tự có thể lãng phí bộ nhớ.
+A standard trie represents strings character by character. Each node can have a branch for every possible next character in the alphabet. This supports prefix search very naturally, yet if the alphabet is large and each node uses only a few branches, a fixed pointer array for every character can waste memory.
 
-**Cây tìm kiếm ba nhánh** (*Ternary Search Trie*, viết tắt **TST**) là một cách biểu diễn khác. Mỗi nút lưu một ký tự và có đúng ba liên kết có ý nghĩa:
+A **Ternary Search Trie** (**TST**) is an alternative representation. Each node stores a character and has three meaningful links:
 
-- **left:** đi tới các ký tự nhỏ hơn ký tự tại nút, ở cùng vị trí trong chuỗi.
-- **mid:** ký tự hiện tại đã khớp; đi tiếp tới ký tự kế tiếp trong chuỗi.
-- **right:** đi tới các ký tự lớn hơn ký tự tại nút, ở cùng vị trí trong chuỗi.
+- **left:** goes to characters smaller than the node's character, at the same position in the string.
+- **mid:** current character matched; advance to the next character in the string.
+- **right:** goes to characters greater than the node's character, at the same position in the string.
 
-Như vậy, TST kết hợp ý tưởng của trie và cây tìm kiếm nhị phân: left/right chọn ký tự thay thế tại cùng độ sâu, còn mid biểu diễn tiến sâu hơn theo chuỗi.
+Thus, a TST combines ideas from tries and binary search trees: `left`/`right` choose alternative characters at the same depth, while `mid` advances deeper along the string.
 
-Một nút có thể đánh dấu rằng chuỗi kết thúc tại đó. Dấu kết thúc rất quan trọng vì một chuỗi có thể đồng thời là tiền tố của chuỗi dài hơn, chẳng hạn car và cart.
+A node can mark that a string ends there. End-of-word markers are essential because one string can simultaneously be a prefix of a longer string, such as `car` and `cart`.
 
-Trong chương **Trie và chỉ mục chuỗi** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**, bài này giải thích cấu trúc ba nhánh, bất biến thứ tự ký tự, cách tìm kiếm/chèn/xóa và truy vấn tiền tố. Ta cũng xem xét cách TST tiết kiệm con trỏ so với trie có mảng nhánh rộng, các giới hạn về cân bằng và chi phí so sánh.
+In the **Tries and String Indexes** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, this lesson explains the three-branch structure, character ordering invariants, search/insert/delete operations, and prefix queries. We also examine how TST saves pointers compared to wide-branch-array tries, balancing limitations, and comparison costs.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you can:**
 
-1. Phân biệt vai trò của ba liên kết left, mid và right.
-2. Mô tả một chuỗi được biểu diễn qua đường đi trong TST.
-3. Phát biểu bất biến thứ tự tại cùng một vị trí ký tự và ý nghĩa của dấu kết thúc từ.
-4. Thực hiện tìm kiếm, chèn, kiểm tra tiền tố, liệt kê từ theo tiền tố và xóa.
-5. Phân tích ảnh hưởng của cây con trái/phải mất cân bằng tới thời gian tìm kiếm.
-6. Chọn giữa TST, trie nhiều nhánh, BST lưu toàn bộ chuỗi và bảng băm theo kiểu truy vấn.
+1. Distinguish the roles of the three links `left`, `mid`, and `right`.
+2. Describe how a string is represented along paths in a TST.
+3. State the ordering invariant at a single character position and the meaning of end-of-word markers.
+4. Perform search, insertion, prefix checks, enumerating words by prefix, and deletion.
+5. Analyze how unbalanced left/right subtrees affect lookup time.
+6. Choose among TSTs, multi-way tries, BSTs storing full strings, and hash tables based on query patterns.
 
-## 2. Ba nhánh có ba ý nghĩa khác nhau
+## 2. Three Branches Have Three Different Meanings
 
-Mỗi nút TST chứa một ký tự c. Ba liên kết của nút không phải ba ký tự kế tiếp tùy ý:
+Each TST node contains one character `c`. The node's three links are not three arbitrary next characters:
 
-| Liên kết | Điều kiện | Ý nghĩa |
+| Link | Condition | Meaning |
 | --- | --- | --- |
-| left | Ký tự cần xét nhỏ hơn c | Thử một ký tự khác tại cùng vị trí của chuỗi |
-| mid | Ký tự cần xét bằng c | Ký tự đã khớp; chuyển sang vị trí kế tiếp |
-| right | Ký tự cần xét lớn hơn c | Thử một ký tự khác tại cùng vị trí của chuỗi |
+| left | Target character is less than c | Try another character at the same position in the string |
+| mid | Target character equals c | Character matched; move to the next position |
+| right | Target character is greater than c | Try another character at the same position in the string |
 
-Ví dụ tại vị trí ký tự thứ nhất, nút lưu m:
+For example, at the first character position, a node stores `m`:
 
 ```text
                     [m]
@@ -44,29 +44,29 @@ Ví dụ tại vị trí ký tự thứ nhất, nút lưu m:
              < 'm'   =    > 'm'
               left  mid   right
 
-left/right: vẫn xét ký tự ở vị trí hiện tại
-mid:        xét ký tự tiếp theo sau khi đã khớp 'm'
+left/right: still inspecting the character at the current position
+mid:        inspect the next character after matching 'm'
 ```
 
-Nếu đang tìm chuỗi map:
+When searching for the string `map`:
 
-- Nếu ký tự cần xét là a, so sánh với m và đi left.
-- Nếu ký tự cần xét là m, ký tự đã khớp; đi mid để xét a.
-- Nếu ký tự cần xét là z, đi right để thử một ký tự lớn hơn m ở cùng vị trí.
+- If the target character is `a`, compare with `m` and go `left`.
+- If the target character is `m`, the character matched; go `mid` to inspect `a`.
+- If the target character is `z`, go `right` to try a character greater than `m` at the same position.
 
-Điểm cần nhớ: **chỉ nhánh mid làm tăng vị trí đang xét trong chuỗi**. Đi left hoặc right không tiêu thụ ký tự truy vấn.
+Key takeaway: **only the mid branch advances the position being inspected in the string**. Going `left` or `right` does not consume a query character.
 
-## 3. Cấu trúc của một nút TST
+## 3. Structure of a TST Node
 
-Một nút cơ bản có thể lưu:
+A basic node can store:
 
-- char: ký tự được nút đại diện.
-- left: gốc cây con chứa ký tự nhỏ hơn tại cùng vị trí.
-- mid: gốc cây con của phần tiếp theo khi ký tự hiện tại khớp.
-- right: gốc cây con chứa ký tự lớn hơn tại cùng vị trí.
-- is_end: cho biết một từ hoàn chỉnh kết thúc tại nút này.
+- `char`: the character represented by the node.
+- `left`: root of the subtree with smaller characters at the same position.
+- `mid`: root of the subtree for the continuation once the current character matches.
+- `right`: root of the subtree with greater characters at the same position.
+- `is_end`: indicates whether a complete word ends at this node.
 
-Sơ đồ lớp:
+Class diagram:
 
 ```text
 TSTNode
@@ -77,68 +77,68 @@ TSTNode
   right───► TSTNode
 ```
 
-TST không bắt buộc phải lưu cả chuỗi ở mọi nút. Mỗi nút chỉ giữ một ký tự; đường đi qua các nút mid ghép lại thành chuỗi.
+A TST does not need to store the full string at every node. Each node holds just one character; paths through `mid` links spell out strings.
 
-### 3.1. Dấu kết thúc từ
+### 3.1. End-of-Word Marker
 
-Xét hai chuỗi car và cart. Sau khi khớp c, a, r, nút r phải đánh dấu is_end = True để ghi nhận car là một từ. Đồng thời nút r vẫn có thể có mid trỏ tới t, tạo thành cart.
+Consider the two strings `car` and `cart`. After matching `c`, `a`, `r`, node `r` must set `is_end = True` to record `car` as a word. Simultaneously, node `r` can have `mid` pointing to `t`, forming `cart`.
 
-Nếu chỉ xem một nút lá là kết thúc từ, ta sẽ không biểu diễn đúng trường hợp một từ là tiền tố của từ khác. Dấu kết thúc phải độc lập với việc nút có con hay không.
+If only leaf nodes were treated as word endings, we could not properly represent one word being a prefix of another. The end marker must be independent of whether a node has children.
 
-### 3.2. Xử lý chuỗi rỗng
+### 3.2. Handling the Empty String
 
-Một nút ký tự không thể đại diện cho chuỗi rỗng vì chuỗi rỗng không có ký tự đầu tiên. Có nhiều quy ước:
+A character node cannot represent the empty string because the empty string has no first character. Several conventions exist:
 
-- Không cho phép chèn chuỗi rỗng.
-- Lưu một cờ riêng ở đối tượng TST để biểu diễn chuỗi rỗng.
-- Dùng một sentinel riêng nếu kiểu dữ liệu và quy tắc so sánh cho phép.
+- Disallow inserting the empty string.
+- Store a separate flag on the TST object to represent the empty string.
+- Use a dedicated sentinel if the data type and comparison rules permit.
 
-Phần cài đặt trong bài chọn cách lưu cờ empty_is_word riêng. Cách này tránh phải giả vờ rằng có một ký tự thật đại diện cho chuỗi rỗng.
+The implementation in this lesson stores a dedicated `empty_is_word` flag. This avoids pretending a real character represents the empty string.
 
-## 4. Bất biến thứ tự của TST
+## 4. Ordering Invariant of a TST
 
-TST duy trì quan hệ thứ tự kiểu BST giữa các ký tự được xét tại cùng một vị trí.
+A TST maintains a BST-style ordering relationship among characters considered at the same position.
 
-Giả sử nút hiện tại chứa ký tự c, đang xét vị trí i trong chuỗi:
+Suppose the current node holds character `c`, inspecting position `i` in the string:
 
-- Mọi ký tự tại vị trí i được biểu diễn trong cây con left đều nhỏ hơn c.
-- Mọi ký tự tại vị trí i được biểu diễn trong cây con right đều lớn hơn c.
-- Cây con mid biểu diễn phần tiếp theo của các chuỗi đã khớp c tại vị trí i.
+- Every character at position `i` represented in the `left` subtree is less than `c`.
+- Every character at position `i` represented in the `right` subtree is greater than `c`.
+- The `mid` subtree represents continuations of strings that matched `c` at position `i`.
 
-Có thể hình dung:
+Visualized:
 
 ```text
-                 ký tự tại vị trí i
+                 character at position i
                          c
                        / | \
-          ký tự < c    /  |  \   ký tự > c
-                     left mid right
-                           |
-                    ký tự tại vị trí i+1
+          char < c    /  |  \   char > c
+                    left mid right
+                          |
+                   character at position i+1
 ```
 
-Hai nhánh left và right là hai phía của phép so sánh ký tự. Nhánh mid tương ứng với việc xác nhận ký tự hiện tại và tiến tới ký tự kế tiếp.
+The `left` and `right` branches are the two sides of a character comparison. The `mid` branch corresponds to confirming the current character and advancing to the next character.
 
-### 4.1. Bất biến áp dụng đệ quy
+### 4.1. Invariant Applies Recursively
 
-Mỗi cây con left hoặc right cũng có các nhánh left, mid, right riêng và vẫn phải giữ thứ tự tại vị trí ký tự mà nó đại diện. Vì vậy, thứ tự không chỉ được kiểm tra giữa ba nút trực tiếp; mọi nút trong cây con trái phải thuộc vùng ký tự nhỏ hơn, còn mọi nút trong cây con phải thuộc vùng lớn hơn tại cùng vị trí.
+Each `left` or `right` subtree also has its own `left`, `mid`, `right` links and must maintain order at the character position it represents. Thus, ordering is not checked solely among three immediate nodes; every node in the left subtree must belong to the smaller-character region, and every node in the right subtree must belong to the larger-character region at the same position.
 
-Khi đi theo mid, vị trí ký tự tăng lên một. Các so sánh tiếp theo áp dụng cho vị trí mới.
+When following `mid`, the character position increments by one. Subsequent comparisons apply to the new position.
 
-### 4.2. Thứ tự ký tự phải nhất quán
+### 4.2. Character Ordering Must Be Consistent
 
-TST cần một phép so sánh ký tự có thứ tự nhất quán. Trong Python, phép so sánh chuỗi một ký tự dùng thứ tự mã Unicode. Ứng dụng có thể cần chuẩn hóa hoặc định nghĩa thứ tự riêng:
+A TST needs a consistent ordered character comparison. In Python, single-character string comparison uses Unicode code point order. Applications may need normalization or custom ordering:
 
-- Phân biệt chữ hoa và chữ thường hay không.
-- Có chuẩn hóa Unicode NFC/NFKC trước khi chèn và tìm hay không.
-- Có loại bỏ dấu hoặc khoảng trắng hay không.
-- Một đơn vị ký tự là code point, byte hay grapheme cluster.
+- Whether matching is case-sensitive or case-insensitive.
+- Whether Unicode NFC/NFKC normalization is applied before insert and search.
+- Whether diacritics or whitespace are stripped.
+- Whether one character unit is a code point, byte, or grapheme cluster.
 
-Nếu dữ liệu được chèn theo một quy tắc chuẩn hóa nhưng truy vấn dùng quy tắc khác, TST có thể không tìm thấy từ dù người dùng xem chúng là tương đương.
+If data is inserted under one normalization rule while queries use another, the TST may fail to find words even when users consider them equivalent.
 
-## 5. Một ví dụ TST nhỏ
+## 5. A Small TST Example
 
-Ta chèn các từ cat, car và dog. Một hình minh họa có thể là:
+Suppose we insert `cat`, `car`, and `dog`. One illustration might be:
 
 ```text
                  [c]
@@ -153,10 +153,10 @@ Ta chèn các từ cat, car và dog. Một hình minh họa có thể là:
                     |
                    [g]*
 
-Từ bắt đầu bằng c được biểu diễn qua nhánh mid của c.
-Từ dog bắt đầu bằng d ở nhánh right của c.
+Words starting with c are represented via c's mid branch.
+The word dog starts with d in c's right branch.
 
-Một phần cây cho nhóm c:
+Subtree for the c group:
 
                  [c]
                   |
@@ -172,127 +172,127 @@ Một phần cây cho nhóm c:
                   |
                  [r]*
 
-* là is_end = True
+* means is_end = True
 ```
 
-Hình trên chỉ minh họa ý nghĩa đường mid và dấu kết thúc; vị trí cụ thể của r so với t phụ thuộc thứ tự ký tự và thứ tự chèn. Với một TST đúng, r và t là hai lựa chọn ký tự ở cùng vị trí thứ ba, nên chúng phải nằm trong quan hệ BST trái/phải, không nối r bằng mid của t.
+The diagram above illustrates the `mid` path and end marker; the exact placement of `r` relative to `t` depends on character order and insertion order. In a proper TST, `r` and `t` are two character choices at the same third position, so they sit in a left/right BST relationship rather than connecting `r` via `t`'s `mid`.
 
-Một dạng biểu diễn chính xác hơn cho nhóm ca:
+A more accurate representation for the `ca` group:
 
 ```text
                    [t]*
                   /
                 [r]*
 
-Tại vị trí thứ ba:
-  'r' < 't', vì vậy r nằm trong cây con left của t.
+At the third position:
+  'r' < 't', so r sits in t's left subtree.
 
-Đường mid trước đó:
-  c → a → (cây lựa chọn ký tự thứ ba)
+Preceding mid path:
+  c → a → (third-character choice tree)
 ```
 
-## 6. Tìm kiếm một chuỗi
+## 6. Searching for a String
 
-Để tìm từ word, bắt đầu ở gốc với chỉ số ký tự i = 0:
+To search for word `word`, start at the root with character index `i = 0`:
 
-1. So sánh word[i] với ký tự tại nút.
-2. Nếu nhỏ hơn, đi left, giữ nguyên i.
-3. Nếu lớn hơn, đi right, giữ nguyên i.
-4. Nếu bằng và chưa phải ký tự cuối, đi mid và tăng i.
-5. Nếu bằng ký tự cuối, trả về is_end của nút.
+1. Compare `word[i]` with the node's character.
+2. If smaller, go `left`, keeping `i` unchanged.
+3. If greater, go `right`, keeping `i` unchanged.
+4. If equal and not the last character, go `mid` and increment `i`.
+5. If equal to the last character, return the node's `is_end`.
 
-Giả mã:
+Pseudocode:
 
 ```text
 SEARCH(word):
-    nếu word rỗng:
-        trả trạng thái chuỗi rỗng
+    if word is empty:
+        return empty string status
 
     node = root
     i = 0
 
-    trong khi node khác null:
-        nếu word[i] < node.char:
+    while node is not null:
+        if word[i] < node.char:
             node = node.left
-        ngược lại nếu word[i] > node.char:
+        else if word[i] > node.char:
             node = node.right
-        ngược lại nếu i là ký tự cuối:
-            trả node.is_end
-        ngược lại:
+        else if i is last character:
+            return node.is_end
+        else:
             i = i + 1
             node = node.mid
 
-    trả false
+    return false
 ```
 
-Khi tìm thấy nút chứa ký tự cuối, vẫn phải kiểm tra is_end. Việc đường đi tồn tại chỉ chứng minh chuỗi là một tiền tố được biểu diễn, chưa chắc chuỗi đó đã được chèn như một từ hoàn chỉnh.
+Upon finding the node containing the final character, `is_end` must still be checked. An existing path only proves the string is a represented prefix, not necessarily that it was inserted as a complete word.
 
-### 6.1. Phân biệt tìm từ và tìm tiền tố
+### 6.1. Distinguishing Word Search from Prefix Search
 
-Với từ car và cart:
+With words `car` and `cart`:
 
-- search("car") phải trả về True nếu car đã được chèn, nhờ is_end tại nút r.
-- search("ca") có thể trả về False nếu ca chưa được chèn như một từ.
-- starts_with("ca") vẫn trả về True vì có đường biểu diễn tiền tố ca.
+- `search("car")` must return `True` if `car` was inserted, thanks to `is_end` at node `r`.
+- `search("ca")` can return `False` if `ca` was not inserted as a word.
+- `starts_with("ca")` still returns `True` because a path representing prefix `ca` exists.
 
-Hai truy vấn có mục đích khác nhau và cần API riêng.
+The two queries serve different purposes and require separate APIs.
 
-## 7. Chèn một chuỗi
+## 7. Inserting a String
 
-Chèn chuỗi đi theo cùng quy tắc so sánh như tìm kiếm:
+Inserting a string follows the same comparison rules as search:
 
-- Nếu ký tự truy vấn nhỏ hơn ký tự nút, chèn vào left.
-- Nếu lớn hơn, chèn vào right.
-- Nếu bằng và còn ký tự tiếp theo, đi mid.
-- Nếu bằng ký tự cuối, đánh dấu is_end = True.
+- If the query character is smaller than the node's character, insert into `left`.
+- If greater, insert into `right`.
+- If equal and more characters remain, go `mid`.
+- If equal at the last character, set `is_end = True`.
 
-Nếu chưa có nút tại vị trí cần đi, tạo nút mới chứa ký tự đang xét.
+If no node exists at the destination, create a new node holding the current character.
 
-### 7.1. Mã giả đệ quy
+### 7.1. Recursive Pseudocode
 
 ```text
 INSERT(node, word, i):
-    nếu node là null:
-        node = nút mới chứa word[i]
+    if node is null:
+        node = new node containing word[i]
 
-    nếu word[i] < node.char:
+    if word[i] < node.char:
         node.left = INSERT(node.left, word, i)
-    ngược lại nếu word[i] > node.char:
+    else if word[i] > node.char:
         node.right = INSERT(node.right, word, i)
-    ngược lại nếu i là ký tự cuối:
+    else if i is last character:
         node.is_end = true
-    ngược lại:
+    else:
         node.mid = INSERT(node.mid, word, i+1)
 
-    trả node
+    return node
 ```
 
-Lưu ý chỉ tăng i khi đi mid. Nếu tăng chỉ số khi đi left hoặc right, thuật toán sẽ bỏ qua ký tự đang cần so sánh và đặt chuỗi sai vị trí.
+Note that `i` only increments when following `mid`. Incrementing the index when going `left` or `right` would skip the character being compared and misplace the string.
 
-### 7.2. Chèn trùng
+### 7.2. Duplicate Insertion
 
-Nếu một từ đã tồn tại, chèn lại thường không tạo thêm nút và không làm tăng số từ. Nó chỉ giữ is_end = True. Nếu ứng dụng cần đếm tần suất, có thể lưu thêm count hoặc payload tại nút kết thúc.
+If a word already exists, re-inserting it normally creates no new nodes and does not increment word count. It simply keeps `is_end = True`. If the application needs frequency counts, store an extra `count` or payload at the terminal node.
 
-## 8. Ví dụ chèn và tìm kiếm
+## 8. Insertion and Search Example
 
-Giả sử chèn theo thứ tự car, cap, cat, dog:
+Suppose we insert `car`, `cap`, `cat`, `dog` in that order:
 
-1. car tạo đường ký tự c → a → r, đánh dấu r kết thúc từ.
-2. cap dùng chung c → a; ký tự thứ ba p nhỏ hơn r nên được đặt ở cây con left của r.
-3. cat dùng chung c → a; ký tự thứ ba t lớn hơn r nên được đặt ở cây con right của r.
-4. dog bắt đầu bằng d, được so sánh với c tại cùng vị trí và đi sang nhánh right.
+1. `car` creates the character path `c → a → r`, marking `r` as word-ending.
+2. `cap` reuses `c → a`; the third character `p` is less than `r`, so it goes into `r`'s `left` subtree.
+3. `cat` reuses `c → a`; the third character `t` is greater than `r`, so it goes into `r`'s `right` subtree.
+4. `dog` starts with `d`, is compared against `c` at the same position, and goes to the `right` branch.
 
-Vì p < r < t, các ký tự p, r, t ở vị trí thứ ba phải được sắp theo bất biến BST:
+Since `p < r < t`, characters `p`, `r`, `t` at the third position are arranged by the BST invariant:
 
 ```text
                [r]
               /   \
             [p]*  [t]*
 
-Tất cả đều được truy cập sau khi đã khớp tiền tố "ca".
+All are reached after matching the prefix "ca".
 ```
 
-Sau khi chèn, tìm car đi theo:
+After insertion, searching for `car` follows:
 
 ```text
 c == c → mid
@@ -300,121 +300,121 @@ a == a → mid
 r == r → is_end = True
 ```
 
-Tìm can đi tới vị trí ký tự thứ ba nhưng không có nút n, nên trả về False.
+Searching for `can` reaches the third character position without finding node `n`, so it returns `False`.
 
-## 9. Kiểm tra tiền tố và liệt kê từ
+## 9. Prefix Checks and Word Enumeration
 
-TST hỗ trợ truy vấn tiền tố vì các ký tự của một tiền tố được biểu diễn trên một đường mid, xen giữa các lựa chọn left/right ở từng vị trí.
+TSTs support prefix queries because characters of a prefix lie along a `mid` path interspersed with `left`/`right` choices at each position.
 
-### 9.1. Kiểm tra tiền tố tồn tại
+### 9.1. Checking Prefix Existence
 
-starts_with(prefix) tìm nút khớp với ký tự cuối của tiền tố. Sau đó cần xác nhận nút đó đại diện cho ít nhất một từ hoàn chỉnh: hoặc chính nút có is_end, hoặc cây con mid của nó chứa một nút kết thúc từ.
+`starts_with(prefix)` locates the node matching the last character of the prefix. Then it must verify that the node represents at least one complete word: either the node itself has `is_end`, or its `mid` subtree contains a word-ending node.
 
-Chi tiết này quan trọng sau thao tác xóa. Một nút ký tự có thể còn được giữ lại làm nút định tuyến cho các lựa chọn left/right cùng vị trí, dù từ từng đi qua chính ký tự đó đã bị xóa. Chỉ kiểm tra node khác null có thể trả lời nhầm True. Cài đặt bên dưới dùng phép duyệt _has_word để xác nhận có từ thực sự ở dưới nhánh mid.
+This detail matters after deletion. A character node may be retained as a routing node for `left`/`right` alternatives at the same position even after the word passing through that character was deleted. Checking only `node is not None` could falsely return `True`. The implementation below uses `_has_word` to confirm an actual word exists under the `mid` branch.
 
-### 9.2. Liệt kê tất cả từ có tiền tố
+### 9.2. Enumerating All Words with a Prefix
 
-Sau khi tìm nút của ký tự cuối trong tiền tố:
+After locating the node of the prefix's last character:
 
-1. Nếu nút có is_end, thêm chính tiền tố vào kết quả.
-2. Duyệt cây con mid để tìm các phần tiếp theo.
-3. Trong mỗi nút ở phần tiếp theo, duyệt left, nút hiện tại, mid, rồi right để giữ thứ tự từ điển theo thứ tự ký tự đã chọn.
+1. If the node has `is_end`, add the prefix itself to the results.
+2. Traverse the `mid` subtree to find continuations.
+3. At each node in the continuation, visit `left`, current node, `mid`, then `right` to preserve lexicographical order under the chosen character order.
 
-Thứ tự duyệt:
+Traversal order:
 
 ```text
 COLLECT(node, prefix):
-    nếu node là null:
-        trả về
+    if node is null:
+        return
 
     COLLECT(node.left, prefix)
 
     current = prefix + node.char
-    nếu node.is_end:
-        xuất current
+    if node.is_end:
+        emit current
 
     COLLECT(node.mid, current)
     COLLECT(node.right, prefix)
 ```
 
-Với left và right, tiền tố chưa tăng vì chúng là lựa chọn ký tự khác ở cùng vị trí. Với mid, tiền tố tăng thêm ký tự hiện tại.
+For `left` and `right`, the prefix does not grow because they are alternative characters at the same position. For `mid`, the prefix grows by the current character.
 
-### 9.3. Vì sao không duyệt left/right của nút tiền tố cuối?
+### 9.3. Why Not Traverse left/right of the Final Prefix Node?
 
-Khi đã tìm thấy chính xác ký tự cuối của tiền tố, cây con left và right tại nút đó chứa các ký tự thay thế ở cùng vị trí. Chúng không khớp tiền tố đã yêu cầu.
+Once the exact final character of the prefix is found, the `left` and `right` subtrees at that node hold alternative characters at that same position. They do not match the requested prefix.
 
-Ví dụ tiền tố ca đã khớp tới nút a. Các lựa chọn ký tự khác trong cây con left/right của a không bắt đầu bằng ca; chỉ mid của a mới chứa phần tiếp theo sau ca.
+For example, prefix `ca` has matched up to node `a`. Other character options in `a`'s `left`/`right` subtrees do not start with `ca`; only `a`'s `mid` holds continuations after `ca`.
 
-## 10. Xóa một từ
+## 10. Deleting a Word
 
-Xóa từ trong TST không thể xóa ngay toàn bộ nút cuối, vì nút đó có thể:
+Deleting a word in a TST cannot immediately remove its final node, because that node may:
 
-- Là tiền tố của từ dài hơn.
-- Có cây con mid chứa phần tiếp theo.
-- Có cây con left hoặc right chứa các từ khác tại cùng vị trí ký tự.
+- Be a prefix of a longer word.
+- Have a `mid` subtree containing continuations.
+- Have `left` or `right` subtrees containing other words at the same character position.
 
-Quy trình an toàn:
+Safe procedure:
 
-1. Tìm đường biểu diễn từ cần xóa.
-2. Nếu nút cuối không có is_end, từ không tồn tại.
-3. Đặt is_end = False.
-4. Khi quay lui, chỉ xóa một nút nếu nó không còn là kết thúc từ và cả ba liên kết đều rỗng.
+1. Find the path representing the word to delete.
+2. If the final node lacks `is_end`, the word does not exist.
+3. Set `is_end = False`.
+4. While backtracking, remove a node only if it no longer ends a word and all three links are empty.
 
-### 10.1. Mã giả
+### 10.1. Pseudocode
 
 ```text
 DELETE(node, word, i):
-    nếu node là null:
-        trả null, false
+    if node is null:
+        return null, false
 
-    nếu word[i] < node.char:
+    if word[i] < node.char:
         node.left, removed = DELETE(node.left, word, i)
-    ngược lại nếu word[i] > node.char:
+    else if word[i] > node.char:
         node.right, removed = DELETE(node.right, word, i)
-    ngược lại nếu i là ký tự cuối:
-        nếu node.is_end là false:
-            trả node, false
+    else if i is last character:
+        if node.is_end is false:
+            return node, false
         node.is_end = false
         removed = true
-    ngược lại:
+    else:
         node.mid, removed = DELETE(node.mid, word, i+1)
 
-    nếu không node.is_end và cả left, mid, right đều null:
-        trả null, removed
+    if not node.is_end and left, mid, right are all null:
+        return null, removed
 
-    trả node, removed
+    return node, removed
 ```
 
-Chỉ nút không còn ý nghĩa mới được thu hồi. Thuật toán giữ nguyên các đường cần thiết cho những từ khác.
+Only nodes with no remaining purpose are reclaimed. The algorithm preserves paths needed by other words.
 
-### 10.2. Ví dụ xóa từ là tiền tố
+### 10.2. Example Deleting a Prefix Word
 
-TST đang lưu car và cart. Xóa car:
+The TST stores `car` and `cart`. Delete `car`:
 
-- Bỏ dấu kết thúc ở nút r.
-- Giữ nút r vì mid vẫn dẫn tới t.
-- cart vẫn tìm được.
+- Clear the end marker at node `r`.
+- Keep node `r` because `mid` still leads to `t`.
+- `cart` can still be found.
 
-Ở tình huống ngược lại, nếu xóa cart trong khi car vẫn còn:
+In the reverse case, deleting `cart` while `car` remains:
 
-- Bỏ dấu kết thúc tại t.
-- Nếu t không có con nào, có thể xóa nút t.
-- Giữ nút r vì is_end của r vẫn là True cho từ car.
+- Clear the end marker at `t`.
+- If `t` has no children, node `t` can be deleted.
+- Keep node `r` because `r`'s `is_end` is still `True` for `car`.
 
-Nếu xóa cả hai từ, các nút không còn phục vụ từ nào có thể được thu hồi khi quay lui.
+If both words are deleted, nodes no longer serving any word can be reclaimed while backtracking.
 
-## 11. Cài đặt TST bằng Python
+## 11. Python TST Implementation
 
-Phần cài đặt sau hỗ trợ:
+The following implementation supports:
 
-- Chèn từ và từ chối tăng kích thước khi chèn trùng.
-- Tìm một từ hoàn chỉnh.
-- Kiểm tra tiền tố.
-- Liệt kê từ theo tiền tố.
-- Xóa một từ và thu hồi nút không còn cần thiết.
-- Đếm số từ, bao gồm tùy chọn hỗ trợ chuỗi rỗng.
+- Inserting words and rejecting size increases on duplicates.
+- Searching for a complete word.
+- Prefix checking.
+- Enumerating words by prefix.
+- Deleting a word and reclaiming unneeded nodes.
+- Counting words, including optional support for the empty string.
 
-Mỗi nút lưu một ký tự, ba liên kết và cờ kết thúc. Python so sánh ký tự theo thứ tự Unicode mặc định.
+Each node stores one character, three links, and an end flag. Python compares characters using default Unicode order.
 
 ```python
 class TSTNode:
@@ -529,14 +529,14 @@ class TernarySearchTrie:
         if node is None:
             return
 
-        # left/right thay ký tự ở cùng vị trí, nên prefix không đổi.
+        # left/right replace the character at the same position, so prefix stays unchanged.
         self._collect(node.left, prefix, output)
 
         extended = prefix + node.char
         if node.is_end:
             output.append(extended)
 
-        # mid mới chuyển sang ký tự tiếp theo.
+        # Only mid advances to the next character.
         self._collect(node.mid, extended, output)
         self._collect(node.right, prefix, output)
 
@@ -558,7 +558,7 @@ class TernarySearchTrie:
         if node.is_end:
             output.append(prefix)
 
-        # Chỉ đi mid: left/right là ký tự khác ở vị trí cuối prefix.
+        # Follow mid only: left/right are other characters at the prefix's final position.
         self._collect(node.mid, prefix, output)
         return output
 
@@ -624,259 +624,259 @@ assert words.delete("cart")
 assert not words.starts_with("car")
 ```
 
-Lưu ý: hàm keys_with_prefix trả danh sách theo thứ tự ký tự mà Python sử dụng. Nếu ứng dụng cần thứ tự từ điển theo locale, cần cung cấp quy tắc chuẩn hóa/sắp xếp phù hợp thay vì giả định thứ tự Unicode mặc định tương đương mọi ngôn ngữ.
+Note: `keys_with_prefix` returns a list in Python's character order. If the application requires locale-specific lexicographical order, provide appropriate normalization/sorting rules rather than assuming default Unicode order matches every language.
 
-Cài đặt minh họa dùng đệ quy cho chèn, xóa và duyệt. Với chuỗi rất dài hoặc cây ký tự ngang bị lệch sâu, độ sâu lời gọi có thể chạm giới hạn đệ quy của Python. Hệ thống thực tế có thể dùng phiên bản lặp, giới hạn độ dài khóa hoặc cơ chế cân bằng phù hợp.
+This illustrative implementation uses recursion for insertion, deletion, and traversal. With very long strings or deeply skewed lateral character trees, call depth can hit Python's recursion limit. Production systems can use iterative versions, key-length bounds, or suitable balancing mechanisms.
 
-## 12. Kiểm tra bất biến bằng ví dụ
+## 12. Checking Invariants by Example
 
-Sau khi chèn car, cart, cat, cap và dog, ta có thể kiểm tra:
+After inserting `car`, `cart`, `cat`, `cap`, and `dog`, we can verify:
 
-| Truy vấn | Kết quả mong đợi | Lý do |
+| Query | Expected Result | Reason |
 | --- | --- | --- |
-| contains("car") | True | Nút r đánh dấu kết thúc từ |
-| contains("cart") | True | Đường mid sau r tới t và t kết thúc từ |
-| contains("ca") | False | Có tiền tố nhưng không có dấu kết thúc từ |
-| starts_with("ca") | True | Đường biểu diễn tiền tố tồn tại |
-| starts_with("cz") | False | Không có đường khớp đầy đủ tiền tố |
-| keys_with_prefix("ca") | ["cap", "car", "cart", "cat"] | Liệt kê các từ có chung tiền tố |
-| delete("car") | True | Bỏ dấu kết thúc ở r, giữ nhánh tới t |
+| `contains("car")` | True | Node `r` marks word end |
+| `contains("cart")` | True | `mid` path after `r` reaches `t` and `t` ends a word |
+| `contains("ca")` | False | Prefix exists without word-end marker |
+| `starts_with("ca")` | True | Prefix path exists |
+| `starts_with("cz")` | False | No path matching the full prefix |
+| `keys_with_prefix("ca")` | `["cap", "car", "cart", "cat"]` | Lists words sharing the prefix |
+| `delete("car")` | True | Clears end marker at `r`, keeps branch to `t` |
 
-Một TST đúng phải giữ:
+A valid TST must maintain:
 
-- Thứ tự BST của ký tự trong left và right.
-- Chuyển vị trí chuỗi chỉ qua mid.
-- Dấu is_end chỉ đánh dấu từ thực sự được chèn.
-- Xóa một từ không làm mất các từ có chung tiền tố.
-- Chèn lặp không làm tăng số từ.
+- BST ordering of characters in `left` and `right`.
+- Advancing string position only via `mid`.
+- `is_end` marking only actually inserted words.
+- Deleting one word without losing words sharing a prefix.
+- Duplicate insertion not incrementing word count.
 
-## 13. Độ phức tạp: cần xét cả độ dài từ và cân bằng cây ký tự
+## 13. Complexity: Consider Both Word Length and Character Tree Balance
 
-Gọi:
+Let:
 
-- L: độ dài chuỗi đang tìm/chèn/xóa.
-- σ: kích thước bảng chữ cái hoặc số ký tự có thể xuất hiện.
-- N: tổng số nút ký tự trong TST.
-- K: số từ được lưu.
+- `L`: length of the string being searched/inserted/deleted.
+- `σ`: alphabet size or number of possible characters.
+- `N`: total number of character nodes in the TST.
+- `K`: number of stored words.
 
-TST có hai kiểu chuyển động:
+A TST has two kinds of movement:
 
-- Đi mid để tiến sang vị trí ký tự tiếp theo.
-- Đi left/right để tìm đúng ký tự tại vị trí hiện tại.
+- Moving `mid` to advance to the next character position.
+- Moving `left`/`right` to find the right character at the current position.
 
-Vì vậy, chi phí không chỉ phụ thuộc số ký tự L, mà còn phụ thuộc hình dạng các cây tìm ký tự ngang ở mỗi độ sâu.
+Therefore, cost depends not only on character count `L`, but also on the shape of the lateral character search trees at each depth.
 
-### 13.1. Khi các cây ký tự ngang cân bằng
+### 13.1. When Lateral Character Trees Are Balanced
 
-Nếu cây BST tạo bởi left/right ở mỗi vị trí được giữ cân bằng, tại mỗi vị trí ta cần khoảng O(log σ) phép so sánh để chọn ký tự. Với L ký tự:
+If the BST formed by `left`/`right` at each position is kept balanced, each position needs roughly `O(log σ)` comparisons to select a character. Across `L` characters:
 
 \[
 T_{search}=O(L\log\sigma).
 \]
 
-Nếu bảng chữ cái có kích thước cố định, log σ là hằng số, nên thường viết gọn là O(L).
+If the alphabet has fixed size, `log σ` is constant, so this is often shortened to `O(L)`.
 
-Trong nhiều mô tả thực hành, TST được xem là tìm kiếm theo độ dài khóa khi các nhánh ký tự không bị lệch đáng kể. Điều kiện cân bằng này cần được nói rõ.
+In many practical descriptions, TST lookup is regarded as proportional to key length when character branches are not heavily skewed. This balancing assumption should be stated explicitly.
 
-### 13.2. Khi cây ký tự ngang mất cân bằng
+### 13.2. When Lateral Character Trees Are Unbalanced
 
-TST cơ bản không tự cân bằng các cây left/right. Thứ tự chèn có thể tạo một cây BST ký tự dạng chuỗi ở cùng một vị trí. Khi đó việc tìm một ký tự có thể phải đi qua nhiều nút ngang trước khi chuyển mid.
+A basic TST does not self-balance its `left`/`right` trees. Insertion order can produce a skewed chain-like character BST at a single position. Finding a character can then traverse many lateral nodes before moving `mid`.
 
-Trong trường hợp xấu, một truy vấn có thể thăm O(N) nút ký tự. Do đó không nên khẳng định TST cơ bản luôn có worst-case O(L).
+In the worst case, a query can visit `O(N)` character nodes. Hence one should not claim that a basic TST always has `O(L)` worst-case time.
 
-### 13.3. Chèn và xóa
+### 13.3. Insertion and Deletion
 
-Chèn và xóa đi theo đường tìm kiếm để xác định vị trí ký tự, rồi thay đổi một cờ hoặc thêm/thu hồi một số nút. Vì thế chi phí định vị có cùng dạng với tìm kiếm:
+Insertion and deletion follow the search path to locate character positions, then flip a flag or add/reclaim nodes. Thus location cost has the same form as search:
 
-- O(L log σ) nếu các cây ký tự ngang cân bằng.
-- Xóa có thể tới O(N) trong trường hợp xấu nếu cây ngang mất cân bằng.
-- Chèn có thể tới O(N+L) trong trường hợp xấu: có thể phải đi qua O(N) nút hiện có trước khi tạo tối đa L nút mới.
+- `O(L log σ)` if lateral character trees are balanced.
+- Deletion can reach `O(N)` worst-case if lateral trees are unbalanced.
+- Insertion can reach `O(N+L)` worst-case: it may traverse `O(N)` existing nodes before creating up to `L` new nodes.
 
-Xóa còn cần quay lui trên đường đã đi để thu hồi nút không còn con và không còn đánh dấu kết thúc từ. Số nút cần kiểm tra khi quay lui không vượt quá đường đi đã tìm.
+Deletion also backtracks along the visited path to reclaim nodes with no remaining children and no word-end marker. The number of nodes checked while backtracking never exceeds the searched path.
 
-### 13.4. Chi phí kiểm tra tiền tố sau xóa
+### 13.4. Prefix Check Cost After Deletion
 
-Trong cài đặt đơn giản ở bài này, starts_with trước tiên định vị nút cuối tiền tố, rồi kiểm tra xem chính nút đó hoặc cây con mid còn chứa từ hoàn chỉnh hay không. Vì thuật toán xóa giữ lại một số nút left/right làm nút định tuyến cho các ký tự khác, phép kiểm tra _has_word có thể phải duyệt một phần cây con. Chi phí bổ sung là O(V_p) trong trường hợp xấu.
+In the simple implementation here, `starts_with` first locates the final node of the prefix, then checks whether that node or its `mid` subtree still contains a complete word. Because deletion retains some `left`/`right` nodes as routing nodes for other characters, `_has_word` may have to traverse part of a subtree. Additional cost is `O(V_p)` in the worst case.
 
-Nếu cần starts_with nhanh với số lượng truy vấn lớn, có thể lưu thêm số từ kết thúc trong mỗi cây con hoặc metadata số từ dưới mỗi nút. Khi chèn/xóa phải cập nhật metadata này chính xác; đổi lại, kiểm tra còn từ dưới một nhánh có thể thực hiện trong O(1) sau khi định vị.
+If fast `starts_with` under heavy query load is required, store the count of ending words in each subtree or word-count metadata under each node. Update this metadata accurately on insert/delete; in return, checking whether words remain under a branch can run in `O(1)` after locating the node.
 
-### 13.5. Liệt kê tiền tố
+### 13.5. Prefix Enumeration
 
-Gọi P là độ dài tiền tố, V_p là số nút được duyệt trong vùng các từ có tiền tố đó, và C_out là tổng số ký tự phải tạo trong kết quả. Chi phí liệt kê có dạng:
+Let `P` be prefix length, `V_p` be the number of nodes visited in the region of words sharing that prefix, and `C_out` be total characters constructed in the output. Enumeration cost takes the form:
 
 \[
 O(\text{cost\_find}(P)+V_p+C_{out}).
 \]
 
-Phần V_p là công việc duyệt cây con; C_out tính chi phí tạo các chuỗi kết quả. Nếu chỉ đếm số kết quả mà không sao chép chuỗi, chi phí đầu ra có thể được mô hình hóa khác.
+The `V_p` term is subtree traversal work; `C_out` accounts for constructing result strings. If merely counting matches without copying strings, output cost can be modeled differently.
 
-### 13.6. Bộ nhớ
+### 13.6. Space
 
-Mỗi nút có một ký tự và ba liên kết, nên bộ nhớ là O(N) nút. N không vượt quá tổng số ký tự trong tất cả từ được chèn, nhưng nhiều từ chung tiền tố sẽ dùng chung các nút trên đường tương ứng.
+Each node has one character and three links, so memory is `O(N)` nodes. `N` cannot exceed the total number of characters across all inserted words, yet words sharing prefixes share nodes along their common paths.
 
-## 14. TST so với trie nhiều nhánh
+## 14. TST vs. Multi-Way Trie
 
-| Tiêu chí | Trie R-way | TST |
+| Criterion | R-way Trie | TST |
 | --- | --- | --- |
-| Nút lưu | Các nhánh theo ký tự có thể có | Một ký tự và ba liên kết |
-| Số liên kết tối đa | Có thể bằng kích thước bảng chữ cái σ | 3 |
-| Tìm ký tự kế tiếp | Truy cập nhánh theo ký tự | So sánh rồi đi left/mid/right |
-| Bộ nhớ với bảng chữ cái lớn, thưa | Mảng con trỏ rộng có thể lãng phí | Thường tiết kiệm hơn mỗi nút |
-| Độ sâu theo chuỗi | Một tầng cho mỗi ký tự | Mid tăng độ sâu chuỗi; left/right thêm tầng so sánh |
-| Tiền tố | Hỗ trợ tự nhiên | Hỗ trợ tự nhiên |
-| Tác động của thứ tự chèn | Không tạo BST ngang | Có thể làm cây left/right lệch |
+| Node stores | Branches for possible characters | One character and three links |
+| Max links per node | Up to alphabet size σ | 3 |
+| Finding next character | Direct branch access by character | Compare then go left/mid/right |
+| Space for large, sparse alphabets | Wide pointer arrays can be wasteful | Typically more economical per node |
+| Depth along string | One level per character | `mid` adds string depth; `left`/`right` add comparison levels |
+| Prefixes | Naturally supported | Naturally supported |
+| Effect of insertion order | Does not create lateral BSTs | Can skew `left`/`right` trees |
 
-Nếu trie dùng dictionary con thay vì mảng con trỏ cố định, khoảng cách bộ nhớ giữa hai cấu trúc có thể nhỏ hơn. Lựa chọn phụ thuộc bảng chữ cái, độ thưa của nhánh, ngôn ngữ triển khai và workload.
+If a multi-way trie uses child dictionaries instead of fixed pointer arrays, the memory gap between the two structures may be smaller. Choice depends on alphabet, branch sparsity, implementation language, and workload.
 
-## 15. TST so với BST lưu toàn bộ chuỗi và hash table
+## 15. TST vs. Full-String BST and Hash Table
 
-### 15.1. BST lưu nguyên chuỗi
+### 15.1. BST Storing Full Strings
 
-Một BST có thể lưu toàn bộ chuỗi làm khóa. Tìm kiếm dùng so sánh từ điển giữa chuỗi truy vấn và khóa tại nút. Nếu cây cân bằng, số lần so sánh khóa là O(log K), nhưng mỗi lần so sánh có thể phải xem nhiều ký tự chung tiền tố.
+A BST can store full strings as keys. Search uses lexicographical comparisons between the query string and node keys. If balanced, the number of key comparisons is `O(log K)`, yet each comparison may inspect many shared prefix characters.
 
-TST chia việc so sánh theo từng ký tự và chia sẻ các tiền tố. Nó có lợi khi nhiều chuỗi có chung tiền tố và ứng dụng thường truy vấn tiền tố.
+A TST splits comparisons character by character and shares prefixes. It is advantageous when many strings share prefixes and the application frequently runs prefix queries.
 
-### 15.2. Hash table
+### 15.2. Hash Table
 
-Hash table thường phù hợp cho tra cứu chính xác theo khóa với thời gian kỳ vọng O(1), nhưng không duy trì thứ tự từ điển và không trực tiếp hỗ trợ liệt kê mọi từ bắt đầu bằng một tiền tố.
+Hash tables usually suit exact key lookup with `O(1)` expected time, yet do not preserve lexicographical order and do not directly support listing all words starting with a prefix.
 
-Nếu workload chỉ là kiểm tra một chuỗi có tồn tại hay không, hash table có thể đơn giản và hiệu quả hơn. Nếu cần autocomplete, prefix lookup hoặc duyệt chuỗi theo thứ tự, TST/trie thường phù hợp hơn.
+If the workload only checks whether a string exists, a hash table can be simpler and more efficient. If autocomplete, prefix lookup, or ordered string traversal is needed, a TST/trie is usually better suited.
 
-## 16. Cải thiện hiệu năng và các lựa chọn thiết kế
+## 16. Performance Improvements and Design Choices
 
-### 16.1. Cân bằng cây ký tự ngang
+### 16.1. Balancing Lateral Character Trees
 
-TST cơ bản dùng quan hệ BST ở left/right, nhưng không tự cân bằng. Nếu cần bảo đảm thời gian tốt hơn, có thể dùng biến thể cân bằng các cây ký tự ngang hoặc xây dựng lại cấu trúc theo dữ liệu đã sắp xếp.
+A basic TST uses BST relationships for `left`/`right` without self-balancing. If better time guarantees are needed, use a balanced variant for lateral character trees or rebuild the structure from sorted data.
 
-Việc cân bằng phải bảo toàn ngữ nghĩa:
+Balancing must preserve semantics:
 
-- left/right chỉ sắp xếp lựa chọn ký tự tại cùng vị trí.
-- mid luôn giữ phần tiếp theo sau ký tự đã khớp.
-- Mọi từ kết thúc vẫn gắn với đúng ký tự cuối.
+- `left`/`right` only organize character choices at the same position.
+- `mid` always holds the continuation after the matched character.
+- Every word ending remains attached to its exact final character.
 
-Không thể tùy tiện xoay các liên kết như một BST lưu khóa đơn giản nếu không giữ đúng vai trò của mid.
+Links cannot be rotated arbitrarily like a simple key-storing BST without preserving `mid`'s role.
 
-### 16.2. Chọn đơn vị ký tự
+### 16.2. Choosing the Character Unit
 
-Với tiếng Việt hoặc ngôn ngữ có dấu, một ký tự người dùng nhìn thấy có thể gồm nhiều code point. Python duyệt str theo code point, không theo grapheme cluster. Nếu yêu cầu tìm kiếm theo ký tự hiển thị, cần chuẩn hóa và có thể phân đoạn grapheme trước khi đưa vào TST.
+For Vietnamese or accented languages, one visible character can consist of multiple code points. Python iterates `str` by code point, not by grapheme cluster. If searching by visible characters is required, normalize and possibly segment grapheme clusters before feeding into the TST.
 
-Ví dụ hai chuỗi có thể nhìn giống nhau nhưng được mã hóa khác nhau:
+For example, two strings can look identical yet be encoded differently:
 
-- Một chữ cái có dấu được mã hóa thành một code point dựng sẵn.
-- Chữ cái và dấu kết hợp được mã hóa thành nhiều code point.
+- An accented letter encoded as a single precomposed code point.
+- A base letter plus combining diacritic encoded as multiple code points.
 
-Chuẩn hóa Unicode (chẳng hạn NFC) trước khi chèn và tìm giúp tránh một số trường hợp tương đương nhưng khác biểu diễn. Cần áp dụng cùng một quy tắc cho cả dữ liệu và truy vấn.
+Unicode normalization (such as NFC) before inserting and searching avoids certain cases that are equivalent yet encoded differently. Apply the exact same rule to both data and queries.
 
-### 16.3. Không tự ý đổi chữ hoa/thường
+### 16.3. Do Not Change Case Arbitrarily
 
-Nếu tìm kiếm không phân biệt hoa thường, hãy chuẩn hóa cả từ khi chèn và khi truy vấn, ví dụ dùng casefold() theo chính sách của ứng dụng. Nếu yêu cầu phân biệt, giữ nguyên chuỗi. Không nên chỉ chuyển chữ thường ở một phía.
+If searching is case-insensitive, normalize both words on insert and queries, e.g., using `casefold()` per application policy. If case-sensitive is required, leave strings untouched. Do not lowercase only on one side.
 
-### 16.4. Payload và tần suất
+### 16.4. Payloads and Frequencies
 
-Nút kết thúc từ có thể lưu thêm:
+Word-ending nodes can also store:
 
-- Tần suất xuất hiện.
-- Danh sách ID bản ghi.
-- Điểm xếp hạng gợi ý.
-- Payload của từ.
+- Occurrence frequencies.
+- Lists of record IDs.
+- Suggestion ranking scores.
+- Word payloads.
 
-Các trường này thuộc về từ hoàn chỉnh, vì vậy chỉ có ý nghĩa khi is_end = True. Không nên đặt payload của từ vào mọi nút tiền tố nếu ứng dụng không có nhu cầu.
+These fields belong to complete words, so they are meaningful only when `is_end = True`. Do not place word payloads on non-terminal prefix nodes unless the application explicitly needs them.
 
-## 17. Các lỗi thường gặp
+## 17. Common Mistakes
 
-### Lỗi 1 — Nhầm left/right với ký tự tiếp theo
+### Mistake 1 — Confusing left/right with the next character
 
-left và right là ký tự thay thế tại cùng vị trí; chỉ mid mới chuyển sang vị trí kế tiếp.
+`left` and `right` are alternative characters at the same position; only `mid` moves to the next position.
 
-### Lỗi 2 — Tăng chỉ số khi đi left/right
+### Mistake 2 — Incrementing the index when going left/right
 
-Nếu đi left hoặc right, ký tự truy vấn vẫn chưa được khớp. Phải giữ nguyên chỉ số chuỗi.
+When going `left` or `right`, the query character has not been matched yet. Keep the string index unchanged.
 
-### Lỗi 3 — Không có dấu kết thúc từ
+### Mistake 3 — Lacking an end-of-word marker
 
-Không thể phân biệt một từ hoàn chỉnh với tiền tố của từ dài hơn. Hãy dùng is_end hoặc sentinel rõ ràng.
+Cannot distinguish a complete word from a prefix of a longer word. Use an explicit `is_end` or sentinel.
 
-### Lỗi 4 — Xem nút không có con là từ kết thúc
+### Mistake 4 — Treating childless nodes as word endings
 
-Một nút có thể kết thúc từ dù vẫn có mid; ngược lại, một nút có thể tồn tại để dẫn tới từ dài hơn nhưng không phải từ hoàn chỉnh.
+A node can end a word while still having `mid`; conversely, a node can exist to lead to a longer word without being a complete word itself.
 
-### Lỗi 5 — Xóa nút cuối một cách mù quáng
+### Mistake 5 — Blindly deleting the final node
 
-Xóa từ ngắn có thể phá đường của từ dài hơn. Chỉ thu hồi nút khi nó không còn đánh dấu kết thúc và cả ba liên kết đều rỗng.
+Deleting a shorter word can destroy the path of a longer word. Only reclaim a node when it no longer marks a word end and all three links are empty.
 
-### Lỗi 6 — Duyệt left/right khi liệt kê tiền tố đã khớp
+### Mistake 6 — Traversing left/right when listing a matched prefix
 
-Sau khi đã tìm đúng nút ký tự cuối của tiền tố, left/right của nút đó là ký tự khác tại vị trí cuối tiền tố và không thuộc tiền tố. Chỉ thu thập chính nút và cây mid của nó.
+After finding the exact node of the prefix's last character, that node's `left`/`right` hold different characters at the prefix's last position and do not belong to the prefix. Collect only the node itself and its `mid` subtree.
 
-### Lỗi 7 — Cho rằng TST tự cân bằng
+### Mistake 7 — Assuming a TST is self-balancing
 
-TST cơ bản có thể bị lệch ở cây ký tự ngang. Thời gian tìm kiếm xấu nhất không luôn là O(L).
+A basic TST can skew in lateral character trees. Worst-case lookup time is not always `O(L)`.
 
-### Lỗi 8 — Dùng thứ tự ký tự không nhất quán
+### Mistake 8 — Using inconsistent character ordering
 
-Chuẩn hóa Unicode, phân biệt hoa thường và quy tắc so sánh phải giống nhau khi chèn, tìm, xóa và liệt kê.
+Unicode normalization, case sensitivity, and comparison rules must match across insert, search, delete, and enumeration.
 
-### Lỗi 9 — Không xử lý chuỗi rỗng
+### Mistake 9 — Failing to handle the empty string
 
-Chuỗi rỗng không có nút ký tự đầu tiên. Hãy từ chối hoặc lưu trạng thái riêng.
+The empty string has no first character node. Reject it or store a separate state.
 
-### Lỗi 10 — Không phân biệt prefix query với exact lookup
+### Mistake 10 — Failing to distinguish prefix queries from exact lookups
 
-Một tiền tố có thể tồn tại nhưng chưa phải từ hoàn chỉnh. starts_with và contains cần trả lời hai câu hỏi khác nhau.
+A prefix can exist without being a complete word. `starts_with` and `contains` must answer two distinct questions.
 
-## 18. Kiểm tra bất biến và bài tập
+## 18. Checking Invariants and Exercises
 
-Khi kiểm tra một TST, hãy xác minh:
+When verifying a TST, check:
 
-1. Mỗi nút chứa đúng một đơn vị ký tự theo quy ước của ứng dụng.
-2. Các nút trong cây left có ký tự nhỏ hơn nút hiện tại tại cùng vị trí.
-3. Các nút trong cây right có ký tự lớn hơn nút hiện tại tại cùng vị trí.
-4. Chỉ mid làm tăng vị trí ký tự.
-5. is_end đánh dấu chính xác những từ đã chèn.
-6. Xóa một từ không làm mất đường của các từ khác.
-7. Số từ đếm được khớp metadata size.
+1. Each node holds exactly one character unit per application convention.
+2. Nodes in the `left` tree have characters smaller than the current node at the same position.
+3. Nodes in the `right` tree have characters larger than the current node at the same position.
+4. Only `mid` increments the character position.
+5. `is_end` accurately marks inserted words.
+6. Deleting a word does not break paths of other words.
+7. Counted words match the `size` metadata.
 
-### Bài tập tự kiểm tra
+### Self-Check Exercises
 
-**Bài 1 — Ý nghĩa nhánh.** Đang xét ký tự thứ ba của từ. Ký tự truy vấn nhỏ hơn ký tự tại nút. Đi nhánh nào và chỉ số chuỗi có tăng không?
+**Exercise 1 — Branch meaning.** Inspecting the third character of a word. The query character is less than the node's character. Which branch is taken, and does the string index increment?
 
-**Bài 2 — Đường tìm kiếm.** Với từ map, hãy mô tả lúc nào thuật toán đi left, mid hoặc right.
+**Exercise 2 — Search path.** For the word `map`, describe when the algorithm goes `left`, `mid`, or `right`.
 
-**Bài 3 — Dấu kết thúc.** TST lưu car và cart. Nút nào đánh dấu kết thúc cho từng từ?
+**Exercise 3 — End marker.** A TST stores `car` and `cart`. Which node marks the end for each word?
 
-**Bài 4 — Prefix và exact.** Nếu car đã được chèn nhưng ca chưa được chèn, kết quả của contains("ca") và starts_with("ca") là gì?
+**Exercise 4 — Prefix and exact.** If `car` was inserted while `ca` was not, what are the results of `contains("ca")` and `starts_with("ca")`?
 
-**Bài 5 — Chèn.** Khi chèn một ký tự nhỏ hơn ký tự nút, vì sao chỉ số ký tự phải giữ nguyên?
+**Exercise 5 — Insertion.** When inserting a character smaller than the node's character, why must the character index stay unchanged?
 
-**Bài 6 — Xóa.** Khi xóa car trong khi cart vẫn tồn tại, vì sao không thể thu hồi nút r?
+**Exercise 6 — Deletion.** When deleting `car` while `cart` still exists, why can node `r` not be reclaimed?
 
-**Bài 7 — Liệt kê.** Sau khi tìm thấy nút cuối của tiền tố ca, nên duyệt liên kết nào để liệt kê phần tiếp theo? Vì sao?
+**Exercise 7 — Enumeration.** After locating the last node of prefix `ca`, which link should be traversed to list continuations? Why?
 
-**Bài 8 — Cân bằng.** Tại một vị trí chuỗi, các ký tự được chèn theo thứ tự tăng dần. Cây ký tự ngang có thể trở thành dạng nào và ảnh hưởng ra sao?
+**Exercise 8 — Balance.** At one string position, characters are inserted in ascending order. What shape can the lateral character tree take, and what is the impact?
 
-**Bài 9 — Độ phức tạp.** Nếu các cây ký tự ngang cân bằng và bảng chữ cái có kích thước σ, ước lượng chi phí tìm một từ dài L.
+**Exercise 9 — Complexity.** If lateral character trees are balanced and the alphabet has size `σ`, estimate the cost to search a word of length `L`.
 
-**Bài 10 — So sánh cấu trúc.** Khi nào hash table phù hợp hơn TST? Khi nào TST có lợi thế?
+**Exercise 10 — Structure comparison.** When is a hash table better suited than a TST? When does a TST have an advantage?
 
-**Bài 11 — Unicode.** Vì sao hai chuỗi nhìn giống nhau vẫn có thể không khớp trong TST? Nêu cách giảm vấn đề.
+**Exercise 11 — Unicode.** Why can two visually identical strings fail to match in a TST? State how to mitigate this issue.
 
-**Bài 12 — Bất biến.** Nêu ba bất biến cần giữ khi chèn hoặc xóa trong TST.
+**Exercise 12 — Invariants.** Name three invariants that must be maintained when inserting or deleting in a TST.
 
-### Gợi ý đáp án chọn lọc
+### Selected Answer Hints
 
-- **Bài 1:** Đi left; chỉ số không tăng vì ký tự hiện tại chưa khớp.
-- **Bài 2:** So sánh từng ký tự tại nút; nhỏ hơn đi trái, lớn hơn đi phải, bằng thì đi giữa và chỉ tăng chỉ số nếu còn ký tự.
-- **Bài 3:** Nút r có is_end=True cho car; nút t có is_end=True cho cart.
-- **Bài 4:** contains("ca") là False; starts_with("ca") là True.
-- **Bài 5:** left/right thử ký tự khác tại cùng vị trí, chưa xác nhận ký tự đang xét.
-- **Bài 6:** r vẫn là một phần của từ cart và có thể vẫn đánh dấu kết thúc của car trước khi xóa.
-- **Bài 7:** Duyệt nút khớp và mid; left/right của nút cuối là ký tự khác tại vị trí cuối tiền tố.
-- **Bài 8:** Có thể thành một chuỗi BST lệch, làm số so sánh ngang tăng.
-- **Bài 9:** Khoảng O(L log σ); nếu σ cố định thì có thể xem là O(L).
-- **Bài 10:** Hash table tốt cho exact lookup; TST tốt khi cần tiền tố, autocomplete và duyệt theo thứ tự.
-- **Bài 11:** Khác biểu diễn code point hoặc dạng chuẩn Unicode; chuẩn hóa cùng một cách trước khi chèn và tìm.
-- **Bài 12:** Bất biến thứ tự left/right, chỉ mid tăng vị trí, và is_end đánh dấu từ hoàn chỉnh; xóa chỉ thu hồi nút không còn dùng.
+- **Exercise 1:** Go `left`; index does not increment because the current character has not matched yet.
+- **Exercise 2:** Compare each character at the node; smaller goes left, larger goes right, equal goes middle and increments the index only if more characters remain.
+- **Exercise 3:** Node `r` has `is_end=True` for `car`; node `t` has `is_end=True` for `cart`.
+- **Exercise 4:** `contains("ca")` is `False`; `starts_with("ca")` is `True`.
+- **Exercise 5:** `left`/`right` try other characters at the same position without confirming the current character yet.
+- **Exercise 6:** `r` is still part of the word `cart` and may also have marked the end of `car` prior to deletion.
+- **Exercise 7:** Visit the matched node and `mid`; `left`/`right` of the final node hold other characters at the prefix's last position.
+- **Exercise 8:** It can degenerate into a skewed BST chain, increasing the number of lateral comparisons.
+- **Exercise 9:** Roughly `O(L log σ)`; if `σ` is fixed, it can be viewed as `O(L)`.
+- **Exercise 10:** Hash tables excel at exact lookup; TSTs excel when prefixes, autocomplete, and ordered traversal are needed.
+- **Exercise 11:** Different code point representations or Unicode normal forms; normalize identically before inserting and searching.
+- **Exercise 12:** `left`/`right` ordering invariant, only `mid` advances position, and `is_end` marks complete words; delete reclaims only unused nodes.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-TST lưu một ký tự tại mỗi nút cùng ba liên kết: left chọn ký tự nhỏ hơn ở cùng vị trí, right chọn ký tự lớn hơn ở cùng vị trí, còn mid xác nhận ký tự hiện tại và chuyển sang vị trí tiếp theo. Dấu is_end phân biệt một từ hoàn chỉnh với tiền tố của từ dài hơn. Cấu trúc hỗ trợ exact lookup, prefix lookup, liệt kê từ theo tiền tố và xóa có thu hồi nút an toàn. TST dùng ba liên kết mỗi nút nên có thể tiết kiệm bộ nhớ so với trie mảng nhánh rộng trên bảng chữ cái lớn và thưa; đổi lại, các cây ký tự left/right có thể mất cân bằng. Khi chúng cân bằng, tìm từ dài L có chi phí khoảng O(L log σ) và là O(L) với bảng chữ cái cố định; trường hợp xấu của TST cơ bản có thể tới O(N). Hãy chọn TST khi truy vấn tiền tố và chia sẻ tiền tố có giá trị, đồng thời giữ nhất quán quy tắc ký tự và Unicode.
+A TST stores one character per node with three links: `left` selects smaller characters at the same position, `right` selects larger characters at the same position, and `mid` confirms the current character and moves to the next position. The `is_end` flag distinguishes a complete word from a prefix of a longer word. The structure supports exact lookup, prefix lookup, enumerating words by prefix, and deletion with safe node reclamation. Because a TST uses three links per node, it can save memory over wide-branch-array tries on large, sparse alphabets; in return, `left`/`right` character trees can become unbalanced. When they are balanced, searching a word of length `L` costs roughly `O(L log σ)`, and `O(L)` for a fixed alphabet; worst case of a basic TST can reach `O(N)`. Choose a TST when prefix queries and prefix sharing matter, while keeping character and Unicode rules consistent.

@@ -1,273 +1,273 @@
-# Lập bảng quyết định theo khối lượng dữ liệu, bộ nhớ và tải thao tác
+# Building a Decision Table by Data Volume, Memory, and Operation Mix
 
-Chọn cấu trúc dữ liệu là một quyết định về workload và tài nguyên. Cần biết có bao nhiêu phần tử, mỗi phần tử chiếm bao nhiêu byte, dữ liệu có vừa RAM hay không, phần bộ nhớ nào phải dành cho hệ điều hành và các tác vụ khác, cùng tỷ lệ lookup, scan, insert, delete, range query và truy xuất theo ưu tiên. Một hash table có thể rất nhanh cho lookup chính xác nhưng tốn bộ nhớ; balanced tree hỗ trợ thứ tự và range query nhưng có chi phí node và pointer; mảng liên tục tiết kiệm overhead và tận dụng cache nhưng chèn giữa mảng tốn O(n).
+Choosing a data structure is a workload and resource decision. You need to know how many elements exist, how many bytes each element occupies, whether the dataset fits in RAM, how much memory must be reserved for the operating system and other tasks, and the proportions of lookups, scans, inserts, deletes, range queries, and priority retrievals. A hash table can be very fast for exact lookups yet consume significant memory; a balanced tree supports ordering and range queries yet adds node and pointer overhead; a contiguous array minimizes overhead and exploits cache yet costs O(n) for middle insertions.
 
-Bài thuộc chương **Lựa chọn và thiết kế** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Module xây nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này xây dựng một bảng quyết định dựa trên ba nhóm đầu vào: **khối lượng và footprint dữ liệu**, **ngân sách bộ nhớ**, và **tải thao tác**. Ta sẽ ước lượng bộ nhớ, so sánh độ phức tạp, xét cache locality và khả năng tăng trưởng, rồi áp dụng vào các workload cụ thể.
+This lesson belongs to the **Selection and Design** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations in data structures across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while teaching invariants, operations, and time/memory complexity to select appropriate structures. This lesson builds a decision table from three sets of inputs: **data volume and footprint**, **memory budget**, and **operation mix**. We will estimate memory, compare complexity, examine cache locality and growth headroom, and apply them to concrete workloads.
 
-## 1. Bắt đầu bằng câu hỏi đúng
+## 1. Start with the Right Questions
 
-Không nên bắt đầu bằng câu hỏi “hash table hay tree nhanh hơn?”. Trước hết cần trả lời:
+Do not start by asking “is a hash table or a tree faster?”. First answer:
 
-1. Có bao nhiêu phần tử hiện tại và dự kiến trong tương lai?
-2. Một phần tử gồm key, value, metadata và payload nào?
-3. Dữ liệu có vừa RAM sau khi dành chỗ cho runtime, cache, request và phần dự phòng không?
-4. Tỷ lệ đọc, ghi, xóa, scan, range query và truy xuất min/max là bao nhiêu?
-5. Cần thứ tự ổn định hay chỉ cần tìm theo khóa?
-6. Độ trễ p95/p99, throughput và thời gian khởi tạo có giới hạn nào?
-7. Dữ liệu có thể tăng đột biến hoặc cần tồn tại lâu hơn một phiên chạy không?
+1. How many elements exist now and are projected in the future?
+2. What key, value, metadata, and payload comprise a single element?
+3. Does the data fit in RAM after reserving room for the runtime, caches, requests, and headroom?
+4. What are the ratios of reads, writes, deletes, scans, range queries, and min/max retrievals?
+5. Is stable ordering required, or only lookup by key?
+6. What limits exist on p95/p99 latency, throughput, and initialization time?
+7. Can data spike suddenly or must it outlive a single run?
 
-Cấu trúc phù hợp là cấu trúc đáp ứng workload trong giới hạn tài nguyên, không nhất thiết là cấu trúc có Big-O nhỏ nhất cho một thao tác riêng lẻ.
+The right structure is one that meets the workload within resource limits, not necessarily the structure with the smallest Big-O for one isolated operation.
 
-## 2. Mô tả khối lượng dữ liệu
+## 2. Describe Data Volume
 
-Gọi:
-- n: số phần tử hiện có.
-- n_max: số phần tử cực đại dự kiến trong vòng đời workload.
-- b_payload: số byte payload trung bình của một phần tử.
-- b_key: số byte khóa.
-- b_metadata: metadata cần cho cấu trúc.
-- M_data: tổng footprint dữ liệu và cấu trúc.
+Let:
+- `n`: current element count.
+- `n_max`: projected maximum element count across the workload lifecycle.
+- `b_payload`: average payload bytes per element.
+- `b_key`: key bytes.
+- `b_metadata`: metadata required by the structure.
+- `M_data`: total data and structural footprint.
 
-Ước lượng đơn giản:
+Simple estimate:
 
 \[
 M_{data}\approx n\cdot(b_{payload}+b_{key}+b_{metadata}).
 \]
 
-Đây là mô hình sơ bộ. Một hash table còn có bucket trống, capacity và metadata va chạm; một cây có node object và pointer; một dynamic array có capacity lớn hơn size; allocator có thể thêm overhead và phân mảnh.
+This is a preliminary model. A hash table also has empty buckets, capacity slack, and collision metadata; a tree has node objects and pointers; a dynamic array has capacity larger than size; allocators may add overhead and fragmentation.
 
-Khi dữ liệu có kích thước không đồng đều, không chỉ dùng giá trị trung bình. Hãy xem cả phân vị p95/p99, kích thước lớn nhất và phân bố payload. Một vài record rất lớn có thể làm thay đổi đáng kể footprint và latency.
+When element sizes are non-uniform, do not rely solely on the mean. Inspect p95/p99 sizes, maximum size, and payload distribution. A few very large records can significantly alter footprint and latency.
 
-## 3. Xác định ngân sách RAM có thể sử dụng
+## 3. Determine the Usable RAM Budget
 
-Không được coi toàn bộ RAM vật lý là bộ nhớ dành cho cấu trúc dữ liệu. Một quy trình ước lượng:
+Never treat total physical RAM as memory available to your data structure. An estimation workflow:
 
 \[
 M_{available}=M_{physical}-M_{OS}-M_{runtime}-M_{other}-M_{reserve}.
 \]
 
-Trong đó:
-- M_OS: bộ nhớ cần cho hệ điều hành và dịch vụ nền.
-- M_runtime: heap, stack, code, thư viện và dữ liệu nền của tiến trình.
-- M_other: cache, connection, request đồng thời và tác vụ khác.
-- M_reserve: khoảng dự phòng để tránh swap, OOM hoặc memory pressure.
+Where:
+- `M_OS`: memory needed by the operating system and background services.
+- `M_runtime`: process heap, stack, code, libraries, and runtime overhead.
+- `M_other`: caches, connections, concurrent requests, and other tasks.
+- `M_reserve`: headroom to avoid swapping, OOM, or memory pressure.
 
-Sau đó so sánh footprint dự kiến với M_available, không chỉ với RAM cài trong máy.
+Then compare projected footprint against `M_available`, not just installed physical RAM.
 
-Khoảng dự phòng phụ thuộc môi trường và chính sách vận hành; không có một tỷ lệ cố định đúng cho mọi hệ thống. Với dịch vụ production, cần dùng số liệu đo từ môi trường gần production và giữ headroom cho peak load, resize hoặc compaction.
+Reserve headroom depends on environment and operational policy; no single fixed percentage fits every system. For production services, use measurements from production-like environments and retain headroom for peak load, resizing, or compaction.
 
-## 4. Tính cả capacity và bộ nhớ tạm
+## 4. Account for Capacity and Temporary Memory
 
-Bộ nhớ cần thiết không chỉ là dữ liệu đang dùng:
+Required memory is not just live data:
 
 \[
 M_{total}=M_{live}+M_{unused\ capacity}+M_{index}+M_{temporary}+M_{runtime\ overhead}.
 \]
 
-Ví dụ:
-- Dynamic array có size n nhưng capacity c >= n.
-- Hash table giữ bucket trống để duy trì load factor.
-- Resize hash table có thể tạm thời giữ bảng cũ và bảng mới cùng lúc.
-- Sorting hoặc compaction có thể cần buffer/output bổ sung.
-- Snapshot/copy-on-write có thể giữ cả page cũ và page mới trong một khoảng thời gian.
-- Concurrent workload cần thêm queue, request context và buffer cho mỗi worker.
+For example:
+- Dynamic arrays have size `n` yet capacity `c >= n`.
+- Hash tables maintain empty buckets to preserve load factor.
+- Resizing a hash table may temporarily hold both old and new tables simultaneously.
+- Sorting or compaction may require extra buffers/outputs.
+- Snapshots/copy-on-write may keep both old and new pages alive for a period.
+- Concurrent workloads need per-worker queues, request contexts, and buffers.
 
-Thiết kế chỉ vừa RAM ở trạng thái ổn định vẫn có thể OOM khi resize, rebuild index hoặc chạy compaction. Hãy ước lượng peak memory trong lúc chuyển trạng thái.
+A design that barely fits in RAM at steady state can still OOM during resizing, index rebuilding, or compaction. Estimate peak memory during state transitions.
 
-## 5. Định lượng tải thao tác
+## 5. Quantify the Operation Mix
 
-Gọi p_i là tỷ lệ thao tác loại i trong tổng workload, với tổng các p_i bằng 1. Ví dụ:
-- p_lookup: tỷ lệ lookup.
-- p_insert: tỷ lệ insert.
-- p_delete: tỷ lệ delete.
-- p_scan: tỷ lệ duyệt toàn bộ.
-- p_range: tỷ lệ range query.
-- p_priority: tỷ lệ lấy min/max hoặc phần tử ưu tiên.
+Let `p_i` be the proportion of operation type `i` in the total workload, summing to 1. For example:
+- `p_lookup`: lookup ratio.
+- `p_insert`: insert ratio.
+- `p_delete`: delete ratio.
+- `p_scan`: full scan ratio.
+- `p_range`: range query ratio.
+- `p_priority`: min/max or priority extraction ratio.
 
-Có thể dùng mô hình chi phí trung bình để so sánh sơ bộ:
+An average-cost model can provide an initial comparison:
 
 \[
 T_{avg}\approx\sum_i p_i\cdot T_i(n).
 \]
 
-T_i cần được đo hoặc ước lượng trong cùng điều kiện, không chỉ thay Big-O vào công thức. Một lookup O(1) có thể gồm nhiều cache miss; một scan O(n) có thể rất nhanh vì truy cập tuần tự.
+`T_i` must be measured or estimated under matching conditions, rather than plugging raw Big-O into the formula. An O(1) lookup can incur multiple cache misses; an O(n) scan can be very fast due to sequential access.
 
-Ngoài tỷ lệ thao tác, cần biết tốc độ tuyệt đối. 99% lookup của 100 request/giây khác rất xa 99% lookup của 1 triệu request/giây.
+Beyond ratios, know the absolute rate. 99% lookups at 100 requests/second is vastly different from 99% lookups at 1 million requests/second.
 
-## 6. Chọn metric hiệu năng phù hợp
+## 6. Choose Appropriate Performance Metrics
 
-Không nên chỉ đo thời gian trung bình. Workload production thường cần theo dõi:
+Do not measure only mean time. Production workloads typically need monitoring of:
 
-| Metric | Ý nghĩa | Khi quan trọng |
+| Metric | Meaning | When It Matters |
 | --- | --- | --- |
-| Throughput | Số thao tác/giây | Tải lớn, xử lý batch |
-| p50 latency | Độ trễ trung vị | Trải nghiệm điển hình |
-| p95/p99 latency | Độ trễ ở đuôi phân phối | SLA, hệ thống tương tác |
-| Peak memory | Bộ nhớ lớn nhất | Tránh OOM và swap |
-| Build time | Thời gian tạo cấu trúc/index | Dữ liệu tĩnh hoặc rebuild định kỳ |
-| Update cost | Chi phí insert/delete/update | Workload động |
-| Scan bandwidth | Tốc độ đọc tuần tự | Export, analytics, range scan |
+| Throughput | Operations per second | High load, batch processing |
+| p50 latency | Median latency | Typical experience |
+| p95/p99 latency | Tail latency | SLAs, interactive systems |
+| Peak memory | Maximum memory usage | Avoiding OOM and swap |
+| Build time | Time to construct structure/index | Static data or periodic rebuilds |
+| Update cost | Insert/delete/update cost | Dynamic workloads |
+| Scan bandwidth | Sequential read speed | Exports, analytics, range scans |
 
-Một cấu trúc có throughput cao nhưng p99 rất lớn do resize hoặc lock contention có thể không phù hợp với dịch vụ cần latency ổn định.
+A structure with high throughput yet severe p99 spikes from resizing or lock contention may fail services requiring steady latency.
 
-## 7. Bảng độ phức tạp của các cấu trúc phổ biến
+## 7. Complexity Table of Common Structures
 
-Bảng dưới đây dùng cận điển hình; giả định và chi tiết implementation có thể làm thay đổi kết quả.
+The table below gives typical bounds; assumptions and implementation details can alter results.
 
-| Cấu trúc | Lookup | Insert | Delete | Duyệt có thứ tự |
+| Structure | Lookup | Insert | Delete | Ordered Traversal |
 | --- | --- | --- | --- | --- |
-| Mảng chưa sắp xếp | O(n) | O(1) nếu append | O(n) để tìm | Không |
-| Mảng đã sắp xếp | O(log n) | O(n) | O(n) | Có |
-| Dynamic array | O(1) theo index | O(1) khấu hao ở cuối | O(n) ở giữa | Theo vị trí |
-| Linked list | O(n) | O(1) nếu đã có vị trí | O(1) nếu đã có node | Theo liên kết |
-| Hash table | O(1) kỳ vọng | O(1) kỳ vọng | O(1) kỳ vọng | Không đảm bảo |
-| Balanced BST | O(log n) | O(log n) | O(log n) | Có |
-| Binary heap | O(n) cho khóa tùy ý | O(log n) | O(log n) lấy root | Chỉ root có ưu tiên |
-| Bitset | O(1) membership | O(1) bật bit | O(1) tắt bit | Có thể quét theo bit |
+| Unsorted array | O(n) | O(1) if appending | O(n) to locate | No |
+| Sorted array | O(log n) | O(n) | O(n) | Yes |
+| Dynamic array | O(1) by index | O(1) amortized at end | O(n) in middle | By position |
+| Linked list | O(n) | O(1) if position is held | O(1) if node is held | By links |
+| Hash table | O(1) expected | O(1) expected | O(1) expected | Not guaranteed |
+| Balanced BST | O(log n) | O(log n) | O(log n) | Yes |
+| Binary heap | O(n) for arbitrary key | O(log n) | O(log n) to extract root | Only root is priority-ordered |
+| Bitset | O(1) membership | O(1) set bit | O(1) clear bit | Can scan by bits |
 
-Hash table có worst case O(n) cho thao tác tìm/chèn/xóa trong mô hình va chạm xấu. Balanced BST cần duy trì cân bằng để giữ O(log n). Heap không phải ordered set: nó không hỗ trợ range query hoặc predecessor hiệu quả.
+Hash tables have O(n) worst case for search/insert/delete under adversarial collision models. Balanced BSTs must maintain balance to keep O(log n). Heaps are not ordered sets: they do not efficiently support range queries or predecessors.
 
-## 8. Bảng quyết định theo khối lượng dữ liệu và RAM
+## 8. Decision Table by Data Volume and RAM
 
-Các mức “nhỏ”, “vừa”, “lớn” dưới đây được xác định theo footprint đo được so với M_available, không theo một ngưỡng số phần tử cố định.
+The “small,” “medium,” and “large” tiers below are defined by measured footprint relative to `M_available`, not fixed element-count cutoffs.
 
-| Khối lượng/footprint | Trạng thái RAM | Hướng lựa chọn | Cần chú ý |
+| Volume / Footprint | RAM Status | Selection Direction | Watch Out For |
 | --- | --- | --- | --- |
-| Nhỏ, vừa cache | Dư dả | Array, sorted array, hash table nhỏ | Ưu tiên đơn giản và locality |
-| Vừa, vừa RAM | Còn headroom | Hash table, balanced BST, dynamic array | Chọn theo operation mix |
-| Lớn, gần giới hạn RAM | Headroom thấp | Packed arrays, CSR/CSC, compact index, partitioning | Tránh object overhead và peak resize |
-| Lớn hơn RAM | Không thể resident toàn bộ | B+ tree, LSM-tree, external sort, streaming | Tối ưu block I/O và cache |
-| Tập thưa trên miền rất lớn | Mảng theo toàn miền không khả thi | Hash map, sparse set phù hợp miền, adjacency list | Không cấp phát theo universe một cách mù quáng |
+| Small, fits in cache | Abundant | Array, sorted array, small hash table | Favor simplicity and locality |
+| Medium, fits in RAM | Headroom available | Hash table, balanced BST, dynamic array | Pick by operation mix |
+| Large, near RAM limit | Low headroom | Packed arrays, CSR/CSC, compact indexes, partitioning | Avoid object overhead and resize spikes |
+| Larger than RAM | Cannot stay fully resident | B+ tree, LSM-tree, external sort, streaming | Optimize block I/O and caching |
+| Sparse set on huge domain | Full-domain array infeasible | Hash map, domain-matched sparse set, adjacency list | Do not allocate blindly by universe size |
 
-Nếu footprint lớn hơn RAM, tăng RAM không phải lựa chọn duy nhất. Có thể partition theo key, xử lý streaming, lưu sorted runs, dùng B+ tree hoặc LSM-tree để chỉ nạp block cần thiết.
+If footprint exceeds RAM, adding RAM is not the only option. You can partition by key, stream-process, store sorted runs, or use a B+ tree or LSM-tree to load only needed blocks.
 
-## 9. Bảng quyết định theo tải thao tác
+## 9. Decision Table by Operation Mix
 
-| Tải chi phối | Cấu trúc nên cân nhắc | Lý do |
+| Dominant Mix | Structures to Consider | Reason |
 | --- | --- | --- |
-| Lookup chính xác, insert/delete, không cần thứ tự | Hash table | O(1) kỳ vọng |
-| Lookup chính xác, cần thứ tự và range query | Balanced BST hoặc ordered index | O(log n), range O(log n + k) |
-| Đọc theo index và scan nhiều | Array/dynamic array | Truy cập O(1), locality tốt |
-| Đọc nhiều, dữ liệu ít đổi | Sorted array hoặc static index | Binary search, lưu gọn |
-| Append liên tục, đọc theo thứ tự thêm | Dynamic array hoặc append log | Append khấu hao O(1) |
-| Chèn/xóa tại node đã biết | Linked list | Thay pointer O(1) |
-| Lấy phần tử ưu tiên liên tục | Heap/priority queue | Peek O(1), push/pop O(log n) |
-| Membership trên miền nhỏ, dày | Array trực tiếp hoặc bitset | Truy cập theo chỉ số |
-| Đồ thị thưa, duyệt hàng xóm | Adjacency list | O(V+E) bộ nhớ |
-| Đồ thị dày, kiểm tra cạnh liên tục | Adjacency matrix | Kiểm tra cạnh O(1) |
-| Dữ liệu lớn hơn RAM, ghi nhiều | LSM-tree | Ghi tuần tự, compaction |
-| Dữ liệu lớn hơn RAM, truy vấn theo key/range | B+ tree hoặc index ngoài bộ nhớ | Truy cập theo page/block |
+| Exact lookup, insert/delete, no order needed | Hash table | O(1) expected |
+| Exact lookup, order and range queries needed | Balanced BST or ordered index | O(log n), range O(log n + k) |
+| Heavy indexed reads and scans | Array/dynamic array | O(1) access, good locality |
+| Read-heavy, rarely changing data | Sorted array or static index | Binary search, compact storage |
+| Continuous appends, read in insertion order | Dynamic array or append log | Amortized O(1) append |
+| Insert/delete at known nodes | Linked list | O(1) pointer updates |
+| Continuous priority extraction | Heap/priority queue | Peek O(1), push/pop O(log n) |
+| Membership on small, dense domain | Direct array or bitset | Indexed access |
+| Sparse graph, neighbor traversal | Adjacency list | O(V+E) memory |
+| Dense graph, constant edge checks | Adjacency matrix | O(1) edge check |
+| Larger than RAM, write-heavy | LSM-tree | Sequential writes, compaction |
+| Larger than RAM, key/range queries | B+ tree or external index | Page/block access |
 
-k trong công thức range query O(log n + k) là số phần tử được trả về.
+`k` in the range query formula `O(log n + k)` is the number of returned elements.
 
-## 10. Dữ liệu tĩnh, dữ liệu động và chi phí cập nhật
+## 10. Static Data, Dynamic Data, and Update Cost
 
-Dữ liệu tĩnh hoặc ít thay đổi cho phép trả chi phí xây dựng một lần:
-- Sort một mảng rồi binary search.
-- Build index hoặc compact representation.
-- Nén theo block.
-- Tạo CSR/CSC từ ma trận thưa.
-- Tiền tính bảng tra cứu.
+Static or rarely changing data lets you pay build costs once:
+- Sort an array and binary search.
+- Build indexes or compact representations.
+- Block-compress data.
+- Build CSR/CSC from sparse matrices.
+- Precompute lookup tables.
 
-Dữ liệu động cần cập nhật thường xuyên:
-- Hash table phù hợp lookup/update theo key.
-- Balanced BST phù hợp khi vừa cập nhật vừa cần thứ tự.
-- Dynamic array phù hợp append và truy cập index.
-- Linked list phù hợp thay đổi cục bộ khi đã có node.
-- LSM-tree phù hợp ghi lớn hơn RAM theo kiểu append/merge.
+Dynamic data requires frequent updates:
+- Hash table fits key-based lookup/update.
+- Balanced BST fits when both updates and ordering are needed.
+- Dynamic array fits appends and indexed access.
+- Linked list fits local changes when nodes are already held.
+- LSM-tree fits larger-than-RAM append/merge writes.
 
-Nếu cập nhật chỉ diễn ra theo batch, có thể giữ cấu trúc đọc tối ưu và định kỳ rebuild. Cần tính thời gian rebuild, peak memory và thời gian hệ thống phải phục vụ song song bản cũ/mới.
+If updates happen only in batches, you can keep a read-optimized structure and rebuild periodically. Account for rebuild duration, peak memory, and the window where old and new versions must serve simultaneously.
 
-## 11. Mật độ dữ liệu và lựa chọn dense/sparse
+## 11. Data Density and Dense/Sparse Choice
 
-Với miền U vị trí và N vị trí có dữ liệu:
+Given a domain of U positions and N populated positions:
 
 \[
 density=\frac{N}{U}.
 \]
 
-- Density cao: mảng trực tiếp, bitset hoặc dense matrix có thể hiệu quả.
-- Density thấp: hash map, sparse array, COO/CSR/CSC hoặc adjacency list thường tiết kiệm hơn.
-- Density thay đổi theo thời gian: cân nhắc chuyển định dạng theo ngưỡng và tính cả chi phí chuyển đổi.
+- High density: direct array, bitset, or dense matrix can be effective.
+- Low density: hash map, sparse array, COO/CSR/CSC, or adjacency list usually saves space.
+- Density changing over time: consider format conversion by threshold and factor in conversion cost.
 
-Với bitset, payload xấp xỉ U/8 byte. Với direct-address array có value b byte, payload xấp xỉ U×b byte. Sparse map cần N entry cộng overhead key/value/bucket. Điểm hòa vốn phải được tính từ kiểu dữ liệu và implementation thực tế.
+With a bitset, payload is roughly U/8 bytes. With a direct-address array of b-byte values, payload is roughly U×b bytes. A sparse map needs N entries plus key/value/bucket overhead. The break-even point must be computed from actual data types and implementation.
 
-## 12. Ordered hay unordered: quyết định theo loại truy vấn
+## 12. Ordered vs. Unordered: Deciding by Query Type
 
-Nếu chỉ cần hỏi “khóa có tồn tại không?” hoặc lấy value theo key, hash table thường là ứng viên tốt. Nếu cần:
-- Tất cả khóa trong [a,b].
-- Phần tử gần nhất nhỏ hơn x hoặc lớn hơn x.
-- Duyệt tăng dần.
-- Min/max liên tục.
+If you only ask “does key exist?” or fetch a value by key, a hash table is usually a strong candidate. If you need:
+- All keys in `[a,b]`.
+- Nearest element less than or greater than x.
+- Ascending traversal.
+- Continuous min/max.
 
-thì balanced BST hoặc sorted index phù hợp hơn.
+then a balanced BST or sorted index is more suitable.
 
-Có thể dùng hai cấu trúc cùng lúc, ví dụ hash map để lookup ID và sorted index để range query. Nhưng phải tính bộ nhớ trùng lặp và chi phí cập nhật đồng bộ cả hai index. Nếu một index cập nhật thất bại, invariant giữa các cấu trúc có thể bị phá.
+You can combine two structures, e.g., a hash map for ID lookup and a sorted index for range queries. However, account for duplicate memory and the cost of updating both indexes synchronously. If one index fails to update, invariants between structures can break.
 
-## 13. Bộ nhớ thực tế: array, hash table và tree
+## 13. Actual Memory: Array, Hash Table, and Tree
 
-Một phép so sánh minh họa cho n phần tử:
+An illustrative comparison for `n` elements:
 
-- Packed array: gần n × kích thước phần tử, cộng capacity chưa dùng.
-- Hash table: n entry cộng bucket trống, key/value, hash metadata và allocator overhead.
-- Balanced tree: n node cộng hai hoặc nhiều pointer, balance metadata và allocator overhead.
-- Linked list: n node cộng next/prev pointer và allocator overhead.
-- Heap: gần capacity × kích thước phần tử trong mảng liên tục.
+- Packed array: roughly `n × element size`, plus unused capacity.
+- Hash table: `n` entries plus empty buckets, key/value storage, hash metadata, and allocator overhead.
+- Balanced tree: `n` nodes plus two or more pointers, balance metadata, and allocator overhead.
+- Linked list: `n` nodes plus next/prev pointers and allocator overhead.
+- Heap: roughly `capacity × element size` in a contiguous array.
 
-Không có hệ số overhead chung đúng cho mọi ngôn ngữ và thư viện. Hãy đo bằng profiler hoặc memory snapshot trên đúng runtime. Đặc biệt, Python object graph thường có overhead lớn hơn nhiều so với packed array hoặc buffer kiểu C.
+No single overhead factor holds across every language and library. Measure with a profiler or memory snapshot on your exact runtime. In particular, Python object graphs typically incur much higher overhead than packed arrays or C-style buffers.
 
-Ví dụ giả định đã đo được:
-- Một packed record chiếm 32 byte.
-- Một entry hash map sau khi tính bucket/metadata chiếm trung bình 80 byte.
+Hypothetical measured example:
+- One packed record occupies 32 bytes.
+- One hash map entry after buckets/metadata averages 80 bytes.
 
-Với n = 10 triệu, payload tương ứng xấp xỉ 320 MB và 800 MB (đơn vị thập phân). Đây chỉ là ví dụ với số đo giả định; cần thay bằng footprint đo từ implementation đang dùng.
+With n = 10 million, corresponding footprints are roughly 320 MB and 800 MB (decimal units). These are illustrative figures using hypothetical numbers; substitute measured footprints from your actual implementation.
 
-## 14. Cache locality và chi phí truy cập
+## 14. Cache Locality and Access Cost
 
-Big-O không phản ánh đầy đủ thời gian thực tế.
+Big-O does not capture full real-world runtime.
 
-- Array lưu liên tục, dễ prefetch và giảm pointer chasing.
-- Linked list có node rải rác, mỗi bước có thể gây cache miss.
-- Hash table có ít bước trung bình nhưng bucket có thể phân tán trong RAM.
-- Balanced tree cần đi qua nhiều node và branch.
-- Heap dùng array, nên đường đi cha/con có locality tốt hơn linked tree.
-- CSR/CSC lưu phần tử thưa thành các đoạn liên tục, thuận tiện cho scan theo hàng/cột.
+- Arrays store elements contiguously, aiding prefetching and avoiding pointer chasing.
+- Linked lists scatter nodes, so each step can trigger a cache miss.
+- Hash tables take few average steps, yet buckets may scatter across RAM.
+- Balanced trees traverse multiple nodes and branches.
+- Heaps use arrays, so parent/child hops have better locality than linked trees.
+- CSR/CSC packs sparse elements into contiguous segments, helping row/column scans.
 
-Khi n vừa cache, array hoặc sorted array có thể nhanh hơn cấu trúc có Big-O tốt hơn nhưng nhiều pointer. Khi dữ liệu lớn hơn cache, pattern truy cập tuần tự hay ngẫu nhiên trở nên quan trọng hơn.
+When `n` fits in cache, an array or sorted array can beat structures with better Big-O yet heavy pointer usage. When data exceeds cache, sequential vs. random access patterns become even more consequential.
 
-## 15. Dữ liệu lớn hơn RAM: chuyển sang mô hình ngoài bộ nhớ
+## 15. Larger Than RAM: Moving to External-Memory Models
 
-Nếu dữ liệu không thể resident toàn bộ trong RAM, hãy chọn cấu trúc tối ưu số block I/O:
-- B+ tree lưu nhiều separator và child pointer trong một page, phù hợp point lookup và range scan trên storage.
-- LSM-tree ghi vào memtable/WAL rồi flush SSTable và compaction, phù hợp write-heavy workload.
-- External merge sort tạo sorted runs vừa RAM rồi merge nhiều run.
-- Streaming xử lý từng block hoặc record mà không giữ toàn bộ dữ liệu.
-- Partitioning chia key space hoặc workload thành phần nhỏ vừa bộ nhớ.
+If data cannot stay fully resident in RAM, pick structures optimizing block I/O:
+- B+ trees pack many separators and child pointers per page, fitting point lookups and range scans on storage.
+- LSM-trees write to memtable/WAL then flush SSTables and compact, fitting write-heavy workloads.
+- External merge sort produces RAM-sized sorted runs and merges multiple runs.
+- Streaming processes blocks or records without holding the entire dataset.
+- Partitioning splits the key space or workload into memory-sized pieces.
 
-Trong mô hình block I/O, gọi B là số phần tử mỗi block và M là số phần tử có thể giữ trong RAM. Đọc tuần tự block thường rẻ hơn nhiều lần truy cập ngẫu nhiên. Vì vậy phải xét cả read/write amplification và cache hit rate, không chỉ số phép so sánh.
+In block I/O models, let `B` be elements per block and `M` be elements fitting in RAM. Sequential block reads are usually far cheaper than many random accesses. Therefore consider both read/write amplification and cache hit rates, not just comparison counts.
 
-## 16. Ví dụ lập quyết định cho ba workload
+## 16. Decision Examples for Three Workloads
 
-**A. Catalog đọc nhiều, cập nhật mỗi đêm**
-- Dữ liệu vừa RAM, cần lookup và range theo mã.
-- Có thể build sorted array mỗi đêm để range scan; nếu lookup chính xác chiếm ưu thế, thêm hash index.
-- Đo build time và peak memory khi tạo index mới.
+**A. Read-Heavy Catalog Updated Nightly**
+- Data fits in RAM; needs key lookup and range scans.
+- Build a sorted array nightly for range scans; if exact lookups dominate, add a hash index.
+- Measure build time and peak memory when creating the new index.
 
-**B. Session store cập nhật liên tục**
-- Lookup theo session ID, insert/delete thường xuyên, không cần duyệt theo thứ tự.
-- Hash table là ứng viên đầu tiên.
-- Nếu dữ liệu vượt RAM hoặc cần persistence/durability, xem xét partitioning hoặc storage engine phù hợp.
+**B. Continuously Updated Session Store**
+- Lookup by session ID, frequent inserts/deletes, no ordered traversal needed.
+- Hash table is the primary candidate.
+- If data exceeds RAM or requires persistence/durability, consider partitioning or a suitable storage engine.
 
-**C. Hàng đợi tác vụ theo độ ưu tiên**
-- Thêm task và lấy task có priority cao nhất.
-- Heap/priority queue phù hợp; nếu cần hủy task tùy ý theo ID, có thể cần map phụ từ ID tới vị trí heap.
-- Phải giữ invariant giữa heap và map phụ khi swap node.
+**C. Priority Task Queue**
+- Add tasks and extract the highest-priority task.
+- Heap/priority queue fits; if arbitrary tasks must be canceled by ID, a secondary map from ID to heap position may be needed.
+- Maintain invariants between the heap and secondary map whenever nodes swap.
 
-## 17. Xây dựng bảng quyết định có trọng số
+## 17. Building a Weighted Decision Table
 
-Khi có nhiều ứng viên, lập bảng điểm theo tiêu chí và gán trọng số theo mức quan trọng. Ví dụ:
+When multiple candidates exist, score them across criteria and assign weights by importance. For example:
 
-| Tiêu chí | Trọng số minh họa |
+| Criterion | Illustrative Weight |
 | --- | ---: |
 | Lookup latency | 30% |
 | Update throughput | 20% |
@@ -275,75 +275,74 @@ Khi có nhiều ứng viên, lập bảng điểm theo tiêu chí và gán trọ
 | Range query | 15% |
 | Implementation complexity | 10% |
 
-Chấm từng ứng viên theo cùng thang điểm, chẳng hạn 1–5. Tổng điểm:
+Rate each candidate on the same scale, such as 1–5. Total score:
 
 \[
 Score(structure)=\sum_i weight_i\cdot rating_i.
 \]
 
-Đây là công cụ ra quyết định, không phải bằng chứng khoa học tuyệt đối. Không nên dùng điểm tổng để che khuất một ràng buộc cứng: nếu cấu trúc vượt RAM hoặc không đáp ứng p99 latency, điểm cao ở tiêu chí khác không cứu được nó.
+This is a decision aid, not absolute scientific proof. Never let total score mask a hard constraint: if a structure exceeds RAM or misses p99 latency targets, high scores elsewhere cannot save it.
 
-Hãy loại trước các ứng viên vi phạm hard constraints, sau đó mới xếp hạng những ứng viên còn lại.
+Eliminate candidates violating hard constraints first, then rank the remaining options.
 
-## 18. Benchmark và xác minh giả định
+## 18. Benchmarking and Validating Assumptions
 
-Benchmark phải đại diện cho workload thật:
-1. Dùng dữ liệu có kích thước và phân bố gần production.
-2. Tạo đúng tỷ lệ lookup/insert/delete/range/scan.
-3. Warm-up runtime và cache khi phù hợp.
-4. Đo throughput, p50/p95/p99 latency và peak memory.
-5. Đo cả build, resize, compaction và thời gian phục hồi nếu có.
-6. Lặp lại nhiều lần, ghi nhận biến thiên.
-7. So sánh cùng máy, cùng runtime, cùng cấu hình và cùng semantics.
+Benchmarks must represent real workloads:
+1. Use data matching production size and distribution.
+2. Reproduce accurate ratios of lookup/insert/delete/range/scan.
+3. Warm up the runtime and caches where appropriate.
+4. Measure throughput, p50/p95/p99 latency, and peak memory.
+5. Measure build, resize, compaction, and recovery times if applicable.
+6. Repeat multiple runs and record variance.
+7. Compare on the same machine, runtime, configuration, and semantics.
 
-Không chỉ benchmark trường hợp thuận lợi. Cần thử key skew, hash collision bất lợi trong giới hạn hợp lý, dữ liệu tăng đột biến, cache lạnh và thao tác xóa/cập nhật. Kết quả benchmark chỉ có ý nghĩa nếu hai cấu trúc thực hiện cùng một công việc và cùng bảo đảm đúng đắn.
+Do not benchmark only favorable cases. Test key skew, unfavorable hash collisions within reasonable bounds, sudden data spikes, cold caches, and delete/update heavy runs. Benchmark results are meaningful only if both structures perform the same work with the same correctness guarantees.
 
-## 19. Lỗi thường gặp khi lập bảng quyết định
+## 19. Common Mistakes When Building a Decision Table
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Chỉ dùng n mà không đo bytes/record | Ước lượng RAM sai | Đo footprint thật của entry |
-| Dùng toàn bộ RAM làm ngân sách | OOM khi peak hoặc resize | Trừ runtime, OS và headroom |
-| Chỉ so Big-O | Bỏ qua cache miss và allocation | Benchmark trên workload đại diện |
-| Chỉ tối ưu lookup | Range query hoặc update thành nút thắt | Dùng tỷ lệ thao tác để tính weighted cost |
-| Chọn hash table dù cần thứ tự | Phải sort hoặc scan bổ sung | Dùng ordered index hoặc cấu trúc kép |
-| Chọn linked list chỉ vì insert/delete O(1) | Tìm vị trí O(n), locality kém | Xác định vị trí có sẵn hay phải tìm |
-| Chọn sparse dù dữ liệu gần dense | Metadata vượt phần tiết kiệm | Tính memory crossover |
-| Không tính peak memory khi rebuild | OOM lúc chuyển index | Ước lượng cả old/new structure |
-| Benchmark dữ liệu quá nhỏ | Không thấy resize, cache và memory pressure | Test ở quy mô production |
-| Dùng weighted score để bỏ qua hard limit | Chọn cấu trúc không thể vận hành | Loại ứng viên vi phạm ràng buộc trước |
+| Using only `n` without measuring bytes/record | Wrong RAM estimate | Measure actual entry footprint |
+| Treating total RAM as the budget | OOM on peak or resize | Subtract OS, runtime, and headroom |
+| Comparing only Big-O | Ignores cache misses and allocations | Benchmark representative workloads |
+| Optimizing only lookup | Range queries or updates become bottlenecks | Use operation ratios for weighted cost |
+| Picking hash table despite needing order | Requires extra sorting or scanning | Use ordered index or dual structures |
+| Picking linked list just for O(1) insert/delete | O(n) position lookup, poor locality | Check whether position is held or must be searched |
+| Picking sparse despite nearly dense data | Metadata exceeds savings | Calculate memory crossover |
+| Ignoring peak memory on rebuild | OOM during index cutover | Account for both old and new structures |
+| Benchmarking too-small datasets | Misses resize, cache, and memory pressure | Test at production scale |
+| Using weighted scores to ignore hard limits | Picks an unrunnable structure | Filter out constraint violations first |
 
-## 20. Quy trình ra quyết định và câu hỏi tự kiểm tra
+## 20. Decision Process and Self-Check Questions
 
-### Quy trình ra quyết định
+### Decision Process
 
-1. **Định lượng dữ liệu:** n, n_max, kích thước key/value và payload.
-2. **Ước lượng footprint:** tính entry, capacity, metadata, index và bộ nhớ tạm.
-3. **Tính ngân sách:** trừ OS, runtime, cache, request đồng thời và headroom khỏi RAM.
-4. **Mô tả tải:** tỷ lệ lookup, insert, delete, scan, range và priority operations.
-5. **Đặt ràng buộc:** p95/p99 latency, throughput, build time, durability và khả năng tăng trưởng.
-6. **Chọn nhóm ứng viên:** array, hash table, balanced tree, heap, sparse representation, graph representation hoặc external-memory structure.
-7. **So sánh độ phức tạp:** average, expected và worst case; tính cả chi phí so sánh key nếu cần.
-8. **Xét locality và peak memory:** cache miss, pointer overhead, resize, rebuild và compaction.
-9. **Loại ứng viên không đạt hard constraints:** vượt RAM hoặc không đáp ứng SLA.
-10. **Benchmark và cập nhật quyết định:** dùng workload đại diện, đo thực tế và xem lại khi dữ liệu thay đổi.
+1. **Quantify data:** `n`, `n_max`, key/value sizes, and payload.
+2. **Estimate footprint:** include entries, capacity slack, metadata, indexes, and temporary memory.
+3. **Compute RAM budget:** subtract OS, runtime, caches, concurrent requests, and headroom from physical RAM.
+4. **Describe mix:** proportions of lookup, insert, delete, scan, range, and priority operations.
+5. **Set constraints:** p95/p99 latency, throughput, build time, durability, and growth headroom.
+6. **Pick candidate groups:** array, hash table, balanced tree, heap, sparse representation, graph representation, or external-memory structure.
+7. **Compare complexities:** average, expected, and worst case; include key comparison cost if relevant.
+8. **Examine locality and peak memory:** cache misses, pointer overhead, resizes, rebuilds, and compaction.
+9. **Eliminate candidates violating hard constraints:** exceeding RAM or missing SLAs.
+10. **Benchmark and revisit:** use representative workloads, measure empirically, and review as data evolves.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao số phần tử n chưa đủ để ước lượng bộ nhớ?
-2. M_available khác RAM vật lý ở những khoản nào?
-3. Vì sao phải tính peak memory khi resize hoặc rebuild?
-4. Tỷ lệ thao tác p_i giúp lập bảng quyết định như thế nào?
-5. Khi nào hash table phù hợp hơn balanced BST?
-6. Khi nào balanced BST đáng chọn dù lookup thường chậm hơn hash table?
-7. Vì sao heap không thay thế được ordered set?
-8. Khi nào adjacency matrix phù hợp hơn adjacency list?
-9. Mật độ N/U ảnh hưởng quyết định dense/sparse ra sao?
-10. Vì sao array có thể nhanh hơn linked list dù cả hai đều duyệt O(n)?
-11. Khi dữ liệu lớn hơn RAM, B+ tree, LSM-tree và external sort giải quyết những workload nào?
-12. Weighted score nên được áp dụng sau bước kiểm tra nào?
-13. Benchmark cần đo những metric nào ngoài thời gian trung bình?
-14. Khi workload thay đổi, dấu hiệu nào cho thấy cần đánh giá lại cấu trúc?
+1. Why is element count `n` alone insufficient to estimate memory?
+2. Which items separate `M_available` from physical RAM?
+3. Why must peak memory during resizing or rebuilding be accounted for?
+4. How do operation ratios `p_i` help construct a decision table?
+5. When is a hash table preferable to a balanced BST?
+6. When is a balanced BST worth choosing even though lookups are typically slower than a hash table?
+7. Why cannot a heap replace an ordered set?
+8. When is an adjacency matrix more suitable than an adjacency list?
+9. How does density `N/U` influence the dense/sparse choice?
+10. Why can an array outperform a linked list even though both traverse in O(n)?
+11. When data exceeds RAM, which workloads do B+ trees, LSM-trees, and external sorts address?
+12. After which check should weighted scores be applied?
+13. Which metrics beyond mean time should benchmarks measure?
+14. As a workload shifts, what signs indicate it is time to re-evaluate the structure?
 
-**Ghi nhớ:** Bảng quyết định tốt bắt đầu từ footprint đo được và ngân sách RAM thực sự, sau đó xét tỷ lệ thao tác và yêu cầu latency. Array phù hợp truy cập index và scan; hash table phù hợp lookup theo khóa không cần thứ tự; balanced BST phù hợp range query; heap phù hợp truy xuất theo ưu tiên; sparse representation phù hợp miền lớn nhưng ít phần tử; B+ tree, LSM-tree và external algorithms phù hợp khi dữ liệu vượt RAM. Hãy loại ứng viên vi phạm giới hạn cứng trước, rồi benchmark các lựa chọn còn lại trên workload đại diện.
-
+**Takeaway:** A good decision table starts from measured footprint and actual RAM budget, then factors in operation mix and latency requirements. Arrays suit indexed access and scans; hash tables suit unordered key lookups; balanced BSTs suit range queries; heaps suit priority extraction; sparse representations suit large domains with few elements; B+ trees, LSM-trees, and external algorithms suit datasets exceeding RAM. Eliminate candidates violating hard constraints first, then benchmark the remaining options on representative workloads.

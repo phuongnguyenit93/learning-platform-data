@@ -1,901 +1,901 @@
-# Ưu tiên cải tiến theo tác động và công sức thực hiện
+# Prioritizing Improvements by Impact and Implementation Effort
 
-Nhóm phát triển và kiểm thử thường có nhiều cơ hội cải tiến hơn thời gian và nguồn lực có thể dành ra. Có thể cần giảm thời gian chạy pipeline, xử lý test flaky, cải thiện dữ liệu kiểm thử, bổ sung kiểm thử hợp đồng, tăng khả năng quan sát, rút ngắn thời gian triage lỗi hoặc chuẩn hóa quy trình bàn giao. Nếu chọn công việc theo cảm giác, theo người đề xuất lớn tiếng nhất hoặc theo việc dễ làm nhất, nhóm có thể dành nhiều công sức cho cải tiến ít giá trị trong khi những điểm nghẽn quan trọng vẫn tồn tại.
+Development and testing teams usually have more improvement opportunities than available time and resources. They may need to cut pipeline runtime, fix flaky tests, improve test data, add contract tests, increase observability, shorten bug triage time, or standardize handoff processes. Choosing work by intuition, by the loudest voice, or by whatever is easiest can lead teams to spend heavy effort on low-value improvements while major bottlenecks persist.
 
-Ưu tiên cải tiến theo tác động và công sức thực hiện là cách so sánh các cơ hội dựa trên giá trị dự kiến, mức giảm rủi ro, phạm vi được hưởng lợi, độ tin cậy của giả định và nguồn lực cần thiết. Mục tiêu là chọn đúng việc nên làm trước, hiểu lý do, xác định điều kiện thành công và cân bằng giữa cải tiến nhanh với đầu tư dài hạn.
+Prioritizing improvements by impact and implementation effort compares opportunities based on expected value, risk reduction, beneficiary scope, assumption confidence, and required resources. The goal is to choose the right work to do first, understand why, define success criteria, and balance quick wins with long-term investments.
 
-Tác động và công sức là hai chiều hữu ích, nhưng không phải toàn bộ quyết định. Một cải tiến có tác động lớn nhưng phụ thuộc vào nền tảng khác có thể chưa sẵn sàng. Một việc nhỏ có thể mở khóa nhiều công việc tiếp theo. Một hạng mục ít tác động trực tiếp nhưng giảm rủi ro bảo mật hoặc giúp khôi phục dịch vụ có thể cần ưu tiên cao. Vì vậy, nhóm cần kết hợp dữ liệu thực tế, đánh giá rủi ro, độ tin cậy, phụ thuộc và năng lực thực hiện.
+Impact and effort are two useful dimensions, but they do not make the entire decision. A high-impact improvement may depend on another platform component that is not yet ready. A small task might unlock many subsequent efforts. An item with low direct visibility that mitigates security risk or aids service recovery may warrant high priority. Therefore, teams need to combine empirical data, risk evaluation, confidence levels, dependencies, and execution capacity.
 
-Bài học này trình bày cách hình thành danh sách cải tiến, ước lượng tác động và công sức, sử dụng ma trận hoặc mô hình điểm, chọn danh mục công việc cân bằng, theo dõi kết quả và điều chỉnh ưu tiên khi có bằng chứng mới.
+This lesson covers how to build an improvement backlog, estimate impact and effort, apply matrices or scoring models, select a balanced portfolio of work, track results, and adjust priorities as new evidence arrives.
 
-## 1. Vì sao cần ưu tiên cải tiến có hệ thống?
+## 1. Why systematic improvement prioritization is necessary
 
-Cải tiến thường cạnh tranh trực tiếp với phát triển tính năng, sửa lỗi, hỗ trợ vận hành và công việc bắt buộc. Nếu không có cách ưu tiên, nhóm dễ gặp các tình huống:
+Improvements compete directly with feature development, bug fixing, operational support, and mandatory work. Without a prioritization method, teams easily run into situations such as:
 
-- Chọn cải tiến dễ thấy nhưng không giải quyết nguyên nhân chính.
-- Liên tục tối ưu một bộ test vốn không phải điểm nghẽn.
-- Trì hoãn xử lý flaky test khiến nhóm mất niềm tin vào pipeline.
-- Đầu tư tự động hóa cho kịch bản ít chạy trong khi luồng quan trọng chưa được bảo vệ.
-- Thực hiện nhiều thay đổi cùng lúc nên không biết thay đổi nào tạo ra kết quả.
-- Để nợ kỹ thuật và nợ kiểm thử tăng mà không có chủ sở hữu.
-- Không dành thời gian cho bảo trì, dữ liệu, môi trường và khả năng quan sát.
-- Đánh giá thành công bằng số lượng task hoàn thành thay vì tác động thực tế.
+- Picking visible improvements that fail to address root causes.
+- Continuously optimizing a test suite that is not the actual bottleneck.
+- Delaying flaky test fixes until the team loses trust in the pipeline.
+- Investing in automation for rarely run scenarios while critical flows go unprotected.
+- Making multiple changes simultaneously so it becomes impossible to tell which produced the result.
+- Allowing technical debt and test debt to grow without owners.
+- Failing to allocate time for maintenance, data, environments, and observability.
+- Measuring success by number of tasks completed rather than actual impact.
 
-Một quy trình ưu tiên giúp nhóm tập trung vào cải tiến có giá trị cao hơn trong giới hạn nguồn lực. Nó cũng tạo căn cứ để giải thích vì sao một việc được làm trước, một việc được hoãn và một việc cần thêm dữ liệu.
+A prioritization process helps teams focus on higher-value improvements within resource limits. It also provides clear rationale for why one item is done first, another is deferred, and another needs more data.
 
-### Kết quả mong đợi
+### Expected outcomes
 
-Một quyết định ưu tiên tốt cần làm rõ:
+A good prioritization decision clarifies:
 
-- Vấn đề hoặc cơ hội đang được giải quyết.
-- Ai hoặc luồng công việc nào được hưởng lợi.
-- Tác động dự kiến và cách đo.
-- Công sức, chi phí và thời gian cần thiết.
-- Rủi ro nếu không thực hiện.
-- Mức độ tin cậy của ước lượng.
-- Phụ thuộc và điều kiện sẵn sàng.
-- Người sở hữu, thời hạn và tiêu chí hoàn tất.
+- The problem or opportunity being addressed.
+- Who or which workflow benefits.
+- Expected impact and how to measure it.
+- Required effort, cost, and elapsed time.
+- Risks of not acting.
+- Confidence level of the estimates.
+- Dependencies and readiness conditions.
+- Owner, deadline, and completion criteria.
 
-Ưu tiên không phải cam kết bất biến. Khi dữ liệu, rủi ro, năng lực hoặc mục tiêu thay đổi, thứ tự cần được xem xét lại.
+Priorities are not immutable commitments. When data, risks, capacity, or goals change, the ranking must be revisited.
 
-## 2. Xác định đúng cơ hội cải tiến
+## 2. Identifying the right improvement opportunities
 
-Trước khi chấm điểm, cần mô tả cơ hội cải tiến dưới dạng vấn đề hoặc kết quả cần đạt. Một đề xuất như “mua công cụ kiểm thử mới” chưa cho biết vấn đề nào cần giải quyết. Một đề xuất tốt hơn có thể là “giảm thời gian chuẩn bị môi trường tích hợp từ 45 phút xuống dưới 10 phút để nhóm có thể chạy kiểm thử hồi quy thường xuyên hơn”.
+Before scoring, describe the improvement opportunity in terms of the problem or desired outcome. A proposal like "buy a new testing tool" does not say what problem needs solving. A better proposal is "reduce integration environment setup time from 45 minutes to under 10 minutes so the team can run regression tests more frequently."
 
-### Nguồn phát hiện cơ hội
+### Sources of improvement opportunities
 
-Cơ hội cải tiến có thể đến từ:
+Improvement opportunities can come from:
 
-- Số liệu pipeline: thời gian chạy, tỷ lệ thất bại, thời gian chờ và số lần rerun.
-- Chất lượng kiểm thử: flaky test, test bị bỏ qua, lỗi lọt và độ bao phủ rủi ro.
-- Hoạt động triage: thời gian phát hiện, phân loại, tái hiện và sửa lỗi.
-- Sự cố production: nguyên nhân lặp lại, thiếu log, thiếu cảnh báo hoặc khó phục hồi.
-- Phản hồi từ developer, QA, nghiệp vụ và vận hành.
-- Nút thắt quy trình: chờ môi trường, dữ liệu, review hoặc phê duyệt.
-- Chi phí vận hành: runner, license, môi trường và công sức bảo trì.
-- Thay đổi sản phẩm: kiến trúc mới, tăng tải, thêm tích hợp hoặc yêu cầu tuân thủ.
-- Retrospective và review sau phát hành.
-- Kết quả thử nghiệm hoặc đánh giá công cụ.
+- Pipeline metrics: runtime, failure rate, wait time, and rerun counts.
+- Test quality: flaky tests, skipped tests, escaped bugs, and risk coverage.
+- Triage activities: time to detect, classify, reproduce, and fix bugs.
+- Production incidents: recurring causes, missing logs, missing alerts, or difficult recovery.
+- Feedback from developers, QA, business, and operations.
+- Process bottlenecks: waiting for environments, data, reviews, or approvals.
+- Operational costs: runners, licenses, environments, and maintenance effort.
+- Product changes: new architecture, load growth, added integrations, or compliance needs.
+- Retrospectives and post-release reviews.
+- Pilot results or tool evaluations.
 
-### Phân biệt triệu chứng và vấn đề gốc
+### Distinguishing symptoms from root problems
 
-Ví dụ, pipeline mất 40 phút có thể do:
+For example, a 40-minute pipeline could be caused by:
 
-- Nhiều test E2E chạy tuần tự.
-- Runner thiếu CPU hoặc bộ nhớ.
-- Test khởi tạo dữ liệu quá chậm.
-- Một nhóm test flaky thường xuyên phải chạy lại.
-- Mỗi test tạo môi trường riêng dù có thể tái sử dụng an toàn.
-- Pipeline chờ dịch vụ bên ngoài.
+- Many E2E tests running sequentially.
+- Runners lacking CPU or memory.
+- Slow test data initialization.
+- A group of flaky tests requiring frequent reruns.
+- Each test provisioning a separate environment despite safe reuse being possible.
+- The pipeline waiting on external services.
 
-Đề xuất “tăng số runner” có thể giảm thời gian chờ nhưng không xử lý test chậm hoặc dữ liệu kém hiệu quả. Trước khi ưu tiên giải pháp, cần hiểu nguyên nhân và xác định chỉ số đang bị ảnh hưởng.
+Proposing "add more runners" might cut queue wait time without addressing slow tests or inefficient data setup. Before prioritizing a solution, understand the cause and identify the affected metric.
 
-### Viết đề xuất theo cấu trúc vấn đề – tác động – kết quả
+### Writing proposals using Problem – Impact – Outcome
 
-Một đề xuất ngắn nên có:
+A brief proposal should contain:
 
-1. **Vấn đề:** điều gì đang gây khó khăn hoặc rủi ro?
-2. **Bằng chứng:** số liệu, ví dụ hoặc phản hồi nào hỗ trợ nhận định?
-3. **Đối tượng ảnh hưởng:** nhóm, người dùng hoặc luồng nào?
-4. **Kết quả mong muốn:** điều gì sẽ tốt hơn sau cải tiến?
-5. **Cách đo:** chỉ số nào xác nhận kết quả?
-6. **Giải pháp dự kiến:** hướng xử lý ban đầu, có thể thay đổi sau điều tra.
+1. **Problem:** what is causing difficulty or risk?
+2. **Evidence:** what metrics, examples, or feedback support this?
+3. **Affected audience:** which teams, users, or flows?
+4. **Desired outcome:** what will be better after the improvement?
+5. **Measurement:** which metrics confirm the outcome?
+6. **Proposed solution:** initial approach, subject to change after investigation.
 
-Không nên gắn giải pháp quá sớm khi chưa hiểu vấn đề. Có thể đưa nhiều phương án khác nhau vào đánh giá.
+Do not lock into a solution too early before understanding the problem. Multiple options can be brought into the evaluation.
 
-## 3. Xác định tác động cần đo
+## 3. Identifying the impact to measure
 
-Tác động là lợi ích hoặc mức giảm rủi ro dự kiến nếu cải tiến thành công. Tác động không chỉ là tiết kiệm thời gian. Với chiến lược kiểm thử, nó có thể liên quan đến chất lượng bằng chứng, khả năng phát hiện lỗi, độ tin cậy, tốc độ phản hồi và chi phí vận hành.
+Impact is the expected benefit or risk reduction if the improvement succeeds. Impact is not only time saved. For a test strategy, it can relate to evidence quality, defect detection capability, reliability, feedback speed, and operational cost.
 
-### Tác động đến tốc độ và luồng công việc
+### Impact on speed and workflow
 
-- Giảm thời gian chạy pipeline.
-- Giảm thời gian chờ môi trường hoặc dữ liệu.
-- Rút ngắn thời gian triage và tái hiện lỗi.
-- Tăng số vòng phản hồi trong ngày.
-- Giảm thời gian chuẩn bị bản phát hành.
-- Giảm công việc thủ công lặp lại.
+- Reducing pipeline execution duration.
+- Reducing environment or data wait time.
+- Shortening bug triage and reproduction time.
+- Increasing feedback loops per day.
+- Reducing release preparation time.
+- Reducing repetitive manual work.
 
-Cần phân biệt thời gian chạy với thời gian chờ. Một pipeline chạy 20 phút nhưng chờ 40 phút để có runner vẫn tạo tổng thời gian phản hồi dài.
+Distinguish runtime from wait time. A pipeline that runs in 20 minutes but waits 40 minutes for a runner still yields long total feedback time.
 
-### Tác động đến chất lượng và rủi ro
+### Impact on quality and risk
 
-- Tăng khả năng phát hiện lỗi quan trọng trước phát hành.
-- Giảm lỗi lọt vào production.
-- Tăng độ tin cậy của kết quả kiểm thử.
-- Giảm flaky test và false alarm.
-- Tăng khả năng kiểm tra dữ liệu, bảo mật hoặc tính nhất quán.
-- Giảm nguy cơ thao tác sai trong migration hoặc triển khai.
-- Cải thiện khả năng truy vết và giải thích quyết định.
+- Increasing detection of critical bugs pre-release.
+- Reducing defects escaping to production.
+- Increasing reliability of test results.
+- Reducing flaky tests and false alarms.
+- Improving verification of data, security, or consistency.
+- Reducing error risk during migrations or deployments.
+- Improving traceability and decision explainability.
 
-Không nên dùng tỷ lệ pass làm đại diện duy nhất cho chất lượng. Một cải tiến làm giảm test thất bại bằng cách bỏ qua test có thể làm pipeline xanh hơn nhưng giảm khả năng phát hiện lỗi.
+Do not use pass rate as the sole proxy for quality. An improvement that lowers failures by skipping tests may make the pipeline greener while weakening defect detection.
 
-### Tác động đến con người và phối hợp
+### Impact on people and collaboration
 
-- Giảm gián đoạn và context switching.
-- Giảm phụ thuộc vào một chuyên gia.
-- Giúp thành viên mới tiếp nhận công việc nhanh hơn.
-- Làm rõ quyền sở hữu và quyết định.
-- Giảm xung đột do thông tin thiếu hoặc không nhất quán.
-- Tăng khả năng phối hợp giữa phát triển, kiểm thử, nghiệp vụ và vận hành.
+- Reducing interruptions and context switching.
+- Reducing dependence on a single specialist.
+- Helping new team members onboard faster.
+- Clarifying ownership and decisions.
+- Reducing friction from missing or inconsistent information.
+- Improving collaboration across development, testing, business, and operations.
 
-### Tác động đến chi phí
+### Impact on cost
 
-- Giảm giờ công bảo trì hoặc xử lý thủ công.
-- Giảm chi phí hạ tầng, runner và license.
-- Tránh chi phí sự cố, khôi phục hoặc bồi hoàn.
-- Giảm chi phí duy trì công cụ hoặc tích hợp trùng lặp.
-- Giảm chi phí cơ hội do chậm phát hành.
+- Reducing maintenance or manual handling hours.
+- Reducing infrastructure, runner, and license costs.
+- Avoiding incident, recovery, or compensation costs.
+- Reducing costs of maintaining duplicate tools or integrations.
+- Reducing opportunity cost from delayed releases.
 
-### Tác động chiến lược và khả năng mở khóa
+### Strategic impact and unlocking capability
 
-Một cải tiến có thể không tạo lợi ích lớn ngay lập tức nhưng mở đường cho nhiều việc khác. Ví dụ, chuẩn hóa dữ liệu kiểm thử có thể giúp tự động hóa nhiều luồng, tạo môi trường tạm thời và kiểm tra migration đáng tin cậy hơn.
+An improvement might not produce huge immediate gains yet pave the way for many other initiatives. For instance, standardizing test data can enable automating more flows, spinning up ephemeral environments, and testing migrations reliably.
 
-Cần ghi nhận giá trị mở khóa này, nhưng không nên phóng đại lợi ích tương lai chưa có kế hoạch cụ thể.
+Record this unlocking value, but do not inflate future benefits without concrete plans.
 
-## 4. Đánh giá tác động theo nhiều chiều
+## 4. Multi-dimensional impact assessment
 
-Có thể dùng các chiều sau để tránh chỉ nhìn một chỉ số:
+Use the following dimensions to avoid looking at just one metric:
 
-| Chiều tác động | Câu hỏi đánh giá | Ví dụ bằng chứng |
+| Impact Dimension | Assessment Question | Example Evidence |
 |---|---|---|
-| Người dùng/nghiệp vụ | Có giảm lỗi hoặc gián đoạn ở luồng quan trọng không? | Sự cố, ticket hỗ trợ, giao dịch lỗi |
-| Chất lượng | Có tăng khả năng phát hiện lỗi hoặc giảm false positive không? | Lỗi lọt, test flaky, kết quả hồi quy |
-| Tốc độ | Có rút ngắn thời gian phản hồi hoặc chờ không? | Lead time, pipeline duration |
-| Độ tin cậy | Có giảm gián đoạn hoặc cải thiện phục hồi không? | Tỷ lệ thành công, MTTR |
-| Năng suất nhóm | Có giảm thao tác thủ công hoặc phụ thuộc cá nhân không? | Giờ công, thời gian triage |
-| Chi phí | Có giảm chi phí hạ tầng hoặc vận hành không? | Chi phí runner, license, giờ công |
-| Tuân thủ/chứng minh | Có cải thiện truy vết và độ tin cậy hồ sơ không? | Hồ sơ thiếu, thời gian audit |
-| Khả năng mở rộng | Có hỗ trợ kiến trúc, tải hoặc nhóm mới không? | Nút thắt, giới hạn năng lực |
+| Users / business | Does it reduce errors or disruptions in critical flows? | Incidents, support tickets, failed transactions |
+| Quality | Does it improve defect detection or cut false positives? | Escaped bugs, flaky tests, regression results |
+| Speed | Does it shorten feedback or wait times? | Lead time, pipeline duration |
+| Reliability | Does it reduce disruptions or improve recovery? | Success rate, MTTR |
+| Team productivity | Does it reduce manual steps or individual bottlenecks? | Person-hours, triage time |
+| Cost | Does it lower infrastructure or operational costs? | Runner costs, licenses, labor hours |
+| Compliance / evidence | Does it improve traceability and record trustworthiness? | Missing records, audit time |
+| Scalability | Does it support new architecture, load, or teams? | Bottlenecks, capacity limits |
 
-Không phải mọi cải tiến cần tác động trên tất cả chiều. Chọn những chiều liên quan và ghi rõ chiều nào không áp dụng.
+Not every improvement needs to impact every dimension. Select relevant dimensions and explicitly note non-applicable ones.
 
-### Tác động trực tiếp và gián tiếp
+### Direct and indirect impact
 
-Tác động trực tiếp có thể đo ngay, ví dụ pipeline giảm 15 phút. Tác động gián tiếp cần thận trọng hơn, ví dụ giảm mệt mỏi do chờ đợi có thể cải thiện trải nghiệm nhóm nhưng khó quy đổi thành con số chính xác.
+Direct impact can be measured immediately, such as cutting pipeline duration by 15 minutes. Indirect impact requires caution, such as reducing wait fatigue improving team experience, which is hard to translate into an exact number.
 
-Có thể ghi nhận lợi ích định tính nếu chưa có dữ liệu, nhưng cần nói rõ đó là giả định và xác định cách kiểm tra sau triển khai.
+Qualitative benefits can be recorded when data is not yet available, provided they are clearly labeled as assumptions with a post-deployment check defined.
 
-## 5. Ước lượng công sức thực hiện
+## 5. Estimating implementation effort
 
-Công sức là tổng nguồn lực cần để đưa cải tiến đến trạng thái có thể sử dụng và duy trì. Không nên chỉ ước lượng thời gian viết mã hoặc cấu hình công cụ.
+Effort is the total resources needed to bring an improvement to a usable and maintainable state. Do not estimate only coding or tool configuration time.
 
-Các thành phần cần tính:
+Components to account for:
 
-- Điều tra và xác nhận nguyên nhân.
-- Thiết kế giải pháp.
-- Thay đổi mã, test, dữ liệu hoặc hạ tầng.
-- Tích hợp với hệ thống hiện có.
-- Review và phê duyệt.
-- Kiểm thử, thử nghiệm và xác minh.
-- Di chuyển hoặc chuyển đổi người dùng.
-- Tài liệu và đào tạo.
-- Triển khai và theo dõi.
-- Bảo trì sau khi đưa vào sử dụng.
+- Investigating and confirming the root cause.
+- Designing the solution.
+- Modifying code, tests, data, or infrastructure.
+- Integrating with existing systems.
+- Reviews and approvals.
+- Testing, piloting, and verification.
+- Migration or user transition.
+- Documentation and training.
+- Rollout and monitoring.
+- Post-deployment ongoing maintenance.
 
-### Công sức khác với thời gian lịch
+### Effort vs. calendar time
 
-Một cải tiến cần 5 ngày công của hai người có thể kéo dài ba tuần nếu phụ thuộc vào phê duyệt, môi trường hoặc nhóm khác. Cần ước lượng riêng:
+An improvement needing 5 person-days from two people might span three weeks if dependent on approvals, environments, or other teams. Estimate separately:
 
-- **Effort:** tổng công sức của các vai trò.
-- **Elapsed time:** thời gian lịch từ bắt đầu đến hoàn tất.
-- **Waiting time:** thời gian chờ phụ thuộc hoặc quyết định.
-- **Ongoing cost:** công sức duy trì sau khi triển khai.
+- **Effort:** total labor across roles.
+- **Elapsed time:** calendar time from start to completion.
+- **Waiting time:** time waiting on dependencies or decisions.
+- **Ongoing cost:** maintenance effort after rollout.
 
-### Đưa chi phí duy trì vào ước lượng
+### Factoring maintenance cost into estimates
 
-Một framework mới có thể triển khai nhanh nhưng tạo thêm chi phí nâng cấp, license, plugin, bảo mật và hỗ trợ. Một script đơn giản có thể rẻ lúc đầu nhưng khó mở rộng và thiếu người sở hữu.
+A new framework might deploy quickly yet add ongoing upgrade, license, plugin, security, and support costs. A simple script might be cheap initially yet hard to scale and unowned.
 
-Ước lượng nên tính cả chi phí vòng đời phù hợp với phạm vi quyết định.
+Estimates should include lifecycle costs suited to the decision scope.
 
-### Dùng dải ước lượng khi chưa chắc chắn
+### Using estimate ranges under uncertainty
 
-Thay vì ghi “3 ngày” khi chưa điều tra, có thể ước lượng “2–5 ngày công, chưa gồm thời gian chờ nhóm nền tảng”. Dải ước lượng phản ánh mức bất định và giúp người quyết định hiểu rủi ro kế hoạch.
+Rather than writing "3 days" before investigating, estimate "2–5 person-days, excluding platform team wait time." Ranges reflect uncertainty and help decision-makers understand schedule risk.
 
-## 6. Chấm điểm tác động và công sức
+## 6. Scoring impact and effort
 
-Để so sánh nhiều đề xuất, nhóm có thể dùng thang điểm định tính. Một ví dụ đơn giản:
+To compare multiple proposals, teams can use a qualitative scoring scale. A simple example:
 
-### Thang tác động
+### Impact scale
 
-| Điểm | Mức | Mô tả |
+| Score | Level | Description |
 |---:|---|---|
-| 1 | Rất thấp | Lợi ích giới hạn, ít người hoặc ít công việc được hưởng lợi |
-| 2 | Thấp | Cải thiện nhỏ ở một khu vực |
-| 3 | Trung bình | Cải thiện rõ cho một luồng hoặc nhóm |
-| 4 | Cao | Ảnh hưởng nhiều luồng, nhóm hoặc giảm rủi ro đáng kể |
-| 5 | Rất cao | Bảo vệ luồng cốt lõi, giảm rủi ro nghiêm trọng hoặc mở khóa năng lực chiến lược |
+| 1 | Very low | Limited benefit; few people or workflows benefit |
+| 2 | Low | Minor improvement in one area |
+| 3 | Medium | Clear improvement for one flow or team |
+| 4 | High | Affects multiple flows, teams, or significantly lowers risk |
+| 5 | Very high | Protects core flows, cuts severe risk, or unlocks strategic capability |
 
-### Thang công sức
+### Effort scale
 
-| Điểm | Mức | Mô tả |
+| Score | Level | Description |
 |---:|---|---|
-| 1 | Rất thấp | Có thể hoàn tất trong vài giờ hoặc thay đổi rất nhỏ |
-| 2 | Thấp | Khoảng một đến hai ngày công, ít phụ thuộc |
-| 3 | Trung bình | Vài ngày đến khoảng một tuần công |
-| 4 | Cao | Nhiều tuần công hoặc cần phối hợp nhiều vai trò |
-| 5 | Rất cao | Dự án nhiều giai đoạn, phụ thuộc lớn hoặc chi phí duy trì đáng kể |
+| 1 | Very low | Completable in a few hours or a very small change |
+| 2 | Low | Roughly one to two person-days, minimal dependencies |
+| 3 | Medium | Several days to about one person-week |
+| 4 | High | Multiple person-weeks or requires multi-role coordination |
+| 5 | Very high | Multi-phase project, major dependencies, or significant maintenance cost |
 
-Đây là thang minh họa. Nhóm nên định nghĩa dải thời gian phù hợp với quy mô và cách ước lượng của mình.
+This is an illustrative scale. Teams should define time bands suited to their size and estimation practices.
 
-### Ma trận tác động – công sức
+### Impact–effort matrix
 
-| Tác động / Công sức | Thấp | Trung bình | Cao |
+| Impact / Effort | Low | Medium | High |
 |---|---|---|---|
-| Cao | Ưu tiên sớm | Lập kế hoạch gần | Chia giai đoạn, xác minh lợi ích |
-| Trung bình | Chọn khi có năng lực | So sánh với việc khác | Chỉ làm khi có lý do chiến lược |
-| Thấp | Quick win nếu gần như không có chi phí | Đưa backlog thấp | Hoãn hoặc loại bỏ |
+| High | Prioritize early | Plan in near term | Phase the work, verify benefits |
+| Medium | Pick up when capacity allows | Compare against other items | Do only with strategic justification |
+| Low | Quick win if near-zero cost | Low backlog priority | Defer or drop |
 
-Ma trận giúp định hướng thảo luận:
+The matrix guides discussion:
 
-- **Tác động cao, công sức thấp:** thường là ứng viên ưu tiên sớm.
-- **Tác động cao, công sức cao:** cần chia nhỏ, thử nghiệm hoặc đưa vào lộ trình.
-- **Tác động thấp, công sức thấp:** có thể làm khi đang có khoảng trống, nhưng tránh để chúng chiếm hết thời gian.
-- **Tác động thấp, công sức cao:** thường nên hoãn hoặc loại bỏ trừ khi có yêu cầu bắt buộc.
+- **High impact, low effort:** usually early priority candidates.
+- **High impact, high effort:** break down, pilot, or place on the roadmap.
+- **Low impact, low effort:** can fill capacity gaps, but avoid letting them consume all available time.
+- **Low impact, high effort:** generally defer or drop unless mandatory.
 
-Không nên coi ma trận là thuật toán tự động. Một cải tiến giảm rủi ro nghiêm trọng có thể cần thực hiện dù công sức cao và lợi ích khó đo trực tiếp.
+Do not treat the matrix as an automated algorithm. An improvement mitigating a severe risk may be necessary even with high effort and hard-to-measure direct gains.
 
-## 7. Dùng tỷ lệ tác động trên công sức một cách thận trọng
+## 7. Using the impact-to-effort ratio carefully
 
-Một cách so sánh nhanh là chia điểm tác động cho điểm công sức:
+A quick comparison method divides impact score by effort score:
 
 \[
-\text{Tỷ lệ ưu tiên sơ bộ} = \frac{\text{Điểm tác động}}{\text{Điểm công sức}}
+\text{Preliminary Priority Ratio} = \frac{\text{Impact Score}}{\text{Effort Score}}
 \]
 
-Ví dụ:
+Example:
 
-| Cải tiến | Tác động | Công sức | Tỷ lệ |
+| Improvement | Impact | Effort | Ratio |
 |---|---:|---:|---:|
-| Sửa nhóm test flaky chính | 5 | 2 | 2,5 |
-| Tự động tạo dữ liệu test | 4 | 3 | 1,33 |
-| Thay toàn bộ framework E2E | 4 | 5 | 0,8 |
-| Chuẩn hóa báo cáo test | 2 | 1 | 2,0 |
+| Fix major flaky test group | 5 | 2 | 2.5 |
+| Automate test data generation | 4 | 3 | 1.33 |
+| Replace entire E2E framework | 4 | 5 | 0.8 |
+| Standardize test reporting | 2 | 1 | 2.0 |
 
-Tỷ lệ cao giúp phát hiện ứng viên có tác động tương đối lớn so với công sức. Tuy nhiên, nó có một số giới hạn:
+A high ratio highlights candidates with relatively strong impact for their effort. However, it has limitations:
 
-- Điểm là thang thứ bậc, không phải đơn vị đo chính xác.
-- Tỷ lệ có thể làm một việc nhỏ nhưng ít quan trọng đứng quá cao.
-- Không thể hiện rủi ro bắt buộc hoặc phụ thuộc.
-- Không phản ánh độ tin cậy của ước lượng.
-- Không tính đầy đủ giá trị mở khóa và chi phí duy trì.
+- Scores are ordinal scales, not exact measurement units.
+- Ratios can rank small, less critical tasks overly high.
+- It does not capture mandatory risk or dependencies.
+- It does not reflect estimate confidence.
+- It underweights unlocking value and maintenance cost.
 
-Dùng tỷ lệ như tín hiệu để thảo luận, không dùng như thứ tự tuyệt đối.
+Use ratios as a discussion signal, not an absolute ranking.
 
-## 8. Bổ sung độ tin cậy và mức bất định
+## 8. Incorporating confidence and uncertainty
 
-Một ước lượng tác động cao nhưng chỉ dựa trên phỏng đoán cần được xử lý khác với lợi ích đã được đo nhiều lần. Vì vậy, nên ghi mức độ tin cậy.
+A high-impact estimate based purely on guesswork must be treated differently from benefits measured repeatedly. Therefore, record a confidence level.
 
-Có thể dùng ba mức:
+Three levels can be used:
 
-- **Cao:** có số liệu nền, nguyên nhân đã được xác nhận hoặc kết quả thử nghiệm.
-- **Trung bình:** có ví dụ và bằng chứng một phần, nhưng phạm vi hoặc hiệu quả còn bất định.
-- **Thấp:** chủ yếu là giả định, chưa kiểm tra nguyên nhân hoặc chưa rõ người hưởng lợi.
+- **High:** backed by baseline metrics, confirmed root causes, or trial data.
+- **Medium:** supported by examples and partial evidence, with remaining uncertainty in scope or effectiveness.
+- **Low:** mostly assumptions, unverified root cause, or unclear beneficiaries.
 
-### Điều chỉnh cách xử lý theo độ tin cậy
+### Adjusting handling based on confidence
 
-- Tác động cao, công sức thấp, tin cậy cao: có thể đưa vào kế hoạch gần.
-- Tác động cao nhưng tin cậy thấp: thực hiện spike hoặc thử nghiệm nhỏ trước.
-- Công sức cao và bất định cao: chia giai đoạn, giới hạn phạm vi hoặc xác minh phụ thuộc.
-- Tác động thấp và tin cậy thấp: thường chưa cần đầu tư thêm thời gian phân tích.
+- High impact, low effort, high confidence: candidate for near-term planning.
+- High impact but low confidence: run a spike or small experiment first.
+- High effort and high uncertainty: phase the work, narrow scope, or verify dependencies.
+- Low impact and low confidence: typically no further analysis investment needed.
 
-### Spike là một hạng mục có đầu ra
+### A spike is an item with an explicit deliverable
 
-Spike không phải thời gian nghiên cứu không giới hạn. Cần xác định câu hỏi cần trả lời, thời gian tối đa, cách thử và kết quả cần bàn giao. Ví dụ: “Trong hai ngày, đo khả năng giảm thời gian pipeline bằng cách chạy song song một nhóm test đại diện; đầu ra là số liệu trước/sau và ước lượng triển khai toàn bộ.”
+A spike is not open-ended research time. Define the question to answer, timebox, trial method, and deliverable. Example: "In two days, measure pipeline speedup from parallelizing a representative test group; deliverable is before/after metrics and full rollout estimate."
 
-## 9. Tính đến rủi ro nếu không cải tiến
+## 9. Accounting for the risk of not improving
 
-Một số cải tiến không tạo lợi ích dễ nhìn thấy nhưng giảm nguy cơ sự cố. Nếu chỉ chấm điểm theo năng suất hoặc thời gian tiết kiệm, nhóm có thể liên tục hoãn công việc bảo mật, phục hồi và độ tin cậy.
+Some improvements deliver less visible day-to-day gains yet cut incident risk. Scoring purely on productivity or time saved can cause teams to perpetually delay security, recovery, and reliability work.
 
-Đánh giá rủi ro nếu không thực hiện:
+Assess the risk of inaction:
 
-- Hậu quả có thể xảy ra.
-- Khả năng hoặc tần suất.
-- Phạm vi người dùng, dữ liệu và dịch vụ.
-- Khả năng phát hiện trước khi hậu quả lan rộng.
-- Khả năng phục hồi.
-- Nghĩa vụ pháp lý, hợp đồng hoặc chính sách.
-- Thời gian còn lại trước khi rủi ro tăng.
+- Potential consequences.
+- Likelihood or frequency.
+- Affected users, data, and services.
+- Detectability before consequences spread.
+- Recoverability.
+- Legal, contractual, or policy obligations.
+- Remaining time before risk escalates.
 
-### Ví dụ các cải tiến giảm rủi ro
+### Examples of risk-reducing improvements
 
-- Bổ sung kiểm thử phân quyền cho API nhạy cảm.
-- Tạo kiểm thử migration và đối soát dữ liệu.
-- Thiết lập backup restore drill.
-- Bổ sung cảnh báo cho lỗi webhook hoặc backlog.
-- Loại bỏ secret khỏi log.
-- Tăng khả năng rollback của thay đổi schema.
-- Kiểm thử concurrency cho giao dịch quan trọng.
+- Adding authorization tests for sensitive APIs.
+- Building migration and data reconciliation tests.
+- Establishing backup restore drills.
+- Adding alerts for webhook failures or backlogs.
+- Stripping secrets from logs.
+- Improving rollback capability for schema changes.
+- Adding concurrency tests for critical transactions.
 
-Nếu rủi ro vượt ngưỡng chấp nhận hoặc có yêu cầu bắt buộc, công việc có thể trở thành điều kiện phải làm. Khi đó, ma trận tác động/công sức vẫn giúp lập kế hoạch thực hiện, nhưng không được dùng để loại bỏ nghĩa vụ.
+If risk exceeds acceptable thresholds or carries a mandatory requirement, the work may become required. In such cases, the impact/effort matrix helps schedule execution, not waive the obligation.
 
-## 10. Xem xét phụ thuộc và khả năng sẵn sàng
+## 10. Considering dependencies and readiness
 
-Một cải tiến có thể có giá trị cao nhưng chưa thể thực hiện vì thiếu nền tảng, quyền, dữ liệu hoặc quyết định từ nhóm khác.
+An improvement may be high-value yet blocked due to missing foundations, permissions, data, or cross-team decisions.
 
-Cần xác định:
+Identify:
 
-- Phụ thuộc kỹ thuật.
-- Nhóm cần hỗ trợ.
-- Quyền và môi trường.
-- Thay đổi kiến trúc hoặc hợp đồng liên quan.
-- Lịch phát hành và thời điểm phù hợp.
-- Rủi ro xung đột với công việc đang chạy.
-- Điều kiện để bắt đầu.
-- Phương án nếu phụ thuộc chậm.
+- Technical dependencies.
+- Supporting teams needed.
+- Permissions and environments.
+- Related architectural or contract changes.
+- Release schedule and timing suitability.
+- Conflict risk with in-flight work.
+- Conditions required to start.
+- Contingency plan if dependencies slip.
 
-### Phân biệt giá trị và mức sẵn sàng
+### Distinguishing value from readiness
 
-Một hạng mục chưa sẵn sàng không đồng nghĩa nó ít quan trọng. Có thể giữ mức ưu tiên cao nhưng ghi trạng thái “blocked” và xử lý phụ thuộc. Ngược lại, một hạng mục sẵn sàng ngay không tự động trở thành ưu tiên cao nhất.
+An unready item does not mean it is unimportant. Keep its high priority while marking it "blocked" and actively resolving dependencies. Conversely, an immediately ready item does not automatically become top priority.
 
-### Ưu tiên công việc mở khóa
+### Prioritizing unlocking work
 
-Một cải tiến nền tảng có thể làm giảm công sức của nhiều cải tiến sau. Ví dụ, chuẩn hóa môi trường tạm thời có thể mở khóa kiểm thử tích hợp song song, kiểm thử migration và kiểm tra nhánh lỗi. Giá trị mở khóa nên được mô tả bằng các hạng mục cụ thể sẽ được hỗ trợ.
+A foundational improvement can lower effort for many downstream improvements. For example, standardizing ephemeral environments can unlock parallel integration testing, migration tests, and failure-path verification. Unlocking value should be stated in terms of the specific downstream items enabled.
 
-## 11. Chia nhỏ cải tiến lớn để tạo giá trị sớm
+## 11. Breaking large improvements into early value slices
 
-Cải tiến lớn thường có rủi ro ước lượng cao và thời gian phản hồi dài. Chia nhỏ giúp kiểm tra giả định, thu được giá trị sớm và có thể dừng nếu kết quả không như mong đợi.
+Large improvements carry high estimation risk and long feedback loops. Slicing them tests assumptions, captures early value, and allows stopping if outcomes disappoint.
 
-Ví dụ, thay toàn bộ framework E2E có thể chia thành:
+For example, replacing an entire E2E framework can be sliced into:
 
-1. Đo thời gian và độ ổn định hiện tại.
-2. Chọn một luồng đại diện để thử framework mới.
-3. So sánh khả năng bảo trì, tốc độ và độ tin cậy.
-4. Xác định chiến lược chạy song song hoặc chuyển đổi.
-5. Chuyển một nhóm test có giá trị cao.
-6. Theo dõi kết quả và chi phí duy trì.
-7. Quyết định mở rộng hoặc dừng.
+1. Measure current runtime and stability.
+2. Pick one representative flow to trial the new framework.
+3. Compare maintainability, speed, and reliability.
+4. Define a parallel-run or migration strategy.
+5. Migrate one high-value test group.
+6. Monitor results and maintenance cost.
+7. Decide whether to expand or stop.
 
-### Định nghĩa lát cắt có thể kiểm chứng
+### Defining a verifiable slice
 
-Mỗi lát cắt nên có:
+Each slice should have:
 
-- Phạm vi rõ.
-- Người dùng hoặc nhóm hưởng lợi.
-- Kết quả đo được.
-- Phụ thuộc cần thiết.
-- Điều kiện dừng.
-- Cách hoàn nguyên nếu thử nghiệm thất bại.
+- Clear scope.
+- Benefiting users or teams.
+- Measurable outcome.
+- Required dependencies.
+- Stop criteria.
+- Rollback approach if the trial fails.
 
-Không nên chia nhỏ theo số task kỹ thuật mà không tạo được kết quả có thể đánh giá.
+Do not slice by technical tasks that fail to produce an evaluable outcome.
 
-## 12. Các mô hình ưu tiên có thể sử dụng
+## 12. Prioritization models you can use
 
-Ma trận tác động/công sức phù hợp với thảo luận nhanh. Khi danh sách lớn hoặc nhiều bên liên quan, có thể dùng mô hình có cấu trúc hơn.
+The impact/effort matrix suits quick discussions. When the list grows large or involves many stakeholders, a more structured model can help.
 
 ### RICE
 
-RICE thường gồm:
+RICE typically comprises:
 
-- **Reach:** số người hoặc đối tượng được ảnh hưởng trong một khoảng thời gian.
-- **Impact:** mức tác động đến mỗi đối tượng.
-- **Confidence:** độ tin cậy của ước lượng.
-- **Effort:** công sức thực hiện.
+- **Reach:** how many people or items are affected within a given period.
+- **Impact:** impact level per item.
+- **Confidence:** estimate confidence.
+- **Effort:** implementation effort.
 
-Một công thức thường dùng:
+A common formula:
 
 \[
 \text{RICE} = \frac{\text{Reach} \times \text{Impact} \times \text{Confidence}}{\text{Effort}}
 \]
 
-Phù hợp khi có thể ước lượng phạm vi hưởng lợi và cần so sánh nhiều sáng kiến. Hạn chế là các giá trị có thể khó đo và không phản ánh đầy đủ nghĩa vụ bắt buộc hoặc rủi ro hiếm nhưng nghiêm trọng.
+Suitable when reach can be estimated and many initiatives need comparison. Limitations: values can be hard to measure and may underrepresent mandatory obligations or rare, high-severity risks.
 
 ### WSJF
 
-Weighted Shortest Job First so sánh chi phí trì hoãn với kích thước công việc. Có thể dùng các thành phần:
+Weighted Shortest Job First compares cost of delay against job size. Components can include:
 
-- Giá trị người dùng hoặc nghiệp vụ.
-- Mức giảm rủi ro hoặc tạo cơ hội.
-- Tính cấp bách theo thời gian.
-- Kích thước công việc.
+- User or business value.
+- Risk reduction or opportunity enablement.
+- Time criticality.
+- Job size.
 
-Công thức khái quát:
+General formula:
 
 \[
 \text{WSJF} = \frac{\text{Cost of Delay}}{\text{Job Size}}
 \]
 
-Phù hợp khi cần xem xét công việc nào mất giá trị nhiều nhất nếu bị trì hoãn. Cần thống nhất cách chấm điểm và tránh tạo độ chính xác giả.
+Suitable when examining which work loses the most value if delayed. Requires aligned scoring definitions and avoiding false precision.
 
 ### MoSCoW
 
-Phân loại thành:
+Categorizes into:
 
-- Must have: bắt buộc.
-- Should have: rất quan trọng nhưng có thể có phương án thay thế.
-- Could have: có giá trị nhưng không thiết yếu.
-- Won't have this time: không thực hiện trong chu kỳ này.
+- Must have: mandatory.
+- Should have: highly important, though workarounds may exist.
+- Could have: valuable, not essential.
+- Won't have this time: out of scope for this cycle.
 
-MoSCoW hữu ích để thống nhất phạm vi, nhưng không tự xếp thứ tự giữa các mục trong cùng nhóm. Cần bổ sung tác động, công sức và phụ thuộc.
+MoSCoW is helpful for aligning cycle scope, but does not rank items within the same group. Pair it with impact, effort, and dependencies.
 
 ### Cost of Delay
 
-Đánh giá tổn thất hoặc giá trị bị mất khi trì hoãn. Ví dụ, cải tiến giảm rủi ro bảo mật có thể cần làm trước khi mở rộng người dùng; tối ưu pipeline có thể tiết kiệm thời gian mỗi ngày; tài liệu phục hồi có thể rất quan trọng trước mùa cao điểm.
+Evaluates loss or missed value from delaying work. For example, a security risk fix may be needed before user expansion; pipeline optimization saves time daily; recovery docs are vital before peak season.
 
-Không nhất thiết phải quy mọi tác động thành tiền. Có thể dùng mức định tính và ghi rõ cơ sở.
+Not every impact must be converted into currency. Qualitative tiers with stated rationale work well.
 
-### Chọn mô hình theo mục đích
+### Choosing a model by purpose
 
-| Tình huống | Mô hình phù hợp |
+| Situation | Suitable Model |
 |---|---|
-| Nhóm nhỏ, ít hạng mục | Ma trận tác động/công sức |
-| Nhiều đề xuất cần so sánh | RICE hoặc thang điểm có trọng số |
-| Công việc có giá trị giảm dần theo thời gian | Cost of Delay hoặc WSJF |
-| Chốt phạm vi một chu kỳ | MoSCoW kết hợp đánh giá tác động |
-| Có nghĩa vụ hoặc rủi ro bắt buộc | Cổng bắt buộc trước khi xếp hạng các việc tùy chọn |
+| Small team, few items | Impact/effort matrix |
+| Many proposals to compare | RICE or weighted scoring |
+| Work whose value decays over time | Cost of Delay or WSJF |
+| Locking scope for a cycle | MoSCoW combined with impact assessment |
+| Mandatory obligations or risks | Mandatory gate before ranking optional work |
 
-Không cần dùng nhiều mô hình cùng lúc. Chọn một cách đủ minh bạch để ra quyết định và giữ nhất quán trong một chu kỳ.
+You do not need multiple models simultaneously. Pick one transparent enough for decision-making and keep it consistent within a cycle.
 
-## 13. Thiết kế thang điểm có trọng số
+## 13. Designing a weighted scoring model
 
-Khi nhiều yếu tố cần được cân nhắc, nhóm có thể tạo điểm tổng hợp. Ví dụ:
+When multiple factors must be weighed, teams can create a composite score. Example:
 
 \[
-\text{Điểm giá trị} =
+\text{Value Score} =
 0.30I + 0.25R + 0.20T + 0.15U + 0.10E
 \]
 
-Trong đó:
+Where:
 
-- \(I\): tác động đến người dùng hoặc nghiệp vụ.
-- \(R\): mức giảm rủi ro.
-- \(T\): cải thiện tốc độ hoặc năng suất.
-- \(U\): giá trị mở khóa hoặc khả năng mở rộng.
-- \(E\): mức cấp thiết theo thời gian.
+- \(I\): user or business impact.
+- \(R\): risk reduction.
+- \(T\): speed or productivity gain.
+- \(U\): unlocking or scalability value.
+- \(E\): time urgency.
 
-Các trọng số chỉ là ví dụ. Nhóm cần thống nhất theo mục tiêu; nếu rủi ro bảo mật là trọng tâm, trọng số giảm rủi ro có thể cao hơn.
+Weights are illustrative. Align them with goals; if security risk is paramount, the risk-reduction weight can be higher.
 
-Công sức có thể chấm riêng theo thang 1–5 hoặc ước lượng ngày công. Không nên trừ công sức khỏi điểm giá trị theo cách tùy tiện; hãy dùng tỷ lệ hoặc ma trận đã thống nhất.
+Effort can be scored separately on a 1–5 scale or estimated in person-days. Do not subtract effort arbitrarily from value score; use an agreed ratio or matrix.
 
-### Ví dụ tính điểm
+### Scoring example
 
-Giả sử một cải tiến được chấm:
+Suppose an improvement is scored:
 
-- Tác động \(I=4\)
-- Giảm rủi ro \(R=5\)
-- Tốc độ \(T=3\)
-- Mở khóa \(U=4\)
-- Cấp thiết \(E=3\)
+- Impact \(I=4\)
+- Risk reduction \(R=5\)
+- Speed \(T=3\)
+- Unlocking \(U=4\)
+- Urgency \(E=3\)
 
-Điểm giá trị:
+Value score:
 
 \[
 0.30(4)+0.25(5)+0.20(3)+0.15(4)+0.10(3)=3.95
 \]
 
-Nếu công sức là 2 trên thang 1–5, đây có thể là ứng viên ưu tiên cao. Tuy nhiên, vẫn cần xem độ tin cậy, phụ thuộc và điều kiện bắt buộc.
+If effort is 2 on a 1–5 scale, this is a strong high-priority candidate. Still, review confidence, dependencies, and mandatory constraints.
 
-### Tránh độ chính xác giả
+### Avoiding false precision
 
-Một điểm 3,95 không có nghĩa giá trị chính xác hơn điểm 3,8. Mô hình giúp cấu trúc cuộc thảo luận, không biến đánh giá chủ quan thành sự thật khoa học. Nên ghi lý do và khoảng bất định thay vì chỉ lưu tổng điểm.
+A score of 3.95 does not mean its value is strictly greater than 3.8. Scoring structures discussion rather than turning subjective judgments into scientific fact. Record rationale and uncertainty ranges instead of storing only the total score.
 
-## 14. Cân bằng quick wins và cải tiến nền tảng
+## 14. Balancing quick wins and foundational improvements
 
-Quick win là việc có thể tạo giá trị trong thời gian ngắn với công sức thấp. Cải tiến nền tảng có thể mất nhiều thời gian nhưng giảm chi phí hoặc rủi ro trong dài hạn.
+A quick win delivers short-term value with low effort. A foundational improvement takes longer yet lowers cost or risk over the long run.
 
-Nếu chỉ làm quick win, nhóm có thể liên tục sửa triệu chứng và không xử lý nợ kỹ thuật. Nếu chỉ đầu tư nền tảng, nhóm có thể mất nhiều chu kỳ mà chưa tạo giá trị quan sát được.
+Focusing solely on quick wins traps teams in treating symptoms while leaving technical debt untouched. Focusing solely on foundational work can leave multiple cycles without visible progress.
 
-Một danh mục cân bằng có thể gồm:
+A balanced portfolio can include:
 
-- Cải tiến nhanh giúp giảm điểm đau hiện tại.
-- Cải tiến giảm rủi ro cho luồng quan trọng.
-- Đầu tư nền tảng giúp mở khóa năng lực.
-- Bảo trì và loại bỏ nợ kỹ thuật.
-- Thử nghiệm nhỏ để kiểm chứng giả định.
-- Công việc bắt buộc về bảo mật, tuân thủ hoặc vận hành.
+- Quick improvements easing current pain points.
+- Risk-reducing improvements for critical flows.
+- Foundational investments unlocking capabilities.
+- Maintenance and paying down technical debt.
+- Small experiments validating assumptions.
+- Mandatory security, compliance, or operational work.
 
-Tỷ lệ phân bổ không nên cố định cho mọi nhóm. Có thể thay đổi theo giai đoạn sản phẩm, sự cố, thời hạn phát hành và năng lực hiện tại.
+Allocation ratios should not be fixed for every team. Adjust them by product stage, incidents, release deadlines, and current capacity.
 
-### Dành năng lực cho bảo trì
+### Reserving capacity for maintenance
 
-Nếu toàn bộ thời gian được dùng cho tính năng mới, nợ kiểm thử và hạ tầng sẽ tích lũy. Nhóm nên dành một phần năng lực có kế hoạch cho bảo trì, nhưng cần đo hiệu quả và điều chỉnh theo nhu cầu thực tế.
+If all time goes to new features, testing and infrastructure debt accumulates. Teams should plan dedicated capacity for maintenance, measure effectiveness, and adjust based on actual needs.
 
-## 15. Ví dụ ưu tiên cải tiến trong nhóm kiểm thử
+## 15. Example: prioritizing improvements in a testing team
 
-Giả sử nhóm có các đề xuất sau:
+Suppose a team has the following proposals:
 
-| Đề xuất | Tác động | Công sức | Tin cậy | Nhận định |
+| Proposal | Impact | Effort | Confidence | Assessment |
 |---|---:|---:|---|---|
-| Sửa 20 test flaky gây rerun thường xuyên | Cao | Thấp | Cao | Ưu tiên sớm |
-| Tạo công cụ seed dữ liệu dùng chung | Cao | Trung bình | Trung bình | Làm spike rồi chia giai đoạn |
-| Thay framework E2E toàn bộ | Trung bình/Cao | Rất cao | Thấp | Thử nghiệm trên một luồng trước |
-| Bổ sung dashboard lỗi theo dịch vụ | Trung bình/Cao | Thấp | Cao | Có thể làm sớm nếu metric sẵn có |
-| Viết lại toàn bộ tài liệu cũ | Thấp/Trung bình | Cao | Thấp | Chọn tài liệu quan trọng và cập nhật theo thay đổi |
-| Thêm kiểm thử phân quyền cho API nhạy cảm | Rất cao | Trung bình | Cao | Ưu tiên theo rủi ro |
+| Fix 20 flaky tests causing frequent reruns | High | Low | High | Prioritize early |
+| Build shared data seeding tool | High | Medium | Medium | Run spike then phase |
+| Replace entire E2E framework | Medium/High | Very high | Low | Trial on one flow first |
+| Add per-service defect dashboard | Medium/High | Low | High | Do early if metrics exist |
+| Rewrite all legacy documentation | Low/Medium | High | Low | Pick critical docs and update as changes happen |
+| Add authorization tests for sensitive APIs | Very high | Medium | High | Prioritize by risk |
 
-Nhóm không nên chọn chỉ theo tỷ lệ tác động/công sức. Kiểm thử phân quyền có thể là điều kiện cần vì rủi ro; sửa flaky test có thể giải phóng thời gian ngay; dashboard hỗ trợ điều tra; công cụ seed có thể mở khóa nhiều kiểm thử; thay framework cần thêm bằng chứng trước khi đầu tư lớn.
+Do not select strictly by impact/effort ratio. Authorization tests may be required due to risk; fixing flaky tests frees up immediate capacity; the dashboard aids investigations; the seeding tool unlocks more tests; framework replacement needs more evidence before major investment.
 
-### Chuyển danh sách thành kế hoạch
+### Turning the list into a plan
 
-Một kế hoạch khả thi có thể:
+A feasible plan could be:
 
-1. Sửa nhóm flaky test có tác động lớn.
-2. Bổ sung kiểm thử phân quyền theo phạm vi rủi ro.
-3. Làm spike công cụ seed dữ liệu.
-4. Tạo dashboard từ metric hiện có.
-5. Thử framework mới trên một luồng có giá trị.
-6. Chỉ mở rộng khi kết quả thử nghiệm chứng minh lợi ích.
+1. Fix the high-impact group of flaky tests.
+2. Add authorization tests by risk scope.
+3. Run a spike on the data seeding tool.
+4. Build the dashboard from existing metrics.
+5. Trial the new framework on one high-value flow.
+6. Expand only if trial results prove benefits.
 
-Thứ tự có thể thay đổi nếu có sự cố hoặc thời hạn mới. Điều quan trọng là lý do thay đổi được ghi lại.
+Order can shift if new incidents or deadlines appear. What matters is documenting why priorities changed.
 
-## 16. Đánh giá cải tiến theo tác động đến toàn bộ vòng đời kiểm thử
+## 16. Evaluating improvements across the entire testing lifecycle
 
-Một cải tiến có thể tạo lợi ích ở một giai đoạn nhưng tăng chi phí ở giai đoạn khác.
+An improvement can help one stage while increasing costs in another.
 
-Ví dụ, tự động hóa thêm nhiều E2E có thể tăng khả năng kiểm tra hành trình, nhưng cũng làm pipeline chậm, flaky và tốn bảo trì nếu chọn sai tầng.
+For example, automating more E2E tests can widen journey coverage yet slow the pipeline, add flakiness, and increase maintenance if placed at the wrong layer.
 
-Cần xem toàn bộ vòng đời:
+Examine the full lifecycle:
 
-- Phân tích yêu cầu.
-- Chuẩn bị dữ liệu và môi trường.
-- Thiết kế kiểm thử.
-- Thực thi và phản hồi.
-- Triage và điều tra.
-- Sửa lỗi và hồi quy.
-- Phát hành và giám sát.
-- Bảo trì tài sản kiểm thử.
+- Requirement analysis.
+- Data and environment preparation.
+- Test design.
+- Execution and feedback.
+- Triage and investigation.
+- Bug fixing and regression.
+- Release and monitoring.
+- Test asset maintenance.
 
-### Đánh giá chi phí dịch chuyển
+### Assessing cost shifting
 
-Hãy hỏi:
+Ask:
 
-- Công việc có giảm ở bước này nhưng tăng ở bước khác không?
-- Có tạo thêm phụ thuộc vào một công cụ hoặc chuyên gia không?
-- Có làm tăng thời gian bảo trì không?
-- Có tạo false positive hoặc giảm khả năng quan sát không?
-- Có ảnh hưởng tốc độ developer feedback không?
-- Có làm quy trình khó hiểu hơn với người mới không?
+- Does work decrease at this step only to increase at another?
+- Does it add dependence on a single tool or specialist?
+- Does it increase maintenance time?
+- Does it cause false positives or reduce observability?
+- Does it affect developer feedback speed?
+- Does it make workflows harder for newcomers to understand?
 
-Một cải tiến chỉ có giá trị nếu tổng thể tốt hơn trong bối cảnh mục tiêu, không chỉ làm đẹp một chỉ số cục bộ.
+An improvement is valuable only if the whole improves relative to goals, not just one local metric.
 
-## 17. Chọn phạm vi thử nghiệm trước khi đầu tư lớn
+## 17. Scoping trials before large investments
 
-Khi tác động hoặc công sức chưa chắc chắn, nên thực hiện thử nghiệm có giới hạn.
+When impact or effort is uncertain, run a bounded trial.
 
-### Xác định giả thuyết
+### Define the hypothesis
 
-Ví dụ: “Chạy song song nhóm API test sẽ giảm thời gian pipeline ít nhất 30% mà không tăng flaky rate hoặc tải database vượt ngưỡng.”
+Example: "Running the API test group in parallel will reduce pipeline duration by at least 30% without increasing flaky rate or database load past thresholds."
 
-### Chọn phạm vi đại diện
+### Select a representative scope
 
-Chọn một nhóm test đủ đại diện cho dữ liệu, phụ thuộc và mức tải, nhưng đủ nhỏ để hoàn nguyên dễ dàng.
+Pick a test subset representative enough in data, dependencies, and load, yet small enough to revert easily.
 
-### Xác định tiêu chí thành công và dừng
+### Define success and stop criteria
 
-Ví dụ:
+Examples:
 
-- Thời gian chạy giảm tối thiểu 25%.
-- Tỷ lệ thất bại không tăng đáng kể.
-- Không tạo tranh chấp dữ liệu.
-- Chi phí runner không vượt ngân sách.
-- Kết quả có thể tái hiện qua nhiều lần chạy.
+- Runtime decreases by at least 25%.
+- Failure rate does not rise significantly.
+- No data contention occurs.
+- Runner costs stay within budget.
+- Results are reproducible across multiple runs.
 
-### Ghi nhận kết quả
+### Record results
 
-Lưu dữ liệu trước/sau, phiên bản, cấu hình, số lần chạy, giới hạn và khuyến nghị. Nếu thử nghiệm không đạt, ghi rõ giả thuyết nào bị bác bỏ và bài học thu được.
+Save before/after data, versions, configurations, run counts, limitations, and recommendations. If the trial fails, note which hypothesis was disproved and lessons learned.
 
-Không nên kéo dài thử nghiệm vô hạn chỉ vì đã đầu tư công sức. Cần có thời hạn và quyết định tiếp tục, điều chỉnh hoặc dừng.
+Do not drag out an experiment indefinitely simply because effort was spent. Set a deadline and decide to continue, adjust, or stop.
 
-## 18. Xem xét phụ thuộc và trình tự thực hiện
+## 18. Considering dependencies and execution sequence
 
-Một số cải tiến phải thực hiện theo thứ tự. Ví dụ, muốn chạy E2E song song có thể cần cô lập dữ liệu trước. Muốn đo hiệu năng cần môi trường và dữ liệu đại diện. Muốn tự động hóa kiểm thử hợp đồng cần thống nhất schema.
+Some improvements must happen in order. Running E2E tests in parallel may require data isolation first. Performance measurement requires representative environments and data. Automating contract tests requires schema alignment.
 
-Có thể biểu diễn phụ thuộc:
+Dependencies can be expressed as:
 
-**Chuẩn hóa dữ liệu → Cô lập test state → Chạy song song → Đo hiệu năng pipeline**
+**Standardize data → Isolate test state → Parallelize execution → Measure pipeline performance**
 
-### Phân biệt hạng mục tiên quyết và hạng mục độc lập
+### Distinguishing prerequisite vs. independent items
 
-- **Tiên quyết:** phải hoàn thành trước khi hạng mục khác bắt đầu.
-- **Độc lập:** có thể thực hiện song song.
-- **Có thể thay thế:** có phương án khác nếu phụ thuộc chưa sẵn sàng.
-- **Mở khóa:** giúp nhiều hạng mục sau khả thi hơn.
+- **Prerequisite:** must finish before another item starts.
+- **Independent:** can proceed in parallel.
+- **Substitutable:** an alternative exists if a dependency is not ready.
+- **Unlocking:** makes multiple downstream items feasible.
 
-Không nên xếp hạng từng task riêng lẻ mà bỏ qua chuỗi phụ thuộc. Một hạng mục có điểm tác động thấp nhưng là điều kiện tiên quyết có thể cần thực hiện trước.
+Do not rank individual tasks in isolation while ignoring dependency chains. An item with a low standalone impact score that acts as a prerequisite may need to go first.
 
-### Quản lý giới hạn công việc đang làm
+### Managing work-in-progress limits
 
-Nếu nhóm bắt đầu quá nhiều cải tiến cùng lúc, công việc bị phân mảnh và kéo dài. Nên giới hạn WIP, hoàn tất hạng mục đang làm trước khi mở thêm việc, trừ khi có lý do khẩn cấp.
+Starting too many improvements at once fragments effort and drags out completion. Limit WIP and finish active items before opening new ones unless urgent.
 
-## 19. Phân bổ nguồn lực và năng lực thực hiện
+## 19. Allocating resources and execution capacity
 
-Ưu tiên cao không có nghĩa có thể bắt đầu ngay. Cần xem nhóm có người, thời gian, quyền và kỹ năng phù hợp hay không.
+High priority does not mean work can start immediately. Check whether the team has the right people, time, permissions, and skills.
 
-Các yếu tố:
+Factors:
 
-- Số người có thể thực hiện.
-- Kỹ năng chuyên môn cần thiết.
-- Công việc tính năng và hỗ trợ đã cam kết.
-- Lịch phát hành và thời gian đóng băng.
-- Thời gian chờ nhóm khác.
-- Năng lực môi trường và hạ tầng.
-- Ngân sách công cụ hoặc dịch vụ.
-- Chi phí bảo trì sau cải tiến.
+- Number of available contributors.
+- Required specialized skills.
+- Committed feature and support work.
+- Release schedules and freeze windows.
+- Wait time on other teams.
+- Environment and infrastructure capacity.
+- Budget for tools or services.
+- Post-improvement maintenance cost.
 
-### Không dùng 100% năng lực danh nghĩa
+### Do not plan at 100% nominal capacity
 
-Thời gian của nhóm còn bị chia cho hỗ trợ, review, sự cố, họp, học tập và công việc không dự đoán được. Kế hoạch nên dùng năng lực thực tế đã quan sát trong các chu kỳ trước, có dự phòng phù hợp.
+Team time is also spent on support, reviews, incidents, meetings, learning, and unplanned work. Base plans on observed actual capacity from prior cycles with appropriate buffers.
 
-### Gắn người sở hữu và người dự phòng
+### Assign an owner and a backup
 
-Cải tiến quan trọng cần người sở hữu và người có thể tiếp nhận. Nếu chỉ một chuyên gia có thể triển khai hoặc duy trì, cải tiến có thể tạo ra điểm phụ thuộc mới.
+Important improvements need a primary owner and someone able to take over. If only one specialist can implement or maintain it, the improvement creates a new single point of failure.
 
-## 20. Theo dõi tiến độ và kết quả sau cải tiến
+## 20. Tracking progress and post-improvement outcomes
 
-Hoàn thành task không đồng nghĩa đạt tác động mong đợi. Cần đo trước và sau, đồng thời theo dõi xem lợi ích có duy trì hay không.
+Completing a task does not guarantee the expected impact was achieved. Measure before and after, and track whether benefits hold over time.
 
-### Xác định đường cơ sở
+### Establishing a baseline
 
-Trước khi thay đổi, ghi:
+Before changing anything, record:
 
-- Chỉ số hiện tại.
-- Khoảng thời gian đo.
-- Số mẫu hoặc số lần chạy.
-- Phạm vi và điều kiện.
-- Nguồn dữ liệu.
-- Yếu tố có thể làm kết quả sai lệch.
+- Current metric value.
+- Measurement timeframe.
+- Sample size or run count.
+- Scope and conditions.
+- Data source.
+- Factors that could skew results.
 
-Ví dụ, thời gian pipeline trung bình có thể bị ảnh hưởng bởi cache, tải runner hoặc số test thay đổi. Cần so sánh các lần chạy tương đương hoặc phân tích theo nhóm.
+For example, average pipeline duration can be affected by caches, runner load, or test count changes. Compare equivalent runs or segment by group.
 
-### Chọn chỉ số kết quả
+### Choosing outcome metrics
 
-| Mục tiêu cải tiến | Chỉ số kết quả |
+| Improvement Goal | Outcome Metrics |
 |---|---|
-| Giảm flaky test | Tỷ lệ rerun do flaky, số test bị quarantine, tỷ lệ thất bại không ổn định |
-| Tăng tốc pipeline | Thời gian end-to-end, thời gian chờ runner, chi phí mỗi lần chạy |
-| Cải thiện dữ liệu | Thời gian chuẩn bị, tỷ lệ lỗi fixture, khả năng tái tạo |
-| Tăng khả năng phát hiện | Lỗi phát hiện trước phát hành, lỗi lọt, độ bao phủ rủi ro |
-| Cải thiện triage | Thời gian từ lỗi đến phân loại và xác định nguyên nhân |
-| Tăng khả năng phục hồi | Thời gian khôi phục, tỷ lệ diễn tập đạt, số bước thủ công |
-| Cải thiện tài liệu | Thời gian tìm thông tin, số câu hỏi lặp, tỷ lệ tài liệu quan trọng còn đúng |
+| Reduce flaky tests | Flaky rerun rate, quarantined test count, unstable failure rate |
+| Speed up pipeline | End-to-end duration, runner queue time, cost per run |
+| Improve test data | Setup time, fixture failure rate, reproducibility |
+| Increase detection | Pre-release bugs caught, escaped defects, risk coverage |
+| Improve triage | Time from failure to classification and root cause identification |
+| Increase resilience | Recovery time, drill pass rate, manual step count |
+| Improve documentation | Time to find info, repeated questions, accuracy rate of key docs |
 
-### Kiểm tra tác động phụ
+### Checking side effects
 
-Một cải tiến có thể đạt mục tiêu chính nhưng gây vấn đề khác. Ví dụ, tăng song song làm pipeline nhanh hơn nhưng khiến database quá tải. Cần theo dõi các chỉ số bảo vệ (guardrail) để phát hiện trade-off.
+An improvement can hit its primary target while causing another issue. Increased parallelism speeds up the pipeline yet overloads the database. Monitor guardrail metrics to spot trade-offs.
 
-### Quyết định sau đo lường
+### Post-measurement decisions
 
-- Giữ và mở rộng nếu lợi ích được xác nhận.
-- Điều chỉnh nếu kết quả một phần hoặc có tác động phụ.
-- Hoàn nguyên nếu rủi ro vượt lợi ích.
-- Dừng nếu giả thuyết bị bác bỏ.
-- Cập nhật ước lượng và ưu tiên của các hạng mục liên quan.
+- Keep and expand if benefits are confirmed.
+- Adjust if results are partial or have side effects.
+- Revert if risks outweigh benefits.
+- Stop if the hypothesis is disproved.
+- Update estimates and priorities of related items.
 
-## 21. Quản lý danh mục cải tiến
+## 21. Managing the improvement backlog
 
-Danh sách cải tiến nên được quản lý như một backlog có mục tiêu và chủ sở hữu, không phải một danh sách ý tưởng không giới hạn.
+The improvement list should be managed like a backlog with objectives and owners, not an unbounded wish list.
 
-Mỗi mục nên có:
+Each item should include:
 
-- ID và tiêu đề.
-- Vấn đề và bằng chứng.
-- Kết quả mong muốn.
-- Nhóm hoặc người hưởng lợi.
-- Tác động theo các chiều liên quan.
-- Công sức và chi phí duy trì.
-- Độ tin cậy.
-- Rủi ro nếu trì hoãn.
-- Phụ thuộc và trạng thái sẵn sàng.
-- Chủ sở hữu và người hỗ trợ.
-- Chỉ số thành công.
-- Trạng thái và ngày xem xét.
+- ID and title.
+- Problem and evidence.
+- Desired outcome.
+- Benefiting team or audience.
+- Impact across relevant dimensions.
+- Effort and maintenance cost.
+- Confidence level.
+- Risk if delayed.
+- Dependencies and readiness status.
+- Owner and supporters.
+- Success metric.
+- Status and review date.
 
-### Các trạng thái tham khảo
+### Suggested statuses
 
-- Ý tưởng mới.
-- Cần thêm dữ liệu.
-- Đã đánh giá.
-- Đã ưu tiên.
-- Sẵn sàng thực hiện.
-- Đang thực hiện.
-- Chờ phụ thuộc.
-- Đang đo kết quả.
-- Đã hoàn tất.
-- Đã hoãn.
-- Đã loại bỏ.
+- New idea.
+- Needs more data.
+- Assessed.
+- Prioritized.
+- Ready to implement.
+- In progress.
+- Waiting on dependency.
+- Measuring outcome.
+- Completed.
+- Deferred.
+- Dropped.
 
-Mục “đã hoãn” nên có lý do và điều kiện xem xét lại. Mục “đã loại bỏ” nên ghi lý do để nhóm không lặp lại cùng đề xuất mà không có thông tin mới.
+"Deferred" items should have rationale and re-evaluation triggers. "Dropped" items should record rationale so the team does not re-propose the same idea without new information.
 
-### Rà soát backlog định kỳ
+### Periodic backlog review
 
-Trong mỗi chu kỳ hoặc buổi review, nhóm cần:
+In each cycle or review session, the team should:
 
-- Bổ sung đề xuất mới từ số liệu và sự cố.
-- Xác nhận vấn đề còn tồn tại.
-- Cập nhật tác động và công sức.
-- Kiểm tra phụ thuộc.
-- Xem kết quả cải tiến đã triển khai.
-- Loại bỏ hoặc gộp mục trùng.
-- Chọn số lượng việc phù hợp năng lực.
+- Add new proposals from metrics and incidents.
+- Confirm existing problems still persist.
+- Update impact and effort estimates.
+- Check dependencies.
+- Review outcomes of deployed improvements.
+- Remove or merge duplicate items.
+- Select a workload matching capacity.
 
-## 22. Phối hợp khi nhiều nhóm cùng đề xuất cải tiến
+## 22. Coordinating when multiple teams propose improvements
 
-Các nhóm có thể có mục tiêu khác nhau. QA muốn giảm flaky test; developer muốn tăng tốc build; vận hành muốn cải thiện observability; nghiệp vụ muốn tăng kiểm tra luồng thanh toán.
+Teams can have different goals. QA wants fewer flaky tests; developers want faster builds; operations wants better observability; business wants stronger payment flow checks.
 
-Cần đánh giá trên mục tiêu chung và tác động toàn hệ thống.
+Evaluate against shared goals and system-wide impact.
 
-### Cách xử lý
+### Handling approach
 
-1. Chuẩn hóa đề xuất theo cùng cấu trúc.
-2. Xác định nhóm hưởng lợi và nhóm chịu chi phí.
-3. Làm rõ tác động chéo.
-4. Xác định ai có quyền quyết định khi nguồn lực xung đột.
-5. Chọn một danh mục ưu tiên chung hoặc ghi rõ danh mục theo nhóm.
-6. Giao chủ sở hữu và cơ chế phối hợp.
-7. Theo dõi lợi ích ở cấp liên nhóm.
+1. Standardize proposals under the same structure.
+2. Identify benefiting teams and teams bearing costs.
+3. Clarify cross-team impacts.
+4. Define who holds decision authority when resources conflict.
+5. Choose a shared priority list or explicitly separate lists per team.
+6. Assign owners and coordination mechanisms.
+7. Track benefits at the cross-team level.
 
-### Tránh tối ưu cục bộ
+### Avoiding local optimization
 
-Ví dụ, một nhóm có thể giảm thời gian test bằng cách chuyển nhiều kiểm thử sang môi trường dùng chung, nhưng làm môi trường quá tải cho các nhóm khác. Cần đánh giá tác động tổng thể, không chỉ số liệu của nhóm đề xuất.
+For example, one team cuts its test time by shifting many checks to a shared environment, overloading it for everyone else. Evaluate system-wide impact, not just the proposing team's metrics.
 
-## 23. Những sai lầm thường gặp
+## 23. Common mistakes
 
-- **Chọn việc dễ làm nhất:** tạo nhiều quick win nhưng bỏ qua rủi ro lớn.
-- **Chỉ nhìn tác động trực tiếp:** bỏ sót giá trị giảm rủi ro và mở khóa.
-- **Ước lượng công sức quá thấp:** quên điều tra, review, triển khai, tài liệu và bảo trì.
-- **Không tính thời gian chờ:** kế hoạch trông ngắn nhưng bị phụ thuộc kéo dài.
-- **Chấm điểm quá chính xác:** biến giả định thành con số có vẻ khách quan.
-- **Không ghi độ tin cậy:** hạng mục dựa trên phỏng đoán được xếp ngang bằng bằng chứng thực tế.
-- **Bỏ qua công việc bắt buộc:** dùng điểm thấp để trì hoãn bảo mật hoặc tuân thủ.
-- **Không chia nhỏ cải tiến lớn:** chờ quá lâu mới biết giả thuyết sai.
-- **Mở quá nhiều việc cùng lúc:** tăng WIP và thời gian hoàn tất.
-- **Không đo trước và sau:** không biết cải tiến có tạo giá trị không.
-- **Đo chỉ số sai:** pipeline nhanh hơn nhưng độ tin cậy giảm.
-- **Không có người sở hữu:** cải tiến hoàn thành nhưng không được duy trì.
-- **Không xem lại ưu tiên:** backlog không phản ánh rủi ro và mục tiêu hiện tại.
-- **Tối ưu cục bộ:** một nhóm tốt lên nhưng toàn hệ thống kém đi.
+- **Picking the easiest tasks:** generating quick wins while ignoring major risks.
+- **Looking only at direct impact:** missing risk-reduction and unlocking value.
+- **Underestimating effort:** forgetting investigation, review, deployment, docs, and maintenance.
+- **Ignoring wait time:** plans look short on paper yet drag out due to dependencies.
+- **Over-precise scoring:** turning assumptions into seemingly objective numbers.
+- **Omitting confidence:** guesswork items ranked equally with evidence-backed ones.
+- **Ignoring mandatory work:** using low scores to delay security or compliance.
+- **Not slicing large improvements:** waiting too long to find out a hypothesis is wrong.
+- **Starting too many items at once:** inflating WIP and cycle time.
+- **Not measuring before and after:** unable to tell if improvements delivered value.
+- **Measuring the wrong metric:** faster pipeline at the expense of reliability.
+- **No owner:** completed improvements go unmaintained.
+- **Not revisiting priorities:** backlog no longer reflects current risks and goals.
+- **Local optimization:** one team improves while the overall system degrades.
 
-## 24. Mẫu đề xuất cải tiến
+## 24. Improvement proposal template
 
 ~~~text
 ID:
-TÊN CẢI TIẾN:
-NGƯỜI ĐỀ XUẤT:
-NHÓM / SẢN PHẨM:
+IMPROVEMENT NAME:
+PROPOSER:
+TEAM / PRODUCT:
 
-VẤN ĐỀ:
-BẰNG CHỨNG:
-ĐỐI TƯỢNG ẢNH HƯỞNG:
-KẾT QUẢ MONG MUỐN:
+PROBLEM:
+EVIDENCE:
+AFFECTED AUDIENCE:
+DESIRED OUTCOME:
 
-TÁC ĐỘNG:
-- Người dùng / nghiệp vụ:
-- Chất lượng / rủi ro:
-- Tốc độ / năng suất:
-- Chi phí:
-- Khả năng mở khóa:
+IMPACT:
+- Users / business:
+- Quality / risk:
+- Speed / productivity:
+- Cost:
+- Unlocking potential:
 
-CÁCH ĐO:
-ĐƯỜNG CƠ SỞ:
-MỤC TIÊU SAU CẢI TIẾN:
+MEASUREMENT:
+BASELINE:
+POST-IMPROVEMENT TARGET:
 
-CÔNG SỨC:
-- Điều tra:
-- Thiết kế:
-- Thực hiện:
-- Kiểm thử / review:
-- Triển khai:
-- Tài liệu / đào tạo:
-- Bảo trì:
+EFFORT:
+- Investigation:
+- Design:
+- Implementation:
+- Testing / review:
+- Deployment:
+- Documentation / training:
+- Maintenance:
 
-ĐỘ TIN CẬY:
-RỦI RO NẾU TRÌ HOÃN:
-PHỤ THUỘC:
-ĐIỀU KIỆN SẴN SÀNG:
-CHỦ SỞ HỮU:
-NGƯỜI DỰ PHÒNG:
+CONFIDENCE:
+RISK IF DELAYED:
+DEPENDENCIES:
+READINESS CONDITIONS:
+OWNER:
+BACKUP:
 ~~~
 
-## 25. Mẫu bảng ưu tiên tác động và công sức
+## 25. Impact and effort prioritization table template
 
 ~~~text
-ID | TÊN | TÁC ĐỘNG | CÔNG SỨC | TIN CẬY | RỦI RO TRÌ HOÃN
-   | PHỤ THUỘC | CHỦ SỞ HỮU | QUYẾT ĐỊNH | LÝ DO
+ID | NAME | IMPACT | EFFORT | CONFIDENCE | DELAY RISK
+   | DEPENDENCIES | OWNER | DECISION | RATIONALE
 
-CÁCH CHẤM TÁC ĐỘNG:
+IMPACT SCORING:
 1 =
 2 =
 3 =
 4 =
 5 =
 
-CÁCH CHẤM CÔNG SỨC:
+EFFORT SCORING:
 1 =
 2 =
 3 =
 4 =
 5 =
 
-HẠNG MỤC BẮT BUỘC:
-HẠNG MỤC ƯU TIÊN CAO:
-HẠNG MỤC CẦN SPIKE:
-HẠNG MỤC CHỜ PHỤ THUỘC:
-HẠNG MỤC HOÃN / LOẠI BỎ:
-NGÀY RÀ SOÁT TIẾP THEO:
+MANDATORY ITEMS:
+HIGH-PRIORITY ITEMS:
+ITEMS NEEDING SPIKE:
+ITEMS WAITING ON DEPENDENCIES:
+DEFERRED / DROPPED ITEMS:
+NEXT REVIEW DATE:
 ~~~
 
-## 26. Mẫu kế hoạch thử nghiệm cải tiến
+## 26. Improvement trial plan template
 
 ~~~text
-TÊN THỬ NGHIỆM:
-VẤN ĐỀ CẦN GIẢI QUYẾT:
-GIẢ THUYẾT:
-PHẠM VI THỬ:
-NGƯỜI HƯỞNG LỢI:
+TRIAL NAME:
+PROBLEM TO SOLVE:
+HYPOTHESIS:
+TRIAL SCOPE:
+BENEFICIARIES:
 
-ĐƯỜNG CƠ SỞ:
-- Chỉ số:
-- Khoảng thời gian:
-- Nguồn dữ liệu:
-- Điều kiện đo:
+BASELINE:
+- Metric:
+- Timeframe:
+- Data source:
+- Measurement conditions:
 
-KẾT QUẢ MỤC TIÊU:
-CHỈ SỐ BẢO VỆ:
-PHỤ THUỘC:
-NGƯỜI SỞ HỮU:
-THỜI HẠN:
+TARGET OUTCOME:
+GUARDRAIL METRICS:
+DEPENDENCIES:
+OWNER:
+DEADLINE:
 
-CÁCH THỰC HIỆN:
-ĐIỀU KIỆN DỪNG:
-CÁCH HOÀN NGUYÊN:
-KẾT QUẢ THỰC TẾ:
-TÁC ĐỘNG PHỤ:
-KẾT LUẬN:
-- Mở rộng
-- Điều chỉnh
-- Hoàn nguyên
-- Dừng
+EXECUTION PLAN:
+STOP CRITERIA:
+ROLLBACK APPROACH:
+ACTUAL RESULTS:
+SIDE EFFECTS:
+CONCLUSION:
+- Expand
+- Adjust
+- Revert
+- Stop
 
-BƯỚC TIẾP THEO:
+NEXT STEPS:
 ~~~
 
-## 27. Mẫu rà soát danh mục cải tiến theo chu kỳ
+## 27. Periodic improvement portfolio review template
 
 ~~~text
-CHU KỲ:
-MỤC TIÊU SẢN PHẨM:
-NĂNG LỰC NHÓM:
+CYCLE:
+PRODUCT GOALS:
+TEAM CAPACITY:
 
-1. KẾT QUẢ CẢI TIẾN ĐÃ THỰC HIỆN
-- Hạng mục:
-- Đường cơ sở:
-- Kết quả:
-- Tác động phụ:
-- Quyết định:
+1. OUTCOMES OF IMPLEMENTED IMPROVEMENTS
+- Item:
+- Baseline:
+- Result:
+- Side effects:
+- Decision:
 
-2. RỦI RO / ĐIỂM NGHẼN MỚI
-- Vấn đề:
-- Bằng chứng:
-- Tác động:
-- Chủ sở hữu:
+2. NEW RISKS / BOTTLENECKS
+- Problem:
+- Evidence:
+- Impact:
+- Owner:
 
-3. DANH MỤC ƯU TIÊN TIẾP THEO
-- Hạng mục:
-- Tác động:
-- Công sức:
-- Độ tin cậy:
-- Phụ thuộc:
-- Lý do ưu tiên:
+3. NEXT PRIORITY LIST
+- Item:
+- Impact:
+- Effort:
+- Confidence:
+- Dependencies:
+- Priority rationale:
 
-4. NĂNG LỰC VÀ NGUỒN LỰC
-- Người thực hiện:
-- Kỹ năng cần:
-- Năng lực dành cho cải tiến:
-- Hỗ trợ cần thiết:
+4. CAPACITY AND RESOURCES
+- Contributors:
+- Required skills:
+- Capacity allocated to improvements:
+- Required support:
 
-5. QUYẾT ĐỊNH
-- Bắt đầu:
-- Tiếp tục:
-- Chờ:
-- Hoãn:
-- Loại bỏ:
+5. DECISIONS
+- Start:
+- Continue:
+- Hold:
+- Defer:
+- Drop:
 
-NGƯỜI QUYẾT ĐỊNH:
-NGÀY REVIEW TIẾP THEO:
+DECISION MAKER:
+NEXT REVIEW DATE:
 ~~~
 
-## Kết luận
+## Conclusion
 
-Ưu tiên cải tiến theo tác động và công sức giúp nhóm tập trung nguồn lực vào những thay đổi tạo giá trị lớn nhất trong bối cảnh hiện tại. Để quyết định đáng tin cậy, cần mô tả đúng vấn đề, dùng bằng chứng để ước lượng tác động, tính đủ công sức vòng đời, ghi nhận độ bất định, xem xét rủi ro nếu trì hoãn và phụ thuộc liên nhóm.
+Prioritizing improvements by impact and effort helps teams focus resources on changes delivering the greatest value in the current context. To make reliable decisions, define the problem accurately, estimate impact with evidence, account for full lifecycle effort, record uncertainty, weigh delay risk, and factor in cross-team dependencies.
 
-Ma trận tác động/công sức, RICE, WSJF hoặc thang điểm có trọng số có thể hỗ trợ so sánh, nhưng không thay thế phán đoán và quyền quyết định. Nhóm cần bảo vệ công việc bắt buộc, cân bằng quick win với đầu tư nền tảng, chia nhỏ hạng mục lớn và đo kết quả trước/sau. Khi danh mục được rà soát định kỳ, có người sở hữu và điều chỉnh theo bằng chứng mới, hoạt động cải tiến trở thành một phần liên tục của chiến lược kiểm thử thay vì một danh sách ý tưởng không được thực hiện.
+Impact/effort matrices, RICE, WSJF, or weighted scoring models support comparison, but do not replace judgment and decision authority. Teams need to protect mandatory work, balance quick wins with foundational investments, slice large initiatives, and measure before/after outcomes. When the backlog is reviewed periodically, owned clearly, and adjusted on new evidence, improvement becomes a continuous part of the test strategy rather than an unexecuted wish list.

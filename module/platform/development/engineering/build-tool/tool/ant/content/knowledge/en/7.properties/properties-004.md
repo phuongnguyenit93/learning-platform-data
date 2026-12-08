@@ -1,19 +1,19 @@
-# Nạp cấu hình từ tệp .properties và tham số -propertyfile trong Apache Ant
+# Loading Configuration from `.properties` Files and the `-propertyfile` Flag in Apache Ant
 
-Buildfile Ant thường cần những giá trị thay đổi theo dự án hoặc môi trường chạy: thư mục mã nguồn, thư mục đầu ra, phiên bản ứng dụng, URL dịch vụ, tên artifact và tùy chọn biên dịch. Nếu ghi cứng tất cả giá trị này vào build.xml, mỗi lần đổi môi trường hoặc phiên bản, người phát triển có thể phải sửa file build.
+Ant buildfiles often need values that vary by project or runtime environment: source directories, output directories, application version, service URLs, artifact names, and compiler options. Hardcoding all of these values into build.xml means developers may have to edit the build file every time the environment or version changes.
 
-Ant hỗ trợ nạp các cặp tên–giá trị từ tệp theo định dạng Java Properties. Có hai cách thường dùng:
+Ant supports loading name–value pairs from files in the Java Properties format. There are two common approaches:
 
-- Dùng task property với thuộc tính file ngay trong buildfile.
-- Truyền tùy chọn -propertyfile khi gọi Ant để nạp cấu hình cho một lần chạy.
+- Using the property task with the file attribute directly inside the buildfile.
+- Passing the -propertyfile flag when invoking Ant to load configuration for a single run.
 
-Sau khi được nạp, giá trị có thể được tham chiếu trong buildfile bằng cú pháp ${property.name}. Nhờ đó, cùng một buildfile có thể sử dụng cấu hình phát triển, kiểm thử hoặc production mà không phải chỉnh sửa nội dung build cho từng môi trường.
+Once loaded, values can be referenced in the buildfile using the ${property.name} syntax. As a result, the same buildfile can use development, testing, or production configurations without modifying build logic for each environment.
 
-## 1. Tệp .properties có cấu trúc như thế nào?
+## 1. How is a `.properties` file structured?
 
-Tệp .properties là tệp văn bản lưu các cặp key và value. Mỗi dòng thường chứa một khai báo theo dạng key=value hoặc key:value.
+A .properties file is a plain text file storing key and value pairs. Each line typically contains one declaration in the form key=value or key:value.
 
-Ví dụ, tạo file config/build.properties:
+For example, create config/build.properties:
 
 ~~~properties
 # Application information
@@ -29,25 +29,25 @@ dist.dir=dist
 service.baseUrl=https://dev.example.test/api
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- app.name là tên ứng dụng.
-- app.version là phiên bản dùng để đặt tên artifact.
-- src.dir xác định thư mục mã nguồn.
-- build.dir và dist.dir xác định thư mục đầu ra.
-- service.baseUrl là địa chỉ dịch vụ mà ứng dụng hoặc quy trình build cần tham chiếu.
+- app.name is the application name.
+- app.version is the version used to name the artifact.
+- src.dir specifies the source directory.
+- build.dir and dist.dir specify the output directories.
+- service.baseUrl is the service address that the application or build process needs to reference.
 
-Một số quy tắc cơ bản của định dạng Properties:
+Some basic rules of the Properties format:
 
-- Dòng bắt đầu bằng dấu # hoặc ! được xem là comment.
-- Dòng trống được bỏ qua.
-- Dấu = hoặc : có thể phân cách key và value.
-- Key phân biệt chữ hoa và chữ thường. Ví dụ app.name và APP.NAME là hai tên khác nhau.
-- Nếu giá trị cần chứa ký tự phân cách hoặc khoảng trắng ở vị trí đặc biệt, dùng quy tắc escape của Java Properties.
-- Dấu gạch chéo ngược ở cuối dòng có thể dùng để nối dòng tiếp theo thành một giá trị nhiều dòng.
-- Ký tự Unicode có thể biểu diễn bằng escape dạng \uXXXX khi cần tương thích với cách đọc Properties dựa trên byte stream.
+- Lines starting with # or ! are treated as comments.
+- Blank lines are ignored.
+- Either = or : can separate the key and value.
+- Keys are case-sensitive. For example, app.name and APP.NAME are two different names.
+- If a value needs to contain delimiter characters or whitespace in special positions, follow Java Properties escaping rules.
+- A trailing backslash at the end of a line can be used to continue the next line as a multi-line value.
+- Unicode characters can be represented using \uXXXX escapes when compatibility with byte-stream-based Properties reading is required.
 
-Ví dụ có comment và giá trị nhiều dòng:
+Example with comments and a multi-line value:
 
 ~~~properties
 # Build label
@@ -58,11 +58,11 @@ release.note=Inventory application for \
 internal warehouse operations
 ~~~
 
-Tệp Properties không phải XML. Không đặt các key trong thẻ và không dùng cấu trúc lồng nhau. Ant đọc từng key/value rồi đưa chúng vào hệ thống property của project.
+Properties files are not XML. Do not wrap keys in tags or use nested structures. Ant reads each key/value pair and puts them into the project's property system.
 
-## 2. Nạp file bằng task property trong build.xml
+## 2. Loading a file with the `property` task in `build.xml`
 
-Cách thứ nhất là khai báo task property ở cấp project:
+The first approach is to declare the property task at the project level:
 
 ~~~xml
 <project name="inventory" default="package" basedir=".">
@@ -76,34 +76,34 @@ Cách thứ nhất là khai báo task property ở cấp project:
 </project>
 ~~~
 
-Khi Ant đọc buildfile, task property nạp các giá trị trong config/build.properties. Các task phía sau có thể sử dụng chúng bằng cú pháp tham chiếu property.
+When Ant reads the buildfile, the property task loads the values in config/build.properties. Subsequent tasks can use them via property reference syntax.
 
-Chạy:
+Run:
 
 ~~~bash
 ant show-config
 ~~~
 
-Ant sẽ hiển thị các giá trị tương ứng nếu file đã được nạp và các key tồn tại. Nếu tham chiếu đến property chưa được khai báo, biểu thức có thể vẫn còn nguyên trong thông báo hoặc giá trị task tùy nơi sử dụng; vì vậy hãy bảo đảm những property bắt buộc đã được cung cấp.
+Ant will display the corresponding values if the file was loaded and the keys exist. If an undeclared property is referenced, the expression may remain literally in the message or task value depending on where it is used; therefore, ensure that required properties have been provided.
 
-### 2.1. Đường dẫn của file cấu hình
+### 2.1. Configuration file path
 
-Với thuộc tính file của task property, đường dẫn tương đối được phân giải theo basedir của project. Nếu project khai báo basedir=".", file config/build.properties được tìm từ thư mục cơ sở của buildfile.
+With the file attribute of the property task, relative paths are resolved against the project's basedir. If the project declares basedir=".", config/build.properties is searched relative to the buildfile's base directory.
 
-Có thể dùng đường dẫn tuyệt đối khi thực sự cần, nhưng đường dẫn tương đối thường giúp buildfile dễ chuyển giữa máy cá nhân và CI hơn.
+Absolute paths can be used when truly necessary, but relative paths usually make the buildfile easier to move between personal machines and CI.
 
-Task property cũng có thể khai báo trực tiếp giá trị thay vì đọc file:
+The property task can also declare values directly instead of reading a file:
 
 ~~~xml
 <property name="app.name" value="inventory" />
 <property name="build.dir" location="build" />
 ~~~
 
-Thuộc tính value dùng cho giá trị thông thường. Thuộc tính location phù hợp với đường dẫn vì Ant chuẩn hóa giá trị thành vị trí dựa trên project. Cả hai đều tuân theo nguyên tắc property đã được thiết lập thì không thể bị ghi đè bằng một lần khai báo property thông thường sau đó.
+The value attribute is used for regular values. The location attribute is suitable for paths because Ant normalizes the value into a project-based location. Both follow the principle that once a property is set, it cannot be overwritten by a subsequent standard property declaration.
 
-## 3. Dùng giá trị mặc định khi file không cung cấp key
+## 3. Using default values when the file does not provide a key
 
-Một cách tổ chức phổ biến là nạp file cấu hình trước, sau đó khai báo các giá trị mặc định trong buildfile:
+A common pattern is to load the configuration file first, then declare default values in the buildfile:
 
 ~~~xml
 <project name="inventory" default="package" basedir=".">
@@ -131,26 +131,26 @@ Một cách tổ chức phổ biến là nạp file cấu hình trước, sau đ
 </project>
 ~~~
 
-Thứ tự khai báo có ý nghĩa:
+The declaration order matters:
 
-1. Task property đầu tiên nạp những key có trong file.
-2. Các task property tiếp theo cung cấp giá trị mặc định cho key chưa có.
-3. Nếu file đã đặt app.version=1.4.0, khai báo mặc định app.version=1.0.0 phía sau không thay thế giá trị 1.4.0.
-4. Nếu file không có app.name, giá trị mặc định inventory được sử dụng.
+1. The first property task loads the keys present in the file.
+2. Subsequent property tasks provide default values for keys not yet present.
+3. If the file already set app.version=1.4.0, the later default declaration app.version=1.0.0 does not replace 1.4.0.
+4. If the file does not contain app.name, the default value inventory is used.
 
-Cách làm này cho phép dự án có một bộ mặc định hợp lý nhưng vẫn tùy chỉnh được bằng file bên ngoài. Nếu khai báo mặc định trước rồi mới nạp file, giá trị mặc định có thể đã chiếm tên property và ngăn file thay thế nó. Vì vậy, khi muốn file cung cấp giá trị ưu tiên hơn mặc định, hãy nạp file trước.
+This approach gives the project sensible defaults while still allowing customization via an external file. If defaults are declared first and the file is loaded afterward, the default values may already claim the property names and prevent the file from replacing them. Therefore, when you want the file to supply values with priority over defaults, load the file first.
 
-## 4. Nạp file từ dòng lệnh bằng -propertyfile
+## 4. Loading a file from the command line with `-propertyfile`
 
-Thay vì ghi task property vào buildfile, có thể chỉ định file cấu hình khi gọi Ant:
+Instead of writing a property task in the buildfile, you can specify the configuration file when invoking Ant:
 
 ~~~bash
 ant -propertyfile config/build.properties package
 ~~~
 
-Tùy chọn -propertyfile yêu cầu Ant nạp các property từ file được chỉ định cho lần chạy đó. Cách này hữu ích khi muốn giữ nguyên buildfile và chọn cấu hình theo môi trường ngay tại dòng lệnh.
+The -propertyfile option tells Ant to load properties from the specified file for that run. This is useful when you want to keep the buildfile unchanged and select environment configuration directly on the command line.
 
-Ví dụ, tổ chức các file:
+For example, organize the files as:
 
 ~~~text
 project/
@@ -161,7 +161,7 @@ project/
     └── prod.properties
 ~~~
 
-Nội dung config/dev.properties:
+Contents of config/dev.properties:
 
 ~~~properties
 app.name=inventory
@@ -171,7 +171,7 @@ dist.dir=dist/dev
 service.baseUrl=https://dev.example.test/api
 ~~~
 
-Nội dung config/test.properties:
+Contents of config/test.properties:
 
 ~~~properties
 app.name=inventory
@@ -181,7 +181,7 @@ dist.dir=dist/test
 service.baseUrl=https://test.example.test/api
 ~~~
 
-Nội dung config/prod.properties:
+Contents of config/prod.properties:
 
 ~~~properties
 app.name=inventory
@@ -191,7 +191,7 @@ dist.dir=dist/prod
 service.baseUrl=https://api.example.com
 ~~~
 
-Cùng một buildfile có thể được gọi theo các cách:
+The same buildfile can be invoked in several ways:
 
 ~~~bash
 ant -propertyfile config/dev.properties package
@@ -199,21 +199,21 @@ ant -propertyfile config/test.properties package
 ant -propertyfile config/prod.properties package
 ~~~
 
-Mỗi lệnh chọn một bộ cấu hình khác nhau. Buildfile không phải sửa mỗi khi đổi môi trường; người vận hành chỉ chọn file phù hợp với mục tiêu của lần build.
+Each command selects a different configuration set. The buildfile does not need to be edited every time the environment changes; the operator simply chooses the file matching the goal of the build run.
 
-Lưu ý rằng đường dẫn config/dev.properties trong ví dụ là đường dẫn mà shell phân giải từ thư mục hiện tại khi chạy lệnh. Hãy chạy lệnh tại thư mục dự án hoặc cung cấp đường dẫn phù hợp với vị trí hiện tại.
+Note that the path config/dev.properties in the example is resolved by the shell from the current directory when running the command. Run the command from the project directory or provide a path appropriate for your current location.
 
-## 5. Kết hợp -propertyfile với -D để ghi đè một giá trị
+## 5. Combining `-propertyfile` with `-D` to override a single value
 
-Có những lần chạy chỉ cần thay đổi một property so với file cấu hình. Ant hỗ trợ tùy chọn -Dname=value để truyền giá trị từ dòng lệnh:
+Some runs only need to change one property compared to the configuration file. Ant supports the -Dname=value option to pass values from the command line:
 
 ~~~bash
 ant -propertyfile config/prod.properties -Dapp.version=1.4.1 package
 ~~~
 
-Trong ví dụ, file production cung cấp các cấu hình chung, còn -Dapp.version=1.4.1 chỉ định phiên bản artifact cho lần chạy này. Theo quy tắc của Ant, property được truyền bằng -D có ưu tiên cao hơn giá trị cùng tên được nạp bằng -propertyfile.
+In this example, the production file supplies general configurations, while -Dapp.version=1.4.1 specifies the artifact version for this run. According to Ant's rules, a property passed with -D has higher precedence than a same-named value loaded via -propertyfile.
 
-Điều này tiện khi phát hành bản vá hoặc build một phiên bản cụ thể mà không cần sửa file cấu hình chuẩn. Có thể truyền nhiều property:
+This is convenient when releasing a patch or building a specific version without editing the standard configuration file. Multiple properties can be passed:
 
 ~~~bash
 ant -propertyfile config/test.properties \
@@ -222,15 +222,15 @@ ant -propertyfile config/test.properties \
     package
 ~~~
 
-Khi viết lệnh trên một dòng, bỏ ký tự nối dòng phù hợp với shell đang sử dụng. Trong PowerShell, có thể dùng dấu backtick để nối dòng; trong Bash, dấu gạch chéo ngược ở cuối dòng thường được dùng.
+When writing the command on a single line, omit the line-continuation character appropriate for your shell. In PowerShell, a backtick can be used for line continuation; in Bash, a trailing backslash at the end of the line is typically used.
 
-Không nên lạm dụng -D để truyền một danh sách cấu hình rất dài. Nếu nhiều giá trị cùng thay đổi theo môi trường, hãy tạo file .properties riêng để dễ quản lý và tái sử dụng.
+Avoid overusing -D to pass a very long list of configurations. If many values vary together by environment, create a separate .properties file for easier management and reuse.
 
-## 6. Quy tắc property bất biến và thứ tự ưu tiên
+## 6. Property immutability and precedence rules
 
-Một điểm quan trọng khi dùng property trong Ant là property có tính bất biến. Khi một tên property đã được thiết lập, một task property thông thường chạy sau không thể gán lại giá trị khác cho cùng tên đó.
+An important point when using properties in Ant is that properties are immutable. Once a property name has been set, a subsequent standard property task cannot reassign a different value to that same name.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <project name="property-order" default="show">
@@ -243,26 +243,26 @@ Ví dụ:
 </project>
 ~~~
 
-Kết quả vẫn là development vì lần khai báo đầu tiên đã thiết lập property. Khai báo thứ hai không thay đổi giá trị đã có.
+The output remains development because the first declaration already set the property. The second declaration does not change the existing value.
 
-Khi dùng file và tham số dòng lệnh, cần nhớ các nguyên tắc sau:
+When using files and command-line flags, keep the following principles in mind:
 
-| Nguồn cấu hình | Vai trò |
+| Configuration source | Role |
 |---|---|
-| -Dname=value | Giá trị do người gọi truyền rõ ràng; có ưu tiên hơn property cùng tên trong file được nạp bằng -propertyfile |
-| -propertyfile file.properties | Nạp bộ property cho lần chạy Ant; các giá trị này có sẵn khi buildfile được xử lý và có thể ghi đè giá trị mặc định khai báo thông thường trong buildfile |
-| <property file="..."/> | Nạp property tại vị trí task trong buildfile; chỉ thiết lập các key chưa có giá trị |
-| <property name="..." value="..."/> | Khai báo giá trị trực tiếp; nếu property đã được thiết lập thì giá trị cũ được giữ |
+| -Dname=value | Value explicitly passed by the caller; takes precedence over the same-named property in a file loaded with -propertyfile |
+| -propertyfile file.properties | Loads a set of properties for the Ant run; these values are available when the buildfile is processed and can override default values declared normally in the buildfile |
+| <property file="..."/> | Loads properties at the task's position in the buildfile; only sets keys that do not yet have a value |
+| <property name="..." value="..."/> | Declares a value directly; if the property is already set, the old value is retained |
 
-Có thể áp dụng cách đọc đơn giản: giá trị người gọi truyền rõ ràng qua -D được ưu tiên, file cấu hình được chọn cho lần chạy cung cấp bộ giá trị, còn các khai báo property trong buildfile đóng vai trò mặc định nếu tên đó chưa được thiết lập.
+A simple rule of thumb applies: values explicitly passed by the caller via -D take precedence, the configuration file selected for the run supplies the main set of values, and property declarations in the buildfile act as defaults if those names have not yet been set.
 
-Khi dùng task property để nạp file và muốn có mặc định, hãy đặt task nạp file trước các task khai báo mặc định. Không nên kỳ vọng một task property phía sau sẽ sửa giá trị đã được nạp.
+When using the property task to load a file and also wanting defaults, place the file-loading task before the default declarations. Do not expect a later property task to modify values that have already been loaded.
 
-Cũng cần lưu ý rằng property không phải biến có thể thay đổi trong suốt build. Nếu cần tính toán hoặc cập nhật trạng thái nhiều lần, hãy chọn cơ chế khác phù hợp với task và mục đích; đừng cố khai báo lại property cùng tên.
+Also note that properties are not variables that can mutate throughout the build. If you need to compute or update state multiple times, choose another mechanism suited to the task and purpose; do not try to redeclare a property with the same name.
 
-## 7. Kết hợp file cấu hình với các target
+## 7. Combining configuration files with targets
 
-Giá trị được nạp từ file có thể dùng trong hầu hết thuộc tính task cần chuỗi, đường dẫn hoặc tham số. Ví dụ:
+Values loaded from a file can be used in almost any task attribute that accepts strings, paths, or parameters. Example:
 
 ~~~xml
 <project name="inventory" default="package" basedir=".">
@@ -297,89 +297,88 @@ Giá trị được nạp từ file có thể dùng trong hầu hết thuộc t�
 </project>
 ~~~
 
-Với cấu hình phù hợp, lệnh sau tạo artifact theo phiên bản được chọn:
+With the appropriate configuration, the following command produces the artifact with the chosen version:
 
 ~~~bash
 ant -propertyfile config/dev.properties package
 ~~~
 
-Còn lệnh sau chỉ hiển thị một số giá trị để kiểm tra:
+While the following command only displays a few values for verification:
 
 ~~~bash
 ant -propertyfile config/test.properties show-config
 ~~~
 
-Target show-config hữu ích trong giai đoạn thiết lập build vì giúp phát hiện file cấu hình chưa được nạp hoặc key bị đặt sai tên. Không nên in các giá trị nhạy cảm như mật khẩu, token hay thông tin xác thực vào log CI.
+The show-config target is useful during build setup because it helps detect an unloaded configuration file or a misspelled key. Do not print sensitive values such as passwords, tokens, or credentials to CI logs.
 
-## 8. Xử lý lỗi cấu hình thường gặp
+## 8. Troubleshooting common configuration errors
 
-### 8.1. Sai đường dẫn file
+### 8.1. Incorrect file path
 
-Nếu Ant không tìm thấy file được chỉ định, hãy kiểm tra:
+If Ant cannot find the specified file, check:
 
-- Lệnh được chạy từ thư mục hiện tại nào?
-- Đường dẫn truyền cho -propertyfile có đúng so với thư mục đó không?
-- Nếu dùng task property, đường dẫn file có đúng so với basedir của project không?
-- Tên file và phần mở rộng có chính xác không?
+- From which current directory is the command being run?
+- Is the path passed to -propertyfile accurate relative to that directory?
+- If using the property task, is the file path accurate relative to the project's basedir?
+- Are the filename and extension exact?
 
-Trên Windows, đường dẫn chứa khoảng trắng cần được đặt trong dấu ngoặc kép:
+On Windows, paths containing spaces must be enclosed in double quotes:
 
 ~~~powershell
 ant -propertyfile "config/local development.properties" package
 ~~~
 
-### 8.2. Property không được nạp
+### 8.2. Property is not loaded
 
-Nếu thông báo vẫn hiển thị biểu thức như ${app.version}, hãy kiểm tra key trong file có trùng chính xác tên được tham chiếu hay không. Tên property phân biệt chữ hoa và chữ thường.
+If the output still shows an expression like ${app.version}, verify that the key in the file matches the referenced name exactly. Property names are case-sensitive.
 
-Ví dụ file có:
+For example, if the file has:
 
 ~~~properties
 app.version=1.4.0
 ~~~
 
-nhưng buildfile lại tham chiếu ${app.Version}, hai tên không trùng nhau.
+but the buildfile references ${app.Version}, the two names do not match.
 
-### 8.3. Giá trị mặc định ghi trước file
+### 8.3. Default value written before the file
 
-Nếu buildfile khai báo:
+If the buildfile declares:
 
 ~~~xml
 <property name="app.version" value="1.0.0" />
 <property file="config/build.properties" />
 ~~~
 
-và file có app.version=1.4.0, giá trị mặc định đã được thiết lập trước nên task property phía sau không thay thế nó. Hãy chuyển task nạp file lên trước các khai báo mặc định nếu muốn file cung cấp giá trị ưu tiên.
+and the file contains app.version=1.4.0, the default value was already set first, so the later property task does not replace it. Move the file-loading task before the default declarations if you want the file to supply priority values.
 
-### 8.4. Dùng nhầm -propertyfile và -D
+### 8.4. Confusing `-propertyfile` and `-D`
 
-Tùy chọn -propertyfile nhận đường dẫn tới file chứa nhiều cặp key/value. Tùy chọn -D nhận một property đơn lẻ theo dạng -Dname=value. Không truyền nội dung file vào -D hoặc dùng -propertyfile như thể nó nhận trực tiếp tên property.
+The -propertyfile option takes a path to a file containing multiple key/value pairs. The -D option takes a single property in the form -Dname=value. Do not pass file contents to -D or use -propertyfile as if it directly takes a property name.
 
-### 8.5. Nhầm đường dẫn tương đối với đường dẫn tuyệt đối
+### 8.5. Confusing relative paths with absolute paths
 
-Một đường dẫn như build/output được hiểu tương đối theo ngữ cảnh của project/task hoặc thư mục gọi lệnh tùy vị trí khai báo. Nếu build chạy từ nhiều thư mục khác nhau, hãy quy định rõ thư mục làm việc của CI và dùng basedir/location nhất quán.
+A path like build/output is interpreted relative to the project/task context or the invocation directory depending on where it is declared. If the build runs from different directories, standardize the CI working directory and use basedir/location consistently.
 
-### 8.6. Chứa ký tự đặc biệt hoặc dữ liệu nhạy cảm
+### 8.6. Containing special characters or sensitive data
 
-Tệp Properties tuân theo quy tắc escape của Java Properties. Nếu giá trị có ký tự phân cách, dấu gạch chéo ngược hoặc khoảng trắng đặc biệt, hãy kiểm tra cách escape và cách parser đọc giá trị.
+Properties files follow Java Properties escaping rules. If a value contains delimiters, backslashes, or special whitespace, check the escaping rules and how the parser reads values.
 
-Không nên commit mật khẩu, token hoặc khóa riêng vào file cấu hình nằm trong Git. Dùng secret store hoặc biến môi trường được quản lý bởi CI cho thông tin xác thực; chỉ đưa giá trị không nhạy cảm vào file cấu hình có thể chia sẻ.
+Do not commit passwords, tokens, or private keys into configuration files stored in Git. Use a secret store or CI-managed environment variables for credentials; only put non-sensitive values into shared configuration files.
 
-## 9. Thực hành tốt khi tổ chức cấu hình
+## 9. Best practices for organizing configuration
 
-- **Tách cấu hình khỏi logic build.** Giữ task và dependency trong build.xml; đặt các giá trị thay đổi theo môi trường trong file Properties.
-- **Có bộ mặc định dùng được.** Nạp file trước rồi khai báo mặc định sau để người dùng không bắt buộc phải cung cấp mọi key.
-- **Đặt tên property nhất quán.** Có thể dùng nhóm tên như app.*, src.*, build.*, dist.* và service.* để dễ nhận diện.
-- **Tạo file theo môi trường khi có nhiều khác biệt.** dev.properties, test.properties và prod.properties giúp lựa chọn rõ ràng khi gọi Ant.
-- **Chỉ ghi đè có chủ đích.** Dùng -D cho một vài giá trị cần thay đổi trong một lần build; không biến dòng lệnh thành nơi lưu toàn bộ cấu hình.
-- **Không phụ thuộc vào thứ tự ngẫu nhiên.** Vì property bất biến, thứ tự nạp file và khai báo mặc định cần được tổ chức rõ ràng.
-- **Kiểm tra key bắt buộc.** Dùng target hiển thị cấu hình không nhạy cảm hoặc các điều kiện kiểm tra phù hợp để phát hiện thiếu property trước khi chạy công việc tốn thời gian.
-- **Giữ bí mật ngoài repository.** Dùng cơ chế secret của môi trường chạy cho thông tin xác thực và tránh in chúng ra log.
-- **Ghi rõ cách chạy.** README hoặc tài liệu vận hành nên chỉ ra file cấu hình nào dành cho từng môi trường và lệnh Ant tương ứng.
+- **Separate configuration from build logic.** Keep tasks and dependencies in build.xml; place values that vary by environment in Properties files.
+- **Have a usable set of defaults.** Load the file first and declare defaults afterward so users are not forced to supply every key.
+- **Name properties consistently.** You can use name groups like app.*, src.*, build.*, dist.*, and service.* for easy identification.
+- **Create per-environment files when many values differ.** dev.properties, test.properties, and prod.properties make selection clear when invoking Ant.
+- **Override intentionally.** Use -D for a few values that need to change in a single build; do not turn the command line into storage for the entire configuration.
+- **Do not rely on accidental ordering.** Because properties are immutable, file-loading order and default declarations must be organized clearly.
+- **Validate required keys.** Use a target that displays non-sensitive configuration or appropriate check conditions to detect missing properties before running time-consuming work.
+- **Keep secrets out of the repository.** Use your runtime environment's secret mechanism for credentials and avoid printing them to logs.
+- **Document how to run.** The README or operations documentation should indicate which configuration file is for each environment and the corresponding Ant command.
 
-## 10. Kết luận
+## 10. Conclusion
 
-Ant có thể nạp cấu hình từ file .properties bằng task property với thuộc tính file, hoặc bằng tùy chọn -propertyfile khi chạy Ant. Cách thứ nhất đặt việc nạp cấu hình ngay trong buildfile; cách thứ hai cho phép người vận hành chọn file cho từng lần chạy mà không chỉnh sửa buildfile. Tham số -Dname=value phù hợp để ghi đè một vài giá trị riêng, và có ưu tiên hơn giá trị trùng tên được nạp bằng -propertyfile.
+Ant can load configuration from .properties files using the property task with the file attribute, or using the -propertyfile flag when running Ant. The first approach places configuration loading directly inside the buildfile; the second allows operators to pick a file for each run without editing the buildfile. The -Dname=value parameter is suitable for overriding a few individual values and takes precedence over same-named values loaded via -propertyfile.
 
-Do property của Ant bất biến, thứ tự khai báo rất quan trọng: nạp file trước rồi khai báo mặc định sau nếu muốn file có thể cung cấp giá trị. Khi tổ chức các file theo môi trường, đặt tên key rõ ràng và kiểm tra cấu hình trước khi build, cùng một buildfile có thể được sử dụng nhất quán trên máy phát triển và hệ thống CI.
-
+Because Ant properties are immutable, declaration order is crucial: load the file first and declare defaults afterward if you want the file to supply values. By organizing per-environment files, naming keys clearly, and validating configuration before building, the same buildfile can be used consistently on developer machines and CI systems.

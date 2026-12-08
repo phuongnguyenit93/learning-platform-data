@@ -1,330 +1,330 @@
-# Chọn một mục tiêu cải thiện đủ cụ thể để kiểm chứng
+# Choosing an Improvement Goal Specific Enough to Verify
 
-Trong buổi họp cải tiến, cả nhóm thống nhất rằng “chất lượng mã cần tốt hơn”. Mọi người đưa ra nhiều ý tưởng: tăng coverage, giảm độ phức tạp, viết lại module cũ, rút ngắn thời gian review và thêm static analysis. Sau vài tuần, nhóm có thêm nhiều test và một dashboard mới, nhưng vẫn chưa trả lời được câu hỏi: **vấn đề nào của người dùng hoặc của nhóm phát triển đã thực sự giảm?**
+In a retrospective meeting, the team agrees that "code quality needs to get better." Everyone offers ideas: increase coverage, reduce complexity, rewrite an old module, shorten review times, and add static analysis. After a few weeks, the team has more tests and a new dashboard, yet still cannot answer the question: **which user or engineering problem actually decreased?**
 
-Một lời kêu gọi chung thường tạo ra nhiều hoạt động nhưng khó tạo ra một quyết định cải tiến có thể kiểm chứng. Để cải thiện liên tục, nhóm cần chọn **một mục tiêu đủ cụ thể**, có phạm vi, kết quả mong muốn, cách đo, mốc thời gian và người chịu trách nhiệm. Khi mục tiêu rõ, nhóm mới có thể chọn hành động phù hợp và xác định bằng chứng nào cho thấy tình hình đã tốt hơn.
+A broad call to action often generates plenty of activity but rarely produces a verifiable improvement decision. To improve continuously, a team must choose **a goal specific enough** to define scope, desired outcome, measurement method, timeline, and owner. Only when the goal is clear can the team choose appropriate actions and determine what evidence shows things actually got better.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta học những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Ở chương **Cải thiện liên tục**, bài này tập trung vào cách **chọn một mục tiêu cải thiện đủ cụ thể để kiểm chứng**. Trọng tâm là chuyển nhận định mơ hồ thành mục tiêu có thể đo, gắn với một vấn đề thực tế, đồng thời giữ những điều kiện bảo vệ chất lượng không bị hy sinh để đạt chỉ tiêu.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we learn the properties that determine whether code is **reliable, understandable, and easy to change**. In the **Continuous Improvement** chapter, this lesson focuses on **choosing an improvement goal specific enough to verify**. The focus is turning vague statements into measurable goals tied to a real problem while keeping quality guardrails intact rather than sacrificing them to hit a target.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt mong muốn chung, hoạt động cần làm, đầu ra và kết quả cải thiện.
-- Chọn vấn đề dựa trên bằng chứng về tác động, tần suất, chi phí và khả năng kiểm soát.
-- Viết mục tiêu có phạm vi, đối tượng, baseline, mức mong muốn, thời hạn và người chịu trách nhiệm.
-- Chọn outcome metric, leading indicator và guardrail metric phù hợp.
-- Xác định định nghĩa đo, mẫu số, nguồn dữ liệu, khoảng quan sát và yếu tố gây nhiễu.
-- Tránh đặt chỉ tiêu khiến nhóm tối ưu điểm số nhưng làm giảm chất lượng thực.
-- Chuyển mục tiêu thành giả thuyết, thử nghiệm nhỏ và vòng cải tiến có thể đánh giá.
+- Distinguish broad wishes, activities to perform, outputs, and improvement outcomes.
+- Select problems based on evidence of impact, frequency, cost, and controllability.
+- Write a goal specifying scope, subject, baseline, target level, deadline, and owner.
+- Choose suitable outcome metrics, leading indicators, and guardrail metrics.
+- Define measurement rules, denominators, data sources, observation windows, and confounding factors.
+- Avoid setting targets that incentivize optimizing scores while degrading real quality.
+- Turn a goal into a hypothesis, small experiment, and evaluable improvement loop.
 
-## 1. Bắt đầu từ vấn đề cần cải thiện, không bắt đầu từ giải pháp
+## 1. Start from the Problem to Improve, Not the Solution
 
-Những câu như sau thường xuất hiện trong kế hoạch kỹ thuật:
+Statements like the following often appear in technical plans:
 
-- “Nâng chất lượng code.”
-- “Tăng test coverage.”
-- “Giảm technical debt.”
-- “Làm CI nhanh hơn.”
-- “Cải thiện khả năng maintain.”
+- "Raise code quality."
+- "Increase test coverage."
+- "Reduce technical debt."
+- "Make CI faster."
+- "Improve maintainability."
 
-Những câu này thể hiện hướng quan tâm, nhưng **chưa chỉ ra vấn đề cụ thể cần giải quyết**. Ví dụ “tăng coverage” là một hoạt động hoặc chỉ số; nó không nói nhóm đang thiếu bằng chứng ở hành vi nào, lỗi nào đang xảy ra hay người dùng đang chịu tác động gì.
+These express areas of interest, yet **do not identify the specific problem to solve**. For instance, "increase coverage" is an activity or metric; it does not say which behavior lacks evidence, which bug is occurring, or what impact users experience.
 
-Hãy bắt đầu bằng câu hỏi:
+Start by asking:
 
-> **Điều gì đang xảy ra mà chúng ta muốn thay đổi, và ai đang chịu ảnh hưởng?**
+> **What is happening that we want to change, and who is affected?**
 
-Ví dụ:
+Examples:
 
-| Nhận định ban đầu | Vấn đề cụ thể hơn |
+| Initial statement | More specific problem |
 | --- | --- |
-| Code khó bảo trì | Mỗi lần thay chính sách phí giao hàng phải sửa hai module và thường phải kiểm tra thủ công để tránh kết quả lệch |
-| Test chưa tốt | Các test của chính sách miễn phí giao hàng chưa kiểm tra đúng giá trị ngưỡng, nên lỗi dùng `>` thay vì `>=` đã lọt qua |
-| CI quá chậm | p95 thời gian nhận kết quả PR vượt 45 phút, trong đó phần lớn thời gian là chờ runner và khởi tạo môi trường |
-| Review chưa hiệu quả | Các PR thay đổi cùng loại thường có nhiều vòng yêu cầu làm rõ vì mục tiêu và hành vi mong đợi không được mô tả |
-| Nhiều nợ kỹ thuật | Một module thay đổi thường xuyên gây nhiều lỗi hồi quy và có thời gian khôi phục dài |
+| Code is hard to maintain | Every shipping-fee policy change requires editing two modules and manual checks to prevent mismatched results |
+| Tests are not good enough | Free-shipping threshold tests do not check boundary values properly, allowing a `>` vs. `>=` bug to slip through |
+| CI is too slow | p95 PR feedback time exceeds 45 minutes, most of which is waiting for runners and environment startup |
+| Reviews are ineffective | PRs of the same type require many clarification rounds because goals and expected behavior are undocumented |
+| High technical debt | A frequently changing module causes many regressions and has long recovery times |
 
-Một vấn đề tốt để cải thiện thường có **bằng chứng ban đầu**, một nhóm người hoặc thành phần chịu ảnh hưởng và một cơ chế có thể điều tra.
+A good improvement candidate usually has **initial evidence**, an affected group or component, and an investigable mechanism.
 
-### Không nhầm triệu chứng với nguyên nhân
+### Do Not Confuse Symptoms with Causes
 
-Giả sử số lỗi hồi quy tăng. Nguyên nhân có thể là:
+Suppose regression bugs increase. Possible causes include:
 
-- Thiếu test cho một quy tắc nghiệp vụ.
-- Module có nhiều phụ thuộc và thay đổi lan rộng.
-- CI bỏ qua integration tests.
-- PR quá lớn khiến review không đủ sâu.
-- Yêu cầu thay đổi liên tục hoặc dữ liệu đầu vào không được kiểm soát.
+- Missing tests for a business rule.
+- A module with high coupling where changes ripple widely.
+- CI skipping integration tests.
+- Oversized PRs preventing deep review.
+- Shifting requirements or unvalidated input data.
 
-Nếu nhóm chọn mục tiêu “tăng coverage” trước khi tìm hiểu nguyên nhân, họ có thể viết thêm test không liên quan tới lỗi hồi quy. **Một mục tiêu tốt gắn với vấn đề; giải pháp chỉ được chọn sau khi có giả thuyết về nguyên nhân.**
+If the team picks "increase coverage" before investigating causes, they may write tests unrelated to the regressions. **A good goal ties to the problem; solutions are chosen only after forming a hypothesis about the cause.**
 
-## 2. Phân biệt hoạt động, đầu ra và kết quả
+## 2. Distinguish Activities, Outputs, and Outcomes
 
-Một kế hoạch cải tiến thường có ba lớp:
+An improvement plan usually has three layers:
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Hoạt động (activity)** | Nhóm sẽ làm gì? | Refactor chính sách phí, thêm test biên, cập nhật pipeline |
-| **Đầu ra (output)** | Việc làm tạo ra sản phẩm gì? | Một policy dùng chung, test cho 499.999/500.000/500.001 VND |
-| **Kết quả (outcome)** | Điều gì trong công việc hoặc hành vi hệ thống thay đổi? | Tỷ lệ hóa đơn lệch phí giảm; một thay đổi chính sách cần sửa ít nơi hơn |
+| **Activity** | What will the team do? | Refactor fee policy, add boundary tests, update pipeline |
+| **Output** | What artifact does the work produce? | One shared policy, tests for 499,999/500,000/500,001 VND |
+| **Outcome** | What changes in workflow or system behavior? | Rate of fee-mismatched invoices drops; policy changes touch fewer places |
 
-Mục tiêu cải thiện nên mô tả **outcome**. Hoạt động và output là phương tiện để đạt kết quả.
+An improvement goal should describe the **outcome**. Activities and outputs are the means to achieve that outcome.
 
-Ví dụ:
+Examples:
 
-- “Viết thêm 20 test” là hoạt động/đầu ra.
-- “Tăng branch coverage lên 90%” là mục tiêu chỉ số.
-- “Giảm lỗi tính phí sai tại ngưỡng miễn phí trong checkout và hóa đơn” là mục tiêu hướng tới kết quả.
+- "Write 20 more tests" is an activity/output.
+- "Raise branch coverage to 90%" is a metric target.
+- "Reduce fee calculation errors at the free-shipping threshold across checkout and invoicing" is an outcome-oriented goal.
 
-Coverage có thể được dùng làm **leading indicator** nếu test mới thực sự kiểm tra nhánh quan trọng. Nhưng coverage tăng không tự chứng minh lỗi tính phí giảm. Cần test có expected độc lập và dữ liệu về sai lệch thực tế.
+Coverage can serve as a **leading indicator** if new tests genuinely exercise critical branches. Yet rising coverage does not automatically prove fee errors dropped. You need tests with independent expected results and data on actual discrepancies.
 
-### Cây liên kết mục tiêu
+### Goal Alignment Tree
 
 ~~~text
-VẤN ĐỀ
-Khách nhận hóa đơn có phí giao hàng khác với phí đã báo
+PROBLEM
+Customers receive invoices with a different shipping fee than quoted
                  |
                  v
-GIẢ THUYẾT
-Hai module tự triển khai cùng chính sách nên dễ sửa lệch
+HYPOTHESIS
+Two modules implement the same policy independently, leading to drift
                  |
                  v
-HOẠT ĐỘNG
-Gom policy + thêm test biên + kiểm tra hai caller
+ACTIVITY
+Consolidate policy + add boundary tests + verify both callers
                  |
                  v
-ĐẦU RA
-Một nơi sở hữu quy tắc và bộ test hợp đồng
+OUTPUT
+Single rule owner and contract test suite
                  |
                  v
-KẾT QUẢ MONG MUỐN
-Tỷ lệ đơn có chênh lệch phí giảm
+DESIRED OUTCOME
+Rate of orders with fee discrepancies drops
                  |
                  v
-KIỂM CHỨNG
-Đối soát cùng định nghĩa, mẫu số và khoảng thời gian
+VERIFICATION
+Reconcile using the same definition, denominator, and time window
 ~~~
 
-Hoạt động có thể hoàn thành đúng kế hoạch nhưng outcome không đổi. Nếu vậy, nhóm cần học từ kết quả và điều chỉnh giả thuyết, không mặc định phải thêm nhiều hoạt động hơn.
+Activities may finish on schedule while the outcome stays flat. If so, learn from the result and revise the hypothesis rather than defaulting to doing even more activities.
 
-## 3. Chọn một vấn đề đủ quan trọng và đủ khả năng tác động
+## 3. Choose a Problem That Matters Enough and Is Actionable
 
-Không phải mọi vấn đề đều nên trở thành mục tiêu của chu kỳ tiếp theo. Hãy cân nhắc ít nhất năm yếu tố:
+Not every problem should become the goal for the next cycle. Weigh at least five factors:
 
-1. **Tác động:** vấn đề ảnh hưởng tới người dùng, dữ liệu, doanh thu, an toàn hoặc thời gian của nhóm ở mức nào?
-2. **Tần suất:** vấn đề xảy ra thường xuyên hay chỉ xuất hiện trong một tình huống hiếm?
-3. **Chi phí hiện tại:** nhóm mất bao nhiêu thời gian xử lý, kiểm tra, rollback hoặc hỗ trợ?
-4. **Khả năng tác động:** nhóm có quyền và năng lực thay đổi cơ chế gây ra vấn đề không?
-5. **Mức bất định:** đã có đủ bằng chứng để hành động hay cần một bước khám phá trước?
+1. **Impact:** to what degree does the problem affect users, data, revenue, safety, or team time?
+2. **Frequency:** does the problem occur often or only in a rare situation?
+3. **Current cost:** how much time does the team spend handling, verifying, rolling back, or supporting it?
+4. **Controllability:** does the team have the authority and capability to change the underlying mechanism?
+5. **Uncertainty:** is there enough evidence to act, or is an exploratory step needed first?
 
-### Bảng ưu tiên minh họa
+### Illustrative Prioritization Table
 
-| Vấn đề | Tác động | Bằng chứng hiện có | Khả năng tác động | Bước hợp lý |
+| Problem | Impact | Current evidence | Controllability | Reasonable next step |
 | --- | --- | --- | --- | --- |
-| Hóa đơn lệch phí giao hàng | Cao, ảnh hưởng số tiền khách trả | Có các trường hợp đối soát lệch | Nhóm sở hữu cả hai module | Chọn làm mục tiêu cải thiện |
-| Tên biến khó hiểu ở một tiện ích nội bộ | Thấp, ít thay đổi | Review ghi nhận khó đọc | Có thể sửa nhanh | Gộp vào công việc thường ngày |
-| CI đôi lúc chờ runner lâu | Trung bình, ảnh hưởng nhiều PR | Có số liệu queue time | Cần phối hợp nhóm hạ tầng | Khảo sát nguyên nhân trước |
-| Một dependency sắp hết hỗ trợ | Có thể cao về bảo mật/vận hành | Có ngày hết hỗ trợ đã xác nhận | Nhóm có thể nâng cấp | Đưa vào kế hoạch rủi ro riêng |
+| Invoices show wrong shipping fee | High, affects amount customers pay | Reconciliation mismatches recorded | Team owns both modules | Choose as an improvement goal |
+| Confusing variable names in an internal utility | Low, rarely changes | Review noted poor readability | Quick to fix | Fold into routine work |
+| CI occasionally waits long for runners | Medium, affects many PRs | Queue time metrics available | Needs infra team coordination | Investigate root causes first |
+| A dependency nearing end-of-support | Potentially high security/ops impact | Confirmed end-of-support date | Team can upgrade | Put into separate risk plan |
 
-Đây không phải thang điểm cố định. Với rủi ro bảo mật hoặc mất dữ liệu, **mức độ nghiêm trọng có thể quan trọng hơn tần suất**. Một sự cố hiếm nhưng hậu quả rất lớn vẫn có thể là ưu tiên cao.
+This is not a fixed scoring rubric. For security or data-loss risks, **severity can outweigh frequency**. A rare incident with massive consequences can still be top priority.
 
-### Giữ phạm vi đủ nhỏ để có thể học
+### Keep Scope Small Enough to Learn
 
-“Cải thiện toàn bộ chất lượng module” thường quá rộng. Có thể thu hẹp thành:
+"Improve overall module quality" is usually too broad. Narrow it down to:
 
-- “Giảm lỗi lệch phí trong luồng checkout và hóa đơn.”
-- “Giảm p95 thời gian phản hồi CI cho các PR chỉ thay đổi module pricing.”
-- “Giảm số lần test flaky trong suite integration của billing.”
-- “Giảm số nơi cần sửa khi thay ngưỡng miễn phí giao hàng.”
+- "Reduce fee discrepancy errors in the checkout and invoicing flows."
+- "Reduce p95 CI feedback time for PRs touching only the pricing module."
+- "Reduce flaky test occurrences in the billing integration suite."
+- "Reduce the number of places edited when changing the free-shipping threshold."
 
-Một mục tiêu nhỏ không có nghĩa tác động nhỏ. Nó giúp nhóm biết **thay đổi nào đã tạo ra kết quả nào**.
+A narrow goal does not mean small impact. It helps the team see **which change produced which result**.
 
-## 4. Viết mục tiêu có thể kiểm chứng
+## 4. Writing a Verifiable Goal
 
-Một mục tiêu đủ cụ thể thường trả lời được:
+A sufficiently specific goal usually answers:
 
-- **Đối tượng/phạm vi:** module, luồng, nhóm người dùng hoặc loại thay đổi nào?
-- **Kết quả:** điều gì cần tăng, giảm hoặc được bảo đảm?
-- **Baseline:** hiện tại đang ở mức nào?
-- **Target:** mức mong muốn là bao nhiêu?
-- **Thời hạn:** đánh giá vào thời điểm nào?
-- **Phép đo:** dùng định nghĩa, nguồn dữ liệu và mẫu số nào?
-- **Owner:** ai chịu trách nhiệm điều phối và báo cáo?
-- **Guardrails:** điều gì không được xấu đi khi đạt mục tiêu?
+- **Subject/scope:** which module, flow, user segment, or change type?
+- **Result:** what should increase, decrease, or remain guaranteed?
+- **Baseline:** where does it currently stand?
+- **Target:** what level is desired?
+- **Deadline:** when will it be evaluated?
+- **Measurement:** what definition, data source, and denominator will be used?
+- **Owner:** who coordinates and reports?
+- **Guardrails:** what must not degrade while pursuing the goal?
 
-### Mẫu câu mục tiêu
+### Goal Sentence Template
 
-> Trong **[phạm vi/đối tượng]**, giảm hoặc tăng **[kết quả cần thay đổi]** từ **[baseline]** tới **[target]** trước **[thời hạn]**, đo bằng **[định nghĩa metric + nguồn dữ liệu]**, với **[guardrails]** được giữ trong giới hạn đã thống nhất. **[Owner]** chịu trách nhiệm theo dõi và báo cáo.
+> Within **[scope/subject]**, decrease or increase **[outcome to change]** from **[baseline]** to **[target]** by **[deadline]**, measured by **[metric definition + data source]**, while keeping **[guardrails]** within agreed limits. **[Owner]** is responsible for tracking and reporting.
 
-Ví dụ:
+Example:
 
-> Trong luồng checkout và lập hóa đơn cho giao hàng STANDARD, giảm tỷ lệ đơn có phí giao hàng khác nhau giữa hai bước từ baseline 8 trường hợp trên 10.000 đơn đủ điều kiện xuống không quá 2 trên 10.000 đơn trong 8 tuần sau khi triển khai. Đo bằng đối soát cùng mã đơn và cùng phiên bản chính sách; theo dõi trên ít nhất 20.000 đơn đủ điều kiện. Không làm tăng p95 thời gian checkout quá 5% so với baseline và không tạo lỗi ghi hóa đơn. Nhóm Billing chịu trách nhiệm báo cáo hằng tuần.
+> Within the checkout and invoicing flows for STANDARD delivery, reduce the rate of orders with differing shipping fees between the two steps from a baseline of 8 cases per 10,000 eligible orders to no more than 2 per 10,000 orders within 8 weeks after deployment. Measured by reconciling matching order IDs under the same policy version; observe across at least 20,000 eligible orders. Do not increase checkout p95 latency by more than 5% over baseline and introduce zero invoice write errors. The Billing team owns weekly reporting.
 
-**Các con số trên chỉ là ví dụ minh họa.** Trong dự án thật, target phải dựa trên dữ liệu baseline, mức rủi ro chấp nhận được, số lượng giao dịch và khả năng đo. Nếu 20.000 đơn không đủ để đánh giá một lỗi rất hiếm, nhóm cần kéo dài kỳ quan sát hoặc dùng thêm kiểm thử có kiểm soát.
+**The numbers above are illustrative examples only.** In real projects, targets must reflect baseline data, acceptable risk, transaction volume, and measurement feasibility. If 20,000 orders are insufficient to evaluate a very rare error, extend the observation window or pair with controlled testing.
 
-### Mục tiêu tốt có thể được kiểm tra bằng câu hỏi
+### Testing a Good Goal with Questions
 
-| Câu hỏi | Nếu câu trả lời là “không” |
+| Question | If the answer is "no" |
 | --- | --- |
-| Người khác có hiểu chính xác phạm vi không? | Thu hẹp module, luồng hoặc loại thay đổi |
-| Có biết trạng thái hiện tại không? | Thu thập baseline trước khi cam kết target |
-| Có định nghĩa metric không? | Viết rõ tử số, mẫu số, nguồn và kỳ đo |
-| Có thể ảnh hưởng tới kết quả không? | Chọn vấn đề trong phạm vi kiểm soát hoặc phối hợp owner |
-| Có thời hạn đánh giá không? | Chốt mốc và thời gian quan sát |
-| Có điều kiện bảo vệ chất lượng không? | Thêm guardrails |
-| Có người chịu trách nhiệm không? | Chỉ định owner rõ ràng |
+| Will others understand the exact scope? | Narrow the module, flow, or change type |
+| Is the current state known? | Collect baseline before committing to a target |
+| Is the metric defined? | Specify numerator, denominator, source, and period |
+| Can the team influence the outcome? | Pick an issue within control or coordinate owners |
+| Is there an evaluation deadline? | Lock milestone and observation window |
+| Are quality protections defined? | Add guardrails |
+| Is someone accountable? | Assign a clear owner |
 
-## 5. Dùng SMART như công cụ kiểm tra, không phải công thức máy móc
+## 5. Use SMART as a Sanity Check, Not a Rigid Formula
 
-Khung SMART giúp xem mục tiêu có đủ rõ không:
+The SMART framework checks whether a goal is clear enough:
 
-| Thành phần | Ý nghĩa | Câu hỏi |
+| Component | Meaning | Question |
 | --- | --- | --- |
-| **Specific** | Cụ thể | Chính xác phần nào cần cải thiện? |
-| **Measurable** | Đo được | Biết bằng chứng nào cho thấy đã tiến bộ? |
-| **Achievable** | Có thể đạt | Mục tiêu có phù hợp nguồn lực và phạm vi? |
-| **Relevant** | Liên quan | Kết quả có giải quyết vấn đề quan trọng không? |
-| **Time-bound** | Có thời hạn | Khi nào đánh giá kết quả? |
+| **Specific** | Specific | Exactly what needs improvement? |
+| **Measurable** | Measurable | What evidence shows progress? |
+| **Achievable** | Achievable | Does the goal fit available resources and scope? |
+| **Relevant** | Relevant | Does the outcome address an important problem? |
+| **Time-bound** | Time-bound | When will results be evaluated? |
 
-SMART không tự bảo đảm mục tiêu đúng. Một target “coverage đạt 100% trong hai tuần” có thể rất cụ thể và đo được nhưng không liên quan tới nguyên nhân lỗi. Một mục tiêu “không có lỗi bảo mật nghiêm trọng” có thể quan trọng nhưng cần định nghĩa phạm vi, cách phát hiện và kỳ quan sát.
+SMART alone does not guarantee the right goal. A target like "100% coverage in two weeks" can be specific and measurable yet unrelated to defect causes. A goal like "zero critical security bugs" can be important yet requires defining scope, detection methods, and observation window.
 
-Hãy dùng SMART để phát hiện **chỗ còn mơ hồ**, sau đó bổ sung baseline, metric definition và guardrails.
+Use SMART to spot **ambiguities**, then add baseline, metric definition, and guardrails.
 
-## 6. Chọn chỉ số kết quả và chỉ số dẫn dắt
+## 6. Choosing Outcome Metrics and Leading Indicators
 
-Một mục tiêu cải thiện thường cần nhiều loại chỉ số:
+An improvement goal usually needs multiple metric types:
 
-### Outcome metric — đo kết quả
+### Outcome Metric — Measuring Results
 
-Outcome metric trả lời điều gì đã thay đổi đối với người dùng, sản phẩm hoặc công việc:
+Outcome metrics answer what changed for users, the product, or the work:
 
-- Tỷ lệ hóa đơn lệch phí.
-- Tỷ lệ lỗi hồi quy sau khi phát hành.
-- Thời gian trung vị để hoàn thành một thay đổi cùng loại.
-- Số sự cố trên một lượng yêu cầu có thể so sánh.
-- p95 latency của một luồng nghiệp vụ.
+- Rate of fee-mismatched invoices.
+- Post-release regression defect rate.
+- Median completion time for a comparable change.
+- Incidents per comparable volume of requests.
+- p95 latency of a business flow.
 
-### Leading indicator — tín hiệu dẫn dắt
+### Leading Indicator — Early Signals
 
-Leading indicator cho biết nhóm đã thực hiện những điều có khả năng dẫn tới kết quả:
+Leading indicators show whether the team completed actions likely to drive the outcome:
 
-- Số nơi triển khai một quy tắc đã giảm từ hai xuống một.
-- Có test cho các giá trị biên đã xác nhận.
-- Tỷ lệ PR thay đổi chính sách dùng chung policy mới.
-- Tỷ lệ test flaky đã được phân loại và có owner.
-- Số module có thể build/test độc lập.
+- Number of places implementing a rule dropped from two to one.
+- Verified tests exist for boundary values.
+- Percentage of policy-changing PRs using the new shared policy.
+- Percentage of flaky tests triaged and assigned an owner.
+- Number of modules able to build/test independently.
 
-Leading indicator thường xuất hiện sớm hơn outcome, nhưng **không thay thế kết quả cuối**.
+Leading indicators typically move earlier than outcomes, yet **do not replace final results**.
 
-### Guardrail metric — chỉ số bảo vệ
+### Guardrail Metric — Protecting Against Regressions
 
-Guardrail giúp tránh cải thiện một mặt bằng cách làm xấu mặt khác:
+Guardrails prevent improving one dimension by degrading another:
 
-- Không tăng lỗi ghi hóa đơn.
-- Không làm p95 checkout vượt giới hạn đã thống nhất.
-- Không giảm test tích hợp bảo vệ quyền hoặc transaction.
-- Không tăng tỷ lệ rollback hoặc incident nghiêm trọng.
-- Không làm số lần review giảm bằng cách bỏ qua reviewer bắt buộc.
+- No increase in invoice write failures.
+- Checkout p95 stays within agreed limits.
+- Integration tests protecting permissions or transactions are not dropped.
+- No rise in rollback rate or critical incidents.
+- Review turnaround does not drop by skipping required reviewers.
 
-### Bộ chỉ số minh họa cho mục tiêu lệch phí
+### Illustrative Metric Set for the Fee-Mismatch Goal
 
-| Loại | Chỉ số | Vai trò |
+| Type | Metric | Role |
 | --- | --- | --- |
-| Outcome | Đơn có chênh lệch phí / tổng đơn đủ điều kiện | Đo vấn đề cần giảm |
-| Leading | Số nơi sở hữu quy tắc phí | Kiểm tra thay đổi cấu trúc |
-| Leading | Test đạt ở ngay dưới, đúng và trên ngưỡng | Kiểm tra các trường hợp quan trọng đã được bảo vệ |
-| Guardrail | p95 thời gian checkout | Ngăn giải pháp làm luồng chậm đáng kể |
-| Guardrail | Lỗi ghi hóa đơn và rollback | Bảo vệ tính toàn vẹn và khả năng triển khai |
+| Outcome | Orders with fee discrepancy / total eligible orders | Measures the problem to reduce |
+| Leading | Number of places owning the fee rule | Verifies structural change |
+| Leading | Passing tests immediately below, at, and above threshold | Verifies critical edge cases are protected |
+| Guardrail | Checkout p95 latency | Prevents solution from slowing the flow noticeably |
+| Guardrail | Invoice write failures and rollbacks | Protects integrity and deployability |
 
-Không cần theo dõi hàng chục metric cho một mục tiêu nhỏ. Chọn **một outcome chính**, một vài leading indicators có ý nghĩa và guardrails liên quan.
+You do not need dozens of metrics for one small goal. Pick **one primary outcome**, a few meaningful leading indicators, and relevant guardrails.
 
-## 7. Định nghĩa phép đo trước khi đặt target
+## 7. Define Measurement Before Setting a Target
 
-Một metric có tên rõ vẫn có thể gây hiểu nhầm nếu cách tính không được xác định.
+A well-named metric can still mislead if its calculation is undefined.
 
-Với “tỷ lệ đơn có chênh lệch phí”, cần làm rõ:
+For "rate of orders with fee discrepancies," clarify:
 
-| Thành phần | Định nghĩa cần chốt |
+| Element | Definition to lock down |
 | --- | --- |
-| **Tử số** | Số mã đơn có phí giao hàng ở checkout khác phí được ghi trên hóa đơn sau khi chuẩn hóa cùng chính sách |
-| **Mẫu số** | Tổng số đơn đủ điều kiện có cả hai giá trị để đối soát |
-| **Đơn vị** | Số trường hợp trên 10.000 đơn đủ điều kiện |
-| **Phạm vi** | Giao hàng STANDARD trong các kênh checkout đã chọn |
-| **Thời gian** | Theo tuần, tính từ thời điểm triển khai phiên bản mới |
-| **Loại trừ** | Đơn test, đơn bị hủy trước khi lập hóa đơn, dữ liệu không đầy đủ — phải định nghĩa rõ |
-| **Nguồn** | Bảng đối soát hoặc sự kiện có mã đơn và phiên bản chính sách |
-| **Tần suất** | Tổng hợp hằng tuần, rà soát dữ liệu thiếu |
+| **Numerator** | Count of order IDs whose checkout shipping fee differs from the invoiced fee after normalizing to the same policy |
+| **Denominator** | Total eligible orders containing both values for reconciliation |
+| **Unit** | Cases per 10,000 eligible orders |
+| **Scope** | STANDARD delivery across selected checkout channels |
+| **Timeframe** | Weekly, starting from deployment of the new version |
+| **Exclusions** | Test orders, orders canceled before invoicing, incomplete records — must be explicitly defined |
+| **Source** | Reconciliation table or events carrying order ID and policy version |
+| **Cadence** | Weekly aggregation, checking for missing data |
 
-Công thức:
+Formula:
 
 \[
-\text{Tỷ lệ lệch phí trên 10.000 đơn}
+\text{Fee mismatch rate per 10,000 orders}
 =
-\frac{\text{Số đơn có chênh lệch phí}}
-{\text{Số đơn đủ điều kiện đã đối soát}}
-\times 10.000
+\frac{\text{Orders with fee mismatch}}
+{\text{Eligible reconciled orders}}
+\times 10,000
 \]
 
-Nếu một đơn bị tính lệch nhiều lần, tử số nên đếm **đơn duy nhất** hay **sự kiện sai lệch**? Câu trả lời tùy mục tiêu, nhưng phải được quyết định trước và dùng nhất quán.
+If one order is miscalculated multiple times, should the numerator count **unique orders** or **mismatch events**? The answer depends on the goal, but it must be decided upfront and applied consistently.
 
-### Đừng thay đổi định nghĩa giữa baseline và kết quả
+### Do Not Change Definitions Between Baseline and Results
 
-Giả sử baseline tính cả đơn EXPRESS nhưng kỳ sau chỉ tính STANDARD. Tỷ lệ có thể giảm dù hệ thống không cải thiện. Nếu đổi cách loại trừ đơn test hoặc bổ sung một nguồn dữ liệu mới, cần ghi rõ và tính lại baseline nếu có thể.
+Suppose baseline included EXPRESS orders while the follow-up period counted only STANDARD. The rate might drop even though the system did not improve. If test-order exclusions change or a new data source is added, document it and recompute baseline if possible.
 
-Khi không thể so sánh trực tiếp, hãy báo cáo rằng **phương pháp đo đã thay đổi** và tránh khẳng định mức giảm chính xác.
+When direct comparison is impossible, report that **the measurement method changed** and avoid claiming an exact reduction.
 
-## 8. Baseline và target phải có cơ sở
+## 8. Baselines and Targets Must Be Grounded
 
-Baseline cho biết tình trạng trước khi can thiệp. Nó có thể đến từ:
+Baseline shows the state before intervention. It can come from:
 
-- Dữ liệu production đã được đối soát.
-- Lịch sử PR và ticket trong một khoảng thời gian xác định.
-- Thời gian CI và runner-minutes từ pipeline.
-- Test failures và incident đã phân loại.
-- Một mẫu công việc đại diện được quan sát có phương pháp.
+- Reconciled production data.
+- PR and ticket history over a defined window.
+- CI durations and runner-minutes from the pipeline.
+- Triaged test failures and incidents.
+- A representative work sample observed systematically.
 
-Nếu chưa có baseline, mục tiêu đầu tiên có thể là **thiết lập phép đo đáng tin cậy** thay vì hứa một mức giảm chưa có cơ sở.
+If no baseline exists yet, the first goal can be **establishing reliable measurement** rather than promising an ungrounded reduction.
 
-### Chọn target theo mức ảnh hưởng và khả năng đo
+### Choose Targets Based on Impact and Measurability
 
-Không nên đặt target chỉ vì con số tròn hoặc vì nhóm khác đạt được. Hãy xem:
+Do not pick a target because it is a round number or because another team hit it. Consider:
 
-- Baseline biến động nhiều hay ổn định?
-- Có đủ lượng quan sát để phân biệt thay đổi với dao động thông thường không?
-- Hành động của nhóm có thể ảnh hưởng trực tiếp tới metric không?
-- Có giới hạn kỹ thuật hoặc vận hành nào khiến target không khả thi?
-- Mức cải thiện có đủ ý nghĩa đối với người dùng hoặc chi phí nhóm không?
+- Is baseline volatile or stable?
+- Is observation volume high enough to distinguish real change from normal noise?
+- Do the team's actions directly influence the metric?
+- Do technical or operational constraints make the target infeasible?
+- Is the expected improvement meaningful for users or team cost?
 
-Với lỗi hiếm, một vài tuần không có sự cố có thể không đủ bằng chứng. Có thể kết hợp **kiểm thử có chủ đích cho rủi ro** với theo dõi production lâu hơn. Không dùng số sự cố bằng không để kết luận xác suất lỗi đã bằng không.
+For rare errors, a few incident-free weeks may not be enough evidence. Combine **targeted risk testing** with longer production monitoring. Never use zero incidents to conclude failure probability is zero.
 
-## 9. Viết giả thuyết có thể bị bác bỏ
+## 9. Writing a Falsifiable Hypothesis
 
-Sau khi chọn vấn đề và mục tiêu, hãy nêu giả thuyết về cơ chế:
+After picking the problem and goal, state the mechanism hypothesis:
 
-> Nếu **[thay đổi cụ thể]** được thực hiện trong **[phạm vi]**, thì **[outcome]** sẽ thay đổi theo **[hướng/mức kỳ vọng]**, vì **[cơ chế gây ra kết quả]**. Chúng ta sẽ kiểm chứng bằng **[metric/test]**, đồng thời theo dõi **[guardrails]**.
+> If **[specific change]** is made in **[scope]**, then **[outcome]** will shift in **[expected direction/level]**, because **[causal mechanism]**. We will verify using **[metrics/tests]** while monitoring **[guardrails]**.
 
-Ví dụ:
+Example:
 
-> Nếu checkout và lập hóa đơn cùng gọi một DeliveryFeePolicy, số trường hợp hai luồng áp dụng ngưỡng khác nhau sẽ giảm, vì quy tắc không còn được triển khai độc lập ở hai module. Nhóm sẽ đối soát phí theo mã đơn và kiểm tra test tại 499.999, 500.000 và 500.001 VND. Đồng thời theo dõi p95 checkout và lỗi ghi hóa đơn.
+> If checkout and invoicing both call a single `DeliveryFeePolicy`, cases where the two flows apply different thresholds will decline, because the rule is no longer implemented independently in two modules. The team will reconcile fees by order ID and verify tests at 499,999, 500,000, and 500,001 VND, while monitoring checkout p95 and invoice write errors.
 
-Giả thuyết tốt có thể bị bác bỏ. Nếu policy dùng chung được triển khai nhưng dữ liệu đầu vào giữa hai luồng khác nhau, chênh lệch phí vẫn có thể tồn tại. Khi đó, giả thuyết về nguyên nhân ban đầu chưa đầy đủ.
+A good hypothesis can be falsified. If the shared policy is deployed yet input data differs between the two flows, fee mismatches can still happen. In that case, the initial causal hypothesis was incomplete.
 
-## 10. Chuyển mục tiêu thành thử nghiệm nhỏ
+## 10. Turning the Goal into a Small Experiment
 
-Đừng bắt đầu bằng một chương trình refactor rộng nếu chưa biết thay đổi có tác động không. Chọn một phạm vi nhỏ có thể quan sát:
+Do not start with a sweeping refactor before knowing whether the change helps. Pick a small observable scope:
 
-1. Chọn một loại đơn hoặc một module có vấn đề đã được xác nhận.
-2. Thu thập baseline và xác minh dữ liệu đo.
-3. Viết acceptance tests cho quy tắc nghiệp vụ và các giá trị biên.
-4. Thay đổi một cơ chế chính: ví dụ đưa chính sách về một thành phần dùng chung.
-5. Chạy unit/integration tests và review các caller.
-6. Triển khai trong phạm vi có thể quan sát, nếu rủi ro cho phép.
-7. Đối soát kết quả trong kỳ đã định.
-8. So sánh với baseline, kiểm tra guardrails và ghi lại yếu tố gây nhiễu.
+1. Pick one order type or module with a confirmed problem.
+2. Gather baseline and verify measurement data.
+3. Write acceptance tests for the business rule and boundary values.
+4. Change one primary mechanism: e.g., move the policy into a shared component.
+5. Run unit/integration tests and review callers.
+6. Deploy within an observable scope if risk permits.
+7. Reconcile results over the defined period.
+8. Compare against baseline, check guardrails, and note confounders.
 
-### Ví dụ Java: test bảo vệ ranh giới chính sách
+### Java Example: Tests Protecting the Policy Boundary
 
-Giả sử quy tắc STANDARD miễn phí từ 500.000 VND trở lên:
+Suppose the STANDARD rule is free shipping from 500,000 VND upward:
 
 ~~~java
 public final class DeliveryFeePolicy {
@@ -342,7 +342,7 @@ public final class DeliveryFeePolicy {
 }
 ~~~
 
-Test:
+Tests:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -378,179 +378,179 @@ class DeliveryFeePolicyTest {
 }
 ~~~
 
-Những test này là **leading evidence**: chúng cho thấy các ca đã chọn được bảo vệ trong unit test. Chúng chưa chứng minh tỷ lệ lệch phí production đã giảm. Muốn xác nhận outcome, cần kiểm tra cả hai luồng thực tế và đối soát dữ liệu phù hợp.
+These tests are **leading evidence**: they show the selected cases are protected in unit tests. They do not yet prove production fee mismatches dropped. Confirming the outcome requires checking both actual flows and reconciling appropriate production data.
 
-## 11. Theo dõi tiến độ mà không biến metric thành mục tiêu sai lệch
+## 11. Tracking Progress Without Turning Metrics into Perverse Targets
 
-Khi một metric trở thành target, nhóm có thể vô tình tối ưu nó bằng cách làm giảm ý nghĩa:
+When a metric becomes a target, teams can accidentally optimize the number by stripping its meaning:
 
-| Target dễ bị thao túng | Hành vi có thể phát sinh | Cách bảo vệ |
+| Gameable target | Resulting behavior | Safeguard |
 | --- | --- | --- |
-| Coverage phải đạt 95% | Thêm test chỉ gọi code mà không assert | Review chất lượng expected và test các tình huống rủi ro |
-| PR phải đóng trong 1 ngày | Chia nhỏ quá mức hoặc đóng ticket chưa giải quyết | Đo cả chất lượng, rework và lỗi lọt qua |
-| Không có bug được báo | Không ghi nhận hoặc phân loại lỗi thấp | Đối chiếu telemetry, hỗ trợ và dữ liệu người dùng |
-| CI phải dưới 10 phút | Bỏ integration tests khỏi required gate | Theo dõi lỗi sau merge và giữ suite rộng theo lịch/mốc |
-| Số dòng giảm 20% | Gộp code thành abstraction khó hiểu | Review trách nhiệm và chi phí thay đổi thực tế |
-| Không có finding | Tắt rule hoặc loại trừ thư mục | Theo dõi cấu hình scan, baseline và suppression |
+| Coverage must reach 95% | Add tests that execute code without assertions | Review expected-value quality and test risky scenarios |
+| PRs must close in 1 day | Over-split PRs or close unresolved tickets | Measure quality, rework, and escaped defects too |
+| Zero reported bugs | Avoid logging bugs or downgrade severity | Cross-check telemetry, support, and user data |
+| CI must be under 10 minutes | Drop integration tests from required gates | Track post-merge bugs and keep broad suites on schedule/milestones |
+| Reduce line count by 20% | Collapse code into cryptic abstractions | Review responsibilities and real change cost |
+| Zero findings | Disable rules or exclude directories | Audit scan config, baselines, and suppressions |
 
-Không nên dùng metric như công cụ đánh giá cá nhân một cách máy móc. Mục tiêu chất lượng nên giúp nhóm **học và cải thiện hệ thống**, không tạo động lực che giấu vấn đề hoặc chọn việc dễ đạt điểm.
+Do not use metrics mechanically for individual performance evaluation. Quality goals should help the team **learn and improve the system**, not incentivize hiding issues or picking easy score-boosters.
 
-### Theo dõi cả kết quả ngoài dự kiến
+### Watch for Unintended Consequences
 
-Một cải tiến có thể đạt outcome chính nhưng gây tác dụng phụ:
+An improvement can hit its main outcome while causing side effects:
 
-- Tỷ lệ lệch phí giảm nhưng p95 checkout tăng.
-- CI nhanh hơn nhưng lỗi integration lọt qua nhiều hơn.
-- Số module bị ảnh hưởng giảm nhưng một module chung trở thành điểm nghẽn.
-- Số lỗi được ghi nhận giảm nhưng telemetry cũng bị giảm.
+- Fee mismatch rate drops, yet checkout p95 rises.
+- CI speeds up, yet more integration bugs escape.
+- Affected module count shrinks, yet one shared module becomes a bottleneck.
+- Logged bug count drops, yet telemetry also dropped.
 
-Đây là lý do cần guardrails và review định tính, không chỉ một bảng target.
+This is why guardrails and qualitative reviews are needed, not just a target table.
 
-## 12. Dùng vòng PDCA để học từ kết quả
+## 12. Using the PDCA Cycle to Learn from Results
 
-PDCA gồm bốn bước:
+PDCA consists of four steps:
 
-| Bước | Việc cần làm | Câu hỏi |
+| Step | Action | Question |
 | --- | --- | --- |
-| **Plan** | Chọn vấn đề, baseline, giả thuyết, target, metric và guardrails | Ta muốn thay đổi điều gì và vì sao? |
-| **Do** | Thử nghiệm thay đổi trong phạm vi kiểm soát | Ta đã thực hiện đúng thay đổi dự kiến chưa? |
-| **Check** | Đo outcome, leading indicators và guardrails | Bằng chứng cho thấy điều gì đã thay đổi? |
-| **Act** | Chuẩn hóa, điều chỉnh hoặc dừng cách làm | Nên mở rộng, sửa giả thuyết hay quay lại? |
+| **Plan** | Pick problem, baseline, hypothesis, target, metrics, and guardrails | What do we want to change and why? |
+| **Do** | Test the change within controlled scope | Did we apply the planned change accurately? |
+| **Check** | Measure outcome, leading indicators, and guardrails | What does the evidence show changed? |
+| **Act** | Standardize, adjust, or stop the approach | Should we scale, revise the hypothesis, or revert? |
 
 ~~~text
         +-----------------------+
         | PLAN                  |
-        | Vấn đề, baseline,     |
-        | target, giả thuyết    |
+        | Problem, baseline,    |
+        | target, hypothesis    |
         +-----------+-----------+
                     |
                     v
         +-----------------------+
         | DO                    |
-        | Thử nghiệm có phạm vi |
+        | Scoped experiment     |
         +-----------+-----------+
                     |
                     v
         +-----------------------+
         | CHECK                 |
-        | Đo kết quả và rủi ro  |
+        | Measure results/risks |
         +-----------+-----------+
                     |
                     v
         +-----------------------+
         | ACT                   |
-        | Chuẩn hóa/điều chỉnh  |
+        | Standardize / adjust  |
         +-----------+-----------+
                     |
-                    +------> Vòng tiếp theo
+                    +------> Next cycle
 ~~~
 
-Nếu target chưa đạt, không mặc định nhóm làm chưa đủ việc. Có thể:
+If the target is missed, do not assume the team simply did not work hard enough. Possible reasons:
 
-- Giả thuyết nguyên nhân sai.
-- Thay đổi chưa được áp dụng đủ phạm vi.
-- Metric đo sai hoặc dữ liệu thiếu.
-- Kỳ quan sát chưa đủ dài.
-- Yếu tố bên ngoài thay đổi.
-- Giải pháp tạo tác dụng phụ làm mất lợi ích.
+- The causal hypothesis was wrong.
+- The change was not applied broadly enough within scope.
+- The metric was misdefined or data was missing.
+- The observation window was too short.
+- External factors shifted.
+- The solution caused side effects offsetting its gains.
 
-Một vòng cải tiến có giá trị ngay cả khi giả thuyết bị bác bỏ, miễn là nhóm ghi nhận điều học được và điều chỉnh dựa trên bằng chứng.
+An improvement cycle has value even when the hypothesis is disproved, provided the team records what was learned and adjusts based on evidence.
 
-## 13. Mẫu mục tiêu cải thiện có thể sử dụng
+## 13. Reusable Improvement Goal Template
 
-Có thể dùng mẫu ngắn sau trong issue hoặc kế hoạch nhóm:
+You can use this concise template in an issue or team plan:
 
 ~~~text
-VẤN ĐỀ
-Điều gì đang xảy ra? Ai/cái gì chịu ảnh hưởng?
+PROBLEM
+What is happening? Who/what is affected?
 
-BẰNG CHỨNG BAN ĐẦU
-Incident, PR, dữ liệu, test, phản hồi hoặc quan sát nào xác nhận vấn đề?
+INITIAL EVIDENCE
+Which incidents, PRs, data, tests, feedback, or observations confirm the problem?
 
-PHẠM VI
-Module, luồng, loại thay đổi, nhóm người dùng và phần không nằm trong phạm vi.
+SCOPE
+Modules, flows, change types, user groups, and what is out of scope.
 
 BASELINE
-Metric hiện tại, định nghĩa, tử số/mẫu số, nguồn dữ liệu, khoảng thời gian.
+Current metric, definition, numerator/denominator, data source, timeframe.
 
-MỤC TIÊU
-Kết quả cần đạt, mức thay đổi và thời hạn đánh giá.
+GOAL
+Target outcome, magnitude of change, and evaluation deadline.
 
-GIẢ THUYẾT
-Thay đổi nào sẽ tác động tới kết quả, qua cơ chế nào?
+HYPOTHESIS
+Which change will affect the outcome, and via what mechanism?
 
 LEADING INDICATORS
-Những đầu ra/tín hiệu sớm nào cho biết hành động đang đi đúng hướng?
+Which outputs/early signals show actions are moving in the right direction?
 
 GUARDRAILS
-Điều gì không được xấu đi?
+What must not degrade?
 
 OWNER
-Ai điều phối, ai cung cấp dữ liệu và ai xác nhận nghiệp vụ?
+Who coordinates, who provides data, and who validates business rules?
 
-KẾ HOẠCH KIỂM CHỨNG
-Test, review, dashboard, kỳ quan sát và cách xử lý khi không đạt.
+VERIFICATION PLAN
+Tests, reviews, dashboards, observation window, and fallback plan if unmet.
 
-RỦI RO / YẾU TỐ GÂY NHIỄU
-Điều gì có thể làm kết quả khó diễn giải?
+RISKS / CONFOUNDERS
+What could make results hard to interpret?
 ~~~
 
-Mẫu này không cần được điền dài cho mọi công việc. Với một cải tiến nhỏ, có thể rút gọn thành vài dòng; với thay đổi ảnh hưởng tiền, dữ liệu hoặc bảo mật, cần lưu đủ giả định và bằng chứng để người khác xem lại.
+This template does not need lengthy prose for every task. For small improvements, condense it to a few lines; for changes affecting money, data, or security, preserve enough assumptions and evidence for others to review.
 
-## 14. Bài tập tình huống
+## 14. Case-Study Exercise
 
-Một nhóm phát triển hệ thống billing có ba đề xuất cho chu kỳ cải tiến tiếp theo:
+A billing engineering team has three proposals for the next improvement cycle:
 
-**Đề xuất A — Tăng coverage**
+**Proposal A — Increase coverage**
 
-> Đưa line coverage của toàn module từ 68% lên 90% trong một tháng.
+> Raise line coverage across the whole module from 68% to 90% within one month.
 
-**Đề xuất B — Giảm lỗi lệch phí**
+**Proposal B — Reduce fee discrepancy bugs**
 
-> Trong luồng checkout và hóa đơn STANDARD, giảm tỷ lệ đơn có phí khác nhau từ baseline đã đo xuống một mức thấp hơn trong tám tuần; đối soát theo mã đơn và giữ p95 checkout trong giới hạn hiện tại.
+> In the STANDARD checkout and invoicing flows, reduce the rate of orders with mismatched fees from the measured baseline to a lower level within eight weeks; reconcile by order ID and keep checkout p95 within current limits.
 
-**Đề xuất C — Viết lại billing**
+**Proposal C — Rewrite billing**
 
-> Thay toàn bộ module billing bằng framework mới trong quý tới vì mã hiện tại khó đọc.
+> Replace the entire billing module with a new framework next quarter because current code is hard to read.
 
-Nhóm hiện có một số dữ liệu:
+The team currently has some data:
 
-- Có nhiều trường hợp hóa đơn và checkout lệch phí tại đúng ngưỡng miễn phí.
-- Hai module có hai đoạn code tính phí gần giống nhau.
-- Chưa có báo cáo coverage theo branch cho các giá trị biên.
-- Chưa thống nhất định nghĩa “đơn lệch phí” và nguồn dữ liệu đối soát.
-- Chưa có bằng chứng cho thấy framework hiện tại không thể nâng cấp.
+- Multiple cases exist where invoices and checkout disagree on fees right at the free-shipping threshold.
+- Two modules contain two nearly identical fee-calculation snippets.
+- No branch coverage report exists yet for boundary values.
+- No agreed definition of "fee-mismatched order" or reconciliation data source exists yet.
+- No evidence indicates the current framework cannot be upgraded.
 
-**Câu hỏi A.** Đề xuất nào đang gần với một mục tiêu outcome nhất? Vì sao?
+**Question A.** Which proposal is closest to an outcome goal? Why?
 
-**Câu hỏi B.** Cần thu thập dữ liệu gì trước khi đặt target cụ thể cho đề xuất B?
+**Question B.** What data must be collected before setting a concrete target for Proposal B?
 
-**Câu hỏi C.** Hãy đề xuất một outcome metric, hai leading indicators và hai guardrails cho mục tiêu B.
+**Question C.** Propose one outcome metric, two leading indicators, and two guardrails for Goal B.
 
-**Câu hỏi D.** Vì sao không nên dùng line coverage làm mục tiêu duy nhất?
+**Question D.** Why shouldn't line coverage be used as the sole goal?
 
-**Câu hỏi E.** Hãy viết lại mục tiêu B theo cấu trúc có phạm vi, baseline, target, thời hạn, phép đo và owner. Nếu chưa có baseline đáng tin, nên làm gì trước?
+**Question E.** Rewrite Goal B using scope, baseline, target, deadline, measurement, and owner. If no reliable baseline exists yet, what should be done first?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**A.** B gần với outcome nhất vì gắn với một vấn đề cụ thể mà người dùng chịu ảnh hưởng: checkout và hóa đơn tính phí khác nhau. A chỉ đặt target cho một chỉ số thay thế, chưa chỉ ra lỗi hoặc hành vi cần cải thiện. C là một giải pháp lớn nhưng chưa có bằng chứng rằng framework hiện tại là nguyên nhân.
+**A.** B is closest to an outcome because it ties to a specific user-facing issue: checkout and invoicing calculate different fees. A targets a proxy metric without naming a defect or behavior to improve. C is a major solution with no evidence that the current framework is the cause.
 
-**B.** Cần xác định đơn nào đủ điều kiện, cách so sánh phí, tử số/mẫu số, kênh và loại giao hàng, cách xử lý đơn hủy hoặc dữ liệu thiếu, khoảng thời gian baseline và phiên bản chính sách. Cũng cần biết số lượng đơn để đánh giá target có ý nghĩa hay không.
+**B.** Define eligible orders, fee comparison logic, numerator/denominator, channels and delivery types, handling of canceled orders or missing data, baseline timeframe, and policy version. Order volume is also needed to assess whether a target is meaningful.
 
 **C.**
 
-- Outcome: số đơn có phí checkout khác phí hóa đơn trên 10.000 đơn đủ điều kiện.
-- Leading indicator 1: số nơi độc lập cài đặt chính sách phí giảm từ hai xuống một.
-- Leading indicator 2: test có expected độc lập cho ngay dưới, đúng và trên ngưỡng, cùng test xác minh hai caller.
-- Guardrail 1: p95 checkout không vượt giới hạn đã thống nhất.
-- Guardrail 2: lỗi ghi hóa đơn/rollback không tăng.
+- Outcome: orders where checkout fee differs from invoice fee per 10,000 eligible orders.
+- Leading indicator 1: independent implementations of the fee policy reduced from two to one.
+- Leading indicator 2: tests with independent expected values immediately below, at, and above the threshold, plus tests verifying both callers.
+- Guardrail 1: checkout p95 does not exceed agreed limits.
+- Guardrail 2: invoice write errors and rollbacks do not increase.
 
-**D.** Coverage đo mã được thực thi theo mô hình công cụ, không chứng minh expected đúng hoặc tình huống nghiệp vụ quan trọng đã được chọn. Test có thể chạy qua điều kiện nhưng không assert đúng kết quả tại ngưỡng. Cần xem test oracle, branch và dữ liệu thực tế.
+**D.** Coverage measures code executed under the tool's model, not whether expected values are correct or important business scenarios were chosen. A test can hit a branch without asserting the right threshold output. Inspect test oracles, branches, and real data.
 
-**E.** Ví dụ khi đã có baseline: “Trong luồng checkout và hóa đơn giao STANDARD, giảm tỷ lệ đơn lệch phí từ 8/10.000 xuống không quá 2/10.000 trong tám tuần sau triển khai, đo bằng đối soát mã đơn trên cùng chính sách và tối thiểu 20.000 đơn đủ điều kiện; p95 checkout và lỗi ghi hóa đơn không vượt guardrails đã thống nhất. Nhóm Billing chịu trách nhiệm theo dõi hằng tuần.” Các con số chỉ minh họa. Nếu chưa có baseline đáng tin, bước đầu tiên là thống nhất định nghĩa và thu thập dữ liệu; không bịa một baseline để điền vào mẫu.
+**E.** Example once baseline exists: "In STANDARD checkout and invoicing flows, reduce fee-mismatched orders from 8/10,000 to at most 2/10,000 within eight weeks post-deployment, measured by order-ID reconciliation under the same policy across at least 20,000 eligible orders; keep checkout p95 and invoice write errors within agreed guardrails. The Billing team owns weekly tracking." Numbers are illustrative only. If no reliable baseline exists yet, first agree on definitions and collect baseline data; do not fabricate a baseline to fill out the template.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Một mục tiêu cải thiện tốt mô tả kết quả cần thay đổi, phạm vi, baseline, target, thời hạn, cách đo và người chịu trách nhiệm.** Hoạt động như thêm test, refactor hoặc nâng cấp CI chỉ là phương tiện; cần chỉ ra chúng giúp giải quyết vấn đề nào.
+**A good improvement goal specifies the outcome to change, scope, baseline, target, deadline, measurement method, and owner.** Activities like adding tests, refactoring, or upgrading CI are only means; explain which problem they help solve.
 
-Hãy chọn một vấn đề đủ quan trọng, có bằng chứng và nằm trong khả năng tác động. Dùng outcome metric để đo kết quả, leading indicators để theo dõi tiến độ và guardrails để bảo vệ chất lượng. Nếu dữ liệu chưa đủ, hãy bắt đầu bằng việc tạo baseline đáng tin cậy. **Cải thiện liên tục không phải đặt càng nhiều target càng tốt; đó là chọn đúng điều cần thay đổi, thử có kiểm soát và học từ bằng chứng.**
+Pick a problem that is important enough, backed by evidence, and within your control to influence. Use outcome metrics to measure results, leading indicators to track progress, and guardrails to protect quality. If data is insufficient, start by establishing a reliable baseline. **Continuous improvement is not setting as many targets as possible; it is choosing the right thing to change, testing under control, and learning from evidence.**

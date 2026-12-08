@@ -1,35 +1,35 @@
-# finalName và sự khác nhau với tọa độ artifact trong Maven
+# finalName and How It Differs from Maven Artifact Coordinates
 
-## 1. Vì sao tên JAR trong target/ có thể khác tên artifact?
+## 1. Why Can the JAR Name in target/ Differ from the Artifact Name?
 
-Khi làm việc với Maven, bạn có thể thấy hai đường dẫn cùng chỉ đến **một bản build** nhưng tên file khác nhau:
+When working with Maven, you may see two paths referring to **the same build** with different filenames:
 
 ~~~text
-Trong project sau mvn package:
+In the project after mvn package:
 target/inventory-cli.jar
 
-Trong local Maven repository sau mvn install:
+In the local Maven repository after mvn install:
 ~/.m2/repository/org/example/build/cli-tool/2.4.0/cli-tool-2.4.0.jar
 ~~~
 
-Điều này **không phải lỗi Maven**. Hai tên có hai trách nhiệm:
+This is **not a Maven bug**. The two names have two distinct responsibilities:
 
-- `<build><finalName>inventory-cli</finalName>` điều khiển **tên cơ sở của file đóng gói trong thư mục build**, thông thường là `target/inventory-cli.jar` với Maven JAR Plugin.
-- Các tọa độ `groupId:artifactId:version`, kết hợp loại/extension và classifier khi cần, định danh **artifact trong Maven repository**. Ở ví dụ là `org.example.build:cli-tool:2.4.0`.
+- `<build><finalName>inventory-cli</finalName>` controls **the base name of the packaged file in the build directory**, normally `target/inventory-cli.jar` with the Maven JAR Plugin.
+- The coordinates `groupId:artifactId:version`, combined with type/extension and classifier when needed, identify **the artifact in a Maven repository**. In this example, that is `org.example.build:cli-tool:2.4.0`.
 
-**Cốt lõi:**
+**Core principle:**
 
-> **`finalName` là tên file build output, không phải một phần của tọa độ Maven. Đổi `finalName` không đổi `groupId`, `artifactId`, `version` hay tọa độ mà project khác khai báo trong `<dependency>`.**
+> **`finalName` is the build output filename, not part of Maven coordinates. Changing `finalName` does not change `groupId`, `artifactId`, `version`, or the coordinates another project declares in `<dependency>`.**
 
-Đây là kiến thức quan trọng khi viết CI/CD, tạo JAR chạy bằng `java -jar`, cấu hình artifact upload, phát hành library, hoặc quản lý Maven multi-module.
+This is essential knowledge when writing CI/CD pipelines, creating JARs runnable via `java -jar`, configuring artifact uploads, releasing libraries, or managing multi-module Maven builds.
 
-Bài này tập trung vào Maven 3.9.x và Java 17, với ví dụ JAR chạy được và một project consumer xác minh rằng `finalName` khác `artifactId` vẫn resolve dependency theo tọa độ bình thường.
+This lesson focuses on Maven 3.9.x and Java 17, with a runnable JAR example and a consumer project verifying that a `finalName` different from `artifactId` still resolves dependencies normally by coordinates.
 
-## 2. Ba nhóm tên cần tách biệt
+## 2. Three Naming Groups to Keep Separate
 
-### 2.1. Maven coordinates: danh tính artifact
+### 2.1. Maven Coordinates: Artifact Identity
 
-POM có:
+The POM has:
 
 ~~~xml
 <groupId>org.example.build</groupId>
@@ -38,20 +38,20 @@ POM có:
 <packaging>jar</packaging>
 ~~~
 
-Ba trường chính `groupId`, `artifactId`, `version` thường được gọi là **GAV**. Khi cần mô tả chính xác một file artifact cụ thể còn xét thêm **classifier** (nếu có) và **type/extension**. Maven có thể định danh main JAR và `-sources.jar` cùng GAV nhưng classifier khác nhau.
+The three primary fields `groupId`, `artifactId`, and `version` are commonly called **GAV**. When describing a specific artifact file precisely, **classifier** (if any) and **type/extension** also apply. Maven can identify both a main JAR and `-sources.jar` under the same GAV with different classifiers.
 
-Những giá trị trên trả lời:
+These values answer:
 
-- **Ai/phạm vi nào?** `org.example.build`
-- **Artifact/module nào?** `cli-tool`
-- **Phiên bản nào?** `2.4.0`
-- **Loại kết quả chính?** `jar`
+- **Who/what scope?** `org.example.build`
+- **Which artifact/module?** `cli-tool`
+- **Which version?** `2.4.0`
+- **What primary output type?** `jar`
 
-Consumer sẽ khai báo dựa trên các tọa độ này, không dựa vào `inventory-cli.jar`.
+Consumers declare dependencies based on these coordinates, not on `inventory-cli.jar`.
 
-### 2.2. Build output filename: file nằm trong target/
+### 2.2. Build Output Filename: The File in target/
 
-POM có thêm:
+The POM adds:
 
 ~~~xml
 <build>
@@ -59,29 +59,29 @@ POM có thêm:
 </build>
 ~~~
 
-Theo Maven POM Reference, `finalName` là **tên cơ sở, không gồm phần mở rộng** của sản phẩm đóng gói. Với Maven JAR Plugin trong thiết lập thông thường, output là:
+Per the Maven POM Reference, `finalName` is **the base name, excluding extension**, of the packaged artifact. With the Maven JAR Plugin in a standard setup, the output is:
 
 ~~~text
 target/inventory-cli.jar
 ~~~
 
-Nếu không cấu hình `finalName`, giá trị mặc định thường là:
+If `finalName` is omitted, the default value is normally:
 
 ~~~text
 ${project.artifactId}-${project.version}
 ~~~
 
-nên cùng project sẽ tạo:
+so the same project would produce:
 
 ~~~text
 target/cli-tool-2.4.0.jar
 ~~~
 
-`finalName` không phải nơi nhập cả đường dẫn `target/...` hoặc đuôi `.jar`; đó là **tên cơ sở**. Để đổi output directory, dùng cơ chế build directory/plugin outputDirectory riêng, và phải xét plugin cụ thể.
+`finalName` is not where you put a `target/...` path or a `.jar` extension; it is a **base name**. To change the output directory, use the separate build directory or plugin `outputDirectory` mechanism, checking the specific plugin's behavior.
 
-### 2.3. Repository artifact filename: chuẩn hóa theo tọa độ
+### 2.3. Repository Artifact Filename: Normalized by Coordinates
 
-Khi `mvn install` hoặc `mvn deploy`, Maven đặt artifact và POM vào repository theo mô hình coordinates/layout:
+When running `mvn install` or `mvn deploy`, Maven places the artifact and POM into the repository according to the coordinates/layout model:
 
 ~~~text
 org/example/build/cli-tool/2.4.0/
@@ -89,30 +89,30 @@ org/example/build/cli-tool/2.4.0/
     cli-tool-2.4.0.pom
 ~~~
 
-Với một release version thông thường và Maven repository layout chuẩn, tên được chuẩn hóa từ **artifactId-version**, không lấy nguyên `finalName`. Đây là lý do một binary được tạo với tên `inventory-cli.jar` vẫn xuất hiện là `cli-tool-2.4.0.jar` khi được cài/công bố trong Maven repository.
+For a normal release version and standard Maven repository layout, the name is normalized from **artifactId-version**, rather than literally keeping `finalName`. That is why a binary created as `inventory-cli.jar` still appears as `cli-tool-2.4.0.jar` when installed or published in a Maven repository.
 
-Đừng nhầm **đổi tên file vật lý** với **đổi danh tính artifact**.
+Do not confuse **renaming a physical file** with **changing an artifact's identity**.
 
-## 3. Bảng so sánh: cái gì thay đổi và cái gì không?
+## 3. Comparison Table: What Changes and What Does Not?
 
-Giả sử tọa độ luôn là `org.example.build:cli-tool:2.4.0` và dùng Maven JAR Plugin bình thường.
+Assume the coordinates are always `org.example.build:cli-tool:2.4.0` and the standard Maven JAR Plugin is used.
 
-| Cấu hình `finalName` | JAR sau `package` | Artifact chính sau `install` | Tọa độ consumer dùng |
+| `finalName` Configuration | JAR After `package` | Main Artifact After `install` | Coordinates Used by Consumer |
 | --- | --- | --- | --- |
-| Không ghi `finalName` | `target/cli-tool-2.4.0.jar` | `cli-tool-2.4.0.jar` | `org.example.build:cli-tool:2.4.0` |
-| `inventory-cli` | `target/inventory-cli.jar` | `cli-tool-2.4.0.jar` | Không đổi |
-| `stable-cli` | `target/stable-cli.jar` | `cli-tool-2.4.0.jar` | Không đổi |
-| `release-2_4` | `target/release-2_4.jar` | `cli-tool-2.4.0.jar` | Không đổi |
+| Not specified | `target/cli-tool-2.4.0.jar` | `cli-tool-2.4.0.jar` | `org.example.build:cli-tool:2.4.0` |
+| `inventory-cli` | `target/inventory-cli.jar` | `cli-tool-2.4.0.jar` | Unchanged |
+| `stable-cli` | `target/stable-cli.jar` | `cli-tool-2.4.0.jar` | Unchanged |
+| `release-2_4` | `target/release-2_4.jar` | `cli-tool-2.4.0.jar` | Unchanged |
 
-Nếu thay **`artifactId`** thành `inventory-cli` nhưng vẫn giữ `finalName` là `stable-cli`, repository path/name cũng thay đổi theo artifactId mới, trong khi output file vẫn là `target/stable-cli.jar`. Nếu thay **`version`** thành `2.5.0` mà không đổi `finalName`, đường dẫn repository sẽ đổi sang `.../2.5.0/cli-tool-2.5.0.jar` nhưng local build output có thể vẫn mang `stable-cli.jar`.
+If you change **`artifactId`** to `inventory-cli` while keeping `finalName` as `stable-cli`, the repository path/name changes to match the new `artifactId`, while the output file remains `target/stable-cli.jar`. If you bump **`version`** to `2.5.0` without changing `finalName`, the repository path changes to `.../2.5.0/cli-tool-2.5.0.jar`, yet local build output may still be `stable-cli.jar`.
 
-Đây là hai nhóm thay đổi độc lập, dù giá trị mặc định của `finalName` vốn sử dụng artifactId/version nên có vẻ liên quan.
+These are two independent axes of change, even though `finalName`'s default uses `artifactId` and `version` and thus makes them look coupled.
 
-**Giới hạn:** các Maven plugins khác có quyền tự tính tên file, thêm classifier, tiền tố/hậu tố hoặc tạo nhiều sản phẩm. Bảng nói về **main JAR thông thường** theo JAR Plugin; không cam kết mọi ZIP/WAR/uber-JAR hay custom build plugin luôn áp dụng y hệt.
+**Scope note:** other Maven plugins can compute filenames independently, add classifiers, prefixes/suffixes, or produce multiple outputs. This table covers **ordinary main JARs** under the JAR Plugin; it does not promise every ZIP/WAR/uber-JAR or custom build plugin behaves identically.
 
-## 4. Từ source đến JAR rồi đến Maven repository
+## 4. From Source to JAR to Maven Repository
 
-Hãy hình dung đường đi của cùng một build:
+Picture the flow of a single build:
 
 ~~~text
 pom.xml
@@ -126,14 +126,14 @@ pom.xml
 mvn package
             |
             v
-target/inventory-cli.jar   <-- tên do finalName ảnh hưởng
+target/inventory-cli.jar   <-- name affected by finalName
             |
             v
-mvn install                <-- cài main artifact theo POM coordinates
+mvn install                <-- installs main artifact per POM coordinates
             |
             v
 ~/.m2/repository/org/example/build/cli-tool/2.4.0/
-  cli-tool-2.4.0.jar        <-- tên theo tọa độ
+  cli-tool-2.4.0.jar        <-- name by coordinates
   cli-tool-2.4.0.pom
             |
             v
@@ -141,15 +141,15 @@ Maven consumer dependency:
   org.example.build:cli-tool:2.4.0
 ~~~
 
-`mvn package` tạo file vật lý để bạn trực tiếp chạy hoặc phân phối bằng CI. `mvn install` là phase về sau trong lifecycle: cài artifact và POM vào **local repository** để các Maven projects khác trên cùng máy resolve. `mvn deploy` tiếp tục công bố artifact lên remote repository được cấu hình, khi được phép.
+`mvn package` creates the physical file for you to run directly or distribute via CI. `mvn install` is a later lifecycle phase: it installs the artifact and POM into the **local repository** so other Maven projects on the same machine can resolve it. `mvn deploy` goes further to publish the artifact to a configured remote repository when permitted.
 
-**Maven repository là kho theo tọa độ**, không phải thư mục mà consumer tùy tiện tìm file theo tên mà `finalName` đã đặt.
+**A Maven repository is a coordinate-addressed store**, not a folder where consumers arbitrarily look up files by whatever name `finalName` produced.
 
-Điều này cũng giải thích vì sao đổi `finalName` **không tự đổi tên module** hiển thị trong `mvn dependency:tree` hoặc vị trí artifact được fetch từ repository.
+This also explains why changing `finalName` **does not change the module name** displayed in `mvn dependency:tree` or where artifacts are fetched from a repository.
 
-## 5. Ví dụ thực hành hoàn chỉnh Java 17: JAR có tên inventory-cli.jar
+## 5. Complete Java 17 Hands-On Example: A JAR Named inventory-cli.jar
 
-Tạo một project **độc lập**:
+Create an **independent** project:
 
 ~~~text
 jar-finalname-demo/
@@ -159,17 +159,17 @@ jar-finalname-demo/
     └── Main.java
 ~~~
 
-Mục tiêu:
+Objectives:
 
-1. `pom.xml` có artifact coordinates `org.example.build:cli-tool:2.4.0`.
-2. `<finalName>inventory-cli</finalName>` đặt tên output build thành `target/inventory-cli.jar`.
-3. Maven JAR Plugin ghi `Main-Class` vào manifest để lệnh `java -jar` hoạt động.
-4. Maven Install Plugin cài cùng artifact vào repository dưới tọa độ `cli-tool:2.4.0`.
-5. Một Maven consumer độc lập khai báo `<artifactId>cli-tool</artifactId>`, không khai báo `inventory-cli`.
+1. `pom.xml` has artifact coordinates `org.example.build:cli-tool:2.4.0`.
+2. `<finalName>inventory-cli</finalName>` sets the build output filename to `target/inventory-cli.jar`.
+3. Maven JAR Plugin writes `Main-Class` into the manifest so `java -jar` works.
+4. Maven Install Plugin installs the same artifact into the repository under coordinates `cli-tool:2.4.0`.
+5. An independent Maven consumer declares `<artifactId>cli-tool</artifactId>`, not `inventory-cli`.
 
-Không có thư viện Java runtime bên ngoài JDK trong producer nên `java -jar` chạy trực tiếp mà không cần fat JAR hoặc thư viện phụ cạnh bên. Đây là điều kiện **cố ý** để tách câu chuyện tên file/manifest khỏi classpath phức tạp.
+There are no external Java runtime libraries beyond the JDK in the producer, so `java -jar` runs directly without needing a fat JAR or sidecar libraries. This condition is **intentional** to isolate filename/manifest concepts from classpath complexity.
 
-### 5.1. pom.xml đầy đủ
+### 5.1. Complete pom.xml
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -223,21 +223,21 @@ Không có thư viện Java runtime bên ngoài JDK trong producer nên `java -j
 </project>
 ~~~
 
-**Đây là POM hoàn chỉnh**, không phải mảnh cấu hình. Lưu ý:
+**This is a complete POM**, not a configuration fragment. Note:
 
-- `groupId/artifactId/version` xác định artifact `org.example.build:cli-tool:2.4.0`.
-- `packaging=jar` sử dụng JAR lifecycle thông thường; goal `jar:jar` đóng gói ở phase `package`.
-- `finalName=inventory-cli` chỉ định **tên cơ sở file trong `target/`** cho JAR Plugin khi dùng default naming.
-- `maven-jar-plugin` có `archive/manifest/mainClass` để thêm `Main-Class`, một thông tin **khác hẳn `finalName`**.
-- `maven-install-plugin` version được pin để minh họa install phase nhất quán, nhưng không cần tự bind goal `install` vì lifecycle của packaging jar đã thực hiện việc đó theo quy tắc chuẩn.
-- `maven.compiler.release=17` yêu cầu bytecode/API Java 17 khi compiler phù hợp; máy vẫn phải có JDK thích hợp, nó không tự cài JDK.
-- `project.build.sourceEncoding=UTF-8` điều khiển encoding source ở các plugin hỗ trợ.
+- `groupId/artifactId/version` identifies artifact `org.example.build:cli-tool:2.4.0`.
+- `packaging=jar` uses the normal JAR lifecycle; goal `jar:jar` packages at the `package` phase.
+- `finalName=inventory-cli` specifies the **base filename in `target/`** for the JAR Plugin when default naming is used.
+- `maven-jar-plugin` has `archive/manifest/mainClass` to add `Main-Class`, which is **completely distinct from `finalName`**.
+- The `maven-install-plugin` version is pinned for a consistent install phase, without needing to explicitly bind the `install` goal because the `jar` packaging lifecycle handles that by standard rules.
+- `maven.compiler.release=17` requests Java 17 bytecode/APIs when using a compatible compiler; the machine still needs an appropriate JDK, as this does not install one.
+- `project.build.sourceEncoding=UTF-8` controls source encoding for supporting plugins.
 
-Tọa độ `org.example.build:cli-tool:2.4.0` chỉ là ví dụ tự tạo. Không coi chúng là artifact đã tồn tại trên Maven Central.
+Coordinates `org.example.build:cli-tool:2.4.0` are self-authored examples. Do not assume they exist on Maven Central.
 
 ### 5.2. Greeter.java
 
-Tệp `src/main/java/org/example/buildtool/Greeter.java`:
+File `src/main/java/org/example/buildtool/Greeter.java`:
 
 ~~~java
 package org.example.buildtool;
@@ -256,20 +256,20 @@ public final class Greeter {
 }
 ~~~
 
-`Greeter` cung cấp một API public độc lập để **Maven consumer** dùng ở phần sau. Mã sử dụng `String.strip()` của JDK 17, không có thư viện thứ ba. `rawName` trong demo không null; nếu đưa null vào method thì sẽ phát sinh `NullPointerException`, không phải tình huống được xử lý sẵn.
+`Greeter` provides a standalone public API for the **Maven consumer** in a later section. The code uses JDK 17's `String.strip()`, with no third-party libraries. `rawName` in the demo is non-null; passing `null` triggers a `NullPointerException`, which is not handled here.
 
-Kết quả method:
+Method results:
 
 ~~~text
 Greeter.greet(" Maven ") -> "Hello, Maven!"
 Greeter.greet("   ")     -> "Hello, guest!"
 ~~~
 
-Đoạn trên là **minh họa giá trị trả về**, không phải stdout của Java source file. Chỉ file có `main` mới trực tiếp được chạy.
+The snippet above **illustrates return values**, not stdout of the Java source file. Only classes with `main` can be executed directly.
 
 ### 5.3. Main.java
 
-Tệp `src/main/java/org/example/buildtool/Main.java`:
+File `src/main/java/org/example/buildtool/Main.java`:
 
 ~~~java
 package org.example.buildtool;
@@ -285,19 +285,19 @@ public final class Main {
 }
 ~~~
 
-Đây là entry point cho `java -jar`. Nó có chính xác method `public static void main(String[] args)`, và fully qualified class là `org.example.buildtool.Main` — khớp `mainClass` trong POM. **Tên class này không phụ thuộc vào `finalName`**.
+This is the entry point for `java -jar`. It has the exact method `public static void main(String[] args)`, and the fully qualified class is `org.example.buildtool.Main`—matching `mainClass` in the POM. **This class name does not depend on `finalName`.**
 
-Trong ví dụ, truyền hai tham số bất kỳ cho `java -jar` thì `args.length=2`. Chúng không được dùng làm tên, chỉ dùng để kiểm tra argument handling.
+In this example, passing two arbitrary arguments to `java -jar` yields `args=2`. They are not used as names, only to check argument handling.
 
-## 6. Build, chạy JAR và stdout chính xác
+## 6. Build, Run the JAR, and Exact Stdout
 
-Ở thư mục `jar-finalname-demo/`:
+In the `jar-finalname-demo/` directory:
 
 ~~~bash
 mvn -B -ntp clean package
 ~~~
 
-Khi compile/package thành công, những file trọng tâm sẽ tương tự:
+When compile/package succeeds, the central files will resemble:
 
 ~~~text
 target/
@@ -308,59 +308,59 @@ target/
 └── inventory-cli.jar
 ~~~
 
-Maven có thể sinh thêm metadata, thư mục compiler status và resource/plugin output khác. Cây trên **rút gọn**, nhưng file JAR chính cần tìm là **`target/inventory-cli.jar`**.
+Maven may emit additional metadata, compiler status directories, and other resource/plugin outputs. The tree above is **abbreviated**, yet the main JAR file to look for is **`target/inventory-cli.jar`**.
 
-Chạy từ thư mục project:
+Run from the project directory:
 
 ~~~bash
 java -jar target/inventory-cli.jar one two
 ~~~
 
-**Stdout chính xác của riêng lệnh Java:**
+**Exact stdout of the Java command alone:**
 
 ~~~text
 Hello, Maven!
 args=2
 ~~~
 
-Lệnh `mvn package` có log riêng (INFO, download, compile, jar creation...). Không trình bày hai dòng trên như stdout đầy đủ của Maven.
+`mvn package` has its own log (INFO, downloads, compile, jar creation...). Do not present these two lines as Maven's full stdout.
 
-Nếu bạn đổi `<finalName>inventory-cli</finalName>` thành `<finalName>stable-cli</finalName>` rồi **chạy `mvn clean package`**, lệnh phù hợp mới là:
+If you change `<finalName>inventory-cli</finalName>` to `<finalName>stable-cli</finalName>` and **run `mvn clean package`**, the new matching command is:
 
 ~~~bash
 java -jar target/stable-cli.jar one two
 ~~~
 
-**Output Java vẫn gồm đúng hai dòng**. Tên file đổi nhưng main class/logic/tọa độ Maven không đổi. Trong thực hành nên dùng `clean` khi so sánh hai tên để tránh JAR cũ còn trong `target/` dẫn tới hiểu nhầm.
+**Java output remains the exact same two lines.** The filename changes, while the main class, logic, and Maven coordinates remain unchanged. In practice, run `clean` when comparing two names so stale JARs left in `target/` do not cause confusion.
 
-### 6.1. Có thể chạy bằng classpath không?
+### 6.1. Can It Run via Classpath?
 
-Có. `java -jar` là chế độ dựa trên JAR manifest, còn lệnh dưới gọi thẳng class đã được compile:
+Yes. `java -jar` is the JAR-manifest mode, whereas the command below invokes the compiled class directly:
 
 ~~~bash
 java -cp target/classes org.example.buildtool.Main one two
 ~~~
 
-Kết quả cũng là:
+The output is still:
 
 ~~~text
 Hello, Maven!
 args=2
 ~~~
 
-Trong lệnh thứ hai, tên `inventory-cli.jar` **không xuất hiện**, bởi JVM đang chạy từ `target/classes`. Điều đó giúp phân biệt **runtime class entry point** với **đường dẫn file JAR sản phẩm**. Với ứng dụng dùng third-party JAR, `-cp` cần bao gồm các runtime dependencies thích hợp, không phải chỉ `target/classes`.
+In the second command, `inventory-cli.jar` **does not appear**, because the JVM runs from `target/classes`. This helps separate the **runtime class entry point** from the **product JAR file path**. For apps using third-party JARs, `-cp` must include appropriate runtime dependencies, not just `target/classes`.
 
-## 7. Manifest: Main-Class là một khái niệm khác finalName
+## 7. Manifest: Main-Class Is a Different Concept from finalName
 
-Một file JAR là ZIP archive có thể chứa `META-INF/MANIFEST.MF`. Khi chạy:
+A JAR file is a ZIP archive that can contain `META-INF/MANIFEST.MF`. When running:
 
 ~~~bash
 java -jar target/inventory-cli.jar
 ~~~
 
-Java launcher tìm `Main-Class` trong manifest của JAR để biết cần chạy class nào. Nó **không** suy tên main class từ tên file `inventory-cli.jar`, `artifactId` hoặc `groupId`.
+the Java launcher looks up `Main-Class` in the JAR's manifest to know which class to run. It **does not** infer the main class name from the filename `inventory-cli.jar`, `artifactId`, or `groupId`.
 
-POM đã dùng:
+The POM used:
 
 ~~~xml
 <configuration>
@@ -372,35 +372,35 @@ POM đã dùng:
 </configuration>
 ~~~
 
-Đây là **mảnh cấu hình của Maven JAR Plugin**, không phải thuộc tính đặt ở root `<project>`. Nó tạo manifest có entry chính tương tự:
+This is a **Maven JAR Plugin configuration snippet**, not an element placed at the root `<project>`. It creates a manifest whose main entries look like:
 
 ~~~text
 Manifest-Version: 1.0
 Main-Class: org.example.buildtool.Main
 ~~~
 
-**Manifest thực tế có thể có những entries khác, versioned metadata hoặc thứ tự/line endings khác**. Đoạn trên chỉ minh họa hai entries quan trọng, không phải toàn bộ tệp manifest byte-for-byte.
+**The actual manifest may contain other entries, versioned metadata, or different ordering/line endings.** The snippet above illustrates only two key entries, not the entire manifest byte-for-byte.
 
-Bốn giá trị không đồng nhất:
+Four values not to conflate:
 
-| Giá trị | Ví dụ | Dùng để làm gì? |
+| Value | Example | What Is It Used For? |
 | --- | --- | --- |
-| `finalName` | `inventory-cli` | Tên file output trong target, không gồm `.jar`. |
-| `artifactId` | `cli-tool` | Tên artifact trong Maven coordinates/repository. |
-| `version` | `2.4.0` | Phiên bản artifact, ảnh hưởng repository path và dependency resolution. |
-| `Main-Class` | `org.example.buildtool.Main` | Entry class mà `java -jar` khởi chạy. |
+| `finalName` | `inventory-cli` | Output filename in `target`, excluding `.jar`. |
+| `artifactId` | `cli-tool` | Artifact name in Maven coordinates/repository. |
+| `version` | `2.4.0` | Artifact version, affecting repository path and dependency resolution. |
+| `Main-Class` | `org.example.buildtool.Main` | Entry class launched by `java -jar`. |
 
-Nếu JAR không có `Main-Class` mà bạn gọi `java -jar`, Java có thể báo lỗi dạng `no main manifest attribute`, **dù tên JAR hoàn toàn đúng**. Khi đó cần cấu hình manifest, không phải đổi `finalName`.
+If a JAR lacks `Main-Class` and you invoke `java -jar`, Java may report an error like `no main manifest attribute`, **even if the JAR filename is completely valid**. In that case, configure the manifest rather than changing `finalName`.
 
-## 8. Kiểm tra nội dung JAR bằng JDK tools
+## 8. Inspecting JAR Contents with JDK Tools
 
-Lệnh:
+The command:
 
 ~~~bash
 jar --list --file target/inventory-cli.jar
 ~~~
 
-thường liệt kê ít nhất:
+typically lists at least:
 
 ~~~text
 META-INF/
@@ -409,19 +409,19 @@ org/example/buildtool/Greeter.class
 org/example/buildtool/Main.class
 ~~~
 
-Đây là **danh sách rút gọn** của những entries cần kiểm tra, không phải cam kết chính xác mọi entry/metadata/order của lệnh `jar --list` trên các JDK/plugin khác nhau.
+This is an **abbreviated list** of entries to verify, not a guarantee of every entry, metadata item, or exact order from `jar --list` across different JDKs/plugins.
 
-Bạn có thể kiểm tra bằng cách giải nén vào **một thư mục tạm riêng** thay vì làm bẩn source root, hoặc dùng công cụ xem ZIP/JAR của IDE. Đối với bài này, `java -jar` chạy thành công là cách kiểm tra thực tế rằng **Main-Class** được khai báo đúng và class tồn tại.
+You can inspect by extracting into **a separate temporary directory** instead of cluttering the source root, or by using your IDE's ZIP/JAR viewer. For this lesson, `java -jar` succeeding is practical proof that **`Main-Class`** is configured properly and the class exists.
 
-Để kiểm tra JAR ở mức mã máy (khi cần debug), có thể dùng:
+To inspect the JAR at the bytecode level (when debugging), you can use:
 
 ~~~bash
 javap -classpath target/inventory-cli.jar org.example.buildtool.Main
 ~~~
 
-Bạn sẽ thấy khai báo `main(java.lang.String[])` trong kết quả `javap`. Đây là công cụ JDK đọc class từ JAR, không cần Maven repository. Nó **không** cho biết project có được deploy lên remote repository hay chưa.
+You will see the `main(java.lang.String[])` declaration in `javap`'s output. This is a JDK tool reading classes from the JAR without needing a Maven repository. It **does not** indicate whether the project has been deployed to a remote repository.
 
-Với Java 17, kiểm phiên bản công cụ trên terminal:
+With Java 17, check tool versions in the terminal:
 
 ~~~bash
 java --version
@@ -429,17 +429,17 @@ javac --version
 mvn --version
 ~~~
 
-Maven có thể đang chạy trên JDK khác với lệnh `java` trong PATH nếu môi trường có toolchains/JAVA_HOME. Cần kiểm tra điều đó nếu JAR báo `UnsupportedClassVersionError`.
+Maven may be running on a different JDK than the `java` command on `PATH` if the environment has toolchains/`JAVA_HOME`. Check that if the JAR throws `UnsupportedClassVersionError`.
 
-## 9. install: cùng artifact nhưng tên trong local repository theo tọa độ
+## 9. install: Same Artifact, Named by Coordinates in the Local Repository
 
-Sau khi `package` chạy tốt, từ producer project:
+Once `package` works properly, from the producer project:
 
 ~~~bash
 mvn -B -ntp clean install
 ~~~
 
-Lifecycle chạy tới `install` và cài main JAR/POM vào local Maven repository. Với tọa độ của ví dụ và repository mặc định, vị trí dự kiến:
+The lifecycle runs up to `install` and installs the main JAR/POM into the local Maven repository. With the example's coordinates and default repository, the expected location is:
 
 ~~~text
 ~/.m2/repository/
@@ -448,52 +448,52 @@ Lifecycle chạy tới `install` và cài main JAR/POM vào local Maven reposito
     └── cli-tool-2.4.0.pom
 ~~~
 
-**Quan trọng:** Maven Install Plugin lấy thông tin `groupId/artifactId/version` của project để xác định path trong repository. Nó không lấy `finalName=inventory-cli` để tạo `.../inventory-cli/2.4.0/inventory-cli.jar`.
+**Important:** Maven Install Plugin uses the project's `groupId/artifactId/version` to determine the repository path. It does not take `finalName=inventory-cli` to create `.../inventory-cli/2.4.0/inventory-cli.jar`.
 
-Điều này có nghĩa:
+This means:
 
-- Trong `target/`: vẫn là `inventory-cli.jar`.
-- Trong local repository: main artifact ở chuẩn tên `cli-tool-2.4.0.jar`.
-- Consumer dùng `org.example.build:cli-tool:2.4.0`.
-- File JAR được install chứa cùng compiled classes và manifest do `package` tạo (giả định không có plugin sửa artifact giữa các phase). Maven có thể copy/đặt file vào local repository theo quy tắc của nó.
-- Không cần consumer biết `inventory-cli.jar` khi resolve qua Maven.
+- Inside `target/`: it remains `inventory-cli.jar`.
+- Inside the local repository: the main artifact uses the standard name `cli-tool-2.4.0.jar`.
+- Consumers use `org.example.build:cli-tool:2.4.0`.
+- The installed JAR contains the exact compiled classes and manifest created during `package` (assuming no plugin modifies the artifact between phases). Maven copies/places the file into the local repository per its rules.
+- Consumers do not need to know `inventory-cli.jar` when resolving via Maven.
 
-Đường dẫn local repository mặc định có thể được thay bằng `~/.m2/settings.xml` hoặc `-Dmaven.repo.local=...`. **Đừng hard-code `~/.m2/repository` như một định luật** trong script production.
+The default local repository path can be overridden via `~/.m2/settings.xml` or `-Dmaven.repo.local=...`. **Never hardcode `~/.m2/repository` as an invariable rule** in production scripts.
 
-Một cách xác minh khác:
+Another way to verify:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.1:evaluate -Dexpression=project.artifactId -q -DforceStdout
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.1:evaluate -Dexpression=project.build.finalName -q -DforceStdout
 ~~~
 
-Với project mẫu và goal Help Plugin hỗ trợ, các giá trị biểu thức tương ứng là:
+With the sample project and a supported Help Plugin goal, the respective evaluated expressions are:
 
 ~~~text
 cli-tool
 inventory-cli
 ~~~
 
-Đây là **hai kết quả riêng tương ứng với hai lệnh**, không phải cam kết output log nguyên văn, bởi `-q`, plugin resolution và environment có thể ảnh hưởng thông báo hiển thị. Chúng chứng minh Maven model hiểu hai trường khác nhau.
+These are **two separate outputs corresponding to the two commands**, not a guarantee of verbatim log output, since `-q`, plugin resolution, and environment can affect printed messages. They demonstrate that the Maven model treats the two fields as distinct.
 
-## 10. Project consumer: không dùng finalName để khai báo dependency
+## 10. Consumer Project: Do Not Use finalName to Declare Dependencies
 
-Đây là phép kiểm thực tế quan trọng nhất: một project thứ hai vẫn resolve artifact theo **tọa độ**, bất kể file trong `target/` của producer tên gì.
+This is the most important practical test: a second project still resolves the artifact by **coordinates**, regardless of what the file in the producer's `target/` is named.
 
-Sau khi đã chạy `mvn install` ở producer, tạo một project **độc lập** bên cạnh:
+After running `mvn install` in the producer, create an **independent** project alongside it:
 
 ~~~text
 finalname-workshop/
-├── jar-finalname-demo/          # producer, đã install
+├── jar-finalname-demo/          # producer, already installed
 │   └── ...
 └── cli-consumer/
     ├── pom.xml
     └── src/main/java/org/example/consumer/ConsumerMain.java
 ~~~
 
-Không cần thêm cả hai vào một Maven aggregator để consumer tìm artifact đã install; local repository dùng chung là đủ cho ví dụ này. Trong thực tế có thể dùng multi-module reactor nếu muốn build cùng nhau, nhưng Maven dependencies vẫn phải khai báo bằng coordinates.
+You do not need to put both into a Maven aggregator for the consumer to find the installed artifact; the shared local repository suffices for this example. In practice, you can use a multi-module reactor if you want to build them together, yet Maven dependencies must still be declared by coordinates.
 
-### 10.1. Consumer pom.xml đầy đủ
+### 10.1. Complete Consumer pom.xml
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -537,14 +537,14 @@ Không cần thêm cả hai vào một Maven aggregator để consumer tìm arti
 </project>
 ~~~
 
-**Đây là POM hoàn chỉnh của consumer.** Hãy chú ý:
+**This is the complete consumer POM.** Pay attention to:
 
-- Dependency có `artifactId=cli-tool`, vì producer tọa độ là `cli-tool`.
-- Không có `<artifactId>inventory-cli</artifactId>`.
-- Không có dependency `<finalName>`, vì `finalName` **không phải một trường trong tọa độ dependency**.
-- Consumer có artifactId `cli-consumer` của riêng mình và dùng tên file build mặc định `cli-consumer-1.0.0.jar`, vì **POM consumer không cấu hình finalName**.
+- The dependency has `artifactId=cli-tool`, because the producer's coordinate is `cli-tool`.
+- There is no `<artifactId>inventory-cli</artifactId>`.
+- There is no dependency `<finalName>`, because `finalName` **is not a dependency coordinate field**.
+- The consumer has its own `artifactId` (`cli-consumer`) and uses the default build filename `cli-consumer-1.0.0.jar`, since **the consumer POM does not configure `finalName`**.
 
-Nếu ghi nhầm:
+If mistakenly written as:
 
 ~~~xml
 <dependency>
@@ -554,11 +554,11 @@ Nếu ghi nhầm:
 </dependency>
 ~~~
 
-thì đó là **tọa độ khác**, thường không resolve được từ artifact mà producer đã install. **Đoạn này chỉ là cấu hình sai minh họa**, không được dùng trong POM runnable của consumer.
+then those are **different coordinates**, which normally fail to resolve the artifact the producer installed. **This snippet only illustrates an incorrect configuration** and must not be used in the runnable consumer POM.
 
 ### 10.2. ConsumerMain.java
 
-Tệp `cli-consumer/src/main/java/org/example/consumer/ConsumerMain.java`:
+File `cli-consumer/src/main/java/org/example/consumer/ConsumerMain.java`:
 
 ~~~java
 package org.example.consumer;
@@ -575,68 +575,68 @@ public final class ConsumerMain {
 }
 ~~~
 
-Mã này import `Greeter` từ producer JAR. Nó không biết hay cần biết file `target/inventory-cli.jar` trong project producer.
+This code imports `Greeter` from the producer JAR. It neither knows nor needs to know about `target/inventory-cli.jar` in the producer project.
 
-### 10.3. Build consumer
+### 10.3. Building the Consumer
 
-Từ thư mục `cli-consumer/`, với producer `cli-tool:2.4.0` đã install trong cùng Maven local repository:
+From `cli-consumer/`, with producer `cli-tool:2.4.0` already installed in the same Maven local repository:
 
 ~~~bash
 mvn -B -ntp clean package
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ~~~
 
-Lệnh `dependency:tree` hiển thị artifact được nhận diện bằng tọa độ như:
+`dependency:tree` shows the artifact identified by coordinates such as:
 
 ~~~text
 org.example.build:cli-tool:jar:2.4.0:compile
 ~~~
 
-Đây là **một dòng minh họa của phần dependency graph**, không phải output Maven toàn bộ. Bạn sẽ không thấy `inventory-cli` như artifactId của producer.
+This is **an illustrative single line from the dependency graph**, not the entire Maven output. You will not see `inventory-cli` as the producer's `artifactId`.
 
-Tạo runtime dependency directory cho lệnh Java chạy ngoài Maven:
+Create a runtime dependency directory for running Java outside Maven:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies -DincludeScope=runtime -DoutputDirectory=target/dependency
 ~~~
 
-Vì producer không có third-party runtime dependencies, file chính cần có trong thư mục này là:
+Since the producer has no third-party runtime dependencies, the primary file expected in this directory is:
 
 ~~~text
 target/dependency/cli-tool-2.4.0.jar
 ~~~
 
-Tên JAR **do plugin copy từ resolved artifact trong repository** theo convention; không phải `inventory-cli.jar` của producer build output. Đây là behavior minh họa khi dùng configuration/parameters mặc định của goal `copy-dependencies`; tùy chọn stripVersion/prependGroupId có thể đổi tên các bản copy.
+The JAR name **is copied by the plugin from the resolved repository artifact** by convention, not `inventory-cli.jar` from the producer's build output. This illustrates behavior under default `copy-dependencies` configuration/parameters; options like `stripVersion` or `prependGroupId` can alter copied names.
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 java -cp "target/classes:target/dependency/*" org.example.consumer.ConsumerMain
 ~~~
 
-Trên Windows PowerShell/CMD:
+On Windows PowerShell/CMD:
 
 ~~~text
 java -cp "target\classes;target\dependency\*" org.example.consumer.ConsumerMain
 ~~~
 
-**Stdout chính xác của riêng lệnh Java** trong demo:
+**Exact stdout of the Java command alone** in the demo:
 
 ~~~text
 consumer=Hello, Maven!
 ~~~
 
-Consumer đã compile/run thành công **mà không cần biết finalName**. Đây là bằng chứng thực hành cho sự độc lập giữa build filename và Maven artifact coordinates.
+The consumer compiled and ran successfully **without knowing `finalName`**. This is hands-on proof of the independence between build filenames and Maven artifact coordinates.
 
-## 11. deploy: remote repository cũng nhận artifact theo tọa độ
+## 11. deploy: Remote Repositories Also Receive Artifacts by Coordinates
 
-Với Maven Deploy Plugin, nếu producer POM được cấu hình `distributionManagement` và có quyền ghi vào remote repository, lệnh:
+With the Maven Deploy Plugin, if the producer POM configures `distributionManagement` and has write permissions to the remote repository, running:
 
 ~~~bash
 mvn -B -ntp clean deploy
 ~~~
 
-sẽ build, install, deploy main artifact và POM theo tọa độ. Với một release artifact `2.4.0` trong repository layout chuẩn, đường dẫn thường là:
+builds, installs, and deploys the main artifact and POM by coordinates. For a `2.4.0` release artifact in a standard repository layout, the path is typically:
 
 ~~~text
 <repository-base-url>/
@@ -645,15 +645,15 @@ sẽ build, install, deploy main artifact và POM theo tọa độ. Với một 
     cli-tool-2.4.0.pom
 ~~~
 
-`<repository-base-url>` ở trên **chỉ là ký hiệu tài liệu**, không phải địa chỉ có thể sử dụng trực tiếp. Một repository manager có thể hiển thị API/UI path khác với physical layout, nhưng Maven coordinates vẫn là định danh dùng để resolve.
+`<repository-base-url>` above **is documentation notation**, not a directly usable address. A repository manager may expose API/UI paths differing from the physical layout, yet Maven coordinates remain the identifier used for resolution.
 
-Không chạy `mvn deploy` vào một repository thật chỉ để thử đổi tên file nếu chưa được phân quyền publish. Bạn có thể học đủ kiến thức `finalName` vs coordinates bằng `package`/`install` trên local machine.
+Do not run `mvn deploy` against a real repository just to test filename changes without publish authorization. You can learn everything about `finalName` vs. coordinates using `package`/`install` locally.
 
-**Không thể đổi identity của artifact trên Maven Central bằng cách chỉ đặt `finalName`.** Nếu muốn consumer thực sự dùng một tên artifact mới, bạn phải đổi **artifactId** ở POM, phát hành tọa độ mới và cập nhật consumers; đó là thay đổi dependency compatibility/release governance, không phải một tùy chỉnh đóng gói đơn giản.
+**You cannot change an artifact's identity on Maven Central merely by setting `finalName`.** If you want consumers to use a new artifact name, you must change **`artifactId`** in the POM, release new coordinates, and update consumers; that is a dependency compatibility and release governance change, not a simple packaging tweak.
 
-## 12. finalName không tự đổi version và ngược lại
+## 12. finalName Does Not Change version, and Vice Versa
 
-Giả sử producer có:
+Suppose a producer has:
 
 ~~~xml
 <artifactId>cli-tool</artifactId>
@@ -663,7 +663,7 @@ Giả sử producer có:
 </build>
 ~~~
 
-Trong một lần nâng version:
+On a version bump:
 
 ~~~xml
 <artifactId>cli-tool</artifactId>
@@ -673,43 +673,43 @@ Trong một lần nâng version:
 </build>
 ~~~
 
-Output trong `target/` vẫn có thể là:
+The output in `target/` may still be:
 
 ~~~text
 target/inventory-cli.jar
 ~~~
 
-nhưng artifact khi install đổi thành:
+yet the installed artifact changes to:
 
 ~~~text
 org/example/build/cli-tool/2.5.0/cli-tool-2.5.0.jar
 ~~~
 
-và consumer mới phải dùng `<version>2.5.0</version>` nếu muốn bản mới đó.
+and new consumers must use `<version>2.5.0</version>` to obtain that newer release.
 
-**Hệ quả thực hành:**
+**Practical consequences:**
 
-- Tên cố định `inventory-cli.jar` giúp deployment script đơn giản vì không cần sửa tên file mỗi version.
-- Nhưng cũng dễ **ghi đè artifact build output của các version khác nhau** khi copy chung vào một thư mục.
-- Trong CI, ngoài filename nên ghi **GAV, Git commit SHA, build job ID và checksum** vào release record/provenance.
-- Khi upload qua file storage hoặc Docker build context, không coi `inventory-cli.jar` là bằng chứng file thuộc version nào. Cùng một filename có thể chứa bytecode của nhiều bản khác nhau ở các lần build.
-- Nếu cần version hiện trong file name để dễ so sánh, giữ default `artifactId-version` hoặc sử dụng một convention phù hợp thay vì cưỡng ép tên cố định.
+- A fixed name `inventory-cli.jar` keeps deployment scripts simple since filenames do not change per version.
+- Yet it also makes it easy to **overwrite build output artifacts of different versions** when copying into a shared directory.
+- In CI, alongside the filename, record **GAV, Git commit SHA, build job ID, and checksum** in release records/provenance.
+- When uploading to file storage or a Docker build context, never treat `inventory-cli.jar` as proof of which version the file belongs to. The same filename can hold bytecode from many different builds.
+- If you want the version visible in the filename for easy comparison, keep the default `artifactId-version` or use an appropriate convention rather than forcing a fixed name.
 
-Ngược lại, nếu bạn bỏ `finalName` khỏi POM sau khi nâng version, giá trị default sẽ là `cli-tool-2.5.0` và target JAR sẽ mang tên `target/cli-tool-2.5.0.jar`. Maven coordinates vẫn xuất phát từ các trường POM, không phải từ tên file ấy.
+Conversely, if you remove `finalName` from the POM after a version bump, the default becomes `cli-tool-2.5.0` and the target JAR becomes `target/cli-tool-2.5.0.jar`. Maven coordinates still come from the POM fields, not from that filename.
 
-## 13. finalName, directory, outputDirectory và tên tệp thực tế
+## 13. finalName, directory, outputDirectory, and Actual Filenames
 
-Maven có nhiều thông số build liên quan đến đường dẫn:
+Maven has several path-related build settings:
 
-| Cấu hình | Vai trò thông thường |
+| Setting | Typical Role |
 | --- | --- |
-| `<build><directory>...` | Thư mục Maven build output, mặc định `target`. |
-| `<build><finalName>...` | Tên cơ sở của artifact đóng gói, mặc định `artifactId-version`. |
-| Maven JAR Plugin `<outputDirectory>...` | Thư mục JAR Plugin đặt file JAR, mặc định `${project.build.directory}`. |
-| Maven JAR Plugin `<classifier>...` | Phân loại artifact bổ sung khi plugin được cấu hình tạo/attach. |
-| `groupId/artifactId/version` | Tọa độ Maven trong repositories. |
+| `<build><directory>...` | Maven build output directory, defaults to `target`. |
+| `<build><finalName>...` | Base name of the packaged artifact, defaults to `artifactId-version`. |
+| Maven JAR Plugin `<outputDirectory>...` | Directory where the JAR Plugin writes the JAR file, defaults to `${project.build.directory}`. |
+| Maven JAR Plugin `<classifier>...` | Distinguishes supplemental artifacts when configured to create/attach them. |
+| `groupId/artifactId/version` | Maven coordinates in repositories. |
 
-Trong phần lớn project JAR:
+In most JAR projects:
 
 ~~~text
 build.directory = target
@@ -717,18 +717,18 @@ build.finalName = inventory-cli
 result          = target/inventory-cli.jar
 ~~~
 
-Nếu một plugin chọn output directory khác hoặc bỏ qua `project.build.finalName`, kết quả có thể khác. **Không suy ra tên và đường dẫn của mọi plugin chỉ từ field finalName**; hãy xem tài liệu goal/plugin đúng phiên bản đang dùng.
+If a plugin picks another output directory or ignores `project.build.finalName`, the result may differ. **Do not infer every plugin's filenames and paths solely from `finalName`**; consult the documentation for the exact goal/plugin version in use.
 
-Cẩn trọng khi dùng đường dẫn tương đối:
+Be careful with relative paths:
 
-- `finalName` là **filename base**, không nên nhét dấu `/` hoặc `\` để giả lập thư mục.
-- Trong CI, đường dẫn `target/inventory-cli.jar` là **relative to working directory của module**.
-- Maven multi-module có nhiều `target/` khác nhau: `module-a/target/...` và `module-b/target/...`.
-- Với builds trên Windows, shell path khác Linux; Maven property `project.build.directory`/`project.build.finalName` phù hợp để các plugin sử dụng, còn OS-level commands phải theo hệ điều hành.
+- `finalName` is a **filename base**; do not put `/` or `\` inside it to simulate subdirectories.
+- In CI, `target/inventory-cli.jar` is **relative to the module's working directory**.
+- Multi-module Maven projects have multiple `target/` directories: `module-a/target/...` and `module-b/target/...`.
+- For builds on Windows, shell paths differ from Linux; Maven properties `project.build.directory`/`project.build.finalName` are appropriate for plugins, while OS-level commands must match the operating system.
 
-## 14. Phân biệt finalName với JAR Plugin configuration riêng
+## 14. Distinguishing finalName from Plugin-Specific JAR Configuration
 
-Maven JAR Plugin có thể nhận cấu hình riêng cho một output archive, ví dụ ý tưởng:
+The Maven JAR Plugin can accept its own configuration for an output archive, for example:
 
 ~~~xml
 <plugin>
@@ -741,15 +741,15 @@ Maven JAR Plugin có thể nhận cấu hình riêng cho một output archive, v
 </plugin>
 ~~~
 
-Đây là **mảnh plugin config minh họa**, không phải POM runnable chính ở mục 5. Với Maven JAR Plugin phiên bản có tham số `finalName`, cấu hình riêng có thể **chỉ ảnh hưởng output của plugin đó**. Tùy phiên bản plugin và setup, việc gán plugin-level `finalName` khác `project.build.finalName` có thể khiến các goal khác vẫn đọc giá trị `project.build.finalName` ban đầu.
+This is an **illustrative plugin config snippet**, not the main runnable POM in Section 5. With a Maven JAR Plugin version supporting the `finalName` parameter, plugin-level config may **affect only that plugin's output**. Depending on plugin version and setup, setting a plugin-level `finalName` different from `project.build.finalName` can leave other goals reading the original `project.build.finalName`.
 
-Bởi vậy, để thay tên **sản phẩm chính của module** và giữ hành vi thông dụng dễ hiểu, `<build><finalName>...` thường là nơi rõ ràng hơn. Chỉ override `<plugin><configuration><finalName>...` khi bạn hiểu các goal, archive attachments và cross-plugin interactions đang dùng.
+Therefore, to rename **a module's main product** while keeping common behavior predictable, `<build><finalName>...` is usually clearer. Override `<plugin><configuration><finalName>...` only when you understand the goals, archive attachments, and cross-plugin interactions involved.
 
-**Không tự động xem `-DfinalName=...` hoặc `-Dproject.build.finalName=...` là cách đổi tên output đáng tin trong mọi project.** Một user property có thể không tương đương thay đổi field của Maven model; plugin có thể expose property riêng hoặc POM đã khóa configuration. Nếu cần profile thay tên, hãy viết rõ field `<build><finalName>...` theo cấu hình được Maven model hỗ trợ, hoặc dùng property trung gian được bạn định nghĩa.
+**Do not automatically assume `-DfinalName=...` or `-Dproject.build.finalName=...` is a reliable way to rename output in every project.** A user property might not map to changing the Maven model field; a plugin may expose its own property or the POM may lock configuration. If a profile needs to change the name, write `<build><finalName>...` explicitly as supported by the Maven model, or reference an intermediate property you define.
 
-## 15. Cách dùng property trung gian nếu muốn tên file cấu hình được
+## 15. Using an Intermediate Property If You Want a Configurable Filename
 
-Một pattern rõ ràng là tự định nghĩa property riêng rồi **tham chiếu từ `finalName`**:
+A clean pattern is defining your own property and **referencing it from `finalName`**:
 
 ~~~xml
 <properties>
@@ -761,9 +761,9 @@ Một pattern rõ ràng là tự định nghĩa property riêng rồi **tham chi
 </build>
 ~~~
 
-Đây là **mảnh POM**, không phải POM đầy đủ. Bây giờ build field `finalName` thực sự tham chiếu một property do project sở hữu.
+This is a **POM fragment**, not a full POM. Now the build field `finalName` references a project-owned property.
 
-Có thể thiết kế profile cho từng môi trường:
+You can design per-environment profiles:
 
 ~~~xml
 <profiles>
@@ -782,9 +782,9 @@ Có thể thiết kế profile cho từng môi trường:
 </profiles>
 ~~~
 
-**Đoạn trên là phần minh họa profiles**, phải tích hợp đúng vào POM có property mặc định. Mục tiêu là để mọi cấu hình đều dễ kiểm soát. Trong production, tránh copy version string `2.4.0` thủ công nếu có thể dùng `${project.version}`, để không vô tình tạo output file có tên version cũ.
+**This snippet illustrates profiles** and must be properly integrated into a POM with a default property. The goal is keeping all settings easy to control. In production, avoid manually duplicating the `2.4.0` version string when `${project.version}` can be used, so you do not accidentally emit files named with a stale version.
 
-Ví dụ ổn định hơn cho profile:
+More stable profile example:
 
 ~~~xml
 <properties>
@@ -792,22 +792,22 @@ Ví dụ ổn định hơn cho profile:
 </properties>
 ~~~
 
-Nhưng **đừng hiểu rằng profile đổi tên sẽ đổi GAV**. Ngay cả khi file output được gọi `inventory-cli.jar` trong profile portable, repository identity vẫn là `cli-tool:2.4.0`.
+However, **do not assume a renaming profile changes GAV**. Even if the output file is called `inventory-cli.jar` in the `portable` profile, repository identity remains `cli-tool:2.4.0`.
 
-Một quy ước tốt: chỉ cho phép profile thay **artifact filename khi đóng gói**, không tự thay đổi groupId/artifactId/version bất ngờ trong từng môi trường. Nếu version được tính tự động bằng CI-friendly versions, cần kiểm tra Maven model/flatten plugin và release policy riêng; field `finalName` không tự giải quyết bài toán phiên bản publish.
+A good convention: allow profiles to alter only the **packaging artifact filename**, never unexpectedly changing `groupId/artifactId/version` per environment. If versions are computed dynamically via CI-friendly versions, examine the Maven model, flatten plugin, and release policy separately; `finalName` does not solve publishing version management.
 
-## 16. finalName không phải classifier
+## 16. finalName Is Not a Classifier
 
-Classifier là thành phần tùy chọn của tọa độ artifact dùng phân biệt nhiều artifacts **cùng groupId/artifactId/version/extension**.
+Classifier is an optional coordinate component used to distinguish multiple artifacts **sharing the same `groupId/artifactId/version/extension`**.
 
-Ví dụ một project có main artifact và source archive:
+Example of a project with a main artifact and a source archive:
 
 ~~~text
 org.example.build:cli-tool:2.4.0:jar           # main jar
-org.example.build:cli-tool:2.4.0:jar:sources   # sources jar (ký hiệu mô tả)
+org.example.build:cli-tool:2.4.0:jar:sources   # sources jar (descriptive notation)
 ~~~
 
-Trong Maven dependency XML, classifier được khai báo riêng:
+In Maven dependency XML, the classifier is declared separately:
 
 ~~~xml
 <dependency>
@@ -819,39 +819,39 @@ Trong Maven dependency XML, classifier được khai báo riêng:
 </dependency>
 ~~~
 
-Đây là **mảnh minh họa**; `sources` JAR chứa source, thông thường **không phù hợp làm dependency để compile class**, nên chỉ dùng khi thực sự cần artifact source. Project mẫu không tự sinh `-sources.jar` vì chưa cấu hình Maven Source Plugin.
+This is an **illustrative fragment**; a `sources` JAR holds sources and is normally **unsuitable as a dependency for compiling classes**, so use it only when you genuinely need the source artifact. The sample project does not generate `-sources.jar` because the Maven Source Plugin is not configured.
 
-Nếu Source Plugin attach archive, tên bản release trong Maven repository thường là:
+If the Source Plugin attaches the archive, release filenames in a Maven repository are normally:
 
 ~~~text
 cli-tool-2.4.0.jar
 cli-tool-2.4.0-sources.jar
 ~~~
 
-Cả hai có GAV giống nhau, nhưng classifier khác. **`finalName` không tự thêm classifier vào tọa độ main artifact**. Tên output vật lý của classifier archive trong target có thể dùng `finalName` hoặc quy tắc riêng của plugin; không nên suy ra tên artifact trong repository chỉ từ tên target file.
+Both share the same GAV, yet have different classifiers. **`finalName` does not add a classifier to the main artifact's coordinates.** The physical output filename of a classifier archive in `target` may follow `finalName` or plugin-specific rules; do not infer repository artifact names solely from target filenames.
 
-Cần tránh một lỗi phổ biến: đổi `finalName` thành `cli-tool-2.4.0-sources` rồi nghĩ đã phát hành đúng sources artifact. Nếu plugin vẫn attach nó như main JAR, classifier thực sự **chưa được đặt**. Tọa độ cần classifier phải được khai báo bằng cơ chế plugin/attachment thích hợp.
+Avoid a common mistake: setting `finalName` to `cli-tool-2.4.0-sources` and thinking you published a proper sources artifact. If the plugin still attaches it as the main JAR, no classifier has actually been **assigned**. Coordinates needing classifiers must be declared via an appropriate plugin/attachment mechanism.
 
-## 17. finalName và packaging: JAR, WAR, EAR, ZIP
+## 17. finalName and Packaging: JAR, WAR, EAR, ZIP
 
-`finalName` là một field trong Maven `build`, không riêng cho JAR. Nhưng tên file cuối cùng còn do **packaging và plugin thực hiện**:
+`finalName` is a field in Maven `build`, not exclusive to JARs. Still, the final filename also depends on **packaging and the executing plugin**:
 
-| Packaging/công cụ | Output thường gặp | Cần lưu ý |
+| Packaging / Tool | Common Output | Things to Watch |
 | --- | --- | --- |
-| `jar` + Maven JAR Plugin | `target/${finalName}.jar` | Có thể thêm classifier, attach artifacts. |
-| `war` + Maven WAR Plugin | `target/${finalName}.war` | Tên WAR và context path deploy ở server là hai khái niệm khác, phụ thuộc container/config. |
-| `ear` + Maven EAR Plugin | `target/${finalName}.ear` | EAR packaging có cấu hình và module descriptors riêng. |
-| `pom` parent/aggregator | Không mặc nhiên tạo JAR/WAR cùng tên | Không dùng `finalName` để mong có một binary output từ parent packaging POM. |
-| Maven Assembly Plugin | Có thể tạo `${finalName}-<descriptorId>.zip` hoặc tên khác | Final naming phụ thuộc plugin, descriptor, `appendAssemblyId`. |
-| Maven Shade Plugin | Có thể thay main JAR hoặc attach shaded classifier | Đặc điểm tùy `shadedArtifactAttached`, `shadedClassifierName` và config. |
+| `jar` + Maven JAR Plugin | `target/${finalName}.jar` | Can add classifiers, attach artifacts. |
+| `war` + Maven WAR Plugin | `target/${finalName}.war` | WAR filename and server deployment context path are two separate concepts depending on container/config. |
+| `ear` + Maven EAR Plugin | `target/${finalName}.ear` | EAR packaging has its own configuration and module descriptors. |
+| `pom` parent/aggregator | Does not create a JAR/WAR of the same name by default | Do not use `finalName` expecting a binary output from a parent `pom` project. |
+| Maven Assembly Plugin | May create `${finalName}-<descriptorId>.zip` or other names | Final naming depends on plugin, descriptor, `appendAssemblyId`. |
+| Maven Shade Plugin | Can replace the main JAR or attach a shaded classifier | Behavior depends on `shadedArtifactAttached`, `shadedClassifierName`, and config. |
 
-**Không xem bảng là cam kết cho mọi plugin version/config.** Với project đóng gói tùy biến, xem goal thực sự tạo artifact gì và nó được **attach** theo coordinates nào.
+**Do not treat this table as a guarantee across all plugin versions/configs.** For projects with custom packaging, check which goal actually creates which artifact and under what coordinates it gets **attached**.
 
-Ví dụ WAR tên `inventory-web.war` không làm artifactId tự đổi thành `inventory-web`. Maven dependency/repository vẫn theo `groupId:artifactId:version` của WAR artifact.
+For example, a WAR named `inventory-web.war` does not change `artifactId` to `inventory-web`. Maven dependencies and repositories still follow the WAR artifact's `groupId:artifactId:version`.
 
-## 18. JAR chạy được không đồng nghĩa “fat JAR”
+## 18. A Runnable JAR Does Not Mean “Fat JAR”
 
-POM ví dụ có cấu hình:
+The example POM configured:
 
 ~~~xml
 <archive>
@@ -861,30 +861,30 @@ POM ví dụ có cấu hình:
 </archive>
 ~~~
 
-và `finalName=inventory-cli`. Kết quả là một JAR **có Main-Class**, nhưng **không có gì trong hai cấu hình này bảo đảm mọi third-party runtime dependencies đã được đóng gói vào một file duy nhất**.
+and `finalName=inventory-cli`. The result is a JAR **with `Main-Class`**, yet **nothing in these two settings guarantees all third-party runtime dependencies are packaged into a single file**.
 
-Với demo, `java -jar target/inventory-cli.jar` hoạt động vì code chỉ dùng JDK. Nếu sau này `Main` import một library bên ngoài:
+In the demo, `java -jar target/inventory-cli.jar` works because the code uses only the JDK. If `Main` later imports an external library:
 
 ~~~java
 import org.apache.commons.lang3.StringUtils;
 ~~~
 
-thì chỉ thêm dependency compile trong Maven POM chưa đủ để `java -jar inventory-cli.jar` chạy độc lập trên máy không có những library đó ở runtime classpath. JAR Plugin thông thường **không tự biến main JAR thành uber-JAR**.
+adding a `compile` dependency in the Maven POM alone is not enough for `java -jar inventory-cli.jar` to run standalone on a machine lacking those libraries on the runtime classpath. The plain JAR Plugin **does not turn the main JAR into an uber-JAR**.
 
-Các lựa chọn khi có dependencies bên ngoài:
+Options when external dependencies exist:
 
-- Phân phối các JAR phụ cùng một launcher có classpath phù hợp.
-- Tạo manifest `Class-Path` phù hợp với layout phân phối, nếu ứng dụng và JDK launcher có thể truy cập các thư viện ở đường dẫn tương đối cần thiết.
-- Sử dụng Maven Shade Plugin hoặc Assembly Plugin với cấu hình phù hợp để tạo bản bundle/fat JAR, có thể cần merge services/signatures/resources.
-- Dùng packaging/container launcher phù hợp cho ứng dụng server, thay vì ép mọi thứ thành executable JAR.
+- Distribute sidecar JARs alongside a launcher with an appropriate classpath.
+- Create a manifest `Class-Path` matching the distribution layout, provided the app and JDK launcher can access libraries at the needed relative paths.
+- Use Maven Shade Plugin or Assembly Plugin with suitable configuration to create a bundled/fat JAR, potentially merging services/signatures/resources.
+- Use packaging/container launchers suited to server applications instead of forcing everything into an executable JAR.
 
-**Maven `finalName` không cấu hình manifest `Class-Path` hoặc `Main-Class`.** Những thứ đó là vấn đề riêng của archive plugin/launcher. Đổi tên JAR mà runtime thiếu dependencies vẫn sẽ tiếp tục thiếu dependencies.
+**Maven `finalName` does not configure manifest `Class-Path` or `Main-Class`.** Those belong to the archive plugin and launcher. Renaming a JAR when the runtime lacks dependencies leaves it missing dependencies.
 
-Khi Shade/Assembly thay main artifact hoặc attach classifier, **phải kiểm tra tọa độ cuối được install/deploy**. Không được mặc định bản fat JAR có cùng vai trò binary và classifier với main JAR nếu plugin configuration chưa được xác nhận.
+When Shade/Assembly replaces the main artifact or attaches a classifier, **check the final coordinates installed/deployed**. Never assume a fat JAR shares the same binary role and classifier as the main JAR before verifying plugin configuration.
 
-## 19. SNAPSHOT và timestamped artifacts: trường hợp đặc biệt
+## 19. SNAPSHOT and Timestamped Artifacts: A Special Case
 
-Với:
+With:
 
 ~~~xml
 <groupId>org.example.build</groupId>
@@ -895,19 +895,19 @@ Với:
 </build>
 ~~~
 
-`mvn package` vẫn có thể tạo:
+`mvn package` can still produce:
 
 ~~~text
 target/inventory-cli.jar
 ~~~
 
-`mvn install` thường cài snapshot trong local repository theo baseVersion `2.5-SNAPSHOT`, ví dụ:
+`mvn install` normally installs the snapshot in the local repository under `baseVersion` `2.5-SNAPSHOT`, for example:
 
 ~~~text
 .../cli-tool/2.5-SNAPSHOT/cli-tool-2.5-SNAPSHOT.jar
 ~~~
 
-Khi `mvn deploy` đến snapshot remote repository hỗ trợ unique timestamped snapshots, server có thể lưu:
+When running `mvn deploy` to a snapshot remote repository supporting unique timestamped snapshots, the server may store:
 
 ~~~text
 .../cli-tool/2.5-SNAPSHOT/
@@ -916,15 +916,15 @@ Khi `mvn deploy` đến snapshot remote repository hỗ trợ unique timestamped
     maven-metadata.xml
 ~~~
 
-**Timestamp và buildNumber trong ví dụ là minh họa**, không dự báo output thực tế của repository. Maven metadata giúp consumer resolve baseVersion `2.5-SNAPSHOT` thành file timestamped tương ứng.
+**The timestamp and buildNumber in this example are illustrative**, not a prediction of actual repository output. Maven metadata lets consumers resolve baseVersion `2.5-SNAPSHOT` to the matching timestamped file.
 
-Ngay cả với snapshot, `finalName` không phải source của groupId/artifactId/version. Tên remote được tính theo Maven repository layout/resolved snapshot version, không copy literal `inventory-cli.jar`.
+Even with snapshots, `finalName` is not the source of `groupId/artifactId/version`. The remote name is computed from Maven repository layout and resolved snapshot version, not copied literally from `inventory-cli.jar`.
 
-Nếu bạn cần chốt một binary reproducible, hãy quản lý version, repository immutability, build provenance và checksum; chỉ chốt `finalName` không làm snapshot trở thành artifact bất biến.
+If you need to lock down a reproducible binary, manage versions, repository immutability, build provenance, and checksums; pinning `finalName` alone does not make a snapshot an immutable artifact.
 
-## 20. Multi-module và parent POM: mỗi module có tọa độ riêng
+## 20. Multi-Module and Parent POM: Each Module Has Its Own Coordinates
 
-Một aggregator có thể khai báo:
+An aggregator can declare:
 
 ~~~xml
 <modules>
@@ -933,7 +933,7 @@ Một aggregator có thể khai báo:
 </modules>
 ~~~
 
-Mỗi Maven child có `pom.xml` và artifactId riêng. Nếu parent định nghĩa:
+Each Maven child has its own `pom.xml` and `artifactId`. If the parent defines:
 
 ~~~xml
 <build>
@@ -941,49 +941,49 @@ Mỗi Maven child có `pom.xml` và artifactId riêng. Nếu parent định ngh�
 </build>
 ~~~
 
-và các child kế thừa setting này, **nhiều module có thể sinh file cùng tên `shared-name.jar` trong các thư mục `target/` khác nhau**. Chúng chưa chắc va chạm khi build trong reactor vì mỗi child có `target/` riêng, nhưng **sẽ dễ ghi đè nhau nếu CI gom tất cả JAR vào một deployment directory chung**.
+and children inherit this setting, **multiple modules can produce files with the exact same name `shared-name.jar` in different `target/` directories**. They will not collide during the reactor build because each child has its own `target/`, yet **they can easily overwrite one another if CI gathers all JARs into a single shared deployment directory**.
 
-Vì vậy:
+Therefore:
 
-1. Nếu muốn default filename duy nhất theo module, thường tốt hơn là sử dụng `${project.artifactId}-${project.version}` hoặc một convention có artifactId.
-2. Nếu chỉ ứng dụng CLI cần tên ổn định, đặt `finalName` trong POM của **module CLI**, không ở parent dùng chung, trừ khi đó là chủ đích toàn tổ chức.
-3. Không dùng `<modules>` để suy rằng project con kế thừa `finalName`; **parent inheritance** và **reactor aggregation** khác nhau. Child phải khai báo `<parent>` phù hợp để kế thừa cấu hình.
-4. Với packaging `pom` của parent, thường không có main archive tương ứng với `finalName`.
-5. Một Maven dependency giữa child modules vẫn cần tọa độ `groupId/artifactId/version`; trùng `finalName` không tạo một dependency.
-6. Trong CI, lưu artifacts với đường dẫn tương ứng module, hoặc thêm thông tin coordinates/version để phân biệt thay vì chỉ upload tất cả `target/*.jar` vào cùng một thư mục.
+1. If you want default filenames unique per module, it is usually better to use `${project.artifactId}-${project.version}` or a convention including `artifactId`.
+2. If only the CLI application needs a fixed name, place `finalName` in the **CLI module's** POM rather than the shared parent, unless organization-wide behavior is intended.
+3. Do not use `<modules>` to assume children inherit `finalName`; **parent inheritance** and **reactor aggregation** are different. A child must declare `<parent>` appropriately to inherit settings.
+4. With `packaging=pom` on the parent, there is normally no main archive matching `finalName`.
+5. A Maven dependency between child modules still requires `groupId/artifactId/version` coordinates; matching `finalName` does not create a dependency.
+6. In CI, store artifacts with module-specific paths, or include coordinates/versions to distinguish them rather than uploading all `target/*.jar` into one folder.
 
-Một cách an toàn để inspect output là dùng Maven Help Plugin **theo từng module**; đừng tự suy từ filename:
+A safe way to inspect output is using the Maven Help Plugin **per module**; never guess from filenames:
 
 ~~~bash
 mvn -pl :cli help:evaluate -Dexpression=project.build.finalName -q -DforceStdout
 mvn -pl :cli help:evaluate -Dexpression=project.artifactId -q -DforceStdout
 ~~~
 
-Các lệnh trên chỉ mang tính mẫu cho một reactor thực sự có artifactId `cli`. Trong project đơn-module ví dụ ở mục 5, `-pl :cli` không áp dụng.
+These commands only serve as samples for a reactor actually containing an `artifactId` named `cli`. In the single-module example in Section 5, `-pl :cli` does not apply.
 
-## 21. CI/CD: chọn đúng file local mà vẫn phát hành theo coordinates
+## 21. CI/CD: Picking the Right Local File While Publishing by Coordinates
 
-Trong pipeline, có thể cần copy JAR sang một Docker build context hoặc upload file sang release storage. Khi POM có `finalName=inventory-cli`:
+In a pipeline, you may need to copy the JAR to a Docker build context or upload it to release storage. When a POM has `finalName=inventory-cli`:
 
 ~~~bash
 mvn -B -ntp clean package
 java -jar target/inventory-cli.jar one two
 ~~~
 
-CI có thể upload **`target/inventory-cli.jar`**, vì đó là file build output được tạo. Nhưng nếu pipeline muốn publish vào Maven repository, nên dùng cơ chế `mvn deploy` hoặc công cụ repository chính thức để phát hành **theo tọa độ**.
+CI can upload **`target/inventory-cli.jar`**, since that is the generated build output file. However, if the pipeline publishes to a Maven repository, use `mvn deploy` or official repository tooling to publish **by coordinates**.
 
-**Tránh cấu hình nhầm như sau:**
+**Avoid misconfigurations such as:**
 
-- CI chờ `target/cli-tool-2.4.0.jar` trong khi POM đã đổi `finalName` thành `inventory-cli` → báo file not found.
-- CI dùng tên `inventory-cli.jar` làm `artifactId` cho một lần `install:install-file` tùy biến → artifact được publish dưới tọa độ ngoài ý muốn.
-- CI copy `target/*.jar` mà không phân biệt main, sources, javadoc, shaded hoặc tests JAR → có thể chọn nhầm artifact.
-- CI build nhiều module với cùng finalName rồi flatten tất cả outputs vào một folder → file bị overwrite.
-- CI dựa trên `finalName` để suy version, nhưng giá trị đã được cố định và không thay theo version → traceability kém.
-- CI gắn `Main-Class` nhưng bỏ runtime dependencies → artifact upload thành công nhưng `java -jar` fail lúc chạy.
+- CI expects `target/cli-tool-2.4.0.jar` while the POM changed `finalName` to `inventory-cli` → file not found.
+- CI uses `inventory-cli.jar` as the `artifactId` for a custom `install:install-file` → artifact published under unintended coordinates.
+- CI copies `target/*.jar` without distinguishing main, sources, javadoc, shaded, or tests JARs → may pick the wrong artifact.
+- CI builds multiple modules with the same `finalName` and flattens all outputs into one folder → files overwrite each other.
+- CI infers version from `finalName`, when the value was fixed and does not track version bumps → poor traceability.
+- CI sets `Main-Class` yet omits runtime dependencies → artifact uploads fine yet `java -jar` fails at runtime.
 
-Cách an toàn là **xác minh cả hai lớp thông tin**: `target/` có file đúng để chạy/đóng gói, còn `groupId:artifactId:version` đúng để cài/resolve/release.
+The safe practice is to **verify both layers**: `target/` has the right file to run/package, while `groupId:artifactId:version` is right for installing/resolving/releasing.
 
-Một ví dụ GitHub Actions đơn giản cho project có Maven Wrapper đã commit:
+A simple GitHub Actions example for a project with a committed Maven Wrapper:
 
 ~~~yaml
 name: Build executable JAR
@@ -1010,145 +1010,145 @@ jobs:
           path: target/inventory-cli.jar
 ~~~
 
-**Ví dụ workflow này giả định repository có Maven Wrapper `mvnw`**; demo ở mục 5 chưa tự tạo wrapper. Nếu chưa có wrapper, hãy cấu hình Maven version tương ứng trong runner và dùng `mvn`. Nó là ví dụ packaging/smoke test, **không** deploy lên Maven repository hoặc công bố artifact ra ngoài.
+**This workflow example assumes the repository has Maven Wrapper `mvnw`**; the demo in Section 5 does not create a wrapper itself. If no wrapper exists, configure the matching Maven version in the runner and run `mvn`. It is a packaging/smoke-test example, **not** deploying to a Maven repository or publishing artifacts externally.
 
-Nếu cần reproducibility, thêm kiểm tra checksum và ghi nguồn commit/CI run/version trong artifact provenance; `finalName` một mình không đủ để chứng minh provenance.
+If reproducibility is needed, add checksum verification and record the commit/CI run/version in artifact provenance; `finalName` alone cannot prove provenance.
 
-## 22. Điều gì xảy ra nếu chỉ rename một JAR bằng lệnh shell?
+## 22. What Happens If You Simply Rename a JAR via a Shell Command?
 
-Giả sử bạn build theo default:
+Suppose you build with defaults:
 
 ~~~text
 target/cli-tool-2.4.0.jar
 ~~~
 
-rồi thực hiện một lệnh copy/rename bên ngoài Maven thành:
+and then run an external copy/rename outside Maven to:
 
 ~~~text
 target/inventory-cli.jar
 ~~~
 
-Đó là **một thao tác filesystem**, không tương đương thay Maven POM.
+That is **a filesystem operation**, not equivalent to modifying the Maven POM.
 
-Những điều cần nhớ:
+Points to keep in mind:
 
-- Tọa độ Maven `org.example.build:cli-tool:2.4.0` **không đổi** chỉ vì file được copy/rename.
-- `Main-Class` trong manifest **không tự xuất hiện** nếu JAR gốc không có.
-- Nếu vẫn chạy `mvn install` theo lifecycle, Install Plugin dùng **main artifact đã được project gắn/packaged**, không được bảo đảm sẽ chọn file bạn tự copy/rename ngoài Maven.
-- Một file ngẫu nhiên tên `inventory-cli.jar` **không phải Maven artifact đáng tin** nếu không có coordinates/POM hoặc chưa được attach/install đúng.
-- Nếu cần publish một file được tạo bên ngoài Maven, có goal `install:install-file`/`deploy:deploy-file` với metadata/coordinates được chỉ định rõ. Đây là workflow khác, phải kiểm soát cho đúng POM và chính sách repository.
+- Maven coordinates `org.example.build:cli-tool:2.4.0` **do not change** just because the file was copied/renamed.
+- `Main-Class` in the manifest **does not appear** if the original JAR lacked it.
+- If you still run `mvn install` through the lifecycle, the Install Plugin uses **the main artifact attached/packaged by the project**, with no guarantee it will pick up a file you manually copied/renamed outside Maven.
+- An arbitrary file named `inventory-cli.jar` **is not a trustworthy Maven artifact** without coordinates/POM or proper attachment/installation.
+- If you must publish a file produced outside Maven, goals `install:install-file`/`deploy:deploy-file` exist with explicit metadata/coordinates. That is a separate workflow requiring careful alignment of the POM and repository policies.
 
-Đặc biệt đừng chạy `install-file` với coordinates **suy từ filename** khi file có tên tùy chỉnh; hãy cung cấp chính xác groupId/artifactId/version/type phù hợp với hợp đồng dependency mà consumers sẽ dùng.
+In particular, never run `install-file` with coordinates **guessed from the filename** when the file has a custom name; supply the exact `groupId/artifactId/version/type` matching the dependency contract consumers will use.
 
-## 23. Những lỗi thường gặp và cách sửa
+## 23. Common Errors and How to Fix Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Sau `mvn package` không thấy `target/cli-tool-2.4.0.jar`. | `finalName=inventory-cli` đã thay tên output. | Xem `project.build.finalName` và `target/inventory-cli.jar`. |
-| Sau `mvn install` repository không có file `inventory-cli.jar`. | Repository filename theo coordinates. | Tìm `cli-tool-2.4.0.jar` dưới `org/example/build/cli-tool/2.4.0`. |
-| Consumer khai báo `inventory-cli:2.4.0` và không resolve. | Nhầm finalName thành artifactId. | Dùng `org.example.build:cli-tool:2.4.0`. |
-| `java -jar target/inventory-cli.jar` báo thiếu Main-Class. | Manifest không cấu hình entry point. | Thêm JAR Plugin `archive/manifest/mainClass` phù hợp. |
-| `java -jar` có Main-Class nhưng bị `NoClassDefFoundError`. | JAR thường không bundle runtime dependencies. | Kiểm project runtime graph, launcher/manifest Class-Path hoặc Shade/Assembly. |
-| `java -cp target/classes ...` chạy, `java -jar` không chạy. | Hai chế độ launcher khác; manifest/path/dependencies chưa đúng. | Đọc manifest và kiểm packaging. |
-| CI upload `target/*.jar` nhưng chọn nhầm sources/shaded JAR. | Nhiều JAR output hoặc classifier. | Dùng path cụ thể, kiểm attached artifact/classifier. |
-| Đổi version nhưng `target/inventory-cli.jar` vẫn giữ tên. | finalName cố định. | Đây là behavior dự kiến; ghi version/provenance riêng hoặc dùng default naming. |
-| Hai Maven child output cùng tên `shared-name.jar`. | Parent finalName được kế thừa hoặc module settings trùng. | Giữ module paths, dùng artifactId trong tên hoặc override theo module. |
-| Đặt `<finalName>target/myapp.jar</finalName>`. | Nhầm base filename với path/extension. | Đặt `finalName=myapp`; cấu hình output directory riêng nếu thật sự cần. |
-| `-DfinalName=xyz` không đổi file. | Property này không chắc map tới Maven model field. | Dùng `build/finalName` hoặc property trung gian tham chiếu rõ. |
-| Repository chứa `cli-tool-2.4.0.jar` nhưng bytes khác file build mong đợi. | Artifact bị sửa giữa phase, repository mutable, chọn sai project/version. | So checksum, build log, main artifact attachments và release immutability. |
-| Chạy `mvn install` trong consumer mà tìm không thấy producer artifact. | Producer chưa install/deploy hoặc local repos khác nhau. | Cài producer với đúng tọa độ hoặc build bằng reactor/remote repo. |
-| SNAPSHOT remote file tên có timestamp. | Snapshot repository dùng timestamped naming/metadata. | Consumer vẫn resolve baseVersion `-SNAPSHOT` qua metadata; không dùng finalName để đoán file. |
-| Build sản xuất fail vì JDK version. | `maven.compiler.release` không cài JDK. | Kiểm `mvn --version` và toolchain/JAVA_HOME, chọn JDK hợp lệ. |
-| WAR đặt finalName nhưng server deploy context không đúng. | WAR filename và runtime context config có thể khác nhau. | Xem container/WAR plugin/server deployment settings. |
+| After `mvn package`, `target/cli-tool-2.4.0.jar` is missing. | `finalName=inventory-cli` changed the output filename. | Check `project.build.finalName` and `target/inventory-cli.jar`. |
+| After `mvn install`, repository lacks `inventory-cli.jar`. | Repository filenames follow coordinates. | Look for `cli-tool-2.4.0.jar` under `org/example/build/cli-tool/2.4.0`. |
+| Consumer declares `inventory-cli:2.4.0` and fails to resolve. | Confused `finalName` with `artifactId`. | Use `org.example.build:cli-tool:2.4.0`. |
+| `java -jar target/inventory-cli.jar` reports missing `Main-Class`. | Manifest lacks entry point configuration. | Add appropriate JAR Plugin `archive/manifest/mainClass`. |
+| `java -jar` has `Main-Class` yet throws `NoClassDefFoundError`. | Plain JAR does not bundle runtime dependencies. | Check project runtime graph, launcher/manifest `Class-Path`, or Shade/Assembly. |
+| `java -cp target/classes ...` works, `java -jar` fails. | Two different launcher modes; manifest/path/dependencies incorrect. | Inspect manifest and check packaging. |
+| CI uploads `target/*.jar` yet grabs the wrong sources/shaded JAR. | Multiple JAR outputs or classifiers. | Use explicit paths, inspect attached artifacts/classifiers. |
+| Version changed yet `target/inventory-cli.jar` kept the same name. | `finalName` is fixed. | Expected behavior; track version/provenance separately or use default naming. |
+| Two Maven children output the same `shared-name.jar`. | Parent `finalName` inherited or module settings collide. | Keep module paths, include `artifactId` in name, or override per module. |
+| Set `<finalName>target/myapp.jar</finalName>`. | Confused base filename with path/extension. | Set `finalName=myapp`; configure a separate output directory if truly needed. |
+| `-DfinalName=xyz` does not change the file. | Property might not map to the Maven model field. | Use `build/finalName` or an explicitly referenced intermediate property. |
+| Repository holds `cli-tool-2.4.0.jar` with unexpected bytes. | Artifact modified between phases, mutable repo, wrong project/version selected. | Check checksums, build logs, main artifact attachments, and release immutability. |
+| Running `mvn install` in consumer cannot find producer artifact. | Producer not installed/deployed or different local repos used. | Install producer with proper coordinates or build via reactor/remote repo. |
+| SNAPSHOT remote file has a timestamped name. | Snapshot repository uses timestamped naming/metadata. | Consumers still resolve baseVersion `-SNAPSHOT` via metadata; do not use `finalName` to guess filenames. |
+| Production build fails on JDK version. | `maven.compiler.release` does not install a JDK. | Check `mvn --version` and toolchains/`JAVA_HOME`; select a valid JDK. |
+| WAR sets `finalName` yet server deploy context is wrong. | WAR filename and runtime context config can differ. | Check container/WAR plugin/server deployment settings. |
 
-Một quy trình debug gọn:
+A concise debugging workflow:
 
 ~~~text
-1. Xác nhận POM: groupId/artifactId/version/packaging
-2. Xác nhận build.finalName và plugin jar/war/shade config
-3. Chạy mvn clean package
-4. Xem đúng file output trong target
-5. Kiểm JAR manifest / Main-Class / runtime dependencies
-6. Chạy mvn install nếu cần consumer bằng tọa độ
-7. Xem repository path chuẩn hóa và dependency:tree
-8. Kiểm release/CI artifact upload path, classifier, checksum
+1. Confirm POM: groupId/artifactId/version/packaging
+2. Confirm build.finalName and jar/war/shade plugin config
+3. Run mvn clean package
+4. Inspect the exact output file in target
+5. Inspect JAR manifest / Main-Class / runtime dependencies
+6. Run mvn install if consumers need to resolve by coordinates
+7. Inspect normalized repository path and dependency:tree
+8. Check release/CI artifact upload path, classifier, checksum
 ~~~
 
-## 24. Checklist trước khi phát hành JAR
+## 24. Checklist Before Releasing a JAR
 
-- [ ] `groupId/artifactId/version` phản ánh đúng **danh tính** public của artifact.
-- [ ] `packaging` và extension/classifier của artifact chính đúng với loại binary.
-- [ ] `finalName` chỉ được dùng để đặt tên local build output; không trông chờ nó đổi GAV.
-- [ ] Có lý do rõ nếu bỏ default `artifactId-version`, ví dụ CLI launcher cần tên cố định.
-- [ ] Tên main class `<mainClass>...` trùng fully qualified class có `public static void main`.
-- [ ] `java -jar` smoke test thành công trên JDK runtime mục tiêu, với dependencies đã được phân phối đúng.
-- [ ] Kiểm `jar --list` và manifest nếu thay archive plugin.
-- [ ] `mvn install` tạo artifact theo đúng Maven coordinates; consumer khai báo `artifactId`, không khai báo `finalName`.
-- [ ] Khi build multi-module, không flatten mọi `target/*.jar` thành tên xung đột.
-- [ ] Không quên version/provenance khi `finalName` cố định qua nhiều lần release.
-- [ ] Attached artifacts (sources, tests, javadoc, shaded) có classifier rõ, không dựa vào filename tự đặt.
-- [ ] Không cố sử dụng `finalName` để cấu hình output directory, repository ID hay Main-Class.
-- [ ] CI không chọn JAR bằng wildcard quá rộng; biết rõ file đang upload/chạy.
-- [ ] Khi deploy, repository policy/credentials và tọa độ đúng; không thử trên production repository tùy tiện.
-- [ ] POM và plugins được pin version hợp lý, thay đổi plugin nên kiểm tra output naming/attach behavior.
-- [ ] Nếu dùng `-SNAPSHOT`, hiểu khác biệt giữa local filename và timestamped remote snapshot.
+- [ ] `groupId/artifactId/version` reflects the artifact's true public **identity**.
+- [ ] `packaging` and the main artifact's extension/classifier match the binary type.
+- [ ] `finalName` is used only to name local build output; do not expect it to alter GAV.
+- [ ] Clear reason exists if overriding the default `artifactId-version`, e.g., a CLI launcher expecting a fixed name.
+- [ ] Main class `<mainClass>...` matches a fully qualified class with `public static void main`.
+- [ ] `java -jar` smoke test passes on the target JDK runtime with dependencies properly distributed.
+- [ ] Checked `jar --list` and the manifest if archive plugins changed.
+- [ ] `mvn install` creates the artifact under the right Maven coordinates; consumers declare `artifactId`, not `finalName`.
+- [ ] In multi-module builds, `target/*.jar` files are not flattened into colliding names.
+- [ ] Version/provenance tracking is preserved when `finalName` remains constant across releases.
+- [ ] Attached artifacts (sources, tests, javadoc, shaded) have clear classifiers, not relying on ad-hoc filenames.
+- [ ] Did not misuse `finalName` to configure output directories, repository IDs, or `Main-Class`.
+- [ ] CI does not select JARs with overly broad wildcards; knows the exact file being uploaded/run.
+- [ ] On deploy, repository policies/credentials and coordinates are valid; never test casually on a production repository.
+- [ ] POM and plugins have sensibly pinned versions; check output naming/attachment behavior on plugin updates.
+- [ ] If using `-SNAPSHOT`, understand the difference between local filenames and timestamped remote snapshots.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-1. **POM có `artifactId=cli-tool`, `version=2.4.0`, `finalName=inventory-cli`. File JAR sau package ở đâu?**  
-   Với layout và JAR Plugin mặc định như ví dụ: `target/inventory-cli.jar`.
+1. **POM has `artifactId=cli-tool`, `version=2.4.0`, `finalName=inventory-cli`. Where is the JAR after `package`?**  
+   With the default layout and JAR Plugin as in the example: `target/inventory-cli.jar`.
 
-2. **Sau install, artifact nào được consumer tìm trong local Maven repository?**  
-   `org.example.build:cli-tool:2.4.0`, thường lưu file `cli-tool-2.4.0.jar` dưới `org/example/build/cli-tool/2.4.0/`.
+2. **After `install`, which artifact does a consumer look up in the local Maven repository?**  
+   `org.example.build:cli-tool:2.4.0`, normally stored as `cli-tool-2.4.0.jar` under `org/example/build/cli-tool/2.4.0/`.
 
-3. **Đổi `finalName` thành `stable-cli` có buộc consumer đổi `artifactId` không?**  
-   Không. Tọa độ không đổi; consumer tiếp tục khai báo `cli-tool`.
+3. **Does changing `finalName` to `stable-cli` force consumers to change `artifactId`?**  
+   No. Coordinates do not change; consumers continue declaring `cli-tool`.
 
-4. **Nếu đổi `artifactId` thành `stable-cli` nhưng giữ `finalName=inventory-cli` thì sao?**  
-   Output target vẫn có thể là `inventory-cli.jar`, nhưng GAV và path repository thay đổi theo artifactId mới.
+4. **What happens if you change `artifactId` to `stable-cli` while keeping `finalName=inventory-cli`?**  
+   The target output can still be `inventory-cli.jar`, yet GAV and repository paths change to reflect the new `artifactId`.
 
-5. **`java -jar inventory-cli.jar` cần gì để biết main class?**  
-   `Main-Class` trong `META-INF/MANIFEST.MF`; tên file không cung cấp thông tin đó.
+5. **What does `java -jar inventory-cli.jar` need to know the main class?**  
+   `Main-Class` in `META-INF/MANIFEST.MF`; the filename provides no such information.
 
-6. **Cài artifact bằng `mvn install` có đổi nội dung compiled classes không?**  
-   Không phải mục đích của install; nó dùng artifact đã được tạo và gắn trong lifecycle, trừ khi một plugin khác chủ động thay đổi file.
+6. **Does installing an artifact via `mvn install` alter compiled class contents?**  
+   That is not the purpose of `install`; it uses the artifact already produced and attached during the lifecycle, unless another plugin explicitly modifies the file.
 
-7. **Một JAR có Main-Class và finalName đẹp có tự chứa runtime dependencies không?**  
-   Không. Muốn executable standalone với third-party libraries cần thiết kế runtime classpath/bundle phù hợp.
+7. **Does a JAR with `Main-Class` and a neat `finalName` automatically bundle runtime dependencies?**  
+   No. To make it executable standalone with third-party libraries, design an appropriate runtime classpath/bundle.
 
-8. **`finalName` có tự tạo sources classifier không?**  
-   Không. Classifier là thành phần tọa độ riêng và cần plugin attachment phù hợp.
+8. **Does `finalName` automatically add a `sources` classifier?**  
+   No. Classifier is a separate coordinate component requiring an appropriate attachment plugin.
 
-9. **Nâng version từ `2.4.0` lên `2.5.0` mà finalName cố định có đổi tên file target không?**  
-   Không nhất thiết; trong demo vẫn là `inventory-cli.jar`, nhưng repository path và dependency version thay đổi.
+9. **Does bumping version from `2.4.0` to `2.5.0` with a fixed `finalName` change the target filename?**  
+   Not necessarily; in the demo it stays `inventory-cli.jar`, while repository path and dependency version change.
 
-10. **Vì sao CI upload tên cố định cần provenance?**  
-    Vì nhiều builds/versions có thể tạo ra cùng filename, nên phải gắn Git SHA, GAV, timestamp/checksum ở metadata bên ngoài để truy vết.
+10. **Why do CI uploads with fixed filenames require provenance?**  
+    Because multiple builds/versions can produce the exact same filename, so external metadata must attach Git SHA, GAV, timestamp/checksum for traceability.
 
-11. **Trong multi-module, hai JAR cùng finalName có tự xung đột khi build không?**  
-    Thường không nếu mỗi module có build output directory riêng; chúng có thể xung đột khi gom chung một thư mục triển khai.
+11. **In multi-module builds, do two JARs with the same `finalName` automatically collide during build?**  
+    Usually not if each module has its own build output directory; they can collide if gathered into one shared deployment folder.
 
-12. **Maven consumer có thể resolve trực tiếp bằng local path `target/inventory-cli.jar` mà không có dependency coordinates?**  
-    Maven chuẩn dùng coordinates/repository; có cách nạp file ngoài Maven nhưng đó là workflow riêng, không phải `<dependency>` thông thường.
+12. **Can a Maven consumer resolve directly via a local path `target/inventory-cli.jar` without dependency coordinates?**  
+    Standard Maven uses coordinates/repositories; mechanisms exist to load external files, though those are special workflows rather than normal `<dependency>` resolution.
 
-13. **Snapshot remote mang timestamped filename có dùng finalName không?**  
-    Không. Filename versioned trong repository do Maven snapshot resolution/metadata điều khiển.
+13. **Does a remote snapshot with a timestamped filename use `finalName`?**  
+    No. Versioned filenames in a repository are governed by Maven snapshot resolution/metadata.
 
-14. **Nếu đặt output filename là `my-tool.jar`, có phải class main cần tên `my.tool.Main` không?**  
-    Không. Main class được khai báo độc lập trong manifest và Java source.
+14. **If the output filename is `my-tool.jar`, must the main class be named `my.tool.Main`?**  
+    No. The main class is declared independently in the manifest and Java source.
 
-## 26. Tài liệu tham khảo chính thức
+## 26. Official References
 
-- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): `build.directory`, `build.finalName`, default `artifactId-version` và các ngoại lệ plugin.
-- [Apache Maven — Maven Artifacts](https://maven.apache.org/repositories/artifacts.html): coordinates `groupId/artifactId/version`, classifier, extension, repository identity.
-- [Apache Maven — Naming Conventions](https://maven.apache.org/guides/mini/guide-naming-conventions.html): groupId, artifactId, version và nguyên tắc đặt tên.
-- [Apache Maven JAR Plugin — jar:jar](https://maven.apache.org/plugins/maven-jar-plugin/jar-mojo.html): goal đóng gói, output directory, classifier và tùy chọn archiver.
-- [Apache Maven JAR Plugin — Make the JAR Executable](https://maven.apache.org/plugins/maven-jar-plugin/examples/executable-jar.html): manifest `Main-Class` và các vấn đề classpath runtime.
-- [Apache Maven Install Plugin — Introduction](https://maven.apache.org/plugins/maven-install-plugin/): cách install artifact theo coordinates vào local repository.
-- [Apache Maven Install Plugin — install:install](https://maven.apache.org/plugins/maven-install-plugin/install-mojo.html): main artifact, POM và attachments được install.
-- [Apache Maven Deploy Plugin — Introduction](https://maven.apache.org/plugins/maven-deploy-plugin/): công bố artifacts/POM tới remote repositories theo Maven lifecycle.
-- [Apache Maven Help Plugin — help:evaluate](https://maven.apache.org/plugins/maven-help-plugin/evaluate-mojo.html): đánh giá các Maven model expressions `project.artifactId` và `project.build.finalName`.
-- [Apache Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): quan sát dependency coordinates khi một project dùng artifact.
-- [Apache Maven Dependency Plugin — dependency:copy-dependencies](https://maven.apache.org/plugins/maven-dependency-plugin/copy-dependencies-mojo.html): tạo runtime dependency directory từ Maven resolution.
+- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): `build.directory`, `build.finalName`, default `artifactId-version`, and plugin exceptions.
+- [Apache Maven — Maven Artifacts](https://maven.apache.org/repositories/artifacts.html): `groupId/artifactId/version` coordinates, classifier, extension, repository identity.
+- [Apache Maven — Naming Conventions](https://maven.apache.org/guides/mini/guide-naming-conventions.html): `groupId`, `artifactId`, `version`, and naming principles.
+- [Apache Maven JAR Plugin — jar:jar](https://maven.apache.org/plugins/maven-jar-plugin/jar-mojo.html): packaging goal, output directory, classifier, and archiver options.
+- [Apache Maven JAR Plugin — Make the JAR Executable](https://maven.apache.org/plugins/maven-jar-plugin/examples/executable-jar.html): manifest `Main-Class` and runtime classpath considerations.
+- [Apache Maven Install Plugin — Introduction](https://maven.apache.org/plugins/maven-install-plugin/): installing artifacts by coordinates into the local repository.
+- [Apache Maven Install Plugin — install:install](https://maven.apache.org/plugins/maven-install-plugin/install-mojo.html): installed main artifact, POM, and attachments.
+- [Apache Maven Deploy Plugin — Introduction](https://maven.apache.org/plugins/maven-deploy-plugin/): publishing artifacts/POMs to remote repositories per the Maven lifecycle.
+- [Apache Maven Help Plugin — help:evaluate](https://maven.apache.org/plugins/maven-help-plugin/evaluate-mojo.html): evaluating Maven model expressions `project.artifactId` and `project.build.finalName`.
+- [Apache Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): observing dependency coordinates when a project consumes an artifact.
+- [Apache Maven Dependency Plugin — dependency:copy-dependencies](https://maven.apache.org/plugins/maven-dependency-plugin/copy-dependencies-mojo.html): creating a runtime dependency directory from Maven resolution.
 
-**Kết luận:** `<build><finalName>` quyết định **tên cơ sở của file đóng gói trong `target/`** (khi plugin áp dụng giá trị đó); Maven coordinates quyết định **danh tính và đường dẫn artifact trong repository**, còn manifest `Main-Class` quyết định **Java launcher chạy class nào**. Ba khái niệm này độc lập. Bạn có thể tạo `target/inventory-cli.jar`, install nó thành `cli-tool-2.4.0.jar` và để consumer sử dụng `org.example.build:cli-tool:2.4.0` mà không có mâu thuẫn nào. Hãy kiểm tra cả tên file trong `target/` lẫn dependency graph/repository layout để tránh nhầm giữa tiện ích đóng gói và hợp đồng phát hành.
+**Conclusion:** `<build><finalName>` determines **the base filename of the packaged file in `target/`** (when honored by the plugin); Maven coordinates determine **the artifact's identity and path in repositories**, and manifest `Main-Class` determines **which class the Java launcher executes**. These three concepts are independent. You can build `target/inventory-cli.jar`, install it as `cli-tool-2.4.0.jar`, and let consumers depend on `org.example.build:cli-tool:2.4.0` without any contradiction. Verify both the filename in `target/` and the dependency graph/repository layout to avoid confusing packaging convenience with the release contract.

@@ -1,59 +1,59 @@
-# Vòng đời build và quan hệ với các tác vụ cụ thể
+# Build Lifecycle and Its Relationship with Concrete Tasks
 
-Một lần build thường gồm nhiều công việc nối tiếp hoặc phụ thuộc lẫn nhau: chuẩn bị cấu hình, phân giải thư viện, xử lý tài nguyên, biên dịch mã chính, biên dịch mã kiểm thử, chạy test và đóng gói artifact. Công cụ build tổ chức những công việc đó thành một quy trình có thể chạy lại bằng lệnh hoặc tự động trên CI.
+A single build typically consists of multiple sequential or interdependent tasks: preparing configuration, resolving libraries, processing resources, compiling main code, compiling test code, running tests, and packaging artifacts. Build tools organize those tasks into a process that can be re-run via commands or automated on CI.
 
-Để hiểu một quy trình build, cần phân biệt hai cách dùng khái niệm **vòng đời build**. Ở mức quy trình phần mềm, vòng đời mô tả các giai đoạn từ mã nguồn đến artifact đã được kiểm tra hoặc phát hành. Ở mức công cụ, Gradle có các giai đoạn xử lý một build invocation và task graph; Maven có các lifecycle với những phase được gắn plugin goal. Những khái niệm này liên quan với nhau nhưng không đồng nghĩa.
+To understand a build process, it is necessary to distinguish two usages of the concept **build lifecycle**. At the software process level, the lifecycle describes the stages from source code to a verified or released artifact. At the tool level, Gradle has phases for processing a build invocation and a task graph; Maven has lifecycles with phases bound to plugin goals. These concepts are related, though not synonymous.
 
-## 1. Vòng đời build ở mức quy trình
+## 1. The Build Lifecycle at the Process Level
 
-Một quy trình build Java điển hình có thể được mô tả như sau:
+A typical Java build process can be described as follows:
 
 ```mermaid
 flowchart TD
-    A["Mã nguồn, tài nguyên và cấu hình"] --> B["Chuẩn bị môi trường và dependency"]
-    B --> C["Sinh mã và xử lý tài nguyên"]
-    C --> D["Biên dịch mã chính"]
-    D --> E["Biên dịch mã kiểm thử"]
-    E --> F["Chạy kiểm thử và kiểm tra"]
-    F --> G["Đóng gói artifact"]
-    G --> H["Xác minh và lưu trữ/phát hành"]
+    A["Source code, resources, and configuration"] --> B["Prepare environment and dependencies"]
+    B --> C["Generate code and process resources"]
+    C --> D["Compile main code"]
+    D --> E["Compile test code"]
+    E --> F["Run tests and checks"]
+    F --> G["Package artifact"]
+    G --> H["Verify and store/release"]
 ```
 
-Đây là mô hình khái quát. Một dự án có thể bỏ qua bước sinh mã, bổ sung phân tích tĩnh, kiểm tra bảo mật, kiểm thử tích hợp hoặc tạo nhiều loại artifact. Một số tác vụ có thể chạy song song khi không phụ thuộc lẫn nhau.
+This is a generalized model. A project may skip the code generation step, or add static analysis, security checks, integration tests, or produce multiple types of artifacts. Certain tasks can run in parallel when they do not depend on one another.
 
-| Giai đoạn | Công việc thường gặp | Kết quả mong đợi |
+| Stage | Common tasks | Expected output |
 |---|---|---|
-| Chuẩn bị | Đọc cấu hình, chọn JDK, phân giải plugin và dependency | Môi trường và classpath sẵn sàng |
-| Sinh mã và xử lý tài nguyên | Sinh source từ schema, sao chép hoặc xử lý resource | Source và resource đầu vào cho các bước sau |
-| Biên dịch mã chính | Gọi Java compiler với source, classpath và compiler options | Bytecode của ứng dụng hoặc thư viện |
-| Biên dịch mã kiểm thử | Biên dịch test source với test classpath | Bytecode của test |
-| Kiểm thử và kiểm tra | Chạy unit test, integration test, phân tích mã hoặc kiểm tra cấu hình | Báo cáo và trạng thái kiểm tra |
-| Đóng gói | Gom bytecode, resource và metadata | JAR, WAR hoặc artifact khác |
-| Xác minh và phát hành | Kiểm tra artifact, cài vào repository hoặc publish | Artifact được chấp nhận cho bước tiếp theo |
+| Preparation | Read configuration, select JDK, resolve plugins and dependencies | Ready environment and classpath |
+| Code generation and resource processing | Generate sources from schemas, copy or process resources | Input sources and resources for subsequent steps |
+| Main code compilation | Invoke the Java compiler with sources, classpath, and compiler options | Bytecode of the application or library |
+| Test code compilation | Compile test sources with the test classpath | Test bytecode |
+| Testing and checks | Run unit tests, integration tests, code analysis, or configuration checks | Reports and check statuses |
+| Packaging | Bundle bytecode, resources, and metadata | JAR, WAR, or another artifact |
+| Verification and release | Inspect artifacts, install to a repository, or publish | Artifact accepted for the next step |
 
-Không phải mọi lệnh build đều đi hết quy trình. Ví dụ, lệnh chỉ biên dịch mã chính có thể dừng sau bước compile. Lệnh build tổng hợp thường yêu cầu nhiều nhóm công việc hơn. Vì vậy, khi đọc một lệnh, hãy xác định chính xác nó yêu cầu những bước nào.
+Not every build command runs through the entire process. For instance, a command that only compiles main code can stop after the compile step. An aggregate build command typically requests more groups of tasks. Therefore, when reading a command, identify precisely which steps it requests.
 
-## 2. Vòng đời của một lần chạy Gradle
+## 2. The Lifecycle of a Gradle Build Run
 
-Gradle xử lý một lần chạy build (build invocation) qua ba giai đoạn chính: **initialization**, **configuration** và **execution**. Đây là các giai đoạn mà Gradle dùng để hiểu build và thực hiện những task được yêu cầu.
+Gradle processes a build invocation through three main phases: **initialization**, **configuration**, and **execution**. These are the phases Gradle uses to understand the build and perform the requested tasks.
 
 ```mermaid
 flowchart TD
-    CMD["Người dùng gọi ./gradlew build"] --> INIT["1. Initialization"]
-    INIT --> SETTINGS["Đọc settings và xác định project"]
+    CMD["User invokes ./gradlew build"] --> INIT["1. Initialization"]
+    INIT --> SETTINGS["Read settings and identify projects"]
     SETTINGS --> CONFIG["2. Configuration"]
-    CONFIG --> SCRIPTS["Đánh giá build scripts, plugin và cấu hình"]
-    SCRIPTS --> GRAPH["Tạo task graph cần thực thi"]
+    CONFIG --> SCRIPTS["Evaluate build scripts, plugins, and configuration"]
+    SCRIPTS --> GRAPH["Build the task graph to execute"]
     GRAPH --> EXEC["3. Execution"]
-    EXEC --> TASKS["Thực thi task theo dependency và ordering"]
-    TASKS --> RESULT["Build result, log và artifact"]
+    EXEC --> TASKS["Execute tasks according to dependencies and ordering"]
+    TASKS --> RESULT["Build result, logs, and artifacts"]
 ```
 
-### 2.1. Initialization — xác định build và các project
+### 2.1. Initialization — Identifying the Build and Projects
 
-Trong initialization, Gradle xác định build nào đang được chạy và project nào tham gia build. Nó đọc settings script (`settings.gradle` hoặc `settings.gradle.kts`) để biết root project, các project con và những thiết lập ở cấp build.
+During initialization, Gradle determines which build is being run and which projects participate in the build. It reads the settings script (`settings.gradle` or `settings.gradle.kts`) to learn the root project, subprojects, and build-level settings.
 
-Ví dụ, một build nhiều project có thể khai báo:
+For example, a multi-project build might declare:
 
 ```groovy
 rootProject.name = 'shop'
@@ -61,15 +61,15 @@ rootProject.name = 'shop'
 include 'app', 'domain', 'infrastructure'
 ```
 
-Gradle xác định root project `shop` và ba project con `:app`, `:domain`, `:infrastructure`. Nếu settings ánh xạ một project path tới thư mục vật lý khác, Gradle cũng xác định vị trí đó trong quá trình này.
+Gradle identifies the root project `shop` and three subprojects `:app`, `:domain`, and `:infrastructure`. If settings map a project path to a different physical directory, Gradle also resolves that location during this process.
 
-Initialization không biên dịch Java và cũng không chạy test. Nó thiết lập phạm vi build để Gradle biết những project nào cần cấu hình.
+Initialization neither compiles Java nor runs tests. It establishes the build scope so Gradle knows which projects need to be configured.
 
-### 2.2. Configuration — cấu hình project và lập task graph
+### 2.2. Configuration — Configuring Projects and Building the Task Graph
 
-Trong configuration, Gradle đánh giá build script của những project cần cấu hình, áp dụng plugin, tạo extension và khai báo task cùng các quan hệ giữa chúng. Sau đó, Gradle xác định đồ thị task cần thực thi cho yêu cầu hiện tại.
+During configuration, Gradle evaluates the build scripts of the projects that need to be configured, applies plugins, creates extensions, and declares tasks along with the relationships between them. Afterward, Gradle determines the task graph to execute for the current request.
 
-Ví dụ, build script:
+For example, the build script:
 
 ```groovy
 plugins {
@@ -90,36 +90,36 @@ tasks.named('test') {
 }
 ```
 
-Khi cấu hình project, Gradle áp dụng Java plugin, thiết lập các configuration và task của plugin, đọc khai báo dependency và cấu hình test. Việc phân giải dependency có thể diễn ra khi cần thông tin hoặc artifact cho một configuration/task; không nên hiểu rằng mọi dependency luôn được tải hết ngay khi vừa bắt đầu configuration.
+When configuring the project, Gradle applies the Java plugin, sets up the plugin's configurations and tasks, reads dependency declarations, and configures tests. Dependency resolution may take place when information or artifacts are needed for a configuration/task; one should not assume that every dependency is always downloaded completely right as configuration begins.
 
-Task graph là đồ thị có hướng thể hiện những task phải được đưa vào lần chạy và các ràng buộc thứ tự giữa chúng. Gradle dùng đồ thị này để biết task nào cần chạy trước task nào. Nếu hai task độc lập, chúng có thể được thực thi song song khi cấu hình build và điều kiện chạy cho phép.
+The task graph is a directed graph representing the tasks that must be included in the run and the ordering constraints among them. Gradle uses this graph to know which task must run before which task. If two tasks are independent, they can be executed in parallel when build configuration and execution conditions permit.
 
-### 2.3. Execution — thực thi các task đã chọn
+### 2.3. Execution — Executing the Selected Tasks
 
-Sau khi task graph được xác định, Gradle thực thi các task theo quan hệ phụ thuộc và ordering. Task có thể gọi compiler, sao chép resource, chạy test framework, tạo JAR hoặc thực hiện một công việc tùy chỉnh.
+Once the task graph is determined, Gradle executes the tasks according to dependency and ordering relationships. A task may invoke the compiler, copy resources, run a test framework, create a JAR, or perform a custom piece of work.
 
-Trong giai đoạn này, Gradle cũng đánh giá trạng thái của task theo input/output và cơ chế incremental build hoặc build cache. Tùy điều kiện, task có thể thực thi, được bỏ qua vì không có source, được đánh dấu up-to-date hoặc lấy kết quả từ cache.
+During this phase, Gradle also evaluates task states based on inputs/outputs and incremental build or build cache mechanisms. Depending on conditions, a task may execute, be skipped because it has no sources, be marked up-to-date, or have its results retrieved from cache.
 
-Nếu task thất bại, Gradle ghi nhận lỗi và quyết định tiếp tục hay dừng các task liên quan theo cấu hình và quan hệ trong graph. Các task không còn đủ điều kiện thực thi có thể bị bỏ qua. Kết quả cuối cùng cho biết build thành công hay thất bại và cung cấp log để điều tra.
+If a task fails, Gradle records the failure and decides whether to continue or stop related tasks based on configuration and relationships in the graph. Tasks that are no longer eligible to run may be skipped. The final outcome indicates whether the build succeeded or failed and provides logs for investigation.
 
-## 3. Task là đơn vị công việc của Gradle
+## 3. A Task Is Gradle's Unit of Work
 
-Trong Gradle, **task** là đơn vị công việc có thể được yêu cầu thực hiện. Ví dụ, `compileJava` biên dịch mã chính, `processResources` xử lý tài nguyên, `test` chạy kiểm thử và `jar` đóng gói JAR.
+In Gradle, a **task** is a unit of work that can be requested for execution. For example, `compileJava` compiles main code, `processResources` processes resources, `test` runs tests, and `jar` packages a JAR.
 
-Task có thể có:
+A task can have:
 
-- **Inputs**: mã nguồn, tệp cấu hình, classpath, tùy chọn compiler hoặc dữ liệu khác ảnh hưởng đến kết quả.
-- **Outputs**: bytecode, báo cáo, tệp resource đã xử lý, JAR hoặc tệp sinh ra.
-- **Actions**: các hành động thực tế được thực hiện khi task chạy.
-- **Dependencies và ordering rules**: quan hệ với các task khác.
+- **Inputs**: source code, configuration files, classpath, compiler options, or other data affecting the outcome.
+- **Outputs**: bytecode, reports, processed resource files, JARs, or generated files.
+- **Actions**: the actual actions performed when the task runs.
+- **Dependencies and ordering rules**: relationships with other tasks.
 
-Không phải mọi task đều có cùng cấu trúc. Một task tổng hợp có thể chủ yếu gom các task khác vào graph mà không tự tạo tệp. Một task biên dịch có đầu vào và đầu ra rõ ràng. Một task tùy chỉnh có thể được viết để sinh mã hoặc tạo báo cáo.
+Not every task has the same structure. An aggregate task may primarily pull other tasks into the graph without producing files itself. A compilation task has explicit inputs and outputs. A custom task can be written to generate code or produce reports.
 
-### 3.1. Quan hệ `dependsOn`
+### 3.1. The `dependsOn` Relationship
 
-`dependsOn` khai báo rằng task này cần task khác hoàn tất trước khi nó có thể thực hiện. Quan hệ này cũng đưa task phụ thuộc vào graph nếu task đích được yêu cầu.
+`dependsOn` declares that this task requires another task to finish before it can execute. This relationship also pulls the dependent task into the graph if the target task is requested.
 
-Ví dụ:
+For example:
 
 ```groovy
 tasks.register('prepareReport') {
@@ -137,17 +137,17 @@ tasks.register('generateReport') {
 }
 ```
 
-Khi gọi:
+When invoking:
 
 ```bash
 ./gradlew generateReport
 ```
 
-Gradle đưa cả `prepareReport` và `generateReport` vào graph. `prepareReport` phải hoàn thành trước `generateReport` vì đây là dependency thực sự.
+Gradle includes both `prepareReport` and `generateReport` in the graph. `prepareReport` must complete before `generateReport` because this is a true dependency.
 
-### 3.2. `mustRunAfter` và `shouldRunAfter`
+### 3.2. `mustRunAfter` and `shouldRunAfter`
 
-Ordering rule quy định thứ tự tương đối khi các task liên quan đã được đưa vào graph. Chúng không có cùng ý nghĩa với `dependsOn`.
+Ordering rules specify relative order when the related tasks have already been included in the graph. They do not have the same meaning as `dependsOn`.
 
 ```groovy
 tasks.named('publishReport') {
@@ -155,20 +155,20 @@ tasks.named('publishReport') {
 }
 ```
 
-Nếu cả `generateReport` và `publishReport` đều được yêu cầu trong cùng lần chạy, `mustRunAfter` yêu cầu `generateReport` đứng trước `publishReport`. Nhưng chỉ gọi `publishReport` không tự động kéo `generateReport` vào graph.
+If both `generateReport` and `publishReport` are requested in the same run, `mustRunAfter` requires `generateReport` to precede `publishReport`. However, invoking `publishReport` alone does not automatically pull `generateReport` into the graph.
 
-`shouldRunAfter` cũng đề xuất thứ tự khi cả hai task được lên lịch, nhưng là ràng buộc mềm và có thể bị bỏ qua trong một số trường hợp, chẳng hạn để tránh chu trình hoặc khi thực thi song song.
+`shouldRunAfter` also suggests an order when both tasks are scheduled, but it is a soft constraint and can be ignored in certain cases, such as to avoid cycles or during parallel execution.
 
-| Cơ chế | Đưa task kia vào graph? | Ý nghĩa |
+| Mechanism | Pulls the other task into the graph? | Meaning |
 |---|---|---|
-| `dependsOn` | Có | Task phụ thuộc phải được thực hiện trước task hiện tại. |
-| `mustRunAfter` | Không | Nếu cả hai đã được lên lịch, task hiện tại phải chạy sau task được nêu. |
-| `shouldRunAfter` | Không | Nếu có thể, ưu tiên chạy task hiện tại sau task được nêu. |
-| `finalizedBy` | Có, như finalizer | Lên lịch task dọn dẹp hoặc hoàn tất sau task được finalize. |
+| `dependsOn` | Yes | The dependency task must execute before the current task. |
+| `mustRunAfter` | No | If both are already scheduled, the current task must run after the named task. |
+| `shouldRunAfter` | No | If possible, prefer running the current task after the named task. |
+| `finalizedBy` | Yes, as a finalizer | Schedules a cleanup or completion task after the finalized task. |
 
-### 3.3. `finalizedBy` — công việc sau khi task hoàn tất
+### 3.3. `finalizedBy` — Work After a Task Completes
 
-Một số công việc cần chạy sau task chính, chẳng hạn thu dọn tài nguyên tạm hoặc dừng một dịch vụ test. Có thể dùng finalizer:
+Some work needs to run after a main task, such as cleaning up temporary resources or stopping a test service. A finalizer can be used:
 
 ```groovy
 tasks.register('stopTestService') {
@@ -182,27 +182,27 @@ tasks.named('integrationTest') {
 }
 ```
 
-Khi `integrationTest` được lên lịch, Gradle cũng lên lịch finalizer tương ứng. Finalizer được thực hiện sau task được finalize, kể cả khi task chính kết thúc với lỗi trong các tình huống Gradle vẫn có thể chạy finalizer. Đây là cơ chế hữu ích để dọn dẹp, nhưng logic dọn dẹp cần được thiết kế sao cho an toàn khi tác vụ chính thất bại một phần.
+When `integrationTest` is scheduled, Gradle also schedules the corresponding finalizer. The finalizer runs after the finalized task, even when the main task finishes with an error in situations where Gradle can still run the finalizer. This is a useful cleanup mechanism, but cleanup logic needs to be designed to be safe when the main task partially fails.
 
-## 4. Các task phổ biến của Gradle Java plugin
+## 4. Common Tasks of the Gradle Java Plugin
 
-Khi áp dụng Java plugin, Gradle tạo một nhóm source set, configuration và task tiêu chuẩn. Những task này liên kết với nhau để tạo quy trình biên dịch, kiểm thử và đóng gói.
+When the Java plugin is applied, Gradle creates a standard set of source sets, configurations, and tasks. These tasks are wired together to form a compilation, testing, and packaging workflow.
 
-| Task | Vai trò |
+| Task | Role |
 |---|---|
-| `compileJava` | Biên dịch mã Java trong source set `main`. |
-| `processResources` | Sao chép và xử lý tài nguyên của source set `main`. |
-| `classes` | Gom các công việc cần để tạo output của mã chính, thường phụ thuộc `compileJava` và `processResources`. |
-| `compileTestJava` | Biên dịch mã Java của source set `test`. |
-| `processTestResources` | Xử lý tài nguyên kiểm thử. |
-| `testClasses` | Chuẩn bị output mã và tài nguyên của test. |
-| `test` | Chạy các test đã cấu hình. |
-| `jar` | Đóng gói output của mã chính thành JAR. |
-| `check` | Nhóm các tác vụ kiểm tra chất lượng, bao gồm `test` trong cấu hình Java plugin mặc định. |
-| `assemble` | Nhóm các tác vụ tạo artifact có thể phân phối, thường bao gồm `jar`. |
-| `build` | Task tổng hợp, kết nối nhóm kiểm tra (`check`) và tạo artifact (`assemble`). |
+| `compileJava` | Compiles Java code in the `main` source set. |
+| `processResources` | Copies and processes resources of the `main` source set. |
+| `classes` | Aggregates the work needed to produce main code outputs, typically depending on `compileJava` and `processResources`. |
+| `compileTestJava` | Compiles Java code of the `test` source set. |
+| `processTestResources` | Processes test resources. |
+| `testClasses` | Prepares test code and resource outputs. |
+| `test` | Runs configured tests. |
+| `jar` | Packages main code outputs into a JAR. |
+| `check` | Groups quality verification tasks, including `test` in the default Java plugin configuration. |
+| `assemble` | Groups tasks that produce distributable artifacts, typically including `jar`. |
+| `build` | Aggregate task connecting the verification group (`check`) and artifact creation (`assemble`). |
 
-Đồ thị rút gọn có thể hình dung như sau:
+A simplified graph can be visualized as follows:
 
 ```text
 build
@@ -218,102 +218,102 @@ build
             └── processResources
 ```
 
-Đây là quan hệ khái quát của Java plugin tiêu chuẩn, không phải danh sách đầy đủ mọi task trong một dự án. Plugin khác, source set bổ sung hoặc cấu hình riêng có thể thêm task và dependency. Một số task được dùng chung bởi nhiều nhánh nhưng chỉ cần thực hiện một lần trong cùng graph.
+These are the generalized relationships of the standard Java plugin, not an exhaustive list of every task in a project. Other plugins, additional source sets, or custom configurations can add tasks and dependencies. Some tasks are shared by multiple branches yet only need to execute once within the same graph.
 
-### 4.1. Task tổng hợp và task thực hiện công việc
+### 4.1. Aggregate Tasks and Tasks That Perform Work
 
-`build`, `check` và `assemble` thường được xem là task tổng hợp vì chúng kết nối các nhóm công việc. `compileJava`, `test` và `jar` thực hiện những công việc cụ thể hơn.
+`build`, `check`, and `assemble` are typically regarded as aggregate tasks because they connect groups of work. `compileJava`, `test`, and `jar` perform more specific work.
 
-Sự phân chia này cho phép người dùng chọn phạm vi cần chạy:
+This separation allows users to choose the scope to run:
 
 ```bash
-# Chỉ biên dịch mã chính
+# Compile main code only
 ./gradlew compileJava
 
-# Chạy kiểm thử
+# Run tests
 ./gradlew test
 
-# Tạo artifact
+# Create artifacts
 ./gradlew assemble
 
-# Chạy các kiểm tra được cấu hình
+# Run configured checks
 ./gradlew check
 
-# Thực hiện quy trình build tổng hợp
+# Execute the aggregate build process
 ./gradlew build
 ```
 
-Task tổng hợp không nhất thiết tự thực hiện mọi công việc. Nó có thể chủ yếu phụ thuộc vào các task con. Vì vậy, khi muốn biết `build` làm những gì trong một dự án cụ thể, hãy xem task graph và plugin đã áp dụng.
+An aggregate task does not necessarily perform all the work itself. It may primarily depend on subtasks. Therefore, when you want to know what `build` does in a specific project, inspect the task graph and applied plugins.
 
-### 4.2. `clean` không tự động là một phần của `build`
+### 4.2. `clean` Is Not Automatically Part of `build`
 
-Java plugin cung cấp task `clean` thông qua các plugin nền tảng liên quan. Task này xóa output build theo cấu hình. Khi gọi riêng:
+The Java plugin provides the `clean` task through related foundational plugins. This task deletes build outputs according to configuration. When invoked on its own:
 
 ```bash
 ./gradlew clean
 ```
 
-Gradle dọn kết quả build cũ. Gọi:
+Gradle clears old build results. Calling:
 
 ```bash
 ./gradlew build
 ```
 
-không có nghĩa là luôn chạy `clean` trước. Nếu cần yêu cầu dọn output rồi build lại trong cùng lần chạy, lệnh thường dùng là:
+does not mean `clean` always runs beforehand. If you need to request cleaning outputs and rebuilding in the same run, the commonly used command is:
 
 ```bash
 ./gradlew clean build
 ```
 
-Hãy quan sát task execution log hoặc dry run để xác nhận thứ tự và những task thực sự được lên lịch. Trong cấu hình tùy chỉnh, các ordering rule và dependency bổ sung có thể ảnh hưởng đến graph.
+Observe the task execution log or a dry run to confirm the order and which tasks are actually scheduled. In custom configurations, additional ordering rules and dependencies can affect the graph.
 
-## 5. Maven lifecycle: phase và plugin goal
+## 5. Maven Lifecycle: Phases and Plugin Goals
 
-Maven tổ chức quy trình build bằng các **lifecycle** có thứ tự phase xác định. Mỗi phase có thể được gắn một hoặc nhiều plugin goal. Khi gọi một phase, Maven chạy các phase đứng trước nó trong cùng lifecycle rồi thực thi các goal đã được gắn.
+Maven organizes the build process using **lifecycles** with a defined order of phases. Each phase can have one or more plugin goals bound to it. When invoking a phase, Maven runs the phases preceding it in the same lifecycle and then executes the bound goals.
 
-Maven có các lifecycle tích hợp phổ biến:
+Maven has common built-in lifecycles:
 
-- `default`: xử lý việc kiểm tra, biên dịch, kiểm thử, đóng gói, xác minh, cài đặt và triển khai artifact.
-- `clean`: dọn output từ build trước.
-- `site`: tạo site hoặc tài liệu dự án.
+- `default`: handles validating, compiling, testing, packaging, verifying, installing, and deploying artifacts.
+- `clean`: clears outputs from a previous build.
+- `site`: generates a project site or documentation.
 
-### 5.1. Các phase tiêu biểu của default lifecycle
+### 5.1. Representative Phases of the Default Lifecycle
 
-Một số phase thường gặp theo thứ tự:
+Commonly encountered phases in order:
 
-| Phase | Ý nghĩa khái quát |
+| Phase | General meaning |
 |---|---|
-| `validate` | Kiểm tra project có hợp lệ và đủ thông tin cần thiết. |
-| `initialize` | Khởi tạo trạng thái hoặc thuộc tính cần cho build. |
-| `generate-sources` | Sinh mã nguồn nếu project có cấu hình. |
-| `process-sources` | Xử lý mã nguồn trước khi biên dịch. |
-| `generate-resources` | Sinh tài nguyên. |
-| `process-resources` | Xử lý và sao chép tài nguyên chính. |
-| `compile` | Biên dịch mã nguồn chính. |
-| `process-classes` | Xử lý bytecode sau biên dịch nếu có cấu hình. |
-| `generate-test-sources` | Sinh mã kiểm thử nếu cần. |
-| `process-test-sources` | Xử lý mã nguồn kiểm thử. |
-| `generate-test-resources` | Sinh tài nguyên kiểm thử. |
-| `process-test-resources` | Xử lý tài nguyên kiểm thử. |
-| `test-compile` | Biên dịch mã kiểm thử. |
-| `process-test-classes` | Xử lý output của test sau biên dịch. |
-| `test` | Chạy unit test theo cấu hình. |
-| `prepare-package` | Chuẩn bị trước khi đóng gói. |
-| `package` | Đóng gói artifact, ví dụ JAR hoặc WAR. |
-| `pre-integration-test` | Chuẩn bị môi trường cho integration test. |
-| `integration-test` | Chạy integration test theo cấu hình. |
-| `post-integration-test` | Dọn hoặc hoàn tất môi trường integration test. |
-| `verify` | Chạy các kiểm tra xác minh artifact và kết quả build. |
-| `install` | Cài artifact vào local Maven repository. |
-| `deploy` | Đưa artifact lên remote repository theo cấu hình. |
+| `validate` | Checks that the project is valid and has all necessary information. |
+| `initialize` | Initializes state or properties needed for the build. |
+| `generate-sources` | Generates source code if configured by the project. |
+| `process-sources` | Processes source code prior to compilation. |
+| `generate-resources` | Generates resources. |
+| `process-resources` | Processes and copies main resources. |
+| `compile` | Compiles main source code. |
+| `process-classes` | Processes bytecode after compilation if configured. |
+| `generate-test-sources` | Generates test code if needed. |
+| `process-test-sources` | Processes test source code. |
+| `generate-test-resources` | Generates test resources. |
+| `process-test-resources` | Processes test resources. |
+| `test-compile` | Compiles test code. |
+| `process-test-classes` | Processes test outputs after compilation. |
+| `test` | Runs unit tests according to configuration. |
+| `prepare-package` | Prepares before packaging. |
+| `package` | Packages the artifact, such as a JAR or WAR. |
+| `pre-integration-test` | Prepares the environment for integration tests. |
+| `integration-test` | Runs integration tests according to configuration. |
+| `post-integration-test` | Cleans up or tears down the integration test environment. |
+| `verify` | Runs verification checks on the artifact and build results. |
+| `install` | Installs the artifact into the local Maven repository. |
+| `deploy` | Uploads the artifact to a remote repository according to configuration. |
 
-Danh sách trên tập trung vào các phase quan trọng trong default lifecycle. Maven còn có các phase khác xen giữa những phase này. Một phase không nhất thiết có sẵn một hành động cụ thể nếu không có plugin goal được gắn vào nó.
+The list above focuses on the key phases in the default lifecycle. Maven also has other phases interspersed between these. A phase does not necessarily have a concrete action by default if no plugin goal is bound to it.
 
-### 5.2. Phase khác goal như thế nào?
+### 5.2. How Does a Phase Differ from a Goal?
 
-**Phase** là một điểm trong lifecycle, ví dụ `compile` hoặc `package`. **Goal** là một thao tác do plugin cung cấp, ví dụ `compiler:compile` hoặc `surefire:test`.
+A **phase** is a stage in a lifecycle, such as `compile` or `package`. A **goal** is an operation provided by a plugin, such as `compiler:compile` or `surefire:test`.
 
-Có thể hình dung:
+This can be visualized as:
 
 ```text
 Maven lifecycle phase
@@ -323,62 +323,62 @@ Maven lifecycle phase
        +--> plugin goal C
 ```
 
-Project packaging type và cấu hình plugin quyết định goal nào được gắn với phase nào. Ví dụ, với packaging `jar`, Maven có các binding mặc định để biên dịch mã, chạy test và đóng gói. Project có thể bổ sung hoặc thay đổi binding trong `pom.xml`.
+The project packaging type and plugin configuration determine which goals are bound to which phases. For example, with `jar` packaging, Maven has default bindings for compiling code, running tests, and packaging. A project can add or alter bindings in `pom.xml`.
 
-Khi gọi trực tiếp một goal như `mvn compiler:compile`, bạn đang yêu cầu goal đó chạy. Khi gọi phase như `mvn compile`, Maven đi theo lifecycle đến phase `compile` và thực hiện những goal được gắn với các phase đã đi qua.
+When invoking a goal directly such as `mvn compiler:compile`, you are requesting that specific goal to run. When invoking a phase such as `mvn compile`, Maven progresses along the lifecycle up to the `compile` phase and executes the goals bound to the traversed phases.
 
-### 5.3. Lệnh Maven và phạm vi công việc
+### 5.3. Maven Commands and Work Scope
 
 ```bash
-# Dọn output cũ
+# Clear old outputs
 ./mvnw clean
 
-# Chạy các phase đến compile
+# Run phases up to compile
 ./mvnw compile
 
-# Chạy các phase đến test
+# Run phases up to test
 ./mvnw test
 
-# Đóng gói artifact sau các phase trước đó
+# Package the artifact after preceding phases
 ./mvnw package
 
-# Chạy quy trình đến bước xác minh
+# Run the process up to the verification step
 ./mvnw verify
 
-# Cài artifact vào local repository
+# Install the artifact into the local repository
 ./mvnw install
 ```
 
-Khi gọi `verify`, Maven thực hiện các phase trước đó của default lifecycle, bao gồm validate, compile, test và package, rồi đến verify. Tương tự, `install` đi qua các phase trước đó trước khi cài artifact vào local repository.
+When invoking `verify`, Maven executes the preceding phases of the default lifecycle, including validate, compile, test, and package, followed by verify. Similarly, `install` traverses the preceding phases before installing the artifact into the local repository.
 
-`clean` thuộc clean lifecycle riêng. Lệnh thường dùng:
+`clean` belongs to a separate clean lifecycle. The commonly used command:
 
 ```bash
 ./mvnw clean verify
 ```
 
-đề nghị Maven chạy clean lifecycle và sau đó chạy default lifecycle đến verify. Đây là cách phổ biến để xác minh một build từ output sạch.
+instructs Maven to run the clean lifecycle and then run the default lifecycle up to verify. This is a common way to verify a build from clean outputs.
 
-## 6. Gradle task và Maven phase không phải cùng một mô hình
+## 6. Gradle Tasks and Maven Phases Are Not the Same Model
 
-Gradle và Maven đều có thể tạo quy trình từ biên dịch đến đóng gói, nhưng mô hình điều phối khác nhau.
+Both Gradle and Maven can create a workflow from compilation to packaging, but their orchestration models differ.
 
-| Khía cạnh | Gradle | Maven |
+| Aspect | Gradle | Maven |
 |---|---|---|
-| Đơn vị điều phối | Task | Lifecycle phase và plugin goal |
-| Quan hệ thực thi | Task dependency và ordering rule tạo task graph | Phase có thứ tự; plugin goal được gắn vào phase |
-| Chọn phạm vi | Yêu cầu một hoặc nhiều task, ví dụ `test`, `build` | Yêu cầu một phase, ví dụ `test`, `package`, `verify` |
-| Công việc mở rộng | Plugin đăng ký task, configuration và convention | Plugin cung cấp goal và lifecycle binding |
-| Cấu hình thường gặp | `build.gradle` / `build.gradle.kts`, `settings.gradle` | `pom.xml` |
-| Dọn output | Task `clean` | Clean lifecycle, thường gọi `mvn clean` |
+| Orchestration unit | Task | Lifecycle phase and plugin goal |
+| Execution relationship | Task dependencies and ordering rules form a task graph | Phases are ordered; plugin goals are bound to phases |
+| Scope selection | Request one or more tasks, e.g., `test`, `build` | Request a phase, e.g., `test`, `package`, `verify` |
+| Extending work | Plugins register tasks, configurations, and conventions | Plugins provide goals and lifecycle bindings |
+| Common configuration | `build.gradle` / `build.gradle.kts`, `settings.gradle` | `pom.xml` |
+| Output cleanup | `clean` task | Clean lifecycle, typically invoked with `mvn clean` |
 
-Không nên ánh xạ máy móc `gradle build` thành `mvn package` hoặc coi `gradle test` và `mvn test` có toàn bộ hành vi giống hệt nhau. Plugin, task graph, phase binding và cấu hình project có thể khiến phạm vi thực tế khác nhau.
+One should not mechanically map `gradle build` to `mvn package` or assume `gradle test` and `mvn test` have completely identical behavior. Plugins, task graphs, phase bindings, and project configuration can cause the actual scope to differ.
 
-## 7. Build nhiều project và phạm vi task
+## 7. Multi-Project Builds and Task Scope
 
-Trong Gradle multi-project build, mỗi project có thể có task riêng. Task path đầy đủ xác định project và task, ví dụ `:app:build` hoặc `:domain:test`.
+In a Gradle multi-project build, each project can have its own tasks. A full task path identifies both the project and the task, such as `:app:build` or `:domain:test`.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 shop/
@@ -391,33 +391,33 @@ shop/
     └── build.gradle
 ```
 
-Một số lệnh minh họa:
+Some illustrative commands:
 
 ```bash
-# Xem task trong project app
+# View tasks in the app project
 ./gradlew :app:tasks
 
-# Chạy test của riêng app
+# Run tests only for app
 ./gradlew :app:test
 
-# Build riêng project domain
+# Build only the domain project
 ./gradlew :domain:build
 
-# Chạy task có tên test theo task selector trong build
+# Run tasks named test by task selector across the build
 ./gradlew test
 ```
 
-Task selector không có project path có thể chọn task cùng tên trong nhiều project tùy cấu trúc build và task tồn tại ở đâu. Khi cần phạm vi chính xác, hãy dùng task path đầy đủ.
+A task selector without a project path can select tasks with the same name across multiple projects depending on the build structure and where those tasks exist. When an exact scope is needed, use the full task path.
 
-Dependency giữa project cũng ảnh hưởng task graph. Nếu `:app` phụ thuộc `:domain`, task biên dịch hoặc đóng gói của app có thể cần output từ domain. Gradle sử dụng dependency project để đưa các task cần thiết của project được phụ thuộc vào graph.
+Inter-project dependencies also affect the task graph. If `:app` depends on `:domain`, compilation or packaging tasks of app may need outputs from domain. Gradle uses project dependencies to pull the required tasks of the depended-on project into the graph.
 
-Với Maven multi-module build, root `pom.xml` có thể khai báo `<modules>`. Maven reactor xác định các module và sắp xếp thứ tự build dựa trên quan hệ giữa chúng cùng các quy tắc reactor. Khi gọi một phase từ root, Maven thường áp dụng phase đó cho các module được chọn trong reactor.
+In a Maven multi-module build, the root `pom.xml` can declare `<modules>`. The Maven reactor identifies the modules and orders the build based on relationships between them along with reactor rules. When invoking a phase from the root, Maven generally applies that phase to the selected modules in the reactor.
 
-## 8. Task graph không đồng nghĩa với một chuỗi lệnh tuyến tính
+## 8. A Task Graph Is Not Synonymous with a Linear Command Sequence
 
-Một quy trình có thể được trình bày bằng danh sách bước để dễ hiểu, nhưng task graph có thể có nhánh song song và task dùng chung.
+A workflow can be presented as a list of steps for clarity, but a task graph can have parallel branches and shared tasks.
 
-Ví dụ:
+For example:
 
 ```mermaid
 flowchart TD
@@ -433,193 +433,193 @@ flowchart TD
     CL --> PR["processResources"]
 ```
 
-Các nhánh `check` và `assemble` có thể thực hiện một số công việc độc lập. Tuy nhiên, `test` cần test classes và `jar` cần classes. Nếu có dependency chung, Gradle chỉ đưa một task vào graph một lần cho cùng build invocation.
+The `check` and `assemble` branches can perform certain independent pieces of work. However, `test` needs test classes and `jar` needs classes. If there is a shared dependency, Gradle includes a task in the graph only once per build invocation.
 
-Điều này có ba hệ quả:
+This has three consequences:
 
-1. Không nên suy luận thứ tự thực thi chỉ từ cách các task được viết trong build script.
-2. Một task có thể không chạy nếu output vẫn hợp lệ và Gradle xác định task up-to-date hoặc có thể dùng cache.
-3. Thêm dependency không cần thiết có thể tuần tự hóa các công việc vốn có thể chạy song song; thiếu dependency có thể khiến task chạy khi đầu vào chưa sẵn sàng.
+1. One should not infer execution order solely from how tasks are written in a build script.
+2. A task may not run if its outputs remain valid and Gradle determines the task is up-to-date or can use the cache.
+3. Adding unnecessary dependencies can serialize work that could otherwise run in parallel; missing dependencies can cause a task to run before its inputs are ready.
 
-Khi thiết kế task tùy chỉnh, hãy khai báo quan hệ dữ liệu thật sự. Nếu task B đọc output của task A, hãy mô hình hóa output đó như input của B hoặc khai báo dependency phù hợp để Gradle hiểu thứ tự và tính hợp lệ của kết quả.
+When designing custom tasks, declare actual data relationships. If task B reads the output of task A, model that output as an input of B or declare an appropriate dependency so Gradle understands both ordering and result validity.
 
-## 9. Incremental build, cache và trạng thái task
+## 9. Incremental Builds, Caching, and Task Statuses
 
-Một lý do build tool quản lý task graph là để tránh lặp lại công việc không cần thiết. Gradle có thể kiểm tra input/output của task để quyết định có cần thực thi lại hay không.
+One reason build tools manage a task graph is to avoid repeating unnecessary work. Gradle can inspect a task's inputs and outputs to decide whether re-execution is needed.
 
-Các trạng thái thường thấy trong log Gradle gồm:
+Common statuses seen in Gradle logs include:
 
-| Trạng thái | Ý nghĩa khái quát |
+| Status | General meaning |
 |---|---|
-| `SUCCESS` | Task đã chạy và hoàn thành thành công. |
-| `UP-TO-DATE` | Input không thay đổi theo mô hình Gradle theo dõi và output vẫn hợp lệ, nên task không cần chạy lại. |
-| `FROM-CACHE` | Gradle lấy output phù hợp từ build cache. |
-| `NO-SOURCE` | Task không có source phù hợp để xử lý. |
-| `SKIPPED` | Task bị bỏ qua theo điều kiện hoặc cấu hình. |
-| `FAILED` | Task thực thi và thất bại. |
+| `SUCCESS` | The task ran and completed successfully. |
+| `UP-TO-DATE` | Inputs have not changed under Gradle's tracking model and outputs remain valid, so the task does not need to re-run. |
+| `FROM-CACHE` | Gradle retrieved matching outputs from the build cache. |
+| `NO-SOURCE` | The task has no matching sources to process. |
+| `SKIPPED` | The task was skipped based on conditions or configuration. |
+| `FAILED` | The task executed and failed. |
 
-Trạng thái thực tế hiển thị tùy task và phiên bản Gradle. Không phải mọi task đều có thể incremental hoặc cache. Task tùy chỉnh cần khai báo đầy đủ input/output và tránh side effect không phù hợp mới có thể tham gia cơ chế này một cách an toàn.
+The actual displayed status depends on the task and Gradle version. Not every task can be incremental or cacheable. Custom tasks must declare complete inputs/outputs and avoid inappropriate side effects to participate safely in this mechanism.
 
-Ví dụ, task `compileJava` có thể cần chạy lại khi mã nguồn, compile classpath hoặc compiler options thay đổi. Nếu chỉ một tệp resource thay đổi, compiler có thể không cần chạy lại; task xử lý resource có thể là task cần cập nhật.
+For example, the `compileJava` task may need to re-run when source code, compile classpath, or compiler options change. If only a resource file changes, the compiler may not need to re-run; the resource processing task may be the one that needs updating.
 
-Nếu task luôn chạy dù input không đổi, hãy kiểm tra input/output declarations và các tùy chọn khiến task luôn out-of-date. Nếu task không chạy dù bạn mong đợi, kiểm tra xem Gradle có đánh dấu `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE` hoặc `SKIPPED` hay không.
+If a task always runs even when inputs do not change, check input/output declarations and options that keep the task out-of-date. If a task does not run even when expected, check whether Gradle marked it `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE`, or `SKIPPED`.
 
-## 10. Cách quan sát vòng đời và task graph
+## 10. How to Observe the Lifecycle and Task Graph
 
-Thay vì đoán một lệnh thực hiện những gì, hãy yêu cầu build tool hiển thị thông tin.
+Instead of guessing what a command does, ask the build tool to display the information.
 
-### 10.1. Với Gradle
+### 10.1. With Gradle
 
 ```bash
-# Liệt kê project trong build
+# List projects in the build
 ./gradlew projects
 
-# Liệt kê task phổ biến
+# List common tasks
 ./gradlew tasks
 
-# Liệt kê cả task nâng cao
+# List all tasks including advanced ones
 ./gradlew tasks --all
 
-# Xem trợ giúp của một task cụ thể
+# View help for a specific task
 ./gradlew help --task test
 
-# Hiển thị những task sẽ được thực hiện mà không thực thi chúng
+# Display tasks that would be executed without running them
 ./gradlew build --dry-run
 
-# Chạy với log chi tiết hơn
+# Run with more detailed logs
 ./gradlew build --info
 ```
 
-`--dry-run` hữu ích khi muốn quan sát task graph và các task được lên lịch mà không chạy actions của chúng. Với build nhiều project, hãy dùng task path như `:app:build` để giới hạn phạm vi.
+`--dry-run` is useful when you want to observe the task graph and scheduled tasks without running their actions. In a multi-project build, use a task path such as `:app:build` to narrow the scope.
 
-### 10.2. Với Maven
+### 10.2. With Maven
 
 ```bash
-# Xem phiên bản Maven và Java đang chạy Maven
+# View Maven version and the Java version running Maven
 ./mvnw --version
 
-# Hiển thị cấu hình POM hiệu lực sau kế thừa
+# Display the effective POM configuration after inheritance
 ./mvnw help:effective-pom
 
-# Mô tả một plugin goal
+# Describe a plugin goal
 ./mvnw help:describe -Dplugin=org.apache.maven.plugins:maven-compiler-plugin
 
-# Chạy quy trình đến phase verify
+# Run the workflow up to the verify phase
 ./mvnw verify
 ```
 
-POM hiệu lực giúp xác định plugin, version và cấu hình được kế thừa từ parent. Log Maven cho biết phase và goal được thực thi. Nếu cần hiểu một goal cụ thể, dùng help plugin để xem tham số và mô tả goal.
+The effective POM helps identify plugins, versions, and configurations inherited from parents. Maven logs show which phases and goals were executed. If you need to understand a specific goal, use the help plugin to inspect its parameters and goal description.
 
-## 11. Chẩn đoán lỗi theo giai đoạn và task
+## 11. Diagnosing Errors by Stage and Task
 
-Xác định task hoặc phase thất bại là bước đầu để khoanh vùng nguyên nhân.
+Identifying the failing task or phase is the first step in isolating the root cause.
 
-| Triệu chứng | Giai đoạn hoặc task nên xem | Nội dung cần kiểm tra |
+| Symptom | Stage or task to inspect | What to check |
 |---|---|---|
-| Không nhận diện đúng project con | Gradle initialization hoặc Maven reactor | `settings.gradle`, `<modules>`, đường dẫn project và cấu trúc repository. |
-| Build script lỗi hoặc plugin không được tìm thấy | Gradle configuration hoặc Maven plugin resolution | Phiên bản plugin, repository, cú pháp và tương thích công cụ. |
-| Không tải được thư viện | Dependency resolution | Repository, tọa độ, phiên bản, proxy, quyền truy cập và cache. |
-| Lỗi biên dịch | `compileJava` hoặc Maven `compile` | Mã nguồn, compile classpath, JDK/toolchain và compiler options. |
-| Thiếu resource khi chạy | `processResources` hoặc Maven `process-resources` | Resource root, đường dẫn trong classpath và cấu hình đóng gói. |
-| Test không được chạy | Gradle `test` hoặc Maven `test` | Test source set, test engine/provider, filter và cấu hình plugin. |
-| Artifact không được tạo | Gradle `jar`/`assemble` hoặc Maven `package` | Output của compile/resource, packaging và cấu hình archive. |
-| Kiểm tra sau đóng gói thất bại | Gradle `check` hoặc Maven `verify` | Test bổ sung, kiểm tra chất lượng, kiểm tra artifact và integration test. |
+| Subprojects not recognized properly | Gradle initialization or Maven reactor | `settings.gradle`, `<modules>`, project paths, and repository layout. |
+| Build script error or plugin not found | Gradle configuration or Maven plugin resolution | Plugin versions, repositories, syntax, and tool compatibility. |
+| Unable to download libraries | Dependency resolution | Repositories, coordinates, versions, proxy, access permissions, and cache. |
+| Compilation error | `compileJava` or Maven `compile` | Source code, compile classpath, JDK/toolchain, and compiler options. |
+| Missing resources at runtime | `processResources` or Maven `process-resources` | Resource roots, paths on the classpath, and packaging configuration. |
+| Tests not executed | Gradle `test` or Maven `test` | Test source set, test engine/provider, filters, and plugin configuration. |
+| Artifact not created | Gradle `jar`/`assemble` or Maven `package` | Compile/resource outputs, packaging, and archive configuration. |
+| Post-packaging checks fail | Gradle `check` or Maven `verify` | Additional tests, quality checks, artifact inspection, and integration tests. |
 
-Một số nguyên tắc khi điều tra:
+Some principles when investigating:
 
-1. Tìm task hoặc phase đầu tiên thất bại; các lỗi sau đó có thể chỉ là hệ quả.
-2. Đọc nguyên nhân gốc trong log, không chỉ dòng tổng kết `BUILD FAILED` hoặc `BUILD FAILURE`.
-3. Xác định task đang dùng input nào: source, resource, classpath, toolchain hay cấu hình.
-4. So sánh lệnh wrapper, JDK, dependency và plugin giữa máy local với CI.
-5. Chạy phạm vi nhỏ nhất có thể để tái hiện lỗi, sau đó chạy lại quy trình tổng thể khi đã sửa.
+1. Find the first failing task or phase; subsequent errors may merely be downstream consequences.
+2. Read the root cause in the log, not just the `BUILD FAILED` or `BUILD FAILURE` summary line.
+3. Identify which inputs the task is using: sources, resources, classpath, toolchain, or configuration.
+4. Compare wrapper commands, JDKs, dependencies, and plugins between the local machine and CI.
+5. Run the smallest scope possible to reproduce the error, then re-run the full workflow once fixed.
 
-## 12. Ví dụ xuyên suốt: theo dõi một lần build Java
+## 12. End-to-End Example: Tracing a Java Build
 
-Giả sử project dùng Gradle Java plugin và có một lớp `OrderService` cùng test `OrderServiceTest`.
+Suppose a project uses the Gradle Java plugin and has a class `OrderService` along with a test `OrderServiceTest`.
 
-Khi chạy:
+When running:
 
 ```bash
 ./gradlew test
 ```
 
-Gradle khởi tạo build, xác định project, cấu hình Java plugin và các task. Task graph đưa `test` cùng những dependency cần thiết vào lần chạy. `test` phụ thuộc vào test classes; để có test classes, Gradle cần biên dịch test và xử lý test resources. Test compile classpath bao gồm output mã chính và dependency phục vụ test. Sau đó, Gradle chạy test framework và thu thập kết quả.
+Gradle initializes the build, identifies the project, and configures the Java plugin and tasks. The task graph pulls `test` along with its required dependencies into the run. `test` depends on test classes; to produce test classes, Gradle needs to compile tests and process test resources. The test compile classpath includes main code outputs and test dependencies. Afterward, Gradle runs the test framework and collects results.
 
-Khi chạy:
+When running:
 
 ```bash
 ./gradlew build
 ```
 
-Gradle yêu cầu task tổng hợp `build`. Với Java plugin tiêu chuẩn, `build` kết nối `check` và `assemble`. Nhánh `check` kéo theo test và các kiểm tra đã được cấu hình; nhánh `assemble` tạo artifact như JAR. Các task compile và resource có thể được dùng chung giữa test và jar.
+Gradle requests the aggregate `build` task. With the standard Java plugin, `build` connects `check` and `assemble`. The `check` branch pulls in tests and configured checks; the `assemble` branch creates artifacts such as a JAR. Compilation and resource tasks can be shared between test and jar.
 
-Nếu muốn kiểm tra từ output sạch:
+If you want to verify from clean outputs:
 
 ```bash
 ./gradlew clean build
 ```
 
-Task `clean` xóa output cũ, còn `build` yêu cầu các công việc kiểm tra và đóng gói. Khi đọc log, hãy xác nhận task nào đã chạy, task nào up-to-date hoặc lấy từ cache, và task nào thất bại.
+The `clean` task removes old outputs, while `build` requests verification and packaging work. When reading the log, confirm which tasks ran, which were up-to-date or retrieved from cache, and which failed.
 
-Trong Maven, một lệnh tương đương ở mức mục tiêu quy trình thường là:
+In Maven, an equivalent command at the process-goal level is typically:
 
 ```bash
 ./mvnw clean verify
 ```
 
-Maven chạy clean lifecycle rồi default lifecycle đến phase `verify`. Các plugin goal được gắn vào phase sẽ thực hiện việc xử lý resource, biên dịch, test, đóng gói và xác minh theo cấu hình POM.
+Maven runs the clean lifecycle and then the default lifecycle up to the `verify` phase. Plugin goals bound to phases perform resource processing, compilation, testing, packaging, and verification according to the POM configuration.
 
-## 13. Một số hiểu nhầm thường gặp
+## 13. Common Misconceptions
 
-### “Build là một lệnh duy nhất nên chỉ có một bước”
+### "A build is a single command, so there is only one step"
 
-Một lệnh có thể yêu cầu hàng chục task hoặc plugin goal. Lệnh là yêu cầu đầu vào; công cụ build phân tích cấu hình và xác định các công việc cần thực hiện.
+A single command can request dozens of tasks or plugin goals. The command is the input request; the build tool analyzes configuration and determines the work to perform.
 
-### “Task được viết trước trong build script sẽ luôn chạy trước”
+### "Tasks written earlier in a build script always run first"
 
-Vị trí khai báo không tự quyết định thứ tự. Gradle sử dụng dependency và ordering rules. Nếu task cần output từ task khác, phải khai báo quan hệ dữ liệu phù hợp.
+Declaration position does not dictate order by itself. Gradle uses dependencies and ordering rules. If a task needs output from another task, an appropriate data relationship must be declared.
 
-### “`mustRunAfter` giống `dependsOn`”
+### "`mustRunAfter` is the same as `dependsOn`"
 
-`mustRunAfter` chỉ điều chỉnh thứ tự nếu cả hai task đã được lên lịch. `dependsOn` đưa task phụ thuộc vào graph và yêu cầu nó hoàn thành trước.
+`mustRunAfter` only adjusts order if both tasks are already scheduled. `dependsOn` pulls the dependency task into the graph and requires it to complete first.
 
-### “`build` luôn chạy `clean` trước”
+### "`build` always runs `clean` beforehand"
 
-`clean` là task riêng. `build` không tự động xóa output cũ. Nếu muốn yêu cầu cả hai trong cùng invocation, hãy gọi rõ `clean build`.
+`clean` is a separate task. `build` does not automatically delete old outputs. If you want to request both in the same invocation, explicitly invoke `clean build`.
 
-### “Maven phase là tên khác của Gradle task”
+### "A Maven phase is just another name for a Gradle task"
 
-Gradle điều phối task bằng task graph. Maven đi theo lifecycle phase và gọi plugin goal đã được gắn vào phase. Hai công cụ có thể tạo ra quy trình tương tự nhưng không dùng cùng mô hình.
+Gradle orchestrates tasks using a task graph. Maven walks through lifecycle phases and invokes plugin goals bound to those phases. Both tools can create similar workflows, yet they do not use the same model.
 
-### “Gọi `verify` chỉ chạy một bước verify”
+### "Invoking `verify` only runs a single verify step"
 
-Trong Maven, gọi phase `verify` sẽ đi qua các phase đứng trước trong default lifecycle và chạy các goal được gắn với chúng. Vì vậy, nó thường bao gồm biên dịch, test và package trước khi đến verify.
+In Maven, invoking the `verify` phase traverses the preceding phases in the default lifecycle and runs the goals bound to them. Thus, it typically includes compilation, testing, and packaging before reaching verify.
 
-## 14. Thực hành: quan sát quan hệ giữa task
+## 14. Practice: Observing Relationships Between Tasks
 
-Trong một project Java dùng Gradle Wrapper, hãy thử:
+In a Java project using the Gradle Wrapper, try:
 
-1. Chạy `./gradlew tasks` để tìm các task tiêu chuẩn.
-2. Chạy `./gradlew help --task build` để xem mô tả task tổng hợp.
-3. Chạy `./gradlew build --dry-run` để quan sát các task được lên lịch.
-4. Chạy `./gradlew test` và nhận diện task biên dịch test, xử lý resource và chạy test.
-5. Chạy `./gradlew assemble` để xem nhóm task tạo artifact.
-6. Chạy `./gradlew clean build` và so sánh với lần build trước.
-7. Nếu project có nhiều module, chạy `./gradlew :ten-module:build` để xem phạm vi task path.
+1. Run `./gradlew tasks` to find standard tasks.
+2. Run `./gradlew help --task build` to see the aggregate task description.
+3. Run `./gradlew build --dry-run` to observe the scheduled tasks.
+4. Run `./gradlew test` and identify the test compilation, resource processing, and test execution tasks.
+5. Run `./gradlew assemble` to see the group of tasks that produce artifacts.
+6. Run `./gradlew clean build` and compare it with the previous build.
+7. If the project has multiple modules, run `./gradlew :module-name:build` to see task path scoping.
 
-Nếu dùng Maven, hãy chạy `./mvnw help:effective-pom`, `./mvnw test`, `./mvnw package` và `./mvnw verify`. Quan sát log để phân biệt phase lifecycle với plugin goal được thực thi.
+If using Maven, run `./mvnw help:effective-pom`, `./mvnw test`, `./mvnw package`, and `./mvnw verify`. Observe the logs to distinguish lifecycle phases from executed plugin goals.
 
-Sau khi thực hành, hãy tự giải thích:
+After practicing, explain to yourself:
 
-- Gradle làm gì trong initialization, configuration và execution?
-- Vì sao `build` có thể kéo theo `check` và `assemble`?
-- Khác biệt giữa `dependsOn` và `mustRunAfter` là gì?
-- Khi nào một task có thể được đánh dấu `UP-TO-DATE` hoặc `FROM-CACHE`?
-- Maven phase và plugin goal liên hệ với nhau ra sao?
-- Vì sao cùng một tên gọi như `test` không bảo đảm hai dự án Gradle và Maven có cấu hình thực thi hoàn toàn giống nhau?
+- What does Gradle do during initialization, configuration, and execution?
+- Why can `build` pull in `check` and `assemble`?
+- What is the difference between `dependsOn` and `mustRunAfter`?
+- When can a task be marked `UP-TO-DATE` or `FROM-CACHE`?
+- How do Maven phases and plugin goals relate to one another?
+- Why does sharing a name like `test` not guarantee that two Gradle and Maven projects have completely identical execution configurations?
 
-## 15. Kết luận
+## 15. Conclusion
 
-Vòng đời build mô tả cách một dự án đi từ mã nguồn và cấu hình đến kết quả đã biên dịch, kiểm thử và đóng gói. Gradle xử lý một build invocation qua initialization, configuration và execution, sau đó thực thi task graph dựa trên dependency và ordering rules. Java plugin cung cấp các task như `compileJava`, `test`, `jar`, `check`, `assemble` và `build` để kết nối công việc cụ thể thành quy trình.
+The build lifecycle describes how a project progresses from source code and configuration to compiled, tested, and packaged results. Gradle processes a build invocation through initialization, configuration, and execution, then runs a task graph based on dependencies and ordering rules. The Java plugin provides tasks such as `compileJava`, `test`, `jar`, `check`, `assemble`, and `build` to wire concrete work into a pipeline.
 
-Maven sử dụng lifecycle phase có thứ tự và gắn plugin goal vào các phase đó. Gọi một phase như `verify` sẽ chạy các phase trước nó trong default lifecycle. Hiểu cách mỗi công cụ tổ chức công việc giúp bạn chọn đúng lệnh, đọc task graph hoặc log phase chính xác, xác định nơi phát sinh lỗi và cấu hình quy trình build phù hợp với dự án.
+Maven uses ordered lifecycle phases and binds plugin goals to those phases. Invoking a phase such as `verify` runs the phases preceding it in the default lifecycle. Understanding how each tool organizes work helps you choose the right commands, read task graphs or phase logs accurately, pinpoint where errors occur, and configure a build process suited to the project.

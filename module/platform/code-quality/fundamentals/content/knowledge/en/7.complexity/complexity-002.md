@@ -1,22 +1,22 @@
-# Số nhánh, đường đi và trạng thái cần suy nghĩ
+# Branches, Paths, and States to Reason About
 
-Một phương thức có thể chỉ dài 20 dòng nhưng vẫn khó sửa vì người đọc phải theo dõi nhiều điều kiện, nhiều cách thực thi và nhiều trạng thái có thể xảy ra. Ngược lại, một đoạn mã dài hơn nhưng diễn đạt các bước tuần tự, rõ ràng có thể dễ hiểu hơn. Vì vậy, **độ phức tạp của mã không thể được kết luận chỉ từ số dòng**.
+A method may be only 20 lines long and still be hard to modify because the reader must track many conditions, many execution paths, and many possible states. Conversely, a longer piece of code that expresses sequential, clear steps can be easier to understand. Therefore, **code complexity cannot be concluded from line count alone**.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu những thuộc tính quyết định mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Ở chương **Độ phức tạp**, bài này tập trung vào ba câu hỏi: **mã có bao nhiêu nhánh quyết định, có những đường thực thi nào và người bảo trì phải ghi nhớ bao nhiêu trạng thái khi suy luận về hành vi?**
+In the **CODE_QUALITY_FUNDAMENTALS** module, we study the attributes that determine whether source code is **reliable, understandable, and modifiable**. Within the **Complexity** chapter, this lesson focuses on three questions: **how many decision branches does the code have, what execution paths exist, and how many states must a maintainer keep in mind when reasoning about behavior?**
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **nhánh (branch)**, **đường thực thi (execution path)** và **trạng thái (state)**.
-- Giải thích vì sao số tổ hợp điều kiện có thể tăng nhanh hơn số câu lệnh `if`.
-- Hiểu ý nghĩa và giới hạn của **độ phức tạp chu trình (cyclomatic complexity)**, **độ phức tạp nhận thức (cognitive complexity)** và **branch coverage**.
-- Nhận diện những trạng thái không hợp lệ do sử dụng nhiều cờ Boolean độc lập.
-- Thiết kế kiểm thử và cải tổ mã nhằm giảm lượng thông tin người đọc phải giữ trong đầu, trong khi bảo toàn quy tắc nghiệp vụ.
+- Distinguish between **branch**, **execution path**, and **state**.
+- Explain why the number of condition combinations can grow faster than the number of `if` statements.
+- Understand the meaning and limits of **cyclomatic complexity**, **cognitive complexity**, and **branch coverage**.
+- Identify invalid states caused by using multiple independent Boolean flags.
+- Design tests and reorganize code to reduce how much information the reader must hold in mind while preserving business rules.
 
-## 1. Ba khái niệm dễ bị nhầm
+## 1. Three Easily Confused Concepts
 
-Xem ví dụ Java:
+Consider this Java example:
 
 ~~~java
 int fee = 30_000;
@@ -32,78 +32,78 @@ if (express) {
 return fee;
 ~~~
 
-Ba câu lệnh `if` tạo ra ba điểm ra quyết định trong luồng điều khiển. Tuy nhiên, để hiểu hành vi, ta còn phải xét những tổ hợp đúng/sai của `vip`, `hasVoucher` và `express`.
+Three `if` statements create three decision points in control flow. However, to understand behavior, we must also consider the true/false combinations of `vip`, `hasVoucher`, and `express`.
 
-| Khái niệm | Ý nghĩa | Trong ví dụ |
+| Concept | Meaning | In the example |
 | --- | --- | --- |
-| **Nhánh** | Hướng thực thi tại một quyết định điều khiển | Một `if` có hướng điều kiện đúng và sai |
-| **Đường thực thi** | Chuỗi các hướng mà chương trình đi qua trong một lần chạy | Điều kiện VIP đúng, voucher sai, giao nhanh đúng |
-| **Trạng thái** | Những dữ liệu và điều kiện đang có thể ảnh hưởng đến hành vi | Ba cờ được truyền vào cùng giá trị hiện tại của `fee` |
+| **Branch** | Direction of execution at a control decision | An `if` has a true direction and a false direction |
+| **Execution path** | Sequence of directions the program takes in a single run | VIP condition true, voucher false, express true |
+| **State** | Data and conditions currently able to influence behavior | Three passed-in flags plus the current value of `fee` |
 
-**Nhánh là lựa chọn cục bộ; đường thực thi là chuỗi lựa chọn; trạng thái là thông tin cần có để quyết định hành vi.** Chúng liên quan với nhau nhưng không phải một đại lượng.
+**A branch is a local choice; an execution path is a sequence of choices; state is the information required to decide behavior.** They are related, not the same quantity.
 
-Mã có ít nhánh vẫn có thể phải xử lý nhiều trạng thái. Chẳng hạn, một phương thức chỉ gọi `order.advance(event)` nhưng đằng sau nó là toàn bộ các trạng thái và chuyển đổi của đơn hàng.
+Code with few branches can still handle many states. For example, a method might just call `order.advance(event)`, yet behind it lies the entire set of order states and transitions.
 
-## 2. Vì sao ít câu lệnh điều kiện vẫn có nhiều tổ hợp?
+## 2. Why Few Conditional Statements Still Yield Many Combinations
 
-Giả sử **ba điều kiện độc lập** và mỗi điều kiện có hai khả năng: đúng hoặc sai. Số tổ hợp đầu vào là:
+Assume **three independent conditions**, each with two possibilities: true or false. The number of input combinations is:
 
 \[
 2^3 = 8.
 \]
 
-Đây là bảng cho quy tắc phí giao hàng **giả định** ở ví dụ trên: phí cơ bản 30.000 VND; khách VIP được giảm 10.000 VND; voucher giảm thêm 5.000 VND; giao nhanh cộng 20.000 VND. Giả sử cả ba ưu đãi/lựa chọn có thể kết hợp và không có điều kiện khác.
+Here is the table for the **hypothetical** shipping fee rule in the example above: base fee 30,000 VND; VIP customers get 10,000 VND off; a voucher takes off another 5,000 VND; express adds 20,000 VND. Assume all three discounts/options can be combined and there are no other conditions.
 
-| VIP | Voucher | Giao nhanh | Phí (VND) |
+| VIP | Voucher | Express | Fee (VND) |
 | --- | --- | --- | ---: |
-| Không | Không | Không | 30.000 |
-| Không | Không | Có | 50.000 |
-| Không | Có | Không | 25.000 |
-| Không | Có | Có | 45.000 |
-| Có | Không | Không | 20.000 |
-| Có | Không | Có | 40.000 |
-| Có | Có | Không | 15.000 |
-| Có | Có | Có | 35.000 |
+| No | No | No | 30,000 |
+| No | No | Yes | 50,000 |
+| No | Yes | No | 25,000 |
+| No | Yes | Yes | 45,000 |
+| Yes | No | No | 20,000 |
+| Yes | No | Yes | 40,000 |
+| Yes | Yes | No | 15,000 |
+| Yes | Yes | Yes | 35,000 |
 
-Nếu quy tắc nghiệp vụ cho phép đủ tám trường hợp và cả ba `if` đều được thực thi khi chạy qua phương thức, có **tám tổ hợp lựa chọn** tương ứng với tám đường điều khiển phân biệt theo các kết quả đúng/sai.
+If business rules allow all eight cases and all three `if` statements execute during a pass through the method, there are **eight combinations of choices** corresponding to eight distinct control paths by true/false outcomes.
 
-Với `n` điều kiện Boolean độc lập, số tổ hợp tối đa là:
+With `n` independent Boolean conditions, the maximum number of combinations is:
 
 \[
 2^n.
 \]
 
-Chẳng hạn bốn điều kiện có tối đa 16 tổ hợp, sáu điều kiện có tối đa 64 và mười điều kiện có tối đa 1.024. Đó là lý do các chính sách chứa nhiều cờ tùy chọn có thể khó kiểm tra dù từng `if` riêng lẻ rất đơn giản.
+For instance, four conditions have up to 16 combinations, six conditions up to 64, and ten conditions up to 1,024. That is why policies with many optional flags can be hard to verify even when each individual `if` is very simple.
 
-**Không được máy móc xem `2^n` là số đường đi thực tế của mọi phương thức.** Công thức này chỉ đếm tổ hợp giá trị Boolean độc lập. Trong chương trình:
+**Do not mechanically treat `2^n` as the actual path count of every method.** This formula only counts independent Boolean value combinations. In a program:
 
-- Hai điều kiện có thể phụ thuộc nhau, làm một số tổ hợp không thể xảy ra.
-- Một nhánh `return` hoặc `throw` sớm có thể ngăn các điều kiện phía sau được đánh giá.
-- Biểu thức có `&&` hoặc `||` sử dụng *short-circuit*, nên một số toán hạng không được tính trong mọi lần chạy.
-- Vòng lặp có thể lặp nhiều lần; khi không giới hạn số vòng, số đường đi theo số lần lặp có thể không bị chặn bởi `2^n`.
-- Ngoại lệ, callback và xử lý đồng thời có thể bổ sung những đường hoặc thứ tự thực thi cần quan sát.
+- Two conditions may depend on each other, making some combinations impossible.
+- An early `return` or `throw` branch can prevent subsequent conditions from being evaluated.
+- Expressions with `&&` or `||` use *short-circuiting*, so some operands are not evaluated on every run.
+- Loops can repeat many times; without an iteration bound, the number of paths by iteration count may not be bounded by `2^n`.
+- Exceptions, callbacks, and concurrency can introduce additional paths or execution orders to observe.
 
-Vì vậy cần tách bạch **số tổ hợp đầu vào**, **số đường điều khiển khả thi** và **số hành vi nghiệp vụ khác biệt**. Chúng có thể rất khác nhau.
+Therefore, separate **the number of input combinations**, **the number of feasible control paths**, and **the number of distinct business behaviors**. They can differ substantially.
 
-## 3. Cyclomatic complexity đo điều gì?
+## 3. What Does Cyclomatic Complexity Measure?
 
-**Cyclomatic complexity** là một phép đo dựa trên đồ thị luồng điều khiển. Với đồ thị có `N` nút, `E` cạnh và `P` thành phần liên thông theo cách định nghĩa của phép đo, công thức thường dùng là:
+**Cyclomatic complexity** is a metric based on the control-flow graph. For a graph with `N` nodes, `E` edges, and `P` connected components under the metric's definition, the common formula is:
 
 \[
 M = E - N + 2P.
 \]
 
-Với một phương thức có một luồng điều khiển liên thông và các quyết định nhị phân đơn giản, ta thường có thể ước lượng:
+For a method with one connected control flow and simple binary decisions, we can often estimate:
 
 \[
-M \approx 1 + \text{số điểm quyết định nhị phân}.
+M \approx 1 + \text{number of binary decision points}.
 \]
 
-Đoạn tính phí gồm **ba câu lệnh `if` độc lập**, không có vòng lặp hoặc điều kiện phức hợp, nên độ phức tạp chu trình theo mô hình cơ bản là **4**. Con số **4 không có nghĩa chỉ tồn tại bốn tổ hợp**: ba điều kiện có thể tạo ra tám đường đi như bảng trên.
+The fee-calculation snippet has **three independent `if` statements**, with no loops or compound conditions, so its cyclomatic complexity under the basic model is **4**. The number **4 does not mean only four combinations exist**: three conditions can produce eight paths as shown in the table above.
 
-Sự khác biệt xuất hiện vì cyclomatic complexity đo cấu trúc và số **đường độc lập tuyến tính** trong đồ thị điều khiển; nó không đếm mọi tổ hợp thực thi từ đầu tới cuối. Các đường độc lập là một cơ sở để phân tích luồng, không đồng nghĩa với toàn bộ tập tình huống nghiệp vụ cần kiểm thử.
+The difference arises because cyclomatic complexity measures structure and the number of **linearly independent paths** in the control-flow graph; it does not count every end-to-end execution combination. Independent paths are a basis for flow analysis, not synonymous with the entire set of business scenarios that need testing.
 
-### Một ví dụ có trả về sớm
+### An Example with Early Returns
 
 ~~~java
 boolean canProceed(Request request) {
@@ -120,29 +120,29 @@ boolean canProceed(Request request) {
 }
 ~~~
 
-Ba câu lệnh `if` vẫn tạo ba quyết định và cyclomatic complexity cơ bản vẫn là **4**. Nhưng theo luồng điều khiển của đoạn mã này, chỉ có **bốn đường thực thi chính**:
+Three `if` statements still create three decisions, and basic cyclomatic complexity remains **4**. However, along the control flow of this snippet, there are only **four primary execution paths**:
 
-1. Không được xác thực → trả `false` ngay.
-2. Được xác thực nhưng không có quyền → trả `false`.
-3. Đủ hai điều kiện đầu nhưng yêu cầu hết hạn → trả `false`.
-4. Qua cả ba kiểm tra → trả `true`.
+1. Not authenticated → return `false` immediately.
+2. Authenticated but lacks permission → return `false`.
+3. Meets the first two conditions but request is expired → return `false`.
+4. Passes all three checks → return `true`.
 
-Ở đường thứ nhất, Java không gọi `hasPermission()` hay `isExpired()`. Vì vậy, mặc dù ba thuộc tính Boolean có thể có tối đa tám tổ hợp giá trị về mặt dữ liệu, luồng thực thi đã gom nhiều tổ hợp thành cùng một đường do **trả về sớm**.
+On the first path, Java never calls `hasPermission()` or `isExpired()`. Thus, although three Boolean properties can have up to eight value combinations as data, execution flow collapses multiple combinations into the same path via **early returns**.
 
-### Giới hạn khi dùng chỉ số
+### Limitations When Using the Metric
 
-- Công cụ phân tích tĩnh có thể áp dụng quy tắc khác nhau cho `switch`, `catch`, toán tử điều kiện, biểu thức logic kết hợp và cú pháp hiện đại; phải hiểu định nghĩa của công cụ đang dùng.
-- Độ phức tạp chu trình cao thường là tín hiệu cần xem lại khả năng kiểm thử, nhưng **không chứng minh mã sai**.
-- Một quy tắc nghiệp vụ phức tạp thực sự có thể cần nhiều quyết định; không nên cố giảm điểm số bằng cách giấu toàn bộ logic vào helper khó tìm.
-- Một phương thức có điểm thấp vẫn có thể khó hiểu nếu tên mơ hồ, chứa tác dụng phụ bất ngờ hoặc phụ thuộc trạng thái ẩn.
+- Static analysis tools may apply different rules for `switch`, `catch`, ternary operators, compound logical expressions, and modern syntax; you must know the definition used by your tool.
+- High cyclomatic complexity is often a signal to review testability, yet **does not prove the code is buggy**.
+- A genuinely complex business rule may need many decisions; do not try to lower the score by hiding all logic in hard-to-find helpers.
+- A method with a low score can still be hard to understand if names are vague, it contains unexpected side effects, or it depends on hidden state.
 
-Hãy dùng chỉ số để **định hướng nơi cần đọc và kiểm tra kỹ**, không xem một ngưỡng chung là phép chứng nhận chất lượng cho mọi trường hợp.
+Use the metric to **guide where to read and inspect carefully**, not as a universal threshold certifying quality in every situation.
 
-## 4. Độ phức tạp nhận thức: người đọc phải giữ điều gì trong đầu?
+## 4. Cognitive Complexity: What Must the Reader Hold in Mind?
 
-**Cognitive complexity** tập trung vào mức khó theo dõi luồng điều khiển đối với con người. Những điều kiện lồng nhau thường khiến người đọc phải ghi nhớ nhiều giả định cùng lúc; việc chuyển qua nhiều mức lồng nhau cũng có thể làm mất mạch xử lý chính.
+**Cognitive complexity** focuses on how hard control flow is for a human to follow. Nested conditions often force readers to keep multiple assumptions in mind simultaneously; jumping across multiple nesting levels can also break the main line of thought.
 
-Ví dụ:
+Example:
 
 ~~~java
 boolean canProceed(Request request) {
@@ -157,9 +157,9 @@ boolean canProceed(Request request) {
 }
 ~~~
 
-Người đọc ở lệnh `return true` phải nhớ rằng ba điều kiện bao ngoài đều đã được thỏa mãn. Nếu phần thân mỗi khối còn có thêm xử lý, gánh nặng suy luận sẽ tăng.
+At the `return true` statement, the reader must remember that all three enclosing conditions have been satisfied. If each block body also contains additional work, reasoning load increases further.
 
-Có thể tổ chức lại:
+It can be reorganized:
 
 ~~~java
 boolean canProceed(Request request) {
@@ -176,15 +176,15 @@ boolean canProceed(Request request) {
 }
 ~~~
 
-Phiên bản dùng **guard clauses** làm rõ các lý do từ chối, giảm mức lồng nhau và cho phép đọc luồng thành từng bước. Tuy nhiên, để nói hai bản **tương đương về hành vi**, cần giả định các phương thức kiểm tra có thể được gọi an toàn theo thứ tự này và không có tác dụng phụ làm thay đổi kết quả.
+The version using **guard clauses** makes rejection reasons explicit, lowers nesting depth, and lets readers follow the flow step by step. However, to claim the two versions are **behaviorally equivalent**, we must assume the check methods can be safely called in this order and have no side effects that alter results.
 
-Hai cách viết trên cùng có ba quyết định nhị phân theo phép tính cyclomatic đơn giản. Do đó, **độ phức tạp chu trình có thể giữ nguyên trong khi việc đọc mã dễ hơn**. Đây là điểm khác nhau giữa phép đo cấu trúc luồng và mức khó suy luận.
+Both styles have three binary decisions under basic cyclomatic counting. Hence, **cyclomatic complexity can stay the same while code becomes easier to read**. This is the difference between a flow-structure metric and reasoning difficulty.
 
-Một tên gọi như `canProceed` cũng có thể còn quá rộng. Nếu nghiệp vụ thực sự nói về quyền tải tài liệu, tên `canDownloadDocument` sẽ làm rõ ý định hơn nữa. Độ phức tạp cần được đánh giá cùng **ngôn ngữ nghiệp vụ, mức độ lồng nhau, độ phụ thuộc và tác dụng phụ**.
+A name like `canProceed` may also be too broad. If the business rule is actually about permission to download a document, `canDownloadDocument` clarifies intent even further. Complexity should be evaluated alongside **domain language, nesting depth, coupling, and side effects**.
 
-## 5. Trạng thái: nguồn phức tạp không nằm hết trong câu lệnh `if`
+## 5. State: A Source of Complexity Not Fully Contained in `if` Statements
 
-Giả sử một hệ thống lưu ba cờ cho đơn hàng:
+Suppose a system stores three flags for an order:
 
 ~~~java
 boolean paid;
@@ -192,11 +192,11 @@ boolean packingStarted;
 boolean shipped;
 ~~~
 
-Về mặt biểu diễn, ba cờ có thể tạo **tám tổ hợp**. Nhưng không phải tổ hợp nào cũng hợp lệ: `shipped == true` trong khi `paid == false` có thể mâu thuẫn với quy trình đơn hàng đã được quy định.
+Representationally, three flags can form **eight combinations**. Yet not every combination is valid: `shipped == true` while `paid == false` may contradict the defined order workflow.
 
-Khi dùng nhiều cờ, mọi phương thức phải tự nhớ các quy tắc liên hệ giữa chúng: giao hàng chỉ sau khi đóng gói, đóng gói chỉ sau khi thanh toán, đơn đã hủy không thể giao. Nếu mỗi nơi kiểm tra một phần, hệ thống dễ phát sinh **trạng thái bất khả thi về mặt nghiệp vụ**.
+When using multiple flags, every method must remember the rules relating them: shipping only after packing, packing only after payment, cancelled orders cannot ship. If each place checks only part of the rules, the system easily develops **business-impossible states**.
 
-Một lựa chọn là biểu diễn **giai đoạn chính** bằng kiểu có tên:
+One option is to represent the **primary stage** with a named type:
 
 ~~~java
 enum OrderState {
@@ -208,98 +208,98 @@ enum OrderState {
 }
 ~~~
 
-Mô hình này thể hiện năm trạng thái nghiệp vụ đã xác định, giúp loại bỏ những tổ hợp cờ không hợp lệ trong phạm vi **giai đoạn chính**. Tuy nhiên, nếu nghiệp vụ còn có thanh toán một phần, hoàn tiền, giao nhiều kiện hoặc trạng thái giao hàng riêng, một `enum` duy nhất có thể không đủ. Khi đó cần mô hình hóa các chiều trạng thái có quan hệ rõ ràng, không ép tất cả vào một danh sách giá trị khổng lồ.
+This model expresses the five defined business states, eliminating invalid flag combinations within the scope of the **primary stage**. However, if the business also involves partial payments, refunds, multi-package shipments, or separate delivery statuses, a single `enum` may fall short. In that case, model clearly related state dimensions rather than cramming everything into a giant list of values.
 
-### Bảng chuyển trạng thái
+### State Transition Table
 
-Giả sử hệ thống có bốn sự kiện: `PAY` (thanh toán), `START_PACKING` (bắt đầu đóng gói), `SHIP` (giao hàng) và `CANCEL` (hủy). Với **quy tắc giả định** sau, các chuyển đổi được phép là:
+Suppose the system has four events: `PAY`, `START_PACKING`, `SHIP`, and `CANCEL`. Under the following **hypothetical rules**, permitted transitions are:
 
-| Trạng thái hiện tại | PAY | START_PACKING | SHIP | CANCEL |
+| Current state | PAY | START_PACKING | SHIP | CANCEL |
 | --- | --- | --- | --- | --- |
-| **NEW** | PAID | Từ chối | Từ chối | CANCELLED |
-| **PAID** | Từ chối | PACKING | Từ chối | CANCELLED |
-| **PACKING** | Từ chối | Từ chối | SHIPPED | Từ chối |
-| **SHIPPED** | Từ chối | Từ chối | Từ chối | Từ chối |
-| **CANCELLED** | Từ chối | Từ chối | Từ chối | Từ chối |
+| **NEW** | PAID | Reject | Reject | CANCELLED |
+| **PAID** | Reject | PACKING | Reject | CANCELLED |
+| **PACKING** | Reject | Reject | SHIPPED | Reject |
+| **SHIPPED** | Reject | Reject | Reject | Reject |
+| **CANCELLED** | Reject | Reject | Reject | Reject |
 
-Năm trạng thái kết hợp bốn sự kiện cho **20 cặp đầu vào**, nhưng chỉ **5 cặp** cho phép chuyển trạng thái. Bảng này buộc nhóm thiết kế trả lời điều gì xảy ra với mọi cặp: chuyển đi đâu, hay bị từ chối.
+Five states combined with four events yield **20 input pairs**, yet only **5 pairs** permit a state transition. This table forces the design team to answer what happens for every pair: where it transitions, or whether it is rejected.
 
-Ví dụ, bản thân bảng chưa giải quyết câu hỏi **nếu hủy một đơn đã thanh toán thì có phải hoàn tiền không?** Nếu có, hoàn tiền là một hành vi bổ sung cần đặc tả và kiểm thử. Việc mã hóa các trạng thái bằng `enum` không tự giải quyết những tác dụng phụ hoặc tính nhất quán giữa các hệ thống.
+For example, the table alone does not resolve the question **whether cancelling a paid order must issue a refund**. If it must, refunding is an additional behavior that must be specified and tested. Encoding states with an `enum` does not by itself resolve side effects or cross-system consistency.
 
-### Cần phân biệt số trạng thái và số chuyển đổi
+### Distinguish Number of States from Number of Transitions
 
-Năm trạng thái không có nghĩa chỉ có năm hành vi phải kiểm tra. Một trạng thái có thể nhận nhiều sự kiện; một sự kiện có thể hợp lệ ở trạng thái này nhưng bị từ chối ở trạng thái khác. Do đó, ngoài các test cho **trạng thái**, cần kiểm tra **chuyển đổi**, **sự kiện bất hợp lệ**, và nếu có tác dụng phụ thì cả **hành vi sau chuyển đổi**.
+Five states do not mean there are only five behaviors to test. One state can receive multiple events; one event can be valid in one state and rejected in another. Therefore, besides tests for **states**, you must test **transitions**, **invalid events**, and—when side effects exist—**post-transition behavior**.
 
-## 6. Chiều trạng thái độc lập làm không gian suy luận phình lên
+## 6. Independent State Dimensions Bloat the Reasoning Space
 
-Giả sử một yêu cầu thanh toán còn phụ thuộc vào:
+Suppose a payment request also depends on:
 
-- Trạng thái đơn hàng: **5** giá trị.
-- Phương thức thanh toán: **3** giá trị.
-- Trạng thái kết nối đối tác: **2** giá trị.
-- Khách hàng có quyền ưu tiên hay không: **2** giá trị.
+- Order state: **5** values.
+- Payment method: **3** values.
+- Partner connection status: **2** values.
+- Whether the customer has priority status: **2** values.
 
-Nếu các chiều này hoàn toàn độc lập, không gian kết hợp tối đa là:
+If these dimensions are completely independent, the maximum combination space is:
 
 \[
 5 \times 3 \times 2 \times 2 = 60.
 \]
 
-Trong thực tế, một số kết hợp có thể bị cấm hoặc không ảnh hưởng đến chức năng đang xét. Nhưng để xác định điều đó, ta phải hiểu **ràng buộc giữa các chiều**.
+In practice, some combinations may be forbidden or irrelevant to the feature under consideration. To determine that, however, we must understand the **constraints between dimensions**.
 
-Đây là một dạng **bùng nổ tổ hợp (combinatorial explosion)**. Không thể khắc phục chỉ bằng việc tách một phương thức 100 dòng thành năm phương thức 20 dòng. Mức độ phức tạp của quy tắc vẫn tồn tại; việc tổ chức mã tốt chỉ giúp chia nhỏ phạm vi phải suy nghĩ tại một thời điểm.
+This is a form of **combinatorial explosion**. It cannot be fixed merely by splitting a 100-line method into five 20-line methods. The rule complexity still exists; good code organization only narrows the scope you have to reason about at one time.
 
-Các cách kiểm soát hữu ích:
+Helpful ways to control it:
 
-1. **Loại bỏ trạng thái không hợp lệ từ mô hình** bằng kiểu dữ liệu, bất biến và ràng buộc ở tầng lưu trữ khi cần.
-2. **Phân tách trách nhiệm** theo các quy tắc tương đối độc lập, ví dụ quyết định quyền thao tác khác với quyết định cách giao tiếp với đối tác.
-3. **Diễn đạt quy tắc bằng bảng quyết định hoặc bảng trạng thái** khi số điều kiện khiến một biểu thức logic dài khó theo dõi.
-4. **Đưa các kiểm tra quan trọng về một ranh giới nhất quán**, tránh mỗi nơi tự tái tạo một phần quy tắc.
-5. **Kiểm thử theo rủi ro**, ưu tiên tổ hợp có hậu quả lỗi cao, giá trị biên và những tương tác giữa điều kiện.
+1. **Eliminate invalid states in the model** using data types, invariants, and storage-layer constraints when needed.
+2. **Separate responsibilities** along relatively independent rules—for instance, deciding action authorization differs from deciding how to communicate with a partner.
+3. **Express rules with decision tables or state tables** when condition count makes a long boolean expression hard to follow.
+4. **Place critical checks at a consistent boundary**, avoiding each caller re-creating part of the rules.
+5. **Test by risk**, prioritizing high-consequence combinations, boundary values, and condition interactions.
 
-Mục tiêu là giảm **những điều người bảo trì phải đồng thời ghi nhớ**, không phải xóa bỏ các quy tắc mà nghiệp vụ thật sự yêu cầu.
+The goal is to reduce **what a maintainer must hold in mind at once**, not to delete rules the business genuinely requires.
 
-## 7. Branch coverage không đồng nghĩa bao phủ mọi đường đi
+## 7. Branch Coverage Does Not Mean Covering Every Path
 
-Quay lại ba `if` độc lập của tính phí giao hàng. Để chạy được cả nhánh đúng và nhánh sai của từng `if`, hai ca sau có thể đủ để đạt **100% branch coverage** cho ba quyết định trong ví dụ đơn giản:
+Returning to the three independent `if` statements for shipping fees. To execute both the true branch and false branch of each `if`, the following two cases can suffice to reach **100% branch coverage** for the three decisions in this simple example:
 
-| Ca | VIP | Voucher | Giao nhanh |
+| Case | VIP | Voucher | Express |
 | --- | --- | --- | --- |
-| A | Không | Không | Không |
-| B | Có | Có | Có |
+| A | No | No | No |
+| B | Yes | Yes | Yes |
 
-Nhưng hai ca đó chỉ kiểm tra **2 trong 8 tổ hợp**. Một lỗi xuất hiện riêng khi **VIP và voucher cùng bật nhưng không giao nhanh** sẽ không được phát hiện bởi hai ca này.
+Yet those two cases check only **2 of 8 combinations**. A bug occurring specifically when **VIP and voucher are both enabled without express shipping** will not be caught by these two cases.
 
-Vì vậy cần phân biệt:
+Thus we must distinguish:
 
-| Mục tiêu kiểm thử | Câu hỏi được trả lời | Điều chưa thể kết luận |
+| Testing goal | Question answered | What cannot yet be concluded |
 | --- | --- | --- |
-| Statement coverage | Các dòng nào đã được chạy? | Không chứng minh kết quả đúng hay đủ trường hợp |
-| Branch coverage | Các hướng đúng/sai tại quyết định đã được đi qua chưa? | Không chứng minh mọi chuỗi điều kiện đã được thử |
-| Path coverage | Những đường điều khiển nào đã được thực hiện? | Có thể không thực tế để bao phủ hết khi có vòng lặp |
-| Decision table testing | Những tổ hợp quy tắc nghiệp vụ nào đã được xét? | Phụ thuộc độ đầy đủ của bảng quy tắc |
-| State transition testing | Các chuyển đổi trạng thái hợp lệ/bất hợp lệ đã được thử? | Chưa tự bao phủ lỗi đồng thời, tích hợp hoặc tác dụng phụ |
+| Statement coverage | Which lines were executed? | Does not prove correct results or sufficient cases |
+| Branch coverage | Were the true/false outcomes at decisions traversed? | Does not prove every condition sequence was tried |
+| Path coverage | Which control paths were executed? | May be impractical to cover fully when loops exist |
+| Decision table testing | Which business rule combinations were examined? | Depends on the completeness of the rule table |
+| State transition testing | Were valid/invalid state transitions tried? | Does not automatically cover concurrency, integration, or side effects |
 
-**Độ bao phủ cao là bằng chứng về phạm vi mã hoặc luồng đã đi qua, không phải tỷ lệ phần trăm xác suất chương trình đúng.**
+**High coverage is evidence of which code or flows were traversed, not a percentage probability that the program is correct.**
 
-### Kiểm thử cặp điều kiện (pairwise) giúp được gì?
+### How Does Pairwise Testing Help?
 
-Với ba cờ Boolean, bốn trường hợp sau kiểm tra đủ cả bốn kết hợp đúng/sai cho **từng cặp cờ**:
+With three Boolean flags, the following four cases cover all four true/false combinations for **every pair of flags**:
 
-| Ca | VIP | Voucher | Giao nhanh |
+| Case | VIP | Voucher | Express |
 | --- | --- | --- | --- |
-| 1 | Không | Không | Không |
-| 2 | Không | Có | Có |
-| 3 | Có | Không | Có |
-| 4 | Có | Có | Không |
+| 1 | No | No | No |
+| 2 | No | Yes | Yes |
+| 3 | Yes | No | Yes |
+| 4 | Yes | Yes | No |
 
-Pairwise là kỹ thuật chọn tập trường hợp để giảm số tổ hợp cần thử khi nhiều điều kiện độc lập. Nó có thể phát hiện lỗi do tương tác giữa hai điều kiện, nhưng **không bảo đảm bắt được lỗi chỉ xuất hiện khi cả ba cùng đúng**. Trong bảng trên, ca `VIP = true`, `voucher = true`, `express = true` chưa được kiểm tra.
+Pairwise testing is a technique for selecting a case set to reduce combinations needed when many conditions are independent. It can detect bugs caused by interactions between two conditions, yet **does not guarantee catching bugs that appear only when all three are true together**. In the table above, `VIP = true`, `voucher = true`, `express = true` has not been tested.
 
-Với quy tắc tính phí chỉ có tám tổ hợp, việc viết đủ tám ca có thể đơn giản và đáng làm hơn. Với hàng chục chiều đầu vào, phải ưu tiên theo quy tắc, rủi ro, giá trị biên và kỹ thuật chọn trường hợp phù hợp.
+For a shipping fee rule with only eight combinations, writing all eight cases may be simpler and more worthwhile. With dozens of input dimensions, you must prioritize by rules, risk, boundary values, and suitable case-selection techniques.
 
-## 8. Kiểm thử Java theo bảng quyết định
+## 8. Testing Java from a Decision Table
 
-Ta đóng gói ví dụ tính phí thành phương thức thuần để dễ xác minh:
+We encapsulate the fee-calculation example as a pure method for easy verification:
 
 ~~~java
 public final class ShippingFee {
@@ -326,7 +326,7 @@ public final class ShippingFee {
 }
 ~~~
 
-Kiểm thử JUnit 5 có thể lấy kết quả mong đợi trực tiếp từ bảng quy tắc:
+JUnit 5 tests can take expected outcomes directly from the rule table:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -359,28 +359,28 @@ class ShippingFeeTest {
 }
 ~~~
 
-Kết quả mong đợi ở đây đến từ **quy tắc nghiệp vụ giả định**, chứ không được tạo bằng cách sao chép thuật toán trong `calculate`. Nhờ đó, nếu ai đó đổi thứ tự hoặc công thức tính sai, test có khả năng phát hiện chênh lệch.
+The expected results here come from the **hypothetical business rule**, rather than being generated by copying the algorithm inside `calculate`. As a result, if someone changes the order or writes the formula wrong, the test is able to catch the discrepancy.
 
-Nếu chính sách mới quy định **không được dùng đồng thời VIP và voucher**, cần cập nhật hợp đồng và tập trường hợp: tổ hợp đó có thể phải trả lỗi thay vì cộng hai khoản giảm giá. Những đường đi trong code hiện tại không tự quyết định đâu là trạng thái nghiệp vụ hợp lệ.
+If a new policy states that **VIP and voucher cannot be used together**, we must update the contract and the test cases: that combination may need to throw/return an error instead of adding two discounts. Existing paths in the code do not decide which business states are valid.
 
-## 9. Cách giảm độ phức tạp mà không che giấu vấn đề
+## 9. How to Reduce Complexity Without Hiding the Problem
 
-Một số thay đổi kỹ thuật có ích nhưng mỗi cách giải quyết một dạng gánh nặng suy luận khác nhau:
+Several technical changes help, though each addresses a different form of reasoning burden:
 
-| Dấu hiệu | Hướng cải thiện | Điều cần kiểm tra |
+| Symptom | Improvement direction | What to verify |
 | --- | --- | --- |
-| Nhiều `if` lồng nhau để kiểm tra điều kiện tiên quyết | Guard clause, trả về sớm có tên lý do | Thứ tự kiểm tra, lỗi trả về và tác dụng phụ |
-| Cờ Boolean phối hợp tạo trạng thái vô lý | `enum` hoặc mô hình trạng thái được ràng buộc | Các trạng thái và chuyển đổi hợp lệ |
-| Một biểu thức chứa nhiều điều kiện nghiệp vụ | Phương thức có tên thể hiện ý định hoặc bảng quyết định | Quy tắc ưu tiên và các tổ hợp điều kiện |
-| Quy tắc bị sao chép tại nhiều nơi | Đưa quyết định về thành phần chịu trách nhiệm | Không làm thay đổi hành vi hay bỏ qua kiểm soát |
-| Hàm lớn trộn quyết định và thao tác I/O | Phân tách tính toán thuần và thao tác bên ngoài | Đảm bảo thứ tự và tính nhất quán của tác dụng phụ |
-| Các nhánh có cấu trúc giống nhau nhưng khác chính sách | Cân nhắc Strategy hoặc bảng cấu hình có kiểm soát | Đừng trừu tượng hóa quá mức khi chưa có nhu cầu thật |
+| Many nested `if` statements checking preconditions | Guard clauses, early returns with named reasons | Check order, returned errors, and side effects |
+| Boolean flags combining into absurd states | `enum` or constrained state model | Valid states and transitions |
+| An expression containing many business conditions | Intent-revealing method name or decision table | Precedence rules and condition combinations |
+| Rules duplicated in many places | Move decision to the owning component | Do not alter behavior or bypass controls |
+| Large function mixing decisions and I/O operations | Separate pure calculation from external operations | Preserve order and consistency of side effects |
+| Structurally similar branches differing by policy | Consider Strategy or controlled config table | Avoid over-abstracting without a real need |
 
-Ví dụ, tách ba `if` tính phí vào ba phương thức nhỏ không làm giảm số tổ hợp nghiệp vụ cần xét. Nhưng việc tách **quyết định tính phí** khỏi **đọc dữ liệu giỏ hàng**, **gọi cổng thanh toán** và **lưu đơn hàng** có thể giảm số yếu tố người đọc phải theo dõi cùng lúc, đồng thời giúp kiểm thử quy tắc dễ hơn.
+For example, extracting the three fee-calculation `if` statements into three small methods does not reduce the number of business combinations to consider. By contrast, separating the **fee calculation decision** from **reading cart data**, **calling the payment gateway**, and **saving the order** reduces how many factors a reader must track at once and makes the rules easier to test.
 
-### Đừng cố giảm chỉ số bằng mọi giá
+### Do Not Chase Metric Reduction at Any Cost
 
-Một số thay đổi làm điểm cyclomatic của **một phương thức** giảm nhưng không làm quy tắc trở nên đơn giản hơn:
+Some changes lower the cyclomatic score of **a single method** without making the rules any simpler:
 
 ~~~java
 int calculateFee(Options options) {
@@ -388,33 +388,33 @@ int calculateFee(Options options) {
 }
 ~~~
 
-Phương thức rất ngắn, nhưng người đọc vẫn cần tìm hiểu quy tắc bên trong `externalPolicyEngine`. Nếu quy tắc bị đẩy sang cấu hình không có kiểm thử hoặc không rõ thứ tự ưu tiên, độ khó bảo trì có thể tăng.
+The method is very short, yet readers still have to understand the rules inside `externalPolicyEngine`. If rules are pushed into untested configuration or unclear precedence order, maintainability can worsen.
 
-**Phân tách mã tốt là phân tách theo trách nhiệm và khái niệm có ý nghĩa**, giữ cho quyết định quan trọng có thể tìm thấy và kiểm chứng. Chia nhỏ chỉ để cải thiện con số đo mà làm người đọc phải mở nhiều tệp hơn có thể phản tác dụng.
+**Good code decomposition splits along meaningful responsibilities and concepts**, keeping key decisions discoverable and verifiable. Splitting solely to improve a metric while forcing readers to open more files can be counterproductive.
 
-## 10. Thực hành đánh giá một đoạn mã phức tạp
+## 10. Practice: Evaluating a Complex Piece of Code
 
-Khi tiếp cận mã lạ, hãy trả lời lần lượt:
+When approaching unfamiliar code, answer in turn:
 
-1. **Hành vi đang được quyết định là gì?** Ghi lại đầu vào, kết quả, trạng thái và tác dụng phụ.
-2. **Có bao nhiêu điểm rẽ?** Xem `if`, `switch`, vòng lặp, bắt ngoại lệ, trả về sớm và toán tử logic.
-3. **Điều kiện có độc lập không?** Nếu phụ thuộc, ghi rõ những tổ hợp không thể xảy ra hoặc không được phép.
-4. **Có bao nhiêu trạng thái phải nhớ cùng lúc?** Phân biệt trạng thái bền vững của nghiệp vụ với biến trung gian được tính lại mỗi lần.
-5. **Những đường nào quan trọng về rủi ro?** Ưu tiên chuyển tiền, phân quyền, ghi dữ liệu, retry, lỗi mạng và xử lý đồng thời khi chúng hiện diện.
-6. **Bằng chứng kiểm thử hiện có bao phủ điều gì?** Kiểm tra cả kết quả mong đợi, biên, tổ hợp điều kiện, trạng thái và tác dụng phụ.
-7. **Có thể làm rõ mã bằng tên gọi, bảng quyết định hoặc mô hình trạng thái không?** Chọn thay đổi làm giảm suy luận và giữ hành vi được cam kết.
+1. **What behavior is being decided?** Note inputs, outputs, state, and side effects.
+2. **How many branch points are there?** Check `if`, `switch`, loops, exception catches, early returns, and logical operators.
+3. **Are the conditions independent?** If dependent, record which combinations are impossible or disallowed.
+4. **How many states must be remembered at once?** Distinguish persistent business state from intermediate variables recomputed each run.
+5. **Which paths carry high risk?** Prioritize money transfers, authorization, data writes, retries, network failures, and concurrency when present.
+6. **What does existing test evidence cover?** Check expected outcomes, boundaries, condition combinations, states, and side effects.
+7. **Can the code be clarified with naming, decision tables, or state models?** Choose changes that reduce reasoning load while keeping committed behavior intact.
 
-Số nhánh lớn là dấu hiệu đáng kiểm tra, nhưng quyết định thay đổi phải dựa vào **ngữ cảnh nghiệp vụ, nơi phát sinh lỗi và khả năng kiểm chứng**. Mục tiêu không phải mọi phương thức đều có cùng điểm đo, mà là người bảo trì có thể suy luận đúng với công sức hợp lý.
+A high branch count is a signal worth checking, but change decisions must rest on **business context, where bugs occur, and verifiability**. The goal is not for every method to hit the same metric score, but for maintainers to reason accurately with reasonable effort.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercise
 
-Một chức năng xét duyệt yêu cầu có ba điều kiện Boolean:
+A request approval feature has three Boolean conditions:
 
-- `isAuthenticated`: người gửi đã đăng nhập.
-- `hasPermission`: người gửi có quyền phê duyệt.
-- `isExpired`: yêu cầu đã hết hạn.
+- `isAuthenticated`: the sender is logged in.
+- `hasPermission`: the sender has approval permission.
+- `isExpired`: the request has expired.
 
-Luật nghiệp vụ giả định: **chỉ chấp nhận khi đã đăng nhập, có quyền và yêu cầu chưa hết hạn**.
+Hypothetical business rule: **accept only when logged in, having permission, and the request is not expired**.
 
 ~~~java
 boolean approve(
@@ -434,22 +434,22 @@ boolean approve(
 }
 ~~~
 
-**Câu hỏi A.** Có bao nhiêu tổ hợp Boolean có thể đưa vào? Có bao nhiêu đường thực thi chính với các lệnh trả về sớm?
+**Question A.** How many Boolean combinations can be passed in? How many primary execution paths exist with the early returns?
 
-**Câu hỏi B.** Hai test “cả ba điều kiện hợp lệ” và “cả ba điều kiện bất lợi” có bảo đảm đã kiểm tra được mọi lý do từ chối không?
+**Question B.** Do two tests—“all three conditions favorable” and “all three conditions unfavorable”—guarantee every rejection reason has been tested?
 
-**Câu hỏi C.** Nếu có thêm trạng thái `REVOKED` (đã thu hồi), có nên thêm một cờ Boolean riêng hay mô hình hóa bằng trạng thái yêu cầu? Cần tìm hiểu gì trước khi chọn?
+**Question C.** If a `REVOKED` state is added, should you add a separate Boolean flag or model it with a request status? What must you find out before choosing?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**A.** Có tối đa **8 tổ hợp giá trị Boolean**; với điều khiển trả về sớm như đoạn mã, có **4 đường thực thi chính**: từ chối ở từng kiểm tra trong ba kiểm tra, hoặc chấp nhận sau cả ba.
+**A.** There are up to **8 Boolean value combinations**; with early-return control flow as written, there are **4 primary execution paths**: rejected at any one of the three checks, or accepted after all three.
 
-**B.** Không. Test “cả ba bất lợi” dừng ở `!isAuthenticated` và không kiểm tra nhánh từ chối vì **thiếu quyền** hoặc **hết hạn** khi các điều kiện trước đã hợp lệ. Ít nhất cần những ca riêng để đi đến từng điểm trả về.
+**B.** No. The “all three unfavorable” test stops at `!isAuthenticated` and never exercises the branches rejecting for **missing permission** or **expiration** when prior conditions hold. At minimum, separate cases are needed to reach each return point.
 
-**C.** Cần xác định `REVOKED` có phải là trạng thái loại trừ với `EXPIRED`, có thể xảy ra đồng thời hay là khía cạnh độc lập; ai được thu hồi, thời điểm hiệu lực và các chuyển đổi nào được phép. Nếu các trạng thái loại trừ nhau, `enum` có thể tránh tổ hợp vô lý. Nếu chúng thực sự là các chiều độc lập, cần mô hình rõ quan hệ và điều kiện hợp lệ thay vì thêm cờ tùy tiện.
+**C.** You must determine whether `REVOKED` is mutually exclusive with `EXPIRED`, can occur simultaneously, or is an independent aspect; who can revoke, when it takes effect, and which transitions are allowed. If states are mutually exclusive, an `enum` can prevent absurd combinations. If they are genuinely independent dimensions, explicitly model their relationship and validity rules instead of adding flags ad hoc.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Số nhánh, đường đi và trạng thái** là ba góc nhìn khác nhau về độ phức tạp. Một vài nhánh có thể tạo nhiều tổ hợp hành vi; nhiều cờ có thể tạo trạng thái bất hợp lệ; điểm cyclomatic thấp chưa chắc làm mã dễ hiểu hoặc kiểm thử đầy đủ.
+**Branches, paths, and states** are three distinct views of complexity. A few branches can create many behavioral combinations; many flags can create invalid states; a low cyclomatic score does not guarantee readable code or thorough testing.
 
-Để quản lý độ phức tạp, hãy xác định **quy tắc nghiệp vụ**, làm rõ **những tổ hợp khả thi**, đặt các **quyết định đúng trách nhiệm**, mô hình hóa **trạng thái hợp lệ** và lựa chọn **kiểm thử phù hợp với rủi ro**. Mã tốt giúp người khác suy luận đáng tin cậy về hành vi mà không phải giữ quá nhiều điều kiện trong đầu cùng một lúc.
+To manage complexity, identify **business rules**, clarify **feasible combinations**, place **decisions in the right responsibilities**, model **valid states**, and select **testing aligned with risk**. Good code lets others reason reliably about behavior without holding too many conditions in mind simultaneously.

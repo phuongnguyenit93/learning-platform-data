@@ -1,325 +1,325 @@
-# Quyền sở hữu mã chung cùng quy ước mã nguồn thống nhất
+# Collective Code Ownership and Consistent Coding Standards
 
-Một Scrum Team phát triển nền tảng học tập có ba lập trình viên: An phụ trách đăng nhập, Bình phụ trách lưu tiến độ, Chi phụ trách thanh toán. Trong Sprint, người học báo lỗi: sau khi đổi tài khoản trên cùng thiết bị, màn hình “Tiếp tục học” đôi lúc hiển thị tiến độ của tài khoản trước. Chi thấy lỗi nằm gần chỗ kiểm tra phiên đăng nhập nhưng ngại sửa vì “đây là code của An”; An đang nghỉ phép. Bình biết phần dữ liệu tiến độ nhưng không muốn đụng tới lớp xác thực. Hạng mục bị chặn nhiều ngày, mặc dù cả đội có thể cùng nhau tìm và kiểm chứng nguyên nhân.
+A Scrum Team building a learning platform has three developers: An handles login, Binh handles saving progress, and Chi handles payments. Mid-Sprint, learners report a bug: after switching accounts on a shared device, "Resume Learning" sometimes displays the previous account's progress. Chi spots the defect near session verification yet hesitates to fix it because "that's An's code," and An is on leave. Binh knows progress storage yet avoids touching the authentication layer. The item stays blocked for days, even though the team together could locate and verify the root cause.
 
-Tình huống này phơi bày một điểm yếu của mô hình **sở hữu mã theo cá nhân hoặc theo vùng chuyên môn quá cứng**: mỗi người có thể rất giỏi phần mình, nhưng khả năng sửa phần mềm đầu-cuối lại phụ thuộc vào vài người. Một thay đổi nhỏ đi qua nhiều hàng chờ, kiến thức bị giữ cục bộ và đội khó giao sản phẩm tăng dần.
+This scenario exposes a weakness of **rigid individual or siloed code ownership**: individuals may excel in their zones, yet the team's ability to fix end-to-end software hinges on specific people. A tiny change hits multiple queues, knowledge stays local, and incremental delivery slows down.
 
-**Extreme Programming (XP)** đề xuất kết hợp hai thực hành có liên hệ chặt chẽ:
+**Extreme Programming (XP)** pairs two closely linked practices:
 
-- **Quyền sở hữu mã chung (*collective code ownership*, thường được gọi là *shared code* trong các mô tả XP về sau):** các thành viên có trách nhiệm phát triển được phép cải thiện những phần mã cần thiết để tạo giá trị, không bị cấm chỉ vì mã từng do người khác viết.
-- **Quy ước mã nguồn thống nhất (*coding standards/conventions*):** đội đồng thuận về các quy tắc đủ rõ để mã dễ đọc, dễ sửa, dễ kiểm chứng và tạo cảm giác đây là **một hệ thống chung**, không phải tập hợp những phong cách cá nhân rời rạc.
+- **Collective code ownership (often called *shared code* in later XP descriptions):** team members with development responsibilities may improve any part of the code needed to deliver value, never barred merely because someone else originally wrote it.
+- **Coding standards / conventions:** the team agrees on clear enough rules so code is readable, editable, verifiable, and feels like **one shared system** rather than scattered personal styles.
 
-Hai thực hành này **không trao quyền sửa mã vô điều kiện**. Chúng chỉ phát huy khi đi cùng kiểm thử, tích hợp liên tục, thay đổi nhỏ, trao đổi sớm, phản hồi kỹ thuật và trách nhiệm nghề nghiệp. Sở hữu chung giúp **giảm chờ đợi**, còn quy ước chung giúp **giảm rủi ro khi nhiều người cùng thay đổi**.
+Neither practice **grants unconditional permission to change code recklessly**. They succeed only alongside automated tests, continuous integration, small edits, early communication, technical feedback, and professional accountability. Collective ownership **cuts waiting**, while coding standards **cut risk when many people touch the same code**.
 
-Bài học thuộc chương **Extreme Programming** của mô-đun **AGILE_DEVELOPMENT**. Nội dung liên hệ cách phối hợp với user story, Product Backlog, Scrum, Kanban và các thước đo dòng công việc để nhóm có thể giao phần mềm hoạt động, nhận phản hồi sớm, thích ứng và cải tiến liên tục.
+This lesson belongs to the **Extreme Programming** chapter of the **AGILE_DEVELOPMENT** module. It connects with user stories, Product Backlog, Scrum, Kanban, and workflow metrics so teams can deliver working software, get early feedback, adapt, and improve continuously.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích **collective code ownership** và **coding standards** trong XP, phân biệt với “không ai chịu trách nhiệm” hoặc “ai thích sửa gì cũng được”.
-- So sánh **sở hữu mã độc quyền, sở hữu yếu và sở hữu chung** theo độ phụ thuộc, tốc độ thay đổi và yêu cầu kiểm soát.
-- Nêu lý do hai thực hành phải đi cùng **test tự động, Continuous Integration (CI), refactoring, pair programming** và giao thay đổi nhỏ.
-- Xây dựng một bộ **quy ước mã nguồn tối thiểu nhưng hữu ích** cho tên gọi, cấu trúc, xử lý lỗi, kiểm tra bảo mật, kiểm thử và review.
-- Áp dụng quy trình sửa mã chưa quen thuộc: **hiểu ngữ cảnh → xác nhận hành vi → thay đổi nhỏ → chạy kiểm chứng → review và tích hợp**.
-- Phân biệt **quyền được sửa mã** với **quyền truy cập production, quyền duyệt thay đổi hoặc trách nhiệm ra quyết định kiến trúc**.
-- Thiết kế biện pháp giảm “nút cổ chai chuyên gia”, tránh xung đột khi nhiều người cùng sửa một module và duy trì chất lượng của Increment.
-- Đánh giá hiệu quả bằng các tín hiệu về thời gian chờ, khả năng xử lý sự cố, chất lượng, phân tán tri thức và kết quả người dùng thay vì chỉ đếm commit.
+- Explain **collective code ownership** and **coding standards** in XP, separating them from "nobody is accountable" or "anyone edits anything blindly."
+- Compare **strong ownership, weak ownership, and collective ownership** across dependencies, speed of change, and control needs.
+- Explain why both practices require **automated tests, Continuous Integration (CI), refactoring, pair programming**, and small changes.
+- Craft a **minimal yet effective coding standard** covering naming, structure, error handling, security checks, tests, and reviews.
+- Follow a safe workflow when editing unfamiliar code: **understand context → verify behavior → make small edit → run checks → review and integrate**.
+- Distinguish **permission to edit code** from **production access, change approval authority, or architectural decision rights**.
+- Design practices to shrink "specialist bottlenecks," avoid multi-editor collisions, and protect Increment quality.
+- Measure impact through wait-time signals, incident response, quality, knowledge spread, and user outcomes instead of commit counts.
 
-## 2. Bối cảnh: XP muốn giải quyết điều gì?
+## 2. Context: What Problem Is XP Trying to Solve?
 
-### 2.1. Thay đổi là điều bình thường trong phát triển phần mềm
+### 2.1. Change Is Normal in Software Development
 
-Một sản phẩm thay đổi khi nhóm học thêm từ người sử dụng:
+Products evolve as teams learn from users:
 
-- Học viên muốn tiếp tục đúng bài đang dở, nhưng cần xử lý trường hợp chuyển tài khoản.
-- Product Owner phát hiện thông tin phí vận chuyển cần được tính lại khi đổi địa chỉ.
-- Người kiểm thử nêu trường hợp dữ liệu cũ có cấu trúc khác dữ liệu mới.
-- Hệ thống cần vá lỗi bảo mật và cập nhật phụ thuộc.
-- API đối tác thay đổi, buộc đội sửa luồng trải nghiệm và tích hợp.
+- Learners want to resume unfinished lessons while handling account switching cleanly.
+- Product Owner learns fee info must recalculate upon address changes.
+- Testers uncover legacy records structured differently from new records.
+- Systems require security patches and dependency upgrades.
+- Partner APIs shift, forcing flow and integration updates.
 
-Trong môi trường ấy, nếu mỗi thay đổi phải “xin phép đúng tác giả” rồi chờ người đó rảnh, thời gian tạo phản hồi nhanh bị kéo dài. **Giá trị người dùng có thể bị chậm dù mọi thành viên đều bận rộn**.
+In such settings, if every edit requires "asking permission from the original author" and waiting until they are free, feedback loops stretch out. **User value slows down even while everyone looks busy.**
 
-XP nhấn mạnh một tập hợp thực hành kỹ thuật và cộng tác giúp đội thay đổi phần mềm thường xuyên mà vẫn có cơ sở tin vào chất lượng: **kiểm thử liên tục, refactoring, thiết kế đơn giản, tích hợp thường xuyên, pairing, phát hành nhỏ và cùng chịu trách nhiệm về mã**.
+XP emphasizes engineering and collaborative practices enabling frequent software changes with grounded quality confidence: **continuous testing, refactoring, simple design, frequent integration, pairing, small releases, and shared responsibility for code**.
 
-### 2.2. Các giá trị XP hỗ trợ sở hữu chung
+### 2.2. XP Values Supporting Collective Ownership
 
-XP thường được trình bày qua năm giá trị: **communication, simplicity, feedback, courage, respect** — giao tiếp, đơn giản, phản hồi, can đảm và tôn trọng.
+XP is commonly framed around five values: **communication, simplicity, feedback, courage, and respect**.
 
-| Giá trị | Biểu hiện khi sở hữu mã chung |
-| --- | --- |
-| **Giao tiếp** | Hỏi người hiểu miền nghiệp vụ, trao đổi ý định thay đổi, giải thích quyết định qua review hoặc pairing. |
-| **Đơn giản** | Chọn thay đổi nhỏ dễ hiểu; không nhân đôi quy tắc để tránh sửa module của người khác. |
-| **Phản hồi** | Dùng unit/integration test, CI, phản hồi reviewer và kết quả sản phẩm để biết thay đổi có an toàn và có ích. |
-| **Can đảm** | Dám cải thiện mã khó hiểu, dám báo lỗi và dám yêu cầu hỗ trợ ở khu vực mình chưa thành thạo. |
-| **Tôn trọng** | Không coi mã của người khác là “mã tệ”, không âm thầm phá hợp đồng hoặc bỏ qua hiểu biết của chuyên gia. |
+| Value | Expression Under Collective Ownership |
+|---|---|
+| **Communication** | Ask domain experts, announce intended edits, explain rationale via reviews or pairing. |
+| **Simplicity** | Make small, readable edits; never duplicate rules just to avoid touching someone else's module. |
+| **Feedback** | Use unit/integration tests, CI, reviewer feedback, and live outcomes to verify edits are safe and helpful. |
+| **Courage** | Dare to clean up confusing code, report bugs, and ask for help in unfamiliar areas. |
+| **Respect** | Never dismiss teammates' code as "junk"; never silently break contracts or ignore specialist insight. |
 
-**Sở hữu chung không có nghĩa phủ nhận chuyên môn.** Nó biến chuyên môn thành năng lực được chia sẻ, thay vì một chiếc khóa ngăn người khác sửa phần mềm.
+**Collective ownership does not dismiss deep expertise.** It turns expertise into shared team capability instead of a lock barring others from improving software.
 
-## 3. Quyền sở hữu mã chung nghĩa là gì?
+## 3. What Does Collective Code Ownership Mean?
 
-### 3.1. Từ “đây là mã của tôi” sang “đây là sản phẩm của chúng ta”
+### 3.1. From "My Code" to "Our Product"
 
-Trong cách làm sở hữu chung, một Developer được phép sửa bất kỳ phần mã nào **mà việc tạo một thay đổi cần thiết và an toàn đòi hỏi**, trong những giới hạn về quyền truy cập, chính sách kỹ thuật và bảo mật mà đội/tổ chức đã công bố.
+Under collective ownership, any Developer may modify any code **required to deliver a necessary, safe change**, within access controls, technical policies, and security rules published by the team/organization.
 
-Ví dụ, khi sửa lỗi “Tiếp tục học”, một thành viên chuyên frontend có thể:
+For example, when fixing the "Resume Learning" bug, a frontend-focused member can:
 
-1. Đọc và xác định lớp backend trả tiến độ.
-2. Cùng Developer hiểu xác thực xem quy tắc chọn tài khoản đang sai ở đâu.
-3. Viết hoặc sửa kiểm thử thể hiện trường hợp tài khoản A/B.
-4. Thực hiện thay đổi nhỏ trong backend nếu đủ năng lực, hoặc pairing để làm việc đó.
-5. Chạy kiểm thử và gửi thay đổi qua quy trình review/CI.
-6. Chia sẻ điều vừa học để lần sau đội xử lý nhanh hơn.
+1. Read and locate the backend class returning progress.
+2. Pair with someone familiar with auth to spot where account matching fails.
+3. Add or fix tests covering account A/B switching.
+4. Implement the small backend fix if capable, or pair to complete it.
+5. Run checks and submit through review/CI.
+6. Share what was learned so the team handles the next case faster.
 
-Điểm thay đổi là **không có rào cản “chỉ tác giả gốc mới được sửa”**. Tuy nhiên, việc một người *có thể tham gia* không đồng nghĩa người đó *đã hiểu đủ để tự sửa mọi vùng mã có rủi ro cao mà không cần hỗ trợ*.
+The shift is **removing "only the original author may touch this" barriers**. Still, being *permitted to contribute* does not mean someone *already knows enough to alter high-risk areas solo without support*.
 
-### 3.2. So sánh ba mô hình thực hành
+### 3.2. Comparing Three Ownership Models
 
-| Tiêu chí | Sở hữu mạnh theo cá nhân/nhóm (*strong ownership*) | Sở hữu tương đối linh hoạt (*weak ownership*) | Sở hữu chung (*collective ownership*) |
-| --- | --- | --- | --- |
-| **Ai thường sửa module?** | Chủ sở hữu được chỉ định | Người khác có thể sửa, thường trao đổi với chủ sở hữu | Thành viên đủ năng lực được sửa nơi cần thiết theo quy ước của đội |
-| **Khi tác giả vắng mặt** | Dễ phải chờ | Có thể xử lý nếu tìm được hỗ trợ | Đội có động lực xây khả năng xử lý chung |
-| **Chia sẻ tri thức** | Có nguy cơ tập trung | Thay đổi tùy nhóm | Phải trở thành hoạt động chủ động |
-| **Nhất quán thiết kế** | Dễ nhất quán cục bộ nhưng có thể lệch giữa module | Cần cơ chế trao đổi | Phụ thuộc vào chuẩn chung, kiểm thử, review và CI |
-| **Tốc độ phản hồi** | Có thể chậm vì hàng chờ chuyên gia | Trung gian, tùy phụ thuộc | Có thể giảm chờ khi năng lực và quy trình phù hợp |
-| **Rủi ro đặc trưng** | Bus factor thấp, handoff | Mơ hồ quyền quyết định | Sửa bừa, kiến trúc phân mảnh nếu thiếu rào chắn |
+| Criterion | Strong Individual/Team Ownership | Weak Ownership | Collective Ownership |
+|---|---|---|---|
+| **Who normally edits a module?** | Designated owner | Others may edit, usually consulting owner | Skilled team members edit wherever needed per team rules |
+| **When author is away** | Easy to stall | Workable if help is found | Team actively builds shared handling capability |
+| **Knowledge sharing** | Risks concentration | Varies by team | Must be an active ongoing habit |
+| **Design consistency** | Strong locally; may drift across modules | Needs coordination | Relies on shared standards, tests, review, CI |
+| **Feedback speed** | Slows behind specialist queues | Moderate, dependency-bound | Cuts waits when skills and safeguards align |
+| **Typical risk** | Low bus factor, handoff delays | Blurred decision authority | Reckless edits or fragmented design without guardrails |
 
-Đây là các **kiểu tổ chức trách nhiệm**, không phải bảng xếp hạng tuyệt đối. Với hệ thống bị ràng buộc bởi an toàn, tuân thủ hoặc kiến trúc phức tạp, đội vẫn cần những người có quyền phê duyệt phù hợp. Mục tiêu XP là **xóa rào cản không cần thiết đối với việc tạo giá trị**, không xóa kiểm soát chính đáng.
+These are **responsibility models**, not an absolute ranking. Safety-critical, regulated, or complex systems still need authorized approvers. XP's goal is **removing needless friction to value delivery**, not deleting legitimate controls.
 
-### 3.3. “Collective” là trách nhiệm chung, không phải không có người chịu trách nhiệm
+### 3.3. "Collective" Means Shared Accountability, Not Zero Accountability
 
-Khi lỗi phát sinh từ một thay đổi:
+When a change causes a defect:
 
-- **Người thực hiện** vẫn phải chuẩn bị thay đổi cẩn thận, chạy kiểm chứng và giải thích lý do.
-- **Người review** vẫn phải đánh giá những rủi ro theo chính sách, không chỉ bấm nút chấp thuận.
-- **Đội phát triển** vẫn phải cải thiện thiết kế, test và quy trình nếu lỗi có thể tái diễn.
-- **Người chịu trách nhiệm sản phẩm** vẫn cần biết tác động đến người dùng và thứ tự backlog.
-- **Người được phân quyền vận hành** vẫn phải quyết định những thao tác production nhạy cảm.
+- The **implementer** still prepares changes carefully, runs verification, and explains intent.
+- **Reviewers** still assess risks against policy rather than rubber-stamping approvals.
+- The **development team** improves design, tests, and processes so bugs do not recur.
+- **Product leadership** stays informed on user impact and backlog order.
+- **Authorized ops roles** still govern sensitive production actions.
 
-Không nên lấy chữ “chung” để né câu hỏi “ai sẽ sửa lỗi và theo dõi đến khi giải quyết?”. Có thể phân công **người điều phối một việc cụ thể** mà không biến họ thành chủ sở hữu độc quyền của module mã.
+Never hide behind "shared" to dodge "who is fixing this and seeing it through?" Assign a **specific driver for a task** without turning them into the sole lifetime owner of a code module.
 
-## 4. Vì sao quyền sở hữu chung giúp nhóm Agile?
+## 4. Why Does Collective Ownership Help Agile Teams?
 
-### 4.1. Giảm thời gian chờ theo ranh giới chuyên môn
+### 4.1. Shrinking Wait Times Across Skill Boundaries
 
-Một hạng mục có thể bị trì hoãn vì phải lần lượt chờ frontend, backend, dữ liệu, kiểm thử và vận hành. Trong khi đó, tổng thời gian **thực sự thay đổi mã** nhỏ hơn nhiều thời gian chờ.
+An item can stall waiting sequentially on frontend, backend, data, QA, and ops. Meanwhile, **actual hands-on coding time** is often tiny compared to queue wait time.
 
-Ví dụ giả định:
+Hypothetical example:
 
-| Hoạt động | Thời gian thực hiện | Thời gian chờ |
-| --- | ---: | ---: |
-| Làm rõ quy tắc tiến độ | 2 giờ | 1 ngày chờ người phụ trách |
-| Thêm kiểm tra phân quyền | 3 giờ | 2 ngày chờ chủ sở hữu module |
-| Viết và chạy test | 2 giờ | 1 ngày chờ môi trường |
-| Review và tích hợp | 1 giờ | 2 ngày chờ reviewer duy nhất |
+| Activity | Active Work Time | Wait Time |
+|---|---|---|
+| Clarify progress rule | 2 hours | 1 day waiting on owner |
+| Add authorization check | 3 hours | 2 days waiting on module owner |
+| Write and run tests | 2 hours | 1 day waiting on environment |
+| Review and integrate | 1 hour | 2 days waiting on sole reviewer |
 
-Các con số chỉ minh họa. **Một ngày công không đồng nghĩa một ngày lịch**. Khi nhiều người có thể phối hợp ở những khu vực liên quan, đội có thể giảm hàng chờ; việc giảm chờ thường quan trọng hơn cố tối ưu vài phút gõ mã.
+Figures are illustrative. **Effort-days are not calendar-days.** When multiple people can collaborate across adjacent areas, teams cut queues—and shrinking wait times usually beats shaving minutes off typing.
 
-### 4.2. Giảm phụ thuộc vào một người
+### 4.2. Reducing Single-Person Dependency
 
-**Bus factor** là cách nói về số người có kiến thức then chốt mà nếu vắng mặt thì khả năng phát triển/bảo trì bị ảnh hưởng nghiêm trọng. Nếu chỉ một người hiểu cơ chế phân quyền, đội có rủi ro cao khi người đó nghỉ, chuyển việc hoặc đang xử lý sự cố khác.
+**Bus factor** describes how many key people must be absent before maintenance/development stalls badly. If only one person understands authorization, the team carries high risk whenever that person takes leave, moves teams, or fights an incident.
 
-Sở hữu chung khuyến khích:
+Collective ownership encourages:
 
-- Pairing giữa người quen và chưa quen module.
-- Review qua các phần mã khác nhau.
-- Tài liệu tối thiểu về quyết định thiết kế và cách kiểm chứng.
-- Tự động hóa việc kiểm tra quy tắc đã biết.
-- Duy trì khả năng chạy test trên môi trường phát triển của nhiều thành viên.
+- Pairing between module veterans and newcomers.
+- Cross-module code reviews.
+- Minimal docs on design decisions and verification steps.
+- Automating checks for known rules.
+- Keeping test execution working on every developer's machine.
 
-Điều này không yêu cầu “mỗi người biết tất cả như nhau”. **Tăng khả năng hỗ trợ chéo** là hướng thực tế hơn.
+This does not demand "everyone knows everything equally." **Raising cross-support capacity** is the realistic target.
 
-### 4.3. Cải thiện sự nhất quán của sản phẩm
+### 4.3. Improving Product Consistency
 
-Nếu từng tác giả có thể tự tạo quy tắc lỗi, tên lớp và cấu trúc thư mục riêng, cùng một hành trình người dùng có thể biểu hiện không nhất quán. Chuẩn chung giúp mọi thay đổi đi qua một **ngôn ngữ thiết kế nhất quán**, dù tác giả khác nhau.
+If every author invents private error formats, class names, and folder layouts, one user journey behaves inconsistently. Shared conventions route edits through a **consistent design language** regardless of author.
 
-Ví dụ:
+For instance:
 
-- Các API đều kiểm tra quyền truy cập theo một hợp đồng rõ.
-- Các thông báo lỗi cùng cách mã hóa và cấu trúc.
-- Các thử nghiệm đều được đặt tên mô tả hành vi.
-- Các phương thức đọc/ghi dữ liệu đều tuân thủ quy ước về transaction.
-- Những phần mã nhạy cảm luôn có kiểm thử ranh giới phù hợp.
+- APIs enforce access control via one clear contract.
+- Errors follow uniform codes and payloads.
+- Tests use behavior-describing naming.
+- Data read/write methods respect consistent transaction rules.
+- Sensitive paths carry appropriate boundary tests.
 
-Lợi ích không chỉ là “code đẹp”. Nó là **giảm sai sót và giảm thời gian hiểu để sửa khi người dùng cần**.
+The payoff is not just "neat code." It is **fewer mistakes and faster comprehension when users need changes**.
 
-### 4.4. Tăng khả năng refactor xuyên module
+### 4.4. Enabling Cross-Module Refactoring
 
-Một cải tiến thiết kế như đổi cách biểu diễn mã khóa học có thể chạm tới API, nghiệp vụ, dữ liệu và kiểm thử. Với ownership độc quyền, Developer phải tạo nhiều ticket và chờ nhiều chủ sở hữu. Với ownership chung có kiểm soát, đội có thể thực hiện **refactor nhỏ trên toàn bộ đường đi**, kiểm chứng và tích hợp thay đổi theo phạm vi đã chọn.
+A design improvement—such as updating how course IDs are modeled—can span APIs, business logic, persistence, and tests. Under strict ownership, a Developer files multiple tickets and waits on multiple owners. Under controlled collective ownership, the team runs **small end-to-end refactorings**, verifies, and integrates cleanly.
 
-Không vì thế mà khuyến khích refactor toàn hệ thống trong cùng một PR. **Phạm vi càng lớn, cần rủi ro càng rõ và bước kiểm chứng càng chặt**.
+That is no license for full-system rewrites in one PR. **Larger scope demands clearer risk visibility and tighter verification.**
 
-## 5. Sở hữu chung không phải quyền truy cập không giới hạn
+## 5. Collective Ownership Is Not Unrestricted Access
 
-### 5.1. Phân biệt bốn loại quyền
+### 5.1. Separating Four Kinds of Authority
 
-| Loại quyền | Câu hỏi | Cơ chế phù hợp |
-| --- | --- | --- |
-| **Quyền tham gia thay đổi mã** | Ai có thể đề xuất và thực hiện sửa đổi ở module này? | Cơ chế cộng tác, hướng dẫn, pairing và branch/PR theo chính sách |
-| **Quyền phê duyệt thay đổi** | Thay đổi nào cần review, người có năng lực chuyên môn nào cần tham gia? | Rule review theo rủi ro, đặc biệt ở an toàn và dữ liệu |
-| **Quyền triển khai/đụng production** | Ai được phép chạy migration, xem dữ liệu thật hoặc bật tính năng? | Phân quyền tối thiểu, kiểm soát truy cập, nhật ký và phê duyệt cần thiết |
-| **Quyền quyết định sản phẩm/kiến trúc** | Ai chịu trách nhiệm về mục tiêu, ưu tiên, giao ước lớn hoặc chính sách? | Product Owner, Developers, kiến trúc sư/chuyên gia theo cơ chế đã rõ |
+| Authority Type | Question | Appropriate Control |
+|---|---|---|
+| **Code change participation** | Who may propose and make edits in this module? | Collaboration rules, mentoring, pairing, branch/PR policies |
+| **Change approval** | Which edits need review and which specialists? | Risk-tiered review rules, especially on safety and data |
+| **Deployment / production access** | Who runs migrations, reads live data, or toggles flags? | Least-privilege access, audit logs, required approvals |
+| **Product / architectural authority** | Who owns goals, priorities, major contracts, or policies? | Product Owner, Developers, architects/specialists per governance |
 
-**Collective code ownership chủ yếu giải quyết sự phối hợp thay đổi mã trong đội**. Nó không thay thế kiểm soát an toàn thông tin, nguyên tắc phân quyền tối thiểu hoặc trách nhiệm pháp lý.
+**Collective code ownership primarily governs team-level code collaboration.** It never overrides information security, least-privilege access, or regulatory duties.
 
-### 5.2. Khu vực mã nhạy cảm cần rào chắn tương xứng
+### 5.2. Sensitive Areas Warrant Proportional Guardrails
 
-Ví dụ:
+Examples:
 
-- Xác thực, phân quyền và xử lý dữ liệu cá nhân.
-- Tính tiền, đối soát, hoàn tiền hoặc thanh toán.
-- Migration dữ liệu khó đảo ngược.
-- Mã điều khiển hệ thống có ảnh hưởng an toàn vật lý.
-- Cấu hình production và secret.
+- Authentication, authorization, and personal data handling.
+- Billing, reconciliation, refunds, or payments.
+- Hard-to-reverse data migrations.
+- Safety-critical control software.
+- Production configs and secrets.
 
-Ở những khu vực này, một Developer có thể tham gia sửa mã theo tinh thần sở hữu chung, nhưng phải **kiểm tra hợp đồng, test phù hợp, review chuyên môn và quyền vận hành** theo yêu cầu. Không có rào chắn nào trong các yêu cầu ấy mâu thuẫn với XP nếu chúng giúp tạo thay đổi **an toàn và duy trì được**.
+In such zones, any Developer can contribute edits under collective ownership, while honoring **contract checks, thorough tests, specialist reviews, and operational permissions**. None of those guardrails conflict with XP when they keep changes **safe and sustainable**.
 
-### 5.3. Chuyên gia là người hỗ trợ, không phải điểm nghẽn bắt buộc
+### 5.3. Specialists as Enablers, Not Mandatory Chokepoints
 
-Một chuyên gia bảo mật có thể:
+A security specialist can:
 
-- Làm rõ threat model của module.
-- Viết ví dụ kiểm thử quan trọng cùng nhóm.
-- Pairing cho một thay đổi khó.
-- Cải thiện hướng dẫn để người khác có thể sửa an toàn.
-- Review những trường hợp rủi ro cao thật sự.
+- Clarify the module's threat model.
+- Co-author vital security test examples.
+- Pair on tricky edits.
+- Improve guides so teammates edit safely.
+- Review genuinely high-risk changes.
 
-Nếu mọi thay đổi, kể cả sửa tên biến không ảnh hưởng hành vi, đều phải chờ chuyên gia duyệt nhiều ngày, đội nên kiểm tra **có thể phân loại rủi ro và tự động hóa phần kiểm tra nào**. Nhưng với thay đổi tác động dữ liệu nhạy cảm, ưu tiên bảo vệ người dùng hơn tốc độ gộp mã.
+If trivial non-functional edits—like renaming a local variable—wait days for specialist sign-off, check **how to tier risk and automate basic guards**. Yet when sensitive data is at stake, protecting users beats merge speed.
 
-## 6. Quy ước mã nguồn thống nhất là gì?
+## 6. What Are Consistent Coding Standards?
 
-### 6.1. Mã nguồn là phương tiện giao tiếp giữa nhiều người
+### 6.1. Code Is Communication Across People
 
-Một đoạn mã thường được **đọc và sửa bởi nhiều người hơn số người viết ban đầu**. Khi ownership chung, người chưa từng viết module sẽ phải tìm đúng chỗ và hiểu ý định. Quy ước chung giúp giảm công sức đoán:
+Code is **read and modified by more people than originally wrote it**. Under collective ownership, someone unfamiliar with a module must find the right place and grasp intent quickly. Shared standards reduce guesswork:
 
-- Tên lớp, phương thức, biến và gói nói được ý nghĩa.
-- Cấu trúc lớp/hàm nhất quán với miền nghiệp vụ.
-- Cách xử lý lỗi và log có dự đoán được.
-- Mã kiểm thử nói được hành vi và giới hạn.
-- Các thay đổi dễ đọc trong diff vì định dạng được tự động hóa.
-- Quy tắc mới được công bố, có ví dụ và được áp dụng nhất quán.
+- Class, method, variable, and package names convey intent.
+- Module/class structure aligns with the business domain.
+- Error handling and logging stay predictable.
+- Tests clearly state expected behaviors and limits.
+- Diffs remain clean via automated formatting.
+- New conventions are published, illustrated, and applied consistently.
 
-**Coding standards không chỉ là thụt lề 2 hay 4 dấu cách.** Các quy định về định dạng có thể tự động hóa; phần quan trọng hơn là thói quen xây hệ thống dễ hiểu, dễ thay đổi và có thể kiểm chứng.
+**Coding standards are not merely 2 vs. 4 spaces.** Mechanical formatting belongs to automation; the deeper value is building a readable, changeable, verifiable system.
 
-### 6.2. Quy ước nên phục vụ mục tiêu nào?
+### 6.2. What Goals Should Standards Serve?
 
-Một quy tắc đáng giữ nếu nó hỗ trợ ít nhất một mục tiêu:
+Keep a convention only if it advances at least one goal:
 
-1. **Dễ đọc và diễn giải ý định.**
-2. **Hạn chế lỗi hoặc hành vi không an toàn.**
-3. **Giảm tranh luận lặp lại trong code review.**
-4. **Giúp thành viên mới tham gia sửa mã nhanh hơn.**
-5. **Tạo tính nhất quán cho API và dữ liệu.**
-6. **Hỗ trợ refactor và test tự động.**
-7. **Giảm chi phí thay đổi trong tương lai.**
+1. **Readability and clear intent.**
+2. **Preventing bugs or unsafe behavior.**
+3. **Eliminating repetitive code-review debates.**
+4. **Helping newcomers contribute safely sooner.**
+5. **Consistency across APIs and data.**
+6. **Supporting refactoring and automated tests.**
+7. **Lowering future cost of change.**
 
-Nếu một quy tắc đòi nhiều thao tác nhưng không có lợi ích rõ, nhóm nên xem lại thay vì coi nó bất biến chỉ vì “đã viết trong wiki”.
+If a rule demands heavy effort for unclear gain, revise it rather than treating it as sacred just because "it's on the wiki."
 
-### 6.3. Phân loại quy ước theo mức bắt buộc
+### 6.3. Classifying Conventions by Strictness
 
-Một cách phân loại thực dụng:
+A pragmatic breakdown:
 
-| Mức | Ý nghĩa | Ví dụ |
-| --- | --- | --- |
-| **Bắt buộc vì an toàn/tính đúng** | Vi phạm có thể gây hại hoặc phá tiêu chuẩn sản phẩm | Không log secret; phải kiểm tra phân quyền tại ranh giới tin cậy; kiểm tra lỗi dữ liệu |
-| **Bắt buộc để tích hợp ổn định** | Giữ hợp đồng và khả năng build/test chung | Formatter, quy tắc import, API tương thích, pipeline test |
-| **Quy ước cộng tác** | Tạo mã dễ đọc và giảm tranh luận | Naming, cấu trúc gói, cách đặt tên test, độ phức tạp hàm |
-| **Hướng dẫn có thể linh hoạt** | Mặc định tốt nhưng có ngoại lệ hợp lý | Một số lựa chọn đặt tên hoặc tách lớp tùy bối cảnh |
+| Tier | Meaning | Examples |
+|---|---|---|
+| **Mandatory for safety/correctness** | Violations risk harm or broken product standards | Never log secrets; enforce auth at trusted boundaries; validate data errors |
+| **Mandatory for stable integration** | Preserves shared contracts and build/test health | Formatter, import rules, API compatibility, CI test gates |
+| **Collaborative conventions** | Keeps code readable and review focused | Naming, package layout, test naming, method complexity |
+| **Flexible guidelines** | Good defaults allowing reasoned exceptions | Certain naming or class-splitting judgment calls by context |
 
-Chính sách cần giải thích **ai có thể quyết định ngoại lệ, cách ghi lý do và cách xem lại**. Không nên dùng một con số độ dài hàm hoặc số dòng PR như luật tuyệt đối trong mọi trường hợp.
+Policies should state **who approves exceptions, how rationale is logged, and when rules get reviewed**. Avoid enforcing arbitrary numbers like max method lines or PR lines across every situation.
 
-## 7. Những nhóm quy ước mã nguồn nên thống nhất
+## 7. Groups of Coding Standards Worth Aligning
 
-### 7.1. Tên gọi và ngôn ngữ miền nghiệp vụ
+### 7.1. Naming and Domain Language
 
-Một hệ thống quản lý tiến độ học nên dùng thuật ngữ rõ ràng:
+A learning-progress system should use clear terms:
 
-| Kém rõ | Rõ nghĩa hơn | Vì sao |
-| --- | --- | --- |
-| `data`, `obj`, `info` | `lessonProgress`, `enrollment` | Giúp người đọc hiểu loại dữ liệu và ý định |
-| `doProcess()` | `resumeLastAccessibleLesson()` | Nêu hành vi thay vì từ chung chung |
-| `flag`, `status2` | `isCourseAccessActive` | Giảm suy đoán về điều kiện |
-| `x1`, `tmp2` | `learnerId`, `lessonId` | Phân biệt những định danh cùng kiểu |
-| `check()` | `canAccessLesson()` | Làm rõ câu hỏi boolean, giúp test diễn đạt hành vi |
+| Unclear | Clearer | Why |
+|---|---|---|
+| `data`, `obj`, `info` | `lessonProgress`, `enrollment` | Signals data type and domain intent |
+| `doProcess()` | `resumeLastAccessibleLesson()` | Names behavior rather than generic action |
+| `flag`, `status2` | `isCourseAccessActive` | Removes guesswork on boolean conditions |
+| `x1`, `tmp2` | `learnerId`, `lessonId` | Distinguishes same-typed identifiers |
+| `check()` | `canAccessLesson()` | Clarifies boolean question and reads naturally in tests |
 
-Tên trong bảng là **gợi ý có ngữ cảnh**, không phải quy tắc chỉ có một cách đúng. Nhóm cần chọn ngôn ngữ miền thống nhất với Product Owner và những người hiểu nghiệp vụ. Không nên để một nơi dùng “student”, nơi khác “learner”, nơi khác “user” nếu thực chất đang chỉ cùng một khái niệm mà chưa có chủ đích.
+Names above are **contextual examples**, not one-size-fits-all rules. Align vocabulary with the Product Owner and domain experts. Avoid mixing `student`, `learner`, and `user` randomly for the exact same concept unless intentional.
 
-### 7.2. Định dạng, import và cấu trúc mã
+### 7.2. Formatting, Imports, and Layout
 
-Các lựa chọn như số khoảng trắng, xuống dòng, sắp xếp import, độ dài dòng và vị trí dấu ngoặc nên **được tự động hóa bằng formatter/linter** ở môi trường phát triển và CI.
+Spacing, line wraps, import ordering, line length, and brace placement should be **automated via formatters/linters** locally and in CI.
 
-Lợi ích:
+Benefits:
 
-- Diff chứa thay đổi hành vi thay vì hàng trăm dòng chỉnh khoảng trắng.
-- Người review tập trung vào tính đúng, bảo mật và thiết kế.
-- Thành viên mới không phải đoán “phong cách của chủ module”.
-- Chất lượng định dạng ổn định dù người sửa khác nhau.
+- Diffs show behavioral edits instead of hundreds of whitespace changes.
+- Reviewers focus on correctness, security, and design.
+- Newcomers do not guess "the module owner's style."
+- Formatting stays uniform across authors.
 
-Có thể áp dụng một style guide hiện có, chẳng hạn **Google Java Style Guide**, hoặc thiết kế quy ước của đội. Không cần tranh luận mọi lựa chọn từ đầu nếu một bộ chuẩn đủ phù hợp đã tồn tại.
+Adopting an established baseline such as **Google Java Style Guide** or customizing one for the team works well—no need to debate every rule from scratch.
 
-### 7.3. Cấu trúc và ranh giới module
+### 7.3. Module Structure and Boundaries
 
-Quy ước thiết kế có thể gồm:
+Design conventions might state:
 
-- Một chức năng nghiệp vụ có vị trí và tên gói dễ tìm.
-- Controller không chứa toàn bộ logic nghiệp vụ.
-- Phân quyền được thực thi ở ranh giới phù hợp; không chỉ ẩn nút giao diện.
-- Giao dịch dữ liệu (*transaction*) có ranh giới rõ.
-- Tránh truy cập trực tiếp bảng nội bộ của module khác nếu có hợp đồng truy cập được công bố.
-- Những API công khai có cách xử lý lỗi và phiên bản nhất quán.
-- Không dùng biến toàn cục hoặc trạng thái dùng chung không kiểm soát.
-- Phụ thuộc giữa các module có chiều rõ để tránh vòng lặp.
+- Business capabilities live in predictable packages/locations.
+- Controllers do not hold all business logic.
+- Authorization runs at trusted boundaries, never solely by hiding UI buttons.
+- Data transactions have clear boundaries.
+- Avoid querying another module's internal tables directly when public contracts exist.
+- Public APIs use consistent error handling and versioning.
+- Avoid uncontrolled global state or shared mutable singletons.
+- Dependencies flow cleanly without cycles.
 
-**Không phải mọi dự án đều cần kiến trúc nhiều lớp hoặc microservices.** Mục tiêu là tính rõ ràng của trách nhiệm và khả năng kiểm chứng thay đổi, không phải số lớp trừu tượng.
+**Not every project needs multi-layer enterprise patterns or microservices.** The goal is clear responsibilities and testability—not layer count.
 
-### 7.4. Lỗi, log và dữ liệu nhạy cảm
+### 7.4. Errors, Logs, and Sensitive Data
 
-Nên thống nhất:
+Agree on:
 
-- Lỗi nào trả về thông điệp cho người dùng, lỗi nào chỉ ghi trong log kỹ thuật.
-- Cách sử dụng mã lỗi và correlation ID khi cần.
-- Không ghi mật khẩu, token, dữ liệu riêng tư vượt mục đích xử lý.
-- Phân biệt lỗi kỳ vọng theo nghiệp vụ và lỗi hệ thống.
-- Không “nuốt” exception khiến thành công giả.
-- Khi retry, cần xét idempotency, giới hạn và tác động phụ.
-- Dữ liệu ranh giới cần được xác thực theo chính sách nhất quán.
+- Which errors surface to users vs. stay in technical logs.
+- Error codes and correlation IDs where helpful.
+- Never logging passwords, tokens, or excess personal data.
+- Separating expected business rejections from system faults.
+- Never swallowing exceptions into fake success.
+- Accounting for idempotency, retry limits, and side effects when retrying.
+- Validating inputs at system boundaries consistently.
 
-Quy ước này quan trọng khi nhiều người sửa cùng luồng, vì một điểm log hoặc xử lý lỗi sai có thể làm hệ thống khó chẩn đoán hoặc gây lộ dữ liệu.
+When multiple engineers edit one flow, one careless log line or swallowed exception can break diagnostics or leak private data.
 
-### 7.5. Quy ước kiểm thử
+### 7.5. Testing Conventions
 
-Đội nên có cách gọi tên và tổ chức test cho dễ tìm:
+Organize and name tests so anyone can navigate them:
 
-- Test mô tả **hành vi và kết quả mong đợi**, không chỉ tên method.
-- Trường hợp phổ biến và ranh giới quan trọng được thể hiện rõ.
-- Dữ liệu kiểm thử độc lập, không dựa vào thứ tự chạy nếu không cần.
-- Không gọi mạng hoặc dịch vụ thực ngoài ý muốn trong unit test.
-- Integration test kiểm tra hợp đồng giữa thành phần quan trọng.
-- Khi sửa lỗi, bổ sung bằng chứng giúp **lỗi tương tự khó tái xuất hiện**.
-- Test không ổn định phải được phân loại và xử lý, không chỉ chạy lại cho đến xanh.
+- Test names express **behavior and expected outcomes**, not just method names.
+- Common flows and critical boundaries stand out clearly.
+- Test data stays isolated and independent of execution order.
+- Unit tests avoid unintended live network or external service calls.
+- Integration tests verify contracts between key components.
+- Bug fixes add regression evidence so **similar defects cannot silently return**.
+- Flaky tests get triaged and fixed rather than rerun until green.
 
-Nhờ quy ước chung, một người mới sửa module vẫn nhận ra test nào đang bảo vệ hành vi của người sử dụng.
+Consistent test conventions let newcomers immediately see which behaviors are guarded.
 
-### 7.6. Quy ước review và tài liệu quyết định
+### 7.6. Review and Decision-Record Conventions
 
-Một thay đổi đáng review nên giải thích:
+Substantive PRs should explain:
 
-- Vấn đề/giá trị mà thay đổi giải quyết.
-- Ranh giới phạm vi và điều chưa làm.
-- Những test đã chạy và rủi ro còn lại.
-- Các hợp đồng/API/dữ liệu bị ảnh hưởng.
-- Cách triển khai và quay lại nếu cần.
-- Lý do của quyết định thiết kế không hiển nhiên.
+- Problem or value addressed.
+- Scope boundaries and what stays out of scope.
+- Tests executed and remaining risks.
+- Affected APIs, contracts, or data.
+- Deployment and rollback notes if relevant.
+- Rationale for non-obvious design choices.
 
-Với quyết định kiến trúc tác động lâu dài, một **Architecture Decision Record (ADR)** ngắn có thể hữu ích. Với đổi tên nhỏ, mô tả PR ngắn có thể đủ. **Tài liệu phải tương xứng rủi ro và giúp người sau tiếp tục công việc**, không tạo thủ tục cho có.
+For lasting architectural choices, a brief **Architecture Decision Record (ADR)** helps; for tiny renames, a short PR summary suffices. **Documentation should match risk and help the next contributor**, never create busywork.
 
-## 8. Ví dụ Java: cùng sửa một quy tắc quan trọng
+## 8. Java Example: Fixing an Important Rule Together
 
-Giả sử chức năng “Tiếp tục học” lấy tiến độ gần nhất theo `learnerId` và `courseId`. Một lỗi bảo mật xuất hiện khi thành viên dùng một mã tiến độ không thuộc tài khoản đang đăng nhập.
+Suppose "Resume Learning" fetches latest progress by `learnerId` and `courseId`. A security bug emerges when a user passes a progress ID belonging to someone else's account.
 
-### 8.1. Đoạn mã khó kiểm soát
+### 8.1. Hard-to-Verify Code
 
-Đoạn minh họa:
+Illustrative snippet:
 
 ```java
 public Progress get(String id, String user) {
@@ -331,19 +331,19 @@ public Progress get(String id, String user) {
 }
 ```
 
-Vấn đề có thể thấy:
+Visible problems:
 
-- Tên `get`, `id`, `user` không biểu đạt ý nghĩa.
-- Tham số `user` không được dùng trong kiểm tra.
-- Trả về `null` khiến nơi gọi phải suy đoán.
-- Không rõ lớp này được phép truy xuất tiến độ cho ai.
-- Không có dấu hiệu bảo vệ quyền truy cập hay hành vi cần kiểm chứng.
+- Names `get`, `id`, `user` hide intent.
+- Parameter `user` is completely unused in verification.
+- Returning `null` forces callers to guess.
+- Unclear whom this method authorizes to read progress.
+- No sign of access checks or verifiable safeguards.
 
-**Không thể kết luận chỉ từ đoạn mã rằng toàn bộ hệ thống đã có lỗ hổng**, vì kiểm tra có thể tồn tại ở tầng khác. Tuy nhiên, nó là dấu hiệu cần xem hợp đồng bảo mật đầu-cuối và viết test phù hợp thay vì “vá” tùy hứng.
+**One cannot conclude the entire system is vulnerable from this snippet alone**, as another layer might enforce permissions. Still, it signals an urgent need to verify end-to-end security contracts and add proper tests instead of ad-hoc patching.
 
-### 8.2. Một cách cải thiện rõ ràng hơn
+### 8.2. A Clearer Improvement
 
-Ví dụ mã Java sau chỉ minh họa ý định thiết kế; các kiểu `ProgressRepository`, `Progress` và `AccessDeniedException` phải được định nghĩa phù hợp trong hệ thống thực:
+The Java snippet below illustrates design intent; `ProgressRepository`, `Progress`, and `AccessDeniedException` must be properly defined in the real system:
 
 ```java
 public final class LearningProgressService {
@@ -372,625 +372,625 @@ public final class LearningProgressService {
 }
 ```
 
-Các điểm đội cần trao đổi:
+Points the team should verify together:
 
-1. **Tên gọi diễn đạt ý định:** phương thức chỉ trả tiến độ phù hợp người học đã xác thực.
-2. **Nguồn nhận danh tính:** `authenticatedLearnerId` phải lấy từ cơ chế xác thực đáng tin, **không tin vào một ID người dùng do client tùy ý gửi**.
-3. **Kiểm tra quyền truy cập:** ví dụ minh họa kiểm tra chủ sở hữu tiến độ; hệ thống thật còn phải xem quyền với khóa, bài học và trạng thái đăng ký.
-4. **Ngoại lệ có ý nghĩa:** phân biệt trường hợp không tồn tại và không được phép; ở API công khai cần cân nhắc tránh tiết lộ sự tồn tại tài nguyên qua thông báo lỗi.
-5. **Kiểm thử ranh giới:** tài khoản A/B, tài khoản đã mất quyền, tiến độ cũ và dữ liệu không hợp lệ.
-6. **Nhất quán với toàn hệ thống:** nếu đội đã có một policy hoặc middleware phân quyền phù hợp, nên tái sử dụng thay vì tự tạo cơ chế khác.
+1. **Intention-revealing name:** method clearly fetches progress for an authenticated learner.
+2. **Trusted identity source:** `authenticatedLearnerId` must come from verified authentication, **never trusting an arbitrary client-sent user ID**.
+3. **Access check:** example checks progress ownership; production must also verify course, lesson, and enrollment status.
+4. **Meaningful exceptions:** separates missing vs. forbidden; public APIs should consider avoiding leaking resource existence via error responses.
+5. **Boundary tests:** account A/B, expired-access account, legacy records, invalid inputs.
+6. **System-wide consistency:** reuse an existing team authorization policy or middleware if available rather than inventing another.
 
-Đây không phải mẫu bắt buộc cho mọi sản phẩm; điều cần đạt là **một quy tắc dễ hiểu, kiểm chứng được, không phá các hợp đồng và rào chắn hiện có**.
+This is not a universal rigid template; the goal is **an understandable, verifiable rule preserving existing contracts and guardrails**.
 
-### 8.3. Ví dụ xác nhận hành vi
+### 8.3. Behavioral Verification Examples
 
 ```gherkin
-Feature: Đọc tiến độ học đúng quyền
+Feature: Authorized learning progress access
 
-  Scenario: Người học đọc tiến độ của chính mình
-    Given học viên A đã đăng nhập
-    And tiến độ P thuộc học viên A
-    And A còn quyền truy cập khóa liên quan
-    When A yêu cầu đọc tiến độ P
-    Then hệ thống trả đúng tiến độ P
+  Scenario: Learner reads own progress
+    Given learner A is signed in
+    And progress P belongs to learner A
+    And A holds valid access to the associated course
+    When A requests to read progress P
+    Then the system returns progress P
 
-  Scenario: Không thể đọc tiến độ của tài khoản khác
-    Given học viên B đã đăng nhập
-    And tiến độ P thuộc học viên A
-    When B yêu cầu đọc tiến độ P
-    Then hệ thống từ chối yêu cầu không được phép
-    And không trả dữ liệu riêng của P
+  Scenario: Cannot read another account's progress
+    Given learner B is signed in
+    And progress P belongs to learner A
+    When B requests to read progress P
+    Then the system denies the unauthorized request
+    And leaks no private data from P
 
-  Scenario: Không thể mở bài khi quyền với khóa đã hết
-    Given học viên A đã đăng nhập
-    And tiến độ P thuộc A
-    And A không còn quyền truy cập khóa của P
-    When A dùng P để mở bài cũ
-    Then hệ thống không trả nội dung học bị hạn chế
+  Scenario: Cannot open lesson after course access expires
+    Given learner A is signed in
+    And progress P belongs to A
+    And A no longer has access to P's course
+    When A uses P to open an old lesson
+    Then the system withholds restricted learning content
 ```
 
-Những kịch bản Gherkin là **đặc tả hành vi để trao đổi và kiểm chứng**, chưa phải test tự động chạy được nếu chưa có mã bước, fixture và môi trường. Quan trọng là kiểm tra hành vi ở **ranh giới hệ thống phù hợp**, không chỉ so sánh một chuỗi ID trong unit test.
+Gherkin scenarios are **behavioral specs for dialogue and verification**, not executable tests until wired with step definitions, fixtures, and a test environment. Verify behavior at the **right system boundary**, not solely string comparisons in unit tests.
 
-### 8.4. Bài học về collective ownership từ ví dụ
+### 8.4. Collective Ownership Lesson from the Example
 
-Nếu chỉ người viết `LearningProgressService` được phép sửa, lỗi có thể chờ tác giả. Trong ownership chung, người phát hiện lỗi có thể chủ động cùng nhóm bổ sung ví dụ, test và thay đổi. Quy ước về tên, phân quyền, ngoại lệ và review giúp người khác hiểu được **điều gì phải giữ nguyên**.
+If only the original author of `LearningProgressService` were allowed to touch it, the bug would wait. Under collective ownership, whoever spots the bug collaborates to add examples, tests, and fixes. Conventions around naming, permissions, exceptions, and reviews tell others **what invariants must hold**.
 
-**Đội tự chủ sửa mã vì có năng lực và cơ chế bảo vệ, không vì bỏ qua người có kiến thức hoặc bỏ qua kiểm thử.**
+**The team edits code autonomously through shared capability and safeguards—not by ignoring domain knowledge or skipping tests.**
 
-## 9. Quy trình thay đổi mã chung an toàn
+## 9. Safe Workflow for Modifying Shared Code
 
-Một luồng công việc minh họa khi Developer muốn sửa module chưa quen:
+An illustrative workflow when editing an unfamiliar module:
 
-### Bước 1 — Hiểu nhu cầu và phạm vi
+### Step 1 — Understand the Need and Scope
 
-- Hạng mục đang giải quyết user story, lỗi hay rủi ro nào?
-- Người sử dụng hoặc hệ thống đang gặp tác động gì?
-- Quy tắc nào cần được giữ?
-- Có thay đổi hợp đồng công khai, dữ liệu hay điều kiện bảo mật không?
-- Phạm vi nhỏ nhất có thể tạo kết quả có thể kiểm chứng là gì?
+- Which user story, defect, or risk does this serve?
+- What impact do users or systems experience?
+- Which business rules must stay intact?
+- Does it touch public contracts, persisted data, or security rules?
+- What is the smallest scope yielding verifiable value?
 
-Không nên bắt đầu bằng “tôi thấy code xấu nên viết lại toàn bộ” nếu chưa rõ lợi ích và rủi ro.
+Avoid starting with "this code looks ugly, rewrite all of it" without clear benefit and risk analysis.
 
-### Bước 2 — Đọc ngữ cảnh đủ sâu
+### Step 2 — Read Context Deeply Enough
 
-- Tìm các call site quan trọng và test hiện có.
-- Xem quy ước naming, cấu trúc và xử lý lỗi của module.
-- Tìm tài liệu quyết định kỹ thuật nếu có.
-- Trao đổi với người hiểu miền nghiệp vụ/hệ thống khi cần.
-- Xác định phụ thuộc hoặc môi trường kiểm thử.
+- Inspect key callers and existing tests.
+- Check the module's naming, structure, and error conventions.
+- Read relevant decision records if any exist.
+- Ask someone familiar with the domain/module when needed.
+- Identify dependencies and test setups.
 
-Cần phân biệt **hỏi để hiểu** với **xin phép vì mã là tài sản của một cá nhân**. XP khuyến khích hỏi và pairing để tăng tri thức chung.
+Distinguish **asking to understand** from **asking permission because code is private property**. XP encourages asking and pairing to spread shared knowledge.
 
-### Bước 3 — Tạo rào chắn kiểm chứng
+### Step 3 — Build Verification Guardrails
 
-- Viết test tái hiện lỗi hoặc thể hiện hành vi cần có.
-- Chọn tầng test phù hợp: unit, integration, contract, end-to-end.
-- Kiểm tra các rủi ro liên quan đến dữ liệu và quyền truy cập.
-- Xác định trường hợp cũ phải tiếp tục hoạt động.
+- Write a test reproducing the defect or specifying new behavior.
+- Pick matching test layers: unit, integration, contract, end-to-end.
+- Check data integrity and access-control risks.
+- Confirm existing behaviors continue passing.
 
-Với thay đổi khó kiểm thử vì thiết kế hiện tại, có thể cần tách cấu trúc hoặc bổ sung kiểm tra ở ranh giới trước khi refactor. **Không có test tự động hoàn hảo**, nhưng phải có bằng chứng phù hợp với mức rủi ro.
+If current design resists testing, introduce minimal boundary isolation or checks before refactoring. **No automated test suite is perfect**, yet evidence must match risk.
 
-### Bước 4 — Thực hiện thay đổi nhỏ, dễ đọc
+### Step 4 — Make Small, Readable Edits
 
-- Sửa phạm vi tối thiểu để tạo hành vi mong muốn.
-- Không trộn hàng nghìn dòng định dạng với một thay đổi nghiệp vụ nếu có thể tách.
-- Tuân thủ naming và style chung; để formatter xử lý phần máy móc.
-- Khi phát hiện vấn đề khác, ghi lại hoặc làm một thay đổi riêng nếu không phải điều kiện bắt buộc.
-- Nếu tác động cấu trúc lớn, trao đổi sớm thay vì bất ngờ mở PR khổng lồ.
+- Edit the minimal scope needed for target behavior.
+- Avoid mixing thousands of formatting lines with business changes when separable.
+- Follow shared naming and style; let formatters handle mechanical syntax.
+- Note unrelated issues separately instead of ballooning scope unless strictly required.
+- If structural impact grows large, align early rather than dropping a massive surprise PR.
 
-### Bước 5 — Kiểm chứng bằng CI và review
+### Step 5 — Verify with CI and Review
 
-- Chạy những kiểm tra liên quan trước khi đề nghị review.
-- Để CI chạy các kiểm tra chung mà đội thống nhất.
-- Nhờ người phù hợp xem phần logic và rủi ro mới, có thể pairing trực tiếp.
-- Ghi lại lý do, giả định và cách kiểm chứng.
-- Giải quyết phản hồi theo mục tiêu thiết kế chung, tránh tranh luận phong cách đã có công cụ tự động.
+- Run relevant local checks before requesting review.
+- Let CI run agreed shared suites.
+- Invite knowledgeable reviewers for tricky logic and risks, or pair directly.
+- Document rationale, assumptions, and verification evidence.
+- Resolve review feedback around shared design goals without debating automated style rules.
 
-### Bước 6 — Tích hợp và học hỏi
+### Step 6 — Integrate and Learn
 
-- Tích hợp thay đổi vào luồng chung theo chính sách.
-- Theo dõi lỗi, cảnh báo và hành vi sau thay đổi khi phù hợp.
-- Chia sẻ kiến thức mới về module; sửa tài liệu/hướng dẫn nếu có điểm đáng nhớ.
-- Khi phát hiện sự cố, cùng xử lý và cải thiện test/quy ước, không quy trách nhiệm theo lịch sử tác giả.
-- Kiểm tra phần sản phẩm **đạt Definition of Done** nếu đội áp dụng Scrum.
+- Merge into the shared stream per team policy.
+- Monitor errors, alerts, and behavior post-change when warranted.
+- Share newly learned module nuances; update docs/guides if noteworthy.
+- If incidents occur, fix and strengthen tests/conventions together—never blame commit authors.
+- Verify **Definition of Done** if using Scrum.
 
 ```mermaid
 flowchart LR
-    A["Nhu cầu hoặc lỗi có giá trị"] --> B["Hiểu ngữ cảnh và rủi ro"]
-    B --> C["Test mô tả hành vi"]
-    C --> D["Thay đổi nhỏ theo chuẩn chung"]
-    D --> E["Review + CI + kiểm chứng"]
-    E --> F{"Đạt chất lượng?"}
-    F -->|Chưa| G["Làm rõ, sửa và học"]
+    A["Valuable need or bug"] --> B["Understand context and risks"]
+    B --> C["Tests describing behavior"]
+    C --> D["Small edit per shared standards"]
+    D --> E["Review + CI + verification"]
+    E --> F{"Meets quality?"}
+    F -->|Not yet| G["Clarify, fix, and learn"]
     G --> D
-    F -->|Có| H["Tích hợp và giao Increment"]
-    H --> I["Quan sát phản hồi sản phẩm"]
+    F -->|Yes| H["Integrate and deliver Increment"]
+    H --> I["Observe product feedback"]
     I --> A
 ```
 
-Đây là **luồng tư duy**, không phải quy trình cứng buộc mọi thay đổi nhỏ phải có đầy đủ các cuộc họp hoặc tài liệu. Mục tiêu là giữ phản hồi nhanh và chất lượng rõ.
+This is a **thinking flow**, not a bureaucratic checklist forcing heavy meetings for tiny fixes. The goal is fast feedback and visible quality.
 
-## 10. Pair programming và review giúp chia sẻ quyền sở hữu
+## 10. Pair Programming and Review Spread Shared Ownership
 
-### 10.1. Pair programming: cùng làm để cùng hiểu
+### 10.1. Pair Programming: Working Together to Understand Together
 
-Trong *pair programming*, hai người cùng giải quyết một thay đổi và trao đổi thường xuyên về ý định, test, thiết kế và rủi ro. Cách gọi truyền thống gồm **driver** (điều khiển bàn phím) và **navigator** (nhìn tổng thể, xem xét lựa chọn), với khả năng đổi vai.
+In *pair programming*, two developers tackle one edit together, constantly discussing intent, tests, design, and risks. Classic roles are **driver** (controls keyboard) and **navigator** (watches big picture and options), switching freely.
 
-Ví dụ, Bình biết dữ liệu tiến độ và Chi có kinh nghiệm xác thực. Hai người cùng sửa luồng quyền truy cập:
+For instance, Binh knows progress storage and Chi knows auth. Together they fix the permission leak:
 
-1. Bình giải thích nơi lưu và đọc dữ liệu.
-2. Chi nêu ví dụ tài khoản A/B và nơi danh tính phải được xác minh.
-3. Họ viết một test đầu-cuối hoặc tích hợp có ý nghĩa.
-4. Cùng sửa từng phần, chạy test và kiểm tra tác dụng phụ.
-5. Chia sẻ lại cho An sau khi tích hợp.
+1. Binh explains where progress is stored and queried.
+2. Chi lays out A/B account cases and where identity must be checked.
+3. Both write a meaningful integration or end-to-end test.
+4. Both update code incrementally, run tests, and check side effects.
+5. Both share the change summary with An after integration.
 
-**Pairing không phải hai người để tăng số lượng người viết trên một bàn phím**. Nó là cách tạo phản hồi thiết kế ngay lập tức và chuyển giao tri thức trong khi giải quyết công việc thật.
+**Pairing is not putting two people on one keyboard to type more words.** It delivers instant design feedback and transfers knowledge during real work.
 
-### 10.2. Code review: tập trung vào rủi ro và tính dễ thay đổi
+### 10.2. Code Review: Focused on Risk and Changeability
 
-Một review hữu ích hỏi:
+A useful review asks:
 
-- Hành vi có đúng với nhu cầu và acceptance criteria?
-- Kiểm tra dữ liệu và quyền truy cập có ở ranh giới phù hợp?
-- Có test đủ cho lỗi mới và hành vi cũ?
-- Mã có theo quy ước về tên, cấu trúc, xử lý lỗi?
-- Thay đổi này có tạo phụ thuộc hoặc duplication cần xử lý?
-- Phần nào có thể làm rõ để Developer khác sửa được về sau?
-- Việc phát hành hoặc migration có điểm rủi ro nào?
+- Does behavior match user needs and acceptance criteria?
+- Are data validation and permissions enforced at right boundaries?
+- Do tests cover new fixes and old regressions?
+- Does code follow naming, structure, and error conventions?
+- Does the change introduce coupling or duplication worth addressing?
+- Is anything unclear for the next developer editing this?
+- Are there rollout or migration risks?
 
-Những câu nhận xét nên nhắm vào **mã và lập luận**, không nhắm vào con người:
+Target comments at **code and reasoning**, never people:
 
-| Nhận xét khó hợp tác | Nhận xét rõ và có ích |
-| --- | --- |
-| “Bạn không hiểu module này.” | “Điều kiện này chưa kiểm tra quyền của tài khoản; ta thêm test A/B trước khi merge nhé?” |
-| “Viết kiểu này rất dở.” | “Ở module này đội dùng `learnerId` thay vì `user`; đổi tên giúp nhất quán với API khác.” |
-| “Chỗ của tôi không ai được sửa.” | “Đoạn này có quy tắc dữ liệu lịch sử khá nhạy cảm; mình pairing kiểm tra hợp đồng trước khi thay nhé.” |
-| “Chỉ cần CI xanh là xong.” | “CI chưa bao gồm trường hợp tài khoản hết quyền. Ta cần kiểm chứng thêm ở tầng tích hợp.” |
+| Unhelpful Comment | Clear, Constructive Comment |
+|---|---|
+| "You don't understand this module." | "This check doesn't verify account ownership; let's add an A/B test before merging?" |
+| "This code is terrible." | "This module uses `learnerId` instead of `user` for consistency with other APIs." |
+| "Nobody else is allowed to edit my code." | "This area has tricky legacy data rules; let's pair to verify the contract before changing?" |
+| "Green CI is all that matters." | "CI doesn't cover expired-access accounts yet. Let's add an integration check." |
 
-### 10.3. Pairing có thay thế review không?
+### 10.3. Does Pairing Replace Review?
 
-Không có câu trả lời chung cho mọi đội. Pairing tạo phản hồi ngay trong lúc làm; review độc lập có thể tăng góc nhìn cho những thay đổi rủi ro cao. Đội nên xác định chính sách theo **mức rủi ro, năng lực và tiêu chuẩn tổ chức**.
+No universal rule fits every team. Pairing delivers live feedback during coding; independent review adds fresh eyes for high-risk edits. Set policy by **risk level, team capability, and organizational standards**.
 
-Không nên biến review thành một hàng chờ luôn phải đợi đúng tác giả gốc, nhưng cũng không tự tuyên bố “đã pair nên mọi thay đổi nhạy cảm không cần kiểm tra” nếu DoD/chính sách yêu cầu khác.
+Never turn reviews into bottlenecks waiting strictly on one original author, yet never declare "we paired so sensitive edits skip required approvals" if DoD or policy dictates otherwise.
 
-### 10.4. Swarming khi một hạng mục bị kẹt
+### 10.4. Swarming When an Item Stalls
 
-Khi PBI quan trọng gần đạt DoD nhưng đang chờ test hoặc review, Developers có thể cùng tập trung hoàn tất thay vì mở thêm việc mới. *Swarming* phù hợp khi nhóm cần đa kỹ năng và giảm WIP.
+When an important PBI sits near DoD waiting on tests or review, Developers can swarm to finish it rather than starting new work. *Swarming* helps when cross-skills and lower WIP are needed.
 
-**Không biến swarming thành ép tất cả người làm cùng một task** nếu không giúp giảm nút thắt. Một hoặc hai người hỗ trợ đúng chỗ có thể mang lại hiệu quả hơn.
+**Never equate swarming with throwing everyone onto one task** when that fails to clear the constraint. One or two helpers in the right spot often suffice.
 
-## 11. Continuous Integration và kiểm thử là nền cho sở hữu chung
+## 11. Continuous Integration and Testing Anchor Collective Ownership
 
-### 11.1. Vì sao CI quan trọng hơn khi nhiều người sửa cùng mã?
+### 11.1. Why Does CI Matter More When Many Edit the Same Code?
 
-Khi người khác nhau có thể sửa cùng module, hệ thống cần nhận biết xung đột và lỗi sớm. **Continuous Integration** là thực hành tích hợp thay đổi thường xuyên vào dòng mã chung, chạy những kiểm tra tự động cần thiết và xử lý sự cố tích hợp nhanh.
+When multiple people edit shared modules, conflicts and regressions must surface immediately. **Continuous Integration** integrates small changes often into the shared mainline, runs automated checks, and prioritizes fast recovery when builds break.
 
-Một thay đổi nhỏ được tích hợp sớm thường dễ hiểu và dễ hoàn tác hơn việc chờ nhiều tuần rồi ghép một nhánh lớn. Tuy nhiên, **CI xanh không tự chứng minh toàn bộ hệ thống an toàn**; chất lượng phụ thuộc những kiểm tra đã được thiết kế và vận hành.
+Small, early integrations are far easier to diagnose and revert than multi-week branches. Still, **green CI does not automatically guarantee total safety**; confidence depends on the checks actually built and maintained.
 
-### 11.2. Bộ rào chắn minh họa
+### 11.2. Illustrative Safeguard Tiers
 
-| Thời điểm | Kiểm chứng gợi ý | Mục tiêu |
-| --- | --- | --- |
-| Trước khi sửa | Test hiện có/đặc tả hành vi | Biết điều gì không được phá |
-| Trong lúc sửa | Unit test, static analysis, formatter | Phản hồi nhanh về lỗi logic và quy ước |
-| Trước khi tích hợp | Code review/pairing, integration test | Xác định tác động giữa các thành phần |
-| CI trên dòng mã chung | Build, lint, test bắt buộc và kiểm tra phụ thuộc khi áp dụng | Phát hiện lỗi tích hợp, bảo vệ tiêu chuẩn chung |
-| Trước/sau phát hành | Kiểm tra cấu hình, migration, observability và phương án khôi phục theo rủi ro | Bảo vệ người dùng và hoạt động sản phẩm |
+| Moment | Suggested Verification | Purpose |
+|---|---|---|
+| Before editing | Existing tests / behavioral specs | Know what must not break |
+| While editing | Unit tests, static analysis, formatter | Fast feedback on logic and conventions |
+| Before integrating | Review/pairing, integration tests | Verify cross-component impact |
+| Mainline CI | Build, lint, mandatory suites, dependency scans | Catch integration errors; guard shared bar |
+| Pre/post-release | Config, migration, observability, rollback checks per risk | Protect users and live operations |
 
-**Không nên gọi mọi test là “unit test” rồi tưởng đã bảo vệ đủ**. Một lỗi phân quyền có thể cần test ở API hoặc end-to-end vì lỗi xuất hiện ở cách kết hợp nhiều lớp.
+**Never call everything "unit tests" and assume full coverage.** Permission flaws often hide at API or end-to-end boundaries across layers.
 
-### 11.3. Test thất bại cần được hiểu, không chỉ chạy lại
+### 11.3. Understand Test Failures—Do Not Merely Rerun
 
-Một pipeline đỏ có thể do mã sai, test sai, môi trường lỗi hoặc test flaky. Đội phải phân loại và tìm nguyên nhân. Nếu mọi người cứ chạy lại đến khi thấy màu xanh, các kiểm tra sẽ mất độ tin cậy.
+Red pipelines can stem from product bugs, bad tests, broken environments, or flakiness. Investigate and classify root causes. Simply clicking rerun until green destroys trust in test signals.
 
-Sở hữu chung cũng có nghĩa thành viên khác có thể **giúp sửa test và hạ tầng kiểm chứng**, không nói “test này của QA” rồi tiếp tục phát triển chức năng mới.
+Collective ownership also means teammates **help fix broken tests and test infrastructure**, rather than shrugging "tests belong to QA" and piling on more features.
 
-### 11.4. Refactoring nhỏ và an toàn
+### 11.4. Small, Safe Refactoring
 
-**Refactoring** là thay đổi cấu trúc bên trong của mã mà vẫn giữ hành vi bên ngoài theo hợp đồng được xác định. Khi ownership chung:
+**Refactoring** alters internal structure while keeping external behavior under defined contracts. Under collective ownership:
 
-1. Xác định hành vi phải giữ và test bảo vệ.
-2. Chọn một bước cấu trúc nhỏ.
-3. Chạy test, kiểm tra tác động.
-4. Tích hợp thường xuyên.
-5. Tiếp tục nếu vẫn có lợi ích rõ và rủi ro kiểm soát được.
+1. Identify behavior to preserve and guarding tests.
+2. Pick one small structural step.
+3. Run tests and verify impact.
+4. Integrate frequently.
+5. Continue only while benefit stays clear and risk stays controlled.
 
-Ví dụ đổi `get()` thành `getProgressForLearner()` và đưa kiểm tra truy cập vào chính sách chung là **cải tiến thiết kế có thay đổi hành vi bảo mật**, không được gọi toàn bộ công việc là “refactor thuần túy”. Cần tách rõ phần sửa lỗi/hành vi với phần đổi cấu trúc khi thích hợp.
+Renaming `get()` to `getProgressForLearner()` *and* adding missing authorization checks **alters security behavior**—do not label the entire edit "pure refactoring." Keep bug fixes and structural edits distinct where helpful.
 
-## 12. Quy tắc coding standards: nên tự động hóa phần nào?
+## 12. Coding Standards: Which Parts Should Be Automated?
 
-Một vấn đề thường gặp là code review bị lấn át bởi nhận xét “thiếu dấu cách”, “import sai thứ tự” hoặc “ngoặc nhọn ở dòng khác”. Những việc này có thể xử lý bằng công cụ, để con người tập trung vào quyết định khó hơn.
+Code reviews frequently drown in "missing space," "wrong import order," or "brace on wrong line" nitpicks. Hand those to tools so humans focus on harder decisions.
 
-### 12.1. Ma trận quy tắc và cách kiểm tra
+### 12.1. Rules and Verification Matrix
 
-| Quy tắc | Cách hỗ trợ | Ai cần xem xét? |
-| --- | --- | --- |
-| Khoảng trắng, dấu ngoặc, sắp import | Formatter/IDE và bước CI | Thường không cần tranh luận thủ công |
-| Quy tắc tên biến/lớp cơ bản | Linter, IDE, review ngắn | Reviewer xem tính diễn đạt miền nghiệp vụ |
-| Test, build, phân tích tĩnh | CI và test suite | Developers xử lý cảnh báo có ý nghĩa |
-| Không đưa secret vào mã | Secret scanning, kiểm soát commit | Nhóm bảo mật và Developers khi có cảnh báo |
-| Quyền truy cập dữ liệu | Test tích hợp, threat modeling, review theo rủi ro | Người hiểu bảo mật và domain cần tham gia |
-| Giới hạn phụ thuộc module | Architecture tests, build rules | Đội trao đổi khi có trường hợp ngoại lệ |
-| Quy ước API/lỗi/log | Contract tests, review, tài liệu giao ước | Người dùng API và người vận hành liên quan |
-| Độ dễ đọc, đơn giản thiết kế | Review/pairing, ví dụ trong style guide | Cần phán đoán nghề nghiệp, không máy móc |
+| Rule | Tool / Support | Who Inspects? |
+|---|---|---|
+| Whitespace, braces, import sorting | Formatter / IDE + CI check | Rarely needs manual debate |
+| Basic identifier rules | Linter, IDE, brief review | Reviewers focus on domain clarity |
+| Tests, build, static analysis | CI and test suites | Developers act on meaningful warnings |
+| No secrets in code | Secret scanning, commit guards | Security and Developers on alerts |
+| Data access control | Integration tests, threat modeling, risk-based review | Security-minded and domain reviewers |
+| Module dependency boundaries | Architecture tests, build rules | Team aligns on approved exceptions |
+| API / error / log conventions | Contract tests, reviews, contract docs | API consumers and operations |
+| Readability, design simplicity | Review / pairing, style-guide examples | Requires professional judgment, not bots |
 
-### 12.2. “Không thể tự động hóa” không đồng nghĩa “muốn gì cũng được”
+### 12.2. "Cannot Be Automated" Does Not Mean "Anything Goes"
 
-Một công cụ lint không thể xác định đầy đủ liệu một tên phương thức có diễn đạt đúng miền nghiệp vụ hoặc một thiết kế có đang tạo kiến trúc quá phức tạp hay không. Đội vẫn cần:
+Linters cannot tell whether a method name reflects the domain accurately or whether an architecture is overengineered. Teams still rely on:
 
-- Những ví dụ quy ước dễ hiểu.
-- Cách ghi nhận quyết định quan trọng.
-- Cuộc trao đổi review tập trung vào giá trị và rủi ro.
-- Khả năng thay đổi quy ước khi có bằng chứng mới.
-- Sự tôn trọng với phong cách khác nếu chưa có thỏa thuận chung.
+- Clear convention examples.
+- Concise decision records.
+- Reviews centered on value and risk.
+- Willingness to update rules on new evidence.
+- Respect for personal preferences where no shared agreement exists.
 
-### 12.3. Đừng biến mọi cảnh báo thành một cuộc khủng hoảng
+### 12.3. Do Not Turn Every Warning into a Crisis
 
-Không phải mọi quy tắc có mức nghiêm trọng như nhau. Một dự án cũ có thể có nhiều cảnh báo chưa xử lý. Đội có thể công bố chính sách:
+Rules differ in severity. Legacy repos often hold pre-existing warnings. Teams can publish clear policy:
 
-- Không đưa vào **lỗi bảo mật nghiêm trọng mới**.
-- Yêu cầu các phần mã thay đổi đạt chuẩn phù hợp.
-- Cải thiện nợ kỹ thuật từng khu vực theo ưu tiên/rủi ro.
-- Không dùng “đã có cảnh báo từ trước” để bỏ qua lỗi mới.
-- Có cách phân loại ngoại lệ và kế hoạch giảm nợ rõ.
+- Introduce **zero new critical security flaws**.
+- Require edited code areas to meet current standards.
+- Pay down legacy warnings incrementally by risk/priority.
+- Never use "there were already warnings" to excuse new bugs.
+- Maintain clear exception triage and cleanup plans.
 
-**Cách triển khai phải khả thi**, nếu không đội có thể tắt toàn bộ quy tắc vì quá nhiều cảnh báo.
+**Rollout must stay practical**, otherwise teams disable linters completely out of alert fatigue.
 
-## 13. Làm việc trên repository chung mà không hỗn loạn
+## 13. Working in a Shared Repository Without Chaos
 
-### 13.1. Repository chung không tự bảo đảm sở hữu chung
+### 13.1. One Repository Does Not Guarantee Collective Ownership
 
-Một nhóm có thể dùng một monorepo nhưng thực tế mỗi thư mục chỉ một người được sửa. Ngược lại, nhiều repository vẫn có thể được một nhóm phối hợp với quyền sửa và trách nhiệm chia sẻ rõ ràng.
+A team can share a monorepo yet restrict each folder to one person. Conversely, multiple repositories can practice strong shared ownership via open permissions and joint accountability.
 
-**Collective code ownership là cách phối hợp và phân bổ tri thức**, không phải quyết định “bắt buộc tất cả vào cùng một Git repo”.
+**Collective code ownership is a collaboration and knowledge model**, not a rule forcing everything into one Git repo.
 
-### 13.2. Nhánh, PR và xung đột thay đổi
+### 13.2. Branches, PRs, and Edit Collisions
 
-Khi nhiều người sửa cùng một khu vực, nên:
+When multiple people edit one area:
 
-- Tích hợp thay đổi nhỏ, thường xuyên.
-- Tránh nhánh kéo dài quá lâu khiến khó gộp.
-- Trước khi làm thay đổi cấu trúc lớn, trao đổi với người đang làm cùng vùng.
-- Nếu có thay đổi API/data contract, thông báo và kiểm tra khách hàng sử dụng API.
-- Không “force push” hoặc rewrite lịch sử chung tùy tiện.
-- Đảm bảo thay đổi qua kiểm chứng chung trước khi coi hoàn tất.
+- Integrate small changes often.
+- Avoid long-lived branches that drift and collide.
+- Coordinate with teammates touching the same module before big restructurings.
+- Announce API/data contract changes and check active consumers.
+- Never force-push or rewrite shared history casually.
+- Ensure changes pass shared checks before treating them as done.
 
-Sở hữu chung **không có nghĩa mọi người sửa cùng một file vào cùng thời điểm mà không phối hợp**. Tốc độ tích hợp là trách nhiệm của đội, không chỉ của người giải quyết conflict cuối cùng.
+Collective ownership **does not mean everyone edits the same file simultaneously uncoordinated**. Integration speed is a team responsibility, not solely the burden of whoever resolves merge conflicts last.
 
-### 13.3. CODEOWNERS và chuyên gia: không nhất thiết xung đột XP
+### 13.3. CODEOWNERS and Specialists: Not Inherently Anti-XP
 
-Một repository có thể dùng `CODEOWNERS` để chỉ định người/nhóm review theo khu vực. Nếu mục đích là **định tuyến kiến thức và kiểm tra rủi ro**, nó có thể hỗ trợ ownership chung. Nếu danh sách chỉ định khiến chỉ một người được phép sửa/duyệt mọi thay đổi dù rủi ro thấp, nó có thể tái tạo nút cổ chai.
+Repos may use `CODEOWNERS` to auto-assign reviews per directory. Used to **route domain expertise and risk checks**, it supports collective ownership. Used so one person must approve every trivial typo fix, it recreates a bottleneck.
 
-Hãy hỏi:
+Ask:
 
-- Cấu hình này **hỗ trợ tìm người hiểu mã** hay **chặn người khác học và sửa**?
-- Có người thay thế khi reviewer vắng không?
-- Những thay đổi nào thực sự cần review chuyên môn?
-- Có thể viết test, hướng dẫn và quy tắc để giảm phụ thuộc?
-- Thời gian chờ review có đang làm chậm giá trị người dùng không?
+- Does this config **help find knowledgeable reviewers** or **block others from learning and editing**?
+- Are backup reviewers listed when primary ones are out?
+- Which edits genuinely require specialist review?
+- Can tests, guides, and rules lower manual review dependency?
+- Is review wait time delaying user value?
 
-### 13.4. Không gán quyền sở hữu chung cho dữ liệu production
+### 13.4. Never Apply "Collective Ownership" to Production Data
 
-Mã nguồn có thể được chia sẻ cho đội với quyền phù hợp; **dữ liệu khách hàng, secret và quyền production** phải tuân thủ giới hạn an toàn riêng. Developer mới chưa chắc được truy cập thông tin nhạy cảm chỉ vì họ có quyền thay đổi một file mã.
+Source code can be shared within team controls; **customer data, secrets, and production access** demand strict least-privilege safeguards. Having Git commit rights never automatically grants permission to inspect live customer records.
 
-## 14. Tình huống xuyên suốt: sửa lỗi tiến độ học của tài khoản khác
+## 14. End-to-End Scenario: Fixing Cross-Account Progress Leakage
 
-Một đội sản phẩm đang phát triển chức năng **tiếp tục bài học đang dở**. Scrum Team có Product Owner, Scrum Master và Developers với kỹ năng frontend, backend, kiểm thử. Đội đã áp dụng Sprint ngắn, nhưng mã nguồn bị chia sở hữu theo ba cá nhân.
+A product team builds **resume unfinished lesson**. The Scrum Team includes a Product Owner, Scrum Master, and Developers spanning frontend, backend, and testing. Short Sprints are active, yet code ownership remained split across three individuals.
 
-### 14.1. Vấn đề được người dùng phản ánh
+### 14.1. User-Reported Problem
 
-Một học viên dùng máy tính chung và đăng xuất tài khoản A, sau đó đăng nhập B. Ứng dụng đôi khi đề xuất “Tiếp tục” từ tiến độ của A. Phản hồi hỗ trợ cho thấy hiện tượng không thường xuyên nhưng liên quan dữ liệu riêng và quyền truy cập.
+On a shared computer, a learner signs out of account A and into B. The app occasionally suggests "Resume" using A's progress. Support tickets confirm the issue happens intermittently and involves private data and permissions.
 
-**Giá trị cần bảo vệ:** học viên B không nhìn thấy dữ liệu tiến độ của A; học viên A được trở lại đúng bài và tin tưởng dữ liệu của mình.
+**Value to protect:** learner B never sees A's progress; learner A returns accurately to their lesson and trusts data privacy.
 
-Đội không nên ưu tiên “tăng số story Done” hơn việc kiểm tra quyền truy cập.
+The team must never prioritize "more Done stories" over fixing access control.
 
-### 14.2. Cách làm cũ: chờ “người sở hữu”
+### 14.2. Old Way: Waiting for "The Owner"
 
-Trước đây:
+Previously:
 
-1. Tester tạo ticket và gắn tên An vì An viết module xác thực.
-2. An bận hỗ trợ một hệ thống khác và chưa thể xem ngay.
-3. Bình chỉ xem dữ liệu tiến độ trong module của mình.
-4. Chi thấy chỗ kiểm tra sai nhưng nói “chưa được phép sửa backend”.
-5. Khi An quay lại, An phải tìm lại ngữ cảnh; ticket chờ nhiều ngày.
+1. Tester files a ticket and assigns An because An wrote auth.
+2. An is tied up supporting another system and cannot look immediately.
+3. Binh inspects only progress storage inside Binh's module.
+4. Chi spots the missing check yet says "I'm not allowed to edit backend."
+5. When An returns, context reload takes time; the ticket sits blocked for days.
 
-Vấn đề không chỉ là tốc độ của một người. **Hệ thống cộng tác đang biến một ranh giới nhân sự thành hàng chờ**.
+The flaw is not one person's speed. **The collaboration structure turned org boundaries into work queues.**
 
-### 14.3. Thử cách làm theo ownership chung
+### 14.3. Shifting to Collective Ownership
 
-Đội thống nhất một chính sách cho mã ứng dụng:
+The team agrees on application-code policies:
 
-- Developers có thể đề xuất/sửa bất kỳ module cần thiết khi đủ hiểu và tuân thủ quy ước chung.
-- Thay đổi liên quan phân quyền cần test tại ranh giới API và review theo chính sách bảo mật.
-- Khi chưa quen module, ưu tiên pairing với người hiểu ngữ cảnh.
-- Mọi thay đổi phải qua CI và kiểm chứng phù hợp trước khi tính Done.
-- Mô tả PR phải ghi mục tiêu, trường hợp thử và rủi ro cần theo dõi.
-- Các tiêu chuẩn về dữ liệu, API và chất lượng là **trách nhiệm chung** của Developers.
+- Developers may propose/edit any needed module once understanding context and conventions.
+- Authorization edits require API-boundary tests and security-policy review.
+- When unfamiliar with a module, prefer pairing with someone who knows it.
+- All edits pass CI and required checks before Done.
+- PR descriptions state goal, test cases, and risks to watch.
+- Data, API, and quality standards are **shared Developer responsibility**.
 
-Chi và Bình cùng mở một phiên pairing. Họ phát hiện backend lấy `progressId` mà chưa ràng buộc với tài khoản đang xác thực trong một đường xử lý cũ. Họ bổ sung test A/B, sửa kiểm tra quyền tại server và chạy integration test. An sau đó review phần thay đổi nhạy cảm khi đủ điều kiện, còn đội cập nhật hướng dẫn để người khác hiểu cơ chế xác thực.
+Chi and Binh pair up. They discover an old backend handler fetching `progressId` without binding it to the authenticated account. They add A/B tests, enforce server-side ownership checks, and run integration tests. An reviews the sensitive auth edit appropriately, and the team updates docs so others understand the auth flow.
 
-### 14.4. Quy ước đã giúp gì?
+### 14.4. How Did Conventions Help?
 
-| Vấn đề thực tế | Quy ước/thực hành hỗ trợ |
-| --- | --- |
-| Tên `id`, `user` gây hiểu sai | Naming rõ: `progressId`, `authenticatedLearnerId` |
-| Mỗi module tự kiểm tra quyền một cách khác | Hợp đồng phân quyền thống nhất, kiểm tra tại ranh giới phù hợp |
-| Lỗi chỉ tái hiện khi đổi tài khoản | Test end-to-end/integration cho A/B và đăng xuất/đăng nhập |
-| Một người biết duy nhất module xác thực | Pairing và review giúp chia sẻ kiến thức |
-| Mỗi lần merge gây xung đột lớn | Thay đổi nhỏ, tích hợp thường xuyên |
-| Mọi người không biết khi nào Done | Definition of Done và kiểm chứng chung |
-| Một reviewer duy nhất trở thành hàng chờ | Chính sách review theo rủi ro, chuẩn bị người thay thế có năng lực |
+| Real Issue | Supporting Convention / Practice |
+|---|---|
+| Vague names `id`, `user` hid gaps | Clear naming: `progressId`, `authenticatedLearnerId` |
+| Modules checked access inconsistently | Unified authorization contract enforced at proper boundaries |
+| Bug appeared only on account switches | End-to-end/integration tests for A/B and logout/login |
+| Single person knew auth module | Pairing and reviews spread knowledge |
+| Merges caused giant conflicts | Small changes integrated frequently |
+| Unclear when work was finished | Shared Definition of Done and verification |
+| Single reviewer created queues | Risk-based review policy with capable backups |
 
-### 14.5. Cách đánh giá hiệu quả
+### 14.5. Evaluating Effectiveness
 
-Đội có thể quan sát trong vài Sprint tiếp theo:
+Over subsequent Sprints, observe:
 
-- **Thời gian chờ người sở hữu module:** có giảm không?
-- **Thời gian từ phát hiện lỗi đến bản sửa đã kiểm chứng:** có cải thiện không?
-- **Work item age** của những hạng mục phụ thuộc nhiều module.
-- **Tỷ lệ lỗi hồi quy và sự cố phân quyền:** có tăng hay giảm?
-- **Số người có thể chạy test, chẩn đoán và sửa khu vực trọng yếu** mà không phải chờ một người.
-- **Phản hồi người học:** tính năng có đáng tin và không lộ dữ liệu không?
+- **Wait time for module owners:** did it drop?
+- **Time from bug discovery to verified fix:** did it shorten?
+- **Work item age** on cross-module items.
+- **Regressions and auth incidents:** dropping or rising?
+- **How many teammates can run tests, diagnose, and fix core areas** without waiting on one person.
+- **Learner feedback:** is the feature reliable with zero leaks?
 
-Không nên kết luận thành công chỉ vì **nhiều người chạm vào cùng một file**. Kết quả quan trọng là **đội có thể thay đổi an toàn và người dùng nhận giá trị sớm hơn**.
+Never declare success merely because **more people edited the same file**. What counts is **safe adaptability and faster user value**.
 
-### 14.6. Phản hồi từ Retrospective
+### 14.6. Retrospective Reflection
 
-Sau Sprint, đội có thể đặt câu hỏi:
+Post-Sprint, ask:
 
-- Chuyên gia có bị kéo vào quá nhiều review nhỏ không?
-- Pairing giúp người mới hiểu hệ thống hay chỉ có một người nói/người kia gõ?
-- Test phân quyền có kiểm tra đúng ranh giới không?
-- Có cảnh báo nào do formatter/linter tự động mà reviewer vẫn mất thời gian góp ý?
-- Có PBI nào bị chặn vì cần quyết định nghiệp vụ, không phải code?
-- Những thay đổi trong coding standard có giúp đọc và review nhanh hơn không?
+- Are specialists getting pulled into too many trivial reviews?
+- Does pairing teach newcomers, or is one person lecturing while the other types?
+- Do authorization tests cover the real system boundaries?
+- Are reviewers still wasting time on issues formatters/linters should catch?
+- Are PBIs waiting on business decisions rather than code?
+- Did coding-standard updates make reading and reviewing faster?
 
-Từ đó, đội chọn **một hoặc hai cải tiến đo được**, không mở chương trình “đại tu toàn bộ mã” chỉ vì bắt đầu ownership chung.
+Pick **one or two measurable improvements**, avoiding a blanket "overhaul the whole codebase" program just because collective ownership started.
 
-## 15. Chuyển từ “mã của từng người” sang “mã của cả đội”
+## 15. Transitioning from "Individual Code" to "Team Code"
 
-Thay đổi văn hóa và khả năng kỹ thuật cần thời gian. Chỉ công bố “từ nay ai cũng được sửa mọi file” thường chưa đủ; có thể tăng lỗi nếu chưa có cơ sở kiểm chứng và chia sẻ tri thức.
+Shifting culture and engineering capability takes time. Simply announcing "everyone can edit every file now" often raises bugs without verification nets and knowledge sharing.
 
-### 15.1. Giai đoạn 1 — Vẽ bản đồ phụ thuộc tri thức
+### 15.1. Phase 1 — Map Knowledge Dependencies
 
-Không nhất thiết đọc từng dòng mã. Hãy hỏi:
+No need to read every line of code. Ask:
 
-- Khu vực nào chỉ một người dám sửa?
-- Những hạng mục nào thường chờ đúng một reviewer?
-- Test nào mọi người không biết cách chạy?
-- Hợp đồng API/dữ liệu nào chưa được ghi rõ?
-- Ai có quyền production mà chưa có người dự phòng?
-- Phần nào rủi ro cao cần review chuyên môn thực sự?
+- Which areas does only one person dare edit?
+- Which items always wait on one exact reviewer?
+- Which tests can teammates not run locally?
+- Which API/data contracts lack clarity?
+- Who holds production access with no backup?
+- Which genuinely high-risk areas require specialist review?
 
-Đầu ra là **bản đồ điểm nghẽn và rủi ro**, không phải bảng “ai là người giỏi nhất”.
+The output is a **bottleneck and risk map**, not a "who is smartest" leaderboard.
 
-### 15.2. Giai đoạn 2 — Chọn một vùng rủi ro vừa phải
+### 15.2. Phase 2 — Pick One Moderate-Risk Area
 
-Bắt đầu với một module có giá trị cho user story sắp triển khai nhưng không phải thay đổi cực kỳ nhạy cảm. Chọn một hành vi nhỏ và:
+Choose a module tied to upcoming stories without extreme blast radius. Take one small behavior and:
 
-1. Thống nhất cách chạy test.
-2. Bổ sung ví dụ/test thiếu.
-3. Pairing giữa người hiểu và người cần học.
-4. Sửa theo một quy ước chung nhỏ.
-5. Review và tích hợp.
-6. Ghi lại kiến thức quan trọng.
+1. Standardize how tests run.
+2. Fill missing examples/tests.
+3. Pair someone knowledgeable with someone learning.
+4. Make a small edit following shared conventions.
+5. Review and integrate.
+6. Document key insights.
 
-Sau vài lần, nhóm có thể mở rộng phạm vi chia sẻ khi năng lực và sự tự tin được cải thiện.
+Expand shared areas over cycles as skill and confidence grow.
 
-### 15.3. Giai đoạn 3 — Tạo “đường đi an toàn” cho người mới
+### 15.3. Phase 3 — Build a "Safe Path" for Contributors
 
-Một README ngắn hoặc hướng dẫn trong repository (nếu dự án cho phép) có thể nêu:
+A concise README or repo guide (where permitted) can outline:
 
-- Cách thiết lập môi trường phát triển.
-- Cách chạy test/formatter/linter.
-- Cấu trúc module và thuật ngữ miền.
-- Cơ chế phân quyền, dữ liệu mẫu và secret.
-- Cách mở PR và cần minh chứng gì.
-- Ai có thể hỗ trợ theo loại vấn đề.
-- Những phần cần review chuyên gia theo rủi ro.
+- Dev environment setup.
+- How to run tests, formatters, linters.
+- Module layout and domain glossary.
+- Auth mechanics, synthetic data, and secret handling.
+- How to open PRs and what evidence is required.
+- Whom to ping by topic.
+- Which areas require risk-based specialist review.
 
-Trong bài tập này, không cần tạo file mới; đây là **gợi ý thực hành cho đội trong dự án thật**.
+No new files are required for this lesson; this is a **practical team tip for real projects**.
 
-### 15.4. Giai đoạn 4 — Mở rộng và xem lại chính sách
+### 15.4. Phase 4 — Expand and Revisit Policies
 
-Sau một số Sprint, xem:
+After several Sprints, check:
 
-- Có giảm hàng chờ không?
-- Chất lượng tăng hay giảm?
-- Người mới có thể tự chẩn đoán những phần đã học không?
-- Chuyên gia có thêm thời gian cho vấn đề khó thay vì mọi việc nhỏ?
-- Quy ước nào tự động hóa tốt, quy ước nào gây tranh luận không cần thiết?
-- Đội có đang ngại sửa khu vực chưa quen vì văn hóa đổ lỗi?
+- Did queues shrink?
+- Did quality rise or dip?
+- Can newcomers self-diagnose areas they practiced?
+- Do specialists gain time for hard problems instead of tiny fixes?
+- Which conventions automated well vs. caused needless friction?
+- Does anyone fear touching unfamiliar code due to blame culture?
 
-**Chuyển đổi thành công được đánh giá bằng hành vi và kết quả**, không bằng số lượng tệp mỗi người đã sửa.
+**Transition success shows in behavior and outcomes**, never in files-touched counts per engineer.
 
-## 16. Mối liên hệ với Scrum, Kanban và backlog
+## 16. Links to Scrum, Kanban, and the Backlog
 
-### 16.1. Scrum: tự quản và đa chức năng đi cùng ownership chung
+### 16.1. Scrum: Self-Management and Cross-Functionality Pair with Collective Ownership
 
-Trong Scrum Guide 2020, **Scrum Team** là nhóm nhỏ, đa chức năng và tự quản; Developers chịu trách nhiệm tạo **Increment có thể sử dụng** và tuân thủ **Definition of Done**.
+In the 2020 Scrum Guide, a **Scrum Team** is small, cross-functional, and self-managing; Developers own crafting a **usable Increment** meeting **Definition of Done**.
 
-Collective code ownership là một **thực hành kỹ thuật/cộng tác có thể hỗ trợ Scrum**, nhưng **không phải sự kiện, artifact hay rule bắt buộc của Scrum**. Đội Scrum có thể dùng nó để giảm phụ thuộc chuyên môn và giúp nhiều người phối hợp hoàn tất một PBI theo lát cắt dọc.
+Collective code ownership is a **technical/collaborative practice supporting Scrum**, not a Scrum event, artifact, or rule. Scrum Teams use it to cut specialty silos and let multiple people finish vertical PBIs together.
 
-Ví dụ Sprint Goal là “học viên tiếp tục bài đang dở an toàn”. Nếu API phân quyền bị chặn vì người viết gốc đang nghỉ, Developers có thể pairing để gỡ vấn đề thay vì đẩy sang Sprint sau. Nhưng nếu chưa vượt DoD, **không được gọi PBI là Done** chỉ để đạt kế hoạch.
+For instance, Sprint Goal: "Learners resume unfinished lessons safely." If the auth API stalls because its original author is out, Developers pair to fix it instead of kicking it to next Sprint. Yet if DoD fails, **never mark the PBI Done** just to hit the plan.
 
-### 16.2. Kanban: nhìn hàng chờ và giới hạn WIP
+### 16.2. Kanban: Visualizing Queues and Limiting WIP
 
-Dùng bảng Kanban hoặc Kanban Method, đội có thể thấy những phần việc bị chặn ở review hoặc chờ chuyên gia:
+Using Kanban, teams spot items piling in review or waiting on specialists:
 
 ```text
 Ready -> In Progress -> Review -> Verify -> Done
               WIP 3       WIP 2
 ```
 
-Các trạng thái và WIP limit chỉ là **ví dụ**, không phải cấu trúc bắt buộc. Có thể theo dõi:
+Columns and WIP limits here are **illustrative**, not mandatory. Track:
 
-- **WIP:** lượng công việc đang xử lý.
-- **Work item age:** thời gian hạng mục chưa hoàn tất đã ở trong luồng.
-- **Cycle time:** thời gian từ mốc bắt đầu đến hoàn thành theo định nghĩa.
-- **Throughput:** số hạng mục hoàn tất trong khoảng thời gian.
-- **Blocked time:** thời gian chờ phụ thuộc nếu đội có cách ghi nhận nhất quán.
+- **WIP:** items currently in progress.
+- **Work item age:** elapsed time an unfinished item has spent in flow.
+- **Cycle time:** start-to-finish duration per agreed markers.
+- **Throughput:** items completed per time period.
+- **Blocked time:** time waiting on dependencies if tracked consistently.
 
-Nếu review đang nghẽn, **tăng số người có thể review hiểu biết** hoặc tự động hóa kiểm tra phong cách có thể hữu ích hơn liên tục mở thêm việc mới.
+When review clogs up, **broadening qualified reviewers** and automating style checks helps far more than starting more new items.
 
-### 16.3. User story và backlog: sửa mã vì một nhu cầu
+### 16.3. User Stories and Backlog: Editing Code for a Purpose
 
-Sở hữu chung không phải giấy phép refactor tùy hứng không xem Product Goal. Mỗi thay đổi đáng kể nên có **lý do về giá trị hoặc rủi ro**:
+Collective ownership is no license for aimless refactoring divorced from the Product Goal. Meaningful edits need a **value or risk rationale**:
 
-- User story: người học quay lại đúng bài, không lộ tiến độ của người khác.
-- PBI sửa lỗi: ngăn truy cập trái phép vào dữ liệu tiến độ.
-- PBI kỹ thuật: giảm duplication quy tắc phân quyền đang tạo lỗi hồi quy.
-- Spike: kiểm tra một phụ thuộc kiến trúc chưa rõ trước khi đổi giao ước lớn.
+- User story: learners return to the right lesson without leaking others' data.
+- Defect PBI: stop unauthorized access to progress data.
+- Technical PBI: eliminate duplicated auth rules causing regressions.
+- Spike: verify an unclear architectural dependency before large commitments.
 
-Product Owner chịu trách nhiệm tối đa hóa giá trị và thứ tự Product Backlog trong Scrum; Developers quyết định cách tạo Increment với chất lượng. **Mọi người đều có thể nêu rủi ro và đề xuất cải tiến**, nhưng không có nghĩa mọi ý tưởng làm lại kiến trúc được ưu tiên hơn nhu cầu đã thống nhất.
+In Scrum, the Product Owner maximizes value and orders the Product Backlog; Developers decide how to build quality Increments. **Anyone can surface risks and propose improvements**, without architectural rewrites automatically outranking user needs.
 
-### 16.4. XP tăng khả năng thích ứng qua kỹ thuật
+### 16.4. XP Boosts Adaptability Through Engineering
 
-Scrum tạo nhịp kiểm tra và thích ứng; Kanban giúp nhìn dòng công việc; XP cung cấp nhiều thực hành kỹ thuật để **thay đổi mã an toàn với nhịp nhỏ**. Các phương pháp này có thể bổ trợ nhau, không bắt buộc đội chọn một và loại bỏ tất cả phần còn lại.
+Scrum sets the inspect-and-adapt rhythm; Kanban exposes workflow; XP supplies engineering practices to **change code safely in small steps**. These methods complement each other—teams need not pick one and discard the rest.
 
-## 17. Những sai lầm và ngộ nhận thường gặp
+## 17. Common Mistakes and Misconceptions
 
-| Ngộ nhận | Vì sao sai hoặc thiếu | Cách hiểu phù hợp |
-| --- | --- | --- |
-| “Sở hữu chung là ai cũng được merge mã tùy ý.” | Bỏ kiểm chứng và quyền phê duyệt có thể gây lỗi, lộ dữ liệu. | Được tham gia thay đổi theo chính sách và trách nhiệm chung. |
-| “Không còn tác giả/chủ module thì không ai chịu lỗi.” | Xóa trách nhiệm giải trình làm chất lượng giảm. | Người làm, reviewer và cả đội đều có trách nhiệm phù hợp. |
-| “Mọi người phải giỏi tất cả module như nhau.” | Khó khả thi và phủ nhận chuyên môn sâu. | Đội có năng lực chung, chia sẻ tri thức và hỗ trợ chéo. |
-| “Không cần hỏi người hiểu hệ thống vì ownership đã chung.” | Dễ bỏ lỡ ngữ cảnh và rủi ro quan trọng. | Hỏi để học, pairing, review; không duy trì độc quyền vô lý. |
-| “Chỉ cần formatter là đã có coding standards.” | Định dạng không bảo đảm tính đúng hoặc thiết kế. | Có quy ước về tên, cấu trúc, lỗi, kiểm thử, bảo mật và tài liệu. |
-| “Coding standard phải dài hàng trăm trang.” | Chi phí đọc và tuân thủ có thể quá lớn. | Bắt đầu từ chuẩn nhỏ, có lý do và công cụ tự động. |
-| “Mỗi module nên có style riêng để hợp sở thích tác giả.” | Gây khó khăn cho người khác khi sửa xuyên module. | Thống nhất phần chung, có ngoại lệ được giải thích rõ. |
-| “Review là nơi chỉ ra người viết mã kém.” | Giảm an toàn tâm lý và khiến mọi người né sửa khu vực lạ. | Review dựa trên hành vi, rủi ro, bằng chứng và mục tiêu chung. |
-| “Unit test đạt nghĩa là thay đổi chắc chắn an toàn.” | Lỗi tích hợp/phân quyền có thể nằm ngoài unit test. | Test ở ranh giới phù hợp, CI và kiểm chứng theo DoD. |
-| “CI xanh nên không cần người xem thay đổi nhạy cảm.” | CI chỉ kiểm tra các điều đã được mã hóa. | Kết hợp kiểm tra tự động và review theo rủi ro. |
-| “Monorepo bắt buộc nếu muốn collective ownership.” | Cấu trúc repo không quyết định văn hóa cộng tác. | Quan tâm quyền sửa, cách chia sẻ tri thức và chất lượng. |
-| “CODEOWNERS luôn trái với XP.” | Có thể chỉ là cách định tuyến review theo chuyên môn. | Đánh giá nó giúp chất lượng hay tạo nút cổ chai. |
-| “Refactor lớn ngay để ai cũng hiểu.” | Thay đổi lớn tăng rủi ro và khó kiểm chứng. | Refactor nhỏ, có test, tích hợp thường xuyên. |
-| “Giảm WIP là mọi người luôn phải cùng sửa một file.” | Có thể tăng xung đột và không giúp hoàn tất. | Tập trung giải quyết nút thắt thực, phối hợp có chủ đích. |
-| “Sửa được module chứng minh kỹ sư làm việc hiệu quả.” | Số file/commit không đo giá trị và chất lượng. | Quan sát kết quả người dùng, lỗi, thời gian chờ và khả năng hỗ trợ chéo. |
-| “Chuyên gia bảo mật không còn cần thiết.” | Các vấn đề rủi ro cao vẫn cần kiến thức và quyền phù hợp. | Chuyên gia giúp xây cơ chế chia sẻ và kiểm tra an toàn. |
-| “Có thể bỏ bảo mật để giao Increment sớm.” | Làm hại người dùng, tăng nợ và rủi ro. | Giảm phạm vi tính năng, không giảm tiêu chuẩn bắt buộc. |
-| “Mọi bất đồng về style phải giải quyết ngay trong PR.” | Dễ kéo dài review và làm lệch trọng tâm. | Tự động hóa phần máy móc; cập nhật quy ước chung khi cần. |
+| Misconception | Why It Fails or Falls Short | Accurate Understanding |
+|---|---|---|
+| "Collective ownership means anyone merges anything freely." | Skipping verification and approvals causes bugs and leaks. | Contribute edits under clear policies and shared accountability. |
+| "With no module owner, nobody owns bugs." | Erasing accountability degrades quality. | Author, reviewer, and team each hold clear responsibilities. |
+| "Everyone must master every module equally." | Unrealistic and denies deep expertise. | Team builds shared competence, knowledge transfer, and cross-support. |
+| "No need to ask experts since ownership is collective." | Misses vital context and hidden risks. | Ask to learn, pair, and review; avoid unjustified monopolies. |
+| "A code formatter alone equals coding standards." | Formatting guarantees neither correctness nor good design. | Standards cover naming, structure, errors, tests, security, and docs. |
+| "Coding standards must span hundreds of pages." | Too costly to read and enforce. | Start lean with clear reasons and automated tooling. |
+| "Each module should keep its author's personal style." | Raises friction for cross-module edits. | Standardize shared conventions; explain reasoned exceptions. |
+| "Reviews exist to call out bad programmers." | Destroys psychological safety; people avoid unfamiliar code. | Focus reviews on behavior, risk, evidence, and shared goals. |
+| "Passing unit tests mean the edit is safe." | Integration and permission flaws sit outside unit tests. | Verify at matching boundaries, CI, and DoD. |
+| "Green CI means risky edits need no human eyes." | CI checks only what was codified. | Pair automation with risk-based human review. |
+| "Collective ownership requires a monorepo." | Repo layout does not dictate team collaboration. | Focus on edit rights, knowledge sharing, and quality. |
+| "CODEOWNERS always violates XP." | Can simply route reviews to domain knowledge. | Judge whether it raises quality or creates needless bottlenecks. |
+| "Refactor everything upfront so everyone understands." | Large edits raise risk and hinder testing. | Refactor in small tested steps integrated often. |
+| "Lowering WIP means everyone edits the same file at once." | Creates collisions without clearing real blocks. | Target true bottlenecks with intentional coordination. |
+| "Editing many modules proves high productivity." | File/commit counts measure neither value nor quality. | Watch user outcomes, defects, wait times, and cross-support. |
+| "Security specialists become unnecessary." | High-risk domains still need specialist knowledge and authority. | Specialists help build shared guardrails and safety tests. |
+| "Skip security checks to ship an Increment early." | Harms users and piles up risk. | Trim feature scope, never mandatory safety standards. |
+| "Every style disagreement must be settled inside the PR." | Drags out reviews and distracts from substance. | Automate formatting; update shared standards outside PR crunch. |
 
-## 18. Checklist thực hành trong một thay đổi mã chung
+## 18. Practice Checklist for Shared Code Changes
 
-### Trước khi thay đổi
+### Before Editing
 
-- [ ] Tôi hiểu **người sử dụng, nhu cầu hoặc rủi ro** mà thay đổi phục vụ.
-- [ ] Tôi biết hành vi nào đang được bảo vệ và test hiện có ở đâu.
-- [ ] Tôi đã đọc **quy ước mã nguồn** liên quan.
-- [ ] Tôi đã nhận diện giao ước API, dữ liệu và quyền truy cập có thể bị ảnh hưởng.
-- [ ] Nếu chưa hiểu hệ thống, tôi biết ai có thể pairing hoặc giải thích.
-- [ ] Tôi có phạm vi thay đổi nhỏ và kế hoạch kiểm chứng phù hợp.
+- [ ] Understand the **user, need, or risk** the change serves.
+- [ ] Know which behaviors must hold and where existing tests live.
+- [ ] Reviewed relevant **coding standards**.
+- [ ] Identified API contracts, data, and access rules potentially affected.
+- [ ] If unfamiliar, know whom to pair with or ask for context.
+- [ ] Defined a small edit scope and matching verification plan.
 
-### Trong lúc thực hiện
+### While Editing
 
-- [ ] Tôi đặt tên và tổ chức mã theo ngôn ngữ miền thống nhất.
-- [ ] Tôi không trộn thay đổi hành vi với format toàn bộ tệp nếu không cần.
-- [ ] Tôi bổ sung test cho hành vi/lỗi phù hợp, gồm ranh giới quan trọng.
-- [ ] Tôi không để lộ secret hoặc dữ liệu cá nhân trong mã, test và log.
-- [ ] Tôi chủ động trao đổi khi phát hiện cần sửa hợp đồng lớn hơn dự kiến.
-- [ ] Tôi tích hợp sớm, không để nhánh lớn kéo dài không cần thiết.
+- [ ] Name and structure code using agreed domain language.
+- [ ] Avoid mixing behavioral edits with whole-file reformatting when avoidable.
+- [ ] Add tests for behavior/bugs, covering key boundaries.
+- [ ] Keep secrets and personal data out of code, tests, and logs.
+- [ ] Communicate early if contract changes grow larger than expected.
+- [ ] Integrate early; avoid keeping large branches open needlessly.
 
-### Trước khi coi hoàn thành
+### Before Calling Done
 
-- [ ] Formatter/linter và kiểm tra tự động bắt buộc đạt hoặc đã xử lý cảnh báo đúng quy trình.
-- [ ] Có review hoặc pairing phù hợp với mức rủi ro của thay đổi.
-- [ ] Các test tích hợp/bảo mật liên quan được kiểm tra, không chỉ unit test.
-- [ ] Mã hoạt động cùng Increment trước và tuân thủ Definition of Done nếu đội dùng Scrum.
-- [ ] Những giả định/rủi ro còn lại được ghi nhận và truyền đạt rõ.
-- [ ] Kiến thức mới có thể được thành viên khác tiếp tục sử dụng.
-- [ ] Sau phát hành, có cách quan sát tác dụng phụ khi thay đổi đáng chú ý.
+- [ ] Formatters/linters and mandatory automated checks pass or follow exception rules.
+- [ ] Review or pairing matches the change's risk level.
+- [ ] Relevant integration/security checks ran—not just unit tests.
+- [ ] Integrates cleanly with prior Increment and meets Definition of Done (if using Scrum).
+- [ ] Remaining assumptions/risks are recorded and communicated clearly.
+- [ ] Newly learned context stays accessible for teammates to continue.
+- [ ] Post-release monitoring plan exists for notable edits.
 
-Checklist này là **công cụ tự kiểm tra**, không phải tiêu chuẩn quy trình bắt buộc do XP hoặc Scrum quy định. Đội cần hiệu chỉnh theo sản phẩm, rủi ro và năng lực.
+This checklist is a **self-check aid**, not a rigid process rule mandated by XP or Scrum. Tailor it to product, risk, and capacity.
 
-## 19. Bài tập thực hành
+## 19. Hands-On Exercises
 
-### Bài tập 1 — Sửa quy tắc “chỉ tác giả mới được sửa”
+### Exercise 1 — Fixing an "Author-Only" Rule
 
-Một đội năm Developers quy định mỗi module có một chủ sở hữu, chỉ người đó được sửa. Trong ba Sprint, 7 trong 18 PBI phải chờ người sở hữu hơn một ngày. Hãy trả lời:
+A five-Developer team mandates one owner per module, and only that person may edit it. Across three Sprints, 7 of 18 PBIs wait over a day on module owners. Answer:
 
-1. Tình trạng nào chứng minh có hàng chờ do mô hình sở hữu?
-2. Đề xuất một thay đổi chính sách cho phép hỗ trợ chéo mà không bỏ review và test.
-3. Hành động pairing/chia sẻ tri thức nào đáng thử trước?
-4. Những chỉ số nào nên xem trong hai Sprint tiếp để đánh giá kết quả?
+1. What evidence shows the ownership model creates queues?
+2. Propose a policy change enabling cross-support without dropping reviews or tests.
+3. Which pairing/knowledge-sharing step should they try first?
+4. Which metrics should they watch over the next two Sprints?
 
-### Bài tập 2 — Viết quy ước mã nguồn tối thiểu
+### Exercise 2 — Drafting Minimal Coding Standards
 
-Với một đội Java xây API học trực tuyến, hãy đề xuất **tám quy ước**, bao gồm: tên gọi, định dạng, xử lý lỗi, phân quyền, test, cấu trúc gói, log và review. Với từng quy ước, ghi:
+For a Java team building an e-learning API, propose **eight conventions** covering: naming, formatting, error handling, authorization, testing, package layout, logging, and reviews. For each, note:
 
-- Vì sao quy tắc tạo giá trị?
-- Có thể kiểm tra tự động không?
-- Khi nào cần ngoại lệ và ai cần được thông báo?
+- Why does the rule create value?
+- Can it be checked automatically?
+- When are exceptions valid and who should know?
 
-### Bài tập 3 — Code review có trách nhiệm
+### Exercise 3 — Responsible Code Review
 
-Một Developer mới sửa `ProgressService`. Reviewer viết: “Bạn không hiểu cái này, trả lại cho An”. Hãy viết lại phản hồi sao cho:
+A newcomer edits `ProgressService`. A reviewer writes: "You don't understand this, hand it back to An." Rewrite the feedback to:
 
-1. Chỉ rõ rủi ro cụ thể.
-2. Gợi một phép kiểm chứng.
-3. Mời trao đổi hoặc pairing.
-4. Vẫn giữ trách nhiệm của người thực hiện với thay đổi.
+1. Pinpoint a specific risk.
+2. Suggest a concrete verification check.
+3. Invite discussion or pairing.
+4. Keep the author accountable for completing the change.
 
-### Bài tập 4 — Phân biệt refactor và sửa lỗi
+### Exercise 4 — Separating Refactoring from Bug Fixes
 
-Một phương thức `get()` chưa kiểm tra quyền sở hữu tiến độ. Nhóm đổi tên phương thức và thêm kiểm tra phân quyền. Hãy giải thích:
+A `get()` method lacks progress ownership checks. The team renames the method and adds authorization checks. Explain:
 
-- Phần nào là cải thiện khả năng đọc/thiết kế?
-- Phần nào **thay đổi hành vi** và cần test bảo mật?
-- Vì sao không được gọi toàn bộ thay đổi là “refactor không ảnh hưởng hành vi”?
-- Nên chia commit/PR thế nào để dễ kiểm tra khi có thể?
+- Which part improves readability/design?
+- Which part **changes behavior** and needs security tests?
+- Why must the whole edit not be called "behavior-preserving refactoring"?
+- How should commits/PRs be split for easier review where possible?
 
-### Bài tập 5 — Tính chất lượng bằng chứng
+### Exercise 5 — Assessing Evidence Quality
 
-Team có CI xanh nhưng không có test cho trường hợp tài khoản A đọc dữ liệu của B. Hãy đề xuất:
+CI is green yet lacks tests for account A reading B's data. Propose:
 
-1. Test nào ở mức unit hoặc policy hữu ích?
-2. Kiểm tra tích hợp/API nào còn cần?
-3. Vai trò của code review và threat modeling trong thay đổi này?
-4. Điều kiện nào cần đạt trước khi tuyên bố Done?
+1. Useful unit or policy-level tests.
+2. Needed integration/API checks.
+3. Roles of code review and threat modeling here.
+4. Criteria required before calling Done.
 
-### Bài tập 6 — CODEOWNERS và review
+### Exercise 6 — CODEOWNERS and Reviews
 
-Repository dùng `CODEOWNERS` để mọi thay đổi trong `/payments/` phải chờ một senior. Người này thường vắng hai ngày mỗi tuần.
+A repo uses `CODEOWNERS` so every change under `/payments/` waits for one senior engineer who is away two days weekly.
 
-Hãy phân biệt lý do hợp lệ của quy tắc với nút cổ chai không cần thiết. Đề xuất chính sách reviewer thay thế, phân loại rủi ro và cách chia sẻ hiểu biết mà **không giảm an toàn thanh toán**.
+Separate legitimate safety reasons from unnecessary bottlenecks. Propose backup reviewers, risk tiering, and knowledge sharing **without lowering payment safety**.
 
-### Bài tập 7 — Cùng làm nhưng không cùng hiểu
+### Exercise 7 — Working Together Without Understanding Together
 
-Hai Developers pairing; một người điều khiển toàn bộ buổi và người kia chỉ xem. Kết thúc, người xem vẫn không thể giải thích vì sao cần kiểm tra quyền tại API.
+Two Developers pair; one drives the entire time while the other watches. Afterward, the observer still cannot explain why API-level authorization is required.
 
-Hãy đề xuất cách đổi vai, đặt câu hỏi, viết test chung và xác minh người học đã hiểu. **Đừng dùng số giờ pairing** làm bằng chứng duy nhất về chia sẻ tri thức.
+Propose role switching, questioning techniques, joint test writing, and ways to verify real comprehension. **Avoid using pairing hours** as sole proof of shared knowledge.
 
-### Bài tập 8 — Bảo vệ giá trị thay vì đếm commit
+### Exercise 8 — Protecting Value Instead of Counting Commits
 
-Sau khi áp dụng ownership chung, mỗi người sửa nhiều file hơn và số commit tăng, nhưng lỗi hồi quy cũng tăng. Những dữ liệu nào cần xem để biết liệu cách làm đã cải thiện thật? Nêu một thay đổi về test, review hoặc phạm vi PR và một guardrail về chất lượng.
+After adopting collective ownership, members touch more files and commits rise, yet regressions also rise. What data tells whether things truly improved? Propose one change to tests, reviews, or PR scope plus one quality guardrail.
 
-### Bài tập 9 — Thiết kế chuyển đổi trong một tháng
+### Exercise 9 — Designing a One-Month Transition
 
-Một nhóm gồm bốn Developers có hai module chỉ một người hiểu. Hãy xây kế hoạch bốn tuần để:
+A team of four Developers has two single-expert modules. Draft a four-week plan to:
 
-- Xác định điểm nghẽn.
-- Tạo test bảo vệ và hướng dẫn chung.
-- Pairing trên một lát cắt có giá trị.
-- Mở rộng khả năng sửa của thành viên khác.
-- Đo thời gian chờ, lỗi và khả năng hỗ trợ chéo.
+- Identify bottlenecks.
+- Add protective tests and shared guides.
+- Pair on one valuable slice.
+- Broaden edit capability across teammates.
+- Measure wait times, defects, and cross-support capacity.
 
-Giải thích cách tránh “đại tu toàn bộ hệ thống” khi chưa có bằng chứng.
+Explain how to avoid an unsubstantiated "overhaul the whole system" rewrite.
 
-## 20. Kế hoạch áp dụng trong bốn tuần
+## 20. Four-Week Adoption Plan
 
-Một mẫu thử nghiệm cho đội Agile mới tiếp cận XP:
+An example trial for an Agile team adopting these XP practices:
 
-| Tuần | Việc thực hành | Dấu hiệu học hỏi |
-| --- | --- | --- |
-| **1 — Nhìn rủi ro hiện tại** | Liệt kê module khó sửa, người có kiến thức, thời gian chờ review, test/CI còn yếu; thống nhất một mục tiêu nhỏ | Biết nút nghẽn quan trọng và vì sao nó ảnh hưởng giá trị |
-| **2 — Thống nhất chuẩn cốt lõi** | Chọn quy ước naming, formatter, test, phân quyền, PR; tự động hóa những gì đơn giản; mô tả ngoại lệ | Reviewer ít tranh luận về format và hiểu cùng tiêu chuẩn Done |
-| **3 — Thử sở hữu chung có kiểm soát** | Người chưa quen module pairing trên một PBI thật, viết test, sửa nhỏ và tích hợp qua CI | Thành viên thứ hai giải thích/sửa được phần liên quan; lỗi không tăng |
-| **4 — Đo và thích ứng** | Xem work item age, blocker, thời gian chờ review, lỗi hồi quy, phản hồi thành viên; giữ hoặc chỉnh chính sách | Có quyết định dựa trên bằng chứng, không chỉ thông báo “đã chuyển đổi” |
+| Week | Action | Learning Signal |
+|---|---|---|
+| **1 — Spot current risks** | List hard-to-edit modules, knowledge holders, review waits, weak tests/CI; agree on one small goal | Know main bottlenecks and how they hurt value |
+| **2 — Align core standards** | Pick naming, formatter, test, auth, and PR conventions; automate easy checks; define exceptions | Reviewers stop debating formatting and align on Done |
+| **3 — Trial controlled shared ownership** | Unfamiliar member pairs on a real PBI, writes tests, makes small edit, integrates via CI | Second teammate explains/edits area; bugs stay flat or drop |
+| **4 — Measure and adapt** | Inspect work item age, blockers, review wait times, regressions, team feedback; keep or tune policy | Evidence-based decisions rather than declaring "transformed" |
 
-Nếu đội có hệ thống liên quan tiền bạc, an toàn hay dữ liệu nhạy cảm, phạm vi thử đầu nên được chọn thận trọng hơn và có người kiểm tra phù hợp. **Không thay đổi quy trình cấp quyền production chỉ vì đang thực hành XP.**
+For systems touching money, safety, or sensitive data, pick initial trial scope conservatively with proper verification. **Never relax production access controls just because you are practicing XP.**
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-**Collective code ownership giúp một Scrum Team hoặc nhóm phát triển có thể thay đổi bất kỳ phần mã cần thiết nào để tạo giá trị mà không bị kẹt bởi quyền sở hữu cá nhân không cần thiết.** Nhưng điều đó đòi hỏi sự minh bạch, kỹ năng, trao đổi và trách nhiệm chung — không cho phép sửa thiếu hiểu biết hoặc bỏ qua rủi ro.
+**Collective code ownership lets a Scrum or development team modify whatever code is needed to deliver value without stalling behind artificial personal boundaries.** Yet it demands transparency, skill, dialogue, and shared accountability—never reckless edits or bypassed risk checks.
 
-**Coding standards cung cấp ngôn ngữ chung** về tên, cấu trúc, xử lý lỗi, kiểm thử, bảo mật và cách review. Quy ước nên **đủ đơn giản, có lý do, được tự động hóa ở phần máy móc** và được đội cập nhật khi có bằng chứng. Chúng không phải công cụ cưỡng ép sở thích cá nhân hay tạo hàng chờ phê duyệt mới.
+**Coding standards supply a shared language** for naming, structure, error handling, testing, security, and reviews. Standards should stay **lean, purposeful, automated where mechanical**, and updated as evidence warrants—never tools to enforce personal taste or create fresh approval queues.
 
-Hai thực hành mạnh nhất khi kết hợp với **pair programming, TDD/test-first, Continuous Integration, refactoring nhỏ, review theo rủi ro và giao thay đổi nhỏ**. Khi đó đội giảm phụ thuộc vào một người mà vẫn bảo vệ chất lượng Increment.
+Both practices shine brightest paired with **pair programming, TDD/test-first, Continuous Integration, small refactorings, risk-based reviews, and small deliveries**. Together they cut single-person dependencies while protecting Increment quality.
 
-Trong bối cảnh **AGILE_DEVELOPMENT**, mục đích cuối cùng không phải ai cũng viết được nhiều mã hơn, mà là **người dùng nhận được sản phẩm hữu ích, an toàn sớm hơn**, còn đội có thể thích ứng với phản hồi, ưu tiên backlog và cải tiến dòng công việc một cách bền vững.
+Within **AGILE_DEVELOPMENT**, the ultimate aim is never writing more code per person, but **delivering useful, safe products to users sooner** while enabling teams to adapt to feedback, reprioritize backlogs, and improve workflow sustainably.
 
-## Tài liệu tham khảo
+## References
 
-1. Kent Beck & Cynthia Andres, *Extreme Programming Explained: Embrace Change*, ấn bản 2 (2004) — các giá trị XP và thực hành như Shared Code, Pair Programming, Continuous Integration, Incremental Design.
-2. Kent Beck, *Extreme Programming Explained: Embrace Change*, ấn bản 1 (1999) — các thực hành nguyên bản của XP, bao gồm Collective Code Ownership và Coding Standards.
-3. [Agile Alliance — Extreme Programming (XP)](https://agilealliance.org/glossary/xp/) — tổng quan XP và cách kết hợp thực hành kỹ thuật, cộng tác.
-4. [Google Java Style Guide](https://google.github.io/styleguide/javaguide.html) — ví dụ một quy ước phong cách Java có thể áp dụng hoặc điều chỉnh theo đội.
-5. [Google Engineering Practices — Code Review Developer Guide](https://google.github.io/eng-practices/review/) — tài liệu về review, khả năng đọc và phản hồi cải thiện mã.
-6. Martin Fowler, [Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — tích hợp thường xuyên và kiểm tra tự động giúp nhận phản hồi nhanh.
-7. Martin Fowler, *Refactoring: Improving the Design of Existing Code*, ấn bản 2 (2018) — cải thiện cấu trúc mã từng bước và giữ hành vi có thể kiểm chứng.
-8. [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — cộng tác, phần mềm hoạt động, chất lượng kỹ thuật và thích ứng.
-9. [The Scrum Guide](https://scrumguides.org/scrum-guide.html), bản 2020 — Scrum Team đa chức năng/tự quản, Developers, Product Backlog, Increment và Definition of Done.
-10. [Kanban University — The Official Guide to the Kanban Method](https://kanban.university/kanban-guide/) — quản lý dòng công việc, giới hạn WIP, phản hồi và cải tiến.
+1. Kent Beck & Cynthia Andres, *Extreme Programming Explained: Embrace Change*, 2nd ed. (2004) — XP values and practices including Shared Code, Pair Programming, Continuous Integration, and Incremental Design.
+2. Kent Beck, *Extreme Programming Explained: Embrace Change*, 1st ed. (1999) — original XP practices, including Collective Code Ownership and Coding Standards.
+3. [Agile Alliance — Extreme Programming (XP)](https://agilealliance.org/glossary/xp/) — overview of XP and how technical and collaborative practices combine.
+4. [Google Java Style Guide](https://google.github.io/styleguide/javaguide.html) — example Java style standard teams can adopt or tailor.
+5. [Google Engineering Practices — Code Review Developer Guide](https://google.github.io/eng-practices/review/) — guidance on code reviews, readability, and constructive improvement.
+6. Martin Fowler, [Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — frequent integration and automated checks for rapid feedback.
+7. Martin Fowler, *Refactoring: Improving the Design of Existing Code*, 2nd ed. (2018) — incremental structural improvement preserving verifiable behavior.
+8. [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — collaboration, working software, technical excellence, and adaptation.
+9. [The Scrum Guide](https://scrumguides.org/scrum-guide.html), 2020 edition — cross-functional/self-managing Scrum Team, Developers, Product Backlog, Increment, and Definition of Done.
+10. [Kanban University — The Official Guide to the Kanban Method](https://kanban.university/kanban-guide/) — workflow management, WIP limits, feedback, and improvement.

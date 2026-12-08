@@ -1,123 +1,123 @@
-# Kiểm thử repository và ánh xạ trên cơ sở dữ liệu thực phù hợp
+# Testing Repositories and Mappings Against an Appropriate Real Database
 
-Trong Domain-Driven Design (DDD), Repository tạo ranh giới giữa mô hình domain và cách lưu trữ Aggregate. Domain làm việc với Entity, Value Object và hành vi nghiệp vụ; persistence adapter chịu trách nhiệm chuyển đổi chúng thành hàng, cột, quan hệ và câu lệnh truy vấn. Ranh giới này chỉ đáng tin khi implementation thực sự lưu và nạp lại đúng mô hình.
+In Domain-Driven Design (DDD), a Repository forms the boundary between the domain model and how Aggregates are persisted. The domain works with Entities, Value Objects, and business behaviors; the persistence adapter translates them into rows, columns, relations, and query statements. This boundary is only trustworthy when the implementation actually saves and reconstitutes the model accurately.
 
-Unit test với Repository giả (mock hoặc fake) hữu ích để kiểm tra Application Service điều phối use case. Nhưng nó không chứng minh SQL đúng, mapping ORM đúng, khóa ngoại được bảo vệ, transaction rollback như mong đợi hay Aggregate được tái tạo đầy đủ. Những hành vi đó phụ thuộc vào database, dialect SQL, ORM và cấu hình transaction thực tế.
+Unit tests with fake or mock Repositories are useful for testing how an Application Service orchestrates use cases. However, they do not prove SQL is valid, ORM mappings are accurate, foreign keys are enforced, transactions roll back as expected, or Aggregates reconstitute completely. Those behaviors depend on the real database, SQL dialect, ORM, and transaction configuration.
 
-Vì vậy, một hệ thống DDD cần kiểm thử Repository và mapping trên cơ sở dữ liệu thật phù hợp với môi trường triển khai. Cơ sở dữ liệu thật ở đây thường là một instance tạm thời chạy trong container với cùng engine và phiên bản gần production, chẳng hạn PostgreSQL cho production PostgreSQL. Test sẽ chạy migration, ghi Aggregate, flush, xóa persistence context, nạp lại rồi xác minh trạng thái và hành vi domain.
+Therefore, a DDD system needs to test Repositories and mappings against a real database matching the deployment environment. A real database here is typically an ephemeral instance running in a container with the same engine and a version close to production—such as PostgreSQL for production PostgreSQL. Tests run migrations, persist Aggregates, flush, clear the persistence context, reload, and verify domain state and behaviors.
 
-Bài viết giải thích phạm vi cần kiểm thử, cách chọn database test, cách tổ chức Integration Test với Spring Data JPA và Testcontainers, cách kiểm tra mapping Entity/Value Object/Aggregate, transaction, constraint, concurrency, truy vấn và migration. Mục tiêu là xác minh hợp đồng Repository trong điều kiện gần với thực tế mà không biến test thành bản sao của implementation.
+This article explains the scope to test, how to select a test database, how to structure Integration Tests with Spring Data JPA and Testcontainers, and how to test Entity/Value Object/Aggregate mappings, transactions, constraints, concurrency, queries, and migrations. The goal is to verify Repository contracts under realistic conditions without turning tests into copies of the implementation.
 
-## 1. Vì sao cần kiểm thử Repository bằng database thật?
+## 1. Why Test Repositories with a Real Database?
 
-Repository không chỉ là một interface có hai phương thức find và save. Implementation của nó thường phải giải quyết nhiều chi tiết có thể sai khi chạy với database:
+A Repository is not merely an interface with `find` and `save` methods. Its implementation must resolve many details that can fail when running against a database:
 
-- Ánh xạ Aggregate Root và các Entity con.
-- Chuyển đổi Value Object thành cột hoặc cấu trúc nhúng.
-- Tạo và khôi phục identity.
-- Lưu quan hệ một-nhiều, nhiều-một và thứ tự collection.
-- Thực hiện cascade và orphan removal đúng phạm vi.
-- Áp dụng unique constraint, foreign key, not-null và precision.
-- Xử lý transaction, flush, rollback và optimistic locking.
-- Dịch truy vấn domain thành SQL đúng với database dialect.
-- Tái tạo Aggregate ở trạng thái hợp lệ sau khi đọc.
+- Mapping the Aggregate Root and child Entities.
+- Converting Value Objects into columns or embedded structures.
+- Generating and restoring identities.
+- Persisting one-to-many, many-to-one, and collection ordering.
+- Applying cascade and orphan removal within the right scope.
+- Enforcing unique constraints, foreign keys, not-null, and precision.
+- Handling transactions, flush, rollback, and optimistic locking.
+- Translating domain queries into SQL compatible with the database dialect.
+- Reconstituting the Aggregate in a valid state after reading.
 
-Mock Repository không thực hiện bất kỳ thao tác database nào. Nếu test chỉ cấu hình mock trả về một Order đã dựng sẵn, test không thể phát hiện mapping thiếu OrderLine, enum lưu sai kiểu, SQL không chạy được hoặc migration thiếu cột.
+A mock Repository executes zero database operations. If a test merely stubs a mock to return a pre-built `Order`, it cannot catch a mapping missing `OrderLine`, an enum saved with the wrong type, broken SQL, or a migration missing a column.
 
-### 1.1. Phân biệt các loại kiểm thử
+### 1.1. Distinguishing Test Types
 
-| Loại test | Điều cần xác minh | Database |
+| Test Type | What Needs Verification | Database |
 |---|---|---|
-| Unit Test cho Aggregate | Invariant và hành vi domain | Không cần |
-| Application Test | Use case điều phối đúng các port | Thường dùng fake/mock |
-| Repository Integration Test | Lưu, nạp, truy vấn và mapping đúng | Database thật phù hợp |
-| Transaction Integration Test | Commit, rollback, isolation và concurrency | Database thật |
-| Migration Test | Schema mới được tạo và nâng cấp đúng | Database thật |
-| API Test | Hợp đồng HTTP và DTO | Có thể dùng database hoặc test slice tùy phạm vi |
+| Aggregate Unit Test | Invariants and domain behavior | Not needed |
+| Application Test | Use case orchestrating ports properly | Usually fakes/mocks |
+| Repository Integration Test | Accurate save, load, query, and mapping | Appropriate real database |
+| Transaction Integration Test | Commit, rollback, isolation, and concurrency | Real database |
+| Migration Test | New schema created and upgraded accurately | Real database |
+| API Test | HTTP contract and DTOs | Database or test slice depending on scope |
 
-Không nên dùng Integration Test để thay thế Unit Test. Unit Test vẫn nhanh và tập trung vào quy tắc domain. Integration Test bổ sung bằng chứng rằng persistence adapter giữ đúng mô hình khi làm việc với database.
+Do not use Integration Tests to replace Unit Tests. Unit Tests remain fast and focused on domain rules. Integration Tests add evidence that the persistence adapter preserves the model when interacting with the database.
 
-### 1.2. Kiểm thử hợp đồng Repository
+### 1.2. Testing the Repository Contract
 
-Một Repository contract có thể diễn đạt những điều mà mọi implementation phải tuân thủ:
+A Repository contract can express rules every implementation must obey:
 
-- Lưu một Aggregate rồi tìm theo ID sẽ trả về Aggregate tương đương về mặt nghiệp vụ.
-- ID và identity của Entity con được bảo toàn.
-- Các Value Object được tái tạo đúng.
-- Truy vấn theo tiêu chí trả về đúng tập kết quả.
-- Không tìm thấy Aggregate được biểu diễn bằng Optional rỗng hoặc contract đã định nghĩa.
-- Thay đổi trong Aggregate được lưu theo transaction.
-- Quy tắc nhất quán và concurrency được bảo vệ.
+- Saving an Aggregate and finding it by ID returns a business-equivalent Aggregate.
+- Child Entity IDs and identities are preserved.
+- Value Objects are reconstituted accurately.
+- Queries by criteria return the right result set.
+- Missing Aggregates are represented by an empty `Optional` or the defined contract.
+- Aggregate changes are persisted transactionally.
+- Consistency and concurrency rules are protected.
 
-Nếu ứng dụng có nhiều adapter, ví dụ JPA và document store, cùng một bộ contract test có thể chạy trên từng adapter. Các chi tiết đặc thù của từng database vẫn cần test riêng.
+If the application has multiple adapters, such as JPA and a document store, the same contract test suite can run against each adapter. Database-specific details still require dedicated tests.
 
-### 1.3. Kiểm thử Repository không phải kiểm thử SQL theo từng dòng
+### 1.3. Repository Testing Is Not Line-by-Line SQL Testing
 
-Mục tiêu chính là xác minh hành vi quan sát được qua contract. Thường không cần assert chính xác ORM đã phát bao nhiêu câu SQL hoặc câu lệnh có đúng một alias cụ thể. Những assertion như vậy dễ vỡ khi thay đổi phiên bản ORM mà không làm thay đổi hành vi.
+The primary goal is verifying observable behavior across the contract. Usually there is no need to assert the exact number of SQL statements an ORM emits or whether a statement uses a specific alias. Such assertions easily break upon upgrading ORM versions without any change in behavior.
 
-Tuy nhiên, khi một truy vấn có yêu cầu hiệu năng hoặc có nguy cơ N+1, có thể bổ sung kiểm tra số query, query plan hoặc metric phù hợp. Hãy chọn mức kiểm tra dựa trên rủi ro thật.
+However, when a query has performance requirements or risks N+1 queries, query count checks, query plan checks, or appropriate metrics can be added. Choose the verification level based on actual risk.
 
-## 2. Chọn cơ sở dữ liệu test phù hợp với production
+## 2. Choosing a Test Database Matching Production
 
-Một Integration Test chỉ có giá trị đối với các đặc tính mà môi trường test thực sự mô phỏng. Database khác engine có thể có cách xử lý kiểu dữ liệu, khóa, transaction, collation và SQL khác nhau.
+An Integration Test is only valuable for characteristics the test environment actually simulates. Different database engines handle data types, locks, transactions, collations, and SQL differently.
 
-### 2.1. Vì sao H2 không thay thế hoàn toàn PostgreSQL hoặc MySQL?
+### 2.1. Why H2 Does Not Fully Replace PostgreSQL or MySQL
 
-H2 rất tiện cho test nhanh và một số bài kiểm thử đơn giản. Nhưng nó không phải PostgreSQL hay MySQL. Những khác biệt có thể xuất hiện ở:
+H2 is convenient for fast tests and simple checks. Yet it is not PostgreSQL or MySQL. Differences can arise in:
 
-- Kiểu UUID, JSON/JSONB, array, enum hoặc timestamp.
-- Cú pháp DDL và hành vi migration.
-- Unique constraint với giá trị NULL.
-- Collation, so sánh chuỗi và chữ hoa/chữ thường.
-- Locking, isolation level và deadlock.
-- Generated column, sequence và identity.
-- Hàm SQL, toán tử và truy vấn native.
-- Quy tắc precision, rounding và timezone.
+- UUID, JSON/JSONB, array, enum, or timestamp types.
+- DDL syntax and migration behavior.
+- Unique constraints with NULL values.
+- Collation, string comparison, and case sensitivity.
+- Locking, isolation levels, and deadlocks.
+- Generated columns, sequences, and identities.
+- SQL functions, operators, and native queries.
+- Precision, rounding, and timezone rules.
 
-Một test chạy qua H2 có thể xanh trong khi migration hoặc truy vấn thất bại trên PostgreSQL production. H2 vẫn có thể hữu ích cho test rất nhanh nếu hệ thống dùng các tính năng SQL phổ thông, nhưng không nên là bằng chứng duy nhất cho persistence adapter.
+A test passing on H2 might stay green while migrations or queries fail on production PostgreSQL. H2 can still be useful for very fast tests if the system uses standard SQL features, but it should not serve as the sole proof for persistence adapters.
 
-### 2.2. Dùng cùng engine và phiên bản gần production
+### 2.2. Use the Same Engine and a Close Version to Production
 
-Nếu production chạy PostgreSQL 16, test nên dùng PostgreSQL cùng major version hoặc phiên bản được tổ chức hỗ trợ. Nếu production dùng MySQL, SQL Server hoặc Oracle, hãy dùng đúng engine tương ứng khi kiểm thử hành vi đặc thù.
+If production runs PostgreSQL 16, tests should use PostgreSQL with the same major version or an organization-supported version. If production uses MySQL, SQL Server, or Oracle, use the matching engine when testing engine-specific behavior.
 
-Testcontainers giúp khởi chạy database tạm thời bằng container:
+Testcontainers helps launch ephemeral databases in containers:
 
-- Mỗi test suite hoặc test class có database cô lập.
-- Test dùng schema và dialect thật.
-- Có thể chạy migration như môi trường triển khai.
-- Không cần một database dùng chung được cài sẵn trên máy lập trình viên.
-- CI có thể tái tạo môi trường nếu runner hỗ trợ container.
+- Each test suite or test class gets an isolated database.
+- Tests run against the real schema and dialect.
+- Migrations can run just as in deployment environments.
+- No shared pre-installed database is needed on developer machines.
+- CI can reproduce the environment if runners support containers.
 
-Ví dụ trong bài dùng PostgreSQL. Hãy thay image và cấu hình theo database thật của dự án.
+Examples in this article use PostgreSQL. Swap the image and configuration to match your project's actual database.
 
-### 2.3. Khi nào database container là chưa đủ?
+### 2.3. When Database Containers Are Not Enough
 
-Container giúp mô phỏng engine, nhưng không tự mô phỏng mọi đặc điểm production như cấu hình replication, network latency, connection pool, quyền IAM hoặc dữ liệu có quy mô rất lớn.
+Containers simulate the engine, yet do not automatically replicate every production trait like replication topologies, network latency, connection pools, IAM permissions, or massive data volumes.
 
-Có thể chia kiểm thử thành nhiều lớp:
+Testing can be layered:
 
-- Integration Test thường xuyên với database container.
-- Performance Test trên dữ liệu và cấu hình gần production.
-- Smoke Test trên môi trường staging sau khi triển khai.
-- Kiểm tra vận hành cho backup, replication và failover nếu các đặc tính đó quan trọng.
+- Frequent Integration Tests with database containers.
+- Performance Tests with production-like data and configuration.
+- Smoke Tests on staging environments after deployment.
+- Operational verification for backups, replication, and failover when those traits matter.
 
-Không cần dựng toàn bộ production topology cho mọi test Repository. Chọn mức môi trường phù hợp với câu hỏi cần trả lời.
+There is no need to spin up a full production topology for every Repository test. Pick the environment tier matching the question being answered.
 
-## 3. Thiết kế test cho đúng ranh giới Repository
+## 3. Designing Tests at the Right Repository Boundary
 
-Repository nên được kiểm thử qua hợp đồng mà Application Layer sử dụng. Test cần gọi Repository thật, để ORM và database thực hiện việc lưu/nạp.
+Repositories should be tested through the contract used by the Application Layer. Tests invoke the real Repository, letting the ORM and database perform persistence and loading.
 
-Giả sử Order Aggregate có:
+Suppose the `Order` Aggregate has:
 
-- OrderId là identity của Root.
-- CustomerId tham chiếu khách hàng.
-- Một hoặc nhiều OrderLine.
-- ShippingAddress là Value Object.
-- Money là Value Object gồm số tiền và tiền tệ.
-- OrderStatus là trạng thái nghiệp vụ.
-- Mỗi OrderLine có identity riêng trong phạm vi Order.
+- `OrderId` as the Root's identity.
+- `CustomerId` referencing the customer.
+- One or more `OrderLines`.
+- `ShippingAddress` as a Value Object.
+- `Money` as a Value Object containing amount and currency.
+- `OrderStatus` as business status.
+- Each `OrderLine` having its own identity within the `Order` scope.
 
-Repository contract có thể như sau:
+The Repository contract might look like:
 
 ~~~java
 public interface OrderRepository {
@@ -129,20 +129,20 @@ public interface OrderRepository {
 }
 ~~~
 
-Test không cần biết implementation dùng JpaRepository, EntityManager, JDBC hay MyBatis. Nó chỉ biết hợp đồng và xác minh dữ liệu sau khi thao tác.
+Tests do not need to know whether the implementation uses `JpaRepository`, `EntityManager`, JDBC, or MyBatis. They only know the contract and verify data afterward.
 
-### 3.1. Test lưu rồi nạp lại Aggregate
+### 3.1. Test Saving and Reloading an Aggregate
 
-Đây là test nền tảng của Repository:
+This is the foundational Repository test:
 
-1. Tạo Aggregate hợp lệ bằng factory hoặc test fixture của domain.
-2. Gọi Repository thật để lưu.
-3. Flush thay đổi xuống database.
-4. Xóa persistence context để không đọc lại cùng object đang được ORM quản lý.
-5. Nạp Aggregate bằng ID.
-6. So sánh identity, Value Object, Entity con và trạng thái nghiệp vụ.
+1. Create a valid Aggregate via a domain factory or test fixture.
+2. Invoke the real Repository to save it.
+3. Flush changes to the database.
+4. Clear the persistence context so it does not return the same ORM-managed object.
+5. Reload the Aggregate by ID.
+6. Compare identity, Value Objects, child Entities, and business status.
 
-Điểm quan trọng là bước flush và clear. Nếu test chỉ đọc lại object đang nằm trong persistence context, nó có thể nhận chính instance đã lưu mà không đi qua SQL SELECT. Khi đó test không chứng minh mapping đọc hoạt động.
+Crucially, include the flush and clear steps. If a test only reads back the object still sitting in the persistence context, it may receive the exact instance it saved without executing a SQL SELECT. Then the test fails to prove read mapping works.
 
 ~~~java
 @Test
@@ -167,28 +167,28 @@ void savesAndRehydratesAnOrderAggregate() {
 }
 ~~~
 
-Test này chỉ có ý nghĩa khi Order được tạo từ fixture hợp lệ và Repository thực sự dùng database test. Nếu dùng JPA, EntityManager clear giúp buộc lần đọc sau đi qua database thay vì persistence context hiện tại.
+This test is only meaningful when `Order` is created from a valid fixture and the Repository actually uses the test database. With JPA, `EntityManager.clear` forces the subsequent read to hit the database rather than the current persistence context.
 
-### 3.2. So sánh theo ngữ nghĩa, không phụ thuộc implementation
+### 3.2. Compare Semantically, Without Implementation Coupling
 
-Không nên assert rằng EntityManager phải trả cùng object reference hoặc collection phải có cùng class cụ thể. Sau khi nạp lại, Aggregate có thể là object instance mới và collection có thể là implementation khác.
+Do not assert that `EntityManager` returns the same object reference or that collections have the exact same concrete class. After reloading, the Aggregate may be a new object instance and collections may be different implementations.
 
-Hãy so sánh các thuộc tính nghiệp vụ:
+Compare business attributes:
 
-- Hai Order có cùng identity không?
-- Hai Money có cùng amount và currency không?
-- Địa chỉ có giữ đúng các thành phần không?
-- Các OrderLine có đúng identity, ProductId, Quantity và unit price không?
-- Trạng thái có giữ đúng không?
-- Hành vi tiếp theo có hoạt động theo invariant không?
+- Do both Orders have the same identity?
+- Do both Money objects have the same amount and currency?
+- Does the address preserve all components?
+- Do OrderLines have the right identity, ProductId, Quantity, and unit price?
+- Is the status preserved properly?
+- Do subsequent behaviors still uphold invariants?
 
-Có thể dùng domain equality hoặc assertion theo từng Value Object. Tránh so sánh chuỗi JSON của toàn bộ object vì nó kéo test sang chi tiết serialization.
+Domain equality or assertions on each Value Object can be used. Avoid comparing JSON strings of the entire object, which pulls tests into serialization details.
 
-### 3.3. Kiểm tra hành vi sau khi rehydrate
+### 3.3. Verify Behavior After Rehydration
 
-Một Aggregate đọc lại không chỉ cần có field đúng. Nó cần hoạt động như một Aggregate hợp lệ.
+A reloaded Aggregate does not only need accurate fields. It needs to behave like a valid Aggregate.
 
-Ví dụ, sau khi nạp Order ở trạng thái Draft, gọi hành vi đặt đơn phải thực hiện đúng quy tắc:
+For example, after loading an Order in Draft status, invoking the placement behavior must enforce rules properly:
 
 ~~~java
 @Test
@@ -208,97 +208,97 @@ void rehydratedOrderCanExecuteDomainBehavior() {
 }
 ~~~
 
-Test này giúp phát hiện lỗi rehydration như thiếu collection, sai enum hoặc Value Object bị dựng thiếu dữ liệu khiến hành vi domain không còn đúng.
+This test catches rehydration bugs such as missing collections, wrong enums, or Value Objects constructed with incomplete data that break domain behaviors.
 
-### 3.4. Kiểm tra không tìm thấy và truy vấn theo business key
+### 3.4. Test Not-Found Cases and Business Key Queries
 
-Ngoài ID, Repository thường có truy vấn theo mã đơn hoặc tiêu chí nghiệp vụ. Hãy kiểm tra:
+Besides ID lookups, Repositories often have queries by order number or business criteria. Check:
 
-- ID không tồn tại trả về Optional rỗng.
-- Business key tìm đúng Aggregate.
-- Business key có unique constraint nếu domain yêu cầu duy nhất.
-- Kết quả không phụ thuộc thứ tự mặc định không được quy định.
-- Truy vấn có phân trang và sắp xếp ổn định.
+- Non-existent IDs return an empty `Optional`.
+- Business keys find the right Aggregate.
+- Business keys have unique constraints if the domain requires uniqueness.
+- Results do not depend on unspecified default ordering.
+- Queries have pagination and stable sorting.
 
-Nếu một query có thể trả nhiều kết quả, hãy kiểm tra tập dữ liệu và thứ tự theo contract, không chỉ kiểm tra số lượng bản ghi.
+If a query can return multiple results, verify the result set and order per contract, not just record counts.
 
-## 4. Kiểm thử ánh xạ Aggregate và Entity con
+## 4. Testing Aggregate and Child Entity Mappings
 
-Mapping là nơi cấu trúc object được chuyển thành cấu trúc lưu trữ. Một mapping sai có thể khiến dữ liệu bị mất, nhân đôi hoặc tái tạo sai quan hệ.
+Mapping translates object structures into storage structures. A flawed mapping can drop data, duplicate records, or reconstitute wrong relationships.
 
-### 4.1. Identity của Aggregate Root
+### 4.1. Aggregate Root Identity
 
-Aggregate Root thường có ID ổn định. Test cần xác minh:
+An Aggregate Root typically has a stable ID. Tests need to verify:
 
-- ID do domain tạo có được lưu đúng không.
-- ID do database sinh có được trả lại cho Aggregate theo contract không.
-- Lần lưu tiếp theo cập nhật đúng bản ghi hiện tại.
-- Repository không vô tình tạo bản ghi mới khi cập nhật Aggregate đã tồn tại.
+- Domain-generated IDs persist accurately.
+- Database-generated IDs are returned to the Aggregate per contract.
+- Subsequent saves update the existing record properly.
+- The Repository does not accidentally insert a new record when updating an existing Aggregate.
 
-Nếu dùng UUID do ứng dụng tạo, test cần xác minh giá trị không bị đổi sau khi round-trip. Nếu dùng sequence database, test cần xác minh ID được gán sau khi persist và được dùng đúng trong các quan hệ.
+If using application-generated UUIDs, verify the value does not change across a round-trip. If using database sequences, verify the ID is populated after persist and used properly in relationships.
 
-### 4.2. Identity của Entity con
+### 4.2. Child Entity Identity
 
-OrderLine có thể có identity riêng trong Aggregate. Sau khi lưu và nạp lại, identity đó cần được bảo toàn. Nếu mapping chỉ dùng vị trí trong List làm identity, việc sắp xếp hoặc xóa phần tử có thể tạo lỗi khó phát hiện.
+`OrderLine` may have its own identity within the Aggregate. After saving and reloading, that identity must be preserved. If mapping relies solely on List index as identity, reordering or deleting elements can introduce subtle bugs.
 
-Test nên:
+Tests should:
 
-- Lưu Aggregate có nhiều dòng hàng.
-- Ghi lại ID từng dòng.
-- Nạp lại Aggregate.
-- Xác minh mỗi dòng có đúng ID và dữ liệu.
-- Xóa một dòng qua hành vi của Root rồi lưu lại.
-- Nạp lại và xác minh chỉ dòng được yêu cầu bị xóa.
+- Save an Aggregate with multiple lines.
+- Record each line's ID.
+- Reload the Aggregate.
+- Verify each line has the right ID and data.
+- Remove a line through Root behavior and save again.
+- Reload and verify only the requested line was removed.
 
-### 4.3. Quan hệ hai chiều và owning side
+### 4.3. Bidirectional Relationships and the Owning Side
 
-JPA có thể ánh xạ quan hệ hai chiều giữa Order và OrderLine. Một phía là owning side quyết định foreign key được ghi. Nếu domain chỉ cập nhật collection phía Order mà không đồng bộ owning side, database có thể không lưu quan hệ như mong muốn.
+JPA can map bidirectional relationships between `Order` and `OrderLine`. One side is the owning side controlling the foreign key written. If the domain updates only the collection on `Order` without synchronizing the owning side, the database may fail to store the relationship as intended.
 
-Test cần tạo Aggregate qua hành vi domain, lưu rồi nạp lại và kiểm tra quan hệ từ Root. Nếu implementation có helper nội bộ để đồng bộ hai phía, test Repository sẽ phát hiện khi helper bị bỏ sót.
+Tests should create the Aggregate via domain behavior, save, reload, and inspect the relationship from the Root. If the implementation has internal helpers to sync both sides, Repository tests catch omissions when a helper is forgotten.
 
-Không nên để test tự gọi setter của JPA Entity nhằm sửa quan hệ trước khi lưu, vì như vậy test bỏ qua đường đi thật của domain và mapper.
+Do not let tests call JPA Entity setters directly to patch relationships before saving, as that bypasses real domain and mapper paths.
 
-### 4.4. Cascade và orphan removal
+### 4.4. Cascade and Orphan Removal
 
-Cascade quyết định thao tác trên Root có lan tới Entity con hay không. Orphan removal có thể xóa bản ghi con khi nó bị loại khỏi quan hệ.
+Cascading dictates whether operations on the Root propagate to child Entities. Orphan removal deletes child records when removed from the relationship.
 
-Test cần xác minh đúng semantics mong muốn:
+Tests need to verify the exact intended semantics:
 
-- Lưu Order mới có lưu các OrderLine không?
-- Xóa một dòng qua hành vi Root có xóa đúng bản ghi con không?
-- Xóa Order có được phép xóa các dòng con không?
-- Entity con có bị chia sẻ giữa hai Aggregate không?
-- Thay collection có vô tình xóa và tạo lại mọi dòng hàng không?
+- Does saving a new Order save its OrderLines?
+- Does removing a line via Root behavior delete the right child record?
+- Is deleting an Order permitted to delete child lines?
+- Can a child Entity ever be shared across two Aggregates?
+- Does replacing a collection accidentally delete and recreate every line?
 
-Không nên bật cascade remove chỉ vì nó tiện. Ranh giới Aggregate và quyền sở hữu vòng đời của Entity con phải quyết định hành vi xóa.
+Do not enable cascade remove merely for convenience. Aggregate boundaries and child Entity lifecycle ownership must govern deletion behavior.
 
-### 4.5. Thứ tự collection
+### 4.5. Collection Ordering
 
-Nếu thứ tự dòng hàng có ý nghĩa nghiệp vụ hoặc hiển thị, database cần lưu thông tin thứ tự hoặc query cần ORDER BY rõ ràng. Quan hệ một-nhiều không tự bảo đảm thứ tự.
+If line item order has business or display significance, the database must persist order information or queries need explicit `ORDER BY`. One-to-many relationships do not guarantee order automatically.
 
-Test nên tạo dữ liệu theo thứ tự khác nhau, nạp lại và xác minh thứ tự theo contract. Không dựa vào thứ tự ngẫu nhiên mà database tình cờ trả về.
+Tests should create data in varying orders, reload, and verify order per contract. Do not rely on accidental order returned by the database.
 
-## 5. Kiểm thử ánh xạ Value Object
+## 5. Testing Value Object Mappings
 
-Value Object thường không có identity riêng và được so sánh theo giá trị. Mapping của nó cần bảo toàn toàn bộ ý nghĩa.
+Value Objects lack separate identities and are compared by value. Their mappings must preserve full meaning.
 
-### 5.1. Money và precision
+### 5.1. Money and Precision
 
-Money thường gồm amount và currency. Nếu chỉ lưu amount mà bỏ currency, cùng một con số có thể bị diễn giải sai.
+Money typically consists of amount and currency. Storing only amount while omitting currency allows the same number to be misinterpreted.
 
-Test cần kiểm tra:
+Tests need to check:
 
-- Amount round-trip không mất precision ngoài quy tắc đã chọn.
-- Currency được lưu và nạp đúng.
-- Scale của DECIMAL phù hợp với nghiệp vụ.
-- Rounding được thực hiện ở đúng lớp.
-- So sánh Money không vô tình bỏ qua currency.
+- Amount round-trips without losing precision outside chosen rules.
+- Currency saves and loads accurately.
+- `DECIMAL` scale matches business rules.
+- Rounding occurs at the right layer.
+- Money comparisons do not accidentally ignore currency.
 
-Ví dụ, 125.50 USD và 125.50 VND không phải cùng một giá trị nghiệp vụ. Test mapping nên xác minh cả hai thành phần.
+For instance, 125.50 USD and 125.50 VND are not the same business value. Mapping tests should verify both components.
 
-### 5.2. Address và các Value Object phức hợp
+### 5.2. Address and Composite Value Objects
 
-ShippingAddress có thể được ánh xạ bằng JPA Embeddable, JSON column hoặc các cột riêng. Dù chọn cách nào, Repository cần tái tạo cùng ngữ nghĩa:
+`ShippingAddress` can be mapped using a JPA `@Embeddable`, a JSON column, or separate columns. Whatever approach is chosen, the Repository must reconstitute identical semantics:
 
 ~~~java
 @Embeddable
@@ -311,89 +311,89 @@ public class ShippingAddressEmbeddable {
 }
 ~~~
 
-Nếu domain Value Object là immutable record nhưng persistence model cần class mutable cho ORM, mapper có thể chuyển đổi giữa hai loại. Test cần xác minh constructor domain nhận đủ dữ liệu và kiểm tra invariant khi rehydrate.
+If the domain Value Object is an immutable record while the persistence model requires a mutable class for the ORM, a mapper converts between them. Tests need to confirm the domain constructor receives complete data and validates invariants during rehydration.
 
-### 5.3. Attribute Converter
+### 5.3. Attribute Converters
 
-Các kiểu như EmailAddress, OrderStatus hoặc Currency có thể dùng AttributeConverter để ánh xạ sang kiểu database. Test cần xác minh cả hai chiều:
+Types like `EmailAddress`, `OrderStatus`, or `Currency` can use an `AttributeConverter` to map to database types. Tests need to check both directions:
 
-- Domain value chuyển thành giá trị lưu trữ đúng.
-- Giá trị lưu trữ được chuyển ngược thành domain value đúng.
-- Giá trị không hợp lệ trong database được xử lý rõ.
-- Thay đổi enum không làm đọc dữ liệu cũ sai.
+- Domain value converts to the right stored value.
+- Stored value converts back to the right domain value.
+- Invalid database values are handled explicitly.
+- Changing enums does not misread legacy data.
 
-Đừng chỉ test converter bằng cách gọi hàm Java nếu điều quan trọng là ORM có thực sự áp dụng converter trong SQL hay không. Hãy có ít nhất một Integration Test lưu và nạp Aggregate dùng converter.
+Do not test converters solely by calling Java methods if the critical question is whether the ORM actually applies the converter in SQL. Include at least one Integration Test saving and loading an Aggregate using the converter.
 
-### 5.4. Enum và schema evolution
+### 5.4. Enums and Schema Evolution
 
-Lưu enum theo ordinal có rủi ro: đổi thứ tự các phần tử enum có thể làm dữ liệu cũ mang ý nghĩa khác. Lưu theo string thường dễ đọc và an toàn hơn khi thêm giá trị, nhưng vẫn cần chính sách khi đổi tên hoặc loại bỏ enum.
+Persisting enums by ordinal is risky: reordering enum constants can alter the meaning of existing data. Persisting as strings is more readable and safer when adding values, yet still requires a policy when renaming or removing constants.
 
-Test migration và round-trip nên xác minh giá trị được lưu theo contract. Khi enum được đổi tên, cần migration hoặc converter tương thích với dữ liệu cũ.
+Migration and round-trip tests should verify values are persisted per contract. When an enum is renamed, migrations or converters must maintain compatibility with old data.
 
-### 5.5. Thời gian và timezone
+### 5.5. Time and Timezones
 
-Instant, LocalDate, LocalDateTime và OffsetDateTime có semantics khác nhau. Test cần dùng giá trị có timezone/offset rõ và xác minh round-trip phù hợp với kiểu database.
+`Instant`, `LocalDate`, `LocalDateTime`, and `OffsetDateTime` carry different semantics. Tests need explicit timezone/offset values and must verify round-trips match the database column type.
 
-Nếu nghiệp vụ lưu một thời điểm tuyệt đối, Instant thường thích hợp. Nếu lưu ngày địa phương như ngày nghỉ hoặc ngày giao dự kiến, LocalDate có thể đúng hơn. Không nên chuyển mọi thời gian thành String rồi hy vọng parser giữ nguyên ý nghĩa.
+If the business stores an absolute point in time, `Instant` is usually appropriate. If storing a local calendar date like a holiday or expected delivery date, `LocalDate` fits better. Avoid converting every time value into a `String` and hoping parsers preserve meaning.
 
-## 6. Kiểm tra schema và constraint trên database thật
+## 6. Verifying Schemas and Constraints on a Real Database
 
-ORM có thể giúp tạo schema trong test, nhưng migration là một phần của ứng dụng. Integration Test nên xác minh schema được tạo từ cùng migration mà môi trường triển khai sử dụng.
+ORMs can generate schemas in tests, yet migrations are part of the application. Integration Tests should verify schemas created by the exact migrations used in deployment environments.
 
-### 6.1. Chạy migration thật
+### 6.1. Run Real Migrations
 
-Nếu dự án dùng Flyway hoặc Liquibase, hãy để test khởi động database rỗng và chạy migration. Không chỉ dùng Hibernate auto-create schema nếu production dùng migration, vì hai cơ chế có thể tạo schema khác nhau.
+If the project uses Flyway or Liquibase, let tests start an empty database and execute migrations. Do not rely solely on Hibernate auto-created schemas when production uses migrations, as the two mechanisms can produce differing schemas.
 
-Một test khởi động sạch giúp phát hiện:
+A clean-start test catches:
 
-- Migration thiếu cột hoặc sai kiểu.
-- Thứ tự migration không hợp lệ.
-- Constraint chưa được tạo.
-- Index bị thiếu.
-- Default value khác với kỳ vọng.
-- Schema không tương thích với mapping ORM.
+- Migrations missing columns or using wrong types.
+- Invalid migration ordering.
+- Missing constraints.
+- Missing indexes.
+- Default values differing from expectations.
+- Schemas incompatible with ORM mappings.
 
-### 6.2. Unique constraint
+### 6.2. Unique Constraints
 
-Nếu OrderNumber phải duy nhất, test nên thử lưu hai Aggregate có cùng OrderNumber và xác minh database từ chối bản ghi thứ hai.
+If `OrderNumber` must be unique, tests should attempt saving two Aggregates with the same `OrderNumber` and verify the database rejects the second record.
 
-Không chỉ kiểm tra một validator Java. Constraint database bảo vệ invariant trước các request đồng thời hoặc các đường ghi khác nhau.
+Do not rely solely on a Java validator. Database constraints protect invariants against concurrent requests or alternate write paths.
 
-### 6.3. Foreign key và not-null
+### 6.3. Foreign Keys and Not-Null
 
-Test nên xác minh database từ chối dữ liệu vi phạm quan hệ hoặc field bắt buộc khi các ràng buộc đó thuộc schema. Repository bình thường không nên tạo được một OrderLine tham chiếu tới Order không tồn tại.
+Tests should verify the database rejects data violating relationships or required fields when those constraints belong to the schema. A normal Repository should not allow creating an `OrderLine` referencing a non-existent `Order`.
 
-Không nên cố tình dùng SQL tùy tiện để phá mọi constraint trong từng test. Chỉ kiểm tra những constraint là một phần của contract lưu trữ và giúp bảo vệ dữ liệu.
+Do not write arbitrary raw SQL to intentionally break every constraint in every test. Focus on constraints forming part of the persistence contract and protecting data integrity.
 
-### 6.4. Precision, length và default
+### 6.4. Precision, Length, and Defaults
 
-Các kiểu DECIMAL, VARCHAR, timestamp và default value có thể khác giữa database engine. Test với engine thật giúp phát hiện:
+`DECIMAL`, `VARCHAR`, timestamp, and default value behaviors can vary across database engines. Testing against the real engine catches:
 
-- Giá bị làm tròn hoặc tràn precision.
-- Chuỗi vượt độ dài.
-- Giá trị NULL ở cột NOT NULL.
-- Default không được áp dụng như dự kiến.
-- Timestamp bị mất độ chính xác.
+- Prices rounded or overflowing precision.
+- Strings exceeding column length.
+- `NULL` values in `NOT NULL` columns.
+- Defaults not applied as expected.
+- Timestamps losing precision.
 
-Nếu domain có quy tắc giới hạn độ dài hoặc precision, hãy xác thực ở domain và giữ constraint tương ứng ở database để bảo vệ dữ liệu.
+If the domain has length or precision limits, validate them in the domain and keep matching constraints in the database to safeguard data.
 
-## 7. Kiểm thử transaction, flush và rollback
+## 7. Testing Transactions, Flush, and Rollback
 
-Một Repository có thể hoạt động đúng khi gọi đơn lẻ nhưng sai khi kết hợp với transaction. Test cần xác minh ranh giới commit thực tế.
+A Repository can work when invoked standalone yet fail when combined with transactions. Tests must verify real commit boundaries.
 
-### 7.1. Phân biệt save, flush và commit
+### 7.1. Distinguish Save, Flush, and Commit
 
-Với ORM:
+With an ORM:
 
-- save có thể đăng ký hoặc đồng bộ trạng thái object vào persistence context.
-- flush yêu cầu ORM gửi thay đổi xuống database.
-- commit kết thúc transaction và xác nhận thay đổi theo transaction semantics.
+- `save` may register or synchronize object state into the persistence context.
+- `flush` instructs the ORM to send changes to the database.
+- `commit` ends the transaction and confirms changes per transaction semantics.
 
-Constraint hoặc lỗi SQL có thể chỉ xuất hiện ở flush hoặc commit. Vì vậy, test chỉ gọi save rồi kết thúc có thể chưa kiểm tra được thao tác ghi.
+Constraints or SQL errors may surface only on flush or commit. Thus, a test that just calls `save` and finishes may not have verified the write operation at all.
 
-### 7.2. Flush để phát hiện lỗi persistence sớm
+### 7.2. Flush to Surface Persistence Errors Early
 
-Trong Repository Integration Test, gọi flush sau khi lưu giúp buộc ORM thực thi SQL. Điều này hữu ích cho unique constraint, foreign key và mapping.
+In Repository Integration Tests, calling `flush` after saving forces the ORM to execute SQL. This helps test unique constraints, foreign keys, and mappings.
 
 ~~~java
 @Test
@@ -410,50 +410,50 @@ void rejectsDuplicateOrderNumber() {
 }
 ~~~
 
-Exception cụ thể phụ thuộc Spring, ORM và database. Test nên bắt loại exception ở abstraction mà dự án cam kết, tránh phụ thuộc sâu vào một exception vendor nếu không cần.
+Exact exception types depend on Spring, ORM, and the database. Tests should catch exception types at the abstraction the project commits to, avoiding unnecessary coupling to vendor-specific exceptions.
 
-### 7.3. Rollback khi use case thất bại
+### 7.3. Rollback When a Use Case Fails
 
-Một test transaction nên xác minh nếu use case thay đổi Aggregate rồi thất bại trước commit, database không giữ lại một phần thay đổi.
+A transaction test should verify that if a use case modifies an Aggregate and fails before commit, the database retains no partial changes.
 
-Cần lưu ý rằng nhiều test slice như @DataJpaTest tự bọc mỗi test trong transaction và rollback khi kết thúc. Điều này tiện cho cô lập dữ liệu, nhưng có thể che giấu một số lỗi ở ranh giới commit.
+Note that many test slices like `@DataJpaTest` automatically wrap each test in a transaction and roll back upon completion. This isolates data nicely, yet can mask bugs at actual commit boundaries.
 
-Để kiểm tra commit/rollback thực tế, có thể dùng test với transaction do service quản lý, TransactionTemplate hoặc test không có transaction bao ngoài. Mỗi tình huống cần tạo transaction mới và đọc lại từ transaction khác sau khi kết thúc.
+To verify real commit/rollback behavior, use tests with service-managed transactions, `TransactionTemplate`, or tests without an outer test transaction. Each scenario should open a new transaction and read back from a separate transaction afterward.
 
-### 7.4. Không dùng cùng persistence context để xác minh rollback
+### 7.4. Do Not Use the Same Persistence Context to Verify Rollback
 
-Nếu object vẫn còn trong persistence context, nó có thể giữ trạng thái đã thay đổi trong bộ nhớ dù database đã rollback. Sau rollback, clear hoặc mở EntityManager mới rồi nạp lại từ database để kiểm tra trạng thái bền vững.
+If an object remains in the persistence context, it may still hold modified in-memory state even though the database rolled back. After rollback, clear or open a fresh `EntityManager` and reload from the database to verify durable state.
 
-### 7.5. Kiểm tra transaction boundary của Application Service
+### 7.5. Verify Application Service Transaction Boundaries
 
-Repository test tập trung vào adapter. Một Integration Test ở Application boundary có thể gọi use case thật với transaction manager thật, sau đó xác minh:
+Repository tests focus on the adapter. An Integration Test at the Application boundary can invoke the real use case with a real transaction manager, then verify:
 
-- Aggregate và các Entity con được commit cùng nhau.
-- Lỗi trong quá trình lưu làm rollback toàn bộ thay đổi thuộc transaction.
-- Domain Event hoặc Outbox được ghi cùng transaction nếu kiến trúc sử dụng.
-- Kết quả chỉ được công bố thành công sau commit.
+- The Aggregate and child Entities commit together.
+- Errors during persistence roll back all transactional changes.
+- Domain Events or Outbox records write in the same transaction if the architecture uses them.
+- Success is announced only after commit.
 
-Không nên đưa mọi tác dụng phụ bên ngoài vào transaction database. Gửi email hoặc gọi payment gateway không tự rollback khi database rollback.
+Do not place every external side effect inside the database transaction. Sending emails or calling payment gateways does not automatically roll back when the database rolls back.
 
-## 8. Kiểm thử optimistic locking và cập nhật đồng thời
+## 8. Testing Optimistic Locking and Concurrent Updates
 
-Aggregate thường được nhiều request hoặc worker đọc và cập nhật cùng lúc. Optimistic locking giúp phát hiện một transaction đang ghi dựa trên phiên bản cũ.
+Aggregates are frequently read and updated concurrently by multiple requests or workers. Optimistic locking detects when a transaction writes based on a stale version.
 
-### 8.1. Test hai transaction cùng đọc một version
+### 8.1. Test Two Transactions Reading the Same Version
 
-Một test concurrency cần hai persistence context hoặc hai transaction độc lập:
+A concurrency test requires two independent persistence contexts or transactions:
 
-1. Transaction A nạp Order version 4.
-2. Transaction B cũng nạp Order version 4.
-3. A thay đổi và commit, tạo version 5.
-4. B thay đổi trên object version 4 và cố commit.
-5. B phải nhận conflict thay vì âm thầm ghi đè A.
+1. Transaction A loads Order version 4.
+2. Transaction B also loads Order version 4.
+3. A modifies and commits, advancing to version 5.
+4. B modifies the version 4 object and attempts to commit.
+5. B must receive a conflict instead of silently overwriting A.
 
-Nếu test dùng chung một EntityManager, nó không mô phỏng được hai transaction độc lập.
+If a test shares a single `EntityManager`, it does not simulate two independent transactions.
 
-### 8.2. Mapping version
+### 8.2. Mapping Version
 
-Với JPA, trường version có thể được ánh xạ bằng @Version:
+With JPA, the version field can be mapped using `@Version`:
 
 ~~~java
 @Entity
@@ -468,75 +468,75 @@ public class OrderJpaEntity {
 }
 ~~~
 
-Test cần xác minh version tăng sau cập nhật và lần ghi dựa trên version cũ bị từ chối. Domain không nhất thiết phụ thuộc annotation JPA; đây là chi tiết của persistence adapter.
+Tests need to verify version increments on update and stale-version writes are rejected. The domain does not necessarily depend on JPA annotations; this is a persistence adapter detail.
 
-### 8.3. Không retry mù quáng trong Repository
+### 8.3. Do Not Blindly Retry in the Repository
 
-Khi optimistic lock conflict xảy ra, cần rollback transaction hiện tại, mở transaction mới, nạp Aggregate mới nhất và đánh giá lại hành vi nghiệp vụ. Repository không nên tự động merge trạng thái cũ hoặc ghi đè version.
+When an optimistic lock conflict occurs, roll back the current transaction, open a fresh transaction, reload the latest Aggregate, and re-evaluate business behavior. The Repository must not automatically merge stale state or overwrite versions.
 
-Test nên xác minh adapter báo conflict theo contract. Logic retry, nếu có, thuộc Application Layer hoặc cơ chế điều phối phù hợp.
+Tests should verify the adapter reports conflicts per contract. Retry logic, if any, belongs in the Application Layer or an appropriate coordinator.
 
-### 8.4. Tránh test concurrency không xác định
+### 8.4. Avoid Non-Deterministic Concurrency Tests
 
-Dùng Thread.sleep để hy vọng hai transaction đụng nhau thường tạo test chập chờn. Hãy dùng CountDownLatch, CyclicBarrier hoặc cơ chế điều phối rõ để kiểm soát thời điểm cả hai transaction đã đọc dữ liệu.
+Using `Thread.sleep` hoping two transactions collide produces flaky tests. Use `CountDownLatch`, `CyclicBarrier`, or explicit synchronization mechanisms to control when both transactions have read data.
 
-Không cần chạy hàng trăm thread trong mỗi test. Một kịch bản có kiểm soát đủ để chứng minh optimistic locking hoạt động.
+Do not spawn hundreds of threads per test. A controlled two-thread scenario suffices to prove optimistic locking works.
 
-## 9. Kiểm thử truy vấn Repository
+## 9. Testing Repository Queries
 
-Repository không chỉ lưu và nạp theo ID. Các truy vấn domain cần được kiểm tra với dữ liệu đủ đa dạng để phát hiện điều kiện lọc và sắp xếp sai.
+Repositories do more than save and load by ID. Domain queries need testing against diverse datasets to catch wrong filter criteria and sorting.
 
-### 9.1. Chuẩn bị dữ liệu phân biệt rõ
+### 9.1. Prepare Clearly Differentiated Data
 
-Ví dụ, tạo các Order có:
+For instance, create Orders with:
 
-- Hai Customer khác nhau.
-- Nhiều trạng thái.
-- Thời điểm tạo khác nhau.
-- Tổng tiền khác nhau.
-- Một số đơn không có dữ liệu tùy chọn.
-- Các OrderNumber gần giống nhau.
+- Two different Customers.
+- Multiple statuses.
+- Distinct creation timestamps.
+- Different totals.
+- Some orders lacking optional data.
+- Similar `OrderNumber` values.
 
-Sau đó kiểm tra từng tiêu chí lọc. Nếu tất cả fixture có cùng trạng thái hoặc cùng customer, test có thể pass dù điều kiện WHERE bị bỏ sót.
+Then test each filter criterion. If every fixture has the same status or same customer, tests can pass even when a `WHERE` clause is missing.
 
-### 9.2. Kiểm tra kết quả và thứ tự
+### 9.2. Check Results and Ordering
 
-Nếu contract yêu cầu đơn mới nhất trước, query cần ORDER BY rõ ràng. Test nên tạo các bản ghi có timestamp khác nhau và xác minh thứ tự.
+If the contract specifies newest orders first, the query needs an explicit `ORDER BY`. Tests should create records with different timestamps and assert order.
 
-Nếu nhiều bản ghi có cùng createdAt, hãy dùng tie-breaker ổn định như ID. Nếu không, phân trang có thể lặp hoặc bỏ sót kết quả giữa các lần gọi.
+If multiple records share the same `createdAt`, use a stable tie-breaker like ID. Otherwise, pagination can duplicate or skip items across calls.
 
-### 9.3. Kiểm tra pagination
+### 9.3. Test Pagination
 
-Test cần xác minh:
+Tests need to verify:
 
-- Page đầu có đúng phần tử.
-- Page tiếp theo không lặp phần tử.
-- Total count chính xác.
-- Sort ổn định.
-- Kết quả rỗng có metadata phù hợp.
-- Filter được áp dụng trước khi phân trang.
+- The first page contains the right elements.
+- The next page does not duplicate elements.
+- Total count is accurate.
+- Sorting is stable.
+- Empty results include appropriate metadata.
+- Filters are applied before pagination.
 
-Không chỉ kiểm tra page size. Một query có thể trả đúng số phần tử nhưng sai tập dữ liệu.
+Do not check page size alone. A query can return the right count of elements yet the wrong dataset.
 
-### 9.4. Kiểm tra query cần join hoặc projection
+### 9.4. Test Queries Needing Joins or Projections
 
-Nếu Repository dùng join fetch, entity graph hoặc projection, test cần xác minh kết quả đúng và không nhân đôi Root do join một-nhiều.
+If a Repository uses join fetch, entity graphs, or projections, tests must verify results are accurate and Roots are not duplicated due to one-to-many joins.
 
-Một Order có ba OrderLine có thể tạo ba hàng SQL. Nếu query trả về ba Order thay vì một Aggregate duy nhất, cần xử lý distinct hoặc query strategy phù hợp.
+One Order with three OrderLines can produce three SQL rows. If the query returns three Orders instead of one unique Aggregate, apply `distinct` or adjust the query strategy.
 
-### 9.5. Kiểm tra N+1 ở nơi có rủi ro
+### 9.5. Check for N+1 Queries Where Risk Exists
 
-Nếu một truy vấn danh sách trả về nhiều Order và mapper truy cập quan hệ lazy, số query có thể tăng theo số bản ghi. Có thể bật Hibernate statistics hoặc datasource query counter để đo trong Integration Test.
+If a list query returns many Orders and the mapper accesses lazy relationships, query count can scale with record count. Hibernate statistics or a datasource query counter can measure queries in Integration Tests.
 
-Đừng assert một con số SQL quá cụ thể nếu nó không phải yêu cầu. Hãy kiểm tra giới hạn có ý nghĩa, ví dụ truy vấn 20 Order không tạo 21 lần tải Customer riêng lẻ.
+Do not assert an overly brittle exact SQL count if that is not a requirement. Check meaningful bounds—for instance, querying 20 Orders does not trigger 21 separate Customer loads.
 
-## 10. Dựng Integration Test với Spring Boot, JPA và Testcontainers
+## 10. Setting Up Integration Tests with Spring Boot, JPA, and Testcontainers
 
-Ví dụ sau dùng PostgreSQL container, Spring Data JPA và JUnit 5. Tên class, package và dependency cần điều chỉnh theo dự án.
+The following example uses a PostgreSQL container, Spring Data JPA, and JUnit 5. Class names, packages, and dependencies should be adapted to your project.
 
-### 10.1. Dependency test
+### 10.1. Test Dependencies
 
-Với Maven, dự án thường cần các dependency test tương ứng:
+With Maven, projects typically include the corresponding test dependencies:
 
 ~~~xml
 <dependency>
@@ -556,9 +556,9 @@ Với Maven, dự án thường cần các dependency test tương ứng:
 </dependency>
 ~~~
 
-Quản lý version Testcontainers bằng BOM hoặc dependency management thống nhất của dự án. CI cần môi trường có thể chạy container.
+Manage Testcontainers versions uniformly via a BOM or project dependency management. CI runners must support running containers.
 
-### 10.2. Khởi động database container
+### 10.2. Starting the Database Container
 
 ~~~java
 @Testcontainers
@@ -600,13 +600,13 @@ class JpaOrderRepositoryIT {
 }
 ~~~
 
-Annotation AutoConfigureTestDatabase với Replace.NONE yêu cầu Spring dùng datasource container thay vì tự thay bằng embedded database. DynamicPropertySource truyền thông tin kết nối của container vào Spring context.
+The `@AutoConfigureTestDatabase` annotation with `Replace.NONE` tells Spring to use the container datasource instead of replacing it with an embedded database. `@DynamicPropertySource` injects container connection properties into the Spring context.
 
-### 10.3. Chạy migration thay vì chỉ tạo schema từ Entity
+### 10.3. Run Migrations Instead of Generating Schemas Solely from Entities
 
-Nếu production dùng Flyway, test nên để Flyway chạy migration trên database container. Cấu hình Hibernate schema generation cần phù hợp với chiến lược dự án; thường có thể đặt ddl-auto là validate để ORM kiểm tra mapping so với schema đã được migration tạo ra.
+If production uses Flyway, configure tests so Flyway runs migrations on the database container. Hibernate schema generation must align with project strategy; typically `ddl-auto` can be set to `validate` so the ORM verifies mappings against the migration-created schema.
 
-Ví dụ cấu hình test:
+Example test configuration:
 
 ~~~yaml
 spring:
@@ -617,9 +617,9 @@ spring:
     enabled: true
 ~~~
 
-Không dùng đồng thời nhiều cơ chế tạo schema không kiểm soát. Nếu Hibernate tự tạo bảng trong test nhưng production dùng Flyway, test có thể không phát hiện migration bị lỗi.
+Avoid running multiple uncontrolled schema generation mechanisms concurrently. If Hibernate auto-creates tables in tests while production uses Flyway, tests can miss broken migrations.
 
-### 10.4. Test lưu và nạp lại
+### 10.4. Testing Save and Reload
 
 ~~~java
 @Test
@@ -643,28 +643,28 @@ void persistsOrderAndRehydratesItsValueObjects() {
 }
 ~~~
 
-Trong test thực tế, có thể so sánh từng OrderLine theo ID và xác minh Quantity, ProductId, unit price. Test nên bao gồm các giá trị biên quan trọng như số tiền có scale, địa chỉ có thành phần tùy chọn và trạng thái enum.
+In real tests, compare each `OrderLine` by ID and verify `Quantity`, `ProductId`, and unit price. Include important boundary values like scaled monetary amounts, addresses with optional components, and enum states.
 
-### 10.5. Cô lập dữ liệu giữa các test
+### 10.5. Isolating Data Between Tests
 
-@DataJpaTest thường mở transaction cho từng test và rollback sau khi test kết thúc. Điều này giúp dữ liệu không rò sang test tiếp theo. Tuy nhiên, nếu test dùng nhiều transaction hoặc thread, rollback của transaction test không tự động dọn dữ liệu được commit từ transaction khác.
+`@DataJpaTest` typically opens a transaction per test and rolls back when finished. This keeps data from leaking to the next test. However, if a test uses multiple transactions or threads, the test transaction's rollback does not automatically clean up data committed by separate transactions.
 
-Các lựa chọn gồm:
+Options include:
 
-- Database/container riêng cho suite hoặc class.
-- Schema riêng cho từng test worker.
-- Xóa dữ liệu bằng SQL có thứ tự phù hợp.
-- Dùng transaction rollback khi toàn bộ thao tác nằm trong cùng transaction test.
+- Dedicated database/container per suite or class.
+- Separate schema per test worker.
+- Cleaning data via SQL in dependency order.
+- Using transaction rollback when all work runs within the single test transaction.
 
-Chọn một chiến lược rõ ràng, đặc biệt khi test chạy song song.
+Choose a clear strategy, especially when tests execute in parallel.
 
-## 11. Tổ chức fixture và test data
+## 11. Organizing Fixtures and Test Data
 
-Fixture tốt giúp test tập trung vào hành vi cần xác minh thay vì lặp lại hàng chục dòng dựng object.
+Good fixtures keep tests focused on the behavior being verified instead of repeating dozens of lines of object construction.
 
-### 11.1. Tạo Aggregate hợp lệ qua factory hoặc builder
+### 11.1. Create Valid Aggregates via Factories or Builders
 
-Ưu tiên factory domain hoặc Test Data Builder tạo trạng thái hợp lệ:
+Prefer domain factories or Test Data Builders that build valid states:
 
 ~~~java
 Order order = TestOrders.draft()
@@ -674,31 +674,31 @@ Order order = TestOrders.draft()
     .build();
 ~~~
 
-Builder là công cụ của test, không nên làm lộ setter công khai trên Aggregate. Nó có thể gọi factory và hành vi domain để tạo trạng thái.
+Builders are test utilities and should not expose public setters on Aggregates. They can invoke factories and domain behaviors to establish state.
 
-### 11.2. Không phụ thuộc ID hoặc timestamp ngẫu nhiên khi assertion cần ổn định
+### 11.2. Do Not Rely on Random IDs or Timestamps When Assertions Need Stability
 
-Có thể dùng UUID cố định trong test khi cần so sánh chính xác. Dùng Clock giả hoặc timestamp cố định cho dữ liệu thời gian. Nếu dùng ID tự sinh, hãy lấy ID từ Aggregate sau khi tạo và dùng lại trong assertion.
+Use fixed UUIDs in tests when exact comparisons are needed. Use a fake Clock or fixed timestamps for temporal data. When using auto-generated IDs, capture the ID from the Aggregate after creation and reuse it in assertions.
 
-Không dùng thời điểm hiện tại trực tiếp trong mọi fixture nếu test lọc theo khoảng thời gian. Ranh giới ngày và timezone có thể làm test khác nhau giữa máy.
+Avoid using current wall-clock time directly across fixtures if tests filter by time ranges. Day boundaries and timezones can produce different results across machines.
 
-### 11.3. Dùng dữ liệu có ý nghĩa phân biệt
+### 11.3. Use Distinctly Differentiated Data
 
-Một fixture có một Order duy nhất không thể kiểm tra truy vấn lọc theo Customer hoặc phân trang. Tạo dữ liệu có khác biệt có chủ ý, chẳng hạn hai khách hàng, ba trạng thái và nhiều ngày tạo.
+A fixture with a single Order cannot test filtering by Customer or pagination. Create intentionally varied data—such as two customers, three statuses, and multiple creation dates.
 
-Tránh dùng quá nhiều dữ liệu không liên quan khiến test khó đọc. Mỗi fixture nên giúp làm rõ điều kiện mà test đang kiểm tra.
+Avoid excessive unrelated data that obscures test readability. Each fixture should clarify the condition under test.
 
-### 11.4. Không dùng SQL fixture để né đường đi của Repository
+### 11.4. Do Not Use SQL Fixtures to Bypass Repository Write Paths
 
-SQL trực tiếp có thể cần cho một số tình huống như tạo dữ liệu legacy hoặc kiểm tra constraint. Nhưng test round-trip chính nên lưu qua Repository thật. Nếu mọi dữ liệu đều được insert bằng SQL, test không xác minh mapping ghi của Repository.
+Direct SQL may be needed for certain cases like seeding legacy data or verifying constraints. Yet main round-trip tests should persist through the real Repository. If all data is inserted via SQL, tests fail to verify the Repository's write mapping.
 
-Có thể kết hợp: tạo Aggregate qua domain và Repository, sau đó dùng SQL để xác minh constraint hoặc kiểm tra dữ liệu thô khi cần.
+You can combine both: create Aggregates via the domain and Repository, then use SQL when verifying constraints or inspecting raw stored data.
 
-## 12. Kiểm thử mapping khi Domain Model và Persistence Model tách biệt
+## 12. Testing Mapping When Domain Model and Persistence Model Are Separate
 
-Một số kiến trúc không dùng trực tiếp JPA Entity làm domain Entity. Persistence Adapter có class riêng và mapper chuyển đổi giữa hai mô hình.
+Some architectures do not use JPA Entities directly as domain Entities. The Persistence Adapter has its own classes and a mapper converts between the two models.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class OrderJpaEntity {
@@ -709,168 +709,167 @@ public class OrderJpaEntity {
 
 public final class OrderMapper {
     public Order toDomain(OrderJpaEntity entity) {
-        // Tái tạo Aggregate từ dữ liệu persistence.
+        // Reconstitute Aggregate from persistence data.
     }
 
     public OrderJpaEntity toPersistence(Order order) {
-        // Chuyển Aggregate thành persistence model.
+        // Convert Aggregate to persistence model.
     }
 }
 ~~~
 
-Trong trường hợp này, cần kiểm tra cả mapper và Repository:
+In this case, verify both the mapper and the Repository:
 
-- Mapper chuyển Domain sang Persistence Model đúng.
-- Mapper tái tạo Domain từ Persistence Model đúng.
-- Repository gọi mapper đúng thời điểm.
-- Quan hệ Entity con được nạp đủ trước khi tạo Aggregate.
-- Mapper không bỏ qua invariant hoặc tạo trạng thái domain không hợp lệ.
+- Mapper converts Domain to Persistence Model accurately.
+- Mapper reconstitutes Domain from Persistence Model accurately.
+- Repository invokes the mapper at the right points.
+- Child Entity relationships are fully loaded before constructing the Aggregate.
+- Mapper does not bypass invariants or construct invalid domain states.
 
-Unit Test riêng cho mapper có thể kiểm tra các trường hợp thuần Java. Nhưng vẫn cần Repository Integration Test để xác minh dữ liệu thực trong database được ánh xạ qua mapper như dự kiến.
+Dedicated Unit Tests for the mapper can check pure Java transformations. Yet Repository Integration Tests remain necessary to verify real database records map cleanly through the mapper.
 
-### 12.1. Reconstitution khác với tạo Aggregate mới
+### 12.1. Reconstitution Differs from Creating a New Aggregate
 
-Factory tạo Aggregate mới thường áp dụng quy tắc khởi tạo và có thể tạo ID hoặc Domain Event. Reconstitution tạo lại Aggregate đã tồn tại từ dữ liệu lưu trữ; nó cần bảo toàn identity, trạng thái và lịch sử phù hợp mà không phát sinh sự kiện nghiệp vụ giả như vừa tạo mới.
+Factories creating new Aggregates enforce creation rules and may generate IDs or Domain Events. Reconstitution recreates an existing Aggregate from stored data; it must preserve identity, status, and appropriate history without emitting spurious business events as though newly created.
 
-Thiết kế cụ thể tùy mô hình. Test cần phát hiện việc nạp lại Order vô tình tạo ID mới, đặt lại status về Draft hoặc phát OrderCreated lần nữa.
+Exact design depends on the model. Tests should catch bugs where reloading an Order accidentally assigns a new ID, resets status to Draft, or emits `OrderCreated` again.
 
-### 12.2. Không bỏ qua invariant khi rehydrate
+### 12.2. Do Not Bypass Invariants During Rehydration
 
-Dữ liệu database có thể cũ hoặc được ghi từ phiên bản ứng dụng trước. Reconstitution cần có chiến lược đối với dữ liệu không còn hợp lệ:
+Database data may be old or written by a prior application version. Reconstitution needs a clear strategy for data that no longer satisfies current invariants:
 
-- Migration sửa dữ liệu trước khi code mới đọc.
-- Mapper chuyển đổi representation cũ sang Value Object mới.
-- Dữ liệu không thể chuyển đổi được báo lỗi rõ và đưa vào quy trình sửa chữa.
-- Invariant mới cần có giai đoạn tương thích nếu dữ liệu lịch sử chưa đáp ứng.
+- Migrations fix data before new code reads it.
+- Mappers convert legacy representations into new Value Objects.
+- Unconvertible data throws an explicit error and enters a remediation workflow.
+- New invariants include a compatibility phase if historical data has not yet caught up.
 
-Không nên âm thầm tạo Aggregate sai hoặc thay giá trị lỗi bằng mặc định tùy tiện.
+Never silently construct an invalid Aggregate or replace bad values with arbitrary defaults.
 
-## 13. Kiểm thử migration và tương thích schema
+## 13. Testing Migrations and Schema Compatibility
 
-Migration thay đổi cấu trúc database theo thời gian. Repository có thể chạy tốt với schema do Hibernate tạo nhưng thất bại trên schema production sau nhiều lần nâng cấp.
+Migrations evolve database structures over time. A Repository might run fine on a Hibernate-generated schema yet fail on a production schema after multiple upgrades.
 
-### 13.1. Kiểm tra database mới từ đầu
+### 13.1. Verify Clean Database Creation from Scratch
 
-Tạo database rỗng, chạy toàn bộ migration và khởi động ứng dụng. Điều này xác minh chuỗi migration có thể tạo schema mới hợp lệ.
+Create an empty database, execute all migrations, and boot the application. This confirms the migration chain builds a valid fresh schema.
 
-### 13.2. Kiểm tra nâng cấp từ schema cũ
+### 13.2. Verify Upgrades from Prior Schemas
 
-Nếu ứng dụng đã có dữ liệu production, cần test đường nâng cấp từ phiên bản schema trước. Một migration có thể chạy được trên database rỗng nhưng thất bại khi cột đã có dữ liệu hoặc constraint mới không tương thích với bản ghi cũ.
+If the application already holds production data, test upgrade paths from prior schema versions. A migration may succeed on an empty database yet fail when columns already contain rows or new constraints conflict with existing records.
 
-Có thể dùng fixture schema ở phiên bản trước, nạp dữ liệu đại diện, chạy migration mới rồi xác minh:
+Use fixtures of a prior schema version, seed representative data, run new migrations, and verify:
 
-- Dữ liệu cũ được giữ hoặc chuyển đổi đúng.
-- Default value có ý nghĩa.
-- Constraint mới không làm mất dữ liệu hợp lệ.
-- Repository phiên bản mới đọc được dữ liệu sau migration.
-- Các giá trị enum hoặc Value Object cũ được chuyển đổi đúng.
+- Legacy data is preserved or converted properly.
+- Default values are meaningful.
+- New constraints do not discard valid data.
+- The new Repository reads migrated data cleanly.
+- Legacy enum or Value Object values convert accurately.
 
-### 13.3. Kiểm tra chiến lược expand-and-contract
+### 13.3. Testing the Expand-and-Contract Strategy
 
-Với hệ thống triển khai không thể dừng lâu, thay đổi schema có thể cần nhiều bước:
+For systems that cannot tolerate extended downtime, schema changes may require multiple steps:
 
-1. Thêm cột hoặc bảng mới theo cách tương thích.
-2. Deploy code có thể đọc/ghi cả representation cũ và mới nếu cần.
-3. Backfill dữ liệu.
-4. Chuyển truy vấn sang representation mới.
-5. Sau khi các phiên bản cũ không còn chạy, loại bỏ cột cũ.
+1. Add new columns or tables in a backward-compatible way.
+2. Deploy code capable of reading/writing both old and new representations if needed.
+3. Backfill data.
+4. Switch queries to the new representation.
+5. Once old versions are retired, drop old columns.
 
-Test migration nên phản ánh thứ tự này nếu hệ thống triển khai rolling hoặc có nhiều phiên bản ứng dụng chạy đồng thời.
+Migration tests should mirror this sequence if using rolling deployments or running multiple application versions concurrently.
 
-## 14. Các lỗi phổ biến khi kiểm thử Repository
+## 14. Common Mistakes When Testing Repositories
 
-**Chỉ mock Repository.** Test Application không xác minh SQL, mapping hoặc constraint. Bổ sung Integration Test cho adapter thật.
+**Only mocking Repositories.** Application tests do not verify SQL, mappings, or constraints. Add Integration Tests for real adapters.
 
-**Dùng H2 làm bằng chứng duy nhất cho PostgreSQL.** Khác biệt engine có thể che giấu lỗi. Dùng đúng database engine trong test quan trọng.
+**Using H2 as sole proof for PostgreSQL.** Engine differences can hide bugs. Use the matching database engine in critical tests.
 
-**Không flush trước assertion.** ORM có thể chưa gửi SQL xuống database. Gọi flush khi cần xác minh câu lệnh ghi hoặc constraint.
+**Not flushing before assertions.** The ORM may not have sent SQL to the database yet. Call `flush` when verifying write statements or constraints.
 
-**Không clear persistence context.** Test có thể đọc lại cùng object trong bộ nhớ. Clear hoặc dùng EntityManager mới để kiểm tra rehydration.
+**Not clearing the persistence context.** Tests may read back the same in-memory object. Clear or use a fresh `EntityManager` to test rehydration.
 
-**Chỉ kiểm tra Root, bỏ qua Entity con.** Aggregate có thể được nạp thiếu collection hoặc mất identity của child. Kiểm tra quan hệ và hành vi trên toàn Aggregate.
+**Checking only the Root and skipping child Entities.** Aggregates may load missing collections or lose child identities. Verify relationships and behavior across the entire Aggregate.
 
-**Dựng Entity bằng setter trong test.** Test bỏ qua factory và hành vi domain. Tạo Aggregate hợp lệ qua domain API.
+**Constructing Entities via setters in tests.** Tests bypass domain factories and behaviors. Create valid Aggregates through the domain API.
 
-**Dựa vào thứ tự database ngẫu nhiên.** Query không có ORDER BY không bảo đảm thứ tự. Định nghĩa và kiểm tra sort rõ ràng.
+**Relying on arbitrary database order.** Queries without `ORDER BY` do not guarantee order. Define and verify explicit sorting.
 
-**Dùng transaction test để kết luận commit/rollback.** Transaction bao ngoài có thể che giấu lỗi ở commit. Bổ sung test với transaction boundary thực tế.
+**Using test-managed transactions to conclude commit/rollback.** Outer transactions can mask commit bugs. Add tests with real transaction boundaries.
 
-**Không kiểm tra migration.** Schema tự tạo từ Entity không chứng minh migration production chạy được. Chạy migration thật trên database rỗng và dữ liệu cũ đại diện.
+**Skipping migration tests.** Schemas auto-generated from Entities do not prove production migrations run cleanly. Run real migrations on empty databases and representative legacy data.
 
-**Kiểm thử concurrency bằng một EntityManager.** Không mô phỏng được hai transaction độc lập. Dùng persistence context riêng và điều phối đồng thời rõ ràng.
+**Testing concurrency with one EntityManager.** Fails to simulate two independent transactions. Use separate persistence contexts and explicit concurrent coordination.
 
-**Assert quá sâu vào SQL nội bộ.** Test dễ vỡ khi ORM thay đổi cách sinh câu lệnh. Ưu tiên contract và kết quả; chỉ kiểm tra SQL khi có yêu cầu kỹ thuật cụ thể.
+**Asserting too deeply on internal SQL.** Tests become brittle when ORM SQL generation changes. Prefer contracts and outcomes; inspect SQL only for specific technical requirements.
 
-**Dùng dữ liệu test phụ thuộc thời gian hoặc môi trường.** Test có thể chập chờn theo timezone và thứ tự chạy. Cố định Clock, ID và dữ liệu cần thiết.
+**Using test data dependent on wall-clock time or environment.** Tests can flake by timezone and execution order. Fix `Clock`, IDs, and necessary data.
 
-## 15. Quy trình xây dựng Repository Integration Test
+## 15. Process for Building Repository Integration Tests
 
-Có thể áp dụng quy trình sau cho mỗi Aggregate quan trọng:
+Follow this process for each critical Aggregate:
 
-1. **Đọc Repository contract.** Liệt kê các thao tác nạp, lưu và truy vấn cần được bảo đảm.
-2. **Xác định persistence mapping.** Ghi lại Root, Entity con, Value Object, converter, quan hệ và constraint.
-3. **Chọn database phù hợp.** Dùng cùng engine và major version gần production.
-4. **Khởi tạo database cô lập.** Dùng Testcontainers hoặc môi trường test tương đương.
-5. **Chạy migration thật.** Không thay thế migration production bằng schema tự tạo khác biệt.
-6. **Tạo Aggregate qua domain factory.** Dùng fixture hợp lệ và dữ liệu có chủ đích.
-7. **Lưu, flush và clear.** Buộc ORM ghi và sau đó đọc lại từ database.
-8. **Xác minh rehydration.** Kiểm tra identity, Value Object, Entity con và hành vi domain.
-9. **Kiểm tra query contract.** Filter, sort, pagination, empty result và business key.
-10. **Kiểm tra constraint và transaction.** Unique, foreign key, rollback, flush và commit.
-11. **Kiểm tra concurrency khi cần.** Optimistic locking và cập nhật đồng thời.
-12. **Kiểm tra migration và phục hồi.** Schema mới, nâng cấp dữ liệu cũ và khả năng chạy lại test.
-13. **Đưa test vào CI.** Đảm bảo runner có thể chạy container và test được thực thi thường xuyên.
+1. **Read the Repository contract.** List load, save, and query operations to guarantee.
+2. **Identify persistence mappings.** Document Root, child Entities, Value Objects, converters, relationships, and constraints.
+3. **Choose an appropriate database.** Use the same engine and major version close to production.
+4. **Provision an isolated database.** Use Testcontainers or an equivalent test environment.
+5. **Run real migrations.** Do not replace production migrations with a divergent auto-generated schema.
+6. **Create Aggregates via domain factories.** Use valid fixtures and intentional data.
+7. **Save, flush, and clear.** Force ORM writes and read back from the database.
+8. **Verify rehydration.** Check identities, Value Objects, child Entities, and domain behaviors.
+9. **Verify query contracts.** Filters, sorting, pagination, empty results, and business keys.
+10. **Verify constraints and transactions.** Unique, foreign key, rollback, flush, and commit.
+11. **Verify concurrency when needed.** Optimistic locking and concurrent updates.
+12. **Verify migrations and recovery.** Fresh schemas, legacy data upgrades, and test repeatability.
+13. **Integrate into CI.** Ensure runners can execute containers and run tests regularly.
 
-Không phải mọi Repository đều cần mọi loại test. Hãy ưu tiên theo mức độ quan trọng của Aggregate, độ phức tạp mapping và rủi ro dữ liệu.
+Not every Repository needs every kind of test. Prioritize based on Aggregate criticality, mapping complexity, and data risk.
 
-## 16. Checklist đánh giá Repository và mapping
+## 16. Repository and Mapping Review Checklist
 
-**Database và môi trường**
+**Database and environment**
 
-- Test dùng đúng engine với production chưa?
-- Phiên bản database có phù hợp không?
-- Database test có được cô lập giữa các suite hoặc worker không?
-- Migration thật có chạy không?
-- Test có tránh phụ thuộc database cài sẵn trên máy cá nhân không?
+- Do tests use the same engine as production?
+- Is the database version appropriate?
+- Are test databases isolated across suites or workers?
+- Do real migrations run?
+- Do tests avoid depending on locally pre-installed personal databases?
 
 **Repository contract**
 
-- Lưu rồi nạp lại Aggregate có giữ identity không?
-- Không tìm thấy được biểu diễn đúng không?
-- Truy vấn theo business key có đúng không?
-- Filter, sort và pagination có được kiểm tra không?
-- Test có gọi Repository thật thay vì mock không?
+- Does saving and reloading an Aggregate preserve identity?
+- Are not-found cases represented properly?
+- Do business key queries work accurately?
+- Are filters, sorting, and pagination verified?
+- Do tests call the real Repository rather than mocks?
 
 **Mapping**
 
-- Entity con và identity của chúng có được bảo toàn không?
-- Value Object có round-trip đúng không?
-- Money, currency, enum và timestamp có giữ semantics không?
-- Quan hệ hai chiều, cascade và orphan removal có đúng không?
-- Aggregate rehydrate có thực hiện được hành vi domain không?
-- Mapper có xử lý dữ liệu legacy hoặc không hợp lệ rõ ràng không?
+- Are child Entities and their identities preserved?
+- Do Value Objects round-trip accurately?
+- Do Money, currency, enums, and timestamps preserve semantics?
+- Are bidirectional relationships, cascades, and orphan removals right?
+- Can rehydrated Aggregates execute domain behaviors?
+- Do mappers handle legacy or invalid data explicitly?
 
-**Transaction và dữ liệu**
+**Transactions and data**
 
-- Flush có phát hiện lỗi persistence không?
-- Commit và rollback có được kiểm tra ở đúng ranh giới không?
-- Clear persistence context trước khi xác minh rehydration chưa?
-- Unique, foreign key, not-null và precision có được kiểm tra không?
-- Optimistic locking có hoạt động với hai transaction độc lập không?
+- Does flush catch persistence errors?
+- Are commit and rollback verified at the right boundaries?
+- Is the persistence context cleared before verifying rehydration?
+- Are unique, foreign key, not-null, and precision constraints verified?
+- Does optimistic locking work across two independent transactions?
 
-**Độ ổn định của test**
+**Test stability**
 
-- Fixture có tạo Aggregate hợp lệ qua domain API không?
-- ID và thời gian có ổn định không?
-- Test có độc lập với thứ tự chạy không?
-- Có tránh assertion quá chặt vào SQL nội bộ không?
-- CI có chạy được database container không?
+- Do fixtures construct valid Aggregates through the domain API?
+- Are IDs and timestamps deterministic?
+- Are tests independent of execution order?
+- Are overly tight assertions on internal SQL avoided?
+- Can CI run database containers?
 
-## 17. Kết luận
+## 17. Conclusion
 
-Repository là ranh giới quan trọng giữa Aggregate và database. Unit Test có thể chứng minh hành vi domain, nhưng chỉ Integration Test trên database phù hợp mới xác minh được SQL, mapping, constraint, transaction và cách tái tạo Aggregate trong điều kiện thực tế.
+Repositories form a vital boundary between Aggregates and databases. Unit Tests prove domain behavior, yet only Integration Tests against an appropriate database verify SQL, mappings, constraints, transactions, and Aggregate reconstitution under realistic conditions.
 
-Một bài kiểm thử nền tảng nên lưu Aggregate bằng Repository thật, flush thay đổi, clear persistence context, nạp lại và xác minh identity, Value Object, Entity con cùng hành vi nghiệp vụ. Các test bổ sung cần kiểm tra query, pagination, constraint, migration, rollback và optimistic locking theo rủi ro của hệ thống.
+A foundational test saves an Aggregate with the real Repository, flushes changes, clears the persistence context, reloads it, and verifies identity, Value Objects, child Entities, and business behavior. Additional tests verify queries, pagination, constraints, migrations, rollbacks, and optimistic locking according to system risk.
 
-Hãy dùng cùng database engine với production khi kiểm tra các đặc tính phụ thuộc engine, chạy migration thật và tạo dữ liệu test qua domain API. Khi test được thiết kế quanh contract Repository và ngữ nghĩa Aggregate, chúng giúp phát hiện lỗi persistence mà mock không thể thấy, đồng thời giữ được sự tự do thay đổi implementation khi kiến trúc phát triển.
-
+Use the same database engine as production when verifying engine-dependent traits, execute real migrations, and construct test data through the domain API. When tests are designed around the Repository contract and Aggregate semantics, they uncover persistence bugs mocks cannot see while preserving freedom to evolve implementations as the architecture grows.

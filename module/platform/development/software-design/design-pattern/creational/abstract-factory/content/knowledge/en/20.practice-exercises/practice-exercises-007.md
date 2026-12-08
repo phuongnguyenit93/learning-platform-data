@@ -1,64 +1,64 @@
-# Xây dựng một tình huống ứng dụng khác và giải thích lựa chọn cùng phương án thay thế
+# Building Another Application Scenario and Explaining the Choice Alongside Alternatives
 
-## 1. Mục tiêu bài thực hành
+## 1. Exercise Objectives
 
-Trong module **Abstract Factory** thuộc nhóm *Creational Design Patterns*, mục tiêu không chỉ là nhớ sơ đồ các interface. Người học cần nhận diện một bài toán thực tế có **nhiều họ đối tượng liên quan**, tự thiết kế hệ thống, kiểm chứng hành vi và bảo vệ lựa chọn kiến trúc trước những phương án đơn giản hơn.
+In the **Abstract Factory** module under *Creational Design Patterns*, the goal is not merely memorizing interface diagrams. Learners need to recognize a real-world problem with **multiple related object families**, design the system themselves, verify behavior, and defend their architectural choice against simpler alternatives.
 
-Bài thực hành này sử dụng một tình huống mới: **tích hợp nhiều hãng giao vận cho một hệ thống bán hàng**. Mỗi hãng cung cấp một bộ chức năng liên quan gồm:
+This exercise uses a new scenario: **integrating multiple shipping carriers for a sales system**. Each carrier supplies a related suite of capabilities consisting of:
 
-- **Tính cước** giao hàng dựa trên khối lượng và nơi nhận.
-- **Tạo nhãn vận đơn** chứa mã theo dõi đúng định dạng của hãng.
-- **Tra cứu trạng thái** từ mã theo dõi do chính hãng đó phát hành.
+- **Calculating shipping fees** based on weight and destination.
+- **Generating a shipping label** containing a tracking code in the carrier's format.
+- **Looking up status** using a tracking code issued by that same carrier.
 
-Hệ thống hỗ trợ hai hãng giả định **Lotus Delivery** và **Falcon Parcel**. Đây là tên minh họa, không phải SDK hay dịch vụ thương mại có thật. Các thao tác trong mã Java chỉ tạo dữ liệu và giả lập tra cứu; chúng **không gửi đơn hàng hoặc gọi mạng**.
+The system supports two hypothetical carriers: **Lotus Delivery** and **Falcon Parcel**. These are illustrative names, not real SDKs or commercial services. The operations in the Java code only construct data and simulate lookups; they **do not submit shipments or make network calls**.
 
-Sau bài này, bạn cần làm được bốn việc:
+After this lesson, you should be able to do four things:
 
-1. Xác định đâu là **abstract products**, **concrete products**, **abstract factory**, **concrete factories** và **client**.
-2. Triển khai Java sao cho cùng một luồng nghiệp vụ dùng được nhiều hãng mà không chứa `if/else` theo hãng bên trong client.
-3. Viết kiểm thử phát hiện lỗi **trộn họ sản phẩm**, tham số sai và quy trình bị phá vỡ.
-4. Giải thích **vì sao chọn Abstract Factory**, khi nào nên chọn **Strategy**, **Factory Method**, một factory đơn giản, **Bridge** hoặc chỉ dùng **dependency injection**.
+1. Identify the **abstract products**, **concrete products**, **abstract factory**, **concrete factories**, and **client**.
+2. Implement Java code so the same business flow works across multiple carriers without `if/else` carrier branches inside the client.
+3. Write tests catching **family-mixing bugs**, invalid arguments, and broken workflows.
+4. Explain **why Abstract Factory was chosen**, and when to prefer **Strategy**, **Factory Method**, a simple factory, **Bridge**, or plain **dependency injection**.
 
-## 2. Đề bài và các quy tắc bắt buộc
+## 2. Problem Statement and Mandatory Rules
 
-Một đơn giao hàng có các trường:
+A shipment has the following fields:
 
-| Trường | Ý nghĩa | Quy tắc |
+| Field | Meaning | Rule |
 | --- | --- | --- |
-| `orderId` | Mã đơn hàng | Không `null` hoặc rỗng |
-| `weightGrams` | Khối lượng tính bằng gram | Số nguyên lớn hơn 0 |
-| `destination` | Mã nơi nhận nội bộ | Không `null` hoặc rỗng |
+| `orderId` | Order ID | Not `null` or blank |
+| `weightGrams` | Weight in grams | Integer greater than 0 |
+| `destination` | Internal destination code | Not `null` or blank |
 
-Quy trình xử lý một đơn:
+Flow for processing one shipment:
 
-1. Nhận đơn giao hàng.
-2. Yêu cầu **pricing client** tính báo giá.
-3. Dùng báo giá để tạo nhãn vận đơn qua **label client**.
-4. Dùng nhãn để tra cứu trạng thái ban đầu qua **tracking client**.
-5. Trả một `ShippingReceipt` chứa báo giá, nhãn và trạng thái.
+1. Receive the shipment.
+2. Ask the **pricing client** to compute a quote.
+3. Use the quote to create a shipping label via the **label client**.
+4. Use the label to look up initial status via the **tracking client**.
+5. Return a `ShippingReceipt` containing the quote, label, and tracking status.
 
-Trong ví dụ, mọi kết quả của một lượt xử lý phải mang **cùng mã hãng**. Hai hãng có quy tắc minh họa khác nhau:
+In this example, every result from a single processing run must carry **the same carrier code**. Both carriers have distinct illustrative rules:
 
-| Thuộc tính | Lotus Delivery | Falcon Parcel |
+| Attribute | Lotus Delivery | Falcon Parcel |
 | --- | --- | --- |
-| Mã hãng | `LOTUS` | `FALCON` |
-| Cước giả lập | `15_000 + 12 × weightGrams` VND | `22_000 + 9 × weightGrams` VND |
-| Tiền tố mã theo dõi | `LT-` | `FC-` |
-| Nhãn vận đơn | Bắt đầu bằng `LOTUS`, các trường được ngăn cách bằng dấu gạch đứng | Bắt đầu bằng `FALCON`, các trường được ngăn cách bằng dấu gạch đứng |
-| Trạng thái ban đầu | `CREATED` | `CREATED` |
+| Carrier code | `LOTUS` | `FALCON` |
+| Simulated fee | `15_000 + 12 × weightGrams` VND | `22_000 + 9 × weightGrams` VND |
+| Tracking code prefix | `LT-` | `FC-` |
+| Shipping label | Starts with `LOTUS`, fields separated by vertical bars | Starts with `FALCON`, fields separated by vertical bars |
+| Initial status | `CREATED` | `CREATED` |
 
-**Các công thức cước chỉ phục vụ bài tập.** Hệ thống thật còn có kích thước kiện hàng, địa chỉ, vùng phục vụ, phụ phí, thuế, thời hạn hiệu lực báo giá và các điều khoản của hãng.
+**Fee formulas are purely for the exercise.** Real systems also involve package dimensions, addresses, service zones, surcharges, taxes, quote expiration times, and carrier terms.
 
-### Giới hạn phạm vi
+### Scope Boundaries
 
-Chúng ta thiết kế **một bộ adapter tương thích cho mỗi hãng**. Việc tạo nhãn mới chỉ tạo dữ liệu giả lập, chưa đăng ký vận đơn lên hệ thống bên ngoài. `TrackingClient` trả trạng thái mô phỏng để có ví dụ độc lập, không phát biểu về trạng thái giao nhận thật. Không giả định việc lấy báo giá, đăng ký vận đơn và tra cứu có thể gộp thành một giao dịch nguyên tử khi tích hợp API thật.
+We design **one compatible adapter suite per carrier**. Label generation here only creates simulated data without registering a waybill with an external system. `TrackingClient` returns a simulated status to keep the example self-contained, making no claims about real delivery statuses. Do not assume quoting, waybill registration, and tracking lookups can be merged into an atomic transaction when integrating real APIs.
 
-## 3. Bắt đầu từ thiết kế kém linh hoạt
+## 3. Starting from an Inflexible Design
 
-Một cách viết ban đầu là để client tự chọn hãng ở từng bước:
+An initial approach lets the client pick the carrier at each step:
 
 ```java
-// Phản ví dụ; các lớp này chỉ mang tính minh họa.
+// Counter-example; these classes are purely illustrative.
 Quote quote;
 if ("lotus".equals(carrier)) {
     quote = new LotusPricingClient().quote(shipment);
@@ -73,28 +73,28 @@ if ("lotus".equals(carrier)) {
     label = new FalconLabelClient().createLabel(shipment, quote);
 }
 
-// Những client khác lại có thể tự chọn TrackingClient một lần nữa.
+// Other clients might pick TrackingClient separately yet again.
 ```
 
-Với thiết kế này, `ShippingService` vừa thực hiện nghiệp vụ vừa biết tên các lớp concrete. Nếu thêm một hãng mới, nhiều nhánh phải được sửa. Nếu một nhánh bỏ sót, báo giá hãng Lotus có thể bị chuyển cho bộ tạo nhãn Falcon.
+With this design, `ShippingService` both executes business logic and knows concrete class names. When a new carrier is added, multiple branches must be updated. If one branch is missed, a Lotus quote could be passed into the Falcon label generator.
 
-Câu hỏi cần trả lời trước khi viết mã là:
+The question to answer before writing code is:
 
-> Có phải chúng ta chỉ thay một thuật toán tính cước, hay đang thay **đồng thời cả bộ cách tính cước, tạo nhãn và theo dõi** theo hãng?
+> Are we only swapping a single fee-calculation algorithm, or are we swapping **an entire suite of pricing, labeling, and tracking together** per carrier?
 
-Ở đây, mỗi hãng cung cấp **ba loại sản phẩm liên quan** và một bất biến nhất quán. Điều này tạo cơ sở để cân nhắc Abstract Factory.
+Here, each carrier provides **three related product types** and a consistency invariant. That establishes a strong case for considering Abstract Factory.
 
-## 4. Thiết kế một họ sản phẩm
+## 4. Designing a Product Family
 
-Đặt các kiểu ứng dụng trung lập với hãng:
+Define carrier-neutral application types:
 
 - `PricingClient`: `Quote quote(Shipment shipment)`.
 - `LabelClient`: `Label createLabel(Shipment shipment, Quote quote)`.
 - `TrackingClient`: `TrackingInfo lookup(Label label)`.
-- `ShippingFactory`: tạo đủ ba client trên, công bố mã hãng.
-- `ShippingService`: nhận `ShippingFactory` qua constructor và thực hiện quy trình.
+- `ShippingFactory`: creates all three clients above and exposes the carrier code.
+- `ShippingService`: receives `ShippingFactory` via its constructor and runs the workflow.
 
-Các dữ liệu như `Shipment`, `Quote`, `Label`, `TrackingInfo` chỉ là **kiểu kết quả nghiệp vụ chung**. Chúng không cần kế thừa hay triển khai SDK cụ thể.
+Data types like `Shipment`, `Quote`, `Label`, and `TrackingInfo` are simply **shared business result types**. They do not need to inherit or implement carrier-specific SDKs.
 
 ```mermaid
 classDiagram
@@ -137,15 +137,15 @@ classDiagram
     ShippingService --> TrackingClient
 ```
 
-Một `LotusShippingFactory` phải tạo **trọn bộ Lotus**, còn `FalconShippingFactory` phải tạo **trọn bộ Falcon**. Client không phải biết constructor của ba concrete product.
+A `LotusShippingFactory` must create a **complete Lotus suite**, and `FalconShippingFactory` must create a **complete Falcon suite**. The client never needs to know the constructors of the three concrete products.
 
-### Bất biến cần bảo vệ
+### Invariant to Protect
 
-Giả sử `Quote.carrier()` là `LOTUS`. `LabelClient` được dùng ở bước sau phải thuộc họ tương thích, và `Label.carrier()` cũng là `LOTUS`. Tương tự, khi tra cứu mã có tiền tố `LT-`, bộ tracking Lotus nhận mã này. Việc kiểm tra một số giá trị chung trong mã giúp phát hiện lỗi sớm, nhưng **không thay thế việc kiểm thử các adapter với API thật**.
+Suppose `Quote.carrier()` is `LOTUS`. The `LabelClient` used in the next step must belong to the compatible family, and `Label.carrier()` must also be `LOTUS`. Likewise, when looking up a code prefixed with `LT-`, Lotus's tracking client accepts it. Checking shared values in code catches mismatches early, though **it does not replace testing adapters against real APIs**.
 
-## 5. Lời giải tham khảo Java 17
+## 5. Java 17 Reference Solution
 
-Đây là lời giải mẫu để đối chiếu **sau khi bạn đã thử tự thiết kế**. Tạo tệp `ShippingFactoryPractice.java`. Mã dùng nested types để chạy độc lập và kiểm soát phạm vi ví dụ; trong dự án thật, các interface và adapter thường nằm ở những package riêng.
+This is a sample solution to compare **after you have attempted designing it yourself**. Create `ShippingFactoryPractice.java`. The code uses nested types to run standalone and contain example scope; in real projects, interfaces and adapters typically reside in separate packages.
 
 ```java
 import java.util.Locale;
@@ -154,19 +154,19 @@ import java.util.Objects;
 public final class ShippingFactoryPractice {
     private ShippingFactoryPractice() {}
 
-    // ===== Dữ liệu nghiệp vụ độc lập với hãng =====
+    // ===== Carrier-independent business data =====
 
     record Shipment(String orderId, int weightGrams, String destination) {
         Shipment {
             if (orderId == null || orderId.isBlank()) {
-                throw new IllegalArgumentException("orderId không hợp lệ");
+                throw new IllegalArgumentException("Invalid orderId");
             }
             if (weightGrams <= 0) {
                 throw new IllegalArgumentException(
-                    "weightGrams phải lớn hơn 0");
+                    "weightGrams must be greater than 0");
             }
             if (destination == null || destination.isBlank()) {
-                throw new IllegalArgumentException("destination không hợp lệ");
+                throw new IllegalArgumentException("Invalid destination");
             }
         }
     }
@@ -199,7 +199,7 @@ public final class ShippingFactoryPractice {
         TrackingClient createTracking();
     }
 
-    // ===== Họ LOTUS =====
+    // ===== LOTUS Family =====
 
     static final class LotusPricingClient implements PricingClient {
         @Override
@@ -216,7 +216,7 @@ public final class ShippingFactoryPractice {
         public Label createLabel(Shipment shipment, Quote quote) {
             if (!"LOTUS".equals(quote.carrier())) {
                 throw new IllegalArgumentException(
-                    "Lotus không chấp nhận báo giá của hãng khác"
+                    "Lotus does not accept quotes from another carrier"
                 );
             }
             String trackingCode = "LT-" + shipment.orderId();
@@ -233,7 +233,7 @@ public final class ShippingFactoryPractice {
             if (!"LOTUS".equals(label.carrier())
                     || !label.trackingCode().startsWith("LT-")) {
                 throw new IllegalArgumentException(
-                    "Mã theo dõi không thuộc hãng Lotus"
+                    "Tracking code does not belong to Lotus"
                 );
             }
             return new TrackingInfo(
@@ -263,7 +263,7 @@ public final class ShippingFactoryPractice {
         }
     }
 
-    // ===== Họ FALCON =====
+    // ===== FALCON Family =====
 
     static final class FalconPricingClient implements PricingClient {
         @Override
@@ -280,7 +280,7 @@ public final class ShippingFactoryPractice {
         public Label createLabel(Shipment shipment, Quote quote) {
             if (!"FALCON".equals(quote.carrier())) {
                 throw new IllegalArgumentException(
-                    "Falcon không chấp nhận báo giá của hãng khác"
+                    "Falcon does not accept quotes from another carrier"
                 );
             }
             String trackingCode = "FC-" + shipment.orderId();
@@ -297,7 +297,7 @@ public final class ShippingFactoryPractice {
             if (!"FALCON".equals(label.carrier())
                     || !label.trackingCode().startsWith("FC-")) {
                 throw new IllegalArgumentException(
-                    "Mã theo dõi không thuộc hãng Falcon"
+                    "Tracking code does not belong to Falcon"
                 );
             }
             return new TrackingInfo(
@@ -327,7 +327,7 @@ public final class ShippingFactoryPractice {
         }
     }
 
-    // ===== Client sử dụng bộ sản phẩm =====
+    // ===== Client consuming the product suite =====
 
     static final class ShippingService {
         private final String carrier;
@@ -354,14 +354,14 @@ public final class ShippingFactoryPractice {
                 pricing.quote(shipment), "quote");
             if (!carrier.equals(quote.carrier())) {
                 throw new IllegalStateException(
-                    "Báo giá không thuộc hãng được chọn");
+                    "Quote does not belong to selected carrier");
             }
 
             Label label = Objects.requireNonNull(
                 labeling.createLabel(shipment, quote), "label");
             if (!carrier.equals(label.carrier())) {
                 throw new IllegalStateException(
-                    "Nhãn vận đơn không thuộc hãng được chọn");
+                    "Label does not belong to selected carrier");
             }
 
             TrackingInfo status = Objects.requireNonNull(
@@ -370,14 +370,14 @@ public final class ShippingFactoryPractice {
                     || !label.trackingCode().equals(
                         status.trackingCode())) {
                 throw new IllegalStateException(
-                    "Thông tin theo dõi không khớp vận đơn");
+                    "Tracking info does not match shipping label");
             }
 
             return new ShippingReceipt(quote, label, status);
         }
     }
 
-    // ===== Điểm khởi tạo: chọn một factory =====
+    // ===== Initialization point: select one factory =====
 
     enum Carrier {
         LOTUS, FALCON;
@@ -385,13 +385,13 @@ public final class ShippingFactoryPractice {
         static Carrier parse(String raw) {
             if (raw == null || raw.isBlank()) {
                 throw new IllegalArgumentException(
-                    "carrier phải là lotus hoặc falcon");
+                    "carrier must be lotus or falcon");
             }
             return switch (raw.strip().toLowerCase(Locale.ROOT)) {
                 case "lotus" -> LOTUS;
                 case "falcon" -> FALCON;
                 default -> throw new IllegalArgumentException(
-                    "Hãng không hỗ trợ: " + raw);
+                    "Unsupported carrier: " + raw);
             };
         }
     }
@@ -406,7 +406,7 @@ public final class ShippingFactoryPractice {
     public static void main(String[] args) {
         if (args.length > 1) {
             throw new IllegalArgumentException(
-                "Cú pháp: java ShippingFactoryPractice [lotus|falcon]");
+                "Usage: java ShippingFactoryPractice [lotus|falcon]");
         }
 
         Carrier carrier = args.length == 0
@@ -418,71 +418,71 @@ public final class ShippingFactoryPractice {
         ShippingReceipt receipt = service.prepare(
             new Shipment("ORDER-105", 1_250, "HN"));
 
-        System.out.println("Hãng: " + receipt.quote().carrier());
+        System.out.println("Carrier: " + receipt.quote().carrier());
         System.out.println(
-            "Cước: " + receipt.quote().feeVnd() + " VND");
-        System.out.println("Nhãn: " + receipt.label().body());
+            "Fee: " + receipt.quote().feeVnd() + " VND");
+        System.out.println("Label: " + receipt.label().body());
         System.out.println(
-            "Theo dõi: " + receipt.tracking().trackingCode()
+            "Tracking: " + receipt.tracking().trackingCode()
                 + " (" + receipt.tracking().status() + ")");
     }
 }
 ```
 
-### Chạy thử
+### Trial Run
 
-Biên dịch với JDK 17 trở lên:
+Compile with JDK 17 or newer:
 
 ```bash
 javac -encoding UTF-8 ShippingFactoryPractice.java
 java ShippingFactoryPractice lotus
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
-Hãng: LOTUS
-Cước: 30000 VND
-Nhãn: LOTUS | ORDER-105 | HN | 1250g
-Theo dõi: LT-ORDER-105 (CREATED)
+Carrier: LOTUS
+Fee: 30000 VND
+Label: LOTUS | ORDER-105 | HN | 1250g
+Tracking: LT-ORDER-105 (CREATED)
 ```
 
-Chuyển sang Falcon:
+Switch to Falcon:
 
 ```bash
 java ShippingFactoryPractice falcon
 ```
 
 ```text
-Hãng: FALCON
-Cước: 33250 VND
-Nhãn: FALCON | ORDER-105 | HN | 1250g
-Theo dõi: FC-ORDER-105 (CREATED)
+Carrier: FALCON
+Fee: 33250 VND
+Label: FALCON | ORDER-105 | HN | 1250g
+Tracking: FC-ORDER-105 (CREATED)
 ```
 
-Với `java ShippingFactoryPractice unknown`, chương trình báo `IllegalArgumentException` cho hãng không được hỗ trợ. **Không dùng mặc định để che giá trị người dùng đã cung cấp nhưng sai.** Giá trị mặc định `LOTUS` chỉ áp dụng khi không có tham số CLI.
+With `java ShippingFactoryPractice unknown`, the program throws `IllegalArgumentException` for an unsupported carrier. **Do not silently fall back to a default to mask an invalid user-supplied value.** The `LOTUS` default applies only when no CLI argument is provided.
 
-### Kiến thức Abstract Factory thể hiện trong mã
+### Abstract Factory Concepts Demonstrated in Code
 
-| Vai trò | Trong ví dụ |
+| Role | In This Example |
 | --- | --- |
 | Abstract factory | `ShippingFactory` |
 | Concrete factories | `LotusShippingFactory`, `FalconShippingFactory` |
 | Abstract products | `PricingClient`, `LabelClient`, `TrackingClient` |
-| Concrete products | Sáu lớp `Lotus*Client` và `Falcon*Client` |
+| Concrete products | Six `Lotus*Client` and `Falcon*Client` classes |
 | Client | `ShippingService` |
-| Composition root | `main()` gọi `selectFactory(Carrier)` |
-| Kết quả nghiệp vụ | `ShippingReceipt` gồm `Quote`, `Label`, `TrackingInfo` |
+| Composition root | `main()` calling `selectFactory(Carrier)` |
+| Business output | `ShippingReceipt` comprising `Quote`, `Label`, `TrackingInfo` |
 
-Hãy thử tìm trong `ShippingService` các tên `LotusPricingClient` và `FalconTrackingClient`: **không có**. Client chỉ sử dụng abstraction, còn tên concrete product chỉ xuất hiện tại phần định nghĩa các lớp và concrete factory.
+Try searching `ShippingService` for `LotusPricingClient` or `FalconTrackingClient`: **neither appears**. The client uses abstractions only, while concrete product names appear solely in class definitions and concrete factories.
 
-Trong chương trình mẫu, `ShippingService` kiểm tra mã hãng trong các kết quả để có thể **phát hiện sai lệch hợp đồng khi chạy**. Trong hệ thống thực, cần kiểm tra thêm thông tin phiên bản, vùng, account, quyền truy cập và tương thích của các mã theo dõi; một chuỗi `carrier` giống nhau chưa đủ bảo đảm các dịch vụ bên ngoài thuộc cùng cấu hình.
+In the sample program, `ShippingService` checks carrier codes in results to **detect contract mismatches at runtime**. In real systems, also check version, region, account, permissions, and tracking-code compatibility; an identical `carrier` string alone does not guarantee external services belong to the same configuration.
 
-## 6. Kiểm thử hành vi chung và tính nhất quán của họ
+## 6. Testing Shared Behavior and Family Consistency
 
-Dù có hai factory, luồng nghiệp vụ của `ShippingService` phải giữ nguyên. Có thể dùng **JUnit Jupiter 5** với `@ParameterizedTest` và `@MethodSource` để thực hiện cùng một hợp đồng kiểm thử trên nhiều concrete factory.
+Even with two factories, `ShippingService`'s business flow must remain unchanged. You can use **JUnit Jupiter 5** with `@ParameterizedTest` and `@MethodSource` to execute the same contract test across multiple concrete factories.
 
-Ví dụ dưới đây nằm trong `ShippingFactoryPracticeTest.java` ở **cùng package** với `ShippingFactoryPractice`. Dự án cần dependency JUnit Jupiter và công cụ chạy test thích hợp. Đây là đoạn mã tham khảo để người học triển khai, không yêu cầu thực thi trong bước soạn học liệu.
+The example below goes in `ShippingFactoryPracticeTest.java` in the **same package** as `ShippingFactoryPractice`. The project requires the JUnit Jupiter dependency and an appropriate test runner. This is reference code for learners to implement, not something required to run during material authoring.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -514,7 +514,7 @@ class ShippingFactoryPracticeTest {
         );
     }
 
-    @ParameterizedTest(name = "{0}: cùng hợp đồng nghiệp vụ")
+    @ParameterizedTest(name = "{0}: shared business contract")
     @MethodSource("factories")
     void worksWithEveryFactory(
             String expectedCarrier,
@@ -574,50 +574,50 @@ class ShippingFactoryPracticeTest {
 }
 ```
 
-Với hai factory trong nguồn tham số, `worksWithEveryFactory` chạy **hai lượt**, cùng với hai phương thức `@Test` độc lập. Mỗi lượt dùng một `Supplier` để tạo factory mới, tránh chia sẻ trạng thái bất ngờ.
+With two factories in the parameter source, `worksWithEveryFactory` runs **twice**, alongside two independent `@Test` methods. Each run uses a `Supplier` to instantiate a fresh factory, avoiding unexpected shared state.
 
-### Các trường hợp nên mở rộng kiểm thử
+### Cases to Expand Testing
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Lotus tạo cả ba sản phẩm | Đều mang kết quả tương thích với `LOTUS` |
-| Falcon tạo cả ba sản phẩm | Đều mang kết quả tương thích với `FALCON` |
-| Báo giá Lotus đưa sang label Falcon | Bị từ chối trước khi tạo nhãn |
-| Nhãn Falcon đưa cho tracker Lotus | Bị từ chối vì không cùng họ |
-| `orderId` hoặc `destination` rỗng | `IllegalArgumentException` |
-| `weightGrams` bằng 0 hoặc âm | `IllegalArgumentException` |
-| Tham số hãng không tồn tại | Lỗi rõ ràng, không fallback sang Lotus |
-| Thêm hãng thứ ba | Các test hành vi chung chạy lại cho factory mới |
-| Client nhận factory trả một sản phẩm `null` | Fail-fast khi khởi tạo client |
-| Adapter mạng thất bại trong ứng dụng thật | Có chiến lược lỗi/retry/cleanup riêng, không báo nhầm “hãng không hỗ trợ” |
+| Lotus creates all three products | All carry outputs compatible with `LOTUS` |
+| Falcon creates all three products | All carry outputs compatible with `FALCON` |
+| Lotus quote passed to Falcon label client | Rejected before creating label |
+| Falcon label passed to Lotus tracker | Rejected because families differ |
+| Empty `orderId` or `destination` | `IllegalArgumentException` |
+| Zero or negative `weightGrams` | `IllegalArgumentException` |
+| Non-existent carrier argument | Clear error, no fallback to Lotus |
+| Add a third carrier | Shared behavior tests re-run for the new factory |
+| Client receives factory returning `null` product | Fail-fast upon client construction |
+| Network adapter fails in real application | Dedicated error/retry/cleanup policy, not misreported as “unsupported carrier” |
 
-Không chỉ so sánh `getClass().getName()` của sản phẩm: điều quan trọng là **hành vi và dữ liệu đầu ra theo hợp đồng**. Nếu hai adapter cùng tạo ra kết quả hợp lệ nhưng dùng cấu trúc nội bộ khác nhau, bộ test vẫn nên cho phép chúng thay thế nhau.
+Do not merely compare products' `getClass().getName()`: what matters is **behavior and output data per contract**. If two adapters produce valid contract outputs using different internal structures, the test suite should still allow substituting them.
 
-## 7. Giải thích lựa chọn: tại sao Abstract Factory phù hợp?
+## 7. Explaining the Choice: Why Does Abstract Factory Fit?
 
-Đây là phần bắt buộc của bài tập, có thể viết thành một quyết định thiết kế ngắn:
+This is a required part of the exercise and can be written as a short design decision:
 
-> Chúng ta chọn Abstract Factory vì mỗi hãng giao vận cung cấp **ba loại client có quan hệ và cần được cấu hình tương thích**: tính cước, nhãn và theo dõi. `ShippingService` cần dùng cùng một quy trình cho mọi hãng, chỉ phụ thuộc các interface, trong khi concrete factory chịu trách nhiệm lắp đúng họ sản phẩm. Khi thêm hãng, ta thêm ba adapter và factory mới rồi cập nhật vị trí lựa chọn; không cần thêm các nhánh theo hãng trong mỗi bước nghiệp vụ.
+> We chose Abstract Factory because each shipping carrier provides **three related client types that must be configured compatibly**: pricing, labeling, and tracking. `ShippingService` needs to execute the same workflow for every carrier while depending only on interfaces, whereas concrete factories assemble the matching product family. When adding a carrier, we add three adapters and a new factory and update the selection point; no carrier branches are needed inside each business step.
 
-Đánh giá lựa chọn này theo các trục:
+Evaluate this choice along the following dimensions:
 
-| Tiêu chí | Lợi ích trong bài tập | Chi phí cần chấp nhận |
+| Criterion | Benefit in Exercise | Cost to Accept |
 | --- | --- | --- |
-| Giảm phụ thuộc concrete class | Client không biết SDK và constructor của từng hãng | Có thêm các interface và lớp factory |
-| Nhất quán sản phẩm | Một factory tập hợp ba client cùng họ | Concrete factory vẫn phải triển khai đúng và được kiểm thử |
-| Mở rộng theo hãng | Thêm hãng mới ít tác động client | Phải thêm adapter, cấu hình và bước lựa chọn |
-| Thay thế trong kiểm thử | Có thể cung cấp một factory giả | Test hợp đồng phải bảo vệ cả bộ sản phẩm |
-| Rõ trách nhiệm | Chọn hãng ở composition root | Cần quản lý vòng đời của các client được tạo |
+| Reduce concrete class coupling | Client does not know carrier SDKs or constructors | Extra interfaces and factory classes |
+| Product consistency | One factory groups all three same-carrier clients | Concrete factories must still be implemented properly and tested |
+| Extensibility by carrier | Adding a new carrier barely touches client code | Must add adapters, configuration, and selection entry |
+| Testability / substitution | Can supply a fake factory | Contract tests must protect the entire product set |
+| Clear responsibilities | Carrier selected at composition root | Must manage lifecycle of created clients |
 
-Một tiêu chí quyết định đặc biệt quan trọng: **thay đổi dự kiến thường xuyên nhất là thêm hoặc thay hãng**, còn ba loại client `Pricing`, `Label` và `Tracking` tương đối ổn định. Nếu dự án thường xuyên thêm loại dịch vụ hoàn toàn mới cho tất cả hãng, interface factory có thể phình to, kéo theo sửa hàng loạt concrete factory.
+A decisive factor: **the most frequent expected change is adding or swapping carriers**, while the three client types (`Pricing`, `Label`, `Tracking`) are relatively stable. If a project frequently introduces brand-new service types across all carriers, the factory interface can bloat, triggering edits across every concrete factory.
 
-## 8. Phương án thay thế và khi nào nên chọn
+## 8. Alternatives and When to Choose Them
 
-Không có nghĩa hễ có hai hãng là bắt buộc dùng Abstract Factory. Cần so sánh với bài toán thực tế và trả lời được **đổi điều gì sẽ tốn chi phí**.
+Having two carriers does not automatically mandate Abstract Factory. Compare against the actual problem and identify **what changes will be costly**.
 
-### 8.1. Strategy khi chỉ thay một hành vi
+### 8.1. Strategy When Varying Only One Behavior
 
-Giả sử ứng dụng chỉ cần **tính cước**; mọi hãng sử dụng chung quy trình tạo nhãn và theo dõi. Khi đó, có thể truyền trực tiếp một `PricingStrategy`:
+Suppose the application only needs **fee calculation**; every carrier uses the same labeling and tracking process. In that case, you can pass a `PricingStrategy` directly:
 
 ```java
 interface PricingStrategy {
@@ -639,11 +639,11 @@ final class FalconPricing implements PricingStrategy {
 }
 ```
 
-Ở đây chỉ thay **một thuật toán**, không có một bộ ba sản phẩm cần lắp đồng bộ. `PricingStrategy` đơn giản, dễ đọc và đủ để đạt mục tiêu. Nếu sau này nhãn và theo dõi cũng biến đổi theo hãng, hãy đánh giá lại nhu cầu lắp **một họ adapter**.
+Here only **one algorithm** varies, with no trio of products needing synchronized assembly. `PricingStrategy` is simple, readable, and sufficient. If later labeling and tracking also vary by carrier, re-evaluate assembling **a family of adapters**.
 
-### 8.2. Factory Method hoặc factory đơn giản khi chỉ có một loại sản phẩm
+### 8.2. Factory Method or Simple Factory When There Is Only One Product Type
 
-Nếu một dịch vụ chỉ cần tạo `TrackingClient` từ tên hãng, một hàm lựa chọn tập trung có thể đủ:
+If a service only needs to create a `TrackingClient` from a carrier name, a centralized selection function may suffice:
 
 ```java
 static TrackingClient createTracking(String carrier) {
@@ -655,11 +655,11 @@ static TrackingClient createTracking(String carrier) {
 }
 ```
 
-Đây là **hàm factory đơn giản** theo ví dụ, không nhất thiết là mẫu *Factory Method* theo định nghĩa GoF. Factory Method chính thức thường để **lớp con quyết định loại đối tượng** được tạo qua phương thức factory. Abstract Factory có ích hơn khi việc lựa chọn phải tạo **nhiều loại sản phẩm liên quan**.
+This is an example **simple factory function**, not strictly the *Factory Method* pattern as defined by GoF. Formal Factory Method typically lets **subclasses decide which object type** to create via a factory method. Abstract Factory adds value when selection must produce **multiple related product types**.
 
-### 8.3. Constructor injection thuần khi cấu hình đơn giản
+### 8.3. Pure Constructor Injection When Configuration Is Simple
 
-Nếu ứng dụng chỉ hỗ trợ một nhà vận chuyển và các dependency đã được lắp tại startup, client có thể nhận trực tiếp:
+If the application supports only one carrier and dependencies are wired at startup, the client can accept them directly:
 
 ```java
 ShippingService(
@@ -667,97 +667,97 @@ ShippingService(
     LabelClient labeling,
     TrackingClient tracking
 ) {
-    // Lưu các dependency, kiểm tra null.
+    // Store dependencies, check for null.
 }
 ```
 
-Không nhất thiết phải tạo `ShippingFactory`. Tuy nhiên, khi có nhiều họ và nhiều nơi cần bộ ba cùng hãng, việc lắp riêng lẻ đòi hỏi composition root kiểm soát chặt tính tương thích. **Dependency injection là cơ chế cung cấp dependency**, còn Abstract Factory là cách **đóng gói quy tắc tạo một họ sản phẩm**; chúng có thể phối hợp.
+Creating `ShippingFactory` is unnecessary. However, when multiple families exist and multiple places need a same-carrier trio, wiring them individually requires the composition root to strictly guard compatibility. **Dependency injection is a mechanism for supplying dependencies**, while Abstract Factory **encapsulates creation rules for a product family**; the two can work together.
 
-### 8.4. Bridge khi có hai chiều biến thiên độc lập
+### 8.4. Bridge When Two Independent Axes of Variation Exist
 
-Giả sử quy trình giao vận có **hai loại luồng** là `RetailShipment` và `WholesaleShipment`, còn **cách thực thi** là Lotus hoặc Falcon. Nếu hệ thống có `RetailLotusShipment`, `RetailFalconShipment`, `WholesaleLotusShipment`, `WholesaleFalconShipment`, cần cân nhắc **Bridge**:
+Suppose the shipping process has **two flow types**, `RetailShipment` and `WholesaleShipment`, while the **execution provider** is Lotus or Falcon. If the system ends up with `RetailLotusShipment`, `RetailFalconShipment`, `WholesaleLotusShipment`, and `WholesaleFalconShipment`, consider **Bridge**:
 
-- Abstraction: `ShipmentFlow` và các loại luồng bán lẻ/bán buôn.
-- Implementation: `ShippingProvider` với các cách triển khai Lotus/Falcon.
-- Mỗi luồng giữ tham chiếu đến một `ShippingProvider` để ủy quyền các thao tác.
+- Abstraction: `ShipmentFlow` and retail/wholesale flow subtypes.
+- Implementation: `ShippingProvider` with Lotus/Falcon implementations.
+- Each flow holds a reference to a `ShippingProvider` to delegate operations.
 
-Bridge tập trung **tách hai chiều abstraction/implementation** khỏi tổ hợp lớp con. Abstract Factory tập trung **tạo bộ Pricing/Label/Tracking client theo provider**. Với hệ thống đủ lớn, Bridge có thể dùng một implementation được lắp từ Abstract Factory; không cần coi hai mẫu loại trừ nhau.
+Bridge focuses on **decoupling the abstraction/implementation dimensions** to avoid subclass combinations. Abstract Factory focuses on **creating a Pricing/Label/Tracking client set per provider**. In a large enough system, Bridge may use an implementation assembled via Abstract Factory; the two patterns are not mutually exclusive.
 
-### Bảng quyết định nhanh
+### Quick Decision Table
 
-| Tình huống | Ưu tiên xem xét |
+| Situation | Consider First |
 | --- | --- |
-| Chỉ khác một công thức giá | **Strategy** |
-| Chỉ tạo một `TrackingClient` theo cấu hình | **Factory đơn giản** hoặc Factory Method nếu có hệ phân cấp creator |
-| Chỉ một hãng và các dependency ổn định | **Constructor injection** trực tiếp |
-| Hai chiều luồng nghiệp vụ và provider tiến hóa độc lập | **Bridge** |
-| Nhiều loại client phải nhất quán theo từng hãng | **Abstract Factory** |
-| Hai chiều luồng + nhiều họ adapter phức tạp | **Bridge kết hợp Abstract Factory** nếu chi phí thiết kế hợp lý |
+| Differs only in one pricing formula | **Strategy** |
+| Creates only one `TrackingClient` from config | **Simple factory**, or Factory Method if a creator hierarchy exists |
+| Single carrier and stable dependencies | Direct **Constructor injection** |
+| Business flow and provider axes evolve independently | **Bridge** |
+| Multiple client types must stay consistent per carrier | **Abstract Factory** |
+| Two flow axes + complex multi-family adapters | **Bridge combined with Abstract Factory** if design cost is justified |
 
-## 9. Các tình huống mở rộng để tự thực hành
+## 9. Extension Scenarios for Self-Practice
 
-### Yêu cầu A — Thêm hãng thứ ba
+### Requirement A — Add a Third Carrier
 
-Bổ sung hãng giả định **Cedar Express**:
+Add a hypothetical carrier **Cedar Express**:
 
-- Mã hãng `CEDAR`.
-- Báo giá `18_000 + 10 × weightGrams`.
-- Mã theo dõi có tiền tố `CD-`.
-- Có đủ pricing, labeling, tracking.
+- Carrier code `CEDAR`.
+- Quote `18_000 + 10 × weightGrams`.
+- Tracking code prefix `CD-`.
+- Supports pricing, labeling, and tracking.
 
-Cần thêm những lớp nào? `ShippingService` có phải sửa không? Hãy cập nhật `Carrier`, điểm `selectFactory` và nguồn tham số test. Nếu vẫn phải sửa các nhánh trong `ShippingService`, hãy tìm lại nơi client đang phụ thuộc vào concrete class.
+Which classes must be added? Must `ShippingService` be edited? Update `Carrier`, `selectFactory`, and the test parameter source. If you still find yourself editing branches in `ShippingService`, locate where the client is depending on concrete classes.
 
-### Yêu cầu B — Một hãng thiếu tracking
+### Requirement B — One Carrier Lacks Tracking
 
-Giả sử hãng Cedar không có API theo dõi. Hãy lựa chọn **một chính sách có lý do**:
+Suppose Cedar lacks a tracking API. Choose **one reasoned policy**:
 
-1. Không cho cấu hình Cedar nếu nghiệp vụ bắt buộc tracking.
-2. Định nghĩa hợp đồng khác cho các provider có và không có tracking.
-3. Cho phép một adapter tracking hợp lệ từ nguồn khác, nhưng chỉ khi các mã vận đơn và quyền truy cập thực sự tương thích.
+1. Disallow configuring Cedar if tracking is mandatory for the business.
+2. Define distinct contracts for providers with and without tracking.
+3. Permit a valid tracking adapter from another source, but only if tracking codes and access permissions are truly compatible.
 
-**Không âm thầm tạo `LotusTrackingClient` trong `CedarShippingFactory`** chỉ để thỏa mãn interface: đó là hành vi dễ gây trộn họ và sai dữ liệu. Cần xác định lại bất biến của hệ thống nếu tracking là khả năng tùy chọn.
+**Do not silently instantiate `LotusTrackingClient` inside `CedarShippingFactory`** just to satisfy the interface: that invites family mixing and corrupted data. Revisit system invariants if tracking is optional.
 
-### Yêu cầu C — Thay provider sau khi đã phát hành vận đơn
+### Requirement C — Switching Providers After Issuing a Waybill
 
-Nếu đơn hàng `ORDER-105` đã có nhãn Lotus, hệ thống không thể chỉ đổi factory sang Falcon rồi giả định mã `LT-ORDER-105` tra cứu được trong Falcon. Hãy thiết kế cách lưu **carrier đi kèm từng vận đơn**, chọn đúng tracking adapter khi tra cứu và kế hoạch chuyển đổi dữ liệu nếu có nghiệp vụ chuyển hãng. Abstract Factory giúp chọn bộ adapter khi tạo đơn, nhưng **không tự di chuyển dữ liệu hay chuyển đổi mã theo dõi**.
+If order `ORDER-105` already has a Lotus label, the system cannot simply switch the factory to Falcon and assume `LT-ORDER-105` can be looked up in Falcon. Design how to persist the **carrier alongside each waybill**, pick the matching tracking adapter on lookup, and plan data migration if carrier switching exists. Abstract Factory selects an adapter suite at creation time, **not data migration or tracking-code conversion**.
 
-### Yêu cầu D — Lỗi hạ tầng và idempotency
+### Requirement D — Infrastructure Errors and Idempotency
 
-Trong một tích hợp thật, tạo nhãn có thể là thao tác có tác dụng phụ, dẫn tới vận đơn được đăng ký ngay với hãng. Nếu lời gọi timeout sau khi hãng đã tạo vận đơn, retry mù có thể tạo hai vận đơn. Hãy mô tả:
+In a real integration, label creation may have side effects, registering a waybill immediately with the carrier. If a call times out after the carrier already created the waybill, blind retries can create duplicate waybills. Describe:
 
-- Khóa idempotency theo `orderId` hoặc mã nghiệp vụ tương đương.
-- Cách lưu trạng thái, mã yêu cầu và kết quả tạo nhãn.
-- Chính sách phân biệt lỗi tham số, lỗi nghiệp vụ và lỗi mạng.
-- Cơ chế retry, đối soát và xử lý kết quả không chắc chắn.
+- An idempotency key based on `orderId` or equivalent business key.
+- How to store status, request ID, and label creation results.
+- Policies distinguishing argument errors, business errors, and network errors.
+- Retry, reconciliation, and uncertain-outcome handling mechanisms.
 
-Những vấn đề này **không được giải quyết chỉ bằng việc chọn Abstract Factory**. Cần thiết kế thêm phần xử lý tác dụng phụ, độ tin cậy và quan sát.
+These concerns **are not solved merely by choosing Abstract Factory**. Additional design is required for side effects, reliability, and observability.
 
-## 10. Tiêu chí hoàn thành và rubric tự đánh giá
+## 10. Completion Criteria and Self-Assessment Rubric
 
-Một bài nộp tốt nên có mã Java, sơ đồ hoặc mô tả vai trò, các kiểm thử có ý nghĩa và một đoạn **giải thích quyết định thiết kế**. Có thể dùng rubric tham khảo sau:
+A strong submission should include Java code, a diagram or role summary, meaningful tests, and a **design decision explanation**. You can use the reference rubric below:
 
-| Tiêu chí | Điểm tối đa | Dấu hiệu đạt |
+| Criterion | Max Score | Passing Indicator |
 | --- | ---: | --- |
-| Nhận diện đúng họ sản phẩm và bất biến tương thích | 20 | Ba abstract products, hai concrete factories, không trộn hãng |
-| Tách client và việc khởi tạo | 25 | `ShippingService` không biết constructor các concrete product |
-| Chạy cùng nghiệp vụ với nhiều hãng | 15 | Cả Lotus và Falcon cho kết quả hợp lệ theo quy ước |
-| Kiểm thử hợp đồng và nhánh lỗi | 20 | Có test tham số hóa, sai hãng, sai đầu vào và null |
-| Phân tích lựa chọn và phương án thay thế | 15 | Nêu được lúc nên dùng Strategy, simple factory, Bridge, DI |
-| Khả năng đọc, bảo trì và giải thích giới hạn | 5 | Tên rõ, code dễ đọc, không khẳng định mô phỏng là tích hợp thật |
-| **Tổng** | **100** | Dựa trên bằng chứng cụ thể trong mã và kết quả kiểm tra |
+| Correctly identify product family and compatibility invariants | 20 | Three abstract products, two concrete factories, no carrier mixing |
+| Decouple client from instantiation | 25 | `ShippingService` does not know concrete product constructors |
+| Run same business flow across multiple carriers | 15 | Both Lotus and Falcon yield valid results per convention |
+| Contract and error-branch testing | 20 | Parameterized tests, cross-carrier errors, invalid inputs, and null checks |
+| Analyze choice and alternatives | 15 | Identifies when to use Strategy, simple factory, Bridge, DI |
+| Readability, maintainability, and explaining limits | 5 | Clear names, readable code, does not claim simulation is real integration |
+| **Total** | **100** | Based on concrete evidence in code and test results |
 
-### Các câu hỏi phản biện trước khi nộp
+### Critical Thinking Questions Before Submission
 
-1. Nếu thêm Cedar, có phải sửa logic tính cước, tạo nhãn hoặc tracking bên trong `ShippingService` không?
-2. Nếu `FalconShippingFactory` vô tình trả `LotusTrackingClient`, bài test nào sẽ thất bại?
-3. Vì sao `Quote`/`Label` là dữ liệu nghiệp vụ chung, còn các `*Client` mới là các sản phẩm do factory tạo?
-4. Vì sao một `switch` tập trung ở composition root không phá ý tưởng Abstract Factory?
-5. Nếu dự án chỉ đổi thuật toán tính giá, vì sao Abstract Factory có thể là thiết kế quá phức tạp?
-6. Khi một hãng thiếu tracking, hợp đồng cần thay đổi ở đâu thay vì tự trả một sản phẩm không tương thích?
-7. Những lỗi nào phải xử lý tại ranh giới nghiệp vụ và những lỗi nào thuộc về adapter của hãng?
+1. If Cedar is added, must pricing, labeling, or tracking logic inside `ShippingService` be edited?
+2. If `FalconShippingFactory` accidentally returns `LotusTrackingClient`, which test fails?
+3. Why are `Quote`/`Label` shared business data while `*Client` types are products created by the factory?
+4. Why does a centralized `switch` at the composition root not violate Abstract Factory?
+5. If a project only swaps a pricing algorithm, why might Abstract Factory be over-engineered?
+6. When a carrier lacks tracking, where should the contract change instead of returning an incompatible product?
+7. Which errors should be handled at the business boundary versus inside a carrier adapter?
 
-Bạn có thể tự viết đáp án dưới mỗi câu hỏi, gắn với một dòng code, một test hoặc một trường hợp cụ thể. Đây là cách luyện **giải thích phương án thiết kế bằng chứng cứ**, thay vì chỉ nêu định nghĩa mẫu.
+You can write answers beneath each question, tying them to specific lines of code, tests, or scenarios. This trains **evidence-based design justification**, rather than reciting pattern definitions.
 
 ---
 
-**Ghi nhớ:** Abstract Factory đáng chọn khi ứng dụng cần tạo **nhiều loại sản phẩm thuộc cùng một họ**, và client không nên biết cách lắp từng biến thể. Trong bài này, nhà giao vận là **chiều biến thiên của họ**, còn tính cước, tạo nhãn và theo dõi là **các loại sản phẩm**. Hãy ưu tiên cách đơn giản hơn nếu chỉ có một thuật toán, một loại sản phẩm hoặc một cấu hình ít thay đổi; luôn giải thích những đánh đổi và giới hạn của lựa chọn.
+**Remember:** Abstract Factory is worth choosing when an application needs to create **multiple product types belonging to the same family**, and clients should not know how each variant is assembled. In this exercise, the shipping carrier is the **family axis of variation**, while pricing, labeling, and tracking are the **product types**. Prefer simpler options when only one algorithm, one product type, or a rarely changing configuration exists; always explain the trade-offs and boundaries of your choice.

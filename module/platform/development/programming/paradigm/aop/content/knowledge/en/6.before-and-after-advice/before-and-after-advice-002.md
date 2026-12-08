@@ -1,30 +1,30 @@
-# Advice sau khi hoàn tất thành công và xử lý giá trị trả về
+# Advice After Normal Completion and Handling Return Values
 
-## 1. Mục tiêu và vị trí của after-returning advice
+## 1. Purpose and placement of after-returning advice
 
-Trong lập trình hướng khía cạnh (**Aspect-Oriented Programming — AOP**), **advice** là hành vi bổ sung được áp dụng ở một *join point* (điểm có thể can thiệp) được pointcut lựa chọn. **After-returning advice** là loại advice chạy **khi thao tác được quan sát hoàn tất bình thường**, tức không thoát khỏi phạm vi quan sát bằng ngoại lệ. Đây là thời điểm thích hợp để quan sát giá trị trả về, ghi nhận kết quả thành công, thống kê, cập nhật metrics và bổ sung hành vi kỹ thuật mà không làm lẫn vào logic nghiệp vụ.
+In Aspect-Oriented Programming (**AOP**), **advice** is additional behavior applied at a *join point* (a point where interception can occur) selected by a pointcut. **After-returning advice** is the kind of advice that runs **when the observed operation completes normally**, meaning it does not exit the observed scope via an exception. This is the appropriate moment to inspect the return value, record successful outcomes, collect statistics, update metrics, and add technical behavior without mixing it into business logic.
 
-Ví dụ: phương thức `Catalog.lookup("A7")` trả `"item:A7"`. Khi join point của nó được chọn, một advice sau khi trả về có thể ghi loại kết quả và thời gian phản hồi. Người viết `lookup()` vẫn chỉ cần lo việc tìm mặt hàng, không phải sao chép mã ghi log vào mọi phương thức tương tự.
+For example, the method `Catalog.lookup("A7")` returns `"item:A7"`. When its join point is selected, an after-returning advice can record the result type and response latency. The author of `lookup()` only needs to care about looking up items, without copying logging code into every similar method.
 
-**Định nghĩa quan trọng:**
+**Key definition:**
 
-> After-returning advice được kích hoạt sau khi join point hoàn tất **bình thường**; nếu có binding kết quả, advice có thể quan sát giá trị trả về theo khả năng của cơ chế AOP.
+> After-returning advice is triggered after the join point completes **normally**; if result binding is supported, the advice can observe the return value according to the capabilities of the AOP mechanism.
 
-Từ “thành công” trong tên gọi chỉ nói **thành công về luồng điều khiển tại join point** (normal completion), không tự khẳng định nghiệp vụ đã đạt mục tiêu. Một phương thức trả `false`, `null`, mã trạng thái `NOT_FOUND` hoặc `Result.failure(...)` vẫn là **normal return** nếu nó không ném ngoại lệ. Vì vậy, nếu muốn đo “thành công nghiệp vụ”, advice phải diễn giải thêm hợp đồng kết quả hoặc sử dụng tín hiệu miền thích hợp.
+The word "success" in some descriptions only refers to **control-flow success at the join point** (normal completion); it does not automatically confirm that the business goal was achieved. A method returning `false`, `null`, a `NOT_FOUND` status code, or `Result.failure(...)` is still a **normal return** if it does not throw an exception. Therefore, if you want to measure "business success," the advice must interpret the result contract or use an appropriate domain signal.
 
-Ngược lại, khi target ném ngoại lệ ra khỏi join point và không có lớp bên trong xử lý rồi trả về bình thường, **after-returning advice gắn ở chính ranh giới đó không chạy**. Tình huống ấy liên quan đến `after-throwing`, `after/finally` hoặc một `around` có nhánh lỗi, tùy cơ chế.
+Conversely, when the target throws an exception out of the join point and no inner layer handles it and returns normally, **after-returning advice attached at that boundary does not run**. That situation belongs to `after-throwing`, `after/finally`, or an `around` advice with an error branch, depending on the mechanism.
 
-## 2. Phân biệt after returning với những advice dễ nhầm
+## 2. Distinguishing after-returning from easily confused advice types
 
-| Loại advice | Thời điểm/điều kiện kích hoạt | Có kết quả bình thường? | Mục đích phổ biến |
+| Advice type | Trigger timing / condition | Normal result available? | Common purpose |
 | --- | --- | --- | --- |
-| **Before** | Trước khi chuyển điều khiển vào điểm được chọn | Chưa | Ghi bắt đầu, xác thực ngữ cảnh |
-| **After returning** | Chỉ sau khi điểm được chọn hoàn tất bình thường | Có thể quan sát nếu cơ chế cung cấp | Audit thành công, kiểm tra/đếm giá trị trả về |
-| **After throwing** | Khi điểm được chọn kết thúc bằng ngoại lệ | Không có kết quả trả bình thường của lần đó | Audit thất bại, phân loại ngoại lệ |
-| **After / finally** | Khi phạm vi được bao rời đi dù bình thường hoặc lỗi | Không phải lúc nào cũng có kết quả | Cleanup, đo thời gian tổng quát |
-| **Around** | Bao quanh lời thực thi, có quyền chuyển tiếp | Có thể nhận và xử lý kết quả/ngoại lệ | Cache, đo thời gian, retry có chủ đích |
+| **Before** | Before transferring control into the selected point | Not yet | Log start, validate context |
+| **After returning** | Only after the selected point completes normally | Observable if provided by the mechanism | Success audit, inspect/count return values |
+| **After throwing** | When the selected point ends with an exception | No normal return value for that invocation | Failure audit, classify exceptions |
+| **After / finally** | When the enclosed scope is exited, whether normally or with an error | Result is not always present | Cleanup, overall duration measurement |
+| **Around** | Surrounds execution, with authority to forward | Can receive and handle results/exceptions | Caching, timing, intentional retry |
 
-Giả sử một join point được chọn chạy theo đường:
+Suppose a selected join point executes along the following path:
 
 ~~~text
 Caller
@@ -44,80 +44,80 @@ Caller
               [After/finally]
                    |
                    v
-       Caller nhận kết quả hoặc lỗi
+       Caller receives result or error
 ~~~
 
-Sơ đồ **chỉ minh họa những nhánh khái niệm**, không phải đặc tả thứ tự chung cho tất cả công cụ. Khi nhiều aspect cùng áp dụng, thứ tự và cách lồng advice phải tuân theo hợp đồng precedence/weaving của công nghệ đó. Quan trọng nhất là hai nhánh **after returning** và **after throwing** phân biệt theo cách join point kết thúc.
+The diagram **only illustrates conceptual branches**, not a universal ordering specification for all tools. When multiple aspects apply together, the ordering and nesting of advice must follow that technology's precedence/weaving contract. Most importantly, the **after returning** and **after throwing** branches are distinguished by how the join point ends.
 
-Nếu một phương thức có `try/catch` bên trong, nó có thể ném lỗi rồi **tự bắt** và trả về giá trị dự phòng. Từ bên ngoài ranh giới thực thi phương thức, kết quả cuối vẫn là normal completion. Do đó, after-returning có thể chạy dù đã có ngoại lệ nội bộ. Người thiết kế phải xác định muốn quan sát **kết quả cuối** hay **mọi ngoại lệ từng phát sinh**; đó không phải cùng một yêu cầu.
+If a method has an internal `try/catch`, it can throw an error and then **catch it itself** and return a fallback value. From outside the method execution boundary, the final outcome is still normal completion. Therefore, after-returning can run even though an internal exception occurred. Designers must decide whether they want to observe the **final outcome** or **every exception ever raised**; those are not the same requirement.
 
-## 3. Giá trị trả về: khai báo, runtime và binding
+## 3. Return values: declared type, runtime type, and binding
 
-### 3.1. Kiểu trả về khai báo khác đối tượng thực tế
+### 3.1. Declared return type differs from actual runtime object
 
-Phương thức `Object find()` có thể trả về một `String`, một đối tượng khác hoặc `null`. Chữ ký khai báo `Object`, còn loại đối tượng runtime phụ thuộc từng lần chạy. Nếu một pointcut chọn theo kiểu trả về khai báo, kết quả matching có thể khác với việc advice kiểm tra loại đối tượng trả về thực tế.
+A method `Object find()` can return a `String`, another object, or `null`. Its declared signature is `Object`, while the runtime object type depends on each invocation. If a pointcut selects based on the declared return type, matching results may differ from having the advice check the actual returned object's type.
 
-Ví dụ:
+Example:
 
 ~~~java
-Object result = target.find(); // khai báo Object
+Object result = target.find(); // declared Object
 if (result instanceof String s) {
-    System.out.println("Chuỗi có độ dài " + s.length());
+    System.out.println("String with length " + s.length());
 }
 ~~~
 
-Đây là đoạn **minh họa**, không phải một chương trình chạy riêng vì `target` chưa được định nghĩa. Thông điệp: trong advice, chỉ ép kiểu kết quả sau khi đã xác minh hợp đồng hoặc kiểu thực tế. Không giả định phương thức nào có tên `find` cũng trả `String`.
+This is an **illustrative** snippet, not a standalone runnable program since `target` is not defined. Message: inside advice, only cast the result after verifying the contract or actual runtime type. Do not assume every method named `find` returns a `String`.
 
-### 3.2. Giá trị `null` vẫn có thể là normal return
+### 3.2. A `null` value can still be a normal return
 
-`String lookup("missing")` trả `null` không hề ném ngoại lệ nếu `null` nằm trong hợp đồng trả về. After-returning vẫn có thể chạy. Nếu code advice thực hiện `result.toString()` không có kiểm tra, **chính advice** có thể ném `NullPointerException` và làm caller thất bại dù target hoàn tất bình thường.
+`String lookup("missing")` returning `null` does not throw an exception if `null` is part of the return contract. After-returning can still run. If the advice code executes `result.toString()` without checking, **the advice itself** may throw a `NullPointerException` and cause the caller to fail even though the target completed normally.
 
-Nên dùng cách quan sát an toàn như `String.valueOf(result)` khi chỉ cần nhãn hiển thị, nhưng vẫn phải xem xét dữ liệu nhạy cảm và chi phí `toString()`. Một đối tượng có `toString()` phức tạp hoặc phát sinh lỗi không phù hợp để log tùy tiện.
+Use safe observation such as `String.valueOf(result)` when only a display label is needed, while still considering sensitive data and `toString()` cost. An object with a heavy or error-prone `toString()` is not suitable for indiscriminate logging.
 
-### 3.3. Phương thức `void` có hoàn tất bình thường hay không?
+### 3.3. Does a `void` method complete normally?
 
-Có. `void ping()` chạy đến cuối hoặc `return;` mà không ném lỗi là một **normal completion**. After-returning có thể được kích hoạt ở join point ấy nếu cơ chế AOP hỗ trợ loại join point/return type tương ứng. Nhưng **không có giá trị trả về nghiệp vụ** để binding như một đối tượng `String`.
+Yes. `void ping()` running to the end or executing `return;` without throwing an error is a **normal completion**. After-returning can be triggered at that join point if the AOP mechanism supports the corresponding join point/return type. However, there is **no business return value** to bind like a `String` object.
 
-Trong Java Reflection, `Method.invoke()` trả `null` khi target khai báo `void`. Vì vậy, `result == null` trong bộ bao reflection **không đủ** phân biệt giữa “trả tham chiếu `null`” và “target `void`”. Phải xem `method.getReturnType() == void.class` hoặc hợp đồng do AOP engine cung cấp.
+In Java Reflection, `Method.invoke()` returns `null` when the target is declared `void`. Thus, checking `result == null` in a reflection wrapper is **insufficient** to distinguish between "returned a `null` reference" and "a `void` target". You must inspect `method.getReturnType() == void.class` or the contract provided by the AOP engine.
 
-### 3.4. Primitive, boxing và generic
+### 3.4. Primitives, boxing, and generics
 
-Các phương thức trả `int`, `boolean` hoặc `long` cũng hoàn tất bình thường. Nếu một API advice cung cấp mọi kết quả thông qua kiểu `Object`, giá trị primitive có thể được **boxing** thành `Integer`, `Boolean` hoặc `Long`. Đây là chi tiết của adapter/engine, không có nghĩa chữ ký target đã đổi thành wrapper.
+Methods returning `int`, `boolean`, or `long` also complete normally. If an advice API provides all results via the `Object` type, primitive values may be **boxed** into `Integer`, `Boolean`, or `Long`. This is an adapter/engine detail and does not mean the target's signature changed to a wrapper type.
 
-Kiểu generic như `List<String>` có thể bị **type erasure** tại runtime. Không suy diễn rằng chỉ nhìn `Object result` đủ chứng minh mọi phần tử đều là `String`. Hãy kiểm tra cách công nghệ bind kết quả và cấu trúc dữ liệu thực tế.
+Generic types such as `List<String>` may undergo **type erasure** at runtime. Do not infer that merely inspecting `Object result` proves every element is a `String`. Check how the technology binds results and verifies actual data structures.
 
-## 4. Quan sát giá trị trả về hay thay thế giá trị trả về?
+## 4. Observing the return value vs. replacing the return value
 
-Đây là khác biệt quan trọng nhất của chủ đề.
+This is the most important distinction of the topic.
 
-**After-returning advice có mục tiêu điển hình là quan sát việc hoàn tất bình thường.** Nhiều mô hình AOP tách loại advice này khỏi quyền **thay thế giá trị trả về**: nó được gọi sau khi target đã tính kết quả, và không dùng giá trị `return` của chính phương thức advice như giá trị mới cho caller. Tuy nhiên, API của từng engine có thể có các khả năng đặc biệt; cần đọc hợp đồng cụ thể thay vì khẳng định một giới hạn cú pháp cho mọi công cụ.
+**After-returning advice typically aims to observe normal completion.** Many AOP models separate this advice type from the authority to **replace the return value**: it is called after the target has computed the result, and does not use the `return` value of the advice function itself as the new value for the caller. However, each engine's API may offer special capabilities; read the specific contract rather than asserting a single syntactic limitation across all tools.
 
-Cần tách ba trường hợp:
+Separate three cases:
 
-1. **Quan sát không can thiệp:** advice đọc giá trị để tính metrics, kiểm tra loại dữ liệu hoặc ghi audit, rồi caller vẫn nhận kết quả gốc.
-2. **Sửa đối tượng mutable được chia sẻ:** nếu advice lấy được tham chiếu tới `List`, `Map` hoặc DTO mutable và thay đổi bên trong nó, caller có thể nhìn thấy thay đổi **ngay cả khi advice không thay thế tham chiếu trả về**. Đây là một tác dụng phụ có thể phá hợp đồng và gây race condition; không nên làm nếu chính sách chỉ là logging.
-3. **Thay kết quả thật sự:** đổi `null` thành object mặc định, cache result, làm giàu dữ liệu trước khi caller nhận, hoặc áp dụng fallback là **thay đổi ngữ nghĩa**. Tình huống này thường cần `around` advice hoặc một cơ chế transformation được engine hỗ trợ, với kiểm thử chính xác kiểu, ngoại lệ và số lần target chạy.
+1. **Non-intrusive observation:** the advice reads the value to compute metrics, check data types, or write an audit log, and the caller still receives the original result.
+2. **Mutating a shared mutable object:** if the advice obtains a reference to a mutable `List`, `Map`, or DTO and modifies its internals, the caller can observe the change **even if the advice did not replace the returned reference**. This is a side effect that can break contracts and cause race conditions; avoid doing this if the policy is strictly logging.
+3. **Truly replacing the result:** turning `null` into a default object, caching results, enriching data before the caller receives it, or applying a fallback is **changing semantics**. This situation typically requires an `around` advice or an engine-supported transformation mechanism, with thorough testing for types, exceptions, and how many times the target executes.
 
-Pseudocode minh họa (không phải API chạy độc lập):
+Illustrative pseudocode (not a standalone runnable API):
 
 ~~~text
 afterReturning(joinPoint, returnedValue):
-    metrics.observe(returnedValue)   # chỉ quan sát
+    metrics.observe(returnedValue)   # observe only
 
 around(joinPoint, proceed):
     original = proceed()
-    return transform(original)       # có thể thay kết quả cho caller
+    return transform(original)       # can replace result for caller
 ~~~
 
-Không nên chọn `around` chỉ vì muốn in giá trị trả về. Quyền kiểm soát `proceed` mang thêm khả năng gọi target **0, 1 hoặc nhiều lần** và dễ phát sinh lỗi khi quên chuyển tiếp, nhân đôi tác dụng phụ hoặc nuốt ngoại lệ.
+Do not choose `around` merely to print a return value. Authority over `proceed` brings the ability to call the target **0, 1, or multiple times** and easily introduces bugs if forwarding is forgotten, side effects are duplicated, or exceptions are swallowed.
 
-### 4.1. Return value của advice khác return value của target
+### 4.1. Advice return value vs. target return value
 
-Nếu một engine yêu cầu hàm advice có kiểu `void`, `Object` hoặc một kiểu khác, kiểu trả về của **hàm advice** không nên bị nhầm với kiểu trả về của **join point target**. Chức năng của after-returning được xác định bằng hợp đồng áp dụng advice; tự viết `return newValue;` trong hàm advice không bảo đảm caller nhận `newValue`.
+If an engine requires the advice function to have a return type of `void`, `Object`, or another type, the return type of the **advice function** should not be confused with the return type of the **target join point**. What after-returning does is determined by the advice application contract; simply writing `return newValue;` inside the advice function does not guarantee the caller receives `newValue`.
 
-### 4.2. Một kết quả “lỗi” vẫn có thể là normal return
+### 4.2. An "error" result can still be a normal return
 
-Ví dụ:
+Example:
 
 ~~~java
 record SaveResult(boolean success, String message) {}
@@ -128,19 +128,19 @@ SaveResult save(boolean accepted) {
 }
 ~~~
 
-Đây là ví dụ chỉ về ý nghĩa kết quả, không phải một chương trình độc lập có `main`. Cả hai nhánh **đều là normal return**. After-returning chạy ở cả hai nếu pointcut khớp; không thể đếm mọi lần advice chạy như “số giao dịch thành công”. Muốn thống kê nghiệp vụ phải đọc `success()` hoặc dùng sự kiện miền thích hợp.
+This example only illustrates result semantics, not a standalone program with `main`. Both branches **are normal returns**. After-returning runs on both if the pointcut matches; you cannot count every advice execution as "number of successful transactions." Business statistics must inspect `success()` or use an appropriate domain event.
 
-## 5. Ví dụ Java 17+ chạy được: after-returning trên nhiều loại kết quả
+## 5. Runnable Java 17+ example: after-returning across result types
 
-Để minh họa mà không cần một engine AOP chuyên biệt, ta xây dựng **JDK dynamic proxy** đóng vai trò adapter ở ranh giới lời gọi. Chương trình có phương thức trả `String`, trả `null`, trả `int`, `void`, trả `CompletableFuture` và ném ngoại lệ.
+To illustrate without requiring a dedicated AOP engine, we build a **JDK dynamic proxy** acting as an adapter at the call boundary. The program includes methods returning `String`, `null`, `int`, `void`, `CompletableFuture`, and throwing an exception.
 
-- `ResultObserver.afterReturning(...)` đại diện cho **hành vi sau normal completion**.
-- Trong `observe()`, chỉ khi `method.invoke()` **trả bình thường**, observer mới được gọi.
-- Nếu target ném ngoại lệ, `InvocationTargetException` của reflection được bóc để giữ nguyên nguyên nhân gốc; không chạy `afterReturning` cho lần gọi đó.
-- Bộ hiển thị kiểm tra `void`, `null` và `Future` để tạo stdout ổn định, không lệ thuộc định danh/hash của object.
-- Ví dụ **không phải AOP engine đầy đủ**: nó chỉ chặn lời gọi qua interface proxy, không tự thêm join point trong thân target.
+- `ResultObserver.afterReturning(...)` represents **behavior after normal completion**.
+- In `observe()`, only when `method.invoke()` **returns normally** is the observer invoked.
+- If the target throws an exception, reflection's `InvocationTargetException` is unwrapped to preserve the original cause; `afterReturning` does not run for that invocation.
+- The display helper checks `void`, `null`, and `Future` to produce deterministic stdout independent of object identity/hash codes.
+- The example is **not a full AOP engine**: it only intercepts calls through the interface proxy and does not automatically add join points inside the target body.
 
-Tạo file `AfterReturningDemo.java`:
+Create file `AfterReturningDemo.java`:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -244,14 +244,14 @@ public final class AfterReturningDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17 trở lên:
+Compile and run on JDK 17 or higher:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 AfterReturningDemo.java
 java AfterReturningDemo
 ~~~
 
-Đầu ra chính xác (đã kiểm chứng bằng trình biên dịch Java với `--release 17`):
+Exact output (verified using the Java compiler with `--release 17`):
 
 ~~~text
 BUSINESS lookup A7
@@ -274,29 +274,29 @@ EXCEPTION fail -> IllegalStateException
 CALLER caught storage unavailable
 ~~~
 
-### 5.1. Phân tích từng nhánh
+### 5.1. Branch-by-branch analysis
 
-**`lookup("A7")`:** target tính `"item:A7"` rồi trả bình thường. Observer nhận và in chính giá trị đó, sau đó caller cũng nhận `"item:A7"`. Điều này thể hiện mô hình advice **quan sát mà không thay thế** kết quả.
+**`lookup("A7")`:** the target computes `"item:A7"` and returns normally. The observer receives and prints that exact value, and the caller also receives `"item:A7"`. This demonstrates an advice model that **observes without replacing** the result.
 
-**`lookup("none")`:** target trả `null` bình thường. Observer in `null` và caller vẫn nhận `null`. Không có lỗi chỉ vì kết quả là `null`.
+**`lookup("none")`:** the target returns `null` normally. The observer prints `null` and the caller still receives `null`. No error occurs merely because the result is `null`.
 
-**`twice(3)`:** target trả `int 6`; reflection biểu diễn qua `Object` với boxing. Observer in `6`, nhưng chữ ký interface vẫn là `int twice(int)`, không bị thay đổi.
+**`twice(3)`:** the target returns `int 6`; reflection represents it as an `Object` via boxing. The observer prints `6`, yet the interface signature remains `int twice(int)`, unchanged.
 
-**`ping()`:** target có return type `void`. `Method.invoke()` cung cấp `null` cho adapter, nhưng observer kiểm tra `void.class` nên in `<void>` thay vì nhầm với một kết quả tham chiếu `null`.
+**`ping()`:** the target has return type `void`. `Method.invoke()` supplies `null` to the adapter, but the observer checks `void.class` and prints `<void>` instead of mistaking it for a `null` reference return.
 
-**`async("A7")`:** target tạo và trả ngay một `CompletableFuture` **chưa hoàn tất**. Vì phương thức đã return bình thường, after-returning chạy và quan sát `Future(done=false)`; mã caller mới hoàn tất Future sau đó. Đây là bằng chứng rằng **method return** khác **asynchronous completion**.
+**`async("A7")`:** the target creates and immediately returns an **incomplete** `CompletableFuture`. Because the method returned normally, after-returning runs and observes `Future(done=false)`; the caller completes the Future afterward. This is proof that **method return** differs from **asynchronous completion**.
 
-**`fail()`:** target ném `IllegalStateException`. Adapter in một sự kiện `EXCEPTION` riêng (chỉ để minh họa đường lỗi), rồi caller bắt nguyên nhân gốc; **không có dòng `AFTER_RETURNING fail`**. Đường `EXCEPTION` của adapter không phải một instance của after-returning advice.
+**`fail()`:** the target throws `IllegalStateException`. The adapter prints a separate `EXCEPTION` event (purely to illustrate the error path), and the caller catches the original cause; **there is no `AFTER_RETURNING fail` line**. The adapter's `EXCEPTION` branch is not an instance of after-returning advice.
 
-### 5.2. Phạm vi chính xác của ví dụ
+### 5.2. Exact scope of the example
 
-Proxy chỉ quan sát lời gọi **đi qua đối tượng `catalog`** theo interface `Catalog`. Nếu gọi `new CatalogCore().lookup("A7")` trực tiếp, `ResultObserver` không được gọi. Không suy diễn từ ví dụ rằng mọi private method, constructor, field access, self-invocation hay lời gọi trực tiếp đều tạo được join point. Một cơ chế weaving khác có thể có độ phủ khác, nhưng cần xác minh tài liệu và kiểm thử thực tế.
+The proxy only observes calls **going through the `catalog` object** via the `Catalog` interface. Calling `new CatalogCore().lookup("A7")` directly will not invoke `ResultObserver`. Do not infer from this example that private methods, constructors, field access, self-invocation, or direct calls create join points. Another weaving mechanism may offer different coverage, which should be verified against documentation and actual tests.
 
-Ở ví dụ, mọi phương thức khai báo trong `Catalog` đều đi qua observer nếu trả bình thường; ta chưa đặt điều kiện pointcut lọc phương thức cụ thể. Trong ứng dụng, có thể ghép bộ chọn chữ ký hoặc annotation để giảm phạm vi, tránh log thông tin không cần thiết.
+In the example, every method declared on `Catalog` passes through the observer if it returns normally; we have not added a pointcut condition to filter specific methods. In an application, you can combine signature or annotation selectors to narrow the scope and avoid logging unnecessary details.
 
-## 6. Khi nào kết quả được coi là hoàn tất?
+## 6. When is a result considered complete?
 
-### 6.1. Phương thức trả về bình thường từ `try/catch`
+### 6.1. A method returning normally from `try/catch`
 
 ~~~java
 String load() {
@@ -308,51 +308,51 @@ String load() {
 }
 ~~~
 
-Đây là **pseudocode Java minh họa**, chưa độc lập vì `readPrimary()` chưa định nghĩa. Nếu lỗi được handler bắt và `load()` trả `"fallback"`, after-returning ở ranh giới `load()` có thể chạy và thấy `"fallback"`. Dù hệ thống đã có một lỗi nội bộ, lần thực thi `load()` cuối cùng **không ném ngoại lệ ra ngoài**.
+This is **illustrative Java pseudocode**, not standalone because `readPrimary()` is undefined. If the error is caught by the handler and `load()` returns `"fallback"`, after-returning at the `load()` boundary can run and see `"fallback"`. Even though an internal error occurred, the execution of `load()` ultimately **did not throw an exception outward**.
 
-Nếu handler cũng ném lỗi, hoặc một `finally` phía sau ném lỗi, thì kết quả cuối có thể là exceptional completion và after-returning sẽ không chạy ở ranh giới được xét.
+If the handler also throws, or a subsequent `finally` throws, the final outcome can be exceptional completion and after-returning will not run at that boundary.
 
-### 6.2. Return sớm
+### 6.2. Early returns
 
-Một phương thức có nhiều nhánh `return` đều là kết thúc bình thường khi không ném lỗi. After-returning hoạt động theo **sự kiện kết thúc của join point**, không phụ thuộc target đã đi qua một hay nhiều lệnh `return` trong source. Nếu advice cần biết nhánh logic nào đã được đi qua, chỉ nhìn giá trị trả về có thể không đủ; cần tín hiệu nghiệp vụ rõ hơn.
+A method with multiple `return` branches still ends normally whenever it does not throw. After-returning operates on the **join point completion event**, regardless of whether the target passed through one or many `return` statements in source code. If the advice needs to know which logic branch was taken, inspecting only the return value may not suffice; a clearer business signal is needed.
 
-### 6.3. `void` và constructor
+### 6.3. `void` and constructors
 
-Phương thức `void` có thể hoàn tất bình thường, nhưng **constructor** là một loại join point khác trong những mô hình hỗ trợ nó. Không tự áp dụng quy tắc “method after returning” lên constructor, field access hoặc exception handler nếu công cụ không định nghĩa cách áp dụng. Việc một constructor hoàn tất bình thường không có nghĩa một pointcut chọn method execution tự động chọn được constructor.
+A `void` method can complete normally, whereas a **constructor** is a different join point kind in models that support it. Do not automatically apply "method after returning" rules to constructors, field access, or exception handlers if the tool does not define how they apply. The fact that a constructor completes normally does not mean a pointcut selecting method execution automatically selects the constructor.
 
-## 7. Lỗi phát sinh trong chính after-returning advice
+## 7. Errors originating in after-returning advice itself
 
-Một trong những nguy cơ lớn là: **target đã thành công, nhưng after-returning advice tự gây ngoại lệ**.
+One major risk is: **the target succeeded, yet the after-returning advice itself throws an exception**.
 
-Ví dụ advisor ghi `result.toString()` khi `result == null`, hoặc gọi dịch vụ audit đang mất kết nối. Target đã hoàn tất bình thường nhưng nếu lỗi từ advice được truyền tới caller, caller có thể thấy **toàn bộ lời gọi thất bại**. Trong trường hợp này:
+For example, the advisor executes `result.toString()` when `result == null`, or calls an audit service that is disconnected. The target completed normally, yet if the error from the advice propagates to the caller, the caller may see **the entire call fail**. In this case:
 
-- “Target thành công” và “caller nhận kết quả thành công” là hai phát biểu khác nhau.
-- Chính sách error-handling của advice phải được mô tả, không tự ý nuốt mọi lỗi hoặc để lỗi thứ cấp thay thế lỗi quan trọng.
-- Lỗi quan sát (metrics, logging) có thể được báo qua một kênh riêng nếu yêu cầu cho phép, nhưng cách xử lý cần nhất quán và an toàn.
-- Nếu advice cố tình kiểm tra và từ chối kết quả, đó đã là hành vi có tác động lên hợp đồng caller; cần coi là quyết định thiết kế, không chỉ là một log statement.
+- "Target succeeded" and "caller received a successful result" are two different statements.
+- The advice's error-handling policy must be specified, rather than arbitrarily swallowing all errors or letting secondary errors override important ones.
+- Observation failures (metrics, logging) may be reported through a separate channel if requirements allow, but handling must be consistent and safe.
+- If the advice intentionally validates and rejects a result, that is behavior affecting the caller contract; treat it as a design decision, not just a log statement.
 
-Trong ví dụ Java, `observer.afterReturning(...)` nằm **sau** khối `try/catch` dành riêng cho `method.invoke(...)`. Nhờ đó, lỗi do observer ném không bị gắn nhầm nhãn là `EXCEPTION` của target. Việc phân biệt nguồn lỗi rất quan trọng khi thiết kế advice có độ tin cậy cao.
+In the Java example, `observer.afterReturning(...)` is placed **after** the `try/catch` dedicated to `method.invoke(...)`. Consequently, an error thrown by the observer is not mislabeled as an `EXCEPTION` of the target. Separating error sources is essential when designing reliable advice.
 
-### 7.1. Tránh ghi dữ liệu nhạy cảm
+### 7.1. Avoid logging sensitive data
 
-Kết quả trả về có thể chứa mã truy cập, mật khẩu đã băm, định danh người dùng, thông tin thanh toán hoặc payload cá nhân. Advice không nên serialize toàn bộ object graph và đẩy vào log chỉ vì đó là giá trị dễ lấy từ join point. Hãy chọn trường cần thiết, masking dữ liệu, giới hạn độ dài, sampling và chính sách retention phù hợp.
+Return values may contain access tokens, hashed passwords, user identifiers, payment details, or personal payloads. Advice should not serialize the entire object graph into logs merely because it is readily available from the join point. Choose necessary fields, mask data, enforce length limits, and use appropriate sampling and retention policies.
 
-### 7.2. Không tạo vòng gọi ngoài ý muốn
+### 7.2. Avoid unintended call loops
 
-Nếu advice ghi log bằng một API cũng bị chính pointcut audit lựa chọn, việc ghi log có thể kích hoạt advice lần nữa và dẫn tới **đệ quy không kiểm soát**. Pointcut nên loại trừ cơ chế logging/metrics nội bộ hoặc sử dụng cách ngăn reentrancy có hợp đồng rõ ràng.
+If the advice logs via an API that is itself selected by the same audit pointcut, logging can trigger the advice again and lead to **uncontrolled recursion**. Pointcuts should exclude internal logging/metrics mechanisms or use a reentrancy guard with a clear contract.
 
-## 8. Bất đồng bộ: after returning khác after completion
+## 8. Asynchrony: after-returning vs. after-completion
 
-Trong hệ thống bất đồng bộ, một phương thức có thể trả về một `CompletableFuture<T>`, promise, stream hoặc handle tới công việc sẽ diễn ra sau. Có ít nhất hai thời điểm tách biệt:
+In asynchronous systems, a method can return a `CompletableFuture<T>`, promise, stream, or handle to work that will occur later. There are at least two distinct points in time:
 
-1. **Method return:** phương thức trả về đối tượng handle bình thường. After-returning của method execution/call có thể chạy ngay.
-2. **Task completion:** nội dung bất đồng bộ hoàn tất thành công hoặc thất bại. Điều này có thể xảy ra sau đó, ở thread khác, hoặc không bao giờ xảy ra nếu tác vụ bị treo.
+1. **Method return:** the method returns the handle object normally. After-returning for the method execution/call can run immediately.
+2. **Task completion:** the asynchronous work completes with success or failure. This can happen later, on another thread, or never if the task hangs.
 
-Ví dụ `async()` vừa trả một `CompletableFuture` pending: after-returning thấy *handle* đó, không có sẵn `T` bên trong. Nếu Future hoàn tất bằng ngoại lệ sau đó, phương thức tạo Future vẫn có thể đã **normal return**. Không dùng duy nhất số lần after-returning trên phương thức trả Future làm thống kê số tác vụ thành công.
+The `async()` example above returned a pending `CompletableFuture`: after-returning saw that *handle*, without having `T` available inside. If the Future completes with an exception later, the method that created the Future still had a **normal return**. Do not rely solely on the after-returning count of a Future-returning method as the count of successful tasks.
 
-Nếu muốn quan sát kết quả cuối, có thể gắn một callback completion vào handle, với chính sách rõ về completion bình thường, completion ngoại lệ và cancellation. Đây là **quan sát bất đồng bộ thêm**, không đồng nghĩa với advice `after returning` trên method ban đầu. Nếu callback làm biến đổi Future được trả, nó có thể thay đổi semantics và cần kiểm thử.
+If you want to observe the final outcome, attach a completion callback to the handle with clear policies for normal completion, exceptional completion, and cancellation. This is **additional asynchronous observation**, not synonymous with `after returning` advice on the original method. If the callback transforms the returned Future, it may alter semantics and requires testing.
 
-Ví dụ minh họa callback (chưa độc lập):
+Illustrative callback example (not standalone):
 
 ~~~java
 CompletableFuture<String> future = startAsyncJob();
@@ -365,11 +365,11 @@ future.whenComplete((value, error) -> {
 });
 ~~~
 
-`startAsyncJob`, `recordTaskSuccess` và `recordTaskFailure` là các thành phần giả định. `whenComplete` đăng ký hành vi quan sát kết quả cuối; exception do callback sinh ra có quy tắc ảnh hưởng tới stage trả về tùy API và cần xem xét. Không tự giả định `whenComplete` chạy trên thread hay ngữ cảnh giống caller ban đầu.
+`startAsyncJob`, `recordTaskSuccess`, and `recordTaskFailure` are hypothetical components. `whenComplete` registers behavior observing the final outcome; exceptions produced by the callback follow API-specific rules affecting the returned stage and must be reviewed. Do not assume `whenComplete` runs on the same thread or context as the original caller.
 
-## 9. Thứ tự nhiều advice ảnh hưởng kết quả quan sát
+## 9. Multiple advice ordering affects the observed result
 
-Giả sử `A` và `B` cùng quan sát việc trả về của một phương thức, nhưng `B` nằm trong một `around` của `A`. Trình tự thực tế tùy cơ chế kết hợp, chẳng hạn:
+Suppose `A` and `B` both observe the return of a method, with `B` inside an `around` of `A`. The actual sequence depends on the composition mechanism—for example:
 
 ~~~text
 Around A enter
@@ -380,101 +380,101 @@ Around A exit
 Caller receives final result
 ~~~
 
-Nếu tầng B là một **transformer around** làm `original` thành `modified` trước khi trả cho A, thì một after-returning observer ở **trong** B có thể thấy `original`, còn observer nằm **ngoài** B có thể thấy `modified`. Đây là lý do “giá trị trả về được advice nhìn thấy” luôn gắn với **join point và tầng wrapper cụ thể**, không phải lúc nào cũng là kết quả cuối cùng caller nhận.
+If layer B is a **transformer around** turning `original` into `modified` before returning to A, then an after-returning observer **inside** B may see `original`, whereas an observer **outside** B may see `modified`. This is why "the return value seen by advice" is always tied to a **specific join point and wrapper layer**, not always the final result the caller receives.
 
-Cần làm rõ các vấn đề sau trước khi kết hợp:
+Clarify the following before combining:
 
-- Advice nào chạy trước/sau; thứ tự do precedence, cấu hình hoặc weaving quy định, **không mặc định dựa trên thứ tự source file**.
-- After-returning của một tầng có quan sát kết quả trước hay sau các phép biến đổi ở tầng khác?
-- Một tầng `around` có thể bỏ gọi `proceed` không? Nếu nó trả kết quả cache bình thường, advice nằm phía ngoài có thể quan sát normal return dù target không chạy.
-- Nếu một tầng ném ngoại lệ sau khi target return, các advice bao ngoài có thể thấy **exceptional completion**, trong khi observer bên trong đã thấy normal completion.
+- Which advice runs before/after; ordering is governed by precedence, configuration, or weaving, **never assumed from source file order**.
+- Does one layer's after-returning observe the result before or after transformations in another layer?
+- Can an `around` layer skip calling `proceed`? If it returns a cached result normally, outer advice may observe a normal return even though the target did not run.
+- If a layer throws an exception after the target returns, outer advice may observe **exceptional completion**, while inner observers already saw normal completion.
 
-Đối với hệ thống đòi hỏi audit chính xác, nên quy định **“kết quả sau tầng nào”** được đo và kiểm thử nhiều advice cùng khớp.
+For systems requiring accurate auditing, define **"the result after which layer"** is being measured and test multiple matching advices together.
 
-## 10. Thiết kế hợp đồng quan sát giá trị trả về
+## 10. Designing a contract for observing return values
 
-Một after-returning advice tốt nên mô tả cụ thể:
+A well-designed after-returning advice should explicitly specify:
 
-| Quyết định | Câu hỏi cần trả lời |
+| Decision | Question to answer |
 | --- | --- |
-| Phạm vi pointcut | Phương thức nào được chọn? Có loại trừ logging/metrics nội bộ không? |
-| Loại kết quả | Nhìn kiểu khai báo, kiểu runtime hay cả hai? Có `void`, `null`, primitive, generic? |
-| Ngữ nghĩa thành công | Đếm normal return hay thành công nghiệp vụ trong `Result`? |
-| Dữ liệu quan sát | Chỉ đếm, ghi mã trạng thái, kích thước hoặc hash an toàn? |
-| Lỗi advice | Logging/metrics thất bại được báo riêng hay làm thất bại lời gọi? |
-| Tác động mutable | Có vô tình thay đổi object graph được caller dùng không? |
-| Thứ tự | Advice chạy trước/sau transformer nào? |
-| Async | Kết quả đo tại method return hay task completion cuối? |
-| Khả năng can thiệp | Call/execution join point, proxy, weaving và self-invocation được hỗ trợ ra sao? |
-| Tài nguyên | Có sampling, giới hạn chi phí và bộ đếm an toàn đồng thời không? |
+| Pointcut scope | Which methods are selected? Are internal logging/metrics excluded? |
+| Result types | Inspect declared type, runtime type, or both? Are `void`, `null`, primitives, generics handled? |
+| Success semantics | Count normal returns or business success inside `Result`? |
+| Observed data | Count only, log status codes, sizes, or safe hashes? |
+| Advice errors | Are logging/metrics failures reported separately or do they fail the call? |
+| Mutable impact | Could it accidentally mutate the object graph used by the caller? |
+| Ordering | Before/after which transformers does the advice run? |
+| Async | Is the outcome measured at method return or final task completion? |
+| Interception capability | How are call/execution join points, proxies, weaving, and self-invocation supported? |
+| Resources | Are sampling, cost limits, and thread-safe counters in place? |
 
-Một ví dụ về đo lường đúng ngữ nghĩa: thay vì ghi `businessSuccess++` ở mọi after-returning của `save()`, có thể ghi `normalReturns++` trước; nếu `save()` trả `SaveResult` có flag `success`, một phép đo riêng mới dựa vào flag đó để thống kê miền. Hai metric sẽ khác nhau khi nghiệp vụ từ chối một yêu cầu mà không ném lỗi.
+An example of semantically accurate measurement: instead of incrementing `businessSuccess++` in every after-returning of `save()`, record `normalReturns++` first; if `save()` returns a `SaveResult` with a `success` flag, a separate measurement reads that flag for domain statistics. The two metrics will differ when business logic rejects a request without throwing an error.
 
-## 11. Kiểm thử after-returning
+## 11. Testing after-returning
 
-Có thể dùng bảng sau làm contract test:
+Use the following table as a contract test checklist:
 
-| Trường hợp | Kết thúc target | Có after-returning tại ranh giới ấy? | Kiểm tra bổ sung |
+| Case | Target outcome | After-returning at that boundary? | Additional verification |
 | --- | --- | --- | --- |
-| Trả `"item:A7"` | Bình thường | Có nếu pointcut khớp | Advice/caller thấy đúng giá trị |
-| Trả `null` | Bình thường | Có | Không `NullPointerException` do observer |
-| Trả `int 6` | Bình thường | Có | Boxing trong adapter không đổi chữ ký API |
-| Method `void` | Bình thường | Có nếu join point/engine hỗ trợ | Phân biệt `void` với trả tham chiếu `null` |
-| Target ném `IllegalStateException` | Ngoại lệ | Không | Caller nhận đúng ngoại lệ gốc |
-| Target ném lỗi rồi tự bắt, trả fallback | Bình thường ở ranh giới ngoài | Có | Phân biệt normal return với nghiệp vụ đã phục hồi |
-| Trả `Result.failure(...)` | Bình thường | Có | Không tự cộng vào business success |
-| Trả Future còn pending | Bình thường tại method | Có | Không coi Future pending là tác vụ thành công |
-| Future thất bại sau khi method đã return | Bình thường tại method; thất bại trong task | Có tại method; event task tùy cơ chế riêng | Quan sát completion đúng |
-| Advice tự ném lỗi | Target có thể thành công | Target normal completion đã xảy ra | Chính sách lỗi và caller contract rõ |
-| Gọi target trực tiếp bỏ qua proxy | Theo target | Advice proxy không chạy | Phân biệt matching và interception |
-| Hai advice khác thứ tự | Tùy tầng | Theo từng điểm/tầng | Kiểm tra giá trị mỗi tầng và caller |
+| Returns `"item:A7"` | Normal | Yes if pointcut matches | Advice and caller see exact value |
+| Returns `null` | Normal | Yes | No `NullPointerException` from observer |
+| Returns `int 6` | Normal | Yes | Boxing in adapter does not alter API signature |
+| `void` method | Normal | Yes if join point/engine supports it | Distinguish `void` from returning a `null` reference |
+| Target throws `IllegalStateException` | Exception | No | Caller receives exact original exception |
+| Target catches error internally, returns fallback | Normal at outer boundary | Yes | Distinguish normal return from recovered business error |
+| Returns `Result.failure(...)` | Normal | Yes | Do not add to business success automatically |
+| Returns pending Future | Normal at method | Yes | Do not treat pending Future as completed task |
+| Future fails after method returns | Normal at method; failed in task | Yes at method; task event via separate mechanism | Observe completion properly |
+| Advice itself throws | Target may have succeeded | Target normal completion already occurred | Clear error policy and caller contract |
+| Direct call bypassing proxy | Per target | Proxy advice does not run | Distinguish matching from interception |
+| Two advices in different order | Per layer | Per point/layer | Check values at each layer and caller |
 
-Đừng chỉ unit test một method `afterReturning(...)` bằng mock result. Nó kiểm tra phần logic observer nhưng **không chứng minh** engine đã chọn đúng pointcut, chạy đúng loại advice và giữ nguyên kết quả trả cho caller. Phải có integration test đi qua ranh giới thực được instrument.
+Do not only unit test an `afterReturning(...)` method with mocked results. That tests observer logic but **does not prove** the engine selected the right pointcut, ran the right advice type, and preserved the return value for the caller. Integration tests crossing the real instrumented boundary are essential.
 
-### Những assertion hữu ích
+### Useful assertions
 
-- Gọi `lookup("A7")` qua proxy: observer chạy **một lần**, nhận `"item:A7"` và caller vẫn nhận `"item:A7"`.
-- Gọi `lookup("none")`: observer vẫn chạy, xử lý `null` an toàn.
-- Gọi `fail()`: observer **không** chạy; caller nhận `IllegalStateException` gốc.
-- Gọi `async("A7")`: observer thấy Future lúc return; hoàn tất Future không tự kích hoạt **thêm lần after-returning của cùng method**.
-- Gọi trực tiếp `CatalogCore`: không có sự kiện từ observer của proxy.
-- Thay thứ tự các wrapper/transformer: ghi lại kết quả observer thấy ở từng tầng, so sánh với kết quả cuối caller.
+- Call `lookup("A7")` via proxy: observer runs **once**, receives `"item:A7"`, and caller still receives `"item:A7"`.
+- Call `lookup("none")`: observer still runs and handles `null` safely.
+- Call `fail()`: observer does **not** run; caller receives the original `IllegalStateException`.
+- Call `async("A7")`: observer sees the Future on return; completing the Future does not automatically trigger **another after-returning of the same method**.
+- Call `CatalogCore` directly: no events from the proxy's observer.
+- Reorder wrappers/transformers: record what the observer sees at each layer and compare against the caller's final result.
 
-## 12. Lỗi hiểu sai phổ biến
+## 12. Common misconceptions
 
-1. **“After returning luôn là nghiệp vụ thành công.”** Sai: trả `false`, `null` hoặc `Result.failure` vẫn là normal completion.
-2. **“After returning chạy cả khi ném ngoại lệ.”** Sai tại ranh giới đã chọn; đó là nhánh exceptional completion.
-3. **“Trả `null` nghĩa là không có return.”** Sai; `null` là giá trị của kiểu tham chiếu và khác `void`.
-4. **“Phương thức `void` không thể hoàn tất bình thường.”** Sai; nó có normal completion dù không có result object.
-5. **“Advice có thể `return` gì thì caller nhận nấy.”** Không có quy tắc chung như vậy; phải xét hợp đồng after-returning của engine. Biến đổi kết quả thường là trách nhiệm của `around` hoặc API chuyên dụng.
-6. **“Sửa một DTO mutable trong advice không ảnh hưởng caller.”** Sai; cùng tham chiếu có thể được sử dụng tiếp.
-7. **“Future đã được trả tức tác vụ đã xong.”** Sai; hãy phân biệt return handle và completion.
-8. **“Target thành công thì caller chắc chắn thành công.”** Advice phía sau có thể tự gây lỗi hoặc biến đổi kết quả.
-9. **“Hai advice sẽ luôn quan sát một giá trị giống nhau.”** Thứ tự wrapper/transformer có thể khiến các tầng thấy các kết quả khác nhau.
-10. **“Đặt after-returning là chặn được mọi phương thức.”** Khả năng intercept phụ thuộc pointcut, call/execution, proxy/weaving và đường gọi thực tế.
-11. **“Log toàn bộ giá trị trả về là an toàn và rẻ.”** Dữ liệu có thể nhạy cảm, object lớn, `toString()` tốn chi phí hoặc có side effect.
-12. **“Sau khi target trả bình thường, advice không thể ném lỗi.”** Sai; lỗi do chính advice vẫn có thể ảnh hưởng caller.
+1. **"After returning always means business success."** False: returning `false`, `null`, or `Result.failure` is still normal completion.
+2. **"After returning also runs when an exception is thrown."** False at the selected boundary; that is the exceptional completion branch.
+3. **"Returning `null` means there is no return."** False; `null` is a reference-type value and differs from `void`.
+4. **"A `void` method cannot complete normally."** False; it has normal completion even without a result object.
+5. **"Whatever the advice `return`s is what the caller receives."** There is no general rule like that; consult the engine's after-returning contract. Transforming results is typically the job of `around` or a dedicated API.
+6. **"Mutating a mutable DTO in advice does not affect the caller."** False; the same reference may continue to be used.
+7. **"A returned Future means the task is done."** False; distinguish returning a handle from completion.
+8. **"If the target succeeds, the caller definitely succeeds."** Subsequent advice can still fail or transform the result.
+9. **"Two advices will always observe the same value."** Wrapper/transformer ordering can cause different layers to see different results.
+10. **"Adding after-returning intercepts every method."** Interception depends on pointcuts, call/execution, proxies/weaving, and actual call paths.
+11. **"Logging the entire return value is safe and cheap."** Data may be sensitive, objects may be large, and `toString()` may be expensive or have side effects.
+12. **"Once the target returns normally, advice cannot throw."** False; errors from the advice itself can still impact the caller.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-**Câu 1.** Phương thức trả `Result(success=false)` mà không ném exception. After-returning có chạy không?  
-**Đáp án:** Có thể chạy nếu pointcut khớp và engine hỗ trợ; đó là normal return dù nghiệp vụ báo thất bại.
+**Question 1.** A method returns `Result(success=false)` without throwing an exception. Does after-returning run?  
+**Answer:** It can run if the pointcut matches and the engine supports it; that is a normal return even though business logic reported failure.
 
-**Câu 2.** Sự khác nhau giữa `void` và kết quả `null` khi quan sát qua Java Reflection là gì?  
-**Đáp án:** Cả hai có thể cho `Method.invoke()` trả `null`, nhưng `void` không có giá trị trả về nghiệp vụ, còn `null` là giá trị của một phương thức có kiểu trả về tham chiếu; dùng return type để phân biệt.
+**Question 2.** What is the difference between `void` and a `null` result when observed via Java Reflection?  
+**Answer:** Both can cause `Method.invoke()` to return `null`, yet `void` has no business return value whereas `null` is the value of a method with a reference return type; inspect the return type to tell them apart.
 
-**Câu 3.** Muốn thay kết quả `"A"` thành `"B"` trước khi caller nhận, có nên mặc định dùng after-returning để làm không?  
-**Đáp án:** Không. Nhiều mô hình after-returning được thiết kế để quan sát; việc thay kết quả thường cần `around` hoặc cơ chế transformation được công cụ hỗ trợ và kiểm thử.
+**Question 3.** To change result `"A"` into `"B"` before the caller receives it, should you default to using after-returning?  
+**Answer:** No. Many after-returning models are designed for observation; replacing results usually requires `around` or a transformation mechanism supported and tested in the tool.
 
-**Câu 4.** Một phương thức trả `CompletableFuture` pending rồi tác vụ lỗi sau đó. Sau khi phương thức return có thể có after-returning không?  
-**Đáp án:** Có, vì bản thân method đã trả Future bình thường; muốn biết lỗi của tác vụ phải quan sát completion riêng.
+**Question 4.** A method returns a pending `CompletableFuture` and the task later fails. Can after-returning run after the method returns?  
+**Answer:** Yes, because the method itself returned the Future normally; knowing about the task failure requires observing completion separately.
 
-**Câu 5.** Nếu `lookup()` thành công nhưng advice ghi log ném exception, caller có chắc nhận kết quả của `lookup()` không?  
-**Đáp án:** Không. Điều đó phụ thuộc việc lỗi advice được xử lý hay lan ra; phải quy định và kiểm thử chính sách lỗi.
+**Question 5.** If `lookup()` succeeds but the logging advice throws an exception, is the caller guaranteed to receive `lookup()`'s result?  
+**Answer:** No. It depends on whether the advice's error is handled or propagated; error policies must be specified and tested.
 
-**Câu 6.** Vì sao không nên chỉ nhìn một biến `result` để quyết định tính số “nghiệp vụ thành công”?  
-**Đáp án:** Kết quả có thể là `null`, status thất bại trong một response object hoặc handle bất đồng bộ còn pending; định nghĩa thành công nghiệp vụ cần hợp đồng rõ hơn normal completion.
+**Question 6.** Why shouldn't you rely solely on a `result` variable to count "business successes"?  
+**Answer:** The result could be `null`, a failure status inside a response object, or a still-pending async handle; defining business success requires a clearer contract than normal completion.
 
-## 14. Tổng kết
+## 14. Summary
 
-**After-returning advice** kích hoạt sau khi join point được chọn **hoàn tất bình thường** và thường dùng để **quan sát giá trị trả về** mà không lẫn vào logic nghiệp vụ. Hiểu đúng loại advice này cần phân biệt **normal return với thành công nghiệp vụ**, **`void` với `null`**, **kiểu khai báo với giá trị runtime**, **quan sát với thay thế kết quả**, **method return với task completion bất đồng bộ**, và **lỗi target với lỗi của advice**. Khi nhiều aspect cùng tham gia, hãy xác định ranh giới và thứ tự để biết chính xác giá trị nào được quan sát. Kiểm thử kết quả caller, nhánh ngoại lệ và phạm vi weaving/proxy để bảo đảm chính sách cắt ngang đúng ý định.
+**After-returning advice** triggers after a selected join point **completes normally** and is typically used to **observe return values** without tangling with business logic. Using this advice properly requires distinguishing **normal return from business success**, **`void` from `null`**, **declared types from runtime values**, **observing from replacing results**, **method return from async task completion**, and **target errors from advice errors**. When multiple aspects participate, define boundaries and ordering so you know precisely which value is observed. Test caller outcomes, exception branches, and weaving/proxy scope to ensure the cross-cutting policy behaves as intended.

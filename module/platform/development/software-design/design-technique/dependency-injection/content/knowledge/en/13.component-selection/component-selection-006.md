@@ -1,14 +1,14 @@
-# Quy định thứ tự và hành vi khi thiếu hoặc trùng thành phần
+# Specifying Ordering and Behavior for Missing or Duplicate Components
 
-Khi một ứng dụng Java có nhiều thành phần cùng triển khai một interface, **Dependency Injection (DI)** giúp tách đối tượng sử dụng phụ thuộc khỏi nơi tạo và lắp ghép chúng. Nhưng DI không tự trả lời các câu hỏi: *Chọn triển khai nào? Nếu không có triển khai phù hợp thì sao? Nếu có hai triển khai phù hợp thì sao? Nếu cần thực thi nhiều thành phần, thứ tự nào được bảo đảm?*
+When a Java application has multiple components implementing the same interface, **Dependency Injection (DI)** separates the object using a dependency from the place that creates and wires it. Yet DI does not automatically answer: *Which implementation should be chosen? What if no matching implementation exists? What if two matching implementations exist? If multiple components must execute, what order is guaranteed?*
 
-Những câu hỏi đó phải được biến thành **chính sách lựa chọn thành phần**. Nếu để chúng phụ thuộc vào thứ tự quét classpath, thứ tự trả về của một tập hợp, tên class tình cờ được sắp trước hoặc một mặc định không được công bố, hành vi có thể thay đổi khi thêm module hoặc đổi cấu hình.
+Those questions must be turned into an explicit **component selection policy**. If they are left to classpath scanning order, collection iteration order, accidental class-name sorting, or an undocumented default, behavior can shift whenever a module is added or configuration changes.
 
-Bài này thuộc chương **Lựa chọn thành phần** của module **DEPENDENCY_INJECTION**. Ta thiết kế quy tắc lựa chọn rõ ràng bằng Java thuần, thực hành **constructor injection**, **composition root**, quản lý **scope và vòng đời**, rồi kiểm thử các trường hợp thiếu, trùng và thứ tự thực thi. Các nguyên tắc vẫn hữu ích khi chuyển sang một **DI container**, nhưng ví dụ chưa cần framework.
+This lesson belongs to the **Component Selection** chapter of the **DEPENDENCY_INJECTION** module. We design explicit selection rules in plain Java, practice **constructor injection**, **composition root**, and **scope and lifecycle** management, and then test missing, duplicate, and ordering cases. These principles remain valuable when moving to a **DI container**, though the examples need no framework.
 
-## 1. Trước tiên xác định cần *một* hay *nhiều* thành phần
+## 1. First decide whether you need *one* or *multiple* components
 
-Giả sử hệ thống có nhiều cách tính phí:
+Suppose a system has multiple ways to calculate fees:
 
 ```java
 interface FeePolicy {
@@ -16,101 +16,101 @@ interface FeePolicy {
 }
 ```
 
-Nếu `CheckoutService` cần **đúng một** `FeePolicy` cho một thị trường, ứng dụng phải chọn duy nhất một triển khai cho thị trường đó. Một danh sách gồm hai chính sách cùng hợp lệ là tình trạng **mơ hồ**, không phải mặc nhiên là yêu cầu chạy cả hai.
+If `CheckoutService` needs **exactly one** `FeePolicy` for a market, the application must pick a single implementation for that market. A list containing two valid policies represents **ambiguity**, not an implicit requirement to run both.
 
-Ngược lại, một hệ thống xử lý booking có thể cần **một chuỗi** các bước: xác thực đầu vào, lưu dữ liệu, ghi audit và gửi thông báo. Trong trường hợp này, có nhiều thành phần là điều bình thường; thách thức là chọn tập thành phần cần thiết và **quy định thứ tự**.
+Conversely, a booking system may need **a pipeline** of steps: validate input, save data, write an audit log, and send a notification. Here having multiple components is normal; the challenge is choosing the required set and **defining the execution order**.
 
-| Nhu cầu consumer | Chính sách lựa chọn | Nếu không tìm thấy | Nếu tìm thấy nhiều |
+| Consumer need | Selection policy | If none found | If multiple found |
 | --- | --- | --- | --- |
-| Cần đúng một adapter bắt buộc | **Exactly one** theo qualifier/key | Lỗi cấu hình, dừng khởi tạo | Lỗi mơ hồ nếu chưa có quy tắc phân giải |
-| Có một tính năng tùy chọn | **Zero or one** | Dùng `Optional.empty()` hoặc vô hiệu hóa tính năng rõ ràng | Vẫn báo lỗi trùng/không rõ |
-| Có nhiều bước trong pipeline | **Multi-binding** thành danh sách | Kiểm tra có thiếu bước bắt buộc không | Chấp nhận các ID khác nhau, kiểm tra thứ tự và ID trùng |
-| Chọn theo cấu hình môi trường | **Named/qualified selection** | Lỗi hoặc fallback **đã được định nghĩa** | Hai ứng viên cùng key thì lỗi hoặc theo quy tắc ưu tiên tường minh |
-| Muốn chạy tất cả plugin hợp lệ | **Select all + ordered execution** | Có thể dùng tập rỗng nếu nghiệp vụ cho phép | Mọi plugin hợp lệ tham gia, không tự coi là xung đột |
+| Needs one required adapter | **Exactly one** by qualifier/key | Configuration error; halt startup | Ambiguity error unless a resolution rule exists |
+| Has an optional feature | **Zero or one** | Use `Optional.empty()` or explicitly disable the feature | Still report duplicate/ambiguous error |
+| Has multiple steps in a pipeline | **Multi-binding** into a list | Check whether any required step is missing | Accept distinct IDs; check order and duplicate IDs |
+| Select by environment config | **Named/qualified selection** | Error or **explicitly defined** fallback | Two candidates for the same key fail or follow explicit precedence |
+| Run all valid plugins | **Select all + ordered execution** | Empty set allowed if business permits | All valid plugins participate; not treated as a conflict |
 
-Như vậy, “trùng thành phần” phải được hiểu theo **vai trò và khóa lựa chọn**. Hai class khác nhau cùng triển khai `FeePolicy` là bình thường nếu ứng dụng hỗ trợ nhiều thị trường. Chỉ khi cả hai cùng được đăng ký cho **một vị trí duy nhất** mà không có quy tắc phân giải, chúng mới tạo ra xung đột.
+Thus, "duplicate components" must be interpreted by **role and selection key**. Two different classes implementing `FeePolicy` are normal if the app supports multiple markets. Only when both are registered for **the exact same single-valued slot** without a resolution rule do they create a conflict.
 
-## 2. Thứ tự khác với mức ưu tiên chọn một ứng viên
+## 2. Execution order differs from single-candidate selection precedence
 
-Có ít nhất hai kiểu “thứ tự” trong cấu hình DI:
+There are at least two kinds of "order" in DI configuration:
 
-1. **Thứ tự lựa chọn (selection precedence):** khi nhiều ứng viên cùng hợp lệ cho một vai trò, thành phần nào được ưu tiên? Ví dụ: cấu hình tường minh chọn `fee.eu` trước bất kỳ mặc định nào.
-2. **Thứ tự thực thi (execution order):** khi nhiều thành phần được dùng cùng nhau, chạy thành phần nào trước? Ví dụ: `validate → save → audit → notify`.
+1. **Selection precedence:** when multiple candidates qualify for a single role, which one takes priority? Example: explicit `fee.eu` configuration overrides any default.
+2. **Execution order:** when multiple components work together, which runs first? Example: `validate → save → audit → notify`.
 
-Hai khái niệm không thay thế nhau. Một thành phần được ưu tiên khi chọn adapter không có nghĩa nó sẽ chạy đầu tiên trong danh sách plugin. Với chuỗi xử lý có tác dụng phụ, thứ tự thực thi có thể là **bất biến nghiệp vụ**:
+These two concepts are not interchangeable. A component given higher priority when choosing a single adapter does not automatically run first in a plugin list. For a processing chain with side effects, execution order can be a **business invariant**:
 
 ```mermaid
 flowchart LR
-    Root["Composition root"] --> Policy["Quy tắc lựa chọn và kiểm tra cấu hình"]
+    Root["Composition root"] --> Policy["Selection rules and configuration checks"]
     Policy --> V["10 · Validate"]
     V --> S["20 · Save"]
-    S --> A["25 · Audit (tùy chọn)"]
+    S --> A["25 · Audit (optional)"]
     A --> N["30 · Notify"]
 ```
 
-Nếu `Notify` chạy trước `Save`, hệ thống có thể thông báo thành công trước khi ghi dữ liệu xong. Nếu `Validate` bị thiếu, luồng xử lý có thể bỏ qua quy tắc đầu vào quan trọng. Nếu đăng ký hai bước `Save` cùng ID, nghiệp vụ có thể ghi lặp hoặc chính sách chọn triển khai trở nên mơ hồ.
+If `Notify` runs before `Save`, the system could report success before persisting data. If `Validate` is missing, the flow could bypass critical input checks. If two `Save` steps are registered with the same ID, business logic could write twice or the implementation choice becomes ambiguous.
 
-Các con số `10, 20, 25, 30` là **vị trí do ứng dụng quy định**; không phải một quy tắc đặc biệt của Java hay mọi container. Chúng để lại khoảng trống khi cần chèn bước mới.
+The numbers `10, 20, 25, 30` are **application-defined positions**, not a special Java or container rule. They leave gaps for inserting new steps later.
 
-### 2.1. Quy tắc cho vị trí bằng nhau
+### 2.1. Rules for equal positions
 
-Hai bước có cùng `order` có thể được xử lý theo hai chính sách:
+Two steps sharing the same `order` can follow one of two policies:
 
-- **Từ chối (fail fast):** phù hợp khi thứ tự ảnh hưởng kết quả và không có ý nghĩa hợp lệ cho việc hoán đổi; ứng dụng báo lỗi ngay lúc lắp ghép.
-- **Cho phép với quy tắc phụ cố định:** ví dụ sắp theo `order` rồi theo `id`, nếu các bước cùng mức ưu tiên độc lập về thứ tự và điều này được ghi trong hợp đồng.
+- **Reject (fail fast):** suitable when order affects results and swapping has no valid meaning; the application fails immediately during wiring.
+- **Allow with a fixed secondary tie-breaker:** e.g., sort by `order` then by `id`, if steps at the same priority are order-independent and this is documented in the contract.
 
-Không nên để hai bước bằng thứ tự chạy theo kết quả tình cờ của `HashMap`, thứ tự reflection hay thứ tự plugin được phát hiện. Ví dụ chính dưới đây chọn **fail fast khi hai bước có cùng vị trí**.
+Never let equal-order steps run according to accidental `HashMap` iteration order, reflection order, or plugin discovery order. The main example below chooses **fail fast when two steps share the same position**.
 
-## 3. Ma trận quyết định khi thiếu, trùng hoặc cấu hình sai
+## 3. Decision matrix for missing, duplicate, or invalid configuration
 
-Trước khi viết mã lựa chọn thành phần, hãy ghi rõ kết quả mong muốn:
+Before writing component selection code, specify the desired outcomes:
 
-| Tình huống | Chính sách của ví dụ | Vì sao |
+| Situation | Example's policy | Why |
 | --- | --- | --- |
-| Đủ `validate`, `save`, `notify` | Lắp graph và chạy theo vị trí tăng dần | Có đầy đủ các bước bắt buộc |
-| Thiếu `save` | Ném lỗi **trước khi nhận request** | Tránh xử lý nửa chừng rồi phát hiện chưa có nơi lưu |
-| Thiếu `audit` | Vẫn hoạt động | `audit` được công bố là tùy chọn |
-| Đăng ký hai bước có cùng `id` | Ném lỗi, ghi rõ ID | Không thể biết bản đăng ký nào được xem là chính |
-| Hai bước có cùng `order` | Ném lỗi, ghi rõ vị trí | Thứ tự chạy chưa được xác định theo chính sách bài học |
-| `notify` có vị trí trước `save` | Ném lỗi lắp ghép | Vi phạm quan hệ nghiệp vụ bắt buộc |
-| Có bước `metrics` khác ID và vị trí hợp lệ | Cho phép thêm | Mở rộng pipeline theo hợp đồng |
-| Không có ứng viên cho một vai trò bắt buộc duy nhất | Ném lỗi cấu hình | Không có hiện thực đúng để cấp qua constructor |
-| Có hai ứng viên cho cùng một vai trò bắt buộc duy nhất | Ném lỗi mơ hồ | Không được ngầm chọn “ứng viên đầu tiên” |
+| Has `validate`, `save`, `notify` | Wire graph and run in ascending position order | All required steps are present |
+| Missing `save` | Throw error **before accepting requests** | Avoid processing halfway before discovering there is nowhere to save |
+| Missing `audit` | Continues running | `audit` is explicitly declared optional |
+| Two steps registered with the same `id` | Throw error naming the ID | Cannot know which registration is authoritative |
+| Two steps share the same `order` | Throw error naming the position | Execution order is undefined under this lesson's policy |
+| `notify` positioned before `save` | Throw wiring error | Violates a mandatory business relationship |
+| A `metrics` step with distinct ID and valid position | Allow addition | Extends the pipeline per contract |
+| Zero candidates for a single required role | Throw configuration error | No valid implementation to pass to constructor |
+| Two candidates for a single required role | Throw ambiguity error | Must not silently pick "the first candidate" |
 
-**Fail fast** ở đây là phát hiện lỗi ở **composition root**, trước khi đối tượng được sử dụng. Nó không có nghĩa mọi lỗi nghiệp vụ runtime đều được loại bỏ: adapter thật vẫn có thể mất kết nối, request có thể không hợp lệ hoặc một bước có thể ném exception trong lúc thực thi.
+**Fail fast** here means detecting errors at the **composition root** before objects are used. It does not mean all runtime business errors are eliminated: real adapters can still lose connections, requests can be invalid, or a step can throw an exception during execution.
 
-### 3.1. Khi nào được dùng fallback?
+### 3.1. When is fallback allowed?
 
-Fallback chỉ nên được áp dụng khi nó là **một quyết định nghiệp vụ/cấu hình tường minh**. Ví dụ ứng dụng có thể cho phép thiếu `metrics` và dùng no-op metrics recorder; ngược lại, thiếu adapter lưu dữ liệu thì không thể âm thầm dùng no-op repository vì sẽ làm mất dữ liệu.
+Fallback should be applied only as an **explicit business/configuration decision**. For instance, an application might allow missing `metrics` and use a no-op metrics recorder; conversely, a missing storage adapter cannot silently use a no-op repository because data would be lost.
 
-Một chính sách hợp lý có thể là:
+A sensible policy looks like:
 
 ```text
-Nếu cấu hình chọn adapter theo key:
-  - Có đúng 1 adapter cho key → dùng adapter đó.
-  - Không có adapter → dùng fallback CHỈ KHI đã cho phép fallback.
-  - Có nhiều adapter cùng key → báo xung đột, không dùng fallback.
+When config selects an adapter by key:
+  - Exactly 1 adapter for key -> use that adapter.
+  - 0 adapters -> use fallback ONLY IF fallback is explicitly allowed.
+  - Multiple adapters for same key -> report conflict; do not fall back.
 ```
 
-Việc diễn đạt chính sách từ đầu cũng giúp nhóm vận hành hiểu ý nghĩa lỗi cấu hình và tránh che lỗi deploy.
+Stating the policy upfront also helps operations teams interpret config failures and prevents masking deployment mistakes.
 
-## 4. Ví dụ Java thuần: đăng ký và sắp thứ tự các bước booking
+## 4. Plain Java example: registering and ordering booking steps
 
-Ta tạo một pipeline gồm ba bước bắt buộc `validate`, `save`, `notify` và một bước `audit` tùy chọn. Mỗi bản đăng ký gồm **ID duy nhất**, **vị trí** và **instance thực thi**. `CheckoutFlow` nhận danh sách qua constructor, kiểm tra cấu hình một lần, sau đó giữ danh sách đã được sắp xếp để xử lý request.
+We build a pipeline with three required steps (`validate`, `save`, `notify`) and one optional step (`audit`). Each registration has a **unique ID**, a **position**, and an **executable instance**. `CheckoutFlow` receives the list via constructor, validates configuration once, and retains the sorted list to handle requests.
 
 ```mermaid
 flowchart TD
-    Bootstrap["Composition root: xây dựng danh sách đăng ký"] --> Check{"Kiểm tra trước khi dùng"}
-    Check -->|"thiếu, trùng ID, trùng vị trí hoặc sai quan hệ"| Error["Ném lỗi cấu hình"]
-    Check -->|"hợp lệ"| Sort["Sắp xếp theo order tăng dần"]
-    Sort --> Flow["CheckoutFlow bất biến về thứ tự"]
+    Bootstrap["Composition root: build registration list"] --> Check{"Validate before use"}
+    Check -->|"missing, duplicate ID, duplicate position, or invalid relation"| Error["Throw configuration error"]
+    Check -->|"valid"| Sort["Sort by ascending order"]
+    Sort --> Flow["Order-immutable CheckoutFlow"]
     Flow --> V["ValidateStep"]
     V --> S["SaveStep"]
     S --> A["AuditStep"]
     A --> N["NotifyStep"]
 ```
 
-Lưu toàn bộ đoạn sau thành **`ComponentSelectionExample.java`**. Mã chạy với JDK 11 trở lên, không cần DI container, Spring hay thư viện kiểm thử.
+Save the code below as **`ComponentSelectionExample.java`**. It runs on JDK 11 or later without any DI container, Spring, or testing library.
 
 ```java
 import java.util.ArrayList;
@@ -140,7 +140,7 @@ public final class ComponentSelectionExample {
         void execute(Context context);
     }
 
-    // ID và thứ tự được khai báo ngay tại nơi lắp ghép.
+    // ID and order are declared explicitly at the wiring site.
     public static final class Registration {
         public final String id;
         public final int order;
@@ -286,7 +286,7 @@ public final class ComponentSelectionExample {
             requireBefore(byId, "validate", "save");
             requireBefore(byId, "save", "notify");
 
-            // Các order là duy nhất: kết quả không phụ thuộc thứ tự input.
+            // Orders are unique: outcome does not depend on input order.
             candidates.sort(Comparator.comparingInt(r -> r.order));
             this.orderedSteps = Collections.unmodifiableList(candidates);
         }
@@ -316,7 +316,7 @@ public final class ComponentSelectionExample {
         }
     }
 
-    // Composition root xây danh sách. Thứ tự truyền vào cố ý bị đảo.
+    // Composition root builds the list. Input order is intentionally scrambled.
     public static List<Registration> registrations(
             BookingStore store, NotificationSink sink) {
         return Arrays.asList(
@@ -327,7 +327,7 @@ public final class ComponentSelectionExample {
         );
     }
 
-    // Chính sách dùng khi consumer cần đúng một ứng viên cùng vai trò.
+    // Policy used when a consumer needs exactly one candidate for a role.
     public static <T> T requireExactlyOne(
             List<T> candidates, String roleName) {
         Objects.requireNonNull(candidates, "candidates");
@@ -354,14 +354,14 @@ public final class ComponentSelectionExample {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ComponentSelectionExample.java
 java ComponentSelectionExample
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Components: [validate, save, audit, notify]
@@ -370,31 +370,31 @@ Saved: true
 Notified: [BK-101]
 ```
 
-### 4.1. Vì sao phải kiểm tra trước khi sắp xếp?
+### 4.1. Why validate before sorting?
 
-`CheckoutFlow` kiểm tra **ID trùng**, **vị trí trùng**, **thành phần bắt buộc bị thiếu** và **quan hệ thứ tự sai** ngay trong constructor. Chỉ khi hợp lệ nó mới tạo danh sách bất biến về cấu trúc với `Collections.unmodifiableList(...)`. Việc gọi `run(...)` không phải liên tục dò lại component hoặc chọn một ứng viên theo tình cờ.
+`CheckoutFlow` checks **duplicate IDs**, **duplicate positions**, **missing required components**, and **invalid order relationships** inside its constructor. Only when valid does it build a structurally unmodifiable list with `Collections.unmodifiableList(...)`. Calling `run(...)` never has to re-scan components or pick a candidate by chance.
 
-Ở đây:
+Here:
 
-- `id` định danh *vai trò đăng ký*, ví dụ `save`. Hai đăng ký cùng `save` bị xem là xung đột ngay cả khi dùng hai instance cùng kiểu.
-- `order` quyết định **thứ tự chạy**. Hai ID khác nhau cùng vị trí cũng bị từ chối theo chính sách ví dụ.
-- `REQUIRED` xác định tập thành phần bắt buộc; `audit` có thể vắng mặt mà pipeline vẫn hợp lệ.
-- `requireBefore(...)` bảo vệ **quan hệ nghiệp vụ** `validate < save < notify`. Việc một danh sách có thứ tự tăng dần về số **chưa đủ** bảo đảm thứ tự *đúng*.
-- `registrations(...)` ở composition root chọn implementation cụ thể và truyền store/sink vào các bước. `CheckoutFlow` chỉ cần hợp đồng `CheckoutStep` và metadata đăng ký.
+- `id` identifies a *registration role*, such as `save`. Two registrations both named `save` conflict even if they use instances of the same type.
+- `order` controls **execution order**. Two different IDs sharing the same position are also rejected under this example's policy.
+- `REQUIRED` defines the mandatory components; `audit` may be absent while keeping the pipeline valid.
+- `requireBefore(...)` enforces the **business relationship** `validate < save < notify`. Having an ascending numerical sequence is **not enough** to guarantee the *right* business order.
+- `registrations(...)` at the composition root selects concrete implementations and supplies store/sink to the steps. `CheckoutFlow` only needs the `CheckoutStep` contract and registration metadata.
 
-Ví dụ cố ý dùng `HashMap` để phát hiện trùng và tra cứu nhanh, nhưng **không duyệt Map để quyết định thứ tự chạy**. Danh sách được sort rõ ràng theo `order` sau khi xác minh mỗi vị trí là duy nhất.
+The example intentionally uses `HashMap` to detect duplicates and do fast lookups, yet **never iterates a Map to determine execution order**. The list is explicitly sorted by `order` after confirming each position is unique.
 
-### 4.2. Bước tùy chọn không đồng nghĩa với bỏ qua lỗi tùy tiện
+### 4.2. An optional step does not mean ignoring runtime errors arbitrarily
 
-`audit` là thành phần tùy chọn **theo chính sách này**. Nếu không đăng ký, luồng còn `validate → save → notify`. Nếu đăng ký hai `audit` cùng ID, cấu hình vẫn sai. Nếu `AuditStep` có lỗi khi đang chạy, ví dụ này sẽ để exception lan ra; tùy chọn về **sự hiện diện** không tự động có nghĩa lỗi runtime của thành phần phải được bỏ qua.
+`audit` is optional **under this policy**. If omitted, the flow runs `validate → save → notify`. If two `audit` entries share the same ID, the configuration is still invalid. If `AuditStep` fails during execution, this example lets the exception propagate; optional **presence** does not automatically mean runtime errors from that component should be swallowed.
 
-Trong hệ thống thật, các bước phụ có thể được đặt vào hàng đợi, có retry hoặc chính sách không chặn giao dịch chính. Đó là **quyết định xử lý lỗi riêng**, phải được diễn đạt và kiểm thử rõ ràng.
+In production systems, secondary steps might be queued, retried, or governed by a non-blocking policy on the main transaction. That is a **separate error-handling decision** that must be explicitly stated and tested.
 
-## 5. Kiểm tra thiếu, trùng và thứ tự bằng Java thuần
+## 5. Testing missing, duplicate, and ordering rules in plain Java
 
-Ta viết các kiểm tra trực tiếp với constructor và fake đơn giản. Không cần khởi động Spring, tạo ApplicationContext, dùng reflection hoặc kết nối cơ sở dữ liệu.
+We write direct tests using constructors and simple fakes. There is no need to boot Spring, create an ApplicationContext, use reflection, or connect to a database.
 
-Lưu tệp `ComponentSelectionCheck.java` cạnh tệp ví dụ:
+Save `ComponentSelectionCheck.java` next to the example file:
 
 ```java
 import java.util.ArrayList;
@@ -557,154 +557,154 @@ public final class ComponentSelectionCheck {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac ComponentSelectionExample.java ComponentSelectionCheck.java
 java ComponentSelectionCheck
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PASS: 8 component selection checks
 ```
 
-| Phép kiểm | Điều được xác nhận |
+| Check | What is verified |
 | --- | --- |
-| `orderedRegardlessOfInput` | Danh sách đầu vào bị đảo vẫn chạy theo thứ tự đã quy định, đi qua đúng adapter |
-| `missingMandatoryComponentFails` | Thiếu `save` bị phát hiện khi xây graph |
-| `duplicateKeyFails` | Hai bản đăng ký `save` không được tự chọn ngẫu nhiên |
-| `duplicatePositionFails` | Hai ID khác nhau cùng `order=20` bị từ chối |
-| `invalidBusinessOrderFails` | `save` sau `notify` bị phát hiện dù không trùng vị trí |
-| `exactlyOnePolicyRejectsZeroAndMany` | Vai trò đơn trị chỉ chấp nhận một ứng viên |
-| `storeFailureStopsNotification` | Lỗi lưu chặn bước gửi trong luồng đồng bộ của ví dụ |
-| `separateGraphsHaveSeparateState` | Hai composition graph dùng store riêng không rò trạng thái in-memory |
+| `orderedRegardlessOfInput` | Scrambled input list still runs in specified order, reaching the right adapters |
+| `missingMandatoryComponentFails` | Missing `save` is caught during graph construction |
+| `duplicateKeyFails` | Two `save` registrations are not picked arbitrarily |
+| `duplicatePositionFails` | Two different IDs sharing `order=20` are rejected |
+| `invalidBusinessOrderFails` | `save` after `notify` is caught even without duplicate positions |
+| `exactlyOnePolicyRejectsZeroAndMany` | Single-valued role accepts only one candidate |
+| `storeFailureStopsNotification` | Save failure blocks notification in the example's synchronous flow |
+| `separateGraphsHaveSeparateState` | Two composition graphs using separate stores do not leak in-memory state |
 
-Các phép kiểm dùng `AssertionError` nên không cần cờ `-ea`. Chúng xác minh quy tắc lựa chọn và wiring của ví dụ bằng **Java thuần**. Chúng không kiểm tra độ bền dữ liệu, delivery guarantee của thông báo hoặc tính an toàn luồng trong adapter thực tế.
+These checks use `AssertionError` so they do not require `-ea`. They verify selection rules and wiring of the example in **plain Java**. They do not test data durability, notification delivery guarantees, or thread safety in real adapters.
 
-## 6. Một vai trò, nhiều triển khai: cách chọn cho minh bạch
+## 6. One role, multiple implementations: choosing transparently
 
-Ví dụ pipeline cần **nhiều** `CheckoutStep`, nhưng có những vai trò chỉ cho phép **một** implementation sau khi áp dụng tiêu chí lựa chọn. Giả sử có hai cách gửi thông báo, `EmailNotificationSink` và `SmsNotificationSink`, cùng triển khai `NotificationSink`.
+The pipeline example needs **multiple** `CheckoutStep` instances, yet some roles allow **only one** implementation after applying selection criteria. Suppose there are two ways to send notifications, `EmailNotificationSink` and `SmsNotificationSink`, both implementing `NotificationSink`.
 
-Việc cả hai cùng tồn tại không tự động có nghĩa phải báo lỗi. Khi composition root dùng cấu hình `channel=email`, quy trình hợp lý là:
+Coexistence does not automatically mean an error. When the composition root uses `channel=email`, a sensible process is:
 
-1. Lọc ứng viên theo **qualifier/key** `email`.
-2. Xác minh có **đúng một** implementation khớp key.
-3. Cấp instance đó qua constructor `NotifyStep(NotificationSink sink)`.
-4. Nếu thiếu, xử lý theo chính sách: thông thường lỗi cấu hình nếu bắt buộc, hoặc dùng fallback đã công bố.
-5. Nếu có hai ứng viên cùng key, **báo xung đột**, trừ khi hệ thống có quy tắc chọn có thể giải thích được.
+1. Filter candidates by **qualifier/key** `email`.
+2. Verify **exactly one** implementation matches the key.
+3. Supply that instance via the constructor `NotifyStep(NotificationSink sink)`.
+4. If missing, apply the policy: usually a configuration error if mandatory, or an explicitly documented fallback.
+5. If two candidates share the same key, **report a conflict**, unless the system has an explainable resolution rule.
 
-Ví dụ một registry thủ công có thể nhận danh sách các bản đăng ký có `key`, sau đó lọc và gọi `requireExactlyOne(...)`. Không nên lập `Map<String, NotificationSink>` bằng cách ghi đè im lặng, vì thao tác `put(...)` có thể xóa dấu vết ứng viên trước đó. Nếu dùng Map, hãy kiểm tra giá trị cũ của `putIfAbsent(...)` để báo trùng.
+For instance, a manual registry can accept a list of keyed registrations, filter them, and call `requireExactlyOne(...)`. Do not populate `Map<String, NotificationSink>` with silent overwrites, because `put(...)` erases traces of the earlier candidate. If using a `Map`, inspect the previous value returned by `putIfAbsent(...)` to detect duplicates.
 
-### 6.1. Phân cấp ưu tiên nên đơn nghĩa
+### 6.1. Priority hierarchies should be unambiguous
 
-Khi ứng dụng thật sự cần thứ tự ưu tiên giữa các candidate cùng vai trò, hãy công bố một thứ bậc rõ, ví dụ:
+When an application genuinely needs a priority hierarchy among candidates for a single role, publish a clear order, such as:
 
 ```text
-1. Cấu hình/qualifier người triển khai chọn tường minh.
-2. Nếu không có lựa chọn tường minh: dùng đúng một default hợp lệ.
-3. Nếu không có default: báo thiếu thành phần bắt buộc.
-4. Nếu có nhiều default: báo cấu hình mơ hồ.
+1. Explicit configuration/qualifier chosen by the deployer.
+2. If no explicit choice: use the single valid default.
+3. If no default exists: report missing required component.
+4. If multiple defaults exist: report ambiguous configuration.
 ```
 
-Không nên mặc nhiên coi “class được tìm thấy đầu tiên” là default. Nếu sử dụng số priority, quyết định trước việc **hai ứng viên cùng mức cao nhất** sẽ bị từ chối hay được phân giải bằng tie-breaker cố định. Nếu hai triển khai khác nhau nhưng cùng mức ưu tiên có thể ảnh hưởng nghiệp vụ, **báo lỗi** giúp người cấu hình xử lý chủ động hơn.
+Never treat "the first class found" as a default. If using numeric priorities, decide upfront whether **two candidates tied at the top** are rejected or resolved via a fixed tie-breaker. If two different implementations at the same priority could alter business outcomes, **failing with an error** enables operators to resolve it deliberately.
 
-### 6.2. Lựa chọn theo cấu hình là lựa chọn lúc nào?
+### 6.2. When is configuration-based selection performed?
 
-- **Lúc khởi động:** composition root đọc cấu hình, chọn đúng một instance và truyền cho service. Dễ kiểm tra và thường nên ưu tiên nếu nhu cầu ổn định.
-- **Theo từng request:** consumer cần chọn theo dữ liệu request như tenant hoặc loại giao dịch. Khi đó có thể truyền một router/factory có hợp đồng cụ thể, ví dụ `NotificationRouter.send(channel, message)`, thay vì giữ một singleton `NotificationSink` duy nhất.
-- **Khi cấu hình thay đổi động:** cần cơ chế đồng bộ/cập nhật snapshot và vòng đời instance. Không nên để consumer tự đọc biến môi trường hoặc registry toàn cục ở mỗi lời gọi mà không có chính sách nhất quán.
+- **At startup:** the composition root reads configuration, selects a single instance, and passes it to the service. Easy to test and usually preferred when needs are stable.
+- **Per request:** the consumer must choose based on request data such as tenant or transaction type. In that case, pass a router/factory with a specific contract, e.g., `NotificationRouter.send(channel, message)`, rather than holding a single `NotificationSink` singleton.
+- **When configuration changes dynamically:** needs synchronization/snapshot updates and instance lifecycle management. Consumers should not read environment variables or a global registry on every call without a consistency policy.
 
-**IoC** trong thiết kế này nằm ở việc quyết định thành phần nào hợp lệ và cách lắp graph được chuyển ra khỏi service nghiệp vụ. Service vẫn thực hiện quy tắc xử lý của nó; composition root chịu trách nhiệm chọn implementation và quản lý vòng đời.
+**IoC** in this design lies in moving decisions about which components are valid and how the graph is wired out of business services. The service executes its processing rules; the composition root handles implementation selection and lifecycle management.
 
-## 7. Thứ tự đăng ký, thứ tự tạo và thứ tự chạy là ba chuyện khác nhau
+## 7. Registration order, creation order, and execution order are three different things
 
-Một số ứng dụng dùng một danh sách plugin rồi mặc định thứ tự trong danh sách chính là thứ tự chạy. Cách này chỉ đáng tin khi **thứ tự đầu vào cũng là một phần rõ ràng của hợp đồng**.
+Some applications accept a list of plugins and assume list order equals execution order. That is reliable only when **input order is explicitly part of the contract**.
 
-| Khái niệm | Ví dụ | Có cần cố định? |
+| Concept | Example | Should it be fixed? |
 | --- | --- | --- |
-| Thứ tự phát hiện | Classpath scanner tìm `NotifyStep` trước `ValidateStep` | Không nên dùng làm thứ tự nghiệp vụ |
-| Thứ tự đăng ký | Composition root thêm các đối tượng vào `List` | Có thể có ý nghĩa nếu chính sách quy định |
-| Thứ tự tạo instance | Tạo `Store` trước `SaveStep` vì constructor cần store | Phục vụ lắp ghép, chưa hẳn là thứ tự thực thi |
-| Thứ tự xử lý | `Validate → Save → Audit → Notify` | Phải phản ánh quan hệ nghiệp vụ |
-| Thứ tự đóng tài nguyên | Đóng resource phụ thuộc trước resource nó sử dụng | Phải theo hợp đồng ownership/lifecycle |
+| Discovery order | Classpath scanner finds `NotifyStep` before `ValidateStep` | Should not be used as business order |
+| Registration order | Composition root adds objects to a `List` | Can be meaningful if the policy defines it |
+| Creation order | Create `Store` before `SaveStep` because constructor needs store | Serves wiring; not necessarily execution order |
+| Processing order | `Validate → Save → Audit → Notify` | Must reflect business relationships |
+| Resource close order | Close dependent resource before the resource it uses | Must follow ownership/lifecycle contract |
 
-Trong ví dụ, các step được tạo khi composition root gọi `registrations(...)`, còn thứ tự **chạy** do `CheckoutFlow` xác thực và sắp xếp. Danh sách truyền vào có thể đảo chiều mà kết quả vẫn giống nhau.
+In the example, steps are created when the composition root calls `registrations(...)`, while **execution order** is validated and sorted by `CheckoutFlow`. The input list can be reversed and the outcome stays identical.
 
-Nếu nhiều bước chạy **song song**, thứ tự tuyến tính không còn mô tả đầy đủ quan hệ. Khi đó hãy xác định phụ thuộc dạng đồ thị có hướng, bảo đảm các tác vụ tiền nhiệm hoàn tất trước các tác vụ phụ thuộc. Trong bài này, ta cố ý chọn một pipeline **tuần tự** để quan hệ thứ tự minh bạch.
+If multiple steps run **in parallel**, linear ordering no longer fully describes relationships. Define dependencies as a directed graph instead, ensuring prerequisite tasks complete before dependent ones. In this lesson, we intentionally chose a **sequential** pipeline to keep ordering relationships transparent.
 
-## 8. Scope và vòng đời khi chọn thành phần
+## 8. Scope and lifecycle during component selection
 
-Lựa chọn đúng class chưa đủ nếu instance được sử dụng ở sai phạm vi.
+Picking the right class is not enough if the instance is used in the wrong scope.
 
-| Thành phần | Quyết định scope thường gặp | Nguy cơ cần xem xét |
+| Component | Common scope decision | Risk to watch |
 | --- | --- | --- |
-| `CheckoutFlow` | Có thể dùng lại nếu các bước không giữ state request | Một step mutable bị chia sẻ ngoài ý muốn |
-| `ValidateStep`, `AuditStep` trong ví dụ | Không giữ trạng thái riêng nên có thể tái sử dụng | Thêm state về sau phải xem xét thread safety |
-| `SaveStep` | Giữ tham chiếu tới `BookingStore` được tiêm vào | Store có state/connection với vòng đời phù hợp không? |
-| `NotifyStep` | Giữ `NotificationSink` được tiêm vào | Adapter gửi thông báo có khả năng dùng đồng thời không? |
-| `Context` | Tạo mới cho mỗi `run(...)` | Không được chia sẻ state của request qua các lần chạy |
-| Adapter DB/HTTP thật | Do composition root hoặc container quyết định | Cần quản lý pool, transaction và cleanup đúng phạm vi |
+| `CheckoutFlow` | Reusable if steps hold no request state | A mutable step shared unintentionally |
+| `ValidateStep`, `AuditStep` in example | Hold no internal state, so reusable | Adding state later requires reviewing thread safety |
+| `SaveStep` | Holds injected `BookingStore` reference | Does the store have state/connections with a compatible lifetime? |
+| `NotifyStep` | Holds injected `NotificationSink` | Is the notification adapter concurrency-safe? |
+| `Context` | Created fresh per `run(...)` | Request state must not be shared across runs |
+| Real DB/HTTP adapter | Decided by composition root or container | Requires pool, transaction, and cleanup management in proper scope |
 
-`CheckoutFlow` giữ một `List` bất biến **về cấu trúc**, không làm các đối tượng `CheckoutStep` bên trong trở thành bất biến. Ví dụ hiện dùng `HashSet` trong `InMemoryBookingStore` nên không an toàn cho nhiều luồng ghi đồng thời. Nếu đưa graph vào một ứng dụng xử lý request song song, phải kiểm tra thread safety hoặc sử dụng adapter phù hợp.
+`CheckoutFlow` holds a **structurally** unmodifiable `List`, which does not make the `CheckoutStep` objects inside immutable. The example currently uses `HashSet` inside `InMemoryBookingStore`, which is not safe for concurrent writes across threads. Before placing the graph into a concurrent request-handling app, inspect thread safety or use suitable adapters.
 
-Nếu thiếu plugin tùy chọn mà vẫn tiếp tục, ứng dụng chỉ nên tiếp tục khi **tính năng đó được phép vắng mặt**. Nếu phát hiện adapter sai nhưng vẫn tạo graph, lỗi có thể xuất hiện muộn khi request đang chạy. Với adapter giữ tài nguyên, composition root cũng phải bảo đảm đóng đúng owner khi khởi tạo thất bại giữa chừng.
+If an optional plugin is missing and execution continues, the app should proceed only when **that feature is allowed to be absent**. If an invalid adapter is spotted yet the graph is still constructed, failures may surface late while requests are running. For resource-holding adapters, the composition root must also ensure owners close resources properly if initialization fails partway through.
 
-## 9. Khi dùng DI container, chính sách vẫn phải rõ
+## 9. When using a DI container, the policy must still be explicit
 
-Các DI container phổ biến có cơ chế cho phép khai báo qualifier/name, thành phần được ưu tiên, điều kiện đăng ký và tập hợp nhiều implementation. Chẳng hạn trong Spring, `@Qualifier` dùng để thu hẹp ứng viên và `@Primary` có thể xác định ứng viên ưu tiên cho một phụ thuộc đơn trị; `@Order` thường liên quan tới thứ tự trong tập hợp thành phần. Nhưng **ngữ nghĩa chính xác phụ thuộc framework, phiên bản, điểm tiêm và cấu hình**.
+Popular DI containers provide mechanisms to declare qualifiers/names, primary components, conditional registrations, and multi-implementation collections. For example, in Spring, `@Qualifier` narrows candidates and `@Primary` can designate a preferred candidate for a single-valued dependency; `@Order` often relates to ordering inside component collections. Yet **exact semantics depend on framework, version, injection point, and configuration**.
 
-Không nên suy ra từ annotation rằng:
+Do not assume from annotations alone that:
 
-- hai component có cùng tên đã được xử lý theo chính sách mong muốn;
-- thiếu bean luôn làm ứng dụng dừng (một dependency tùy chọn hoặc conditional registration có thể thay đổi kết quả);
-- thứ tự thành phần trong list luôn trùng thứ tự tạo instance;
-- một provider được gọi nhiều lần sẽ luôn tạo instance mới;
-- component được chọn có scope phù hợp với service nhận nó.
+- two components with the same name are handled according to your desired policy;
+- a missing bean always halts startup (an optional dependency or conditional registration can change the outcome);
+- list element order always matches instantiation order;
+- a provider called multiple times always returns a new instance;
+- the selected component has a scope compatible with its receiving service.
 
-Hãy viết rõ **hợp đồng mà ứng dụng cần**, rồi cấu hình container thực thi và kiểm tra hợp đồng ấy. Các unit test Java thuần ở trên vẫn có ích vì chúng mô tả hành vi lựa chọn, thứ tự và lỗi cấu hình mà một framework không nên làm thay đổi.
+Specify **the contract the application requires**, then configure the container to enforce it and test that contract. The plain Java unit tests above remain useful because they document selection behavior, ordering, and configuration errors that a framework should never alter.
 
-## 10. Các sai lầm thường gặp
+## 10. Common mistakes
 
-**Chọn ứng viên đầu tiên trong danh sách.** `candidates.get(0)` chỉ có ý nghĩa nếu thứ tự danh sách được cam kết và đã kiểm tra. Với vai trò đơn trị, nên xác nhận số ứng viên đúng bằng một hoặc áp dụng chính sách ưu tiên tường minh.
+**Picking the first candidate in a list.** `candidates.get(0)` makes sense only if list ordering is guaranteed and checked. For single-valued roles, verify the candidate count is exactly one or apply an explicit precedence policy.
 
-**Âm thầm ghi đè khi đưa vào map.** `registry.put(key, component)` có thể làm một registration biến mất. Nếu trùng key là lỗi, dùng `putIfAbsent(...)` rồi ném exception có ngữ cảnh.
+**Silently overwriting when inserting into a map.** `registry.put(key, component)` can make a registration vanish. If duplicate keys are errors, use `putIfAbsent(...)` and throw a contextual exception.
 
-**Dùng fallback cho phụ thuộc bắt buộc.** Một no-op repository khiến hệ thống có thể thông báo thành công nhưng không lưu gì. Chỉ cho fallback nếu domain cho phép và có cách nhận biết rõ nó đang được dùng.
+**Using a fallback for a required dependency.** A no-op repository can let the system report success while saving nothing. Allow fallbacks only if the domain permits it and their use is clearly observable.
 
-**Đánh đồng priority và order.** Ưu tiên chọn một adapter và thứ tự chạy nhiều bước là hai chính sách khác nhau; cần thiết kế và đặt tên riêng.
+**Equating priority with order.** Precedence for picking a single adapter and execution order across multiple steps are distinct policies; design and name them separately.
 
-**Cho phép tie mà không có tie-breaker.** Nếu hai plugin bằng thứ tự, việc chạy ngẫu nhiên có thể tạo lỗi hiếm gặp. Hãy từ chối hoặc sắp xếp bằng khóa phụ ổn định được công bố.
+**Allowing ties without a tie-breaker.** If two plugins share the same order, accidental ordering can cause elusive bugs. Reject ties or sort by a documented secondary key.
 
-**Nhầm vắng mặt với lỗi runtime.** Không đăng ký audit plugin là một lựa chọn cấu hình; audit plugin đã được đăng ký nhưng ném exception khi chạy là sự cố khác. Mỗi tình huống phải có chính sách cụ thể.
+**Confusing absence with runtime failure.** Not registering an audit plugin is a configuration choice; a registered audit plugin throwing an exception while running is a different failure. Each situation needs its own policy.
 
-**Quá tin vào annotation.** Container hỗ trợ wiring, nhưng vẫn phải kiểm tra duplicate, missing, conditional behavior, scope và resource ownership theo thiết kế ứng dụng.
+**Over-relying on annotations.** Containers help with wiring, yet you must still verify duplicates, missing items, conditional behavior, scope, and resource ownership per application design.
 
-## 11. Quy trình xây chính sách lựa chọn thành phần
+## 11. Process for defining a component selection policy
 
-1. **Phân loại điểm tiêm.** Consumer cần đúng một thành phần, zero-or-one hay một danh sách?
-2. **Xác định khóa lựa chọn.** Kiểu, qualifier, tên nghiệp vụ, tenant, môi trường hoặc capability là gì?
-3. **Xác định vai trò bắt buộc và tùy chọn.** Thiếu từng vai trò sẽ báo lỗi, vô hiệu hóa tính năng hay dùng fallback?
-4. **Định nghĩa xung đột.** Trùng ID, trùng qualifier, nhiều default hoặc bằng priority sẽ xử lý ra sao?
-5. **Tách thứ tự chọn và thứ tự chạy.** Nếu có pipeline, nêu quan hệ bắt buộc và chính sách tie-break.
-6. **Xác thực ở composition root.** Lỗi thiếu/trùng/sai thứ tự nên được phát hiện trước khi ứng dụng phục vụ request.
-7. **Chọn instance và scope.** Xác định object nào được chia sẻ, object nào theo request, ai tạo và đóng.
-8. **Viết kiểm tra Java thuần.** Bao phủ cấu hình hợp lệ, thiếu, trùng, đảo thứ tự đầu vào, lỗi runtime và cô lập graph.
-9. **Kiểm tra tích hợp khi thêm container.** Bảo đảm cấu hình framework phản ánh đúng chính sách đã kiểm tra bằng Java thuần.
+1. **Classify the injection point.** Does the consumer need exactly one component, zero-or-one, or a list?
+2. **Define the selection key.** Is it type, qualifier, business name, tenant, environment, or capability?
+3. **Define required vs. optional roles.** Should missing a role fail, disable a feature, or use a fallback?
+4. **Define conflicts.** How are duplicate IDs, duplicate qualifiers, multiple defaults, or equal priorities handled?
+5. **Separate selection order from execution order.** For pipelines, specify mandatory precedence relationships and tie-breaking policies.
+6. **Validate at the composition root.** Missing, duplicate, or misordered configurations should fail before serving requests.
+7. **Choose instance identity and scope.** Determine which objects are shared, which are per-request, and who creates and closes them.
+8. **Write plain Java checks.** Cover valid config, missing items, duplicates, scrambled input order, runtime failures, and graph isolation.
+9. **Verify integration when adding a container.** Ensure framework configuration reflects the exact policy tested in plain Java.
 
-### Tình huống tự luyện
+### Practice scenario
 
-Ứng dụng có ba `PaymentProcessor`: `CardProcessor` cho `card`, `BankTransferProcessor` cho `bank` và một `FallbackProcessor`. Đồng thời hệ thống có ba `PaymentHook`: `FraudCheck`, `AuditLog`, `ReceiptNotifier`.
+An application has three `PaymentProcessor` implementations: `CardProcessor` for `card`, `BankTransferProcessor` for `bank`, and a `FallbackProcessor`. It also has three `PaymentHook` components: `FraudCheck`, `AuditLog`, and `ReceiptNotifier`.
 
-Hãy tự trả lời:
+Answer for yourself:
 
-1. Với `method=card`, dùng khóa nào để chọn **đúng một** processor? Nếu hai plugin đều tự nhận key `card` thì phải làm gì?
-2. Nếu không có processor cho `bank`, có được dùng fallback không? Điều kiện nghiệp vụ nào phải xác nhận trước?
-3. Thứ tự của ba hook phải là gì nếu không được gửi receipt trước khi fraud check và ghi nhận thanh toán thành công?
-4. Nếu hai hook cùng `order=20`, bạn sẽ báo lỗi hay dùng khóa phụ để sắp xếp? Điều gì làm lựa chọn đó an toàn?
-5. Nếu processor giữ transaction theo request nhưng service dùng chung cho toàn ứng dụng, cần điều chỉnh scope hoặc factory ra sao?
+1. For `method=card`, which key selects **exactly one** processor? What should happen if two plugins both claim key `card`?
+2. If no processor exists for `bank`, may the fallback be used? Which business conditions must be verified first?
+3. What must the order of the three hooks be if a receipt must never be sent before fraud check and payment persistence succeed?
+4. If two hooks both have `order=20`, would you fail or use a secondary key to sort? What makes that choice safe?
+5. If a processor holds a per-request transaction while the service is application-wide, how must scope or factory design be adjusted?
 
-Một hướng giải: chọn processor bằng key duy nhất; thiếu hoặc trùng key bắt buộc phải báo cấu hình rõ ràng, trừ khi có fallback được domain cho phép. Hook chạy theo quan hệ có ý nghĩa, chẳng hạn kiểm tra gian lận trước khi ghi nhận kết quả và chỉ phát receipt sau khi thao tác thanh toán được xác nhận. Các transaction mang trạng thái riêng phải được tạo/quản lý theo phạm vi phù hợp; không dùng một transaction mutable cho mọi request.
+One approach: pick the processor by unique key; missing or duplicate keys should fail configuration explicitly unless a domain-approved fallback exists. Hooks run in meaningful dependency order—such as checking fraud before recording results and issuing receipts only after payment confirmation. Stateful transactions must be created and managed in the matching scope; never share a mutable transaction across requests.
 
-**Ghi nhớ:** Khi có nhiều implementation, **DI không thay thế chính sách lựa chọn**. Ứng dụng cần định nghĩa rõ số lượng ứng viên được phép, thứ tự ưu tiên, thứ tự thực thi, cách phát hiện thiếu/trùng và quyền sở hữu instance được cấp. Constructor injection giữ consumer tập trung vào nghiệp vụ; composition root kiểm tra, lựa chọn và lắp ghép theo chính sách. Việc kiểm tra bằng Java thuần giúp chính sách ấy ổn định trước khi chuyển sang DI container.
+**Key takeaway:** When multiple implementations exist, **DI does not replace a selection policy**. An application must explicitly define allowed candidate counts, precedence, execution order, duplicate/missing detection, and ownership of supplied instances. Constructor injection keeps consumers focused on business logic; the composition root validates, selects, and wires per policy. Verifying with plain Java stabilizes that policy before moving to a DI container.

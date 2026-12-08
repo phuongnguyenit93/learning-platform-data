@@ -1,127 +1,127 @@
-# Thiết kế ví dụ đặt hàng, tồn kho và thanh toán theo ranh giới rõ ràng với Java và Spring
+# Designing an Order, Inventory, and Payment Example with Clear Boundaries Using Java and Spring
 
-Một luồng đặt hàng thường liên quan đến nhiều quy tắc khác nhau: xác nhận đơn, giữ tồn kho, ủy quyền thanh toán, xử lý từ chối, hoàn tác khi một bước thất bại và thông báo kết quả cho khách hàng. Nếu tất cả logic, bảng dữ liệu và tích hợp bên ngoài được đặt trong một service lớn, hệ thống ban đầu có thể dễ viết nhưng nhanh chóng trở nên khó thay đổi. Nếu chia quá nhỏ mà các service vẫn truy cập chung database hoặc phải deploy cùng nhau, kiến trúc phân tán cũng không tạo được sự độc lập.
+An ordering flow typically involves multiple distinct rules: validating the order, reserving inventory, authorizing payment, handling declines, rolling back when a step fails, and notifying the customer of the outcome. If all logic, database tables, and external integrations are placed in a single large service, the system may be easy to write initially but quickly becomes difficult to change. If split too granularly while services still access a shared database or must deploy together, a distributed architecture likewise fails to achieve independence.
 
-Bài học này xây dựng một ví dụ Microservices bằng Java và Spring, tập trung vào ba năng lực: **Order**, **Inventory** và **Payment**. Mỗi năng lực có trách nhiệm nghiệp vụ, dữ liệu và contract riêng. Order điều phối hành trình mua hàng; Inventory quản lý số lượng có thể bán và việc giữ hàng; Payment quản lý authorization, capture, refund và tương tác với cổng thanh toán.
+This lesson builds a Microservices example using Java and Spring, focusing on three capabilities: **Order**, **Inventory**, and **Payment**. Each capability has its own business responsibilities, data, and contracts. Order orchestrates the purchasing journey; Inventory manages sellable quantities and stock reservations; Payment manages authorization, capture, refund, and payment gateway interactions.
 
-Thiết kế cần giữ được các ranh giới sau:
+The design must preserve the following boundaries:
 
-- **Order Service** sở hữu đơn hàng, trạng thái đơn và tiến trình checkout.
-- **Inventory Service** sở hữu số lượng tồn, reservation và quy tắc giữ/giải phóng hàng.
-- **Payment Service** sở hữu payment intent, authorization, capture, void và refund.
-- Các service giao tiếp qua API hoặc event contract đã công bố. Service consumer không truy cập trực tiếp database của provider.
-- Không tạo một transaction ACID xuyên ba database. Workflow dùng saga, idempotency, outbox/inbox và các thao tác bù trừ.
+- **Order Service** owns the order, order status, and checkout progress.
+- **Inventory Service** owns stock quantities, reservations, and stock hold/release rules.
+- **Payment Service** owns payment intents, authorization, capture, void, and refund.
+- Services communicate via published API or event contracts. A consumer service does not directly access a provider's database.
+- Do not create an ACID transaction spanning three databases. The workflow uses sagas, idempotency, outbox/inbox, and compensating actions.
 
-Bài viết thuộc nhóm **Java và Spring** trong kiến trúc hệ thống Microservices. Các đoạn mã là ví dụ thiết kế để giải thích ranh giới và cách phối hợp; cần bổ sung cấu hình, validation, exception mapping, bảo mật, migration và test theo ứng dụng thực tế.
+This article belongs to the **Java and Spring** group in Microservices system architecture. The code snippets are design examples to explain boundaries and coordination; configuration, validation, exception mapping, security, migrations, and tests must be added according to the real application.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Xác định trách nhiệm và quyền sở hữu dữ liệu của Order, Inventory và Payment.
-- Phân biệt domain model, DTO/API contract, persistence entity và event schema.
-- Thiết kế luồng đặt hàng có giữ hàng và thanh toán mà không dùng transaction phân tán.
-- Sử dụng saga orchestration để điều phối các bước và compensation khi lỗi.
-- Hiểu vai trò của idempotency key, transactional outbox, inbox/deduplication và retry.
-- Tổ chức code Spring Boot theo domain/application/adapter/infrastructure.
-- Thiết kế endpoint, request/response, event và trạng thái nghiệp vụ rõ ràng.
-- Xử lý timeout không rõ kết quả, duplicate event, message đến trễ và eventual consistency.
-- Kiểm thử từng service, contract giữa service và toàn bộ workflow.
-- Triển khai quan sát, bảo mật, versioning và vận hành phù hợp.
+- Define the responsibilities and data ownership of Order, Inventory, and Payment.
+- Distinguish between domain models, DTO/API contracts, persistence entities, and event schemas.
+- Design an ordering flow with inventory reservation and payment without using distributed transactions.
+- Use saga orchestration to coordinate steps and compensation on failure.
+- Understand the roles of idempotency keys, transactional outbox, inbox/deduplication, and retries.
+- Organize Spring Boot code by domain/application/adapter/infrastructure.
+- Design clear endpoints, requests/responses, events, and business states.
+- Handle ambiguous timeouts, duplicate events, late-arriving messages, and eventual consistency.
+- Test individual services, inter-service contracts, and the end-to-end workflow.
+- Implement appropriate observability, security, versioning, and operations.
 
-## 2. Bài toán nghiệp vụ
+## 2. Business Problem
 
-Một khách hàng gửi yêu cầu tạo đơn hàng gồm các mặt hàng và phương thức thanh toán. Hệ thống cần:
+A customer submits a request to create an order containing items and a payment method. The system needs to:
 
-1. Kiểm tra request và xác định giá trị đơn theo chính sách đáng tin cậy.
-2. Tạo bản ghi đơn hàng với trạng thái ban đầu.
-3. Yêu cầu Inventory giữ số lượng cho từng SKU.
-4. Nếu giữ hàng thành công, yêu cầu Payment authorization.
-5. Nếu payment bị từ chối, giải phóng reservation.
-6. Nếu cả hai bước thành công, xác nhận đơn hàng.
-7. Nếu một thao tác có kết quả không rõ do timeout, truy vấn trạng thái bằng idempotency key trước khi quyết định retry hoặc compensation.
-8. Gửi event để các luồng Fulfillment, Notification và Analytics tiếp tục xử lý.
+1. Validate the request and determine the order total according to a trusted pricing policy.
+2. Create an order record with an initial status.
+3. Request Inventory to reserve the quantity for each SKU.
+4. If the reservation succeeds, request Payment authorization.
+5. If payment is declined, release the reservation.
+6. If both steps succeed, confirm the order.
+7. If an operation has an unknown outcome due to a timeout, query the status using the idempotency key before deciding whether to retry or compensate.
+8. Emit events so Fulfillment, Notification, and Analytics flows can continue processing.
 
-Không nên hiểu “đặt hàng thành công” là mọi thao tác bên dưới đã hoàn tất đồng thời trong một transaction database. Hệ thống phân tán cần trạng thái trung gian có ý nghĩa và khả năng phục hồi.
+"Order placed successfully" should not be interpreted as meaning all underlying operations completed simultaneously in a single database transaction. Distributed systems require meaningful intermediate states and recoverability.
 
-### 2.1. Các giả định của ví dụ
+### 2.1. Example Assumptions
 
-- Một order có thể chứa nhiều SKU.
-- Inventory quản lý số lượng khả dụng theo SKU và có thể giữ hàng tạm thời.
-- Payment gateway hỗ trợ một cơ chế tham chiếu/idempotency phù hợp hoặc Payment Service có lớp chống lặp riêng.
-- Order Service điều phối saga.
-- Các service có database riêng về mặt ownership.
-- Message broker được dùng cho event/command bất đồng bộ.
-- Checkout có thể trả về trạng thái PENDING trong khi workflow hoàn tất.
+- An order can contain multiple SKUs.
+- Inventory manages available quantities by SKU and can hold stock temporarily.
+- The payment gateway supports a suitable reference/idempotency mechanism, or Payment Service has its own deduplication layer.
+- Order Service orchestrates the saga.
+- Services have separate databases in terms of ownership.
+- A message broker is used for asynchronous events/commands.
+- Checkout may return a PENDING status while the workflow completes.
 
-Trong hệ thống thật, cần quyết định khi nào capture tiền: ngay sau khi authorization, khi giao hàng hoặc theo chính sách fulfillment. Ví dụ này dùng authorization trước; capture có thể là bước sau khi đơn được xác nhận hoặc khi nghiệp vụ cho phép.
+In a real system, it is necessary to decide when to capture funds: immediately after authorization, upon shipment, or according to fulfillment policy. This example uses authorization first; capture can be a later step after the order is confirmed or when business rules permit.
 
-## 3. Xác định ranh giới trách nhiệm
+## 3. Defining Responsibility Boundaries
 
 ### 3.1. Order Service
 
-Order Service sở hữu:
+Order Service owns:
 
-- Order ID và tenant/customer reference phù hợp.
-- Danh sách item đã được chấp nhận cho đơn.
-- Snapshot giá và currency tại thời điểm đặt.
-- Trạng thái nghiệp vụ của đơn.
-- Lịch sử các bước saga và correlation ID.
-- Quyết định khi nào order được xác nhận hoặc hủy.
-- API để khách hàng/nhân viên tra cứu đơn.
-- Event OrderPlaced, OrderConfirmed, OrderCancelled hoặc trạng thái tương ứng.
+- The Order ID and appropriate tenant/customer reference.
+- The list of items accepted for the order.
+- A snapshot of prices and currency at the time of placement.
+- The business status of the order.
+- The history of saga steps and correlation ID.
+- The decision of when an order is confirmed or cancelled.
+- APIs for customers/staff to look up orders.
+- OrderPlaced, OrderConfirmed, OrderCancelled events or corresponding statuses.
 
-Order Service **không** sở hữu:
+Order Service does **not** own:
 
-- Số lượng tồn kho chính thức.
-- Logic trừ tồn kho trong database của Inventory.
-- Payment account, gateway token hoặc trạng thái giao dịch chính thức.
-- Schema nội bộ của Inventory/Payment.
+- Authoritative inventory stock quantities.
+- Stock deduction logic in Inventory's database.
+- Payment accounts, gateway tokens, or authoritative transaction statuses.
+- Internal schemas of Inventory/Payment.
 
-Order lưu thông tin cần thiết để mô tả đơn tại thời điểm mua. Nó có thể lưu SKU, tên sản phẩm, đơn giá, currency và quantity như snapshot, nhưng snapshot này không biến Order thành owner của catalog hay inventory.
+Order stores the information needed to describe the order at the time of purchase. It can store the SKU, product name, unit price, currency, and quantity as a snapshot, but this snapshot does not make Order the owner of catalog or inventory.
 
 ### 3.2. Inventory Service
 
-Inventory Service sở hữu:
+Inventory Service owns:
 
-- Stock theo SKU và location/warehouse.
-- Available quantity, reserved quantity hoặc ledger tương ứng.
-- Reservation ID, order reference và thời hạn giữ hàng.
-- Quy tắc không cho số lượng khả dụng xuống dưới mức cho phép.
-- Thao tác reserve, commit/consume và release.
-- Event InventoryReserved, InventoryRejected, ReservationReleased.
+- Stock by SKU and location/warehouse.
+- Available quantity, reserved quantity, or the corresponding ledger.
+- Reservation ID, order reference, and reservation expiration time.
+- Rules preventing available quantity from dropping below allowed levels.
+- Reserve, commit/consume, and release operations.
+- InventoryReserved, InventoryRejected, and ReservationReleased events.
 
-Inventory Service không cần biết chi tiết giao diện checkout hoặc cách Payment gateway hoạt động. Nó chỉ cần biết yêu cầu giữ một số lượng cho một order với mã tham chiếu duy nhất.
+Inventory Service does not need to know checkout UI details or how the Payment gateway works. It only needs to know about a request to reserve a quantity for an order with a unique reference code.
 
 ### 3.3. Payment Service
 
-Payment Service sở hữu:
+Payment Service owns:
 
-- Payment ID và payment attempt.
-- Trạng thái authorization/capture/void/refund.
-- Idempotency key và external transaction reference.
-- Token/payment method reference theo chính sách bảo mật.
-- Tích hợp gateway, retry và reconciliation.
-- Audit trail và kết quả giao dịch.
+- Payment ID and payment attempts.
+- Authorization/capture/void/refund statuses.
+- Idempotency keys and external transaction references.
+- Tokens/payment method references according to security policy.
+- Gateway integration, retries, and reconciliation.
+- Audit trail and transaction outcomes.
 
-Payment Service không đọc bảng Order để tự suy ra số tiền. Nó nhận amount/currency và order reference qua contract đã được xác thực. Order là nơi xác định khoản tiền cần thanh toán; Payment là nơi chịu trách nhiệm xử lý giao dịch và trạng thái payment.
+Payment Service does not read the Order table to infer the amount on its own. It receives amount/currency and order reference through a validated contract. Order is where the payable amount is determined; Payment is responsible for processing the transaction and payment status.
 
-### 3.4. Bảng ownership
+### 3.4. Ownership Table
 
-| Khái niệm | Owner | Consumer |
+| Concept | Owner | Consumer |
 |---|---|---|
 | Order status | Order | Web/Mobile, Fulfillment |
 | Order item snapshot | Order | Notification, Reporting |
-| Available stock | Inventory | Order qua API/command |
-| Reservation | Inventory | Order qua API/event |
-| Payment authorization | Payment | Order qua API/event |
-| Gateway transaction ID | Payment | Support qua Payment API |
-| Checkout saga state | Order | Operations/Support qua API |
-| Customer identity | Identity/Customer context | Ba service theo nhu cầu |
+| Available stock | Inventory | Order via API/command |
+| Reservation | Inventory | Order via API/event |
+| Payment authorization | Payment | Order via API/event |
+| Gateway transaction ID | Payment | Support via Payment API |
+| Checkout saga state | Order | Operations/Support via API |
+| Customer identity | Identity/Customer context | Three services as needed |
 
-Nếu hai service cần cùng một thông tin, hãy xác định ai là nguồn sự thật và consumer nhận dữ liệu qua contract hoặc projection. Không chia sẻ JPA entity hoặc quyền ghi database để tiết kiệm vài dòng code.
+If two services need the same information, determine who the source of truth is and let consumers receive the data via contracts or projections. Do not share JPA entities or database write privileges just to save a few lines of code.
 
-## 4. Sơ đồ kiến trúc tổng thể
+## 4. Overall Architecture Diagram
 
 ~~~text
                          Client
@@ -160,11 +160,11 @@ Nếu hai service cần cùng một thông tin, hãy xác định ai là nguồn
         Fulfillment    Notification    Analytics
 ~~~
 
-Sơ đồ mô tả các ranh giới logic. Một triển khai có thể dùng REST cho thao tác cần phản hồi ngay và broker cho event/retry. Có thể dùng message broker cho cả command và event nếu có correlation, reply channel và timeout policy rõ. Tránh đồng thời duy trì nhiều cách giao tiếp không có lý do.
+The diagram illustrates logical boundaries. An implementation may use REST for operations needing immediate feedback and a broker for events/retries. A message broker can be used for both commands and events if correlation, reply channels, and timeout policies are clear. Avoid maintaining multiple communication mechanisms simultaneously without reason.
 
-## 5. Luồng đặt hàng và trạng thái nghiệp vụ
+## 5. Ordering Flow and Business States
 
-Một luồng saga minh họa:
+An illustrative saga flow:
 
 ~~~text
 Client
@@ -202,54 +202,54 @@ Order CONFIRMED
 OrderConfirmed event
 ~~~
 
-Một triển khai bất đồng bộ có thể trả HTTP 202 Accepted cùng orderId và trạng thái PENDING, rồi client polling hoặc nhận notification. Một triển khai đồng bộ có thể đợi một khoảng thời gian giới hạn nhưng vẫn cần trả trạng thái “đang xử lý” nếu workflow chưa xong.
+An asynchronous implementation can return HTTP 202 Accepted with an orderId and PENDING status, and the client then polls or receives a notification. A synchronous implementation can wait for a bounded duration but still needs to return a "processing" status if the workflow has not finished.
 
-### 5.1. State machine của Order
+### 5.1. Order State Machine
 
-| Trạng thái | Ý nghĩa | Chuyển trạng thái hợp lệ thường gặp |
+| Status | Meaning | Common Valid Transitions |
 |---|---|---|
-| PENDING | Đã nhận yêu cầu, đang kiểm tra các bước | INVENTORY_RESERVED, CANCELLED |
-| INVENTORY_RESERVED | Đã giữ đủ số lượng | PAYMENT_PENDING, CANCELLED |
-| PAYMENT_PENDING | Đang xử lý authorization | PAYMENT_AUTHORIZED, PAYMENT_FAILED, PAYMENT_UNKNOWN |
-| PAYMENT_UNKNOWN | Kết quả gateway chưa xác định | PAYMENT_AUTHORIZED, PAYMENT_FAILED, MANUAL_REVIEW |
-| PAYMENT_AUTHORIZED | Tiền đã được authorize | CONFIRMED, COMPENSATION_PENDING |
-| CONFIRMED | Đơn được xác nhận | FULFILLING, CANCEL_REQUESTED |
-| CANCELLED | Đơn đã hủy theo quy tắc nghiệp vụ | Terminal hoặc trạng thái xử lý hủy riêng |
-| COMPENSATION_PENDING | Đang hoàn tác reservation/payment | CANCELLED, MANUAL_REVIEW |
+| PENDING | Request received, validating steps | INVENTORY_RESERVED, CANCELLED |
+| INVENTORY_RESERVED | Sufficient stock reserved | PAYMENT_PENDING, CANCELLED |
+| PAYMENT_PENDING | Processing authorization | PAYMENT_AUTHORIZED, PAYMENT_FAILED, PAYMENT_UNKNOWN |
+| PAYMENT_UNKNOWN | Gateway outcome undetermined | PAYMENT_AUTHORIZED, PAYMENT_FAILED, MANUAL_REVIEW |
+| PAYMENT_AUTHORIZED | Funds authorized | CONFIRMED, COMPENSATION_PENDING |
+| CONFIRMED | Order confirmed | FULFILLING, CANCEL_REQUESTED |
+| CANCELLED | Order cancelled per business rules | Terminal or separate cancellation-handling state |
+| COMPENSATION_PENDING | Rolling back reservation/payment | CANCELLED, MANUAL_REVIEW |
 
-Tên và số trạng thái có thể đơn giản hóa tùy sản phẩm. Điều quan trọng là mọi chuyển trạng thái phải được kiểm tra từ trạng thái hiện tại, tránh một event cũ làm order đã CONFIRMED quay về PENDING.
+State names and counts can be simplified depending on the product. What matters is that every state transition must be validated against the current state, preventing an old event from reverting a CONFIRMED order back to PENDING.
 
-### 5.2. State machine của Inventory Reservation
+### 5.2. Inventory Reservation State Machine
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| REQUESTED | Đã nhận yêu cầu reserve |
-| RESERVED | Đã giữ số lượng trong thời hạn |
-| COMMITTED | Reservation đã được dùng cho đơn/fulfillment |
-| RELEASED | Đã giải phóng số lượng |
-| EXPIRED | Hết thời hạn giữ theo policy |
-| REJECTED | Không đủ hàng hoặc request không hợp lệ |
+| REQUESTED | Reservation request received |
+| RESERVED | Quantity held within expiration window |
+| COMMITTED | Reservation consumed for order/fulfillment |
+| RELEASED | Quantity released |
+| EXPIRED | Hold duration expired per policy |
+| REJECTED | Insufficient stock or invalid request |
 
-### 5.3. State machine của Payment
+### 5.3. Payment State Machine
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| CREATED | Đã tạo payment attempt |
-| AUTHORIZING | Đang gọi gateway |
-| AUTHORIZED | Gateway xác nhận authorization |
-| DECLINED | Gateway từ chối rõ ràng |
-| UNKNOWN | Timeout hoặc kết quả chưa thể kết luận |
-| CAPTURED | Đã capture tiền |
-| VOIDED | Authorization đã được hủy |
-| REFUND_PENDING | Đang xử lý refund |
-| REFUNDED | Đã hoàn tiền |
-| FAILED | Lỗi cuối cùng theo chính sách |
+| CREATED | Payment attempt created |
+| AUTHORIZING | Calling gateway |
+| AUTHORIZED | Gateway confirmed authorization |
+| DECLINED | Gateway explicitly declined |
+| UNKNOWN | Timeout or inconclusive outcome |
+| CAPTURED | Funds captured |
+| VOIDED | Authorization cancelled |
+| REFUND_PENDING | Processing refund |
+| REFUNDED | Funds refunded |
+| FAILED | Terminal failure per policy |
 
-Không gom tất cả lỗi vào FAILED. Timeout có thể xảy ra sau khi gateway đã xử lý thành công; gọi lại một cách mù quáng có thể tạo giao dịch trùng.
+Do not lump all errors into FAILED. A timeout can occur after the gateway has already processed successfully; blindly calling again can create duplicate transactions.
 
-## 6. Thiết kế repository theo ranh giới
+## 6. Designing the Repository Along Boundaries
 
-Một mono-repository vẫn có thể giữ service boundaries rõ:
+A mono-repository can still maintain clear service boundaries:
 
 ~~~text
 commerce-platform/
@@ -280,20 +280,20 @@ commerce-platform/
     observability/
 ~~~
 
-Thư mục contracts chỉ chứa schema/giao diện công khai có version. Không đưa entity JPA, repository hoặc internal domain classes của service vào thư viện dùng chung.
+The contracts directory contains only versioned public schemas/interfaces. Do not place JPA entities, repositories, or internal domain classes of a service into a shared library.
 
-Một cách tổ chức package trong mỗi service:
+One way to organize packages within each service:
 
-- **api:** Controller, request/response DTO, exception mapping.
-- **application:** Use case, command handler, transaction orchestration cục bộ.
-- **domain:** Entity/aggregate, value object, domain service, invariant.
-- **infrastructure:** JPA repository implementation, HTTP client, broker adapter, outbox relay.
+- **api:** Controllers, request/response DTOs, exception mapping.
+- **application:** Use cases, command handlers, local transaction orchestration.
+- **domain:** Entities/aggregates, value objects, domain services, invariants.
+- **infrastructure:** JPA repository implementations, HTTP clients, broker adapters, outbox relay.
 
-Không bắt buộc dùng đúng tên package. Điều quan trọng là domain không phụ thuộc framework và các adapter là nơi chuyển đổi giữa thế giới bên ngoài với mô hình nghiệp vụ.
+It is not mandatory to use these exact package names. What matters is that the domain does not depend on frameworks and adapters are where the external world is translated to and from the business model.
 
-## 7. Contract của Order API
+## 7. Order API Contract
 
-Một endpoint tạo đơn:
+An order creation endpoint:
 
 ~~~http
 POST /api/v1/orders HTTP/1.1
@@ -316,9 +316,9 @@ Idempotency-Key: 6b8c2b2e-unique-client-request
 }
 ~~~
 
-Token trong ví dụ là reference do một quy trình thanh toán an toàn cấp, không phải số thẻ thô. Không lưu hoặc log thông tin thẻ nhạy cảm trong Order Service.
+The token in the example is a reference issued by a secure payment process, not a raw card number. Do not store or log sensitive card information in Order Service.
 
-Order Service nên lấy giá từ Catalog/Pricing context hoặc snapshot đã được xác minh ở backend. Không tin unitPrice do client tự gửi. Response có thể là:
+Order Service should fetch prices from the Catalog/Pricing context or a backend-verified snapshot. Do not trust unitPrice submitted directly by the client. The response might be:
 
 ~~~json
 {
@@ -329,9 +329,9 @@ Order Service nên lấy giá từ Catalog/Pricing context hoặc snapshot đã 
 }
 ~~~
 
-Với HTTP 202, response chỉ xác nhận yêu cầu đã được tiếp nhận. Client cần tra trạng thái qua statusUrl hoặc nhận thông báo. Nếu workflow hoàn tất nhanh, API có thể trả 201/200 theo semantics được công bố; không hứa đơn đã CONFIRMED khi các bước bất đồng bộ chưa hoàn tất.
+With HTTP 202, the response only confirms that the request has been accepted. The client needs to poll status via statusUrl or receive notifications. If the workflow completes quickly, the API can return 201/200 according to published semantics; do not promise the order is CONFIRMED when asynchronous steps have not yet completed.
 
-### 7.1. DTO không phải domain entity
+### 7.1. DTOs Are Not Domain Entities
 
 Request:
 
@@ -359,11 +359,11 @@ public record PlaceOrderResponse(
 ) {}
 ~~~
 
-Các DTO này thuộc API layer. Domain model có thể có kiểu OrderId, Money, Quantity, OrderLine và trạng thái dạng enum/value object. Không dùng request DTO làm JPA entity chỉ để giảm số class.
+These DTOs belong to the API layer. The domain model can have types such as OrderId, Money, Quantity, OrderLine, and enum/value object statuses. Do not use request DTOs as JPA entities just to reduce class count.
 
-## 8. Domain model của Order
+## 8. Order Domain Model
 
-Một ví dụ rút gọn:
+An abbreviated example:
 
 ~~~java
 public enum OrderStatus {
@@ -391,22 +391,22 @@ public record Money(long amountMinor, String currency) {
 }
 ~~~
 
-Dùng đơn vị tiền nhỏ nhất (ví dụ VND đồng hoặc cents tùy currency) và currency code rõ ràng giúp tránh sai số floating point. Với currency có quy tắc số lẻ khác nhau, cần thư viện/chính sách tiền tệ phù hợp thay vì mặc định mọi currency có hai chữ số thập phân.
+Using the smallest currency unit (for example VND dong or cents depending on the currency) and an explicit currency code helps avoid floating-point rounding errors. For currencies with different fractional rules, use an appropriate currency library/policy instead of assuming every currency has two decimal places.
 
-Aggregate Order nên bảo vệ các invariant của chính Order:
+The Order aggregate should protect Order's own invariants:
 
-- Order phải có ít nhất một item hợp lệ.
-- Quantity dương và có giới hạn.
-- Currency thống nhất theo quy tắc.
-- Tổng tiền được tính từ snapshot giá đáng tin cậy.
-- Không cho transition từ trạng thái terminal về trạng thái ban đầu.
-- Chỉ xác nhận khi điều kiện nghiệp vụ được thỏa mãn.
+- An order must have at least one valid item.
+- Quantity is positive and bounded.
+- Currency is consistent according to rules.
+- Total amount is calculated from a trusted price snapshot.
+- Do not allow transitions from a terminal state back to an initial state.
+- Confirm only when business preconditions are satisfied.
 
-Domain Order không tự trừ tồn kho hoặc gọi gateway. Nó phát sinh ý định nghiệp vụ; application layer điều phối các capability bên ngoài.
+The Order domain does not directly deduct inventory or call the gateway. It expresses business intent; the application layer coordinates external capabilities.
 
-## 9. Order application service trong Spring
+## 9. Order Application Service in Spring
 
-Controller chỉ tiếp nhận HTTP, validate cấu trúc request và gọi use case:
+The controller only accepts HTTP requests, validates request structure, and invokes the use case:
 
 ~~~java
 @RestController
@@ -441,7 +441,7 @@ class OrderController {
 }
 ~~~
 
-Use case ghi Order, saga state và outbox command trong **một transaction cục bộ của Order DB**:
+The use case writes the Order, saga state, and outbox command within **a single local transaction of the Order DB**:
 
 ~~~java
 @Service
@@ -485,13 +485,13 @@ class PlaceOrderService implements PlaceOrderUseCase {
 }
 ~~~
 
-Đây là pseudocode có kiểu dữ liệu và method minh họa; cần triển khai uniqueness constraint cho idempotency key và xử lý race condition khi hai request cùng key đến đồng thời. Nếu transaction commit thất bại, cả order và outbox record phải rollback cùng nhau.
+This is pseudocode with illustrative types and methods; you must implement a uniqueness constraint for the idempotency key and handle race conditions when two requests with the same key arrive concurrently. If the transaction commit fails, both the order and the outbox record must roll back together.
 
-**Không gọi Inventory hoặc Payment qua HTTP bên trong transaction database dài.** Gọi mạng trong transaction có thể giữ connection/lock lâu và không thể rollback side effect đã xảy ra ở service khác.
+**Do not call Inventory or Payment over HTTP inside a long database transaction.** Making network calls inside a transaction can hold connections/locks for a long time and cannot roll back side effects that already occurred in another service.
 
-## 10. Order database và outbox
+## 10. Order Database and Outbox
 
-Order Service có thể sở hữu các bảng:
+Order Service can own the following tables:
 
 ~~~sql
 CREATE TABLE orders (
@@ -538,38 +538,38 @@ CREATE TABLE outbox_messages (
 );
 ~~~
 
-Schema là ví dụ; chọn kiểu cột, index, JSON/JSONB và timestamp theo database thực tế. Outbox relay đọc các record chưa publish và gửi lên broker. Việc publish có thể lặp lại nếu relay crash sau khi gửi nhưng trước khi đánh dấu published; consumer cần idempotency.
+The schema is illustrative; choose column types, indexes, JSON/JSONB, and timestamps according to the actual database. The outbox relay reads unpublished records and sends them to the broker. Publishing may repeat if the relay crashes after sending but before marking as published; consumers need idempotency.
 
-### 10.1. Transactional outbox giải quyết điều gì?
+### 10.1. What Does the Transactional Outbox Solve?
 
-Nếu code làm:
+If the code does:
 
-1. Commit Order vào database.
-2. Publish OrderPlaced lên broker.
+1. Commit Order to the database.
+2. Publish OrderPlaced to the broker.
 
-Process có thể chết giữa hai bước, tạo order nhưng không có event. Nếu publish trước commit, consumer có thể nhận event cho order chưa tồn tại.
+The process may crash between the two steps, creating an order with no event. If published before commit, consumers may receive an event for an order that does not yet exist.
 
-Outbox ghi business state và message trong cùng transaction local. Một publisher độc lập gửi message sau commit. Đây là đảm bảo ghi nhận ý định phát event cùng dữ liệu; nó **không** tự bảo đảm message chỉ được giao đúng một lần.
+The outbox records business state and the message in the same local transaction. An independent publisher sends the message after commit. This guarantees recording the intent to emit the event alongside the data; it does **not** by itself guarantee the message is delivered strictly once.
 
-### 10.2. Outbox relay
+### 10.2. Outbox Relay
 
-Có thể triển khai bằng polling, CDC hoặc connector phù hợp. Khi polling:
+It can be implemented using polling, CDC, or an appropriate connector. When polling:
 
-- Chọn record chưa publish theo batch có giới hạn.
-- Gửi message có messageId ổn định.
-- Đánh dấu published sau khi broker xác nhận.
-- Retry có backoff khi broker lỗi.
-- Theo dõi tuổi record chưa publish và tốc độ backlog.
-- Có chính sách retention/cleanup.
-- Không xóa record chưa có bằng chứng đã publish.
+- Select unpublished records in bounded batches.
+- Send messages with a stable messageId.
+- Mark as published after broker confirmation.
+- Retry with backoff when the broker errors.
+- Monitor the age of unpublished records and backlog rate.
+- Maintain a retention/cleanup policy.
+- Do not delete records without proof of publication.
 
-Nếu dùng CDC, cần quản lý offset, schema và quyền truy cập log thay đổi database.
+If using CDC, manage offsets, schemas, and permissions to access the database change log.
 
-## 11. Inventory API và reservation
+## 11. Inventory API and Reservation
 
-Inventory không chỉ có một endpoint “trừ stock”. Nó cần mô hình reservation để tránh giữ hàng vô thời hạn và để saga có thể compensation.
+Inventory does not merely have a "deduct stock" endpoint. It needs a reservation model to avoid holding stock indefinitely and to allow the saga to compensate.
 
-Một contract:
+A contract:
 
 ~~~http
 POST /api/v1/reservations HTTP/1.1
@@ -587,7 +587,7 @@ Idempotency-Key: reserve-order-9001
 }
 ~~~
 
-Response khi thành công:
+Success response:
 
 ~~~json
 {
@@ -597,9 +597,9 @@ Response khi thành công:
 }
 ~~~
 
-Response từ chối cần mã lỗi ổn định, ví dụ INSUFFICIENT_STOCK, SKU_NOT_SELLABLE hoặc RESERVATION_EXPIRED. Không để consumer phải parse message text để quyết định nghiệp vụ.
+Rejection responses need stable error codes, such as INSUFFICIENT_STOCK, SKU_NOT_SELLABLE, or RESERVATION_EXPIRED. Do not force consumers to parse message text to make business decisions.
 
-### 11.1. Schema Inventory
+### 11.1. Inventory Schema
 
 ~~~sql
 CREATE TABLE inventory_stock (
@@ -631,11 +631,11 @@ CREATE TABLE inventory_reservation_items (
 );
 ~~~
 
-Inventory DB là nguồn sự thật của stock/reservation. Order chỉ lưu reservation ID và kết quả cần thiết để mô tả tiến trình.
+Inventory DB is the source of truth for stock/reservations. Order only stores the reservation ID and necessary outcomes to describe progress.
 
-### 11.2. Giữ hàng phải atomic ở Inventory
+### 11.2. Stock Reservation Must Be Atomic in Inventory
 
-Một thao tác cập nhật có điều kiện:
+A conditional update operation:
 
 ~~~sql
 UPDATE inventory_stock
@@ -647,19 +647,19 @@ WHERE sku = :sku
   AND available_quantity >= :quantity;
 ~~~
 
-Nếu số row được cập nhật bằng 1, thao tác giữ hàng cho SKU đó thành công; nếu bằng 0, cần xác định không đủ hàng hoặc SKU không tồn tại theo contract. Với nhiều item, toàn bộ reservation cần được xử lý trong một transaction cục bộ của Inventory để tránh giữ được một nửa giỏ hàng mà không có trạng thái rõ.
+If the updated row count is 1, reserving that SKU succeeded; if 0, it must determine whether stock is insufficient or the SKU does not exist per contract. For multiple items, the entire reservation must be processed in a single local Inventory transaction to avoid reserving half a cart without a clear status.
 
-Nếu cùng một SKU xuất hiện nhiều lần trong request, nên gộp quantity trước khi reserve. Với nhiều warehouse, thuật toán phân bổ phải được quyết định trong Inventory, không để Order tự truy cập từng kho.
+If the same SKU appears multiple times in the request, aggregate the quantities before reserving. With multiple warehouses, the allocation algorithm must be decided inside Inventory, without letting Order access individual warehouses directly.
 
-### 11.3. Reservation và expiry
+### 11.3. Reservation and Expiry
 
-Reservation cần TTL hoặc thời điểm hết hạn. Một scheduled job có thể tìm reservation RESERVED quá hạn và giải phóng stock. Nhưng job có thể chạy lặp hoặc race với commit/release; chuyển trạng thái cần conditional update/version để chỉ một bên thắng.
+Reservations need a TTL or expiration timestamp. A scheduled job can find expired RESERVED reservations and release stock. However, the job can run repeatedly or race with commit/release; state transitions need conditional updates/versions so only one side wins.
 
-Nếu payment timeout và saga đang ở trạng thái UNKNOWN, không nên tự giải phóng reservation quá sớm khi kết quả thanh toán chưa được xác minh. Thời hạn giữ hàng phải phối hợp với deadline, retry và reconciliation của Payment.
+If payment times out and the saga is in the UNKNOWN state, do not automatically release the reservation too early before the payment outcome is verified. The reservation hold duration must coordinate with Payment deadlines, retries, and reconciliation.
 
-## 12. Inventory application service
+## 12. Inventory Application Service
 
-Use case reserve phải bảo vệ invariant trong transaction local:
+The reserve use case must protect invariants within a local transaction:
 
 ~~~java
 @Service
@@ -714,13 +714,13 @@ class ReserveInventoryService {
 }
 ~~~
 
-Nếu một SKU không đủ, exception phải làm rollback mọi cập nhật stock trong transaction Inventory. Khi dùng JPA, kiểm tra transaction rollback rules; checked exception có thể không rollback mặc định tùy cấu hình. Với bulk SQL, cần xử lý số row cập nhật và lock/version phù hợp.
+If one SKU is insufficient, the exception must roll back all stock updates in the Inventory transaction. When using JPA, check transaction rollback rules; checked exceptions may not roll back by default depending on configuration. With bulk SQL, handle updated row counts and appropriate locking/versioning.
 
-Không đặt logic giữ stock trong Order Service bằng cách cho Order gọi repository Inventory. Điều đó phá data ownership và tạo transaction coupling.
+Do not place stock reservation logic in Order Service by having Order call Inventory repositories. That breaks data ownership and creates transaction coupling.
 
-## 13. Payment API và authorization
+## 13. Payment API and Authorization
 
-Payment Service cung cấp một contract tách khỏi gateway cụ thể:
+Payment Service provides a contract decoupled from any specific gateway:
 
 ~~~http
 POST /api/v1/payment-authorizations HTTP/1.1
@@ -748,15 +748,15 @@ Response:
 }
 ~~~
 
-Token phải được quản lý theo chuẩn bảo mật của nhà cung cấp. Không gửi PAN/CVV qua Order Service nếu có thể dùng tokenization; không ghi payment token hoặc dữ liệu nhạy cảm vào log.
+Tokens must be managed according to the provider's security standards. Do not send PAN/CVV through Order Service when tokenization can be used; do not write payment tokens or sensitive data to logs.
 
-### 13.1. Payment không phụ thuộc schema Order
+### 13.1. Payment Does Not Depend on the Order Schema
 
-Payment nhận orderId làm reference để đối soát, nhưng không truy vấn Order DB để tính tiền hoặc kiểm tra trạng thái. Nếu Payment cần biết lệnh có hợp lệ, contract phải mang đủ thông tin và có cơ chế authorization/service-to-service trust phù hợp.
+Payment receives orderId as a reference for reconciliation, but does not query the Order DB to calculate amounts or check status. If Payment needs to know whether an instruction is valid, the contract must carry sufficient information and have appropriate authorization/service-to-service trust mechanisms.
 
-### 13.2. Gateway adapter
+### 13.2. Gateway Adapter
 
-Application service nên phụ thuộc một port:
+The application service should depend on a port:
 
 ~~~java
 public interface PaymentGateway {
@@ -767,7 +767,7 @@ public interface PaymentGateway {
 }
 ~~~
 
-Adapter triển khai giao thức của provider:
+The adapter implements the provider's protocol:
 
 ~~~java
 @Component
@@ -803,38 +803,38 @@ class ExternalPaymentGatewayAdapter implements PaymentGateway {
 }
 ~~~
 
-Các method có phần thân minh họa để thể hiện port/adapter boundary; production code cần gọi SDK/HTTP client thật, timeout, authentication, error mapping, idempotency và observability. Domain/application không nên biết tên field hoặc exception riêng của gateway.
+The methods have illustrative bodies to demonstrate the port/adapter boundary; production code must call the real SDK/HTTP client with timeouts, authentication, error mapping, idempotency, and observability. Domain/application should not know gateway-specific field names or exceptions.
 
-## 14. Saga orchestration trong Order
+## 14. Saga Orchestration in Order
 
-Một saga là chuỗi thao tác local của nhiều service. Mỗi thao tác có kết quả và có thể có **compensating action** để bù lại khi workflow không thể tiếp tục.
+A saga is a sequence of local operations across multiple services. Each operation has an outcome and may have a **compensating action** to make up for it when the workflow cannot proceed.
 
-Trong ví dụ:
+In the example:
 
-| Bước | Service | Thao tác | Compensation |
+| Step | Service | Operation | Compensation |
 |---|---|---|---|
-| 1 | Order | Tạo order PENDING và saga | Hủy order nếu chưa phát sinh side effect |
+| 1 | Order | Create PENDING order and saga | Cancel order if no side effects occurred |
 | 2 | Inventory | Reserve stock | Release reservation |
 | 3 | Payment | Authorize payment | Void authorization |
-| 4 | Order | Confirm order | Quy trình cancel theo chính sách |
-| 5 | Fulfillment | Bắt đầu thực hiện | Có thể cần cancel/return riêng, không luôn đảo ngược được |
+| 4 | Order | Confirm order | Cancellation flow per policy |
+| 5 | Fulfillment | Start execution | May need separate cancel/return, not always reversible |
 
-Không phải mọi thao tác đều có thể đảo ngược hoàn toàn. Một email đã gửi không thể “thu hồi”; một shipment đã bàn giao cần quy trình return. Compensation là nghiệp vụ mới có kết quả riêng, không phải rollback ACID.
+Not every operation can be fully reversed. An email already sent cannot be "recalled"; a handed-over shipment needs a return flow. Compensation is a new business operation with its own outcome, not an ACID rollback.
 
-### 14.1. Vì sao chọn orchestration?
+### 14.1. Why Choose Orchestration?
 
-Trong ví dụ này, Order là nơi sở hữu trạng thái checkout và có thể điều phối bước Inventory/Payment. Một saga orchestrator tách riêng cũng có thể hợp lý khi workflow rất phức tạp hoặc nhiều domain dùng chung.
+In this example, Order owns the checkout state and can coordinate the Inventory/Payment steps. A separate saga orchestrator may also make sense when the workflow is very complex or shared across multiple domains.
 
-Orchestration giúp:
+Orchestration helps:
 
-- Nhìn thấy trạng thái toàn workflow ở một nơi.
-- Quy định thứ tự và điều kiện chuyển bước.
-- Quản lý timeout, retry, compensation và manual review.
-- Dễ truy vấn tiến trình cho support.
+- View the entire workflow state in one place.
+- Enforce step ordering and transition conditions.
+- Manage timeouts, retries, compensation, and manual review.
+- Make progress easy to query for support.
 
-Đổi lại, Order/Saga component cần được thiết kế có HA, lưu trạng thái bền vững và không trở thành nơi chứa toàn bộ domain logic của Inventory/Payment.
+In return, the Order/Saga component must be designed for HA, persist state durably, and not become a dumping ground for all Inventory/Payment domain logic.
 
-### 14.2. Saga state machine
+### 14.2. Saga State Machine
 
 ~~~text
 STARTED
@@ -871,43 +871,43 @@ CONFIRMING_ORDER
                                  CANCELLED
 ~~~
 
-State machine thực tế cần xử lý event trùng, event đến sai thứ tự, timeout, worker restart và trạng thái không xác định.
+A real state machine must handle duplicate events, out-of-order events, timeouts, worker restarts, and unknown states.
 
-## 15. Compensation phải được thiết kế như use case riêng
+## 15. Compensation Must Be Designed as Its Own Use Case
 
-Ví dụ khi Payment từ chối:
+For example, when Payment declines:
 
-1. Order saga nhận PaymentDeclined.
-2. Saga chuyển sang COMPENSATING_INVENTORY.
-3. Gửi lệnh ReleaseReservation với reservationId ổn định.
-4. Inventory kiểm tra reservation đang RESERVED và release đúng một lần.
-5. Inventory phát ReservationReleased.
-6. Saga chuyển Order thành CANCELLED với reason PAYMENT_DECLINED.
+1. The Order saga receives PaymentDeclined.
+2. The saga transitions to COMPENSATING_INVENTORY.
+3. Sends a ReleaseReservation command with a stable reservationId.
+4. Inventory checks that the reservation is RESERVED and releases it exactly once.
+5. Inventory emits ReservationReleased.
+6. The saga transitions Order to CANCELLED with reason PAYMENT_DECLINED.
 
-Nếu release thất bại tạm thời, saga giữ COMPENSATION_PENDING và retry có giới hạn. Không được đánh dấu CANCELLED như thể stock đã được trả lại khi Inventory chưa xác nhận.
+If the release fails temporarily, the saga stays in COMPENSATION_PENDING and retries with limits. Never mark CANCELLED as if stock has already been returned when Inventory has not confirmed.
 
-Nếu Payment authorization thành công nhưng bước xác nhận order gặp lỗi, Payment Service cần thực hiện void authorization theo idempotency key. Nếu authorization đã capture, có thể phải refund; hai thao tác có semantics và thời gian khác nhau.
+If Payment authorization succeeds but the order confirmation step encounters an error, Payment Service needs to execute void authorization with an idempotency key. If the authorization was already captured, a refund may be required; the two operations have different semantics and timings.
 
-### 15.1. Timeout không đồng nghĩa thất bại
+### 15.1. Timeout Does Not Equal Failure
 
-Giả sử Payment gateway đã authorize nhưng response bị mất trên mạng. Payment Service thấy timeout. Order không nhận được PaymentAuthorized nên không biết kết quả.
+Suppose the Payment gateway already authorized, but the response was lost on the network. Payment Service sees a timeout. Order does not receive PaymentAuthorized and therefore does not know the outcome.
 
-Hành vi an toàn:
+Safe behavior:
 
-- Payment Service đánh dấu trạng thái UNKNOWN/RECONCILIATION_REQUIRED.
-- Dùng cùng idempotency key khi truy vấn hoặc retry theo contract của provider.
-- Kiểm tra provider reference/transaction status.
-- Phát kết quả cuối khi đã xác định.
-- Order giữ trạng thái PAYMENT_UNKNOWN và chưa tạo đơn mới cùng key.
-- Nếu không thể xác định trong thời hạn, chuyển MANUAL_REVIEW theo runbook.
+- Payment Service marks the state as UNKNOWN/RECONCILIATION_REQUIRED.
+- Use the same idempotency key when querying or retrying per the provider's contract.
+- Check the provider reference/transaction status.
+- Emit the final outcome once determined.
+- Order keeps the PAYMENT_UNKNOWN state and does not create a new order with the same key.
+- If unable to determine within the deadline, transition to MANUAL_REVIEW per the runbook.
 
-Nếu coi timeout là DECLINED rồi retry authorization bằng key mới, có thể tạo hai lần authorize.
+Treating a timeout as DECLINED and retrying authorization with a new key can result in two authorizations.
 
-## 16. Idempotency xuyên các service
+## 16. Idempotency Across Services
 
-Message broker và HTTP client có thể retry. Consumer có thể nhận cùng event nhiều lần. Vì vậy mỗi thao tác có side effect cần idempotency.
+Message brokers and HTTP clients can retry. Consumers can receive the same event multiple times. Therefore, every operation with side effects needs idempotency.
 
-Ví dụ key:
+Example keys:
 
 ~~~text
 Order create:          create-order:{client-key}
@@ -917,11 +917,11 @@ Inventory release:     release:{reservationId}
 Payment void:           void:{paymentId}
 ~~~
 
-Đây là cách đặt tên minh họa; key cần unique trong phạm vi provider/service, không chứa thông tin nhạy cảm và có retention phù hợp.
+This naming is illustrative; keys must be unique within the provider/service scope, contain no sensitive data, and have an appropriate retention period.
 
-### 16.1. Idempotency trong database
+### 16.1. Idempotency in the Database
 
-Có thể tạo unique constraint:
+Unique constraints can be created:
 
 ~~~sql
 CREATE UNIQUE INDEX uq_orders_idempotency
@@ -934,16 +934,16 @@ CREATE UNIQUE INDEX uq_reservation_order
 ON inventory_reservations(order_id);
 ~~~
 
-Khi nhận request trùng key:
+When receiving a request with a duplicate key:
 
-- Nếu payload hash giống và thao tác đã hoàn tất, trả kết quả trước đó.
-- Nếu thao tác đang xử lý, trả trạng thái hiện tại hoặc response có thể retry.
-- Nếu cùng key nhưng payload khác, trả lỗi conflict.
-- Không tạo operation mới chỉ vì client timeout và gửi lại.
+- If the payload hash matches and the operation has completed, return the previous result.
+- If the operation is in progress, return the current status or a retryable response.
+- If the key is the same but the payload differs, return a conflict error.
+- Do not create a new operation merely because the client timed out and resent.
 
-### 16.2. Inbox/deduplication cho event
+### 16.2. Inbox/Deduplication for Events
 
-Consumer có thể lưu messageId đã xử lý:
+Consumers can store processed messageIds:
 
 ~~~sql
 CREATE TABLE inbox_messages (
@@ -954,13 +954,13 @@ CREATE TABLE inbox_messages (
 );
 ~~~
 
-Trong cùng transaction local, consumer ghi inbox record và cập nhật business state. Nếu messageId đã tồn tại, bỏ qua side effect và xác nhận message theo semantics broker.
+Within the same local transaction, the consumer records the inbox entry and updates business state. If the messageId already exists, skip the side effect and acknowledge the message according to broker semantics.
 
-Inbox cần retention/cleanup và chiến lược replay. Nếu xóa record quá sớm trong khi broker có thể replay message cũ, duplicate side effect có thể xuất hiện lại.
+The inbox needs a retention/cleanup and replay strategy. Deleting records too early while the broker can still replay old messages can allow duplicate side effects to reappear.
 
-## 17. Event contract giữa các service
+## 17. Event Contracts Between Services
 
-Một event OrderPlaced có thể là:
+An OrderPlaced event might be:
 
 ~~~json
 {
@@ -982,31 +982,31 @@ Một event OrderPlaced có thể là:
 }
 ~~~
 
-Event nên biểu diễn sự kiện nghiệp vụ đã xảy ra, không phải object persistence dump. Chỉ đưa field consumer cần và được phép sử dụng.
+Events should represent business events that occurred, not persistence object dumps. Include only fields that consumers need and are permitted to use.
 
-### 17.1. Command và event khác nhau
+### 17.1. Commands and Events Are Different
 
-- **Command:** yêu cầu một hành động, ví dụ ReserveInventory hoặc AuthorizePayment.
-- **Event:** thông báo một sự kiện đã xảy ra, ví dụ InventoryReserved hoặc PaymentAuthorized.
+- **Command:** requests an action, e.g., ReserveInventory or AuthorizePayment.
+- **Event:** notifies that an event has occurred, e.g., InventoryReserved or PaymentAuthorized.
 
-Command có thể bị từ chối vì trạng thái nghiệp vụ hiện tại. Event mô tả sự thật đã được ghi nhận. Không đặt tên command theo kiểu event hoàn tất vì consumer sẽ hiểu sai semantics.
+A command can be rejected due to the current business state. An event describes a fact already recorded. Do not name a command like a completed event because consumers will misunderstand its semantics.
 
-### 17.2. Schema evolution
+### 17.2. Schema Evolution
 
-Khi thêm field:
+When adding fields:
 
-- Xác định default/null/presence semantics.
-- Consumer cũ phải bỏ qua field lạ hoặc xử lý theo contract.
-- Không đổi ý nghĩa field hiện có.
-- Version/schema compatibility cần được kiểm thử.
-- Breaking change cần migration hoặc event version mới.
-- Giữ đủ metadata để điều tra producer version và correlation.
+- Define default/null/presence semantics.
+- Old consumers must ignore unknown fields or handle them per contract.
+- Do not change the meaning of existing fields.
+- Version/schema compatibility must be tested.
+- Breaking changes require a migration or a new event version.
+- Retain sufficient metadata to investigate producer version and correlation.
 
-Không dùng một shared Java class làm event contract giữa service viết bằng nhiều ngôn ngữ.
+Do not use a shared Java class as an event contract across services written in multiple languages.
 
-## 18. Transaction boundary trong từng service
+## 18. Transaction Boundaries Within Each Service
 
-Mỗi service quản lý transaction với database của mình:
+Each service manages transactions with its own database:
 
 ~~~text
 Order DB:
@@ -1019,17 +1019,17 @@ Payment DB:
   Payment operation + Provider reference + Outbox + Inbox
 ~~~
 
-Transaction local có thể đảm bảo các thay đổi trong cùng database nhất quán. Giữa các service, saga điều phối eventual consistency.
+Local transactions can ensure changes within the same database are consistent. Across services, the saga coordinates eventual consistency.
 
-### 18.1. Không dùng distributed transaction cho luồng này theo mặc định
+### 18.1. Do Not Use Distributed Transactions for This Flow by Default
 
-2-phase commit/XA có thể tạo coupling vận hành, giữ resource trong thời gian dài và không giải quyết được side effect ở cổng thanh toán bên ngoài. Với giao dịch thương mại, saga cùng idempotency/reconciliation thường thực tế hơn.
+2-phase commit/XA can create operational coupling, hold resources for long periods, and fails to resolve side effects at an external payment gateway. For commerce transactions, sagas with idempotency/reconciliation are usually more practical.
 
-Có trường hợp nghiệp vụ cần strong consistency trong một bounded context; khi đó giữ transaction bên trong service sở hữu dữ liệu. Không mở rộng transaction qua service chỉ vì muốn trạng thái cuối cùng “cập nhật cùng lúc”.
+There are business cases requiring strong consistency within a bounded context; in those cases, keep the transaction inside the service owning the data. Do not stretch a transaction across services just to make final states "update at the same time."
 
-### 18.2. Optimistic locking cho Order/Saga
+### 18.2. Optimistic Locking for Order/Saga
 
-Nhiều event có thể đến gần như đồng thời. Dùng version để ngăn hai handler ghi đè trạng thái:
+Multiple events can arrive nearly simultaneously. Use a version to prevent two handlers from overwriting state:
 
 ~~~sql
 UPDATE checkout_sagas
@@ -1040,11 +1040,11 @@ WHERE saga_id = :sagaId
   AND version = :expectedVersion;
 ~~~
 
-Nếu số row update bằng 0, state đã đổi hoặc request stale. Handler cần reload và đánh giá event có duplicate, out-of-order hay xung đột thật. Không tự ghi đè state mới bằng event cũ.
+If the updated row count is 0, the state has changed or the request is stale. The handler must reload and evaluate whether the event is duplicate, out-of-order, or a genuine conflict. Do not blindly overwrite new state with an old event.
 
-## 19. Spring package structure và dependency direction
+## 19. Spring Package Structure and Dependency Direction
 
-Một cấu trúc gợi ý trong Order Service:
+A suggested structure in Order Service:
 
 ~~~text
 order/
@@ -1098,11 +1098,11 @@ Infrastructure Adapters ---> Application Ports
 Infrastructure Adapters ---> External systems
 ~~~
 
-Domain không import Spring Web, JPA entity hoặc HTTP client. Application có thể dùng Spring transaction annotation; nếu muốn domain/application thuần Java hơn, có thể đặt transaction boundary trong adapter/use case configuration.
+The domain does not import Spring Web, JPA entities, or HTTP clients. Application can use Spring transaction annotations; if you want domain/application to be purer Java, you can place transaction boundaries in adapter/use case configurations.
 
-## 20. Port cho Inventory và Payment
+## 20. Ports for Inventory and Payment
 
-Order application layer phụ thuộc interface do Order định nghĩa:
+The Order application layer depends on interfaces defined by Order:
 
 ~~~java
 public interface InventoryPort {
@@ -1116,25 +1116,25 @@ public interface PaymentPort {
 }
 ~~~
 
-Adapter triển khai bằng HTTP client hoặc publish command lên broker. Interface chỉ chứa contract mà Order cần; không expose repository hay entity của Inventory/Payment.
+Adapters implement these using an HTTP client or by publishing commands to a broker. The interfaces only contain the contracts Order needs; do not expose Inventory/Payment repositories or entities.
 
-### 20.1. Chọn HTTP hay message broker
+### 20.1. Choosing HTTP or Message Broker
 
-| Tiêu chí | HTTP/gRPC | Message broker |
+| Criterion | HTTP/gRPC | Message Broker |
 |---|---|---|
-| Phản hồi ngay | Phù hợp | Cần reply pattern hoặc async status |
-| Coupling thời gian | Caller chờ provider | Producer/consumer tách thời gian |
-| Retry | Client cần policy rõ | Broker có redelivery, consumer vẫn phải idempotent |
+| Immediate response | Well suited | Requires reply pattern or async status |
+| Temporal coupling | Caller waits for provider | Producer/consumer decoupled in time |
+| Retries | Client needs explicit policy | Broker has redelivery; consumer must still be idempotent |
 | Backpressure | Connection/concurrency limits | Queue/backlog, consumer lag |
-| Quan sát | Trace request-response | Trace context trong message |
-| Failure handling | Timeout/5xx | Retry/DLQ/replay |
-| Phù hợp | Query/command cần phản hồi tức thì | Workflow dài, event fan-out, tải burst |
+| Observability | Request-response traces | Trace context in messages |
+| Failure handling | Timeouts/5xx | Retries/DLQ/replay |
+| Best suited for | Queries/commands needing immediate feedback | Long workflows, event fan-out, burst loads |
 
-Không có lựa chọn duy nhất. Có thể reserve inventory qua API đồng bộ để trả kết quả nhanh rồi xử lý payment bất đồng bộ; hoặc dùng command/event toàn bộ khi checkout có thể trả PENDING. Cần thống nhất semantics với client và SLO.
+There is no single choice. You can reserve inventory via synchronous API for fast feedback and then process payment asynchronously; or use commands/events throughout when checkout can return PENDING. Semantics must be agreed upon with clients and SLOs.
 
-## 21. HTTP adapter và timeout
+## 21. HTTP Adapter and Timeouts
 
-Ví dụ adapter giả lập:
+Illustrative adapter example:
 
 ~~~java
 @Component
@@ -1168,58 +1168,58 @@ class InventoryHttpAdapter implements InventoryPort {
 }
 ~~~
 
-Cần cấu hình connect/read/response timeout ở HTTP client factory theo phiên bản Spring và implementation. Không đặt timeout vô hạn. Với command có side effect, timeout phải đi cùng idempotency và khả năng truy vấn kết quả; retry POST không có key có thể tạo duplicate.
+Connect/read/response timeouts must be configured on the HTTP client factory according to the Spring version and implementation. Do not set infinite timeouts. For commands with side effects, timeouts must go hand in hand with idempotency and the ability to query outcomes; retrying a POST without a key can create duplicates.
 
-## 22. Error mapping và retry policy
+## 22. Error Mapping and Retry Policy
 
-Không phải mọi lỗi đều nên retry.
+Not all errors should be retried.
 
-| Lỗi | Hành vi gợi ý |
+| Error | Recommended Behavior |
 |---|---|
-| Validation 400 | Không retry |
-| Unauthorized/Forbidden | Không retry; xử lý auth |
-| Insufficient stock | Kết quả nghiệp vụ cuối cho attempt hiện tại |
-| 409 idempotency conflict | Không retry mù; điều tra key/payload |
-| 429 rate limited | Retry có backoff/jitter theo Retry-After |
-| 5xx transient | Retry giới hạn nếu thao tác idempotent |
-| Connection timeout trước khi gửi | Có thể retry theo policy |
-| Read timeout sau khi gửi side effect | Kết quả UNKNOWN; query bằng idempotency key |
-| Circuit open | Tạm không gọi dependency; giữ workflow ở trạng thái phù hợp |
-| Schema/contract error | Không retry liên tục; alert và sửa tương thích |
+| Validation 400 | Do not retry |
+| Unauthorized/Forbidden | Do not retry; resolve auth |
+| Insufficient stock | Final business outcome for the current attempt |
+| 409 idempotency conflict | Do not blindly retry; investigate key/payload |
+| 429 rate limited | Retry with backoff/jitter per Retry-After |
+| 5xx transient | Bounded retry if the operation is idempotent |
+| Connection timeout before sending | Can retry per policy |
+| Read timeout after sending side effect | Outcome is UNKNOWN; query by idempotency key |
+| Circuit open | Temporarily avoid calling dependency; keep workflow in appropriate state |
+| Schema/contract error | Do not retry continuously; alert and fix compatibility |
 
-Retry nên có số lần giới hạn, exponential backoff và jitter. Không retry đồng thời ở nhiều tầng mà không tính tổng số lần gọi; gateway retry ba lần, service retry ba lần và broker redelivery năm lần có thể nhân số request rất lớn.
+Retries should have bounded attempts, exponential backoff, and jitter. Do not retry simultaneously at multiple layers without calculating the total call count; three gateway retries, three service retries, and five broker redeliveries can multiply requests dramatically.
 
-## 23. Bảo mật service-to-service
+## 23. Service-to-Service Security
 
-Ba service giao tiếp nội bộ vẫn cần xác thực và phân quyền:
+The three internally communicating services still require authentication and authorization:
 
-- mTLS hoặc cơ chế workload identity phù hợp.
-- OAuth2 client credentials/service token khi thích hợp.
-- Scope/audience giới hạn theo API.
-- Network policy là lớp bổ sung, không thay authentication.
-- Secret và gateway token lưu trong secret manager.
-- Không log payment token, credential hoặc dữ liệu thẻ.
-- Validate tenant/customer authorization ở boundary.
-- Không tin orderId hoặc tenantId trong message nếu producer không được phép phát event đó.
-- Audit thao tác authorization, capture, void và refund.
-- Có chính sách rotation và thu hồi credential.
+- mTLS or an appropriate workload identity mechanism.
+- OAuth2 client credentials/service tokens when appropriate.
+- Scopes/audiences restricted per API.
+- Network policies as an additional layer, not a replacement for authentication.
+- Secrets and gateway tokens stored in a secret manager.
+- Do not log payment tokens, credentials, or card data.
+- Validate tenant/customer authorization at boundaries.
+- Do not trust orderId or tenantId in a message if the producer is not authorized to emit that event.
+- Audit authorization, capture, void, and refund operations.
+- Maintain credential rotation and revocation policies.
 
-Payment Service nên có quyền tối thiểu để gọi provider; Order Service không cần credential của provider. Inventory không cần biết payment token.
+Payment Service should have minimum privileges to call the provider; Order Service does not need provider credentials. Inventory does not need to know payment tokens.
 
-## 24. Kiểm thử từng ranh giới
+## 24. Testing Each Boundary
 
-### 24.1. Unit test domain
+### 24.1. Domain Unit Tests
 
-Kiểm tra các invariant mà không cần Spring context:
+Verify invariants without needing a Spring context:
 
-- Order không thể confirm nếu thiếu inventory reservation hoặc payment authorization.
-- Quantity phải dương.
-- Không cho transition từ CANCELLED về CONFIRMED.
-- Reservation chỉ release một lần.
-- Payment authorization không được capture vượt amount được phép.
-- Money phải có currency hợp lệ.
+- Order cannot confirm without an inventory reservation or payment authorization.
+- Quantity must be positive.
+- Do not allow transition from CANCELLED to CONFIRMED.
+- Reservation releases only once.
+- Payment authorization cannot capture more than the allowed amount.
+- Money must have a valid currency.
 
-Ví dụ test transition:
+Transition test example:
 
 ~~~java
 @Test
@@ -1233,54 +1233,54 @@ void cannotConfirmOrderBeforePaymentAuthorization() {
 }
 ~~~
 
-Đây là test minh họa; API domain thực tế cần được triển khai theo mô hình đã chọn.
+This is an illustrative test; actual domain APIs must be implemented according to the chosen model.
 
-### 24.2. Repository/integration tests
+### 24.2. Repository/Integration Tests
 
-Dùng database tương thích môi trường thật hoặc Testcontainers để kiểm tra:
+Use a production-compatible database or Testcontainers to verify:
 
 - Unique idempotency key.
-- Transaction rollback khi một item không đủ stock.
-- Optimistic locking và concurrent reservation.
-- Outbox được ghi cùng business state.
-- Migration hoạt động với dữ liệu hiện hữu.
+- Transaction rollback when one item has insufficient stock.
+- Optimistic locking and concurrent reservations.
+- Outbox written alongside business state.
+- Migrations working against existing data.
 - Inbox deduplication.
 
-Không chỉ dùng H2 nếu production database có semantics SQL/locking khác biệt ảnh hưởng đến correctness.
+Do not rely solely on H2 if the production database has SQL/locking differences affecting correctness.
 
-### 24.3. Contract tests
+### 24.3. Contract Tests
 
-Kiểm tra:
+Verify:
 
-- Order request mà Inventory nhận.
-- Reservation result/error codes.
-- Payment authorization request/response.
-- Event schema và compatibility.
-- Consumer xử lý field mới/optional.
-- Authentication scopes và timeout/error semantics.
+- Order requests received by Inventory.
+- Reservation results/error codes.
+- Payment authorization requests/responses.
+- Event schemas and compatibility.
+- Consumer handling of new/optional fields.
+- Authentication scopes and timeout/error semantics.
 
-Provider verification phải chạy trên contract được version hóa. Contract test giảm rủi ro integration nhưng không thay thế end-to-end workflow.
+Provider verification must run against versioned contracts. Contract tests reduce integration risk but do not replace end-to-end workflows.
 
-### 24.4. Saga integration tests
+### 24.4. Saga Integration Tests
 
-Các tình huống bắt buộc nên có:
+Mandatory scenarios that should be included:
 
-1. Reserve thành công, authorize thành công, order CONFIRMED.
-2. Inventory từ chối, payment không được gọi.
-3. Payment từ chối, reservation được release.
-4. Payment timeout nhưng gateway đã authorize, reconciliation tìm ra kết quả.
-5. Broker gửi event hai lần, side effect chỉ xảy ra một lần.
-6. Consumer nhận event sai thứ tự, state không bị lùi.
-7. Order Service restart sau khi ghi outbox, workflow vẫn tiếp tục.
-8. Inventory release timeout, saga ở COMPENSATION_PENDING và retry an toàn.
-9. Payment authorization thành công nhưng Order confirm gặp lỗi, void được xử lý.
-10. Một reservation hết hạn trong khi saga còn chờ payment; kết quả được điều phối đúng.
+1. Reserve succeeds, authorize succeeds, order CONFIRMED.
+2. Inventory rejects, payment is not called.
+3. Payment declines, reservation is released.
+4. Payment times out but gateway already authorized, reconciliation finds the result.
+5. Broker delivers an event twice, side effect occurs only once.
+6. Consumer receives events out of order, state does not regress.
+7. Order Service restarts after writing outbox, workflow still continues.
+8. Inventory release times out, saga remains in COMPENSATION_PENDING and retries safely.
+9. Payment authorization succeeds but Order confirm fails, void is processed.
+10. A reservation expires while the saga is still waiting on payment; the outcome is coordinated properly.
 
-## 25. Local development với Spring Boot
+## 25. Local Development with Spring Boot
 
-Có thể chạy ba service và broker/database trong môi trường local bằng Docker Compose hoặc test containers. Mỗi service dùng database riêng hoặc database instance riêng/schema riêng theo mức fidelity cần kiểm thử. Nếu dùng một PostgreSQL local, có thể tạo ba database riêng để mô phỏng ownership, dù failure domain vật lý vẫn chung trong local.
+The three services and broker/databases can be run locally using Docker Compose or test containers. Each service uses its own database or separate database instances/schemas depending on the testing fidelity required. If using a single local PostgreSQL instance, three separate databases can be created to simulate ownership, even though the physical failure domain remains shared locally.
 
-Ví dụ danh mục service:
+Example service directory:
 
 ~~~text
 order-service       :8081  -> order_db
@@ -1289,24 +1289,24 @@ payment-service     :8083  -> payment_db
 message-broker      :9092
 ~~~
 
-Cấu hình local chỉ phục vụ phát triển; production cần secrets, network policy, TLS, HA, resource limits và backup phù hợp. Không commit credential thật vào repository.
+Local configuration is only for development; production requires appropriate secrets, network policies, TLS, HA, resource limits, and backups. Never commit real credentials to the repository.
 
-### 25.1. Configuration theo environment
+### 25.1. Configuration by Environment
 
-Dùng environment variables hoặc secret manager cho:
+Use environment variables or a secret manager for:
 
 - Database URL/username/password.
 - Broker bootstrap servers.
 - Service endpoints.
 - Timeout/retry settings.
 - Payment provider credentials.
-- Feature flags và workflow deadlines.
+- Feature flags and workflow deadlines.
 
-Không đưa production credential vào application.yml. Phân biệt config công khai và secret.
+Do not put production credentials in application.yml. Distinguish public configs from secrets.
 
-## 26. Observability xuyên ba service
+## 26. Observability Across the Three Services
 
-Mỗi request/order cần correlationId hoặc trace context xuyên qua:
+Each request/order needs a correlationId or trace context propagated through:
 
 ~~~text
 API Gateway
@@ -1319,7 +1319,7 @@ Order Service
     +---- Outbox ---> Broker ---> Consumers
 ~~~
 
-Metric hữu ích:
+Useful metrics:
 
 | Service | Metric |
 |---|---|
@@ -1330,199 +1330,199 @@ Metric hữu ích:
 | Broker | consumer lag, redelivery, DLQ depth |
 | End-to-end | time from request to CONFIRMED/CANCELLED, workflow timeout |
 
-Log nên có orderId, sagaId, messageId, correlationId và service name ở mức được phép; không log payment token hoặc dữ liệu nhạy cảm. Với metric label, tránh dùng orderId/customerId có cardinality rất cao.
+Logs should include orderId, sagaId, messageId, correlationId, and service name at permitted levels; do not log payment tokens or sensitive data. For metric labels, avoid using high-cardinality orderId/customerId.
 
-### 26.1. Alert theo nghiệp vụ
+### 26.1. Business-Oriented Alerts
 
-- Pending orders vượt ngưỡng tuổi.
-- Payment UNKNOWN tồn tại quá lâu.
-- Reservation sắp hết hạn trong khi saga vẫn chờ.
-- Outbox oldest age tăng.
-- Compensation pending backlog tăng.
-- Payment void/refund thất bại.
-- Inventory reservation rejection tăng đột biến.
-- Consumer DLQ tăng.
-- Saga duration p95/p99 vượt SLO.
+- Pending orders exceeding age threshold.
+- Payment UNKNOWN persisting too long.
+- Reservations nearing expiration while the saga is still waiting.
+- Increasing outbox oldest age.
+- Growing compensation pending backlog.
+- Payment void/refund failures.
+- Spikes in inventory reservation rejections.
+- Growing consumer DLQ.
+- Saga duration p95/p99 exceeding SLO.
 
-Alert chỉ theo CPU có thể bỏ lỡ workflow bị treo dù tài nguyên còn dư.
+Alerting only on CPU can miss stuck workflows even when resources are idle.
 
-## 27. SLO và trải nghiệm người dùng
+## 27. SLOs and User Experience
 
-Định nghĩa SLO theo hành vi khách hàng:
+Define SLOs by customer-facing behavior:
 
-- Tỷ lệ request tạo order được tiếp nhận hợp lệ.
-- Tỷ lệ workflow hoàn tất trong thời hạn mục tiêu.
-- p95/p99 thời gian từ submit đến trạng thái cuối.
-- Tỷ lệ payment có trạng thái xác định trong thời gian cho phép.
-- Tỷ lệ inventory reservation chính xác.
-- Số đơn ở trạng thái không rõ hoặc cần manual review.
+- Rate of order creation requests accepted validly.
+- Percentage of workflows completing within the target deadline.
+- p95/p99 duration from submission to terminal state.
+- Percentage of payments reaching a deterministic state within allowed time.
+- Inventory reservation accuracy rate.
+- Number of orders in unknown states or requiring manual review.
 
-Không tính tất cả PENDING là lỗi nếu sản phẩm đã công bố xử lý bất đồng bộ; nhưng phải có SLO cho thời gian hoàn tất và giới hạn trạng thái pending. Nếu gateway provider có outage, cần phân biệt lỗi dependency và lỗi do ứng dụng, đồng thời thông báo trạng thái trung thực cho người dùng.
+Do not count all PENDING states as errors if the product explicitly publishes asynchronous processing; however, there must be SLOs for completion time and bounds on pending state duration. If the gateway provider suffers an outage, distinguish dependency errors from application bugs and report honest statuses to users.
 
-## 28. Triển khai và tiến hóa schema
+## 28. Deployment and Schema Evolution
 
-Mỗi service có thể deploy độc lập nếu contract tương thích.
+Each service can deploy independently if contracts are compatible.
 
 ### 28.1. Expand–Migrate–Contract
 
-Khi thêm một cột:
+When adding a column:
 
-1. **Expand:** thêm cột nullable/default tương thích.
-2. Deploy code mới có thể đọc cả schema cũ và mới.
-3. **Migrate:** backfill dữ liệu theo batch có giới hạn.
-4. Chuyển ghi/đọc sang trường mới.
-5. Xác nhận không còn consumer dùng trường cũ.
-6. **Contract:** loại bỏ trường cũ trong một release riêng.
+1. **Expand:** add a compatible nullable/default column.
+2. Deploy new code capable of reading both old and new schemas.
+3. **Migrate:** backfill data in bounded batches.
+4. Switch writes/reads to the new field.
+5. Verify no consumers still use the old field.
+6. **Contract:** remove the old field in a separate release.
 
-Không deploy một thay đổi phá vỡ database schema trước khi các consumer còn dùng schema đó được cập nhật.
+Do not deploy a breaking database schema change before consumers still using that schema are updated.
 
-### 28.2. Event versioning
+### 28.2. Event Versioning
 
-Consumer có thể cần đọc event version cũ trong thời gian producer rollout. Định nghĩa compatibility policy và test fixtures. Không đổi nghĩa trường totalMinor từ đơn vị đồng sang đơn vị khác mà giữ nguyên tên/version.
+Consumers may need to read old event versions during a producer rollout. Define compatibility policies and test fixtures. Do not change the meaning of the totalMinor field from one currency unit to another while keeping the same name/version.
 
-### 28.3. Rollout saga behavior
+### 28.3. Rolling Out Saga Behavior
 
-Thay đổi thứ tự saga hoặc compensation cần đặc biệt cẩn thận vì saga đang chạy có thể được tạo bởi version cũ. Có thể cần lưu workflow version và đảm bảo handler mới hiểu các state version cũ trong thời gian chuyển tiếp.
+Changing saga step order or compensation requires special care because in-flight sagas may have been created by an older version. You may need to store a workflow version and ensure new handlers understand old state versions during the transition period.
 
-## 29. Những sai lầm thường gặp
+## 29. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Order truy cập Inventory DB | Phá data ownership | Inventory API/command |
-| Payment truy vấn Order DB | Coupling schema và quyền | Payment contract rõ |
-| Một transaction xuyên ba service | Lock dài, coupling và khó phục hồi | Saga + local transaction |
-| Trừ stock ngay khi nhận request không có reservation | Không có cách giữ/giải phóng rõ | Reservation lifecycle |
-| Retry payment bằng key mới sau timeout | Có thể authorize trùng | Idempotency + reconciliation |
-| Publish event sau commit bằng hai thao tác rời | Có thể mất event | Transactional outbox |
-| Tin broker giao đúng một lần | Duplicate side effect | Inbox/idempotent consumer |
-| Gọi mạng trong DB transaction | Giữ connection/lock và side effect không rollback | Commit local rồi dispatch |
-| Dùng shared JPA entity giữa service | Domain coupling | DTO/schema contract |
-| Trả CONFIRMED trước khi saga hoàn tất | Trạng thái người dùng sai | Pending/async status rõ |
-| Release reservation khi payment UNKNOWN | Có thể vừa thu tiền vừa mất hàng | Reconcile trước compensation |
-| Không có timeout | Request treo và cạn tài nguyên | Deadline và bounded waits |
-| Saga không có trạng thái bền vững | Restart làm mất tiến trình | Persist state/outbox |
-| Event cũ ghi đè state mới | Order quay về trạng thái cũ | Version/state transition guard |
-| Không có manual review path | Workflow treo vô thời hạn | Reconciliation queue/runbook |
+| Order accesses Inventory DB | Breaks data ownership | Inventory API/command |
+| Payment queries Order DB | Schema and permission coupling | Clear Payment contract |
+| One transaction across three services | Long locks, coupling, hard recovery | Saga + local transactions |
+| Deduct stock immediately on request without reservation | No clean hold/release mechanism | Reservation lifecycle |
+| Retry payment with a new key after timeout | May double-authorize | Idempotency + reconciliation |
+| Publish event after commit in two separate operations | Can lose events | Transactional outbox |
+| Trust broker delivers exactly once | Duplicate side effects | Inbox/idempotent consumer |
+| Network call inside DB transaction | Holds connections/locks and unrollbackable side effects | Commit locally then dispatch |
+| Share JPA entities across services | Domain coupling | DTO/schema contracts |
+| Return CONFIRMED before saga completes | Wrong user-facing status | Clear pending/async status |
+| Release reservation when payment is UNKNOWN | Could both charge money and lose stock | Reconcile before compensating |
+| No timeouts | Hanging requests and resource exhaustion | Deadlines and bounded waits |
+| Saga without durable state | Restarts lose progress | Persist state/outbox |
+| Old event overwrites newer state | Order reverts to old status | Version/state transition guards |
+| No manual review path | Workflows hang indefinitely | Reconciliation queue/runbook |
 
-## 30. Lộ trình triển khai từng bước
+## 30. Step-by-Step Implementation Roadmap
 
-1. **Làm rõ domain:** thống nhất Order, Reservation, Payment và các trạng thái nghiệp vụ.
-2. **Chốt ownership:** database và API của mỗi service do ai sở hữu.
-3. **Định nghĩa contract:** request/response, event, error codes và idempotency semantics.
-4. **Xây service độc lập:** domain/application/adapter, persistence riêng.
-5. **Hoàn thiện local transaction:** giữ invariant trong từng service.
-6. **Thêm outbox/inbox:** bảo đảm phát event bền vững và xử lý duplicate.
-7. **Triển khai saga:** state machine, timeout, compensation và reconciliation.
-8. **Bảo mật:** workload identity, secrets, least privilege và redaction.
-9. **Observability:** trace, metrics, logs, dashboard và alert nghiệp vụ.
-10. **Test failure paths:** duplicate, timeout, restart, out-of-order, gateway unknown.
-11. **Canary:** triển khai theo wave, theo dõi SLO và backlog.
-12. **Vận hành:** runbook, backup/restore, support và quy trình manual review.
+1. **Clarify the domain:** agree on Order, Reservation, Payment, and business states.
+2. **Lock down ownership:** determine who owns each service's database and APIs.
+3. **Define contracts:** requests/responses, events, error codes, and idempotency semantics.
+4. **Build independent services:** domain/application/adapters, separate persistence.
+5. **Finalize local transactions:** enforce invariants within each service.
+6. **Add outbox/inbox:** ensure durable event emission and duplicate handling.
+7. **Implement the saga:** state machine, timeouts, compensation, and reconciliation.
+8. **Security:** workload identity, secrets, least privilege, and redaction.
+9. **Observability:** traces, metrics, logs, dashboards, and business alerts.
+10. **Test failure paths:** duplicates, timeouts, restarts, out-of-order events, gateway unknown.
+11. **Canary:** deploy in waves, monitoring SLOs and backlogs.
+12. **Operations:** runbooks, backup/restore, support, and manual review procedures.
 
-Có thể bắt đầu bằng một modular monolith nếu team chưa sẵn sàng vận hành ba service. Điều quan trọng là giữ module và data ownership rõ, sau đó tách deployment khi có nhu cầu thật.
+You can start with a modular monolith if the team is not ready to operate three services. The key is to keep modules and data ownership clear, then split deployments when real needs arise.
 
-## 31. Bài tập thực hành
+## 31. Practical Exercises
 
-### Bài tập A — Vẽ ownership
+### Exercise A — Map Ownership
 
-Với ba năng lực Order, Inventory, Payment:
+For the three capabilities Order, Inventory, and Payment:
 
-- Liệt kê dữ liệu chính và owner.
-- Liệt kê API/event mỗi service công bố.
-- Chỉ rõ dữ liệu consumer được phép giữ snapshot.
-- Xác định nơi có transaction local.
-- Tìm mọi đường truy cập DB chéo service và đề xuất thay thế.
+- List primary data and its owner.
+- List the APIs/events each service publishes.
+- Specify which data consumers are allowed to keep as snapshots.
+- Identify where local transactions occur.
+- Find any cross-service DB access paths and propose alternatives.
 
-### Bài tập B — Phân tích lỗi
+### Exercise B — Failure Analysis
 
-Cho luồng: Inventory đã reserve; Payment gateway timeout; sau 5 giây provider trả kết quả authorization thành công nhưng response ban đầu bị mất.
+Given the flow: Inventory has reserved; Payment gateway times out; 5 seconds later the provider returns a successful authorization result, but the initial response was lost.
 
-Hãy thiết kế:
+Design:
 
-- Trạng thái Order/Saga trong thời gian chưa rõ.
-- Idempotency key và thao tác truy vấn Payment.
-- Cách tránh tạo authorization thứ hai.
-- Khi nào được confirm order.
-- Nếu reservation hết hạn trước reconciliation, cần xử lý nghiệp vụ nào?
-- Metric/alert nào phát hiện workflow bị treo?
+- Order/Saga status during the unknown period.
+- Idempotency key and Payment query operation.
+- How to prevent creating a second authorization.
+- When the order may be confirmed.
+- If the reservation expires before reconciliation, what business handling is needed?
+- Which metrics/alerts detect stuck workflows?
 
-### Bài tập C — Duplicate event
+### Exercise C — Duplicate Event
 
-Broker giao PaymentAuthorized hai lần. Consumer Order phải đảm bảo:
+The broker delivers PaymentAuthorized twice. The Order consumer must ensure:
 
-- Một payment attempt không được cộng hai lần.
-- Order chỉ chuyển trạng thái hợp lệ.
-- Saga version không bị lùi.
-- Event duplicate được acknowledge theo semantics.
-- Có metric/log để quan sát duplicate.
+- One payment attempt is not applied twice.
+- Order only makes valid state transitions.
+- Saga version does not regress.
+- Duplicate events are acknowledged per semantics.
+- Metrics/logs exist to observe duplicates.
 
-### Bài tập D — Compensation
+### Exercise D — Compensation
 
-Payment đã authorize nhưng bước xác nhận order lỗi do database tạm thời không khả dụng. Thiết kế:
+Payment succeeded in authorizing, but the order confirmation step failed because the database was temporarily unavailable. Design:
 
-- Retry confirm local nếu an toàn.
-- Khi nào chuyển sang void authorization?
-- Làm sao đảm bảo void không gọi lặp side effect?
-- Nếu void thất bại, trạng thái compensation được lưu ở đâu?
-- Khi nào chuyển manual review?
-- Support tra cứu trạng thái thế nào?
+- Local confirm retries if safe.
+- When to transition to void authorization?
+- How to ensure void does not invoke duplicate side effects?
+- If void fails, where is the compensation status persisted?
+- When to escalate to manual review?
+- How does support look up the status?
 
-### Bài tập E — Contract evolution
+### Exercise E — Contract Evolution
 
-Inventory thêm trường warehouseId trong response. Xác định:
+Inventory adds a warehouseId field to its response. Determine:
 
-- Field có bắt buộc không?
-- Consumer cũ xử lý ra sao?
-- Provider và consumer contract tests thế nào?
-- Có cần event version mới không?
-- Khi nào có thể loại bỏ response field cũ?
+- Is the field required?
+- How do old consumers handle it?
+- What do provider and consumer contract tests look like?
+- Is a new event version needed?
+- When can old response fields be removed?
 
-## 32. Checklist trước production
+## 32. Pre-Production Checklist
 
-### Ranh giới và ownership
+### Boundaries and Ownership
 
-- [ ] Order sở hữu order state, snapshot item và checkout saga.
-- [ ] Inventory sở hữu stock và reservation.
-- [ ] Payment sở hữu payment lifecycle và gateway integration.
-- [ ] Không service nào truy cập trực tiếp database của service khác.
-- [ ] Domain entity, persistence entity và API/event DTO được phân biệt.
-- [ ] Mỗi API/event có owner, version và compatibility policy.
+- [ ] Order owns order state, item snapshots, and checkout saga.
+- [ ] Inventory owns stock and reservations.
+- [ ] Payment owns payment lifecycle and gateway integration.
+- [ ] No service directly accesses another service's database.
+- [ ] Domain entities, persistence entities, and API/event DTOs are separated.
+- [ ] Every API/event has an owner, version, and compatibility policy.
 
-### Tính đúng đắn nghiệp vụ
+### Business Correctness
 
-- [ ] Reservation có TTL, commit/release/expiry rõ.
-- [ ] Stock update có atomic guard và concurrency control.
-- [ ] Payment có authorization/capture/void/refund state.
-- [ ] Timeout được phân biệt với decline/failure cuối.
-- [ ] Saga có persistent state và transition hợp lệ.
-- [ ] Compensation là use case có idempotency và kết quả theo dõi được.
-- [ ] Có manual reconciliation cho trạng thái không xác định.
+- [ ] Reservations have clear TTL, commit/release/expiry rules.
+- [ ] Stock updates have atomic guards and concurrency control.
+- [ ] Payments have authorization/capture/void/refund states.
+- [ ] Timeouts are distinguished from terminal declines/failures.
+- [ ] Sagas have persistent state and valid transitions.
+- [ ] Compensation is an idempotent use case with trackable outcomes.
+- [ ] Manual reconciliation exists for undetermined states.
 
-### Tính bền vững và phục hồi
+### Durability and Recovery
 
-- [ ] Order, saga và outbox được ghi trong một transaction local.
-- [ ] Inventory/Payment có outbox cho event phát ra.
-- [ ] Consumer có inbox/deduplication hoặc xử lý idempotent.
-- [ ] Retry có backoff/jitter, giới hạn và phân loại lỗi.
-- [ ] Có timeout, circuit breaker và bounded concurrency.
-- [ ] Restart/rebalance không làm mất workflow.
-- [ ] Duplicate và out-of-order event đã được kiểm thử.
+- [ ] Order, saga, and outbox are written in a single local transaction.
+- [ ] Inventory/Payment have outboxes for emitted events.
+- [ ] Consumers have inbox/deduplication or idempotent processing.
+- [ ] Retries have backoff/jitter, bounds, and error classification.
+- [ ] Timeouts, circuit breakers, and bounded concurrency are configured.
+- [ ] Restarts/rebalances do not lose workflows.
+- [ ] Duplicate and out-of-order events have been tested.
 
-### Vận hành và bảo mật
+### Operations and Security
 
-- [ ] Service-to-service authentication và authorization được cấu hình.
-- [ ] Payment token/secret không xuất hiện trong log hoặc database không cần thiết.
-- [ ] Có trace/correlation ID xuyên HTTP và message.
-- [ ] Có dashboard cho pending saga, reservation, payment unknown và outbox lag.
-- [ ] Có SLO cho thời gian hoàn tất workflow và trạng thái pending.
-- [ ] Có backup/restore, runbook, on-call và quy trình manual review.
-- [ ] Migration/schema rollout tương thích với phiên bản consumer đang chạy.
-- [ ] Có canary và rollback plan.
+- [ ] Service-to-service authentication and authorization are configured.
+- [ ] Payment tokens/secrets do not appear in logs or unnecessary databases.
+- [ ] Trace/correlation IDs span HTTP and messages.
+- [ ] Dashboards exist for pending sagas, reservations, payment unknown, and outbox lag.
+- [ ] SLOs exist for workflow completion duration and pending states.
+- [ ] Backup/restore, runbooks, on-call, and manual review processes are in place.
+- [ ] Migration/schema rollouts are compatible with running consumer versions.
+- [ ] Canary and rollback plans exist.
 
-## 33. Kết luận
+## 33. Conclusion
 
-Một thiết kế Order–Inventory–Payment rõ ràng bắt đầu từ **quyền sở hữu nghiệp vụ và dữ liệu**. Order điều phối checkout và giữ trạng thái đơn; Inventory là nguồn sự thật về stock/reservation; Payment là nguồn sự thật về giao dịch và làm việc với gateway. Mỗi service giữ transaction trong database của mình và giao tiếp qua API/event contract đã định nghĩa.
+A clear Order–Inventory–Payment design starts with **business and data ownership**. Order orchestrates checkout and holds order state; Inventory is the source of truth for stock/reservations; Payment is the source of truth for transactions and gateway interactions. Each service keeps transactions within its own database and communicates via defined API/event contracts.
 
-Khi một workflow đi qua nhiều service, không nên dựa vào một transaction ACID xuyên hệ thống. Saga lưu trạng thái tiến trình, điều phối các bước và thực hiện compensation khi cần. Transactional outbox giúp ghi event cùng business state; inbox/idempotency giúp chịu được duplicate; timeout và reconciliation xử lý kết quả không xác định. Spring Boot cung cấp nền tảng triển khai controller, use case, transaction, persistence và HTTP adapter, nhưng tính đúng đắn vẫn nằm ở domain rule, state machine và contract.
+When a workflow spans multiple services, do not rely on an ACID transaction across the system. Sagas persist progress state, coordinate steps, and perform compensation when needed. Transactional outbox records events alongside business state; inbox/idempotency handles duplicate deliveries; timeouts and reconciliation handle undetermined outcomes. Spring Boot provides the foundation for implementing controllers, use cases, transactions, persistence, and HTTP adapters, while correctness resides in domain rules, state machines, and contracts.
 
-Thiết kế tốt không chỉ giúp ba service chạy riêng. Nó còn giúp mỗi team thay đổi và vận hành phần mình sở hữu, trong khi toàn bộ hành trình đặt hàng vẫn có trạng thái minh bạch, khả năng phục hồi và dữ liệu nhất quán theo quy tắc nghiệp vụ.
+Good design does more than allow three services to run separately. It enables each team to change and operate what it owns while the entire ordering journey maintains transparent status, recoverability, and consistent data according to business rules.

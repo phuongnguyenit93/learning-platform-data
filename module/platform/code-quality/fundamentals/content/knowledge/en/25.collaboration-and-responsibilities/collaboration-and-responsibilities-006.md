@@ -1,268 +1,268 @@
-# Ghép cặp và hướng dẫn để truyền cách suy luận
+# Pairing and Mentoring to Transfer Reasoning
 
-Một người có kinh nghiệm có thể sửa một lỗi trong vài phút, nhưng nếu chỉ gửi bản vá cho đồng đội, người nhận có thể vẫn chưa biết cách nhận ra lỗi tương tự lần sau. Khi gặp tình huống mới, họ lại phải hỏi đúng người đó. Ngược lại, nếu cùng đọc yêu cầu, đặt giả thuyết, tìm bằng chứng, thử nghiệm và giải thích lựa chọn, người học dần hiểu **cách suy luận dẫn đến quyết định kỹ thuật**, không chỉ ghi nhớ một đoạn mã.
+An experienced engineer can fix a bug in a few minutes, yet if they merely send a patch to a teammate, the recipient still may not know how to spot a similar bug next time. When a new problem appears, they have to ask that same person again. By contrast, reading requirements together, forming hypotheses, gathering evidence, running experiments, and explaining choices helps learners grasp **the reasoning behind technical decisions**, not just memorize a snippet.
 
-**Ghép cặp lập trình (pair programming)** và **hướng dẫn (mentoring)** tạo cơ hội truyền kiến thức ngầm qua công việc thật. Giá trị của chúng không nằm ở việc hai người cùng nhìn một màn hình hay người có kinh nghiệm gõ nhanh hơn. Giá trị nằm ở việc làm rõ cách hiểu vấn đề, tiêu chí lựa chọn, cách kiểm chứng và những đánh đổi mà người viết mã đang cân nhắc.
+**Pair programming** and **mentoring** create opportunities to pass on tacit knowledge through real work. Their value does not lie in two people staring at one screen or the experienced engineer typing faster. Their value lies in making problem framing, selection criteria, verification methods, and engineering trade-offs explicit.
 
-Bài học thuộc chương **Cộng tác và trách nhiệm** của **CODE_QUALITY_FUNDAMENTALS**. Theo mục tiêu module — hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi hay không** — bài này trình bày cách ghép cặp và hướng dẫn để truyền cách suy luận, tăng khả năng tự giải quyết vấn đề, chia sẻ trách nhiệm và giảm phụ thuộc vào một vài cá nhân.
+This lesson belongs to the **Collaboration and Responsibilities** chapter of **CODE_QUALITY_FUNDAMENTALS**. Aligned with the module’s goal—understanding the attributes that determine whether source code is **reliable, understandable, and changeable**—it covers how pairing and mentoring transfer reasoning, build independent problem-solving capability, share accountability, and reduce reliance on a few individuals.
 
-## 1. Truyền cách suy luận khác với truyền đáp án
+## 1. Transferring Reasoning vs. Handing Out Answers
 
-Giả sử một thành viên mới gặp test tính phí vận chuyển thất bại. Người hướng dẫn có thể lập tức sửa dấu so sánh từ lớn hơn thành lớn hơn hoặc bằng, chạy test và kết thúc phiên. Lỗi đã được sửa, nhưng người học chưa chắc hiểu:
+Suppose a newcomer hits a failing shipping-fee test. A mentor could immediately change `>` to `>=`, run the test, and wrap up the session. The bug is fixed, yet the learner may still miss:
 
-- Đặc tả nói “từ ngưỡng trở lên” có nghĩa gì?
-- Vì sao giá trị đúng bằng ngưỡng là trường hợp cần kiểm tra riêng?
-- Làm sao biết test hiện tại thực sự bắt được lỗi?
-- Có nên đổi cả cấu trúc tính phí trong cùng thay đổi không?
-- Bằng chứng nào cho thấy bản sửa không làm hỏng trường hợp khác?
+- What does “from the threshold and above” mean in the spec?
+- Why must the exact threshold value be tested specifically?
+- How do we verify existing tests actually catch the bug?
+- Should we also restructure fee calculation in this same change?
+- What evidence proves the fix did not break other cases?
 
-Một phiên hướng dẫn có ích giúp người học **tự đi qua những câu hỏi đó**. Người hướng dẫn có thể gợi ý khi cần, nhưng mục tiêu là để người học dần tự hình thành cách tiếp cận.
+A productive mentoring session helps the learner **walk through those questions themselves**. The mentor offers hints when needed, yet the goal is helping the learner build their own approach.
 
-| Chỉ truyền đáp án | Truyền cách suy luận |
+| Handing Out Answers | Transferring Reasoning |
 | --- | --- |
-| “Đổi dấu này thành lớn hơn hoặc bằng.” | “Đặc tả đang nói từ ngưỡng trở lên; đầu vào nào phân biệt hai toán tử?” |
-| “Dùng HashSet đi.” | “Danh sách có kích thước bao nhiêu, số lần tra cứu thế nào, chi phí tạo index có đáng không?” |
-| “Tách method này ra.” | “Phương thức đang có những lý do thay đổi nào? Phần nào có thể kiểm thử độc lập?” |
-| “Test thiếu rồi.” | “Trường hợp nào nếu sai sẽ làm assertion hiện tại vẫn xanh?” |
-| “Đừng bắt Exception.” | “Nếu ghi dữ liệu thất bại, caller nhận trạng thái gì và hợp đồng yêu cầu điều gì?” |
+| “Change this operator to `>=`.” | “The spec says ‘from the threshold upward’; which input distinguishes the two operators?” |
+| “Use a `HashSet`.” | “How large is the list, how many lookups happen, and is indexing overhead worth it?” |
+| “Extract this method.” | “What distinct reasons to change exist in this method? Which part can be tested independently?” |
+| “Your tests are incomplete.” | “Which faulty behavior would leave all current assertions green?” |
+| “Don’t catch `Exception`.” | “If persistence fails, what state does the caller observe and what does the contract require?” |
 
-Không phải lúc nào cũng cần đặt câu hỏi thay vì đưa câu trả lời. Khi có sự cố nghiêm trọng, một chỉ dẫn trực tiếp có thể cần thiết để khôi phục dịch vụ. Nhưng sau khi xử lý, hãy dành thời gian giải thích **vì sao chọn cách đó và bằng chứng nào hỗ trợ quyết định**.
+You do not always have to ask questions instead of answering. During a severe production incident, direct instructions may be necessary to restore service. Afterward, take time to explain **why that approach was chosen and what evidence backed the decision**.
 
-## 2. Kiến thức ngầm thường nằm trong quá trình làm việc
+## 2. Tacit Knowledge Lives Inside the Work Process
 
-Tài liệu có thể mô tả API, cấu trúc module và quy tắc coding. Tuy nhiên, một số kiến thức khó truyền qua văn bản đơn thuần:
+Documentation can describe APIs, module structure, and coding conventions. Yet some forms of knowledge are hard to convey in prose alone:
 
-- Cách đọc stack trace để tìm nguyên nhân gốc thay vì sửa dòng cuối cùng.
-- Cách xác định test nào là oracle đáng tin khi test cũ có thể đang khóa một bug.
-- Cách nhận biết abstraction đang bảo vệ ranh giới thật hay chỉ thêm tầng.
-- Cách cân nhắc giữa sửa nhỏ và refactor rộng.
-- Cách kiểm tra ảnh hưởng của một thay đổi tới consumer, database và vận hành.
-- Cách biết khi nào cần hỏi người sở hữu nghiệp vụ hoặc chuyên gia bảo mật.
-- Cách nói “chưa đủ bằng chứng” thay vì đoán.
+- How to read a stack trace to find the root cause rather than patching the last frame.
+- How to tell which test is a trustworthy oracle when legacy tests might be locking in a bug.
+- How to recognize when an abstraction protects a real boundary vs. adding pointless indirection.
+- How to weigh a targeted fix against a broader refactor.
+- How to assess a change’s impact on consumers, databases, and operations.
+- How to know when to consult a business owner or security specialist.
+- How to say “we don’t have enough evidence yet” instead of guessing.
 
-Ghép cặp cho phép người học quan sát **các bước trung gian**: người có kinh nghiệm đọc gì trước, loại bỏ giả thuyết nào, tìm tài liệu ở đâu, khi nào chạy test và vì sao chưa chọn một phương án.
+Pairing lets learners observe **intermediate steps**: what an experienced engineer reads first, which hypotheses they discard, where they check docs, when they run tests, and why they hold off on a solution.
 
-### 2.1. Nói thành lời những điều thường chỉ nghĩ trong đầu
+### 2.1. Say Aloud What Normally Stays Silent
 
-Một kỹ sư giàu kinh nghiệm có thể đọc code và nhanh chóng nhận ra rủi ro, nhưng người mới chỉ thấy kết luận. Hãy diễn đạt suy nghĩ theo trình tự:
+An experienced engineer may read code and immediately sense a risk, while a newcomer sees only the conclusion. Narrate the reasoning in sequence:
 
-1. “Yêu cầu nói đơn hàng từ 500.000 VND trở lên được miễn phí.”
-2. “Điều kiện hiện dùng toán tử lớn hơn, nên giá trị đúng 500.000 không vào nhánh miễn phí.”
-3. “Tôi sẽ kiểm tra test hiện tại có ca đúng ngưỡng chưa.”
-4. “Test chỉ có 400.000 và 600.000 nên cả hai đều qua dù toán tử sai.”
-5. “Tôi thêm ca 500.000 trước, xác nhận nó thất bại trên code hiện tại.”
-6. “Sau đó sửa điều kiện và chạy lại cả ba trường hợp.”
+1. “The requirement says orders from 500,000 VND upward get free shipping.”
+2. “Current code uses `>`, so an exact 500,000 order misses the free branch.”
+3. “Let’s check whether current tests include the exact threshold.”
+4. “Tests only cover 400,000 and 600,000, so both pass even with the wrong operator.”
+5. “I’ll add the 500,000 case first and confirm it fails against current code.”
+6. “Then I’ll fix the condition and rerun all three cases.”
 
-Đây là **tư duy thành tiếng (think aloud)**. Nó giúp người học hiểu đường đi từ yêu cầu đến bằng chứng và quyết định.
+This is **thinking aloud**. It shows the learner the path from requirements to evidence and decisions.
 
-### 2.2. Chia sẻ cả điều chưa biết
+### 2.2. Share What You Do Not Know Yet
 
-Người hướng dẫn không cần giả vờ biết mọi thứ. Có thể nói:
+Mentors never need to pretend they know everything. Say openly:
 
-> “Tôi chưa biết endpoint có middleware kiểm tra tenant ở trước hay không. Trước khi kết luận đây là lỗi phân quyền, ta sẽ tìm đường gọi và test tích hợp liên quan.”
+> “I’m not sure yet whether this endpoint has tenant-checking middleware upstream. Before concluding this is an authorization bug, let’s trace the call path and check related integration tests.”
 
-Cách này truyền một thói quen quan trọng: **không biến giả thiết thành sự thật**. Nó cũng cho người học thấy kỹ sư có kinh nghiệm vẫn cần tìm hiểu và kiểm chứng.
+This models an essential habit: **never turn assumptions into facts**. It also shows newcomers that experienced engineers still investigate and verify.
 
-## 3. Ghép cặp lập trình là gì?
+## 3. What Is Pair Programming?
 
-Trong pair programming, hai người cùng làm một nhiệm vụ trên cùng một phần mã trong một khoảng thời gian. Họ có thể dùng một máy, chia sẻ màn hình hoặc công cụ cộng tác từ xa.
+In pair programming, two people work together on one task on the same piece of code over a focused block of time. They can use one machine, screen sharing, or remote collaboration tools.
 
-Mô hình phổ biến gồm hai vai trò:
+A common structure uses two roles:
 
-- **Driver:** điều khiển bàn phím, viết hoặc thay đổi mã, chạy lệnh theo trao đổi.
-- **Navigator:** theo dõi mục tiêu, đọc luồng rộng hơn, đặt câu hỏi, kiểm tra giả thiết và cân nhắc bước tiếp theo.
+- **Driver:** controls the keyboard, writes or edits code, and runs commands as discussed.
+- **Navigator:** tracks the goal, watches the broader flow, asks questions, tests assumptions, and considers next steps.
 
-Hai vai trò cần **luân phiên**. Navigator không phải người ngồi chờ để bắt lỗi; driver cũng không phải người chỉ gõ theo chỉ dẫn.
+Roles must **rotate**. The navigator is not waiting passively to catch typos; the driver is not merely typing dictated keystrokes.
 
 ~~~mermaid
 flowchart TD
-    A[Cùng đọc yêu cầu và xác định mục tiêu] --> B[Driver thực hiện bước nhỏ]
-    B --> C[Navigator theo dõi, hỏi và kiểm tra giả thiết]
-    C --> D[Cùng đọc diff và kết quả test]
-    D --> E{Đã đạt mục tiêu phiên?}
-    E -- Chưa --> F[Đổi vai hoặc chọn bước tiếp theo]
+    A[Read requirement and align on goal] --> B[Driver takes a small step]
+    B --> C[Navigator observes, questions, checks assumptions]
+    C --> D[Inspect diff and test results together]
+    D --> E{Session goal reached?}
+    E -- No --> F[Rotate roles or choose next step]
     F --> B
-    E -- Rồi --> G[Ghi quyết định và việc còn lại]
+    E -- Yes --> G[Record decisions and remaining work]
 ~~~
 
-### 3.1. Driver cần làm gì?
+### 3.1. What Should the Driver Do?
 
-Driver nên:
+The driver should:
 
-- Nói rõ mình đang định thay đổi gì trước khi gõ.
-- Giữ diff nhỏ và dễ đọc.
-- Chạy kiểm tra sau bước có ý nghĩa.
-- Hỏi khi chưa hiểu đề xuất hoặc giả thiết.
-- Không biến mình thành người đánh máy thụ động.
-- Chủ động giải thích lựa chọn và thử phương án của chính mình.
+- State what they intend to change before typing.
+- Keep diffs small and readable.
+- Run checks after meaningful steps.
+- Ask whenever a suggestion or assumption is unclear.
+- Avoid becoming a passive typist.
+- Actively explain their own choices and test their own ideas.
 
-### 3.2. Navigator cần làm gì?
+### 3.2. What Should the Navigator Do?
 
-Navigator nên:
+The navigator should:
 
-- Giữ bối cảnh yêu cầu và mục tiêu phiên.
-- Theo dõi tác động ngoài dòng đang sửa.
-- Hỏi về điều kiện biên, lỗi và hợp đồng.
-- Nhắc kiểm tra test, log hoặc tài liệu phù hợp.
-- Đưa ra gợi ý theo mức cần thiết, không giành quyền quyết định mọi chi tiết.
-- Để driver có thời gian suy nghĩ và tự thử.
+- Keep requirement context and session goals in sight.
+- Watch for effects beyond the line currently being edited.
+- Ask about boundary conditions, failures, and contracts.
+- Prompt checking tests, logs, or docs where appropriate.
+- Offer guidance proportionally without micromanaging every detail.
+- Give the driver space to think and try things out.
 
-Navigator không nên đọc từng ký tự rồi ra lệnh. Cách đó biến phiên ghép cặp thành một người làm việc và một người điều khiển từ xa.
+A navigator should never dictate character-by-character commands. That turns pairing into one person coding and one person remote-controlling.
 
-### 3.3. Luân phiên vai trò
+### 3.3. Rotating Roles
 
-Có thể đổi vai sau một khoảng thời gian ngắn, sau một test hoặc sau một checkpoint. Không cần áp dụng lịch cứng cho mọi phiên. Điều quan trọng là cả hai đều có cơ hội **thực hiện và giải thích**, không để người ít kinh nghiệm luôn ở vai navigator.
+Switch roles after a short interval, after one test cycle, or at a natural checkpoint. No rigid timer fits every session. What matters is that both participants **execute and explain**, rather than leaving the less experienced person permanently stuck navigating.
 
-Nếu một người mới chưa quen công cụ, có thể bắt đầu bằng việc họ điều khiển các bước đơn giản như chạy test, tìm symbol và đọc diff. Sau đó tăng dần phần họ tự thiết kế và viết mã.
+If someone is new to the tools, start by having them drive straightforward steps like running tests, finding symbols, and reviewing diffs, then gradually expand into designing and implementing changes.
 
-## 4. Chọn mục tiêu ghép cặp có ích
+## 4. Choosing Pairing Tasks That Pay Off
 
-Không phải mọi công việc đều cần hai người cùng làm. Ghép cặp phù hợp khi có một mục tiêu học tập hoặc phối hợp rõ ràng.
+Not every task needs two people working together. Pairing fits best when there is a clear learning or coordination objective.
 
-| Công việc | Lý do ghép cặp có thể hữu ích |
+| Task | Why Pairing Helps |
 | --- | --- |
-| Điều tra bug khó tái hiện | Hai người cùng xây giả thuyết và đối chiếu bằng chứng |
-| Thay đổi module ít người hiểu | Truyền kiến thức ngầm và giảm rủi ro bus factor |
-| Sửa luồng bảo mật hoặc tiền tệ | Cần kiểm tra nhiều giả thiết và trường hợp biên |
-| Refactor ranh giới module | Cùng đánh giá hợp đồng và tác động tới consumer |
-| Thiết lập test cho code legacy | Người có kinh nghiệm chia sẻ cách chọn oracle và fixture |
-| Onboarding vào codebase | Người mới quan sát cách tìm luồng, tài liệu và owner |
-| Chuẩn bị một kỹ thuật mới | Hai người cùng thử, đánh giá trade-off và ghi lại kết quả |
+| Investigating hard-to-reproduce bugs | Two people form hypotheses and cross-check evidence together |
+| Changing an unfamiliar module | Transfers tacit knowledge and lowers bus factor |
+| Modifying security or money flows | Requires checking multiple assumptions and edge cases |
+| Refactoring module boundaries | Jointly evaluates contracts and consumer impact |
+| Adding tests to legacy code | Experienced engineer shares how to pick oracles and fixtures |
+| Onboarding into a codebase | Newcomer sees how to navigate flows, docs, and owners |
+| Prototyping a new technique | Two people test, weigh trade-offs, and document findings |
 
-Ghép cặp có thể ít phù hợp khi:
-- Công việc rất cơ học, có hướng dẫn rõ và không có mục tiêu trao đổi.
-- Một người cần thời gian tập trung độc lập để hoàn thành phần việc đã hiểu.
-- Hai người không có cùng mục tiêu hoặc không thể dành thời gian liên tục.
-- Nhiệm vụ chứa thông tin cần giới hạn quyền truy cập mà công cụ cộng tác chưa đáp ứng.
+Pairing may be less suitable when:
+- The work is mechanical, clearly specified, and offers little to discuss.
+- One person needs uninterrupted solo focus to finish well-understood work.
+- Both participants lack a shared goal or continuous time block.
+- The task involves restricted data that collaboration tools cannot isolate properly.
 
-Khi không cần ghép cặp, có thể dùng review, demo, tài liệu ngắn hoặc một phiên hỏi đáp để truyền kiến thức.
+When pairing is unnecessary, use code reviews, demos, concise notes, or focused Q&A sessions to share knowledge.
 
-## 5. Chuẩn bị một phiên ghép cặp
+## 5. Preparing a Pairing Session
 
-Một phiên tốt bắt đầu trước khi mở IDE. Hãy thống nhất:
+A good session starts before opening the IDE. Agree on:
 
-- **Mục tiêu:** cuối phiên cần hiểu, quyết định hoặc hoàn thành điều gì?
-- **Phạm vi:** file, module, test hoặc câu hỏi nào nằm trong phiên?
-- **Vai trò:** ai bắt đầu driver, ai navigator và khi nào đổi?
-- **Thời lượng:** ví dụ 45–90 phút, có nghỉ nếu cần.
-- **Môi trường:** branch, fixture, quyền truy cập và công cụ đã sẵn sàng?
-- **Điều kiện kết thúc:** test nào phải chạy, quyết định nào cần ghi, việc gì có thể để lại?
+- **Goal:** what must be understood, decided, or finished by session end?
+- **Scope:** which files, modules, tests, or questions are in scope?
+- **Roles:** who starts as driver, who navigates, and when to swap?
+- **Duration:** e.g., 45–90 minutes, with breaks if needed.
+- **Environment:** are branches, fixtures, permissions, and tools ready?
+- **Stop condition:** which tests must run, which decisions must be logged, what can wait?
 
-Ví dụ mục tiêu cụ thể:
+Example concrete goal:
 
-> “Trong 60 phút, cùng tìm nguyên nhân test tính phí thất bại ở đúng ngưỡng, thêm regression test và thống nhất phạm vi sửa. Nếu phát hiện cần đổi API hoặc schema, ghi thành việc riêng thay vì mở rộng phiên.”
+> “In 60 minutes, let’s find why the fee test fails at the threshold, add a regression test, and align on fix scope. If we discover an API or schema change is needed, log it separately instead of expanding this session.”
 
-Mục tiêu này rõ hơn “cùng xem module checkout” vì cả hai biết **điều gì được xem là kết quả**.
+This beats “let’s look at checkout” because both people know **what counts as a finished outcome**.
 
-### 5.1. Chuẩn bị vừa đủ
+### 5.1. Just-Enough Preparation
 
-Không cần viết một tài liệu dài trước mỗi phiên. Có thể gửi trước:
-- Link issue hoặc yêu cầu.
-- Test hoặc log đã biết.
-- Vị trí code liên quan.
-- Những điều đã thử và kết quả.
-- Câu hỏi người học muốn hiểu.
+Do not write a lengthy brief before every session. Share ahead of time:
+- Link to the issue or requirement.
+- Known failing tests or logs.
+- Relevant code locations.
+- What has already been tried and its results.
+- Questions the learner wants answered.
 
-Nếu người học đã thử một hướng, hãy hỏi họ **đã suy luận thế nào** thay vì yêu cầu làm lại từ đầu.
+If the learner already tried an approach, ask **how they reasoned through it** rather than making them redo it from scratch.
 
-## 6. Một cấu trúc phiên ghép cặp 60 phút
+## 6. Structure for a 60-Minute Pairing Session
 
-Thời lượng dưới đây là gợi ý, có thể điều chỉnh theo độ khó:
+The timings below are suggestions adaptable to difficulty:
 
-| Thời gian | Hoạt động | Kết quả mong đợi |
+| Time | Activity | Expected Outcome |
 | --- | --- | --- |
-| 0–5 phút | Thống nhất mục tiêu và vai trò | Cùng hiểu vấn đề cần giải quyết |
-| 5–15 phút | Đọc yêu cầu, code và test | Xác định hợp đồng và giả thiết |
-| 15–35 phút | Thực hiện một hoặc vài bước nhỏ | Có thay đổi hoặc bằng chứng cụ thể |
-| 35–45 phút | Đổi vai, đọc diff và kiểm tra | Cả hai đều tham gia suy luận |
-| 45–55 phút | Chạy test, review rủi ro còn lại | Biết điều gì đã được xác minh |
-| 55–60 phút | Tóm tắt và ghi việc tiếp theo | Người học có thể giải thích cách làm |
+| 0–5 min | Align on goal and roles | Shared understanding of the problem |
+| 5–15 min | Read requirements, code, and tests | Contracts and hypotheses identified |
+| 15–35 min | Take one or a few small steps | Concrete change or evidence gathered |
+| 35–45 min | Swap roles, inspect diff and checks | Both actively participate in reasoning |
+| 45–55 min | Run tests, review remaining risks | Clear view of what is verified |
+| 55–60 min | Summarize and record next steps | Learner can explain the approach |
 
-Không nên coi lịch này là một cuộc họp bắt buộc phải kết thúc bằng code đã merge. Một phiên điều tra tốt có thể kết thúc bằng **giả thuyết bị bác bỏ, log cần thu thập hoặc câu hỏi phải hỏi owner**.
+Do not treat this schedule as a mandate to end every session with merged code. A great debugging session can end with **a disproven hypothesis, logs to collect, or a question for an owner**.
 
-### 6.1. Dừng đúng lúc
+### 6.1. Knowing When to Stop
 
-Nếu phiên bắt đầu mở rộng sang nhiều vấn đề không liên quan, hãy ghi lại và chọn một trong hai hướng:
-- Dừng để xử lý mục tiêu đã thống nhất.
-- Chủ động thống nhất lại mục tiêu và thời gian.
+If a session starts expanding into unrelated problems, capture them and pick one path:
+- Stay focused on the agreed goal.
+- Explicitly renegotiate the goal and timebox.
 
-Không nên để một phiên mentoring biến thành cuộc viết lại toàn bộ module mà người học không còn theo kịp.
+Never let a mentoring session spiral into rewriting an entire module while the learner loses track of what is happening.
 
-## 7. Hướng dẫn (mentoring) là quá trình tăng dần quyền tự chủ
+## 7. Mentoring Is a Gradual Shift Toward Autonomy
 
-Mentoring có thể diễn ra trong một phiên ghép cặp hoặc kéo dài qua nhiều tuần. Người hướng dẫn giúp người học phát triển năng lực, hiểu hệ thống và tự đưa ra quyết định.
+Mentoring can happen in one pairing session or span several weeks. The mentor helps the learner build skill, understand the system, and make independent decisions.
 
-Một tiến trình hữu ích:
+A helpful progression:
 
-1. **Làm mẫu:** người hướng dẫn giải thích cách tiếp cận và nói thành lời các quyết định.
-2. **Làm cùng:** người học và người hướng dẫn cùng phân tích, luân phiên thực hiện.
-3. **Người học dẫn dắt:** người học đề xuất kế hoạch; người hướng dẫn đặt câu hỏi và phản hồi.
-4. **Người học tự thực hiện:** người hướng dẫn review kết quả và chỉ hỗ trợ ở điểm cần thiết.
-5. **Người học truyền lại:** người học giải thích lại cho đồng đội hoặc cập nhật tài liệu.
+1. **Model:** mentor demonstrates the approach and thinks aloud through decisions.
+2. **Co-execute:** learner and mentor analyze together and swap turns.
+3. **Learner leads:** learner proposes the plan; mentor asks questions and gives feedback.
+4. **Learner executes:** mentor reviews results and supports only where needed.
+5. **Learner teaches:** learner explains to teammates or updates documentation.
 
 ~~~mermaid
 flowchart LR
-    A[Quan sát người hướng dẫn] --> B[Thực hiện cùng nhau]
-    B --> C[Người học dẫn dắt]
-    C --> D[Tự thực hiện với review]
-    D --> E[Chia sẻ lại cho người khác]
+    A[Observe mentor] --> B[Execute together]
+    B --> C[Learner leads]
+    C --> D[Independent with review]
+    D --> E[Teach others]
 ~~~
 
-Đây không phải thang đánh giá cứng. Một người có thể tự chủ trong Java unit test nhưng vẫn cần hỗ trợ ở migration hoặc bảo mật. Mức hỗ trợ nên theo **năng lực và rủi ro của nhiệm vụ**, không gắn nhãn tổng quát junior hay senior.
+This is not a rigid ladder. Someone may be autonomous in Java unit tests while still needing support on database migrations or security. Support should match **task skill and risk**, not generic junior/senior labels.
 
-### 7.1. Giảm hỗ trợ theo từng bước
+### 7.1. Stepping Down Guidance Gradually
 
-Người hướng dẫn có thể bắt đầu bằng chỉ dẫn trực tiếp:
-- “Mở test này và chạy riêng.”
-- “Đặt breakpoint trước nhánh so sánh.”
-- “Kiểm tra giá trị bằng đúng ngưỡng.”
+A mentor might start with direct prompts:
+- “Open this test and run it by itself.”
+- “Put a breakpoint before the comparison branch.”
+- “Check the value equal to the exact threshold.”
 
-Sau đó chuyển sang câu hỏi:
-- “Test nào phân biệt hai toán tử?”
-- “Nếu không chạy debugger, log nào giúp xác nhận giả thuyết?”
-- “Bằng chứng nào đủ để kết luận?”
+Then shift to guiding questions:
+- “Which test distinguishes the two operators?”
+- “Without a debugger, which log would confirm the hypothesis?”
+- “What evidence is enough to conclude?”
 
-Cuối cùng để người học tự đề xuất:
-- “Bạn sẽ bắt đầu ở đâu?”
-- “Những trường hợp nào cần test?”
-- “Điều gì có thể bị ảnh hưởng ngoài method này?”
+Finally let the learner propose the plan:
+- “Where would you start?”
+- “Which cases need tests?”
+- “What outside this method could be affected?”
 
-Mục tiêu là **giảm dần sự phụ thuộc**, không phải giữ người học ở trạng thái luôn cần mentor duyệt từng bước.
+The goal is **reducing dependency over time**, not keeping the learner permanently reliant on mentor sign-off for every step.
 
-## 8. Đặt câu hỏi gợi mở thay vì đưa đáp án ngay
+## 8. Ask Guiding Questions Instead of Giving Immediate Answers
 
-Câu hỏi mentoring tốt giúp người học tự nhìn thấy thông tin còn thiếu.
+Good mentoring questions help learners spot missing information themselves.
 
-| Mục tiêu | Câu hỏi gợi mở |
+| Purpose | Guiding Question |
 | --- | --- |
-| Hiểu yêu cầu | “Từ ‘trở lên’ bao gồm trường hợp bằng ngưỡng không?” |
-| Tìm giả thiết | “Đoạn này đang giả định dữ liệu đến từ đâu?” |
-| Đọc luồng | “Ai gọi method này và kết quả được dùng tiếp ở đâu?” |
-| Xem trường hợp biên | “Input nhỏ nhất, lớn nhất hoặc thiếu dữ liệu sẽ thế nào?” |
-| Chọn test | “Test nào sẽ thất bại nếu giả thuyết của ta sai?” |
-| Cân nhắc thiết kế | “Nếu yêu cầu thay đổi, phần nào phải sửa và vì sao?” |
-| Xác định rủi ro | “Nếu lời gọi này timeout sau khi ghi thành công thì caller biết gì?” |
-| Xác minh | “Bằng chứng nào cho thấy bản sửa giữ hợp đồng?” |
-| Phản tư | “Lần sau gặp vấn đề tương tự, bạn sẽ bắt đầu từ đâu?” |
+| Clarify requirement | “Does ‘and above’ include the exact threshold?” |
+| Spot assumptions | “Where does this block assume the data comes from?” |
+| Trace flow | “Who calls this method and where is the result used next?” |
+| Check edge cases | “What happens with the smallest, largest, or missing inputs?” |
+| Pick tests | “Which test would fail if our assumption is wrong?” |
+| Weigh design | “If this rule changes, what must be edited and why?” |
+| Spot risks | “If this call times out after writing, what does the caller know?” |
+| Verify | “What evidence shows this fix preserves the contract?” |
+| Reflect | “Next time you hit a similar issue, where will you start?” |
 
-### 8.1. Hỏi từng câu, cho thời gian suy nghĩ
+### 8.1. Ask One Question at a Time and Give Space to Think
 
-Một chuỗi mười câu hỏi liên tiếp có thể khiến người học cảm thấy bị kiểm tra. Hãy hỏi một câu, lắng nghe câu trả lời, rồi dựa vào đó chọn câu tiếp theo.
+Firing ten questions in a row feels like an interrogation. Ask one question, listen to the answer, and let that guide the next step.
 
-Nếu người học im lặng, đừng vội xem đó là thiếu năng lực. Có thể họ đang suy nghĩ, chưa biết thuật ngữ hoặc không thoải mái nói khi bị quan sát. Có thể đưa gợi ý nhỏ hoặc cho họ viết suy nghĩ ra trước.
+If the learner stays quiet, do not rush to judge capability. They may be thinking, lacking the exact term, or uncomfortable speaking while watched. Offer a small hint or invite them to jot down thoughts first.
 
-### 8.2. Không dùng câu hỏi như cách che giấu kỳ vọng
+### 8.2. Do Not Use Questions to Hide Hard Requirements
 
-Nếu có một yêu cầu bắt buộc, nói rõ:
-> “API này phải kiểm tra quyền ở server trước khi trả dữ liệu. Ta cùng tìm vị trí phù hợp trong luồng hiện tại.”
+If a requirement is non-negotiable, state it plainly:
+> “This API must enforce authorization server-side before returning data. Let’s find the right place in the current flow.”
 
-Không nên hỏi vòng quanh để người học đoán một tiêu chuẩn mà mentor đã biết là bắt buộc.
+Never play twenty questions to make a learner guess a standard the mentor already knows is mandatory.
 
-## 9. Ví dụ thực hành: cùng điều tra lỗi tính phí ở đúng ngưỡng
+## 9. Hands-On Example: Investigating an Exact-Threshold Fee Bug Together
 
-Giả sử đặc tả ghi: “Đơn hàng từ 500.000 VND trở lên được miễn phí vận chuyển; đơn thấp hơn ngưỡng chịu phí 30.000 VND.”
+Suppose the spec says: “Orders from 500,000 VND and above get free shipping; orders below the threshold pay 30,000 VND.”
 
-Mã hiện tại:
+Current code:
 
 ~~~java
 final class ShippingPolicy {
@@ -275,31 +275,31 @@ final class ShippingPolicy {
 }
 ~~~
 
-Người học nói: “Có lẽ thiếu test.” Người hướng dẫn không cần sửa ngay. Hai người có thể đi qua các bước sau.
+The learner says: “Maybe tests are missing.” The mentor does not fix it immediately. Both walk through these steps.
 
-### 9.1. Làm rõ hợp đồng
+### 9.1. Clarify the Contract
 
-Mentor hỏi:
-- “Từ ‘từ 500.000 trở lên’ có bao gồm 500.000 không?”
-- “Nếu tổng là 499.999 thì phí bao nhiêu?”
-- “Nếu tổng là 500.001 thì sao?”
+Mentor asks:
+- “Does ‘from 500,000 and above’ include 500,000?”
+- “If subtotal is 499,999, what is the fee?”
+- “What if subtotal is 500,001?”
 
-Người học có thể lập bảng:
+The learner builds a table:
 
-| Tổng tiền | Kết quả theo đặc tả |
+| Subtotal | Expected per Spec |
 | ---: | ---: |
-| 499.999 VND | 30.000 VND |
-| 500.000 VND | 0 VND |
-| 500.001 VND | 0 VND |
+| 499,999 VND | 30,000 VND |
+| 500,000 VND | 0 VND |
+| 500,001 VND | 0 VND |
 
-Bảng này chuyển câu mô tả thành các ví dụ có thể kiểm chứng.
+This turns prose into testable examples.
 
-### 9.2. Tìm test phân biệt
+### 9.2. Find the Distinguishing Test
 
-Mentor hỏi:
-> “Nếu chỉ test 400.000 và 600.000, cả hai toán tử lớn hơn và lớn hơn hoặc bằng cho kết quả giống nhau ở hai trường hợp đó. Giá trị nào làm hai biểu thức khác nhau?”
+Mentor asks:
+> “If we only test 400,000 and 600,000, both `>` and `>=` give the exact same output on both inputs. Which value makes the two expressions differ?”
 
-Người học nhận ra cần test **500.000**. Sau đó họ tự viết:
+The learner realizes **500,000** is needed, and writes:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -314,9 +314,9 @@ class ShippingPolicyTest {
 }
 ~~~
 
-Test thất bại trên code hiện tại vì phương thức trả 30.000.
+The test fails on current code because the method returns 30,000.
 
-### 9.3. Người học đề xuất bản sửa
+### 9.3. Learner Proposes the Fix
 
 ~~~java
 if (subtotalVnd >= 500_000L) {
@@ -324,7 +324,7 @@ if (subtotalVnd >= 500_000L) {
 }
 ~~~
 
-Cùng bổ sung test hai phía:
+Together they add tests on both sides:
 
 ~~~java
 @Test
@@ -338,516 +338,516 @@ void waivesAboveThreshold() {
 }
 ~~~
 
-### 9.4. Kết thúc bằng giải thích, không chỉ bằng test xanh
+### 9.4. End with Explanation, Not Just Green Tests
 
-Mentor hỏi:
-- “Điều gì khiến test đúng ngưỡng quan trọng hơn test một giá trị bất kỳ?”
-- “Nếu đặc tả đổi thành ‘trên 500.000’, test nào cần thay?”
-- “Có đầu vào âm không, và hợp đồng xử lý thế nào?”
-- “Bạn sẽ giải thích bug này trong PR ra sao?”
+Mentor asks:
+- “Why is testing the exact boundary more valuable than testing an arbitrary number?”
+- “If the spec changed to ‘strictly above 500,000,’ which test would change?”
+- “Can negative inputs occur, and how should the contract handle them?”
+- “How will you explain this bug in the PR description?”
 
-Người học nên có thể nói: **test đúng ranh giới phân biệt hai cách hiểu của điều kiện; expected lấy từ đặc tả; bản sửa thay đổi đúng toán tử và các ca lân cận vẫn giữ hành vi**.
+The learner should be able to articulate: **exact-boundary tests distinguish the two operator interpretations; expected values come from the spec; the fix updates only the operator while adjacent cases keep their behavior**.
 
-Đây là dấu hiệu kiến thức đã được truyền qua quá trình suy luận.
+That shows reasoning was transferred, not just syntax.
 
-## 10. Hướng dẫn đọc codebase hiện hữu
+## 10. Teaching How to Read an Existing Codebase
 
-Khi người mới vào một repository, đừng bắt đầu bằng việc đọc tuần tự tất cả file. Người hướng dẫn có thể làm mẫu một quy trình tìm hiểu:
+When a newcomer enters a repository, do not start by reading files top to bottom. Model a systematic exploration path:
 
-1. Bắt đầu từ yêu cầu hoặc một luồng người dùng cụ thể.
-2. Tìm entry point: controller, consumer, scheduled job hoặc CLI.
-3. Lần theo dữ liệu đầu vào và đầu ra.
-4. Xác định nơi chứa quy tắc nghiệp vụ.
-5. Tìm ranh giới I/O: database, HTTP, filesystem, queue.
-6. Tìm test gần nhất và xem chúng bảo vệ hành vi nào.
-7. Đọc lịch sử thay đổi hoặc quyết định kiến trúc khi cần.
-8. Tự vẽ luồng ngắn và nhờ người hiểu module xác nhận.
+1. Start from a requirement or concrete user flow.
+2. Locate the entry point: controller, consumer, scheduled job, or CLI.
+3. Trace inputs and outputs.
+4. Locate where business rules live.
+5. Find I/O boundaries: database, HTTP, filesystem, queue.
+6. Find the nearest tests and check which behavior they protect.
+7. Read change history or architecture decisions when needed.
+8. Sketch a brief flow and confirm it with a module owner.
 
-Mentor nên giải thích **vì sao chọn đường đi đó**. Ví dụ: “Ta bắt đầu từ controller vì issue nói về HTTP request; nếu bug xuất hiện trong job nền, ta sẽ tìm entry point của scheduler thay vì giả định controller là nơi duy nhất.”
+Explain **why that path was chosen**. For example: “We start at the controller because the issue mentions an HTTP request; if the bug happened in a background job, we’d look for the scheduler entry point rather than assuming the controller is the only path.”
 
-### 10.1. Dạy cách tìm thông tin, không chỉ cung cấp link
+### 10.1. Teach How to Find Information, Not Just Send Links
 
-Một người có thể gửi ngay đường dẫn tới class đúng, nhưng người học vẫn không biết tìm class tương tự ở module khác.
+You can send someone the exact path to a class, yet they still will not know how to find similar classes in another module.
 
-Hãy chỉ cách:
-- Tìm symbol và caller.
-- Tìm test theo tên nghiệp vụ.
-- Dùng Git history để hiểu lý do thay đổi.
-- Đọc cấu hình DI và build profile.
-- Tìm contract hoặc schema.
-- Nhận diện generated code và mã do framework tạo.
+Show them how to:
+- Search symbols and callers.
+- Search tests by business terms.
+- Use Git history to uncover why code changed.
+- Read DI config and build profiles.
+- Locate contracts or schemas.
+- Recognize generated code and framework magic.
 
-Khi người học tự tìm được thông tin, họ có thể chuyển kỹ năng sang một vùng codebase mới.
+Once learners know how to navigate, they can transfer the skill to any new region of the codebase.
 
-## 11. Ghép cặp khi debug: cùng xây giả thuyết và kiểm tra
+## 11. Pairing During Debugging: Forming and Testing Hypotheses Together
 
-Debug dễ biến thành chuỗi thử ngẫu nhiên nếu không có cách suy luận rõ. Một phiên ghép cặp có thể dùng bảng:
+Debugging easily turns into random trial and error without structured reasoning. A pairing session can track a simple table:
 
-| Quan sát | Giả thuyết | Bằng chứng cần tìm | Kết quả |
+| Observation | Hypothesis | Evidence to Gather | Result |
 | --- | --- | --- | --- |
-| Test fail khi chạy suite | State dùng chung | Chạy riêng và parallel; tìm static field | Chưa xác nhận |
-| API trả sai tenant | ID lấy từ request không được ràng buộc | Theo caller, middleware và integration test | Đã/Chưa xác nhận |
-| Timeout khi CI tải cao | Connection pool cạn | Metrics pool, thời gian chờ và log | Đã/Chưa xác nhận |
-| Giá sai ở đúng ngưỡng | Điều kiện dùng sai toán tử | Test dưới, đúng, trên ngưỡng | Đã/Chưa xác nhận |
+| Test fails in full suite | Shared mutable state | Run solo and in parallel; look for static fields | Unconfirmed |
+| API returns wrong tenant | ID from request is unvalidated | Trace caller, middleware, and integration tests | Confirmed / Refuted |
+| Timeout under heavy CI load | Connection pool exhausted | Pool metrics, wait times, logs | Confirmed / Refuted |
+| Wrong fee at exact threshold | Wrong comparison operator | Tests below, at, and above threshold | Confirmed / Refuted |
 
-Mentor có thể làm mẫu cách **bác bỏ giả thuyết**. Khi một giả thuyết sai, đó vẫn là tiến triển nếu nhóm biết vì sao nó sai và không lặp lại cùng thử nghiệm.
+Mentors can model **disproving hypotheses**. A refuted hypothesis is still progress when you know why it failed and avoid repeating the same test.
 
-### 11.1. Không thay đổi nhiều biến cùng lúc
+### 11.1. Never Change Multiple Variables at Once
 
-Nếu vừa đổi timeout, vừa thêm retry, vừa sửa thread pool rồi test qua, không biết thay đổi nào đã tạo tác dụng. Hãy kiểm soát mỗi thử nghiệm, ghi lại kết quả và giữ cách tái hiện.
+If you tweak timeouts, add retries, and resize a thread pool all at once and the test passes, nobody knows what worked. Isolate one experiment at a time, record the outcome, and keep reproduction deterministic.
 
-### 11.2. Phân biệt lỗi sản phẩm với lỗi môi trường
+### 11.2. Distinguish Product Bugs from Environment Issues
 
-Một test timeout trên runner chậm có thể do hạ tầng, nhưng cũng có thể lộ race condition. Người hướng dẫn nên hỏi:
-- Điều kiện timeout có nằm trong SLA không?
-- Runner có thiếu tài nguyên?
-- Test có sleep cố định?
-- Hệ thống có thể gặp concurrency tương tự khi chạy thật?
-- Log có cho thấy request đang chờ ở đâu?
+A test timing out on a slow CI runner might be infrastructure, or it might expose a real race condition. Ask:
+- Does the timeout fall within SLA?
+- Is the runner starved for resources?
+- Does the test use fixed sleeps?
+- Could production experience similar concurrency?
+- Do logs show where the request is waiting?
 
-Không nên dạy người mới thói quen “CI đỏ thì rerun đến xanh”.
+Never teach newcomers the habit of “CI is red, just rerun until green.”
 
-## 12. Ghép cặp để refactor an toàn
+## 12. Pairing for Safe Refactoring
 
-Refactor thường cần một người nhìn vào cấu trúc hiện tại và một người theo dõi hợp đồng, test cùng tác động rộng.
+Refactoring often benefits from one person watching local structure while the other guards contracts, tests, and wider impact.
 
-Một phiên có thể chia:
-- Driver trích một method mà không đổi công thức.
-- Navigator kiểm tra thứ tự phép tính, ngoại lệ và dữ liệu biên.
-- Cả hai đọc diff để xác nhận không có thay đổi nghiệp vụ.
-- Đổi vai khi chuyển sang bước tiếp theo.
-- Chạy test và ghi checkpoint trước khi mở rộng phạm vi.
+A session can split work like this:
+- Driver extracts a method without changing the formula.
+- Navigator checks operation order, exceptions, and boundary inputs.
+- Both inspect the diff to verify zero unintended behavior change.
+- Swap roles on the next step.
+- Run tests and checkpoint commits before expanding scope.
 
-Câu hỏi mentor có thể dùng:
-- “Bước này thay đổi cấu trúc hay hành vi?”
-- “Test nào sẽ thất bại nếu ta vô tình đổi hành vi?”
-- “Có caller nào dùng method qua reflection hoặc API public không?”
-- “Nếu dừng ở commit này, code có ở trạng thái hợp lệ không?”
-- “Có thể revert riêng bước này không?”
+Useful mentor prompts:
+- “Does this step change structure or behavior?”
+- “Which test would fail if we accidentally altered behavior?”
+- “Does any caller invoke this via reflection or a public API?”
+- “If we stopped at this commit, would the code remain in a valid state?”
+- “Can this step be reverted cleanly on its own?”
 
-### 12.1. Tránh mentor làm thay phần khó
+### 12.1. Avoid Doing the Hard Parts for the Learner
 
-Nếu mentor luôn tự sửa phần kiến trúc khó và chỉ giao người học việc đổi tên biến, người học không được thực hành quyết định quan trọng. Có thể để người học đề xuất thiết kế trước, mentor phản biện bằng câu hỏi về hợp đồng, phụ thuộc và rủi ro.
+If the mentor always handles the hard architectural moves while handing the learner variable renames, the learner never practices high-leverage judgment. Let the learner propose a design first, then challenge it using questions about contracts, dependencies, and risks.
 
-Với thay đổi nguy hiểm, mentor có thể giữ quyền phê duyệt hoặc yêu cầu chuyên gia khác review. **Trao quyền học tập không có nghĩa bỏ kiểm soát rủi ro**.
+For risky changes, the mentor can keep approval authority or request specialist review. **Empowering learning does not mean removing risk controls.**
 
-## 13. Phản hồi cụ thể và tôn trọng
+## 13. Specific and Respectful Feedback
 
-Mentoring cần phản hồi đủ rõ để người học biết điều gì đã tốt, điều gì cần thay đổi và vì sao.
+Mentoring feedback must be clear enough for learners to know what worked, what needs changing, and why.
 
-Một cấu trúc đơn giản:
+A simple structure:
 
-1. **Quan sát:** điều gì đã xảy ra hoặc đã được viết?
-2. **Tác động:** nó ảnh hưởng đến chất lượng hoặc phối hợp ra sao?
-3. **Đề xuất:** bước tiếp theo hoặc cách luyện tập là gì?
+1. **Observation:** what happened or was written?
+2. **Impact:** how does it affect quality or collaboration?
+3. **Suggestion:** what is the next step or practice exercise?
 
-Ví dụ:
+Example:
 
-> “Bạn đã viết test cho 499.999 và 500.001, nên hai phía ngưỡng đã được kiểm tra. Trường hợp 500.000 vẫn thiếu, vì đây là đầu vào duy nhất phân biệt toán tử lớn hơn với lớn hơn hoặc bằng. Hãy thêm ca đó và giải thích expected dựa trên câu chữ trong đặc tả.”
+> “You added tests for 499,999 and 500,001, so both sides of the threshold are covered. The exact 500,000 case is still missing, and it’s the only input that distinguishes `>` from `>=`. Please add that case and align expected output with the wording in the spec.”
 
-Phản hồi này nói rõ **điều đã làm được** và **khoảng trống còn lại**, không đánh giá con người là “cẩu thả”.
+This highlights **what was done well** and **the specific gap**, without labeling anyone “careless.”
 
-### 13.1. Tránh những cách nói làm giảm khả năng học
+### 13.1. Phrases That Undermine Learning and Better Alternatives
 
-| Nên tránh | Thay bằng |
+| Avoid | Use Instead |
 | --- | --- |
-| “Cái này quá cơ bản.” | “Ta cùng xem hợp đồng và kiểm tra một ví dụ nhỏ.” |
-| “Em phải biết điều này rồi.” | “Đây là quy tắc thường gặp; mình sẽ giải thích cách nhận ra trong codebase.” |
-| “Làm sai hết rồi.” | “Hai test hiện tại chưa kiểm tra trường hợp đúng ngưỡng; phần còn lại đang phản ánh đúng đặc tả.” |
-| “Cứ làm theo anh/chị.” | “Đây là lý do mình chọn cách này; bạn có thấy trade-off nào khác không?” |
-| “Tôi sẽ sửa cho nhanh.” | “Bạn thử đề xuất bản sửa trước, mình sẽ cùng review rủi ro.” |
+| “This is too basic.” | “Let’s check the contract together and trace a small example.” |
+| “You should already know this.” | “This is a common pattern; let me show how to recognize it in our codebase.” |
+| “This is completely wrong.” | “Two existing tests miss the exact threshold; the rest matches the spec accurately.” |
+| “Just do it my way.” | “Here’s why I’d choose this approach; do you see any other trade-offs?” |
+| “Let me fix it faster.” | “Try proposing a fix first, and we’ll review risks together.” |
 
-### 13.2. Phản hồi riêng và phản hồi công khai
+### 13.2. Private vs. Public Feedback
 
-Góp ý kỹ thuật trong code review nên gắn với code và có thể được cả nhóm đọc. Những phản hồi về tiến bộ cá nhân, khó khăn hoặc mục tiêu phát triển thường phù hợp hơn trong trao đổi riêng.
+Technical comments on code belong in reviews where the whole team can learn. Feedback about personal progress, recurring struggles, or growth goals belongs in private one-on-one conversations.
 
-Không dùng mentoring để làm người học xấu hổ trước nhóm hoặc biến một lỗi nhỏ thành đánh giá năng lực tổng thể.
+Never use mentoring to embarrass someone publicly or turn a minor mistake into a sweeping judgment of capability.
 
-## 14. Tạo không gian để người học đặt câu hỏi
+## 14. Creating Space for Learners to Ask Questions
 
-Một người mới có thể không hỏi vì:
-- Sợ bị đánh giá là thiếu kiến thức.
-- Không biết thuật ngữ để mô tả điều chưa hiểu.
-- Mentor trả lời quá nhanh hoặc ngắt lời.
-- Phiên ghép cặp có quá nhiều người quan sát.
-- Mục tiêu phiên không rõ, người học sợ làm chậm tiến độ.
-- Trước đó câu hỏi đã bị phản hồi thiếu tôn trọng.
+Newcomers often stay silent because they:
+- Fear looking incompetent.
+- Lack the vocabulary to frame what confuses them.
+- Get interrupted or rushed by rapid answers.
+- Feel watched by too many observers in a session.
+- Fear slowing down delivery when session goals are vague.
+- Received dismissive responses to past questions.
 
-Mentor có thể tạo điều kiện bằng cách:
-- Nói rõ việc hỏi là một phần của phiên.
-- Cho người học thời gian suy nghĩ.
-- Hỏi “phần nào chưa rõ?” thay vì “hiểu chưa?”.
-- Bình thường hóa việc tra tài liệu và xác minh.
-- Chia nhỏ nhiệm vụ nếu người học mất bối cảnh.
-- Ghi lại câu hỏi chưa giải quyết và tìm câu trả lời sau.
+Mentors foster openness by:
+- Stating explicitly that asking questions is part of the session.
+- Leaving pauses for thinking.
+- Asking “which part is unclear?” instead of “got it?”
+- Normalizing checking docs and verifying facts.
+- Breaking tasks down whenever context is lost.
+- Logging open questions to investigate afterward.
 
-### 14.1. Không đồng nhất im lặng với đồng ý
+### 14.1. Never Equate Silence with Agreement
 
-Sau khi giải thích một quyết định, hãy mời người học **diễn đạt lại bằng lời của họ**:
-> “Nếu tuần sau cần đổi ngưỡng giảm giá, bạn sẽ tìm ở đâu và test nào cần cập nhật?”
+After explaining a decision, invite the learner to **restate it in their own words**:
+> “If we need to change the discount threshold next week, where would you look and which tests would need updates?”
 
-Câu hỏi này cho biết người học có thể vận dụng ý tưởng không. Chỉ hỏi “rõ chưa?” thường nhận được câu “rõ” dù còn nhiều điều chưa hiểu.
+This checks whether the learner can apply the mental model. Asking “makes sense?” usually gets a polite “yes” even when gaps remain.
 
-## 15. Ghép cặp từ xa
+## 15. Remote Pairing
 
-Pair programming từ xa cần chủ động hơn vì hai người không dễ quan sát trạng thái và tín hiệu của nhau.
+Remote pair programming requires extra intentionality because non-verbal cues are harder to read.
 
-### 15.1. Chuẩn bị công cụ và quyền truy cập
+### 15.1. Preparing Tools and Access
 
-- Dùng công cụ chia sẻ IDE hoặc màn hình phù hợp chính sách tổ chức.
-- Kiểm tra quyền đọc/ghi repository và môi trường test.
-- Không chia sẻ token, mật khẩu, dữ liệu khách hàng hoặc bí mật qua màn hình/chat.
-- Nếu cần dữ liệu mẫu, dùng fixture đã được phép.
-- Thống nhất ai điều khiển bàn phím, cách yêu cầu đổi vai và cách dừng chia sẻ.
-- Giữ ghi chú phiên ở nơi được phép và không ghi nội dung nhạy cảm không cần thiết.
+- Use IDE-sharing or screen-sharing tools approved by organizational policy.
+- Verify read/write access to repositories and test environments.
+- Never expose tokens, passwords, customer data, or secrets over screen share or chat.
+- Use authorized test fixtures for sample data.
+- Agree on who controls input, how to request a swap, and how to end screen sharing.
+- Keep session notes in approved places without unnecessary sensitive data.
 
-### 15.2. Nói rõ thao tác và bối cảnh
+### 15.2. Narrate Actions and Context Explicitly
 
-Khi điều khiển từ xa, driver nên nói:
-- File đang mở và mục tiêu bước này.
-- Lệnh sắp chạy và lý do.
-- Kết quả đang thấy.
-- Điều gì sẽ được kiểm tra tiếp.
+When driving remotely, narrate:
+- Which file is opening and the goal of the step.
+- Which command is about to run and why.
+- What output just appeared.
+- What will be checked next.
 
-Navigator nên báo khi mất bối cảnh:
-> “Mình chưa theo kịp vì vừa chuyển từ test sang implementation. Có thể quay lại assertion đang thất bại trước không?”
+Navigators should speak up immediately when context drops:
+> “I lost track when you jumped from the test to the implementation. Could we check the failing assertion again first?”
 
-### 15.3. Chia sẻ quyền điều khiển
+### 15.3. Share Control Deliberately
 
-Nếu chỉ một người luôn điều khiển, người kia dễ trở thành khán giả. Hãy đổi vai có chủ đích, kể cả khi phải dành vài phút để người mới làm quen thao tác.
+If one person always holds the keyboard, the other turns into a spectator. Rotate deliberately—even if it takes a few extra minutes for the newcomer to navigate shortcuts.
 
-Nếu môi trường kỹ thuật không hỗ trợ cùng sửa, có thể dùng nhịp **driver chia sẻ màn hình → navigator giải thích → đổi vai ở checkpoint**, hoặc hai người cùng xem diff và test.
+If tooling prevents shared editing, use **driver shares screen → navigator guides → swap control at checkpoints**, or review diffs and tests side by side.
 
-## 16. Các hình thức cộng tác khác nhau
+## 16. Different Collaboration Formats
 
-Không phải mọi phiên đều cần hai người viết code cùng lúc.
+Not every session requires two people writing code simultaneously.
 
-| Hình thức | Cách làm | Phù hợp khi |
+| Format | How It Works | Best When |
 | --- | --- | --- |
-| **Pair programming** | Hai người cùng làm một nhiệm vụ, luân phiên driver/navigator | Debug, thiết kế, code khó hoặc onboarding |
-| **Ping-pong pairing** | Một người viết test thất bại, người kia viết phần tối thiểu để qua, rồi đổi | Tập trung vào TDD và phản hồi ngắn |
-| **Mob programming** | Nhóm nhỏ cùng giải quyết một vấn đề, một người điều khiển tại một thời điểm | Quyết định liên chức năng hoặc kiến thức phân tán |
-| **Mentoring session** | Một người hỗ trợ mục tiêu học tập qua nhiều buổi | Phát triển kỹ năng và tự chủ |
-| **Design walkthrough** | Tác giả trình bày luồng và trade-off, nhóm đặt câu hỏi | Thay đổi kiến trúc hoặc hợp đồng |
-| **Shadowing** | Người học quan sát một công việc thật và ghi câu hỏi | Onboarding ban đầu hoặc hoạt động vận hành |
-| **Reverse shadowing** | Người học tự thực hiện, người có kinh nghiệm quan sát và hỗ trợ | Kiểm tra mức tự chủ trước khi nhận trách nhiệm |
+| **Pair programming** | Two people share one task, rotating driver/navigator | Debugging, design, tricky code, onboarding |
+| **Ping-pong pairing** | One writes a failing test, the other makes it pass minimally, then swap | Focused TDD with tight feedback |
+| **Mob programming** | Small group solves one problem together with one driver at a time | Cross-functional decisions or siloed knowledge |
+| **Mentoring session** | One person supports learning goals across sessions | Skill growth and building autonomy |
+| **Design walkthrough** | Author walks through flows and trade-offs while team questions | Architecture or contract changes |
+| **Shadowing** | Learner observes real work and notes questions | Early onboarding or operational tasks |
+| **Reverse shadowing** | Learner executes while experienced engineer observes and supports | Assessing readiness before ownership transfer |
 
-Chọn hình thức theo mục tiêu. Nếu vấn đề chỉ cần một quyết định kiến trúc, design walkthrough có thể hiệu quả hơn ghép cặp nhiều giờ. Nếu người học cần thực hành debug, shadowing đơn thuần có thể chưa đủ; họ cần tự điều khiển.
+Pick the format to fit the goal. For an architectural choice, a design walkthrough beats hours of pairing. For practicing debugging, passive shadowing is not enough; the learner needs to drive.
 
-## 17. Chuyển giao trách nhiệm và quyền sở hữu
+## 17. Transferring Responsibility and Ownership
 
-Mục tiêu cộng tác không phải để mọi việc đều cần mentor. Người học cần dần nhận trách nhiệm phù hợp với năng lực và rủi ro.
+The goal of collaboration is not making every task depend on a mentor. Learners gradually assume responsibility matching skill and risk.
 
-Một lộ trình có thể là:
+A progression path:
 
-| Giai đoạn | Trách nhiệm của người học | Hỗ trợ |
+| Stage | Learner Responsibility | Support |
 | --- | --- | --- |
-| **Quan sát** | Theo dõi luồng, ghi câu hỏi và giải thích lại | Mentor làm mẫu và cung cấp bối cảnh |
-| **Thực hiện có hướng dẫn** | Viết test hoặc sửa một bước nhỏ | Mentor cùng kiểm tra giả thiết |
-| **Dẫn dắt thay đổi nhỏ** | Đề xuất phương án, thực hiện và mở PR | Mentor review các điểm rủi ro |
-| **Sở hữu thành phần** | Theo dõi lỗi, tài liệu, metric và thay đổi | Mentor hỗ trợ khi có vấn đề ngoài phạm vi |
-| **Truyền lại** | Hướng dẫn đồng đội khác và cập nhật tri thức | Mentor phản hồi, không điều khiển thay |
+| **Observe** | Follow flows, take notes, explain back | Mentor models and gives context |
+| **Guided execution** | Write tests or make small edits | Mentor co-checks assumptions |
+| **Lead small changes** | Propose approach, implement, open PR | Mentor reviews risk points |
+| **Own component** | Monitor errors, docs, metrics, changes | Mentor advises on out-of-scope issues |
+| **Teach others** | Mentor teammates and update docs | Mentor gives feedback, does not take over |
 
-Không nên dùng thời gian làm việc hoặc số lần ghép cặp làm bằng chứng duy nhất cho năng lực. Hãy quan sát **người học có tự giải thích quyết định, tìm bằng chứng, nhận diện rủi ro và biết khi nào cần trợ giúp hay không**.
+Never treat hours logged or number of pairing sessions as sole proof of readiness. Watch whether **the learner can explain decisions, gather evidence, spot risks, and recognize when to escalate**.
 
-### 17.1. Quyền tự chủ đi cùng ranh giới trách nhiệm
+### 17.1. Autonomy Comes with Clear Boundaries
 
-Người học có thể tự sửa unit test, nhưng thay đổi production permission hoặc migration có thể vẫn cần review của owner. Đây không phải thiếu tin tưởng; đó là kiểm soát tương xứng với tác động.
+A learner may edit unit tests independently while production permissions or database migrations still require owner review. That is not distrust; it is risk-proportional control.
 
-Hãy giải thích:
-- Ai sở hữu quyết định?
-- Những thay đổi nào cần approval?
-- Khi nào phải gọi người phụ trách hệ thống?
-- Sự cố cần escalation theo kênh nào?
-- Những gì người học có thể tự quyết trong phạm vi được giao?
+Explain clearly:
+- Who owns which decisions?
+- Which changes require approval?
+- When must a system owner be paged?
+- Which channel handles incident escalation?
+- What can the learner decide autonomously within assigned scope?
 
-Minh bạch trách nhiệm giúp người mới không phải đoán quyền hạn và tránh cả hai thái cực: tự ý thay đổi rủi ro cao hoặc không dám làm bất kỳ việc gì.
+Clear boundaries keep newcomers from guessing their authority, avoiding both reckless high-risk edits and total paralysis.
 
-## 18. Ghi lại kiến thức sau phiên ghép cặp
+## 18. Capturing Knowledge After Pairing Sessions
 
-Một phiên hữu ích không nên chỉ tồn tại trong trí nhớ của hai người. Ghi lại những điều **có giá trị tái sử dụng**, không cần chép nguyên toàn bộ hội thoại.
+A productive session should not vanish into two people’s memories. Record **reusable takeaways**, not a full transcript.
 
-Có thể ghi:
+Useful items to note:
 
-- Vấn đề hoặc luồng đã tìm hiểu.
-- Giả thuyết quan trọng và bằng chứng xác nhận/bác bỏ.
-- Quyết định kỹ thuật và trade-off.
-- Test hoặc lệnh kiểm tra có ích.
-- Vị trí tài liệu, owner và dependency liên quan.
-- Điều còn chưa rõ.
-- Bước tiếp theo và người chịu trách nhiệm.
+- Problem or flow explored.
+- Key hypotheses and confirming/refuting evidence.
+- Technical decisions and trade-offs.
+- Useful tests or diagnostic commands.
+- Locations of docs, owners, and dependencies.
+- Open questions.
+- Next steps and assigned owners.
 
-Ví dụ:
+Example:
 
 ~~~markdown
-### Pairing note — Điều tra phí vận chuyển
+### Pairing note — Investigating shipping fee calculation
 
-Mục tiêu:
-- Xác minh hành vi tại ngưỡng miễn phí.
+Goal:
+- Verify behavior at the free-shipping threshold.
 
-Quan sát:
-- Đặc tả: từ 500.000 VND trở lên được miễn phí.
-- Code dùng toán tử lớn hơn.
-- Test cũ chỉ có 499.999 và 500.001.
+Observations:
+- Spec: orders from 500,000 VND upward get free shipping.
+- Code used `>` operator.
+- Old tests checked only 499,999 and 500,001.
 
-Kết luận:
-- Thiếu test đúng ngưỡng; test mới thất bại trên code cũ.
-- Bản sửa dùng lớn hơn hoặc bằng, các ca biên đã qua.
+Conclusion:
+- Missing exact-threshold test; new test failed on old code.
+- Fix uses `>=`; boundary cases now pass.
 
-Cách suy luận cần giữ:
-- Chuyển từ câu chữ đặc tả thành bảng input/expected.
-- Chọn giá trị phân biệt hai biểu thức.
-- Chạy test thất bại trước, rồi sửa nhỏ.
+Reasoning to retain:
+- Translate spec wording into an input/expected table.
+- Pick a value that distinguishes competing expressions.
+- Run failing test first, then apply minimal fix.
 
-Việc tiếp theo:
-- Kiểm tra caller của chính sách phí và cập nhật tài liệu nếu cần.
+Next steps:
+- Check callers of the fee policy and update docs if needed.
 ~~~
 
-Ghi chú là ví dụ minh họa. Không ghi token, dữ liệu cá nhân hoặc log nhạy cảm vào tài liệu chia sẻ.
+Notes are illustrative examples. Never put tokens, personal data, or sensitive logs in shared documents.
 
-### 18.1. Khi nào cần ADR hoặc tài liệu dài hơn?
+### 18.1. When Is an ADR or Longer Document Needed?
 
-Nếu phiên phát hiện một quyết định kiến trúc ảnh hưởng nhiều module, hãy ghi vào ADR hoặc tài liệu chính thức theo quy trình của dự án. Pairing note chỉ nên là **điểm truy cập ngắn**, không thay thế nơi lưu quyết định chuẩn.
+If a session uncovers an architectural decision affecting multiple modules, log an ADR or official doc under project process. A pairing note should act as a **short entry point**, not a substitute for canonical decision records.
 
-## 19. Tránh các anti-pattern khi ghép cặp và mentoring
+## 19. Avoiding Pairing and Mentoring Anti-Patterns
 
-| Anti-pattern | Tác động | Cách điều chỉnh |
+| Anti-Pattern | Impact | Adjustment |
 | --- | --- | --- |
-| **Mentor độc chiếm bàn phím** | Người học không được thực hành | Đổi vai và để người học tự triển khai |
-| **Driver chỉ gõ theo lệnh** | Không hiểu mục đích hoặc trade-off | Yêu cầu driver giải thích bước tiếp theo |
-| **Navigator vi mô hóa từng dòng** | Mất quyền tự chủ và nhịp suy nghĩ | Tập trung vào mục tiêu, hợp đồng và rủi ro |
-| **Không có mục tiêu phiên** | Trao đổi lan man, khó biết đã xong chưa | Chốt một kết quả có thể kiểm chứng |
-| **Sửa ngay mọi lỗi nhìn thấy** | Phạm vi phình to | Ghi việc ngoài phạm vi thành issue |
-| **Giải thích bằng thuật ngữ không định nghĩa** | Người học ngại hỏi, mất bối cảnh | Dùng ví dụ và giải thích từ chuyên môn |
-| **Chỉ làm việc dễ** | Người học không được tiếp cận suy luận quan trọng | Tăng dần độ khó với hỗ trợ phù hợp |
-| **Mentor luôn đưa đáp án** | Tạo phụ thuộc vào một người | Dùng câu hỏi và giảm dần hỗ trợ |
-| **Không đổi vai** | Một người làm, một người xem | Đổi vai theo checkpoint |
-| **Không ghi lại quyết định** | Kiến thức biến mất khi hai người rời phiên | Tóm tắt ngắn và liên kết tài liệu |
-| **Dùng ghép cặp để đánh giá cá nhân** | Tạo áp lực, giảm khả năng thử nghiệm | Tách học tập khỏi đánh giá hiệu suất |
-| **Quarantine mọi việc khó** | Người học không có cơ hội phát triển | Chia nhỏ nhiệm vụ và giữ kiểm soát rủi ro |
-| **Ghép cặp mọi công việc** | Chi phí phối hợp cao, mất thời gian tập trung | Chọn nhiệm vụ có lợi ích cộng tác rõ |
+| **Mentor hogs keyboard** | Learner gets zero hands-on practice | Swap roles and let learner implement |
+| **Driver types blindly on command** | Misses intent and trade-offs | Ask driver to explain next step |
+| **Navigator micromanages lines** | Kills autonomy and flow of thought | Focus on goals, contracts, and risks |
+| **Session has no goal** | Drifts aimlessly, hard to tell when done | Lock a verifiable outcome |
+| **Fixing every spotted issue immediately** | Scope explodes | File out-of-scope issues separately |
+| **Explaining with undefined jargon** | Learner hesitates to ask, loses context | Use concrete examples and define terms |
+| **Delegating only trivial tasks** | Learner misses critical reasoning | Increase difficulty gradually with support |
+| **Mentor always gives the answer** | Creates dependency on one person | Use questions and fade support |
+| **Never swapping roles** | One works, one watches | Swap at checkpoints |
+| **Never writing decisions down** | Knowledge vanishes when session ends | Capture brief summary and link docs |
+| **Using pairing for performance grading** | Creates anxiety, suppresses experimentation | Separate learning from evaluation |
+| **Quarantining all hard work** | Learner never grows | Slice tasks safely with risk controls |
+| **Pairing on everything** | High coordination overhead, cuts solo focus | Pick tasks with clear collaboration payoff |
 
-### 19.1. Không biến mentoring thành kiểm tra liên tục
+### 19.1. Do Not Turn Mentoring Into an Interrogation
 
-Nếu mentor liên tục hỏi “tại sao?” với giọng chất vấn, người học có thể tập trung đoán câu trả lời mong muốn thay vì suy nghĩ thật. Hãy giải thích mục tiêu: câu hỏi dùng để làm rõ lập luận, không phải tìm lỗi của người học.
+Repeatedly snapping “why?” in an accusatory tone pushes learners to guess whatever answer pleases the mentor rather than thinking critically. Clarify intent: questions examine reasoning, not the person.
 
-### 19.2. Đừng đánh đồng tốc độ gõ với năng lực
+### 19.2. Never Equate Typing Speed with Skill
 
-Người mới có thể gõ chậm vì chưa quen IDE, nhưng vẫn có suy luận tốt. Người gõ nhanh có thể hoàn thành code mà bỏ qua hợp đồng. Đánh giá qua **chất lượng quyết định, bằng chứng và khả năng tự chủ**, không qua số dòng hoặc tốc độ thao tác.
+A newcomer may type slowly while learning IDE shortcuts yet possess sharp reasoning. Someone typing fast may churn out code that violates contracts. Judge by **decision quality, evidence, and autonomy**, not lines per minute.
 
-## 20. Xử lý bất đồng trong phiên ghép cặp
+## 20. Handling Disagreements During Pairing
 
-Hai người có thể có quan điểm khác nhau về abstraction, test, naming hoặc cách sửa bug. Đây là cơ hội làm rõ tiêu chí.
+Two engineers may disagree on abstractions, tests, naming, or bugfixes. Treat it as a chance to clarify criteria.
 
-Một cách trao đổi:
+A constructive approach:
 
-1. Mỗi người mô tả vấn đề theo hợp đồng hoặc bằng chứng.
-2. Nêu giả thiết và điều chưa biết.
-3. So sánh phương án theo tính đúng, khả năng kiểm thử, chi phí thay đổi và rủi ro.
-4. Nếu có thể, tạo thử nghiệm nhỏ để phân biệt.
-5. Nếu cần quyết định thuộc owner khác, ghi câu hỏi và xin ý kiến đúng người.
-6. Ghi kết luận và lý do để nhóm không phải tranh luận lại.
+1. Each person frames the issue in terms of contracts or evidence.
+2. State assumptions and unknowns.
+3. Compare options by correctness, testability, change cost, and risk.
+4. Run a small experiment to distinguish options if feasible.
+5. If an external owner holds decision authority, write down the question and ask them.
+6. Record the decision and rationale so the debate does not repeat later.
 
-Ví dụ:
-- Người A muốn thêm interface để tách database.
-- Người B muốn giữ class hiện tại vì chỉ có một implementation.
+Example:
+- Person A wants an interface to decouple the database.
+- Person B wants to keep the concrete class since only one implementation exists.
 
-Thay vì tranh luận “SOLID hay YAGNI”, hãy hỏi:
-- Logic nghiệp vụ có đang phụ thuộc JDBC?
-- Test có cần database thật để kiểm tra phép tính?
-- Interface có tạo ranh giới I/O hẹp và ổn định?
-- Có thể đạt mục tiêu bằng một thay đổi nhỏ hơn không?
+Instead of arguing “SOLID vs. YAGNI,” ask:
+- Does business logic currently depend on JDBC?
+- Do tests require a live database to check calculations?
+- Would an interface create a narrow, stable I/O boundary?
+- Can the goal be achieved with a smaller change?
 
-Kết luận phải dựa vào **vấn đề cần giải quyết**, không phải thâm niên hoặc chức danh của người đề xuất.
+Base the conclusion on **the problem to solve**, not seniority or job titles.
 
-## 21. Đánh giá hiệu quả mentoring mà không biến thành KPI hình thức
+## 21. Evaluating Mentoring Effectiveness Without Vanity KPIs
 
-Một chương trình mentoring không nên đo thành công chỉ bằng số giờ ghép cặp, số PR hoặc số câu hỏi người học đặt ra.
+Never measure mentoring success solely by pairing hours, PR counts, or number of questions asked.
 
-Những tín hiệu hữu ích hơn:
+More meaningful signals:
 
-| Tín hiệu | Cách quan sát |
+| Signal | How to Observe |
 | --- | --- |
-| **Tự giải thích quyết định** | Người học nêu được hợp đồng, giả thiết và trade-off |
-| **Tự tìm bằng chứng** | Biết tìm caller, test, log, config và tài liệu |
-| **Chọn test phù hợp** | Viết expected theo đặc tả và kiểm tra trường hợp biên |
-| **Nhận diện rủi ro** | Biết hỏi về dữ liệu, quyền, side effect và rollback |
-| **Tự xử lý nhiệm vụ nhỏ** | Có thể hoàn thành và review một thay đổi trong phạm vi |
-| **Biết khi nào cần trợ giúp** | Escalate đúng lúc thay vì đoán hoặc chờ quá lâu |
-| **Chia sẻ lại kiến thức** | Cập nhật note hoặc hướng dẫn đồng đội |
-| **Giảm phụ thuộc vào một cá nhân** | Nhiều người có thể duy trì module và xử lý tình huống thường gặp |
+| **Explains decisions independently** | Learner articulates contracts, assumptions, and trade-offs |
+| **Finds evidence independently** | Knows how to locate callers, tests, logs, configs, and docs |
+| **Chooses appropriate tests** | Derives expected values from specs and checks boundaries |
+| **Spots risks** | Asks about data, permissions, side effects, and rollback |
+| **Handles scoped tasks solo** | Completes and reviews changes safely within scope |
+| **Knows when to ask** | Escalates promptly instead of guessing or stalling too long |
+| **Shares knowledge onward** | Updates notes or helps teammates |
+| **Lower single-person dependency** | Multiple people can maintain the module and handle routine cases |
 
-### 21.1. Không dùng số liệu để trừng phạt người học
+### 21.1. Never Use Metrics to Penalize Learners
 
-Số câu hỏi nhiều có thể cho thấy người học chủ động tìm hiểu, không phải kém. Số lần cần mentor hỗ trợ cũng phụ thuộc độ khó nhiệm vụ và chất lượng tài liệu hiện tại.
+Many questions often signal active engagement, not weakness. Frequency of mentor help also depends on task difficulty and documentation quality.
 
-Dữ liệu mentoring nên dùng để **cải thiện cách hỗ trợ và tổ chức tri thức**, không tạo bảng xếp hạng cá nhân.
+Use mentoring feedback to **improve support and knowledge organization**, never to rank individuals.
 
-### 21.2. Xin phản hồi hai chiều
+### 21.2. Invite Two-Way Feedback
 
-Người học có thể nói:
-- Phần nào dễ hiểu?
-- Mentor nói hoặc làm quá nhanh ở đâu?
-- Họ muốn tự thử thêm bước nào?
-- Chủ đề nào cần tài liệu trước phiên sau?
+Learners can share:
+- Which parts were clear?
+- Where did the mentor move too fast?
+- Which steps do they want to try solo next?
+- Which topics need docs before the next session?
 
-Mentor cũng cần phản hồi:
-- Người học đã tự làm được gì?
-- Giả thiết nào cần kiểm tra thêm?
-- Nhiệm vụ tiếp theo có thể giao ở mức tự chủ nào?
+Mentors should also share:
+- What the learner already handled well independently?
+- Which assumptions still need verification?
+- What level of autonomy fits the next task?
 
-## 22. Một kế hoạch mentoring bốn tuần minh họa
+## 22. Illustrative Four-Week Mentoring Plan
 
-Kế hoạch sau chỉ là ví dụ cho người mới tham gia một module Java hiện hữu. Có thể điều chỉnh theo kinh nghiệm, nhiệm vụ và thời gian thực tế.
+The plan below is an example for a newcomer joining an existing Java module. Adapt to actual experience, workload, and schedule.
 
-| Tuần | Trọng tâm | Hoạt động | Dấu hiệu tiến bộ |
+| Week | Focus | Activities | Signs of Progress |
 | --- | --- | --- | --- |
-| **1. Hiểu luồng** | Entry point, cấu trúc và test | Shadowing một bug nhỏ, vẽ luồng dữ liệu | Giải thích được caller, domain logic và I/O |
-| **2. Kiểm chứng** | Test, debug và hợp đồng | Ghép cặp thêm regression test | Tự chọn input/expected và tái hiện lỗi |
-| **3. Thay đổi** | Refactor bước nhỏ | Người học làm driver, mentor navigator | Có thể sửa trong phạm vi và giải thích rủi ro |
-| **4. Tự chủ** | PR và bàn giao | Người học dẫn dắt thay đổi nhỏ, mentor review | Tự xử lý, ghi quyết định và biết khi cần escalation |
+| **1. Understand flow** | Entry points, structure, tests | Shadow a small bug, trace data flow | Explains callers, domain logic, and I/O |
+| **2. Verify** | Tests, debugging, contracts | Pair to add regression tests | Selects inputs/expected and reproduces bugs |
+| **3. Change** | Small-step refactors | Learner drives, mentor navigates | Edits safely within scope and explains risks |
+| **4. Autonomy** | PRs and handoffs | Learner leads small change, mentor reviews | Drives independently, logs decisions, knows escalation |
 
-Không nên ép mọi người hoàn thành cùng tốc độ. Nếu tuần đầu phát hiện nền tảng test còn thiếu, có thể kéo dài phần đó. Nếu người học đã hiểu luồng, tăng độ khó sớm hơn.
+Do not force everyone through the same pace. If week 1 reveals testing gaps, extend that phase. If the learner grasps flows quickly, raise autonomy sooner.
 
-## 23. Mẫu kế hoạch một phiên ghép cặp
+## 23. Pairing Session Plan Template
 
 ~~~markdown
-### Pairing session — <chủ đề>
+### Pairing session — <topic>
 
-Người tham gia:
-- Driver ban đầu:
-- Navigator ban đầu:
-- Người sở hữu module nếu cần:
+Participants:
+- Initial driver:
+- Initial navigator:
+- Module owner if needed:
 
-Mục tiêu:
-- Cuối phiên cần hiểu hoặc kiểm chứng điều gì?
+Goal:
+- What should be understood or verified by session end?
 
-Bối cảnh:
+Context:
 - Issue / PR / module:
-- Yêu cầu hoặc hợp đồng:
-- Điều đã thử và kết quả:
+- Requirement or contract:
+- Tried so far and outcomes:
 
-Cách làm:
-- Vai trò và thời điểm đổi:
-- Test/log/tài liệu sẽ xem:
-- Rủi ro cần chú ý:
+Approach:
+- Roles and swap timing:
+- Tests/logs/docs to inspect:
+- Risks to watch:
 
-Kết quả:
-- Điều đã xác nhận:
-- Giả thuyết đã bác bỏ:
-- Quyết định và lý do:
-- Test hoặc thay đổi đã thực hiện:
+Outcomes:
+- Confirmed:
+- Hypotheses refuted:
+- Decisions and rationale:
+- Tests or changes made:
 
-Điều chưa rõ:
-- Câu hỏi cần owner trả lời:
-- Bằng chứng cần thu thập:
+Open questions:
+- Questions for owner:
+- Evidence still needed:
 
-Bước tiếp theo:
-- Người phụ trách:
-- Thời điểm:
-- Điều kiện kết thúc:
+Next steps:
+- Owner:
+- Target date:
+- Stop condition:
 ~~~
 
-Mẫu này giúp buổi làm việc có mục tiêu và ghi lại tri thức. Với một phiên ngắn về một câu hỏi đơn giản, có thể chỉ cần ghi ba dòng: vấn đề, kết luận và việc tiếp theo.
+This template keeps sessions focused and captures knowledge. For a brief session on a simple question, three lines—problem, conclusion, next step—are plenty.
 
-## 24. Bài tập vận dụng
+## 24. Applied Scenarios
 
-### Tình huống A — Người mới chờ mentor chỉ từng dòng
+### Scenario A — Newcomer Waits for Line-by-Line Instructions
 
-Một thành viên mới mở PR nhưng không bắt đầu sửa cho đến khi mentor nói chính xác tên file, method và dòng cần đổi.
+A new teammate opens a PR yet waits to edit anything until the mentor names the exact file, method, and line to change.
 
-**Câu hỏi:** mentor nên làm gì trong phiên tiếp theo?
+**Question:** What should the mentor do in the next session?
 
-**Gợi ý:** cùng đọc yêu cầu, hỏi người học cách tìm entry point và test liên quan, để họ đề xuất bước đầu. Mentor có thể cung cấp gợi ý theo mức tăng dần, nhưng để người học tự điều khiển và giải thích lựa chọn.
+**Hint:** Read requirements together, ask the learner how to locate entry points and related tests, and let them propose the first step. Offer graduated hints while letting the learner drive and explain choices.
 
-### Tình huống B — Mentor sửa quá nhanh
+### Scenario B — Mentor Fixes Too Fast
 
-Một test fail vì sai ngưỡng. Mentor lập tức sửa toán tử và merge. Người học vẫn không hiểu tại sao test cũ không bắt được lỗi.
+A test fails on a threshold bug. The mentor immediately fixes the operator and merges. The learner still does not understand why old tests missed it.
 
-**Câu hỏi:** phần học tập nào còn thiếu?
+**Question:** What learning piece was skipped?
 
-**Gợi ý:** cần cùng lập bảng input/expected, tìm giá trị phân biệt toán tử lớn hơn và lớn hơn hoặc bằng, chạy test thất bại trước khi sửa và giải thích oracle. Kết quả không chỉ là code xanh mà là người học biết chọn test biên.
+**Hint:** Build an input/expected table together, find the input distinguishing `>` from `>=`, run the failing test before fixing, and explain the oracle. Success is not just green code—it is the learner knowing how to design boundary tests.
 
-### Tình huống C — Hai người bất đồng về interface
+### Scenario C — Disagreement Over an Interface
 
-Một người muốn tạo PaymentGateway, người kia cho rằng chỉ có một provider nên không cần interface.
+One engineer wants a `PaymentGateway` interface; the other argues there is only one provider so no interface is needed.
 
-**Câu hỏi:** dùng câu hỏi nào để đi tới quyết định?
+**Question:** Which questions move toward a decision?
 
-**Gợi ý:** xem ranh giới I/O, hợp đồng của use case, khả năng test, thay đổi provider đã được xác nhận và chi phí thêm tầng. Một implementation không tự chứng minh interface thừa; cũng không tự chứng minh nó cần thiết.
+**Hint:** Examine I/O boundaries, use-case contracts, testability, confirmed provider changes, and indirection cost. Having one implementation neither automatically proves an interface is redundant nor automatically proves it is required.
 
-### Tình huống D — Ghép cặp từ xa nhưng một người luôn điều khiển
+### Scenario D — Remote Pairing Where One Person Always Controls
 
-Trong ba phiên liên tiếp, mentor chia sẻ màn hình và viết toàn bộ code. Người học chỉ nghe và trả lời “đúng”.
+Across three sessions, the mentor shares their screen and writes all the code. The learner mostly listens and says “yes.”
 
-**Câu hỏi:** thay đổi cách tổ chức thế nào?
+**Question:** How should the structure change?
 
-**Gợi ý:** chuyển người học thành driver ở một bước phù hợp, thống nhất mục tiêu và cho họ giải thích trước khi thao tác. Đổi vai ở checkpoint; nếu cần, dành vài phút làm quen công cụ.
+**Hint:** Hand driving over to the learner on an appropriate step, align on the goal, and ask them to narrate before typing. Swap at checkpoints; spend a few minutes getting comfortable with tools if needed.
 
-### Tình huống E — Debug không có giả thuyết
+### Scenario E — Debugging Without Hypotheses
 
-Hai người liên tục thay timeout, sleep, retry và thread pool cho đến khi test qua.
+Two engineers repeatedly tweak timeouts, sleeps, retries, and thread pool sizes until a test passes once.
 
-**Câu hỏi:** mentor nên đưa nhóm quay lại bước nào?
+**Question:** Which step should the mentor bring them back to?
 
-**Gợi ý:** dừng thử ngẫu nhiên, ghi quan sát, xây giả thuyết và chọn một thử nghiệm phân biệt. Giữ lại log và kết quả mỗi lần; không xem một lần pass là bản sửa.
+**Hint:** Stop random edits, record observations, form hypotheses, and design a discriminating test. Preserve logs and outcomes per trial; never treat one lucky pass as a fix.
 
-### Tình huống F — Người học sợ hỏi
+### Scenario F — Learner Afraid to Ask Questions
 
-Một thành viên không hiểu cấu hình DI nhưng không hỏi vì lần trước bị nói “cái này cơ bản”. Sau đó họ sửa nhầm scope singleton và tạo race condition.
+A teammate misunderstands DI scoping yet avoids asking because someone previously called it “basic.” They misconfigure a singleton scope and introduce a race condition.
 
-**Câu hỏi:** cần thay đổi điều gì ở mentoring và trách nhiệm?
+**Question:** What needs to change in mentoring and accountability?
 
-**Gợi ý:** tạo không gian hỏi không bị phán xét, giải thích lifecycle và ranh giới trách nhiệm, yêu cầu review phù hợp trước thay đổi state dùng chung. Không chỉ trách người học vì chưa biết.
+**Hint:** Create a judgment-free space for questions, explain lifecycles and ownership boundaries, and require appropriate review before changing shared state. Do not simply blame the learner for not knowing.
 
-### Tình huống G — Phiên ghép cặp kéo dài không mục tiêu
+### Scenario G — Aimless Extended Pairing Session
 
-Hai người bắt đầu sửa một bug nhưng tiếp tục đổi tên package, nâng framework và thiết kế lại module. Sau hai giờ không có test hoặc checkpoint nào xanh.
+Two engineers start fixing a bug, then rename packages, upgrade frameworks, and redesign a module. After two hours, no test or checkpoint passes.
 
-**Câu hỏi:** làm sao điều chỉnh?
+**Question:** How to course-correct?
 
-**Gợi ý:** quay lại mục tiêu ban đầu, tách công việc ngoài phạm vi thành issue, chọn một bước có thể kiểm chứng và đặt điều kiện kết thúc. Pairing không phải lý do để mở rộng PR vô hạn.
+**Hint:** Return to the original goal, file out-of-scope ideas as separate issues, pick one verifiable step, and set a stop condition. Pairing is not a license for unbounded PR scope creep.
 
-### Tình huống H — Người học hoàn thành nhanh nhưng không giải thích được
+### Scenario H — Learner Finishes Fast Yet Cannot Explain Why
 
-Một thành viên làm theo hướng dẫn và PR qua CI, nhưng khi được hỏi vì sao dùng HashSet, họ chỉ nói “mentor bảo vậy”.
+A teammate follows instructions and passes CI, yet when asked why they used `HashSet`, they only reply “my mentor told me to.”
 
-**Câu hỏi:** làm sao đánh giá hiểu biết?
+**Question:** How should understanding be assessed?
 
-**Gợi ý:** hỏi về kích thước dữ liệu, số lần lookup, chi phí xây set, bộ nhớ và kết quả benchmark. Có thể yêu cầu người học giải thích khi nào phương án cũ tốt hơn. Không đánh giá chỉ dựa trên việc hoàn thành task.
+**Hint:** Ask about data size, lookup counts, set construction cost, memory, and benchmark evidence. Ask when the older approach would actually be better. Never judge mastery solely by task completion.
 
-## 25. Checklist trước, trong và sau mentoring
+## 25. Checklist: Before, During, and After Mentoring
 
-### Trước phiên
+### Before the Session
 
-- **Mục tiêu:** có một kết quả học tập hoặc kỹ thuật rõ ràng?
-- **Bối cảnh:** yêu cầu, code, test và những điều đã thử có sẵn?
-- **Vai trò:** ai bắt đầu driver/navigator và khi nào đổi?
-- **Thời gian:** đủ tập trung nhưng có điểm dừng?
-- **Rủi ro:** dữ liệu, credential và quyền truy cập được xử lý đúng?
+- **Goal:** is there one clear learning or technical outcome?
+- **Context:** are requirements, code, tests, and prior attempts ready?
+- **Roles:** who starts as driver/navigator and when do roles swap?
+- **Time:** long enough to focus with a clear stop point?
+- **Safety:** are data, credentials, and access handled properly?
 
-### Trong phiên
+### During the Session
 
-- **Tư duy thành tiếng:** người tham gia có giải thích giả thiết và bằng chứng?
-- **Tham gia:** cả hai có cơ hội điều khiển và đặt câu hỏi?
-- **Câu hỏi:** mentor gợi mở nhưng không biến phiên thành kiểm tra?
-- **Kiểm chứng:** mỗi thay đổi quan trọng có test hoặc bằng chứng phù hợp?
-- **Phạm vi:** công việc có còn phục vụ mục tiêu?
-- **Tôn trọng:** bất đồng tập trung vào hợp đồng và mã, không đánh giá con người?
+- **Think aloud:** are participants articulating hypotheses and evidence?
+- **Participation:** do both get to drive and ask questions?
+- **Questions:** does the mentor guide without turning it into an interrogation?
+- **Verification:** does every key change have matching tests or evidence?
+- **Scope:** does work still serve the session goal?
+- **Respect:** do disagreements focus on contracts and code rather than people?
 
-### Sau phiên
+### After the Session
 
-- **Kết quả:** điều gì đã xác nhận, điều gì còn chưa rõ?
-- **Tự chủ:** người học có thể giải thích cách suy luận và bước tiếp theo?
-- **Tài liệu:** quyết định hoặc kiến thức có cần ghi lại?
-- **Trách nhiệm:** ai sở hữu việc tiếp theo và quyền quyết định nào?
-- **Theo dõi:** phiên sau nên giảm hay tăng mức hỗ trợ?
-- **Phản hồi:** người học và mentor có cơ hội cải thiện cách cộng tác?
+- **Outcomes:** what was confirmed and what remains open?
+- **Autonomy:** can the learner explain the reasoning and next steps?
+- **Documentation:** should any decision or insight be recorded?
+- **Accountability:** who owns next steps and which decision authority applies?
+- **Follow-up:** should guidance step down or increase next session?
+- **Feedback:** did learner and mentor reflect on how to improve collaboration?
 
-## 26. Kết luận
+## 26. Conclusion
 
-**Ghép cặp và mentoring có giá trị khi giúp người học tự suy luận và tự hành động tốt hơn qua mỗi lần cộng tác.** Người hướng dẫn làm mẫu cách hiểu yêu cầu, đọc code, đặt giả thuyết, chọn test, cân nhắc trade-off và tìm bằng chứng; người học dần đảm nhận vai trò chủ động hơn, giải thích quyết định và truyền lại kiến thức.
+**Pairing and mentoring pay off when they make learners better at reasoning and acting independently after every collaboration.** Mentors model how to interpret requirements, read code, form hypotheses, select tests, weigh trade-offs, and gather evidence; learners progressively take the lead, explain decisions, and pass knowledge onward.
 
-Một phiên thành công không chỉ được đo bằng số dòng code hoặc việc PR đã merge. Hãy nhìn vào việc người học có thể **tự tìm đúng luồng, nhận diện rủi ro, kiểm chứng giả thuyết, giải thích lựa chọn và biết khi nào cần hỗ trợ** hay không.
+A successful session is not measured merely by lines written or PRs merged. Look at whether the learner can **trace flows independently, spot risks, test hypotheses, explain choices, and recognize when to ask for help**.
 
-Trong **CODE_QUALITY_FUNDAMENTALS**, ghép cặp và hướng dẫn để truyền cách suy luận giúp nhóm **đáng tin cậy hơn nhờ nhiều người cùng kiểm tra quyết định, dễ hiểu hơn nhờ kiến thức ngầm được diễn đạt và ghi lại, và dễ thay đổi hơn nhờ trách nhiệm cùng khả năng duy trì không tập trung vào một cá nhân**.
+In **CODE_QUALITY_FUNDAMENTALS**, pairing and mentoring to transfer reasoning make teams **more reliable because multiple minds examine decisions, more understandable because tacit knowledge gets articulated and recorded, and more changeable because accountability and maintainability are no longer trapped inside one individual**.

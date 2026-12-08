@@ -1,107 +1,107 @@
-# Cân nhắc tính toán lúc ingest, lúc truy vấn hoặc trong ứng dụng
+# Weighing Ingest-Time, Query-Time, or Application-Side Computation
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Goal
 
-Một document Elasticsearch thường chứa dữ liệu gốc như đơn giá, số lượng, thời điểm, trạng thái và thuộc tính mô tả. Ứng dụng có thể cần thêm giá trị dẫn xuất như thành tiền, thời gian xử lý, nhãn chuẩn hóa hoặc điểm tổng hợp. Câu hỏi thiết kế là: nên tính giá trị đó khi ghi document vào index, mỗi lần truy vấn, hay ngay trong ứng dụng trước khi gửi dữ liệu?
+An Elasticsearch document typically contains raw data such as unit price, quantity, timestamps, status, and descriptive attributes. An application may need derived values like line totals, processing durations, normalized labels, or composite scores. The design question is: should those values be computed when writing documents to the index, on every query, or inside the application before sending the data?
 
-Không có một vị trí luôn tốt nhất. Quyết định phụ thuộc vào cách dùng giá trị, tần suất đọc/ghi, độ phức tạp của quy tắc, yêu cầu nhất quán và chi phí vận hành.
+No single location is always best. The decision depends on how the value is used, read/write frequency, rule complexity, consistency requirements, and operational costs.
 
-- **Tính lúc ingest:** tính một lần khi document được index và lưu kết quả thành field thông thường. Search và aggregation đọc giá trị đã materialize.
-- **Tính lúc truy vấn:** giữ dữ liệu nguồn, dùng runtime field hoặc script để tính khi search. Linh hoạt khi thử nghiệm hoặc khi chưa muốn ghi thêm field.
-- **Tính trong ứng dụng:** backend hoặc worker tính giá trị theo quy tắc nghiệp vụ rồi gửi kết quả cùng document. Phù hợp khi phép tính là một phần của domain logic hoặc cần tái sử dụng ngoài Elasticsearch.
+- **Ingest-time computation:** computed once when a document is indexed and stored as a regular field. Search and aggregations read the materialized value.
+- **Query-time computation:** retains raw source data and uses runtime fields or scripts at search time. Flexible when experimenting or when avoiding writing extra fields.
+- **Application-side computation:** the backend or worker computes values using business rules and sends the results along with the document. Fits when calculations belong to domain logic or must be reused outside Elasticsearch.
 
-Bài thuộc chương **Script và trường tính toán** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục, tìm kiếm toàn văn và phân tích document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java/Spring Data Elasticsearch.
+This lesson belongs to the **Scripting and Computed Fields** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers indexing, full-text search, and document analysis—from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search—alongside shard administration, query optimization, security, backup, and Java/Spring Data Elasticsearch integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt giá trị nguồn, giá trị dẫn xuất và runtime field.
-2. Chọn giữa ingest pipeline, runtime field, script field và tính toán trong ứng dụng.
-3. Viết Painless script cơ bản trong ingest context và runtime context.
-4. Hiểu cách `runtime_mappings` tham gia query, sort và aggregation.
-5. Phân biệt runtime field với `script_fields` chỉ dùng để bổ sung dữ liệu trả về.
-6. Đánh giá chi phí CPU, latency, storage và độ nhất quán của từng lựa chọn.
-7. Thiết kế cách backfill và cập nhật giá trị dẫn xuất khi dữ liệu nguồn thay đổi.
-8. Áp dụng tham số hóa script và kiểm soát quyền để giảm rủi ro vận hành.
+1. Distinguish source values, derived values, and runtime fields.
+2. Choose among ingest pipelines, runtime fields, script fields, and application-side computation.
+3. Write basic Painless scripts in ingest and runtime contexts.
+4. Understand how `runtime_mappings` participate in queries, sorting, and aggregations.
+5. Distinguish runtime fields from `script_fields`, which only enrich returned hits.
+6. Evaluate CPU, latency, storage, and consistency trade-offs for each option.
+7. Design backfill and update strategies for derived values when source data changes.
+8. Apply script parameterization and access controls to reduce operational risks.
 
-> **Phạm vi:** Ví dụ sử dụng Elasticsearch REST API và Kibana Dev Tools Console. Cú pháp API hoặc tính năng cụ thể có thể khác theo phiên bản. Hãy thử trên index thực hành và đối chiếu tài liệu của đúng phiên bản trước khi áp dụng vào production.
+> **Scope:** Examples use the Elasticsearch REST API and Kibana Dev Tools Console. Specific API syntax or features may vary by version. Test on a practice index and cross-check documentation for your exact version before applying in production.
 
-## 2. Ba thời điểm tính toán và các khái niệm liên quan
+## 2. Three Computation Timings and Related Concepts
 
-### 2.1. Giá trị nguồn và giá trị dẫn xuất
+### 2.1. Source values and derived values
 
-Giả sử mỗi document đơn hàng có `unit_price_vnd` và `quantity`. Hệ thống cần trường `line_total_vnd` bằng đơn giá nhân số lượng.
+Suppose each order document has `unit_price_vnd` and `quantity`. The system needs a `line_total_vnd` field equal to unit price multiplied by quantity.
 
-- `unit_price_vnd` và `quantity` là dữ liệu nguồn.
-- `line_total_vnd` là giá trị dẫn xuất.
-- Quy tắc `line_total_vnd = unit_price_vnd × quantity` là logic tính toán.
-- Nơi thực thi logic có thể là ứng dụng, ingest pipeline hoặc runtime field.
+- `unit_price_vnd` and `quantity` are source data.
+- `line_total_vnd` is a derived value.
+- The rule `line_total_vnd = unit_price_vnd × quantity` is the computation logic.
+- Execution can occur in the application, an ingest pipeline, or a runtime field.
 
-Giá trị dẫn xuất có thể được lưu vào `_source` và lập chỉ mục như field thông thường, hoặc chỉ được tính khi truy vấn. Hai cách cho kết quả tương tự khi dữ liệu hợp lệ, nhưng có chi phí và vòng đời khác nhau.
+Derived values can be stored in `_source` and indexed like regular fields, or computed solely at query time. Both produce similar results on valid data, but differ in costs and lifecycles.
 
-### 2.2. So sánh nhanh
+### 2.2. Quick comparison
 
-| Tiêu chí | Tính lúc ingest | Tính lúc truy vấn | Tính trong ứng dụng |
+| Criterion | Ingest-Time Computation | Query-Time Computation | Application-Side Computation |
 |---|---|---|---|
-| Thời điểm | Khi index document | Khi search | Trước khi gửi document hoặc khi xử lý nghiệp vụ |
-| Lưu kết quả | Có, thành field thường | Không bắt buộc; runtime field không materialize vào index | Có thể gửi kết quả vào document |
-| Chi phí chính | Write/indexing và storage | CPU/search latency | CPU ứng dụng và đồng bộ logic |
-| Query/aggregation | Đọc field đã index | Runtime field dùng được trong query/aggregation được hỗ trợ | Đọc field đã index nếu ứng dụng lưu |
-| Linh hoạt đổi quy tắc | Cần cập nhật/reprocess dữ liệu cũ | Có thể đổi script cho request/mapping | Cần triển khai ứng dụng và cập nhật dữ liệu |
-| Tái sử dụng ngoài Elasticsearch | Có nếu field được lưu | Thấp, logic nằm trong search | Cao, domain service có thể dùng chung |
-| Phù hợp | Giá trị đọc nhiều, quy tắc ổn định | Trường phụ, thử nghiệm, dữ liệu cũ chưa backfill | Quy tắc nghiệp vụ phức tạp, cần kiểm soát giao dịch |
+| Timing | When indexing document | When searching | Before sending document or during business processing |
+| Result persisted | Yes, as a regular field | Optional; runtime fields do not materialize into the index | Can send results into the document |
+| Primary cost | Write/indexing and storage | CPU / search latency | Application CPU and logic synchronization |
+| Query/aggregation | Reads indexed field | Runtime fields work in supported queries/aggregations | Reads indexed field if saved by application |
+| Rule change agility | Requires updating/reprocessing old data | Can change script per request/mapping | Requires deploying app and updating data |
+| Reuse outside Elasticsearch | Yes if field is stored | Low; logic lives inside search | High; domain services can share it |
+| Best suited for | Frequently read values, stable rules | Secondary fields, experiments, unbackfilled historical data | Complex business rules needing transactional control |
 
-Bảng này mô tả xu hướng chung. Ingest pipeline vẫn có chi phí xử lý lúc ghi; runtime field vẫn có thể hữu ích trên dữ liệu lớn nếu query giới hạn tốt; ứng dụng có thể tính một lần rồi ghi field để Elasticsearch truy vấn nhanh.
+This table reflects general tendencies. Ingest pipelines still carry write-time processing overhead; runtime fields can remain useful on large datasets if queries filter tightly; applications can compute once and persist fields for fast Elasticsearch querying.
 
-### 2.3. Phân biệt runtime field, script field và script query
+### 2.3. Distinguishing runtime fields, script fields, and script queries
 
-Ba khái niệm thường bị gọi chung là “script”, nhưng mục đích khác nhau:
+Three concepts are often grouped together as "scripts," yet serve different purposes:
 
-- **Runtime field:** khai báo một field được tính khi truy vấn. Nó có thể tham gia các thao tác tương thích như query, sort và aggregation mà không cần lưu giá trị dẫn xuất vào index.
-- **`script_fields`:** tính giá trị bổ sung cho từng hit được trả về. Giá trị này chỉ phục vụ response, không trở thành field để query hoặc aggregation.
-- **Script query:** dùng biểu thức script để quyết định document có match hay không. Đây là cách linh hoạt nhưng có thể tốn CPU; nếu có thể biểu diễn điều kiện bằng query chuẩn thì nên ưu tiên query chuẩn.
+- **Runtime field:** declares a field computed at query time. It can participate in compatible operations such as queries, sorting, and aggregations without storing derived values in the index.
+- **`script_fields`:** computes extra values for each returned hit. Values serve only the response and do not become fields for queries or aggregations.
+- **Script query:** uses a script expression to determine whether a document matches. This is flexible but can be CPU-intensive; prefer standard queries whenever conditions can be expressed natively.
 
-`runtime_mappings` trong một search request là cách khai báo runtime field chỉ cho request đó. Runtime field cũng có thể được khai báo trong mapping để dùng lại ở nhiều request.
+`runtime_mappings` in a search request declares runtime fields solely for that request. Runtime fields can also be declared in the index mapping for reuse across requests.
 
-### 2.4. Painless và script context
+### 2.4. Painless and script contexts
 
-Painless là ngôn ngữ scripting được Elasticsearch thiết kế cho các ngữ cảnh như ingest, runtime field, script field, query và aggregation. Một script chạy trong context cụ thể sẽ có biến và API được phép khác nhau.
+Painless is a scripting language built by Elasticsearch for contexts like ingest, runtime fields, script fields, queries, and aggregations. A script running in a specific context has distinct available variables and permitted APIs.
 
-| Context | Dữ liệu thường truy cập | Kết quả script |
+| Context | Commonly Accessed Data | Script Output |
 |---|---|---|
-| Ingest processor | `ctx` đại diện cho document đang đi qua pipeline | Sửa `ctx` hoặc metadata của ingest |
-| Runtime field | `doc` đọc indexed values/doc values; `params` nhận tham số | Gọi `emit(...)` để phát giá trị field |
-| Script field | `doc`, `params` | `return` giá trị bổ sung cho hit |
-| Script query | `doc`, `params` | Trả boolean match/no match |
-| Script score | `doc`, `params`, `_score` và API theo context | Trả score |
+| Ingest processor | `ctx` representing the document passing through pipeline | Mutates `ctx` or ingest metadata |
+| Runtime field | `doc` reads indexed/doc values; `params` receives arguments | Calls `emit(...)` to emit field values |
+| Script field | `doc`, `params` | `return`s extra value for the hit |
+| Script query | `doc`, `params` | Returns boolean match/no match |
+| Script score | `doc`, `params`, `_score`, and context APIs | Returns score |
 
-Không sao chép nguyên script từ context này sang context khác. Ví dụ `ctx` trong ingest processor không phải cách truy cập field của runtime field; runtime field dùng `doc` và `emit`.
+Never copy scripts verbatim across contexts. For instance, `ctx` in an ingest processor is not how runtime fields read data; runtime fields use `doc` and `emit`.
 
-## 3. Tính toán lúc ingest: materialize giá trị dẫn xuất
+## 3. Ingest-Time Computation: Materializing Derived Values
 
-### 3.1. Khi nào nên tính lúc ingest?
+### 3.1. When should you compute at ingest?
 
-Chọn ingest-time khi giá trị:
+Choose ingest-time when the value:
 
-- Được dùng thường xuyên trong filter, range query, sort hoặc aggregation.
-- Có công thức ổn định và dễ xác định từ dữ liệu của document.
-- Không cần thay đổi theo thời điểm truy vấn hoặc trạng thái bên ngoài.
-- Nên được lưu để các client khác nhau đọc cùng một kết quả.
-- Có thể tính một lần khi ghi thay vì lặp lại cho mỗi search.
+- Is used frequently in filters, range queries, sorting, or aggregations.
+- Has a stable formula determinable solely from the document's data.
+- Does not depend on query-time state or external runtime state.
+- Should be persisted so different clients read the exact same result.
+- Can be computed once on write instead of repeatedly per search.
 
-Ví dụ: thành tiền dòng đơn hàng, chuẩn hóa mã, tách trường ngày từ timestamp, tạo nhãn đơn giản hoặc kết hợp một số thuộc tính thành khóa tìm kiếm.
+Examples: order line totals, normalized codes, date parts extracted from timestamps, simple labels, or combining attributes into a search key.
 
-Nếu giá trị phụ thuộc vào tỷ giá hiện tại, chính sách giảm giá theo thời gian hoặc quyền của người dùng đang đăng nhập, hãy cân nhắc nơi sở hữu quy tắc và thời điểm chốt kết quả. Một giá trị được tính lúc ingest sẽ giữ kết quả tại thời điểm đó trừ khi document được cập nhật/reprocess.
+If a value depends on live exchange rates, time-bound discount policies, or the logged-in user's permissions, carefully decide who owns the rule and when results are finalized. Values computed at ingest freeze the result at that moment unless documents are updated or reprocessed.
 
-### 3.2. Ingest pipeline và script processor
+### 3.2. Ingest pipelines and script processors
 
-Ingest pipeline gồm các processor chạy trước khi document được index. `script` processor dùng Painless để đọc hoặc sửa document qua `ctx`.
+An ingest pipeline consists of processors executed before a document is indexed. The `script` processor uses Painless to read or mutate the document via `ctx`.
 
-Tạo pipeline tính `line_total_vnd` khi đủ dữ liệu:
+Create a pipeline computing `line_total_vnd` when data is complete:
 
 ~~~http
 PUT /_ingest/pipeline/order-total-v1
 {
-  "description": "Tính thành tiền từ đơn giá và số lượng",
+  "description": "Compute line total from unit price and quantity",
   "processors": [
     {
       "script": {
@@ -113,11 +113,11 @@ PUT /_ingest/pipeline/order-total-v1
 }
 ~~~
 
-Script kiểm tra field có tồn tại và không null trước khi nhân. Nếu thiếu dữ liệu, nó xóa giá trị dẫn xuất cũ để tránh giữ lại `line_total_vnd` không còn đúng. Trong hệ thống thật, có thể chọn chính sách khác: từ chối document, gắn cờ dữ liệu không hợp lệ hoặc lưu trạng thái chưa tính. Hãy chọn một quy tắc rõ ràng và theo dõi số document không tính được.
+The script checks that fields exist and are non-null before multiplying. If data is missing, it removes any stale derived value to avoid retaining an outdated `line_total_vnd`. In production systems, another policy might apply: reject the document, flag invalid data, or record an uncomputed status. Choose an explicit rule and monitor uncomputed document counts.
 
-### 3.3. Gắn pipeline vào index
+### 3.3. Attaching a pipeline to an index
 
-Có thể đặt `default_pipeline` trong index settings để index request tự chạy pipeline mặc định:
+You can set `default_pipeline` in index settings so index requests automatically run a default pipeline:
 
 ~~~http
 PUT /orders_ingest_demo
@@ -137,9 +137,9 @@ PUT /orders_ingest_demo
 }
 ~~~
 
-Hoặc truyền `?pipeline=order-total-v1` vào index/bulk request khi muốn chọn pipeline tường minh. Dùng `default_pipeline` giúp giảm khả năng client quên gọi pipeline; pipeline có thể bị thay đổi theo cấu hình index nên cần quản lý version và kiểm tra khi deploy.
+Or pass `?pipeline=order-total-v1` on index/bulk requests when selecting a pipeline explicitly. Using `default_pipeline` reduces the chance clients forget to invoke the pipeline; since pipelines can change independently of index settings, manage versions and verify during deployments.
 
-### 3.4. Index document và xác minh giá trị
+### 3.4. Indexing documents and verifying values
 
 ~~~http
 POST /orders_ingest_demo/_bulk?refresh=wait_for
@@ -155,63 +155,62 @@ POST /orders_ingest_demo/_bulk?refresh=wait_for
 { "order_id": "O-1005", "quantity": 2, "status": "pending" }
 ~~~
 
-Document O-1005 không có `unit_price_vnd`, do đó pipeline không phát sinh `line_total_vnd`. Các giá trị được tính cho bốn document còn lại:
+Document `O-1005` lacks `unit_price_vnd`, so the pipeline does not produce `line_total_vnd`. Values computed for the remaining four documents:
 
-| Order | Đơn giá (VND) | Quantity | Thành tiền (VND) |
+| Order | Unit Price (VND) | Quantity | Line Total (VND) |
 |---|---:|---:|---:|
 | O-1001 | 100.000 | 2 | 200.000 |
 | O-1002 | 250.000 | 1 | 250.000 |
 | O-1003 | 50.000 | 4 | 200.000 |
 | O-1004 | 120.000 | 3 | 360.000 |
-| O-1005 | Thiếu | 2 | Missing |
+| O-1005 | Missing | 2 | Missing |
 
-Xác minh `_source` của document:
+Verify the document's `_source`:
 
 ~~~http
 GET /orders_ingest_demo/_doc/O-1001
 ~~~
 
-Kết quả phải có `line_total_vnd: 200000`. Kiểm tra thêm O-1005 để xác nhận field dẫn xuất không tồn tại.
+The result must contain `line_total_vnd: 200000`. Inspect `O-1005` as well to confirm the derived field is absent.
 
-### 3.5. Ưu điểm và chi phí của materialization
+### 3.5. Benefits and costs of materialization
 
-**Ưu điểm:**
+**Benefits:**
 
-- Query, sort và aggregation đọc field thông thường, thường rẻ hơn việc chạy script trên từng document được xét.
-- Giá trị dẫn xuất có thể được dùng bởi nhiều ứng dụng và báo cáo.
-- Có thể tạo mapping, validation và index strategy riêng cho field.
-- Phép tính chỉ chạy khi document được ghi hoặc reprocess, không lặp lại mỗi lần search.
+- Queries, sorting, and aggregations read a regular field, usually cheaper than running scripts on every evaluated document.
+- Derived values can be shared across multiple applications and reports.
+- Custom mappings, validation, and indexing strategies can be configured for the field.
+- Computation runs only on write or reprocessing, not repeatedly on every search.
 
-**Chi phí và trách nhiệm:**
+**Costs and responsibilities:**
 
-- Tăng dung lượng `_source`, doc values và có thể tăng index size.
-- Ghi document chậm hơn do pipeline thực thi.
-- Khi quy tắc thay đổi, document cũ không tự tính lại.
-- Mọi đường ghi/update phải tuân thủ cùng quy trình tính toán.
-- Nếu đầu vào thay đổi mà field dẫn xuất không được cập nhật, dữ liệu bị stale.
+- Increases `_source` size, doc values, and potentially overall index size.
+- Document writes are slower due to pipeline execution.
+- When rules change, existing documents do not automatically recalculate.
+- Every write/update path must adhere to the same computation pipeline.
+- If inputs change without updating the derived field, data becomes stale.
 
-### 3.6. Cập nhật dữ liệu nguồn và backfill
+### 3.6. Updating source data and backfilling
 
-Giả sử `unit_price_vnd` hoặc `quantity` thay đổi. `line_total_vnd` phải được tính lại. Đừng chỉ sửa field nguồn rồi để giá trị dẫn xuất cũ tồn tại.
+Suppose `unit_price_vnd` or `quantity` changes. `line_total_vnd` must be recalculated. Never update only the source field and leave an outdated derived value behind.
 
-Có ba hướng phổ biến:
+Three common strategies exist:
 
-1. Backend gửi lại document qua index request có pipeline.
-2. Chạy một job reprocess/backfill có kiểm soát để đọc dữ liệu nguồn, tính lại và ghi lại document qua pipeline.
-3. Dùng `_reindex` với destination index có pipeline để tạo index mới, kiểm tra kết quả rồi chuyển alias.
+1. The backend resends documents via index requests routed through the pipeline.
+2. Run a controlled reprocess/backfill job to read source data, recompute, and rewrite documents through the pipeline.
+3. Use `_reindex` with a destination index configured with the pipeline, verify results, then switch the alias.
 
-Trước khi backfill, hãy xác định snapshot nguồn, tốc độ ghi mới, xử lý concurrent updates, retry và cách tránh ghi đè dữ liệu mới hơn. Với index lớn, thường nên tạo index đích, đồng bộ thay đổi phát sinh trong lúc backfill, xác minh rồi mới chuyển alias. Chi tiết API và cơ chế đồng bộ cần kiểm tra theo phiên bản và kiến trúc triển khai.
+Before backfilling, determine the source snapshot, incoming write rate, concurrent update handling, retries, and how to avoid overwriting newer data. For large indices, creating a destination index, syncing concurrent changes during backfill, verifying, and swapping aliases is typically preferred. Exact API details and sync mechanisms should be verified against your version and deployment architecture.
 
+## 4. Query-Time Computation: Runtime Fields and Painless
 
-## 4. Tính lúc truy vấn: runtime fields và Painless
+### 4.1. When should you use runtime fields?
 
-### 4.1. Khi nào nên dùng runtime field?
+Runtime fields fit when testing a derived field prior to materialization, serving select dashboards, querying historical unbackfilled data, or defining a field for a single request. Runtime fields do not persist results in inverted index/doc values like regular fields; the script runs whenever a query needs the value, offering flexibility at the cost of higher CPU and latency.
 
-Runtime field phù hợp khi muốn thử một field dẫn xuất trước khi materialize, chỉ dùng trong một số dashboard, cần truy vấn dữ liệu cũ chưa backfill hoặc muốn định nghĩa field trong một request. Runtime field không lưu kết quả vào inverted index/doc values như field thường; script được thực thi khi query cần giá trị đó, vì vậy linh hoạt nhưng có thể tăng CPU và latency.
+### 4.2. Declaring a runtime field in a search request
 
-### 4.2. Khai báo runtime field trong search request
-
-Ví dụ tạo runtime field `line_total_calc` từ `unit_price_vnd` và `quantity`:
+Example creating runtime field `line_total_calc` from `unit_price_vnd` and `quantity`:
 
 ~~~http
 GET /orders_ingest_demo/_search
@@ -241,17 +240,17 @@ GET /orders_ingest_demo/_search
 }
 ~~~
 
-Trong runtime context:
+In the runtime context:
 
-- `doc.containsKey('field')` kiểm tra field có trong mapping của shard hay không.
-- `doc['field'].size() > 0` kiểm tra document hiện tại có indexed value.
-- `doc['field'].value` đọc giá trị đầu tiên; ví dụ giả định mỗi field là single-valued.
-- `emit(value)` phát giá trị cho runtime field.
-- Nếu điều kiện không thỏa, script không gọi `emit` và document không có giá trị runtime field.
+- `doc.containsKey('field')` checks whether the field exists in the shard's mapping.
+- `doc['field'].size() > 0` checks whether the current document has an indexed value.
+- `doc['field'].value` reads the first value; the example assumes each field is single-valued.
+- `emit(value)` outputs the value for the runtime field.
+- If the condition is unmet, the script skips `emit` and the document has no runtime field value.
 
-Với dữ liệu lab, bốn đơn hàng có đủ đơn giá và số lượng. `calculated_total.count` bằng 4; tổng là 1.010.000 VND; average là 252.500 VND. O-1005 không phát giá trị vì thiếu đơn giá. Runtime field trong `runtime_mappings` chỉ có hiệu lực ở request hiện tại; request khác phải khai báo lại, trừ khi field được định nghĩa trong mapping.
+With the lab dataset, four orders have both unit price and quantity. `calculated_total.count` equals `4`; sum is `1,010,000` VND; average is `252,500` VND. `O-1005` emits no value because unit price is missing. Runtime fields in `runtime_mappings` apply only to the current request; other requests must redeclare them unless defined in the mapping.
 
-### 4.3. Dùng runtime field trong query và aggregation
+### 4.3. Using runtime fields in queries and aggregations
 
 ~~~http
 GET /orders_ingest_demo/_search
@@ -282,11 +281,11 @@ GET /orders_ingest_demo/_search
 }
 ~~~
 
-Bốn đơn hàng O-1001, O-1002, O-1003 và O-1004 có thành tiền từ 200.000 VND trở lên; O-1003 đúng bằng ngưỡng nên cũng được tính. `total_stats.count` bằng 4. Runtime field có thể làm đầu vào cho query và aggregation, nhưng Elasticsearch phải tính giá trị khi đánh giá điều kiện và metric.
+Four orders (`O-1001`, `O-1002`, `O-1003`, and `O-1004`) have line totals of `200,000` VND or more; `O-1003` equals the threshold exactly and is included. `total_stats.count` equals `4`. Runtime fields can serve as inputs to queries and aggregations, though Elasticsearch must compute values while evaluating conditions and metrics.
 
-### 4.4. Runtime field ở cấp mapping
+### 4.4. Mapping-level runtime fields
 
-Nếu nhiều request cùng dùng field dẫn xuất, có thể khai báo trong mapping:
+If many requests share a derived field, declare it in the mapping:
 
 ~~~http
 PUT /orders_runtime_demo
@@ -308,25 +307,25 @@ PUT /orders_runtime_demo
 }
 ~~~
 
-Runtime field trong mapping có thể được dùng lại mà không lặp script trong từng request. Script và field trở thành một phần của mapping contract; hãy review, version hóa và kiểm thử như thay đổi mapping khác.
+Mapping-level runtime fields can be reused without repeating scripts in every request. The script and field become part of the mapping contract; review, version, and test them like any other mapping change.
 
-### 4.5. Runtime field và doc values
+### 4.5. Runtime fields and doc values
 
-Script tìm kiếm thường nên đọc `doc['field']` khi field có doc values, nhất là numeric, date và keyword. Doc values là cấu trúc dữ liệu dạng cột được tối ưu cho truy cập theo field khi search, sort và aggregation.
+Search scripts should generally read `doc['field']` when fields have doc values, especially numeric, `date`, and `keyword` fields. Doc values are columnar structures optimized for field access during search, sorting, and aggregations.
 
-Truy cập `_source` trong script thường tốn chi phí hơn vì có thể phải đọc và giải mã source. Chỉ dùng `_source` khi cần dữ liệu không có trong doc values hoặc cần cấu trúc nguồn. Với text, thường dùng subfield keyword cho aggregation thay vì aggregate trực tiếp trên text.
+Accessing `_source` inside scripts is usually more expensive because source may need to be loaded and parsed. Only use `_source` when data is unavailable in doc values or original structure is required. For `text`, typically use a `keyword` subfield for aggregations instead of aggregating directly on `text`.
 
-Nếu query chạy trên nhiều index có mapping khác nhau, kiểm tra field có tồn tại ở từng shard/index. `doc.containsKey` giúp tránh truy cập field chưa được map; `size()` giúp xử lý document không có value.
+If a query runs across multiple indices with differing mappings, verify field presence per shard/index. `doc.containsKey` avoids accessing unmapped fields; `size()` handles documents lacking values.
 
-### 4.6. Kiểu dữ liệu và multi-valued fields
+### 4.6. Data types and multi-valued fields
 
-Ví dụ trên giả định đơn giá và số lượng là single-valued. Với field nhiều giá trị, `.value` đọc giá trị đầu tiên theo semantics của doc values; đó có thể không phải giá trị nghiệp vụ mong muốn. Không nhân hai mảng theo vị trí nếu dữ liệu không bảo đảm thứ tự và độ dài tương ứng. Khi logic trở nên phức tạp, hãy tính và lưu cấu trúc kết quả ở ingest hoặc ứng dụng.
+The examples above assume unit price and quantity are single-valued. On multi-valued fields, `.value` reads the first value per doc-value semantics, which may not be the intended business value. Do not multiply two arrays positionally unless order and matching lengths are guaranteed. When logic grows complex, compute and store the resulting structure at ingest or in the application.
 
-## 5. Script fields: tính giá trị chỉ để trả về
+## 5. Script Fields: Computing Values Solely for Retrieval
 
-### 5.1. Khi nào dùng script_fields?
+### 5.1. When should you use script_fields?
 
-Dùng `script_fields` khi một giá trị chỉ cần xuất hiện trong response của các hit được trả về, ví dụ hiển thị phép tính nhỏ trên trang chi tiết hoặc tạo nhãn tạm để debug.
+Use `script_fields` when a value only needs to appear in the response of returned hits—for instance, displaying a quick calculation on a detail page or generating a temporary debug label.
 
 ~~~http
 GET /orders_ingest_demo/_search
@@ -348,37 +347,37 @@ GET /orders_ingest_demo/_search
 }
 ~~~
 
-Giá trị được trả trong `fields.line_total_preview` của mỗi hit. Script field không được dùng như field đầu vào cho query, sort hoặc aggregation trong cùng request. Nếu cần các thao tác đó, dùng runtime field hoặc lưu field thông thường.
+Values are returned under `fields.line_total_preview` on each hit. Script fields cannot be used as input fields for queries, sorting, or aggregations within the same request. If those operations are needed, use a runtime field or store a regular field.
 
-### 5.2. Script field không phải runtime field
+### 5.2. A script field is not a runtime field
 
-| Nhu cầu | Cách dùng |
+| Need | Approach |
 |---|---|
-| Tính field để filter document | Runtime field hoặc materialized field |
-| Tính field để group/aggregate | Runtime field hoặc materialized field |
-| Sort theo giá trị tính toán | Runtime field hoặc materialized field |
-| Chỉ thêm giá trị vào response hits | `script_fields` |
-| Dùng lại giá trị cho nhiều client/query | Materialized field hoặc runtime field trong mapping |
+| Compute field to filter documents | Runtime field or materialized field |
+| Compute field to group/aggregate | Runtime field or materialized field |
+| Sort by computed value | Runtime field or materialized field |
+| Only attach value to response hits | `script_fields` |
+| Reuse value across many clients/queries | Materialized field or mapping-level runtime field |
 
-Không thêm `script_fields` chỉ để né khai báo runtime field nếu query cần lọc theo kết quả. Script field phục vụ response, không thay thế query semantics.
+Do not add `script_fields` trying to sidestep declaring a runtime field if queries need to filter by the result. Script fields serve response presentation, not query semantics.
 
-## 6. Tính trong ứng dụng: đặt logic ở domain layer
+## 6. Application-Side Computation: Placing Logic in the Domain Layer
 
-### 6.1. Khi nào nên tính trong ứng dụng?
+### 6.1. When should you compute in the application?
 
-Tính trong ứng dụng phù hợp khi phép tính là quy tắc nghiệp vụ chính thức, cần kiểm tra quyền/trạng thái giao dịch, phụ thuộc dữ liệu từ nhiều dịch vụ, cần dùng chung cho API/event/storage hoặc cần kiểm soát rounding, currency, timezone, thuế và audit trail.
+Computing in the application fits when the calculation is an official business rule, requires checking permissions or transaction states, depends on data from multiple services, is shared across APIs/events/storage, or demands strict control over rounding, currencies, timezones, taxes, and audit trails.
 
-Thành tiền có thể đơn giản, nhưng tổng hóa đơn có thể bao gồm discount theo khách hàng, thuế theo địa bàn, phí vận chuyển, voucher, rounding và thời điểm hiệu lực. Đây thường là domain logic của ứng dụng. Elasticsearch nên nhận kết quả đã được tính theo quy tắc chính thức nếu cần tìm kiếm hoặc aggregation trên nó.
+A line total may be simple, yet an invoice total can involve customer-specific discounts, regional taxes, shipping fees, vouchers, rounding, and effective timestamps. That belongs in application domain logic. Elasticsearch should receive finalized computed results when searching or aggregating on them is required.
 
-### 6.2. Ví dụ tính tiền trong Java
+### 6.2. Example monetary calculation in Java
 
-Với VND được lưu bằng số nguyên, có thể dùng `long` và kiểm tra overflow:
+For VND stored as integers, use `long` with overflow checks:
 
 ~~~java
 long lineTotalVnd = Math.multiplyExact(unitPriceVnd, quantity);
 ~~~
 
-Với loại tiền có phần thập phân, dùng `BigDecimal` và quy định rounding mode:
+For currencies with decimals, use `BigDecimal` and specify a rounding mode:
 
 ~~~java
 BigDecimal lineTotal = unitPrice
@@ -386,11 +385,11 @@ BigDecimal lineTotal = unitPrice
     .setScale(2, RoundingMode.HALF_UP);
 ~~~
 
-Không dùng `double` cho phép tính tiền cần độ chính xác thập phân. Nếu Elasticsearch chỉ cần thống kê, có thể index số tiền theo đơn vị nhỏ nhất (minor unit) hoặc theo một scale đã thống nhất; tên field và mapping phải ghi rõ đơn vị.
+Never use `double` for monetary calculations requiring decimal precision. If Elasticsearch only needs statistics, amounts can be indexed in the smallest unit (minor unit) or at an agreed scale; field names and mappings must clearly document units.
 
-### 6.3. Gửi cả dữ liệu nguồn và kết quả dẫn xuất
+### 6.3. Sending both source data and derived results
 
-Ứng dụng có thể tính trước rồi index cả hai:
+The application can precompute and index both:
 
 ~~~http
 PUT /orders_app_demo/_doc/O-2001
@@ -403,70 +402,69 @@ PUT /orders_app_demo/_doc/O-2001
 }
 ~~~
 
-Giữ dữ liệu nguồn giúp có thể kiểm toán và tính lại. `calculation_version` giúp truy vết quy tắc đã tạo kết quả. Tránh để nhiều service tự tính cùng field theo những phiên bản quy tắc khác nhau; hãy có một domain service hoặc hợp đồng dữ liệu thống nhất.
+Preserving source data enables auditing and recalculation. `calculation_version` helps trace which rule produced the result. Avoid letting multiple services independently compute the same field under different rule versions; establish a single domain service or unified data contract.
 
-### 6.4. Ai chịu trách nhiệm khi dữ liệu thay đổi?
+### 6.4. Who owns updates when data changes?
 
-Nếu giá hoặc số lượng đổi, ứng dụng phải cập nhật kết quả dẫn xuất trong cùng quy trình ghi. Nếu logic được chia sẻ cho nhiều writer, hãy version hóa quy tắc và có kiểm tra đối chiếu.
+If price or quantity changes, the application must update the derived result within the same write workflow. If logic is shared across multiple writers, version the rules and run reconciliation checks.
 
-Nếu field được tính từ dữ liệu bên ngoài thay đổi độc lập (ví dụ tỷ giá), cần xác định rõ đó là snapshot tại thời điểm giao dịch hay giá trị hiện tại. Không nên tính lại tùy tiện khi search nếu hai câu hỏi nghiệp vụ khác nhau.
+If a field depends on external data that changes independently (such as exchange rates), explicitly decide whether it represents a transaction-time snapshot or a live current value. Do not arbitrarily recalculate at search time if those are two distinct business questions.
 
+## 7. How to Choose Where to Compute
 
-## 7. Cách chọn vị trí tính toán
+### 7.1. Decision matrix by field usage
 
-### 7.1. Decision matrix theo cách sử dụng field
-
-| Câu hỏi cần trả lời | Lựa chọn ưu tiên | Lý do |
+| Question to Answer | Preferred Choice | Rationale |
 |---|---|---|
-| Giá trị có phải quy tắc nghiệp vụ chuẩn, cần dùng ở nhiều nơi? | Ứng dụng | Domain layer sở hữu quy tắc và test |
-| Giá trị cần filter/sort/aggregate với tần suất cao? | Ingest hoặc ứng dụng rồi materialize | Search đọc field đã index |
-| Giá trị chỉ phục vụ một truy vấn hoặc dashboard ít dùng? | Runtime field | Không cần thay đổi schema dữ liệu gốc |
-| Muốn thử công thức trước khi backfill? | Runtime field | Có thể so sánh kết quả trước khi materialize |
-| Chỉ cần bổ sung một con số vào hit trả về? | `script_fields` | Chỉ tính cho hits được trả |
-| Giá trị phụ thuộc dữ liệu bên ngoài hoặc transaction? | Ứng dụng | Elasticsearch không phải nơi điều phối nghiệp vụ |
-| Quy tắc ổn định, có thể tính từ document khi index? | Ingest pipeline | Tính một lần và tái sử dụng |
+| Is the value a canonical business rule needed in many places? | Application | Domain layer owns rules and tests |
+| Is the value heavily filtered, sorted, or aggregated? | Ingest or application, then materialize | Search reads an indexed field |
+| Does the value serve only one query or a rarely used dashboard? | Runtime field | Avoids altering underlying data schema |
+| Want to test a formula before backfilling? | Runtime field | Can compare results prior to materialization |
+| Only need to attach a number to returned hits? | `script_fields` | Computes only for returned hits |
+| Does the value depend on external data or transactions? | Application | Elasticsearch is not a business orchestrator |
+| Is the rule stable and computable solely from the document at index time? | Ingest pipeline | Computed once and reused |
 
-Một quy tắc hữu ích: nếu một giá trị dẫn xuất là thành phần quan trọng của nghiệp vụ, hãy để ứng dụng/domain service sở hữu tính đúng đắn. Nếu giá trị là thuộc tính phục vụ tìm kiếm, ingest pipeline có thể materialize nó. Nếu chỉ cần thử nghiệm hoặc truy vấn tạm thời, runtime field là lựa chọn linh hoạt.
+A helpful rule of thumb: if a derived value is a core business figure, let the application/domain service own correctness. If the value is a search-oriented attribute, an ingest pipeline can materialize it. If you only need experimentation or ad-hoc queries, a runtime field is a flexible choice.
 
-### 7.2. Quy trình ra quyết định
+### 7.2. Decision process
 
-1. Xác định field dẫn xuất có cần được lưu lâu dài hay không.
-2. Xác định field có tham gia filter, sort, aggregation hoặc chỉ hiển thị.
-3. Đo tần suất query và số document phải xét.
-4. Xác định công thức có phụ thuộc transaction, thời điểm hoặc dữ liệu bên ngoài không.
-5. Chọn nơi sở hữu logic và chính sách cập nhật.
-6. So sánh kết quả giữa công thức gốc và field dẫn xuất trên tập mẫu.
-7. Benchmark latency, indexing throughput, storage và chi phí vận hành.
-8. Ghi lại phiên bản công thức và quy trình backfill/rollback.
+1. Determine whether the derived field needs long-term persistence.
+2. Determine whether it participates in filters, sorting, aggregations, or display only.
+3. Measure query frequency and document scan counts.
+4. Check whether the formula depends on transactions, timestamps, or external data.
+5. Choose logic ownership and update policy.
+6. Compare results between the canonical formula and derived field on a sample set.
+7. Benchmark latency, indexing throughput, storage, and operational cost.
+8. Document the formula version and backfill/rollback procedures.
 
-### 7.3. Không tính lại cùng một giá trị ở nhiều lớp
+### 7.3. Avoid recomputing the same value across multiple layers
 
-Nếu ứng dụng, ingest pipeline và runtime field đều tự triển khai công thức `unit_price × quantity`, ba phiên bản có thể lệch nhau khi một nơi được cập nhật mà nơi khác chưa đổi.
+If the application, ingest pipeline, and runtime fields all independently implement `unit_price × quantity`, the three versions can drift whenever one is updated before the others.
 
-Hãy xác định một nguồn sở hữu công thức chính. Những nơi khác chỉ nên tái hiện công thức khi có mục đích rõ ràng, có test đối chiếu và có version. Với quy tắc nghiệp vụ quan trọng, ứng dụng thường là nguồn chuẩn; ingest hoặc runtime chỉ là cơ chế tạo biểu diễn phù hợp cho tìm kiếm.
+Establish one canonical owner of the formula. Other layers should replicate it only for clear purposes, backed by reconciliation tests and explicit versioning. For critical business rules, the application is usually the source of truth; ingest or runtime is merely a mechanism to create search-appropriate representations.
 
-## 8. Hiệu năng, khả năng bảo trì và bảo mật
+## 8. Performance, Maintainability, and Security
 
-### 8.1. Chi phí của runtime field
+### 8.1. Cost of runtime fields
 
-Chi phí runtime phụ thuộc vào số document mà query cần xét, số lần script được gọi, độ phức tạp của biểu thức và số aggregation/sort dùng field đó.
+Runtime cost depends on how many documents the query must inspect, how often the script is invoked, expression complexity, and how many aggregations/sorts reference the field.
 
-Để giảm chi phí:
+To reduce cost:
 
-- Thu hẹp document bằng query/filter chuẩn trước khi dùng runtime field nếu semantics cho phép.
-- Chỉ emit giá trị cần thiết; tránh vòng lặp hoặc thao tác chuỗi nặng.
-- Ưu tiên `doc`/doc values cho numeric, date và keyword khi phù hợp.
-- Tránh nhiều runtime field lồng nhau hoặc lặp cùng một phép tính trong nhiều script.
-- Chỉ trả `size` hits cần thiết; không dùng `script_fields` cho hàng nghìn hit nếu không cần.
-- Đo p50/p95 latency và CPU trên dữ liệu có quy mô gần production.
+- Narrow documents with standard queries/filters before applying runtime fields when semantics permit.
+- Emit only required values; avoid heavy loops or string operations.
+- Prefer `doc`/doc values for numeric, `date`, and `keyword` fields when suitable.
+- Avoid chaining nested runtime fields or repeating the same calculation across multiple scripts.
+- Request only the `size` of hits needed; avoid `script_fields` over thousands of hits unnecessarily.
+- Measure p50/p95 latency and CPU on production-scale data.
 
-Runtime field có thể là giải pháp tốt cho một số truy vấn, nhưng không nên mặc định thay thế field đã materialize nếu truy vấn đó là đường đi nóng.
+Runtime fields can be a solid fit for certain queries, but should not replace materialized fields by default on hot query paths.
 
-### 8.2. Script compilation cache và tham số hóa
+### 8.2. Script compilation cache and parameterization
 
-Elasticsearch biên dịch Painless script và có cơ chế cache script đã biên dịch. Khi giá trị đầu vào thay đổi, hãy truyền qua `params` thay vì ghép giá trị vào chuỗi source. Cách này giúp tái sử dụng source và tránh tạo nhiều script source gần giống nhau.
+Elasticsearch compiles Painless scripts and caches compiled scripts. When input values vary, pass them via `params` rather than concatenating values into the `source` string. This reuses the source and avoids generating many nearly identical script sources.
 
-Ví dụ script query dùng tham số:
+Example parameterized script query:
 
 ~~~http
 GET /orders_ingest_demo/_search
@@ -485,47 +483,46 @@ GET /orders_ingest_demo/_search
 }
 ~~~
 
-Script query trong ví dụ chỉ minh họa cách truyền tham số; với phép tính có thể biểu diễn bằng runtime field và range query hoặc field đã materialize, hãy cân nhắc hai cách đó để query rõ nghĩa và dễ tối ưu hơn.
+The script query in this example merely illustrates parameter passing; for calculations expressible with a runtime field plus range query or a materialized field, consider those two approaches for clearer intent and better optimization.
 
-Stored script giúp quản lý source tập trung và gọi lại bằng ID. Nó giảm việc gửi source lặp lại từ client và thuận tiện kiểm soát version; nó không tự làm phép tính runtime rẻ hơn. Vẫn phải đo số lần thực thi và độ phức tạp script.
+Stored scripts centralize source management and allow invocation by ID. They eliminate repeatedly sending source from clients and ease version control; they do not automatically make runtime computation cheaper. You must still measure execution counts and script complexity.
 
-### 8.3. Tránh script động từ input người dùng
+### 8.3. Avoid dynamic scripts from user input
 
-Không nối trực tiếp text do người dùng gửi vào source Painless. Hãy dùng query DSL chuẩn và `params` cho giá trị. Giới hạn ai được tạo/cập nhật stored scripts và pipeline; chỉ cấp quyền cần thiết.
+Never concatenate user-supplied text directly into Painless source. Use standard Query DSL and `params` for values. Restrict who can create/update stored scripts and pipelines; grant only necessary permissions.
 
-Painless chạy trong sandbox với API được phép theo từng context, nhưng script vẫn tiêu tốn CPU và có thể làm search chậm. Không xem sandbox là lý do để cho phép mọi người gửi script tùy ý.
+Painless runs inside a sandbox with per-context allowlists, yet scripts still consume CPU and can slow down searches. Never treat the sandbox as a reason to let anyone submit arbitrary scripts.
 
-### 8.4. Ingest pipeline và lỗi dữ liệu
+### 8.4. Ingest pipelines and data errors
 
-Pipeline có thể làm index request thất bại nếu script gặp lỗi hoặc dữ liệu không đúng kiểu. Thiết kế rõ cách xử lý:
+Pipelines can cause index requests to fail if a script throws an error or data has the wrong type. Design explicit error handling:
 
-- Thiếu field: bỏ field dẫn xuất, gắn trạng thái hoặc từ chối document.
-- Giá trị null: phân biệt null với field absent theo quy tắc.
-- Sai kiểu/giá trị âm: kiểm tra validation theo domain.
-- Overflow: chọn kiểu numeric đủ lớn hoặc tính trong ứng dụng với kiểm tra overflow.
-- Processor lỗi: theo dõi Bulk item errors và quyết định retry/dead-letter.
+- Missing fields: omit derived field, attach a status flag, or reject the document.
+- `null` values: distinguish `null` from absent fields per business rules.
+- Type mismatch / negative values: enforce domain validation.
+- Overflow: pick a sufficiently large numeric type or compute in the application with overflow checks.
+- Processor failures: inspect Bulk item errors and decide on retry/dead-letter handling.
 
-Không tự thay dữ liệu thiếu bằng 0 nếu 0 có ý nghĩa nghiệp vụ khác với “chưa biết”. Field missing thường thể hiện sự thiếu dữ liệu trung thực hơn.
+Do not automatically replace missing data with `0` if `0` carries a different business meaning from "unknown." An omitted field usually reflects missing data more honestly.
 
-### 8.5. Số tiền, thời gian và độ chính xác
+### 8.5. Money, time, and precision
 
-- Dùng integer minor units hoặc `long` cho giá trị tiền nguyên như VND.
-- Dùng `BigDecimal` ở ứng dụng khi currency có phần thập phân; quy định rounding mode.
-- Không dùng `double` cho phép tính tiền yêu cầu chính xác thập phân.
-- Chuẩn hóa timezone và lưu timestamp theo quy ước rõ ràng.
-- Ghi đơn vị trong tên field, ví dụ `duration_ms`, `price_vnd`, `distance_m`.
-- Kiểm tra overflow và giới hạn miền giá trị trước khi ghi index.
+- Use integer minor units or `long` for whole-unit currencies like VND.
+- Use `BigDecimal` in the application when currencies have fractional parts; specify a rounding mode.
+- Never use `double` for monetary calculations requiring decimal precision.
+- Standardize timezones and store timestamps according to a clear convention.
+- Include units in field names, such as `duration_ms`, `price_vnd`, and `distance_m`.
+- Check for overflow and domain bounds before indexing.
 
-### 8.6. Theo dõi và kiểm soát thay đổi
+### 8.6. Monitoring and change control
 
-Theo dõi indexing latency, ingest failures, search latency, CPU, script compilation rate/cache behavior và số document thiếu field dẫn xuất. Khi sửa script hoặc pipeline, version hóa ID (ví dụ `order-total-v2`), test trên staging và có kế hoạch xử lý document cũ.
+Monitor indexing latency, ingest failures, search latency, CPU, script compilation rates/cache behavior, and counts of documents missing derived fields. When modifying scripts or pipelines, version IDs (e.g., `order-total-v2`), test on staging, and plan how historical documents will be handled.
 
+## 9. REST API Lab: Comparing Results Across Three Timings
 
-## 9. Lab REST API: so sánh kết quả ở ba thời điểm
+This lab uses the `orders_ingest_demo` index and `order-total-v1` pipeline created in Section 3. Run requests in Kibana Dev Tools Console. If you have not run the ingest section yet, complete creating the pipeline, index, and bulk load first. Never delete indices containing real data.
 
-Lab dùng index `orders_ingest_demo` và pipeline `order-total-v1` đã tạo ở phần 3. Chạy request trong Kibana Dev Tools Console. Nếu chưa chạy phần ingest, hãy thực hiện các bước tạo pipeline, index và bulk trước. Không xóa index có dữ liệu thật.
-
-### 9.1. Bước 1 — Kiểm tra pipeline bằng simulate
+### 9.1. Step 1 — Test the pipeline using simulate
 
 ~~~http
 POST /_ingest/pipeline/order-total-v1/_simulate
@@ -548,9 +545,9 @@ POST /_ingest/pipeline/order-total-v1/_simulate
 }
 ~~~
 
-Document đầu phải có `line_total_vnd: 200000`; document thứ hai không có field đó. Simulate giúp kiểm tra pipeline mà không ghi document vào index.
+The first document must have `line_total_vnd: 200000`; the second document lacks that field. Simulate validates the pipeline without writing documents to an index.
 
-### 9.2. Bước 2 — Query và aggregation trên field đã materialize
+### 9.2. Step 2 — Query and aggregate on the materialized field
 
 ~~~http
 GET /orders_ingest_demo/_search
@@ -576,9 +573,9 @@ GET /orders_ingest_demo/_search
 }
 ~~~
 
-Trong nhóm paid có O-1001, O-1002 và O-1004. Kết quả mong đợi: count = 3, sum = 810.000 VND, average = 270.000 VND, missing = 0. Field thông thường cho phép Elasticsearch dùng mapping và doc values của field đã index.
+In the `paid` group are `O-1001`, `O-1002`, and `O-1004`. Expected result: `count = 3`, `sum = 810,000` VND, `average = 270,000` VND, `missing = 0`. Regular fields allow Elasticsearch to use the mapping and doc values of the indexed field.
 
-### 9.3. Bước 3 — Tính cùng công thức bằng runtime field
+### 9.3. Step 3 — Compute the same formula with a runtime field
 
 ~~~http
 GET /orders_ingest_demo/_search
@@ -612,9 +609,9 @@ GET /orders_ingest_demo/_search
 }
 ~~~
 
-Kết quả phải có cùng count = 3, sum = 810.000 VND và average = 270.000 VND. Hai cách cho cùng giá trị trên sample này, nhưng runtime field tính lại khi search. Trên index lớn, hãy đo chênh lệch latency và CPU thay vì suy ra hiệu năng chỉ từ lab nhỏ.
+Results must match with `count = 3`, `sum = 810,000` VND, and `average = 270,000` VND. Both approaches produce identical values on this sample, but the runtime field recalculates at search time. On large indices, measure latency and CPU differences instead of extrapolating performance from a small lab.
 
-### 9.4. Bước 4 — Dùng script_fields chỉ cho response
+### 9.4. Step 4 — Use script_fields for response only
 
 ~~~http
 GET /orders_ingest_demo/_search
@@ -636,148 +633,147 @@ GET /orders_ingest_demo/_search
 }
 ~~~
 
-So sánh `fields.line_total_preview` với `_source.line_total_vnd` trong từng hit. Script field chỉ bổ sung giá trị cho response, không tham gia filter hoặc aggregation.
+Compare `fields.line_total_preview` with `_source.line_total_vnd` on each hit. Script fields only enrich the response and cannot participate in filters or aggregations.
 
-### 9.5. Bước 5 — So sánh kết quả và ghi nhận
+### 9.5. Step 5 — Compare results and record observations
 
-| Cách tính | Giá trị cho O-1001 | Có thể filter/aggregate? | Kết quả được lưu thành field thường? |
+| Method | Value for O-1001 | Can Filter/Aggregate? | Stored as Regular Field? |
 |---|---:|---|---|
-| Ingest pipeline | 200.000 | Có | Có |
-| Runtime field | 200.000 | Có, theo hỗ trợ runtime field | Không |
-| Script field | 200.000 trong response | Không | Không |
-| Ứng dụng | 200.000 | Có nếu gửi field vào index | Có nếu ứng dụng lưu |
+| Ingest pipeline | 200.000 | Yes | Yes |
+| Runtime field | 200.000 | Yes, per runtime field support | No |
+| Script field | 200.000 in response | No | No |
+| Application | 200.000 | Yes if field is sent to index | Yes if application persists it |
 
-Ghi nhận query latency, indexing latency, CPU, Bulk errors và số document thiếu dữ liệu. Với dữ liệu nhỏ, kết quả bằng nhau chỉ xác nhận logic mẫu; quyết định production cần benchmark và kiểm tra update/backfill.
+Record query latency, indexing latency, CPU, Bulk errors, and counts of documents missing data. On small datasets, matching values only confirm sample logic; production decisions require benchmarking and verifying updates/backfills.
 
-## 10. Lỗi thường gặp và cách chẩn đoán
+## 10. Common Pitfalls and Troubleshooting
 
-### 10.1. Runtime field không có giá trị
+### 10.1. Runtime field has no value
 
-**Nguyên nhân:** field nguồn không có indexed value, field chưa được map trên một index, script không gọi emit hoặc tên field sai.
+**Cause:** source field lacks an indexed value, field is unmapped on an index, script failed to call `emit`, or field name is wrong.
 
-**Cách xử lý:** kiểm tra mapping, chạy exists query cho field nguồn, kiểm tra doc.containsKey và doc['field'].size() trước khi đọc value. Xác nhận script dùng đúng runtime context.
+**Fix:** inspect mappings, run an `exists` query on source fields, and check `doc.containsKey` and `doc['field'].size()` before reading `.value`. Confirm the script uses the proper runtime context.
 
-### 10.2. Runtime field query chậm
+### 10.2. Slow runtime field queries
 
-**Nguyên nhân:** query phải tính script trên nhiều document, script có vòng lặp/thao tác nặng hoặc nhiều aggregation cùng dùng field.
+**Cause:** query evaluates the script over many documents, script contains heavy loops/operations, or multiple aggregations reference the field.
 
-**Cách xử lý:** thu hẹp query scope bằng filter chuẩn, đơn giản hóa script, benchmark trên dữ liệu gần production và cân nhắc materialize field nếu đây là truy vấn thường xuyên.
+**Fix:** narrow query scope with standard filters, simplify the script, benchmark on production-like data, and consider materializing the field if the query runs frequently.
 
-### 10.3. Giá trị runtime khác field đã lưu
+### 10.3. Runtime value differs from stored field
 
-**Nguyên nhân:** hai công thức khác phiên bản, một bên xử lý null/multi-value khác bên kia, hoặc dữ liệu nguồn đã thay đổi mà field dẫn xuất chưa cập nhật.
+**Cause:** two formulas differ in version, one handles `null`/multi-values differently from the other, or source data changed without updating the derived field.
 
-**Cách xử lý:** đối chiếu cùng document ID và cùng source snapshot; version hóa công thức; kiểm thử null, missing, zero, giá trị âm và overflow; chạy reconciliation trước khi chuyển sang materialized field.
+**Fix:** compare identical document IDs on the same source snapshot; version formulas; test `null`, missing, zero, negative values, and overflow; run reconciliation before migrating to materialized fields.
 
-### 10.4. Pipeline không tạo field dẫn xuất
+### 10.4. Pipeline does not create derived field
 
-**Nguyên nhân:** index request không chạy pipeline dự kiến, default_pipeline sai, script lỗi hoặc document thiếu input.
+**Cause:** index request did not execute the expected pipeline, wrong `default_pipeline`, script error, or document lacked input fields.
 
-**Cách xử lý:** kiểm tra pipeline ID và index settings; gọi simulate; kiểm tra lỗi từng item trong Bulk response; xác minh _source sau khi index. Không chỉ nhìn HTTP status tổng của Bulk request.
+**Fix:** verify pipeline ID and index settings; call simulate; inspect per-item errors in Bulk responses; inspect `_source` after indexing. Do not look only at the overall HTTP status of a Bulk request.
 
-### 10.5. Field dẫn xuất bị stale sau update
+### 10.5. Derived field becomes stale after updates
 
-**Nguyên nhân:** đường update không chạy lại logic tính toán hoặc một writer chỉ cập nhật field nguồn.
+**Cause:** update paths bypassed the computation logic or a writer updated only source fields.
 
-**Cách xử lý:** chuẩn hóa write path; tính lại trong ứng dụng hoặc gửi lại document qua pipeline theo API được hỗ trợ; chạy backfill có kiểm soát cho dữ liệu cũ. Đối chiếu field dẫn xuất với công thức trên một mẫu.
+**Fix:** standardize write paths; recalculate in the application or route documents through the pipeline via supported APIs; run controlled backfills on historical data. Reconcile derived fields against the formula on a sample.
 
-### 10.6. Script bị biên dịch lặp hoặc quá nhiều source khác nhau
+### 10.6. Scripts compile repeatedly or too many distinct sources
 
-**Nguyên nhân:** ứng dụng tạo source động bằng cách nối giá trị vào chuỗi script.
+**Cause:** application builds dynamic sources by concatenating values into script strings.
 
-**Cách xử lý:** giữ source ổn định, truyền biến qua params, dùng stored script khi cần quản lý tập trung và theo dõi script compilation/cache metrics.
+**Fix:** keep source stable, pass variables via `params`, use stored scripts for centralized management, and monitor script compilation/cache metrics.
 
-### 10.7. Script field không lọc được document
+### 10.7. Script field cannot filter documents
 
-**Nguyên nhân:** script_fields chỉ tính giá trị cho hits được trả về sau query; nó không tạo field tham gia query.
+**Cause:** `script_fields` computes values only for returned hits post-query; it does not create a queryable field.
 
-**Cách xử lý:** chuyển logic sang runtime_mappings hoặc materialize field vào index.
+**Fix:** move logic to `runtime_mappings` or materialize the field into the index.
 
-### 10.8. Số tiền sai do precision hoặc rounding
+### 10.8. Wrong monetary amounts from precision or rounding
 
-**Nguyên nhân:** dùng floating-point cho tiền, không thống nhất minor unit, rounding mode hoặc currency scale.
+**Cause:** using floating point for currency, inconsistent minor units, rounding modes, or currency scales.
 
-**Cách xử lý:** tính trong ứng dụng bằng integer/BigDecimal, xác định rounding policy và lưu giá trị theo đơn vị/scale thống nhất.
+**Fix:** compute in the application using integers/`BigDecimal`, define a rounding policy, and store values in a consistent unit/scale.
 
+## 11. Self-Check Exercises
 
-## 11. Bài tập tự kiểm tra
+### Exercise 1 — Choosing where to compute line total
 
-### Bài 1 — Chọn vị trí tính thành tiền
+A store has 20 million orders. A dashboard continuously filters and aggregates by line total; the formula is simply unit price times quantity.
 
-Một cửa hàng có 20 triệu đơn hàng. Dashboard liên tục lọc và tổng hợp theo thành tiền; công thức chỉ là đơn giá nhân số lượng.
+**Answer:** Compute and materialize at ingest or in the application, storing a numeric field. A runtime field can validate the formula, but recomputing over millions of documents per query is rarely optimal for hot query paths.
 
-**Đáp án:** Tính và materialize lúc ingest hoặc trong ứng dụng rồi lưu field numeric. Runtime field có thể dùng để kiểm chứng công thức, nhưng chạy lại trên hàng triệu document ở mỗi query thường không phải lựa chọn tối ưu cho đường truy vấn nóng.
+### Exercise 2 — Only displaying a secondary value
 
-### Bài 2 — Chỉ cần hiển thị giá trị phụ
+A detail page only displays a secondary calculation for three returned hits; no filtering or grouping on that value is needed.
 
-Một trang chi tiết chỉ hiển thị phép tính phụ cho ba hit trả về; không cần lọc hoặc group theo giá trị đó.
+**Answer:** `script_fields` can be used. If range queries or aggregations are later needed, migrate to a runtime field or materialize the field.
 
-**Đáp án:** Có thể dùng `script_fields`. Nếu sau này cần range query hoặc aggregation, chuyển sang runtime field hoặc materialize field.
+### Exercise 3 — Historical data lacking derived field
 
-### Bài 3 — Dữ liệu cũ chưa có field dẫn xuất
+An index already holds many documents and cannot be backfilled immediately. An internal dashboard needs to preview computed values in a few queries.
 
-Index đã có nhiều document và chưa thể backfill ngay. Một dashboard nội bộ cần xem thử giá trị tính toán trong một vài query.
+**Answer:** Declare `runtime_mappings` in the request to test the formula and verify results. Once stabilized and used frequently, consider backfilling as a regular field.
 
-**Đáp án:** Khai báo `runtime_mappings` trong request để thử công thức và đối chiếu. Khi đã ổn định và được dùng thường xuyên, cân nhắc backfill thành field thường.
+### Exercise 4 — Rules depending on taxes and vouchers
 
-### Bài 4 — Quy tắc tính phụ thuộc thuế và voucher
+An invoice total depends on delivery address, effective time, customer tier, and vouchers.
 
-Tổng hóa đơn phụ thuộc địa chỉ giao hàng, thời điểm hiệu lực, quyền lợi khách hàng và voucher.
+**Answer:** Let the application/domain service own the logic because it depends on multiple business inputs and requires auditing. If searching on finalized totals is needed, index the computed result and `calculation_version` into Elasticsearch.
 
-**Đáp án:** Để ứng dụng/domain service sở hữu logic vì nó phụ thuộc nhiều dữ liệu nghiệp vụ và cần audit. Nếu cần tìm kiếm theo tổng đã chốt, gửi kết quả và calculation version vào Elasticsearch.
+### Exercise 5 — Why don't stored fields update when the pipeline changes?
 
-### Bài 5 — Vì sao field đã lưu không đổi khi sửa pipeline?
+A new pipeline version updates the formula, yet old documents still retain old values.
 
-Pipeline phiên bản mới đổi công thức nhưng các document cũ vẫn giữ giá trị cũ.
+**Answer:** Pipelines only execute on index requests where the pipeline is applied; they do not automatically re-run on existing documents. Controlled reprocessing/backfill or reindexing is required.
 
-**Đáp án:** Pipeline chỉ chạy trên các index request được áp dụng pipeline; nó không tự chạy lại trên document đã tồn tại. Cần reprocess/backfill hoặc reindex có kiểm soát.
+### Exercise 6 — Why can't script_fields be used in a range query?
 
-### Bài 6 — Vì sao script_fields không dùng được trong range query?
+You declared `script_fields.line_total_preview`, then added a `range` query on that field, and found zero documents.
 
-Bạn đã khai báo `script_fields.line_total_preview`, sau đó thêm range query trên field đó nhưng không tìm được document.
+**Answer:** Script fields only attach values to response hits after the query selects documents. Use a runtime field in `runtime_mappings` or materialize the field in the index.
 
-**Đáp án:** Script field chỉ bổ sung giá trị vào response hits sau khi query xác định document. Dùng runtime field trong `runtime_mappings` hoặc materialize field vào index.
+### Exercise 7 — How does missing differ from zero?
 
-### Bài 7 — Missing khác zero thế nào?
+An order lacks a unit price; the application substitutes `0` as line total so the pipeline always yields a number.
 
-Một đơn hàng thiếu đơn giá; ứng dụng thay thành tiền bằng 0 để pipeline luôn có kết quả.
+**Answer:** `0` can mean free or an actual zero value, whereas missing means data is unavailable for calculation. Only use zero if that is a confirmed business rule.
 
-**Đáp án:** 0 có thể mang nghĩa miễn phí hoặc giá trị thực bằng zero, còn missing có nghĩa chưa có dữ liệu để tính. Chỉ dùng zero nếu đó là quy tắc nghiệp vụ đã xác nhận.
+## 12. Pre-Deployment Checklist
 
-## 12. Checklist trước khi triển khai
+- [ ] Distinguished source data from derived values.
+- [ ] Identified the owner of the canonical business rule.
+- [ ] Checked whether the value requires filtering, sorting, aggregation, or display only.
+- [ ] Compared ingest-time, runtime field, and application-side computation.
+- [ ] Runtime fields verify field mappings and missing indexed values.
+- [ ] Scripts use the right context: `ctx`, `doc`, `emit`, or `return`.
+- [ ] Numeric/date/keyword fields are read via doc values where suitable.
+- [ ] Multi-valued fields have clear semantics.
+- [ ] Explicit policies exist for `null`, missing, zero, wrong types, negative values, and overflow.
+- [ ] Scripts use `params` rather than concatenating inputs into source.
+- [ ] Untrusted users are blocked from submitting arbitrary Painless sources.
+- [ ] Pipeline IDs and scripts are versioned.
+- [ ] All write/update paths consistently update derived fields.
+- [ ] A backfill/reindex plan exists for historical data.
+- [ ] Measured indexing throughput, query latency, CPU, and storage on representative data.
+- [ ] Monitored per-item errors in Bulk responses.
+- [ ] Reconciled derived fields against canonical formulas.
+- [ ] Rollback plans exist for pipeline or mapping changes.
 
-- [ ] Đã xác định giá trị là dữ liệu nguồn hay giá trị dẫn xuất.
-- [ ] Đã xác định nơi sở hữu quy tắc nghiệp vụ chính thức.
-- [ ] Đã kiểm tra giá trị có cần filter, sort, aggregation hay chỉ hiển thị.
-- [ ] Đã so sánh ingest-time, runtime field và application-side calculation.
-- [ ] Runtime field có kiểm tra field mapping và missing indexed value.
-- [ ] Script dùng đúng context: `ctx`, `doc`, `emit` hoặc `return`.
-- [ ] Field numeric/date/keyword được đọc qua doc values khi phù hợp.
-- [ ] Field multi-valued có semantics rõ ràng.
-- [ ] Null, missing, zero, sai kiểu, giá trị âm và overflow có chính sách cụ thể.
-- [ ] Script dùng params thay vì ghép input vào source.
-- [ ] Không cho người dùng không tin cậy gửi Painless source tùy ý.
-- [ ] Pipeline ID và script được version hóa.
-- [ ] Mọi write/update path đều cập nhật field dẫn xuất nhất quán.
-- [ ] Có kế hoạch backfill/reindex cho dữ liệu cũ.
-- [ ] Đã đo indexing throughput, query latency, CPU và storage trên dữ liệu đại diện.
-- [ ] Đã theo dõi lỗi từng item của Bulk response.
-- [ ] Có kiểm tra đối chiếu field dẫn xuất với công thức nguồn.
-- [ ] Có kế hoạch rollback khi thay pipeline hoặc mapping.
+## 13. Key Takeaways
 
-## 13. Ghi nhớ trọng tâm
+Ingest-time computation suits stable values queried frequently that require efficient filtering, sorting, and aggregations. Runtime fields fit experimentation, querying unbackfilled historical data, or calculations used in select requests; they offer flexibility while paying script cost at search time. `script_fields` only enriches returned hits and does not participate in queries. Application-side computation fits domain logic, transactions, rounding, permissions, and rules spanning multiple data sources.
 
-Tính lúc ingest phù hợp với giá trị ổn định, được truy vấn thường xuyên và cần filter/sort/aggregation hiệu quả. Runtime field phù hợp để thử nghiệm, truy vấn dữ liệu cũ hoặc tính toán chỉ dùng trong một số request; nó linh hoạt nhưng phải trả chi phí script khi search. `script_fields` chỉ bổ sung giá trị vào hits trả về, không tham gia query. Tính trong ứng dụng phù hợp với domain logic, transaction, rounding, quyền và quy tắc phụ thuộc nhiều nguồn.
+Pick one canonical owner for each formula, define missing/null and update policies, version scripts/pipelines, test against identical datasets, and benchmark at realistic scale. When a derived value sits on a hot query path, consider materializing it; when only a temporary value is needed, runtime fields avoid modifying source data.
 
-Hãy chọn một nơi sở hữu công thức chính, xác định chính sách missing/null và update, version hóa script/pipeline, kiểm tra bằng cùng một bộ dữ liệu và benchmark trên quy mô thực tế. Khi giá trị dẫn xuất là đường truy vấn nóng, cân nhắc materialize; khi chỉ cần một giá trị tạm thời, runtime field có thể giúp tránh thay đổi dữ liệu gốc.
+## Official References
 
-## Tài liệu tham khảo chính thức
-
-- [Elasticsearch — Ingest pipelines](https://www.elastic.co/docs/manage-data/ingest/transform-enrich/ingest-pipelines): pipeline xử lý document trước khi index.
-- [Elasticsearch — Script processor](https://www.elastic.co/docs/reference/enrich-processor/script-processor): dùng Painless để sửa document trong ingest pipeline.
-- [Elasticsearch — Runtime fields](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/runtime): khai báo field tính khi truy vấn và sử dụng trong query/aggregation.
-- [Elasticsearch — Painless contexts](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-contexts): biến và API khả dụng theo từng script context.
-- [Elasticsearch — Script fields](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/retrieve-selected-fields#script-fields): tính field bổ sung trong search response.
-- [Elasticsearch — Painless scripting](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-scripting): ngôn ngữ và cách sử dụng Painless.
-- [Elasticsearch — Default pipeline setting](https://www.elastic.co/docs/reference/elasticsearch/index-settings/default-pipeline): cấu hình pipeline mặc định cho index.
-- [Elasticsearch — Reindex API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-reindex): tạo index đích từ dữ liệu hiện có và áp dụng quy trình reindex.
+- [Elasticsearch — Ingest pipelines](https://www.elastic.co/docs/manage-data/ingest/transform-enrich/ingest-pipelines): pipelines processing documents prior to indexing.
+- [Elasticsearch — Script processor](https://www.elastic.co/docs/reference/enrich-processor/script-processor): using Painless to modify documents in ingest pipelines.
+- [Elasticsearch — Runtime fields](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/runtime): declaring query-time computed fields for use in queries/aggregations.
+- [Elasticsearch — Painless contexts](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-contexts): variables and APIs available in each script context.
+- [Elasticsearch — Script fields](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/retrieve-selected-fields#script-fields): computing supplementary fields in search responses.
+- [Elasticsearch — Painless scripting](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-scripting): the Painless language and usage.
+- [Elasticsearch — Default pipeline setting](https://www.elastic.co/docs/reference/elasticsearch/index-settings/default-pipeline): configuring a default pipeline on an index.
+- [Elasticsearch — Reindex API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-reindex): creating a destination index from existing data and applying reindex workflows.

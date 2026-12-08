@@ -1,153 +1,153 @@
-# Chia sẻ bộ nhớ và truyền thông điệp: hai mô hình giao tiếp
+# Shared Memory and Message Passing: Two Communication Models
 
-Một ứng dụng thực tế hiếm khi chỉ có một dòng thực thi làm mọi việc. Trình duyệt có thể dùng nhiều tiến trình để tách trang web khỏi phần giao diện; hệ thống xử lý ảnh có thể giao ảnh cho tiến trình khác; máy chủ web có thể chuyển yêu cầu đến các tiến trình worker. Các tiến trình phải trao đổi dữ liệu và phối hợp công việc, nhưng hệ điều hành thường cấp cho mỗi tiến trình **một không gian địa chỉ ảo riêng**. Vì thế, không thể mặc nhiên dùng một biến trong tiến trình A để đọc trực tiếp giá trị của biến cùng tên trong tiến trình B.
+A real-world application rarely has only a single thread of execution doing everything. A browser may use multiple processes to separate web pages from the user interface; an image processing system may hand images off to another process; a web server may dispatch requests to worker processes. Processes must exchange data and coordinate work, yet the operating system usually gives each process **its own virtual address space**. Therefore, a variable in process A cannot implicitly be used to directly read the value of a variable with the same name in process B.
 
-**Giao tiếp liên tiến trình** (*interprocess communication* – **IPC**) là tập hợp cơ chế giúp các tiến trình trao đổi thông tin và phối hợp hành động. Hai mô hình nền tảng là:
+**Interprocess communication** (**IPC**) is the set of mechanisms that enable processes to exchange information and coordinate actions. The two foundational models are:
 
-1. **Chia sẻ bộ nhớ (*shared memory*):** các tiến trình được cấp quyền cùng truy cập một vùng dữ liệu được ánh xạ chung; chúng tự tổ chức việc đọc, ghi và đồng bộ.
-2. **Truyền thông điệp (*message passing*):** mỗi tiến trình giữ trạng thái riêng và trao đổi thông tin bằng thao tác gửi, nhận qua một kênh giao tiếp.
+1. **Shared memory:** processes are granted permission to access a commonly mapped data region; they organize reading, writing, and synchronization themselves.
+2. **Message passing:** each process keeps its own private state and exchanges information via send and receive operations over a communication channel.
 
-Hai mô hình này không đối lập tuyệt đối. Nhiều hệ thống dùng thông điệp để điều khiển công việc và dùng bộ nhớ chia sẻ để chuyển khối dữ liệu lớn. Hiểu bản chất hai mô hình giúp học tiếp hệ điều hành, đồng bộ tiến trình/luồng, bộ nhớ, mạng, container và hệ phân tán, đồng thời giải thích được các hiện tượng như nghẽn dữ liệu, race condition, độ trễ và lỗi khi một tiến trình dừng đột ngột.
+These two models are not strictly mutually exclusive. Many systems use messages to control work and shared memory to transfer large blocks of data. Understanding the nature of both models helps with further study of operating systems, process/thread synchronization, memory, networking, containers, and distributed systems, while also explaining phenomena such as data bottlenecks, race conditions, latency, and failures when a process terminates abruptly.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tiến trình với luồng và lý giải vì sao các tiến trình cần IPC.
-- Diễn giải cách hai tiến trình ánh xạ cùng vùng bộ nhớ, cũng như vai trò của mutex, semaphore và cơ chế báo hiệu.
-- Diễn giải luồng gửi/nhận thông điệp qua pipe, socket và hàng đợi.
-- So sánh chi phí truyền dữ liệu, độ phức tạp đồng bộ, phạm vi áp dụng và tình huống lỗi của hai mô hình.
-- Chạy ví dụ Python về `multiprocessing.shared_memory` và `multiprocessing.Queue`, sau đó giải thích kết quả.
-- Đề xuất cách giao tiếp phù hợp với bài toán cụ thể và xác định các rủi ro về nhất quán, áp lực ngược (*backpressure*) và độ tin cậy.
+- Distinguish between processes and threads and explain why processes need IPC.
+- Explain how two processes map the same memory region, as well as the roles of mutexes, semaphores, and signaling mechanisms.
+- Explain the flow of sending/receiving messages through pipes, sockets, and queues.
+- Compare data transfer overhead, synchronization complexity, applicability, and failure scenarios of the two models.
+- Run Python examples for `multiprocessing.shared_memory` and `multiprocessing.Queue`, and explain the results.
+- Recommend an appropriate communication approach for a specific problem and identify risks regarding consistency, backpressure, and reliability.
 
-## 1. Vì sao phải có cơ chế giao tiếp liên tiến trình?
+## 1. Why Is an Interprocess Communication Mechanism Needed?
 
-### 1.1. Không gian địa chỉ riêng và ranh giới bảo vệ
+### 1.1. Private Address Spaces and Protection Boundaries
 
-Một **tiến trình (process)** là một thực thể thực thi được hệ điều hành quản lý, gắn với tài nguyên như không gian địa chỉ, các tệp đang mở và các luồng thực thi. Trong hệ điều hành có bảo vệ bộ nhớ, mỗi tiến trình thường nhìn thấy không gian địa chỉ ảo của chính nó; hệ điều hành và phần cứng quản lý ánh xạ sang bộ nhớ vật lý.
+A **process** is an execution entity managed by the operating system, associated with resources such as an address space, open files, and execution threads. In an operating system with memory protection, each process typically sees its own virtual address space; the operating system and hardware manage the mapping to physical memory.
 
-Giả sử hai tiến trình độc lập có đoạn mã:
+Suppose two independent processes contain the code:
 
 ```c
 int counter = 0;
 ```
 
-Tiến trình A tăng `counter` lên 5 không làm biến `counter` của tiến trình B tự thay đổi thành 5. Dù hai biến tình cờ có **cùng địa chỉ ảo**, ánh xạ bộ nhớ của chúng có thể trỏ đến các vị trí vật lý khác nhau. Việc ngăn truy cập tùy tiện giúp hạn chế một chương trình làm hỏng dữ liệu của chương trình khác.
+Process A incrementing `counter` to 5 does not cause process B's `counter` variable to automatically change to 5. Even if the two variables happen to have the **same virtual address**, their memory mappings may point to different physical locations. Preventing arbitrary access helps keep one program from corrupting another program's data.
 
-Một **luồng (thread)** khác với tiến trình: các luồng trong cùng tiến trình thường chia sẻ không gian địa chỉ và nhiều tài nguyên, nên có thể cùng tham chiếu dữ liệu trong vùng nhớ của tiến trình. Ngược lại, hai tiến trình muốn chia sẻ dữ liệu phải dùng cơ chế thích hợp của hệ điều hành hoặc một dịch vụ trung gian.
+A **thread** differs from a process: threads within the same process typically share an address space and many resources, so they can jointly reference data in the process's memory region. Conversely, two processes that want to share data must use an appropriate operating system mechanism or an intermediary service.
 
-> **Cần nhớ:** “Hai tiến trình chạy trên cùng máy” không có nghĩa “hai tiến trình tự động dùng chung mọi biến”.
+> **Key takeaway:** "Two processes running on the same machine" does not mean "two processes automatically share all variables."
 
-### 1.2. Bài toán ví dụ: tiến trình xử lý ảnh
+### 1.2. Example Problem: Image Processing Pipeline
 
-Hãy tưởng tượng một hệ thống gồm:
+Imagine a system consisting of:
 
-- **Producer:** nhận ảnh từ camera hoặc đọc tệp ảnh.
-- **Consumer:** xử lý ảnh và trả kết quả.
-- **Coordinator:** yêu cầu bắt đầu/dừng và theo dõi tiến độ.
+- **Producer:** receives images from a camera or reads image files.
+- **Consumer:** processes images and returns results.
+- **Coordinator:** requests start/stop and monitors progress.
 
-Producer cần chuyển ảnh sang consumer. Có thể **đặt pixel vào một vùng nhớ chung** rồi gửi tín hiệu “ảnh đã sẵn sàng”, hoặc **đóng gói ảnh thành một thông điệp** rồi gửi qua một kênh IPC. Cả hai phương án đều thực hiện được nhiệm vụ, nhưng khác nhau về nơi dữ liệu được lưu, ai kiểm soát quyền truy cập và cách xử lý khi tốc độ producer vượt consumer.
+The producer needs to transfer images to the consumer. It can **place pixels into a shared memory region** and then send a signal saying "the image is ready," or **package the image into a message** and send it over an IPC channel. Both approaches accomplish the task, but they differ in where data is stored, who controls access rights, and how the system handles cases where the producer outpaces the consumer.
 
-## 2. Tổng quan hai mô hình
+## 2. Overview of the Two Models
 
 ```text
-MÔ HÌNH 1 — CHIA SẺ BỘ NHỚ          MÔ HÌNH 2 — TRUYỀN THÔNG ĐIỆP
+MODEL 1 — SHARED MEMORY               MODEL 2 — MESSAGE PASSING
 
-┌─────────────┐ ┌─────────────┐      ┌─────────────┐   gửi     ┌─────────────┐
-│ Tiến trình A│ │ Tiến trình B│      │ Tiến trình A│ ────────> │ Tiến trình B│
-│   đọc/ghi   │ │   đọc/ghi   │      │ vùng nhớ A  │           │ vùng nhớ B  │
+┌─────────────┐ ┌─────────────┐      ┌─────────────┐   send    ┌─────────────┐
+│  Process A  │ │  Process B  │      │  Process A  │ ────────> │  Process B  │
+│  read/write │ │  read/write │      │ A's memory  │           │ B's memory  │
 └──────┬──────┘ └──────┬──────┘      └─────────────┘ <──────── └─────────────┘
-       │               │                                  nhận/trả lời
+       │               │                              receive/reply
        └───────┬───────┘
                ▼
         ┌─────────────┐
-        │ Vùng dữ liệu │
-        │    chung     │
+        │ Shared Data │
+        │   Region    │
         └─────────────┘
-     (cần đồng bộ truy cập)              (cần thống nhất giao thức thông điệp)
+  (requires access synchronization)       (requires agreed message protocol)
 ```
 
-| Câu hỏi | Chia sẻ bộ nhớ | Truyền thông điệp |
+| Question | Shared Memory | Message Passing |
 | --- | --- | --- |
-| Dữ liệu ở đâu? | Trong vùng nhớ chung được nhiều tiến trình ánh xạ | Chủ yếu ở không gian riêng của bên gửi/nhận và trong kênh truyền |
-| Trao đổi bằng gì? | Đọc/ghi ô nhớ theo cấu trúc dữ liệu thỏa thuận | Gọi thao tác gửi/nhận qua kênh IPC |
-| Đồng bộ ở đâu? | Do các bên phối hợp dùng khóa, semaphore, atomic, báo hiệu... | Kênh truyền cung cấp một số cơ chế chờ/đệm; ứng dụng vẫn phải quản lý thứ tự và trạng thái |
-| Khối dữ liệu lớn trên cùng máy? | Thường hấp dẫn vì có thể tránh sao chép toàn bộ dữ liệu qua kênh cho mỗi lần truy cập | Có thể chịu chi phí đóng gói/sao chép, tùy cơ chế và tối ưu hệ thống |
-| Có thể dùng qua nhiều máy? | Không trực tiếp bằng shared memory thông thường của một hệ điều hành | Có, qua các giao thức mạng như TCP và các giao thức ứng dụng |
-| Rủi ro đặc trưng | Race condition, deadlock, dữ liệu chung bị sửa dở, khó quản lý vòng đời | Mất kết nối, nghẽn hàng đợi, trùng/lệch thứ tự, sai định dạng hoặc xử lý thông điệp thất bại |
+| Where is the data? | In a shared memory region mapped by multiple processes | Primarily in the private spaces of sender/receiver and in the transport channel |
+| How is it exchanged? | Reading/writing memory locations according to an agreed data structure | Calling send/receive operations over an IPC channel |
+| Where is synchronization? | Coordinated by the parties using locks, semaphores, atomics, signaling, etc. | The channel provides some waiting/buffering mechanisms; the application must still manage ordering and state |
+| Large data blocks on the same machine? | Often attractive because copying all data through a channel on each access can be avoided | May incur serialization/copying overhead, depending on the mechanism and system optimizations |
+| Can it be used across multiple machines? | Not directly with standard single-OS shared memory | Yes, over network protocols such as TCP and application protocols |
+| Typical risks | Race conditions, deadlocks, partially modified shared data, difficult lifecycle management | Disconnections, queue congestion, duplication/reordering, malformed format, or failed message processing |
 
-Không nên kết luận “shared memory luôn nhanh hơn” hay “message passing luôn an toàn hơn”. Hiệu năng và mức an toàn phụ thuộc kích thước dữ liệu, tần suất trao đổi, cơ chế đồng bộ, số bản sao, cách xử lý lỗi và thiết kế cụ thể.
+One should not conclude that "shared memory is always faster" or "message passing is always safer." Performance and safety depend on data size, exchange frequency, synchronization mechanisms, copy counts, error handling, and specific design.
 
-## 3. Mô hình chia sẻ bộ nhớ (*shared memory*)
+## 3. The Shared Memory Model
 
-### 3.1. Ý tưởng và cơ chế hoạt động
+### 3.1. Concept and How It Works
 
-Hệ điều hành cho phép hai tiến trình ánh xạ **cùng một đối tượng/vùng bộ nhớ chung** vào không gian địa chỉ ảo của từng tiến trình. Hai địa chỉ ảo không cần giống nhau; điều quan trọng là chúng ánh xạ đến cùng dữ liệu.
+The operating system allows two processes to map **the same shared memory object/region** into each process's virtual address space. The two virtual addresses do not need to be identical; what matters is that they map to the same data.
 
 ```text
-Tiến trình A                         Tiến trình B
-Địa chỉ ảo: 0x1000                   Địa chỉ ảo: 0x9000
-       │                                     │
-       ▼                                     ▼
+Process A                            Process B
+Virtual address: 0x1000              Virtual address: 0x9000
+       │                                    │
+       ▼                                    ▼
 ┌───────────────────┐              ┌───────────────────┐
-│ mapping trong A   │              │ mapping trong B   │
+│  mapping in A     │              │  mapping in B     │
 └─────────┬─────────┘              └─────────┬─────────┘
           │                                  │
           └──────────────┬───────────────────┘
                          ▼
-              Cùng trang dữ liệu vật lý
-              do hệ điều hành quản lý
+             Same physical data pages
+             managed by the OS
 ```
 
-Lưu ý rằng đây là sơ đồ khái niệm: địa chỉ chỉ mang tính minh họa, và một vùng chung có thể gồm nhiều trang. Phần cứng và hệ điều hành quản lý ánh xạ cùng việc duy trì tính nhất quán cache theo nền tảng. Tuy nhiên, **thấy cùng dữ liệu về mặt bộ nhớ không có nghĩa các phép cập nhật nhiều bước tự động trở thành an toàn**.
+Note that this is a conceptual diagram: the addresses are purely illustrative, and a shared region may consist of multiple pages. The hardware and operating system manage the mapping as well as maintaining cache coherence according to the platform. However, **seeing the same data at the memory level does not mean multi-step updates automatically become safe**.
 
-Quy trình phổ biến:
+Common workflow:
 
-1. Một tiến trình **tạo hoặc mở đối tượng bộ nhớ dùng chung**, quy định kích thước và quyền truy cập.
-2. Các tiến trình có quyền **ánh xạ/attach** đối tượng này vào không gian địa chỉ riêng.
-3. Các bên **thống nhất định dạng dữ liệu**: trường nào ở offset nào, kích thước, ý nghĩa và phiên bản cấu trúc.
-4. Các bên đọc/ghi dữ liệu trực tiếp trong vùng đã ánh xạ, kết hợp **cơ chế đồng bộ** khi cần.
-5. Khi xong, từng tiến trình bỏ ánh xạ/đóng handle; đối tượng bộ nhớ được giải phóng theo quy tắc của cơ chế sử dụng.
+1. One process **creates or opens a shared memory object**, specifying its size and access permissions.
+2. Authorized processes **map/attach** this object into their own address spaces.
+3. The parties **agree on the data format**: which field is at which offset, size, meaning, and structure version.
+4. The parties read/write data directly in the mapped region, combined with **synchronization mechanisms** as needed.
+5. When finished, each process unmaps/closes its handle; the memory object is released according to the rules of the mechanism used.
 
-Trên hệ điều hành kiểu Unix, những API có liên quan gồm `mmap` với `MAP_SHARED`, bộ nhớ chia sẻ POSIX qua `shm_open` và `mmap`, hoặc System V shared memory. Trên Windows có cơ chế file mapping tương ứng. Tên API, quy tắc cấp quyền và vòng đời cụ thể thay đổi theo nền tảng.
+On Unix-like operating systems, relevant APIs include `mmap` with `MAP_SHARED`, POSIX shared memory via `shm_open` and `mmap`, or System V shared memory. On Windows, there is a corresponding file mapping mechanism. Exact API names, permission rules, and lifecycles vary by platform.
 
-**Bộ nhớ chia sẻ không phải “file lưu bền vững” theo mặc định.** Chẳng hạn, vùng POSIX shared memory thông thường có vòng đời và cơ chế cấp phát khác một tệp dữ liệu trên SSD; đối với ánh xạ tệp, việc các thay đổi đã được lưu bền vững trên thiết bị cũng phụ thuộc cơ chế ghi và đồng bộ của hệ điều hành.
+**Shared memory is not a "persistent storage file" by default.** For example, a POSIX shared memory region typically has a different lifecycle and allocation mechanism than a data file on an SSD; for file mappings, whether changes are durably persisted to the device also depends on the operating system's write and synchronization mechanisms.
 
-### 3.2. Vấn đề cập nhật đồng thời: race condition
+### 3.2. Concurrent Updates: Race Conditions
 
-Giả sử trong vùng chung có biến `counter = 0`. Tiến trình A và B cùng muốn tăng biến lên 1. Một phép “`counter += 1`” về mặt logic thường gồm nhiều thao tác: đọc giá trị cũ, cộng, rồi ghi giá trị mới.
+Suppose the shared region contains a variable `counter = 0`. Processes A and B both want to increment the variable by 1. Logically, an operation like "`counter += 1`" typically consists of multiple steps: reading the old value, adding, and then writing the new value.
 
 ```text
-Thời điểm     Tiến trình A           Tiến trình B        counter chung
-─────────     ─────────────          ─────────────       ──────────────
-1             đọc 0                                        0
-2                                     đọc 0                0
-3             tính 0 + 1                                   0
-4                                     tính 0 + 1           0
-5             ghi 1                                        1
-6                                     ghi 1                1
+Time          Process A              Process B           Shared counter
+────          ─────────              ─────────           ──────────────
+1             read 0                                     0
+2                                    read 0              0
+3             compute 0 + 1                              0
+4                                    compute 0 + 1       0
+5             write 1                                    1
+6                                    write 1             1
 ```
 
-Kết quả là 1, dù đã có hai lần tăng và kết quả mong đợi là 2. Đây là tình huống **mất cập nhật** (*lost update*) do **race condition**: kết quả phụ thuộc thứ tự thực thi giữa các bên.
+The result is 1, even though two increments occurred and the expected result is 2. This is a **lost update** caused by a **race condition**: the outcome depends on the execution order between the parties.
 
-Các cách phối hợp thường dùng:
+Common coordination mechanisms:
 
-| Cơ chế | Tác dụng | Khi nào dùng |
+| Mechanism | Effect | When to use |
 | --- | --- | --- |
-| **Mutex** | Cho phép chỉ một bên vào đoạn tới hạn tại một thời điểm | Bảo vệ cập nhật trạng thái chung |
-| **Semaphore** | Quản lý số lượng “lượt”/tài nguyên sẵn có; có thể dùng để báo dữ liệu đã đến | Bộ đệm hữu hạn, bài toán producer–consumer |
-| **Condition variable / sự kiện báo hiệu** | Cho bên chờ ngủ đến khi trạng thái có khả năng đã thay đổi | Chờ hàng đợi có phần tử hoặc có chỗ trống |
-| **Phép toán atomic và memory ordering** | Cung cấp thao tác không bị chia nhỏ theo quy tắc của nền tảng và ràng buộc thứ tự quan sát | Cờ trạng thái, bộ đếm, cấu trúc không khóa được thiết kế cẩn thận |
+| **Mutex** | Allows only one party into a critical section at a time | Protecting shared state updates |
+| **Semaphore** | Manages the number of available "permits"/resources; can signal data arrival | Bounded buffers, producer–consumer problems |
+| **Condition variable / signaling event** | Lets a waiter sleep until the state has likely changed | Waiting for a queue to have items or free space |
+| **Atomic operations and memory ordering** | Provides indivisible operations per platform rules and visibility ordering constraints | Status flags, counters, carefully designed lock-free structures |
 
-Một mutex dùng giữa **các tiến trình** phải được tạo/cấu hình theo cơ chế có khả năng chia sẻ liên tiến trình. Một mutex chỉ dùng được giữa các luồng bên trong một tiến trình không tự động phù hợp với IPC. Tương tự, dữ liệu `volatile` không thay thế được đồng bộ và không bảo đảm phép tăng biến là atomic.
+A mutex used across **processes** must be created/configured with a mechanism capable of interprocess sharing. A mutex that only works between threads inside a single process is not automatically suitable for IPC. Similarly, `volatile` data cannot replace synchronization and does not guarantee that incrementing a variable is atomic.
 
-Khóa bảo vệ đoạn tới hạn giúp tránh ghi đè đồng thời, nhưng đặt khóa sai thứ tự có thể gây **deadlock**: A giữ khóa X để chờ khóa Y, trong khi B giữ Y để chờ X. Khóa quá rộng hoặc nhiều tiến trình liên tục sửa dữ liệu chung cũng có thể làm mất lợi thế hiệu năng vì tranh chấp và lưu lượng giữa các cache CPU.
+Protecting critical sections with locks prevents concurrent overwrites, but acquiring locks in inconsistent orders can cause **deadlock**: A holds lock X while waiting for lock Y, whereas B holds Y while waiting for X. Overly coarse locks or many processes continuously modifying shared data can also negate performance advantages due to contention and traffic between CPU caches.
 
-### 3.3. Ví dụ chạy được: hai tiến trình tăng bộ đếm bằng Python
+### 3.3. Runnable Example: Two Processes Incrementing a Counter in Python
 
-Python 3.8+ cung cấp `multiprocessing.shared_memory`, cho phép tạo vùng nhớ có tên để tiến trình khác mở. Ví dụ dùng 8 byte lưu số nguyên 64 bit, và một `Lock` dùng chung để thao tác đọc–sửa–ghi an toàn.
+Python 3.8+ provides `multiprocessing.shared_memory`, allowing a named memory region to be created for another process to open. This example uses 8 bytes to store a 64-bit integer and a shared `Lock` to make the read–modify–write operation safe.
 
-Lưu đoạn mã thành `shared_counter.py`:
+Save the code as `shared_counter.py`:
 
 ```python
 import multiprocessing as mp
@@ -156,7 +156,7 @@ from multiprocessing import shared_memory
 
 
 def increment(shared_name, lock, repetitions):
-    # Mỗi tiến trình tự mở cùng một đối tượng bộ nhớ.
+    # Each process opens the same memory object on its own.
     segment = shared_memory.SharedMemory(name=shared_name)
     try:
         for _ in range(repetitions):
@@ -186,111 +186,111 @@ if __name__ == "__main__":
             worker.join()
 
         if any(worker.exitcode != 0 for worker in workers):
-            raise RuntimeError("Có tiến trình con kết thúc với lỗi")
+            raise RuntimeError("A child process exited with an error")
 
         result = struct.unpack_from("<q", segment.buf, 0)[0]
-        print("Giá trị cuối:", result)
+        print("Final value:", result)
     finally:
         segment.close()
         segment.unlink()
 ```
 
-Chạy từ terminal với Python 3.8 trở lên:
+Run from the terminal with Python 3.8 or later:
 
 ```sh
 python shared_counter.py
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
-Giá trị cuối: 2000
+Final value: 2000
 ```
 
-Giải thích:
+Explanation:
 
-- `SharedMemory(create=True, size=8)` tạo đúng tám byte để cùng truy cập.
-- `segment.name` là tên/định danh để tiến trình con mở **cùng vùng dữ liệu**, chứ không chuyển toàn bộ tám byte qua từng lần gọi.
-- `struct.pack_into` và `struct.unpack_from` ghi/đọc số nguyên 64 bit ở offset 0. Ký hiệu `<q` chỉ số nguyên có dấu 64 bit theo thứ tự byte little-endian.
-- `ctx.Lock()` tạo khóa có thể được các tiến trình con sử dụng; `with lock` bảo vệ đủ ba bước đọc–cộng–ghi.
-- `join()` đợi hai tiến trình hoàn tất trước khi đọc kết quả; `close()` đóng handle của tiến trình hiện tại, `unlink()` yêu cầu xóa đối tượng có tên khi thích hợp.
+- `SharedMemory(create=True, size=8)` creates exactly eight bytes for shared access.
+- `segment.name` is the name/identifier allowing child processes to open the **same data region**, rather than passing all eight bytes on each call.
+- `struct.pack_into` and `struct.unpack_from` write/read a 64-bit integer at offset 0. The format `<q` specifies a signed 64-bit integer in little-endian byte order.
+- `ctx.Lock()` creates a lock usable by child processes; `with lock` protects all three steps: read–add–write.
+- `join()` waits for both processes to finish before reading the result; `close()` closes the current process's handle, and `unlink()` requests deletion of the named object when appropriate.
 
-Nếu xóa `with lock` và cho đủ nhiều lần lặp, kết quả **có thể** nhỏ hơn 2000; mức độ tái hiện phụ thuộc cách các tiến trình được lập lịch. Đừng dùng kết quả một lần chạy để kết luận mã không có race. Ví dụ này nhằm minh họa bộ nhớ chung và đồng bộ; nó không phải benchmark để so tốc độ IPC.
+If you remove `with lock` and use enough iterations, the result **may** be less than 2000; reproducibility depends on how the processes are scheduled. Do not use the result of a single run to conclude that code is race-free. This example is meant to illustrate shared memory and synchronization; it is not a benchmark to compare IPC speeds.
 
-> **Lưu ý thiết kế:** Đừng đặt con trỏ/tham chiếu đối tượng trong vùng nhớ chung rồi giả định con trỏ ấy có hiệu lực ở tiến trình khác. Mỗi tiến trình có không gian địa chỉ riêng. Khi thiết kế cấu trúc dùng chung, thường cần dùng offset, độ dài, kiểu dữ liệu có quy ước rõ ràng và cơ chế đồng bộ thích hợp.
+> **Design note:** Do not place object pointers/references inside a shared memory region and assume those pointers are valid in another process. Each process has its own address space. When designing shared structures, you generally need offsets, lengths, explicitly agreed data types, and appropriate synchronization mechanisms.
 
-### 3.4. Dùng bộ đệm chung cho producer–consumer
+### 3.4. Using a Shared Buffer for Producer–Consumer
 
-Bộ đệm vòng (*ring buffer*) có `N` ô là ứng dụng điển hình của shared memory. Producer ghi vào ô trống; consumer đọc từ ô có dữ liệu. Hai chỉ số `head` và `tail` chỉ vị trí đọc/ghi tiếp theo. Nếu cùng truy cập các chỉ số mà không đồng bộ, producer có thể ghi đè dữ liệu chưa đọc hoặc consumer thấy dữ liệu mới chưa được ghi hoàn tất.
+A **ring buffer** with `N` slots is a classic application of shared memory. The producer writes into empty slots; the consumer reads from slots containing data. Two indices, `head` and `tail`, indicate the next read/write positions. If these indices are accessed concurrently without synchronization, the producer may overwrite unread data or the consumer may observe partially written data.
 
-Một thiết kế đơn giản dùng ba cơ chế: semaphore `empty = N`, semaphore `filled = 0`, và mutex bảo vệ trạng thái chung.
+A simple design uses three mechanisms: a semaphore `empty = N`, a semaphore `filled = 0`, and a mutex protecting shared state.
 
 ```text
 Producer                                 Consumer
 ────────                                 ────────
-wait(empty)      # đợi ô trống          wait(filled)    # đợi dữ liệu
-lock(mutex)                             lock(mutex)
-  ghi buffer[tail]                        đọc buffer[head]
-  cập nhật tail                           cập nhật head
-unlock(mutex)                           unlock(mutex)
-post(filled)     # báo có dữ liệu       post(empty)     # trả ô trống
+wait(empty)      # wait for free slot    wait(filled)    # wait for data
+lock(mutex)                              lock(mutex)
+  write buffer[tail]                       read buffer[head]
+  update tail                              update head
+unlock(mutex)                            unlock(mutex)
+post(filled)     # signal data ready     post(empty)     # return free slot
 ```
 
-Đây là **mã giả**. Bản cài đặt thực tế phải dùng semaphore/mutex liên tiến trình được khởi tạo đúng, thống nhất cấu trúc bộ đệm và xử lý lỗi khi tiến trình dừng bất thường. Nếu thay semaphore bằng condition variable, cần kiểm tra lại điều kiện trong vòng lặp khi thức dậy, bởi một tín hiệu không mặc nhiên có nghĩa điều kiện vẫn còn đúng.
+This is **pseudocode**. A real implementation must use properly initialized interprocess semaphores/mutexes, agree on the buffer layout, and handle failures when a process terminates abnormally. If a condition variable is used instead of semaphores, the condition must be rechecked in a loop upon waking, because a signal does not automatically guarantee the condition still holds.
 
-Cơ chế trên giải quyết hai câu hỏi khác nhau:
+The mechanism above addresses two distinct questions:
 
-- **Mutual exclusion:** ai được sửa trạng thái chung tại một thời điểm?
-- **Coordination:** khi nào có phần tử để đọc và khi nào còn chỗ để ghi?
+- **Mutual exclusion:** who is allowed to modify shared state at a given moment?
+- **Coordination:** when is an item available to read, and when is space available to write?
 
-Chỉ dùng khóa mà không có tín hiệu có thể khiến consumer phải kiểm tra vòng lặp liên tục (*busy waiting*), lãng phí CPU. Chỉ có tín hiệu mà không bảo vệ dữ liệu chung lại có thể để xảy ra race condition.
+Using only locks without signaling can force the consumer to poll continuously in a loop (**busy waiting**), wasting CPU. Using only signaling without protecting shared data can still leave race conditions exposed.
 
-## 4. Mô hình truyền thông điệp (*message passing*)
+## 4. The Message Passing Model
 
-### 4.1. Ý tưởng: gửi thông tin qua kênh
+### 4.1. Concept: Sending Information Through a Channel
 
-Trong message passing, tiến trình A đóng gói một yêu cầu hoặc dữ liệu, gửi qua một kênh IPC; tiến trình B nhận và diễn giải thông điệp. Hai tiến trình không cần tự thao tác trên cùng một vùng dữ liệu của ứng dụng.
+In message passing, process A packages a request or data and sends it over an IPC channel; process B receives and interprets the message. The two processes do not need to manipulate the same application-level memory region themselves.
 
 ```mermaid
 sequenceDiagram
     participant P as Producer
-    participant C as Kênh IPC
+    participant C as IPC Channel
     participant W as Worker
     P->>C: send(job_id, payload)
     C->>W: deliver(job_id, payload)
-    W->>W: Xử lý yêu cầu
+    W->>W: Process request
     W->>C: send(job_id, result)
     C->>P: deliver(job_id, result)
 ```
 
-Trong thực tế, nhiều kênh hoạt động theo dạng **luồng byte**, không tự tạo ranh giới từng thông điệp. Ứng dụng có thể phải tự mã hóa độ dài và tách các thông điệp khi nhận. Những kênh có hàng đợi thông điệp có thể giữ ranh giới thông điệp, nhưng vẫn cần xác định thứ tự, kích thước tối đa, timeout, trường hợp bên nhận đã dừng và cách xử lý lỗi.
+In practice, many channels operate as a **byte stream**, without automatically preserving boundaries between individual messages. The application may need to encode lengths itself and split messages upon receipt. Channels that provide message queues may preserve message boundaries, but you still need to specify ordering, maximum sizes, timeouts, what happens if the receiver stops, and error handling.
 
-### 4.2. Những cơ chế IPC hay gặp
+### 4.2. Common IPC Mechanisms
 
-| Cơ chế | Dữ liệu được trao đổi | Phạm vi thường dùng | Đặc điểm đáng chú ý |
+| Mechanism | Data Exchanged | Typical Scope | Notable Characteristics |
 | --- | --- | --- | --- |
-| **Anonymous pipe** | Luồng byte | Tiến trình có quan hệ và có thể truyền/giữ đầu pipe thích hợp | Thường một chiều; hữu ích để nối đầu ra của chương trình này với đầu vào chương trình khác |
-| **Named pipe / FIFO** | Luồng byte | Các tiến trình trên cùng máy thông qua tên kênh | Có thể mở theo tên; thao tác đọc/ghi chịu quy tắc blocking/EOF |
-| **Unix domain socket** | Luồng byte hoặc datagram tùy loại socket | Tiến trình trên cùng máy ở hệ Unix | Giao tiếp hai chiều và có thể tận dụng cơ chế quyền của hệ điều hành |
-| **TCP socket** | Luồng byte có thứ tự và tin cậy trong một kết nối khi kết nối hoạt động | Cùng máy hoặc khác máy | Ứng dụng tự phân khung thông điệp; phải xử lý kết nối đứt và timeout |
-| **UDP socket** | Datagram | Cùng máy hoặc khác máy | Có ranh giới gói; mặc định không bảo đảm đến nơi, đúng thứ tự hay chỉ nhận một lần |
-| **Message queue** | Các bản tin hoặc đối tượng được tuần tự hóa | Trong một máy hoặc qua dịch vụ trung gian | Có thể hỗ trợ đệm, ưu tiên, giao thức xác nhận; bảo đảm cụ thể tùy triển khai |
+| **Anonymous pipe** | Byte stream | Related processes capable of passing/holding the appropriate pipe ends | Typically unidirectional; useful for connecting one program's output to another's input |
+| **Named pipe / FIFO** | Byte stream | Processes on the same machine via a channel name | Can be opened by name; read/write operations follow blocking/EOF rules |
+| **Unix domain socket** | Byte stream or datagram depending on socket type | Processes on the same machine on Unix systems | Bidirectional communication and can leverage OS permission mechanisms |
+| **TCP socket** | Ordered, reliable byte stream within a connection while active | Same machine or across machines | Application handles message framing; must handle dropped connections and timeouts |
+| **UDP socket** | Datagram | Same machine or across machines | Preserves packet boundaries; by default does not guarantee delivery, ordering, or exactly-once receipt |
+| **Message queue** | Messages or serialized objects | Within one machine or via an intermediary service | May support buffering, priorities, acknowledgment protocols; specific guarantees depend on implementation |
 
-Ví dụ pipeline trên shell:
+Shell pipeline example:
 
 ```sh
 printf 'alpha\nbeta\ngamma\n' | grep beta
 ```
 
-Ký hiệu `|` tạo pipeline: đầu ra chuẩn của `printf` đi vào đầu vào chuẩn của `grep`. Hệ điều hành tổ chức một kênh truyền byte giữa các tiến trình; hai chương trình không cần chia sẻ biến C hay Python để giao tiếp.
+The `|` symbol creates a pipeline: the standard output of `printf` goes into the standard input of `grep`. The operating system sets up a byte transport channel between the processes; the two programs do not need to share C or Python variables to communicate.
 
-**Cần phân biệt “socket” với “bản tin”:** TCP đảm bảo thứ tự byte của luồng kết nối, nhưng một lần `send` không nhất thiết tương ứng đúng một lần `recv`; `recv` có thể nhận ít byte hơn mong muốn hoặc nhiều phần của các lần gửi trước đó. Ứng dụng cần *framing* (ví dụ tiền tố độ dài) để biết ranh giới từng bản tin.
+**Distinguish "socket" from "message":** TCP guarantees the byte order of a connection stream, but one `send` does not necessarily correspond to exactly one `recv`; `recv` may return fewer bytes than requested or multiple fragments from previous sends. The application needs *framing* (such as a length prefix) to determine the boundary of each message.
 
-### 4.3. Ví dụ chạy được: gửi thông điệp qua `multiprocessing.Queue`
+### 4.3. Runnable Example: Sending Messages via `multiprocessing.Queue`
 
-Python `multiprocessing.Queue` cho các tiến trình trao đổi đối tượng qua kênh và cơ chế đệm phù hợp. Trong quá trình truyền, đối tượng thường được **tuần tự hóa**; tiến trình nhận lấy một bản sao có nội dung tương đương chứ không cùng tham chiếu đến một object đang sửa được ở phía gửi.
+Python's `multiprocessing.Queue` lets processes exchange objects over a channel with appropriate buffering. During transfer, objects are typically **serialized**; the receiving process obtains an equivalent copy rather than sharing a reference to a mutable object on the sender's side.
 
-Lưu thành `message_queue.py`:
+Save as `message_queue.py`:
 
 ```python
 import multiprocessing as mp
@@ -322,211 +322,211 @@ if __name__ == "__main__":
         if kind == "DONE":
             done_count += 1
         else:
-            print(f"Nhận từ P{sender}: {value}")
+            print(f"Received from P{sender}: {value}")
             data_count += 1
 
     for worker in workers:
         worker.join()
 
     if any(worker.exitcode != 0 for worker in workers):
-        raise RuntimeError("Có producer kết thúc với lỗi")
+        raise RuntimeError("A producer exited with an error")
 
-    print("Số thông điệp dữ liệu:", data_count)
+    print("Data message count:", data_count)
     queue.close()
     queue.join_thread()
 ```
 
-Chạy:
+Run:
 
 ```sh
 python message_queue.py
 ```
 
-Kết quả có thể có dạng:
+Output may look like:
 
 ```text
-Nhận từ P1: 0
-Nhận từ P2: 0
-Nhận từ P1: 1
-Nhận từ P2: 1
-Nhận từ P2: 2
-Nhận từ P1: 2
-Số thông điệp dữ liệu: 6
+Received from P1: 0
+Received from P2: 0
+Received from P1: 1
+Received from P2: 1
+Received from P2: 2
+Received from P1: 2
+Data message count: 6
 ```
 
-Thứ tự xen kẽ giữa hai producer **không cố định**. Với cùng một producer, những phần tử producer đó đưa vào queue được nhận theo thứ tự tương ứng trong ví dụ này; không nên từ đó suy ra mọi hệ thống message queue đều hứa hẹn cùng một loại thứ tự toàn cục.
+The interleaving order between the two producers is **not fixed**. For a single producer, the items that producer places into the queue are received in their corresponding order in this example; one should not extrapolate from this that every message queue system promises the same global ordering.
 
-Chú ý các chi tiết kỹ thuật:
+Note the technical details:
 
-1. `queue.put(...)` gửi một thông điệp; `queue.get()` nhận một thông điệp. Dữ liệu không được chia sẻ như một biến chung có thể tùy ý sửa.
-2. `maxsize=2` minh họa bộ đệm giới hạn: nếu phía nhận chưa kịp lấy dữ liệu, lệnh `put` có thể chờ cho đến khi còn chỗ. Đây là dạng **backpressure**.
-3. `("DONE", producer_id, None)` là tín hiệu hoàn thành theo **giao thức tự thiết kế**. Chỉ riêng queue không cho ứng dụng biết khi nào “mọi công việc đã kết thúc”.
-4. `get()` có thể chờ vô thời hạn nếu consumer chờ thông điệp mà producer không bao giờ gửi. Trong sản phẩm thật cần timeout, chính sách xử lý producer thất bại và phương án hủy/tắt an toàn.
-5. `multiprocessing.Queue` thường dùng cơ chế tuần tự hóa của Python (pickle). Chỉ nhận dữ liệu từ nguồn tin cậy; với dữ liệu đến từ bên ngoài ranh giới tin cậy nên dùng định dạng/giao thức có xác thực và kiểm tra đầu vào phù hợp.
+1. `queue.put(...)` sends a message; `queue.get()` receives a message. Data is not shared as a common variable that can be arbitrarily mutated.
+2. `maxsize=2` demonstrates bounded buffering: if the receiver does not pull data quickly enough, `put` can wait until space is available. This is a form of **backpressure**.
+3. `("DONE", producer_id, None)` is a completion signal defined by a **custom protocol**. The queue alone does not tell the application when "all work is finished."
+4. `get()` can block indefinitely if the consumer waits for a message that the producer never sends. In production systems, you need timeouts, policies for handling failed producers, and safe cancellation/shutdown mechanisms.
+5. `multiprocessing.Queue` typically uses Python's serialization mechanism (pickle). Only receive data from trusted sources; for data crossing a trust boundary, use authenticated formats/protocols with proper input validation.
 
-Hai ví dụ Python mô tả **hai kiểu trao đổi khác nhau** (cập nhật bộ đếm chung và gửi chuỗi thông điệp). Chúng không phải phép thử đối chứng hiệu năng.
+The two Python examples illustrate **two different communication styles** (updating a shared counter and sending a stream of messages). They are not a comparative performance benchmark.
 
-## 5. Đồng bộ, thứ tự và trạng thái: sự khác nhau cốt lõi
+## 5. Synchronization, Ordering, and State: The Core Differences
 
-### 5.1. Shared memory: cùng dữ liệu không đồng nghĩa cùng hiểu một trạng thái
+### 5.1. Shared Memory: Same Data Does Not Mean Same State View
 
-Với shared memory, producer có thể ghi một cấu trúc gồm `width`, `height` và `pixels`. Nếu consumer đọc khi producer mới ghi được một nửa, consumer có thể thấy `width` mới nhưng `pixels` cũ. Cần quy tắc **công bố dữ liệu**:
+With shared memory, a producer might write a structure containing `width`, `height`, and `pixels`. If the consumer reads when the producer is only halfway through writing, the consumer could observe the new `width` paired with old `pixels`. A **data publication** rule is required:
 
-1. Producer ghi đầy đủ nội dung vào vùng trống/được bảo vệ.
-2. Producer thực hiện các bước đồng bộ cần thiết rồi báo dữ liệu sẵn sàng.
-3. Consumer chờ tín hiệu, nhận quyền truy cập và đọc đúng phiên bản hoàn chỉnh.
-4. Consumer báo đã dùng xong để producer tái sử dụng vùng nhớ.
+1. The producer writes the complete contents into a free/protected slot.
+2. The producer performs the required synchronization steps and then signals that the data is ready.
+3. The consumer waits for the signal, acquires access, and reads the complete version.
+4. The consumer signals that it is done so the producer can reuse the memory region.
 
-Mutex, semaphore và atomic có quy tắc *memory ordering* phù hợp giúp thiết lập quan hệ thứ tự quan sát dữ liệu. Chỉ đặt cờ `ready = true` bằng thao tác ghi thông thường không phải lúc nào cũng là một giao thức đồng bộ đúng.
+Mutexes, semaphores, and atomics with appropriate *memory ordering* rules establish the observation ordering of data. Simply setting a flag `ready = true` with an ordinary write is not always a correct synchronization protocol.
 
-Nếu tiến trình nắm khóa bị dừng giữa chừng, những bên khác có thể bị kẹt hoặc nhận dữ liệu chưa hoàn chỉnh. Một hệ thống cần tính chịu lỗi cao có thể phải dùng cơ chế khóa hỗ trợ phát hiện owner chết, đánh dấu phiên bản hợp lệ, nhật ký ghi hoặc chiến lược khôi phục cấu trúc chung.
+If a process holding a lock terminates mid-operation, other parties may become stuck or observe incomplete data. A system requiring high fault tolerance may need lock mechanisms supporting dead-owner detection, valid version markers, write-ahead logs, or recovery strategies for shared structures.
 
-### 5.2. Message passing: giao thức quyết định ý nghĩa của thông điệp
+### 5.2. Message Passing: The Protocol Defines Message Meaning
 
-Một hàng đợi có thể giúp người lập trình tránh cập nhật cùng một mảng dữ liệu, nhưng nhiều vấn đề vẫn thuộc về ứng dụng:
+A queue helps developers avoid concurrent mutations to the same data array, yet many challenges remain the application's responsibility:
 
-- **Thứ tự:** hai producer gửi gần như đồng thời không mặc nhiên có một thứ tự “đúng” theo nghiệp vụ; cần đánh số, chia partition hoặc dùng một bộ điều phối khi cần.
-- **Giới hạn hàng đợi:** producer nhanh hơn consumer làm thông điệp tồn đọng; nếu không giới hạn, có thể cạn RAM hoặc dung lượng lưu trữ.
-- **Lỗi và gửi lại:** khi một tiến trình gửi rồi gặp lỗi trước khi nhận xác nhận, nó có thể không biết bên nhận đã xử lý hay chưa.
-- **Trùng lặp:** cơ chế gửi lại của ứng dụng hoặc broker có thể làm bên nhận xử lý nhiều lần một yêu cầu.
-- **Phiên bản thông điệp:** producer và consumer không đồng thời cập nhật phiên bản phải thống nhất cấu trúc dữ liệu và tính tương thích.
+- **Ordering:** two producers sending almost simultaneously do not implicitly have a "correct" business order; sequence numbering, partitioning, or a coordinator is needed when ordering matters.
+- **Queue bounds:** a producer faster than the consumer causes messages to pile up; if unbounded, RAM or storage can be exhausted.
+- **Failures and retries:** when a process sends a message and fails before receiving an acknowledgment, it may not know whether the receiver processed it or not.
+- **Duplicates:** retries by the application or broker can cause the receiver to process a single request multiple times.
+- **Message versioning:** producers and consumers not deployed simultaneously must agree on data schemas and compatibility.
 
-Vì vậy, **việc đặt dữ liệu vào một queue không tự động bảo đảm “xử lý đúng một lần”**. Trong hệ phân tán, một thiết kế hay gặp là dùng `message_id`, thao tác có thể lặp lại an toàn (*idempotent*) hoặc cơ chế lưu trạng thái xử lý để tránh gây tác dụng phụ lặp. Các bảo đảm gửi/nhận phụ thuộc rõ ràng vào hệ thống và giao thức được chọn.
+Therefore, **putting data into a queue does not automatically guarantee "exactly-once processing."** In distributed systems, a common design uses a `message_id`, safe repeatable operations (*idempotent*), or persisted processing state to prevent duplicate side effects. Delivery/processing guarantees depend explicitly on the chosen system and protocol.
 
-### 5.3. Chặn và không chặn (*blocking* / *non-blocking*)
+### 5.3. Blocking and Non-blocking
 
-Cả hai mô hình đều cần xác định lúc nào tiến trình phải chờ:
+Both models must determine when a process has to wait:
 
-- `read` từ pipe/socket có thể chờ dữ liệu; `write` hoặc `send` có thể chờ khi bộ đệm đầy.
-- `queue.put` có thể chờ nếu hàng đợi giới hạn hết chỗ; `queue.get` chờ khi chưa có thông điệp.
-- Với shared memory, đọc/ghi trực tiếp không tự động chờ “dữ liệu đã sẵn sàng”; chương trình phải tự dùng semaphore, condition variable hoặc cơ chế đồng bộ khác.
+- `read` from a pipe/socket may block waiting for data; `write` or `send` may block when the buffer is full.
+- `queue.put` may wait if a bounded queue is out of space; `queue.get` waits when no message is available.
+- With shared memory, direct reads/writes do not automatically wait for "data ready"; the program must explicitly use semaphores, condition variables, or other synchronization mechanisms.
 
-**Không chặn** không có nghĩa là bỏ qua lỗi và chờ mãi bằng vòng lặp tốn CPU. Hệ thống I/O thường kết hợp non-blocking với cơ chế thông báo sẵn sàng, event loop hoặc công cụ như `select`/`poll` tùy nền tảng.
+**Non-blocking** does not mean ignoring errors and spinning in a CPU-burning loop. I/O systems typically combine non-blocking operations with readiness notifications, an event loop, or tools like `select`/`poll` depending on the platform.
 
-## 6. Chi phí thực tế: khi nào mô hình nào hiệu quả hơn?
+## 6. Practical Costs: When Is Each Model More Effective?
 
-Một phép truyền dữ liệu có thể phải trả nhiều loại chi phí: chuyển ngữ cảnh, system call, sao chép byte, tuần tự hóa/giải mã, đồng bộ cache, tranh chấp khóa và thời gian chờ dữ liệu.
+A data transfer can incur several types of overhead: context switches, system calls, byte copying, serialization/deserialization, cache synchronization, lock contention, and waiting time for data.
 
-| Tiêu chí | Shared memory | Message passing |
+| Criterion | Shared Memory | Message Passing |
 | --- | --- | --- |
-| **Kích thước dữ liệu lớn** | Có thể chuyển quyền truy cập một khối dữ liệu mà không gửi lại mọi byte; hữu ích với ảnh/video hoặc khối dữ liệu lớn trên một host | Gửi trực tiếp toàn bộ payload có thể tốn chi phí sao chép/tuần tự hóa; một số cơ chế tối ưu truyền không sao chép |
-| **Thông điệp nhỏ, rời rạc** | Phải thiết kế vùng đệm, trạng thái và báo hiệu | Thường đơn giản hơn để diễn đạt “làm việc X với tham số Y” |
-| **Tần suất và tranh chấp** | Truy cập chung dày đặc có thể đụng khóa, tranh chấp cache line hoặc gây *false sharing* | Có thể gom nhóm thông điệp hoặc để worker sở hữu trạng thái riêng, nhưng queue cũng có điểm nghẽn |
-| **Dễ kiểm tra lỗi** | Cần kiểm tra dữ liệu bị sửa khi nào, ai đang giữ khóa, vùng nhớ có nhất quán không | Thông điệp thường là đơn vị dễ ghi log, đánh số và theo dõi hơn |
-| **Phạm vi giao tiếp** | Thường trong cùng máy/OS; chia sẻ qua nhiều máy đòi mô hình chuyên biệt khác | Kênh phù hợp có thể mở rộng sang mạng và hệ phân tán |
-| **Khi một bên bị lỗi** | Dữ liệu chung có thể ở trạng thái sửa dở, khóa hoặc tham chiếu cần dọn dẹp | Các thông điệp đã gửi có thể còn, mất hoặc chờ xử lý tùy hệ thống; cần chiến lược retry/ack |
-| **Bảo vệ dữ liệu** | Cần cấp quyền mapping đúng và kiểm soát ai được sửa vùng chung | Cần phân quyền kênh, xác thực phía gửi, kiểm tra nội dung và giới hạn tài nguyên |
+| **Large data sizes** | Can transfer access rights to a data block without resending every byte; useful for images/video or large payloads on one host | Sending the entire payload directly can incur copying/serialization overhead; some mechanisms optimize for zero-copy transfer |
+| **Small, discrete messages** | Requires designing buffers, state, and signaling | Often simpler to express "do task X with parameter Y" |
+| **Frequency and contention** | Heavy shared access can hit locks, cache line contention, or *false sharing* | Messages can be batched or workers can own private state, though queues can also become bottlenecks |
+| **Debuggability** | Requires inspecting when data was modified, who holds locks, and whether memory is consistent | Messages are generally easier units to log, number, and trace |
+| **Communication scope** | Typically within the same machine/OS; sharing across machines requires different specialized models | Suitable channels can scale across networks and distributed systems |
+| **When one party fails** | Shared data may be left partially modified, with locks or references needing cleanup | Sent messages may remain, be lost, or wait for processing depending on the system; retry/ack strategies are needed |
+| **Data protection** | Requires proper mapping permissions and control over who can modify the shared region | Requires channel permissions, sender authentication, content validation, and resource limits |
 
-Một số nhận xét quan trọng về hiệu năng:
+Several important observations about performance:
 
-- **Không phải mọi message passing đều sao chép nhiều lần.** Kernel, thư viện và giao thức có thể sử dụng cơ chế giảm bản sao; chi phí thực tế tùy đường truyền.
-- **Không phải shared memory luôn “không tốn chi phí”.** Giai đoạn tạo/ánh xạ cần hệ điều hành; page fault, mutex, cache coherence và tranh chấp giữa lõi vẫn có thể đáng kể.
-- **Một lõi CPU bận 100% không nhất thiết là xử lý dữ liệu có ích.** Vòng lặp kiểm tra cờ liên tục hoặc tranh khóa có thể chiếm CPU mà thông lượng thấp.
-- **Độ trễ và thông lượng là hai đại lượng khác nhau.** Một phương án tối ưu khi gửi hàng triệu byte một lần có thể không tối ưu với hàng triệu thông điệp rất nhỏ.
+- **Not all message passing performs multiple copies.** Kernels, libraries, and protocols may use copy-reduction mechanisms; actual cost depends on the transport path.
+- **Shared memory is not always "zero-cost."** Creation/mapping involves the OS; page faults, mutexes, cache coherence, and cross-core contention can still be substantial.
+- **A CPU core at 100% busy is not necessarily doing useful data processing.** Tight flag-polling loops or lock contention can saturate CPU with low throughput.
+- **Latency and throughput are two distinct metrics.** An approach optimized for sending megabytes at once may not be optimal for millions of tiny messages.
 
-Nếu cần đánh giá hiệu năng, hãy đo trên đúng workload: kích thước payload, số producer/consumer, tần suất, phân phối độ trễ, CPU, bộ nhớ, lưu lượng copy và thời gian chờ. So sánh trên cùng thiết bị và cùng điều kiện; tránh biến hai đoạn mã minh họa thành kết luận benchmark.
+When evaluating performance, measure on the actual workload: payload size, producer/consumer counts, frequency, latency distribution, CPU, memory, copy traffic, and wait times. Compare on the same hardware under identical conditions; avoid turning two illustrative code snippets into benchmark conclusions.
 
-## 7. Kết hợp hai mô hình: thông điệp điều khiển, bộ nhớ chung mang dữ liệu
+## 7. Combining Both Models: Control Messages, Shared Memory for Data
 
-Xét producer tạo khung hình 4K và worker phân tích ảnh trên cùng máy. Gửi toàn bộ ảnh qua mỗi bản tin có thể tạo chi phí không cần thiết. Thay vào đó:
+Consider a producer generating 4K frames and a worker analyzing images on the same machine. Sending the entire image inside every message can create unnecessary overhead. Instead:
 
-1. Hệ thống tạo một **vùng bộ nhớ chung** chia thành các ô đủ chứa khung hình.
-2. Producer chiếm một ô trống, ghi ảnh và hoàn tất bước đồng bộ/công bố dữ liệu.
-3. Producer gửi một **thông điệp nhỏ**: `frame_id`, định danh vùng nhớ, `offset`, `length`, định dạng, phiên bản.
-4. Worker nhận thông điệp, xác minh độ dài và đọc ảnh từ ô tương ứng.
-5. Worker gửi thông điệp xác nhận đã xử lý; hệ thống mới cho phép tái sử dụng ô đó.
+1. The system creates a **shared memory region** divided into slots large enough to hold frames.
+2. The producer claims a free slot, writes the image, and completes synchronization/data publication.
+3. The producer sends a **small message**: `frame_id`, memory region identifier, `offset`, `length`, format, version.
+4. The worker receives the message, validates the length, and reads the image from the corresponding slot.
+5. The worker sends an acknowledgment message indicating processing is complete; only then does the system allow that slot to be reused.
 
 ```mermaid
 sequenceDiagram
     participant P as Producer
     participant M as Shared memory
-    participant Q as Queue IPC
+    participant Q as IPC Queue
     participant W as Worker
-    P->>M: Ghi frame #42 vào ô số 3
+    P->>M: Write frame #42 into slot 3
     P->>Q: FRAME_READY(42, slot=3)
     Q->>W: FRAME_READY(42, slot=3)
-    W->>M: Đọc frame #42
+    W->>M: Read frame #42
     W->>Q: FRAME_DONE(42, slot=3)
     Q->>P: FRAME_DONE(42, slot=3)
-    P->>M: Cho phép tái sử dụng ô số 3
+    P->>M: Allow reuse of slot 3
 ```
 
-Thiết kế phối hợp này đòi hỏi quy tắc **quyền sở hữu ô dữ liệu**. Nếu producer ghi đè ô số 3 trước khi worker đọc xong, thông điệp vẫn có thể “đúng” nhưng dữ liệu không còn thuộc frame #42. Vì vậy cần trạng thái ô, số phiên bản hoặc cơ chế trả ô trống, đồng thời xử lý trường hợp worker chết và không bao giờ gửi `FRAME_DONE`.
+This hybrid design requires **slot ownership** rules. If the producer overwrites slot 3 before the worker finishes reading, the message may still look "valid" while the data no longer belongs to frame #42. Therefore, slot states, version numbers, or a free-slot return mechanism are required, along with handling the case where a worker crashes and never sends `FRAME_DONE`.
 
-Đây cũng là cầu nối đến thiết kế hệ phân tán: khi producer và consumer nằm trên **hai máy khác nhau**, không thể chỉ gửi tên vùng shared memory của một host và mong host kia đọc được. Hệ thống cần gửi payload qua mạng hoặc dùng một hạ tầng lưu trữ/chia sẻ dữ liệu có quy tắc riêng.
+This also bridges into distributed systems design: when the producer and consumer reside on **two different machines**, one cannot simply send a host's shared memory region name and expect the other host to read it. The system must send the payload over the network or use a shared storage/data infrastructure with its own rules.
 
-## 8. Thiết kế IPC vững chắc: những câu hỏi phải trả lời
+## 8. Robust IPC Design: Questions You Must Answer
 
-Khi xây dựng một kênh IPC, cần xác định tối thiểu:
+When building an IPC channel, specify at minimum:
 
-1. **Ai sở hữu dữ liệu?** Ai được phép ghi, ai chỉ đọc, khi nào được giải phóng hoặc tái sử dụng?
-2. **Định dạng là gì?** Có version, kích thước, kiểu dữ liệu, byte order và giới hạn payload hay chưa? Đừng trao đổi con trỏ thô giữa tiến trình.
-3. **Đơn vị đồng bộ là gì?** Một byte, một bản ghi, một frame, một giao dịch hay cả vùng nhớ? Tín hiệu “sẵn sàng” có xảy ra sau khi dữ liệu đã hoàn chỉnh?
-4. **Có giới hạn bộ đệm không?** Khi consumer chậm, producer chờ, bỏ bớt dữ liệu, lưu xuống đĩa hay tăng số consumer?
-5. **Bên kia chết thì sao?** Phát hiện timeout/EOF/exit code thế nào? Có khóa bị giữ hoặc đối tượng shared memory không được dọn dẹp không?
-6. **Quyền truy cập ra sao?** Kênh socket/queue hay vùng nhớ được đặt quyền cho đúng tiến trình? Có xác thực và kiểm tra input không?
-7. **Cần bảo đảm độ tin cậy mức nào?** Chấp nhận mất bản tin? Có được xử lý trùng? Có cần thứ tự theo nguồn gửi hoặc theo khóa nghiệp vụ?
-8. **Quan sát hệ thống như thế nào?** Có log `message_id`, độ dài queue, thời gian chờ, tỷ lệ retry và trạng thái tiến trình không?
+1. **Who owns the data?** Who is allowed to write, who only reads, and when can it be freed or reused?
+2. **What is the format?** Are version, size, data types, byte order, and payload limits defined? Never exchange raw pointers between processes.
+3. **What is the unit of synchronization?** A byte, a record, a frame, a transaction, or the whole memory region? Does the "ready" signal happen strictly after the data is complete?
+4. **Are buffers bounded?** When the consumer is slow, does the producer wait, drop data, spill to disk, or scale up consumers?
+5. **What if the other side dies?** How are timeouts/EOF/exit codes detected? Are held locks or shared memory objects left uncleaned?
+6. **What are the access permissions?** Are socket/queue channels or memory regions restricted to the proper processes? Are authentication and input validation in place?
+7. **What level of reliability is required?** Can messages be lost? Can duplicates be processed? Is ordering required per sender or per business key?
+8. **How is the system observed?** Are `message_id`, queue depth, wait times, retry rates, and process states logged?
 
-### Hai tình huống chẩn đoán
+### Two Diagnostic Scenarios
 
-**Tình huống 1 – số liệu trên dashboard thỉnh thoảng thấp bất thường**
+**Scenario 1 – dashboard metrics are occasionally abnormally low**
 
-Hai tiến trình cùng tăng bộ đếm trong shared memory mà không khóa. Kết quả cuối có thể nhỏ hơn tổng số lần tăng. Cần kiểm tra đoạn đọc–sửa–ghi, chọn atomic hoặc mutex phù hợp và kiểm chứng bằng thử nghiệm nhiều tiến trình. Tăng dung lượng RAM không sửa được lỗi mất cập nhật.
+Two processes increment a counter in shared memory without locking. The final value can be lower than the total number of increments. Inspect the read–modify–write section, choose an appropriate atomic or mutex, and verify with multi-process tests. Adding more RAM will not fix lost-update bugs.
 
-**Tình huống 2 – producer vẫn nhận yêu cầu nhưng xử lý ngày càng chậm**
+**Scenario 2 – the producer still accepts requests, but processing gets progressively slower**
 
-Producer gửi vào hàng đợi nhanh hơn tốc độ consumer xử lý. Độ dài queue và thời gian chờ tăng dần; nếu hàng đợi không giới hạn, bộ nhớ có thể bị cạn. Cần đo tốc độ vào/ra, cân nhắc giới hạn queue, backpressure, batching hoặc thêm consumer. Chỉ tăng timeout có thể làm triệu chứng kéo dài mà không giải quyết tắc nghẽn.
+The producer enqueues faster than the consumer processes. Queue depth and wait times steadily climb; if the queue is unbounded, memory can be exhausted. Measure ingress/egress rates, consider queue bounds, backpressure, batching, or adding consumers. Simply increasing timeouts may prolong symptoms without resolving the bottleneck.
 
-## 9. Bài tập tự kiểm tra và lời giải gợi ý
+## 9. Self-Check Exercises and Suggested Answers
 
-### Bài 1: tiến trình hay luồng?
+### Exercise 1: Process or Thread?
 
-Một ứng dụng có hai luồng cùng truy cập một mảng trong heap, và một ứng dụng khác được chạy thành tiến trình riêng cũng muốn đọc mảng đó. Trường hợp nào dùng chung mảng theo mặc định?
+An application has two threads accessing an array on the heap, and another application running as a separate process also wants to read that array. Which case shares the array by default?
 
-**Gợi ý:** Hai luồng trong cùng tiến trình thường chia sẻ heap. Tiến trình khác có không gian địa chỉ riêng và cần IPC, chẳng hạn tạo vùng shared memory hoặc nhận dữ liệu qua thông điệp. Việc truyền một con trỏ sang tiến trình khác không tự động làm con trỏ hợp lệ.
+**Hint:** Two threads in the same process typically share the heap. Another process has its own address space and needs IPC, such as creating a shared memory region or receiving data via messages. Passing a pointer to another process does not automatically make that pointer valid.
 
-### Bài 2: vì sao mutex chưa đủ cho hàng đợi hữu hạn?
+### Exercise 2: Why Is a Mutex Insufficient for a Bounded Queue?
 
-Producer và consumer dùng shared memory cùng một mutex để bảo vệ mảng nhưng không báo cho nhau khi queue rỗng hoặc đầy. Họ còn thiếu điều gì?
+A producer and consumer using shared memory share a mutex to protect an array, but do not signal each other when the queue is empty or full. What are they missing?
 
-**Gợi ý:** Mutex chỉ bảo đảm truy cập loại trừ nhau. Cần thêm cơ chế báo điều kiện “có dữ liệu” và “còn chỗ trống”, ví dụ hai semaphore `filled` và `empty`, cùng quy tắc kiểm tra/tín hiệu đúng.
+**Hint:** A mutex only guarantees mutually exclusive access. You also need mechanisms to signal "data available" and "space available," such as two semaphores `filled` and `empty`, along with proper checking/signaling rules.
 
-### Bài 3: một lần gửi có bằng một lần nhận?
+### Exercise 3: Does One Send Equal One Receive?
 
-Client gọi `send` hai lần, mỗi lần 100 byte qua TCP. Server gọi `recv(200)`. Server có chắc nhận đủ 200 byte ngay lần gọi đầu tiên và nhận đúng hai đoạn 100 byte không?
+A client calls `send` twice, each time with 100 bytes over TCP. The server calls `recv(200)`. Is the server guaranteed to receive all 200 bytes on the first call and receive them as two exact 100-byte segments?
 
-**Gợi ý:** Không. TCP là luồng byte; ứng dụng phải đọc lặp đến đủ độ dài theo giao thức, xử lý kết nối đóng giữa chừng và phân khung thông điệp nếu cần.
+**Hint:** No. TCP is a byte stream; the application must read in a loop until the full protocol length is received, handle mid-stream disconnections, and frame messages if needed.
 
-### Bài 4: chọn IPC cho ba nhu cầu
+### Exercise 4: Choosing IPC for Three Requirements
 
-1. Gửi bản tin `START_JOB` vài chục byte giữa hai tiến trình trên cùng máy.
-2. Chuyển video frame vài megabyte, hàng trăm lần mỗi giây, giữa hai tiến trình trên cùng máy.
-3. Gọi một dịch vụ xử lý văn bản ở máy chủ khác.
+1. Sending a `START_JOB` message of a few dozen bytes between two processes on the same machine.
+2. Transferring video frames of several megabytes, hundreds of times per second, between two processes on the same machine.
+3. Calling a text-processing service on another server.
 
-**Gợi ý:** (1) Pipe/socket/queue thường đơn giản và phù hợp; (2) nên đánh giá shared memory kết hợp thông điệp báo hiệu và quyền sở hữu frame, đồng thời đo hiệu năng thực tế; (3) cần giao tiếp qua mạng như TCP cùng giao thức ứng dụng phù hợp. Đây là gợi ý lựa chọn chứ không phải đáp án duy nhất.
+**Hint:** (1) Pipe/socket/queue is usually simple and suitable; (2) evaluate shared memory combined with signaling messages and frame ownership, and measure actual performance; (3) network communication such as TCP with an appropriate application protocol is needed. These are suggested choices, not the only possible answers.
 
-### Bài 5: lỗi sau khi gửi thành công
+### Exercise 5: Failure After Successful Send
 
-Tiến trình A gửi yêu cầu trừ tiền đến tiến trình B, nhưng bị timeout trước khi thấy phản hồi. Có nên gửi lại nguyên yêu cầu vô điều kiện?
+Process A sends a debit request to process B, but times out before seeing a response. Should it unconditionally resend the exact same request?
 
-**Gợi ý:** Không thể biết B chưa xử lý hay đã xử lý nhưng phản hồi bị mất. Cần thiết kế `request_id`/khóa idempotency, lưu trạng thái xử lý hoặc cơ chế giao dịch để retry không gây trừ tiền hai lần. Đây là vấn đề về **ngữ nghĩa nghiệp vụ khi xử lý thông điệp**, không được giải quyết chỉ bằng việc dùng một queue.
+**Hint:** It cannot know whether B never processed it or processed it and the response was lost. You must design a `request_id`/idempotency key, persisted processing state, or transactional mechanism so retries do not debit twice. This is a problem of **business semantics in message processing**, which cannot be solved merely by using a queue.
 
-## 10. Thuật ngữ và mô hình ghi nhớ
+## 10. Terminology and Mental Model
 
-| Thuật ngữ | Diễn giải |
+| Term | Explanation |
 | --- | --- |
-| **IPC** | Cơ chế trao đổi thông tin và phối hợp giữa các tiến trình |
-| **Address space** | Không gian địa chỉ ảo được tiến trình nhìn thấy |
-| **Shared memory** | Đối tượng/vùng dữ liệu mà nhiều tiến trình có thể cùng ánh xạ |
-| **Message passing** | Trao đổi bằng các thao tác gửi/nhận qua một kênh |
-| **Race condition** | Kết quả phụ thuộc thứ tự thực thi không được kiểm soát |
-| **Mutex / critical section** | Khóa loại trừ nhau / đoạn mã cần bảo vệ khỏi truy cập đồng thời |
-| **Semaphore** | Bộ đếm đồng bộ cho phép chờ/báo tài nguyên hoặc sự kiện |
-| **Atomic / memory ordering** | Thao tác nguyên tử / quy tắc thứ tự quan sát và công bố dữ liệu |
-| **Serialization / framing** | Mã hóa dữ liệu để truyền / xác định ranh giới thông điệp trong luồng byte |
-| **Backpressure** | Cơ chế kìm tốc độ phía gửi khi phía nhận không theo kịp |
-| **Deadlock** | Các bên chờ lẫn nhau và không tiến triển |
-| **Idempotency** | Đặc tính thực hiện lại một yêu cầu không làm thay đổi kết quả nghiệp vụ ngoài một lần xử lý hợp lệ |
+| **IPC** | Mechanisms for exchanging information and coordinating between processes |
+| **Address space** | Virtual address space seen by a process |
+| **Shared memory** | Data object/region that multiple processes can map together |
+| **Message passing** | Exchanging data via send/receive operations over a channel |
+| **Race condition** | Outcome depends on uncontrolled execution ordering |
+| **Mutex / critical section** | Mutual exclusion lock / code section requiring protection from concurrent access |
+| **Semaphore** | Synchronization counter allowing waiting/signaling on resources or events |
+| **Atomic / memory ordering** | Indivisible operation / rules for visibility order and data publication |
+| **Serialization / framing** | Encoding data for transmission / identifying message boundaries in a byte stream |
+| **Backpressure** | Mechanism for throttling the sender when the receiver cannot keep up |
+| **Deadlock** | Parties waiting on one another and making no progress |
+| **Idempotency** | Property where re-executing a request does not alter business outcomes beyond one valid execution |
 
-Để chọn mô hình IPC, hãy lần theo **dữ liệu nằm ở đâu → ai sở hữu dữ liệu → ai có thể sửa → khi nào dữ liệu sẵn sàng → một bên bị lỗi thì chuyện gì xảy ra**. Với shared memory, trọng tâm là dữ liệu chung và cơ chế đồng bộ truy cập; với message passing, trọng tâm là giao thức gửi/nhận, hàng đợi và xử lý lỗi giao tiếp. Hai góc nhìn cùng giải thích những vấn đề hiệu năng, đồng bộ và độ tin cậy trong hệ thống máy tính hiện đại.
+To choose an IPC model, trace **where data lives → who owns the data → who can modify it → when data is ready → what happens if one party fails**. With shared memory, the focus is on shared data and access synchronization; with message passing, the focus is on the send/receive protocol, queues, and communication error handling. Together, both perspectives explain performance, synchronization, and reliability issues in modern computer systems.

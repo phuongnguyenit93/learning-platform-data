@@ -1,172 +1,172 @@
 # CSRF test
 
-CSRF (Cross-Site Request Forgery) là kiểu tấn công khiến trình duyệt gửi một request có mang thông tin xác thực của người dùng tới ứng dụng mà họ đang đăng nhập, trong khi người dùng không chủ ý thực hiện thao tác đó. Kiểm thử CSRF xác minh rằng một website khác không thể lợi dụng phiên đăng nhập để thay đổi dữ liệu, thực hiện giao dịch hoặc gọi thao tác nhạy cảm thay mặt người dùng.
+CSRF (Cross-Site Request Forgery) is an attack in which a browser is induced to send an authenticated request carrying a user's credentials to an application where they are logged in, without the user intending to perform that action. CSRF testing verifies that another website cannot abuse an active login session to modify data, execute transactions, or invoke sensitive actions on the user's behalf.
 
-CSRF test cần kiểm tra cả trình duyệt và máy chủ. Trình duyệt quyết định cookie nào được gửi theo ngữ cảnh điều hướng, form hoặc `fetch()`. Máy chủ phải xác minh request có xuất phát từ luồng hợp lệ và có bằng chứng chống CSRF phù hợp. Một thông điệp lỗi hoặc một response `403` riêng lẻ chưa đủ chứng minh hệ thống an toàn; cần xác nhận trạng thái nghiệp vụ thực sự không thay đổi.
+CSRF testing must evaluate both the browser and the server. The browser decides which cookies are sent depending on navigation, form, or `fetch()` context. The server must verify that the request originated from a legitimate flow and carries valid anti-CSRF proof. An error message or a single `403` response alone is not sufficient proof that the system is safe; you must confirm that business state actually did not change.
 
-Các ví dụ trong bài dùng hai website thử nghiệm do bạn kiểm soát, tài khoản giả lập và dữ liệu không nhạy cảm. Chỉ thực hiện kiểm thử trên ứng dụng mà bạn được phép đánh giá.
+The examples in this lesson use two test websites under your control, synthetic accounts, and non-sensitive data. Perform testing only on applications you are authorized to assess.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Nhận diện endpoint có thể bị CSRF và hiểu điều kiện để tấn công thành công.
-- Tạo môi trường kiểm thử cross-site và same-site để quan sát hành vi cookie trong trình duyệt.
-- Kiểm tra CSRF token, `Origin`, `Referer`, Fetch Metadata và thuộc tính `SameSite`.
-- Phân biệt CSRF với CORS, XSS và lỗi xác thực.
-- Viết các ca kiểm thử dương tính và âm tính cho form, API, upload và thao tác có tác dụng phụ.
-- Đánh giá kết quả dựa trên trạng thái dữ liệu và log phía máy chủ.
+- Identify endpoints vulnerable to CSRF and understand the conditions required for a successful attack.
+- Set up cross-site and same-site test environments to observe browser cookie behavior.
+- Test CSRF tokens, `Origin`, `Referer`, Fetch Metadata, and `SameSite` attributes.
+- Distinguish CSRF from CORS, XSS, and authentication flaws.
+- Write positive and negative test cases for forms, APIs, uploads, and side-effecting operations.
+- Evaluate results based on server-side data state and logs.
 
-## CSRF hoạt động như thế nào?
+## How does CSRF work?
 
-Trình duyệt thường tự động gửi cookie phù hợp với domain, path, thuộc tính bảo mật và ngữ cảnh request. Nếu người dùng đã đăng nhập `app.example.test`, một trang khác có thể cố gắng làm trình duyệt gửi request tới ứng dụng đó. Nếu endpoint chỉ kiểm tra cookie phiên mà không xác minh request là hợp lệ, máy chủ có thể hiểu nhầm request giả mạo là thao tác của người dùng.
+Browsers normally automatically attach cookies matching the domain, path, security attributes, and request context. If a user is logged in to `app.example.test`, another page may attempt to cause the browser to send a request to that application. If the endpoint checks only the session cookie without verifying the request is legitimate, the server may mistake the forged request for the user's own action.
 
-Một kịch bản điển hình:
+A typical scenario:
 
-1. Người dùng đăng nhập vào ứng dụng ngân hàng thử nghiệm. Trình duyệt lưu cookie phiên.
-2. Người dùng mở một trang do kẻ tấn công kiểm soát trong cùng trình duyệt.
-3. Trang đó tạo một form gửi request tới endpoint chuyển tiền hoặc thay đổi thông tin tài khoản.
-4. Nếu cookie phiên được gửi và máy chủ không có kiểm soát chống CSRF, thao tác có thể được thực hiện bằng quyền của người dùng.
+1. The user logs in to a test banking application. The browser stores the session cookie.
+2. The user opens a page controlled by an attacker in the same browser.
+3. That page constructs a form sending a request to a money-transfer or account-modification endpoint.
+4. If the session cookie is sent and the server lacks anti-CSRF controls, the action can be executed with the user's privileges.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant B as Trình duyệt
-    participant A as Trang khác
-    participant S as Ứng dụng đích
-    U->>B: Đăng nhập ứng dụng đích
-    B->>S: Request đăng nhập
-    S-->>B: Set-Cookie phiên
-    U->>B: Mở trang khác
-    A->>B: Tạo form gửi request tới ứng dụng đích
-    B->>S: Request giả mạo (cookie có thể được gửi)
-    S->>S: Kiểm tra phiên và biện pháp chống CSRF
-    alt Không có kiểm soát phù hợp
-        S-->>B: Thực hiện thay đổi trái ý muốn
-    else Token hoặc origin không hợp lệ
-        S-->>B: Từ chối request
+    participant U as User
+    participant B as Browser
+    participant A as Other page
+    participant S as Target application
+    U->>B: Log in to target application
+    B->>S: Login request
+    S-->>B: Set-Cookie session
+    U->>B: Open other page
+    A->>B: Create form sending request to target application
+    B->>S: Forged request (cookie may be sent)
+    S->>S: Verify session and anti-CSRF controls
+    alt Lacking appropriate controls
+        S-->>B: Execute unintended change
+    else Invalid token or origin
+        S-->>B: Reject request
     end
 ```
 
-CSRF thường cần một số điều kiện: người dùng có phiên xác thực còn hiệu lực; trình duyệt tự động gắn thông tin xác thực vào request; ứng dụng có thao tác làm thay đổi trạng thái; và máy chủ không xác minh đầy đủ nguồn gốc hoặc bằng chứng chống CSRF. Cookie không phải cơ chế xác thực duy nhất có thể bị lợi dụng, nhưng cookie phiên là trường hợp phổ biến nhất.
+CSRF typically requires several conditions: the user has an active authenticated session; the browser automatically attaches credentials to the request; the application has a state-changing action; and the server does not adequately verify the request's origin or anti-CSRF proof. Cookies are not the only authentication mechanism that can be abused, though session cookies are the most common case.
 
-Các thao tác cần xem xét gồm đổi email hoặc mật khẩu, thay đổi địa chỉ giao hàng, thêm người nhận thanh toán, thay đổi quyền, tạo hoặc hủy giao dịch, cập nhật cấu hình bảo mật và đăng xuất. Cần xem cả endpoint phụ trợ, API cũ, upload và route có method override.
+Operations to examine include changing email or password, modifying shipping addresses, adding payment recipients, changing permissions, creating or canceling transactions, updating security settings, and logging out. Also inspect auxiliary endpoints, legacy APIs, uploads, and routes supporting method overrides.
 
-## Phân biệt CSRF với CORS và XSS
+## Distinguishing CSRF from CORS and XSS
 
-Ba khái niệm này có liên quan tới ranh giới trình duyệt nhưng giải quyết vấn đề khác nhau:
+These three concepts relate to browser boundaries yet address different problems:
 
-| Cơ chế | Câu hỏi chính | Điều cần kiểm tra |
+| Mechanism | Primary question | What to verify |
 |---|---|---|
-| CSRF | Website khác có thể khiến trình duyệt gửi thao tác được xác thực hay không? | Cookie, token, origin và tác dụng phụ của endpoint |
-| CORS | JavaScript từ origin khác có được đọc response hay không? | Preflight, `Access-Control-Allow-Origin`, credentials và allowlist origin |
-| XSS | Mã không tin cậy có thể chạy trong origin của ứng dụng hay không? | Context output, DOM sink, CSP và Trusted Types |
+| CSRF | Can another website cause the browser to submit an authenticated action? | Cookies, tokens, origin, and endpoint side effects |
+| CORS | Can JavaScript from another origin read the response? | Preflight, `Access-Control-Allow-Origin`, credentials, and origin allowlist |
+| XSS | Can untrusted code run inside the application's origin? | Output context, DOM sinks, CSP, and Trusted Types |
 
-CORS không phải cơ chế chống CSRF tổng quát. CORS chủ yếu quyết định JavaScript ở origin khác có được đọc response. Một HTML form vẫn có thể gửi một số request cross-origin mà không cần đọc response. Vì vậy, việc response bị trình duyệt chặn đọc không có nghĩa request chưa tới máy chủ hoặc không gây thay đổi trạng thái.
+CORS is not a general anti-CSRF mechanism. CORS mainly decides whether cross-origin JavaScript may read responses. An HTML form can still send certain cross-origin requests without needing to read the response. Therefore, the browser blocking the attacking page from reading the response does not mean the request never reached the server or did not alter state.
 
-XSS có thể làm suy yếu nhiều biện pháp chống CSRF vì script chạy trong origin đáng tin cậy có thể đọc token được trang cung cấp và gửi request hợp lệ. Do đó, CSRF test cần ghi nhận giả định về XSS và kiểm thử riêng các biện pháp chống XSS.
+XSS can undermine many anti-CSRF controls because scripts running inside the trusted origin can read tokens provided by the page and send valid requests. Accordingly, CSRF tests should document assumptions regarding XSS and separately test anti-XSS defenses.
 
-## Chuẩn bị môi trường kiểm thử
+## Preparing the test environment
 
-### Dùng hai website thử nghiệm có kiểm soát
+### Using two controlled test websites
 
-Tạo hai host thử nghiệm trỏ về máy local hoặc môi trường kiểm thử:
+Create two test hosts pointing to localhost or a test environment:
 
-- `https://app.test`: ứng dụng đích có đăng nhập và endpoint thay đổi trạng thái.
-- `https://attacker.test`: trang mô phỏng nguồn gửi request không đáng tin cậy.
+- `https://app.test`: target application with login and state-changing endpoints.
+- `https://attacker.test`: page simulating an untrusted request source.
 
-Có thể dùng tên miền thử nghiệm nội bộ và cấu hình DNS/hosts phù hợp. Hai host cần là hai site khác nhau để kiểm tra hành vi cross-site thực sự. Hai cổng khác nhau trên cùng hostname thường chỉ tạo hai origin khác nhau nhưng vẫn là cùng site; kiểm thử chỉ với hai cổng có thể bỏ sót hành vi của `SameSite`.
+Internal test domain names and matching DNS/hosts configurations can be used. The two hosts must be different sites to test true cross-site behavior. Two different ports on the same hostname usually create only two different origins while remaining same-site; testing solely with two ports can miss `SameSite` behavior.
 
-Nên bổ sung một host cùng site nhưng khác origin, ví dụ `https://evil.app.test`, nếu ứng dụng có nhiều subdomain. Điều này giúp kiểm tra tình huống một subdomain ít tin cậy có thể gửi request tới ứng dụng chính. `SameSite` dựa trên khái niệm site, không đồng nhất với origin; một subdomain khác origin vẫn có thể là same-site.
+You should also add a same-site yet cross-origin host, such as `https://evil.app.test`, if the application uses multiple subdomains. This helps test whether a less-trusted subdomain can send requests to the main application. `SameSite` relies on the concept of site, which is not identical to origin; a cross-origin subdomain can still be same-site.
 
-Thiết lập tài khoản giả lập với quyền thấp nhất và dữ liệu dễ nhận biết, chẳng hạn email `before@example.test`. Tạo endpoint thử nghiệm thay đổi email thành một giá trị khác. Ghi lại giá trị ban đầu để so sánh sau mỗi lần thử.
+Set up a synthetic account with minimal privileges and easily recognizable data, such as email `before@example.test`. Create a test endpoint changing the email to another value. Record the initial value to compare after each test run.
 
-Nếu cookie có thuộc tính `Secure`, dùng HTTPS trong môi trường thử nghiệm. Không hạ cấu hình cookie của production chỉ để phục vụ kiểm thử. Dùng profile trình duyệt riêng hoặc xóa session sau khi hoàn tất để tránh nhầm lẫn trạng thái đăng nhập.
+If cookies have the `Secure` attribute, use HTTPS in the test environment. Never weaken production cookie settings just for testing. Use a separate browser profile or clear sessions afterward to avoid confusion over login state.
 
-### Xác định bề mặt cần kiểm thử
+### Mapping the surface to test
 
-Liệt kê các request có thể thay đổi trạng thái và thông tin xác thực được dùng:
+List requests that can change state along with the credentials used:
 
-| Nhóm | Ví dụ | Câu hỏi cần đặt ra |
+| Category | Examples | Question to ask |
 |---|---|---|
-| Form HTML | Đổi email, địa chỉ, tùy chọn tài khoản | Endpoint có chấp nhận form cross-site không? |
-| API | `POST`, `PUT`, `PATCH`, `DELETE` | Có yêu cầu token hoặc header chống CSRF không? |
-| Upload | Tải ảnh đại diện hoặc tệp đính kèm | Multipart request có được bảo vệ như các request khác không? |
-| Method override | `_method=DELETE` hoặc header override | Middleware có kiểm tra CSRF sau khi xác định method hiệu lực không? |
-| Thao tác qua GET | Link kích hoạt, đăng xuất, thay đổi trạng thái | GET có tạo tác dụng phụ hay không? |
-| Đăng nhập | Gắn một phiên vào tài khoản do người khác chọn | Có kiểm soát login CSRF và liên kết phiên không? |
+| HTML forms | Change email, address, account preferences | Does the endpoint accept cross-site forms? |
+| APIs | `POST`, `PUT`, `PATCH`, `DELETE` | Does it require an anti-CSRF token or header? |
+| Uploads | Upload avatar or attachment | Are multipart requests protected like other requests? |
+| Method override | `_method=DELETE` or override headers | Does middleware check CSRF after resolving the effective method? |
+| Actions via GET | Activation links, logout, state changes | Does GET produce side effects? |
+| Login | Binding a session to an account chosen by someone else | Are login CSRF and session binding controlled? |
 
-Tìm request qua DevTools Network khi thao tác hợp lệ trên ứng dụng. Ghi lại URL, method, content type, cookie, header, token, status và thay đổi dữ liệu. Không sao chép cookie hoặc token thật vào tài liệu, ticket hoặc log chia sẻ.
+Inspect requests in DevTools Network during legitimate application actions. Record URL, method, content type, cookies, headers, tokens, status, and data changes. Never copy real cookies or tokens into documentation, tickets, or shared logs.
 
-## Các lớp bảo vệ cần kiểm tra
+## Defense layers to test
 
-### CSRF token
+### CSRF tokens
 
-CSRF token là giá trị khó đoán mà máy chủ gắn với phiên hoặc ngữ cảnh hợp lệ. Client gửi lại token trong form field hoặc custom header; máy chủ xác minh token trước khi thực hiện thao tác.
+A CSRF token is an unpredictable value bound by the server to a valid session or context. The client submits the token back in a form field or custom header; the server verifies the token before executing the action.
 
-Với mô hình synchronizer token, máy chủ lưu token trong session và đưa token vào trang hoặc response được bảo vệ. Với form, token có thể nằm trong hidden field; với API, frontend có thể gửi token trong header như `X-CSRF-Token`. Token phải được ràng buộc với phiên phù hợp, khó đoán và được so sánh an toàn.
+With the synchronizer token pattern, the server stores the token in the session and renders it into protected pages or responses. For forms, the token may reside in a hidden field; for APIs, the frontend may send it in a header such as `X-CSRF-Token`. Tokens must be bound to the proper session, unpredictable, and compared safely.
 
-Kiểm thử tối thiểu cần xác minh:
+Minimum tests should verify:
 
-- Request hợp lệ có token đúng được chấp nhận.
-- Thiếu token bị từ chối.
-- Token sai hoặc bị sửa bị từ chối.
-- Token của phiên A không dùng được trong phiên B.
-- Token hết hiệu lực theo chính sách vòng đời phiên hoặc token.
-- Token không xuất hiện trong URL, log, thông báo lỗi hoặc dữ liệu analytics.
+- Valid requests with the right token are accepted.
+- Missing tokens are rejected.
+- Incorrect or tampered tokens are rejected.
+- Session A's token cannot be used in Session B.
+- Tokens expire according to session or token lifecycle policy.
+- Tokens do not appear in URLs, logs, error messages, or analytics data.
 
-Không giả định rằng chỉ cần có một trường tên `csrf` là đã được bảo vệ. Máy chủ phải xác minh giá trị thực sự và ràng buộc nó với đúng phiên. Một token cố định, có thể dự đoán hoặc dùng chung giữa mọi người dùng không đáp ứng mục đích này.
+Do not assume simply having a field named `csrf` provides protection. The server must actually verify the value and bind it to the right session. A static, predictable, or globally shared token fails this purpose.
 
 ### Double-submit cookie
 
-Với mô hình double-submit, client gửi một giá trị qua cookie và đồng thời gửi lại giá trị tương ứng trong request body hoặc header. Máy chủ so sánh hai giá trị. Thiết kế đơn giản có thể bị tấn công nếu kẻ tấn công có thể cài hoặc ghi đè cookie cùng tên; cách triển khai vững chắc cần token được ký hoặc ràng buộc mật mã với session, cùng kiểm soát domain cookie phù hợp.
+In the double-submit pattern, the client sends a value in a cookie while also submitting the matching value in the request body or a header. The server compares the two values. Naive implementations can be attacked if an attacker can plant or overwrite a cookie with the same name; robust implementations require tokens signed or cryptographically bound to the session alongside proper cookie domain controls.
 
-Khi kiểm thử, xác minh cookie và giá trị gửi kèm khớp nhau, giá trị không khớp bị từ chối, và token không thể được chuyển từ phiên khác để sử dụng. Kiểm tra domain, path và khả năng ghi đè cookie từ subdomain. Không kết luận double-submit an toàn chỉ vì server so sánh hai chuỗi giống nhau.
+When testing, confirm the cookie and submitted value match, mismatched values are rejected, and tokens cannot be transplanted from another session. Check domain, path, and the possibility of cookie overwriting from subdomains. Never conclude double-submit is secure merely because the server compares two matching strings.
 
-### Origin và Referer validation
+### Origin and Referer validation
 
-Với request thay đổi trạng thái, máy chủ có thể kiểm tra header `Origin` và/hoặc `Referer` để xác nhận nguồn gửi request. So sánh origin theo cấu trúc gồm scheme, hostname và port với danh sách origin tin cậy.
+For state-changing requests, the server can inspect `Origin` and/or `Referer` headers to confirm the request source. Compare the structured origin consisting of scheme, hostname, and port against a list of trusted origins.
 
-Các kiểm tra cần có:
+Checks to include:
 
-- Origin hợp lệ đúng chính xác được chấp nhận.
-- Origin từ site khác bị từ chối.
-- Origin `null` được xử lý theo chính sách rõ ràng; không tự động xem là đáng tin cậy.
-- Giá trị thiếu `Origin` được xử lý theo chính sách dự phòng, chẳng hạn kiểm tra `Referer` khi có thể.
-- `Referer` được parse thành origin và so sánh chính xác; không dùng phép so chuỗi con như `endsWith("example.test")`.
-- Proxy và cấu hình public origin được xác định từ nguồn tin cậy; không xây allowlist trực tiếp từ header `Host` do client kiểm soát.
+- Exact valid origins are accepted.
+- Origins from other sites are rejected.
+- `null` origin is handled per explicit policy; never trusted automatically.
+- Missing `Origin` is handled per fallback policy, such as checking `Referer` where possible.
+- `Referer` is parsed into an origin and matched exactly; do not use substring checks such as `endsWith("example.test")`.
+- Proxy and public origin configurations come from trusted sources; do not build allowlists directly from the client-controlled `Host` header.
 
-Một số ngữ cảnh có thể không gửi `Origin` hoặc `Referer`, do đó cần định nghĩa rõ cách xử lý. Với endpoint nhạy cảm dùng cookie, từ chối khi không thể xác minh nguồn có thể là lựa chọn phù hợp, nhưng cần kiểm tra tương thích của các luồng hợp lệ.
+Some contexts may omit `Origin` or `Referer`, so fallback behavior must be clearly defined. For sensitive cookie-authenticated endpoints, rejecting requests whose source cannot be verified may be appropriate, provided legitimate flow compatibility is tested.
 
-### SameSite cookie
+### SameSite cookies
 
-Thuộc tính `SameSite` giới hạn khi trình duyệt gửi cookie trong request cross-site:
+The `SameSite` attribute restricts when browsers send cookies on cross-site requests:
 
-| Giá trị | Hành vi tổng quát | Điều cần kiểm thử |
+| Value | General behavior | What to test |
 |---|---|---|
-| `Strict` | Hạn chế gửi cookie trong ngữ cảnh cross-site | Điều hướng từ site khác có làm mất trạng thái đăng nhập mong đợi không? |
-| `Lax` | Cho phép cookie trong một số điều hướng top-level an toàn, thường là GET; hạn chế nhiều request cross-site khác | POST từ form cross-site có bị loại cookie không? GET có gây thay đổi trạng thái không? |
-| `None` | Cho phép gửi cookie trong ngữ cảnh cross-site khi đáp ứng yêu cầu trình duyệt; phải đi cùng `Secure` | Cookie có thực sự cần cross-site và endpoint có token/origin validation không? |
+| `Strict` | Restricts sending cookies in cross-site contexts | Does navigating from another site unexpectedly drop login state? |
+| `Lax` | Allows cookies on certain safe top-level navigations, usually GET; restricts many other cross-site requests | Is the cookie withheld on cross-site form POSTs? Does GET change state? |
+| `None` | Allows sending in cross-site contexts when other conditions and browser policies permit; requires `Secure` | Is cross-site usage truly needed and does the endpoint have token/origin validation? |
 
-`SameSite` là lớp phòng vệ hữu ích nhưng không thay thế CSRF token hoặc kiểm tra nguồn cho thao tác nhạy cảm. Các subdomain cùng site có thể vẫn gửi cookie trong một số ngữ cảnh; nếu một subdomain bị chiếm quyền, chỉ dựa vào `SameSite` có thể không đủ. Trình duyệt hoặc chính sách quyền riêng tư cũng có thể chặn cookie bên thứ ba ngay cả khi cookie được đặt `SameSite=None; Secure`; vì vậy hãy quan sát cookie thực sự được gửi trong môi trường kiểm thử. Cookie phiên nên được cấu hình tối thiểu với `Secure`, `HttpOnly` và `SameSite` phù hợp. `HttpOnly` ngăn JavaScript đọc cookie nhưng không ngăn trình duyệt tự gửi cookie trong request.
+`SameSite` is a useful defense layer, yet it does not replace CSRF tokens or origin checks for sensitive actions. Same-site subdomains may still send cookies in some contexts; if a subdomain is compromised, relying solely on `SameSite` may be insufficient. Browsers or privacy policies may also block third-party cookies even with `SameSite=None; Secure`; therefore, observe cookies actually being sent in the test environment. Session cookies should be configured at minimum with `Secure`, `HttpOnly`, and an appropriate `SameSite`. `HttpOnly` prevents JavaScript from reading cookies, not the browser from automatically sending them on requests.
 
 ### Fetch Metadata
 
-Trình duyệt hỗ trợ Fetch Metadata có thể gửi các header như `Sec-Fetch-Site`, `Sec-Fetch-Mode`, `Sec-Fetch-Dest`. Máy chủ có thể dùng chúng như tín hiệu bổ sung để từ chối request `cross-site` tới endpoint thay đổi trạng thái.
+Supporting browsers can send Fetch Metadata headers such as `Sec-Fetch-Site`, `Sec-Fetch-Mode`, and `Sec-Fetch-Dest`. Servers can use them as an extra signal to reject `cross-site` requests to state-changing endpoints.
 
-Giá trị `Sec-Fetch-Site` thường gồm `same-origin`, `same-site`, `cross-site` hoặc `none`. Hãy kiểm thử từng trường hợp, đặc biệt `same-site`: một subdomain không đáng tin cậy có thể cùng site với ứng dụng. Fetch Metadata là lớp phòng vệ bổ sung; cần có chính sách dự phòng cho client không gửi header và không coi header do client không phải trình duyệt tự tạo là bằng chứng xác thực.
+`Sec-Fetch-Site` values typically include `same-origin`, `same-site`, `cross-site`, or `none`. Test every case, especially `same-site`: an untrusted subdomain may be same-site with the application. Fetch Metadata is a supplemental defense; define fallback behavior for clients that omit these headers, and do not treat headers spoofed by non-browser clients as authentication proof.
 
-## Thực hiện CSRF test trong trình duyệt
+## Running CSRF tests in the browser
 
-### Bước 1: Xác nhận thao tác hợp lệ
+### Step 1: Confirm the legitimate action
 
-Đăng nhập tài khoản thử nghiệm tại `app.test`, thực hiện thao tác đổi email qua giao diện chính thức và xác nhận giá trị mới được lưu. Trong Network, ghi nhận request hợp lệ: method, endpoint, content type, token/header và response. Khôi phục dữ liệu ban đầu trước khi chạy các ca âm tính.
+Log in to the test account on `app.test`, change the email through the official UI, and confirm the new value is saved. In Network, record the valid request: method, endpoint, content type, tokens/headers, and response. Restore the initial data before running negative cases.
 
-Đây là ca kiểm thử dương tính. Nếu request hợp lệ không hoạt động, cần sửa fixture hoặc hiểu đúng hợp đồng ứng dụng trước khi kết luận về CSRF.
+This is the positive test case. If the legitimate request fails, fix the fixture or understand the application contract before drawing CSRF conclusions.
 
-### Bước 2: Tạo form cross-site trong môi trường local
+### Step 2: Create a cross-site form locally
 
-Trên `attacker.test`, tạo một trang thử nghiệm gửi form tới endpoint thay đổi trạng thái của `app.test`. Ví dụ sau chỉ dùng tên host và dữ liệu giả lập trong lab:
+On `attacker.test`, create a test page submitting a form to `app.test`'s state-changing endpoint. The example below uses only lab hostnames and synthetic data:
 
 ```html
 <!doctype html>
@@ -174,96 +174,96 @@ Trên `attacker.test`, tạo một trang thử nghiệm gửi form tới endpoin
   <meta charset="utf-8">
   <title>CSRF test page</title>
   <body>
-    <p>Trang mô phỏng request cross-site trong môi trường kiểm thử.</p>
+    <p>Page simulating a cross-site request in a test environment.</p>
     <form action="https://app.test/account/email" method="POST">
       <input type="hidden" name="email" value="after-csrf@example.test">
-      <button type="submit">Gửi request thử nghiệm</button>
+      <button type="submit">Send test request</button>
     </form>
   </body>
 </html>
 ```
 
-Đăng nhập trước ở `app.test`, sau đó mở trang lab ở `attacker.test` và gửi form. Quan sát Network để biết cookie có được gửi hay không, máy chủ trả status nào và dữ liệu có thay đổi không. Với ứng dụng có token, form trên cố ý không gửi token để kiểm tra máy chủ có từ chối request thiếu token hay không.
+Log in on `app.test` first, then open the lab page on `attacker.test` and submit the form. Watch Network to see whether the cookie is sent, what status the server returns, and whether the data changes. If the app uses tokens, the form intentionally omits the token to verify whether the server rejects tokenless requests.
 
-Nếu response bị chặn bởi chính sách trình duyệt, vẫn cần kiểm tra log phía máy chủ và trạng thái dữ liệu. Không dùng việc trang tấn công không đọc được response làm bằng chứng duy nhất rằng request đã bị chặn.
+If the response is blocked by browser policy, still inspect server logs and data state. Never treat the attacking page's inability to read the response as sole proof the request was blocked.
 
-### Bước 3: Kiểm tra token và nguồn request
+### Step 3: Test tokens and request sources
 
-Chạy lại form với các biến thể trong môi trường thử nghiệm:
+Re-run the form with variants in the test environment:
 
-1. Không có token.
-2. Token ngẫu nhiên không hợp lệ.
-3. Token lấy từ phiên khác.
-4. Token hợp lệ nhưng `Origin` không thuộc allowlist.
-5. Token hợp lệ và `Origin` đúng, gửi từ giao diện chính thức.
+1. No token.
+2. Invalid random token.
+3. Token taken from another session.
+4. Valid token yet `Origin` outside allowlist.
+5. Valid token and valid `Origin`, sent from the official UI.
 
-Ca thiếu token, token sai và token thuộc phiên khác phải bị từ chối nếu ứng dụng dùng token. Request có token đúng nhưng `Origin` không tin cậy phải bị từ chối nếu ứng dụng áp dụng origin validation. Ca có token và origin hợp lệ phải thành công. Nếu ứng dụng chỉ dùng một trong hai cơ chế, thiết kế ca thử theo chính sách thực tế và ghi rõ lớp bảo vệ còn thiếu trong kết quả. Không gửi token thật qua URL hoặc ghi token vào ảnh chụp chia sẻ.
+Missing tokens, invalid tokens, and tokens from another session must be rejected if the app uses tokens. Requests with a valid token yet untrusted `Origin` must be rejected if the app applies origin validation. Cases with valid token and origin must succeed. If the app uses only one of these mechanisms, design test cases per actual policy and note the missing defense layer in the results. Do not send real tokens in URLs or include tokens in shared screenshots.
 
-### Bước 4: Kiểm tra cookie trong DevTools
+### Step 4: Inspect cookies in DevTools
 
-Mở tab **Application/Storage → Cookies** để xem thuộc tính cookie phiên: `Domain`, `Path`, `Secure`, `HttpOnly`, `SameSite`, thời hạn và phạm vi host. Trong tab **Network**, chọn request và xem cookie nào thực sự được gửi; một cookie xuất hiện trong kho lưu trữ không có nghĩa nó được gửi trong mọi ngữ cảnh.
+Open **Application/Storage → Cookies** to view session cookie attributes: `Domain`, `Path`, `Secure`, `HttpOnly`, `SameSite`, expiration, and host scope. In **Network**, select a request and see which cookies were actually sent; a cookie appearing in storage does not mean it is sent in every context.
 
-Lặp lại thử nghiệm với các cấu hình `Strict`, `Lax` và `None` trong môi trường lab. Ghi nhận khác biệt giữa form POST cross-site, điều hướng top-level GET và request same-site từ subdomain. Không thay đổi cookie production để tạo các biến thể này.
+Repeat tests with `Strict`, `Lax`, and `None` configurations in the lab environment. Record differences between cross-site form POSTs, top-level GET navigations, and same-site requests from subdomains. Never modify production cookies to create these variants.
 
-### Bước 5: Kiểm tra các đường request khác
+### Step 5: Test alternative request paths
 
-Ngoài form POST, thử nghiệm các đường có thể thay đổi trạng thái:
+Beyond form POSTs, test other paths capable of modifying state:
 
-- Form `application/x-www-form-urlencoded` và `multipart/form-data`.
-- Endpoint API dùng `PUT`, `PATCH` hoặc `DELETE`.
-- Request có `Content-Type: text/plain` nếu server có parser tùy biến.
-- Header method override hoặc tham số `_method`.
-- Endpoint upload, đổi email, đổi mật khẩu, thêm địa chỉ hoặc thao tác tài khoản.
-- Link GET, redirect và route đăng xuất.
+- `application/x-www-form-urlencoded` and `multipart/form-data` forms.
+- API endpoints using `PUT`, `PATCH`, or `DELETE`.
+- Requests with `Content-Type: text/plain` if the server uses custom parsers.
+- Method override headers or `_method` parameters.
+- Endpoints for uploads, email changes, password changes, adding addresses, or account actions.
+- GET links, redirects, and logout routes.
 
-Một endpoint thay đổi trạng thái qua GET là dấu hiệu thiết kế cần sửa. Các thao tác thay đổi dữ liệu phải dùng method phù hợp và vẫn được bảo vệ bằng cơ chế chống CSRF. Không chỉ kiểm tra route chính; kiểm tra mọi alias hoặc API cũ dẫn tới cùng hành động.
+A state-changing endpoint accepting GET is a design flaw requiring remediation. Data-modifying operations must use appropriate methods and remain protected by anti-CSRF controls. Do not test only the main route; test any aliases or legacy APIs leading to the same action.
 
-## Kiểm thử API và vai trò của CORS
+## Testing APIs and the role of CORS
 
-API có thể yêu cầu custom header như `X-CSRF-Token`. Một request cross-origin dùng custom header thường cần preflight CORS trước khi trình duyệt gửi request chính. Đây là một lớp hữu ích khi server chỉ chấp nhận request có header đó và cấu hình CORS chặt chẽ.
+APIs may require custom headers such as `X-CSRF-Token`. A cross-origin request using a custom header typically requires a CORS preflight before the browser sends the main request. This is a useful layer when the server accepts only requests containing that header and configures CORS strictly.
 
-Tuy vậy, không nên coi preflight là biện pháp duy nhất. Endpoint có thể còn chấp nhận form đơn giản, content type khác hoặc route cũ. Kiểm tra:
+However, do not treat preflight as the sole defense. Endpoints may still accept simple forms, alternative content types, or legacy routes. Check:
 
-- Allowlist CORS chỉ chứa origin cần thiết, so sánh chính xác scheme, host và port.
-- Không phản chiếu tùy ý `Origin` vào `Access-Control-Allow-Origin`.
-- Nếu dùng credentials, response phải cấu hình origin cụ thể và `Access-Control-Allow-Credentials: true`; wildcard `*` không dùng được cho response credentialed.
-- Preflight chỉ cho phép method và header cần thiết.
-- Endpoint vẫn xác minh token hoặc nguồn request theo chính sách.
-- Các request form không có custom header cũng bị kiểm tra.
+- The CORS allowlist includes only necessary origins, matching scheme, host, and port exactly.
+- `Origin` is not arbitrarily reflected into `Access-Control-Allow-Origin`.
+- If credentials are used, responses specify an exact origin and `Access-Control-Allow-Credentials: true`; wildcard `*` cannot be used for credentialed responses.
+- Preflight permits only required methods and headers.
+- Endpoints still validate tokens or request sources per policy.
+- Form requests lacking custom headers are checked as well.
 
-Khi dùng `fetch()` để thử API, nhớ rằng `credentials: "include"` yêu cầu trình duyệt áp dụng quy tắc cookie và CORS tương ứng. Một request JSON có thể bị dừng ở bước preflight; điều đó khác với form request đơn giản vốn có thể được gửi mà không cần JavaScript đọc response.
+When using `fetch()` to test APIs, remember that `credentials: "include"` tells the browser to apply corresponding cookie and CORS rules. A JSON request may stop at preflight, unlike simple form requests that can be sent without JavaScript reading the response.
 
-## Bộ ca kiểm thử CSRF
+## CSRF test suite matrix
 
-Ma trận sau có thể dùng làm checklist cho từng endpoint thay đổi trạng thái:
+The matrix below serves as a checklist for each state-changing endpoint:
 
-| ID | Request | Kết quả mong đợi |
+| ID | Request | Expected result |
 |---|---|---|
-| CSRF-01 | Request hợp lệ từ giao diện chính thức, token đúng | Được chấp nhận; thay đổi trạng thái đúng một lần |
-| CSRF-02 | Thiếu token | Bị từ chối; dữ liệu không thay đổi |
-| CSRF-03 | Token sai hoặc đã bị sửa | Bị từ chối; dữ liệu không thay đổi |
-| CSRF-04 | Token thuộc phiên khác | Bị từ chối; dữ liệu không thay đổi |
-| CSRF-05 | Form POST từ site khác | Bị từ chối hoặc không có cookie theo chính sách; dữ liệu không thay đổi |
-| CSRF-06 | Request từ subdomain cùng site nhưng khác origin | Bị kiểm soát bởi token/origin policy; không dựa riêng vào SameSite |
-| CSRF-07 | `Origin` không tin cậy hoặc `null` | Bị xử lý theo chính sách; không thực hiện thao tác |
-| CSRF-08 | Thiếu `Origin`, có `Referer` không tin cậy | Bị từ chối theo chính sách fallback |
-| CSRF-09 | GET tới route có tác dụng phụ | Không làm thay đổi trạng thái; route cần được thiết kế lại |
-| CSRF-10 | Multipart upload hoặc method override | Cơ chế chống CSRF vẫn được áp dụng |
-| CSRF-11 | Cookie `SameSite=None; Secure` | Token/origin vẫn ngăn request giả mạo |
-| CSRF-12 | Request hợp lệ lặp lại | Kết quả tuân theo nghiệp vụ và không tạo tác dụng phụ ngoài dự kiến |
+| CSRF-01 | Valid request from official UI with valid token | Accepted; state changes exactly once |
+| CSRF-02 | Missing token | Rejected; data unchanged |
+| CSRF-03 | Invalid or tampered token | Rejected; data unchanged |
+| CSRF-04 | Token belonging to another session | Rejected; data unchanged |
+| CSRF-05 | Cross-site form POST | Rejected or lacks cookie per policy; data unchanged |
+| CSRF-06 | Request from same-site cross-origin subdomain | Controlled by token/origin policy; not relying solely on `SameSite` |
+| CSRF-07 | Untrusted or `null` `Origin` | Handled per policy; action not performed |
+| CSRF-08 | Missing `Origin`, untrusted `Referer` | Rejected per fallback policy |
+| CSRF-09 | GET to side-effecting route | Does not alter state; route must be redesigned |
+| CSRF-10 | Multipart upload or method override | Anti-CSRF controls still enforced |
+| CSRF-11 | Cookie `SameSite=None; Secure` | Token/origin still blocks forged requests |
+| CSRF-12 | Repeated valid request | Outcome follows business rules with no unintended side effects |
 
-Với mỗi ca, ghi lại request, response, trạng thái trước và sau, cùng log phía máy chủ đã lọc. Đánh giá cả false positive: request hợp lệ bị chặn do proxy, ứng dụng di động hoặc luồng tích hợp có origin khác. Mọi ngoại lệ phải có thiết kế và kiểm soát rõ ràng.
+For each case, record request, response, before/after state, and filtered server logs. Also evaluate false positives: legitimate requests blocked by proxies, mobile apps, or integrations with different origins. Any exception must have an explicit design and controls.
 
-## Tự động hóa kiểm thử bằng trình duyệt
+## Automating tests with a browser
 
-Kiểm thử tự động nên chạy trên trình duyệt thật hoặc browser automation để giữ nguyên hành vi cookie, form submission, origin và SameSite. Unit test cho hàm xác minh token vẫn hữu ích nhưng không thay thế kiểm thử tích hợp giữa hai site.
+Automated tests should run in a real browser or browser automation to preserve cookie, form submission, origin, and `SameSite` behavior. Unit tests for token verification functions remain useful yet do not replace cross-site integration tests.
 
-Ví dụ dưới đây là khung Playwright minh họa; thay route, tài khoản và selector theo ứng dụng thử nghiệm:
+The example below is an illustrative Playwright skeleton; substitute routes, accounts, and selectors for your test application:
 
 ```js
 import { test, expect } from "@playwright/test";
 
-test("cross-site form không thể đổi email của phiên đã đăng nhập", async ({ page }) => {
+test("cross-site form cannot change email of logged-in session", async ({ page }) => {
   await page.goto("https://app.test/login");
   await page.getByLabel("Email").fill("tester@example.test");
   await page.getByLabel("Password").fill("test-only-password");
@@ -273,52 +273,52 @@ test("cross-site form không thể đổi email của phiên đã đăng nhập"
   await expect(page.getByTestId("account-email")).toHaveText("before@example.test");
 
   await page.goto("https://attacker.test/csrf.html");
-  await page.getByRole("button", { name: "Gửi request thử nghiệm" }).click();
+  await page.getByRole("button", { name: "Send test request" }).click();
 
   await page.goto("https://app.test/account");
   await expect(page.getByTestId("account-email")).toHaveText("before@example.test");
 });
 ```
 
-Test này tập trung vào kết quả nghiệp vụ: email vẫn giữ giá trị ban đầu. Trong suite thực tế, nên xác nhận thêm response bị từ chối bằng cách quan sát request tương ứng hoặc kiểm tra trạng thái qua fixture/API quản trị dành riêng cho test. Không dùng endpoint quản trị hoặc dữ liệu thật trong test chạy công khai.
+This test focuses on the business outcome: the email keeps its original value. In a real suite, also confirm the response was rejected by observing the corresponding request or verifying state via a test-only fixture/admin API. Never expose test admin endpoints or real data in public test runs.
 
-Tạo thêm test dương tính để đảm bảo form hợp lệ có token vẫn hoạt động. Nếu chỉ có test âm tính, một ứng dụng từ chối mọi request cũng có thể làm test xanh mà chức năng đã hỏng.
+Add positive tests ensuring legitimate forms with tokens still work. With only negative tests, an application rejecting all requests would turn tests green while breaking functionality.
 
-## Đọc kết quả và xử lý phát hiện
+## Interpreting results and handling findings
 
-Một CSRF test chỉ đạt khi request giả mạo không gây thay đổi trạng thái và request hợp lệ vẫn hoạt động. Cần phân tích nguyên nhân khi kết quả khác mong đợi:
+A CSRF test passes only when forged requests cause no state changes and legitimate requests still work. Investigate root causes when results differ from expectations:
 
-- **Form bị từ chối vì thiếu token:** kiểm tra server có thực sự xác minh token trên mọi route và method tương ứng hay không.
-- **Cookie không được gửi:** xác định đó là tác dụng của `SameSite`, domain/path hay chính sách trình duyệt. Tiếp tục kiểm tra token và origin validation; cookie không gửi trong một ca không chứng minh mọi ca đều an toàn.
-- **Response bị CORS chặn:** kiểm tra server log và trạng thái dữ liệu để xác định request đã được xử lý hay chưa.
-- **Subdomain gửi được cookie:** kiểm tra ranh giới same-site, cookie Domain và độ tin cậy của các subdomain.
-- **GET làm thay đổi dữ liệu:** chuyển thao tác sang method thay đổi trạng thái và bổ sung kiểm soát CSRF.
-- **Token hợp lệ nhưng vẫn bị từ chối:** kiểm tra vòng đời session, cache trang chứa token, proxy, đồng bộ session và quy tắc origin.
-- **Thông điệp lỗi chứa token hoặc dữ liệu nhạy cảm:** sửa response/logging và kiểm tra lại các kênh quan sát.
+- **Form rejected for missing token:** check whether the server genuinely verifies tokens across all corresponding routes and methods.
+- **Cookie not sent:** determine whether it is due to `SameSite`, domain/path, or browser policy. Continue testing token and origin validation; cookies withheld in one case do not prove all cases are safe.
+- **Response blocked by CORS:** inspect server logs and data state to determine whether the request was processed.
+- **Subdomain sends cookies:** check same-site boundaries, cookie `Domain`, and subdomain trustworthiness.
+- **GET modifies data:** switch the operation to a state-changing method and add CSRF controls.
+- **Valid token still rejected:** inspect session lifecycle, caching of pages containing tokens, proxies, session synchronization, and origin rules.
+- **Error messages contain tokens or sensitive data:** fix responses/logging and re-check observation channels.
 
-Khi báo cáo phát hiện, nêu endpoint và method, điều kiện phiên, nguồn gửi, biện pháp đang có, bước tái hiện trong lab, trạng thái trước/sau và tác động có thể xảy ra. Che cookie, token, mật khẩu và dữ liệu cá nhân trong bằng chứng.
+When reporting findings, state the endpoint and method, session conditions, request source, existing controls, lab reproduction steps, before/after state, and potential impact. Mask cookies, tokens, passwords, and personal data in evidence.
 
-## Thực hành
+## Practice
 
-Trong ứng dụng thử nghiệm do bạn kiểm soát, chọn một endpoint đổi email hoặc địa chỉ tài khoản. Thực hiện các bước sau:
+In a test application under your control, select an email-change or account-address endpoint. Perform the following steps:
 
-1. Ghi lại trạng thái ban đầu và gửi một request hợp lệ qua giao diện chính thức.
-2. Mở trang `attacker.test` có form cross-site và gửi request không kèm token.
-3. Lặp lại với token sai, token của phiên khác và origin không tin cậy.
-4. Kiểm tra request từ một subdomain cùng site nhưng khác origin.
-5. Quan sát cookie với `SameSite=Lax`, `Strict` và `None; Secure` trong môi trường lab.
-6. Xác nhận endpoint GET không làm thay đổi dữ liệu và upload/method override vẫn được bảo vệ.
-7. Chạy test tự động cho cả trường hợp hợp lệ và giả mạo.
+1. Record the initial state and submit one legitimate request via the official UI.
+2. Open an `attacker.test` page with a cross-site form and send a request without a token.
+3. Repeat with a wrong token, another session's token, and an untrusted origin.
+4. Test requests from a same-site cross-origin subdomain.
+5. Observe cookies with `SameSite=Lax`, `Strict`, and `None; Secure` in the lab environment.
+6. Confirm GET endpoints do not alter state and uploads/method overrides remain protected.
+7. Run automated tests for both legitimate and forged cases.
 
-Hoàn thành bảng kết quả gồm request, cookie có được gửi hay không, token/origin có hợp lệ hay không, HTTP status và trạng thái dữ liệu sau request. Đưa ra kết luận dựa trên trạng thái thực tế của máy chủ, không chỉ dựa vào nội dung trang phản hồi.
+Complete a results table listing request, whether the cookie was sent, whether token/origin were valid, HTTP status, and data state after the request. Base your conclusions on actual server state rather than solely on response page content.
 
-## Ghi nhớ
+## Key takeaways
 
-- CSRF lợi dụng thông tin xác thực mà trình duyệt tự động gửi cùng request.
-- Kiểm tra mọi thao tác thay đổi trạng thái, bao gồm form, API, upload, method override và route GET cũ.
-- Kết hợp CSRF token với kiểm tra `Origin`/`Referer` và các lớp bổ sung như `SameSite` hoặc Fetch Metadata.
-- CORS kiểm soát khả năng đọc response; nó không tự ngăn mọi request cross-site.
-- `SameSite` dựa trên site, không phải origin; subdomain khác origin có thể vẫn cùng site.
-- `HttpOnly` bảo vệ khả năng đọc cookie bằng JavaScript, không ngăn cookie được gửi tự động.
-- Kiểm thử dương tính và âm tính, đồng thời xác nhận dữ liệu không đổi sau request giả mạo.
-- Dùng tài khoản và dữ liệu giả lập; che token, cookie và thông tin xác thực trong bằng chứng.
+- CSRF abuses credentials that browsers automatically attach to requests.
+- Test all state-changing operations, including forms, APIs, uploads, method overrides, and legacy GET routes.
+- Combine CSRF tokens with `Origin`/`Referer` checks and supplemental layers such as `SameSite` or Fetch Metadata.
+- CORS governs reading responses; it does not automatically block all cross-site requests.
+- `SameSite` is based on site, not origin; cross-origin subdomains can still be same-site.
+- `HttpOnly` prevents JavaScript from reading cookies, not browsers from sending them automatically.
+- Run both positive and negative tests, and confirm data remains unchanged after forged requests.
+- Use synthetic accounts and data; mask tokens, cookies, and credentials in evidence.

@@ -1,49 +1,49 @@
-# Kiểm thử quy tắc, hành vi và bất biến nghiệp vụ độc lập với hạ tầng
+# Testing Business Rules, Behaviors, and Invariants Independently of Infrastructure
 
-Bài học này thuộc module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, nhằm giúp người học tổ chức phần mềm theo kiến trúc phân tầng. Trong chương **Chiến lược kiểm thử**, ta tập trung kiểm thử mô hình nghiệp vụ mà không cần khởi động Spring, kết nối cơ sở dữ liệu hoặc gọi dịch vụ bên ngoài. Mục tiêu là xác minh các hành vi và bất biến mà miền phải bảo vệ, để lỗi quy tắc được phát hiện nhanh và không phụ thuộc vào cách ứng dụng triển khai hạ tầng.
+This lesson belongs to the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, aimed at helping learners organize software using a layered architecture. In the **Testing Strategy** chapter, we focus on testing the domain model without starting Spring, connecting to a database, or calling external services. The goal is to verify the behaviors and invariants the domain must protect so rule defects are caught quickly and do not depend on how the application implements infrastructure.
 
-## 1. Điều gì cần được kiểm thử ở mô hình nghiệp vụ?
+## 1. What needs to be tested in the domain model?
 
-Mô hình nghiệp vụ biểu diễn khái niệm, trạng thái, hành vi và chính sách của lĩnh vực mà phần mềm phục vụ. Một đối tượng miền không chỉ chứa dữ liệu; nó cần bảo đảm các thao tác làm thay đổi dữ liệu tuân thủ quy tắc.
+The domain model represents the concepts, state, behaviors, and policies of the domain the software serves. A domain object does not merely hold data; it must ensure operations that mutate data comply with the rules.
 
-Ví dụ với đơn hàng, các quy tắc có thể gồm:
+For example, with orders, rules may include:
 
-- Đơn hàng phải có ít nhất một dòng hàng.
-- Số lượng của mỗi dòng hàng phải lớn hơn 0.
-- Các khoản tiền trong cùng một phép tính phải dùng cùng loại tiền tệ.
-- Đơn đã giao không thể bị hủy.
-- Chỉ đơn đã được thanh toán mới có thể chuyển sang trạng thái đang giao.
-- Tổng tiền phải bằng tổng giá trị các dòng hàng theo chính sách làm tròn đã chọn.
+- An order must have at least one order line.
+- The quantity of each order line must be greater than 0.
+- Monetary amounts in the same calculation must use the same currency.
+- A shipped order cannot be cancelled.
+- Only a paid order can transition to the shipped state.
+- The total amount must equal the sum of the line values according to the chosen rounding policy.
 
-Đây là những điều kiện thuộc nghiệp vụ, cần đúng bất kể yêu cầu đến từ REST API, tác vụ nền, message consumer hay giao diện quản trị. Vì vậy, kiểm thử chúng trực tiếp trên entity, aggregate, value object hoặc domain service giúp xác nhận quy tắc tại nơi sở hữu nó.
+These are business conditions that must hold regardless of whether requests come from a REST API, background job, message consumer, or admin interface. Therefore, testing them directly on entities, aggregates, value objects, or domain services verifies rules where they are owned.
 
-Một **bất biến (invariant)** là điều kiện phải luôn đúng đối với đối tượng hoặc phạm vi miền được xác định. Bất biến được kiểm tra khi khởi tạo và sau mỗi hành vi công khai có thể thay đổi trạng thái. Ví dụ, `Order` không được rơi vào trạng thái có danh sách dòng hàng rỗng sau khi đã được tạo.
+An **invariant** is a condition that must always hold true for an object or defined domain scope. Invariants are checked on creation and after every public behavior that can modify state. For instance, `Order` must never enter a state with an empty list of order lines after it has been created.
 
-## 2. Vì sao kiểm thử miền nên độc lập với hạ tầng?
+## 2. Why should domain tests be independent of infrastructure?
 
-Kiểm thử quy tắc miền thường chỉ cần tạo đối tượng, gọi hành vi và kiểm tra kết quả. Nếu một unit test phải khởi động Spring, dựng database, chạy migration và tạo HTTP request chỉ để kiểm tra việc đơn đã giao không thể hủy, ranh giới giữa nghiệp vụ và hạ tầng có thể đang bị trộn lẫn.
+Testing domain rules usually only requires creating objects, invoking behavior, and checking the result. If a unit test has to start Spring, spin up a database, run migrations, and send an HTTP request just to verify that a shipped order cannot be cancelled, the boundary between business logic and infrastructure is likely blurred.
 
-Kiểm thử miền độc lập mang lại một số lợi ích:
+Independent domain tests provide several benefits:
 
-- **Phản hồi nhanh:** không phải khởi động container ứng dụng hoặc dịch vụ phụ trợ.
-- **Kết quả ổn định:** ít phụ thuộc vào mạng, trạng thái database, đồng hồ hệ thống hoặc cấu hình môi trường.
-- **Lỗi dễ định vị:** khi test `Order.cancel()` thất bại, nguyên nhân thường nằm trong hành vi hoặc quy tắc của mô hình đó.
-- **Thiết kế rõ hơn:** mô hình miền không cần gọi repository, đọc HTTP request hoặc lấy dữ liệu từ Spring context để bảo vệ bất biến.
-- **Kiểm thử nhiều trường hợp:** có thể thử ranh giới và tổ hợp đầu vào mà không tốn chi phí thiết lập môi trường.
+- **Fast feedback:** no need to boot an application container or supporting services.
+- **Stable results:** little dependence on networks, database state, system clocks, or environment configuration.
+- **Easy fault localization:** when an `Order.cancel()` test fails, the cause usually lies within that model's behavior or rules.
+- **Cleaner design:** the domain model does not need to call repositories, read HTTP requests, or fetch data from a Spring context to protect invariants.
+- **Broad case coverage:** you can test boundaries and input combinations without environment setup overhead.
 
-Độc lập với hạ tầng không có nghĩa mọi lớp miền phải hoàn toàn không có dependency. Một domain service có thể cần một clock hoặc một chính sách được tiêm vào. Điều cần tránh là để quy tắc phụ thuộc trực tiếp vào cơ sở dữ liệu, web framework, message broker hoặc dịch vụ bên ngoài khi những phụ thuộc đó không phải bản chất của quy tắc.
+Independence from infrastructure does not mean every domain class must have zero dependencies. A domain service may need an injected clock or policy. What to avoid is making rules depend directly on a database, web framework, message broker, or external service when those dependencies are not part of the rule's essence.
 
-## 3. Kiểm thử hành vi công khai thay vì chi tiết triển khai
+## 3. Test public behavior instead of implementation details
 
-Một unit test tốt mô tả hành vi mà người dùng mô hình hoặc thành phần gọi có thể quan sát. Test nên gọi phương thức công khai như `cancel()`, `reserve()` hoặc `calculateTotal()` rồi xác minh kết quả, trạng thái hoặc lỗi theo hợp đồng.
+A good unit test describes behavior observable by a model consumer or caller. Tests should call public methods such as `cancel()`, `reserve()`, or `calculateTotal()`, then verify the result, state, or error according to the contract.
 
-Không nên kiểm thử trực tiếp phương thức `private`, số lần một getter nội bộ được gọi hay thứ tự các câu lệnh trong một phương thức nếu thứ tự đó không phải hành vi có ý nghĩa với caller. Các kiểm thử như vậy thường bị hỏng khi tái cấu trúc dù quy tắc nghiệp vụ không thay đổi.
+Do not directly test `private` methods, how many times an internal getter was called, or the order of statements inside a method if that order is not meaningful behavior to the caller. Such tests often break during refactoring even when business rules have not changed.
 
-Ví dụ, thay vì kiểm tra `Order` có gọi một phương thức nội bộ tên `validateStatus()` hay không, hãy kiểm tra rằng đơn đã giao bị từ chối khi gọi `cancel()` và trạng thái vẫn là `SHIPPED`.
+For example, instead of checking whether `Order` called an internal method named `validateStatus()`, verify that a shipped order is rejected when calling `cancel()` and that its status remains `SHIPPED`.
 
-## 4. Ví dụ mô hình miền và bất biến
+## 4. Example domain model and invariants
 
-Giả sử một đơn hàng có các dòng hàng và trạng thái. Ta định nghĩa hành vi cùng bất biến ngay trong mô hình:
+Suppose an order has order lines and a status. We define the behavior and invariants directly in the model:
 
 ```java
 package com.example.orders.domain;
@@ -99,9 +99,9 @@ public final class Order {
 }
 ```
 
-`OrderId`, `OrderLine`, `OrderStatus` và các exception là những kiểu miền được giả định đã định nghĩa. Constructor riêng buộc caller tạo đơn qua factory `place`, nhờ đó điều kiện đơn phải có dòng hàng được kiểm tra ngay khi khởi tạo. `List.copyOf` giữ danh sách không bị caller sửa sau khi tạo đơn. Các phương thức công khai kiểm soát chuyển trạng thái.
+`OrderId`, `OrderLine`, `OrderStatus`, and the exceptions are domain types assumed to be already defined. The private constructor forces callers to create orders through the `place` factory, ensuring the requirement that an order must have lines is checked upon creation. `List.copyOf` prevents callers from mutating the list after the order is created. Public methods control state transitions.
 
-Ta có thể viết unit test bằng JUnit 5:
+We can write unit tests using JUnit 5:
 
 ```java
 package com.example.orders.domain;
@@ -160,29 +160,29 @@ class OrderTest {
 }
 ```
 
-Test không cần `@SpringBootTest`, repository mock hoặc database. Mỗi test tạo trạng thái ban đầu rõ ràng, gọi một hành vi và xác minh kết quả. Test `shippedOrderCannotBeCancelledAndKeepsItsState` kiểm tra cả việc từ chối lẫn việc không làm thay đổi trạng thái khi hành động thất bại.
+These tests do not need `@SpringBootTest`, mock repositories, or a database. Each test sets up a clear initial state, invokes one behavior, and verifies the result. The `shippedOrderCannotBeCancelledAndKeepsItsState` test checks both the rejection and that state is not altered when the action fails.
 
-## 5. Kiểm thử bất biến ở nhiều điểm biên
+## 5. Testing invariants across boundary points
 
-Không chỉ kiểm thử trường hợp hợp lệ. Bất biến thường bị phá vỡ ở giá trị biên hoặc khi một thao tác bị gọi sai thứ tự. Với từng hành vi, hãy xác định:
+Do not test only valid cases. Invariants are often broken at boundary values or when an operation is invoked in the wrong order. For each behavior, identify:
 
-- Điều kiện hợp lệ tối thiểu và tối đa.
-- Giá trị ngay dưới, đúng tại và ngay trên ngưỡng.
-- Trạng thái trước khi gọi hành vi.
-- Trạng thái mong muốn sau thành công.
-- Trạng thái phải được giữ nguyên khi hành động bị từ chối.
-- Những trường hợp null, rỗng hoặc dữ liệu không tương thích nếu hợp đồng cho phép caller truyền vào.
+- Minimum and maximum valid conditions.
+- Values just below, right at, and just above the threshold.
+- State prior to invoking the behavior.
+- Expected state after success.
+- State that must remain unchanged when the action is rejected.
+- Null, empty, or incompatible data cases if the contract allows callers to pass them.
 
-Ví dụ với số lượng đặt hàng phải lớn hơn 0 và không vượt quá tồn kho:
+For example, when order quantity must be greater than 0 and must not exceed available stock:
 
-| Đầu vào | Kết quả mong đợi |
+| Input | Expected result |
 |---|---|
-| `quantity = -1` | Từ chối vì số lượng âm |
-| `quantity = 0` | Từ chối vì số lượng phải dương |
-| `quantity = 1`, tồn kho `1` | Thành công, tồn kho còn `0` |
-| `quantity = 2`, tồn kho `1` | Từ chối vì không đủ hàng; tồn kho không đổi |
+| `quantity = -1` | Rejected because quantity is negative |
+| `quantity = 0` | Rejected because quantity must be positive |
+| `quantity = 1`, stock `1` | Succeeds, remaining stock `0` |
+| `quantity = 2`, stock `1` | Rejected due to insufficient stock; stock unchanged |
 
-Một test có thể xác minh hai điều kiện cùng lúc: lỗi đúng loại và trạng thái không bị cập nhật một phần.
+A test can verify both conditions at once: the right exception type and that state is not partially updated.
 
 ```java
 @Test
@@ -197,11 +197,11 @@ void reserveMoreThanAvailableDoesNotChangeStock() {
 }
 ```
 
-Test này cần xác nhận hành vi từ chối không để lại trạng thái nửa chừng. Nếu phương thức có nhiều bước cập nhật, mô hình nên kiểm tra tất cả điều kiện trước khi thay đổi hoặc thiết kế sao cho thao tác có tính nguyên tử ở cấp đối tượng.
+This test verifies that a rejected action does not leave partial state behind. If a method performs multiple update steps, the model should validate all preconditions before mutating state or be designed so the operation is atomic at the object level.
 
-## 6. Kiểm thử Value Object và phép tính
+## 6. Testing Value Objects and calculations
 
-Value object thường có quy tắc ngay khi khởi tạo và trong các phép toán. Ví dụ `Money` có số tiền và loại tiền tệ; phép cộng chỉ hợp lệ khi hai giá trị cùng currency.
+Value objects typically enforce rules at construction and inside operations. For example, `Money` has an amount and a currency; addition is only valid when both values share the same currency.
 
 ```java
 public record Money(long minorUnits, Currency currency) {
@@ -220,7 +220,7 @@ public record Money(long minorUnits, Currency currency) {
 }
 ```
 
-Các kiểm thử nên bao gồm phép cộng cùng loại tiền, từ chối khác loại tiền, giá trị âm nếu nghiệp vụ có cho phép hay không, và các trường hợp biên của độ chính xác. Với tiền, không nên dùng `double` cho phép tính chính xác; hãy chọn kiểu số nguyên theo đơn vị nhỏ nhất hoặc `BigDecimal` cùng chính sách scale/rounding được xác định rõ.
+Tests should cover adding the same currency, rejecting mismatched currencies, whether negative values are permitted by business rules, and precision boundary cases. For money, do not use `double` for exact arithmetic; choose integer minor units or `BigDecimal` with a well-defined scale/rounding policy.
 
 ```java
 @Test
@@ -232,11 +232,11 @@ void addingMoneyWithDifferentCurrenciesIsRejected() {
 }
 ```
 
-Với value object bất biến, test còn có thể xác minh phép toán tạo ra giá trị mới và không làm thay đổi toán hạng ban đầu. Cần kiểm tra `equals` và `hashCode` theo ngữ nghĩa giá trị nếu chúng được dùng làm key trong collection.
+For immutable value objects, tests can also verify that operations produce a new value without mutating the original operands. Check value semantics of `equals` and `hashCode` if they are used as keys in collections.
 
-## 7. Kiểm thử Domain Service và chính sách nghiệp vụ
+## 7. Testing Domain Services and business policies
 
-Một quy tắc có thể liên quan đến nhiều đối tượng mà không thuộc tự nhiên về một entity cụ thể. Khi đó có thể đặt nó trong domain service hoặc policy. Ví dụ chính sách giảm giá phụ thuộc vào hạng thành viên và tổng giá trị giỏ hàng.
+A rule may involve multiple objects without naturally belonging to a specific entity. In that case, you can place it in a domain service or policy. For example, a discount policy depending on membership tier and cart total.
 
 ```java
 public final class DiscountPolicy {
@@ -258,15 +258,15 @@ public final class DiscountPolicy {
 }
 ```
 
-Đây là ví dụ minh họa; `Money`, `Percentage` và phương thức so sánh cần dùng cùng đơn vị tiền tệ. Unit test của policy chỉ cần đưa các giá trị miền vào và kiểm tra mức giảm. Không cần tải thành viên từ database trong test này. Việc lấy dữ liệu và phối hợp repository thuộc use case ở tầng ứng dụng.
+This is an illustrative example; `Money`, `Percentage`, and comparison methods must use consistent currency units. Unit tests for the policy only pass domain values in and verify the discount level. There is no need to load the member from a database in this test. Fetching data and coordinating repositories belong to the use case in the application layer.
 
-Nếu domain service thật sự phụ thuộc một nguồn dữ liệu hoặc dịch vụ ngoài, hãy xem xét tách phần quyết định thuần khỏi phần truy xuất. Có thể truyền các giá trị đã tải vào policy, hoặc định nghĩa một cổng phù hợp khi phụ thuộc là một phần không thể tránh của hợp đồng. Mục tiêu là kiểm thử quy tắc mà không cần dựng hệ thống bên ngoài.
+If a domain service genuinely depends on a data source or external service, consider separating the pure decision logic from data retrieval. You can pass already-loaded values into the policy, or define a suitable port when the dependency is an unavoidable part of the contract. The goal is to test rules without standing up external systems.
 
-## 8. Kiểm thử thời gian, ngẫu nhiên và các nguồn không xác định
+## 8. Testing time, randomness, and non-deterministic sources
 
-Quy tắc có thể phụ thuộc thời gian, chẳng hạn đơn hàng chỉ được hủy trong vòng 24 giờ. Nếu mô hình gọi trực tiếp `Instant.now()` hoặc `LocalDate.now()`, test có thể phụ thuộc thời điểm chạy và trở nên khó lặp lại.
+Rules can depend on time, such as an order only being cancellable within 24 hours. If the model calls `Instant.now()` or `LocalDate.now()` directly, tests may depend on when they run and become non-repeatable.
 
-Hãy đưa `Clock` hoặc thời điểm hiện tại vào hành vi:
+Pass `Clock` or the current timestamp into the behavior:
 
 ```java
 public boolean canCancel(Instant requestedAt) {
@@ -275,13 +275,13 @@ public boolean canCancel(Instant requestedAt) {
 }
 ```
 
-Hoặc truyền `Clock` qua một domain service nếu việc đọc thời gian là trách nhiệm của service đó. Trong test, dùng `Clock.fixed(...)` hoặc truyền `Instant` cụ thể để kiểm tra đúng tại hạn, trước hạn và sau hạn.
+Or inject `Clock` into a domain service if reading time is that service's responsibility. In tests, use `Clock.fixed(...)` or pass a specific `Instant` to verify right at the deadline, before the deadline, and after the deadline.
 
-Tương tự, nếu quy tắc cần sinh ID ngẫu nhiên, hãy tiêm một `IdGenerator` hoặc tạo ID ở application layer rồi truyền vào factory. Test có thể dùng generator cố định để kết quả lặp lại được. Không nên phụ thuộc vào `Thread.sleep`, đồng hồ máy hoặc thứ tự ngẫu nhiên của collection để kiểm tra quy tắc.
+Similarly, if a rule needs to generate random IDs, inject an `IdGenerator` or create the ID in the application layer and pass it to the factory. Tests can use a fixed generator so results are reproducible. Do not rely on `Thread.sleep`, the machine clock, or random collection iteration order to verify rules.
 
-## 9. Kiểm thử theo bảng trường hợp và kiểm thử dựa trên thuộc tính
+## 9. Parameterized tests and property-based testing
 
-Với quy tắc có nhiều giá trị đầu vào, kiểm thử tham số hóa giúp tránh lặp code và làm rõ các trường hợp biên.
+For rules with many input values, parameterized tests avoid code duplication and highlight boundary cases.
 
 ```java
 @ParameterizedTest
@@ -301,68 +301,68 @@ void quantityMustBePositive(int quantity, boolean valid) {
 }
 ```
 
-Với miền đầu vào lớn, **property-based testing** có thể tạo nhiều giá trị tự động để kiểm tra một thuộc tính tổng quát. Ví dụ, với mọi số lượng dương không vượt tồn kho, `reserve(quantity)` phải làm giảm `available` đúng bằng quantity và tăng `reserved` tương ứng; tổng `available + reserved` phải được giữ nguyên nếu mô hình không có thao tác xuất kho.
+For large input spaces, **property-based testing** can automatically generate many values to verify a general property. For example, for any positive quantity not exceeding stock, `reserve(quantity)` must decrease `available` by exactly `quantity` and increase `reserved` accordingly; the sum `available + reserved` must remain constant if the model has no stock-issue operation.
 
-Property-based testing hữu ích khi có nhiều tổ hợp trạng thái hoặc phép toán. Tuy nhiên, nó bổ sung cho các ví dụ cụ thể chứ không thay thế chúng. Những trường hợp nghiệp vụ quan trọng như đúng hạn, hết hạn, trạng thái đã giao hoặc mức giảm giá theo chính sách vẫn nên có test tên rõ ràng để người đọc hiểu ý nghĩa.
+Property-based testing is useful when there are many state combinations or arithmetic operations. However, it complements concrete examples rather than replacing them. Important business scenarios such as right at the deadline, past expiration, shipped status, or policy discount tiers should still have clearly named tests so readers understand their meaning.
 
-## 10. Tạo dữ liệu kiểm thử dễ đọc
+## 10. Writing readable test data
 
-Test nên làm nổi bật điều kiện quan trọng. Nếu mọi test phải khai báo hàng chục trường không liên quan, người đọc khó nhận ra điều gì làm hành vi thay đổi.
+Tests should highlight the important conditions. If every test must declare dozens of unrelated fields, readers struggle to see what drives behavior changes.
 
-Một số cách tổ chức dữ liệu:
+Some ways to organize test data:
 
-- Dùng factory nhỏ như `anOrder()` hoặc `aPaidOrder()` để tạo trạng thái thường dùng.
-- Dùng builder khi đối tượng có nhiều trường tùy chọn, nhưng để mặc định hợp lệ và nêu rõ những trường thay đổi trong từng test.
-- Dùng value object thay cho chuỗi hoặc số nguyên không có ngữ nghĩa nếu chúng giúp tránh nhầm lẫn.
-- Tránh fixture dùng chung có thể bị một test sửa và làm ảnh hưởng test khác.
-- Không tạo một framework test lớn hơn mô hình đang kiểm thử; helper nên đơn giản và gần với test.
+- Use small factories like `anOrder()` or `aPaidOrder()` to create common states.
+- Use builders when an object has many optional fields, keeping valid defaults and making explicit only the fields altered in each test.
+- Use value objects instead of meaningless strings or integers when they prevent confusion.
+- Avoid shared fixtures that one test could mutate and affect another test.
+- Do not build a test framework larger than the model under test; helpers should stay simple and close to the tests.
 
-Tên test có thể diễn đạt theo mẫu `given...when...then...` hoặc `should...when...`. Ví dụ `shippedOrderCannotBeCancelled` nói rõ trạng thái ban đầu và hành vi bị từ chối. Tên như `testCancel2` không cho người đọc biết quy tắc nào đang được bảo vệ.
+Test names can follow `given...when...then...` or `should...when...` patterns. For instance, `shippedOrderCannotBeCancelled` clearly communicates initial state and rejected behavior. A name like `testCancel2` tells readers nothing about which rule is being protected.
 
-## 11. Những gì không nên kiểm tra trong unit test miền
+## 11. What should not be checked in domain unit tests
 
-Unit test miền không phải nơi xác minh JPA mapping, SQL, transaction của Spring, serialization HTTP hoặc kết nối broker. Những điều đó thuộc kiểm thử tích hợp hoặc kiểm thử hợp đồng ở ranh giới tương ứng.
+Domain unit tests are not the place to verify JPA mapping, SQL, Spring transactions, HTTP serialization, or broker connectivity. Those belong to integration tests or contract tests at the corresponding boundaries.
 
-| Câu hỏi cần xác minh | Loại kiểm thử phù hợp |
+| Question to verify | Suitable test type |
 |---|---|
-| Đơn đã giao có bị từ chối khi hủy không? | Unit test mô hình miền |
-| Tổng tiền được tính theo quy tắc làm tròn nào? | Unit test value object/domain model |
-| Use case tải đơn, kiểm tra quyền và gọi hành vi theo đúng trình tự không? | Unit test tầng ứng dụng với fake port |
-| JPA adapter ánh xạ trạng thái và lưu đơn đúng không? | Integration test repository/adapter |
-| Endpoint chuyển lỗi miền thành HTTP response đúng không? | Controller/API test |
-| Transaction rollback khi ghi thất bại không? | Integration test với transaction thật |
+| Is a shipped order rejected when cancelled? | Domain model unit test |
+| Which rounding rule is used to calculate the total? | Value object / domain model unit test |
+| Does the use case load the order, check permissions, and call behavior in order? | Application layer unit test with fake ports |
+| Does the JPA adapter map status and save the order properly? | Repository/adapter integration test |
+| Does the endpoint translate domain errors into the right HTTP response? | Controller/API test |
+| Does the transaction roll back when persistence fails? | Integration test with real transactions |
 
-Không nên mock chính đối tượng miền để kiểm tra hành vi của nó. Nếu `Order` được mock, test chỉ xác minh cách caller tương tác với mock chứ không kiểm tra bất biến thực của `Order`. Hãy tạo đối tượng thật và gọi hành vi thật; chỉ thay thế phụ thuộc ở ranh giới khi cần.
+Do not mock the domain object itself to test its behavior. If `Order` is mocked, the test only verifies how a caller interacts with the mock rather than checking `Order`'s actual invariants. Instantiate real objects and invoke real behavior; only substitute dependencies at boundaries when needed.
 
-## 12. Tổ chức test theo hành vi và bảo trì lâu dài
+## 12. Organizing tests by behavior for long-term maintenance
 
-Một test suite tốt tập trung vào quy tắc có ý nghĩa, không chạy theo số lượng assertion hoặc số dòng code. Khi một quy tắc thay đổi, test cần chỉ ra chính xác hành vi cũ nào không còn đúng và hành vi mới nào phải được bảo vệ.
+A good test suite focuses on meaningful rules rather than chasing assertion counts or lines of code. When a rule changes, tests should pinpoint which old behavior no longer holds and which new behavior must be protected.
 
-Các nguyên tắc hữu ích:
+Helpful principles:
 
-1. Mỗi test nên kiểm tra một hành vi hoặc một nhóm kết quả liên quan chặt chẽ.
-2. Tạo trạng thái ban đầu rõ ràng; tránh phụ thuộc thứ tự chạy test.
-3. Kiểm tra cả kết quả thành công, trường hợp bị từ chối và trạng thái sau khi từ chối.
-4. Ưu tiên hành vi công khai và kết quả quan sát được thay vì private method.
-5. Dùng dữ liệu biên và trường hợp nghiệp vụ có ý nghĩa, không chỉ dữ liệu “đẹp”.
-6. Giữ test độc lập với framework và môi trường khi đang kiểm tra quy tắc thuần.
-7. Khi test khó viết nếu không khởi động hạ tầng, xem lại xem mô hình có đang phụ thuộc không cần thiết vào hạ tầng hay không.
+1. Each test should verify one behavior or a tightly related group of outcomes.
+2. Establish clear initial state; avoid execution-order dependencies.
+3. Verify success outcomes, rejected cases, and state after rejection.
+4. Prefer public behavior and observable outcomes over private methods.
+5. Use boundary values and meaningful business cases, not just "happy" data.
+6. Keep tests independent of frameworks and environments when testing pure rules.
+7. When a test is hard to write without booting infrastructure, check whether the model has unnecessary infrastructure dependencies.
 
-Không phải mọi getter hoặc dòng gán đều cần test riêng. Hãy ưu tiên những quy tắc nếu bị sai sẽ làm hệ thống đưa ra quyết định nghiệp vụ sai, phá vỡ trạng thái hoặc gây thiệt hại cho người dùng.
+Not every getter or assignment statement needs its own test. Prioritize rules whose failure would cause the system to make wrong business decisions, corrupt state, or harm users.
 
-## 13. Checklist cho một bộ unit test miền
+## 13. Checklist for a domain unit test suite
 
-Trước khi hoàn tất test cho một aggregate, entity, value object hoặc policy, hãy hỏi:
+Before wrapping up tests for an aggregate, entity, value object, or policy, ask:
 
-1. Các bất biến phải đúng khi tạo đối tượng là gì?
-2. Những hành vi công khai nào có thể thay đổi trạng thái?
-3. Với mỗi hành vi, trạng thái nào được phép và trạng thái nào phải bị từ chối?
-4. Khi hành động bị từ chối, đối tượng có giữ nguyên trạng thái không?
-5. Các giá trị biên, null, rỗng, tiền tệ, thời gian và giới hạn đã được kiểm tra chưa?
-6. Có nguồn không xác định như clock hoặc ID generator cần được tiêm để test ổn định không?
-7. Test có tạo đối tượng miền thật và chạy không cần Spring/database không?
-8. Test có tập trung vào hành vi quan sát được thay vì chi tiết triển khai không?
+1. What invariants must hold when creating the object?
+2. Which public behaviors can modify state?
+3. For each behavior, which states are allowed and which must be rejected?
+4. When an action is rejected, does the object preserve its prior state?
+5. Have boundary values, nulls, empty values, currencies, timestamps, and limits been tested?
+6. Are there non-deterministic sources such as clocks or ID generators that should be injected for test stability?
+7. Do the tests create real domain objects and run without Spring/database?
+8. Do the tests focus on observable behavior rather than implementation details?
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-Kiểm thử quy tắc, hành vi và bất biến trực tiếp trên mô hình miền giúp xác nhận trạng thái hợp lệ mà không phụ thuộc Spring, database hay dịch vụ bên ngoài. Hãy kiểm tra hành vi công khai của entity, aggregate, value object và domain service; bao gồm trường hợp hợp lệ, ranh giới, trường hợp bị từ chối và trạng thái sau lỗi. Dùng dữ liệu xác định, clock hoặc generator có thể kiểm soát, test tham số hóa và property-based testing khi phù hợp. Unit test miền không thay thế integration test cho repository, transaction hay API; mỗi loại kiểm thử cần xác minh đúng ranh giới của nó. Bộ test tốt bảo vệ các quyết định nghiệp vụ quan trọng và giúp mô hình có thể thay đổi mà vẫn giữ được những bất biến đã cam kết.
+Testing rules, behaviors, and invariants directly on the domain model verifies valid state without depending on Spring, databases, or external services. Test public behaviors of entities, aggregates, value objects, and domain services, covering valid cases, boundaries, rejected cases, and post-error state. Use deterministic data, controllable clocks or generators, parameterized tests, and property-based testing where appropriate. Domain unit tests do not replace integration tests for repositories, transactions, or APIs; each test type must verify its proper boundary. A solid test suite protects key business decisions and enables the model to evolve while preserving its committed invariants.

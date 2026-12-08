@@ -1,36 +1,36 @@
-# Kiểm thử xử lý đồng thời mà không phụ thuộc sleep tùy tiện
+# Testing Concurrency Without Depending on Arbitrary Sleeps
 
-Pipeline reactive thường xử lý nhiều tác vụ cùng lúc: gọi hai dịch vụ độc lập, giới hạn số request đang chạy bằng `flatMap`, chuyển công việc sang scheduler khác hoặc xử lý tín hiệu đến từ nhiều nguồn. Các lỗi về thứ tự, race condition và cancellation thường chỉ xuất hiện khi những tác vụ đó tương tác.
+Reactive pipelines often run multiple tasks at once: calling two independent services, capping active requests with `flatMap`, offloading work to another scheduler, or handling signals arriving from multiple sources. Bugs in ordering, race conditions, and cancellation often appear only when those tasks interact.
 
-Một cách kiểm thử thiếu ổn định là chèn `Thread.sleep` để “đợi đủ lâu” rồi kiểm tra kết quả. Thời gian chạy thay đổi theo máy, tải CI, scheduler và trạng thái thread. Sleep có thể làm test chậm nhưng vẫn không bảo đảm sự kiện đã xảy ra đúng lúc cần kiểm tra.
+An unstable way to test this is inserting `Thread.sleep` to "wait long enough" and then checking the result. Execution duration varies by machine, CI load, scheduler, and thread state. Sleeping can make tests slow while still failing to guarantee an event occurred at the exact moment needed for verification.
 
-Với Project Reactor, có thể kiểm soát tín hiệu bằng `StepVerifier` và `TestPublisher`, điều khiển thời gian bằng virtual time, và dùng latch hoặc barrier có timeout khi cần xác minh các thread thực sự chạy đồng thời. Mục tiêu là tạo ra một thứ tự hoặc điểm đồng bộ xác định để kiểm thử hành vi, thay vì đoán thời điểm bằng thời gian chờ tùy ý.
+With Project Reactor, you can control signals via `StepVerifier` and `TestPublisher`, control time via virtual time, and use latches or barriers with timeouts when you need to verify threads actually run concurrently. The goal is creating a deterministic ordering or synchronization point to test behavior, rather than guessing timing with arbitrary waits.
 
-## 1. Phân biệt thời gian, thứ tự và đồng thời
+## 1. Distinguishing Time, Ordering, and Concurrency
 
-Ba khía cạnh này thường bị trộn lẫn trong test:
+These three aspects are often conflated in tests:
 
-- **Thời gian:** một tín hiệu cần phát sau một khoảng thời gian, ví dụ `delay`, `timeout` hoặc `interval`.
-- **Thứ tự:** tín hiệu A phải đến trước B, hoặc một Publisher con chỉ được subscribe sau khi nguồn cha phát giá trị.
-- **Đồng thời:** nhiều tác vụ có khoảng thời gian thực thi chồng lấp, chẳng hạn hai request đã bắt đầu trước khi một request nào được phép hoàn tất.
+- **Time:** a signal must fire after a duration, such as `delay`, `timeout`, or `interval`.
+- **Ordering:** signal A must arrive before B, or an inner Publisher is subscribed to only after the parent source emits a value.
+- **Concurrency:** multiple tasks have overlapping execution windows—for example, two requests have both started before either is allowed to complete.
 
-Mỗi mục tiêu cần công cụ phù hợp:
+Each goal requires the right tool:
 
-| Điều cần xác minh | Công cụ phù hợp |
+| What to Verify | Appropriate Tool |
 |---|---|
-| Giá trị và terminal signal theo thứ tự | `StepVerifier` |
-| Điều khiển chính xác lúc nguồn phát tín hiệu | `TestPublisher` hoặc `Sinks.One` |
-| Timer, delay, interval, timeout | `StepVerifier.withVirtualTime` |
-| Nhiều tác vụ thực sự cùng chạy | `CountDownLatch`, `CyclicBarrier` hoặc `Phaser` có timeout |
-| Giới hạn số Publisher con đang hoạt động | `flatMap` kết hợp gate điều khiển được |
-| Nhánh fallback có được subscribe | `PublisherProbe` |
-| Cancellation được truyền lên nguồn | `thenCancel` và hook quan sát cancellation |
+| Values and terminal signals in order | `StepVerifier` |
+| Precise timing of source signal emissions | `TestPublisher` or `Sinks.One` |
+| Timers, delays, intervals, timeouts | `StepVerifier.withVirtualTime` |
+| Multiple tasks actually running concurrently | `CountDownLatch`, `CyclicBarrier`, or `Phaser` with timeout |
+| Limit on active inner Publishers | `flatMap` combined with controllable gates |
+| Whether a fallback branch was subscribed to | `PublisherProbe` |
+| Cancellation propagation to the source | `thenCancel` and cancellation-observation hooks |
 
-Một test tốt xác định được điều kiện cần đạt và điểm đồng bộ cần thiết. Nó không cần giả định rằng “sau 100 mili giây chắc chắn tác vụ đã chạy xong”.
+A good test defines the condition to reach and the synchronization point required. It does not need to assume that "after 100 milliseconds the task has surely finished."
 
-## 2. Xác minh tín hiệu bằng StepVerifier
+## 2. Verifying Signals with StepVerifier
 
-`StepVerifier` đăng ký vào Publisher và cho phép khai báo các tín hiệu mong đợi. Các bước xác minh được thực thi theo thứ tự; test chỉ tiến sang bước tiếp theo khi tín hiệu tương ứng đã xuất hiện.
+`StepVerifier` subscribes to a Publisher and lets you declare expected signals. Verification steps execute sequentially; the test advances to the next step only after the corresponding signal has appeared.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -50,9 +50,9 @@ void kiemTraThuTuPhatDuLieu() {
 }
 ~~~
 
-Không cần sleep vì `verifyComplete` chờ giao thức Publisher hoàn tất và kiểm tra các phần tử theo đúng thứ tự. Nếu pipeline phát sai giá trị, thiếu phần tử, phát thêm phần tử hoặc kết thúc bằng lỗi, test sẽ thất bại.
+No sleep is needed because `verifyComplete` awaits Publisher completion and verifies elements in exact order. If the pipeline emits wrong values, misses elements, emits extra elements, or ends with an error, the test fails.
 
-Có thể gom các kỳ vọng liên tiếp bằng `expectNext`:
+Consecutive expectations can be grouped with `expectNext`:
 
 ~~~java
 StepVerifier.create(Flux.just("A", "B", "C"))
@@ -60,11 +60,11 @@ StepVerifier.create(Flux.just("A", "B", "C"))
     .verifyComplete();
 ~~~
 
-Khi kiểm tra kết quả từ `flatMap`, hãy nhớ rằng thứ tự phát toàn cục thường không được bảo đảm. Nếu nghiệp vụ chỉ yêu cầu đủ tập kết quả, dùng predicate hoặc thu thập rồi so sánh theo tập hợp. Chỉ khẳng định thứ tự nếu toán tử và hợp đồng nguồn thực sự bảo đảm thứ tự đó.
+When checking results from `flatMap`, remember that global emission order is usually not guaranteed. If business rules only require the complete set of results, use a predicate or collect and compare as a set. Assert ordering only if the operator and source contract genuinely guarantee that order.
 
-## 3. Điều khiển nguồn bằng TestPublisher
+## 3. Controlling the Source with TestPublisher
 
-`TestPublisher` là Publisher dành cho kiểm thử. Test chủ động quyết định lúc nào phát phần tử, lỗi hoặc completion. Nhờ đó, có thể tạo một interleaving cụ thể mà không phụ thuộc scheduler hoặc tốc độ máy.
+`TestPublisher` is a Publisher built for testing. The test actively decides when to emit elements, errors, or completion. Thus, you can create a specific interleaving independent of schedulers or machine speed.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -89,21 +89,21 @@ void chuDongPhatTinHieuTheoTungBuoc() {
 }
 ~~~
 
-Ở đây, `StepVerifier.then` chạy hành động do test cung cấp. Test phát một phần tử rồi đợi kết quả tương ứng trước khi phát phần tử kế tiếp. Có thể dùng cách này để kiểm tra:
+Here, `StepVerifier.then` runs test-supplied actions. The test emits one element and waits for the corresponding output before emitting the next element. You can use this technique to verify:
 
-- Một Publisher con chỉ được tạo sau khi nguồn cha phát giá trị.
-- Dữ liệu được buffer khi downstream chưa yêu cầu.
-- Lỗi xảy ra trước hoặc sau một phần tử cụ thể.
-- Một nhánh được hủy khi nhánh khác thắng cuộc.
-- Nguồn hoàn tất rỗng và kích hoạt fallback.
+- An inner Publisher is created only after the parent source emits a value.
+- Data is buffered when downstream has not requested yet.
+- An error occurs before or after a specific element.
+- One branch is cancelled when another branch wins.
+- The source completes empty and triggers a fallback.
 
-`TestPublisher` phù hợp để kiểm soát tín hiệu của nguồn trong test. Nó không tự mô phỏng mọi hành vi của một HTTP client, database driver hoặc thread pool thực tế; những thành phần đó nên được thay bằng fake hoặc adapter có thể điều khiển.
+`TestPublisher` fits controlling source signals in tests. It does not automatically simulate every detail of an actual HTTP client, database driver, or thread pool; replace those components with controllable fakes or adapters.
 
-## 4. Kiểm thử thời gian bằng virtual time
+## 4. Testing Time with Virtual Time
 
-Các toán tử như `delayElements`, `interval`, `delay` và `timeout` dựa trên scheduler. Nếu dùng thời gian thực, test phải chờ thật và có thể chậm hoặc flaky trên CI.
+Operators like `delayElements`, `interval`, `delay`, and `timeout` rely on schedulers. Using real time forces tests to wait in real time and can be slow or flaky on CI.
 
-`StepVerifier.withVirtualTime` thay scheduler mặc định bằng virtual scheduler trong phạm vi kiểm thử. Khi test gọi `thenAwait`, đồng hồ ảo tiến lên mà không phải chờ cùng khoảng thời gian ngoài đời.
+`StepVerifier.withVirtualTime` swaps default schedulers for a virtual scheduler within the test scope. When the test calls `thenAwait`, the virtual clock advances without waiting the same real-world duration.
 
 ~~~java
 import java.time.Duration;
@@ -123,9 +123,9 @@ void intervalDuocDieuKhienBangVirtualTime() {
 }
 ~~~
 
-Publisher cần được tạo bên trong supplier truyền cho `withVirtualTime`. Nếu tạo `Flux.interval` trước khi gọi phương thức này, nó có thể đã giữ scheduler thật và không chịu sự điều khiển của virtual time.
+The Publisher must be created inside the supplier passed to `withVirtualTime`. If you create `Flux.interval` before calling this method, it may have captured the real scheduler and escape virtual time control.
 
-Có thể kiểm tra timeout mà không chờ năm giây thực:
+You can test a timeout without waiting five real seconds:
 
 ~~~java
 @Test
@@ -141,13 +141,13 @@ void timeoutDuocKiemThuKhongCanSleep() {
 }
 ~~~
 
-Virtual time thích hợp với logic thời gian do Reactor scheduler quản lý. Nó không tự điều khiển HTTP request thật, database driver, executor tùy chỉnh hoặc API dùng đồng hồ hệ thống trực tiếp. Với những thành phần đó, hãy inject scheduler/clock hoặc dùng fake để test có thể điều khiển.
+Virtual time suits timing logic managed by Reactor schedulers. It does not automatically control real HTTP requests, database drivers, custom executors, or APIs reading the system clock directly. For those components, inject a scheduler/clock or use controllable fakes in tests.
 
-## 5. Phân biệt thenAwait và expectNoEvent
+## 5. Distinguishing thenAwait and expectNoEvent
 
-`thenAwait(duration)` tiến thời gian hoặc chờ một khoảng thời gian tùy loại StepVerifier đang dùng. Với virtual time, nó tiến đồng hồ ảo. Với verifier thông thường, nó chờ thời gian thực và chỉ nên dùng khi thời gian chờ là một phần có chủ đích của hợp đồng.
+`thenAwait(duration)` advances time or waits a duration depending on the StepVerifier variant used. With virtual time, it advances the virtual clock. With a standard verifier, it waits in real time and should be used only when waiting is an intentional part of the contract.
 
-`expectNoEvent(duration)` xác minh rằng không có tín hiệu nào xuất hiện trong khoảng đó. Nó cũng xem subscription là một event, vì vậy nên gọi `expectSubscription()` trước khi dùng.
+`expectNoEvent(duration)` verifies that no signals appear during that window. It also counts subscription as an event, so call `expectSubscription()` beforehand.
 
 ~~~java
 StepVerifier.withVirtualTime(() ->
@@ -162,13 +162,13 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ~~~
 
-Test trên kiểm tra phần tử đầu tiên chưa xuất hiện trong 500 mili giây ảo đầu tiên, sau đó xuất hiện ở mốc một giây. Không dùng `expectNoEvent` để “đoán” một tác vụ nền đã chạy xong; hãy dùng nó khi hợp đồng thực sự quy định không có tín hiệu trong một khoảng thời gian.
+The test above verifies that the first element has not appeared within the first 500 virtual milliseconds, and then appears at the one-second mark. Do not use `expectNoEvent` to "guess" that a background task has finished; use it when the contract truly specifies silence over a period.
 
-## 6. Kiểm tra hai tác vụ thực sự chạy đồng thời
+## 6. Verifying Two Tasks Actually Run Concurrently
 
-Virtual time kiểm soát timer, nhưng không chứng minh hai thread thật sự chồng lấp. Để xác minh đồng thời, có thể dùng `CountDownLatch` làm cổng đồng bộ.
+Virtual time controls timers, yet does not prove two threads actually overlap. To verify concurrency, you can use `CountDownLatch` as a synchronization gate.
 
-Trong ví dụ, hai tác vụ chỉ hoàn tất sau khi cả hai đã đi vào phần xử lý. Test chờ latch với timeout hữu hạn rồi mở cổng:
+In the example, two tasks finish only after both have entered processing. The test awaits the latch with a finite timeout and then opens the gate:
 
 ~~~java
 import java.time.Duration;
@@ -218,7 +218,7 @@ void haiTacVuDaBatDauTruocKhiMotTacVuHoanTat() {
                 try {
                     assertTrue(
                         entered.await(2, TimeUnit.SECONDS),
-                        "Cả hai tác vụ phải bắt đầu trước khi mở cổng"
+                        "Both tasks must start before opening the gate"
                     );
                 } catch (InterruptedException error) {
                     Thread.currentThread().interrupt();
@@ -239,15 +239,15 @@ void haiTacVuDaBatDauTruocKhiMotTacVuHoanTat() {
 }
 ~~~
 
-Hai lời gọi được subscribe trên scheduler có ít nhất hai worker. Mỗi lời gọi giảm bộ đếm `entered`, rồi chờ `release`. Test chỉ mở cổng sau khi cả hai đã vào phần xử lý. Nếu pipeline vô tình tuần tự hóa hai lời gọi, latch không đạt ngưỡng trong thời gian giới hạn và test báo lỗi.
+Both calls are subscribed on a scheduler with at least two workers. Each call decrements `entered`, then waits on `release`. The test opens the gate only after both have entered processing. If the pipeline accidentally serializes the two calls, the latch never reaches zero within the timeout and the test fails.
 
-Điểm quan trọng là timeout ở đây chỉ bảo vệ test khỏi treo vô hạn. Điều kiện thành công là cả hai tác vụ đã thực sự đến latch trước khi cổng được mở, không phải “đã chờ đủ lâu nên chắc chúng đã chạy”.
+The crucial point is that the timeout here only protects the test from hanging forever. The passing condition is that both tasks actually reached the latch before the gate opened, not "we waited long enough so they probably ran."
 
-Không đặt latch chặn trên event loop hoặc scheduler có số worker bị giới hạn quá nhỏ. Trong ví dụ, công việc chờ được chuyển sang một bounded elastic scheduler có hai worker và scheduler được dispose sau test.
+Do not block on latches on an event loop or a scheduler with too few workers. In the example, the waiting work is offloaded onto a bounded elastic scheduler with two workers, and the scheduler is disposed after the test.
 
-## 7. Kiểm tra giới hạn concurrency của flatMap
+## 7. Testing flatMap's Concurrency Limit
 
-`flatMap(mapper, concurrency)` giới hạn số Publisher con được subscribe đồng thời. Có thể kiểm tra giới hạn này bằng các `Sinks.One` làm cổng hoàn tất cho từng Publisher con.
+`flatMap(mapper, concurrency)` caps how many inner Publishers are subscribed to concurrently. You can test this limit using `Sinks.One` instances as completion gates for individual inner Publishers.
 
 ~~~java
 import java.util.List;
@@ -307,15 +307,15 @@ void flatMapKhongVuotQuaConcurrencyDaDat() {
 }
 ~~~
 
-Hai Publisher với ID 1 và 2 được subscribe trước. Khi gate của ID 2 phát giá trị và hoàn tất, `flatMap` mới subscribe Publisher thứ ba. Bộ đếm `maxActive` xác nhận số nhánh đồng thời không vượt quá hai.
+The two Publishers with IDs 1 and 2 are subscribed to first. Only when ID 2's gate emits a value and completes does `flatMap` subscribe to the third Publisher. The `maxActive` counter confirms active concurrent branches never exceeded two.
 
-Test chủ động điều khiển thứ tự hoàn tất nên không cần khẳng định thứ tự phát tự nhiên của các tác vụ. Trong ví dụ, ta cố ý phát gate 2 trước gate 1 để chứng minh `flatMap` có thể phát kết quả theo thời điểm Publisher con hoàn tất.
+The test explicitly controls completion order and therefore does not depend on natural task timing. In the example, we deliberately trigger gate 2 before gate 1 to demonstrate that `flatMap` can emit results in the order inner Publishers complete.
 
-Nếu yêu cầu nghiệp vụ cần giữ thứ tự nguồn, hãy kiểm thử với `flatMapSequential` hoặc `concatMap` theo hợp đồng tương ứng. Không nên sửa test để mong `flatMap` luôn phát theo thứ tự đầu vào.
+If business requirements demand preserving source order, test with `flatMapSequential` or `concatMap` per their contracts. Do not alter tests to expect `flatMap` to always emit in input order.
 
-## 8. Kiểm thử cancellation mà không chờ thời gian
+## 8. Testing Cancellation Without Waiting on Time
 
-Cancellation là một tín hiệu điều khiển quan trọng. Có thể dùng `thenCancel` để hủy subscription tại một điểm xác định và kiểm tra nguồn đã nhận cancellation:
+Cancellation is an important control signal. You can use `thenCancel` to cancel the subscription at a chosen point and verify the source received cancellation:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -334,13 +334,13 @@ void cancellationDuocTruyenDenNguon() {
 }
 ~~~
 
-Cách này xác minh hành vi hủy trực tiếp mà không cần sleep để chờ một callback. Với resource thực như socket hoặc database cursor, hãy đặt hook quan sát cleanup hoặc dùng fake resource có trạng thái đóng/hủy để kiểm tra hành vi tương ứng.
+This directly verifies cancellation behavior without sleeping to wait for a callback. For real resources like sockets or database cursors, attach a cleanup observation hook or use a fake resource exposing closed/cancelled state to check the corresponding behavior.
 
-Không đồng nhất cancellation với completion. Khi downstream hủy, nguồn không bắt buộc phát `onComplete`; test cần xác minh cancellation bằng hook hoặc probe phù hợp.
+Do not equate cancellation with completion. When downstream cancels, the source is not required to emit `onComplete`; tests must verify cancellation via an appropriate hook or probe.
 
-## 9. Dùng PublisherProbe để xác minh nhánh được subscribe
+## 9. Using PublisherProbe to Verify Which Branch Was Subscribed
 
-Một test có thể nhận đúng kết quả nhưng vẫn đi qua nhánh xử lý không mong muốn. `PublisherProbe` giúp xác minh một Publisher có được subscribe, request hoặc cancel hay không.
+A test can receive the expected output while still taking an unintended execution branch. `PublisherProbe` helps verify whether a Publisher was subscribed to, requested, or cancelled.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -364,11 +364,11 @@ void emptyKichHoatFallback() {
 }
 ~~~
 
-Probe hữu ích khi kiểm tra retry, fallback, nhánh cache hoặc Publisher con được chọn theo điều kiện. Nó làm rõ đường đi của pipeline mà không cần thêm log hoặc chờ một khoảng thời gian.
+Probes are useful when testing retries, fallbacks, cache branches, or conditionally selected inner Publishers. They clarify the pipeline's path without adding log statements or waiting for a period of time.
 
-## 10. Kiểm thử lỗi và retry bằng tín hiệu điều khiển
+## 10. Testing Errors and Retries Using Controlled Signals
 
-Để kiểm tra retry, hãy tạo nguồn có thể phát lỗi theo số lần gọi thay vì dùng sleep để tạo lỗi “đến muộn”:
+To test retries, create a source that emits errors based on invocation count instead of sleeping to simulate "late" errors:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -397,42 +397,41 @@ void retryLaiKhiNguonThatBaiTamThoi() {
 }
 ~~~
 
-Nguồn phát lỗi ở hai lần subscribe đầu và phát giá trị ở lần thứ ba. `retry(2)` tạo lại subscription tối đa hai lần sau lần đầu. Test xác minh số lần thử chính xác mà không phụ thuộc thời gian.
+The source emits errors on the first two subscriptions and emits a value on the third. `retry(2)` re-subscribes at most twice after the initial attempt. The test verifies the exact attempt count without relying on time.
 
-Với retry có delay, kết hợp `withVirtualTime` để tiến thời gian ảo. Nếu cần kiểm tra backoff, hãy xác minh các mốc delay và số lần subscribe bằng counter hoặc probe.
+For retries with delays, combine with `withVirtualTime` to advance virtual time. If you need to verify backoff, check delay milestones and subscription counts using counters or probes.
 
-## 11. Những giới hạn cần nhớ khi kiểm thử concurrency
+## 11. Limitations to Keep in Mind When Testing Concurrency
 
-Không phải mọi test đều có thể trở nên hoàn toàn xác định bằng virtual time. Virtual time điều khiển scheduler tương thích với Reactor; nó không ép một thread Java bất kỳ dừng hoặc chạy theo ý muốn.
+Not every test can be made completely deterministic via virtual time. Virtual time controls Reactor-compatible schedulers; it does not force an arbitrary Java thread to pause or run on command.
 
-Một số nguyên tắc thực tế:
+Practical guidelines:
 
-- Dùng `TestPublisher` để điều khiển thứ tự phát tín hiệu của nguồn.
-- Dùng virtual time cho timer của Reactor thay vì chờ thời gian thật.
-- Dùng latch hoặc barrier có timeout để tạo điểm đồng bộ giữa thread thật.
-- Inject `Scheduler`, `Clock` hoặc client interface để test có thể thay bằng implementation điều khiển được.
-- Khi dùng `flatMap`, chỉ khẳng định thứ tự phát nếu toán tử bảo đảm thứ tự.
-- Không dùng một latch không có timeout; test có thể treo vô hạn khi pipeline lỗi.
-- Luôn mở gate trong `finally` và dispose scheduler do test tự tạo.
-- Không dùng `System.gc()` hoặc đo thời gian chạy để suy luận rằng một task đã kết thúc.
-- Tránh chia sẻ mutable collection không thread-safe giữa các nhánh chạy đồng thời.
-- Với race condition hiếm, bổ sung stress test hoặc lặp nhiều interleaving; một lần chạy thành công không chứng minh không có race.
+- Use `TestPublisher` to control the order of source signal emissions.
+- Use virtual time for Reactor timers instead of waiting in real time.
+- Use latches or barriers with timeouts to create synchronization points between real threads.
+- Inject `Scheduler`, `Clock`, or client interfaces so tests can substitute controllable implementations.
+- When using `flatMap`, assert emission order only if the operator guarantees order.
+- Never use a latch without a timeout; the test can hang forever when a pipeline fails.
+- Always release gates in `finally` and dispose schedulers created by the test.
+- Do not use `System.gc()` or elapsed runtime measurements to infer that a task finished.
+- Avoid sharing non-thread-safe mutable collections across concurrent branches.
+- For rare race conditions, add stress tests or repeat multiple interleavings; a single passing run does not prove the absence of races.
 
-Nếu test cần kiểm tra một race giữa hai thao tác, hãy xác định điểm mà cả hai thread phải đạt tới trước khi tiếp tục. `CyclicBarrier` hoặc `Phaser` phù hợp khi có nhiều pha đồng bộ; `CountDownLatch` phù hợp khi chỉ cần chờ một số tác vụ đến cùng một điểm rồi mở cổng.
+If a test needs to check a race between two operations, identify the point both threads must reach before proceeding. `CyclicBarrier` or `Phaser` suits multi-phase synchronization; `CountDownLatch` suits waiting for a number of tasks to reach one point before opening a gate.
 
-## 12. Checklist viết test không flaky
+## 12. Checklist for Writing Non-Flaky Tests
 
-Trước khi chấp nhận một test concurrency, hãy kiểm tra:
+Before accepting a concurrency test, check:
 
-1. Test đang xác minh thời gian, thứ tự hay sự chồng lấp thực sự?
-2. Có thể điều khiển tín hiệu bằng `TestPublisher` hoặc `Sinks.One` không?
-3. Nếu kiểm tra timer, Publisher có được tạo bên trong `withVirtualTime` không?
-4. Nếu cần thread thật, test có barrier/latch với timeout hữu hạn không?
-5. Có mở gate và dispose scheduler trong `finally` không?
-6. Có đang giả định thứ tự phát của `flatMap` không?
-7. Test có phân biệt completion, error và cancellation không?
-8. Có kiểm tra số lần subscribe hoặc nhánh fallback bằng probe/counter không?
-9. Mọi assertion đều dựa trên tín hiệu hoặc trạng thái đồng bộ xác định, thay vì một khoảng sleep đoán trước không?
+1. Is the test verifying time, ordering, or true overlap?
+2. Can signals be controlled using `TestPublisher` or `Sinks.One`?
+3. If testing timers, is the Publisher created inside `withVirtualTime`?
+4. If real threads are needed, does the test use barriers/latches with finite timeouts?
+5. Are gates released and schedulers disposed in `finally`?
+6. Is the test assuming emission ordering from `flatMap`?
+7. Does the test distinguish completion, error, and cancellation?
+8. Are subscription counts or fallback branches verified with probes/counters?
+9. Are all assertions based on deterministic signals or synchronization states, rather than a guessed sleep duration?
 
-Kiểm thử xử lý đồng thời đáng tin cậy bắt đầu từ việc điều khiển nguyên nhân tạo ra interleaving. `StepVerifier` xác minh tín hiệu, `TestPublisher` điều khiển nguồn, virtual time điều khiển timer, còn latch và barrier đồng bộ các thread thực. Khi test có điểm đồng bộ rõ ràng, timeout hữu hạn và cleanup đầy đủ, bộ kiểm thử có thể phát hiện lỗi về thứ tự, giới hạn concurrency và cancellation mà không phụ thuộc vào tốc độ máy chạy.
-
+Reliable concurrency testing starts by controlling what creates interleavings. `StepVerifier` verifies signals, `TestPublisher` drives the source, virtual time controls timers, and latches and barriers synchronize real threads. When tests have clear synchronization points, finite timeouts, and proper cleanup, the test suite catches bugs in ordering, concurrency limits, and cancellation without depending on machine execution speed.

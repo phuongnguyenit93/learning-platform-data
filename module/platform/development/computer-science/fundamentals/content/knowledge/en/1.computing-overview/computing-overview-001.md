@@ -1,50 +1,50 @@
-# Khoa học máy tính nghiên cứu điều gì: thông tin, tính toán và hệ thống
+# What Computer Science Studies: Information, Computation, and Systems
 
-> **Chương: Tổng quan ngành**  
-> **Trọng tâm:** Hiểu đối tượng nghiên cứu của khoa học máy tính, cách biểu diễn thông tin, cách thiết kế và đánh giá phép tính, và cách các thành phần phần cứng–phần mềm phối hợp để giải quyết một bài toán thực tế.
+> **Chapter: Overview of the Discipline**  
+> **Focus:** Understand the subject matter of computer science, how information is represented, how computation is designed and evaluated, and how hardware and software components coordinate to solve a real-world problem.
 
-Giả sử bạn mở một ứng dụng thư viện, gõ mã sách `000127` rồi nhấn **Tìm kiếm**. Trong tích tắc, ứng dụng hiển thị tên sách, tác giả và số bản còn có thể mượn. Tác vụ tưởng như đơn giản ấy đặt ra nhiều câu hỏi:
+Suppose you open a library application, type book code `000127`, and press **Search**. In an instant, the application displays the book title, author, and number of copies still available to borrow. That seemingly simple task raises several questions:
 
-- Làm thế nào một mã sách, một dòng chữ tiếng Việt hay số lượng sách được biểu diễn bằng dữ liệu trong máy?
-- Làm thế nào chương trình tìm đúng cuốn sách giữa hàng triệu bản ghi? Có cách nào tìm nhanh hơn?
-- Làm thế nào yêu cầu từ điện thoại đi tới máy chủ, truy vấn dữ liệu, rồi quay lại màn hình một cách an toàn và nhất quán?
+- How are a book code, a line of Vietnamese text, or a count of books represented as data inside a machine?
+- How does the program find the right book among millions of records? Is there a faster way to search?
+- How does a request travel from a phone to a server, query data, and return to the screen safely and consistently?
 
-Ba nhóm câu hỏi dẫn tới ba trụ cột của khoa học máy tính: **thông tin**, **tính toán** và **hệ thống**. Chúng gắn bó chặt chẽ: muốn tính toán phải biểu diễn dữ liệu; muốn phép tính hữu ích phải tổ chức cho nó chạy trong một hệ thống thực.
+These three groups of questions lead to the three pillars of computer science: **information**, **computation**, and **systems**. They are tightly interconnected: to compute, we must represent data; for a computation to be useful, we must organize it to run within a real system.
 
-## 1. Khoa học máy tính là ngành học về điều gì?
+## 1. What Is Computer Science About?
 
-**Khoa học máy tính** (*computer science*) nghiên cứu những gì có thể được biểu diễn, xử lý và tự động hóa bằng tính toán; nghiên cứu phương pháp xây dựng thuật toán, giới hạn của chúng, cũng như các nguyên lý tổ chức hệ thống thực thi. Đối tượng của ngành không chỉ là chiếc máy tính vật lý. Một thuật toán có thể được mô tả bằng ngôn ngữ tự nhiên, sơ đồ, công thức toán hoặc mã nguồn trước khi được chạy trên máy.
+**Computer science** studies what can be represented, processed, and automated through computation; it studies methods for constructing algorithms, their limits, as well as the principles for organizing execution systems. The subject of the discipline is not just the physical computer. An algorithm can be described in natural language, diagrams, mathematical formulas, or source code before it is ever run on a machine.
 
-Có thể hình dung hành trình từ nhu cầu tới kết quả như sau:
+The journey from a need to a result can be envisioned as follows:
 
 ```mermaid
 flowchart LR
-    A["Bài toán thực tế"] --> B["Mô hình và dữ liệu"]
-    B --> C["Thuật toán"]
-    C --> D["Chương trình"]
-    D --> E["Hệ thống thực thi"]
-    E --> F["Kết quả và tác động"]
-    F -. "Đánh giá, điều chỉnh" .-> A
+    A["Real-world problem"] --> B["Model and data"]
+    B --> C["Algorithm"]
+    C --> D["Program"]
+    D --> E["Execution system"]
+    E --> F["Result and impact"]
+    F -. "Evaluate, adjust" .-> A
 ```
 
-Ở mỗi chặng, câu hỏi cần trả lời khác nhau:
+At each stage, the question to answer is different:
 
-| Góc nhìn | Câu hỏi cốt lõi | Ví dụ trong ứng dụng thư viện |
+| Perspective | Core Question | Example in the Library Application |
 | --- | --- | --- |
-| **Thông tin** | Đối tượng và ý nghĩa của dữ liệu được mã hóa ra sao? | Mã `000127` phải giữ đủ sáu ký tự, kể cả các số 0 đầu. |
-| **Tính toán** | Có quy trình rõ ràng nào biến đầu vào thành đầu ra đúng? | Tìm bản ghi có mã sách trùng yêu cầu. |
-| **Hệ thống** | Quy trình chạy ở đâu, dùng tài nguyên nào và phối hợp thế nào? | Trình duyệt gửi yêu cầu tới máy chủ, máy chủ tra cơ sở dữ liệu. |
-| **Đánh giá** | Kết quả có đúng, đủ nhanh, an toàn và đáp ứng nhu cầu? | Tìm chính xác, phản hồi kịp thời, không tiết lộ thông tin người mượn. |
+| **Information** | How are objects and the meaning of data encoded? | Code `000127` must keep all six characters, including leading zeros. |
+| **Computation** | Is there a clear procedure that turns input into the right output? | Find the record whose book code matches the request. |
+| **System** | Where does the procedure run, what resources does it use, and how do components coordinate? | The browser sends a request to the server; the server queries the database. |
+| **Evaluation** | Is the result correct, fast enough, secure, and fit for the need? | Accurate lookup, timely response, and no exposure of borrower information. |
 
-Khoa học máy tính có liên hệ với toán học, kỹ thuật máy tính, kỹ nghệ phần mềm và công nghệ thông tin. Ranh giới giữa các lĩnh vực có thể giao nhau: khoa học máy tính đặt nặng nguyên lý, mô hình, thuật toán và khả năng tính toán; kỹ nghệ phần mềm chú trọng quy trình xây dựng và duy trì sản phẩm đáng tin cậy; kỹ thuật máy tính đi sâu vào phần cứng và giao diện phần cứng–phần mềm; công nghệ thông tin thường tập trung vào triển khai và vận hành công nghệ phục vụ tổ chức. **Biết sử dụng máy tính hay viết được một chương trình là kỹ năng quan trọng, nhưng chưa bao quát toàn bộ khoa học máy tính.**
+Computer science connects with mathematics, computer engineering, software engineering, and information technology. The boundaries between these fields can overlap: computer science emphasizes principles, models, algorithms, and computability; software engineering focuses on processes for building and maintaining reliable products; computer engineering goes deep into hardware and the hardware–software interface; information technology typically focuses on deploying and operating technology to serve organizations. **Knowing how to use a computer or write a program is an important skill, but it does not encompass all of computer science.**
 
-## 2. Thông tin: từ ý nghĩa trong đời thực đến bit trong máy
+## 2. Information: From Real-World Meaning to Bits in a Machine
 
-### 2.1. Phân biệt sự vật, dữ liệu và thông tin
+### 2.1. Distinguishing Things, Data, and Information
 
-Một cuốn sách có nhiều thuộc tính: mã định danh, tiêu đề, tác giả, năm xuất bản, tình trạng mượn. Chương trình không lưu trực tiếp “cuốn sách ngoài đời”; nó lưu một **mô hình dữ liệu** về cuốn sách.
+A book has many attributes: an identifier, title, author, publication year, and borrowing status. A program does not directly store "the real-world book"; it stores a **data model** of the book.
 
-Ví dụ một bản ghi:
+Example of a record:
 
 ```json
 {
@@ -56,82 +56,82 @@ Ví dụ một bản ghi:
 }
 ```
 
-Ở đây, các ký tự và con số được lưu là **dữ liệu**. Khi đặt trong ngữ cảnh rằng `so_ban_con = 2` biểu thị số bản đang có thể mượn, dữ liệu đó cung cấp **thông tin**. Nếu không định nghĩa rõ “còn” nghĩa là tổng số bản trong kho hay số bản chưa bị mượn, hai người có thể diễn giải cùng một giá trị theo hai cách khác nhau.
+Here, the stored characters and numbers are **data**. When placed in the context that `so_ban_con = 2` denotes the number of copies currently available to borrow, that data provides **information**. Without clearly defining whether "remaining" means total copies in storage or unborrowed copies, two people could interpret the same value in two different ways.
 
-Một biểu diễn hữu ích cần xác định cả **giá trị** lẫn **ngữ nghĩa**: tên trường, đơn vị, kiểu dữ liệu, miền giá trị, và quy tắc hợp lệ. Chẳng hạn:
+A useful representation must specify both **value** and **semantics**: field name, unit, data type, value domain, and validity rules. For example:
 
-| Trường | Kiểu dữ liệu thích hợp | Ý nghĩa và ràng buộc |
+| Field | Appropriate Data Type | Meaning and Constraints |
 | --- | --- | --- |
-| `ma_sach` | Chuỗi ký tự (*string*) | Định danh; `"000127"` khác `"127"` nếu hệ thống quy định mã cố định sáu ký tự. |
-| `tieu_de` | Chuỗi Unicode | Tên sách có thể chứa dấu tiếng Việt và nhiều hệ chữ. |
-| `so_ban_con` | Số nguyên không âm | Đếm số bản khả dụng; không chấp nhận `-3` hay `1.5`. |
-| `cho_muon` | Giá trị logic (*Boolean*) | `true` hoặc `false` theo chính sách thư viện. |
+| `ma_sach` | Character string (*string*) | Identifier; `"000127"` differs from `"127"` if the system specifies a fixed six-character code. |
+| `tieu_de` | Unicode string | The book title may contain Vietnamese diacritics and multiple writing systems. |
+| `so_ban_con` | Non-negative integer | Counts available copies; does not accept `-3` or `1.5`. |
+| `cho_muon` | Logical value (*Boolean*) | `true` or `false` according to library policy. |
 
-Lựa chọn kiểu dữ liệu là lựa chọn về **ý nghĩa** trước khi là lựa chọn kỹ thuật. Nếu đổi mã sách thành số nguyên, phép chuyển đổi có thể làm mất các số 0 đầu; nếu dùng số thực cho số lượng sách, chương trình có thể chấp nhận một trạng thái vô nghĩa.
+Choosing a data type is a choice about **meaning** before it is a technical choice. If the book code is changed to an integer, conversion can lose leading zeros; if a floating-point number is used for book count, the program could accept a meaningless state.
 
-### 2.2. Vì sao mọi thứ đều có thể được mã hóa bằng bit?
+### 2.2. Why Can Everything Be Encoded with Bits?
 
-Máy tính số thông thường lưu trữ và xử lý các trạng thái nhị phân. Một **bit** có hai giá trị `0` hoặc `1`; một **byte** thường gồm 8 bit. Với `n` bit, ta có tối đa `2^n` cấu hình bit khác nhau. Ví dụ, 4 bit biểu diễn được 16 mẫu từ `0000` đến `1111`. Bản thân các mẫu này **không tự mang ý nghĩa**: người thiết kế phải thống nhất cách diễn giải chúng.
+Conventional digital computers store and process binary states. A **bit** has two values, `0` or `1`; a **byte** usually consists of 8 bits. With `n` bits, there are at most `2^n` distinct bit configurations. For example, 4 bits represent 16 patterns from `0000` to `1111`. These patterns **do not carry inherent meaning on their own**: designers must agree on how to interpret them.
 
-Số nguyên dương 13 có thể được viết trong hệ nhị phân là `1101`, bởi vì:
+The positive integer 13 can be written in binary as `1101` because:
 
 ```text
 13 = 1×8 + 1×4 + 0×2 + 1×1
-   = 1101 (hệ cơ số 2)
+   = 1101 (base 2)
 ```
 
-Đối với văn bản, máy cần **bảng mã**. Unicode gán mã cho ký tự, còn UTF-8 quy định cách mã hóa mã ký tự thành dãy byte. Nhờ đó máy có thể lưu và truyền văn bản tiếng Việt như “thuật toán”. Một ký tự hiển thị không nhất thiết tương ứng đúng một byte hoặc một điểm mã Unicode; vì vậy đếm byte, đếm điểm mã và đếm ký tự người dùng nhìn thấy là ba vấn đề có thể khác nhau.
+For text, a machine needs a **character encoding**. Unicode assigns code points to characters, while UTF-8 defines how to encode code points into byte sequences. Thanks to that, machines can store and transmit Vietnamese text such as “thuật toán”. One displayed character does not necessarily correspond to exactly one byte or one Unicode code point; therefore, counting bytes, counting code points, and counting user-perceived characters are three problems that can differ.
 
-Ảnh được mô tả bằng các mẫu điểm ảnh, màu sắc và có thể thêm thông tin nén; âm thanh có thể được lấy mẫu thành các giá trị số; thời điểm, vị trí và quan hệ giữa các thực thể cũng có thể được mã hóa theo những cấu trúc xác định. **Biểu diễn là chiếc cầu nối giữa thế giới thực và thao tác tính toán.**
+Images are described by pixel samples, colors, and possibly compression metadata; audio can be sampled into numeric values; timestamps, locations, and relationships between entities can also be encoded in defined structures. **Representation is the bridge between the real world and computational operations.**
 
-### 2.3. Biểu diễn luôn kéo theo quy ước và giới hạn
+### 2.3. Representation Always Entails Conventions and Limits
 
-Không phải kiểu dữ liệu nào cũng lưu được mọi giá trị một cách chính xác:
+Not every data type can store every value accurately:
 
-- **Số nguyên:** nếu dùng số bit hữu hạn, miền giá trị biểu diễn được cũng hữu hạn; vượt miền có thể gây tràn số tùy ngôn ngữ và môi trường.
-- **Số thực dấu phẩy động:** nhiều phân số thập phân, chẳng hạn `0.1`, không có biểu diễn nhị phân hữu hạn chính xác trong kiểu dấu phẩy động thông dụng. Vì thế so sánh kết quả tính toán đôi khi cần dung sai; các phép tính tài chính có thể dùng kiểu thập phân chính xác theo yêu cầu.
-- **Văn bản:** hai chuỗi nhìn giống nhau có thể có chuỗi điểm mã Unicode khác nhau. Tìm kiếm hoặc so sánh tên tiếng Việt có thể cần quy tắc chuẩn hóa và đối chiếu phù hợp.
-- **Ngày giờ:** giá trị `09:00` thiếu ngữ cảnh về ngày và múi giờ; cùng một mốc thời gian tuyệt đối có thể hiển thị khác nhau ở các múi giờ.
-- **Giá trị thiếu:** `null` hoặc “chưa biết” khác với số `0`; một trường chưa nhập không đồng nghĩa số lượng bằng không.
+- **Integers:** if a finite number of bits is used, the representable value range is also finite; exceeding the range can cause integer overflow depending on the language and environment.
+- **Floating-point numbers:** many decimal fractions, such as `0.1`, do not have an exact finite binary representation in common floating-point types. Consequently, comparing computational results sometimes requires a tolerance; financial calculations may use an exact decimal type as required.
+- **Text:** two visually identical strings can have different sequences of Unicode code points. Searching or comparing Vietnamese names may require appropriate normalization and collation rules.
+- **Dates and times:** a value like `09:00` lacks date and time-zone context; the same absolute point in time can display differently across time zones.
+- **Missing values:** `null` or "unknown" differs from the number `0`; an unentered field does not mean a quantity of zero.
 
-Mọi phép mã hóa đều có chi phí. Nén **không mất dữ liệu** cho phép khôi phục chính xác dữ liệu gốc; nén **có mất dữ liệu** đánh đổi một phần thông tin để giảm kích thước theo mục tiêu sử dụng. Mã hóa ký tự, nén, mã hóa bảo mật (*encryption*) và hàm băm (*hashing*) là những khái niệm khác nhau, phục vụ các mục đích khác nhau; không nên dùng chúng như các từ đồng nghĩa.
+Every encoding has a cost. **Lossless** compression allows exact recovery of the original data; **lossy** compression trades away part of the information to reduce size according to the usage goal. Character encoding, compression, cryptographic encryption (*encryption*), and hashing (*hashing*) are different concepts serving different purposes; they should not be used as synonyms.
 
-### 2.4. Dữ liệu tốt phải gắn với quy tắc kiểm tra
+### 2.4. Good Data Must Be Paired with Validation Rules
 
-Giả sử thư viện nhập số bản còn là `-1`. Máy hoàn toàn có thể lưu số `-1` nếu kiểu dữ liệu cho phép, nhưng trạng thái ấy vi phạm quy tắc nghiệp vụ. Vì vậy, bên cạnh kiểu dữ liệu cần có **bất biến dữ liệu** (*data invariant*), chẳng hạn:
+Suppose a library enters the remaining copy count as `-1`. A machine can easily store `-1` if the data type permits, but that state violates business rules. Therefore, alongside data types, there must be **data invariants**, such as:
 
 ```text
 so_ban_con >= 0
-ma_sach là duy nhất đối với mỗi đầu sách theo quy tắc định danh
-chỉ cho mượn khi cho_muon = true và so_ban_con > 0
+ma_sach is unique for each book title according to the identification rule
+allow borrowing only when cho_muon = true and so_ban_con > 0
 ```
 
-Máy tính không tự hiểu điều gì “hợp lý” trong bài toán. Con người phải diễn đạt điều đó thành điều kiện có thể kiểm tra được.
+A computer does not inherently understand what is "reasonable" in a problem. Humans must express that as checkable conditions.
 
-## 3. Tính toán: mô tả chính xác cách biến đầu vào thành đầu ra
+## 3. Computation: Precisely Describing How Input Turns into Output
 
-### 3.1. Bài toán, thuật toán và chương trình
+### 3.1. Problem, Algorithm, and Program
 
-**Bài toán tính toán** mô tả tập đầu vào, kết quả mong muốn và các điều kiện cần thỏa mãn. **Thuật toán** là một quy trình gồm các bước xác định nhằm giải quyết một lớp trường hợp của bài toán. **Chương trình** là cách hiện thực quy trình ấy bằng một ngôn ngữ lập trình và môi trường chạy cụ thể.
+A **computational problem** describes the set of inputs, the desired outputs, and the conditions that must be satisfied. An **algorithm** is a procedure of well-defined steps to solve a class of instances of the problem. A **program** is an implementation of that procedure in a specific programming language and execution environment.
 
-Với bài toán tìm sách theo mã:
+For the problem of finding a book by code:
 
-- **Đầu vào:** một danh sách bản ghi và mã cần tìm.
-- **Đầu ra:** bản ghi có mã tương ứng hoặc thông báo không tìm thấy.
-- **Điều kiện đúng:** chỉ trả về bản ghi có mã bằng chính xác mã đầu vào; nếu không có bản ghi phù hợp thì trả về trạng thái không tìm thấy.
-- **Giả định:** mã sách là duy nhất và dữ liệu đầu vào tuân theo cấu trúc đã quy định.
+- **Input:** a list of records and the target code.
+- **Output:** the matching record or a not-found notification.
+- **Correctness condition:** return only a record whose code equals the exact input code; if no matching record exists, return the not-found status.
+- **Assumptions:** book codes are unique and the input data conforms to the specified structure.
 
-Một thuật toán đơn giản là **tìm kiếm tuyến tính**: kiểm tra từng bản ghi theo thứ tự cho đến khi gặp mã cần tìm hoặc đi hết danh sách.
+A simple algorithm is **linear search**: inspect each record in order until the target code is encountered or the end of the list is reached.
 
 ```text
-THUẬT TOÁN TÌM_SÁCH(danh_sách, mã_cần_tìm)
-    VỚI mỗi sách TRONG danh_sách
-        NẾU sách.mã = mã_cần_tìm
-            TRẢ VỀ sách
-    TRẢ VỀ không_tìm_thấy
+ALGORITHM FIND_BOOK(list, target_code)
+    FOR each book IN list
+        IF book.code = target_code
+            RETURN book
+    RETURN not_found
 ```
 
-Hiện thực bằng Python:
+Implemented in Python:
 
 ```python
 def tim_sach_theo_ma(danh_sach, ma_can_tim):
@@ -149,16 +149,16 @@ sach = [
 
 ket_qua = tim_sach_theo_ma(sach, "000127")
 print(ket_qua["tieu_de"] if ket_qua is not None else "Không tìm thấy")
-# Kết quả: Nhập môn thuật toán
+# Output: Nhập môn thuật toán
 ```
 
-Đoạn mã cho biết **cách làm**, nhưng lý do nó đúng vẫn cần được giải thích. Trước mỗi vòng lặp, tất cả bản ghi đã kiểm tra đều có mã khác mã cần tìm; nếu gặp bản ghi khớp, ta trả về đáp án; nếu đã kiểm tra hết mà không khớp, kết luận “không tìm thấy” là đúng theo giả định dữ liệu. Cách lập luận dựa trên tính chất luôn được duy trì qua mỗi vòng lặp gọi là **bất biến vòng lặp**.
+The code shows **how to do it**, but the reason it is correct still needs explanation. Before each iteration, every inspected record has a code different from the target code; if a matching record is found, we return the answer; if all records have been checked without a match, concluding "not found" is correct under the data assumptions. Reasoning based on a property preserved across every iteration is called a **loop invariant**.
 
-Thuật toán thường được kỳ vọng có bước thực hiện rõ ràng và kết thúc đối với đầu vào hợp lệ. Trong thực tế còn có chương trình chạy liên tục, chẳng hạn máy chủ chờ yêu cầu; điều đó không làm mất đi khả năng đặc tả và kiểm chứng từng tác vụ mà chương trình xử lý.
+Algorithms are usually expected to have clear execution steps and to terminate on valid inputs. In practice, there are also continuously running programs, such as a server waiting for requests; that does not take away the ability to specify and verify each task the program handles.
 
-### 3.2. Logic là nền móng của quyết định
+### 3.2. Logic Is the Foundation of Decisions
 
-Máy không “suy đoán” rằng có thể cho mượn sách. Quy tắc được biểu diễn qua các mệnh đề logic:
+A machine does not "guess" whether a book can be borrowed. Rules are expressed through logical propositions:
 
 ```text
 duoc_muon = cho_muon AND (so_ban_con > 0)
@@ -171,118 +171,118 @@ duoc_muon = cho_muon AND (so_ban_con > 0)
 | `true` | `false` | `false` |
 | `true` | `true` | `true` |
 
-Các toán tử `AND`, `OR`, `NOT`, phép so sánh và điều kiện rẽ nhánh tạo nền tảng cho kiểm tra tính hợp lệ, phân quyền và thuật toán. Khi nhiều điều kiện tương tác, bảng chân trị, các trường hợp biên và lập luận logic giúp tránh thiếu trường hợp.
+The operators `AND`, `OR`, `NOT`, comparisons, and conditional branches form the foundation for validation, authorization, and algorithms. When multiple conditions interact, truth tables, edge cases, and logical reasoning help avoid missing cases.
 
-### 3.3. Một bài toán có thể có nhiều thuật toán
+### 3.3. One Problem Can Have Many Algorithms
 
-Tìm tuyến tính dễ triển khai và làm việc với danh sách chưa sắp xếp. Nhưng nếu có một triệu bản ghi, trường hợp xấu nhất cần kiểm tra tới một triệu phần tử. Với một danh sách **đã được sắp xếp theo mã**, tìm kiếm nhị phân có thể loại bỏ khoảng một nửa không gian tìm sau mỗi bước.
+Linear search is easy to implement and works on unsorted lists. However, if there are one million records, the worst case requires checking up to one million elements. On a list **already sorted by code**, binary search can eliminate roughly half of the search space after each step.
 
-| Phương pháp | Điều kiện sử dụng | Số bước theo `n` trong trường hợp nêu | Đánh đổi |
+| Method | Precondition | Steps in Terms of `n` in the Stated Case | Trade-offs |
 | --- | --- | --- | --- |
-| Tìm tuyến tính | Không cần dữ liệu sắp xếp | `O(n)` trong trường hợp xấu nhất | Đơn giản, ít cấu trúc phụ trợ. |
-| Tìm nhị phân | Dữ liệu được sắp xếp và có khả năng truy cập phần tử giữa hiệu quả | `O(log n)` trong trường hợp xấu nhất | Phải duy trì thứ tự; không phù hợp như nhau với mọi cấu trúc lưu trữ. |
-| Tra bảng băm (*hash table*) theo mã | Có bảng băm và hàm băm phù hợp | `O(1)` trung bình; có thể `O(n)` trong trường hợp xấu nhất | Tốn thêm bộ nhớ, phải xử lý va chạm và cập nhật. |
+| Linear search | Does not require sorted data | `O(n)` in the worst case | Simple, minimal auxiliary structure. |
+| Binary search | Data is sorted and supports efficient middle-element access | `O(log n)` in the worst case | Must maintain order; not equally suited to all storage structures. |
+| Hash table (*hash table*) lookup by code | Suitable hash table and hash function | `O(1)` average; can be `O(n)` in the worst case | Uses extra memory; must handle collisions and updates. |
 
-Ký hiệu **Big O** mô tả mức tăng của lượng tài nguyên khi kích thước đầu vào tăng, theo mô hình và điều kiện đã nêu. `O(n)` nghĩa là chi phí tăng không nhanh hơn bậc tuyến tính theo `n` ở quy mô lớn; `O(log n)` tăng theo logarit; `O(1)` không tăng theo kích thước đầu vào trong mô hình đang xét. Big O không tự cho biết thời gian chạy tính bằng giây.
+**Big O** notation describes the growth rate of resource usage as input size increases, under the stated model and conditions. `O(n)` means cost grows no faster than linearly in `n` at large scale; `O(log n)` grows logarithmically; `O(1)` does not grow with input size in the model under consideration. Big O by itself does not tell you the runtime in seconds.
 
-Chẳng hạn, `log₂(1.000.000)` xấp xỉ `19,93`, nên tìm nhị phân trên một mảng có một triệu phần tử đã sắp xếp cần khoảng 20 lần chia đôi để thu hẹp vùng tìm kiếm. Tuy nhiên, **sắp xếp ban đầu cũng tốn công**, cập nhật có thể làm thay đổi thứ tự, và tìm kiếm trong cơ sở dữ liệu còn chịu chi phí truy xuất đĩa, bộ nhớ đệm và mạng. Không thể kết luận cách nào “tốt nhất” chỉ bằng một ký hiệu Big O.
+For example, `log₂(1,000,000)` is approximately `19.93`, so binary search on a sorted array of one million elements takes about 20 halving steps to narrow down the search range. However, **initial sorting also costs work**, updates can alter order, and database lookups also incur disk access, caching, and network costs. One cannot conclude which method is "best" from a single Big O notation alone.
 
-Để đánh giá thuật toán, ngoài thời gian cần xem **bộ nhớ bổ sung**, tính đúng đắn, số lần đọc/ghi dữ liệu, chi phí chuẩn bị và tần suất truy vấn. Một thuật toán xử lý từng bản ghi một lần có thể đủ cho vài trăm cuốn sách nhưng thiếu hiệu quả khi phải phục vụ hàng triệu lượt tìm.
+To evaluate an algorithm, beyond time one must examine **auxiliary memory**, correctness, number of data reads/writes, preparation cost, and query frequency. An algorithm that scans every record once may suffice for a few hundred books but be inefficient when serving millions of lookups.
 
-### 3.4. Cấu trúc dữ liệu quyết định cách thao tác
+### 3.4. Data Structures Determine How Operations Work
 
-**Cấu trúc dữ liệu** là cách tổ chức dữ liệu để những thao tác cần thiết trở nên rõ ràng và hiệu quả. Chọn cấu trúc dữ liệu là một phần của thiết kế thuật toán.
+A **data structure** is a way of organizing data so that required operations become clear and efficient. Choosing a data structure is part of algorithm design.
 
-| Cấu trúc | Đặc tính cơ bản | Ví dụ |
+| Structure | Basic Characteristics | Example |
 | --- | --- | --- |
-| Mảng/danh sách (*array/list*) | Lưu dãy phần tử; truy cập bằng chỉ số hiệu quả đối với mảng | Danh sách các cuốn sách đang hiển thị. |
-| Ngăn xếp (*stack*) | Vào sau, ra trước (*LIFO*) | Quản lý lời gọi hàm, thao tác hoàn tác. |
-| Hàng đợi (*queue*) | Vào trước, ra trước (*FIFO*) | Xếp các yêu cầu cần xử lý lần lượt. |
-| Tập hợp (*set*) | Chú trọng các giá trị không trùng lặp | Tập mã sách được đánh dấu yêu thích. |
-| Bảng băm/bản đồ (*map/dictionary*) | Liên kết khóa với giá trị để tra cứu | Ánh xạ mã sách sang thông tin sách. |
-| Cây (*tree*) | Tổ chức phân cấp; nhiều biến thể hỗ trợ tìm kiếm có thứ tự | Cây thư mục, chỉ mục cơ sở dữ liệu. |
-| Đồ thị (*graph*) | Mô tả đỉnh và quan hệ giữa các đỉnh | Mạng liên kết bài học, tuyến đường, quan hệ người dùng. |
+| Array/list (*array/list*) | Stores a sequence of elements; efficient indexed access for arrays | List of currently displayed books. |
+| Stack (*stack*) | Last-in, first-out (*LIFO*) | Managing function calls, undo operations. |
+| Queue (*queue*) | First-in, first-out (*FIFO*) | Queuing requests to process sequentially. |
+| Set (*set*) | Emphasizes non-duplicate values | Set of book codes marked as favorites. |
+| Hash table/map (*map/dictionary*) | Associates keys with values for lookup | Mapping a book code to book information. |
+| Tree (*tree*) | Hierarchical organization; many variants support ordered search | Directory tree, database indexes. |
+| Graph (*graph*) | Describes vertices and relationships between vertices | Lesson link network, routes, user relationships. |
 
-Một **kiểu dữ liệu trừu tượng** mô tả tập thao tác và hành vi mong đợi, ví dụ “hàng đợi” hỗ trợ thêm cuối và lấy đầu. Việc dùng mảng, danh sách liên kết hay cấu trúc khác để hiện thực hàng đợi là quyết định triển khai. Sự tách biệt này giúp ta suy nghĩ ở mức phù hợp trước khi đi vào chi tiết.
+An **abstract data type** describes a set of operations and expected behavior, for example a "queue" supporting enqueue at the back and dequeue from the front. Whether to use an array, linked list, or another structure to implement the queue is an implementation decision. This separation lets us reason at the appropriate level before diving into details.
 
-### 3.5. Không phải mọi bài toán đều có lời giải tính toán hoàn hảo
+### 3.5. Not Every Problem Has a Perfect Computational Solution
 
-Khoa học máy tính còn nghiên cứu **khả năng tính toán** (*computability*): bài toán nào có thuật toán giải được trong mô hình xác định? Có những bài toán tổng quát được chứng minh là không thể giải bằng một thuật toán luôn kết thúc và luôn cho kết quả đúng cho mọi đầu vào. Ví dụ kinh điển là **bài toán dừng**: không tồn tại một thuật toán tổng quát xác định chính xác với mọi chương trình và mọi đầu vào liệu chương trình đó có dừng hay không.
+Computer science also studies **computability**: which problems have an algorithm that solves them in a defined model? There are general problems proven impossible to solve with an algorithm that always terminates and always produces the right answer for every input. The classic example is the **halting problem**: there is no general algorithm that accurately determines for every program and every input whether that program will halt.
 
-Với những bài toán giải được về mặt lý thuyết, chi phí thời gian hoặc bộ nhớ vẫn có thể quá lớn. Khi đó người thiết kế có thể dùng thuật toán xấp xỉ, cách làm dựa trên kinh nghiệm (*heuristic*) hoặc thuật toán ngẫu nhiên, miễn là mô tả rõ điều kiện và giới hạn bảo đảm. **“Tính được” và “tính được đủ nhanh, đủ chính xác cho mục đích sử dụng” là hai câu hỏi khác nhau.**
+Even for problems that are solvable in theory, time or memory costs can still be prohibitively high. Designers may then use approximation algorithms, heuristic approaches (*heuristic*), or randomized algorithms, provided the conditions and guaranteed bounds are clearly stated. **"Computable" and "computable fast enough and accurately enough for the intended use" are two different questions.**
 
-## 4. Tư duy tính toán: cách biến vấn đề phức tạp thành vấn đề xử lý được
+## 4. Computational Thinking: Turning Complex Problems into Tractable Ones
 
-**Tư duy tính toán** (*computational thinking*) là phương pháp phân tích, mô hình hóa và tổ chức lời giải để có thể mô tả, kiểm chứng, tự động hóa khi phù hợp. Nó hữu ích ngay cả trước khi chọn một ngôn ngữ lập trình.
+**Computational thinking** is a method of analyzing, modeling, and organizing solutions so they can be described, verified, and automated when appropriate. It is useful even before choosing a programming language.
 
-Một quy trình thực hành thường gồm:
+A practical process typically includes:
 
-1. **Xác định bài toán và ràng buộc.** “Tìm sách” là tìm theo mã duy nhất, theo từ khóa trong tiêu đề, hay gợi ý sách liên quan? Mỗi yêu cầu dẫn tới kết quả và tiêu chí đánh giá khác nhau.
-2. **Phân rã.** Tách chức năng thành nhập yêu cầu, kiểm tra dữ liệu, tìm kiếm, kiểm tra quyền, hiển thị kết quả và ghi nhận tương tác.
-3. **Nhận ra mẫu hình.** “Tìm một đối tượng theo khóa” xuất hiện trong quản lý kho, tài khoản, đơn hàng, vé và thư viện; ta có thể tái sử dụng nguyên lý thuật toán.
-4. **Trừu tượng hóa.** Ở bước tìm mã, chỉ cần quan tâm đến `ma_sach`, chưa cần xét kích thước hay màu bìa sách. Giữ đặc điểm liên quan và tạm gác chi tiết không quyết định lời giải.
-5. **Thiết kế và kiểm chứng.** Viết thuật toán, xác định trạng thái đầu vào/đầu ra, kiểm tra trường hợp bình thường và trường hợp biên, rồi đo chất lượng.
+1. **Define the problem and constraints.** Does "find a book" mean searching by unique code, by keyword in the title, or recommending related books? Each requirement leads to different results and evaluation criteria.
+2. **Decomposition.** Split the feature into receiving input, validating data, searching, checking permissions, displaying results, and recording interactions.
+3. **Pattern recognition.** "Find an object by key" appears in inventory management, accounts, orders, tickets, and libraries; we can reuse algorithmic principles.
+4. **Abstraction.** In the code-lookup step, only `ma_sach` matters; size or cover color are not needed yet. Keep relevant characteristics and defer details that do not determine the solution.
+5. **Design and verification.** Write the algorithm, specify input/output states, check normal cases and edge cases, and measure quality.
 
-Không phải lúc nào cũng thực hiện các bước này một lần theo đường thẳng. Khi phát hiện yêu cầu mới, ta quay lại mô hình dữ liệu hoặc thuật toán. Chẳng hạn, nếu tìm sách cần hỗ trợ lỗi gõ tiếng Việt, so khớp chuỗi tuyệt đối không còn đủ; có thể cần chuẩn hóa, chỉ mục văn bản hoặc xếp hạng kết quả tìm kiếm.
+These steps are not always executed once in a straight line. When new requirements are discovered, we revisit the data model or algorithm. For example, if book search must tolerate missing Vietnamese diacritics, exact string matching is no longer sufficient; normalization, text indexing, or search result ranking may be needed.
 
-### Tính đúng đắn cần một đặc tả kiểm chứng được
+### Correctness Requires a Verifiable Specification
 
-Với hàm tìm sách, các tình huống nên xem xét gồm: danh sách rỗng; mã ở vị trí đầu, giữa, cuối; mã không tồn tại; mã có số 0 đầu; dữ liệu trùng mã dù quy tắc không cho phép. Có thể viết kiểm thử cho các tình huống được xác định trước, nhưng kiểm thử hữu hạn không chứng minh chương trình hoàn toàn không có lỗi. Lập luận về bất biến và điều kiện đầu vào giúp tăng độ tin cậy của lời giải.
+For a book lookup function, scenarios to consider include: an empty list; a code at the first, middle, or last position; a nonexistent code; a code with leading zeros; duplicate codes in data even when rules forbid them. Tests can be written for predefined cases, but finite testing does not prove a program is completely bug-free. Reasoning about invariants and input preconditions increases confidence in the solution.
 
-Đặc tả cũng cần phân biệt:
+A specification should also distinguish:
 
-- **Yêu cầu chức năng:** hệ thống trả về đúng cuốn sách theo mã.
-- **Yêu cầu phi chức năng:** phản hồi đủ nhanh, dữ liệu đáng tin cậy, chỉ người được phép mới xem thông tin nhạy cảm, và hệ thống vẫn hoạt động ổn định khi số người dùng tăng.
+- **Functional requirements:** the system returns the right book for the given code.
+- **Non-functional requirements:** responses are fast enough, data is reliable, only authorized users see sensitive information, and the system remains stable as user count grows.
 
-Một chức năng trả về câu trả lời đúng nhưng mất nhiều phút khi tải tăng vẫn có thể không đáp ứng nhu cầu thực tế.
+A feature that returns the right answer but takes several minutes under higher load may still fail to meet practical needs.
 
-## 5. Hệ thống: nơi phép tính thực sự diễn ra
+## 5. Systems: Where Computation Actually Takes Place
 
-Thuật toán mô tả logic xử lý; **hệ thống máy tính** cung cấp môi trường để logic đó chạy. Một hệ thống thường gồm phần cứng, hệ điều hành, môi trường thực thi, chương trình ứng dụng, dữ liệu, các giao thức giao tiếp và con người vận hành.
+An algorithm describes processing logic; a **computer system** provides the environment for that logic to run. A system typically comprises hardware, an operating system, a runtime environment, application programs, data, communication protocols, and human operators.
 
-### 5.1. Từ mã nguồn đến lệnh được thực thi
+### 5.1. From Source Code to Executed Instructions
 
-Phần cứng có các vai trò khác nhau:
+Hardware components have distinct roles:
 
-- **CPU** thực hiện các lệnh máy, phép toán và điều khiển luồng xử lý.
-- **RAM** giữ dữ liệu và lệnh đang cần truy cập nhanh; nội dung RAM thông thường không được duy trì khi mất nguồn.
-- **Thiết bị lưu trữ bền vững** như SSD giữ tệp và dữ liệu qua các lần khởi động.
-- **Thiết bị mạng** hỗ trợ trao đổi dữ liệu giữa các máy.
+- **CPU** executes machine instructions, arithmetic/logic operations, and controls execution flow.
+- **RAM** holds data and instructions needing fast access; typical RAM contents are not preserved when power is lost.
+- **Persistent storage devices** such as SSDs retain files and data across reboots.
+- **Network devices** support data exchange between machines.
 
-Mã nguồn cần được đưa về dạng mà môi trường thực thi hiểu được. Tùy ngôn ngữ và công cụ, có thể có bước biên dịch sang mã máy, biên dịch thành mã trung gian, thông dịch hoặc kết hợp biên dịch đúng thời điểm chạy (*JIT*). Vì thế không nên đồng nhất mọi ngôn ngữ với đúng một cách thực thi.
+Source code must be brought into a form the execution environment understands. Depending on the language and tools, there may be compilation to machine code, compilation to intermediate bytecode, interpretation, or a combination with just-in-time (*JIT*) compilation at runtime. Thus, one should not equate every language with a single execution mechanism.
 
-Khi chương trình hoạt động, hệ điều hành quản lý tiến trình, luồng, bộ nhớ, tệp, quyền truy cập và các thiết bị. Ví dụ, ứng dụng yêu cầu đọc một tệp, hệ điều hành và hệ thống tệp phối hợp với thiết bị lưu trữ để phục vụ yêu cầu. Chương trình thường không tự điều khiển trực tiếp từng mạch phần cứng.
+When a program runs, the operating system manages processes, threads, memory, files, access permissions, and devices. For example, when an application requests to read a file, the operating system and file system coordinate with the storage device to serve the request. Programs generally do not control individual hardware circuits directly.
 
-Một chương trình có thể có nhiều **luồng** thực thi, còn hệ điều hành có thể chạy xen kẽ nhiều tiến trình trên tài nguyên hữu hạn. Điều này đặt ra vấn đề đồng thời: hai thao tác cùng sửa một dữ liệu có thể xung đột nếu không được điều phối đúng.
+A program can have multiple execution **threads**, and an operating system can interleave multiple processes on finite resources. This introduces concurrency issues: two operations modifying the same data can conflict if not properly coordinated.
 
-### 5.2. Từ một cú nhấp tới yêu cầu qua mạng
+### 5.2. From One Click to a Network Request
 
-Hãy theo dấu việc người dùng tra mã `000127` trên ứng dụng web:
+Let us trace a user looking up code `000127` in a web application:
 
 ```mermaid
 flowchart TD
-    U["Người dùng"] --> UI["Trình duyệt / giao diện"]
-    UI -->|"Yêu cầu HTTPS"| API["Dịch vụ ứng dụng"]
-    API -->|"Tra cứu mã sách"| DB[("Cơ sở dữ liệu")]
-    DB -->|"Bản ghi hoặc không tìm thấy"| API
-    API -->|"Phản hồi"| UI
-    UI -->|"Hiển thị kết quả"| U
+    U["User"] --> UI["Browser / UI"]
+    UI -->|"HTTPS request"| API["Application service"]
+    API -->|"Look up book code"| DB[("Database")]
+    DB -->|"Record or not found"| API
+    API -->|"Response"| UI
+    UI -->|"Display result"| U
 ```
 
-1. **Giao diện** nhận đầu vào, có thể kiểm tra định dạng cơ bản trước khi gửi yêu cầu.
-2. **Mạng** chuyển yêu cầu tới dịch vụ. Trong một kết nối web thông dụng, hệ thống có thể phân giải tên miền thành địa chỉ IP, thiết lập kết nối và dùng HTTPS để bảo vệ nội dung trao đổi. Chi tiết vận chuyển phụ thuộc giao thức: chẳng hạn HTTP/1.1 và HTTP/2 thường chạy trên TCP, còn HTTP/3 dùng QUIC trên UDP.
-3. **Máy chủ** nhận yêu cầu qua thành phần mạng và môi trường thực thi; ứng dụng xác định thao tác cần làm, kiểm tra quyền và chuẩn bị truy vấn.
-4. **Cơ sở dữ liệu** tìm bản ghi theo mã, có thể nhờ một chỉ mục để giảm khối lượng dữ liệu phải đọc.
-5. **Máy chủ** tạo phản hồi theo định dạng đã thống nhất, ví dụ JSON, và gửi lại cho phía người dùng.
-6. **Giao diện** diễn giải dữ liệu trả về và hiển thị thông tin hoặc thông báo “không tìm thấy”.
+1. **Interface** receives input and may perform basic format validation before sending the request.
+2. **Network** forwards the request to the service. In a typical web connection, the system may resolve the domain name to an IP address, establish a connection, and use HTTPS to protect exchanged content. Transport details depend on the protocol: for instance, HTTP/1.1 and HTTP/2 usually run over TCP, whereas HTTP/3 uses QUIC over UDP.
+3. **Server** receives the request through network components and the runtime; the application determines the required action, checks permissions, and prepares the query.
+4. **Database** locates the record by code, possibly using an index to reduce the volume of data read.
+5. **Server** builds a response in an agreed format, such as JSON, and sends it back to the client.
+6. **Interface** parses the returned data and displays the information or a "not found" message.
 
-Trong đường đi này, **giao thức** quy định cách các bên trao đổi dữ liệu; **API** quy định cách thành phần phần mềm yêu cầu và nhận chức năng; **cơ sở dữ liệu** quản lý lưu trữ, tổ chức và truy vấn dữ liệu. Những khái niệm ấy giải quyết các vấn đề khác nhau nhưng phải kết hợp nhất quán.
+Along this path, **protocols** define how parties exchange data; **APIs** define how software components request and receive functionality; **databases** manage storage, organization, and querying of data. These concepts solve different problems but must work together consistently.
 
-Hình trên là một mô hình tối giản. Hệ thống thực có thể thêm bộ cân bằng tải, bộ nhớ đệm, hàng đợi tác vụ, nhiều dịch vụ, nhiều máy chủ dữ liệu và cơ chế giám sát. Mỗi thành phần tăng khả năng đáp ứng một số yêu cầu, đồng thời tạo thêm chi phí và điểm có thể phát sinh lỗi.
+The diagram above is a minimal model. Real systems may add load balancers, caches, task queues, multiple services, multiple database servers, and monitoring mechanisms. Each component improves the ability to meet certain requirements while adding cost and potential failure points.
 
-### 5.3. Cơ sở dữ liệu: lưu được chưa đủ, còn phải truy vấn đúng
+### 5.3. Databases: Storing Data Is Not Enough—It Must Be Queried Correctly
 
-Trong cơ sở dữ liệu quan hệ, một bảng `books` có thể có các cột `book_id`, `title`, `available_copies`. Bản ghi được xác định bằng **khóa chính**, còn các **ràng buộc** giúp bảo vệ tính hợp lệ. Một truy vấn cơ bản:
+In a relational database, a `books` table might have columns `book_id`, `title`, and `available_copies`. Records are identified by a **primary key**, and **constraints** help protect validity. A basic query:
 
 ```sql
 SELECT book_id, title, available_copies
@@ -290,9 +290,9 @@ FROM books
 WHERE book_id = '000127';
 ```
 
-Nếu hệ quản trị duy trì chỉ mục phù hợp trên `book_id`, truy vấn có thể tránh quét toàn bộ bảng. Tuy nhiên, cách thực thi cụ thể phụ thuộc loại chỉ mục, thống kê dữ liệu, kích thước bảng, điều kiện truy vấn và kế hoạch do hệ quản trị lựa chọn. **Chỉ mục giúp một số phép đọc nhanh hơn nhưng thường tốn thêm dung lượng và chi phí cập nhật.**
+If the database engine maintains a suitable index on `book_id`, the query can avoid scanning the entire table. However, actual execution depends on index type, data statistics, table size, query conditions, and the execution plan chosen by the engine. **Indexes make some reads faster but usually add storage overhead and update cost.**
 
-Khi người dùng **mượn** sách, yêu cầu không chỉ là đọc. Nếu hai người đồng thời thấy còn một bản và cùng bấm mượn, cách làm “đọc số lượng → tự trừ 1 → ghi lại” có thể dẫn tới sai lệch nếu không điều phối giao dịch. Với hệ quản trị giao dịch thích hợp, có thể diễn đạt một cập nhật có điều kiện:
+When a user **borrows** a book, the operation is not read-only. If two users simultaneously see one copy left and both click borrow, a pattern of "read count → subtract 1 in code → write back" can produce inconsistency if transactions are not coordinated. With an appropriate transactional database engine, a conditional update can be expressed as:
 
 ```sql
 UPDATE books
@@ -301,98 +301,98 @@ WHERE book_id = '000127'
   AND available_copies > 0;
 ```
 
-Ứng dụng phải kiểm tra **số hàng thực sự được cập nhật** để biết mượn thành công hay đã hết sách. Trong nghiệp vụ đầy đủ, việc giảm số bản và tạo phiếu mượn cần nằm trong một **giao dịch** có tính chất nhất quán và tính nguyên tử thích hợp; nếu một bước lỗi, toàn bộ thay đổi liên quan phải được xử lý đúng theo quy tắc. Đây là ví dụ cho thấy tính đúng đắn của hệ thống phụ thuộc cả thuật toán lẫn cơ chế phối hợp nhiều thao tác.
+The application must check **the number of rows actually updated** to know whether borrowing succeeded or copies ran out. In a complete workflow, decrementing the copy count and creating a loan record must sit inside a **transaction** with appropriate consistency and atomicity; if one step fails, all related changes must be handled properly by rule. This illustrates that system correctness depends on both algorithms and mechanisms that coordinate multiple operations.
 
-### 5.4. Thời gian chạy thực tế là kết quả của nhiều chi phí
+### 5.4. Actual Runtime Is the Sum of Many Costs
 
-Nếu thuật toán tìm trong bộ nhớ mất ít phép so sánh nhưng máy chủ phải chờ dữ liệu từ ổ lưu trữ hoặc chờ phản hồi qua mạng, thời gian người dùng quan sát được vẫn có thể lớn. Một cách nhìn đơn giản:
+If an in-memory search algorithm performs few comparisons, yet the server must wait for data from storage or wait for a network response, the user-observed latency can still be large. A simple way to view it:
 
 ```text
-Độ trễ quan sát ≈ thời gian truyền + thời gian chờ
-                + thời gian xử lý + thời gian đọc/ghi
-                + thời gian hiển thị
+Observed latency ≈ transmission time + wait time
+                 + processing time + read/write time
+                 + rendering time
 ```
 
-Đây là mô hình phân tích các thành phần chi phí, không phải công thức đo chính xác cho mọi kiến trúc. Nhiều hoạt động có thể diễn ra song song hoặc chồng lấn. Khi tối ưu hệ thống, cần **đo đạc** để biết nút thắt nằm ở thuật toán, cơ sở dữ liệu, mạng, bộ nhớ hay điểm tranh chấp tài nguyên.
+This is a breakdown model of cost components, not an exact measurement formula for every architecture. Many activities can execute in parallel or overlap. When optimizing a system, you must **measure** to determine whether the bottleneck lies in the algorithm, database, network, memory, or resource contention.
 
-Các thuộc tính cần đánh giá gồm:
+Attributes to evaluate include:
 
-| Thuộc tính | Câu hỏi thực tế |
+| Attribute | Practical Question |
 | --- | --- |
-| **Đúng đắn** | Trả về đúng sách? Số bản còn có bị âm khi nhiều người cùng mượn? |
-| **Hiệu năng** | Thời gian phản hồi và lượng yêu cầu xử lý được khi tải tăng là bao nhiêu? |
-| **Khả năng mở rộng** | Khi thư viện lớn gấp 100 lần, cần thay đổi thuật toán, chỉ mục hoặc hạ tầng nào? |
-| **Độ tin cậy** | Nếu mạng gián đoạn hoặc máy chủ lỗi, ứng dụng xử lý và phục hồi ra sao? |
-| **Bảo mật** | Ai được xem lịch sử mượn? Yêu cầu và dữ liệu lưu trữ được bảo vệ thế nào? |
-| **Khả năng bảo trì** | Khi đổi quy tắc cho mượn, có dễ sửa và kiểm tra mà không phá hỏng chức năng khác không? |
+| **Correctness** | Does it return the right book? Can remaining copies go negative under concurrent borrows? |
+| **Performance** | What are the response time and request throughput as load increases? |
+| **Scalability** | If the library grows 100x, which algorithms, indexes, or infrastructure must change? |
+| **Reliability** | If the network drops or a server fails, how does the app handle it and recover? |
+| **Security** | Who may view borrowing history? How are requests and stored data protected? |
+| **Maintainability** | When borrowing rules change, can code be updated and tested without breaking other features? |
 
-Độ phức tạp thuật toán và hiệu năng hệ thống liên quan nhưng không đồng nhất: một lựa chọn có lợi về số phép tính có thể bất lợi về truy xuất đĩa, sử dụng RAM hoặc tính đồng thời.
+Algorithmic complexity and system performance are related but not identical: a choice favorable in operation count may be unfavorable in disk I/O, RAM usage, or concurrency.
 
-## 6. Ba trụ cột liên kết với nhau như thế nào?
+## 6. How Do the Three Pillars Connect?
 
-Xét ba phiên bản của cùng một chức năng thư viện:
+Consider three versions of the same library feature:
 
-**Phiên bản A — tìm sách trong danh sách nhỏ.** Dữ liệu được lưu trong một mảng các bản ghi, chương trình tìm tuyến tính và hiển thị kết quả. Cách làm phù hợp để học cách biểu diễn dữ liệu, viết vòng lặp, kiểm tra kết quả và hiểu chi phí `O(n)`.
+**Version A — searching in a small list.** Data is stored in an array of records; the program performs linear search and displays the result. This approach is suited to learning how to represent data, write loops, check results, and understand `O(n)` cost.
 
-**Phiên bản B — tìm sách trong kho lớn.** Hệ thống dùng cơ sở dữ liệu, khóa chính và chỉ mục. Cần quyết định cách lưu mã sách, cách chuẩn hóa văn bản, cách đặt truy vấn và cách đánh giá thời gian truy xuất. Ở đây cấu trúc dữ liệu, thuật toán và tổ chức lưu trữ tác động lẫn nhau.
+**Version B — searching in a large catalog.** The system uses a database, primary keys, and indexes. Decisions must be made on storing book codes, normalizing text, writing queries, and evaluating access time. Here, data structures, algorithms, and storage organization interact.
 
-**Phiên bản C — nhiều người đồng thời tìm và mượn.** Ngoài tìm kiếm, hệ thống phải kiểm tra danh tính và quyền, duy trì giao dịch nhất quán, xử lý lỗi mạng, ghi nhận lịch sử và theo dõi hiệu năng. Vấn đề chuyển từ “một hàm có đúng không?” sang “nhiều thành phần phối hợp có giữ đúng quy tắc không?”.
+**Version C — many users searching and borrowing concurrently.** Beyond search, the system must verify identity and permissions, maintain consistent transactions, handle network failures, log history, and monitor performance. The question shifts from "is one function correct?" to "do multiple coordinating components preserve the rules?"
 
-| Tình huống thay đổi | Câu hỏi về thông tin | Câu hỏi về tính toán | Câu hỏi về hệ thống |
+| Change Scenario | Information Question | Computation Question | System Question |
 | --- | --- | --- | --- |
-| Thêm tìm kiếm tiếng Việt không dấu | Cần biểu diễn và chuẩn hóa chuỗi thế nào? | So khớp và xếp hạng kết quả ra sao? | Chỉ mục tìm kiếm hỗ trợ gì, cập nhật lúc nào? |
-| Số sách tăng mạnh | Khóa và mô hình bản ghi có hợp lý? | Tra cứu `O(n)` còn phù hợp? | Dung lượng, chỉ mục, bộ nhớ đệm có đáp ứng? |
-| Hai người mượn cùng một bản | Trạng thái “còn một bản” có ý nghĩa gì? | Quy tắc mượn bảo đảm điều kiện nào? | Giao dịch và xử lý đồng thời ngăn lỗi ra sao? |
-| Mạng chập chờn | Thao tác thất bại được biểu diễn thế nào? | Có nên thử lại, thử lại có an toàn? | Phát hiện gián đoạn, xử lý yêu cầu lặp và khôi phục thế nào? |
+| Add accent-insensitive Vietnamese search | How should strings be represented and normalized? | How are results matched and ranked? | What does the search index support, and when is it updated? |
+| Book count grows sharply | Are the key and record model sound? | Is `O(n)` lookup still appropriate? | Do storage, indexes, and caches keep up? |
+| Two users borrow the same copy | What does the "one copy left" state mean? | Which condition do borrowing rules enforce? | How do transactions and concurrency control prevent errors? |
+| Unstable network | How is a failed operation represented? | Should we retry, and is retrying safe? | How are interruptions detected, duplicate requests handled, and recovery performed? |
 
-Ví dụ cuối đặc biệt đáng chú ý: nếu người dùng nhấn **Mượn** và bị mất mạng ngay sau khi máy chủ ghi nhận thành công, phía người dùng có thể không biết giao dịch đã xảy ra. Nếu gửi lại yêu cầu một cách mù quáng, hệ thống có nguy cơ tạo thêm lượt mượn. Thiết kế có thể dùng **mã định danh yêu cầu** và quy tắc xử lý lặp để bảo đảm một thao tác nghiệp vụ chỉ được ghi nhận theo ý định đã xác định. Đây là tình huống mà chỉ viết đúng một hàm trừ số lượng vẫn chưa đủ để xây một chức năng đáng tin cậy.
+The last example is particularly noteworthy: if a user clicks **Borrow** and loses network connectivity right after the server records success, the client may not know the transaction succeeded. Blindly resending the request risks creating a duplicate loan. The design can use a **request identifier** and deduplication rules so a business operation is recorded according to the intended action. This is a case where writing a correct copy-decrement function alone is not enough to build a reliable feature.
 
-## 7. Những câu hỏi nền tảng cần mang theo khi học
+## 7. Foundational Questions to Carry With You as You Learn
 
-Khi gặp một hệ thống hoặc bài toán mới, hãy thử phân tích theo chuỗi câu hỏi:
+When encountering a new system or problem, try analyzing it with this sequence of questions:
 
-1. **Ta đang giải quyết nhu cầu nào?** Đầu vào, đầu ra, giả định, giới hạn và tiêu chí thành công là gì?
-2. **Thông tin được mô hình hóa ra sao?** Các đối tượng, kiểu dữ liệu, định danh, quan hệ, đơn vị và bất biến là gì?
-3. **Ta sẽ tính toán như thế nào?** Có những thuật toán nào; vì sao chúng đúng; chúng tiêu tốn thời gian và bộ nhớ thế nào?
-4. **Phép tính chạy trong môi trường nào?** CPU, bộ nhớ, thiết bị lưu trữ, hệ điều hành, mạng, dịch vụ và cơ sở dữ liệu tham gia đến đâu?
-5. **Điều gì xảy ra ngoài trường hợp lý tưởng?** Dữ liệu thiếu, đầu vào sai, nhiều người truy cập, lỗi máy, yêu cầu lặp và dữ liệu nhạy cảm được xử lý thế nào?
+1. **What need are we solving?** What are the inputs, outputs, assumptions, constraints, and success criteria?
+2. **How is information modeled?** What are the entities, data types, identifiers, relationships, units, and invariants?
+3. **How will we compute?** What algorithms exist; why are they correct; how much time and memory do they consume?
+4. **In what environment does the computation run?** To what extent are CPU, memory, storage, operating system, network, services, and databases involved?
+5. **What happens outside the ideal case?** How are missing data, invalid inputs, concurrent users, machine failures, duplicate requests, and sensitive data handled?
 
-Lối suy nghĩ này áp dụng được cho nhiều lĩnh vực: sắp xếp điểm số, định tuyến giao hàng, phát hiện thư rác, xây công cụ tìm kiếm hay quản lý tài khoản ngân hàng. Tuy mỗi bài toán có quy mô và yêu cầu khác nhau, chúng đều cần biến mục tiêu đời thực thành **mô hình rõ ràng**, **quy trình tính toán có thể đánh giá** và **hệ thống thực thi có thể tin cậy**.
+This mindset applies across many domains: sorting grades, routing deliveries, detecting spam, building search engines, or managing bank accounts. While each problem differs in scale and requirements, all require turning real-world goals into a **clear model**, an **evaluable computational procedure**, and a **trustworthy execution system**.
 
-### Một số ngộ nhận thường gặp
+### Common Misconceptions
 
-| Ngộ nhận | Cách hiểu chính xác hơn |
+| Misconception | More Accurate Understanding |
 | --- | --- |
-| “Khoa học máy tính là học cách dùng máy tính.” | Ngành nghiên cứu thông tin, thuật toán, tính toán, cấu trúc và hệ thống; thao tác công cụ chỉ là một phần. |
-| “Viết được mã nguồn tức là đã giải xong bài toán.” | Mã cần đúng theo đặc tả, xử lý trường hợp biên, đáp ứng hiệu năng và chạy an toàn trong môi trường thực. |
-| “Có cùng dữ liệu thì mọi cách lưu trữ đều như nhau.” | Kiểu dữ liệu, cấu trúc, ràng buộc và cách mã hóa quyết định ý nghĩa, tính chính xác và chi phí xử lý. |
-| “Thuật toán có Big O tốt hơn sẽ luôn nhanh hơn.” | Hằng số, quy mô dữ liệu, chi phí chuẩn bị, truy xuất bộ nhớ và đặc điểm phần cứng đều ảnh hưởng hiệu năng thực. |
-| “Chương trình đúng khi chạy một mình sẽ đúng khi nhiều người dùng.” | Tương tranh, giao dịch, lỗi mạng và trạng thái phân tán có thể tạo thêm các tình huống sai. |
-| “Máy tính có thể giải chính xác mọi bài toán nếu đủ mạnh.” | Có giới hạn về khả năng tính toán; nhiều bài toán khác tuy giải được vẫn không khả thi trong giới hạn tài nguyên. |
+| “Computer science is learning how to use a computer.” | It is the study of information, algorithms, computation, structures, and systems; operating tools is only one part. |
+| “Writing source code means the problem is solved.” | Code must match the specification, handle edge cases, meet performance targets, and run safely in a real environment. |
+| “With the same data, all ways of storing it are equivalent.” | Data types, structures, constraints, and encodings determine meaning, accuracy, and processing cost. |
+| “An algorithm with better Big O will always be faster.” | Constants, data scale, preparation costs, memory access, and hardware traits all affect actual performance. |
+| “A program correct for one user will be correct for many users.” | Concurrency, transactions, network errors, and distributed state can introduce new failure modes. |
+| “Computers can solve any problem accurately if powerful enough.” | There are limits to computability; many other solvable problems remain infeasible within resource bounds. |
 
-## 8. Thực hành tư duy trên một bài toán nhỏ
+## 8. Practicing Thinking on a Small Problem
 
-**Tình huống:** Bạn cần thiết kế chức năng giữ chỗ một cuốn sách. Khi người dùng yêu cầu giữ chỗ, hệ thống chỉ chấp nhận nếu cuốn sách đang được cho mượn và còn ít nhất một bản khả dụng.
+**Scenario:** You need to design a feature to reserve a book. When a user requests a reservation, the system accepts it only if the book is currently borrowable and has at least one available copy.
 
-Trước khi viết mã, hãy tự thực hiện bốn việc:
+Before writing code, perform four steps yourself:
 
-1. **Đặc tả dữ liệu.** Nêu kiểu và ý nghĩa của `ma_sach`, `so_ban_con`, `cho_muon` và `ma_nguoi_dung`. Trường nào là định danh? Trường nào không được âm?
-2. **Đặc tả quy tắc.** Viết điều kiện logic để chấp nhận yêu cầu, đồng thời xác định kết quả khi mã không tồn tại hoặc người dùng không có quyền.
-3. **Chọn cách tra cứu.** Nếu chỉ có 20 cuốn sách, có cần chỉ mục phức tạp không? Nếu có 2 triệu cuốn và hàng nghìn yêu cầu mỗi giây, những lựa chọn nào đáng đo đạc?
-4. **Xét đồng thời.** Nếu hai người giữ chỗ khi chỉ còn một bản, hệ thống phải bảo vệ bất biến nào? Cần giao dịch và kiểm tra kết quả cập nhật ở đâu?
+1. **Specify the data.** State the types and meanings of `ma_sach`, `so_ban_con`, `cho_muon`, and `ma_nguoi_dung`. Which field is an identifier? Which field cannot be negative?
+2. **Specify the rules.** Write the logical condition to accept a request, and define the outcome when the code does not exist or the user lacks permission.
+3. **Choose the lookup method.** If there are only 20 books, is a complex index needed? If there are 2 million books and thousands of requests per second, what options are worth measuring?
+4. **Consider concurrency.** If two people reserve when only one copy remains, which invariant must the system protect? Where are transactions and update-count checks needed?
 
-Một phương án thiết kế ban đầu có thể giữ `ma_sach` dưới dạng chuỗi, `so_ban_con` là số nguyên không âm, dùng điều kiện `cho_muon AND so_ban_con > 0`, tra cứu theo khóa và giảm số bản khả dụng trong giao dịch. Đó mới là mô hình đầu tiên; để triển khai hoàn chỉnh còn cần quy định về quyền người dùng, thời hạn giữ chỗ, trường hợp hủy và cách xử lý yêu cầu gửi trùng.
+An initial design might keep `ma_sach` as a string, `so_ban_con` as a non-negative integer, use the condition `cho_muon AND so_ban_con > 0`, look up by key, and decrement available copies inside a transaction. That is only the first model; a complete implementation still needs rules for user permissions, reservation expiration, cancellations, and handling duplicate requests.
 
-## 9. Khoa học máy tính còn đặt câu hỏi về trách nhiệm sử dụng
+## 9. Computer Science Also Raises Questions About Responsible Use
 
-Hệ thống ảnh hưởng đến con người nên “chạy được” chưa đủ. Việc chọn thu thập dữ liệu gì, lưu bao lâu, ai được truy cập, có thể xóa dữ liệu như thế nào và quyết định tự động có thể gây bất công hay không là những câu hỏi thiết kế thực tế. Ví dụ, thư viện có thể cần thông tin để quản lý lượt mượn nhưng không vì thế mà mọi nhân viên hoặc mọi dịch vụ đều nên xem được toàn bộ lịch sử đọc của người dùng.
+Systems affect people, so "working" is not enough. What data to collect, how long to keep it, who can access it, how data can be deleted, and whether automated decisions may cause unfairness are practical design questions. For example, a library may need data to manage loans, yet not every staff member or service should be able to view a user's entire reading history.
 
-Các nguyên tắc như **thu thập dữ liệu tối thiểu theo mục đích**, **kiểm soát quyền truy cập**, **bảo vệ thông tin trong quá trình lưu và truyền**, **kiểm tra tính đúng đắn** và **giải thích được các quyết định quan trọng** kết nối kiến thức kỹ thuật với trách nhiệm nghề nghiệp. Đây không phải vấn đề tách rời thuật toán: lựa chọn mô hình dữ liệu, API, cơ chế lưu trữ và quy trình xử lý đều có thể tạo ra hoặc giảm bớt rủi ro.
+Principles such as **purpose-limited minimal data collection**, **access control**, **protecting information at rest and in transit**, **verifying correctness**, and **explainability of consequential decisions** connect technical knowledge with professional responsibility. These are not issues separate from algorithms: choices in data models, APIs, storage mechanisms, and processing workflows can all create or mitigate risk.
 
-## 10. Tổng kết và hướng học tiếp
+## 10. Summary and Next Steps
 
-Khoa học máy tính nghiên cứu cách **biểu diễn thông tin**, **thực hiện và đánh giá tính toán**, và **tổ chức hệ thống** để việc tính toán phục vụ những mục tiêu cụ thể. Ba trụ cột liên kết theo một chuỗi lập luận:
+Computer science studies how to **represent information**, **perform and evaluate computation**, and **organize systems** so computation serves specific goals. The three pillars link together in a chain of reasoning:
 
-> **Hiểu bài toán → mô hình hóa dữ liệu → xây dựng thuật toán đúng → chọn cấu trúc dữ liệu phù hợp → triển khai trong hệ thống → đo, kiểm tra và cải tiến.**
+> **Understand the problem → model the data → build a correct algorithm → choose an appropriate data structure → deploy in a system → measure, verify, and improve.**
 
-Từ nền tảng này, người học có thể đi sâu lần lượt vào tư duy tính toán, logic và toán rời rạc, biểu diễn dữ liệu, thuật toán và độ phức tạp, cấu trúc dữ liệu, rồi tiếp tục kết nối chúng với kiến trúc máy tính, hệ điều hành, mạng và cơ sở dữ liệu. Khi học bất kỳ chủ đề nào, hãy luôn hỏi cả ba câu: **Dữ liệu có ý nghĩa gì? Phép tính nào tạo ra kết quả? Hệ thống thực thi và bảo vệ kết quả đó bằng cách nào?**
+From this foundation, learners can dive sequentially into computational thinking, logic and discrete mathematics, data representation, algorithms and complexity, and data structures, then connect them to computer architecture, operating systems, networks, and databases. Whenever you study any topic, always ask all three questions: **What does the data mean? What computation produces the result? How does the system execute and protect that result?**

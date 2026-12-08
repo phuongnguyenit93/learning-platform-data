@@ -1,207 +1,207 @@
-# Địa chỉ MAC, địa chỉ IP, cổng và tên miền giải quyết những việc gì
+# What MAC Addresses, IP Addresses, Ports, and Domain Names Each Solve
 
-Khi một ứng dụng kết nối đến một dịch vụ trên mạng, nhiều loại địa chỉ cùng tham gia nhưng đảm nhiệm các vai trò khác nhau. **Tên miền** giúp con người và ứng dụng gọi dịch vụ bằng một tên dễ nhớ; **địa chỉ IP** xác định điểm đến ở lớp mạng để các router chuyển gói tin qua nhiều mạng; **địa chỉ MAC** giúp chuyển frame đến giao diện mạng kế tiếp trên cùng liên kết; **cổng** xác định endpoint ở tầng vận chuyển để dữ liệu đến đúng socket và tiến trình.
+When an application connects to a service over a network, multiple types of addresses participate simultaneously while serving distinct roles. **Domain names** allow humans and applications to refer to services by memorable names; **IP addresses** identify destinations at the network layer so routers can forward packets across networks; **MAC addresses** deliver frames to the next network interface on the same link; and **ports** identify endpoints at the transport layer so data reaches the right socket and process.
 
-Bốn khái niệm này phối hợp với nhau. Khi mở `https://api.example.com:8443/orders`, máy tính cần tìm địa chỉ IP cho tên miền, xác định đường đi đến IP đó, tìm địa chỉ MAC của next hop trên liên kết hiện tại, rồi dùng cổng `8443` để chuyển dữ liệu đến dịch vụ TCP hoặc UDP phù hợp. Nếu chỉ biết một trong các địa chỉ, thông thường vẫn chưa đủ để hoàn tất giao tiếp.
+These four concepts work together. When opening `https://api.example.com:8443/orders`, the computer must find the IP address for the domain name, determine the route to that IP, find the MAC address of the next hop on the current link, and use port `8443` to deliver data to the appropriate TCP or UDP service. Knowing only one of these addresses is generally insufficient to complete communication.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt vai trò của địa chỉ MAC, địa chỉ IP, cổng và tên miền.
-- Xác định mỗi loại địa chỉ hoạt động ở lớp nào và được dùng trong phạm vi nào.
-- Giải thích vì sao MAC của frame thay đổi qua router trong khi IP đích thường được giữ nguyên.
-- Mô tả cách ARP và IPv6 Neighbor Discovery tìm địa chỉ lớp liên kết của next hop.
-- Giải thích cách DNS ánh xạ tên miền sang địa chỉ IP và vì sao kết quả có thể thay đổi.
-- Phân biệt địa chỉ IP với cổng và mô tả cách TCP/UDP dùng cổng để phân phối dữ liệu đến socket.
-- Theo dõi một yêu cầu từ URL qua DNS, định tuyến, MAC next hop và cổng dịch vụ.
-- Giải thích vai trò của subnet, gateway, DHCP và NAT trong kết nối thực tế.
-- Dùng các lệnh mạng cơ bản để kiểm tra DNS, IP, neighbor table và socket.
+- Distinguish the roles of MAC addresses, IP addresses, ports, and domain names.
+- Identify which layer each address operates at and the scope in which it is used.
+- Explain why frame MAC addresses change across routers while destination IP addresses are typically preserved.
+- Describe how ARP and IPv6 Neighbor Discovery find the link-layer address of the next hop.
+- Explain how DNS maps domain names to IP addresses and why results can change.
+- Distinguish IP addresses from ports and describe how TCP/UDP uses ports to deliver data to sockets.
+- Trace a request from a URL through DNS, routing, next-hop MAC, and service port.
+- Explain the roles of subnets, gateways, DHCP, and NAT in real-world connections.
+- Use basic network commands to inspect DNS, IP, neighbor tables, and sockets.
 
-## 1. Bốn câu hỏi khác nhau khi gửi dữ liệu
+## 1. Four Distinct Questions When Sending Data
 
-Một ứng dụng muốn gửi dữ liệu cần giải quyết bốn câu hỏi:
+An application wanting to send data must answer four questions:
 
-| Khái niệm | Câu hỏi được trả lời | Vai trò chính |
+| Concept | Question answered | Primary role |
 |---|---|---|
-| Tên miền | Dịch vụ mà tôi muốn gọi có tên gì? | Tên dễ nhớ, được DNS phân giải thành địa chỉ hoặc thông tin dịch vụ; thường là địa chỉ IP |
-| Địa chỉ IP | Gói tin cần đến host hoặc giao diện mạng nào? | Địa chỉ logic ở lớp mạng, hỗ trợ định tuyến giữa các mạng |
-| Địa chỉ MAC | Frame cần chuyển đến giao diện nào trên liên kết hiện tại? | Địa chỉ lớp liên kết dùng trong phạm vi mạng cục bộ hoặc một link |
-| Cổng TCP/UDP | Dữ liệu thuộc endpoint dịch vụ/socket nào trên máy đích? | Ghép luồng dữ liệu vận chuyển với socket và ứng dụng |
+| Domain name | What is the name of the service I want to call? | Memorable name resolved by DNS into addresses or service info; commonly an IP address |
+| IP address | Which host or network interface should the packet reach? | Logical network-layer address supporting routing between networks |
+| MAC address | Which interface on the current link should receive the frame? | Link-layer address used within a local network or single link |
+| TCP/UDP port | Which service/socket endpoint on the destination machine does the data belong to? | Maps transport data streams to sockets and applications |
 
-Có thể hình dung:
+We can visualize this as follows:
 
 ```mermaid
 flowchart TD
-    NAME[Tên miền: api.example.com] --> DNS[DNS phân giải tên]
-    DNS --> IP[Địa chỉ IP đích]
-    IP --> ROUTE[Tra bảng định tuyến: chọn next hop]
-    ROUTE --> MAC[MAC của next hop trên link hiện tại]
-    IP --> PORT[Địa chỉ IP + cổng TCP/UDP]
-    PORT --> SOCKET[Socket của dịch vụ trên máy đích]
-    MAC --> FRAME[Đóng frame và truyền qua liên kết]
-    FRAME --> ROUTER[Router chuyển tiếp theo IP]
+    NAME[Domain name: api.example.com] --> DNS[DNS resolves name]
+    DNS --> IP[Destination IP address]
+    IP --> ROUTE[Consult routing table: select next hop]
+    ROUTE --> MAC[MAC of next hop on current link]
+    IP --> PORT[IP address + TCP/UDP port]
+    PORT --> SOCKET[Service socket on destination machine]
+    MAC --> FRAME[Build frame and transmit over link]
+    FRAME --> ROUTER[Router forwards by IP]
     ROUTER --> SOCKET
 ```
 
-Sơ đồ là mô hình khái quát. DNS có thể trả nhiều địa chỉ hoặc một chuỗi CNAME; đường đi có thể qua nhiều router, NAT, proxy hoặc tunnel; giao thức ứng dụng cũng có thể dùng TCP, UDP hay một giao thức vận chuyển khác.
+This diagram is a conceptual model. DNS may return multiple addresses or a CNAME chain; the path may traverse multiple routers, NATs, proxies, or tunnels; and the application protocol may use TCP, UDP, or another transport protocol.
 
-## 2. Địa chỉ MAC: giao hàng trên liên kết cục bộ
+## 2. MAC Addresses: Delivery on the Local Link
 
-**MAC address** (*Media Access Control address*) là địa chỉ lớp liên kết được dùng để nhận diện giao diện mạng trong một công nghệ liên kết như Ethernet hoặc Wi-Fi. Địa chỉ MAC Ethernet thường được hiển thị dưới dạng 48 bit, ví dụ:
+A **MAC address** (*Media Access Control address*) is a link-layer address used to identify a network interface in a link technology such as Ethernet or Wi-Fi. Ethernet MAC addresses are commonly displayed as 48 bits, for example:
 
 ```text
 02:1A:2B:3C:4D:5E
 ```
 
-Địa chỉ này thường được gắn với giao diện mạng, chẳng hạn card Ethernet hoặc giao diện Wi-Fi. Tuy nhiên, MAC không nhất thiết là mã phần cứng bất biến: hệ điều hành có thể cấu hình địa chỉ khác, dùng địa chỉ locally administered hoặc randomize MAC để bảo vệ quyền riêng tư trên Wi-Fi.
+This address is typically associated with a network interface, such as an Ethernet card or Wi-Fi adapter. However, a MAC is not necessarily an immutable hardware identifier: the operating system can configure a different address, use locally administered addresses, or randomize MAC addresses to protect privacy on Wi-Fi.
 
-### MAC được dùng ở đâu?
+### Where Are MAC Addresses Used?
 
-Trong Ethernet, frame có địa chỉ MAC nguồn và MAC đích. Switch học MAC xuất hiện ở cổng nào để chuyển frame đến đúng cổng trong cùng mạng lớp 2 (VLAN/broadcast domain). Nếu đích chưa được biết, switch có thể flood frame broadcast hoặc unknown unicast theo quy tắc của nó.
+In Ethernet, frames carry a source MAC and a destination MAC. Switches learn which MAC addresses appear on which ports to forward frames to the correct port within the same Layer 2 network (VLAN/broadcast domain). If the destination is not yet known, a switch may flood broadcast or unknown unicast frames according to its rules.
 
-MAC giúp chuyển frame trên một liên kết hoặc miền lớp 2. Nó không phải địa chỉ định tuyến toàn cục qua Internet. Router thường kết thúc frame nhận được rồi tạo frame mới cho liên kết tiếp theo.
+MAC addresses deliver frames across a link or Layer 2 domain. They are not globally routable addresses across the Internet. Routers typically terminate received frames and construct new frames for the next link.
 
-### MAC nguồn và MAC đích thay đổi qua router
+### Source and Destination MAC Change Across Routers
 
-Giả sử máy A gửi gói IP đến máy B ở một mạng khác. A không gửi frame Ethernet trực tiếp đến MAC của B ở xa. A gửi frame đến MAC của gateway mặc định trên mạng cục bộ.
+Suppose machine A sends an IP packet to machine B on a different network. A does not send an Ethernet frame directly to the MAC of remote B. A sends the frame to the MAC of the default gateway on the local network.
 
-Router nhận frame, bỏ header lớp liên kết, kiểm tra IP đích và chọn next hop. Sau đó router đóng gói gói IP vào frame mới với MAC nguồn là giao diện ra của router và MAC đích là next hop kế tiếp. Quá trình này lặp lại trên từng liên kết.
+The router receives the frame, strips the link-layer header, inspects the destination IP, and selects the next hop. The router then encapsulates the IP packet in a new frame with the source MAC of the router's outgoing interface and the destination MAC of the next hop. This process repeats on each link.
 
 ```text
-Mạng LAN A                  Router                 Mạng LAN B
+LAN A                       Router                 LAN B
 Host A ---- frame 1 ----> Gateway ---- frame 2 ----> Host B
 
 Frame 1:
-  MAC nguồn = MAC của Host A
-  MAC đích  = MAC của Gateway trên LAN A
+  Source MAC = MAC of Host A
+  Dest MAC   = MAC of Gateway on LAN A
 
 Frame 2:
-  MAC nguồn = MAC của giao diện Router trên LAN B
-  MAC đích  = MAC của Host B
+  Source MAC = MAC of Router interface on LAN B
+  Dest MAC   = MAC of Host B
 
-Gói IP bên trong thường giữ:
-  IP nguồn = IP của Host A (trừ khi có NAT)
-  IP đích  = IP của Host B
+Inner IP packet typically keeps:
+  Source IP = IP of Host A (unless NAT applies)
+  Dest IP   = IP of Host B
 ```
 
-Do đó, MAC thường có ý nghĩa theo từng chặng (*hop-by-hop*), còn địa chỉ IP thể hiện nguồn và đích ở lớp mạng qua nhiều chặng. NAT là trường hợp có thể thay đổi cả địa chỉ IP, và đôi khi cả cổng, tại một ranh giới mạng.
+Consequently, MAC addresses generally have **hop-by-hop** meaning, while IP addresses represent network-layer source and destination across multiple hops. NAT is a case that can modify IP addresses, and sometimes ports as well, at a network boundary.
 
-### Broadcast và multicast
+### Broadcast and Multicast
 
-Ethernet có địa chỉ MAC broadcast `FF:FF:FF:FF:FF:FF`, dùng để gửi frame đến mọi thiết bị trong broadcast domain. MAC multicast dùng để gửi đến nhóm giao diện quan tâm. Router thông thường không chuyển tiếp broadcast lớp 2 sang mạng khác.
+Ethernet has the broadcast MAC address `FF:FF:FF:FF:FF:FF`, used to send frames to all devices in a broadcast domain. Multicast MAC addresses target a group of interested interfaces. Standard routers do not forward Layer 2 broadcasts to other networks.
 
-## 3. Địa chỉ IP: xác định điểm đến có thể định tuyến
+## 3. IP Addresses: Identifying Routable Destinations
 
-**Địa chỉ IP** là địa chỉ logic ở lớp mạng. Router dùng tiền tố mạng và bảng định tuyến để quyết định chuyển gói tin về next hop nào. Hai phiên bản IP phổ biến là IPv4 và IPv6.
+An **IP address** is a logical address at the network layer. Routers use network prefixes and routing tables to decide which next hop should receive a packet. The two common IP versions are IPv4 and IPv6.
 
 ### IPv4
 
-IPv4 dùng địa chỉ 32 bit, thường viết thành bốn số thập phân cách nhau bằng dấu chấm:
+IPv4 uses 32-bit addresses, commonly written as four decimal numbers separated by dots:
 
 ```text
 192.0.2.25
 ```
 
-Địa chỉ IPv4 được chia thành phần tiền tố mạng và phần host theo subnet mask hoặc prefix length. Ví dụ `192.0.2.25/24` có 24 bit đầu là tiền tố mạng; subnet chứa địa chỉ này là `192.0.2.0/24`.
+An IPv4 address is divided into a network prefix and a host portion according to a subnet mask or prefix length. For example, `192.0.2.25/24` has the first 24 bits as the network prefix; the subnet containing this address is `192.0.2.0/24`.
 
 ### IPv6
 
-IPv6 dùng địa chỉ 128 bit, thường viết ở dạng hexadecimal có dấu hai chấm:
+IPv6 uses 128-bit addresses, commonly written in colon-separated hexadecimal notation:
 
 ```text
 2001:db8:1234:1::25
 ```
 
-IPv6 cung cấp không gian địa chỉ lớn hơn nhiều so với IPv4 và có cơ chế cấu hình, neighbor discovery riêng. Ký hiệu `2001:db8::/32` được dành cho tài liệu và ví dụ, không dùng để định tuyến Internet công cộng.
+IPv6 provides a vastly larger address space than IPv4 and has its own configuration and neighbor discovery mechanisms. The prefix `2001:db8::/32` is reserved for documentation and examples, not for public Internet routing.
 
-### Prefix và subnet
+### Prefixes and Subnets
 
-Prefix length cho biết bao nhiêu bit đầu thuộc phần mạng. Ví dụ:
+The prefix length indicates how many leading bits belong to the network portion. For example:
 
-| Địa chỉ/prefix | Ý nghĩa khái quát |
+| Address/prefix | General meaning |
 |---|---|
-| `192.168.1.20/24` | Mạng IPv4 `192.168.1.0/24` |
-| `10.0.5.8/16` | Mạng IPv4 `10.0.0.0/16` |
-| `2001:db8:1::20/64` | Prefix IPv6 `2001:db8:1::/64` |
+| `192.168.1.20/24` | IPv4 network `192.168.1.0/24` |
+| `10.0.5.8/16` | IPv4 network `10.0.0.0/16` |
+| `2001:db8:1::20/64` | IPv6 prefix `2001:db8:1::/64` |
 
-Subnet giúp host quyết định đích có nằm trên liên kết cục bộ hay cần gửi qua router. Nếu IP đích thuộc cùng subnet, host thường phân giải MAC của chính host đích. Nếu IP đích nằm ngoài subnet, host gửi frame đến MAC của gateway/next hop.
+Subnets help a host decide whether a destination is on the local link or must be sent via a router. If the destination IP belongs to the same subnet, the host typically resolves the MAC of the destination host itself. If the destination IP lies outside the subnet, the host sends the frame to the MAC of the gateway/next hop.
 
-### Public và private IP
+### Public and Private IPs
 
-Một số dải IPv4 được dành riêng cho mạng riêng theo RFC 1918:
+Certain IPv4 ranges are reserved for private networks under RFC 1918:
 
 - `10.0.0.0/8`
 - `172.16.0.0/12`
 - `192.168.0.0/16`
 
-Các địa chỉ này thường không được định tuyến trực tiếp trên Internet công cộng. Router biên có thể dùng NAT để nhiều thiết bị dùng địa chỉ riêng truy cập Internet qua một hoặc một số địa chỉ public.
+These addresses are generally not routed directly on the public Internet. Edge routers can use NAT so multiple devices with private addresses access the Internet via one or more public addresses.
 
-IPv6 cũng có các phạm vi đặc biệt, chẳng hạn link-local `fe80::/10` và unique local `fc00::/7`. Không nên coi mọi địa chỉ IPv6 là địa chỉ public có thể truy cập từ Internet.
+IPv6 also has special scopes, such as link-local `fe80::/10` and unique local `fc00::/7`. Do not assume every IPv6 address is a publicly reachable Internet address.
 
-## 4. Gateway và định tuyến: host chọn đường đi như thế nào?
+## 4. Gateways and Routing: How Hosts Choose a Path
 
-Khi gửi gói IP, host tra bảng định tuyến (*routing table*) để xác định đường đi. Bảng có thể chứa:
+When sending an IP packet, a host consults its **routing table** to determine the path. The table may contain:
 
-- Route trực tiếp đến subnet đang kết nối.
-- Route cụ thể đến một mạng khác.
-- Default route, thường trỏ đến gateway mặc định.
+- Direct routes to connected subnets.
+- Specific routes to other networks.
+- A default route, typically pointing to the default gateway.
 
-Ví dụ host có địa chỉ `192.168.1.20/24` và default gateway `192.168.1.1`:
+Suppose a host has address `192.168.1.20/24` and default gateway `192.168.1.1`:
 
-- Đích `192.168.1.50` thuộc cùng subnet `/24`; host có thể gửi trực tiếp trên LAN.
-- Đích `203.0.113.40` nằm ngoài subnet; host gửi packet đến gateway `192.168.1.1` ở lớp liên kết.
+- Destination `192.168.1.50` belongs to the same `/24` subnet; the host can send directly on the LAN.
+- Destination `203.0.113.40` lies outside the subnet; the host sends the packet to gateway `192.168.1.1` at the link layer.
 
-Trong cả hai trường hợp, IP đích trong packet vẫn là địa chỉ đích mà ứng dụng muốn liên lạc. MAC đích của frame lại phụ thuộc next hop trên liên kết hiện tại.
+In both cases, the destination IP in the packet remains the destination address the application wants to contact. The destination MAC of the frame depends on the next hop on the current link.
 
-### ARP: tìm MAC từ IPv4
+### ARP: Finding MAC From IPv4
 
-Trên Ethernet/IPv4, **Address Resolution Protocol (ARP)** tìm địa chỉ MAC tương ứng với một địa chỉ IPv4 trên cùng liên kết. Nếu host cần gửi đến gateway `192.168.1.1` nhưng chưa biết MAC của gateway, nó có thể phát ARP request dạng broadcast hỏi “ai đang có IPv4 này?”. Thiết bị sở hữu địa chỉ trả lời bằng ARP reply chứa MAC.
+On Ethernet/IPv4, **Address Resolution Protocol (ARP)** finds the MAC address corresponding to an IPv4 address on the same link. If a host needs to send to gateway `192.168.1.1` and does not yet know its MAC, it can broadcast an ARP request asking "who has this IPv4 address?". The device owning that address responds with an ARP reply containing its MAC.
 
-Host lưu kết quả trong neighbor/ARP cache trong một khoảng thời gian để tránh hỏi lại cho mỗi packet. ARP chỉ giải quyết ánh xạ trong link cục bộ; nó không tìm MAC của một máy ở xa qua Internet.
+The host caches the result in its neighbor/ARP table for a period of time to avoid querying for every packet. ARP resolves mappings only on the local link; it does not find MAC addresses of remote machines across the Internet.
 
-### Neighbor Discovery: tìm neighbor trong IPv6
+### Neighbor Discovery: Finding Neighbors in IPv6
 
-IPv6 không dùng ARP. Nó sử dụng **Neighbor Discovery Protocol (NDP)**, dựa trên ICMPv6. Neighbor Solicitation và Neighbor Advertisement giúp tìm địa chỉ lớp liên kết của neighbor; Router Solicitation/Advertisement hỗ trợ khám phá router và cấu hình mạng.
+IPv6 does not use ARP. It uses **Neighbor Discovery Protocol (NDP)**, built on ICMPv6. Neighbor Solicitation and Neighbor Advertisement resolve link-layer addresses of neighbors; Router Solicitation/Advertisement assist with router discovery and network configuration.
 
-Neighbor Discovery còn có các chức năng như kiểm tra khả năng reachability và phát hiện địa chỉ trùng lặp. Vì vậy, không nên gọi NDP là “ARP của IPv6” theo nghĩa nó chỉ làm một việc; nó bao gồm nhiều chức năng quản lý neighbor và router.
+Neighbor Discovery also provides capabilities such as reachability verification and duplicate address detection. Therefore, NDP should not be called "IPv6's ARP" as if it only does one job; it encompasses multiple neighbor and router management functions.
 
-## 5. Tên miền: tên ổn định, dễ nhớ cho dịch vụ
+## 5. Domain Names: Stable, Human-Readable Names for Services
 
-Địa chỉ IP phù hợp với định tuyến nhưng khó nhớ và có thể thay đổi khi dịch vụ chuyển máy chủ, dùng CDN hoặc thay đổi hạ tầng. **Tên miền** (*domain name*) cung cấp một tên phân cấp, dễ đọc, chẳng hạn `api.example.com`.
+IP addresses are suited for routing but hard to remember and can change when services move servers, use CDNs, or alter infrastructure. **Domain names** provide a hierarchical, readable name such as `api.example.com`.
 
-DNS (*Domain Name System*) là hệ thống phân tán dùng để truy vấn các bản ghi tên. Khi ứng dụng cần kết nối đến tên miền, resolver có thể truy vấn DNS để lấy một hoặc nhiều địa chỉ IP phù hợp.
+**DNS (Domain Name System)** is a distributed system for querying name records. When an application needs to connect to a domain name, a resolver can query DNS to retrieve one or more appropriate IP addresses.
 
-Ví dụ:
+Example:
 
 ```text
 api.example.com.  A     203.0.113.10
 api.example.com.  AAAA  2001:db8:100::10
 ```
 
-`A` cung cấp địa chỉ IPv4; `AAAA` cung cấp địa chỉ IPv6. Các địa chỉ ví dụ thuộc dải dành cho tài liệu.
+`A` provides an IPv4 address; `AAAA` provides an IPv6 address. Example addresses belong to documentation ranges.
 
-### DNS không phải lúc nào cũng trả về một IP cố định
+### DNS Does Not Always Return a Single Fixed IP
 
-DNS có thể trả về nhiều địa chỉ để hỗ trợ cân bằng tải hoặc dự phòng. Kết quả có thể khác nhau theo vị trí resolver, thời điểm, chính sách CDN, loại bản ghi và cache. Tên miền có thể trỏ qua CNAME đến tên khác trước khi tìm được A/AAAA.
+DNS may return multiple addresses to support load balancing or redundancy. Results can vary by resolver location, time, CDN policy, record type, and caching. A domain name may point through a CNAME chain to another name before resolving to A/AAAA records.
 
-DNS cũng có nhiều loại bản ghi khác:
+DNS also supports many other record types:
 
-| Bản ghi | Mục đích |
+| Record | Purpose |
 |---|---|
-| `A` | Ánh xạ tên sang địa chỉ IPv4 |
-| `AAAA` | Ánh xạ tên sang địa chỉ IPv6 |
-| `CNAME` | Bí danh trỏ đến một tên canonical khác |
-| `MX` | Chỉ định máy chủ nhận thư cho domain |
-| `NS` | Chỉ định nameserver có thẩm quyền cho zone |
-| `TXT` | Lưu dữ liệu văn bản, thường dùng cho xác minh và chính sách domain |
-| `PTR` | Tra cứu ngược địa chỉ IP sang tên |
+| `A` | Maps a name to an IPv4 address |
+| `AAAA` | Maps a name to an IPv6 address |
+| `CNAME` | Alias pointing to another canonical name |
+| `MX` | Specifies mail servers for a domain |
+| `NS` | Specifies authoritative nameservers for a zone |
+| `TXT` | Stores text data, commonly used for domain verification and policies |
+| `PTR` | Reverse lookup mapping an IP address to a name |
 
-### Domain, hostname và URL
+### Domain, Hostname, and URL
 
-Tên miền là tên phân cấp trong DNS. Trong `api.example.com`, `example.com` là domain và `api` là nhãn host/dịch vụ; toàn bộ `api.example.com` là tên đầy đủ được dùng để tra cứu. Trong thực tế, từ “hostname” thường được dùng cho tên máy hoặc dịch vụ đầy đủ này. URL còn có scheme, hostname, port tùy chọn, path, query và fragment.
+A domain name is a hierarchical name in DNS. In `api.example.com`, `example.com` is the domain and `api` is the host/service label; the full `api.example.com` is the full name used for lookup. In practice, "hostname" is often used for this full machine or service name. A URL also contains a scheme, hostname, optional port, path, query, and fragment.
 
-Ví dụ:
+Example:
 
 ```text
 https://api.example.com:8443/v1/orders?limit=10
@@ -209,33 +209,33 @@ https://api.example.com:8443/v1/orders?limit=10
 
 - Scheme: `https`
 - Hostname: `api.example.com`
-- Port tường minh: `8443`
+- Explicit port: `8443`
 - Path: `/v1/orders`
 - Query: `limit=10`
 
-Tên miền giúp tìm địa chỉ máy chủ; path và query được giao cho giao thức ứng dụng sau khi kết nối. DNS không tự định tuyến đến một endpoint cụ thể như `/v1/orders`.
+Domain names locate the server's address; path and query are passed to the application protocol once connected. DNS itself does not route to a specific endpoint like `/v1/orders`.
 
-## 6. Cổng TCP/UDP: chọn đúng dịch vụ trên máy
+## 6. TCP/UDP Ports: Selecting the Right Service on a Machine
 
-Một máy chủ có thể chạy nhiều dịch vụ trên cùng một địa chỉ IP: web server, SSH, DNS, database và nhiều ứng dụng khác. **Port** (cổng) là số 16 bit trong header TCP hoặc UDP, dùng để phân biệt endpoint vận chuyển trên một host.
+A server can run multiple services on a single IP address: a web server, SSH, DNS, a database, and other applications. A **port** is a 16-bit number in the TCP or UDP header used to distinguish transport endpoints on a host.
 
-Một endpoint thường được biểu diễn bằng địa chỉ IP, giao thức vận chuyển và port. Ví dụ:
+An endpoint is typically represented by an IP address, transport protocol, and port. For example:
 
 ```text
 TCP 203.0.113.10:443
 UDP 203.0.113.53:53
 ```
 
-TCP và UDP có không gian cổng riêng. TCP port 53 và UDP port 53 là hai endpoint khác nhau dù cùng số cổng.
+TCP and UDP have separate port spaces. TCP port 53 and UDP port 53 are two distinct endpoints despite sharing the same port number.
 
-### Port nguồn và port đích
+### Source Port and Destination Port
 
-Khi client mở kết nối TCP đến server, segment có:
+When a client opens a TCP connection to a server, segments carry:
 
-- Source port: cổng tạm thời được client sử dụng.
-- Destination port: cổng dịch vụ trên server.
+- Source port: an ephemeral port used by the client.
+- Destination port: the service port on the server.
 
-Ví dụ:
+Example:
 
 ```text
 Client: 192.168.1.20:51524
@@ -243,150 +243,150 @@ Server: 203.0.113.10:443
 Protocol: TCP
 ```
 
-Server lắng nghe TCP port 443; client dùng source port `51524` để phân biệt kết nối cục bộ. Một socket kết nối TCP thường được nhận diện bằng bộ bốn (source IP, source port, destination IP, destination port) cùng giao thức. Nhờ vậy, một server có thể duy trì nhiều kết nối đồng thời đến cùng port 443 từ các client khác nhau.
+The server listens on TCP port 443; the client uses source port `51524` to distinguish the connection locally. A connected TCP socket is typically identified by the 4-tuple (source IP, source port, destination IP, destination port) plus protocol. Consequently, a server can maintain many simultaneous connections to the same port 443 from different clients.
 
-### Nhóm port thường gặp
+### Common Port Ranges
 
-Theo phân loại IANA:
+According to IANA classification:
 
-| Dải port | Tên gọi | Ý nghĩa |
+| Port range | Name | Meaning |
 |---|---|---|
-| 0–1023 | System / Well-Known Ports | Các cổng dịch vụ phổ biến được đăng ký rộng rãi |
-| 1024–49151 | User / Registered Ports | Cổng đăng ký cho ứng dụng và dịch vụ |
-| 49152–65535 | Dynamic / Private Ports | Dải thường dùng làm cổng động/tạm thời |
+| 0–1023 | System / Well-Known Ports | Widely registered ports for common services |
+| 1024–49151 | User / Registered Ports | Ports registered for applications and services |
+| 49152–65535 | Dynamic / Private Ports | Range commonly used for dynamic/ephemeral ports |
 
-Hệ điều hành có thể chọn ephemeral port trong một dải cấu hình riêng, không nhất thiết mọi hệ thống dùng đúng cùng một khoảng. Port number không tự xác thực dịch vụ; một ứng dụng có thể lắng nghe trên cổng bất kỳ nếu được cấu hình.
+Operating systems may choose ephemeral ports from their own configured range; not every system uses the exact same bounds. A port number does not authenticate a service; an application can listen on any port if configured to do so.
 
-### Port không phải process ID
+### A Port Is Not a Process ID
 
-Port không phải PID và cũng không gắn vĩnh viễn với một chương trình cụ thể. Kernel dùng socket và trạng thái mạng để phân phối segment/datagram đến đúng endpoint. Một tiến trình có thể mở nhiều socket; nhiều tiến trình có thể chia sẻ hoặc kế thừa socket; một socket có thể được quản lý qua runtime hoặc proxy.
+A port is not a PID, nor is it permanently tied to one specific program. The kernel uses sockets and network state to dispatch segments/datagrams to the right endpoint. One process can open many sockets; multiple processes can share or inherit a socket; and a socket may be managed through a runtime or proxy.
 
-## 7. Một yêu cầu kết nối: bốn địa chỉ phối hợp ra sao?
+## 7. One Connection Request: How Do the Four Addresses Coordinate?
 
-Xét URL:
+Consider the URL:
 
 ```text
 https://api.example.com:8443/v1/orders
 ```
 
-Giả sử ứng dụng cần mở kết nối TCP từ máy `192.168.1.20/24`, gateway `192.168.1.1`, đến dịch vụ có IP `203.0.113.10`.
+Suppose the application needs to open a TCP connection from machine `192.168.1.20/24`, gateway `192.168.1.1`, to a service with IP `203.0.113.10`.
 
-### Bước 1: phân giải tên miền
+### Step 1: Domain Name Resolution
 
-Ứng dụng hoặc thư viện gọi resolver để tìm địa chỉ cho `api.example.com`. Resolver có thể lấy kết quả từ cache hoặc truy vấn DNS. Giả sử kết quả có A record `203.0.113.10`.
+The application or library invokes the resolver to find an address for `api.example.com`. The resolver may return a cached answer or query DNS. Assume the result contains A record `203.0.113.10`.
 
-### Bước 2: xác định cổng dịch vụ
+### Step 2: Determine Service Port
 
-URL chỉ rõ port `8443`. Ứng dụng tạo socket TCP và yêu cầu kết nối đến `203.0.113.10:8443`. Nếu URL không ghi port, client dùng port mặc định theo scheme, chẳng hạn HTTPS thường là 443.
+The URL explicitly specifies port `8443`. The application creates a TCP socket and requests a connection to `203.0.113.10:8443`. If the URL omits a port, the client uses the default port for the scheme—for example, HTTPS is typically 443.
 
-### Bước 3: tra bảng định tuyến
+### Step 3: Consult Routing Table
 
-Host so sánh IP đích với subnet `192.168.1.0/24`. `203.0.113.10` nằm ngoài subnet, nên host chọn default gateway `192.168.1.1` làm next hop.
+The host compares the destination IP against subnet `192.168.1.0/24`. `203.0.113.10` is outside the subnet, so the host selects default gateway `192.168.1.1` as the next hop.
 
-### Bước 4: tìm MAC của gateway
+### Step 4: Find Gateway MAC
 
-Nếu chưa có neighbor entry, host dùng ARP để tìm MAC của `192.168.1.1`. Giả sử gateway có MAC `02:AA:BB:CC:DD:01`.
+If no neighbor entry exists, the host uses ARP to find the MAC of `192.168.1.1`. Suppose the gateway's MAC is `02:AA:BB:CC:DD:01`.
 
-### Bước 5: đóng gói và gửi frame
+### Step 5: Encapsulate and Send Frame
 
-Host tạo packet IP với IP nguồn là địa chỉ của mình và IP đích là `203.0.113.10`. Packet được đặt trong Ethernet frame có MAC nguồn của máy client và MAC đích của gateway. TCP segment bên trong có source port tạm thời và destination port `8443`.
+The host builds an IP packet with its own source IP and destination IP `203.0.113.10`. The packet is placed in an Ethernet frame with the client's source MAC and the gateway's destination MAC. The inner TCP segment carries an ephemeral source port and destination port `8443`.
 
-### Bước 6: router chuyển tiếp
+### Step 6: Router Forwarding
 
-Gateway nhận frame, tra IP đích, chọn next hop và gửi packet trong frame mới. MAC đích thay đổi theo liên kết kế tiếp. Nếu có NAT, địa chỉ IP và/hoặc port cũng có thể được dịch tại ranh giới mạng.
+The gateway receives the frame, looks up the destination IP, selects the next hop, and sends the packet in a new frame. The destination MAC changes for the next link. If NAT is present, IP addresses and/or ports may also be translated at the network boundary.
 
-### Bước 7: máy chủ phân phối đến socket
+### Step 7: Server Delivers to Socket
 
-Khi packet đến máy chủ, network stack xử lý IP và TCP. TCP dùng địa chỉ và cổng của kết nối để tìm socket tương ứng. Nếu có tiến trình đang lắng nghe TCP port `8443`, kernel có thể đưa kết nối đến socket đó sau khi handshake hoàn tất.
+When the packet arrives at the server, the network stack processes IP and TCP. TCP uses the connection's addresses and ports to locate the matching socket. If a process is listening on TCP port `8443`, the kernel can deliver the connection to that socket once the handshake completes.
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng client
+    participant App as Client application
     participant DNS as DNS resolver
     participant OS as Network stack
     participant GW as Gateway / Router
-    participant Server as Máy chủ
+    participant Server as Server
     App->>DNS: api.example.com?
     DNS-->>App: 203.0.113.10
     App->>OS: connect(203.0.113.10, TCP 8443)
-    OS->>OS: Tra route, chọn gateway
-    OS->>OS: ARP tìm MAC gateway nếu cần
-    OS->>GW: Frame đến MAC gateway, IP đích 203.0.113.10
-    GW->>Server: Chuyển packet qua các hop
+    OS->>OS: Lookup route, pick gateway
+    OS->>OS: ARP for gateway MAC if needed
+    OS->>GW: Frame to gateway MAC, dest IP 203.0.113.10
+    GW->>Server: Forward packet across hops
     Server->>Server: IP + TCP port 8443 -> socket
-    Server-->>App: TCP response qua đường về
+    Server-->>App: TCP response via return path
 ```
 
-Mô hình cho thấy tên miền, IP, MAC và port không cạnh tranh nhau; chúng giải quyết các phần khác nhau của cùng một hành trình.
+This flow shows that domain names, IPs, MACs, and ports do not compete; they solve different parts of the same journey.
 
-## 8. NAT: khi địa chỉ IP và port bị thay đổi
+## 8. NAT: When IP Addresses and Ports Are Modified
 
-Trong mạng gia đình hoặc doanh nghiệp, nhiều thiết bị dùng IP riêng nhưng chia sẻ một địa chỉ IPv4 public. **Network Address Translation (NAT)** thay đổi thông tin địa chỉ ở ranh giới mạng để packet có thể đi giữa các phạm vi địa chỉ khác nhau.
+In home or enterprise networks, many devices use private IPs while sharing one public IPv4 address. **Network Address Translation (NAT)** modifies addressing information at a network boundary so packets can traverse different address scopes.
 
-Với **PAT** (*Port Address Translation*, thường gọi NAT overload), gateway có thể thay địa chỉ IP nguồn và source port để phân biệt nhiều kết nối cùng đi ra ngoài.
+With **PAT** (*Port Address Translation*, often called NAT overload), the gateway can rewrite both the source IP address and source port to distinguish multiple outbound connections.
 
-Ví dụ:
+Example:
 
 ```text
-Trước NAT (mạng LAN):
+Before NAT (LAN):
 192.168.1.20:51524 -> 203.0.113.10:443
 
-Sau NAT (phía Internet):
+After NAT (Internet side):
 198.51.100.5:62001 -> 203.0.113.10:443
 ```
 
-Gateway lưu mapping để khi response quay về `198.51.100.5:62001`, nó biết chuyển về `192.168.1.20:51524`. Các địa chỉ ví dụ thuộc dải tài liệu.
+The gateway stores a mapping so that when the response returns to `198.51.100.5:62001`, it knows to translate it back to `192.168.1.20:51524`. Example addresses belong to documentation ranges.
 
-NAT thường làm thay đổi IP và có thể thay đổi port; nó không thay MAC của frame theo cùng cách. MAC vẫn được xử lý theo từng liên kết như phần trước. NAT cũng không phải cơ chế bảo mật hoàn chỉnh: firewall policy, state tracking và cấu hình dịch vụ vẫn quan trọng.
+NAT typically modifies IPs and potentially ports; it does not alter frame MAC addresses in the same way. MAC addresses are still handled link by link as described earlier. NAT is also not a complete security mechanism: firewall policies, state tracking, and service configuration remain essential.
 
-## 9. DHCP: máy nhận IP và gateway như thế nào?
+## 9. DHCP: How Machines Obtain IPs and Gateways
 
-Một thiết bị mới tham gia mạng thường cần biết địa chỉ IP, subnet prefix, default gateway và DNS resolver. **Dynamic Host Configuration Protocol (DHCP)** giúp cấp cấu hình này tự động.
+A device joining a network usually needs an IP address, subnet prefix, default gateway, and DNS resolver. **Dynamic Host Configuration Protocol (DHCP)** provisions this configuration automatically.
 
-Trong IPv4, quy trình phổ biến được nhớ bằng DORA:
+In IPv4, the common process is remembered as DORA:
 
-1. **Discover:** client broadcast tìm DHCP server.
-2. **Offer:** server đề xuất cấu hình địa chỉ.
-3. **Request:** client yêu cầu dùng cấu hình được đề xuất.
-4. **Acknowledge:** server xác nhận lease.
+1. **Discover:** client broadcasts to locate a DHCP server.
+2. **Offer:** server proposes an address configuration.
+3. **Request:** client requests to use the offered configuration.
+4. **Acknowledge:** server confirms the lease.
 
-DHCP có thể cung cấp địa chỉ IPv4, subnet mask, router mặc định, DNS server và thời hạn thuê địa chỉ. IPv6 có SLAAC và DHCPv6 cho các nhu cầu cấu hình khác nhau; router advertisement cũng đóng vai trò quan trọng trong việc cung cấp prefix và default router.
+DHCP can supply an IPv4 address, subnet mask, default router, DNS servers, and address lease duration. IPv6 uses SLAAC and DHCPv6 for differing configuration needs; Router Advertisements also play a major role in providing prefixes and default routers.
 
-DHCP không thay DNS. DHCP có thể cho client biết địa chỉ DNS resolver, còn DNS thực hiện truy vấn tên miền. DHCP cũng không phải cơ chế định tuyến packet; nó cung cấp tham số để host cấu hình giao diện và chọn đường.
+DHCP does not replace DNS. DHCP can tell a client the address of a DNS resolver, while DNS performs domain name lookups. DHCP is also not a packet-routing mechanism; it provides parameters so the host can configure its interface and choose paths.
 
-## 10. DNS và port là hai việc khác nhau
+## 10. DNS and Ports Are Separate Tasks
 
-DNS trả lời câu hỏi “tên này tương ứng với địa chỉ hoặc dịch vụ nào?”. Port trả lời câu hỏi “trên host đó, dữ liệu vận chuyển thuộc endpoint nào?”.
+DNS answers the question "which address or service info corresponds to this name?". A port answers the question "on that host, which endpoint does this transport data belong to?".
 
-Ví dụ, một DNS A record có thể trả `203.0.113.10`, nhưng không chứa thông tin rằng ứng dụng phải dùng TCP port 443 hay 8443. Port thường đến từ URL, cấu hình ứng dụng hoặc quy ước giao thức. Một số bản ghi DNS như SRV có thể mô tả hostname và port cho một loại dịch vụ cụ thể, nhưng truy cập web thông thường thường lấy port từ URL hoặc mặc định scheme.
+For instance, a DNS A record may return `203.0.113.10`, without indicating whether the application should use TCP port 443 or 8443. The port usually comes from the URL, application configuration, or protocol convention. Certain DNS records like SRV can describe a hostname and port for a specific service type, though ordinary web access usually takes the port from the URL or scheme default.
 
-DNS cũng dùng cổng tầng vận chuyển: truy vấn DNS truyền thống thường dùng UDP port 53, và TCP port 53 được dùng trong các trường hợp như phản hồi bị truncate hoặc zone transfer. DNS over TLS thường dùng TCP port 853; DNS over HTTPS dùng HTTPS, thường qua TCP port 443 hoặc QUIC/UDP tùy phiên bản và triển khai.
+DNS itself uses transport ports: traditional DNS queries commonly use UDP port 53, while TCP port 53 is used for cases like truncated responses or zone transfers. DNS over TLS typically uses TCP port 853; DNS over HTTPS uses HTTPS, commonly over TCP port 443 or QUIC/UDP depending on version and deployment.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-**Cho rằng MAC là địa chỉ dùng để định tuyến Internet.** MAC dùng trên liên kết lớp 2; router chuyển packet giữa các mạng và tạo frame mới cho từng hop.
+**Assuming MAC addresses are used for Internet routing.** MAC addresses operate on Layer 2 links; routers move packets across networks and construct new frames for each hop.
 
-**Cho rằng frame luôn mang MAC của máy đích cuối cùng.** Nếu IP đích ở mạng khác, MAC đích trên LAN thường là MAC của gateway, không phải MAC của host từ xa.
+**Assuming frames always carry the final destination machine's MAC.** If the destination IP is on another network, the destination MAC on the LAN is typically the gateway's MAC, not the remote host's MAC.
 
-**Cho rằng IP xác định ứng dụng.** IP xác định giao diện/điểm đến ở lớp mạng; port và socket giúp phân phối dữ liệu đến dịch vụ vận chuyển phù hợp.
+**Assuming IP addresses identify applications.** IP identifies network-layer interfaces/destinations; ports and sockets dispatch data to the right transport service.
 
-**Cho rằng port là PID.** Port là số endpoint ở TCP/UDP; kernel ánh xạ packet đến socket, còn socket có thể được một hoặc nhiều tiến trình quản lý.
+**Assuming ports are PIDs.** A port is a TCP/UDP endpoint number; the kernel maps packets to sockets, while a socket may be managed by one or more processes.
 
-**Cho rằng domain name là địa chỉ IP.** Domain là tên; DNS phân giải tên sang IP hoặc dữ liệu DNS khác. Một tên có thể trả nhiều IP và kết quả có thể thay đổi.
+**Assuming a domain name is an IP address.** A domain is a name; DNS resolves names to IPs or other DNS records. One name can return multiple IPs and results can change.
 
-**Cho rằng DNS trả về port mặc định của mọi dịch vụ.** DNS A/AAAA chỉ trả địa chỉ IP. Port thường đến từ URL hoặc cấu hình, ngoại trừ các cơ chế khám phá dịch vụ như SRV.
+**Assuming DNS returns default ports for every service.** DNS A/AAAA records return only IP addresses. Ports normally come from URLs or configuration, except for service-discovery mechanisms like SRV.
 
-**Cho rằng MAC không bao giờ thay đổi.** MAC có thể được cấu hình hoặc randomize; địa chỉ hiển thị không nhất thiết là giá trị cố định do nhà sản xuất đặt.
+**Assuming MAC addresses never change.** MAC addresses can be configured or randomized; the displayed address is not necessarily a fixed manufacturer-burned value.
 
-**Cho rằng ARP tìm MAC của máy bất kỳ trên Internet.** ARP chỉ tìm MAC trên liên kết cục bộ. Với đích ngoài subnet, host tìm MAC của gateway.
+**Assuming ARP finds the MAC of any machine on the Internet.** ARP only resolves MAC addresses on the local link. For destinations outside the subnet, a host resolves the MAC of the gateway.
 
-**Cho rằng NAT và firewall là một.** NAT dịch địa chỉ/port; firewall quyết định cho phép hoặc chặn lưu lượng. Một thiết bị có thể làm cả hai chức năng nhưng chúng khác nhau.
+**Assuming NAT and firewalls are the same thing.** NAT translates addresses/ports; firewalls decide whether to allow or block traffic. One device may perform both functions, yet they are distinct.
 
-## 12. Quan sát bốn loại địa chỉ trên Linux
+## 12. Inspecting the Four Address Types on Linux
 
-Các lệnh sau giúp kiểm tra từng lớp. Kết quả thực tế phụ thuộc quyền, cấu hình và công cụ có trên hệ thống.
+The following commands inspect each layer. Actual results depend on privileges, configuration, and tools installed on the system.
 
-### Xem IP, prefix và giao diện
+### Viewing IPs, Prefixes, and Interfaces
 
 ```bash
 ip address show
@@ -394,48 +394,48 @@ ip -4 route
 ip -6 route
 ```
 
-`ip address` cho biết địa chỉ và prefix gắn với giao diện; `ip route` và `ip -6 route` hiển thị bảng định tuyến IPv4/IPv6.
+`ip address` shows addresses and prefixes bound to interfaces; `ip route` and `ip -6 route` display IPv4/IPv6 routing tables.
 
-### Xem MAC và neighbor cache
+### Viewing MACs and Neighbor Cache
 
 ```bash
 ip link show
 ip neigh show
 ```
 
-`ip link` hiển thị địa chỉ lớp liên kết của giao diện. `ip neigh` hiển thị các neighbor entry mà kernel đã học qua ARP hoặc IPv6 Neighbor Discovery.
+`ip link` shows link-layer addresses of interfaces. `ip neigh` shows neighbor entries learned by the kernel via ARP or IPv6 Neighbor Discovery.
 
-### Tra cứu DNS
+### DNS Lookups
 
 ```bash
 dig api.example.com A
 dig api.example.com AAAA
 ```
 
-`dig` hiển thị câu trả lời DNS và TTL. Nếu không có `dig`, có thể dùng `nslookup` hoặc `getent ahosts api.example.com`. Kết quả có thể khác theo resolver, cache và thời điểm.
+`dig` displays DNS answers and TTLs. If `dig` is unavailable, `nslookup` or `getent ahosts api.example.com` can be used. Results may vary by resolver, cache, and timing.
 
-### Xem socket và port
+### Viewing Sockets and Ports
 
 ```bash
 ss -lntup
 ss -tan
 ```
 
-`ss -lntup` liệt kê socket đang lắng nghe cùng giao thức và port; `ss -tan` hiển thị socket TCP. Có thể cần quyền phù hợp để xem thông tin tiến trình hoặc socket thuộc user khác.
+`ss -lntup` lists listening sockets along with protocols and ports; `ss -tan` shows TCP sockets. Appropriate privileges may be needed to view process info or sockets owned by other users.
 
-## 13. Quy trình chẩn đoán khi không kết nối được dịch vụ
+## 13. Diagnostic Workflow When a Service Is Unreachable
 
-Giả sử ứng dụng không kết nối được `api.example.com:8443`. Có thể kiểm tra theo thứ tự:
+Suppose an application cannot connect to `api.example.com:8443`. Check in order:
 
-1. **Tên miền:** DNS có phân giải được A/AAAA không? Kết quả có đúng môi trường không?
-2. **Địa chỉ IP và route:** host có địa chỉ hợp lệ, prefix và default route đúng không?
-3. **Next hop:** neighbor cache có MAC của gateway hoặc host cùng subnet không? ARP/NDP có phân giải thành công không?
-4. **Khả năng đến IP:** packet có đi qua gateway, router, firewall và NAT đúng không?
-5. **Port dịch vụ:** server có lắng nghe đúng TCP/UDP port không? Có firewall chặn port không?
-6. **Socket và tiến trình:** dịch vụ có bind đúng địa chỉ giao diện không? Có socket ở trạng thái phù hợp không?
-7. **Giao thức ứng dụng:** nếu TCP đã kết nối, lỗi có nằm ở TLS, HTTP, xác thực hoặc logic ứng dụng không?
+1. **Domain name:** does DNS resolve A/AAAA records? Do the results match the expected environment?
+2. **IP address and route:** does the host have a valid address, prefix, and default route?
+3. **Next hop:** does the neighbor cache contain the MAC of the gateway or same-subnet host? Does ARP/NDP resolve successfully?
+4. **IP reachability:** do packets pass properly through gateways, routers, firewalls, and NAT?
+5. **Service port:** is the server listening on the expected TCP/UDP port? Is a firewall blocking the port?
+6. **Socket and process:** is the service bound to the right interface address? Is the socket in the expected state?
+7. **Application protocol:** if TCP connects, does the fault lie in TLS, HTTP, authentication, or application logic?
 
-Một số phép kiểm tra hữu ích:
+Useful checks:
 
 ```bash
 getent ahosts api.example.com
@@ -444,23 +444,23 @@ ip neigh show
 ss -lntp
 ```
 
-`ip route get` cho biết kernel sẽ chọn route và giao diện/next hop nào cho IP đích. `ss -lntp` giúp kiểm tra dịch vụ TCP đang lắng nghe. Ping có thể kiểm tra một phần khả năng reachability IP, nhưng ICMP có thể bị chặn; ping thất bại không đủ để kết luận TCP port không hoạt động.
+`ip route get` reveals which route and interface/next hop the kernel will choose for a destination IP. `ss -lntp` checks listening TCP services. Ping can partially test IP reachability, though ICMP may be blocked; ping failure alone does not prove a TCP port is down.
 
-## 14. Tóm tắt một tình huống thực tế
+## 14. Summary of a Real-World Scenario
 
-Một laptop kết nối Wi-Fi muốn mở trang HTTPS của một dịch vụ cloud:
+A laptop on Wi-Fi wants to open an HTTPS page of a cloud service:
 
-- Laptop nhận IP, prefix, gateway và DNS resolver qua cấu hình mạng, thường là DHCP hoặc cơ chế IPv6 tương ứng.
-- Trình duyệt đọc hostname từ URL và dùng DNS để lấy địa chỉ IP.
-- Kernel tra route để xác định đích ở cùng subnet hay phải qua gateway.
-- Nếu cần, laptop dùng ARP (IPv4) hoặc Neighbor Discovery (IPv6) để tìm MAC của next hop.
-- TCP hoặc QUIC dùng port và trạng thái vận chuyển phù hợp để thiết lập đường truyền.
-- Router chuyển packet theo IP; mỗi liên kết dùng frame và MAC riêng. NAT có thể thay IP/port tại biên mạng.
-- Ở máy chủ, IP xác định host/giao diện nhận packet; TCP/UDP port giúp kernel phân phối dữ liệu đến socket của dịch vụ.
-- DNS name giúp ứng dụng tìm dịch vụ; nó không thay thế IP, MAC hoặc port.
+- The laptop receives an IP, prefix, gateway, and DNS resolver via network configuration, typically DHCP or the corresponding IPv6 mechanism.
+- The browser extracts the hostname from the URL and uses DNS to obtain an IP address.
+- The kernel checks routes to determine whether the destination is in the same subnet or requires the gateway.
+- If needed, the laptop uses ARP (IPv4) or Neighbor Discovery (IPv6) to find the next hop's MAC.
+- TCP or QUIC uses ports and appropriate transport state to establish communication.
+- Routers forward packets by IP; each link uses its own frame and MAC addresses. NAT may rewrite IP/port at network boundaries.
+- On the server, IP identifies the receiving host/interface; TCP/UDP port enables the kernel to dispatch data to the service's socket.
+- The DNS name helps the application locate the service; it does not replace IP, MAC, or port.
 
-Đây là cách bốn khái niệm phối hợp trong một yêu cầu mạng hoàn chỉnh.
+This is how the four concepts coordinate in a complete network request.
 
-## Ghi nhớ
+## Key Takeaways
 
-Tên miền là tên dễ nhớ được DNS phân giải thành địa chỉ hoặc dữ liệu dịch vụ. IP là địa chỉ logic ở lớp mạng để router chuyển packet qua nhiều mạng. MAC là địa chỉ lớp liên kết để chuyển frame đến next hop trên liên kết hiện tại; MAC đích thường thay đổi qua mỗi router. Port TCP/UDP phân biệt endpoint vận chuyển trên một host để kernel đưa dữ liệu đến đúng socket. Subnet và routing quyết định gửi trực tiếp hay qua gateway; ARP (IPv4) và Neighbor Discovery (IPv6) tìm MAC của neighbor; DHCP cung cấp cấu hình mạng; NAT có thể dịch IP và port ở ranh giới mạng. Khi chẩn đoán, hãy kiểm tra lần lượt DNS, IP/route, MAC next hop, port/socket và giao thức ứng dụng.
+A domain name is a human-readable name resolved by DNS into addresses or service records. An IP address is a network-layer logical address used by routers to forward packets across networks. A MAC address is a link-layer address used to deliver frames to the next hop on the current link; destination MACs typically change across each router. TCP/UDP ports distinguish transport endpoints on a host so the kernel delivers data to the right socket. Subnets and routing determine whether to send directly or via a gateway; ARP (IPv4) and Neighbor Discovery (IPv6) resolve neighbor MACs; DHCP supplies network configuration; and NAT can translate IPs and ports at network boundaries. When diagnosing issues, check DNS, IP/routes, next-hop MAC, port/socket, and application protocols in sequence.

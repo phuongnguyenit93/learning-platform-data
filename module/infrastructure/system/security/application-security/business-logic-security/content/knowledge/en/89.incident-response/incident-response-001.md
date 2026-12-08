@@ -1,112 +1,112 @@
-# Business rule incident detection — Phát hiện sự cố vi phạm quy tắc nghiệp vụ
+# Business rule incident detection
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Một đơn hàng có thể chuyển sang trạng thái đã thanh toán dù chưa có bằng chứng thu tiền. Một yêu cầu hoàn tiền có thể vượt hạn mức sau khi hai worker cùng xử lý. Một người dùng có thể gửi dữ liệu đúng định dạng nhưng tác động tới đối tượng ngoài quyền. Các thao tác này có thể nhận phản hồi HTTP thành công, không tạo exception và không làm hệ thống chậm đi.
+An order can transition to a paid state even without evidence of payment capture. A refund request can exceed the limit after two workers process it concurrently. A user can submit properly formatted data that affects an unauthorized object. These operations may receive a successful HTTP response, throw no exceptions, and cause no system slowdown.
 
-**Phát hiện sự cố vi phạm quy tắc nghiệp vụ** là quá trình quan sát bằng chứng để nhận ra rằng hành vi hoặc trạng thái đã đi ra ngoài hợp đồng nghiệp vụ và bảo mật. Đơn vị cần bảo vệ là số tiền, quyền, trạng thái, hạn mức hoặc nghĩa vụ của một thao tác; không chỉ là sự sống của tiến trình hay mã phản hồi API.
+**Business rule incident detection** is the process of observing evidence to recognize that behavior or state has deviated from the business and security contract. The units to protect are monetary amounts, permissions, states, limits, or the obligations of an operation—not merely process liveness or API response codes.
 
-Bài học thuộc chương Incident Response của module SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY. Nội dung nối business invariants, state machine, quyền theo đối tượng, transaction và idempotency với việc tạo tín hiệu phát hiện, xác minh và chuyển giao sự cố. Các ví dụ bao gồm bỏ qua phê duyệt, sửa giá, thao tác sai quyền và yêu cầu trùng.
+This lesson belongs to the Incident Response chapter of the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module. It connects business invariants, state machines, object-level authorization, transactions, and idempotency to generating detection signals, verifying incidents, and handing them off. Examples include approval bypass, price tampering, unauthorized operations, and duplicate requests.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chuyển quy tắc nghiệp vụ thành điều kiện phát hiện có phạm vi và bằng chứng rõ ràng.
-- Phân biệt nỗ lực bị chặn, hành vi bất thường và hiệu lực trái phép đã xảy ra.
-- Chọn nguồn dữ liệu đủ tin cậy, xử lý giao trùng và độ trễ của luồng sự kiện.
-- Thiết kế cảnh báo có thể điều tra mà không làm lộ dữ liệu không cần thiết.
-- Kiểm thử detector bằng kịch bản phá bất biến và ca đối chứng hợp lệ.
+- Translate business rules into detection conditions with clear scope and evidence.
+- Distinguish between blocked attempts, anomalous behavior, and unauthorized effects that have already occurred.
+- Select sufficiently reliable data sources and handle duplicate deliveries and event stream latency.
+- Design actionable alerts that can be investigated without exposing unnecessary data.
+- Test detectors using invariant-breaking scenarios and legitimate control cases.
 
-## 2. Phát hiện khác với ngăn chặn như thế nào?
+## 2. How detection differs from prevention
 
-Kiểm soát phòng ngừa quyết định thao tác có được phép tạo hiệu lực hay không. Ví dụ, service kiểm tra quyền trên đơn, xác nhận phiên bản phê duyệt và giữ hạn mức hoàn tiền trong transaction trước khi ghi thay đổi.
+Preventive controls decide whether an operation is permitted to produce an effect. For example, a service checks object-level permissions on an order, verifies the approval version, and reserves the refund limit within a transaction before writing changes.
 
-Detector kiểm tra những gì đã được yêu cầu, được quyết định hoặc thực sự xảy ra. Nó giúp nhận ra đường đi bị bỏ sót, cấu hình sai, race condition, lạm dụng đặc quyền hoặc hậu quả chưa được kiểm soát phòng ngừa bao phủ.
+A detector inspects what was requested, what was decided, or what actually occurred. It helps uncover missed code paths, misconfigurations, race conditions, privilege abuse, or consequences not covered by preventive controls.
 
-| Lớp quan sát | Câu hỏi | Ví dụ |
+| Observation layer | Question | Example |
 | --- | --- | --- |
-| Yêu cầu | Người gọi đã cố làm gì? | Gửi giá thấp hơn báo giá đã xác nhận |
-| Quyết định | Hệ thống đã cho phép hay từ chối dựa trên gì? | Cho phép hoàn tiền theo policy version V7 |
-| Hiệu lực đã commit | Điều gì đã thay đổi bền vững? | Tạo hai khoản hoàn cho cùng thao tác logic |
-| Đối soát | Dữ liệu giữa các ranh giới có khớp không? | Nhà cung cấp xác nhận hoàn nhưng sổ nội bộ chưa ghi nhận |
+| Request | What did the caller attempt to do? | Submitting a price lower than the confirmed quote |
+| Decision | Based on what did the system allow or deny? | Allowing a refund under policy version V7 |
+| Committed effect | What changed durably? | Creating two refund effects for the same logical operation |
+| Reconciliation | Does data across boundaries match? | The provider confirmed a refund, but the internal ledger has not recorded it |
 
-Yêu cầu bị từ chối là bằng chứng về một nỗ lực, chưa phải bằng chứng thiệt hại đã xảy ra. Không thấy request đáng ngờ cũng không chứng minh an toàn: hiệu lực sai có thể đến từ worker, tích hợp, công cụ quản trị hoặc thao tác sửa dữ liệu.
+A rejected request is evidence of an attempt, not evidence that damage has occurred. Seeing no suspicious requests does not prove safety either: erroneous effects can originate from workers, integrations, admin tools, or direct data modifications.
 
-Không dùng cảnh báo sau sự kiện để thay cho kiểm tra quyền và transaction ở đường xử lý chính. Detector có độ trễ vài phút không thể tự thu hồi hàng đã giao hoặc dữ liệu đã bị xem.
+Do not use post-incident alerts to replace authorization checks and transactions on the primary processing path. A detector with a few minutes of latency cannot automatically recall shipped goods or already-viewed data.
 
-## 3. Chuyển bất biến thành điều kiện phát hiện
+## 3. Turning invariants into detection conditions
 
-Bất biến cần chỉ rõ đối tượng, phạm vi, điều kiện áp dụng và thời điểm đánh giá. Câu “không cho hoàn quá tiền” chưa đủ vì chưa nói tới tiền tệ, khoản giữ chỗ, thao tác chưa rõ kết quả hoặc thanh toán nhiều đợt.
+An invariant must specify the target object, scope, applicability conditions, and evaluation timing. The statement "do not allow over-refunding" is insufficient because it does not address currency, holds/reservations, operations with unknown outcomes, or partial/multi-installment payments.
 
-Ví dụ, với một khoản thanh toán và một loại tiền tệ:
+For example, for a single payment and a single currency:
 
 ```text
-R = tổng hoàn tiền đã thành công
-H = tổng hạn mức đang giữ cho thao tác hoàn còn hiệu lực
-C = số tiền đã thu được phép hoàn theo chính sách
+R = total succeeded refunds
+H = total limit currently reserved for active refund operations
+C = captured amount eligible for refund under policy
 
 R + H <= C
 ```
 
-Mỗi thao tác chỉ đóng góp một lần theo trạng thái hiện tại. Khi chuyển từ giữ chỗ sang thành công, cùng số tiền không được nằm đồng thời trong R và H. Một thao tác bên ngoài chưa rõ kết quả cần giữ mức phơi nhiễm phù hợp theo chính sách; timeout không tự chứng minh tiền chưa được hoàn.
+Each operation contributes only once according to its current state. When transitioning from reserved to succeeded, the same amount must not appear simultaneously in both R and H. An external operation with an unknown outcome must retain appropriate exposure under policy; a timeout does not by itself prove the funds were not refunded.
 
-| Mã | Bất biến | Dấu hiệu cần kiểm tra | Bằng chứng tối thiểu |
+| Code | Invariant | Signals to check | Minimum evidence |
 | --- | --- | --- | --- |
-| BR-01 | Chỉ thực hiện đơn sau khi đáp ứng điều kiện thanh toán | Có quyền thực hiện đơn nhưng thiếu khoản thu hợp lệ | Đơn, kỳ thu, bằng chứng thu và chính sách áp dụng |
-| BR-02 | Thao tác được bảo vệ phải có phê duyệt hợp lệ | Chuyển trạng thái thiếu phê duyệt đúng phiên bản | Lịch sử chuyển trạng thái, revision nội dung và phê duyệt |
-| BR-03 | Giá chấp nhận phải có căn cứ phía server | Giá chốt lệch báo giá hoặc giảm giá được phép | Báo giá, phiên bản giá, cấu phần tiền và quyết định giảm giá |
-| BR-04 | Chủ thể chỉ tác động tới đối tượng trong quyền | Hiệu lực trên tài nguyên ngoài phạm vi được cấp | Danh tính đã xác thực và căn cứ ủy quyền tại thời điểm thao tác |
-| BR-05 | Một danh tính thao tác chỉ tạo số hiệu lực được phép | Nhiều hiệu lực cho cùng thao tác logic | Operation ID, nội dung đã ràng buộc và hiệu lực đã commit |
-| BR-06 | Tổng nghĩa vụ hoàn không vượt khả năng hoàn | R + H vượt C | Trạng thái từng thao tác, số tiền, tiền tệ và dữ liệu thu |
+| BR-01 | Fulfill an order only after payment conditions are met | Order fulfillment occurs without valid capture | Order, collection period, capture evidence, and applicable policy |
+| BR-02 | Protected operations must have valid approval | State transition lacking approval for the right version | Transition history, content revision, and approval |
+| BR-03 | Accepted price must be backed by server-side authority | Finalized price deviates from quote or allowed discount | Quote, pricing version, amount breakdown, and discount decision |
+| BR-04 | A principal only acts on objects within its permissions | Effect on a resource outside granted scope | Authenticated identity and authorization basis at operation time |
+| BR-05 | One operation identity produces only the allowed number of effects | Multiple effects for the same logical operation | Operation ID, bound content, and committed effects |
+| BR-06 | Total refund obligation does not exceed refundable capacity | R + H exceeds C | State of each operation, amount, currency, and capture data |
 
-Các mã là quy ước của ví dụ, không phải tên một tiêu chuẩn. Quy tắc thực tế cần phiên bản và người chịu trách nhiệm giải thích chính sách.
+The codes are illustrative conventions, not a standard specification. Real-world rules require versioning and an owner responsible for interpreting the policy.
 
-Không mặc định mọi đơn chỉ có một khoản thu, mọi khoản hoàn đều cần hai người duyệt hoặc mọi thao tác khác tenant đều trái phép. Thanh toán nhiều đợt, ủy quyền hợp lệ và tài khoản vận hành dùng chung phải được biểu diễn trong hợp đồng thay vì ngoại lệ ngầm.
+Do not assume every order has a single capture, every refund requires dual approval, or every cross-tenant action is unauthorized. Multi-installment payments, valid delegations, and shared operational accounts must be modeled in the contract rather than left as implicit exceptions.
 
-Một đặc tả phát hiện nên trả lời đủ:
+A detection specification should fully answer:
 
-1. Đang kiểm tra bất biến nào và ở phạm vi nào?
-2. Sự kiện hay lịch quét nào kích hoạt đánh giá?
-3. Nguồn nào xác nhận các sự thật được sử dụng?
-4. Khi nào dữ liệu đủ đầy để kết luận?
-5. Kết quả nào là vi phạm, hợp lệ hoặc chưa đủ bằng chứng?
-6. Ai tiếp nhận, xác minh và quyết định hành động bảo vệ?
+1. Which invariant is being checked, and at what scope?
+2. Which event or scan schedule triggers evaluation?
+3. Which sources confirm the facts being used?
+4. When is the data complete enough to draw a conclusion?
+5. Which outcomes represent a violation, legitimate behavior, or insufficient evidence?
+6. Who receives, verifies, and decides on protective actions?
 
-## 4. Nguồn bằng chứng và ranh giới tin cậy
+## 4. Evidence sources and trust boundaries
 
-### 4.1. Không lấy điều người gọi khai làm sự thật
+### 4.1. Do not treat caller-supplied claims as truth
 
-Các trường tenantId, actorRole, approvedBy, price hoặc paymentStatus trong body chỉ là đầu vào nếu chưa được ràng buộc với nguồn đáng tin cậy.
+Fields such as `tenantId`, `actorRole`, `approvedBy`, `price`, or `paymentStatus` in a request body are merely untrusted inputs unless bound to a trusted source.
 
-Nguồn phát hiện nên nối được:
+Detection sources should be able to link:
 
-- Chủ thể đã xác thực với phiên làm việc hoặc tài khoản dịch vụ.
-- Tài nguyên thực sự bị tác động với tổ chức sở hữu và phiên bản dữ liệu.
-- Quyết định quyền với policy, ủy quyền hoặc ngoại lệ được cấp cụ thể.
-- Giá với báo giá và quy tắc giảm giá phía server.
-- Thanh toán với định danh giao dịch từ nguồn đã xác minh.
-- Thay đổi trạng thái với transaction hoặc phiên bản đã commit.
+- Authenticated principal to a session or service account.
+- Actual target resource to its owning organization and data version.
+- Authorization decision to a policy, delegation, or specifically granted exception.
+- Price to a server-side quote and discount rules.
+- Payment to a transaction identifier from a verified source.
+- State changes to a committed transaction or version.
 
-Webhook mang tên PaymentSucceeded chưa chứng minh đã thu tiền. Cần biết nguồn gửi, ranh giới xác minh và tham chiếu thanh toán có gắn với đúng đối tượng hay không.
+A webhook named `PaymentSucceeded` does not by itself prove payment was captured. You must verify the sender, the verification boundary, and whether the payment reference actually maps to the target object.
 
-### 4.2. Thu thập từ hiệu lực đã commit
+### 4.2. Collect from committed effects
 
-Log “bắt đầu hoàn tiền” không chứng minh hoàn thành công. Log “đã duyệt” ghi trước transaction có thể vẫn tồn tại dù transaction rollback.
+A log entry stating "starting refund" does not prove the refund succeeded. An "approved" log written before a transaction may still exist even if the transaction rolls back.
 
-Khi dữ liệu nghiệp vụ và outbox cùng database, có thể ghi sự kiện thay đổi cùng transaction rồi phát hành sau commit. Detector vẫn phải chịu được phát hành trùng, chậm và phát lại; một dòng outbox không bảo đảm toàn bộ luồng chỉ nhận một lần.
+When business data and the outbox reside in the same database, change events can be recorded in the same transaction and published after commit. The detector must still tolerate duplicate deliveries, delays, and replays; a single outbox row does not guarantee end-to-end exactly-once delivery.
 
-Nếu cần đối chiếu với hệ thống ngoài, phải có nguồn xác nhận ở ranh giới đó. Commit database nội bộ không chứng minh nhà cung cấp đã tạo hiệu lực, cũng không hoàn tác hiệu lực ngoài khi transaction nội bộ rollback.
+If reconciliation with an external system is needed, there must be a confirmation source at that boundary. An internal database commit does not prove the provider produced an effect, nor does it undo an external effect when an internal transaction rolls back.
 
-### 4.3. Giữ cả chuyển trạng thái
+### 4.3. Preserve state transitions
 
-Trạng thái hiện tại có thể che một lần chuyển sai rồi được sửa lại. Ví dụ, đơn chuyển từ PENDING_APPROVAL sang FULFILLING, tạo lệnh giao hàng, sau đó được đưa trở về trạng thái cũ.
+Current state can mask an invalid transition that was later reverted. For example, an order moves from `PENDING_APPROVAL` to `FULFILLING`, triggers a shipment instruction, and is later set back to its previous state.
 
-Lịch sử chuyển trạng thái hoặc sự kiện bền vững giúp nhận ra đường đi này. Snapshot vẫn hữu ích cho bất biến tổng hợp, nhưng cần kết hợp với bằng chứng chuyển đổi và các hiệu lực liên quan.
+Transition history or durable events help uncover this path. Snapshots remain useful for aggregate invariants, but they must be combined with transition evidence and related effects.
 
-Quyền ghi và sửa bằng chứng cũng cần được giới hạn. Nếu một tài khoản có thể sửa dữ liệu và xóa toàn bộ dấu vết tương ứng, việc không tìm thấy cảnh báo có giá trị chứng minh rất thấp.
+Write and modification permissions on evidence must also be restricted. If an account can alter data and delete all corresponding trails, finding zero alerts carries very low evidentiary value.
 
-## 5. Hợp đồng sự kiện phục vụ phát hiện
+## 5. Event contracts for detection
 
-Sự kiện minh họa cho một thay đổi đã commit:
+Illustrative event for a committed change:
 
 ```json
 {
@@ -131,50 +131,50 @@ Sự kiện minh họa cho một thay đổi đã commit:
 }
 ```
 
-Đây là mô hình minh họa, không phải giao thức bắt buộc. Trường source chỉ đáng tin khi được ràng buộc với danh tính bên phát qua cơ chế tích hợp; nó không tự xác thực bằng cách mang tên một service.
+This is an illustrative model, not a mandatory protocol. The `source` field is only trustworthy when bound to the emitter's identity via an integration mechanism; carrying a service's name does not authenticate it.
 
-Các điểm cần thống nhất:
+Key points to align on:
 
-- Event ID nhận diện sự kiện trong phạm vi nguồn đã xác thực; giữ ổn định khi giao lại cùng sự kiện.
-- Operation ID nhận diện thao tác nghiệp vụ, khác một lần gọi HTTP hoặc lần giao broker.
-- Aggregate version chỉ biểu diễn thứ tự trong phạm vi đối tượng theo hợp đồng, không phải đồng hồ toàn hệ thống.
-- OccurredAt biểu diễn thời điểm nghiệp vụ theo nguồn; detector ghi riêng thời điểm nhận để đo độ trễ.
-- Policy version và decision ID cho phép truy lại căn cứ quyền, không thay cho xác minh căn cứ đó phù hợp.
-- AmountMinor dùng số nguyên theo đơn vị tiền nhỏ nhất được quy định cho từng tiền tệ. VND trong ví dụ dùng số đồng; không mặc định mọi tiền tệ có hai chữ số thập phân.
+- Event ID identifies the event within the scope of an authenticated source; keep it stable when redelivering the same event.
+- Operation ID identifies the business operation, distinct from an HTTP call or broker delivery attempt.
+- Aggregate version represents ordering only within the target object per the contract, not a global system clock.
+- `OccurredAt` represents the business timestamp according to the source; the detector records reception time separately to measure latency.
+- Policy version and decision ID allow tracing back the authorization basis, not replacing verification that the basis is appropriate.
+- `AmountMinor` uses an integer in the smallest currency unit defined for each currency. VND in the example uses whole dong; do not assume every currency has two decimal places.
 
-Nếu thiếu lịch sử quyền hoặc dữ liệu phê duyệt, báo thiếu bằng chứng tương ứng. Không suy ra “được phép” từ việc request thành công, hoặc “trái phép” chỉ vì người thao tác hiện không còn quyền.
+If authorization history or approval data is missing, report the corresponding missing evidence. Never infer "authorized" from a successful request, or "unauthorized" simply because the actor no longer holds the permission today.
 
-Không đưa token, mật khẩu, khóa ký hoặc toàn bộ payload khách hàng vào sự kiện cảnh báo. Dùng tham chiếu tới bằng chứng có kiểm soát truy cập khi cần điều tra sâu.
+Do not include tokens, passwords, signing keys, or full customer payloads in alert events. Use references to access-controlled evidence when deep investigation is needed.
 
-## 6. Ba cách phát hiện bổ trợ nhau
+## 6. Three complementary detection approaches
 
-### 6.1. Kiểm tra tại điểm thay đổi
+### 6.1. Checks at the point of change
 
-Service ghi nhận vi phạm hoặc nỗ lực bị chặn khi đánh giá lệnh. Cách này có ngữ cảnh tốt về chủ thể, đối tượng và quyết định quyền, nhưng có thể bỏ sót đường xử lý không đi qua cùng điểm kiểm tra.
+The service records violations or blocked attempts when evaluating commands. This approach has rich context about the principal, target object, and authorization decision, but it can miss processing paths that bypass the same checkpoint.
 
-Sự kiện phải phân biệt REJECTED, ALLOWED và COMMITTED. Không gộp request bị từ chối với hiệu lực đã xảy ra thành cùng một loại sự cố.
+Events must distinguish between `REJECTED`, `ALLOWED`, and `COMMITTED`. Do not lump rejected requests and effects that actually occurred into the same incident category.
 
-### 6.2. Phân tích luồng sự kiện
+### 6.2. Event stream analysis
 
-Detector theo dõi sự kiện đã commit để kiểm tra chuyển trạng thái, số hiệu lực và mẫu hành vi theo thời gian. Nó có thể nối phê duyệt với thao tác sau đó hoặc nhận ra một operation ID tạo nhiều hiệu lực.
+The detector tracks committed events to verify state transitions, effect counts, and behavioral patterns over time. It can link an approval to a subsequent operation or detect a single operation ID producing multiple effects.
 
-Cần giữ trạng thái đủ cho cửa sổ kiểm tra, chịu giao trùng và nhận ra mất kết nối, sự kiện đến muộn hoặc thiếu phiên bản.
+It must maintain sufficient state for the inspection window, tolerate duplicate deliveries, and detect dropped connections, late-arriving events, or missing versions.
 
-### 6.3. Đối soát định kỳ
+### 6.3. Periodic reconciliation
 
-Truy vấn dữ liệu đã commit hoặc đối chiếu nguồn ngoài có thể tìm sai lệch mà luồng sự kiện bỏ lỡ. Cách này phù hợp với tổng tiền, trạng thái tồn đọng và xác nhận hiệu lực ngoài.
+Querying committed data or comparing against external sources can uncover discrepancies missed by the event stream. This approach fits monetary totals, stuck/lingering states, and external effect confirmation.
 
-Đối soát cần phạm vi, mốc chốt và cách phục hồi sau lần chạy dở. Một lần quét kéo dài, so sánh các đối tượng tại thời điểm khác nhau, có thể tạo sai lệch quan sát nếu không được thiết kế theo yêu cầu nhất quán.
+Reconciliation requires a defined scope, a cutoff mark, and recovery from incomplete runs. A long-running scan that compares objects at different points in time can introduce observation skew unless designed for consistency requirements.
 
-Luồng sự kiện giúp giảm độ trễ, đối soát kiểm tra tính đầy đủ, còn dấu vết tại điểm thay đổi giúp giải thích quyết định ban đầu. Độ bao phủ nên xét cả API, worker, tích hợp và đường quản trị có thể tạo cùng loại hiệu lực.
+Event streams reduce latency, reconciliation verifies completeness, and trails at the point of change explain the initial decision. Coverage should account for APIs, workers, integrations, and admin paths that can produce the same type of effect.
 
-## 7. Ví dụ: hoàn tiền vượt số đã thu
+## 7. Example: refunding beyond the captured amount
 
-### 7.1. Tình huống và bất biến
+### 7.1. Scenario and invariant
 
-Khoản thanh toán P-17 đã thu 1000000 VND, toàn bộ số tiền được phép hoàn theo chính sách ví dụ. Trước đợt xử lý, đã có khoản hoàn thành công R-1 là 700000 VND.
+Payment `P-17` captured 1000000 VND, with the full amount eligible for refund under the example policy. Prior to this processing batch, a succeeded refund `R-1` of 700000 VND already existed.
 
-Hai worker đọc dữ liệu cũ và mỗi worker cho phép hoàn 200000 VND. Nếu không giữ hạn mức nguyên tử, cả hai khoản có thể cùng được chấp nhận. Khi cả hai thành công:
+Two workers read stale data and each permits a refund of 200000 VND. Without atomic limit reservation, both may be accepted concurrently. When both succeed:
 
 ```text
 C = 1000000 VND
@@ -183,9 +183,9 @@ H = 0 VND
 R + H - C = 100000 VND
 ```
 
-Đây là vi phạm bất biến theo fixture, không cần ngưỡng “hơn 10 giao dịch trong một phút”. Để khẳng định tiền bên ngoài đã hoàn thừa, cần xác nhận từ nguồn có thẩm quyền ở ranh giới thanh toán, không chỉ tên một sự kiện nội bộ.
+This is an invariant violation according to the fixture, requiring no threshold such as "more than 10 transactions in one minute." To confirm external funds were over-refunded, confirmation from an authoritative source at the payment boundary is required, not merely an internal event name.
 
-### 7.2. Giả mã đánh giá
+### 7.2. Evaluation pseudocode
 
 ```text
 onCommittedRefundEvent(event):
@@ -212,13 +212,13 @@ onCommittedRefundEvent(event):
         recordEvaluationWithoutViolation(snapshot.version)
 ```
 
-Các hàm là giả mã, không phải API có sẵn. Chúng phải dùng cùng tiền tệ, loại bản sao vận chuyển và xác định trạng thái từng thao tác theo mô hình hệ thống. Nếu còn thao tác ngoài chưa rõ kết quả, không âm thầm tính chúng bằng không.
+These functions are pseudocode, not ready-made APIs. They must use the same currency, deduplicate transport copies, and determine each operation's state according to the system model. If external operations with unknown outcomes remain, do not silently count them as zero.
 
-Không dùng nguyên hàm quyết định hạn mức của production làm oracle duy nhất. Nếu chính hàm đó sai, detector có thể lặp lại lỗi. Hợp đồng phát hiện cần được mô tả độc lập, dùng dữ liệu gốc và fixture có kết quả biết trước.
+Do not use the production limit-decision function itself as the sole oracle. If that function is buggy, the detector may replicate the bug. The detection contract should be specified independently using raw facts and fixtures with known outcomes.
 
-### 7.3. Truy vấn kiểm tra hiệu lực trùng
+### 7.3. Query to detect duplicate effects
 
-Truy vấn sau giả sử bảng refund_business_effect chứa một dòng chuẩn cho mỗi hiệu lực hoàn thành công, không phải các dòng debit và credit của sổ kép:
+The following query assumes the `refund_business_effect` table contains one canonical row per succeeded refund effect, rather than debit and credit rows of a double-entry ledger:
 
 ```sql
 SELECT tenant_id,
@@ -232,17 +232,17 @@ GROUP BY tenant_id, provider_account_id, external_refund_id
 HAVING COUNT(*) > 1;
 ```
 
-Phạm vi định danh của nhà cung cấp phải phản ánh đúng trong khóa. Kết quả cho thấy nội bộ có nhiều dòng cho cùng hiệu lực ngoài theo hợp đồng ví dụ; nó không tự chứng minh nhà cung cấp đã hoàn tiền hai lần.
+The provider's identifier uniqueness scope must be accurately reflected in the key. The result shows that internal records have multiple rows for the same external effect under the example contract; it does not by itself prove the provider refunded twice.
 
-Truy vấn cũng không phát hiện hai khoản hoàn khác ID nhưng tổng vượt hạn mức. Cần quy tắc tổng hợp BR-06 và đối soát ngoài để trả lời các câu hỏi đó. Thiếu external refund ID ở thao tác lẽ ra phải có định danh cần tín hiệu chất lượng dữ liệu riêng, không được coi là không vi phạm.
+The query also does not detect two refunds with different IDs whose sum exceeds the limit. Aggregate rule BR-06 and external reconciliation are required to answer those questions. A missing external refund ID on an operation that should have an identifier requires a separate data-quality signal and must not be treated as compliant.
 
-## 8. Phê duyệt, state machine và giá
+## 8. Approvals, state machines, and pricing
 
-### 8.1. Phê duyệt phải gắn với nội dung được duyệt
+### 8.1. Approvals must bind to the approved content
 
-Yêu cầu hoàn 100000 VND được duyệt ở revision 12 không mặc nhiên cho phép hoàn 900000 VND ở revision 13. Detector cần nối hiệu lực với phiên bản nội dung và căn cứ phê duyệt tương ứng.
+A 100000 VND refund request approved at revision 12 does not implicitly authorize a 900000 VND refund at revision 13. The detector must link the effect to the content version and its corresponding approval basis.
 
-Điều kiện phát hiện có thể là:
+A detection condition can be:
 
 ```text
 protected transition committed
@@ -250,87 +250,87 @@ AND no valid approval exists for:
     target object + relevant revision + operation type + allowed scope
 ```
 
-“Không thấy phê duyệt” phải được đánh giá trên nguồn đủ đầy và theo mốc chốt phù hợp. Nếu luồng phê duyệt đang trễ, tạo ứng viên cần xác minh hoặc tra cứu nguồn gốc; độ trễ đó chưa chứng minh người dùng đã bỏ qua phê duyệt.
+"No approval found" must be evaluated against a sufficiently complete source and an appropriate cutoff. If the approval stream is lagging, create a candidate requiring verification or source lookup; that latency does not prove the user bypassed approval.
 
-Nếu chính sách yêu cầu tách người tạo và người duyệt, so sánh danh tính theo quy tắc tổ chức, không chỉ tên hiển thị. Phê duyệt khẩn cấp hợp lệ cần căn cứ ngoại lệ, phạm vi, thời hạn và bằng chứng được cấp.
+If policy requires separation of requester and approver, compare identities according to organizational rules, not just display names. Valid emergency approvals require an exception basis, scope, expiration, and granted evidence.
 
-### 8.2. Theo dõi cạnh chuyển trạng thái
+### 8.2. Tracking state transition edges
 
-Ví dụ hệ thống quy định:
+For example, the system specifies:
 
 ```text
 DRAFT -> PENDING_APPROVAL -> APPROVED -> EXECUTING -> COMPLETED
 ```
 
-Cạnh PENDING_APPROVAL -> EXECUTING là ứng viên vi phạm nếu thiếu ngoại lệ hợp lệ. Nhận sự kiện EXECUTING trước APPROVED qua hai kênh chưa chứng minh cạnh đó đã xảy ra. Phải dùng lịch sử đã commit, phiên bản đối tượng hoặc nguồn trạng thái có thẩm quyền.
+The edge `PENDING_APPROVAL -> EXECUTING` is a violation candidate if a valid exception is absent. Receiving an `EXECUTING` event before `APPROVED` over two channels does not prove that edge occurred. You must use committed history, object versions, or an authoritative state source.
 
-Ngoài tên cạnh, kiểm tra điều kiện bảo vệ cạnh. APPROVED -> EXECUTING có thể đúng về tên trạng thái nhưng sai nếu phê duyệt đã bị thu hồi trước khi thực hiện hoặc nội dung đã đổi ngoài phạm vi được duyệt.
+Beyond edge names, inspect edge guard conditions. `APPROVED -> EXECUTING` may match valid state names yet still be invalid if the approval was revoked before execution or the content changed outside the approved scope.
 
-### 8.3. Kiểm tra căn cứ giá
+### 8.3. Verifying pricing authority
 
-So sánh giá chốt với giá niêm yết hiện tại dễ gây cảnh báo sai vì có báo giá cũ còn hiệu lực, mã giảm giá, thuế, phí vận chuyển hoặc quy tắc làm tròn.
+Comparing the finalized price against the current catalog price easily produces false positives due to still-valid older quotes, promo codes, taxes, shipping fees, or rounding rules.
 
-Detector nên truy lại báo giá được chấp nhận, phiên bản quy tắc, cấu phần số tiền và ngoại lệ được cấp tại thời điểm chốt. Tiền giảm có mã hợp lệ khác với trường discount do client tự nhập rồi được chấp nhận ngoài chính sách.
+The detector should trace back the accepted quote, rule version, amount breakdown, and exceptions granted at checkout time. A valid discount code differs from a client-supplied `discount` field accepted outside policy.
 
-Không dùng số thực nhị phân hoặc ngưỡng sai lệch tùy ý để che lỗi tính tiền. Đơn vị tiền, cách làm tròn và sai số cho phép cần được xác định theo nghiệp vụ.
+Do not use binary floating-point numbers or arbitrary tolerance thresholds to mask calculation bugs. Currency units, rounding methods, and allowed tolerances must be defined by business rules.
 
-## 9. Quyền theo đối tượng và tín hiệu lạm dụng
+## 9. Object-level permissions and abuse signals
 
-Quyền gọi endpoint không đồng nghĩa quyền trên mọi đối tượng truyền vào endpoint đó. Detector cần biết chủ thể đang thao tác cho ai, tài nguyên thuộc phạm vi nào và căn cứ ủy quyền cụ thể.
+Permission to call an endpoint does not imply permission over every object passed to that endpoint. The detector must know on whose behalf the principal is acting, which scope the resource belongs to, and the specific authorization basis.
 
-Hiệu lực đã commit mà không tìm được quyết định quyền hợp lệ cho đúng chủ thể, hành động, đối tượng và ngữ cảnh là tín hiệu cần xác minh. Thiếu bản ghi quyết định cũng có thể là lỗi thu thập; cần tách thiếu bằng chứng khỏi bằng chứng quyết định cho phép sai.
+A committed effect for which no valid authorization decision can be found for the exact principal, action, object, and context is a signal requiring verification. A missing decision record can also be a collection failure; separate missing evidence from evidence of an erroneous allow decision.
 
-Không dùng riêng điều kiện actor.tenantId khác object.tenantId để kết luận vượt quyền. Nhân viên hỗ trợ, dịch vụ liên tổ chức hoặc ủy quyền có thể hợp lệ. Cũng không mặc định tài khoản đặc quyền được phép làm mọi việc: phạm vi và thời hạn đặc quyền vẫn cần kiểm chứng.
+Do not use `actor.tenantId != object.tenantId` alone to conclude privilege escalation. Support staff, cross-organization services, or delegations may be legitimate. Nor should you assume a privileged account is allowed to do everything: privilege scope and duration still require verification.
 
-Các mẫu có ích cho việc ưu tiên điều tra:
+Patterns useful for prioritizing investigation:
 
-- Nhiều lần truy cập đối tượng ngoài phạm vi, sau đó có một lần tạo hiệu lực thành công.
-- Một chủ thể đổi tham chiếu đơn, tổ chức hoặc người thụ hưởng qua nhiều yêu cầu gần nhau.
-- Một tài khoản tạo và duyệt nhiều yêu cầu mà chính sách đòi hỏi tách nhiệm vụ.
-- Tài khoản dịch vụ bắt đầu thực hiện loại thao tác ngoài hợp đồng tích hợp.
+- Repeated unauthorized object access attempts followed by one successful effect creation.
+- A principal changing order, organization, or beneficiary references across closely spaced requests.
+- One account creating and approving multiple requests where policy requires separation of duties.
+- A service account beginning to execute operation types outside its integration contract.
 
-Đây là tín hiệu, không tự chứng minh ý đồ tấn công. Cần xét thay đổi sản phẩm, thao tác vận hành được cấp quyền và tích hợp mới; vẫn ưu tiên bảo vệ đối tượng khi đã có bằng chứng vi phạm.
+These are signals, not proof of malicious intent. Consider product changes, authorized operational actions, and new integrations; still prioritize protecting affected objects once violation evidence exists.
 
-Quyền phải được xét theo thời điểm hành động. Thu hồi quyền hôm nay không làm thao tác được phép hôm qua trở thành trái phép; cấp quyền sau sự cố cũng không hợp thức hóa hành động trước đó.
+Permissions must be evaluated at the time of the action. Revoking a permission today does not make yesterday's permitted operation unauthorized; granting permission after an incident does not retroactively legitimize the prior action.
 
-## 10. Giao trùng, thứ tự và độ trễ
+## 10. Duplicate deliveries, ordering, and latency
 
-### 10.1. Detector cũng cần idempotency
+### 10.1. Detectors need idempotency too
 
-Sự kiện có thể được giao lại sau khi detector đã lưu ứng viên nhưng mất ACK. Nếu mỗi lần nhận tạo cảnh báo mới, hệ thống gây bão cảnh báo và làm sai số liệu sự cố.
+An event may be redelivered after the detector saved a candidate but lost the ACK. If every delivery creates a new alert, the system triggers an alert storm and skews incident metrics.
 
-Khóa tiếp nhận có thể gồm phạm vi detector, nguồn đã xác thực và event ID. Việc ghi bằng chứng đã xử lý và cập nhật trạng thái đánh giá cần ranh giới nhất quán theo thiết kế; không ACK công việc chưa lưu bền vững.
+An ingestion key can include the detector scope, authenticated source, and event ID. Writing processed evidence and updating evaluation state require a consistent boundary by design; never ACK work that has not been durably persisted.
 
-Khóa gom cảnh báo khác khóa tiếp nhận. Nhiều sự kiện có thể cùng chứng minh một vi phạm trên P-17; cần nối chúng vào trường hợp điều tra và cập nhật tác động.
+The alert grouping key differs from the ingestion key. Multiple events may jointly prove a single violation on `P-17`; they should be linked into an investigation case and have their impact updated.
 
-Khóa gom minh họa:
+Illustrative grouping key:
 
 ```text
 (ruleId, detectorRuleVersion, verifiedTenantScope,
  aggregateId, violationEpisodeId)
 ```
 
-Violation episode phân biệt đợt đang mở với đợt mới sau phục hồi. Không khử trùng vĩnh viễn theo payment ID rồi bỏ mất tái diễn. Khi đổi phiên bản detector, cần liên kết hoặc di chuyển các trường hợp đang mở để tránh nhân đôi cảnh báo chỉ do triển khai.
+`Violation episode` distinguishes an open incident episode from a new episode after recovery. Do not deduplicate permanently by payment ID and miss recurrences. When changing detector versions, link or migrate open cases to avoid duplicating alerts solely due to a deployment.
 
-### 10.2. Sự kiện đến muộn không đồng nghĩa trạng thái sai
+### 10.2. Late-arriving events do not imply invalid state
 
-Thời điểm xảy ra khác thời điểm detector nhận sự kiện. Sự kiện thu tiền tới chậm có thể làm detector tạm thấy lệnh thực hiện đơn mà chưa thấy bằng chứng thanh toán.
+Occurrence time differs from detector reception time. A delayed capture event can cause the detector to temporarily observe an order fulfillment command without seeing payment evidence yet.
 
-Có thể dùng cửa sổ chờ có căn cứ, phiên bản đối tượng hoặc truy vấn xác minh trực tiếp. Cửa sổ phải dựa trên đặc điểm luồng, yêu cầu phát hiện và giới hạn vận hành; không tự chọn số giây rồi dùng cho mọi hệ thống.
+You can use a justified waiting window, object versions, or direct verification queries. The window must be grounded in stream characteristics, detection requirements, and operational limits; do not pick an arbitrary number of seconds and apply it to every system.
 
-Cửa sổ xử lý độ trễ điều chỉnh cách diễn giải bằng chứng, không kéo dài quyền làm một thao tác trái phép. Quy tắc phải phát hiện tại điểm commit không được âm thầm chuyển thành chờ cuối ngày.
+A latency-handling window adjusts how evidence is interpreted, not extending permission to perform an unauthorized operation. A rule meant to detect at commit time must not silently degrade into an end-of-day check.
 
-Nếu phiên bản bị khuyết hoặc luồng vượt giới hạn đến muộn, đánh dấu phạm vi chưa đủ dữ liệu, bổ sung đối soát và đánh giá lại. Không tuyên bố an toàn vì detector chưa có đủ sự kiện.
+If versions are missing or events arrive past the lateness bound, mark the scope as having insufficient data, trigger supplementary reconciliation, and re-evaluate. Never declare safety simply because the detector has not received enough events.
 
-### 10.3. Snapshot phải nhất quán với câu hỏi
+### 10.3. Snapshots must be consistent with the question
 
-Đọc tổng thu ở T1 rồi tổng hoàn ở T2 có thể tạo tổ hợp chưa từng tồn tại như trạng thái đã commit. Với bất biến trong cùng database, dùng snapshot hoặc transaction đọc phù hợp database và mô hình cập nhật.
+Reading total captures at T1 and total refunds at T2 can produce a combination that never existed as a committed state. For invariants within the same database, use a snapshot or read transaction suited to the database and update model.
 
-Với nhiều hệ thống không chia sẻ transaction, xác định mốc chốt, trạng thái chưa rõ và quy trình đối soát. Không gọi các lần đọc độc lập là snapshot nhất quán chỉ vì cùng correlation ID.
+Across multiple systems that do not share a transaction, define cutoff marks, unknown states, and reconciliation procedures. Do not call independent reads a consistent snapshot merely because they share a correlation ID.
 
-## 11. Từ tín hiệu thành cảnh báo có thể xử lý
+## 11. From signals to actionable alerts
 
-Một vòng đời minh họa:
+An illustrative lifecycle:
 
 ```text
 OBSERVED -> NEEDS_VERIFICATION -> CONFIRMED_VIOLATION
@@ -338,98 +338,98 @@ OBSERVED -> NEEDS_VERIFICATION -> CONFIRMED_VIOLATION
                               -> INSUFFICIENT_EVIDENCE
 ```
 
-Quy tắc có bằng chứng đầy đủ có thể xác nhận trực tiếp; tín hiệu hành vi thường cần xác minh thêm. Vi phạm nghiệp vụ đã xác nhận vẫn chưa tự xác định nguyên nhân là tấn công hay lỗi phần mềm.
+Rules with complete evidence can confirm directly; behavioral signals usually require further verification. Even a confirmed business violation does not automatically determine whether the root cause is an attack or a software bug.
 
-| Nhóm | Nội dung cảnh báo |
+| Group | Alert content |
 | --- | --- |
-| Nhận diện | Rule ID, phiên bản quy tắc, mã trường hợp điều tra |
-| Phạm vi | Tenant, loại đối tượng, object ID và operation ID |
-| Kết luận hiện tại | Nỗ lực bị chặn, ứng viên cần xác minh hay vi phạm có bằng chứng |
-| Bất biến | Điều kiện mong đợi và giá trị thực tế |
-| Thời gian | Thời điểm hiệu lực, phát hiện, mốc chốt và độ trễ |
-| Bằng chứng | Tham chiếu bản ghi đã commit, quyết định quyền, phê duyệt hoặc nguồn ngoài |
-| Tác động | Số tiền, tiền tệ, số đối tượng và nghĩa vụ bị ảnh hưởng |
-| Điều phối | Nhóm tiếp nhận, độ ưu tiên, bước xác minh và thời điểm cập nhật |
+| Identification | Rule ID, rule version, investigation case ID |
+| Scope | Tenant, object type, object ID, and operation ID |
+| Current conclusion | Blocked attempt, candidate needing verification, or evidenced violation |
+| Invariant | Expected condition and observed value |
+| Timing | Effect time, detection time, cutoff mark, and latency |
+| Evidence | References to committed records, authorization decisions, approvals, or external sources |
+| Impact | Amount, currency, affected object count, and affected obligations |
+| Routing | Receiving team, priority, verification steps, and update timestamp |
 
-Mô tả có ích: “BR-06, P-17, snapshot version 108: hoàn thành công 1100000 VND vượt khả năng hoàn 1000000 VND; ba thao tác liên quan; cần xác minh trạng thái nhà cung cấp.” Câu “refund bất thường” không cho người trực biết cần bảo vệ điều gì.
+Useful description: "BR-06, P-17, snapshot version 108: succeeded refunds 1100000 VND exceed refundable capacity 1000000 VND; three related operations; provider state verification required." Saying "abnormal refund" tells the responder nothing about what needs to be protected.
 
-Không đưa dữ liệu cá nhân hoặc bí mật vào tiêu đề, nhãn metric hay kênh thông báo rộng. Quyền xem cảnh báo và mở bằng chứng cần phù hợp phạm vi đối tượng.
+Do not place personal data or secrets in alert titles, metric labels, or broad notification channels. Permissions to view alerts and open evidence should match object scope.
 
-Ứng viên chưa đủ bằng chứng cần thời hạn và bước theo dõi. Nếu dữ liệu bổ sung cho thấy hành vi hợp lệ, ghi lý do chuyển trạng thái; không xóa lịch sử khiến việc đánh giá chất lượng detector mất căn cứ.
+Candidates lacking sufficient evidence need a deadline and follow-up steps. If supplementary data shows legitimate behavior, record the reason for the transition; do not delete history and deprive detector quality evaluation of its baseline.
 
-## 12. Mức ưu tiên, ngưỡng và ngoại lệ
+## 12. Priorities, thresholds, and exceptions
 
-Ưu tiên phản ánh tác động, độ tin cậy bằng chứng và khả năng tiếp tục tạo hiệu lực sai. Một lần đọc trái phép thành công có thể cần xử lý khẩn dù không mất tiền. Khoản hoàn vượt hạn mức chưa rõ kết quả ngoài cần theo dõi phơi nhiễm và bước xác minh rõ.
+Priority reflects impact, evidence reliability, and the likelihood of continued erroneous effects. A single successful unauthorized read may require urgent handling even with zero financial loss. An over-limit refund with an unknown external outcome requires tracking exposure and clear verification steps.
 
-Phân biệt hai loại quy tắc:
+Distinguish two types of rules:
 
-- **Bất biến cứng:** trong phạm vi và thời điểm áp dụng, một lần vi phạm đã có ý nghĩa. Không chờ nhiều lần mới ghi nhận một lần vượt quyền đã xác nhận.
-- **Tín hiệu hành vi:** tần suất, tốc độ, chuỗi thất bại hoặc phân bố giá trị khác thường. Cần baseline, ngưỡng phù hợp nhóm đối tượng và ca giải thích hợp lệ.
+- **Hard invariants:** within the applicable scope and time, a single violation is already significant. Do not wait for multiple occurrences before recording a confirmed privilege escalation.
+- **Behavioral signals:** unusual frequency, velocity, failure sequences, or value distributions. Require baselines, peer-group thresholds, and legitimate explanatory cases.
 
-Rate limit cảnh báo có thể giảm thông báo lặp nhưng phải giữ dữ liệu, bộ đếm và khả năng nâng mức khi tác động tăng. Không im lặng sau cảnh báo đầu tiên rồi che toàn bộ thiệt hại tiếp theo.
+Alert rate limiting can reduce repetitive notifications while preserving data, counters, and the ability to escalate when impact grows. Do not go silent after the first alert and mask all subsequent damage.
 
-Ngoại lệ cần căn cứ, người cấp, phạm vi, thời hạn và dấu vết. Tắt quy tắc cho toàn tenant vì một thao tác đặc biệt dễ tạo điểm mù. Hết hạn ngoại lệ, detector phải trở lại chính sách bình thường và cho phép kiểm tra thao tác trong khoảng đó.
+Exceptions require justification, an approver, a scope, an expiration, and an audit trail. Disabling a rule tenant-wide for one special operation easily creates blind spots. Once an exception expires, the detector must revert to normal policy and enable inspection of operations during that interval.
 
-Metric có thể gom theo rule và mức ưu tiên. Customer ID hoặc order ID có rất nhiều giá trị nên đặt trong hệ thống bằng chứng hoặc log có kiểm soát thay vì nhãn metric không giới hạn.
+Metrics can be aggregated by rule and priority. High-cardinality fields like customer ID or order ID belong in the evidence system or access-controlled logs rather than unbounded metric labels.
 
-## 13. Tính sẵn sàng và độ bao phủ của detector
+## 13. Detector availability and coverage
 
-Không có cảnh báo có thể nghĩa là chưa quan sát thấy vi phạm, hoặc detector không còn quan sát được. Cần theo dõi riêng:
+Having no alerts may mean no violations were observed, or the detector is no longer observing. Monitor separately:
 
-- Luồng vào còn tiến triển; heartbeat hoặc tín hiệu kiểm tra đã biết có tới nơi không.
-- Độ trễ từ hiệu lực tới phát hiện và dữ liệu chưa được đánh giá.
-- Sự kiện lỗi schema, nguồn không xác thực, khuyết phiên bản hoặc cần cách ly.
-- Lần đối soát gần nhất hoàn tất ở đâu, phạm vi nào còn chưa quét.
-- Số ứng viên chờ bằng chứng và tuổi trạng thái chưa rõ.
-- Khả năng truy cập nguồn quyền, phê duyệt, sổ tiền và dữ liệu nhà cung cấp.
+- Input streams are progressing; heartbeats or known test signals arrive as expected.
+- Latency from effect to detection and backlog of unevaluated data.
+- Events failing schema validation, untrusted sources, missing versions, or requiring quarantine.
+- Where the last reconciliation completed and which scopes remain unscanned.
+- Number of candidates awaiting evidence and age of unknown states.
+- Reachability of authorization, approval, ledger, and provider data sources.
 
-Khi detector mất dữ liệu, ghi nhận sự cố quan sát riêng. Không biến lỗi truy cập kho bằng chứng thành “không có phê duyệt”, cũng không biến nó thành “mọi thao tác đều hợp lệ”.
+When a detector loses data, record a separate observability incident. Do not turn an evidence-store access error into "no approval exists," nor turn it into "every operation is valid."
 
-Cần chính sách cho công việc rủi ro cao trong lúc quan sát suy giảm. Việc giữ lại, tạm dừng hoặc tiếp tục có giới hạn phải do thiết kế và quy trình vận hành quy định; detector không tự có quyền bỏ kiểm soát hoặc khóa toàn hệ thống.
+Policies are needed for high-risk work during degraded observability. Holding, pausing, or continuing with limits must be defined by design and operational procedures; the detector does not unilaterally bypass controls or lock down the entire system.
 
-Sau phục hồi, nạp lại từ checkpoint hoặc đối soát khoảng thiếu, có chống trùng và giới hạn tải. Chỉ đánh dấu khôi phục đầy đủ khi xác định tồn đọng đã được xử lý, không chỉ khi process chạy lại.
+After recovery, replay from checkpoints or reconcile the missed gap with deduplication and load throttling. Mark full recovery only after confirming the backlog has been processed, not merely when the process restarts.
 
-## 14. Xác minh ban đầu và chuyển giao sự cố
+## 14. Initial verification and incident handoff
 
-Người trực hoặc quy trình tự động cần trả lời:
+The on-call responder or automated workflow must answer:
 
-1. Quy tắc và phiên bản có đúng với sản phẩm, tenant và thời điểm thao tác không?
-2. Bằng chứng là request, quyết định hay hiệu lực đã commit? Có hiệu lực ngoài cần xác nhận không?
-3. Chủ thể, đối tượng, số tiền, tiền tệ và operation ID đã được ràng buộc đúng nguồn chưa?
-4. Có giao trùng, replica trễ, khuyết sự kiện hoặc quét dở làm sai quan sát không?
-5. Có ngoại lệ hoặc ủy quyền hợp lệ cho chính thao tác đó không?
-6. Còn thao tác qua cùng đường lỗi có thể tạo hiệu lực không, và phạm vi nào bị ảnh hưởng?
+1. Do the rule and version match the product, tenant, and time of the operation?
+2. Is the evidence a request, a decision, or a committed effect? Are there external effects requiring confirmation?
+3. Have the principal, object, amount, currency, and operation ID been bound to the right sources?
+4. Could duplicate delivery, replica lag, missing events, or an incomplete scan skew the observation?
+5. Is there a valid exception or delegation for that exact operation?
+6. Can additional operations still produce effects through the same faulty path, and what scope is affected?
 
-Lưu bằng chứng cần thiết, kiểm soát truy cập và ghi rõ nguồn, thời điểm thu thập, phạm vi. Không tùy tiện sửa bản ghi gốc để làm con số khớp nhau.
+Preserve necessary evidence, control access, and record the source, collection timestamp, and scope. Do not arbitrarily edit source records to make numbers match.
 
-Detector có thể đề xuất bảo vệ theo phạm vi, như giữ yêu cầu hoàn mới của đường lỗi hoặc ngăn bước thực hiện đơn tiếp theo. Thực thi phải theo quyền và playbook được phê duyệt. Không tự hoàn tác mọi giao dịch trong cảnh báo khi trạng thái ngoài còn chưa rõ.
+The detector may propose scoped protections, such as holding new refund requests on the faulty path or blocking the next order fulfillment step. Execution must follow approved permissions and playbooks. Do not automatically reverse every transaction in an alert while external state remains unknown.
 
-Bàn giao cần bất biến bị phá, mức chắc chắn, mốc thời gian, đối tượng, bằng chứng, hành động đã làm và câu hỏi chưa giải quyết. Không kết luận “đã bị tấn công” chỉ từ một chỉ số tăng đột biến.
+Handoff requires the violated invariant, confidence level, timeline, target objects, evidence, actions taken, and open questions. Do not conclude "we are under attack" from a single metric spike.
 
-Phát hiện xong chưa đồng nghĩa xử lý xong. Khôi phục dữ liệu, giải quyết nghĩa vụ, điều tra nguyên nhân và đóng sự cố cần tiêu chí riêng trong quy trình ứng phó.
+Finishing detection does not mean finishing resolution. Data recovery, obligation settlement, root cause investigation, and incident closure require separate criteria in the response workflow.
 
-## 15. Kiểm thử detector bằng kịch bản có chủ đích
+## 15. Testing detectors with intentional scenarios
 
-Bộ kiểm thử cần tạo được bằng chứng vi phạm, chứng minh đường truyền phát hiện hoạt động và giữ ca hợp lệ để tránh tối ưu theo hướng cảnh báo tất cả.
+Test suites must generate violation evidence, prove the detection pipeline works, and preserve legitimate cases to avoid optimizing toward alerting on everything.
 
-| Mã | Kịch bản | Kết quả mong đợi |
+| Code | Scenario | Expected outcome |
 | --- | --- | --- |
-| DET-01 | Hiệu lực thiếu phê duyệt đúng revision | Phát hiện thiếu căn cứ; xác nhận khi nguồn đủ đầy |
-| DET-02 | Duyệt rồi sửa nội dung trước thực hiện | Nhận ra phê duyệt cũ không bao phủ nội dung mới |
-| DET-03 | Chấp nhận giá client sửa ngoài báo giá hợp lệ | Phát hiện sai căn cứ giá từ dữ liệu server |
-| DET-04 | Hai worker tạo nghĩa vụ hoàn vượt khả năng hoàn | Có trường hợp BR-06 với số tiền và thao tác liên quan |
-| DET-05 | Giao lại sự kiện detector đã xử lý | Không nhân đôi hiệu lực đánh giá hoặc thông báo ngoài chính sách |
-| DET-06 | Hai hiệu lực cho cùng operation ID | Giữ bằng chứng cả hai, nhận ra vi phạm idempotency |
-| DET-07 | Thanh toán hợp lệ tới trễ trong giới hạn | Không xác nhận sai chỉ vì thứ tự nhận |
-| DET-08 | Mất đoạn sự kiện hoặc không truy cập nguồn quyền | Báo thiếu độ bao phủ, không kết luận vô căn cứ |
-| DET-09 | Thu hồi quyền sau thao tác hợp lệ | Đánh giá quyền theo thời điểm hành động |
-| DET-10 | Chuyển trạng thái sai rồi sửa trạng thái hiện tại | Vẫn tìm được chuyển đổi sai và hiệu lực liên quan |
-| DET-11 | Detector chết sau lưu ứng viên, trước ACK | Phục hồi không mất ứng viên hoặc gây bão cảnh báo |
-| DET-12 | Ngoại lệ hết hạn hoặc tác động tăng | Tiếp tục phát hiện, cập nhật hoặc nâng mức theo chính sách |
+| DET-01 | Effect lacking approval for the right revision | Detects missing basis; confirms once sources are complete |
+| DET-02 | Approved, then content modified before execution | Recognizes old approval does not cover new content |
+| DET-03 | Accepts client-modified price outside valid quote | Detects pricing basis mismatch from server data |
+| DET-04 | Two workers create refund obligations exceeding capacity | Opens BR-06 case with amounts and related operations |
+| DET-05 | Redeliver an event already processed by the detector | Does not duplicate evaluation effects or notifications beyond policy |
+| DET-06 | Two effects for the same operation ID | Preserves evidence of both; detects idempotency violation |
+| DET-07 | Valid payment arrives late within tolerance bounds | Does not falsely confirm solely due to arrival order |
+| DET-08 | Missing event segment or unreachable authorization source | Reports coverage gap; draws no unsupported conclusions |
+| DET-09 | Permission revoked after a valid operation | Evaluates permission as of action time |
+| DET-10 | Invalid state transition followed by reverting current state | Still detects the invalid transition and related effects |
+| DET-11 | Detector crashes after saving candidate, before ACK | Recovers without losing the candidate or causing an alert storm |
+| DET-12 | Exception expires or impact increases | Resumes detection, updates, or escalates per policy |
 
-Ca đối chứng gồm giảm giá hợp lệ, thanh toán nhiều đợt đúng mô hình, ủy quyền liên tổ chức còn hiệu lực, request bị chặn hoàn toàn và thao tác rollback chưa tạo hiệu lực. Đáp án dựa trên fixture cụ thể, không lấy chính logic production có thể sai làm oracle.
+Control cases include valid discounts, properly modeled multi-installment payments, active cross-organization delegations, completely blocked requests, and rolled-back operations that produced no effect. Expected results rely on explicit fixtures rather than using potentially buggy production logic as the oracle.
 
-Đặc tả minh họa cho DET-04:
+Illustrative specification for DET-04:
 
 ```text
 fixture:
@@ -451,52 +451,52 @@ assert:
     duplicate delivery creates no extra notification beyond policy
 ```
 
-Đây là dữ liệu cố tình vi phạm trong môi trường kiểm thử được kiểm soát. Nếu kiểm soát phòng ngừa đúng và không cho tạo trạng thái sai qua API thường, có thể nạp fixture hoặc sự kiện thử qua bộ tích hợp chuyên dụng. Không nới quyền hoặc tắt kiểm soát ở môi trường vận hành để thử detector.
+This is intentionally violating data inside a controlled test environment. If preventive controls work properly and prevent creating invalid states via normal APIs, fixtures or test events can be injected through a dedicated integration harness. Never relax permissions or disable controls in production to test a detector.
 
-Điểm chờ cần thời hạn và điều kiện kết thúc rõ. Hàng đợi trống chưa đủ nếu còn tác vụ đã lấy thông điệp, đối soát đang chạy hoặc thông báo chưa giao xong. Hết hạn mà chưa đủ bằng chứng phải báo chưa kết luận hoặc lỗi theo hợp đồng test.
+Wait points require explicit timeouts and termination conditions. An empty queue is insufficient if tasks have already pulled messages, reconciliation is running, or notifications have not finished delivering. Timing out without sufficient evidence must report inconclusive or fail per the test contract.
 
-Khi phát lại dữ liệu lịch sử để thử quy tắc mới, cô lập việc gửi cảnh báo và mọi hành động có hiệu lực. So sánh kết quả dự kiến trước khi bật chuyển giao vận hành, đồng thời giữ khả năng phát hiện vi phạm thật mới phát sinh.
+When replaying historical data to test a new rule, isolate alert delivery and any side-effecting actions. Compare against expected results before enabling operational handoff, while preserving detection of newly occurring real violations.
 
-## 16. Đo hiệu quả và cải tiến quy tắc
+## 16. Measuring effectiveness and improving rules
 
-Chỉ số hữu ích gồm thời gian từ hiệu lực tới phát hiện, độ trễ xác minh, số vi phạm đã xác nhận, số ứng viên là hành vi hợp lệ, tuổi trường hợp chưa đủ bằng chứng và phạm vi dữ liệu chưa đánh giá.
+Useful metrics include time from effect to detection, verification latency, confirmed violations, candidates found to be legitimate behavior, age of insufficient-evidence cases, and unevaluated data scope.
 
-Chỉ so sánh thời gian khi mốc và đồng hồ có ý nghĩa phù hợp. Tách độ trễ nguồn phát, vận chuyển, đánh giá và chuyển giao để biết đoạn cần cải thiện.
+Only compare timings when milestones and clocks have compatible semantics. Break down latency across emitter, transport, evaluation, and handoff to identify which stage needs improvement.
 
-Không suy ra tỷ lệ bỏ sót từ số cảnh báo đã thấy. Muốn đánh giá khả năng phát hiện cần sự cố đã biết, kịch bản kiểm thử, đối soát độc lập và đánh giá độ bao phủ. Cảnh báo giảm có thể là cải thiện hoặc mất dữ liệu.
+Do not infer miss rate from the number of alerts seen. Assessing detection capability requires known incidents, test scenarios, independent reconciliation, and coverage evaluation. Fewer alerts can mean either improvement or lost telemetry.
 
-Mỗi quy tắc nên có người sở hữu, lý do tồn tại, nguồn bằng chứng, phiên bản, ca hợp lệ đi kèm và cách xử lý khi nguồn không sẵn sàng. Khi sản phẩm đổi state machine, giá hoặc quyền, xem lại hợp đồng phát hiện trong cùng đợt thay đổi.
+Each rule should have an owner, rationale, evidence sources, version, accompanying legitimate cases, and handling when sources are unavailable. Whenever the product changes state machines, pricing, or permissions, review the detection contract in the same change set.
 
-Bài học từ sự cố cần trở thành fixture hồi quy và cải thiện bằng chứng. Nếu điều tra thường không biết thao tác dựa vào phê duyệt nào, chỉ tăng độ nhạy của ngưỡng không giải quyết được thiếu hụt.
+Lessons from incidents should become regression fixtures and evidence improvements. If investigations routinely cannot tell which approval an operation relied on, simply raising threshold sensitivity will not fix the gap.
 
-## 17. Sai lầm thường gặp
+## 17. Common mistakes
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 | --- | --- | --- |
-| Chỉ theo dõi HTTP 5xx hoặc exception | Bỏ sót thao tác thành công nhưng sai nghiệp vụ | Theo dõi hiệu lực và bất biến |
-| Coi request bị chặn là thiệt hại đã xảy ra | Tăng nhiễu, sai tác động | Tách nỗ lực, quyết định và hiệu lực |
-| Chỉ đọc trạng thái hiện tại | Bỏ qua chuyển đổi sai đã sửa lại | Giữ lịch sử và hiệu lực liên quan |
-| Xét thao tác cũ bằng quyền hoặc giá hiện tại | Sai kết luận do chính sách đổi | Truy lại căn cứ theo thời điểm |
-| Cộng tiền khác loại hoặc đếm lặp thao tác | Tổng số không có ý nghĩa | Nhóm đúng phạm vi, trạng thái rõ |
-| Tin nguồn hoặc tenant tự khai | Giả mạo hoặc né quy tắc | Ràng buộc với dữ liệu đáng tin |
-| Đếm lần giao như số hiệu lực | Cảnh báo trùng khi giao lại | Tách event ID, operation ID và hiệu lực |
-| Xóa ứng viên khi hết cửa sổ nhưng còn thiếu dữ liệu | Biến mất quan sát thành an toàn giả | Giữ trạng thái thiếu bằng chứng, đối soát bổ sung |
-| Tắt cảnh báo lâu dài để giảm nhiễu | Bỏ sót vi phạm tái diễn | Ngoại lệ có phạm vi và thời hạn |
-| Tự sửa dữ liệu từ tín hiệu yếu | Thêm hiệu lực sai hoặc mất chứng cứ | Xác minh, thực thi theo quyền và playbook |
+| Monitoring only HTTP 5xx or exceptions | Misses successful operations that violate business rules | Monitor effects and invariants |
+| Treating blocked requests as realized damage | Increases noise and misstates impact | Separate attempts, decisions, and effects |
+| Reading only current state | Misses invalid transitions later reverted | Preserve transition history and related effects |
+| Evaluating old operations with current permissions or prices | Wrong conclusions due to policy changes | Trace back the basis as of action time |
+| Summing different currencies or double-counting operations | Totals become meaningless | Group by proper scope and clear states |
+| Trusting self-declared source or tenant | Spoofing or bypassing rules | Bind to trusted data |
+| Counting deliveries as effect count | Duplicate alerts on redelivery | Separate event ID, operation ID, and effect |
+| Deleting candidates at window end despite missing data | Converts lost visibility into false safety | Retain insufficient-evidence state; run supplementary reconciliation |
+| Silencing alerts long-term to reduce noise | Misses recurring violations | Use scoped, time-bound exceptions |
+| Mutating data directly from weak signals | Adds erroneous effects or destroys evidence | Verify first; execute per permissions and playbooks |
 
-## 18. Danh sách kiểm tra trước vận hành
+## 18. Pre-production checklist
 
-- Quy tắc nêu rõ bất biến, đối tượng, phạm vi, thời điểm và nguồn chính sách.
-- Bằng chứng phân biệt request, quyết định, commit và xác nhận hiệu lực ngoài.
-- Chủ thể, tenant, tài nguyên, giá và phê duyệt không chỉ dựa vào điều người gọi khai.
-- Có lịch sử chuyển trạng thái và căn cứ quyền tại thời điểm hành động.
-- Detector chịu giao trùng, đảo thứ tự nhận, thiếu dữ liệu và restart.
-- Gom cảnh báo giữ được bằng chứng mới, tác động tăng và đợt tái diễn.
-- Cửa sổ chờ, mốc chốt, trạng thái chưa rõ và điều kiện kết thúc cụ thể.
-- Cảnh báo chỉ rõ mong đợi, quan sát và bước xác minh tiếp.
-- Có quan sát sức khỏe detector, độ trễ, độ bao phủ và tồn đọng đối soát.
-- Đã thử vi phạm có chủ đích, hành vi hợp lệ, lỗi thu thập và phục hồi sau crash.
-- Ngoại lệ có người cấp, phạm vi, thời hạn và khả năng truy lại.
-- Hành động bảo vệ, khôi phục tuân theo quyền vận hành và tiêu chí riêng.
+- Rules clearly state the invariant, target object, scope, timing, and policy source.
+- Evidence distinguishes requests, decisions, commits, and external effect confirmations.
+- Principal, tenant, resource, price, and approval do not rely solely on caller claims.
+- State transition history and action-time authorization basis are preserved.
+- Detector tolerates duplicate deliveries, out-of-order arrival, missing data, and restarts.
+- Alert grouping preserves new evidence, increasing impact, and recurring episodes.
+- Waiting windows, cutoffs, unknown states, and termination conditions are explicit.
+- Alerts clearly state expected vs. observed values and next verification steps.
+- Detector health, latency, coverage, and reconciliation backlogs are monitored.
+- Tested against intentional violations, legitimate behavior, collection failures, and crash recovery.
+- Exceptions have an approver, scope, expiration, and auditability.
+- Protective and recovery actions follow operational permissions and dedicated criteria.
 
-Phát hiện sự cố quy tắc nghiệp vụ có giá trị khi nối được điều kiện bị phá với đối tượng, hiệu lực và bằng chứng có thể kiểm tra. Mục tiêu là nhận ra tổn hại hoặc nguy cơ đúng lúc, đủ rõ để ứng phó, đồng thời biết khi nào dữ liệu chưa cho phép kết luận.
+Business rule incident detection is valuable when it links the violated condition to the target object, effect, and verifiable evidence. The goal is to recognize harm or risk in time, clearly enough to respond, while knowing when the data does not yet support a conclusion.

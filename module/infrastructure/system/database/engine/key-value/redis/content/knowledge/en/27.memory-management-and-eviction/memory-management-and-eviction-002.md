@@ -1,70 +1,70 @@
-# MEMORY USAGE, MEMORY STATS và INFO MEMORY
+# MEMORY USAGE, MEMORY STATS, and INFO MEMORY
 
-Khi Redis tăng từ vài trăm MB lên nhiều GB RAM, câu hỏi “Redis đang chiếm bao nhiêu bộ nhớ?” thực ra có **ít nhất ba phạm vi**: một **key cụ thể** chiếm bao nhiêu byte, những **thành phần bên trong một Redis instance** tiêu thụ bao nhiêu, và **hệ điều hành/container** đang cấp bao nhiêu bộ nhớ vật lý cho Redis. Chỉ nhìn một con số trong dashboard thường không đủ để phân biệt dữ liệu lớn, quá nhiều key nhỏ, buffer mạng, allocator fragmentation hay copy-on-write của một lần lưu RDB/AOF.
+When Redis grows from a few hundred MB to many GB of RAM, the question "how much memory is Redis using?" actually has **at least three scopes**: how many bytes a **specific key** occupies, how much **components inside a Redis instance** consume, and how much physical memory the **operating system/container** is allocating to Redis. Looking at a single number on a dashboard is usually not enough to distinguish large data, too many small keys, network buffers, allocator fragmentation, or copy-on-write from an RDB/AOF save.
 
-Redis cung cấp ba công cụ chính cho bài toán này:
+Redis provides three main tools for this problem:
 
-- `MEMORY USAGE key [SAMPLES count]`: ước lượng bộ nhớ dành cho **một key và value của nó**, gồm một phần overhead.
-- `MEMORY STATS`: thống kê **cấu trúc sử dụng bộ nhớ ở phạm vi server**, từ dataset/overhead tới replication, clients và allocator.
-- `INFO memory`: trả về **những trường key:value có thể đưa vào hệ thống giám sát**, chẳng hạn `used_memory`, `used_memory_rss`, `used_memory_peak`, `allocator_frag_ratio` và `mem_not_counted_for_evict`.
+- `MEMORY USAGE key [SAMPLES count]`: estimates the memory dedicated to **a key and its value**, including part of the overhead.
+- `MEMORY STATS`: reports **memory usage structure at the server scope**, from dataset/overhead to replication, clients, and allocator.
+- `INFO memory`: returns **key:value fields suitable for feeding into monitoring systems**, such as `used_memory`, `used_memory_rss`, `used_memory_peak`, `allocator_frag_ratio`, and `mem_not_counted_for_evict`.
 
-Bài nằm trong chương **Bộ nhớ và thu hồi** của mô-đun Redis thuộc hệ thống học hạ tầng, cơ sở dữ liệu key-value và vận hành ứng dụng Java. Trọng tâm là **đọc số liệu đúng, điều tra nguyên nhân, thiết kế thí nghiệm và áp dụng vào capacity planning**, không đơn thuần học thuộc ba cú pháp lệnh. Phần eviction, TTL, replication, persistence và Redis Cluster được đưa vào để giải thích các chỉ số bộ nhớ, không thay thế bài chuyên sâu của từng chủ đề.
+This lesson belongs to the **Memory Management and Eviction** chapter of the Redis module within the infrastructure, key-value database, and Java application operations learning system. The focus is on **reading metrics accurately, investigating root causes, designing experiments, and applying them to capacity planning**, rather than simply memorizing three command syntaxes. Eviction, TTL, replication, persistence, and Redis Cluster are included to explain the memory metrics, not to replace dedicated lessons on each topic.
 
-> **Phạm vi phiên bản:** Các lệnh `MEMORY USAGE`, `MEMORY STATS` xuất hiện từ **Redis 4.0**. Tên/trường metric có thể thay đổi theo Redis 6/7/8 và module/allocator. Từ Redis 7.0 có thêm một số metric về Functions, replication buffers và Cluster; các bản Redis 8.10+ còn có một số thống kê compact hash templates. Không mặc định một đoạn `INFO` minh họa chứa đầy đủ trường của mọi phiên bản.
+> **Version scope:** The `MEMORY USAGE` and `MEMORY STATS` commands appeared in **Redis 4.0**. Metric names/fields can change across Redis 6/7/8 and modules/allocators. Redis 7.0+ added several metrics for Functions, replication buffers, and Cluster; Redis 8.10+ also includes statistics for compact hash templates. Do not assume an illustrative `INFO` snippet contains every field of every version.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao Redis key có overhead dù value rỗng và vì sao `STRLEN` không bằng `MEMORY USAGE`.
-2. Dùng `MEMORY USAGE` mặc định, `SAMPLES 0` và nhận biết **sai số lấy mẫu** trên aggregate lớn.
-3. Phân biệt `MEMORY USAGE` với `TYPE`, `OBJECT ENCODING`, `TTL`, `HLEN`, `LLEN`, `SCARD` và `ZCARD`.
-4. Đọc các thành phần `dataset.bytes`, `overhead.total`, `keys.count`, `keys.bytes-per-key` từ `MEMORY STATS`.
-5. Diễn giải `total.allocated`, `allocator.allocated`, `allocator.active`, `allocator.resident` và các nhóm overhead.
-6. Đọc `INFO memory` và hiểu **allocator memory**, **RSS**, **fragmentation**, **maxmemory** khác nhau.
-7. Phân biệt `used_memory_dataset_perc` trong `INFO` với `dataset.percentage` trong `MEMORY STATS`.
-8. Giải thích tại sao `mem_not_counted_for_evict` và buffers không nên bị bỏ qua khi đặt ngưỡng RAM.
-9. Liên hệ `evicted_keys`, `expired_keys`, `maxmemory_policy`, AOF/replication và cgroup memory.
-10. Thiết kế cách tìm key lớn bằng **`SCAN` có kiểm soát**, tránh `KEYS *` hoặc `MEMORY USAGE ... SAMPLES 0` cho mọi key ở peak traffic.
-11. Viết một probe Java Jedis có kiểm tra null, byte units và phân biệt lỗi lệnh.
-12. Hoàn thành một runbook đo, giả thuyết, xác minh, xử lý và theo dõi sau thay đổi.
+1. Explain why a Redis key has overhead even with an empty value and why `STRLEN` does not equal `MEMORY USAGE`.
+2. Use default `MEMORY USAGE`, `SAMPLES 0`, and recognize **sampling error** on large aggregates.
+3. Distinguish `MEMORY USAGE` from `TYPE`, `OBJECT ENCODING`, `TTL`, `HLEN`, `LLEN`, `SCARD`, and `ZCARD`.
+4. Read `dataset.bytes`, `overhead.total`, `keys.count`, and `keys.bytes-per-key` components from `MEMORY STATS`.
+5. Interpret `total.allocated`, `allocator.allocated`, `allocator.active`, `allocator.resident`, and overhead groups.
+6. Read `INFO memory` and understand how **allocator memory**, **RSS**, **fragmentation**, and **maxmemory** differ.
+7. Distinguish `used_memory_dataset_perc` in `INFO` from `dataset.percentage` in `MEMORY STATS`.
+8. Explain why `mem_not_counted_for_evict` and buffers should not be ignored when setting RAM thresholds.
+9. Connect `evicted_keys`, `expired_keys`, `maxmemory_policy`, AOF/replication, and cgroup memory.
+10. Design a way to find large keys using **controlled `SCAN`**, avoiding `KEYS *` or `MEMORY USAGE ... SAMPLES 0` across all keys during peak traffic.
+11. Write a Java Jedis probe with null checking, byte units, and command error differentiation.
+12. Complete a runbook for measuring, hypothesizing, verifying, mitigating, and monitoring after changes.
 
-## 2. Ba lớp quan sát bộ nhớ khác nhau
+## 2. Three Different Memory Observation Layers
 
 ```mermaid
 flowchart TD
-    A["Một Redis key"] -->|"MEMORY USAGE key"| B["Bytes key + value + overhead liên quan"]
-    C["Toàn Redis instance"] -->|"MEMORY STATS"| D["Dataset + keyspace overhead + clients + replication + allocator"]
+    A["A single Redis key"] -->|"MEMORY USAGE key"| B["Key + value + related overhead bytes"]
+    C["Entire Redis instance"] -->|"MEMORY STATS"| D["Dataset + keyspace overhead + clients + replication + allocator"]
     C -->|"INFO memory"| E["used_memory, RSS, peak, fragmentation, maxmemory"]
-    E -->|"Đối chiếu"| F["Host / container: RSS, cgroup, page cache, COW"]
-    B -.->|"Không thể cộng tùy ý"| E
+    E -->|"Cross-check"| F["Host / container: RSS, cgroup, page cache, COW"]
+    B -.->|"Cannot be arbitrarily summed"| E
 ```
 
-| Câu hỏi | Lệnh đầu tiên nên dùng | Điều kết quả **không** chứng minh |
+| Question | First command to use | What the result **does not** prove |
 | --- | --- | --- |
-| `user:42:profile` tốn bao nhiêu RAM? | `MEMORY USAGE user:42:profile` | Tổng RAM của Redis server |
-| Hệ thống chứa bao nhiêu dataset/overhead? | `MEMORY STATS` | Chính xác RSS process và OS memory |
-| RSS đang cao hơn allocator bao nhiêu? | `INFO memory` | Một nguyên nhân cụ thể duy nhất |
-| Vì sao pod bị OOMKilled? | `INFO memory` + OS/cgroup metrics | `used_memory < maxmemory` thì không bao giờ OOM |
-| Đang evict key do đầy bộ nhớ? | `INFO memory` + `INFO stats` | `evicted_keys` là số key hết TTL |
-| Vì sao Redis sau `DEL` vẫn còn RSS cao? | `INFO memory` + `MEMORY STATS` | Dataset chưa được xóa |
+| How much RAM does `user:42:profile` cost? | `MEMORY USAGE user:42:profile` | Total RAM of the Redis server |
+| How much dataset/overhead does the system hold? | `MEMORY STATS` | Exact process RSS and OS memory |
+| How much higher is RSS than the allocator? | `INFO memory` | A single specific root cause |
+| Why was the pod OOMKilled? | `INFO memory` + OS/cgroup metrics | `used_memory < maxmemory` means it will never OOM |
+| Are keys being evicted due to full memory? | `INFO memory` + `INFO stats` | `evicted_keys` is the count of TTL-expired keys |
+| Why does Redis still have high RSS after `DEL`? | `INFO memory` + `MEMORY STATS` | The dataset was not deleted |
 
-Để chẩn đoán đúng, phải ghi cả **thời điểm đo, Redis version, node/role, workload, cấu hình maxmemory và giới hạn RAM của môi trường**. Nếu một báo cáo chỉ ghi “Redis dùng 7 GB” mà không nói đó là `used_memory` hay `used_memory_rss`, báo cáo chưa đủ cho quyết định tăng máy.
+To diagnose properly, record **measurement timestamp, Redis version, node/role, workload, maxmemory configuration, and environment RAM limit**. If a report only says "Redis uses 7 GB" without stating whether that is `used_memory` or `used_memory_rss`, the report is insufficient for scaling decisions.
 
-## 3. MEMORY USAGE: đo bộ nhớ key theo byte
+## 3. MEMORY USAGE: Measuring Key Memory in Bytes
 
-### 3.1. Cú pháp
+### 3.1. Syntax
 
 ```redis
 MEMORY USAGE key [SAMPLES count]
 ```
 
-`key` là tên Redis key cần đo. Lệnh trả:
+`key` is the Redis key name to measure. The command returns:
 
-- **Integer** số byte ước lượng cần để lưu key/value và overhead liên quan nếu key tồn tại.
-- **Null/nil** nếu key không tồn tại.
+- **Integer**: estimated number of bytes required to store the key/value and related overhead if the key exists.
+- **Null/nil**: if the key does not exist.
 
-Ví dụ tại một Redis test:
+Example on a test Redis instance:
 
 ```redis
 SET demo:mem:hello "hello"
@@ -73,9 +73,9 @@ STRLEN demo:mem:hello
 TYPE demo:mem:hello
 ```
 
-Kết quả `STRLEN` là **5 byte** cho chuỗi ASCII này, còn `MEMORY USAGE` có thể là **hàng chục byte** do tên key, Redis object, SDS, allocator và metadata. Giá trị chính xác **phụ thuộc phiên bản, kiến trúc 32/64-bit, encoding, allocator và trạng thái runtime**; đừng hardcode “chắc chắn 56 byte” trong test đa môi trường.
+`STRLEN` returns **5 bytes** for this ASCII string, while `MEMORY USAGE` can be **tens of bytes** due to the key name, Redis object, SDS, allocator, and metadata. The exact value **depends on version, 32/64-bit architecture, encoding, allocator, and runtime state**; do not hardcode "definitely 56 bytes" in cross-environment tests.
 
-### 3.2. Vì sao value rỗng vẫn tốn RAM?
+### 3.2. Why Does an Empty Value Still Cost RAM?
 
 ```redis
 SET demo:mem:empty ""
@@ -83,56 +83,56 @@ STRLEN demo:mem:empty
 MEMORY USAGE demo:mem:empty
 ```
 
-`STRLEN` trả `0`, nhưng Redis vẫn cần lưu:
+`STRLEN` returns `0`, yet Redis still needs to store:
 
-- Tên key.
-- Metadata trong dictionary/keyspace.
+- The key name.
+- Metadata in the dictionary/keyspace.
 - Object/value representation.
-- Bộ nhớ allocator cấp theo những kích thước nhất định.
-- Một phần cấu trúc quản lý phù hợp với kiểu/encoding.
+- Memory allocated by the allocator in specific size classes.
+- Some management structures appropriate for the type/encoding.
 
-Một triệu key nhỏ không đơn giản bằng tổng số byte payload; chi phí mỗi key có thể trở thành phần lớn dataset.
+One million small keys do not simply equal the sum of payload bytes; per-key cost can become the majority of the dataset.
 
-### 3.3. MEMORY USAGE không phải Redis key length
+### 3.3. MEMORY USAGE Is Not Redis Key Length
 
-So sánh:
+Comparison:
 
-| Lệnh | Đo cái gì? |
+| Command | What does it measure? |
 | --- | --- |
-| `STRLEN key` | Số byte trong String value |
-| `HLEN key` | Số field trong Hash |
-| `LLEN key` | Số phần tử List |
-| `SCARD key` | Số member trong Set |
-| `ZCARD key` | Số member trong Sorted Set |
-| `XLEN key` | Số entry đang có trong Stream |
-| **`MEMORY USAGE key`** | Số **byte bộ nhớ** ước lượng cho key + value + overhead |
+| `STRLEN key` | Number of bytes in the String value |
+| `HLEN key` | Number of fields in the Hash |
+| `LLEN key` | Number of elements in the List |
+| `SCARD key` | Number of members in the Set |
+| `ZCARD key` | Number of members in the Sorted Set |
+| `XLEN key` | Number of entries currently in the Stream |
+| **`MEMORY USAGE key`** | Estimated **bytes of memory** for key + value + overhead |
 
-Hai Hash đều có 1.000 field nhưng kích thước field/value khác nhau hoặc internal encoding khác nhau có thể dùng RAM khác nhau rất lớn.
+Two Hashes both having 1,000 fields but different field/value sizes or different internal encodings can consume vastly different amounts of RAM.
 
-### 3.4. Key không tồn tại phải xử lý null
+### 3.4. Missing Keys Must Handle Null
 
 ```redis
 DEL demo:mem:missing
 MEMORY USAGE demo:mem:missing
 ```
 
-Kết quả là null/nil, **không phải 0 byte của một key đang tồn tại**. Trong Java phải kiểm tra `Long == null`; nếu unbox sang `long` mà không kiểm tra có thể gặp `NullPointerException`.
+The result is null/nil, **not 0 bytes of an existing key**. In Java, you must check `Long == null`; unboxing directly to `long` without checking can cause a `NullPointerException`.
 
-### 3.5. Không bảo đảm kết quả là size trên RDB/AOF hoặc network
+### 3.5. Not Guaranteed to Equal Size on RDB/AOF or Network
 
-`MEMORY USAGE` đo góc nhìn **RAM trong Redis**, không đo:
+`MEMORY USAGE` measures from the **RAM inside Redis** perspective; it does not measure:
 
-- Số byte file RDB nén trên disk.
-- Số byte AOF hoặc log thay đổi.
-- Kích thước payload trong protocol RESP.
-- Kích thước Java object trong JVM.
-- Tổng RSS của Redis parent và child khi `BGSAVE`.
+- Compressed RDB file bytes on disk.
+- AOF bytes or change logs.
+- Payload size in the RESP protocol.
+- Java object size in the JVM.
+- Combined RSS of Redis parent and child during `BGSAVE`.
 
-Cùng một key có thể có dung lượng file RDB nhỏ nhưng tốn nhiều RAM, hoặc ngược lại. Không dùng `MEMORY USAGE` làm dự báo disk backup theo hệ số cố định.
+The same key can have a small RDB file size yet cost a lot of RAM, or vice versa. Do not use `MEMORY USAGE` to forecast disk backups using a fixed multiplier.
 
-## 4. SAMPLES: đánh đổi tốc độ và độ chính xác
+## 4. SAMPLES: Trading Off Speed and Accuracy
 
-Với aggregate/nested types như Hash, Set, List, Sorted Set, Stream, Redis có thể dùng **sampling** để ước lượng dung lượng các phần tử bên trong.
+For aggregate/nested types like Hash, Set, List, Sorted Set, and Stream, Redis can use **sampling** to estimate the size of internal elements.
 
 ```redis
 MEMORY USAGE demo:mem:hash
@@ -141,14 +141,14 @@ MEMORY USAGE demo:mem:hash SAMPLES 25
 MEMORY USAGE demo:mem:hash SAMPLES 0
 ```
 
-Theo tài liệu Redis:
+According to Redis documentation:
 
-- **Mặc định `SAMPLES 5`**.
-- `SAMPLES 0`: kiểm tra **tất cả nested values** thay vì lấy mẫu.
-- `SAMPLES N` với N dương: lấy một số phần tử để ước lượng, phù hợp khi tập dữ liệu lớn.
-- Độ phức tạp được mô tả là **O(N)** với N là số sample được duyệt; dùng `0` trên aggregate rất lớn có thể tăng thời gian xử lý đáng kể.
+- **Default is `SAMPLES 5`**.
+- `SAMPLES 0`: inspects **all nested values** instead of sampling.
+- `SAMPLES N` with positive N: samples a number of elements to estimate, suitable for large datasets.
+- Complexity is documented as **O(N)** where N is the number of samples traversed; using `0` on very large aggregates can significantly increase processing time.
 
-### 4.1. Ví dụ Hash có dữ liệu không đồng đều
+### 4.1. Example of a Hash with Non-Uniform Data
 
 ```redis
 HSET demo:mem:profile name "An" city "Da Nang" role "student"
@@ -157,51 +157,51 @@ MEMORY USAGE demo:mem:profile SAMPLES 5
 MEMORY USAGE demo:mem:profile SAMPLES 0
 ```
 
-Nếu có nhiều field nhỏ và một số field chứa JSON/text lớn, mẫu 5 phần tử có thể không đại diện cho toàn Hash. `SAMPLES 0` giúp kết quả tính trên toàn bộ phần tử theo cách Redis triển khai, đổi lại chi phí thời gian tăng.
+If there are many small fields and a few fields containing large JSON/text, a sample of 5 elements may not represent the entire Hash. `SAMPLES 0` computes the result over all elements according to Redis's implementation, at the cost of increased execution time.
 
-### 4.2. Vì sao hai lần SAMPLES không nhất thiết giống nhau?
+### 4.2. Why Are Two SAMPLES Runs Not Necessarily Identical?
 
-Sai khác có thể đến từ:
+Discrepancies can come from:
 
-1. Mẫu phần tử được chọn khác nhau.
-2. Key đang bị cập nhật/expire.
-3. Encoding/layout và allocator thay đổi trong quá trình chạy.
-4. Redis version hoặc build khác nhau.
+1. Different elements selected in the sample.
+2. Key being updated/expired.
+3. Encoding/layout and allocator changing during runtime.
+4. Different Redis versions or builds.
 
-Trong môi trường test, nếu muốn so sánh phiên bản thiết kế dữ liệu, giữ **dataset cố định** và đo nhiều lần; không dùng một lần `SAMPLES 5` làm bằng chứng chênh lệch 1–2% là tối ưu hóa chắc chắn.
+In a test environment, if comparing data design versions, keep a **fixed dataset** and measure multiple times; do not use a single `SAMPLES 5` run as proof that a 1–2% difference is a definite optimization.
 
-### 4.3. SAMPLES 0 không có nghĩa “tổng RSS tuyệt đối”
+### 4.3. SAMPLES 0 Does Not Mean "Absolute Total RSS"
 
-Ngay cả khi lấy mẫu toàn bộ nội dung key:
+Even when sampling the full contents of a key:
 
-- Kết quả vẫn là **ước lượng/phép tính memory usage cho key** theo triển khai Redis.
-- Các vùng shared allocator, process RSS, server-wide dictionaries, buffers, fragmentation, COW không thể phân bổ hoàn hảo cho từng key bằng lệnh này.
-- Không bảo đảm cộng `MEMORY USAGE key SAMPLES 0` của tất cả keys bằng `used_memory` hoặc `used_memory_rss`.
+- The result is still an **estimate/calculation of memory usage for the key** per Redis's implementation.
+- Shared allocator regions, process RSS, server-wide dictionaries, buffers, fragmentation, and COW cannot be perfectly attributed to individual keys via this command.
+- Summing `MEMORY USAGE key SAMPLES 0` across all keys is not guaranteed to equal `used_memory` or `used_memory_rss`.
 
-### 4.4. Mẫu cần đủ nhỏ trên production
+### 4.4. Samples Must Stay Small in Production
 
-Không gọi:
+Do not call:
 
 ```redis
 MEMORY USAGE giant:stream SAMPLES 0
 ```
 
-trong request API latency-sensitive khi `giant:stream` có hàng triệu entry. Thay vào đó, dùng mặc định/giới hạn mẫu và chỉ chạy đo đầy đủ **trên môi trường test hoặc theo chiến dịch giám sát có kiểm soát**.
+inside a latency-sensitive API request when `giant:stream` has millions of entries. Instead, use the default/bounded sample count and only run full measurements **in a test environment or during a controlled monitoring campaign**.
 
-## 5. Kích thước của String, Hash, Set, Sorted Set, List và Stream
+## 5. Size of String, Hash, Set, Sorted Set, List, and Stream
 
-`MEMORY USAGE` hoạt động trên nhiều kiểu Redis, nhưng **cấu trúc nội bộ khác nhau** khiến kết quả không thể suy trực tiếp từ số phần tử.
+`MEMORY USAGE` works on many Redis types, yet **different internal structures** mean results cannot be inferred directly from element count.
 
-| Redis type | Đặc điểm ảnh hưởng RAM | Lệnh đối chiếu |
+| Redis type | Characteristics affecting RAM | Cross-check commands |
 | --- | --- | --- |
-| String | Tên key, chuỗi SDS, encoding `int`/`embstr`/`raw` | `STRLEN`, `OBJECT ENCODING` |
-| Hash | Số field, độ dài tên/value, `listpack`/`hashtable` hoặc encoding mới | `HLEN`, `OBJECT ENCODING` |
-| Set | Cardinality, phần tử số nguyên, `intset`/`listpack`/`hashtable` | `SCARD`, `OBJECT ENCODING` |
-| Sorted Set | Member + score, `listpack` hoặc `skiplist` và hash table | `ZCARD`, `OBJECT ENCODING` |
-| List | `quicklist`, listpacks, kích thước node và phần tử | `LLEN`, `OBJECT ENCODING` |
-| Stream | Radix tree/listpacks, IDs, entry fields, pending metadata (liên quan consumer groups) | `XLEN`, `XINFO STREAM` |
+| String | Key name, SDS string, `int`/`embstr`/`raw` encoding | `STRLEN`, `OBJECT ENCODING` |
+| Hash | Field count, name/value length, `listpack`/`hashtable` or newer encoding | `HLEN`, `OBJECT ENCODING` |
+| Set | Cardinality, integer elements, `intset`/`listpack`/`hashtable` | `SCARD`, `OBJECT ENCODING` |
+| Sorted Set | Member + score, `listpack` or `skiplist` and hash table | `ZCARD`, `OBJECT ENCODING` |
+| List | `quicklist`, listpacks, node and element size | `LLEN`, `OBJECT ENCODING` |
+| Stream | Radix tree/listpacks, IDs, entry fields, pending metadata (related to consumer groups) | `XLEN`, `XINFO STREAM` |
 
-### 5.1. Ví dụ cùng payload, cách biểu diễn khác
+### 5.1. Example: Same Payload, Different Representations
 
 ```redis
 SET demo:mem:string:a "red"
@@ -215,28 +215,28 @@ MEMORY USAGE demo:mem:set:a
 MEMORY USAGE demo:mem:zset:a
 ```
 
-**Không mặc định** Set/Hash/ZSet nào luôn nhỏ nhất: encoding, tên key, số lượng phần tử và độ lớn field/value quyết định kết quả thực tế. Việc có bốn key riêng còn tạo overhead cho **bốn tên key**.
+**Do not assume** any Set/Hash/ZSet is always the smallest: encoding, key name, element count, and field/value size determine the actual result. Having four separate keys also creates overhead for **four key names**.
 
-### 5.2. OBJECT ENCODING giải thích bước nhảy bộ nhớ
+### 5.2. OBJECT ENCODING Explains Memory Jumps
 
 ```redis
 OBJECT ENCODING demo:mem:hash:a
 OBJECT ENCODING demo:mem:zset:a
 ```
 
-Redis có thể dùng encoding gọn cho aggregate nhỏ, sau đó tự chuyển sang cấu trúc tổng quát khi số phần tử hoặc kích thước phần tử vượt ngưỡng. Một thay đổi nhỏ ở số lượng field có thể kéo theo **bước nhảy memory usage** không tỷ lệ thuận số byte payload vừa thêm.
+Redis can use a compact encoding for small aggregates, then automatically convert to a general-purpose structure when element count or element size crosses a threshold. A small increase in field count can trigger a **memory usage jump** disproportionate to the payload bytes just added.
 
-Ví dụ Redis 7 dùng `listpack` cho nhiều aggregate nhỏ; Redis 6.x có thể dùng `ziplist`. Không viết code kỳ vọng tên encoding cố định qua mọi phiên bản.
+For example, Redis 7 uses `listpack` for many small aggregates; Redis 6.x may use `ziplist`. Do not write code expecting a fixed encoding name across every version.
 
-### 5.3. Redis 8.10+ có shared compact hash templates
+### 5.3. Redis 8.10+ Has Shared Compact Hash Templates
 
-Redis hiện đại còn có các tối ưu encoding/metadata mới. Chẳng hạn tài liệu `MEMORY USAGE` ghi nhận từ **Redis 8.10**: với Hash dùng compact hash encoding, kết quả có thể tính **phần phân bổ của shared compact hash template** cho key. `MEMORY STATS` và `INFO memory` có thêm trường về template theo phiên bản.
+Modern Redis also introduces new encoding/metadata optimizations. For instance, `MEMORY USAGE` documentation notes from **Redis 8.10**: for Hashes using compact hash encoding, the result can include **the allocated share of a shared compact hash template** for the key. `MEMORY STATS` and `INFO memory` include additional template fields depending on version.
 
-Hệ quả: khi so memory usage giữa Redis 7.x và Redis 8.x, phần chênh lệch có thể đến từ **cách Redis biểu diễn/đo bộ nhớ**, không chỉ nội dung của application.
+Consequence: when comparing memory usage between Redis 7.x and Redis 8.x, the difference may come from **how Redis represents/accounts for memory**, not just application content.
 
-## 6. TTL, expiration và key growth
+## 6. TTL, Expiration, and Key Growth
 
-Key có TTL có thêm metadata expiration trong dictionary quản lý thời hạn. `MEMORY USAGE` có thể thay đổi khi thiết kế dữ liệu và tình trạng key đổi, nhưng **không nên suy rằng mỗi key TTL luôn tăng đúng một số byte cố định**.
+Keys with a TTL carry extra expiration metadata in the expiration management dictionary. `MEMORY USAGE` can change as data design and key state change, yet **one should not assume every TTL key always increases by an exact fixed number of bytes**.
 
 ```redis
 SET demo:mem:session "abc"
@@ -246,64 +246,64 @@ TTL demo:mem:session
 MEMORY USAGE demo:mem:session
 ```
 
-Để đánh giá chi phí TTL trên hàng triệu session:
+To evaluate TTL cost across millions of sessions:
 
-- Đo trước/sau trên một dataset đại diện.
-- Xem `MEMORY STATS` để biết overhead dictionary expiry ở phạm vi database.
-- Giữ nguyên Redis version/allocator và số key để so sánh.
-- Phân biệt **`expired_keys`** và **`evicted_keys`**; expired theo TTL không phải eviction do `maxmemory`.
+- Measure before/after on a representative dataset.
+- Check `MEMORY STATS` to see expiry dictionary overhead at the database scope.
+- Keep Redis version/allocator and key count constant when comparing.
+- Distinguish **`expired_keys`** and **`evicted_keys`**; TTL expiration is not `maxmemory` eviction.
 
-### 6.1. Hàng triệu key nhỏ
+### 6.1. Millions of Small Keys
 
-Giả sử hệ thống có 2.000.000 session keys. Nếu trung bình metadata/value mỗi key tốn khoảng 100 byte trong một mô hình thử nghiệm, dataset logic và overhead liên quan có thể chiếm khoảng 200 MB trước khi tính nhiều phần khác.
+Suppose a system has 2,000,000 session keys. If average metadata/value per key costs about 100 bytes in a test model, logical dataset and related overhead might occupy around 200 MB before counting many other components.
 
-Đây là **phép nhân minh họa**, không phải định mức Redis. Cần đo thực tế: một session payload dài hơn, key name dài hoặc thay encoding có thể làm bộ nhớ tăng rất nhanh.
+This is an **illustrative multiplication**, not a Redis benchmark quota. Measure in practice: a longer session payload, long key names, or encoding changes can cause memory to grow very quickly.
 
-### 6.2. Một Hash cho nhiều field có luôn tối ưu?
+### 6.2. Is One Hash for Many Fields Always Optimal?
 
-Gộp nhiều field vào một Hash có thể tiết kiệm overhead của nhiều tên key. Nhưng đánh đổi:
+Consolidating many fields into one Hash can save the overhead of many key names. However, the trade-offs are:
 
-- TTL thông thường theo **key**, không phải field trên những phiên bản cũ (một số Redis mới hỗ trợ field expiration).
-- Cập nhật/đọc field khác mô hình key riêng.
-- Eviction của cả Hash loại mọi field cùng lúc.
-- Một Hash lớn có thể tốn thời gian đo `SAMPLES 0` và không thuận tiện cho hot-key/sharding.
+- TTL is typically per **key**, not per field on older versions (some newer Redis versions support field expiration).
+- Updating/reading fields differs from a separate-key model.
+- Eviction of the whole Hash removes all fields at once.
+- A large Hash can be expensive to measure with `SAMPLES 0` and inconvenient for hot-key/sharding.
 
-**Không áp dụng quy tắc “luôn gom vào Hash” cho mọi bài toán.** Đo memory usage và yêu cầu nghiệp vụ cùng nhau.
+**Do not apply a "always group into a Hash" rule to every problem.** Measure memory usage and business requirements together.
 
-## 7. MEMORY STATS: bản đồ phân bổ trên cả Redis instance
+## 7. MEMORY STATS: Allocation Map Across the Entire Redis Instance
 
-Cú pháp:
+Syntax:
 
 ```redis
 MEMORY STATS
 ```
 
-`MEMORY STATS` trả nhóm metric và giá trị về toàn Redis server. Với **RESP2**, cấu trúc là **mảng lồng danh sách metric/value**; với **RESP3**, client có thể nhận **map**. CLI/client library có thể format khác nhau; code phải xử lý đúng kiểu trả về của thư viện đang dùng.
+`MEMORY STATS` returns groups of metrics and values for the entire Redis server. With **RESP2**, the structure is a **nested array of metric/value lists**; with **RESP3**, clients can receive a **map**. CLIs/client libraries may format this differently; code must handle the return type of the library in use properly.
 
-Lệnh có từ Redis 4.0 và tài liệu mô tả **O(1)** cho thống kê tổng thể, nhưng đọc thường xuyên với hàng trăm/thousands connections/metrics vẫn cần cân nhắc quyền, tần suất và chi phí monitoring.
+The command has existed since Redis 4.0 and is documented as **O(1)** for overall stats, yet frequent polling across hundreds/thousands of connections/metrics still requires considering permissions, frequency, and monitoring cost.
 
-### 7.1. Nhóm metrics quan trọng
+### 7.1. Important Metric Groups
 
-| `MEMORY STATS` | Ý nghĩa ngắn | Liên hệ `INFO memory` |
+| `MEMORY STATS` | Brief meaning | Relation to `INFO memory` |
 | --- | --- | --- |
-| `total.allocated` | Tổng byte Redis cấp qua allocator | `used_memory` |
-| `peak.allocated` | Đỉnh cấp phát qua allocator | `used_memory_peak` |
-| `startup.allocated` | Bộ nhớ khi Redis startup | `used_memory_startup` |
-| `overhead.total` | Overhead quản trị keyspace và server | `used_memory_overhead` |
+| `total.allocated` | Total bytes allocated by Redis via the allocator | `used_memory` |
+| `peak.allocated` | Peak allocation via the allocator | `used_memory_peak` |
+| `startup.allocated` | Memory at Redis startup | `used_memory_startup` |
+| `overhead.total` | Overhead managing keyspace and server | `used_memory_overhead` |
 | `dataset.bytes` | `total.allocated - overhead.total` | `used_memory_dataset` |
-| `dataset.percentage` | Tỷ phần dataset trong total allocated | Tương tự nhưng **khác mẫu số** so với `used_memory_dataset_perc` |
-| `keys.count` | Số key của các DB trên server | Không tương đương số key ở chỉ một DB |
-| `keys.bytes-per-key` | `dataset.bytes / keys.count` | Không phải memory usage trung bình chính xác của một key |
-| `replication.backlog` | Overhead replication backlog | `mem_replication_backlog` |
-| `clients.normal` | Bộ nhớ dùng cho normal clients | `mem_clients_normal` |
-| `clients.slaves` | Bộ nhớ/overhead replica client; tên field lịch sử | `mem_clients_slaves` |
-| `aof.buffer` | Buffers của AOF | `mem_aof_buffer` |
-| `cluster.links` | Bộ nhớ kết nối cluster bus | `mem_cluster_links` (Redis 7+) |
-| `lua.caches`, `functions.caches` | Overhead caches của Lua và Functions | Các trường memory Lua/Functions tùy version |
+| `dataset.percentage` | Dataset proportion of total allocated | Similar, but **different denominator** than `used_memory_dataset_perc` |
+| `keys.count` | Key count across DBs on the server | Not equivalent to key count in just one DB |
+| `keys.bytes-per-key` | `dataset.bytes / keys.count` | Not the exact average memory usage of one key |
+| `replication.backlog` | Replication backlog overhead | `mem_replication_backlog` |
+| `clients.normal` | Memory used for normal clients | `mem_clients_normal` |
+| `clients.slaves` | Memory/overhead for replica clients; historical field name | `mem_clients_slaves` |
+| `aof.buffer` | AOF buffers | `mem_aof_buffer` |
+| `cluster.links` | Cluster bus connection memory | `mem_cluster_links` (Redis 7+) |
+| `lua.caches`, `functions.caches` | Lua and Functions caches overhead | Lua/Functions memory fields depending on version |
 
-### 7.2. Ví dụ kết quả giản lược
+### 7.2. Simplified Example Output
 
-**Số liệu sau là giả định để học cách tính, không phải output Redis thật:**
+**The following figures are hypothetical to learn the calculation, not real Redis output:**
 
 ```text
 total.allocated       = 3,221,225,472 bytes
@@ -313,41 +313,41 @@ keys.count            = 1,500,000
 keys.bytes-per-key    ~= 1,968.5 bytes
 ```
 
-Đối chiếu:
+Cross-check:
 
 \[
 3{,}221{,}225{,}472 - 268{,}435{,}456
 = 2{,}952{,}790{,}016\text{ bytes}
 \]
 
-Tỷ phần dataset theo tổng allocated:
+Dataset ratio over total allocated:
 
 \[
 \text{dataset.percentage}
 = \frac{\text{dataset.bytes}}{\text{total.allocated}}\times100\%
 \]
 
-Không dùng phép tính trên để suy tỷ lệ RSS: tất cả biến ở đây thuộc **Redis allocated memory**, chưa tính chính xác toàn OS RSS.
+Do not use this calculation to infer the RSS ratio: all variables here belong to **Redis allocated memory**, not yet accurately accounting for total OS RSS.
 
-### 7.3. Overhead bao gồm những gì?
+### 7.3. What Does Overhead Include?
 
-`overhead.total` có thể gồm:
+`overhead.total` can include:
 
-- Memory startup.
+- Startup memory.
 - Dictionary/keyspace/expiry metadata.
-- Replication backlog và client buffers.
+- Replication backlog and client buffers.
 - AOF buffers.
-- Cấu trúc nội bộ khác được Redis phân loại là overhead.
+- Other internal structures classified by Redis as overhead.
 
-Nó **không có nghĩa toàn bộ chi phí “ngoài payload Redis key” được đo chính xác trong `used_memory_rss`**. Fragmentation, process code, stack, kernel page tables và COW child không thể suy trực tiếp từ `overhead.total`.
+It **does not mean all costs "outside Redis key payloads" are accurately measured inside `used_memory_rss`**. Fragmentation, process code, stack, kernel page tables, and COW child cannot be inferred directly from `overhead.total`.
 
-### 7.4. keys.bytes-per-key là chỉ số aggregate
+### 7.4. keys.bytes-per-key Is an Aggregate Metric
 
-Nếu server có một vài key cực lớn và nhiều key rất nhỏ, `keys.bytes-per-key` có thể cho cảm giác sai về phân bố. Muốn tìm **key nào chiếm nhiều RAM**, phải lấy mẫu theo namespace bằng `MEMORY USAGE` và chọn percentile/top-N; không lấy trung bình toàn server thay cho phân phối kích thước key.
+If a server has a few huge keys and many tiny keys, `keys.bytes-per-key` can give a misleading impression of the distribution. To find **which keys occupy the most RAM**, sample by namespace with `MEMORY USAGE` and compute percentiles/top-N; do not substitute a server-wide average for the key size distribution.
 
-## 8. Các dòng dbXXX và chi phí keyspace dictionaries
+## 8. dbXXX Entries and Keyspace Dictionary Costs
 
-Khi Redis có nhiều logical databases, `MEMORY STATS` thường có các nhóm như:
+When Redis has multiple logical databases, `MEMORY STATS` often contains groups like:
 
 ```text
 db.0 / db.1 / ...
@@ -355,36 +355,36 @@ db.0 / db.1 / ...
   overhead.hashtable.expires
 ```
 
-Cách format chính xác tùy RESP và client. Redis 7.4+ có thêm các metric về **bucket LUT** và **rehashing** của dictionary, còn Redis rất mới có thể có các trường khác.
+Exact formatting depends on RESP and the client. Redis 7.4+ adds metrics for **bucket LUT** and dictionary **rehashing**, while very new Redis versions may have other fields.
 
-### 8.1. Ý nghĩa hai hashtable
+### 8.1. Meaning of the Two Hashtables
 
-- `overhead.hashtable.main`: bộ nhớ cấu trúc tra cứu key trong database.
-- `overhead.hashtable.expires`: bộ nhớ dictionary liên quan metadata hết hạn của những key có TTL.
+- `overhead.hashtable.main`: memory for the key lookup structure in the database.
+- `overhead.hashtable.expires`: dictionary memory associated with expiration metadata for keys with a TTL.
 
-Nếu một ứng dụng cache có 10 triệu key TTL ngắn, phần overhead keyspace có thể đáng kể ngay cả khi mỗi value rất nhỏ. Đây là lý do chỉ xem `MEMORY USAGE` vài key mẫu **không đủ** để mô hình hóa toàn instance.
+If a caching application has 10 million short-TTL keys, keyspace overhead can be significant even when each value is tiny. This is why checking `MEMORY USAGE` on a few sample keys is **not enough** to model the entire instance.
 
-### 8.2. Khi rehashing làm memory tăng tạm
+### 8.2. When Rehashing Temporarily Increases Memory
 
-Redis dictionary có thể cần rehash để mở rộng/thu hẹp. Trong quá trình chuyển đổi, một số bảng dữ liệu tồn tại đồng thời, tạo overhead tạm thời.
+Redis dictionaries may need to rehash to expand/shrink. During the transition, multiple data tables exist concurrently, creating temporary overhead.
 
-Khi quan sát đỉnh bộ nhớ, ngoài dataset growth nên xem các metric rehashing (nếu Redis version hỗ trợ), workload thêm/xóa key và việc chuyển encoding. Không kết luận mọi đỉnh vài chục MB là memory leak.
+When observing memory spikes, besides dataset growth, check rehashing metrics (if supported by the Redis version), key add/delete workload, and encoding conversions. Do not conclude every spike of a few tens of MB is a memory leak.
 
-### 8.3. Logical DB khác Redis Cluster shard
+### 8.3. Logical DB Differs from Redis Cluster Shard
 
-Redis standalone có thể có DB index 0, 1,… trong khi Redis Cluster thường hoạt động với **database 0** và phân phối key theo hash slot. `MEMORY STATS` chỉ phản ánh **Redis process/node đang được hỏi**, không tổng hợp tự động toàn cluster.
+Standalone Redis can have DB index 0, 1,…, whereas Redis Cluster typically operates with **database 0** and distributes keys by hash slot. `MEMORY STATS` only reflects **the queried Redis process/node**, not an automatic cluster-wide aggregate.
 
-Đừng lấy `keys.count` của một primary rồi coi đó là tổng keys trong tất cả primary của Cluster.
+Do not take `keys.count` from one primary and treat it as total keys across all primaries in the Cluster.
 
-## 9. INFO memory: dạng key:value dễ đưa vào metrics
+## 9. INFO memory: Key:Value Format Easy to Feed into Metrics
 
-Lệnh:
+Command:
 
 ```redis
 INFO memory
 ```
 
-Phản hồi là chuỗi nhiều dòng:
+The response is a multi-line string:
 
 ```text
 # Memory
@@ -400,124 +400,124 @@ mem_fragmentation_ratio:1.20
 ...
 ```
 
-**Toàn bộ block trên là ví dụ giả định**, không phải output đo từ một Redis đang chạy. Một số field thay đổi/không xuất hiện theo phiên bản.
+**This entire block is a hypothetical example**, not output measured from a running Redis instance. Some fields change/omit depending on version.
 
-### 9.1. Cách parse
+### 9.1. How to Parse
 
-`INFO memory` có header `# Memory`, dòng trống và cặp `key:value`. Khi parse:
+`INFO memory` has a `# Memory` header, blank lines, and `key:value` pairs. When parsing:
 
-1. Bỏ dòng trắng/header comment bắt đầu bằng `#`.
-2. Tách theo **dấu hai chấm đầu tiên**.
-3. Giữ tên key gốc để mapping metric rõ ràng.
-4. Dùng **giá trị byte số nguyên** cho tính toán; `used_memory_human` chỉ để đọc.
-5. Không ép `maxmemory_policy` hoặc `mem_allocator` thành số.
-6. Chấp nhận field không có trên Redis version cũ hoặc khi feature chưa bật.
+1. Skip blank lines/comment headers starting with `#`.
+2. Split on **the first colon**.
+3. Keep the original key name for clear metric mapping.
+4. Use **integer byte values** for calculations; `used_memory_human` is for human reading only.
+5. Do not coerce `maxmemory_policy` or `mem_allocator` into numbers.
+6. Tolerate fields absent on older Redis versions or when a feature is disabled.
 
-`INFO` nói chung cho phép chọn section, giúp tránh gửi toàn bộ dữ liệu server nếu chỉ cần memory metrics.
+`INFO` generally allows selecting a section, helping avoid sending all server data when only memory metrics are needed.
 
-### 9.2. Nhóm metrics cơ bản
+### 9.2. Basic Metrics Group
 
-| `INFO memory` field | Ý nghĩa | Dùng khi nào? |
+| `INFO memory` field | Meaning | When to use? |
 | --- | --- | --- |
-| `used_memory` | Bytes được Redis cấp qua allocator | Theo dõi mức dataset + server overhead |
-| `used_memory_human` | Dạng dễ đọc của `used_memory` | In trong CLI, **không dùng làm số tính toán** |
-| `used_memory_peak` | Đỉnh allocated bytes Redis từng ghi nhận | Phát hiện peak và phần RSS còn giữ |
-| `used_memory_startup` | Bytes startup | Tách baseline runtime |
-| `used_memory_overhead` | Redis classified overhead | Xem cấu trúc hệ thống tốn RAM |
-| `used_memory_dataset` | Dataset allocated, tính theo overhead | Xem growth dữ liệu |
-| `used_memory_rss` | Resident Set Size của Redis process theo OS | Đối chiếu với host/cgroup |
-| `total_system_memory` | RAM host được Redis nhận biết | **Không phải** giới hạn memory của container |
-| `maxmemory` | Limit được Redis cấu hình | Theo dõi eviction/ghi bị từ chối |
-| `maxmemory_policy` | Chiến lược eviction | Chẩn đoán miss/OOM |
+| `used_memory` | Bytes allocated by Redis via the allocator | Tracking dataset + server overhead level |
+| `used_memory_human` | Human-readable form of `used_memory` | Printing in CLI, **do not use as numeric input** |
+| `used_memory_peak` | Peak allocated bytes ever recorded by Redis | Detecting peaks and retained RSS |
+| `used_memory_startup` | Startup bytes | Separating runtime baseline |
+| `used_memory_overhead` | Redis-classified overhead | Examining system structural RAM cost |
+| `used_memory_dataset` | Allocated dataset, computed against overhead | Tracking data growth |
+| `used_memory_rss` | Resident Set Size of the Redis process per OS | Cross-checking against host/cgroup |
+| `total_system_memory` | Host RAM detected by Redis | **Not** the container's memory limit |
+| `maxmemory` | Limit configured on Redis | Tracking eviction/rejected writes |
+| `maxmemory_policy` | Eviction strategy | Diagnosing misses/OOM |
 
-### 9.3. Redis không phải JVM heap
+### 9.3. Redis Is Not the JVM Heap
 
-Redis là process riêng. `used_memory` không bao gồm:
+Redis is a separate process. `used_memory` does not include:
 
-- Heap Java client chạy ở process khác.
-- Memory của sidecar/prometheus exporter ở process khác.
-- Toàn bộ page cache, kernel memory hoặc process khác.
-- Bộ nhớ bổ sung của RDB/AOF child được phản ánh đầy đủ trong cùng `used_memory` parent.
+- Java client heap running in another process.
+- Memory of sidecars/Prometheus exporters in other processes.
+- All page cache, kernel memory, or other processes.
+- Additional memory of RDB/AOF child fully reflected in the parent's `used_memory`.
 
-Với một dịch vụ Java kết nối Redis từ bên ngoài, phải giám sát **JVM heap và Redis memory độc lập**. Redis thiếu RAM không đồng nghĩa Java GC cao, và ngược lại.
+For a Java service connecting to Redis externally, **JVM heap and Redis memory must be monitored independently**. Redis running out of RAM does not mean high Java GC, and vice versa.
 
-## 10. used_memory, RSS và memory fragmentation không giống nhau
+## 10. used_memory, RSS, and Memory Fragmentation Are Not the Same
 
-Redis sử dụng bộ cấp phát bộ nhớ (*allocator*) để quản lý các khối dữ liệu. Hệ điều hành thì quản lý **trang bộ nhớ vật lý** và process resident memory. Hai cách nhìn này tạo các lớp số liệu:
+Redis uses a memory allocator (*allocator*) to manage data blocks. The operating system manages **physical memory pages** and process resident memory. These two perspectives create metric layers:
 
 ```text
 used_memory / allocator_allocated
-    ↓ Các allocation Redis đang sử dụng
+    ↓ Allocations currently used by Redis
 allocator_active
-    ↓ Các page allocator đang dùng, có thể có external fragmentation
+    ↓ Active pages used by allocator, possibly with external fragmentation
 allocator_resident
-    ↓ Các page resident mà allocator giữ, có thể chưa trả OS
+    ↓ Resident pages held by allocator, possibly not yet returned to OS
 used_memory_rss
-    ↓ RSS của cả Redis process, gồm thành phần ngoài allocator
+    ↓ RSS of the entire Redis process, including non-allocator components
 ```
 
-Hình trên mô tả **quan hệ khái niệm** giữa các lớp đo, không phải bảo đảm các số luôn tăng đơn điệu trong mọi OS/version hoặc có thể cộng/trừ theo một thuật toán bất biến.
+The diagram depicts **conceptual relationships** between measurement layers, not a guarantee that numbers always increase monotonically across every OS/version or can be added/subtracted via an invariant formula.
 
-### 10.1. used_memory không phải giới hạn RAM của container
+### 10.1. used_memory Is Not the Container RAM Limit
 
-`used_memory` là số Redis đã cấp qua allocator. `used_memory_rss` là số byte resident mà hệ điều hành báo cho **process Redis**; nó có thể khác vì allocator fragmentation, memory pages chưa trả OS, code/stack/shared libraries và những khoản ngoài allocator.
+`used_memory` is what Redis allocated through the allocator. `used_memory_rss` is the resident bytes reported by the operating system for the **Redis process**; it can differ due to allocator fragmentation, memory pages not returned to the OS, code/stack/shared libraries, and non-allocator items.
 
-Nếu `used_memory` là 4 GiB còn `used_memory_rss` là 5 GiB, **không thể kết luận ngay 1 GiB là “rác trong dữ liệu”**. Phải phân rã theo allocator metrics và xem hoạt động trước đó.
+If `used_memory` is 4 GiB and `used_memory_rss` is 5 GiB, **you cannot immediately conclude 1 GiB is "garbage in the data"**. Decompose by allocator metrics and inspect prior activity.
 
-### 10.2. mem_fragmentation_ratio = RSS/allocated, không chỉ là “lãng phí”
+### 10.2. mem_fragmentation_ratio = RSS/allocated, Not Just "Waste"
 
-Redis có:
+Redis provides:
 
 ```text
 mem_fragmentation_ratio
 mem_fragmentation_bytes
 ```
 
-Thông thường:
+Typically:
 
 \[
 \text{mem\_fragmentation\_ratio}
 \approx \frac{\text{used\_memory\_rss}}{\text{used\_memory}}
 \]
 
-Nếu RSS 6 GiB và `used_memory` 4 GiB, ratio xấp xỉ 1,5. Tuy nhiên tỷ số này còn bao gồm:
+If RSS is 6 GiB and `used_memory` is 4 GiB, the ratio is roughly 1.5. However, this ratio also includes:
 
-- Allocator fragmentation thật.
-- RSS overhead không do allocator.
-- Memory đã được giải phóng logic nhưng OS chưa thu hồi.
-- Phần mã chương trình/stack/shared mappings.
+- True allocator fragmentation.
+- Non-allocator RSS overhead.
+- Memory logically freed but not yet reclaimed by the OS.
+- Program code/stack/shared mappings.
 
-**Tỷ số cao khi Redis còn rất nhỏ** có thể chủ yếu do startup/process overhead. Luôn xem **giá trị byte chênh lệch**, quy mô dataset và lịch sử peak.
+**A high ratio when Redis is still very small** may be mostly startup/process overhead. Always check **the absolute byte difference**, dataset scale, and peak history.
 
-### 10.3. allocated, active và resident của allocator
+### 10.3. Allocator's allocated, active, and resident
 
-Các trường trong `INFO memory`:
+Fields in `INFO memory`:
 
-| Trường | Cách hiểu |
+| Field | How to understand |
 | --- | --- |
-| `allocator_allocated` | Các byte được allocator cấp phát; thường gần `used_memory` |
-| `allocator_active` | Bộ nhớ trong active pages mà allocator dành cho allocations |
-| `allocator_resident` | Bộ nhớ allocator giữ ở trạng thái resident; có thể có page đã có thể trả cho OS |
-| `allocator_muzzy` | Một dạng memory allocator đã free nhưng chưa hoàn toàn trả OS; phụ thuộc allocator |
-| `allocator_frag_bytes` | Xấp xỉ `allocator_active - allocator_allocated` |
-| `allocator_rss_bytes` | Xấp xỉ `allocator_resident - allocator_active` |
-| `rss_overhead_bytes` | Xấp xỉ `used_memory_rss - allocator_resident` |
+| `allocator_allocated` | Bytes allocated by the allocator; usually close to `used_memory` |
+| `allocator_active` | Memory in active pages dedicated by the allocator to allocations |
+| `allocator_resident` | Memory kept resident by the allocator; may contain pages eligible to return to OS |
+| `allocator_muzzy` | A category of allocator memory freed but not fully returned to OS; allocator-dependent |
+| `allocator_frag_bytes` | Approximately `allocator_active - allocator_allocated` |
+| `allocator_rss_bytes` | Approximately `allocator_resident - allocator_active` |
+| `rss_overhead_bytes` | Approximately `used_memory_rss - allocator_resident` |
 
-Sự phân rã này hữu ích hơn việc chỉ lấy `RSS / used_memory`.
+This breakdown is more useful than merely taking `RSS / used_memory`.
 
-### 10.4. Ba tỷ số: không được trộn
+### 10.4. Three Ratios: Do Not Mix Them Up
 
-| Metric | Công thức khái quát | Ý nghĩa |
+| Metric | General formula | Meaning |
 | --- | --- | --- |
-| `allocator_frag_ratio` | `allocator_active / allocator_allocated` | External fragmentation trong allocator |
-| `allocator_rss_ratio` | `allocator_resident / allocator_active` | Page allocator còn giữ, có thể reclaim |
-| `rss_overhead_ratio` | `used_memory_rss / allocator_resident` | RSS ngoài phần allocator resident |
+| `allocator_frag_ratio` | `allocator_active / allocator_allocated` | External fragmentation inside the allocator |
+| `allocator_rss_ratio` | `allocator_resident / allocator_active` | Pages retained by the allocator, potentially reclaimable |
+| `rss_overhead_ratio` | `used_memory_rss / allocator_resident` | RSS outside the allocator resident portion |
 
-Các metric `allocator-fragmentation.ratio`, `allocator-rss.ratio` và `rss-overhead.ratio` trong `MEMORY STATS` tương ứng nhóm này, nhưng dấu nối/chấm trong tên field **khác** tên dùng trong `INFO memory`.
+The metrics `allocator-fragmentation.ratio`, `allocator-rss.ratio`, and `rss-overhead.ratio` in `MEMORY STATS` correspond to this group, but the hyphens/dots in field names **differ** from the names used in `INFO memory`.
 
-### 10.5. Ví dụ phân rã 6 GiB RSS
+### 10.5. Example of Breaking Down 6 GiB RSS
 
-Giả định một snapshot metrics nhất quán:
+Assume a consistent metrics snapshot:
 
 ```text
 used_memory            = 4.0 GiB
@@ -527,7 +527,7 @@ allocator_resident     = 5.3 GiB
 used_memory_rss        = 6.0 GiB
 ```
 
-Ước tính:
+Estimates:
 
 \[
 \begin{aligned}
@@ -537,17 +537,17 @@ used_memory_rss        = 6.0 GiB
 \end{aligned}
 \]
 
-Tổng chênh lệch RSS/used khoảng 2 GiB được phân thành **ba nhóm khác nhau**. Không dùng một hành động duy nhất như “xóa vài key” hoặc “restart ngay” để chữa cả ba.
+The total RSS/used gap of about 2 GiB splits into **three distinct groups**. Do not apply a single action like "delete a few keys" or "restart immediately" to cure all three.
 
-### 10.6. RSS thấp hơn used_memory có thể báo swapping
+### 10.6. RSS Lower Than used_memory May Indicate Swapping
 
-Nếu `used_memory` cao hơn nhiều `used_memory_rss`, một phần memory mà Redis quản lý có thể không resident và đã bị swap/reclaim theo cơ chế OS. Redis memory access có thể bị độ trễ lớn khi cần đọc lại page.
+If `used_memory` is much higher than `used_memory_rss`, part of the memory managed by Redis may not be resident and has been swapped/reclaimed by OS mechanisms. Redis memory accesses can suffer severe latency when pages must be read back in.
 
-Không kết luận chính xác số byte swap chỉ từ hai số trên; cần kiểm tra `vmstat`, `/proc/<pid>/smaps_rollup`, `/proc/meminfo` và metrics host/container.
+Do not conclude the exact swapped byte count from these two numbers alone; check `vmstat`, `/proc/<pid>/smaps_rollup`, `/proc/meminfo`, and host/container metrics.
 
-## 11. used_memory_peak và hiện tượng RSS không giảm sau DEL
+## 11. used_memory_peak and Why RSS Does Not Drop After DEL
 
-Ví dụ:
+Example:
 
 ```redis
 INFO memory
@@ -555,25 +555,25 @@ DEL demo:mem:large
 INFO memory
 ```
 
-Sau `DEL`:
+After `DEL`:
 
-- `used_memory` **có thể giảm** khi Redis giải phóng cấu trúc dữ liệu.
-- `used_memory_rss` **có thể chưa giảm** vì allocator giữ page để tái sử dụng.
-- `used_memory_peak` vẫn phản ánh peak đã ghi nhận, không tự hạ về giá trị mới.
+- `used_memory` **may drop** as Redis frees data structures.
+- `used_memory_rss` **may not drop yet** because the allocator keeps pages for reuse.
+- `used_memory_peak` still reflects the recorded peak and does not automatically reset to a lower value.
 
 ```mermaid
 flowchart LR
-    A["Tạo nhiều key: allocator cấp page"] --> B["RSS và used_memory tăng"]
-    B --> C["DEL/UNLINK key"]
-    C --> D["used_memory giảm"]
-    C --> E["Allocator giữ page có thể tái sử dụng"]
-    E --> F["RSS có thể vẫn cao"]
-    F --> G["Allocation mới tái dùng page"]
+    A["Create many keys: allocator allocates pages"] --> B["RSS and used_memory increase"]
+    B --> C["DEL/UNLINK keys"]
+    C --> D["used_memory drops"]
+    C --> E["Allocator retains reusable pages"]
+    E --> F["RSS may remain high"]
+    F --> G["New allocations reuse pages"]
 ```
 
-### 11.1. Dùng peak để hiểu fragmentation cao
+### 11.1. Using Peak to Understand High Fragmentation
 
-Giả sử:
+Suppose:
 
 ```text
 used_memory_peak = 9 GiB
@@ -581,67 +581,67 @@ used_memory      = 4 GiB
 used_memory_rss  = 7 GiB
 ```
 
-Một giải thích hợp lý là Redis từng cấp nhiều memory rồi trả allocations về allocator, nhưng các trang vật lý chưa được trả OS. Kiểm tra `allocator_rss_bytes`, `allocator_frag_bytes` và tải thực trước khi khẳng định memory leak.
+A plausible explanation is that Redis previously allocated a lot of memory and then returned allocations to the allocator, while physical pages have not been returned to the OS. Check `allocator_rss_bytes`, `allocator_frag_bytes`, and actual load before asserting a memory leak.
 
-### 11.2. DEL và UNLINK có thời điểm giải phóng khác nhau
+### 11.2. DEL and UNLINK Have Different Freeing Timings
 
-`DEL` có thể giải phóng dữ liệu đồng bộ; `UNLINK` gỡ key khỏi keyspace và có thể thực hiện phần giải phóng tốn kém **bất đồng bộ**.
+`DEL` can free data synchronously; `UNLINK` removes the key from the keyspace and can perform the expensive freeing **asynchronously**.
 
-Các trường hữu ích:
+Useful fields:
 
 ```text
 lazyfree_pending_objects
 lazyfreed_objects
 ```
 
-Nếu `lazyfree_pending_objects` đang cao, có thể vẫn còn công việc giải phóng nền. Không kết luận “UNLINK không hoạt động” chỉ vì `used_memory` hoặc RSS không giảm ngay lập tức.
+If `lazyfree_pending_objects` is high, background freeing work may still remain. Do not conclude "UNLINK is not working" just because `used_memory` or RSS does not drop instantaneously.
 
-### 11.3. MEMORY PURGE chỉ là yêu cầu tới allocator
+### 11.3. MEMORY PURGE Is Only a Request to the Allocator
 
-Redis có lệnh:
+Redis has the command:
 
 ```redis
 MEMORY PURGE
 ```
 
-Lệnh này yêu cầu allocator cố gắng trả một số trang memory có thể reclaim về OS. Theo tài liệu Redis, chức năng thực chất được triển khai cho **jemalloc**; với allocator khác có thể là một thao tác không tác động.
+This command asks the allocator to try to return reclaimable memory pages to the OS. According to Redis docs, the functionality is effectively implemented for **jemalloc**; with other allocators it may be a no-op.
 
-**Không phải** lệnh xóa key, không bảo đảm RSS sẽ giảm, không giải quyết mọi dạng fragmentation và có thể tốn thời gian. Chỉ dùng theo runbook có quyền, sau khi đo và xem xét ảnh hưởng latency.
+It is **not** a key-deletion command, does not guarantee RSS will drop, does not solve every form of fragmentation, and can take time. Use it only under an authorized runbook, after measuring and considering latency impact.
 
-### 11.4. Active defragmentation khác purge
+### 11.4. Active Defragmentation Differs from Purge
 
-Redis có cơ chế **active defragmentation** tùy build/config, có thể làm giảm external fragmentation bằng cách di chuyển allocations trong thời gian chạy. `active_defrag_running` trong `INFO memory` giúp theo dõi hoạt động này khi hỗ trợ.
+Redis has an **active defragmentation** mechanism depending on build/config, which can reduce external fragmentation by moving allocations during runtime. `active_defrag_running` in `INFO memory` helps monitor this activity when supported.
 
-Không tự bật `activedefrag yes` trên production chỉ vì `mem_fragmentation_ratio > 1`; phải đo `allocator_frag_bytes`, CPU budget, latency và workload. Trên một số build/allocator, chức năng có thể không khả dụng.
+Do not arbitrarily enable `activedefrag yes` in production just because `mem_fragmentation_ratio > 1`; measure `allocator_frag_bytes`, CPU budget, latency, and workload. On some builds/allocators, the feature may not be available.
 
-## 12. Phân biệt hai phần trăm dataset
+## 12. Distinguishing the Two Dataset Percentages
 
-`MEMORY STATS` có:
+`MEMORY STATS` has:
 
 ```text
 dataset.percentage
 ```
 
-Trong khi `INFO memory` có:
+Whereas `INFO memory` has:
 
 ```text
 used_memory_dataset_perc
 ```
 
-Chúng **không dùng cùng mẫu số**.
+They **do not use the same denominator**.
 
-### 12.1. Tỷ lệ dataset trong MEMORY STATS
+### 12.1. Dataset Percentage in MEMORY STATS
 
-Theo Redis:
+According to Redis:
 
 \[
 \text{dataset.percentage}
 =100\times\frac{\text{dataset.bytes}}{\text{total.allocated}}
 \]
 
-### 12.2. Tỷ lệ dataset trong INFO
+### 12.2. Dataset Percentage in INFO
 
-`used_memory_dataset_perc` được tính theo phần memory **sau khi trừ startup**:
+`used_memory_dataset_perc` is computed over memory **after subtracting startup**:
 
 \[
 \text{used\_memory\_dataset\_perc}
@@ -649,11 +649,11 @@ Theo Redis:
 {\text{used\_memory}-\text{used\_memory\_startup}}
 \]
 
-Đừng coi hai metric là sai khi chúng không bằng nhau. Mẫu số của `INFO` loại bộ nhớ startup; mẫu số của `MEMORY STATS` là `total.allocated`.
+Do not treat the two metrics as buggy when they are not equal. The `INFO` denominator excludes startup memory; the `MEMORY STATS` denominator is `total.allocated`.
 
-### 12.3. Bài toán số cụ thể
+### 12.3. Concrete Numerical Example
 
-Giả định:
+Assume:
 
 ```text
 used_memory          = 1,000 MiB
@@ -662,7 +662,7 @@ used_memory_overhead =   300 MiB
 used_memory_dataset  =   700 MiB
 ```
 
-Khi đó:
+Then:
 
 \[
 \text{dataset.percentage}=700/1000\times100\%=70\%
@@ -673,11 +673,11 @@ Khi đó:
 \approx77.78\%
 \]
 
-**Cả hai giá trị đều hợp lệ** dưới giả định trên. Trong dashboard, hiển thị đúng tên và công thức để tránh người vận hành tưởng sự khác biệt là một cuộc tấn công hoặc lỗi Redis.
+**Both values are valid** under the assumptions above. On dashboards, display the exact metric name and formula so operators do not mistake the difference for an attack or a Redis bug.
 
-## 13. maxmemory và mem_not_counted_for_evict
+## 13. maxmemory and mem_not_counted_for_evict
 
-`INFO memory` cung cấp:
+`INFO memory` provides:
 
 ```text
 maxmemory
@@ -685,20 +685,20 @@ maxmemory_policy
 mem_not_counted_for_evict
 ```
 
-Khi đặt `maxmemory`, Redis cố giữ bộ nhớ tính theo quy tắc eviction quanh ngưỡng cho phép, nhưng một số **transient replica/AOF buffers** không được tính vào lượng memory để quyết định eviction, nhằm tránh vòng lặp bất lợi khi eviction làm thêm log/buffer replication.
+When `maxmemory` is set, Redis tries to keep memory counted under eviction rules around the allowed limit, yet certain **transient replica/AOF buffers** are not counted in the memory amount used to decide eviction, to avoid a harmful feedback loop where eviction generates more replication/AOF logs/buffers.
 
-### 13.1. Đừng dùng used_memory đơn độc để đo “dư địa eviction”
+### 13.1. Do Not Use used_memory Alone to Measure "Eviction Headroom"
 
-Một cách xấp xỉ phù hợp với cách Redis tài liệu mô tả:
+An approximation consistent with Redis documentation:
 
 \[
-\text{memory được xét cho eviction}
+\text{memory considered for eviction}
 \approx \text{used\_memory}-\text{mem\_not\_counted\_for\_evict}
 \]
 
-Đây là mô hình quan sát cho cấu hình thông dụng, **không phải công thức bảo đảm số byte chính xác trong mọi Redis version và subcommand**. Việc quyết định eviction còn phụ thuộc policy, loại lệnh, allocator, data changes và giới hạn vận hành.
+This is an observational model for common configurations, **not a formula guaranteeing exact byte counts across every Redis version and subcommand**. Eviction decisions also depend on policy, command type, allocator, data changes, and operational limits.
 
-### 13.2. Ví dụ buffer tăng trong lúc replica chậm
+### 13.2. Example of Buffers Growing During a Slow Replica
 
 ```text
 used_memory             = 6.0 GiB
@@ -706,35 +706,35 @@ mem_not_counted_for_evict = 0.7 GiB
 maxmemory               = 5.5 GiB
 ```
 
-Memory tính sơ bộ cho eviction khoảng `5.3 GiB`, có thể đang dưới maxmemory mặc dù `used_memory` là 6 GiB. Nhưng **RSS/cgroup vẫn có thể gần 6 GiB hoặc cao hơn**. Không nên dùng việc Redis chưa evict để kết luận host an toàn.
+Memory roughly counted for eviction is around `5.3 GiB`, which may be below maxmemory even though `used_memory` is 6 GiB. However, **RSS/cgroup can still be near 6 GiB or higher**. Do not conclude the host is safe simply because Redis has not started evicting.
 
-### 13.3. Vì sao Redis cần headroom
+### 13.3. Why Redis Needs Headroom
 
-Giới hạn `maxmemory` không bao gồm đầy đủ:
+The `maxmemory` limit does not fully include:
 
-- Allocator RSS retention và external fragmentation.
-- Một phần transient buffers.
-- RDB/AOF fork child và copy-on-write.
-- Kernel memory và page cache.
-- Memory của process khác trên cùng host.
+- Allocator RSS retention and external fragmentation.
+- Portions of transient buffers.
+- RDB/AOF fork child and copy-on-write.
+- Kernel memory and page cache.
+- Memory of other processes on the same host.
 
-Khi chạy trong container, `total_system_memory` có thể phản ánh RAM của host chứ không phải **cgroup memory.max**. Mọi giới hạn hoạt động thực phải dựa vào container/host metrics.
+When running in a container, `total_system_memory` may reflect host RAM rather than **cgroup memory.max**. All real operational limits must be based on container/host metrics.
 
-### 13.4. Ví dụ sizing
+### 13.4. Sizing Example
 
-Một pod có memory limit `8 GiB`, Redis parent RSS nền `5.5 GiB`, COW peak khi save `1.3 GiB`, buffers và overhead khác `0.6 GiB`, safety margin `0.6 GiB`:
+A pod has a memory limit of `8 GiB`, baseline Redis parent RSS of `5.5 GiB`, COW peak during save of `1.3 GiB`, other buffers and overhead of `0.6 GiB`, and a safety margin of `0.6 GiB`:
 
 \[
 5.5+1.3+0.6+0.6=8.0\text{ GiB}
 \]
 
-Đây là ngưỡng **vừa chạm limit** theo mô hình minh họa, không có khoảng dư khi workload xấu hơn giả định. Phải xem lại dataset size, lịch save, buffers và memory limit để tránh OOMKilled.
+This threshold **barely touches the limit** under the illustrative model, leaving zero margin if the workload degrades worse than assumed. Review dataset size, save schedule, buffers, and memory limit to avoid OOMKilled.
 
-Không áp tỷ lệ “`maxmemory = 80% RAM`” như định luật bất biến. Headroom cần được đo từ **peak RSS/COW/buffers và giới hạn thật**.
+Do not apply a ratio like "`maxmemory = 80% RAM`" as an immutable law. Headroom must be measured from **peak RSS/COW/buffers and actual limits**.
 
-## 14. INFO stats: ghép memory với eviction và expiration
+## 14. INFO stats: Pairing Memory with Eviction and Expiration
 
-Để hiểu bộ nhớ giảm vì đâu, xem thêm:
+To understand why memory decreased, also check:
 
 ```redis
 INFO stats
@@ -742,65 +742,65 @@ INFO keyspace
 CONFIG GET maxmemory-policy
 ```
 
-Các trường:
+Fields:
 
-| Metric | Ý nghĩa | Khi nào đáng chú ý? |
+| Metric | Meaning | When worth attention? |
 | --- | --- | --- |
-| `evicted_keys` | Số key Redis loại bỏ theo cơ chế eviction | Tăng khi maxmemory policy phải lấy chỗ |
-| `expired_keys` | Số key đã hết hạn bị xóa | Tăng theo TTL, không phải eviction do áp lực memory |
-| `keyspace_hits` | Số lần tra key tìm thấy | Phối hợp tính hit rate |
-| `keyspace_misses` | Số lần tra key không thấy | Nhiều miss có thể do cache churn |
-| `dbN:keys` | Số key mỗi logical DB trong `INFO keyspace` | Phát hiện growth |
-| `dbN:expires` | Số key có TTL trong DB | Theo dõi expiry density |
-| `dbN:avg_ttl` | Thời gian TTL trung bình đo theo cơ chế Redis | Không phải TTL từng key |
+| `evicted_keys` | Number of keys removed by Redis via eviction | Increases when maxmemory policy has to free space |
+| `expired_keys` | Number of expired keys deleted | Increases by TTL, not memory-pressure eviction |
+| `keyspace_hits` | Number of key lookups found | Combined to compute hit rate |
+| `keyspace_misses` | Number of key lookups not found | High misses may indicate cache churn |
+| `dbN:keys` | Number of keys per logical DB in `INFO keyspace` | Detecting growth |
+| `dbN:expires` | Number of keys with TTL in DB | Tracking expiry density |
+| `dbN:avg_ttl` | Average TTL measured by Redis's mechanism | Not per-key exact TTL |
 
-### 14.1. Counter khác gauge
+### 14.1. Counter vs. Gauge
 
-`evicted_keys` và `expired_keys` là **counter tích lũy** tính từ khi process thống kê/khởi động hoặc reset stats; muốn biết eviction rate phải tính hiệu giữa các mẫu theo thời gian, xử lý counter reset.
+`evicted_keys` and `expired_keys` are **cumulative counters** counted since the process began tracking stats/started or stats were reset; to find the eviction rate, take the difference between samples over time and handle counter resets.
 
-`used_memory` và `used_memory_rss` là **gauge** tại thời điểm đo. Không lấy `evicted_keys=1.000.000` làm nghĩa “trong giây vừa rồi đã evict một triệu key”.
+`used_memory` and `used_memory_rss` are **gauges** at the moment of measurement. Do not interpret `evicted_keys=1,000,000` as "one million keys were evicted in the last second".
 
-### 14.2. Hit rate không thay thế memory observability
+### 14.2. Hit Rate Does Not Replace Memory Observability
 
-Ví dụ hit rate cao nhưng `used_memory_rss` sát cgroup limit vẫn có nguy cơ OOM khi fork. Ngược lại hit rate thấp có thể do cache TTL quá ngắn hoặc key design sai dù `used_memory` đang thấp.
+For example, a high hit rate while `used_memory_rss` is right against the cgroup limit still carries OOM risk on fork. Conversely, a low hit rate can result from too-short cache TTLs or poor key design even while `used_memory` is low.
 
-Khi đặt eviction policy như `allkeys-lru`, `allkeys-lfu`, `volatile-ttl` hoặc `noeviction`, phải xem:
+When configuring eviction policies such as `allkeys-lru`, `allkeys-lfu`, `volatile-ttl`, or `noeviction`, inspect:
 
-- Tỷ lệ miss và ảnh hưởng database nguồn.
-- Dung lượng/độ lớn key.
-- Số key bị evict mỗi khoảng thời gian.
-- Có bao nhiêu key eligible (ví dụ chính sách `volatile-*` yêu cầu key có expire).
-- Lỗi ghi khi Redis không thể giải phóng đủ memory.
+- Miss rate and impact on the source database.
+- Key size/capacity.
+- Number of evicted keys per time interval.
+- How many eligible keys exist (for instance, `volatile-*` policies require keys with expiration).
+- Write errors when Redis cannot free enough memory.
 
-### 14.3. Eviction và expiration không có cùng ý nghĩa nghiệp vụ
+### 14.3. Eviction and Expiration Do Not Share the Same Business Meaning
 
-- **Expiration:** key đến hạn TTL và bị Redis xóa theo cơ chế hết hạn.
-- **Eviction:** Redis chủ động loại key theo policy khi cần giải phóng memory.
-- **Deletion:** ứng dụng gọi `DEL`/`UNLINK`, không phải một trong hai cơ chế trên.
+- **Expiration:** a key reaches its TTL deadline and is deleted by Redis via expiration.
+- **Eviction:** Redis actively drops keys per policy when needing to free memory.
+- **Deletion:** the application calls `DEL`/`UNLINK`, neither of the two mechanisms above.
 
-Chỉ khi phân biệt được ba nguồn, đội vận hành mới biết cần tăng maxmemory, thay TTL hay sửa logic tạo key.
+Only by distinguishing these three sources can operations know whether to increase maxmemory, adjust TTLs, or fix key creation logic.
 
-## 15. MEMORY STATS để truy nguyên buffers, replication, scripting
+## 15. MEMORY STATS for Tracing Buffers, Replication, and Scripting
 
-Một bản `MEMORY STATS` có nhiều nhóm khác ngoài dataset. Phân tích theo dấu hiệu:
+A `MEMORY STATS` output contains many groups beyond the dataset. Analyze by symptoms:
 
-| Dấu hiệu tăng | Hướng kiểm tra |
+| Increasing symptom | What to inspect |
 | --- | --- |
-| `clients.normal` | Nhiều client, client đọc chậm, output buffers |
-| `clients.slaves` / `replication.backlog` | Replica chậm, backlog và replication |
+| `clients.normal` | Many clients, slow-reading clients, output buffers |
+| `clients.slaves` / `replication.backlog` | Slow replica, backlog, and replication |
 | `aof.buffer` | AOF append/rewrite, disk I/O |
-| `cluster.links` | Kết nối cluster, topology/migration |
-| `lua.caches` / `functions.caches` | EVAL/Functions đăng ký, cache và script management |
-| `dbXXX.overhead.hashtable.expires` | Tỷ lệ nhiều key có TTL |
-| `dbXXX.overhead.hashtable.main` | Số lượng key, dictionary capacity |
-| `overhead.db.hashtable.rehashing` | Tạm tăng do rehashing (version hỗ trợ) |
-| `hash.templates` | Shared compact hash templates (Redis mới có hỗ trợ) |
+| `cluster.links` | Cluster connections, topology/migration |
+| `lua.caches` / `functions.caches` | Registered EVAL/Functions, cache, and script management |
+| `dbXXX.overhead.hashtable.expires` | High proportion of keys with TTL |
+| `dbXXX.overhead.hashtable.main` | Key count, dictionary capacity |
+| `overhead.db.hashtable.rehashing` | Temporary increase from rehashing (supported versions) |
+| `hash.templates` | Shared compact hash templates (supported newer Redis) |
 
-### 15.1. Clients giữ buffer lớn
+### 15.1. Clients Holding Large Buffers
 
-Nếu một client nhận nhiều kết quả rất lớn nhưng đọc chậm, Redis có thể phải giữ nhiều dữ liệu trên output buffer.
+If a client receives very large results yet reads slowly, Redis may have to retain substantial data in the output buffer.
 
-Đối chiếu:
+Cross-check:
 
 ```redis
 INFO clients
@@ -808,126 +808,126 @@ CLIENT LIST
 MEMORY STATS
 ```
 
-**Chú ý bảo mật:** `CLIENT LIST` có thể hiển thị địa chỉ, tên client và thông tin kết nối; cần quyền quản trị phù hợp và không phát tán log. Không tự `CLIENT KILL` trên production chỉ vì nhìn thấy buffer cao: hãy xác định client, tác động nghiệp vụ và nguyên nhân.
+**Security note:** `CLIENT LIST` can expose IP addresses, client names, and connection details; proper administrative privileges are required and logs must not be leaked. Do not blindly run `CLIENT KILL` in production just because buffers look high: identify the client, business impact, and root cause first.
 
-### 15.2. Replication backlog không đồng nghĩa memory leak
+### 15.2. Replication Backlog Does Not Mean Memory Leak
 
-Primary giữ backlog để replica có thể partial resync. Nếu backlog lớn, đó có thể là **cấu hình chủ động để giảm full sync**, không phải lỗi. Thu nhỏ backlog để giảm RAM có thể khiến replica phải full resync thường xuyên hơn, tăng network/I/O/fork và rủi ro gián đoạn.
+The primary keeps a backlog so replicas can partially resync. If the backlog is large, that may be an **intentional configuration to reduce full syncs**, not a bug. Shrinking the backlog to save RAM can force replicas to full resync more often, increasing network/I/O/fork load and disruption risk.
 
-Đánh giá cùng:
+Evaluate alongside:
 
 ```redis
 INFO replication
 INFO persistence
 ```
 
-### 15.3. Script VM memory và Functions
+### 15.3. Script VM Memory and Functions
 
-Redis 7+ có các trường phân biệt memory của script VM và phần overhead được tính vào `used_memory`. Không mặc định mọi khoản memory Lua/Functions đều nằm trong `used_memory_dataset`; đối chiếu tài liệu đúng version khi thấy `used_memory_vm_eval`, `used_memory_vm_functions` hoặc `used_memory_scripts`.
+Redis 7+ includes fields distinguishing script VM memory and overhead counted in `used_memory`. Do not assume all Lua/Functions memory sits inside `used_memory_dataset`; consult version-accurate docs when seeing `used_memory_vm_eval`, `used_memory_vm_functions`, or `used_memory_scripts`.
 
-Nếu một service load lại cùng nhiều script/function không kiểm soát, overhead có thể tăng, nhưng phải xác minh bằng metrics và số script/library trước khi ra quyết định `SCRIPT FLUSH`/`FUNCTION FLUSH` — hai lệnh này có thể ảnh hưởng nhiều ứng dụng.
+If a service reloads many scripts/functions without control, overhead can climb, yet you must verify with metrics and script/library counts before deciding on `SCRIPT FLUSH`/`FUNCTION FLUSH` — both commands can affect multiple applications.
 
-## 16. Không cộng MEMORY USAGE của mọi key để tìm RSS
+## 16. Do Not Sum MEMORY USAGE of Every Key to Find RSS
 
-Một sai lầm:
+A common mistake:
 
 ```text
 SumKeyUsage = Σ MEMORY USAGE(key)
 Assume SumKeyUsage == INFO used_memory_rss
 ```
 
-Không đúng vì:
+This is incorrect because:
 
-1. `MEMORY USAGE` ước lượng/cấp phát liên quan tới key; sampling có thể không đầy đủ.
-2. `MEMORY STATS` còn có overhead startup, clients, replication, AOF và keyspace dictionaries.
-3. Một số thành phần shared hoặc allocator structure không thể chia đều chính xác cho từng key.
-4. RSS còn bao gồm page retention, fragmentation và process resident overhead.
-5. Các key có thể thay đổi/expire trong thời gian liệt kê.
-6. Redis Cluster có nhiều server: `MEMORY USAGE` cần query node giữ key, còn mỗi `INFO memory` là của một node.
+1. `MEMORY USAGE` estimates/accounts for allocations associated with a key; sampling may be incomplete.
+2. `MEMORY STATS` also includes startup, clients, replication, AOF, and keyspace dictionary overhead.
+3. Some shared components or allocator structures cannot be divided evenly per key accurately.
+4. RSS also includes page retention, fragmentation, and process resident overhead.
+5. Keys can change/expire while iterating.
+6. Redis Cluster has multiple servers: `MEMORY USAGE` must query the node holding the key, while each `INFO memory` belongs to a single node.
 
-### 16.1. Điều gì có thể tính an toàn?
+### 16.1. What Can Be Safely Calculated?
 
-Có thể sử dụng tổng `MEMORY USAGE` trên một **tập key được lấy mẫu đại diện** để **so sánh tương đối** hai thiết kế dữ liệu trong cùng Redis version và điều kiện đo.
+You can use the sum of `MEMORY USAGE` over a **representative sampled set of keys** to make **relative comparisons** between two data designs under the same Redis version and measurement conditions.
 
-Ví dụ:
+For example:
 
-- Đo 10.000 key namespace `session:*` sau khi kiểm soát thay đổi.
-- Tính median, P95, P99 và top-N.
-- So các cohort trước/sau thay đổi schema.
-- Đối chiếu tổng growth của `dataset.bytes` và `used_memory`.
+- Measure 10,000 keys in the `session:*` namespace after a controlled change.
+- Compute median, P95, P99, and top-N.
+- Compare cohorts before/after schema changes.
+- Cross-check total growth of `dataset.bytes` and `used_memory`.
 
-Không nói “đã kiểm toán toàn bộ RAM Redis chính xác tới byte” bằng cách quét từng key, đặc biệt trên dataset đang thay đổi liên tục.
+Do not claim to have "audited every byte of Redis RAM accurately" by scanning key by key, especially on a continuously changing dataset.
 
-### 16.2. Chi phí đo phải thấp hơn lợi ích
+### 16.2. Measurement Cost Must Be Lower Than Benefit
 
-Để đo key lớn trên Redis production:
+To measure large keys on production Redis:
 
-- Giới hạn số key mỗi lượt.
-- Lấy mẫu theo namespace; ưu tiên cohort đáng ngờ.
-- Có rate limit và thời gian tối đa.
-- Không lưu toàn bộ key name chứa dữ liệu cá nhân trong log.
-- Phối hợp với DBA/SRE khi chạy ngoài giờ.
-- Dừng khi latency/CPU vượt ngưỡng.
+- Limit the number of keys per run.
+- Sample by namespace; prioritize suspicious cohorts.
+- Enforce rate limits and maximum duration.
+- Do not log full key names containing personal data.
+- Coordinate with DBA/SRE when running off-peak.
+- Abort if latency/CPU exceeds thresholds.
 
-Chẩn đoán memory không được trở thành nguyên nhân tạo outage mới.
+Memory diagnosis must never become the cause of a new outage.
 
-## 17. SCAN + MEMORY USAGE: tìm key lớn mà không dùng KEYS *
+## 17. SCAN + MEMORY USAGE: Finding Large Keys Without KEYS *
 
-Khi muốn tìm những key làm memory tăng, không nên dùng `KEYS *` trên Redis lớn. `KEYS` quét keyspace và có thể làm block Redis main thread trong thời gian đáng kể.
+When hunting for keys driving memory growth, do not run `KEYS *` on a large Redis instance. `KEYS` scans the keyspace and can block the Redis main thread for a significant time.
 
-`SCAN` hỗ trợ duyệt theo cursor:
+`SCAN` supports cursor-based iteration:
 
 ```redis
 SCAN 0 MATCH demo:mem:* COUNT 100
 ```
 
-Redis trả:
+Redis returns:
 
-1. Cursor **mới**.
-2. Danh sách key tìm được trong lần quét.
+1. A **new** cursor.
+2. A list of keys found in that iteration.
 
-Client tiếp tục dùng cursor mới cho tới khi cursor trả về `0`. `COUNT` chỉ là **gợi ý lượng công việc**, không bảo đảm đúng 100 key được trả.
+The client continues using the new cursor until the cursor returns `0`. `COUNT` is only a **hint for work amount**, not a guarantee that exactly 100 keys are returned.
 
-### 17.1. Quy trình tìm key lớn an toàn
+### 17.1. Safe Procedure for Finding Large Keys
 
 ```mermaid
 flowchart TD
-    A["Chọn namespace và sample budget"] --> B["SCAN cursor MATCH prefix:* COUNT 100"]
-    B --> C["Giới hạn key xử lý trong lượt"]
+    A["Choose namespace and sample budget"] --> B["SCAN cursor MATCH prefix:* COUNT 100"]
+    B --> C["Limit keys processed per batch"]
     C --> D["MEMORY USAGE key SAMPLES 5"]
-    D --> E["Ghi memory bytes, TYPE, TTL, time"]
-    E --> F{"Đã đủ budget hoặc cursor=0?"}
-    F -- "Chưa" --> B
-    F -- "Rồi" --> G["Phân tích top-N, percentile, growth"]
+    D --> E["Record memory bytes, TYPE, TTL, time"]
+    E --> F{"Budget exhausted or cursor=0?"}
+    F -- "No" --> B
+    F -- "Yes" --> G["Analyze top-N, percentiles, growth"]
 ```
 
-### 17.2. SCAN có thể gặp trùng/lệch trong lúc dataset thay đổi
+### 17.2. SCAN Can Encounter Duplicates/Drift While the Dataset Changes
 
-`SCAN` không phải consistent snapshot của cả keyspace. Khi key được thêm/xóa giữa các lượt:
+`SCAN` is not a consistent snapshot of the entire keyspace. As keys are added/deleted between iterations:
 
-- Có thể thấy một key nhiều lần.
-- Có thể không nhìn thấy một số thay đổi đang diễn ra.
-- Một key có thể expire sau khi `SCAN` trả về nhưng trước `MEMORY USAGE`.
-- Trong Cluster, cần duyệt **từng primary liên quan**, không tưởng một SCAN tới một node bao phủ mọi slot.
+- A key may be seen multiple times.
+- Some ongoing changes may not be seen.
+- A key may expire after `SCAN` returns it but before `MEMORY USAGE`.
+- In Cluster, **each relevant primary** must be scanned; do not assume one `SCAN` against one node covers every slot.
 
-Vì vậy cần deduplicate theo key nếu thống kê tổng số lượng và chấp nhận kết quả có tính thời điểm. Khi kiểm tra key đã biến mất, xử lý null mà không coi đó là exception toàn đợt.
+Therefore, deduplicate by key if counting totals and accept point-in-time approximation. When checking keys that vanished, handle null without treating it as a batch-wide exception.
 
-### 17.3. Không dùng SAMPLES 0 bừa bãi khi quét
+### 17.3. Do Not Blindly Use SAMPLES 0 When Scanning
 
-Nếu muốn đo 100.000 aggregate keys, việc gọi `MEMORY USAGE key SAMPLES 0` lặp lại có thể tốn nhiều CPU. Thay bằng:
+If measuring 100,000 aggregate keys, repeatedly calling `MEMORY USAGE key SAMPLES 0` can consume heavy CPU. Instead:
 
-- Dùng default 5 cho vòng rộng.
-- Chọn top candidates rồi đo thêm `SAMPLES 50` hoặc `0` trong môi trường test.
-- Ghi cả số sample để so sánh có thể tái hiện.
-- Ưu tiên pipeline có giới hạn nếu client hỗ trợ, tránh hàng trăm nghìn round-trip.
+- Use the default 5 for the broad pass.
+- Pick top candidates and measure further with `SAMPLES 50` or `0` in a test environment.
+- Record the sample count so comparisons remain reproducible.
+- Prefer bounded pipelining if supported by the client, avoiding hundreds of thousands of round-trips.
 
-### 17.4. Data security
+### 17.4. Data Security
 
-Tên Redis key có thể chứa ID người dùng, token hoặc dữ liệu nhạy cảm nếu hệ thống đặt key không tốt. Một scanner không nên xuất nguyên tên key và value ra log công khai. Sử dụng namespace/định danh đã băm hoặc gắn nhãn nhóm khi xây báo cáo.
+Redis key names can contain user IDs, tokens, or sensitive data if poorly structured. A scanner must not print raw key names and values to public logs. Use namespaces/hashed identifiers or group labels when generating reports.
 
-## 18. Java Jedis: đo key, nhận MEMORY STATS và parse INFO
+## 18. Java Jedis: Measuring Keys, Reading MEMORY STATS, and Parsing INFO
 
-Trong hệ thống học Java, Redis client có thể đọc số liệu để hỗ trợ kiểm thử thiết kế key hoặc xuất metrics. Ví dụ sau sử dụng **Jedis 7.5.x-style API** và Redis local test; cần đối chiếu đúng bản Jedis của dự án.
+In a Java learning system, the Redis client can read metrics to aid key design testing or export telemetry. The example below uses **Jedis 7.5.x-style API** and a local test Redis instance; verify against your project's exact Jedis version.
 
 ```java
 import java.util.HashMap;
@@ -968,7 +968,7 @@ public final class RedisMemoryProbe {
         String key = "demo:mem:java:profile";
 
         try (Jedis jedis = new Jedis("localhost", 6379)) {
-            // Chi dung key test. Khong tu scan production.
+            // Only use test keys. Do not scan production autonomously.
             jedis.hset(key, Map.of(
                 "name", "An",
                 "role", "student",
@@ -987,7 +987,7 @@ public final class RedisMemoryProbe {
             System.out.println(
                 "Key all samples bytes = " + bytesFullSample);
 
-            // MEMORY STATS: RESP/driver co the map nested stats.
+            // MEMORY STATS: RESP/driver may map nested stats.
             Map<String, Object> stats = jedis.memoryStats();
             Object totalAllocated = stats.get("total.allocated");
             Object datasetBytes = stats.get("dataset.bytes");
@@ -1012,36 +1012,36 @@ public final class RedisMemoryProbe {
 }
 ```
 
-### 18.1. Những điểm cần kiểm chứng trong mã
+### 18.1. Points to Verify in the Code
 
-- `memoryUsage(key)` trả `Long`, có thể là `null` nếu key biến mất.
-- `memoryUsage(key, 0)` tương ứng `MEMORY USAGE key SAMPLES 0`; chỉ phù hợp với aggregate test nhỏ trong ví dụ.
-- `memoryStats()` trả cấu trúc map theo Jedis version, không nên ép kiểu toàn bộ thành `Map<String, Long>` vì có nested structures, số thực và thành phần phiên bản khác nhau.
-- `info("memory")` trả text dạng INFO và cần parser bỏ comments.
-- Nếu thiếu field quan trọng, ví dụ **Redis quá cũ hoặc môi trường managed khác**, việc báo “missing field” tốt hơn tự điền `0`.
-- Production dùng TLS/auth/ACL, connection pooling và tần suất lấy mẫu phù hợp; code minh họa localhost không xác thực chỉ dùng trong lab.
+- `memoryUsage(key)` returns `Long`, which can be `null` if the key disappears.
+- `memoryUsage(key, 0)` corresponds to `MEMORY USAGE key SAMPLES 0`; only suitable for small test aggregates in examples.
+- `memoryStats()` returns a map structure depending on Jedis version; do not cast the entire map to `Map<String, Long>` because it contains nested structures, floating-point numbers, and version-dependent components.
+- `info("memory")` returns INFO-formatted text and requires a parser that skips comments.
+- If an important field is missing—for example on **very old Redis or different managed environments**—reporting a "missing field" error is better than silently filling in `0`.
+- Production uses TLS/auth/ACL, connection pooling, and appropriate sampling frequencies; unauthenticated localhost demo code is for lab use only.
 
-### 18.2. Không dùng INFO trong từng HTTP request
+### 18.2. Do Not Use INFO Inside Every HTTP Request
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ```java
-// Anti-pattern: lay thong tin Redis server cho moi request API.
+// Anti-pattern: fetching Redis server info on every API request.
 // public Response getProfile(...) {
 //     String metrics = jedis.info("memory");
 //     ...
 // }
 ```
 
-Hãy giao việc thu thập cho exporter/monitor chạy theo chu kỳ, chẳng hạn một sample trong vài chục giây tùy ngân sách. Đừng đồng thời cho hàng trăm instance Java tự query `MEMORY STATS` quá thường xuyên.
+Delegate metric collection to an exporter/monitor running periodically, such as one sample every few tens of seconds depending on budget. Do not have hundreds of Java instances concurrently querying `MEMORY STATS` excessively often.
 
-### 18.3. Phân biệt dữ liệu cần kiểm tra và secret
+### 18.3. Distinguish Diagnostic Data from Secrets
 
-Ứng dụng không nên gửi toàn bộ `INFO all` vào log của người dùng; `INFO` chứa metadata hệ thống và topology ngoài memory. Nếu chỉ cần memory, hãy gọi `INFO memory` bằng tài khoản monitor có quyền thích hợp.
+Applications should not dump entire `INFO all` outputs into user-facing logs; `INFO` contains system metadata and topology beyond memory. If only memory is needed, call `INFO memory` using a monitor account with appropriate permissions.
 
-## 19. MEMORY DOCTOR và MEMORY MALLOC-STATS: công cụ hỗ trợ
+## 19. MEMORY DOCTOR and MEMORY MALLOC-STATS: Supporting Tools
 
-Hai lệnh bổ trợ:
+Two supplementary commands:
 
 ```redis
 MEMORY DOCTOR
@@ -1050,43 +1050,43 @@ MEMORY MALLOC-STATS
 
 ### 19.1. MEMORY DOCTOR
 
-`MEMORY DOCTOR` trả một **báo cáo văn bản** gợi ý những vấn đề liên quan memory mà Redis nhận biết từ số liệu hiện có. Nó hữu ích như một **đề xuất chẩn đoán ban đầu**, không phải bằng chứng root cause đầy đủ.
+`MEMORY DOCTOR` returns a **text report** suggesting memory-related issues Redis recognizes from available metrics. It is helpful as an **initial diagnostic suggestion**, not complete root-cause proof.
 
-Ví dụ:
+Example:
 
 ```redis
 MEMORY DOCTOR
 ```
 
-Nếu Redis mới khởi động, có ít key và chưa có lịch sử, báo cáo có thể không xác định được vấn đề đáng kể. Không kết luận toàn bộ hệ thống khỏe chỉ từ một câu trả lời của DOCTOR.
+If Redis just started, has few keys, and lacks history, the report may not identify significant issues. Do not conclude the entire system is healthy solely from a single DOCTOR response.
 
 ### 19.2. MEMORY MALLOC-STATS
 
-`MEMORY MALLOC-STATS` trả thống kê sâu của allocator khi triển khai hỗ trợ. Output có thể rất dài và phụ thuộc jemalloc/allocator version.
+`MEMORY MALLOC-STATS` returns deep allocator statistics when supported by the deployment. Output can be very long and depends on jemalloc/allocator version.
 
-Chỉ sử dụng trong hoạt động SRE/DBA đã có mục tiêu rõ ràng:
+Use only in targeted SRE/DBA operations:
 
-- Kiểm tra cấu trúc allocator, arenas, bins, extents khi cần.
-- Đối chiếu với `allocator_frag_bytes` và `allocator_rss_bytes`.
-- Không scrape toàn bộ output dạng text với tần suất cao.
-- Không coi tên trường allocator của một Redis build là hợp đồng API ổn định trên mọi nền tảng.
+- Inspect allocator structures, arenas, bins, and extents when needed.
+- Cross-check with `allocator_frag_bytes` and `allocator_rss_bytes`.
+- Do not scrape full text output at high frequency.
+- Do not treat allocator field names of one Redis build as a stable API contract across all platforms.
 
-### 19.3. MEMORY PURGE không phải giải pháp mặc định
+### 19.3. MEMORY PURGE Is Not the Default Solution
 
-Trong trường hợp allocator giữ nhiều memory mà OS chưa reclaim, người vận hành có thể cân nhắc `MEMORY PURGE`. Nhưng:
+When the allocator holds lots of memory not yet reclaimed by the OS, operators may consider `MEMORY PURGE`. However:
 
-1. Lệnh không làm giảm kích thước dataset được Redis sử dụng.
-2. Nó không phải garbage collector của Java hay Redis key eviction.
-3. Có thể gây chi phí xử lý và không giảm được RSS mong đợi.
-4. Hành vi phụ thuộc allocator/build.
+1. The command does not reduce the dataset size used by Redis.
+2. It is neither Java's garbage collector nor Redis key eviction.
+3. It can incur processing cost and may not achieve the expected RSS drop.
+4. Behavior depends on allocator/build.
 
-Ưu tiên **đo và xác định nguyên nhân** trước khi gọi lệnh điều chỉnh memory hoặc thay đổi cấu hình.
+Prioritize **measuring and identifying the root cause** before issuing memory-tuning commands or altering configuration.
 
-## 20. Bộ kiểm thử có thể tái hiện trên Redis test
+## 20. Reproducible Test Suite on Test Redis
 
-Các ví dụ dưới đây dành cho một Redis **cô lập**, tránh chạy trên production/shared Redis. Giá trị memory usage cụ thể phải do người học đo tại runtime; không cố ép số byte khớp bảng trong tài liệu.
+The examples below are for an **isolated** Redis instance; avoid running on production/shared Redis. Specific memory usage values must be measured by the learner at runtime; do not force byte counts to match tables in documentation.
 
-### 20.1. Kịch bản A — Chi phí key rỗng
+### 20.1. Scenario A — Empty Key Cost
 
 ```redis
 SET demo:mem:test:empty ""
@@ -1094,9 +1094,9 @@ STRLEN demo:mem:test:empty
 MEMORY USAGE demo:mem:test:empty
 ```
 
-Kỳ vọng `STRLEN=0` nhưng `MEMORY USAGE` **lớn hơn 0**.
+Expected: `STRLEN=0`, yet `MEMORY USAGE` is **greater than 0**.
 
-### 20.2. Kịch bản B — Tên key dài
+### 20.2. Scenario B — Long Key Name
 
 ```redis
 SET demo:mem:test:s "x"
@@ -1105,9 +1105,9 @@ MEMORY USAGE demo:mem:test:s
 MEMORY USAGE demo:mem:test:some-very-long-key-name-for-size
 ```
 
-Kỳ vọng key có tên dài hơn có thể tốn nhiều RAM hơn; con số phụ thuộc allocator size classes và Redis encoding. Không bắt buộc tăng đúng từng byte tương ứng từng ký tự.
+Expected: the key with the longer name may cost more RAM; exact numbers depend on allocator size classes and Redis encoding. It does not strictly increase byte-for-byte per character.
 
-### 20.3. Kịch bản C — Hash nhiều field
+### 20.3. Scenario C — Multi-Field Hash
 
 ```redis
 HSET demo:mem:test:hash f1 "a" f2 "b" f3 "c" f4 "dddddd"
@@ -1117,31 +1117,31 @@ MEMORY USAGE demo:mem:test:hash
 MEMORY USAGE demo:mem:test:hash SAMPLES 0
 ```
 
-Kỳ vọng thấy Hash có encoding và memory usage tương ứng, không lấy `HLEN=4` làm byte size.
+Expected: see corresponding Hash encoding and memory usage; do not treat `HLEN=4` as byte size.
 
-### 20.4. Kịch bản D — Chuyển encoding
+### 20.4. Scenario D — Encoding Conversion
 
-Trên Redis test:
+On test Redis:
 
-1. Tạo Hash nhỏ với một vài field ngắn, đo `OBJECT ENCODING` và `MEMORY USAGE`.
-2. Thêm các field dần hoặc một value dài đủ để vượt ngưỡng cấu hình.
-3. Đo lại encoding/memory usage.
-4. Kiểm tra `CONFIG GET hash-max-listpack-*` theo version được dùng.
+1. Create a small Hash with a few short fields, measure `OBJECT ENCODING` and `MEMORY USAGE`.
+2. Gradually add fields or a value long enough to exceed the configured threshold.
+3. Re-measure encoding/memory usage.
+4. Check `CONFIG GET hash-max-listpack-*` per the version used.
 
-Kỳ vọng có thể thấy một lần chuyển encoding đi kèm memory jump. Không đổi thresholds trên production chỉ để tạo hiện tượng.
+Expected: observe an encoding conversion accompanied by a memory jump. Do not alter thresholds in production just to reproduce this effect.
 
-### 20.5. Kịch bản E — SAMPLES 5 so với SAMPLES 0
+### 20.5. Scenario E — SAMPLES 5 vs. SAMPLES 0
 
-Tạo một aggregate đủ lớn với phần tử có kích thước khác nhau. So:
+Create a sufficiently large aggregate with elements of varying sizes. Compare:
 
 ```redis
 MEMORY USAGE demo:mem:test:aggregate SAMPLES 5
 MEMORY USAGE demo:mem:test:aggregate SAMPLES 0
 ```
 
-Kỳ vọng **có thể khác** do sampling. Nếu giống nhau, không có nghĩa sampling bị vô hiệu: có thể dữ liệu đồng đều hoặc mẫu đã đại diện tốt.
+Expected: results **may differ** due to sampling. If identical, it does not mean sampling is disabled: data may be uniform or the sample happened to be representative.
 
-### 20.6. Kịch bản F — TTL overhead
+### 20.6. Scenario F — TTL Overhead
 
 ```redis
 SET demo:mem:test:ttl "x"
@@ -1152,25 +1152,25 @@ MEMORY USAGE demo:mem:test:ttl
 MEMORY STATS
 ```
 
-Mục tiêu: so key usage và theo dõi overhead expires dictionary; không mong mỗi key TTL tăng đúng 16 byte.
+Goal: compare key usage and observe expires dictionary overhead; do not expect each TTL key to increase by exactly 16 bytes.
 
-### 20.7. Kịch bản G — DEL và RSS
+### 20.7. Scenario G — DEL and RSS
 
-1. Ghi `INFO memory` trước khi tạo nhiều key test.
-2. Tạo dữ liệu đại diện, ghi lại `used_memory_peak` và `used_memory_rss`.
-3. Xóa những key test bằng lệnh được phép.
-4. Đo lại `used_memory`, `used_memory_rss`, `allocator_rss_bytes`.
+1. Record `INFO memory` before creating many test keys.
+2. Create representative data, record `used_memory_peak` and `used_memory_rss`.
+3. Delete the test keys using authorized commands.
+4. Re-measure `used_memory`, `used_memory_rss`, and `allocator_rss_bytes`.
 
-Kỳ vọng `used_memory` có thể giảm trước RSS. Đừng restart server hoặc `MEMORY PURGE` chỉ để làm test nếu không có môi trường riêng.
+Expected: `used_memory` may drop before RSS. Do not restart the server or run `MEMORY PURGE` just to run this test unless in an isolated environment.
 
-### 20.8. Kịch bản H — INFO so với MEMORY STATS
+### 20.8. Scenario H — INFO vs. MEMORY STATS
 
 ```redis
 INFO memory
 MEMORY STATS
 ```
 
-Kiểm tra các cặp:
+Check the pairs:
 
 ```text
 INFO used_memory           ≈ STATS total.allocated
@@ -1179,11 +1179,11 @@ INFO used_memory_overhead  ≈ STATS overhead.total
 INFO used_memory_dataset   ≈ STATS dataset.bytes
 ```
 
-Khi chạy **hai lệnh tuần tự**, Redis có thể có write/expiry/allocator thay đổi giữa các thời điểm. Vì vậy kết quả không cần bằng nhau tuyệt đối đến byte trong một workload đang hoạt động.
+When running **two sequential commands**, Redis may experience writes/expiries/allocator changes in between. Thus results need not be byte-for-byte identical under an active workload.
 
-### 20.9. Kịch bản I — Redis maxmemory và eviction
+### 20.9. Scenario I — Redis maxmemory and Eviction
 
-Chỉ trong Redis test, thiết lập một ngưỡng `maxmemory` nhỏ **nhưng đủ lớn để Redis hoạt động ổn định**, với một policy có thể eviction:
+Only in test Redis, configure a small `maxmemory` threshold **large enough for Redis to operate stably**, with an evicting policy:
 
 ```redis
 CONFIG GET maxmemory
@@ -1192,13 +1192,13 @@ INFO stats
 INFO memory
 ```
 
-Sau đó chạy workload cache đã được giới hạn kích thước/rate, quan sát `evicted_keys`, `used_memory`, hit/miss và error count.
+Then run a size/rate-bounded cache workload and observe `evicted_keys`, `used_memory`, hits/misses, and error count.
 
-Không cung cấp một lệnh `CONFIG SET maxmemory 1mb` chung cho mọi Redis test; nếu dưới startup overhead, có thể ngay lập tức từ chối ghi và tạo kết quả gây hiểu nhầm.
+Do not issue a blanket `CONFIG SET maxmemory 1mb` command for every Redis test; if below startup overhead, it may immediately reject writes and produce misleading results.
 
-### 20.10. Kịch bản J — RSS gần cgroup limit
+### 20.10. Scenario J — RSS Near cgroup Limit
 
-Nếu Redis chạy trong container test, so:
+If Redis runs in a test container, compare:
 
 ```text
 INFO used_memory
@@ -1207,35 +1207,35 @@ INFO mem_not_counted_for_evict
 cgroup memory.current / memory.max
 ```
 
-Kỳ vọng các số **không bằng nhau tuyệt đối** do các loại memory accounting và thời điểm khác nhau. Không tạo OOM có chủ đích trong môi trường shared để “xác nhận lý thuyết”.
+Expected: the numbers are **not strictly equal** due to different memory accounting models and measurement timings. Do not intentionally induce OOM in a shared environment to "confirm theory".
 
-### 20.11. Kịch bản K — Key biến mất giữa SCAN và MEMORY USAGE
+### 20.11. Scenario K — Key Vanishing Between SCAN and MEMORY USAGE
 
-1. Dùng `SCAN` để lấy key namespace test.
-2. Cho một process test xóa/expire một số key trong lúc scanner chạy.
-3. Gọi `MEMORY USAGE` trên key thu được.
+1. Use `SCAN` to retrieve test-namespace keys.
+2. Have a test process delete/expire some keys while the scanner runs.
+3. Call `MEMORY USAGE` on the retrieved keys.
 
-Kỳ vọng có **null** cho một số key không còn tồn tại; scanner xử lý gracefully và ghi số lượng missing, không crash toàn batch.
+Expected: receive **null** for some keys that no longer exist; the scanner handles it gracefully and logs the missing count without crashing the whole batch.
 
-### 20.12. Phiếu ghi kết quả
+### 20.12. Measurement Worksheet
 
-| Case | Redis version | Type/encoding | Key count | used_memory trước/sau | RSS trước/sau | Kết luận |
+| Case | Redis version | Type/encoding | Key count | used_memory before/after | RSS before/after | Conclusion |
 | --- | --- | --- | ---: | --- | --- | --- |
 | A: empty value | … | String | 1 | … | … | … |
 | D: encoding | … | Hash | … | … | … | … |
 | E: samples | … | Aggregate | … | … | … | … |
-| G: DEL/RSS | … | Nhiều key | … | … | … | … |
+| G: DEL/RSS | … | Multiple keys | … | … | … | … |
 | I: eviction | … | Cache test | … | … | … | … |
 
-Các dấu `…` là **ô người học tự điền sau thí nghiệm**, không phải số đã được benchmark.
+The `…` cells are **fields for the learner to fill in after the experiment**, not pre-benchmarked numbers.
 
-## 21. Runbook điều tra Redis memory tăng bất thường
+## 21. Runbook for Investigating Abnormal Redis Memory Growth
 
-Khi alert “Redis memory high” xuất hiện:
+When a "Redis memory high" alert fires:
 
-### Bước 1 — Xác định metric nào đang cao
+### Step 1 — Identify Which Metric Is High
 
-Chạy/thu thập:
+Run/collect:
 
 ```redis
 INFO memory
@@ -1245,29 +1245,29 @@ INFO persistence
 INFO clients
 ```
 
-Xác định: `used_memory` cao, RSS cao, hoặc **cgroup memory.current** cao? Ba trường hợp cần hướng điều tra khác nhau.
+Determine: is `used_memory` high, RSS high, or **cgroup memory.current** high? The three cases require different investigation paths.
 
-### Bước 2 — Kiểm tra dataset growth
+### Step 2 — Check Dataset Growth
 
-- `used_memory_dataset` và `dataset.bytes` tăng không?
-- `keys.count` / `INFO keyspace dbN:keys` tăng không?
-- Những namespace nào tạo key mới?
-- Có key quá lớn hoặc TTL không được thiết lập?
+- Are `used_memory_dataset` and `dataset.bytes` growing?
+- Are `keys.count` / `INFO keyspace dbN:keys` growing?
+- Which namespaces are creating new keys?
+- Are there oversized keys or keys missing TTLs?
 
-Nếu dataset và keys cùng tăng: kiểm tra key lifecycle, business retention, TTL, growth do workload mới. Nếu dataset tăng nhưng key count ít thay đổi: kiểm tra **value growth hoặc encoding conversion**.
+If both dataset and keys grow together: check key lifecycle, business retention, TTL, and growth from new workloads. If dataset grows while key count barely changes: check **value growth or encoding conversion**.
 
-### Bước 3 — Kiểm tra overhead
+### Step 3 — Check Overhead
 
-- `clients.normal` tăng → xem connection count và output buffers.
-- `replication.backlog`, `aof.buffer` tăng → xem replica lag/AOF rewrite.
-- `dbXXX.overhead.hashtable.expires` lớn → nhiều TTL keys.
-- `overhead.db.hashtable.rehashing` tăng → rehashing tạm (nếu hỗ trợ).
+- `clients.normal` increasing → check connection count and output buffers.
+- `replication.backlog`, `aof.buffer` increasing → check replica lag/AOF rewrite.
+- `dbXXX.overhead.hashtable.expires` large → many TTL keys.
+- `overhead.db.hashtable.rehashing` increasing → temporary rehashing (if supported).
 
-Không kết luận dataset bị leak khi chỉ có replication buffer tăng.
+Do not conclude a dataset leak when only replication buffers are growing.
 
-### Bước 4 — Phân biệt fragmentation và RSS retention
+### Step 4 — Distinguish Fragmentation from RSS Retention
 
-So:
+Compare:
 
 ```text
 allocator_frag_bytes
@@ -1277,9 +1277,9 @@ used_memory_peak
 used_memory_rss
 ```
 
-Nếu `used_memory` giảm sau khi xóa keys nhưng RSS chưa giảm và `allocator_rss_bytes` cao, khả năng allocator retention đáng xem xét. Nếu `allocator_frag_bytes` cao và liên tục tăng dưới churn, có thể cần đánh giá fragmentation.
+If `used_memory` dropped after deleting keys while RSS has not dropped and `allocator_rss_bytes` is high, allocator retention is likely worth investigating. If `allocator_frag_bytes` is high and continuously climbs under churn, fragmentation may need evaluation.
 
-### Bước 5 — Xem maxmemory, eviction, TTL và errors
+### Step 5 — Check maxmemory, Eviction, TTL, and Errors
 
 ```redis
 CONFIG GET maxmemory
@@ -1287,261 +1287,261 @@ CONFIG GET maxmemory-policy
 INFO stats
 ```
 
-Đánh giá `evicted_keys` rate, `expired_keys` rate, hit/miss, lỗi `OOM`, số key không TTL và nhu cầu giữ dữ liệu.
+Evaluate `evicted_keys` rate, `expired_keys` rate, hits/misses, `OOM` errors, keys without TTL, and data retention needs.
 
-### Bước 6 — Kiểm tra persistence/OS/cgroup
+### Step 6 — Check Persistence/OS/cgroup
 
 ```redis
 INFO persistence
 ```
 
-Kiểm tra `rdb_bgsave_in_progress`, `aof_rewrite_in_progress`, `current_cow_size`, `current_cow_peak`. Đối chiếu host/container memory, page cache, swap và OOM events.
+Check `rdb_bgsave_in_progress`, `aof_rewrite_in_progress`, `current_cow_size`, and `current_cow_peak`. Cross-check host/container memory, page cache, swap, and OOM events.
 
-Nếu cgroup gần limit do COW trong BGSAVE, **thay eviction policy không chắc giải quyết được**. Có thể cần thêm RAM headroom, tối ưu I/O/dataset hoặc điều chỉnh lịch lưu theo RPO.
+If cgroup is near its limit due to COW during BGSAVE, **changing the eviction policy is unlikely to solve it**. Additional RAM headroom, I/O/dataset optimization, or adjusting save schedules per RPO may be needed.
 
-### Bước 7 — Hành động có kiểm soát và đo lại
+### Step 7 — Act Under Control and Re-Measure
 
-Mỗi thay đổi cần một giả thuyết cụ thể:
+Every change requires a specific hypothesis:
 
-| Giả thuyết | Đề xuất kiểm chứng | Can thiệp cân nhắc |
+| Hypothesis | Verification check | Intervention to consider |
 | --- | --- | --- |
-| Quá nhiều key nhỏ | `keys.count` tăng, median usage thấp, overhead cao | Gộp dữ liệu chọn lọc, giảm key name, TTL phù hợp |
-| Key/aggregate lớn bất thường | Top-N `MEMORY USAGE` và encoding | Giới hạn payload, cắt log/Stream, trim hoặc phân mảnh key |
-| Client buffer phình | `clients.normal` tăng, `CLIENT LIST` | Tối ưu client slow reader, giới hạn queue/buffer |
-| Replica chậm | Replication lag, buffers lớn | Sửa network/replica throughput, đánh giá backlog |
-| Allocator retention | `allocator_rss_bytes` cao sau peak | Theo dõi tái sử dụng; cân nhắc purge theo runbook |
-| External fragmentation | `allocator_frag_bytes` cao | Benchmark active defrag/điều chỉnh workload |
-| COW khi snapshot | `current_cow_peak` cao | Rút thời gian save hoặc tăng headroom |
-| Eviction nhiều | `evicted_keys` rate cao, cache miss tăng | Điều chỉnh cache capacity/policy và TTL |
+| Too many small keys | `keys.count` rising, low median usage, high overhead | Selective data grouping, shorter key names, proper TTL |
+| Abnormally large keys/aggregates | Top-N `MEMORY USAGE` and encoding | Payload limits, cap logs/Streams, trim or shard keys |
+| Client buffer bloat | `clients.normal` rising, `CLIENT LIST` | Optimize slow reader clients, bound queues/buffers |
+| Slow replica | Replication lag, large buffers | Fix network/replica throughput, evaluate backlog |
+| Allocator retention | `allocator_rss_bytes` high after peak | Monitor reuse; consider purge per runbook |
+| External fragmentation | `allocator_frag_bytes` high | Benchmark active defrag/adjust workload |
+| COW during snapshot | `current_cow_peak` high | Shorten save duration or add headroom |
+| Heavy eviction | High `evicted_keys` rate, rising cache misses | Tune cache capacity/policy and TTL |
 
-**Đừng vừa đổi cấu trúc key, vừa đổi eviction policy, vừa restart Redis rồi kết luận một trong ba biện pháp đã giải quyết gốc rễ.** Thay từng yếu tố có đo baseline và sau thay đổi.
+**Do not simultaneously change key structure, change eviction policy, and restart Redis, then claim one of the three fixed the root cause.** Change one factor at a time with baseline and post-change measurements.
 
-## 22. Redis Cluster và replication: tính bộ nhớ theo node
+## 22. Redis Cluster and Replication: Accounting Memory Per Node
 
-Trong Cluster:
+In a Cluster:
 
-- Mỗi primary sở hữu một phần hash slots.
-- Replica lưu một bản sao của dataset primary tương ứng.
-- `MEMORY STATS` và `INFO memory` được trả **cho node được query**, không là số toàn cụm.
-- `MEMORY USAGE key` phải gửi tới node sở hữu key (dùng client cluster-aware) hoặc chấp nhận Redis redirect.
+- Each primary owns a portion of the hash slots.
+- Replicas hold a copy of their corresponding primary's dataset.
+- `MEMORY STATS` and `INFO memory` are returned **for the queried node**, not cluster-wide totals.
+- `MEMORY USAGE key` must be sent to the node owning the key (via a cluster-aware client) or handle Redis redirects.
 
-### 22.1. Cách tính tổng bộ nhớ vật lý của topology
+### 22.1. Calculating Total Physical Memory of a Topology
 
-Giả sử ba primary và mỗi primary có một replica, mỗi node báo RSS khoảng 4 GiB. Tổng **tổng các RSS theo process** có thể khoảng 24 GiB, nhưng đó không đồng nghĩa dataset unique 24 GiB; replica tạo bản sao và các node có overhead riêng.
+Suppose three primaries each have one replica, and every node reports ~4 GiB RSS. The **sum of per-process RSS** may be ~24 GiB, yet that does not mean 24 GiB of unique dataset; replicas duplicate data and each node carries its own overhead.
 
-Để capacity plan:
+To capacity plan:
 
-1. Đếm primary + replica theo từng shard.
-2. Lấy **RSS peak** và COW/buffers từng node.
-3. Xem vai trò node và khả năng promote sau failover.
-4. Tính failure domain, pod/host memory limits và sự dịch chuyển tải.
-5. Không dự báo tổng từ một `INFO memory` của một node.
+1. Count primaries + replicas per shard.
+2. Take **peak RSS** and COW/buffers per node.
+3. Account for node roles and promotion capability after failover.
+4. Factor in failure domains, pod/host memory limits, and load shifts.
+5. Never forecast totals from a single node's `INFO memory`.
 
-### 22.2. Replica memory khác primary
+### 22.2. Replica Memory Differs from Primary
 
-Ngay cả khi dataset đã đồng bộ, primary và replica có thể khác `used_memory_rss`, allocator state, client buffers và persistence workload. Tình trạng `used_memory` gần nhau không bảo đảm peak RSS hoặc OOM risk như nhau.
+Even when datasets are synchronized, primaries and replicas can differ in `used_memory_rss`, allocator state, client buffers, and persistence workloads. Having similar `used_memory` does not guarantee identical peak RSS or OOM risk.
 
-Trong rolling failover, một replica được promote có thể nhận nhiều client write hơn và buffer/allocator growth thay đổi. Các giới hạn RAM nên đủ cho **vai trò có thể chuyển đổi**, không chỉ vai trò hiện tại.
+During a rolling failover, a promoted replica may receive more client writes and see different buffer/allocator growth. RAM limits should cover **possible failover roles**, not only the current role.
 
-### 22.3. Monitoring theo shard và namespace
+### 22.3. Monitoring by Shard and Namespace
 
-Một hệ thống tốt nên có:
+A solid system should have:
 
-- Dashboard theo **node ID, role, shard/slot group, region/AZ**.
-- Tổng dataset unique theo primary; tổng RAM infrastructure theo mọi node/process.
-- Key size/top-N theo namespace và từng primary, không quét từ một node duy nhất.
-- Alert riêng cho instance gần cgroup limit và replica lag.
+- Dashboards by **node ID, role, shard/slot group, region/AZ**.
+- Total unique dataset across primaries; total infrastructure RAM across all nodes/processes.
+- Key size/top-N by namespace and per primary, not scanned from a single node.
+- Separate alerts for instances approaching cgroup limits and replica lag.
 
-Tránh sử dụng label chứa **tên từng Redis key** trong Prometheus; số lượng key có thể hàng triệu, gây cardinality explosion.
+Avoid labels containing **individual Redis key names** in Prometheus; key counts can reach millions, causing cardinality explosion.
 
-## 23. Những ngộ nhận cần tránh
+## 23. Misconceptions to Avoid
 
-| Ngộ nhận | Giải thích đúng |
+| Misconception | Accurate explanation |
 | --- | --- |
-| “`MEMORY USAGE` chính là `STRLEN`” | Lệnh tính cả metadata/overhead liên quan key |
-| “Key rỗng dùng 0 byte” | Tên key và cấu trúc quản lý vẫn tốn RAM |
-| “`MEMORY USAGE` một key ra cùng byte trên mọi Redis version” | Phụ thuộc encoding, allocator, architecture và version |
-| “`SAMPLES 0` có nghĩa không lấy mẫu gì” | Nghĩa là xét **toàn bộ nested values** |
-| “`SAMPLES 0` an toàn cho mọi aggregate trên production” | Có thể rất tốn thời gian nếu key lớn |
-| “Cộng `MEMORY USAGE` mọi key bằng RSS” | Còn server overhead, buffers, fragmentation, process RSS |
-| “`MEMORY STATS` là thống kê của key vừa truy vấn” | Nó thống kê **toàn Redis instance** |
-| “`keys.bytes-per-key` là memory usage từng key” | Là **trung bình dataset bytes/key** |
-| “`dataset.percentage` luôn bằng `used_memory_dataset_perc`” | Khác mẫu số (total allocated vs net after startup) |
-| “`used_memory` là RSS” | Allocator memory khác RSS do OS báo |
-| “`mem_fragmentation_ratio > 1` chắc chắn memory leak” | Có thể allocator retention hoặc process overhead |
-| “`allocator_frag_ratio` giống `allocator_rss_ratio`” | Một chỉ fragmentation; một chỉ resident pages retained |
-| “DEL xong RSS phải giảm ngay” | Allocator có thể tái sử dụng page chưa trả OS |
-| “`MEMORY PURGE` sẽ xóa các key không cần” | Purge chỉ cố reclaim allocator pages |
-| “`maxmemory` là cgroup limit” | Redis policy limit khác container physical limit |
-| “`mem_not_counted_for_evict` không tốn RAM thật” | Nó không tính cho eviction nhưng vẫn có thể tiêu thụ RAM |
-| “`evicted_keys` là số key hết TTL” | Eviction và expiration là hai cơ chế khác nhau |
-| “`SCAN COUNT 100` luôn trả 100 key” | COUNT chỉ gợi ý công việc |
-| “`SCAN` cho snapshot nhất quán toàn keyspace” | Key có thể đổi/mất/trùng khi iterate |
-| “`INFO memory` trên một Cluster node là tổng cả cluster” | Mỗi node trả metric của chính node đó |
-| “Redis không evict thì không thể OOM” | RSS, COW, buffers và cgroup limits vẫn có thể gây OOM |
+| "`MEMORY USAGE` is just `STRLEN`" | The command includes key-related metadata/overhead |
+| "Empty keys use 0 bytes" | Key names and management structures still cost RAM |
+| "`MEMORY USAGE` of a key outputs the same bytes on all Redis versions" | Depends on encoding, allocator, architecture, and version |
+| "`SAMPLES 0` means no sampling/skipping" | Means inspecting **all nested values** |
+| "`SAMPLES 0` is safe for every aggregate in production" | Can be very slow on large keys |
+| "Summing `MEMORY USAGE` of all keys equals RSS" | Excludes server overhead, buffers, fragmentation, process RSS |
+| "`MEMORY STATS` reports stats for the last queried key" | It reports statistics for **the entire Redis instance** |
+| "`keys.bytes-per-key` is per-key memory usage" | It is **average dataset bytes/key** |
+| "`dataset.percentage` always equals `used_memory_dataset_perc`" | Different denominators (total allocated vs. net after startup) |
+| "`used_memory` is RSS" | Allocator memory differs from OS-reported RSS |
+| "`mem_fragmentation_ratio > 1` definitely means a memory leak" | Can be allocator retention or process overhead |
+| "`allocator_frag_ratio` is the same as `allocator_rss_ratio`" | One indicates fragmentation; the other indicates retained resident pages |
+| "After `DEL`, RSS must drop immediately" | Allocator may reuse pages not yet returned to OS |
+| "`MEMORY PURGE` deletes unneeded keys" | Purge only attempts to reclaim allocator pages |
+| "`maxmemory` is the cgroup limit" | Redis policy limit differs from physical container limit |
+| "`mem_not_counted_for_evict` costs no real RAM" | Excluded from eviction math, yet still consumes RAM |
+| "`evicted_keys` is the count of TTL-expired keys" | Eviction and expiration are two separate mechanisms |
+| "`SCAN COUNT 100` always returns 100 keys" | COUNT is only a work hint |
+| "`SCAN` provides a consistent snapshot of the whole keyspace" | Keys can change/disappear/duplicate while iterating |
+| "`INFO memory` on one Cluster node is the cluster total" | Each node reports only its own metrics |
+| "If Redis isn't evicting, it cannot OOM" | RSS, COW, buffers, and cgroup limits can still cause OOM |
 
-## 24. Bài tập tự kiểm tra
+## 24. Self-Check Exercises
 
-### Bài 1 — Key rỗng
+### Exercise 1 — Empty Key
 
-`SET k ""`, `STRLEN k` trả `0`. `MEMORY USAGE k` có luôn trả `0`?
+`SET k ""`, `STRLEN k` returns `0`. Does `MEMORY USAGE k` always return `0`?
 
-**Đáp án:** Không. Redis vẫn cần lưu key và metadata/allocations liên quan.
+**Answer:** No. Redis still needs to store the key and associated metadata/allocations.
 
-### Bài 2 — Key thiếu
+### Exercise 2 — Missing Key
 
-`MEMORY USAGE nonexistent` trả gì?
+What does `MEMORY USAGE nonexistent` return?
 
-**Đáp án:** Null/nil, không phải 0.
+**Answer:** Null/nil, not 0.
 
-### Bài 3 — Default SAMPLES
+### Exercise 3 — Default SAMPLES
 
-Nếu không truyền `SAMPLES`, Redis dùng bao nhiêu nested samples theo tài liệu?
+If `SAMPLES` is omitted, how many nested samples does Redis use per the documentation?
 
-**Đáp án:** Mặc định `5`.
+**Answer:** Default `5`.
 
-### Bài 4 — SAMPLES 0
+### Exercise 4 — SAMPLES 0
 
-`MEMORY USAGE big:hash SAMPLES 0` có nghĩa gì?
+What does `MEMORY USAGE big:hash SAMPLES 0` mean?
 
-**Đáp án:** Xem toàn bộ nested values để tính, có thể tốn thời gian với Hash lớn.
+**Answer:** Inspect all nested values to calculate, which can be slow on large Hashes.
 
-### Bài 5 — Chênh lệch key length
+### Exercise 5 — Key Length Difference
 
-Vì sao hai key có cùng value nhưng tên dài ngắn khác nhau có thể dùng RAM khác?
+Why can two keys with identical values but different name lengths use different amounts of RAM?
 
-**Đáp án:** Tên key cũng cần bộ nhớ và allocator có size classes.
+**Answer:** Key names also require memory, and the allocator uses size classes.
 
-### Bài 6 — Dataset trong MEMORY STATS
+### Exercise 6 — Dataset in MEMORY STATS
 
-`total.allocated=1200 MiB`, `overhead.total=300 MiB`. `dataset.bytes` xấp xỉ bao nhiêu?
+`total.allocated=1200 MiB`, `overhead.total=300 MiB`. Approximately what is `dataset.bytes`?
 
-**Đáp án:** `900 MiB`.
+**Answer:** `900 MiB`.
 
-### Bài 7 — dataset.percentage
+### Exercise 7 — dataset.percentage
 
-Với số liệu bài 6, `dataset.percentage` bao nhiêu?
+With the figures from Exercise 6, what is `dataset.percentage`?
 
-**Đáp án:** `900/1200×100%=75%`.
+**Answer:** `900/1200×100%=75%`.
 
-### Bài 8 — INFO dataset percentage
+### Exercise 8 — INFO Dataset Percentage
 
-`used_memory=1000 MiB`, `used_memory_startup=100 MiB`, `used_memory_dataset=700 MiB`. `used_memory_dataset_perc` xấp xỉ bao nhiêu?
+`used_memory=1000 MiB`, `used_memory_startup=100 MiB`, `used_memory_dataset=700 MiB`. Approximately what is `used_memory_dataset_perc`?
 
-**Đáp án:** `700/900×100%≈77,78%`, không phải 70%.
+**Answer:** `700/900×100%≈77.78%`, not 70%.
 
-### Bài 9 — RSS
+### Exercise 9 — RSS
 
-`used_memory=4 GiB`, `used_memory_rss=6 GiB`. Có thể tuyên bố 2 GiB là fragmentation thuần túy không?
+`used_memory=4 GiB`, `used_memory_rss=6 GiB`. Can you declare the 2 GiB to be pure fragmentation?
 
-**Đáp án:** Không. Phải xem `allocator_frag_bytes`, `allocator_rss_bytes` và `rss_overhead_bytes`.
+**Answer:** No. You must inspect `allocator_frag_bytes`, `allocator_rss_bytes`, and `rss_overhead_bytes`.
 
-### Bài 10 — External fragmentation
+### Exercise 10 — External Fragmentation
 
-`allocator_allocated=4 GiB`, `allocator_active=4,5 GiB`. Chênh lệch gần bao nhiêu?
+`allocator_allocated=4 GiB`, `allocator_active=4.5 GiB`. Roughly what is the difference?
 
-**Đáp án:** Khoảng `0,5 GiB` external fragmentation/active pages overhead theo mô hình.
+**Answer:** About `0.5 GiB` of external fragmentation/active pages overhead under the model.
 
-### Bài 11 — Allocator RSS retention
+### Exercise 11 — Allocator RSS Retention
 
-`allocator_active=4 GiB`, `allocator_resident=5 GiB`. Field nào giúp nhìn chênh lệch?
+`allocator_active=4 GiB`, `allocator_resident=5 GiB`. Which field helps view this difference?
 
-**Đáp án:** `allocator_rss_bytes`, khoảng `1 GiB`.
+**Answer:** `allocator_rss_bytes`, about `1 GiB`.
 
-### Bài 12 — maxmemory
+### Exercise 12 — maxmemory
 
-Redis có `maxmemory=5 GiB`, nhưng process RSS là 6 GiB. Đây có bắt buộc là bug không?
+Redis has `maxmemory=5 GiB`, yet process RSS is 6 GiB. Is this necessarily a bug?
 
-**Đáp án:** Không. `maxmemory` khác OS RSS và không tính đầy đủ allocator/OS/COW/buffers.
+**Answer:** No. `maxmemory` differs from OS RSS and does not fully include allocator/OS/COW/buffers.
 
-### Bài 13 — Không tính eviction
+### Exercise 13 — Not Counted for Eviction
 
-`mem_not_counted_for_evict` là memory “không tồn tại thật”?
+Is `mem_not_counted_for_evict` memory that "doesn't really exist"?
 
-**Đáp án:** Không. Nó chủ yếu là một số transient buffers thực sự tốn RAM nhưng không tính trong ngưỡng quyết định eviction.
+**Answer:** No. It is mainly certain transient buffers that consume real RAM but are excluded from the eviction decision threshold.
 
-### Bài 14 — Expired vs evicted
+### Exercise 14 — Expired vs. Evicted
 
-Tăng `expired_keys` có chứng minh Redis evict vì vượt maxmemory không?
+Does an increase in `expired_keys` prove Redis is evicting due to exceeding maxmemory?
 
-**Đáp án:** Không. Expiration theo TTL khác eviction do memory policy.
+**Answer:** No. Expiration by TTL differs from eviction by memory policy.
 
-### Bài 15 — Sau DEL
+### Exercise 15 — After DEL
 
-Vì sao `used_memory` giảm còn RSS giữ nguyên?
+Why does `used_memory` drop while RSS stays flat?
 
-**Đáp án:** Allocator có thể giữ page để reuse, chưa trả OS.
+**Answer:** The allocator may hold pages for reuse without returning them to the OS yet.
 
-### Bài 16 — MEMORY PURGE
+### Exercise 16 — MEMORY PURGE
 
-`MEMORY PURGE` có đảm bảo giảm RSS không?
+Does `MEMORY PURGE` guarantee an RSS reduction?
 
-**Đáp án:** Không. Phụ thuộc allocator và trạng thái pages; không xóa dataset.
+**Answer:** No. It depends on the allocator and page state; it does not delete dataset entries.
 
-### Bài 17 — SCAN
+### Exercise 17 — SCAN
 
-`SCAN 0 COUNT 100` có bảo đảm đúng 100 key không? Khi nào dừng?
+Does `SCAN 0 COUNT 100` guarantee exactly 100 keys? When does it stop?
 
-**Đáp án:** Không; COUNT là hint. Tiếp tục với cursor trả về, dừng khi cursor trở lại `0`.
+**Answer:** No; COUNT is a hint. Continue with the returned cursor and stop when the cursor returns to `0`.
 
-### Bài 18 — Cluster
+### Exercise 18 — Cluster
 
-Ứng dụng hỏi `INFO memory` trên một primary của Redis Cluster. Con số `used_memory` có tính cả hai primary khác không?
+An application queries `INFO memory` on one primary of a Redis Cluster. Does `used_memory` include the other two primaries?
 
-**Đáp án:** Không. Metric thuộc node được hỏi.
+**Answer:** No. Metrics belong to the queried node.
 
-### Bài 19 — Java null
+### Exercise 19 — Java Null
 
-Jedis `memoryUsage("not-exist")` trả null. Nếu gán trực tiếp sang `long` sẽ ra sao?
+Jedis `memoryUsage("not-exist")` returns null. What happens if assigned directly to `long`?
 
-**Đáp án:** Có thể `NullPointerException` do unboxing; phải kiểm tra `Long` nullable.
+**Answer:** It can throw a `NullPointerException` due to unboxing; check nullable `Long` first.
 
-### Bài 20 — COW
+### Exercise 20 — COW
 
-Trong `BGSAVE`, `used_memory` gần như không đổi nhưng cgroup memory tăng 1 GiB. Có thể do đâu?
+During `BGSAVE`, `used_memory` barely changes yet cgroup memory grows by 1 GiB. What might cause this?
 
-**Đáp án:** Có thể do child process, copy-on-write hoặc page cache; kiểm tra `INFO persistence current_cow_size` và host/cgroup metrics.
+**Answer:** Possibly the child process, copy-on-write, or page cache; check `INFO persistence current_cow_size` and host/cgroup metrics.
 
-## 25. Checklist triển khai giám sát memory Redis
+## 25. Redis Memory Monitoring Implementation Checklist
 
-- [ ] Đã xác định Redis version, node/role, allocator, giới hạn memory của host/container.
-- [ ] Giám sát `used_memory`, `used_memory_rss`, `used_memory_peak` và `maxmemory` bằng đơn vị byte.
-- [ ] Giám sát cả `allocator_frag_bytes`, `allocator_rss_bytes` và `rss_overhead_bytes`, không chỉ một ratio.
-- [ ] Có dashboard `MEMORY STATS total.allocated`, `overhead.total`, `dataset.bytes` và `keys.count` theo node.
-- [ ] Hiểu `dataset.percentage` và `used_memory_dataset_perc` có mẫu số khác nhau.
-- [ ] Theo dõi `mem_not_counted_for_evict` khi có AOF/replication hoạt động.
-- [ ] Theo dõi `maxmemory_policy`, `evicted_keys`, `expired_keys`, cache hit/miss và lỗi write.
-- [ ] Theo dõi `current_cow_size`, `rdb_last_cow_size`, `aof_last_cow_size` nếu bật persistence.
-- [ ] Đọc OS/container/cgroup memory limits, OOM events và swap pressure độc lập.
-- [ ] Khi đánh giá key size, đo bằng `MEMORY USAGE` và ghi rõ `SAMPLES` đã dùng.
-- [ ] Phân biệt key không tồn tại (null) với key tồn tại dùng rất ít RAM.
-- [ ] Dùng `OBJECT ENCODING` để điều tra memory jump của aggregate.
-- [ ] Chỉ dùng `SAMPLES 0` trên key đã chọn, trong điều kiện đo an toàn.
-- [ ] Không quét toàn keyspace bằng `KEYS *` trên production.
-- [ ] Nếu dùng `SCAN`, có giới hạn tốc độ, xử lý duplicate và key expire giữa hai lệnh.
-- [ ] Không xem tổng `MEMORY USAGE` từng key là RSS tuyệt đối của instance.
-- [ ] Đối chiếu dữ liệu sau `DEL`/`UNLINK` với allocator retention và lazyfree.
-- [ ] Không bật `MEMORY PURGE`/active defrag trên production khi chưa có benchmark/runbook.
-- [ ] Không thay `maxmemory`/eviction policy chỉ để làm dashboard đẹp.
-- [ ] Khi dùng Redis Cluster, thu thập metric **từng primary/replica**.
-- [ ] Kiểm soát ACL để chỉ tài khoản quan sát phù hợp được gọi lệnh introspection.
-- [ ] Không ghi toàn bộ key names, thông tin topology hoặc data nhạy cảm vào metric/log.
-- [ ] Có thí nghiệm representative workload để so trước/sau tối ưu encoding/TTL/key design.
-- [ ] Có một runbook phân biệt dataset growth, buffers, fragmentation, eviction và COW.
-- [ ] Sau mọi thay đổi, đo lại memory, latency, hit rate, replication và độ ổn định ứng dụng.
+- [ ] Identified Redis version, node/role, allocator, and host/container memory limits.
+- [ ] Monitoring `used_memory`, `used_memory_rss`, `used_memory_peak`, and `maxmemory` in byte units.
+- [ ] Monitoring `allocator_frag_bytes`, `allocator_rss_bytes`, and `rss_overhead_bytes`, not just one ratio.
+- [ ] Dashboarding `MEMORY STATS total.allocated`, `overhead.total`, `dataset.bytes`, and `keys.count` per node.
+- [ ] Understanding that `dataset.percentage` and `used_memory_dataset_perc` have different denominators.
+- [ ] Tracking `mem_not_counted_for_evict` when AOF/replication is active.
+- [ ] Tracking `maxmemory_policy`, `evicted_keys`, `expired_keys`, cache hits/misses, and write errors.
+- [ ] Tracking `current_cow_size`, `rdb_last_cow_size`, and `aof_last_cow_size` if persistence is enabled.
+- [ ] Reading OS/container/cgroup memory limits, OOM events, and swap pressure independently.
+- [ ] When evaluating key size, measuring with `MEMORY USAGE` and explicitly recording the `SAMPLES` used.
+- [ ] Distinguishing non-existent keys (null) from existing keys using minimal RAM.
+- [ ] Using `OBJECT ENCODING` to investigate aggregate memory jumps.
+- [ ] Using `SAMPLES 0` only on selected keys under safe measurement conditions.
+- [ ] Never scanning the whole keyspace with `KEYS *` in production.
+- [ ] When using `SCAN`, enforcing rate limits and handling duplicates and keys expiring mid-scan.
+- [ ] Never treating the sum of per-key `MEMORY USAGE` as absolute instance RSS.
+- [ ] Cross-checking data after `DEL`/`UNLINK` against allocator retention and lazyfree.
+- [ ] Not enabling `MEMORY PURGE`/active defrag in production without benchmarks/runbooks.
+- [ ] Not changing `maxmemory`/eviction policy just to make dashboards look better.
+- [ ] When using Redis Cluster, collecting metrics **per primary/replica**.
+- [ ] Controlling ACLs so only authorized monitoring accounts can run introspection commands.
+- [ ] Never writing full key names, topology details, or sensitive data into metrics/logs.
+- [ ] Having representative workload experiments to compare before/after encoding/TTL/key design optimizations.
+- [ ] Having a runbook distinguishing dataset growth, buffers, fragmentation, eviction, and COW.
+- [ ] After any change, re-measuring memory, latency, hit rate, replication, and application stability.
 
-**Ghi nhớ:** `MEMORY USAGE` giúp xem **một key** tốn bao nhiêu byte; `MEMORY STATS` chia nhỏ **bộ nhớ Redis server** thành dataset, overhead, buffers và allocator; `INFO memory` đưa các số đo **allocated, RSS, peak, fragmentation và maxmemory** vào giám sát. Muốn quyết định tăng RAM hay tối ưu key, cần kết hợp cả ba, hiểu sampling và encoding, phân biệt fragmentation với allocator retention, rồi đối chiếu OS/cgroup và tải thực. Không lấy một ratio hoặc một giá trị size của key để suy ra toàn bộ nguy cơ OOM của Redis.
+**Remember:** `MEMORY USAGE` shows how many bytes **one key** costs; `MEMORY STATS` breaks down **Redis server memory** into dataset, overhead, buffers, and allocator; `INFO memory` brings **allocated, RSS, peak, fragmentation, and maxmemory** metrics into monitoring. To decide between adding RAM or optimizing keys, combine all three, understand sampling and encoding, distinguish fragmentation from allocator retention, and cross-check OS/cgroup and real load. Never use a single ratio or single key size measurement to infer Redis's entire OOM risk.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis — MEMORY USAGE: tham số SAMPLES, đơn vị byte và nested aggregates](https://redis.io/docs/latest/commands/memory-usage/)
-- [Redis — MEMORY STATS: cấu trúc dataset, overhead, allocator và db metrics](https://redis.io/docs/latest/commands/memory-stats/)
-- [Redis — INFO: định nghĩa các trường thuộc section memory và stats](https://redis.io/docs/latest/commands/info/)
-- [Redis — OBJECT ENCODING và các encoding của kiểu dữ liệu](https://redis.io/docs/latest/commands/object-encoding/)
-- [Redis — MEMORY DOCTOR: hỗ trợ chẩn đoán memory](https://redis.io/docs/latest/commands/memory-doctor/)
-- [Redis — MEMORY PURGE: yêu cầu allocator trả trang có thể reclaim](https://redis.io/docs/latest/commands/memory-purge/)
-- [Redis — Key eviction: maxmemory, policy và các buffer không được tính](https://redis.io/docs/latest/reference/eviction/)
-- [Redis — Memory optimization: encodings và fragmentation](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/memory-optimization/)
-- [Redis — Persistence: memory headroom và copy-on-write](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
-- [Redis — SCAN: cursor iteration, COUNT và tính chất traversal](https://redis.io/docs/latest/commands/scan/)
+- [Redis — MEMORY USAGE: SAMPLES parameter, byte units, and nested aggregates](https://redis.io/docs/latest/commands/memory-usage/)
+- [Redis — MEMORY STATS: dataset, overhead, allocator, and db metrics structure](https://redis.io/docs/latest/commands/memory-stats/)
+- [Redis — INFO: field definitions in the memory and stats sections](https://redis.io/docs/latest/commands/info/)
+- [Redis — OBJECT ENCODING and data type encodings](https://redis.io/docs/latest/commands/object-encoding/)
+- [Redis — MEMORY DOCTOR: heuristic memory diagnostics](https://redis.io/docs/latest/commands/memory-doctor/)
+- [Redis — MEMORY PURGE: requesting the allocator to return reclaimable pages](https://redis.io/docs/latest/commands/memory-purge/)
+- [Redis — Key eviction: maxmemory, policies, and uncounted buffers](https://redis.io/docs/latest/reference/eviction/)
+- [Redis — Memory optimization: encodings and fragmentation](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/memory-optimization/)
+- [Redis — Persistence: memory headroom and copy-on-write](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
+- [Redis — SCAN: cursor iteration, COUNT, and traversal properties](https://redis.io/docs/latest/commands/scan/)
 - [Jedis 7.5.x — memoryUsage, memoryStats, memoryDoctor Java API](https://javadoc.io/static/redis.clients/jedis/7.5.3/redis/clients/jedis/commands/ControlCommands.html)

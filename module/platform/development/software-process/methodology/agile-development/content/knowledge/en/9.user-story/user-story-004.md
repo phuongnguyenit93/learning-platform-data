@@ -1,573 +1,573 @@
-# Đánh giá chất lượng câu chuyện bằng các tiêu chí INVEST
+# Evaluating Story Quality Using INVEST Criteria
 
-Một **user story** có thể được viết đúng mẫu “Là một..., tôi muốn..., để...” mà vẫn khó triển khai: quá lớn, phụ thuộc nhiều chức năng chưa có, mô tả sẵn một giải pháp chưa được kiểm chứng hoặc không có cách xác nhận hoàn thành. Ngược lại, một story rất ngắn vẫn có thể hiệu quả nếu tạo ra cuộc trao đổi rõ ràng về **người dùng, giá trị và hành vi cần có**.
+A **user story** can follow the exact "As a..., I want..., so that..." template and still be hard to implement: too big, dependent on many unbuilt features, locking in an unverified solution, or lacking any way to confirm completion. Conversely, a very short story can still be effective if it sparks a clear conversation about **users, value, and required behavior**.
 
-**INVEST** là bộ sáu tiêu chí thường dùng để xem xét chất lượng của user story:
+**INVEST** is a set of six criteria commonly used to review user story quality:
 
-- **I — Independent:** Có tính độc lập tương đối.
-- **N — Negotiable:** Có thể thương lượng cách giải quyết.
-- **V — Valuable:** Tạo giá trị.
-- **E — Estimable:** Có thể ước lượng ở mức đủ để lập kế hoạch.
-- **S — Small:** Đủ nhỏ để hoàn thành và kiểm chứng.
-- **T — Testable:** Có thể kiểm chứng bằng bằng chứng rõ ràng.
+- **I — Independent:** Relatively independent.
+- **N — Negotiable:** Open to negotiation on how to solve it.
+- **V — Valuable:** Delivers value.
+- **E — Estimable:** Estimable well enough for planning.
+- **S — Small:** Small enough to complete and verify.
+- **T — Testable:** Verifiable with clear evidence.
 
-Trong mô-đun **AGILE_DEVELOPMENT**, sử dụng INVEST giúp nhóm phát triển phần mềm Agile chia nhỏ công việc, tổ chức Product Backlog, nhận phản hồi sớm và bàn giao Increment tăng dần. INVEST là **công cụ thảo luận và cải thiện story**, không phải tiêu chuẩn chính thức bắt buộc của Scrum hay bảng chấm điểm máy móc. Một story chưa đạt một tiêu chí là **dấu hiệu cần thảo luận**, chưa tự động là story “sai”.
+In the **AGILE_DEVELOPMENT** module, using INVEST helps Agile software teams break down work, organize the Product Backlog, get early feedback, and deliver Increments incrementally. INVEST is **a tool for discussion and improving stories**, not a mandatory official Scrum standard or a mechanical scorecard. A story falling short on one criterion is a **signal to discuss**, not automatically a "wrong" story.
 
-## 1. User story tốt phục vụ cuộc hội thoại và vòng phản hồi
+## 1. Good User Stories Serve Conversation and Feedback Loops
 
-Cấu trúc thường gặp của user story:
+Common user story structure:
 
-> Là **[vai trò hoặc nhóm người dùng]**, tôi muốn **[khả năng/hành vi]**, để **[đạt mục tiêu hoặc lợi ích]**.
+> As a **[role or user group]**, I want **[capability/behavior]**, so that **[goal or benefit]**.
 
-Ví dụ:
+Example:
 
-> Là người bệnh đặt lịch trực tuyến, tôi muốn xem các khung giờ khám còn trống của cơ sở đã chọn, để tìm được thời gian phù hợp trước khi quyết định đặt lịch.
+> As a patient booking online, I want to view available appointment slots at my chosen clinic, so that I can find a suitable time before committing to a booking.
 
-Mẫu câu này có ích vì định hướng người đọc tới một người dùng và một kết quả. Tuy nhiên, nó chưa trả lời tất cả câu hỏi: Thế nào là “còn trống”? Múi giờ nào được dùng? Nếu không có giờ phù hợp thì hiển thị gì? Dữ liệu được cập nhật từ hệ thống nào?
+This sentence helps because it points readers toward a user and an outcome. However, it leaves many questions unanswered: What counts as "available"? Which time zone is used? What displays if no slots fit? Which system supplies the schedule?
 
-Mô hình **3C — Card, Conversation, Confirmation** giúp hiểu cách làm việc với story:
+The **3C — Card, Conversation, Confirmation** model helps explain how to work with a story:
 
-| Thành phần | Ý nghĩa | Minh họa |
+| Element | Meaning | Illustration |
 | --- | --- | --- |
-| **Card** | Lời nhắc ngắn gọn về nhu cầu, không phải bản đặc tả đầy đủ | “Người bệnh xem khung giờ khám còn trống” |
-| **Conversation** | Trao đổi với người hiểu nghiệp vụ, người dùng, Developers và kiểm thử để làm rõ hành vi, giới hạn và đánh đổi | “Giờ còn trống” được tính từ lịch bác sĩ hay lịch cơ sở? |
-| **Confirmation** | Ví dụ và tiêu chí chấp nhận chứng minh cách hiểu đã thống nhất | Với cơ sở A không còn lịch trong ngày, hiển thị thông báo và lựa chọn ngày khác |
+| **Card** | Short reminder of the need, not a full spec | "Patient views available appointment slots" |
+| **Conversation** | Discussion among domain experts, users, Developers, and testers to clarify behavior, limits, and trade-offs | Are "available slots" pulled from doctor schedules or clinic capacity? |
+| **Confirmation** | Examples and acceptance criteria proving shared understanding | When clinic A has no slots left today, show a notice and option to pick another day |
 
-INVEST hỗ trợ kiểm tra chất lượng của những gì được ghi trên Card và học được qua Conversation; **acceptance criteria** hỗ trợ Confirmation. Điều này phù hợp với Agile: hiểu biết về yêu cầu phát triển qua các vòng phản hồi thay vì được cho là hoàn chỉnh ngay trong lần viết đầu tiên.
+INVEST helps inspect the quality of what is on the Card and learned through Conversation; **acceptance criteria** support Confirmation. This aligns with Agile: understanding requirements evolves across feedback cycles rather than being assumed complete on the first draft.
 
-### Nhìn INVEST như sáu câu hỏi
+### Viewing INVEST as Six Questions
 
-| Tiêu chí | Câu hỏi cần trả lời | Dấu hiệu cần xem lại |
+| Criterion | Question to Answer | Red Flag to Revisit |
 | --- | --- | --- |
-| **I — Independent** | Story có thể tiến triển, kiểm thử và bàn giao mà ít phải chờ nhiều story khác không? | Phải hoàn tất hàng loạt hạng mục mới xem được giá trị |
-| **N — Negotiable** | Nhóm còn quyền trao đổi cách giải quyết để đạt mục tiêu không? | Story chỉ định thiết kế hoặc công nghệ mà không nêu lý do |
-| **V — Valuable** | Ai nhận giá trị và thay đổi có ích nào sẽ xuất hiện? | Story chỉ mô tả thao tác kỹ thuật, không thấy đóng góp cho mục tiêu |
-| **E — Estimable** | Nhóm có hiểu đủ để dự báo mức độ công sức/rủi ro không? | Nhiều câu hỏi cơ bản chưa được giải đáp, phụ thuộc chưa rõ |
-| **S — Small** | Có thể hoàn thành một lát cắt có ý nghĩa trong khoảng thời gian phù hợp không? | Trộn nhiều hành trình, vai trò và trường hợp vào một story |
-| **T — Testable** | Có bằng chứng quan sát được cho biết hành vi đạt hay chưa không? | Dùng từ “tốt”, “nhanh”, “dễ dùng” mà không có điều kiện đo |
+| **I — Independent** | Can the story progress, be tested, and be delivered without waiting on many other stories? | Many items must finish before any value appears |
+| **N — Negotiable** | Does the team still have room to discuss how to achieve the goal? | Story dictates design or tech without stating why |
+| **V — Valuable** | Who receives value and what helpful change appears? | Story only describes technical actions with no visible goal contribution |
+| **E — Estimable** | Does the team understand enough to gauge effort and risk? | Core questions remain unanswered; dependencies unclear |
+| **S — Small** | Can a meaningful slice be finished within a reasonable timeframe? | Mixes multiple journeys, roles, and edge cases in one story |
+| **T — Testable** | Is there observable evidence showing whether behavior passes? | Uses "good," "fast," "easy" without measurable conditions |
 
-Các tiêu chí **liên quan lẫn nhau**. Chia nhỏ một story có thể giúp ước lượng và kiểm chứng dễ hơn, nhưng nếu chia thành “xong database”, “xong API” và “xong UI”, từng phần lại thiếu giá trị độc lập. Vì vậy, cần cân bằng cả sáu tiêu chí thay vì chỉ tối ưu một chữ.
+The criteria are **interrelated**. Splitting a story smaller can make estimating and verifying easier, yet splitting into "finish database," "finish API," and "finish UI" leaves each piece lacking independent value. Therefore, balance all six criteria rather than optimizing a single letter.
 
-## 2. I — Independent: độc lập tương đối để tạo dòng công việc thông suốt
+## 2. I — Independent: Relative Independence for Smooth Work Flow
 
-Một story **Independent** khi có thể xem xét ưu tiên, phát triển và kiểm chứng với **ít phụ thuộc không cần thiết** vào các story khác. Tính độc lập giúp Product Owner dễ thay đổi thứ tự backlog; nhóm ít phải đợi nhau và có thể bàn giao phần hữu ích sớm.
+A story is **Independent** when it can be prioritized, developed, and verified with **minimal unnecessary dependencies** on other stories. Independence helps the Product Owner reorder the backlog easily; the team waits less on one another and can deliver useful pieces earlier.
 
-Không có nghĩa là story tuyệt đối không dùng chung dữ liệu, giao diện hoặc hệ thống. Những ràng buộc thực tế như đăng nhập, phân quyền hoặc quy tắc đặt lịch có thể khiến một số phụ thuộc cần thiết.
+It does not mean stories never share data, interfaces, or systems. Practical realities like login, permissions, or booking rules may create necessary dependencies.
 
-### Phân biệt phụ thuộc cần thiết và phụ thuộc do cách chia việc
+### Distinguishing Real Dependencies from Work-Breakdown Dependencies
 
-Giả sử nhóm viết ba story:
+Suppose a team writes three stories:
 
-1. “Tạo bảng dữ liệu khung giờ”.
-2. “Tạo API lấy danh sách khung giờ”.
-3. “Làm màn hình chọn khung giờ”.
+1. "Create time-slots database table."
+2. "Create API to fetch time slots."
+3. "Build time-slot selection screen."
 
-Ba hạng mục đều phụ thuộc vào nhau để người dùng nhìn thấy một chức năng. Chúng có thể là **nhiệm vụ kỹ thuật** hợp lý bên trong kế hoạch thực hiện, nhưng nếu coi chúng là ba user story thì mỗi story riêng lẻ khó tạo phản hồi về giá trị.
+All three depend on one another before a user sees any capability. They may be sensible **technical tasks** inside an implementation plan, yet treating them as three user stories means none provides value feedback alone.
 
-Một lát cắt tốt hơn:
+A better slice:
 
-> Là người bệnh, tôi muốn xem các khung giờ còn chỗ của **một cơ sở khám thí điểm** theo ngày đã chọn, để quyết định ngày nào tôi có thể đến khám.
+> As a patient, I want to view available slots for **one pilot clinic** by selected date, so that I can decide which day I can visit.
 
-Lát cắt này đi qua giao diện, logic, dữ liệu và kiểm thử cần thiết. Nó có thể được sử dụng hoặc trình diễn cho đúng nhóm người dùng để học liệu thông tin hiển thị có dễ hiểu không.
+This slice cuts through UI, logic, data, and necessary testing. It can be used or demonstrated to the right user group to learn whether the displayed information is easy to understand.
 
-### Cách cải thiện tính độc lập
+### Ways to Improve Independence
 
-- **Chia theo mục tiêu hoặc hành trình người dùng:** Ví dụ xem lịch trống, sau đó yêu cầu giữ một khung giờ, rồi đổi lịch — mỗi phần có giá trị và điều kiện bàn giao rõ.
-- **Tách các biến thể ít phụ thuộc:** Một cơ sở thí điểm trước; nhiều cơ sở sau, nếu biến thể sau không ảnh hưởng tính đúng đắn của phần đầu.
-- **Giảm ghép nối kỹ thuật:** Thiết lập giao diện hợp đồng, dữ liệu thử hoặc tích hợp tối thiểu đã thống nhất để một lát cắt có thể kiểm chứng mà không phải chờ toàn bộ hệ thống mở rộng.
-- **Đưa công việc nền tảng vào đúng chỗ:** Nếu cần di chuyển dữ liệu hoặc sửa hạ tầng trước, thể hiện rủi ro và sự phụ thuộc minh bạch; không ép mọi hạng mục kỹ thuật thành user story giả tạo.
-- **Ưu tiên hoàn tất thay vì mở nhiều việc:** Khi phụ thuộc là thật, cả nhóm có thể phối hợp hoàn thành lát cắt đang làm trước khi bắt đầu thêm lát cắt khác.
+- **Split by user goal or journey:** For example, view open slots, then request holding a slot, then reschedule—each part has clear value and delivery conditions.
+- **Separate low-coupling variants:** One pilot clinic first; multiple clinics later, if later variants do not invalidate the correctness of the first part.
+- **Reduce technical coupling:** Establish agreed interface contracts, test data, or minimal integration so a slice can be verified without waiting for the entire expanded system.
+- **Put foundational work in the right place:** If data migration or infrastructure updates are needed first, make risks and dependencies explicit; do not force every technical item into a fake user story.
+- **Finish work instead of starting too much:** When dependencies are real, the team can collaborate to finish the active slice before starting another.
 
-**Câu hỏi kiểm tra:** “Nếu story khác bị hoãn, story này vẫn tạo ra điều gì có thể dùng hoặc kiểm chứng không?” Nếu câu trả lời luôn là “không”, hãy xem lại cách chia, nhưng không loại bỏ phụ thuộc thiết yếu chỉ để đạt chữ I.
+**Check question:** "If another story is postponed, does this story still produce something usable or verifiable?" If the answer is always "no," revisit the split—without removing essential constraints just to satisfy the letter I.
 
-## 3. N — Negotiable: đủ rõ mục tiêu, vẫn mở cách thực hiện
+## 3. N — Negotiable: Clear Goal, Open Implementation
 
-Một story **Negotiable** là lời mời cộng tác, có thể trao đổi phạm vi và cách thực hiện để tìm phương án tốt nhất. Story không nên khóa quá sớm một thiết kế mà nhóm chưa xác nhận có giải quyết đúng vấn đề.
+A **Negotiable** story is an invitation to collaborate, leaving room to discuss scope and implementation to find the best approach. A story should not prematurely lock in a design the team has not verified actually solves the problem.
 
-Ví dụ chưa tốt:
+Weak example:
 
-> Là người bệnh, tôi muốn một popup màu xanh rộng 600 px, có ba nút và thư viện lịch X, để chọn lịch khám.
+> As a patient, I want a 600 px blue popup with three buttons and calendar library X, so that I can pick an appointment.
 
-Câu này trộn nhu cầu với thiết kế và công nghệ. Nếu không có lý do bắt buộc, nhóm mất cơ hội tìm giải pháp thuận tiện hơn trên điện thoại.
+This mixes need with design and technology. Without a mandatory reason, the team loses the chance to find a solution that works better on mobile devices.
 
-Ví dụ tốt hơn:
+Better example:
 
-> Là người bệnh, tôi muốn nhận biết ngay những khung giờ còn chỗ khi chọn ngày khám, để tránh mất thời gian thử từng khung không khả dụng.
+> As a patient, I want to immediately recognize available slots when choosing a visit date, so that I avoid wasting time trying unavailable times.
 
-Nhóm có thể trao đổi xem nên làm danh sách, lịch tuần, bộ lọc hay cách hiển thị khác; thử bản mẫu với người dùng trước khi chọn. **Mục tiêu được giữ rõ, giải pháp có không gian thương lượng.**
+The team can discuss whether a list, weekly calendar, filters, or another display works best, and test prototypes with users before committing. **The goal stays clear; the solution remains negotiable.**
 
-### Negotiable không phải “muốn đổi gì cũng được”
+### Negotiable Does Not Mean "Anything Goes"
 
-Những ràng buộc đã được xác nhận vẫn có thể là bắt buộc:
+Confirmed constraints can still be mandatory:
 
-- Chính sách nghiệp vụ đã được người có thẩm quyền quyết định.
-- Bảo mật, quyền riêng tư và khả năng truy cập cần thiết.
-- Giao diện tích hợp mà hệ thống khác thực sự phụ thuộc.
-- Điều kiện chấp nhận quan trọng để ngăn sai dữ liệu hoặc thao tác gây hại.
+- Business policies decided by authorized stakeholders.
+- Required security, privacy, and accessibility standards.
+- Integration interfaces other systems truly rely on.
+- Key acceptance conditions preventing data corruption or harmful actions.
 
-Ví dụ, nhóm có thể thương lượng cách hiển thị trạng thái, **nhưng không được tự tuyên bố “đã xác nhận lịch” khi chưa giữ được chỗ**. Thương lượng ở đây là tìm cách đạt kết quả trong các giới hạn thực tế, không phải bỏ tiêu chuẩn chất lượng hoặc quyết định nghiệp vụ.
+For instance, the team can negotiate how status is displayed, **but cannot declare "appointment confirmed" before actually reserving the slot**. Negotiation means finding ways to meet the outcome within real boundaries, not dropping quality standards or business rules.
 
-**Câu hỏi kiểm tra:** “Đâu là mục tiêu bắt buộc, đâu là đề xuất giải pháp, và lựa chọn nào vẫn có thể thay đổi nếu chúng ta học được điều mới?”
+**Check question:** "What is the mandatory goal, what is a proposed solution, and which choices can still change if we learn something new?"
 
-## 4. V — Valuable: tạo ra giá trị có thể giải thích
+## 4. V — Valuable: Producing Explainable Value
 
-**Valuable** là tiêu chí giữ story gắn với lý do tồn tại của sản phẩm. Sau khi hoàn thành, phải có **người hoặc nhóm hưởng lợi** và một thay đổi có ích có thể mô tả được.
+**Valuable** keeps the story tied to why the product exists. Once finished, there must be **a person or group who benefits** and an explainable useful change.
 
-Hai tầng giá trị thường gặp:
+Two common levels of value:
 
-- **Giá trị trực tiếp:** Người dùng hoàn thành tác vụ, giảm nhầm lẫn, tiết kiệm thời gian hoặc giảm sai sót.
-- **Giá trị hỗ trợ:** Sản phẩm an toàn, ổn định, giảm rủi ro, giảm thời gian phục hồi, cho phép thay đổi trong tương lai với chi phí hợp lý.
+- **Direct value:** Users complete a task, experience less confusion, save time, or make fewer mistakes.
+- **Supporting value:** The product becomes safer, more stable, lower risk, faster to recover, or cheaper and safer to change in the future.
 
-### Phân biệt hoạt động, đầu ra và kết quả
+### Distinguishing Activity, Output, and Outcome
 
-| Cấp độ | Ví dụ | Có chứng minh giá trị cuối cùng chưa? |
+| Level | Example | Proves Final Value Yet? |
 | --- | --- | --- |
-| Hoạt động | Viết code API lịch khám | Chưa; chỉ mô tả công việc |
-| Đầu ra | Có API và màn hình hiển thị lịch trống | Có khả năng mới, cần kiểm chứng chất lượng |
-| Kết quả người dùng | Người bệnh tìm được giờ phù hợp và hiểu khung giờ nào có thể đặt | Có bằng chứng gần với giá trị |
-| Tác động sản phẩm | Tăng tỷ lệ tự đặt lịch thành công, giảm lượt gọi hỏi giờ khám | Liên hệ trực tiếp hơn với Product Goal, vẫn cần đo đáng tin |
+| Activity | Writing schedule API code | No; describes effort only |
+| Output | API and open-slots screen exist | Provides a new capability; quality still needs verification |
+| User outcome | Patients find suitable slots and understand which times are bookable | Evidence closer to real value |
+| Product impact | Higher self-booking rate, fewer phone calls asking for hours | Connects more directly to Product Goal; still needs reliable measurement |
 
-Một user story như “Tạo API lấy lịch” thiếu góc nhìn giá trị nếu không có ngữ cảnh. Có thể viết:
+A story like "Build schedule API" lacks a value lens without context. You can write:
 
-> Là người bệnh, tôi muốn thấy lịch khám còn chỗ theo ngày, để quyết định nên đến cơ sở nào.
+> As a patient, I want to see open clinic slots by date, so that I can decide which clinic to visit.
 
-Sau đó triển khai API là **công việc con** để hỗ trợ story. Tuy nhiên, nếu thay đổi cốt lõi là nâng cấp nền tảng giám sát, bảo mật hoặc di chuyển dữ liệu, có thể ghi đó là **Product Backlog Item kỹ thuật** kèm giá trị và rủi ro được giảm, thay vì cố gán vai trò người dùng một cách thiếu tự nhiên.
+Implementing the API then becomes a **supporting sub-task** for the story. However, if the core change is upgrading monitoring, security, or migrating data, record it as a **technical Product Backlog Item** noting the value and risk reduced, rather than forcing an unnatural user role onto it.
 
-### Giá trị là một giả thuyết cần xác nhận
+### Value Is a Hypothesis to Confirm
 
-Một câu “để người dùng dễ dàng hơn” vẫn còn mơ hồ. Hãy hỏi:
+"So that it is easier for users" is still vague. Ask:
 
-- Người dùng nào? Trong tình huống nào? Khó khăn hiện tại là gì?
-- Điều gì có thể quan sát để biết tình huống đã cải thiện?
-- Story đóng góp ra sao cho **Product Goal** hoặc mục tiêu sản phẩm hiện tại?
-- Những chỉ số bảo vệ nào phải giữ: lỗi đặt trùng, hiệu năng, khả năng truy cập?
+- Which users? In what situation? What is their current obstacle?
+- What observable change indicates the situation improved?
+- How does the story contribute to the **Product Goal** or current product objective?
+- Which guardrail metrics must hold: double-booking errors, performance, accessibility?
 
-Nếu chỉ vài người dùng thích bản mẫu, nhóm đã có tín hiệu ban đầu nhưng chưa chắc kết quả tồn tại trên quy mô lớn. Agile sử dụng phản hồi sớm để học và điều chỉnh, **không coi việc viết phần “để...” là bằng chứng giá trị**.
+If only a few users like a prototype, the team has an early signal, not proof the outcome holds at scale. Agile uses early feedback to learn and adapt, **not treating writing "so that..." as proof of value**.
 
-**Câu hỏi kiểm tra:** “Nếu bỏ story này khỏi backlog, ai bị mất khả năng gì hoặc rủi ro nào không được giảm?”
+**Check question:** "If we removed this story from the backlog, who would lose what capability or which risk would go unmitigated?"
 
-## 5. E — Estimable: hiểu đủ để dự báo và nhận diện bất định
+## 5. E — Estimable: Understood Enough to Forecast and Spot Uncertainty
 
-Một story **Estimable** khi nhóm có đủ thông tin về phạm vi, tình huống, phụ thuộc và rủi ro để **ước lượng ở mức hữu ích cho kế hoạch**. Không bắt buộc mọi story phải có số story point, số giờ chính xác hoặc một kỹ thuật ước lượng duy nhất.
+A story is **Estimable** when the team knows enough about scope, scenarios, dependencies, and risks to **estimate at a level useful for planning**. Not every story needs story points, exact hour counts, or one mandatory estimation technique.
 
-Thực tế, ước lượng luôn có độ bất định. “Ước lượng được” không đồng nghĩa với dự báo chắc chắn; chỉ có nghĩa là mức độ thiếu thông tin không còn khiến mọi lựa chọn thực hiện khác nhau quá xa.
+In reality, estimates always carry uncertainty. "Estimable" does not mean guaranteed certainty; it means missing information is no longer large enough to make implementation options vary wildly.
 
-### Dấu hiệu story chưa đủ điều kiện để ước lượng
+### Signs a Story Is Not Ready to Estimate
 
-> “Là người bệnh, tôi muốn hệ thống đặt lịch thông minh cho mọi cơ sở để được phục vụ nhanh nhất.”
+> "As a patient, I want an intelligent booking system across all clinics so that I get served fastest."
 
-Nhóm chưa biết “thông minh” theo tiêu chí gì, dữ liệu các cơ sở có gì, có bao nhiêu loại lịch, thuật toán có cần tối ưu hành trình hay chỉ hiển thị chỗ trống, và thế nào là “nhanh nhất”. Hai người có thể ước lượng rất khác nhau vì đang tưởng tượng những sản phẩm khác nhau.
+The team does not know what "intelligent" means, what clinic data exists, how many schedule types exist, whether algorithms must optimize travel or just show open times, and what "fastest" means. Two people could give vastly different estimates because they are imagining completely different products.
 
-Các câu hỏi làm rõ:
+Clarifying questions:
 
-1. Phạm vi cơ sở khám nào trong lần bàn giao đầu tiên?
-2. Quy tắc “còn chỗ” do hệ thống nào cung cấp?
-3. Tần suất cập nhật và cách xử lý dữ liệu không đồng bộ?
-4. Điều kiện nào xác nhận thành công hoặc thất bại?
-5. Có giới hạn bảo mật, dữ liệu nhạy cảm hoặc khả năng truy cập nào?
-6. Những điều chưa biết nào cần thử trước khi ước lượng phần còn lại?
+1. Which clinics are in scope for the first delivery?
+2. Which system supplies the "available" rule?
+3. How often does schedule data sync, and how are stale states handled?
+4. What conditions verify success or failure?
+5. Are there security, sensitive-data, or accessibility limits?
+6. Which unknowns need testing before estimating the rest?
 
-### Khi bất định kỹ thuật lớn: dùng phép nghiên cứu có giới hạn
+### When Technical Uncertainty Is High: Use a Timeboxed Experiment
 
-Ví dụ nhóm chưa biết API của đối tác có trả về khung giờ trống đáng tin không. Có thể tạo một hạng mục nghiên cứu ngắn có giới hạn thời gian (**timeboxed spike**) với mục tiêu:
+Suppose the team does not know whether a partner API returns open slots reliably. They can create a short timeboxed research item (**timeboxed spike**) with the goal:
 
-> Trong một khoảng thời gian đã thống nhất, thử tích hợp API trên môi trường phù hợp, ghi nhận dữ liệu trả về, các lỗi thường gặp, giới hạn tốc độ và đề xuất phương án xử lý.
+> Within an agreed timeframe, test integrating the API in an appropriate environment, record returned payloads, common errors, rate limits, and recommend an implementation approach.
 
-**Kết quả của spike là kiến thức và quyết định kỹ thuật**, không phải mặc nhiên là Increment có giá trị người dùng. Sau đó nhóm quay lại làm rõ hoặc chia story bàn giao. Đừng dùng spike như cách kéo dài nghiên cứu vô hạn.
+**A spike's output is knowledge and technical decisions**, not automatically a user-valuable Increment. Afterward, the team returns to clarify or split delivery stories. Never use spikes as an excuse for endless research.
 
-### Ước lượng phục vụ lập kế hoạch
+### Estimation Serves Planning
 
-Nhóm có thể dùng thảo luận tương đối, story point, dự báo bằng throughput/cycle time hoặc cách khác phù hợp. Quan trọng là **nêu được lý do khác biệt**. Nếu có người dự kiến một ngày và người khác hai tuần, hãy hỏi mỗi người đang bao gồm những ngoại lệ, kiểm thử và phụ thuộc nào.
+Teams can use relative discussion, story points, throughput/cycle-time forecasting, or another fitting approach. What matters is **surfacing reasons for differences**. If one person expects one day and another expects two weeks, ask what edge cases, tests, and dependencies each is including.
 
-**Câu hỏi kiểm tra:** “Nhóm có thể nói ra các giả định chính và khoảng rủi ro của ước lượng chưa? Nếu chưa, điều gì cần kiểm chứng trước?”
+**Check question:** "Can the team state its main assumptions and estimate risk range? If not, what needs verifying first?"
 
-## 6. S — Small: đủ nhỏ để hoàn thành, nhận phản hồi và đổi hướng
+## 6. S — Small: Small Enough to Finish, Get Feedback, and Pivot
 
-Một story **Small** khi nhóm có thể tạo phần giá trị hoàn chỉnh và kiểm chứng trong **khoảng thời gian làm việc phù hợp**. Với nhóm Scrum, một hướng dẫn thực tế là story nên đủ nhỏ để hoàn thành trong một Sprint; đây **không phải điều kiện bắt buộc của Scrum Guide** cho mọi Product Backlog Item, và không có một kích thước tiêu chuẩn áp dụng cho mọi đội.
+A story is **Small** when the team can build and verify a complete slice of value within a **reasonable working window**. For Scrum teams, a practical guideline is fitting within one Sprint; this **is not a mandatory Scrum Guide rule** for every Product Backlog Item, and no single size fits all teams.
 
-Story quá lớn thường trộn nhiều đối tượng, hành trình, kênh sử dụng và ngoại lệ. Nó làm tăng thời gian chờ nhận phản hồi và khiến ước lượng thiếu tin cậy.
+Oversized stories typically bundle multiple actors, journeys, channels, and exceptions. They lengthen wait times for feedback and make estimates unreliable.
 
-### Ví dụ story quá lớn
+### Example of an Oversized Story
 
-> Là người bệnh, tôi muốn tìm bác sĩ, so sánh cơ sở, đặt lịch, thanh toán, đổi lịch, hủy lịch và nhận thông báo trên mọi thiết bị, để chủ động chăm sóc sức khỏe.
+> As a patient, I want to search doctors, compare clinics, book appointments, pay, reschedule, cancel, and get notifications across all devices, so that I manage my health proactively.
 
-Nhu cầu tổng thể có ý nghĩa, nhưng **không nên coi cả hành trình là một story nhỏ**. Nhóm có thể xem đây là epic hoặc phạm vi sản phẩm cần chia thành các khả năng bàn giao dần.
+The overall need makes sense, yet **the whole journey should not be treated as one small story**. Treat this as an epic or product scope to split into incrementally deliverable capabilities.
 
-### Những trục chia story thường hữu ích
+### Useful Axes for Splitting Stories
 
-| Trục chia | Ví dụ | Điều cần giữ |
+| Splitting Axis | Example | What to Preserve |
 | --- | --- | --- |
-| **Bước trong hành trình** | Xem lịch còn chỗ → gửi yêu cầu đặt → xem kết quả xác nhận | Mỗi bước có kết quả dùng được và điều kiện rõ |
-| **Nhóm người dùng / bối cảnh** | Một cơ sở thí điểm trước; nhiều cơ sở sau | Không khiến phiên bản đầu vi phạm nhu cầu bắt buộc của nhóm thử |
-| **Quy tắc nghiệp vụ** | Lịch khám thông thường trước; lịch cần phê duyệt đặc biệt sau | Không bỏ quy tắc quan trọng để bảo đảm tính đúng |
-| **Kênh sử dụng** | Luồng web cơ bản trước; trải nghiệm tối ưu kênh khác sau | Không tuyên bố đã hỗ trợ kênh chưa làm |
-| **Độ phức tạp của hành vi** | Tìm lịch theo ngày trước; lọc nhiều tiêu chí và gợi ý nâng cao sau | Phần đơn giản phải thực sự giải quyết một vấn đề |
-| **Mức độ chính xác / trình bày** | Danh sách lịch rõ ràng trước; xem lịch dạng tuần sau nếu có nhu cầu | Không đổi chất lượng bắt buộc lấy tốc độ |
-| **Nguồn dữ liệu / phạm vi tích hợp** | Một nguồn dữ liệu có thể kiểm chứng trước; nhiều nguồn sau | Minh bạch giới hạn; không hiển thị dữ liệu thiếu như đầy đủ |
+| **Workflow step** | View open slots → submit booking request → view confirmation | Each step has usable results and clear conditions |
+| **User group / context** | One pilot clinic first; multiple clinics later | Do not let the first version violate mandatory pilot user needs |
+| **Business rule** | Standard appointments first; special-approval slots later | Do not drop essential rules required for correctness |
+| **Channel** | Basic web flow first; optimized other channels later | Never claim support for unbuilt channels |
+| **Behavior complexity** | Search by date first; multi-criteria filtering and smart suggestions later | The simple version must still solve a real problem |
+| **Fidelity / presentation** | Clear slot list first; weekly calendar view later if needed | Never trade mandatory quality for speed |
+| **Data source / integration scope** | One verifiable schedule source first; multiple sources later | Be transparent about limits; never present partial data as complete |
 
-Đây là các trục lựa chọn, **không phải công thức phải làm theo thứ tự cố định**. Nếu tính đúng đắn đòi hỏi xử lý đồng thời hoặc kiểm soát truy cập ngay trong lát cắt đầu, hãy đưa vào phần đầu thay vì đẩy sang “giai đoạn sau”.
+These are selectable axes, **not a fixed sequential formula**. If correctness requires concurrency handling or access control in the very first slice, include it upfront rather than pushing it to "phase two."
 
-### Lát cắt dọc thay vì chia theo lớp kỹ thuật
+### Vertical Slices Instead of Technical-Layer Splits
 
 ~~~mermaid
 flowchart TD
-    A["Epic: Người bệnh tự đặt lịch khám đáng tin cậy"] --> B["Story 1: Xem giờ trống của một cơ sở theo ngày"]
-    A --> C["Story 2: Gửi yêu cầu đặt một khung giờ và xem kết quả"]
-    A --> D["Story 3: Xem hoặc hủy lịch theo quy tắc đã xác nhận"]
-    B --> E["Mỗi story đi qua UI + logic + dữ liệu + kiểm thử cần thiết"]
+    A["Epic: Patients book appointments reliably"] --> B["Story 1: View open slots at one clinic by date"]
+    A --> C["Story 2: Request a chosen slot and view result"]
+    A --> D["Story 3: View or cancel booking per confirmed rules"]
+    B --> E["Each story spans UI + logic + data + required tests"]
     C --> E
     D --> E
 ~~~
 
-Một lát cắt cần có **tiêu chí thành công và phản hồi riêng**. Nếu chỉ làm “tạo bảng lịch” thì chưa có hành vi người dùng để thử. Nếu story “xem giờ trống” phải chờ đến khi có toàn bộ thanh toán và nhắc lịch, cần xem lại cách giải phóng phụ thuộc.
+Each slice needs **its own success criteria and feedback loop**. Simply "creating the schedule table" offers no user behavior to test. If "view open slots" has to wait until full payment and SMS reminders exist, revisit how dependencies are decoupled.
 
-### Khi chia quá nhỏ cũng gây hại
+### When Splitting Too Small Also Hurts
 
-Các hạng mục như “thêm một nhãn”, “đổi tên biến”, “viết một endpoint” có thể là **task** phù hợp bên trong story hoặc một sửa lỗi độc lập, nhưng không tự động là user story tốt. Chia quá nhỏ có thể làm mất ngữ cảnh và khiến backlog đầy các mảnh khó thấy giá trị.
+Items like "add a label," "rename a variable," or "write an endpoint" can be valid **tasks** inside a story or an isolated bug fix, yet are not automatically good user stories. Splitting too fine loses context and fills the backlog with fragments showing little visible value.
 
-**Câu hỏi kiểm tra:** “Sau khi hoàn thành story này, có phần hành vi nào đủ ý nghĩa để người dùng, stakeholder hoặc hệ thống kiểm chứng không?”
+**Check question:** "Once this story is complete, is there a meaningful piece of behavior for users, stakeholders, or consuming systems to verify?"
 
-## 7. T — Testable: xác nhận được điều đã thống nhất
+## 7. T — Testable: Confirming What Was Agreed
 
-Một story **Testable** khi nhóm có thể xác định **bằng chứng quan sát được** để trả lời “đã đáp ứng kỳ vọng chưa?”. Chỉ viết “hệ thống phải tốt, nhanh và dễ dùng” không cho biết mức đạt, điều kiện đo hoặc hành vi cần xác nhận.
+A story is **Testable** when the team can define **observable evidence** to answer "has it met expectations?" Saying "the system must be good, fast, and easy to use" gives no pass bar, measurement condition, or verifiable behavior.
 
-Tiêu chí chấp nhận (**acceptance criteria**) thường giúp cụ thể hóa story; các kiểm thử tự động hoặc kiểm thử với người dùng giúp lấy bằng chứng. **Testable không đồng nghĩa với việc mọi khía cạnh đều phải tự động hóa**: khả dụng có thể cần quan sát người dùng, còn hiệu năng phải đo trong điều kiện xác định.
+**Acceptance criteria** typically concretize the story; automated tests or user testing supply evidence. **Testable does not mean every aspect must be automated**: usability may require user observation, while performance must be measured under defined conditions.
 
-### Từ phát biểu mơ hồ tới điều kiện kiểm chứng
+### From Vague Statements to Verifiable Conditions
 
-| Mơ hồ | Cách làm rõ có thể kiểm chứng |
+| Vague | Verifiable Clarification |
 | --- | --- |
-| “Trang lịch phải nhanh” | Định nghĩa ngưỡng thời gian phản hồi, thiết bị, lưu lượng, nguồn dữ liệu và cách đo phù hợp |
-| “Hiển thị thông báo dễ hiểu” | Cho người dùng mục tiêu thực hiện tác vụ và xác định đúng trạng thái; ghi tiêu chí quan sát |
-| “Không cho đặt trùng” | Khi chỉ còn một chỗ và hai yêu cầu đồng thời, tối đa một yêu cầu được xác nhận |
-| “Chức năng hoạt động tốt trên di động” | Xác định nhóm kích thước màn hình và tác vụ quan trọng, kiểm tra thao tác và khả năng truy cập |
-| “Xử lý mọi lỗi” | Liệt kê lỗi có tác động cao và hành vi mong đợi; lỗi không xác định phải có phương án an toàn phù hợp |
+| "The schedule page must be fast" | Define response-time target, device, load, data source, and measurement method |
+| "Show understandable messages" | Have target users perform the task and accurately identify status; record observation criteria |
+| "Prevent double booking" | When one slot remains and two concurrent requests arrive, at most one is confirmed |
+| "Works well on mobile" | Define screen-size groups and critical tasks; check interactions and accessibility |
+| "Handle all errors" | List high-impact failures and expected behavior; unknown failures must fail safely |
 
-Trường hợp có số đo, **ngưỡng cụ thể phải do nhóm xác định theo bối cảnh**. Ví dụ “p95 dưới 500 ms” có thể là một mục tiêu thử nghiệm ở một hệ thống nhất định, nhưng không phải chuẩn phổ quát cho mọi sản phẩm.
+When numbers are used, **specific thresholds must be set by the team for its context**. For example, "p95 under 500 ms" might be a target tested in one system, not a universal standard for every product.
 
-### Given–When–Then giúp kiểm tra cách hiểu chung
+### Given–When–Then Checks Shared Understanding
 
-Giả sử story:
+Suppose the story is:
 
-> Là người bệnh, tôi muốn xem các giờ còn trống ở một cơ sở theo ngày, để biết khi nào có thể đặt lịch.
+> As a patient, I want to see open slots at a clinic by date, so that I know when I can book.
 
-Nhóm thống nhất các quy tắc minh họa:
+The team agrees on illustrative rules:
 
-1. Người dùng chọn một cơ sở và một ngày.
-2. Hệ thống chỉ hiển thị giờ còn chỗ theo nguồn dữ liệu lịch đã thống nhất.
-3. Nếu không có giờ còn chỗ, hiển thị thông báo rõ và gợi ý chọn ngày khác.
-4. Khi không truy vấn được lịch, không được hiển thị dữ liệu cũ như thể đó là dữ liệu đang chắc chắn còn chỗ.
-5. Thời gian hiển thị theo múi giờ của cơ sở; điều này phải được làm rõ với nghiệp vụ và người dùng.
+1. The user picks a clinic and a date.
+2. The system displays only open slots from the agreed schedule data source.
+3. If no slots are open, display a clear message and prompt picking another date.
+4. When schedule data cannot be retrieved, never display stale data as guaranteed availability.
+5. Times display in the clinic's time zone; verify this with business and users.
 
-Ví dụ kiểm thử chấp nhận theo định dạng **Given–When–Then**:
+Example acceptance tests in **Given–When–Then** format:
 
 ~~~gherkin
-Tính năng: Xem khung giờ còn chỗ
+Feature: View open appointment slots
 
-  Kịch bản: Có hai khung giờ còn chỗ trong ngày
-    Cho cơ sở A sử dụng múi giờ Asia/Ho_Chi_Minh
-    Và ngày 12/12/2026 có hai giờ còn chỗ là 09:00 và 10:30
-    Khi người bệnh chọn cơ sở A và ngày 12/12/2026
-    Thì hệ thống hiển thị giờ 09:00 và 10:30
-    Và không hiển thị các giờ đã hết chỗ như còn trống
+  Scenario: Two open slots exist on the day
+    Given clinic A uses time zone Asia/Ho_Chi_Minh
+    And on 2026-12-12 two slots are open at 09:00 and 10:30
+    When the patient selects clinic A and date 2026-12-12
+    Then the system displays 09:00 and 10:30
+    And does not show full slots as available
 
-  Kịch bản: Không có giờ còn chỗ
-    Cho cơ sở A không còn khung giờ trống trong ngày đã chọn
-    Khi người bệnh xem lịch của ngày đó
-    Thì hệ thống thông báo không còn khung giờ phù hợp
-    Và người bệnh có thể chọn một ngày khác
+  Scenario: No open slots left
+    Given clinic A has no open slots on the selected date
+    When the patient views that day's schedule
+    Then the system informs them no suitable slots remain
+    And the patient can select another date
 
-  Kịch bản: Không thể lấy dữ liệu lịch
-    Cho dịch vụ cung cấp lịch hiện không phản hồi
-    Khi người bệnh xem các khung giờ
-    Thì hệ thống thông báo chưa thể tải lịch
-    Và không hiển thị giờ chưa được xác thực như thể chắc chắn còn chỗ
+  Scenario: Unable to fetch schedule data
+    Given the schedule provider service is unresponsive
+    When the patient views appointment slots
+    Then the system reports the schedule cannot be loaded right now
+    And does not present unverified times as confirmed open slots
 ~~~
 
-Các dữ liệu trong ví dụ chỉ dùng để giải thích cách viết tiêu chí; không phải lịch khám thật. Khi đưa vào hệ thống, nhóm cần kiểm tra cả điều kiện dữ liệu, quyền truy cập và cách hiện thực phụ thuộc.
+The data in these examples only illustrates how to write criteria; it is not a real clinic schedule. In a live system, teams also check data conditions, permissions, and dependency implementations.
 
-### Acceptance criteria khác Definition of Done
+### Acceptance Criteria Differ from Definition of Done
 
-| Khái niệm | Đối tượng và mục đích | Ví dụ |
+| Concept | Subject and Purpose | Example |
 | --- | --- | --- |
-| **Acceptance criteria** | Kỳ vọng riêng của một story / Product Backlog Item | Không có giờ trống thì hiển thị thông báo; không hiển thị lịch lỗi là còn trống |
-| **Definition of Done (DoD)** | Chuẩn chất lượng chung để Increment được coi là hoàn thành | Kiểm thử cần thiết đạt, mã tích hợp, bảo mật và kiểm tra chất lượng theo tiêu chuẩn nhóm |
+| **Acceptance criteria** | Specific expectations for one story / Product Backlog Item | Show notice when no slots remain; never present stale error data as open |
+| **Definition of Done (DoD)** | Shared quality bar for an Increment to be considered complete | Required tests pass, code integrated, security and quality checks met per team standards |
 
-Trong Scrum, **Definition of Done là commitment gắn với Increment**. Đáp ứng acceptance criteria nhưng **chưa đạt DoD** không làm Increment trở thành đã hoàn thành. Ngược lại, một Increment đạt DoD chưa chứng minh người dùng thấy tính năng có giá trị; vẫn cần quan sát outcome sau khi đưa vào ngữ cảnh phù hợp.
+In Scrum, **the Definition of Done is a commitment attached to the Increment**. Meeting acceptance criteria while **failing DoD** does not make an Increment complete. Conversely, an Increment meeting DoD does not prove users find the feature valuable; outcomes still need observation in a real context.
 
-**Câu hỏi kiểm tra:** “Nếu hai người độc lập thử story này, họ có thể quan sát và đi đến cùng kết luận đạt/chưa đạt dựa trên các ví dụ đã thống nhất không?”
+**Check question:** "If two people test this story independently, can they observe and reach the same pass/fail conclusion based on the agreed examples?"
 
-## 8. Ví dụ trọn vẹn: cải thiện một story qua sáu tiêu chí INVEST
+## 8. Full Example: Improving a Story Across All Six INVEST Criteria
 
-### Bản nháp ban đầu
+### Initial Draft
 
-> “Là người dùng, tôi muốn có hệ thống đặt lịch hoàn chỉnh, nhanh và hiện đại, gồm đăng ký, tìm bác sĩ, lọc cơ sở, giữ chỗ, thanh toán và nhắc lịch bằng SMS, để đặt lịch tiện lợi.”
+> "As a user, I want a complete, fast, modern booking system including signup, doctor search, clinic filtering, slot reservation, payment, and SMS reminders, so that booking is convenient."
 
-**Đánh giá ban đầu:**
+**Initial assessment:**
 
-| Tiêu chí | Vấn đề ở bản nháp |
+| Criterion | Issue in Draft |
 | --- | --- |
-| **Independent** | Nhiều mảng chỉ có ý nghĩa khi hoàn thành toàn bộ luồng lớn |
-| **Negotiable** | Ấn định sẵn SMS và nhiều thành phần giải pháp |
-| **Valuable** | “Tiện lợi” và “người dùng” quá chung; chưa rõ vấn đề đang ưu tiên |
-| **Estimable** | Chưa rõ phạm vi cơ sở, thanh toán, lịch bác sĩ, tích hợp và quy tắc |
-| **Small** | Gom nhiều hành trình và khả năng trong một story |
-| **Testable** | “Nhanh”, “hiện đại”, “hoàn chỉnh” thiếu điều kiện kiểm chứng |
+| **Independent** | Many parts only make sense once the huge flow finishes |
+| **Negotiable** | Pre-locks SMS and several solution components |
+| **Valuable** | "Convenient" and "user" are too generic; priority problem unclear |
+| **Estimable** | Clinic scope, payment, doctor schedules, integrations, and rules unknown |
+| **Small** | Bundles multiple journeys and capabilities into one story |
+| **Testable** | "Fast," "modern," "complete" lack verification conditions |
 
-Nhóm không nên sửa bản nháp chỉ bằng cách thêm từ vào câu. Họ cần trao đổi để phát hiện **mục tiêu và giả định nào đáng kiểm chứng trước**.
+The team should not fix the draft just by tweaking words. They should converse to uncover **which goal and assumption is worth testing first**.
 
-### Bước 1 — Làm rõ vấn đề và người dùng
+### Step 1 — Clarify the Problem and User
 
-Sau khi trao đổi với đại diện cơ sở và quan sát người đặt lịch, nhóm có giả thuyết:
+After talking with clinic staff and observing people trying to book, the team forms a hypothesis:
 
-> Người bệnh tại cơ sở A bỏ dở vì khó xác định ngày nào còn giờ khám phù hợp.
+> Patients at clinic A drop off because it is hard to tell which days still have suitable appointment slots.
 
-Nhóm chọn một lát cắt trước khi xây cả hệ thống thanh toán, đổi lịch và SMS:
+The team chooses a slice before building payment, rescheduling, and SMS:
 
-> **Story A:** Là người bệnh muốn khám tại cơ sở A, tôi muốn xem các giờ còn trống theo ngày, để chọn được ngày có khả năng đặt lịch phù hợp.
+> **Story A:** As a patient wanting to visit clinic A, I want to see open slots by date, so that I can pick a day with viable booking times.
 
-Chưa có nghĩa là nhóm đã chứng minh vấn đề; đây là **lát cắt để kiểm chứng giả thuyết**.
+This does not mean the team has proven the problem; it is **a slice to test the hypothesis**.
 
-### Bước 2 — Xác định giới hạn của lát cắt
+### Step 2 — Define Slice Boundaries
 
-Phạm vi đầu tiên gồm:
+Initial scope includes:
 
-- Chỉ **một cơ sở A** với nguồn lịch đã được xác định.
-- Người bệnh chọn ngày và xem giờ còn trống, kể cả trạng thái không có chỗ.
-- Không tự động giữ chỗ khi chỉ xem lịch.
-- Không tuyên bố có thể đặt thành công nếu chưa triển khai quy trình xác nhận.
-- Trình bày rõ khi dữ liệu lịch lỗi hoặc chưa được cập nhật.
+- Only **clinic A** with an agreed schedule source.
+- Patients pick a date and view open slots, including the "no slots" state.
+- Do not automatically hold slots just by viewing the schedule.
+- Do not claim booking succeeded until a real confirmation flow exists.
+- Clearly indicate when schedule data fails or is out of date.
 
-Nhóm ghi rõ những yêu cầu **ngoài phạm vi lần đầu**: thanh toán, nhắc SMS, nhiều cơ sở, đổi/hủy lịch. Nếu quy tắc về khả năng hiển thị giờ trống phụ thuộc quyền truy cập hoặc dữ liệu nhạy cảm, vẫn phải xử lý ràng buộc đó ngay.
+The team explicitly marks **out of scope for slice 1**: payment, SMS reminders, multi-clinic support, rescheduling/canceling. If slot visibility rules depend on permissions or sensitive data, address those constraints immediately.
 
-### Bước 3 — Đặt tiêu chí chấp nhận
+### Step 3 — Set Acceptance Criteria
 
-| Tình huống | Mong đợi |
+| Scenario | Expectation |
 | --- | --- |
-| Ngày có giờ còn chỗ | Chỉ hiển thị những giờ còn chỗ của cơ sở và ngày được chọn |
-| Ngày không còn giờ | Hiển thị trạng thái không có giờ và cho phép chọn ngày khác |
-| Dịch vụ lịch không phản hồi | Không biểu diễn dữ liệu chưa xác nhận như lịch còn chỗ; có thông báo phù hợp |
-| Người dùng đổi ngày | Danh sách giờ thay đổi theo ngày được chọn, không giữ kết quả của ngày cũ như thể đúng |
-| Múi giờ | Hiển thị theo quy tắc múi giờ đã thống nhất với cơ sở |
+| Date has open slots | Only open slots for the chosen clinic and date appear |
+| Date has no open slots | Show empty-slots state and allow picking another date |
+| Schedule service unresponsive | Never show unverified data as open slots; show suitable message |
+| User switches date | Slot list updates for the newly selected date instead of keeping stale results |
+| Time zone | Display times using the time zone agreed with the clinic |
 
-Kèm kiểm thử kỹ thuật cần thiết và quan sát người dùng thử tác vụ “tìm một ngày có thể đến khám”. Dữ liệu người dùng giúp nhóm biết cách trình bày có dễ hiểu không; kiểm thử giúp xác nhận hệ thống tuân thủ quy tắc đã thống nhất.
+Pair with required technical tests and observe users attempting the task "find a day I can visit." User observation reveals whether presentation is clear; technical tests verify adherence to agreed rules.
 
-### Bước 4 — Xem lại INVEST sau cải thiện
+### Step 4 — Re-evaluate INVEST After Improvement
 
-| Tiêu chí | Đánh giá có điều kiện cho Story A |
+| Criterion | Conditional Assessment for Story A |
 | --- | --- |
-| **I** | Có thể kiểm chứng một khả năng xem lịch riêng; vẫn cần API và dữ liệu cơ sở A |
-| **N** | Người dùng cần thấy lịch còn chỗ; cách hiển thị vẫn có thể trao đổi và thử |
-| **V** | Giúp người bệnh quyết định ngày khám, liên hệ với mục tiêu tự phục vụ |
-| **E** | Phạm vi và nguồn dữ liệu đã giới hạn; cần xác nhận thêm nếu API không ổn định |
-| **S** | Một luồng nhỏ hơn nhiều so với toàn bộ đặt lịch; nhóm cần kiểm tra năng lực thực tế để biết có phù hợp Sprint không |
-| **T** | Có các tình huống cụ thể về ngày có/không có lịch, lỗi dữ liệu, đổi ngày và múi giờ |
+| **I** | Can verify viewing schedules independently; still needs clinic A's API and data |
+| **N** | Users need to see open slots; display layout remains open to discuss and test |
+| **V** | Helps patients choose a visit date, supporting self-service goals |
+| **E** | Scope and data source narrowed; verify further if the API is unstable |
+| **S** | Much smaller than full booking; check actual team capacity to confirm Sprint fit |
+| **T** | Concrete cases for open/full days, data errors, date switching, and time zone |
 
-Đánh giá là **nhận định của nhóm sau khi có thêm thông tin**, không thể thay bằng dấu tích tự động. Nếu phát hiện tích hợp lịch phức tạp hơn dự kiến, story vẫn có thể cần một spike kỹ thuật hoặc chia lại.
+This assessment is **the team's judgment given current information**, not an automated checkbox. If schedule integration proves trickier than expected, the story may still need a technical spike or further splitting.
 
-### Bước 5 — Quyết định story kế tiếp dựa trên phản hồi
+### Step 5 — Choose the Next Story Based on Feedback
 
-Nếu người bệnh hiểu lịch trống nhưng không biết liệu “chọn giờ” đã được xác nhận, nhóm có thể ưu tiên:
+If patients understand open slots yet do not know whether selecting a slot confirmed their visit, the team can prioritize:
 
-> **Story B:** Là người bệnh, tôi muốn gửi yêu cầu đặt một giờ đã chọn và biết kết quả xác nhận, để không phải gửi trùng hoặc gọi điện kiểm tra.
+> **Story B:** As a patient, I want to submit a request for a selected slot and see confirmation status, so that I avoid duplicate submissions or calling to verify.
 
-Story B cần làm rõ quy tắc giữ chỗ, xử lý cạnh tranh đồng thời và thông điệp khi xác nhận thất bại. Không nên chỉ ghép nút “Đặt ngay” vào Story A nếu hệ thống chưa có cơ chế xác nhận đáng tin cậy.
+Story B must clarify reservation rules, concurrent booking races, and failure messages. Do not simply slap a "Book Now" button onto Story A before reliable confirmation exists.
 
-Điều này minh họa chu trình **viết story → làm rõ → chia lát cắt → bàn giao → kiểm chứng → cập nhật backlog**, gắn INVEST với tư duy Agile thay vì dùng nó như bài kiểm tra lý thuyết.
+This illustrates the cycle **write story → clarify → slice → deliver → verify → adapt backlog**, tying INVEST to Agile thinking instead of using it as a theoretical exam.
 
-## 9. Thảo luận INVEST trong buổi backlog refinement
+## 9. Discussing INVEST During Backlog Refinement
 
-**Product Backlog refinement** là hoạt động liên tục chia nhỏ và làm rõ các Product Backlog Item. Có thể dùng INVEST theo trình tự ngắn để cải thiện chất lượng cuộc hội thoại.
+**Product Backlog refinement** is the ongoing activity of breaking down and clarifying Product Backlog Items. You can step through INVEST briefly to sharpen the conversation.
 
-### Quy trình thực hành gợi ý
+### Suggested Practice Flow
 
-1. **Nhắc lại Product Goal hoặc mục tiêu liên quan.** Story đang giải quyết vấn đề nào và vì sao được xem xét?
-2. **Đọc story bằng ngôn ngữ người dùng.** Người hưởng lợi, khả năng và kết quả mong muốn đã rõ chưa?
-3. **Xem I và V trước.** Có giá trị riêng và phụ thuộc nào khiến không thể giao phần nhỏ?
-4. **Xem N.** Những phần nào thực sự bắt buộc, phần nào là lựa chọn giải pháp?
-5. **Xem S và E.** Có thể thu hẹp phạm vi, chia lát cắt hoặc kiểm chứng bất định trước khi ước lượng?
-6. **Xem T.** Liệt kê các ví dụ chấp nhận, đặc biệt trường hợp biên, lỗi và các điều kiện quan trọng.
-7. **Chốt điều còn mở và việc tiếp theo.** Ghi quyết định, người phụ trách câu hỏi, phần cần nghiên cứu hoặc story được chia.
+1. **Restate the Product Goal or relevant objective.** What problem does this story address and why consider it now?
+2. **Read the story in user language.** Are beneficiary, capability, and desired outcome clear?
+3. **Check I and V first.** Is there standalone value, and which dependencies block delivering a small piece?
+4. **Check N.** Which parts are genuinely mandatory versus proposed solutions?
+5. **Check S and E.** Can we narrow scope, slice smaller, or test uncertainty before estimating?
+6. **Check T.** List acceptance examples, especially boundary cases, errors, and critical conditions.
+7. **Close open items and next steps.** Record decisions, question owners, research tasks, or split stories.
 
-Mỗi bước không nhất thiết tương ứng một cuộc họp. Một nhóm có Product Owner, Developers, người kiểm thử và chuyên gia nghiệp vụ đủ gần công việc có thể làm rõ ngay khi phát sinh câu hỏi. Với Kanban, nhóm có thể dùng những câu hỏi này trước khi kéo một mục vào làm; với Scrum, chúng giúp chuẩn bị cho Sprint Planning và bàn giao Increment có thể kiểm chứng.
+These steps do not require separate meetings. A team whose Product Owner, Developers, testers, and domain experts stay close to the work can clarify questions as they arise. In Kanban, teams can ask these questions before pulling an item; in Scrum, they help prepare for Sprint Planning and delivering verifiable Increments.
 
-### Những câu hỏi nên có người trả lời
+### Questions That Need Answers
 
-| INVEST | Câu hỏi gợi ý trong refinement | Ai nên góp thông tin? |
+| INVEST | Prompt Question in Refinement | Who Should Contribute? |
 | --- | --- | --- |
-| **I** | Story này đang chờ hạng mục nào? Có cách chia để giải phóng phụ thuộc không? | Developers, người phụ trách tích hợp, Product Owner |
-| **N** | Điều gì là mục tiêu, điều gì chỉ là phương án đề xuất? | Người hiểu người dùng, nghiệp vụ, thiết kế và kỹ thuật |
-| **V** | Nếu hoàn thành, ai được lợi và kết quả nào có thể thay đổi? | Product Owner, stakeholder, người dùng |
-| **E** | Bất định nào khiến ước lượng chênh lệch? Có thể thử trước không? | Developers, kiểm thử, chuyên gia kỹ thuật |
-| **S** | Có thể cắt một lát nhỏ dùng được trong kỳ này không? | Product Owner và Developers |
-| **T** | Có ví dụ đủ rõ cho cả luồng chính và lỗi quan trọng không? | Nghiệp vụ, Developers và kiểm thử |
+| **I** | Which item is this waiting on? Can we split to remove dependencies? | Developers, integration leads, Product Owner |
+| **N** | What is the goal versus a proposed approach? | People who know users, business, design, and engineering |
+| **V** | If finished, who benefits and what outcome could change? | Product Owner, stakeholders, users |
+| **E** | What uncertainty drives estimate variance? Can we test it first? | Developers, testers, technical specialists |
+| **S** | Can we cut a usable slice for this cycle? | Product Owner and Developers |
+| **T** | Do we have clear examples for both happy path and critical failures? | Business, Developers, and testers |
 
-Người ra quyết định ưu tiên và đánh đổi cần được xác định rõ. Trong Scrum, **Product Owner chịu trách nhiệm quản lý Product Backlog**; Developers chịu trách nhiệm tạo kế hoạch triển khai và chất lượng Increment. INVEST giúp trao đổi, **không thay thế các trách nhiệm này**.
+Accountability for priority and trade-offs must stay clear. In Scrum, **the Product Owner is accountable for Product Backlog management**; Developers are accountable for implementation plans and Increment quality. INVEST aids dialogue; **it does not replace these accountabilities**.
 
-## 10. INVEST có liên hệ thế nào với Sprint Goal và Definition of Ready?
+## 10. How INVEST Relates to Sprint Goal and Definition of Ready
 
-Ba khái niệm thường bị đánh đồng:
+Three concepts are often conflated:
 
-- **INVEST:** Heuristic kiểm tra chất lượng và khả năng làm rõ của một user story.
-- **Definition of Ready (DoR):** Một thỏa thuận tùy chọn mà một số nhóm dùng để xác định khi nào một hạng mục đủ thông tin để cân nhắc bắt đầu. **DoR không phải artifact hoặc commitment bắt buộc trong Scrum Guide.**
-- **Definition of Done (DoD):** Mô tả chính thức trạng thái của Increment khi đáp ứng những tiêu chuẩn chất lượng được yêu cầu; **DoD là commitment của Increment trong Scrum**.
+- **INVEST:** A heuristic for checking the quality and clarity of a user story.
+- **Definition of Ready (DoR):** An optional agreement some teams use to decide when an item has enough information to consider starting. **DoR is not a mandatory artifact or commitment in the Scrum Guide.**
+- **Definition of Done (DoD):** A formal description of the state of the Increment when it meets required quality measures; **DoD is the Scrum commitment for the Increment**.
 
-| Khía cạnh | INVEST | DoR (nếu nhóm dùng) | DoD |
+| Aspect | INVEST | DoR (if used) | DoD |
 | --- | --- | --- | --- |
-| Dùng khi nào? | Trong khám phá và refinement story | Trước khi nhận công việc theo chính sách nhóm | Khi đánh giá Increment đã hoàn thành |
-| Trọng tâm | Giá trị, kích thước, khả năng triển khai/kiểm chứng và tính linh hoạt | Thông tin, phụ thuộc hoặc điều kiện tối thiểu để bắt đầu | Chất lượng và sự hoàn thành của sản phẩm |
-| Bắt buộc theo Scrum Guide? | Không | Không | Có, dưới dạng commitment của Increment |
-| Có thay thế kết quả người dùng không? | Không | Không | Không |
+| When used? | During story discovery and refinement | Before pulling work per team policy | When assessing whether an Increment is complete |
+| Focus | Value, size, buildability/testability, flexibility | Minimum info, dependencies, or preconditions to start | Product quality and completeness |
+| Required by Scrum Guide? | No | No | Yes, as the Increment's commitment |
+| Replaces user outcomes? | No | No | No |
 
-Một story có vẻ đạt INVEST vẫn có thể bị xếp sau nếu **ít đóng góp cho Product Goal**. Một story chưa rõ có thể được ưu tiên nghiên cứu nếu chứa rủi ro lớn. Và một Increment không đạt DoD thì chưa được coi là hoàn thành chỉ vì story đã được đánh dấu “đạt INVEST”.
+A story that seems to satisfy INVEST can still rank lower if it **contributes little to the Product Goal**. An unclear story may be prioritized for discovery if it carries high risk. And an Increment failing DoD is not complete simply because its story was marked "INVEST-ready."
 
-### Tránh biến checklist thành cổng phê duyệt cứng nhắc
+### Avoid Turning Checklists into Rigid Approval Gates
 
-Nếu nhóm yêu cầu mọi story phải có sáu ô đều “100% đạt” trước khi thảo luận, họ dễ tạo thêm hàng chờ và hình thức. Thay vì vậy, xác định **điểm nào còn thiếu, ảnh hưởng ra sao và quyết định gì cần thực hiện**. Ví dụ:
+If a team demands every story score "100% green" across all six boxes before discussion, they create queues and bureaucracy. Instead, identify **what is missing, its impact, and what decision to make**. For example:
 
-> “Story có giá trị, nhỏ, có ví dụ chấp nhận, nhưng chưa ước lượng được vì API đối tác chưa rõ. Tạo phép thử tích hợp có giới hạn, cập nhật ước lượng và cân nhắc lại sau khi có kết quả.”
+> "Story is valuable, small, and has acceptance examples, yet cannot be estimated because partner API behavior is unclear. Create a timeboxed integration test spike, update the estimate, and reconsider once results arrive."
 
-Đây là kết luận hành động được, tốt hơn việc chỉ gán điểm E = 0 và bỏ story.
+That is an actionable conclusion—far better than scoring E = 0 and shelving the story.
 
-## 11. Lỗi thường gặp khi sử dụng INVEST
+## 11. Common Mistakes When Using INVEST
 
-| Dấu hiệu | Vì sao chưa ổn? | Cách sửa |
+| Sign | Why It Fails | How to Fix |
 | --- | --- | --- |
-| **Mọi story phải độc lập tuyệt đối** | Một số phụ thuộc nghiệp vụ và kỹ thuật là cần thiết | Giảm phụ thuộc không cần thiết, công khai phần bắt buộc |
-| **Nghĩ Negotiable nghĩa là chưa cần quy tắc** | Quy tắc quan trọng không rõ dẫn đến sai dữ liệu và làm lại | Giữ mục tiêu/ràng buộc chắc chắn, thương lượng giải pháp |
-| **Gán “Là người dùng...” cho mọi task hạ tầng** | Vai trò người dùng giả, giá trị bị che khuất | Ghi PBI kỹ thuật với rủi ro hoặc năng lực được cải thiện |
-| **Ước lượng chính xác tới từng giờ mới đạt E** | Tạo độ chắc chắn giả và tốn công vô ích | Ước lượng ở mức có ích; thể hiện bất định còn lại |
-| **Chia theo frontend/backend/database** | Mỗi phần khó bàn giao giá trị và lấy phản hồi riêng | Chia lát cắt dọc theo hành vi người dùng |
-| **Chia story nhỏ đến mức mất mục tiêu** | Backlog thành danh sách thao tác, không còn giá trị | Giữ một khả năng có ý nghĩa; chi tiết là task |
-| **T chỉ kiểm tra luồng thành công** | Bỏ sót lỗi, giới hạn hoặc trường hợp nguy hiểm | Thêm trường hợp biên, lỗi và điều kiện chất lượng phù hợp |
-| **Đánh dấu “testable” vì có thể viết unit test** | Test logic không chứng minh nhu cầu và trải nghiệm | Kết hợp acceptance test với phản hồi người dùng |
-| **INVEST được dùng như điểm KPI cá nhân** | Khuyến khích tạo nhiều story dễ đạt điểm hơn là giải quyết vấn đề | Dùng để cải thiện trao đổi và dòng công việc của nhóm |
-| **Mọi phản hồi đều khiến phải viết lại story đang làm** | Mất tập trung và có thể làm hỏng Sprint Goal | Đánh giá tác động, cập nhật backlog và thương lượng phạm vi đúng lúc |
+| **Insisting every story be 100% independent** | Some business and technical dependencies are real | Reduce unnecessary dependencies; make mandatory ones explicit |
+| **Thinking Negotiable means skipping business rules** | Unclear rules cause bad data and rework | Keep goals/constraints firm; negotiate implementation |
+| **Slapping "As a user..." on every infra task** | Fake user roles obscure real value | Write a technical PBI noting risk reduced or capability improved |
+| **Demanding hour-exact estimates to pass E** | Creates false certainty and wastes effort | Estimate at a useful level; state remaining uncertainty |
+| **Splitting by frontend/backend/database** | Individual pieces rarely deliver value or early feedback | Split vertically by user behavior |
+| **Splitting stories until the goal disappears** | Backlog turns into action fragments with no value | Keep a meaningful capability; make sub-steps tasks |
+| **T only checks the happy path** | Misses errors, limits, and dangerous edge cases | Include boundary cases, errors, and proper quality conditions |
+| **Marking "testable" just because unit tests can be written** | Logic tests alone do not verify user needs or experience | Combine acceptance tests with user feedback |
+| **Using INVEST as an individual KPI** | Encourages churning out easy stories rather than solving problems | Use it to improve team conversations and flow |
+| **Every piece of feedback forces rewriting active stories** | Breaks focus and can jeopardize the Sprint Goal | Assess impact, update backlog, and negotiate scope thoughtfully |
 
-**Lưu ý về trade-off:** Cải thiện một tiêu chí có thể ảnh hưởng tiêu chí khác. Story độc lập hơn có thể cần công sức chuẩn bị tích hợp; story nhỏ hơn có thể mất giá trị nếu không còn hành vi sử dụng được. Mục tiêu là **cân bằng để giao giá trị và học hỏi**, không tối đa hóa điểm của từng chữ.
+**Trade-off note:** Improving one criterion can affect another. A more independent story may require integration scaffolding; a smaller story may lose value if no usable behavior remains. The goal is **balancing to deliver value and learn**, not maximizing each letter's score.
 
-## 12. Đánh giá INVEST một cách thực dụng
+## 12. Applying INVEST Pragmatically
 
-Nhóm có thể dùng ba mức thảo luận:
+Teams can use three discussion levels:
 
-| Mức | Nghĩa | Hành động |
+| Level | Meaning | Action |
 | --- | --- | --- |
-| **Rõ / phù hợp hiện tại** | Có đủ bối cảnh để tiến tới bước tiếp theo | Tiếp tục theo ưu tiên và kế hoạch |
-| **Cần làm rõ** | Còn câu hỏi nhưng có thể giải quyết bằng trao đổi hoặc ví dụ ngắn | Ghi câu hỏi và người phụ trách, bổ sung tiêu chí |
-| **Rủi ro lớn / chưa phù hợp** | Có phụ thuộc, bất định hoặc phạm vi khiến khó bàn giao an toàn | Chia nhỏ, thay đổi cách tiếp cận, thử nghiệm giới hạn hoặc xem lại ưu tiên |
+| **Clear / ready enough** | Enough context exists to move forward | Proceed per priority and plan |
+| **Needs clarification** | Open questions remain, resolvable via brief chat or examples | Record questions and owner; add criteria |
+| **High risk / not ready** | Dependencies, uncertainty, or scope block safe delivery | Split, change approach, run timeboxed experiment, or re-evaluate priority |
 
-Đây là **thang gợi ý cho thảo luận**, không phải chuẩn INVEST chính thức hay yêu cầu phần mềm phải tính điểm. Thay vì điền bảng 6 × 5 điểm rồi cộng, nên ghi **lý do và việc phải làm** cho những tiêu chí chưa phù hợp.
+This is a **suggested discussion scale**, not an official INVEST standard or a prompt to compute numeric scores. Instead of filling a 6 × 5 matrix and summing points, write **reasons and next steps** for criteria that fall short.
 
-Mẫu ghi nhận ngắn cho một story:
+Short notes template for a story:
 
 ~~~text
 Story:
-  Người bệnh xem các giờ khám còn chỗ theo ngày tại cơ sở A.
+  Patient views open clinic slots by date at clinic A.
 
-Giá trị / Product Goal:
-  Giảm việc phải gọi hỏi giờ khám; tăng khả năng tự tìm lịch.
+Value / Product Goal:
+  Reduce phone calls asking for hours; increase self-service booking.
 
-Đánh giá INVEST:
-  I: Khá rõ; cần xác nhận API lịch của cơ sở A.
-  N: Giữ cách trình bày mở; quy tắc "còn chỗ" là bắt buộc.
-  V: Giá trị với người muốn chọn ngày khám.
-  E: Chưa chắc do tốc độ và chất lượng dữ liệu API.
-  S: Giới hạn một cơ sở; sẽ xem lại sau kiểm tra tích hợp.
-  T: Có ví dụ lịch có chỗ, hết chỗ và lỗi nguồn dữ liệu.
+INVEST Review:
+  I: Fairly clear; need to confirm clinic A's schedule API.
+  N: Keep display layout open; "open slot" rule is mandatory.
+  V: Clear value for patients picking an appointment day.
+  E: Uncertain due to API speed and data quality.
+  S: Limited to one clinic; revisit after integration check.
+  T: Examples exist for open slots, full day, and data source error.
 
-Việc tiếp theo:
-  Thử truy vấn API lịch với dữ liệu mẫu phù hợp,
-  cập nhật phụ thuộc và ước lượng trước khi chọn vào Sprint.
+Next steps:
+  Test querying schedule API with representative sample data,
+  update dependencies and estimate before pulling into a Sprint.
 ~~~
 
-Khi cần chọn story để triển khai, nhóm cần nhìn thêm mức độ ưu tiên, năng lực và rủi ro hiện tại. **“Đạt INVEST” không tự động có nghĩa là nên làm ngay**.
+When selecting stories to implement, teams also consider priority, capacity, and current risk. **"Passing INVEST" does not automatically mean do it immediately.**
 
-## 13. Kiểm tra hiệu quả bằng kết quả thực tế
+## 13. Checking Effectiveness Through Real Outcomes
 
-INVEST là cách cải thiện **đầu vào công việc**. Cần kiểm chứng xem cách cải thiện đó có giúp nhóm tạo kết quả tốt hơn không:
+INVEST improves **work inputs**. Verify whether those improvements help the team produce better results:
 
-| Tín hiệu | Có thể nói gì? | Điều cần tránh |
+| Signal | What Can It Tell Us? | What to Avoid |
 | --- | --- | --- |
-| **Cycle time** của các lát cắt | Story đi từ bắt đầu đến hoàn tất có bớt chờ không? | Giảm thời gian bằng cách bỏ kiểm thử |
-| **Thời gian bị chặn vì phụ thuộc** | Tính độc lập và cách phối hợp có tiến bộ không? | Đổ lỗi cá nhân cho phụ thuộc hệ thống |
-| **Số lần làm lại do hiểu sai** | Conversation và Confirmation có giúp làm rõ không? | Xem mọi thay đổi dựa trên học hỏi là thất bại |
-| **Tỷ lệ hạng mục hoàn thành theo kế hoạch** | Kích thước và ước lượng có phù hợp với cách nhóm làm việc không? | Chạy theo số lượng story hoặc story point |
-| **Thời gian tới phản hồi người dùng** | Các lát cắt có giúp kiểm chứng giá trị sớm không? | Coi bản build xanh là phản hồi về nhu cầu |
-| **Chỉ số outcome và lỗi sản phẩm** | Thay đổi có giúp người dùng đạt mục tiêu mà vẫn an toàn không? | Quy giá trị cho story chỉ vì đã phát hành |
+| **Cycle time** of slices | Do stories move from start to finish with less waiting? | Cutting time by skipping testing |
+| **Blocked time from dependencies** | Are independence and coordination improving? | Blaming individuals for system coupling |
+| **Rework from misunderstandings** | Are Conversation and Confirmation clarifying intent? | Treating learning-based changes as failure |
+| **Plan completion rate** | Do size and estimates fit how the team works? | Chasing raw story counts or story points |
+| **Time to user feedback** | Do slices help validate value earlier? | Mistaking a green build for user-need feedback |
+| **Outcome metrics and product defects** | Do changes help users meet goals safely? | Assuming value simply because a story shipped |
 
-Ví dụ, sau khi nhóm chuyển từ story “xây toàn bộ hệ thống đặt lịch” sang các lát cắt có thể dùng được, **thời gian đến bản thử đầu tiên** có thể ngắn lại. Nhưng nếu chỉ số đặt lịch thành công không cải thiện, cần xem lại **giả thuyết về nhu cầu**, không chỉ tiếp tục chia story nhỏ hơn.
+For example, after shifting from "build the whole booking system" to usable slices, **time to first trial** may shrink. Yet if successful bookings do not rise, revisit the **need hypothesis** rather than merely slicing stories even thinner.
 
-Số liệu nên được quan sát theo xu hướng và bối cảnh; không nên dùng thành tích INVEST hoặc velocity để so sánh cá nhân và các nhóm khác nhau.
+Observe metrics as trends in context; never use INVEST scores or velocity to compare individuals or different teams.
 
-## 14. Bài thực hành: phát hiện và sửa story chưa đạt INVEST
+## 14. Practice Exercises: Spotting and Fixing Stories Failing INVEST
 
-### Bài 1 — Chỉ ra tiêu chí có nguy cơ
+### Exercise 1 — Flag Criteria at Risk
 
-Xem các story sau:
+Review these stories:
 
-| Story | Gợi ý vấn đề |
+| Story | Potential Issue |
 | --- | --- |
-| A. “Là người mua, tôi muốn toàn bộ thanh toán, hoàn tiền, mã giảm giá, tích điểm và xuất hóa đơn trên mọi nền tảng để mua nhanh hơn.” | Quá lớn; phụ thuộc và yêu cầu chưa rõ |
-| B. “Là người học, tôi muốn một nút đỏ kích thước 200 × 50 px dùng thư viện Y để bắt đầu học.” | Khóa giải pháp; giá trị chưa được nêu |
-| C. “Là người quản trị, tôi muốn báo cáo thật đẹp và tải nhanh.” | Khó kiểm chứng “đẹp”, “nhanh”; đối tượng và mục đích chưa rõ |
-| D. “Là hệ thống, tôi muốn di chuyển cơ sở dữ liệu để nâng cấp thành công.” | Giá trị và đối tượng hưởng lợi không rõ; có thể là PBI kỹ thuật |
-| E. “Là khách, tôi muốn xem tình trạng đơn hàng trong ngày để biết có cần liên hệ hỗ trợ không.” | Có giá trị, nhưng còn thiếu quy tắc trạng thái và ví dụ |
+| A. "As a buyer, I want full checkout, refunds, promo codes, loyalty points, and invoicing across all platforms to buy faster." | Too big; unclear dependencies and requirements |
+| B. "As a learner, I want a 200 × 50 px red button using library Y to start learning." | Locks in solution; value unstated |
+| C. "As an admin, I want reports that look great and load fast." | "Great" and "fast" untestable; target user and purpose unclear |
+| D. "As the system, I want to migrate the database so the upgrade succeeds." | Unclear value and beneficiary; likely a technical PBI |
+| E. "As a guest, I want to view same-day order status so I know whether to contact support." | Valuable, yet missing status rules and examples |
 
-**Yêu cầu:** Với mỗi story, đánh dấu tiêu chí cần hỏi thêm, rồi viết **ít nhất một câu hỏi làm rõ**. Không cần gán “đạt/trượt” cứng nhắc nếu thiếu thông tin.
+**Task:** For each story, flag criteria needing follow-up and write **at least one clarifying question**. Avoid rigid pass/fail labels when information is missing.
 
-### Bài 2 — Sửa một story theo sáu tiêu chí
+### Exercise 2 — Improve One Story Across All Six Criteria
 
-Chọn Story C. Một phương án cải thiện:
+Pick Story C. One possible improvement:
 
-> Là quản lý hỗ trợ khách hàng, tôi muốn xem số đơn hàng giao trễ trong bảy ngày gần nhất theo từng ngày, để nhận biết thời điểm có nhiều đơn cần xử lý.
+> As a customer support manager, I want to see late deliveries per day over the past seven days, so that I can identify peak periods requiring intervention.
 
-Ví dụ câu hỏi để hoàn chỉnh:
+Sample questions to refine it further:
 
-1. **I:** Báo cáo có thể lấy từ dữ liệu đơn hiện tại mà không chờ hệ thống BI mới không?
-2. **N:** Biểu đồ cột hay bảng là giải pháp phù hợp hơn với người dùng thử? Phần nào bắt buộc?
-3. **V:** Quản lý sẽ đưa ra quyết định nào nhờ báo cáo?
-4. **E:** Quy tắc “giao trễ” xác định theo thời hạn nào và có dữ liệu lịch sử không?
-5. **S:** Lần đầu chỉ báo cáo theo ngày trong một khu vực, chưa cần lọc mọi chi nhánh được không?
-6. **T:** Với bộ dữ liệu mẫu xác định rõ đơn trễ/không trễ, tổng theo từng ngày có đúng không? Khi thiếu dữ liệu hiển thị thế nào?
+1. **I:** Can the report pull from current order data without waiting for the new BI system?
+2. **N:** Is a bar chart or table better for pilot users? Which parts are mandatory?
+3. **V:** What specific decision will the manager make using this report?
+4. **E:** Which deadline defines "late delivery," and is historical data available?
+5. **S:** Can the first version report daily totals for one region without multi-branch filtering?
+6. **T:** Given sample data with clear late/on-time orders, are daily totals accurate? How are missing records displayed?
 
-Đây là **phương án gợi ý**. Nếu quản lý cần báo cáo theo ca trực, không phải theo ngày, nhóm phải cập nhật story theo nhu cầu thực tế.
+This is a **suggested direction**. If managers need reports by shift rather than by day, the team must update the story to match real needs.
 
-### Bài 3 — Tách epic thành các lát cắt có giá trị
+### Exercise 3 — Split an Epic into Valuable Slices
 
-**Epic:** “Người học quản lý tiến độ học tập, chứng chỉ, nhắc học, thảo luận nhóm và phân tích kết quả”.
+**Epic:** "Learners manage study progress, certificates, reminders, group discussions, and performance analytics."
 
-Hãy đề xuất ba lát cắt:
+Propose three slices:
 
-1. Người học xem tiến độ các bài đã bắt đầu và biết bài nào chưa hoàn thành.
-2. Người học tiếp tục tại bài gần nhất, với trạng thái đã lưu nhất quán.
-3. Người học nhận thông báo nhắc tiếp tục học nếu chủ động bật và lựa chọn kênh phù hợp.
+1. Learners see progress on started lessons and which lessons remain unfinished.
+2. Learners resume at their most recent lesson with consistently saved state.
+3. Learners receive study reminders if they opt in and choose a preferred channel.
 
-Với mỗi lát cắt, trả lời: **giá trị riêng là gì, có thể thử với ai, phụ thuộc nào cần giải quyết, tiêu chí chấp nhận đầu tiên là gì?** Nếu quy định lưu tiến độ hoặc quyền riêng tư yêu cầu xử lý ngay từ lát cắt đầu, hãy đưa điều kiện đó vào phạm vi thay vì để về sau.
+For each slice, answer: **what is its standalone value, who can test it, what dependencies must be resolved, and what is the first acceptance criterion?** If progress storage or privacy regulations apply from the first slice, keep those conditions in scope instead of deferring them.
 
-### Bài 4 — Phân biệt story và task
+### Exercise 4 — Distinguish Stories and Tasks
 
-Sắp xếp các hạng mục sau theo vai trò hợp lý trong Product Backlog và kế hoạch thực hiện:
+Organize these items by their proper role in the Product Backlog and delivery plan:
 
-- “Người mua biết rõ tổng tiền trước khi xác nhận đơn.”
-- “Tạo bảng lưu thông tin phí vận chuyển.”
-- “Viết test trường hợp API tính phí không phản hồi.”
-- “Cải thiện cơ chế bảo vệ dữ liệu thanh toán theo rủi ro đã xác định.”
+- "Buyers clearly see the total amount before confirming an order."
+- "Create a table to store shipping fee details."
+- "Write tests for when the fee-calculation API is unresponsive."
+- "Strengthen payment data protection for identified risks."
 
-**Gợi ý:** Hạng mục thứ nhất có thể là user story tạo khả năng người mua; các việc tạo bảng và viết test có thể là task để thực hiện story. Công việc bảo vệ dữ liệu có thể là **Product Backlog Item kỹ thuật riêng** nếu phạm vi và giá trị giảm rủi ro đủ độc lập, hoặc là phần bắt buộc của Definition of Done/kiểm soát chất lượng trong hạng mục liên quan. Cách tổ chức tùy ngữ cảnh, miễn người thực hiện hiểu mục đích và mức chất lượng yêu cầu.
+**Hint:** The first item can be a user story delivering buyer capability; creating the table and writing tests can be tasks implementing that story. Protecting payment data can be a **separate technical Product Backlog Item** if its risk-reduction scope is independent enough, or a mandatory part of Definition of Done / quality controls on related items. Organization depends on context, as long as builders understand the purpose and required quality bar.
 
-## 15. Câu hỏi ôn tập
+## 15. Review Questions
 
-1. INVEST gồm sáu chữ nào, và mỗi chữ kiểm tra đặc điểm gì của user story?
-2. Vì sao story đúng mẫu “Là..., tôi muốn..., để...” vẫn có thể chưa tốt?
-3. Tính độc lập tuyệt đối có phải điều kiện bắt buộc của mọi user story không?
-4. Negotiable khác với việc “chưa cần quyết định quy tắc nghiệp vụ” thế nào?
-5. Một công việc cải thiện bảo mật nhưng không có giao diện trực tiếp có thể có giá trị không? Nên mô tả ra sao?
-6. Khi không thể ước lượng vì API đối tác chưa rõ, bước tiếp theo hữu ích là gì?
-7. Vì sao chia story theo frontend/backend/database thường chưa tạo lát cắt giá trị?
-8. Testable có bắt buộc mọi tiêu chí chấp nhận đều viết thành kiểm thử tự động không?
-9. Acceptance criteria và Definition of Done khác nhau như thế nào?
-10. Story có vẻ đáp ứng đủ INVEST nhưng không đóng góp nhiều cho Product Goal có nên được ưu tiên trước không?
-11. Việc ép dùng DoR cứng nhắc có thể gây vấn đề gì cho dòng công việc?
-12. Những tín hiệu nào cho thấy cách dùng INVEST đã giúp nhóm nhận phản hồi và giao giá trị tốt hơn?
+1. What are the six letters of INVEST, and what aspect of a user story does each check?
+2. Why can a story following "As a..., I want..., so that..." still fall short?
+3. Is absolute independence mandatory for every user story?
+4. How does Negotiable differ from "we do not need to decide business rules yet"?
+5. Can security work with no direct UI still have value? How should it be written?
+6. When an item cannot be estimated because a partner API is unclear, what is a useful next step?
+7. Why does splitting stories into frontend/backend/database usually fail to create valuable slices?
+8. Does Testable require automating every acceptance criterion?
+9. How do acceptance criteria differ from Definition of Done?
+10. Should a story that seems to meet INVEST always be prioritized first even if it adds little to the Product Goal?
+11. What workflow problems can a rigid DoR gate cause?
+12. What signals show that using INVEST is helping a team get better feedback and deliver more value?
 
-**Ghi nhớ:** **INVEST** giúp nhóm đặt sáu câu hỏi đúng về user story: **đủ độc lập, có thể thương lượng, tạo giá trị, ước lượng được, đủ nhỏ và kiểm chứng được**. Giá trị của INVEST nằm ở **cuộc trao đổi và các quyết định làm story rõ hơn**, không nằm ở việc đánh dấu đủ sáu ô. Một story tốt giúp đội giao một phần giá trị có chất lượng, học sớm từ phản hồi và điều chỉnh Product Backlog theo mục tiêu sản phẩm.
+**Key takeaway:** **INVEST** helps teams ask six right questions about a user story: **independent enough, negotiable, valuable, estimable, small enough, and verifiable**. The value of INVEST lies in **the conversation and decisions that clarify the story**, not in checking all six boxes. A good story helps the team deliver a quality slice of value, learn early from feedback, and adapt the Product Backlog toward product goals.

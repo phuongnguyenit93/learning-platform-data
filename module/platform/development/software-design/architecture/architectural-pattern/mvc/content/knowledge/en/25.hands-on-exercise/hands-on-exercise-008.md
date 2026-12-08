@@ -1,44 +1,44 @@
-# Thêm kiểm thử để bảo vệ ranh giới MVC
+# Adding Tests to Protect MVC Boundaries
 
-Trong bài thực hành này, bạn sẽ bổ sung một luồng tạo sách cho ứng dụng quản lý thư viện và viết các kiểm thử bảo vệ từng ranh giới của MVC. Mục tiêu không phải là mock mọi lớp hoặc kiểm tra từng lời gọi nội bộ. Mỗi nhóm test sẽ xác nhận một hợp đồng mà thành phần đó chịu trách nhiệm: Controller nhận HTTP và trả response đúng, Application Service thực hiện quy tắc nghiệp vụ, Repository ánh xạ dữ liệu đúng, và một integration test xác nhận các phần phối hợp với nhau.
+In this hands-on exercise, you will add a create-book flow to a library management application and write tests that protect each boundary of MVC. The goal is not to mock every class or verify every internal method call. Each test group verifies a contract that its component is responsible for: the Controller receives HTTP requests and returns proper responses, the Application Service enforces business rules, the Repository maps data accurately, and an integration test confirms the pieces work together.
 
-Khi hoàn thành, bạn sẽ có một bộ test đủ nhanh để chạy thường xuyên và đủ sát hệ thống để phát hiện lỗi ở ranh giới giữa các tầng.
+When finished, you will have a test suite fast enough to run frequently and close enough to the real system to catch bugs at the boundaries between layers.
 
-## 1. Mục tiêu thực hành
+## 1. Practice Objectives
 
-Sau bài tập, bạn có thể:
+After this exercise, you will be able to:
 
-- Phân biệt unit test, MVC slice test, repository integration test và full application integration test.
-- Kiểm tra route, HTTP method, form binding, validation, View name và redirect bằng MockMvc.
-- Kiểm tra quy tắc nghiệp vụ trong Application Service mà không khởi động Spring context.
-- Kiểm tra mapping và truy vấn Repository bằng database kiểm thử.
-- Xác nhận một request đi qua Controller, Service và Repository tạo ra dữ liệu bền vững.
-- Chọn assertion tập trung vào hợp đồng, tránh khóa test vào chi tiết triển khai.
+- Distinguish unit tests, MVC slice tests, repository integration tests, and full application integration tests.
+- Verify routes, HTTP methods, form binding, validation, View names, and redirects using MockMvc.
+- Test business rules in an Application Service without starting a Spring context.
+- Test Repository mappings and queries using a test database.
+- Verify that a request flowing through Controller, Service, and Repository produces durable data.
+- Choose contract-focused assertions and avoid coupling tests to implementation details.
 
-## 2. Bối cảnh và yêu cầu chức năng
+## 2. Context and Functional Requirements
 
-Ứng dụng quản lý thư viện cần cho thủ thư tạo một đầu sách mới. Một cuốn sách có các trường:
+The library management application needs to let librarians create a new book title. A book has the following fields:
 
-| Trường | Quy tắc |
+| Field | Rules |
 |---|---|
-| `title` | Bắt buộc, tối đa 200 ký tự |
-| `author` | Bắt buộc, tối đa 160 ký tự |
-| `isbn` | Bắt buộc, tối đa 20 ký tự; lưu dạng chuẩn hóa không có dấu gạch nối hoặc khoảng trắng |
+| `title` | Required, max 200 characters |
+| `author` | Required, max 160 characters |
+| `isbn` | Required, max 20 characters; stored normalized without hyphens or spaces |
 
-Luồng người dùng:
+User flow:
 
-1. Mở `GET /books/new` để xem biểu mẫu.
-2. Nhập tiêu đề, tác giả và ISBN.
-3. Gửi `POST /books`.
-4. Nếu dữ liệu hợp lệ và ISBN chưa tồn tại, ứng dụng lưu sách rồi redirect đến `/books`.
-5. Nếu validation thất bại, ứng dụng trả lại `books/form` và hiển thị lỗi trường.
-6. Nếu ISBN đã tồn tại, ứng dụng trả lại biểu mẫu với lỗi ở trường ISBN.
+1. Open `GET /books/new` to view the form.
+2. Enter title, author, and ISBN.
+3. Submit `POST /books`.
+4. If the data is valid and the ISBN does not exist yet, save the book and redirect to `/books`.
+5. If validation fails, re-render `books/form` and display field errors.
+6. If the ISBN already exists, re-render the form with an error on the ISBN field.
 
-Giả sử ứng dụng dùng Spring Boot, Spring MVC, Thymeleaf, Spring Data JPA và Spring Security. Các ví dụ test dùng Spring Boot 3.4+ với `@MockitoBean`; nếu dự án dùng Spring Boot cũ hơn, có thể thay bằng `@MockBean` tương ứng.
+Assume the application uses Spring Boot, Spring MVC, Thymeleaf, Spring Data JPA, and Spring Security. Test examples use Spring Boot 3.4+ with `@MockitoBean`; if your project uses an older Spring Boot version, substitute `@MockBean` accordingly.
 
-## 3. Xác định ranh giới cần bảo vệ
+## 3. Identifying Boundaries to Protect
 
-Trước khi viết test, hãy vẽ đường đi của request và xác định hợp đồng ở mỗi điểm:
+Before writing tests, trace the request path and identify the contract at each boundary:
 
 ```mermaid
 flowchart TD
@@ -55,19 +55,19 @@ flowchart TD
     C --> D[Redirect /books]
 ```
 
-| Ranh giới | Hợp đồng cần bảo vệ | Loại test phù hợp |
+| Boundary | Contract to Protect | Suitable Test Type |
 |---|---|---|
-| HTTP → Controller | URL, method, parameter binding, validation, status và View | `@WebMvcTest` + MockMvc |
-| Controller → Application Service | Chỉ gọi use case khi request hợp lệ; chuyển đúng dữ liệu | MVC slice test với Service mock |
-| Application Service → Domain/Repository | Chuẩn hóa ISBN, từ chối trùng, lưu dữ liệu đúng | JUnit + Mockito |
-| Repository → Database | Mapping entity, unique constraint và derived query | `@DataJpaTest` |
-| Toàn bộ request lifecycle | Filter, MVC, Service, transaction và persistence phối hợp | `@SpringBootTest` + MockMvc |
+| HTTP → Controller | URL, method, parameter binding, validation, status, and View | `@WebMvcTest` + MockMvc |
+| Controller → Application Service | Call use case only when request is valid; pass accurate data | MVC slice test with mocked Service |
+| Application Service → Domain/Repository | Normalize ISBN, reject duplicates, save accurate data | JUnit + Mockito |
+| Repository → Database | Entity mapping, unique constraint, and derived queries | `@DataJpaTest` |
+| Full request lifecycle | Filters, MVC, Service, transactions, and persistence working together | `@SpringBootTest` + MockMvc |
 
-Mỗi test nên tập trung vào một ranh giới. Một full integration test không thay thế được các unit test nhanh; một MVC test mock Service cũng không chứng minh dữ liệu đã được lưu.
+Each test should focus on a single boundary. A full integration test does not replace fast unit tests; an MVC test mocking the Service does not prove data was actually persisted.
 
-## 4. Chuẩn bị cấu trúc mã nguồn
+## 4. Preparing the Source Structure
 
-Bạn có thể tổ chức các thành phần theo feature:
+You can organize components by feature:
 
 ```text
 src/main/java/com/example/library/
@@ -99,11 +99,11 @@ src/test/java/com/example/library/book/
   BookCreationFlowIT.java
 ```
 
-Tên package có thể thay đổi theo dự án. Điều quan trọng là test thể hiện được ranh giới nó đang kiểm tra.
+Package names can vary by project. What matters is that tests clearly reflect the boundary they verify.
 
-### Dependency cần có
+### Required Dependencies
 
-Các starter thường dùng:
+Commonly used starters:
 
 ```xml
 <dependencies>
@@ -145,24 +145,24 @@ Các starter thường dùng:
 </dependencies>
 ```
 
-Nếu dự án đã quản lý dependency bằng Gradle hoặc version catalog, thêm các dependency tương đương thay vì sao chép cấu hình Maven. Nếu production dùng PostgreSQL hoặc một hệ quản trị khác, nên có thêm test với cùng engine bằng Testcontainers cho các hành vi phụ thuộc database.
+If the project manages dependencies with Gradle or a version catalog, add the equivalent dependencies instead of copying Maven XML. If production uses PostgreSQL or another engine, include tests against the same engine using Testcontainers for database-dependent behavior.
 
-## 5. Tạo form object cho ranh giới web
+## 5. Creating the Form Object for the Web Boundary
 
-Không bind request trực tiếp vào JPA entity. Form object chỉ chứa các trường người dùng được phép nhập:
+Do not bind requests directly to JPA entities. The form object contains only fields the user is permitted to enter:
 
 ```java
 public class CreateBookForm {
-    @NotBlank(message = "Tên sách không được để trống.")
-    @Size(max = 200, message = "Tên sách tối đa 200 ký tự.")
+    @NotBlank(message = "Book title must not be blank.")
+    @Size(max = 200, message = "Book title must be at most 200 characters.")
     private String title;
 
-    @NotBlank(message = "Tác giả không được để trống.")
-    @Size(max = 160, message = "Tên tác giả tối đa 160 ký tự.")
+    @NotBlank(message = "Author must not be blank.")
+    @Size(max = 160, message = "Author name must be at most 160 characters.")
     private String author;
 
-    @NotBlank(message = "ISBN không được để trống.")
-    @Size(max = 20, message = "ISBN tối đa 20 ký tự.")
+    @NotBlank(message = "ISBN must not be blank.")
+    @Size(max = 20, message = "ISBN must be at most 20 characters.")
     private String isbn;
 
     public String getTitle() { return title; }
@@ -174,9 +174,9 @@ public class CreateBookForm {
 }
 ```
 
-Form object thuộc presentation boundary. Nó dùng annotation validation để kiểm tra dữ liệu hình thức trước khi gọi use case. Quy tắc chuẩn hóa ISBN và kiểm tra trùng sẽ nằm ở Application Service.
+The form object belongs to the presentation boundary. It uses validation annotations to check surface input before calling the use case. ISBN normalization and duplicate checks reside in the Application Service.
 
-## 6. Tạo Model và Repository
+## 6. Creating the Model and Repository
 
 Entity:
 
@@ -225,11 +225,11 @@ public interface BookRepository extends JpaRepository<Book, Long> {
 }
 ```
 
-Unique constraint ở database là lớp bảo vệ cuối cùng để ngăn hai request đồng thời tạo cùng ISBN. Kiểm tra `existsByIsbn` trong Service cải thiện phản hồi thông thường, nhưng riêng bước kiểm tra trước khi insert không loại bỏ được race condition giữa hai transaction.
+A database unique constraint is the final defense preventing two concurrent requests from creating the same ISBN. Checking `existsByIsbn` in the Service improves normal feedback, but pre-insert checking alone does not eliminate race conditions between two transactions.
 
-## 7. Tạo Application Service và command
+## 7. Creating the Application Service and Command
 
-Command biểu diễn dữ liệu use case cần nhận:
+The Command expresses the data the use case needs:
 
 ```java
 public record CreateBookCommand(
@@ -239,7 +239,7 @@ public record CreateBookCommand(
 }
 ```
 
-Exception nghiệp vụ:
+Business exception:
 
 ```java
 public class DuplicateIsbnException extends RuntimeException {
@@ -281,11 +281,11 @@ public class BookApplicationService {
 }
 ```
 
-Service thực hiện quy tắc ứng dụng: chuẩn hóa dữ liệu và từ chối ISBN đã tồn tại. Trong hệ thống thật, cần ánh xạ lỗi unique constraint xảy ra do hai request cạnh tranh thành phản hồi nghiệp vụ phù hợp; không dựa riêng vào `existsByIsbn` để bảo đảm tính duy nhất.
+The Service enforces application rules: normalizing input and rejecting already existing ISBNs. In a real system, unique constraint errors raised by two racing requests must also be mapped into an appropriate business response; do not rely solely on `existsByIsbn` to guarantee uniqueness.
 
-## 8. Tạo Controller mỏng
+## 8. Creating a Thin Controller
 
-Controller xử lý HTTP, form binding và chọn View hoặc redirect:
+The Controller handles HTTP, form binding, and selecting Views or redirects:
 
 ```java
 @Controller
@@ -322,35 +322,35 @@ public class BookController {
             return "redirect:/books";
         } catch (DuplicateIsbnException exception) {
             bindingResult.rejectValue(
-                    "isbn", "duplicate", "ISBN này đã tồn tại.");
+                    "isbn", "duplicate", "This ISBN already exists.");
             return "books/form";
         }
     }
 }
 ```
 
-`BindingResult` nằm ngay sau form object để Spring gắn lỗi binding và validation vào đúng đối tượng. Khi form không hợp lệ, Service không được gọi. Khi ISBN trùng, lỗi được gắn vào trường `isbn` để View hiển thị.
+`BindingResult` immediately follows the form object so Spring binds binding and validation errors to the right object. When the form is invalid, the Service is never called. When the ISBN duplicates, the error is attached to the `isbn` field for the View to display.
 
-Ví dụ này xử lý exception miền `DuplicateIsbnException` phát sinh trong Service. Việc xử lý unique constraint ở database do race condition có thể xảy ra tại flush/commit ngoài thân phương thức Service; production cần một exception handler ở ranh giới transaction phù hợp để ánh xạ lỗi đó về cùng hợp đồng phản hồi.
+This example handles the domain exception `DuplicateIsbnException` thrown inside the Service. Unique constraint violations from race conditions may happen at flush/commit time outside the Service method body; production code needs an exception handler at the proper transaction boundary to map that error to the same response contract.
 
-Template tối thiểu `templates/books/form.html`:
+Minimal template `templates/books/form.html`:
 
 ```html
 <!DOCTYPE html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
-    <title>Tạo sách</title>
+    <title>Create Book</title>
 </head>
 <body>
 <main>
-    <h1>Tạo sách mới</h1>
+    <h1>Create New Book</h1>
     <form th:action="@{/books}" th:object="${form}" method="post">
-        <label for="title">Tên sách</label>
+        <label for="title">Book Title</label>
         <input id="title" type="text" th:field="*{title}">
         <p th:if="${#fields.hasErrors('title')}" th:errors="*{title}"></p>
 
-        <label for="author">Tác giả</label>
+        <label for="author">Author</label>
         <input id="author" type="text" th:field="*{author}">
         <p th:if="${#fields.hasErrors('author')}" th:errors="*{author}"></p>
 
@@ -358,18 +358,18 @@ Template tối thiểu `templates/books/form.html`:
         <input id="isbn" type="text" th:field="*{isbn}">
         <p th:if="${#fields.hasErrors('isbn')}" th:errors="*{isbn}"></p>
 
-        <button type="submit">Lưu sách</button>
+        <button type="submit">Save book</button>
     </form>
 </main>
 </body>
 </html>
 ```
 
-Nếu Spring Security bật CSRF, form cần gửi CSRF token. Thymeleaf/Spring Security có thể tự thêm token trong cấu hình tích hợp; nếu không, bổ sung hidden field theo cấu hình ứng dụng. Các test POST bên dưới dùng `.with(csrf())` để gửi token kiểm thử.
+If Spring Security enables CSRF, the form must submit a CSRF token. Thymeleaf/Spring Security may insert the token automatically in integrated configurations; otherwise, add a hidden field according to your application configuration. The POST tests below use `.with(csrf())` to supply a test token.
 
-## 9. Test Controller bằng `@WebMvcTest`
+## 9. Testing the Controller with `@WebMvcTest`
 
-MVC slice test tập trung vào presentation boundary. Spring nạp Controller và hạ tầng MVC cần thiết; Application Service được mock để test không phụ thuộc database.
+MVC slice tests focus on the presentation boundary. Spring loads the Controller and necessary MVC infrastructure; the Application Service is mocked so tests do not depend on a database.
 
 ```java
 @WebMvcTest(BookController.class)
@@ -395,7 +395,7 @@ class BookControllerWebTest {
         mockMvc.perform(post("/books")
                         .with(csrf())
                         .param("title", " ")
-                        .param("author", "Nguyễn An")
+                        .param("author", "Nguyen An")
                         .param("isbn", "9780000000000"))
                 .andExpect(status().isOk())
                 .andExpect(view().name("books/form"))
@@ -409,14 +409,14 @@ class BookControllerWebTest {
     void validFormCallsUseCaseAndRedirects() throws Exception {
         mockMvc.perform(post("/books")
                         .with(csrf())
-                        .param("title", "Thiết kế phần mềm")
-                        .param("author", "Nguyễn An")
+                        .param("title", "Software Design")
+                        .param("author", "Nguyen An")
                         .param("isbn", "9780000000000"))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/books"));
 
         then(bookService).should().create(new CreateBookCommand(
-                "Thiết kế phần mềm", "Nguyễn An", "9780000000000"));
+                "Software Design", "Nguyen An", "9780000000000"));
     }
 
     @Test
@@ -428,8 +428,8 @@ class BookControllerWebTest {
 
         mockMvc.perform(post("/books")
                         .with(csrf())
-                        .param("title", "Thiết kế phần mềm")
-                        .param("author", "Nguyễn An")
+                        .param("title", "Software Design")
+                        .param("author", "Nguyen An")
                         .param("isbn", "9780000000000"))
                 .andExpect(status().isOk())
                 .andExpect(view().name("books/form"))
@@ -438,7 +438,7 @@ class BookControllerWebTest {
 }
 ```
 
-Các import static thường dùng:
+Common static imports:
 
 ```java
 import static org.mockito.ArgumentMatchers.any;
@@ -450,11 +450,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 ```
 
-Các import annotation/kiểu thường dùng trong test class gồm `org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest`, `org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc`, `org.springframework.boot.test.context.SpringBootTest`, `org.springframework.test.context.bean.override.mockito.MockitoBean`, `org.springframework.security.test.context.support.WithMockUser` và `org.springframework.test.web.servlet.MockMvc`.
+Common annotation/type imports in test classes include `org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest`, `org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc`, `org.springframework.boot.test.context.SpringBootTest`, `org.springframework.test.context.bean.override.mockito.MockitoBean`, `org.springframework.security.test.context.support.WithMockUser`, and `org.springframework.test.web.servlet.MockMvc`.
 
-`@MockitoBean` có trong Spring Framework 6.2 và được dùng trong Spring Boot 3.4+. Với dự án Spring Boot cũ hơn, dùng `@MockBean` từ Spring Boot Test. `@WithMockUser` và `.with(csrf())` cần dependency `spring-security-test`; role phải khớp quy tắc bảo vệ route trong ứng dụng.
+`@MockitoBean` was introduced in Spring Framework 6.2 and is used in Spring Boot 3.4+. For older Spring Boot projects, use `@MockBean` from Spring Boot Test. `@WithMockUser` and `.with(csrf())` require the `spring-security-test` dependency; roles must match the route security rules in the application.
 
-Để các ví dụ `roles = "LIBRARIAN"` có ý nghĩa, giả sử ứng dụng có quy tắc bảo vệ route tương tự:
+For the `roles = "LIBRARIAN"` examples to be meaningful, assume the application has a route security rule similar to:
 
 ```java
 @Bean
@@ -468,15 +468,15 @@ SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Đoạn cấu hình cần các import `org.springframework.context.annotation.Bean`, `org.springframework.security.config.Customizer`, `org.springframework.security.config.annotation.web.builders.HttpSecurity` và `org.springframework.security.web.SecurityFilterChain`.
+This configuration snippet requires imports `org.springframework.context.annotation.Bean`, `org.springframework.security.config.Customizer`, `org.springframework.security.config.annotation.web.builders.HttpSecurity`, and `org.springframework.security.web.SecurityFilterChain`.
 
-Nếu dự án dùng URL authorization hoặc method security theo cách khác, hãy giữ nguyên chính sách thực tế và điều chỉnh user/role trong test cho khớp.
+If your project configures URL authorization or method security differently, keep your real policy and adjust the test users/roles to match.
 
-Các test trên bảo vệ những điều người dùng và client phụ thuộc: GET form hoạt động, form sai không gọi use case, form hợp lệ gọi đúng command và redirect, ISBN trùng hiển thị lỗi tại trường. Chúng không kiểm tra template có CSS đẹp hay Service thực sự ghi database; đó là phạm vi của các test khác.
+These tests protect what users and clients rely on: GET form works, invalid forms do not call the use case, valid forms call the right command and redirect, and duplicate ISBNs display field errors. They do not verify whether the template has nice CSS or whether the Service actually writes to the database; those belong to other tests.
 
-## 10. Test Application Service bằng JUnit và Mockito
+## 10. Testing the Application Service with JUnit and Mockito
 
-Service test không cần khởi động Spring. Ta mock Repository và kiểm tra quy tắc chuẩn hóa, từ chối ISBN trùng và dữ liệu được lưu.
+Service tests do not need to start Spring. We mock the Repository and verify normalization rules, duplicate ISBN rejection, and persisted data.
 
 ```java
 @ExtendWith(MockitoExtension.class)
@@ -493,16 +493,16 @@ class BookApplicationServiceTest {
                 .willReturn(false);
 
         bookService.create(new CreateBookCommand(
-                " Thiết kế phần mềm ",
-                " Nguyễn An ",
+                " Software Design ",
+                " Nguyen An ",
                 "978-0-000000-00-0"));
 
         ArgumentCaptor<Book> captor = ArgumentCaptor.forClass(Book.class);
         then(bookRepository).should().save(captor.capture());
 
         Book saved = captor.getValue();
-        assertThat(saved.getTitle()).isEqualTo("Thiết kế phần mềm");
-        assertThat(saved.getAuthor()).isEqualTo("Nguyễn An");
+        assertThat(saved.getTitle()).isEqualTo("Software Design");
+        assertThat(saved.getAuthor()).isEqualTo("Nguyen An");
         assertThat(saved.getIsbn()).isEqualTo("9780000000000");
     }
 
@@ -512,8 +512,8 @@ class BookApplicationServiceTest {
                 .willReturn(true);
 
         assertThatThrownBy(() -> bookService.create(new CreateBookCommand(
-                "Thiết kế phần mềm",
-                "Nguyễn An",
+                "Software Design",
+                "Nguyen An",
                 "978-0-000000-00-0")))
                 .isInstanceOf(DuplicateIsbnException.class);
 
@@ -522,7 +522,7 @@ class BookApplicationServiceTest {
 }
 ```
 
-Các import static thường dùng:
+Common static imports:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -533,13 +533,13 @@ import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.never;
 ```
 
-Thêm import `org.mockito.ArgumentCaptor` cho biến `captor` trong test đầu tiên.
+Add `import org.mockito.ArgumentCaptor` for the `captor` variable in the first test.
 
-Test đầu tiên xác nhận quy tắc chuẩn hóa và dữ liệu gửi đến persistence boundary. Test thứ hai xác nhận ISBN trùng bị từ chối trước khi lưu. Không cần test riêng phương thức private `normalizeIsbn`; hãy kiểm tra kết quả công khai của use case.
+The first test verifies normalization rules and the data sent across the persistence boundary. The second test verifies duplicate ISBNs are rejected before saving. There is no need to test the private `normalizeIsbn` method directly; verify the public outcome of the use case.
 
-## 11. Test Repository bằng `@DataJpaTest`
+## 11. Testing the Repository with `@DataJpaTest`
 
-Repository test kiểm tra mapping entity và derived query với JPA thực. `@DataJpaTest` tạo slice cho persistence và thường dùng embedded database nếu có trên classpath.
+Repository tests verify entity mapping and derived queries against real JPA. `@DataJpaTest` creates a persistence slice and typically uses an embedded database if present on the classpath.
 
 ```java
 @DataJpaTest
@@ -550,8 +550,8 @@ class BookRepositoryTest {
     @Test
     void existsByIsbnFindsPersistedBook() {
         bookRepository.saveAndFlush(new Book(
-                "Thiết kế phần mềm",
-                "Nguyễn An",
+                "Software Design",
+                "Nguyen An",
                 "9780000000000"));
 
         assertThat(bookRepository.existsByIsbn("9780000000000"))
@@ -563,25 +563,25 @@ class BookRepositoryTest {
     @Test
     void databaseRejectsDuplicateIsbn() {
         bookRepository.saveAndFlush(new Book(
-                "Sách thứ nhất", "Tác giả A", "9780000000000"));
+                "First Book", "Author A", "9780000000000"));
 
         assertThatThrownBy(() -> {
             bookRepository.saveAndFlush(new Book(
-                    "Sách thứ hai", "Tác giả B", "9780000000000"));
+                    "Second Book", "Author B", "9780000000000"));
         }).isInstanceOf(DataIntegrityViolationException.class);
     }
 }
 ```
 
-Test này bảo vệ cả derived query `existsByIsbn` và unique constraint ở database. `saveAndFlush` buộc SQL được gửi xuống database ngay trong test để constraint được kiểm tra tại vị trí assertion. `@DataJpaTest` thường rollback transaction test sau khi chạy.
+This test protects both the derived query `existsByIsbn` and the database unique constraint. `saveAndFlush` forces SQL execution immediately during the test so the constraint is checked at the assertion site. `@DataJpaTest` typically rolls back test transactions after execution.
 
-Test class cần import `org.springframework.dao.DataIntegrityViolationException` để kiểm tra lỗi constraint được Spring dịch.
+The test class needs `import org.springframework.dao.DataIntegrityViolationException` to assert the Spring-translated constraint error.
 
-Nếu production dùng PostgreSQL, H2 có thể không tái hiện mọi hành vi về kiểu dữ liệu, collation, constraint hoặc transaction. Khi hành vi phụ thuộc engine, hãy chạy test bổ sung bằng Testcontainers với cùng loại database.
+If production uses PostgreSQL, H2 may not reproduce every nuance regarding data types, collations, constraints, or transactions. When behavior depends on the database engine, run additional tests using Testcontainers with the same database type.
 
-## 12. Full integration test cho luồng tạo sách
+## 12. Full Integration Test for the Create-Book Flow
 
-Các test ở trên kiểm tra từng ranh giới riêng. Bổ sung một test khởi động ứng dụng đầy đủ để xác nhận wiring, filter, MVC, Service, Repository và database hoạt động cùng nhau.
+The tests above verify individual boundaries. Add a test that boots the full application to confirm wiring, filters, MVC, Service, Repository, and database work together.
 
 ```java
 @SpringBootTest
@@ -601,8 +601,8 @@ class BookCreationFlowIT {
 
         mockMvc.perform(post("/books")
                         .with(csrf())
-                        .param("title", "Thiết kế phần mềm")
-                        .param("author", "Nguyễn An")
+                        .param("title", "Software Design")
+                        .param("author", "Nguyen An")
                         .param("isbn", isbn))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/books"));
@@ -612,100 +612,100 @@ class BookCreationFlowIT {
 }
 ```
 
-Test này dùng `java.util.concurrent.ThreadLocalRandom` để tạo hậu tố số có 10 chữ số; thêm import tương ứng trong file test. Dữ liệu được tạo duy nhất cho mỗi lần chạy và vẫn giữ định dạng số của ISBN ví dụ.
+This test uses `java.util.concurrent.ThreadLocalRandom` to generate a 10-digit numeric suffix; add the corresponding import in the test file. Data is generated uniquely per run while preserving the numeric format of the example ISBN.
 
-Test dùng ISBN duy nhất để có thể chạy lặp lại mà không va chạm dữ liệu. Không đánh dấu test này `@Transactional` nếu mục tiêu là quan sát commit của request; hãy để transaction của Service hoàn tất rồi đọc lại qua Repository. Cấu hình test profile cần dùng database riêng và không kết nối production.
+The test uses a unique ISBN so it can run repeatedly without data collisions. Do not annotate this test with `@Transactional` if the goal is to observe request commits; let the Service transaction commit and then query back via the Repository. The test profile configuration must use a dedicated database and never connect to production.
 
-Full integration test chậm hơn slice/unit test, vì vậy chỉ cần một số ít test đại diện cho hành trình quan trọng. Không chuyển mọi test Controller sang `@SpringBootTest`.
+Full integration tests are slower than slice/unit tests, so only a few tests representing critical journeys are needed. Do not convert every Controller test into `@SpringBootTest`.
 
-## 13. Bảo vệ hợp đồng lỗi và bảo mật
+## 13. Protecting Error and Security Contracts
 
-Ngoài happy path, thêm các test ranh giới có ảnh hưởng trực tiếp đến người dùng:
+Beyond the happy path, add boundary tests that directly affect users:
 
-| Scenario | Test ở đâu? | Assertion chính |
+| Scenario | Where to Test? | Key Assertions |
 |---|---|---|
-| Thiếu tiêu đề | MVC slice | Field error xuất hiện; Service không được gọi |
-| Tiêu đề vượt giới hạn | MVC slice | Form được trả lại với lỗi `title` |
-| ISBN trùng theo dạng đã chuẩn hóa | Service + MVC | Service ném lỗi miền; Controller hiển thị lỗi `isbn` |
-| POST thiếu CSRF token | MVC/security integration | Request bị từ chối theo cấu hình Spring Security |
-| Người chưa đăng nhập truy cập route bảo vệ | MVC/security integration | Redirect login hoặc `401` theo hợp đồng |
-| Người dùng không có role thủ thư | MVC/security integration | `403 Forbidden` |
-| Database từ chối unique constraint | Repository/integration | Lỗi được ánh xạ thành phản hồi phù hợp, không trả stack trace |
+| Missing title | MVC slice | Field error appears; Service is not called |
+| Title exceeds limit | MVC slice | Form is returned with `title` error |
+| Duplicate ISBN after normalization | Service + MVC | Service throws domain error; Controller shows `isbn` error |
+| POST missing CSRF token | MVC/security integration | Request is rejected per Spring Security config |
+| Unauthenticated user accesses protected route | MVC/security integration | Redirects to login or `401` per contract |
+| User without librarian role | MVC/security integration | `403 Forbidden` |
+| Database rejects unique constraint | Repository/integration | Error maps to proper response, no stack trace returned |
 
-Đối với security test, dùng principal và role đúng với cấu hình thật. `@WithMockUser` tạo một user giả cho test; nó không chứng minh cấu hình đăng nhập hoặc identity provider bên ngoài hoạt động. Nếu cần kiểm tra luồng đăng nhập thật, đó là một integration/E2E test riêng.
+For security tests, use principals and roles matching real configuration. `@WithMockUser` creates a mock user for testing; it does not prove that real login configuration or external identity providers work. Testing real login flows requires a separate integration/E2E test.
 
-## 14. Những assertion nên và không nên viết
+## 14. Assertions You Should and Should Not Write
 
-Test tốt bảo vệ hành vi ổn định. Ví dụ tốt:
+Good tests protect stable behavior. Good examples:
 
-- `status().is3xxRedirection()` và `redirectedUrl("/books")`.
+- `status().is3xxRedirection()` and `redirectedUrl("/books")`.
 - `view().name("books/form")`.
 - `model().attributeHasFieldErrors("form", "title")`.
-- `BookApplicationService` không được gọi khi form sai.
-- Repository nhận một `Book` đã chuẩn hóa ISBN.
-- Database từ chối ISBN trùng.
+- `BookApplicationService` is not called when the form is invalid.
+- The Repository receives a `Book` with a normalized ISBN.
+- The database rejects duplicate ISBNs.
 
-Các assertion dễ làm test mong manh:
+Assertions that make tests brittle:
 
-- Kiểm tra thứ tự mọi lời gọi private/helper method.
-- Kiểm tra chính xác số lần gọi `save()` nếu hợp đồng không yêu cầu.
-- Kiểm tra chuỗi HTML đầy đủ khi chỉ cần kiểm tra View và Model.
-- Mock Controller trong test Service hoặc mock Repository trong test Repository.
-- Dùng một `@SpringBootTest` cho mọi test chỉ vì cấu hình đơn giản lúc đầu.
+- Checking the exact invocation order of every private/helper method.
+- Checking exact call counts for `save()` when the contract does not require it.
+- Comparing full HTML strings when only View and Model matter.
+- Mocking the Controller inside Service tests or mocking the Repository inside Repository tests.
+- Using `@SpringBootTest` for every test solely because initial setup feels simpler.
 
-Có thể kiểm tra lời gọi collaborator tại ranh giới Controller–Service hoặc Service–Repository khi nó thể hiện hợp đồng quan trọng. Tránh kiểm tra từng bước nội bộ không ảnh hưởng kết quả.
+Verifying collaborator calls at the Controller–Service or Service–Repository boundary is fine when it represents an important contract. Avoid asserting internal steps that do not affect outcomes.
 
-## 15. Bài tập mở rộng
+## 15. Extension Exercises
 
-Sau khi hoàn thành bộ test cơ bản, hãy tự mở rộng:
+Once the baseline test suite is complete, extend it yourself:
 
-1. Thêm trang danh sách sách và kiểm tra GET trả đúng View cùng Model attribute.
-2. Thêm phân trang; test page number, page size và sort theo hợp đồng công khai.
-3. Thêm quyền chỉ `LIBRARIAN` được tạo sách; test user không có role nhận `403`.
-4. Mô phỏng race condition tạo cùng ISBN; xác nhận unique constraint bảo vệ database và lỗi được ánh xạ đúng.
-5. Thêm REST endpoint tạo sách; tái sử dụng Application Service nhưng kiểm tra response JSON, status `201` và `Location` riêng.
-6. Thêm browser E2E cho hành trình mở form, nhập dữ liệu và nhìn thấy thông báo thành công.
+1. Add a book list page and verify GET returns the right View and Model attributes.
+2. Add pagination; test page number, page size, and sorting per the public contract.
+3. Restrict book creation to `LIBRARIAN`; test that users without the role receive `403`.
+4. Simulate a race condition creating the same ISBN; confirm the unique constraint protects the database and the error maps properly.
+5. Add a REST endpoint for creating books; reuse the Application Service while separately testing JSON responses, status `201`, and `Location`.
+6. Add a browser E2E test for opening the form, entering data, and seeing the success notice.
 
-Không cần thêm abstraction hoặc test mới chỉ để tăng số lượng. Mỗi test mở rộng phải bảo vệ một hợp đồng hoặc rủi ro cụ thể.
+Do not add new abstractions or tests merely to inflate counts. Every added test should protect a specific contract or risk.
 
-## 16. Tiêu chí hoàn thành
+## 16. Completion Criteria
 
-Đánh dấu bài thực hành hoàn thành khi:
+Mark this exercise complete when:
 
-- [ ] `GET /books/new` trả form và Model attribute đúng.
-- [ ] Form không hợp lệ được trả lại cùng lỗi trường.
-- [ ] Controller không gọi Service khi validation thất bại.
-- [ ] Form hợp lệ gọi đúng `CreateBookCommand` và redirect theo hợp đồng.
-- [ ] ISBN trùng tạo lỗi ở trường ISBN.
-- [ ] Service chuẩn hóa ISBN và từ chối dữ liệu trùng.
-- [ ] Repository test xác nhận derived query hoạt động.
-- [ ] Database test xác nhận unique constraint.
-- [ ] Full integration test xác nhận request lưu được dữ liệu thật trong database test.
-- [ ] Security test bao phủ CSRF và quyền truy cập nếu ứng dụng bật Spring Security.
-- [ ] Các test có thể chạy độc lập, không phụ thuộc thứ tự hoặc dữ liệu của test khác.
+- [ ] `GET /books/new` returns the form and proper Model attribute.
+- [ ] Invalid forms are returned with field errors.
+- [ ] The Controller does not call the Service when validation fails.
+- [ ] Valid forms invoke the right `CreateBookCommand` and redirect per contract.
+- [ ] Duplicate ISBNs produce an error on the ISBN field.
+- [ ] The Service normalizes ISBNs and rejects duplicates.
+- [ ] Repository tests confirm derived queries work.
+- [ ] Database tests confirm the unique constraint.
+- [ ] Full integration tests confirm requests persist real data in the test database.
+- [ ] Security tests cover CSRF and access permissions if Spring Security is enabled.
+- [ ] Tests can run independently without depending on execution order or another test's data.
 
-## 17. Chạy và đọc kết quả kiểm thử
+## 17. Running and Reading Test Results
 
-Chạy toàn bộ test bằng wrapper của dự án. Với Maven:
+Run the entire suite using the project wrapper. With Maven:
 
 ```bash
 ./mvnw test
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew test
 ```
 
-Tên `BookCreationFlowIT` thường được dùng cho integration test chạy bằng Maven Failsafe hoặc một task `integrationTest` riêng. Nếu dự án dùng Maven Failsafe, chạy `./mvnw verify`; nếu dùng Gradle, chạy task integration test đã cấu hình. Nếu chưa có nhóm test riêng, có thể đổi tên lớp theo quy ước test hiện tại hoặc cấu hình runner để lớp `*IT` thực sự được thực thi. Khi test thất bại, đọc assertion và log đầu tiên có ý nghĩa; không vội tăng timeout hoặc thêm sleep để làm test xanh.
+The name `BookCreationFlowIT` is commonly used for integration tests executed by Maven Failsafe or a dedicated `integrationTest` task. If the project uses Maven Failsafe, run `./mvnw verify`; if using Gradle, run the configured integration test task. If there is no separate test group yet, rename the class to match your current test convention or configure the runner so `*IT` classes actually execute. When a test fails, read the first meaningful assertion and log; do not hastily increase timeouts or add sleeps to turn tests green.
 
-Hãy kiểm tra ba điều sau trong báo cáo:
+Verify three things in the report:
 
-1. MVC slice test chạy nhanh và không cần database.
-2. Service unit test không khởi động Spring context.
-3. Repository và full integration test dùng database test, có dữ liệu độc lập và cleanup rõ ràng.
+1. MVC slice tests run fast and do not require a database.
+2. Service unit tests do not start a Spring context.
+3. Repository and full integration tests use a test database with isolated data and clear cleanup.
 
-## 18. Tổng kết bài thực hành
+## 18. Practice Summary
 
-Một bộ kiểm thử MVC vững chắc không cần một test duy nhất đi qua mọi lớp cho tất cả tình huống. Hãy bảo vệ từng hợp đồng ở đúng ranh giới: MockMvc xác nhận HTTP, binding, validation và View; unit test xác nhận use case và quy tắc nghiệp vụ; `@DataJpaTest` xác nhận persistence; một số full integration test xác nhận wiring và transaction thực tế. Cách phân chia này giúp lỗi được định vị nhanh, test ít phụ thuộc cấu trúc nội bộ và ứng dụng có thể thay đổi từng tầng mà vẫn giữ hành vi đã cam kết với người dùng.
+A solid MVC test suite does not need a single test traversing every layer for every scenario. Protect each contract at its proper boundary: MockMvc verifies HTTP, binding, validation, and Views; unit tests verify use cases and business rules; `@DataJpaTest` verifies persistence; and a small number of full integration tests verify real wiring and transactions. This separation makes failures quick to pinpoint, keeps tests decoupled from internal structure, and lets the application evolve layer by layer while preserving promised user behavior.

@@ -1,685 +1,685 @@
-# ATDD và thống nhất tiêu chí nghiệm thu trước khi triển khai
+# ATDD and Agreeing on Acceptance Criteria Before Implementation
 
-## 1. ATDD giải quyết vấn đề gì trong phát triển phần mềm?
+## 1. What Problem Does ATDD Solve in Software Development?
 
-Một nhóm phát triển nền tảng học trực tuyến nhận user story: “Là học viên, tôi muốn đăng ký khóa học để bắt đầu học ngay”. Product Owner hiểu “đăng ký thành công” nghĩa là học viên đủ điều kiện được cấp quyền học; lập trình viên nghĩ API chỉ cần lưu một bản ghi; người kiểm thử dự kiến rằng mọi khóa đều phải qua bước xét duyệt. Nếu ba người không trao đổi trước khi triển khai, mỗi người có thể làm đúng theo cách hiểu của mình nhưng **sản phẩm chung lại sai nghiệp vụ**.
+A team developing an online learning platform receives a user story: "As a learner, I want to enroll in a course so I can start learning right away." The Product Owner assumes "enrollment succeeded" means an eligible learner is granted course access; the programmer thinks the API just needs to save a record; the tester expects every course to go through an approval step. If these three do not talk before implementation, each may execute accurately under their own interpretation while **the shared product gets the business logic wrong**.
 
-**Acceptance Test-Driven Development (ATDD, phát triển dẫn dắt bằng kiểm thử chấp nhận)** là cách cộng tác để các bên **thống nhất những ví dụ cụ thể về hành vi được chấp nhận trước khi triển khai**, sau đó dùng chúng định hướng phát triển và kiểm chứng kết quả. Các ví dụ có thể trở thành kiểm thử chấp nhận tự động hoặc được xác minh bằng phương thức phù hợp. ATDD không chỉ là chuyện “QA viết test sớm hơn”, mà là quá trình hình thành **hiểu biết chung** giữa người nghiệp vụ, người phát triển và người kiểm thử.
+**Acceptance Test-Driven Development (ATDD)** is a collaborative approach where stakeholders **agree on concrete examples of acceptable behavior before implementation**, then use them to guide development and verify outcomes. Examples can become automated acceptance tests or be verified through suitable means. ATDD is not merely "QA writing tests earlier," but a process for forming **shared understanding** across business, development, and testing.
 
-ATDD hỗ trợ mục tiêu của Agile Development: mô tả nhu cầu bằng user story, làm rõ Product Backlog, xây phần mềm tăng dần, nhận phản hồi sớm và cải tiến. Nó đặc biệt hữu ích khi:
+ATDD supports the aims of Agile Development: describing needs via user stories, refining the Product Backlog, building software incrementally, receiving early feedback, and improving. It is especially useful when:
 
-- Một cụm từ nghiệp vụ có nhiều cách hiểu, như “đã ghi danh”, “đủ điều kiện”, “hoàn thành bài học”.
-- Lỗi trong quy tắc phân quyền, dữ liệu hoặc thanh toán có tác động lớn.
-- Nhiều người cùng làm các thành phần của một hành trình người dùng.
-- Nhóm thường phát hiện yêu cầu thiếu hoặc phải sửa nhiều sau khi demo.
-- Hạng mục cần có bằng chứng rõ ràng để biết khi nào hoàn thành, thay vì “trông có vẻ chạy”.
+- A business phrase has multiple interpretations, such as "enrolled," "eligible," or "lesson completed."
+- Errors in authorization, data, or payment rules carry heavy impact.
+- Multiple people work on different parts of one user journey.
+- The team frequently discovers missing requirements or faces heavy rework after demos.
+- An item needs clear evidence of completion rather than "looks like it runs."
 
-> **Nguyên tắc cốt lõi:** Trước khi xây giải pháp, hãy cùng trả lời **“Những ví dụ nào chứng minh hành vi này đáp ứng nhu cầu?”**. Kiểm thử sau đó biến hiểu biết chung thành phản hồi có thể lặp lại.
+> **Core principle:** Before building a solution, jointly answer **"Which examples prove this behavior meets the need?"**. Tests then turn shared understanding into repeatable feedback.
 
-Một story đã qua ATDD vẫn có thể không tạo ra giá trị như kỳ vọng: tiêu chí chấp nhận chứng minh **đúng theo hành vi đã thống nhất**, không tự chứng minh **giả thuyết sản phẩm đã đúng**. Nhóm vẫn cần quan sát người dùng và đo outcome sau khi bàn giao.
+A story that passes ATDD can still fail to create expected value: acceptance criteria prove **conformity to agreed behavior**, not that **the product hypothesis was right**. The team still needs to observe users and measure outcomes after delivery.
 
-## 2. Phân biệt tiêu chí nghiệm thu, kiểm thử chấp nhận và kết quả kinh doanh
+## 2. Distinguishing Acceptance Criteria, Acceptance Tests, and Business Outcomes
 
-Các thuật ngữ sau thường bị dùng thay thế nhau dù trả lời những câu hỏi khác nhau.
+The following terms are often used interchangeably even though they answer different questions.
 
-| Khái niệm | Câu hỏi chính | Ví dụ ở nền tảng học |
+| Concept | Primary Question | Example on Learning Platform |
 | --- | --- | --- |
-| **Nhu cầu/user story** | Ai cần khả năng nào và vì sao? | Học viên muốn ghi danh khóa miễn phí để bắt đầu học |
-| **Quy tắc nghiệp vụ** | Trong điều kiện nào hệ thống phải xử lý ra sao? | Khóa cần xét duyệt không cấp quyền trước khi được duyệt |
-| **Acceptance criteria (tiêu chí chấp nhận/nghiệm thu)** | Điều kiện nào để story cụ thể được xem là đáp ứng yêu cầu? | Ghi danh hợp lệ tạo đúng một đăng ký hiệu lực, không đăng ký trùng |
-| **Acceptance example/test** | Với dữ liệu và hành động cụ thể, kết quả kỳ vọng là gì? | Khi học viên gửi lại yêu cầu, hệ thống vẫn có một đăng ký hiệu lực |
-| **Definition of Done (DoD)** | Increment phải đạt mức chất lượng chung nào? | Được tích hợp, kiểm thử phù hợp, bảo vệ dữ liệu, không còn lỗi chặn |
-| **Outcome sản phẩm** | Người dùng có thực sự đạt lợi ích mong muốn? | Nhiều học viên đủ điều kiện ghi danh và mở bài đầu thành công hơn |
-| **Release decision** | Có nên cung cấp Increment cho nhóm người dùng nào và lúc nào? | Bật chức năng cho một nhóm khóa học sau khi điều kiện vận hành đáp ứng |
+| **Need / user story** | Who needs what capability and why? | Learner wants to enroll in a free course to begin learning |
+| **Business rule** | Under what conditions must the system act how? | Approval-required courses do not grant access prior to approval |
+| **Acceptance criteria** | What conditions mark a specific story as meeting requirements? | Valid enrollment creates exactly one active registration, no duplicates |
+| **Acceptance example / test** | With concrete data and action, what is the expected outcome? | When a learner resends the request, the system still holds one active registration |
+| **Definition of Done (DoD)** | What shared quality standard must the Increment reach? | Integrated, appropriately tested, data protected, no blocking defects |
+| **Product outcome** | Did users actually achieve the desired benefit? | More eligible learners successfully enroll and open the first lesson |
+| **Release decision** | Should the Increment be exposed to which user group and when? | Enable feature for one course group after operational conditions pass |
 
-**Acceptance criteria không thay thế DoD.** Một story có thể đáp ứng quy tắc “đăng ký không trùng” nhưng chưa qua kiểm tra phân quyền hoặc tích hợp bắt buộc thì vẫn chưa đạt tiêu chuẩn hoàn tất chung. Ngược lại, pipeline xanh không chứng minh rằng yêu cầu nghiệp vụ đã được diễn đạt đúng ngay từ đầu.
+**Acceptance criteria do not replace DoD.** A story can satisfy the "no duplicate enrollment" rule yet fail mandatory authorization or integration checks, meaning it still fails the shared completion standard. Conversely, a green pipeline does not prove business requirements were stated accurately in the first place.
 
-### “Nghiệm thu” trong ATDD không đồng nghĩa buổi ký duyệt cuối dự án
+### "Acceptance" in ATDD Does Not Mean an End-of-Project Sign-Off Meeting
 
-ATDD hướng đến **tiêu chuẩn được đồng thuận từ trước** và kiểm tra trong quá trình làm. Một tổ chức vẫn có thể cần User Acceptance Testing (UAT), đánh giá pháp lý hoặc phê duyệt vận hành theo hợp đồng; các hoạt động ấy không tự động được thay thế bởi ATDD. Điều quan trọng là tránh đợi đến UAT mới lần đầu phát hiện mọi người hiểu khác nhau về hành vi.
+ATDD targets **criteria agreed upfront** and checked continuously during work. An organization may still require User Acceptance Testing (UAT), legal reviews, or contractual operational approvals; those activities are not automatically replaced by ATDD. What matters is avoiding waiting until UAT to discover for the first time that everyone interpreted behavior differently.
 
-### Mức độ cụ thể tạo ra khác biệt
+### Level of Specificity Makes the Difference
 
-- Mơ hồ: “Học viên ghi danh thành công”.
-- Tốt hơn: “Học viên đủ điều kiện có thể ghi danh khóa đang mở”.
-- Có thể kiểm chứng: “Với khóa miễn phí đang mở, không cần xét duyệt, học viên đã đăng nhập và chưa có đăng ký hiệu lực: khi xác nhận ghi danh, hệ thống tạo đúng một đăng ký hiệu lực và cho phép truy cập bài học theo chính sách”.
+- Vague: "Learner enrolls successfully."
+- Better: "Eligible learner can enroll in an open course."
+- Verifiable: "For an open free course requiring no approval, when a logged-in learner with no active registration confirms enrollment, the system creates exactly one active registration and grants lesson access per policy."
 
-Mức thứ ba cho biết **điều kiện ban đầu, hành động và kết quả quan sát được**. Từ đó, nhóm có thể hỏi về các trường hợp biên trước khi viết mã.
+The third level specifies **initial conditions, action, and observable outcomes**. From there, the team can ask about boundary cases before writing code.
 
-## 3. ATDD là hoạt động cộng tác, không phải trách nhiệm riêng của QA
+## 3. ATDD Is a Collaborative Activity, Not QA's Sole Responsibility
 
-Một kỹ thuật thực hành thường dùng là cuộc trao đổi **Three Amigos** – ba góc nhìn cần xuất hiện, không nhất thiết luôn là đúng ba cá nhân:
+A common practical technique is the **Three Amigos** conversation—three perspectives that need to appear, not necessarily strictly three individuals:
 
-1. **Góc nhìn nghiệp vụ/sản phẩm:** vấn đề người dùng, giá trị mong muốn, quy tắc, ngoại lệ và thứ tự ưu tiên.
-2. **Góc nhìn phát triển:** tính khả thi, thiết kế, dữ liệu, hệ thống liên quan, phụ thuộc và các rủi ro kỹ thuật.
-3. **Góc nhìn kiểm thử/chất lượng:** những cách hệ thống có thể sai, dữ liệu biên, khả năng quan sát kết quả và bằng chứng cần có.
+1. **Business/product perspective:** user problem, desired value, rules, exceptions, and priorities.
+2. **Development perspective:** feasibility, design, data, related systems, dependencies, and technical risks.
+3. **Testing/quality perspective:** ways the system can fail, boundary data, observability of outcomes, and required evidence.
 
-| Góc nhìn | Câu hỏi điển hình | Đóng góp vào ATDD |
+| Perspective | Typical Questions | Contribution to ATDD |
 | --- | --- | --- |
-| **Product Owner/đại diện nghiệp vụ** | “Khi nào học viên được cấp quyền thật sự?” | Xác nhận quy tắc, giá trị, tình huống và các quyết định vượt phạm vi |
-| **Developers** | “Nếu hai yêu cầu đến cùng lúc thì sao?” | Bộc lộ phụ thuộc, thiết kế kiểm chứng được, đề xuất chia lát |
-| **Tester/người có tư duy chất lượng** | “Nếu đã đăng ký, mất mạng, khóa đã đóng hoặc không có quyền thì sao?” | Phát hiện trường hợp biên và rủi ro bị bỏ sót |
+| **Product Owner / business representative** | "When is the learner truly granted access?" | Confirms rules, value, scenarios, and out-of-scope decisions |
+| **Developers** | "What if two requests arrive at the same time?" | Exposes dependencies, testable design, suggests slices |
+| **Tester / quality-minded role** | "What if already enrolled, network drops, course closed, or unauthorized?" | Uncovers boundary cases and missed risks |
 
-Trong Scrum, Product Owner chịu trách nhiệm quản lý Product Backlog hiệu quả; Developers chịu trách nhiệm tạo Increment đạt Definition of Done. ATDD giúp những người này **hiểu cùng kết quả cần đạt**, nhưng không tạo một vai trò Scrum bắt buộc mới hay chuyển hết trách nhiệm chất lượng sang người kiểm thử.
+In Scrum, the Product Owner is accountable for effective Product Backlog management; Developers are accountable for creating an Increment meeting the Definition of Done. ATDD helps these roles **share the same target outcome**, without creating a new mandatory Scrum role or dumping all quality accountability onto testers.
 
-### Người nghiệp vụ phải có quyền quyết định đúng phạm vi
+### Business Representatives Must Hold Appropriate Decision Authority
 
-Nếu câu hỏi “khóa này có cần duyệt hay không?” bị treo nhiều ngày, Developers có thể tự suy đoán hoặc bị chặn. Người đại diện nghiệp vụ cần sẵn sàng xác nhận các quy tắc trong phạm vi được ủy quyền, đồng thời có kênh hỏi người có thẩm quyền khi đụng đến chính sách pháp lý, tài chính hoặc sản phẩm.
+If the question "does this course need approval?" sits unanswered for days, Developers may guess on their own or get blocked. The business representative must be ready to confirm rules within delegated authority, and have a fast channel to authoritative decision-makers for legal, financial, or product policy questions.
 
-Không nên biến Three Amigos thành nơi một người có chức danh cao áp đáp án còn những người khác chỉ nghe. Một nhận xét từ người kiểm thử về lỗi cấp quyền có thể quan trọng hơn sở thích trình bày màn hình của stakeholder.
+Do not turn Three Amigos into a forum where a senior title dictates answers while others merely listen. A tester's observation about an authorization flaw can outweigh a stakeholder's screen-layout preference.
 
-### Đừng đợi họp định kỳ nếu có câu hỏi quan trọng
+### Do Not Wait for Scheduled Meetings When Urgent Questions Arise
 
-Three Amigos là **cách cộng tác**, không phải một cuộc họp Scrum có lịch cố định. Nhóm có thể tổ chức phiên ngắn khi refine một story, trao đổi ngay khi có phát hiện mới hoặc đưa một ví dụ trở lại để xác nhận. Mục đích là rút ngắn thời gian giữa **câu hỏi nghiệp vụ** và **quyết định có thể thực hiện**.
+Three Amigos is a **collaboration habit**, not a scheduled Scrum event. The team can hold a brief session while refining a story, chat immediately when new findings emerge, or bring an example back for confirmation. The goal is shortening the time between **a business question** and **an actionable decision**.
 
-## 4. Từ user story đến ví dụ: quy trình ATDD có thể áp dụng
+## 4. From User Story to Examples: A Practical ATDD Workflow
 
-Một vòng ATDD thực dụng thường đi qua những bước sau. Thứ tự có thể lặp lại khi nhóm học thêm; không phải tài liệu phải hoàn tất một lần rồi đóng băng.
+A pragmatic ATDD loop typically moves through these steps. Order can iterate as the team learns more; it is not a document frozen once upfront.
 
-1. **Chọn một lát giá trị gần được thực hiện.** Xác định người dùng, vấn đề và mục tiêu; tránh bắt đầu bằng epic quá rộng.
-2. **Khám phá các quy tắc và ví dụ.** Ba góc nhìn cùng nêu trường hợp thông thường, trường hợp biên, sai lệch và rủi ro.
-3. **Làm rõ ranh giới phạm vi.** Điều gì thuộc story này, điều gì không, hệ thống nào có liên quan?
-4. **Viết tiêu chí chấp nhận bằng ngôn ngữ chung.** Mô tả các kết quả quan sát được, không khóa chặt chi tiết lớp, database hoặc công nghệ UI.
-5. **Biến ví dụ quan trọng thành kiểm thử.** Có thể tự động hóa ở tầng phù hợp; với phần cần quan sát của con người, xác định cách kiểm chứng thủ công có chủ đích.
-6. **Quan sát kiểm thử chưa đạt trước khi triển khai hành vi.** Với kiểm thử tự động đã được xây, test cần thất bại vì hành vi chưa có hoặc chưa đúng, không vì lỗi cấu hình vô nghĩa.
-7. **Xây giải pháp theo lát nhỏ, chạy kiểm thử lặp lại.** Kết hợp TDD ở cấp đơn vị nếu phù hợp; giữ bộ kiểm thử chấp nhận cung cấp phản hồi về hành vi.
-8. **Kiểm tra DoD và Increment tích hợp.** Xác minh chất lượng chung, phân quyền, dữ liệu và điều kiện vận hành cần thiết.
-9. **Trình diễn/trao đổi với người nghiệp vụ.** Kiểm tra ví dụ thực sự phản ánh cách sử dụng, không chỉ vì test suite đang xanh.
-10. **Phát hành, quan sát và học hỏi khi phù hợp.** Dùng outcome để cập nhật Product Backlog và những tiêu chí của các lát tiếp theo.
+1. **Pick a small value slice near execution.** Identify user, problem, and goal; avoid starting with a huge epic.
+2. **Explore rules and examples.** Three perspectives surface normal cases, boundary cases, discrepancies, and risks.
+3. **Clarify scope boundaries.** What belongs in this story, what does not, and which systems are involved?
+4. **Write acceptance criteria in shared language.** Describe observable outcomes without locking down classes, database tables, or UI technologies.
+5. **Turn key examples into tests.** Automate at appropriate layers; for aspects requiring human observation, define purposeful manual verification.
+6. **Observe failing tests before implementing behavior.** For automated tests written ahead, verify they fail because behavior is missing or wrong—not due to meaningless config errors.
+7. **Build solutions in small slices, running tests repeatedly.** Pair with unit-level TDD where helpful; let the acceptance suite provide behavioral feedback.
+8. **Check DoD and integrated Increment.** Verify shared quality, permissions, data, and needed operational conditions.
+9. **Demonstrate/review with business.** Confirm examples truly reflect usage, not just green test suites.
+10. **Release, observe, and learn when appropriate.** Use outcomes to update the Product Backlog and criteria for subsequent slices.
 
 ~~~mermaid
 flowchart TD
-    A["User story + mục tiêu người dùng"] --> B["Three Amigos: khám phá quy tắc, rủi ro và ví dụ"]
-    B --> C["Tiêu chí chấp nhận + ranh giới phạm vi"]
-    C --> D["Kiểm thử chấp nhận cho các ví dụ quan trọng"]
-    D --> E["Triển khai theo lát + TDD khi phù hợp"]
-    E --> F["Kiểm tra tự động và tích hợp"]
-    F --> G{"Đạt acceptance criteria và DoD?"}
-    G -->|"Chưa"| H["Làm rõ sai lệch, sửa và chạy lại"]
+    A["User story + user goal"] --> B["Three Amigos: explore rules, risks, and examples"]
+    B --> C["Acceptance criteria + scope boundaries"]
+    C --> D["Acceptance tests for key examples"]
+    D --> E["Implement in slices + TDD when helpful"]
+    E --> F["Automated and integration checks"]
+    F --> G{"Meets acceptance criteria and DoD?"}
+    G -->|"Not yet"| H["Clarify discrepancy, fix, and rerun"]
     H --> E
-    G -->|"Đạt"| I["Increment có thể sử dụng"]
-    I --> J["Phản hồi người dùng, outcome và backlog"]
-    J -. "Bằng chứng mới" .-> B
+    G -->|"Met"| I["Usable Increment"]
+    I --> J["User feedback, outcomes, and backlog"]
+    J -. "New evidence" .-> B
 ~~~
 
-**Đầu ra có giá trị nhất của vòng khám phá** không nhất thiết là một file Gherkin dài. Đó có thể là quyết định: “Khóa cần xét duyệt không thuộc story đầu, vì chúng ta sẽ thử luồng ghi danh tự động trước”, cùng câu hỏi còn mở và tiêu chí rõ cho lát được chọn.
+**The most valuable output of discovery** is not necessarily a long Gherkin file. It might be the decision: "Approval-required courses are excluded from the first story because we will test automatic enrollment first," paired with open questions and clear criteria for the chosen slice.
 
-## 5. Ví dụ xuyên suốt: ghi danh vào khóa học miễn phí
+## 5. Running Example: Enrolling in a Free Course
 
-### 5.1. Bối cảnh và giả định
+### 5.1. Context and Assumptions
 
-Giả sử nền tảng học có hai loại khóa miễn phí:
+Suppose the learning platform has two kinds of free courses:
 
-- **Khóa không cần duyệt:** học viên đủ điều kiện ghi danh và được cấp quyền học ngay.
-- **Khóa cần xét duyệt:** học viên gửi yêu cầu, chờ quyết định; chỉ được cấp quyền sau khi được duyệt hợp lệ.
+- **No-approval course:** eligible learners enroll and immediately gain learning access.
+- **Approval-required course:** learners submit a request, await a decision, and gain access only after valid approval.
 
-Học viên đăng nhập bằng tài khoản riêng; hệ thống phải bảo vệ dữ liệu cá nhân, không tạo nhiều đăng ký hiệu lực trùng cho cùng một học viên và khóa. Đây là **quy tắc giả định cho bài học**. Trong sản phẩm thật, các bên phải xác nhận chính sách ghi danh, trạng thái quyền và cách xử lý yêu cầu bị từ chối.
+Learners sign in with individual accounts; the system must protect personal data and never create duplicate active registrations for the same learner and course. These are **illustrative rules for the lesson**. In a real product, stakeholders must confirm enrollment policies, permission states, and rejected-request handling.
 
-Một epic ban đầu có thể là “Quản lý đăng ký học”. Nhóm chia thành những lát có giá trị:
+An initial epic might be "Manage study enrollment." The team splits it into valuable slices:
 
-| Lát | Hành vi người dùng có thể nhận | Những gì chưa làm trong lát này |
+| Slice | User Behavior Delivered | What Is Not Built Yet in This Slice |
 | --- | --- | --- |
-| **Story A** | Ghi danh khóa miễn phí đang mở, không cần duyệt | Khóa có xét duyệt, thanh toán, gửi thông báo nâng cao |
-| **Story B** | Gửi yêu cầu và xem trạng thái chờ duyệt | Công cụ duyệt nhiều cấp hoặc báo cáo nâng cao |
-| **Story C** | Người có quyền duyệt xử lý yêu cầu; học viên được cấp quyền sau phê duyệt | Tự động hóa mọi chính sách ngoại lệ |
-| **Story D** | Xem lịch sử ghi danh và trạng thái rõ ràng | Phân tích dữ liệu quy mô lớn |
+| **Story A** | Enroll in an open free course requiring no approval | Approval-required courses, payments, advanced notifications |
+| **Story B** | Submit request and view pending-approval status | Multi-level approval tools or advanced reporting |
+| **Story C** | Authorized approver processes request; learner receives access after approval | Automating all exception policies |
+| **Story D** | View enrollment history and clear statuses | Large-scale data analytics |
 
-ATDD giúp quyết định **lát nào đủ hiểu để làm**, tránh gộp toàn bộ epic thành một yêu cầu khó nghiệm thu. Những lát còn phụ thuộc nhau cần được lên kế hoạch để mỗi Increment thực sự tích hợp và dùng được trong phạm vi đã chọn.
+ATDD helps decide **which slice is understood well enough to execute**, avoiding lumping an entire epic into one hard-to-accept requirement. Interdependent slices must be planned so each Increment truly integrates and works within its chosen scope.
 
-### 5.2. User story được chọn
+### 5.2. Selected User Story
 
-> Là học viên đã đăng nhập và đủ điều kiện, tôi muốn ghi danh một khóa miễn phí đang mở không cần duyệt để có thể truy cập bài đầu ngay mà không phải nhờ nhân viên hỗ trợ.
+> As a logged-in, eligible learner, I want to enroll in an open free course requiring no approval so I can access the first lesson immediately without asking support staff.
 
-Mục tiêu gần là luồng **ghi danh và mở bài đầu** với trạng thái chính xác, không phải “xây màn hình đăng ký” hoặc “tạo endpoint”. Người nghiệp vụ xác nhận một số điều kiện:
+The near-term goal is the **enroll and open first lesson** flow with accurate status, not "build registration screen" or "create endpoint." Business confirms several conditions:
 
-- Học viên phải có danh tính được xác thực.
-- Khóa còn nhận ghi danh và không yêu cầu xét duyệt.
-- Một học viên chỉ có **tối đa một đăng ký hiệu lực** cho cùng khóa.
-- Quyền truy cập bài học được cấp theo trạng thái đăng ký đã xác nhận.
-- Người ngoài không được ghi danh thay người khác bằng cách sửa ID trong request.
+- The learner must have an authenticated identity.
+- The course is open for enrollment and does not require approval.
+- One learner has **at most one active registration** for the same course.
+- Lesson access is granted according to confirmed registration status.
+- Outsiders cannot enroll on behalf of someone else by tampering with an ID in the request.
 
-Nhóm chưa quyết định có cần gửi email, cách xử lý hủy đăng ký hoặc thay đổi khóa sau khi ghi danh. Các vấn đề này được ghi là **ngoài phạm vi/chờ làm rõ**, không tự suy thành yêu cầu mới.
+The team has not yet decided whether emails are needed, how cancellation works, or course changes post-enrollment. These are recorded as **out of scope / pending clarification**, rather than silently assumed as new requirements.
 
-## 6. Buổi Three Amigos: hỏi gì trước khi lập trình?
+## 6. Three Amigos Session: What to Ask Before Coding?
 
-Giả sử phiên làm rõ tập trung vào Story A. Người tham gia có thể bắt đầu bằng cách cùng xem ba ví dụ: một học viên mới ghi danh thành công, học viên gửi yêu cầu lại vì mạng chậm và người không có quyền thử truy cập khóa.
+Suppose refinement focuses on Story A. Participants might start by walking through three examples: a new learner enrolling successfully, a learner resending due to slow network, and an unauthorized user trying to access the course.
 
-| Câu hỏi khám phá | Vì sao cần hỏi? | Một quyết định minh họa |
+| Discovery Question | Why Ask? | Illustrative Decision |
 | --- | --- | --- |
-| “Đang mở” nghĩa là chưa đến hạn, còn chỗ hay cả hai? | Dễ tạo quy tắc khác nhau giữa UI và API | Khóa nhận ghi danh khi trạng thái OPEN và các ràng buộc đang có đều hợp lệ |
-| Học viên đã ghi danh mà gửi lại thì sao? | Retry hoặc nhấn nhiều lần gây trùng dữ liệu | Không tạo đăng ký hiệu lực mới, trả trạng thái hiện có |
-| Nếu hai yêu cầu đến cùng lúc? | Cách kiểm tra rồi ghi đơn giản có thể bị race condition | Bảo vệ bất biến ở tầng lưu trữ/transaction phù hợp |
-| Có thể ghi danh thay tài khoản khác qua API không? | Rủi ro vượt quyền và lộ dữ liệu | Xác định người học từ ngữ cảnh xác thực, kiểm tra quyền ở máy chủ |
-| Trạng thái nào tạo quyền mở bài đầu? | “Đã gửi yêu cầu” dễ bị hiểu thành “đã được chấp nhận” | Chỉ trạng thái ACTIVE mới cho truy cập trong ví dụ này |
-| Khóa đã đóng ghi danh thì sao? | Happy path không đủ | Từ chối yêu cầu mới với phản hồi phù hợp |
-| Nếu ghi dữ liệu thành công nhưng phản hồi mạng thất lạc? | Người dùng sẽ gửi lại, cần idempotency | Request lặp phải đọc được kết quả hiện hữu mà không sinh bản ghi mới |
-| Hệ thống cần lưu dấu vết gì? | Hỗ trợ điều tra, vận hành, nghĩa vụ dữ liệu | Có tín hiệu chẩn đoán cần thiết, không ghi log token hoặc dữ liệu nhạy cảm |
+| Does "open" mean before deadline, seats remaining, or both? | Easy to create mismatched UI vs. API rules | Course accepts enrollments when status is OPEN and existing constraints are valid |
+| What if an already-enrolled learner submits again? | Retries or double-clicks create duplicates | Do not create a new active registration; return existing status |
+| What if two requests arrive simultaneously? | Simple check-then-write suffers race conditions | Protect invariant at storage/transaction layer appropriately |
+| Can someone enroll on behalf of another account via API? | Privilege escalation and data leak risk | Derive learner from authentication context; enforce server-side permissions |
+| Which status grants permission to open the first lesson? | "Request submitted" easily mistaken for "accepted" | Only ACTIVE status grants access in this example |
+| What if the course already closed enrollment? | Happy path is insufficient | Reject new request with appropriate response |
+| What if persistence succeeded yet network response was lost? | Users will retry; idempotency needed | Repeated request must read existing outcome without creating a new record |
+| What audit/trace info must the system store? | Supports investigation, operations, data obligations | Diagnostic signals without logging tokens or sensitive data |
 
-### Phân biệt ba loại thông tin
+### Distinguishing Three Types of Information
 
-**Sự thật đã xác nhận:** chính sách khóa miễn phí không cần duyệt cho phép học ngay sau khi ghi danh hợp lệ.
+**Confirmed fact:** policy for no-approval free courses grants immediate learning access after valid enrollment.
 
-**Giả thuyết cần xác minh:** người học bỏ dở vì thông báo trạng thái không rõ.
+**Hypothesis needing validation:** learners drop off because status messages are unclear.
 
-**Quyết định thiết kế cần Developers nghiên cứu:** dùng unique constraint, transaction và cơ chế retry nào để bảo vệ chống trùng trong kiến trúc hiện tại.
+**Engineering design decision needing Developer research:** which unique constraint, transaction, and retry mechanism prevents duplicates in the current architecture.
 
-ATDD giúp phát hiện cả ba loại thông tin, nhưng **không để cuộc họp thay thế kiểm chứng kỹ thuật hoặc nghiên cứu người dùng**.
+ATDD helps surface all three kinds of information, yet **never lets meetings replace technical verification or user research**.
 
-## 7. Ví dụ tốt được viết như thế nào?
+## 7. How Are Good Examples Written?
 
-Một ví dụ chấp nhận nên trả lời ba câu hỏi dễ quan sát:
+An acceptance example should answer three observable questions:
 
-1. **Given – điều kiện ban đầu:** hệ thống/người dùng đang ở trạng thái nào?
-2. **When – hành động hoặc sự kiện:** điều gì xảy ra?
-3. **Then – kết quả kỳ vọng:** người dùng hoặc hệ thống có thể quan sát kết quả nào?
+1. **Given – initial condition:** what state is the system/user in?
+2. **When – action or event:** what happens?
+3. **Then – expected outcome:** what result can the user or system observe?
 
-Không bắt buộc dùng Gherkin; bảng ví dụ hoặc lời văn cụ thể cũng có thể hiệu quả. **Gherkin** hữu ích khi nhóm muốn ghi các ví dụ bằng ngôn ngữ chung và có khả năng nối chúng với kiểm thử tự động.
+Gherkin is not mandatory; example tables or concrete prose also work well. **Gherkin** is useful when the team wants examples in shared language that can potentially connect to automated tests.
 
-### 7.1. Gherkin cho luồng ghi danh
+### 7.1. Gherkin for the Enrollment Flow
 
 ~~~gherkin
-Feature: Ghi danh khóa miễn phí không cần xét duyệt
-  Là học viên đủ điều kiện
-  Tôi muốn ghi danh khóa đang mở
-  Để có thể bắt đầu học theo quyền được cấp
+Feature: Enroll in a free course without approval
+  As an eligible learner
+  I want to enroll in an open course
+  So that I can start learning under granted permissions
 
-  Scenario: Ghi danh lần đầu thành công
-    Given học viên đã đăng nhập và đủ điều kiện
-    And khóa miễn phí đang mở và không cần xét duyệt
-    And học viên chưa có đăng ký hiệu lực cho khóa
-    When học viên gửi yêu cầu ghi danh cho khóa
-    Then hệ thống có đúng một đăng ký hiệu lực cho học viên và khóa
-    And học viên được cấp quyền học theo chính sách
-    And trạng thái hiển thị là "Đã ghi danh"
+  Scenario: First-time enrollment succeeds
+    Given the learner is logged in and eligible
+    And the free course is open and does not require approval
+    And the learner has no active registration for the course
+    When the learner submits an enrollment request for the course
+    Then the system holds exactly one active registration for the learner and course
+    And the learner is granted learning access per policy
+    And the displayed status is "Enrolled"
 
-  Scenario: Gửi lại yêu cầu khi đã có đăng ký hiệu lực
-    Given học viên đã có một đăng ký hiệu lực cho khóa
-    When học viên gửi lại yêu cầu ghi danh cùng khóa
-    Then hệ thống không tạo thêm đăng ký hiệu lực
-    And kết quả cho biết học viên đã ghi danh
+  Scenario: Resubmitting request when an active registration exists
+    Given the learner already has an active registration for the course
+    When the learner resubmits an enrollment request for the same course
+    Then the system does not create an additional active registration
+    And the outcome indicates the learner is already enrolled
 
-  Scenario: Khóa đã đóng ghi danh
-    Given học viên đã đăng nhập và chưa ghi danh khóa
-    And khóa không còn nhận ghi danh
-    When học viên gửi yêu cầu ghi danh
-    Then hệ thống không tạo đăng ký hiệu lực mới
-    And hiển thị kết quả từ chối phù hợp
+  Scenario: Course has closed enrollment
+    Given the learner is logged in and not enrolled in the course
+    And the course no longer accepts enrollments
+    When the learner submits an enrollment request
+    Then the system does not create a new active registration
+    And an appropriate rejection result is displayed
 
-  Scenario: Không được ghi danh thay tài khoản khác
-    Given người dùng A đã đăng nhập
-    And người dùng A không được phép quản lý đăng ký của người dùng B
-    When người dùng A thử gửi yêu cầu ghi danh thay người dùng B
-    Then hệ thống từ chối thao tác trái quyền
-    And không tạo đăng ký hiệu lực cho người dùng B
+  Scenario: Cannot enroll on behalf of another account
+    Given user A is logged in
+    And user A is not permitted to manage registrations for user B
+    When user A attempts to submit an enrollment request on behalf of user B
+    Then the system rejects the unauthorized operation
+    And no active registration is created for user B
 ~~~
 
-Các tình huống trên mô tả **hành vi có thể kiểm chứng**, không quy định endpoint nào, dùng framework UI nào hoặc phải viết class gì. Những chi tiết kỹ thuật cần cho test tự động sẽ được xác định khi triển khai bộ kiểm thử ở cấp phù hợp.
+These scenarios describe **verifiable behavior** without dictating endpoints, UI frameworks, or class names. Technical details needed for automated tests are determined when implementing the test suite at the right layer.
 
-### 7.2. Tránh cụ thể quá mức ở chi tiết không phải nghiệp vụ
+### 7.2. Avoid Over-Specifying Non-Business Details
 
-Ví dụ kém ổn định:
+Brittle example:
 
-> “Khi click nút CSS selector .button-blue:nth-child(2), React component gọi setState ba lần và database insert đúng vào bảng enrollment_v2.”
+> "When clicking CSS selector .button-blue:nth-child(2), the React component calls setState three times and the database inserts into table enrollment_v2."
 
-Ví dụ đó phụ thuộc mạnh vào cách lập trình. Nếu nhóm refactor giao diện hoặc lưu trữ mà hành vi người dùng không đổi, kiểm thử sẽ thất bại vô ích.
+That example depends heavily on coding details. If the team refactors the UI or storage without changing user behavior, tests fail pointlessly.
 
-Ví dụ tốt hơn:
+Better example:
 
-> “Khi học viên đủ điều kiện xác nhận ghi danh, hệ thống tạo một đăng ký hiệu lực duy nhất và cho phép mở bài học theo chính sách.”
+> "When an eligible learner confirms enrollment, the system creates a single active registration and enables opening lessons per policy."
 
-Trong bài kiểm thử tự động, đôi khi phải dùng selector hoặc truy vấn cụ thể; **chi tiết triển khai nên nằm trong lớp hỗ trợ kiểm thử**, không chiếm chỗ của ngôn ngữ nghiệp vụ trong tiêu chí chấp nhận.
+In automated tests, selectors or concrete queries are sometimes necessary; **implementation details should live in test support layers**, not crowd out business language in acceptance criteria.
 
-### 7.3. Một ví dụ không thay thế toàn bộ đặc tả
+### 7.3. One Example Does Not Replace the Whole Specification
 
-Gherkin giúp minh họa những quy tắc quan trọng nhưng không thể đảm bảo mọi trường hợp đã được nghĩ đến. Nếu dữ liệu học có thời hạn, có thanh toán hoặc điều kiện tiên quyết, các bên cần thêm ví dụ. Tốt hơn nên có **một số ví dụ được chọn có chủ đích** thay vì hàng trăm scenario trùng lặp tạo cảm giác đầy đủ giả.
+Gherkin illustrates key rules, yet cannot guarantee every edge case was considered. If study access expires, involves payments, or has prerequisites, stakeholders need additional examples. Having **a few purposefully chosen examples** beats hundreds of repetitive scenarios creating false completeness.
 
-## 8. Dùng bảng ví dụ để thấy các biến thể và trường hợp biên
+## 8. Using Example Tables to Surface Variants and Boundary Cases
 
-Khi nhiều điều kiện kết hợp, bảng quyết định giúp các bên phát hiện những trường hợp thiếu trước khi mã hóa.
+When multiple conditions combine, decision tables help participants spot missing cases before coding.
 
-### Bảng quy tắc minh họa cho đăng ký khóa không cần duyệt
+### Illustrative Rule Table for No-Approval Course Enrollment
 
-| Đã xác thực | Đủ điều kiện | Khóa nhận ghi danh | Đã có đăng ký ACTIVE | Kết quả mong muốn |
+| Authenticated | Eligible | Course Open | Existing ACTIVE Registration | Expected Outcome |
 | --- | --- | --- | --- | --- |
-| Không | — | Có | Không | Không ghi danh; yêu cầu xác thực theo chính sách |
-| Có | Không | Có | Không | Từ chối theo lý do đủ điều kiện; không cấp quyền mới |
-| Có | Có | Không | Không | Không tạo đăng ký mới |
-| Có | Có | Có | Không | Tạo đúng một đăng ký hiệu lực; cấp quyền theo chính sách |
-| Có | Có | Có | Có | Không tạo thêm đăng ký; trả trạng thái đã ghi danh |
+| No | — | Yes | No | Do not enroll; require authentication per policy |
+| Yes | No | Yes | No | Reject for eligibility reason; grant no new access |
+| Yes | Yes | No | No | Do not create new registration |
+| Yes | Yes | Yes | No | Create exactly one active registration; grant access per policy |
+| Yes | Yes | Yes | Yes | Do not create extra registration; return enrolled status |
 
-**Dấu “—” nghĩa là điều kiện phía sau không cần xét trong trường hợp đó**, không phải dữ liệu tùy ý có thể bỏ kiểm tra an toàn. Trật tự kiểm tra cụ thể và thông tin lỗi được trả về cần tuân thủ chính sách tránh lộ dữ liệu.
+**The "—" means the trailing condition does not affect that branch**, not that arbitrary inputs can skip security checks. Exact validation ordering and returned error details must obey policies preventing data leakage.
 
-Một bảng như vậy hữu ích vì nêu ra các câu hỏi:
+Such a table is useful because it raises questions:
 
-- Nếu khóa đóng sau khi học viên đã ghi danh, **quyền học cũ** còn không?
-- Nếu học viên không còn đủ điều kiện sau khi đã ACTIVE, có thu hồi quyền không?
-- Nếu hệ thống nhận hai request đồng thời từ cùng học viên, có còn giữ bất biến không?
-- Nếu một yêu cầu đang PENDING, gửi lại request nên trả PENDING hay tạo yêu cầu mới?
+- If a course closes after a learner enrolled, does **existing learning access** remain?
+- If a learner becomes ineligible after turning ACTIVE, is access revoked?
+- If the system receives two concurrent requests from the same learner, does the invariant still hold?
+- If a request is PENDING, should resending return PENDING or create a new request?
 
-Những câu hỏi vượt phạm vi story hiện tại phải được **ghi rõ và chuyển đến người quyết định**, không tự gán ngầm một kết quả.
+Questions exceeding the current story's scope must be **clearly recorded and routed to decision-makers**, never silently assigned a default outcome.
 
-### Ví dụ bảng Scenario Outline để giảm trùng lặp
+### Scenario Outline Table Example to Reduce Duplication
 
 ~~~gherkin
-Scenario Outline: Không tạo đăng ký mới khi điều kiện ghi danh không thỏa
-  Given học viên đã đăng nhập với trạng thái đủ điều kiện "<eligibility>"
-  And khóa có trạng thái ghi danh "<course_status>"
-  And học viên chưa có đăng ký cho khóa
-  When học viên yêu cầu ghi danh
-  Then hệ thống không tạo đăng ký hiệu lực nếu điều kiện không hợp lệ
+Scenario Outline: Do not create new registration when enrollment conditions fail
+  Given the learner is logged in with eligibility "<eligibility>"
+  And the course has enrollment status "<course_status>"
+  And the learner has no registration for the course
+  When the learner requests enrollment
+  Then the system does not create an active registration when conditions are invalid
 
   Examples:
-    | eligibility | course_status |
+    | eligibility  | course_status |
     | NOT_ELIGIBLE | OPEN          |
     | ELIGIBLE     | CLOSED        |
 ~~~
 
-Trong dự án thật, có thể viết kết quả kỳ vọng riêng cho từng hàng nếu lý do từ chối và thông báo khác nhau. Scenario Outline không phải mục tiêu tự thân; chỉ dùng khi bảng giúp người đọc **hiểu sự khác biệt**, không che giấu ý nghĩa.
+In a real project, expected outcomes can be written per row if rejection reasons and messages differ. Scenario Outline is not an end in itself; use it only when the table helps readers **see differences clearly** rather than obscuring meaning.
 
-## 9. Làm sao biết bộ tiêu chí chấp nhận đã “đủ tốt” để bắt đầu?
+## 9. How Do We Know Acceptance Criteria Are "Good Enough" to Start?
 
-Không tồn tại danh sách bắt buộc áp cho mọi user story. Có thể dùng một số câu hỏi chất lượng trong refinement:
+No mandatory checklist fits every user story. Use quality questions during refinement:
 
-| Tiêu chí | Câu hỏi kiểm tra |
+| Criterion | Check Question |
 | --- | --- |
-| **Gắn với giá trị** | Ví dụ có giúp xác nhận người dùng đạt điều họ cần không? |
-| **Cụ thể** | Given/When/Then hoặc mô tả tương đương có thể hiểu mà không đoán? |
-| **Có thể quan sát** | Kết quả có thể xác nhận qua UI, API, dữ liệu hoặc dấu vết hợp lệ? |
-| **Có ranh giới** | Điều gì thuộc story và điều gì chưa được hứa làm? |
-| **Bao phủ rủi ro chính** | Có luồng thành công, thất bại, dữ liệu biên, quyền và lỗi quan trọng? |
-| **Không trói vào triển khai** | Refactor mã/đổi giao diện không làm mất ý nghĩa nghiệp vụ của ví dụ? |
-| **Có người xác nhận** | Quy tắc nghiệp vụ do người có thẩm quyền làm rõ, không do test tự đặt? |
-| **Có thể thực hiện** | Nhóm biết phần nào cần làm, phần nào cần spike hoặc phụ thuộc ngoài? |
-| **Phù hợp DoD** | Không có giả định rằng test chấp nhận xanh là đủ bỏ kiểm thử chung? |
+| **Tied to value** | Do examples help confirm users achieve what they need? |
+| **Concrete** | Can Given/When/Then or equivalent descriptions be understood without guessing? |
+| **Observable** | Can outcomes be confirmed via UI, API, data, or valid traces? |
+| **Bounded** | Is it clear what belongs to the story and what is not promised? |
+| **Covers key risks** | Are success, failure, boundary data, permissions, and critical errors included? |
+| **Not locked to implementation** | Will code refactoring or UI tweaks preserve the example's business meaning? |
+| **Authorized confirmation** | Were business rules clarified by someone with authority, not invented by tests? |
+| **Actionable** | Does the team know what to build, what needs a spike, or external dependencies? |
+| **Aligned with DoD** | Is there no assumption that green acceptance tests allow skipping shared checks? |
 
-Nếu câu hỏi quan trọng còn chưa được trả lời, có thể giữ story ở trạng thái cần làm rõ hoặc thực hiện **spike có timebox** để giảm bất định. Không cần ép mọi ý tưởng ở xa phải có toàn bộ test trước khi Product Owner quyết định có đáng ưu tiên không.
+If critical questions remain unanswered, keep the story in refinement or run a **timeboxed spike** to reduce uncertainty. Do not force distant future ideas to have complete tests before the Product Owner decides whether they are worth prioritizing.
 
-### Phân biệt “đủ rõ” với “không còn bất định”
+### Distinguishing "Clear Enough" from "Zero Uncertainty"
 
-Đủ rõ để bắt đầu là **những người thực hiện hiểu phạm vi và cách xác nhận kết quả**, còn những rủi ro quan trọng đã được nhận diện ở mức chấp nhận được. Khi triển khai, nhóm vẫn có thể phát hiện điều mới và quay lại người nghiệp vụ.
+Clear enough to start means **implementers understand scope and how to verify outcomes**, while major risks have been identified to an acceptable degree. During implementation, the team may still discover new facts and revisit business stakeholders.
 
-ATDD không yêu cầu đóng băng yêu cầu. Ngược lại, nó giúp **những thay đổi trong hiểu biết được thể hiện rõ** bằng ví dụ mới hoặc tiêu chí điều chỉnh.
+ATDD does not require freezing requirements. On the contrary, it makes **changes in understanding explicit** through new examples or adjusted criteria.
 
-## 10. Chuyển ví dụ thành kiểm thử tự động có giá trị
+## 10. Turning Examples into Valuable Automated Tests
 
-Một ví dụ chấp nhận là **đặc tả hành vi có thể kiểm chứng**. Nó không bắt buộc phải chạy ở tầng giao diện để có giá trị. Tùy kiến trúc và rủi ro, có thể kiểm tra tại service, API, integration hoặc end-to-end.
+An acceptance example is a **verifiable behavioral specification**. It does not have to execute at the UI layer to be valuable. Depending on architecture and risk, checks can run at service, API, integration, or end-to-end layers.
 
-| Tầng kiểm tra | Ví dụ dùng cho story ghi danh | Ưu điểm | Giới hạn |
+| Check Layer | Example for Enrollment Story | Advantage | Limitation |
 | --- | --- | --- | --- |
-| **Unit test / TDD** | Quy tắc khóa đóng không cho ghi danh; trạng thái chuyển đúng | Rất nhanh, giúp thiết kế từng bước | Không chứng minh truy cập API hoặc transaction thật |
-| **Service/component acceptance test** | Với đầu vào/đối tượng cụ thể, service trả trạng thái nghiệp vụ đúng | Phản hồi nhanh, gần ngôn ngữ nghiệp vụ | Có thể dùng fake, chưa thấy sai lệch hạ tầng |
-| **API integration test** | Request ghi danh tạo đúng một đăng ký trong database và kiểm soát quyền | Kiểm tra hợp đồng và dữ liệu thật hơn | Tốn thời gian thiết lập môi trường |
-| **Contract test** | Bên dùng API hiểu đúng trạng thái ACTIVE/PENDING/REJECTED | Giảm sai lệch giữa các nhóm | Không đủ để xác minh toàn bộ hành trình |
-| **End-to-end UI test** | Học viên ghi danh rồi mở bài đầu qua giao diện | Kiểm chứng đường đi trọng yếu của người dùng | Thường chậm và nhạy thay đổi UI |
-| **Kiểm tra bảo mật/đồng thời** | Không ghi danh thay tài khoản; hai request đồng thời không tạo trùng | Bảo vệ bất biến quan trọng | Cần dữ liệu và môi trường thích hợp |
+| **Unit test / TDD** | Closed-course rule blocks enrollment; state transitions accurately | Very fast, guides step-by-step design | Does not prove API access or real transactions |
+| **Service/component acceptance test** | Given concrete inputs/objects, service returns right business status | Fast feedback, close to business language | May use fakes, hiding infra mismatches |
+| **API integration test** | Enrollment request creates one registration in DB and enforces permissions | Verifies real contracts and data | Environment setup takes time |
+| **Contract test** | API consumers agree on ACTIVE/PENDING/REJECTED meanings | Reduces cross-team mismatches | Insufficient to verify entire user journey |
+| **End-to-end UI test** | Learner enrolls and opens first lesson through UI | Verifies critical user path | Often slow and sensitive to UI changes |
+| **Security/concurrency checks** | Cannot enroll for another account; concurrent requests create no duplicates | Protects critical invariants | Requires suitable data and environment |
 
-### Chọn tầng thấp nhất vẫn cung cấp bằng chứng cần thiết
+### Choose the Lowest Layer That Still Yields Required Evidence
 
-Nếu cần chứng minh thuật toán xác định bài tiếp theo đúng, unit test thường là đủ cho quy tắc thuần. Nếu cần chứng minh **không cấp quyền học sai khi gọi API trực tiếp**, một test chỉ ở lớp UI là chưa đủ. Nếu cần chứng minh hai request không tạo dữ liệu trùng, unit test với repository giả có thể bỏ sót transaction hoặc race condition.
+To prove next-lesson selection math is right, unit tests usually suffice for the pure rule. To prove **access is not wrongly granted when calling the API directly**, a UI-only test is insufficient. To prove two requests do not create duplicate data, unit tests with a fake repository may miss transactions or race conditions.
 
-ATDD không đồng nghĩa “tự động hóa mọi scenario qua trình duyệt”. Một số ít kiểm thử end-to-end cho luồng quan trọng, cùng những kiểm thử nhanh ở tầng thấp hoặc tích hợp phù hợp, thường cho phản hồi **nhanh và đáng tin hơn**.
+ATDD does not mean "automate every scenario through a browser." A small set of end-to-end tests for critical flows, combined with fast tests at lower or integration layers, usually delivers **faster and more trustworthy feedback**.
 
-### Khi nào chưa thể tự động hóa?
+### When Can You Not Automate Yet?
 
-Một số ví dụ cần đánh giá con người, như “học viên có hiểu thông điệp chờ duyệt không?” hoặc một quyết định tuân thủ cần thẩm định chuyên môn. Nhóm vẫn có thể:
+Some examples require human judgment, such as "does the learner understand the pending-approval message?" or a compliance decision needing specialist sign-off. The team can still:
 
-- Ghi rõ tiêu chí và cách quan sát/đánh giá.
-- Xác định ai xác nhận và bằng chứng nào cần lưu.
-- Tự động hóa phần có thể kiểm tra khách quan.
-- Không gọi phần chưa được kiểm chứng là đã tự động hóa.
+- Explicitly record criteria and observation/evaluation methods.
+- Identify who confirms and what evidence must be stored.
+- Automate the parts that can be checked objectively.
+- Never label unverified parts as automated.
 
-ATDD hướng đến **tính kiểm chứng và hiểu biết chung**, không phải tỷ lệ test tự động cao bằng mọi giá.
+ATDD aims for **verifiability and shared understanding**, not high automation percentages at any cost.
 
-## 11. Minh họa một acceptance test ở cấp API
+## 11. Illustrating an API-Level Acceptance Test
 
-Giả sử hệ thống có giao diện HTTP cho chức năng ghi danh. Một kiểm thử chấp nhận ở tầng API có thể được mô tả theo **hợp đồng giả định**, không phụ thuộc framework cụ thể:
+Suppose the system exposes an HTTP interface for enrollment. An API-level acceptance test can be described using a **hypothetical contract**, independent of a specific framework:
 
 ~~~text
 Given:
-  - Học viên A đã được xác thực
-  - Khóa K là khóa miễn phí, đang mở, không cần duyệt
-  - A chưa có đăng ký hiệu lực cho K
+  - Learner A is authenticated
+  - Course K is a free, open, no-approval course
+  - A has no active registration for K
 
 When:
-  - A gửi yêu cầu ghi danh khóa K
-  - A gửi lặp lại yêu cầu vì không chắc phản hồi lần đầu đã nhận
+  - A sends an enrollment request for course K
+  - A resends the request unsure whether the first response arrived
 
 Then:
-  - Cả hai lần đều có kết quả nghiệp vụ nhất quán
-  - Trong dữ liệu chỉ có một đăng ký ACTIVE cho (A, K)
-  - A có quyền mở bài đầu theo chính sách
-  - Một học viên B khác không có thêm quyền hoặc dữ liệu từ thao tác này
+  - Both attempts yield consistent business outcomes
+  - Data holds only one ACTIVE registration for (A, K)
+  - A has permission to open the first lesson per policy
+  - Another learner B gains no permissions or data from this action
 ~~~
 
-### Bằng chứng kiểm thử cần thu thập
+### Test Evidence to Collect
 
-Trong bộ kiểm thử tự động, có thể kiểm tra:
+In the automated suite, verify:
 
-1. **Phản hồi hợp đồng:** trạng thái HTTP và body mang ý nghĩa nghiệp vụ đã thống nhất. Không mặc định phải là một mã status nhất định nếu API chưa có hợp đồng.
-2. **Bất biến dữ liệu:** truy vấn ở môi trường test xác nhận chỉ một đăng ký hiệu lực cho cặp học viên–khóa.
-3. **Quyền truy cập:** học viên đủ điều kiện mở được nội dung; người không có quyền vẫn bị chặn.
-4. **Thử lại và đồng thời:** trường hợp gửi lặp tuần tự **khác** trường hợp hai request tới đồng thời; nếu rủi ro quan trọng, cần kiểm tra cả hai.
-5. **Khả năng lặp lại test:** fixture được tạo và dọn phù hợp, không dùng thông tin thật hoặc giả định thứ tự test khác.
+1. **Contract response:** HTTP status and body carry agreed business semantics. Do not assume a specific status code if the API has no agreed contract yet.
+2. **Data invariant:** querying the test environment confirms only one active registration for the learner–course pair.
+3. **Access permission:** eligible learner opens content; unauthorized users remain blocked.
+4. **Retries and concurrency:** sequential retries **differ** from concurrent requests; if risk is high, test both.
+5. **Test repeatability:** fixtures are created and cleaned properly, without using real info or assuming test ordering.
 
-Không nên để một test chỉ khẳng định “HTTP 200” rồi kết luận toàn bộ hành trình đã được nghiệm thu. Mã phản hồi xanh có thể đi kèm dữ liệu sai, quyền học không được cấp hoặc đăng ký trùng.
+Never let a test assert only "HTTP 200" and conclude the whole journey passed acceptance. A green status code can accompany wrong data, missing permissions, or duplicate registrations.
 
-### Tách ngôn ngữ nghiệp vụ khỏi code điều khiển test
+### Separating Business Language from Test Control Code
 
-Trong các framework thực thi Gherkin, step definition có thể chuyển “khóa đang mở và không cần duyệt” thành thao tác chuẩn bị dữ liệu, “học viên ghi danh” thành lời gọi API và “có một đăng ký hiệu lực” thành assertion. Người nghiệp vụ cần đọc được các ví dụ mà không phải hiểu cách set up database.
+In Gherkin execution frameworks, step definitions translate "course is open and needs no approval" into data preparation, "learner enrolls" into an API call, and "one active registration exists" into an assertion. Business readers should understand examples without reading database setup details.
 
-Nhóm nên xây **lớp hỗ trợ kiểm thử** vừa đủ để tránh lặp code. Tuy nhiên, abstraction quá mức cũng có thể khiến test khó hiểu và tạo một “ngôn ngữ test” không còn gần với nghiệp vụ.
+Teams should build a **just-enough test support layer** to avoid code duplication. However, excessive abstraction can obscure tests and create a "test language" disconnected from business meaning.
 
-## 12. Dùng kiểm thử chấp nhận để dẫn dắt triển khai theo lát
+## 12. Using Acceptance Tests to Drive Sliced Implementation
 
-Một vòng phát triển ATDD có thể diễn ra như sau:
+An ATDD development cycle may proceed as:
 
-1. Three Amigos thống nhất scenario “ghi danh khóa miễn phí đang mở”.
-2. Nhóm tạo hoặc mô tả kiểm thử chấp nhận cho scenario; nếu tự động hóa trước, xác nhận test hiện **chưa đạt đúng vì thiếu hành vi**.
-3. Developers dùng các vòng **Red–Green–Refactor của TDD** để xây quy tắc nhỏ hơn, như kiểm tra trạng thái khóa, trạng thái học viên và điều kiện trùng.
-4. Tích hợp service, API và dữ liệu; chạy lại acceptance test.
-5. Thêm scenario “gửi lại yêu cầu” và phát hiện tình huống cần idempotency.
-6. Bổ sung kiểm tra quyền ở máy chủ và scenario truy cập trái quyền.
-7. Chạy những kiểm thử chất lượng bắt buộc khác theo DoD.
-8. Nhận phản hồi từ người nghiệp vụ và dữ liệu sử dụng trước khi mở rộng lát tiếp theo.
+1. Three Amigos align on the "enroll in open free course" scenario.
+2. The team creates or describes an acceptance test for the scenario; if automated ahead, confirm it currently **fails specifically due to missing behavior**.
+3. Developers use **TDD Red–Green–Refactor** loops to build smaller rules, such as course status, learner status, and duplicate checks.
+4. Integrate service, API, and persistence; rerun the acceptance test.
+5. Add the "resubmit request" scenario and uncover the need for idempotency.
+6. Add server-side permission checks and unauthorized-access scenarios.
+7. Run other mandatory quality checks per DoD.
+8. Gather feedback from business stakeholders and usage data before expanding the next slice.
 
 ~~~mermaid
 flowchart LR
-    A["Ví dụ chấp nhận đã đồng thuận"] --> B["Acceptance test chưa đạt"]
-    B --> C["TDD/unit tests cho quy tắc nhỏ"]
-    C --> D["Triển khai và tích hợp"]
-    D --> E["Acceptance test + DoD checks"]
-    E --> F{"Hành vi và chất lượng đạt?"}
-    F -->|"Chưa"| G["Phân tích lỗi/giả định và cập nhật"]
+    A["Agreed acceptance examples"] --> B["Acceptance test not yet passing"]
+    B --> C["TDD/unit tests for small rules"]
+    C --> D["Implement and integrate"]
+    D --> E["Acceptance tests + DoD checks"]
+    E --> F{"Behavior and quality met?"}
+    F -->|"Not yet"| G["Analyze error/assumption and update"]
     G --> C
-    F -->|"Đạt"| H["Increment dùng được + phản hồi"]
+    F -->|"Met"| H["Usable Increment + feedback"]
 ~~~
 
-**Không phải lúc nào cần tự động hóa toàn bộ scenario trước khi viết dòng code đầu tiên.** Điều bắt buộc về mặt tư duy là **thống nhất cách nhận biết thành công trước khi triển khai**, rồi biến nó thành bằng chứng sớm nhất có thể. Đôi khi nhóm cần dựng một cấu trúc tối thiểu để có môi trường chạy test, hoặc dùng test thủ công có chủ đích trước khi có năng lực tự động hóa.
+**You do not always need to automate every scenario before writing the first line of code.** What is essential in mindset is **agreeing on how success is recognized before implementation**, then turning it into evidence as early as possible. Sometimes the team needs minimal scaffolding to run tests, or purposeful manual testing before automation capacity exists.
 
-### Chỉ sửa test sau khi làm rõ quy tắc
+### Only Update Tests After Clarifying Rules
 
-Nếu acceptance test đỏ sau khi code được thay đổi, hãy kiểm tra:
+If an acceptance test turns red after code changes, check:
 
-- **Mã sai** so với hành vi đã thống nhất?
-- **Test sai** vì hiểu sai hoặc có assertion không thuộc nghiệp vụ?
-- **Yêu cầu đã thay đổi** và cần người có thẩm quyền xác nhận?
-- **Môi trường test không ổn định** khiến thất bại không liên quan?
+- **Code bug** relative to agreed behavior?
+- **Test bug** due to misunderstanding or non-business assertions?
+- **Requirement changed** and needs authorized confirmation?
+- **Unstable test environment** causing unrelated failures?
 
-Không được sửa expected result chỉ để làm pipeline xanh khi chưa hiểu vì sao hợp đồng hành vi thay đổi.
+Never tweak expected results just to turn the pipeline green without understanding why the behavioral contract changed.
 
-## 13. Tích hợp ATDD vào CI và Definition of Done
+## 13. Integrating ATDD into CI and Definition of Done
 
-Khi một nhóm áp dụng ATDD nhưng chỉ chạy test trên máy của người kiểm thử, phản hồi vẫn có thể đến muộn và kết quả dễ khác nhau giữa máy. **Continuous Integration (CI)** giúp kiểm tra lại những cam kết hành vi khi mã được tích hợp.
+When a team practices ATDD yet only runs tests on a tester's machine, feedback still arrives late and results differ across machines. **Continuous Integration (CI)** keeps re-verifying behavioral commitments whenever code integrates.
 
-Một pipeline minh họa cho nền tảng học:
+An illustrative pipeline for the learning platform:
 
 ~~~mermaid
 flowchart TD
-    A["Thay đổi nhỏ được tích hợp"] --> B["Build + static checks"]
+    A["Small change integrated"] --> B["Build + static checks"]
     B --> C["Unit tests"]
     C --> D["Service/API acceptance tests"]
-    D --> E["Integration + contract + security checks phù hợp"]
-    E --> F["Một số E2E/smoke tests trọng yếu"]
-    F --> G["Artifact đáp ứng các kiểm tra kỹ thuật cần thiết"]
-    G --> H["Các điều kiện DoD khác và quyết định rollout"]
-    B -. "Thất bại" .-> X["Điều tra, sửa và chạy lại"]
-    C -. "Thất bại" .-> X
-    D -. "Thất bại" .-> X
-    E -. "Thất bại" .-> X
-    F -. "Thất bại" .-> X
+    D --> E["Appropriate integration + contract + security checks"]
+    E --> F["Selected critical E2E/smoke tests"]
+    F --> G["Artifact meets required technical checks"]
+    G --> H["Other DoD conditions and rollout decision"]
+    B -. "Failure" .-> X["Investigate, fix, and rerun"]
+    C -. "Failure" .-> X
+    D -. "Failure" .-> X
+    E -. "Failure" .-> X
+    F -. "Failure" .-> X
     X --> A
 ~~~
 
-Không có yêu cầu ATDD phải dùng một công cụ hoặc thứ tự pipeline duy nhất. Các kiểm thử **nhanh, ổn định** thường nên phản hồi sớm; những kiểm tra cần hạ tầng phức tạp phải được bố trí sao cho vẫn bảo vệ rủi ro quan trọng.
+ATDD does not prescribe one tool or fixed pipeline order. **Fast, stable** checks should usually provide early feedback; checks needing complex infrastructure must still be placed to protect critical risks.
 
-### Test chấp nhận tự động chưa phải toàn bộ Definition of Done
+### Automated Acceptance Tests Are Not the Whole Definition of Done
 
-Một DoD có thể yêu cầu:
+A DoD may require:
 
-- Kết quả chấp nhận đúng theo những tiêu chí đã thống nhất.
-- Mã được review và tích hợp vào phiên bản chung.
-- Kiểm thử hồi quy, phân quyền và bảo mật phù hợp được thực hiện.
-- Hợp đồng API và dữ liệu được duy trì nhất quán.
-- Các kịch bản vận hành, quan sát lỗi, migration hoặc rollback liên quan đã được giải quyết.
-- Không còn lỗi chặn theo chính sách chất lượng chung.
+- Acceptance results match agreed criteria.
+- Code is reviewed and integrated into the shared version.
+- Appropriate regression, authorization, and security tests are executed.
+- API and data contracts remain consistent.
+- Relevant operational, error-observability, migration, or rollback scenarios are addressed.
+- No blocking defects remain per shared quality policy.
 
-**Một PBI chỉ Done khi đáp ứng DoD của sản phẩm**, không phải chỉ vì một vài bài kiểm thử chấp nhận đạt. Trong Scrum, Increment có thể được phát hành trước Sprint Review khi các điều kiện phát hành đã đáp ứng; Sprint Review không phải cổng kiểm thử/duyệt chất lượng thay thế DoD.
+**A PBI is only Done when it meets the product's DoD**, not merely because a few acceptance tests passed. In Scrum, an Increment can be released prior to Sprint Review once release conditions are met; Sprint Review is not a testing/quality-approval gate replacing DoD.
 
-### Test thất bại và test flaky
+### Failing Tests and Flaky Tests
 
-Test tự động chỉ giúp ích nếu được tin cậy. Khi pipeline đỏ, nhóm cần phân biệt sai hành vi với lỗi dữ liệu test, môi trường, thời gian và tương tranh ngẫu nhiên. Không âm thầm tắt kiểm thử bắt buộc vì nó gây trễ; hãy sửa nguồn bất ổn, giảm phụ thuộc, dùng dữ liệu tái lập và phản ánh rủi ro minh bạch.
+Automated tests help only when trusted. When a pipeline goes red, the team must distinguish behavioral bugs from test-data, environment, timing, and random concurrency errors. Never silently disable mandatory checks because they cause delays; fix instability sources, reduce dependencies, use reproducible data, and surface risks transparently.
 
-## 14. ATDD, BDD, TDD và UAT khác nhau như thế nào?
+## 14. How Do ATDD, BDD, TDD, and UAT Differ?
 
-| Cách tiếp cận/hoạt động | Trọng tâm | Ví dụ |
+| Approach / Activity | Focus | Example |
 | --- | --- | --- |
-| **ATDD** | Các vai trò cùng định nghĩa điều kiện chấp nhận **trước khi triển khai**, dùng ví dụ dẫn dắt phát triển | Xác nhận trạng thái ghi danh và quyền học qua các scenario |
-| **BDD** | Khám phá và diễn đạt hành vi bằng **ngôn ngữ chung**, thường dùng ví dụ/Gherkin | “Given học viên đang chờ duyệt, When mở bài, Then chưa được cấp quyền” |
-| **TDD** | Dùng các vòng **Red–Green–Refactor** nhỏ để phát triển và thiết kế mã | Test quy tắc chuyển trạng thái ACTIVE trước khi viết logic |
-| **UAT** | Người dùng/nghiệp vụ kiểm tra mức phù hợp với nhu cầu trong bối cảnh nghiệm thu xác định | Đại diện đào tạo thử luồng ghi danh trước một đợt ra mắt |
-| **Exploratory testing** | Người kiểm thử chủ động tìm hiểu, quan sát và khám phá sai lệch chưa được liệt kê | Thử nhiều chuỗi thao tác khác thường khi mất mạng |
+| **ATDD** | Roles jointly define acceptance conditions **before implementation**, using examples to guide development | Verify enrollment states and learning access via scenarios |
+| **BDD** | Discover and express behavior in **shared language**, often using examples/Gherkin | "Given learner is pending approval, When opening lesson, Then access is not yet granted" |
+| **TDD** | Small **Red–Green–Refactor** loops to develop and design code | Test ACTIVE transition rule before writing logic |
+| **UAT** | Users/business verify fitness for need in a defined acceptance context | Training rep tests enrollment flow ahead of a launch |
+| **Exploratory testing** | Tester actively explores, observes, and uncovers unlisted discrepancies | Try unusual action sequences when network drops |
 
-Các thực hành **không loại trừ nhau**. BDD có thể là phong cách cộng tác và mô tả ví dụ trong ATDD. TDD giúp xây từng phần mã đáp ứng những hành vi đó. UAT và exploratory testing có thể tìm ra điều nhóm chưa dự đoán; khi phát hiện một quy tắc mới, hãy đưa nó trở lại câu chuyện nghiệp vụ và bổ sung test phù hợp.
+These practices are **not mutually exclusive**. BDD can serve as the collaboration and example-writing style within ATDD. TDD helps build each code part satisfying those behaviors. UAT and exploratory testing can discover unforeseen things; when a new rule surfaces, bring it back into the business story and add appropriate tests.
 
-### ATDD không phải “mọi thứ phải được viết dưới dạng Gherkin”
+### ATDD Does Not Mean "Everything Must Be Written in Gherkin"
 
-Một bảng quyết định hoặc sơ đồ trạng thái có thể giúp hiểu nghiệp vụ tốt hơn hàng chục dòng Given–When–Then. Nhóm nên chọn cách mô tả dễ kiểm chứng, phù hợp với người đọc. Gherkin là **công cụ biểu đạt**, không phải mục đích của ATDD.
+A decision table or state diagram may explain business logic better than dozens of Given–When–Then lines. The team should pick verifiable representations suited to readers. Gherkin is an **expression tool**, not the goal of ATDD.
 
-### ATDD không phải kiểm thử thay cho sự tin tưởng
+### ATDD Is Not Testing as a Substitute for Trust
 
-Thỏa thuận về tiêu chí chấp nhận giúp giảm hiểu sai; nó không thay thế sự phối hợp thường xuyên. Nếu một tiêu chí mới xuất hiện trong khi triển khai, người có trách nhiệm cần làm rõ **lý do và tác động phạm vi**, chứ không dùng danh sách test cũ làm “hợp đồng không bao giờ được đổi”.
+Agreeing on acceptance criteria reduces misunderstandings; it does not replace frequent collaboration. If a new criterion emerges during implementation, responsible people must clarify **rationale and scope impact**, rather than treating old test lists as an "unchangeable contract."
 
-## 15. Quản lý thay đổi tiêu chí chấp nhận trong Agile
+## 15. Managing Changing Acceptance Criteria in Agile
 
-Agile khuyến khích thích ứng với phản hồi; ATDD cần **ghi rõ khi giả định thay đổi** để không tạo tranh cãi “đúng theo test cũ nhưng sai nhu cầu mới”.
+Agile encourages adapting to feedback; ATDD must **explicitly record when assumptions change** so arguments like "passes old test yet misses new need" do not arise.
 
-### Một tình huống thay đổi có căn cứ
+### A Grounded Change Scenario
 
-Ban đầu, story chỉ bao gồm khóa miễn phí không cần duyệt. Trong Sprint Review, giảng viên cho biết nhiều khóa học thực tế cần xét duyệt trước khi cấp quyền. Đây có thể là:
+Initially, a story covered only no-approval free courses. At Sprint Review, an instructor notes many real courses require approval before granting access. This may be:
 
-- **Một story mới** cho luồng chờ duyệt, nếu việc triển khai hiện tại đúng phạm vi đã thống nhất.
-- **Một lỗi** nếu khóa cần duyệt đã được mô tả trong tiêu chí của story hiện tại nhưng hệ thống lại cấp quyền ngay.
-- **Một thay đổi phạm vi** nếu tổ chức quyết định bổ sung quy tắc mới cho hạng mục đang thực hiện.
+- **A new story** for the pending-approval flow, if the current implementation matches agreed scope.
+- **A defect** if approval-required courses were already described in the current story's criteria yet the system granted immediate access anyway.
+- **A scope change** if the organization decides to add a new rule to an active item.
 
-Không thể phân loại chỉ dựa vào câu “hệ thống chưa làm được”. Cần so với yêu cầu/tiêu chí đã có và quyết định sản phẩm.
+Classification cannot rely solely on "the system doesn't do it yet." Compare against existing requirements/criteria and product decisions.
 
-### Cách cập nhật một tiêu chí
+### How to Update a Criterion
 
-1. Nêu bằng chứng hoặc tình huống mới.
-2. Xác định quy tắc nghiệp vụ nào đã thay đổi, ai có quyền xác nhận.
-3. Đánh giá tác động đến phạm vi, thiết kế, dữ liệu, kiểm thử và kế hoạch.
-4. Chọn chia story, thêm PBI, sửa bug hoặc điều chỉnh tiêu chí hiện tại.
-5. Cập nhật ví dụ và các kiểm thử tương ứng, giữ lịch sử/quyết định nếu cần để hiểu vì sao thay đổi.
-6. Truyền đạt cho người thực hiện và stakeholder có liên quan.
+1. State the new evidence or scenario.
+2. Identify which business rule changed and who has authority to confirm.
+3. Assess impact on scope, design, data, testing, and plan.
+4. Choose to split a story, add a PBI, fix a bug, or adjust current criteria.
+5. Update examples and corresponding tests, retaining decision history if needed to understand why it changed.
+6. Communicate to implementers and relevant stakeholders.
 
-### “Đóng băng tiêu chí” có thể làm giảm khả năng học hỏi
+### "Freezing Criteria" Can Reduce Learning
 
-Không nên dùng ATDD như lý do từ chối mọi phản hồi mới. Ngược lại, **không được liên tục thay đổi hành vi trong im lặng** mà không trao đổi tác động với người thực hiện. Cân bằng đúng là phạm vi minh bạch, thay đổi có căn cứ và giữ chất lượng.
+Do not use ATDD as an excuse to reject every piece of new feedback. Conversely, **do not constantly alter behavior silently** without discussing impact with implementers. The right balance is transparent scope, evidence-based change, and preserved quality.
 
-## 16. Những phản mẫu làm ATDD mất giá trị
+## 16. Anti-Patterns That Erode ATDD Value
 
-| Phản mẫu | Hệ quả | Cách điều chỉnh |
+| Anti-Pattern | Consequence | Correction |
 | --- | --- | --- |
-| **Chỉ QA viết acceptance tests sau khi lập trình xong** | Các giả định sai chỉ phát hiện cuối chu kỳ | Cùng khám phá quy tắc và ví dụ trước triển khai |
-| **Tiêu chí chỉ nói “hoạt động đúng”** | Không thể xác nhận kết quả, mỗi người hiểu khác | Dùng trường hợp cụ thể và kết quả quan sát được |
-| **Product Owner không tham gia làm rõ** | Test mô tả suy đoán của kỹ thuật | Có người nghiệp vụ hiểu và có quyền xác nhận |
-| **Three Amigos biến thành cuộc họp báo cáo** | Không tìm được quy tắc và trường hợp biên | Đi vào ví dụ, quyết định và câu hỏi chưa rõ |
-| **Chỉ kiểm tra happy path** | Lỗi quyền, retry, dữ liệu biên vẫn lọt | Khám phá trường hợp âm/rủi ro cao |
-| **Viết toàn bộ acceptance tests qua UI** | Bộ test chậm/flaky, feedback đến muộn | Chọn tầng thực thi theo hành vi và rủi ro |
-| **Kiểm thử bám chặt chi tiết class/database** | Refactor gây test đỏ dù hành vi không đổi | Mô tả hợp đồng nghiệp vụ, giấu chi tiết trong test helpers |
-| **Mock mọi hệ thống ngoài** | Không nhận ra sai hợp đồng, transaction, race condition | Bổ sung integration/contract tests phù hợp |
-| **Lấy test xanh thay DoD** | Increment chưa đủ chất lượng nhưng bị gọi Done | Kiểm tra cả tiêu chí chấp nhận và chất lượng chung |
-| **Gherkin dài nhưng không ai đọc hiểu** | Đặc tả trở thành mã khó bảo trì | Giữ ngôn ngữ chung và ví dụ ngắn, có ý nghĩa |
-| **Không phân biệt bản thử với sản phẩm dùng được** | Stakeholder nghĩ prototype đã sẵn sàng | Gắn nhãn rõ khả năng và điều kiện chưa đạt |
-| **Sửa expected result chỉ để hết đỏ** | Che giấu lỗi hoặc thay đổi yêu cầu chưa được chấp nhận | Làm rõ nguyên nhân trước khi chỉnh test |
-| **Mọi ý tưởng xa đều viết test chi tiết** | Lãng phí trước khi biết có cần đầu tư | Ưu tiên các PBI sắp làm và rủi ro cần học sớm |
-| **Bỏ phản hồi người dùng vì test đã đủ** | Xây đúng đặc tả nhưng không tạo outcome | Kết hợp Sprint Review, quan sát và đo giá trị thật |
-| **Dùng số test/coverage để xếp hạng cá nhân** | Tạo kiểm thử hình thức, giấu rủi ro | Dùng dữ liệu để cải thiện chất lượng hệ thống |
+| **Only QA writes acceptance tests after coding finishes** | Wrong assumptions surface only at cycle end | Jointly explore rules and examples before implementation |
+| **Criteria merely say "works properly"** | Cannot verify outcomes; everyone interprets differently | Use concrete cases and observable outcomes |
+| **Product Owner skips refinement** | Tests encode engineering guesses | Involve someone knowledgeable and authorized on business rules |
+| **Three Amigos becomes a status-report meeting** | Fails to uncover rules and boundaries | Focus on examples, decisions, and open questions |
+| **Testing only the happy path** | Permission, retry, and boundary-data bugs slip through | Explore negative and high-risk cases |
+| **Running all acceptance tests through the UI** | Slow/flaky suite, delayed feedback | Choose execution layer by behavior and risk |
+| **Tests tightly coupled to class/database details** | Refactoring turns tests red despite unchanged behavior | Express business contracts, hide mechanics in test helpers |
+| **Mocking every external system** | Misses contract, transaction, and race-condition errors | Add appropriate integration/contract tests |
+| **Treating passing tests as DoD** | Insufficiently tested Increments get marked Done | Check both acceptance criteria and shared quality |
+| **Long Gherkin nobody reads or understands** | Specs become hard-to-maintain code | Keep shared language and short, meaningful examples |
+| **Blurring prototypes with usable products** | Stakeholders assume prototype is release-ready | Clearly label capabilities and unmet conditions |
+| **Editing expected results just to clear red** | Hides bugs or unapproved requirement shifts | Clarify root cause before editing tests |
+| **Writing detailed tests for every distant idea** | Waste before knowing if investment is worthwhile | Prioritize upcoming PBIs and risks needing early learning |
+| **Ignoring user feedback because tests passed** | Built to spec yet creates no outcome | Combine Sprint Review, observation, and real value metrics |
+| **Using test/coverage counts to rank individuals** | Encourages superficial checks, hides risk | Use data to improve system quality |
 
-### Một kiểm thử dễ chạy không phải lúc nào cũng đáng tự động hóa
+### An Easy-to-Run Test Is Not Always Worth Automating
 
-Nếu một hành vi chỉ được sử dụng một lần, còn thay đổi liên tục và khó quan sát bằng máy, automation có thể đắt hơn giá trị nhận được. Ngược lại, các quy tắc quyền, tiền bạc, tính toàn vẹn dữ liệu hay luồng giao dịch thường lặp lại và rủi ro cao nên có bằng chứng tự động phù hợp. Ưu tiên **độ tin cậy của phản hồi và mức bảo vệ rủi ro**, không phải đếm số test.
+If a behavior is used only once, changes constantly, and is hard for machines to observe, automation may cost more than its value. Conversely, authorization rules, money, data integrity, and transaction flows repeat often and carry high risk, warranting suitable automated evidence. Prioritize **feedback reliability and risk coverage**, not test counts.
 
-## 17. Kết hợp ATDD với Scrum, Kanban, XP và Lean
+## 17. Combining ATDD with Scrum, Kanban, XP, and Lean
 
-### Với Scrum: tăng minh bạch của Product Backlog và Increment
+### With Scrum: Increasing Product Backlog and Increment Transparency
 
-ATDD hỗ trợ Product Backlog refinement và trao đổi trước Sprint Planning: người liên quan cùng hiểu một lát giá trị, cách nghiệm thu và những điều chưa rõ. Trong Sprint, Developers có thể dùng acceptance tests để kiểm tra tiến triển tới Increment đáp ứng DoD. Sprint Review tạo cơ hội kiểm tra kết quả thực tế và điều chỉnh Product Backlog; Sprint Retrospective giúp cải thiện cách khám phá và tự động hóa kiểm thử.
+ATDD supports Product Backlog refinement and pre-Sprint Planning discussions: participants share understanding of a value slice, acceptance checks, and unknowns. During the Sprint, Developers can use acceptance tests to check progress toward an Increment meeting DoD. Sprint Review offers a chance to inspect actual results and adapt the Product Backlog; Sprint Retrospective helps improve discovery and test automation.
 
-**Scrum không bắt buộc ATDD, Gherkin hay Three Amigos như một sự kiện riêng.** Dùng chúng khi giúp thực hiện thực nghiệm và tạo chất lượng tốt hơn, không thay các accountability và commitments của Scrum.
+**Scrum does not mandate ATDD, Gherkin, or Three Amigos as a dedicated event.** Use them when they strengthen empiricism and quality, without replacing Scrum accountabilities and commitments.
 
-### Với Kanban: giảm việc chờ làm rõ và làm lại
+### With Kanban: Reducing Clarification Waits and Rework
 
-ATDD có thể giảm trường hợp một PBI đang làm bị chặn vì thiếu câu trả lời nghiệp vụ. Nhóm có thể theo dõi **work item age**, **cycle time**, **WIP** và **throughput** để nhận ra hạng mục nào mất nhiều thời gian vì chờ thống nhất tiêu chí hoặc sửa sai lệch.
+ATDD can reduce cases where an active PBI stalls waiting for business answers. The team can track **work item age**, **cycle time**, **WIP**, and **throughput** to spot items waiting long for criterion alignment or defect fixes.
 
-Nhưng đừng coi việc viết rất nhiều test là lý do mở hàng loạt PBI cùng lúc. Một luồng lành mạnh cần các story được làm rõ đúng lúc, chia đủ nhỏ và hoàn tất trước khi bắt đầu quá nhiều việc.
+Yet do not treat writing many tests as an excuse to start dozens of PBIs simultaneously. A healthy flow needs stories clarified just in time, split small enough, and finished before starting too much new work.
 
-### Với XP: kết hợp acceptance examples và TDD
+### With XP: Combining Acceptance Examples and TDD
 
-ATDD hỗ trợ **đúng hành vi nghiệp vụ**; TDD hỗ trợ **thiết kế và kiểm tra các bước mã nhỏ**. Kiểm thử tự động, CI, refactoring và hợp tác kỹ thuật của XP giúp giữ vòng phản hồi nhanh. Chúng bổ trợ nhau: một acceptance test có thể đỏ trong khi Developers dần đưa nhiều unit tests sang xanh, sau đó xác nhận toàn bộ lát khi tích hợp.
+ATDD supports **right business behavior**; TDD supports **designing and verifying small code steps**. XP's automated testing, CI, refactoring, and technical collaboration keep feedback fast. They reinforce each other: an acceptance test can stay red while Developers turn multiple unit tests green, then verify the whole slice upon integration.
 
-### Với Lean: giảm lãng phí do hiểu sai yêu cầu
+### With Lean: Reducing Waste from Misunderstood Requirements
 
-Một cuộc trao đổi 20–40 phút làm rõ quy tắc trước khi xây có thể tránh nhiều ngày làm lại về sau. Không cần biến mọi hạng mục thành một chuỗi workshop dài; hãy chọn **những câu hỏi có nguy cơ làm đổi thiết kế hoặc giá trị**, giảm handoff, chờ đợi và viết test không mang thêm bằng chứng.
+A 20–40 minute conversation clarifying rules before building can prevent days of rework later. Do not turn every item into a chain of long workshops; pick **questions likely to alter design or value**, reducing handoffs, waiting, and tests that add no evidence.
 
-## 18. Đo hiệu quả ATDD bằng điều gì?
+## 18. How Do We Measure ATDD Effectiveness?
 
-Một tổ chức có thể kiểm tra liệu cách làm mới có giúp **ít hiểu sai hơn và bàn giao đáng tin hơn**. Cần đặt số liệu trong bối cảnh, không suy quan hệ nhân quả chỉ từ vài lần quan sát.
+An organization can check whether the new way of working yields **fewer misunderstandings and more reliable delivery**. Place metrics in context rather than inferring causality from just a few observations.
 
-| Chỉ báo | Câu hỏi cần trả lời | Cảnh báo |
+| Indicator | Question to Answer | Warning |
 | --- | --- | --- |
-| **Tỷ lệ story bị mở lại vì hiểu sai nghiệp vụ** | Các ví dụ sớm có làm giảm làm lại? | Cần định nghĩa nguyên nhân, không chỉ đếm ticket reopen |
-| **Thời gian chờ quyết định nghiệp vụ** | Hạng mục đang mắc ở bước hỏi đáp bao lâu? | Đừng thưởng vì “không hỏi”, điều đó có thể làm tăng suy đoán |
-| **Lỗi sau phát hành liên quan đến quy tắc chấp nhận** | Có loại lỗi nào đáng ra đã phát hiện qua ví dụ? | Phân tích mức nghiêm trọng, loại lỗi và điều kiện đo |
-| **Độ trễ phản hồi CI** | Từ lúc thay đổi đến lúc biết hành vi bị vi phạm mất bao lâu? | Tốc độ nhanh không có ích nếu test thiếu tin cậy |
-| **Flaky tests** | Có test thất bại ngẫu nhiên khiến nhóm không còn tin tín hiệu? | Không tắt kiểm thử bắt buộc để làm số đẹp |
-| **Cycle time** | Story từ lúc bắt đầu đến khi đạt Done có giảm? | Phạm vi và kích thước story phải so sánh được |
-| **Outcome người dùng** | Tỷ lệ ghi danh và mở bài đầu thành công có cải thiện? | Không nhầm test pass hoặc button click với giá trị thực |
+| **Rate of stories reopened due to business misunderstanding** | Did early examples reduce rework? | Must define cause clearly, not just count reopened tickets |
+| **Wait time for business decisions** | How long are items stuck in Q&A? | Do not reward "asking no questions," which increases guessing |
+| **Post-release defects tied to acceptance rules** | Were there defects examples should have caught? | Analyze severity, defect type, and measurement conditions |
+| **CI feedback latency** | How long from a change to learning a behavior broke? | High speed is useless if tests lack trustworthiness |
+| **Flaky tests** | Do random failures erode trust in signals? | Do not turn off mandatory checks to make numbers pretty |
+| **Cycle time** | Did story time from start to Done shrink? | Scope and story sizes must be comparable |
+| **User outcomes** | Did successful enrollment and first-lesson opening rates improve? | Do not confuse passing tests or button clicks with real value |
 
-### Ví dụ cách quan sát một cải tiến
+### Example of Observing an Improvement
 
-Giả sử trước khi thử ATDD, nhiều story ghi danh chỉ phát hiện thiếu quy tắc trạng thái trong UAT cuối đợt. Nhóm quyết định trong ba chu kỳ gần tiếp theo, khi chọn một PBI quan trọng, sẽ cùng người nghiệp vụ viết các ví dụ trường hợp chính, sai quyền và retry trước khi triển khai.
+Suppose before trying ATDD, many enrollment stories only uncovered missing state rules during late UAT. The team decides over the next three cycles that when picking an important PBI, they will jointly draft examples for main, unauthorized, and retry cases with business before implementation.
 
-Sau đó nhóm so sánh:
+Afterward, the team compares:
 
-- Số hạng mục phải sửa vì **thiếu quy tắc**.
-- Thời gian chờ xác nhận nghiệp vụ.
-- Lỗi liên quan đến dữ liệu và phân quyền sau tích hợp/phát hành.
-- Khả năng hoàn tất Increment và outcome của học viên.
+- Number of items needing fixes due to **missing rules**.
+- Wait time for business confirmation.
+- Data and authorization defects after integration/release.
+- Increment completion and learner outcomes.
 
-Nếu lỗi giảm nhưng số story quá khác nhau về độ khó hoặc nhóm đồng thời nâng cấp pipeline, cần diễn giải thận trọng. Một cách làm tốt có thể là **giữ ATDD cho những hạng mục nhiều bất định**, điều chỉnh mức chi tiết cho việc đơn giản, thay vì bắt mọi ticket qua nghi thức giống nhau.
+If bugs drop yet story difficulties varied wildly or the pipeline was upgraded simultaneously, interpret cautiously. A good practice can be **keeping ATDD for high-uncertainty items** and scaling detail down for simple work, rather than forcing every ticket through an identical ritual.
 
-## 19. Bài thực hành: thống nhất nghiệm thu trước khi triển khai tính năng chờ duyệt
+## 19. Practice Exercise: Aligning on Acceptance Before Implementing Approval-Required Flow
 
-### 19.1. Bối cảnh
+### 19.1. Context
 
-Nền tảng học trực tuyến sắp mở loại khóa cần người phụ trách duyệt ghi danh. User story ban đầu:
+The online learning platform is about to launch courses requiring coordinator approval for enrollment. Initial user story:
 
-> “Là học viên đã gửi đăng ký vào khóa cần duyệt, tôi muốn biết trạng thái của yêu cầu để biết khi nào mình được phép bắt đầu học.”
+> "As a learner who submitted an enrollment for an approval-required course, I want to know the status of my request so I know when I am allowed to start studying."
 
-Product Owner nói rằng người học không nên chờ trong mơ hồ. Developers dự kiến dùng ba trạng thái PENDING, ACTIVE, REJECTED. Người kiểm thử lo ngại học viên có thể dùng liên kết trực tiếp để mở bài khi vẫn chờ duyệt. Một số học viên từng gửi lại yêu cầu nhiều lần khi mạng chậm.
+The Product Owner notes learners should not wait in confusion. Developers expect three statuses: PENDING, ACTIVE, REJECTED. The tester worries learners might use direct links to open lessons while still awaiting approval. Some learners previously resent requests multiple times on slow networks.
 
-**Giả định trong bài tập:** các trạng thái trên là hợp lệ cho khóa cần duyệt, chỉ ACTIVE mới cho phép mở nội dung bị hạn chế, và người có quyền duyệt đã được xác định. Những điều này cần được xác nhận với nghiệp vụ thực tế.
+**Exercise assumptions:** these statuses are valid for approval-required courses, only ACTIVE permits opening restricted content, and authorized approvers are defined. In reality, these must be confirmed with the business.
 
-### 19.2. Nhiệm vụ
+### 19.2. Tasks
 
-1. Tổ chức một cuộc trao đổi Three Amigos: viết ít nhất **sáu câu hỏi** cần trả lời trước khi triển khai.
-2. Phân biệt **quy tắc đã xác nhận, giả thuyết và quyết định kỹ thuật**.
-3. Xác định **một lát story nhỏ** và những chức năng để sau.
-4. Viết **ba đến năm scenario** cho trạng thái PENDING, ACTIVE, REJECTED, thiếu quyền và gửi lại yêu cầu.
-5. Chọn **tầng kiểm thử thích hợp** cho từng scenario; giải thích tại sao test UI không đủ chứng minh quyền.
-6. Nêu trường hợp nào cần một **integration test với database thực tế hoặc tương đương**.
-7. Lập một **ma trận truy vết** từ tiêu chí chấp nhận đến bằng chứng kiểm thử.
-8. Đề xuất một **chỉ số outcome** và hai **guardrail** sau phát hành.
-9. Nếu trong Sprint người nghiệp vụ đổi quy tắc “PENDING có thể xem bài giới thiệu công khai”, bạn sẽ cập nhật ví dụ và phạm vi thế nào?
+1. Run a Three Amigos discussion: write at least **six questions** needing answers before implementation.
+2. Separate **confirmed rules, hypotheses, and technical decisions**.
+3. Define **one small story slice** and features deferred for later.
+4. Write **three to five scenarios** covering PENDING, ACTIVE, REJECTED, missing permissions, and resending requests.
+5. Pick the **appropriate test layer** for each scenario; explain why UI tests alone cannot prove permissions.
+6. Identify which cases require an **integration test with a real database or equivalent**.
+7. Build a **traceability matrix** from acceptance criteria to test evidence.
+8. Propose one **outcome metric** and two post-release **guardrails**.
+9. If mid-Sprint business changes the rule so "PENDING may view public intro lessons," how will you update examples and scope?
 
-### 19.3. Lời giải tham khảo: câu hỏi làm rõ
+### 19.3. Reference Solution: Clarifying Questions
 
-- Ai được gửi yêu cầu ghi danh và khi nào khóa còn nhận yêu cầu?
-- Ai có quyền duyệt/từ chối và dấu vết quyết định cần lưu là gì?
-- Trong trạng thái PENDING, học viên được xem nội dung công khai nào?
-- Hệ thống cấp quyền ngay lúc duyệt hay cần bước xác nhận bổ sung?
-- Người học nhận thông báo trạng thái qua kênh nào; có nghĩa vụ gửi email không?
-- Nếu yêu cầu gửi lặp hoặc đến đồng thời, có được tạo hai yêu cầu PENDING không?
-- Khi REJECTED, người học được gửi lại yêu cầu không, sau bao lâu, ai quyết định?
-- Nếu quyết định duyệt đến khi khóa đã đóng, xử lý theo quy tắc nào?
+- Who may submit enrollment requests, and when is the course still accepting them?
+- Who has authority to approve/reject, and what decision audit trail must be stored?
+- While PENDING, which public content may the learner view?
+- Does the system grant access immediately upon approval, or is an extra confirmation step needed?
+- Via which channel are learners notified of status; is sending email mandatory?
+- If requests are resent or arrive concurrently, may two PENDING requests be created?
+- When REJECTED, can the learner resubmit, after how long, and who decides?
+- If an approval arrives after the course has closed, which rule governs handling?
 
-Không cần trả lời tất cả trong một story. Những câu có tác động lớn đến **quyền truy cập, dữ liệu và khả năng kiểm chứng** cần được xác nhận trước khi chọn phạm vi hoàn tất.
+Not everything must be answered inside one story. Questions strongly impacting **access permissions, data, and verifiability** must be confirmed before locking completion scope.
 
-### 19.4. Một lát story và Gherkin gợi ý
+### 19.4. Suggested Story Slice and Gherkin
 
-**Lát đầu:** học viên đủ điều kiện gửi yêu cầu vào khóa cần duyệt, nhận trạng thái PENDING, xem được trạng thái của chính mình và **chưa được cấp quyền mở bài bị hạn chế**. Công cụ duyệt nâng cao, email tùy chỉnh và chính sách gửi lại sau REJECTED có thể là hạng mục khác nếu chưa được quyết định.
+**First slice:** eligible learner submits a request to an approval-required course, receives PENDING status, can view their own status, and **is not yet granted access to restricted lessons**. Advanced approval tools, custom emails, and post-REJECTED resubmission policies can live in other items if undecided.
 
 ~~~gherkin
-Feature: Theo dõi yêu cầu ghi danh khóa cần xét duyệt
+Feature: Tracking approval-required course enrollment requests
 
-  Scenario: Gửi yêu cầu mới thành công
-    Given học viên đã đăng nhập và đủ điều kiện gửi yêu cầu
-    And khóa đang mở và cần xét duyệt
-    And học viên chưa có yêu cầu còn hiệu lực
-    When học viên gửi yêu cầu ghi danh
-    Then hệ thống ghi nhận một yêu cầu ở trạng thái PENDING
-    And học viên xem được trạng thái của chính mình
-    And chưa được cấp quyền mở bài bị hạn chế
+  Scenario: Submitting a new request succeeds
+    Given the learner is logged in and eligible to request enrollment
+    And the course is open and requires approval
+    And the learner has no active or pending request
+    When the learner submits an enrollment request
+    Then the system records one request in PENDING status
+    And the learner can view their own status
+    And access to restricted lessons is not yet granted
 
-  Scenario: Gửi lại khi đang chờ duyệt
-    Given học viên có yêu cầu PENDING cho khóa
-    When học viên gửi lại yêu cầu ghi danh cùng khóa
-    Then hệ thống không tạo thêm yêu cầu PENDING trùng
-    And trạng thái trả về vẫn là PENDING
+  Scenario: Resubmitting while pending approval
+    Given the learner has a PENDING request for the course
+    When the learner resubmits an enrollment request for the same course
+    Then the system does not create a duplicate PENDING request
+    And the returned status remains PENDING
 
-  Scenario: Chưa được duyệt thì không được mở nội dung hạn chế
-    Given học viên có yêu cầu PENDING cho khóa
-    When học viên dùng liên kết trực tiếp yêu cầu mở bài hạn chế
-    Then hệ thống từ chối cấp nội dung hạn chế
+  Scenario: Unapproved learners cannot open restricted content
+    Given the learner has a PENDING request for the course
+    When the learner uses a direct link requesting a restricted lesson
+    Then the system refuses to serve restricted content
 
-  Scenario: Người khác không được xem yêu cầu của học viên
-    Given người dùng A đã đăng nhập và không được quản lý yêu cầu của B
-    When người dùng A yêu cầu trạng thái đăng ký của B
-    Then hệ thống từ chối truy cập dữ liệu không được phép
+  Scenario: Others cannot view a learner's request
+    Given user A is logged in and is not permitted to manage B's requests
+    When user A requests B's registration status
+    Then the system denies unauthorized data access
 ~~~
 
-Đối với trạng thái ACTIVE/REJECTED, nhóm cần một story hoặc tiêu chí riêng để xác nhận **ai thay đổi trạng thái**, các điều kiện duyệt, khả năng xem bài và thông báo tương ứng. Không tự ghép luồng xét duyệt đầy đủ vào lát đầu nếu mục tiêu là tạo khả năng gửi và theo dõi yêu cầu.
+For ACTIVE/REJECTED transitions, the team needs a separate story or criteria confirming **who changes status**, approval conditions, lesson viewing, and corresponding notifications. Do not cram the full approval workflow into the first slice if the goal is enabling submission and tracking.
 
-### 19.5. Ma trận truy vết mẫu
+### 19.5. Sample Traceability Matrix
 
-| Hành vi/tiêu chí | Bằng chứng ưu tiên | Lý do |
+| Behavior / Criterion | Priority Evidence | Reason |
 | --- | --- | --- |
-| Gửi yêu cầu hợp lệ tạo PENDING | API acceptance + database integration test | Xác nhận hợp đồng và trạng thái lưu |
-| Gửi lặp không tạo PENDING trùng | Integration test; kiểm thử request đồng thời nếu rủi ro cao | Unit test với fake có thể không thấy race condition |
-| PENDING không mở bài hạn chế | API/security integration test | Quyền phải được bảo vệ phía máy chủ |
-| Học viên thấy trạng thái của mình | API test + một UI test luồng quan trọng | Xác nhận cả trạng thái và khả năng hiểu trên giao diện |
-| Người A không xem dữ liệu B | Security/API test | Không dựa vào việc ẩn nút trên UI |
-| Người có quyền duyệt chuyển sang ACTIVE | Chỉ thêm test khi quy tắc xét duyệt đã được chốt | Tránh tự suy đoán khi chưa có quyết định nghiệp vụ |
+| Valid request creates PENDING | API acceptance + database integration test | Verifies contract and persisted state |
+| Resending creates no duplicate PENDING | Integration test; concurrency test if risk is high | Unit tests with fakes miss race conditions |
+| PENDING cannot open restricted lessons | API/security integration test | Permissions must be enforced server-side |
+| Learner views own status | API test + one critical-flow UI test | Verifies both state and UI comprehension |
+| User A cannot view B's data | Security/API test | Never rely on hiding a UI button |
+| Approver transitions to ACTIVE | Add tests only once approval rules are finalized | Avoid guessing without business decisions |
 
-### 19.6. Xử lý phản hồi mới và đo giá trị
+### 19.6. Handling New Feedback and Measuring Value
 
-Nếu sau đó người nghiệp vụ xác nhận “PENDING vẫn được mở bài giới thiệu **công khai**”, phải phân biệt **bài công khai** với **nội dung hạn chế** và thêm ví dụ cho từng loại. Không được sửa test theo cách cho phép truy cập toàn bộ khóa chỉ vì có ngoại lệ cho bài giới thiệu.
+If the business later confirms "PENDING may still open **public** intro lessons," distinguish **public lessons** from **restricted content** and add examples for each. Do not alter tests to permit full-course access merely because intro lessons are an exception.
 
-**Outcome:** tỷ lệ học viên đủ điều kiện gửi yêu cầu thành công và hiểu được trạng thái/bước tiếp theo trong một khoảng quan sát, có cách đo phù hợp. **Guardrail:** không cấp quyền xem nội dung hạn chế khi chưa đủ điều kiện; không tạo yêu cầu/đăng ký trùng hoặc lộ trạng thái của người khác.
+**Outcome:** percentage of eligible learners successfully submitting requests and understanding their status/next step over an observation window, appropriately measured. **Guardrails:** never grant access to restricted content when ineligible; never create duplicate requests/registrations or expose another user's status.
 
-Một phiên ATDD thành công không cần giải quyết mọi kịch bản trong một lần. Nó cần giúp nhóm **đồng thuận phần sẽ xây, biết các câu hỏi chưa rõ và có ví dụ để xác nhận kết quả**.
+An effective ATDD session need not resolve every scenario in one sitting. It must help the team **align on what will be built, know which questions remain unclear, and have examples to verify outcomes**.
 
-## 20. Checklist ATDD trước khi bắt đầu và khi bàn giao
+## 20. ATDD Checklist Before Starting and Upon Delivery
 
-- [ ] User story nói rõ **người hưởng lợi, khả năng và giá trị cần tạo**?
-- [ ] Người nghiệp vụ, Developers và góc nhìn kiểm thử đã **cùng trao đổi về những ví dụ quan trọng**?
-- [ ] Người xác nhận nghiệp vụ có đủ hiểu biết/quyền quyết định hoặc có đường nâng cấp câu hỏi?
-- [ ] Đã phân biệt **sự kiện, giả thuyết, ràng buộc và phương án kỹ thuật**?
-- [ ] Phạm vi story được chia đủ nhỏ, có thể hoàn tất và kiểm chứng trong nhịp phù hợp?
-- [ ] Acceptance criteria thể hiện **hành vi có thể quan sát**, không chỉ tên chức năng?
-- [ ] Các trường hợp **thành công, thất bại, dữ liệu biên và rủi ro quyền/dữ liệu** được cân nhắc?
-- [ ] Những điều **ngoài phạm vi hoặc chưa được quyết định** đã được ghi rõ?
-- [ ] Các ví dụ có thể đọc bằng ngôn ngữ chung, không phụ thuộc quá sâu chi tiết class/UI?
-- [ ] Có lựa chọn kiểm thử tự động/thủ công **phù hợp mức rủi ro và chi phí phản hồi**?
-- [ ] Kiểm thử chấp nhận có thể cung cấp tín hiệu **sớm, ổn định, dễ chẩn đoán**?
-- [ ] Những bất biến quan trọng về **transaction, đồng thời và quyền truy cập** được kiểm tra ở tầng thích hợp?
-- [ ] Khi test đỏ, nhóm kiểm tra **mã sai, test sai, môi trường sai hay yêu cầu đổi** trước khi sửa expected?
-- [ ] Test được tích hợp vào CI hoặc quy trình lặp lại phù hợp, không chỉ chạy thủ công trên máy riêng?
-- [ ] Acceptance criteria được kết hợp với **Definition of Done**, không được xem là thay thế DoD?
-- [ ] Khi thông tin mới xuất hiện, tiêu chí và backlog được **cập nhật minh bạch**?
-- [ ] Không nhầm **test pass, UAT, release decision và outcome sản phẩm**?
-- [ ] Nhóm dùng dữ liệu sai lệch/yêu cầu phải làm lại để cải tiến cách khám phá và kiểm thử?
-- [ ] Các thực hành Scrum, Kanban, XP và Lean được dùng để **giao Increment đáng tin và học hỏi sớm**?
+- [ ] Does the user story clearly state **the beneficiary, capability, and value to create**?
+- [ ] Have business, Developers, and testing perspectives **jointly discussed key examples**?
+- [ ] Does the business confirmer have sufficient understanding/authority or an escalation path?
+- [ ] Have **facts, hypotheses, constraints, and technical options** been distinguished?
+- [ ] Is story scope split small enough to finish and verify at a sensible cadence?
+- [ ] Do acceptance criteria express **observable behavior**, not merely feature names?
+- [ ] Have **success, failure, boundary data, and permission/data risks** been considered?
+- [ ] Are **out-of-scope or undecided items** clearly recorded?
+- [ ] Are examples readable in shared language without deep dependence on class/UI details?
+- [ ] Is automated/manual testing chosen **proportionally to risk and feedback cost**?
+- [ ] Can acceptance tests deliver **early, stable, diagnosable** signals?
+- [ ] Are key invariants on **transactions, concurrency, and access rights** tested at proper layers?
+- [ ] When tests turn red, does the team check **wrong code, wrong test, wrong environment, or changed requirement** before editing expected results?
+- [ ] Are tests integrated into CI or a repeatable process, not run only manually on private machines?
+- [ ] Are acceptance criteria combined with **Definition of Done**, never treated as replacing DoD?
+- [ ] When new information emerges, are criteria and backlog **updated transparently**?
+- [ ] Are **test pass, UAT, release decision, and product outcome** kept distinct?
+- [ ] Does the team use discrepancy/rework data to improve discovery and testing?
+- [ ] Are Scrum, Kanban, XP, and Lean practices used to **deliver reliable Increments and learn early**?
 
-**Ghi nhớ:** ATDD đưa cuộc trao đổi về **“thế nào là hành vi được chấp nhận?”** lên trước việc triển khai. Bằng ví dụ cụ thể và sự cộng tác giữa nghiệp vụ, phát triển và kiểm thử, nhóm giảm hiểu sai, có cơ sở viết acceptance tests và nhận phản hồi tự động sớm. Kết hợp ATDD với **TDD, CI, Definition of Done và phản hồi người dùng** giúp Agile giao phần mềm tăng dần mà vẫn bảo vệ chất lượng, điều chỉnh yêu cầu có căn cứ và tập trung vào giá trị thực sự.
+**Takeaway:** ATDD moves the discussion of **"what is acceptable behavior?"** ahead of implementation. Through concrete examples and collaboration among business, development, and testing, teams reduce misunderstandings, establish a basis for acceptance tests, and receive early automated feedback. Combining ATDD with **TDD, CI, Definition of Done, and user feedback** enables Agile to deliver software incrementally while protecting quality, adapting requirements on evidence, and focusing on real value.

@@ -1,16 +1,16 @@
-# Phân trang, dữ liệu không tồn tại và chính sách lỗi
+# Pagination, Missing Data, and Error Policies
 
-Trong Domain-Driven Design (DDD), **Repository** cung cấp một cách truy cập aggregate thông qua ngôn ngữ của miền nghiệp vụ. Repository giúp application làm việc với entity hoặc aggregate mà không cần biết dữ liệu được lưu trong SQL, document database hay một cơ chế persistence khác.
+In Domain-Driven Design (DDD), a **Repository** provides a way to access aggregates using the language of the business domain. Repositories let the application work with entities or aggregates without needing to know whether data is stored in SQL, a document database, or another persistence mechanism.
 
-Khi hệ thống cần phân trang, tìm dữ liệu không tồn tại hoặc xử lý lỗi, hợp đồng repository phải thể hiện rõ ý nghĩa của từng kết quả. Một truy vấn không tìm thấy aggregate khác với một truy vấn danh sách không có phần tử. Một lỗi nghiệp vụ khác với lỗi kết nối database. Nếu trộn lẫn các trường hợp này, caller sẽ khó quyết định nên hiển thị “không tìm thấy”, trả danh sách rỗng, thử lại hay báo lỗi hệ thống.
+When a system needs pagination, handling missing data, or error handling, the repository contract must clearly express the meaning of each outcome. A lookup that finds no aggregate differs from a list query returning zero items. A business rule error differs from a database connection failure. Mixing these cases together makes it hard for callers to decide whether to show "not found", return an empty list, retry, or report a system error.
 
-Bài này trình bày cách thiết kế hợp đồng repository cho truy vấn và tải aggregate, cách chọn offset pagination hoặc keyset pagination, cách biểu diễn dữ liệu vắng mặt và cách phân loại lỗi qua các lớp domain, application và infrastructure.
+This lesson presents how to design repository contracts for queries and aggregate loading, how to choose between offset pagination and keyset pagination, how to represent absent data, and how to classify errors across domain, application, and infrastructure layers.
 
-## 1. Repository trong DDD và trách nhiệm của nó
+## 1. Repositories in DDD and Their Responsibilities
 
-Repository tạo ra một giao diện truy cập aggregate giống như một tập hợp các đối tượng trong bộ nhớ. Application có thể yêu cầu tải một aggregate theo định danh, lưu thay đổi hoặc tìm các aggregate thỏa một điều kiện nghiệp vụ. Adapter phía ngoài thực hiện các thao tác đó bằng database hoặc công nghệ lưu trữ cụ thể.
+A Repository creates an aggregate access interface resembling an in-memory collection of objects. The application can request loading an aggregate by identifier, saving changes, or finding aggregates matching a business condition. Outer adapters execute those operations using a database or concrete storage technology.
 
-Một hợp đồng đơn giản:
+A simple contract:
 
 ```java
 public interface OrderRepository {
@@ -19,25 +19,25 @@ public interface OrderRepository {
 }
 ```
 
-Interface này nói rằng application có thể tìm một đơn hàng theo `OrderId` và lưu một aggregate `Order`. Nó không tiết lộ SQL, bảng, ORM hoặc kiểu dữ liệu của database.
+This interface states that the application can look up an order by `OrderId` and save an `Order` aggregate. It does not reveal SQL, tables, ORMs, or database types.
 
-### 1.1. Repository không phải là nơi chứa mọi truy vấn
+### 1.1. Repositories Are Not a Home for Every Query
 
-Repository theo nghĩa DDD thường tập trung vào aggregate root. Mục tiêu là tải và lưu aggregate để thực hiện hành vi nghiệp vụ, đồng thời giữ invariant của aggregate.
+A Repository in the DDD sense usually focuses on aggregate roots. Its goal is to load and save aggregates to execute business behaviors while preserving aggregate invariants.
 
-Không nên biến một repository thành một lớp truy vấn tổng quát cho mọi màn hình, báo cáo và thống kê. Những truy vấn đọc phức tạp có thể cần projection, join nhiều bảng hoặc dữ liệu tổng hợp không tương ứng với aggregate. Chúng có thể được phục vụ bởi query service hoặc read adapter riêng.
+Do not turn a repository into a general-purpose query class for every screen, report, and statistic. Complex read queries may require projections, multi-table joins, or aggregated data that do not map cleanly to aggregates. They can be served by dedicated query services or read adapters.
 
-Ví dụ:
+For example:
 
-- `OrderRepository.findById(orderId)` tải một aggregate để hủy hoặc xác nhận đơn.
-- `OrderQueryService.searchOrders(criteria, page)` trả danh sách dòng hiển thị cho màn hình quản trị.
-- `SalesReportQuery` trả dữ liệu tổng hợp doanh thu theo tháng.
+- `OrderRepository.findById(orderId)` loads an aggregate to cancel or confirm an order.
+- `OrderQueryService.searchOrders(criteria, page)` returns display rows for an admin screen.
+- `SalesReportQuery` returns aggregated monthly revenue data.
 
-Ba nhu cầu này có thể dùng chung database nhưng có hợp đồng và mục đích khác nhau. Không cần buộc truy vấn báo cáo phải tải hàng nghìn aggregate chỉ để lấy vài cột hiển thị.
+These three needs can share the same database while maintaining distinct contracts and goals. Do not force reporting queries to load thousands of aggregates just to grab a few display columns.
 
-### 1.2. Repository interface nên thuộc phía trong
+### 1.2. Repository Interfaces Should Belong Inside
 
-Application hoặc domain định nghĩa abstraction phù hợp với nhu cầu. Infrastructure triển khai abstraction bằng JPA, JDBC, MongoDB hoặc công nghệ khác.
+Application or domain defines the abstraction suited to its needs. Infrastructure implements the abstraction using JPA, JDBC, MongoDB, or another technology.
 
 ```text
 Application / Domain
@@ -52,77 +52,77 @@ JpaOrderRepositoryAdapter
      Database
 ```
 
-Không để interface phía trong trả về `JpaRepository`, `EntityManager`, `Page<OrderJpaEntity>`, `ResultSet` hoặc kiểu riêng của driver. Những kiểu đó khiến application phụ thuộc vào công nghệ lưu trữ.
+Do not let inner interfaces return `JpaRepository`, `EntityManager`, `Page<OrderJpaEntity>`, `ResultSet`, or driver-specific types. Those types make the application depend on storage technology.
 
-## 2. Phân biệt truy vấn một aggregate và truy vấn tập hợp
+## 2. Distinguishing Single-Aggregate Lookups from Collection Queries
 
-Hợp đồng repository nên thể hiện rõ caller đang yêu cầu một aggregate cụ thể hay một tập kết quả.
+A repository contract should make clear whether the caller is requesting one specific aggregate or a set of results.
 
-| Nhu cầu | Kết quả phù hợp | Ý nghĩa khi không có dữ liệu |
+| Need | Appropriate Return | Meaning When No Data Exists |
 |---|---|---|
-| Tìm đơn theo ID, có thể không tồn tại | `Optional<Order>` | `Optional.empty()` |
-| Tải đơn bắt buộc để thực hiện use case | Có thể dùng `Optional` ở repository, application quyết định lỗi | Application trả kết quả not found phù hợp |
-| Tìm các đơn thỏa điều kiện | `List<OrderSummary>` hoặc kiểu trang kết quả | Danh sách rỗng |
-| Tìm đơn đầu tiên theo tiêu chí có thể không có | `Optional<Order>` hoặc projection tương ứng | `Optional.empty()` |
-| Đếm số đơn thỏa điều kiện | `long` hoặc kiểu đếm phù hợp | `0` |
+| Look up an order by ID, possibly absent | `Optional<Order>` | `Optional.empty()` |
+| Load a required order for a use case | Repository can return `Optional`; application decides the error | Application returns appropriate not-found outcome |
+| Find orders matching criteria | `List<OrderSummary>` or page result type | Empty list |
+| Find the first order matching possibly absent criteria | `Optional<Order>` or matching projection | `Optional.empty()` |
+| Count orders matching criteria | `long` or appropriate count type | `0` |
 
-Không nên dùng `null` để biểu diễn dữ liệu không tồn tại. `Optional` làm cho khả năng không có kết quả trở nên rõ ràng trong chữ ký Java.
+Do not use `null` to represent missing data. `Optional` makes the possibility of absence explicit in Java signatures.
 
-### 2.1. `findById` và `getRequired` có ý nghĩa khác nhau
+### 2.1. `findById` and `getRequired` Have Different Meanings
 
-`findById` diễn đạt rằng aggregate có thể không tồn tại:
+`findById` expresses that the aggregate may not exist:
 
 ```java
 Optional<Order> findById(OrderId id);
 ```
 
-Caller phải xử lý cả hai trường hợp. Với use case cần có đơn hàng, application có thể chuyển kết quả vắng mặt thành lỗi nghiệp vụ hoặc application error:
+Callers must handle both cases. For a use case requiring the order, the application can turn absence into a business or application error:
 
 ```java
 Order order = orderRepository.findById(id)
     .orElseThrow(() -> new OrderNotFoundException(id));
 ```
 
-Có thể tạo một helper `getRequiredById` ở application service hoặc một abstraction có ngữ nghĩa rõ. Tuy nhiên, cần cân nhắc nơi sở hữu loại lỗi. Repository thường chỉ báo dữ liệu có tồn tại hay không; application biết việc thiếu aggregate có làm use case thất bại hay không.
+A `getRequiredById` helper can live in the application service or an abstraction with clear semantics. However, consider who owns the error type. A Repository usually reports only whether data exists; the application knows whether a missing aggregate causes the use case to fail.
 
-Ví dụ, “xem thông tin đơn hàng” có thể trả not found nếu ID không có. Một tác vụ đồng bộ có thể coi việc thiếu một aggregate là điều bình thường và bỏ qua. Một quy trình bắt buộc phải có đơn có thể chuyển nó thành `OrderNotFoundException`.
+For example, "view order details" can return not found if the ID does not exist. A synchronization job might treat a missing aggregate as normal and skip it. A workflow requiring the order can convert it into `OrderNotFoundException`.
 
-### 2.2. Danh sách rỗng không phải lỗi not found
+### 2.2. An Empty List Is Not a Not-Found Error
 
-Một truy vấn danh sách hợp lệ có thể không tìm thấy phần tử nào:
+A valid list query may match zero items:
 
 ```java
 List<OrderSummary> search(OrderCriteria criteria);
 ```
 
-Nếu không có đơn phù hợp, trả `List.of()` thay vì `null` hoặc ném `OrderNotFoundException`. Danh sách rỗng là một kết quả bình thường của truy vấn tập hợp.
+If no orders match, return `List.of()` rather than `null` or throwing `OrderNotFoundException`. An empty list is a normal outcome of a collection query.
 
-Phân biệt này rất quan trọng với API:
+This distinction matters greatly for APIs:
 
-- `GET /orders/ORD-100` có thể trả `404 Not Found` nếu đơn không tồn tại hoặc người gọi không được phép biết nó tồn tại.
-- `GET /orders?status=OPEN` thường trả `200 OK` cùng danh sách rỗng nếu không có đơn đang mở.
+- `GET /orders/ORD-100` may return `404 Not Found` if the order does not exist or the caller is not permitted to know it exists.
+- `GET /orders?status=OPEN` typically returns `200 OK` with an empty list if there are no open orders.
 
-Không nên trả 404 chỉ vì một trang danh sách không có phần tử. Tài nguyên danh sách tồn tại; tập kết quả của điều kiện tìm kiếm chỉ tình cờ rỗng.
+Do not return 404 merely because a list page has zero items. The list resource exists; the result set for the filter simply happens to be empty.
 
-## 3. Phân trang giải quyết vấn đề gì?
+## 3. What Problems Does Pagination Solve?
 
-Khi số lượng bản ghi lớn, tải toàn bộ dữ liệu về bộ nhớ và trả trong một response gây tốn bộ nhớ, băng thông, thời gian truy vấn và thời gian render. Pagination chia kết quả thành các phần nhỏ để caller lấy dần.
+When record counts grow large, loading everything into memory and returning it in one response consumes memory, bandwidth, query time, and rendering time. Pagination splits results into smaller chunks for callers to fetch incrementally.
 
-Các mục tiêu thường gặp:
+Common goals include:
 
-- Giới hạn số phần tử được tải và truyền trong một lần.
-- Giữ thời gian phản hồi ổn định hơn khi dữ liệu tăng.
-- Cho phép người dùng duyệt dữ liệu theo trang hoặc cuộn liên tục.
-- Hạn chế việc aggregate hoặc entity lớn bị nạp không cần thiết.
-- Kiểm soát tải database và API.
+- Limiting the number of items loaded and transferred at once.
+- Keeping response times more stable as data grows.
+- Letting users browse page by page or scroll continuously.
+- Avoiding unnecessary loading of large aggregates or entities.
+- Controlling database and API load.
 
-Phân trang cần có thứ tự xác định. Nếu database không có `ORDER BY`, thứ tự dòng không được bảo đảm. Khi các bản ghi có cùng giá trị sắp xếp, cần thêm một khóa phụ duy nhất để tạo thứ tự ổn định.
+Pagination requires deterministic ordering. Without `ORDER BY`, databases do not guarantee row order. When records share identical sort values, add a unique tie-breaker key to establish a stable total order.
 
-## 4. Offset pagination
+## 4. Offset Pagination
 
-Offset pagination dùng số lượng bản ghi cần bỏ qua và số lượng cần lấy. Đây là cách phổ biến cho giao diện có nút trang trước/sau và cho phép nhảy đến một trang cụ thể.
+Offset pagination uses the number of rows to skip and the number of rows to fetch. It is common for UIs with previous/next buttons and direct jumps to specific pages.
 
-Ví dụ SQL:
+Example SQL:
 
 ```sql
 SELECT id, order_number, status, created_at
@@ -132,41 +132,41 @@ ORDER BY created_at DESC, id DESC
 LIMIT :page_size OFFSET :offset;
 ```
 
-Nếu `page=3`, `pageSize=20` và đánh số trang từ 0, offset là:
+With zero-based indexing, if `page=3` and `pageSize=20`, the offset is:
 
 \[
 offset = page \times pageSize = 3 \times 20 = 60
 \]
 
-Database bỏ qua 60 dòng đầu theo thứ tự đã sắp xếp và trả tối đa 20 dòng tiếp theo.
+The database skips the first 60 rows in sorted order and returns up to the next 20 rows.
 
-### 4.1. Ưu điểm và hạn chế
+### 4.1. Advantages and Limitations
 
-**Ưu điểm:**
+**Advantages:**
 
-- Dễ hiểu và dễ triển khai.
-- Hỗ trợ nhảy trực tiếp đến trang bất kỳ.
-- Phù hợp với danh sách có số trang và tổng số phần tử.
-- Được hỗ trợ rộng rãi bởi các database và thư viện persistence.
+- Easy to understand and implement.
+- Supports jumping directly to any arbitrary page.
+- Fits lists showing page numbers and total item counts.
+- Broadly supported across databases and persistence libraries.
 
-**Hạn chế:**
+**Limitations:**
 
-- Offset lớn có thể khiến database phải duyệt và bỏ qua nhiều dòng trước khi trả kết quả.
-- Khi dữ liệu được thêm hoặc xóa giữa các lần đọc, phần tử có thể dịch chuyển giữa các trang.
-- Tổng số bản ghi (`COUNT(*)`) có thể tốn chi phí trên tập dữ liệu lớn.
-- Trang càng sâu có thể càng chậm, tùy database, index và query plan.
+- Large offsets may force the database to scan and discard many rows before returning results.
+- When rows are inserted or deleted between reads, items can shift across pages.
+- Total row counts (`COUNT(*)`) can be expensive on large datasets.
+- Deeper pages can grow progressively slower depending on the database, indexes, and query plan.
 
-### 4.2. Dữ liệu thay đổi giữa các trang
+### 4.2. Data Changing Between Pages
 
-Giả sử trang đầu trả các đơn A, B, C và trang thứ hai dự kiến trả D, E, F. Sau khi người dùng tải trang đầu, một bản ghi mới X được thêm lên đầu danh sách. Khi request trang hai dùng `OFFSET 3`, kết quả có thể chứa C lần nữa vì các vị trí đã dịch chuyển.
+Suppose page 1 returns orders A, B, C and page 2 is expected to return D, E, F. After the user loads page 1, a new record X is inserted at the top of the list. When requesting page 2 with `OFFSET 3`, the result may include C again because positions shifted.
 
-Ngược lại, nếu một bản ghi trước offset bị xóa, một bản ghi phía sau có thể bị bỏ qua. Đây là đặc tính của phân trang theo vị trí trên một tập dữ liệu đang thay đổi.
+Conversely, if a record before the offset is deleted, a later record may be skipped. This is inherent to positional pagination over a mutating dataset.
 
-Nếu cần một tập dữ liệu nhất quán qua nhiều trang, cần xác định yêu cầu snapshot hoặc thời điểm truy vấn. Một transaction snapshot không phải lúc nào cũng phù hợp để giữ mở trong suốt thời gian người dùng duyệt trang. Với nhiều use case, keyset pagination hoặc một snapshot/version token là lựa chọn tốt hơn.
+If consistent traversal across pages is required, define snapshot requirements or a query point-in-time. Keeping a snapshot transaction open while a user browses pages is rarely practical. For many use cases, keyset pagination or a snapshot/version token is a better choice.
 
-### 4.3. Thiết kế page request
+### 4.3. Designing Page Requests
 
-Application có thể định nghĩa kiểu độc lập framework:
+The application can define framework-independent types:
 
 ```java
 public record PageRequest(int page, int size, OrderSort sort) {
@@ -181,13 +181,13 @@ public record PageRequest(int page, int size, OrderSort sort) {
 }
 ```
 
-Giới hạn `size` giúp ngăn caller yêu cầu một trang quá lớn. Giá trị tối đa cần được chọn theo hiệu năng và nhu cầu sản phẩm, không nhất thiết là 100 trong mọi hệ thống.
+Bounding `size` prevents callers from requesting an overly large page. The maximum should be chosen based on performance and product needs rather than defaulting blindly to 100 everywhere.
 
-Không truyền trực tiếp `Pageable` hoặc `Sort` của Spring Data vào domain/application nếu muốn giữ độc lập framework. Adapter có thể chuyển `PageRequest` nội bộ thành `Pageable` khi thực thi truy vấn.
+Do not pass Spring Data's `Pageable` or `Sort` directly into domain/application if you want framework independence. Adapters can convert internal `PageRequest` objects into `Pageable` when executing queries.
 
-### 4.4. Kết quả trang
+### 4.4. Page Results
 
-Có thể định nghĩa kiểu kết quả của application:
+You can define an application-owned result type:
 
 ```java
 public record PageResult<T>(
@@ -199,15 +199,15 @@ public record PageResult<T>(
 ) {}
 ```
 
-Nếu cần tổng số bản ghi, adapter có thể chạy thêm câu `COUNT`. Với tập dữ liệu lớn, count chính xác có thể tốn kém; hãy xác định giao diện có thực sự cần tổng số trang hay chỉ cần biết còn dữ liệu tiếp theo.
+If total element counts are needed, the adapter can run an additional `COUNT` query. On large datasets, exact counts can be costly; verify whether the UI truly needs total pages or only whether more data exists.
 
-Đừng để `PageResult` mang theo entity JPA. Với màn hình tìm kiếm, `T` thường nên là projection hoặc DTO đọc như `OrderSummary`, chỉ chứa các field cần hiển thị.
+Do not let `PageResult` carry JPA entities. For search screens, `T` should usually be a projection or read DTO such as `OrderSummary` containing only display fields.
 
-## 5. Keyset pagination (seek pagination)
+## 5. Keyset Pagination (Seek Pagination)
 
-Keyset pagination lấy trang tiếp theo dựa trên giá trị của phần tử cuối cùng ở trang trước, thay vì bỏ qua một số lượng dòng. Nó phù hợp với danh sách lớn, duyệt tuần tự hoặc feed có dữ liệu thay đổi thường xuyên.
+Keyset pagination fetches the next page based on the values of the last item on the previous page rather than skipping a row count. It suits large lists, sequential traversal, or feeds with frequent updates.
 
-Giả sử kết quả được sắp xếp theo `created_at DESC, id DESC`. Trang tiếp theo dùng cặp `(created_at, id)` của phần tử cuối cùng làm cursor:
+Suppose results are ordered by `created_at DESC, id DESC`. The next page uses the `(created_at, id)` pair of the last item as a cursor:
 
 ```sql
 SELECT id, order_number, status, created_at
@@ -221,64 +221,64 @@ ORDER BY created_at DESC, id DESC
 LIMIT :page_size_plus_one;
 ```
 
-Ứng dụng lấy `pageSize + 1` dòng để biết có phần tử tiếp theo hay không. Nếu có thêm một dòng, bỏ dòng phụ và trả `hasNext=true` cùng cursor mới từ phần tử cuối thực sự được trả.
+The application fetches `pageSize + 1` rows to check whether a next item exists. If an extra row is returned, discard the extra row and return `hasNext=true` alongside a new cursor derived from the last item actually returned.
 
-### 5.1. Vì sao cần khóa phụ duy nhất?
+### 5.1. Why Is a Unique Tie-Breaker Key Needed?
 
-Nếu chỉ sắp xếp theo `created_at`, nhiều đơn có thể có cùng thời điểm tạo. Cursor chỉ chứa timestamp sẽ không xác định chính xác điểm tiếp tục, dẫn đến bỏ sót hoặc lặp bản ghi.
+Sorting only by `created_at` allows multiple orders to share the exact same creation timestamp. A cursor containing only the timestamp cannot pinpoint the exact continuation point, leading to skipped or duplicated rows.
 
-Thêm `id` duy nhất vào `ORDER BY` tạo ra thứ tự toàn phần. Điều kiện seek phải phản ánh đúng thứ tự và chiều sắp xếp của tất cả field.
+Adding a unique `id` to `ORDER BY` establishes a total ordering. Seek conditions must mirror the exact order and sort direction of every field.
 
-### 5.2. Ưu điểm và hạn chế
+### 5.2. Advantages and Limitations
 
-**Ưu điểm:**
+**Advantages:**
 
-- Hiệu quả hơn ở các trang sâu khi có index phù hợp.
-- Không phải duyệt và bỏ qua toàn bộ các dòng trước đó.
-- Ít bị dịch chuyển phần tử do insert mới ở đầu danh sách.
-- Phù hợp với infinite scroll, event feed và lịch sử giao dịch.
+- More efficient on deep pages when backed by an appropriate index.
+- Avoids scanning and discarding all preceding rows.
+- Less susceptible to item shifting caused by new inserts at the head of the list.
+- Well suited for infinite scroll, event feeds, and transaction histories.
 
-**Hạn chế:**
+**Limitations:**
 
-- Không hỗ trợ nhảy đến trang bất kỳ một cách tự nhiên.
-- Cần một thứ tự sắp xếp ổn định và cursor chứa đủ giá trị sort.
-- Query phức tạp hơn khi có nhiều field sort, điều kiện null hoặc chiều sort hỗn hợp.
-- Nếu field sort có thể thay đổi trong lúc duyệt, phần tử có thể di chuyển qua ranh giới cursor.
+- Does not naturally support jumping to an arbitrary page number.
+- Requires a deterministic sort order and a cursor carrying all sort values.
+- Queries become more complex with multiple sort fields, nullable columns, or mixed sort directions.
+- If a sort field can change during traversal, items can move across cursor boundaries.
 
-Keyset pagination giảm các vấn đề do offset nhưng không tự tạo snapshot nhất quán tuyệt đối. Nếu một bản ghi đã đọc bị cập nhật `created_at` hoặc sort key và chuyển vị trí, kết quả vẫn có thể khác giữa các lần gọi. Thường nên chọn sort key bất biến như thời điểm tạo cộng ID, hoặc dùng snapshot/version khi nghiệp vụ đòi hỏi.
+Keyset pagination mitigates offset pitfalls without automatically creating an absolute consistent snapshot. If an already-read record updates its `created_at` or sort key and changes position, results can still differ between calls. Usually prefer immutable sort keys such as creation timestamp plus ID, or use snapshots/versions when business rules demand it.
 
-### 5.3. Cursor nên là chi tiết của query contract
+### 5.3. Cursors Should Be Query Contract Details
 
-API có thể nhận `cursor` và `limit`, rồi trả `nextCursor`. Cursor có thể mã hóa các giá trị sort và filter cần thiết. Nên xem cursor là token opaque đối với client: client gửi lại nguyên vẹn nhưng không tự chỉnh sửa các giá trị bên trong.
+An API can accept `cursor` and `limit`, returning `nextCursor`. The cursor can encode needed sort and filter values. Treat cursors as opaque tokens to clients: clients send them back verbatim without editing internal values.
 
-Một cursor có thể chứa:
+A cursor may contain:
 
-- Giá trị của các cột sắp xếp cuối cùng.
-- Phiên bản định dạng cursor.
-- Các filter hoặc tenant scope cần ràng buộc.
-- Thời điểm snapshot nếu hệ thống hỗ trợ.
-- Chữ ký hoặc MAC để phát hiện token bị sửa đổi.
+- Values of the last row's sort columns.
+- Cursor format version.
+- Bound filter or tenant scope.
+- Snapshot timestamp if supported by the system.
+- A signature or MAC to detect token tampering.
 
-Không đưa thông tin bí mật vào cursor nếu token chỉ được Base64 encode; Base64 không phải mã hóa. Nếu cursor có dữ liệu nhạy cảm, cần mã hóa hoặc chỉ dùng một token ngẫu nhiên trỏ đến trạng thái lưu phía server.
+Do not place secrets inside a cursor if the token is merely Base64-encoded; Base64 is not encryption. If a cursor holds sensitive data, encrypt it or use a random token pointing to server-side stored state.
 
-### 5.4. Khi nào chọn offset và khi nào chọn keyset?
+### 5.4. When to Choose Offset vs. Keyset?
 
-| Nhu cầu | Gợi ý |
+| Need | Recommendation |
 |---|---|
-| Trang quản trị cần nhảy đến trang 12 | Offset pagination |
-| Danh sách nhỏ, có tổng số trang | Offset pagination |
-| Lịch sử giao dịch lớn, cuộn liên tục | Keyset pagination |
-| Feed có dữ liệu mới được thêm liên tục | Keyset pagination với sort key ổn định |
-| Cần duyệt snapshot cố định qua nhiều request | Snapshot/version token hoặc chiến lược snapshot phù hợp |
-| Truy vấn báo cáo tổng hợp | Query/reporting model, có thể không dùng repository aggregate |
+| Admin screen needing to jump to page 12 | Offset pagination |
+| Small list displaying total page count | Offset pagination |
+| Large transaction history with continuous scrolling | Keyset pagination |
+| Feed receiving continuous new inserts | Keyset pagination with stable sort keys |
+| Fixed snapshot traversal across requests | Snapshot/version token or appropriate snapshot strategy |
+| Aggregated reporting queries | Query/reporting model, possibly without aggregate repositories |
 
-Không có lựa chọn đúng cho mọi endpoint. Hãy dựa vào cách người dùng duyệt, kích thước dữ liệu, tần suất thay đổi và khả năng của database.
+No single option fits every endpoint. Decide based on user browsing patterns, data volume, mutation frequency, and database capabilities.
 
-## 6. Hợp đồng phân trang trong application
+## 6. Pagination Contracts in the Application
 
-Hợp đồng application nên biểu đạt yêu cầu nghiệp vụ hoặc truy vấn ứng dụng, không để lộ API riêng của ORM.
+Application contracts should express business or application query needs without exposing ORM-specific APIs.
 
-Ví dụ một query service:
+Example query service:
 
 ```java
 public record OrderSearchCriteria(
@@ -296,9 +296,9 @@ public interface SearchOrdersQuery {
 }
 ```
 
-`OrderSummary` có thể là read model chỉ chứa ID, mã đơn, trạng thái, thời gian và tổng tiền. Query service không cần tải toàn bộ aggregate `Order` nếu không thực hiện hành vi miền.
+`OrderSummary` can be a read model holding only ID, order number, status, timestamp, and total. The query service does not need to load full `Order` aggregates when no domain behavior is executed.
 
-Với keyset pagination, có thể định nghĩa hợp đồng riêng:
+For keyset pagination, a dedicated contract can be defined:
 
 ```java
 public record CursorPageRequest(String cursor, int limit) {}
@@ -317,13 +317,13 @@ public interface SearchOrderFeed {
 }
 ```
 
-Đừng thiết kế một kiểu phân trang quá tổng quát nếu mỗi use case có semantics khác nhau. Offset và cursor có những điều kiện và bảo đảm khác nhau; thể hiện rõ chúng trong hợp đồng giúp caller không hiểu nhầm.
+Do not design an overly generic pagination type when use cases have differing semantics. Offset and cursor have different preconditions and guarantees; making them explicit in the contract prevents caller misunderstandings.
 
-### 6.1. Sắp xếp và filter phải được kiểm soát
+### 6.1. Sorting and Filtering Must Be Controlled
 
-Không nối trực tiếp tên cột hoặc hướng sắp xếp từ query string vào SQL. Adapter nên ánh xạ các lựa chọn được cho phép sang biểu thức query đã định nghĩa.
+Never concatenate column names or sort directions from query strings directly into SQL. Adapters should map allowed options to predefined query expressions.
 
-Ví dụ client có thể yêu cầu `createdAt` hoặc `orderNumber`; adapter dùng whitelist:
+For example, clients may request `createdAt` or `orderNumber`; the adapter uses a whitelist:
 
 ```java
 SortExpression toSortExpression(OrderSort sort) {
@@ -334,23 +334,23 @@ SortExpression toSortExpression(OrderSort sort) {
 }
 ```
 
-Nếu filter có phạm vi tenant hoặc customer, adapter phải áp dụng điều kiện scope ở phía server dựa trên danh tính đã xác thực. Không tin một `customerId` do client gửi mà không kiểm tra quyền truy cập.
+If filters have tenant or customer scopes, the adapter must apply scope conditions server-side based on authenticated identity. Never trust a client-supplied `customerId` without checking access permissions.
 
-## 7. Repository trả về dữ liệu không tồn tại như thế nào?
+## 7. How Do Repositories Return Missing Data?
 
-Một aggregate có thể không tồn tại vì ID sai, đã bị xóa, chưa được tạo hoặc caller không được phép truy cập. Hợp đồng repository cần biểu diễn khả năng đó một cách rõ ràng.
+An aggregate may not exist due to a wrong ID, deletion, not yet being created, or caller lack of permission. The repository contract must represent that possibility clearly.
 
-### 7.1. Dùng Optional cho truy vấn có thể không có kết quả
+### 7.1. Use Optional for Lookups That May Have No Result
 
 ```java
 Optional<Customer> findById(CustomerId id);
 ```
 
-Adapter trả `Optional.empty()` nếu không có aggregate phù hợp. Nó không nên tự ném `CustomerNotFoundException` cho mọi truy vấn, bởi vì ý nghĩa của việc không tìm thấy phụ thuộc use case.
+The adapter returns `Optional.empty()` when no matching aggregate exists. It should not throw `CustomerNotFoundException` for every lookup, because whether absence is an error depends on the use case.
 
-### 7.2. Application quyết định dữ liệu vắng mặt có phải lỗi không
+### 7.2. Application Decides Whether Absence Is an Error
 
-Ví dụ use case bắt buộc có đơn:
+Example use case requiring the order:
 
 ```java
 public final class CancelOrderService {
@@ -365,7 +365,7 @@ public final class CancelOrderService {
 }
 ```
 
-Ví dụ truy vấn tùy chọn:
+Example optional lookup:
 
 ```java
 public Optional<OrderSummary> findLatestOrder(CustomerId customerId) {
@@ -373,13 +373,13 @@ public Optional<OrderSummary> findLatestOrder(CustomerId customerId) {
 }
 ```
 
-Use case thứ nhất cần đơn để thực hiện hành vi nên chuyển `empty` thành lỗi not found. Use case thứ hai có thể xem việc khách hàng chưa từng đặt đơn là một kết quả bình thường.
+The first use case requires the order to execute behavior, so it converts `empty` into a not-found error. The second use case may treat a customer having never placed an order as a normal outcome.
 
-### 7.3. Không dùng exception cho kết quả rỗng bình thường
+### 7.3. Do Not Use Exceptions for Normal Empty Results
 
-Nếu danh sách không có kết quả là một trường hợp thường gặp, hãy trả danh sách rỗng hoặc trang rỗng. Dùng exception cho trạng thái khiến use case không thể tiếp tục theo hợp đồng, chẳng hạn aggregate bắt buộc không tồn tại hoặc một invariant bị vi phạm.
+When a list having no results is a normal outcome, return an empty list or empty page. Reserve exceptions for states preventing the use case from proceeding under its contract, such as a missing required aggregate or a violated invariant.
 
-Tránh:
+Avoid:
 
 ```java
 if (orders.isEmpty()) {
@@ -387,24 +387,24 @@ if (orders.isEmpty()) {
 }
 ```
 
-đối với một truy vấn tìm kiếm nhiều đơn. Một danh sách rỗng không có nghĩa là có một đơn hàng cụ thể bị thiếu.
+for a query searching multiple orders. An empty list does not mean one specific order is missing.
 
-## 8. Chính sách lỗi qua các lớp
+## 8. Error Policies Across Layers
 
-Không phải mọi lỗi đều có cùng ý nghĩa. Phân loại đúng giúp application và adapter xử lý phù hợp.
+Not all errors carry the same meaning. Proper classification helps the application and adapters respond appropriately.
 
-| Nhóm lỗi | Ví dụ | Nơi phát sinh/nhận diện | Cách xử lý thường gặp |
+| Error Category | Example | Origin/Detection | Typical Handling |
 |---|---|---|---|
-| Validation đầu vào | Page âm, limit vượt giới hạn, cursor sai định dạng | Inbound adapter hoặc application boundary | Trả lỗi đầu vào rõ ràng |
-| Dữ liệu không tồn tại | Aggregate theo ID không có | Repository trả `Optional.empty()`; application diễn giải | Not found hoặc kết quả rỗng tùy use case |
-| Vi phạm quy tắc miền | Đơn đã giao không thể hủy | Domain model | Giữ trạng thái, trả domain error phù hợp |
-| Xung đột trạng thái | Version đã thay đổi, unique constraint bị vi phạm | Persistence adapter/application | Conflict hoặc thử lại có kiểm soát nếu an toàn |
-| Lỗi hạ tầng tạm thời | Timeout, connection reset, database unavailable | Infrastructure | Retry có giới hạn nếu thao tác an toàn; nếu không thì báo lỗi dịch vụ |
-| Lỗi lập trình hoặc cấu hình | Null không mong muốn, mapping sai, SQL lỗi | Bất kỳ lớp nào | Ghi log/alert, xử lý như lỗi hệ thống; không che giấu |
+| Input validation | Negative page, limit out of bounds, malformed cursor | Inbound adapter or application boundary | Return clear input error |
+| Missing data | Aggregate by ID does not exist | Repository returns `Optional.empty()`; application interprets | Not found or empty result depending on use case |
+| Domain rule violation | Shipped order cannot be canceled | Domain model | Preserve state, return appropriate domain error |
+| State conflict | Version changed, unique constraint violated | Persistence adapter/application | Conflict or controlled retry if safe |
+| Transient infrastructure error | Timeout, connection reset, database unavailable | Infrastructure | Bounded retry if operation is safe; otherwise service error |
+| Programming or configuration bug | Unexpected null, bad mapping, invalid SQL | Any layer | Log/alert, treat as system error; do not hide |
 
-### 8.1. Domain exception
+### 8.1. Domain Exceptions
 
-Domain exception biểu đạt một hành động không hợp lệ theo quy tắc miền, ví dụ:
+Domain exceptions express an action invalid under domain rules, for example:
 
 ```java
 public final class OrderCannotBeCancelledException extends RuntimeException {
@@ -414,31 +414,31 @@ public final class OrderCannotBeCancelledException extends RuntimeException {
 }
 ```
 
-Domain exception không nên phụ thuộc `ResponseStatusException`, `HttpStatus` hoặc một framework web. Một adapter HTTP có thể ánh xạ exception sang HTTP 409; một consumer có thể chuyển thành kết quả từ chối nghiệp vụ.
+Domain exceptions should not depend on `ResponseStatusException`, `HttpStatus`, or a web framework. An HTTP adapter can map the exception to HTTP 409; a message consumer can turn it into a business rejection outcome.
 
-### 8.2. Application error
+### 8.2. Application Errors
 
-Application có thể định nghĩa lỗi use case như `OrderNotFoundException` hoặc `CustomerNotAuthorizedException`. Những lỗi này thể hiện ca sử dụng không thể hoàn thành theo yêu cầu. Tùy thiết kế, chúng có thể là application exception hoặc kiểu kết quả có phân biệt thành công/thất bại.
+Application can define use case errors such as `OrderNotFoundException` or `CustomerNotAuthorizedException`. These represent use cases unable to complete as requested. Depending on design, they may be application exceptions or result types distinguishing success/failure.
 
-Nếu dùng `Result`/`Either` thay exception, hãy làm cho các trường hợp lỗi được liệt kê rõ và tránh tạo một kiểu kết quả tổng quát chứa chuỗi lỗi tùy ý. Chọn cách nhất quán theo codebase và mức độ dự kiến của lỗi.
+If using `Result`/`Either` instead of exceptions, enumerate failure cases explicitly and avoid creating a generic result holding arbitrary error strings. Choose an approach consistent with the codebase and expected error frequency.
 
-### 8.3. Persistence exception
+### 8.3. Persistence Exceptions
 
-Database có thể trả các lỗi như:
+Databases can raise errors such as:
 
 - Unique constraint violation.
 - Foreign key violation.
-- Deadlock hoặc lock timeout.
+- Deadlock or lock timeout.
 - Optimistic locking failure.
-- Connection timeout hoặc transaction rollback.
+- Connection timeout or transaction rollback.
 
-Adapter có thể chuyển một số lỗi đã hiểu rõ thành lỗi application/domain có ý nghĩa. Ví dụ, vi phạm unique constraint trên mã đơn có thể trở thành `DuplicateOrderNumberException` nếu đó là một điều kiện nghiệp vụ dự kiến.
+Adapters can translate well-understood errors into meaningful application/domain errors. For example, a unique constraint violation on order number can become `DuplicateOrderNumberException` if that is an expected business condition.
 
-Không nên chuyển mọi `DataAccessException` thành “dữ liệu không hợp lệ”. Lỗi kết nối database hoặc SQL sai là lỗi hạ tầng/lập trình, không phải lỗi do người dùng nhập sai. Giữ nguyên nguyên nhân kỹ thuật trong log và telemetry để có thể điều tra.
+Do not translate every `DataAccessException` into "invalid input". A database connection failure or invalid SQL is an infrastructure/programming error, not bad user input. Preserve the underlying technical cause in logs and telemetry for investigation.
 
-### 8.4. Không nuốt lỗi
+### 8.4. Do Not Swallow Errors
 
-Các pattern nguy hiểm:
+Dangerous pattern:
 
 ```java
 try {
@@ -448,26 +448,26 @@ try {
 }
 ```
 
-Đoạn mã này biến lỗi database, lỗi mapping và lỗi lập trình thành một giá trị “không tồn tại”. Caller không thể biết hệ thống không có dữ liệu hay không thể truy cập dữ liệu.
+This snippet turns database failures, mapping errors, and programming bugs into "not found". Callers cannot tell whether the system lacks data or failed to access data.
 
-Hãy bắt đúng loại lỗi mà lớp hiện tại có thể xử lý. Nếu không thể xử lý, truyền lỗi lên boundary phù hợp sau khi bổ sung ngữ cảnh và log theo chính sách. Không log rồi tiếp tục trả kết quả thành công giả.
+Catch only the specific error types the current layer can handle. If unable to handle, propagate to an appropriate boundary after adding context and logging per policy. Never log and return a fake success result.
 
-## 9. Ánh xạ lỗi ra API và giao diện
+## 9. Mapping Errors to APIs and UIs
 
-HTTP adapter chịu trách nhiệm chuyển lỗi ứng dụng/miền thành giao thức HTTP. Một chính sách tham khảo:
+HTTP adapters are responsible for translating application/domain errors into the HTTP protocol. A reference policy:
 
-| Lỗi phía trong | HTTP response thường dùng | Ghi chú |
+| Internal Error | Common HTTP Response | Notes |
 |---|---|---|
-| Aggregate không tồn tại | `404 Not Found` | Có thể dùng 404 để tránh tiết lộ tài nguyên không được phép xem |
-| Dữ liệu đầu vào sai định dạng | `400 Bad Request` hoặc `422 Unprocessable Content` | Chọn nhất quán theo hợp đồng API |
-| Vi phạm trạng thái nghiệp vụ | `409 Conflict` | Ví dụ đơn đã giao không thể hủy |
-| Không được phép | `403 Forbidden` hoặc `404` theo chính sách bảo mật | Không để lộ sự tồn tại của tài nguyên nếu cần che giấu |
-| Lỗi phụ thuộc tạm thời | `503 Service Unavailable` | Có thể kèm `Retry-After` nếu biết thời gian phù hợp |
-| Lỗi không dự kiến | `500 Internal Server Error` | Không gửi stack trace hoặc chi tiết nội bộ cho client |
+| Aggregate does not exist | `404 Not Found` | May use 404 to avoid disclosing unauthorized resources |
+| Malformed input data | `400 Bad Request` or `422 Unprocessable Content` | Choose consistently per API contract |
+| Business state conflict | `409 Conflict` | E.g. shipped order cannot be canceled |
+| Unauthorized | `403 Forbidden` or `404` per security policy | Do not disclose resource existence if concealment is required |
+| Transient dependency failure | `503 Service Unavailable` | May include `Retry-After` if appropriate window is known |
+| Unexpected error | `500 Internal Server Error` | Do not send stack traces or internal details to clients |
 
-Đây là hướng dẫn tham khảo, không phải ánh xạ cứng cho mọi API. Hợp đồng public cần xác định mã lỗi, payload và khả năng retry rõ ràng.
+This is reference guidance, not a rigid mapping for every API. Public contracts must specify error codes, payloads, and retryability clearly.
 
-Ví dụ exception handler:
+Example exception handler:
 
 ```java
 @RestControllerAdvice
@@ -488,66 +488,66 @@ public class ApiErrorHandler {
 public record ApiError(String code, String message) {}
 ```
 
-Trong API thực tế, cần cân nhắc việc trả thông điệp lỗi có tiết lộ dữ liệu nhạy cảm hay không. Có thể ghi chi tiết vào log nội bộ nhưng chỉ trả mã và thông điệp an toàn cho client.
+In production APIs, evaluate whether error messages expose sensitive data. Detailed context can be logged internally while returning only safe codes and messages to clients.
 
-## 10. Các trường hợp biên cần xác định rõ
+## 10. Edge Cases That Must Be Clearly Defined
 
-### 10.1. Trang vượt quá số trang cuối
+### 10.1. Page Beyond the Last Page
 
-Nếu client yêu cầu page 99 nhưng chỉ có 3 trang, có một số chính sách hợp lệ:
+If a client requests page 99 when only 3 pages exist, several valid policies exist:
 
-- Trả trang rỗng với metadata page 99 và totalPages 3.
-- Trả lỗi page out of range.
-- Chuẩn hóa về trang cuối, nếu sản phẩm yêu cầu.
+- Return an empty page with metadata `page` 99 and `totalPages` 3.
+- Return a page-out-of-range error.
+- Clamp to the last page, if product requirements specify it.
 
-Không có một lựa chọn duy nhất cho mọi sản phẩm. API cần quy định rõ. Với giao diện tìm kiếm, trả trang rỗng thường đơn giản; với quy trình yêu cầu trang phải tồn tại, có thể trả lỗi validation. Không nên âm thầm chuyển sang trang đầu vì client có thể hiểu sai dữ liệu.
+No single option fits every product. The API must specify it clearly. For search UIs, returning an empty page is usually simple; for workflows requiring a valid page, returning a validation error may fit. Do not silently fall back to page 1, as clients may misinterpret the data.
 
-### 10.2. Page size bằng 0 hoặc quá lớn
+### 10.2. Zero or Excessively Large Page Sizes
 
-Page size bằng 0 thường không có ý nghĩa và có thể tạo hành vi bất thường. Page size quá lớn gây áp lực lên database và bộ nhớ. Hãy đặt minimum/maximum rõ ràng, trả lỗi đầu vào khi không hợp lệ và có default hợp lý ở adapter.
+A page size of 0 makes no sense and can cause abnormal behavior. Excessively large page sizes strain databases and memory. Set explicit minimum/maximum bounds, return input validation errors when invalid, and provide sensible defaults in adapters.
 
-### 10.3. Filter không có kết quả
+### 10.3. Filters Matching Zero Results
 
-Filter hợp lệ nhưng không khớp dữ liệu nên trả kết quả rỗng. Không chuyển thành `NotFoundException` trừ khi hợp đồng đang tìm một aggregate bắt buộc cụ thể.
+Valid filters matching no data should return empty results. Do not convert them into `NotFoundException` unless the contract looks up one specific required aggregate.
 
-### 10.4. Aggregate bị xóa giữa lúc tìm và lúc thao tác
+### 10.4. Aggregate Deleted Between Lookup and Mutation
 
-Một use case có thể tìm thấy aggregate, nhưng aggregate bị xóa hoặc thay đổi trước khi cập nhật. Đây là race condition. Cần cơ chế version, transaction hoặc constraint phù hợp. Không nên giả định `findById()` thành công nghĩa là aggregate chắc chắn còn tồn tại tại thời điểm commit.
+A use case may find an aggregate, only for it to be deleted or altered before update. This is a race condition. Appropriate versioning, transactions, or constraints are needed. Never assume a successful `findById()` guarantees the aggregate still exists at commit time.
 
-### 10.5. Soft delete và quyền truy cập
+### 10.5. Soft Delete and Access Control
 
-Nếu hệ thống dùng soft delete, cần thống nhất repository mặc định có loại bản ghi đã xóa khỏi kết quả hay không. Có thể có phương thức riêng để truy vấn lịch sử hoặc phục hồi. Tương tự, tenant scope và quyền truy cập phải được áp dụng nhất quán ở query boundary; tránh trả “không tồn tại” theo cách khác nhau khiến người dùng suy ra tài nguyên của tenant khác.
+If the system uses soft delete, standardize whether repositories exclude deleted records by default. Dedicated methods can query history or restore items. Similarly, tenant scope and permissions must apply consistently at query boundaries; avoid returning "not found" inconsistently in ways that let users infer resources in other tenants.
 
-## 11. Tối ưu phân trang và truy vấn repository
+## 11. Optimizing Pagination and Repository Queries
 
-### 11.1. Index theo filter và sort
+### 11.1. Indexing for Filters and Sorts
 
-Query pagination cần index phù hợp với điều kiện lọc và thứ tự sắp xếp. Ví dụ:
+Pagination queries need indexes aligned with filter predicates and sort orders. For example:
 
 ```sql
 CREATE INDEX ix_orders_customer_created_id
 ON orders (customer_id, created_at DESC, id DESC);
 ```
 
-Index cụ thể phụ thuộc database và query plan. Không nên tạo index cho mọi tổ hợp filter; index cũng làm tăng chi phí ghi và lưu trữ. Hãy xem execution plan, số lượng dữ liệu và mẫu truy vấn thực tế.
+Specific indexes depend on the database and query plan. Do not create indexes for every filter combination; indexes increase write and storage overhead. Inspect execution plans, data volume, and actual query patterns.
 
-### 11.2. Tránh N+1 query
+### 11.2. Avoiding N+1 Queries
 
-Nếu query trả 20 dòng order summary rồi mỗi dòng lại tải customer riêng, hệ thống có thể phát sinh 21 query. Với read model, cân nhắc projection, join có kiểm soát hoặc batch fetch. Không tải toàn bộ graph aggregate chỉ để hiển thị vài field.
+If a query returns 20 order summary rows and each row separately loads its customer, the system can emit 21 queries. For read models, consider projections, controlled joins, or batch fetching. Do not load full aggregate graphs merely to display a few fields.
 
-### 11.3. Count query có thể đắt
+### 11.3. Count Queries Can Be Expensive
 
-`Page<T>` thường cần tổng số bản ghi để tính `totalPages`. Trên bảng lớn với filter phức tạp, count có thể đắt ngang hoặc hơn query lấy dữ liệu. Nếu giao diện chỉ cần biết có trang tiếp theo, dùng `Slice`/`hasNext` hoặc keyset cursor có thể hiệu quả hơn. Không cần trả `totalElements` nếu sản phẩm không sử dụng nó.
+`Page<T>` usually needs total row counts to compute `totalPages`. On large tables with complex filters, counting can cost as much as or more than fetching data. If the UI only needs to know whether a next page exists, `Slice`/`hasNext` or a keyset cursor can be more efficient. Do not return `totalElements` if the product does not use it.
 
-### 11.4. Không phân trang bên trong bộ nhớ khi database có thể làm
+### 11.4. Do Not Paginate in Memory When the Database Can
 
-Tránh tải hàng trăm nghìn aggregate rồi dùng `stream().skip(offset).limit(size)`. Hãy đẩy filter, sort và limit xuống database hoặc search engine phù hợp. In-memory pagination chỉ phù hợp với tập dữ liệu nhỏ đã có sẵn trong bộ nhớ hoặc trường hợp đặc biệt có lý do rõ.
+Avoid loading hundreds of thousands of aggregates and calling `stream().skip(offset).limit(size)`. Push filters, sorting, and limits down to the database or suitable search engine. In-memory pagination suits only small datasets already in memory or special cases with clear justification.
 
-## 12. Ví dụ thiết kế hoàn chỉnh
+## 12. Complete Design Example
 
-Giả sử màn hình quản trị cần tìm đơn hàng theo trạng thái và thời gian, đồng thời use case hủy đơn cần tải một aggregate theo ID.
+Suppose an admin screen needs to search orders by status and time range, while an order cancellation use case needs to load an aggregate by ID.
 
-### 12.1. Hợp đồng repository cho aggregate
+### 12.1. Repository Contract for the Aggregate
 
 ```java
 public interface OrderRepository {
@@ -556,7 +556,7 @@ public interface OrderRepository {
 }
 ```
 
-### 12.2. Hợp đồng query riêng cho màn hình
+### 12.2. Separate Query Contract for the Screen
 
 ```java
 public interface OrderSearchQuery {
@@ -567,7 +567,7 @@ public interface OrderSearchQuery {
 }
 ```
 
-### 12.3. Application service cho use case bắt buộc có đơn
+### 12.3. Application Service for the Use Case Requiring an Order
 
 ```java
 public final class CancelOrderService {
@@ -586,9 +586,9 @@ public final class CancelOrderService {
 }
 ```
 
-### 12.4. Query adapter thực hiện pagination
+### 12.4. Query Adapter Executing Pagination
 
-Infrastructure có thể dùng Spring Data/JPA để thực thi query, sau đó map kết quả về kiểu application:
+Infrastructure can use Spring Data/JPA to execute the query and map results back to application types:
 
 ```java
 Page<OrderSummary> result = springDataRepository.search(
@@ -607,82 +607,82 @@ return new PageResult<>(
 );
 ```
 
-`Page` và `Pageable` chỉ xuất hiện trong adapter. Application nhận `PageResult` không phụ thuộc Spring. Nếu query dùng projection, adapter map projection thành `OrderSummary` trước khi trả kết quả.
+`Page` and `Pageable` appear only in the adapter. The application receives `PageResult` without Spring dependencies. If the query uses a projection, the adapter maps the projection to `OrderSummary` before returning results.
 
-## 13. Kiểm thử hợp đồng và chính sách lỗi
+## 13. Testing Contracts and Error Policies
 
-Repository và query adapter cần được kiểm thử bằng database phù hợp để xác nhận hành vi thực tế, đặc biệt với sort, cursor, transaction và constraint.
+Repository and query adapters should be tested against a suitable database to verify real behavior, especially for sorting, cursors, transactions, and constraints.
 
-Các trường hợp nên có:
+Recommended test cases:
 
-- Tìm ID có dữ liệu trả aggregate đúng.
-- Tìm ID không có dữ liệu trả `Optional.empty()`.
-- Truy vấn danh sách không có kết quả trả collection/trang rỗng.
-- Trang đầu, trang giữa, trang cuối và trang vượt phạm vi tuân theo chính sách đã chọn.
-- Sort có giá trị trùng nhau vẫn có tie-breaker ổn định.
-- Keyset cursor không lặp hoặc bỏ sót trong dữ liệu tĩnh.
-- Cursor không hợp lệ hoặc đã hết hạn bị từ chối rõ ràng.
-- Tenant filter không trả dữ liệu của tenant khác.
-- Query projection không tạo N+1 ngoài dự kiến.
-- Database timeout không bị chuyển nhầm thành not found.
-- Optimistic lock conflict được chuyển thành kết quả xung đột phù hợp.
+- Existing ID lookup returns the right aggregate.
+- Missing ID lookup returns `Optional.empty()`.
+- List query with zero matches returns an empty collection/page.
+- First page, middle page, last page, and out-of-range page obey the chosen policy.
+- Sorts with duplicate values have a stable tie-breaker.
+- Keyset cursors do not duplicate or skip items on static data.
+- Invalid or expired cursors are clearly rejected.
+- Tenant filters never return data from other tenants.
+- Query projections do not trigger unexpected N+1 queries.
+- Database timeouts are not mistakenly converted into not found.
+- Optimistic lock conflicts are translated into appropriate conflict outcomes.
 
-Unit test application có thể dùng fake repository để kiểm tra use case diễn giải `Optional.empty()` đúng. Integration test adapter kiểm tra cách database thực hiện truy vấn và trả lỗi. Không dùng mock để chứng minh rằng SQL pagination hoặc isolation hoạt động đúng trên database thật.
+Application unit tests can use fake repositories to verify that use cases interpret `Optional.empty()` properly. Adapter integration tests verify how the database runs queries and reports errors. Do not use mocks to prove SQL pagination or isolation works on a real database.
 
-## 14. Sai lầm thường gặp
+## 14. Common Mistakes
 
-**Trả `null` khi không tìm thấy.** Caller phải đoán ý nghĩa và dễ phát sinh `NullPointerException`. Dùng `Optional` cho một kết quả đơn có thể vắng mặt.
+**Returning `null` when not found.** Callers must guess the meaning and easily hit `NullPointerException`. Use `Optional` for a single potentially absent result.
 
-**Ném not found khi danh sách rỗng.** Một truy vấn tập hợp không có kết quả là bình thường. Trả collection hoặc page rỗng.
+**Throwing not found when a list is empty.** A collection query returning zero items is normal. Return an empty collection or empty page.
 
-**Để repository quyết định mọi chính sách lỗi.** Repository không biết việc thiếu aggregate có phải lỗi của use case hay không. Hãy để application diễn giải theo mục đích gọi.
+**Letting the repository decide all error policies.** Repositories do not know whether a missing aggregate is a use case error. Let the application interpret based on call intent.
 
-**Trả kiểu ORM ra khỏi adapter.** `Page<Entity>` hoặc `Pageable` làm application phụ thuộc Spring Data. Dùng kiểu hợp đồng riêng.
+**Returning ORM types from adapters.** `Page<Entity>` or `Pageable` couples the application to Spring Data. Use dedicated contract types.
 
-**Phân trang không có thứ tự ổn định.** Không có `ORDER BY` hoặc thiếu tie-breaker có thể gây lặp/bỏ sót ngay cả khi dữ liệu không thay đổi.
+**Paginating without a deterministic order.** Missing `ORDER BY` or lacking a tie-breaker can cause duplicates/omissions even when data does not change.
 
-**Dùng offset sâu cho feed lớn.** Database có thể phải bỏ qua nhiều dòng. Cân nhắc keyset pagination.
+**Using deep offsets for large feeds.** The database may scan and discard too many rows. Consider keyset pagination.
 
-**Tin cursor từ client.** Cursor có thể bị sửa để truy cập phạm vi khác hoặc làm query sai. Kiểm tra, ký hoặc lưu trạng thái cursor phù hợp.
+**Trusting client-supplied cursors.** Cursors can be tampered with to access other scopes or break queries. Validate, sign, or store cursor state appropriately.
 
-**Bắt mọi exception rồi trả danh sách rỗng.** Lỗi hạ tầng bị ngụy trang thành “không có dữ liệu”, khiến sự cố khó phát hiện.
+**Catching all exceptions and returning an empty list.** Infrastructure errors get disguised as "no data", hiding incidents.
 
-**Trả stack trace cho API caller.** Chi tiết nội bộ có thể tiết lộ thông tin nhạy cảm. Trả mã lỗi ổn định, log chi tiết ở server.
+**Returning stack traces to API callers.** Internal details can leak sensitive information. Return stable error codes and log details server-side.
 
-**Tải toàn bộ aggregate chỉ để hiển thị.** Query/read model nên chỉ lấy field cần thiết, tránh N+1 và tải graph không cần thiết.
+**Loading full aggregates just for display.** Queries/read models should fetch only needed fields to avoid N+1 queries and unnecessary graph loading.
 
-## 15. Checklist thiết kế
+## 15. Design Checklist
 
-Trước khi hoàn tất hợp đồng repository hoặc query, hãy kiểm tra:
+Before finalizing a repository or query contract, verify:
 
-- Repository đang quản lý aggregate root hay bị biến thành lớp truy vấn mọi thứ?
-- Interface phía trong có tránh kiểu ORM/database/framework không?
-- Truy vấn một aggregate có thể không tồn tại đã dùng `Optional` hoặc kết quả rõ ràng chưa?
-- Truy vấn danh sách không có kết quả có trả collection/trang rỗng không?
-- Application có quyết định việc thiếu aggregate có phải lỗi theo use case không?
-- Pagination có giới hạn page size và thứ tự ổn định không?
-- Offset có phù hợp với nhu cầu nhảy trang và quy mô dữ liệu không?
-- Keyset có cursor đủ sort key và tie-breaker duy nhất không?
-- Filter, sort và tenant scope có được kiểm soát ở phía server không?
-- Count query có thực sự cần thiết không?
-- Lỗi domain, application và infrastructure có được phân loại riêng không?
-- Adapter có tránh nuốt lỗi hoặc biến lỗi database thành not found không?
-- API có ánh xạ lỗi nhất quán và không lộ thông tin nội bộ không?
-- Integration test đã kiểm tra pagination và lỗi trên database tương ứng chưa?
+- Is the repository managing an aggregate root or being turned into a catch-all query class?
+- Do inner interfaces avoid ORM/database/framework types?
+- Do single-aggregate lookups that may miss use `Optional` or explicit result types?
+- Do list queries with zero matches return empty collections/pages?
+- Does the application decide whether a missing aggregate is an error per use case?
+- Does pagination enforce page size bounds and deterministic ordering?
+- Is offset appropriate for page-jumping needs and data scale?
+- Does keyset pagination have cursors with all sort keys and a unique tie-breaker?
+- Are filters, sorting, and tenant scope controlled server-side?
+- Is a count query genuinely required?
+- Are domain, application, and infrastructure errors classified separately?
+- Do adapters avoid swallowing errors or turning database failures into not found?
+- Does the API map errors consistently without leaking internal details?
+- Do integration tests verify pagination and error behavior on the target database?
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao repository trong DDD thường tập trung vào aggregate root?
-2. Phân biệt `Optional.empty()` từ `findById` với một danh sách tìm kiếm rỗng.
-3. Tại sao application layer thường là nơi quyết định dữ liệu không tồn tại có làm use case thất bại hay không?
-4. Offset pagination có ưu điểm và hạn chế gì khi dữ liệu thay đổi giữa các request?
-5. Vì sao keyset pagination cần sort key ổn định và một tie-breaker duy nhất?
-6. Khi nào `Slice` hoặc cursor có thể phù hợp hơn `Page` cần tổng số phần tử?
-7. Tại sao không nên để `Pageable` hoặc `Page<Entity>` của Spring Data xuất hiện trong domain/application contract?
-8. Phân biệt lỗi validation, domain, not found, optimistic lock và lỗi hạ tầng.
-9. Vì sao không nên bắt mọi exception rồi trả `Optional.empty()` hoặc danh sách rỗng?
-10. Những kiểm thử nào cần chạy trên database thật để xác nhận pagination và chính sách lỗi?
+1. Why do repositories in DDD generally focus on aggregate roots?
+2. Distinguish `Optional.empty()` from `findById` versus an empty search result list.
+3. Why is the application layer typically where absence of data is judged a use case failure or not?
+4. What are the pros and cons of offset pagination when data mutates between requests?
+5. Why does keyset pagination need stable sort keys and a unique tie-breaker?
+6. When might `Slice` or a cursor fit better than `Page` requiring total element counts?
+7. Why should Spring Data's `Pageable` or `Page<Entity>` not appear in domain/application contracts?
+8. Distinguish validation, domain, not-found, optimistic-lock, and infrastructure errors.
+9. Why should you not catch every exception and return `Optional.empty()` or an empty list?
+10. Which tests must run against a real database to verify pagination and error policies?
 
-## Kết luận
+## Conclusion
 
-Repository cần cung cấp hợp đồng rõ ràng cho việc tải và lưu aggregate; truy vấn đọc phục vụ danh sách lớn có thể dùng query service riêng. Dùng `Optional` cho một aggregate có thể vắng mặt và collection/trang rỗng cho truy vấn tập hợp không có kết quả. Chọn offset pagination khi cần nhảy trang và keyset pagination khi cần duyệt tuần tự trên tập dữ liệu lớn. Application diễn giải dữ liệu vắng mặt theo use case, domain biểu đạt quy tắc nghiệp vụ, còn adapter chuyển đổi lỗi persistence và giao thức. Khi các ranh giới này rõ ràng, caller có thể xử lý not found, empty result, conflict và lỗi hạ tầng một cách nhất quán.
+Repositories should provide clear contracts for loading and saving aggregates; read queries serving large lists can use dedicated query services. Use `Optional` for a single potentially absent aggregate and empty collections/pages for collection queries with zero results. Choose offset pagination when jumping between pages is needed and keyset pagination when traversing large datasets sequentially. Application interprets absent data per use case, domain expresses business rules, and adapters translate persistence and protocol errors. When these boundaries are clear, callers can handle not-found, empty results, conflicts, and infrastructure errors consistently.

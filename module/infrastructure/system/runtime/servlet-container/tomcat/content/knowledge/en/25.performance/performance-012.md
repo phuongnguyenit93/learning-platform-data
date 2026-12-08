@@ -1,47 +1,47 @@
-# Kiểm thử tải tăng dần, tải đột biến và tải kéo dài
+# Ramp, Spike, and Soak Load Testing
 
-Khi vận hành **Apache Tomcat** như servlet container cho ứng dụng web Java, hiệu năng không thể được đánh giá bằng một lần gọi API thành công hoặc một phép đo tốc độ khi chỉ có một người dùng. Tomcat có HTTP Connector, worker threads, connection queue, JVM heap/GC, Servlet, session, JNDI DataSource và các dependency phía sau. Mỗi thành phần có thể trở thành nút thắt ở một kiểu lưu lượng khác nhau.
+When operating **Apache Tomcat** as a servlet container for Java web applications, performance cannot be judged from a single successful API call or a single-user speed check. Tomcat spans an HTTP Connector, worker threads, connection queues, JVM heap/GC, Servlets, sessions, JNDI DataSources, and downstream dependencies. Different traffic patterns bottleneck different components.
 
-Ba hình thức kiểm thử quan trọng là:
+Three essential test shapes are:
 
-- **Tải tăng dần (ramp/stress):** tăng áp lực có kiểm soát để tìm điểm bắt đầu suy giảm, giới hạn capacity và hình thái lỗi.
-- **Tải đột biến (spike):** kiểm tra khả năng tiếp nhận, giới hạn và phục hồi khi lưu lượng tăng mạnh trong thời gian ngắn.
-- **Tải kéo dài (soak/endurance):** duy trì tải ổn định đủ lâu để phát hiện memory leak, connection leak, session churn, cache growth và suy giảm tích lũy.
+- **Ramp / stress testing:** stepping load upward under control to locate degradation onset, capacity ceilings, and failure modes.
+- **Spike testing:** verifying admission, limits, and recovery when traffic surges briefly and drops back down.
+- **Soak / endurance testing:** holding steady load long enough to expose memory leaks, connection leaks, session churn, cache growth, and cumulative drift.
 
-Bài học thuộc chương **Hiệu năng** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, tập trung vào thiết kế test có thể lặp lại, chỉ số có định nghĩa và quyết định vận hành dựa trên dữ liệu. **Chỉ tạo tải lên hệ thống bạn quản lý và được phép thử**, ưu tiên staging cô lập dữ liệu và người dùng production.
+This lesson belongs to the **Performance** chapter of module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, focusing on reproducible test design, well-defined metrics, and evidence-based operational decisions. **Generate load only against systems you manage and are authorized to test**, prioritizing staging environments isolated from production data and users.
 
-## 1. Kiểm thử hiệu năng phải trả lời câu hỏi nào?
+## 1. What Questions Must Performance Testing Answer?
 
-Một phép kiểm thử có ích cần đánh giá:
+A useful test evaluates:
 
-1. **Capacity:** hoàn tất được bao nhiêu request hoặc business transactions ở chất lượng yêu cầu?
-2. **Latency:** p95/p99 phản hồi thay đổi thế nào khi tải tăng?
-3. **Reliability:** bao nhiêu thao tác thành công ở mức HTTP và nghiệp vụ?
-4. **Saturation:** CPU, Tomcat threads, connection queue, JDBC pool, database hoặc downstream nào cạn trước?
-5. **Recovery:** khi tải giảm, độ trễ, lỗi, heap và connection count có về baseline?
-6. **Endurance:** sau hàng giờ, throughput và tài nguyên có drift hay leak?
-7. **Deployment safety:** WAR/JDK/Connector mới có cải thiện hiệu năng mà không phá session hoặc chức năng?
+1. **Capacity:** how many requests or business transactions complete at required quality?
+2. **Latency:** how do p95/p99 response times shift as load rises?
+3. **Reliability:** how many operations succeed at both HTTP and business layers?
+4. **Saturation:** which exhausts first—CPU, Tomcat threads, connection queues, JDBC pool, DB, or downstreams?
+5. **Recovery:** once load drops, do latency, errors, heap, and connection counts return to baseline?
+6. **Endurance:** over hours, do throughput or resources drift or leak?
+7. **Deployment safety:** does a new WAR/JDK/Connector improve performance without breaking sessions or correctness?
 
-Một số liệu **10.000 RPS** vô nghĩa nếu phần lớn request trả lỗi, chỉ đọc cache nóng không đại diện production hoặc không hoàn thành transaction nghiệp vụ.
+A headline **10,000 RPS** means nothing if most requests error, hit an unrepresentative warm cache, or fail to complete business transactions.
 
-### 1.1. Thuật ngữ nền tảng
+### 1.1. Core Terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| VU (virtual user) | Tác nhân giả lập luồng hành động người dùng |
-| Concurrent users | Số người/phiên hoạt động đồng thời theo mô hình test |
-| In-flight requests | Số HTTP requests chưa hoàn thành tại một thời điểm |
-| RPS | HTTP requests/giây, không tự bằng transactions/giây |
-| Arrival rate | Tốc độ khởi tạo thao tác/request độc lập với latency nếu tool hỗ trợ |
-| Think time | Thời gian nghỉ giữa các hành vi của user |
-| Throughput | Số request hoặc transactions hoàn tất mỗi giây |
-| p95/p99 | 95%/99% mẫu latency không vượt quá giá trị phân vị tương ứng |
-| Saturation | Mức sử dụng tài nguyên tới gần giới hạn |
-| Error budget | Phần lỗi được phép theo SLO |
+| VU (virtual user) | Simulated actor running a user workflow |
+| Concurrent users | Active users/sessions simultaneously inside the test model |
+| In-flight requests | HTTP requests started and not yet completed at an instant |
+| RPS | HTTP requests/second; does not automatically equal transactions/second |
+| Arrival rate | Rate at which operations/requests start independently of latency (when tool-supported) |
+| Think time | Pause between user actions |
+| Throughput | Requests or transactions completed per second |
+| p95/p99 | 95%/99% of latency samples do not exceed the respective percentile |
+| Saturation | Resource utilization approaching its limit |
+| Error budget | Permitted failure margin under the SLO |
 
-### 1.2. Phân biệt một request với một transaction
+### 1.2. Distinguishing a Request from a Transaction
 
-Ví dụ luồng checkout:
+Example checkout flow:
 
 ~~~text
 1. GET  /orders/catalog
@@ -51,9 +51,9 @@ Ví dụ luồng checkout:
 5. GET  /orders/receipt/{id}
 ~~~
 
-Một **business transaction checkout** gồm nhiều HTTP requests. Theo dõi RPS là cần thiết nhưng chưa cho biết số checkout hoàn thành. Nên đo cả **business success rate** và **business transaction duration**.
+One **checkout business transaction** comprises five HTTP requests. Tracking RPS is necessary yet does not show how many checkouts completed. Measure both **business success rate** and **business transaction duration**.
 
-## 2. Topology kiểm thử Tomcat end-to-end
+## 2. End-to-End Tomcat Test Topology
 
 ~~~mermaid
 flowchart LR
@@ -82,30 +82,30 @@ flowchart LR
     DB --> Obs
 ~~~
 
-| Tầng | Điểm nghẽn | Tín hiệu |
+| Layer | Bottleneck | Signals |
 |---|---|---|
-| Load generator | Không tạo đủ tải, hết CPU/bandwidth/sockets | Actual RPS không đạt target, dropped iterations |
-| Proxy | Upstream limits, TLS/connection, timeout | 502/503/504, upstream timing |
-| Tomcat Connector | Busy threads, maxConnections, accept queue | Backlog, tail latency, reset/timeout |
-| Servlet/application | Lock contention, blocking, lỗi code | Thread dump, route latency, 5xx |
-| JVM | CPU, heap, GC pause | GC logs, heap sau GC, CPU |
-| JNDI pool | Borrow wait, pool exhausted | Active gần max, idle 0, waiters |
+| Load generator | Cannot emit target load; out of CPU/bandwidth/sockets | Actual RPS misses target, dropped iterations |
+| Proxy | Upstream caps, TLS/connections, timeouts | 502/503/504, upstream timings |
+| Tomcat Connector | Busy threads, `maxConnections`, accept queue | Backlogs, tail latency, resets/timeouts |
+| Servlet/application | Lock contention, blocking, code bugs | Thread dumps, route latency, 5xx |
+| JVM | CPU, heap, GC pauses | GC logs, post-GC heap, CPU |
+| JNDI pool | Borrow waits, pool exhaustion | Active near max, idle 0, waiters |
 | Database | Lock waits, slow SQL, max connections | Query/transaction latency, lock metrics |
-| Session/cache | Large session, cache miss/replication | Heap, hit ratio, active sessions |
-| External service | Quota, rate limit, retry storms | Downstream timeout, 429/5xx |
+| Session/cache | Bloated sessions, cache misses/replication | Heap, hit ratios, active sessions |
+| External service | Quotas, rate limits, retry storms | Downstream timeouts, 429/5xx |
 
-Một chỉ số throughput ở client chỉ là kết quả cuối. Muốn biết vì sao throughput dừng tăng, phải thu dữ liệu ở các tầng tạo ra giới hạn đó.
+Client-side throughput is only the final output. To see why throughput plateaued, inspect telemetry across every layer shaping that limit.
 
-## 3. Load, ramp, stress, spike và soak khác nhau
+## 3. Load, Ramp, Stress, Spike, and Soak Differ
 
 ~~~mermaid
 flowchart TD
-    T["Kiểm thử hiệu năng"]
-    Baseline["Baseline<br/>tải thấp, ổn định"]
-    Load["Load<br/>tải dự kiến"]
-    Ramp["Ramp / Stress<br/>tăng theo nấc"]
-    Spike["Spike<br/>tăng và giảm gấp"]
-    Soak["Soak<br/>duy trì lâu"]
+    T["Performance testing"]
+    Baseline["Baseline<br/>low, steady load"]
+    Load["Load<br/>expected load"]
+    Ramp["Ramp / Stress<br/>stepped increases"]
+    Spike["Spike<br/>sharp surge and drop"]
+    Soak["Soak<br/>long sustained hold"]
 
     T --> Baseline
     T --> Load
@@ -114,201 +114,201 @@ flowchart TD
     T --> Soak
 ~~~
 
-| Loại | Đường tải | Câu hỏi |
+| Type | Load profile | Primary question |
 |---|---|---|
-| Baseline | Thấp và ổn định | Hệ thống bình thường mất bao lâu? |
-| Load | Mức dự kiến | Đạt SLO ở tải thông thường và tải đỉnh? |
-| Ramp/stress | Tăng theo nấc đến gần/vượt giới hạn | Capacity và điểm suy giảm ở đâu? |
-| Spike | Tăng nhanh rồi giảm | Chịu được xung tải và hồi phục không? |
-| Soak | Giữ tải nhiều giờ | Có leak hoặc xu hướng chậm dần không? |
+| Baseline | Low and steady | How fast is the system under normal light load? |
+| Load | Expected target | Are SLOs met at normal and expected peak load? |
+| Ramp/stress | Stepped toward and past limits | Where are capacity and degradation onset? |
+| Spike | Sudden rise then drop | Can it absorb bursts and recover? |
+| Soak | Held steady for hours | Are there leaks or gradual slowdowns? |
 
-Ba bài test chính nên dùng **cùng tập hành vi ứng dụng và cách đo**, nhưng thay đổi dạng đường tải, thời gian giữ và tiêu chí kết thúc. Không chạy mọi loại test với một cấu hình chung rồi đổi tên.
+Ramp, spike, and soak tests should share **the same application behavior and metrics**, varying only load shape, duration, and stop criteria—not running one generic script and merely renaming the report.
 
-## 4. Closed model và open model
+## 4. Closed Model vs. Open Model
 
-### 4.1. Closed model: mỗi VU chờ response rồi tiếp tục
+### 4.1. Closed Model: Each VU Waits for a Response Before Continuing
 
 ~~~text
 Virtual user:
-  request -> đợi response -> think time -> request tiếp theo
+  request -> wait for response -> think time -> next request
 ~~~
 
-Nếu server chậm, mỗi VU hoàn tất ít thao tác hơn, nên RPS tự giảm. Mô hình này thích hợp cho một tập người dùng hữu hạn đang tương tác và chờ màn hình.
+When the server slows down, each VU finishes fewer iterations, so RPS drops automatically. This suits a bounded population of interactive human users waiting for screens.
 
-**ramping-vus** trong k6 là một ví dụ closed model.
+k6's `ramping-vus` is a closed-model executor.
 
-### 4.2. Open model: arrivals tiếp tục đến theo lịch
+### 4.2. Open Model: Arrivals Keep Coming on Schedule
 
 ~~~text
 Time:       0s    1s    2s    3s
 Arrivals:  200   200   200   200 iterations/s
 ~~~
 
-Ngay khi latency tăng, công cụ vẫn cố bắt đầu số iteration theo target, miễn generator đủ tài nguyên.
+Even when latency climbs, the generator keeps starting iterations on schedule, provided it has enough resources.
 
-k6 **constant-arrival-rate** và **ramping-arrival-rate** hỗ trợ mô hình này.
+k6's `constant-arrival-rate` and `ramping-arrival-rate` implement this model.
 
-### 4.3. Tại sao lựa chọn mô hình quyết định kết luận?
+### 4.3. Why Model Choice Changes Conclusions
 
-Giả sử ở tải thấp response chỉ mất 100 ms nhưng khi server nghẽn response mất 2 giây. Với 100 VU chờ nhau, các VU gửi request mới chậm hơn; throughput quan sát được có thể sụt do chính script sinh ít yêu cầu hơn.
+Suppose responses take 100 ms at low load yet jump to 2 seconds under contention. With 100 waiting VUs, VUs emit fewer requests per second; observed throughput drops simply because the script stopped sending.
 
-Với arrival-rate test, incoming load tiếp tục đến đúng kế hoạch, làm bộc lộ queueing, saturation, timeout và shedding.
+In an arrival-rate test, incoming load sticks to schedule, exposing queueing, saturation, timeouts, and shedding.
 
-### 4.4. Coordinated omission và dropped iterations
+### 4.4. Coordinated Omission and Dropped Iterations
 
-**Coordinated omission** là sai lệch đo khi hệ thống chậm khiến load generator cũng giảm nhịp gửi request, bỏ qua một phần trường hợp người dùng lẽ ra phải chờ.
+**Coordinated omission** is measurement bias occurring when a slow server causes the generator to pause sending requests, omitting periods when real users would still be arriving and queueing.
 
-Open model có thể hạn chế sai lệch này nhưng phải đo:
+Open models mitigate this bias, yet still require tracking:
 
-- Target arrival rate so với actual.
-- Số dropped iterations.
-- Generator CPU, network và available VUs.
-- Response time và timeout của cả request lỗi.
-- Những iteration không được bắt đầu có được tính vào test outcome không.
+- Target vs. actual arrival rate.
+- `dropped_iterations`.
+- Generator CPU, network, and available VUs.
+- Response times and timeouts of failed requests too.
+- Whether unstarted iterations are reflected in outcomes.
 
-Không tuyên bố đã kiểm tra 500 RPS chỉ vì file script ghi target=500.
+Never claim "we tested 500 RPS" simply because the script said `target=500`.
 
-## 5. Concurrency, throughput và latency
+## 5. Concurrency, Throughput, and Latency
 
-Một quan hệ trực giác trong hệ thống ổn định là **Little's Law**:
+An intuitive relationship in stable systems is **Little's Law**:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- \(L\): số request trung bình đang nằm trong phạm vi hệ thống đo.
-- \(\lambda\): throughput trung bình theo đơn vị request/giây.
-- \(W\): thời gian lưu trú trung bình của request trong phạm vi đó.
+- \(L\): average requests present inside the measured system boundary.
+- \(\lambda\): average throughput in requests/second.
+- \(W\): average residence time of a request within that boundary.
 
-Ví dụ giả định: 200 request/giây, thời gian lưu trú 0,25 giây tương ứng khoảng 50 request đồng thời trung bình trong một hệ thống ổn định.
+Hypothetical example: 200 requests/second with 0.25 s residence time corresponds to ~50 average concurrent requests in a stable system.
 
-**Không áp dụng trực tiếp cho giai đoạn ramp nhanh, spike, timeout không được tính đầy đủ hoặc những metric không cùng phạm vi.** Số VU cũng không trực tiếp bằng in-flight HTTP requests vì VU có thể đang think time.
+**Never apply this naively during fast ramps, spikes, uncounted timeouts, or mismatched metric boundaries.** VU count does not equal in-flight HTTP requests either, because VUs spend time in think time.
 
-### 5.1. Khi bắt đầu quá tải
+### 5.1. When Overload Starts
 
 ~~~text
-Arrival tăng
-  -> Hàng đợi dài
-  -> Thời gian chờ tăng
-  -> p95/p99 tăng
-  -> Timeout/retry tăng
-  -> Throughput hoàn tất chững hoặc giảm
+Arrivals rise
+  -> Queues lengthen
+  -> Wait times climb
+  -> p95/p99 climbs
+  -> Timeouts/retries climb
+  -> Completed throughput stalls or falls
 ~~~
 
-Capacity không đơn thuần là mức CPU 100%. JDBC pool, DB lock hoặc downstream rate limit có thể tạo trần trước đó.
+Capacity is not simply 100% CPU. JDBC pools, DB locks, or downstream rate limits often cap the system long before CPU saturates.
 
-## 6. Thiết kế workload đại diện production
+## 6. Designing a Production-Representative Workload
 
-Cùng 1.000 RPS nhưng cơ cấu endpoint khác nhau tạo áp lực khác nhau.
+The same 1,000 RPS stresses the system differently depending on endpoint mix.
 
-| Hành vi | Tỷ lệ minh họa | Dependency quan trọng |
+| Action | Illustrative share | Key dependency |
 |---|---:|---|
-| GET danh mục | 50% | Cache/DB read |
-| GET chi tiết | 25% | DB/cache, JSON serialization |
-| GET giỏ hàng | 15% | Session, DB |
+| GET catalog | 50% | Cache/DB read |
+| GET item details | 25% | DB/cache, JSON serialization |
+| GET cart | 15% | Session, DB |
 | POST checkout | 8% | Transaction, payment sandbox |
-| GET trạng thái đơn | 2% | DB, auth |
+| GET order status | 2% | DB, auth |
 
-Tỷ lệ trên chỉ là ví dụ. Trong dự án thật, lấy phân phối theo logs và user journeys, có xét giờ cao điểm, geographic distribution và các loại tài khoản.
+These shares are examples only. In real projects, derive mixes from anonymized logs and user journeys, factoring in peak hours, geography, and account types.
 
-### 6.1. Dữ liệu thử phải đa dạng
+### 6.1. Test Data Must Be Diverse
 
-- Nhiều product IDs/order IDs, tránh 100% cache-hit.
-- Response sizes và quyền truy cập khác nhau.
-- Session hoặc token hợp lệ.
-- Kết quả cache-hit/cache-miss tương ứng thực tế.
-- Payload request với kích thước có tính đại diện.
-- Một số trạng thái lỗi/validation có chủ đích.
-- Giao dịch có đọc/ghi DB khi hệ thống thực cần.
+- Multiple product/order IDs—avoid 100% cache hits.
+- Varied response sizes and authorization levels.
+- Valid sessions or tokens.
+- Realistic cache-hit vs. cache-miss ratios.
+- Representative request payload sizes.
+- Intentional validation/error edge cases.
+- Real DB reads/writes where the app performs them.
 
-Một script GET lặp cùng URL không phản ánh checkout, transaction lock, permission check và session behavior.
+Repeatedly GETting one URL never exercises checkout locks, permissions, or session behavior.
 
-### 6.2. Tách biệt dữ liệu và side effects
+### 6.2. Isolate Data and Side Effects
 
-Không tạo hàng loạt giao dịch production hoặc dùng thẻ thanh toán/thông tin khách hàng thật. Dùng staging, sandbox payment, test tenant, synthetic data, idempotency keys và quy trình cleanup.
+Never generate real production transactions or use real payment cards or customer PII. Use staging, payment sandboxes, test tenants, synthetic data, idempotency keys, and cleanup scripts.
 
-Nếu một dependency bên ngoài không thuộc phạm vi được phép load test, cần mock hoặc giới hạn traffic tới nó.
+If an external dependency is out of load-test scope, mock it or cap traffic reaching it.
 
-### 6.3. Mô phỏng user authentication đúng
+### 6.3. Model User Authentication Accurately
 
-Nếu application dùng HttpSession, cần giữ JSESSIONID cookie đúng và không tạo session mới vô tình mỗi request. Nếu dùng bearer token, token test phải còn hiệu lực và có quyền phù hợp.
+If the app uses `HttpSession`, maintain `JSESSIONID` cookies properly rather than spawning a fresh session on every request. With bearer tokens, ensure test tokens stay valid with proper permissions.
 
-Không dùng một endpoint public không authentication để kết luận capacity của toàn ứng dụng có auth/DB/transaction.
+Never extrapolate capacity for an authenticated, transactional app from an unauthenticated public endpoint.
 
-## 7. Định nghĩa SLO và điều kiện dừng trước test
+## 7. Defining SLOs and Stop Conditions Before Testing
 
-Ví dụ một bộ tiêu chí được định nghĩa trước:
+Example pre-defined acceptance criteria:
 
-| Hạng mục | Cách đánh giá |
+| Category | Evaluation criterion |
 |---|---|
-| HTTP success | Lỗi 5xx không vượt ngân sách |
-| Business success | Checkout hoặc thao tác trọng tâm thành công |
-| Latency | p95/p99 dưới mục tiêu từng route |
-| Throughput | Actual đạt target, không có missed arrivals đáng kể |
-| JDBC | Borrow wait/timeout trong giới hạn |
-| JVM/Connector | Không chạm vùng nguy hiểm kéo dài |
-| Recovery | Metrics trở lại baseline sau giảm tải |
-| Endurance | Không có memory/connection/session drift bất thường |
+| HTTP success | 5xx errors within error budget |
+| Business success | Checkout or core operations succeed |
+| Latency | Per-route p95/p99 within targets |
+| Throughput | Actual meets target with negligible missed arrivals |
+| JDBC | Borrow waits/timeouts within limits |
+| JVM/Connector | No sustained dangerous saturation |
+| Recovery | Metrics return to baseline after load drops |
+| Endurance | No abnormal memory/connection/session drift |
 
-Các ngưỡng phải lấy từ yêu cầu dịch vụ. Không có một p95 hoặc error rate chung cho mọi webapp.
+Thresholds must come from service requirements—there is no universal p95 or error rate for every webapp.
 
-### 7.1. Abort/kill switch
+### 7.1. Abort / Kill Switch
 
-Đặt quyền và phương án dừng test rõ ràng. Dừng khi có mất tính toàn vẹn dữ liệu, DB ảnh hưởng dịch vụ khác, lỗi/timeout vượt ngưỡng an toàn, JVM hoặc DB có nguy cơ crash, hoặc generator phát traffic ngoài rate cap.
+Assign clear ownership and emergency stop procedures. Abort if data integrity breaks, DB impacts sibling services, errors/timeouts breach safety caps, JVM/DB risks crashing, or the generator exceeds rate limits.
 
-Nếu test trên production được cho phép đặc biệt, cần test window, owner trực, người có quyền abort và kế hoạch bảo vệ dữ liệu.
+If special authorization grants a production test, enforce a fixed window, dedicated on-call owner, abort authority, and data protection guards.
 
-## 8. Chuẩn bị môi trường và baseline
+## 8. Environment Setup and Baseline
 
-Trước khi chạy:
+Before running:
 
-1. Ghi Tomcat version, Java/JDK, WAR checksum và release.
-2. Ghi Connector protocol, maxThreads, maxConnections, acceptCount, keepalive.
-3. Ghi JVM heap settings, GC, CPU/memory container limits.
-4. Ghi JNDI pool factory, kích thước tối đa, borrow timeout.
-5. Ghi DB version, dataset, index/schema và query plan quan trọng.
-6. Ghi LB/proxy routing, TLS termination, timeout, session affinity.
-7. Ghi số node Tomcat, không thay đổi ngoài kế hoạch.
-8. Warm up JIT, connection pool và cache theo protocol thống nhất.
-9. Bật metrics/logs/traces với timestamp được đồng bộ.
-10. Chạy baseline và kiểm tra generator khỏe.
+1. Record Tomcat version, Java/JDK, WAR checksum, and release ID.
+2. Record Connector protocol, `maxThreads`, `maxConnections`, `acceptCount`, keep-alive.
+3. Record JVM heap settings, GC, container CPU/memory limits.
+4. Record JNDI pool factory, max size, borrow timeout.
+5. Record DB version, dataset, indexes/schema, and key query plans.
+6. Record LB/proxy routing, TLS termination, timeouts, session affinity.
+7. Record Tomcat node count; prohibit unplanned scaling changes.
+8. Warm up JIT, connection pools, and caches consistently.
+9. Enable synchronized-timestamp metrics/logs/traces.
+10. Run a baseline and confirm generator health.
 
-### 8.1. Warm-up và cold-start
+### 8.1. Warm-up and Cold-Start
 
-JVM classloading, JIT compilation, lazy Servlet initialization, DB pool và cache có thể khiến request đầu chậm. Phân biệt:
+JVM classloading, JIT compilation, lazy Servlet init, DB pools, and caches slow initial requests. Separate:
 
-- **Cold-start test:** quan tâm traffic ngay sau deploy/startup.
-- **Warm steady-state test:** quan tâm capacity khi hệ thống đã sẵn sàng.
+- **Cold-start testing:** evaluates traffic hitting right after deploy/startup.
+- **Warm steady-state testing:** evaluates steady capacity once warmed up.
 
-Không bỏ qua cold-start latency nếu bài toán vận hành yêu cầu nhận traffic ngay sau rolling deployment.
+Do not ignore cold-start latency if rolling deployments send live traffic to fresh pods immediately.
 
-### 8.2. Cố định biến
+### 8.2. Control Variables
 
-Không đồng thời đổi JDK, heap, WAR, proxy rule và DB pool khi chỉ muốn xác định tác động của maxThreads. Ghi cấu hình cùng dữ liệu test để có thể so sánh lại.
+Never change JDK, heap, WAR, proxy rules, and DB pools at once when isolating the effect of `maxThreads`. Archive configs and test datasets alongside results for repeatability.
 
-## 9. Chọn công cụ sinh tải
+## 9. Choosing a Load Generator
 
-| Công cụ | Điểm mạnh | Lưu ý |
+| Tool | Strength | Caveat |
 |---|---|---|
-| k6 | Kịch bản JavaScript, ramping-VUs, arrival-rate | Cần hiểu executor và generator capacity |
-| Apache JMeter | Test Plan/Thread Group phong phú | Thread Group không tự tương đương fixed arrival rate |
-| Gatling | Code-based scenarios và mô hình injection | Cần tách workload model khỏi ứng dụng thực |
-| Vegeta/HTTP tools | Thử HTTP rate đơn giản | Khó mô tả hành trình user nhiều bước |
-| Browser RUM | Trải nghiệm người dùng thật | Không thay thế capacity load test |
+| k6 | JavaScript scenarios, `ramping-vus`, `arrival-rate` | Must understand executors and generator capacity |
+| Apache JMeter | Rich Test Plans / Thread Groups | Standard Thread Groups are not arrival-rate generators |
+| Gatling | Code-based scenarios and injection profiles | Separate workload model from real app logic |
+| Vegeta/HTTP tools | Simple fixed-rate HTTP testing | Weak for multi-step user journeys |
+| Browser RUM | Real user experience | Cannot replace controlled capacity tests |
 
-Các ví dụ sau sử dụng **k6** để diễn giải cụ thể; không yêu cầu phải dùng một công cụ nhất định.
+Examples below use **k6** for concreteness; any equivalent tool works.
 
-### 9.1. Load generator cũng có thể là bottleneck
+### 9.1. The Load Generator Can Also Bottleneck
 
-Cần đo CPU/RAM/sockets/network của generator, số dropped iterations, actual RPS so target, lỗi TLS/DNS và chi phí script.
+Monitor generator CPU, RAM, sockets, network, `dropped_iterations`, actual vs. target RPS, TLS/DNS errors, and script overhead.
 
-Nếu generator không tạo đủ tải, không kết luận Tomcat đã đạt capacity.
+If the generator falls short of target rate, never claim Tomcat maxed out there.
 
-## 10. Mẫu request và kiểm tra response bằng k6
+## 10. Request Template and Response Validation in k6
 
-Ví dụ workload đọc danh mục trên môi trường staging:
+Staging catalog-read snippet:
 
 ~~~javascript
 import http from 'k6/http';
@@ -339,56 +339,56 @@ export default function () {
 }
 ~~~
 
-Đây là kịch bản học tập đơn giản, không mô phỏng toàn bộ business workflow. Test thật cần thêm phân phối endpoint, cache miss, cookie/session, POST/PUT, data setup/cleanup và business outcome assertions.
+This is a simple learning snippet, not a full business workflow. Real tests add route mix, cache misses, cookies/sessions, POST/PUT writes, data setup/cleanup, and business outcome checks.
 
-### 10.1. Phân biệt HTTP errors và check failures
+### 10.1. Separating HTTP Errors from Check Failures
 
-k6 ghi nhận **checks** riêng. Một check không pass **không tự biến HTTP status thành 500**. Phải đo cả http_req_failed, check pass rate và business success.
+k6 tracks **checks** separately. A failed check **does not turn an HTTP 200 into `http_req_failed`**. Measure `http_req_failed`, check pass rate, and business success together.
 
-Nếu endpoint có response 4xx hợp lệ ở một testcase, xác định expected status rõ để không nhầm validation test thành server outage.
+If a test expects HTTP 4xx on validation cases, define expected statuses explicitly so validation cases aren't miscounted as server outages.
 
-## 11. Kiểm thử tải tăng dần: thiết kế nấc tải
+## 11. Ramp Testing: Designing Load Steps
 
-**Ramp test** tăng lưu lượng có kiểm soát để tìm điểm bắt đầu suy giảm và giới hạn capacity, thay vì chỉ tìm một con số RPS tối đa.
+A **ramp test** steps load upward under control to pinpoint degradation onset and capacity limits, rather than chasing a single peak RPS number.
 
 ~~~text
 Traffic
   ^
-  |                     _________ 120% tải dự kiến
+  |                     _________ 120% expected load
   |             _______|
-  |     _______| 100% tải dự kiến
+  |     _______| 100% expected load
   |____| 50%
   +--------------------------------> Time
     Warm  Step1 Step2 Step3 Recovery
 ~~~
 
-Cần xác định:
+Define upfront:
 
-- Tải cơ sở, tải bình thường và tải đỉnh dự kiến từ telemetry.
-- Các nấc VU hoặc arrival rate và thời gian giữ mỗi nấc.
-- Phần warm-up và đoạn recovery.
-- Workload mix/think time/session không đổi giữa các nấc.
-- Metric để đánh giá SLO và bottleneck ở từng nấc.
-- Giới hạn an toàn, abort conditions và người có quyền dừng.
-- Cách làm sạch dữ liệu test sau khi hoàn tất.
+- Baseline, normal, and expected peak loads from telemetry.
+- VU or arrival-rate steps and hold duration per step.
+- Warm-up and recovery phases.
+- Constant workload mix, think time, and session behavior across steps.
+- Per-step metrics for SLOs and bottleneck detection.
+- Safety limits, abort conditions, and who holds stop authority.
+- Post-test synthetic data cleanup.
 
-### 11.1. Vì sao cần nấc giữ ổn định?
+### 11.1. Why Hold Each Step Steady?
 
-Nếu cứ tăng tải liên tục mỗi vài giây, queue, GC, JDBC pool và DB chưa có thời gian phản ánh steady-state. Có thể bỏ lỡ điểm mà throughput đã chững hoặc nhầm JIT warm-up với saturation.
+Ramping continuously every few seconds gives queues, GC, JDBC pools, and DB locks too little time to settle into steady state—missing throughput plateaus or confusing JIT warm-up with saturation.
 
-Giữ nấc đủ lâu tùy latency, transaction duration, chu kỳ GC và autoscaling, không mặc định thời gian ngắn là đủ cho mọi ứng dụng.
+Size step durations to request latency, transaction length, GC cycles, and autoscaling windows rather than assuming a tiny hold suffices for all apps.
 
-### 11.2. Capacity được xác định theo chất lượng
+### 11.2. Capacity Is Defined by Quality
 
-Nếu ứng dụng đạt 500 RPS nhưng p95 vượt SLO và 5xx tăng, đây không phải capacity vận hành chấp nhận được.
+If an app pushes 500 RPS while p95 breaks SLO and 5xx climbs, 500 RPS is not valid operating capacity.
 
-**Operational capacity** là tải cao nhất được duy trì trong điều kiện đáp ứng các tiêu chí chất lượng và an toàn đã định.
+**Operational capacity** is the highest sustained load meeting all defined quality and safety criteria.
 
-### 11.3. Stress test vượt expected peak
+### 11.3. Stress Testing Beyond Expected Peak
 
-Chỉ stress lên vùng quá tải trong staging hoặc môi trường đã được phê duyệt, có rate cap và abort. Không nhất thiết stress tới lúc Tomcat crash nếu giới hạn đã đủ rõ để đưa ra quyết định capacity.
+Push past expected peak only in staging or approved environments with rate caps and abort switches. You rarely need to crash Tomcat to prove where its useful capacity ends.
 
-## 12. Ví dụ k6 ramping-vus (closed model)
+## 12. k6 `ramping-vus` Example (Closed Model)
 
 ~~~javascript
 import http from 'k6/http';
@@ -431,25 +431,25 @@ export default function () {
 }
 ~~~
 
-Những VU counts, durations và thresholds ở ví dụ này **không đại diện SLO thật** và chỉ nên dùng trên staging.
+VU counts, durations, and thresholds here **are not real SLOs** and belong in staging only.
 
-### 12.1. Đọc cấu hình
+### 12.1. Reading the Config
 
-- startVUs bắt đầu từ 0, tăng và giữ lần lượt 20/50/80 VU.
-- gracefulRampDown cho iteration đang chạy một khoảng kết thúc trước khi giảm VU.
-- http_req_failed đo những response được coi là lỗi theo expected-response policy của k6.
-- checks đo assertion.
-- sleep(1) mô phỏng think time trong closed workload.
+- `startVUs` starts at 0, ramping and holding 20/50/80 VUs in sequence.
+- `gracefulRampDown` gives active iterations time to finish before cutting VUs.
+- `http_req_failed` tracks errors per k6's expected-response policy.
+- `checks` tracks assertion pass rates.
+- `sleep(1)` models closed-loop think time.
 
-### 12.2. VU không bằng đồng thời HTTP requests
+### 12.2. VUs Do Not Equal Concurrent HTTP Requests
 
-VU có thể đang ngủ, parse JSON hoặc thực thi nhiều bước ứng dụng. Số 80 VU không thể tự suy ra có 80 HTTP requests cùng lúc, càng không thể suy ra Tomcat cần 80 threads.
+VUs spend time sleeping, parsing JSON, or executing multi-step logic. 80 VUs never means 80 simultaneous HTTP requests, let alone 80 Tomcat threads.
 
-Phải đọc **actual RPS, in-flight requests và response latency**.
+Measure **actual RPS, in-flight requests, and response latency**.
 
-## 13. Ví dụ ramping-arrival-rate (open model)
+## 13. `ramping-arrival-rate` Example (Open Model)
 
-Nếu muốn arrivals giữ nhịp theo thời gian ngay khi server chậm:
+To hold scheduled arrival pacing even when the server slows down:
 
 ~~~javascript
 import http from 'k6/http';
@@ -493,49 +493,49 @@ export default function () {
 }
 ~~~
 
-Mỗi iteration ở đây làm một HTTP GET nên iterations/giây gần tương ứng GETs được bắt đầu nếu generator giữ đúng nhịp. Nếu một iteration có nhiều HTTP requests, arrival rate là **iterations/giây**, không tự bằng RPS.
+Each iteration executes one HTTP GET, so iterations/second closely track started GETs while the generator keeps pace. When an iteration sends multiple HTTP calls, arrival rate tracks **started journeys**, not raw RPS.
 
-### 13.1. preAllocatedVUs và maxVUs
+### 13.1. `preAllocatedVUs` and `maxVUs`
 
-- **preAllocatedVUs**: VUs chuẩn bị trước để chạy iteration theo arrival schedule.
-- **maxVUs**: trần số VUs có thể dùng khi latency tăng.
-- Generator không đủ VUs/capacity sẽ xuất hiện **dropped_iterations**.
-- Một script đạt target config nhưng có nhiều dropped iterations chưa thực sự tạo tải đã yêu cầu.
-- Tăng VU trên generator không làm Tomcat tăng capacity; chỉ giúp duy trì tốc độ arrivals dự kiến.
+- **`preAllocatedVUs`**: VUs reserved upfront to launch scheduled iterations.
+- **`maxVUs`**: ceiling of VUs k6 can spin up as latency rises.
+- Insufficient generator VUs/capacity shows up as **`dropped_iterations`**.
+- A run passing other thresholds while dropping many iterations failed to deliver the planned load.
+- Raising generator VUs never increases Tomcat capacity; it only preserves the scheduled arrival rate.
 
-### 13.2. Có nên thêm sleep vào open model?
+### 13.2. Should You Add `sleep` in an Open Model?
 
-Open model đã định nghĩa nhịp bắt đầu iterations. Nếu thêm sleep(1) vào mỗi iteration, bạn giữ VU lâu hơn và cần nhiều VUs hơn. Vẫn có thể dùng think time trong user journey nhiều bước, nhưng phải hiểu arrival rate đo **số journey được khởi tạo**, không phải từng HTTP call.
+Open models already govern iteration start pacing. Adding `sleep(1)` inside each iteration keeps VUs occupied longer and demands a higher `maxVUs`. Think times inside multi-step user journeys are fine, provided you remember the arrival rate counts **initiated journeys**, not individual HTTP requests.
 
-## 14. Phân tích kết quả ramp và knee point
+## 14. Analyzing Ramp Results and the Knee Point
 
-Ví dụ **dữ liệu giả lập trên staging**:
+**Simulated staging** dataset:
 
 | Target arrivals/s | Actual completed req/s | p95 | HTTP 5xx | JDBC borrow wait p95 |
 |---:|---:|---:|---:|---:|
 | 30 | 30 | 120 ms | 0% | 3 ms |
 | 60 | 60 | 180 ms | 0% | 8 ms |
-| 90 | 89 | 430 ms | 0,1% | 40 ms |
-| 120 | 110 | 1.200 ms | 2,3% | 400 ms |
-| 150 | 112 | 3.000 ms | 8% | 1.100 ms |
+| 90 | 89 | 430 ms | 0.1% | 40 ms |
+| 120 | 110 | 1,200 ms | 2.3% | 400 ms |
+| 150 | 112 | 3,000 ms | 8% | 1,100 ms |
 
-Bảng này không phải benchmark đo được từ Tomcat thực.
+This table is simulated, not measured from a live Tomcat server.
 
-### 14.1. Đọc dữ liệu
+### 14.1. Interpreting the Data
 
-- Thông lượng hoàn tất chỉ tăng nhẹ từ target 120 đến 150.
-- Latency/lỗi tăng mạnh, gợi ý đã vượt vùng vận hành an toàn.
-- JDBC wait tăng có thể là tín hiệu DB pool hoặc DB bottleneck.
-- CPU Tomcat có thể vẫn thấp vì threads đang chờ connection.
-- Nếu actual arrivals thấp hơn target, kiểm tra dropped_iterations và generator capacity.
+- Completed throughput barely grows between targets 120 and 150.
+- Latency and errors jump sharply, showing the safe operating region was crossed.
+- Rising JDBC wait points to DB pool or DB bottlenecks.
+- Tomcat CPU may stay low while threads wait on connections.
+- If actual arrivals fall below target, inspect `dropped_iterations` and generator capacity.
 
-Không tăng maxThreads trước khi xem thread dump, JDBC metrics và DB wait conditions.
+Never raise `maxThreads` before checking thread dumps, JDBC metrics, and DB wait states.
 
-### 14.2. Knee point không phải ngưỡng crash
+### 14.2. Knee Point Is Not Crash Threshold
 
-Ứng dụng có thể chưa crash nhưng p95 đã vi phạm SLO tại một mức tải thấp hơn đỉnh throughput. Capacity vận hành phải dựa trên **quality gates**, không phải chỉ mức mà JVM vẫn sống.
+An app can stay alive without crashing long after p95 breaches SLOs at a lower load. Operational capacity comes from **quality gates**, not survival of the JVM.
 
-### 14.3. Ghi theo từng nấc và từng node
+### 14.3. Record Per Step and Per Node
 
 ~~~text
 timestamp, target_arrivals, actual_arrivals, completions
@@ -547,11 +547,11 @@ DB query_latency, lock_waits
 Proxy upstream_errors, response_time
 ~~~
 
-Ở cụm hai Tomcat nodes, một node có thể saturate trước vì session affinity hoặc pool sizing không đều; dashboard toàn cụm có thể che lỗi cục bộ.
+In a two-node Tomcat cluster, one node can saturate early due to session affinity or uneven pool configs; cluster-wide averages hide single-node saturation.
 
-## 15. Kiểm thử tải đột biến: ý nghĩa và mục tiêu
+## 15. Spike Testing: Purpose and Goals
 
-**Spike test** tăng arrival rate rất nhanh trong thời gian ngắn rồi giảm, mô phỏng flash sale, chiến dịch marketing, client reconnect sau outage hoặc cache stampede.
+**Spike tests** surge arrival rates sharply for a brief period and drop back down, simulating flash sales, marketing campaigns, post-outage reconnect waves, or cache stampedes.
 
 ~~~text
 Traffic
@@ -563,27 +563,27 @@ Traffic
      baseline    peak       recovery
 ~~~
 
-### 15.1. Cần quan sát gì?
+### 15.1. What to Observe
 
-- Proxy có mở/giữ upstream connections đủ nhanh không?
-- Tomcat maxThreads, maxConnections, acceptCount có tạo queue hoặc reset?
-- JDBC pool bị cạn trong bao lâu?
-- CPU/GC có peak ngắn hay pause kéo dài?
-- Rate limiting/backpressure có chủ đích và có được đo không?
-- Sau spike, latency/errors/queue có quay về baseline?
-- Client/proxy retries có kéo dài sự cố sau khi spike kết thúc?
+- Can the proxy open/maintain upstream connections quickly enough?
+- Do Tomcat `maxThreads`, `maxConnections`, or `acceptCount` queue or reset connections?
+- How long does the JDBC pool stay exhausted?
+- Are CPU/GC spikes brief or prolonged pauses?
+- Do rate limiting and backpressure trigger intentionally and show up in metrics?
+- After the spike, do latency, errors, and queues return to baseline?
+- Do client/proxy retries extend the incident after the spike ends?
 
-### 15.2. Không biến spike test thành tấn công không kiểm soát
+### 15.2. Never Turn a Spike Test into an Uncontrolled Flood
 
-Mức spike cần dựa trên forecast/incident history và scope được phép. Có rate cap, abort, test window, isolation và người trực. Không tự gửi spike vào môi trường của bên thứ ba hoặc production chưa được phê duyệt.
+Base spike amplitudes on forecasts, incident history, and approved scope. Maintain rate caps, abort switches, fixed windows, isolation, and on-call coverage. Never blast spikes at third-party services or unapproved production targets.
 
-### 15.3. Giai đoạn recovery là bắt buộc
+### 15.3. Recovery Phase Is Mandatory
 
-Ngay sau khi traffic giảm, backlog, DB locks, GC và retries có thể còn tồn tại. Một spike test kết thúc ở đỉnh xung không chứng minh hệ thống đã **phục hồi**.
+After traffic drops, backlogs, DB locks, GC, and retries can linger. Ending a spike test right at peak never proves the system actually **recovered**.
 
-## 16. Ví dụ k6 spike bằng ramping-arrival-rate
+## 16. k6 Spike Example with `ramping-arrival-rate`
 
-Kịch bản minh họa sử dụng **open model**, tăng nhanh từ baseline lên peak, giữ ngắn rồi trở về baseline:
+Illustrative **open-model** script jumping quickly from baseline to peak, holding briefly, and dropping back:
 
 ~~~javascript
 import http from 'k6/http';
@@ -624,70 +624,70 @@ export default function () {
 }
 ~~~
 
-**15 → 100 iterations/s** và ngưỡng p95/HTTP errors ở đây là dữ liệu học tập. Mức spike thật phải được chọn theo traffic forecast, ngân sách tài nguyên và quyền kiểm thử.
+**15 → 100 iterations/s** and the latency/error thresholds are learning numbers only. Choose real spike levels from traffic forecasts, resource budgets, and test authorization.
 
-### 16.1. Thế nào là tăng "tức thì"?
+### 16.1. How Fast Is "Instant"?
 
-Stage 10 giây làm target rate tăng dần trong 10 giây. Nếu cần cú bật gần như tức thì, phải chọn timeline/executor phù hợp và bảo đảm load generator preallocate đủ VUs.
+A 10-second stage ramps target rate across 10 seconds. For near-instant jumps, configure timelines/executors accordingly and preallocate enough VUs in the generator.
 
-Báo cáo phải trình bày **đường tải thực tế đã tạo được**, không chỉ gọi script là spike.
+Always report the **actual delivered load curve**, rather than just calling a script a spike.
 
-### 16.2. Percentiles toàn test có thể che peak
+### 16.2. Whole-Test Percentiles Hide Peak Pain
 
-Một recovery window dài có thể làm p95 cả bài test đẹp dù 90 giây spike rất tệ. Nên phân tách phases bằng tags hoặc chạy đo theo windows để đánh giá riêng:
+A long recovery window makes overall p95 look clean even when the 90-second spike was disastrous. Tag phases or slice windows separately:
 
 - Baseline.
 - Transition.
 - Peak.
 - Recovery.
 
-Tương tự, 5xx tổng thể thấp có thể che việc gần như mọi request trong peak thất bại nếu peak quá ngắn.
+Likewise, low overall 5xx can conceal 100% failure during a brief spike.
 
-### 16.3. 429/503 có khi là cơ chế bảo vệ chủ động
+### 16.3. `429`/`503` Can Reflect Intentional Protection
 
-Load shedding có kiểm soát có thể trả 429 hoặc 503 khi vượt capacity. Đây không phải dấu hiệu hoàn toàn vô ích: cần ghi nhận số request bị từ chối, retry-after behavior và khả năng phục hồi.
+Controlled load shedding emits `429` or `503` beyond capacity. Track shed counts, `Retry-After` behavior, and post-spike recovery.
 
-**Không loại các response bị shed ra khỏi thống kê trải nghiệm** để báo một tỷ lệ thành công cao giả tạo. Ngưỡng chấp nhận shedding cần được thống nhất theo SLO.
+**Never strip shed responses from user-experience stats** to inflate success rates. Agree on acceptable shedding bounds per SLO.
 
-## 17. Đo phục hồi sau spike
+## 17. Measuring Post-Spike Recovery
 
 Timeline:
 
 ~~~text
-T0 baseline -> p95/error ổn
-T1 spike tăng -> queue/threads/DB pool tăng
+T0 baseline -> steady p95/errors
+T1 spike climbs -> queues/threads/DB pool climb
 T2 peak -> actual throughput, 5xx/429, timeouts
-T3 giảm traffic -> backlog có bắt đầu giảm?
-T4 recovery -> p95/error/threads/borrow wait trở lại baseline?
+T3 load drops -> do backlogs start shrinking?
+T4 recovery -> do p95/errors/threads/borrow waits return to baseline?
 ~~~
 
-Nên đo thêm **recovery time**: khoảng thời gian từ khi tải trở về mức bình thường tới khi các chỉ số chất lượng và backlog về vùng chấp nhận.
+Measure **recovery time**: how long after load returns to baseline before quality metrics and backlogs settle back into acceptable bands.
 
-| Metric | Khi spike | Khi recovery |
+| Metric | During spike | During recovery |
 |---|---|---|
-| HTTP p95/p99 | Có thể tăng | Trở về ngân sách |
-| Error/timeout | Có thể tăng | Phải giảm theo tải |
-| Tomcat busy threads | Dâng nhanh | Không kẹt dài |
-| JDBC active/waiters | Tăng mạnh | Không giữ waiters cao |
-| DB lock waits | Có thể tăng | Không còn queue kéo dài |
-| Heap/GC | Có thể peak | Post-GC baseline không drift |
-| Session created | Có thể tăng do login | Không tạo session mới vô hạn |
+| HTTP p95/p99 | May climb | Returns within budget |
+| Errors/timeouts | May climb | Drops with load |
+| Tomcat busy threads | Surges quickly | Does not remain stuck |
+| JDBC active/waiters | Climbs sharply | Waiters clear |
+| DB lock waits | May climb | No lingering queues |
+| Heap/GC | May peak | Post-GC baseline does not drift |
+| Sessions created | May rise with logins | No unbounded session growth |
 
-### 17.1. Retry storm kéo dài xung tải
+### 17.1. Retry Storms Prolong Spikes
 
-Sau timeout, nhiều client cùng retry có thể gây một xung mới dù campaign traffic đã giảm. Nếu proxy cũng retry, số request tới Tomcat có thể vượt số business actions ban đầu.
+After timeouts, concurrent client retries create secondary surges even after organic traffic fades. If proxies retry too, Tomcat receives multiples of the original business demand.
 
-Dùng backoff có jitter, idempotency keys cho write operations và circuit breaker/rate limit khi phù hợp. Không retry POST có side effect tùy tiện.
+Use backoff with jitter, idempotency keys for writes, and circuit breakers/rate limits. Never blindly retry side-effecting POSTs.
 
-### 17.2. Autoscaling không phải phép màu
+### 17.2. Autoscaling Is Not Magic
 
-Nếu thêm Tomcat node mất vài phút (startup, cache warm-up, readiness), một spike 20 giây có thể qua trước khi node mới có ích. Cần capacity headroom, queue/backpressure hoặc scale policies phù hợp.
+If spinning up a Tomcat node takes minutes (container boot, cache warm-up, readiness), a 20-second spike ends before new nodes help. Keep headroom, bounded queues/backpressure, and realistic scaling policies.
 
-Test trên một node cố định và test có autoscaling là hai phép đo khác nhau; phải ghi rõ topology và node count theo thời gian.
+Fixed-node tests and autoscaling tests measure different things; always document node counts over time.
 
-## 18. Kiểm thử tải kéo dài (soak/endurance)
+## 18. Soak / Endurance Testing
 
-**Soak test** duy trì workload thực tế đủ lâu để các vấn đề tích lũy xuất hiện.
+**Soak tests** hold realistic traffic long enough for slow, cumulative bugs to surface.
 
 ~~~text
 Traffic
@@ -695,38 +695,38 @@ Traffic
   |       ____________________________________
   |______|                                    |______
   +-----------------------------------------------> Time
-       warm-up       nhiều giờ tải ổn định       recovery
+       warm-up        hours of steady load      recovery
 ~~~
 
-Nên chọn mức tải **có ý nghĩa vận hành nhưng chưa bão hòa liên tục** nếu mục tiêu là phát hiện leak và degradation ở tải bình thường. Nếu muốn soak gần peak có thể tạo bài test riêng với điều kiện tài nguyên và abort chặt hơn.
+Pick an **operationally meaningful yet non-saturated** load level to detect leaks and drift under normal operation. To soak near peak, run a separate test with tighter resource monitoring and abort rules.
 
-### 18.1. Các dấu hiệu soak phát hiện
+### 18.1. What Soak Tests Uncover
 
-- Heap sau GC tăng đều qua nhiều giờ.
-- HttpSession hoặc cache giữ object không được dọn.
-- JDBC Connection bị mượn nhưng không trả.
-- Thread hoặc scheduled job leak.
-- File descriptors/sockets tăng dần.
-- Connection pool không phục hồi sau DB restart/idle timeout.
-- Log file hoặc DB transaction log tăng đến giới hạn.
-- Query chậm dần do dataset growth.
-- Cache eviction/GC cycles gây latency định kỳ.
-- Periodic job trùng với traffic.
-- Classloader leak nếu kịch bản bao gồm redeploy.
+- Post-GC heap creeping up over hours.
+- `HttpSession` or caches retaining uncollected objects.
+- JDBC Connections borrowed and never closed.
+- Thread or scheduled-job leaks.
+- Gradually rising file descriptors/sockets.
+- Connection pools failing to recover after DB restarts or idle timeouts.
+- Log files or DB transaction logs filling disks.
+- Queries slowing down as datasets grow.
+- Periodic latency spikes from cache eviction or GC cycles.
+- Periodic background jobs colliding with steady traffic.
+- Classloader leaks when tests include redeploys.
 
-### 18.2. Workload phải có chu kỳ thật
+### 18.2. Workloads Need Realistic Cycles
 
-Nếu bài test chỉ GET một bản ghi cache-hot, nó không chạm đường code transaction, session expiry hoặc cleanup.
+Hitting one hot cached GET endpoint forever misses transactions, session expiry, and cleanup paths.
 
-Nên đưa vào tỷ lệ có kiểm soát của login/logout, CRUD với dữ liệu synthetic, cache invalidation, background jobs, token refresh, timeout, scheduled maintenance và cleanup.
+Include controlled proportions of login/logout, CRUD on synthetic data, cache invalidation, background jobs, token refreshes, timeouts, scheduled maintenance, and cleanup.
 
-### 18.3. Tạo dữ liệu không được vượt storage budget
+### 18.3. Keep Data Growth Within Storage Budgets
 
-Một soak kéo dài có thể tạo hàng triệu rows/events/log entries. Cần thiết kế cleanup, quotas, log retention và dataset reset để tránh chính bài test làm đầy DB hoặc disk.
+A multi-hour soak can insert millions of rows, events, and log lines. Configure data cleanup, quotas, log rotation/retention, and dataset resets so the test itself does not fill the DB or disk.
 
-## 19. Ví dụ k6 soak bằng constant-arrival-rate
+## 19. k6 Soak Example with `constant-arrival-rate`
 
-Ví dụ staging duy trì **20 iterations/giây trong 4 giờ**, sử dụng endpoint đọc để minh họa cú pháp:
+Staging example holding **20 iterations/second for 4 hours** on a read endpoint to illustrate syntax:
 
 ~~~javascript
 import http from 'k6/http';
@@ -762,75 +762,75 @@ export default function () {
 }
 ~~~
 
-Đây chỉ là **mẫu executor**, chưa đại diện mọi luồng business. Tùy mục tiêu, thay hàm default bằng kịch bản có session, DB, writes và cleanup phù hợp. Mỗi iteration có thể có nhiều HTTP requests, vì thế không đọc rate như một con số RPS nếu không đo lại actual requests.
+This is an **executor template only**, not a full business mix. Swap the `default` function for scenarios covering sessions, DB writes, and cleanup as needed. Since one iteration can send multiple HTTP requests, never read `rate` directly as RPS without measuring actual requests.
 
-### 19.1. Bổ sung warm-up và recovery
+### 19.1. Add Warm-Up and Recovery
 
-Trước 4 giờ soak, warm-up cache/JIT/pool theo quy trình. Sau đó giảm tải hoặc ngừng sinh yêu cầu và tiếp tục quan sát:
+Before the 4-hour soak, warm caches/JIT/pools consistently. Afterward, stop load and verify:
 
-- Active JDBC connections còn borrowed không?
-- HTTP worker threads có trở về baseline không?
-- Post-GC heap có giảm ổn định hay tăng bất thường?
-- HTTP session count có hợp lý theo timeout không?
-- Jobs/schedulers có tiếp tục giữ resource không?
+- Any JDBC connections remain borrowed?
+- HTTP worker threads return to baseline?
+- Post-GC heap stays steady rather than drifting upward?
+- HTTP session count settles cleanly as timeouts fire?
+- Background jobs/schedulers release resources?
 
-Một test 100% HTTP 200 trong khi chạy nhưng heap/threads tăng không giới hạn **chưa thể PASS**.
+A test with 100% HTTP 200s during execution while heap/threads grow unboundedly **still FAILS**.
 
-### 19.2. Chi phí và giám sát generator
+### 19.2. Generator Overhead and Monitoring
 
-Ngay cả load generator cũng có thể tăng memory/log/sockets trong 4 giờ. Phải theo dõi nó độc lập để phân biệt lỗi script và lỗi Tomcat.
+Even the load generator can leak memory, logs, or sockets over 4 hours. Monitor it independently to distinguish script bugs from Tomcat bugs.
 
-## 20. Soak analysis: tìm resource drift
+## 20. Soak Analysis: Spotting Resource Drift
 
-Đo cùng một mức tải ở đầu, giữa và cuối:
+Compare identical load slices from start, middle, and end:
 
-| Metric | Dấu hiệu tốt | Dấu hiệu đáng điều tra |
+| Metric | Healthy sign | Investigate further |
 |---|---|---|
-| p95 theo route | Ổn định | Tăng liên tục |
-| Post-GC heap | Dao động quanh baseline | Baseline tăng theo thời gian |
-| JDBC active | Trở về mức quen thuộc giữa requests | Tăng và không trở về |
-| JDBC waiters | Gần 0 khi không saturate | Tăng dù load không đổi |
-| Thread count | Quanh mức kỳ vọng | Tăng mãi do task/thread leak |
-| FDs/sockets | Trong vùng ổn định | Tăng đến limit |
-| DB query latency | Ổn định | Chậm dần do locks/data growth |
-| Business success | Ổn định | Tăng failure/retry |
-| Log/storage usage | Tăng đúng ngân sách | Disk/database đầy bất ngờ |
+| Per-route p95 | Steady | Climbs steadily |
+| Post-GC heap | Oscillates around flat baseline | Baseline slopes upward over time |
+| JDBC active | Returns to baseline between requests | Creeps up and never resets |
+| JDBC waiters | Near 0 without saturation | Rises under constant load |
+| Thread count | Steady near expected | Climbs from leaked tasks/threads |
+| FDs/sockets | Flat in normal band | Climbs toward OS limit |
+| DB query latency | Steady | Slows from locks or table growth |
+| Business success | Steady | Rising failures/retries |
+| Log/storage usage | Matches budget | Unexpected disk/DB exhaustion |
 
-### 20.1. Heap cao không tự chứng minh memory leak
+### 20.1. High Heap Alone Does Not Prove a Memory Leak
 
-JVM có thể dùng heap tăng rồi được GC giải phóng. Nên xem heap **sau GC**, live set và allocation rate cùng với session/cache metrics.
+The JVM can expand heap and later reclaim it on GC. Watch **post-GC** heap, live set, and allocation rates alongside session/cache metrics.
 
-Heap dump production có thể chứa PII/credentials; chỉ thu, lưu và chia sẻ qua quy trình bảo mật được phép.
+Production heap dumps can hold PII/credentials; capture, store, and share them strictly under approved security procedures.
 
-### 20.2. Idle connections của database không tự là JDBC leak
+### 20.2. Idle DB Connections Are Not Automatically a JDBC Leak
 
-Connection pool có thể giữ các physical connections idle để tái sử dụng. DB thấy session idle không chứng minh Java đã quên Connection.close().
+Connection pools intentionally hold idle physical connections for reuse. Seeing idle sessions on the DB does not prove Java forgot `Connection.close()`.
 
-Để nghi leak, xem **borrowed/active** của pool tăng không trở về baseline, idle giảm, waiters/borrow timeouts tăng và code paths có thiếu close hay không.
+Suspect a leak when **borrowed/active** pool counts rise without dropping back to baseline, idle drops, borrow waiters/timeouts climb, and code paths lack cleanup.
 
-### 20.3. Các chu kỳ bình thường
+### 20.3. Normal Periodic Cycles
 
-GC, session expiration, cache eviction, cron jobs, DB maintenance hoặc token refresh có thể tạo dạng "răng cưa" bình thường.
+GC, session expiry, cache eviction, cron jobs, DB maintenance, and token refreshes create normal "sawtooth" patterns.
 
-Tách **dao động tuần hoàn** khỏi baseline drift bằng nhiều chu kỳ và event annotations.
+Separate **periodic oscillations** from secular drift across multiple cycles using event annotations.
 
-## 21. Tomcat Connector: đọc đúng giới hạn và hàng đợi
+## 21. Tomcat Connector: Reading Limits and Queues Properly
 
-Một số thuộc tính Connector quan trọng khi thử tải:
+Key Connector attributes during load testing:
 
-| Thuộc tính | Ý nghĩa khái quát |
+| Attribute | General meaning |
 |---|---|
-| maxThreads | Giới hạn các request processing threads do Connector quản lý khi không dùng Executor chung |
-| maxConnections | Giới hạn số connections Connector chấp nhận và đang xử lý theo implementation |
-| acceptCount | Backlog/queue của incoming connection sau khi đạt điều kiện giới hạn, không phải số HTTP requests ứng dụng có thể xếp hàng vô hạn |
-| connectionTimeout | Thời gian chờ liên quan đọc request/connection theo HTTP Connector và version |
-| keepAliveTimeout | Thời gian chờ kết nối keep-alive đến request tiếp theo |
-| maxKeepAliveRequests | Số request được phép trên một keep-alive connection theo cấu hình |
-| Executor | Thread pool dùng chung có thể thay đổi ý nghĩa/nguồn của maxThreads |
+| `maxThreads` | Caps Connector request-processing threads when no shared Executor is used |
+| `maxConnections` | Caps connections accepted and managed by the Connector per implementation |
+| `acceptCount` | Incoming connection backlog once limits hit; not an infinite app HTTP queue |
+| `connectionTimeout` | Wait timeout for request/connection reads per HTTP Connector and version |
+| `keepAliveTimeout` | Wait timeout for the next request on a keep-alive connection |
+| `maxKeepAliveRequests` | Requests allowed on one keep-alive connection per config |
+| `Executor` | Shared thread pool changing where `maxThreads` is configured/enforced |
 
-Không coi **maxConnections**, **maxThreads** và **acceptCount** là ba biến cùng đơn vị. Một TCP connection keep-alive có thể phục vụ nhiều HTTP requests theo thời gian; HTTP/2 còn cho phép multiplexing theo giao thức và cấu hình.
+Never treat **`maxConnections`**, **`maxThreads`**, and **`acceptCount`** as sharing the same unit. One keep-alive TCP connection serves multiple HTTP requests sequentially; HTTP/2 multiplexes streams per protocol and config.
 
-### 21.1. Ví dụ Connector không phải giải pháp tuning phổ quát
+### 21.1. Connector Example Is Not a Universal Tuning Recipe
 
 ~~~xml
 <Connector
@@ -842,160 +842,160 @@ Không coi **maxConnections**, **maxThreads** và **acceptCount** là ba biến 
     connectionTimeout="20000" />
 ~~~
 
-Các con số trên minh họa ý nghĩa thuộc tính trong một HTTP NIO Connector. Không dùng chúng như mặc định cho mọi môi trường. Nếu Connector dùng shared Executor, cần xem thread limits ở Executor.
+These numbers illustrate attribute roles inside an HTTP NIO Connector, not defaults for every environment. When using a shared Executor, check thread caps on the Executor.
 
-### 21.2. Khi thấy maxThreads bị sử dụng hết
+### 21.2. When `maxThreads` Is Exhausted
 
-Nếu busy threads gần max nhưng CPU thấp:
+If busy threads near max while CPU stays low:
 
-- Thread dump có nhiều WAITING ở JDBC pool?
-- Có external HTTP calls chờ timeout?
-- Có synchronized lock contention?
-- Có request streaming/Servlet async chưa kết thúc?
-- Có queue task không được đo?
+- Do thread dumps show many `WAITING` on the JDBC pool?
+- Are external HTTP calls waiting on timeouts?
+- Is there `synchronized` lock contention?
+- Are streaming or Servlet async requests incomplete?
+- Is an unmonitored task queue filling?
 
-Tăng maxThreads có thể chỉ đẩy tải xuống DB và làm tình hình xấu hơn. Tối ưu điểm chờ và giảm thời gian giữ thread trước.
+Raising `maxThreads` can simply shove load into the DB and worsen matters. Fix wait points and shorten thread hold times first.
 
-### 21.3. Backlog và connection refusal
+### 21.3. Backlogs and Connection Refusals
 
-Khi socket/connection handling chạm giới hạn, client có thể gặp connect timeout, reset hoặc request-level error ở proxy. Đọc proxy error logs, Tomcat Connector metrics và OS networking counters.
+When socket/connection handling saturates, clients see connect timeouts, resets, or proxy upstream errors. Inspect proxy error logs, Tomcat Connector metrics, and OS network counters.
 
-Một error ở client không chắc đã tới Servlet; nếu Tomcat access log không có request, điều tra proxy/Connector/network thay vì chỉ tìm exception trong controller.
+A client error may never reach a Servlet; if Tomcat access logs lack the request, inspect proxies, Connectors, and networks instead of searching controller exceptions.
 
-## 22. JVM, GC và heap trong ramp/spike/soak
+## 22. JVM, GC, and Heap During Ramp, Spike, and Soak
 
-Tomcat chạy trên JVM. Một số bottleneck nhìn giống "Tomcat bị chậm" thực ra là CPU saturation, allocation pressure hoặc GC pauses.
+Tomcat runs on the JVM. What looks like "slow Tomcat" is often CPU saturation, allocation pressure, or GC pauses.
 
-### 22.1. Những metrics cần quan sát
+### 22.1. Metrics to Observe
 
 - JVM heap used/committed/max.
 - Post-GC heap baseline.
-- Allocation rate nếu có công cụ.
-- Young/old GC frequency và pause duration.
-- CPU process/container so với quota.
-- Thread states, blocked/waiting count.
-- Native memory, direct buffers khi sử dụng NIO/TLS.
-- Class count/classloader unloading khi có redeploy.
+- Allocation rate where instrumented.
+- Young/old GC frequency and pause durations.
+- Process/container CPU vs. quota.
+- Thread states and blocked/waiting counts.
+- Native memory and direct buffers when using NIO/TLS.
+- Class counts and classloader unloading during redeploys.
 
-Không chỉ nhìn **max heap**; trong container có memory limit thấp hơn heap + metaspace + direct buffers + thread stacks có thể dẫn tới OOMKill dù Java heap chưa chạm Xmx.
+Never watch **max heap** alone; containers whose memory limit sits below heap + metaspace + direct buffers + thread stacks hit OOMKill even before Java heap reaches `-Xmx`.
 
-### 22.2. Khi ramp gây GC pause
+### 22.2. When Ramps Trigger GC Pauses
 
-Nếu p99 tăng đồng thời GC pause tăng, hãy xác minh:
+If p99 spikes alongside GC pauses, check:
 
-1. Traffic mix có tạo nhiều object lớn bất thường không?
-2. JSON serialization/response size có thay đổi không?
-3. Session chứa object quá lớn không?
-4. Heap/GC cấu hình phù hợp resource limit chưa?
-5. Allocation có tăng vì cache miss hoặc exception/logging không?
-6. GC pauses có thật sự trùng request latency spikes không?
+1. Does the traffic mix allocate unusually large objects?
+2. Did JSON serialization or response sizes grow?
+3. Do sessions retain oversized objects?
+4. Do heap/GC settings fit container memory limits?
+5. Did allocations surge from cache misses or excessive exception/log formatting?
+6. Do GC pauses actually align with latency spikes?
 
-Không đổi GC collector hoặc tăng heap ngay khi thấy một GC event bình thường. Cần đối chiếu thời điểm, load profile và metrics.
+Never swap GC collectors or bump heap blindly upon seeing a single normal GC event. Correlate timestamps, load profiles, and metrics.
 
-### 22.3. Soak và rò rỉ bộ nhớ
+### 22.3. Soak Tests and Memory Leaks
 
-Nếu heap sau GC tăng dần khi tải ổn định, có thể có:
+If post-GC heap climbs steadily under constant load, inspect:
 
-- HttpSession attributes không được dọn.
-- Static maps/cache thiếu eviction.
-- ThreadLocal giữ object.
-- Async tasks hoặc listeners không unregister.
-- Classloaders cũ còn bị giữ sau redeploy.
-- Log/tracing buffer tăng theo thời gian.
+- Uncleaned `HttpSession` attributes.
+- Static maps/caches lacking eviction.
+- `ThreadLocal` retaining objects.
+- Unregistered async tasks or listeners.
+- Retained classloaders across redeploys.
+- Growing log or tracing buffers.
 
-Phân tích object retention qua heap dump trong môi trường được phép, không kết luận leak chỉ từ RSS tăng vì JVM có thể giữ committed memory không trả ngay cho OS.
+Analyze object retention via authorized heap dumps; never declare a leak from RSS growth alone, since JVMs may keep committed memory without immediately returning it to the OS.
 
-### 22.4. Virtual threads không loại bỏ mọi bottleneck
+### 22.4. Virtual Threads Do Not Remove Every Bottleneck
 
-Với Java/Tomcat version hỗ trợ cấu hình virtual threads tương ứng, có thể giảm áp lực platform threads trong những workload blocking phù hợp. Tuy nhiên virtual threads **không tự làm database có thêm capacity**, không khắc phục pool exhaustion hoặc lock contention. Kiểm thử phải xác minh lại throughput và giới hạn connection/dependency.
+Supporting Java/Tomcat versions with virtual-thread Executors ease platform-thread pressure on compatible blocking workloads. Still, virtual threads **do not expand database capacity**, nor cure pool exhaustion or lock contention. Re-test throughput and downstream connection bounds.
 
-Không giả định Connector/Executor mặc định của mọi Tomcat version đều sử dụng virtual threads.
+Never assume every Tomcat version enables virtual threads by default on Connectors/Executors.
 
-## 23. JNDI DataSource trong phép thử hiệu năng
+## 23. JNDI DataSource in Performance Tests
 
-Một ứng dụng có thể đạt CPU 40% nhưng vẫn timeout khi **DataSource.getConnection()** chờ pool.
+An app can sit at 40% CPU while timing out in **`DataSource.getConnection()`** waiting on the pool.
 
-Các số đo quan trọng:
+Key metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Active/borrowed | Connection đang được app giữ |
-| Idle | Connection sẵn sàng trong pool |
-| Pool max | Giới hạn tổng/active tùy factory |
-| Borrow wait | Thời gian chờ lấy connection |
-| Borrow timeout | Không mượn được connection trong hạn |
-| SQL latency | Thời gian DB thực hiện query |
-| Transaction duration | Thời gian giữ transaction |
-| DB locks | Nội dung chờ bên database |
+| Active/borrowed | Connections currently checked out by the app |
+| Idle | Connections ready in the pool |
+| Pool max | Total/active cap per factory |
+| Borrow wait | Time waiting to acquire a connection |
+| Borrow timeouts | Failed to borrow within timeout |
+| SQL latency | Time spent executing DB queries |
+| Transaction duration | Time holding a transaction |
+| DB locks | Lock contention inside the database |
 
-Tomcat DBCP 2 thường dùng **maxTotal/maxWaitMillis**, còn Tomcat JDBC Pool thường dùng **maxActive/maxWait**. Factory, metrics và đơn vị phải xác minh theo version.
+Tomcat DBCP 2 uses **`maxTotal`/`maxWaitMillis`**, while Tomcat JDBC Pool uses **`maxActive`/`maxWait`**. Verify factory, metrics, and units for your version.
 
-### 23.1. Đừng tăng maxTotal vô hạn
+### 23.1. Do Not Raise `maxTotal` Unboundedly
 
-Giả sử có 4 Tomcat nodes, mỗi node pool tối đa 40 connections. Tổng giới hạn danh nghĩa là 160, chưa tính ứng dụng khác và kết nối quản trị DB.
+Suppose 4 Tomcat nodes each cap pools at 40 connections: nominal total is 160 before counting other apps and admin connections.
 
-Tăng thành 100 mỗi node có thể khiến DB phải xử lý tới 400 connections, làm locks, memory hoặc context switching tệ hơn.
+Bumping each node to 100 can throw 400 connections at the DB, worsening lock contention, memory, and context switching.
 
-Sizing dựa vào throughput, transaction duration và khả năng DB; test end-to-end thay vì chỉ thay một số cấu hình.
+Size pools against throughput, transaction length, and DB capacity, verifying end-to-end instead of editing one number.
 
-### 23.2. Phân biệt leak với query chậm
+### 23.2. Distinguishing Leaks from Slow Queries
 
-- **Leak:** active không trở về baseline sau khi requests hoàn tất, tiếp tục tăng qua soak.
-- **Slow query:** active tăng trong lúc SQL đang chạy, giảm sau khi query kết thúc.
-- **Long transaction:** active bị giữ lâu; DB có thể thấy idle in transaction.
-- **Traffic spike:** active tăng nhanh nhưng recovery đúng sau khi tải giảm.
+- **Leak:** active fails to return to baseline after requests finish, climbing across soak.
+- **Slow query:** active climbs while SQL runs, dropping once queries complete.
+- **Long transaction:** active stays high; DB may show `idle in transaction`.
+- **Traffic spike:** active surges yet recovers cleanly once load drops.
 
-Dùng borrow-time stack logging có kiểm soát, thread dump, DB wait state và application traces để tìm nguyên nhân. Không bật abandoned connection reclamation với timeout thấp để "chữa" stress test vì có thể đóng transaction hợp lệ.
+Use controlled borrow-stack logging, thread dumps, DB wait states, and traces to find causes. Never set aggressive abandoned-connection timeouts just to "pass" a stress test, as that can kill valid running transactions.
 
-## 24. Session, cache và load balancing
+## 24. Sessions, Caching, and Load Balancing
 
-Bài test chỉ gọi endpoint công khai không chứa cookie có thể bỏ qua các chi phí quan trọng của ứng dụng web stateful.
+Testing only unauthenticated cookie-free endpoints skips major costs of stateful web apps.
 
-### 24.1. Các kiểu session workload
+### 24.1. Session Workload Patterns
 
-- Một tập user quay lại với cùng HttpSession.
-- Nhiều user mới tạo session đồng loạt.
-- Session timeout/expiration trong soak.
-- Logout/reauthentication.
-- Client thay node sau LB failover.
-- Session persistence/replication nếu dùng.
-- WebSocket reconnect sau proxy/node restart khi có tính năng đó.
+- Returning users reusing the same `HttpSession`.
+- Concurrent new users creating sessions simultaneously.
+- Session timeouts/expirations during soak runs.
+- Logouts and re-authentication.
+- Clients failing over across nodes behind an LB.
+- Session persistence/replication where enabled.
+- WebSocket reconnects after proxy/node restarts where used.
 
-**HttpSession count không trực tiếp là số user**, còn JSESSIONID chỉ là session token. Không đưa raw session ID vào log/metrics.
+**`HttpSession` count does not directly equal user count**, and `JSESSIONID` is a session token—keep raw session IDs out of logs and metrics.
 
-### 24.2. Sticky session
+### 24.2. Sticky Sessions
 
-Nếu session local chỉ nằm trong Tomcat A, request của cùng user đến B có thể mất state. Trong load test, điều này có thể tạo 401, redirect login hoặc session creation spike và trông giống lỗi hiệu năng.
+When local sessions stay in Tomcat A, requests landing on Tomcat B lose state—triggering 401s, login redirects, or session-creation spikes that masquerade as performance bugs.
 
-Test đúng topology:
+Test the real topology:
 
-- Có bật sticky/affinity không?
-- LB có hiểu jvmRoute hoặc phương án khác không?
-- Khi node A chết, user có thể tiếp tục ở B không?
-- Session replication/shared store chịu được peak write không?
-- Cookie Path/Domain/Secure/SameSite có đúng qua proxy không?
+- Is stickiness/affinity enabled?
+- Does the LB honor `jvmRoute` or its configured stickiness mechanism?
+- If node A dies, can users continue seamlessly on node B?
+- Does session replication/shared store handle peak write rates?
+- Are cookie `Path`/`Domain`/`Secure`/`SameSite` attributes preserved through the proxy?
 
-### 24.3. Session replication có chi phí
+### 24.3. Session Replication Has Cost
 
-Một thay đổi session attributes liên tục có thể tạo lưu lượng serialization/replication, tăng CPU và network. Tỷ lệ request ghi session trong workload cần tương đương thực tế.
+Frequent session attribute writes generate serialization and network replication traffic, raising CPU and network overhead. Match test session-write ratios to production.
 
-Không tắt replication trong staging rồi suy performance của production cluster có replication.
+Never disable replication in staging and extrapolate results to a replicated production cluster.
 
-### 24.4. Cache và dữ liệu
+### 24.4. Caching and Data State
 
-Kết quả khi cache nóng có thể tốt hơn cold-cache đáng kể. Thiết kế những tình huống riêng:
+Warm-cache numbers can vastly outperform cold-cache numbers. Test distinct scenarios explicitly:
 
-- Warm cache steady state.
-- Cold cache sau deploy.
-- Cache stampede khi hết hạn cùng lúc.
-- Cache invalidation và data update.
-- Distributed cache latency/eviction.
+- Warm-cache steady state.
+- Cold cache right after deploy.
+- Cache stampede on simultaneous expiry.
+- Cache invalidation and data updates.
+- Distributed cache latency/evictions.
 
-Không trộn những tình huống đó vào một số RPS tổng duy nhất mà không chú giải.
+Never blend all of these into one unannotated RPS figure.
 
-## 25. Database và dependency khi tải tăng
+## 25. Databases and Dependencies Under Rising Load
 
-Nếu ứng dụng dùng database hoặc external service, response time là kết quả của nhiều chặng.
+With databases or external APIs, response time spans multiple hops.
 
 ~~~mermaid
 sequenceDiagram
@@ -1008,7 +1008,7 @@ sequenceDiagram
     Client->>Proxy: HTTP request
     Proxy->>Tomcat: Forward
     Tomcat->>Pool: getConnection()
-    Pool-->>Tomcat: Borrow hoặc wait
+    Pool-->>Tomcat: Borrow or wait
     Tomcat->>DB: SQL query
     DB-->>Tomcat: Result
     Tomcat->>Pool: close() / return
@@ -1016,7 +1016,7 @@ sequenceDiagram
     Proxy-->>Client: HTTP result
 ~~~
 
-### 25.1. Đo timing theo chặng
+### 25.1. Measure Stage-by-Stage Timings
 
 - Proxy request/upstream time.
 - Tomcat request processing time.
@@ -1027,27 +1027,27 @@ sequenceDiagram
 - External HTTP call duration.
 - Serialization/response generation.
 
-Distributed tracing và application timing giúp phân biệt DB time với Java processing, nhưng tracing cũng có overhead; cần giữ mức sampling nhất quán giữa lần test.
+Distributed tracing and app timers separate DB time from Java work; keep tracing sampling rates constant across test runs since tracing adds overhead too.
 
-### 25.2. Query plan và dữ liệu test
+### 25.2. Query Plans and Test Datasets
 
-Một database trống vài trăm rows có thể khiến query plan rất khác production hàng triệu rows. Để test có ý nghĩa:
+A test table with a few hundred rows chooses completely different query plans than production's millions of rows. For meaningful tests:
 
-- Dùng dataset synthetic có kích thước/distribution tương đương.
-- Indexes và schema version giống môi trường mục tiêu.
-- Kiểm tra contention, hot keys và write patterns.
-- Không dùng dữ liệu thật nhạy cảm nếu chưa có chính sách phù hợp.
-- Không tự động xóa/index rebuild trong lúc đo mà không ghi event.
+- Use synthetic datasets matching production scale and skew.
+- Match indexes and schema versions to production.
+- Exercise contention, hot keys, and write patterns.
+- Protect sensitive data—never copy raw production PII without proper policy/anonymization.
+- Avoid background auto-vacuuming or index rebuilds mid-run without annotating events.
 
-### 25.3. External API có quota
+### 25.3. External APIs Have Quotas
 
-Nếu checkout gọi payment gateway, email service hoặc identity provider, load test có thể làm phát sinh chi phí, rate limit hoặc tác động bên ngoài. Sử dụng sandbox/mock hoặc phối hợp phạm vi test được đối tác cho phép.
+When checkout calls payment gateways, email services, or identity providers, load tests can incur billing charges, trigger rate limits, or pollute external systems. Use sandboxes, mocks, or explicitly partner-approved scopes.
 
-Một kết quả tốt với mocked dependency không thể tuyên bố là end-to-end capacity của hệ thống production; báo cáo phải ghi rõ mock boundaries.
+Good results against mocked dependencies never prove end-to-end production capacity; document all mock boundaries in reports.
 
-## 26. JMeter: chuyển tư duy kiểm thử sang Thread Group
+## 26. JMeter: Translating Test Design to Thread Groups
 
-Nếu đội dùng **Apache JMeter**, có thể xây:
+When using **Apache JMeter**, structure plans cleanly:
 
 ~~~text
 Test Plan
@@ -1065,111 +1065,111 @@ Test Plan
   Backend Listener / Metrics exporter
 ~~~
 
-### 26.1. Ramp trong JMeter
+### 26.1. Ramps in JMeter
 
-Với standard Thread Group, thiết lập number of threads và ramp-up period để tăng VU theo khoảng thời gian. Giữ thời gian test đủ lâu và đọc throughput thực tế; **Thread Group thường là closed/concurrency model**, không tự tạo arrival rate độc lập với response latency.
+In standard Thread Groups, configure thread count and ramp-up periods to scale VUs over time. Hold stages long enough and inspect achieved throughput; **standard Thread Groups follow closed/concurrency models**, not latency-independent arrival rates.
 
-Nếu mục tiêu là open model hoặc arrival rate được kiểm soát, cần dùng thành phần phù hợp và xác minh cách nó lên lịch, không coi một Constant Throughput Timer đơn lẻ là bảo đảm đạt target RPS trong mọi tình huống.
+For open models or strict arrival-rate control, use appropriate shaping plugins/components and verify actual scheduling—never assume a single Constant Throughput Timer guarantees target RPS under all conditions.
 
-### 26.2. Spike và soak trong JMeter
+### 26.2. Spikes and Soaks in JMeter
 
-- Spike: cần scheduling/throughput model có khả năng bật nhanh và giảm nhanh, đồng thời đủ generator capacity.
-- Soak: chạy nhiều giờ với workload mix, cookie management, periodic cleanup và backend listeners.
-- Tránh giữ tất cả response bodies trong bộ nhớ của GUI khi test dài/lớn.
-- Sử dụng non-GUI execution theo hướng dẫn công cụ và collector tách biệt.
+- Spike: needs fast ramp-up/ramp-down scheduling plus sufficient generator headroom.
+- Soak: run multi-hour non-GUI tests with proper route mixes, cookie management, periodic cleanup, and external backend listeners.
+- Avoid retaining full response bodies in GUI listeners during long/heavy tests.
+- Run in non-GUI CLI mode with separate metrics collectors.
 
-Bất kể công cụ, SLO/metrics và việc mô phỏng session, DB, cache mới quyết định độ tin cậy của kết quả.
+Regardless of tool, SLO definitions and faithful modeling of sessions, DBs, and caches govern trustworthiness.
 
-## 27. Quy trình chạy kiểm thử có thể lặp lại
+## 27. Repeatable Test Execution Workflow
 
-Một test run nên có ID và đầy đủ metadata:
+Assign every run an ID and complete metadata:
 
 ~~~text
 Run ID: perf-2026-11-28-001
 Scenario: ramp-arrival-rate
 Service: orders
-Tomcat version: theo runtime mục tiêu
-JDK: theo runtime mục tiêu
-WAR checksum: <sha256 từ pipeline>
+Tomcat version: per target runtime
+JDK: per target runtime
+WAR checksum: <sha256 from pipeline>
 Nodes: 2
 DB dataset: synthetic-large
-Proxy/LB policy: được chụp vào báo cáo
-Test window: timestamp với timezone
-Load generator capacity: ghi CPU/network/VUs
-SLO: được xác nhận trước khi bắt đầu
+Proxy/LB policy: captured in report
+Test window: timestamp with timezone
+Load generator capacity: record CPU/network/VUs
+SLO: confirmed before starting
 ~~~
 
-### 27.1. Trước test
+### 27.1. Pre-Test
 
-1. Xác minh quyền và phạm vi target.
-2. Ghi config/versions, secrets được giữ an toàn.
-3. Xác nhận data seed, cleanup và dependency mocks.
-4. Chạy health/readiness và smoke tests.
-5. Xác minh collector và clock synchronization.
-6. Đo generator baseline, thực hiện request nhẹ.
-7. Bảo đảm kill switch/abort hoạt động.
-8. Chốt các metrics và thresholds trước khi test.
+1. Confirm target scope and authorization.
+2. Snapshot configs/versions while keeping secrets secure.
+3. Verify data seeding, cleanup, and dependency mocks.
+4. Run health/readiness and smoke tests.
+5. Verify collectors and clock sync.
+6. Benchmark generator baseline with light traffic.
+7. Test the kill switch/abort trigger.
+8. Lock metrics and thresholds before starting.
 
-### 27.2. Trong test
+### 27.2. During Test
 
-- Ghi target vs actual arrivals/throughput.
-- Quan sát phase start/end và deployment markers.
-- Theo dõi load generator cùng hệ thống.
-- Quan sát HTTP success **và** business success.
-- Theo dõi Tomcat Connector, JVM/GC, JNDI, DB và proxy.
-- Ghi log bất thường và timestamps.
-- Thực hiện abort nếu gặp điều kiện an toàn.
+- Track target vs. actual arrivals/throughput.
+- Log phase start/end and deployment markers.
+- Monitor the load generator alongside the SUT.
+- Monitor HTTP success **and** business success.
+- Watch Tomcat Connector, JVM/GC, JNDI, DB, and proxy.
+- Note anomalies with timestamps.
+- Trigger abort immediately on safety breaches.
 
-Không thay đổi maxThreads, JVM heap hay query indexes giữa một run rồi tiếp tục báo kết quả như một phép đo có cấu hình cố định. Nếu phải thay đổi, kết thúc run và tạo run ID mới.
+Never edit `maxThreads`, JVM heap, or DB indexes mid-run and report the run as a single fixed-config measurement. Stop, change, and start a fresh run ID.
 
-### 27.3. Sau test
+### 27.3. Post-Test
 
-1. Giảm tải theo phase recovery.
-2. Xác minh application vẫn ready và nghiệp vụ bình thường.
-3. Kiểm tra session/JDBC/threads/heap trở về mức chấp nhận.
-4. Dọn synthetic data và jobs.
-5. Lưu raw metrics, logs/traces được phép và configuration snapshot.
-6. Viết báo cáo có kết luận, giới hạn đo và hành động tiếp theo.
-7. Đối chiếu với baseline và release cũ khi cần.
+1. Drop load through the recovery phase.
+2. Confirm app readiness and normal functionality.
+3. Verify sessions/JDBC/threads/heap returned to acceptable baselines.
+4. Clean up synthetic data and jobs.
+5. Archive raw metrics, authorized logs/traces, and config snapshots.
+6. Publish report with conclusions, measurement limitations, and next steps.
+7. Compare against prior baselines and releases.
 
-## 28. Mẫu báo cáo kết quả kiểm thử
+## 28. Test Results Report Template
 
-Một báo cáo kỹ thuật có thể gồm:
+A technical report can include:
 
-| Trường | Nội dung cần ghi |
+| Field | What to record |
 |---|---|
-| Mục tiêu | Xác minh capacity ước tính, spike recovery hoặc endurance |
-| Phạm vi | Endpoint/transaction, môi trường và những dịch vụ được mock |
-| Workload | Open/closed model, VUs/arrival profile, distribution |
-| Artifact | WAR checksum/version, JDK/Tomcat, Connector/JNDI config |
-| Hạ tầng | Nodes, proxy, DB/cache topology và resource limits |
-| Chất lượng | HTTP/business success, p50/p95/p99 và throughput |
-| Saturation | Thread pool, JVM/GC, JDBC, DB, generator |
-| Giới hạn | Data size, cache state, mocks, thiếu telemetry |
-| Rủi ro | Các dấu hiệu leak, timeout, failover/session bất thường |
-| Recovery | Thời gian đưa chất lượng và resource về baseline |
-| Quyết định | PASS/FAIL/INCONCLUSIVE kèm bằng chứng |
-| Hành động | Fix/tuning/retest, owner và kiểm thử lại |
+| Objective | Validate estimated capacity, spike recovery, or endurance |
+| Scope | Endpoints/transactions, environment, and mocked services |
+| Workload | Open/closed model, VUs/arrival profile, traffic mix |
+| Artifact | WAR checksum/version, JDK/Tomcat, Connector/JNDI configs |
+| Infrastructure | Nodes, proxies, DB/cache topology, resource limits |
+| Quality | HTTP/business success, p50/p95/p99, throughput |
+| Saturation | Thread pools, JVM/GC, JDBC, DB, generator |
+| Limitations | Dataset scale, cache state, mocks, telemetry gaps |
+| Risks | Leak signs, timeouts, failover/session anomalies |
+| Recovery | Time for quality and resources to return to baseline |
+| Verdict | PASS/FAIL/INCONCLUSIVE with evidence |
+| Actions | Fixes/tuning/retests, owners, and re-test plan |
 
-### 28.1. Kết quả INCONCLUSIVE là hợp lệ
+### 28.1. `INCONCLUSIVE` Is a Valid Verdict
 
-Nếu generator tạo không đủ target load hoặc monitoring không ghi được JDBC wait, không nên đoán capacity rồi đánh dấu PASS. Kết quả có thể là **INCONCLUSIVE** với kế hoạch sửa test setup và chạy lại.
+If the generator failed to reach target load or monitoring dropped JDBC waits, never guess capacity and mark `PASS`. Mark **`INCONCLUSIVE`**, fix the harness, and re-run.
 
-### 28.2. Đánh giá trước/sau thay đổi
+### 28.2. Before/After Comparisons
 
-Khi so hai phiên bản:
+When comparing two builds/configs:
 
-- Dùng workload và dataset tương đương.
-- Cùng thời lượng warm-up và measurement.
-- So cùng route, percentiles, error definitions.
-- Chạy lặp lại đủ lần để đánh giá biến động.
-- Ghi khác biệt CPU/GC/DB thay vì chỉ nhìn throughput.
-- Nếu có autoscaling, ghi node counts và scale events.
-- Không tuyên bố tối ưu hiệu năng nếu throughput tăng nhưng error rate/latency xấu đi.
+- Use equivalent workloads and datasets.
+- Use identical warm-up and measurement durations.
+- Compare identical routes, percentiles, and error definitions.
+- Repeat enough times to assess variance.
+- Compare CPU/GC/DB alongside throughput.
+- Under autoscaling, record node counts and scale events.
+- Never declare a win if throughput rose while error rates or latency degraded.
 
-### 28.3. Trực quan hóa có ích
+### 28.3. Useful Visualizations
 
-Một báo cáo nên có các trục thời gian đồng bộ:
+Align time-series panels on a shared timeline:
 
 ~~~text
 Panel 1: Target arrivals vs actual arrivals vs completions
@@ -1179,212 +1179,206 @@ Panel 4: JDBC active/idle/waiters + DB query latency
 Panel 5: Session count + business success + deployment events
 ~~~
 
-Đặt markers cho ramp steps, spike start/end, soak phase và test stop để giải thích sự kiện nhanh hơn.
+Annotate ramp steps, spike start/end, soak phases, and test stop so anomalies read clearly.
 
-## 29. Thực hành A — tìm giới hạn tải tăng dần
+## 29. Lab A — Finding the Ramp Limit
 
-Giả sử hệ thống Orders staging:
+Assume staging Orders environment:
 
 ~~~text
 Public URL: https://staging.example.com/orders
 Tomcat nodes: A, B
-Connector: HTTP NIO sau reverse proxy
-Database: PostgreSQL staging với dữ liệu synthetic
-WAR: orders.war tại Context /orders
+Connector: HTTP NIO behind reverse proxy
+Database: Staging PostgreSQL with synthetic data
+WAR: orders.war at Context /orders
 ~~~
 
-Tất cả giá trị là ví dụ. Cần thay bằng hệ thống đã được phép thử và chọn rate cap theo capacity thật.
+All values are examples; substitute your authorized system and set rate caps to real capacity.
 
-### 29.1. Mục tiêu
+### 29.1. Objective
 
-Tìm nấc traffic cao nhất vẫn đáp ứng:
+Find the highest traffic step simultaneously meeting:
 
-- HTTP success và business success theo SLO.
-- p95/p99 theo route.
-- JDBC borrow wait/timeout trong ngân sách.
-- Tomcat Connector không duy trì saturation nguy hiểm.
-- Không có data corruption hay duplicated checkout.
-- Generator đạt target arrivals với dropped iterations chấp nhận được.
+- HTTP and business success per SLO.
+- Per-route p95/p99 targets.
+- JDBC borrow waits/timeouts within budget.
+- Tomcat Connector free of sustained dangerous saturation.
+- Zero data corruption or duplicate checkouts.
+- Generator delivering target arrivals with acceptable dropped iterations.
 
-### 29.2. Các bước
+### 29.2. Steps
 
-1. Ghi Tomcat/JDK/WAR/JDBC/DB/LB configs.
-2. Seed dữ liệu synthetic và warm-up JIT/cache theo protocol.
-3. Xác minh response assertions và workflow outcome.
-4. Chạy baseline ở mức thấp.
-5. Tăng arrivals theo các nấc đã phê duyệt.
-6. Giữ đủ lâu ở mỗi nấc để quan sát steady-state.
-7. Thu metrics theo nấc/node/route.
-8. Khi vượt quality gates, giảm tải theo kế hoạch.
-9. Quan sát recovery.
-10. Ghi knee point, bottleneck hypothesis và kế hoạch retest.
-11. Nếu tuning, tạo **run mới**, không thay cấu hình giữa cùng một run.
+1. Record Tomcat/JDK/WAR/JDBC/DB/LB configs.
+2. Seed synthetic data and warm JIT/caches consistently.
+3. Verify response assertions and workflow outcomes.
+4. Run a low-load baseline.
+5. Step arrivals upward across approved levels.
+6. Hold each step long enough to observe steady state.
+7. Collect per-step, per-node, and per-route metrics.
+8. Once quality gates fail, drop load cleanly.
+9. Observe recovery.
+10. Document knee point, bottleneck hypothesis, and re-test plan.
+11. If tuning, start a **new run**—never alter configs mid-run.
 
-### 29.3. Diễn giải ví dụ
+### 29.3. Example Interpretation
 
-Nếu p95 tăng nhanh, Tomcat CPU chỉ 55%, JDBC waiters tăng và database lock waits cao, giả thuyết hợp lý là **DB pool/transaction contention**, không phải mặc định thiếu Tomcat threads.
+If p95 climbs sharply while Tomcat CPU is only 55%, JDBC waiters climb, and DB lock waits surge, the logical hypothesis is **DB pool/transaction contention**, not missing Tomcat threads.
 
-Cần xác minh bằng SQL wait graph, transaction duration, thread dump và pool metrics trước khi tuning.
+Confirm via SQL wait graphs, transaction durations, thread dumps, and pool metrics before tuning.
 
-## 30. Thực hành B — spike và thời gian phục hồi
+## 30. Lab B — Spike and Recovery Time
 
-Bối cảnh: một sự kiện marketing làm traffic tăng nhanh trong khoảng ngắn.
+Context: a marketing campaign triggers a sharp short-lived traffic burst.
 
-### 30.1. Các bước
+### 30.1. Steps
 
-1. Chọn peak rate được phê duyệt và không vượt ngân sách môi trường.
-2. Warm-up, giữ baseline.
-3. Tạo spike bằng open model và ghi actual arrival rate.
-4. Quan sát LB, Tomcat threads, JDBC, DB, HTTP failures.
-5. Giảm traffic về baseline.
-6. Quan sát đến khi hết recovery window hoặc các metrics hồi phục.
-7. Chạy smoke test, kiểm tra session/authentication.
-8. Nếu không hồi phục, xác định resource còn backlog.
-9. Tối ưu/rate limit/backpressure trong một thay đổi có kiểm soát.
-10. Chạy lại kịch bản để xác nhận.
+1. Pick an approved peak rate within environment budgets.
+2. Warm up and hold baseline.
+3. Fire an open-model spike and record actual arrival rate.
+4. Watch LB, Tomcat threads, JDBC, DB, and HTTP failures.
+5. Drop load back to baseline.
+6. Monitor until the recovery window closes or metrics settle.
+7. Run smoke tests verifying sessions and authentication.
+8. If recovery stalls, pinpoint which resource retains backlog.
+9. Tune rate limits/backpressure in one controlled change.
+10. Re-run to confirm recovery.
 
-### 30.2. Recovery PASS nghĩa là gì?
+### 30.2. What Does Recovery PASS Mean?
 
-- Readiness ổn.
-- 5xx/429 trở về mức chấp nhận.
-- p95/p99 giảm về ngân sách.
-- JDBC waiters/queue không tăng dai dẳng.
-- Không có jobs bị xử lý trùng hoặc thất lạc ngoài contract.
-- Cookie/session/authorization hoạt động.
-- Generator đã thực sự tạo được peak theo kế hoạch.
+- Readiness stays green.
+- 5xx/429 return to acceptable levels.
+- p95/p99 drop back within budget.
+- JDBC waiters/queues clear.
+- Zero duplicate or lost jobs outside contract.
+- Cookies/sessions/authorization remain functional.
+- Generator actually delivered the planned peak load.
 
-### 30.3. Retry và idempotency
+### 30.3. Retries and Idempotency
 
-Một POST checkout timeout có thể đã commit database. Client retry có thể tạo thêm transaction nếu không có idempotency key/deduplication.
+A timed-out checkout POST may have already committed in the DB. Blind client retries create duplicate transactions without idempotency keys/deduplication.
 
-Dữ liệu synthetic nên có transaction ID để xác minh số nghiệp vụ đã commit, không chỉ status code.
+Embed transaction IDs in synthetic test payloads to verify committed business counts alongside HTTP codes.
 
-## 31. Thực hành C — soak phát hiện leak
+## 31. Lab C — Soak Testing to Catch Leaks
 
-Chạy mức tải không bão hòa ổn định trong staging đủ lâu để có nhiều chu kỳ GC, session expiry, connection pool maintenance và background jobs.
+Hold non-saturated steady load in staging across multiple GC cycles, session expirations, pool maintenance runs, and background jobs.
 
-### 31.1. Các bước
+### 31.1. Steps
 
-1. Seed dữ liệu và kiểm soát tốc độ tăng storage.
-2. Warm-up JVM/JNDI/DB/cache.
-3. Duy trì workload mix với dữ liệu synthetic.
-4. Thu metrics định kỳ, đánh dấu periodic jobs/GC.
-5. So post-GC heap, JDBC active, threads/FDs, p95 theo thời gian.
-6. Kiểm tra business failures có drift không.
-7. Giảm tải và quan sát residual resources.
-8. Nếu có leak hypothesis, thu diagnostics được phép.
-9. Sửa code, chạy lại cùng scenario.
-10. Lưu báo cáo trước/sau.
+1. Seed data and bound storage growth rate.
+2. Warm up JVM/JNDI/DB/caches.
+3. Hold the synthetic workload mix.
+4. Collect periodic metrics, marking periodic jobs/GC.
+5. Compare post-GC heap, JDBC active, threads/FDs, and p95 over time.
+6. Check for business failure drift.
+7. Drop load and inspect residual resources.
+8. If a leak hypothesis forms, capture authorized diagnostics.
+9. Fix code and re-run the exact same scenario.
+10. Archive before/after reports.
 
-### 31.2. Ví dụ nghi connection leak
+### 31.2. Suspected Connection Leak Example
 
 ~~~text
-Giờ 0: JDBC active baseline=3, idle=7
-Giờ 1: JDBC active baseline=5
-Giờ 2: JDBC active baseline=8
-Giờ 3: JDBC active baseline=10, idle=0, waiters tăng
+Hour 0: JDBC active baseline=3, idle=7
+Hour 1: JDBC active baseline=5
+Hour 2: JDBC active baseline=8
+Hour 3: JDBC active baseline=10, idle=0, waiters rising
 ~~~
 
-Nếu throughput không tăng và không có transaction dài, cần kiểm tra borrow stacks và đường **Connection.close()**. Một database session idle không tự chứng minh connection leak phía pool.
+When throughput hasn't risen and long transactions are absent, inspect borrow stacks and **`Connection.close()`** paths. An idle DB session alone does not prove a pool leak.
 
-### 31.3. Ví dụ nghi memory retention
+### 31.3. Suspected Memory Retention Example
 
 ~~~text
-Post-GC heap đầu: 400 MiB
-Post-GC heap giữa: 520 MiB
-Post-GC heap cuối: 680 MiB
-Active sessions: gần như không đổi
+Start post-GC heap:  400 MiB
+Middle post-GC heap: 520 MiB
+End post-GC heap:    680 MiB
+Active sessions:     nearly unchanged
 ~~~
 
-Đây chỉ là dấu hiệu điều tra. Có thể do cache warm-up, data growth, object giữ có chủ đích, hoặc leak. Dùng heap/object profiling theo chính sách bảo mật; không khẳng định leak chỉ từ vài số heap.
+This is an investigation cue only—causes include cache warm-up, dataset growth, intentional retention, or leaks. Profile heap objects under security policy rather than declaring a leak from three numbers.
 
-## 32. Bảng chẩn đoán kết quả test
+## 32. Test Result Diagnostic Table
 
-| Triệu chứng | Giả thuyết | Bằng chứng cần kiểm tra | Hướng xử lý |
+| Symptom | Hypothesis | Evidence to inspect | Action |
 |---|---|---|---|
-| RPS không đạt target, Tomcat còn rảnh | Generator thiếu VUs/CPU/network | Dropped iterations, generator metrics | Sửa test setup |
-| p95 tăng, CPU Tomcat thấp | Blocking DB/I/O/lock | Thread dump, JDBC borrow wait, tracing | Giảm thời gian blocking |
-| Busy threads sát maxThreads | Worker saturation | ThreadPool MBean, stacks | Tìm nguyên nhân trước khi tăng threads |
-| Proxy 502/504 tăng | Upstream timeout/reset | Proxy log, Connector/network | Kiểm tra từng hop |
-| HTTP 200 nhưng checkout fail | Business checks thiếu | DB outcome, assertions | Sửa correctness checks |
-| Latency tăng, throughput chững | Capacity/knee point | Completions, queue, JDBC, CPU | Xác định bottleneck |
-| JDBC active sát max, waiters tăng | DB/pool contention | JMX pool, SQL/locks | Tối ưu query/transaction |
-| CPU sát quota, throttling | CPU bottleneck | Container CPU, JVM profiling | Tối ưu hoặc tăng capacity |
-| GC pause tăng và p99 spike | Allocation/heap pressure | GC logs, allocation rate | Giảm allocation, đánh giá heap |
-| Soak post-GC heap tăng | Session/cache/classloader retention | Heap trend, object profiling | Tìm owner và cleanup |
-| JDBC active không hồi phục | Connection leak/long transaction | Borrow stack, code lifecycle | Try-with-resources |
-| Sau spike vẫn lỗi | Retry storm/backlog | Retries, queue, downstream | Backpressure/idempotent retry |
-| 401 tăng qua LB | Session affinity/cookie | Proxy route, cookie, Manager metrics | Sửa session routing |
-| Một Tomcat node yếu hơn | Config/version/traffic lệch | Metrics theo node, checksum | So sánh node |
-| Tải đầu chậm, sau warm-up nhanh | JIT/cache/classloading | Startup metrics/cache data | Tách cold/warm tests |
-| Checkout tạo dữ liệu trùng | Non-idempotent retry | Transaction IDs/DB | Idempotency keys |
-| Soak đầy DB/log disk | Test dataset/retention thiếu giới hạn | Storage/log volume | Quota và cleanup |
+| RPS below target while Tomcat sits idle | Generator lacks VUs/CPU/network | `dropped_iterations`, generator metrics | Fix test harness |
+| p95 climbs while Tomcat CPU stays low | Blocking DB/I/O/locks | Thread dumps, JDBC borrow wait, traces | Shorten blocking time |
+| Busy threads near `maxThreads` | Worker saturation | ThreadPool MBean, stacks | Find cause before raising threads |
+| Proxy 502/504 spikes | Upstream timeout/reset | Proxy logs, Connector/network | Inspect every hop |
+| HTTP 200 yet checkouts fail | Missing business checks | DB outcomes, assertions | Fix correctness assertions |
+| Latency rises, throughput stalls | Capacity / knee point | Completions, queues, JDBC, CPU | Identify bottleneck |
+| JDBC active near max, waiters climb | DB/pool contention | Pool JMX, SQL/locks | Optimize queries/transactions |
+| CPU near quota, throttling | CPU bottleneck | Container CPU, JVM profiling | Optimize or scale capacity |
+| GC pauses climb alongside p99 spikes | Allocation/heap pressure | GC logs, allocation rate | Cut allocations, size heap |
+| Soak post-GC heap climbs | Session/cache/classloader retention | Heap trend, object profiling | Find owners and cleanup |
+| JDBC active fails to recover | Connection leak / long transaction | Borrow stacks, code lifecycle | Use try-with-resources |
+| Errors persist post-spike | Retry storm / backlog | Retries, queues, downstreams | Backpressure/idempotent retries |
+| 401s spike behind LB | Broken session affinity/cookies | Proxy routing, cookies, Manager metrics | Fix session routing |
+| One Tomcat node lags peers | Config/version/traffic skew | Per-node metrics, checksums | Diff nodes |
+| Initial requests slow, later fast | JIT/cache/classloading | Startup metrics/cache stats | Separate cold/warm tests |
+| Checkout creates duplicate rows | Non-idempotent retries | Transaction IDs / DB | Add idempotency keys |
+| Soak fills DB or log disk | Unbounded test data/retention | Storage/log volumes | Add quotas and cleanup |
 
-### 32.1. Không tối ưu một metric riêng lẻ
+### 32.1. Never Optimize One Metric in Isolation
 
-Một thay đổi làm GET nhanh hơn nhưng giữ nhiều DB connections hơn có thể khiến checkout/soak tệ hơn. Tuning phải đánh giá **đủ quality gates**, không chỉ peak throughput.
+A change speeding up GETs while holding DB connections longer can wreck checkouts or soak stability. Evaluate **all quality gates**, not peak throughput alone.
 
-## 33. Những sai lầm phổ biến
+## 33. Common Mistakes
 
-1. **Chỉ báo cáo average latency:** che tail latency. Cần p95/p99 theo route, error rate và số lượng mẫu.
-2. **Nhầm target với actual RPS:** generator có thể không đủ VUs/CPU. Ghi dropped iterations và actual arrivals.
-3. **Chỉ kiểm tra HTTP 200:** không biết business outcome, duplicate transaction hoặc response schema có đúng không.
-4. **Chỉ GET một URL cache-hot:** không đại diện DB writes, authentication, session hay data distribution.
-5. **Không có metrics của Tomcat/JVM/JNDI/DB:** không đủ dữ liệu xác định nút thắt.
-6. **Tăng threads/pool theo cảm tính:** có thể làm contention phía database tăng.
-7. **Bỏ qua recovery phase:** không biết backlog, queue và session state đã phục hồi chưa.
-8. **Tạo side effects ngoài scope:** có thể gửi email, payment, webhook hoặc dữ liệu thật.
-9. **So sánh hai runs không tương đương:** khác WAR/JDK/DB/cache/traffic sẽ làm kết luận mất cơ sở.
-10. **Coi VU count là RPS:** closed model và open model có ngữ nghĩa khác nhau.
-11. **Bỏ qua test generator:** k6/JMeter quá tải có thể tạo số liệu sai lệch.
-12. **Ẩn 429/503 có chủ đích:** cần đo load shedding và tác động người dùng.
-13. **Không biết session strategy:** sticky/replication/cookie sai có thể tạo lỗi 401 ở peak.
-14. **Không tính tổng DB connections toàn cụm:** scale thêm Tomcat nodes có thể làm DB quá tải.
+1. **Reporting only average latency:** hides tail latency. Use per-route p95/p99, error rates, and sample counts.
+2. **Confusing target with actual RPS:** generators can lack VUs/CPU. Report `dropped_iterations` and actual arrivals.
+3. **Checking only HTTP 200:** misses business failures, duplicate writes, or broken response schemas.
+4. **Hammering one cache-hot GET URL:** ignores DB writes, auth, sessions, and realistic data skew.
+5. **Omitting Tomcat/JVM/JNDI/DB metrics:** leaves bottlenecks invisible.
+6. **Bumping threads/pools by intuition:** often worsens DB contention.
+7. **Skipping the recovery phase:** leaves backlog, queue, and session recovery unproven.
+8. **Triggering out-of-scope side effects:** sending real emails, payments, webhooks, or polluting live data.
+9. **Comparing unequal runs:** mismatched WAR/JDK/DB/cache/traffic invalidates comparisons.
+10. **Treating VU count as RPS:** closed and open models mean completely different things.
+11. **Ignoring the load generator:** an overloaded k6/JMeter host skews every result.
+12. **Hiding intentional 429/503s:** load shedding and user impact must be reported honestly.
+13. **Ignoring session strategy:** broken stickiness/replication/cookies trigger 401 storms at peak.
+14. **Ignoring cluster-wide DB connections:** scaling Tomcat nodes can overwhelm the shared DB.
 
-## 34. Checklist trước khi tuyên bố PASS
+## 34. Checklist Before Declaring PASS
 
-- [ ] Target nằm trong phạm vi được cấp phép.
-- [ ] Có owner, test window và kill switch.
-- [ ] Không tác động dữ liệu thật hoặc API ngoài scope.
-- [ ] Ghi Tomcat/JDK/WAR checksum, Connector/JNDI/DB/LB configs.
-- [ ] Ghi node count, resource limits và autoscaling policy.
-- [ ] Workload mix đại diện ứng dụng, không chỉ GET cache-hot.
-- [ ] Dữ liệu synthetic có cleanup và storage budget.
-- [ ] Authentication/session/cookie workflow tương đương topology thật.
-- [ ] Phân biệt request, iteration và business transaction.
-- [ ] Chọn open/closed model có lý do.
-- [ ] Think time/arrival schedule có nghĩa rõ.
-- [ ] Target và actual arrivals/throughput được báo cáo riêng.
-- [ ] Generator CPU/network/VUs/dropped iterations được theo dõi.
-- [ ] Có HTTP success, business success, p95/p99.
-- [ ] Đo Tomcat busy threads, CPU, heap, GC.
-- [ ] Đo JDBC active/idle/waiters, DB query/locks.
-- [ ] Có proxy upstream status/time.
-- [ ] Ramp giữ đủ lâu để xác định knee point.
-- [ ] Spike có peak/recovery và phân tích theo phase.
-- [ ] Soak đủ lâu để quan sát session/GC/background jobs.
-- [ ] Xác minh session/JDBC/threads/heap recovery.
-- [ ] Quality gates và abort conditions có trước run.
-- [ ] Không che HTTP errors hoặc requests bị shed.
-- [ ] Có logs/traces và event markers.
-- [ ] Báo cáo hạn chế đo và kết quả PASS/FAIL/INCONCLUSIVE.
-- [ ] Có retest sau tuning/bugfix và rollback plan.
+- [ ] Target is within authorized scope.
+- [ ] Assigned owner, test window, and kill switch.
+- [ ] Zero impact on real data or out-of-scope external APIs.
+- [ ] Recorded Tomcat/JDK/WAR checksums, Connector/JNDI/DB/LB configs.
+- [ ] Recorded node count, resource limits, and autoscaling policy.
+- [ ] Workload mix represents the app, not just a cache-hot GET.
+- [ ] Synthetic data includes cleanup and storage budgets.
+- [ ] Auth/session/cookie workflows match production topology.
+- [ ] Separated HTTP requests, iterations, and business transactions.
+- [ ] Justified open vs. closed model choice.
+- [ ] Think time and arrival schedules explicitly defined.
+- [ ] Target and actual arrivals/throughput reported separately.
+- [ ] Tracked generator CPU/network/VUs/`dropped_iterations`.
+- [ ] Captured HTTP success, business success, p95/p99.
+- [ ] Measured Tomcat busy threads, CPU, heap, GC.
+- [ ] Measured JDBC active/idle/waiters, DB queries/locks.
+- [ ] Captured proxy upstream statuses/timings.
+- [ ] Held ramp steps long enough to locate the knee point.
+- [ ] Spike tests included peak/recovery and per-phase analysis.
+- [ ] Soak ran long enough to cover sessions, GC cycles, and background jobs.
+- [ ] Verified session/JDBC/thread/heap recovery.
+- [ ] Defined quality gates and abort conditions pre-run.
+- [ ] Kept HTTP errors and shed responses visible in reports.
+- [ ] Collected logs/traces and event markers.
+- [ ] Documented measurement limitations and `PASS`/`FAIL`/`INCONCLUSIVE` verdict.
+- [ ] Verified retest after fixes/tuning plus rollback readiness.
 
-## 35. Tổng kết
+## 35. Summary
 
-**Kiểm thử tải tăng dần, tải đột biến và tải kéo dài** là ba góc nhìn bổ sung cho nhau khi đánh giá hiệu năng Apache Tomcat:
+**Ramp, spike, and soak tests** offer three complementary views of Apache Tomcat performance:
 
-1. **Ramp/stress** tìm knee point và capacity còn đáp ứng SLO. Peak RPS không có nghĩa là capacity hợp lệ nếu p95 hoặc error rate đã vượt ngân sách.
-2. **Spike** kiểm tra cách hệ thống hấp thụ, giới hạn và hồi phục từ xung traffic. Phục hồi sau xung là một phần bắt buộc của kết quả.
-3. **Soak/endurance** tìm memory leak, JDBC connection leak, session/cache growth, thread leak và suy giảm theo thời gian.
-4. **Closed/open models** khác nhau về nhịp sinh tải; phải theo dõi VUs, actual arrivals, dropped iterations và coordinated omission.
-5. **Tomcat không hoạt động một mình.** Connector, Servlet, JVM/GC, JNDI pool, session, reverse proxy, database và downstream cùng quyết định capacity.
-6. **Báo cáo đáng tin** cần workload, phiên bản, SLO, actual load, raw metrics, phạm vi, recovery và quyết định có thể kiểm chứng.
+1. **Ramp/stress** finds the knee point and SLO-compliant capacity. Peak RPS is invalid once p95 or errors breach budget.
+2. **Spike** tests how the system absorbs, limits, and recovers from sudden surges. Post-surge recovery is mandatory evidence.
+3. **Soak/endurance** exposes memory leaks, JDBC connection leaks, session/cache growth, thread leaks, and time-dependent drift.
+4. **Closed vs. open models** generate load differently; track VUs, actual arrivals, dropped iterations, and coordinated omission.
+5. **Tomcat never runs alone.** Connectors, Servlets, JVM/GC, JNDI pools, sessions, reverse proxies, databases, and downstreams jointly dictate capacity.
+6. **Trustworthy reports** include workload, versions, SLOs, actual load, raw metrics, scope, recovery, and verifiable verdicts.
 
-Một bài thử hiệu năng có giá trị không chỉ trả lời **ứng dụng chịu được bao nhiêu request**, mà còn chứng minh **dịch vụ duy trì chất lượng đến đâu, suy giảm vì nguyên nhân nào, phục hồi ra sao sau traffic spike và có ổn định khi phục vụ liên tục trong thời gian dài hay không**.
-
-
-
-
-
-
+A valuable performance test answers not just **how many requests the app survived**, but **how far it holds quality, what breaks first, how cleanly it recovers after spikes, and whether it stays stable over sustained continuous operation**.

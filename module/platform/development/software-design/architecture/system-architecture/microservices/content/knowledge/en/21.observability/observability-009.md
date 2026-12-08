@@ -1,82 +1,82 @@
-# Tránh đưa dữ liệu nhạy cảm vào log, trace hoặc baggage
+# Preventing Sensitive Data in Logs, Traces, or Baggage
 
-Trong một hệ thống microservices, mỗi yêu cầu có thể tạo ra hàng chục dòng log, nhiều span tracing và một số metadata được truyền qua nhiều dịch vụ. Những dữ liệu quan sát này rất hữu ích để tìm lỗi, phân tích độ trễ và điều tra sự cố. Tuy nhiên, nếu ứng dụng ghi nguyên request body, token xác thực, tham số URL, exception message hoặc thông tin khách hàng vào telemetry, dữ liệu nhạy cảm có thể lan ra **nhiều nơi hơn dữ liệu nghiệp vụ ban đầu**: agent thu thập, message queue, collector, nhà cung cấp observability, dashboard, bản export và cả thông báo cảnh báo.
+In a microservices system, every request can generate dozens of log lines, multiple tracing spans, and metadata propagated across services. This observability data is invaluable for debugging errors, analyzing latency, and resolving incidents. However, if an application records raw request bodies, authentication tokens, URL parameters, exception messages, or customer details into telemetry, sensitive data can spread to **far more places than the original business data**: collection agents, message queues, collectors, observability vendors, dashboards, exports, and even alert notifications.
 
-Mục tiêu là **quan sát được hành vi và nguyên nhân lỗi mà không cần ghi nội dung nhạy cảm**. Thiết kế an toàn bắt đầu từ quy ước dữ liệu được phép thu thập, thực thi ở nơi sinh dữ liệu và dùng nhiều lớp kiểm soát để hạn chế thiệt hại nếu có sai sót.
+The goal is to **observe system behavior and failure causes without recording sensitive content**. Secure design starts with agreeing on what telemetry is allowed, enforcing rules at the point of emission, and layering controls to limit blast radius if mistakes occur.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện dữ liệu nhạy cảm trong log, trace attributes, span events, exception, metrics và W3C Baggage.
-2. Phân biệt thông tin chẩn đoán cần thiết với dữ liệu nghiệp vụ không nên xuất hiện trong hệ thống observability.
-3. Thiết kế logging theo **allowlist** và dữ liệu cấu trúc, tránh dump request/response hay object bất kỳ.
-4. Hiểu vì sao **redaction tại nguồn** quan trọng hơn chỉ che dữ liệu ở dashboard hoặc collector.
-5. Áp dụng nguyên tắc tối thiểu hóa khi đặt tên span, HTTP route, metric labels và propagated baggage.
-6. Thiết lập các lớp bảo vệ ở ứng dụng, SDK/instrumentation, OpenTelemetry Collector và backend.
-7. Viết kiểm thử chứng minh secret giả lập không xuất hiện trong telemetry ở đường thành công và đường lỗi.
-8. Xử lý khi phát hiện dữ liệu nhạy cảm đã lọt vào log hoặc trace.
+1. Identify sensitive data across logs, trace attributes, span events, exceptions, metrics, and W3C Baggage.
+2. Distinguish necessary diagnostic information from business data that must stay out of observability systems.
+3. Design structured logging using **allowlists**, avoiding dumping requests, responses, or arbitrary objects.
+4. Explain why **redaction at the source** matters more than masking solely in dashboards or collectors.
+5. Apply data minimization when naming spans, HTTP routes, metric labels, and propagated baggage.
+6. Implement layered defenses across application code, SDKs/instrumentation, the OpenTelemetry Collector, and backends.
+7. Write automated tests proving synthetic secrets never appear in telemetry on either success or error paths.
+8. Respond properly when sensitive data is discovered in logs or traces.
 
-## 2. Tại sao telemetry là một bề mặt rò rỉ dữ liệu?
+## 2. Why Is Telemetry a Data Leak Surface?
 
-Dữ liệu nghiệp vụ thông thường nằm trong database được bảo vệ bằng phân quyền, mã hóa và thời gian lưu được kiểm soát. Telemetry thường có đặc điểm khác:
+Business data normally lives in databases protected by access control, encryption, and controlled retention. Telemetry behaves very differently:
 
-- Nhiều developer, SRE, support hoặc hệ thống cảnh báo cần truy cập để xử lý sự cố.
-- Collector và exporter có thể chuyển telemetry sang hệ thống của bên thứ ba.
-- Log được copy qua nhiều pipeline, index, archive, alert hoặc hệ thống tìm kiếm.
-- Một số log hoặc trace được lưu dài hơn dữ liệu request tạm thời.
-- Trace context và baggage có thể tiếp tục lan truyền sang service khác mà người viết code ban đầu không biết.
-- Dữ liệu bị đặt trong **metric label** có thể tạo cardinality cao, khiến chi phí và tải hệ thống tăng mạnh.
-- Giao diện che một trường không đồng nghĩa dữ liệu đã bị xóa khỏi đường truyền, storage hoặc bản backup.
+- Many developers, SREs, support staff, and alerting tools need access to troubleshoot incidents.
+- Collectors and exporters may ship telemetry to third-party platforms.
+- Logs get replicated across pipelines, search indexes, archives, alerts, and query systems.
+- Some logs or traces are retained longer than transient request data.
+- Trace context and baggage can propagate downstream to services unknown to the original author.
+- Data placed in **metric labels** creates high cardinality, inflating cost and system load.
+- Masking a field in a UI does not mean the raw data was deleted from transport, storage, or backups.
 
-Ví dụ request thanh toán:
+Example payment request:
 
 ~~~http
 POST /payments
-Authorization: Bearer <token-thu-nghiem>
+Authorization: Bearer <test-token>
 Content-Type: application/json
 
 {
   "customerEmail": "demo@example.invalid",
-  "cardNumber": "<du-lieu-thanh-toan-gia-lap>",
+  "cardNumber": "<synthetic-payment-data>",
   "amount": 120000
 }
 ~~~
 
-Nếu middleware ghi `headers={} body={}` hoặc `request.toString()`, token và dữ liệu khách hàng có thể xuất hiện trong log. Nếu Java agent hoặc instrumentation gắn toàn bộ request URL có query chứa token vào span attribute, lỗi vẫn xảy ra dù ứng dụng tự viết log rất cẩn thận. Nếu mã hóa customer email vào baggage để “dễ tìm trace”, giá trị này có thể được gửi tiếp đến mọi downstream được cấu hình propagation.
+If middleware logs `headers={} body={}` or `request.toString()`, tokens and customer details enter logs. If a Java agent or instrumentation attaches the full request URL with query tokens to a span attribute, the leak still occurs even if application logging code is spotless. If a customer email is stuffed into baggage for "easy trace search," it gets forwarded to every downstream configured for propagation.
 
-**Quy tắc nền:** log và tracing dùng để mô tả hoạt động kỹ thuật, không phải kho lưu dữ liệu yêu cầu hoặc bản sao của dữ liệu khách hàng.
+**Foundational rule:** logs and traces describe technical operations—they are not request archives or replicas of customer records.
 
-## 3. Phân loại dữ liệu trước khi chọn trường telemetry
+## 3. Classifying Data Before Choosing Telemetry Fields
 
-Không phải mọi ID đều vô hại, và không phải mọi trường mang tên “metadata” đều an toàn. Đánh giá giá trị theo khả năng nhận dạng, xác thực, suy ra hành vi, kết hợp với dữ liệu khác và độ rộng nơi dữ liệu có thể được gửi.
+Not every ID is harmless, and not every field labeled "metadata" is safe. Evaluate each value by how easily it identifies someone, grants access, reveals behavior, combines with other data, and how widely it travels.
 
-| Nhóm | Ví dụ | Nguyên tắc xử lý |
+| Category | Examples | Handling Principle |
 |---|---|---|
-| **Bí mật/xác thực** | Password, API key, access/refresh token, cookie phiên, private key, connection string có mật khẩu, OTP, mã khôi phục | **Không ghi** vào log, trace, baggage, metric; chặn ngay tại nguồn. |
-| **Dữ liệu thanh toán/tài chính nhạy cảm** | Số thẻ đầy đủ, mã bảo mật, thông tin tài khoản, dữ liệu giao dịch định danh | Không ghi giá trị thô; nếu cần chẩn đoán, chỉ dùng trạng thái đã chuẩn hóa và mã tham chiếu được duyệt. |
-| **Thông tin cá nhân** | Tên, email, điện thoại, địa chỉ, định vị chi tiết, ngày sinh, IP nếu chính sách coi là cá nhân | Mặc định không ghi thô; dùng thông tin tổng hợp hoặc định danh thay thế có kiểm soát. |
-| **Nội dung nghiệp vụ** | Nội dung chat, tài liệu, giỏ hàng, hồ sơ sức khỏe, payload webhook, bản ghi database | Không dump payload; chỉ thu dữ liệu tối thiểu đã phê duyệt. |
-| **Định danh có thể liên kết** | Customer ID, tenant ID, order ID, device ID, message ID, correlation ID | Cần đánh giá vì vẫn có thể theo dõi một cá nhân/tổ chức; giới hạn phạm vi, quyền truy cập và retention. |
-| **Thông tin vận hành** | Tên route chuẩn hóa, service name, operation name, trạng thái HTTP, error code dạng enum, duration, retry count | Thường hữu ích, nhưng vẫn cần kiểm soát tên/giá trị để không chứa dữ liệu người dùng. |
+| **Secrets / credentials** | Passwords, API keys, access/refresh tokens, session cookies, private keys, connection strings with passwords, OTPs, recovery codes | **Never record** in logs, traces, baggage, or metrics; block at the source. |
+| **Sensitive payment / financial data** | Full card numbers, security codes, bank account details, identifiable transaction details | Never log raw values; if needed for diagnosis, use normalized statuses and approved reference codes only. |
+| **Personal information** | Names, emails, phones, addresses, precise location, birth dates, IPs if classified as personal | Omit raw values by default; use aggregates or controlled surrogate identifiers. |
+| **Business content** | Chat text, documents, cart items, health records, webhook payloads, database records | Never dump payloads; collect only minimal approved attributes. |
+| **Linkable identifiers** | Customer ID, tenant ID, order ID, device ID, message ID, correlation ID | Assess carefully because they can track individuals/orgs; restrict scope, access, and retention. |
+| **Operational metadata** | Normalized route names, service names, operation names, HTTP statuses, enum error codes, durations, retry counts | Generally useful, yet still guard names/values against user data leaking in. |
 
-Một định danh được biến đổi bằng hash **chưa chắc đã ẩn danh**. Email và số điện thoại có không gian giá trị tương đối dễ đoán; hash không khóa có thể bị dò ngược bằng từ điển. HMAC có khóa hoặc token hóa có thể giảm khả năng liên kết ngoài ý muốn, nhưng đầu ra vẫn cần được quản lý như dữ liệu có khả năng liên kết; không đưa khóa HMAC vào log hoặc cấu hình công khai.
+A hashed identifier is **not automatically anonymized**. Emails and phone numbers come from relatively predictable spaces; unkeyed hashes can be reversed via dictionary attacks. Keyed HMACs or tokenization reduce unintended linkage, yet outputs must still be managed as linkable data—never expose HMAC keys in logs or public configs.
 
-### Chọn dữ liệu theo câu hỏi vận hành
+### Selecting Data by Operational Question
 
-Thay vì hỏi “có thể ghi trường nào?”, hãy hỏi:
+Instead of asking "what fields can we log?", ask:
 
-- Muốn biết API nào lỗi? Ghi **HTTP route template**, status code và mã lỗi đã chuẩn hóa.
-- Muốn biết dependency nào chậm? Ghi service/operation, duration, timeout, retry count và nhóm lỗi.
-- Muốn biết request có kết quả chưa? Ghi trạng thái nghiệp vụ dạng enum, ví dụ `PAYMENT_PENDING` hoặc `PAYMENT_REJECTED`.
-- Muốn nối log với trace? Dùng trace ID/span ID được instrumentation quản lý, kết hợp correlation ID nội bộ nếu được phê duyệt.
-- Muốn hỗ trợ điều tra một đơn hàng? Thiết kế quyền truy cập và tra cứu từ hệ thống nghiệp vụ; đừng mặc định đẩy mọi thuộc tính đơn hàng vào tracing backend.
+- Want to know which API failed? Record the **HTTP route template**, status code, and standardized error code.
+- Want to know which dependency slowed down? Record service/operation, duration, timeouts, retry count, and error class.
+- Want to know if a request reached an outcome? Record an enum business state such as `PAYMENT_PENDING` or `PAYMENT_REJECTED`.
+- Want to connect logs to traces? Use instrumentation-managed `trace_id`/`span_id`, plus an approved internal correlation ID.
+- Want to investigate a specific order? Design access-controlled lookups in the business system rather than pushing every order field into the tracing backend.
 
-## 4. Log, trace, metric và baggage có rủi ro khác nhau
+## 4. Logs, Traces, Metrics, and Baggage Carry Different Risks
 
-### 4.1. Log
+### 4.1. Logs
 
-Log là bản ghi sự kiện, thường chứa message, timestamp, severity, service và một số trường bổ sung. Rủi ro cao nhất xuất hiện khi logging tùy ý bằng chuỗi:
+Logs are event records typically holding a message, timestamp, severity, service, and extra fields. The highest risk arises from indiscriminate string logging:
 
 ~~~java
 log.info("Incoming request: {}", request);
@@ -84,25 +84,25 @@ log.error("Payment failed: {}", paymentPayload);
 log.error("Unexpected failure", exception);
 ~~~
 
-Ở dòng đầu, `toString()` của object có thể lộ trường mới sau khi DTO thay đổi. Dòng thứ hai lộ payload. Dòng thứ ba có thể lộ thông tin trong exception message, nested causes, SQL, URL hoặc các giá trị được gắn vào stack trace. Không phải mọi exception đều chứa secret, nhưng cách ghi không kiểm soát khiến phạm vi rủi ro khó dự đoán.
+Line one relies on `toString()`, which can expose newly added DTO fields in future changes. Line two dumps the payload. Line three may expose secrets inside exception messages, nested causes, SQL strings, URLs, or attached details. Not every exception holds secrets, yet unguarded logging makes exposure unpredictable.
 
-### 4.2. Trace
+### 4.2. Traces
 
-Trace chứa span names, attributes, events, links và exception information. Các chỗ cần kiểm soát:
+Traces carry span names, attributes, events, links, and exception details. Check these areas:
 
-- `http.route` nên là mẫu route có tên như `/orders/{orderId}`, không phải URL thực chứa ID và query string.
-- `url.full` hoặc các trường URL tương đương cần được xem xét vì có thể chứa token trong query.
-- `db.statement`, `db.query.text` hoặc SQL ghi kèm tham số có thể lộ dữ liệu người dùng.
-- `messaging.message.body` hoặc event attributes do lập trình viên thêm dễ biến trace thành bản sao message.
-- `exception.message` và stack trace có thể chứa raw payload hoặc secret, nhất là exception từ HTTP client, driver hoặc validation.
+- `http.route` should be a named template like `/orders/{orderId}`, not an actual URL with IDs and query strings.
+- `url.full` or equivalent URL attributes need inspection because query strings can hold tokens.
+- `db.statement`, `db.query.text`, or parameterized SQL logged with literals can expose user data.
+- `messaging.message.body` or developer-added event attributes can turn traces into message dumps.
+- `exception.message` and stack traces can carry raw payloads or secrets, particularly from HTTP clients, drivers, or validators.
 
-Tên và semantic conventions của OpenTelemetry có thể khác giữa phiên bản và loại instrumentation. Phải kiểm tra **tập attributes thực tế** mà hệ thống của bạn đang xuất, không giả định mọi thư viện đều thu đúng một danh sách cố định.
+OpenTelemetry attribute names and semantic conventions evolve across versions and instrumentation libraries. Always inspect the **actual attributes emitted** by your stack rather than assuming every library captures an identical fixed list.
 
-### 4.3. Metric
+### 4.3. Metrics
 
-Metric là số đo tổng hợp, nhưng nhãn (labels/tags) vẫn có thể lộ thông tin. Không đặt email, user ID, full URL, access token hoặc message ID làm label. Ngoài bảo mật, giá trị duy nhất theo request tạo cardinality rất cao, gây tăng bộ nhớ, chi phí lưu trữ và chậm truy vấn.
+Metrics are aggregated measurements, yet labels/tags can still leak data. Never put emails, user IDs, full URLs, access tokens, or message IDs in labels. Beyond privacy, per-request unique values create massive cardinality, spiking memory, storage bills, and query times.
 
-Mẫu phù hợp:
+Safe pattern:
 
 ~~~text
 http.server.request.duration{
@@ -112,7 +112,7 @@ http.server.request.duration{
 }
 ~~~
 
-Mẫu rủi ro:
+Risky pattern:
 
 ~~~text
 http.server.request.duration{
@@ -124,61 +124,61 @@ http.server.request.duration{
 
 ### 4.4. Baggage
 
-**W3C Baggage** là thông tin dạng key–value có thể được truyền qua nhiều hop cùng trace context. Đây là **phương tiện propagation**, không phải kho dữ liệu tùy ý và không phải cơ chế xác thực.
+**W3C Baggage** carries key–value context across hops alongside trace context. It is a **propagation mechanism**, not a general-purpose data store or authentication channel.
 
 ~~~http
 baggage: deployment.region=ap-southeast,flow.stage=checkout
 ~~~
 
-Ngay cả những key có vẻ vô hại vẫn cần kiểm tra. Ví dụ `tenant.name`, `customer.tier` hoặc `experiment.group` có thể tiết lộ thông tin tổ chức/khách hàng hoặc bí mật kinh doanh. Baggage có thể được inject vào outbound request đến domain ngoài nếu thư viện tự động truyền nó.
+Even seemingly harmless keys need scrutiny. Keys like `tenant.name`, `customer.tier`, or `experiment.group` can disclose customer relationships or business intelligence. Baggage may also be injected automatically onto outbound requests to external domains.
 
-**Không bao giờ đặt vào baggage:** password, token, cookie, PII thô, order/cart contents, thông tin thanh toán, bí mật kinh doanh hoặc authorization claims chưa được kiểm soát. Không lấy baggage làm bằng chứng rằng caller đã xác thực.
+**Never put in baggage:** passwords, tokens, cookies, raw PII, order/cart contents, payment details, trade secrets, or unverified authorization claims. Never treat baggage as proof that a caller is authenticated.
 
-## 5. Thiết kế “không thu thập” ngay tại điểm sinh dữ liệu
+## 5. Designing "Do Not Collect" at the Emission Point
 
-Ba mức xử lý phổ biến:
+Three common levels of handling:
 
-1. **Không ghi (omit):** tốt nhất với dữ liệu không cần thiết để quan sát; ví dụ không ghi header Authorization.
-2. **Chuẩn hóa/tổng hợp:** thay giá trị chi tiết bằng category hoặc enum; ví dụ `PAYMENT_DECLINED`, `NETWORK_TIMEOUT`, `VALIDATION_FAILED`.
-3. **Biến đổi được kiểm soát:** masking, tokenization hoặc pseudonymization cho nhu cầu thật sự cần liên kết; có chính sách về khóa, retention, quyền truy cập và tính ổn định của định danh.
+1. **Omit:** best for data unnecessary for observability, such as `Authorization` headers.
+2. **Normalize/aggregate:** replace granular values with categories or enums, such as `PAYMENT_DECLINED`, `NETWORK_TIMEOUT`, `VALIDATION_FAILED`.
+3. **Controlled transformation:** masking, tokenization, or pseudonymization where linkage is genuinely required, backed by key management, retention, access control, and stability policies.
 
-Thứ tự ưu tiên:
+Priority order:
 
 ~~~text
-Dữ liệu request/response gốc
+Raw request/response data
         |
         v
-Quy tắc thu thập tại ứng dụng / instrumentation
+Collection rules at application / instrumentation
         |
-        +-- Trường không cần: bỏ hoàn toàn
+        +-- Unnecessary fields: drop completely
         |
-        +-- Trường cần chẩn đoán: đổi sang mã an toàn
+        +-- Diagnostic fields: map to safe codes
         |
-        +-- Trường định danh có lý do rõ: dùng token/ID theo chính sách
-        |
-        v
-Telemetry đã tối thiểu hóa
+        +-- Justified identifiers: apply policy-approved tokens/IDs
         |
         v
-Collector kiểm tra/lọc thêm
+Minimized telemetry
         |
         v
-Backend có phân quyền và retention
+Collector secondary inspection/filtering
+        |
+        v
+Backend with RBAC and retention
 ~~~
 
-Cách tốt nhất để ngăn dữ liệu nhạy cảm xuất hiện trong telemetry là **không đưa nó vào bản ghi ngay từ đầu**. Nếu secret đã được tạo thành log record hay span attribute, việc xóa ở collector vẫn không loại bỏ hoàn toàn nguy cơ trong buffer của SDK, local log file, kênh mạng, debug output hoặc exporter phụ.
+The strongest way to keep sensitive data out of telemetry is **never putting it into the record in the first place**. Once a secret enters a log record or span attribute, stripping it at the collector still leaves exposure in SDK buffers, local log files, network hops, debug output, or secondary exporters.
 
-### Vì sao chỉ dùng blacklist không đủ?
+### Why Denylists Alone Fall Short
 
-Blacklist có thể bỏ `password` hoặc `token`, nhưng dữ liệu nhạy cảm có thể nằm dưới key mới như `credential`, `authData`, `authorizationValue`, `input`, `payload` hoặc trong chuỗi tự do. Một DTO bổ sung trường `recoveryCode` có thể bị log ngay nếu middleware serialize toàn bộ object.
+A denylist may drop `password` or `token`, yet sensitive data easily hides under new keys like `credential`, `authData`, `authorizationValue`, `input`, `payload`, or inside free-form strings. Adding a `recoveryCode` field to a DTO leaks immediately if middleware serializes entire objects.
 
-**Allowlist** tốt hơn: chỉ chấp nhận một tập trường có mục đích, kiểu dữ liệu và giới hạn kích thước đã xác định. Dùng redaction pattern như lớp bổ sung, không coi regex là biện pháp duy nhất.
+**Allowlists** are stronger: accept only fields with explicit purpose, types, and length limits. Keep pattern-based redaction as a safety net, never as the sole defense.
 
-## 6. Structured logging với trường được phép
+## 6. Structured Logging with Allowlisted Fields
 
-Thay vì ghi toàn bộ object, định nghĩa event và trường rõ ràng.
+Rather than dumping entire objects, define explicit events and fields.
 
-**Không nên:**
+**Avoid:**
 
 ~~~java
 log.info("Payment request: {}", paymentRequest);
@@ -186,7 +186,7 @@ log.warn("Provider call failed. headers={} body={}",
         providerHeaders, providerResponseBody);
 ~~~
 
-**Nên:**
+**Prefer:**
 
 ~~~java
 log.info(
@@ -206,13 +206,13 @@ log.warn(
 );
 ~~~
 
-Các giá trị trong ví dụ là enum, route chuẩn hóa hoặc khoảng số đã phê duyệt; không có email, số tài khoản, số thẻ hay token. Ngay cả `provider` hoặc amount band cũng phải nằm trong danh sách cho phép theo chính sách kinh doanh và hệ thống observability của tổ chức.
+The values above are enums, normalized routes, or approved bands—no emails, account numbers, card numbers, or tokens. Even `provider` and amount bands must be approved under your organization's business and observability policies.
 
-Ưu điểm của structured logging là dễ kiểm tra tập field, dễ truy vấn và tạo alert. Tuy vậy, **structured logging không tự an toàn**: nếu giá trị field là request body hoặc secret thì JSON log vẫn rò rỉ như log dạng text.
+Structured logging makes field inspection, querying, and alerting easier. Still, **structured logging is not automatically safe**: if a field's value is a raw request body or secret, JSON logs leak just as badly as plain text.
 
-### 6.1. Tạo mã lỗi an toàn
+### 6.1. Defining Safe Error Codes
 
-Mã lỗi nên ổn định và có cardinality hữu hạn:
+Error codes should be stable and bounded in cardinality:
 
 ~~~text
 UPSTREAM_TIMEOUT
@@ -222,15 +222,15 @@ DATABASE_CONCURRENCY_CONFLICT
 BUSINESS_RULE_REJECTED
 ~~~
 
-Tránh đưa exception message đầy đủ làm `errorCode`, vì message có thể chứa raw input. Mapping exception → error category cần ở lớp xử lý lỗi có kiểm soát; không nên dựa vào `getMessage()` rồi coi đó là giá trị an toàn.
+Avoid using full exception messages as `errorCode`, since messages can embed raw user input. Map exceptions to controlled error categories in error handlers rather than trusting `getMessage()`.
 
-### 6.2. Chú ý field thay đổi theo thời gian
+### 6.2. Guarding Against DTO Drift Over Time
 
-DTO có thể được thêm thuộc tính nhạy cảm khi tính năng phát triển. Logging kiểu `log.debug("{}", dto)` tự động đưa thuộc tính mới vào telemetry. Với field allowlist, thay đổi DTO không làm log thay đổi ngầm. Nếu cần thêm một trường, phải xác định mục đích observability và phân loại trước.
+DTOs gain sensitive fields as features evolve. Patterns like `log.debug("{}", dto)` silently pull new attributes into telemetry. With explicit field allowlists, DTO changes never alter logs unexpectedly. Any new telemetry field must go through classification and purpose review first.
 
-## 7. Ví dụ Java: tạo event log bằng allowlist
+## 7. Java Example: Emitting Log Events via an Allowlist
 
-Ví dụ dưới đây dùng SLF4J, giới hạn event và các trường được ghi. Các loại enum giúp mã lỗi không trở thành một chuỗi tự do từ exception:
+The SLF4J example below restricts both event names and logged fields. Using enums prevents error codes from turning into arbitrary exception strings:
 
 ~~~java
 import org.slf4j.Logger;
@@ -275,13 +275,13 @@ public final class PaymentTelemetry {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 long started = System.nanoTime();
 
 try {
-    // Gọi nghiệp vụ thanh toán.
+    // Invoke payment business logic.
     PaymentTelemetry.completed(
             PaymentTelemetry.Outcome.APPROVED,
             PaymentTelemetry.FailureCategory.NONE,
@@ -297,19 +297,19 @@ try {
 }
 ~~~
 
-`ProviderTimeoutException` là kiểu exception giả định của ứng dụng; ví dụ minh họa việc **phân loại**, không phải một class mặc định của JDK. Trong hệ thống thực, đo latency bằng monotonic clock, tính event phù hợp và đưa trace/span IDs qua instrumentation đã cấu hình.
+`ProviderTimeoutException` is a hypothetical application exception illustrating **classification**, not a standard JDK class. In production, measure latency with a monotonic clock, emit appropriate events, and let configured instrumentation attach `trace_id`/`span_id`.
 
-Điểm quan trọng:
+Key takeaways:
 
-- Truyền enum thay cho một `String message` tùy ý.
-- Không truyền DTO, raw exception, header hay body vào event.
-- Không chứa tên tài khoản, user ID hoặc dữ liệu giao dịch trong field log.
-- Nếu cần request-level correlation, sử dụng trace ID từ context hoạt động và đảm bảo chính sách lưu trữ/tra cứu phù hợp.
-- Nếu code path cần log nguyên nhân lỗi chuyên sâu, chọn một tập exception types và attributes được kiểm soát; kiểm tra message/stack trước khi đưa vào telemetry.
+- Pass enums instead of arbitrary `String` messages.
+- Never pass DTOs, raw exceptions, headers, or bodies into telemetry helpers.
+- Never put account names, user IDs, or transaction details into log fields.
+- When request-level correlation is needed, rely on `trace_id` from active context under proper storage/query policies.
+- If a code path must log deeper exception diagnostics, restrict to reviewed exception types and attributes, verifying messages and stack traces before emission.
 
-## 8. Không ghi raw request và response ở Gateway
+## 8. Never Log Raw Requests and Responses at the Gateway
 
-Gateway thường là vị trí dễ mắc lỗi nhất vì nhìn thấy dữ liệu từ nhiều API:
+Gateways are the easiest place to leak data because they see payloads across every API:
 
 ~~~text
 HTTP Client
@@ -323,34 +323,34 @@ API Gateway ----> Access Log / Tracing / Error Log
 Downstream Services
 ~~~
 
-Hãy coi mọi phần sau là **không an toàn mặc định**:
+Treat all of the following as **unsafe by default**:
 
-- Request/response body: JSON, XML, multipart, upload, form data, GraphQL variables.
-- Headers: `Authorization`, `Cookie`, `Set-Cookie`, `Proxy-Authorization`, `X-API-Key` và header xác thực tùy biến.
-- Query parameters: `access_token`, `code`, `session`, `email`, `phone` hoặc tham số nghiệp vụ chưa được phân loại.
-- Raw path chứa dữ liệu động: `/users/demo@example.invalid`.
-- URL có embedded credentials, redirect URI có query, webhook callback URL có secret.
-- Error response body có thể bao gồm echo input hoặc dữ liệu nhạy cảm.
+- Request/response bodies: JSON, XML, multipart, uploads, form data, GraphQL variables.
+- Headers: `Authorization`, `Cookie`, `Set-Cookie`, `Proxy-Authorization`, `X-API-Key`, and custom auth headers.
+- Query parameters: `access_token`, `code`, `session`, `email`, `phone`, or unclassified business params.
+- Raw paths containing dynamic data: `/users/demo@example.invalid`.
+- URLs with embedded credentials, redirect URIs with queries, webhook callback URLs containing secrets.
+- Error response bodies that echo back input or sensitive data.
 
-**Trường nên ghi** thường là phương thức HTTP, route template, status code, duration, service/operation và correlation ID được duyệt. Nếu web framework chưa xác định route template khi request lỗi, có thể dùng route cố định như `UNKNOWN_ROUTE`, thay vì tự động fallback sang raw path.
+**Fields safe to record** typically include HTTP method, route template, status code, duration, service/operation, and an approved correlation ID. If the web framework fails before matching a route template, log a fixed placeholder like `UNKNOWN_ROUTE` instead of falling back to the raw path.
 
 ~~~text
-Khuyến nghị:
+Recommended:
 method=POST route=/orders/{orderId} status=422 duration_ms=24
 
-Không nên:
+Avoid:
 method=POST url=/orders/customer-123?email=demo@example.invalid&token=...
 ~~~
 
-Đừng dựa vào HTTP status để suy luận mọi thứ an toàn: log stack trace của một lỗi 400 có thể chứa giá trị đầu vào, còn response 200 có thể chứa thông tin riêng tư nếu middleware dump response body.
+Never assume an HTTP status code guarantees safety: stack traces on `400` errors can contain invalid inputs, while `200` responses leak private data if middleware dumps response bodies.
 
-## 9. Trace attributes, events và span names
+## 9. Trace Attributes, Events, and Span Names
 
-Trace thường được xem là “ít nguy hiểm hơn log” vì chủ yếu chứa thời gian. Thực tế, span có thể chứa nội dung chi tiết như request URL, SQL statement, message payload hoặc exception.
+Traces are often mistaken as "safer than logs" because they emphasize timing. In reality, spans frequently capture request URLs, SQL statements, message payloads, or exceptions.
 
-### 9.1. Đặt tên span theo operation, không theo dữ liệu người dùng
+### 9.1. Name Spans After Operations, Not User Data
 
-Nên:
+Prefer:
 
 ~~~text
 SERVER POST /orders/{orderId}
@@ -360,7 +360,7 @@ PRODUCER publish OrderCreated
 CONSUMER process OrderCreated
 ~~~
 
-Không nên:
+Avoid:
 
 ~~~text
 SERVER POST /orders/customer-12345
@@ -368,11 +368,11 @@ CLIENT GET https://service.internal/search?q=demo@example.invalid
 INTERNAL validate-order-for-demo@example.invalid
 ~~~
 
-Tên span phải có số biến thể hữu hạn để dễ tìm nhóm operations và tránh vô tình đưa dữ liệu cá nhân vào tên.
+Span names must remain bounded in variation so operations group cleanly and personal data never enters span names.
 
-### 9.2. Dùng attributes có giới hạn
+### 9.2. Use Bounded Attributes
 
-Ví dụ OpenTelemetry Java API:
+OpenTelemetry Java API example:
 
 ~~~java
 import io.opentelemetry.api.trace.Span;
@@ -384,37 +384,37 @@ span.setAttribute("app.order.validation.reason", "INVALID_QUANTITY");
 span.setAttribute("app.order.items_count", 3L);
 ~~~
 
-Các key `app.order.*` là **attributes minh họa của ứng dụng**, không phải semantic conventions chính thức. Đừng thay dòng thứ hai bằng:
+The `app.order.*` keys are **illustrative application attributes**, not official semantic conventions. Never replace line two with:
 
 ~~~java
 span.setAttribute("app.order.validation.reason", rawRequestBody);
 ~~~
 
-Các thuộc tính số có thể dùng dạng aggregate hoặc bucket. Đặc biệt tránh đưa user ID, email, number of card, request message hay URL thô vào span để tìm kiếm thuận tiện.
+Numeric attributes can use counts or buckets. Never attach user IDs, emails, card numbers, raw request messages, or raw URLs to spans merely for convenient searching.
 
-### 9.3. Exception và stack trace
+### 9.3. Exceptions and Stack Traces
 
-Instrumentation có thể ghi `exception.type`, `exception.message` và `exception.stacktrace`. Việc thu exception đầy đủ không luôn phù hợp, bởi message có thể chứa SQL với literal, dữ liệu người dùng hoặc response từ provider.
+Instrumentation may record `exception.type`, `exception.message`, and `exception.stacktrace`. Full exception capture is not always safe because messages can hold SQL with literals, user input, or provider responses.
 
-Thực hành:
+Recommended practices:
 
-- Phân loại lỗi trước thành `UPSTREAM_TIMEOUT`, `VALIDATION_ERROR`, `DB_LOCK_TIMEOUT`...
-- Chỉ ghi exception type/stack khi đã đánh giá và có nhu cầu thực tế.
-- Tránh tự đặt exception message thành field truy vấn hay metric label.
-- Nếu phải lưu stack chi tiết để điều tra, xem xét kênh bảo mật riêng, quyền truy cập chặt, TTL ngắn và masking có kiểm thử.
-- Lưu ý thư viện/framework có thể tự tạo exception event; kiểm tra output sau khi bật instrumentation.
+- Classify errors into `UPSTREAM_TIMEOUT`, `VALIDATION_ERROR`, `DB_LOCK_TIMEOUT`, etc. first.
+- Record exception types/stacks only after assessing need and risk.
+- Never turn exception messages into queryable dimensions or metric labels.
+- Where detailed stack traces are required internally, isolate them to restricted channels with tight RBAC, short TTLs, and tested masking.
+- Remember frameworks/libraries may auto-record exception events; inspect actual emitted spans after enabling instrumentation.
 
-## 10. Kiểm soát SQL, database và message payload
+## 10. Controlling SQL, Database, and Message Payloads
 
-### 10.1. Database
+### 10.1. Databases
 
-SQL có thể vô tình ghi dữ liệu nhạy cảm khi query được xây dựng bằng cách nối chuỗi, hoặc logger in parameter bindings.
+SQL can leak sensitive values when queries are built via string concatenation or when loggers print bound parameters.
 
 ~~~text
-Không nên:
+Avoid:
 SELECT * FROM customers WHERE email = 'demo@example.invalid'
 
-Nên quan sát theo operation:
+Observe by operation instead:
 db.system=postgresql
 db.operation=SELECT
 db.collection=customers
@@ -422,35 +422,35 @@ duration_ms=38
 status=OK
 ~~~
 
-Dù SQL dùng bind parameters, một số chế độ debug của ORM/driver vẫn có thể ghi bound parameter values. Phải kiểm tra cấu hình logging ở cả Spring Data, Hibernate, JDBC driver và proxy DB đang sử dụng. Không bật các chế độ log SQL bind toàn hệ thống production chỉ để xử lý một sự cố.
+Even with parameterized SQL, ORM or driver debug modes can log bound parameter values. Audit logging settings across Spring Data, Hibernate, JDBC drivers, and DB proxies. Never turn on global SQL parameter logging in production merely to debug one issue.
 
-### 10.2. Message brokers
+### 10.2. Message Brokers
 
-Producer/consumer có thể ghi raw Kafka record, RabbitMQ message, event body hoặc dead-letter payload khi gặp lỗi parse. Cần phân biệt:
+Producers and consumers sometimes dump raw Kafka records, RabbitMQ messages, event bodies, or dead-letter payloads on parse errors. Separate:
 
-- **Envelope kỹ thuật:** topic, event type, delivery attempt, số byte, trạng thái xử lý.
-- **Payload nghiệp vụ:** tên, địa chỉ, nội dung đơn hàng, dữ liệu thanh toán, tài liệu.
-- **Trace context headers:** metadata dùng để nối trace, có thể kèm baggage cần lọc.
+- **Technical envelope:** topic, event type, delivery attempt, byte size, processing status.
+- **Business payload:** names, addresses, order contents, payment data, documents.
+- **Trace context headers:** metadata for stitching traces, plus any baggage requiring filtering.
 
-Logging phù hợp:
+Safe logging:
 
 ~~~text
 event_type=OrderCreated topic=orders status=PROCESSED
 attempt=2 duration_ms=81 payload_size_bucket=1KB_10KB
 ~~~
 
-Logging rủi ro:
+Risky logging:
 
 ~~~text
-Failed to consume record: body=<toan-bo-payload-khach-hang>
-headers=<toan-bo-thong-diep-va-secret>
+Failed to consume record: body=<entire-customer-payload>
+headers=<all-headers-and-secrets>
 ~~~
 
-Một dead-letter queue có thể cần payload gốc để xử lý nghiệp vụ theo chính sách riêng; điều đó **không cấp quyền** in payload đó ra log/trace. Phân quyền, retention và truy cập dữ liệu trong queue phải được kiểm soát riêng.
+A dead-letter queue may legitimately preserve the original payload for business recovery under dedicated controls; that **does not grant permission** to print that payload into logs or traces. Enforce separate access controls, retention, and auditing on queues.
 
-## 11. Baggage: lựa chọn nội dung và ranh giới lan truyền
+## 11. Baggage: Choosing Contents and Propagation Boundaries
 
-Baggage có chức năng truyền metadata qua process và đôi khi qua tổ chức khác. Các library có thể tự động copy baggage vào outgoing HTTP headers hoặc message headers. Một giá trị nhạy cảm được đặt vào baggage ở Gateway có thể lan theo cả chuỗi:
+Baggage carries metadata across processes and sometimes across organizations. Libraries can automatically copy baggage into outgoing HTTP or message headers. A sensitive value injected into baggage at the Gateway can propagate down the entire chain:
 
 ~~~text
 Gateway
@@ -468,77 +468,77 @@ Gateway
                        +--> Consumer
 ~~~
 
-Vì vậy baggage phải có **allowlist riêng**, thường nghiêm ngặt hơn log nội bộ. Chỉ đưa những metadata thật sự cần propagate tới downstream. Ví dụ trạng thái rollout hoặc phân vùng deployment có thể hữu ích, nhưng vẫn phải đánh giá ảnh hưởng đến bí mật kinh doanh.
+Therefore baggage needs its **own strict allowlist**, often tighter than internal logs. Only propagate metadata genuinely needed downstream. Rollout cohorts or deployment regions may be useful, yet still evaluate commercial sensitivity.
 
-### 11.1. Ví dụ phân loại baggage key
+### 11.1. Example Baggage Key Classification
 
-| Key giả định | Đánh giá | Cách thay thế |
+| Hypothetical Key | Assessment | Alternative |
 |---|---|---|
-| `auth.token` | Cấm | Chuyển auth qua cơ chế xác thực dành riêng; không dùng baggage. |
-| `user.email` | Cấm | Không propagate dữ liệu cá nhân cho mục đích tracing. |
-| `payment.card` | Cấm | Không đưa thông tin thanh toán vào telemetry. |
-| `customer.id` | Mặc định không đưa | Nếu cần liên kết nghiệp vụ, dùng context nghiệp vụ đã được bảo vệ và kiểm soát quyền. |
-| `deployment.region` | Có thể cho phép | Chỉ dùng mã vùng kỹ thuật không nhạy cảm và cần thiết. |
-| `flow.stage` | Có thể cho phép | Enum hữu hạn, ví dụ `checkout`/`fulfillment`, sau khi xét nhu cầu. |
+| `auth.token` | Prohibited | Pass auth via dedicated auth mechanisms; never use baggage. |
+| `user.email` | Prohibited | Never propagate personal data for tracing purposes. |
+| `payment.card` | Prohibited | Never put payment details in telemetry. |
+| `customer.id` | Omit by default | If business linkage is required, use protected, access-controlled business context. |
+| `deployment.region` | Allowed if needed | Use only non-sensitive technical region codes when necessary. |
+| `flow.stage` | Allowed if needed | Bounded enum such as `checkout`/`fulfillment`, after confirming need. |
 
-Baggage không tự động trở thành span attribute trong mọi thư viện; nhưng SDK, processor, custom instrumentation hoặc log enrichment có thể copy nó sang trace/log. Do đó, **không ghi secret vào baggage dù tạm thời chưa thấy nó ở backend**.
+Baggage does not automatically become span attributes in every library, yet SDKs, processors, custom instrumentation, or log enrichers can copy it into traces or logs. Hence, **never put secrets into baggage even if they do not currently appear in your backend**.
 
-### 11.2. Phía gửi cần lọc những gì?
+### 11.2. What Must the Sender Filter?
 
-- Kiểm tra rõ bộ propagators được cấu hình: có W3C Trace Context, W3C Baggage hay định dạng tùy biến nào?
-- Quyết định domain/transport nào được phép nhận baggage.
-- Bỏ key không được chấp nhận, kể cả baggage do client bên ngoài gửi.
-- Giới hạn kích thước và số phần tử để ngăn lạm dụng và tránh vượt header limits.
-- Bảo đảm key/value không chứa bí mật hoặc dữ liệu người dùng; không chỉ dựa vào tên key vì value cũng có thể bị lạm dụng.
+- Inspect configured propagators: W3C Trace Context, W3C Baggage, or custom formats.
+- Define which domains and transports are allowed to receive baggage.
+- Strip unapproved keys, including baggage sent by external clients.
+- Enforce item count and byte size caps to prevent abuse and header-limit errors.
+- Ensure neither keys nor values carry secrets or user data; do not check only key names, as values can be abused too.
 
-### 11.3. Phía nhận cần làm gì?
+### 11.3. What Must the Receiver Do?
 
-Bên nhận không được coi baggage là dữ liệu xác thực hoặc tenant identity đáng tin cậy. Nếu logic ứng dụng cần tenant hoặc quyền truy cập, nó phải dùng security context đã xác minh qua auth, không dựa vào propagated key do caller có thể sửa.
+Receivers must never trust baggage as verified authentication or tenant identity. Application logic needing tenant or authorization checks must read from verified security context, never from caller-modifiable propagated keys.
 
-Trace context (`traceparent`, `tracestate`) cũng là metadata do bên gửi cung cấp; không dùng trace ID để xác thực. Với ranh giới tin cậy bên ngoài, cân nhắc lọc hoặc khởi tạo trace context mới theo chính sách, đồng thời giữ khả năng liên kết nội bộ nếu cần.
+Trace context (`traceparent`, `tracestate`) is also sender-supplied metadata; never use trace IDs for authentication. At external trust boundaries, filter incoming context or start fresh traces per policy while maintaining internal links if needed.
 
-## 12. Redaction, masking, tokenization và pseudonymization
+## 12. Redaction, Masking, Tokenization, and Pseudonymization
 
-Các kỹ thuật dưới đây phục vụ nhu cầu khác nhau; đừng dùng thay thế cho nhau một cách máy móc.
+These techniques solve different problems; never swap them carelessly.
 
-| Kỹ thuật | Ý nghĩa | Rủi ro còn lại |
+| Technique | Meaning | Residual Risk |
 |---|---|---|
-| **Omission** | Không ghi trường. | Tốt nhất nếu không cần giá trị. |
-| **Redaction** | Thay giá trị bằng hằng số, ví dụ `[REDACTED]`. | Có thể còn lộ tên field hoặc sự tồn tại của dữ liệu; phải bao phủ mọi nguồn. |
-| **Masking** | Che một phần giá trị, ví dụ ẩn tất cả trừ phần được cho phép. | Các ký tự giữ lại vẫn có thể nhận dạng; phải có lý do rõ và chính sách. |
-| **Tokenization** | Thay giá trị bằng token có bảng ánh xạ được bảo vệ. | Token có thể liên kết nhiều sự kiện, bảng ánh xạ là tài sản nhạy cảm. |
-| **HMAC/pseudonymization** | Biến đổi có khóa để phục vụ correlation có kiểm soát. | Vẫn có thể là dữ liệu cá nhân/liên kết; cần quản lý khóa, rotation và TTL. |
-| **Aggregation** | Biến giá trị thành bucket/category. | Thường giảm rủi ro, nhưng group hiếm vẫn có thể lộ thông tin. |
+| **Omission** | Do not record the field. | Best option whenever the value is unnecessary. |
+| **Redaction** | Replace value with a constant, e.g. `[REDACTED]`. | Can still reveal field presence or name; must cover all emitters. |
+| **Masking** | Conceal part of the value, leaving only approved characters. | Retained characters may still identify; needs clear justification and policy. |
+| **Tokenization** | Substitute a token backed by a protected mapping table. | Tokens link events together; the mapping table is a sensitive asset. |
+| **HMAC / pseudonymization** | Keyed transformation enabling controlled correlation. | Remains linkable/personal data; requires key management, rotation, and TTLs. |
+| **Aggregation** | Bucket values into ranges/categories. | Generally lowers risk, though tiny/rare groups can still identify. |
 
-Ví dụ thay vì log số tiền chính xác hoặc email, có thể log `amount_band=LOW` và `customer_type=KNOWN` nếu các bucket đó thực sự được phê duyệt. Không dùng hash không khóa của email để tạo “user_id an toàn”; rất nhiều email có thể bị đoán và thử hash.
+For instance, instead of logging exact amounts or emails, log `amount_band=LOW` and `customer_type=KNOWN` if those buckets are approved. Never use an unkeyed hash of an email as a "safe `user_id`"; common email addresses are trivial to brute-force and hash.
 
-### 12.1. Redaction theo pattern dùng để phòng thủ bổ sung
+### 12.1. Pattern-Based Redaction as Defense-in-Depth
 
-Pattern có thể phát hiện Bearer token, chuỗi giống API key hoặc thông tin định dạng cố định; tuy vậy:
+Regex patterns can catch Bearer tokens, API-key shapes, or fixed-format numbers; however:
 
-- Secret có thể xuất hiện dưới dạng JSON escape, URL encode, base64 hoặc cắt thành nhiều trường.
-- Dữ liệu nhạy cảm không nhất thiết có pattern cố định (nội dung chat, địa chỉ, tên người).
-- Regex quá rộng có thể phá thông tin chẩn đoán; quá hẹp thì bỏ sót.
-- Thay thế sau khi event đã vào buffer không tránh mọi nguy cơ.
+- Secrets may appear JSON-escaped, URL-encoded, base64-encoded, or split across fields.
+- Sensitive text lacks fixed patterns (chat messages, street addresses, personal names).
+- Overbroad regexes corrupt diagnostic data; narrow ones miss leaks.
+- Scrubbing after an event enters memory buffers does not eliminate every exposure window.
 
-Ưu tiên chặn ngay API sinh log hoặc span; dùng pattern redaction ở collector/backend để bắt lỗi ngoài dự kiến.
+Block sensitive data at the logging/tracing API boundary first, and use pattern redaction at collectors/backends as a safety net for surprises.
 
-## 13. Thiết kế nhiều lớp bảo vệ
+## 13. Layered Defense Design
 
-Một pipeline quan sát tiêu biểu:
+A typical observability pipeline:
 
 ~~~text
 Application code
   |   1. Allowlist fields; safe error categories
   v
 Logging framework / OTel SDK / auto instrumentation
-  |   2. Filter, attribute limits, sanitize interceptors
+  |   2. Filters, attribute limits, sanitizing interceptors
   v
 Local agent / log forwarder / OTel Collector
   |   3. Redaction, processors, routing, drop fields
   v
 Transport
-  |   4. TLS, identity, network policy
+  |   4. TLS, identity, network policies
   v
 Telemetry backend
   |   5. RBAC, retention, audit, encryption, export policy
@@ -547,126 +547,126 @@ Dashboard / Alert / Incident tooling
       6. Permissioned access, safe templates and notifications
 ~~~
 
-**Lớp 1: Ứng dụng.** Quyết định rõ những field nào được ghi. Đó là nơi có nhiều ngữ cảnh nghiệp vụ nhất để phân loại.
+**Layer 1: Application.** Explicitly decide which fields are emitted. Application code holds the richest business context for classification.
 
-**Lớp 2: SDK/instrumentation.** Giảm thu thập request/response details, headers, body, SQL binds, exception messages và query strings theo khả năng từng thư viện. Kiểm tra sau mỗi lần bật agent/plugin mới.
+**Layer 2: SDK / instrumentation.** Disable or limit capture of request/response details, headers, bodies, SQL binds, exception messages, and query strings per library capabilities. Re-verify whenever enabling a new agent or plugin.
 
-**Lớp 3: Collector.** Dùng processor lọc bỏ attributes có tên nhạy cảm, thay chuỗi, giới hạn độ dài, bỏ logs/spans không thể làm sạch. Cấu hình phải chạy **trước khi xuất ra mọi exporter** có liên quan.
+**Layer 3: Collector.** Configure processors to drop sensitive attribute names, scrub patterns, cap lengths, and drop uncleaned records. Ensure processors run **before exporting to any relevant exporter**.
 
-**Lớp 4: Transport.** Mã hóa đường truyền và kiểm soát endpoint exporter. Telemetry đã được lọc vẫn có thể mang metadata nội bộ; không gửi tùy tiện tới nơi không được duyệt.
+**Layer 4: Transport.** Encrypt traffic in transit and restrict exporter destinations. Even minimized telemetry carries internal metadata; never ship it to unapproved endpoints.
 
-**Lớp 5: Backend.** Phân quyền dựa trên vai trò, thời gian lưu hợp lý, giới hạn export/share và audit hoạt động truy cập. Dashboard che trường không giải quyết dữ liệu gốc trong storage.
+**Layer 5: Backend.** Enforce role-based access control, reasonable retention, export/share restrictions, and access auditing. Dashboard UI masking does not fix raw data sitting in storage.
 
-**Lớp 6: Tích hợp phụ.** Alert, chat notification, incident ticket và ảnh chụp màn hình có thể phát tán log/trace tiếp. Template thông báo nên dùng status, service, route và trace link thay vì nhúng raw event body.
+**Layer 6: Downstream integrations.** Alerts, chat notifications, incident tickets, and screenshots spread telemetry further. Notification templates should include status, service, route, and trace links rather than embedding raw event bodies.
 
-### Giới hạn của collector-side redaction
+### Limits of Collector-Side Redaction
 
-Collector chỉ nhìn thấy telemetry đã được gửi tới nó. Nếu code đã ghi secret vào file log local hoặc exporter khác, việc xóa field trên một pipeline không làm dữ liệu ở các nơi khác biến mất. Cũng cần xét thứ tự processors: filter chạy sau exporter là quá muộn, và nhiều pipelines có thể dùng cấu hình khác nhau. Khi triển khai, kiểm tra config thực tế cùng dữ liệu test.
+Collectors only process telemetry routed through them. If application code already wrote a secret to a local log file or a separate exporter, stripping the field in one collector pipeline does not erase copies elsewhere. Also verify processor ordering: a filter placed after an exporter acts too late, and multiple pipelines can drift in configuration. Always verify live config with synthetic test data.
 
-## 14. Cấu hình framework và auto instrumentation phải được kiểm tra
+## 14. Framework and Auto-Instrumentation Settings Must Be Audited
 
-Một ứng dụng Spring Boot có thể dùng SLF4J/Logback, Micrometer Tracing, OpenTelemetry Java agent và các HTTP/DB/client instrumentation. Mỗi cơ chế có phạm vi thu thập riêng.
+A Spring Boot application may combine SLF4J/Logback, Micrometer Tracing, the OpenTelemetry Java agent, and HTTP/DB/client instrumentation. Each captures its own set of fields.
 
-Danh sách vị trí thường cần rà soát:
+Common checkpoints to audit:
 
-- HTTP access log ở web server, ingress, Gateway hoặc reverse proxy.
-- Logging filter tự ghi `request.getHeaderNames()`, `request body` hoặc response body.
-- Feign/RestClient/WebClient/OkHttp interceptors ở chế độ verbose/debug.
-- gRPC interceptors ghi request/response protobuf bằng `toString()`.
-- Hibernate SQL logging, JDBC proxy, bind parameters và driver diagnostics.
-- Kafka/RabbitMQ producer-consumer interceptors, serialization errors và DLQ handlers.
-- Exception handler, validation library và request binding error messages.
-- OpenTelemetry semantic attributes, span events, exception recording và resource attributes.
-- Logback encoder, JSON layout, MDC enrichment và custom appenders.
-- Collector processors, exporters và backend ingestion pipelines.
+- HTTP access logs at web servers, ingress controllers, Gateways, or reverse proxies.
+- Logging filters iterating `request.getHeaderNames()`, request bodies, or response bodies.
+- Feign/RestClient/WebClient/OkHttp interceptors running in verbose/debug mode.
+- gRPC interceptors calling `toString()` on protobuf requests/responses.
+- Hibernate SQL logging, JDBC proxies, bound parameter logs, and driver diagnostics.
+- Kafka/RabbitMQ producer-consumer interceptors, serialization error handlers, and DLQ handlers.
+- Exception handlers, validation libraries, and request-binding error messages.
+- OpenTelemetry semantic attributes, span events, exception recording, and resource attributes.
+- Logback encoders, JSON layouts, MDC enrichment, and custom appenders.
+- Collector processors, exporters, and backend ingestion pipelines.
 
-**Không bật “log everything” trên production** để tìm lỗi trong một service; việc đó thường tạo một lượng lớn dữ liệu không kiểm soát. Nếu cần phiên debug có chủ đích, dùng phạm vi hẹp, dữ liệu đã khử nhạy cảm, TTL ngắn, quyền xem phù hợp và quy trình tắt lại.
+**Never enable "log everything" in production** to hunt down a bug; that creates massive uncontrolled exposure. When targeted debugging is required, keep scope narrow, scrub sensitive values, enforce short TTLs and strict viewing permissions, and verify reversion afterward.
 
-Lưu ý tên thuộc tính/cờ cấu hình thay đổi theo phiên bản Spring Boot, Micrometer và OpenTelemetry. Không sao chép một option từ tài liệu phiên bản khác rồi giả định dữ liệu sẽ được lọc. Đọc output thực tế từ collector/backend và kiểm chứng bằng request synthetic.
+Configuration property names and flags change across Spring Boot, Micrometer, and OpenTelemetry versions. Never copy an option from docs for a different version and assume filtering works. Inspect actual output at the collector/backend using synthetic requests.
 
-## 15. Phân biệt dữ liệu phục vụ debug với dữ liệu cần bảo tồn nghiệp vụ
+## 15. Separating Debug Data from Business Records
 
-Khi điều tra lỗi thanh toán, đôi khi cần xem nội dung giao dịch để đối soát. Nhu cầu đó **không đồng nghĩa** nên ghi payload vào log.
+Investigating payment bugs sometimes requires inspecting transaction details for reconciliation. That need **does not justify dumping payloads into logs**.
 
-Hãy tách hai loại hệ thống:
+Separate two system classes:
 
-- **Kho nghiệp vụ có kiểm soát:** giữ dữ liệu cần để phục vụ giao dịch, compliance hoặc hỗ trợ khách hàng theo chính sách; có ACL, mã hóa, versioning, audit và vòng đời xóa.
-- **Hệ thống quan sát:** thu các mã lỗi, trạng thái, thời gian, service dependencies và ID tham chiếu đã được chấp thuận; không chứa bản sao tùy ý của đối tượng nghiệp vụ.
+- **Controlled business stores:** retain transaction, compliance, or customer-support data per policy with ACLs, encryption, versioning, auditing, and deletion lifecycles.
+- **Observability systems:** collect error codes, statuses, timings, service dependencies, and approved reference IDs—never arbitrary copies of business objects.
 
-Ví dụ khi payment provider báo lỗi, log `provider=example, category=UPSTREAM_TIMEOUT, attempt=2`. Nếu thực sự cần truy vấn giao dịch cụ thể, hệ thống hỗ trợ phải truy cập kho nghiệp vụ qua công cụ có quyền phù hợp; không dựa vào việc tìm token hoặc số tài khoản trong log.
+For example, when a payment provider fails, log `provider=example, category=UPSTREAM_TIMEOUT, attempt=2`. When support genuinely needs transaction specifics, authorized tools query the business store directly rather than hunting for tokens or account numbers in logs.
 
-Một business ID trong telemetry vẫn có thể mang thông tin nhạy cảm. Nếu được phép dùng, cân nhắc token hóa, phân loại quyền và retention riêng. Không cho rằng chuỗi UUID hay số ngẫu nhiên luôn an toàn: nó có thể là mã mở trực tiếp tài nguyên hoặc tạo correlation dài hạn.
+Even an approved business ID in telemetry can carry sensitivity. Consider tokenization, access classification, and retention. Never assume a random UUID or number is automatically safe: it might act as a direct resource capability token or enable long-term cross-correlation.
 
-## 16. Exceptions: chẩn đoán được mà không lộ input
+## 16. Exceptions: Diagnostic Without Exposing Input
 
-Khi xử lý lỗi, việc `log.error("failed", ex)` có thể hữu ích nhưng không phải luôn an toàn. Ví dụ exception từ HTTP client có thể chứa URL đầy đủ; validation exception chứa giá trị request sai; database exception có thể chứa SQL và literal.
+Calling `log.error("failed", ex)` can help, yet is not unconditionally safe. HTTP client exceptions may embed full URLs; validation exceptions may include rejected input values; database exceptions may include SQL with literals.
 
-Thiết kế một handler tập trung:
+Design a centralized classifier:
 
 ~~~text
 Throwable / framework exception
               |
               v
-Phân loại bằng type + context được phép
+Classify by type + permitted context
               |
               +--> error_category = INVALID_REQUEST
               +--> http_status = 400
               +--> route = /orders/{orderId}
-              +--> trace_id = từ tracing context nếu có
+              +--> trace_id = from tracing context if present
               |
               v
-Log event ít trường, hữu ích cho cảnh báo
+Compact log event useful for alerting
 ~~~
 
-Các nguyên tắc:
+Principles:
 
-1. Dùng loại exception và mã lỗi rõ nghĩa; không chọn category bằng cách log `exception.getMessage()`.
-2. Không echo input nhạy cảm vào HTTP error response rồi vô tình ghi response đó.
-3. Không đưa raw validation rejected value vào log hoặc span event.
-4. Khi cần stack trace trong nội bộ, cân nhắc lọc/masking và kênh quyền truy cập hạn chế; không tự động gắn stack trace vào baggage hoặc tags.
-5. Bảo đảm error handler ở retry, circuit breaker, async callback và message consumer cũng tuân theo chính sách này.
-6. Quan sát lỗi bằng số lượng, tỷ lệ, service, route, dependency và trace link; điều đó thường đủ để xác định vị trí lỗi trước khi cần dữ liệu nghiệp vụ.
+1. Rely on exception types and explicit error codes rather than logging `exception.getMessage()` as the category.
+2. Never echo sensitive input in HTTP error responses that later get logged.
+3. Never place raw validation rejected values into logs or span events.
+4. Where internal stack traces are required, apply filtering/masking and restricted-access channels; never attach stack traces to baggage or metric tags.
+5. Ensure error handlers inside retries, circuit breakers, async callbacks, and message consumers follow the same rules.
+6. Monitor failures using counts, rates, services, routes, dependencies, and trace links—usually sufficient to pinpoint the failing boundary before needing business records.
 
-### Error log “an toàn” vẫn có thể gây rò rỉ gián tiếp
+### "Safe" Error Logs Can Still Leak Indirectly
 
-Ví dụ `reason=USER_NOT_FOUND` tại một endpoint công khai có thể tạo signal để suy đoán tài khoản tồn tại. Việc phát thông tin từ HTTP response và telemetry có mức rủi ro khác nhau, nhưng cùng cần xem xét. Không đưa giá trị email/phone vào error category hoặc group label; giữ category ở mức đủ để vận hành.
+For instance, logging `reason=USER_NOT_FOUND` on a public endpoint creates an account-enumeration signal. Exposure risks differ between HTTP responses and internal telemetry, yet both require review. Never put email/phone values into error categories or group labels; keep categories at the level needed for operations.
 
-## 17. MDC và correlation context: tránh lan truyền nhầm
+## 17. MDC and Correlation Context: Preventing Accidental Propagation
 
-Trong Java, SLF4J MDC thường được dùng để bổ sung `trace_id` hoặc `request_id` vào mọi log line. Nếu bạn tự đưa `userEmail`, `tenantName` hoặc `authorization` vào MDC, giá trị đó có thể xuất hiện ở **tất cả** log bên trong request, kể cả log từ thư viện không do bạn kiểm soát.
+In Java, SLF4J MDC commonly injects `trace_id` or `request_id` into every log line. Putting `userEmail`, `tenantName`, or `authorization` into MDC spreads that value across **every** log emitted during the request, including logs from third-party libraries outside your control.
 
 ~~~java
-// Rủi ro: lưu PII trong logging context dùng chung.
+// Risk: storing PII in shared logging context.
 MDC.put("customerEmail", customer.getEmail());
 
-// An toàn hơn nếu chính sách chấp thuận mã tương quan:
+// Safer when policy approves a correlation identifier:
 MDC.put("requestId", safeCorrelationId);
 ~~~
 
-Một `safeCorrelationId` phải được sinh/kiểm soát theo chính sách; không mặc định tin ID do caller tự đặt và không sử dụng bearer token làm request ID.
+A `safeCorrelationId` must be generated/validated per policy; never blindly trust caller-supplied IDs and never use bearer tokens as request IDs.
 
-Phải đóng scope và xóa giá trị khi request hoàn tất:
+Always close scopes and clear values when the request ends:
 
 ~~~java
 try {
-    // Xử lý request và log theo allowlist.
+    // Handle request and log via allowlist.
 } finally {
     MDC.remove("requestId");
 }
 ~~~
 
-Nếu framework đã tự gắn trace ID vào MDC, tránh ghi đè thủ công. Qua thread pool hoặc reactive pipeline, MDC có thể được copy khác với OpenTelemetry Context; quản lý vòng đời rõ để không trộn dữ liệu giữa các request hoặc giữ dữ liệu người dùng trong thread tái sử dụng.
+If the framework already populates `trace_id` in MDC, do not overwrite it manually. Across thread pools or reactive pipelines, MDC propagation can diverge from OpenTelemetry Context; manage lifecycles cleanly so data never leaks across concurrent requests or lingers on pooled threads.
 
-## 18. HTTP, RPC và message propagation: kiểm soát trước khi ra khỏi biên tin cậy
+## 18. HTTP, RPC, and Message Propagation: Filtering Before Leaving Trust Boundaries
 
-Khi một request đi qua nhiều service:
+As a request crosses services:
 
 ~~~text
 Internet Client
       |
       v
 Public Gateway
-      |  kiểm tra và lọc inbound headers/baggage
+      |  validate and filter inbound headers/baggage
       v
 Order Service ------> Inventory gRPC
       |
@@ -675,73 +675,73 @@ Order Service ------> Inventory gRPC
       +-------------> External Payment Provider
                                 |
                                 v
-                       Không forward metadata
-                       nội bộ không cần thiết
+                       Do not forward unnecessary
+                       internal metadata
 ~~~
 
-Một **trust boundary** có thể là:
+**Trust boundaries** include:
 
-- Giữa Internet và Gateway.
-- Giữa các nhóm service có phạm vi dữ liệu khác nhau.
-- Từ service nội bộ sang đối tác bên ngoài.
-- Từ môi trường production sang hệ thống test.
-- Từ tenant này sang tenant khác trong một nền tảng multi-tenant.
+- Between the Internet and the Gateway.
+- Between service groups with different data access scopes.
+- From internal services to external partners.
+- From production environments to test systems.
+- Across tenants in a multi-tenant platform.
 
-Tại mỗi boundary, cần quyết định:
+At each boundary, decide explicitly:
 
-1. Trace context nào được phép nhận hoặc truyền đi?
-2. Baggage keys nào được giữ, bỏ hoặc thay thế?
-3. Có cần bắt đầu trace mới và tạo link nội bộ hay không?
-4. Propagator/HTTP client có đang tự inject headers ngoài dự kiến không?
-5. Có log outbound request headers/body trong interceptor không?
-6. Có gửi trace cho vendor có hợp đồng và quyền truy cập phù hợp không?
+1. Which trace contexts are accepted or forwarded?
+2. Which baggage keys are kept, stripped, or replaced?
+3. Should a fresh trace start here with an internal link?
+4. Are propagators/HTTP clients injecting unexpected headers?
+5. Do interceptors log outbound request headers or bodies?
+6. Are traces exported to vendors under proper contracts and access controls?
 
-Không đặt authentication claims vào W3C Baggage để “đỡ gọi auth service”. Dữ liệu xác thực phải được truyền qua cơ chế bảo mật riêng, với kiểm tra chữ ký/phiên/quyền tương ứng.
+Never put authentication claims into W3C Baggage to "save a call to the auth service." Authentication data must travel via dedicated security mechanisms with proper signature, session, and permission verification.
 
-## 19. Thiết kế metric label có cardinality thấp
+## 19. Designing Low-Cardinality Metric Labels
 
-Một số field vừa nhạy cảm vừa tạo số lượng time series rất lớn:
+Certain fields are both sensitive and create huge numbers of time series:
 
 ~~~text
-Không nên:
+Avoid:
 http_requests_total{user_email="...",session_id="...",path="/users/12345"}
 
-Nên:
+Prefer:
 http_requests_total{route="/users/{id}",status_class="4xx",method="GET"}
 ~~~
 
-Những trường dùng để grouping phải có tập giá trị được kiểm soát:
+Grouping labels must come from controlled value sets:
 
-| Field | Dạng an toàn gợi ý |
+| Field | Suggested Safe Form |
 |---|---|
-| HTTP route | Mẫu route, ví dụ `/customers/{id}` |
-| Status | `2xx`/`4xx`/`5xx` hoặc numeric status khi hợp lý |
-| Error category | Enum hữu hạn |
-| Retry | Count hoặc bucket |
-| Latency | Histogram với bucket phù hợp |
-| Dependency | Service/operation có danh mục |
-| Queue | Topic/consumer group được duyệt, tránh tên chứa tenant/user thô |
-| Region | Mã vùng infrastructure không chứa dữ liệu cá nhân |
+| HTTP route | Route template, e.g. `/customers/{id}` |
+| Status | `2xx`/`4xx`/`5xx` or numeric status where appropriate |
+| Error category | Bounded enum |
+| Retry | Count or bucket |
+| Latency | Histogram with appropriate buckets |
+| Dependency | Cataloged service/operation |
+| Queue | Approved topic/consumer group without raw tenant/user names |
+| Region | Infrastructure region code containing no personal data |
 
-Metric không phải nơi làm **request-level lookup**. Dùng trace ID trong log/tracing nếu được phê duyệt và truy vấn qua hệ thống phù hợp; tránh biến mỗi request thành một time series.
+Metrics are not for **per-request lookup**. Use trace IDs in approved logs/tracing systems via proper queries; never turn individual requests into separate time series.
 
-## 20. Logging trong môi trường kiểm thử và production
+## 20. Logging in Test vs. Production Environments
 
-Rủi ro ở môi trường phát triển đôi khi lớn hơn production vì dữ liệu có thể được copy vào ticket, ảnh màn hình hoặc báo cáo CI.
+Exposure risks in development and test environments can exceed production because logs get pasted into tickets, screenshots, or CI logs.
 
-**Trong unit test:** dùng fake secret hoặc synthetic PII rõ ràng, ví dụ `TEST-SECRET-DO-NOT-USE-123` và email với domain `.invalid`. Không dùng token production hay dữ liệu khách hàng thật làm fixture.
+**In unit tests:** use obvious fake secrets or synthetic PII—for example, `TEST-SECRET-DO-NOT-USE-123` and emails under `.invalid`. Never use production tokens or real customer data as fixtures.
 
-**Trong integration test:** kiểm chứng HTTP error handling, validation, database errors, message consumer failure, timeout và retry với logging/tracing instrumentation thật. Log output có thể được capture in-memory hoặc qua test collector.
+**In integration tests:** verify HTTP error handling, validation, database errors, message consumer failures, timeouts, and retries with real logging/tracing instrumentation enabled. Capture logs in memory or via a test collector.
 
-**Trong CI:** kiểm soát test logs/artifacts và không in environment variables, secret values hoặc command arguments chứa mật khẩu.
+**In CI:** lock down test logs and build artifacts, and never print environment variables, secret values, or CLI arguments containing passwords.
 
-**Trong staging:** dữ liệu copy từ production phải đi qua quy trình giảm nhạy cảm; “staging nên ai cũng xem được” không phải lý do chấp nhận dữ liệu cá nhân trong telemetry.
+**In staging:** data copied from production must pass through de-identification; "everyone has staging access anyway" is no excuse for personal data in telemetry.
 
-**Trong production:** quyền debug tạm thời cần kiểm soát thời gian và phạm vi. Khi tắt debug, xác nhận config runtime đã quay về mức thường dùng.
+**In production:** temporary debug access requires time limits and narrow scope. When disabling debug mode, verify runtime configs reverted to baseline.
 
-## 21. Kiểm thử tự động: telemetry không được chứa synthetic secret
+## 21. Automated Testing: Proving Telemetry Never Contains Synthetic Secrets
 
-Một kiểm thử tốt phải phát hiện rò rỉ từ cả log và trace. Với một synthetic secret không có trong cấu hình thông thường:
+A strong test catches leaks in both logs and traces. Using synthetic secrets absent from normal config:
 
 ~~~text
 TEST-SECRET-DO-NOT-USE-123
@@ -749,28 +749,28 @@ demo@example.invalid
 SYNTHETIC-CARD-NUMBER
 ~~~
 
-Thực hiện các luồng:
+Exercise all paths:
 
-1. Request thành công có Authorization header giả lập và payload chứa synthetic email.
-2. Request validation lỗi với rejected value chứa synthetic secret.
-3. HTTP client timeout hoặc trả 500 kèm error body có synthetic secret.
-4. Database query bị lỗi và driver tạo exception có SQL/parameters.
-5. Message consumer deserialize lỗi với payload synthetic.
-6. Request chuyển thread và phát spans/logs downstream.
-7. Outbound call tới external domain khi incoming request có baggage không được phép.
+1. Successful request carrying a fake `Authorization` header and payload containing a synthetic email.
+2. Validation error where the rejected value contains a synthetic secret.
+3. HTTP client timeout or 500 returning an error body containing a synthetic secret.
+4. Failing database query where the driver constructs an exception with SQL/parameters.
+5. Message consumer failing deserialization on a synthetic payload.
+6. Request crossing threads and emitting downstream spans and logs.
+7. Outbound call to an external domain when the inbound request carried disallowed baggage.
 
-Sau đó kiểm tra:
+Then assert:
 
-- Appender/captured log events không chứa secret, kể cả formatted messages và Throwable proxies.
-- Span attributes, events và resource attributes không chứa secret; không chỉ kiểm tra span names.
-- Raw metadata/header mà application hoặc auto instrumentation inject ra downstream không chứa baggage key/value bị cấm.
-- Collector output trước backend không chứa synthetic secret ở tất cả export pipelines.
-- Metric attribute sets không chứa email, user IDs hoặc high-cardinality input values.
-- Alert templates và error response capture không echo secret vào thông báo vận hành.
+- Appenders/captured log events contain no synthetic secrets, including formatted messages and `Throwable` proxies.
+- Span attributes, events, and resource attributes contain no synthetic secrets—do not check only span names.
+- Raw metadata/headers injected downstream by the app or auto-instrumentation contain no banned baggage keys/values.
+- Collector output before the backend contains no synthetic secrets across any export pipeline.
+- Metric attribute sets contain no emails, user IDs, or high-cardinality input values.
+- Alert templates and error responses do not echo secrets into operational notifications.
 
-### 21.1. Ví dụ kiểm thử log allowlist bằng Java
+### 21.1. Java Unit Test Example for Log Allowlists
 
-Đây là ý tưởng unit test với một test appender đã cấu hình để lấy formatted log lines:
+Illustrative unit test concept using a test appender capturing formatted log lines:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -784,8 +784,8 @@ class PaymentTelemetryTest {
     void secretIsNotPartOfSafeTelemetryEvent() {
         String syntheticSecret = "TEST-SECRET-DO-NOT-USE-123";
 
-        // Arrange: tạo request/DTO thử nghiệm có chứa syntheticSecret.
-        // Act: chạy handler có ghi các event theo allowlist.
+        // Arrange: build test request/DTO containing syntheticSecret.
+        // Act: run handler that emits allowlisted telemetry events.
         // List<String> lines = captureFormattedLogLines();
 
         List<String> lines = List.of(
@@ -801,11 +801,11 @@ class PaymentTelemetryTest {
 }
 ~~~
 
-`List.of(...)` ở trên là fixture minh họa; một integration test thực sự phải **capture log được sinh bởi handler**, và kiểm tra cả Throwable, attributes, tracing exporter và outbound propagation. Nếu test chỉ tạo chuỗi đã biết an toàn rồi assert, nó không chứng minh ứng dụng thật không rò rỉ.
+`List.of(...)` above is an illustrative placeholder; a real integration test must **capture actual logs emitted by the handler** and inspect `Throwable`s, attributes, tracing exporters, and outbound propagation. Asserting against a hardcoded safe string does not prove the real app never leaks.
 
-### 21.2. Test theo allowlist mạnh hơn kiểm tra vài secret cụ thể
+### 21.2. Schema Allowlist Tests Are Stronger Than Secret-Specific Checks
 
-Đừng chỉ kiểm tra một regex token. Hãy kiểm tra schema của log/traces:
+Do not check only one token regex. Enforce the schema of emitted logs and traces:
 
 ~~~text
 Allowed keys:
@@ -813,13 +813,13 @@ service, operation, route, status, error_category,
 dependency, duration_ms, retry_count, trace_id, span_id
 ~~~
 
-Nếu một event xuất hiện key bất ngờ như `requestBody`, `email`, `headers`, `auth`, `dbParameters` hoặc một key không được đăng ký, test phải báo thất bại. Sau đó đối chiếu nội dung giá trị để phát hiện secret nằm trong field tưởng như an toàn.
+If an event emits an unexpected key such as `requestBody`, `email`, `headers`, `auth`, `dbParameters`, or any unregistered key, the test should fail. Then also scan field values to catch secrets hidden inside seemingly safe fields.
 
-## 22. Quan sát việc lọc dữ liệu mà không log dữ liệu bị lọc
+## 22. Observing Filtering Without Logging Filtered Data
 
-Chính bộ lọc cũng cần được theo dõi, nhưng đừng tạo “redaction log” chứa giá trị thô.
+The redaction layer itself needs observability, yet never emit a "redaction log" containing raw scrubbed values.
 
-Nên có metric:
+Emit metrics instead:
 
 ~~~text
 telemetry_redaction_total{rule="authorization_header",service="gateway"}
@@ -827,83 +827,83 @@ telemetry_dropped_attributes_total{reason="not_allowlisted"}
 telemetry_rejected_events_total{reason="oversized_payload"}
 ~~~
 
-Trường `rule` và `reason` là enum/identifier được duyệt, không phải key ngẫu nhiên có secret. Không ghi:
+`rule` and `reason` must be approved enums/identifiers—never arbitrary keys containing secrets. Never log:
 
 ~~~text
 Redacted this secret: Bearer <original-token>
 Rejected baggage value: customerEmail=demo@example.invalid
 ~~~
 
-Bộ lọc có thể ghi số lượng, loại quy tắc, service và mức độ; debug chi tiết về dữ liệu bị cấm nên diễn ra trong môi trường synthetic, không qua production telemetry.
+Filters may count occurrences, rule categories, services, and severity; debug banned-data edge cases in synthetic test environments, not through production telemetry.
 
-## 23. Quyền truy cập, retention và xuất dữ liệu
+## 23. Access Control, Retention, and Data Exports
 
-Ngay cả telemetry đã tối thiểu hóa vẫn có thể chứa thông tin nhạy cảm về kiến trúc, dịch vụ, hành vi người dùng hoặc sự cố.
+Even minimized telemetry reveals architecture, service behavior, user flows, and incident history.
 
-Các kiểm soát cần xem xét:
+Controls to consider:
 
-- **RBAC/least privilege:** developer chỉ thấy môi trường và service cần thiết; truy cập dữ liệu nâng cao có thể cần phê duyệt.
-- **Phân tách môi trường:** không cho prod telemetry tự động chảy vào workspace test có quyền rộng.
-- **Retention:** xác định thời gian lưu cho logs, traces, metrics và archives; tránh lưu vô thời hạn vì “sau này biết đâu cần”.
-- **Mã hóa:** TLS trên đường truyền và mã hóa lưu trữ theo tiêu chuẩn nội bộ; bảo vệ khóa/API token của exporter.
-- **Audit:** biết ai truy vấn, export hoặc chia sẻ dữ liệu có rủi ro.
-- **Dashboard và alerts:** áp dụng quyền xem và tránh nhúng raw logs vào email/chat/webhook thiếu bảo vệ.
-- **Third-party vendors:** đánh giá quyền truy cập, nơi lưu trữ, dữ liệu chuyển đi và cách xóa trước khi tích hợp.
-- **Backup và snapshots:** chính sách xóa dữ liệu bị lộ có thể cần tính cả archive, replica và bản export.
+- **RBAC / least privilege:** developers see only required environments and services; elevated data access requires approval.
+- **Environment isolation:** production telemetry must never flow automatically into broadly accessible test workspaces.
+- **Retention:** define lifetimes for logs, traces, metrics, and archives; never retain indefinitely "just in case."
+- **Encryption:** TLS in transit and encryption at rest per internal standards; protect exporter API keys/tokens.
+- **Auditing:** track who queries, exports, or shares sensitive telemetry.
+- **Dashboards and alerts:** enforce viewing permissions and avoid embedding raw logs in unguarded emails/chat/webhooks.
+- **Third-party vendors:** review access controls, storage regions, data transfers, and deletion workflows before onboarding.
+- **Backups and snapshots:** deletion workflows for exposed data may need to cover archives, replicas, and exports.
 
-Không xem màn hình dashboard đã che là bằng chứng không có dữ liệu trong storage. Cần kiểm chứng ingestion và đường export thực tế.
+Never treat UI-masked dashboards as proof that storage is clean. Verify actual ingestion and export pipelines.
 
-## 24. Khi phát hiện secret hoặc PII đã lọt vào telemetry
+## 24. Responding When Secrets or PII Reach Telemetry
 
-Một sự cố rò rỉ telemetry cần được xử lý như sự cố dữ liệu, không chỉ sửa một log statement.
+A telemetry leak is a data incident—not just a one-line log patch.
 
-1. **Ngăn phát sinh thêm:** tắt code/config ghi dữ liệu thô, rollback instrumentation gây rò rỉ hoặc áp filter khẩn cấp ở nơi phù hợp.
-2. **Xác định phạm vi:** loại dữ liệu, service, thời gian, môi trường, collector, backend, export pipelines, alert/chat/ticket và log archives.
-3. **Bảo vệ hoặc thay thế credential:** nếu token, key hoặc mật khẩu bị ghi, làm việc với chủ sở hữu hệ thống để thu hồi/rotate theo quy trình; masking bản lưu không làm credential hết hiệu lực.
-4. **Hạn chế truy cập:** áp dụng quyền xem tạm thời chặt hơn trong khi điều tra.
-5. **Loại bỏ dữ liệu theo quy trình:** đánh giá tính khả thi của xóa/expire trên indexes, object storage, replicas, backups, exports và vendor; không mặc định xóa trên UI là xóa toàn bộ.
-6. **Ghi nhận và thông báo theo chính sách:** liên hệ nhóm security/privacy/compliance và thực hiện nghĩa vụ thông báo thích hợp nếu áp dụng.
-7. **Đặt biện pháp ngăn tái diễn:** kiểm thử synthetic secret, schema allowlist, review pipeline và guardrails cho instrumentation mới.
-8. **Kiểm tra lại bằng đầu ra thực:** xác nhận không còn secret trong log, trace, baggage hay alert khi chạy các đường lỗi tương đương.
+1. **Stop ongoing emission:** disable the code/config emitting raw data, roll back the leaky instrumentation, or deploy an emergency filter where appropriate.
+2. **Scope the exposure:** identify data type, service, time window, environment, collectors, backends, export pipelines, alerts/chat/tickets, and log archives.
+3. **Protect or rotate credentials:** if tokens, keys, or passwords were logged, work with system owners to revoke/rotate them immediately; masking stored logs does not invalidate leaked credentials.
+4. **Tighten access:** restrict viewing permissions temporarily during investigation.
+5. **Purge data per policy:** evaluate deletion/expiration across search indexes, object storage, replicas, backups, exports, and vendors; never assume deleting in the UI purges all copies.
+6. **Document and notify per policy:** engage security, privacy, and compliance teams and fulfill notification obligations where applicable.
+7. **Prevent recurrence:** add synthetic-secret tests, schema allowlists, pipeline reviews, and guardrails for new instrumentation.
+8. **Re-verify with live output:** confirm zero secrets appear in logs, traces, baggage, or alerts across equivalent error paths.
 
-Không sao chép secret đang bị lộ vào issue, chat hoặc báo cáo sự cố chỉ để minh họa. Dùng tên trường, dạng dữ liệu và ví dụ tổng hợp, kèm tham chiếu bảo mật nếu thực sự cần điều tra.
+Never paste exposed secrets into issues, chats, or incident reports as examples. Reference field names, data classes, and synthetic placeholders, using secured channels if investigation requires specifics.
 
-## 25. Quy trình triển khai cho một microservice thực tế
+## 25. Practical Rollout Process for a Microservice
 
-**Bước 1 — Liệt kê nguồn telemetry.** Gồm application logger, access log, metrics, tracing agent, RPC interceptors, DB debug, broker consumer, collector và vendor exporters.
+**Step 1 — Inventory telemetry sources.** Cover application loggers, access logs, metrics, tracing agents, RPC interceptors, DB debug logs, broker consumers, collectors, and vendor exporters.
 
-**Bước 2 — Phân loại dữ liệu.** Tạo danh sách các loại secret/PII, field nghiệp vụ, key có khả năng liên kết; xác định chủ sở hữu và chính sách.
+**Step 2 — Classify data.** Catalog secret/PII types, business fields, and linkable keys; assign owners and policies.
 
-**Bước 3 — Định nghĩa schema allowlist.** Quy định event name, keys, kiểu giá trị, enum/bucket, tối đa ký tự và lý do quan sát. Không chấp nhận raw object dump như field mặc định.
+**Step 3 — Define allowlist schemas.** Specify event names, keys, value types, enums/buckets, max lengths, and diagnostic justifications. Reject raw object dumps as default fields.
 
-**Bước 4 — Thực thi tại nguồn.** Sửa middleware, error handlers, span enrichers, log encoders và baggage propagation để chỉ phát dữ liệu được phép.
+**Step 4 — Enforce at the source.** Update middleware, error handlers, span enrichers, log encoders, and baggage propagators to emit only permitted fields.
 
-**Bước 5 — Thêm phòng thủ ở pipeline.** Lọc attributes/headers, kiểm soát collector processors, giới hạn kích thước, quyền export và retention.
+**Step 5 — Add pipeline defenses.** Filter attributes/headers, configure collector processors, enforce payload caps, export controls, and retention.
 
-**Bước 6 — Kiểm thử end-to-end.** Gửi request chứa synthetic secret qua HTTP → RPC → broker → worker, bao gồm timeout và exception. Capture log, spans, metadata và collector output.
+**Step 6 — Test end-to-end.** Send requests with synthetic secrets through HTTP → RPC → broker → worker, including timeouts and exceptions. Capture logs, spans, metadata, and collector outputs.
 
-**Bước 7 — Kiểm tra quyền xem.** Xác định người dùng, dashboard, alert channels và bên thứ ba có thể truy cập; đóng đường chia sẻ rộng không cần thiết.
+**Step 7 — Audit viewing access.** Review users, dashboards, alert channels, and third parties; close unnecessarily broad sharing.
 
-**Bước 8 — Theo dõi thay đổi.** Mỗi lần nâng instrumentation, thêm dependency hoặc bật debug config, chạy lại test chống rò rỉ. Thêm review cho field mới trong telemetry schema.
+**Step 8 — Monitor changes.** Re-run leak tests whenever upgrading instrumentation, adding dependencies, or enabling debug configs. Require review for new telemetry fields.
 
-### Checklist trước khi bật tính năng quan sát mới
+### Pre-Launch Checklist for New Observability Features
 
-- [ ] Dữ liệu cần ghi có mục đích chẩn đoán cụ thể.
-- [ ] Không ghi token, credential, cookie, request/response body hoặc PII thô.
-- [ ] Log/trace fields có allowlist và giá trị được chuẩn hóa.
-- [ ] HTTP route đã dùng template; URL/query và SQL bind không bị thu thập thô.
-- [ ] Exception messages/stack traces được kiểm soát theo rủi ro.
-- [ ] Baggage keys được lọc ở inbound và outbound trust boundaries.
-- [ ] Metric labels có cardinality hữu hạn và không chứa dữ liệu người dùng.
-- [ ] Collector/exporters không mở đường dữ liệu chưa được lọc.
-- [ ] Test synthetic secret đi qua cả success, error, async và retry paths.
-- [ ] Backend có phân quyền, retention, audit và quy trình xử lý rò rỉ.
+- [ ] Every recorded field has a concrete diagnostic purpose.
+- [ ] No tokens, credentials, cookies, request/response bodies, or raw PII are logged.
+- [ ] Log and trace fields follow allowlists and normalized values.
+- [ ] HTTP routes use templates; raw URLs/queries and SQL binds are not captured verbatim.
+- [ ] Exception messages and stack traces are risk-controlled.
+- [ ] Baggage keys are filtered at inbound and outbound trust boundaries.
+- [ ] Metric labels have bounded cardinality and contain no user data.
+- [ ] Collectors and exporters leave no unredacted bypass paths.
+- [ ] Synthetic-secret tests cover success, error, async, and retry paths.
+- [ ] Backends enforce RBAC, retention, auditing, and leak-response procedures.
 
-Checklist trên là công cụ áp dụng tại team, không thay thế yêu cầu chính sách nội bộ hoặc quy trình bảo mật của từng tổ chức.
+This checklist supports team-level adoption and does not replace organizational security policies or compliance requirements.
 
-## 26. Bài tập tình huống
+## 26. Case Study Exercise
 
-Một hệ thống đặt hàng có:
+An ordering system operates as follows:
 
 ~~~text
 Mobile Client
@@ -923,36 +923,36 @@ Order Service
 Order Database
 ~~~
 
-Bạn phát hiện:
+You discover:
 
-1. Gateway access log đang lưu `request_uri` đầy đủ.
-2. Order Service ghi `log.info("payload={}", request)`.
-3. gRPC interceptor khi lỗi ghi toàn bộ protobuf request.
-4. Kafka consumer ghi raw message body khi deserialize thất bại.
-5. Java instrumentation tạo span attribute chứa `url.full` của Payment Provider, trong đó URL có query token.
-6. Một developer thêm `customer.email` vào baggage để lọc trace nhanh hơn.
-7. Metric `orders_failed_total` đang dùng label `customer_id`.
+1. Gateway access logs record full `request_uri`.
+2. Order Service executes `log.info("payload={}", request)`.
+3. A gRPC interceptor logs the entire protobuf request on errors.
+4. A Kafka consumer logs the raw message body when deserialization fails.
+5. Java instrumentation attaches `url.full` for Payment Provider, including a query token.
+6. A developer added `customer.email` to baggage to speed up trace filtering.
+7. The metric `orders_failed_total` uses a `customer_id` label.
 
-### Câu hỏi
+### Questions
 
-1. Những điểm nào phải được sửa tại nguồn? Có thể chỉ áp một redaction rule trong collector là đủ không?
-2. Với Gateway, nên lưu route và các field nào để vẫn biết endpoint nào lỗi?
-3. Với gRPC và Kafka, làm sao giữ đủ thông tin về lỗi parse mà không ghi request/message body?
-4. Có nên truyền email trong baggage tới Payment Provider không? Nếu không, dùng phương pháp nào để liên hệ sự kiện một cách được kiểm soát?
-5. Với metric, thay `customer_id` bằng label gì để vẫn phân tích lỗi hữu ích?
-6. Nếu Bearer token đã xuất hiện trong log production, cần những việc gì ngoài xóa field khỏi code?
+1. Which items must be fixed at the source? Would adding a single redaction rule in the collector suffice?
+2. At the Gateway, which route and fields should be stored so failing endpoints remain identifiable?
+3. For gRPC and Kafka, how do you retain useful parse-error diagnostics without logging request/message bodies?
+4. Should email propagate in baggage to Payment Provider? If not, how should events be correlated safely?
+5. In metrics, what labels should replace `customer_id` while keeping error analysis useful?
+6. If a Bearer token already reached production logs, what actions are required beyond removing the log line from code?
 
-### Hướng phân tích
+### Analysis Guidance
 
-- Cả bảy điểm đều cần đánh giá và sửa ở tầng sinh dữ liệu hoặc instrumentation, vì collector chỉ là lớp kiểm soát tiếp theo; raw secret có thể đã nằm trong local file/buffer hoặc exporter khác.
-- Gateway dùng `http.method`, route template như `/orders`, response status, duration, error category, service và trace/correlation ID được phép.
-- gRPC ghi method, error code dạng enum, duration và payload size bucket nếu được phép; Kafka ghi topic, event type, deserialize-error category, attempt count và message size bucket. Không ghi raw protobuf hoặc body.
-- Không truyền email qua baggage. Nếu cần tra cứu theo giao dịch, dùng job/order reference được bảo vệ theo chính sách hoặc hệ thống hỗ trợ có phân quyền; tracing vẫn truyền trace context chuẩn mà không mang dữ liệu cá nhân.
-- Metric dùng route, status class, dependency, error category hoặc message type với tập giá trị hữu hạn.
-- Với token đã lộ, ngăn phát sinh tiếp, xác định phạm vi truy cập/export, cân nhắc thu hồi/rotate credential, xử lý dữ liệu đã lưu và bổ sung test chống tái diễn.
+- All seven items require source or instrumentation fixes because collectors are only a secondary control; raw secrets may already hit local files, SDK buffers, or other exporters.
+- Gateway logs should record `http.method`, route template such as `/orders`, response status, duration, error category, service, and an approved trace/correlation ID.
+- gRPC should log method, enum error code, duration, and payload size bucket if permitted; Kafka should log topic, event type, deserialization-error category, attempt count, and message size bucket—never raw protobufs or bodies.
+- Never propagate email in baggage. For transaction lookups, use policy-protected job/order references or access-controlled support tools; tracing continues propagating standard trace context without personal data.
+- Metrics should use bounded dimensions such as route, status class, dependency, error category, or message type.
+- For an exposed Bearer token, stop emission, scope access/exports, revoke/rotate the credential, purge stored copies per policy, and add regression tests.
 
-## 27. Ghi nhớ
+## 27. Key Takeaways
 
-Một hệ thống có log và trace tốt không cần nhìn thấy token, email hay request body để biết **service nào lỗi, gọi dependency nào, mất bao lâu và vì sao**. Hãy thiết kế telemetry theo allowlist, ghi những trạng thái được chuẩn hóa và kiểm soát mọi chỗ tự động thu dữ liệu, đặc biệt HTTP URL/query, exception, database binds, message bodies và propagated baggage.
+Well-designed logs and traces do not need tokens, emails, or request bodies to reveal **which service failed, which dependency it called, how long it took, and why**. Build telemetry on allowlists, emit normalized statuses, and audit every automatic capture point—especially HTTP URLs/queries, exceptions, database binds, message bodies, and propagated baggage.
 
-Ngăn dữ liệu nhạy cảm **trước khi nó trở thành telemetry** là biện pháp mạnh nhất. Collector redaction, phân quyền, retention, mã hóa và kiểm thử end-to-end là các lớp bổ sung để giảm rủi ro. Mỗi lần mở rộng tracing hoặc logging, kiểm chứng cả đường thành công lẫn đường lỗi để sự quan sát không đánh đổi quyền riêng tư và an toàn dữ liệu.
+Preventing sensitive data **before it becomes telemetry** is the strongest control. Collector redaction, RBAC, retention, encryption, and end-to-end testing provide defense in depth. Whenever expanding tracing or logging, verify both success and failure paths so observability never compromises privacy or data security.

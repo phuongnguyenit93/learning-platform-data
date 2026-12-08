@@ -1,80 +1,80 @@
-# Rank Feature và tín hiệu tĩnh phục vụ xếp hạng
+# Rank Feature and Static Signals for Ranking
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Điểm và xếp hạng** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, một truy vấn có thể tìm đúng những document liên quan nhưng thứ tự hiển thị vẫn chưa phù hợp với mục tiêu sản phẩm. Ngoài độ khớp văn bản, ứng dụng thường cần xét những tín hiệu tương đối ổn định gắn với document, chẳng hạn độ phổ biến, chất lượng biên tập, độ uy tín nguồn hoặc một điểm mới được tính trước.
+In the **Scoring and Ranking** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, a query may find the right relevant documents, yet the display order still does not match product goals. Beyond textual matching, applications often need to factor in relatively stable signals attached to documents, such as popularity, editorial quality, source authority, or a precomputed freshness score.
 
-Elasticsearch cung cấp kiểu field **`rank_feature`** và **`rank_features`**, cùng query **`rank_feature`**, để lưu và sử dụng các tín hiệu số chuyên cho relevance scoring.
+Elasticsearch provides the **`rank_feature`** and **`rank_features`** field types, along with the **`rank_feature`** query, to store and leverage numeric signals specifically for relevance scoring.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của tín hiệu xếp hạng tĩnh và phân biệt chúng với điều kiện lọc bắt buộc hoặc tín hiệu cá nhân hóa động.
-2. Phân biệt mapping `rank_feature` (một tín hiệu số) và `rank_features` (nhiều tín hiệu có tên trong một field).
-3. Khai báo các tín hiệu dương và tín hiệu mà giá trị thấp được ưu tiên qua `positive_score_impact`.
-4. Dùng `rank_feature` query với các hàm `saturation`, `log` và `sigmoid`.
-5. Ghép tín hiệu tĩnh vào `bool.should` để điều chỉnh thứ hạng mà không loại document chỉ vì thiếu một tín hiệu tùy chọn.
-6. Hiểu cách boost, BM25 và nhiều tín hiệu cùng đóng góp vào `_score`.
-7. Kiểm tra kết quả bằng `_explain`, dataset đối chứng và các chỉ số đánh giá xếp hạng.
-8. Chọn cách lưu, cập nhật và vận hành tín hiệu trong ứng dụng Java/Spring Data Elasticsearch.
+1. Explain the role of static ranking signals and distinguish them from mandatory filter conditions or dynamic personalization signals.
+2. Distinguish `rank_feature` (a single numeric signal) and `rank_features` (multiple named signals in one field) mappings.
+3. Declare positive signals and signals where lower values are preferred via `positive_score_impact`.
+4. Use the `rank_feature` query with `saturation`, `log`, and `sigmoid` functions.
+5. Place static signals inside `bool.should` to adjust rankings without excluding documents simply for lacking an optional signal.
+6. Understand how boosts, BM25, and multiple signals combine into `_score`.
+7. Inspect results using `_explain`, benchmark datasets, and ranking evaluation metrics.
+8. Choose how to store, update, and operate signals in Java/Spring Data Elasticsearch applications.
 
-Bài sử dụng Elasticsearch REST API trong Kibana Dev Tools. Tên query, mapping và tham số cần được đối chiếu với phiên bản cluster thực tế; các ví dụ dưới đây dùng những thành phần chuẩn của Elasticsearch.
+This lesson uses the Elasticsearch REST API in Kibana Dev Tools. Query names, mappings, and parameters should be verified against your actual cluster version; the examples below use standard Elasticsearch components.
 
-## 1. Từ kết quả tìm kiếm đến thứ hạng phù hợp
+## 1. From Search Results to Appropriate Ranking
 
-Giả sử người dùng tìm `Elasticsearch`. Một index có bốn bài viết đều liên quan:
+Suppose a user searches for `Elasticsearch`. An index has four relevant articles:
 
-- Bài A: nội dung cơ bản, được đọc nhiều và được biên tập xác minh.
-- Bài B: nội dung thực hành, ít lượt đọc hơn nhưng chất lượng biên tập cao.
-- Bài C: nội dung nâng cao, độ phổ biến trung bình.
-- Bài D: nội dung cũ, chưa được xác minh và ít người đọc.
+- Article A: foundational content, widely read and editorially verified.
+- Article B: hands-on content, fewer reads yet high editorial quality.
+- Article C: advanced content, moderate popularity.
+- Article D: old content, unverified and rarely read.
 
-Query full-text có thể tìm thấy cả bốn bài. BM25 và những yếu tố liên quan tới nội dung giúp xếp hạng dựa trên mức độ khớp term. Tuy nhiên, sản phẩm có thể muốn ưu tiên bài được xác minh hoặc có tín hiệu phổ biến tốt, miễn là những tín hiệu đó không lấn át relevance của truy vấn.
+A full-text query can find all four articles. BM25 and content-related factors help rank by term match degree. However, the product may want to prioritize verified articles or those with strong popularity signals, as long as those signals do not overwhelm query relevance.
 
-Một mô hình xếp hạng có thể kết hợp:
+A ranking model might combine:
 
 ```text
-Điểm tìm kiếm nội dung
+Content search score
         +
-Tín hiệu phổ biến
+Popularity signal
         +
-Tín hiệu chất lượng biên tập
+Editorial quality signal
         +
-Tín hiệu uy tín nguồn
+Source authority signal
         ↓
-Thứ hạng cuối cùng
+Final ranking
 ```
 
-Đây là mô hình khái niệm. Elasticsearch không tự hiểu ý nghĩa nghiệp vụ của các trường số; ứng dụng phải xác định tín hiệu, chuẩn hóa giá trị và chọn cách đưa chúng vào scoring.
+This is a conceptual model. Elasticsearch does not inherently understand the business meaning of numeric fields; the application must define signals, normalize values, and choose how to incorporate them into scoring.
 
-### 1.1. Tín hiệu tĩnh là gì?
+### 1.1. What Is a Static Signal?
 
-Trong bài này, **tín hiệu tĩnh** là giá trị gắn với document và tương đối ổn định trong một khoảng thời gian, được tính trước hoặc cập nhật theo chu kỳ. Ví dụ:
+In this lesson, a **static signal** is a value attached to a document that remains relatively stable over a period of time, precomputed or updated periodically. Examples:
 
-| Tín hiệu | Ví dụ giá trị | Cách hiểu |
+| Signal | Example Value | Interpretation |
 |---|---:|---|
-| `popularity` | 90 | Mức phổ biến tổng hợp của nội dung |
-| `editorial_quality` | 8 | Điểm chất lượng do quy trình biên tập đánh giá |
-| `source_authority` | 6 | Độ uy tín của nguồn |
-| `engagement_score` | 15 | Tín hiệu tương tác đã tổng hợp |
-| `freshness_score` | 4.2 | Điểm mới được tính trước từ thời gian xuất bản |
-| `url_length` | 18 | Độ dài URL; trong một số hệ thống giá trị thấp hơn được ưu tiên |
+| `popularity` | 90 | Aggregated content popularity |
+| `editorial_quality` | 8 | Quality score assigned by editorial review |
+| `source_authority` | 6 | Trustworthiness of the source |
+| `engagement_score` | 15 | Aggregated engagement signal |
+| `freshness_score` | 4.2 | Precomputed freshness score from publication time |
+| `url_length` | 18 | URL length; in some systems lower values are preferred |
 
-Tín hiệu tĩnh thường được lưu trong document và không phụ thuộc trực tiếp vào người đang tìm kiếm. Chúng khác với tín hiệu động như vị trí người dùng, thiết bị, lịch sử cá nhân hoặc ngữ cảnh phiên truy cập.
+Static signals are typically stored inside the document and do not depend directly on who is searching. They differ from dynamic signals such as user location, device, personal history, or session context.
 
-### 1.2. Tín hiệu xếp hạng không phải điều kiện đủ điều kiện
+### 1.2. A Ranking Signal Is Not an Eligibility Condition
 
-Phải phân biệt hai loại logic:
+You must distinguish two kinds of logic:
 
-- **Eligibility / hard constraint:** document có được phép xuất hiện hay không, ví dụ tenant, quyền truy cập, trạng thái published, sản phẩm đang bị ẩn. Dùng `filter` hoặc cơ chế security thích hợp.
-- **Ranking signal:** trong số document đã đủ điều kiện, document nào nên đứng cao hơn. Dùng query scoring như `rank_feature`.
+- **Eligibility / hard constraint:** whether a document is allowed to appear—for example, tenant, access permissions, `published` status, or hidden products. Use `filter` or an appropriate security mechanism.
+- **Ranking signal:** among eligible documents, which should rank higher. Use scoring queries such as `rank_feature`.
 
-Ví dụ, document `draft` không được phép xuất hiện với người dùng cuối. Không nên chỉ gán điểm chất lượng thấp rồi hy vọng nó rơi xuống cuối trang; hãy loại bằng filter hoặc chính sách truy cập. Ngược lại, popularity thấp thường không phải lý do để loại document; nó chỉ là tín hiệu xếp hạng.
+For instance, a `draft` document must not appear to end users. Do not merely assign a low quality score hoping it falls to the bottom of the page; exclude it via filters or access policies. Conversely, low popularity is usually not a reason to exclude a document; it is merely a ranking signal.
 
-## 2. Rank Feature và Rank Features
+## 2. Rank Feature and Rank Features
 
-### 2.1. `rank_feature` — một tín hiệu số trên một field
+### 2.1. `rank_feature` — One Numeric Signal Per Field
 
-Nếu mỗi tín hiệu có field riêng, mapping có thể khai báo:
+If each signal has its own field, the mapping can be declared as:
 
 ```json
 {
@@ -95,17 +95,17 @@ Nếu mỗi tín hiệu có field riêng, mapping có thể khai báo:
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `popularity_rank`: giá trị càng lớn càng có lợi cho điểm số theo cấu hình mặc định.
-- `editorial_rank`: một tín hiệu chất lượng độc lập.
-- `url_length_rank`: giá trị thấp hơn được ưu tiên vì `positive_score_impact` là `false`.
+- `popularity_rank`: higher values benefit the score under the default configuration.
+- `editorial_rank`: an independent quality signal.
+- `url_length_rank`: lower values are preferred because `positive_score_impact` is `false`.
 
-Một field `rank_feature` được tối ưu cho ranking query, không phải một field số tổng quát cho mọi phép toán. Nếu ứng dụng còn cần sort, range query hoặc aggregation theo giá trị thô, hãy lưu thêm một field số thông thường phù hợp.
+A `rank_feature` field is optimized for ranking queries, not as a general-purpose numeric field for arbitrary operations. If the application also needs sorting, range queries, or aggregations on the raw value, store a regular numeric field alongside it.
 
-### 2.2. `rank_features` — nhiều tín hiệu có tên trong một field
+### 2.2. `rank_features` — Multiple Named Signals in One Field
 
-Nếu mỗi document có nhiều feature khác nhau, có thể dùng object kiểu `rank_features`:
+If each document carries many different features, you can use a `rank_features` object:
 
 ```json
 {
@@ -132,38 +132,38 @@ Document:
 }
 ```
 
-Mỗi key trong object biểu diễn một feature. Có thể truy vấn riêng từng feature bằng tên đầy đủ, ví dụ `ranking_signals.popularity`.
+Each key in the object represents a feature. You can query individual features by full path, e.g., `ranking_signals.popularity`.
 
-### 2.3. Khi nào dùng mỗi loại?
+### 2.3. When to Use Each Type?
 
-| Tiêu chí | `rank_feature` | `rank_features` |
+| Criterion | `rank_feature` | `rank_features` |
 |---|---|---|
-| Số tín hiệu | Một tín hiệu trên mỗi field | Nhiều tín hiệu có tên trong một object |
-| Mapping | Field chuyên biệt | Một field object chứa feature map |
-| Query | `rank_feature` với tên field | `rank_feature` với path tới feature |
-| Dễ đọc schema | Rõ ràng khi số tín hiệu ít và cố định | Gọn khi có nhiều tín hiệu cùng nhóm |
-| Vận hành | Mỗi tín hiệu có field riêng | Tín hiệu được nhóm dưới một field |
+| Signal count | One signal per field | Multiple named signals in one object |
+| Mapping | Dedicated field | One object field holding a feature map |
+| Query | `rank_feature` with field name | `rank_feature` with path to feature |
+| Schema readability | Clear when signals are few and fixed | Compact when many signals belong to one group |
+| Operations | Each signal has its own field | Signals grouped under one field |
 
-Không có lựa chọn tốt cho mọi schema. Nếu các tín hiệu có chủ sở hữu, chu kỳ cập nhật hoặc chính sách khác nhau, field riêng có thể dễ quản trị hơn. Nếu tín hiệu là một tập có tên được chuẩn hóa, `rank_features` giúp mapping gọn hơn.
+Neither option fits every schema. If signals have different owners, update cadences, or policies, separate fields can be easier to govern. If signals form a standardized named set, `rank_features` keeps the mapping cleaner.
 
-### 2.4. Giá trị phải dương
+### 2.4. Values Must Be Positive
 
-`rank_feature` và `rank_features` được thiết kế cho các giá trị số dương. Giá trị bằng 0 hoặc âm không được lập chỉ mục như feature hợp lệ cho query ranking.
+`rank_feature` and `rank_features` are designed for positive numeric values. Zero or negative values are not indexed as valid features for ranking queries.
 
-Do đó:
+Therefore:
 
-- Giá trị popularity bằng 0 có thể được biểu diễn bằng **không có feature**; query ranking không nhận được đóng góp từ feature đó.
-- Không lưu giá trị âm để biểu diễn “phản tác động”; hãy dùng `positive_score_impact: false` với một đại lượng dương mà giá trị thấp được ưu tiên, hoặc chuyển đổi dữ liệu thành một feature dương có ý nghĩa.
-- Nếu cần phân biệt “chưa có dữ liệu” với “điểm bằng 0”, lưu thêm trạng thái/field nghiệp vụ thông thường.
-- Kiểm tra pipeline ingest để không vô tình gửi 0, số âm, null hoặc kiểu không hợp lệ.
+- A popularity value of 0 can be represented by **omitting the feature**; ranking queries receive no contribution from that feature.
+- Do not store negative values to express “negative impact”; use `positive_score_impact: false` on a positive quantity where lower values are preferred, or transform the data into a meaningful positive feature.
+- If you need to distinguish “no data yet” from “score of 0,” store an additional regular status/business field.
+- Validate ingestion pipelines to avoid accidentally sending 0, negative numbers, `null`, or invalid types.
 
-Không dùng giá trị giả rất nhỏ chỉ để ép một feature xuất hiện nếu điều đó làm sai semantics hoặc gây nhiễu điểm số.
+Do not insert tiny dummy values just to force a feature to exist if doing so distorts semantics or introduces score noise.
 
 ## 3. Rank Feature Query
 
-### 3.1. Cú pháp cơ bản
+### 3.1. Basic Syntax
 
-`rank_feature` query dùng một field có mapping phù hợp:
+The `rank_feature` query targets a field with an appropriate mapping:
 
 ```http
 GET /articles/_search
@@ -176,13 +176,13 @@ GET /articles/_search
 }
 ```
 
-Query này tìm những document có feature được lập chỉ mục và tính score theo giá trị feature cùng hàm ranking mặc định của query.
+This query finds documents with the feature indexed and computes scores using the feature value and the query's default ranking function.
 
-Nếu muốn kết hợp với full-text, thường đặt query này trong `bool.should` để feature bổ sung điểm cho những document vốn đã khớp nội dung.
+To combine with full-text search, usually place this query inside `bool.should` so the feature adds score for documents that already match content.
 
-### 3.2. `rank_features` query theo tên feature
+### 3.2. Querying `rank_features` by Feature Name
 
-Với mapping `ranking_signals` kiểu `rank_features`, query một feature cụ thể:
+With a `ranking_signals` mapping of type `rank_features`, query a specific feature:
 
 ```http
 GET /articles/_search
@@ -195,15 +195,15 @@ GET /articles/_search
 }
 ```
 
-Tên field phải trỏ tới feature có trong object. Nếu document không có key `popularity` hoặc giá trị không được lập chỉ mục, query đó không tạo hit khi dùng độc lập.
+The field name must point to a feature inside the object. If a document lacks the `popularity` key or its value was not indexed, this query produces no hit when used standalone.
 
-Khi đưa vào `should` tùy chọn của một bool query có `must`/`filter`, document thiếu feature vẫn có thể được trả về nhờ các điều kiện bắt buộc khác; nó chỉ không nhận đóng góp điểm từ feature bị thiếu.
+When placed inside an optional `should` clause of a `bool` query that has `must`/`filter`, a document missing the feature can still be returned via the mandatory clauses; it simply receives no score contribution from the missing feature.
 
-### 3.3. Query cần chạy trong scoring context
+### 3.3. The Query Must Run in Scoring Context
 
-`rank_feature` được thiết kế để tác động tới relevance score. Nếu đặt nó trong `filter` hoặc một filter context khác, score của nó bị bỏ qua và mục tiêu ranking không còn ý nghĩa.
+`rank_feature` is designed to influence relevance scores. If placed inside `filter` or another filter context, its score is ignored and the ranking goal is defeated.
 
-Ví dụ cấu trúc phù hợp:
+Appropriate structure example:
 
 ```json
 {
@@ -222,23 +222,23 @@ Ví dụ cấu trúc phù hợp:
 }
 ```
 
-Document phải khớp title và status. Popularity chỉ tăng điểm; nó không trở thành điều kiện bắt buộc.
+Documents must match `title` and `status`. Popularity only boosts scores; it does not become a mandatory requirement.
 
-## 4. Các hàm scoring cho Rank Feature
+## 4. Scoring Functions for Rank Feature
 
-Một feature thô thường có phân phối lệch: vài document có giá trị rất lớn, phần lớn có giá trị nhỏ. Nếu dùng trực tiếp giá trị thô làm điểm, một số document có thể lấn át tín hiệu relevance. Rank Feature query hỗ trợ các hàm biến đổi để điều chỉnh mức tăng điểm.
+Raw features often have skewed distributions: a few documents have huge values while most have small values. Using raw values directly as scores can allow a handful of documents to overwhelm relevance signals. The `rank_feature` query supports transformation functions to shape score growth.
 
 ### 4.1. Saturation
 
-Hàm `saturation` tăng điểm khi feature tăng, nhưng mức tăng dần chậm lại. Với feature dương `S` và pivot `P`, dạng cơ bản là:
+The `saturation` function increases the score as the feature grows, with diminishing returns. For a positive feature `S` and pivot `P`, the basic form is:
 
 \[
 f(S)=\frac{S}{S+P}
 \]
 
-Khi `S = P`, giá trị hàm bằng 0.5. Khi `S` tăng rất lớn so với `P`, điểm tiến gần giới hạn thay vì tăng không giới hạn.
+When `S = P`, the function equals 0.5. As `S` grows much larger than `P`, the score approaches an upper bound rather than growing indefinitely.
 
-Ví dụ:
+Example:
 
 ```http
 GET /articles/_search
@@ -255,9 +255,9 @@ GET /articles/_search
 }
 ```
 
-`pivot: 10` xác định thang mà tín hiệu bắt đầu bão hòa. `boost` điều chỉnh trọng số đóng góp của query. Nên chọn pivot theo phân phối feature thực tế, không lấy một con số tùy ý.
+`pivot: 10` defines the scale at which the signal begins to saturate. `boost` adjusts the query's contribution weight. Choose `pivot` according to the actual feature distribution rather than picking an arbitrary number.
 
-| Feature `S` | Pivot `P` | Saturation gần đúng |
+| Feature `S` | Pivot `P` | Approximate Saturation |
 |---:|---:|---:|
 | 1 | 10 | 0.091 |
 | 5 | 10 | 0.333 |
@@ -265,11 +265,11 @@ GET /articles/_search
 | 30 | 10 | 0.750 |
 | 90 | 10 | 0.900 |
 
-Bảng minh họa giá trị hàm, không phải `_score` cuối cùng của một bool query. Score cuối còn phụ thuộc boost, query khác và cách kết hợp.
+The table illustrates function values, not the final `_score` of a `bool` query. Final scores depend on boosts, other queries, and combination rules.
 
 ### 4.2. Log
 
-Hàm `log` tăng điểm theo dạng logarit, làm giảm ảnh hưởng biên của những giá trị feature rất lớn so với cách dùng giá trị thô. Ví dụ:
+The `log` function grows logarithmically, reducing the marginal impact of very large feature values compared to raw values. Example:
 
 ```http
 GET /articles/_search
@@ -285,11 +285,11 @@ GET /articles/_search
 }
 ```
 
-`scaling_factor` điều chỉnh thang biến đổi. Chọn scaling factor dựa trên phân phối feature và đánh giá thứ hạng; không nên suy luận rằng cùng một giá trị sẽ tạo ra score phù hợp cho mọi corpus.
+`scaling_factor` adjusts the transformation scale. Pick `scaling_factor` based on feature distribution and ranking evaluation; do not assume the same value produces appropriate scores for every corpus.
 
 ### 4.3. Sigmoid
 
-`sigmoid` tạo đường cong tăng có khả năng điều chỉnh vị trí chuyển tiếp và độ dốc:
+`sigmoid` creates an S-shaped growth curve with tunable transition point and slope:
 
 ```http
 GET /articles/_search
@@ -307,28 +307,28 @@ GET /articles/_search
 }
 ```
 
-- `pivot` xác định vùng feature mà hàm chuyển tiếp tập trung.
-- `exponent` điều chỉnh hình dạng/độ dốc của đường cong.
-- `boost` điều chỉnh trọng số query trong score kết hợp.
+- `pivot` locates the feature region where the curve transitions.
+- `exponent` adjusts the shape/steepness of the curve.
+- `boost` scales the query's weight in the combined score.
 
-Dùng sigmoid khi muốn điều chỉnh linh hoạt hơn một hàm saturation cơ bản. Luôn kiểm tra phiên bản Elasticsearch và query validation cho tham số hỗ trợ.
+Use `sigmoid` when you want more flexible shaping than basic `saturation`. Always verify your Elasticsearch version and query validation for supported parameters.
 
-### 4.4. Chọn hàm theo phân phối tín hiệu
+### 4.4. Choosing a Function by Signal Distribution
 
-| Phân phối/nhu cầu | Hàm có thể thử | Lý do |
+| Distribution / Need | Function to Try | Reason |
 |---|---|---|
-| Giá trị tăng có lợi nhưng lợi ích giảm dần | Saturation | Tránh một feature rất lớn áp đảo |
-| Phân phối lệch mạnh, đuôi dài | Log | Nén chênh lệch ở vùng giá trị lớn |
-| Cần kiểm soát vùng chuyển tiếp và độ dốc | Sigmoid | Điều chỉnh hình dạng scoring |
-| Tín hiệu cần ưu tiên giá trị thấp | Kết hợp `positive_score_impact: false` với hàm phù hợp | Đảo chiều tác động của feature |
+| Higher values help with diminishing returns | Saturation | Prevents one huge feature from dominating |
+| Heavily skewed distribution, long tail | Log | Compresses gaps in the high-value range |
+| Need control over transition region and slope | Sigmoid | Tunes scoring curve shape |
+| Signal where lower values are preferred | Pair `positive_score_impact: false` with an appropriate function | Reverses the feature's direction of impact |
 
-Không có hàm nào tự động tạo ranking tốt. Hàm chỉ biến đổi tín hiệu; chất lượng phụ thuộc dữ liệu, ngữ nghĩa và trọng số được kiểm thử.
+No function automatically produces good ranking. Functions only transform signals; quality depends on data, semantics, and tested weights.
 
-## 5. Tín hiệu có tác động dương và âm
+## 5. Signals with Positive and Negative Impact
 
-### 5.1. Mặc định: giá trị cao có lợi
+### 5.1. Default: Higher Values Help
 
-Với mapping:
+With mapping:
 
 ```json
 {
@@ -338,11 +338,11 @@ Với mapping:
 }
 ```
 
-Elasticsearch hiểu giá trị cao hơn là tín hiệu có tác động dương tới score. Ví dụ popularity 90 có xu hướng đóng góp nhiều điểm hơn popularity 10 theo cùng hàm scoring.
+Elasticsearch treats higher values as having a positive impact on score. For example, popularity 90 tends to contribute more points than popularity 10 under the same scoring function.
 
-### 5.2. Giá trị thấp được ưu tiên
+### 5.2. Lower Values Preferred
 
-Một số feature có ý nghĩa ngược: giá trị càng nhỏ càng tốt. Ví dụ URL dài hơn có thể kém thuận tiện trong một hệ thống cụ thể. Có thể khai báo:
+Some features have an inverse meaning: smaller values are better. For example, longer URLs might be less convenient in a particular system. You can declare:
 
 ```json
 {
@@ -369,25 +369,25 @@ GET /articles/_search
 }
 ```
 
-`positive_score_impact: false` báo rằng feature có tác động nghịch tới score: giá trị thấp hơn được ưu tiên. Giá trị vẫn phải dương; không nhập số âm để thể hiện tác động âm.
+`positive_score_impact: false` indicates the feature has an inverse effect on score: lower values are favored. Values must still be positive; never insert negative numbers to represent negative impact.
 
-Đây là một tín hiệu ví dụ. Trong nhiều sản phẩm, URL length không có ý nghĩa đủ mạnh để ảnh hưởng relevance; chỉ nên dùng khi có bằng chứng từ đánh giá tìm kiếm.
+This is an example signal. In many products, URL length is not meaningful enough to affect relevance; only use it with evidence from search evaluation.
 
-### 5.3. Không biến điều kiện bắt buộc thành tín hiệu âm
+### 5.3. Do Not Turn Mandatory Constraints into Negative Signals
 
-Ví dụ sản phẩm hết hàng:
+Example of out-of-stock products:
 
-- Nếu sản phẩm hết hàng **không được xuất hiện**, dùng filter `in_stock: true`.
-- Nếu sản phẩm hết hàng vẫn được hiển thị nhưng xếp thấp hơn, có thể thiết kế tín hiệu availability riêng, đồng thời bảo đảm trải nghiệm và quy tắc nghiệp vụ.
-- Nếu sản phẩm bị cấm bán, không được chỉ giảm điểm; phải áp dụng điều kiện loại trừ/phân quyền phù hợp.
+- If out-of-stock products **must not appear**, use an `in_stock: true` filter.
+- If out-of-stock products may still appear but rank lower, design a dedicated availability signal while protecting UX and business rules.
+- If products are restricted from sale, do not merely lower their score; enforce the appropriate exclusion/authorization conditions.
 
-Một feature score không phải cơ chế kiểm soát eligibility.
+A feature score is not an eligibility control mechanism.
 
-## 6. Ghép Rank Feature với BM25 bằng Bool Query
+## 6. Combining Rank Feature with BM25 via Bool Query
 
-### 6.1. Tìm nội dung trước, tăng điểm bằng tín hiệu
+### 6.1. Match Content First, Boost with Signals
 
-Ví dụ:
+Example:
 
 ```http
 GET /articles/_search
@@ -434,140 +434,140 @@ GET /articles/_search
 }
 ```
 
-Diễn giải:
+Interpretation:
 
-- `must` tìm bài có title liên quan tới Elasticsearch; query full-text đóng góp score.
-- `filter` chỉ cho phép trạng thái published.
-- `should` bổ sung điểm từ popularity và editorial quality.
-- `minimum_should_match: 0` làm rõ rằng hai tín hiệu là tùy chọn; document không có một feature vẫn có thể xuất hiện nếu thỏa must/filter.
+- `must` finds articles whose title relates to Elasticsearch; the full-text query contributes score.
+- `filter` allows only `published` status.
+- `should` adds score from popularity and editorial quality.
+- `minimum_should_match: 0` makes explicit that both signals are optional; documents lacking a feature can still appear if they satisfy `must`/`filter`.
 
-Trong cấu trúc này, rank feature điều chỉnh thứ hạng trong tập đã đủ điều kiện. Nó không được dùng để thay thế relevance của nội dung.
+In this structure, `rank_feature` adjusts rankings within the eligible set. It is not used to replace content relevance.
 
-### 6.2. Vì sao nên đặt rank feature trong should?
+### 6.2. Why Place `rank_feature` in `should`?
 
-Nếu đặt một rank_feature query vào `must`, document thiếu feature đó có thể không khớp query và bị loại. Đây thường là hành vi không mong muốn khi feature chỉ là tín hiệu tùy chọn.
+If you place a `rank_feature` query in `must`, documents lacking that feature may fail to match and be excluded. That is usually undesirable when the feature is only an optional signal.
 
-Ví dụ:
-- Document cũ chưa có field popularity.
-- Một nguồn mới chưa có điểm editorial.
-- Một số loại document không áp dụng feature nhất định.
+Examples:
+- Older documents without a `popularity` field yet.
+- A new source without an editorial score yet.
+- Certain document types where a specific feature does not apply.
 
-Đặt feature trong `should` với minimum bằng 0 giúp thiếu feature không tự động loại document. Document có feature được thêm điểm; document thiếu feature vẫn có thể khớp các điều kiện bắt buộc.
+Placing features in `should` with minimum 0 ensures missing features do not automatically drop documents. Documents with the feature get extra score; documents missing it can still match mandatory clauses.
 
-### 6.3. Quy tắc mặc định của should
+### 6.3. Default `should` Rules
 
-Nếu bool có `must` hoặc `filter` và có `should` nhưng không khai báo `minimum_should_match`, mặc định là 0. Khi bool chỉ có `should`, mặc định là 1.
+If a `bool` query has `must` or `filter` along with `should`, and `minimum_should_match` is omitted, it defaults to 0. When `bool` has only `should`, the default is 1.
 
-Dù đã biết quy tắc, nên khai báo tường minh:
+Even knowing this rule, declare it explicitly:
 
-- `minimum_should_match: 0` nếu chỉ muốn tăng điểm.
-- `minimum_should_match: 1` nếu ít nhất một feature/nhánh phải khớp.
-- Giá trị lớn hơn nếu nghiệp vụ yêu cầu số lượng tín hiệu tối thiểu.
+- `minimum_should_match: 0` if only boosting scores.
+- `minimum_should_match: 1` if at least one feature/branch must match.
+- Higher values if business logic requires a minimum number of signals.
 
-Đừng để việc thêm một filter trong tương lai vô tình thay đổi ý nghĩa của `should`.
+Do not let adding a future `filter` accidentally change the semantics of `should`.
 
-### 6.4. Nhiều tín hiệu cùng đóng góp
+### 6.4. Multiple Signals Contributing Together
 
-Khi nhiều rank_feature query cùng khớp trong `should`, các đóng góp scoring được kết hợp vào score bool cùng các query scoring khác. Không nên giả định giá trị feature được cộng trực tiếp vào BM25 ở dạng thô; mỗi query có hàm biến đổi và boost riêng.
+When multiple `rank_feature` queries match inside `should`, their scoring contributions combine into the `bool` score alongside other scoring queries. Do not assume feature values are added directly to BM25 in raw form; each query has its own transformation function and boost.
 
-Cần cân bằng các nguồn điểm:
+You must balance score sources:
 
-- BM25 có thể thay đổi theo độ dài title, tần suất term và corpus.
-- Popularity có thể có phân phối lệch mạnh.
-- Editorial score có thể nằm trong thang nhỏ.
-- Source authority có thể được cập nhật không thường xuyên.
+- BM25 varies by title length, term frequency, and corpus.
+- Popularity may have a strongly skewed distribution.
+- Editorial scores may sit on a small scale.
+- Source authority may update infrequently.
 
-Dùng `_explain` để xem đóng góp thực tế và đánh giá thứ hạng trên tập truy vấn đại diện.
+Use `_explain` to inspect actual contributions and evaluate rankings across a representative query set.
 
-## 7. Rank Feature và các cách điều chỉnh score khác
+## 7. Rank Feature vs. Other Score Adjustment Approaches
 
-### 7.1. So sánh với field_value_factor
+### 7.1. Comparing with `field_value_factor`
 
-`field_value_factor` trong `function_score` có thể dùng một field số thông thường để biến đổi giá trị và tác động tới score. Nó phù hợp khi ứng dụng cần tái sử dụng field số đã có, có doc values hoặc cần các modifier khác.
+`field_value_factor` inside `function_score` can use ordinary numeric fields to transform values and influence scores. It fits when the application needs to reuse existing numeric fields with doc values or needs other modifiers.
 
-`rank_feature` được thiết kế riêng cho ranking feature dương và có cách lưu/truy vấn tối ưu cho mục đích này. Nếu feature chủ yếu dùng để tăng relevance, đây thường là lựa chọn đáng cân nhắc.
+`rank_feature` is built specifically for positive ranking features and uses storage/query structures optimized for this purpose. If a feature is primarily used to boost relevance, it is often worth considering.
 
-### 7.2. So sánh với script_score
+### 7.2. Comparing with `script_score`
 
-`script_score` cho phép biểu diễn công thức tùy biến hơn, kết hợp nhiều field hoặc logic phức tạp. Đổi lại, script scoring có thể tốn tài nguyên và cần kiểm soát chặt chẽ.
+`script_score` can express more customized formulas combining multiple fields or complex logic. In return, script scoring can consume significant resources and needs tight control.
 
-Chọn công cụ theo độ phức tạp:
+Choose the tool based on complexity:
 
-| Nhu cầu | Công cụ có thể phù hợp |
+| Need | Suitable Tool |
 |---|---|
-| Một feature dương chuyên cho ranking | `rank_feature` |
-| Nhiều feature dương có tên trong một object | `rank_features` + `rank_feature` query |
-| Field số hiện có, cần modifier chuẩn | `function_score` + `field_value_factor` |
-| Công thức đặc thù, nhiều phép tính | `script_score` sau khi đánh giá chi phí |
-| Điều kiện bắt buộc/loại trừ | `bool.filter` / `must_not`, không phải scoring function |
+| One positive feature dedicated to ranking | `rank_feature` |
+| Multiple named positive features in one object | `rank_features` + `rank_feature` query |
+| Existing numeric field needing standard modifiers | `function_score` + `field_value_factor` |
+| Custom formula with multiple computations | `script_score` after cost evaluation |
+| Mandatory inclusion/exclusion constraints | `bool.filter` / `must_not`, not scoring functions |
 
-Không nên chuyển mọi bài toán ranking sang script chỉ vì dễ viết một công thức. Dùng cơ chế chuyên biệt trước, rồi mới tăng độ tùy biến khi có yêu cầu đo được.
+Do not move every ranking problem to scripts just because writing a formula feels easy. Start with specialized mechanisms, increasing customization only when backed by measurable needs.
 
-### 7.3. Rank Feature không thay thế sort theo field
+### 7.3. Rank Feature Does Not Replace Field Sorting
 
-Nếu ứng dụng cần sắp xếp **đúng theo giá trị thô** như popularity giảm dần, sort trên field số thông thường có thể phù hợp hơn. Rank feature query biến giá trị thành điểm số, kết hợp với những query khác và không phải một phép sort raw-value.
+If the application needs sorting **strictly by raw value**, such as popularity descending, sorting on an ordinary numeric field may be more appropriate. `rank_feature` turns values into scores, combines them with other queries, and is not a raw-value sort.
 
-Nếu cần cả hai:
-- Lưu `popularity_rank` kiểu `rank_feature` để dùng trong scoring.
-- Lưu `popularity_value` kiểu `long` hoặc kiểu số phù hợp để sort, range và aggregation.
+If you need both:
+- Store `popularity_rank` as `rank_feature` for scoring.
+- Store `popularity_value` as `long` or an appropriate numeric type for sorting, range filters, and aggregations.
 
-Đổi lại, dữ liệu có thể được lưu hai lần; pipeline cập nhật phải giữ hai field đồng bộ.
+The trade-off is storing data twice; update pipelines must keep both fields synchronized.
 
-## 8. Thiết kế và quản trị tín hiệu tĩnh
+## 8. Designing and Governing Static Signals
 
-### 8.1. Định nghĩa ý nghĩa trước khi chọn thang điểm
+### 8.1. Define Semantics Before Picking a Scale
 
-Không nên tạo field `quality_score` mà không có định nghĩa. Cần ghi rõ:
+Do not create a `quality_score` field without a definition. Document clearly:
 
-- Tín hiệu đo điều gì.
-- Giá trị cao/thấp có nghĩa gì.
-- Phạm vi giá trị hợp lệ.
-- Nguồn dữ liệu và cách tính.
-- Chu kỳ cập nhật.
-- Document nào có thể thiếu tín hiệu.
-- Chủ sở hữu nghiệp vụ.
-- Khi nào cần reset hoặc loại bỏ tín hiệu.
+- What the signal measures.
+- What high/low values mean.
+- Valid value range.
+- Data source and computation method.
+- Update cadence.
+- Which documents may lack the signal.
+- Business owner.
+- When the signal should be reset or retired.
 
-Ví dụ `popularity_rank` có thể là điểm tổng hợp từ lượt đọc trong 30 ngày, đã điều chỉnh theo loại nội dung. Đó là định nghĩa riêng của sản phẩm, không phải một chỉ số có sẵn của Elasticsearch.
+For example, `popularity_rank` might be an aggregated score of 30-day reads adjusted by content type. That is a product-specific definition, not a built-in Elasticsearch metric.
 
-### 8.2. Chuẩn hóa và kiểm soát outlier
+### 8.2. Normalization and Outlier Control
 
-Nếu popularity có giá trị từ 1 đến 10.000.000, còn editorial quality từ 1 đến 10, không nên dùng cùng một hàm và pivot mà không xem phân phối.
+If popularity ranges from 1 to 10,000,000 while editorial quality ranges from 1 to 10, do not apply the same function and pivot without checking distributions.
 
-Các bước thường cần:
+Typical steps required:
 
-1. Phân tích histogram/percentile của từng feature.
-2. Xác định giá trị ngoại lai và cách clipping/normalization.
-3. Chọn pivot hoặc scaling factor theo thang feature.
-4. Kiểm tra những document có giá trị cực lớn.
-5. Đánh giá score contribution qua `_explain`.
-6. Đo thứ hạng với truy vấn thật và nhãn relevance.
+1. Analyze histograms/percentiles of each feature.
+2. Identify outliers and clipping/normalization strategies.
+3. Choose `pivot` or `scaling_factor` according to the feature's scale.
+4. Inspect documents with extreme values.
+5. Check score contributions via `_explain`.
+6. Measure rankings with real queries and relevance labels.
 
-Saturation giúp giảm ảnh hưởng của outlier, nhưng không thay thế bước hiểu phân phối dữ liệu.
+Saturation reduces outlier impact, but does not replace understanding the data distribution.
 
-### 8.3. Freshness là tín hiệu có thời gian
+### 8.3. Freshness Is a Time-Dependent Signal
 
-Không nên đưa timestamp epoch lớn trực tiếp vào rank feature chỉ vì “mới hơn thì lớn hơn”. Timestamp hiện tại có thể lớn hơn nhiều so với pivot và làm hàm bão hòa gần như giống nhau cho mọi document.
+Do not feed large epoch timestamps directly into `rank_feature` thinking “newer is larger.” Current timestamps can be vastly larger than `pivot`, causing the function to saturate nearly identically for all documents.
 
-Có thể:
-- Tính trước `freshness_score` dương từ tuổi document và cập nhật theo chu kỳ.
-- Dùng decay function nếu cần tính độ mới theo thời điểm query.
-- Dùng range/filter nếu document quá cũ không còn đủ điều kiện xuất hiện.
+Instead, you can:
+- Precompute a positive `freshness_score` from document age and refresh it periodically.
+- Use a decay function if freshness must be computed relative to query time.
+- Use `range`/filters if overly old documents are no longer eligible to appear.
 
-Nếu freshness cần phản ứng theo thời gian thực, tín hiệu được tính trước có thể bị cũ. Hãy chọn chiến lược phù hợp với độ mới yêu cầu.
+If freshness must react in real time, precomputed signals can go stale. Choose a strategy matching the required freshness precision.
 
-### 8.4. Tín hiệu thiếu và dữ liệu chưa hoàn thiện
+### 8.4. Missing Signals and Incomplete Data
 
-Khi document không có feature:
-- Query `rank_feature` chạy độc lập không tạo hit cho document thiếu feature.
-- Trong `bool.should` tùy chọn, document vẫn có thể được trả về qua must/filter nhưng không nhận đóng góp điểm từ feature đó.
-- Nếu thiếu feature là lỗi dữ liệu, cần một quy trình backfill hoặc kiểm tra chất lượng riêng.
+When a document lacks a feature:
+- A standalone `rank_feature` query produces no hit for that document.
+- Inside an optional `bool.should`, the document can still be returned via `must`/`filter` while receiving no score contribution from that feature.
+- If missing features indicate a data error, run a backfill or dedicated quality check.
 
-Đừng mặc định feature thiếu tương đương giá trị 0 trong mọi ngữ cảnh. Nếu nghiệp vụ cần phân biệt “không có dữ liệu” và “điểm thực sự thấp”, lưu thêm field trạng thái.
+Do not assume a missing feature equals 0 in every context. If business logic must distinguish “no data” from “genuinely low score,” store an explicit status field.
 
-### 8.5. Cập nhật feature
+### 8.5. Updating Features
 
-Tín hiệu tĩnh có thể được cập nhật qua Index/Update API hoặc pipeline ingest/batch. Ví dụ cập nhật popularity:
+Static signals can be updated via the Index/Update API or ingest/batch pipelines. Example updating popularity:
 
 ```http
 POST /articles/_update/a01
@@ -579,7 +579,7 @@ POST /articles/_update/a01
 }
 ```
 
-Nếu dùng `rank_features`:
+If using `rank_features`:
 
 ```http
 POST /articles/_update/a01
@@ -593,21 +593,21 @@ POST /articles/_update/a01
 }
 ```
 
-Với object feature, hãy xác minh semantics merge/replace của thao tác update trong client và phiên bản đang dùng; nếu cần cập nhật một key mà bảo toàn các key khác, kiểm tra document sau update để bảo đảm không vô tình ghi đè cả object. Có thể dùng script update hoặc xây lại object đầy đủ theo chính sách ứng dụng.
+With object features, verify the merge/replace semantics of update operations in your client and version; if you need to update one key while preserving others, inspect the document afterward to ensure you do not accidentally overwrite the whole object. You can use scripted updates or rebuild the full object per application policy.
 
-Cập nhật hàng loạt cần cân nhắc Bulk API, refresh cadence và độ trễ để feature mới xuất hiện trong Search. Thay đổi document vẫn chịu cơ chế near-real-time visibility.
+Bulk updates must consider the Bulk API, refresh cadence, and visibility delay in search. Document changes remain subject to near-real-time visibility.
 
-## 9. Thực hành: so sánh BM25 baseline và Rank Feature
+## 9. Hands-On Lab: Comparing BM25 Baseline and Rank Feature
 
-Bài lab dùng Kibana Dev Tools Console. Index riêng là `es-lab-rank-feature-005`. Trước khi tạo:
+This lab uses Kibana Dev Tools Console. The dedicated index is `es-lab-rank-feature-005`. Before creating it:
 
 ```http
 HEAD /es-lab-rank-feature-005
 ```
 
-Nếu index đã tồn tại, chọn một tên mới và thay nhất quán trong mọi request. Không xóa hoặc ghi đè index chứa dữ liệu khác.
+If the index already exists, pick a new name and update it consistently across all requests. Do not delete or overwrite indices holding other data.
 
-### 9.1. Tạo mapping
+### 9.1. Create the Mapping
 
 ```http
 PUT /es-lab-rank-feature-005
@@ -648,20 +648,20 @@ PUT /es-lab-rank-feature-005
 }
 ```
 
-Mapping có:
+The mapping includes:
 
-- Hai field rank feature dương: popularity và editorial.
-- Một field rank feature nghịch: url length.
-- Một object `rank_features` chứa nhiều feature.
-- Một field số thông thường `popularity_value` để minh họa sort/aggregation nếu cần.
+- Two positive `rank_feature` fields: popularity and editorial.
+- One inverse `rank_feature` field: URL length.
+- One `rank_features` object holding multiple features.
+- One ordinary numeric field `popularity_value` to illustrate sorting/aggregations if needed.
 
-Kiểm tra mapping:
+Check the mapping:
 
 ```http
 GET /es-lab-rank-feature-005/_mapping
 ```
 
-### 9.2. Nạp sáu document đối chứng
+### 9.2. Ingest Six Benchmark Documents
 
 ```http
 POST /es-lab-rank-feature-005/_bulk
@@ -679,27 +679,27 @@ POST /es-lab-rank-feature-005/_bulk
 {"title":"Elasticsearch Vector Search","category":"search","status":"published","popularity_rank":5,"editorial_rank":10,"url_length_rank":22,"ranking_signals":{"popularity":5,"editorial_quality":10,"source_authority":8},"popularity_value":5}
 ```
 
-Ý nghĩa dataset:
+Dataset design:
 
-- `d01`: phổ biến cao, editorial khá.
-- `d02`: phổ biến vừa, editorial cao.
-- `d03`: phổ biến khá, editorial thấp hơn.
-- `d04`: phổ biến rất cao nhưng archived; phải bị loại bằng filter.
-- `d05`: phổ biến cao nhưng không liên quan title query.
-- `d06`: popularity thấp nhưng editorial cao.
+- `d01`: high popularity, decent editorial score.
+- `d02`: moderate popularity, high editorial score.
+- `d03`: decent popularity, lower editorial score.
+- `d04`: very high popularity but `archived`; must be excluded by filter.
+- `d05`: high popularity but unrelated to the title query.
+- `d06`: low popularity but high editorial score.
 
-Tất cả feature trong ví dụ đều dương. `d04` được đưa vào để chứng minh tín hiệu xếp hạng không thay thế điều kiện trạng thái.
+All features in the example are positive. `d04` is included to prove ranking signals do not override status constraints.
 
-Kiểm tra Bulk response có `errors: false` và sáu item thành công. Sau đó refresh:
+Verify the Bulk response has `errors: false` and six succeeded items. Then refresh:
 
 ```http
 POST /es-lab-rank-feature-005/_refresh
 GET /es-lab-rank-feature-005/_count
 ```
 
-Kỳ vọng `count: 6`.
+Expect `count: 6`.
 
-### 9.3. T01 — Baseline chỉ dùng BM25 và filter trạng thái
+### 9.3. T01 — Baseline Using Only BM25 and Status Filter
 
 ```http
 POST /es-lab-rank-feature-005/_search
@@ -727,11 +727,11 @@ POST /es-lab-rank-feature-005/_search
 }
 ```
 
-Expected IDs: **`d01`, `d02`, `d03`, `d06`**. `d04` bị loại vì archived; `d05` không khớp title.
+Expected IDs: **`d01`, `d02`, `d03`, `d06`**. `d04` is excluded as archived; `d05` does not match `title`.
 
-Không cố định thứ tự của baseline trong bài học vì BM25 phụ thuộc term statistics và nội dung thực tế. Ghi lại thứ tự thực tế của cluster để làm baseline so sánh trước/sau.
+Do not hardcode the baseline order in the lesson because BM25 depends on term statistics and actual content. Record your cluster's actual order as the baseline for before/after comparison.
 
-### 9.4. T02 — Rank Feature làm tín hiệu phụ trong should
+### 9.4. T02 — Rank Feature as Secondary Signals in `should`
 
 ```http
 POST /es-lab-rank-feature-005/_search
@@ -780,13 +780,13 @@ POST /es-lab-rank-feature-005/_search
 }
 ```
 
-Expected set vẫn là **`d01`, `d02`, `d03`, `d06`**. Rank feature thay đổi score, không thay đổi điều kiện đủ điều kiện vì nó nằm trong `should` tùy chọn.
+Expected set remains **`d01`, `d02`, `d03`, `d06`**. `rank_feature` changes scores without changing eligibility because it sits inside an optional `should`.
 
-Quan sát `_score` và so sánh với T01. Thứ tự cuối là tổng hợp giữa BM25 và các feature; không giả định document popularity cao nhất luôn đứng đầu nếu relevance text và editorial signal khác nhau.
+Observe `_score` and compare with T01. The final order combines BM25 and features; do not assume the highest-popularity document always ranks first if text relevance and editorial signals differ.
 
-### 9.5. T03 — Cô lập popularity để quan sát thứ tự theo feature
+### 9.5. T03 — Isolating Popularity to Observe Feature-Driven Order
 
-Để nhìn rõ tác động của một tín hiệu, chạy query chỉ dùng rank feature trong scoring và filter published:
+To see one signal's effect clearly, run a query using only `rank_feature` for scoring and a `published` filter:
 
 ```http
 POST /es-lab-rank-feature-005/_search
@@ -826,11 +826,11 @@ POST /es-lab-rank-feature-005/_search
 }
 ```
 
-Expected IDs theo score giảm dần: **`d01`, `d03`, `d02`, `d06`**. Vì chỉ popularity feature quyết định score trong nhóm này và saturation tăng đơn điệu theo giá trị dương, thứ tự phải phản ánh popularity 90, 60, 25, 5.
+Expected IDs by descending score: **`d01`, `d03`, `d02`, `d06`**. Since only the popularity feature determines scores in this group and saturation increases monotonically for positive values, the order reflects popularity values 90, 60, 25, 5.
 
-Đây là test cô lập để hiểu feature; query production thường cần kết hợp text relevance, filter và các tín hiệu khác.
+This is an isolation test to understand the feature; production queries normally combine text relevance, filters, and other signals.
 
-### 9.6. T04 — Ưu tiên chất lượng biên tập
+### 9.6. T04 — Prioritizing Editorial Quality
 
 ```http
 POST /es-lab-rank-feature-005/_search
@@ -870,9 +870,9 @@ POST /es-lab-rank-feature-005/_search
 }
 ```
 
-Expected IDs theo score giảm dần: **`d06`, `d02`, `d01`, `d03`** vì editorial values lần lượt 10, 9, 8, 4. Query minh họa việc thay feature có thể thay đổi ưu tiên mà không đổi tập document đủ điều kiện.
+Expected IDs by descending score: **`d06`, `d02`, `d01`, `d03`** because editorial values are 10, 9, 8, 4 respectively. The query illustrates how swapping features changes priority without altering the eligible document set.
 
-### 9.7. T05 — Feature có tác động âm: giá trị thấp được ưu tiên
+### 9.7. T05 — Negative-Impact Feature: Lower Values Preferred
 
 ```http
 POST /es-lab-rank-feature-005/_search
@@ -912,11 +912,11 @@ POST /es-lab-rank-feature-005/_search
 }
 ```
 
-Expected IDs theo score giảm dần: **`d03`, `d01`, `d02`, `d06`**, vì URL length là 10, 12, 18, 22 và mapping đặt `positive_score_impact: false`.
+Expected IDs by descending score: **`d03`, `d01`, `d02`, `d06`**, because URL lengths are 10, 12, 18, 22 and the mapping specifies `positive_score_impact: false`.
 
-Điều này cho thấy giá trị feature vẫn dương, nhưng tác động scoring được đảo chiều theo ý nghĩa đã khai báo.
+This shows feature values remain positive while scoring impact is inverted according to the declared semantics.
 
-### 9.8. T06 — Query một feature trong rank_features
+### 9.8. T06 — Querying a Feature Inside `rank_features`
 
 ```http
 POST /es-lab-rank-feature-005/_search
@@ -956,11 +956,11 @@ POST /es-lab-rank-feature-005/_search
 }
 ```
 
-Expected IDs: **`d01`, `d03`, `d02`, `d06`**. Đây là cùng tín hiệu popularity được lưu dưới key `ranking_signals.popularity` thay vì field riêng.
+Expected IDs: **`d01`, `d03`, `d02`, `d06`**. This is the same popularity signal stored under `ranking_signals.popularity` instead of a dedicated field.
 
-### 9.9. T07 — Thiếu feature không loại document khi đặt trong should
+### 9.9. T07 — Missing Feature Does Not Exclude Documents When Placed in `should`
 
-Để minh họa feature tùy chọn, có thể index thêm document mới không có `editorial_rank` nhưng vẫn published và title khớp. Trong môi trường lab, ví dụ tạo document `d07`:
+To demonstrate optional features, index a new document lacking `editorial_rank` while still `published` with a matching title. In the lab environment, create document `d07`:
 
 ```http
 PUT /es-lab-rank-feature-005/_doc/d07
@@ -977,7 +977,7 @@ PUT /es-lab-rank-feature-005/_doc/d07
 }
 ```
 
-Sau refresh, chạy query:
+After refreshing, run the query:
 
 ```http
 POST /es-lab-rank-feature-005/_search
@@ -1008,11 +1008,11 @@ POST /es-lab-rank-feature-005/_search
 }
 ```
 
-`d07` vẫn có thể xuất hiện vì nó thỏa must/filter; nó chỉ không nhận score contribution từ `editorial_rank`. Nếu chuyển rank_feature đó sang `must`, document thiếu feature sẽ không thỏa điều kiện query con.
+`d07` can still appear because it satisfies `must`/`filter`; it simply receives no score contribution from `editorial_rank`. Moving that `rank_feature` into `must` would prevent documents lacking the feature from satisfying the sub-query.
 
-### 9.10. T08 — So sánh sort raw value với score feature
+### 9.10. T08 — Comparing Raw Value Sort with Feature Scoring
 
-Nếu cần sort đúng theo popularity thô, dùng field số thường:
+If you need to sort strictly by raw popularity, use a regular numeric field:
 
 ```http
 POST /es-lab-rank-feature-005/_search
@@ -1031,54 +1031,54 @@ POST /es-lab-rank-feature-005/_search
 }
 ```
 
-Đây là sort theo `popularity_value`, không phải rank_feature scoring. Nó không cộng popularity vào BM25; sort sẽ ưu tiên giá trị thô theo thứ tự được chỉ định.
+This sorts by `popularity_value`, not `rank_feature` scoring. It does not add popularity to BM25; sorting strictly orders by raw values as specified.
 
-Nếu mục tiêu là kết hợp relevance text và popularity, dùng rank_feature trong scoring. Nếu mục tiêu là sắp xếp tuyệt đối theo giá trị popularity, dùng numeric sort. Hai hành vi có semantics khác nhau.
+If the goal is combining text relevance and popularity, use `rank_feature` in scoring. If the goal is absolute ordering by popularity values, use numeric sorting. The two behaviors have different semantics.
 
-## 10. So sánh kết quả và đánh giá ranking
+## 10. Comparing Results and Evaluating Ranking
 
-### 10.1. Expected IDs và thứ tự
+### 10.1. Expected IDs and Order
 
-| Test | Query | Expected set/order |
+| Test | Query | Expected Set/Order |
 |---|---|---|
-| T01 | BM25 baseline + status published | `d01, d02, d03, d06`; thứ tự ghi nhận từ cluster |
-| T02 | BM25 + popularity + editorial trong should | Cùng tập `d01, d02, d03, d06`; thứ tự theo score thực tế |
-| T03 | Chỉ popularity rank feature | `d01, d03, d02, d06` |
-| T04 | Chỉ editorial rank feature | `d06, d02, d01, d03` |
-| T05 | Negative impact của URL length | `d03, d01, d02, d06` |
+| T01 | BM25 baseline + status published | `d01, d02, d03, d06`; record order from cluster |
+| T02 | BM25 + popularity + editorial in `should` | Same set `d01, d02, d03, d06`; order by actual score |
+| T03 | Popularity `rank_feature` only | `d01, d03, d02, d06` |
+| T04 | Editorial `rank_feature` only | `d06, d02, d01, d03` |
+| T05 | Negative impact of URL length | `d03, d01, d02, d06` |
 | T06 | `rank_features.popularity` | `d01, d03, d02, d06` |
-| T07 | Thiếu editorial feature trong should tùy chọn | `d07` vẫn được phép xuất hiện |
-| T08 | Sort raw popularity_value | Thứ tự theo số thô, không phải score |
+| T07 | Missing editorial feature in optional `should` | `d07` still allowed to appear |
+| T08 | Raw `popularity_value` sort | Ordered by raw number, not score |
 
-T01/T02 không có thứ tự cố định được ghi sẵn vì score kết hợp phụ thuộc BM25 và trọng số. Trong môi trường kiểm thử, lưu thứ tự baseline thực tế, rồi so sánh thứ hạng sau khi thêm tín hiệu. Đừng đặt một thứ tự mong muốn tùy ý nếu chưa có nhãn relevance.
+T01/T02 do not have a hardcoded order listed because combined scores depend on BM25 and weights. In a test environment, record the actual baseline order and then compare rankings after adding signals. Do not invent an expected order arbitrarily without relevance labels.
 
-### 10.2. Đánh giá offline
+### 10.2. Offline Evaluation
 
-Một bộ truy vấn đánh giá nên có:
+An evaluation query set should include:
 
-- Query đại diện cho các ý định tìm kiếm.
-- Tập document ứng viên.
-- Nhãn relevance do nghiệp vụ/biên tập đánh giá.
-- Baseline ranking trước khi thêm feature.
-- Ranking sau khi thêm từng feature và sau khi kết hợp.
-- Những trường hợp feature thiếu, cực lớn, cực nhỏ và dữ liệu cũ.
+- Queries representing search intents.
+- Candidate document sets.
+- Relevance labels judged by business/editorial teams.
+- Baseline rankings prior to adding features.
+- Rankings after adding each feature and after combining them.
+- Edge cases with missing features, extreme highs/lows, and old data.
 
-Các chỉ số có thể dùng:
+Metrics you can use:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Precision@K | Tỷ lệ kết quả phù hợp trong K kết quả đầu |
-| Recall@K | Bao nhiêu document liên quan được tìm thấy trong K kết quả đầu |
-| MRR | Vị trí kết quả đúng đầu tiên |
-| nDCG@K | Chất lượng thứ hạng có xét mức độ relevance |
-| Zero-result rate | Tỷ lệ truy vấn không có kết quả |
-| Latency p95/p99 | Độ trễ ở phần đuôi phân phối |
+| Precision@K | Fraction of relevant results in the top K |
+| Recall@K | How many relevant documents are found in the top K |
+| MRR | Position of the first correct result |
+| nDCG@K | Ranking quality accounting for relevance grades |
+| Zero-result rate | Share of queries returning zero results |
+| Latency p95/p99 | Tail latency of the distribution |
 
-Một tín hiệu popularity có thể cải thiện CTR nhưng làm giảm nDCG nếu đẩy nội dung phổ biến nhưng kém liên quan lên cao. Vì vậy, không tối ưu một chỉ số hành vi đơn lẻ.
+A popularity signal might improve CTR yet reduce nDCG if it pushes popular but less relevant content upward. Therefore, do not optimize a single behavioral metric in isolation.
 
 ### 10.3. Search Explain
 
-Dùng `explain` để xem đóng góp của rank feature:
+Use `explain` to inspect `rank_feature` contributions:
 
 ```http
 POST /es-lab-rank-feature-005/_search
@@ -1109,13 +1109,13 @@ POST /es-lab-rank-feature-005/_search
 }
 ```
 
-Trong explanation, xem phần đóng góp từ query full-text và rank_feature. Chuỗi giải thích nội bộ có thể thay đổi theo phiên bản; dùng nó để chẩn đoán, không parse cứng làm contract ứng dụng.
+In the explanation, inspect contributions from the full-text query and `rank_feature`. Internal explanation strings can change across versions; use them for diagnosis, not as a hard-parsed application contract.
 
-### 10.4. Profile API và tối ưu
+### 10.4. Profile API and Optimization
 
-Rank feature query được thiết kế để xếp hạng hiệu quả. Elasticsearch có thể tối ưu bỏ qua một số hit không còn cạnh tranh cho top kết quả khi sort theo score, với điều kiện phù hợp như không yêu cầu đếm chính xác toàn bộ hits. Khi bật `track_total_hits: true`, một số tối ưu bỏ qua hit không cạnh tranh có thể không còn áp dụng.
+The `rank_feature` query is designed for efficient ranking. Elasticsearch can optimize away hits that are no longer competitive for the top results when sorting by score, under suitable conditions such as not requiring an exact total hit count. When `track_total_hits: true` is enabled, some non-competitive hit skipping optimizations may no longer apply.
 
-Có thể khảo sát:
+You can inspect:
 
 ```http
 POST /es-lab-rank-feature-005/_search
@@ -1133,119 +1133,119 @@ POST /es-lab-rank-feature-005/_search
 }
 ```
 
-Profile có overhead và chỉ nên dùng khi điều tra. Không suy ra latency production từ một index lab sáu document.
+Profile adds overhead and should only be used during investigation. Do not extrapolate production latency from a six-document lab index.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng rank_feature cho điều kiện bắt buộc | Document không đủ feature có thể bị loại hoặc được xếp sai ý nghĩa | Dùng filter cho eligibility |
-| Đặt rank_feature trong filter | Score contribution bị bỏ qua | Đặt trong must/should theo mục đích |
-| Dùng giá trị 0 hoặc âm | Giá trị không được lập chỉ mục như feature hợp lệ | Chuẩn hóa thành số dương hoặc để thiếu có chủ đích |
-| Chọn pivot không theo phân phối | Tín hiệu quá yếu hoặc bão hòa quá sớm | Xem percentile/histogram và benchmark |
-| Popularity lấn át relevance | Nội dung nổi tiếng nhưng không phù hợp đứng cao | Giảm boost, thay hàm, đánh giá nDCG/Precision@K |
-| Trộn nhiều feature không có thang đo | Một feature áp đảo các feature còn lại | Chuẩn hóa, clipping và hiệu chỉnh boost |
-| Dùng timestamp thô làm freshness | Giá trị quá lớn khiến hàm bão hòa | Tính freshness score hoặc dùng decay function |
-| Cần sort nhưng chỉ lưu rank_feature | Không có field số thích hợp cho raw sort/aggregation | Lưu thêm numeric field |
-| Dữ liệu feature không đồng bộ | Score khác nhau giữa các field liên quan | Cập nhật qua một pipeline có kiểm soát |
-| Feature cũ nhưng không có chu kỳ refresh dữ liệu | Ranking phản ánh hành vi quá khứ | Backfill/recompute và theo dõi tuổi dữ liệu |
-| Dùng feature để thay quyền truy cập | Document không hợp lệ vẫn có thể xuất hiện | Áp dụng security/filter bắt buộc ở server |
-| Không có baseline | Không biết ranking có cải thiện không | Lưu baseline và tập truy vấn chuẩn |
+| Using `rank_feature` for mandatory conditions | Documents lacking the feature may be dropped or misranked | Use filters for eligibility |
+| Putting `rank_feature` inside `filter` | Score contribution is ignored | Place in `must`/`should` per intent |
+| Using 0 or negative values | Values are not indexed as valid features | Normalize to positive numbers or omit intentionally |
+| Picking `pivot` without distribution analysis | Signal too weak or saturates too early | Inspect percentiles/histograms and benchmark |
+| Popularity overwhelms relevance | Popular yet irrelevant content ranks high | Lower boost, change function, check nDCG/Precision@K |
+| Mixing multiple unscaled features | One feature dominates the rest | Normalize, clip, and tune boosts |
+| Using raw timestamps for freshness | Huge values saturate the function | Compute a freshness score or use decay functions |
+| Need sorting yet only store `rank_feature` | No numeric field suitable for raw sort/aggregation | Store an ordinary numeric field too |
+| Out-of-sync feature data | Scores diverge across related fields | Update via a controlled pipeline |
+| Stale features with no refresh cadence | Rankings reflect outdated behavior | Backfill/recompute and monitor data age |
+| Using features instead of access control | Unauthorized documents can still appear | Enforce mandatory server-side security/filters |
+| No baseline | Cannot tell whether ranking improved | Save baselines and benchmark query sets |
 
-## 12. Quy trình triển khai tín hiệu tĩnh
+## 12. Static Signal Implementation Workflow
 
-Một quy trình thực tế có thể đi theo các bước:
+A practical workflow can follow these steps:
 
 ```mermaid
 flowchart TD
-    A["Xác định mục tiêu ranking"] --> B["Định nghĩa tín hiệu và nguồn dữ liệu"]
-    B --> C["Phân tích phân phối, chuẩn hóa giá trị dương"]
-    C --> D["Thiết kế rank_feature/rank_features mapping"]
-    D --> E["Index hoặc backfill feature"]
-    E --> F["Tạo baseline query và golden queries"]
-    F --> G["Thử saturation/log/sigmoid và boost"]
-    G --> H["Kiểm tra _explain, expected IDs, nDCG@K"]
-    H --> I{"Chất lượng và latency đạt?"}
-    I -->|Không| J["Điều chỉnh feature, pivot, boost hoặc loại tín hiệu"]
+    A["Define ranking goals"] --> B["Define signals and data sources"]
+    B --> C["Analyze distributions, normalize positive values"]
+    C --> D["Design rank_feature/rank_features mapping"]
+    D --> E["Index or backfill features"]
+    E --> F["Create baseline query and golden queries"]
+    F --> G["Test saturation/log/sigmoid and boosts"]
+    G --> H["Inspect _explain, expected IDs, nDCG@K"]
+    H --> I{"Quality and latency met?"}
+    I -->|No| J["Adjust features, pivot, boosts, or drop signal"]
     J --> G
-    I -->|Có| K["Triển khai có version và theo dõi"]
-    K --> L["Định kỳ cập nhật, đánh giá và rollback khi cần"]
+    I -->|Yes| K["Deploy versioned config and monitor"]
+    K --> L["Periodically refresh, evaluate, and roll back if needed"]
 ```
 
-Trước khi phát hành, cần xác định:
+Before releasing, verify:
 
-1. Tín hiệu có thực sự cải thiện kết quả theo nhãn relevance không?
-2. Document thiếu feature được xử lý ra sao?
-3. Giá trị outlier có bị kiểm soát không?
-4. Tín hiệu có khiến document phổ biến nhưng không liên quan vượt lên không?
-5. Có thể tái tạo ranking từ phiên bản feature và query config không?
-6. Có cách rollback boost hoặc tắt feature nhanh không?
+1. Does the signal actually improve results according to relevance labels?
+2. How are documents missing the feature handled?
+3. Are outliers controlled?
+4. Does the signal push popular yet irrelevant documents upward?
+5. Is ranking reproducible from feature versions and query configurations?
+6. Is there a fast way to roll back boosts or disable the feature?
 
-## 13. Lưu ý khi tích hợp Java / Spring Data Elasticsearch
+## 13. Notes on Java / Spring Data Elasticsearch Integration
 
-Trong ứng dụng Java, Query DSL có thể được xây bằng Elasticsearch Java API Client, Spring Data Elasticsearch hoặc native query. Dù chọn abstraction nào, semantics vẫn đến từ mapping và query trên cluster.
+In Java applications, Query DSL can be built with the Elasticsearch Java API Client, Spring Data Elasticsearch, or native queries. Whichever abstraction you choose, semantics still come from the index mappings and queries executed on the cluster.
 
-Các nguyên tắc:
+Principles:
 
-- Khai báo mapping `rank_feature`/`rank_features` bằng index template hoặc quy trình tạo index được version hóa.
-- Tính tín hiệu trong domain/service/ETL hoặc ingest pipeline có kiểm soát; không để client không tin cậy tự gửi điểm ranking.
-- Giữ field numeric thông thường nếu ứng dụng cần sort, range hoặc aggregation theo giá trị thô.
-- Dùng bool `filter` cho điều kiện đủ điều kiện, bool `should` cho feature ranking tùy chọn.
-- Kiểm tra `minimum_should_match` tường minh.
-- Dùng integration test trên cluster tương thích để kiểm tra mapping, query và thứ hạng.
-- Khi cập nhật nhiều feature, bảo đảm object `rank_features` được merge/replace đúng như thiết kế và kiểm tra document sau update.
-- Ghi log phiên bản ranking configuration/feature pipeline để có thể tái hiện sự thay đổi.
+- Declare `rank_feature`/`rank_features` mappings via index templates or versioned index creation workflows.
+- Compute signals in controlled domain/service/ETL or ingest pipelines; never trust clients to send ranking scores.
+- Keep ordinary numeric fields if the application needs raw sorting, range queries, or aggregations.
+- Use `bool` `filter` for eligibility conditions and `bool` `should` for optional ranking features.
+- Set `minimum_should_match` explicitly.
+- Write integration tests against a compatible cluster to verify mappings, queries, and rankings.
+- When updating multiple features, verify `rank_features` object merge/replace behavior matches design and inspect documents post-update.
+- Log ranking configuration/feature pipeline versions to reproduce changes.
 
-Nếu API abstraction cấp cao không biểu diễn đủ query `rank_feature`, có thể dùng native Query DSL theo khả năng của phiên bản Spring Data. Không sao chép tên builder từ phiên bản khác mà chưa kiểm tra dependency đang dùng.
+If a high-level API abstraction cannot express `rank_feature` queries completely, use native Query DSL as supported by your Spring Data version. Do not copy builder names from other versions without checking your active dependencies.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Tín hiệu tĩnh phục vụ xếp hạng là gì? Khác gì với điều kiện filter bắt buộc?
-2. `rank_feature` và `rank_features` khác nhau thế nào?
-3. Vì sao giá trị của rank feature phải dương?
-4. Khi popularity bằng 0, nên xử lý thế nào thay vì gửi số 0?
-5. `positive_score_impact: false` biểu diễn ý nghĩa gì?
-6. Hàm saturation có dạng cơ bản nào và pivot điều khiển điều gì?
-7. Khi nào có thể cân nhắc log thay vì saturation?
-8. `sigmoid` dùng pivot và exponent để điều chỉnh điều gì?
-9. Vì sao nên đặt rank_feature tùy chọn trong `bool.should`?
-10. Nếu bool có must/filter và should nhưng không khai báo minimum, should mặc định có bắt buộc không?
-11. Nếu rank_feature nằm trong filter context, score contribution có được sử dụng không?
-12. Vì sao rank feature không thay thế field số thông thường khi cần sort/aggregation?
-13. Khi nào `rank_features` hữu ích hơn nhiều field `rank_feature` riêng?
-14. Vì sao không nên dùng timestamp epoch thô làm freshness feature?
-15. `_explain` giúp trả lời câu hỏi gì khi kết hợp BM25 và rank feature?
-16. Những chỉ số offline nào giúp đánh giá chất lượng ranking?
-17. Vì sao popularity cao không nhất thiết đồng nghĩa relevance cao?
-18. Làm sao xử lý document chưa có một feature nhưng vẫn đủ điều kiện xuất hiện?
-19. Khi nào nên dùng `function_score` hoặc `script_score` thay vì rank_feature?
-20. Trong Java/Spring Data Elasticsearch, cần kiểm tra gì khi cập nhật object rank_features?
+1. What is a static ranking signal? How does it differ from mandatory filter conditions?
+2. How do `rank_feature` and `rank_features` differ?
+3. Why must `rank_feature` values be positive?
+4. When popularity is 0, how should it be handled instead of sending 0?
+5. What does `positive_score_impact: false` mean?
+6. What is the basic form of the `saturation` function and what does `pivot` control?
+7. When might you consider `log` instead of `saturation`?
+8. What do `pivot` and `exponent` adjust in `sigmoid`?
+9. Why should optional `rank_feature` clauses be placed in `bool.should`?
+10. If `bool` has `must`/`filter` and `should` without declaring a minimum, is `should` required by default?
+11. If `rank_feature` is placed in filter context, is its score contribution used?
+12. Why does `rank_feature` not replace regular numeric fields when sorting/aggregating?
+13. When is `rank_features` more useful than multiple separate `rank_feature` fields?
+14. Why should raw epoch timestamps not be used as a freshness feature?
+15. What questions does `_explain` help answer when combining BM25 and `rank_feature`?
+16. Which offline metrics help evaluate ranking quality?
+17. Why does high popularity not automatically imply high relevance?
+18. How do you handle a document lacking a feature that is still eligible to appear?
+19. When should you use `function_score` or `script_score` instead of `rank_feature`?
+20. In Java/Spring Data Elasticsearch, what should you check when updating a `rank_features` object?
 
-**Đáp án định hướng:**
+**Guided Answers:**
 
-1. Giá trị gắn với document, tương đối ổn định, dùng điều chỉnh thứ hạng; filter quyết định document có được phép xuất hiện.
-2. Một field feature đơn so với một object chứa nhiều feature có tên.
-3. Rank feature field chỉ lập chỉ mục giá trị dương; 0/âm không tạo feature hợp lệ.
-4. Để feature không có giá trị hoặc dùng trạng thái riêng nếu cần phân biệt missing với zero.
-5. Giá trị thấp hơn có tác động tốt hơn tới score.
-6. `S/(S + pivot)`; pivot là vùng giá trị mà hàm đạt một nửa mức bão hòa.
-7. Khi phân phối lệch mạnh và cần nén ảnh hưởng giá trị lớn.
-8. Pivot định vị vùng chuyển tiếp; exponent điều chỉnh hình dạng/độ dốc.
-9. Để feature chỉ bổ sung điểm và không loại document thiếu feature.
-10. Không; mặc định minimum là 0 khi có must hoặc filter.
-11. Không; filter context bỏ qua score.
-12. Rank feature được tối ưu cho scoring, không phải raw numeric operations.
-13. Khi có nhiều tín hiệu có tên cùng nhóm và schema phù hợp.
-14. Vì timestamp lớn có thể làm saturation bão hòa cho gần như mọi document; nên tính freshness score/decay.
-15. Đóng góp score của từng query clause và lý do hit có điểm số đó.
+1. A relatively stable document-attached value used to adjust rankings; filters decide whether a document is allowed to appear.
+2. A single feature field versus an object holding multiple named features.
+3. `rank_feature` fields index only positive values; 0/negative values do not produce valid features.
+4. Omit the feature value, or use a separate status field if distinguishing missing from zero is required.
+5. Lower values have a better effect on the score.
+6. `S/(S + pivot)`; `pivot` is the region where the function reaches half its saturation level.
+7. When the distribution is heavily skewed and large values need compression.
+8. `pivot` positions the transition region; `exponent` adjusts curve shape/slope.
+9. So the feature only adds score and does not exclude documents missing the feature.
+10. No; the default minimum is 0 when `must` or `filter` is present.
+11. No; filter context ignores scores.
+12. `rank_feature` is optimized for scoring, not raw numeric operations.
+13. When many named signals belong to the same group and suit the schema.
+14. Large timestamps cause saturation for nearly every document; compute a freshness score or use decay functions instead.
+15. Score contributions from each query clause and why a hit received its score.
 16. Precision@K, Recall@K, MRR, nDCG@K, zero-result rate.
-17. Popularity phản ánh hành vi/độ phổ biến, không bảo đảm phù hợp query.
-18. Đặt feature trong should với minimum 0, còn must/filter vẫn quyết định eligibility.
-19. Khi cần modifier trên field số hiện có hoặc công thức tùy biến.
-20. Semantics merge/replace, bảo toàn các key khác, mapping và kết quả sau update.
+17. Popularity reflects behavior/popularity, not guaranteed query match.
+18. Place the feature in `should` with minimum 0 while `must`/`filter` govern eligibility.
+19. When modifiers on existing numeric fields or custom formulas are required.
+20. Merge/replace semantics, preservation of other keys, mappings, and post-update document state.
 
-## 15. Ghi nhớ
+## 15. Key Takeaway
 
-**Rank Feature đưa tín hiệu số gắn với document vào relevance scoring.** `rank_feature` phù hợp với một tín hiệu; `rank_features` gom nhiều tín hiệu có tên. Các hàm `saturation`, `log` và `sigmoid` biến đổi giá trị thô; `positive_score_impact` cho phép biểu diễn trường hợp giá trị thấp được ưu tiên.
+**Rank Feature brings document-attached numeric signals into relevance scoring.** `rank_feature` suits a single signal; `rank_features` groups multiple named signals. The `saturation`, `log`, and `sigmoid` functions transform raw values; `positive_score_impact` expresses cases where lower values are preferred.
 
-Trong query thực tế, hãy tìm nội dung bằng BM25, áp dụng eligibility bằng filter và thêm tín hiệu tĩnh tùy chọn trong `bool.should`. Định nghĩa thang điểm, xử lý feature thiếu, hiệu chỉnh pivot/boost và đánh giá trên golden queries trước khi phát hành. Nếu cần sort hoặc aggregation theo giá trị thô, lưu thêm numeric field phù hợp. Cách thiết kế này giúp tín hiệu phổ biến, chất lượng và uy tín cải thiện thứ hạng mà vẫn giữ nội dung liên quan và các quy tắc nghiệp vụ làm nền tảng cho kết quả tìm kiếm.
+In real queries, match content with BM25, enforce eligibility with filters, and add optional static signals in `bool.should`. Define score scales, handle missing features, tune `pivot`/boosts, and evaluate against golden queries before release. If raw-value sorting or aggregations are needed, store an accompanying numeric field. This design lets popularity, quality, and authority signals improve rankings while keeping relevant content and business rules as the foundation of search results.

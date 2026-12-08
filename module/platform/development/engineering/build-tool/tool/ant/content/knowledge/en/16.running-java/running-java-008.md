@@ -1,21 +1,21 @@
-# Chạy ứng dụng dùng Java module và phân biệt modulepath với classpath trong Apache Ant
+# Running Java Module Applications and Distinguishing Modulepath from Classpath in Apache Ant
 
-Từ Java 9, Java Platform Module System (JPMS) cho phép ứng dụng chia thành các module có tên, khai báo dependency và kiểm soát package nào được cung cấp cho module khác. Khi build hoặc chạy ứng dụng theo mô hình này, Java phân biệt hai vùng tìm kiếm thư viện: **classpath** và **modulepath**.
+Since Java 9, the Java Platform Module System (JPMS) has allowed applications to be split into named modules, declare dependencies, and control which packages are exposed to other modules. When building or running an application under this model, Java distinguishes two library search regions: **classpath** and **modulepath**.
 
-Apache Ant hỗ trợ cả hai. Bạn có thể khai báo path riêng cho thư viện truyền thống và thư viện dạng module, dùng chúng khi biên dịch bằng task javac và khi chạy ứng dụng bằng task java. Chọn đúng loại đường dẫn giúp Java giải quyết dependency theo đúng mô hình của ứng dụng.
+Apache Ant supports both. You can declare separate paths for traditional libraries and modular libraries, and use them when compiling with the `javac` task and when running the application with the `java` task. Choosing the right path type ensures Java resolves dependencies according to the application's model.
 
-## 1. Java module là gì?
+## 1. What Is a Java Module?
 
-Trước Java 9, ứng dụng Java thường tổ chức mã nguồn theo package và đưa các thư viện vào classpath. Classpath tập hợp các thư mục lớp và file JAR mà JVM hoặc trình biên dịch cần tìm.
+Before Java 9, Java applications typically organized source code into packages and placed libraries onto the classpath. The classpath gathers the class directories and JAR files that the JVM or compiler needs to locate.
 
-JPMS bổ sung một cấp tổ chức cao hơn: **module**. Một module có tên định danh, có thể khai báo:
+JPMS adds a higher level of organization: the **module**. A module has an identifying name and can declare:
 
-- Module nào nó cần thông qua `requires`.
-- Package nào được module khác sử dụng thông qua `exports`.
-- Package nào mở cho truy cập phản chiếu thông qua `opens`.
-- Những dịch vụ nào nó cung cấp hoặc sử dụng thông qua `provides` và `uses`.
+- Which modules it needs via `requires`.
+- Which packages are usable by other modules via `exports`.
+- Which packages are open for reflective access via `opens`.
+- Which services it provides or consumes via `provides` and `uses`.
 
-Một module thường có file `module-info.java` ở gốc cây mã nguồn của module. Ví dụ:
+A module typically has a `module-info.java` file at the root of the module's source tree. Example:
 
 ~~~java
 module com.example.greeter {
@@ -24,11 +24,11 @@ module com.example.greeter {
 }
 ~~~
 
-Trong ví dụ, tên module là `com.example.greeter`, nó phụ thuộc vào module nền tảng `java.logging` và công bố package `com.example.greeter.api` cho module khác. Những package không được export vẫn nằm trong phạm vi nội bộ của module.
+In this example, the module name is `com.example.greeter`, it depends on the platform module `java.logging`, and it exposes the `com.example.greeter.api` package to other modules. Packages that are not exported remain internal to the module.
 
-Sau khi biên dịch, file `module-info.java` trở thành `module-info.class` trong đầu ra. JVM dùng module descriptor này để xây dựng module graph và kiểm soát quan hệ giữa các module.
+After compilation, `module-info.java` becomes `module-info.class` in the output. The JVM uses this module descriptor to build the module graph and enforce relationships between modules.
 
-### 1.1. Cấu trúc một module đơn giản
+### 1.1. Structure of a Simple Module
 
 ~~~text
 src/
@@ -63,77 +63,77 @@ public class Main {
 }
 ~~~
 
-Tên module là `com.example.app`, còn tên package của lớp Main cũng là `com.example.app`. Hai tên này có thể giống nhau, nhưng module name và package name là hai khái niệm riêng.
+The module name is `com.example.app`, and the package name of the `Main` class is also `com.example.app`. These two names can be identical, but module names and package names are two separate concepts.
 
-## 2. Phân biệt classpath và modulepath
+## 2. Distinguishing Classpath and Modulepath
 
-Cả classpath và modulepath đều giúp Java tìm mã đã biên dịch và thư viện phụ thuộc. Điểm khác nhau nằm ở cách Java diễn giải những thư viện tìm thấy.
+Both classpath and modulepath help Java find compiled code and dependency libraries. The difference lies in how Java interprets the libraries it finds.
 
-| Tiêu chí | Classpath | Modulepath |
+| Criterion | Classpath | Modulepath |
 |---|---|---|
-| Mô hình | Mô hình class/package truyền thống | Mô hình module của JPMS |
-| Đầu vào thường gặp | Thư mục lớp, JAR truyền thống | Modular JAR, module đã biên dịch dạng thư mục, automatic module |
-| Định danh | Không yêu cầu tên module | Module có tên |
-| Dependency | Class loader tìm lớp theo classpath | Module graph được giải quyết từ module descriptor và các module được yêu cầu |
-| Quyền truy cập package | Dựa trên khả năng tìm thấy lớp và quy tắc truy cập Java | Ngoài quy tắc Java còn chịu kiểm soát bởi `exports`, `opens` và quan hệ module |
-| Tùy chọn Java | `--class-path` hoặc `-cp` | `--module-path` hoặc `-p` |
+| Model | Traditional class/package model | JPMS module model |
+| Common inputs | Class directories, traditional JARs | Modular JARs, exploded compiled module directories, automatic modules |
+| Identification | Does not require a module name | Named module |
+| Dependencies | Class loader locates classes along the classpath | Module graph resolved from module descriptors and required modules |
+| Package access | Based on class visibility and Java access rules | Governed not only by Java rules but also by `exports`, `opens`, and module readability |
+| Java option | `--class-path` or `-cp` | `--module-path` or `-p` |
 
-### 2.1. Classpath và unnamed module
+### 2.1. Classpath and the Unnamed Module
 
-Khi đưa các lớp hoặc JAR lên classpath, Java xem chúng thuộc về **unnamed module** của class loader tương ứng. Các thư viện này không cần file `module-info.java` để được nạp theo cách truyền thống.
+When classes or JARs are placed on the classpath, Java treats them as belonging to the **unnamed module** of the corresponding class loader. These libraries do not need `module-info.java` to be loaded in the traditional way.
 
-Ví dụ lệnh Java:
+Example Java command:
 
 ~~~bash
 java -cp "build/classes:lib/core.jar:lib/logging.jar" com.example.app.Main
 ~~~
 
-Trên Windows, dấu phân cách classpath thường là dấu chấm phẩy:
+On Windows, the classpath separator is typically a semicolon:
 
 ~~~powershell
 java -cp "build\classes;lib\core.jar;lib\logging.jar" com.example.app.Main
 ~~~
 
-Các classpath entry được phân tách theo quy tắc hệ điều hành. Với ứng dụng chưa chuyển sang JPMS, đây vẫn là cách chạy bình thường.
+Classpath entries are separated according to operating-system conventions. For applications that have not migrated to JPMS, this remains the standard way to run.
 
-### 2.2. Modulepath và named module
+### 2.2. Modulepath and Named Modules
 
-Khi đưa một modular JAR hoặc thư mục module lên modulepath, Java đọc module descriptor để xác định tên module và các dependency.
+When a modular JAR or module directory is placed on the modulepath, Java reads the module descriptor to determine the module name and its dependencies.
 
-Ví dụ lệnh Java:
+Example Java command:
 
 ~~~bash
 java --module-path "build/modules:lib" --module com.example.app/com.example.app.Main
 ~~~
 
-Dạng rút gọn:
+Short form:
 
 ~~~bash
 java -p "build/modules:lib" -m com.example.app/com.example.app.Main
 ~~~
 
-Ở đây:
+Here:
 
-- `--module-path` hoặc `-p` chỉ định nơi tìm module.
-- `--module` hoặc `-m` chỉ định module cần khởi chạy.
-- `com.example.app` là tên module.
-- `com.example.app.Main` là lớp chứa phương thức main.
+- `--module-path` or `-p` specifies where to locate modules.
+- `--module` or `-m` specifies the module to launch.
+- `com.example.app` is the module name.
+- `com.example.app.Main` is the class containing the `main` method.
 
-Với named module, Java giải quyết các module được khai báo bằng `requires`. Một package chỉ được module khác sử dụng theo cơ chế thông thường khi package đó được export và module tiêu thụ có quan hệ đọc phù hợp.
+With named modules, Java resolves modules declared via `requires`. A package can only be used normally by another module when that package is exported and the consuming module has an appropriate read relationship.
 
-### 2.3. Một JAR có thể được đặt trên hai loại đường dẫn
+### 2.3. A JAR Can Be Placed on Either Path Type
 
-Cần chú ý cách Java diễn giải JAR phụ thuộc vào nơi bạn đặt nó:
+Pay attention to how Java interprets a JAR depending on where you place it:
 
-- Modular JAR có `module-info.class` khi nằm trên modulepath được xử lý như named module.
-- JAR truyền thống không có module descriptor khi nằm trên modulepath thường được xử lý như **automatic module**.
-- JAR có module descriptor nhưng nằm trên classpath được xử lý như JAR truyền thống trong unnamed module; module descriptor không được dùng để xây dựng module graph.
+- A modular JAR containing `module-info.class` on the modulepath is treated as a named module.
+- A traditional JAR without a module descriptor on the modulepath is typically treated as an **automatic module**.
+- A JAR with a module descriptor placed on the classpath is treated as a traditional JAR in the unnamed module; its module descriptor is not used to construct the module graph.
 
-Automatic module giúp thư viện cũ có thể tham gia module graph trong nhiều trường hợp, nhưng tên module tự động có thể phụ thuộc tên file JAR nếu manifest không khai báo `Automatic-Module-Name`. Với ứng dụng dài hạn, nên dùng tên module ổn định hoặc một phiên bản thư viện đã cung cấp module descriptor.
+Automatic modules allow legacy libraries to participate in the module graph in many cases, though the automatic module name may be derived from the JAR filename if the manifest does not declare `Automatic-Module-Name`. For long-term applications, use a stable module name or a library version that already provides a module descriptor.
 
-### 2.4. Không thể thay modulepath bằng classpath một cách máy móc
+### 2.4. Modulepath Cannot Be Mechanically Replaced by Classpath
 
-Một named module không tự động đọc mọi lớp nằm trên classpath. Vì vậy, nếu `module-info.java` khai báo:
+A named module does not automatically read every class on the classpath. Therefore, if `module-info.java` declares:
 
 ~~~java
 module com.example.app {
@@ -141,17 +141,17 @@ module com.example.app {
 }
 ~~~
 
-thì Java cần tìm module `com.example.util` trên modulepath hoặc trong các nguồn module hợp lệ khác. Chỉ thêm `com.example.util.jar` vào classpath không đáp ứng yêu cầu `requires com.example.util`.
+then Java must find module `com.example.util` on the modulepath or in other valid module sources. Simply adding `com.example.util.jar` to the classpath does not satisfy `requires com.example.util`.
 
-Nếu một thư viện cũ chưa phải modular JAR, có thể đặt JAR đó trên modulepath dưới dạng automatic module khi thư viện tương thích. Không nên giả định mọi thư viện classpath đều có thể được named module sử dụng trực tiếp.
+If a legacy library is not yet a modular JAR, you can place that JAR on the modulepath as an automatic module when the library is compatible. Do not assume every classpath library can be used directly by a named module.
 
-## 3. Khai báo modulepath và classpath trong Apache Ant
+## 3. Declaring Modulepath and Classpath in Apache Ant
 
-Trong Ant, cả hai loại đường dẫn thường được mô tả bằng task path. Việc dùng path riêng giúp build file dễ đọc và tránh trộn các dependency thuộc hai mô hình.
+In Ant, both path types are typically described with the `path` task/type. Using separate paths keeps the build file readable and avoids mixing dependencies from the two models.
 
-### 3.1. Khai báo classpath
+### 3.1. Declaring the Classpath
 
-Ví dụ cho một ứng dụng truyền thống:
+Example for a traditional application:
 
 ~~~xml
 <path id="compile.classpath">
@@ -161,7 +161,7 @@ Ví dụ cho một ứng dụng truyền thống:
 </path>
 ~~~
 
-Có thể tái sử dụng path này trong task javac:
+This path can be reused in the `javac` task:
 
 ~~~xml
 <javac
@@ -172,7 +172,7 @@ Có thể tái sử dụng path này trong task javac:
 </javac>
 ~~~
 
-Và khi chạy lớp chính bằng task java:
+And when running the main class with the `java` task:
 
 ~~~xml
 <java
@@ -183,11 +183,11 @@ Và khi chạy lớp chính bằng task java:
 </java>
 ~~~
 
-Trong build thực tế, `compile.classpath` và `runtime.classpath` có thể khác nhau. Ví dụ, thư viện chỉ dùng lúc biên dịch không nhất thiết phải được đóng gói trong runtime classpath.
+In real builds, `compile.classpath` and `runtime.classpath` may differ. For instance, a compile-only library does not necessarily need to be packaged on the runtime classpath.
 
-### 3.2. Khai báo modulepath
+### 3.2. Declaring the Modulepath
 
-Với ứng dụng JPMS, tạo path riêng:
+For a JPMS application, create a separate path:
 
 ~~~xml
 <path id="compile.modulepath">
@@ -196,9 +196,9 @@ Với ứng dụng JPMS, tạo path riêng:
 </path>
 ~~~
 
-Đường dẫn `build/modules` có thể chứa các module đã biên dịch dạng thư mục; `lib/modules` có thể chứa các modular JAR hoặc automatic module.
+`build/modules` can contain compiled modules as directories; `lib/modules` can contain modular JARs or automatic modules.
 
-Dùng modulepath trong task javac:
+Using `modulepath` in the `javac` task:
 
 ~~~xml
 <javac
@@ -210,11 +210,11 @@ Dùng modulepath trong task javac:
 </javac>
 ~~~
 
-Khi biên dịch một named module, `module-info.java` phải nằm trong cây mã nguồn mà javac xử lý. Module descriptor khai báo dependency, còn modulepath cung cấp các module mà trình biên dịch cần tìm.
+When compiling a named module, `module-info.java` must be inside the source tree processed by `javac`. The module descriptor declares dependencies, while the modulepath supplies the modules the compiler needs to find.
 
-### 3.3. Modulepath khi chạy ứng dụng
+### 3.3. Modulepath When Running the Application
 
-Task java của Ant có thể chạy một module bằng thuộc tính `module` và cung cấp modulepath bằng phần tử lồng `modulepath`:
+Ant's `java` task can run a module using the `module` attribute and supply the modulepath using the nested `modulepath` element:
 
 ~~~xml
 <java
@@ -225,24 +225,24 @@ Task java của Ant có thể chạy một module bằng thuộc tính `module` 
 </java>
 ~~~
 
-Cách viết này tương ứng với ý nghĩa của lệnh Java:
+This syntax corresponds conceptually to the Java command:
 
 ~~~bash
 java --module-path <module-path> --module com.example.app/com.example.app.Main
 ~~~
 
-`module` chỉ định module và lớp main cần chạy. `modulepath` chỉ định nơi JVM tìm các module. Với lệnh chạy named module, hãy dùng modulepath thay cho classpath của ứng dụng module.
+`module` specifies the module and main class to run. `modulepath` specifies where the JVM looks for modules. When launching a named module, use `modulepath` instead of `classpath` for the modular application.
 
-`fork="true"` yêu cầu Ant chạy JVM con. Đây là cách phù hợp khi cần truyền tùy chọn launcher và chạy ứng dụng bằng cơ chế module của Java. `failonerror="true"` giúp Ant báo build thất bại nếu chương trình trả về mã thoát khác 0.
+`fork="true"` instructs Ant to run a child JVM. This is appropriate when passing launcher options and running the application via Java's module mechanism. `failonerror="true"` makes Ant fail the build if the program returns a non-zero exit code.
 
-## 4. Ví dụ project có hai module
+## 4. Example Two-Module Project
 
-Để thấy rõ modulepath hoạt động như thế nào, hãy xây dựng một ứng dụng gồm:
+To see how `modulepath` works, let us build an application consisting of:
 
-- `com.example.util`: module cung cấp lớp tiện ích.
-- `com.example.app`: module ứng dụng sử dụng tiện ích đó.
+- `com.example.util`: a module providing a utility class.
+- `com.example.app`: an application module using that utility.
 
-Cấu trúc project:
+Project structure:
 
 ~~~text
 inventory-app/
@@ -258,7 +258,7 @@ inventory-app/
     └── modules/
 ~~~
 
-### 4.1. Tạo module thư viện
+### 4.1. Creating the Library Module
 
 File `src/com.example.util/module-info.java`:
 
@@ -280,9 +280,9 @@ public class Greeting {
 }
 ~~~
 
-Module này export package `com.example.util`, do đó module khác có thể sử dụng lớp Greeting được public trong package đó.
+This module exports the `com.example.util` package, allowing other modules to use the public `Greeting` class in that package.
 
-### 4.2. Tạo module ứng dụng
+### 4.2. Creating the Application Module
 
 File `src/com.example.app/module-info.java`:
 
@@ -306,9 +306,9 @@ public class Main {
 }
 ~~~
 
-Khai báo `requires com.example.util` tạo quan hệ dependency giữa ứng dụng và module thư viện. Nếu thiếu khai báo này, module ứng dụng không thể sử dụng module thư viện theo quy tắc JPMS thông thường.
+Declaring `requires com.example.util` establishes a dependency between the application and the library module. Without this declaration, the application module cannot use the library module under normal JPMS rules.
 
-### 4.3. Build file Ant hoàn chỉnh
+### 4.3. Complete Ant Build File
 
 File `build.xml`:
 
@@ -319,7 +319,7 @@ File `build.xml`:
     <property name="build.dir" location="build"/>
     <property name="modules.dir" location="${build.dir}/modules"/>
 
-    <!-- Thư mục cha chứa các module đã biên dịch. -->
+    <!-- Parent directory containing compiled modules. -->
     <path id="compile.modulepath">
         <pathelement location="${modules.dir}"/>
     </path>
@@ -369,19 +369,19 @@ File `build.xml`:
 </project>
 ~~~
 
-Trong ví dụ, hai module được biên dịch vào hai thư mục con của `build/modules`. Khi biên dịch `com.example.app`, modulepath trỏ đến thư mục cha `build/modules`, nơi chứa module `com.example.util` đã biên dịch.
+In this example, the two modules are compiled into two subdirectories of `build/modules`. When compiling `com.example.app`, the modulepath points to the parent directory `build/modules`, where the compiled `com.example.util` module resides.
 
-Khi chạy, JVM cũng tìm module từ cùng thư mục cha. Ant khởi chạy module `com.example.app` và chỉ rõ lớp `com.example.app.Main` làm điểm vào.
+At runtime, the JVM also locates modules from the same parent directory. Ant launches the `com.example.app` module and specifies `com.example.app.Main` as the entry point.
 
-### 4.4. Chạy build
+### 4.4. Running the Build
 
-Tại thư mục chứa `build.xml`, chạy:
+In the directory containing `build.xml`, run:
 
 ~~~bash
 ant
 ~~~
 
-Vì target mặc định là `run`, Ant thực hiện chuỗi:
+Because the default target is `run`, Ant executes the sequence:
 
 ~~~text
 prepare
@@ -396,7 +396,7 @@ compile-app
 run
 ~~~
 
-Có thể gọi từng bước riêng:
+Each step can also be invoked individually:
 
 ~~~bash
 ant clean
@@ -405,7 +405,7 @@ ant compile-app
 ant run
 ~~~
 
-Nếu cần truyền đối số cho chương trình, dùng nested `arg` trong task java:
+If you need to pass arguments to the program, use nested `arg` inside the `java` task:
 
 ~~~xml
 <java
@@ -418,13 +418,13 @@ Nếu cần truyền đối số cho chương trình, dùng nested `arg` trong t
 </java>
 ~~~
 
-Trong mã Java, các giá trị này xuất hiện trong mảng `args` của phương thức main.
+In Java code, these values appear in the `args` array of the `main` method.
 
-## 5. Đóng gói module thành modular JAR
+## 5. Packaging Modules into Modular JARs
 
-Module đã biên dịch dạng thư mục có thể chạy trực tiếp từ modulepath. Khi phân phối ứng dụng, bạn thường đóng gói từng module thành JAR.
+Compiled modules in directory form can run directly from the modulepath. When distributing an application, you typically package each module into a JAR.
 
-Nếu đầu ra đã có `module-info.class` ở gốc thư mục module, task jar có thể đóng gói nó:
+If the output already contains `module-info.class` at the root of the module directory, the `jar` task can package it:
 
 ~~~xml
 <property name="dist.dir" location="dist/modules"/>
@@ -442,9 +442,9 @@ Nếu đầu ra đã có `module-info.class` ở gốc thư mục module, task j
 </target>
 ~~~
 
-Các JAR tạo ra vẫn là modular JAR vì chúng chứa module descriptor `module-info.class`.
+The generated JARs remain modular JARs because they contain the `module-info.class` module descriptor.
 
-Tạo runtime modulepath cho JAR:
+Create a runtime modulepath for the JARs:
 
 ~~~xml
 <path id="packaged.modulepath">
@@ -453,7 +453,7 @@ Tạo runtime modulepath cho JAR:
 </path>
 ~~~
 
-Chạy ứng dụng từ các JAR:
+Run the application from the JARs:
 
 ~~~xml
 <target name="run-packaged" depends="package-modules">
@@ -466,13 +466,13 @@ Chạy ứng dụng từ các JAR:
 </target>
 ~~~
 
-Khi chạy từ modular JAR, JVM đọc module descriptor trong từng JAR để giải quyết module graph. Thứ tự các phần tử trong modulepath không thay thế khai báo `requires`; dependency phải được mô tả trong module descriptor.
+When running from modular JARs, the JVM reads the module descriptor in each JAR to resolve the module graph. The order of entries in the modulepath does not replace `requires` declarations; dependencies must be described in the module descriptor.
 
-## 6. Chạy ứng dụng truyền thống bằng classpath trong Ant
+## 6. Running Traditional Applications with Classpath in Ant
 
-Không phải ứng dụng nào cũng cần chuyển sang JPMS. Nếu project chưa có `module-info.java` và thư viện đang được quản lý theo classpath, hãy dùng thuộc tính `classname` của task java cùng nested `classpath`.
+Not every application needs to adopt JPMS. If a project does not yet have `module-info.java` and libraries are managed via the classpath, use the `classname` attribute of the `java` task along with nested `classpath`.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <path id="legacy.runtime.classpath">
@@ -492,43 +492,43 @@ Ví dụ:
 </target>
 ~~~
 
-Đây là cách chạy ứng dụng thông thường. Ant gọi lớp main theo tên đầy đủ của lớp và đưa các thư mục/JAR vào classpath.
+This is the standard way to run traditional applications. Ant invokes the main class by its fully qualified name and places the directories/JARs onto the classpath.
 
-Lệnh Java tương đương về ý nghĩa:
+Conceptually equivalent Java command:
 
 ~~~bash
 java -cp "build/classes:lib/*" com.example.legacy.Main
 ~~~
 
-Trên Windows, thay dấu hai chấm bằng dấu chấm phẩy trong classpath.
+On Windows, replace the colon with a semicolon in the classpath.
 
-### 6.1. So sánh cách khai báo task java
+### 6.1. Comparing `java` Task Declarations
 
-| Mục đích | Ứng dụng classpath | Ứng dụng module |
+| Purpose | Classpath Application | Modular Application |
 |---|---|---|
-| Điểm vào | `classname="com.example.Main"` | `module="com.example.app/com.example.app.Main"` |
-| Đường dẫn thư viện | `<classpath refid="..."/>` | `<modulepath refid="..."/>` |
-| Cơ chế khởi chạy | Lớp trong unnamed module | Named module và module graph |
-| Mã nguồn | Thường không có module-info.java | Có module-info.java cho named module |
+| Entry point | `classname="com.example.Main"` | `module="com.example.app/com.example.app.Main"` |
+| Library path | `<classpath refid="..."/>` | `<modulepath refid="..."/>` |
+| Launch mechanism | Classes in the unnamed module | Named modules and module graph |
+| Source code | Typically no `module-info.java` | Has `module-info.java` for named modules |
 
-Hai cách không nên trộn lẫn tùy tiện. Nếu ứng dụng được thiết kế như named module, hãy khai báo module dependency và chạy bằng modulepath. Nếu ứng dụng vẫn theo mô hình truyền thống, dùng classpath và classname là phù hợp.
+The two approaches should not be mixed haphazardly. If the application is designed as named modules, declare module dependencies and run with the modulepath. If the application still follows the traditional model, using `classpath` and `classname` is appropriate.
 
-## 7. Dùng thư viện cũ với Java module
+## 7. Using Legacy Libraries with Java Modules
 
-Một tình huống thường gặp là ứng dụng đã có `module-info.java` nhưng vẫn cần một thư viện JAR cũ chưa có module descriptor.
+A common scenario is an application that already has `module-info.java` but still needs a legacy JAR library without a module descriptor.
 
-### 7.1. Automatic module
+### 7.1. Automatic Modules
 
-Java có thể đưa JAR truyền thống lên modulepath dưới dạng automatic module. Tên module có thể được lấy từ thuộc tính `Automatic-Module-Name` trong manifest hoặc suy ra từ tên file JAR theo quy tắc của Java.
+Java can place a traditional JAR onto the modulepath as an automatic module. The module name can be taken from the `Automatic-Module-Name` attribute in the manifest or derived from the JAR filename according to Java's rules.
 
-Ví dụ, một thư viện có manifest:
+For example, a library with the manifest:
 
 ~~~text
 Manifest-Version: 1.0
 Automatic-Module-Name: com.example.legacy.logging
 ~~~
 
-Module ứng dụng có thể khai báo:
+The application module can declare:
 
 ~~~java
 module com.example.app {
@@ -536,7 +536,7 @@ module com.example.app {
 }
 ~~~
 
-Sau đó thêm JAR vào modulepath của Ant:
+Then add the JAR to Ant's modulepath:
 
 ~~~xml
 <path id="runtime.modulepath">
@@ -545,25 +545,25 @@ Sau đó thêm JAR vào modulepath của Ant:
 </path>
 ~~~
 
-Cần kiểm tra tên module thực tế của thư viện trước khi viết `requires`. Nếu tên được suy ra từ tên file, đổi tên JAR có thể làm thay đổi tên module được suy luận.
+Verify the library's actual module name before writing `requires`. If the name is derived from the filename, renaming the JAR can change the inferred module name.
 
-### 7.2. Vì sao không chỉ thêm JAR vào classpath?
+### 7.2. Why Not Simply Add the JAR to the Classpath?
 
-Named module không tự động đọc unnamed module. Do đó, thêm JAR cũ vào classpath chưa chắc làm cho các lớp của nó có thể được dùng từ mã nguồn thuộc named module.
+A named module does not automatically read the unnamed module. Therefore, adding a legacy JAR to the classpath does not necessarily make its classes usable from source code in a named module.
 
-Đưa JAR tương thích lên modulepath để Java xem nó như automatic module là một lựa chọn chuyển tiếp phổ biến. Tuy nhiên, automatic module có hành vi đóng gói và khả năng đọc rộng hơn named module thông thường. Với hệ thống lớn, nên kiểm tra kỹ khả năng tương thích và lên kế hoạch dùng thư viện modular rõ ràng.
+Placing a compatible JAR onto the modulepath so Java treats it as an automatic module is a common migration option. However, automatic modules have broader encapsulation and readability behavior than regular named modules. For large systems, carefully verify compatibility and plan to adopt explicitly modularized libraries.
 
-### 7.3. Trường hợp cần tùy chọn module nâng cao
+### 7.3. Cases Requiring Advanced Module Options
 
-Java cung cấp một số tùy chọn launcher/compiler để xử lý tình huống đặc biệt, chẳng hạn:
+Java provides several launcher/compiler options to handle special cases, such as:
 
-- `--add-modules`: bổ sung module vào tập module gốc cần giải quyết.
-- `--add-reads`: thêm quan hệ đọc giữa module.
-- `--add-exports`: cho phép truy cập một package chưa được export theo cấu hình mặc định.
-- `--add-opens`: mở package cho truy cập phản chiếu sâu.
-- `--patch-module`: bổ sung hoặc thay thế nội dung trong một module.
+- `--add-modules`: adds modules to the root module set to be resolved.
+- `--add-reads`: adds a read edge between modules.
+- `--add-exports`: permits access to a package not exported by default.
+- `--add-opens`: opens a package for deep reflective access.
+- `--patch-module`: augments or overrides contents within a module.
 
-Trong Ant, các tùy chọn launcher bổ sung có thể được truyền bằng nested `jvmarg` khi dùng task java với `fork="true"`:
+In Ant, additional launcher options can be passed via nested `jvmarg` when using the `java` task with `fork="true"`:
 
 ~~~xml
 <java
@@ -576,15 +576,15 @@ Trong Ant, các tùy chọn launcher bổ sung có thể được truyền bằn
 </java>
 ~~~
 
-Chỉ dùng các tùy chọn này khi có yêu cầu tương thích cụ thể. Chúng làm thay đổi ranh giới truy cập của module và không nên được thêm chỉ để che một dependency khai báo sai.
+Use these options only when there is a specific compatibility requirement. They alter module access boundaries and should not be added merely to mask an improperly declared dependency.
 
-## 8. Truyền tham số JVM và tham số ứng dụng
+## 8. Passing JVM Arguments and Application Arguments
 
-Khi chạy ứng dụng bằng task java, cần phân biệt tham số dành cho JVM với tham số dành cho phương thức main.
+When running an application with the `java` task, distinguish parameters meant for the JVM from parameters meant for the `main` method.
 
-### 8.1. JVM argument bằng jvmarg
+### 8.1. JVM Arguments with `jvmarg`
 
-`jvmarg` truyền tùy chọn cho tiến trình JVM được fork:
+`jvmarg` passes options to the forked JVM process:
 
 ~~~xml
 <java
@@ -597,20 +597,20 @@ Khi chạy ứng dụng bằng task java, cần phân biệt tham số dành cho
 </java>
 ~~~
 
-Trong đó:
+Where:
 
-- `-Xmx512m` giới hạn heap tối đa của JVM.
-- `-Dapp.environment=staging` đặt system property trong JVM con.
+- `-Xmx512m` limits the JVM's maximum heap.
+- `-Dapp.environment=staging` sets a system property in the child JVM.
 
-Nếu cần bật thông tin giải quyết module khi chạy, có thể dùng tùy chọn launcher như `--show-module-resolution`:
+If you need to enable module-resolution logging at runtime, you can use a launcher option such as `--show-module-resolution`:
 
 ~~~xml
 <jvmarg value="--show-module-resolution"/>
 ~~~
 
-### 8.2. Tham số ứng dụng bằng arg
+### 8.2. Application Arguments with `arg`
 
-`arg` truyền tham số vào `main(String[] args)`:
+`arg` passes parameters to `main(String[] args)`:
 
 ~~~xml
 <java
@@ -623,7 +623,7 @@ Nếu cần bật thông tin giải quyết module khi chạy, có thể dùng t
 </java>
 ~~~
 
-Mã Java nhận:
+Java code receives:
 
 ~~~java
 public static void main(String[] args) {
@@ -633,21 +633,21 @@ public static void main(String[] args) {
 }
 ~~~
 
-Không dùng `arg` cho tùy chọn JVM. Tùy chọn như `-Xmx`, `-D...` hoặc `--add-opens` phải được truyền trước khi JVM khởi chạy, nên dùng `jvmarg`.
+Do not use `arg` for JVM options. Options like `-Xmx`, `-D...`, or `--add-opens` must be passed before the JVM starts, so use `jvmarg`.
 
-## 9. Phiên bản Ant và JDK
+## 9. Ant and JDK Versions
 
-JPMS bắt đầu từ Java 9. Để biên dịch và chạy module, cần JDK có hỗ trợ module system và phiên bản Ant có hỗ trợ các thuộc tính modulepath/module của task tương ứng.
+JPMS started in Java 9. To compile and run modules, you need a JDK that supports the module system and an Ant version whose corresponding tasks support `modulepath`/`module` attributes.
 
-Một số lưu ý khi thiết lập môi trường:
+Some points when setting up the environment:
 
-- Dùng JDK 9 trở lên để biên dịch và chạy ứng dụng module.
-- Dùng phiên bản Ant đủ mới để task javac và java hỗ trợ modulepath và module launching.
-- Nếu dùng thuộc tính `release` của javac, hãy bảo đảm phiên bản Ant hỗ trợ thuộc tính này.
-- Kiểm tra `JAVA_HOME` và phiên bản JDK mà Ant thực sự đang sử dụng.
-- Tránh dùng JDK khác nhau giữa bước biên dịch và chạy nếu project phụ thuộc vào tính năng hoặc API riêng của một phiên bản.
+- Use JDK 9 or later to compile and run modular applications.
+- Use a recent enough Ant version so `javac` and `java` tasks support `modulepath` and module launching.
+- If using the `release` attribute of `javac`, ensure your Ant version supports this attribute.
+- Check `JAVA_HOME` and the JDK version Ant is actually using.
+- Avoid using different JDKs between compile and run if the project relies on version-specific features or APIs.
 
-Có thể kiểm tra phiên bản công cụ bằng:
+You can check tool versions with:
 
 ~~~bash
 ant -version
@@ -655,24 +655,24 @@ java -version
 javac -version
 ~~~
 
-Nếu Ant chạy bằng một JDK khác với JDK bạn nghĩ đã cài, hãy kiểm tra biến môi trường và cấu hình khởi chạy Ant. Việc có JDK mới trong PATH không bảo đảm tiến trình Ant đang dùng đúng JDK đó.
+If Ant runs with a different JDK than the one you think is installed, check environment variables and Ant's startup configuration. Having a newer JDK on `PATH` does not guarantee the Ant process is using that exact JDK.
 
-## 10. Những lỗi thường gặp khi chạy module bằng Ant
+## 10. Common Errors When Running Modules with Ant
 
-### 10.1. Module not found
+### 10.1. Module Not Found
 
-Thông báo module không tìm thấy thường có nghĩa modulepath không trỏ đến nơi chứa module cần thiết, tên module không đúng hoặc module chưa được biên dịch/đóng gói.
+A module-not-found message usually means the modulepath does not point to where the required module resides, the module name is wrong, or the module has not been compiled/packaged yet.
 
-Hãy kiểm tra:
+Check:
 
-- Module dependency đã được biên dịch chưa.
-- Thư mục cha chứa các module đã nằm trên modulepath chưa.
-- Tên trong `requires` có khớp tên module thực tế không.
-- JAR có `module-info.class` hay được nhận diện như automatic module không.
+- Whether the dependency module has been compiled.
+- Whether the parent directory containing the modules is on the modulepath.
+- Whether the name in `requires` matches the actual module name.
+- Whether the JAR contains `module-info.class` or is recognized as an automatic module.
 
-### 10.2. Package is not visible
+### 10.2. Package Is Not Visible
 
-Lỗi package không hiển thị thường liên quan đến module descriptor. Hãy kiểm tra module chứa package đã export package đó chưa:
+A package-not-visible error is usually related to the module descriptor. Check whether the module containing the package has exported that package:
 
 ~~~java
 module com.example.util {
@@ -680,11 +680,11 @@ module com.example.util {
 }
 ~~~
 
-Nếu module ứng dụng cần package `com.example.util.api`, package đó phải được export. Một lớp public trong package chưa export vẫn không tự động trở thành API công khai cho module khác.
+If the application module needs the `com.example.util.api` package, that package must be exported. A public class in an unexported package does not automatically become public API for other modules.
 
-### 10.3. Module does not read another module
+### 10.3. Module Does Not Read Another Module
 
-Nếu module ứng dụng dùng một module khác, cần khai báo `requires`:
+If the application module uses another module, it needs to declare `requires`:
 
 ~~~java
 module com.example.app {
@@ -692,11 +692,11 @@ module com.example.app {
 }
 ~~~
 
-Đồng thời, module được yêu cầu phải có mặt trên modulepath. Chỉ khai báo `requires` mà không cung cấp module tương ứng vẫn khiến quá trình biên dịch hoặc khởi chạy thất bại.
+At the same time, the required module must be present on the modulepath. Declaring `requires` without supplying the corresponding module still causes compilation or launch to fail.
 
-### 10.4. Main class không tìm thấy
+### 10.4. Main Class Not Found
 
-Khi dùng thuộc tính module của Ant, hãy xác định đúng cả module name và tên lớp main:
+When using Ant's `module` attribute, specify both the module name and the main class name accurately:
 
 ~~~xml
 <java
@@ -706,48 +706,47 @@ Khi dùng thuộc tính module của Ant, hãy xác định đúng cả module n
 </java>
 ~~~
 
-Module name là tên trong module descriptor. Main class là tên đầy đủ gồm package và class. Hai tên này không nhất thiết giống nhau.
+The module name is the name in the module descriptor. The main class is the fully qualified name including package and class. These two names do not have to be the same.
 
-### 10.5. Đặt modular JAR trên classpath
+### 10.5. Placing a Modular JAR on the Classpath
 
-Nếu một modular JAR được đưa lên classpath, Java xử lý nó như JAR truyền thống trong unnamed module. Module descriptor không được dùng để tạo module graph.
+If a modular JAR is placed on the classpath, Java treats it as a traditional JAR in the unnamed module. Its module descriptor is not used to build the module graph.
 
-Nếu muốn dùng JPMS, hãy đặt JAR lên modulepath và khai báo dependency bằng `requires`.
+If you want to use JPMS, place the JAR on the modulepath and declare dependencies with `requires`.
 
-### 10.6. Nhầm arg với jvmarg
+### 10.6. Confusing `arg` with `jvmarg`
 
-Nếu truyền `--add-opens` hoặc `-Xmx` bằng `arg`, các giá trị đó sẽ đi vào `main(String[] args)` thay vì được JVM xử lý. Dùng `jvmarg` cho tùy chọn JVM và `arg` cho tham số ứng dụng.
+If `--add-opens` or `-Xmx` is passed via `arg`, those values go into `main(String[] args)` instead of being processed by the JVM. Use `jvmarg` for JVM options and `arg` for application parameters.
 
-### 10.7. Chỉ đặt modulepath lúc biên dịch
+### 10.7. Setting `modulepath` Only at Compile Time
 
-Ứng dụng có thể biên dịch thành công nhưng thất bại khi chạy nếu runtime modulepath thiếu dependency. Hãy cấu hình riêng modulepath cho compile và runtime, rồi bảo đảm cả hai chứa đầy đủ module cần thiết ở giai đoạn tương ứng.
+An application may compile successfully yet fail at runtime if the runtime modulepath lacks dependencies. Configure separate modulepaths for compile and runtime, and ensure both contain all modules required in their respective phases.
 
-## 11. Quy trình chọn classpath hay modulepath
+## 11. Workflow for Choosing Classpath vs Modulepath
 
-Khi thiết kế build file, hãy xác định mô hình của ứng dụng trước:
+When designing a build file, determine the application's model first:
 
-1. Nếu ứng dụng không có module descriptor và vẫn dùng package/classpath truyền thống, khai báo classpath và chạy bằng `classname`.
-2. Nếu ứng dụng có `module-info.java`, xác định module name và các dependency `requires`.
-3. Đưa modular JAR, automatic module hoặc thư mục module đã biên dịch vào modulepath.
-4. Khi biên dịch named module, dùng nested `modulepath` trong task javac để tìm các module phụ thuộc.
-5. Khi chạy named module, dùng thuộc tính `module` và nested `modulepath` trong task java.
-6. Giữ classpath và modulepath thành các path riêng, có tên rõ ràng theo mục đích compile hoặc runtime.
-7. Kiểm tra `exports` nếu module khác cần truy cập package; kiểm tra `opens` nếu framework cần reflection.
-8. Kiểm tra phiên bản JDK và Ant nếu task không nhận các thuộc tính liên quan đến module.
+1. If the application has no module descriptor and still uses traditional packages/classpath, declare `classpath` and run with `classname`.
+2. If the application has `module-info.java`, identify module names and `requires` dependencies.
+3. Place modular JARs, automatic modules, or compiled module directories onto the `modulepath`.
+4. When compiling a named module, use nested `modulepath` in the `javac` task to locate required modules.
+5. When running a named module, use the `module` attribute and nested `modulepath` in the `java` task.
+6. Keep `classpath` and `modulepath` as separate paths with clear names indicating compile or runtime purpose.
+7. Check `exports` if another module needs to access a package; check `opens` if a framework requires reflection.
+8. Check JDK and Ant versions if tasks do not recognize module-related attributes.
 
-Một project có thể chứa cả mã nguồn module mới và thư viện cũ. Khi đó, cần quyết định thư viện cũ sẽ được dùng như automatic module trên modulepath hay tiếp tục nằm trên classpath với một cơ chế tương thích phù hợp. Đừng chuyển toàn bộ JAR sang một loại path chỉ vì tiện khai báo.
+A project may contain both new modular source code and legacy libraries. In that case, decide whether legacy libraries will be used as automatic modules on the modulepath or remain on the classpath with an appropriate compatibility mechanism. Do not move all JARs onto one path type purely for declaration convenience.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- **Classpath** là đường dẫn cho mô hình Java truyền thống; các lớp ở đó thuộc unnamed module.
-- **Modulepath** là nơi Java tìm named module và automatic module để xây dựng module graph.
-- `module-info.java` khai báo tên module, dependency bằng `requires` và package công khai bằng `exports`.
-- Trong Ant, dùng `<classpath>` với task javac/java cho ứng dụng truyền thống.
-- Dùng `<modulepath>` với task javac/java khi biên dịch hoặc chạy ứng dụng theo JPMS.
-- Với task java, `classname` chạy lớp theo classpath; `module` chạy module và có thể chỉ rõ lớp main bằng cú pháp module/class.
-- Modular JAR trên classpath được xử lý như JAR truyền thống; JAR cũ trên modulepath có thể trở thành automatic module nếu tương thích.
-- `arg` truyền tham số cho ứng dụng; `jvmarg` truyền tùy chọn cho JVM.
-- Cần cấu hình dependency riêng cho compile và runtime, đồng thời kiểm tra JDK và phiên bản Ant hỗ trợ module.
+- **Classpath** is the path for the traditional Java model; classes there belong to the unnamed module.
+- **Modulepath** is where Java locates named modules and automatic modules to construct the module graph.
+- `module-info.java` declares the module name, dependencies via `requires`, and public packages via `exports`.
+- In Ant, use `<classpath>` with `javac`/`java` tasks for traditional applications.
+- Use `<modulepath>` with `javac`/`java` tasks when compiling or running JPMS applications.
+- With the `java` task, `classname` runs a class on the classpath; `module` runs a module and can specify the main class using `module/class` syntax.
+- Modular JARs on the classpath are treated as traditional JARs; legacy JARs on the modulepath can become automatic modules if compatible.
+- `arg` passes parameters to the application; `jvmarg` passes options to the JVM.
+- Configure separate dependencies for compile and runtime, and verify JDK and Ant versions supporting modules.
 
-Khi phân biệt được classpath và modulepath, đồng thời khai báo đúng module descriptor và dependency, bạn có thể dùng Apache Ant để biên dịch, đóng gói và chạy ứng dụng Java module một cách nhất quán.
-
+Once you distinguish classpath from modulepath and properly declare module descriptors and dependencies, you can use Apache Ant to compile, package, and run modular Java applications consistently.

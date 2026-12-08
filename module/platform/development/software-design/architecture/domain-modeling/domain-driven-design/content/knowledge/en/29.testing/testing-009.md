@@ -1,17 +1,17 @@
-# Kiểm thử sự kiện và hợp đồng tích hợp xuyên ngữ cảnh
+# Testing Events and Cross-Context Integration Contracts
 
-Trong một hệ thống Domain-Driven Design (DDD), mỗi Bounded Context sở hữu mô hình, dữ liệu và quy tắc riêng. Khi một context cần thông báo điều đã xảy ra cho context khác, nó thường phát Integration Event qua message broker hoặc một cơ chế truyền thông điệp tương đương. Hai context có thể triển khai, phát hành và mở rộng độc lập, nhưng vẫn phải giữ đúng cam kết giao tiếp.
+In a Domain-Driven Design (DDD) system, each Bounded Context owns its own model, data, and rules. When one context needs to notify another context of something that happened, it typically publishes an Integration Event via a message broker or equivalent messaging mechanism. Two contexts can be deployed, released, and scaled independently, yet must preserve their communication commitments.
 
-Kiểm thử tích hợp xuyên ngữ cảnh vì vậy cần trả lời hai câu hỏi:
+Cross-context integration testing must therefore answer two questions:
 
-- Producer có phát đúng thông điệp mà hợp đồng đã cam kết không?
-- Consumer có thể hiểu và xử lý thông điệp đó theo đúng ý nghĩa mà nó phụ thuộc không?
+- Does the producer emit the exact message promised by the contract?
+- Can the consumer understand and process that message with the exact semantics it depends on?
 
-Một bài test chỉ kiểm tra rằng JSON serialize thành công chưa chứng minh hai context hiểu cùng một ý nghĩa. Ngược lại, một bài end-to-end chạy qua toàn bộ hệ thống có thể phát hiện lỗi nhưng thường khó xác định chính xác contract nào bị phá vỡ. Cần kết hợp kiểm thử contract, kiểm thử consumer, kiểm thử producer, kiểm thử adapter và một số kiểm thử tích hợp thực tế có chọn lọc.
+A test checking solely that JSON serializes successfully does not prove two contexts share the same meaning. Conversely, an end-to-end test running across the entire system can catch failures yet often struggles to pinpoint which contract broke. It is necessary to combine contract tests, consumer tests, producer tests, adapter tests, and selective realistic integration tests.
 
-## 1. Vì sao cần kiểm thử hợp đồng xuyên ngữ cảnh?
+## 1. Why Test Cross-Context Contracts?
 
-Giả sử Order Management phát sự kiện OrderPlaced để Inventory giữ hàng và Payment khởi tạo thanh toán:
+Suppose Order Management publishes an `OrderPlaced` event so Inventory reserves stock and Payment initiates billing:
 
 ~~~mermaid
 flowchart LR
@@ -20,27 +20,27 @@ flowchart LR
     B --> P[Payment]
 ~~~
 
-Mỗi context có thể triển khai bằng một ứng dụng, một database hoặc một nhóm khác nhau. Chúng không chia sẻ transaction và không nhất thiết phát hành cùng thời điểm.
+Each context may run as a separate application, database, or team. They do not share transactions and do not necessarily release at the same time.
 
-Những thay đổi tưởng như nhỏ có thể phá vỡ tích hợp:
+Seemingly minor changes can break integration:
 
-- Producer đổi tên trường orderId thành id.
-- Producer thay amount từ số tiền theo đơn vị nhỏ nhất sang chuỗi decimal nhưng không thông báo.
-- Consumer giả định currency luôn là VND trong khi producer bắt đầu phát nhiều loại tiền.
-- Producer đổi ý nghĩa của OrderConfirmed từ “đơn đã được xác nhận” thành “đơn đã sẵn sàng giao”.
-- Consumer không xử lý được một event version mới có thêm enum value.
-- Producer commit Order nhưng không ghi được message để publish.
-- Consumer xử lý message thành công nhưng lỗi trước khi acknowledge, khiến broker giao lại.
+- Producer renames `orderId` to `id`.
+- Producer changes `amount` from minor currency units to a decimal string without notice.
+- Consumer assumes currency is always `VND` while producer starts emitting multiple currencies.
+- Producer changes the meaning of `OrderConfirmed` from "order confirmed" to "order ready to ship".
+- Consumer cannot handle a new event version introducing an extra enum value.
+- Producer commits the Order yet fails to record the message for publishing.
+- Consumer processes the message successfully yet crashes before acknowledging, causing redelivery.
 
-Contract testing giúp phát hiện sớm những sai lệch về cấu trúc và kỳ vọng giao tiếp. Các kiểm thử khác cần xác nhận ngữ nghĩa, trạng thái và hành vi khi message được giao trễ, lặp hoặc sai thứ tự.
+Contract testing catches structural and communication expectation mismatches early. Other tests must verify semantics, state, and behavior when messages arrive late, duplicated, or out of order.
 
-## 2. Phân biệt Domain Event và Integration Event
+## 2. Distinguishing Domain Events from Integration Events
 
-Domain Event mô tả điều có ý nghĩa trong một Bounded Context. Nó thuộc ngôn ngữ và mô hình nội bộ của context đó.
+A Domain Event describes something meaningful within a Bounded Context. It belongs to that context's internal language and model.
 
-Integration Event là contract được công bố để context khác có thể tiêu thụ. Nó thường được tạo từ một hoặc nhiều Domain Event, nhưng không nhất thiết có cùng cấu trúc hoặc tên gọi.
+An Integration Event is a published contract for other contexts to consume. It is often derived from one or more Domain Events, yet does not have to share the same structure or naming.
 
-Ví dụ trong Order Management:
+Example in Order Management:
 
 ~~~java
 public record OrderId(String value) {}
@@ -54,7 +54,7 @@ public record OrderPlaced(
 ) {}
 ~~~
 
-OrderPlaced là Domain Event nội bộ trong ví dụ này. Khi công bố cho Inventory, producer có thể tạo Integration Event:
+`OrderPlaced` is an internal Domain Event in this example. When publishing to Inventory, the producer may construct an Integration Event:
 
 ~~~java
 public record OrderPlacedV1(
@@ -71,29 +71,29 @@ public record OrderLineV1(
 ) {}
 ~~~
 
-Integration Event chỉ chứa dữ liệu mà consumer cần để thực hiện trách nhiệm của nó. Không nên công bố toàn bộ Aggregate hoặc các object nội bộ chỉ vì chúng đang có sẵn trong memory.
+Integration Events contain only the data consumers need to fulfill their responsibilities. Do not publish an entire Aggregate or internal objects merely because they happen to be in memory.
 
-### 2.1. Contract là ranh giới ngôn ngữ
+### 2.1. Contracts Are Language Boundaries
 
-Producer và consumer có thể gọi cùng một khái niệm bằng tên khác nhau. Ví dụ, Order Management dùng Order, còn Inventory dùng Fulfillment Request. Contract cần xác định rõ ý nghĩa tại ranh giới.
+Producers and consumers may call the same concept by different names. For instance, Order Management uses `Order`, while Inventory uses `Fulfillment Request`. Contracts must clearly define meaning at the boundary.
 
-Không nên bắt consumer hiểu toàn bộ mô hình nội bộ của producer. Một Anti-Corruption Layer (ACL) ở phía consumer có thể chuyển Integration Event thành command hoặc khái niệm miền cục bộ.
+Do not force consumers to understand the producer's entire internal model. An Anti-Corruption Layer (ACL) on the consumer side can translate Integration Events into local commands or domain concepts.
 
-## 3. Contract của một Integration Event gồm những gì?
+## 3. What Does an Integration Event Contract Contain?
 
-Một contract không chỉ là danh sách field JSON. Nó còn bao gồm:
+A contract is not just a list of JSON fields. It also encompasses:
 
-- Tên và ý nghĩa event.
-- Định danh duy nhất của message.
-- Schema và phiên bản schema.
-- Ý nghĩa của từng field, đơn vị đo và quy ước null.
-- Quy tắc thời gian và timezone.
-- Ngữ nghĩa về thứ tự và quan hệ nhân quả nếu có.
-- Điều kiện phát event và thời điểm event được xem là đã xảy ra.
-- Chính sách tương thích khi schema thay đổi.
-- Cam kết giao nhận và retry mà consumer cần biết.
+- Event name and business meaning.
+- Unique message identifier.
+- Schema and schema version.
+- Meaning of each field, measurement units, and nullability conventions.
+- Time and timezone rules.
+- Ordering and causality semantics if applicable.
+- Event emission preconditions and when the event is considered to have occurred.
+- Compatibility policy when schemas evolve.
+- Delivery and retry guarantees consumers must account for.
 
-Ví dụ envelope:
+Envelope example:
 
 ~~~json
 {
@@ -121,82 +121,82 @@ Ví dụ envelope:
 }
 ~~~
 
-Đây là ví dụ minh họa. Một hệ thống có thể đặt metadata ở message header thay vì body. Điều quan trọng là producer và consumer thống nhất vị trí, kiểu dữ liệu và ý nghĩa.
+This is an illustrative example. A system might place metadata in message headers instead of the body. What matters is that producer and consumer agree on placement, data types, and meaning.
 
-Trong các ví dụ Java tiếp theo, OrderPlacedV1 là payload; eventId, eventType và schemaVersion thuộc envelope hoặc message header do publisher/adapter quản lý. occurredAt là thời điểm nghiệp vụ nên thuộc payload trong contract này. Broker adapter unwrap payload trước khi gọi listener.
+In the Java examples below, `OrderPlacedV1` is the payload; `eventId`, `eventType`, and `schemaVersion` belong to the envelope or message headers managed by the publisher/adapter. `occurredAt` is the business occurrence timestamp and therefore belongs inside the payload in this contract. The broker adapter unwraps the payload before invoking the listener.
 
-### 3.1. Phân biệt thời điểm nghiệp vụ và thời điểm xử lý
+### 3.1. Distinguish Business Time from Processing Time
 
-Không nên chỉ có một trường timestamp mơ hồ. Các khái niệm có thể khác nhau:
+Avoid a single ambiguous timestamp field. Concepts can differ:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| occurredAt | Thời điểm sự kiện nghiệp vụ xảy ra |
-| publishedAt | Thời điểm producer/bộ phát công bố message |
-| receivedAt | Thời điểm consumer nhận message |
-| processedAt | Thời điểm consumer hoàn tất xử lý |
+| `occurredAt` | Instant when the business event occurred |
+| `publishedAt` | Instant when the producer/publisher emitted the message |
+| `receivedAt` | Instant when the consumer received the message |
+| `processedAt` | Instant when the consumer completed processing |
 
-Consumer cần biết event xảy ra khi nào để áp dụng quy tắc nghiệp vụ. Hệ thống vận hành cần biết message bị trễ bao lâu. Hai mục tiêu này không nên bị trộn lẫn.
+Consumers need to know when the event occurred to apply business rules. Operations need to know how long a message was delayed. These two concerns must not be conflated.
 
-### 3.2. Đơn vị và định dạng phải rõ ràng
+### 3.2. Units and Formats Must Be Explicit
 
-Các field như amount, quantity, percentage và duration cần có đơn vị hoặc quy ước rõ. Ví dụ, amount là chuỗi decimal theo major currency unit hay số nguyên theo minor unit? Quantity là số nguyên hay cho phép phần thập phân? Một thay đổi đơn vị có thể vẫn hợp lệ về schema nhưng làm sai kết quả nghiệp vụ.
+Fields like `amount`, `quantity`, `percentage`, and `duration` require clear units or conventions. For instance, is `amount` a decimal string in major currency units or an integer in minor units? Is `quantity` an integer or are decimals allowed? A unit change can remain schema-valid while corrupting business calculations.
 
-## 4. Consumer contract và producer contract
+## 4. Consumer Contracts and Producer Contracts
 
-Hai phía có trách nhiệm khác nhau.
+Both sides carry distinct responsibilities.
 
-| Phía | Cam kết | Câu hỏi kiểm thử |
+| Side | Commitment | Testing Question |
 |---|---|---|
-| Producer | Phát đúng event và schema đã công bố | Message thực tế có khớp contract không? |
-| Consumer | Chấp nhận và xử lý đúng contract mà nó phụ thuộc | Consumer có parse và diễn giải message hợp lệ không? |
-| Contract owner | Quản lý định nghĩa, version và compatibility | Thay đổi có được thông báo và kiểm tra không? |
+| Producer | Emit the published event and schema accurately | Does the actual emitted message match the contract? |
+| Consumer | Accept and process the contract it depends on accurately | Can the consumer parse and interpret valid messages properly? |
+| Contract owner | Manage definitions, versioning, and compatibility | Are changes communicated and verified? |
 
-Producer contract thường được xác minh bằng cách lấy message thực tế được tạo ra và so với schema/expectation đã công bố.
+Producer contracts are typically verified by capturing the actual generated message and comparing it against the published schema/expectations.
 
-Consumer contract thường được xác minh bằng cách cung cấp message mẫu theo contract cho consumer và kiểm tra adapter có giải mã đúng, tạo command đúng và thực hiện hành vi mong đợi không.
+Consumer contracts are typically verified by feeding contract-compliant sample messages into the consumer and verifying the adapter decodes them properly, produces the right command, and executes expected behavior.
 
-### 4.1. Consumer không nên yêu cầu mọi field producer có
+### 4.1. Consumers Should Not Demand Every Field Producers Emit
 
-Consumer chỉ nên phụ thuộc vào phần contract cần thiết cho use case của nó. Nếu consumer cần orderId và lines, nó không nên thất bại chỉ vì producer thêm một field optional như salesChannel.
+A consumer should depend only on the contract subset needed for its use case. If a consumer only needs `orderId` and `lines`, it should not fail simply because the producer adds an optional field like `salesChannel`.
 
-Điều này làm producer và consumer ít coupling hơn, đồng thời giúp schema có thể tiến hóa.
+This reduces coupling between producer and consumer and enables schema evolution.
 
-### 4.2. Producer không được giả định mọi consumer đã nâng cấp
+### 4.2. Producers Must Not Assume All Consumers Have Upgraded
 
-Producer có thể triển khai trước hoặc sau consumer. Khi có nhiều consumer độc lập, producer cần tuân thủ chính sách tương thích đã thống nhất. Không nên phát hành một breaking change chỉ vì consumer trong cùng repository đã được cập nhật.
+Producers may deploy before or after consumers. When multiple independent consumers exist, producers must follow the agreed compatibility policy. Do not ship a breaking change solely because consumers in the same repository were updated.
 
-## 5. Schema test khác semantic contract test
+## 5. Schema Tests Differ from Semantic Contract Tests
 
-Schema test kiểm tra hình dạng dữ liệu:
+Schema tests verify data shape:
 
-- Field bắt buộc có mặt.
-- Kiểu dữ liệu đúng.
-- Enum và format hợp lệ.
-- Cấu trúc nested object đúng.
-- Version được hỗ trợ.
+- Required fields are present.
+- Data types match.
+- Enums and formats are valid.
+- Nested object structures match.
+- Versions are supported.
 
-Semantic contract test kiểm tra ý nghĩa:
+Semantic contract tests verify meaning:
 
-- OrderPlaced chỉ phát sau khi đơn thực sự được tạo thành công.
-- totalAmount biểu diễn tổng tiền theo currency đã khai báo.
-- Quantity trong event phản ánh lượng hàng consumer cần giữ.
-- OrderCancelled không đồng nghĩa với PaymentRefunded.
-- Event không nói rằng hàng đã giao nếu chỉ mới xác nhận đơn.
+- `OrderPlaced` is emitted only after order placement actually succeeds.
+- `totalAmount` represents the total amount in the declared currency.
+- `quantity` in the event reflects the stock quantity the consumer must reserve.
+- `OrderCancelled` is not synonymous with `PaymentRefunded`.
+- Events do not claim goods were shipped when the order was merely confirmed.
 
-Schema hợp lệ không bảo đảm ngữ nghĩa đúng. Ví dụ, producer có thể phát totalAmount bằng giá trước chiết khấu thay vì giá cuối cùng mà contract đã định nghĩa. JSON vẫn parse được nhưng consumer sẽ xử lý sai.
+A valid schema does not guarantee accurate semantics. For example, the producer might emit `totalAmount` as the pre-discount price instead of the post-discount total defined by the contract. JSON still parses, yet the consumer processes wrong numbers.
 
-## 6. Kiểm thử producer
+## 6. Testing Producers
 
-Producer cần được kiểm tra ở ít nhất ba điểm:
+Producers should be tested at least at three points:
 
-1. Quy tắc nghiệp vụ quyết định khi nào phát event.
-2. Mapping từ Domain Event sang Integration Event.
-3. Serialization và publish contract.
+1. Business rules governing when events emit.
+2. Mapping from Domain Event to Integration Event.
+3. Serialization and publishing contracts.
 
-### 6.1. Kiểm thử điều kiện phát event
+### 6.1. Testing Event Emission Conditions
 
-Ví dụ, Order Management chỉ phát OrderPlaced sau khi thao tác đặt hàng thành công:
+For instance, Order Management emits `OrderPlaced` only after order placement succeeds:
 
 ~~~java
 @Test
@@ -210,7 +210,7 @@ void publishesOrderPlacedAfterOrderIsCreated() {
 }
 ~~~
 
-Một test khác cần xác nhận thao tác thất bại không tạo event:
+Another test must verify failed operations emit no events:
 
 ~~~java
 @Test
@@ -224,11 +224,11 @@ void doesNotPublishOrderPlacedWhenOrderCannotBeCreated() {
 }
 ~~~
 
-Các ví dụ dùng repository/outbox giả định được inject vào service. Mục tiêu là kiểm tra hành vi use case, không phụ thuộc broker thật ở unit test.
+These examples assume test repositories/outboxes injected into the service. The goal is testing use case behavior without depending on a live broker in unit tests.
 
-### 6.2. Kiểm thử mapping Domain Event sang Integration Event
+### 6.2. Testing Domain Event to Integration Event Mapping
 
-Domain Event không nên bị serialize trực tiếp nếu nó chứa chi tiết nội bộ hoặc kiểu miền không thuộc contract công khai.
+Domain Events should not be serialized directly if they contain internal details or domain types outside the public contract.
 
 ~~~java
 public record IntegrationEventEnvelope<T>(
@@ -267,7 +267,7 @@ public final class OrderEventMapper {
 }
 ~~~
 
-Publisher dùng envelope để mang event ID ổn định và phiên bản contract, còn payload mapper chỉ chuyển dữ liệu miền sang schema công khai. Test mapping:
+The publisher uses the envelope to carry a stable event ID and contract version, while the payload mapper simply translates domain data to the public schema. Mapping tests:
 
 ~~~java
 @Test
@@ -300,9 +300,9 @@ void wrapsPayloadWithStableEventMetadata() {
 }
 ~~~
 
-Test nên xác nhận đơn vị, format và ngữ nghĩa, không chỉ xác nhận các field được copy.
+Tests should verify units, formats, and semantics, not merely that fields were copied.
 
-### 6.3. Kiểm thử serialization
+### 6.3. Testing Serialization
 
 ~~~java
 @Test
@@ -318,22 +318,22 @@ void serializesOrderPlacedAccordingToContract() throws Exception {
 }
 ~~~
 
-Nếu sử dụng JSON Schema, Avro, Protobuf hoặc AsyncAPI, hãy validate message được serialize bằng đúng schema/version được công bố. Cần kiểm tra serializer thực tế và cấu hình naming, date/time, decimal, enum.
+When using JSON Schema, Avro, Protobuf, or AsyncAPI, validate serialized messages against the published schema/version. Test the real serializer and its configured naming, date/time, decimal, and enum settings.
 
-## 7. Kiểm thử consumer
+## 7. Testing Consumers
 
-Consumer thường gồm adapter nhận message, mapper/ACL, Application Service và Domain Model. Không nên chỉ test rằng listener được gọi.
+Consumers typically consist of a message-receiving adapter, mapper/ACL, Application Service, and Domain Model. Do not test merely that a listener method gets called.
 
-Một test consumer có thể xác nhận:
+A consumer test can verify:
 
-- Message hợp lệ được deserialize.
-- Contract được chuyển thành command đúng.
-- ID và đơn vị được map chính xác.
-- Application gọi đúng hành vi.
-- Aggregate giữ bất biến.
-- Duplicate hoặc event không hợp lệ được xử lý theo policy.
+- Valid messages deserialize cleanly.
+- Contracts translate into accurate commands.
+- IDs and units map accurately.
+- Application layer invokes the right behavior.
+- Aggregates preserve invariants.
+- Duplicates or invalid events are handled per policy.
 
-### 7.1. Test mapping Integration Event sang command
+### 7.1. Testing Integration Event to Command Mapping
 
 ~~~java
 public record ReservationLine(
@@ -348,7 +348,7 @@ public record ReserveInventoryCommand(
 ) {}
 ~~~
 
-ACL chuyển contract sang kiểu cục bộ:
+The ACL translates the contract into local types:
 
 ~~~java
 public final class InventoryOrderEventMapper {
@@ -367,9 +367,9 @@ public final class InventoryOrderEventMapper {
 }
 ~~~
 
-Consumer có thể dùng ProductLine hoặc các dữ liệu khác phù hợp hơn cho việc giữ hàng; ví dụ trên chỉ minh họa cách chuyển contract sang kiểu miền của Inventory.
+A consumer might use `ProductLine` or other data better suited to stock reservation; this example simply illustrates translating a contract into Inventory's domain types.
 
-Test mapper cần kiểm tra định danh và các dòng hàng được chuyển đổi:
+Mapper tests should check translated identifiers and lines:
 
 ~~~java
 @Test
@@ -385,9 +385,9 @@ void mapsExternalOrderEventToInventoryCommand() {
 }
 ~~~
 
-### 7.2. Test consumer không phụ thuộc broker
+### 7.2. Testing Consumers Independently of Brokers
 
-Một test gọi trực tiếp application handler hoặc message handler bằng event fixture có thể kiểm tra mapping và nghiệp vụ mà không cần Kafka/RabbitMQ.
+A test directly invoking the application handler or message handler with an event fixture verifies mapping and business logic without Kafka/RabbitMQ.
 
 ~~~java
 @Test
@@ -404,112 +404,112 @@ void handlesOrderPlacedEvent() {
 }
 ~~~
 
-Test này kiểm tra consumer adapter gọi đúng use case. Nó chưa chứng minh cấu hình broker, serializer, consumer group hoặc transaction thực tế hoạt động; những phần đó cần integration test riêng.
+This test verifies the consumer adapter calls the right use case. It does not prove broker config, serializers, consumer groups, or real transactions work; those need separate integration tests.
 
-## 8. Consumer-driven contract testing
+## 8. Consumer-Driven Contract Testing
 
-Trong mô hình Consumer-Driven Contract (CDC), consumer mô tả những tương tác và phần dữ liệu mà nó cần. Producer xác minh rằng message của mình đáp ứng các kỳ vọng đó.
+In Consumer-Driven Contract (CDC) testing, consumers describe the interactions and data subsets they rely on. Producers verify their emitted messages satisfy those expectations.
 
-Luồng khái quát:
+General flow:
 
 ~~~mermaid
 flowchart TD
-    C[Consumer test định nghĩa expectation] --> K[Contract được lưu/chia sẻ]
+    C[Consumer tests define expectations] --> K[Contracts stored/shared]
     K --> P[Producer verification]
-    P --> R{Contract hợp lệ?}
-    R -->|Có| G[Cho phép triển khai theo policy]
-    R -->|Không| F[Phát hiện breaking change]
+    P --> R{Contract valid?}
+    R -->|Yes| G[Allow deployment per policy]
+    R -->|No| F[Detect breaking change]
 ~~~
 
-CDC hữu ích khi nhiều consumer độc lập sử dụng cùng một event. Nó giúp producer biết consumer đang phụ thuộc vào phần nào của contract.
+CDC excels when multiple independent consumers consume the same event. It shows producers exactly which contract fields consumers rely upon.
 
-### 8.1. Consumer chỉ khai báo điều nó cần
+### 8.1. Consumers Declare Only What They Need
 
-Ví dụ Inventory cần:
+For example, Inventory requires:
 
-- eventType là OrderPlaced.
-- orderId là định danh đơn.
-- lines chứa productReference và quantity.
-- quantity lớn hơn 0.
+- `eventType` is `OrderPlaced`.
+- `orderId` is the order identifier.
+- `lines` contains `productReference` and `quantity`.
+- `quantity` is greater than 0.
 
-Inventory không cần phụ thuộc vào:
+Inventory does not need to depend on:
 
-- Tên người mua để hiển thị.
-- Email marketing.
-- Ngôn ngữ giao diện.
-- Metadata nội bộ của Order Management.
+- Buyer display name.
+- Marketing email.
+- UI language.
+- Order Management internal metadata.
 
-Contract test nên tập trung vào những trường có ảnh hưởng tới consumer.
+Contract tests should focus on fields affecting the consumer.
 
-### 8.2. Producer verification
+### 8.2. Producer Verification
 
-Producer chạy verification với contract của consumer để bảo đảm message được tạo ra thỏa kỳ vọng. Nếu producer đổi field bắt buộc, đổi kiểu hoặc bỏ một giá trị mà consumer cần, verification sẽ thất bại trước khi phát hành.
+The producer runs verification against consumer contracts to guarantee emitted messages meet expectations. If the producer removes a required field, changes a type, or drops a value needed by a consumer, verification fails before release.
 
-CDC không thay thế schema governance. Một contract chung vẫn cần owner, version, chính sách tương thích và quy trình deprecation.
+CDC does not replace schema governance. Shared contracts still need owners, versions, compatibility policies, and deprecation processes.
 
-### 8.3. CDC không nên biến consumer thành người sở hữu producer
+### 8.3. CDC Must Not Turn Consumers into Producer Owners
 
-Consumer có thể yêu cầu dữ liệu cần thiết cho use case của nó, nhưng producer vẫn sở hữu ngữ nghĩa và quyết định dữ liệu nào được công bố. Nếu nhiều consumer có yêu cầu xung đột, cần thảo luận contract thay vì thêm mọi field vào event.
+Consumers can request data required for their use cases, yet producers retain ownership of semantics and decide what data to publish. If multiple consumers make conflicting demands, discuss the contract rather than dumping every field into the event.
 
-## 9. Kiểm thử schema và schema evolution
+## 9. Testing Schemas and Schema Evolution
 
-Integration Event là hợp đồng có vòng đời. Schema sẽ thay đổi khi nghiệp vụ và consumer tiến hóa.
+Integration Events are contracts with lifecycles. Schemas evolve as the business and consumers evolve.
 
-Một thay đổi có thể tương thích:
+Potentially compatible changes:
 
-- Thêm field optional có default hoặc quy ước xử lý rõ.
-- Thêm metadata không ảnh hưởng consumer cũ.
-- Thêm một field mà consumer cũ bỏ qua được.
+- Adding optional fields with defaults or clear handling conventions.
+- Adding metadata that does not affect existing consumers.
+- Adding a field that old consumers safely ignore.
 
-Một thay đổi thường phá vỡ tương thích:
+Typically breaking changes:
 
-- Xóa field bắt buộc.
-- Đổi tên field.
-- Đổi kiểu dữ liệu.
-- Đổi đơn vị hoặc ý nghĩa field.
-- Thay đổi enum khiến consumer cũ không thể parse.
-- Chuyển field optional thành bắt buộc mà không có migration.
+- Removing required fields.
+- Renaming fields.
+- Changing data types.
+- Changing field units or meaning.
+- Changing enums such that old consumers fail to parse.
+- Converting optional fields into required ones without migration.
 
-Tính tương thích còn phụ thuộc format và serializer. Không nên kết luận một thay đổi an toàn chỉ dựa trên việc JSON parser vẫn chạy.
+Compatibility also depends on format and serializer. Never conclude a change is safe solely because the JSON parser still runs.
 
-### 9.1. Backward compatibility
+### 9.1. Backward Compatibility
 
-Backward compatibility thường có nghĩa consumer mới có thể đọc message cũ. Ví dụ consumer version 2 vẫn đọc event schema version 1.
+Backward compatibility generally means new consumers can read old messages. For example, consumer version 2 still reads event schema version 1.
 
-### 9.2. Forward compatibility
+### 9.2. Forward Compatibility
 
-Forward compatibility thường có nghĩa consumer cũ có thể xử lý message mới trong giới hạn đã thống nhất, chẳng hạn bỏ qua field chưa biết. Điều này không đảm bảo nếu consumer dùng strict enum parsing hoặc yêu cầu tất cả field.
+Forward compatibility generally means old consumers can handle new messages within agreed bounds, such as ignoring unknown fields. This is not guaranteed if consumers use strict enum parsing or reject unknown fields.
 
-### 9.3. Full compatibility
+### 9.3. Full Compatibility
 
-Một số schema registry hoặc quy trình governance kiểm tra cả hai chiều. Cần thống nhất định nghĩa tương thích theo format, registry và cách triển khai của tổ chức.
+Some schema registries or governance processes verify both directions. Compatibility definitions must align with your organization's formats, registries, and deployment practices.
 
-### 9.4. Kiểm thử tương thích
+### 9.4. Compatibility Testing
 
-Một bộ kiểm thử schema evolution có thể gồm:
+A schema evolution test suite might include:
 
-| Consumer | Producer schema | Kỳ vọng |
+| Consumer | Producer Schema | Expectation |
 |---|---|---|
 | Consumer v1 | Event v1 | PASS |
-| Consumer v2 | Event v1 | PASS nếu hỗ trợ dữ liệu cũ |
-| Consumer v1 | Event v2 | PASS chỉ khi forward-compatible theo contract |
+| Consumer v2 | Event v1 | PASS if legacy data supported |
+| Consumer v1 | Event v2 | PASS only if forward-compatible per contract |
 | Consumer v2 | Event v2 | PASS |
-| Consumer v1 | Event v3 breaking | FAIL hoặc cần version route riêng |
+| Consumer v1 | Event v3 breaking | FAIL or requires dedicated version route |
 
-Hãy lưu một số message fixture đại diện cho các schema đã phát hành và chạy chúng qua consumer mới. Đây là cách phát hiện lỗi khi code consumer thay đổi.
+Store representative message fixtures for released schemas and run them through new consumers. This catches regressions whenever consumer code changes.
 
-## 10. Versioning Integration Event
+## 10. Versioning Integration Events
 
-Khi schema thay đổi không tương thích, cần một chiến lược version rõ ràng.
+When schema changes are incompatible, a clear versioning strategy is required.
 
-Có thể version trong tên type:
+Versioning can live in the type name:
 
 ~~~text
 OrderPlaced.v1
 OrderPlaced.v2
 ~~~
 
-Hoặc trong envelope:
+Or in the envelope:
 
 ~~~json
 {
@@ -519,35 +519,35 @@ Hoặc trong envelope:
 }
 ~~~
 
-Không có cách đặt version duy nhất. Điều quan trọng là consumer biết cách chọn decoder và producer biết phiên bản nào đang được hỗ trợ.
+There is no single mandatory format. What matters is that consumers know how to pick the decoder and producers know which versions are supported.
 
-### 10.1. Tăng version không tự giải quyết semantic change
+### 10.1. Bumping Version Does Not Automatically Solve Semantic Changes
 
-Nếu field totalAmount đổi từ “tổng trước thuế” sang “tổng sau thuế”, việc đổi schemaVersion không đủ. Contract phải mô tả rõ ý nghĩa mới, consumer cần xác nhận nó phù hợp với use case và có thể cần event type mới để tránh hiểu sai.
+If `totalAmount` changes from "pre-tax total" to "post-tax total", bumping `schemaVersion` alone is not enough. The contract must state the new meaning clearly, consumers must confirm it fits their use cases, and a new event type may be warranted to avoid misinterpretation.
 
-### 10.2. Không sửa ý nghĩa event cũ
+### 10.2. Never Alter the Meaning of Past Events
 
-Event đã phát hành là một phần lịch sử giao tiếp. Nếu ý nghĩa nghiệp vụ thay đổi, hãy tạo contract mới hoặc event mới. Đừng âm thầm thay cách diễn giải của event cũ vì message cũ có thể được replay trong tương lai.
+Published events belong to communication history. If business meaning changes, introduce a new contract or new event. Never silently redefine how an old event is interpreted, because old messages may be replayed in the future.
 
-## 11. Kiểm thử null, optional và enum
+## 11. Testing Nulls, Optional Fields, and Enums
 
-Một số lỗi contract xuất hiện ở các giá trị biên:
+Several contract bugs appear at boundary values:
 
-- Field không có mặt.
-- Field có giá trị null.
-- Field là chuỗi rỗng.
-- Field chứa enum value chưa biết.
-- Danh sách rỗng.
-- Decimal có scale khác dự kiến.
-- Timestamp có timezone khác.
+- Field absent.
+- Field explicitly null.
+- Field is an empty string.
+- Field contains an unknown enum value.
+- Empty list.
+- Decimal with unexpected scale.
+- Timestamp with different timezone.
 
-Contract phải nói rõ sự khác nhau giữa “không có field”, “field null” và “field có giá trị mặc định”.
+Contracts must specify the difference between "field omitted", "field null", and "field with default value".
 
-Consumer cần có chiến lược với enum mới. Nếu enum là trạng thái nghiệp vụ quan trọng, không nên tự động map giá trị lạ thành trạng thái mặc định có thể gây side effect. Có thể reject, quarantine hoặc xử lý theo policy tương thích.
+Consumers need a strategy for new enum values. If an enum represents a critical business status, do not silently map unknown values to a default state that triggers side effects. Reject, quarantine, or handle according to the compatibility policy.
 
-## 12. Kiểm thử Outbox ở producer
+## 12. Testing Producer Outbox
 
-Transactional Outbox giúp bảo đảm thay đổi dữ liệu nghiệp vụ và bản ghi message được ghi trong cùng local database transaction.
+Transactional Outbox ensures domain data changes and outbound message records are persisted in the same local database transaction.
 
 ~~~mermaid
 flowchart TD
@@ -560,15 +560,15 @@ flowchart TD
     P --> M[(Message Broker)]
 ~~~
 
-Các test quan trọng:
+Key tests:
 
-- Khi Order commit thành công, outbox record được tạo.
-- Khi transaction rollback, outbox record không được commit.
-- Publisher lấy record pending và publish đúng payload.
-- Khi publish thành công, record được đánh dấu theo policy.
-- Nếu publisher crash sau khi broker nhận message nhưng trước khi đánh dấu published, message có thể được publish lại; consumer phải idempotent.
+- When Order commits successfully, the outbox record is created.
+- When the transaction rolls back, no outbox record commits.
+- Publisher fetches pending records and publishes accurate payloads.
+- Upon successful publish, the record is marked according to policy.
+- If publisher crashes after broker receives the message yet before marking published, the message may be republished; consumers must be idempotent.
 
-### 12.1. Test rollback
+### 12.1. Testing Rollback
 
 ~~~java
 @Test
@@ -583,17 +583,17 @@ void orderAndOutboxAreRolledBackTogether() {
 }
 ~~~
 
-Test này cần chạy trong transaction integration test với database phù hợp. Một mock repository không chứng minh được tính nguyên tử của transaction.
+This test must run inside a real database transaction integration test. Mock repositories cannot prove transactional atomicity.
 
-### 12.2. Test publisher redelivery
+### 12.2. Testing Publisher Redelivery
 
-Giả lập publisher publish thành công nhưng chưa ghi nhận trạng thái published. Khi publisher chạy lại, event có thể được gửi lại với cùng eventId. Test nên xác nhận eventId không bị tạo mới cho mỗi lần retry.
+Simulate a publisher that publishes successfully yet fails to record published status. When the publisher reruns, the event may be resent with the same `eventId`. Tests should verify `eventId` is not regenerated on each retry.
 
-## 13. Kiểm thử Inbox và idempotency ở consumer
+## 13. Testing Consumer Inbox and Idempotency
 
-Inbox lưu dấu vết message đã xử lý. Khi cùng event được giao lại, consumer có thể phát hiện duplicate và không lặp side effect.
+An Inbox tracks processed messages. When the same event is redelivered, the consumer detects the duplicate and avoids repeating side effects.
 
-Một transaction consumer điển hình:
+A typical consumer transaction:
 
 ~~~text
 BEGIN
@@ -604,95 +604,95 @@ COMMIT
 ACK broker message
 ~~~
 
-Các test quan trọng:
+Key tests:
 
-- Cùng eventId được giao hai lần chỉ tạo một side effect cục bộ.
-- Hai consumer độc lập có thể xử lý cùng event nếu mỗi consumer có inbox riêng.
-- Nếu domain update thất bại, inbox record rollback để message có thể retry.
-- Nếu commit thành công nhưng ACK thất bại, lần giao lại bị nhận diện duplicate.
-- Event có eventId khác nhưng cùng business key vẫn phải bảo vệ bất biến nghiệp vụ.
+- Delivering the same `eventId` twice produces only one local side effect.
+- Two independent consumers can both process the same event if each owns its own inbox.
+- If the domain update fails, the inbox record rolls back so the message can be retried.
+- If commit succeeds yet ACK fails, redelivery is detected as a duplicate.
+- Events with different `eventId`s but the same business key must still protect business invariants.
 
-### 13.1. Kiểm thử bằng database thật
+### 13.1. Test Against a Real Database
 
-Unique constraint của Inbox và transaction behavior cần được kiểm tra với database engine tương thích môi trường triển khai. Mock không tái hiện đầy đủ race condition hoặc unique constraint.
+Inbox unique constraints and transactional behavior must be tested against a database engine compatible with deployment. Mocks do not faithfully replicate race conditions or unique constraint enforcement.
 
-## 14. Kiểm thử duplicate, retry và out-of-order
+## 14. Testing Duplicates, Retries, and Out-of-Order Events
 
-Một contract event thường phải nói rõ các thuộc tính metadata cần thiết để consumer phát hiện duplicate hoặc ordering:
+An event contract should specify metadata needed for consumers to detect duplicates or ordering:
 
-- eventId ổn định.
-- aggregateId hoặc business key.
-- aggregateVersion nếu thứ tự trong aggregate có ý nghĩa.
-- occurredAt để hiểu thời điểm nghiệp vụ.
-- correlationId và causationId để truy vết.
+- Stable `eventId`.
+- `aggregateId` or business key.
+- `aggregateVersion` if per-aggregate ordering matters.
+- `occurredAt` for business timing.
+- `correlationId` and `causationId` for tracing.
 
-Các test:
+Tests:
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Cùng eventId được giao hai lần | Side effect chỉ xảy ra một lần |
-| Version cũ đến sau | Bỏ qua hoặc xử lý theo policy |
-| Version mới đến trước version cũ | Buffer, retry hoặc cập nhật snapshot theo policy |
-| Thiếu version ở giữa | Phát hiện gap và có đường phục hồi |
-| Retry sau timeout | Không tạo side effect kép |
-| Cùng business key nhưng eventId khác | Bất biến nghiệp vụ vẫn được bảo vệ |
+| Same `eventId` delivered twice | Side effect occurs only once |
+| Older version arrives late | Ignored or handled per policy |
+| Newer version arrives before older version | Buffered, retried, or snapshot-updated per policy |
+| Missing intermediate version | Gap detected with recovery path |
+| Retry after timeout | No double side effects |
+| Same business key with different `eventId` | Business invariants remain protected |
 
-Không phải consumer nào cũng cần xử lý tuần tự. Ví dụ audit log có thể chấp nhận out-of-order; projection trạng thái cuối có thể bỏ event cũ; Inventory reservation có thể cần ordering theo Order. Test phải phản ánh yêu cầu thực tế của consumer.
+Not every consumer requires sequential processing. Audit logs may tolerate out-of-order events; last-state projections may ignore stale events; Inventory reservations may require per-Order ordering. Tests must match the consumer's actual requirements.
 
-## 15. Kiểm thử ACL và mapping giữa hai ngôn ngữ
+## 15. Testing ACLs and Translation Between Two Languages
 
-Anti-Corruption Layer chuyển Integration Event sang command hoặc mô hình cục bộ. Đây là nơi dễ xảy ra lỗi ngữ nghĩa:
+An Anti-Corruption Layer translates Integration Events into local commands or models. This is a prime spot for semantic errors:
 
-- External status được map nhầm sang internal status.
-- External amount được hiểu sai currency.
-- Một event cancellation bị map thành refund.
-- Product reference của producer bị dùng như ProductId nội bộ mà chưa tra cứu/ánh xạ.
+- External statuses mapped to wrong internal statuses.
+- External amounts interpreted with wrong currencies.
+- A cancellation event mapped to a refund.
+- Producer product references used directly as internal `ProductId` without lookup/mapping.
 
-Test ACL nên có fixture thể hiện các trường hợp:
+ACL tests should include fixtures covering:
 
-- Event hợp lệ.
-- Field optional vắng mặt.
-- Giá trị enum chưa biết.
-- Currency không được hỗ trợ.
-- ID không hợp lệ.
-- Schema version cũ.
+- Valid events.
+- Absent optional fields.
+- Unknown enum values.
+- Unsupported currencies.
+- Invalid IDs.
+- Older schema versions.
 
-ACL nên chuyển lỗi không thể hiểu thành một lỗi tích hợp có thể quan sát, không được âm thầm thay giá trị thành default nguy hiểm.
+The ACL should turn unintelligible data into an observable integration failure, never silently substituting dangerous defaults.
 
-## 16. Kiểm thử message broker và adapter
+## 16. Testing Message Brokers and Adapters
 
-Unit test không cần broker thật. Tuy nhiên, cần integration test cho những phần phụ thuộc vào broker:
+Unit tests need no live broker. However, integration tests are required for broker-dependent behavior:
 
-- Topic/queue name và routing key.
-- Serialization/deserialization thực tế.
-- Consumer group và subscription.
-- Header và metadata.
-- Acknowledgement mode.
-- Retry/backoff và dead-letter routing.
-- Transaction hoặc offset commit nếu có.
+- Topic/queue names and routing keys.
+- Real serialization/deserialization.
+- Consumer groups and subscriptions.
+- Headers and metadata.
+- Acknowledgement modes.
+- Retries/backoff and dead-letter routing.
+- Transactions or offset commits if used.
 
-Với Spring Boot, có thể kiểm tra listener và publisher bằng test support của broker hoặc Testcontainers. Chọn cách phù hợp với broker thật mà hệ thống sử dụng.
+With Spring Boot, test listeners and publishers using broker test support or Testcontainers. Pick the setup matching the real broker in use.
 
-### 16.1. Test với broker container
+### 16.1. Testing with a Broker Container
 
-Một integration test có thể:
+An integration test can:
 
-1. Khởi động broker container.
-2. Khởi động producer adapter và consumer adapter trong test context.
-3. Gửi event đã serialize.
-4. Chờ consumer xử lý bằng Awaitility hoặc cơ chế đồng bộ phù hợp.
-5. Xác nhận trạng thái local hoặc side effect.
-6. Dọn dữ liệu và container sau test.
+1. Start a broker container.
+2. Start producer and consumer adapters in the test context.
+3. Publish a serialized event.
+4. Wait for consumer processing using Awaitility or appropriate synchronization.
+5. Verify local state or side effects.
+6. Clean up data and containers afterward.
 
-Không nên dùng sleep cố định dài để đợi message nếu có thể dùng điều kiện chờ có timeout. Test bất đồng bộ cần timeout rõ ràng để tránh treo pipeline.
+Avoid long fixed sleeps waiting for messages when bounded conditional waits can be used. Async tests need explicit timeouts so pipelines never hang.
 
-### 16.2. Test không nên phụ thuộc thứ tự toàn cục
+### 16.2. Tests Should Not Assume Global Ordering
 
-Broker có thể bảo đảm thứ tự trong một partition hoặc một queue theo cấu hình, nhưng không nên giả định có thứ tự toàn cục giữa nhiều partition, topic hoặc producer. Test cần xác định ordering domain và key thực tế.
+Brokers may guarantee ordering within a partition or queue per configuration, yet never assume global ordering across partitions, topics, or producers. Tests must specify the actual ordering domain and key.
 
-## 17. Kiểm thử contract với message fixture đã phát hành
+## 17. Testing Contracts with Published Message Fixtures
 
-Lưu một tập message mẫu đại diện cho các phiên bản contract được hỗ trợ:
+Maintain a collection of sample messages representing supported contract versions:
 
 ~~~text
 contracts/
@@ -708,57 +708,57 @@ contracts/
       system-cancelled.json
 ~~~
 
-Các fixture này giúp:
+These fixtures help:
 
-- Kiểm tra consumer mới đọc được message cũ.
-- Kiểm tra producer không vô tình đổi format.
-- Làm ví dụ rõ ràng cho đội tích hợp.
-- Hỗ trợ replay và điều tra lỗi.
+- Verify new consumers can read legacy messages.
+- Ensure producers do not accidentally change format.
+- Serve as clear examples for integrating teams.
+- Support replay and incident investigation.
 
-Fixture không nên trở thành dữ liệu mẫu tùy tiện. Mỗi file cần gắn với event type, schema version, ý nghĩa tình huống và nguồn tạo. Tránh đưa dữ liệu cá nhân hoặc bí mật production vào repository.
+Fixtures should not be arbitrary samples. Each file should document event type, schema version, scenario meaning, and origin. Never commit PII or production secrets to the repository.
 
-## 18. Kiểm thử event replay và rebuild projection
+## 18. Testing Event Replay and Projection Rebuilds
 
-Một số consumer là read projection có thể được rebuild bằng cách replay event. Cần test:
+Some consumers are read projections rebuildable by replaying events. Test:
 
-- Replay cùng tập event tạo ra cùng kết quả projection.
-- Replay không gây side effect ngoài ý muốn như gửi email hoặc thu tiền lần nữa.
-- Consumer có thể bắt đầu từ checkpoint hoặc snapshot hợp lệ.
-- Event schema cũ vẫn được giải mã hoặc được chuyển đổi qua upcaster.
-- Replay nhiều lần không làm tăng tổng tiền hoặc số lượng sai.
+- Replaying the same event set produces identical projection state.
+- Replay triggers no unintended side effects like resending emails or recharging payments.
+- Consumers can start from valid checkpoints or snapshots.
+- Legacy schema events decode properly or transform via upcasters.
+- Multiple replays do not inflate totals or counts.
 
-Projection handler nên tách khỏi side effect không idempotent. Nếu cùng một handler vừa cập nhật read model vừa gửi email, replay có thể gửi email nhiều lần.
+Projection handlers should be separated from non-idempotent side effects. If a single handler updates a read model and sends emails, replay will send duplicate emails.
 
-## 19. Kiểm thử Dead Letter và poison message
+## 19. Testing Dead Letters and Poison Messages
 
-Một message sai schema hoặc vi phạm contract không nên bị retry vô hạn.
+A schema-invalid or contract-violating message must not retry forever.
 
-Test cần xác nhận:
+Tests should verify:
 
-- Lỗi tạm thời được retry theo policy.
-- Lỗi không thể phục hồi được đưa vào DLQ hoặc quarantine.
-- Message gốc, eventId, lỗi và metadata được giữ để điều tra.
-- Alert/metric được ghi nhận.
-- Reprocess sau khi sửa lỗi không tạo duplicate side effect.
+- Transient failures retry per policy.
+- Unrecoverable errors route to DLQ or quarantine.
+- Original message, `eventId`, error details, and metadata are preserved for investigation.
+- Alerts/metrics are recorded.
+- Reprocessing after a fix does not cause duplicate side effects.
 
-Không phải mọi out-of-order event đều là poison message. Nếu thiếu version trước, consumer có thể chờ, yêu cầu replay hoặc xử lý theo policy thay vì đưa ngay vào DLQ.
+Not every out-of-order event is a poison message. If a preceding version is missing, the consumer might wait, request replay, or follow policy instead of immediately dead-lettering.
 
-## 20. Kiểm thử tính bảo mật của contract
+## 20. Testing Contract Security and Privacy
 
-Integration Event có thể đi qua broker, log, tracing và nhiều hệ thống. Contract test nên xem xét:
+Integration Events travel across brokers, logs, traces, and multiple systems. Contract tests should check:
 
-- Không phát mật khẩu, token, secret hoặc dữ liệu xác thực.
-- Chỉ công bố dữ liệu cá nhân cần thiết cho consumer.
-- Có chính sách masking/redaction trong log.
-- Consumer kiểm tra quyền và ownership ở context của mình.
-- Không tin event chỉ vì nó đến từ broker; cần xác thực producer hoặc bảo vệ kênh theo kiến trúc.
-- Message có thể được truy vết nhưng không lộ payload nhạy cảm.
+- No passwords, tokens, secrets, or credentials are published.
+- Only personal data strictly required by consumers is published.
+- Masking/redaction policies apply in logs.
+- Consumers verify permissions and ownership in their own context.
+- Events are not trusted blindly solely because they arrived from the broker; verify producers or secure channels per architecture.
+- Messages remain traceable without exposing sensitive payloads.
 
-Một event hợp lệ về schema vẫn có thể vi phạm chính sách dữ liệu nếu chứa thông tin không cần thiết.
+A schema-valid event can still violate data policies if it broadcasts unnecessary sensitive fields.
 
-## 21. Consumer contract và nhiều consumer
+## 21. Consumer Contracts with Multiple Consumers
 
-Một event có thể được nhiều context tiêu thụ:
+One event can be consumed by several contexts:
 
 ~~~mermaid
 flowchart TD
@@ -769,113 +769,113 @@ flowchart TD
     T --> A[Analytics]
 ~~~
 
-Mỗi consumer có nhu cầu khác nhau:
+Each consumer has distinct needs:
 
-| Consumer | Dữ liệu có thể cần |
+| Consumer | Data Potentially Needed |
 |---|---|
 | Inventory | Product reference, quantity, fulfillment location |
 | Payment | Order reference, amount, currency, payment terms |
 | Notification | Customer contact reference, locale, order summary |
 | Analytics | Event time, category, amount, channel |
 
-Không nên làm event quá lớn để đáp ứng mọi nhu cầu. Cần xác định contract cốt lõi, event chuyên biệt hoặc query/API phù hợp. Dữ liệu nhạy cảm cũng không nên phát rộng chỉ vì một consumer cần.
+Do not bloat a single event to satisfy every demand. Define core contracts, specialized events, or appropriate queries/APIs. Sensitive data should also not be broadcast widely just because one consumer asks for it.
 
-### 21.1. Khi consumer cần thêm dữ liệu
+### 21.1. When a Consumer Needs More Data
 
-Có thể:
+Options:
 
-- Bổ sung field optional nếu phù hợp và tương thích.
-- Tạo event chuyên biệt cho use case.
-- Cho consumer truy vấn một API/read model theo quyền.
-- Dùng reference để consumer lấy dữ liệu authoritative.
+- Add optional fields if appropriate and compatible.
+- Create a specialized event for the use case.
+- Let the consumer query an authorized API/read model.
+- Use references so consumers fetch authoritative data.
 
-Quyết định cần dựa trên coupling, latency, consistency và ownership. Không nên thêm field vào event mà không xem xét tất cả consumer hiện có.
+Base the decision on coupling, latency, consistency, and ownership. Never add fields to an event without considering all existing consumers.
 
-## 22. Kiểm thử tính nhất quán giữa event và source of truth
+## 22. Verifying Consistency Between Events and Sources of Truth
 
-Event nên phản ánh thay đổi đã commit theo contract. Một consumer không nên nhận event nói OrderPlaced trong khi Order transaction đã rollback.
+Events must reflect committed changes per contract. A consumer should never receive an `OrderPlaced` event while the Order transaction rolled back.
 
-Kiểm thử cần bao phủ:
+Testing should cover:
 
-- Event chỉ được publish sau khi local transaction commit.
-- Payload phản ánh snapshot hoặc dữ kiện theo định nghĩa contract.
-- Event version phù hợp với aggregate version nếu contract yêu cầu.
-- Consumer không coi event là nguồn sự thật cho dữ liệu mà context khác sở hữu.
-- Khi cần dữ liệu authoritative mới nhất, consumer truy vấn qua contract/API phù hợp.
+- Events are published only after local transactions commit.
+- Payloads reflect snapshots or facts as defined by the contract.
+- Event versions match aggregate versions if required by contract.
+- Consumers do not treat events as the source of truth for data owned by another context.
+- When needing fresh authoritative data, consumers query the appropriate contract/API.
 
-Outbox giúp gắn local state change với message record. Nó không tạo distributed transaction giữa producer và consumer; consumer vẫn xử lý eventual consistency.
+Outbox ties local state changes to message records. It does not create distributed transactions between producer and consumer; consumers still handle eventual consistency.
 
-## 23. Contract test trong CI/CD
+## 23. Contract Testing in CI/CD
 
-Một pipeline tích hợp có thể có các bước:
+An integration pipeline may include these stages:
 
 ~~~mermaid
 flowchart TD
-    A[Build producer/consumer] --> B[Unit và mapping tests]
+    A[Build producer/consumer] --> B[Unit and mapping tests]
     B --> C[Schema validation]
     C --> D[Consumer contract verification]
     D --> E[Producer contract verification]
     E --> F[Persistence/adapter integration tests]
     F --> G[Broker integration tests]
     G --> H[Compatibility report]
-    H --> I{Tương thích?}
-    I -->|Có| J[Cho phép bước release tiếp theo]
-    I -->|Không| K[Chặn và yêu cầu xử lý contract]
+    H --> I{Compatible?}
+    I -->|Yes| J[Allow next release step]
+    I -->|No| K[Block and require contract resolution]
 ~~~
 
-Không phải pipeline nào cũng cần chạy mọi integration test cho từng commit. Có thể phân tầng:
+Not every pipeline needs to run all integration tests on every commit. Tier by cadence:
 
-- Mỗi commit: unit, mapping, schema và contract test nhanh.
-- Pull request hoặc merge: database/broker integration test phù hợp.
-- Trước release: compatibility verification với các contract version đang hỗ trợ.
-- Sau deploy: smoke test và monitoring event flow.
+- Every commit: fast unit, mapping, schema, and contract tests.
+- Pull request or merge: relevant database/broker integration tests.
+- Pre-release: compatibility verification against supported contract versions.
+- Post-deploy: smoke tests and event flow monitoring.
 
-CI nên lưu kết quả contract verification để nhóm biết consumer nào bị ảnh hưởng bởi thay đổi.
+CI should store contract verification results so teams know which consumers are impacted by a change.
 
-## 24. Kiểm thử contract khi triển khai độc lập
+## 24. Testing Contracts Under Independent Deployment
 
-Khi producer và consumer release độc lập, cần tránh kiểm tra chỉ với code của cùng một commit.
+When producers and consumers release independently, avoid testing solely against code from the same commit.
 
-Một quy trình hữu ích:
+A practical workflow:
 
-1. Consumer công bố contract expectation và version.
-2. Producer verification chạy với các contract consumer đang hỗ trợ.
-3. Kết quả được lưu cùng build/version.
-4. Deployment policy kiểm tra tổ hợp producer-consumer được phép.
-5. Consumer mới được deploy khi producer version tương thích đã có hoặc được bảo đảm.
-6. Producer chỉ loại bỏ contract cũ sau khi consumer cũ đã ngừng sử dụng theo quy trình deprecation.
+1. Consumers publish contract expectations and versions.
+2. Producer verification runs against all supported consumer contracts.
+3. Verification results are stored alongside builds/versions.
+4. Deployment policies check permitted producer-consumer combinations.
+5. New consumers deploy once a compatible producer version is live or guaranteed.
+6. Producers retire old contracts only after legacy consumers decommission per deprecation policy.
 
-Điều này giúp giảm tình trạng “producer đã deploy nhưng consumer chưa sẵn sàng”.
+This reduces the "producer deployed before consumers were ready" failure mode.
 
-## 25. Test chiến lược deprecation
+## 25. Testing Deprecation Strategies
 
-Khi muốn bỏ một field hoặc event version:
+When retiring a field or event version:
 
-- Đánh dấu deprecated trong tài liệu contract.
-- Theo dõi consumer nào còn sử dụng.
-- Cung cấp thời gian chuyển đổi.
-- Phát hành consumer tương thích trước.
-- Chỉ xóa field/version khi không còn consumer phụ thuộc hoặc đã có migration được phê duyệt.
+- Mark it deprecated in contract documentation.
+- Track which consumers still use it.
+- Provide a transition window.
+- Release compatible consumers first.
+- Remove the field/version only once zero consumers depend on it or approved migration is complete.
 
-Test có thể xác nhận producer mới vẫn phát field cũ trong giai đoạn chuyển tiếp và consumer mới hiểu cả hai dạng. Sau khi bỏ, compatibility suite phải phản ánh đúng tập version còn được hỗ trợ.
+Tests can verify the new producer still emits the old field during transition and new consumers understand both formats. After removal, compatibility suites must reflect the active supported versions.
 
-## 26. Phân biệt contract test, integration test và end-to-end test
+## 26. Distinguishing Contract Tests, Integration Tests, and End-to-End Tests
 
-| Loại test | Phạm vi | Điều chứng minh |
+| Test Type | Scope | What It Proves |
 |---|---|---|
-| Unit test | Mapper, policy, handler nhỏ | Logic cục bộ đúng |
-| Schema test | Message so với schema | Cấu trúc đúng |
-| Consumer contract test | Consumer so với expectation | Consumer chỉ phụ thuộc contract đã khai báo |
-| Producer contract test | Message producer so với contract | Producer phát đúng điều đã cam kết |
-| Adapter integration test | Spring/JPA/broker adapter | Cấu hình và chuyển đổi thực tế hoạt động |
-| Cross-context integration test | Hai ứng dụng hoặc adapter thật | Luồng message thực tế đi qua được |
-| End-to-end test | Một hành trình nghiệp vụ qua nhiều context | Hành vi tổng thể của một số kịch bản quan trọng |
+| Unit test | Mapper, policy, small handler | Local logic is right |
+| Schema test | Message against schema | Structure is valid |
+| Consumer contract test | Consumer against expectations | Consumer depends only on declared contracts |
+| Producer contract test | Producer message against contract | Producer emits what it promised |
+| Adapter integration test | Spring/JPA/broker adapters | Real configuration and conversions work |
+| Cross-context integration test | Two applications or real adapters | Real message flows pass end to end |
+| End-to-end test | Business journey across contexts | Overall behavior of key scenarios |
 
-Không nên dùng một loại test để thay thế tất cả. Contract test nhanh và tập trung hơn E2E; E2E vẫn cần cho một số luồng quan trọng nhưng không nên là cách duy nhất để phát hiện mọi lỗi mapping.
+Do not use one test type to replace all others. Contract tests are faster and more targeted than E2E; E2E remains useful for critical journeys yet must not be the sole mechanism catching mapping bugs.
 
-## 27. Một ví dụ kiểm thử contract với Spring
+## 27. A Contract Testing Example with Spring
 
-Giả sử Inventory có listener nhận OrderPlacedV1:
+Suppose Inventory has a listener receiving `OrderPlacedV1`:
 
 ~~~java
 @Component
@@ -893,7 +893,7 @@ public class OrderPlacedListener {
 }
 ~~~
 
-Test handler bằng fixture:
+Testing the handler with a fixture:
 
 ~~~java
 @Test
@@ -914,7 +914,7 @@ void consumesPublishedOrderPlacedContract() {
 }
 ~~~
 
-Test này xác nhận wiring ở mức gọi method, chưa xác nhận Kafka deserializer. Một test serialization/deserialization riêng có thể dùng ObjectMapper hoặc serializer cấu hình thật:
+This verifies method-call wiring, not Kafka deserialization. A separate serialization/deserialization test can use the real configured `ObjectMapper` or serializer:
 
 ~~~java
 @Test
@@ -929,95 +929,95 @@ void roundTripsOrderPlacedMessage() throws Exception {
 }
 ~~~
 
-Với record chứa List hoặc nested object, test equality cần xác nhận toàn bộ payload. Nếu dùng Avro/Protobuf hoặc serializer riêng, test phải chạy qua serializer đó thay vì thay thế bằng Jackson.
+For records containing Lists or nested objects, equality tests must verify the full payload. When using Avro/Protobuf or custom serializers, tests must exercise those exact serializers instead of substituting Jackson.
 
-## 28. Những sai lầm thường gặp
+## 28. Common Mistakes
 
-### Chỉ kiểm tra JSON parse được
+### Checking Only That JSON Parses
 
-Message có thể parse nhưng sai đơn vị, ý nghĩa hoặc thời điểm nghiệp vụ. Hãy kiểm tra semantic contract.
+Messages can parse cleanly yet have wrong units, meaning, or business timestamps. Verify semantic contracts.
 
-### Chỉ test producer hoặc chỉ test consumer
+### Testing Only Producer or Only Consumer
 
-Producer có thể phát đúng schema nhưng consumer map sai; consumer có thể đúng với fixture nhưng producer thực tế phát field khác. Cần xác minh cả hai phía.
+Producers may emit the right schema while consumers map it wrongly; consumers may pass with fixtures while real producers emit different fields. Verify both sides.
 
-### Dùng Domain Event nội bộ làm public contract
+### Exposing Internal Domain Events as Public Contracts
 
-Thay đổi nội bộ có thể vô tình phá consumer. Hãy tạo Integration Event có schema và ownership rõ.
+Internal changes can accidentally break consumers. Create Integration Events with explicit schemas and ownership.
 
-### Chia sẻ một Java class giữa producer và consumer
+### Sharing One Java Class Between Producer and Consumer
 
-Shared library có thể che giấu lỗi serialization/version và tạo coupling build-time. Dùng contract schema/fixture và kiểm thử tương thích độc lập.
+Shared libraries can mask serialization/version mismatches and introduce build-time coupling. Use contract schemas/fixtures and independent compatibility tests.
 
-### Chỉ chạy E2E
+### Running Only End-to-End Tests
 
-E2E chậm, khó chẩn đoán và có thể không bao phủ mọi schema version. Bổ sung contract và adapter test.
+E2E tests are slow, hard to diagnose, and often miss schema versions. Add contract and adapter tests.
 
-### Bỏ qua event cũ
+### Ignoring Legacy Events
 
-Consumer mới có thể cần replay message cũ. Giữ fixture cho các version được hỗ trợ.
+New consumers may need to replay old messages. Maintain fixtures for supported versions.
 
-### Không test duplicate và retry
+### Skipping Duplicate and Retry Tests
 
-Message broker có thể giao lại. Consumer cần idempotency và test crash/retry.
+Brokers can redeliver messages. Consumers need idempotency and crash/retry tests.
 
-### Thay đổi ý nghĩa mà không đổi contract
+### Changing Meaning Without Changing the Contract
 
-Schema không đổi nhưng semantics đổi vẫn là breaking change. Cần version hoặc event mới và kiểm thử theo nghiệp vụ.
+Unchanged schemas with changed semantics are still breaking changes. Introduce a new version or new event and test against business rules.
 
-### Đưa dữ liệu nhạy cảm vào event
+### Putting Sensitive Data in Events
 
-Event có thể được lưu và chuyển tiếp qua nhiều hệ thống. Chỉ công bố dữ liệu consumer thực sự cần.
+Events may be stored and forwarded across many systems. Publish only data consumers genuinely need.
 
-### Consumer phụ thuộc mọi field
+### Consumers Depending on Every Field
 
-Điều này làm producer khó tiến hóa. Consumer chỉ nên yêu cầu phần contract cần cho use case.
+This hinders producer evolution. Consumers should require only the contract slice needed for their use case.
 
-## 29. Quy trình thiết kế và kiểm thử contract
+## 29. Process for Designing and Testing Contracts
 
-Khi tạo một Integration Event mới:
+When introducing a new Integration Event:
 
-1. Xác định producer và owner của ngữ nghĩa event.
-2. Xác định consumer và use case mà event phục vụ.
-3. Đặt tên event theo điều đã xảy ra.
-4. Định nghĩa envelope, payload, field meaning, unit và nullability.
-5. Xác định event ID, aggregate ID/version, correlation và causation nếu cần.
-6. Viết schema/contract và ví dụ message.
-7. Viết consumer test với fixture.
-8. Viết producer mapping và serialization test.
-9. Xác minh compatibility với schema/version được hỗ trợ.
-10. Kiểm thử Outbox, Inbox, retry, duplicate và ordering theo nhu cầu.
-11. Chạy adapter/broker integration test.
-12. Công bố contract, owner và chính sách deprecation.
-13. Theo dõi metrics và lỗi contract sau triển khai.
+1. Identify the producer and owner of event semantics.
+2. Identify consumers and the use cases the event serves.
+3. Name the event after what occurred.
+4. Define envelope, payload, field meanings, units, and nullability.
+5. Specify event ID, aggregate ID/version, correlation, and causation if needed.
+6. Write schemas/contracts and sample messages.
+7. Write consumer tests with fixtures.
+8. Write producer mapping and serialization tests.
+9. Verify compatibility against supported schemas/versions.
+10. Test Outbox, Inbox, retries, duplicates, and ordering as needed.
+11. Run adapter/broker integration tests.
+12. Publish contracts, owners, and deprecation policies.
+13. Monitor contract errors and metrics post-deployment.
 
 ## 30. Checklist
 
-- [ ] Event có tên và ý nghĩa nghiệp vụ rõ ràng.
-- [ ] Producer và owner của contract được xác định.
-- [ ] Domain Event nội bộ được phân biệt với Integration Event.
-- [ ] Envelope có event ID ổn định và metadata cần thiết.
-- [ ] Field có kiểu, đơn vị, nullability và semantics rõ.
-- [ ] Consumer chỉ phụ thuộc vào dữ liệu cần cho use case.
-- [ ] Có schema validation và semantic contract test.
-- [ ] Producer test xác nhận điều kiện phát, mapping và serialization.
-- [ ] Consumer test xác nhận deserialization, ACL và hành vi.
-- [ ] Có fixture cho các contract version còn hỗ trợ.
-- [ ] Schema evolution có compatibility policy.
-- [ ] Breaking semantic change được version hoặc phát event mới.
-- [ ] Outbox được test cùng transaction của producer.
-- [ ] Inbox, duplicate và retry được test ở consumer.
-- [ ] Ordering/gap được kiểm thử nếu use case yêu cầu.
-- [ ] Broker adapter, routing, acknowledgement và DLQ có integration test.
-- [ ] Replay không lặp side effect ngoài ý muốn.
-- [ ] Event không chứa dữ liệu nhạy cảm không cần thiết.
-- [ ] CI xác minh producer-consumer compatibility.
-- [ ] Có owner, deprecation policy và monitoring cho contract.
+- [ ] Event has a clear name and business meaning.
+- [ ] Producer and contract owner are identified.
+- [ ] Internal Domain Events are distinguished from Integration Events.
+- [ ] Envelopes have stable event IDs and required metadata.
+- [ ] Fields have explicit types, units, nullability, and semantics.
+- [ ] Consumers depend only on data needed for their use cases.
+- [ ] Both schema validation and semantic contract tests exist.
+- [ ] Producer tests verify emission conditions, mapping, and serialization.
+- [ ] Consumer tests verify deserialization, ACL, and behavior.
+- [ ] Fixtures exist for all supported contract versions.
+- [ ] Schema evolution follows a compatibility policy.
+- [ ] Breaking semantic changes are versioned or emit new events.
+- [ ] Outbox is tested alongside producer transactions.
+- [ ] Inbox, duplicates, and retries are tested on the consumer side.
+- [ ] Ordering/gaps are tested if required by the use case.
+- [ ] Broker adapters, routing, acknowledgements, and DLQ have integration tests.
+- [ ] Replays do not repeat unintended side effects.
+- [ ] Events contain no unnecessary sensitive data.
+- [ ] CI verifies producer-consumer compatibility.
+- [ ] Contracts have owners, deprecation policies, and monitoring.
 
-## 31. Kết luận
+## 31. Conclusion
 
-Kiểm thử sự kiện và hợp đồng tích hợp xuyên ngữ cảnh bảo vệ cam kết giao tiếp giữa các Bounded Context độc lập. Producer cần chứng minh nó phát đúng sự kiện, đúng schema và đúng ngữ nghĩa sau khi thay đổi nghiệp vụ được commit. Consumer cần chứng minh nó hiểu contract, chuyển dữ liệu qua ACL và bảo vệ bất biến của mô hình cục bộ.
+Testing events and cross-context integration contracts protects communication commitments among independent Bounded Contexts. Producers must prove they emit accurate events, schemas, and semantics after business changes commit. Consumers must prove they interpret contracts, translate via ACLs, and uphold local model invariants.
 
-Một chiến lược đáng tin cậy kết hợp schema validation, semantic contract test, consumer-driven contract, producer verification, fixture cho schema cũ, kiểm thử Outbox/Inbox, retry, duplicate, ordering và adapter broker thực tế. End-to-end test vẫn có vai trò với những hành trình quan trọng, nhưng không thể thay thế các kiểm tra tập trung ở từng ranh giới.
+A reliable strategy combines schema validation, semantic contract tests, consumer-driven contracts, producer verification, fixtures for legacy schemas, Outbox/Inbox testing, retries, duplicates, ordering, and real broker adapter tests. End-to-end tests remain valuable for critical journeys, yet cannot substitute focused checks at each boundary.
 
-Khi contract có owner, version, chính sách tương thích và bộ test chạy trong CI/CD, các context có thể tiến hóa độc lập hơn mà vẫn phát hiện sớm thay đổi phá vỡ tích hợp. Đó là mục tiêu của kiểm thử trong DDD: bảo vệ ngôn ngữ và cam kết giữa các mô hình, không chỉ xác nhận message đã đi qua broker.
+When contracts have clear owners, versions, compatibility policies, and CI-integrated test suites, contexts can evolve more independently while catching integration-breaking changes early. That is the goal of testing in DDD: protecting shared language and commitments between models, not merely confirming messages passed through a broker.

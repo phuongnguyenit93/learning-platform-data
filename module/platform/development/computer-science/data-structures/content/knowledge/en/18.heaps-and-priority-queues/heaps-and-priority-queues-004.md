@@ -1,36 +1,36 @@
-# Thêm phần tử bằng đẩy lên
+# Inserting Elements via Sift-Up
 
-Một hàng đợi thông thường lấy phần tử theo thứ tự đến trước. Nhưng trong nhiều bài toán, phần tử cần xử lý tiếp theo lại là phần tử có **độ ưu tiên cao nhất**: công việc khẩn cấp, sự kiện sắp đến hạn, hoặc đỉnh có khoảng cách nhỏ nhất trong thuật toán đường đi ngắn nhất. Cấu trúc phù hợp cho thao tác này là **hàng đợi ưu tiên** (*priority queue*).
+An ordinary queue removes elements in first-come, first-served order. In many problems, however, the next element to process is the one with the **highest priority**: an urgent job, an event approaching its deadline, or the vertex with the smallest distance in a shortest-path algorithm. The right structure for this operation is a **priority queue**.
 
-Một **heap nhị phân** (*binary heap*) là cách cài đặt hàng đợi ưu tiên phổ biến. Khi thêm một phần tử, ta đặt nó vào vị trí trống tiếp theo ở cuối cây hoàn chỉnh, sau đó so sánh với cha và đổi chỗ khi cần. Quá trình phần tử đi dần về phía gốc này gọi là **đẩy lên** (*sift-up*, còn gọi là *bubble-up* hoặc *swim*).
+A **binary heap** is a common implementation of a priority queue. When inserting an element, we place it in the next empty slot at the end of the complete tree, then compare it with its parent and swap when needed. This process of an element moving upward toward the root is called **sift-up** (also known as *bubble-up* or *swim*).
 
-Bài học thuộc chương **Heap và hàng đợi ưu tiên** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; nhấn mạnh bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **thêm phần tử bằng đẩy lên**, gồm hình dạng cây hoàn chỉnh, bất biến heap, biểu diễn mảng, min-heap/max-heap, chứng minh tính đúng và chi phí thao tác.
+This lesson belongs to the **Heaps and Priority Queues** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations in arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, emphasizing invariants, operations, and time/space complexity to choose suitable structures. This lesson focuses on **inserting elements via sift-up**, covering complete tree shape, heap invariants, array representation, min-heap/max-heap, correctness proofs, and operation costs.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt bất biến hình dạng của heap với bất biến thứ tự heap.
-- Giải thích vì sao phần tử mới luôn được thêm vào vị trí cuối cùng của cây hoàn chỉnh.
-- Tính chỉ số cha của một phần tử trong mảng zero-based.
-- Thực hiện từng bước sift-up cho min-heap và max-heap.
-- Viết thao tác `push` với vòng lặp, dừng đúng khi cha đã có độ ưu tiên phù hợp.
-- Chứng minh thao tác thêm giữ hai bất biến của heap.
-- Phân tích trường hợp tốt nhất, xấu nhất và bộ nhớ phụ.
-- Dùng heap làm nền cho hàng đợi ưu tiên và xử lý các phần tử có cùng độ ưu tiên.
+- Distinguish a heap's shape invariant from its heap-order invariant.
+- Explain why a new element is always added at the end of the complete tree.
+- Compute the parent index of an element in a zero-based array.
+- Trace sift-up step by step for min-heaps and max-heaps.
+- Write an iterative `push` operation that terminates properly once the parent has appropriate priority.
+- Prove that insertion preserves both heap invariants.
+- Analyze best-case, worst-case, and auxiliary space complexity.
+- Use a heap as the backing structure for a priority queue and handle elements with equal priority.
 
-## 1. Heap nhị phân là gì?
+## 1. What Is a Binary Heap?
 
-Heap nhị phân là một cây nhị phân thỏa mãn đồng thời hai điều kiện:
+A binary heap is a binary tree that satisfies two conditions simultaneously:
 
-1. **Bất biến hình dạng:** cây là cây nhị phân hoàn chỉnh (*complete binary tree*).
-2. **Bất biến thứ tự heap:** mỗi nút có quan hệ ưu tiên phù hợp với các nút con trực tiếp.
+1. **Shape invariant:** the tree is a complete binary tree.
+2. **Heap-order invariant:** each node satisfies the appropriate priority relationship with its direct children.
 
-Hai bất biến này giải quyết hai việc khác nhau. Bất biến hình dạng giúp lưu cây gọn trong mảng; bất biến thứ tự giúp lấy phần tử ưu tiên nhất ở gốc.
+These two invariants solve different problems. The shape invariant lets us store the tree compactly in an array; the order invariant lets us retrieve the highest-priority element at the root.
 
-### 1.1. Cây nhị phân hoàn chỉnh
+### 1.1. Complete Binary Tree
 
-Một cây nhị phân hoàn chỉnh có tất cả các mức trước mức cuối được lấp đầy. Mức cuối được lấp từ **trái sang phải**, không để khoảng trống trước một nút đã có.
+A complete binary tree has every level before the last level filled. The last level is filled from **left to right**, leaving no gap before an existing node.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```text
               2
@@ -40,7 +40,7 @@ Ví dụ hợp lệ:
          9   7 8
 ```
 
-Cây này có mức cuối lấp từ trái sang phải. Cây sau không hoàn chỉnh vì có vị trí trống ở bên trái nhưng lại có nút ở bên phải:
+This tree's last level is filled from left to right. The following tree is incomplete because it leaves an empty slot on the left while placing a node on the right:
 
 ```text
               2
@@ -50,15 +50,15 @@ Cây này có mức cuối lấp từ trái sang phải. Cây sau không hoàn c
              7 8
 ```
 
-Heap không yêu cầu cây phải cân bằng theo chiều cao bằng phép xoay như AVL. Hình dạng hoàn chỉnh tự giới hạn chiều cao ở mức logarithm.
+A heap does not require height balancing via rotations like an AVL tree. The complete shape naturally bounds tree height logarithmically.
 
-### 1.2. Min-heap và max-heap
+### 1.2. Min-Heap and Max-Heap
 
-**Min-heap:** khóa ở cha nhỏ hơn hoặc bằng khóa ở mỗi con: `parent <= child`. Gốc chứa phần tử nhỏ nhất.
+**Min-heap:** each parent's key is less than or equal to each child's key: `parent <= child`. The root holds the smallest element.
 
-**Max-heap:** khóa ở cha lớn hơn hoặc bằng khóa ở mỗi con: `parent >= child`. Gốc chứa phần tử lớn nhất.
+**Max-heap:** each parent's key is greater than or equal to each child's key: `parent >= child`. The root holds the largest element.
 
-Ví dụ min-heap:
+Min-heap example:
 
 ```text
               1
@@ -68,7 +68,7 @@ Ví dụ min-heap:
          9   7 8   3
 ```
 
-Ví dụ max-heap với cùng tập giá trị:
+Max-heap example with the same set of values:
 
 ```text
               9
@@ -78,80 +78,80 @@ Ví dụ max-heap với cùng tập giá trị:
          1   5 2   3
 ```
 
-Các khóa bằng nhau được phép xuất hiện. Min-heap chỉ yêu cầu cha không lớn hơn con; max-heap chỉ yêu cầu cha không nhỏ hơn con. Không có yêu cầu thứ tự giữa hai anh em.
+Equal keys are permitted. A min-heap only requires parents not to exceed children; a max-heap only requires parents not to be less than children. There is no ordering requirement between siblings.
 
-### 1.3. Heap không phải mảng đã sắp xếp
+### 1.3. A Heap Is Not a Sorted Array
 
-Trong min-heap `[1, 5, 2, 9, 7, 8, 3]`, phần tử nhỏ nhất là `1` ở gốc, nhưng mảng không tăng dần: `5` đứng trước `2`.
+In the min-heap `[1, 5, 2, 9, 7, 8, 3]`, the smallest element `1` is at the root, yet the array is not ascending: `5` precedes `2`.
 
-Heap chỉ bảo đảm thứ tự **cha–con**, không bảo đảm thứ tự giữa mọi cặp phần tử. Vì vậy:
+A heap guarantees only **parent–child** order, not ordering across every pair of elements. Consequently:
 
-- `peek` lấy phần tử ưu tiên nhất ở gốc trong `O(1)`.
-- Tìm một giá trị bất kỳ không có cận `O(log n)` như tìm kiếm trong BST; thường phải duyệt `O(n)`.
-- Thêm phần tử có thể làm phần tử mới đi lên một số mức.
+- `peek` retrieves the highest-priority element at the root in `O(1)`.
+- Searching for an arbitrary value lacks an `O(log n)` bound like BST search; it typically takes `O(n)` traversal.
+- Inserting an element may cause it to move up several levels.
 
-## 2. Biểu diễn heap bằng mảng
+## 2. Array Representation of a Heap
 
-Vì cây hoàn chỉnh không có khoảng trống giữa các vị trí ở mức cuối, ta có thể lưu các nút theo thứ tự từng mức (*level-order*) trong một mảng liên tục.
+Because a complete tree has no gaps between positions on the last level, we can store nodes in *level order* inside a contiguous array.
 
-Với chỉ số bắt đầu từ `0`:
+With 0-based indexing:
 
-| Vị trí | Công thức |
+| Position | Formula |
 | --- | --- |
-| Cha của nút ở chỉ số `i` | `(i - 1) // 2`, khi `i > 0` |
-| Con trái | `2*i + 1` |
-| Con phải | `2*i + 2` |
-| Nút gốc | `0` |
+| Parent of node at index `i` | `(i - 1) // 2`, when `i > 0` |
+| Left child | `2*i + 1` |
+| Right child | `2*i + 2` |
+| Root node | `0` |
 
-Ví dụ mảng:
+For example, the array:
 
 `[2, 5, 3, 9, 7, 8]`
 
-được hiểu thành:
+is interpreted as:
 
 ```text
-Chỉ số:       0
+Index:        0
              [2]
             /   \
-Chỉ số:    1     2
+Index:     1     2
           [5]   [3]
           / \   /
-Chỉ số:  3   4 5
+Index:   3   4 5
         [9] [7][8]
 ```
 
-Các công thức chỉ số cho phép đi lên cha hoặc xuống con bằng phép tính số học, không cần lưu con trỏ cha/trái/phải trong từng nút.
+Index arithmetic allows moving up to a parent or down to children without storing parent/left/right pointers in each node.
 
-### 2.1. Vì sao thêm ở cuối mảng?
+### 2.1. Why Append at the End of the Array?
 
-Nếu heap đang có `n` phần tử, các vị trí hợp lệ trong biểu diễn level-order là `0, 1, ..., n-1`. Vị trí kế tiếp là `n`.
+If a heap currently has `n` elements, valid positions in the level-order layout are `0, 1, ..., n-1`. The next position is `n`.
 
-Thêm phần tử mới vào chỉ số `n`:
+Adding the new element at index `n`:
 
-- Giữ nguyên mọi vị trí trước đó.
-- Lấp đúng ô trống tiếp theo ở mức cuối.
-- Không tạo khoảng trống ở bên trái.
-- Bảo toàn tính chất cây nhị phân hoàn chỉnh.
+- Preserves all preceding positions.
+- Fills the exact next empty slot on the last level.
+- Creates no gaps on the left.
+- Preserves the complete binary tree property.
 
-Nếu chèn phần tử mới vào giữa mảng, các chỉ số cây con có thể không còn tương ứng với hình dạng hoàn chỉnh. Nếu cố tìm một vị trí bất kỳ có giá trị phù hợp, ta có thể phá vỡ bất biến hình dạng.
+Inserting a new element into the middle of the array can break the correspondence between subtree indices and complete tree shape. Trying to search for an arbitrary position with a fitting value can violate the shape invariant.
 
-## 3. Ý tưởng đẩy lên (sift-up)
+## 3. The Sift-Up Idea
 
-Giả sử ta có min-heap và muốn thêm `1` vào heap:
+Suppose we have a min-heap and want to insert `1`:
 
 `[2, 5, 3, 9, 7, 8]`.
 
-Thực hiện hai giai đoạn:
+Perform two phases:
 
-1. **Append:** thêm `1` vào cuối mảng, tại chỉ số `6`.
-2. **Sift-up:** so sánh phần tử mới với cha. Nếu phần tử mới nhỏ hơn cha, đổi chỗ. Tiếp tục từ vị trí mới cho tới khi không cần đổi hoặc đã lên gốc.
+1. **Append:** add `1` at the end of the array, at index `6`.
+2. **Sift-up:** compare the new element with its parent. If the new element is smaller than its parent, swap them. Continue from the new position until no swap is needed or the root is reached.
 
-### 3.1. Mô phỏng từng bước
+### 3.1. Step-by-Step Trace
 
-<text color="secondary" size="sm">Min-heap · thêm khóa 1</text>
+<text color="secondary" size="sm">Min-heap · inserting key 1</text>
 
 ```text
-Bước 0 — Heap ban đầu:
+Step 0 — Initial heap:
 
               2
             /   \
@@ -159,7 +159,7 @@ Bước 0 — Heap ban đầu:
           / \   /
          9   7 8
 
-Bước 1 — Append 1 vào vị trí kế tiếp:
+Step 1 — Append 1 at the next position:
 
               2
             /   \
@@ -167,7 +167,7 @@ Bước 1 — Append 1 vào vị trí kế tiếp:
           / \   / \
          9   7 8   1
 
-Bước 2 — Cha của 1 là 3, vì 1 < 3: đổi chỗ:
+Step 2 — Parent of 1 is 3, since 1 < 3: swap:
 
               2
             /   \
@@ -175,7 +175,7 @@ Bước 2 — Cha của 1 là 3, vì 1 < 3: đổi chỗ:
           / \   / \
          9   7 8   3
 
-Bước 3 — Cha mới của 1 là 2, vì 1 < 2: đổi chỗ:
+Step 3 — New parent of 1 is 2, since 1 < 2: swap:
 
               1
             /   \
@@ -184,23 +184,23 @@ Bước 3 — Cha mới của 1 là 2, vì 1 < 2: đổi chỗ:
          9   7 8   3
 ```
 
-Mảng thay đổi:
+Array changes:
 
-| Giai đoạn | Mảng |
+| Phase | Array |
 | --- | --- |
-| Ban đầu | `[2, 5, 3, 9, 7, 8]` |
+| Initial | `[2, 5, 3, 9, 7, 8]` |
 | Append | `[2, 5, 3, 9, 7, 8, 1]` |
-| Đổi với cha `3` | `[2, 5, 1, 9, 7, 8, 3]` |
-| Đổi với cha `2` | `[1, 5, 2, 9, 7, 8, 3]` |
+| Swap with parent `3` | `[2, 5, 1, 9, 7, 8, 3]` |
+| Swap with parent `2` | `[1, 5, 2, 9, 7, 8, 3]` |
 
-Sau bước cuối, `1` ở gốc nên không còn cha để so sánh. Heap vẫn hoàn chỉnh và mọi cha đều có giá trị không lớn hơn con.
+After the last step, `1` is at the root so there is no parent left to compare against. The heap remains complete and every parent's value is no greater than its children's.
 
-### 3.2. Pseudocode cho min-heap
+### 3.2. Pseudocode for Min-Heap
 
 ```text
 PUSH(heap, value):
-    append value vào cuối heap
-    i = chỉ số cuối cùng
+    append value to end of heap
+    i = last index
 
     while i > 0:
         p = (i - 1) // 2
@@ -212,40 +212,40 @@ PUSH(heap, value):
         i = p
 ```
 
-Với max-heap, chỉ cần đảo điều kiện dừng:
+For a max-heap, simply invert the stopping condition:
 
 ```text
         if heap[p] >= heap[i]:
             break
 ```
 
-Hoặc viết cả hai bằng một phép so sánh ưu tiên chung: chỉ đổi chỗ nếu phần tử con có độ ưu tiên cao hơn cha.
+Or write both using one general priority comparison: swap only if the child has higher priority than its parent.
 
-## 4. Từng bước của thuật toán
+## 4. Step-by-Step Algorithm
 
-Giả sử heap hiện có `n` phần tử và mảng dùng chỉ số từ `0`.
+Suppose the heap currently has `n` elements and the array uses 0-based indexing.
 
-**Bước 1 — Thêm ở cuối.** Gọi `append(value)`. Phần tử mới có chỉ số `i=n`.
+**Step 1 — Append at end.** Call `append(value)`. The new element is at index `i=n`.
 
-**Bước 2 — Tính cha.** Khi `i>0`, chỉ số cha là `p=(i-1)//2`.
+**Step 2 — Compute parent.** While `i>0`, the parent index is `p=(i-1)//2`.
 
-**Bước 3 — Kiểm tra thứ tự.** Với min-heap, nếu `heap[p] <= heap[i]`, dừng. Nếu không, cạnh cha–con đang vi phạm và cần đổi chỗ.
+**Step 3 — Check order.** For a min-heap, if `heap[p] <= heap[i]`, stop. Otherwise, the parent–child edge violates order and needs swapping.
 
-**Bước 4 — Đổi chỗ và đi lên.** Đổi hai phần tử rồi gán `i=p`. Phần tử mới đã tiến lên một mức.
+**Step 4 — Swap and move up.** Swap the two elements and set `i=p`. The new element has moved up one level.
 
-**Bước 5 — Kết thúc.** Dừng khi phần tử mới không còn ưu tiên hơn cha hoặc đã ở gốc (`i=0`).
+**Step 5 — Terminate.** Stop when the new element no longer has higher priority than its parent or has reached the root (`i=0`).
 
-Mỗi lần lặp làm chỉ số của phần tử mới giảm từ `i` xuống `(i-1)//2`, nên thuật toán chắc chắn kết thúc.
+Each iteration strictly decreases the new element's index from `i` to `(i-1)//2`, so the algorithm is guaranteed to terminate.
 
-## 5. Cài đặt Python cho min-heap và max-heap
+## 5. Python Implementation for Min-Heap and Max-Heap
 
-Ta có thể viết một lớp heap nhị phân dùng hàm so sánh `higher_priority(a, b)`:
+We can write one binary heap class taking a comparison function `higher_priority(a, b)`:
 
-- Trả về `True` nếu `a` có độ ưu tiên cao hơn `b`.
-- Min-heap dùng `a < b`.
-- Max-heap dùng `a > b`.
+- Returns `True` if `a` has higher priority than `b`.
+- Min-heap uses `a < b`.
+- Max-heap uses `a > b`.
 
-Cách này giúp dùng chung thuật toán sift-up mà không phải viết hai phiên bản gần như giống hệt nhau.
+This lets us share the same sift-up logic without writing two nearly identical versions.
 
 ```python
 from collections.abc import Callable
@@ -264,15 +264,15 @@ class BinaryHeap(Generic[T]):
         return len(self._items)
 
     def push(self, value: T) -> None:
-        # 1. Bảo toàn hình dạng complete tree bằng cách append.
+        # 1. Preserve complete tree shape by appending.
         self._items.append(value)
         child = len(self._items) - 1
 
-        # 2. Chỉ phần tử mới có thể vi phạm quan hệ với cha.
+        # 2. Only the new element can violate its parent relationship.
         while child > 0:
             parent = (child - 1) // 2
 
-            # Cha đã có độ ưu tiên ít nhất bằng con: hoàn tất.
+            # Parent already has priority at least as high as child: done.
             if not self._higher_priority(
                 self._items[child],
                 self._items[parent],
@@ -287,7 +287,7 @@ class BinaryHeap(Generic[T]):
 
     def peek(self) -> T:
         if not self._items:
-            raise IndexError("peek từ heap rỗng")
+            raise IndexError("peek from empty heap")
         return self._items[0]
 
     def is_valid(self) -> bool:
@@ -317,50 +317,50 @@ assert max_heap.peek() == 9
 assert max_heap.is_valid()
 ```
 
-`is_valid()` là hàm kiểm tra toàn bộ các cạnh cha–con, hữu ích khi học và kiểm thử. Không cần gọi hàm này sau mỗi lần thêm trong chương trình hiệu năng, vì nó duyệt `O(n)` cạnh.
+`is_valid()` verifies every parent–child edge, which is useful for learning and testing. Do not call it after every insertion in performance-critical programs, as it scans `O(n)` edges.
 
-### 5.1. Tại sao dùng so sánh nghiêm ngặt?
+### 5.1. Why Use Strict Comparison?
 
-Với min-heap, comparator dùng `<`, không dùng `<=`. Nếu cha và con bằng nhau, không cần đổi chỗ: bất biến `parent <= child` đã đúng.
+For a min-heap, the comparator uses `<`, not `<=`. If parent and child are equal, no swap is needed: the `parent <= child` invariant already holds.
 
-Comparator nên nhất quán và tạo ra một thứ tự ưu tiên hợp lý (thường là một thứ tự yếu nghiêm ngặt). Không nên để độ ưu tiên của phần tử thay đổi âm thầm khi nó đang nằm trong heap; thay đổi đó có thể làm vi phạm bất biến mà không có lần sift-up/sift-down nào chạy.
+The comparator should be consistent and define a reasonable priority order (typically a strict weak ordering). Do not allow an element's priority to mutate silently while it resides in the heap; such changes can break the invariant without any sift-up/sift-down running.
 
-## 6. Vì sao sift-up giữ được hai bất biến?
+## 6. Why Does Sift-Up Preserve Both Invariants?
 
-Ta chứng minh riêng hình dạng và thứ tự.
+We prove shape and order separately.
 
-### 6.1. Bất biến hình dạng được giữ
+### 6.1. Shape Invariant Is Preserved
 
-Trước khi thêm, mảng biểu diễn một cây hoàn chỉnh có `n` nút. Phần tử mới được append ở chỉ số `n`, đúng vị trí level-order kế tiếp.
+Before insertion, the array represents a complete tree of `n` nodes. The new element is appended at index `n`, the exact next level-order position.
 
-Sift-up chỉ **hoán đổi giá trị** giữa hai ô mảng; không thêm, xóa hoặc di chuyển vị trí các ô. Vì thế hình dạng cây không thay đổi sau append.
+Sift-up only **swaps values** between two array slots; it does not add, delete, or relocate slots. Hence the tree shape never changes after the append.
 
-### 6.2. Bất biến thứ tự được khôi phục
+### 6.2. Order Invariant Is Restored
 
-Trước khi thêm, mọi cạnh cha–con đều hợp lệ. Phần tử mới là một lá nên chỉ tạo ra một cạnh mới: cạnh từ cha của nó đến vị trí mới.
+Before insertion, every parent–child edge is valid. Because the new element is a leaf, it introduces only one new edge: the edge from its parent to its new position.
 
-Với min-heap:
+For a min-heap:
 
-- Nếu cha nhỏ hơn hoặc bằng phần tử mới, cạnh mới hợp lệ và thuật toán dừng.
-- Nếu phần tử mới nhỏ hơn cha, đổi chỗ để phần tử mới đi lên.
-- Nút cha cũ đi xuống vị trí con; quan hệ của nó với các cây con vốn có vẫn hợp lệ vì trước đó cha cũ đã không lớn hơn các nút con cũ.
-- Sau đổi chỗ, cạnh duy nhất còn có thể vi phạm là cạnh từ vị trí mới của phần tử đang đẩy lên đến cha mới của nó.
+- If the parent is less than or equal to the new element, the new edge is valid and the algorithm stops.
+- If the new element is smaller than its parent, swapping moves the new element up.
+- The old parent moves down to the child position; its relationship with its existing subtrees stays valid because the old parent was already no greater than its old children.
+- After the swap, the only edge that can still violate order is the edge from the new position of the ascending element to its new parent.
 
-Vì vậy, sau mỗi vòng lặp, toàn bộ heap hợp lệ ngoại trừ nhiều nhất một cạnh trên đường đi của phần tử mới. Khi phần tử dừng hoặc lên gốc, không còn cạnh vi phạm; heap hợp lệ hoàn toàn.
+Thus, after each iteration, the entire heap is valid except at most one edge along the new element's upward path. When the element stops or reaches the root, no violating edge remains; the heap is completely valid.
 
-### 6.3. Bất biến vòng lặp
+### 6.3. Loop Invariant
 
-Tại đầu mỗi vòng:
+At the start of each iteration:
 
-1. Mảng vẫn biểu diễn cây nhị phân hoàn chỉnh.
-2. Các cạnh không nằm trên đường từ vị trí hiện tại của phần tử mới lên gốc đều thỏa bất biến heap.
-3. Nếu có vi phạm, nó chỉ nằm giữa phần tử mới và cha trực tiếp.
+1. The array still represents a complete binary tree.
+2. All edges not on the path from the new element's current position to the root satisfy the heap invariant.
+3. If any violation exists, it lies solely between the new element and its direct parent.
 
-Mỗi lần đổi chỗ đưa phần tử mới lên một mức. Khi điều kiện dừng đúng, bất biến heap được khôi phục trên toàn cây.
+Each swap moves the new element up one level. When the termination condition holds, the heap invariant is restored across the entire tree.
 
-## 7. Ví dụ khi không cần đổi chỗ
+## 7. Example Where No Swap Is Needed
 
-Không phải lần thêm nào cũng cần phần tử đi lên.
+Not every insertion requires the element to travel upward.
 
 Min-heap:
 
@@ -370,7 +370,7 @@ Min-heap:
            5     3
 ```
 
-Thêm `7`:
+Insert `7`:
 
 ```text
               2
@@ -380,15 +380,15 @@ Thêm `7`:
          7
 ```
 
-Cha của `7` là `5`. Vì `5 <= 7`, ta dừng ngay sau khi append.
+The parent of `7` is `5`. Since `5 <= 7`, we stop immediately after appending.
 
-Trường hợp tốt nhất chỉ cần một phép so sánh (nếu phần tử không ở gốc) và không có phép đổi chỗ. Nếu heap chỉ có một phần tử trước khi thêm, phần tử mới ở chỉ số `1`, vẫn chỉ cần kiểm tra một cạnh.
+The best case takes only one comparison (if the element is not at the root) and zero swaps. If the heap had only one element before insertion, the new element is at index `1`, still requiring just one edge check.
 
-## 8. Sift-up trong max-heap
+## 8. Sift-Up in a Max-Heap
 
-Với max-heap, phần tử có giá trị lớn hơn phải tiến lên. Chỉ cần đảo hướng so sánh.
+In a max-heap, larger values must move upward. Simply invert the comparison direction.
 
-Ví dụ heap:
+Example heap:
 
 ```text
               9
@@ -398,7 +398,7 @@ Ví dụ heap:
          2   5
 ```
 
-Thêm `10`:
+Insert `10`:
 
 ```text
 Append:
@@ -408,14 +408,14 @@ Append:
           / \   /
          2   5 10
 
-Đổi với cha 8:
+Swap with parent 8:
               9
             /   \
            7    10
           / \   /
          2   5  8
 
-Đổi với cha 9:
+Swap with parent 9:
              10
             /  \
            7    9
@@ -423,70 +423,70 @@ Append:
          2  5 8
 ```
 
-Mảng ban đầu `[9, 7, 8, 2, 5]` sau append và hai lần đổi chỗ trở thành `[10, 7, 9, 2, 5, 8]`.
+The initial array `[9, 7, 8, 2, 5]` becomes `[10, 7, 9, 2, 5, 8]` after appending and two swaps.
 
-## 9. Độ phức tạp thời gian và bộ nhớ
+## 9. Time and Space Complexity
 
-Gọi `n` là số phần tử **sau khi thêm**.
+Let `n` be the number of elements **after insertion**.
 
-### 9.1. Chiều cao heap
+### 9.1. Heap Height
 
-Heap là cây nhị phân hoàn chỉnh. Ở mức có độ sâu `d`, chỉ số nút nằm trong khoảng từ `2^d - 1` đến `2^(d+1) - 2`. Vì có `n` nút, độ sâu lớn nhất là:
+A heap is a complete binary tree. At depth `d`, node indices range from `2^d - 1` to `2^(d+1) - 2`. With `n` nodes, the maximum depth is:
 
 `h = floor(log2(n))`.
 
-Phần tử mới chỉ có thể đi từ vị trí cuối lên gốc, nên số lần lặp tối đa là `h`.
+The new element can travel at most from the last position up to the root, so the maximum number of iterations is `h`.
 
-### 9.2. Thời gian của sift-up và push
+### 9.2. Time Complexity of Sift-Up and Push
 
-| Phần thao tác | Công việc | Độ phức tạp |
+| Operation Part | Work | Complexity |
 | --- | --- | --- |
-| Append vào mảng có sẵn dung lượng | Ghi phần tử vào ô cuối | `O(1)` |
-| Sift-up tốt nhất | Cha đã đúng thứ tự hoặc phần tử ở gốc | `O(1)` |
-| Sift-up xấu nhất | Đi từ lá mới lên tận gốc | `O(log n)` |
-| Append vào mảng động | Có thể phải cấp phát vùng nhớ mới và sao chép | `O(1)` khấu hao; một lần tăng dung lượng có thể `O(n)` |
+| Append to pre-allocated array | Write element to last slot | `O(1)` |
+| Best-case sift-up | Parent already in order or element at root | `O(1)` |
+| Worst-case sift-up | Travel from new leaf all the way to root | `O(log n)` |
+| Append to dynamic array | May reallocate buffer and copy | Amortized `O(1)`; single resize can be `O(n)` |
 
-Mỗi vòng sift-up chỉ thực hiện một phép so sánh và tối đa một lần đổi chỗ. Vì chiều cao là `O(log n)`, riêng sift-up có thời gian xấu nhất `O(log n)`. Với mảng động thông thường, append có chi phí `O(1)` khấu hao, nên `push` có chi phí `O(log n)` khấu hao. Nếu xét một lần gọi riêng lẻ đúng lúc mảng phải tăng dung lượng và sao chép toàn bộ phần tử, thời gian thực tế có thể là `O(n)`. Nếu mảng đã được cấp đủ dung lượng, `push` bị chặn bởi `O(log n)`.
+Each sift-up iteration performs one comparison and at most one swap. Because height is `O(log n)`, sift-up alone has `O(log n)` worst-case time. With a standard dynamic array, append is amortized `O(1)`, giving `push` amortized `O(log n)` cost. For a single call that triggers resizing and copying all elements, actual time can be `O(n)`. If the array already has sufficient capacity, `push` is bounded by `O(log n)`.
 
-### 9.3. Bộ nhớ
+### 9.3. Memory
 
-Nếu dùng mảng động:
+When using a dynamic array:
 
-- Thêm phần tử cần thêm một ô lưu trữ; đôi khi mảng phải cấp phát lại và sao chép nội bộ.
-- Sift-up lặp chỉ dùng một vài biến chỉ số và biến tạm.
-- Bộ nhớ phụ của thuật toán sift-up là `O(1)`, không tính vùng nhớ mới nếu mảng phải tăng dung lượng.
-- Tổng bộ nhớ lưu heap là `O(n)`.
+- Inserting an element needs one storage slot; occasionally the array must reallocate and copy internally.
+- Iterative sift-up uses only a few index variables and temporary variables.
+- Auxiliary space of the sift-up algorithm is `O(1)`, excluding new memory if the array grows.
+- Total memory to store the heap is `O(n)`.
 
-Nếu cài đặt sift-up bằng đệ quy, stack lời gọi có thể dùng `O(log n)`; phiên bản vòng lặp tránh phần bộ nhớ này.
+If sift-up is implemented recursively, the call stack can use `O(log n)`; the iterative version avoids this memory overhead.
 
-## 10. Hàng đợi ưu tiên dùng heap
+## 10. Priority Queue Backed by a Heap
 
-Hàng đợi ưu tiên cung cấp một giao diện trừu tượng:
+A priority queue provides an abstract interface:
 
-- `push(item)`: thêm phần tử cùng độ ưu tiên.
-- `peek()`: xem phần tử ưu tiên nhất.
-- `pop()`: lấy và loại bỏ phần tử ưu tiên nhất.
+- `push(item)`: add an element with its priority.
+- `peek()`: inspect the highest-priority element.
+- `pop()`: retrieve and remove the highest-priority element.
 
-Heap nhị phân hỗ trợ `push` bằng sift-up và thường hỗ trợ `pop` bằng cách đưa phần tử cuối lên gốc rồi đẩy xuống (*sift-down*). Bài này tập trung vào `push`; hai thao tác còn lại giúp đặt thao tác thêm vào đúng ngữ cảnh của hàng đợi ưu tiên.
+A binary heap supports `push` via sift-up and typically supports `pop` by moving the last element to the root and sifting down (*sift-down*). This lesson focuses on `push`; the other two operations place insertion in the proper priority-queue context.
 
-Ví dụ, một hệ thống xử lý công việc có thể dùng min-heap theo thời điểm đến hạn:
+For example, a job-processing system can use a min-heap ordered by due time:
 
 ```text
 Task A: deadline 14:00
 Task B: deadline 10:30
 Task C: deadline 12:15
 
-Min-heap ưu tiên deadline sớm nhất:
-gốc = Task B (10:30)
+Min-heap prioritizes earliest deadline:
+root = Task B (10:30)
 ```
 
-Khi có một công việc mới với deadline sớm hơn gốc, `push` sẽ đưa công việc đó lên theo các bước so sánh cha–con. Việc chọn đúng comparator quyết định ý nghĩa “ưu tiên cao nhất”.
+When a new job arrives with an earlier deadline than the root, `push` moves it upward through parent–child comparisons. Choosing the right comparator defines what "highest priority" means.
 
-## 11. Nhiều phần tử có cùng độ ưu tiên
+## 11. Multiple Elements with Equal Priority
 
-Heap không mặc nhiên **ổn định** (*stable*). Nếu hai phần tử có cùng độ ưu tiên, cấu trúc không đảm bảo phần tử được thêm trước sẽ được lấy ra trước.
+A heap is not inherently **stable**. If two elements share the same priority, the structure does not guarantee that the one added earlier will be extracted first.
 
-Nếu ứng dụng cần thứ tự ổn định, hãy thêm một bộ đếm tăng dần làm tiêu chí phụ:
+If the application needs stable ordering, add an increasing counter as a secondary criterion:
 
 ```python
 from itertools import count
@@ -502,64 +502,64 @@ stable_min_heap.push((1, next(sequence), "task B"))
 stable_min_heap.push((2, next(sequence), "task C"))
 ```
 
-Mỗi phần tử là `(priority, sequence_number, payload)`. Với min-heap, ưu tiên số nhỏ trước; nếu cùng priority, sequence number nhỏ hơn (đến trước) được ưu tiên. Comparator không cần so sánh payload.
+Each element is `(priority, sequence_number, payload)`. In a min-heap, smaller priority wins; on equal priority, smaller sequence number (arrived earlier) wins. The comparator never needs to compare payloads.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Chèn phần tử vào một vị trí bất kỳ | Phá vỡ hình dạng complete tree | Luôn append ở cuối mảng |
-| Chỉ append mà không sift-up | Cạnh cha–con mới có thể vi phạm | So sánh và đổi chỗ dọc đường lên |
-| Sift-up bằng cách so với anh em | Anh em không quyết định bất biến heap | Chỉ so sánh với cha trực tiếp |
-| Dùng công thức cha của mảng 1-based cho mảng 0-based | Đi sai chỉ số hoặc truy cập sai ô | Dùng `(i-1)//2` khi `i>0` |
-| Quên cập nhật chỉ số sau swap | Lặp lại cùng vị trí hoặc đi sai đường | Gán `i = parent` sau khi đổi |
-| Dùng điều kiện min-heap cho max-heap | Gốc không còn là phần tử lớn nhất | Đảo comparator theo loại heap |
-| Dùng `<=` để kiểm tra ưu tiên nghiêm ngặt | Phần tử bằng nhau cũng bị đổi chỗ không cần thiết | Dùng comparator nghiêm như `<` hoặc `>` |
-| Nghĩ mảng heap đã được sắp xếp | Tìm kiếm bất kỳ bị đánh giá sai | Chỉ suy ra quan hệ cha–con |
-| Cho rằng heap giữ thứ tự chèn khi ưu tiên bằng nhau | Hành vi lấy phần tử không ổn định | Dùng sequence number nếu cần ổn định |
-| Sửa trực tiếp priority khi phần tử đang nằm trong heap | Có thể làm sai bất biến | Cập nhật có kiểm soát và sift lại, hoặc xóa rồi thêm |
-| Dùng validator `O(n)` trong mỗi lần push | Tăng chi phí thao tác | Chỉ dùng validator trong kiểm thử |
+| Inserting at an arbitrary position | Breaks complete tree shape | Always append at the end of the array |
+| Appending without sifting up | New parent–child edge may violate order | Compare and swap along upward path |
+| Sifting up by comparing with siblings | Siblings do not determine the heap invariant | Compare only with the direct parent |
+| Using 1-based parent formula on 0-based array | Wrong indices or wrong slots accessed | Use `(i-1)//2` when `i>0` |
+| Forgetting to update index after swap | Repeats same slot or takes wrong path | Assign `i = parent` after swapping |
+| Using min-heap condition for max-heap | Root is no longer the largest element | Flip comparator according to heap type |
+| Using `<=` for strict priority check | Equal elements get swapped needlessly | Use strict comparator such as `<` or `>` |
+| Thinking a heap array is sorted | Arbitrary search assumptions fail | Infer only parent–child relationships |
+| Assuming a heap preserves insertion order on ties | Unstable extraction behavior | Add sequence number if stability is needed |
+| Mutating priority directly while inside heap | Can break the invariant | Update through controlled API and re-sift, or remove and re-insert |
+| Calling `O(n)` validator on every push | Inflates operation cost | Use validator only in testing |
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercises
 
-**Bài 1 — Công thức chỉ số.** Với mảng zero-based, phần tử ở chỉ số `i=10` có cha, con trái và con phải ở chỉ số nào?
+**Exercise 1 — Index formulas.** In a 0-based array, what are the parent, left-child, and right-child indices of the element at index `i=10`?
 
-**Bài 2 — Mô phỏng min-heap.** Thêm `4` vào min-heap `[2,5,3,9,7,8]`. Viết mảng sau append và sau từng lần đổi chỗ.
+**Exercise 2 — Min-heap trace.** Insert `4` into min-heap `[2,5,3,9,7,8]`. Write the array after appending and after each swap.
 
-**Bài 3 — Mô phỏng max-heap.** Thêm `12` vào max-heap `[10,7,9,2,5,8]`. Phần tử đi lên bao nhiêu mức và mảng cuối là gì?
+**Exercise 3 — Max-heap trace.** Insert `12` into max-heap `[10,7,9,2,5,8]`. How many levels does it move up, and what is the final array?
 
-**Bài 4 — Dừng sớm.** Min-heap `[1,4,2,8,6]` được thêm `7`. Thuật toán có đổi chỗ không? Vì sao?
+**Exercise 4 — Early stop.** `7` is inserted into min-heap `[1,4,2,8,6]`. Does the algorithm swap anything? Why?
 
-**Bài 5 — Bất biến.** Sau khi append một phần tử, vì sao chỉ có cạnh giữa nút mới và cha của nó có thể vi phạm heap-order property?
+**Exercise 5 — Invariant.** After appending an element, why can only the edge between the new node and its parent violate the heap-order property?
 
-**Bài 6 — Chứng minh.** Nêu bất biến vòng lặp của sift-up và giải thích vì sao khi dừng, mọi cạnh cha–con đều hợp lệ.
+**Exercise 6 — Proof.** State the loop invariant of sift-up and explain why upon termination every parent–child edge is valid.
 
-**Bài 7 — Độ phức tạp.** Vì sao sift-up có thời gian xấu nhất `O(log n)` nhưng bộ nhớ phụ của phiên bản lặp là `O(1)`? Mảng động có thể làm một lần push riêng lẻ tốn `O(n)` trong tình huống nào?
+**Exercise 7 — Complexity.** Why is worst-case sift-up `O(log n)` while auxiliary space of the iterative version is `O(1)`? Under what situation can a single `push` on a dynamic array take `O(n)`?
 
-**Bài 8 — Phân biệt.** Vì sao `[1,5,2,9,7,8,3]` có thể là min-heap dù không tăng dần từ trái sang phải?
+**Exercise 8 — Distinction.** Why can `[1,5,2,9,7,8,3]` be a min-heap even though it is not ascending from left to right?
 
-**Bài 9 — Ưu tiên bằng nhau.** Heap có bảo đảm hai task cùng priority được xử lý theo thứ tự đến trước không? Nếu cần, hãy thiết kế khóa so sánh phụ.
+**Exercise 9 — Equal priorities.** Does a heap guarantee two tasks with equal priority are processed in arrival order? If needed, design a secondary comparison key.
 
-**Bài 10 — Tìm lỗi.** Một hàm push append phần tử rồi dùng `parent = i // 2`. Lỗi nằm ở đâu nếu mảng zero-based? Công thức đúng là gì?
+**Exercise 10 — Bug hunt.** A push function appends an element and then uses `parent = i // 2`. Where is the bug if the array is 0-based? What is the right formula?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. Cha là `(10-1)//2 = 4`; con trái là `21`; con phải là `22`.
-2. Append: `[2,5,3,9,7,8,4]`. Cha của `4` là `3`, không đổi chỗ vì `3 <= 4`. Kết quả cuối giữ nguyên mảng sau append.
-3. Append `12`: `[10,7,9,2,5,8,12]`; đổi với cha `9`: `[10,7,12,2,5,8,9]`; đổi với cha `10`: `[12,7,10,2,5,8,9]`. Đi lên hai mức.
-4. Không đổi chỗ. `7` được append ở chỉ số 5, cha ở chỉ số 2 có giá trị `2`; `2 <= 7`.
-5. Các cạnh cũ không đổi; nút mới là lá nên nó chỉ tạo một cạnh mới đến cha.
-6. Mọi cạnh ngoài đường đi của phần tử mới đều hợp lệ; nếu có vi phạm thì chỉ là cạnh giữa phần tử mới và cha trực tiếp. Mỗi swap đưa phần tử mới lên một mức. Khi cha đã có ưu tiên ít nhất bằng con hoặc phần tử lên gốc, không còn vi phạm.
-7. Chiều cao complete binary tree là `floor(log2 n)`, nên số vòng lặp tối đa là logarithm. Vòng lặp chỉ dùng chỉ số và biến tạm, không tạo stack lời gọi. Mảng động có thể phải cấp phát vùng mới và sao chép `n` phần tử khi hết dung lượng; chi phí push khấu hao vẫn là `O(log n)`.
-8. Min-heap chỉ yêu cầu mỗi cha không lớn hơn con trực tiếp; không yêu cầu hai nhánh hoặc toàn mảng tăng dần.
-9. Không. Thêm sequence number và so sánh cặp `(priority, sequence_number)` để phần tử đến trước thắng khi priority bằng nhau.
-10. `i//2` là công thức của một số quy ước chỉ số khác và sai với mảng zero-based. Dùng `(i-1)//2` khi `i>0`.
+1. Parent is `(10-1)//2 = 4`; left child is `21`; right child is `22`.
+2. Append: `[2,5,3,9,7,8,4]`. Parent of `4` is `3`, no swap since `3 <= 4`. Final result stays as the appended array.
+3. Append `12`: `[10,7,9,2,5,8,12]`; swap with parent `9`: `[10,7,12,2,5,8,9]`; swap with parent `10`: `[12,7,10,2,5,8,9]`. Moves up two levels.
+4. No swaps. `7` is appended at index 5, whose parent at index 2 is `2`; `2 <= 7`.
+5. Old edges did not change; the new node is a leaf so it creates only one new edge to its parent.
+6. All edges outside the new element's path are valid; any violation can only be between the new element and its direct parent. Each swap raises the new element one level. When the parent has priority at least as high as the child or the root is reached, no violation remains.
+7. Height of a complete binary tree is `floor(log2 n)`, so loop iterations are at most logarithmic. The loop uses only indices and temporaries, creating no call stack. A dynamic array may allocate a new buffer and copy `n` elements when capacity fills; amortized push cost remains `O(log n)`.
+8. A min-heap only requires each parent not to exceed its direct children; it does not require two branches or the whole array to be ascending.
+9. No. Add a sequence number and compare `(priority, sequence_number)` so earlier arrivals win on equal priorities.
+10. `i//2` belongs to other indexing conventions and is wrong for 0-based arrays. Use `(i-1)//2` when `i>0`.
 
 </details>
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**Thêm phần tử vào heap nhị phân gồm append rồi sift-up.** Append vào cuối mảng giữ cây hoàn chỉnh; sau đó so sánh phần tử mới với cha và đổi chỗ khi nó có độ ưu tiên cao hơn. Với mảng zero-based, cha của chỉ số `i>0` là `(i-1)//2`.
+**Inserting into a binary heap consists of appending then sifting up.** Appending at the end of the array keeps the tree complete; then compare the new element with its parent and swap whenever it has higher priority. In a 0-based array, the parent of index `i>0` is `(i-1)//2`.
 
-Min-heap đưa giá trị nhỏ nhất lên gốc; max-heap đưa giá trị lớn nhất lên gốc. Sift-up chỉ đi trên đường từ nút mới lên gốc, nên thời gian xấu nhất là `O(log n)`, trường hợp tốt nhất `O(1)` và bộ nhớ phụ của phiên bản lặp là `O(1)`. Với mảng động, `push` có chi phí `O(log n)` khấu hao; một lần gọi riêng lẻ có thể tốn `O(n)` nếu phải cấp phát lại và sao chép mảng. Heap duy trì thứ tự cha–con chứ không sắp xếp toàn bộ mảng; nếu cần thứ tự ổn định khi ưu tiên bằng nhau, hãy bổ sung sequence number vào khóa so sánh.
+A min-heap brings the smallest value to the root; a max-heap brings the largest value to the root. Sift-up travels only along the path from the new node to the root, so worst-case time is `O(log n)`, best-case is `O(1)`, and auxiliary space of the iterative version is `O(1)`. With a dynamic array, `push` costs amortized `O(log n)`; an individual call may take `O(n)` if it triggers reallocation and copying. A heap maintains parent–child ordering rather than sorting the entire array; if stable ordering is needed on equal priorities, add a sequence number to the comparison key.

@@ -1,178 +1,178 @@
-# Notification delivery failure — Xử lý lỗi gửi thông báo mà không phá vỡ nghiệp vụ
+# Notification delivery failure — Handling notification delivery failures without breaking business logic
 
-## 1. Lỗi gửi thông báo không đồng nghĩa lỗi giao dịch
+## 1. Notification delivery failure does not equal transaction failure
 
-Một khoản hoàn tiền đã được xác nhận thành công nhưng email báo kết quả bị timeout. Nếu ứng dụng xử lý bằng cách hoàn tiền lại để “chạy lại toàn bộ luồng”, khách hàng có thể nhận tiền hai lần. Nếu hệ thống đổi khoản hoàn về thất bại, dữ liệu nội bộ không còn phản ánh tác dụng đã xảy ra bên ngoài.
+A refund has been confirmed as successful, but the result notification email times out. If the application handles this by issuing the refund again to "re-run the whole flow", the customer could receive the money twice. If the system reverts the refund to failed, internal data no longer reflects the external effect that already occurred.
 
-Ngược lại, email yêu cầu phê duyệt không gửi được cũng không có nghĩa đề nghị đã được phê duyệt. Không thể bỏ bước quyết định chỉ vì người có thẩm quyền chưa nhận thông báo.
+Conversely, failing to send an approval-request email does not mean the request was approved. You cannot skip the decision step merely because the authorized person did not receive the notification.
 
-Trong chương Notification Rules của module bảo vệ logic nghiệp vụ, **notification delivery failure** là việc quản lý trạng thái, retry và khôi phục khi kênh email, SMS, push hoặc thông báo tích hợp không đưa được nội dung đến mức xác nhận mà chính sách yêu cầu. Cách xử lý phải giữ business invariants, quyền theo đối tượng và ranh giới giữa giao dịch nghiệp vụ với giao nhận thông báo.
+In the Notification Rules chapter of the business-logic security module, **notification delivery failure** is the management of state, retries, and recovery when email, SMS, push, or integrated notification channels fail to deliver content to the confirmation level required by policy. Handling must preserve business invariants, object-level authorization, and the boundary between business transactions and notification delivery.
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt thất bại chắc chắn, gián đoạn tạm thời và kết quả gửi chưa xác định.
-- Thiết kế trạng thái gửi không làm sai trạng thái hoàn tiền, phê duyệt hoặc xác minh.
-- Kết hợp transaction, outbox, idempotency và giới hạn retry.
-- Xử lý callback, chuyển kênh và dead-letter queue theo quyền hiện tại.
-- Kiểm thử các điểm mất kết quả và tranh chấp, ngoài việc mô phỏng một hàm gửi trả lỗi.
+- Distinguish definite failures, transient interruptions, and unknown delivery outcomes.
+- Design delivery states that do not corrupt refund, approval, or verification states.
+- Combine transactions, outbox, idempotency, and bounded retries.
+- Handle callbacks, channel failover, and dead-letter queues under current permissions.
+- Test outcome-loss points and race conditions beyond mocking a send function that returns an error.
 
-## 2. Trước hết phải biết thông báo đóng vai trò gì
+## 2. First know what role the notification plays
 
-Không phải mọi thông báo đều có cùng quan hệ với nghiệp vụ.
+Not every notification has the same relationship to business logic.
 
-| Vai trò | Ví dụ | Khi gửi lỗi |
+| Role | Example | When delivery fails |
 |---|---|---|
-| Báo kết quả đã xảy ra | Email báo hoàn tiền thành công | Giữ kết quả hoàn tiền; xử lý lại việc thông báo |
-| Mời thực hiện bước tiếp theo | Thông báo đề nghị đang chờ phê duyệt | Đề nghị vẫn chờ; có thể nhắc lại hoặc chuyển người xử lý theo chính sách |
-| Mang dữ liệu xác minh | Mã xác minh hoặc liên kết có thời hạn | Chưa có bằng chứng xác minh; không tự kích hoạt tài khoản |
-| Cảnh báo bảo mật | Thông báo thay đổi thông tin liên hệ | Theo dõi nghĩa vụ cảnh báo và leo thang; không tự bỏ các điều kiện bảo mật khác |
-| Điều kiện giao nhận được quy định riêng | Quy trình yêu cầu provider tiếp nhận hoặc người dùng xác nhận | Giữ trạng thái chờ đúng mức bằng chứng cần thiết |
+| Report an already-occurred outcome | Refund-succeeded email | Keep the refund result; re-handle notification delivery |
+| Invite the next step | Notice that a request is awaiting approval | Request remains pending; remind or reassign per policy |
+| Carry verification data | Time-limited verification code or link | No verification proof yet; do not auto-activate the account |
+| Security alert | Contact-information change notice | Track alert obligation and escalate; do not skip other security checks |
+| Explicitly defined delivery condition | Workflow requires provider acceptance or user confirmation | Hold waiting state at the required evidence level |
 
-Nếu một bước nghiệp vụ phụ thuộc vào thông báo, phải định nghĩa chính xác điều kiện là gì: đã ghi nhận ý định gửi, provider đã tiếp nhận, kênh báo đã giao hay người dùng đã xác nhận qua một luồng có thẩm quyền. Các mức đó không tương đương.
+If a business step depends on a notification, define the exact condition: send intent recorded, provider accepted, channel reported delivered, or user confirmed via an authoritative flow. Those levels are not equivalent.
 
-Không dùng một cờ chung `notificationSuccess` để quyết định mọi bước tiếp theo. Trong ví dụ hoàn tiền của bài này, thông báo kết quả không phải điều kiện làm khoản hoàn có hiệu lực; còn phê duyệt vẫn là một quyết định riêng bắt buộc trước hành động cần phê duyệt.
+Do not use a generic `notificationSuccess` flag to decide all subsequent steps. In this lesson's refund example, the outcome notification is not a precondition for the refund to take effect; whereas approval remains a separate mandatory decision before the action requiring approval.
 
-## 3. Invariant khi delivery thất bại
+## 3. Invariants when delivery fails
 
-1. Lỗi thông báo không tạo lại tác dụng nghiệp vụ đã hoàn tất.
-2. Delivery receipt, email mở hoặc link click không tự trở thành quyết định phê duyệt hay xác minh danh tính.
-3. Chỉ gửi nội dung cho người nhận, tenant và kênh đang đủ điều kiện theo chính sách áp dụng.
-4. Một sự kiện nghiệp vụ không tạo vô hạn ý định thông báo do retry hoặc replay.
-5. Cùng một thao tác gửi được retry phải giữ định danh và nội dung phù hợp với bảo đảm của provider.
-6. Kết quả chưa rõ không bị đổi thành “chắc chắn chưa gửi” chỉ vì hết deadline hoặc lease.
-7. Thông báo hết hạn, bị thu hồi hoặc không còn phù hợp không được gửi lại vô điều kiện từ hàng lỗi.
-8. Retry, chuyển kênh và thao tác thủ công đều chịu hạn mức và audit.
-9. Lỗi hạ tầng không được làm mất bước phê duyệt, quyền theo đối tượng hoặc điều kiện trạng thái.
+1. Notification failures do not re-execute completed business effects.
+2. Delivery receipts, email opens, or link clicks do not themselves become approval decisions or identity verification.
+3. Send content only to recipients, tenants, and channels currently eligible under applicable policy.
+4. One business event does not spawn infinite notification intents from retries or replays.
+5. Retrying the same send operation must preserve identity and content consistent with provider guarantees.
+6. Unknown outcomes are never converted into "definitely not sent" merely because deadlines or leases expired.
+7. Expired, revoked, or obsolete notifications must not be resent unconditionally from failure queues.
+8. Retries, channel failovers, and manual operations are all subject to quotas and auditing.
+9. Infrastructure failures must not bypass approval steps, object-level permissions, or state conditions.
 
-Các invariant này cần được thực thi tại domain service, nơi tiếp nhận sự kiện và nơi phát lệnh gửi. Việc đặt chúng trong tài liệu vận hành nhưng bỏ qua ở worker vẫn để lại đường lạm dụng.
+These invariants must be enforced in domain services, event ingestion, and dispatch points. Putting them in operational docs while skipping them in workers still leaves abuse paths open.
 
-## 4. Phân loại lỗi theo điều đã biết
+## 4. Classifying failures by what is known
 
-### 4.1. Bảng quyết định cơ bản
+### 4.1. Basic decision table
 
-| Tình huống | Mức chắc chắn | Hành vi phù hợp |
+| Situation | Certainty level | Appropriate behavior |
 |---|---|---|
-| Template thiếu biến bắt buộc | Chưa có nội dung hợp lệ để gửi | Dừng chuẩn bị, sửa dữ liệu hoặc template theo quyền |
-| Địa chỉ nhận không còn đủ điều kiện | Không được gửi tới đích hiện tại | Chặn hoặc giải quyết lại người nhận theo policy |
-| Provider xác nhận chưa tiếp nhận vì lỗi tạm thời | Có bằng chứng thao tác này chưa được nhận | Lập lịch retry có giới hạn |
-| Provider từ chối cuối cùng | Không gửi được theo thao tác/đích này | Kết thúc nhánh, đánh giá chuyển kênh hoặc xử lý khác |
-| Đã gửi request nhưng mất response | Có thể đã được tiếp nhận | Ghi nhận chưa rõ, tra cứu hoặc retry theo giao thức idempotency |
-| Provider trả đã tiếp nhận | Chỉ biết đã nhận trách nhiệm xử lý ở mức hợp đồng | Chờ receipt nếu chính sách cần mức giao nhận cao hơn |
-| Provider báo hard bounce hợp lệ | Đích/thao tác không giao được theo bằng chứng kênh | Cập nhật kết quả và phạm vi suppression phù hợp |
-| Worker crash sau khi provider nhận | Hệ thống nội bộ có thể chưa biết kết quả | Khôi phục cùng thao tác, không tự tạo gửi mới |
+| Template missing required variable | No valid content to send yet | Stop preparation; fix data or template per permissions |
+| Recipient address no longer eligible | Must not send to current destination | Block or re-resolve recipient per policy |
+| Provider confirms non-acceptance due to transient error | Evidence that this operation was not received | Schedule bounded retry |
+| Provider issues final rejection | Cannot send via this operation/destination | Terminate branch, evaluate channel switch or alternate handling |
+| Request sent but response lost | May already have been accepted | Record unknown, look up or retry under idempotency protocol |
+| Provider returns accepted | Only known to have accepted processing responsibility per contract | Wait for receipt if policy requires higher delivery assurance |
+| Provider reports valid hard bounce | Destination/operation undeliverable per channel evidence | Update outcome and scoped suppression appropriately |
+| Worker crashes after provider accepts | Internal system may not know outcome yet | Recover the same operation; do not create a new send |
 
-Không phân loại chỉ bằng mã HTTP. Một 5xx có thể xuất hiện sau khi provider đã nhận nội dung; một 2xx có thể chỉ có nghĩa đã tiếp nhận. Với 429 hoặc lỗi tạm thời khác, chỉ coi chắc chắn chưa tiếp nhận nếu hợp đồng provider thực sự bảo đảm điều đó.
+Do not classify solely by HTTP status code. A 5xx can occur after the provider already received the content; a 2xx may only mean accepted. For 429 or other transient errors, treat them as definitely unaccepted only if the provider contract genuinely guarantees that.
 
-### 4.2. Timeout và hủy kết nối không thu hồi thư đã gửi
+### 4.2. Timeouts and connection drops do not recall sent messages
 
 ```text
-Worker phát request
-    → provider nhận và xếp email vào hàng gửi
-    → response bị mất
-    → worker timeout
-    → email vẫn có thể đến người nhận
+Worker sends request
+    → provider receives and queues email
+    → response lost
+    → worker times out
+    → email may still reach recipient
 ```
 
-Đóng socket, hết deadline hoặc người dùng rời trang không bảo đảm provider dừng xử lý. Vì vậy cần trạng thái kết quả chưa rõ và định danh đủ để đối soát.
+Closing a socket, hitting a deadline, or the user leaving a page does not stop provider processing. Therefore, an unknown-outcome state and sufficient identifiers for reconciliation are required.
 
-## 5. Tách ba lớp định danh và trạng thái
+## 5. Separate three layers of identity and state
 
-### 5.1. Ý định thông báo
+### 5.1. Notification intent
 
-Ý định thông báo trả lời: hệ thống cần thông báo điều gì, cho chủ thể nào, vì sự kiện nào?
+Notification intent answers: what does the system need to notify, to which subject, and for which event?
 
-Một khóa có thể là:
+A key can be:
 
 ```text
 (tenantId, businessEventId, recipientSubjectId, notificationPurpose)
 ```
 
-Nếu chính sách cho phép chủ động gửi qua nhiều kênh, các delivery tương ứng được quản lý bên dưới ý định này. Nếu chỉ chọn một kênh rồi failover, ý định cần lưu kế hoạch lựa chọn và điều kiện chuyển kênh.
+If policy permits actively sending across multiple channels, corresponding deliveries are managed beneath this intent. If choosing one channel with failover, the intent stores the selection plan and failover conditions.
 
-Ràng buộc duy nhất bền vững ngăn hai consumer tạo hai ý định giống nhau. Nếu nguồn có thể phát cùng một chuyển đổi nghiệp vụ với các event ID khác nhau, cần định danh chuyển đổi hoặc invariant tương ứng; chỉ deduplicate theo chuỗi event ID không tự nhận ra chúng là cùng một sự thật.
+A durable unique constraint prevents two consumers from creating two identical intents. If a source can emit the same business transition with different event IDs, a transition identifier or corresponding invariant is needed; deduplicating solely by event ID string will not recognize them as the same fact.
 
-### 5.2. Thao tác gửi tới provider
+### 5.2. Dispatch operation to the provider
 
-Một **dispatch operation** gắn với provider, tài khoản provider, kênh, tham chiếu người nhận, revision nội dung và khóa idempotency. Các thông tin ảnh hưởng tác dụng phải bất biến trong cùng thao tác.
+A **dispatch operation** binds to a provider, provider account, channel, recipient reference, content revision, and idempotency key. Attributes affecting the external effect must remain immutable within the same operation.
 
-Nếu đổi nội dung hoặc người nhận, không được dùng lại cùng key theo cách vi phạm hợp đồng provider. Cần quyết định có được tạo thao tác mới không, sau khi kiểm tra trạng thái cũ và chính sách chống gửi trùng.
+If content or recipient changes, do not reuse the same key in ways violating the provider contract. Decide whether a new operation may be created after checking old state and duplicate-prevention policy.
 
-### 5.3. Lần gọi mạng
+### 5.3. Network attempts
 
-Một dispatch có thể có nhiều **network attempt**. Mỗi lần gọi có mã riêng để quan sát, nhưng không tạo key idempotency mới chỉ vì retry.
+One dispatch may have multiple **network attempts**. Each call gets its own identifier for observability, without creating a new idempotency key merely for retrying.
 
 ```text
-Ý định thông báo N-91
-    └── Dispatch D-17: email qua provider P, nội dung H
-            ├── Lần gọi A-1: timeout
-            └── Lần gọi A-2: cùng key và nội dung, theo giao thức cho phép
+Notification intent N-91
+    └── Dispatch D-17: email via provider P, content H
+            ├── Attempt A-1: timeout
+            └── Attempt A-2: same key and content, per permitted protocol
 ```
 
-Tách các lớp này giúp phân biệt “thông báo mới” với “gọi lại cùng thao tác gửi”. Nó cũng giúp audit không nhầm ba request HTTP là ba nghĩa vụ thông báo độc lập.
+Separating these layers distinguishes "new notification" from "retrying the same send operation". It also prevents audits from mistaking three HTTP requests for three independent notification obligations.
 
-## 6. State machine của một dispatch
+## 6. State machine of a dispatch
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PREPARED: Nội dung và đích nhận đủ điều kiện
-    PREPARED --> DISPATCHING: Ghi nhận phát lệnh bền vững
-    PREPARED --> SUPPRESSED: Không còn được phép gửi
-    PREPARED --> EXPIRED: Không còn giá trị gửi
-    DISPATCHING --> ACCEPTED: Provider xác nhận tiếp nhận
-    DISPATCHING --> RETRY_WAIT: Xác nhận chưa tiếp nhận và có thể thử lại
-    DISPATCHING --> DELIVERY_UNKNOWN: Có thể đã nhận nhưng mất kết quả
-    DISPATCHING --> FAILED_FINAL: Từ chối cuối cùng
-    RETRY_WAIT --> PREPARED: Đến lịch và vẫn đủ điều kiện
-    RETRY_WAIT --> EXPIRED: Hết thời hạn nghiệp vụ
-    DELIVERY_UNKNOWN --> ACCEPTED: Tra cứu xác nhận tiếp nhận
-    DELIVERY_UNKNOWN --> DELIVERED: Receipt xác nhận mức giao nhận
-    DELIVERY_UNKNOWN --> RETRY_WAIT: Có bằng chứng chưa tiếp nhận và được retry
-    DELIVERY_UNKNOWN --> FAILED_FINAL: Có kết quả thất bại cuối cùng
-    ACCEPTED --> DELIVERED: Receipt hợp lệ theo hợp đồng kênh
-    ACCEPTED --> FAILED_FINAL: Bounce hoặc thất bại cuối cùng hợp lệ
+    [*] --> PREPARED: Content and destination eligible
+    PREPARED --> DISPATCHING: Durable send command recorded
+    PREPARED --> SUPPRESSED: No longer permitted to send
+    PREPARED --> EXPIRED: No longer valuable to send
+    DISPATCHING --> ACCEPTED: Provider confirmed acceptance
+    DISPATCHING --> RETRY_WAIT: Confirmed unaccepted and retryable
+    DISPATCHING --> DELIVERY_UNKNOWN: Possibly accepted but outcome lost
+    DISPATCHING --> FAILED_FINAL: Final rejection
+    RETRY_WAIT --> PREPARED: Due and still eligible
+    RETRY_WAIT --> EXPIRED: Business deadline expired
+    DELIVERY_UNKNOWN --> ACCEPTED: Lookup confirms acceptance
+    DELIVERY_UNKNOWN --> DELIVERED: Receipt confirms delivery level
+    DELIVERY_UNKNOWN --> RETRY_WAIT: Evidence of non-acceptance and retryable
+    DELIVERY_UNKNOWN --> FAILED_FINAL: Final failure outcome received
+    ACCEPTED --> DELIVERED: Valid receipt per channel contract
+    ACCEPTED --> FAILED_FINAL: Valid bounce or final failure
 ```
 
-`ACCEPTED` không có nghĩa người nhận đã đọc. `DELIVERED` cũng chỉ có nghĩa tương ứng với bằng chứng của kênh, không tự chứng minh người dùng đã đồng ý hay hiểu nội dung.
+`ACCEPTED` does not mean the recipient read it. `DELIVERED` also means only what the channel's evidence guarantees, not that the user agreed with or understood the content.
 
-`DISPATCHING` phải được ghi bền vững trước cuộc gọi mạng. Sau crash, trạng thái này có thể có nghĩa chưa gửi hoặc đã gửi nhưng chưa lưu kết quả. Luồng phục hồi phải xử lý sự không chắc chắn đó, không tự đổi về `PREPARED` để gửi lại với một key mới.
+`DISPATCHING` must be durably persisted before the network call. After a crash, this state may mean either not sent yet or sent without saving the outcome. Recovery must handle that uncertainty rather than resetting to `PREPARED` and resending under a new key.
 
-Dead-letter queue là cơ chế đưa công việc ra khỏi luồng tự động để xem xét, không phải bằng chứng đã giao hoặc thất bại nghiệp vụ. Một dispatch chưa rõ kết quả vẫn chưa rõ ngay cả khi công việc của nó nằm trong hàng lỗi.
+A dead-letter queue moves work out of automated flows for review; it is neither proof of delivery nor business failure. An outcome-unknown dispatch remains unknown even while sitting in a failure queue.
 
-## 7. Transaction và outbox giữ ý định thông báo bền vững
+## 7. Transactions and outbox keep notification intents durable
 
-### 7.1. Ghi kết quả nghiệp vụ và sự kiện nhất quán
+### 7.1. Persist business outcomes and events consistently
 
-Với dữ liệu trong cùng cơ sở dữ liệu:
+When sharing the same database:
 
 ```text
-Transaction domain:
-  xác minh kết quả hoàn tiền
-  cập nhật trạng thái khoản hoàn
-  ghi sự kiện/outbox tương ứng
+Domain transaction:
+  verify refund result
+  update refund state
+  write corresponding event/outbox
   commit
 
-Worker notification:
-  đọc sự kiện đã commit
-  tạo hoặc tìm ý định thông báo theo khóa duy nhất
-  chuẩn bị nội dung và dispatch
-  gọi provider ngoài transaction
+Notification worker:
+  read committed event
+  create or find notification intent by unique key
+  prepare content and dispatch
+  call provider outside transaction
 ```
 
-Nếu chưa ghi được outbox và transaction chưa commit, hệ thống có thể phải từ chối hoặc rollback lần chấp nhận theo thiết kế nhất quán đã chọn. Nhưng sau khi kết quả nghiệp vụ đã commit, lỗi provider không được dùng để tùy tiện đảo ngược kết quả đó.
+If the outbox write fails and the transaction has not committed, the system may have to reject or roll back acceptance under the chosen consistency design. However, once the business outcome has committed, provider failures must not be used to arbitrarily reverse that outcome.
 
-Không gửi email thành công trước khi transaction domain commit. Nếu domain rollback sau đó, email đã rời hệ thống không thể được rollback cùng database.
+Never send a success email before the domain transaction commits. If the domain later rolls back, an email that already left the system cannot be rolled back alongside the database.
 
-### 7.2. Outbox không bảo đảm chỉ nhận một thư
+### 7.2. Outbox does not guarantee receiving only one message
 
-Outbox giúp không bỏ quên ý định thông báo sau commit. Worker và broker có thể giao lại công việc. Cần unique constraint cho ý định, quản lý dispatch và cơ chế chống trùng tương ứng ở provider.
+An outbox prevents dropping notification intents after commit. Workers and brokers can redeliver tasks. You need unique constraints on intents, dispatch management, and corresponding provider deduplication.
 
-Nếu provider không hỗ trợ idempotency hoặc không cho tra cứu đủ mạnh, không thể tự tuyên bố bảo đảm người nhận chỉ nhận đúng một thư bằng một khóa trong database cục bộ. Phải lựa chọn có kiểm soát giữa nguy cơ gửi trùng, trì hoãn hoặc xử lý thủ công cho trường hợp chưa rõ.
+If a provider lacks idempotency or strong lookup, you cannot claim a guarantee that the recipient receives strictly one email via a local database lock alone. Make a controlled trade-off between duplicate risk, deferral, or manual handling for unknown cases.
 
-Ngược lại, dù email có thể trùng do giới hạn giao thức, khoản hoàn vẫn phải chỉ được ghi nhận một lần theo invariant riêng của nghiệp vụ tài chính.
+Conversely, even if an email duplicates due to protocol limits, the refund must still be recorded only once per the financial domain's own invariants.
 
-## 8. Luồng Java minh họa: phân loại kết quả sau khi gửi
+## 8. Illustrative Java flow: classifying outcomes after sending
 
-Đây là mã giả theo phong cách Java. Các lớp claim, repository và transaction là giao diện khái niệm; cần triển khai đồng bộ với database và provider thực tế.
+This is Java-style pseudocode. Claims, repositories, and transactions are conceptual interfaces; synchronization with real databases and providers must be implemented explicitly.
 
 ```java
 void processDelivery(DeliveryWork work) {
@@ -182,7 +182,7 @@ void processDelivery(DeliveryWork work) {
             return DispatchClaim.noWork();
         }
 
-        // Không phát thao tác mới khi thao tác trước còn chưa rõ kết quả.
+        // Do not start a new operation while a prior operation's outcome is unresolved.
         dispatches.requireNoUnresolvedOperation(intent);
 
         EligibleRecipient recipient = recipients.requireEligibleNow(intent);
@@ -198,7 +198,7 @@ void processDelivery(DeliveryWork work) {
         return;
     }
 
-    // Không giữ khóa database trong lúc gọi mạng.
+    // Do not hold database locks during network calls.
     SendOutcome outcome = sendWithClassifiedOutcome(claim);
 
     transaction.required(() -> {
@@ -215,196 +215,196 @@ void processDelivery(DeliveryWork work) {
                     operation.requireReconciliation(outcome.safeReasonCode());
         }
 
-        // Chỉ cập nhật delivery và lịch xử lý; không chạy lại hoàn tiền.
+        // Update only delivery and schedule; never re-run the refund.
         intents.refreshProgress(operation.intentId());
     });
 }
 ```
 
-Các điều kiện quan trọng:
+Key conditions:
 
-- `prepareOrReuseImmutable` giữ ổn định nội dung, đích và key trong một thao tác; không tạo key mới cho mỗi lần gọi.
-- `sendWithClassifiedOutcome` dựa trên bảo đảm của giao thức. Response không đọc được sau khi đã gửi có thể là `UNKNOWN`, không tự thành thất bại chắc chắn.
-- Claim, việc ghi `DISPATCHING` và ngân sách gửi phải bền vững. Lỗi trước commit không được tạo một tác dụng mạng đã thoát khỏi transaction.
-- Callback và response đồng bộ cập nhật qua cùng quy tắc trạng thái; kết quả đến trễ không được làm lùi một kết quả đã xác định.
-- Cập nhật lịch retry/claim cần kiểm tra ownership hoặc fencing token phù hợp. Bằng chứng provider có thể được tiếp nhận theo thao tác ngay cả khi worker đã hết quyền điều phối, nhưng không để worker cũ tùy tiện ghi đè lịch mới.
-- Lỗi lập trình hoặc dữ liệu không hợp lệ phải được đưa vào nhánh xử lý rõ ràng, không đổi thành `ACCEPTED` để giải phóng backlog.
+- `prepareOrReuseImmutable` keeps content, destination, and key stable within one operation; never generate a new key per call.
+- `sendWithClassifiedOutcome` relies on protocol guarantees. An unreadable response after transmission can be `UNKNOWN`, not automatically a definite failure.
+- Claims, writing `DISPATCHING`, and delivery budgets must be durable. Pre-commit errors must not leave a network side effect escaping the transaction.
+- Asynchronous callbacks and synchronous responses update via the same state rules; late arrivals must not regress a finalized outcome.
+- Updating retry/claim schedules must verify ownership or appropriate fencing tokens. Provider evidence may be accepted for an operation even if a worker lost coordination authority, without letting stale workers overwrite newer schedules arbitrarily.
+- Programming bugs or invalid data must route to explicit error handling, never converted into `ACCEPTED` to clear backlogs.
 
-Lease hết hạn chỉ giải quyết quyền điều phối nội bộ. Nó không bảo đảm worker cũ đã ngừng gọi mạng. Nếu worker khác phát lại trong lúc worker cũ còn chạy, cần dựa trên cùng danh tính và bảo đảm provider hoặc đi qua đối soát; fencing trong database không tự chặn một request đã đi ra ngoài.
+Lease expiration resolves only internal coordination authority. It does not guarantee the old worker stopped its network call. If another worker replays while the old worker is still running, rely on the same identity and provider guarantees or go through reconciliation; database fencing alone does not block an already-outbound request.
 
-## 9. Retry có giới hạn theo thời gian và nghiệp vụ
+## 9. Retries bounded by time and business semantics
 
-### 9.1. Backoff không thay thế phân loại lỗi
+### 9.1. Backoff does not replace failure classification
 
-Chỉ retry tự động nếu còn điều kiện nghiệp vụ và giao thức cho phép. Có thể dùng exponential backoff với jitter, ví dụ:
+Auto-retry only when business conditions and protocol permit. Exponential backoff with jitter may be used, for example:
 
 ```text
 delay = random(0, min(maxDelay, baseDelay × 2^retryIndex))
 ```
 
-Cần chặn tăng số quá mức khi tính delay, giới hạn số lần thử và áp dụng thời hạn cuối. Nếu provider cung cấp thời gian chờ, chỉ sử dụng trong phạm vi tin cậy và ngân sách retry đã định.
+Prevent numeric overflow when computing delays, cap retry counts, and enforce final deadlines. If the provider supplies a retry-after interval, honor it only within trusted bounds and the defined retry budget.
 
-Không retry vô hạn với credential sai, template hỏng hoặc người nhận không còn quyền. Những lỗi đó cần sửa cấu hình, dữ liệu hoặc quyết định policy, không chỉ chờ thêm vài giây.
+Never retry indefinitely on invalid credentials, broken templates, or recipients who lost permissions. Those require fixing config, data, or policy decisions, not waiting a few more seconds.
 
-### 9.2. Thời hạn nghiệp vụ quan trọng hơn “còn lần retry”
+### 9.2. Business deadlines matter more than "retries remaining"
 
-- Mã xác minh đã hết hạn không được gửi lại chỉ vì còn ngân sách retry.
-- Link phê duyệt bị thu hồi không được gửi từ bản payload cũ.
-- Thông báo tiếp nhận đã lỗi thời có thể bị bỏ theo policy thay vì đến sau thông báo kết quả.
-- Cảnh báo quan trọng chưa gửi được cần leo thang đúng hạn, không bị trì hoãn vô hạn trong cùng hàng với thông báo ít quan trọng.
+- Expired verification codes must not be resent merely because retry budget remains.
+- Revoked approval links must not be sent from stale cached payloads.
+- Obsolete intake notices can be dropped per policy rather than arriving after outcome notices.
+- Unsent critical alerts must escalate on time rather than sitting endlessly behind low-priority notices.
 
-Thời gian lưu key idempotency của provider cũng là một ranh giới. Nếu key hết cửa sổ bảo vệ nhưng thao tác cũ chưa rõ kết quả, không tự gửi lại với giả định cùng chuỗi key vẫn chống trùng. Cần đối soát hoặc xử lý có kiểm soát.
+Provider idempotency-key retention is also a boundary. If the key's protection window expired while the old operation's outcome remains unknown, do not resend assuming the same key string still deduplicates. Reconcile or handle under controlled procedures.
 
-### 9.3. Không tạo thử thách mới trong mỗi retry gửi
+### 9.3. Do not create a new challenge on each delivery retry
 
-Với OTP hoặc liên kết xác minh, phân biệt tạo challenge với gửi challenge. Retry của cùng thông báo không được âm thầm gia hạn, tạo mã mới hoặc phục hồi mã đã dùng.
+For OTPs or verification links, separate challenge creation from challenge delivery. Retrying the same notification must never silently extend, rotate, or reinstate a consumed code.
 
-Nếu người dùng chủ động yêu cầu gửi lại, cần policy riêng về challenge còn hiệu lực, thế hệ mã hiện hành, tần suất và việc vô hiệu hóa mã cũ. Worker phải kiểm tra challenge vẫn phù hợp trước khi phát lệnh; không gửi một mã của thế hệ cũ sau khi mã mới đã thay thế.
+If a user explicitly requests a resend, define policy for valid active challenges, current code generation, rate limits, and invalidating old codes. Workers must check that the challenge is still valid before dispatching; never send a prior-generation code after a newer one superseded it.
 
-Việc provider báo đã giao OTP không chứng minh người dùng kiểm soát tài khoản. Chỉ luồng xác minh đúng challenge, mục đích, thời hạn và trạng thái mới tạo kết quả xác minh.
+Provider delivery of an OTP does not prove the user controls the account. Only a verification flow matching the challenge, purpose, expiration, and state establishes verification.
 
-## 10. Callback và receipt phải có thẩm quyền, không chỉ có trạng thái
+## 10. Callbacks and receipts need authority, not just status
 
-Một callback `delivered` hoặc `bounce` có thể làm dừng retry, chuyển kênh hoặc đánh dấu thông tin liên hệ không sử dụng được. Vì vậy callback cũng là đầu vào có tác động nghiệp vụ.
+A `delivered` or `bounce` callback can halt retries, trigger channel failover, or mark contact info unusable. Thus, callbacks are inputs with business impact.
 
-Cần kiểm tra:
+Verify:
 
-- Nguồn callback và cơ chế xác thực theo giao thức provider.
-- Tài khoản provider, kênh và định danh thông điệp có thuộc dispatch này không.
-- Dispatch được liên kết với đúng intent và tenant từ dữ liệu nội bộ.
-- Event callback có trùng hoặc đến sai thứ tự không.
-- Trạng thái mới có hợp lệ từ trạng thái hiện tại không.
-- Bằng chứng có đủ để kết thúc, retry hoặc suppress theo policy không.
+- Callback source and authentication mechanism per provider protocol.
+- Whether provider account, channel, and message ID belong to this dispatch.
+- Dispatch links to the right intent and tenant from internal data.
+- Whether callback events are duplicated or out of order.
+- Whether the new state is a valid transition from the current state.
+- Whether evidence suffices to finalize, retry, or suppress per policy.
 
-Không lấy `tenantId` hoặc `recipientId` do callback tự khai làm nguồn duy nhất để tìm và cập nhật tài nguyên. Không cho một bounce chưa được xác minh vô hiệu hóa toàn bộ thông tin liên hệ của người dùng trên mọi tenant và kênh.
+Never rely solely on callback-declared `tenantId` or `recipientId` to look up and update resources. Never let an unverified bounce disable all of a user's contact info across every tenant and channel.
 
-Suppression cần có phạm vi: một địa chỉ, một kênh, một quan hệ liên hệ hoặc phạm vi khác đã được thiết kế. Lỗi tạm thời của provider không tự trở thành bằng chứng địa chỉ người dùng không hợp lệ.
+Suppression must be scoped: an address, a channel, a contact relationship, or another designed scope. Transient provider errors do not themselves prove a user's address is invalid.
 
-Nếu response gửi và receipt cho kết quả mâu thuẫn, lưu bằng chứng và giải quyết theo hợp đồng kênh. Không dùng quy tắc “response đến cuối luôn thắng” cho mọi trường hợp.
+If synchronous send responses and receipts conflict, preserve evidence and resolve per channel contract. Do not apply a blanket "last-arriving response always wins" rule.
 
-## 11. Chuyển kênh không được làm rộng quyền hoặc lộ dữ liệu
+## 11. Channel failover must not widen permissions or leak data
 
-Khi email lỗi, chuyển sang SMS có thể cải thiện khả năng tiếp cận nhưng cũng thay đổi nơi và người có thể đọc dữ liệu. Không gửi nguyên email đầy đủ sang SMS hoặc push một cách tự động.
+When email fails, switching to SMS can improve reachability but also changes where and who can read the data. Never automatically copy an entire full email into SMS or push.
 
-Trước failover, cần kiểm tra:
+Before failover, check:
 
-1. Mục đích thông báo có được phép dùng kênh dự phòng không?
-2. Chủ thể và thông tin liên hệ của kênh đó có đủ điều kiện không?
-3. Nội dung cần rút gọn hoặc che những trường nào?
-4. Hạn mức, tần suất và độ ưu tiên còn cho phép không?
-5. Thao tác cũ đã thất bại chắc chắn hay còn khả năng giao muộn?
-6. Chính sách có chấp nhận hai kênh cùng đến người nhận trong trường hợp chưa rõ không?
+1. Is the notification purpose permitted to use the fallback channel?
+2. Are the subject and contact info for that channel eligible?
+3. Which fields must be shortened or masked?
+4. Do quotas, frequency caps, and priority still allow it?
+5. Has the prior operation definitely failed or could it still deliver late?
+6. Does policy accept both channels arriving if the prior outcome is unknown?
 
-Nếu thao tác cũ còn chưa rõ, failover có thể tạo hai thông báo về cùng một sự kiện. Đây phải là đánh đổi được quyết định trước, đặc biệt với cảnh báo khẩn cấp, thay vì tuyên bố chắc chắn chỉ gửi một lần.
+If the prior operation is still unknown, failover can deliver two notices for the same event. That must be an intentional trade-off, especially for urgent alerts, rather than claiming strictly-once delivery.
 
-Key idempotency của provider A không bảo vệ việc gửi qua provider B. Chuyển provider hoặc kênh cần một thao tác được điều phối rõ ràng dưới cùng intent, với kiểm soát chống fan-out không giới hạn.
+Provider A's idempotency key does not protect sends via provider B. Switching providers or channels requires an explicitly coordinated operation under the same intent, with guards against unbounded fan-out.
 
-Địa chỉ dự phòng không được lấy từ một trường tùy ý trong yêu cầu gửi lại. Thay đổi thông tin liên hệ là luồng có quyền riêng, không phải biện pháp khắc phục delivery được bỏ qua xác minh.
+Fallback addresses must not come from an arbitrary field in a resend request. Changing contact information is a separately authorized flow, not a delivery workaround that skips verification.
 
-## 12. Dead-letter queue và thao tác gửi lại có kiểm soát
+## 12. Dead-letter queues and controlled redrive
 
-Dead-letter queue lưu công việc không thể tiếp tục tự động theo chính sách. Không nên xem đây là kho để định kỳ “replay tất cả” mà không kiểm tra trạng thái hiện tại.
+Dead-letter queues hold work that cannot continue automatically per policy. They must not be treated as bins to periodically "replay all" without checking current state.
 
-Một lần redrive nên thực hiện:
+A redrive should:
 
-1. Xác định intent, dispatch và lỗi gốc; không chạy lại lệnh nghiệp vụ tạo sự kiện.
-2. Kiểm tra thao tác ngoài còn chưa rõ kết quả hay đã có kết luận.
-3. Xác định người nhận, quyền, kênh và thời hạn hiện còn hợp lệ.
-4. Kiểm tra template, nội dung và link/challenge có còn sử dụng được không.
-5. Chọn retry cùng thao tác hay tạo thao tác mới theo policy; giữ liên kết audit.
-6. Giới hạn số lượng và tốc độ redrive; theo dõi kết quả trước khi mở rộng.
+1. Identify the intent, dispatch, and original error; never re-run the source business command.
+2. Check whether the external operation is still unknown or already concluded.
+3. Verify recipient, permissions, channel, and deadline are still valid.
+4. Check whether templates, content, and links/challenges remain usable.
+5. Choose whether to retry the same operation or create a new one per policy; keep audit links.
+6. Bound volume and rate of redrive; monitor outcomes before scaling up.
 
-Ví dụ, một thư báo hoàn tiền thất bại được gửi lại không được gọi lại `refund()` để tái sinh email. Một email mời phê duyệt có link hết hạn không được gửi nguyên trạng từ payload cũ.
+For example, resending a failed refund email must never re-invoke `refund()` to regenerate the email. An approval-invite email with an expired link must never be resent verbatim from the stale payload.
 
-Người vận hành cần quyền theo tenant, mục đích và mức nhạy cảm. Quyền xem hàng lỗi không tự bao gồm quyền sửa đích nhận, xem OTP hoặc gửi tới địa chỉ tùy ý. Gửi lại thủ công phải có lý do, người thực hiện và giới hạn tương ứng.
+Operators need permissions scoped by tenant, purpose, and sensitivity. Permission to view failure queues does not imply permission to edit destinations, view OTPs, or send to arbitrary addresses. Manual resends require reason, operator identity, and corresponding limits.
 
-DLQ không nên chứa toàn bộ thông tin nhạy cảm chỉ để thuận tiện debug. Có thể lưu tham chiếu để tái dựng nội dung trong quyền phù hợp; nếu lưu payload đã render thì phải bảo vệ và giới hạn thời gian lưu như dữ liệu gốc.
+DLQs should not store full sensitive information merely for debugging convenience. Store references to reconstruct content within authorized scopes; if rendered payloads are stored, protect and expire them like the source data.
 
-## 13. Chống lạm dụng lỗi gửi và chi phí retry
+## 13. Preventing delivery-failure abuse and retry-cost attacks
 
-Lỗi delivery có thể bị lợi dụng để gây spam, đốt chi phí SMS hoặc làm đầy hàng đợi cảnh báo.
+Delivery failures can be exploited to cause spam, burn SMS budgets, or flood alert queues.
 
-| Cách lạm dụng | Điều kiện dễ bị khai thác | Kiểm soát cần có |
+| Abuse vector | Exploitable condition | Required control |
 |---|---|---|
-| Liên tục yêu cầu gửi lại | Mỗi request tạo intent mới không giới hạn | Hạn mức theo chủ thể, tenant, đối tượng và mục đích |
-| Đổi key mỗi lần gửi | Chỉ có cache chống trùng theo key client | Invariant theo sự kiện/challenge và ngân sách nghiệp vụ |
-| Cố ý dùng đích không hợp lệ | Retry không phân loại và không có giới hạn | Phân loại lỗi, suppression đúng phạm vi và thời hạn |
-| Làm provider chậm để kích hoạt failover | Mọi timeout tạo gửi qua mọi kênh | Điều phối failover và giới hạn tổng số dispatch |
-| Giả callback thành công | Chỉ tin trường `status` | Xác minh nguồn, binding và chuyển trạng thái |
-| Giả bounce để chặn cảnh báo | Callback có thể vô hiệu hóa liên hệ tùy ý | Receipt có thẩm quyền và suppression theo phạm vi |
-| Replay hàng lỗi của tenant khác | Công cụ vận hành không kiểm tra đối tượng | Quyền theo tenant, intent và đích nhận |
-| Gửi lại mã/link đã dùng | Worker chỉ kiểm tra delivery chưa thành công | Kiểm tra trạng thái challenge và hiệu lực hành động |
+| Repeated resend requests | Each request spawns unlimited new intents | Quotas by subject, tenant, object, and purpose |
+| Rotating keys each send | Deduplicating solely via client key cache | Invariants by event/challenge and business budget |
+| Deliberately using invalid targets | Unclassified, unbounded retries | Error classification, scoped suppression, and limits |
+| Slowing provider to trigger failover | Every timeout sends across all channels | Coordinated failover and cap on total dispatches |
+| Spoofing success callbacks | Trusting `status` field alone | Source verification, binding checks, and state transitions |
+| Spoofing bounces to block alerts | Callbacks can disable arbitrary contacts | Authoritative receipts and scoped suppression |
+| Replaying another tenant's DLQ | Operational tools skip object checks | Authorization by tenant, intent, and destination |
+| Resending used codes/links | Workers check only delivery non-success | Check challenge state and action validity |
 
-Giới hạn chi phí không chỉ là số HTTP request. Cần quản lý số intent, số dispatch, số lần gọi, số người nhận và tổng chi phí có thể phát sinh. Một request batch có thể gửi hàng nghìn SMS.
+Cost limits are not just HTTP request counts. Govern intents, dispatches, network attempts, recipients, and potential incurred cost. One batch request can send thousands of SMS messages.
 
-Nếu provider timeout sau khi có thể đã nhận, chi phí cũng có thể đã phát sinh. Không giải phóng toàn bộ ngân sách với giả định chưa gửi chỉ vì ứng dụng không thấy response.
+If a provider times out after potentially accepting, cost may already have been incurred. Do not release the entire budget assuming nothing was sent merely because the app saw no response.
 
-Tách hàng và tài nguyên xử lý cho các mức ưu tiên phù hợp. Không để thông báo tiếp thị hoặc request gửi lại do người dùng tạo làm nghẽn toàn bộ cảnh báo quan trọng; đồng thời không dùng đường ưu tiên làm cách bỏ qua policy người nhận và nội dung.
+Isolate queues and processing resources by priority. Never let marketing notices or user-triggered resends starve critical alerts; at the same time, never let priority lanes bypass recipient and content policies.
 
-## 14. Kiểm thử bằng điểm lỗi và hiệu ứng bền vững
+## 14. Testing fault points and durable side effects
 
-### 14.1. Ma trận tình huống
+### 14.1. Scenario matrix
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Result to prove |
 |---|---|
-| Email báo khoản hoàn thành công bị lỗi | Khoản hoàn vẫn thành công, không có lệnh hoàn mới |
-| Email yêu cầu phê duyệt không gửi được | Đề nghị không tự chuyển thành đã duyệt |
-| Transaction domain rollback | Không gửi thông báo khẳng định kết quả chưa commit |
-| Domain và outbox commit rồi worker crash | Ý định được phục hồi, không mất sự kiện |
-| Hai consumer cùng xử lý một sự kiện | Một intent theo định danh nghiệp vụ |
-| Provider xác nhận chưa nhận vì lỗi tạm thời | Retry đúng lịch và giới hạn, không sinh intent mới |
-| Provider nhận nhưng response mất | Giữ kết quả chưa rõ, tra cứu hoặc retry cùng danh tính theo giao thức |
-| Lease hết hạn khi worker cũ còn gọi mạng | Không coi hết lease là bằng chứng chưa gửi; không tùy tiện đổi key |
-| Receipt đến trước response đồng bộ | Cùng dispatch được cập nhật nhất quán, không lùi trạng thái |
-| Callback giả hoặc sai tài khoản provider | Không dừng retry hoặc thay đổi suppression trái phép |
-| Hard bounce hợp lệ | Suppression đúng đích/kênh, không vô hiệu hóa mọi liên hệ |
-| OTP hết hạn hoặc đã được dùng trước redrive | Không gửi lại mã có thể gây hiểu nhầm hoặc phục hồi hiệu lực |
-| Người nhận mất quyền trong lúc chờ | Chặn hoặc điều chỉnh theo policy tại điểm gửi |
-| Failover khi email cũ còn chưa rõ | Tuân thủ chính sách gửi trùng và hạn mức, không tự fan-out |
-| Provider key hết thời gian bảo vệ | Không tự resend một thao tác chưa rõ như chắc chắn chống trùng |
-| Gửi lại thủ công đến tenant khác | Bị từ chối, có audit phù hợp |
-| Queue đầy hoặc template lỗi | Không kích hoạt đường bỏ qua policy hoặc đánh dấu gửi thành công |
-| Replay hàng lỗi sau khi sửa template | Không thực hiện lại giao dịch domain, giữ liên kết revision và thao tác |
+| Refund-succeeded email fails | Refund remains successful; no new refund command executed |
+| Approval-request email fails to send | Request does not auto-transition to approved |
+| Domain transaction rolls back | No notification emitted asserting uncommitted outcome |
+| Domain and outbox commit then worker crashes | Intent recovers; event is not lost |
+| Two consumers process the same event | One intent per business identifier |
+| Provider confirms non-acceptance via transient error | Retries per schedule and bounds; no new intent spawned |
+| Provider accepts but response is lost | Keeps unknown outcome; looks up or retries same identity per protocol |
+| Lease expires while old worker still calls network | Lease expiry not treated as proof of non-send; key not arbitrarily rotated |
+| Receipt arrives before synchronous response | Same dispatch updated consistently; state never regresses |
+| Forged callback or wrong provider account | Does not stop retries or alter suppression illegitimately |
+| Valid hard bounce | Scoped suppression on destination/channel; does not disable all contacts |
+| OTP expired or already used before redrive | Does not resend misleading code or reinstate validity |
+| Recipient loses permission while waiting | Blocked or adjusted per policy at send time |
+| Failover while old email outcome is unknown | Obeys duplicate policy and quotas; no uncontrolled fan-out |
+| Provider key protection window expires | Does not blindly resend unknown operation assuming deduplication |
+| Manual resend to another tenant | Rejected with appropriate audit |
+| Full queue or broken template | Does not trigger policy bypass or mark send successful |
+| Replay DLQ after template fix | Does not re-run domain transaction; preserves revision and operation links |
 
-### 14.2. Những gì phải quan sát sau phép thử
+### 14.2. What to inspect after tests
 
-Kiểm tra trạng thái domain, số intent, dispatch, network attempt, outbox, key provider và lịch retry. Với OTP hoặc link hành động, kiểm tra thêm challenge hiện hành, hạn dùng, trạng thái đã sử dụng và quyền trên tài nguyên.
+Verify domain state, intent counts, dispatches, network attempts, outbox, provider keys, and retry schedules. For OTPs or action links, also inspect active challenges, expirations, consumed states, and resource permissions.
 
-Một mock trả lỗi trước khi gọi provider không chứng minh được phục hồi sau khi provider đã nhận nhưng response mất. Cần fault injection hoặc mô phỏng tích hợp tại đúng ranh giới tạo tác dụng, cùng các thử nghiệm tranh chấp thực sự.
+A mock returning an error before calling the provider does not prove recovery after provider acceptance and response loss. Use fault injection or integration simulation at the exact effect boundary, alongside real concurrency tests.
 
-Không chỉ kiểm tra “có báo lỗi” hoặc “đã vào DLQ”. Cần chứng minh không phát sinh khoản hoàn, phê duyệt, xác minh hoặc tiết lộ dữ liệu ngoài dự kiến.
+Do not check only "logged an error" or "moved to DLQ". Prove that no unintended refund, approval, verification, or data disclosure occurred.
 
-## 15. Quan sát, audit và kết thúc sự cố
+## 15. Observability, auditing, and incident closure
 
-Theo dõi:
+Monitor:
 
-- Số intent đang chờ và tuổi intent cũ nhất theo mục đích/tenant.
-- Số dispatch chưa rõ kết quả, đã tiếp nhận và chờ receipt.
-- Tỷ lệ lỗi tạm thời, lỗi cuối cùng, bounce và suppression.
-- Số lần gọi trung bình, lượng retry, failover và chi phí có thể phát sinh.
-- Backlog outbox, retry queue, DLQ và tiến độ đối soát.
-- Số challenge hết hạn trước khi thông báo được gửi.
-- Các lần redrive thủ công và thay đổi người nhận/kênh.
+- Pending intents and age of oldest pending intent by purpose/tenant.
+- Dispatches in unknown outcome, accepted, and awaiting receipt.
+- Transient failure, final failure, bounce, and suppression rates.
+- Average calls, retry volume, failovers, and potential cost incurred.
+- Outbox, retry queue, DLQ backlogs, and reconciliation progress.
+- Challenges expiring before their notification was dispatched.
+- Manual redrives and recipient/channel changes.
 
-Audit cần nối được sự kiện domain, intent, dispatch, provider message ID, key idempotency an toàn, revision nội dung và quyết định policy. Không ghi OTP, token hành động, body nhạy cảm hoặc địa chỉ đầy đủ vào log chung khi không cần.
+Audits must link domain events, intents, dispatches, provider message IDs, safe idempotency keys, content revisions, and policy decisions. Avoid logging OTPs, action tokens, sensitive bodies, or full addresses in general logs when unnecessary.
 
-Khi provider phục hồi, xả backlog theo tốc độ giới hạn và ưu tiên phù hợp. Đối soát thao tác chưa rõ trước khi mở thêm dispatch có thể trùng. Kiểm tra lại quyền, thời hạn và mức hữu ích của nội dung trước khi gửi công việc cũ.
+When providers recover, drain backlogs at bounded rates and appropriate priorities. Reconcile unknown-outcome operations before launching potentially duplicate dispatches. Re-verify permissions, deadlines, and content usefulness before sending stale work.
 
-Health check xanh không chứng minh mọi thông báo trước đó đã được giao. Kết thúc sự cố cần có số liệu về các intent chưa giải quyết, trường hợp phải gửi bù và giới hạn còn tồn tại. Nếu không thể xác định một số kết quả, ghi rõ và đưa chúng vào quy trình xử lý tiếp, không đổi hàng loạt thành thành công để làm sạch dashboard.
+A green health check does not prove all prior notifications were delivered. Incident closure requires counts of unresolved intents, catch-up cases, and remaining limits. If some outcomes remain indeterminable, record that explicitly and route them to follow-up procedures rather than bulk-marking them successful to clean up dashboards.
 
-## 16. Checklist triển khai
+## 16. Implementation checklist
 
-- [ ] Đã phân biệt thông báo kết quả, lời mời hành động, dữ liệu xác minh và điều kiện giao nhận riêng.
-- [ ] Domain không chạy lại hoặc đổi kết quả chỉ vì delivery thất bại.
-- [ ] Trạng thái gửi có nhánh chưa rõ kết quả, không chỉ thành công/thất bại.
-- [ ] Ý định, dispatch và lần gọi mạng có định danh và trách nhiệm riêng.
-- [ ] Transaction/outbox giữ ý định bền vững trước khi gọi provider.
-- [ ] Retry dùng đúng key và nội dung, trong cửa sổ bảo đảm thực tế của provider.
-- [ ] Lease và fencing không bị hiểu nhầm là bảo đảm chặn tác dụng mạng trùng.
-- [ ] Callback được xác minh và đối chiếu đúng dispatch, tenant và chuyển trạng thái.
-- [ ] Người nhận, nội dung và hiệu lực challenge được kiểm tra trước phát lệnh.
-- [ ] Failover có quyền, mức tiết lộ, giới hạn và chính sách xử lý gửi muộn rõ ràng.
-- [ ] DLQ/redrive không gọi lại nghiệp vụ nguồn hoặc khôi phục mã/link đã hết hiệu lực.
-- [ ] Có hạn mức chi phí, sức chứa, audit và kiểm thử mất response sau tác dụng.
+- [ ] Distinguished outcome notifications, action invitations, verification data, and explicit delivery conditions.
+- [ ] Domain never re-runs or reverses outcomes solely because delivery failed.
+- [ ] Send state includes an unknown-outcome branch, not just success/failure.
+- [ ] Intents, dispatches, and network attempts have distinct identities and responsibilities.
+- [ ] Transactions/outbox persist intents durably before calling providers.
+- [ ] Retries use the right key and content within the provider's actual guarantee window.
+- [ ] Leases and fencing are not mistaken for guarantees blocking duplicate network side effects.
+- [ ] Callbacks are verified and correlated to the right dispatch, tenant, and state transitions.
+- [ ] Recipients, content, and challenge validity are checked before dispatch.
+- [ ] Failover has clear permissions, disclosure limits, caps, and late-delivery handling.
+- [ ] DLQ/redrive never re-invokes source business logic or revives expired codes/links.
+- [ ] Cost/capacity limits, auditing, and post-effect response-loss tests are in place.
 
-Xử lý lỗi gửi thông báo an toàn cần giữ đúng hai sự thật độc lập: nghiệp vụ đã xảy ra đến đâu và kênh đã giao nhận được chứng minh đến mức nào. State machine, transaction, idempotency và quyền theo đối tượng giúp hệ thống tiếp tục thông báo hoặc đối soát mà không biến retry thành giao dịch mới hay biến lỗi hạ tầng thành quyền vượt quy trình.
+Safe notification failure handling preserves two independent truths: how far the business workflow actually progressed, and how far channel delivery was actually proven. State machines, transactions, idempotency, and object-level authorization allow systems to continue notifying or reconciling without turning retries into new transactions or turning infrastructure failures into workflow bypasses.

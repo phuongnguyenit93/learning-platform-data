@@ -1,68 +1,68 @@
-# Chất lượng mã nguồn (code quality) là gì?
+# What Is Code Quality?
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích chất lượng mã nguồn là gì và vì sao chương trình chạy đúng vẫn có thể chứa mã nguồn chất lượng thấp.
-- Nhận diện những thuộc tính giúp mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**.
-- Phân tích một ví dụ Java đơn giản, phân biệt cải thiện cách viết mã với việc chứng minh mã hoạt động đúng.
-- Đặt câu hỏi phù hợp khi đánh giá chất lượng mã trong bối cảnh một dự án thực tế.
+- Explain what code quality is and why a program that runs correctly can still contain low-quality code.
+- Identify the attributes that make code **reliable, understandable, and easy to change**.
+- Analyze a simple Java example, distinguishing between improving how code is written and proving that the code works correctly.
+- Ask the right questions when evaluating code quality in the context of a real project.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, trọng tâm là hiểu những thuộc tính quyết định liệu mã nguồn có đáng tin cậy, dễ hiểu và có thể thay đổi an toàn theo thời gian hay không.
+In the **CODE_QUALITY_FUNDAMENTALS** module, the focus is on understanding the attributes that determine whether source code is reliable, understandable, and safely changeable over time.
 
-## 2. Định nghĩa chất lượng mã nguồn
+## 2. Definition of Code Quality
 
-**Chất lượng mã nguồn (code quality)** là mức độ mà mã của một hệ thống đáp ứng các yêu cầu và ràng buộc của nó, đồng thời giúp con người hiểu, kiểm tra, vận hành và điều chỉnh hành vi của hệ thống một cách an toàn, với chi phí hợp lý.
+**Code quality** is the degree to which a system's code meets its requirements and constraints, while enabling people to understand, verify, operate, and modify the system's behavior safely and at a reasonable cost.
 
-Định nghĩa này gồm hai khía cạnh liên quan nhưng không đồng nhất:
+This definition consists of two related but distinct aspects:
 
-1. **Hành vi khi chạy:** chương trình giải quyết đúng bài toán, xử lý những tình huống dự kiến, bảo vệ dữ liệu và đáp ứng các yêu cầu vận hành quan trọng.
-2. **Khả năng làm việc với mã nguồn:** người phát triển có thể đọc hiểu ý định, tìm lỗi, viết kiểm thử và thực hiện thay đổi mà không dễ gây ra lỗi ngoài ý muốn.
+1. **Runtime behavior:** the program solves the right problem, handles expected situations, protects data, and meets critical operational requirements.
+2. **Workability of the code:** developers can read and understand intent, find bugs, write tests, and make changes without easily introducing unintended defects.
 
-Ví dụ, một chức năng tính phí giao hàng có thể trả về đúng số tiền cho các đơn hàng hiện tại. Tuy nhiên, nếu công thức được viết bằng những con số khó hiểu, lặp lại ở nhiều vị trí và thiếu kiểm thử tại các ngưỡng, việc điều chỉnh chính sách phí trong tháng sau có thể tốn nhiều công sức và dễ xảy ra sai sót.
+For example, a shipping fee calculation feature might return the right amount for current orders. However, if the formula is written with cryptic numbers, duplicated across multiple places, and lacks tests at threshold boundaries, adjusting the fee policy next month can take significant effort and easily cause errors.
 
-Vì vậy, câu hỏi không chỉ là *“Chương trình có chạy không?”* mà còn là *“Chạy đúng trong điều kiện nào, và có thể sửa đổi nó an toàn khi yêu cầu thay đổi không?”*
+Therefore, the question is not only *"Does the program run?"* but also *"Under what conditions does it run correctly, and can it be modified safely when requirements change?"*
 
-### Chất lượng phụ thuộc vào bối cảnh
+### Quality Depends on Context
 
-Không có một kiểu mã duy nhất tốt nhất cho mọi hệ thống. Một ứng dụng xử lý giao dịch tài chính có thể đặc biệt coi trọng tính đúng đắn, khả năng truy vết và an toàn dữ liệu. Một dịch vụ xử lý hàng triệu yêu cầu mỗi giây cũng phải chú ý đến độ trễ và mức sử dụng tài nguyên. Một công cụ nội bộ nhỏ thường cần ưu tiên sự đơn giản và khả năng bảo trì.
+There is no single best coding style for every system. A financial transaction application may place special emphasis on correctness, traceability, and data safety. A service handling millions of requests per second must also pay close attention to latency and resource usage. A small internal tool often needs to prioritize simplicity and maintainability.
 
-Các ưu tiên có thể khác nhau, nhưng quyết định kỹ thuật vẫn cần dựa trên **yêu cầu có thật, rủi ro thực tế và bằng chứng kiểm chứng được**. Không nên dùng lý do “tối ưu hiệu năng” để biện minh cho một đoạn mã khó hiểu khi chưa đo được vấn đề hiệu năng nào.
+Priorities may differ, but technical decisions should still be grounded in **real requirements, real risks, and verifiable evidence**. "Performance optimization" should not be used to justify hard-to-read code when no performance issue has been measured.
 
-## 3. Các thuộc tính thường dùng để đánh giá
+## 3. Commonly Used Attributes for Evaluation
 
-Chất lượng mã nguồn có nhiều chiều. Những thuộc tính dưới đây giúp nhóm phát triển thảo luận cụ thể hơn thay vì chỉ nhận xét “mã sạch” hoặc “mã xấu”.
+Code quality has many dimensions. The attributes below help a development team discuss more concretely instead of simply saying "clean code" or "bad code."
 
-| Thuộc tính | Câu hỏi cần trả lời | Dấu hiệu thực tế |
+| Attribute | Question to Answer | Practical Signs |
 | --- | --- | --- |
-| **Tính đúng đắn (correctness)** | Mã có thực hiện đúng quy tắc nghiệp vụ và hợp đồng đầu vào/đầu ra không? | Kết quả đúng với trường hợp thông thường, trường hợp biên và dữ liệu không hợp lệ theo đặc tả. |
-| **Độ tin cậy (reliability)** | Hệ thống có hoạt động ổn định trước lỗi hoặc điều kiện bất thường đã dự liệu không? | Có cách xử lý lỗi rõ ràng; sự cố được phát hiện, cô lập hoặc phục hồi phù hợp. |
-| **Tính dễ đọc, dễ hiểu (readability)** | Người khác có hiểu mã đang làm gì và vì sao không? | Tên có nghĩa, luồng xử lý rõ ràng, mức độ phức tạp vừa phải. |
-| **Khả năng bảo trì, thay đổi (maintainability)** | Có thể sửa một quy tắc mà ít ảnh hưởng không mong muốn đến phần khác không? | Trách nhiệm được phân chia hợp lý, ít trùng lặp tri thức, phụ thuộc dễ kiểm soát. |
-| **Khả năng kiểm thử (testability)** | Có thể kiểm tra hành vi bằng những phép thử đáng tin cậy không? | Hợp đồng rõ ràng, phụ thuộc có thể kiểm soát, kiểm thử bao phủ các rủi ro chính. |
-| **Tính an toàn (security)** | Mã có bảo vệ hệ thống và dữ liệu khỏi những hành vi không được phép không? | Kiểm soát quyền truy cập, xử lý đầu vào, dữ liệu nhạy cảm và lỗi theo mô hình đe dọa. |
-| **Hiệu quả (efficiency)** | Mã có đáp ứng các ràng buộc về thời gian, bộ nhớ và tài nguyên không? | Độ trễ, thông lượng và mức sử dụng tài nguyên đạt mục tiêu đo được. |
+| **Correctness** | Does the code implement business rules and input/output contracts accurately? | Output is right for normal cases, edge cases, and invalid data according to the specification. |
+| **Reliability** | Does the system behave stably under expected faults or abnormal conditions? | Clear error handling; failures are detected, isolated, or recovered appropriately. |
+| **Readability** | Can others understand what the code is doing and why? | Meaningful names, clear control flow, moderate complexity. |
+| **Maintainability** | Can a rule be modified with minimal unintended impact on other parts? | Well-separated responsibilities, low duplication of knowledge, manageable dependencies. |
+| **Testability** | Can behavior be verified with reliable checks? | Clear contracts, controllable dependencies, tests covering key risks. |
+| **Security** | Does the code protect the system and data from unauthorized actions? | Access control, input handling, sensitive data protection, and error handling aligned with the threat model. |
+| **Efficiency** | Does the code meet time, memory, and resource constraints? | Latency, throughput, and resource usage meet measurable targets. |
 
-Những thuộc tính này có liên quan nhưng **không thay thế cho nhau**. Mã có tên biến rõ ràng vẫn có thể tính sai; mã chạy nhanh vẫn có thể không an toàn; nhiều kiểm thử chưa chắc đã kiểm tra đúng các trường hợp quan trọng. Một số thuộc tính còn phản ánh chất lượng của cả hệ thống và quá trình vận hành, nên không thể kết luận chỉ bằng cách nhìn một hàm riêng lẻ.
+These attributes are related, yet **they do not replace one another**. Code with clear variable names can still calculate wrongly; fast code can still be insecure; having many tests does not guarantee the important cases are actually tested. Some attributes also reflect the quality of the whole system and operations, so conclusions cannot be drawn by looking at a single function in isolation.
 
-### Ba câu hỏi nền tảng
+### Three Foundational Questions
 
-Khi mới bắt đầu đánh giá một đoạn mã, có thể ưu tiên ba câu hỏi sau:
+When first evaluating a piece of code, you can prioritize these three questions:
 
-1. **Đáng tin cậy không?** Hành vi được xác định rõ và có bằng chứng kiểm chứng cho các rủi ro chính không?
-2. **Dễ hiểu không?** Người chưa viết đoạn mã có thể xác định ý định và các trường hợp xử lý quan trọng không?
-3. **Dễ thay đổi không?** Khi quy tắc thay đổi, có thể xác định nơi cần sửa và tự tin rằng phần liên quan vẫn hoạt động đúng không?
+1. **Is it reliable?** Is behavior clearly defined, and is there verifiable evidence for the main risks?
+2. **Is it understandable?** Can someone who did not write the code identify its intent and key handling paths?
+3. **Is it easy to change?** When a rule changes, can you locate where to modify and stay confident that related parts still work properly?
 
-## 4. Ví dụ Java: cùng một chức năng, mức độ dễ hiểu khác nhau
+## 4. Java Example: Same Functionality, Different Understandability
 
-Giả sử cửa hàng áp dụng quy tắc phí giao hàng:
+Suppose a store applies the following shipping fee rule:
 
-- Tổng tiền hàng từ **500.000 VND** trở lên: miễn phí giao hàng.
-- Dưới ngưỡng đó, khách hàng **Premium** trả **15.000 VND**.
-- Khách hàng còn lại trả **30.000 VND**.
+- Subtotal of **500,000 VND** or more: free shipping.
+- Below that threshold, **Premium** customers pay **15,000 VND**.
+- Other customers pay **30,000 VND**.
 
-Đoạn mã dưới đây hiện thực quy tắc bằng biểu thức ngắn:
+The snippet below implements the rule with a short expression:
 
 ```java
 static int f(int x, boolean p) {
@@ -70,9 +70,9 @@ static int f(int x, boolean p) {
 }
 ```
 
-Với những đầu vào thông thường, hàm có thể trả về kết quả đúng. Tuy vậy, `f`, `x`, `p` và các con số không giải thích được ý nghĩa nghiệp vụ. Người đọc phải tự suy luận từ ngữ cảnh bên ngoài; việc đổi ngưỡng hoặc mức phí có thể dễ nhầm lẫn.
+For typical inputs, this function may return the right result. However, `f`, `x`, `p`, and the literal numbers do not explain the business meaning. Readers must infer it from external context; changing the threshold or fee amounts can easily lead to mistakes.
 
-Có thể viết lại như sau, vẫn giữ **cùng quy tắc tính phí**:
+It can be rewritten as follows while keeping **the exact same fee calculation rule**:
 
 ```java
 static int shippingFee(int subtotalVnd, boolean premiumCustomer) {
@@ -88,18 +88,18 @@ static int shippingFee(int subtotalVnd, boolean premiumCustomer) {
 }
 ```
 
-Điểm cải thiện nằm ở chỗ:
+The improvements are:
 
-- Tên hàm, tham số và biến diễn đạt **ý định**, đơn vị tiền và quy tắc nghiệp vụ.
-- Điều kiện miễn phí được trình bày tách biệt, thuận tiện khi đọc hoặc kiểm tra tại ngưỡng.
-- Các mức phí có tên cụ thể, giúp giảm nguy cơ thay nhầm một giá trị khi chính sách thay đổi.
-- Hàm chỉ phụ thuộc vào các tham số và trả về kết quả, nên dễ kiểm thử mà không cần thiết lập cơ sở dữ liệu hay mạng.
+- Function, parameter, and variable names express **intent**, currency unit, and business rules.
+- The free-shipping condition is presented separately, making it easier to read or inspect at the threshold.
+- Fee amounts have explicit names, reducing the risk of changing the wrong value when the policy changes.
+- The function depends only on its parameters and returns a result, making it easy to test without setting up a database or network.
 
-**Lưu ý:** Đổi tên và trình bày mã không tự chứng minh tính đúng đắn. Cả hai phiên bản đều chưa quy định cách xử lý `subtotalVnd` âm. Nếu yêu cầu nghiệp vụ cấm giá trị âm, hợp đồng và hành vi khi gặp đầu vào này cần được xác định và kiểm thử riêng. Việc chuyển sang kiểu dữ liệu khác hay thêm xác thực cũng phải xét yêu cầu thực tế, không tự động được xem là cải thiện đúng cho mọi trường hợp.
+**Note:** Renaming and reformatting code does not by itself prove correctness. Neither version specifies how to handle a negative `subtotalVnd`. If business requirements forbid negative values, the contract and behavior for such input must be defined and tested separately. Switching to another data type or adding validation must also consider actual requirements rather than being assumed to be the right improvement in every case.
 
-### Kiểm tra hành vi tại ranh giới
+### Checking Behavior at Boundaries
 
-Ví dụ các ca kiểm thử với JUnit 5 (giả sử `shippingFee` nằm trong phạm vi gọi được của lớp kiểm thử):
+Example test cases with JUnit 5 (assuming `shippingFee` is accessible from the test class):
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -113,69 +113,69 @@ void calculatesShippingFeeAroundThreshold() {
 }
 ```
 
-Các ca này ghi nhận một phần hành vi mong đợi, đặc biệt ở ranh giới `499_999` và `500_000`. Chúng **không** chứng minh hàm đúng cho mọi đầu vào hoặc toàn bộ hệ thống hoạt động an toàn. Chẳng hạn, yêu cầu về số tiền âm, giá trị cực lớn hoặc cách tính tổng đơn hàng phải được quyết định và kiểm tra theo hợp đồng riêng.
+These cases record part of the expected behavior, especially at the `499_999` and `500_000` boundary. They **do not** prove that the function is correct for all inputs or that the whole system operates safely. For instance, requirements around negative amounts, extremely large values, or how order totals are computed must be decided and verified under their own contracts.
 
-## 5. Vì sao chất lượng mã nguồn ảnh hưởng đến dự án?
+## 5. Why Does Code Quality Affect a Project?
 
-Mã nguồn thường được đọc và sửa nhiều lần sau khi viết lần đầu. Khi hệ thống tồn tại lâu, các quyết định nhỏ tích lũy thành chi phí thực tế:
+Source code is typically read and modified many times after it is first written. As a system lives longer, small decisions accumulate into real costs:
 
-| Tình huống | Khi chất lượng chưa phù hợp | Khi chất lượng được chú trọng |
+| Situation | When Quality Is Inadequate | When Quality Is Prioritized |
 | --- | --- | --- |
-| Bổ sung chính sách mới | Phải tìm và sửa cùng quy tắc ở nhiều vị trí; dễ bỏ sót. | Vị trí chứa quy tắc và phạm vi tác động rõ ràng hơn. |
-| Sửa lỗi sản xuất | Khó tái hiện lỗi, không biết nhánh nào tạo ra kết quả sai. | Có ranh giới trách nhiệm, thông tin chẩn đoán và kiểm thử hỗ trợ. |
-| Thành viên mới tiếp nhận | Mất thời gian giải mã tên viết tắt và luồng xử lý rối. | Tên gọi, cấu trúc và hợp đồng giúp hiểu nhanh hơn. |
-| Nâng cấp thư viện hoặc kiến trúc | Phụ thuộc lan rộng khiến thay đổi gây nhiều lỗi dây chuyền. | Phụ thuộc được quản lý, dễ xác định chỗ cần cập nhật và hồi quy. |
+| Adding a new policy | Must find and update the same rule in multiple places; easy to miss one. | Rule locations and impact scope are clearer. |
+| Fixing a production bug | Hard to reproduce the bug or tell which branch produced the wrong output. | Clear responsibility boundaries, diagnostic info, and supporting tests. |
+| Onboarding a new team member | Time spent decoding abbreviations and tangled control flow. | Naming, structure, and contracts help build understanding faster. |
+| Upgrading libraries or architecture | Widespread coupling causes changes to trigger cascading failures. | Dependencies are managed, making update points and regressions easier to identify. |
 
-Chất lượng mã vì thế liên quan trực tiếp đến **tốc độ phát triển bền vững**: một cách viết tiết kiệm vài phút hôm nay có thể làm những thay đổi sau này chậm hơn. Ngược lại, quá nhiều lớp trừu tượng cho một quy tắc đơn giản cũng khiến mã khó đọc và khó sửa. Mục tiêu là mức độ cấu trúc vừa đủ với nhu cầu hiện tại và những thay đổi có cơ sở dự kiến.
+Code quality is therefore directly tied to **sustainable development speed**: a shortcut that saves a few minutes today can slow down future changes. Conversely, adding too many layers of abstraction for a simple rule also makes code harder to read and modify. The goal is a level of structure sufficient for current needs and reasonably anticipated changes.
 
-## 6. Những ngộ nhận phổ biến
+## 6. Common Misconceptions
 
-**“Chạy được và qua kiểm thử là mã chất lượng cao.”** Đây là bằng chứng tích cực cho một phần tính đúng đắn, nhưng chỉ mạnh trong phạm vi những điều kiện đã kiểm tra. Nó chưa cho biết mã có dễ hiểu, an toàn hay dễ sửa hay không.
+**"If it runs and passes tests, the code is high quality."** This is positive evidence for part of correctness, but only strong within the scope of tested conditions. It does not tell you whether the code is understandable, secure, or easy to modify.
 
-**“Càng ít dòng càng tốt.”** Mã ngắn không đồng nghĩa với mã đơn giản. Một biểu thức lồng nhiều toán tử có thể ít dòng hơn các câu `if`, nhưng khó đọc và khó kiểm tra hơn.
+**"Fewer lines is always better."** Short code does not equal simple code. An expression with deeply nested operators may have fewer lines than `if` statements, yet be harder to read and verify.
 
-**“Không trùng lặp mới là mã tốt.”** Loại bỏ hai đoạn giống nhau đôi khi tạo ra một hàm dùng chung hữu ích; đôi khi lại buộc hai quy tắc nghiệp vụ độc lập phụ thuộc vào nhau. Cần xem chúng có thực sự cùng một trách nhiệm và có xu hướng thay đổi cùng nhau không.
+**"Zero duplication is the only good code."** Removing two similar blocks sometimes creates a useful shared function; other times it forces two independent business rules to depend on each other. You need to check whether they truly share the same responsibility and tend to change together.
 
-**“Chỉ cần dùng công cụ phân tích là đo được toàn bộ chất lượng.”** Công cụ có thể phát hiện mẫu lỗi, cảnh báo bảo mật hoặc độ phức tạp đáng ngờ; nó không hiểu đầy đủ yêu cầu nghiệp vụ, ưu tiên người dùng và mọi rủi ro vận hành.
+**"Running static analysis tools measures all of quality."** Tools can catch bug patterns, security warnings, or suspicious complexity; they do not fully understand business requirements, user priorities, or all operational risks.
 
-**“Mã có nhiều thiết kế trừu tượng hơn sẽ dễ mở rộng hơn.”** Trừu tượng có ích khi cô lập được những lý do thay đổi có thật. Nếu tạo quá sớm hoặc không đúng ranh giới, nó có thể tăng số lớp phải đọc và tăng chi phí sửa đổi.
+**"Code with more abstract design is easier to extend."** Abstraction helps when it isolates real reasons for change. Created too early or along the wrong boundaries, it can increase the number of classes to read and raise modification costs.
 
-## 7. Đánh giá chất lượng bằng bằng chứng nào?
+## 7. What Evidence Should Be Used to Evaluate Quality?
 
-Không có một chỉ số đơn lẻ nào đại diện đầy đủ cho chất lượng mã nguồn. Thay vào đó, có thể kết hợp nhiều nguồn bằng chứng:
+No single metric fully represents code quality. Instead, multiple sources of evidence can be combined:
 
-| Nguồn bằng chứng | Cho biết điều gì | Giới hạn cần nhớ |
+| Source of Evidence | What It Tells You | Limitations to Remember |
 | --- | --- | --- |
-| Kiểm thử tự động | Một số hành vi đã được kiểm chứng và có thể kiểm tra lại khi sửa mã. | Bỏ sót trường hợp biên hoặc đặc tả sai vẫn có thể khiến kiểm thử xanh. |
-| Review mã nguồn | Người khác đánh giá cách đặt tên, thiết kế, thay đổi hành vi và rủi ro. | Phụ thuộc vào ngữ cảnh và chất lượng phản hồi của người review. |
-| Phân tích tĩnh | Phát hiện quy tắc bị vi phạm, mẫu lỗi và dấu hiệu phức tạp. | Có thể có cảnh báo không phù hợp hoặc bỏ sót lỗi nghiệp vụ. |
-| Đo hiệu năng và quan sát hệ thống | Cung cấp số liệu về độ trễ, tài nguyên, lỗi và hành vi thực tế. | Cần môi trường và tải đo phù hợp; chỉ số tốt chưa chứng minh mọi mặt khác. |
-| Tần suất lỗi hồi quy, thời gian sửa lỗi | Gợi ý khó khăn trong thay đổi và vận hành qua thời gian. | Còn chịu ảnh hưởng bởi quy mô thay đổi, quy trình và môi trường. |
+| Automated tests | Certain behaviors have been verified and can be re-checked when code changes. | Missing edge cases or a wrong specification can still yield green tests. |
+| Code review | Others evaluate naming, design, behavior changes, and risks. | Depends on context and the quality of reviewer feedback. |
+| Static analysis | Detects rule violations, bug patterns, and signs of complexity. | May produce irrelevant warnings or miss business logic bugs. |
+| Performance measurement and system observability | Provides data on latency, resources, errors, and real-world behavior. | Requires representative environment and load; good metrics do not prove everything else. |
+| Regression frequency, bug-fix time | Signals difficulty in changing and operating the system over time. | Also influenced by change size, process, and environment. |
 
-Các số đo như **độ phức tạp**, **mức độ lặp**, **số cảnh báo** hay **tỷ lệ bao phủ kiểm thử** là tín hiệu để điều tra thêm. Chẳng hạn, độ bao phủ 100% theo dòng lệnh không có nghĩa mọi nhánh logic và mọi yêu cầu nghiệp vụ đều đã được kiểm chứng. Khi dùng chỉ số, cần biết nó đo cái gì, không đo cái gì và mục tiêu của hệ thống là gì.
+Measurements such as **complexity**, **duplication level**, **warning counts**, or **test coverage** are signals for further investigation. For example, 100% line coverage does not mean every logic branch and every business requirement has been verified. When using a metric, you should know what it measures, what it does not measure, and what the system's goals are.
 
-## 8. Cách áp dụng khi đọc hoặc viết một thay đổi nhỏ
+## 8. How to Apply This When Reading or Writing a Small Change
 
-Khi chỉnh sửa một đoạn mã, có thể áp dụng quy trình thực tế sau:
+When modifying a piece of code, you can follow this practical process:
 
-1. **Làm rõ yêu cầu:** Ghi lại đầu vào, đầu ra, các quy tắc và trường hợp biên quan trọng. Nếu quy tắc chưa rõ, cần xác minh trước khi kết luận mã đúng hoặc sai.
-2. **Đọc luồng xử lý hiện tại:** Xác định ai gọi đoạn mã, nó dùng dữ liệu nào và có tác dụng phụ gì. Tìm những điểm liên quan trực tiếp đến thay đổi.
-3. **Chọn cấu trúc dễ hiểu nhất đáp ứng yêu cầu:** Đặt tên rõ nghĩa, giới hạn trách nhiệm, chỉ tách hàm hoặc tạo trừu tượng khi việc đó làm mã dễ nắm bắt hơn.
-4. **Bổ sung bằng chứng kiểm chứng:** Kiểm thử hành vi quan trọng, trường hợp biên và lỗi có khả năng gây thiệt hại. Với yêu cầu phi chức năng, đo bằng công cụ và điều kiện phù hợp.
-5. **Review tác động:** Kiểm tra xem sửa một quy tắc có làm thay đổi hành vi khác không; xem lại độ rõ ràng và những phụ thuộc mới phát sinh.
+1. **Clarify requirements:** Write down inputs, outputs, rules, and important edge cases. If a rule is unclear, verify it before concluding whether the code is right or wrong.
+2. **Read the current execution flow:** Identify who calls the code, what data it uses, and what side effects it has. Locate the parts directly relevant to the change.
+3. **Choose the clearest structure that meets the requirements:** Use meaningful names, limit responsibilities, and only extract functions or abstractions when doing so makes the code easier to grasp.
+4. **Add verification evidence:** Test important behaviors, edge cases, and potentially damaging failures. For non-functional requirements, measure with appropriate tools and conditions.
+5. **Review impact:** Check whether updating one rule alters other behaviors; review clarity and any newly introduced dependencies.
 
-Trong quá trình đó, **chất lượng là kết quả của các quyết định có thể giải thích và kiểm chứng**, không phải danh sách quy tắc hình thức áp dụng máy móc.
+Throughout this process, **quality is the result of explainable and verifiable decisions**, not a checklist of formal rules applied mechanically.
 
-## 9. Tự kiểm tra hiểu biết
+## 9. Self-Check
 
-Hãy thử trả lời trước khi xem phần gợi ý:
+Try answering before looking at the hints:
 
-1. Một hàm Java đặt tên rõ ràng nhưng trả kết quả sai ở ngưỡng giá trị. Hàm đó có chất lượng tốt không? Vì sao?
-2. Nếu hai cách viết cùng đúng, một cách ngắn hơn nhưng khó đọc hơn, bạn cần xem xét điều gì để lựa chọn?
-3. Một dự án báo cáo tỷ lệ bao phủ kiểm thử cao. Bạn còn cần loại bằng chứng nào để đánh giá độ tin cậy của chức năng thanh toán?
+1. A Java function has clear names, yet returns the wrong result at a value threshold. Is that function high quality? Why or why not?
+2. If two implementations are equally correct, and one is shorter but harder to read, what should you consider when choosing between them?
+3. A project reports high test coverage. What other types of evidence do you need to evaluate the reliability of a payment feature?
 
-**Gợi ý:** (1) Chưa đạt tính đúng đắn, nên tên đẹp không đủ. (2) Đánh giá khả năng đọc hiểu, thay đổi, rủi ro và bối cảnh sử dụng, thay vì số dòng đơn thuần. (3) Kiểm tra các kịch bản nghiệp vụ và trường hợp biên, review an toàn dữ liệu, quan sát lỗi thực tế và các yêu cầu vận hành liên quan.
+**Hints:** (1) It fails correctness, so good naming alone is not enough. (2) Evaluate readability, changeability, risk, and usage context rather than line count alone. (3) Check business scenarios and edge cases, review data security, observe production errors, and verify related operational requirements.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-Chất lượng mã nguồn thể hiện ở cả **hành vi đáng tin cậy** lẫn **khả năng hiểu và thay đổi mã an toàn**. Mã chạy đúng hôm nay là điều cần thiết, nhưng chưa đủ để kết luận chất lượng tổng thể. Hãy đánh giá theo yêu cầu của dự án, dùng các thuộc tính cụ thể để thảo luận, và kết hợp kiểm thử, review, phân tích cùng số liệu vận hành để đưa ra nhận định có cơ sở.
+Code quality is reflected in both **reliable behavior** and **the ability to understand and change code safely**. Code running correctly today is necessary, but not enough to conclude overall quality. Evaluate against project requirements, use concrete attributes in discussions, and combine testing, review, analysis, and operational metrics to make well-founded judgments.

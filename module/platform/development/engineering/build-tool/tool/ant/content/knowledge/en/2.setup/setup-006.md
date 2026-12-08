@@ -1,29 +1,29 @@
-# Tổ chức thư viện trong ANT_HOME/lib, thư mục người dùng và -lib
+# Organizing Libraries in ANT_HOME/lib, User Directory, and -lib
 
-Apache Ant có thể mở rộng khả năng build bằng các thư viện bổ sung: thư viện cung cấp task mới, kiểu dữ liệu mới, hoặc phần phụ trợ mà một task có sẵn cần dùng. Để Ant có thể nạp những lớp Java này, JAR phải nằm trên **classpath của chính Ant** tại thời điểm Ant khởi động.
+Apache Ant can extend its build capabilities with additional libraries: libraries that provide new tasks, new data types, or backing components required by built-in tasks. For Ant to load these Java classes, the JARs must be on **Ant's own classpath** when Ant starts up.
 
-Ant cung cấp ba vị trí phổ biến để tổ chức thư viện mở rộng:
+Ant provides three common locations for organizing extension libraries:
 
-- **ANT_HOME/lib**: thư viện dùng chung trong một bản cài đặt Ant.
-- **~/.ant/lib**: thư viện riêng của tài khoản người dùng đang chạy Ant.
-- **-lib**: bổ sung đường dẫn thư viện cho một lần gọi Ant.
+- **ANT_HOME/lib**: shared libraries within an Ant installation.
+- **~/.ant/lib**: private libraries for the user account running Ant.
+- **-lib**: adds library paths for a single Ant invocation.
 
-Ba cách này có phạm vi ảnh hưởng và cách quản lý khác nhau. Chọn đúng vị trí giúp build dễ cài đặt, dễ chia sẻ và tránh việc một dự án vô tình phụ thuộc vào cấu hình riêng trên máy của người phát triển.
+These three approaches differ in scope and management. Choosing the right location makes builds easier to set up and share, and prevents a project from accidentally depending on private configuration on a developer's machine.
 
-## 1. Ant cần thư viện ở classpath nào?
+## 1. Which Classpath Does Ant Need Libraries On?
 
-Cần phân biệt classpath của Ant với classpath của ứng dụng đang được build.
+You need to distinguish Ant's classpath from the classpath of the application being built.
 
-**Classpath của Ant** được dùng để nạp các lớp thực thi công cụ build, chẳng hạn:
+**Ant's classpath** is used to load classes that execute the build tool, such as:
 
-- Lớp triển khai một custom task.
-- Lớp cung cấp một kiểu dữ liệu hoặc bộ chuyển đổi tùy chỉnh.
-- Thư viện phụ thuộc mà custom task cần để hoạt động.
-- Thư viện hỗ trợ cho một task mở rộng.
+- A class implementing a custom task.
+- A class providing a custom data type or converter.
+- Dependent libraries required by a custom task to function.
+- Supporting libraries for an optional/extension task.
 
-Ví dụ, một JAR chứa lớp **com.example.ant.GenerateReportTask** phải được Ant nhìn thấy trước khi build file khai báo và gọi task đó.
+For example, a JAR containing the class **com.example.ant.GenerateReportTask** must be visible to Ant before the build file declares and invokes that task.
 
-**Classpath của ứng dụng** lại phục vụ quá trình biên dịch hoặc chạy chương trình Java. Nó thường được cấu hình trong các task như **javac** và **java**:
+**The application's classpath**, on the other hand, serves compiling or running a Java program. It is typically configured inside tasks like **javac** and **java**:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -31,35 +31,35 @@ Ví dụ, một JAR chứa lớp **com.example.ant.GenerateReportTask** phải �
        classpath="lib/application-dependency.jar"/>
 ~~~
 
-Thuộc tính **classpath** ở đây cung cấp dependency cho trình biên dịch Java. Nó không tự đưa JAR vào classpath khởi động của Ant và không làm cho một custom task mới có thể được Ant nạp.
+The **classpath** attribute here supplies dependencies for the Java compiler. It does not automatically put the JAR onto Ant's startup classpath and does not enable Ant to load a new custom task.
 
-Có thể hình dung hai phạm vi như sau:
+You can visualize the two scopes as follows:
 
 ~~~text
 Ant launcher
     |
-    +-- Classpath của Ant
+    +-- Ant's classpath
     |      +-- ANT_HOME/lib
-    |      +-- thư mục thư viện của người dùng
-    |      +-- các đường dẫn bổ sung qua -lib
+    |      +-- user library directory
+    |      +-- additional paths via -lib
     |      |
-    |      +-- custom task / custom type / thư viện phụ trợ
+    |      +-- custom task / custom type / supporting libraries
     |
-    +-- Đọc build.xml và thực thi các target
+    +-- Reads build.xml and executes targets
            |
            +-- javac / java
                   |
-                  +-- Classpath của ứng dụng
-                         +-- dependency của mã nguồn hoặc chương trình
+                  +-- Application classpath
+                         +-- dependencies of source code or program
 ~~~
 
-Nếu lỗi báo Ant không tìm thấy task hoặc không nạp được lớp triển khai task, hãy kiểm tra classpath của Ant. Nếu lỗi xảy ra khi biên dịch hoặc chạy ứng dụng vì thiếu một dependency, hãy kiểm tra classpath của ứng dụng.
+If an error reports that Ant cannot find a task or cannot load the task's implementation class, inspect Ant's classpath. If an error occurs while compiling or running the application because a dependency is missing, inspect the application's classpath.
 
-## 2. Thư viện dùng chung trong ANT_HOME/lib
+## 2. Shared Libraries in ANT_HOME/lib
 
-**ANT_HOME** thường trỏ đến thư mục cài đặt Apache Ant. Bên trong thư mục này có thư mục **lib**, nơi Ant launcher tự tìm các JAR thư viện của Ant và các thư viện mở rộng được cài đặt cùng bản Ant đó.
+**ANT_HOME** usually points to the Apache Ant installation directory. Inside it is the **lib** directory, where the Ant launcher automatically discovers Ant's own library JARs and extension libraries installed alongside that Ant installation.
 
-Ví dụ cấu trúc thư mục:
+Example directory structure:
 
 ~~~text
 apache-ant/
@@ -74,21 +74,21 @@ apache-ant/
 └── ...
 ~~~
 
-Trên Windows, vị trí thường có dạng:
+On Windows, the location usually looks like:
 
 ~~~text
 %ANT_HOME%\lib
 ~~~
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ~~~text
 $ANT_HOME/lib
 ~~~
 
-Khi Ant được khởi chạy bằng bản cài đặt này, các JAR trong thư mục **ANT_HOME/lib** được đưa vào classpath của Ant. Vì thế, custom task có thể được khai báo trong build file mà không cần chỉ định lại đường dẫn JAR ở từng dự án.
+When Ant is launched using this installation, JARs in the **ANT_HOME/lib** directory are placed on Ant's classpath. Consequently, custom tasks can be declared in the build file without re-specifying the JAR path in every project.
 
-Ví dụ build file sử dụng một custom task:
+Example build file using a custom task:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -104,33 +104,33 @@ Ví dụ build file sử dụng một custom task:
 </project>
 ~~~
 
-Nếu JAR chứa **GenerateReportTask** đã được cài trong **ANT_HOME/lib**, Ant có thể nạp lớp khi xử lý phần tử **taskdef**.
+If the JAR containing **GenerateReportTask** is already installed in **ANT_HOME/lib**, Ant can load the class when processing the **taskdef** element.
 
-**Phạm vi ảnh hưởng:** thư viện trong **ANT_HOME/lib** thường được mọi người dùng chung bản cài đặt Ant đó nhìn thấy. Đây là lựa chọn phù hợp khi tổ chức muốn quản trị tập trung một bộ task mở rộng cho nhiều dự án và nhiều tài khoản trên cùng môi trường.
+**Scope of impact:** libraries in **ANT_HOME/lib** are usually visible to everyone sharing that Ant installation. This is a good choice when an organization wants to centrally manage a set of extension tasks for multiple projects and multiple accounts in the same environment.
 
-Tuy nhiên, thay đổi thư mục này có thể ảnh hưởng đến mọi build dùng bản Ant tương ứng. Một JAR mới có thể xung đột phiên bản với thư viện khác, làm thay đổi hành vi của task hoặc khiến một dự án cũ không còn chạy được. Trên máy do hệ điều hành hoặc công cụ quản trị cài Ant, thư mục cài đặt cũng có thể yêu cầu quyền quản trị khi ghi.
+However, modifying this directory can affect every build using that Ant installation. A new JAR may conflict in version with other libraries, alter task behavior, or break an older project. On machines where Ant is installed by the OS or an administrative tool, the installation directory may also require administrator privileges to write to.
 
-Do đó, chỉ nên đặt vào đây những thư viện đã được xác định là thành phần dùng chung và được quản lý phiên bản rõ ràng.
+Therefore, only place libraries here that are established shared components with clearly managed versions.
 
-## 3. Thư viện riêng của tài khoản người dùng: ~/.ant/lib
+## 3. Private User Account Libraries: ~/.ant/lib
 
-Ant cũng hỗ trợ thư mục thư viện riêng theo tài khoản người dùng. Đường dẫn mặc định thường được biểu diễn là:
+Ant also supports a user-specific library directory. The default path is typically expressed as:
 
 ~~~text
 ${user.home}/.ant/lib
 ~~~
 
-Trong đó **user.home** là thuộc tính thư mục home mà JVM sử dụng cho tiến trình Ant.
+Here, **user.home** is the home directory property used by the JVM for the Ant process.
 
-Đường dẫn thường gặp:
+Common paths:
 
-| Hệ điều hành | Thư mục thư viện người dùng |
+| Operating system | User library directory |
 |---|---|
 | Windows | **%USERPROFILE%\.ant\lib** |
 | Linux | **$HOME/.ant/lib** |
 | macOS | **$HOME/.ant/lib** |
 
-Ví dụ, một người dùng Windows có thể có cấu trúc:
+For example, a Windows user might have the structure:
 
 ~~~text
 C:\Users\developer\
@@ -140,7 +140,7 @@ C:\Users\developer\
         └── custom-task-dependency.jar
 ~~~
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ~~~text
 /home/developer/
@@ -150,37 +150,37 @@ Trên Linux hoặc macOS:
         └── custom-task-dependency.jar
 ~~~
 
-Nếu thư mục chưa tồn tại, có thể tự tạo **.ant/lib** rồi chép các JAR cần thiết vào đó. Khi Ant launcher chạy dưới tài khoản này, các JAR trong thư mục người dùng được nạp như thư viện bổ sung của Ant.
+If the directory does not exist yet, you can create **.ant/lib** manually and copy the required JARs into it. When the Ant launcher runs under this account, JARs in the user directory are loaded as Ant extension libraries.
 
-**Phạm vi ảnh hưởng:** thư viện chỉ gắn với tài khoản người dùng tương ứng. Người dùng khác trên cùng máy không tự động nhận được thư viện này. Cách tổ chức này hữu ích khi một cá nhân cần custom task cho nhiều dự án nhưng không có quyền sửa bản cài đặt Ant dùng chung.
+**Scope of impact:** libraries apply only to the corresponding user account. Other users on the same machine do not automatically receive these libraries. This organization is useful when an individual needs custom tasks across multiple projects without permission to modify the shared Ant installation.
 
-Điểm cần lưu ý là cấu hình này tạo ra một dependency ngầm theo máy và tài khoản. Một build có thể chạy trên máy của người phát triển vì JAR đã nằm trong **.ant/lib**, nhưng thất bại trên máy CI hoặc máy của đồng nghiệp nếu họ chưa cài thư viện đó.
+The caveat is that this setup creates a hidden dependency tied to the machine and account. A build might succeed on a developer's machine because the JAR happens to sit in **.ant/lib**, yet fail on a CI machine or a teammate's machine if they have not installed that library.
 
-Vì vậy, không nên coi thư mục người dùng là nơi lưu trữ dependency bắt buộc của một dự án cần được tái tạo trên nhiều máy. Hãy ghi lại yêu cầu môi trường hoặc đưa cách cung cấp thư viện vào quy trình build của dự án.
+Therefore, do not treat the user directory as the storage place for mandatory dependencies of a project that must be reproducible across machines. Document environment requirements or incorporate library provisioning into the project's build workflow.
 
-## 4. Bổ sung thư viện cho một lần chạy bằng -lib
+## 4. Adding Libraries for a Single Run with -lib
 
-Tùy chọn **-lib** cho phép thêm đường dẫn vào classpath của Ant ngay khi gọi lệnh. Đây là cách linh hoạt khi cần thử nghiệm một thư viện, chạy một dự án với bộ task riêng hoặc thiết lập môi trường build mà không thay đổi thư mục cài đặt và thư mục người dùng.
+The **-lib** option lets you add paths to Ant's classpath directly at command invocation. This is a flexible approach when testing a library, running a project with a specific task set, or setting up a build environment without altering the installation directory or user directory.
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ~~~bash
 ant -lib path/to/library.jar target-name
 ~~~
 
-Ví dụ trên Windows:
+Example on Windows:
 
 ~~~powershell
 ant -lib "C:\tools\ant-extra\custom-task.jar" report
 ~~~
 
-Ví dụ trên Linux hoặc macOS:
+Example on Linux or macOS:
 
 ~~~bash
 ant -lib "$HOME/tools/ant-extra/custom-task.jar" report
 ~~~
 
-Nếu custom task có các JAR phụ thuộc, có thể khai báo nhiều tùy chọn **-lib**:
+If a custom task has dependent JARs, you can specify multiple **-lib** options:
 
 ~~~bash
 ant \
@@ -189,7 +189,7 @@ ant \
   report
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 ant `
@@ -198,21 +198,21 @@ ant `
   report
 ~~~
 
-Có thể dùng **-lib** nhiều lần trong cùng lệnh. Mỗi đường dẫn có thể chỉ đến JAR/ZIP hoặc một thư mục chứa các lớp đã biên dịch theo cấu trúc package. Nếu thư mục chỉ chứa các JAR khác, hãy chỉ định từng JAR cần nạp bằng **-lib** hoặc đặt chúng trong một thư mục thư viện được Ant launcher tự quét như **ANT_HOME/lib** hay **.ant/lib**.
+You can use **-lib** multiple times in the same command. Each path can point to a JAR/ZIP or a directory containing compiled classes organized in a package structure. If a directory only contains other JARs, either specify each JAR to load with **-lib** or place them in a library directory automatically scanned by the Ant launcher such as **ANT_HOME/lib** or **.ant/lib**.
 
-Tùy chọn này có các đặc điểm:
+This option has the following characteristics:
 
-- Chỉ áp dụng cho tiến trình Ant được khởi chạy bằng lệnh đó.
-- Không cần sửa **ANT_HOME** hoặc thư mục thư viện của người dùng.
-- Có thể chỉ định nhiều thư viện bằng nhiều tùy chọn **-lib**.
-- Người chạy lệnh phải cung cấp đúng đường dẫn trên máy hiện tại.
-- Khi gọi Ant ở lần tiếp theo, cần truyền lại các tùy chọn nếu vẫn muốn dùng các thư viện đó.
+- Applies only to the Ant process launched by that command.
+- Does not require modifying **ANT_HOME** or the user's library directory.
+- Can specify multiple libraries using multiple **-lib** options.
+- The caller must supply valid paths on the current machine.
+- On the next Ant invocation, you must pass the options again if you still want to use those libraries.
 
-Do đó, **-lib** phù hợp cho thao tác thử nghiệm, build cục bộ có chủ đích hoặc script gọi Ant đã quản lý rõ các JAR cần thiết.
+Thus, **-lib** suits experimentation, deliberate local builds, or wrapper scripts calling Ant that explicitly manage required JARs.
 
-### Ví dụ build file sử dụng thư viện được cung cấp qua -lib
+### Example Build File Using a Library Supplied via -lib
 
-Giả sử JAR **custom-task.jar** chứa lớp **com.example.ant.GenerateReportTask**. Build file có thể khai báo:
+Suppose the **custom-task.jar** JAR contains the class **com.example.ant.GenerateReportTask**. The build file can declare:
 
 ~~~xml
 <project name="report-build" default="report">
@@ -227,15 +227,15 @@ Giả sử JAR **custom-task.jar** chứa lớp **com.example.ant.GenerateReport
 </project>
 ~~~
 
-Gọi build:
+Invoke the build:
 
 ~~~bash
 ant -lib "tools/ant-extra/custom-task.jar" report
 ~~~
 
-Ant launcher nạp JAR vào classpath của Ant trước khi xử lý build file. Khi đến **taskdef**, Ant có thể tìm thấy lớp triển khai custom task.
+The Ant launcher loads the JAR onto Ant's classpath before processing the build file. When reaching **taskdef**, Ant can locate the custom task implementation class.
 
-Nếu lớp triển khai cần thêm thư viện phụ trợ, các JAR đó cũng phải có mặt trên classpath của Ant:
+If the implementation class needs additional supporting libraries, those JARs must also be present on Ant's classpath:
 
 ~~~bash
 ant \
@@ -244,32 +244,32 @@ ant \
   report
 ~~~
 
-Đưa riêng JAR của custom task vào classpath nhưng bỏ sót dependency của nó có thể dẫn đến lỗi **ClassNotFoundException** hoặc **NoClassDefFoundError** khi Ant nạp hay thực thi task.
+Putting only the custom task JAR on the classpath while omitting its dependencies can cause **ClassNotFoundException** or **NoClassDefFoundError** when Ant loads or executes the task.
 
-## 5. So sánh ba vị trí tổ chức thư viện
+## 5. Comparing the Three Library Organization Locations
 
-| Tiêu chí | **ANT_HOME/lib** | **~/.ant/lib** | **-lib** |
+| Criterion | **ANT_HOME/lib** | **~/.ant/lib** | **-lib** |
 |---|---|---|---|
-| Phạm vi | Bản cài đặt Ant | Tài khoản người dùng | Một lần gọi Ant |
-| Nơi cấu hình | Thư mục Ant | Thư mục home | Dòng lệnh hoặc script |
-| Có cần sửa cài đặt Ant? | Có | Không | Không |
-| Người dùng khác có tự dùng được? | Thường có nếu dùng chung bản Ant | Không | Chỉ khi họ chạy lệnh có cùng tham số |
-| Phù hợp | Môi trường dùng chung, quản trị tập trung | Công cụ cá nhân | Thử nghiệm hoặc build có cấu hình tường minh |
-| Rủi ro chính | Ảnh hưởng nhiều dự án dùng cùng Ant | Dependency ngầm theo tài khoản | Quên truyền tham số hoặc sai đường dẫn |
+| Scope | Ant installation | User account | Single Ant invocation |
+| Configuration location | Ant directory | Home directory | Command line or script |
+| Requires modifying Ant install? | Yes | No | No |
+| Automatically available to other users? | Usually yes if sharing the Ant installation | No | Only if they run the command with the same arguments |
+| Best suited for | Shared environments, centralized management | Personal tools | Experimentation or builds with explicit configuration |
+| Main risk | Affects multiple projects sharing Ant | Hidden per-account dependency | Forgetting arguments or wrong paths |
 
-Có thể chọn theo câu hỏi sau:
+You can choose according to these questions:
 
-- Nếu thư viện là thành phần chuẩn mà mọi dự án trên một bản Ant cần dùng, quản trị nó trong **ANT_HOME/lib**.
-- Nếu thư viện chỉ phục vụ công việc cá nhân và không muốn thay đổi cài đặt Ant chung, dùng **~/.ant/lib**.
-- Nếu chỉ cần thư viện cho một lần chạy hoặc muốn script chỉ rõ dependency cần nạp, dùng **-lib**.
+- If a library is a standard component needed by every project on an Ant installation, manage it in **ANT_HOME/lib**.
+- If a library only serves personal work and you do not want to alter the shared Ant installation, use **~/.ant/lib**.
+- If you only need a library for one run or want a script to state required dependencies explicitly, use **-lib**.
 
-Không nên đặt cùng một thư viện ở cả ba nơi nếu không có lý do cụ thể. Việc lặp lại nhiều bản sao có thể gây khó hiểu khi nâng cấp hoặc điều tra xung đột phiên bản.
+Do not place the same library in all three places without a specific reason. Duplicating copies across locations can cause confusion during upgrades or when investigating version conflicts.
 
-## 6. Thư viện trong build file và classpath của taskdef
+## 6. Libraries in the Build File and taskdef Classpath
 
-Ngoài các vị trí do Ant launcher quản lý, build file có thể chỉ định classpath trực tiếp cho một khai báo task hoặc type. Cách này hữu ích khi thư viện thuộc riêng một dự án và muốn thể hiện đường dẫn ngay trong cấu hình build.
+Beyond locations managed by the Ant launcher, a build file can specify a classpath directly for a task or type declaration. This is useful when a library belongs strictly to one project and you want the path expressed right inside the build configuration.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <project name="report-build" default="report">
@@ -289,46 +289,46 @@ Ví dụ:
 </project>
 ~~~
 
-Trong ví dụ này, phần tử **classpath** lồng bên trong **taskdef** cung cấp các JAR cho việc nạp lớp task. Khi đường dẫn được quản lý trong repository của dự án, nhóm có thể xem và cập nhật cấu hình cùng với build file.
+In this example, the nested **classpath** element inside **taskdef** supplies the JARs for loading the task class. When paths are tracked in the project's repository, the team can review and update the configuration alongside the build file.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **-lib** bổ sung thư viện ở cấp Ant launcher, trước khi build file được xử lý.
-- **classpath** trong **taskdef** gắn với việc nạp lớp cho định nghĩa task/type tương ứng.
-- **classpath** của **javac** hoặc **java** phục vụ dependency của ứng dụng.
+- **-lib** adds libraries at the Ant launcher level, before the build file is processed.
+- **classpath** inside **taskdef** is tied to loading classes for that corresponding task/type definition.
+- **classpath** on **javac** or **java** serves application dependencies.
 
-Chọn đúng cấp cấu hình giúp giới hạn phạm vi ảnh hưởng và làm rõ thư viện đang phục vụ công cụ build hay chương trình được build.
+Choosing the right configuration level limits blast radius and clarifies whether a library serves the build tool or the program being built.
 
-## 7. Quản lý phiên bản và tránh xung đột thư viện
+## 7. Managing Versions and Avoiding Library Conflicts
 
-Các thư viện trong **ANT_HOME/lib** và **.ant/lib** có thể được nhiều dự án sử dụng. Vì thế, nâng cấp một JAR ở các vị trí này có thể làm thay đổi kết quả của những build không hề được chỉnh sửa.
+Libraries in **ANT_HOME/lib** and **.ant/lib** may be used by multiple projects. Therefore, upgrading a JAR in these locations can change the outcome of builds that were never edited.
 
-Một số nguyên tắc quản lý hữu ích:
+Some helpful management practices:
 
-**Giữ phiên bản rõ ràng.** Ghi lại tên và phiên bản của custom task cùng các thư viện phụ thuộc. Tránh thay JAR bằng một bản mới nhưng giữ nguyên tên file khiến người khác không biết môi trường đã thay đổi.
+**Keep versions explicit.** Record names and versions of custom tasks along with dependent libraries. Avoid replacing a JAR with a newer build while keeping the same filename without notifying others that the environment changed.
 
-**Không để nhiều phiên bản cùng một thư viện trên classpath.** Nếu hai JAR cung cấp cùng một lớp hoặc các phiên bản API không tương thích, kết quả nạp lớp có thể phụ thuộc vào thứ tự classpath. Hãy loại bỏ bản không cần thiết và thống nhất phiên bản được dùng.
+**Do not leave multiple versions of the same library on the classpath.** If two JARs provide the same class or incompatible API versions, class loading outcomes may depend on classpath order. Remove unnecessary versions and standardize the version in use.
 
-**Quản lý cả dependency bắc cầu.** JAR của custom task có thể phụ thuộc vào một hoặc nhiều thư viện khác. Cần cung cấp đủ các JAR đó trong cùng phạm vi classpath. Chỉ cài JAR chính mà thiếu dependency sẽ khiến task lỗi khi nạp hoặc chạy.
+**Manage transitive dependencies too.** A custom task JAR may depend on one or more other libraries. Supply all those JARs within the same classpath scope. Installing only the main JAR without dependencies will make the task fail during loading or execution.
 
-**Ghi lại yêu cầu môi trường.** Nếu build bắt buộc một custom task nằm trong **ANT_HOME/lib** hoặc **.ant/lib**, tài liệu cài đặt cần nói rõ điều đó. Nếu có thể, hãy để script build truyền **-lib** hoặc cấu hình classpath của task một cách tường minh.
+**Document environment requirements.** If a build requires a custom task to reside in **ANT_HOME/lib** or **.ant/lib**, setup documentation must state that clearly. Where possible, let a build script pass **-lib** or configure the task's classpath explicitly.
 
-**Kiểm tra trên môi trường sạch.** Build chạy thành công trên máy cá nhân chưa chứng minh rằng mọi dependency đã được khai báo. Thử chạy với tài khoản hoặc máy không có các JAR tùy chỉnh trong thư mục người dùng sẽ giúp phát hiện dependency ngầm.
+**Test on a clean environment.** A build passing on a personal machine does not prove every dependency is declared. Testing under an account or machine without custom JARs in the user directory helps uncover hidden dependencies.
 
-**Tin cậy nguồn JAR.** JAR trên classpath của Ant có thể chứa mã được thực thi trong quá trình build. Chỉ sử dụng thư viện từ nguồn đáng tin cậy và quản lý quyền ghi vào các thư mục thư viện dùng chung.
+**Trust JAR sources.** JARs on Ant's classpath can contain code executed during the build. Use libraries only from trusted sources and manage write permissions on shared library directories.
 
-## 8. Kiểm tra cấu hình thư viện khi Ant không tìm thấy task
+## 8. Checking Library Configuration When Ant Cannot Find a Task
 
-Khi Ant báo không tìm thấy custom task, có thể kiểm tra theo thứ tự:
+When Ant reports it cannot find a custom task, check in order:
 
-1. Xác nhận đang gọi đúng bản Ant và đúng **ANT_HOME**.
-2. Kiểm tra JAR thực sự tồn tại trong thư mục dự kiến.
-3. Kiểm tra JAR có chứa lớp được khai báo trong **classname** hay không.
-4. Kiểm tra các JAR phụ thuộc của lớp task đã được cung cấp đầy đủ.
-5. Kiểm tra Ant được chạy bằng tài khoản nào để xác định đúng thư mục **.ant/lib**.
-6. Nếu dùng **-lib**, kiểm tra lệnh có truyền đúng đường dẫn cho lần gọi hiện tại hay không.
+1. Confirm you are invoking the right Ant version and the right **ANT_HOME**.
+2. Check that the JAR actually exists in the expected directory.
+3. Check that the JAR contains the class declared in **classname**.
+4. Check that all dependent JARs of the task class are fully provided.
+5. Check which user account Ant is running under to locate the right **.ant/lib** directory.
+6. If using **-lib**, check that the command passes the correct path for the current invocation.
 
-Một số lệnh hữu ích:
+Useful commands:
 
 ~~~bash
 ant -version
@@ -336,31 +336,31 @@ ant -diagnostics
 ant -verbose report
 ~~~
 
-- **ant -version** cho biết phiên bản Ant đang được gọi.
-- **ant -diagnostics** cung cấp thông tin chẩn đoán về môi trường Ant và JVM.
-- **ant -verbose report** hiển thị thêm thông tin trong lúc chạy target, hữu ích khi lần theo quá trình nạp và thực thi task.
+- **ant -version** shows which Ant version is being invoked.
+- **ant -diagnostics** provides diagnostic details about the Ant environment and JVM.
+- **ant -verbose report** displays additional detail while running the target, useful for tracing task loading and execution.
 
-Nếu cần kiểm tra xem một thư viện trong thư mục người dùng có làm thay đổi hành vi hay không, có thể chạy Ant với tùy chọn **-nouserlib**:
+If you need to check whether a library in the user directory is altering behavior, you can run Ant with the **-nouserlib** option:
 
 ~~~bash
 ant -nouserlib report
 ~~~
 
-Tùy chọn này yêu cầu Ant không sử dụng các JAR trong thư mục thư viện người dùng. Nếu build chỉ lỗi sau khi tắt thư viện người dùng, hãy kiểm tra dependency mà build đang lấy từ **.ant/lib**. Đây là cách khoanh vùng vấn đề trong môi trường, không phải cách sửa lâu dài nếu task thực sự cần thư viện đó.
+This option tells Ant not to use JARs in the user library directory. If the build only fails after disabling user libraries, check which dependency the build was pulling from **.ant/lib**. This is a way to isolate environmental issues, not a permanent fix if the task genuinely needs that library.
 
-## 9. Tổ chức thư viện trong môi trường nhóm và CI
+## 9. Organizing Libraries in Team and CI Environments
 
-Một dự án có thể chạy trên nhiều máy phát triển và trên máy CI. Nếu custom task chỉ được cài thủ công vào **ANT_HOME/lib** của một máy, build sẽ phụ thuộc vào trạng thái riêng của máy đó.
+A project may run on many developer machines and on CI machines. If a custom task is only manually installed into **ANT_HOME/lib** on one machine, the build will depend on that machine's private state.
 
-Có thể cân nhắc các cách tổ chức sau:
+Consider the following organizational approaches:
 
-**Môi trường phát triển cá nhân:** dùng **.ant/lib** nếu thư viện phục vụ nhiều dự án cá nhân. Ghi lại tên và phiên bản thư viện để có thể cài lại trên máy khác.
+**Personal development environment:** use **.ant/lib** if a library serves multiple personal projects. Record library names and versions so they can be reinstalled on another machine.
 
-**Máy build dùng chung:** quản trị **ANT_HOME/lib** như một phần của bộ công cụ build đã được chuẩn hóa. Khi thay đổi thư viện, cần cập nhật và kiểm tra bản cài đặt Ant được nhóm sử dụng.
+**Shared build machines:** manage **ANT_HOME/lib** as part of a standardized build toolchain. When changing libraries, update and test the Ant installation used by the team.
 
-**CI hoặc script build:** truyền **-lib** với các JAR đã được cung cấp trong workspace hoặc trong thư mục công cụ đã chuẩn bị. Script phải chỉ rõ các dependency cần thiết để lần chạy có thể tái tạo được.
+**CI or build scripts:** pass **-lib** with JARs provided in the workspace or in a prepared tools directory. Scripts must explicitly list required dependencies so runs are reproducible.
 
-Ví dụ script gọi Ant với thư viện trong workspace:
+Example script invoking Ant with libraries in the workspace:
 
 ~~~bash
 ant \
@@ -369,32 +369,31 @@ ant \
   package
 ~~~
 
-Đường dẫn trong ví dụ là tương đối với thư mục làm việc nơi lệnh được gọi. CI cần bảo đảm các JAR đó đã được checkout, tải về hoặc chuẩn bị trước khi chạy lệnh.
+The paths in the example are relative to the working directory where the command is invoked. CI must ensure those JARs have been checked out, downloaded, or prepared before running the command.
 
-Nếu thư viện được tải từ kho artifact, nên khóa phiên bản cụ thể và kiểm soát nguồn tải. Không nên dựa vào một file JAR được chép thủ công mà không biết phiên bản hoặc nguồn gốc.
+If libraries are downloaded from an artifact repository, pin specific versions and control the download source. Do not rely on a manually copied JAR whose version or origin is unknown.
 
-Một môi trường build dễ tái tạo phải trả lời được: Ant phiên bản nào được dùng, custom task nào cần thiết, các JAR nằm ở đâu, phiên bản nào được nạp và script nào cung cấp chúng.
+A reproducible build environment must be able to answer: which Ant version is used, which custom tasks are required, where the JARs reside, which versions are loaded, and which script supplies them.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-| Nhầm lẫn | Giải thích |
+| Misconception | Explanation |
 |---|---|
-| Đặt JAR vào thư mục **lib** của dự án là Ant tự nạp | Thư mục **lib** của dự án không tự động trở thành classpath của Ant. Cần dùng **-lib**, cấu hình **taskdef** hoặc một vị trí thư viện mà launcher quản lý. |
-| **javac classpath** giúp Ant tìm thấy custom task | Classpath của **javac** phục vụ biên dịch ứng dụng, không phải classpath khởi động của Ant. |
-| **~/.ant/lib** dùng chung cho mọi tài khoản | Đây là thư mục theo tài khoản người dùng chạy Ant. |
-| **ANT_HOME/lib** chỉ ảnh hưởng một dự án | Nó ảnh hưởng đến các lần chạy sử dụng cùng bản cài đặt Ant. |
-| Dùng **-lib** một lần thì lần chạy sau vẫn có thư viện | **-lib** chỉ áp dụng cho tiến trình được gọi với tham số đó. |
-| Chỉ cần JAR custom task, không cần dependency | Nếu lớp task phụ thuộc JAR khác, các JAR đó cũng phải có mặt trên classpath thích hợp. |
-| Một thư viện có thể được chép vào nhiều nơi mà không có tác động | Nhiều bản sao hoặc nhiều phiên bản có thể gây xung đột và khó xác định lớp nào được nạp. |
+| Putting a JAR in the project's **lib** directory makes Ant load it automatically | A project's **lib** directory does not automatically become Ant's classpath. You must use **-lib**, configure **taskdef**, or use a launcher-managed library location. |
+| **javac classpath** helps Ant find custom tasks | The **javac** classpath serves application compilation, not Ant's startup classpath. |
+| **~/.ant/lib** is shared across all accounts | It is a directory specific to the user account running Ant. |
+| **ANT_HOME/lib** affects only one project | It affects runs that use the same Ant installation. |
+| Using **-lib** once keeps the library available on later runs | **-lib** applies only to the process invoked with that argument. |
+| Only the custom task JAR is needed, not its dependencies | If the task class depends on other JARs, those JARs must also be on the appropriate classpath. |
+| A library can be copied to multiple locations with no side effects | Multiple copies or versions can cause conflicts and make it hard to tell which class is loaded. |
 
-## 11. Nguyên tắc lựa chọn
+## 11. Selection Guidelines
 
-Khi tổ chức thư viện mở rộng cho Apache Ant, hãy bắt đầu từ phạm vi sử dụng:
+When organizing extension libraries for Apache Ant, start from the scope of usage:
 
-- **Dùng chung theo bản cài đặt:** đặt JAR trong **ANT_HOME/lib** và quản lý tập trung.
-- **Dùng riêng theo tài khoản:** đặt JAR trong **~/.ant/lib**, đồng thời ghi nhận đây là cấu hình môi trường cá nhân.
-- **Dùng riêng cho một lần gọi:** truyền JAR qua **-lib** để lệnh build thể hiện rõ thư viện cần nạp.
-- **Dùng riêng cho một định nghĩa task trong dự án:** cân nhắc khai báo classpath lồng trong **taskdef** để đường dẫn nằm cùng build file.
+- **Shared per installation:** place JARs in **ANT_HOME/lib** and manage them centrally.
+- **Private per account:** place JARs in **~/.ant/lib**, while noting that this is personal environment configuration.
+- **Specific to a single invocation:** pass JARs via **-lib** so the build command explicitly shows the libraries to load.
+- **Specific to a single task definition in a project:** consider declaring a nested classpath inside **taskdef** so the paths stay alongside the build file.
 
-Điều quan trọng là xác định đúng classpath mà thư viện cần tham gia. Thư viện mở rộng Ant phải được Ant launcher hoặc định nghĩa task nạp; dependency của chương trình Java phải được cấu hình cho task biên dịch hoặc chạy ứng dụng. Khi phân biệt được hai phạm vi và chọn vị trí lưu thư viện theo đúng phạm vi sử dụng, việc cài đặt, nâng cấp và tái tạo môi trường build sẽ dễ kiểm soát hơn.
-
+The key is identifying the exact classpath the library needs to join. Ant extension libraries must be loaded by the Ant launcher or task definition; Java program dependencies must be configured on compilation or execution tasks. When you separate the two scopes and pick the library location matching the usage scope, installing, upgrading, and reproducing the build environment becomes much easier to control.

@@ -1,244 +1,244 @@
-# Quan hệ giữa nhu cầu người dùng, yêu cầu kỹ thuật và bằng chứng kiểm thử
+# Relationship Between User Needs, Technical Requirements, and Test Evidence
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt nhu cầu người dùng, yêu cầu kỹ thuật, tiêu chí chấp nhận, ca kiểm thử và bằng chứng kiểm thử.
-- Giải thích cách nối một nhu cầu ban đầu với các yêu cầu có thể kiểm chứng và kết quả kiểm thử tương ứng.
-- Xây dựng ma trận truy vết đơn giản để nhận ra yêu cầu chưa được kiểm thử hoặc kiểm thử không có căn cứ.
-- Đánh giá xem bằng chứng hiện có đã đủ tin cậy để hỗ trợ quyết định chấp nhận hay chưa.
+- Distinguish user needs, technical requirements, acceptance criteria, test cases, and test evidence.
+- Explain how to connect an initial need to verifiable requirements and corresponding test results.
+- Build a simple traceability matrix to spot untested requirements or ungrounded tests.
+- Evaluate whether existing evidence is reliable enough to support an acceptance decision.
 
-## 1. Vì sao cần nối ba yếu tố này?
+## 1. Why Connect These Three Elements?
 
-Một sản phẩm có thể chạy đúng theo cách nhóm phát triển đã lập trình nhưng vẫn không giải quyết được vấn đề của người dùng. Ngược lại, một tính năng có vẻ hữu ích cũng chưa thể được đưa vào sử dụng nếu nhóm không chứng minh được nó đáp ứng các điều kiện kỹ thuật và chất lượng đã cam kết.
+A product can run exactly as the development team programmed it and still fail to solve the user's problem. Conversely, a seemingly useful feature cannot be put into use if the team cannot prove it meets committed technical and quality conditions.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, chiến lược kiểm thử phải tạo được mối liên hệ có thể kiểm tra giữa:
+Within the scope of **VALIDATION_TESTING_STRATEGY**, the testing strategy must establish a verifiable link among:
 
-1. **Nhu cầu người dùng**: vấn đề, mục tiêu hoặc kết quả mà người dùng cần đạt được. Đây là lý do sản phẩm hoặc tính năng tồn tại.
-2. **Yêu cầu kỹ thuật**: những hành vi, quy tắc, giới hạn hoặc thuộc tính chất lượng mà hệ thống phải đáp ứng để giải quyết nhu cầu đó. Đây là điều nhóm phát triển cần xây dựng.
-3. **Bằng chứng kiểm thử**: dữ liệu thu được khi kiểm tra một phiên bản hệ thống trong điều kiện xác định, cho thấy yêu cầu có được đáp ứng hay không. Đây là căn cứ để đánh giá kết quả.
+1. **User needs**: the problem, goal, or outcome the user needs to achieve. This is the reason the product or feature exists.
+2. **Technical requirements**: the behaviors, rules, limits, or quality attributes the system must satisfy to address that need. This is what the development team needs to build.
+3. **Test evidence**: data obtained when checking a system version under defined conditions, showing whether the requirement is satisfied. This is the basis for evaluating results.
 
-Nếu thiếu mắt xích, quyết định về chất lượng sẽ yếu đi. Không có nhu cầu làm căn cứ, nhóm có thể kiểm thử những thứ không tạo ra giá trị. Không có yêu cầu rõ ràng, mỗi người có thể hiểu tiêu chí thành công theo một cách. Không có bằng chứng, kết luận “đã kiểm thử và đạt” chỉ là nhận định khó xác minh.
+If a link in this chain is missing, quality decisions become weak. Without needs as a basis, the team may test things that create no value. Without clear requirements, each person may interpret success criteria differently. Without evidence, concluding “tested and passed” is merely an assertion that is hard to verify.
 
-### Phân biệt validation và verification
+### Distinguishing Validation and Verification
 
-Hai hoạt động này bổ trợ cho nhau:
+These two activities complement each other:
 
-- **Verification (xác minh)** hỏi: *Hệ thống có đáp ứng đúng yêu cầu đã đặc tả không?* Ví dụ: khi người dùng gửi biểu mẫu với địa chỉ giao hàng hợp lệ, API có tạo đơn hàng theo đúng quy tắc đã định không?
-- **Validation (thẩm định)** hỏi: *Sản phẩm được xây dựng có thực sự đáp ứng nhu cầu và bối cảnh sử dụng của người dùng không?* Ví dụ: quy trình đặt hàng có giúp người mua hoàn tất việc mua hàng một cách dễ hiểu và phù hợp với cách họ làm việc không?
+- **Verification** asks: *Does the system meet the specified requirements?* For example: when a user submits a form with a valid shipping address, does the API create an order according to the defined rules?
+- **Validation** asks: *Does the built product truly satisfy the user's needs and usage context?* For example: does the checkout process help buyers complete their purchase clearly and fit how they actually work?
 
-Một kết quả verification tốt không tự động chứng minh validation thành công. Nhóm có thể triển khai chính xác một yêu cầu được viết sai hoặc chưa phản ánh đúng nhu cầu. Vì vậy, chiến lược kiểm thử cần giữ được đường truy vết từ nhu cầu đến kết quả sử dụng, đồng thời kiểm tra tính đúng đắn của từng yêu cầu kỹ thuật.
+A good verification result does not automatically prove validation succeeded. A team can accurately implement a requirement that was poorly written or did not reflect the real need. Therefore, the testing strategy must preserve the traceability path from needs to usage outcomes while verifying the correctness of each technical requirement.
 
-## 2. Chuỗi truy vết từ nhu cầu đến bằng chứng
+## 2. The Traceability Chain from Needs to Evidence
 
-Mối quan hệ này thường được tổ chức thành một chuỗi có thể đi theo cả hai chiều:
+This relationship is often organized into a chain that can be traversed in both directions:
 
 ```mermaid
 flowchart TD
-    A[Nhu cầu người dùng] --> B[Kết quả mong đợi và bối cảnh sử dụng]
-    B --> C[Yêu cầu kỹ thuật]
-    C --> D[Tiêu chí chấp nhận]
-    D --> E[Ca kiểm thử và dữ liệu kiểm thử]
-    E --> F[Thực thi trên phiên bản xác định]
-    F --> G[Bằng chứng và kết quả]
-    G --> H[Quyết định chấp nhận hoặc xử lý lỗi]
-    H -->|Phản hồi, thay đổi hoặc thiếu sót| A
+    A[User needs] --> B[Expected outcomes and usage context]
+    B --> C[Technical requirements]
+    C --> D[Acceptance criteria]
+    D --> E[Test cases and test data]
+    E --> F[Execution on a specific version]
+    F --> G[Evidence and results]
+    G --> H[Acceptance or defect handling decision]
+    H -->|Feedback, changes, or gaps| A
 ```
 
-Đi theo chiều từ trái sang phải giúp nhóm thiết kế kiểm thử có mục đích: mỗi ca kiểm thử cần trả lời một câu hỏi cụ thể về yêu cầu, và mỗi yêu cầu cần có lý do tồn tại từ nhu cầu hoặc ràng buộc đã biết. Đi ngược từ phải sang trái giúp người đánh giá trả lời: bằng chứng này đang hỗ trợ quyết định nào, kiểm tra yêu cầu nào, và yêu cầu đó phục vụ ai?
+Going from left to right helps the team design purposeful tests: each test case must answer a specific question about a requirement, and each requirement must have a reason to exist rooted in a known need or constraint. Going backward from right to left helps reviewers answer: which decision does this evidence support, which requirement does it check, and whom does that requirement serve?
 
-Các thành phần trong chuỗi không thể thay thế lẫn nhau:
+The components in the chain are not interchangeable:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to Answer | Example |
 |---|---|---|
-| Nhu cầu | Người dùng cần đạt điều gì và vì sao? | Người mua cần đặt hàng mà không phải nhập lại thông tin giỏ hàng. |
-| Yêu cầu kỹ thuật | Hệ thống phải làm gì trong điều kiện nào? | Khi gửi đơn hàng hợp lệ, hệ thống tạo một đơn hàng gắn với giỏ hàng hiện tại. |
-| Tiêu chí chấp nhận | Điều kiện quan sát được nào xác nhận yêu cầu đạt? | Phản hồi thành công chứa mã đơn hàng; giỏ hàng được chuyển sang trạng thái đã đặt. |
-| Ca kiểm thử | Ta sẽ tạo điều kiện và thực hiện thao tác nào? | Gửi yêu cầu đặt hàng với giỏ hàng còn hiệu lực và địa chỉ hợp lệ. |
-| Bằng chứng | Điều gì được ghi nhận sau lần chạy? | Mã phiên bản, dữ liệu đầu vào, phản hồi API, bản ghi đơn hàng và kết quả đối chiếu. |
+| Need | What does the user need to achieve and why? | Buyers need to place orders without re-entering cart information. |
+| Technical requirement | What must the system do under what conditions? | When a valid order is submitted, the system creates an order linked to the current cart. |
+| Acceptance criterion | What observable condition confirms the requirement is met? | Success response contains the order ID; cart transitions to the ordered state. |
+| Test case | What conditions will we set up and what actions will we execute? | Submit an order request with an active cart and a valid address. |
+| Evidence | What is recorded after the run? | Version ID, input data, API response, order record, and comparison results. |
 
-## 3. Chuyển nhu cầu thành yêu cầu có thể kiểm chứng
+## 3. Translating Needs into Verifiable Requirements
 
-Nhu cầu thường được diễn đạt bằng ngôn ngữ gần với người dùng: “đặt hàng nhanh”, “dễ sử dụng”, “an toàn”, hoặc “không mất dữ liệu”. Những câu này hữu ích để mô tả mong muốn nhưng chưa đủ cụ thể để thiết kế phép kiểm thử. Nhóm cần làm rõ người dùng, bối cảnh, kết quả mong đợi và điều kiện có thể quan sát.
+Needs are often expressed in user-oriented language: “fast checkout,” “easy to use,” “secure,” or “no data loss.” These statements are useful for describing intent but not specific enough to design tests. The team needs to clarify the user, context, expected outcome, and observable conditions.
 
-Ví dụ, nhu cầu “người mua không phải nhập lại giỏ hàng khi đặt hàng” có thể được phân tích như sau:
+For example, the need “buyers do not have to re-enter their cart when ordering” can be analyzed as follows:
 
-- **Người dùng**: người mua đã thêm sản phẩm vào giỏ hàng.
-- **Bối cảnh**: người mua gửi yêu cầu xác nhận đơn hàng và hệ thống xử lý thành công.
-- **Kết quả mong đợi**: đơn hàng được tạo từ đúng các sản phẩm và số lượng đã xác nhận; người mua nhận được mã đơn hàng.
-- **Ràng buộc cần làm rõ**: giỏ hàng có thể thay đổi trong lúc gửi yêu cầu không, yêu cầu gửi lặp lại được xử lý thế nào, và điều gì xảy ra nếu thanh toán thất bại.
+- **User**: a buyer who has added products to their cart.
+- **Context**: the buyer submits an order confirmation request and the system processes it successfully.
+- **Expected outcome**: the order is created from the exact products and quantities confirmed; the buyer receives an order ID.
+- **Constraints to clarify**: can the cart change while submitting the request, how are duplicate submissions handled, and what happens if payment fails.
 
-Từ đó, nhóm có thể viết các yêu cầu nhỏ, độc lập và kiểm chứng được. Chẳng hạn:
+From there, the team can write small, independent, verifiable requirements. For instance:
 
-- `REQ-CHECKOUT-01`: Khi nhận yêu cầu đặt hàng với giỏ hàng còn hiệu lực và dữ liệu giao hàng hợp lệ, hệ thống tạo đơn hàng từ đúng sản phẩm và số lượng trong giỏ hàng tại thời điểm xác nhận.
-- `REQ-CHECKOUT-02`: Mỗi yêu cầu đặt hàng có cùng mã định danh chống gửi lặp chỉ được ghi nhận tối đa một đơn hàng.
-- `REQ-CHECKOUT-03`: Khi dữ liệu giao hàng không hợp lệ, hệ thống từ chối tạo đơn hàng và trả về thông tin lỗi xác định được.
+- `REQ-CHECKOUT-01`: Upon receiving an order request with a valid cart and valid shipping data, the system creates an order from the exact items and quantities in the cart at confirmation time.
+- `REQ-CHECKOUT-02`: Each order request with the same idempotency identifier may record at most one order.
+- `REQ-CHECKOUT-03`: When shipping data is invalid, the system rejects order creation and returns an identifiable error message.
 
-Đây là các yêu cầu minh họa; một dự án thực tế cần thống nhất quy tắc nghiệp vụ, cách định danh yêu cầu và ngưỡng đo lường với các bên liên quan.
+These are illustrative requirements; an actual project needs agreement on business rules, requirement identifiers, and measurement thresholds with stakeholders.
 
-Một yêu cầu tốt thường có các đặc điểm sau:
+A good requirement typically has these characteristics:
 
-- **Rõ nghĩa**: người đọc hiểu cùng một hành vi hoặc quy tắc, không phải đoán các từ như “nhanh”, “tốt” hay “thân thiện”.
-- **Đơn nghĩa và có phạm vi**: tập trung vào một hành vi hoặc thuộc tính chính; điều kiện và ngoại lệ quan trọng được nêu rõ.
-- **Có thể kiểm chứng**: xác định được dữ liệu đầu vào, điều kiện, kết quả mong đợi hoặc phương pháp đo.
-- **Có thể truy vết**: có mã hoặc liên kết đến nhu cầu, quyết định thiết kế và tiêu chí chấp nhận liên quan.
-- **Nhất quán**: không mâu thuẫn với yêu cầu khác, quy tắc nghiệp vụ hoặc giới hạn của hệ thống.
+- **Unambiguous**: readers understand the same behavior or rule, without guessing words like “fast,” “good,” or “friendly.”
+- **Atomic and scoped**: focuses on one primary behavior or attribute; important conditions and exceptions are explicitly stated.
+- **Verifiable**: input data, conditions, expected outcomes, or measurement methods can be identified.
+- **Traceable**: has an ID or link to related needs, design decisions, and acceptance criteria.
+- **Consistent**: does not contradict other requirements, business rules, or system limits.
 
-Nếu một yêu cầu chưa thể chuyển thành câu hỏi kiểm thử có kết quả quan sát được, nhóm nên làm rõ yêu cầu trước khi xem nó là tiêu chí hoàn thành.
+If a requirement cannot yet be turned into a test question with observable outcomes, the team should clarify the requirement before treating it as a completion criterion.
 
-## 4. Chuyển yêu cầu thành tiêu chí và ca kiểm thử
+## 4. Turning Requirements into Criteria and Test Cases
 
-Yêu cầu mô tả điều hệ thống phải làm; tiêu chí chấp nhận diễn đạt điều kiện cụ thể để xác định yêu cầu đã đạt. Ca kiểm thử sau đó mô tả cách tạo điều kiện, thao tác cần thực hiện và kết quả cần quan sát.
+Requirements describe what the system must do; acceptance criteria express the concrete conditions to determine the requirement is met. Test cases then describe how to set up conditions, actions to execute, and results to observe.
 
-Với `REQ-CHECKOUT-01`, một tiêu chí chấp nhận có thể được viết theo cấu trúc Given–When–Then:
+For `REQ-CHECKOUT-01`, an acceptance criterion can be written in Given–When–Then format:
 
 ```gherkin
-Given người mua có giỏ hàng còn hiệu lực gồm sản phẩm A với số lượng 2
-And người mua cung cấp địa chỉ giao hàng hợp lệ
-When người mua xác nhận đặt hàng
-Then hệ thống tạo một đơn hàng
-And đơn hàng chứa sản phẩm A với số lượng 2
-And phản hồi chứa mã định danh đơn hàng vừa tạo
+Given the buyer has an active cart containing product A with quantity 2
+And the buyer provides a valid shipping address
+When the buyer confirms the order
+Then the system creates an order
+And the order contains product A with quantity 2
+And the response contains the ID of the newly created order
 ```
 
-Tiêu chí này làm rõ điều kiện trước, hành động và kết quả. Nhóm có thể thiết kế nhiều ca kiểm thử để kiểm tra các khía cạnh khác nhau:
+This criterion clarifies preconditions, action, and result. The team can design multiple test cases to check different aspects:
 
-| Loại kiểm thử | Dữ liệu hoặc tình huống | Kết quả cần kiểm tra |
+| Test Type | Data or Scenario | Result to Check |
 |---|---|---|
-| Luồng thành công | Giỏ hàng hợp lệ, địa chỉ hợp lệ | Đơn hàng được tạo với đúng sản phẩm và số lượng. |
-| Dữ liệu không hợp lệ | Thiếu trường địa chỉ bắt buộc | Hệ thống từ chối và trả lỗi; không tạo đơn hàng. |
-| Biên và trạng thái | Giỏ hàng hết hiệu lực trước khi xác nhận | Hệ thống xử lý theo quy tắc hết hiệu lực đã thống nhất. |
-| Gửi lặp | Gửi lại cùng yêu cầu với cùng mã chống gửi lặp | Không phát sinh đơn hàng trùng. |
-| Tích hợp | Dịch vụ tạo đơn hàng tương tác với dịch vụ thanh toán | Trạng thái đơn hàng và kết quả thanh toán tuân theo quy tắc nghiệp vụ. |
+| Happy path | Valid cart, valid address | Order created with exact products and quantities. |
+| Invalid data | Missing required address field | System rejects and returns error; no order created. |
+| Boundary and state | Cart expires before confirmation | System handles according to agreed expiration rules. |
+| Duplicate submission | Resend same request with same idempotency key | No duplicate order generated. |
+| Integration | Order service interacts with payment service | Order state and payment outcome follow business rules. |
 
-Không nên chỉ kiểm tra luồng thành công. Nhu cầu người dùng có thể bị ảnh hưởng nghiêm trọng bởi dữ liệu sai, thao tác lặp, trạng thái chuyển tiếp, lỗi phụ thuộc hoặc điều kiện tải cao. Phạm vi kiểm thử cần phản ánh cả rủi ro lẫn các cách sử dụng thực tế.
+Do not test only the happy path. User needs can be severely impacted by bad data, repeated actions, intermediate states, dependency failures, or high load conditions. Test scope should reflect both risks and real-world usage patterns.
 
-Yêu cầu phi chức năng cũng cần tiêu chí có thể đo. Ví dụ, “trang xác nhận phải phản hồi nhanh” cần được chuyển thành ngưỡng thời gian, điều kiện tải, môi trường đo và cách tính đã được các bên thống nhất. “Dữ liệu phải an toàn” cần được phân rã thành các yêu cầu cụ thể như quyền truy cập, bảo vệ dữ liệu, xử lý phiên và kiểm tra bảo mật phù hợp. Không nên tự đặt ngưỡng trong ca kiểm thử nếu ngưỡng đó chưa được xác nhận là yêu cầu.
+Non-functional requirements also need measurable criteria. For example, “the confirmation page must respond quickly” must be translated into time thresholds, load conditions, measurement environment, and agreed calculation methods. “Data must be secure” must be broken down into specific requirements such as access control, data protection, session handling, and appropriate security checks. Do not invent thresholds inside a test case if those thresholds have not been confirmed as requirements.
 
-## 5. Bằng chứng kiểm thử là gì?
+## 5. What Is Test Evidence?
 
-Bằng chứng kiểm thử là thông tin có thể xem xét lại để xác nhận một hoạt động kiểm thử đã diễn ra và cho biết hệ thống phản hồi ra sao trong điều kiện cụ thể. Bằng chứng có thể gồm:
+Test evidence is reviewable information confirming that a testing activity took place and showing how the system responded under specific conditions. Evidence may include:
 
-- Kết quả chạy tự động, báo cáo kiểm thử và mã thoát của tiến trình.
-- Yêu cầu và phản hồi API, sự kiện, log hoặc bản ghi dữ liệu liên quan.
-- Ảnh chụp màn hình hoặc video ghi lại hành vi giao diện.
-- Kết quả đo hiệu năng, tải, độ trễ hoặc mức sử dụng tài nguyên.
-- Báo cáo phân tích bảo mật, khả năng truy cập hoặc kiểm tra tương thích.
-- Biên bản kiểm thử chấp nhận, xác nhận của người dùng đại diện hoặc kết quả đánh giá theo kịch bản nghiệp vụ.
+- Automated run results, test reports, and process exit codes.
+- API requests and responses, events, logs, or relevant data records.
+- Screenshots or videos recording UI behavior.
+- Performance, load, latency, or resource usage measurements.
+- Security analysis, accessibility, or compatibility check reports.
+- Acceptance test records, representative user sign-offs, or business-scenario evaluation results.
 
-Một ca kiểm thử được viết ra chưa phải bằng chứng rằng ca đó đã chạy. Một lần chạy có trạng thái “Pass” cũng chưa đủ để người khác đánh giá nếu không biết nó chạy trên bản dựng nào, môi trường nào, với dữ liệu gì và theo tiêu chí nào.
+A written test case is not evidence that the test was run. A run marked “Pass” is also insufficient for others to evaluate if they do not know which build it ran on, in which environment, with what data, and against which criteria.
 
-Để bằng chứng có thể sử dụng được, hồ sơ thực thi nên ghi nhận tối thiểu:
+For evidence to be usable, execution records should capture at minimum:
 
-1. **Định danh**: mã yêu cầu, mã tiêu chí và mã ca kiểm thử liên quan.
-2. **Phiên bản**: commit, build hoặc phiên bản ứng dụng được kiểm tra.
-3. **Điều kiện chạy**: môi trường, cấu hình quan trọng, thiết bị hoặc trình duyệt nếu có liên quan.
-4. **Dữ liệu và thao tác**: dữ liệu đầu vào, bước thực hiện và trạng thái ban đầu cần thiết.
-5. **Kết quả**: kết quả mong đợi, kết quả thực tế và trạng thái Pass, Fail, Blocked hoặc Inconclusive.
-6. **Tài liệu hỗ trợ**: log, báo cáo, ảnh chụp, mã giao dịch hoặc liên kết đến lỗi phát hiện được.
-7. **Thời điểm và người thực hiện**: đủ để xác định bối cảnh và hỗ trợ việc điều tra khi cần.
+1. **Identifiers**: related requirement ID, criterion ID, and test case ID.
+2. **Version**: commit, build, or application version tested.
+3. **Run conditions**: environment, critical configurations, device, or browser if applicable.
+4. **Data and actions**: input data, execution steps, and required initial state.
+5. **Results**: expected result, actual result, and status of Pass, Fail, Blocked, or Inconclusive.
+6. **Supporting artifacts**: logs, reports, screenshots, transaction IDs, or links to discovered defects.
+7. **Timestamp and executor**: sufficient to establish context and support investigation when needed.
 
-Mức chi tiết cần tương xứng với rủi ro. Một kiểm thử đơn vị đơn giản có thể được chứng minh bằng báo cáo chạy và log CI; một luồng thanh toán hoặc thay đổi dữ liệu quan trọng thường cần thêm mã giao dịch, đối chiếu trạng thái và log từ các dịch vụ liên quan. Ảnh chụp màn hình đơn lẻ thường không chứng minh được trạng thái dữ liệu phía máy chủ hoặc tính đúng đắn của toàn bộ luồng.
+Detail level should be commensurate with risk. A simple unit test can be evidenced by a run report and CI logs; a critical payment or data-mutation flow often needs transaction IDs, state reconciliation, and logs from involved services. A standalone screenshot usually cannot prove server-side data state or end-to-end flow correctness.
 
-### Diễn giải trạng thái kết quả
+### Interpreting Result Statuses
 
-- **Pass**: kết quả thực tế đáp ứng tiêu chí đã xác định trong điều kiện chạy được ghi nhận.
-- **Fail**: kết quả thực tế không đáp ứng tiêu chí; cần lưu bằng chứng và liên kết đến lỗi hoặc vấn đề tương ứng.
-- **Blocked**: không thể thực hiện hoặc hoàn tất kiểm thử do phụ thuộc, môi trường, dữ liệu hay quyền truy cập chưa sẵn sàng.
-- **Inconclusive**: đã có hoạt động kiểm tra nhưng dữ liệu thu được chưa đủ để kết luận, chẳng hạn kết quả không ổn định hoặc phép đo không hợp lệ.
+- **Pass**: actual result satisfies defined criteria under recorded run conditions.
+- **Fail**: actual result does not satisfy criteria; save evidence and link to the corresponding defect or issue.
+- **Blocked**: unable to execute or complete testing because dependencies, environment, data, or permissions are not ready.
+- **Inconclusive**: checking took place, but collected data is insufficient to conclude, such as unstable results or invalid measurements.
 
-Không được tính Blocked hoặc Inconclusive thành Pass. Nếu kiểm thử thất bại do môi trường, cần ghi rõ nguyên nhân và lên kế hoạch chạy lại trong điều kiện phù hợp; nếu lỗi thuộc sản phẩm, cần theo dõi xử lý và kiểm thử lại sau khi sửa.
+Do not count Blocked or Inconclusive as Pass. If a test fails due to environment issues, record the root cause and plan a rerun under proper conditions; if the defect belongs to the product, track remediation and retest after fixing.
 
-## 6. Ma trận truy vết giúp đánh giá độ bao phủ
+## 6. Traceability Matrix Helps Evaluate Coverage
 
-Ma trận truy vết liên kết nhu cầu, yêu cầu, tiêu chí, ca kiểm thử và bằng chứng. Một ví dụ rút gọn:
+A traceability matrix links needs, requirements, criteria, test cases, and evidence. A condensed example:
 
-| Nhu cầu | Yêu cầu | Tiêu chí | Ca kiểm thử | Bằng chứng cần lưu |
+| Need | Requirement | Criterion | Test Case | Evidence to Retain |
 |---|---|---|---|---|
-| `NEED-07`: không phải nhập lại giỏ hàng | `REQ-CHECKOUT-01`: tạo đơn từ giỏ hàng hợp lệ | `AC-01`: đơn hàng chứa đúng sản phẩm và số lượng | `TC-01`: đặt hàng với giỏ hàng hợp lệ | Phản hồi API, mã đơn hàng, bản ghi đơn hàng, kết quả đối chiếu |
-| `NEED-07` | `REQ-CHECKOUT-02`: không tạo đơn trùng khi gửi lặp | `AC-02`: cùng mã chống gửi lặp chỉ tạo tối đa một đơn | `TC-02`: gửi hai lần cùng yêu cầu | Hai phản hồi, mã đơn hàng, số lượng bản ghi được tạo, log xử lý |
-| `NEED-07` | `REQ-CHECKOUT-03`: từ chối dữ liệu giao hàng sai | `AC-03`: trả lỗi và không tạo đơn | `TC-03`: bỏ trống trường bắt buộc | Phản hồi lỗi và kết quả xác nhận không có đơn hàng mới |
+| `NEED-07`: no need to re-enter cart | `REQ-CHECKOUT-01`: create order from valid cart | `AC-01`: order contains exact products and quantities | `TC-01`: place order with valid cart | API response, order ID, order record, reconciliation result |
+| `NEED-07` | `REQ-CHECKOUT-02`: no duplicate orders on retry | `AC-02`: same idempotency key creates at most one order | `TC-02`: send the same request twice | Both responses, order ID, count of created records, processing logs |
+| `NEED-07` | `REQ-CHECKOUT-03`: reject invalid shipping data | `AC-03`: return error and create no order | `TC-03`: omit required field | Error response and confirmation that no new order exists |
 
-Ma trận này hỗ trợ hai hướng kiểm tra:
+This matrix supports two checking directions:
 
-- **Truy xuôi**: từ mỗi nhu cầu hoặc yêu cầu, tìm tiêu chí, ca kiểm thử và bằng chứng tương ứng. Nếu thiếu liên kết, có thể còn yêu cầu chưa được kiểm tra hoặc chưa có kết quả xác thực.
-- **Truy ngược**: từ một ca kiểm thử hoặc bằng chứng, xác định nó đang chứng minh yêu cầu nào và nhu cầu nào. Nếu không tìm được liên kết hợp lý, có thể kiểm thử đang thừa, trùng lặp hoặc chưa có mục đích rõ ràng.
+- **Forward traceability**: from each need or requirement, find the corresponding criteria, test cases, and evidence. If links are missing, there may be untested requirements or unverified results.
+- **Backward traceability**: from a test case or evidence, identify which requirement and need it demonstrates. If no reasonable link exists, the test may be redundant, duplicated, or lacking a clear purpose.
 
-Độ bao phủ không nên chỉ được đo bằng số lượng ca kiểm thử đã chạy. Một yêu cầu có thể có nhiều ca kiểm thử nhưng vẫn bỏ sót điều kiện rủi ro cao; một ca chạy thành công cũng không chứng minh được yêu cầu nếu tiêu chí sai hoặc bằng chứng không gắn với phiên bản cần phát hành. Cần xem xét đồng thời độ bao phủ yêu cầu, độ bao phủ tình huống, kết quả thực thi và chất lượng bằng chứng.
+Coverage should not be measured solely by the number of test cases run. A requirement may have many test cases yet still miss high-risk conditions; a passing test also does not prove a requirement if criteria are wrong or evidence is not tied to the target release version. Requirement coverage, scenario coverage, execution results, and evidence quality must be considered together.
 
-## 7. Dùng rủi ro để quyết định mức kiểm thử và bằng chứng
+## 7. Using Risk to Decide Testing Depth and Evidence
 
-Không phải yêu cầu nào cũng cần cùng một mức kiểm thử. Nhóm nên ưu tiên dựa trên tác động nếu xảy ra lỗi và khả năng lỗi xuất hiện. Những luồng ảnh hưởng đến tiền, dữ liệu cá nhân, quyền truy cập, tính toàn vẹn dữ liệu hoặc hoạt động cốt lõi thường cần kiểm thử sâu hơn và bằng chứng có khả năng truy nguyên tốt hơn.
+Not every requirement needs the same level of testing. Teams should prioritize based on the impact if a defect occurs and the likelihood of that defect appearing. Flows affecting money, personal data, access control, data integrity, or core operations generally require deeper testing and more traceable evidence.
 
-Ví dụ với chức năng đặt hàng:
+For example, with the ordering feature:
 
-- Sai số lượng sản phẩm có thể gây thiệt hại tài chính hoặc mất niềm tin, nên cần kiểm tra cả dữ liệu đầu vào, dữ liệu lưu và kết quả hiển thị.
-- Gửi yêu cầu lặp có thể tạo đơn trùng, nên cần kiểm thử đồng thời hoặc gửi lặp và xác minh trạng thái lưu trữ.
-- Một thông báo giao diện hiển thị sai có thể ít nghiêm trọng hơn lỗi ghi nhận đơn, nhưng vẫn cần kiểm tra vì nó có thể khiến người dùng thao tác lại hoặc hiểu nhầm trạng thái.
+- Incorrect product quantity can cause financial loss or loss of trust, so input data, stored data, and displayed output must all be checked.
+- Duplicate requests can create duplicate orders, so concurrent or repeated submissions and storage state must be verified.
+- An incorrect UI message may be less severe than a wrong order record, yet still needs checking because it can cause users to retry actions or misunderstand status.
 
-Chiến lược có thể kết hợp nhiều cấp kiểm thử:
+A strategy can combine multiple test levels:
 
-| Cấp kiểm thử | Trọng tâm | Vai trò trong chuỗi truy vết |
+| Test Level | Focus | Role in Traceability Chain |
 |---|---|---|
-| Unit | Quy tắc hoặc hàm riêng lẻ | Kiểm tra các điều kiện kỹ thuật nhỏ, phản hồi nhanh khi logic sai. |
-| Integration | Giao tiếp giữa thành phần hoặc dịch vụ | Xác nhận dữ liệu và trạng thái được truyền đúng qua ranh giới tích hợp. |
-| System / End-to-end | Hành vi của hệ thống qua một luồng hoàn chỉnh | Kiểm tra nhiều yêu cầu phối hợp trong bối cảnh gần với sử dụng thực tế. |
-| Acceptance | Kết quả nghiệp vụ từ góc nhìn người dùng hoặc bên chấp nhận | Xác nhận sản phẩm đáp ứng tiêu chí chấp nhận và nhu cầu đã thống nhất. |
-| Operational monitoring | Hành vi sau khi triển khai | Theo dõi giả định thực tế, phát hiện vấn đề ngoài phạm vi môi trường kiểm thử. |
+| Unit | Individual rules or functions | Checks small technical conditions, giving fast feedback when logic is wrong. |
+| Integration | Communication between components or services | Confirms data and state are passed accurately across integration boundaries. |
+| System / End-to-end | System behavior across a complete flow | Checks multiple requirements working together in a context close to real use. |
+| Acceptance | Business outcome from user or accepting party perspective | Confirms product meets agreed acceptance criteria and needs. |
+| Operational monitoring | Post-deployment behavior | Tracks real-world assumptions, detecting issues outside test environment scope. |
 
-Các cấp này bổ sung cho nhau. Kiểm thử đơn vị có thể chứng minh một quy tắc tính toán, nhưng không đủ để chứng minh toàn bộ quy trình thanh toán. Kiểm thử end-to-end có thể kiểm tra luồng tổng thể, nhưng không nhất thiết xác định nhanh thành phần gây lỗi. Giám sát sau triển khai cung cấp tín hiệu từ môi trường thật, nhưng không thay thế việc kiểm thử trước khi phát hành.
+These levels complement one another. Unit testing can prove a calculation rule, but is insufficient to prove the entire checkout process. End-to-end testing checks the overall flow, but does not necessarily pinpoint the failing component quickly. Post-deployment monitoring provides signals from the real environment, but does not replace pre-release testing.
 
-## 8. Ví dụ xuyên suốt: xác nhận đơn hàng
+## 8. End-to-End Example: Order Confirmation
 
-Giả sử nhóm nhận được nhu cầu: “Tôi muốn xác nhận đơn hàng mà không bị tạo hai đơn nếu mạng chậm và tôi bấm nút nhiều lần.” Nhóm có thể xử lý theo trình tự sau:
+Suppose a team receives the need: “I want to confirm my order without creating two orders if the network is slow and I click the button multiple times.” The team can proceed in the following sequence:
 
-1. **Làm rõ nhu cầu**: người mua cần biết đơn hàng đã được ghi nhận và không phải chịu hậu quả từ thao tác gửi lặp.
-2. **Đặc tả yêu cầu**: mỗi lần xác nhận có một mã chống gửi lặp; các lần gửi lại cùng mã trong khoảng xử lý được quy định phải trả về cùng kết quả đơn hàng hoặc trạng thái tương ứng, không tạo đơn mới.
-3. **Xác định tiêu chí**: gửi cùng mã hai lần chỉ có một đơn hàng được ghi nhận; phản hồi cho phép người mua nhận biết mã đơn hàng đã tạo.
-4. **Thiết kế ca kiểm thử**: gửi một lần; gửi lại tuần tự; gửi đồng thời; mô phỏng mất kết nối sau khi máy chủ đã ghi đơn rồi gửi lại; kiểm tra trường hợp dùng mã khác.
-5. **Thực thi và lưu bằng chứng**: ghi build, cấu hình, dữ liệu giỏ hàng, mã chống gửi lặp, thời điểm gửi, phản hồi từng lần, mã đơn hàng và số bản ghi trong hệ thống.
-6. **Đánh giá**: nếu chỉ có một đơn hàng và phản hồi nhất quán với tiêu chí, kết quả hỗ trợ kết luận yêu cầu đạt trong phạm vi điều kiện đã thử. Nếu phát sinh hai đơn, lưu cả hai dấu vết và tạo lỗi liên kết với yêu cầu.
+1. **Clarify the need**: the buyer needs to know the order was recorded and not suffer consequences from duplicate submissions.
+2. **Specify requirements**: each confirmation has an idempotency key; retries with the same key within the defined processing window must return the same order result or corresponding status without creating a new order.
+3. **Define criteria**: sending the same key twice records only one order; the response allows the buyer to identify the created order ID.
+4. **Design test cases**: submit once; retry sequentially; submit concurrently; simulate connection loss after server records the order and then retry; test using a different key.
+5. **Execute and store evidence**: record build, configuration, cart data, idempotency key, send timestamps, each response, order ID, and record count in the system.
+6. **Evaluate**: if only one order exists and responses align with criteria, the result supports concluding the requirement is met within tested conditions. If two orders are created, save both traces and file a defect linked to the requirement.
 
-Ví dụ này cho thấy một nhu cầu có thể tạo ra nhiều yêu cầu và ca kiểm thử. Bằng chứng phải đủ để phân biệt “người dùng đã bấm hai lần”, “máy khách đã gửi hai yêu cầu” và “hệ thống đã ghi hai đơn hàng”. Nếu chỉ lưu ảnh giao diện cuối cùng, nhóm có thể không xác định được điều gì thực sự đã xảy ra.
+This example shows one need can generate multiple requirements and test cases. Evidence must be sufficient to distinguish “the user clicked twice,” “the client sent two requests,” and “the system recorded two orders.” Saving only a final UI screenshot may prevent the team from determining what actually happened.
 
-## 9. Những sai lệch thường gặp
+## 9. Common Pitfalls
 
-- **Kiểm thử không gắn với nhu cầu**: nhóm có nhiều kết quả Pass nhưng không giải thích được chúng chứng minh giá trị nào cho người dùng. Cần bổ sung liên kết và rà soát mục đích của từng yêu cầu.
-- **Yêu cầu mơ hồ nhưng vẫn viết test**: người viết test tự suy diễn kết quả mong đợi. Cần thống nhất điều kiện, quy tắc và ngưỡng với chủ sở hữu nghiệp vụ trước khi chốt tiêu chí.
-- **Đánh đồng test case với bằng chứng**: tài liệu mô tả cách kiểm thử không chứng minh rằng kiểm thử đã chạy. Cần lưu kết quả thực thi gắn với phiên bản cụ thể.
-- **Bằng chứng thiếu bối cảnh**: log hoặc ảnh không có build, thời điểm, dữ liệu hay môi trường khiến người khác không thể tái hiện. Cần bổ sung thông tin định danh tối thiểu.
-- **Chỉ đo số lượng test Pass**: con số cao có thể che khuất yêu cầu quan trọng chưa được kiểm tra. Cần xem ma trận truy vết, tình huống rủi ro và các kết quả chưa kết luận.
-- **Dùng bằng chứng cũ cho bản dựng mới**: kết quả từ phiên bản trước không tự động chứng minh phiên bản hiện tại. Cần xác định lại phạm vi ảnh hưởng và chạy lại các kiểm thử phù hợp.
-- **Bỏ qua phản hồi từ người dùng**: hệ thống có thể đạt yêu cầu kỹ thuật nhưng quy trình vẫn khó sử dụng. Cần đưa kết quả validation và phản hồi thực tế trở lại quá trình làm rõ nhu cầu.
+- **Tests detached from needs**: the team has many passing results but cannot explain what user value they prove. Add links and review the purpose of each requirement.
+- **Writing tests from ambiguous requirements**: test authors guess expected results. Agree on conditions, rules, and thresholds with the business owner before locking criteria.
+- **Equating test cases with evidence**: a document describing how to test does not prove the test ran. Store execution results tied to a specific version.
+- **Evidence lacking context**: logs or images without build, timestamp, data, or environment prevent others from reproducing. Add minimum identifying metadata.
+- **Measuring only the count of passing tests**: high numbers can mask important untested requirements. Inspect the traceability matrix, risk scenarios, and inconclusive results.
+- **Reusing old evidence for a new build**: results from a prior version do not automatically prove the current version. Reassess impact scope and rerun appropriate tests.
+- **Ignoring user feedback**: a system can pass technical requirements while the workflow remains hard to use. Feed validation results and real feedback back into clarifying needs.
 
-## 10. Quy trình áp dụng trong một vòng kiểm thử
+## 10. Process for Applying This in a Testing Cycle
 
-Trước khi bắt đầu, nhóm có thể dùng trình tự sau:
+Before starting, the team can follow this sequence:
 
-1. **Xác nhận nhu cầu và phạm vi**: ai gặp vấn đề, trong bối cảnh nào, kết quả nào có ý nghĩa và điều gì nằm ngoài phạm vi.
-2. **Rà soát yêu cầu**: mỗi yêu cầu có định danh, điều kiện, kết quả mong đợi và cách kiểm chứng; các điểm chưa rõ được đưa ra làm rõ.
-3. **Định nghĩa tiêu chí chấp nhận**: tiêu chí phải quan sát hoặc đo được và được người có trách nhiệm thống nhất.
-4. **Thiết kế kiểm thử theo rủi ro**: bao gồm luồng bình thường, dữ liệu sai, giá trị biên, trạng thái, tích hợp và thuộc tính phi chức năng liên quan.
-5. **Chuẩn bị môi trường và dữ liệu**: xác định phiên bản, cấu hình, dữ liệu, quyền truy cập và điều kiện cần thiết để kết quả có ý nghĩa.
-6. **Thực thi và lưu bằng chứng**: ghi kết quả thực tế, trạng thái, dấu vết hỗ trợ và liên kết đến yêu cầu, ca kiểm thử hoặc lỗi.
-7. **Đánh giá độ bao phủ và ngoại lệ**: rà soát yêu cầu chưa có test, test chưa chạy, kết quả Blocked/Fail/Inconclusive và rủi ro còn lại.
-8. **Ra quyết định và phản hồi**: quyết định chấp nhận, sửa lỗi, kiểm thử lại hoặc chấp nhận rủi ro theo thẩm quyền; cập nhật yêu cầu khi bằng chứng hoặc phản hồi người dùng cho thấy giả định ban đầu chưa đúng.
+1. **Confirm needs and scope**: who has the problem, in what context, what outcome is meaningful, and what is out of scope.
+2. **Review requirements**: each requirement has an ID, conditions, expected outcome, and verification method; unclear points are raised for clarification.
+3. **Define acceptance criteria**: criteria must be observable or measurable and agreed upon by responsible owners.
+4. **Design risk-based tests**: include happy paths, invalid data, boundary values, states, integrations, and relevant non-functional attributes.
+5. **Prepare environment and data**: specify version, configuration, data, permissions, and prerequisites so results are meaningful.
+6. **Execute and store evidence**: record actual results, status, supporting traces, and links to requirements, test cases, or defects.
+7. **Evaluate coverage and exceptions**: review requirements without tests, unrun tests, Blocked/Fail/Inconclusive results, and residual risks.
+8. **Decide and feed back**: decide to accept, fix defects, retest, or accept risk per authority; update requirements when evidence or user feedback shows initial assumptions were wrong.
 
-Trước quyết định phát hành, người đánh giá cần có khả năng lần theo một yêu cầu quan trọng đến tiêu chí, ca kiểm thử, lần chạy và bằng chứng tương ứng. Khi phát hiện lỗi, đường truy vết cũng phải giúp xác định nhu cầu nào bị ảnh hưởng và kiểm thử hồi quy nào cần thực hiện sau khi sửa.
+Before a release decision, reviewers must be able to trace a critical requirement to its criteria, test cases, execution run, and corresponding evidence. When defects are found, the traceability path must also help identify which needs are affected and which regression tests are needed after fixing.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-Hãy xem xét các câu hỏi sau khi lập hoặc đánh giá chiến lược kiểm thử:
+Review these questions when creating or evaluating a testing strategy:
 
-- Mỗi nhu cầu quan trọng có ít nhất một yêu cầu kỹ thuật cụ thể để hiện thực hóa không?
-- Mỗi yêu cầu có tiêu chí chấp nhận rõ ràng và có thể kiểm chứng không?
-- Mỗi tiêu chí có ca kiểm thử phù hợp, bao gồm điều kiện lỗi hoặc biên cần thiết không?
-- Mỗi kết quả kiểm thử có bằng chứng gắn với đúng phiên bản, môi trường và dữ liệu không?
-- Có thể truy ngược từ bằng chứng đến yêu cầu và nhu cầu mà nó hỗ trợ không?
-- Các yêu cầu rủi ro cao đã được kiểm tra đủ sâu chưa, và rủi ro còn lại đã được ghi nhận chưa?
-- Phản hồi của người dùng hoặc kết quả vận hành có làm thay đổi hiểu biết về nhu cầu ban đầu không?
+- Does every critical need have at least one concrete technical requirement realizing it?
+- Does every requirement have clear and verifiable acceptance criteria?
+- Does every criterion have suitable test cases, including necessary error or boundary conditions?
+- Does every test result have evidence tied to the right version, environment, and data?
+- Can you trace backward from evidence to the requirement and need it supports?
+- Have high-risk requirements been tested deeply enough, and are residual risks documented?
+- Has user feedback or operational data changed understanding of the initial need?
 
-## Kết luận
+## Conclusion
 
-Nhu cầu người dùng xác định lý do cần xây dựng tính năng; yêu cầu kỹ thuật chuyển nhu cầu thành điều hệ thống phải đáp ứng; bằng chứng kiểm thử cho thấy hệ thống đã phản hồi thế nào trong những điều kiện được ghi nhận. Chiến lược kiểm thử có hiệu quả khi ba yếu tố được liên kết hai chiều, có thể truy vết và đủ rõ để hỗ trợ quyết định. Khi đó, nhóm không chỉ biết một phép kiểm thử đã Pass hay Fail mà còn hiểu kết quả ấy có ý nghĩa gì đối với người dùng và chất lượng sản phẩm.
+User needs define why a feature must be built; technical requirements translate needs into what the system must satisfy; test evidence shows how the system responded under recorded conditions. A testing strategy is effective when all three elements are linked bidirectionally, traceable, and clear enough to support decisions. When that holds, the team not only knows whether a test passed or failed, but also understands what that result means for users and product quality.

@@ -1,43 +1,43 @@
-# web.xml mặc định và web.xml của từng ứng dụng
+# Default web.xml and Per-Application web.xml
 
-Apache Tomcat sử dụng deployment descriptor để xác định cách ứng dụng web được cấu hình và triển khai. Hai file cần phân biệt là **web.xml mặc định của Tomcat** tại **$CATALINA_BASE/conf/web.xml** và **web.xml riêng của ứng dụng** tại **WEB-INF/web.xml** bên trong WAR hoặc thư mục ứng dụng.
+Apache Tomcat uses deployment descriptors to determine how web applications are configured and deployed. Two files that must be distinguished are **Tomcat's default web.xml** at **$CATALINA_BASE/conf/web.xml** and the **application-specific web.xml** at **WEB-INF/web.xml** inside a WAR or application directory.
 
-File mặc định cung cấp cấu hình nền cho các web application trong một instance Tomcat. File trong WEB-INF mô tả servlet, Filter, Listener và các chính sách riêng của một ứng dụng. Tomcat kết hợp những khai báo này với metadata khác theo quy tắc của Servlet specification và phiên bản Tomcat đang chạy.
+The default file provides baseline configuration for web applications within a Tomcat instance. The file inside `WEB-INF` describes servlets, Filters, Listeners, and policies specific to a single application. Tomcat combines these declarations with other metadata according to the rules of the Servlet specification and the running Tomcat version.
 
-Hiểu đúng phạm vi hai file giúp tránh thay đổi cấu hình của nhiều ứng dụng khi chỉ cần sửa một ứng dụng. Nó cũng giúp chẩn đoán lỗi như servlet không được ánh xạ, Filter không chạy, JSP không được xử lý hoặc ứng dụng không triển khai được do descriptor không hợp lệ.
+Understanding the scope of both files helps avoid altering the configuration of many applications when only one application needs a change. It also helps diagnose issues such as unmapped servlets, Filters not executing, JSPs not being processed, or applications failing to deploy due to invalid descriptors.
 
-## 1. Deployment descriptor là gì?
+## 1. What Is a Deployment Descriptor?
 
-Deployment descriptor là tài liệu XML mô tả metadata của một ứng dụng web cho servlet container. Trong mô hình Servlet, descriptor chính có tên **web.xml** và nằm trong thư mục **WEB-INF** của ứng dụng.
+A deployment descriptor is an XML document describing a web application's metadata for the servlet container. In the Servlet model, the main descriptor is named **web.xml** and resides in the application's **WEB-INF** directory.
 
-Một descriptor có thể khai báo:
+A descriptor can declare:
 
-- Tên hiển thị và tham số khởi tạo ở phạm vi ứng dụng.
-- Servlet, lớp triển khai, tham số khởi tạo và servlet mapping.
-- Filter, lớp Filter, thứ tự và URL pattern áp dụng.
-- Listener nhận sự kiện vòng đời ứng dụng, session hoặc request.
-- Session timeout và cấu hình cookie session.
-- Welcome file, MIME type và error page.
-- Security constraint, login configuration và role.
-- Cách xử lý metadata như annotations và web fragments.
+- Display name and application-scoped initialization parameters.
+- Servlets, implementation classes, initialization parameters, and servlet mappings.
+- Filters, Filter classes, ordering, and applicable URL patterns.
+- Listeners receiving application, session, or request lifecycle events.
+- Session timeout and session cookie configuration.
+- Welcome files, MIME types, and error pages.
+- Security constraints, login configuration, and roles.
+- Metadata handling rules such as annotations and web fragments.
 
-Tomcat đọc và kiểm tra descriptor khi khởi động hoặc deploy ứng dụng. Nếu XML sai cấu trúc, sai namespace/version hoặc chứa khai báo không tương thích với Servlet API mà Tomcat hỗ trợ, ứng dụng có thể không khởi động được.
+Tomcat reads and validates the descriptor during startup or application deployment. If the XML is malformed, uses an incompatible namespace/version, or contains declarations incompatible with the Servlet API supported by Tomcat, the application may fail to start.
 
-## 2. Hai file web.xml nằm ở đâu?
+## 2. Where Are the Two web.xml Files Located?
 
-### 2.1. File mặc định của Tomcat
+### 2.1. Tomcat's Default File
 
-File mặc định thường nằm tại:
+The default file is typically located at:
 
 ~~~text
 $CATALINA_BASE/conf/web.xml
 ~~~
 
-Nếu không tách riêng CATALINA_BASE, đường dẫn này thường nằm dưới CATALINA_HOME. Đây là descriptor mặc định dùng chung cho các web application được triển khai trong instance Tomcat. File này thuộc cấu hình máy chủ, không nằm trong WAR và không đại diện cho một context path cụ thể.
+If `CATALINA_BASE` is not separated, this path usually resides under `CATALINA_HOME`. This is the default descriptor shared by web applications deployed in the Tomcat instance. This file belongs to server configuration, does not live inside a WAR, and does not represent a specific context path.
 
-### 2.2. File của từng ứng dụng
+### 2.2. Per-Application File
 
-Descriptor riêng của ứng dụng nằm tại:
+The application-specific descriptor is located at:
 
 ~~~text
 orders.war
@@ -47,40 +47,40 @@ orders.war
     └── lib/
 ~~~
 
-Nếu ứng dụng được giải nén trong thư mục webapps, đường dẫn tương ứng có thể là:
+If the application is unpacked in the `webapps` directory, the corresponding path may be:
 
 ~~~text
 $CATALINA_BASE/webapps/orders/WEB-INF/web.xml
 ~~~
 
-File này thuộc ứng dụng Orders. Ứng dụng Admin có thể có descriptor riêng tại **webapps/admin/WEB-INF/web.xml**.
+This file belongs to the Orders application. The Admin application can have its own descriptor at **webapps/admin/WEB-INF/web.xml**.
 
-WAR là một gói triển khai. Khi đóng gói, WEB-INF/web.xml phải nằm đúng vị trí và tên file. Nội dung trong WEB-INF không được phục vụ trực tiếp như tài nguyên công khai cho trình duyệt.
+A WAR is a deployment package. When packaged, `WEB-INF/web.xml` must reside at the exact path and filename. Contents inside `WEB-INF` are not served directly as public resources to browsers.
 
-### 2.3. So sánh phạm vi
+### 2.3. Scope Comparison
 
-| Tiêu chí | web.xml mặc định | web.xml của ứng dụng |
+| Criterion | Default web.xml | Application web.xml |
 |---|---|---|
-| Vị trí | $CATALINA_BASE/conf/web.xml | WEB-INF/web.xml trong ứng dụng |
-| Phạm vi | Các web application trong instance Tomcat | Một web application |
-| Người quản lý | Người vận hành Tomcat | Nhóm phát triển/đóng gói ứng dụng |
-| Mục đích | Cung cấp thiết lập nền của container | Khai báo servlet, Filter, Listener và chính sách riêng |
-| Ví dụ | DefaultServlet, JspServlet, MIME mappings và welcome files mặc định | OrderServlet, AuthenticationFilter, session timeout của Orders |
-| Phạm vi ảnh hưởng khi sửa | Có thể ảnh hưởng nhiều ứng dụng | Chủ yếu ảnh hưởng ứng dụng chứa file |
+| Location | $CATALINA_BASE/conf/web.xml | WEB-INF/web.xml inside the application |
+| Scope | Web applications in the Tomcat instance | A single web application |
+| Managed by | Tomcat operator | Application development/packaging team |
+| Purpose | Provides container baseline settings | Declares servlets, Filters, Listeners, and custom policies |
+| Examples | DefaultServlet, JspServlet, default MIME mappings and welcome files | OrderServlet, AuthenticationFilter, Orders session timeout |
+| Blast radius when edited | Can affect multiple applications | Primarily affects the application containing the file |
 
-Tên file giống nhau nhưng phạm vi áp dụng khác nhau. Cần xác định chính xác đường dẫn trước khi chỉnh sửa.
+The filenames are identical, but their scopes of application differ. Verify the exact path before editing.
 
-web.xml cũng không phải **server.xml** hay Context descriptor. server.xml cấu hình các thành phần cấp máy chủ như Server, Service, Connector và Engine; Context descriptor cấu hình thuộc tính riêng của một web application trong Tomcat. web.xml tập trung vào metadata theo mô hình Servlet, chẳng hạn servlet, Filter, Listener và URL mapping.
+`web.xml` is also neither **server.xml** nor a Context descriptor. `server.xml` configures server-level components such as Server, Service, Connector, and Engine; a Context descriptor configures Tomcat-specific properties of a web application. `web.xml` focuses on Servlet-model metadata such as servlets, Filters, Listeners, and URL mappings.
 
-## 3. web.xml mặc định cung cấp điều gì?
+## 3. What Does the Default web.xml Provide?
 
-Tomcat phân phối sẵn file conf/web.xml. Nội dung chính xác thay đổi theo nhánh và phiên bản Tomcat, vì descriptor này đi cùng cấu hình mặc định của servlet container.
+Tomcat ships a prebuilt `conf/web.xml`. Its exact contents vary by Tomcat branch and version because this descriptor accompanies the servlet container's default configuration.
 
-### 3.1. DefaultServlet và tài nguyên tĩnh
+### 3.1. DefaultServlet and Static Resources
 
-DefaultServlet của Tomcat thường được khai báo với servlet name là **default** và mapping **/**. Nó phục vụ tài nguyên tĩnh trong ứng dụng như HTML, CSS, JavaScript, hình ảnh và file tải xuống được phép truy cập.
+Tomcat's `DefaultServlet` is typically declared with servlet name **default** and mapping **/**. It serves static resources in the application such as HTML, CSS, JavaScript, images, and permitted downloadable files.
 
-Một đoạn cấu hình minh họa:
+An illustrative configuration snippet:
 
 ~~~xml
 <servlet>
@@ -97,21 +97,21 @@ Một đoạn cấu hình minh họa:
 </servlet-mapping>
 ~~~
 
-Đây là đoạn trích để giải thích ý nghĩa, không phải toàn bộ file mặc định. Descriptor đi kèm bản phân phối Tomcat có thể có thêm init-param và thiết lập bảo vệ tài nguyên.
+This excerpt explains the meaning and is not the entire default file. The descriptor distributed with Tomcat may include additional `init-param` entries and resource protection settings.
 
-Khi ứng dụng không khai báo servlet mapping cụ thể cho một đường dẫn, mapping mặc định có thể giúp Tomcat xử lý yêu cầu tài nguyên tĩnh. Nếu ứng dụng tự khai báo servlet mapping **/**, cần hiểu rõ servlet đó sẽ đảm nhiệm vai trò xử lý đường dẫn mặc định của ứng dụng.
+When an application does not declare a specific servlet mapping for a path, the default mapping lets Tomcat handle static resource requests. If an application declares its own **/** servlet mapping, be aware that its servlet will take over handling the application's default path.
 
-### 3.2. JspServlet và xử lý JSP
+### 3.2. JspServlet and JSP Processing
 
-Tomcat tích hợp Jasper để xử lý JSP. File mặc định thường khai báo servlet xử lý JSP với lớp:
+Tomcat embeds Jasper to process JSPs. The default file typically declares the JSP handling servlet with the class:
 
 ~~~text
 org.apache.jasper.servlet.JspServlet
 ~~~
 
-và mapping cho các phần mở rộng JSP như **\*.jsp** hoặc **\*.jspx**.
+and mappings for JSP extensions such as **\*.jsp** or **\*.jspx**.
 
-Đoạn cấu hình minh họa:
+Illustrative configuration snippet:
 
 ~~~xml
 <servlet>
@@ -128,35 +128,35 @@ và mapping cho các phần mở rộng JSP như **\*.jsp** hoặc **\*.jspx**.
 </servlet-mapping>
 ~~~
 
-Khi request được ánh xạ đến JspServlet, Jasper dịch và biên dịch JSP thành servlet Java khi cần. Servlet được sinh ra vẫn chạy bên trong Catalina.
+When a request maps to `JspServlet`, Jasper translates and compiles the JSP into a Java servlet as needed. The generated servlet still runs inside Catalina.
 
-### 3.3. MIME mappings và welcome files
+### 3.3. MIME Mappings and Welcome Files
 
-File mặc định thường chứa MIME mapping để xác định Content-Type phù hợp với phần mở rộng file, ví dụ CSS, JavaScript, PNG hoặc PDF.
+The default file typically includes MIME mappings to determine the appropriate `Content-Type` for file extensions such as CSS, JavaScript, PNG, or PDF.
 
-Nó cũng có thể cung cấp danh sách welcome file như **index.html** hoặc **index.jsp**. Khi request trỏ đến một thư mục ứng dụng, container có thể tìm các welcome file theo thứ tự cấu hình.
+It may also provide a welcome file list such as **index.html** or **index.jsp**. When a request targets an application directory, the container searches for welcome files in the configured order.
 
-Nếu ứng dụng cần MIME type riêng hoặc welcome file riêng, có thể khai báo trong WEB-INF/web.xml của chính ứng dụng.
+If an application needs custom MIME types or custom welcome files, they can be declared in the application's own `WEB-INF/web.xml`.
 
-### 3.4. Các thiết lập nền khác
+### 3.4. Other Baseline Settings
 
-Tùy phiên bản và cấu hình phân phối, file mặc định còn có thể chứa:
+Depending on the version and distribution configuration, the default file may also contain:
 
-- Session timeout mặc định.
-- Các khai báo servlet và mapping tiêu chuẩn của Tomcat.
-- Các tham số init mặc định cho servlet tích hợp.
-- Các MIME mapping bổ sung.
-- Welcome file mặc định.
+- Default session timeout.
+- Standard Tomcat servlet and mapping declarations.
+- Default init parameters for built-in servlets.
+- Additional MIME mappings.
+- Default welcome files.
 
-Không nên chép conf/web.xml từ phiên bản Tomcat khác vào instance đang chạy. Khi nâng cấp, hãy xem file mặc định đi cùng đúng phiên bản để biết những giá trị và mapping mà container cung cấp.
+Do not copy `conf/web.xml` from another Tomcat version into a running instance. When upgrading, inspect the default file shipped with the exact version to see what values and mappings the container provides.
 
-## 4. web.xml của ứng dụng khai báo điều gì?
+## 4. What Does the Application's web.xml Declare?
 
-File WEB-INF/web.xml mô tả cách một ứng dụng web cụ thể hoạt động. Ví dụ, ứng dụng Orders có thể cần một Filter xác thực, một Listener khởi tạo tài nguyên, một Servlet xử lý API, session timeout riêng và error page riêng.
+`WEB-INF/web.xml` describes how a specific web application behaves. For example, the Orders application might need an authentication Filter, a resource-initializing Listener, an API-handling Servlet, a custom session timeout, and custom error pages.
 
-### 4.1. Thông tin và tham số ứng dụng
+### 4.1. Application Information and Parameters
 
-Ví dụ:
+Example:
 
 ~~~xml
 <display-name>Orders Application</display-name>
@@ -167,22 +167,22 @@ Ví dụ:
 </context-param>
 ~~~
 
-**display-name** là tên hiển thị của ứng dụng trong các công cụ quản trị phù hợp.
+**display-name** is the application's display name in compatible administration tools.
 
-**context-param** khai báo tham số ở phạm vi ServletContext. Ứng dụng có thể đọc giá trị bằng:
+**context-param** declares a parameter at the `ServletContext` scope. The application can read the value via:
 
 ~~~java
 String mode = getServletContext()
         .getInitParameter("orders.mode");
 ~~~
 
-Context parameter phù hợp với giá trị cấu hình chung của ứng dụng. Tham số riêng cho một servlet nên được khai báo trong phần init-param của servlet đó.
+Context parameters are suitable for application-wide configuration values. Parameters specific to a single servlet should be declared in that servlet's `init-param` section.
 
 ### 4.2. Listener
 
-Listener nhận các sự kiện trong vòng đời ứng dụng, session hoặc request theo interface mà nó triển khai.
+Listeners receive events in the application, session, or request lifecycle according to the interface they implement.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <listener>
@@ -192,7 +192,7 @@ Ví dụ:
 </listener>
 ~~~
 
-Một listener triển khai **ServletContextListener** có thể nhận sự kiện khi ứng dụng được khởi tạo hoặc hủy:
+A listener implementing **ServletContextListener** can receive events when the application is initialized or destroyed:
 
 ~~~java
 public class ApplicationLifecycleListener
@@ -214,11 +214,11 @@ public class ApplicationLifecycleListener
 }
 ~~~
 
-Listener thích hợp cho các công việc vòng đời cần thiết, ví dụ kiểm tra cấu hình hoặc khởi tạo thành phần ứng dụng. Không nên dùng listener để tạo các thread không được quản lý hoặc tài nguyên không được giải phóng khi ứng dụng dừng.
+Listeners are suitable for necessary lifecycle tasks, such as validating configuration or initializing application components. Do not use listeners to spawn unmanaged threads or hold resources that are not released when the application stops.
 
-### 4.3. Filter và Filter mapping
+### 4.3. Filter and Filter Mapping
 
-Filter thực hiện xử lý chung trước hoặc sau servlet. Ví dụ, ứng dụng có Filter xác thực:
+Filters perform cross-cutting processing before or after a servlet. For example, an application has an authentication Filter:
 
 ~~~xml
 <filter>
@@ -236,13 +236,13 @@ Filter thực hiện xử lý chung trước hoặc sau servlet. Ví dụ, ứng
 </filter-mapping>
 ~~~
 
-Filter mapping xác định request nào đi qua Filter. Có thể dùng URL pattern hoặc servlet name. Các dispatcher type như **REQUEST**, **FORWARD**, **INCLUDE**, **ERROR** và **ASYNC** quyết định loại dispatch nào kích hoạt Filter.
+Filter mapping determines which requests pass through the Filter. It can use a URL pattern or a servlet name. Dispatcher types such as **REQUEST**, **FORWARD**, **INCLUDE**, **ERROR**, and **ASYNC** determine which dispatch types trigger the Filter.
 
-Thứ tự các khai báo filter-mapping trong descriptor có ý nghĩa đối với thứ tự Filter trong chain khi nhiều Filter cùng khớp request. Vì vậy, cần sắp xếp theo logic xử lý, ví dụ correlation/logging, xác thực rồi phân quyền, nếu đó là thứ tự mong muốn của ứng dụng.
+The order of `filter-mapping` declarations in the descriptor matters for the Filter order in the chain when multiple Filters match a request. Therefore, arrange them according to processing logic—such as correlation/logging, authentication, then authorization—if that is the application's desired order.
 
-### 4.4. Servlet và servlet mapping
+### 4.4. Servlet and Servlet Mapping
 
-Ví dụ khai báo servlet xử lý API:
+Example declaration of an API-handling servlet:
 
 ~~~xml
 <servlet>
@@ -264,20 +264,20 @@ Ví dụ khai báo servlet xử lý API:
 </servlet-mapping>
 ~~~
 
-Các thành phần cần hiểu:
+Elements to understand:
 
-- **servlet-name** là tên định danh dùng để liên kết servlet với servlet-mapping.
-- **servlet-class** là lớp triển khai servlet.
-- **init-param** là tham số khởi tạo riêng của servlet.
-- **load-on-startup** yêu cầu container khởi tạo servlet khi ứng dụng khởi động; giá trị số xác định thứ tự tương đối giữa các servlet cần khởi tạo sớm.
-- **async-supported** cho biết servlet có hỗ trợ xử lý bất đồng bộ theo Servlet API hay không.
-- **servlet-mapping** liên kết URL pattern với servlet.
+- **servlet-name** is the identifier used to link the servlet with `servlet-mapping`.
+- **servlet-class** is the servlet implementation class.
+- **init-param** is an initialization parameter specific to the servlet.
+- **load-on-startup** instructs the container to initialize the servlet at application startup; the numeric value determines relative order among early-initialized servlets.
+- **async-supported** indicates whether the servlet supports asynchronous processing per the Servlet API.
+- **servlet-mapping** binds a URL pattern to the servlet.
 
-Khai báo servlet trong web.xml không có nghĩa là mọi request đều đi đến servlet đó. URL phải khớp mapping theo quy tắc của Servlet specification.
+Declaring a servlet in `web.xml` does not mean every request goes to that servlet. The URL must match the mapping according to the rules of the Servlet specification.
 
-### 4.5. Session, cookie và timeout
+### 4.5. Session, Cookies, and Timeout
 
-Ứng dụng có thể cấu hình session timeout riêng:
+An application can configure its own session timeout:
 
 ~~~xml
 <session-config>
@@ -289,15 +289,15 @@ Khai báo servlet trong web.xml không có nghĩa là mọi request đều đi �
 </session-config>
 ~~~
 
-**session-timeout** được tính bằng phút. Giá trị **30** biểu thị thời gian không hoạt động tối đa trước khi session hết hạn theo cơ chế container.
+**session-timeout** is measured in minutes. A value of **30** specifies the maximum inactivity period before the session expires under the container's mechanism.
 
-**http-only** hạn chế JavaScript phía trình duyệt đọc cookie session. **secure** yêu cầu cookie chỉ được gửi qua kết nối bảo mật. Khi bật secure, cần bảo đảm ứng dụng thực sự được truy cập qua HTTPS hoặc Tomcat nhận biết đúng scheme/secure state sau reverse proxy.
+**http-only** restricts browser-side JavaScript from reading the session cookie. **secure** requires the cookie to be sent only over a secure connection. When enabling `secure`, ensure the application is actually accessed over HTTPS or Tomcat properly recognizes the scheme/secure state behind a reverse proxy.
 
-Session timeout không phải thời gian tối đa cho một request. Nó liên quan đến thời gian không hoạt động của session.
+Session timeout is not the maximum duration of a single request. It relates to session inactivity duration.
 
-### 4.6. Error page và welcome file
+### 4.6. Error Pages and Welcome Files
 
-Ứng dụng có thể khai báo trang lỗi riêng:
+An application can declare custom error pages:
 
 ~~~xml
 <error-page>
@@ -311,9 +311,9 @@ Session timeout không phải thời gian tối đa cho một request. Nó liên
 </error-page>
 ~~~
 
-Error page có thể được chọn theo HTTP status code hoặc exception type. Trang lỗi cần tránh làm lộ stack trace, thông tin hệ thống hoặc dữ liệu nhạy cảm ra client.
+Error pages can be selected by HTTP status code or exception type. Error pages should avoid exposing stack traces, system details, or sensitive data to clients.
 
-Welcome file cũng có thể được cấu hình theo nhu cầu:
+Welcome files can also be configured as needed:
 
 ~~~xml
 <welcome-file-list>
@@ -322,23 +322,23 @@ Welcome file cũng có thể được cấu hình theo nhu cầu:
 </welcome-file-list>
 ~~~
 
-Tomcat sử dụng danh sách welcome file khi request đến thư mục thay vì một tài nguyên cụ thể.
+Tomcat uses the welcome file list when a request targets a directory instead of a specific resource.
 
-## 5. Cách Tomcat kết hợp descriptor mặc định và descriptor ứng dụng
+## 5. How Tomcat Merges the Default Descriptor and Application Descriptor
 
-Khi triển khai ứng dụng, Tomcat đọc cấu hình mặc định của container và descriptor của ứng dụng, sau đó kết hợp chúng với các metadata khác được Servlet specification cho phép.
+When deploying an application, Tomcat reads the container's default configuration and the application's descriptor, then combines them with other metadata permitted by the Servlet specification.
 
-Có thể hình dung theo thứ tự khái niệm:
+This can be visualized conceptually in the following order:
 
 ~~~mermaid
 flowchart TB
     Default["$CATALINA_BASE/conf/web.xml<br/>Default descriptor"]
     App["WEB-INF/web.xml<br/>Application descriptor"]
-    Fragments["web-fragment.xml<br/>trong thư viện"]
-    Annotations["Servlet annotations<br/>nếu được phép xử lý"]
-    Merge["Quá trình hợp nhất metadata<br/>theo Servlet specification"]
-    Effective["Cấu hình triển khai hiệu lực"]
-    Runtime["Tomcat tạo Context, Servlet,<br/>Filter, Listener và mappings"]
+    Fragments["web-fragment.xml<br/>inside libraries"]
+    Annotations["Servlet annotations<br/>if processing is enabled"]
+    Merge["Metadata merging process<br/>per Servlet specification"]
+    Effective["Effective deployment configuration"]
+    Runtime["Tomcat creates Context, Servlets,<br/>Filters, Listeners, and mappings"]
 
     Default --> Merge
     App --> Merge
@@ -348,25 +348,25 @@ flowchart TB
     Effective --> Runtime
 ~~~
 
-Đây là sơ đồ khái niệm, không phải lời khẳng định rằng mọi nguồn metadata luôn được xử lý giống nhau ở mọi phiên bản. Việc xử lý fragments và annotations phụ thuộc phiên bản Servlet, descriptor, thứ tự fragment và cấu hình quét của container.
+This is a conceptual diagram, not a guarantee that all metadata sources are always processed identically across all versions. Processing of fragments and annotations depends on the Servlet version, descriptor, fragment ordering, and container scanning configuration.
 
-Một số nguyên tắc cần nhớ:
+Key principles to remember:
 
-1. Descriptor mặc định cung cấp cấu hình nền cho ứng dụng.
-2. Descriptor trong WEB-INF mô tả cấu hình cụ thể của ứng dụng và có thể thay đổi các thiết lập mặc định trong phạm vi mà quy tắc hợp nhất cho phép.
-3. Các khai báo có cùng tên định danh, URL pattern hoặc loại metadata có quy tắc kết hợp và xung đột riêng. Không nên giả định mọi phần tử XML đều được ghi đè theo cùng một cách.
-4. **web-fragment.xml** trong thư viện JAR và annotations có thể bổ sung metadata nếu ứng dụng/descriptor cho phép container xử lý.
-5. Nếu có khai báo xung đột hoặc không hợp lệ, quá trình triển khai có thể thất bại thay vì chọn tùy ý một giá trị.
+1. The default descriptor provides baseline configuration for applications.
+2. The descriptor in `WEB-INF` describes application-specific configuration and can alter default settings within the bounds permitted by merging rules.
+3. Declarations sharing the same identifier, URL pattern, or metadata type have specific merging and conflict rules. Do not assume every XML element is overridden in the same way.
+4. **web-fragment.xml** in JAR libraries and annotations can contribute metadata if the application/descriptor allows the container to process them.
+5. If conflicting or invalid declarations exist, deployment may fail rather than arbitrarily picking one value.
 
-Khi cần xác định cấu hình hiệu lực, hãy kiểm tra descriptor mặc định của đúng phiên bản Tomcat, WEB-INF/web.xml, các fragment trong thư viện và log deploy. Không nên chỉ nhìn một file rồi kết luận toàn bộ cấu hình cuối cùng.
+When determining the effective configuration, check the default descriptor of the exact Tomcat version, `WEB-INF/web.xml`, fragments inside libraries, and deployment logs. Do not inspect just one file and assume the entire final configuration.
 
-## 6. web-fragment.xml và annotations liên quan thế nào?
+## 6. How Do web-fragment.xml and Annotations Relate?
 
-Từ Servlet 3.0, ứng dụng có thêm các cách khai báo metadata bên cạnh web.xml.
+Since Servlet 3.0, applications have additional ways to declare metadata alongside `web.xml`.
 
 ### 6.1. Annotations
 
-Một servlet có thể được khai báo bằng annotation:
+A servlet can be declared with an annotation:
 
 ~~~java
 @WebServlet(
@@ -385,13 +385,13 @@ public class HealthServlet extends HttpServlet {
 }
 ~~~
 
-Filter và Listener cũng có annotations tương ứng như **@WebFilter** và **@WebListener**.
+Filters and Listeners also have corresponding annotations such as **@WebFilter** and **@WebListener**.
 
-Annotations giúp giảm XML cho ứng dụng nhỏ hoặc cấu hình đơn giản. Với ứng dụng cần kiểm soát thứ tự Filter, mapping phức tạp hoặc cấu hình tập trung, web.xml vẫn hữu ích.
+Annotations help reduce XML for small applications or simple setups. For applications requiring strict control over Filter order, complex mappings, or centralized configuration, `web.xml` remains useful.
 
 ### 6.2. web-fragment.xml
 
-Thư viện web có thể đóng gói descriptor tại:
+A web library can package a descriptor at:
 
 ~~~text
 some-library.jar
@@ -399,40 +399,40 @@ some-library.jar
     └── web-fragment.xml
 ~~~
 
-Fragment cho phép thư viện khai báo servlet, Filter, Listener hoặc metadata cần thiết mà không buộc ứng dụng phải sao chép toàn bộ cấu hình vào web.xml.
+Fragments allow a library to declare servlets, Filters, Listeners, or required metadata without forcing the application to duplicate all configuration in `web.xml`.
 
-Nếu nhiều thư viện cung cấp fragment, thứ tự xử lý có thể ảnh hưởng kết quả hợp nhất. Ứng dụng có thể kiểm soát thứ tự bằng cơ chế ordering của Servlet specification, ví dụ phần tử **absolute-ordering** trong web.xml.
+If multiple libraries provide fragments, processing order can affect the merged result. Applications can control ordering via Servlet specification ordering mechanisms, such as the **absolute-ordering** element in `web.xml`.
 
 ### 6.3. metadata-complete
 
-Thuộc tính **metadata-complete** trong phần tử gốc web-app cho biết descriptor đã mô tả đầy đủ metadata theo nghĩa của Servlet specification. Khi đặt **true**, container bỏ qua các nguồn metadata mà đặc tả yêu cầu bỏ qua, bao gồm việc quét annotations và web fragments tương ứng.
+The **metadata-complete** attribute on the root `web-app` element indicates that the descriptor provides complete metadata as defined by the Servlet specification. When set to **true**, the container skips metadata sources mandated by the specification, including scanning corresponding annotations and web fragments.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <web-app
     xmlns="https://jakarta.ee/xml/ns/jakartaee"
     version="6.0"
     metadata-complete="true">
-    <!-- Các khai báo được mô tả trực tiếp trong descriptor -->
+    <!-- Declarations are described directly in the descriptor -->
 </web-app>
 ~~~
 
-Không bật **metadata-complete="true"** chỉ để “tối ưu khởi động” nếu ứng dụng còn phụ thuộc vào **@WebServlet**, **@WebFilter**, **@WebListener** hoặc web fragments. Các thành phần được khai báo qua những cơ chế bị bỏ qua có thể không xuất hiện trong cấu hình hiệu lực.
+Do not enable **metadata-complete="true"** just to "optimize startup" if the application still relies on **@WebServlet**, **@WebFilter**, **@WebListener**, or web fragments. Components declared through those skipped mechanisms may not appear in the effective configuration.
 
-## 7. Chọn namespace và version đúng với Tomcat
+## 7. Choosing the Right Namespace and Version for Tomcat
 
-Descriptor phải tương thích với Servlet API mà phiên bản Tomcat hỗ trợ.
+The descriptor must be compatible with the Servlet API supported by the Tomcat version.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-| Dòng Tomcat | Servlet API | Namespace Java |
+| Tomcat branch | Servlet API | Java namespace |
 |---|---|---|
 | Tomcat 9 | Servlet 4.0 | javax.servlet |
 | Tomcat 10.1 | Servlet 6.0 | jakarta.servlet |
 | Tomcat 11 | Servlet 6.1 | jakarta.servlet |
 
-Ví dụ web.xml cho một ứng dụng trên Tomcat 10.1 dùng namespace Jakarta EE:
+Example `web.xml` for an application on Tomcat 10.1 using the Jakarta EE namespace:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -449,13 +449,13 @@ Ví dụ web.xml cho một ứng dụng trên Tomcat 10.1 dùng namespace Jakart
 </web-app>
 ~~~
 
-Ứng dụng nhắm đến Tomcat 9 dùng descriptor và API thuộc thế hệ Java EE tương ứng, ví dụ Servlet 4.0 với namespace XML **http://xmlns.jcp.org/xml/ns/javaee** và lớp Java **javax.servlet.***.
+Applications targeting Tomcat 9 use descriptors and APIs from the corresponding Java EE generation, such as Servlet 4.0 with XML namespace **http://xmlns.jcp.org/xml/ns/javaee** and Java classes **javax.servlet.***.
 
-Khi chuyển từ Tomcat 9 sang Tomcat 10+, không chỉ đổi namespace trong web.xml. Mã nguồn, dependency, Filter, Listener, Servlet và các thư viện tích hợp cũng cần tương thích với **jakarta.servlet.***. Không được trộn API **javax.servlet** và **jakarta.servlet** trong cùng một ứng dụng như thể chúng có thể thay thế trực tiếp cho nhau.
+When migrating from Tomcat 9 to Tomcat 10+, do not just change the namespace in `web.xml`. Source code, dependencies, Filters, Listeners, Servlets, and integrated libraries must also be compatible with **jakarta.servlet.***. Do not mix **javax.servlet** and **jakarta.servlet** APIs within the same application as if they were directly interchangeable.
 
-## 8. Ví dụ một web.xml hoàn chỉnh cho ứng dụng Orders
+## 8. Complete web.xml Example for the Orders Application
 
-Ví dụ sau dùng Servlet 6.0 và namespace Jakarta EE, phù hợp làm mẫu cho ứng dụng nhắm đến Tomcat 10.1. Lớp Java phải tồn tại trong ứng dụng hoặc thư viện được đóng gói và phải triển khai đúng interface tương ứng.
+The following example uses Servlet 6.0 and the Jakarta EE namespace, suitable as a template for applications targeting Tomcat 10.1. Java classes must exist in the application or packaged libraries and implement the corresponding interfaces.
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -528,60 +528,60 @@ Ví dụ sau dùng Servlet 6.0 và namespace Jakarta EE, phù hợp làm mẫu c
 </web-app>
 ~~~
 
-Ví dụ thể hiện các khai báo thường gặp trong một ứng dụng. Khi đưa vào production, cần bổ sung các khai báo bảo mật, CORS, error handling và tài nguyên phù hợp với yêu cầu thực tế. Đặc biệt, bật cookie secure khi ứng dụng được truy cập qua HTTPS và Tomcat nhận diện đúng kết nối bảo mật.
+This example shows typical declarations in an application. Before going to production, add security, CORS, error handling, and resource declarations matching real requirements. Specifically, enable the `secure` cookie flag when the application is accessed over HTTPS and Tomcat properly detects the secure connection.
 
-## 9. Quy trình đọc và kiểm tra cấu hình web.xml
+## 9. Procedure for Reading and Verifying web.xml Configuration
 
-Khi một ứng dụng deploy không đúng, hãy kiểm tra theo thứ tự:
+When an application fails to deploy properly, inspect in order:
 
-1. Xác định Tomcat đang chạy với CATALINA_BASE nào.
-2. Đọc file conf/web.xml thuộc đúng CATALINA_BASE và đúng phiên bản Tomcat.
-3. Mở WAR hoặc thư mục ứng dụng, xác nhận file nằm đúng tại WEB-INF/web.xml.
-4. Kiểm tra namespace, version, schema và cấu trúc XML.
-5. Kiểm tra servlet-name, filter-name và tên lớp được khai báo có khớp với artifact đã đóng gói.
-6. Kiểm tra URL pattern và thứ tự Filter mapping.
-7. Kiểm tra metadata-complete, web fragments và annotations nếu thành phần được khai báo không xuất hiện.
-8. Đọc log triển khai để tìm lỗi parse, class loading, duplicate mapping hoặc thiếu dependency.
-9. Gửi request kiểm tra vào đúng Host, context path và URL pattern.
-10. Xác nhận response, access log và application log khớp với đường đi dự kiến.
+1. Identify which `CATALINA_BASE` Tomcat is running with.
+2. Read `conf/web.xml` belonging to the right `CATALINA_BASE` and Tomcat version.
+3. Open the WAR or application directory and confirm the file is located at `WEB-INF/web.xml`.
+4. Check namespace, version, schema, and XML structure.
+5. Verify declared `servlet-name`, `filter-name`, and class names match the packaged artifact.
+6. Check URL patterns and Filter mapping order.
+7. Check `metadata-complete`, web fragments, and annotations if declared components do not appear.
+8. Read deployment logs for parse errors, class loading issues, duplicate mappings, or missing dependencies.
+9. Send test requests to the right Host, context path, and URL pattern.
+10. Verify the response, access log, and application log match the expected path.
 
-Không nên chỉnh conf/web.xml để sửa lỗi riêng của một ứng dụng nếu chưa xác định tác động lên các ứng dụng khác. Nếu cấu hình chỉ dành cho Orders, hãy đặt nó trong descriptor của Orders.
+Do not edit `conf/web.xml` to fix an issue specific to one application without assessing its impact on other applications. If a setting is only for Orders, put it in Orders' descriptor.
 
-## 10. Các lỗi thường gặp và cách khoanh vùng
+## 10. Common Errors and Troubleshooting
 
-| Dấu hiệu | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | Verification step |
 |---|---|---|
-| Ứng dụng không deploy | XML sai, schema/version không phù hợp | Đọc log ContextConfig và kiểm tra descriptor |
-| Servlet không được gọi | Thiếu hoặc sai servlet mapping | Kiểm tra servlet-name, URL pattern và request URI |
-| Static file trả về 404 | Mapping DefaultServlet bị thay đổi hoặc đường dẫn tài nguyên sai | Kiểm tra default mapping, app mapping và vị trí file |
-| JSP không được xử lý | JspServlet mapping hoặc JSP support không hoạt động | Kiểm tra default web.xml, Jasper và log biên dịch JSP |
-| Filter không chạy | Filter mapping không khớp URL hoặc dispatcher type | Kiểm tra filter-name, URL pattern, dispatcher và thứ tự |
-| Annotation không có hiệu lực | metadata-complete hoặc cấu hình quét metadata | Kiểm tra web.xml và web-fragment |
-| Session timeout khác mong đợi | Thiết lập session-config hiệu lực khác với dự kiến | Kiểm tra descriptor và ứng dụng có gọi setMaxInactiveInterval hay không |
-| MIME type sai | Thiếu hoặc mapping MIME bị thay đổi | Kiểm tra MIME mapping mặc định và của ứng dụng |
-| Welcome page không xuất hiện | Welcome file không tồn tại hoặc cấu hình không phù hợp | Kiểm tra welcome-file-list và tài nguyên thực tế |
-| Lỗi ClassNotFoundException | Tên lớp trong descriptor sai hoặc dependency không được đóng gói | Kiểm tra WEB-INF/classes, WEB-INF/lib và log class loading |
-| Filter/Servlet bị khởi tạo lỗi | Constructor, init hoặc dependency thất bại | Kiểm tra stack trace và init-param |
-| Lỗi khi dùng javax/jakarta | Ứng dụng và Tomcat không cùng thế hệ Servlet API | Kiểm tra import, dependency và descriptor namespace/version |
+| Application fails to deploy | Malformed XML, incompatible schema/version | Read `ContextConfig` logs and validate descriptor |
+| Servlet is not invoked | Missing or incorrect servlet mapping | Check `servlet-name`, URL pattern, and request URI |
+| Static files return 404 | `DefaultServlet` mapping changed or wrong resource path | Check default mapping, app mapping, and file location |
+| JSPs are not processed | `JspServlet` mapping or JSP support not working | Check default `web.xml`, Jasper, and JSP compilation logs |
+| Filter does not run | Filter mapping does not match URL or dispatcher type | Check `filter-name`, URL pattern, dispatcher, and ordering |
+| Annotations have no effect | `metadata-complete` or metadata scanning configuration | Check `web.xml` and `web-fragment` |
+| Session timeout differs from expected | Effective `session-config` differs from expectation | Check descriptor and whether app calls `setMaxInactiveInterval` |
+| Wrong MIME type | Missing or altered MIME mapping | Check default and application MIME mappings |
+| Welcome page does not appear | Welcome file missing or misconfigured | Check `welcome-file-list` and actual resources |
+| ClassNotFoundException error | Class name in descriptor is wrong or dependency not packaged | Check `WEB-INF/classes`, `WEB-INF/lib`, and class loading logs |
+| Filter/Servlet fails initialization | Constructor, `init`, or dependency fails | Check stack trace and `init-param` |
+| Errors using javax/jakarta | Application and Tomcat do not share the same Servlet API generation | Check imports, dependencies, and descriptor namespace/version |
 
-Một số lỗi chỉ xuất hiện khi deploy vì Tomcat phải parse descriptor và khởi tạo thành phần trước khi phục vụ request. Vì vậy, hãy kiểm tra log startup/deploy ngay cả khi lỗi quan sát được ở trình duyệt chỉ là 404 hoặc 500.
+Some errors only surface during deployment because Tomcat must parse descriptors and initialize components before serving requests. Therefore, check startup/deploy logs even when the symptom observed in the browser is only a 404 or 500.
 
-## 11. Thực hành: cấu hình riêng cho một ứng dụng
+## 11. Practice: Configuring a Single Application Separately
 
-Giả sử Tomcat có hai ứng dụng:
+Suppose Tomcat has two applications:
 
-- Orders chạy tại context path **/orders**.
-- Admin chạy tại context path **/admin**.
+- Orders runs at context path **/orders**.
+- Admin runs at context path **/admin**.
 
-Cả hai cùng dùng file mặc định của Tomcat, nhưng mỗi ứng dụng có descriptor riêng.
+Both use Tomcat's default file, but each application has its own descriptor.
 
-Yêu cầu:
+Requirements:
 
-- Orders cần AuthenticationFilter áp dụng cho **/api/***, session timeout 30 phút và welcome file **index.html**.
-- Admin cần session timeout 10 phút và error page 403 riêng.
-- Các ứng dụng vẫn dùng cơ chế phục vụ static resource và JSP mặc định của Tomcat nếu không có khai báo thay thế.
+- Orders needs `AuthenticationFilter` applied to **/api/***, a 30-minute session timeout, and welcome file **index.html**.
+- Admin needs a 10-minute session timeout and a custom 403 error page.
+- Both applications continue using Tomcat's default static resource and JSP handling unless overridden.
 
-Có thể tổ chức:
+You can organize them as:
 
 ~~~text
 $CATALINA_BASE/
@@ -597,35 +597,34 @@ webapps/
         └── web.xml
 ~~~
 
-Trong **orders/WEB-INF/web.xml**, khai báo Filter, session timeout và welcome file của Orders.
+In **orders/WEB-INF/web.xml**, declare Orders' Filter, session timeout, and welcome file.
 
-Trong **admin/WEB-INF/web.xml**, khai báo session timeout và error page của Admin.
+In **admin/WEB-INF/web.xml**, declare Admin's session timeout and error page.
 
-Không cần nhân bản toàn bộ file mặc định vào từng ứng dụng. Mỗi descriptor nên chỉ chứa các khai báo mà ứng dụng thực sự cần quản lý.
+There is no need to duplicate the entire default file into each application. Each descriptor should contain only the declarations that the application actually needs to manage.
 
-Sau khi deploy, kiểm tra:
+After deployment, verify:
 
-- Request **/orders/** và **/admin/** chọn đúng Context.
-- Request **/orders/api/...** đi qua AuthenticationFilter.
-- Request **/admin/...** không bị áp dụng nhầm Filter của Orders.
-- Session của hai ứng dụng có timeout theo yêu cầu.
-- Tài nguyên tĩnh và JSP vẫn được xử lý theo cấu hình mặc định nếu mapping không bị ứng dụng thay đổi.
-- Error page của Admin chỉ áp dụng cho Admin.
+- Requests to **/orders/** and **/admin/** select the right Context.
+- Requests to **/orders/api/...** pass through `AuthenticationFilter`.
+- Requests to **/admin/...** do not accidentally have Orders' Filter applied.
+- Sessions of the two applications have the required timeouts.
+- Static resources and JSPs are still handled per default configuration if mappings were not altered by the applications.
+- Admin's error page applies only to Admin.
 
-## 12. Nguyên tắc vận hành an toàn
+## 12. Safe Operational Principles
 
-Khi quản lý hai cấp descriptor, nên duy trì các nguyên tắc sau:
+When managing the two descriptor levels, maintain these principles:
 
-- Giữ bản **conf/web.xml** gốc theo đúng phiên bản Tomcat và ghi nhận mọi thay đổi tùy chỉnh.
-- Dùng **WEB-INF/web.xml** cho cấu hình chỉ thuộc một ứng dụng.
-- Quản lý web.xml trong source control cùng mã nguồn hoặc artifact ứng dụng.
-- Kiểm tra descriptor trong pipeline build trước khi tạo WAR.
-- Kiểm tra artifact thực tế để chắc chắn WEB-INF/web.xml được đóng gói.
-- Không khai báo trùng servlet-name, filter-name hoặc mapping theo cách gây xung đột.
-- Chọn schema/version phù hợp với Servlet API của Tomcat mục tiêu.
-- Không bật metadata-complete nếu ứng dụng vẫn cần annotations hoặc web fragments.
-- Không để thông tin nhạy cảm như mật khẩu database trong descriptor nếu có thể dùng JNDI hoặc secret/configuration mechanism phù hợp hơn.
-- Sau khi sửa descriptor, redeploy hoặc reload ứng dụng theo quy trình đã kiểm soát và đọc log để xác nhận cấu hình đã được nạp.
+- Keep the original **conf/web.xml** matching the Tomcat version and document any custom modifications.
+- Use **WEB-INF/web.xml** for configuration belonging strictly to a single application.
+- Manage `web.xml` in source control alongside application source code or artifacts.
+- Validate descriptors in the build pipeline before producing the WAR.
+- Inspect the actual artifact to ensure `WEB-INF/web.xml` is packaged.
+- Do not declare duplicate `servlet-name`, `filter-name`, or conflicting mappings.
+- Choose the schema/version matching the target Tomcat's Servlet API.
+- Do not enable `metadata-complete` if the application still relies on annotations or web fragments.
+- Do not put sensitive information like database passwords in descriptors when JNDI or a proper secret/configuration mechanism can be used instead.
+- After editing a descriptor, redeploy or reload the application using a controlled procedure and read logs to confirm the configuration was loaded.
 
-web.xml mặc định là nền tảng cấu hình chung của Tomcat; web.xml trong WEB-INF là nơi mô tả hành vi riêng của từng ứng dụng. Khi hiểu rõ phạm vi và cách hợp nhất hai nguồn metadata, người vận hành có thể quản lý servlet, Filter, Listener, mapping, session và error handling mà không làm thay đổi ngoài ý muốn các ứng dụng khác trên cùng máy chủ.
-
+The default `web.xml` is Tomcat's shared configuration baseline; `web.xml` inside `WEB-INF` describes the specific behavior of each application. By understanding the scopes and how the two metadata sources merge, operators can manage servlets, Filters, Listeners, mappings, sessions, and error handling without unintentionally altering other applications on the same server.

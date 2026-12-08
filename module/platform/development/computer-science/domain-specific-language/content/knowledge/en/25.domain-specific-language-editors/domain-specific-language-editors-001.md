@@ -1,10 +1,10 @@
-# Tô màu cú pháp
+# Syntax Highlighting
 
-## 1. Tô màu cú pháp là gì?
+## 1. What Is Syntax Highlighting?
 
-Tô màu cú pháp (syntax highlighting) là chức năng của trình soạn thảo mã nguồn dùng màu sắc, kiểu chữ hoặc dấu hiệu trình bày để phân biệt các thành phần trong văn bản chương trình. Với một DSL (Domain-Specific Language), editor có thể hiển thị từ khóa, tên biến, kiểu dữ liệu, chuỗi, số, toán tử, comment và các thành phần đặc thù của miền bằng những kiểu màu khác nhau.
+Syntax highlighting is a source code editor feature that uses colors, font styles, or visual presentation cues to distinguish components within program text. For a DSL (Domain-Specific Language), the editor can display keywords, variable names, data types, strings, numbers, operators, comments, and domain-specific elements in different color styles.
 
-Ví dụ, một rule trong DSL:
+For example, a rule in a DSL:
 
 ~~~text
 rule high-value-order {
@@ -13,84 +13,84 @@ rule high-value-order {
 }
 ~~~
 
-Editor có thể hiển thị rule, when và then bằng màu keyword; các tên order và requireManualReview bằng màu identifier; total và id bằng màu thuộc tính; 10000000 bằng màu literal số; còn dấu ngoặc và toán tử bằng màu trung tính.
+The editor can display `rule`, `when`, and `then` in the keyword color; the names `order` and `requireManualReview` in the identifier color; `total` and `id` in the property color; `10000000` in the numeric literal color; and brackets and operators in a neutral color.
 
-Mục tiêu là giúp người đọc nhận ra cấu trúc nhanh hơn, phát hiện lỗi gõ dễ hơn và điều hướng chương trình thuận tiện. Đây là chức năng trình bày của editor. Màu sắc không làm thay đổi ngữ nghĩa, không thay thế parser và cũng không chứng minh chương trình đúng.
+The goal is to help readers recognize structure faster, spot typing mistakes more easily, and navigate the program conveniently. This is a presentation feature of the editor. Colors do not change semantics, do not replace the parser, and do not prove a program is correct.
 
-Một đoạn mã có thể được tô màu bình thường nhưng vẫn chứa lỗi cú pháp hoặc lỗi kiểu. Ngược lại, editor có thể chưa tô màu đúng một phần mã mới trong khi compiler vẫn phân tích và chạy được chương trình.
+A code snippet can be highlighted normally yet still contain syntax or type errors. Conversely, an editor might not yet highlight a new language construct properly while the compiler can still parse and run the program.
 
-## 2. Vì sao DSL cần tô màu cú pháp?
+## 2. Why Does a DSL Need Syntax Highlighting?
 
-DSL thường có từ vựng gần với ngôn ngữ nghiệp vụ: rule, policy, condition, action, entity, workflow hoặc schema. Người dùng có thể là developer, analyst hoặc chuyên gia miền nghiệp vụ. Tô màu giúp phân biệt nhanh cấu trúc ngôn ngữ với tên miền và dữ liệu.
+A DSL often uses vocabulary close to the business domain: `rule`, `policy`, `condition`, `action`, `entity`, `workflow`, or `schema`. Users may be developers, analysts, or domain experts. Highlighting helps quickly distinguish language syntax from domain names and data.
 
-Các lợi ích chính:
+Key benefits:
 
-1. **Nhận biết cấu trúc:** keyword, literal, toán tử và comment dễ phân biệt.
-2. **Đọc nhanh:** người dùng có thể quét qua một rule dài và tìm điều kiện hoặc hành động.
-3. **Phát hiện lỗi gõ:** chuỗi chưa đóng, keyword viết sai hoặc dấu phân cách lạ có thể được hiển thị khác thường.
-4. **Hỗ trợ học ngôn ngữ:** người mới dễ nhận ra thành phần nào là cú pháp và thành phần nào do người dùng đặt tên.
-5. **Tăng khả năng điều hướng:** kết hợp với bracket matching, symbol navigation và semantic highlighting.
-6. **Hỗ trợ kiểu miền:** Money, Duration, CustomerId hoặc OrderStatus có thể được trình bày nhất quán.
+1. **Structural recognition:** keywords, literals, operators, and comments are easy to tell apart.
+2. **Fast scanning:** users can scan through a long rule and locate conditions or actions.
+3. **Typing error detection:** unclosed strings, misspelled keywords, or unexpected delimiters can stand out visually.
+4. **Language learning:** newcomers can easily tell which parts are language syntax and which parts are user-defined names.
+5. **Improved navigation:** combines well with bracket matching, symbol navigation, and semantic highlighting.
+6. **Domain type support:** `Money`, `Duration`, `CustomerId`, or `OrderStatus` can be presented consistently.
 
-Tô màu không nên quá rực hoặc dùng quá nhiều màu gần nhau. Mục tiêu là làm nổi bật các khác biệt có ích, không biến mỗi từ thành một màu riêng khiến người đọc khó tập trung.
+Highlighting should not be overly bright or use too many similar colors close together. The goal is to emphasize useful distinctions, not turn every word into a different color that makes it hard for readers to focus.
 
-## 3. Tô màu cú pháp và semantic highlighting
+## 3. Syntax Highlighting and Semantic Highlighting
 
-Hai kỹ thuật có liên quan nhưng sử dụng thông tin khác nhau.
+These two techniques are related but use different information.
 
-### 3.1. Lexical syntax highlighting
+### 3.1. Lexical Syntax Highlighting
 
-Lexical highlighting phân loại token dựa trên hình thức từ vựng: chuỗi ký tự, pattern, keyword và dấu phân cách. Nó thường hoạt động nhanh mà không cần hiểu toàn bộ chương trình.
+Lexical highlighting classifies tokens based on their lexical form: character sequences, patterns, keywords, and delimiters. It typically runs fast without needing to understand the entire program.
 
-Ví dụ, từ order có thể được tô như identifier dù editor chưa biết biến đó đã được khai báo hay chưa.
+For example, the word `order` can be highlighted as an identifier even before the editor knows whether that variable has been declared.
 
-### 3.2. Semantic highlighting
+### 3.2. Semantic Highlighting
 
-Semantic highlighting sử dụng thông tin từ parser, symbol table hoặc language server để hiểu vai trò của một tên trong chương trình.
+Semantic highlighting uses information from a parser, symbol table, or language server to understand the role of a name within the program.
 
-Ví dụ, cùng một từ customer có thể là biến cục bộ, tham số hàm, kiểu dữ liệu, namespace, thuộc tính hoặc hàm tích hợp. Lexical highlighter thường tô các trường hợp này gần giống nhau vì chúng có cùng dạng identifier. Semantic highlighter có thể phân biệt chúng theo loại symbol.
+For example, the same word `customer` could be a local variable, function parameter, data type, namespace, property, or built-in function. A lexical highlighter usually colors these cases almost identically because they share the identifier form. A semantic highlighter can distinguish them by symbol kind.
 
-| Tiêu chí | Lexical highlighting | Semantic highlighting |
+| Criterion | Lexical highlighting | Semantic highlighting |
 |---|---|---|
-| Thông tin đầu vào | Ký tự và token | AST, symbol, type hoặc thông tin phân giải tên |
-| Độ phức tạp | Thấp đến trung bình | Cao hơn |
-| Tốc độ phản hồi | Thường rất nhanh | Có thể phụ thuộc language server |
-| Hiểu khai báo và tham chiếu | Hạn chế | Có thể phân biệt chính xác |
-| Mã chưa hoàn chỉnh | Thường hoạt động tốt với pattern đơn giản | Phụ thuộc khả năng phục hồi của parser |
-| Ví dụ | Tô mọi tên theo identifier | Tô tham số, biến, kiểu và hàm khác nhau |
+| Input information | Characters and tokens | AST, symbols, types, or name resolution info |
+| Complexity | Low to medium | Higher |
+| Response speed | Usually very fast | May depend on the language server |
+| Understanding declarations and references | Limited | Can distinguish accurately |
+| Incomplete code | Usually works well with simple patterns | Depends on parser error recovery |
+| Example | Highlights all names as identifiers | Highlights parameters, variables, types, and functions differently |
 
-Một editor tốt có thể kết hợp cả hai. Lexical highlighting cung cấp màu cơ bản ngay khi người dùng gõ; semantic highlighting bổ sung hoặc điều chỉnh màu khi có thêm thông tin ngữ nghĩa.
+A good editor can combine both. Lexical highlighting provides base colors immediately as the user types; semantic highlighting adds or refines colors once semantic information is available.
 
-## 4. Các nhóm token thường được tô màu
+## 4. Commonly Highlighted Token Groups
 
-Một DSL có thể định nghĩa token groups riêng:
+A DSL can define its own token groups:
 
-| Nhóm | Ví dụ | Ý nghĩa |
+| Group | Examples | Meaning |
 |---|---|---|
-| Keyword | rule, when, then, import | Từ dành riêng của ngôn ngữ |
-| Identifier | order, calculateTotal | Tên do người dùng khai báo hoặc tham chiếu |
-| Type | Money, Order, CustomerId | Tên kiểu hoặc schema |
-| Function | requireReview, sum | Tên hàm hoặc callable |
-| Property | total, status, id | Thuộc tính hoặc field |
-| String | "APPROVED" | Literal chuỗi |
-| Number | 1000000, 3.14 | Literal số |
-| Boolean | true, false | Literal logic |
-| Null-like | null, none | Giá trị vắng mặt |
-| Operator | +, >=, and | Toán tử |
-| Punctuation | . , : ; | Dấu câu và phân cách |
-| Bracket | ( ) { } [ ] | Dấu ngoặc |
-| Comment | // note | Văn bản chú thích |
-| Annotation | @deprecated | Metadata hoặc annotation |
-| Constant | VND, MAX_RETRIES | Hằng số |
-| Invalid token | Ký tự không hợp lệ | Đoạn nguồn bị lexer đánh dấu lỗi |
+| Keyword | `rule`, `when`, `then`, `import` | Reserved words of the language |
+| Identifier | `order`, `calculateTotal` | Names declared or referenced by users |
+| Type | `Money`, `Order`, `CustomerId` | Type or schema names |
+| Function | `requireReview`, `sum` | Function or callable names |
+| Property | `total`, `status`, `id` | Properties or fields |
+| String | `"APPROVED"` | String literals |
+| Number | `1000000`, `3.14` | Numeric literals |
+| Boolean | `true`, `false` | Boolean literals |
+| Null-like | `null`, `none` | Absent values |
+| Operator | `+`, `>=`, `and` | Operators |
+| Punctuation | `.`, `,`, `:`, `;` | Punctuation and separators |
+| Bracket | `(`, `)`, `{`, `}`, `[`, `]` | Brackets and braces |
+| Comment | `// note` | Comment text |
+| Annotation | `@deprecated` | Metadata or annotations |
+| Constant | `VND`, `MAX_RETRIES` | Constants |
+| Invalid token | Invalid characters | Source spans flagged as errors by the lexer |
 
-Không phải DSL nào cũng cần mọi nhóm. Nếu ngôn ngữ không có annotation hoặc kiểu generic, không cần tạo scope riêng cho chúng. Nên bắt đầu từ grammar thực tế và mở rộng khi có nhu cầu.
+Not every DSL needs all groups. If the language has no annotations or generic types, there is no need to create scopes for them. Start from the actual grammar and expand as needed.
 
-### 4.1. Keyword và identifier
+### 4.1. Keywords and Identifiers
 
-Keyword được nhận diện bằng danh sách từ khóa dành riêng. Identifier là tên do chương trình đặt. Một vấn đề thường gặp là keyword mới trùng với identifier đã được phép trong phiên bản trước.
+Keywords are recognized via a list of reserved words. Identifiers are names chosen in the program. A common issue is when a newly added keyword conflicts with an identifier that was allowed in an earlier version.
 
-Ví dụ:
+For example:
 
 ~~~text
 let match = "approved";
@@ -100,25 +100,25 @@ rule match-order {
 }
 ~~~
 
-Nếu match là soft keyword chỉ có ý nghĩa ở một vị trí cú pháp nhất định, highlighter cần tuân theo đúng ngữ cảnh. Một regex đơn giản tô mọi từ match thành keyword có thể hiển thị sai.
+If `match` is a soft keyword that only has keyword meaning in a specific syntactic position, the highlighter must respect the context. A simple regex that highlights every occurrence of `match` as a keyword can display it incorrectly.
 
-### 4.2. Type, function và property
+### 4.2. Types, Functions, and Properties
 
-Nếu chỉ dựa trên lexical pattern, editor khó biết một identifier là type hay function. Có thể dùng quy ước tên, chẳng hạn kiểu viết PascalCase, nhưng đó chỉ là heuristic. Semantic highlighting mới có thể dựa trên symbol resolution để xác định chính xác.
+Based on lexical patterns alone, it is hard for an editor to tell whether an identifier is a type or a function. Naming conventions such as PascalCase for types can be used, but that is only a heuristic. Only semantic highlighting can rely on symbol resolution to determine this accurately.
 
-### 4.3. Literal và escape
+### 4.3. Literals and Escapes
 
-Trong chuỗi:
+In a string:
 
 ~~~text
 message = "Order status: \n APPROVED";
 ~~~
 
-Editor có thể tô toàn bộ chuỗi theo string color và escape sequence theo một màu phụ. Chuỗi chưa đóng có thể được tô bằng error scope nếu lexer hoặc grammar xác định được vị trí.
+The editor can highlight the entire string with the string color and escape sequences with a secondary color. Unclosed strings can be highlighted with an error scope if the lexer or grammar identifies their span.
 
-## 5. Kiến trúc tổng quát của syntax highlighter
+## 5. General Architecture of a Syntax Highlighter
 
-Một highlighter nhận văn bản từ editor, phân tích thành token hoặc node, sau đó ánh xạ từng đoạn nguồn sang kiểu hiển thị.
+A highlighter receives text from the editor, analyzes it into tokens or nodes, and then maps each source span to a display style.
 
 ~~~mermaid
 flowchart TD
@@ -131,30 +131,30 @@ flowchart TD
     H --> F
 ~~~
 
-Các thành phần chính:
+Main components:
 
-- **Tokenizer hoặc parser:** nhận diện token và cấu trúc.
-- **Highlight grammar:** quy định token hoặc node nào thuộc scope nào.
-- **Semantic provider:** cung cấp phân loại theo symbol hoặc type.
-- **Theme:** ánh xạ scope/token type thành màu, font style và hiệu ứng.
-- **Editor renderer:** áp dụng decoration vào các đoạn văn bản.
+- **Tokenizer or parser:** identifies tokens and structure.
+- **Highlight grammar:** specifies which tokens or nodes belong to which scopes.
+- **Semantic provider:** provides classification by symbol or type.
+- **Theme:** maps scopes/token types to colors, font styles, and effects.
+- **Editor renderer:** applies decorations to text spans.
 
-Editor có thể sử dụng thư viện tokenizer, grammar regex, parser incremental hoặc language server. Việc chọn phụ thuộc vào độ phức tạp của DSL và yêu cầu về độ chính xác.
+An editor can use a tokenizer library, regex grammar, incremental parser, or language server. The choice depends on the complexity of the DSL and accuracy requirements.
 
-## 6. TextMate grammar và lexical highlighting
+## 6. TextMate Grammars and Lexical Highlighting
 
-TextMate grammar là cách phổ biến để mô tả token highlighting bằng pattern, thường là regular expression. Nhiều editor hỗ trợ TextMate-compatible grammar hoặc có thể tái sử dụng grammar từ hệ sinh thái VS Code.
+A TextMate grammar is a common way to describe token highlighting using patterns, typically regular expressions. Many editors support TextMate-compatible grammars or can reuse grammars from the VS Code ecosystem.
 
-Một grammar thường định nghĩa:
+A grammar typically defines:
 
-- Scope name của toàn bộ ngôn ngữ.
-- Pattern nhận diện keyword, comment, string, number và operator.
-- Capture group để tô các phần con của một pattern.
-- Begin/end rule cho vùng nhiều dòng như string hoặc block comment.
-- Repository chứa các rule có thể tái sử dụng.
-- Include để ghép grammar khác hoặc nhúng ngôn ngữ.
+- The scope name of the entire language.
+- Patterns to match keywords, comments, strings, numbers, and operators.
+- Capture groups to highlight sub-parts of a pattern.
+- Begin/end rules for multiline regions such as strings or block comments.
+- A repository containing reusable rules.
+- Includes to compose other grammars or embed languages.
 
-Ví dụ cấu trúc JSON rút gọn:
+Simplified JSON structure example:
 
 ~~~json
 {
@@ -187,43 +187,43 @@ Ví dụ cấu trúc JSON rút gọn:
 }
 ~~~
 
-Đây là ví dụ minh họa, không phải grammar hoàn chỉnh. Thứ tự pattern quan trọng vì một vùng đã được nhận diện là string hoặc comment thường không nên tiếp tục bị tô như keyword hoặc identifier.
+This is an illustrative example, not a complete grammar. Pattern ordering matters because a region already recognized as a string or comment usually should not continue to be highlighted as a keyword or identifier.
 
-### 6.1. Scope naming
+### 6.1. Scope Naming
 
-Scope name mô tả vai trò của đoạn văn bản. Một số tên phổ biến trong TextMate:
+A scope name describes the role of a text span. Common TextMate scope names include:
 
-- keyword.control
-- keyword.operator
-- entity.name.function
-- entity.name.type
-- variable
-- variable.parameter
-- constant.numeric
-- string.quoted
-- constant.character.escape
-- comment.line
-- comment.block
-- punctuation.definition
+- `keyword.control`
+- `keyword.operator`
+- `entity.name.function`
+- `entity.name.type`
+- `variable`
+- `variable.parameter`
+- `constant.numeric`
+- `string.quoted`
+- `constant.character.escape`
+- `comment.line`
+- `comment.block`
+- `punctuation.definition`
 
-Scope riêng của DSL có thể thêm hậu tố, ví dụ keyword.control.exampledsl. Tên scope có cấu trúc giúp theme hiện có áp dụng màu mặc định và theme chuyên biệt có thể ghi đè.
+DSL-specific scopes can add a suffix, such as `keyword.control.exampledsl`. Structured scope names allow existing themes to apply default colors and specialized themes to override them.
 
-### 6.2. Pattern precedence
+### 6.2. Pattern Precedence
 
-Với TextMate, pattern được thử theo cấu trúc grammar và thứ tự khai báo trong các trường hợp cạnh tranh. Một grammar cần đặt các vùng bao như comment và string đúng cách để keyword bên trong không bị tô nhầm.
+In TextMate, patterns are tried according to the grammar structure and declaration order when competing. A grammar must place enclosing regions like comments and strings properly so that keywords inside them are not mis-highlighted.
 
-Ví dụ:
+For example:
 
 ~~~text
 message = "when order.status == 'PAID'";
 // when this rule is enabled
 ~~~
 
-Từ when bên trong string và comment không phải keyword cú pháp. Grammar phải nhận diện string/comment trước hoặc dùng begin/end rule để giữ toàn bộ vùng trong scope tương ứng.
+The word `when` inside the string and comment is not a syntactic keyword. The grammar must match strings/comments first or use begin/end rules to keep the entire region in the corresponding scope.
 
-### 6.3. Begin/end rule cho vùng nhiều dòng
+### 6.3. Begin/End Rules for Multiline Regions
 
-Block comment có thể bắt đầu ở một dòng và kết thúc ở dòng khác:
+A block comment can start on one line and end on another:
 
 ~~~text
 /*
@@ -232,21 +232,21 @@ Block comment có thể bắt đầu ở một dòng và kết thúc ở dòng k
 */
 ~~~
 
-Một rule chỉ tìm pattern một dòng có thể không giữ được trạng thái comment qua newline. Begin/end rule cho phép grammar ghi nhớ vùng đã mở cho đến khi gặp delimiter kết thúc.
+A rule that only matches single-line patterns may fail to preserve comment state across newlines. Begin/end rules allow the grammar to remember an opened region until the closing delimiter is encountered.
 
-## 7. Tree-sitter và highlighting dựa trên cú pháp
+## 7. Tree-sitter and Syntax-Based Highlighting
 
-Tree-sitter là parser generator hỗ trợ parsing incremental. Nó tạo concrete syntax tree (CST) và có thể cập nhật cây khi văn bản thay đổi mà không cần parse lại toàn bộ tệp.
+Tree-sitter is a parser generator that supports incremental parsing. It builds a concrete syntax tree (CST) and can update the tree when text changes without re-parsing the entire file.
 
-Với DSL có grammar phức tạp, Tree-sitter có thể giúp highlighter hiểu cấu trúc tốt hơn regex:
+For DSLs with complex grammars, Tree-sitter can help the highlighter understand structure better than regex:
 
-- Phân biệt identifier ở vị trí khai báo và tham chiếu.
-- Tô tên hàm trong function call.
-- Nhận diện keyword theo vị trí cú pháp.
-- Xử lý biểu thức lồng nhau và dấu ngoặc.
-- Cập nhật vùng bị ảnh hưởng khi người dùng sửa văn bản.
+- Distinguish identifiers at declaration sites from references.
+- Highlight function names in function calls.
+- Recognize keywords by syntactic position.
+- Handle nested expressions and brackets.
+- Update affected regions when the user edits text.
 
-Một query Tree-sitter có thể capture các node:
+A Tree-sitter query can capture nodes:
 
 ~~~scheme
 ((rule_declaration
@@ -263,17 +263,17 @@ Một query Tree-sitter có thể capture các node:
 ((line_comment) @comment)
 ~~~
 
-Tên node phụ thuộc grammar thực tế. Query minh họa cách capture node và gán highlight category.
+Node names depend on the actual grammar. The query illustrates how to capture nodes and assign highlight categories.
 
-### 7.1. Concrete syntax tree và AST
+### 7.1. Concrete Syntax Tree and AST
 
-CST thường giữ nhiều chi tiết cú pháp như dấu ngoặc, dấu phân cách và comment. AST thường lược bỏ chi tiết chỉ phục vụ cú pháp và tập trung vào cấu trúc ngữ nghĩa.
+A CST usually retains syntactic details such as brackets, separators, and comments. An AST usually omits purely syntactic details and focuses on semantic structure.
 
-Đối với highlighting, CST có thể hữu ích vì editor cần tô cả punctuation và token trivia. AST có thể hữu ích cho semantic highlighting nhưng cần source span để ánh xạ node về văn bản.
+For highlighting, a CST can be useful because the editor also needs to highlight punctuation and token trivia. An AST can be useful for semantic highlighting but requires source spans to map nodes back to text.
 
-### 7.2. Error recovery
+### 7.2. Error Recovery
 
-Khi người dùng đang gõ, tài liệu thường tạm thời không hợp lệ:
+While the user is typing, a document is often temporarily invalid:
 
 ~~~text
 rule discount {
@@ -282,19 +282,19 @@ rule discount {
 }
 ~~~
 
-Parser phục vụ editor nên có khả năng tạo cây một phần và tiếp tục sau vùng lỗi. Nếu parser chỉ dừng ở lỗi đầu tiên, nhiều phần còn lại của tệp sẽ mất màu cho đến khi người dùng sửa xong.
+A parser serving an editor should be able to produce a partial tree and continue past error regions. If the parser stops at the first error, much of the rest of the file will lose highlighting until the user finishes fixing it.
 
-## 8. Semantic tokens và Language Server Protocol
+## 8. Semantic Tokens and the Language Server Protocol
 
-Language Server Protocol (LSP) cho phép editor nhận thông tin ngôn ngữ từ một language server. Ngoài diagnostics, completion và definition, server có thể gửi semantic tokens để tô màu theo ngữ nghĩa.
+The Language Server Protocol (LSP) allows an editor to receive language information from a language server. In addition to diagnostics, completion, and definition, the server can send semantic tokens for semantic highlighting.
 
-Một semantic token có thể mô tả:
+A semantic token can describe:
 
-- Loại token: namespace, type, class, parameter, variable, property, function, keyword hoặc enum member.
-- Modifier: declaration, readonly, static, deprecated, abstract, async hoặc modification.
-- Vị trí và độ dài của đoạn văn bản.
+- Token type: `namespace`, `type`, `class`, `parameter`, `variable`, `property`, `function`, `keyword`, or `enumMember`.
+- Modifiers: `declaration`, `readonly`, `static`, `deprecated`, `abstract`, `async`, or `modification`.
+- Position and length of the text span.
 
-Ví dụ DSL:
+DSL example:
 
 ~~~text
 let threshold: Money = money(1000000, VND);
@@ -304,33 +304,33 @@ function isLarge(order: Order): Boolean {
 }
 ~~~
 
-Semantic provider có thể phân biệt threshold ở khai báo là variable declaration; Money và Order là type; money là function; VND là enum member hoặc constant; order là parameter; total là property; và threshold ở biểu thức return là variable reference.
+A semantic provider can distinguish `threshold` at its declaration as a variable declaration; `Money` and `Order` as types; `money` as a function; `VND` as an enum member or constant; `order` as a parameter; `total` as a property; and `threshold` in the return expression as a variable reference.
 
-### 8.1. Semantic token encoding
+### 8.1. Semantic Token Encoding
 
-Trong LSP, semantic tokens được gửi dưới dạng các nhóm số nguyên, thường gồm năm giá trị cho mỗi token:
+In LSP, semantic tokens are sent as groups of integers, typically five values per token:
 
-1. Delta line: số dòng chênh lệch so với token trước.
-2. Delta start: vị trí bắt đầu tương đối.
-3. Length: độ dài token.
-4. Token type: chỉ số trong legend do server công bố.
-5. Token modifiers: bitset biểu diễn các modifier.
+1. Delta line: line offset relative to the previous token.
+2. Delta start: relative starting character position.
+3. Length: token length.
+4. Token type: index in the legend advertised by the server.
+5. Token modifiers: bitset representing modifiers.
 
-Server và client phải thống nhất token legend và quy ước vị trí. LSP có cơ chế position encoding; UTF-16 là mặc định truyền thống nếu không có thương lượng encoding khác. Nếu offset do parser cung cấp dùng code point hoặc byte, server cần chuyển đổi chính xác.
+Server and client must agree on the token legend and position conventions. LSP has a position encoding mechanism; UTF-16 is the traditional default unless another encoding is negotiated. If offsets provided by the parser use code points or bytes, the server must convert them accurately.
 
-### 8.2. Full và delta semantic tokens
+### 8.2. Full and Delta Semantic Tokens
 
-Server có thể gửi toàn bộ token của tài liệu hoặc chỉ phần thay đổi so với kết quả trước. Delta giúp giảm dữ liệu khi tài liệu lớn và người dùng chỉ sửa một vùng nhỏ.
+The server can send all tokens for a document or only the changes relative to the previous result. Deltas reduce data transfer when the document is large and the user edits only a small region.
 
-Client có thể yêu cầu semantic tokens khi tài liệu thay đổi hoặc khi server báo kết quả cũ không còn hợp lệ. Server cần xử lý version của document để không áp dụng kết quả phân tích cũ lên nội dung mới hơn.
+The client can request semantic tokens when the document changes or when the server signals that prior results are no longer valid. The server must track document versions so stale analysis results are not applied to newer content.
 
-### 8.3. Kết hợp lexical và semantic tokens
+### 8.3. Combining Lexical and Semantic Tokens
 
-Semantic tokens có thể ghi đè hoặc bổ sung lexical highlighting tùy editor. Cần thiết kế token type và theme sao cho kết quả không xung đột. Nếu server chưa sẵn sàng, lexical highlighter vẫn cung cấp màu cơ bản.
+Semantic tokens can override or supplement lexical highlighting depending on the editor. Token types and themes should be designed so results do not conflict. When the server is not yet ready, the lexical highlighter still provides baseline colors.
 
-## 9. Tô màu theo ngữ cảnh của DSL
+## 9. Context-Aware Highlighting for a DSL
 
-Một DSL có thể có từ khóa chỉ có ý nghĩa trong một vị trí:
+A DSL may have keywords that are meaningful only in one position:
 
 ~~~text
 rule approval {
@@ -339,13 +339,13 @@ rule approval {
 }
 ~~~
 
-Trong ví dụ, rule mở đầu khai báo; when mở điều kiện; then mở hành động; APPROVED có thể là enum member; approve có thể là function.
+In this example, `rule` starts the declaration; `when` starts the condition; `then` starts the action; `APPROVED` may be an enum member; `approve` may be a function.
 
-Một highlighter chỉ dựa trên regex có thể tô approve và APPROVED giống nhau vì cả hai đều là identifier. Parser hoặc semantic provider có thể phân biệt chúng.
+A purely regex-based highlighter might color `approve` and `APPROVED` the same because both are identifiers. A parser or semantic provider can distinguish them.
 
-### 9.1. Soft keyword
+### 9.1. Soft Keywords
 
-Soft keyword chỉ được xem là keyword trong ngữ cảnh phù hợp:
+A soft keyword is treated as a keyword only in the appropriate context:
 
 ~~~text
 let match = "approved";
@@ -355,23 +355,23 @@ match order.status {
 }
 ~~~
 
-Nếu match vừa là identifier vừa là từ khóa pattern matching, lexical highlighter đơn giản có thể tô sai một trong hai vị trí. Cách xử lý tốt hơn là dựa vào parse tree hoặc giới hạn keyword pattern theo ngữ cảnh có thể xác định.
+If `match` is both an identifier and a pattern-matching keyword, a simple lexical highlighter may mis-highlight one of the two positions. A better approach is to rely on the parse tree or restrict the keyword pattern to an identifiable context.
 
-### 9.2. Identifier có quy ước tên
+### 9.2. Identifiers with Naming Conventions
 
-Một số DSL dùng quy ước như PascalCase cho type và camelCase cho biến. Có thể dùng để tô màu dự phòng, nhưng không nên xem quy ước đặt tên là bằng chứng ngữ nghĩa. Một type hợp lệ có thể dùng tên chữ thường nếu grammar cho phép.
+Some DSLs use conventions like PascalCase for types and camelCase for variables. These can be used for fallback highlighting, but naming conventions should not be treated as semantic proof. A valid type can use a lowercase name if the grammar permits it.
 
-## 10. Ngôn ngữ nhúng và vùng interpolation
+## 10. Embedded Languages and Interpolation Regions
 
-DSL đôi khi chứa một ngôn ngữ khác:
+A DSL sometimes contains another language:
 
-- SQL trong query block.
-- JSON hoặc YAML trong cấu hình.
-- Regex trong pattern literal.
-- Template expression trong string.
-- JavaScript trong action block.
+- SQL inside a query block.
+- JSON or YAML inside configuration.
+- Regex inside a pattern literal.
+- Template expressions inside a string.
+- JavaScript inside an action block.
 
-Ví dụ:
+For example:
 
 ~~~text
 query activeCustomers {
@@ -383,29 +383,29 @@ query activeCustomers {
 }
 ~~~
 
-Editor nên tô SQL bên trong vùng sql theo grammar SQL, còn phần bên ngoài theo grammar DSL. Nếu dùng một highlighter duy nhất, keyword SELECT có thể bị coi là identifier hoặc keyword DSL không liên quan.
+The editor should highlight the SQL inside the `sql` region using the SQL grammar, and the outside using the DSL grammar. Using a single highlighter would treat the `SELECT` keyword as an identifier or an unrelated DSL keyword.
 
-### 10.1. Injection grammar
+### 10.1. Injection Grammars
 
-TextMate hỗ trợ nhúng grammar khác vào một vùng được xác định. Grammar DSL nhận diện delimiter của vùng SQL, sau đó include scope của SQL cho nội dung bên trong.
+TextMate supports injecting another grammar into an identified region. The DSL grammar recognizes the delimiters of the SQL region, then includes the SQL scope for the inner content.
 
-### 10.2. Parser lồng nhau
+### 10.2. Nested Parsers
 
-Với parser như Tree-sitter, có thể định nghĩa external scanner hoặc node chứa nội dung embedded language rồi dùng injection query để parse vùng đó bằng grammar khác.
+With parsers such as Tree-sitter, you can define an external scanner or a node holding embedded language content and then use injection queries to parse that region with another grammar.
 
 ### 10.3. Interpolation
 
-Chuỗi template có thể trộn văn bản và biểu thức:
+Template strings can mix text and expressions:
 
 ~~~text
 message = "Hello, " + customer.name;
 ~~~
 
-Nếu DSL có cú pháp interpolation riêng, lexer cần phân biệt delimiter mở/đóng với phần văn bản chuỗi và chuyển sang parser biểu thức trong vùng đó. Highlighter phải quay lại string scope sau khi biểu thức kết thúc.
+If the DSL has dedicated interpolation syntax, the lexer must distinguish opening/closing interpolation delimiters from the string text and switch to the expression parser inside that region. The highlighter must return to the string scope once the expression ends.
 
-## 11. Comment, string và lexical state
+## 11. Comments, Strings, and Lexical State
 
-Comment và string thường chứa từ trùng với keyword. Highlighter phải giữ trạng thái vùng để tránh tô nhầm:
+Comments and strings often contain words matching keywords. The highlighter must maintain region state to avoid mis-highlighting:
 
 ~~~text
 message = "then approve the request";
@@ -416,7 +416,7 @@ message = "then approve the request";
 */
 ~~~
 
-Các trạng thái thường gặp:
+Common states include:
 
 - Normal code.
 - Single-line comment.
@@ -427,87 +427,87 @@ Các trạng thái thường gặp:
 - Template interpolation.
 - Embedded language.
 
-Với comment nhiều dòng, chuỗi nhiều dòng hoặc interpolation, grammar cần mô tả delimiter mở/đóng. Nếu delimiter có thể escape, highlighter phải áp dụng đúng quy tắc escape của DSL.
+For multiline comments, multiline strings, or interpolation, the grammar must describe opening/closing delimiters. If delimiters can be escaped, the highlighter must apply the DSL's exact escaping rules.
 
-Một lỗi phổ biến là regex nhận diện keyword trước string. Khi đó chữ when trong nội dung chuỗi bị tô như keyword. Hãy xác định vùng bao trước, sau đó mới phân tích token bên trong nếu ngôn ngữ cho phép interpolation.
+A common bug is matching keywords before strings in regex. Then the word `when` inside string content gets highlighted as a keyword. Identify enclosing regions first, then analyze inner tokens if the language allows interpolation.
 
-## 12. Theme và ánh xạ màu
+## 12. Themes and Color Mapping
 
-Theme định nghĩa cách token scope hoặc semantic token được hiển thị. Một theme có thể quy định foreground color, font style như bold hoặc italic, underline hoặc strikethrough, và background decoration cho lỗi hoặc vùng được chọn.
+A theme defines how token scopes or semantic tokens are rendered. A theme can specify foreground color, font styles like bold or italic, underline or strikethrough, and background decorations for errors or selected regions.
 
-Không nên gắn trực tiếp màu cố định vào grammar. Grammar mô tả vai trò; theme quyết định cách trình bày. Cách tách này cho phép cùng DSL hoạt động với theme sáng, tối, tương phản cao và theme do người dùng tự tạo.
+Do not hardcode colors directly into the grammar. The grammar describes roles; the theme decides presentation. This separation allows the same DSL to work with light, dark, high-contrast, and user-created themes.
 
-Ví dụ bảng ánh xạ khái niệm:
+Conceptual mapping table example:
 
-| Token category | Vai trò theme |
+| Token category | Theme role |
 |---|---|
-| Keyword | Màu keyword |
-| Type | Màu type/class |
-| Function | Màu function |
-| Variable | Màu variable |
-| Parameter | Màu parameter |
-| String | Màu string |
-| Number | Màu numeric constant |
-| Comment | Màu comment, thường giảm độ nổi bật |
-| Invalid | Underline hoặc error decoration |
-| Deprecated | Strikethrough hoặc màu cảnh báo nhẹ |
+| Keyword | Keyword color |
+| Type | Type/class color |
+| Function | Function color |
+| Variable | Variable color |
+| Parameter | Parameter color |
+| String | String color |
+| Number | Numeric constant color |
+| Comment | Comment color, usually muted |
+| Invalid | Underline or error decoration |
+| Deprecated | Strikethrough or subtle warning color |
 
-Màu cụ thể nên do theme quyết định để phù hợp với nền và sở thích người dùng.
+Specific colors should be decided by the theme to match the background and user preferences.
 
-## 13. Khả năng tiếp cận và tính dễ đọc
+## 13. Accessibility and Readability
 
-Không nên dùng màu sắc làm tín hiệu duy nhất. Người dùng có thể bị mù màu, dùng màn hình có độ tương phản thấp hoặc chọn theme đơn sắc.
+Color should never be the sole signal. Users may have color blindness, use low-contrast displays, or choose a monochrome theme.
 
-Các nguyên tắc:
+Principles:
 
-1. Duy trì độ tương phản đủ giữa chữ và nền.
-2. Không dùng hai màu gần giống cho hai nhóm thường xuất hiện cạnh nhau.
-3. Kết hợp màu với kiểu chữ hoặc decoration khi cần.
-4. Không dùng màu đỏ/xanh đơn thuần để biểu thị trạng thái đúng/sai.
-5. Cho phép người dùng đổi theme hoặc tắt một số semantic highlighting.
-6. Kiểm tra ở theme sáng, tối và high-contrast.
-7. Hạn chế số lượng category để người đọc không phải học một bảng màu quá lớn.
+1. Maintain sufficient contrast between text and background.
+2. Do not use two very similar colors for two groups that frequently appear side by side.
+3. Combine color with font style or decorations when needed.
+4. Do not rely purely on red/green to indicate valid/invalid status.
+5. Allow users to switch themes or disable parts of semantic highlighting.
+6. Test on light, dark, and high-contrast themes.
+7. Limit the number of categories so readers do not have to learn an overly large palette.
 
-Ví dụ, deprecated API có thể dùng màu nhẹ kèm gạch ngang; lỗi có thể dùng underline dạng sóng thay vì chỉ đổi foreground. Nhờ đó, thông tin vẫn nhận biết được khi màu không hiển thị chính xác.
+For example, deprecated APIs can use a muted color with strikethrough; errors can use a wavy underline rather than changing foreground color alone. That way, information remains recognizable when colors do not render distinctly.
 
-## 14. Hiệu năng và cập nhật incremental
+## 14. Performance and Incremental Updates
 
-Editor cần tô màu khi người dùng gõ, vì vậy highlighter phải phản hồi nhanh. Parse lại toàn bộ tài liệu sau mỗi phím có thể gây trễ với file lớn.
+The editor needs to highlight while the user types, so the highlighter must respond quickly. Re-parsing the entire document on every keystroke can cause lag on large files.
 
-Các chiến lược:
+Strategies:
 
-- Tokenize theo dòng hoặc vùng.
-- Chỉ phân tích lại phần bị ảnh hưởng.
-- Dùng parser incremental như Tree-sitter.
-- Cache trạng thái lexical ở ranh giới dòng.
-- Debounce semantic request khi người dùng gõ liên tục.
-- Hủy tác vụ cũ nếu document version đã thay đổi.
-- Dùng semantic token delta thay vì gửi toàn bộ khi phù hợp.
+- Tokenize by line or region.
+- Re-analyze only affected spans.
+- Use an incremental parser such as Tree-sitter.
+- Cache lexical state at line boundaries.
+- Debounce semantic requests during continuous typing.
+- Cancel stale tasks if the document version has changed.
+- Use semantic token deltas instead of sending all tokens when appropriate.
 
-### 14.1. Incremental lexing
+### 14.1. Incremental Lexing
 
-Nếu người dùng sửa một dòng trong comment nhiều dòng, lexer có thể cần phân tích lại từ điểm trước đó có trạng thái ổn định cho đến khi trạng thái cuối khớp với bản cũ. Một thay đổi trong dấu mở comment có thể ảnh hưởng nhiều dòng phía sau.
+If a user edits a line inside a multiline comment, the lexer may need to re-analyze from an earlier stable state until the ending state matches the previous version. A change to an opening comment delimiter can affect many subsequent lines.
 
-Do đó, không phải mọi chỉnh sửa đều chỉ ảnh hưởng một dòng. Highlighter cần biết trạng thái bắt đầu/kết thúc của vùng để xác định phạm vi cần cập nhật.
+Therefore, not every edit affects only a single line. The highlighter must track region start/end states to determine the range that needs updating.
 
-### 14.2. Tránh kết quả cũ ghi đè kết quả mới
+### 14.2. Preventing Stale Results from Overwriting New Ones
 
-Language server có thể xử lý request bất đồng bộ. Nếu request cho document version 10 hoàn thành sau request version 11, editor không nên áp dụng token cũ lên văn bản mới. Cần gắn version hoặc result identifier với mỗi kết quả và bỏ kết quả lỗi thời.
+A language server may process requests asynchronously. If a request for document version 10 finishes after version 11, the editor must not apply old tokens onto newer text. Attach a version or result identifier to each result and discard stale responses.
 
-### 14.3. Giới hạn chi phí
+### 14.3. Bounding Cost
 
-Regex có backtracking lớn hoặc parser không có giới hạn có thể làm editor treo khi gặp văn bản đặc biệt. Grammar cần tránh pattern quá phức tạp và parser cần có chiến lược xử lý input chưa hoàn chỉnh.
+Regexes with heavy backtracking or unbounded parsers can freeze the editor on special inputs. Grammars must avoid overly complex patterns and parsers need strategies for handling incomplete input.
 
-## 15. Diagnostic và tô màu lỗi
+## 15. Diagnostics and Error Highlighting
 
-Syntax highlighting phân loại thành phần; diagnostics chỉ ra vấn đề. Hai chức năng có thể phối hợp:
+Syntax highlighting classifies elements; diagnostics point out problems. Both features can work together:
 
-- Lexer đánh dấu token không hợp lệ.
-- Parser phát hiện cấu trúc sai.
-- Type checker phát hiện kiểu không tương thích.
-- Language server gửi diagnostic về editor.
+- The lexer flags invalid tokens.
+- The parser detects malformed structure.
+- The type checker detects incompatible types.
+- The language server sends diagnostics to the editor.
 
-Ví dụ:
+For example:
 
 ~~~text
 rule approval {
@@ -516,39 +516,39 @@ rule approval {
 }
 ~~~
 
-Editor vẫn có thể tô keyword, identifier và dấu ngoặc; đồng thời gạch chân vùng biểu thức thiếu sau toán tử lớn hơn.
+The editor can still highlight keywords, identifiers, and brackets while underlining the missing expression span after the greater-than operator.
 
-Không nên dùng màu syntax để thay thế diagnostics. Một token có màu keyword không có nghĩa nó được phép ở vị trí hiện tại. Tương tự, một tên có màu identifier không chứng minh tên đó đã được khai báo.
+Do not use syntax colors as a substitute for diagnostics. A token colored as a keyword does not mean it is allowed in the current position. Similarly, a name colored as an identifier does not prove it has been declared.
 
-## 16. Tích hợp syntax highlighting vào editor
+## 16. Integrating Syntax Highlighting into an Editor
 
-Các editor có cơ chế tích hợp khác nhau.
+Different editors have different integration mechanisms.
 
-### 16.1. VS Code và editor tương thích TextMate
+### 16.1. VS Code and TextMate-Compatible Editors
 
-Một extension thường cung cấp:
+An extension typically provides:
 
-- Language ID và file extension.
-- TextMate grammar hoặc grammar tương thích.
-- Language configuration cho comment, bracket và auto-closing pairs.
-- Semantic token provider hoặc language server nếu cần.
-- Theme scopes hoặc tài liệu theme mapping.
+- Language ID and file extensions.
+- A TextMate grammar or compatible grammar.
+- Language configuration for comments, brackets, and auto-closing pairs.
+- A semantic token provider or language server if needed.
+- Theme scopes or theme mapping documentation.
 
-File extension giúp editor nhận diện loại tài liệu. Language ID liên kết tài liệu với grammar, formatter, language server và cấu hình ngôn ngữ.
+File extensions help the editor recognize document types. The Language ID links the document to its grammar, formatter, language server, and language configuration.
 
-### 16.2. Editor dùng Tree-sitter
+### 16.2. Tree-sitter-Based Editors
 
-Editor có thể tích hợp grammar Tree-sitter để parse incremental và dùng query capture node cho highlight. Cần đóng gói grammar, query và mapping theme theo API của editor.
+An editor can integrate a Tree-sitter grammar for incremental parsing and use node capture queries for highlighting. The grammar, queries, and theme mappings must be packaged according to the editor's API.
 
-### 16.3. Editor tự xây dựng
+### 16.3. Custom-Built Editors
 
-Một editor riêng có thể nhận document text, tokenize hoặc parse, tạo danh sách span cùng category, ánh xạ category qua theme, render decoration trong viewport và cập nhật span khi văn bản thay đổi.
+A custom editor can take document text, tokenize or parse it, build a list of spans with categories, map categories through a theme, render decorations within the viewport, and update spans when text changes.
 
-Nên tách grammar khỏi renderer để có thể thay theme hoặc đổi editor framework mà không viết lại toàn bộ logic phân tích.
+Separate the grammar from the renderer so themes can be swapped or the editor framework changed without rewriting all analysis logic.
 
-## 17. Bracket matching và vùng cấu trúc
+## 17. Bracket Matching and Structural Regions
 
-Tô màu thường đi kèm bracket matching, tức làm nổi bật cặp dấu ngoặc tương ứng:
+Highlighting is often paired with bracket matching, which emphasizes matching bracket pairs:
 
 ~~~text
 rule approval {
@@ -558,19 +558,19 @@ rule approval {
 }
 ~~~
 
-Editor cần biết các cặp delimiter: ngoặc tròn, ngoặc nhọn, ngoặc vuông và delimiter của string hoặc interpolation.
+The editor needs to know delimiter pairs: parentheses, curly braces, square brackets, and string or interpolation delimiters.
 
-Bracket matching không phải syntax highlighting thuần túy nhưng dùng chung thông tin token hoặc parse tree. Nếu editor chỉ tìm ký tự ngoặc bằng văn bản, nó có thể ghép nhầm ngoặc nằm trong comment hoặc string.
+Bracket matching is not purely syntax highlighting, but shares token or parse tree information. If an editor only searches for bracket characters as raw text, it may mistakenly match brackets inside comments or strings.
 
-Indentation guides, folding ranges và document outline cũng có thể dùng chung cấu trúc parse. Khi grammar được thiết kế tốt, một parser có thể phục vụ nhiều tính năng editor.
+Indentation guides, folding ranges, and document outlines can also share the same parse structure. When a grammar is well designed, a single parser can power multiple editor features.
 
-## 18. Kiểm thử syntax highlighting
+## 18. Testing Syntax Highlighting
 
-Highlighting cần được kiểm thử với token đơn giản, ngữ cảnh lồng và tài liệu lỗi.
+Highlighting must be tested with simple tokens, nested contexts, and erroneous documents.
 
-### 18.1. Token fixture
+### 18.1. Token Fixtures
 
-Tạo ví dụ chứa mỗi nhóm token:
+Create examples containing every token group:
 
 ~~~text
 rule order-check {
@@ -583,102 +583,102 @@ rule order-check {
 }
 ~~~
 
-Kiểm tra từng đoạn nguồn được gán đúng scope hoặc semantic token type.
+Verify each source span is assigned the expected scope or semantic token type.
 
-### 18.2. Keyword bên trong string và comment
+### 18.2. Keywords Inside Strings and Comments
 
 ~~~text
 message = "rule when then import";
 // function and type are ordinary comment text
 ~~~
 
-Các từ trùng keyword không được tô như keyword trong vùng string/comment.
+Words matching keywords must not be highlighted as keywords inside strings or comments.
 
-### 18.3. Nested và multiline construct
+### 18.3. Nested and Multiline Constructs
 
-Kiểm tra block comment, chuỗi nhiều dòng, template interpolation, block lồng nhau và dấu ngoặc trong literal.
+Test block comments, multiline strings, template interpolation, nested blocks, and brackets inside literals.
 
-### 18.4. Semantic token test
+### 18.4. Semantic Token Tests
 
-Tạo chương trình có variable, parameter, function, type, property và enum member. Xác nhận language server phân loại đúng khai báo và tham chiếu.
+Create programs containing variables, parameters, functions, types, properties, and enum members. Confirm that the language server classifies declarations and references accurately.
 
-### 18.5. Incomplete document test
+### 18.5. Incomplete Document Tests
 
-Kiểm tra khi người dùng đang gõ dở:
+Test while the user is mid-typing:
 
 ~~~text
 rule example {
     when order.total >
 ~~~
 
-Highlighter vẫn nên tô phần đã nhận diện được và tiếp tục sau vùng lỗi nếu parser hỗ trợ recovery.
+The highlighter should still highlight recognized parts and continue past the error region if the parser supports recovery.
 
-### 18.6. Snapshot hoặc scope test
+### 18.6. Snapshot or Scope Tests
 
-Với TextMate grammar, có thể lưu fixture và kết quả scope cho từng đoạn. Với Tree-sitter, kiểm tra query captures trên cây parse. Với LSP, kiểm tra token type, modifier, range và document version.
+For TextMate grammars, save fixtures alongside expected scope outputs per span. For Tree-sitter, assert query captures on the parse tree. For LSP, assert token types, modifiers, ranges, and document versions.
 
-### 18.7. Theme test
+### 18.7. Theme Tests
 
-Xem kết quả trên theme sáng, tối và tương phản cao. Kiểm tra category quan trọng có thể phân biệt mà không phụ thuộc vào một màu cụ thể.
+Inspect results on light, dark, and high-contrast themes. Verify important categories remain distinguishable without relying on a single specific color.
 
-## 19. Những lỗi thiết kế thường gặp
+## 19. Common Design Mistakes
 
-### Tô keyword bằng regex quá rộng
+### Matching Keywords with Overly Broad Regex
 
-Regex nhận diện keyword bên trong identifier dài hơn hoặc trong string/comment. Dùng word boundary phù hợp và nhận diện vùng string/comment trước.
+Regex matches keywords inside longer identifiers or inside strings/comments. Use proper word boundaries and match string/comment regions first.
 
-### Nhầm lexical với semantic
+### Confusing Lexical with Semantic
 
-Tô mọi identifier viết hoa thành type có thể sai với tên biến hoặc hằng. Dùng quy ước tên chỉ như fallback, semantic provider cho thông tin chính xác.
+Highlighting every uppercase identifier as a type can misclassify variables or constants. Use naming conventions only as a fallback; use a semantic provider for accurate information.
 
-### Không xử lý tài liệu chưa hoàn chỉnh
+### Failing to Handle Incomplete Documents
 
-Parser dừng ngay tại lỗi đầu tiên khiến phần còn lại mất màu khi người dùng đang gõ. Dùng parser có recovery hoặc lexical fallback.
+A parser that stops at the first error causes the rest of the file to lose colors while the user types. Use a parser with error recovery or a lexical fallback.
 
-### Grammar không xử lý multiline
+### Grammar Ignoring Multiline Constructs
 
-Comment hoặc string nhiều dòng bị kết thúc sai. Dùng begin/end state hoặc parser hiểu cấu trúc.
+Multiline comments or strings terminate prematurely. Use begin/end states or a structure-aware parser.
 
-### Quên embedded language
+### Forgetting Embedded Languages
 
-SQL hoặc JSON bên trong DSL bị tô theo grammar ngoài. Xác định vùng nhúng và dùng grammar injection hoặc parser lồng nhau.
+SQL or JSON inside the DSL gets highlighted with the outer grammar. Identify embedded regions and use grammar injection or nested parsers.
 
-### Màu gắn cứng trong grammar
+### Hardcoding Colors in the Grammar
 
-Grammar khó dùng với theme khác nhau. Hãy gán scope/category và để theme quyết định màu.
+The grammar becomes unusable across different themes. Assign scopes/categories and let the theme decide colors.
 
-### Semantic tokens lỗi thời
+### Stale Semantic Tokens
 
-Kết quả bất đồng bộ của document version cũ ghi đè token mới. Gắn version và loại bỏ response lỗi thời.
+Asynchronous results from an old document version overwrite newer tokens. Attach versions and discard stale responses.
 
-### Quá nhiều category
+### Too Many Categories
 
-Mỗi loại tên có một màu riêng khiến theme rối và khó tiếp cận. Chỉ tạo nhóm có ý nghĩa đọc hiểu.
+Giving every kind of name its own color makes themes noisy and inaccessible. Only create groups that aid reading comprehension.
 
-### Bỏ qua Unicode và offset
+### Ignoring Unicode and Offsets
 
-Range bị lệch khi có ký tự Unicode hoặc emoji. Thống nhất position encoding giữa parser, server và editor.
+Ranges drift when Unicode characters or emojis are present. Standardize position encoding across parser, server, and editor.
 
-## 20. Quy trình xây dựng syntax highlighting cho DSL
+## 20. Workflow for Building DSL Syntax Highlighting
 
-Khi bổ sung highlighting cho một DSL, có thể thực hiện theo trình tự:
+When adding highlighting for a DSL, follow this sequence:
 
-1. **Liệt kê token groups.** Xác định keyword, identifier, type, function, literal, operator, comment và delimiter.
-2. **Đọc grammar của DSL.** Xác định keyword mềm, vùng lồng, string, comment và embedded language.
-3. **Chọn mức phân tích.** Dùng TextMate/regex cho lexical highlighting, Tree-sitter hoặc parser cho cấu trúc, LSP cho semantic tokens.
-4. **Định nghĩa scope/token legend.** Dùng tên category ổn định và có ý nghĩa.
-5. **Thiết kế theme mapping.** Để màu do theme quyết định, hỗ trợ sáng/tối/high contrast.
-6. **Xử lý trạng thái nhiều dòng.** Bảo đảm string, comment và interpolation không bị tô nhầm.
-7. **Hỗ trợ mã chưa hoàn chỉnh.** Dùng error recovery và lexical fallback.
-8. **Tích hợp incremental update.** Chỉ cập nhật vùng cần thiết và bỏ kết quả cũ.
-9. **Thêm semantic highlighting.** Phân biệt symbol sau khi có AST hoặc language server.
-10. **Kiểm thử fixture và theme.** Bao gồm token, nested syntax, error case, Unicode và performance.
+1. **List token groups.** Identify keywords, identifiers, types, functions, literals, operators, comments, and delimiters.
+2. **Review the DSL grammar.** Identify soft keywords, nested regions, strings, comments, and embedded languages.
+3. **Choose the analysis level.** Use TextMate/regex for lexical highlighting, Tree-sitter or a parser for structure, and LSP for semantic tokens.
+4. **Define scope/token legends.** Use stable and meaningful category names.
+5. **Design theme mappings.** Let themes control colors, supporting light/dark/high-contrast.
+6. **Handle multiline state.** Ensure strings, comments, and interpolation are not mis-highlighted.
+7. **Support incomplete code.** Use error recovery and lexical fallback.
+8. **Integrate incremental updates.** Update only affected regions and discard stale results.
+9. **Add semantic highlighting.** Distinguish symbols once an AST or language server is available.
+10. **Test fixtures and themes.** Cover tokens, nested syntax, error cases, Unicode, and performance.
 
-Nên bắt đầu bằng một bộ lexical highlighting nhỏ nhưng chính xác. Khi người dùng cần phân biệt symbol và type, có thể bổ sung semantic tokens mà không phải thay đổi toàn bộ hệ thống theme.
+Start with a small but accurate lexical highlighting set. Once users need symbol and type differentiation, semantic tokens can be added without overhauling the entire theme system.
 
-## 21. Ví dụ end-to-end cho DSL
+## 21. End-to-End Example for a DSL
 
-Xét chương trình:
+Consider the program:
 
 ~~~text
 namespace sales;
@@ -694,43 +694,43 @@ rule approval {
 }
 ~~~
 
-Lexical highlighter có thể nhận diện:
+A lexical highlighter can identify:
 
-| Đoạn nguồn | Lexical category |
+| Source span | Lexical category |
 |---|---|
-| namespace, type, rule, when, then | Keyword |
-| sales, OrderStatus, OrderStatus.PENDING | Identifier hoặc type-like name |
-| PENDING, APPROVED | Identifier/constant theo quy ước grammar |
-| order, approve, id | Identifier |
-| Dấu ngoặc, dấu chấm, dấu phẩy | Punctuation |
+| `namespace`, `type`, `rule`, `when`, `then` | Keyword |
+| `sales`, `OrderStatus`, `OrderStatus.PENDING` | Identifier or type-like name |
+| `PENDING`, `APPROVED` | Identifier/constant by grammar convention |
+| `order`, `approve`, `id` | Identifier |
+| Brackets, dots, commas | Punctuation |
 
-Sau khi parser và symbol resolver chạy, semantic highlighter có thể điều chỉnh:
+After the parser and symbol resolver run, a semantic highlighter can refine this:
 
-| Đoạn nguồn | Semantic category |
+| Source span | Semantic category |
 |---|---|
-| OrderStatus | Type |
-| PENDING và APPROVED | Enum member |
-| order | Variable hoặc parameter |
-| status và id | Property |
-| approve | Function |
-| sales | Namespace |
+| `OrderStatus` | Type |
+| `PENDING` and `APPROVED` | Enum member |
+| `order` | Variable or parameter |
+| `status` and `id` | Property |
+| `approve` | Function |
+| `sales` | Namespace |
 
-Pipeline tổng hợp:
+Combined pipeline:
 
-1. Lexer nhận diện keyword, identifier và punctuation.
-2. Parser tạo CST hoặc AST.
-3. Symbol resolver phân loại type, enum, property, function và namespace.
-4. Language server phát semantic tokens.
-5. Editor kết hợp lexical scopes với semantic tokens.
-6. Theme ánh xạ category thành màu và style.
-7. Khi document thay đổi, parser và semantic provider cập nhật vùng bị ảnh hưởng.
+1. The lexer identifies keywords, identifiers, and punctuation.
+2. The parser builds a CST or AST.
+3. The symbol resolver classifies types, enums, properties, functions, and namespaces.
+4. The language server emits semantic tokens.
+5. The editor combines lexical scopes with semantic tokens.
+6. The theme maps categories to colors and styles.
+7. When the document changes, the parser and semantic provider update the affected regions.
 
-Kết quả là editor có thể cung cấp màu cơ bản ngay lập tức và màu ngữ nghĩa chính xác hơn sau khi phân tích.
+As a result, the editor provides baseline colors immediately and more accurate semantic colors after analysis.
 
-## 22. Kết luận
+## 22. Conclusion
 
-Tô màu cú pháp giúp người dùng đọc DSL bằng cách phân biệt keyword, identifier, type, function, literal, operator, comment và các thành phần khác. Lexical highlighting dựa trên pattern hoặc token; semantic highlighting dựa trên parser, symbol table và language server để hiểu vai trò thực tế của tên.
+Syntax highlighting helps users read a DSL by distinguishing keywords, identifiers, types, functions, literals, operators, comments, and other constructs. Lexical highlighting relies on patterns or tokens; semantic highlighting relies on a parser, symbol table, and language server to understand the actual role of names.
 
-TextMate grammar phù hợp với lexical highlighting nhẹ và dễ tích hợp; Tree-sitter hỗ trợ parsing incremental và highlight theo cấu trúc; LSP semantic tokens bổ sung thông tin về symbol và type. Một editor có thể kết hợp các cơ chế này, đồng thời xử lý string, comment, embedded language, interpolation, tài liệu chưa hoàn chỉnh và cập nhật bất đồng bộ.
+TextMate grammars suit lightweight, easy-to-integrate lexical highlighting; Tree-sitter supports incremental parsing and structural highlighting; LSP semantic tokens add symbol and type information. An editor can combine these mechanisms while handling strings, comments, embedded languages, interpolation, incomplete documents, and asynchronous updates.
 
-Khi thiết kế, hãy tách grammar khỏi theme, dùng category có ý nghĩa, giữ kết quả nhất quán với parser, hỗ trợ theme dễ tiếp cận và kiểm thử cả mã hợp lệ lẫn mã đang được gõ dở. Tô màu tốt làm DSL dễ học và dễ bảo trì hơn, nhưng luôn là một lớp hỗ trợ đọc hiểu bên cạnh phân tích cú pháp và kiểm tra ngữ nghĩa.
+When designing, separate grammar from themes, use meaningful categories, keep results consistent with the parser, support accessible themes, and test both valid code and mid-edit code. Good highlighting makes a DSL easier to learn and maintain, though it always remains a reading aid alongside syntax parsing and semantic checking.

@@ -1,39 +1,39 @@
-# Nội dung mixed content: vì sao trang HTTPS vẫn có thể tải tài nguyên không an toàn?
+# Mixed Content: Why Can an HTTPS Page Still Load Insecure Resources?
 
-> **Chương:** HSTS và TLS  
-> **Học phần:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+> **Chapter:** HSTS and TLS  
+> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — analyzing security boundaries between the browser, origins, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms; practicing defense against XSS, CSRF, and clickjacking with CSP, Trusted Types, security headers, and real-world behavior verification.
 
-**Mixed content** xảy ra khi một tài liệu được tải an toàn qua HTTPS nhưng lại yêu cầu tài nguyên qua HTTP không mã hóa. Ví dụ, trang đăng nhập chạy trên HTTPS nhưng ảnh, stylesheet, script, iframe hoặc API của nó vẫn được tải bằng HTTP. Kết nối chính được mã hóa không bảo vệ được dữ liệu và hành vi của tài nguyên HTTP: kẻ đứng giữa đường truyền có thể quan sát hoặc sửa nội dung trước khi browser sử dụng nó.
+**Mixed content** occurs when a document loaded securely over HTTPS requests a resource over unencrypted HTTP. For example, a login page runs over HTTPS, yet its images, stylesheets, scripts, iframes, or APIs are still loaded via HTTP. The encrypted main connection does not protect the data or behavior of HTTP resources: an attacker on the network path can observe or modify content before the browser uses it.
 
-Browser hiện đại thường chặn những loại mixed content có thể thực thi code hoặc thay đổi cấu trúc trang. Một số tài nguyên như ảnh, audio và video có thể được tự động nâng cấp từ HTTP sang HTTPS; nếu server không hỗ trợ HTTPS, tài nguyên sẽ không tải được. Cách xử lý bền vững là sửa URL và cấu hình mọi resource origin để dùng TLS hợp lệ, sau đó dùng HSTS và CSP như các lớp bổ sung.
+Modern browsers typically block types of mixed content that can execute code or alter page structure. Some resources such as images, audio, and video may be automatically upgraded from HTTP to HTTPS; if the server does not support HTTPS, the resource fails to load. The sustainable fix is to update URLs and configure every resource origin to use valid TLS, then use HSTS and CSP as complementary layers.
 
-Bài này giải thích cách nhận diện mixed content, phân biệt loại bị chặn với loại được tự động nâng cấp, hiểu giới hạn của HSTS và CSP, kiểm tra redirect và third-party dependency, rồi thực hành trên một trang HTTPS localhost.
+This lesson explains how to identify mixed content, distinguish blocked types from auto-upgraded types, understand the limits of HSTS and CSP, inspect redirects and third-party dependencies, and practice on an HTTPS localhost page.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Định nghĩa mixed content và giải thích vì sao HTTPS document tải HTTP resource vẫn có rủi ro.
-2. Phân biệt blockable mixed content với các loại resource browser có thể tự động nâng cấp.
-3. Nhận diện mixed content trong script, stylesheet, iframe, fetch/XHR, worker, WebSocket, ảnh, audio và video.
-4. Phân biệt mixed content với insecure navigation và insecure download.
-5. Giải thích vì sao CORS không cho phép tải tài nguyên HTTP từ trang HTTPS.
-6. Dùng HSTS để buộc browser nâng cấp kết nối đến host đã có HSTS policy.
-7. Dùng CSP upgrade-insecure-requests để nâng cấp URL HTTP trong tài liệu.
-8. Xử lý URL hard-coded, CSS url(), redirect, CDN, API và nội dung do CMS/database lưu.
-9. Kiểm tra mixed content bằng DevTools, Network, Console và một lab Node.js.
+1. Define mixed content and explain why an HTTPS document loading HTTP resources still poses risk.
+2. Distinguish blockable mixed content from resource types browsers may automatically upgrade.
+3. Identify mixed content across scripts, stylesheets, iframes, fetch/XHR, workers, WebSockets, images, audio, and video.
+4. Distinguish mixed content from insecure navigation and insecure downloads.
+5. Explain why CORS cannot permit loading HTTP resources from an HTTPS page.
+6. Use HSTS to force browsers to upgrade connections to hosts with an existing HSTS policy.
+7. Use CSP `upgrade-insecure-requests` to upgrade HTTP URLs within a document.
+8. Handle hard-coded URLs, CSS `url()`, redirects, CDNs, APIs, and CMS/database-stored content.
+9. Inspect mixed content using DevTools, Network, Console, and a Node.js lab.
 
-## 1. Mixed content là gì?
+## 1. What Is Mixed Content?
 
-### 1.1 Trang HTTPS và tài nguyên HTTP
+### 1.1 HTTPS Pages and HTTP Resources
 
-Giả sử người dùng truy cập:
+Suppose a user visits:
 
 ~~~text
 https://shop.example.com/account
 ~~~
 
-Tài liệu chính được truyền qua TLS. Nhưng HTML lại chứa:
+The main document is transmitted over TLS. However, the HTML contains:
 
 ~~~html
 <script src="http://cdn.example.net/app.js"></script>
@@ -41,15 +41,15 @@ Tài liệu chính được truyền qua TLS. Nhưng HTML lại chứa:
 <iframe src="http://support.example.net/widget"></iframe>
 ~~~
 
-Browser nhận một trang HTTPS nhưng một số request tài nguyên đi qua HTTP. HTTP không xác thực server và không bảo vệ tính toàn vẹn hay bí mật của response. Một attacker trên mạng có thể sửa script, thay ảnh, chèn nội dung hoặc quan sát dữ liệu được gửi qua request không mã hóa.
+The browser receives an HTTPS page, yet some resource requests travel over HTTP. HTTP does not authenticate the server and does not protect the integrity or confidentiality of responses. A network attacker can modify scripts, swap images, inject content, or observe data sent in unencrypted requests.
 
-Nếu script HTTP bị sửa, attacker có thể chạy JavaScript trong origin của trang HTTPS. Khi đó script có thể thao tác DOM, đọc dữ liệu mà trang được phép đọc, thay form hoặc gửi request bằng quyền của phiên hiện tại. Vì vậy, một script HTTP trong trang HTTPS có thể phá vỡ lợi ích bảo mật của TLS đối với toàn bộ ứng dụng.
+If an HTTP script is altered, an attacker can run JavaScript inside the HTTPS page's origin. That script can then manipulate the DOM, read data the page has access to, alter forms, or send requests with the privileges of the active session. Consequently, a single HTTP script on an HTTPS page can undermine the security benefits of TLS for the entire application.
 
-### 1.2 HTTPS của trang cha không tự biến URL HTTP thành an toàn
+### 1.2 HTTPS on the Parent Page Does Not Make HTTP URLs Secure
 
-TLS bảo vệ từng kết nối tới từng host. Trang HTTPS chỉ được bảo vệ trên kết nối HTTPS của chính tài liệu đó. Một tài nguyên tải từ host khác qua HTTP vẫn là một kết nối không mã hóa.
+TLS protects each connection to each host. An HTTPS page is only protected on the HTTPS connection of that document itself. A resource fetched from another host over HTTP remains an unencrypted connection.
 
-Ví dụ:
+Example:
 
 ~~~text
 Browser
@@ -58,51 +58,51 @@ Browser
   v
 https://shop.example.com
   |
-  | HTTP, không TLS
+  | HTTP, no TLS
   v
 http://cdn.example.net/app.js
 ~~~
 
-Chứng chỉ TLS của shop.example.com không bảo vệ kết nối đến cdn.example.net. Mỗi origin/resource host cần có HTTPS hợp lệ và URL phải dùng HTTPS.
+The TLS certificate of `shop.example.com` does not protect the connection to `cdn.example.net`. Every origin/resource host requires valid HTTPS and its URLs must use HTTPS.
 
-### 1.3 Mixed content có thể đến từ nhiều tầng
+### 1.3 Mixed Content Can Come from Multiple Layers
 
-Không chỉ HTML viết trực tiếp mới tạo mixed content. URL HTTP có thể được sinh từ:
+Directly written HTML is not the only source of mixed content. HTTP URLs can be produced by:
 
-- Template server-side.
-- CSS chứa url() hoặc @import.
-- JavaScript tạo image, script, iframe hoặc fetch URL.
-- API trả về URL ảnh hoặc link.
-- CMS, rich text, bài viết hoặc cấu hình banner.
-- Database lưu URL từ hệ thống cũ.
-- CDN hoặc dịch vụ bên thứ ba redirect sang HTTP.
-- Environment variable hoặc cấu hình build.
-- Service worker/cache chứa HTML cũ.
+- Server-side templates.
+- CSS containing `url()` or `@import`.
+- JavaScript constructing image, script, iframe, or fetch URLs.
+- APIs returning image or link URLs.
+- CMS entries, rich text, articles, or banner configurations.
+- Databases storing URLs from legacy systems.
+- CDNs or third-party services redirecting to HTTP.
+- Environment variables or build configurations.
+- Service workers/caches serving stale HTML.
 
-Do đó, chỉ tìm chuỗi http:// trong một file HTML chưa đủ. Cần kiểm tra toàn bộ đường đi của resource trong browser.
+Therefore, simply searching for `http://` in a single HTML file is not enough. You must inspect the full resource path in the browser.
 
-## 2. Các loại mixed content
+## 2. Types of Mixed Content
 
-### 2.1 Blockable mixed content
+### 2.1 Blockable Mixed Content
 
-Browser chặn các loại tài nguyên có thể thực thi code hoặc ảnh hưởng trực tiếp tới môi trường thực thi của trang. Những loại thường bị chặn gồm:
+Browsers block resource types that can execute code or directly affect the page's execution environment. Commonly blocked types include:
 
-| Loại resource | Ví dụ | Rủi ro |
+| Resource Type | Example | Risk |
 |---|---|---|
-| JavaScript | script src qua HTTP, import script | Code có thể bị sửa và thực thi trong origin trang |
-| Stylesheet | link rel=stylesheet qua HTTP, CSS import | CSS bị sửa, thay giao diện hoặc tạo tải tài nguyên khác |
-| Iframe/frame | iframe src qua HTTP | Nhúng tài liệu không an toàn, có thể giả giao diện hoặc tương tác |
-| Fetch/XHR | fetch hoặc XMLHttpRequest qua HTTP | Request/response không được TLS bảo vệ |
-| Worker | Worker hoặc SharedWorker từ HTTP | Code worker có thể bị thay đổi |
-| Object/embed | object hoặc embed qua HTTP | Nội dung/plugin không an toàn |
-| WebSocket | ws:// từ tài liệu HTTPS | Kênh realtime không được mã hóa |
-| Font và các resource thực thi/phụ thuộc | Font tải qua HTTP tùy loại request/browser | Nội dung resource có thể bị thay đổi |
+| JavaScript | `script src` over HTTP, script imports | Code can be altered and executed within the page's origin |
+| Stylesheet | `link rel=stylesheet` over HTTP, CSS import | CSS altered, changing UI or triggering other resource loads |
+| Iframe/frame | `iframe src` over HTTP | Embeds insecure document, able to spoof UI or interactions |
+| Fetch/XHR | `fetch` or `XMLHttpRequest` over HTTP | Requests/responses unprotected by TLS |
+| Worker | `Worker` or `SharedWorker` from HTTP | Worker code can be modified |
+| Object/embed | `object` or `embed` over HTTP | Insecure content/plugins |
+| WebSocket | `ws://` from an HTTPS document | Unencrypted real-time channel |
+| Fonts and executable/dependent resources | Fonts loaded over HTTP depending on request/browser | Resource content can be modified |
 
-Tên phân loại và hành vi cụ thể đã thay đổi theo phiên bản browser. Trong thực tế, hãy coi mọi request HTTP phát sinh từ trang HTTPS là lỗi cần sửa, kể cả khi một browser hiện tại tự động nâng cấp hoặc chặn nó.
+Category names and exact behaviors have evolved across browser versions. In practice, treat every HTTP request originating from an HTTPS page as a bug to fix, even when a current browser auto-upgrades or blocks it.
 
-### 2.2 Tài nguyên có thể được tự động nâng cấp
+### 2.2 Resources That May Be Auto-Upgraded
 
-Browser hiện đại có thể tự động nâng cấp một số request ảnh, audio và video từ HTTP sang HTTPS trước khi tải. Ví dụ:
+Modern browsers may automatically upgrade certain image, audio, and video requests from HTTP to HTTPS before loading them. Example:
 
 ~~~html
 <img src="http://images.example.net/banner.png" alt="Banner">
@@ -110,48 +110,48 @@ Browser hiện đại có thể tự động nâng cấp một số request ản
 <video src="http://media.example.net/demo.mp4" controls></video>
 ~~~
 
-Browser có thể thử tải các URL tương ứng qua HTTPS. Nếu host hỗ trợ HTTPS và chứng chỉ hợp lệ, resource có thể tải thành công. Nếu host chỉ phục vụ HTTP, request HTTPS thất bại và nội dung không hiển thị.
+The browser may attempt to load the corresponding URLs over HTTPS. If the host supports HTTPS and has a valid certificate, the resource can load successfully. If the host serves HTTP only, the HTTPS request fails and the content does not render.
 
-Đây là cơ chế tương thích giúp giảm một số mixed content thụ động. Nó không phải lý do để giữ URL HTTP trong source code. Hãy sửa URL gốc sang HTTPS để tránh phụ thuộc vào hành vi tự nâng cấp của từng browser.
+This is a compatibility mechanism to reduce some passive mixed content. It is not a reason to keep HTTP URLs in source code. Fix the underlying URLs to HTTPS to avoid relying on browser-specific auto-upgrade behavior.
 
-### 2.3 Không phải mọi resource đều được tự động nâng cấp giống nhau
+### 2.3 Not All Resources Are Auto-Upgraded Equally
 
-Không giả định browser sẽ tự sửa mọi URL HTTP. Script, stylesheet, iframe, fetch/XHR và worker thường bị chặn thay vì tự động nâng cấp theo cơ chế mixed content mặc định. Directive CSP upgrade-insecure-requests có thể yêu cầu nâng cấp rộng hơn, nhưng cần bảo đảm đích HTTPS thực sự hoạt động.
+Do not assume the browser will rewrite every HTTP URL. Scripts, stylesheets, iframes, fetch/XHR, and workers are normally blocked rather than auto-upgraded under default mixed content rules. The CSP directive `upgrade-insecure-requests` can request broader upgrading, but the HTTPS destination must actually work.
 
-Các browser có thể khác nhau về loại resource được nâng cấp và cách hiển thị cảnh báo. DevTools Console và Network là nơi xác nhận hành vi thực tế.
+Browsers may vary in which resource types get upgraded and how warnings appear. DevTools Console and Network are the places to verify actual behavior.
 
-### 2.4 Insecure navigation và insecure download là trường hợp riêng
+### 2.4 Insecure Navigation and Insecure Downloads Are Separate Cases
 
-Một liên kết:
+A link:
 
 ~~~html
-<a href="http://legacy.example.net/">Mở trang cũ</a>
+<a href="http://legacy.example.net/">Open legacy site</a>
 ~~~
 
-không nhất thiết là mixed content vì browser không tải tài liệu HTTP như một subresource của trang hiện tại; đó là một navigation do người dùng kích hoạt. Tuy nhiên, người dùng rời trang an toàn và truy cập một trang không được TLS bảo vệ.
+is not necessarily mixed content because the browser does not load the HTTP document as a subresource of the current page; it is a user-initiated navigation. However, the user leaves a secure page and visits an unprotected site without TLS.
 
-Tương tự, tải file qua HTTP từ trang HTTPS có thể tạo cảnh báo insecure download. Đây là nhóm cảnh báo bảo mật liên quan nhưng không nên nhầm với quy tắc mixed subresource.
+Similarly, downloading files over HTTP from an HTTPS page can trigger insecure download warnings. This is a related security warning category and should not be confused with mixed subresource rules.
 
-Hãy chuyển link và download sang HTTPS, đặc biệt với tài liệu, bản cập nhật, file thực thi hoặc nội dung có thể chứa thông tin nhạy cảm.
+Migrate links and downloads to HTTPS, especially for documents, updates, executables, or content that may contain sensitive information.
 
-## 3. Browser xử lý mixed content như thế nào?
+## 3. How Does the Browser Handle Mixed Content?
 
-### 3.1 Request bị chặn trước khi ứng dụng sử dụng response
+### 3.1 Requests Are Blocked Before the Application Uses the Response
 
-Khi browser nhận thấy một HTTPS document đang yêu cầu resource không an toàn thuộc loại bị chặn, nó có thể từ chối request. Ứng dụng không thể dùng CORS để yêu cầu browser bỏ qua quy tắc này.
+When the browser detects an HTTPS document requesting a blockable insecure resource, it can reject the request. Applications cannot use CORS to ask the browser to bypass this rule.
 
-Ví dụ:
+Example:
 
 ~~~js
 fetch('http://api.example.net/profile')
   .then(response => response.json());
 ~~~
 
-Nếu code chạy trong HTTPS document, request HTTP có thể bị browser chặn như mixed content trước khi CORS có thể cho phép chia sẻ response. Server trả Access-Control-Allow-Origin cũng không biến HTTP thành TLS.
+If this code runs in an HTTPS document, the HTTP request may be blocked by the browser as mixed content before CORS could ever allow response sharing. Even if the server returns `Access-Control-Allow-Origin`, that does not turn HTTP into TLS.
 
-### 3.2 Redirect có thể tạo mixed content
+### 3.2 Redirects Can Introduce Mixed Content
 
-URL ban đầu có thể là HTTPS nhưng server redirect sang HTTP:
+The initial URL might be HTTPS while the server redirects to HTTP:
 
 ~~~text
 https://cdn.example.net/asset.js
@@ -161,105 +161,105 @@ https://cdn.example.net/asset.js
 http://legacy.example.net/asset.js
 ~~~
 
-Browser kiểm tra cả URL đích sau redirect. Nếu kết quả là tài nguyên HTTP không được phép, request sẽ bị chặn hoặc nâng cấp theo policy đang áp dụng.
+The browser evaluates the final destination after redirects as well. If the result is a disallowed HTTP resource, the request will be blocked or upgraded according to the active policy.
 
-Kiểm tra redirect chain trong DevTools Network và cấu hình CDN/load balancer. Sửa URL ban đầu nhưng giữ redirect HTTP ở phía server vẫn có thể khiến lỗi tồn tại.
+Inspect redirect chains in DevTools Network and CDN/load balancer configurations. Fixing the initial URL while leaving an HTTP redirect on the server can keep the error alive.
 
-### 3.3 HTTPS resource có chứng chỉ lỗi vẫn không an toàn
+### 3.3 An HTTPS Resource with a Broken Certificate Is Still Insecure
 
-Chuyển từ http:// sang https:// chưa đủ nếu chứng chỉ:
+Switching from `http://` to `https://` is insufficient if the certificate:
 
-- Hết hạn.
-- Không khớp hostname.
-- Không được browser tin cậy.
-- Thiếu intermediate certificate cần thiết.
-- Có cấu hình TLS không đáp ứng yêu cầu browser.
+- Is expired.
+- Does not match the hostname.
+- Is not trusted by the browser.
+- Lacks a required intermediate certificate.
+- Uses a TLS configuration failing browser requirements.
 
-Không bỏ qua certificate warning trong production. Browser phải xác thực đúng server và hoàn tất TLS handshake.
+Never bypass certificate warnings in production. The browser must properly authenticate the server and complete the TLS handshake.
 
-### 3.4 localhost và môi trường phát triển
+### 3.4 localhost and Development Environments
 
-Browser thường coi localhost và loopback là potentially trustworthy trong nhiều API secure-context. Một số trường hợp HTTP localhost được miễn kiểm tra mixed content theo quy tắc secure origin.
+Browsers typically consider `localhost` and loopback addresses potentially trustworthy for many secure-context APIs. Certain HTTP `localhost` cases are exempt from mixed content checks under secure-origin rules.
 
-Đây là ngoại lệ phục vụ phát triển. Không suy luận rằng HTTP trên một hostname nội bộ hoặc địa chỉ mạng LAN cũng an toàn. Kiểm thử production phải dùng domain HTTPS và chứng chỉ hợp lệ.
+This is a development convenience exception. Do not infer that HTTP on an internal hostname or LAN IP address is also safe. Production testing must use HTTPS domains and valid certificates.
 
-## 4. Mixed content và các cơ chế bảo mật khác
+## 4. Mixed Content and Other Security Mechanisms
 
-### 4.1 Mixed content và CORS
+### 4.1 Mixed Content and CORS
 
-CORS trả lời câu hỏi: JavaScript từ origin A có được phép đọc response từ origin B hay không?
+CORS answers the question: Is JavaScript from origin A allowed to read a response from origin B?
 
-Mixed content trả lời câu hỏi: một HTTPS document có được phép tải resource không an toàn qua HTTP hay không?
+Mixed content answers the question: Is an HTTPS document allowed to load an insecure resource over HTTP?
 
-| Tình huống | Cơ chế liên quan |
+| Scenario | Mechanism Involved |
 |---|---|
-| HTTPS page tải HTTP script | Mixed content; browser chặn hoặc policy nâng cấp |
-| HTTPS page fetch HTTPS API khác origin, cần đọc response | CORS |
-| HTTPS page tải ảnh HTTPS cross-origin | SOP/canvas tainting và CORS tùy cách dùng |
-| HTTP page fetch HTTPS API | CORS nếu cross-origin; request transport vẫn là HTTPS |
-| HTTPS page fetch HTTP API | Mixed content trước; CORS không cứu được request |
+| HTTPS page loads HTTP script | Mixed content; browser blocks or policy upgrades |
+| HTTPS page fetches cross-origin HTTPS API, needs to read response | CORS |
+| HTTPS page loads cross-origin HTTPS image | SOP/canvas tainting and CORS depending on usage |
+| HTTP page fetches HTTPS API | CORS if cross-origin; request transport is still HTTPS |
+| HTTPS page fetches HTTP API | Mixed content first; CORS cannot save the request |
 
-### 4.2 Mixed content và SOP
+### 4.2 Mixed Content and SOP
 
-SOP giới hạn cách script truy cập dữ liệu giữa các origin. Nhưng SOP không bảo vệ tính toàn vẹn của script HTTP được nhúng vào trang HTTPS: script đó chạy trong context của trang embedder sau khi được tải và thực thi.
+SOP restricts how scripts access data across origins. However, SOP does not protect the integrity of an HTTP script embedded into an HTTPS page: that script runs in the embedder page's context once loaded and executed.
 
-Đây là lý do script HTTP nguy hiểm hơn một ảnh HTTP. Một ảnh thường không thực thi JavaScript; script có thể chạy với quyền của tài liệu.
+This is why an HTTP script is more dangerous than an HTTP image. An image does not normally execute JavaScript; a script can run with the document's privileges.
 
-### 4.3 Mixed content và CSP
+### 4.3 Mixed Content and CSP
 
-CSP có directive:
+CSP has the directive:
 
 ~~~http
 Content-Security-Policy: upgrade-insecure-requests
 ~~~
 
-Browser được yêu cầu nâng cấp các URL tài nguyên không an toàn của tài liệu từ HTTP sang HTTPS trước khi tải. Điều này có thể giúp migration khi source còn chứa URL HTTP, nhưng chỉ hoạt động nếu host đích có HTTPS hợp lệ.
+The browser is instructed to upgrade the document's insecure resource URLs from HTTP to HTTPS before loading them. This can aid migration when source code still contains HTTP URLs, but it works only if the target host has valid HTTPS.
 
-CSP cũng có thể giới hạn nguồn tải bằng các directive như default-src, script-src, img-src, connect-src và frame-src. Một policy nguồn hẹp giúp giảm số host mà trang có thể tải, nhưng không thay thế việc sửa URL HTTP.
+CSP can also restrict load sources using directives such as `default-src`, `script-src`, `img-src`, `connect-src`, and `frame-src`. A narrow source policy reduces the hosts a page can load from, though it does not replace fixing HTTP URLs.
 
-Directive block-all-mixed-content từng được dùng để yêu cầu browser chặn mixed content, nhưng hiện không còn là lựa chọn cần thiết cho policy mới trong các browser hiện đại. Browser đã có cơ chế chặn hoặc nâng cấp mixed content; ưu tiên sửa URL và dùng upgrade-insecure-requests khi phù hợp.
+The `block-all-mixed-content` directive was formerly used to tell browsers to block mixed content, but it is no longer needed for new policies in modern browsers. Browsers already block or upgrade mixed content; prioritize fixing URLs and using `upgrade-insecure-requests` where appropriate.
 
-### 4.4 Mixed content và HSTS
+### 4.4 Mixed Content and HSTS
 
-HSTS được server gửi qua HTTPS:
+HSTS is sent by the server over HTTPS:
 
 ~~~http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ~~~
 
-Browser ghi nhớ rằng host đó chỉ nên được truy cập bằng HTTPS trong thời gian max-age. Các request HTTP tới host có HSTS policy sẽ được nâng cấp sang HTTPS trước khi gửi trên mạng.
+The browser remembers that the host must be accessed only via HTTPS for the duration of `max-age`. HTTP requests to a host with an active HSTS policy are upgraded to HTTPS before being sent over the network.
 
-HSTS hữu ích khi:
+HSTS helps when:
 
-- Ứng dụng có link hoặc request HTTP trỏ tới chính host đã bật HSTS.
-- Host đã được browser ghi nhớ policy từ lần truy cập HTTPS trước.
-- Domain nằm trong HSTS preload list, nếu đã đăng ký và đáp ứng yêu cầu.
+- An application has links or HTTP requests pointing to the host itself that has HSTS enabled.
+- The browser has already recorded the host's policy from a prior HTTPS visit.
+- The domain is on the HSTS preload list, if submitted and meeting criteria.
 
-Nhưng HSTS không thay thế kiểm kê mixed content:
+However, HSTS does not replace auditing mixed content:
 
-- HSTS policy áp dụng theo host/domain đã khai báo, không tự bao phủ mọi third-party host.
-- Trước lần đầu browser nhận HSTS, host chưa preload có thể chưa được bảo vệ khỏi lần truy cập HTTP đầu tiên.
-- Một CDN hoặc API domain khác cần tự triển khai HSTS cho domain của nó.
-- HSTS không sửa URL trong source, database hoặc CMS.
-- Nếu host không phục vụ HTTPS hợp lệ, request được nâng cấp vẫn thất bại.
+- An HSTS policy applies to the declared host/domain, not automatically to every third-party host.
+- Prior to the browser receiving HSTS for the first time, an unpreloaded host may still lack protection on the initial HTTP visit.
+- Another CDN or API domain must deploy HSTS for its own domain.
+- HSTS does not fix URLs in source code, databases, or CMSes.
+- If a host does not serve valid HTTPS, the upgraded request still fails.
 
-### 4.5 Upgrade-insecure-requests và HSTS khác nhau
+### 4.5 How upgrade-insecure-requests Differs from HSTS
 
-| Thuộc tính | upgrade-insecure-requests | HSTS |
+| Property | upgrade-insecure-requests | HSTS |
 |---|---|---|
-| Nơi khai báo | CSP response header của tài liệu | Strict-Transport-Security response header của host |
-| Phạm vi | URL HTTP được tài liệu yêu cầu, kể cả nhiều host tài nguyên | Host đã gửi HSTS và subdomain nếu includeSubDomains |
-| Thời gian | Áp dụng cho tài liệu nhận policy | Browser ghi nhớ theo max-age; có thể preload |
-| Mục đích | Nâng cấp request insecure trong tài liệu | Buộc browser truy cập host qua HTTPS |
-| Giới hạn | Không sửa link navigation nói chung; HTTPS endpoint phải tồn tại | Không bao phủ host bên thứ ba chưa có HSTS và không sửa source |
+| Where declared | Document's CSP response header | Host's `Strict-Transport-Security` response header |
+| Scope | HTTP URLs requested by the document, including multiple resource hosts | The host sending HSTS, plus subdomains if `includeSubDomains` |
+| Duration | Applies to the document receiving the policy | Cached by browser per `max-age`; can be preloaded |
+| Purpose | Upgrade insecure requests within the document | Force the browser to access the host over HTTPS |
+| Limitations | Does not rewrite general navigation links; HTTPS endpoint must exist | Does not cover third-party hosts without HSTS and does not fix source code |
 
-Hai cơ chế có thể cùng tồn tại. CSP nâng cấp request của tài liệu; HSTS củng cố việc truy cập HTTPS tới host đã tuyên bố chính sách.
+Both mechanisms can coexist. CSP upgrades the document's requests; HSTS reinforces HTTPS access to the host that declared the policy.
 
-## 5. Các nguồn tạo mixed content thường bị bỏ sót
+## 5. Commonly Overlooked Sources of Mixed Content
 
-### 5.1 HTML và template
+### 5.1 HTML and Templates
 
-Tìm các thuộc tính URL:
+Check URL attributes:
 
 ~~~html
 <script src="http://..."></script>
@@ -270,11 +270,11 @@ Tìm các thuộc tính URL:
 <form action="http://..."></form>
 ~~~
 
-Một số URL là navigation hoặc form submission thay vì mixed subresource, nhưng vẫn cần kiểm tra và chuyển sang HTTPS.
+Some URLs represent navigation or form submission rather than mixed subresources, yet they still need to be inspected and switched to HTTPS.
 
 ### 5.2 CSS
 
-CSS có thể tải tài nguyên phụ:
+CSS can load subresources:
 
 ~~~css
 .hero {
@@ -284,11 +284,11 @@ CSS có thể tải tài nguyên phụ:
 @import url("http://cdn.example.net/theme.css");
 ~~~
 
-Một stylesheet HTTPS có thể tham chiếu ảnh hoặc stylesheet HTTP. Kiểm tra cả CSS bundle, CSS-in-JS, theme và style được CMS tạo.
+An HTTPS stylesheet can reference HTTP images or stylesheets. Check CSS bundles, CSS-in-JS, themes, and CMS-generated styles.
 
 ### 5.3 JavaScript
 
-Code có thể tạo URL khi chạy:
+Code can construct URLs at runtime:
 
 ~~~js
 const image = new Image();
@@ -299,57 +299,57 @@ fetch('http://api.example.net/data');
 const socket = new WebSocket('ws://stream.example.net/events');
 ~~~
 
-Sửa source/config để dùng HTTPS và WSS. Đừng chỉ sửa markup vì request có thể phát sinh sau khi người dùng tương tác.
+Update source/configuration to use HTTPS and WSS. Do not fix markup alone, because requests may originate after user interaction.
 
-### 5.4 API và nội dung trong database
+### 5.4 APIs and Database Content
 
-API HTTPS có thể trả JSON chứa URL HTTP. Browser sau đó tải URL đó như ảnh hoặc media. Vì vậy, server API đã chạy HTTPS chưa bảo đảm mọi URL trong response đều an toàn.
+An HTTPS API can return JSON containing HTTP URLs. The browser then fetches those URLs as images or media. Thus, running the API server over HTTPS does not guarantee all URLs in its responses are safe.
 
-Rà soát:
+Audit:
 
-- URL ảnh avatar và banner.
-- URL video/audio trong bài viết.
-- Link được biên tập viên nhập trong CMS.
-- URL callback hoặc endpoint do tenant cấu hình.
-- Link được import từ hệ thống legacy.
-- Dữ liệu cache cũ và HTML đã render trước khi migration.
+- Avatar and banner image URLs.
+- Video/audio URLs inside articles.
+- Links entered by editors in a CMS.
+- Callback URLs or endpoints configured by tenants.
+- Links imported from legacy systems.
+- Stale cached data and HTML rendered before migration.
 
-Chuẩn hóa URL khi ghi dữ liệu và kiểm tra lại tại output boundary. Không tự động thay scheme cho URL của mọi host nếu chưa xác nhận host đó hỗ trợ HTTPS.
+Normalize URLs when writing data and recheck at the output boundary. Do not blindly rewrite schemes for arbitrary hosts without confirming those hosts support HTTPS.
 
-### 5.5 Third-party dependency
+### 5.5 Third-Party Dependencies
 
-Analytics, tag manager, CAPTCHA, chat widget, payment SDK, CDN, font provider và video embed có thể tải thêm resource từ host phụ. Một script chính tải qua HTTPS vẫn có thể tạo request HTTP ở runtime.
+Analytics, tag managers, CAPTCHAs, chat widgets, payment SDKs, CDNs, font providers, and video embeds can load additional resources from secondary hosts. A primary script loaded over HTTPS can still initiate HTTP requests at runtime.
 
-Kiểm tra request tree trong Network và yêu cầu nhà cung cấp sửa toàn bộ redirect/resource chain. Nếu không thể dùng HTTPS, đánh giá thay thế hoặc bỏ tích hợp khỏi trang nhạy cảm.
+Inspect the request tree in Network and require vendors to fix their full redirect/resource chain. If HTTPS cannot be supported, evaluate replacing or removing the integration from sensitive pages.
 
-## 6. Cách sửa mixed content
+## 6. How to Fix Mixed Content
 
-### 6.1 Sửa URL gốc sang HTTPS
+### 6.1 Fix the Original URLs to HTTPS
 
-Đây là cách tốt nhất khi server đích hỗ trợ TLS:
+This is the best approach when the destination server supports TLS:
 
 ~~~html
-<!-- Trước -->
+<!-- Before -->
 <img src="http://images.example.net/logo.png" alt="Logo">
 
-<!-- Sau -->
+<!-- After -->
 <img src="https://images.example.net/logo.png" alt="Logo">
 ~~~
 
-Sửa ở source/template/CMS/config để request ngay từ đầu dùng HTTPS. Không phụ thuộc vào browser tự nâng cấp.
+Fix it in source/templates/CMS/config so requests use HTTPS from the start. Do not rely on browser auto-upgrading.
 
-### 6.2 Dùng URL tương đối khi phù hợp
+### 6.2 Use Relative URLs When Appropriate
 
-Nếu resource cùng host với tài liệu, URL path tương đối tránh hard-code scheme:
+If a resource shares the same host as the document, relative path URLs avoid hard-coding the scheme:
 
 ~~~html
 <script src="/assets/app.js"></script>
 <img src="/assets/logo.svg" alt="Logo">
 ~~~
 
-URL này dùng scheme và host của document hiện tại. Cách này phù hợp cho resource cùng origin. Không dùng protocol-relative URL dạng //cdn.example.net nếu mục tiêu là ép HTTPS rõ ràng; URL đó vẫn phụ thuộc scheme của tài liệu và khó audit hơn.
+These URLs inherit the current document's scheme and host. This works well for same-origin resources. Avoid protocol-relative URLs like `//cdn.example.net` when the goal is explicitly enforcing HTTPS; those still depend on the document's scheme and are harder to audit.
 
-### 6.3 Sửa API và WebSocket
+### 6.3 Fix APIs and WebSockets
 
 ~~~js
 // HTTPS API
@@ -359,121 +359,121 @@ const response = await fetch('https://api.example.net/profile');
 const socket = new WebSocket('wss://stream.example.net/events');
 ~~~
 
-Đảm bảo API và WebSocket endpoint có chứng chỉ TLS hợp lệ, proxy hỗ trợ TLS và CORS được cấu hình nếu request cross-origin cần đọc response.
+Ensure API and WebSocket endpoints have valid TLS certificates, proxies support TLS, and CORS is configured if cross-origin requests need to read responses.
 
-### 6.4 Dùng CSP upgrade-insecure-requests trong migration
+### 6.4 Use CSP upgrade-insecure-requests During Migration
 
-Có thể triển khai:
+You can deploy:
 
 ~~~http
 Content-Security-Policy: upgrade-insecure-requests
 ~~~
 
-Browser nâng cấp request HTTP của tài liệu sang HTTPS trước khi tải. Directive này hữu ích khi chưa thể sửa ngay tất cả URL được sinh ra từ template hoặc dữ liệu cũ.
+The browser upgrades the document's HTTP requests to HTTPS before loading. This directive is helpful when all URLs generated from templates or legacy data cannot be fixed immediately.
 
-Giới hạn cần nhớ:
+Limitations to keep in mind:
 
-- Host đích phải phục vụ HTTPS với chứng chỉ hợp lệ.
-- URL HTTP trong navigation do người dùng bấm không được biến thành một navigation HTTPS chung theo cách có thể thay thế việc sửa link.
-- Resource có port tùy chỉnh vẫn cần TLS tại port tương ứng sau khi nâng scheme.
-- Redirect cuối cùng sang HTTP vẫn phải xử lý.
-- Không coi directive này là thay thế cho sửa source và dữ liệu.
+- The destination host must serve HTTPS with a valid certificate.
+- HTTP URLs in user-clicked navigations are not turned into a general HTTPS navigation mechanism replacing link fixes.
+- Resources on custom ports still require TLS on those respective ports after scheme upgrade.
+- Final redirects back to HTTP must still be resolved.
+- Do not treat this directive as a substitute for fixing source code and data.
 
-Khi dùng directive này, hãy kiểm thử staging, xem Console/Network và theo dõi resource nào thất bại sau nâng cấp.
+When using this directive, test on staging, monitor Console/Network, and watch for resources that fail after upgrade.
 
-### 6.5 Bật HSTS sau khi HTTPS đã sẵn sàng
+### 6.5 Enable HSTS Once HTTPS Is Ready
 
-Ví dụ:
+Example:
 
 ~~~http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ~~~
 
-Chỉ bật includeSubDomains khi mọi subdomain thuộc phạm vi đều hỗ trợ HTTPS ổn định. HSTS chỉ được browser chấp nhận từ response HTTPS hợp lệ; gửi header này qua HTTP không có tác dụng.
+Only enable `includeSubDomains` when every subdomain within scope reliably supports HTTPS. HSTS is accepted by browsers only from valid HTTPS responses; sending this header over HTTP has no effect.
 
-Preload là cam kết triển khai dài hạn và có quy trình/điều kiện riêng. Không thêm preload chỉ để xử lý một vài mixed content URL. Đảm bảo redirect HTTP→HTTPS, chứng chỉ và mọi subdomain đã sẵn sàng trước khi đăng ký.
+Preloading is a long-term deployment commitment with its own process and eligibility criteria. Do not add `preload` merely to deal with a few mixed content URLs. Ensure HTTP→HTTPS redirects, certificates, and all subdomains are ready before registering.
 
-## 7. Kiểm tra mixed content trong DevTools
+## 7. Inspecting Mixed Content in DevTools
 
 ### 7.1 Console
 
-Mở trang HTTPS và DevTools → Console. Tìm thông báo:
+Open the HTTPS page and DevTools → Console. Look for messages:
 
-- Mixed Content: The page was loaded over HTTPS, but requested an insecure resource.
-- Mixed Content: The request has been blocked.
-- Automatically upgraded insecure request.
-- Failed to load resource sau khi browser nâng cấp sang HTTPS.
-- WebSocket connection to ws://... failed.
+- `Mixed Content: The page was loaded over HTTPS, but requested an insecure resource.`
+- `Mixed Content: The request has been blocked.`
+- `Automatically upgraded insecure request.`
+- `Failed to load resource` after the browser upgrades to HTTPS.
+- `WebSocket connection to ws://... failed.`
 
-Console thường nêu URL resource và loại xử lý. Dùng URL này để tìm nguồn trong HTML, CSS, JavaScript hoặc response API.
+The Console usually states the resource URL and the action taken. Use that URL to locate the source in HTML, CSS, JavaScript, or API responses.
 
 ### 7.2 Network
 
-Trong DevTools → Network:
+In DevTools → Network:
 
-1. Reload trang với cache disabled.
-2. Lọc theo Img, JS, CSS, Fetch/XHR, Media, WS và Doc.
-3. Kiểm tra Request URL và redirect chain.
-4. Xác định scheme HTTP hay HTTPS.
-5. Kiểm tra status, blocked reason và response headers.
-6. Với resource auto-upgrade, xem browser đã đổi request sang HTTPS chưa.
-7. Với WebSocket, kiểm tra URL ws/wss và handshake.
+1. Reload the page with cache disabled.
+2. Filter by Img, JS, CSS, Fetch/XHR, Media, WS, and Doc.
+3. Inspect the Request URL and redirect chain.
+4. Identify the HTTP or HTTPS scheme.
+5. Check status, blocked reason, and response headers.
+6. For auto-upgraded resources, verify whether the browser switched the request to HTTPS.
+7. For WebSockets, check the `ws`/`wss` URL and handshake.
 
-Không chỉ xem document chính có status 200 và HTTPS. Một trang có thể tải thành công nhưng một số resource quan trọng đã bị chặn.
+Do not just check whether the main document returned status 200 over HTTPS. A page can load successfully while critical resources were blocked.
 
-### 7.3 Kiểm tra source
+### 7.3 Auditing Source Code
 
-Có thể tìm dấu hiệu URL insecure trong repository:
+You can search for insecure URL indicators in the repository:
 
 ~~~bash
 rg -n -i 'http://|ws://' src public templates styles
 ~~~
 
-Kết quả cần được phân loại thủ công:
+Results must be triaged manually:
 
-- URL test/example không được deploy.
-- URL navigation mà người dùng chủ động mở.
-- URL resource thực sự được tải.
-- URL nằm trong dữ liệu fixture hoặc migration.
-- URL do API/CMS trả về.
-- URL đã được browser nâng cấp nhưng source vẫn cần sửa.
+- Test/example URLs that are not deployed.
+- Navigation URLs actively opened by users.
+- Resource URLs actually loaded.
+- URLs inside fixtures or migration data.
+- URLs returned by APIs/CMSes.
+- URLs already upgraded by the browser where source code still needs fixing.
 
-Regex không thay thế kiểm tra Network; URL có thể được ghép từ nhiều phần hoặc lấy từ runtime data.
+Regex does not replace Network inspection; URLs may be concatenated dynamically or fetched from runtime data.
 
-### 7.4 Kiểm tra response và redirect
+### 7.4 Checking Responses and Redirects
 
-Dùng Network hoặc công cụ HTTP để xem:
+Use Network or HTTP tools to inspect:
 
-- Redirect từ HTTPS sang HTTP.
-- Location header của CDN.
-- HSTS header trên từng host.
-- TLS certificate và hostname.
-- CSP header của document.
-- Cache/service worker có trả HTML cũ không.
+- Redirects from HTTPS to HTTP.
+- CDN `Location` headers.
+- HSTS headers on each host.
+- TLS certificates and hostnames.
+- Document CSP headers.
+- Whether caches/service workers return stale HTML.
 
-Sau khi sửa, xóa cache phù hợp, cập nhật service worker và kiểm tra lại trong browser sạch để tránh kết quả cũ.
+After fixing, clear appropriate caches, update service workers, and retest in a clean browser to avoid stale results.
 
-## 8. Thực hành: quan sát mixed content bằng Node.js
+## 8. Lab: Observing Mixed Content with Node.js
 
-Lab tạo một trang HTTPS ở localhost và resource server HTTP riêng. Một ảnh trỏ đến cổng HTTPS khác để quan sát browser tự nâng cấp ảnh; script, stylesheet, iframe và fetch trỏ đến HTTP server để quan sát hành vi block. Dùng chứng chỉ localhost được browser tin cậy; không dùng chứng chỉ tự ký chưa được tin cậy để kết luận hành vi production.
+This lab creates an HTTPS page on `localhost` and a separate HTTP resource server. One image points to another HTTPS port so you can observe the browser auto-upgrading the image; scripts, stylesheets, iframes, and fetch point to the HTTP server to observe blocking behavior. Use a `localhost` certificate trusted by the browser; never use an untrusted self-signed certificate to draw conclusions about production behavior.
 
-### 8.1 Chuẩn bị chứng chỉ localhost
+### 8.1 Prepare a localhost Certificate
 
-Nếu đã cài mkcert:
+If `mkcert` is installed:
 
 ~~~bash
 mkcert -install
 mkcert -key-file localhost-key.pem -cert-file localhost-cert.pem localhost 127.0.0.1 ::1
 ~~~
 
-Lệnh tạo hai file:
+The command creates two files:
 
-- localhost-key.pem
-- localhost-cert.pem
+- `localhost-key.pem`
+- `localhost-cert.pem`
 
-Chạy các lệnh trong thư mục lab. Nếu không dùng mkcert, có thể dùng chứng chỉ phát triển do hệ điều hành/browser tin cậy; chứng chỉ self-signed chưa trust có thể gây lỗi TLS riêng, làm sai kết quả mixed content.
+Run the commands inside the lab directory. If you do not use `mkcert`, use a development certificate trusted by the OS/browser; untrusted self-signed certificates can introduce separate TLS errors that skew mixed content results.
 
-### 8.2 Tạo file mixed-content-lab.mjs
+### 8.2 Create `mixed-content-lab.mjs`
 
 ~~~js
 import { createServer as createHttpServer } from 'node:http';
@@ -485,7 +485,7 @@ const cert = readFileSync('./localhost-cert.pem');
 
 const page = [
   '<!doctype html>',
-  '<html lang="vi">',
+  '<html lang="en">',
   '<head>',
   '<meta charset="utf-8">',
   '<title>Mixed content lab</title>',
@@ -493,24 +493,24 @@ const page = [
   '</head>',
   '<body>',
   '<h1>HTTPS page with HTTP resources</h1>',
-  '<p>Ảnh này dùng HTTP URL ở port 3444; browser có thể tự nâng cấp sang HTTPS.</p>',
+  '<p>This image uses an HTTP URL on port 3444; the browser may auto-upgrade it to HTTPS.</p>',
   '<img src="http://localhost:3444/pixel.svg" alt="Auto-upgrade image">',
-  '<p>Script, stylesheet, iframe và fetch bên dưới trỏ tới HTTP port 3001.</p>',
+  '<p>The script, stylesheet, iframe, and fetch below point to HTTP port 3001.</p>',
   '<script src="http://localhost:3001/app.js"></script>',
   '<iframe src="http://localhost:3001/frame" title="HTTP frame"></iframe>',
-  '<button id="fetch" type="button">Thử fetch HTTP</button>',
-  '<pre id="result">Chưa thử fetch.</pre>',
+  '<button id="fetch" type="button">Try HTTP fetch</button>',
+  '<pre id="result">Fetch not attempted yet.</pre>',
   '<script>',
   'document.querySelector("#fetch").addEventListener("click", async () => {',
   '  try {',
   '    await fetch("http://localhost:3001/api");',
-  '    document.querySelector("#result").textContent = "Fetch hoàn tất.";',
+  '    document.querySelector("#result").textContent = "Fetch completed.";',
   '  } catch (error) {',
   '    document.querySelector("#result").textContent = error.name + ": " + error.message;',
   '  }',
   '});',
   '</script>',
-  '<a href="http://localhost:3001/landing">Navigation HTTP (chỉ tải khi bấm)</a>',
+  '<a href="http://localhost:3001/landing">HTTP navigation (loads only when clicked)</a>',
   '</body></html>'
 ].join('\n');
 
@@ -583,121 +583,121 @@ httpsResources.listen(3444, 'localhost', () => {
 });
 ~~~
 
-### 8.3 Chạy lab
+### 8.3 Run the Lab
 
 ~~~bash
 node mixed-content-lab.mjs
 ~~~
 
-Mở:
+Open:
 
 ~~~text
 https://localhost:3443
 ~~~
 
-Quan sát:
+Observe:
 
-- Trang chính tải qua HTTPS.
-- Ảnh HTTP ở port 3444 có thể được browser nâng cấp sang HTTPS và tải thành công vì HTTPS image server chạy ở cùng port.
-- Stylesheet, script, iframe và fetch trỏ tới HTTP port 3001 thường bị browser chặn như mixed content.
-- Link navigation HTTP không tải cho đến khi người dùng bấm; đó là navigation, không phải mixed subresource.
-- Console và Network cho biết resource nào bị chặn hoặc nâng cấp.
+- The main page loads over HTTPS.
+- The HTTP image on port 3444 may be upgraded to HTTPS by the browser and load successfully because the HTTPS image server listens on the same port.
+- The stylesheet, script, iframe, and fetch pointing to HTTP port 3001 are typically blocked by the browser as mixed content.
+- The HTTP navigation link does not load until clicked by the user; it is a navigation, not a mixed subresource.
+- Console and Network show which resources were blocked or upgraded.
 
-Nếu browser không tin chứng chỉ localhost, sửa trust trước khi đánh giá kết quả. Không tắt bảo vệ mixed content để làm lab.
+If the browser does not trust the `localhost` certificate, fix trust before evaluating results. Do not disable mixed content protections to complete the lab.
 
-### 8.4 Thử upgrade-insecure-requests
+### 8.4 Try `upgrade-insecure-requests`
 
-Có thể thêm header vào response HTTPS page:
+You can add the header to the HTTPS page response:
 
 ~~~http
 Content-Security-Policy: upgrade-insecure-requests
 ~~~
 
-Sau khi thêm, browser sẽ thử nâng cấp nhiều request HTTP của tài liệu sang HTTPS. Trong lab, các URL ở port 3001 sẽ được đổi sang HTTPS port 3001 nhưng server đó chỉ chạy HTTP, nên request sẽ thất bại vì không có TLS listener. Đây là minh họa rằng directive chỉ nâng scheme; nó không tự cài TLS cho server.
+After adding it, the browser will attempt to upgrade many of the document's HTTP requests to HTTPS. In the lab, URLs on port 3001 will be rewritten to HTTPS port 3001, yet that server only runs HTTP, so the requests will fail due to lacking a TLS listener. This illustrates that the directive only upgrades the scheme; it does not install TLS on servers.
 
-Để kiểm tra thành công, resource host và port đích phải thực sự phục vụ HTTPS với certificate hợp lệ. Sau thử nghiệm, bỏ header nếu cần so sánh hành vi mặc định.
+To verify a successful upgrade, the target resource host and port must actually serve HTTPS with a valid certificate. After experimenting, remove the header if you need to compare default behavior.
 
-## 9. Chẩn đoán lỗi
+## 9. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Script HTTP bị chặn | Active mixed content | Host script qua HTTPS và sửa URL nguồn |
-| Ảnh biến mất dù browser tự nâng cấp | Host ảnh không phục vụ HTTPS hoặc certificate lỗi | Cấu hình TLS cho image host, cập nhật URL |
-| HTTPS page gọi API HTTP thất bại | Mixed content trước khi CORS xử lý | Dùng HTTPS API; sau đó cấu hình CORS nếu cross-origin |
-| WebSocket không kết nối | Code dùng ws:// từ HTTPS page | Chuyển sang wss:// và cấu hình TLS reverse proxy |
-| URL bắt đầu bằng HTTPS nhưng vẫn bị chặn | Redirect chain kết thúc ở HTTP hoặc TLS lỗi | Kiểm tra toàn bộ redirect và certificate |
-| Một số ảnh tự tải được, một số bị chặn | Browser auto-upgrade nhưng host không hỗ trợ HTTPS | Sửa URL và triển khai TLS đồng bộ |
-| CSS HTTPS vẫn tạo mixed content | CSS chứa url() hoặc @import HTTP | Kiểm tra dependency CSS và sửa URL |
-| CMS tiếp tục sinh URL HTTP | Database/template cũ hoặc editor lưu URL tuyệt đối | Migration dữ liệu và chuẩn hóa khi ghi |
-| HSTS không sửa được resource bên thứ ba | Host đó chưa có HSTS hoặc chưa preload | Yêu cầu provider bật HTTPS/HSTS hoặc thay resource |
-| CSP upgrade-insecure-requests làm resource lỗi | URL được nâng scheme nhưng endpoint không có TLS | Cấu hình HTTPS tại đúng host/port |
-| Console không báo nhưng source còn http:// | Browser có thể auto-upgrade hoặc URL chưa được thực thi trong luồng thử | Audit source và test các luồng đầy đủ |
-| Localhost hoạt động nhưng production lỗi | Localhost có ngoại lệ potentially trustworthy | Kiểm tra bằng hostname production và TLS thật |
+| HTTP script is blocked | Active mixed content | Host the script over HTTPS and fix the source URL |
+| Image disappears despite browser auto-upgrade | Image host lacks HTTPS or has a certificate error | Configure TLS for the image host and update the URL |
+| HTTPS page calling HTTP API fails | Mixed content before CORS runs | Use an HTTPS API; then configure CORS if cross-origin |
+| WebSocket fails to connect | Code uses `ws://` from an HTTPS page | Switch to `wss://` and configure TLS on the reverse proxy |
+| URL starts with HTTPS yet is still blocked | Redirect chain ends on HTTP or TLS fails | Inspect all redirects and certificates |
+| Some images load while others are blocked | Browser auto-upgrades, but host does not support HTTPS | Fix URLs and deploy TLS consistently |
+| HTTPS CSS still causes mixed content | CSS contains HTTP `url()` or `@import` | Inspect CSS dependencies and fix URLs |
+| CMS continues generating HTTP URLs | Legacy database/templates or editors saving absolute URLs | Run data migration and normalize on write |
+| HSTS fails to fix third-party resources | That host lacks HSTS or is not preloaded | Ask the provider to enable HTTPS/HSTS or replace the resource |
+| CSP `upgrade-insecure-requests` breaks resources | URL scheme upgraded, but endpoint has no TLS | Configure HTTPS on the exact host/port |
+| Console shows nothing yet `http://` remains in source | Browser may auto-upgrade or the URL was not executed in the tested flow | Audit source code and test full flows |
+| Works on `localhost` but fails in production | `localhost` has a potentially trustworthy exception | Test using a production hostname and real TLS |
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-**Câu 1.** Mixed content xảy ra khi nào?
+**Question 1.** When does mixed content occur?
 
-**Đáp án:** Khi một tài liệu được tải qua HTTPS yêu cầu tài nguyên qua HTTP không mã hóa, ví dụ script, ảnh, stylesheet hoặc API.
+**Answer:** When a document loaded over HTTPS requests a resource over unencrypted HTTP, such as a script, image, stylesheet, or API.
 
-**Câu 2.** Vì sao HTTP script trong trang HTTPS nguy hiểm?
+**Question 2.** Why is an HTTP script on an HTTPS page dangerous?
 
-**Đáp án:** Script có thể bị sửa trên đường truyền rồi thực thi trong origin của trang HTTPS, cho phép attacker thao tác DOM và request bằng quyền của trang.
+**Answer:** The script can be altered in transit and then executed inside the HTTPS page's origin, allowing an attacker to manipulate the DOM and send requests with the page's privileges.
 
-**Câu 3.** Browser thường xử lý active mixed content như thế nào?
+**Question 3.** How do browsers typically handle active mixed content?
 
-**Đáp án:** Thường chặn các resource có thể thực thi code hoặc tạo browsing context như script, stylesheet, iframe, fetch/XHR và worker; hành vi cụ thể phụ thuộc browser/version.
+**Answer:** They normally block resources capable of executing code or creating a browsing context, such as scripts, stylesheets, iframes, fetch/XHR, and workers; exact behavior depends on browser/version.
 
-**Câu 4.** Vì sao ảnh HTTP đôi khi vẫn hiển thị trên trang HTTPS?
+**Question 4.** Why do HTTP images sometimes still appear on an HTTPS page?
 
-**Đáp án:** Browser hiện đại có thể tự động nâng cấp một số ảnh/audio/video sang HTTPS. Nếu host không có HTTPS hợp lệ, resource sẽ thất bại.
+**Answer:** Modern browsers can automatically upgrade some images/audio/video to HTTPS. If the host lacks valid HTTPS, the resource fails.
 
-**Câu 5.** CORS có thể cho phép HTTPS page tải HTTP script không?
+**Question 5.** Can CORS allow an HTTPS page to load an HTTP script?
 
-**Đáp án:** Không. Mixed content là giới hạn về transport/security của browser; CORS không biến HTTP thành HTTPS.
+**Answer:** No. Mixed content is a browser transport/security restriction; CORS does not convert HTTP into HTTPS.
 
-**Câu 6.** HSTS bảo vệ host nào?
+**Question 6.** Which hosts does HSTS protect?
 
-**Đáp án:** Host đã gửi HSTS policy qua HTTPS; includeSubDomains mở rộng tới subdomain. Host bên thứ ba cần policy riêng hoặc preload phù hợp.
+**Answer:** The host that sent the HSTS policy over HTTPS; `includeSubDomains` extends it to subdomains. Third-party hosts require their own policy or appropriate preloading.
 
-**Câu 7.** upgrade-insecure-requests khác HSTS thế nào?
+**Question 7.** How does `upgrade-insecure-requests` differ from HSTS?
 
-**Đáp án:** CSP nâng cấp request HTTP của tài liệu; HSTS ghi nhớ yêu cầu truy cập HTTPS cho host/domain đã khai báo.
+**Answer:** CSP upgrades the document's HTTP requests; HSTS caches a requirement to access the declared host/domain over HTTPS.
 
-**Câu 8.** Một HTTPS URL redirect sang HTTP có thể gây mixed content không?
+**Question 8.** Can an HTTPS URL redirecting to HTTP cause mixed content?
 
-**Đáp án:** Có. Browser đánh giá đích cuối cùng; redirect HTTP có thể bị chặn hoặc xử lý theo policy.
+**Answer:** Yes. The browser evaluates the final destination; an HTTP redirect can be blocked or handled per policy.
 
-**Câu 9.** Link anchor HTTP có luôn là mixed content không?
+**Question 9.** Is an HTTP anchor link always mixed content?
 
-**Đáp án:** Không. Navigation do người dùng kích hoạt không phải subresource mixed content, nhưng vẫn đưa người dùng tới kết nối không an toàn.
+**Answer:** No. A user-triggered navigation is not a mixed subresource, though it still takes the user to an insecure connection.
 
-**Câu 10.** Vì sao không nên dựa vào localhost để kết luận production không có mixed content?
+**Question 10.** Why shouldn't you rely on `localhost` to conclude production has no mixed content?
 
-**Đáp án:** Browser có thể coi localhost/loopback là potentially trustworthy cho phát triển. Cần kiểm tra trên hostname production với HTTPS và chứng chỉ hợp lệ.
+**Answer:** Browsers can treat `localhost`/loopback as potentially trustworthy for development. You must test on a production hostname with HTTPS and valid certificates.
 
-## 11. Checklist loại bỏ mixed content
+## 11. Mixed Content Elimination Checklist
 
-Trước khi phát hành trang HTTPS, hãy kiểm tra:
+Before shipping an HTTPS page, verify:
 
-1. **Document:** mọi trang HTML quan trọng được phục vụ qua HTTPS.
-2. **HTML:** script, stylesheet, image, iframe, media, form và các URL động đã được rà soát.
-3. **CSS:** kiểm tra url(), @import, CSS-in-JS và stylesheet từ CMS.
-4. **JavaScript:** kiểm tra fetch, XHR, Worker, WebSocket, dynamic script/image và endpoint cấu hình.
-5. **Runtime data:** kiểm tra URL từ API, database, CMS, cache và dữ liệu import.
-6. **Redirect:** không có resource HTTPS redirect xuống HTTP.
-7. **TLS:** mọi resource host dùng HTTPS có certificate hợp lệ và hostname khớp.
-8. **Third party:** CDN, analytics, CAPTCHA, payment, chat và font provider đã hỗ trợ HTTPS.
-9. **CSP:** dùng upgrade-insecure-requests như biện pháp migration khi phù hợp; giữ source policy hẹp.
-10. **HSTS:** bật sau khi toàn bộ host/subdomain trong phạm vi đã sẵn sàng HTTPS.
-11. **Navigation/download:** chuyển link và file download nhạy cảm sang HTTPS.
-12. **DevTools:** Console không còn mixed content warning; Network không còn request HTTP không chủ ý.
-13. **Automation:** quét source và kiểm thử browser trên staging/production-like hostname.
-14. **Regression:** kiểm tra lại sau khi thêm SDK, CDN, nội dung CMS hoặc route mới.
+1. **Document:** all critical HTML pages are served over HTTPS.
+2. **HTML:** scripts, stylesheets, images, iframes, media, forms, and dynamic URLs have been reviewed.
+3. **CSS:** check `url()`, `@import`, CSS-in-JS, and CMS stylesheets.
+4. **JavaScript:** check `fetch`, XHR, `Worker`, `WebSocket`, dynamic scripts/images, and configured endpoints.
+5. **Runtime data:** check URLs from APIs, databases, CMSes, caches, and imported data.
+6. **Redirects:** no HTTPS resource redirects down to HTTP.
+7. **TLS:** every resource host uses HTTPS with a valid certificate and matching hostname.
+8. **Third parties:** CDNs, analytics, CAPTCHAs, payments, chat, and font providers support HTTPS.
+9. **CSP:** use `upgrade-insecure-requests` as a migration aid where appropriate; keep source policies narrow.
+10. **HSTS:** enable after all hosts/subdomains in scope are HTTPS-ready.
+11. **Navigation/downloads:** switch sensitive links and file downloads to HTTPS.
+12. **DevTools:** Console has no mixed content warnings; Network shows no unintended HTTP requests.
+13. **Automation:** scan source code and run browser tests on staging/production-like hostnames.
+14. **Regression:** recheck after adding new SDKs, CDNs, CMS content, or routes.
 
-**Ghi nhớ:** Một trang HTTPS chỉ bảo vệ đầy đủ khi tài nguyên mà nó sử dụng cũng được tải an toàn. Browser có thể chặn active mixed content hoặc tự nâng cấp một số resource thụ động, nhưng đó là cơ chế giảm rủi ro trong quá trình tương thích. Hãy sửa URL tại nguồn, bảo đảm TLS cho từng host, dùng CSP để hỗ trợ migration và HSTS để buộc browser tiếp tục dùng HTTPS.
+**Remember:** An HTTPS page fully protects users only when the resources it uses are also loaded securely. Browsers may block active mixed content or auto-upgrade some passive resources, but those are risk-reduction compatibility measures. Fix URLs at the source, ensure TLS on each host, use CSP to aid migration, and use HSTS to keep browsers on HTTPS.
 
-## Tài liệu tham khảo
+## References
 
 - [MDN — Mixed content](https://developer.mozilla.org/en-US/docs/Web/Security/Mixed_content)
 - [W3C — Mixed Content](https://www.w3.org/TR/mixed-content/)
@@ -705,4 +705,3 @@ Trước khi phát hành trang HTTPS, hãy kiểm tra:
 - [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Strict-Transport-Security)
 - [OWASP — Transport Layer Protection Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Protection_Cheat_Sheet.html)
 - [Chrome for Developers — Mixed content](https://developer.chrome.com/blog/mixed-content-autoupgrade)
-

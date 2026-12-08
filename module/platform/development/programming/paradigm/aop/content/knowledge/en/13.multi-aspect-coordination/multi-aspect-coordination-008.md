@@ -1,137 +1,137 @@
-# Tách aspect độc lập khỏi aspect phải phối hợp trong AOP
+# Separating Independent Aspects from Aspects Requiring Coordination in AOP
 
-Khi một chương trình sử dụng nhiều **aspect** trong lập trình hướng khía cạnh (*Aspect-Oriented Programming*, **AOP**), câu hỏi kiến trúc không chỉ là “aspect nào chạy trước?”. Cần xác định **những aspect có thể hoạt động độc lập** và **những aspect phải có hợp đồng phối hợp** để bảo toàn ngữ nghĩa nghiệp vụ, bảo mật, vòng đời tài nguyên và kết quả của lời gọi.
+When a program uses multiple **aspects** in **Aspect-Oriented Programming (AOP)**, the architectural question is not merely “which aspect runs first?”. You must distinguish **aspects that can operate independently** from **aspects that require a coordination contract** to preserve business semantics, security, resource lifecycles, and call outcomes.
 
-Một aspect ghi nhận số lần gọi có thể **độc lập về dữ liệu và mục đích** với aspect ghi trace. Trong khi đó, một aspect kiểm toán được thiết kế để chỉ ghi nhận *giao dịch đã qua xác thực* có thể phải nhận kết quả xác thực từ một aspect khác. Nếu chúng không có hợp đồng rõ, việc hoán đổi thứ tự, bật/tắt riêng hoặc xử lý ngoại lệ có thể làm mất sự kiện kiểm toán, ghi sự kiện không đúng hoặc khiến chương trình trả kết quả không còn tin cậy.
+An aspect counting call invocations can be **independent in data and purpose** from a tracing aspect. Meanwhile, an auditing aspect designed to record only *authenticated transactions* may need to receive authentication results from another aspect. Without an explicit contract, swapping order, toggling aspects individually, or handling exceptions can lose audit events, emit inaccurate records, or cause the program to return unreliable results.
 
-**Ý chính:** “Tách độc lập” là giảm những phụ thuộc **không cần thiết**, không phải tuyên bố mọi aspect có thể đảo thứ tự mà không đổi gì. “Phải phối hợp” là đưa những phụ thuộc **thực sự bắt buộc** thành một hợp đồng được diễn đạt, kiểm thử và kiểm soát vòng đời; không phải để các aspect bí mật đọc/ghi cùng một biến toàn cục.
+**Main idea:** “Separating independent aspects” means minimizing **unnecessary** dependencies, not claiming every aspect can be reordered without changing anything. “Requiring coordination” means turning **genuinely mandatory** dependencies into an explicit, tested, lifecycle-controlled contract—not letting aspects secretly read/write the same global variable.
 
-Bài này giải thích kiến thức AOP cơ bản và nâng cao nói chung. Các công nghệ AOP khác nhau về join point, pointcut, precedence, `proceed`, binding và việc dùng weaving hay proxy; ví dụ Java 17 xây một **chuỗi interceptor qua JDK dynamic proxy** để làm rõ nguyên tắc thiết kế, không giả định mọi weaver có hành vi giống proxy đó.
+This lesson explains foundational and advanced AOP in general. AOP technologies vary in join points, pointcuts, precedence, `proceed`, bindings, and use of weaving vs proxies; the Java 17 example builds an **interceptor chain via a JDK dynamic proxy** to clarify design principles, without assuming every weaver behaves like that proxy.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện aspect **độc lập về chính sách/dữ liệu** và aspect có **phụ thuộc thứ tự, kết quả, trạng thái hoặc vòng đời**.
-2. Phân biệt **khả năng hoán đổi thứ tự** với **độc lập về module** và **không cần phối hợp về mặt nghiệp vụ**.
-3. Viết hợp đồng cho quan hệ trước–sau, điều kiện chạy, quyền thay đổi đầu vào/kết quả và lỗi.
-4. Xây một **đồ thị phụ thuộc có hướng** để kiểm tra precedence thay vì dựa vào thứ tự ngẫu nhiên.
-5. Thiết kế ngữ cảnh theo **từng invocation** hoặc giao diện phối hợp tường minh, tránh field global/`ThreadLocal` không được dọn.
-6. Phân tích sự tương tác giữa logging, metrics, authorization, cache, retry, transaction, audit và tài nguyên.
-7. Biết khi nào nên tách aspect, khi nào cần một điều phối chung hoặc gộp hai chính sách có bất biến chặt.
-8. Viết và chạy ví dụ Java 17 chứng minh một hợp đồng phối hợp bằng trạng thái invocation, đồng thời kiểm tra misordering thất bại có kiểm soát.
-9. Kiểm thử cả đường thành công, từ chối, lỗi, short-circuit, retry, bypass và concurrency.
+1. Identify aspects **independent in policy/data** versus aspects with **ordering, outcome, state, or lifecycle dependencies**.
+2. Distinguish **order commutativity** from **module independence** and **absence of business-level coordination**.
+3. Write contracts for before–after relations, execution preconditions, authority to alter inputs/results, and errors.
+4. Build a **directed dependency graph** to validate precedence instead of relying on accidental order.
+5. Design **per-invocation** context or explicit coordination interfaces, avoiding uncleaned global fields / `ThreadLocal`s.
+6. Analyze interactions among logging, metrics, authorization, caching, retry, transactions, auditing, and resources.
+7. Know when to separate aspects, when to introduce a shared coordinator, or when to merge two policies with tight invariants.
+8. Write and run a Java 17 example proving a coordination contract with invocation state, while testing controlled failure on misordering.
+9. Test across success, denial, error, short-circuit, retry, bypass, and concurrency paths.
 
-## 2. Các khái niệm nền
+## 2. Foundational concepts
 
-| Thuật ngữ | Vai trò |
+| Term | Role |
 | --- | --- |
-| **Join point** | Điểm trong mô hình AOP có thể can thiệp, như thực thi phương thức khi công nghệ hỗ trợ |
-| **Pointcut** | Điều kiện lựa chọn những join point cần áp dụng |
-| **Advice** | Hành vi trước, sau, bao quanh hoặc theo nhánh lỗi của join point |
-| **Aspect** | Đóng gói chính sách cắt ngang và những advice/pointcut liên quan |
-| **Weaving/composition** | Kết hợp aspect với chương trình bằng compiler, bytecode hoặc đường gọi/proxy phù hợp |
-| **Precedence/order** | Thứ tự có ý nghĩa khi nhiều aspect áp cùng điểm |
-| **Invocation context** | Dữ liệu của một lượt gọi: phương thức, đối số, target, metadata và trạng thái nếu cơ chế cung cấp |
-| **Proceed/next** | Tiếp tục tới phần bên trong chuỗi nếu loại advice/công cụ cho phép |
-| **Short circuit** | Advice trả kết quả hoặc ném lỗi mà không chuyển tiếp đến phần còn lại |
-| **Contract/invariant** | Quy tắc phải đúng dù thứ tự hoặc thành phần triển khai thay đổi |
+| **Join point** | Point in the AOP model where interception is possible, such as method execution when supported |
+| **Pointcut** | Condition selecting which join points apply |
+| **Advice** | Behavior before, after, around, or on error paths of a join point |
+| **Aspect** | Encapsulation of a cross-cutting policy and its related advices/pointcuts |
+| **Weaving/composition** | Combining aspects with the program via compiler, bytecode, or appropriate call/proxy paths |
+| **Precedence/order** | Meaningful ordering when multiple aspects apply to the same point |
+| **Invocation context** | Data for a single call: method, arguments, target, metadata, and state if provided by the mechanism |
+| **Proceed/next** | Continues to the inner portion of the chain if permitted by advice type/tool |
+| **Short circuit** | Advice returns a result or throws without forwarding to the rest |
+| **Contract/invariant** | Rule that must remain true even if order or implementation components change |
 
-Một **pointcut đúng** chỉ chứng minh điểm được lựa chọn theo bộ lọc; không tự chứng minh thứ tự hoặc việc **đường gọi thực tế có đi qua cơ chế can thiệp**. Với proxy, người gọi trực tiếp đối tượng gốc có thể bypass; với weaving bytecode, phạm vi lại phụ thuộc loại điểm và lớp đã được xử lý.
+A **correct pointcut** only proves the point matches the filter; it does not prove ordering or that **the actual call path passes through the interception mechanism**. With proxies, callers holding direct target references can bypass them; with bytecode weaving, coverage depends on point kinds and processed classes.
 
-## 3. Độc lập có nhiều mức
+## 3. Independence has multiple dimensions
 
-Không nên dùng “độc lập” như một thuộc tính Boolean duy nhất. Một aspect có thể độc lập ở chiều này nhưng phụ thuộc ở chiều khác.
+Do not treat “independent” as a single Boolean attribute. An aspect can be independent along one dimension yet dependent along another.
 
-| Chiều đánh giá | Câu hỏi | Ví dụ |
+| Evaluation dimension | Question | Example |
 | --- | --- | --- |
-| **Chính sách** | Aspect có nhiệm vụ riêng, không biết logic của aspect khác? | Bộ đếm lời gọi |
-| **Dữ liệu** | Có cần đọc dữ kiện do aspect khác tạo? | Audit yêu cầu kết quả xác thực |
-| **Thứ tự** | Hoán đổi hai aspect có bảo toàn các bất biến được yêu cầu? | Timer đo tổng request vs từng attempt |
-| **Luồng điều khiển** | Một aspect có thể ngăn aspect khác chạy? | Cache trả sớm trước authorization |
-| **Lỗi** | Aspect có thay ngoại lệ hoặc chuyển lỗi thành fallback? | Retry hoặc exception mapper |
-| **Vòng đời** | Aspect có chia sẻ tài nguyên/scope với aspect khác? | Transaction và resource cleanup |
-| **Triển khai** | Có bật/tắt, phiên bản, cấu hình và kiểm thử riêng được không? | Metrics phụ trợ |
-| **An toàn** | Nếu thiếu một aspect, hệ có còn thỏa bất biến quan trọng? | Quyền truy cập, kiểm toán bắt buộc |
+| **Policy** | Does the aspect have its own purpose without knowing other aspects' logic? | Call counter |
+| **Data** | Does it need to read facts produced by another aspect? | Audit requiring authentication outcome |
+| **Ordering** | Does swapping two aspects preserve required invariants? | Timer measuring total request vs per attempt |
+| **Control flow** | Can one aspect prevent another from running? | Cache returning early before authorization |
+| **Errors** | Does the aspect replace exceptions or turn errors into fallbacks? | Retry or exception mapper |
+| **Lifecycle** | Does the aspect share resources/scopes with another aspect? | Transaction and resource cleanup |
+| **Deployment** | Can it be toggled, versioned, configured, and tested separately? | Auxiliary metrics |
+| **Safety** | If one aspect is missing, does the system still satisfy critical invariants? | Access control, mandatory auditing |
 
-**Một aspect có thể độc lập về mã nguồn nhưng không hoán đổi thứ tự được.** Ví dụ Timing không gọi trực tiếp Retry và ngược lại, nhưng `Timing(Retry(Target))` có thể đo **toàn bộ chuỗi thử lại**, trong khi `Retry(Timing(Target))` có thể đo **từng attempt**. Cả hai có thể độc lập về module; ý nghĩa metric lại phụ thuộc vị trí.
+**An aspect can be source-code independent yet not freely reorderable.** For example, Timing does not call Retry directly and vice versa, yet `Timing(Retry(Target))` can measure **the entire retry sequence**, whereas `Retry(Timing(Target))` can measure **each attempt**. Both can be independent modules; metric meaning depends on position.
 
-Vì thế trước khi phân loại, hãy viết **đơn vị quan sát** (*logical request*, *attempt*, *committed effect*) và **bất biến nghiệp vụ**.
+Therefore, before classifying, write down the **unit of observation** (*logical request*, *attempt*, *committed effect*) and **business invariants**.
 
-## 4. Aspect độc lập: những đặc điểm thường có
+## 4. Independent aspects: typical characteristics
 
-Một aspect dễ tách độc lập khi:
+An aspect is easy to separate independently when:
 
-- Nó sở hữu một mục tiêu rõ ràng, ví dụ ghi một chỉ số theo lời gọi, không điều khiển nghiệp vụ.
-- Nó dùng dữ liệu **có sẵn tại join point** hoặc một hợp đồng chung ổn định, thay vì yêu cầu đọc field riêng của aspect khác.
-- Nó không đổi đối số, không gọi `proceed` nhiều lần, không tùy tiện thay giá trị trả về hoặc ngoại lệ.
-- Khi bị bỏ đi, nghiệp vụ cốt lõi vẫn đúng theo yêu cầu; nếu chính sách là bắt buộc, phải có một cơ chế khác bảo đảm yêu cầu ấy.
-- Nó không giữ request/target trong trạng thái sống lâu ngoài nhu cầu thực tế.
-- Nó có thể được kiểm thử bằng hợp đồng đầu vào/đầu ra của chính mình.
-- Nó công bố chính xác **scope đo đạc**: lời gọi đã vào proxy, lời gọi đã khớp pointcut, attempt hay effect được cam kết.
+- It owns a clear single goal, e.g., recording a call-count metric, without controlling business logic.
+- It uses data **available at the join point** or a stable shared contract, rather than reading private fields of another aspect.
+- It does not mutate arguments, call `proceed` multiple times, or arbitrarily alter return values or exceptions.
+- If removed, core business logic remains right per requirements; if the policy is mandatory, another mechanism guarantees that requirement.
+- It does not retain request/target objects alive beyond actual need.
+- It can be tested against its own input/output contract.
+- It publishes its exact **measurement scope**: calls entering proxy, calls matching pointcut, attempts, or committed effects.
 
-Ví dụ một **counter** đếm số lần gọi tới pointcut có thể không cần biết nội dung của Trace. Tuy nhiên khi đặt bên trong Authorization, nó không đếm các request bị từ chối **trước** Authorization; do đó quyết định vị trí vẫn phải nằm trong hợp đồng của metric.
+For example, a **counter** counting calls to a pointcut may not need Trace's contents. However, placed inside Authorization, it does not count requests rejected **before** Authorization; thus placement remains part of the metric's contract.
 
-### 4.1. “Chỉ quan sát” cũng có thể làm sai chương trình
+### 4.1. “Observation-only” can still break a program
 
-Một advice ghi log có thể ném lỗi khi `toString()` của đối số thất bại, chặn luồng vì I/O hoặc vô tình đưa dữ liệu nhạy cảm vào log. Một bộ đo thời gian có thể lưu object request vào static list và gây retention. Nếu logic quan sát được thiết kế là không ảnh hưởng nghiệp vụ, phải có chính sách cho **lỗi của cơ chế quan sát** và cho lượng dữ liệu được giữ.
+A logging advice can throw when an argument's `toString()` fails, block threads on I/O, or accidentally log sensitive data. A timer can retain request objects in a static list and leak memory. If observation logic is designed not to impact business logic, establish policies for **observer mechanism failures** and retained data volume.
 
-“Observer độc lập” không đồng nghĩa “đương nhiên vô hại”.
+“Independent observer” does not equal “automatically harmless”.
 
-### 4.2. Một ví dụ quan hệ độc lập
+### 4.2. Example of an independent relationship
 
 ```text
 Caller
   |
   v
-Trace (xác định correlation ID)
+Trace (establishes correlation ID)
   |
   v
-Counter (đếm lời gọi)
+Counter (counts calls)
   |
   v
 Target
 ```
 
-Nếu Trace không phụ thuộc Counter, Counter không phụ thuộc Trace và cả hai chuyển tiếp đúng một lần, chúng thường có thể phát triển riêng. Nhưng nếu Counter được yêu cầu chỉ đếm các **target execution thành công**, nó phải được đặt hoặc thiết kế phù hợp với định nghĩa thành công. Sự độc lập về *implementations* không thay thế tài liệu về **điều kiện đo**.
+If Trace does not depend on Counter, Counter does not depend on Trace, and both forward once, they can generally evolve separately. Yet if Counter is required to count only **successful target executions**, it must be placed or designed to match that definition of success. *Implementation* independence does not replace documenting **measurement conditions**.
 
-## 5. Aspect phải phối hợp: những dấu hiệu nhận biết
+## 5. Aspects requiring coordination: warning signs
 
-Một quan hệ phối hợp tồn tại khi có ít nhất một trong các tình huống:
+A coordination relationship exists whenever at least one of these holds:
 
-1. **Phụ thuộc thứ tự bắt buộc:** chính sách B chỉ hợp lệ sau khi A đã thực hiện một kiểm tra hoặc mở scope.
-2. **Phụ thuộc dữ liệu:** B phải dùng kết quả của A, ví dụ danh tính đã xác thực hoặc transaction identifier.
-3. **Phụ thuộc trạng thái:** B cần biết một tác vụ đã chuẩn bị, đã cam kết, đã rollback hay chưa.
-4. **Phụ thuộc vòng đời:** A mở tài nguyên mà B phải dùng/đóng trong đúng phạm vi.
-5. **Phụ thuộc luồng lỗi:** A quyết định retry/fallback, B cần quan sát kết quả cuối hay từng attempt.
-6. **Phụ thuộc độ phủ:** A phải bảo đảm kiểm soát quyền trước mọi con đường tới thao tác nhạy cảm; B không thể được đặt ở chỗ bypass chính sách đó.
-7. **Phụ thuộc nguyên tử:** hai hành vi phải nhất quán trong một transaction hoặc qua một giao thức rõ, không thể chỉ dựa vào thứ tự callback.
+1. **Mandatory order dependency:** policy B is valid only after A performs a check or opens a scope.
+2. **Data dependency:** B must consume a result from A, e.g., verified identity or transaction identifier.
+3. **State dependency:** B needs to know whether an operation is prepared, committed, or rolled back.
+4. **Lifecycle dependency:** A opens a resource that B must use/close within the proper scope.
+5. **Error-flow dependency:** A decides retry/fallback, and B must observe final outcome or individual attempts.
+6. **Coverage dependency:** A must ensure permission checks precede every path to sensitive operations; B must not be placed where it bypasses that policy.
+7. **Atomicity dependency:** two actions must stay consistent inside a transaction or explicit protocol, not relying solely on callback order.
 
-Một ví dụ có chủ ý: **Authorization** đặt dấu xác minh nội bộ trong context của lượt gọi; **CommittedAudit** chỉ ghi sự kiện “đã qua kiểm tra quyền và đã tạo effect” nếu dấu ấy tồn tại và target trả kết quả xác nhận commit. Hai aspect ấy phải phối hợp theo **hợp đồng do kiến trúc thiết kế**, chứ không phải tất cả audit trong AOP đều mặc định phải phụ thuộc authorization.
+An intentional example: **Authorization** places a verified marker into the call's context; **CommittedAudit** records “authorized and produced effect” only if that marker exists and target returns a commit confirmation. Those two aspects must coordinate under an **architecturally designed contract**—not because all audits in AOP must inherently depend on authorization.
 
-### 5.1. Phụ thuộc thực sự và phụ thuộc do code viết kém
+### 5.1. Real dependencies vs dependencies caused by poor code
 
-Hai aspect có thể “phải phối hợp” chỉ vì chúng cùng đọc/ghi một static Boolean như `lastAuthorized`. Đây thường là **phụ thuộc ngẫu nhiên và nguy hiểm**: hai request đồng thời sẽ tranh chấp cùng field.
+Two aspects may “require coordination” merely because both read/write a static boolean like `lastAuthorized`. That is an **accidental and dangerous dependency**: two concurrent requests race on the same field.
 
-Thay vì công nhận static field là hợp đồng, nên:
+Instead of treating a static field as a contract:
 
-- Đưa dữ liệu vào một đối tượng context **theo invocation**;
-- Định nghĩa rõ ai tạo, ai đọc, điều kiện hợp lệ và thời hạn tồn tại;
-- Chỉ cấp quyền cập nhật cho thành phần được chỉ định;
-- Nếu thông tin bắt buộc, **fail closed** khi thiếu context hoặc cấu hình sai;
-- Kiểm thử concurrency và các đường không được aspect bao phủ.
+- Put data in a **per-invocation** context object;
+- Define who creates it, who reads it, validity conditions, and lifetime;
+- Grant update rights only to the designated component;
+- If data is mandatory, **fail closed** when context is missing or misconfigured;
+- Test concurrency and paths outside aspect coverage.
 
-Tốt hơn nữa, nếu hai chính sách phải luôn thành công/thất bại cùng nhau, cân nhắc một **đơn vị điều phối** thay vì hai interceptor ngầm kết nối.
+Better yet, when two policies must always succeed/fail together, consider a single **coordination unit** rather than two implicitly coupled interceptors.
 
-## 6. Precedence: thứ tự là hợp đồng, không phải chi tiết trang trí
+## 6. Precedence: order is a contract, not decoration
 
-Trong chuỗi around advice, một cấu trúc:
+In an around-advice chain, a structure:
 
 ```text
 Outer(Inner(Target))
 ```
 
-thường chạy theo trình tự:
+typically runs in this sequence:
 
 ```text
 Outer before
@@ -141,19 +141,19 @@ Outer before
 Outer after / catch / finally
 ```
 
-Nếu Outer không gọi `proceed`, cả Inner và Target có thể không chạy. Nếu Outer retry bằng cách gọi tiếp nhiều lần, Inner và Target có thể được thực thi lặp. Một số công nghệ giới hạn số lần hoặc ngữ nghĩa `proceed`, vì vậy không mặc định mọi mô hình AOP đều hỗ trợ retry bằng cách đó.
+If Outer does not call `proceed`, neither Inner nor Target may run. If Outer retries by calling next multiple times, Inner and Target can execute repeatedly. Some technologies restrict call counts or `proceed` semantics, so do not assume every AOP model supports retry that way.
 
-### 6.1. Quan hệ phụ thuộc có hướng
+### 6.1. Directed dependency relations
 
-Giả sử một nghiệp vụ được thiết kế yêu cầu:
+Suppose a business requirement specifies:
 
 ```text
-Authorize trước khi chạy operation
-Transaction scope bao quanh operation
-CommittedAudit chỉ ghi sau khi biết effect đã commit
+Authorize before running operation
+Transaction scope surrounds operation
+CommittedAudit logs only after knowing effect committed
 ```
 
-Ta có thể mô hình hóa các ràng buộc:
+We can model the constraints:
 
 ```text
 Authorization -> Operation (must authorize before sensitive effect)
@@ -161,43 +161,43 @@ Transaction  -> Operation (must establish transaction scope)
 CommitResult -> CommittedAudit (must have confirmed outcome)
 ```
 
-Các mũi tên mô tả **phụ thuộc ngữ nghĩa**, không phải tuyên bố một thứ tự tuyến tính duy nhất cho mọi AOP. Với một chuỗi around, “A bao ngoài B” có nghĩa A chạy phần before trước B, nhưng phần after của A chạy **sau** phần after của B. Cần xét **đúng vị trí trong before/proceed/after**, không chỉ một danh sách tên.
+Arrows describe **semantic dependencies**, not a single universal linear order across all AOP tools. In an around chain, “A wraps outside B” means A runs its `before` prior to B, yet A's `after` runs **after** B's `after`. Examine **exact placement across before/proceed/after**, not merely a list of names.
 
-### 6.2. Khi nào cần đồ thị DAG?
+### 6.2. When is a DAG needed?
 
-Nếu có nhiều quan hệ `A trước B`, `B trước C` và `A trước D`, có thể biểu diễn thành **đồ thị có hướng không chu trình (DAG)** rồi kiểm tra một thứ tự hợp lệ. Khi xuất hiện vòng như `A phải hoàn tất trước B` và `B phải hoàn tất trước A` trong cùng giai đoạn, thiết kế có thể mâu thuẫn.
+With many constraints like `A before B`, `B before C`, and `A before D`, represent them as a **directed acyclic graph (DAG)** and verify a valid ordering. When a cycle like `A must finish before B` and `B must finish before A` appears in the same phase, the design may be contradictory.
 
-Không giải bằng cách chọn precedence tùy ý: có thể cần tách **prepare** và **finalize**, phát hành một kết quả bất biến, hoặc gộp hành vi trong một coordinator.
+Never resolve it by picking arbitrary precedence: you may need to split **prepare** and **finalize**, emit an immutable result, or merge behaviors inside a coordinator.
 
-### 6.3. Một bảng ví dụ về mức phụ thuộc
+### 6.3. Example table of dependency levels
 
-| Cặp aspect | Quan hệ thường phải xem | Có thể hoán đổi tự do không? |
+| Aspect pair | Relationship to examine | Freely swappable? |
 | --- | --- | --- |
-| Trace và Counter đơn giản | Độc lập về state, cùng quan sát lời gọi | Về nghiệp vụ thường được, nhưng chi tiết log/count/timing có thể khác |
-| Authorization và Cache | Cache có thể short-circuit quyền ở bên trong | Không nếu mọi cache hit phải được xác thực |
-| Retry và Metrics | Một request hay mỗi attempt | Chỉ khi hợp đồng metric chấp nhận |
-| Retry và Transaction | Mỗi attempt có transaction riêng hay dùng chung | Phụ thuộc trạng thái transaction và điều kiện retry |
-| Transaction và CommitAudit | Lúc nào có bằng chứng commit | Phải phối hợp theo hợp đồng commit |
-| Validation và Normalization | Normalization có đổi dữ liệu được xác thực? | Cần quy tắc về input canonical |
-| Redaction và Logging | Không được ghi dữ liệu thô nhạy cảm | Cần phối hợp chính sách bảo vệ dữ liệu |
-| Rate-limit và Retry | Retry có tiêu thụ quota mỗi attempt? | Cần định nghĩa đơn vị giới hạn |
-| Cache và Business Operation | Có thể trả sớm thay vì thực hiện effect | Chỉ hợp lệ với những thao tác cho phép short circuit |
+| Trace and simple Counter | State-independent, both observe calls | Usually yes for business logic, though log/count/timing details may differ |
+| Authorization and Cache | Cache can short-circuit inner permissions | No if every cache hit must be authorized |
+| Retry and Metrics | Per request or per attempt | Only if metric contract permits |
+| Retry and Transaction | Separate transaction per attempt or shared | Depends on transaction state and retry conditions |
+| Transaction and CommitAudit | When commit evidence exists | Must coordinate per commit contract |
+| Validation and Normalization | Does normalization change validated data? | Needs rules on canonical input |
+| Redaction and Logging | Sensitive raw data must not be logged | Must coordinate data-protection policy |
+| Rate-limit and Retry | Does retry consume quota per attempt? | Define the rate-limited unit |
+| Cache and Business Operation | Can return early instead of executing effect | Valid only for operations permitting short-circuiting |
 
-Một kết luận khác cũng quan trọng: **phối hợp không nhất thiết là dependency mã nguồn**. Hai aspect có thể không import nhau nhưng phải tuân theo một contract về precedence và dữ liệu.
+Another key point: **coordination does not necessarily mean source-code dependency**. Two aspects need not import each other yet must obey a contract on precedence and data.
 
-## 7. Dữ liệu phối hợp nên đi qua đâu?
+## 7. Where should coordination data flow?
 
-Một số lựa chọn, từ rõ ràng tới dễ gây lỗi:
+Options, from explicit to error-prone:
 
-### 7.1. Kết quả hoặc ngoại lệ của phần chuỗi bên trong
+### 7.1. Result or exception of the inner chain
 
-Một advice quanh có thể quan sát `result` của `proceed`, hoặc `Throwable` nếu lời gọi bị ném lỗi. Đây là **đường phối hợp tự nhiên** nếu thông tin cần thiết nằm trong hợp đồng phương thức đích.
+An around advice can observe `proceed`'s `result`, or `Throwable` if the call throws. This is a **natural coordination channel** when required info lives in the target method's contract.
 
-Nhưng “phương thức trả bình thường” **không đồng nghĩa nghiệp vụ đã commit**. Một `Result.failure(...)` vẫn có thể là return bình thường; một lời gọi trả `CompletableFuture` chưa chắc công việc đã hoàn tất. Audit phải hiểu trạng thái nghiệp vụ thực, không suy đoán từ nhánh after-returning.
+However, “method returned normally” **does not equal business committed**. A `Result.failure(...)` can still be a normal return; returning `CompletableFuture` does not mean work finished. Audit must understand real business state, not guess from an after-returning branch.
 
 ### 7.2. Invocation-scoped context
 
-Khi hai interceptor cần dữ liệu trung gian, có thể dùng một context theo lượt gọi:
+When two interceptors need intermediate data, use a per-call context:
 
 ```text
 context {
@@ -208,13 +208,13 @@ context {
 }
 ```
 
-Đây là **mô hình dữ liệu**, không phải API chuẩn của AOP. Phải quy định **ai cấp dữ liệu, ai được đọc, giá trị mặc định, giai đoạn hợp lệ và thời điểm dọn**. Một map `String → Object` không có kiểm soát kiểu có thể tạo xung đột tên/cast sai; với hợp đồng quan trọng nên dùng kiểu rõ ràng và giới hạn quyền sửa.
+This is a **data model**, not a standard AOP API. Define **who populates it, who reads it, default values, valid phases, and cleanup timing**. An untyped `String → Object` map invites name collisions and bad casts; for important contracts use explicit types and restrict write access.
 
-Context của request không được coi là một “kho tin cậy” chỉ vì có một cờ `authorized=true`; phải tin cậy **nguồn xác thực** và mọi đường tới effect.
+A request context must not be treated as a “trusted vault” merely because of an `authorized=true` flag; trust **the authentication source** and every path reaching effects.
 
-### 7.3. Service hoặc giao diện phối hợp
+### 7.3. Coordination service or interface
 
-Nếu hai aspect cần một giao thức nghiêm ngặt, có thể trích thành một interface rõ, ví dụ:
+If two aspects need a strict protocol, extract an explicit interface, e.g.:
 
 ```text
 Decision authorize(Command)
@@ -222,30 +222,30 @@ Receipt executeAuthorized(Decision, Command)
 void recordConfirmed(Receipt)
 ```
 
-Đây là **giả mã hợp đồng**, không phải Java chạy độc lập. Một coordinator điều phối thứ tự, kiểm tra bất biến và chuyển những dữ kiện đã xác nhận giữa các bước.
+This is **contract pseudocode**, not standalone Java. A coordinator orchestrates order, checks invariants, and passes verified facts between steps.
 
-Một coordinator thường dễ kiểm thử hơn khi có chuỗi phụ thuộc sâu, nhiều rollback và nghĩa vụ bảo mật/kiểm toán. Dùng AOP để tổ chức hành vi cắt ngang, nhưng **không giấu quy trình nghiệp vụ cốt lõi trong những thứ tự interceptor khó nhìn thấy**.
+A coordinator is often easier to test when dependencies are deep, rollbacks numerous, and security/audit obligations strict. Use AOP to organize cross-cutting behavior, yet **never hide core business workflows inside hard-to-see interceptor orderings**.
 
-### 7.4. Event với danh tính và trạng thái rõ
+### 7.4. Events with clear identity and status
 
-Một cặp aspect có thể phối hợp qua sự kiện kiểu `Authorized`, `Committed` hoặc `Failed` nếu sự kiện thật sự thể hiện trạng thái đáng tin. Tuy nhiên publish async có thể giao lại, mất phản hồi hoặc đến sai thứ tự theo mô hình phân tán.
+A pair of aspects can coordinate via events like `Authorized`, `Committed`, or `Failed` if events truly represent reliable state. However, async publishing can redeliver, lose feedback, or arrive out of order in distributed models.
 
-Khi cần bảo đảm, hãy định nghĩa delivery, idempotency, retention và đối soát. Không suy rằng hai advice publish và consume một event là có transaction nguyên tử.
+When guarantees matter, define delivery, idempotency, retention, and reconciliation. Do not assume two advices publishing and consuming an event form an atomic transaction.
 
-## 8. Ví dụ Java 17: độc lập Trace/Metrics, phối hợp Authorization/Audit
+## 8. Java 17 example: independent Trace/Metrics, coordinated Authorization/Audit
 
-Chương trình dưới đây tự tạo một **interceptor chain** với JDK dynamic proxy:
+The program below constructs a manual **interceptor chain** with a JDK dynamic proxy:
 
-- **Trace** ghi trước/sau/lỗi và không biết nội bộ Authorization, Audit hay Metrics.
-- **Metrics** đếm lượt vào proxy cho thao tác `place`, không cần kết quả riêng từ aspect khác.
-- **Authorization** kiểm tra token đơn giản rồi đặt dấu đã xác minh trong state **của lượt gọi**.
-- **CommittedAudit** yêu cầu state đã xác minh **trước khi** cho chuỗi chạy tiếp, sau đó chỉ in sự kiện với kết quả `Receipt` do target trả.
-- Một cấu hình sai đặt **Audit trước Authorization** bị từ chối rõ ràng thay vì âm thầm chạy.
-- Lời gọi trực tiếp target minh họa đường **bypass proxy**: đây là lý do những biện pháp kiểm soát quyền thật phải được bảo vệ tại ranh giới đáng tin cậy, không chỉ dựa vào một proxy có thể bị bỏ qua.
+- **Trace** records before/after/error and knows nothing of Authorization, Audit, or Metrics internals.
+- **Metrics** counts proxy entries to `place`, needing no separate result from other aspects.
+- **Authorization** checks a simple token and sets a verified flag in **per-call** state.
+- **CommittedAudit** requires the verified state **before** letting the chain continue, then prints the event only with the `Receipt` returned by target.
+- A misconfiguration placing **Audit before Authorization** is explicitly rejected rather than running silently.
+- Direct calls to target illustrate **proxy bypass**: this is why real access controls must be enforced at trusted boundaries rather than relying solely on a bypassable proxy.
 
-**Giới hạn:** Ví dụ giả định target tạo kết quả `Receipt` chỉ khi thao tác đơn giản đã hoàn tất trong bộ nhớ; nó **không** cài đặt giao dịch cơ sở dữ liệu, audit bền vững hoặc một cơ chế bảo mật sản xuất. Token `"allow"` là dữ liệu học tập, không phải xác thực thật. Không dùng mẫu này làm dịch vụ tài chính mà chưa bổ sung hợp đồng nghiệp vụ, xác thực tại ranh giới và lưu trạng thái thích hợp.
+**Limitations:** The example assumes target produces `Receipt` only once a simple in-memory operation completes; it **does not** implement database transactions, durable auditing, or production security. Token `"allow"` is educational data, not real authentication. Never use this sample for financial services without adding business contracts, boundary authentication, and proper state persistence.
 
-Lưu toàn bộ vào tệp `AspectCoordinationDemo.java`:
+Save the entire program to `AspectCoordinationDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -452,14 +452,14 @@ public class AspectCoordinationDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 AspectCoordinationDemo.java
 java AspectCoordinationDemo
 ```
 
-Đầu ra dự kiến chính xác:
+Exact expected output:
 
 ```text
 READY
@@ -486,119 +486,119 @@ TARGET committed R-4#2
 DIRECT R-4#2
 ```
 
-### 8.1. Vì sao Trace và Metrics được xem là tách độc lập?
+### 8.1. Why are Trace and Metrics considered independent?
 
-Cả hai chỉ làm việc với `Invocation` và `proceed()`, không đọc cờ xác thực hoặc dữ liệu riêng của CommittedAudit. Chúng không có dependency code với Authorization/Audit. Khi chuyển từ `Trace(Metrics(...))` sang `Metrics(Trace(...))`, kết quả nghiệp vụ cơ bản trong ca đơn giản vẫn có thể giữ nguyên.
+Both work solely with `Invocation` and `proceed()`, reading neither authorization flags nor private CommittedAudit data. They have no code dependency on Authorization/Audit. Switching from `Trace(Metrics(...))` to `Metrics(Trace(...))` preserves the basic business result in simple cases.
 
-Tuy nhiên, **chi tiết thứ tự log và số liệu tính toán** có thể đổi theo vị trí, đặc biệt khi đặt Metrics **sau** Authorization thì request bị từ chối sẽ không đi tới Metrics. Đây là sự khác biệt giữa **không cần state của nhau** và **bảo đảm hoàn toàn có thể hoán đổi**.
+However, **exact log ordering and metric counts** can change with position—especially if Metrics is placed **after** Authorization, where denied requests never reach Metrics. That is the difference between **not needing each other's state** and **guaranteeing complete interchangeability**.
 
-### 8.2. Vì sao Authorization và CommittedAudit cần phối hợp?
+### 8.2. Why must Authorization and CommittedAudit coordinate?
 
-Trong thiết kế cố ý của ví dụ, CommittedAudit phải thấy `state.authorized=true` **trước khi chuyển tiếp**. Authorization là thành phần duy nhất đặt dấu này sau khi kiểm tra. Mỗi lời gọi `place` tạo một `State` mới; thông tin của `R-1` không rò sang `R-2`.
+In the example's intentional design, CommittedAudit must see `state.authorized=true` **before forwarding**. Authorization is the sole component setting this flag after verification. Each `place` call allocates a fresh `State`; info from `R-1` never leaks into `R-2`.
 
-Nếu đảo thứ tự thành `CommittedAudit(Authorization(Target))`, CommittedAudit kiểm tra khi chưa có dấu xác minh và ném `IllegalStateException` **trước khi target chạy**. Dòng `COMMITS_AFTER_MISORDER 1` cho thấy lời gọi `R-3` không tạo thêm effect trong chương trình mẫu.
+If reversed to `CommittedAudit(Authorization(Target))`, CommittedAudit checks before the flag is set and throws `IllegalStateException` **before target runs**. The line `COMMITS_AFTER_MISORDER 1` shows call `R-3` produced no extra side effect in the sample program.
 
-Đây là một **hợp đồng kiến trúc cụ thể**. Trong hệ thật, cờ Boolean mutable do interceptor truyền không phải chứng cứ an toàn độc lập cho quyền truy cập; cần nguồn xác thực đáng tin, mô hình kiểm soát quyền tại ranh giới nghiệp vụ và kiểu dữ liệu có bảo vệ phù hợp.
+This is a **concrete architectural contract**. In real systems, a mutable boolean flag passed by an interceptor is not standalone security evidence for access rights; use trusted authentication sources, authorization enforcement at the business boundary, and properly protected data types.
 
-### 8.3. Vì sao audit không ghi cho request bị từ chối?
+### 8.3. Why does audit not record denied requests?
 
-Authorization không gọi tiếp khi token không hợp lệ, vì vậy CommittedAudit nằm bên trong không được chạy. **Đây không có nghĩa sự kiện từ chối không cần audit**: nếu chính sách bắt buộc ghi cả truy cập bị từ chối, phải dùng một **DenialAudit** thích hợp ở ranh giới ngoài hoặc một giao thức audit có hai loại sự kiện rõ ràng.
+Authorization does not forward when the token is invalid, so inner CommittedAudit never runs. **This does not mean denials need no auditing**: if policy requires recording denied attempts too, use an appropriate **DenialAudit** at the outer boundary or an audit protocol with two distinct event types.
 
-Không đổi vị trí CommittedAudit lên ngoài Authorization chỉ để “có log” nếu điều đó phá hợp đồng **chỉ ghi commit đã qua kiểm tra**.
+Do not move CommittedAudit outside Authorization just to “get a log” if doing so breaks the contract **record only verified commits**.
 
-### 8.4. Vì sao `inspect` không có interceptor log?
+### 8.4. Why does `inspect` have no interceptor log?
 
-Handler cố ý chỉ áp chain cho phương thức có tên `place`. `inspect` đi qua proxy nhưng được chuyển tiếp trực tiếp đến target. Nếu hệ thống có overload cùng tên hoặc nhiều phương thức nhạy cảm, bộ lọc chỉ theo tên là **quá hẹp hoặc quá rộng tùy trường hợp**; phải kiểm tra đầy đủ chữ ký và phạm vi.
+The handler intentionally applies the chain only to the method named `place`. `inspect` goes through the proxy yet forwards straight to target. If the system has same-named overloads or multiple sensitive methods, filtering solely by name is **too narrow or too broad depending on the case**; check full signatures and scope.
 
-### 8.5. Vì sao lời gọi trực tiếp là vấn đề nghiêm trọng?
+### 8.5. Why are direct calls a serious issue?
 
-`service.place("allow", "R-4")` bypass toàn bộ proxy, nên có dòng `TARGET committed` mà không có `AUDIT committed`. Điều này minh họa lỗi **coverage**, không chỉ lỗi precedence.
+`service.place("allow", "R-4")` bypasses the entire proxy, producing `TARGET committed` with no `AUDIT committed`. This illustrates a **coverage** bug, not just a precedence bug.
 
-Với bất biến bảo mật hoặc kiểm toán bắt buộc, không nên xem một proxy tùy chọn là hàng rào duy nhất. Cần bảo vệ effect ở **ranh giới đáng tin**, kiểm soát cách cấp tham chiếu/đường gọi và kiểm thử những đường vòng tương ứng. Một weaver khác có phạm vi join point khác, nhưng cũng phải xác minh coverage thực.
+For mandatory security or audit invariants, never treat an optional proxy as the sole barrier. Enforce effects at a **trusted boundary**, control reference distribution / call paths, and test corresponding bypass paths. Other weavers have different join point scopes, yet real coverage must still be verified.
 
-### 8.6. Giới hạn kỹ thuật của ví dụ
+### 8.6. Technical limitations of the example
 
-- `Invocation` và `State` được viết thủ công, không phải API chuẩn của mọi AOP.
-- `Receipt` xác nhận hoàn tất thao tác **trong bộ nhớ ví dụ**; không có database transaction, durable audit hay distributed commit.
-- Trace/Metrics không xử lý lỗi I/O của logging hoặc metric backend; hệ thật cần chính sách lỗi của hệ quan sát.
-- `State` thuộc từng invocation, tránh dùng field singleton cho dữ liệu người gọi.
-- `args.clone()` chỉ sao chép mảng, không sao chép sâu từng đối tượng.
-- JDK proxy chỉ intercept lời gọi qua giao diện, không tự chặn field access, constructor, phương thức private hoặc self-invocation trên target.
-- Ví dụ không có retry; nếu thêm retry, cần xử lý các attempt, commit trùng và idempotency trước khi tuyên bố audit chính xác.
+- `Invocation` and `State` are handwritten, not standard AOP APIs across all frameworks.
+- `Receipt` confirms completion **in the example's memory**; there is no database transaction, durable audit, or distributed commit.
+- Trace/Metrics do not handle logging or metric backend I/O errors; production systems need an observability error policy.
+- `State` is per-invocation, avoiding singleton fields for caller data.
+- `args.clone()` copies only the array, not deep copies of arguments.
+- JDK proxies intercept only interface calls; they do not intercept field access, constructors, private methods, or target self-invocation.
+- The example lacks retry; if adding retry, handle attempts, duplicate commits, and idempotency before claiming audit accuracy.
 
-## 9. Tách theo sự kiện “đã cam kết”, không theo exception đơn giản
+## 9. Separating by “committed” event rather than simple exceptions
 
-Một cặp transaction và audit là ví dụ điển hình cần đặc biệt thận trọng:
+Transactions and auditing are a classic pair requiring extra care:
 
 ```text
 Audit(Transaction(Target))
 Transaction(Audit(Target))
 ```
 
-Ở cấu trúc đầu, Audit ngoài có thể chạy sau khi Transaction đã trả về hoặc ném lỗi. Ở cấu trúc sau, Audit bên trong có thể ghi khi target đã trả về nhưng **transaction bên ngoài chưa commit**. Nếu commit sau đó thất bại, bản ghi audit “đã commit” có thể sai.
+In the first structure, outer Audit runs after Transaction returns or throws. In the latter, inner Audit can log when target returns while **the outer transaction has not yet committed**. If commit subsequently fails, the “committed” audit record becomes false.
 
-Ngay cả cấu trúc Audit ngoài cũng **không đủ** để bảo đảm audit luôn bền vững hoặc transaction commit toàn bộ hệ thống ngoài. Một transaction nội bộ trả thành công có thể còn phải phát event ra mạng; audit sink có thể thất bại riêng.
+Even outer Audit **is not enough** to guarantee audit durability or cross-system transaction commits. A local transaction returning success may still need to emit network events; the audit sink can fail separately.
 
-Nếu yêu cầu là “ghi audit bền vững **cùng** hiệu ứng nghiệp vụ”, cần thiết kế **ranh giới transaction, outbox hoặc cơ chế phối hợp đáng tin** thích hợp. Thứ tự aspect là một phần, không thay thế atomicity/đối soát.
+If the requirement is “durably log audit **alongside** business effects”, design an appropriate **transaction boundary, outbox, or reliable coordination mechanism**. Aspect order is only part of it, not a substitute for atomicity/reconciliation.
 
-### 9.1. “After-returning” không phải “business success”
+### 9.1. “After-returning” is not “business success”
 
-Một phương thức trả `Result(status=REJECTED)` là nhánh trả về bình thường nhưng chưa tạo giao dịch. Một phương thức trả `Future<Result>` có thể kết thúc phần đồng bộ khi future chưa hoàn tất. Một audit aspect phải dùng **kết quả đã được xác nhận** theo hợp đồng cụ thể, không chỉ dựa vào việc không thấy exception.
+A method returning `Result(status=REJECTED)` is a normal return branch yet created no transaction. A method returning `Future<Result>` finishes its synchronous call before the future completes. An audit aspect must use a **confirmed outcome** per the specific contract, not merely the absence of exceptions.
 
-### 9.2. Trạng thái không chắc chắn sau timeout
+### 9.2. Uncertain status after timeout
 
-Một lần gửi yêu cầu có thể đã tạo effect ở bên nhận rồi mất phản hồi. Nếu aspect Retry gọi lại `proceed`, nó có thể tạo effect thứ hai. Audit dựa trên số lần reply thành công có thể thiếu hoặc thừa so với số effect thực sự.
+A request may create an effect at the receiver and lose the response. If a Retry aspect calls `proceed` again, it can create a second effect. Audits counting successful replies may undercount or overcount actual effects.
 
-Sự phối hợp an toàn cần nhận diện một **logical request**, idempotency key, quy tắc retry, khả năng đối soát và ranh giới commit. Không giải quyết được bằng cách đảo Logging và Retry.
+Safe coordination requires identifying a **logical request**, idempotency keys, retry rules, reconciliation, and commit boundaries. Swapping Logging and Retry cannot solve that.
 
-## 10. Có nên cho các aspect biết trực tiếp nhau không?
+## 10. Should aspects know directly about each other?
 
-Có một phổ thiết kế:
+There is a design spectrum:
 
-| Mức gắn kết | Hình thức | Khi nào cân nhắc |
+| Coupling level | Form | When to consider |
 | --- | --- | --- |
-| **Độc lập hoàn toàn** | Chỉ dùng join point/proceed, không biết nhau | Logging và một số chỉ số |
-| **Hợp đồng precedence** | Aspect không import nhau nhưng được đặt theo thứ tự rõ | Authorization và Cache |
-| **Shared invocation contract** | Dùng dữ liệu theo một lần gọi, có kiểu/ownership | Verified identity cho audit |
-| **Service/coordinator trung gian** | Cùng gọi qua một giao diện chính thức | Transaction + audit bền vững, nhiều bước |
-| **Direct dependency** | Aspect A gọi public API của aspect B | Chỉ khi có lý do rõ, tránh coupling ngầm |
-| **Một aspect thống nhất** | Gộp các hành vi không thể tách trách nhiệm | Bất biến phải duy trì nguyên tử trong một scope |
+| **Completely independent** | Uses only join point/`proceed`, unaware of others | Logging and simple metrics |
+| **Precedence contract** | Aspects do not import each other yet follow explicit ordering | Authorization and Cache |
+| **Shared invocation contract** | Uses typed per-call data with clear ownership | Verified identity for audit |
+| **Intermediate service/coordinator** | Both call through an official interface | Transactions + durable auditing, multi-step flows |
+| **Direct dependency** | Aspect A calls public API of aspect B | Only with strong justification, avoid hidden coupling |
+| **Single unified aspect** | Merges behaviors with inseparable responsibilities | Invariants that must remain atomic in one scope |
 
-Không phải gắn kết càng thấp luôn càng tốt. Nếu có một **bất biến không thể bảo đảm khi tách**, gộp chính sách hoặc tạo coordinator có thể giúp rõ ràng và kiểm thử được. Ngược lại, gộp mọi trace/metric/cache/security vào một “siêu aspect” làm hệ khó tái sử dụng, đổi thứ tự và phân tích lỗi.
+Lower coupling is not always better. When an **invariant cannot be guaranteed separately**, merging policies or creating a coordinator improves clarity and testability. Conversely, stuffing all tracing/metrics/cache/security into one “mega aspect” harms reusability, reordering, and fault isolation.
 
-### 10.1. Quy tắc quyết định
+### 10.1. Decision rules
 
-Hỏi theo thứ tự:
+Ask in order:
 
-1. Hai aspect có thể vận hành mà không đọc kết quả hay state của nhau không?
-2. Nếu hoán đổi thứ tự, những bất biến quan trọng có đổi không?
-3. Nếu một aspect short-circuit, aspect kia có còn **bắt buộc** chạy không?
-4. Nếu một aspect lỗi, thành phần kia phải fail-open, fail-closed hay ghi trạng thái không chắc chắn?
-5. Có trạng thái cần tồn tại xuyên nhiều join point không? Ai sở hữu nó?
-6. Nếu hai aspect cùng chạy trong retry, số lần effect có thay đổi không?
-7. Khi bật/tắt riêng từng aspect, hệ thống còn đúng hợp đồng không?
-8. Việc phối hợp có thuộc ngữ nghĩa nghiệp vụ cốt lõi đến mức phải **đưa ra khỏi AOP** không?
+1. Can the two aspects operate without reading each other's outputs or state?
+2. If their order is swapped, do critical invariants change?
+3. If one aspect short-circuits, is the other still **required** to run?
+4. If one aspect fails, must the other fail-open, fail-closed, or record uncertain status?
+5. Must state persist across multiple join points? Who owns it?
+6. If both run inside retry, does the effect count change?
+7. When each aspect is toggled independently, does the system still obey its contract?
+8. Does the coordination belong so deeply to core business semantics that it should be **moved out of AOP**?
 
-Nếu câu 2–8 bộc lộ phụ thuộc thật, hãy ghi nó thành contract và test, thay vì chỉ đặt thứ tự thủ công trong cấu hình.
+If questions 2–8 reveal real dependencies, write them down as a contract and tests rather than merely configuring manual ordering.
 
-## 11. Nguy cơ phụ thuộc vòng và thứ tự không thể thỏa
+## 11. Risk of circular dependencies and unsatisfiable orders
 
-Xét hai lời hứa:
+Consider two promises:
 
-- A phải kết thúc hoàn toàn trước khi B bắt đầu.
-- B phải kết thúc hoàn toàn trước khi A bắt đầu.
+- A must finish completely before B starts.
+- B must finish completely before A starts.
 
-Nếu chúng áp cùng một lần gọi và không có phân chia giai đoạn, đây là **vòng phụ thuộc không thể thỏa**. Trong around advice, trước/sau tạo một cấu trúc lồng:
+Applied to the same call without phase splitting, this is an **unsatisfiable dependency cycle**. In around advice, before/after form a nested structure:
 
 ```text
 A.before -> B.before -> target -> B.after -> A.after
 ```
 
-Ta có thể yêu cầu `A.before` trước `B.before` nhưng đồng thời `B.after` trước `A.after` mà không mâu thuẫn. Vì thế đồ thị cần mô tả **sự kiện/giai đoạn** chứ không chỉ nút “A”, “B” mơ hồ.
+You can require `A.before` before `B.before` while also requiring `B.after` before `A.after` without contradiction. Hence graphs should represent **events/phases**, not ambiguous “A”, “B” nodes.
 
-### 11.1. Chia một aspect thành prepare/finalize
+### 11.1. Splitting an aspect into prepare/finalize
 
-Một cách giải quan hệ phức tạp là chia chính sách thành:
+One way to resolve complex relations is splitting a policy into:
 
 ```text
 Authorization.prepare
@@ -607,233 +607,233 @@ Commit.confirm
 Audit.finalize
 ```
 
-Các điểm có thể có hợp đồng dữ liệu bất biến và lỗi rõ ràng. Trong các giao dịch quan trọng, đôi khi quy trình này thích hợp hơn như **orchestrator nghiệp vụ**, trong khi aspect chỉ đóng vai trò observation hoặc guard ở các ranh giới thích hợp.
+Points can carry immutable data contracts and explicit errors. In critical transactions, this workflow is often better expressed as a **business orchestrator**, while aspects act as observers or guards at appropriate boundaries.
 
-### 11.2. Đừng dựa vào thứ tự phát hiện tệp
+### 11.2. Do not rely on file discovery order
 
-Thứ tự lớp được nạp, file được liệt kê hay aspect được đăng ký không nên dùng thay cho hợp đồng precedence trừ khi công nghệ có **bảo đảm chính thức**. Khi thay công cụ/phiên bản hoặc refactor package, phải chạy test cho thứ tự và coverage.
+Class loading order, file listing order, or aspect registration order should never substitute for a precedence contract unless the technology provides an **official guarantee**. When changing tools/versions or refactoring packages, re-run ordering and coverage tests.
 
-## 12. Short-circuit và ảnh hưởng tới aspect bên trong
+## 12. Short-circuiting and impact on inner aspects
 
-Nếu Cache bao ngoài Authorization:
+If Cache wraps outside Authorization:
 
 ```text
 Cache(Authorization(Target))
 ```
 
-một cache hit có thể trả kết quả ngay và **Authorization không chạy**. Nếu kết quả cache dành riêng cho người dùng, bỏ qua quyền có thể tạo lỗi bảo mật.
+a cache hit can return immediately and **Authorization does not run**. If cached results are user-specific, skipping authorization can create a security flaw.
 
-Nếu Authorization bao ngoài Cache:
+If Authorization wraps outside Cache:
 
 ```text
 Authorization(Cache(Target))
 ```
 
-kiểm tra quyền có thể chạy trước khi cache trả dữ liệu. Nhưng còn phải xét key cache có bao gồm tenant/user và dữ liệu có bị stale hay không. Chỉ đổi thứ tự không tự bảo đảm cấu hình cache an toàn.
+permission checks run before cache returns data. Yet you must still verify whether cache keys include tenant/user and whether data can become stale. Changing order alone does not ensure a cache configuration is safe.
 
-Tương tự, một interceptor `Fallback` trả giá trị sau lỗi có thể khiến aspect ngoài thấy **return bình thường** thay vì ngoại lệ gốc. Nếu mục tiêu là log lỗi đích, điểm quan sát phải nằm **bên trong** fallback hoặc có một tín hiệu kết quả tường minh.
+Similarly, a `Fallback` interceptor returning a value after an error causes outer aspects to see a **normal return** instead of the original exception. If the goal is logging target errors, observation must sit **inside** fallback or receive an explicit outcome signal.
 
-### 12.1. Hai loại audit thường khác nhau
+### 12.1. Two kinds of audit usually differ
 
-- **Attempt/denial audit:** ghi nhận có ai thử thao tác, kể cả bị chặn.
-- **Committed-effect audit:** ghi nhận thao tác đã xác nhận hoàn tất.
+- **Attempt/denial audit:** records who attempted the operation, including blocked attempts.
+- **Committed-effect audit:** records operations confirmed complete.
 
-Chúng có thể dùng chung hạ tầng ghi sự kiện nhưng không nên ép về một nhánh advice duy nhất mà không định nghĩa rõ. Một aspect ghi nhận **tất cả attempts** có thể nằm ngoài Authorization; một aspect **confirmed commit** cần kết quả đáng tin ở phía sau.
+They can share event-writing infrastructure without being forced into a single advice branch lacking clear definition. An aspect recording **all attempts** can sit outside Authorization; a **confirmed commit** aspect needs reliable results afterward.
 
-## 13. Concurrency, ngữ cảnh và vòng đời
+## 13. Concurrency, context, and lifecycle
 
-### 13.1. Shared field gây lẫn các lượt gọi
+### 13.1. Shared fields mix concurrent calls
 
-Một singleton aspect có:
+A singleton aspect having:
 
 ```java
 Object currentRequest;
 ```
 
-không nên dùng field đó để phối hợp request A và B. Hai luồng có thể ghi đè state, và trường còn giữ tham chiếu tới request sau khi lời gọi xong.
+must not use that field to coordinate requests A and B. Two threads can overwrite state, and the field retains references to requests after calls finish.
 
-State phối hợp nên được truyền qua **invocation context** hoặc một scope được định nghĩa rõ. Nếu dùng `ThreadLocal`, phải lưu/khôi phục parent cho nested scope và `remove()` khi kết thúc trên thread sống lâu.
+Coordination state should travel via an **invocation context** or clearly defined scope. If using `ThreadLocal`, save/restore parent state for nested scopes and `remove()` upon exit on long-lived threads.
 
-### 13.2. Async không giữ nguyên call stack
+### 13.2. Async does not preserve the call stack
 
-Một phương thức trả `CompletableFuture` rồi việc thật xảy ra trên executor. Context lưu theo thread gọi không tự truyền sang worker thread. Nếu cố giữ toàn bộ object request trong callback để truyền thông tin, có thể tạo retention hoặc truy cập đồng thời không an toàn.
+A method returns `CompletableFuture` while real work runs on an executor. Calling-thread context does not automatically cross to worker threads. Holding entire request objects inside callbacks to pass info can leak memory or cause unsafe concurrent access.
 
-Cần tách **correlation metadata bất biến** khỏi tài nguyên mutable, xác định khi nào task hoàn tất, ai dọn context và khi nào audit/metrics ghi sự kiện. Vòng đời logical request có thể rộng hơn một lần method invocation đồng bộ.
+Separate **immutable correlation metadata** from mutable resources, define when tasks complete, who cleans up context, and when audit/metrics emit events. A logical request's lifecycle can outlive one synchronous method invocation.
 
-### 13.3. Resource scope có owner
+### 13.3. Resource scopes need an owner
 
-Nếu một aspect mở connection/lock/span còn aspect khác dùng hoặc đóng nó, cần hợp đồng:
+If one aspect opens a connection/lock/span while another uses or closes it, establish a contract:
 
-- Ai tạo;
-- Ai được phép dùng;
-- Có thể chia sẻ qua retry/async không;
-- Ai đóng trên return, throw, cancel và timeout;
-- Nếu đóng lỗi, xử lý ngoại lệ gốc thế nào;
-- Có cần scope riêng cho từng attempt không.
+- Who creates it;
+- Who is allowed to use it;
+- Whether it may be shared across retry/async;
+- Who closes it on return, throw, cancel, and timeout;
+- If closing fails, how the original exception is handled;
+- Whether each attempt requires its own scope.
 
-Không đưa logic “ai rảnh thì đóng” vào nhiều advice độc lập. Ownership không rõ là nguồn lỗi double-close, leak hoặc dùng resource đã đóng.
+Never put “whoever finishes closes it” logic into multiple independent advices. Ambiguous ownership causes double-closes, leaks, or use-after-close bugs.
 
-## 14. Lỗi quan sát và fail-open/fail-closed
+## 14. Observation failures and fail-open/fail-closed
 
-Không phải aspect nào lỗi cũng nên phá nghiệp vụ. Nhưng quyết định phải có căn cứ:
+Not every failing aspect should break business logic. Decisions must be justified:
 
-| Chính sách | Khi bản thân aspect lỗi | Gợi ý thiết kế |
+| Policy | When the aspect itself fails | Design guidance |
 | --- | --- | --- |
-| Ghi metric phụ trợ | Có thể cần giữ nghiệp vụ chạy, tùy mức quan trọng | Tách lỗi telemetry và hạn chế tác động |
-| Trace/log phụ trợ | Tương tự, chú ý dữ liệu nhạy cảm | Không để logger gây lỗi ngoài ý muốn |
-| Authorization bắt buộc | Không được bỏ qua kiểm tra | Fail closed ở ranh giới đáng tin |
-| Audit bắt buộc theo quy định | Không thể bỏ qua mất sự kiện một cách im lặng | Durable recording/coordinator và chiến lược lỗi |
-| Cache tối ưu | Có thể rơi về đường tính toán gốc nếu an toàn | Không dùng fallback để bỏ qua quyền |
-| Retry | Không được tự chạy vô hạn hoặc lặp effect | Chính sách lỗi, deadline, idempotency |
+| Auxiliary metrics | May need to keep business running, depending on criticality | Isolate telemetry errors and limit impact |
+| Auxiliary trace/logging | Similar, watch sensitive data | Prevent loggers from causing unintended failures |
+| Mandatory authorization | Checks must never be skipped | Fail closed at a trusted boundary |
+| Compliance-mandated audit | Events cannot be silently dropped | Durable recording/coordinator and explicit error strategy |
+| Optimization cache | May fall back to original computation if safe | Never use fallback to bypass permissions |
+| Retry | Must not run indefinitely or duplicate effects | Error policy, deadline, idempotency |
 
-“Fail-open” và “fail-closed” chỉ có ý nghĩa trong **hợp đồng cụ thể**; không mặc định tất cả logging đều là optional, hay tất cả audit có thể hoàn thành ở background mà vẫn giữ nghĩa vụ.
+“Fail-open” and “fail-closed” only make sense within a **concrete contract**; never assume all logging is optional, or that all audits can run in the background while keeping obligations intact.
 
-## 15. Kiểm thử tính độc lập và sự phối hợp
+## 15. Testing independence and coordination
 
-Một bộ test nên tách **kết quả nghiệp vụ** khỏi **dấu vết của aspect**.
+A test suite should separate **business outcomes** from **aspect traces**.
 
-| Kịch bản | Điều cần chứng minh |
+| Scenario | What to prove |
 | --- | --- |
-| Chỉ Trace bật | Kết quả/ngoại lệ gốc đúng; không có lệ thuộc Metrics |
-| Chỉ Metrics bật | Bộ đếm theo đơn vị đã định đúng |
-| Trace và Metrics hoán đổi | Bất biến nghiệp vụ giữ nguyên; semantics đo được đánh giá theo contract |
-| Authorization rồi CommitAudit | Có tín hiệu xác thực trước khi audit được phép chạy |
-| Đảo Audit trước Authorization | Cấu hình sai bị phát hiện trước tác dụng phụ |
-| Token không hợp lệ | Target không chạy theo đường proxy được bảo vệ |
-| Cache hit | Những guard bắt buộc không bị bypass |
-| Target ném ngoại lệ | Log/audit không ghi nhầm commit |
-| Transaction commit thất bại | Không ghi `committed` khi chưa có xác nhận |
-| Retry nhiều lần | Phân biệt request/attempt/effect; không ghi audit trùng |
-| Lời gọi trực tiếp target | Phát hiện đường bypass ngoài proxy |
-| Nhiều lời gọi đồng thời | State không lẫn giữa người gọi |
-| Lời gọi bất đồng bộ | Dữ liệu và sự kiện completion ở đúng lifecycle |
-| Aspect phụ trợ bị lỗi | Kết quả theo đúng chính sách fail-open/closed |
-| Tắt aspect bắt buộc | Hệ không âm thầm tiếp tục trái invariant |
-| Thay đổi precedence | Các hợp đồng thứ tự vẫn được thỏa |
+| Only Trace enabled | Original result/exception preserved; no dependency on Metrics |
+| Only Metrics enabled | Counter accurate per defined unit |
+| Trace and Metrics swapped | Business invariants hold; measurement semantics evaluated per contract |
+| Authorization then CommitAudit | Verification signal exists before audit is allowed to run |
+| Reversed Audit before Authorization | Misconfiguration caught before side effects |
+| Invalid token | Target never runs along protected proxy path |
+| Cache hit | Mandatory guards are not bypassed |
+| Target throws exception | Log/audit does not falsely log commit |
+| Transaction commit fails | Never logs `committed` without confirmation |
+| Multiple retries | Distinguish request/attempt/effect; no duplicate audit |
+| Direct call to target | Bypass path detected outside proxy |
+| Concurrent calls | State does not mix across callers |
+| Asynchronous calls | Data and completion events align with proper lifecycle |
+| Auxiliary aspect fails | Outcome follows defined fail-open/closed policy |
+| Mandatory aspect disabled | System does not silently proceed violating invariants |
+| Precedence changed | Ordering contracts remain satisfied |
 
-### 15.1. Property quan trọng hơn một thứ tự log cố định
+### 15.1. Properties matter more than one fixed log order
 
-Đối với những aspect được xem là độc lập, kiểm thử nên tập trung **invariants**:
+For aspects considered independent, tests should focus on **invariants**:
 
-- Mỗi lần gọi target có tác dụng phụ đúng số lần;
-- Giá trị/ngoại lệ được bảo toàn nếu chỉ quan sát;
-- Không dùng dữ liệu người gọi khác;
-- Không có resource còn mở sau ranh giới bắt buộc;
-- Kết quả nghiệp vụ không phụ thuộc việc hoán đổi thứ tự giữa các observer khi điều kiện đã định rõ.
+- Each target call causes side effects the exact number of times;
+- Values/exceptions are preserved when observation-only;
+- No data leaks from another caller;
+- No resource remains open past mandatory boundaries;
+- Business outcomes do not depend on swapping observer order when conditions are well-defined.
 
-Đối với aspect phải phối hợp, cần test **preconditions/postconditions**, không chỉ khẳng định A in dòng log trước B.
+For aspects requiring coordination, test **preconditions/postconditions**, not merely asserting A printed a log line before B.
 
-### 15.2. Mutation test cho thứ tự
+### 15.2. Mutation testing for ordering
 
-Một cách phát hiện hợp đồng thiếu là **cố ý đảo** hai interceptor hoặc tắt một interceptor trong môi trường test. Nếu hệ vẫn cho effect chạy dù bỏ Authorization bắt buộc, coverage/hợp đồng chưa đủ.
+One way to catch missing contracts is **intentionally swapping** two interceptors or disabling one in a test environment. If the system still executes effects after removing mandatory Authorization, coverage/contracts are insufficient.
 
-Trong ví dụ Java 17, đặt `CommittedAudit` trước `Authorization` tạo lỗi `MISORDER` trước target — một tín hiệu hữu ích, nhưng không đủ để bảo đảm các đường khác không bypass proxy.
+In the Java 17 example, placing `CommittedAudit` before `Authorization` produces `MISORDER` before target—a useful signal, yet insufficient to prove other paths cannot bypass the proxy.
 
-## 16. Các sai lầm phổ biến
+## 16. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Mọi aspect đều được coi độc lập vì nằm ở file khác | Phụ thuộc order/state bị ẩn | Kiểm kê invariant và precedence |
-| Mọi aspect đều gọi trực tiếp nhau | Coupling cao, dễ tạo dependency cycle | Dùng contract/context/coordinator |
-| Cho rằng đổi thứ tự observer luôn vô hại | Metric/timing có thể đổi nghĩa | Định nghĩa unit đo và scope |
-| Đặt cache ngoài authorization thiếu kiểm tra | Bypass quyền khi cache hit | Bảo vệ quyền trước mọi đường trả kết quả |
-| Audit `after-returning` được coi luôn là commit | Ghi sai trạng thái nghiệp vụ | Dùng confirmed outcome và durable strategy |
-| Shared static field `authorized` | Lẫn trạng thái giữa requests | Context theo invocation, nguồn tin cậy |
-| Một aspect nuốt exception của aspect khác | Che lỗi bắt buộc | Hợp đồng xử lý lỗi tường minh |
-| Retry vô hạn hoặc mọi exception | Tải tăng và effect trùng | Giới hạn, filter, idempotency |
-| Không kiểm tra đường bypass proxy | Thiếu chính sách ở đường gọi trực tiếp | Kiểm chứng coverage và ranh giới đáng tin |
-| Tách tài nguyên khỏi owner cleanup | Leak/double-close | Chủ sở hữu rõ, finally/close |
-| Lưu request vào aspect singleton | Retention và lộ dữ liệu | Context ngắn hạn hoặc dữ liệu tối thiểu |
-| Đo `SUCCESS` ngoài retry rồi suy một effect | Bỏ qua duplicate commit | Đếm attempts và actual effects riêng |
-| Phụ thuộc thứ tự phát hiện ngẫu nhiên | Hành vi thay khi refactor/deploy | Precedence được quy định và test |
-| Gộp mọi chính sách vào một aspect lớn | Khó hiểu và khó kiểm thử | Tách trách nhiệm không phụ thuộc, gom chặt những phần thật sự không thể tách |
+| Treating all aspects as independent because they are in separate files | Order/state dependencies hidden | Inventory invariants and precedence |
+| Having all aspects call each other directly | High coupling, dependency cycles | Use contracts/context/coordinators |
+| Assuming reordering observers is always harmless | Metrics/timing can change meaning | Define measurement units and scopes |
+| Placing cache outside authorization without checks | Permission bypass on cache hit | Enforce permissions before every result return |
+| Treating `after-returning` audit as always committed | Records false business status | Use confirmed outcomes and durable strategies |
+| Shared static field `authorized` | State leaks across requests | Per-invocation context, trusted source |
+| One aspect swallowing another's exception | Masks mandatory failures | Explicit error-handling contracts |
+| Unbounded retry or retrying all exceptions | Load spikes and duplicate effects | Limits, filters, idempotency |
+| Not testing proxy bypass paths | Policy missing on direct call paths | Verify coverage and trusted boundaries |
+| Separating resources from cleanup owners | Leaks/double-closes | Explicit ownership, `finally`/close |
+| Storing requests in singleton aspects | Memory retention and data leaks | Short-lived context or minimal data |
+| Measuring `SUCCESS` outside retry and inferring one effect | Misses duplicate commits | Count attempts and actual effects separately |
+| Relying on accidental discovery order | Behavior shifts on refactor/deploy | Specified and tested precedence |
+| Merging all policies into one huge aspect | Hard to understand and test | Separate independent concerns, unify genuinely inseparable ones |
 
-## 17. Checklist thiết kế
+## 17. Design checklist
 
-Trước khi cho hai aspect áp vào một điểm:
+Before letting two aspects apply to the same point:
 
-1. Viết **mục tiêu riêng** của từng aspect bằng một câu.
-2. Xác định **join point, pointcut và cơ chế weaving/proxy** thực tế.
-3. Liệt kê **dữ liệu đầu vào/đầu ra**, owner và phạm vi vòng đời.
-4. Phân loại quan hệ: độc lập, precedence-only, shared data, shared resource hay atomic coordination.
-5. Quy định thứ tự tương đối ở **before/proceed/after/throw**, không chỉ tên aspect.
-6. Kiểm tra short-circuit, retry, fallback và kết quả/ngoại lệ.
-7. Với effect nhạy cảm, xác định **ranh giới tin cậy** và cách tránh đường bypass.
-8. Đặt state theo invocation hoặc context có lifecycle rõ; tránh static mutable request state.
-9. Xác định ai dọn tài nguyên ở đường return/throw/cancel/async.
-10. Cân nhắc coordinator nếu phụ thuộc tạo vòng hoặc đòi atomicity.
-11. Test các hoán vị hợp lệ và cấu hình sai, đồng thời test ngoài pointcut.
-12. Đo đơn vị thích hợp: logical request, attempt, successful return, committed effect.
+1. Write each aspect's **own purpose** in one sentence.
+2. Identify real **join points, pointcuts, and weaving/proxy mechanisms**.
+3. List **inputs/outputs**, ownership, and lifecycle scopes.
+4. Classify the relationship: independent, precedence-only, shared data, shared resource, or atomic coordination.
+5. Specify relative order at **before/proceed/after/throw**, not just aspect names.
+6. Check short-circuiting, retries, fallbacks, and results/exceptions.
+7. For sensitive effects, identify **trusted boundaries** and prevent bypass paths.
+8. Keep state per-invocation or in explicit-lifecycle context; avoid static mutable request state.
+9. Define who cleans up resources on return/throw/cancel/async.
+10. Consider a coordinator if dependencies form cycles or require atomicity.
+11. Test valid permutations and misconfigurations, as well as points outside pointcuts.
+12. Measure the appropriate unit: logical request, attempt, successful return, committed effect.
 
-## 18. Bài tập vận dụng và đáp án
+## 18. Practice exercises and answers
 
-### Bài 1 — Độc lập hay chỉ không import nhau?
+### Exercise 1 — Independent or merely not importing each other?
 
-Trace và Retry không gọi API của nhau. Nhưng Trace phải đo **mỗi attempt**, không phải tổng một logical request. Có thể đặt Trace ngoài Retry tùy ý không?
+Trace and Retry do not call each other's APIs. Yet Trace must measure **each attempt**, not the total logical request. Can Trace be placed outside Retry freely?
 
-**Đáp án:** Không. Chúng độc lập về mã nhưng yêu cầu đo theo từng attempt khiến Trace cần ở bên trong chuỗi Retry trong mô hình retry có `proceed` chạy lại phần đuôi, hoặc phải nhận attempt event theo hợp đồng khác.
+**Answer:** No. They are independent in code, yet the per-attempt requirement puts Trace inside Retry under a model where `proceed` re-runs the tail, or requires receiving attempt events via another contract.
 
-### Bài 2 — Cache và quyền
+### Exercise 2 — Cache and permissions
 
-Một Cache interceptor có thể trả ngay mà không `proceed`. Authorization nằm bên trong. Rủi ro?
+A Cache interceptor can return immediately without `proceed`. Authorization sits inside. What is the risk?
 
-**Đáp án:** Cache hit có thể bỏ qua Authorization. Nếu quyền phải được kiểm tra với mọi lần truy cập, cần bảo vệ trước cache hoặc định nghĩa một ranh giới quyền không thể bypass; key cache cũng phải có scope quyền phù hợp.
+**Answer:** Cache hits can bypass Authorization. If permissions must be checked on every access, protect before cache or define an unbypassable permission boundary; cache keys must also carry appropriate permission scope.
 
-### Bài 3 — Audit và commit
+### Exercise 3 — Audit and commit
 
-Một audit aspect chỉ thấy target trả bình thường nên ghi “payment committed”. Tại sao chưa đủ?
+An audit aspect records “payment committed” simply because target returned normally. Why is that insufficient?
 
-**Đáp án:** Return bình thường không tự là bằng chứng commit; kết quả có thể biểu thị từ chối, transaction ngoài chưa commit hoặc tác vụ async chưa hoàn thành. Phải có **tín hiệu nghiệp vụ đáng tin** và ranh giới durable phù hợp.
+**Answer:** Normal return is not proof of commit by itself; the result could represent rejection, an outer uncommitted transaction, or an incomplete async task. Require a **trusted business signal** and suitable durable boundary.
 
-### Bài 4 — Dependency graph
+### Exercise 4 — Dependency graph
 
-A cần chuẩn bị dữ liệu trước B; B cần chạy trước operation; C chỉ ghi metrics độc lập. Quan hệ cứng nào cần ghi?
+A must prepare data before B; B must run before operation; C only records independent metrics. Which hard dependencies must be recorded?
 
-**Đáp án:** `A.prepare → B → operation`. C có thể là module riêng nhưng vị trí đo phải được định nghĩa, ví dụ ngoài B để đếm attempts bị từ chối. Không cần thêm dependency A↔C nếu chúng không dùng dữ liệu của nhau.
+**Answer:** `A.prepare → B → operation`. C can remain a separate module, yet its measurement placement must be defined—e.g., outside B to count rejected attempts. No A↔C dependency is needed if they do not share each other's data.
 
-### Bài 5 — Shared static field
+### Exercise 5 — Shared static field
 
-Authorization ghi `AspectState.authorized=true`, Audit đọc static field. Hai yêu cầu song song có an toàn không?
+Authorization writes `AspectState.authorized=true`, and Audit reads the static field. Are two concurrent requests safe?
 
-**Đáp án:** Không. Request B có thể đọc cờ do request A đặt, dẫn tới lỗi nghiêm trọng. State phải có ownership và phạm vi per-invocation/per-request đáng tin; với bảo mật cần kiểm soát ranh giới thực sự.
+**Answer:** No. Request B can read the flag set by Request A, causing a severe defect. State must have reliable ownership and per-invocation/per-request scope; security requires enforcing real boundaries.
 
-### Bài 6 — Misordering
+### Exercise 6 — Misordering
 
-Trong ví dụ Java 17, vì sao đưa CommittedAudit lên trước Authorization khiến lời gọi bị từ chối?
+In the Java 17 example, why does moving `CommittedAudit` before `Authorization` reject the call?
 
-**Đáp án:** CommittedAudit kiểm tra precondition `state.authorized` trước khi chuyển tiếp; Authorization chưa chạy nên state mới vẫn false. Nó ném `IllegalStateException`, chặn target và làm lộ cấu hình sai thay vì im lặng.
+**Answer:** `CommittedAudit` checks precondition `state.authorized` before forwarding; `Authorization` has not run yet, so state remains false. It throws `IllegalStateException`, blocking target and surfacing misconfiguration instead of failing silently.
 
-### Bài 7 — Lỗi từ observer
+### Exercise 7 — Error from an observer
 
-Một aspect Metrics chỉ đo thời gian nhưng backend metrics ném lỗi. Có nên mặc định cho lỗi đó đi ra client?
+A Metrics aspect only measures duration, yet the metrics backend throws an error. Should that error propagate to the client by default?
 
-**Đáp án:** Tùy hợp đồng. Với metrics phụ trợ, thường cần cô lập lỗi quan sát để không thay đổi kết quả nghiệp vụ; với chính sách bắt buộc, có thể cần fail-closed. Việc xử lý phải được thiết kế có chủ đích và test.
+**Answer:** Depends on the contract. For auxiliary metrics, usually isolate observation errors so business results do not change; for mandatory policies, fail-closed may be needed. Handling must be intentionally designed and tested.
 
-### Bài 8 — Retry và transaction
+### Exercise 8 — Retry and transactions
 
-Với `Retry(Transaction(Target))` và `Transaction(Retry(Target))`, điều gì cần xác định trước khi hoán đổi?
+Between `Retry(Transaction(Target))` and `Transaction(Retry(Target))`, what must be determined before swapping?
 
-**Đáp án:** Transaction được mở một lần hay mỗi attempt, trạng thái transaction sau lỗi có thể tái sử dụng không, effect ngoài transaction có an toàn retry không và commit được quan sát khi nào. Không có một đáp án đúng chung.
+**Answer:** Whether a transaction opens once or per attempt, whether transaction state after failure is reusable, whether non-transactional effects are safe to retry, and when commit is observed. There is no single universal answer.
 
-### Bài 9 — Tách bằng coordinator
+### Exercise 9 — Separating with a coordinator
 
-Hai aspect A và B cần quyết định chung để ghi dữ liệu bền vững nguyên tử, đồng thời mỗi aspect phụ thuộc kết quả chưa có của bên kia. Nên làm gì?
+Two aspects A and B must jointly decide on atomic durable writes while each depends on results the other has not produced yet. What should you do?
 
-**Đáp án:** Cần xem lại ranh giới thiết kế; thường nên có một service/coordinator và giao thức commit nhất quán, không cố giải bằng thứ tự ngẫu nhiên hoặc shared mutable flags trong interceptor.
+**Answer:** Revisit the design boundary; usually introduce a service/coordinator with a consistent commit protocol rather than trying to solve it with arbitrary ordering or shared mutable flags in interceptors.
 
-### Bài 10 — Coverage
+### Exercise 10 — Coverage
 
-Authorization aspect đã chạy ở các integration test thông qua proxy. Có thể khẳng định mọi đường tới target được kiểm tra quyền chưa?
+An Authorization aspect ran during integration tests through a proxy. Can you assert every path to target checks permissions?
 
-**Đáp án:** Không. Các lời gọi trực tiếp target, self-invocation hoặc đường nằm ngoài phạm vi weaver/proxy có thể không qua aspect. Cần kiểm soát ranh giới tin cậy và kiểm thử các đường bypass.
+**Answer:** No. Direct target calls, self-invocation, or paths outside the weaver/proxy scope may skip the aspect. Control trusted boundaries and test bypass paths.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- **Aspect độc lập** là aspect có trách nhiệm và dữ liệu riêng, không cần kết quả/trạng thái của aspect khác; điều đó **không tự bảo đảm hoán đổi thứ tự vô điều kiện**.
-- **Aspect phải phối hợp** khi phụ thuộc precedence, state, kết quả, lỗi, vòng đời tài nguyên, độ phủ bảo mật hoặc tính nguyên tử.
-- Xác định thứ tự bằng **hợp đồng sự kiện và giai đoạn**, xét cả before/proceed/after, không chỉ liệt kê tên.
-- Dùng **invocation context hoặc giao diện phối hợp rõ** thay cho static request state; tránh giữ object ngắn hạn ngoài vòng đời.
-- **Short-circuit, retry, fallback và transaction** là nơi phụ thuộc giữa aspect dễ lộ rõ nhất.
-- **After-returning không đồng nghĩa committed**, và proxy không chứng minh được mọi đường gọi đều được bảo vệ.
-- Nếu hai chính sách cần một bất biến nguyên tử hoặc tạo dependency cycle, cân nhắc **coordinator/biên nghiệp vụ** thay vì cố gắng giải mọi thứ bằng aspect order.
-- Kiểm thử **thứ tự, cấu hình sai, kết quả/ngoại lệ, số lần effect, concurrency và đường bypass** trước khi coi việc tách/ phối hợp là an toàn.
+- **Independent aspects** have separate responsibilities and data, needing no results/state from other aspects; that **does not guarantee unconditional reordering**.
+- **Aspects requiring coordination** depend on precedence, state, results, errors, resource lifecycles, security coverage, or atomicity.
+- Define ordering via **event and phase contracts** covering before/proceed/after, not merely listing names.
+- Use **invocation context or explicit coordination interfaces** instead of static request state; avoid retaining short-lived objects beyond their lifecycle.
+- **Short-circuiting, retries, fallbacks, and transactions** are where inter-aspect dependencies surface most clearly.
+- **After-returning does not equal committed**, and proxies do not prove every call path is protected.
+- If two policies need an atomic invariant or create dependency cycles, consider a **coordinator/business boundary** rather than solving everything via aspect order.
+- Test **ordering, misconfigurations, results/exceptions, effect counts, concurrency, and bypass paths** before considering separation/coordination safe.

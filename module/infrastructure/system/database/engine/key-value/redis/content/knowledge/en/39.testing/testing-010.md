@@ -1,198 +1,198 @@
-# Kiểm thử sức tải, tăng dung lượng và hồi quy hiệu năng
+# Load Testing, Capacity Growth, and Performance Regression
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **Kiểm thử**, bài này trình bày cách đánh giá một hệ thống Java dùng Redis khi lượng request, lượng dữ liệu và cấu hình thay đổi. Kết quả cần trả lời được hệ thống đáp ứng hợp đồng đến mức nào, chứ không chỉ tạo ra một con số operations/second cao.
+In the **Testing** chapter, this lesson covers how to evaluate a Java system using Redis as request rates, dataset sizes, and configurations change. Results must answer how well the system meets its contract, rather than merely producing a high operations/second headline number.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt benchmark lệnh Redis với kiểm thử tải ứng dụng.
-- Thiết kế workload có command mix, dataset, TTL và phân bố key đại diện.
-- Đánh giá latency đuôi, lỗi, công việc bị bỏ và giới hạn tài nguyên cùng lúc.
-- Tăng cardinality/payload để đo dung lượng và phát hiện điểm chuyển hành vi.
-- So sánh baseline với thay đổi mới trong điều kiện có thể đối chiếu.
-- Đặt tiêu chí hồi quy và giữ lại bằng chứng để điều tra.
+- Distinguish Redis command benchmarks from application load tests.
+- Design workloads with representative command mixes, datasets, TTLs, and key distributions.
+- Evaluate tail latency, errors, dropped work, and resource limits together.
+- Scale cardinality/payloads to measure capacity and detect behavioral inflection points.
+- Compare baselines against changes under comparable conditions.
+- Set regression gates and preserve diagnostic evidence.
 
-Các số trong bài là **giả định minh họa**, không phải kết quả đo Redis hoặc khuyến nghị cấu hình chung. Ví dụ công cụ phải được chạy trong môi trường thử nghiệm được phép, có giới hạn tải và phạm vi dữ liệu riêng.
+All numbers in this lesson are **illustrative assumptions**, not measured Redis results or general configuration recommendations. Tool examples must run only in authorized test environments with bounded load and isolated data scope.
 
-## 1. Bốn câu hỏi khác nhau cần bốn loại phép thử
+## 1. Four Different Questions Require Four Kinds of Tests
 
-| Loại phép thử | Câu hỏi chính | Kết luận không nên suy thêm |
+| Test Type | Primary Question | Conclusions Not to Extrapolate |
 |---|---|---|
-| Benchmark Redis/client | Cấu hình này xử lý command workload đã chốt như thế nào? | Không tự đại diện latency toàn API nghiệp vụ |
-| Load test ứng dụng | Ở tốc độ request mục tiêu, hệ thống có đạt SLO không? | Không chứng minh chịu mọi mức tải cao hơn |
-| Capacity/growth test | Dataset và backlog tăng thì tài nguyên/độ trễ thay đổi ra sao? | Không chỉ nhìn payload byte để suy RAM chính xác |
-| Performance regression test | Thay đổi mới có làm xấu đi kết quả so với baseline phù hợp không? | Không quy mọi khác biệt do mã nếu môi trường đã đổi |
+| Redis/client benchmark | How does this setup handle a pinned command workload? | Does not represent full business API latency |
+| Application load test | At the target request rate, does the system meet its SLO? | Does not prove stability at higher loads |
+| Capacity/growth test | How do resources/latency change as dataset and backlog grow? | Cannot estimate exact RAM solely from payload bytes |
+| Performance regression test | Does a change worsen results relative to an appropriate baseline? | Cannot blame code alone if environment conditions shifted |
 
-Có thể thêm stress test để tìm giới hạn, spike test cho tải tăng đột ngột, soak test cho hành vi kéo dài và recovery test khi trở lại tải bình thường. Mỗi loại cần mục tiêu và điều kiện dừng rõ.
+You can add stress tests to find breaking points, spike tests for sudden bursts, soak tests for sustained behavior, and recovery tests as load returns to normal. Each requires explicit goals and stop conditions.
 
-Một test chỉ gửi SET vào một key nhỏ sẽ không đại diện một ứng dụng có JSON lớn, Hash nhiều field, Sorted Set lớn, Stream pending, TLS, serializer, database fallback và retry.
+A test firing `SET` at one small key does not represent an application with large JSON payloads, wide Hashes, large Sorted Sets, pending Streams, TLS, serializers, database fallbacks, and retries.
 
-## 2. Chốt hợp đồng và tiêu chí trước khi chạy
+## 2. Lock Contracts and Criteria Before Running
 
-### 2.1. Hồ sơ workload
-
-```text
-Mục tiêu nghiệp vụ:
-Tốc độ request duy trì và đỉnh:
-Tỷ lệ đọc/ghi/cache miss:
-Số command Redis trung bình và phân bố trên mỗi request:
-Kiểu dữ liệu, payload và số phần tử mỗi object:
-Số key sống và số key mới theo thời gian:
-TTL, refresh, delete và retention:
-Phân bố truy cập, key nóng, tenant nóng:
-Topology, persistence, replication và mức an toàn dữ liệu:
-Client Java, pool, pipeline, timeout, retry và concurrency:
-Thời gian warm-up, đo, tăng tải và recovery:
-SLO và điều kiện dừng:
-```
-
-Cùng 1.000 request/giây có thể tạo tải Redis rất khác nếu một request gọi 1 GET còn request khác gọi 20 lệnh. Cần đếm ở cả tầng logical request và command.
-
-### 2.2. Một ví dụ tiêu chí có thể kiểm tra
-
-Giả định một API đọc profile cần hỗ trợ 1.000 request/giây với dataset đã chốt:
-
-| Tiêu chí | Ví dụ mục tiêu giả định |
-|---|---|
-| Latency đầu cuối | p99 dưới 100 ms trong cửa sổ đo ổn định |
-| Lỗi API | Dưới 0,5%, có phân loại timeout/rejection/HTTP |
-| Công việc đầu vào bị bỏ | Không có dropped iteration trong phép thử mục tiêu |
-| Tính đúng | Profile trả về phải khớp ID yêu cầu |
-| Queue/in-flight | Không tăng không giới hạn trong giai đoạn ổn định |
-| Dung lượng | Còn dự phòng theo policy được chốt, không vượt giới hạn hệ điều hành |
-| Phục hồi | Sau spike, trở lại trạng thái bình thường trong thời hạn đã công bố |
-
-Nếu p99 tốt nhưng một phần lớn request bị từ chối rất nhanh, hệ thống chưa đạt hợp đồng. Nếu tool không phát đủ tải, kết quả “đạt 1.000 request/giây” cũng chưa có bằng chứng.
-
-### 2.3. Thông lượng hữu ích
-
-Phân biệt:
+### 2.1. Workload Profile
 
 ```text
-offered load: công việc dự định đưa vào
-started load: công việc thực sự được phát
-completed work: công việc đã hoàn tất
-successful correct work: công việc hoàn tất, đúng dữ liệu và đúng deadline
+Business objective:
+Sustained and peak request rates:
+Read/write/cache-miss ratios:
+Average and distribution of Redis commands per request:
+Data types, payloads, and element counts per object:
+Live key count and new key creation rate over time:
+TTL, refresh, delete, and retention policies:
+Access distribution, hot keys, and hot tenants:
+Topology, persistence, replication, and data safety level:
+Java client, pooling, pipelining, timeouts, retries, and concurrency:
+Warm-up, measurement, ramp-up, and recovery durations:
+SLOs and stop conditions:
 ```
 
-Một hệ thống có thể tăng operations/second do retry, trong khi số request nghiệp vụ hoàn tất đúng giảm. Chỉ đếm command sẽ che sự suy giảm đó.
+The same 1,000 requests/second can put vastly different loads on Redis depending on whether each request runs 1 `GET` or 20 commands. Count at both the logical request layer and the command layer.
 
-## 3. Dựng dataset và đường đi đại diện
+### 2.2. An Example of Testable Criteria
 
-### 3.1. Các chiều phải giữ rõ
+Suppose a profile-read API must support 1,000 requests/second on a pinned dataset:
 
-| Chiều workload | Ví dụ cần chọn |
+| Criterion | Illustrative Hypothetical Target |
 |---|---|
-| Payload | Một giá trị cố định, phân bố kích thước, Unicode, JSON/schema thật |
-| Cardinality | Số key khác nhau; không nhầm số lần SET với số key sống |
-| Độ lớn collection | Field Hash, member Set/ZSet, chiều dài Stream/List |
-| Hotness | Đều, một tập key nóng, tenant lớn hoặc một key tranh chấp |
-| TTL | Dải TTL, đồng loạt hết hạn hay phân tán, refresh theo đọc/ghi |
-| Hit/miss | Key tồn tại thật và miss có chủ đích |
-| Routing | Primary, replica, Cluster slot và cross-slot theo thao tác |
-| State | Cache lạnh, cache ấm, index/PEL/backlog ở mức cần thử |
+| End-to-end latency | p99 under 100 ms during steady measurement window |
+| API error rate | Below 0.5%, classified by timeout/rejection/HTTP error |
+| Dropped input work | Zero dropped iterations during target-rate test |
+| Correctness | Returned profile matches requested ID |
+| Queues/in-flight work | Does not grow unboundedly during steady state |
+| Capacity | Headroom remains per agreed policy without breaching OS limits |
+| Recovery | Returns to normal after spikes within the published window |
 
-Nếu ghi một triệu lần vào một nghìn key, dataset không trở thành một triệu key. Nếu muốn kiểm tra tăng dung lượng, key generator phải tạo cardinality đúng.
+If p99 looks fast while a large fraction of requests fail fast with rejections, the system has failed its contract. If the load tool cannot even generate the offered rate, "achieved 1,000 requests/second" lacks evidence.
 
-### 3.2. Tỷ lệ GET/SET không tự bằng cache hit rate
+### 2.3. Useful Throughput (Goodput)
 
-Một command mix 90% GET và 10% SET chưa chứng minh 90% cache hit. GET có thể trỏ tới key chưa được seed, đã hết hạn hoặc chưa được replica nhận.
+Distinguish:
 
-Đo hit/miss theo semantics ứng dụng. Các counter `keyspace_hits`/`keyspace_misses` của Redis là số lookup theo cơ chế server, không mặc định trùng số request cache hit ở một service có nhiều lệnh. Tham chiếu [INFO](https://redis.io/docs/latest/commands/info/).
+```text
+offered load: intended work rate
+started load: work actually initiated
+completed work: work finished
+successful correct work: work completed with valid data within deadline
+```
 
-Khi cache miss làm gọi database, phải đo tải database và số request fan-out. Một benchmark Redis riêng không bao gồm chi phí đó.
+A system can show rising operations/second due to retries while correctly completed business requests drop. Counting commands alone hides that degradation.
 
-### 3.3. Warm-up khác giai đoạn đo
+## 3. Build a Representative Dataset and Access Path
 
-Ứng dụng Java có thể cần thời gian cho JIT, connection, TLS, pool, serializer và cache. Dataset cũng có thể cần được seed và làm ấm theo hợp đồng.
+### 3.1. Dimensions to Keep Explicit
 
-Tách các giai đoạn:
+| Workload Dimension | Choices to Specify |
+|---|---|
+| Payload | Fixed values, size distribution, Unicode, real JSON/schemas |
+| Cardinality | Distinct key count; do not confuse `SET` count with live keys |
+| Collection size | Hash fields, Set/ZSet members, Stream/List lengths |
+| Hotness | Uniform, hot-key subset, large tenant, or single contended key |
+| TTL | TTL distribution, synchronized vs. staggered expiry, read/write refreshes |
+| Hit/miss | Genuine existing keys and intentional misses |
+| Routing | Primary, replica, Cluster slots, and cross-slot operations |
+| State | Cold cache, warm cache, populated indexes/PEL/backlogs |
+
+Writing one million times to one thousand keys does not create a one-million-key dataset. To test capacity growth, the key generator must produce the right cardinality.
+
+### 3.2. GET/SET Ratio Does Not Automatically Equal Cache Hit Rate
+
+A 90% `GET` / 10% `SET` command mix does not prove a 90% cache hit rate. `GET` calls might target unseeded keys, expired keys, or lagging replicas.
+
+Measure hit/miss rates per application semantics. Redis `keyspace_hits`/`keyspace_misses` counters reflect server-side key lookups and do not necessarily match cache-hit requests in a service issuing multiple commands per request. See [INFO](https://redis.io/docs/latest/commands/info/).
+
+When a cache miss triggers a database call, measure database load and fan-out requests too. A Redis-only benchmark omits that cost entirely.
+
+### 3.3. Warm-Up Differs from Measurement
+
+Java applications need time for JIT compilation, connections, TLS handshakes, pools, serializers, and caches. Datasets may also need seeding and warming per contract.
+
+Separate phases:
 
 ```mermaid
 flowchart LR
-    A[Kiểm tra môi trường] --> B[Seed dataset]
+    A[Verify environment] --> B[Seed dataset]
     B --> C[Warm-up]
-    C --> D[Đo ở tải mục tiêu]
-    D --> E[Tăng tải hoặc tăng dữ liệu]
-    E --> F[Đưa tải về bình thường]
-    F --> G[Đo phục hồi và đối soát]
-    G --> H[Dừng nguồn tải và cleanup]
+    C --> D[Measure at target load]
+    D --> E[Scale load or data]
+    E --> F[Return load to normal]
+    F --> G[Measure recovery and reconcile]
+    G --> H[Stop load generator and clean up]
 ```
 
-Không trộn số liệu warm-up vào baseline ổn định nếu mục tiêu so steady state. Nếu mục tiêu là cold start, giữ nó thành một phép thử riêng với điều kiện khởi đầu có thể tái hiện.
+Never mix warm-up metrics into a steady-state baseline when comparing steady states. If cold-start behavior is the target, keep it as a separate test with reproducible initial conditions.
 
-### 3.4. Cách ly dữ liệu và phạm vi ảnh hưởng
+### 3.4. Data Isolation and Blast Radius
 
-Dùng Redis thử nghiệm riêng, namespace theo run và key strategy đi xuyên suốt client/service. Tuy nhiên, namespace không cách ly CPU, RAM, disk hay replication; load test có thể làm chậm workload khác trên cùng server.
+Use a dedicated test Redis, per-run namespaces, and key strategies wired through clients/services. However, namespaces do not isolate CPU, RAM, disk, or replication; load tests can still slow down other workloads on the same server.
 
-Không chạy stress trên Redis dùng chung chỉ vì key có prefix `test:`. Nếu phải dùng hạ tầng chia sẻ, cần có giới hạn và điều phối tương ứng với quyền sử dụng môi trường.
+Never run stress tests against a shared Redis merely because keys carry a `test:` prefix. Where shared infrastructure is unavoidable, enforce limits and coordinate according to environment usage rules.
 
-## 4. Mô hình phát tải: closed và open
+## 4. Load Generation Models: Closed vs. Open
 
-### 4.1. Closed model
+### 4.1. Closed Model
 
-Một nhóm người dùng/worker cố định gửi request mới sau khi request trước hoàn tất. Khi hệ thống chậm, mỗi worker gửi ít request hơn nên tốc độ đầu vào giảm.
+A fixed pool of users/workers sends a new request only after the previous one completes. When the system slows down, each worker sends fewer requests, causing the input rate to drop.
 
-Mô hình này phù hợp với một số hành vi người dùng có vòng lặp chờ. Nhưng nó không tự kiểm tra được hệ thống khi request tiếp tục tới với tốc độ độc lập trong lúc service đang chậm.
+This fits certain user loops that wait between steps, but it fails to test how the system behaves when incoming traffic keeps arriving independently while the service slows down.
 
-### 4.2. Open model
+### 4.2. Open Model
 
-Request hoặc iteration được bắt đầu theo một arrival rate, độc lập hơn với thời gian hoàn tất của lần trước. Khi service chậm, cần nhiều worker/in-flight hơn để giữ tốc độ phát.
+Requests or iterations start on an arrival-rate schedule largely independent of prior completion times. When the service slows down, more workers/in-flight slots are needed to sustain the arrival rate.
 
-Nếu tool không có đủ worker hoặc generator cạn tài nguyên, một phần iteration có thể không được bắt đầu. Phải báo phần bị bỏ, không coi chúng như request đã thành công với latency bằng zero.
+If the generator runs out of workers or resources, some iterations never start. Report dropped iterations explicitly rather than treating them as successful zero-latency requests.
 
-Các mô hình và executor tương ứng được mô tả tại [k6 open/closed models](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/open-vs-closed/) và [constant arrival rate](https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/constant-arrival-rate/).
+Models and corresponding executors are documented in [k6 open/closed models](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/open-vs-closed/) and [constant arrival rate](https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/constant-arrival-rate/).
 
-### 4.3. Công việc không được quan sát có thể làm latency trông đẹp
+### 4.3. Unobserved Work Can Make Latency Look Good
 
-Nếu chỉ tạo request mới sau khi request cũ xong, các request vốn sẽ tới trong khoảng hệ thống bị tắc không có mẫu đo tương ứng. Đây là một nguồn sai lệch thường liên quan tới coordinated omission.
+If new requests wait for old ones to finish, requests that would have arrived during a stall have no measured latency samples. This bias is commonly associated with coordinated omission.
 
-Open model không tự sửa mọi vấn đề đo. Vẫn phải ghi scheduled/start/completion, dropped work, queue của generator và cách histogram xử lý timeout. Một chart latency đẹp không đủ nếu lượng công việc dự định phát đã bị giảm đáng kể.
+An open model does not automatically fix all measurement pitfalls. You still need to track scheduled/started/completed work, dropped iterations, generator queues, and how histograms treat timeouts. Pretty latency charts mean little if offered work dropped sharply.
 
-## 5. Dùng công cụ đúng lớp
+## 5. Use Tools at the Right Layer
 
-### 5.1. redis-benchmark cho phép đo nền
+### 5.1. redis-benchmark for Baseline Micro-Measurements
 
-Ví dụ một lệnh minh họa dành cho endpoint thử nghiệm chuyên dụng:
+Illustrative command targeting a dedicated test endpoint:
 
 ```text
 redis-benchmark -h redis-bench.test -p 6379 -t set,get -n 200000 -c 32 -P 1 -d 256 -r 100000 --csv
 ```
 
-Ý nghĩa trong phạm vi cơ bản:
+Basic meaning of these flags:
 
-- Chỉ chạy nhóm test SET và GET được chọn.
-- Dùng số request, connection và payload đã chốt.
-- `-P 1` không tăng pipeline depth ngoài một request theo cấu hình này.
-- Random keyspace có phạm vi được chọn bằng `-r`.
-- Xuất kết quả CSV để lưu cùng cấu hình.
+- Runs only the selected `SET` and `GET` tests.
+- Uses fixed request count, connection count, and payload size.
+- `-P 1` keeps pipeline depth at one request in this setup.
+- `-r` defines the random keyspace range.
+- Outputs CSV to save alongside the configuration.
 
-Tên host là ví dụ; cần cấu hình đúng endpoint, ACL/TLS và phiên bản tool trước khi chạy. Công cụ có thể tạo/ghi dữ liệu theo key generator riêng, nên không dùng vào một database có dữ liệu cần giữ.
+The hostname is an example; configure the real endpoint, ACLs/TLS, and matching tool version before running. The tool generates/writes keys under its own patterns, so never point it at a database holding data you need to keep.
 
-Các test SET và GET được chọn không nên bị diễn giải thành một workload nghiệp vụ hỗn hợp theo tỷ lệ mong muốn. Keyspace range cũng không chứng minh mọi key đã tồn tại cho GET. Xem [Redis benchmark guide](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/benchmarks/).
+Selected `SET` and `GET` runs should not be interpreted as a proportional mixed business workload. Nor does a keyspace range guarantee every `GET` key already exists. See [Redis benchmark guide](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/benchmarks/).
 
-### 5.2. Pipeline phải giống điều muốn đo
+### 5.2. Pipelining Must Match What You Intend to Measure
 
-Tăng `-P` có thể tăng throughput do nhiều command cùng đang bay. Nhưng số connection, cách batch và thời gian chờ của từng request đã đổi.
+Increasing `-P` raises throughput by keeping more commands in flight simultaneously. However, connection behavior, batching, and per-request wait profiles change as well.
 
-Không so baseline `P=1` với candidate `P=32` rồi quy toàn bộ thay đổi cho phiên bản Redis. Không lấy throughput pipeline rất sâu để hứa latency của request ứng dụng đồng bộ một lệnh/lần.
+Never compare a `P=1` baseline against a `P=32` candidate and credit the difference to a Redis version upgrade. Never use deeply pipelined throughput to promise latency for synchronous one-command-at-a-time application requests.
 
-### 5.3. memtier_benchmark cho workload linh hoạt
+### 5.3. memtier_benchmark for Flexible Workloads
 
-memtier có các lựa chọn về read/write mix, key pattern, expiration, nhiều client/thread và Cluster theo phiên bản. Nó hữu ích khi cần mô tả workload Redis phong phú hơn benchmark đơn giản. Xem [memtier_benchmark](https://github.com/redis/memtier_benchmark).
+`memtier_benchmark` offers controls for read/write ratios, key patterns, expirations, multi-client/thread setups, and Cluster support depending on version. It is useful when modeling richer Redis workloads than simple benchmarks allow. See [memtier_benchmark](https://github.com/redis/memtier_benchmark).
 
-Cần ghi đầy đủ tham số và hiểu phạm vi từng tham số. Ví dụ một rate limit tính theo client khác với tổng rate toàn bộ process. Connection trong Cluster cũng có thể nhân theo node; không coi số client là tổng socket của mọi cấu hình.
+Record all flags and understand their scopes. For example, a per-client rate limit differs from an aggregate process rate limit. Connections in Cluster can also multiply per node; do not assume client count equals total sockets in every mode.
 
-### 5.4. Kịch bản ứng dụng Java
+### 5.4. Java Application Scenarios
 
-Để đo API thật, đưa tải qua đường HTTP/RPC/service tương ứng, giữ serializer, cache policy, pool, TLS và các phụ thuộc. Nếu mục tiêu là riêng đoạn CPU serialize trong Java, có thể dùng một microbenchmark phù hợp rồi xem kết quả như một phép đo thành phần.
+To measure the real API, drive load through the HTTP/RPC/service path, keeping serializers, cache policies, pools, TLS, and downstream dependencies intact. If the goal is purely Java serialization CPU cost, use an appropriate microbenchmark and treat it strictly as a component measurement.
 
-Một vòng lặp Java tự viết GET đồng bộ có thể hữu ích để thử nhanh, nhưng không tự có mô hình arrival rate, histogram, warm-up, timeout accounting hoặc bảo vệ khỏi generator bottleneck. Không xem một vòng lặp `currentTimeMillis` là bộ kiểm thử hiệu năng hoàn chỉnh.
+A hand-written Java loop running synchronous `GET` calls can do a quick sanity check, yet it lacks arrival-rate modeling, proper histograms, warm-up separation, timeout accounting, and generator-bottleneck protection. Never treat a `currentTimeMillis` loop as a complete performance suite.
 
-## 6. Ví dụ k6 kiểm tra API có dùng Redis
+## 6. k6 Example Testing a Redis-Backed API
 
-Giả định môi trường đã seed 10.000 profile với ID dạng `<RUN_TOKEN>-user-<0..9999>` và có endpoint đọc `/api/profiles/{id}`. Đây là hợp đồng API giả định để minh họa; phải đổi theo ứng dụng thật. Redis vẫn được truy cập qua chính Java service.
+Assume the environment is seeded with 10,000 profiles with IDs `<RUN_TOKEN>-user-<0..9999>` and exposes `/api/profiles/{id}`. This is an illustrative API contract; adapt it to your real application. Redis is accessed through the Java service itself.
 
 ```javascript
 import http from 'k6/http';
@@ -236,7 +236,7 @@ export default function () {
   try {
     body = response.json();
   } catch (_) {
-    // Assertion bên dưới ghi nhận payload không hợp lệ.
+    // Assertions below record invalid payloads.
   }
 
   check(response, {
@@ -246,71 +246,71 @@ export default function () {
 }
 ```
 
-Những lựa chọn cần hiểu:
+Choices to understand:
 
-- Một iteration gửi một request trong ví dụ này, nên arrival rate 100 iteration/giây tương ứng mục tiêu request tương ứng khi tool phát đủ.
-- Công thức chọn ID chỉ là phân bố đơn giản có thể tái hiện, không phải một bộ sinh uniform hoặc phân bố key nóng đã được chứng minh.
-- `name` cố định giúp nhóm request; vẫn cần kiểm soát cardinality của các tag/URL trong hệ quan sát được dùng.
-- Kiểm tra cả status và ID để response nhanh nhưng sai dữ liệu không được coi là thành công.
-- Ngưỡng 100 ms, 0,5%, số VU và thời gian 2 phút chỉ minh họa cơ chế; không thay cho SLO/phép đo đã thiết kế.
+- One iteration sends one request here, so an arrival rate of 100 iterations/second corresponds to that request rate when the tool keeps up.
+- The ID formula is just a reproducible spread, not a proven uniform or hot-key distribution generator.
+- Fixed `name` tags group requests cleanly; still control tag/URL cardinality in your observability backend.
+- Both status and ID are checked so fast responses returning wrong data do not count as successes.
+- The 100 ms, 0.5%, VU counts, and 2-minute duration are purely illustrative mechanics rather than real SLOs or capacity numbers.
 
-`checks` và HTTP error là các metric khác nhau; check sai không mặc định khiến mọi tool kết thúc với failed status nếu không có threshold phù hợp. Xem [k6 thresholds](https://grafana.com/docs/k6/latest/using-k6/thresholds/).
+`checks` and HTTP errors are distinct metrics; failing a check does not automatically fail the run unless a threshold covers it. See [k6 thresholds](https://grafana.com/docs/k6/latest/using-k6/thresholds/).
 
-Nếu có `dropped_iterations`, cần xem VU, generator và độ chậm của hệ thống trước khi tuyên bố đã chịu đủ offered load. Xem [k6 dropped iterations](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/dropped-iterations/).
+If `dropped_iterations` is non-zero, examine VU limits, generator capacity, and system stalls before claiming the system sustained offered load. See [k6 dropped iterations](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/dropped-iterations/).
 
-## 7. Các chỉ số phải được xem cùng nhau
+## 7. Metrics Must Be Read Together
 
-### 7.1. Latency có nhiều phạm vi
+### 7.1. Latency Spans Multiple Layers
 
 ```text
-chờ tại generator
-+ network tới ứng dụng
-+ chờ executor/pool
-+ logic Java/serialize
-+ chờ client Redis
-+ network và thực thi Redis
+generator wait
++ network to application
++ executor/pool wait
++ Java logic/serialization
++ Redis client wait
++ network and Redis execution
 + decode/callback
-+ tạo response
++ response construction
 ```
 
-Latency server của một GET khác latency caller của Lettuce và khác latency HTTP đầu cuối. Đừng trừ hai percentile độc lập rồi coi hiệu là thời gian một thành phần.
+Server latency of a `GET` differs from Lettuce caller latency and from end-to-end HTTP latency. Never subtract two independent percentiles and treat the difference as a single component's latency.
 
-### 7.2. Nhìn phân bố, không chỉ trung bình
+### 7.2. Look at Distributions, Not Just Averages
 
-| Chỉ số | Điều giúp nhận ra |
+| Metric | What It Reveals |
 |---|---|
-| p50 | Hành vi điển hình trong mẫu đo |
-| p95/p99/p99.9 | Đuôi trễ theo mức đủ mẫu và độ chính xác histogram |
-| Error/timeout/rejection | Công việc không hoàn tất theo hợp đồng |
-| In-flight/queue depth | Tải đang tích lũy chờ xử lý |
-| Arrival/completion rate | Có giữ được tốc độ mục tiêu và bắt kịp không |
-| Goodput | Công việc đúng và kịp hạn thực sự có ích |
+| p50 | Typical behavior in the measured sample |
+| p95/p99/p99.9 | Tail latency given sufficient samples and histogram precision |
+| Error/timeout/rejection | Work failing to meet contract |
+| In-flight/queue depth | Load accumulating while awaiting processing |
+| Arrival/completion rate | Whether target throughput is maintained and keeping pace |
+| Goodput | Useful work completed accurately and within deadline |
 
-Không tính p99 tổng bằng trung bình p99 của các instance hoặc các phút. Cần dữ liệu/histogram có thể gộp theo cách đúng, hoặc báo từng phạm vi rõ ràng. Cũng cần đủ mẫu cho percentile đuôi: với một tập rất nhỏ, p99.9 dễ phản ánh một quan sát đơn lẻ.
+Never compute overall p99 by averaging p99 values across instances or minutes. Merge raw histograms properly or report each scope separately. Also ensure adequate sample size for high percentiles: in tiny runs, p99.9 can reflect a single outlier.
 
-Nếu chỉ tính latency của request thành công, phải báo riêng request timeout/lỗi và hạn chờ của chúng. Không để chúng biến mất khỏi kết luận về chất lượng dịch vụ.
+If latency metrics cover only successful requests, report timed-out/failed requests and their deadlines separately. Never let failures vanish from service-quality conclusions.
 
-### 7.3. Cả Redis và JVM
+### 7.3. Both Redis and the JVM
 
-Thu theo thời gian, với chu kỳ quan sát hợp lý:
+Collect over time at an appropriate sampling interval:
 
 ```text
 Redis:
   CPU, memory, RSS, keyspace, eviction/expiration
   clients, commandstats, replication, persistence
-  latency theo lệnh khi được hỗ trợ/cấu hình
+  per-command latency when supported/configured
 
 Java:
   request latency/errors, command latency
-  heap, GC pause, executor/pool wait, event-loop delay
-  connection/reconnect, in-flight, queue rejection, retry
+  heap, GC pauses, executor/pool waits, event-loop delay
+  connections/reconnects, in-flight count, queue rejections, retries
 
-Hạ tầng/generator:
-  CPU, network, disk, giới hạn container, throttling
-  scheduled/started/dropped work và tài nguyên phát tải
+Infrastructure/generator:
+  CPU, network, disk, container limits, throttling
+  scheduled/started/dropped work and generator resources
 ```
 
-Có thể bắt đầu bằng các lệnh đọc trạng thái trên endpoint được phép:
+Start with status reads on authorized endpoints:
 
 ```text
 INFO memory
@@ -321,229 +321,229 @@ INFO replication
 INFO persistence
 ```
 
-Các field phụ thuộc phiên bản; counter tổng cần lấy chênh lệch trong khoảng đo, chú ý reset/restart. Tham chiếu [INFO](https://redis.io/docs/latest/commands/info/).
+Fields vary by version; take deltas for cumulative counters over the measurement window and watch for resets/restarts. See [INFO](https://redis.io/docs/latest/commands/info/).
 
-### 7.4. Slow log không thay latency đầu cuối
+### 7.4. Slow Log Does Not Replace End-to-End Latency
 
-`SLOWLOG GET` giúp điều tra command thực thi chậm theo cơ chế server. Nó không bao phủ toàn thời gian network, chờ pool hoặc callback Java. Slow log rỗng không chứng minh caller không bị chậm.
+`SLOWLOG GET` helps diagnose commands executing slowly on the server. It does not cover network transit, pool waits, or Java callbacks. An empty slow log does not prove callers are fast.
 
-Cần cấu hình threshold/retention theo mục tiêu và bảo vệ nội dung có thể xuất hiện trong log. Xem [SLOWLOG GET](https://redis.io/docs/latest/commands/slowlog-get/).
+Configure thresholds and retention purposefully and protect sensitive contents that may appear in logged commands. See [SLOWLOG GET](https://redis.io/docs/latest/commands/slowlog-get/).
 
-## 8. Tăng dung lượng: đo nhiều điểm thay vì đoán từ payload
+## 8. Capacity Growth: Measure Multiple Points Instead of Guessing from Payloads
 
-### 8.1. Hai hướng tăng khác nhau
+### 8.1. Two Distinct Growth Directions
 
-- Tăng **số key/đối tượng**: nhiều profile, session, marker hoặc Stream partition hơn.
-- Tăng **độ lớn một đối tượng**: một Hash nhiều field, ZSet nhiều member, List/Stream dài hoặc payload lớn hơn.
+- Growing **object/key count**: more profiles, sessions, markers, or Stream partitions.
+- Growing **single-object size**: wider Hashes, larger ZSets, longer Lists/Streams, or bigger payloads.
 
-Hai hướng có thể gây nút thắt khác nhau. Một key rất lớn có thể làm lệnh đọc/xóa tốn thời gian dù tổng số key còn nhỏ. Nhiều key nhỏ có thể tạo overhead và áp lực expiration khác một vài key lớn.
+These two axes trigger different bottlenecks. One huge key can make read/delete commands expensive even at low key counts. Many small keys create per-key metadata overhead and expiration pressure unlike a few large keys.
 
-### 8.2. Ước lượng độ dốc từ số liệu
+### 8.2. Estimating Slope from Measurements
 
-Giả định cùng workload và cùng loại dữ liệu:
+Assuming the same workload and data layout:
 
 ```text
-M0 = memory trước seed
-M1 = memory sau N1 đối tượng
-M2 = memory sau N2 đối tượng
+M0 = memory before seeding
+M1 = memory after N1 objects
+M2 = memory after N2 objects
 
-bước tăng trung bình gần khoảng đo:
+local average increment near the measured range:
 bytes_per_object ≈ (M2 - M1) / (N2 - N1)
 ```
 
-Đây là suy luận cục bộ, không phải công thức chính xác cho mọi cardinality. Object encoding, allocator, fragmentation, metadata, TTL và cấu trúc phụ có thể làm độ dốc đổi.
+This is a local empirical approximation, not an exact universal formula across all cardinalities. Object encodings, allocators, fragmentation, metadata, TTLs, and auxiliary structures can shift the slope.
 
-Dùng nhiều mức và lấy mẫu `MEMORY USAGE` của các dạng key đại diện. Lệnh này ước lượng bộ nhớ key theo cơ chế lấy mẫu tương ứng, không phải toàn RAM server. Xem [MEMORY USAGE](https://redis.io/docs/latest/commands/memory-usage/).
+Measure at multiple points and sample representative key shapes with `MEMORY USAGE`. That command estimates per-key memory via sampling rather than reporting total server RAM. See [MEMORY USAGE](https://redis.io/docs/latest/commands/memory-usage/).
 
-### 8.3. Ví dụ tính giữ dữ liệu
+### 8.3. Retention Sizing Example
 
-Giả định hệ thống tạo mới 1.000 marker/giây, mỗi marker sống một giờ, không gia hạn và tốc độ ổn định:
-
-```text
-số marker sống gần trạng thái ổn định ≈ 1.000 × 3.600
-                                         = 3.600.000 marker
-```
-
-Nếu dùng phép đo cục bộ giả định 300 byte/marker gồm phần chi phí đang đo:
+Suppose a system creates 1,000 markers/second, each living one hour with no renewal at a steady rate:
 
 ```text
-3.600.000 × 300 = 1.080.000.000 byte
+approximate live markers near steady state ≈ 1,000 × 3,600
+                                           = 3,600,000 markers
 ```
 
-Đó chưa là ngân sách RAM cuối cùng. Cần cộng/đo các phần ngoài phạm vi, dự phòng khi tải đỉnh, replica, buffer và hoạt động persistence. Nếu retry gia hạn TTL hoặc marker không được xóa như dự kiến, công thức số sống thay đổi.
-
-### 8.4. used_memory, RSS và maxmemory không đồng nhất
-
-Bộ nhớ mà Redis báo cho dữ liệu/allocator, resident memory của tiến trình và ngưỡng maxmemory là các đại lượng khác nhau. Cần xem giới hạn container/hệ điều hành, replication/AOF buffers và chi phí đỉnh phù hợp.
-
-Không đặt maxmemory bằng toàn bộ RAM khả dụng rồi coi dataset chưa vượt maxmemory là đủ. Không assert RSS giảm ngay khi xóa hàng loạt key hoặc dùng UNLINK; thu hồi và trả bộ nhớ có semantics riêng.
-
-Tối ưu encoding và dung lượng cần được đánh giá theo loại dữ liệu/phiên bản; xem [Redis memory optimization](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/memory-optimization/).
-
-## 9. Chạm giới hạn bộ nhớ làm thay đổi workload
-
-Với chính sách eviction, khi dung lượng tăng, key có thể bị loại. Cache hit giảm làm database fallback tăng; workload không còn giống giai đoạn trước dù offered HTTP rate giữ nguyên.
-
-Với `noeviction`, lệnh cần thêm bộ nhớ có thể lỗi thay vì âm thầm giữ throughput ghi. Cần đếm lỗi và tác động nghiệp vụ. Xem [Redis eviction policies](https://redis.io/docs/latest/develop/reference/eviction/).
-
-Các phép thử nên phân biệt:
+Using a hypothetical local measurement of 300 bytes/marker covering measured overhead:
 
 ```text
-trước khi có eviction
-trong chế độ eviction ổn định theo policy
-lúc bị từ chối ghi
-sau khi giảm tải hoặc dọn dữ liệu
+3,600,000 × 300 = 1,080,000,000 bytes
 ```
 
-Một kết quả chỉ ghi operations/second có thể không nhận ra tỷ lệ hit, thành công ghi hoặc tải database đã thay đổi mạnh.
+That is not yet the final RAM budget. Add/measure excluded overheads, peak headroom, replicas, buffers, and persistence overhead. If retries extend TTLs or markers fail to expire/delete as expected, the live-count formula changes.
 
-Nếu mục tiêu là queue/Stream không được phép mất công việc, việc key bị eviction không chỉ là một thay đổi hit rate. Cần tiêu chí tính đúng riêng cho backlog và retention.
+### 8.4. used_memory, RSS, and maxmemory Are Not Identical
 
-## 10. Persistence, replication và topology phải giống điều muốn cam kết
+Memory Redis reports for data/allocator, process resident set size (RSS), and the `maxmemory` threshold are distinct quantities. Account for container/OS limits, replication/AOF buffers, and peak overhead.
 
-### 10.1. Đừng so mức an toàn dữ liệu khác nhau
+Never set `maxmemory` equal to total available host RAM and assume staying below `maxmemory` is safe. Never assert RSS drops immediately after bulk key deletions or `UNLINK`; memory reclamation and returning pages to the OS follow separate mechanics.
 
-Một cấu hình tắt persistence, không replica và plaintext có thể nhanh hơn một cấu hình có AOF, replica và TLS, nhưng đó không phải cùng một hợp đồng hạ tầng.
+Evaluate encoding and memory optimizations per data type and Redis version; see [Redis memory optimization](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/memory-optimization/).
 
-Ghi lại chính sách RDB/AOF, replication, lưu trữ và các hoạt động nền. Phép thử dài hơn có thể cần bao phủ snapshot/rewrite hoặc các hoạt động thật sự xuất hiện trong vận hành. Xem [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/).
+## 9. Hitting Memory Limits Changes the Workload
 
-### 10.2. Tăng shard không tự chia một key nóng
+Under eviction policies, growing datasets cause keys to be evicted. Cache hits fall and database fallbacks rise; the workload no longer resembles the earlier phase even at the same offered HTTP rate.
 
-Một key nằm trên một shard theo mô hình Cluster. Tăng consumer, connection hoặc shard không tự chia nội dung một Hash/ZSet/Stream rất nóng thành nhiều phần.
+Under `noeviction`, commands needing extra memory fail instead of silently sustaining write throughput. Count errors and business impacts explicitly. See [Redis eviction policies](https://redis.io/docs/latest/develop/reference/eviction/).
 
-Đo phân bố theo shard và key/tenant phù hợp. Một giá trị trung bình CPU toàn cụm có thể thấp trong khi một shard đã bão hòa. Cần giữ đúng cách hash tag của key sản xuất khi thử.
+Tests should separate:
 
-### 10.3. Replica read có semantics riêng
+```text
+before eviction begins
+steady eviction mode per policy
+write-rejection state
+after load reduction or data cleanup
+```
 
-Đọc replica có thể đổi latency và throughput nhưng cũng đổi freshness. Không chỉ đo nhanh hơn mà bỏ kiểm tra version/read-your-writes nếu ứng dụng có yêu cầu đó.
+A report listing only operations/second can miss dramatic shifts in hit rates, write success, or database load.
 
-Trong tải cao, replication lag hoặc đường fallback sang primary còn có thể làm kết quả khác. Capacity test phải giữ cả hợp đồng dữ liệu lẫn chỉ số tốc độ.
+If Redis serves queues/Streams where dropping tasks is forbidden, key eviction is not merely a hit-rate dip. Define explicit correctness criteria for backlogs and retention.
 
-## 11. Tăng tải có kiểm soát và xác định khả năng phục hồi
+## 10. Persistence, Replication, and Topology Must Match Commitments
 
-Một kịch bản giả định:
+### 10.1. Do Not Compare Different Data-Safety Tiers
 
-| Pha | Tải | Mục tiêu |
+A setup with persistence off, no replicas, and plaintext will often run faster than one with AOF, replicas, and TLS—yet they represent completely different infrastructure contracts.
+
+Record RDB/AOF settings, replication, storage, and background tasks. Longer runs may need to cover snapshots/rewrites or routine operational events. See [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/).
+
+### 10.2. Adding Shards Does Not Split a Single Hot Key
+
+Under Cluster, a single key resides on a single shard. Adding consumers, connections, or shards does not automatically partition a hot Hash/ZSet/Stream across multiple shards.
+
+Measure distribution per shard and per key/tenant. Cluster-wide average CPU can stay low while one shard is saturated. Keep production-style hash tags during load tests.
+
+### 10.3. Replica Reads Have Different Semantics
+
+Reading from replicas can shift latency and throughput, yet it also changes freshness. Never measure higher speed while skipping version or read-your-writes checks if the application requires them.
+
+Under heavy load, replication lag or primary fallbacks can alter behavior further. Capacity tests must hold both data contracts and speed metrics intact.
+
+## 11. Controlled Ramp-Up and Recovery Verification
+
+A hypothetical phased run:
+
+| Phase | Load | Objective |
 |---|---|---|
-| Baseline thấp | 100 request/giây | Xác minh đường đo và tính đúng |
-| Mục tiêu | 1.000 request/giây | Đánh giá SLO đã chốt |
-| Các bậc tăng | 1.250, 1.500, 2.000... | Tìm vùng latency/queue bắt đầu xấu |
-| Giữ tải | Một mức đủ lâu theo mục tiêu | Xem ổn định hay queue/heap tiếp tục tăng |
-| Trở lại bình thường | 1.000 rồi 100 | Đo thời gian xả backlog/phục hồi |
+| Low baseline | 100 req/s | Verify measurement pipeline and correctness |
+| Target | 1,000 req/s | Evaluate agreed SLOs |
+| Step-ups | 1,250, 1,500, 2,000... | Locate where latency/queues degrade |
+| Hold | Sustain a target level long enough | Check stability vs. steadily growing queues/heap |
+| Return to normal | 1,000 then 100 | Measure backlog drain and recovery duration |
 
-Số và thời lượng cần dựa trên mục tiêu, không sao chép thành công thức chung. Mỗi bậc nên có thời gian quan sát đủ cho các chỉ số liên quan; một bậc rất ngắn có thể chỉ đo khả năng buffer tạm.
+Counts and durations must come from your objectives, not copied as a universal formula. Each step must last long enough for relevant metrics to settle; overly brief steps only measure temporary buffering.
 
-Điều kiện dừng có thể gồm tỷ lệ lỗi vượt policy, queue vượt giới hạn, mất dữ liệu, dung lượng đỉnh không còn an toàn hoặc hạ tầng bị ảnh hưởng ngoài phạm vi. Stop phát tải khác với kill Redis: cần kế hoạch kết thúc và đối soát sau dừng.
+Stop conditions may include error rates exceeding policy, queues crossing limits, data loss, unsafe peak memory, or collateral impact beyond test scope. Stopping load differs from killing Redis: plan clean termination and post-run reconciliation.
 
-### Backlog và thời gian bắt kịp
+### Backlog and Catch-Up Time
 
-Giả định backlog 1.800.000 công việc, producer tiếp tục 500/giây, worker xử lý bền vững 1.500/giây:
+Assume a backlog of 1,800,000 jobs, producers continuing at 500/s, and workers sustaining 1,500/s:
 
 ```text
-thời gian bắt kịp ≈ backlog / (tốc độ xử lý - tốc độ vào)
-                = 1.800.000 / 1.000
-                = 1.800 giây
+catch-up time ≈ backlog / (processing rate - arrival rate)
+              = 1,800,000 / 1,000
+              = 1,800 seconds
 ```
 
-Đây là phép tính dưới giả định tốc độ ổn định. Nếu tốc độ xử lý không lớn hơn tốc độ vào, backlog không giảm. Throughput đỉnh ngắn trong benchmark không đủ làm bằng chứng tốc độ bền vững đó.
+This assumes steady rates. If processing rate does not exceed arrival rate, the backlog never drains. Short peak throughput in a microbenchmark is not proof of sustainable drain rate.
 
-## 12. Hồi quy hiệu năng phải so cùng điều kiện
+## 12. Performance Regression Testing Requires Matched Conditions
 
-### 12.1. Baseline cần có danh tính
+### 12.1. Baselines Must Have Identity
 
-Lưu cùng kết quả:
+Store alongside results:
 
 ```text
-commit ứng dụng và cấu hình
+application commit and configuration
 Redis/client/JDK/framework/tool versions
-image/digest và cấu hình CPU/RAM/disk/network
-persistence, replica, TLS, topology
-workload, key distribution, seed, payload và TTL
-warm-up, thời gian đo, arrival model và giới hạn generator
-histogram/metric raw hoặc export phù hợp
-số liệu lỗi, correctness, queue và memory
+image/digest and CPU/RAM/disk/network specs
+persistence, replicas, TLS, topology
+workload, key distribution, seed, payloads, and TTLs
+warm-up, measurement window, arrival model, and generator limits
+raw histograms/metrics or appropriate exports
+error, correctness, queue, and memory stats
 ```
 
-Không so candidate dataset 10 triệu key với baseline 1 triệu key rồi gọi chênh lệch là hồi quy do một dòng code. Có thể cần test growth riêng, còn regression suite giữ dataset cố định.
+Never compare a 10-million-key candidate against a 1-million-key baseline and blame a single code line for the regression. Use dedicated growth tests for scale changes, while keeping regression suites on a fixed dataset.
 
-### 12.2. Kết hợp ngưỡng tuyệt đối và tương đối
+### 12.2. Combine Absolute and Relative Thresholds
 
-Ví dụ giả định, không phải kết quả đo:
+Hypothetical example, not measured results:
 
-| Chỉ số ở cùng tải | Baseline | Candidate | Chênh lệch |
+| Metric at Same Load | Baseline | Candidate | Delta |
 |---|---:|---:|---:|
-| API p99 | 28 ms | 42 ms | Tăng 50% |
-| Tỷ lệ lỗi | 0,05% | 0,06% | Tăng 0,01 điểm phần trăm |
-| Memory tại cùng dataset | 1,00 GB | 1,18 GB | Tăng 18% |
+| API p99 | 28 ms | 42 ms | +50% |
+| Error rate | 0.05% | 0.06% | +0.01 percentage points |
+| Memory at same dataset | 1.00 GB | 1.18 GB | +18% |
 
-Candidate có thể vẫn dưới SLO p99 100 ms nhưng tăng 50% là tín hiệu cần xem lại nếu ngân sách hồi quy nhỏ hơn. Ngược lại, một cải thiện tương đối từ 200 xuống 150 ms vẫn không đạt SLO 100 ms.
+The candidate may still sit under a 100 ms p99 SLO, yet a 50% jump signals a regression if the regression budget is tighter. Conversely, a relative improvement from 200 ms to 150 ms still fails a 100 ms SLO.
 
-Công thức so một chỉ số mà giá trị lớn hơn là xấu:
+Formula comparing a metric where higher is worse:
 
 ```text
 relative_change = (candidate - baseline) / baseline
 ```
 
-Với tỷ lệ lỗi rất gần zero, báo cả chênh lệch điểm phần trăm và số request lỗi; chỉ dùng phần trăm tương đối có thể gây hiểu nhầm.
+For error rates near zero, report both percentage-point differences and raw failed request counts; relative percentages alone can mislead.
 
-### 12.3. Nhiễu và độ tin cậy
+### 12.3. Noise and Statistical Confidence
 
-Chạy các lần lặp đủ cho quyết định và xem độ biến thiên. Khi nghi môi trường thay đổi, có thể chạy baseline/candidate xen kẽ hoặc có control phù hợp thay vì chỉ đo baseline buổi sáng và candidate lúc CI bận.
+Run enough iterations for the decision and inspect variance. When suspecting environmental drift, interleave baseline and candidate runs or include a control rather than comparing a quiet morning baseline against a busy CI afternoon candidate.
 
-Không chỉ lấy lần tốt nhất của candidate so với lần xấu nhất baseline. Cũng không kết luận thống kê quá mạnh từ một p99 của một lần chạy ngắn. Cần lưu dữ liệu và mô tả giới hạn bằng chứng.
+Never pit the candidate's best run against the baseline's worst run. Nor draw sweeping statistical conclusions from one p99 in a brief run. Preserve raw data and state the bounds of the evidence.
 
-CI dùng chung có thể phù hợp smoke performance hoặc phát hiện suy giảm lớn; quyết định capacity nghiêm ngặt thường cần môi trường ổn định hơn. Mục tiêu của gate phải tương xứng chất lượng phép đo.
+Shared CI runners can suit smoke performance checks or catching large regressions; strict capacity decisions generally demand stable dedicated environments. Gate strictness must match measurement quality.
 
-### 12.4. Đừng chữa gate bằng cách nới ngưỡng trước khi hiểu nguyên nhân
+### 12.4. Do Not Fix Failing Gates by Loosening Thresholds Before Understanding Root Cause
 
-Khi thất bại, kiểm tra lần lượt workload có đổi, generator có đủ sức, latency ở lớp nào tăng, command mix có đổi, GC/pool có xấu, và dữ liệu/TTL/eviction có tương đương không.
+When a gate fails, check sequentially whether the workload shifted, whether the generator kept up, which layer's latency rose, whether the command mix changed, whether GC/pools degraded, and whether data/TTLs/eviction stayed equivalent.
 
-Nếu thay đổi có chủ đích đổi mức lưu bền hoặc tính đúng, có thể chấp nhận một đánh đổi hiệu năng, nhưng quyết định phải được ghi lại cùng baseline mới. Không cập nhật baseline chỉ để biểu đồ trở lại màu xanh.
+If an intentional change trades speed for stronger durability or correctness, that trade-off can be accepted—but document the decision and establish a new baseline explicitly. Never update baselines merely to turn dashboards green again.
 
-## 13. Trình tự điều tra khi thấy chậm
+## 13. Investigation Sequence When Slowdowns Appear
 
-| Quan sát | Hướng kiểm tra |
+| Observation | Where to Check |
 |---|---|
-| HTTP p99 tăng, Redis command execution thấp | Pool/executor/network/serialize, queue client và phụ thuộc khác |
-| Redis CPU/shard cao, một command tăng nhiều | Complexity, key lớn, script, command amplification |
-| Latency tăng khi payload lớn | Network, encode/decode, buffer và GC |
-| Memory tăng cùng TTL refresh | Cardinality thực, lifetime, index/marker và retention |
-| Hit rate giảm gần maxmemory | Eviction, key distribution, TTL và database fallback |
-| Chỉ xấu khi persistence chạy | Disk, fork/COW, workload ghi và giới hạn RAM |
-| Tool phát không đủ request | Generator CPU, VU/client, dropped work và network |
-| Hồi phục chậm sau spike | Queue, retry storm, backlog và năng lực downstream |
+| HTTP p99 rises while Redis command execution stays low | Pool/executor/network/serialization, client queues, and other dependencies |
+| Redis CPU/shard high, one command surges | Command complexity, large keys, scripts, command amplification |
+| Latency rises with larger payloads | Network, encode/decode, buffers, and GC |
+| Memory grows alongside TTL refreshes | True cardinality, lifetimes, indexes/markers, and retention |
+| Hit rate drops near `maxmemory` | Eviction, key distribution, TTLs, and database fallbacks |
+| Degrades only during persistence activity | Disk, fork/COW, write rate, and RAM headroom |
+| Generator fails to reach target rate | Generator CPU, VUs/clients, dropped work, and network |
+| Slow recovery after spikes | Queues, retry storms, backlogs, and downstream capacity |
 
-Tài liệu [Redis latency diagnosis](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/) cung cấp các nhóm nguyên nhân ở server và hạ tầng. Dùng nó cùng metric Java và generator, không quy mọi chậm trễ cho một thành phần chỉ từ một dashboard.
+The [Redis latency diagnosis](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/) guide covers server- and infrastructure-level causes. Pair it with Java and generator metrics instead of blaming one component from a single dashboard.
 
-Mỗi lần điều tra nên thay một nhóm biến có ý nghĩa, giữ các yếu tố còn lại ổn định hoặc ghi rõ nếu không thể. Một lần cùng đổi pool, pipeline, payload và AOF sẽ khó biết thay đổi nào tạo kết quả.
+Change one meaningful variable group at a time during investigations, holding others steady or noting any changes that could not be isolated. Changing pools, pipelining, payloads, and AOF all at once obscures which change drove the result.
 
-## 14. Báo cáo và bài thực hành
+## 14. Reporting and Practice Exercises
 
-Một báo cáo có thể giữ ngắn nhưng phải đủ để kiểm tra kết luận:
+A concise report should still permit full verification of conclusions:
 
 ```text
-Câu hỏi và hợp đồng:
-Môi trường/phiên bản/cấu hình:
-Dataset và workload:
-Mô hình phát tải và tải thực sự phát/hoàn tất:
-Latency, lỗi, tính đúng và dropped work:
-Queue, CPU, memory, persistence/replication:
-Điểm giới hạn và hành vi sau giảm tải:
-So baseline, độ biến thiên và giới hạn phép đo:
-Kết luận cùng điều kiện áp dụng:
-Artifact kết quả và thông tin tái hiện:
+Question and contract:
+Environment/versions/configuration:
+Dataset and workload:
+Load model and actual offered/started/completed rates:
+Latency, errors, correctness, and dropped work:
+Queues, CPU, memory, persistence/replication:
+Inflection points and post-load recovery behavior:
+Baseline comparison, variance, and measurement limits:
+Conclusions with applicability conditions:
+Result artifacts and reproduction metadata:
 ```
 
-Bài thực hành trên môi trường riêng:
+Practice exercises in an isolated environment:
 
-1. Chọn một API Java có dùng Redis, công bố command mix và SLO giả định.
-2. Seed dataset nhỏ có số key/payload/TTL rõ ràng, kiểm tra tính đúng trước khi tăng tải.
-3. So một benchmark Redis thành phần với latency API; giải thích các phần không được benchmark bao phủ.
-4. Chạy cùng workload ở nhiều bậc tải, ghi offered/started/completed/correct work.
-5. Tăng riêng số đối tượng, sau đó tăng riêng kích thước đối tượng; đo nhiều điểm memory và latency.
-6. Thử phân bố key đều và một tập key nóng; xem metric theo shard nếu có Cluster.
-7. Đưa tải về mức bình thường, đo thời gian phục hồi và đối soát dữ liệu.
-8. Tạo một thay đổi có kiểm soát, so với baseline cùng điều kiện và dùng cả ngưỡng tuyệt đối/tương đối.
-9. Dừng nguồn tải, dọn đúng namespace hoặc hủy môi trường do fixture sở hữu, giữ artifact kết quả theo policy.
+1. Pick a Redis-backed Java API and publish its command mix and hypothetical SLOs.
+2. Seed a small dataset with clear key counts, payloads, and TTLs; verify correctness before raising load.
+3. Compare a component Redis benchmark against API latency; explain everything the benchmark omits.
+4. Run the same workload across stepped load levels, recording offered/started/completed/correct work.
+5. Scale object count separately, then object size separately; record multiple memory and latency points.
+6. Test uniform key distribution versus a hot-key set; inspect per-shard metrics if using Cluster.
+7. Return load to normal, measure recovery duration, and reconcile data.
+8. Introduce one controlled change, compare against the baseline under matching conditions, and apply both absolute and relative thresholds.
+9. Stop load generators, clean up owned namespaces or tear down test environments, and retain result artifacts per policy.
 
-Kết quả cần chỉ ra mức tải và dung lượng đã được chứng minh, kèm điều kiện và giới hạn. Một con số throughput đơn lẻ không thay thế bằng chứng rằng dữ liệu đúng, deadline được giữ và hệ thống có thể phục hồi khi tải thay đổi.
+Results must show the proven load and capacity along with their conditions and bounds. A single throughput figure never substitutes for proof that data stayed accurate, deadlines held, and the system recovered when load shifted.

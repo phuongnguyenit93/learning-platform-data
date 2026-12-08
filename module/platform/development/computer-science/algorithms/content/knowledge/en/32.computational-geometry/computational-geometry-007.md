@@ -1,22 +1,22 @@
-# Bao lồi bằng Graham scan
+# Convex Hull via Graham Scan
 
-**Bao lồi** (*convex hull*) của một tập điểm phẳng là **tập lồi nhỏ nhất chứa toàn bộ các điểm ấy**. Hình dung đóng các chiếc đinh tại vị trí các điểm, rồi căng một sợi dây thun bao quanh tất cả đinh: khi thả ra, biên sợi dây tạo thành bao lồi. Trong mặt phẳng, nếu có ít nhất ba điểm không thẳng hàng, biên này là một **đa giác lồi**; các đỉnh của đa giác là một tập con của những điểm đầu vào. Nếu tất cả các điểm thẳng hàng, bao lồi là **đoạn thẳng** nối hai điểm cực trị; nếu chỉ có một vị trí khác biệt, bao lồi là **một điểm**.
+The **convex hull** of a planar point set is the **smallest convex set containing all the points**. Imagine hammering nails at the point locations and stretching a rubber band around all of them: when released, the band forms the convex hull. In the plane, if at least three points are non-collinear, this boundary is a **convex polygon** whose vertices are a subset of the input points. If all points are collinear, the convex hull is the **line segment** connecting the two extreme points; if there is only one distinct position, the convex hull is **a single point**.
 
-**Graham scan** là thuật toán kinh điển tìm bao lồi của n điểm trong **O(n log n)** thời gian: chọn một điểm gốc đặc biệt (*pivot*), **sắp các điểm còn lại theo góc cực quanh pivot**, rồi duyệt theo thứ tự ấy với một ngăn xếp (*stack*) và liên tục bỏ đỉnh gây **rẽ phải** hoặc **đi thẳng**. Điểm quyết định nằm ở **tích có hướng 2D** (*cross product/orientation*), giúp kiểm tra chiều quay mà không cần tính góc bằng lượng giác.
+**Graham scan** is a classic algorithm that finds the convex hull of n points in **O(n log n)** time: pick a special origin point (*pivot*), **sort the remaining points by polar angle around the pivot**, then sweep in that order with a *stack*, repeatedly popping vertices that cause a **right turn** or **straight line**. The key decision relies on the **2D cross product** (*cross product/orientation*), checking turn direction without trigonometric angle calculations.
 
-Bài thuộc nhóm **Hình học tính toán** trong **Computer Science Algorithms**, với chủ đề **Bao lồi bằng Graham scan**. Ta sẽ học định nghĩa hình học, chọn pivot, cách so sánh góc đúng và xử lý điểm cùng tia, bất biến và chứng minh Graham scan, các ca điểm trùng/thẳng hàng/ít điểm, giới hạn tràn số khi tính cross, cận thời gian/bộ nhớ, diện tích theo công thức shoelace, quan hệ với **Andrew monotone chain** và các ứng dụng của bao lồi. Phần thực hành có **Java 17+ chạy độc lập**, kết quả stdout được xác định rõ và một kiểm thử ngẫu nhiên đối chiếu với thuật toán khác.
+This lesson belongs to **Computational Geometry** in **Computer Science Algorithms**, covering **Convex Hull via Graham Scan**. We study the geometric definition, pivot selection, exact angle comparison and collinear ties, Graham scan invariants and proof, degenerate cases (duplicates, collinearity, few points), overflow limits in cross calculation, time/space bounds, area via the shoelace formula, comparison with **Andrew's monotone chain**, and applications of convex hulls. The hands-on section provides **standalone Java 17+** code with deterministic stdout and randomized differential tests against another algorithm.
 
-**Hợp đồng của bài:** đầu vào là các điểm có tọa độ nguyên trong đoạn **[−10⁹,10⁹]** ở mỗi trục. Đầu ra là **các đỉnh cực trị của bao lồi, không giữ các điểm nằm giữa trên cạnh thẳng**, liệt kê **ngược chiều kim đồng hồ (CCW)** bắt đầu từ điểm có **y nhỏ nhất, nếu hòa thì x nhỏ nhất**. Với một hoặc hai điểm, trả tất cả các vị trí khác nhau theo quy ước tương ứng; với không có điểm, trả danh sách rỗng. Điểm trùng bị loại trước khi chạy thuật toán. Đầu ra **không** lặp đỉnh đầu ở cuối; nếu cần đa giác khép kín khi vẽ thì caller tự nối đỉnh cuối về đầu.
+**Lesson contract:** inputs are points with integer coordinates in **[−10⁹,10⁹]** on each axis. The output is the **extreme vertices of the convex hull, excluding intermediate collinear points on edges**, listed **counterclockwise (CCW)** starting from the point with **minimum y, breaking ties by minimum x**. For one or two points, return all distinct positions under the same convention; for zero points, return an empty list. Duplicate points are removed before running the algorithm. The output does **not** repeat the starting vertex at the end; if a closed polygon is needed for drawing, the caller connects the last vertex back to the first.
 
-## 1. Định nghĩa chính xác của bao lồi
+## 1. Exact Definition of the Convex Hull
 
-Một tập C trong mặt phẳng là **lồi** nếu với mọi hai điểm a,b thuộc C, **toàn bộ đoạn thẳng** giữa a và b cũng thuộc C. Bao lồi của tập điểm hữu hạn S, ký hiệu **conv(S)**, là giao của tất cả tập lồi chứa S, tương đương tập các **tổ hợp lồi** của điểm trong S:
+A set C in the plane is **convex** if for every pair of points a, b in C, the **entire line segment** between a and b also belongs to C. The convex hull of a finite point set S, denoted **conv(S)**, is the intersection of all convex sets containing S, equivalently the set of all **convex combinations** of points in S:
 
 **`conv(S)={Σᵢ λᵢ pᵢ | λᵢ≥0, Σᵢ λᵢ=1, pᵢ∈S}`.**
 
-Ta không nhất thiết cần tính các tổ hợp lồi trong code. Với điểm phẳng hữu hạn, bao lồi được mô tả hoàn toàn bởi **đa giác các điểm cực trị**, hoặc bằng đoạn thẳng/điểm ở trường hợp suy biến.
+We do not need to compute convex combinations explicitly in code. For finite planar point sets, the convex hull is completely described by the **polygon of extreme vertices**, or by a segment/point in degenerate cases.
 
-Ví dụ:
+Example:
 
 ~~~text
        D(0,4) ------- C(4,4)
@@ -26,105 +26,105 @@ Ví dụ:
        A(0,0) ------- B(4,0)
 ~~~
 
-A, B, C, D là bốn **đỉnh bao lồi**. P nằm trong hình vuông nên **không** cần xuất hiện trong danh sách đỉnh. Nếu đầu vào còn có các điểm trên cạnh như (2,0), (4,2), chúng cũng thuộc bao lồi theo nghĩa **tập điểm**, nhưng **không phải đỉnh cực trị** khi ta xuất một đa giác chỉ gồm các góc.
+A, B, C, D are the four **convex hull vertices**. P lies inside the square and **does not** need to appear in the vertex list. If the input also includes edge points such as (2,0) or (4,2), they belong to the convex hull as a **point set**, yet are **not extreme vertices** when outputting only corners.
 
-### Cần phân biệt ba câu hỏi
+### Three Questions to Distinguish
 
-- **Các đỉnh của bao lồi là gì?** Đây là bài học hiện tại, chỉ giữ đỉnh làm đổi hướng cạnh.
-- **Những điểm đầu vào nào nằm trên biên bao lồi?** Bao gồm cả điểm thẳng hàng nằm giữa trên cạnh; có thể nhiều hơn số đỉnh.
-- **Một điểm truy vấn q có nằm trong bao lồi không?** Đây là bài *point-in-convex-polygon*; sau khi có hull, có thể kiểm tra các nửa mặt phẳng của cạnh.
+- **What are the extreme vertices of the convex hull?** This is the current lesson's focus, keeping only corners where edges change direction.
+- **Which input points lie on the convex hull boundary?** Includes intermediate collinear points along edges; can be more numerous than the extreme vertices.
+- **Does a query point q lie inside the convex hull?** This is *point-in-convex-polygon*; once the hull is built, it can be answered by checking edge half-planes.
 
-Không được đánh đồng các kết quả. Một điểm giữa cạnh bị loại khỏi **danh sách đỉnh** không có nghĩa nó **nằm ngoài tập bao lồi**.
+Do not conflate these outputs. Dropping an edge-midpoint from the **vertex list** does not mean it lies **outside the convex hull set**.
 
-### Thứ tự output có ý nghĩa
+### Output Order Matters
 
-Cùng một đa giác có thể được liệt kê từ nhiều đỉnh bắt đầu hoặc theo chiều CW/CCW. Bản mã cố định:
+The same polygon can be listed from different starting vertices or in CW/CCW direction. The code fixes:
 
-1. Điểm đầu **pivot**: y nhỏ nhất, nếu bằng y thì x nhỏ nhất.
-2. Các đỉnh theo thứ tự **CCW**.
-3. Không nối lặp pivot ở cuối.
-4. Không giữ các điểm collinear **ở giữa cạnh**.
+1. First point (**pivot**): minimum y, then minimum x on ties.
+2. Vertices in **CCW** order.
+3. No repeated pivot at the end.
+4. No intermediate collinear points **along edges**.
 
-Do đó, với hình vuông ở trên, danh sách là:
+Thus, for the square above, the list is:
 
-**`[(0,0),(4,0),(4,4),(0,4)]`**, rồi khi vẽ nối (0,4) về (0,0).
+**`[(0,0),(4,0),(4,4),(0,4)]`**, and when drawing, connect (0,4) back to (0,0).
 
-## 2. Phép thử quan trọng: orientation của ba điểm
+## 2. The Core Test: Three-Point Orientation
 
-Cho ba điểm A=(ax,ay), B=(bx,by), C=(cx,cy). Định nghĩa tích có hướng có dấu:
+Given three points A=(ax,ay), B=(bx,by), C=(cx,cy), define the signed cross product:
 
 **`cross(A,B,C)=(bx−ax)(cy−ay)−(by−ay)(cx−ax)`.**
 
-Đây là định thức của hai vector **AB** và **AC**. Giá trị và dấu mang ý nghĩa:
+This is the determinant of vectors **AB** and **AC**. Its value and sign mean:
 
-| Giá trị | Kết luận | Diễn giải khi đi A→B→C |
+| Value | Conclusion | Interpretation walking A→B→C |
 |---|---|---|
-| **cross > 0** | C ở bên trái đường có hướng A→B | **Rẽ trái / CCW** |
-| **cross < 0** | C ở bên phải đường có hướng A→B | **Rẽ phải / CW** |
-| **cross = 0** | A,B,C thẳng hàng | Không có góc quay thực sự |
+| **cross > 0** | C is to the left of directed line A→B | **Left turn / CCW** |
+| **cross < 0** | C is to the right of directed line A→B | **Right turn / CW** |
+| **cross = 0** | A, B, C are collinear | No actual turn |
 
-Ví dụ A=(0,0), B=(4,0):
+Example A=(0,0), B=(4,0):
 
-- C=(2,3): cross = 4·3−0·2 = **12 > 0** ⇒ rẽ trái.
-- C=(2,−3): cross = 4·(−3) = **−12 < 0** ⇒ rẽ phải.
-- C=(2,0): cross = 0 ⇒ thẳng hàng.
+- C=(2,3): cross = 4·3−0·2 = **12 > 0** ⇒ left turn.
+- C=(2,−3): cross = 4·(−3) = **−12 < 0** ⇒ right turn.
+- C=(2,0): cross = 0 ⇒ collinear.
 
-**Không lấy giá trị tuyệt đối của cross** khi xét chiều quay: mất dấu sẽ không còn phân biệt trái và phải. Cross có thể được tính trực tiếp bằng phép cộng/trừ/nhân số nguyên, không cần `atan2`, `acos` hoặc số thực.
+**Do not take the absolute value of cross** when checking turn direction: losing the sign loses left vs. right. Cross can be computed using integer addition, subtraction, and multiplication without `atan2`, `acos`, or floating-point numbers.
 
-### Cross không phải độ dài hay khoảng cách
+### Cross Is Not Length or Distance
 
-Độ lớn `|cross(A,B,C)|` bằng **hai lần diện tích tam giác ABC**. Nhưng dấu mới là điều Graham scan cần để quyết định loại điểm. Bài toán không yêu cầu tính một góc theo độ.
+The magnitude `|cross(A,B,C)|` equals **twice the area of triangle ABC**. However, the sign is what Graham scan needs to decide which points to pop. The problem does not require computing an angle in degrees.
 
-Khi cần so sánh **hai điểm có cùng hướng cực** quanh pivot, ta dùng thêm **bình phương khoảng cách**:
+When comparing **two points along the same polar ray** from the pivot, we additionally use **squared distance**:
 
 **`dist²(P,A)=(ax−px)²+(ay−py)²`.**
 
-Không cần căn bậc hai: vì `sqrt` đơn điệu trên số không âm, so sánh dist² tương đương so sánh khoảng cách Euclid thật nhưng vẫn dùng số nguyên chính xác.
+No square root is needed: since `sqrt` is monotonic on non-negative numbers, comparing dist² is equivalent to comparing true Euclidean distance while staying in exact integer arithmetic.
 
-## 3. Chọn pivot: tại sao y nhỏ nhất rồi x nhỏ nhất?
+## 3. Choosing the Pivot: Why Minimum y Then Minimum x?
 
-Graham scan cần một điểm gốc P để sắp các điểm còn lại theo **góc cực** `θ=atan2(y−py,x−px)`. Một cách chọn thông dụng và tiện chứng minh là:
+Graham scan needs an origin point P to sort the remaining points by **polar angle** `θ=atan2(y−py,x−px)`. A standard choice that simplifies proofs is:
 
-**`P=argmin(y,x)`** — tối thiểu y, nếu hòa thì tối thiểu x.
+**`P=argmin(y,x)`** — minimum y, breaking ties by minimum x.
 
-Sau khi loại điểm trùng:
+After removing duplicates:
 
-- Với mọi điểm Q khác P, **Q.y≥P.y**.
-- Nếu Q.y=P.y thì **Q.x>P.x** vì P là điểm có x nhỏ nhất ở y thấp nhất.
-- Do đó mọi vector **PQ** nằm trong **nửa mặt phẳng phía trên**, với góc cực nằm trong **[0,π)**.
+- For every point Q distinct from P, **Q.y≥P.y**.
+- If Q.y=P.y, then **Q.x>P.x** because P has the smallest x among points with the lowest y.
+- Therefore every vector **PQ** lies in the **upper half-plane**, with polar angle in **[0,π)**.
 
-Đây là tính chất mấu chốt: **tất cả góc nằm trong một khoảng độ rộng nhỏ hơn 180°**, nên với hai điểm khác pivot, dấu của cross(P,A,B) xác định thứ tự góc một cách nhất quán:
+This is the key property: **all angles lie within an arc strictly narrower than 180°**, so for any two points distinct from the pivot, the sign of cross(P,A,B) consistently determines angular order:
 
-- **cross(P,A,B)>0** ⇒ góc của A **nhỏ hơn** góc của B.
-- **cross(P,A,B)<0** ⇒ góc của A **lớn hơn** góc của B.
-- **cross(P,A,B)=0** ⇒ chúng nằm trên **cùng một tia** từ P (vì không có tia đối diện hợp lệ tại cùng y thấp nhất).
+- **cross(P,A,B)>0** ⇒ angle of A is **smaller** than angle of B.
+- **cross(P,A,B)<0** ⇒ angle of A is **larger** than angle of B.
+- **cross(P,A,B)=0** ⇒ they lie on the **same ray** from P (since no opposite ray is possible at the lowest y).
 
-Điều này cho phép **sort bằng cross** mà không dùng floating point.
+This enables **sorting via cross** without floating-point arithmetic.
 
-### Cảnh báo: so sánh góc bằng cross không đúng cho pivot tùy ý
+### Warning: Angle Comparison via Cross Fails for Arbitrary Pivots
 
-Nếu chọn P tùy ý nằm giữa đám điểm, các vector có thể phủ đủ **360°**. Khi ấy quy tắc comparator “cross>0 ⇒ A trước B” **không tạo thứ tự toàn phần bắc cầu** trên cả vòng tròn. Một bộ sort có thể vi phạm contract của comparator hoặc trả thứ tự sai.
+If P is chosen arbitrarily inside a cloud of points, vectors can span a full **360°**. Then the comparator rule "cross>0 ⇒ A before B" **does not form a transitive total order** around the circle. Sorting can violate comparator contracts or produce a scrambled order.
 
-Trong trường hợp tổng quát, cần **phân chia nửa mặt phẳng** (half-plane/quadrant), rồi so bằng cross trong từng phần; hoặc chọn pivot như Graham scan để tất cả vector nằm trong một nửa mặt phẳng thích hợp.
+In the general case, you must **partition by half-plane** (half-plane/quadrant) before comparing via cross within each half; or choose the pivot as Graham scan does so every vector lies in one proper half-plane.
 
-**Không** lấy công thức comparator dùng pivot thấp nhất áp nguyên xi cho mọi điểm gốc.
+**Do not** reuse the lowest-pivot cross comparator verbatim for an arbitrary origin point.
 
-## 4. Xử lý các điểm cùng góc cực
+## 4. Handling Points with the Same Polar Angle
 
-Giả sử pivot P=(0,0), có các điểm A=(1,1), B=(2,2), C=(4,4). Cả ba nằm trên **cùng một tia 45°**.
+Suppose pivot P=(0,0), with points A=(1,1), B=(2,2), C=(4,4). All three lie on the **same 45° ray**.
 
-Chúng có:
+They satisfy:
 
 **`cross(P,A,B)=cross(P,B,C)=0`**,
 
-nhưng khoảng cách tới P lần lượt tăng dần. Nếu mục tiêu là **chỉ lấy các đỉnh cực trị**, điểm gần P hơn trên cùng tia **không thể** là đỉnh hull nằm ngoài cùng theo hướng đó; chỉ điểm **xa nhất** còn khả năng trở thành góc biên.
+while their distances to P increase. If the goal is **extreme vertices only**, points closer to P on the same ray **cannot** be the outermost hull vertex in that direction; only the **farthest** point can be a corner.
 
-Bản mã xử lý theo đúng hai bước:
+The code handles this in two exact steps:
 
-1. **Sort các điểm cùng góc theo dist² tăng dần**: gần trước, xa sau.
-2. Khi scan, nếu bộ ba gần nhất có **cross≤0**, pop điểm giữa. Với các điểm cùng tia, cross=0 nên các điểm gần lần lượt bị pop, điểm xa nhất được giữ.
+1. **Sort collinear same-ray points by ascending dist²**: nearer first, farther last.
+2. During the scan, whenever the last triple has **cross≤0**, pop the middle point. For points on the same ray, cross=0, so closer points are popped sequentially and the farthest point survives.
 
-Ví dụ:
+Example:
 
 ~~~text
 pivot: (0,0)
@@ -138,28 +138,28 @@ visit (4,4): cross=0 -> pop (2,2)
 stack: [(0,0),(4,4)]
 ~~~
 
-Điều này đúng với **hợp đồng bỏ các điểm nằm giữa trên một cạnh**.
+This matches the **contract of dropping intermediate collinear edge points**.
 
-### Không tự đổi điều kiện pop từ ≤0 sang <0
+### Do Not Blindly Change Pop Condition from ≤0 to <0
 
-Một số bài cần giữ **tất cả điểm trên biên**, không chỉ vertices. Khi đó việc đổi `cross≤0` thành `cross<0` ở Graham scan **chưa đủ trong mọi trường hợp**: cần xử lý đặc biệt **nhóm điểm cùng góc ở tia cuối**, all-collinear và cách sắp khoảng cách để output đúng thứ tự quanh biên.
+Some problems require keeping **all boundary points**, not just extreme corners. In that case, changing `cross≤0` to `cross<0` in Graham scan **is not sufficient in all cases**: special handling is needed for **the final ray's collinear group**, all-collinear inputs, and distance tie-breaking so output stays in proper boundary order.
 
-Bài hiện tại chọn chính sách **strictly convex vertices**: xóa các điểm trung gian collinear bằng `cross≤0`. Nếu đề muốn “mọi điểm nằm trên biên”, phải thay quy tắc và kiểm thử theo contract đó; đừng lặng lẽ tái sử dụng đầu ra này.
+This lesson chooses the **strictly convex vertices** policy: removing intermediate collinear points with `cross≤0`. If a problem wants "all points on the boundary", update the policy and test explicitly against that contract; do not silently reuse this output.
 
-## 5. Các bước Graham scan đầy đủ
+## 5. Complete Graham Scan Steps
 
-Đầu vào là n điểm nguyên. Thuật toán:
+Input is n integer points. Algorithm:
 
-1. **Kiểm tra dữ liệu và loại các tọa độ trùng nhau**. Một điểm có thể xuất hiện nhiều lần trong input, nhưng chỉ được xem là một vị trí hình học.
-2. Nếu có 0 hoặc 1 vị trí khác nhau, trả rỗng hoặc một điểm.
-3. **Chọn pivot** có y nhỏ nhất, nếu hòa thì x nhỏ nhất.
-4. **Sắp tất cả điểm còn lại theo góc cực tăng dần** quanh pivot; nếu cùng góc, **khoảng cách tới pivot tăng dần**.
-5. Tạo stack ban đầu chứa pivot.
-6. Lần lượt với mỗi điểm C đã sort:
-   - Khi stack có ít nhất hai điểm A,B ở cuối và **`cross(A,B,C)≤0`**, **pop B** (B không làm một góc rẽ trái thực sự).
-   - Dừng khi stack còn dưới hai điểm hoặc bộ ba cuối tạo rẽ trái **cross>0**.
+1. **Validate inputs and deduplicate identical coordinates.** A point can appear multiple times in input, yet represents only one geometric location.
+2. If there are 0 or 1 distinct locations, return empty or a single point.
+3. **Select pivot** with minimum y, breaking ties by minimum x.
+4. **Sort all remaining points by ascending polar angle** around the pivot; on equal angle, **ascending distance from pivot**.
+5. Initialize stack containing the pivot.
+6. For each sorted point C:
+   - While the stack has at least two points A, B at the top and **`cross(A,B,C)≤0`**, **pop B** (B does not make a strict left turn).
+   - Stop when the stack has fewer than two points or the last triple makes a strict left turn **cross>0**.
    - **Push C**.
-7. Stack cuối chứa danh sách đỉnh hull theo CCW, bắt đầu bằng pivot.
+7. The final stack holds the hull vertices in CCW order, starting with the pivot.
 
 Pseudocode:
 
@@ -192,11 +192,11 @@ GRAHAM(points):
     return stack
 ~~~
 
-**Bất biến trực giác:** sau mỗi lần push, các bước ngoặt liên tiếp trong stack đều là **rẽ trái nghiêm ngặt**. Những điểm khiến đường bao hiện tại gấp sang phải hoặc giữ một đoạn cạnh thẳng có điểm giữa bị loại.
+**Intuitive invariant:** after every push, consecutive turns along the stack are **strict left turns**. Points that bend the current hull right or sit in the middle of a straight edge are removed.
 
-### Mô phỏng hình vuông có điểm nội bộ
+### Trace on a Square with Interior and Edge Points
 
-Giả sử:
+Suppose:
 
 ~~~text
 (0,4) ---------------- (4,4)
@@ -207,148 +207,148 @@ Giả sử:
 (0,0) ---- (2,0) ---- (4,0)
 ~~~
 
-Có các góc và cả điểm nằm giữa cạnh/ở trong. Pivot=(0,0). Khi sort theo góc:
+We have corners plus edge/interior points. Pivot=(0,0). When sorted by angle:
 
-- Nhóm 0°: (2,0) đứng trước (4,0).
-- Khi (4,0) đến, cross((0,0),(2,0),(4,0))=0 ⇒ pop (2,0), giữ (4,0).
-- Khi đi dọc cạnh phải tới (4,4), điểm (4,2) cũng bị loại vì thẳng hàng ở cạnh.
-- Điểm trong (2,2) bị loại khi tạo rẽ phải hoặc thẳng hàng với những đỉnh bao.
-- Tại cạnh trên và cạnh trái, các điểm trung gian cũng không còn trong stack.
+- 0° ray: (2,0) precedes (4,0).
+- When (4,0) arrives, cross((0,0),(2,0),(4,0))=0 ⇒ pop (2,0), keep (4,0).
+- Walking up the right edge to (4,4), (4,2) is dropped as collinear on the edge.
+- Interior point (2,2) is dropped when forming right turns or collinear configurations with outer vertices.
+- Along the top and left edges, intermediate points are also removed from the stack.
 
-Kết quả:
+Result:
 
 **`[(0,0),(4,0),(4,4),(0,4)]`**.
 
-Đó là bốn **đỉnh cực trị**, không có (2,0), (4,2), (2,4), (0,2) hay (2,2) trong danh sách, mặc dù nhiều điểm trong số đó **nằm trên** bao lồi.
+These are the four **extreme vertices**; (2,0), (4,2), (2,4), (0,2), and (2,2) do not appear in the list, even though most of them **lie on** the convex hull.
 
-### Vì sao phải dùng while, không dùng if?
+### Why Use while Instead of if?
 
-Khi thêm một điểm mới C, nó có thể khiến **nhiều điểm cuối** của stack trở thành rẽ phải. Nếu chỉ pop một lần, góc cuối mới có thể vẫn không lồi. Vì vậy phải **lặp pop cho đến khi cross>0**, hoặc stack không đủ hai phần tử.
+Adding a single new point C can turn **multiple consecutive points** at the top of the stack into right turns. Popping only once can leave the final chain non-convex. Therefore, we must **loop popping until cross>0**, or until fewer than two points remain on the stack.
 
-Tổng số lần pop trong **toàn bộ** thuật toán vẫn O(n), bởi mỗi điểm được push đúng một lần và pop tối đa một lần. Vòng while lồng trong for **không làm bước scan thành O(n²)**.
+The total number of pops across the **entire** algorithm is still O(n), because each point is pushed once and popped at most once. The inner `while` loop **does not make the scan O(n²)**.
 
-## 6. Xem orientation như một quyết định hình học
+## 6. Viewing Orientation as a Geometric Decision
 
-Cho A,B đang ở hai vị trí cuối stack và C là điểm mới.
+Let A, B be the top two elements on the stack and C be the incoming point.
 
-### Trường hợp cross(A,B,C)>0
+### Case cross(A,B,C)>0
 
-A→B→C là rẽ trái. Đi qua B rồi tới C vẫn phù hợp biên CCW của hull đang xây. Ta **giữ B** và thêm C.
+A→B→C is a left turn. Going through B to C preserves the CCW convex boundary under construction. We **keep B** and push C.
 
-### Trường hợp cross(A,B,C)<0
+### Case cross(A,B,C)<0
 
-A→B→C tạo một chỗ lõm (*concave corner*) nếu ta giữ B trong đường bao CCW. B không còn là đỉnh trên phần biên tối ưu đang duyệt theo góc tăng. Pop B, xét C với đỉnh trước đó trên stack.
+A→B→C would create a *concave corner* if B remained on the CCW boundary. B can no longer be an extreme vertex on the outer envelope at the current polar sweep angle. Pop B and re-check C against the previous stack pair.
 
-### Trường hợp cross(A,B,C)=0
+### Case cross(A,B,C)=0
 
-A,B,C thẳng hàng. Với các điểm duyệt theo góc từ pivot, một điểm giữa trên biên không làm thay đổi hình dạng hull. Chính sách vertices-only loại B (với thứ tự góc và khoảng cách đã chọn). Việc này đặc biệt quan trọng khi dữ liệu có nhiều điểm trên một đường thẳng, nếu không đầu ra có thể chứa hàng nghìn “đỉnh” không cần thiết.
+A, B, C are collinear. When swept in polar angle order from the pivot, an intermediate point on a boundary edge does not alter the hull's shape. The vertices-only policy drops B (given our angle and distance tie-breaking order). This is especially important when data contains many collinear points; otherwise output could retain thousands of redundant "vertices".
 
-**Không chỉ dựa vào việc B nằm trên đoạn AC trong một bộ ba bất kỳ** mà bỏ kiểm tra thứ tự và bất biến scan. Đẳng thức cross=0 chỉ nói ba điểm thẳng hàng, chưa tự chứng minh B nằm **giữa** A và C nếu các điểm đầu vào được đưa vào một thứ tự tùy ý. Graham scan đảm bảo thứ tự cực và cách xử lý tie phù hợp nên phép pop collinear là đúng trong ngữ cảnh ấy.
+**Do not rely on B lying on segment AC in an arbitrary triple** without checking scan order and invariants. `cross=0` alone only means the three points are collinear, not automatically that B lies **between** A and C for arbitrarily ordered inputs. Graham scan guarantees polar order and proper tie-breaking so popping on collinear triples is valid in this context.
 
-## 7. Trường hợp suy biến: cần định nghĩa tường minh
+## 7. Degenerate Cases: Requiring Explicit Definitions
 
-### Không có điểm
+### Zero Points
 
-Input `[]` ⇒ bao lồi là **tập rỗng**, output `[]`. Không được gọi sort/pivot hay truy cập phần tử đầu khi n=0.
+Input `[]` ⇒ convex hull is the **empty set**, output `[]`. Never call sort/pivot or index the first element when n=0.
 
-### Chỉ có một vị trí
+### One Distinct Location
 
-Input `[(2,3),(2,3)]` có hai phần tử nhưng chỉ **một vị trí khác nhau**. Sau dedup, hull là:
+Input `[(2,3),(2,3)]` has two entries yet only **one distinct position**. After deduplication, the hull is:
 
 **`[(2,3)]`**.
 
-Diện tích bằng 0. Không tạo một đoạn thẳng độ dài 0 có hai đỉnh lặp.
+Area is 0. Do not fabricate a zero-length segment with two identical vertices.
 
-### Hai vị trí khác nhau
+### Two Distinct Locations
 
 Input `[(3,3),(0,0),(0,0)]` ⇒ hull:
 
 **`[(0,0),(3,3)]`**.
 
-Bài không tự nối hai điểm thành một đa giác có ba đỉnh giả. Thứ tự theo pivot y nhỏ nhất. Diện tích bằng 0.
+Do not turn two points into a fake three-vertex polygon. Ordered starting at minimum-y pivot. Area is 0.
 
-### Tất cả điểm thẳng hàng
+### All Points Collinear
 
 Input:
 
 **`[(-3,-3),(-1,-1),(0,0),(5,5),(2,2),(5,5)]`**.
 
-Mọi điểm nằm trên một đường; convex hull theo hình học là **đoạn thẳng** từ (-3,-3) tới (5,5). Kết quả vertices-only:
+Every point lies on one line; geometrically, the convex hull is the **segment** from (-3,-3) to (5,5). Vertices-only result:
 
 **`[(-3,-3),(5,5)]`**.
 
-Tương tự, nếu tất cả điểm trên một đường ngang, pivot chọn điểm x **nhỏ nhất** trên hàng có y bằng nhau; thuật toán giữ hai đầu mút x cực trị. Nếu đường dọc, pivot là điểm y nhỏ nhất và điểm cuối là y lớn nhất.
+Likewise, if all points lie on a horizontal line, the pivot picks the **smallest x** at that y, and the algorithm retains both x extremes. On a vertical line, the pivot is the smallest y and the last point is the largest y.
 
-### Điểm trùng với pivot hoặc điểm khác
+### Points Coinciding with the Pivot or Other Points
 
-Nếu không xóa bản sao trùng:
+If duplicates are not removed:
 
-- Góc của vector từ pivot tới chính nó **không được định nghĩa**.
-- Khoảng cách 0 có thể bị xem nhầm cùng tia với mọi điểm.
-- Output có thể lặp vertex, hoặc comparator vi phạm giả thiết tất cả điểm còn lại **khác pivot**.
+- The angle of the vector from the pivot to itself is **undefined**.
+- Distance 0 could be confused as collinear with every ray.
+- Output could contain duplicate vertices, or the comparator could break its assumption that all remaining points **differ from the pivot**.
 
-Vì vậy code xóa các cặp tọa độ trùng **trước khi xác định pivot và sắp góc**. Trong Java, `record Point(long x,long y)` cung cấp `equals/hashCode` theo giá trị tọa độ, phù hợp dùng `HashSet<Point>`.
+Hence the code removes duplicate coordinate pairs **before picking the pivot and sorting by angle**. In Java, `record Point(long x,long y)` provides value-based `equals/hashCode`, making `HashSet<Point>` convenient.
 
-### Không được giả định luôn có ba điểm khác nhau không thẳng hàng
+### Never Assume Three Non-Collinear Points Always Exist
 
-Nhiều lời giải Graham scan trên mạng push sẵn ba điểm rồi mới xét vòng lặp. Nếu n=0,1,2 hoặc all-collinear, chúng có thể đọc ngoài mảng, đưa ra đỉnh lặp hoặc trả một polygon không hợp lệ. Bản mã bắt đầu stack với **chỉ pivot**, rồi xử lý các điểm còn lại, nên xử lý tự nhiên cả số lượng nhỏ và trường hợp thẳng hàng.
+Many online Graham scan snippets unconditionally push three points before starting the loop. For n=0, 1, 2 or all-collinear inputs, those snippets can crash out of bounds, emit duplicate vertices, or return an invalid polygon. Our code initializes the stack with **only the pivot** and processes the rest uniformly, naturally handling small counts and collinearity.
 
-## 8. Tính chính xác số học: cross có thể overflow
+## 8. Arithmetic Exactness: Cross Can Overflow
 
-Công thức:
+Formula:
 
 **`cross(A,B,C)=(bx−ax)(cy−ay)−(by−ay)(cx−ax)`**.
 
-Nếu tọa độ là `int`, các hiệu có thể lớn gần 2³², và tích hai hiệu có thể lên đến gần 2⁶⁴. **Không thể** dùng `int` cho tích, và cũng **không an toàn tuyệt đối** khi chỉ ép các hiệu sang `long` nếu input cho phép toàn miền int 32-bit.
+If coordinates are `int`, differences can reach nearly 2³², and products of two differences can approach 2⁶⁴. Using `int` for products **fails**, and even casting differences to `long` is **not universally safe** across the full 32-bit `int` range.
 
-Bài này chủ động định nghĩa miền:
+This lesson explicitly defines the coordinate domain:
 
-**`−1.000.000.000≤x,y≤1.000.000.000`**.
+**`−1,000,000,000≤x,y≤1,000,000,000`**.
 
-Như vậy:
+Thus:
 
-- `|bx−ax|≤2·10⁹`; tương tự cho dy.
-- Mỗi tích hiệu có trị tuyệt đối **≤4·10¹⁸**.
-- Hiệu hai tích có trị tuyệt đối **≤8·10¹⁸**.
-- `Long.MAX_VALUE≈9,22·10¹⁸`.
+- `|bx−ax|≤2·10⁹`; similarly for dy.
+- Each product of differences has magnitude **≤4·10¹⁸**.
+- The difference of two products has magnitude **≤8·10¹⁸**.
+- `Long.MAX_VALUE≈9.22·10¹⁸`.
 
-Vì **8·10¹⁸ < 9,22·10¹⁸**, phép cross bằng `long` **an toàn** với mọi ba điểm trong miền đã cam kết.
+Because **8·10¹⁸ < 9.22·10¹⁸**, computing cross in `long` is **safe** for any three points in the stated domain.
 
-Tương tự, bình phương khoảng cách:
+Similarly, squared distance:
 
 **`dx²+dy²≤(2·10⁹)²+(2·10⁹)²=8·10¹⁸`**,
 
-cũng vừa `long`.
+also fits in `long`.
 
-### Đừng thay giới hạn input mà không đổi kiểu tính
+### Do Not Change Input Bounds Without Updating Arithmetic Types
 
-Nếu tọa độ được phép tới ±10¹², phép nhân các hiệu có thể vượt xa phạm vi long. Khi đó:
+If coordinates are allowed up to ±10¹², multiplying differences far exceeds `long`. In that case:
 
-- Dùng **`BigInteger`** để tính cross/dist² chính xác; hoặc
-- Dùng số học 128-bit nếu ngôn ngữ/hệ thống cho phép và kiểm soát miền; hoặc
-- Chứng minh một miền giới hạn mới nhỏ hơn có thể dùng long.
+- Use **`BigInteger`** for exact cross/dist²; or
+- Use 128-bit arithmetic if supported by the language/platform and bounds are proven; or
+- Prove a smaller bound where `long` remains safe.
 
-**Không** “sửa nhanh” bằng `double` cho orientation với số nguyên cực lớn: double chỉ có khoảng 53 bit chính xác của phần nguyên, nên các tích gần nhau có thể bị làm tròn thành bằng nhau hoặc đảo dấu, làm sai phép sắp góc và pop đỉnh.
+**Do not** "quick-fix" large-integer orientation with `double`: `double` has only ~53 bits of integer precision, so nearby large products round to equality or flip sign, corrupting polar sorting and stack pops.
 
-### Diện tích theo shoelace cần xử lý riêng
+### Polygon Area via Shoelace Requires Separate Handling
 
-Với một hull các đỉnh `v₀,...,v_{h−1}` đi CCW, hai lần **diện tích có hướng**:
+For a hull of vertices `v₀,...,v_{h−1}` in CCW order, twice the **signed area** is:
 
-**`area2=Σ_{i=0}^{h−1}(xᵢ y_{i+1}−yᵢ x_{i+1})`**, trong đó `v_h=v₀`.
+**`area2=Σ_{i=0}^{h−1}(xᵢ y_{i+1}−yᵢ x_{i+1})`**, where `v_h=v₀`.
 
-Nếu h<3, diện tích bằng 0. Với hull CCW không suy biến, area2>0; diện tích thật là **area2/2**.
+If h<3, area is 0. For a non-degenerate CCW hull, area2>0; true area is **area2/2**.
 
-Bản Java tính **`BigInteger area2`** thay vì cộng từng giá trị shoelace vào long, để không phụ thuộc vào tổng trung gian của rất nhiều cạnh. Hàm này **khác** phép cross của đúng ba điểm dùng trong comparator và stack. Mục tiêu là đảm bảo phép kiểm diện tích vẫn chính xác ngay cả khi số cạnh lớn.
+The Java code computes **`BigInteger area2`** instead of accumulating shoelace terms in `long`, avoiding overflow on sums across many edges. This helper is **distinct** from the three-point cross used in the comparator and stack. The goal is guaranteeing exact area verification even for large vertex counts.
 
-### Không nhầm thứ tự tọa độ
+### Do Not Confuse Coordinate Order
 
-Graham scan dùng `Point(x,y)`, còn mảng lưới thường dùng `grid[row][col]`. Nếu dữ liệu là cặp (row,col), cần quyết định chuyển về x=col,y=row. Đảo vị trí có thể đổi pivot, chiều quay và output. Luôn thống nhất **trục tọa độ hệ Descartes với y tăng lên trên** khi diễn giải dấu cross là CCW.
+Graham scan uses `Point(x,y)`, while 2D grid arrays often use `grid[row][col]`. If inputs are `(row,col)`, explicitly map x=col and y=row. Swapping them alters the pivot, turn direction, and output. Always align with a **Cartesian system with y increasing upward** when interpreting positive cross as CCW.
 
-Trong màn hình, nhiều API có y tăng **xuống dưới**; công thức toán học vẫn cho cùng định thức trên cặp số (x,y), nhưng “rẽ trái trên màn hình” nhìn trực quan sẽ bị phản chiếu. Nếu ứng dụng vẽ màn hình, phải chú thích hoặc đổi trục/chiều output.
+In screen rendering, many APIs increase y **downward**; the mathematical formula gives the same determinant on `(x,y)` pairs, yet visual "left turn on screen" appears reflected. If rendering on screen, document or transform axes/winding accordingly.
 
-## 9. Sắp góc bằng comparator không dùng atan2
+## 9. Sorting Angles with a Comparator Without atan2
 
-Với pivot P chọn đúng chuẩn, xây comparator:
+With the pivot P selected properly, construct the comparator:
 
 ~~~text
 compare(a,b):
@@ -362,109 +362,109 @@ compare(a,b):
     return compare(da,db)  // near first, far last
 ~~~
 
-Trong Java, comparator cần trả số âm/dương/0 theo thứ tự. Không dùng `(int)(da−db)`:
+In Java, a comparator must return negative/positive/0 according to ordering. Do not write `(int)(da−db)`:
 
-- Hiệu `da−db` có thể lớn hơn int, ép int **tràn** và làm comparator sai.
-- Số âm/dương của long khi trừ cũng có thể tràn nếu không chứng minh miền.
-- Dùng **`Long.compare(da,db)`** an toàn.
+- `da−db` can exceed `int`, causing a narrowing cast to **overflow** and corrupt sorting.
+- Subtracting two `long` values can also overflow unless bounds are proven.
+- Use **`Long.compare(da,db)`** safely.
 
-Bản mã còn có so sánh `x` và `y` làm tie-break cuối để comparator có thứ tự xác định, dù sau dedup, hai điểm khác nhau trên cùng tia không thể đồng thời có cùng khoảng cách thật tới pivot.
+The code also includes x and y comparisons as a final tie-breaker for a deterministic total order, even though after deduplication two distinct points on the same ray cannot have identical true distances from the pivot.
 
-### Vì sao không sort bằng `Math.atan2`?
+### Why Not Sort Using `Math.atan2`?
 
-Có thể tính góc và sort theo double khi số nhỏ, nhưng:
+One can compute angles in `double` for small coordinates, yet:
 
-- Không cần phép lượng giác, tốn CPU hơn.
-- Số thực có thể làm hai hướng rất gần trở nên bằng nhau do làm tròn.
-- Với điểm rất lớn hoặc gần collinear, sai số ở góc có thể làm thứ tự sai.
-- Khi kiểm góc 0/π hoặc cách chuẩn hóa [-π,π], cần xử lý wrap-around.
+- Unnecessary trigonometry costs more CPU.
+- Floating-point rounding can collapse two very close directions to equal.
+- For large coordinates or near-collinear rays, angle rounding can invert order.
+- Near 0/π boundaries or [-π,π] normalization, wrap-around edge cases require care.
 
-Dùng **orientation với kiểu nguyên đủ lớn** giúp bảo đảm thứ tự chính xác trên miền nguyên có giới hạn. Chỉ dùng cách comparator cross nêu trên khi pivot thật sự là **điểm thấp nhất rồi trái nhất**; với pivot khác cần phân nửa mặt phẳng trước.
+Using **orientation with wide-enough integers** guarantees exact ordering over the bounded integer domain. Use the cross comparator above only when the pivot is genuinely the **lowest-then-leftmost point**; for other pivots, partition by half-plane first.
 
-### Tại sao sort không tạo vòng thứ tự mâu thuẫn?
+### Why Does Sorting Not Create Circular Contradictions?
 
-Do mọi vector Q−P có y≥0 và nếu y=0 thì x>0, chúng đều nằm trong một cung góc `[0,π)`. Với hai vector trong miền này, dấu của định thức chính là thứ tự góc. Cung có chiều dài nhỏ hơn π nên comparator không bị hiện tượng A trước B, B trước C, C trước A do xoay trọn 360°. Các điểm cùng tia được sort bằng khoảng cách tăng, tạo một thứ tự bắc cầu.
+Because every vector Q−P has y≥0 and if y=0 then x>0, all vectors lie in the half-open angular range `[0,π)`. For any two vectors in this range, the determinant sign matches angular order. Since the span is strictly less than π, the comparator cannot exhibit circular A<B, B<C, C<A cycles over 360°. Same-ray points are ordered by increasing distance, yielding a strict transitive order.
 
-Nếu dữ liệu là `double` thay vì int/long, còn phải xử lý điểm bằng nhau về tọa độ thực, epsilon và sai số số học; các chứng minh chính xác này dựa trên **tọa độ nguyên** và cross nguyên không overflow.
+If coordinates are `double` instead of `int/long`, floating-point equality, epsilons, and rounding error complicate sorting; these exact proofs rely on **integer coordinates** and overflow-free integer cross products.
 
-## 10. Bất biến và chứng minh tính đúng
+## 10. Invariants and Proof of Correctness
 
-### 10.1. Pivot là đỉnh cực trị
+### 10.1. The Pivot Is an Extreme Vertex
 
-P có y nhỏ nhất trong toàn bộ input, nên không thể nằm **bên trong** một đa giác có tất cả các đỉnh ở y≥P.y mà không chạm biên dưới. Nếu có nhiều điểm cùng y nhỏ nhất, chọn x nhỏ nhất làm P là **đầu mút** của phần đáy. Vậy P thuộc tập đỉnh cực trị của bao lồi, trừ khi tập chỉ có một vị trí.
+P has the minimum y across the entire input, so it cannot lie **strictly inside** any polygon whose vertices all satisfy y≥P.y without touching the bottom boundary. Among points sharing minimum y, choosing minimum x puts P at the **left endpoint** of the bottom edge. Thus P belongs to the hull's extreme vertices (unless there is only one distinct point).
 
-### 10.2. Sau sort, thứ tự các tia quanh P là CCW
+### 10.2. After Sorting, Rays Around P Are Ordered CCW
 
-Với mọi Q≠P, vector PQ có góc cực trong [0,π). Comparator orientation sắp các tia theo thứ tự góc không giảm và cùng góc theo khoảng cách tăng. Vì vậy thuật toán scan xét các điểm theo một đường quét quay **một chiều CCW** quanh P, không nhảy lùi góc.
+For every Q≠P, vector PQ has polar angle in [0,π). The orientation comparator orders rays in non-decreasing angular order and orders same-ray points by increasing distance. Therefore the scan visits points in a **single CCW angular sweep** around P without moving backward in angle.
 
-### 10.3. Bất biến stack
+### 10.3. Stack Invariant
 
-Sau khi xử lý một tiền tố của dãy điểm đã sort, stack là đường biên lồi đang hình thành của các điểm đã xét, đi từ P theo hướng CCW, và mọi bộ ba đỉnh liên tiếp ở stack có **cross>0** (trừ khi stack có ít hơn ba điểm).
+After processing any prefix of the sorted sequence, the stack forms the partial CCW convex boundary of the processed points starting at P, and every consecutive triple on the stack satisfies **cross>0** (whenever the stack has at least three points).
 
-Khi thêm C:
+When adding C:
 
-- Nếu bộ ba cuối A,B,C có cross>0, giữ B không tạo góc lõm.
-- Nếu cross≤0, B không còn có thể là một **đỉnh góc cần thiết** trên phần hull đang được hoàn thiện: nó nằm về phía trong/được thay bởi đường nối tới C, hoặc nằm giữa trên một đoạn thẳng theo quy tắc vertices-only.
-- Pop B rồi tiếp tục xét cặp trước đó, vì C có thể che khuất **nhiều đỉnh cuối**.
+- If the top triple A, B, C has cross>0, keeping B creates no concave corner.
+- If cross≤0, B can no longer be a **necessary corner vertex** on the active hull: it lies inside/is bypassed by the segment to C, or lies strictly inside a collinear edge under the vertices-only rule.
+- Pop B and continue checking the previous stack pair, since C can hide **multiple trailing vertices**.
 
-Khi kết thúc, không còn góc rẽ phải hoặc góc thẳng giữa các đỉnh liên tiếp của đường bao. Thứ tự góc từ P bảo đảm ta đã xét các hướng cực và những điểm không bị loại là các **điểm ngoài cùng** cần để tạo convex hull.
+At termination, no right turns or straight angles remain between consecutive boundary vertices. Polar order from P guarantees all extreme directions were swept and the surviving points are the exact **outermost corners** forming the convex hull.
 
-### 10.4. Tại sao một điểm bị pop không quay lại?
+### 10.4. Why Can a Popped Point Never Return?
 
-Một điểm B bị pop khi có hai điểm A,C tạo góc không trái. Trong quá trình xây đường bao với thứ tự góc đang tăng, B không còn là đỉnh cực trị cần thiết giữa A và C; việc thêm điểm ở góc lớn hơn chỉ có thể **bỏ thêm** các đỉnh đã giữ, không thể khiến B trở lại thành một góc ngoài cần thiết. Do đó thuật toán không cần tái chèn B.
+A point B is popped when two points A and C form a non-left turn. During construction in increasing angular order, B is no longer an extreme vertex needed between A and C; subsequent points at larger angles can only **remove additional** retained vertices and can never make B an outer corner again. Thus B never needs to be reconsidered.
 
-Đây là nội dung quan trọng của Graham scan: stack không chứa mọi điểm đã đi qua, mà chỉ chứa những **ứng viên đỉnh cực trị** chưa bị chứng minh là không cần thiết.
+This is the essence of Graham scan: the stack does not hold every visited point, only **extreme vertex candidates** not yet proven redundant.
 
-### 10.5. Vì sao kết quả là hull nhỏ nhất?
+### 10.5. Why Is the Result the Smallest Convex Hull?
 
-Tập các đỉnh còn lại sau scan xác định một đa giác lồi CCW chứa các điểm đã duyệt; mọi điểm bị loại đều nằm trong hoặc trên bao xác định bởi các điểm giữ lại theo quá trình cập nhật. Vì các đỉnh kết quả đều là điểm gốc, đa giác kết quả là một tập lồi chứa toàn bộ đầu vào. Mặt khác, mọi tập lồi chứa đầu vào bắt buộc chứa những đỉnh này và mọi đoạn nối chúng. Do đó đa giác trả là **bao lồi nhỏ nhất** của tập ban đầu.
+The vertices remaining after the scan form a CCW convex polygon containing all scanned points; every discarded point lies inside or on the hull formed by the retained points at the step it was discarded. Since all output vertices come from the input, the resulting polygon is a convex set containing the entire input. Conversely, any convex set containing the input must contain these extreme vertices and all segments between them. Hence the returned polygon is the **smallest convex hull** of the input set.
 
-Các trường hợp 0/1/2 vị trí khác nhau và tất cả collinear được xử lý đúng theo hợp đồng suy biến, nên không cần dựng một đa giác ảo có diện tích dương.
+Cases with 0, 1, or 2 distinct points and all-collinear sets are handled cleanly under the degeneracy contract without inventing fake positive-area polygons.
 
-### 10.6. Tổng số lần pop là tuyến tính
+### 10.6. Total Pops Are Linear
 
-Mỗi điểm được push **một lần**. Một khi bị pop, điểm không được push lại. Vì thế toàn bộ quá trình có không quá O(n) push và O(n) pop, dù vòng while nằm trong vòng for. Các phép orientation/dist² đều O(1) trên miền tọa độ long đã giới hạn.
+Each point is pushed **once**. Once popped, it is never pushed again. Thus the entire scan performs at most O(n) pushes and O(n) pops, despite the `while` loop nested inside the `for` loop. Each orientation/dist² test is O(1) on the bounded `long` domain.
 
-## 11. Độ phức tạp theo số điểm
+## 11. Complexity in Number of Points
 
-Gọi n là **số điểm đầu vào**, u là **số tọa độ khác nhau** sau khi loại trùng, h là **số đỉnh hull** cuối.
+Let n be the **number of input points**, u be the **number of distinct coordinates** after deduplication, and h be the **number of final hull vertices**.
 
-| Công đoạn | Thời gian | Bộ nhớ phụ |
+| Stage | Time | Auxiliary Space |
 |---|---:|---:|
-| Kiểm tra tọa độ và xóa trùng bằng HashSet | **O(n)** kỳ vọng | O(u) |
-| Chọn pivot | O(u) | O(1) |
-| Sắp góc cực u−1 điểm | **O(u log u)** | Tùy sort; trong Java có thêm bộ đệm |
-| Scan bằng stack | O(u) | O(u) |
-| Đưa h đỉnh ra output | O(h) | O(h) |
-| Tính area2 theo shoelace | O(h) phép tính số lớn | O(1) đối tượng tích lũy, không tính chi phí số bit |
-| Tổng Graham scan | **O(n + u log u)** kỳ vọng | **O(u)** |
+| Coordinate validation and deduplication via HashSet | **O(n)** expected | O(u) |
+| Pivot selection | O(u) | O(1) |
+| Polar-angle sort of u−1 points | **O(u log u)** | Sort-dependent; Java uses temporary buffer |
+| Stack scan | O(u) | O(u) |
+| Outputting h vertices | O(h) | O(h) |
+| Computing area2 via shoelace | O(h) BigInteger ops | O(1) accumulator, excluding bit cost |
+| Total Graham scan | **O(n + u log u)** expected | **O(u)** |
 
-Với u≤n, cận thường viết **`O(n log n)`** thời gian và **`O(n)`** bộ nhớ. Phần sort là nút thắt chính; scan không nhân lên thành O(n²). Nếu input đã sort theo góc đúng hoặc có cấu trúc đặc biệt, có thể giảm chi phí sort, nhưng đây không phải giả định của bài.
+Since u≤n, bounds are typically written **`O(n log n)`** time and **`O(n)`** space. Sorting is the bottleneck; the scan does not degrade to O(n²). If inputs arrive pre-sorted by angle or structured specially, sorting cost can drop, though that is not assumed here.
 
-### Lower bound so sánh
+### Comparison Lower Bound
 
-Trong mô hình các thuật toán dựa trên so sánh và input tọa độ tổng quát, bài bao lồi có cận dưới **Ω(n log n)** trong những trường hợp tiêu chuẩn, nên O(n log n) của Graham scan là tối ưu về bậc trong mô hình ấy. Một số mô hình tọa độ nguyên hữu hạn cho phép cấu trúc hoặc thuật toán đặc biệt vượt cận so sánh; không khẳng định mọi dạng convex hull trên mọi mô hình tính toán đều buộc n log n.
+In comparison-based models with general coordinates, convex hull has an **Ω(n log n)** lower bound in standard settings, so Graham scan's O(n log n) is asymptotically optimal in that model. Certain bounded-integer models allow specialized structures beating comparison bounds; do not claim every convex hull variant across all computation models requires n log n.
 
-### Nếu chỉ cần diện tích hoặc chu vi?
+### What If Only Area or Perimeter Is Needed?
 
-Tính hull trước rồi dùng shoelace cho diện tích, hoặc cộng độ dài cạnh để tính chu vi. Với h≥3, chu vi là tổng `sqrt(dx²+dy²)` cho các cạnh khép kín; với hull là đoạn thẳng, “chu vi của đa giác suy biến” không có một quy ước thống nhất — một số bài lấy 2 lần độ dài đoạn, một số chỉ quan tâm độ dài đoạn. Phải đọc đề trước khi xuất chu vi cho h≤2.
+Build the hull first, then apply shoelace for area or sum edge lengths for perimeter. For h≥3, perimeter is the sum of `sqrt(dx²+dy²)` around the closed edges; for a line-segment hull, "perimeter of a degenerate polygon" has no universal convention — some problems take twice the segment length, others only the segment length. Check the specification before returning perimeter for h≤2.
 
-## 12. Java 17+ hoàn chỉnh: Graham scan có kiểm tra số học
+## 12. Complete Java 17+: Graham Scan with Arithmetic Checks
 
-Bản cài dưới đây sử dụng:
+This implementation provides:
 
-- `record Point(long x,long y)`: điểm có giá trị tọa độ, tự có `equals/hashCode` cho loại trùng.
-- `cross(a,b,c)`: định thức long chính xác dưới miền **[−10⁹,10⁹]**.
-- `squaredDistance`: dùng long chính xác trên cùng miền.
-- `graham`: kiểm dữ liệu, dedup, pivot, polar-angle sort, stack và loại các đỉnh có cross≤0.
-- `doubledArea`: tính hai lần diện tích bằng **BigInteger** từ các đỉnh đã có thứ tự CCW.
-- `containsOrOn`: kiểm một điểm nằm trong hoặc trên hull bằng các nửa mặt phẳng; tách rõ trường hợp 0/1/2 điểm.
-- `andrewOracle`: một cài đặt độc lập của **Andrew monotone chain**, dùng để đối chiếu trong test, **không** phải cách mà `graham` tính hull.
-- `randomizedChecks`: kiểm nhiều tập điểm với seed cố định, so danh sách đỉnh chuẩn hóa từ hai thuật toán, kiểm các điểm đầu vào đều nằm trong hoặc trên hull và mọi góc của polygon cuối đều rẽ trái nghiêm ngặt.
+- `record Point(long x,long y)`: value-based point with automatic `equals/hashCode` for deduplication.
+- `cross(a,b,c)`: exact `long` determinant within **[−10⁹,10⁹]**.
+- `squaredDistance`: exact `long` within the same domain.
+- `graham`: validates input, deduplicates, picks pivot, sorts by polar angle, scans with stack, and drops vertices with cross≤0.
+- `doubledArea`: computes twice signed area in **BigInteger** from CCW hull vertices.
+- `containsOrOn`: checks whether a point lies inside or on the hull via half-planes; handles 0/1/2-point hulls explicitly.
+- `andrewOracle`: an independent implementation of **Andrew's monotone chain**, used for test verification, **not** how `graham` computes the hull.
+- `randomizedChecks`: tests multiple seeded random point sets, comparing canonicalized vertex lists from both algorithms, verifying every input point lies inside or on the hull, and checking every polygon corner makes a strict left turn.
 
-**Hợp đồng dữ liệu:** mọi tọa độ x/y của điểm đầu vào và điểm truy vấn phải trong [−10⁹,10⁹]. Tọa độ ngoài miền bị từ chối để tránh khẳng định sai rằng phép orientation long luôn an toàn. Không giữ các điểm collinear nằm giữa biên. Kết quả không lặp pivot ở cuối. Nếu nhiều points trùng một tọa độ, chúng được gộp làm một.
+**Data contract:** every x/y coordinate of input and query points must lie in [−10⁹,10⁹]. Out-of-bounds coordinates are rejected rather than falsely claiming `long` orientation is always safe. Intermediate collinear edge points are excluded. Output does not repeat the pivot at the end. Coincident input points are merged into one.
 
-Lưu mã thành **`GrahamScanDemo.java`**:
+Save code as **`GrahamScanDemo.java`**:
 
 ~~~java
 import java.math.BigInteger;
@@ -841,14 +841,14 @@ public final class GrahamScanDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or higher**:
 
 ~~~bash
 javac -encoding UTF-8 GrahamScanDemo.java
 java GrahamScanDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Empty: hull=[], area2=0
@@ -866,133 +866,133 @@ Contains square: inside=true, boundary=true, outside=false
 Random cross-checks: 2000 PASS
 ~~~
 
-### Đối chiếu từng ví dụ
+### Walkthrough of Each Example
 
-**Empty**: không có input point; output rỗng và area2=0.
+**Empty**: zero input points; empty output and area2=0.
 
-**Single**: hai bản sao của (2,3) bị gộp thành một điểm; hull có đúng một vertex.
+**Single**: two copies of (2,3) merge into one point; hull has a single vertex.
 
-**Two**: hai vị trí khác nhau cho đoạn thẳng. Pivot (0,0) có y thấp hơn (3,3); không dựng polygon có diện tích.
+**Two**: two distinct locations produce a segment. Pivot (0,0) has lower y than (3,3); no area polygon is fabricated.
 
-**Triangle**: (0,0), (4,0), (2,4) tạo tam giác CCW; các điểm (2,1), (1,1) nằm trong nên không làm đỉnh. Diện tích tam giác thật bằng **16/2=8**.
+**Triangle**: (0,0), (4,0), (2,4) form a CCW triangle; interior points (2,1), (1,1) are excluded as vertices. True triangle area is **16/2=8**.
 
-**Square**: giữ đúng bốn góc; xóa điểm giữa cạnh và điểm nằm trong, kể cả bản sao các góc. `area2=32` nên diện tích hình vuông là 16.
+**Square**: keeps only the four corners; removes edge-midpoints and interior points, including duplicate corners. `area2=32`, so square area is 16.
 
-**Collinear**: điểm thẳng hàng kể cả bản sao bị rút về hai đầu mút. Không có “đa giác lồi” diện tích dương.
+**Collinear**: collinear points including duplicates collapse to the two endpoints. No positive-area "convex polygon" is produced.
 
-**Negative**: tọa độ âm không làm thay đổi công thức orientation. Pivot là (−1,−3); các đỉnh trả theo CCW và area2=55, tức diện tích hình học 27,5.
+**Negative**: negative coordinates do not alter the orientation formula. Pivot is (−1,−3); vertices are returned CCW with area2=55, i.e., geometric area 27.5.
 
-**MaxBounds**: kiểm miền tọa độ ±10⁹, các phép cross và dist² vẫn trong `long`; shoelace dùng BigInteger. `area2=8·10¹⁸` nên diện tích hình vuông là `4·10¹⁸`.
+**MaxBounds**: tests coordinate bounds ±10⁹; cross and dist² remain within `long`, while shoelace uses BigInteger. `area2=8·10¹⁸`, so square area is `4·10¹⁸`.
 
-**HorizontalLine/VerticalLine**: hai hướng thẳng hàng dễ làm lộ lỗi comparator: khi cùng y, pivot phải chọn x nhỏ nhất; khi cùng x, pivot chọn y nhỏ nhất. Cả hai trả đúng hai điểm cực trị.
+**HorizontalLine/VerticalLine**: two collinear orientations that expose comparator bugs: at equal y, pivot picks smallest x; at equal x, pivot picks smallest y. Both return exact extreme endpoints.
 
-**ConcavePoints**: các điểm nằm lõm trong biên không tạo thêm vertex; hull là bốn góc hình vuông 5×5, area2=50.
+**ConcavePoints**: points forming an inner indentation do not add vertices; hull is the four corners of the 5×5 square, area2=50.
 
-**Contains square**: điểm (2,2) trong, điểm (4,2) trên biên và điểm (5,2) ngoài. API dùng **inclusive boundary**, khác với yêu cầu “strictly inside” trong một số bài.
+**Contains square**: (2,2) is inside, (4,2) on boundary, and (5,2) outside. The API uses **inclusive boundary**, differing from "strictly inside" in some problems.
 
-**Random cross-checks**: chương trình chạy 2000 input ngẫu nhiên có các kiểu phân bố thường, all-collinear, nhiều tọa độ lặp ở ba mức −10⁹/0/10⁹, rồi so với Andrew. Dòng PASS chỉ được in nếu không có phép kiểm nào ném AssertionError.
+**Random cross-checks**: the program runs 2,000 random inputs spanning general distributions, all-collinear sets, and repeated extremes at −10⁹/0/10⁹, comparing against Andrew's monotone chain. PASS prints only if no check throws `AssertionError`.
 
-## 13. Vì sao cần oracle độc lập Andrew monotone chain?
+## 13. Why Use Andrew's Monotone Chain as an Independent Oracle?
 
-Nếu chỉ chạy Graham scan hai lần rồi so kết quả, một bug trong comparator hoặc điều kiện pop sẽ lặp lại ở cả hai lần. Một oracle hữu ích nên có **cơ chế lựa chọn khác**.
+Running Graham scan twice and comparing results would repeat any bug in the comparator or pop condition. A good oracle should use **a different selection mechanism**.
 
-**Andrew monotone chain** không sort theo góc cực. Nó:
+**Andrew's monotone chain** does not sort by polar angle. It:
 
-1. Loại trùng và sort điểm theo **x tăng, rồi y tăng**.
-2. Duyệt từ trái sang phải tạo **lower hull**, pop khi không rẽ trái.
-3. Duyệt từ phải sang trái tạo **upper hull**, pop khi không rẽ trái.
-4. Bỏ các endpoint bị lặp giữa hai chuỗi, ghép lower+upper.
-5. Nếu muốn đối chiếu đúng với hợp đồng của Graham, **xoay vòng danh sách** để điểm bắt đầu là (y thấp nhất, x thấp nhất).
+1. Deduplicates and sorts points by **ascending x, then ascending y**.
+2. Scans left to right to build the **lower hull**, popping when not turning strictly left.
+3. Scans right to left to build the **upper hull**, popping when not turning strictly left.
+4. Drops the duplicated endpoints between both chains and concatenates lower + upper.
+5. To match Graham's output contract exactly, **rotates the list** so it starts at (lowest y, then lowest x).
 
-Cả hai thuật toán đều có cận O(n log n) do sort, nhưng **quy tắc sort khác hẳn**. Vì vậy việc hai danh sách đỉnh chuẩn hóa trùng nhau là một kiểm tra mạnh cho cách sắp góc và kiểm soát collinear.
+Both algorithms share the O(n log n) bound from sorting, yet **their sorting rules differ completely**. Thus agreement between both normalized vertex lists strongly validates angular sorting and collinearity handling.
 
-### Vì sao phải chuẩn hóa trước khi so hai danh sách?
+### Why Normalize Before Comparing Two Lists?
 
-Graham bắt đầu từ điểm có y thấp nhất rồi x thấp nhất. Andrew thường trả một danh sách bắt đầu từ điểm **x nhỏ nhất**, rồi theo CCW. Với cùng một đa giác, các list có thể khác thứ tự bắt đầu mặc dù tập đỉnh giống nhau.
+Graham starts at lowest y then lowest x. Andrew normally returns a list starting at **smallest x**, continuing CCW. For the same polygon, the lists can start at different vertices despite having the exact same vertex cycle.
 
-Không được báo sai chỉ vì:
+Do not report a false mismatch just because:
 
 ~~~text
 Graham: [(0,0),(4,0),(4,4),(0,4)]
 Andrew: [(0,0),(4,0),(4,4),(0,4)]
 ~~~
 
-đã trùng ở ví dụ đơn giản, nhưng ở hình không đối xứng hai pivot có thể khác. Khi đối chiếu, phải:
+happens to match in a simple square, whereas on asymmetric shapes the two starting vertices can differ. When comparing, you must:
 
-- Đảm bảo **cùng chính sách** bỏ các điểm giữa cạnh.
-- Đảm bảo **cùng chiều CCW**.
-- Xoay danh sách theo pivot chuẩn.
-- So từng cặp tọa độ tương ứng.
+- Enforce the **same policy** for dropping intermediate edge points.
+- Enforce the **same CCW order**.
+- Rotate the list to the canonical pivot.
+- Compare corresponding coordinate pairs.
 
-Bản `andrewOracle` làm bước xoay này trước khi so. Với hull 1–2 điểm, quy tắc degeneracy cũng được thống nhất.
+`andrewOracle` performs that rotation before comparison. For 1–2 point hulls, degeneracy conventions are aligned as well.
 
-### Kiểm từng điểm có nằm trong hull
+### Checking Every Point Lies Inside the Hull
 
-Chỉ so vertex list không đủ để phát hiện lỗi trong một oracle chung. Ta kiểm thêm mỗi điểm đầu vào có nằm trong hoặc trên polygon trả về hay không.
+Comparing vertex lists alone will not catch bugs shared by a flawed oracle. We also verify that every input point lies inside or on the returned polygon.
 
-Với hull CCW có h≥3, một điểm Q nằm trong hoặc trên polygon lồi khi:
+For a CCW hull with h≥3, a point Q lies inside or on the convex polygon when:
 
-**`cross(v_i,v_{i+1},Q)≥0` cho mọi cạnh i**,
+**`cross(v_i,v_{i+1},Q)≥0` for every edge i**,
 
-trong đó cạnh cuối nối về cạnh đầu. Đây là phép kiểm bằng giao các **nửa mặt phẳng bên trái** của các cạnh đa giác lồi CCW.
+including the closing edge back to the start. This checks the intersection of the **left half-planes** of the CCW convex edges.
 
-Với hull chỉ có 2 điểm A,B, phải kiểm Q **thẳng hàng và nằm trong đoạn AB**:
+For a 2-point hull A, B, check that Q is **collinear and lies on segment AB**:
 
-**`cross(A,B,Q)=0`** và tọa độ Q nằm trong các khoảng [minAxBx,maxAxBx], [minAyBy,maxAyBy].
+**`cross(A,B,Q)=0`** and Q's coordinates fall inside [minAxBx,maxAxBx] and [minAyBy,maxAyBy].
 
-Với hull một điểm, Q phải bằng đúng điểm ấy; với hull rỗng, không có điểm nào nằm trong.
+For a 1-point hull, Q must equal that point; for an empty hull, no points exist.
 
-**Không áp công thức nửa mặt phẳng h≥3 cho hull 1 hoặc 2 điểm** rồi coi các trường hợp ấy là đa giác thông thường.
+**Never apply the h≥3 half-plane formula to 1- or 2-point hulls** as if they were general polygons.
 
-## 14. Test theo thuộc tính (property-based testing)
+## 14. Property-Based Testing
 
-Một bộ test tốt cho Graham scan không chỉ gồm các ví dụ hình vuông. Dưới đây là những thuộc tính **bất biến** để kiểm trên nhiều tập điểm nhỏ sinh ngẫu nhiên.
+A thorough test suite for Graham scan goes beyond square examples. Below are **invariant** properties to check on many small randomly generated point sets.
 
-### 14.1. Bất biến về tập điểm và thứ tự
+### 14.1. Point-Set and Ordering Invariants
 
-- Mỗi vertex output phải là **một vị trí có thật trong input**.
-- Không có vertex trùng tọa độ trong output.
-- Pivot luôn là điểm đầu khi hull không rỗng.
-- Với h≥3, mọi bộ ba đỉnh liên tiếp kể cả qua vòng khép kín phải có **cross>0**.
-- Với h≤2, diện tích =0 và các điểm đầu vào thuộc đoạn/điểm tương ứng.
-- Với h≥3, **area2>0** do output CCW.
-- Với mọi điểm input, `containsOrOn(hull,p)` phải đúng.
-- Nếu loại tất cả điểm trùng lặp khỏi input, kết quả hull không đổi.
-- Nếu đảo thứ tự/hoán vị input, kết quả hull theo hợp đồng chuẩn phải **không đổi**.
+- Every output vertex must be **an actual position present in the input**.
+- No duplicate coordinates in the output.
+- Pivot is always the first element when the hull is non-empty.
+- For h≥3, every consecutive vertex triple including wrap-around must have **cross>0**.
+- For h≤2, area = 0 and all input points belong to the corresponding segment/point.
+- For h≥3, **area2>0** due to CCW ordering.
+- For every input point p, `containsOrOn(hull,p)` must be true.
+- Removing all duplicate points from input leaves the hull unchanged.
+- Reversing or permuting input leaves the canonicalized hull **unchanged**.
 
-### 14.2. So với Andrew
+### 14.2. Cross-Checking with Andrew
 
-Với mỗi tập điểm random:
+For each random point set:
 
-1. Tính `H=Graham(points)`.
-2. Tính `K=Andrew(points)` dùng sort x/y độc lập.
-3. Dùng cùng quy tắc vertices-only và định hướng CCW.
-4. Xoay K tới pivot y thấp/x thấp.
-5. So h và từng điểm của H/K.
-6. Kiểm area2, convexity và containment.
+1. Compute `H=Graham(points)`.
+2. Compute `K=Andrew(points)` using independent x/y sorting.
+3. Apply the same vertices-only rule and CCW orientation.
+4. Rotate K to the lowest-y / lowest-x pivot.
+5. Compare h and every point of H and K.
+6. Check area2, strict convexity, and containment.
 
-Nếu có mismatch, lưu **seed, danh sách điểm ban đầu và hai output** để tái hiện. Không chỉ in PASS/FAIL mà bỏ qua input đã sinh.
+On any mismatch, log the **seed, initial point list, and both outputs** for reproduction. Do not just print PASS/FAIL while discarding the failing input.
 
-### 14.3. Chọn phân bố ngẫu nhiên có ý nghĩa
+### 14.3. Choosing Meaningful Random Distributions
 
-Các nhóm nên có:
+Test groups should include:
 
-- Điểm đồng đều trong ô vuông nhỏ: dễ có **trùng**, **thẳng hàng** ngoài ý muốn.
-- Tất cả điểm nằm trên một đường thẳng: ví dụ y=2x+3; kiểm hull còn hai endpoint.
-- Tọa độ cực trị và 0: chọn x,y từ {−10⁹,0,10⁹}; kiểm orientation long và tie-break.
-- Hình vuông có nhiều điểm nằm trên bốn cạnh.
-- Các điểm trong một đa giác lõm nhưng hull chỉ gồm đỉnh ngoài.
-- Chỉ có 0,1,2 điểm phân biệt.
-- Tập điểm có nhiều điểm cùng y thấp nhất.
-- Các tia gần nhau quanh pivot, làm lỗi floating-point angle dễ lộ.
-- Một đỉnh xa và hàng trăm điểm gần pivot trên cùng ray.
-- Tập đã sort trước, sort ngược, hoán vị ngẫu nhiên.
+- Uniform points on a small integer grid: naturally triggers **duplicates** and accidental **collinearity**.
+- All points on a single line: e.g., y=2x+3; verifies the hull reduces to two endpoints.
+- Extreme coordinates and 0: pick x, y from {−10⁹,0,10⁹}; tests `long` orientation and tie-breaking.
+- Squares with many points along all four edges.
+- Points forming a concave shape whose hull consists only of outer vertices.
+- Only 0, 1, or 2 distinct points.
+- Sets with multiple points sharing the lowest y.
+- Closely spaced rays around the pivot, exposing floating-point angle errors.
+- One distant vertex and hundreds of points near the pivot along the same ray.
+- Pre-sorted, reverse-sorted, and randomly shuffled inputs.
 
-Trong một kiểm tra độc lập ở cấp thuật toán, **6.500 tập điểm ngẫu nhiên**, tổng **107.758 điểm đầu vào được kiểm containment**, đã cho kết quả Graham trùng Andrew sau khi chuẩn hóa; mọi hull không suy biến đều CCW lồi nghiêm ngặt. Kết quả này là kiểm thử hỗ trợ, không phải thay thế chứng minh hình học hoặc bảo đảm cho một phiên bản khác tự ý đổi điều kiện comparator.
+In an independent algorithm-level validation run, **6,500 random point sets** totaling **107,758 input points checked for containment** yielded identical normalized results between Graham and Andrew; every non-degenerate hull was strictly convex CCW. Such testing supports confidence, though it does not replace geometric proofs or validate a modified version whose comparator has been altered.
 
-### 14.4. Kiểm tràn bằng các trường hợp cực trị
+### 14.4. Overflow Testing with Extreme Bounds
 
-Dùng các điểm:
+Use points:
 
 ~~~text
 (-1000000000,-1000000000)
@@ -1001,181 +1001,181 @@ Dùng các điểm:
 (-1000000000, 1000000000)
 ~~~
 
-Đây là hình vuông cạnh 2·10⁹; hai lần diện tích **8·10¹⁸**, còn vừa long nhưng đã gần giới hạn. Bản mã dùng BigInteger để kiểm area2. Nếu mở rộng giới hạn tọa độ dù chỉ một vài lần, công thức cross long có thể overflow và làm comparator sort hỏng — lỗi rất nguy hiểm vì có thể **không có exception**.
+This is a square of side 2·10⁹; twice area is **8·10¹⁸**, fitting in `long` near its limit. The code uses `BigInteger` for area2 verification. Expanding coordinate limits by even a small factor can overflow `long` cross products and silently corrupt sorting — a dangerous failure mode because **no exception is thrown**.
 
-### 14.5. Không dựa vào diện tích đơn lẻ
+### 14.5. Do Not Rely on Area Alone
 
-Một polygon sai thứ tự hoặc bỏ mất đỉnh có thể vô tình cho cùng area2 trong một trường hợp. Vì vậy kiểm thử cần **so đầy đủ danh sách vertex**, kiểm cross ở mọi góc và containment của mọi điểm, không chỉ so tổng diện tích.
+A misordered polygon or one missing a vertex could coincidentally yield the same area2 in a given case. Always **compare full vertex lists**, check cross at every corner, and verify containment of every point rather than comparing area alone.
 
-## 15. Những biến thể của bài bao lồi
+## 15. Variations of the Convex Hull Problem
 
-### 15.1. Giữ tất cả điểm trên biên
+### 15.1. Keeping All Boundary Points
 
-Nếu đề yêu cầu tất cả điểm nằm **trên cạnh bao lồi**, phải định nghĩa output: theo thứ tự CCW quanh biên hay chỉ tập hợp tọa độ? Cách xử lý nhóm góc cuối trong Graham cần thiết kế cẩn thận; một giải pháp khác là xây hull gồm các góc cực trị rồi **kiểm từng điểm input có nằm trên một cạnh hull**, sắp các điểm trên từng cạnh theo thứ tự hình học. Cách hai có thể tốn O(nh) nếu kiểm tất cả các cặp điểm–cạnh ngây thơ, nên không phải giải pháp tốt nhất cho n rất lớn.
+If a problem requires returning all input points lying **on convex hull edges**, define the output contract: CCW order around the boundary or just the coordinate set? Handling the final ray's collinear group in Graham requires care; an alternative is building the extreme-vertex hull first and then **checking which input points lie on each hull edge**, sorting points along each edge geometrically. That naive second pass can take O(nh) if testing every point–edge pair, so it is suboptimal for huge n.
 
-Chỉ đổi điều kiện pop mà không test trường hợp **all-collinear** và các tia cùng góc là chưa đủ để cam kết đầu ra đúng.
+Merely changing the pop condition without testing **all-collinear** cases and same-ray groups does not guarantee valid output.
 
-### 15.2. Bao lồi bao quanh điểm nguyên trên lưới
+### 15.2. Convex Hull Around Integer Grid Points
 
-Nếu các điểm có tọa độ nguyên, đa giác có thể có diện tích nửa nguyên; `area2` là **số nguyên chính xác**, rất tiện để tránh làm tròn. Có thể dùng **định lý Pick** cho đa giác đơn có đỉnh nguyên để liên hệ diện tích A, số điểm nguyên bên trong I và trên biên B:
+For integer coordinates, the polygon can have half-integer area; `area2` is an **exact integer**, avoiding rounding. **Pick's theorem** for simple lattice polygons relates area A, interior lattice points I, and boundary lattice points B:
 
 **`A=I+B/2−1`**.
 
-Nhưng B ở đây là **số điểm nguyên trên biên**, không phải số **đỉnh hull**. Nếu muốn đếm điểm nguyên trên đoạn cạnh (dx,dy), dùng `gcd(|dx|,|dy|)` theo quy tắc tránh đếm trùng đỉnh; đây là bài bổ sung, không nằm trong Graham scan cốt lõi.
+Here B is the **count of lattice points on the boundary**, not the number of **hull vertices**. Counting lattice points along edge (dx,dy) uses `gcd(|dx|,|dy|)` without double-counting shared vertices; this is an extension problem outside core Graham scan.
 
-### 15.3. Chu vi và khoảng cách xa nhất
+### 15.3. Perimeter and Farthest Pair
 
-Sau khi có hull, có thể tính chu vi bằng cách cộng độ dài Euclid của các cạnh. **Cặp điểm xa nhất** trong một tập phẳng luôn có thể chọn từ các **đỉnh bao lồi**; vì vậy có thể chạy **rotating calipers** trên hull để tìm đường kính (*diameter*) trong O(h) sau khi đã có hull. Không cần thử mọi cặp input O(n²) khi chỉ quan tâm xa nhất.
+Once the hull is built, perimeter is the sum of Euclidean edge lengths. The **farthest pair** in a planar point set can always be chosen from the **convex hull vertices**; hence **rotating calipers** finds the *diameter* in O(h) after building the hull. There is no need to test all O(n²) pairs when only the farthest pair is sought.
 
-Tuy nhiên, **cặp điểm gần nhất** không có tính chất tương tự: hai điểm gần nhất có thể nằm sâu trong nội bộ hull. Không dùng hull rồi chỉ thử các vertex để giải closest pair; thuật toán đó có thể bỏ mất nghiệm.
+However, the **closest pair** lacks this property: the two closest points can lie deep inside the hull. Never restrict closest-pair search to hull vertices; that will miss true answers.
 
-### 15.4. Point-in-convex-polygon
+### 15.4. Point-in-Convex-Polygon
 
-Bản code dùng `containsOrOn` trong **O(h)** mỗi truy vấn bằng cách kiểm tất cả nửa mặt phẳng cạnh. Nếu có nhiều truy vấn và hull đã được sắp CCW, có thể xây phép kiểm theo **quạt tam giác từ một đỉnh** và dùng binary search để đạt **O(log h)** mỗi truy vấn, sau khi xử lý cẩn thận các điểm nằm trên biên và trường hợp h<3.
+Our code implements `containsOrOn` in **O(h)** per query by checking all edge half-planes. With many queries and a CCW hull, triangulating into a **fan from one vertex** and binary searching angles achieves **O(log h)** per query once boundary points and h<3 cases are handled carefully.
 
-Graham scan chỉ tính hull; tốc độ kiểm điểm nằm trong hull là một bài toán sử dụng sau tiền xử lý.
+Graham scan only builds the hull; accelerating containment queries is a downstream task.
 
-### 15.5. Bao lồi động
+### 15.5. Dynamic Convex Hull
 
-Nếu các điểm liên tục được **thêm/xóa**, xây Graham scan lại từ đầu sau mỗi thay đổi có thể tốn O(n log n) cho một lần update. Có những cấu trúc dữ liệu **dynamic convex hull** phức tạp để duy trì biên khi tập thay đổi. Không thể chỉ push điểm mới vào stack của lần scan cũ mà mặc định đúng vì thứ tự góc và vị trí pivot có thể thay đổi.
+If points are continually **inserted/deleted**, recomputing Graham scan from scratch after every update costs O(n log n) per update. Specialized **dynamic convex hull** data structures maintain the boundary across updates. You cannot simply push a new point onto an old scan stack and assume correctness because angular order and pivot position can shift.
 
-### 15.6. Bao lồi 3D
+### 15.6. 3D Convex Hull
 
-Trong không gian ba chiều, bao lồi là một **đa diện** với mặt, cạnh và đỉnh, không phải đa giác phẳng; cross 2D và polar-angle sort Graham scan **không đủ**. Cần thuật toán hình học không gian và các phép orientation 3D phù hợp. Không suy từ O(n log n) của bài phẳng rằng 3D có cùng cách cài.
+In three dimensions, the convex hull is a **polyhedron** with faces, edges, and vertices rather than a planar polygon; 2D cross products and Graham's polar-angle sort **are insufficient**. Spatial geometry algorithms and 3D orientation tests are needed. Never assume 3D convex hulls share the exact implementation of planar O(n log n) Graham scan.
 
-## 16. Graham scan và Andrew monotone chain: chọn khi nào?
+## 16. Graham Scan vs. Andrew's Monotone Chain: When to Choose Which?
 
-| Tiêu chí | Graham scan | Andrew monotone chain |
+| Criterion | Graham scan | Andrew's monotone chain |
 |---|---|---|
-| Thứ tự sắp | **Góc cực quanh pivot** | **x rồi y** |
-| Cấu trúc duyệt | Một stack rẽ trái | Lower hull và upper hull |
-| Phép thử | cross của ba điểm | cross của ba điểm |
-| Thời gian | O(n log n) | O(n log n) |
-| Bộ nhớ | O(n) | O(n) |
-| Điểm cùng góc | Cần tie-break theo khoảng cách | Sort x/y tự nhiên |
-| Suy biến thẳng hàng | Đặc biệt lưu ý comparator và chính sách pop | Thường đơn giản hơn |
-| Nguy cơ phổ biến | Comparator góc sai/đổi nửa mặt phẳng | Ghép hai chain lặp endpoint |
-| Giá trị học tập | Hiểu **polar sweep** và stack | Hiểu **lower/upper envelope** |
+| Sort key | **Polar angle around pivot** | **x then y** |
+| Scan structure | Single left-turn stack | Lower hull and upper hull |
+| Predicate | Three-point cross | Three-point cross |
+| Time | O(n log n) | O(n log n) |
+| Space | O(n) | O(n) |
+| Same-angle points | Needs distance tie-break | Natural via x/y sort |
+| Collinear degeneracy | Careful with comparator and pop policy | Usually simpler |
+| Common pitfall | Bad angle comparator / half-plane slip | Duplicating endpoints when merging chains |
+| Educational value | Understanding **polar sweep** and stack | Understanding **lower/upper envelopes** |
 
-Với các bài chỉ cần hull phẳng của điểm nguyên, nhiều người chọn Andrew để code ngắn và ít sai hơn. Nhưng Graham scan giúp hiểu sâu **cách sort theo hướng**, **tại sao cross có dấu quyết định góc quay**, và **tính chất mỗi điểm chỉ push/pop tối đa một lần**. Cả hai đều là thuật toán đúng nếu xử lý trùng, collinear, kiểu dữ liệu và output contract đúng.
+For planar integer hulls in practice, many prefer Andrew for shorter, less error-prone code. Yet Graham scan builds deep intuition for **angular sorting**, **why signed cross determines turn direction**, and **why each point is pushed/popped at most once**. Both are exact when deduplication, collinearity, arithmetic types, and output contracts are handled properly.
 
-### Kết quả có thể khác nhưng cùng hull?
+### Can Different Outputs Represent the Same Hull?
 
-Nếu một cài Graham giữ điểm giữa cạnh còn cài Andrew chỉ giữ vertex cực trị, **tập output khác** dù cùng tập bao lồi hình học. Nếu hai cài đặt dùng CW/CCW khác nhau hoặc bắt đầu từ đỉnh khác, **thứ tự output khác**. Vì vậy khi so hai thuật toán, cần thống nhất trước về:
+If a Graham implementation keeps edge-interior points while an Andrew implementation keeps only extreme corners, **their output sets differ** despite representing the same geometric convex hull. If two implementations use different CW/CCW orientations or different starting vertices, **output order differs**. Thus when comparing two algorithms, align beforehand on:
 
-- Strict vertices hoặc all boundary points.
-- Có lặp đỉnh đầu ở cuối hay không.
-- Thứ tự CW/CCW.
-- Quy ước pivot/đỉnh bắt đầu.
-- Trường hợp suy biến 0/1/2 điểm và all-collinear.
+- Strict vertices vs. all boundary points.
+- Whether the starting vertex is repeated at the end.
+- CW vs. CCW order.
+- Pivot / starting-vertex convention.
+- Degenerate 0/1/2-point and all-collinear cases.
 
-Bản Java đã chuẩn hóa toàn bộ các lựa chọn ấy trước khi so sánh.
+The Java code standardizes all of those choices before comparing.
 
-## 17. Các lỗi thường gặp
+## 17. Common Mistakes
 
-1. **Không loại điểm trùng:** vector 0 từ pivot làm comparator góc không xác định, output có thể trùng.
-2. **Chọn pivot chỉ theo y nhưng không phá hòa bằng x:** comparator có thể gặp vector nằm ngang cả hai phía, không còn ở cung [0,π).
-3. **Dùng cross>0 để so góc với pivot bất kỳ:** trên vòng 360° comparator có thể không bắc cầu.
-4. **Đảo dấu orientation:** thuật toán pop góc trái thay vì phải, trả hull CW sai hoặc polygon lõm.
-5. **Sort cùng góc theo khoảng cách giảm nhưng vẫn pop cross≤0 mà không kiểm thuật toán:** có thể giữ endpoint gần thay vì xa.
-6. **Không có tie-break khi cross=0:** thứ tự cùng tia không xác định, nhất là đầu ra vertices-only.
-7. **Dùng `Math.atan2` rồi so double trực tiếp:** có nguy cơ sai với góc cực gần nhau, không cần thiết với điểm nguyên.
-8. **Dùng `int` cho cross với tọa độ khoảng 10⁹:** nhân hai hiệu tràn nghiêm trọng.
-9. **Cho tọa độ ngoài ±10⁹ nhưng vẫn tin cross long an toàn:** giả thiết toán học của code không còn đúng.
-10. **Ép `(int)(distanceA−distanceB)` trong comparator:** mất dấu vì tràn/narrowing.
-11. **Dùng Math.sqrt chỉ để so khoảng cách:** phát sinh số thực không cần thiết.
-12. **Đổi x và y khi đọc input mà không đổi convention:** pivot và chiều quay sai.
-13. **Nhầm quy ước y tăng xuống của màn hình với CCW trong toán học:** hiển thị bị phản chiếu.
-14. **Chỉ dùng if thay vì while khi pop:** có thể còn nhiều góc lõm ở cuối stack.
-15. **Tưởng vòng while làm scan O(n²):** mỗi điểm chỉ push/pop tối đa một lần.
-16. **Pop với cross<0 trong bài vertices-only:** điểm thẳng hàng giữa cạnh có thể được giữ, trái hợp đồng.
-17. **Đổi cross<=0 thành cross<0 cho all-boundary mà không xử lý nhóm tia cuối:** đầu ra có thể sai thứ tự hoặc lặp.
-18. **Giữ điểm nằm trong hull như một vertex:** polygon output thừa góc hoặc không lồi.
-19. **Bỏ sót điểm cực trị vì pivot/angle sort sai:** hull không chứa hết input.
-20. **Giả định n≥3:** trường hợp 0/1/2 điểm gây truy cập ngoài mảng.
-21. **Tất cả điểm thẳng hàng nhưng code trả nhiều “đỉnh”:** sai contract vertices-only.
-22. **Tập điểm chỉ có một tọa độ nhưng gồm nhiều bản sao:** phải trả một điểm, không phải đoạn.
-23. **Không xác định thứ tự start của polygon:** dễ sai judge nếu chấm danh sách chính xác.
-24. **Lặp pivot ở cuối khi đề yêu cầu không lặp:** output thừa một điểm.
-25. **Tính area2 của hull hai điểm như diện tích đa giác dương:** đoạn có diện tích 0.
-26. **Không đóng cạnh cuối về cạnh đầu khi dùng shoelace:** bỏ một hạng tử quan trọng.
-27. **Dùng long area2 tích lũy với nhiều cạnh mà không xét tổng trung gian:** có thể overflow trong cấu hình khác.
-28. **Nhầm area2 với area:** tam giác ở demo area2=16 nhưng diện tích thật 8.
-29. **Không dùng BigInteger/kiểu đủ rộng khi yêu cầu tọa độ lớn:** orientation có thể đảo dấu mà không báo lỗi.
-30. **Dùng epsilon tùy tiện cho tọa độ nguyên:** có thể coi ba điểm không thẳng hàng thành collinear.
-31. **Kiểm inside chỉ bằng bounding box của hull:** điểm nằm trong hình chữ nhật bao chưa chắc nằm trong polygon.
-32. **Áp kiểm nửa mặt phẳng h≥3 cho h=1/2:** xử lý sai hull suy biến.
-33. **Không kiểm điểm trên đoạn khi h=2:** cross=0 còn cho các điểm ngoài đoạn thẳng.
-34. **Tưởng điểm nằm trên cạnh mà bị loại khỏi vertex list là ở ngoài hull:** nhầm boundary với vertex.
-35. **Không phân biệt farthest pair và closest pair:** closest pair có thể ở nội bộ hull.
-36. **Gọi convex hull cho tập 3D bằng Graham 2D:** mất thông tin chiều thứ ba.
-37. **So hai thuật toán khác pivot bằng list trực tiếp mà không xoay:** false mismatch.
-38. **So hai thuật toán một bên giữ boundary collinear, bên kia bỏ:** false mismatch.
-39. **Chỉ kiểm diện tích mà không kiểm vertex/containment:** có thể lọt bug đường bao.
-40. **Không test all-collinear và duplicates:** hai nguồn lỗi lớn nhất.
-41. **Không test cực trị ±10⁹:** không kiểm được nguy cơ overflow.
-42. **Chỉ test points đã sort CCW:** không chứng minh input order bất biến.
-43. **Cứ cho polygon lồi có cross>0 liên tiếp là chứa mọi input:** còn phải kiểm containment.
-44. **Tin rằng một điểm pop có thể phải xét lại sau:** phá phân tích stack; Graham dựa vào thứ tự góc để loại vĩnh viễn.
-45. **Giữ hàng triệu điểm boundary khi chỉ cần vertices:** tốn output và có thể ảnh hưởng thuật toán downstream.
-46. **Dùng HashSet để xuất hull trực tiếp:** HashSet không giữ thứ tự CCW.
-47. **Quên rằng n là số điểm, h là số đỉnh hull:** khi trả output, phải tính ít nhất O(h).
-48. **Gán O(n log n) cho riêng vòng stack:** sort chiếm phần log; scan chỉ O(n).
-49. **Không ghi rõ chấp nhận điểm trên biên hay chỉ điểm trong:** dễ sai point-location output.
-50. **Tự ý sửa chuỗi đầu vào hay tạo điểm giả để né suy biến:** thay đổi bài toán hình học.
+1. **Not removing duplicate points:** zero vectors from the pivot make the angle comparator undefined, and output can duplicate vertices.
+2. **Picking pivot by y alone without breaking ties by x:** horizontal vectors can point in both directions, leaving `[0,π)`.
+3. **Using cross>0 to sort angles around an arbitrary pivot:** across 360°, the comparator may fail transitivity.
+4. **Flipping orientation sign:** popping left turns instead of right turns yields a wrong CW hull or concave shape.
+5. **Sorting same-angle points by decreasing distance while popping cross≤0 without adjusting logic:** can retain the nearest endpoint instead of the farthest.
+6. **No tie-break when cross=0:** same-ray order is unspecified, especially breaking vertices-only output.
+7. **Using `Math.atan2` and comparing doubles directly:** risks errors on nearly identical angles and is unnecessary for integers.
+8. **Using `int` for cross with coordinates around 10⁹:** multiplying differences overflows severely.
+9. **Allowing coordinates outside ±10⁹ while assuming `long` cross is safe:** the mathematical guarantee breaks.
+10. **Casting `(int)(distanceA−distanceB)` in comparator:** narrowing/overflow flips signs.
+11. **Calling `Math.sqrt` just to compare distances:** introduces unnecessary floating-point arithmetic.
+12. **Swapping x and y on input without adjusting conventions:** breaks pivot and orientation.
+13. **Confusing y-down screen coordinates with mathematical CCW:** rendered orientation appears mirrored.
+14. **Using `if` instead of `while` when popping:** can leave multiple concave corners on the stack.
+15. **Thinking the `while` loop makes the scan O(n²):** each point is pushed and popped at most once.
+16. **Popping only on `cross<0` for vertices-only output:** retains intermediate collinear points in violation of contract.
+17. **Changing `cross<=0` to `cross<0` for all-boundary points without handling the last ray:** can scramble order or duplicate vertices.
+18. **Keeping interior hull points as vertices:** adds invalid corners or non-convex edges.
+19. **Dropping extreme vertices due to bad pivot/angle sorting:** hull fails to enclose the input.
+20. **Assuming n≥3:** crashes with out-of-bounds access for 0/1/2 points.
+21. **Returning many "vertices" when all points are collinear:** violates vertices-only contract.
+22. **Returning a segment when all points share one repeated coordinate:** must return one point, not a segment.
+23. **Leaving polygon start order unspecified:** fails exact-list judges.
+24. **Repeating pivot at the end when not requested:** adds an extra vertex.
+25. **Treating area2 of a two-point hull as positive polygon area:** a segment has area 0.
+26. **Forgetting the closing edge back to the start in shoelace:** drops a key term.
+27. **Accumulating `area2` in `long` across many edges without bounds:** intermediate sums can overflow in other inputs.
+28. **Confusing `area2` with `area`:** the demo triangle has `area2=16` while actual area is 8.
+29. **Not using BigInteger/wider types when large coordinates are required:** orientation can flip silently.
+30. **Using arbitrary epsilon for integer coordinates:** misclassifies nearly collinear triples as collinear.
+31. **Testing containment using only the hull's bounding box:** points inside the bounding rectangle need not lie inside the polygon.
+32. **Applying h≥3 half-plane checks to h=1 or 2:** mishandles degenerate hulls.
+33. **Not checking segment bounds when h=2:** cross=0 also holds outside the segment on the extended line.
+34. **Thinking a point dropped from the vertex list lies outside the hull:** confuses boundary points with extreme vertices.
+35. **Confusing farthest pair with closest pair:** the closest pair can lie in the interior of the hull.
+36. **Running 2D Graham scan for a 3D convex hull:** loses the third dimension.
+37. **Comparing two algorithms with different pivots directly by list index without rotating:** false mismatch.
+38. **Comparing two algorithms where one keeps collinear boundary points and the other drops them:** false mismatch.
+39. **Checking only area without checking vertices/containment:** can miss boundary bugs.
+40. **Not testing all-collinear sets and duplicates:** the two biggest sources of bugs.
+41. **Not testing ±10⁹ extremes:** leaves overflow risks unchecked.
+42. **Testing only pre-sorted CCW points:** fails to verify input-order invariance.
+43. **Assuming consecutive `cross>0` implies enclosing all input points:** containment still must be verified.
+44. **Believing a popped point might need revisiting later:** breaks stack analysis; Graham relies on angular order to discard permanently.
+45. **Retaining millions of boundary points when only corners are requested:** bloats output and hurts downstream steps.
+46. **Using HashSet directly for hull output:** loses CCW order.
+47. **Forgetting n is input count and h is hull count:** returning output takes at least O(h).
+48. **Attributing O(n log n) to the stack loop itself:** sorting takes the log factor; the scan is O(n).
+49. **Leaving open vs. closed boundary policy ambiguous:** causes wrong point-location results.
+50. **Mutating input coordinates or synthesizing fake points to dodge degeneracy:** alters the geometric problem.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-**Bài 1 — Cross bằng tay.** Cho A=(1,1), B=(5,2), C=(3,6), D=(3,0). Tính cross(A,B,C) và cross(A,B,D), xác định điểm nào nằm trái/phải đường A→B. Dùng hai vector và định thức, không tính góc bằng lượng giác.
+**Exercise 1 — Cross by hand.** Given A=(1,1), B=(5,2), C=(3,6), D=(3,0), compute cross(A,B,C) and cross(A,B,D), and determine which point lies left/right of A→B using vectors and determinants without trigonometry.
 
-**Bài 2 — Pivot và tia góc.** Cho [(0,0),(2,0),(4,0),(3,3),(1,1),(0,4)]. Chọn pivot theo min(y,x), sort các điểm còn lại theo góc tăng, hòa theo dist² tăng. Chạy từng bước stack và nêu điểm nào bị pop.
+**Exercise 2 — Pivot and polar rays.** Given [(0,0),(2,0),(4,0),(3,3),(1,1),(0,4)], pick the pivot by min(y,x), sort remaining points by ascending angle with ascending dist² ties, trace every stack step, and state which points get popped.
 
-**Bài 3 — Tất cả điểm cùng đường.** Cho n điểm trên y=2x+1 với x từ −100 tới 100, mỗi tọa độ xuất hiện hai lần. Chứng minh hull vertices-only chỉ có hai đầu mút; đo số lần pop tối đa.
+**Exercise 3 — All points on a line.** Given n points on y=2x+1 for x from −100 to 100 with each coordinate appearing twice, prove the vertices-only hull has only two endpoints and measure maximum pops.
 
-**Bài 4 — Bao lồi và shoelace.** Tính hull của tập [(0,0),(4,0),(4,4),(0,4),(2,2),(4,2)]. Tính area2=32, area=16. Nếu đầu ra CCW bị đảo thành CW, shoelace trả area2 âm; giải thích vì sao.
+**Exercise 4 — Convex hull and shoelace.** Compute the hull of [(0,0),(4,0),(4,4),(0,4),(2,2),(4,2)], verify area2=32, area=16. If CCW output is reversed to CW, shoelace returns negative area2; explain why.
 
-**Bài 5 — Điểm trên biên.** Mở rộng API trả **mọi điểm đầu vào** nằm trên boundary của hull theo thứ tự quanh biên, không trùng. Kiểm hình vuông có nhiều điểm trên cạnh và all-collinear; đừng chỉ sửa một dấu so sánh mà không test.
+**Exercise 5 — Boundary points.** Extend the API to return **all input points** lying on the hull boundary in order around the hull without duplicates. Test a square with many edge points and all-collinear inputs; do not merely flip one comparison sign without testing.
 
-**Bài 6 — Đo hiệu năng.** Sinh các tập điểm ngẫu nhiên, có nhiều duplicate và tất cả cùng đường, lần lượt n=1.000, 10.000, 100.000. Đo thời gian dedup/sort/scan riêng, tránh trộn I/O hoặc tạo dữ liệu vào thời gian thuật toán.
+**Exercise 6 — Benchmarking.** Generate random point sets with heavy duplicates and all-collinear inputs for n=1,000, 10,000, 100,000. Time deduplication, sorting, and scanning separately, excluding I/O and data generation.
 
-**Bài 7 — Tọa độ 64-bit thật lớn.** Cho phép x,y tới 10¹². Thay `cross` và `squaredDistance` bằng BigInteger chính xác, đảm bảo comparator không chuyển BigInteger thành int bằng ép kiểu. Kiểm các điểm gần thẳng hàng ở cực trị.
+**Exercise 7 — Huge 64-bit coordinates.** Allow x, y up to 10¹². Replace `cross` and `squaredDistance` with exact BigInteger, ensuring the comparator never casts BigInteger to `int`. Test nearly collinear points at extremes.
 
-**Bài 8 — Andrew monotone chain.** Cài thuật toán sort theo x/y rồi xây lower/upper hull. Chuẩn hóa CCW/pivot và so với Graham trên 10.000 tập random, trong đó có trường hợp 0/1/2 và collinear.
+**Exercise 8 — Andrew's monotone chain.** Implement x/y sorting and lower/upper hulls. Normalize CCW/pivot and compare against Graham on 10,000 random sets including 0/1/2-point and collinear cases.
 
-**Bài 9 — Farthest pair.** Sau khi có hull CCW h đỉnh, nghiên cứu rotating calipers để tìm đường kính trong O(h). Giải thích tại sao chỉ cần xét các điểm hull cho bài xa nhất.
+**Exercise 9 — Farthest pair.** Given a CCW hull of h vertices, study rotating calipers to find the diameter in O(h). Explain why only hull vertices need to be checked for the farthest pair.
 
-**Bài 10 — Đa giác lồi và truy vấn chứa điểm.** Cho hull CCW h≥3, viết kiểm inside-or-boundary O(h) như code và tối ưu O(log h) mỗi query bằng quạt tam giác từ một đỉnh. Nêu cách xử lý điểm nằm đúng trên cạnh.
+**Exercise 10 — Point-in-convex-polygon queries.** Given a CCW hull with h≥3, implement O(h) inside-or-boundary checks as shown and optimize to O(log h) per query using a triangle fan from one vertex. Explain how points lying directly on edges are handled.
 
-**Bài 11 — Biên tập đồ họa.** Một hệ tọa độ màn hình có trục y tăng xuống. Vẽ hull của một tập điểm và kiểm khi nào cần đảo thứ tự để thể hiện đa giác CCW theo hướng mắt nhìn trên màn hình.
+**Exercise 11 — Graphics rendering.** A screen coordinate system has y increasing downward. Draw a point set's hull and analyze when vertex order must be reversed to appear CCW visually on screen.
 
-**Bài 12 — Chứng minh comparator.** Giải thích tại sao pivot thấp nhất rồi trái nhất làm mọi góc nằm trong [0,π), và đưa phản ví dụ khi chọn pivot ở giữa các điểm trên một vòng tròn khiến việc dùng chỉ dấu cross để so góc không còn thứ tự toàn phần.
+**Exercise 12 — Comparator proof.** Explain why picking the lowest-then-leftmost pivot places all angles in [0,π), and give a counterexample where a pivot inside a circle of points makes cross-sign angle comparison non-transitive.
 
-## 19. Checklist trước khi nộp
+## 19. Pre-Submission Checklist
 
-- Đã đọc đề để biết **vertices-only** hay **all-boundary points**?
-- Tọa độ là integer hay floating point? Đã chọn kiểu tính cross đủ rộng?
-- Nếu dùng long, đã có **giới hạn tọa độ** chứng minh không overflow?
-- Đã loại điểm trùng trước khi tính pivot, sort và scan?
-- Pivot có đúng là y nhỏ nhất, nếu hòa thì x nhỏ nhất?
-- Comparator góc có được sử dụng chỉ khi tất cả vector từ pivot ở **nửa mặt phẳng phù hợp**?
-- Có sort các điểm **cùng tia** theo bình phương khoảng cách tăng?
-- Có dùng `Long.compare` thay vì trừ rồi ép int?
-- Đã dùng **cross>0** là rẽ trái trong hệ Descartes y lên trên?
-- Vòng pop có là **while** đến khi cross>0, không chỉ if?
-- Với vertices-only, có pop cả **cross=0**?
-- Stack khởi tạo an toàn với n=0,1,2 và all-collinear?
-- Output có CCW, pivot ở đầu và không lặp pivot ở cuối?
-- Với all-collinear, có trả đúng **hai đầu mút** (hoặc một điểm nếu chỉ có một vị trí)?
-- Với một số điểm chỉ nằm trong đa giác, code có loại khỏi vertex list?
-- Có phân biệt **đỉnh cực trị**, **điểm trên biên** và **điểm bên trong**?
-- Nếu tính diện tích, có tính shoelace đủ cạnh cuối và phân biệt area2 với area?
-- Nếu kiểm containment, đã tách trường hợp hull rỗng, điểm và đoạn thẳng?
-- Đã phân tích sort O(n log n), scan O(n) và bộ nhớ O(n)?
-- Đã test ảnh hưởng của thứ tự input và điểm trùng?
-- Đã test hình vuông, tam giác, concave points, all-collinear ngang/dọc và tọa độ âm?
-- Đã test gần giới hạn ±10⁹ và kiểm không overflow cross/dist²?
-- Đã so với **Andrew monotone chain** độc lập và chuẩn hóa output?
-- Đã kiểm mọi điểm đầu vào nằm trong/on hull và mọi góc hull là rẽ trái?
-- Đã xác định cách dùng kết quả downstream: area, perimeter, farthest pair, point location hoặc hiển thị?
+- Have you checked whether the specification wants **vertices-only** or **all-boundary points**?
+- Are coordinates integer or floating-point? Is the cross type wide enough?
+- If using `long`, are **coordinate bounds** proven safe from overflow?
+- Are duplicates removed before selecting pivot, sorting, and scanning?
+- Is the pivot the minimum y, breaking ties by minimum x?
+- Is the angle comparator used only when all vectors from the pivot lie in the **appropriate half-plane**?
+- Are points **on the same ray** sorted by ascending squared distance?
+- Is `Long.compare` used instead of subtracting and casting to `int`?
+- Is **cross>0** used for left turns in y-up Cartesian coordinates?
+- Is the pop loop a **while** loop until cross>0, not just an `if`?
+- For vertices-only, does it also pop on **cross=0**?
+- Is stack initialization safe for n=0, 1, 2 and all-collinear cases?
+- Is output CCW, starting at the pivot, without repeating the pivot at the end?
+- For all-collinear inputs, does it return exact **two endpoints** (or one point if only one location)?
+- Are strictly interior points excluded from the vertex list?
+- Are **extreme vertices**, **boundary points**, and **interior points** clearly distinguished?
+- When computing area, does shoelace close the final edge and distinguish area2 from area?
+- When testing containment, are empty, point, and segment hulls handled separately?
+- Are O(n log n) sorting, O(n) scanning, and O(n) space complexity accounted for?
+- Are input-order invariance and duplicate points tested?
+- Are squares, triangles, concave points, horizontal/vertical collinear sets, and negative coordinates tested?
+- Are bounds near ±10⁹ tested to confirm no cross/dist² overflow?
+- Is output cross-checked against an independent normalized **Andrew's monotone chain**?
+- Are all input points verified to lie inside/on the hull, and every hull corner verified to be a strict left turn?
+- Have downstream uses been checked: area, perimeter, farthest pair, point location, or display?
 
-**Kết luận:** Graham scan tìm bao lồi của các điểm phẳng bằng cách **chọn pivot cực trị, sắp góc cực và duy trì stack chỉ có các góc rẽ trái**. Phép **cross(A,B,C)** quyết định chính xác rẽ trái/phải/thẳng hàng; việc **sort theo khoảng cách khi cùng tia** và **pop khi cross≤0** giúp đầu ra chỉ còn các đỉnh cực trị, kể cả với điểm trùng hoặc tất cả cùng đường. Chi phí chủ yếu là sort **O(n log n)**; bước scan tuyến tính do mỗi điểm được thêm/bỏ tối đa một lần. Với tọa độ nguyên lớn, phải chứng minh kiểu số học không tràn; với mục tiêu sử dụng thực tế, cần quy định rõ điểm giữa cạnh có được xuất hay không, hướng CW/CCW, đỉnh đầu và dạng output cho trường hợp suy biến. Bao lồi là bước tiền xử lý quan trọng cho tính diện tích, chu vi, tìm cặp điểm xa nhất, kiểm chứa điểm và nhiều bài **hình học tính toán** khác.
+**Conclusion:** Graham scan computes the convex hull of planar points by **selecting an extreme pivot, sorting by polar angle, and maintaining a stack of strictly left turns**. **`cross(A,B,C)`** accurately decides left, right, and collinear turns; **sorting same-ray points by distance** and **popping when cross≤0** ensure the output contains only extreme corners, even with duplicates or all-collinear inputs. Sorting dominates at **O(n log n)**; the scan is linear because each point is pushed and popped at most once. For large integer coordinates, prove arithmetic cannot overflow; for real-world usage, specify whether edge midpoints are included, CW/CCW direction, starting vertex, and degenerate output formats. Convex hull is a fundamental preprocessing step for area, perimeter, farthest pair, point location, and many other **computational geometry** problems.

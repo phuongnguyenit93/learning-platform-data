@@ -1,287 +1,287 @@
-# Chính sách thay thế trang, working set và hiện tượng thrashing
+# Page Replacement Policies, Working Sets, and Thrashing
 
-Bộ nhớ ảo cho phép mỗi tiến trình làm việc với không gian địa chỉ lớn và độc lập, trong khi hệ điều hành chỉ giữ một phần các trang của tiến trình trong RAM tại mỗi thời điểm. Khi tiến trình truy cập một trang chưa có trong RAM, CPU phát sinh page fault để hệ điều hành xử lý. Nếu RAM còn khung trang trống, hệ điều hành có thể nạp trang cần thiết vào khung đó. Khi không còn khung trống, hệ điều hành phải chọn một trang đang ở RAM để thu hồi. Quyết định chọn trang nào được gọi là **thay thế trang (page replacement)**.
+Virtual memory lets each process work with a large, independent address space, while the operating system keeps only a portion of a process's pages in RAM at any given moment. When a process accesses a page not currently in RAM, the CPU raises a page fault for the operating system to handle. If RAM has a free page frame, the operating system can load the needed page into that frame. When no free frames remain, the operating system must choose an existing page in RAM to reclaim. The decision of which page to evict is called **page replacement**.
 
-Chính sách thay thế trang ảnh hưởng trực tiếp đến số page fault, lượng I/O trao đổi với thiết bị lưu trữ và thời gian tiến trình phải chờ. Nếu hệ điều hành phân phối quá ít khung trang cho các tiến trình đang hoạt động, những trang vừa bị thu hồi có thể nhanh chóng được truy cập lại. Hệ thống khi đó liên tục nạp và đẩy trang ra, dành phần lớn thời gian cho paging thay vì thực hiện công việc hữu ích. Hiện tượng này được gọi là **thrashing**.
+Page replacement policies directly affect page fault counts, storage I/O volume, and how long processes must wait. If the operating system allocates too few frames to active processes, pages that were just reclaimed can quickly be accessed again. The system then continually loads and evicts pages, spending most of its time paging instead of doing useful work. This phenomenon is called **thrashing**.
 
-Để hiểu và kiểm soát vấn đề, cần kết nối ba ý tưởng: thuật toán chọn trang bị thay thế, working set mô tả tập trang đang được sử dụng tích cực, và cơ chế điều chỉnh số khung trang để tránh thrashing.
+To understand and control this problem, three ideas must be connected: the replacement algorithm choosing victim pages, the working set describing actively used pages, and mechanisms adjusting frame allocations to prevent thrashing.
 
-## 1. Khi nào cần thay thế trang?
+## 1. When is page replacement needed?
 
-Trong hệ thống phân trang theo nhu cầu (demand paging), trang chỉ được nạp vào RAM khi có yêu cầu truy cập hoặc khi hệ điều hành chủ động chuẩn bị trước. Khi một tham chiếu đến trang chưa có trong RAM, CPU phát sinh page fault. Trình xử lý page fault xác định nguyên nhân, kiểm tra tính hợp lệ của địa chỉ, tìm nội dung trang trên thiết bị lưu trữ hoặc tạo trang mới, rồi cập nhật ánh xạ bộ nhớ để tiếp tục lệnh gây lỗi.
+In demand paging systems, pages are loaded into RAM only when accessed or when the operating system proactively preloads them. On a reference to a page absent from RAM, the CPU raises a page fault. The page fault handler identifies the cause, checks address validity, locates the page contents on storage or creates a new page, and updates memory mappings so the faulting instruction can resume.
 
-Nếu không có khung trang trống, hệ điều hành phải chọn một khung đang được sử dụng làm nạn nhân (victim frame). Quá trình tổng quát như sau:
+If no free page frames exist, the operating system must select an occupied frame as a victim frame. The general process is:
 
-1. Xác định trang cần truy cập và kiểm tra tính hợp lệ của tham chiếu.
-2. Chọn một khung trang có thể thu hồi theo chính sách thay thế.
-3. Nếu trang nạn nhân đã bị sửa đổi, ghi nội dung cần giữ lại về nơi lưu trữ thích hợp.
-4. Cập nhật bảng trang và các cấu trúc liên quan để loại bỏ ánh xạ cũ.
-5. Nạp hoặc tạo trang được yêu cầu vào khung vừa giải phóng.
-6. Cập nhật ánh xạ, quyền truy cập và trạng thái cần thiết, sau đó tiếp tục thực thi lệnh.
+1. Identify the accessed page and verify the reference is valid.
+2. Select a reclaimable page frame according to the replacement policy.
+3. If the victim page has been modified, write back contents that must be preserved to appropriate storage.
+4. Update page tables and related structures to remove the old mapping.
+5. Load or create the requested page into the newly freed frame.
+6. Update mappings, access permissions, and required state, then resume instruction execution.
 
-Một trang sạch (clean page) chưa bị sửa đổi kể từ khi được nạp có thể được loại khỏi RAM mà không cần ghi lại nội dung. Trang bẩn (dirty page) có thay đổi cần được lưu trước khi khung được tái sử dụng. Vì vậy, chi phí thay thế còn phụ thuộc vào trạng thái trang và nguồn của trang, chứ không chỉ phụ thuộc vào thuật toán chọn nạn nhân.
+A clean page that has not been modified since being loaded can be dropped from RAM without writing back contents. A modified dirty page must be saved before the frame is reused. Therefore, replacement cost depends on page state and page source, not only on the victim-selection algorithm.
 
-Không phải mọi page fault đều cần đọc từ swap. Một lỗi có thể được xử lý bằng cách ánh xạ lại trang đã có trong page cache, tạo trang zero-fill, xử lý copy-on-write hoặc nạp dữ liệu từ tệp. Những page fault phải chờ I/O lưu trữ thường có chi phí cao hơn. Thrashing xảy ra khi hệ thống liên tục gặp các lỗi trang tốn kém và trao đổi trang đến mức tiến trình không còn tiến triển hiệu quả.
+Not every page fault requires reading from swap. A fault can be resolved by mapping a page already in the page cache, allocating a zero-filled page, handling copy-on-write, or loading data from a file. Page faults that wait on storage I/O carry higher costs. Thrashing happens when the system continually incurs costly page faults and swaps pages to the point that processes stop making effective progress.
 
-## 2. Các chính sách thay thế trang phổ biến
+## 2. Common page replacement policies
 
-Một thuật toán thay thế trang thường được đánh giá bằng số page fault phát sinh trên một chuỗi tham chiếu và chi phí để theo dõi thông tin sử dụng trang. Thuật toán không thể được đánh giá tách rời workload: một chính sách phù hợp với chuỗi truy cập có tính cục bộ cao có thể hoạt động kém với chuỗi truy cập tuần tự qua một tập dữ liệu lớn.
+A page replacement algorithm is typically evaluated by the number of page faults it generates on a reference string and the overhead of tracking page usage. Algorithms cannot be evaluated separately from workloads: a policy suited to an access stream with strong locality may behave poorly on a sequential scan through a large dataset.
 
 ### 2.1. FIFO — First In, First Out
 
-FIFO chọn trang được nạp vào RAM sớm nhất làm nạn nhân. Hệ điều hành có thể triển khai bằng một hàng đợi: trang mới được đưa vào cuối hàng, trang ở đầu hàng được chọn khi cần thay thế.
+FIFO picks the page loaded into RAM earliest as the victim. An operating system can implement it with a queue: newly loaded pages enter the tail, and the head page is chosen when replacement is needed.
 
-Ví dụ, nếu các trang được nạp theo thứ tự A, B, C và hệ thống cần một khung mới, FIFO chọn A dù tiến trình vừa truy cập A hay chưa. Thuật toán đơn giản, ít thông tin phải theo dõi, nhưng thời điểm nạp trang không phản ánh mức độ hữu ích hiện tại. Một trang được nạp từ lâu nhưng vẫn được truy cập thường xuyên có thể bị loại.
+For instance, if pages are loaded in order A, B, C and the system needs a new frame, FIFO evicts A regardless of whether the process just accessed A. The algorithm is simple with minimal tracking overhead, yet load time does not reflect current usefulness. A page loaded long ago that is still accessed frequently can be evicted.
 
-FIFO còn có thể gặp **dị thường Belady (Belady's anomaly)**: trong một số chuỗi tham chiếu, tăng số khung trang lại làm số page fault tăng. Điều này cho thấy nhiều khung hơn không bảo đảm FIFO luôn hoạt động tốt hơn.
+FIFO can also exhibit **Belady's anomaly**: on certain reference strings, increasing the number of page frames actually increases the number of page faults. This demonstrates that more frames do not guarantee FIFO always performs better.
 
 ### 2.2. OPT — Optimal Page Replacement
 
-OPT thay thế trang có lần truy cập tiếp theo xa nhất trong tương lai. Nếu một trang sẽ không được truy cập lại, trang đó có thể được chọn ngay.
+OPT replaces the page whose next access lies farthest in the future. If a page will never be accessed again, it can be chosen right away.
 
-OPT tạo ra số page fault thấp nhất có thể đối với một chuỗi tham chiếu đã biết và số khung trang cố định. Tuy nhiên, hệ điều hành không thể biết chính xác mọi tham chiếu tương lai của tiến trình, nên OPT chủ yếu được dùng làm chuẩn lý thuyết để so sánh các thuật toán khác. Trong mô phỏng, ta có thể nhìn trước chuỗi tham chiếu để xác định kết quả OPT.
+OPT produces the lowest possible page fault count for a known reference string and fixed frame count. However, the operating system cannot accurately know every future reference of a process, so OPT mainly serves as a theoretical benchmark to compare other algorithms. In simulations, we can look ahead in the reference string to compute OPT results.
 
 ### 2.3. LRU — Least Recently Used
 
-LRU thay thế trang đã lâu nhất chưa được truy cập. Ý tưởng dựa trên tính cục bộ theo thời gian (temporal locality): một trang vừa được sử dụng có xu hướng tiếp tục được sử dụng trong tương lai gần.
+LRU replaces the page that has gone unused for the longest time. The idea rests on temporal locality: a page used recently tends to be used again in the near future.
 
-Để triển khai LRU chính xác, hệ thống cần theo dõi thời điểm truy cập hoặc duy trì thứ tự gần đây của các trang. Việc cập nhật thông tin ở mỗi lần truy cập có thể tốn chi phí, đặc biệt khi nhiều lõi cùng truy cập bộ nhớ. Vì thế, hệ điều hành và phần cứng thường dùng các cơ chế xấp xỉ LRU thay vì theo dõi chính xác mọi tham chiếu.
+Implementing exact LRU requires tracking access timestamps or maintaining a recency ordering of pages. Updating metadata on every memory access can be expensive, especially when many cores access memory concurrently. Consequently, operating systems and hardware usually use LRU approximations rather than tracking every reference exactly.
 
-LRU có tính chất tập hợp ngăn xếp (stack property), nên không gặp dị thường Belady. Khi tăng số khung, tập trang LRU giữ lại với số khung lớn hơn bao hàm tập trang của cấu hình ít khung hơn tại cùng điểm tham chiếu.
+LRU satisfies the stack property, so it does not suffer from Belady's anomaly. When frame count increases, the set of pages kept by LRU with more frames contains the set kept with fewer frames at the same point in the reference string.
 
-### 2.4. Clock và Second Chance
+### 2.4. Clock and Second Chance
 
-Clock là cách xấp xỉ LRU phổ biến. Các khung trang được xem như một vòng tròn và có một kim chỉ vào khung ứng viên. Mỗi trang có bit tham chiếu (reference bit, thường ký hiệu R):
+Clock is a common approximation of LRU. Page frames are arranged conceptually in a circle with a hand pointing to a candidate frame. Each page has a reference bit (often denoted R):
 
-- Khi trang được truy cập, phần cứng hoặc hệ điều hành đặt R = 1.
-- Khi cần thay thế, kim kiểm tra trang hiện tại.
-- Nếu R = 0, trang là ứng viên bị thay thế.
-- Nếu R = 1, thuật toán đặt R = 0, bỏ qua trang đó và chuyển kim sang khung kế tiếp để cho trang thêm một cơ hội.
+- When a page is accessed, hardware or the operating system sets R = 1.
+- When replacement is needed, the hand inspects the current page.
+- If R = 0, the page is a replacement candidate.
+- If R = 1, the algorithm sets R = 0, skips that page, and advances the hand to the next frame to give the page a second chance.
 
-Kim tiếp tục quét cho đến khi tìm được trang có R = 0. Cách làm này không cần sắp xếp chính xác toàn bộ trang theo thời điểm truy cập, nhưng vẫn ưu tiên giữ những trang vừa được dùng.
+The hand continues scanning until it finds a page with R = 0. This avoids strictly sorting all pages by access time while still favoring retention of recently used pages.
 
-Một biến thể có thể xét thêm bit bẩn (dirty bit, M). Thuật toán có thể ưu tiên trang không được tham chiếu gần đây và sạch, vì loại trang đó thường ít tốn chi phí thu hồi hơn trang bẩn. Tuy nhiên, chính sách thực tế còn phải cân nhắc khả năng truy cập lại và chi phí ghi dữ liệu.
+A variant also considers the dirty bit (M). The algorithm can prefer pages that are neither recently referenced nor dirty, because reclaiming a clean page usually costs less than writing out a dirty page. Still, real policies must also weigh the likelihood of re-access and writeback costs.
 
-### 2.5. So sánh nhanh
+### 2.5. Quick comparison
 
-| Chính sách | Cách chọn nạn nhân | Ưu điểm | Hạn chế |
+| Policy | How victim is chosen | Advantages | Limitations |
 |---|---|---|---|
-| FIFO | Trang được nạp sớm nhất | Đơn giản, ít thông tin theo dõi | Có thể loại trang vẫn đang được dùng; có dị thường Belady |
-| OPT | Trang có lần dùng tiếp theo xa nhất | Chuẩn lý thuyết có số lỗi trang tối thiểu | Không biết được tương lai trong hệ thống thực |
-| LRU | Trang lâu nhất chưa được truy cập | Khai thác tính cục bộ theo thời gian; không có dị thường Belady | Theo dõi chính xác có thể tốn chi phí |
-| Clock / Second Chance | Quét vòng, ưu tiên trang có bit R bằng 0 | Hiệu quả thực tế, dễ xấp xỉ LRU | Không phản ánh chính xác thứ tự truy cập; kết quả phụ thuộc cách quét |
+| FIFO | Earliest loaded page | Simple, minimal tracking overhead | May evict heavily used pages; Belady's anomaly |
+| OPT | Page used farthest in the future | Theoretical baseline with minimum page faults | Future unknown in real systems |
+| LRU | Page unused for longest time | Exploits temporal locality; no Belady's anomaly | Exact tracking can be costly |
+| Clock / Second Chance | Circular scan preferring R = 0 | Practical efficiency, easy LRU approximation | Does not capture exact access order; depends on scan behavior |
 
-Không có một chính sách luôn tốt nhất cho mọi workload. Hệ thống cần xem xét số page fault, chi phí đọc/ghi trang, bộ nhớ dành cho cấu trúc theo dõi, tính công bằng giữa tiến trình và mức độ ổn định khi tải thay đổi.
+No single policy is always best for every workload. Systems must consider page fault counts, page read/write I/O costs, memory for tracking metadata, fairness across processes, and stability under changing loads.
 
-## 3. Cấp phát khung trang và phạm vi thay thế
+## 3. Frame allocation and replacement scope
 
-Thuật toán thay thế quyết định trang nào bị thu hồi khi cần một khung. Một câu hỏi khác là mỗi tiến trình được giữ bao nhiêu khung trang và có thể lấy khung từ đâu. Đây là bài toán **cấp phát khung trang (frame allocation)**.
+The replacement algorithm decides which page is reclaimed when a frame is needed. Another question is how many frames each process gets to keep and where frames can be taken from. This is the **frame allocation** problem.
 
-Có hai cách tổ chức thay thế thường gặp:
+Two common replacement scopes exist:
 
-- **Thay thế cục bộ (local replacement):** tiến trình chỉ chọn nạn nhân trong các khung được cấp cho chính nó. Cách này giới hạn ảnh hưởng trực tiếp giữa các tiến trình, nhưng một tiến trình có thể thiếu khung dù tiến trình khác đang giữ nhiều khung ít được dùng.
-- **Thay thế toàn cục (global replacement):** tiến trình có thể chọn nạn nhân từ tập khung rộng hơn, kể cả khung hiện được cấp cho tiến trình khác. Cách này linh hoạt khi tải thay đổi, nhưng một tiến trình có thể làm giảm số khung của tiến trình khác và khiến hành vi khó dự đoán hơn.
+- **Local replacement:** a process only selects victims from frames allocated to itself. This limits direct interference between processes, yet one process can starve for frames even while another holds many lightly used frames.
+- **Global replacement:** a process can select victims from a broader pool of frames, including frames currently assigned to other processes. This adapts flexibly as load shifts, yet one process can shrink another process's frame count and make behavior harder to predict.
 
-Hệ điều hành có thể cấp khung theo nhiều nguyên tắc:
+Operating systems can allocate frames under several principles:
 
-- **Cấp phát đồng đều:** chia số khung gần bằng nhau giữa các tiến trình.
-- **Cấp phát theo tỷ lệ:** tiến trình có không gian địa chỉ hoặc nhu cầu lớn hơn có thể được cấp nhiều khung hơn.
-- **Cấp phát theo ưu tiên:** tiến trình quan trọng hoặc có yêu cầu thời gian đáp ứng chặt hơn có thể được ưu tiên.
-- **Cấp phát thích nghi:** điều chỉnh số khung dựa trên tần suất page fault hoặc working set quan sát được.
+- **Equal allocation:** divide frames roughly evenly among processes.
+- **Proportional allocation:** processes with larger address spaces or demand can receive more frames.
+- **Priority-based allocation:** critical processes or those with tighter response-time requirements can be prioritized.
+- **Adaptive allocation:** adjust frame counts based on observed page fault rates or working sets.
 
-Số khung tối thiểu cũng bị giới hạn bởi kiến trúc tập lệnh và nhu cầu thực thi của tiến trình. Nếu cấp quá ít khung, tiến trình có thể không giữ được tập trang cần thiết và liên tục lỗi trang. Nếu cấp quá nhiều, các tiến trình khác bị thu hẹp phần RAM, hoặc bộ nhớ bị giữ cho các trang ít được sử dụng.
+Minimum frame counts are also constrained by the instruction set architecture and execution requirements of a process. Allocating too few frames prevents a process from holding its needed pages, causing continuous faults. Allocating too many starves other processes of RAM or ties up memory for rarely used pages.
 
-## 4. Working set và tính cục bộ của chương trình
+## 4. Working sets and program locality
 
-Chương trình thường không truy cập đều mọi trang trong toàn bộ không gian địa chỉ. Trong một khoảng thời gian, nó tập trung vào một nhóm trang liên quan đến đoạn mã và dữ liệu đang xử lý. Khi chuyển sang giai đoạn khác, nhóm trang hoạt động có thể thay đổi. Đây là biểu hiện của **tính cục bộ (locality)**.
+Programs generally do not access all pages across their entire address space uniformly. Over a time interval, they focus on a cluster of pages tied to the code and data currently being processed. When moving to another phase, the active page group can shift. This reflects **locality**.
 
-Hai dạng tính cục bộ thường được nhắc đến:
+Two forms of locality are commonly distinguished:
 
-- **Cục bộ theo thời gian:** một địa chỉ hoặc trang vừa được truy cập có khả năng được truy cập lại trong thời gian gần.
-- **Cục bộ theo không gian:** các địa chỉ gần nhau có khả năng được truy cập trong cùng giai đoạn, ví dụ khi duyệt các phần tử liên tiếp của mảng.
+- **Temporal locality:** an address or page recently accessed is likely to be accessed again soon.
+- **Spatial locality:** nearby addresses are likely to be accessed during the same phase, such as iterating over consecutive elements of an array.
 
-Mô hình working set mô tả tập các trang mà tiến trình đã tham chiếu trong một cửa sổ gần đây. Ký hiệu:
+The working set model describes the set of pages a process referenced within a recent window. Notation:
 
 \[
-W(t,\Delta)=\{p \mid p \text{ được tham chiếu trong } (t-\Delta,t]\}
+W(t,\Delta)=\{p \mid p \text{ was referenced in } (t-\Delta,t]\}
 \]
 
-Trong đó:
+Where:
 
-- \(t\) là vị trí hiện tại trong chuỗi tham chiếu bộ nhớ.
-- \(\Delta\) là độ rộng cửa sổ gồm các tham chiếu gần đây.
-- \(W(t,\Delta)\) là tập trang được dùng trong cửa sổ đó.
-- \(|W(t,\Delta)|\) là kích thước working set tại thời điểm \(t\).
+- \(t\) is the current position in the memory reference stream.
+- \(\Delta\) is the window width covering recent references.
+- \(W(t,\Delta)\) is the set of pages used in that window.
+- \(|W(t,\Delta)|\) is the working set size at time \(t\).
 
-Working set thay đổi theo giai đoạn thực thi. Khi chương trình chuyển từ xử lý một cấu trúc dữ liệu sang cấu trúc khác, một số trang rời khỏi working set và những trang mới xuất hiện. Nếu hệ điều hành giữ đủ khung cho working set hiện tại, khả năng các trang cần dùng đã nằm trong RAM sẽ cao hơn.
+Working sets evolve across execution phases. As a program transitions from processing one data structure to another, some pages leave the working set and new ones enter. If the operating system keeps enough frames for the current working set, needed pages are much more likely to already reside in RAM.
 
-Cần phân biệt working set với toàn bộ không gian địa chỉ của tiến trình. Một ứng dụng có thể có hàng gigabyte không gian địa chỉ nhưng tại một thời điểm chỉ thường xuyên truy cập một tập trang nhỏ hơn nhiều. Working set cũng khác tập trang đang resident trong RAM: working set là tập được xác định từ hành vi tham chiếu trong cửa sổ đã chọn, còn resident set là các trang hiện đang có mặt trong bộ nhớ vật lý.
+Distinguish the working set from a process's entire address space. An application can have gigabytes of virtual address space yet actively touch a far smaller set of pages at any given moment. The working set also differs from the resident set in RAM: the working set is defined by reference behavior over a chosen window, whereas the resident set comprises pages currently present in physical memory.
 
-### 4.1. Chọn độ rộng cửa sổ
+### 4.1. Choosing the window width
 
-Nếu \(\Delta\) quá nhỏ, working set có thể bỏ sót các trang được dùng theo chu kỳ dài hơn. Nếu \(\Delta\) quá lớn, tập trang có thể chứa cả những trang thuộc giai đoạn đã kết thúc và không còn cần thiết. Do đó, việc chọn \(\Delta\) là một thỏa hiệp giữa phản ứng nhanh với thay đổi giai đoạn và độ ổn định của ước lượng.
+If \(\Delta\) is too small, the working set may miss pages used over longer cycles. If \(\Delta\) is too large, the set may include pages from completed phases that are no longer needed. Choosing \(\Delta\) is thus a trade-off between reacting quickly to phase changes and keeping estimates stable.
 
-Trong hệ thống thực, việc theo dõi chính xác mọi tham chiếu có thể tốn kém. Hệ điều hành có thể dùng bit tham chiếu, bộ đếm thời gian, lấy mẫu hoặc các cấu trúc xấp xỉ để ước lượng mức độ hoạt động của trang. Working set vì vậy là một mô hình quản lý và phân tích, không nhất thiết là một danh sách được tính lại chính xác sau từng lệnh tải hoặc lưu.
+In real systems, tracking every exact memory reference is expensive. Operating systems can use reference bits, timers, sampling, or approximate structures to estimate page activity. The working set is therefore a management and analytical model, not necessarily a list recomputed after every load or store instruction.
 
-### 4.2. Working set của nhiều tiến trình
+### 4.2. Working sets of multiple processes
 
-Giả sử hệ thống có \(n\) tiến trình đang hoạt động. Gọi \(W_i\) là working set của tiến trình thứ \(i\). Tổng nhu cầu khung trang ước lượng là:
+Suppose the system has \(n\) active processes. Let \(W_i\) be the working set of process \(i\). Total estimated frame demand is:
 
 \[
 D=\sum_{i=1}^{n}|W_i|
 \]
 
-Nếu tổng nhu cầu \(D\) nhỏ hơn hoặc bằng số khung trang có thể dành cho các tiến trình, hệ thống có khả năng giữ được các working set trong RAM. Nếu \(D\) vượt quá số khung khả dụng \(m\), hệ thống không thể đồng thời giữ toàn bộ working set của tất cả tiến trình. Một số trang hoạt động sẽ bị thu hồi và có thể nhanh chóng phải nạp lại.
+If total demand \(D\) is less than or equal to the frames available to processes, the system can keep all working sets in RAM. If \(D\) exceeds available frames \(m\), the system cannot hold all working sets of all processes simultaneously. Some active pages will be reclaimed and may soon have to be reloaded.
 
-Ví dụ, máy có 100 khung trang khả dụng. Ba tiến trình đang có working set lần lượt là 30, 25 và 20 trang, tổng nhu cầu là 75. Hệ thống còn dư địa cho bộ nhớ hệ thống và biến động. Nếu thêm một tiến trình có working set 40 trang, tổng nhu cầu thành 115. Hệ điều hành phải giảm số tiến trình hoạt động, chấp nhận một số working set không được giữ đầy đủ hoặc thay đổi cách phân bổ tài nguyên. Nếu vẫn cố chạy tất cả với số khung hiện có, nguy cơ thrashing tăng lên.
+For example, a machine has 100 available frames. Three processes have working sets of 30, 25, and 20 pages, totaling 75. The system still has headroom for system memory and fluctuations. Adding a fourth process with a 40-page working set raises total demand to 115. The operating system must reduce the number of active processes, accept that some working sets cannot stay fully resident, or adjust resource allocation. Trying to run all of them with current frames increases the risk of thrashing.
 
-## 5. Thrashing — khi hệ thống dành quá nhiều thời gian cho paging
+## 5. Thrashing — when the system spends too much time paging
 
-**Thrashing** là trạng thái hệ thống dành phần lớn thời gian xử lý page fault và trao đổi trang, trong khi tiến trình hoàn thành rất ít công việc hữu ích. Nguyên nhân phổ biến là tổng working set của các tiến trình đang chạy lớn hơn số khung trang khả dụng.
+**Thrashing** is a state where the system spends most of its time handling page faults and swapping pages while processes accomplish very little useful work. A common cause is that the total working set of running processes exceeds available frames.
 
-Một vòng phản hồi bất lợi có thể diễn ra như sau:
+An adverse feedback loop can unfold as follows:
 
-1. Có quá nhiều tiến trình cùng được giữ ở trạng thái hoạt động.
-2. Mỗi tiến trình chỉ được cấp một số khung nhỏ hơn nhu cầu của working set.
-3. Các trang bị thu hồi lại được truy cập sau đó, gây page fault liên tiếp.
-4. Luồng gây page fault bị chặn chờ I/O nạp trang; thiết bị lưu trữ bận với các yêu cầu paging.
-5. Mức sử dụng CPU giảm vì các tiến trình thường xuyên bị chặn chờ I/O.
-6. Nếu hệ điều hành chỉ nhìn mức sử dụng CPU thấp và tăng mức đa chương trình, nhiều tiến trình hơn lại tranh giành RAM, khiến thrashing nặng thêm.
+1. Too many processes are kept active simultaneously.
+2. Each process receives fewer frames than its working set needs.
+3. Reclaimed pages are accessed again shortly after, causing consecutive page faults.
+4. Faulting threads block waiting for page-in I/O; storage devices saturate with paging requests.
+5. CPU utilization drops because processes frequently block waiting on I/O.
+6. If the operating system sees low CPU utilization and raises the degree of multiprogramming, even more processes compete for RAM, worsening thrashing.
 
 ~~~mermaid
 flowchart TD
-    A["Nhiều tiến trình cùng hoạt động"] --> B["Mỗi tiến trình thiếu khung trang"]
-    B --> C["Working set không được giữ trong RAM"]
-    C --> D["Page fault và paging I/O tăng"]
-    D --> E["Tiến trình chờ I/O, CPU ít việc hữu ích"]
-    E --> F["Có thể tăng thêm mức đa chương trình"]
+    A["Many processes active concurrently"] --> B["Each process lacks frames"]
+    B --> C["Working sets do not stay in RAM"]
+    C --> D["Page faults and paging I/O rise"]
+    D --> E["Processes wait on I/O, CPU does little useful work"]
+    E --> F["Multiprogramming level may increase further"]
     F --> A
 ~~~
 
-Sơ đồ thể hiện vòng lặp có thể làm tình trạng xấu đi. Việc tăng mức đa chương trình không phải lúc nào cũng là phản ứng đúng khi CPU đang nhàn rỗi: nếu nguyên nhân là thiếu RAM, thêm tiến trình sẽ làm áp lực bộ nhớ tăng.
+The diagram illustrates a cycle that can escalate degradation. Raising multiprogramming is not always the right reaction to an idle CPU: if the root cause is insufficient RAM, adding processes intensifies memory pressure.
 
-### 5.1. Ví dụ về working set quá lớn so với số khung
+### 5.1. Example where working set exceeds frame count
 
-Giả sử một tiến trình lặp qua tám trang theo thứ tự:
+Suppose a process loops over eight pages in order:
 
 ~~~text
 P1, P2, P3, P4, P5, P6, P7, P8,
 P1, P2, P3, P4, P5, P6, P7, P8, ...
 ~~~
 
-Nếu tiến trình chỉ được cấp ba khung trang và sử dụng LRU, khi truy cập P4, trang P1 đã bị loại. Khi truy cập P5, P2 bị loại; quá trình tiếp tục tương tự. Khi chuỗi quay lại P1, trang này đã rời RAM. Với chuỗi tuần hoàn tám trang và ba khung, gần như mỗi lần tham chiếu đều có thể gây page fault.
+If the process is given only three frames and uses LRU, by the time P4 is accessed, P1 has been evicted. When P5 is accessed, P2 is evicted; the pattern repeats. When the loop returns to P1, it is no longer in RAM. With an eight-page cycle and three frames, nearly every reference can trigger a page fault.
 
-Trong ví dụ này, working set của cửa sổ bao phủ đủ tám trang có kích thước tám, nhưng tiến trình chỉ có ba khung. Vấn đề không nằm ở việc chọn nạn nhân giữa ba trang: không có thuật toán thay thế nào có thể giữ đồng thời cả tám trang trong ba khung. Hệ điều hành cần cấp thêm khung, giảm cạnh tranh bằng cách tạm dừng tiến trình khác hoặc thay đổi cách tổ chức truy cập dữ liệu.
+In this example, the working set over an eight-page window has size eight, yet the process only has three frames. The problem is not how victims are picked among three pages: no replacement algorithm can keep all eight pages resident in three frames simultaneously. The operating system must allocate more frames, reduce contention by suspending another process, or change how data accesses are structured.
 
-Ví dụ cũng cho thấy tăng số khung có thể cải thiện đáng kể hiệu quả khi nó giúp giữ được tập trang đang hoạt động. Tuy nhiên, nếu tổng nhu cầu của mọi tiến trình vẫn vượt RAM, chỉ chuyển khung từ tiến trình này sang tiến trình khác có thể khiến vấn đề dịch chuyển thay vì biến mất.
+This example also shows that adding frames can improve efficiency dramatically when it lets the active page set fit. However, if aggregate demand across all processes still exceeds RAM, merely shifting frames from one process to another may move the problem rather than eliminate it.
 
-### 5.2. Dấu hiệu nhận biết
+### 5.2. Warning signs
 
-Không nên kết luận có thrashing chỉ từ một lần page fault hoặc một mức sử dụng CPU thấp. Cần xem nhiều chỉ số cùng lúc và theo dõi chúng qua thời gian:
+Do not conclude thrashing from a single page fault or a single low CPU reading. Check multiple metrics together over time:
 
-- Tần suất page fault tăng cao, đặc biệt là các lỗi phải chờ đọc trang từ thiết bị lưu trữ.
-- Lưu lượng đọc/ghi paging hoặc swap tăng kéo dài.
-- Độ trễ I/O lưu trữ và hàng đợi thiết bị tăng.
-- CPU utilization giảm hoặc dao động mạnh dù hệ thống có nhiều công việc đang chờ.
-- Throughput giảm: số công việc hoàn thành trong một đơn vị thời gian thấp đi.
-- Tiến trình thường xuyên bị chặn chờ bộ nhớ thay vì tiến triển trong tính toán.
+- High page fault rates, especially faults waiting on storage reads.
+- Sustained elevated paging or swap read/write traffic.
+- Increasing storage I/O latency and device queue depth.
+- Falling or erratic CPU utilization even with runnable work queued.
+- Dropping throughput: fewer jobs completed per unit time.
+- Processes frequently blocked waiting on memory instead of progressing in computation.
 
-Các hệ điều hành có thể phân loại page fault và thống kê bộ nhớ theo cách khác nhau. Vì thế, khi chẩn đoán cần đọc đúng định nghĩa chỉ số của nền tảng, phân biệt lỗi trang được xử lý trong RAM với lỗi cần I/O lưu trữ và quan sát xu hướng thay vì dựa vào một con số đơn lẻ.
+Operating systems classify page faults and report memory statistics differently. Therefore, when diagnosing, read your platform's exact metric definitions, distinguish faults resolved in RAM from faults needing storage I/O, and inspect trends rather than relying on a single number.
 
-## 6. Điều khiển thrashing bằng working set và Page Fault Frequency
+## 6. Controlling thrashing via working sets and Page Fault Frequency
 
-Hệ điều hành cần cân bằng số tiến trình hoạt động với số khung trang thực tế. Hai cách tiếp cận thường dùng trong lý thuyết quản lý bộ nhớ là mô hình working set và điều khiển theo tần suất page fault (Page Fault Frequency, PFF).
+The operating system must balance the number of active processes against physical frame availability. Two common approaches in memory management theory are the working set model and Page Fault Frequency (PFF) control.
 
-### 6.1. Chính sách working set
+### 6.1. Working set policy
 
-Theo chính sách working set, hệ điều hành cố gắng cấp cho mỗi tiến trình đủ khung để giữ các trang thuộc working set gần đây. Nếu tổng nhu cầu:
+Under a working set policy, the operating system tries to give each process enough frames to hold its recent working set. If aggregate demand:
 
 \[
 D=\sum_i |W_i|
 \]
 
-vượt số khung khả dụng \(m\), hệ điều hành có thể tạm dừng hoặc hoán đổi ra ngoài một tiến trình để giải phóng khung cho những tiến trình còn lại. Khi tải giảm, tiến trình có thể được đưa trở lại.
+exceeds available frames \(m\), the operating system can suspend or swap out a process to free frames for the remaining processes. When load drops, the suspended process can be brought back.
 
-Cách tiếp cận này hướng tới giữ working set của các tiến trình đang chạy trong RAM, nhờ đó giảm khả năng một trang vừa bị thu hồi lại phải nạp ngay. Thách thức là ước lượng working set chính xác và cập nhật đủ nhanh khi chương trình đổi giai đoạn.
+This approach aims to keep running processes' working sets in RAM, reducing the chance that a newly reclaimed page must immediately be reloaded. The challenge is estimating working sets accurately and updating fast enough when programs change phases.
 
-### 6.2. Điều khiển theo tần suất page fault (PFF)
+### 6.2. Page Fault Frequency (PFF) control
 
-PFF dùng tần suất hoặc khoảng thời gian giữa các page fault để điều chỉnh số khung của tiến trình. Hệ điều hành đặt một ngưỡng trên và ngưỡng dưới:
+PFF uses the rate or interval between page faults to adjust a process's frame allocation. The operating system sets an upper threshold and a lower threshold:
 
-- Nếu tần suất page fault vượt ngưỡng trên, tiến trình có thể đang thiếu khung; hệ điều hành thử cấp thêm khung.
-- Nếu tần suất thấp hơn ngưỡng dưới trong một khoảng đủ dài, tiến trình có thể đang giữ nhiều khung hơn nhu cầu; hệ điều hành có thể thu hồi một phần khung.
-- Nếu không còn khung để cấp khi tần suất quá cao, hệ điều hành có thể giảm mức đa chương trình bằng cách tạm dừng một tiến trình.
+- If the page fault rate exceeds the upper threshold, the process may lack frames; the operating system tries to allocate more frames.
+- If the rate stays below the lower threshold long enough, the process may hold more frames than needed; the operating system can reclaim some frames.
+- If no frames are available when the rate is too high, the operating system can lower multiprogramming by suspending a process.
 
-Khoảng cách giữa hai ngưỡng giúp tránh thay đổi số khung liên tục khi tần suất page fault dao động quanh một giá trị. Chính sách cũng cần xét mức độ ưu tiên, giới hạn bộ nhớ và công bằng giữa tiến trình.
+The gap between upper and lower thresholds avoids oscillating frame counts when fault rates fluctuate near one value. Policies must also account for priorities, memory limits, and fairness across processes.
 
-### 6.3. So sánh hai cách tiếp cận
+### 6.3. Comparing the two approaches
 
-| Tiêu chí | Working set | Page Fault Frequency |
+| Criterion | Working set | Page Fault Frequency |
 |---|---|---|
-| Thông tin chính | Tập trang được tham chiếu trong cửa sổ gần đây | Tần suất hoặc khoảng cách giữa các page fault |
-| Quyết định | Ước lượng số khung cần giữ cho working set | Tăng hoặc giảm số khung theo ngưỡng lỗi trang |
-| Điểm mạnh | Gắn trực tiếp với tính cục bộ và nhu cầu trang đang hoạt động | Có thể điều chỉnh theo tín hiệu lỗi trang quan sát được |
-| Khó khăn | Ước lượng cửa sổ và working set có chi phí | Ngưỡng cần được chọn hợp lý; lỗi trang có thể tăng vì nguyên nhân khác |
+| Primary signal | Set of pages referenced in recent window | Frequency or interval between page faults |
+| Decision | Estimate frames needed to retain working set | Increase or decrease frames against fault thresholds |
+| Strengths | Ties directly to locality and active page demand | Adjusts based on directly observed fault signals |
+| Difficulties | Window and working set estimation have overhead | Thresholds must be tuned; fault rates can rise for other reasons |
 
-Hai cách tiếp cận có thể bổ sung cho nhau. Working set giúp ước lượng nhu cầu bộ nhớ theo giai đoạn, còn PFF cung cấp tín hiệu phản hồi về việc phân bổ hiện tại có gây quá nhiều lỗi trang hay không.
+The two approaches can complement each other. Working sets estimate phase-based memory needs, while PFF provides feedback on whether the current allocation is generating too many page faults.
 
-## 7. Cách giảm và phòng tránh thrashing
+## 7. Ways to reduce and prevent thrashing
 
-Khi đã xác định hệ thống bị thrashing do thiếu khung trang, cần điều chỉnh áp lực bộ nhớ và mức đa chương trình. Một số biện pháp thường dùng:
+Once thrashing due to frame shortage is identified, memory pressure and multiprogramming must be adjusted. Common measures include:
 
-1. **Giảm số tiến trình hoạt động đồng thời.** Tạm dừng, trì hoãn hoặc hoán đổi ra ngoài một số tiến trình để các tiến trình còn lại có đủ khung giữ working set.
-2. **Tăng bộ nhớ vật lý khi nhu cầu dài hạn vượt khả năng hiện tại.** Đây là giải pháp phần cứng hữu ích khi workload thực sự cần nhiều working set đồng thời.
-3. **Điều chỉnh cấp phát khung.** Dùng working set hoặc PFF để phân phối khung theo nhu cầu quan sát được, đồng thời tránh một tiến trình chiếm dụng quá mức.
-4. **Chọn phạm vi thay thế phù hợp.** Thay thế cục bộ có thể hạn chế một tiến trình lấy khung của tiến trình khác; thay thế toàn cục có thể tận dụng khung nhàn rỗi linh hoạt hơn. Cần đánh giá tác động theo tải.
-5. **Cải thiện tính cục bộ của chương trình.** Chia dữ liệu thành khối vừa bộ nhớ, xử lý tuần tự theo vùng, tái sử dụng dữ liệu gần nhau và tránh truy cập luân phiên quá rộng giữa nhiều vùng nhớ.
-6. **Giảm bộ nhớ không cần thiết.** Giải phóng đối tượng không còn dùng, giới hạn cache, tránh tạo bản sao dữ liệu lớn và điều chỉnh số luồng hoặc tác vụ đồng thời khi chúng làm tăng working set.
-7. **Theo dõi cả hiệu năng và I/O.** Kiểm tra page fault, swap, độ trễ lưu trữ, throughput và mức sử dụng CPU để xác định nguyên nhân trước khi thay đổi tham số.
+1. **Reduce concurrent active processes.** Suspend, defer, or swap out some processes so remaining ones have enough frames for their working sets.
+2. **Add physical memory when long-term demand exceeds capacity.** A useful hardware solution when workloads genuinely need large simultaneous working sets.
+3. **Tune frame allocation.** Use working set or PFF policies to distribute frames by observed need while preventing one process from monopolizing memory.
+4. **Choose appropriate replacement scope.** Local replacement limits one process from stealing another's frames; global replacement utilizes idle frames more flexibly. Evaluate impact under load.
+5. **Improve program locality.** Tile data into memory-sized blocks, process regions sequentially, reuse nearby data, and avoid sweeping widely across disparate regions.
+6. **Reduce unnecessary memory footprint.** Free unused objects, bound caches, avoid large duplicate copies, and tune thread or concurrent task counts when they enlarge the working set.
+7. **Monitor both performance and I/O.** Check page faults, swap, storage latency, throughput, and CPU usage to pinpoint root causes before changing parameters.
 
-Tăng RAM có thể giúp khi working set tổng thể thực sự lớn hơn bộ nhớ khả dụng. Tuy nhiên, nếu nguyên nhân là rò rỉ bộ nhớ, truy cập dữ liệu kém cục bộ, cấu hình giới hạn bộ nhớ sai hoặc workload tạo ra lượng dữ liệu không cần thiết, cần xử lý cả nguyên nhân phần mềm và cách sử dụng tài nguyên.
+Adding RAM helps when aggregate working sets genuinely exceed available memory. However, if the cause is memory leaks, poor locality, misconfigured memory limits, or workloads producing unneeded data, software fixes and resource usage adjustments are also required.
 
-## 8. Chi phí của page fault và đánh đổi hiệu năng
+## 8. Cost of page faults and performance trade-offs
 
-Một truy cập bộ nhớ bình thường thường nhanh hơn rất nhiều so với một page fault cần I/O lưu trữ. Có thể mô hình hóa thời gian truy cập hiệu dụng gần đúng bằng:
+Normal memory accesses are orders of magnitude faster than page faults requiring storage I/O. Approximate effective access time can be modeled as:
 
 \[
 EAT \approx (1-p)\,T_m+p\,(T_f+T_r)
 \]
 
-Trong đó:
+Where:
 
-- \(p\) là xác suất một tham chiếu gây page fault.
-- \(T_m\) là thời gian truy cập bộ nhớ khi trang đã resident.
-- \(T_f\) là thời gian xử lý page fault, bao gồm phần công việc cần thiết và I/O nếu có.
-- \(T_r\) là chi phí tiếp tục hoặc khởi động lại thao tác sau khi xử lý lỗi, nếu chưa được tính trong \(T_f\).
+- \(p\) is the probability a memory reference triggers a page fault.
+- \(T_m\) is memory access time when the page is resident.
+- \(T_f\) is page fault handling time, including required work and I/O if any.
+- \(T_r\) is the cost of resuming or restarting the operation after fault handling, if not already included in \(T_f\).
 
-Giả sử truy cập RAM mất khoảng 100 ns, một page fault cần đọc từ lưu trữ mất khoảng 8 ms và xác suất lỗi loại này là \(10^{-5}\). Phần chi phí kỳ vọng do lỗi trang xấp xỉ:
+Suppose RAM access takes about 100 ns, a storage-backed page fault takes about 8 ms, and the fault probability is \(10^{-5}\). The expected overhead from page faults is roughly:
 
 \[
 10^{-5}\times 8\,ms=80\,ns
 \]
 
-Thời gian hiệu dụng gần đúng tăng từ 100 ns lên khoảng 180 ns. Nếu xác suất lỗi trang tăng thêm một bậc độ lớn, phần chi phí này có thể vượt xa thời gian truy cập RAM. Đây là lý do chỉ một tỷ lệ page fault nhỏ cũng có thể ảnh hưởng đáng kể đến hiệu năng nếu mỗi lỗi cần I/O chậm.
+Effective access time jumps from 100 ns to about 180 ns. If the fault probability rises by one more order of magnitude, fault overhead dominates RAM access time. This explains why even a small page fault rate can severely impact performance when each fault requires slow I/O.
 
-Đây là mô hình đơn giản: thời gian lỗi trang phụ thuộc vào trang có sẵn trong page cache hay phải đọc từ thiết bị lưu trữ, trang có bẩn cần ghi ra hay không, độ sâu hàng đợi I/O và mức độ song song của hệ thống. Dù vậy, mô hình cho thấy mục tiêu của chính sách thay thế không chỉ là giảm số lỗi trang, mà còn phải giảm chi phí tổng thể và tránh làm các tiến trình can thiệp lẫn nhau.
+This is a simplified model: fault latency depends on whether pages sit in the page cache or must be read from storage, whether dirty pages must be written out, I/O queue depth, and system parallelism. Still, the model shows that replacement policies aim not merely to reduce fault counts, but to lower total cost and prevent processes from interfering with one another.
 
-## 9. Quy trình phân tích một tình huống bộ nhớ
+## 9. Workflow for analyzing a memory situation
 
-Khi điều tra một hệ thống có dấu hiệu paging quá mức, có thể tiến hành theo trình tự:
+When investigating a system showing signs of excessive paging, proceed in order:
 
-1. **Xác định workload và giai đoạn hoạt động.** Tiến trình đang xử lý dữ liệu gì? Truy cập tuần tự, lặp lại một tập nhỏ hay nhảy giữa nhiều vùng?
-2. **Đo áp lực bộ nhớ.** Kiểm tra RAM khả dụng, resident set, bộ nhớ được cấp cho tiến trình và hoạt động swap/page-in/page-out.
-3. **Đo lỗi trang.** Phân biệt lỗi được xử lý nhanh trong RAM với lỗi phải đọc từ thiết bị lưu trữ; xem tần suất theo tiến trình và theo thời gian.
-4. **Ước lượng working set.** Xác định các trang đang được truy cập thường xuyên và so sánh tổng nhu cầu với số khung khả dụng.
-5. **Kiểm tra chính sách thay thế và cấp phát.** Xem hệ thống dùng thay thế cục bộ hay toàn cục, có cơ chế điều chỉnh số khung hay không và một tiến trình có đang làm ảnh hưởng tiến trình khác không.
-6. **Thử biện pháp có kiểm soát.** Giảm số tác vụ đồng thời, điều chỉnh giới hạn bộ nhớ hoặc cải thiện locality; sau đó so sánh page fault, I/O và throughput.
-7. **Xác nhận kết quả qua tải đại diện.** Một thay đổi làm giảm page fault trong một thử nghiệm ngắn chưa chắc tốt cho workload thực tế; cần kiểm tra cả độ trễ và số công việc hoàn thành.
+1. **Identify the workload and active phase.** What data is the process handling? Is access sequential, looping over a small set, or jumping across many regions?
+2. **Measure memory pressure.** Check available RAM, resident sets, memory allocated to processes, and swap/page-in/page-out activity.
+3. **Measure page faults.** Separate fast RAM-resolved faults from faults reading storage; check rates per process and over time.
+4. **Estimate the working set.** Identify frequently accessed pages and compare total demand against available frames.
+5. **Check replacement and allocation policies.** Inspect whether local or global replacement is used, whether frame allocation adjusts, and whether one process is starving others.
+6. **Test controlled mitigations.** Reduce concurrency, adjust memory limits, or improve locality; then compare page faults, I/O, and throughput.
+7. **Verify under representative load.** A change reducing faults in a short test may not help the real workload; inspect both latency and completed throughput.
 
-Ví dụ, nếu một máy chủ có CPU utilization thấp nhưng thiết bị lưu trữ liên tục xử lý I/O paging, hãy kiểm tra số tiến trình đang hoạt động và working set của chúng trước khi tăng mức đồng thời. Nếu một tiến trình riêng lẻ liên tục lỗi trang trong khi RAM toàn hệ thống còn nhiều, hãy kiểm tra giới hạn bộ nhớ, chính sách thay thế cục bộ và mẫu truy cập của tiến trình đó. Hai trường hợp có thể có cùng biểu hiện page fault cao nhưng cần cách xử lý khác nhau.
+For example, if a server shows low CPU utilization while storage handles continuous paging I/O, inspect active process counts and their working sets before raising concurrency. If a single process faults continuously while system-wide RAM is plentiful, check memory limits, local replacement policies, and that process's access pattern. Two cases can show identical high page fault counts yet require completely different fixes.
 
-## Kết luận
+## Conclusion
 
-Chính sách thay thế trang quyết định trang nào được thu hồi khi cần khung trống. FIFO, OPT, LRU và Clock thể hiện những cách cân bằng khác nhau giữa số lỗi trang, thông tin cần theo dõi và chi phí triển khai. Hiệu quả của chúng phụ thuộc vào tính cục bộ của workload và cách hệ điều hành cấp phát khung cho từng tiến trình.
+Page replacement policies decide which pages are reclaimed when free frames are needed. FIFO, OPT, LRU, and Clock reflect different trade-offs among fault counts, tracking metadata, and implementation overhead. Their effectiveness depends on workload locality and how the operating system allocates frames to processes.
 
-Working set mô tả tập trang được sử dụng trong một cửa sổ tham chiếu gần đây. Khi tổng working set vượt số khung khả dụng, các tiến trình có thể liên tục mất trang đang cần và gây ra thrashing. Hệ điều hành có thể kiểm soát tình trạng này bằng cách điều chỉnh số khung theo working set hoặc tần suất page fault, giảm mức đa chương trình và bảo đảm các tiến trình đang chạy có đủ bộ nhớ cho giai đoạn hoạt động hiện tại.
+The working set describes the pages used over a recent reference window. When aggregate working sets exceed available frames, processes continually lose needed pages and fall into thrashing. Operating systems can control this by adjusting frame allocations via working sets or page fault frequencies, lowering multiprogramming levels, and ensuring running processes have enough memory for their current phase.
 
-Khi phân tích hiệu năng bộ nhớ ảo, hãy xem xét đồng thời thuật toán thay thế, cách cấp phát khung, working set, page fault và I/O lưu trữ. Chỉ khi kết nối được các yếu tố này, ta mới xác định đúng vì sao hệ thống bị thrashing và chọn được biện pháp cải thiện phù hợp.
+When analyzing virtual memory performance, consider replacement algorithms, frame allocation, working sets, page faults, and storage I/O together. Only by connecting these factors can we accurately diagnose why a system is thrashing and select the right mitigation.

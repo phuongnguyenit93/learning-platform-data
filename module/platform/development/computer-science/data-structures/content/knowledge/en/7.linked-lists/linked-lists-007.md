@@ -1,26 +1,26 @@
-# Chèn, xóa một nút trong danh sách đôi khi đã có tham chiếu
+# Inserting and Deleting a Node in a Doubly Linked List Given a Reference
 
-Một danh sách liên kết đôi (**doubly linked list**) lưu các phần tử thành những **nút**; mỗi nút biết nút đứng ngay trước và ngay sau nó. Nhờ hai liên kết này, khi đã có **tham chiếu hợp lệ đến một nút**, ta có thể chèn nút mới ngay trước/sau nút đó hoặc xóa chính nút đó chỉ bằng **một số cố định phép đổi liên kết**.
+A **doubly linked list** stores elements as **nodes**, where each node knows both the node immediately before it and the node immediately after it. Thanks to these two links, once we hold a **valid reference to a node**, we can insert a new node right before or after it, or delete that node itself, using only a **constant number of link reassignments**.
 
-Điểm mấu chốt là điều kiện **“khi đã có tham chiếu”**. Tìm được nút cần thao tác trong một danh sách bất kỳ có thể tốn `O(n)`, nhưng **thao tác cập nhật cấu trúc sau khi đã biết vị trí** có thể là `O(1)`. Phân biệt hai phần chi phí này giúp tránh đánh giá sai ưu thế của danh sách liên kết.
+The crucial point is the condition **"once we have a reference"**. Finding the target node in an arbitrary list can take `O(n)`, yet **the structural update operation once the position is known** can be `O(1)`. Separating these two parts of the cost avoids misjudging the advantages of linked lists.
 
-Bài học thuộc chương **Danh sách liên kết** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và phân tích chi phí thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này đi sâu vào **chèn/xóa nút của danh sách liên kết đôi**, nhấn mạnh bất biến con trỏ, điều kiện về tham chiếu, vòng đời nút và chi phí thực tế.
+This lesson belongs to the **Linked Lists** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds data structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while teaching invariants, operations, and time/memory cost analysis to select the right structure. This lesson dives into **node insertion/deletion in doubly linked lists**, emphasizing pointer invariants, reference preconditions, node lifetimes, and practical costs.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả cấu tạo nút `value`, `prev`, `next` và vai trò của `head`, `tail`.
-2. Phát biểu bất biến liên kết hai chiều và kiểm tra chúng sau mỗi phép cập nhật.
-3. Chèn trước hoặc sau một nút **đã biết** bằng số phép gán liên kết không phụ thuộc `n`.
-4. Xóa một nút **đã biết** mà không phải đi tìm nút đứng trước.
-5. Xử lý chính xác danh sách rỗng, một nút, nút đầu, nút cuối và nút canh gác.
-6. Phân biệt chi phí **định vị nút** với chi phí **thay đổi liên kết**, đồng thời hiểu giới hạn của tuyên bố `O(1)`.
-7. Nhận ra khi nào tham chiếu trở nên không hợp lệ, và cách tránh xóa hai lần hoặc làm hỏng danh sách.
+1. Describe a node's `value`, `prev`, and `next` layout and the roles of `head` and `tail`.
+2. State bidirectional link invariants and check them after every update.
+3. Insert before or after a **known** node using a number of link assignments independent of `n`.
+4. Delete a **known** node without having to search for its predecessor.
+5. Correctly handle empty lists, single-node lists, head nodes, tail nodes, and sentinel nodes.
+6. Distinguish the cost of **locating a node** from the cost of **modifying links**, and understand the limits of `O(1)` claims.
+7. Recognize when a reference becomes invalid, and how to avoid double deletion or corrupting the list.
 
-## 2. Cấu trúc và các bất biến của danh sách liên kết đôi
+## 2. Structure and Invariants of a Doubly Linked List
 
-Một nút thường có dạng:
+A node typically has the form:
 
 ```text
 ┌──────────────────────────┐
@@ -28,7 +28,7 @@ Một nút thường có dạng:
 └──────────────────────────┘
 ```
 
-Trong danh sách ba nút `A`, `B`, `C`:
+In a three-node list `A`, `B`, `C`:
 
 ```text
 head                                        tail
@@ -43,52 +43,52 @@ A.next = B; B.prev = A
 B.next = C; C.prev = B
 ```
 
-Ở đây, `head` là tham chiếu đến nút đầu và `tail` là tham chiếu đến nút cuối. Với cách cài đặt **không dùng nút canh gác**, danh sách rỗng thỏa `head = tail = null`.
+Here, `head` is the reference to the first node and `tail` is the reference to the last node. In an implementation **without sentinel nodes**, an empty list satisfies `head = tail = null`.
 
-### Bất biến quan trọng
+### Critical Invariants
 
-Giả sử các nút đã được liên kết hợp lệ và danh sách không tạo vòng theo chiều `next`:
+Assume nodes are validly linked and the list forms no cycle along `next`:
 
-1. Với mỗi nút `x` có `x.next = y` khác `null`, ta phải có **`y.prev is x`**.
-2. Với mỗi nút `x` có `x.prev = p` khác `null`, ta phải có **`p.next is x`**.
-3. Nếu danh sách không rỗng: `head.prev = null` và `tail.next = null`.
-4. Đi từ `head` qua các liên kết `next` phải đến `tail` sau đúng `size` nút nếu cấu trúc có lưu `size`.
-5. Một nút không được đồng thời xuất hiện hai lần trong cùng chuỗi liên kết; việc **liên kết lại một nút đang thuộc danh sách** phải tuân theo thao tác di chuyển riêng.
+1. For every node `x` with `x.next = y` not `null`, we must have **`y.prev is x`**.
+2. For every node `x` with `x.prev = p` not `null`, we must have **`p.next is x`**.
+3. If the list is non-empty: `head.prev = null` and `tail.next = null`.
+4. Following `next` links from `head` must reach `tail` after exactly `size` nodes if the structure stores `size`.
+5. A node must not appear twice simultaneously in the same link chain; **relinking a node already belonging to the list** must follow a dedicated move operation.
 
-Bất biến ở mục 1–2 chính là nền tảng cho chèn/xóa `O(1)`: từ một nút hiện tại, ta tìm được **cả hai nút láng giềng trực tiếp** mà không cần duyệt từ đầu danh sách.
+Invariants 1–2 are the foundation for `O(1)` insertion/deletion: from the current node, we find **both direct neighbors** without traversing from the start of the list.
 
-## 3. “Đã có tham chiếu” nghĩa là gì?
+## 3. What Does "Having a Reference" Mean?
 
-Giả sử đã có một biến `node` trỏ hoặc tham chiếu đến **chính nút** cần thao tác. Nút đó phải:
+Suppose we have a variable `node` pointing or referring to **the exact node** to operate on. That node must be:
 
-- **Còn sống:** vùng lưu trữ chưa bị giải phóng và đối tượng chưa kết thúc vòng đời.
-- **Đang thuộc đúng danh sách:** không phải nút đã tách ra, nút của danh sách khác hoặc nút canh gác bị cấm sửa.
-- **Có liên kết nhất quán:** `prev` và `next` đúng theo bất biến của cấu trúc.
-- **Được phép sửa:** không có quy tắc sở hữu, khóa đồng bộ hoặc giới hạn API nào cấm thay đổi tại thời điểm đó.
+- **Alive:** its storage has not been freed and the object's lifetime has not ended.
+- **Currently belonging to the right list:** not a detached node, a node from another list, or a sentinel node forbidden from modification.
+- **Having consistent links:** `prev` and `next` satisfy the structure's invariants.
+- **Permitted to be modified:** no ownership rule, synchronization lock, or API restriction forbids mutation at that moment.
 
-Tham chiếu có thể là con trỏ nút trong C/C++, một đối tượng nút trong Python hoặc iterator hợp lệ của cấu trúc cho phép thao tác tại vị trí đã biết. **Tham chiếu tới giá trị** không phải lúc nào cũng đủ: API có thể cần con trỏ/iterator trỏ đến *nút* để truy cập liên kết và xác định vị trí.
+The reference may be a node pointer in C/C++, a node object in Python, or a valid container iterator allowing operations at a known position. A **reference to a value** is not always enough: an API may need a pointer/iterator referring to the *node* in order to access links and identify the position.
 
-Ví dụ, nếu chỉ biết “cần xóa giá trị bằng `42`” mà chưa có tham chiếu tới nút chứa giá trị đó, danh sách vẫn có thể phải **tìm tuần tự `O(n)`**. Sau khi tìm thấy nút, bước xóa cấu trúc mới là `O(1)`.
+For example, if you only know "delete the value `42`" without holding a reference to the node containing that value, the list may still need an **`O(n)` sequential search**. Once the node is found, the structural deletion step is `O(1)`.
 
-## 4. Chèn một nút ngay sau nút đã biết
+## 4. Inserting a Node Immediately After a Known Node
 
-Giả sử muốn chèn nút mới `X` **sau `B`** trong chuỗi `A ⇄ B ⇄ C`. Gọi:
+Suppose we want to insert a new node `X` **after `B`** in the chain `A ⇄ B ⇄ C`. Let:
 
-- `p`: nút đã biết, ở đây là `B`.
-- `q = p.next`: nút đứng ngay sau `p`, ở đây là `C`.
-- `x`: nút mới **chưa thuộc danh sách**.
+- `p`: the known node, here `B`.
+- `q = p.next`: the node right after `p`, here `C`.
+- `x`: the new node **not yet belonging to the list**.
 
 ```text
-Trước:
+Before:
 A ◀──▶ B ◀──▶ C
         p       q
 
-Sau:
+After:
 A ◀──▶ B ◀──▶ X ◀──▶ C
         p       x       q
 ```
 
-Phép cập nhật khi `q` tồn tại:
+Updates when `q` exists:
 
 ```text
 q = p.next
@@ -98,7 +98,7 @@ p.next = x
 q.prev = x
 ```
 
-Nếu `p` là nút cuối nên `q = null`, không có `q.prev` để cập nhật; thay vào đó cần đặt `tail = x`. Mã giả tổng quát cho danh sách **không có sentinel**:
+If `p` is the last node so `q = null`, there is no `q.prev` to update; instead we must set `tail = x`. General pseudocode for a list **without sentinels**:
 
 ```text
 insert_after(list, p, x):
@@ -117,29 +117,29 @@ insert_after(list, p, x):
     list.size += 1
 ```
 
-**Vì sao đúng?** Trước khi chèn, cạnh `p ↔ q` biểu diễn hai liên kết tương ứng. Sau khi chèn, nó được thay bằng `p ↔ x ↔ q`. Mỗi cặp nút đứng cạnh nhau vẫn thỏa `next.prev` và `prev.next`. Nếu `p` là tail, `x` trở thành tail mới, và `x.next = null`.
+**Why is this correct?** Before insertion, the edge `p ↔ q` represents two matching links. After insertion, it is replaced by `p ↔ x ↔ q`. Every adjacent pair still satisfies `next.prev` and `prev.next`. If `p` was tail, `x` becomes the new tail, and `x.next = null`.
 
-**Chi phí:** chỉ một số phép đọc/ghi trường con trỏ, nên **`O(1)` cho liên kết** khi đã có `p`. Nếu cần **cấp phát** nút `x` thì có thêm chi phí cấp phát và khởi tạo giá trị, vốn phụ thuộc ngôn ngữ, bộ cấp phát và kiểu phần tử; trong mô hình cơ bản thao tác này thường được xem là hằng số cho nút có kích thước cố định.
+**Cost:** only a few pointer-field reads/writes, hence **`O(1)` for linking** when `p` is known. If node `x` must be **allocated**, there is additional allocation and value-initialization cost, which depends on the language, allocator, and element type; in basic models this is usually treated as constant time for fixed-size nodes.
 
-### Quy tắc quan trọng về thứ tự cập nhật
+### Important Rule on Update Order
 
-Nên **giữ `q = p.next` trước khi thay `p.next`**; nếu viết đè `p.next` quá sớm mà không giữ lại `q`, ta có thể mất đường tới phần còn lại của danh sách. Trong một chương trình có thể gặp lỗi khi cấp phát/khởi tạo, hãy **chuẩn bị nút mới hoàn chỉnh trước khi nối vào** để giảm nguy cơ để danh sách ở trạng thái cập nhật dở dang.
+Always **save `q = p.next` before modifying `p.next`**; overwriting `p.next` too early without saving `q` can lose the path to the rest of the list. In a program where allocation/initialization can fail, **fully prepare the new node before linking it in** to reduce the risk of leaving the list in a half-updated state.
 
-## 5. Chèn một nút ngay trước nút đã biết
+## 5. Inserting a Node Immediately Before a Known Node
 
-Muốn chèn `X` trước nút `B` trong `A ⇄ B ⇄ C`, ta lấy trực tiếp `p = B.prev`. Đây là lợi thế của danh sách **đôi**: không cần quay về `head` để tìm nút đứng trước `B`.
+To insert `X` before node `B` in `A ⇄ B ⇄ C`, we directly read `p = B.prev`. This is the advantage of a **doubly** linked list: there is no need to go back to `head` to find the node preceding `B`.
 
 ```text
-Trước:
+Before:
 A ◀──▶ B ◀──▶ C
 p       q
 
-Sau:
+After:
 A ◀──▶ X ◀──▶ B ◀──▶ C
 p       x       q
 ```
 
-Mã giả cho danh sách không có sentinel:
+Pseudocode for a sentinel-free list:
 
 ```text
 insert_before(list, q, x):
@@ -158,24 +158,24 @@ insert_before(list, q, x):
     list.size += 1
 ```
 
-Trường hợp `q` vốn là nút đầu, `p = null` và cần cập nhật `head = x`. Sau đó `x.prev = null`; bất biến đầu danh sách được bảo toàn.
+When `q` was the first node, `p = null` and we must update `head = x`. Afterward `x.prev = null`; the head invariant is preserved.
 
-**Chi phí cập nhật liên kết:** `O(1)`; kết quả không phụ thuộc số nút đang có. Cả `insert_before` và `insert_after` đều không cần dịch chuyển hàng loạt phần tử như khi chèn vào giữa mảng liên tiếp.
+**Link-update cost:** `O(1)`; the result does not depend on the current number of nodes. Neither `insert_before` nor `insert_after` needs to shift elements in bulk as when inserting into the middle of a contiguous array.
 
-## 6. Xóa chính nút đã có tham chiếu
+## 6. Deleting a Node Given a Reference
 
-Giả sử cần xóa `B` khỏi chuỗi `A ⇄ B ⇄ C`. Vì `B` có `prev = A` và `next = C`, ta nối trực tiếp hai láng giềng lại với nhau:
+Suppose we need to remove `B` from `A ⇄ B ⇄ C`. Because `B` has `prev = A` and `next = C`, we connect the two neighbors directly to each other:
 
 ```text
-Trước:
+Before:
 A ◀──▶ B ◀──▶ C
         x
 
-Sau:
-A ◀──────────▶ C       B (đã tách khỏi danh sách)
+After:
+A ◀──────────▶ C       B (detached from the list)
 ```
 
-Gọi `x` là nút cần xóa, `p = x.prev` và `q = x.next`:
+Let `x` be the node to remove, `p = x.prev`, and `q = x.next`:
 
 ```text
 remove(list, x):
@@ -197,59 +197,59 @@ remove(list, x):
     x.next = null
     list.size -= 1
 
-    // Sau bước này, x đã tách khỏi list.
-    // Ai chịu trách nhiệm hủy/giải phóng x phụ thuộc hợp đồng sở hữu.
+    // After this step, x is detached from list.
+    // Who is responsible for destroying/freeing x depends on the ownership contract.
 ```
 
-Đối với nút ở giữa, chỉ cần đổi `p.next` và `q.prev`. Nếu `x` là nút đầu, ta sửa `head`; nếu `x` là nút cuối, ta sửa `tail`. Nếu `x` là **nút duy nhất**, cả `head` lẫn `tail` thành `null`.
+For a middle node, we only change `p.next` and `q.prev`. If `x` is the first node, we update `head`; if `x` is the last node, we update `tail`. If `x` is the **only node**, both `head` and `tail` become `null`.
 
-Lưu ý: **tách nút khỏi danh sách** và **hủy/giải phóng đối tượng nút** là hai hành động liên quan nhưng không đồng nhất. Trong C/C++ với quyền sở hữu độc quyền, thao tác xóa thường giải phóng nút sau khi tháo liên kết. Trong Python, một biến bên ngoài có thể vẫn tham chiếu đến đối tượng nút đã tháo; bộ nhớ chỉ được thu hồi khi cơ chế quản lý bộ nhớ xác định không còn tham chiếu phù hợp.
+Note: **detaching a node from the list** and **destroying/freeing the node object** are related actions, not identical ones. In C/C++ with exclusive ownership, deletion usually frees the node after unlinking. In Python, an external variable may still reference the detached node object; memory is reclaimed only when the memory manager determines no relevant references remain.
 
-Đối với cấu trúc lưu giá trị có destructor phức tạp, **cập nhật liên kết `O(1)`** không đồng nghĩa toàn bộ chi phí hủy mọi tài nguyên bên trong giá trị chắc chắn `O(1)`.
+For structures storing values with complex destructors, **`O(1)` link updates** do not mean the entire cost of destroying all resources inside the value is guaranteed to be `O(1)`.
 
-## 7. Tại sao danh sách liên kết đơn không giống danh sách đôi?
+## 7. Why Isn't a Singly Linked List Like a Doubly Linked List?
 
-Trong **danh sách liên kết đơn**, mỗi nút chỉ có `next`. Nếu ta được cho **tham chiếu tới nút `B`** nhưng không có tham chiếu tới **nút `A` đứng trước**, muốn xóa chính `B` thông thường phải tìm `A` từ `head`, tốn `O(n)` trong trường hợp xấu.
+In a **singly linked list**, each node only has `next`. If we are given a **reference to node `B`** without a reference to the **preceding node `A`**, deleting `B` itself normally requires finding `A` from `head`, costing `O(n)` in the worst case.
 
 ```text
-Danh sách đơn:
+Singly linked list:
 head
  ↓
 A ───▶ B ───▶ C ───▶ null
         ↑
-     biết B, chưa biết A
+     know B, don't know A
 
-Danh sách đôi:
+Doubly linked list:
 A ◀──▶ B ◀──▶ C
         ↑
-     biết B ⇒ đọc B.prev để lấy A
+     know B ⇒ read B.prev to get A
 ```
 
-Có một mẹo dành riêng cho một số danh sách đơn: **chép giá trị/nội dung của nút kế tiếp vào nút hiện tại rồi xóa nút kế tiếp**. Nhưng mẹo này **không thực sự xóa đúng đối tượng nút đã được tham chiếu**; nó thay đổi danh tính logic, không dùng được nếu đang xóa nút cuối, và có thể phá vỡ các tham chiếu hoặc bất biến khác. Vì thế, không nên dùng mẹo đó để khẳng định thao tác “xóa chính nút bất kỳ đã biết” của danh sách đơn luôn `O(1)`.
+There is a trick specific to certain singly linked lists: **copy the value/content of the next node into the current node and delete the next node**. However, this trick **does not actually delete the exact referenced node object**; it changes logical identity, cannot be used when deleting the last node, and can break other references or invariants. Therefore, one should not use that trick to claim "deleting any arbitrary known node" in a singly linked list is always `O(1)`.
 
-Trong danh sách đôi, `prev` bổ sung chi phí bộ nhớ mỗi nút và công việc duy trì liên kết, đổi lại hỗ trợ việc xóa nút đã biết theo `O(1)` một cách trực tiếp.
+In a doubly linked list, `prev` adds per-node memory overhead and link-maintenance work, in exchange for supporting `O(1)` deletion of a known node directly.
 
-## 8. Hai cách xử lý nút đầu/cuối: kiểm tra null hoặc dùng sentinel
+## 8. Two Ways to Handle Head/Tail Nodes: Null Checks or Sentinels
 
-Trong các mã giả ở trên, phải xét các nhánh `p = null` và `q = null` để cập nhật `head`/`tail`. Một thiết kế khác là dùng **hai nút canh gác**:
+In the pseudocode above, we had to check branches `p = null` and `q = null` to update `head`/`tail`. Another design uses **two sentinel nodes**:
 
-- `head_sentinel` là nút giả đứng trước phần tử đầu.
-- `tail_sentinel` là nút giả đứng sau phần tử cuối.
-- Nút canh gác **không phải dữ liệu người dùng** và không được xóa như nút thường.
+- `head_sentinel` is a dummy node placed before the first element.
+- `tail_sentinel` is a dummy node placed after the last element.
+- Sentinel nodes **are not user data** and must not be deleted like ordinary nodes.
 
 ```text
-Danh sách rỗng:
+Empty list:
 HEAD ◀────────▶ TAIL
-(giả)             (giả)
+(dummy)          (dummy)
 
-Danh sách có dữ liệu:
+Populated list:
 HEAD ◀──▶ A ◀──▶ B ◀──▶ C ◀──▶ TAIL
-(giả)                          (giả)
+(dummy)                        (dummy)
 ```
 
-Khi có sentinel, tất cả nút dữ liệu thật đều có **hai láng giềng khác null**. Vì vậy, có thể dùng cùng một phép chèn/xóa cho nút đầu, nút giữa và nút cuối; chúng chỉ khác giá trị `prev`/`next`.
+With sentinels, every real data node has **two non-null neighbors**. Consequently, the same insertion/deletion logic works for the first node, middle nodes, and the last node; only their `prev`/`next` values differ.
 
-Giả sử cần chèn `x` giữa hai nút kề nhau `left` và `right`:
+Suppose we need to insert `x` between two adjacent nodes `left` and `right`:
 
 ```text
 link_between(left, right, x):
@@ -262,7 +262,7 @@ link_between(left, right, x):
     right.prev = x
 ```
 
-Với nút dữ liệu `x` đang liên kết:
+For a linked data node `x`:
 
 ```text
 unlink(x):
@@ -274,11 +274,11 @@ unlink(x):
     x.next = null
 ```
 
-Hai hàm lõi này không cần xử lý biên riêng. `head_sentinel.next` là nút đầu hoặc `tail_sentinel` nếu rỗng; `tail_sentinel.prev` là nút cuối hoặc `head_sentinel` nếu rỗng. Các kiểm tra “đang thuộc danh sách nào” và “đã tháo nút hay chưa” vẫn cần được đặt ở lớp giao diện công khai.
+These two core functions need no special boundary branches. `head_sentinel.next` is the first node or `tail_sentinel` if empty; `tail_sentinel.prev` is the last node or `head_sentinel` if empty. Checks for "which list does it belong to" and "has the node already been detached" still belong in the public interface layer.
 
-## 9. Cài đặt Python với sentinel và tham chiếu nút
+## 9. Python Implementation with Sentinels and Node References
 
-Ví dụ sau minh họa **nút tự chứa `prev`/`next`**, hai sentinel, và việc từ chối thao tác với **nút đã bị tách** hoặc **nút thuộc danh sách khác**. Trường `owner` là dấu nhận biết thành viên được duy trì bởi lớp, nhờ đó kiểm tra tư cách thành viên trong ví dụ diễn ra `O(1)`.
+The example below illustrates **nodes carrying `prev`/`next`**, two sentinels, and rejecting operations on **detached nodes** or **nodes from another list**. The `owner` field serves as a membership marker maintained by the class, allowing `O(1)` membership verification in the example.
 
 ```python
 class Node:
@@ -293,8 +293,8 @@ class Node:
 
 class DoublyLinkedList:
     def __init__(self):
-        self.head = Node(None, self)  # Sentinel đầu.
-        self.tail = Node(None, self)  # Sentinel cuối.
+        self.head = Node(None, self)  # Head sentinel.
+        self.tail = Node(None, self)  # Tail sentinel.
         self.head.next = self.tail
         self.tail.prev = self.head
         self.size = 0
@@ -304,10 +304,10 @@ class DoublyLinkedList:
                 or node.owner is not self
                 or node is self.head
                 or node is self.tail):
-            raise ValueError("Nút không hợp lệ trong danh sách này")
+            raise ValueError("Invalid node for this list")
 
     def _insert_between(self, left, right, value):
-        # Chỉ gọi nội bộ khi left và right đang là hai nút kề nhau.
+        # Called internally only when left and right are currently adjacent.
         new_node = Node(value, self)
         new_node.prev = left
         new_node.next = right
@@ -341,7 +341,7 @@ class DoublyLinkedList:
 
         node.prev = None
         node.next = None
-        node.owner = None  # Tham chiếu cũ không còn là nút của list.
+        node.owner = None  # Old reference is no longer a node of the list.
         return node.value
 
     def values(self):
@@ -362,129 +362,129 @@ print(list(items.values()))   # ['A', 'C']
 print(items.size)             # 2
 
 try:
-    items.remove(b)           # Không được xóa lần thứ hai.
+    items.remove(b)           # Must not delete a second time.
 except ValueError as error:
-    print(error)              # Nút không hợp lệ trong danh sách này
+    print(error)              # Invalid node for this list
 ```
 
-### Những gì ví dụ bảo đảm
+### What the Example Guarantees
 
-- `append`, `prepend`, `insert_after`, `insert_before` và `remove` cập nhật **một số cố định liên kết**, do đó `O(1)` theo mô hình thao tác trên nút.
-- `values()` phải đi qua từng phần tử, tốn `O(n)` để duyệt toàn bộ.
-- `size` được cập nhật trong `O(1)` sau mỗi phép thay đổi, nên đọc `size` không cần đếm lại.
-- Kiểm tra `owner is self` ngăn thao tác với tham chiếu đã tháo và phần lớn trường hợp nhầm danh sách, với điều kiện người gọi không tự ý sửa các trường nội bộ của nút.
-- Nút `b` sau `remove` vẫn có thể tồn tại trong Python vì biến `b` còn giữ tham chiếu; tuy nhiên `b.owner = None`, nên **không còn hợp lệ như một nút của danh sách**.
+- `append`, `prepend`, `insert_after`, `insert_before`, and `remove` update a **constant number of links**, hence `O(1)` in the node-operation model.
+- `values()` must visit every element, taking `O(n)` for a full traversal.
+- `size` is updated in `O(1)` after each change, so reading `size` requires no recounting.
+- Checking `owner is self` prevents operating on detached references and most cross-list mistakes, provided callers do not manually tamper with internal node fields.
+- After `remove`, node `b` may still exist in Python because variable `b` still holds a reference; however `b.owner = None`, so it is **no longer valid as a list node**.
 
-Đây là **mã minh họa cấu trúc dữ liệu**, không có cơ chế khóa cho truy cập đồng thời. Các lớp `Node` và `DoublyLinkedList` dùng Python cho dễ quan sát; việc gán `prev`/`next` từ mã bên ngoài hoặc chỉnh `owner` thủ công có thể phá bất biến. Một thư viện dùng trong sản phẩm thường sẽ **đóng gói** trạng thái nội bộ và quy định rõ các thao tác được hỗ trợ.
+This is **educational data structure code** with no locking for concurrent access. The `Node` and `DoublyLinkedList` classes are written in Python for observability; assigning `prev`/`next` from external code or manually editing `owner` can break invariants. A production library typically **encapsulates** internal state and defines the supported operations explicitly.
 
-## 10. Nhìn rõ chi phí O(1) và chi phí bị bỏ sót
+## 10. Seeing Both O(1) Costs and Often-Omitted Costs
 
-Giả sử danh sách có `n` nút:
+Suppose the list has `n` nodes:
 
-| Thao tác | Đã có tham chiếu cần thiết? | Chi phí thường gặp |
+| Operation | Required reference already held? | Typical cost |
 |---|---|---|
-| Chèn sau một nút đã biết | Có | `O(1)` cập nhật liên kết |
-| Chèn trước một nút đã biết | Có | `O(1)` cập nhật liên kết |
-| Xóa chính nút đã biết | Có | `O(1)` cập nhật liên kết |
-| Thêm đầu khi lưu `head` hoặc sentinel | Có vị trí đầu | `O(1)` |
-| Thêm cuối khi lưu `tail` hoặc sentinel | Có vị trí cuối | `O(1)` |
-| Tìm nút có giá trị `v` từ đầu | Chưa | `O(n)` trường hợp xấu |
-| Truy cập “phần tử thứ `i`” từ đầu | Chưa có tham chiếu nút thứ `i` | `O(n)` trường hợp xấu |
-| Duyệt tất cả nút | Không cần vị trí cụ thể | `\Theta(n)` |
-| Xóa mọi nút và thu hồi cấu trúc | Phải xử lý toàn bộ nút | `O(n)` thao tác duyệt/hủy, nếu hủy mỗi nút là `O(1)` |
-| Kiểm tra thành viên bằng cách **duyệt từ head** | Chưa có metadata owner | `O(n)` |
-| Kiểm tra thành viên bằng **owner được duy trì đúng** | Có metadata owner | `O(1)` |
+| Insert after a known node | Yes | `O(1)` link updates |
+| Insert before a known node | Yes | `O(1)` link updates |
+| Remove a known node itself | Yes | `O(1)` link updates |
+| Insert at front when storing `head` or sentinel | Have front position | `O(1)` |
+| Insert at end when storing `tail` or sentinel | Have back position | `O(1)` |
+| Search for a node with value `v` from front | No | `O(n)` worst case |
+| Access "`i`-th element" from front | No reference to `i`-th node | `O(n)` worst case |
+| Traverse all nodes | No specific position needed | `\Theta(n)` |
+| Delete all nodes and reclaim structure | Must process every node | `O(n)` traversal/destruction steps, if destroying each node is `O(1)` |
+| Check membership by **traversing from head** | No owner metadata | `O(n)` |
+| Check membership using **properly maintained owner** | Have owner metadata | `O(1)` |
 
-Các kết luận `O(1)` về chèn/xóa **không bao gồm** chi phí đi tìm nút theo giá trị nếu nút chưa được định vị. Chúng cũng giả định không phát sinh công việc không hằng số để sao chép giá trị, cấp phát nút, chạy destructor hoặc kiểm tra tư cách thành viên bằng cách quét.
+`O(1)` conclusions on insertion/deletion **do not include** the cost of searching for a node by value if the node has not been located yet. They also assume no non-constant work arises from copying large values, allocating nodes, running destructors, or scanning to check membership.
 
-Một chương trình liên tục “tìm phần tử bằng `42` rồi xóa” có thể vẫn mất **`O(n)` cho mỗi lần** vì phần tìm kiếm. Nhưng một chương trình đã giữ handle tới phần tử, như khi kết hợp **bảng băm ánh xạ khóa → nút**, có thể tìm khóa với chi phí kỳ vọng `O(1)` rồi xóa nút bằng `O(1)`; cần đồng bộ map với danh sách sau mọi thay đổi và tính thêm chi phí của bảng băm.
+A program repeatedly doing "find element equal to `42` then delete" may still take **`O(n)` each time** because of the search step. Yet a program that already holds handles to elements—such as when pairing with a **hash map mapping key → node**—can find a key in expected `O(1)` and then delete the node in `O(1)`; the map must stay synchronized with the list on every change, and hash map costs must be included.
 
-## 11. Tham chiếu cũ, quyền sở hữu và giải phóng nút
+## 11. Stale References, Ownership, and Freeing Nodes
 
-Khi `remove(x)` hoàn thành, phải phân biệt:
+When `remove(x)` finishes, we must distinguish:
 
-1. **Trạng thái trong danh sách:** `x` không còn thuộc chuỗi `prev`/`next` hợp lệ.
-2. **Vòng đời đối tượng:** `x` có còn tồn tại trong bộ nhớ không?
-3. **Quyền sở hữu:** ai chịu trách nhiệm thu hồi hoặc tái sử dụng vùng nhớ của `x`?
+1. **State in the list:** `x` is no longer part of a valid `prev`/`next` chain.
+2. **Object lifetime:** does `x` still exist in memory?
+3. **Ownership:** who is responsible for reclaiming or reusing `x`'s storage?
 
-Trong ví dụ Python, biến `x` bên ngoài có thể giữ đối tượng sống sau khi tháo khỏi danh sách, nhưng `owner` đã được xóa để từ chối thao tác lần nữa. Trong C/C++, nếu danh sách quản lý nút bằng cấp phát động và `remove` giải phóng nút, **mọi con trỏ hoặc tham chiếu đến nút đã giải phóng trở thành không hợp lệ**; việc dùng lại có thể gây **use-after-free**, và giải phóng thêm lần nữa có thể gây **double free**.
+In the Python example, an external variable `x` can keep the object alive after unlinking, while `owner` is cleared to reject a second operation. In C/C++, if the list manages nodes via dynamic allocation and `remove` frees the node, **any pointer or reference to the freed node becomes invalid**; reusing it can cause **use-after-free**, and freeing it again can cause **double free**.
 
-### Những lỗi dễ gặp
+### Common Mistakes
 
-| Lỗi | Điều gì hỏng? | Cách phòng tránh |
+| Mistake | What breaks? | How to prevent |
 |---|---|---|
-| Chỉ cập nhật `p.next`, quên `q.prev` | Hai chiều trỏ không nhất quán | Luôn cập nhật hai liên kết của cặp nút kề |
-| Chèn cùng một nút đang thuộc danh sách lần nữa | Tạo liên kết lặp hoặc vòng không mong muốn | Chỉ chèn nút mới/tách rời; muốn di chuyển dùng thao tác riêng |
-| Xóa nút đầu/cuối mà quên `head`/`tail` | Tham chiếu biên sai | Xử lý nhánh biên hoặc dùng hai sentinel |
-| Xóa sentinel | Mất cấu trúc khung | Cấm xóa sentinel ở giao diện công khai |
-| Xóa nút đã tháo | `prev`/`next` không còn hợp lệ | Kiểm tra trạng thái membership; vô hiệu handle |
-| Xóa nút của danh sách khác | Phá cả hai danh sách | Kiểm tra owner hoặc bảo đảm tiền điều kiện |
-| Dùng con trỏ nút sau `free`/`delete` | Use-after-free | Không sử dụng lại; thiết kế ownership rõ ràng |
-| Mỗi lần “xóa” lại duyệt toàn danh sách để tìm nút | Thời gian thành `O(n)` | Chuyển đúng tham chiếu/iterator; dùng metadata nếu cần kiểm tra nhanh |
+| Updating `p.next` only, forgetting `q.prev` | Two directions point inconsistently | Always update both links of adjacent node pairs |
+| Inserting a node already in the list again | Creates repeated links or unwanted cycles | Only insert new/detached nodes; use a dedicated move operation |
+| Deleting head/tail while forgetting `head`/`tail` | Boundary references become stale | Handle boundary branches or use two sentinels |
+| Deleting a sentinel | Loses frame structure | Forbid sentinel deletion in public API |
+| Deleting an already detached node | `prev`/`next` are no longer valid | Check membership state; invalidate handles |
+| Deleting a node belonging to another list | Corrupts both lists | Check owner or enforce preconditions |
+| Using a node pointer after `free`/`delete` | Use-after-free | Never reuse; design clear ownership |
+| Scanning the whole list on every "delete" to locate the node | Time becomes `O(n)` | Pass the right reference/iterator; use metadata if fast verification is needed |
 
-Trong hệ thống có **nút pool** hoặc tái sử dụng vùng nhớ, con trỏ cũ còn nguy hiểm hơn: địa chỉ có thể được tái sử dụng cho nút khác. Các thiết kế cần handle bền vững thường dùng **ID/generation** hoặc cơ chế kiểm tra hiệu lực thay vì dựa hoàn toàn vào địa chỉ thô.
+In systems with **node pools** or memory reuse, stale pointers are even riskier: an address can be reused for a different node. Designs requiring durable handles often use **IDs/generations** or validity checks rather than relying solely on raw addresses.
 
-## 12. Di chuyển một nút đã biết sang vị trí khác
+## 12. Moving a Known Node to Another Position
 
-Chèn/xóa có thể kết hợp để **chuyển vị trí** một nút đã biết mà không cần cấp phát một nút mới. Ví dụ muốn di chuyển `B` ra sau `D`:
+Insertion and deletion can be combined to **reposition** a known node without allocating a new node. For example, to move `B` right after `D`:
 
 ```text
-Ban đầu:
+Initially:
 A ◀──▶ B ◀──▶ C ◀──▶ D
 
-Tách B:
-A ◀──▶ C ◀──▶ D       B (đã tháo liên kết)
+Detach B:
+A ◀──▶ C ◀──▶ D       B (unlinked)
 
-Liên kết lại sau D:
+Relink after D:
 A ◀──▶ C ◀──▶ D ◀──▶ B
 ```
 
-Nếu `B` và `D` đều thuộc **cùng một danh sách**, không phải sentinel, thì:
+If both `B` and `D` belong to the **same list** and neither is a sentinel:
 
-1. Kiểm tra `B is D`: di chuyển sau chính nó là phép không làm gì.
-2. Kiểm tra `B` đang đứng ngay sau `D`: cũng không cần thao tác.
-3. Tách `B` bằng cách nối `B.prev` với `B.next`.
-4. Nối `B` vào sau `D` bằng cách cập nhật bốn liên kết ở vị trí mới.
+1. Check `B is D`: moving a node after itself is a no-op.
+2. Check if `B` is already immediately after `D`: also a no-op.
+3. Detach `B` by connecting `B.prev` with `B.next`.
+4. Splice `B` after `D` by updating the four links at the new position.
 
-Số trường con trỏ thay đổi là hằng số, nên **di chuyển một nút trong cùng danh sách là `O(1)`** khi đã có hai tham chiếu hợp lệ. `size` không đổi. Cần tránh chèn nút khi nó vẫn đang được liên kết theo vị trí cũ vì dễ tạo vòng và làm mất các nút nằm giữa.
+The number of modified pointer fields is constant, so **moving a node within the same list is `O(1)`** given two valid references. `size` does not change. Avoid inserting a node while it is still linked at its old position, as doing so easily forms cycles and drops intermediate nodes.
 
-**Chuyển giữa hai danh sách** cần thêm quy tắc về ownership và tư cách thành viên. Nếu cấu trúc lưu `node.owner`, chuyển một nút phải đổi owner và cập nhật `size` ở cả hai danh sách. Với thao tác chuyển **một nút**, số cập nhật vẫn có thể là `O(1)`; với chuyển **một đoạn gồm nhiều nút**, việc cập nhật owner cho từng nút có thể mất `O(k)` dù riêng thay đổi liên kết ở hai đầu đoạn chỉ cần `O(1)`.
+**Moving between two lists** requires additional rules on ownership and membership. If the structure stores `node.owner`, moving a node must update `owner` and `size` on both lists. For moving **one node**, the number of updates can still be `O(1)`; for moving **a range of many nodes**, updating `owner` on every node can take `O(k)` even though rewiring the two ends of the range takes only `O(1)`.
 
-## 13. Ứng dụng: bộ nhớ đệm LRU và danh sách đôi
+## 13. Application: LRU Cache and Doubly Linked Lists
 
-Một ví dụ kinh điển cần **xóa hoặc di chuyển nút đã có tham chiếu** là cache theo chính sách **Least Recently Used (LRU)**. Cache thường duy trì:
+A classic example needing **deletion or movement of a node given a reference** is a **Least Recently Used (LRU)** cache. The cache typically maintains:
 
-- **Bảng băm:** ánh xạ `key → node` trong danh sách đôi, để tìm nhanh nút của khóa.
-- **Danh sách liên kết đôi:** sắp xếp các nút theo thời điểm sử dụng gần nhất, ví dụ đầu danh sách là mới dùng nhất, cuối là ít dùng gần đây nhất.
+- **A hash map:** maps `key → node` in the doubly linked list, to quickly find the node for a key.
+- **A doubly linked list:** orders nodes by recency of use, e.g., front of the list is most recently used, back is least recently used.
 
-Khi đọc thành công một khóa đã tồn tại:
+When successfully reading an existing key:
 
-1. Tra bảng băm tìm nút tương ứng, **kỳ vọng `O(1)`** theo giả định về hàm băm và hệ số tải.
-2. Tháo nút khỏi vị trí cũ trong danh sách đôi, **`O(1)`**.
-3. Đưa chính nút đó về đầu danh sách, **`O(1)`**.
+1. Look up the corresponding node in the hash map, **expected `O(1)`** under assumptions on hash function and load factor.
+2. Detach the node from its old position in the doubly linked list, **`O(1)`**.
+3. Place that same node at the front of the list, **`O(1)`**.
 
-Khi cache đầy và phải đẩy một phần tử ra, nó lấy nút cuối `tail.prev` (nếu dùng sentinel), xóa nút khỏi danh sách `O(1)` và xóa khóa tương ứng khỏi bảng băm **kỳ vọng `O(1)`**.
+When the cache is full and must evict an item, it takes the last node `tail.prev` (if using sentinels), removes it from the list in `O(1)`, and removes the corresponding key from the hash map in **expected `O(1)`**.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu key"] --> B{"Key có trong bảng băm?"}
-    B -->|"Có"| C["Lấy tham chiếu nút"]
-    C --> D["Tháo nút khỏi vị trí cũ"]
-    D --> E["Gắn nút lên đầu danh sách đôi"]
-    B -->|"Không"| F["Tạo dữ liệu và nút mới"]
-    F --> G["Thêm vào đầu và cập nhật bảng băm"]
-    G --> H{"Vượt sức chứa?"}
-    H -->|"Có"| I["Xóa nút cuối và mục băm tương ứng"]
-    H -->|"Không"| J["Kết thúc"]
+    A["Request key"] --> B{"Key in hash map?"}
+    B -->|"Yes"| C["Get node reference"]
+    C --> D["Detach node from old position"]
+    D --> E["Attach node to front of doubly linked list"]
+    B -->|"No"| F["Create data and new node"]
+    F --> G["Add to front and update hash map"]
+    G --> H{"Over capacity?"}
+    H -->|"Yes"| I["Delete last node and matching hash entry"]
+    H -->|"No"| J["Done"]
     E --> J
     I --> J
 ```
 
-Điểm đáng học ở đây là **kết hợp hai cấu trúc dữ liệu có thế mạnh bổ sung**. Danh sách đôi tự nó không tìm khóa nhanh, bảng băm tự nó không duy trì thứ tự LRU bằng phép cập nhật liên kết đơn giản. Khi giữ tham chiếu từ bảng băm tới đúng nút, thao tác thường gặp có thể đạt **thời gian kỳ vọng `O(1)`**. Nếu cần bộ nhớ giới hạn chính xác, còn phải tính metadata của bảng băm, hai con trỏ ở mỗi nút và chi phí lưu khóa/giá trị.
+The lesson here is **combining two data structures with complementary strengths**. A doubly linked list by itself does not find keys quickly, and a hash map by itself does not maintain LRU ordering with simple link updates. Holding references from the hash map to the exact nodes allows common operations to achieve **expected `O(1)` time**. If strict memory bounds matter, hash map metadata, two pointers per node, and key/value storage must also be counted.
 
-## 14. C++ std::list: iterator là vị trí đã biết
+## 14. C++ `std::list`: Iterators Are Known Positions
 
-Trong thư viện chuẩn C++, `std::list<T>` là danh sách liên kết đôi. Những thao tác `insert` và `erase` **tại vị trí iterator hợp lệ đã có sẵn** có độ phức tạp `O(1)` cho một phần tử.
+In the C++ standard library, `std::list<T>` is a doubly linked list. Calling `insert` and `erase` **at an already-held valid iterator** has `O(1)` complexity for a single element.
 
 ```cpp
 #include <iostream>
@@ -494,12 +494,12 @@ int main() {
     std::list<int> numbers{10, 20, 30};
 
     auto it = numbers.begin();
-    ++it;                          // it trỏ tới phần tử 20.
+    ++it;                          // it points to element 20.
 
-    auto inserted = numbers.insert(it, 15); // Chèn 15 trước 20.
-    auto following = numbers.erase(it);     // Xóa 20, trả iterator tới 30.
+    auto inserted = numbers.insert(it, 15); // Insert 15 before 20.
+    auto following = numbers.erase(it);     // Erase 20, returns iterator to 30.
 
-    // KHÔNG dùng it sau erase: iterator đã bị vô hiệu.
+    // DO NOT use it after erase: iterator is invalidated.
     std::cout << *inserted << " " << *following << '\n'; // 15 30
 
     for (int value : numbers) {
@@ -508,84 +508,84 @@ int main() {
 }
 ```
 
-Ở đây, phép tăng iterator `++it` chỉ minh họa cách lấy vị trí thứ hai trong ví dụ nhỏ. Trong danh sách dài, nếu phải **duyệt để lấy iterator tới vị trí cần thao tác** thì thời gian tìm vị trí vẫn có thể là `O(n)`.
+Here, incrementing the iterator `++it` merely illustrates obtaining the second position in a small example. In a long list, if you have to **traverse to obtain an iterator to the target position**, locating the position still takes `O(n)` time.
 
-Trong `std::list`, việc chèn một phần tử thường **không làm mất hiệu lực iterator/tham chiếu tới các phần tử đang có**; việc xóa một phần tử làm mất hiệu lực iterator/tham chiếu **tới chính phần tử bị xóa**. Không dùng lại `it` sau `erase(it)`. `erase` trả về iterator của phần tử kế tiếp để việc tiếp tục duyệt thuận tiện hơn.
+In `std::list`, inserting an element generally **does not invalidate iterators/references to existing elements**; erasing an element invalidates iterators/references **to the erased element itself**. Do not reuse `it` after `erase(it)`. `erase` returns an iterator to the following element to make continuing traversal convenient.
 
-Một số thư viện hỗ trợ `splice`, cho phép chuyển nút giữa các vị trí mà không chép lại giá trị. Tuy nhiên, quy tắc độ phức tạp của `splice` phụ thuộc overload và quan hệ giữa các danh sách, nên cần đọc hợp đồng API cụ thể thay vì mặc định mọi thao tác chuyển cả đoạn đều `O(1)`.
+Some libraries support `splice`, allowing nodes to be transferred between positions without copying values. However, `splice`'s complexity rules depend on the overload and relationship between lists, so read the specific API contract rather than assuming every range transfer is `O(1)`.
 
-## 15. Đồng thời và tính nguyên tử của cập nhật liên kết
+## 15. Concurrency and Atomicity of Link Updates
 
-Các phép chèn/xóa vừa học thực hiện **nhiều phép ghi con trỏ**. Trong chương trình đơn luồng, từng bước có thể được thực hiện liên tiếp theo đúng thứ tự; nhưng trong chương trình đa luồng, một luồng khác có thể nhìn thấy **trạng thái cập nhật dở dang** nếu không có cơ chế đồng bộ.
+The insertion/deletion operations just learned perform **multiple pointer writes**. In a single-threaded program, steps can run sequentially in exact order; in a multi-threaded program, however, another thread can observe a **half-updated state** without synchronization.
 
-Ví dụ, khi xóa `B` khỏi `A ⇄ B ⇄ C`, luồng thứ nhất có thể đã ghi `A.next = C` nhưng chưa ghi `C.prev = A`. Luồng thứ hai lúc này có thể đi theo liên kết ngược và thấy cấu trúc không nhất quán.
+For instance, when deleting `B` from `A ⇄ B ⇄ C`, the first thread may have written `A.next = C` before writing `C.prev = A`. A second thread walking backward links at that instant would see an inconsistent structure.
 
-Vì vậy, **`O(1)` về số phép gán không đồng nghĩa thao tác là nguyên tử (atomic) hoặc an toàn luồng (thread-safe)**. Nếu nhiều luồng cùng thao tác, cần khóa hoặc thuật toán đồng thời có cơ chế bảo vệ và thu hồi bộ nhớ riêng. Với danh sách lock-free, an toàn vòng đời nút còn có thể cần kỹ thuật như hazard pointers hoặc epoch-based reclamation; không thể chỉ áp dụng mã giả thông thường.
+Therefore, **`O(1)` in pointer assignments does not mean the operation is atomic or thread-safe**. If multiple threads operate concurrently, locks or concurrent algorithms with dedicated protection and memory reclamation mechanisms are needed. For lock-free lists, node lifetime safety can also require techniques like hazard pointers or epoch-based reclamation; ordinary pseudocode cannot simply be applied.
 
-## 16. Quy trình kiểm tra khi viết thao tác chèn/xóa
+## 16. Verification Checklist When Writing Insertion/Deletion
 
-Khi cài đặt danh sách đôi mới, có thể tự kiểm tra theo trình tự:
+When implementing a new doubly linked list, you can verify in order:
 
-1. **Xác định hợp đồng:** thao tác nhận tham chiếu tới nút hay giá trị cần tìm? Nút có chắc thuộc đúng danh sách không?
-2. **Chọn mô hình biên:** dùng `head`/`tail` với `null`, hay dùng hai sentinel?
-3. **Giữ láng giềng trước khi sửa:** lấy `p = x.prev` và `q = x.next` để không làm mất đường liên kết.
-4. **Sửa đủ hai chiều:** sau khi chèn/xóa, bảo đảm với mọi cặp nút kề `a.next = b` thì `b.prev = a`.
-5. **Cập nhật metadata:** `size`, `head`, `tail` và `owner` nếu có.
-6. **Quy định vòng đời:** nút vừa xóa được giải phóng, chuyển giao quyền sở hữu hay chỉ tách khỏi danh sách?
-7. **Tính đúng chi phí:** phân biệt thời gian tìm vị trí, cấp phát/hủy giá trị và thời gian cập nhật liên kết.
-8. **Kiểm tra trường hợp biên:** danh sách rỗng, một nút, chèn trước đầu, chèn sau cuối, xóa đầu/cuối, xóa hai lần, dùng nút thuộc danh sách khác.
+1. **Define the contract:** does the operation take a node reference or a value to search? Is the node guaranteed to belong to the right list?
+2. **Choose the boundary model:** `head`/`tail` with `null`, or two sentinels?
+3. **Save neighbors before editing:** capture `p = x.prev` and `q = x.next` so links are not lost.
+4. **Update both directions:** after insertion/deletion, ensure for every adjacent pair `a.next = b` that `b.prev = a`.
+5. **Update metadata:** `size`, `head`, `tail`, and `owner` if present.
+6. **Specify lifetime:** is the removed node freed, transferred in ownership, or only detached from the list?
+7. **Account for true cost:** separate locating time, value allocation/destruction, and link-update time.
+8. **Test edge cases:** empty list, single node, insert before head, insert after tail, delete head/tail, double delete, node from another list.
 
-### Một vài bất biến có thể kiểm thử
+### Some Testable Invariants
 
-Với danh sách **dùng hai sentinel**:
+For a list **using two sentinels**:
 
-- `head.prev is None` và `tail.next is None`.
-- `head.next.prev is head` và `tail.prev.next is tail`.
-- Khi duyệt từ `head.next` theo `next`, gặp `tail` sau đúng `size` nút dữ liệu.
-- Từ mỗi nút dữ liệu `node`, cả `node.prev.next is node` và `node.next.prev is node` đều đúng.
-- Sau khi `remove(node)` thành công, `node.owner` không còn là danh sách cũ (nếu dùng metadata owner), và lần xóa lại bị từ chối.
+- `head.prev is None` and `tail.next is None`.
+- `head.next.prev is head` and `tail.prev.next is tail`.
+- Traversing from `head.next` via `next` reaches `tail` after exactly `size` data nodes.
+- For every data node `node`, both `node.prev.next is node` and `node.next.prev is node` hold.
+- After `remove(node)` succeeds, `node.owner` is no longer the old list (if owner metadata is used), and a second deletion is rejected.
 
-Việc kiểm tra **toàn bộ danh sách** sau mỗi phép cập nhật sẽ tốn `O(n)`; nó rất hữu ích khi phát triển và gỡ lỗi, nhưng nếu làm sau **mọi thao tác trong sản phẩm**, ta không thể tiếp tục gọi tổng thao tác ấy là `O(1)`. Phân tích phải tính luôn công việc kiểm tra thực sự được thực thi.
+Checking the **entire list** after every update costs `O(n)`; this is very useful during development and debugging, though if executed after **every operation in production**, you can no longer call the overall operation `O(1)`. Analysis must include all verification work actually executed.
 
-## 17. Bài tập vận dụng
+## 17. Applied Exercises
 
-**Bài 1 — Chèn ở giữa.** Danh sách `A ⇄ B ⇄ C`; đã có tham chiếu `p` tới `B`. Hãy viết giá trị của bốn liên kết cần cập nhật khi chèn nút mới `X` sau `B`.
+**Exercise 1 — Middle insertion.** List `A ⇄ B ⇄ C`; you already hold reference `p` to `B`. Write the values of the four links that must be updated when inserting a new node `X` after `B`.
 
-**Gợi ý:** Lưu `q = B.next` (tức `C`), đặt `X.prev = B`, `X.next = C`, `B.next = X` và `C.prev = X`.
+**Hint:** Save `q = B.next` (i.e., `C`), set `X.prev = B`, `X.next = C`, `B.next = X`, and `C.prev = X`.
 
-**Bài 2 — Chèn trước đầu.** Danh sách không có sentinel đang có `head = tail = A`. Chèn `X` trước `A` thì `head`, `tail` và các trường liên kết ra sao?
+**Exercise 2 — Insert before head.** A sentinel-free list currently has `head = tail = A`. Insert `X` before `A`: what become `head`, `tail`, and the link fields?
 
-**Gợi ý:** `X.prev = null`, `X.next = A`, `A.prev = X`, `head = X`; `tail` vẫn là `A`, `A.next = null`.
+**Hint:** `X.prev = null`, `X.next = A`, `A.prev = X`, `head = X`; `tail` stays `A`, `A.next = null`.
 
-**Bài 3 — Xóa nút duy nhất.** Trong danh sách không có sentinel, chỉ có nút `N`. Sau `remove(N)`, `head` và `tail` phải bằng gì?
+**Exercise 3 — Delete the only node.** In a sentinel-free list, only node `N` exists. After `remove(N)`, what must `head` and `tail` equal?
 
-**Gợi ý:** Cả hai thành `null`, `size` giảm từ 1 về 0; `N` phải được tách liên kết và xử lý vòng đời đúng hợp đồng.
+**Hint:** Both become `null`, `size` drops from 1 to 0; `N` must be unlinked and its lifetime handled per contract.
 
-**Bài 4 — So sánh độ phức tạp.** Có `n` nút và cần xóa một nút chứa khóa `k`. (a) Chỉ có `head`; (b) đã có handle tới đúng nút; (c) có bảng băm `key → node`. Phân tích chi phí.
+**Exercise 4 — Complexity comparison.** There are `n` nodes and you must delete a node containing key `k`. (a) Only `head` is held; (b) a handle to the exact node is already held; (c) a hash map `key → node` is available. Analyze the cost.
 
-**Gợi ý:** (a) tìm `O(n)` rồi xóa `O(1)`, tổng `O(n)`. (b) xóa liên kết `O(1)`. (c) tra bảng băm **kỳ vọng `O(1)`** và xóa liên kết `O(1)`, đồng thời cập nhật bảng băm đúng hợp đồng.
+**Hint:** (a) search `O(n)` then unlink `O(1)`, total `O(n)`. (b) unlink `O(1)`. (c) hash map lookup **expected `O(1)`** and unlink `O(1)`, while updating the hash map per contract.
 
-**Bài 5 — Phát hiện lỗi.** Đoạn sau xóa nút giữa `x`:
+**Exercise 5 — Spot the bug.** The snippet below deletes middle node `x`:
 
 ```text
 x.prev.next = x.next
-// quên cập nhật x.next.prev
+// forgot to update x.next.prev
 ```
 
-**Gợi ý:** Duyệt theo `next` có thể bỏ qua `x`, nhưng nút bên phải vẫn giữ `prev` trỏ ngược về `x`; bất biến hai chiều bị phá. Phải cập nhật `x.next.prev = x.prev`.
+**Hint:** Traversing via `next` may skip `x`, but the node on the right still keeps `prev` pointing back to `x`; the bidirectional invariant is broken. Must update `x.next.prev = x.prev`.
 
-**Bài 6 — Tham chiếu đã xóa.** Đã gọi `remove(x)` thành công; một thành phần khác vẫn giữ `x`. Thành phần ấy có được tiếp tục gọi `insert_after(x, v)` không?
+**Exercise 6 — Stale reference.** `remove(x)` succeeded; another component still holds `x`. May that component continue calling `insert_after(x, v)`?
 
-**Gợi ý:** Không. `x` không còn là nút hợp lệ trong danh sách; với bộ nhớ quản lý thủ công, nó có thể đã bị giải phóng. Với Python, đối tượng có thể còn sống nhưng `owner`/liên kết đã bị xóa. Cần có handle mới hợp lệ hoặc một giao thức gắn lại nút tách rời được thiết kế rõ.
+**Hint:** No. `x` is no longer a valid node in the list; under manual memory management, it may have been freed. In Python, the object may still live, yet `owner`/links have been cleared. A fresh valid handle or a clearly designed re-attachment protocol for detached nodes is required.
 
-**Bài 7 — Nhiều thao tác di chuyển.** Một ứng dụng cần thường xuyên đưa nút được truy cập lên đầu danh sách. Vì sao một danh sách đôi kết hợp bảng băm phù hợp hơn chỉ dùng danh sách đơn?
+**Exercise 7 — Frequent move-to-front.** An application frequently moves accessed nodes to the front of a list. Why is a doubly linked list paired with a hash map better than using only a singly linked list?
 
-**Gợi ý:** Bảng băm cho tham chiếu nút **kỳ vọng `O(1)`**, danh sách đôi cho phép biết cả hai láng giềng rồi tách/gắn nút `O(1)`. Với danh sách đơn, chỉ biết nút nhưng không biết nút trước có thể phải tìm lại người đứng trước.
+**Hint:** The hash map yields the node reference in **expected `O(1)`**, and the doubly linked list reveals both neighbors so detaching/attaching is `O(1)`. With a singly linked list, knowing only the node without its predecessor may force searching again for the preceding node.
 
-## 18. Tổng kết
+## 18. Summary
 
-**Danh sách liên kết đôi đổi thêm một liên kết `prev` ở mỗi nút để hỗ trợ cập nhật hai chiều hiệu quả.** Khi đã có tham chiếu hợp lệ tới nút cần thao tác, chèn trước/sau hoặc xóa nút chỉ cần **một số hằng định phép gán liên kết**, nên có **chi phí cập nhật `O(1)`** trong mô hình thông dụng.
+**A doubly linked list trades one extra `prev` link per node to support efficient bidirectional updates.** When holding a valid reference to the target node, inserting before/after or deleting a node needs only a **constant number of link assignments**, giving an **`O(1)` update cost** in the standard model.
 
-Độ phức tạp đó có **tiền điều kiện**: nút phải còn sống, thuộc đúng danh sách, có liên kết hợp lệ và không cần duyệt để xác định vị trí. Khi chỉ biết giá trị cần tìm, tổng thời gian vẫn có thể là `O(n)`. Sau thao tác, phải duy trì bất biến `next.prev` và `prev.next`, xử lý đúng `head`/`tail` hoặc sentinel, cập nhật `size`, và xác định rõ vòng đời của nút đã xóa.
+That complexity carries **preconditions**: the node must be alive, belong to the right list, have valid links, and require no traversal to locate. When only a search value is known, total time can still be `O(n)`. After the operation, maintain `next.prev` and `prev.next` invariants, properly handle `head`/`tail` or sentinels, update `size`, and clearly define the lifetime of the removed node.
 
-Nắm chắc những điều kiện này giúp bạn không chỉ cài đặt đúng danh sách đôi mà còn hiểu vì sao nó phù hợp với **LRU cache, hàng đợi nút và các cấu trúc cần di chuyển phần tử tại vị trí đã biết**, cũng như khi nào **mảng động, bảng băm hoặc cấu trúc khác** là lựa chọn hợp lý hơn.
+Mastering these conditions helps you not only implement doubly linked lists accurately, but also understand why they suit **LRU caches, node queues, and structures needing movement at known positions**, as well as when **dynamic arrays, hash tables, or other structures** are a more sensible choice.

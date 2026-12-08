@@ -1,124 +1,124 @@
-# Xác định trạng thái chứa đủ thông tin cho tương lai
+# Defining States with Sufficient Information for the Future
 
-Trong **quy hoạch động** (*dynamic programming – DP*), khó khăn thường không phải là viết mảng `dp` hay vòng lặp, mà là **chọn trạng thái**. Một trạng thái tốt phải lưu **đủ thông tin về quá khứ để quyết định mọi lựa chọn hợp lệ và giá trị tối ưu từ thời điểm hiện tại trở đi**, nhưng không giữ những chi tiết quá khứ không còn ảnh hưởng tới tương lai.
+In **dynamic programming (DP)**, the difficulty is usually not writing the `dp` array or loops, but **choosing the state**. A good state must store **enough information about the past to determine every valid choice and optimal value from the current point onward**, without keeping past details that no longer affect the future.
 
-Hai lịch sử khác nhau có thể được gộp vào một trạng thái **chỉ khi chúng tương đương đối với phần việc còn lại**. Nếu gộp những lịch sử mà tương lai của chúng khác nhau, công thức chuyển trạng thái có thể bỏ qua ràng buộc và cho kết quả sai. Nếu lưu toàn bộ lịch sử dù không cần thiết, số trạng thái lại quá lớn, khiến DP chậm hoặc không thể chạy.
+Two different histories can be merged into one state **only when they are equivalent with respect to the remaining work**. Merging histories whose futures differ allows the state transition to ignore constraints and produce wrong results. Storing the entire history unnecessarily makes the state space too large, making DP slow or infeasible to run.
 
-Bài học này trình bày cách kiểm tra **tính đủ thông tin** (*state sufficiency*), cách tìm biến trạng thái, phép chuyển, trường hợp cơ sở, quy tắc gộp lịch sử, cách giảm chiều, chứng minh tính đúng và phân tích số trạng thái. Ví dụ Java 17+ hoàn chỉnh giải bài **chọn công việc có ngân sách nhưng không được chọn hai công việc liền kề**: trường hợp này cho thấy rõ vì sao trạng thái `(i, ngân_sách_còn_lại)` là thiếu và cần thêm cờ `đã_chọn_phần_tử_trước`.
+This lesson presents how to check **state sufficiency**, how to find state variables, transitions, base cases, history-merging rules, dimension reduction, correctness proofs, and state-count analysis. A complete Java 17+ example solves **selecting jobs under a budget without picking two adjacent jobs**: this case clearly shows why `(i, remaining_budget)` is insufficient and why the flag `previous_element_taken` must be added.
 
-## 1. Trạng thái DP là bản tóm tắt có mục đích của quá khứ
+## 1. A DP State Is a Purposeful Summary of the Past
 
-Giả sử thuật toán đang xử lý một chuỗi quyết định. Tại một thời điểm, ta đã đưa ra một số quyết định trong quá khứ và còn một **bài toán tiếp diễn**.
+Suppose an algorithm is processing a sequence of decisions. At a given point, we have made some past decisions and face a **continuation problem**.
 
-Một trạng thái DP cần trả lời:
+A DP state must answer:
 
-- **Đang đứng ở đâu?** Chỉ số phần tử, vị trí trên lưới, lượng dữ liệu đã xử lý, hoặc thời điểm hiện tại.
-- **Nguồn lực nào còn lại hoặc đã dùng?** Ngân sách, khối lượng, số lượt, năng lượng, giới hạn thay đổi.
-- **Thông tin lịch sử nào làm thay đổi lựa chọn tiếp theo?** Phần tử trước có được chọn không, đỉnh vừa đi qua, ký tự cuối của chuỗi đang tạo, tập khóa đã có.
-- **Từ đây cần tối ưu/đếm/kiểm tra điều gì?** Tổng lợi ích lớn nhất, tổng chi phí nhỏ nhất, số cách, hoặc có tồn tại phương án hay không.
+- **Where are we?** Element index, grid position, amount of input processed, or current time step.
+- **What resources remain or have been used?** Budget, weight, number of moves, energy, modification limit.
+- **What historical information changes future choices?** Whether the previous element was taken, the last vertex visited, the last character of a constructed string, the set of keys acquired.
+- **What must be optimized, counted, or checked from here?** Maximum total profit, minimum total cost, number of ways, or whether a feasible plan exists.
 
-Ví dụ: nếu hai lịch sử đều đã xét đến phần tử thứ i nhưng một lịch sử còn 5 đơn vị ngân sách và một lịch sử chỉ còn 2, hai lịch sử **không thể luôn được coi như cùng trạng thái** trong bài toán có chi phí. Những lựa chọn về sau có thể yêu cầu 4 đơn vị.
+For example, if two histories have both considered up to element `i`, but one has 5 units of budget left and the other has only 2, the two histories **cannot always be treated as the same state** in a cost-constrained problem. Later choices might require 4 units.
 
-Ngược lại, nếu hai lịch sử cùng đến i, cùng ngân sách còn lại và các ràng buộc về sau chỉ phụ thuộc các đại lượng đó, **không cần lưu lại danh sách mọi phần tử đã chọn** chỉ để tính giá trị tối ưu của phần còn lại.
+Conversely, if two histories reach `i` with the same remaining budget and future constraints depend only on those quantities, **we do not need to store the full list of previously chosen elements** merely to compute the optimal value of the remainder.
 
-### Cách diễn đạt bằng tính Markov
+### Expressing This via the Markov Property
 
-Một trạng thái `s` đủ thông tin khi **tập hành động còn hợp lệ, trạng thái tiếp theo và đóng góp tương lai** đều có thể xác định từ `s` và hành động kế tiếp, không phải truy vấn lại toàn bộ lịch sử.
+A state `s` is sufficient when **the set of still-valid actions, the next state, and the future contribution** can all be determined from `s` and the next action, without re-inspecting the full history.
 
 ```text
 history H1 ----\
                 > state s ----action----> next state s'
 history H2 ----/                       \-> reward/cost of action
 
-H1 và H2 chỉ được gộp nếu mọi phần tiếp diễn
-có cùng quy tắc khả thi và tác động tương lai.
+H1 and H2 can only be merged if all continuations
+have the same feasibility rules and future impact.
 ```
 
-Đây là trực giác về tính **không nhớ ngoài trạng thái** (*Markov property*). Không có nghĩa mọi bài toán chỉ cần biến `i`; thông tin có liên quan từ quá khứ phải được **mã hóa vào trạng thái**.
+This is the intuition behind being **memoryless outside the state** (*Markov property*). It does not mean every problem needs only a variable `i`; relevant information from the past must be **encoded into the state**.
 
-## 2. Phép thử quan trọng: hai lịch sử, một trạng thái dự kiến
+## 2. The Crucial Test: Two Histories, One Candidate State
 
-Để kiểm tra một thiết kế trạng thái, hãy hỏi:
+To test a state design, ask:
 
-> Nếu có hai lịch sử khác nhau dẫn tới cùng trạng thái mà tôi dự định lưu, các quyết định tương lai hợp lệ và giá trị tốt nhất còn lại có luôn giống nhau không?
+> If two different histories lead to the same state that I plan to store, are the valid future decisions and the best remaining value always identical?
 
-Nếu câu trả lời **không**, trạng thái đang **thiếu biến**.
+If the answer is **no**, the state is **missing a variable**.
 
-Một cách thực tế là cố ý xây dựng **phản ví dụ nhỏ** gồm hai lịch sử có cùng các chỉ số/budget mà trạng thái hiện tại lưu nhưng khác nhau ở thông tin đã bỏ qua.
+A practical technique is to deliberately construct a **small counterexample** consisting of two histories that share all indices/budgets currently stored by the state, yet differ in the omitted information.
 
-### Ví dụ thiếu biến trạng thái
+### Example of a Missing State Variable
 
-Có ba công việc theo thứ tự 0, 1, 2; chọn công việc i phải trả `cost[i]`, nhận `value[i]`; **không được chọn hai công việc liên tiếp**. Tổng chi phí không vượt ngân sách B=4.
+There are three jobs ordered 0, 1, 2; choosing job `i` costs `cost[i]` and yields `value[i]`; **no two consecutive jobs may be chosen**. Total cost must not exceed budget `B=4`.
 
 ```text
-index:        0   1    2
-cost:        2   2    2
-value:       1   1  100
-budget đầu:  4
+index:           0   1    2
+cost:            2   2    2
+value:           1   1  100
+initial budget:  4
 ```
 
-Xét thời điểm **i=2**, ngân sách còn lại đều là **2**:
+Consider **i=2**, where remaining budget is **2** in both cases:
 
-- **Lịch sử A:** chọn công việc 0, **bỏ** công việc 1. Khi đến i=2, công việc liền trước **không được chọn**; vì vậy có thể chọn công việc 2 và nhận thêm 100.
-- **Lịch sử B:** bỏ công việc 0, **chọn** công việc 1. Khi đến i=2, công việc liền trước **đã được chọn**; vì vậy **không thể** chọn công việc 2 dù còn đủ ngân sách.
+- **History A:** take job 0, **skip** job 1. Upon reaching `i=2`, the immediately preceding job was **not taken**; therefore job 2 can be taken for an additional 100.
+- **History B:** skip job 0, **take** job 1. Upon reaching `i=2`, the immediately preceding job **was taken**; therefore job 2 **cannot** be taken despite sufficient budget.
 
-Nếu trạng thái chỉ là `dp[i][remaining]`, cả hai lịch sử được gộp thành `dp[2][2]`, trong khi khả năng lựa chọn tiếp theo khác nhau. Đây là một **chứng cứ trực tiếp rằng trạng thái thiếu thông tin**, không chỉ là nghi ngờ.
+If the state were only `dp[i][remaining]`, both histories would be merged into `dp[2][2]`, even though their next available choices differ. This is **direct proof that the state lacks information**, not merely a suspicion.
 
-Cần thêm một bit:
+We need one more bit:
 
 ```text
 dp(i, remaining, previousTaken)
 
-i             : chỉ số công việc kế tiếp cần xét
-remaining     : ngân sách còn lại
-previousTaken : 1 nếu công việc i-1 được chọn, ngược lại 0
+i             : index of the next job to consider
+remaining     : remaining budget
+previousTaken : 1 if job i-1 was chosen, otherwise 0
 ```
 
-Khi đó hai lịch sử trên rơi vào **hai trạng thái khác nhau**: `dp(2,2,0)` và `dp(2,2,1)`.
+Then the two histories fall into **two distinct states**: `dp(2,2,0)` and `dp(2,2,1)`.
 
-**Lưu ý tinh tế:** Dù hai lịch sử có thể đã thu được **lợi ích trong quá khứ khác nhau**, ta không nhất thiết phải lưu số lợi ích đã thu vào trạng thái *value-to-go*. Ta tối ưu **lợi ích còn lại**, rồi cộng lợi ích quá khứ bên ngoài. Nếu DP là dạng *giá trị tốt nhất đạt đến trạng thái* thì cần giữ **giá trị tốt nhất** cho mỗi trạng thái, nhưng đó là giá trị của DP chứ không nhất thiết là một **tọa độ trạng thái**.
+**Subtle note:** Even though two histories may have accumulated **different past profits**, we do not necessarily store past accumulated profit in a *value-to-go* state. We optimize the **remaining profit**, and past profit is added outside. If the DP is formulated as *best value achieved reaching the state*, then the **best value** is maintained per state, though it is the DP value rather than necessarily a **state coordinate**.
 
-## 3. Tính đủ thông tin phải được chứng minh trên tương lai
+## 3. Sufficiency Must Be Proven for the Future
 
-Nói “trạng thái này có vẻ đủ” chưa phải chứng minh. Ta nên xác định bốn điều:
+Saying "this state looks sufficient" is not a proof. We should verify four conditions:
 
-1. **Hành động còn khả thi** từ một trạng thái có thể xác định hoàn toàn từ trạng thái không?
-2. **Trạng thái mới** sau hành động có thể tính mà không cần xem lại lịch sử không?
-3. **Đóng góp mục tiêu** của hành động có phụ thuộc dữ liệu lịch sử chưa được lưu không?
-4. **Trường hợp kết thúc** có xác định được chỉ bằng trạng thái không?
+1. Can **still-feasible actions** from a state be determined completely from the state?
+2. Can the **new state** after an action be computed without looking back at history?
+3. Does the **objective contribution** of an action depend on unrecorded historical data?
+4. Can **base/terminal cases** be identified using only the state?
 
-Với bài ngân sách + không liền kề, ở trạng thái `(i,b,p)`:
+For the budget + non-adjacent problem, at state `(i,b,p)`:
 
-- Hành động **bỏ i** luôn khả thi: chuyển sang `(i+1,b,0)`, lợi ích tăng 0.
-- Hành động **chọn i** chỉ khả thi nếu `p=0` và `cost[i] <= b`: chuyển sang `(i+1,b-cost[i],1)`, lợi ích tăng `value[i]`.
-- Khi `i=n`, không còn công việc: lợi ích tương lai tối ưu là 0.
+- **Skip `i`** is always feasible: transitions to `(i+1,b,0)`, profit increases by 0.
+- **Take `i`** is feasible only if `p=0` and `cost[i] <= b`: transitions to `(i+1,b-cost[i],1)`, profit increases by `value[i]`.
+- When `i=n`, no jobs remain: optimal future profit is 0.
 
-Mọi điều kiện trên chỉ phụ thuộc `i`, `b`, `p` và dữ liệu đầu vào cố định. Không cần biết đã chọn những chỉ số cũ nào ngoài việc **phần tử ngay trước có được chọn không**.
+Every condition above depends only on `i`, `b`, `p`, and fixed input data. There is no need to know which earlier indices were chosen beyond whether **the immediately preceding element was chosen**.
 
-### Hai lịch sử tương đương nghĩa là gì?
+### What Does It Mean for Two Histories to Be Equivalent?
 
-Đối với DP tối ưu dạng **giá trị còn lại**, hai lịch sử được gọi là tương đương nếu:
+For a **value-to-go** optimization DP, two histories are equivalent if:
 
-- Chúng còn **cùng tập chuỗi hành động tương lai khả thi** (hoặc ít nhất cùng cấu trúc hành động và kết quả liên quan).
-- Với mỗi chuỗi hành động tương lai tương ứng, **đóng góp mục tiêu từ thời điểm này** là như nhau.
-- Khi kết thúc, điều kiện hợp lệ và cách đánh giá phần còn lại như nhau.
+- They have the **same set of feasible future action sequences** (or at least the same relevant action structure and outcomes).
+- For each corresponding future action sequence, the **objective contribution from this point onward** is the same.
+- Upon termination, validity conditions and evaluation of the remainder are the same.
 
-Khi các điều kiện đó đúng, một hàm `F(s)` có thể đại diện cho tương lai tối ưu của **mọi lịch sử** được ánh xạ vào s. Đây là nền tảng để **memoization** tái sử dụng kết quả mà không cần tính lại cho từng đường đi.
+When these conditions hold, a single function `F(s)` can represent the optimal future of **every history** mapped to `s`. This is the foundation allowing **memoization** to reuse results without recomputing per path.
 
-Tính đủ thông tin khác với **tính tối thiểu** của trạng thái. Thêm một biến dư vẫn có thể cho thuật toán đúng nhưng chậm hơn. Bỏ biến quan trọng có thể làm thuật toán sai.
+State sufficiency differs from state **minimality**. Adding a redundant variable can still yield a correct algorithm, though slower. Omitting an essential variable can make the algorithm wrong.
 
-## 4. Xây dựng bài toán ví dụ một cách đầy đủ
+## 4. Building the Example Problem Completely
 
-Bài toán:
+Problem:
 
-- Có n công việc được đánh chỉ số 0..n-1 theo một thứ tự cố định.
-- Công việc i có **chi phí `cost[i] >= 0`** và **lợi ích `value[i]`** (có thể âm, bằng 0 hoặc dương).
-- Tổng chi phí của các công việc được chọn phải **≤ B**, với `B >= 0`.
-- **Không được chọn hai công việc có chỉ số liên tiếp**.
-- Có thể **không chọn công việc nào**, được lợi ích 0.
-- Mục tiêu là **tối đa tổng lợi ích**. Nếu có nhiều lời giải cùng lợi ích tối đa, mã Java sẽ **ưu tiên bỏ công việc hiện tại** khi tái dựng để kết quả xác định.
+- There are `n` jobs indexed `0..n-1` in a fixed order.
+- Job `i` has **cost `cost[i] >= 0`** and **value `value[i]`** (which may be negative, zero, or positive).
+- Total cost of chosen jobs must be **≤ B**, with `B >= 0`.
+- **Two jobs with consecutive indices cannot both be chosen**.
+- Choosing **no jobs at all** is permitted, yielding value 0.
+- The goal is to **maximize total value**. If multiple solutions tie for maximum value, the Java code **prefers skipping the current job** during reconstruction so the output is deterministic.
 
-Ví dụ:
+Example:
 
 ```text
 index:       0   1   2   3   4
@@ -126,198 +126,198 @@ cost:        2   3   2   3   2
 value:       6  10   8   9   7
 B = 6
 
-Một nghiệm tốt nhất: chọn indices [0,2,4]
-Tổng cost = 2+2+2 = 6
-Tổng value = 6+8+7 = 21
-Không có hai chỉ số được chọn liền kề.
+An optimal solution: choose indices [0,2,4]
+Total cost = 2+2+2 = 6
+Total value = 6+8+7 = 21
+No two chosen indices are adjacent.
 ```
 
-Nếu chỉ có ngân sách và **không có ràng buộc liền kề**, trạng thái kiểu `(i,b)` thường đã đủ cho bài 0/1 knapsack theo thứ tự chỉ số. Chính ràng buộc tương tác với **lựa chọn ngay trước** buộc phải thêm cờ `previousTaken`.
+If there were only a budget and **no adjacency constraint**, a state like `(i,b)` would normally suffice for 0/1 knapsack in index order. It is the constraint interacting with the **immediately preceding choice** that forces adding the `previousTaken` flag.
 
-## 5. Định nghĩa trạng thái và ý nghĩa của giá trị DP
+## 5. State Definition and Meaning of the DP Value
 
-Chọn quy ước **DP đi từ hiện tại về tương lai** (memoization trên bài toán hậu tố):
+Choose the convention of **DP looking from the present into the future** (memoization on suffix subproblems):
 
 ```text
 F(i, b, p) =
-    tổng lợi ích lớn nhất có thể kiếm thêm
-    bằng cách quyết định các công việc i, i+1, ..., n-1,
+    maximum additional total value obtainable
+    by deciding jobs i, i+1, ..., n-1,
 
-    với:
-      b là ngân sách CÒN LẠI, 0 <= b <= B
-      p=1 nếu công việc i-1 đã được chọn; p=0 nếu không.
+    where:
+      b is the REMAINING budget, 0 <= b <= B
+      p=1 if job i-1 was chosen; p=0 otherwise.
 
-Không tính lợi ích của các công việc ở chỉ số < i vào F.
+Profits from jobs at indices < i are NOT included in F.
 ```
 
-Điểm cuối:
+Terminal case:
 
 ```text
 F(n, b, p) = 0
 ```
 
-Không còn công việc nào, nên lợi ích **tương lai** là 0 bất kể còn bao nhiêu ngân sách và giá trị của p.
+No jobs remain, so the **future** profit is 0 regardless of remaining budget and `p`.
 
-Cách đặt trạng thái này bảo đảm:
+This state formulation guarantees:
 
-- Mỗi lần xét i, ta quyết định **chọn hoặc bỏ đúng một công việc**.
-- `i` luôn tăng 1, nên đồ thị phụ thuộc giữa các trạng thái không có chu trình.
-- `b` không bao giờ âm vì chỉ chọn khi đủ ngân sách.
-- `p` có đúng hai giá trị 0/1.
-- Hai lịch sử tương đương được gộp vào cùng `F(i,b,p)`.
+- Each time `i` is examined, we decide **to take or skip exactly one job**.
+- `i` always increases by 1, so the state dependency graph is acyclic.
+- `b` never becomes negative because taking requires sufficient budget.
+- `p` takes exactly two values, 0 or 1.
+- Equivalent histories map to the same `F(i,b,p)`.
 
-**Không nhầm hai cách định nghĩa:** Một thiết kế khác có thể dùng `dp[i][b][p]` = lợi ích **lớn nhất đã đạt** sau khi xử lý i công việc và dùng hết b ngân sách. Đó là DP tiến, với ý nghĩa b là **ngân sách đã dùng**, không phải còn lại. Cả hai có thể đúng, nhưng **điều kiện đầu, chiều chuyển và cách trả kết quả phải được xây dựng theo đúng ý nghĩa đã chọn**. Trộn lẫn chúng là nguồn lỗi phổ biến.
+**Do not confuse the two definitions:** An alternative design could define `dp[i][b][p]` as the **maximum profit achieved so far** after processing `i` jobs and spending `b` budget. That is a forward DP where `b` means **budget spent**, not remaining. Both can be correct, but **initial conditions, transition direction, and answer extraction must strictly follow the chosen meaning**. Mixing them is a common source of bugs.
 
-## 6. Công thức chuyển trạng thái
+## 6. State Transition Formula
 
-Ở trạng thái `F(i,b,p)`, khi i < n, ta có hai nhánh:
+At state `F(i,b,p)` with `i < n`, there are two branches:
 
-**Nhánh 1 — Bỏ công việc i:**
+**Branch 1 — Skip job `i`:**
 
 ```text
 skip = F(i+1, b, 0)
 ```
 
-Lợi ích hiện tại cộng thêm 0; vì công việc i bị bỏ, ở công việc i+1 thì “công việc trước vừa được chọn” bằng 0.
+Current profit increases by 0; since job `i` is skipped, at job `i+1` the "previous job just taken" flag is 0.
 
-**Nhánh 2 — Chọn công việc i:**
+**Branch 2 — Take job `i`:**
 
-Chỉ hợp lệ nếu `p == 0` và `cost[i] <= b`:
+Valid only if `p == 0` and `cost[i] <= b`:
 
 ```text
 take = value[i] + F(i+1, b-cost[i], 1)
 ```
 
-Nếu không thỏa điều kiện, nhánh take không tồn tại.
+If the condition fails, the `take` branch does not exist.
 
-**Tối ưu:**
+**Optimum:**
 
 ```text
-F(i,b,p) = max(skip, take)     nếu take hợp lệ
-F(i,b,p) = skip                nếu take không hợp lệ
-F(n,b,p) = 0                   với mọi b,p
+F(i,b,p) = max(skip, take)     if take is valid
+F(i,b,p) = skip                if take is invalid
+F(n,b,p) = 0                   for all b,p
 ```
 
-Vì luôn cho phép bỏ tất cả phần tử còn lại, giá trị tối ưu của phần còn lại **không nhỏ hơn 0** ngay cả khi có giá trị âm. Điều này giúp tránh đặt một giá trị âm vô cực cho trạng thái vốn vẫn có nghiệm rỗng hợp lệ.
+Because skipping all remaining items is always allowed, the optimal value of the remainder is **never less than 0**, even when negative values exist. This avoids assigning a negative-infinity sentinel to states that still have a valid empty solution.
 
-**Nếu bài yêu cầu dùng đúng B ngân sách thay vì không vượt B**, trường hợp cơ sở sẽ khác: không thể cho `F(n,b,p)=0` với mọi b vì còn b>0 là chưa dùng hết. Khi ấy thường cần một giá trị biểu thị *không khả thi* và tránh cộng vào giá trị sentinel để không gây tràn số. Đó là **bài toán khác**, không được dùng nguyên công thức ở trên.
+**If the problem required spending exactly budget `B` instead of at most `B`**, the base case would differ: we could not set `F(n,b,p)=0` for all `b`, because having `b>0` left means not all budget was spent. In that case, a sentinel representing *infeasible* is typically needed, and adding to the sentinel must be avoided to prevent overflow. That is a **different problem**; do not reuse the formula above unchanged.
 
-### Diễn giải quyết định tại một trạng thái
+### Interpreting a Decision at a State
 
-Giả sử đang ở `i=2`, b=2, p=0, `cost[2]=2`, `value[2]=8`:
+Suppose we are at `i=2`, `b=2`, `p=0`, `cost[2]=2`, `value[2]=8`:
 
-- Bỏ i=2 cho `F(3,2,0)`.
-- Chọn i=2 cho `8 + F(3,0,1)`.
-- Chọn nhánh có tổng lợi ích lớn hơn.
+- Skipping `i=2` gives `F(3,2,0)`.
+- Taking `i=2` gives `8 + F(3,0,1)`.
+- Choose the branch with the larger total value.
 
-Nếu chỉ đổi p từ 0 sang 1 trong cùng i=2, b=2 thì **nhánh chọn biến mất**, vì công việc i−1 đã được chọn. Đây chính là lý do phải lưu p.
+If only `p` changes from 0 to 1 at the same `i=2, b=2`, then the **take branch disappears**, because job `i−1` was chosen. That is precisely why `p` must be stored.
 
-### Vì sao chỉ giữ b mà không giữ tổng chi phí đã dùng?
+### Why Keep Only `b` Instead of Total Cost Spent?
 
-Vì ngân sách ban đầu B cố định và chi phí không âm, **b đã tóm tắt toàn bộ ảnh hưởng của chi phí quá khứ lên tương lai**. Hai lịch sử với cùng b có cùng hạn mức còn lại, dù chúng đạt b bằng những nhóm công việc khác nhau.
+Because the initial budget `B` is fixed and costs are nonnegative, **`b` summarizes the entire effect of past costs on the future**. Two histories with the same `b` have the same remaining allowance, even if they reached `b` using different subsets of jobs.
 
-Nếu đề còn yêu cầu biết cụ thể những công việc đã dùng để kiểm tra xung đột tùy ý (không chỉ liền kề), b và p có thể **không còn đủ**; phải thêm biểu diễn thích hợp của những phần lịch sử ảnh hưởng đến các xung đột đó.
+If the problem also required knowing which exact earlier jobs were chosen to check arbitrary conflicts (not just adjacency), `b` and `p` might **no longer suffice**; we would need an appropriate representation of the historical parts affecting those conflicts.
 
-## 7. Chứng minh công thức đúng và đủ thông tin
+## 7. Proving the Formula Correct and Sufficient
 
-### Bước 1 — Mọi lời giải tương lai bắt đầu bằng một trong hai quyết định
+### Step 1 — Every Future Solution Begins with One of Two Decisions
 
-Vì mỗi công việc chỉ được **chọn hoặc bỏ**, mọi phương án khả thi trên các công việc i..n−1 đều thuộc đúng một nhánh:
+Since each job can only be **taken or skipped**, every feasible plan on jobs `i..n−1` belongs to exactly one branch:
 
-- Không chọn i.
-- Chọn i.
+- Do not take `i`.
+- Take `i`.
 
-Không có trường hợp thứ ba. Nhánh chọn chỉ tồn tại nếu chưa chọn i−1 và còn đủ ngân sách. Như vậy công thức đã xét **đầy đủ các phương án**.
+There is no third case. The take branch exists only if `i−1` was not taken and enough budget remains. Thus the formula covers **all possible options**.
 
-### Bước 2 — Mỗi chuyển trạng thái bảo toàn ràng buộc
+### Step 2 — Every Transition Preserves Constraints
 
-- Nhánh bỏ không tốn ngân sách, đặt p=0 đúng với việc công việc i vừa bị bỏ.
-- Nhánh chọn chỉ được xét khi p=0 (không có cặp được chọn liên tiếp) và `cost[i] <= b` (ngân sách không âm sau chọn); đặt p=1 đúng với lựa chọn mới.
-- Khi i=n, chuỗi lựa chọn hoàn thành và không có công việc nào để chọn thêm.
+- The skip branch spends no budget and sets `p=0`, matching that job `i` was just skipped.
+- The take branch is considered only when `p=0` (no consecutive chosen pair) and `cost[i] <= b` (budget remains nonnegative after taking); it sets `p=1`, matching the new choice.
+- When `i=n`, the sequence of choices is complete and no more jobs can be selected.
 
-Vì vậy mọi đường đi được DP cho phép là một lựa chọn khả thi theo định nghĩa bài toán.
+Hence every path permitted by the DP is a feasible selection under the problem definition.
 
-### Bước 3 — Giá trị của bài toán con chỉ phụ thuộc (i,b,p)
+### Step 3 — Subproblem Value Depends Only on `(i,b,p)`
 
-Chọn hay bỏ công việc i+1 và các công việc phía sau chỉ phụ thuộc:
+Whether job `i+1` and subsequent jobs can be taken or skipped depends only on:
 
-- Ta đang ở công việc tiếp theo nào (i).
-- Còn bao nhiêu ngân sách (b).
-- Việc chọn công việc i hiện tại có bị chặn bởi công việc ngay trước không (p).
+- Which job is next (`i`).
+- How much budget remains (`b`).
+- Whether taking the current job `i` is blocked by the immediately preceding job (`p`).
 
-Dữ liệu các công việc còn lại là cố định, nên không có ảnh hưởng nào từ các phần lịch sử khác. Đây là chứng minh **state sufficiency**. Mọi lịch sử cùng (i,b,p) có cùng tập phần tiếp diễn hợp lệ và cùng giá trị tốt nhất **tính từ đó**.
+Data for the remaining jobs is fixed, so other parts of history have no effect. This proves **state sufficiency**. All histories with the same `(i,b,p)` share the same set of valid continuations and the same best value **from that point onward**.
 
-### Bước 4 — Quy nạp theo số công việc còn lại
+### Step 4 — Induction on the Number of Remaining Jobs
 
-- **Cơ sở:** Khi i=n, F=0 là tối ưu vì không còn công việc.
-- **Giả thiết:** F(i+1,·,·) đã trả lời đúng tối ưu cho mọi trạng thái của hậu tố bắt đầu ở i+1.
-- **Bước quy nạp:** Mọi lịch khả thi từ i phải bắt đầu bằng bỏ hoặc chọn i. Tối ưu của phần còn lại ở mỗi nhánh được tính đúng nhờ giả thiết quy nạp. Lấy max giữa các nhánh hợp lệ tạo tối ưu đúng của F(i,b,p).
+- **Base case:** When `i=n`, `F=0` is optimal because no jobs remain.
+- **Inductive hypothesis:** `F(i+1,·,·)` returns the true optimum for every state of the suffix starting at `i+1`.
+- **Inductive step:** Every feasible schedule from `i` must start by skipping or taking `i`. The optimum of the remainder in each branch is computed accurately by the inductive hypothesis. Taking `max` over valid branches produces the exact optimum for `F(i,b,p)`.
 
-Kết quả của bài toàn cục là:
+The answer to the global problem is:
 
 ```text
 F(0, B, 0)
 ```
 
-Không có công việc trước chỉ số 0 được chọn, nên p ban đầu là 0.
+No job before index 0 was chosen, so `p` initially equals 0.
 
-### Bước 5 — Kết thúc
+### Step 5 — Termination
 
-Mỗi lời gọi F từ i sang i+1, nên **n−i giảm nghiêm ngặt**. Số công việc hữu hạn và trường hợp i=n chặn đệ quy. Memoization lưu kết quả của mỗi trạng thái để không tính lại khi cùng trạng thái được đi đến qua nhiều đường.
+Each call to `F` advances from `i` to `i+1`, so **`n−i` strictly decreases**. The number of jobs is finite and `i=n` stops recursion. Memoization caches each state's result so it is not recomputed when reached via multiple paths.
 
-Cần phân biệt tính đúng toán học với giới hạn bộ nhớ/stack của JVM: n quá lớn có thể gây `StackOverflowError` do độ sâu đệ quy O(n) hoặc hết bộ nhớ do bảng O(nB). Những giới hạn triển khai này không làm công thức quy hoạch động sai, nhưng ảnh hưởng đến việc áp dụng thực tế.
+Mathematical correctness must be distinguished from JVM memory/stack limits: huge `n` can cause a `StackOverflowError` due to `O(n)` recursion depth, or out-of-memory due to an `O(nB)` table. These implementation limits do not make the DP recurrence mathematically wrong, though they affect practical applicability.
 
-## 8. Tính số trạng thái và chi phí
+## 8. State Count and Cost Analysis
 
-Số giá trị khả dĩ:
+Number of possible values:
 
-- `i` từ 0..n, có n+1 giá trị.
-- `b` từ 0..B, có B+1 giá trị.
-- `p` thuộc {0,1}, có 2 giá trị.
+- `i` from `0..n`, `n+1` values.
+- `b` from `0..B`, `B+1` values.
+- `p` in `{0,1}`, 2 values.
 
-Tổng số trạng thái hình thức tối đa:
+Maximum total formal states:
 
 ```text
 2 * (n+1) * (B+1)
 ```
 
-Không phải tất cả các trạng thái đều luôn có thể đến được, nhưng một bảng đậm đặc (*dense*) vẫn có thể cấp phát đủ chúng.
+Not all states are always reachable, though a *dense* table still allocates space for all of them.
 
-Mỗi trạng thái tính một lần, có tối đa hai chuyển với thời gian O(1). Vậy:
+Each state is computed once, with at most two `O(1)` transitions. Therefore:
 
-- **Thời gian:** O(n(B+1)) trong mô hình phép toán số nguyên đơn vị.
-- **Bộ nhớ memo/visited:** O(n(B+1)).
-- **Ngăn xếp đệ quy:** O(n).
-- **Danh sách chỉ số được chọn khi truy vết:** O(n) trong trường hợp xấu.
+- **Time:** `O(n(B+1))` in the unit-cost integer operations model.
+- **Memo/visited space:** `O(n(B+1))`.
+- **Recursion stack:** `O(n)`.
+- **Chosen indices list during traceback:** `O(n)` in the worst case.
 
-Vì B là **giá trị số của ngân sách**, không phải số bit dùng để mã hóa B, đây là thuật toán **giả đa thức** (*pseudo-polynomial*), không phải thời gian đa thức theo độ dài bit của mọi đầu vào. Nếu B rất lớn như hàng trăm triệu hoặc hàng tỷ, tạo bảng O(nB) thường không khả thi.
+Because `B` is the **numeric value of the budget**, not the number of bits used to encode `B`, this is a **pseudo-polynomial** algorithm, not polynomial time in the bit length of all inputs. If `B` is very large, such as hundreds of millions or billions, allocating an `O(nB)` table is usually infeasible.
 
-**Có hai kiểu chi phí khác nhau:** Memoization giúp không tính lại cùng trạng thái, nhưng không đảm bảo số trạng thái nhỏ. Nén trạng thái có thể giảm bộ nhớ nếu chỉ cần kết quả tối ưu; muốn truy vết chính xác các công việc đã chọn có thể cần lưu đủ quyết định hoặc tái tính toán.
+**Two different kinds of cost:** Memoization avoids recomputing the same state, but does not guarantee a small number of states. State compression can reduce memory if only the optimal value is needed; reconstructing the exact chosen jobs may require storing decisions or recomputing.
 
-### Bảng so sánh các thiết kế trạng thái
+### Comparison Table of State Designs
 
-| Thiết kế | Đủ thông tin? | Lý do |
+| Design | Sufficient? | Reason |
 | --- | --- | --- |
-| `F(i)` | Không | Không biết ngân sách còn lại, cũng không biết công việc liền trước |
-| `F(i,b)` | Không | Không biết công việc i−1 vừa chọn hay bỏ |
-| `F(i,p)` | Không | Không biết b, có thể chọn vượt ngân sách |
-| **`F(i,b,p)`** | **Có** | Đủ xác định mọi hành động hợp lệ và phần lợi ích tương lai |
-| `F(i,b,p,fullHistory)` | Có nhưng thừa | Lưu nhiều lịch sử không còn ảnh hưởng đến quyết định tương lai |
+| `F(i)` | No | Knows neither remaining budget nor previous job |
+| `F(i,b)` | No | Does not know whether job `i−1` was just taken or skipped |
+| `F(i,p)` | No | Does not know `b`, may exceed budget |
+| **`F(i,b,p)`** | **Yes** | Sufficient to determine all valid actions and future profit |
+| `F(i,b,p,fullHistory)` | Yes, but redundant | Stores extensive history that no longer affects future decisions |
 
-Bảng này áp dụng **cho đúng bài toán đã định nghĩa**. Trong bài khác, có thể cần thêm hoặc bớt biến, vì ràng buộc và hàm mục tiêu đã thay đổi.
+This table applies **to the exact problem defined here**. Other problems may need more or fewer variables because the constraints and objective function change.
 
-## 9. Chương trình Java 17+ hoàn chỉnh
+## 9. Complete Java 17+ Program
 
-Chương trình dưới đây dùng **memoization trên ba tọa độ** `(index, remainingBudget, previousTaken)`. Mỗi ô có:
+The program below uses **memoization over three coordinates** `(index, remainingBudget, previousTaken)`. Each entry has:
 
-- `memo[i][b][p]`: lợi ích tối đa còn có thể nhận.
-- `seen[i][b][p]`: trạng thái đã được tính hay chưa, tránh nhầm giá trị 0 hợp lệ với “chưa tính”.
+- `memo[i][b][p]`: maximum additional profit obtainable.
+- `seen[i][b][p]`: whether the state has been computed, avoiding confusion between a valid value of 0 and "uncomputed."
 
-Sau khi tính tối ưu, chương trình **truy vết từ trạng thái ban đầu** và chọn nhánh có giá trị lớn hơn; nếu hòa, **bỏ công việc hiện tại** để đầu ra ổn định. Nó trả `Selection(maximumValue, totalCost, selectedIndices)`; các chỉ số được chọn luôn theo thứ tự tăng và không liền kề.
+After computing the optimum, the program **traces forward from the initial state** and picks the branch with the larger value; on a tie, it **skips the current job** for deterministic output. It returns `Selection(maximumValue, totalCost, selectedIndices)`; chosen indices are always strictly increasing and non-adjacent.
 
-Để giữ bài tập rõ ràng, mã sử dụng `int[]` cho chi phí/lợi ích, `long` cho tổng lợi ích, từ chối chi phí âm và giới hạn trường hợp B=`Integer.MAX_VALUE` vì biểu thức tạo mảng `B+1` sẽ tràn. Với B nhỏ hơn nhưng quá lớn đối với heap JVM, vẫn có thể phát sinh `OutOfMemoryError`; khi đó phải đổi chiến lược lưu trạng thái.
+To keep the exercise clear, the code uses `int[]` for costs/values, `long` for total profit, rejects negative costs, and rejects `B=Integer.MAX_VALUE` because allocating an array of size `B+1` would overflow. Smaller `B` that are still too large for the JVM heap can still trigger `OutOfMemoryError`; in such cases, change the state-storage strategy.
 
-Lưu thành **`SufficientDpState.java`**:
+Save as **`SufficientDpState.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -346,7 +346,7 @@ public class SufficientDpState {
         }
 
         // F(i, remaining, previousTaken):
-        // Gia tri lon nhat co the kiem them tu i den cuoi.
+        // Maximum value obtainable from index i to the end.
         long best(int i, int remaining, int previousTaken) {
             if (i == costs.length) {
                 return 0;
@@ -386,7 +386,7 @@ public class SufficientDpState {
                             + best(i + 1, remaining - costs[i], 1);
                 }
 
-                // Hoa diem: bo cong viec hien tai.
+                // Tie-breaker: skip the current job.
                 if (take > skip) {
                     chosen.add(i);
                     remaining -= costs[i];
@@ -468,14 +468,14 @@ public class SufficientDpState {
 }
 ```
 
-Biên dịch và chạy (JDK 17 trở lên):
+Compile and run (JDK 17 or newer):
 
 ```bash
 javac SufficientDpState.java
 java SufficientDpState
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Budget 6: value=21, cost=6, indices=[0, 2, 4]
@@ -489,249 +489,249 @@ Empty: value=0, cost=0, indices=[]
 Invalid: costs must be nonnegative
 ```
 
-### Vì sao từng trường hợp đúng?
+### Why Each Case Is Correct
 
-- **Budget 6:** Các chỉ số 0, 2, 4 không liền nhau, tổng chi phí 6 và lợi ích 21. Không có lựa chọn khả thi với lợi ích lớn hơn.
-- **Budget 5:** Công việc 1 và 4 có tổng chi phí 3+2=5, lợi ích 10+7=17, tốt hơn các lựa chọn còn lại.
-- **Budget 3:** Chỉ chọn công việc 1 được lợi ích 10; không đủ ngân sách để ghép các lựa chọn sinh lợi hơn.
-- **Budget 0 (mẫu chính):** Mọi công việc có chi phí dương, nên không chọn được gì.
-- **Zero-cost B1:** Công việc 0 (chi phí 0, lợi ích 5) và công việc 2 (chi phí 1, lợi ích 8) không liền nhau, tổng 13.
-- **Zero-cost B0:** Dù ngân sách bằng 0, vẫn có thể chọn công việc chi phí 0. Vì hai công việc đầu liền nhau, chọn công việc 1 nhận 7 tốt hơn chỉ chọn công việc 0 nhận 5.
-- **Negative rewards:** Có thể bỏ tất cả; các công việc có giá trị âm hoặc 0 không cải thiện mục tiêu. Trường hợp hòa 0, quy tắc tái dựng ưu tiên bỏ, nên trả mảng rỗng.
-- **Empty:** Không còn công việc, F(0,0,0)=0.
-- **Invalid:** Chi phí âm vi phạm mô hình ngân sách không âm, nên được từ chối thay vì cho âm làm tăng ngân sách.
+- **Budget 6:** Indices 0, 2, 4 are non-adjacent, total cost 6, and value 21. No feasible selection has higher value.
+- **Budget 5:** Jobs 1 and 4 have total cost `3+2=5` and value `10+7=17`, better than all remaining options.
+- **Budget 3:** Choosing only job 1 gives value 10; budget is insufficient to combine more profitable options.
+- **Budget 0 (main sample):** Every job has positive cost, so nothing can be chosen.
+- **Zero-cost B1:** Job 0 (cost 0, value 5) and job 2 (cost 1, value 8) are non-adjacent, totaling 13.
+- **Zero-cost B0:** Even with budget 0, zero-cost jobs can still be selected. Because the first two jobs are adjacent, choosing job 1 for 7 beats choosing only job 0 for 5.
+- **Negative rewards:** All jobs can be skipped; negative or zero values do not improve the objective. On a tie at 0, the reconstruction rule prefers skipping, returning an empty list.
+- **Empty:** No jobs remain, `F(0,0,0)=0`.
+- **Invalid:** Negative costs violate the nonnegative-budget model and are rejected rather than letting negative costs increase the budget.
 
-**Tại sao chương trình cần `seen`?** Giá trị DP tối ưu có thể bằng 0 (mảng rỗng hoặc toàn lợi ích âm). Nếu dùng `memo==0` để đại diện chưa tính, chương trình sẽ tính lại những trạng thái có kết quả bằng 0, thậm chí làm tăng thời gian rất nhiều. `seen` là cách tách biệt “đã tính” với “giá trị bằng 0”.
+**Why does the program need `seen`?** The optimal DP value can be 0 (empty array or all negative values). Using `memo==0` to mean uncomputed would cause the program to recompute states whose answer is 0, potentially degrading runtime severely. `seen` separates "already computed" from "value equals 0."
 
-**Tại sao dùng `long` cho tổng lợi ích?** Tổng nhiều giá trị `int` có thể vượt phạm vi `int`. Ép `(long) values[i]` trước khi cộng làm phép cộng theo long. Đây là bài toán tối đa tổng, không phải đếm số lượng công việc.
+**Why use `long` for total value?** Summing multiple `int` values can overflow `int`. Casting `(long) values[i]` before addition performs `long` arithmetic. This problem maximizes total value, not the count of jobs.
 
-**Tại sao mã không sửa mảng đầu vào?** Solver chỉ đọc `costs` và `values`, không hoán đổi hoặc gán lại phần tử. Nếu caller sửa các mảng **đồng thời** khi Solver đang tính thì đầu vào không còn cố định; trường hợp đó cần bảo vệ đồng bộ hoặc sao chép dữ liệu trước, nằm ngoài mô hình cơ bản.
+**Why does the code not mutate input arrays?** `Solver` only reads `costs` and `values` without swapping or reassigning elements. If a caller mutates the arrays **concurrently** while `Solver` computes, the input is no longer fixed; that scenario requires synchronization or defensive copying beforehand, outside the basic model.
 
-## 10. Tái dựng lời giải từ trạng thái đầy đủ
+## 10. Reconstructing the Solution from a Sufficient State
 
-Không phải bài DP nào cũng chỉ cần **giá trị tối ưu**; nhiều bài yêu cầu cả **phương án**. Nếu trạng thái và phép chuyển được mô tả chính xác, có thể tái dựng bằng cách so giá trị tối ưu của các nhánh.
+Not every DP problem asks only for the **optimal value**; many ask for the **actual selection**. If the state and transitions are accurately modeled, we can reconstruct by comparing the optimal values of the branches.
 
-Từ `(i,b,p)`:
+From `(i,b,p)`:
 
-1. Tính `skip = F(i+1,b,0)`.
-2. Nếu nhánh chọn hợp lệ, tính `take = value[i]+F(i+1,b-cost[i],1)`.
-3. Nếu `take > skip`, thêm chỉ số i vào đáp án, giảm b và đặt p=1.
-4. Ngược lại, bỏ i và đặt p=0.
-5. Tăng i, lặp đến n.
+1. Compute `skip = F(i+1,b,0)`.
+2. If the take branch is valid, compute `take = value[i]+F(i+1,b-cost[i],1)`.
+3. If `take > skip`, append index `i` to the answer, decrease `b`, and set `p=1`.
+4. Otherwise, skip `i` and set `p=0`.
+5. Increment `i` and repeat until `n`.
 
-Mã dùng **quy tắc hòa “skip”**, nên kết quả có thể **không phải** phương án tối ưu duy nhất, nhưng vẫn có cùng giá trị tối ưu. Nếu mục tiêu phụ là chọn **ít công việc nhất** hoặc chọn **dãy chỉ số nhỏ nhất theo thứ tự từ điển**, phải định nghĩa lại tiêu chí hòa; chỉ dùng `take > skip` không nhất thiết thỏa mục tiêu phụ ấy.
+The code uses a **"skip on tie" rule**, so the output may **not be** the unique optimal plan, yet it achieves the same optimal value. If a secondary objective requires picking the **fewest jobs** or the **lexicographically smallest index sequence**, the tie-breaking criterion must be redefined; `take > skip` alone does not necessarily satisfy that secondary goal.
 
-Một trạng thái DP đủ cho **giá trị tối ưu** không luôn chứa sẵn mọi thông tin để trả về những đối tượng đã chọn; phương án có thể được **truy vết từ các nhánh** như ở đây, hoặc lưu con trỏ quyết định (*parent pointer*) nếu quá trình chuyển trạng thái không thể tái tạo dễ dàng.
+A DP state sufficient for the **optimal value** does not always directly contain every chosen object; the plan can be **traced from the branches** as shown here, or by storing *parent pointers* if transitions cannot be easily re-evaluated.
 
-## 11. Chọn trạng thái cho những lớp bài toán quen thuộc
+## 11. Choosing States for Familiar Problem Classes
 
-### 11.1. Bài toán cái túi 0/1 không có ràng buộc liền kề
+### 11.1. 0/1 Knapsack Without Adjacency Constraints
 
-Nếu chỉ có từng món được chọn tối đa một lần và giới hạn ngân sách/trọng lượng, trạng thái `F(i,b)` (đang xét món i, còn b) là đủ:
+When each item can be picked at most once under a budget/weight limit, state `F(i,b)` (considering item `i`, remaining `b`) is sufficient:
 
 ```text
 F(i,b) = max(
     F(i+1,b),
-    value[i] + F(i+1,b-cost[i]) nếu cost[i] <= b
+    value[i] + F(i+1,b-cost[i]) if cost[i] <= b
 )
 ```
 
-Không cần p vì việc chọn món trước **không làm cấm** chọn món hiện tại. Thêm p trong bài này là dư và có thể nhân đôi số trạng thái.
+`p` is unnecessary because picking the previous item **does not forbid** picking the current item. Adding `p` here would be redundant and double the state count.
 
-### 11.2. Dãy nhị phân không cho hai số 1 liên tiếp
+### 11.2. Binary Strings Without Two Consecutive 1s
 
-Nếu cần đếm số chuỗi nhị phân dài n mà không có "11", trạng thái `F(i,lastBit)` đủ: i là vị trí đang điền, lastBit cho biết vị trí trước là 0 hay 1. Không có ngân sách nên không cần b.
+When counting binary strings of length `n` without `"11"`, state `F(i,lastBit)` suffices: `i` is the position being filled, and `lastBit` indicates whether the previous position was 0 or 1. There is no budget, so `b` is not needed.
 
-- Điền 0 luôn hợp lệ, chuyển `(i+1,0)`.
-- Điền 1 chỉ hợp lệ nếu lastBit=0, chuyển `(i+1,1)`.
-- Ở i=n, trả **1 cách hoàn thành** chứ không phải 0, bởi ta đang **đếm số cách**.
+- Placing 0 is always valid, transitioning to `(i+1,0)`.
+- Placing 1 is valid only if `lastBit=0`, transitioning to `(i+1,1)`.
+- At `i=n`, return **1 completed way** rather than 0, because we are **counting ways**.
 
-Đây là ví dụ cho thấy **trường hợp cơ sở tùy thuộc đại lượng DP**. Một công thức tối ưu tổng lợi ích dùng 0 ở lá, còn một công thức đếm cách thường dùng 1 ở lá hợp lệ.
+This shows that **base cases depend on the DP quantity**. A total-profit maximization formula uses 0 at the leaves, whereas a counting formula usually uses 1 at valid leaves.
 
-### 11.3. LCS – dãy con chung dài nhất
+### 11.3. LCS — Longest Common Subsequence
 
-Cho hai chuỗi A và B, trạng thái `L(i,j)` là độ dài LCS của hậu tố `A[i..]` và `B[j..]`. Hai chỉ số i,j đủ vì phần còn lại phụ thuộc đúng hai hậu tố chưa xét.
+Given two strings `A` and `B`, state `L(i,j)` is the LCS length of suffixes `A[i..]` and `B[j..]`. Two indices `i,j` suffice because the remainder depends solely on the two unexamined suffixes.
 
 ```text
-Nếu i == |A| hoặc j == |B|: L(i,j) = 0
-Nếu A[i] == B[j]:            L(i,j) = 1 + L(i+1,j+1)
-Ngược lại:                   L(i,j) = max(L(i+1,j), L(i,j+1))
+If i == |A| or j == |B|: L(i,j) = 0
+If A[i] == B[j]:         L(i,j) = 1 + L(i+1,j+1)
+Otherwise:               L(i,j) = max(L(i+1,j), L(i,j+1))
 ```
 
-Ở đây không cần lưu chuỗi kết quả đã chọn trong trạng thái để tính **độ dài tối ưu**; có thể truy vết sau. Nếu nhiệm vụ đòi **đếm số LCS phân biệt**, công thức và cách gộp có thể phức tạp hơn do những cách tạo chuỗi trùng nhau.
+Here we do not need to store the chosen string inside the state to compute the **optimal length**; it can be traced afterward. If the task requires **counting distinct LCS strings**, the recurrence and merging logic can become more complex due to duplicate ways of forming the same string.
 
-### 11.4. Đường đi trên lưới có chìa khóa và cửa
+### 11.4. Grid Paths with Keys and Doors
 
-Nếu đang tìm đường trên lưới nhưng một số cánh cửa chỉ mở khi đã nhặt chìa khóa, hai lịch sử tới **cùng tọa độ (r,c)** có thể khác nhau ở tập chìa khóa đang mang. Trạng thái chỉ `(r,c)` không đủ.
+When finding a path on a grid where certain doors open only after picking up a key, two histories reaching **the same coordinate `(r,c)`** may differ in the keys they carry. State `(r,c)` alone is insufficient.
 
-Một biểu diễn là `(r,c,keysMask)`, trong đó mỗi bit của keysMask cho biết có một loại chìa khóa hay không. Những lịch sử tới cùng tọa độ với cùng mask mới có thể gộp về khả năng đi tiếp, **nếu không có ràng buộc lịch sử khác**.
+One representation is `(r,c,keysMask)`, where each bit of `keysMask` indicates whether a specific key type has been collected. Only histories reaching the same coordinate with the same mask can be merged with respect to future movement, **assuming no other historical constraints exist**.
 
-Tùy đồ thị có chu trình và cạnh trọng số, bài này có thể cần **BFS/Dijkstra trên đồ thị trạng thái** chứ không phải DP trên DAG; ý tưởng “trạng thái chứa đủ thông tin cho tương lai” vẫn giống nhau.
+Depending on whether the graph has cycles and edge weights, this problem may require **BFS/Dijkstra on the state graph** rather than DP on a DAG; the idea that "the state contains sufficient information for the future" remains the same.
 
-### 11.5. DP trên chữ số (*digit DP*)
+### 11.5. Digit DP
 
-Khi đếm các số thỏa điều kiện theo chữ số, trạng thái thường có:
+When counting numbers satisfying digit-based conditions, the state typically includes:
 
-- `pos`: đang xét chữ số nào.
-- `tight`: tiền tố hiện tại còn bằng tiền tố giới hạn hay đã nhỏ hơn.
-- `started`: đã bắt đầu chữ số có nghĩa hay còn trong các số 0 đầu.
-- Thống kê cần thiết như tổng chữ số, số dư mod m, hoặc chữ số trước, nếu đề ràng buộc chúng.
+- `pos`: which digit position is being decided.
+- `tight`: whether the current prefix still matches the upper-bound prefix or is already strictly smaller.
+- `started`: whether a nonzero digit has started or we are still in leading zeros.
+- Necessary statistics such as digit sum, remainder mod `m`, or previous digit, if constrained by the problem.
 
-Bỏ `tight` có thể cho phép sinh số vượt giới hạn; bỏ `started` trong bài mà các số 0 đầu có ngữ nghĩa đặc biệt có thể đếm sai. Không phải mọi digit DP cần đủ cả các cờ ấy; chúng được thêm **khi ràng buộc tương lai phụ thuộc vào chúng**.
+Omitting `tight` can allow generating numbers above the bound; omitting `started` in problems where leading zeros have special meaning can miscount. Not every digit DP needs all these flags; they are added **when future constraints depend on them**.
 
-### 11.6. Bài có tài nguyên và thời gian chờ
+### 11.6. Problems with Resources and Cooldown
 
-Nếu một quyết định gây **thời gian chờ** (*cooldown*) trước khi được phép chọn lại, trạng thái có thể cần thêm số bước chờ còn lại hoặc một cờ “vừa thực hiện hành động bị giới hạn”. Chỉ lưu chỉ số thời gian i có thể thiếu. Nếu tài nguyên còn lại hoặc trạng thái “đang giữ tài sản” ảnh hưởng tới giao dịch tiếp theo, cần lưu thông tin đó.
+If a decision triggers a **cooldown** before being allowed again, the state may need the number of remaining wait steps or a flag indicating "just performed the restricted action." Storing only time index `i` can be insufficient. If remaining resources or a "currently holding an asset" status affects the next transaction, that information must be stored.
 
-Ví dụ trong một bài giao dịch cổ phiếu có phí, trạng thái `(day,holding)` có thể đủ nếu không có cooldown hay giới hạn số giao dịch; khi thêm cooldown hoặc giới hạn số giao dịch, cần xét lại trạng thái. **Không có một bộ tọa độ DP cố định dùng cho mọi biến thể**.
+For instance, in a stock trading problem with fees, `(day,holding)` can suffice if there is no cooldown or transaction cap; once cooldown or a transaction cap is added, the state must be re-evaluated. **There is no fixed set of DP coordinates that fits all variants.**
 
-## 12. Nén trạng thái: chỉ sau khi chứng minh được điều gì có thể bỏ
+## 12. State Compression: Only After Proving What Can Be Dropped
 
-**Nén trạng thái** nhằm giảm số chiều hoặc số tầng bộ nhớ, nhưng không được xóa một biến chỉ vì thấy tốn chỗ.
+**State compression** aims to reduce dimensions or memory layers, but never drop a variable merely because it looks expensive.
 
-Có ít nhất ba kiểu tối ưu khác nhau:
+There are at least three distinct kinds of optimizations:
 
-1. **Bỏ biến dư:** Nếu một biến suy ra được hoàn toàn từ các biến còn lại, không cần lưu riêng. Ví dụ trong một bài có tổng công việc cố định và tổng ngân sách ban đầu B, `spent=B-remaining` nên không cần lưu cả spent và remaining.
-2. **Gộp các lịch sử tương đương:** Hai trạng thái chỉ có thể gộp nếu tập phần tiếp diễn hợp lệ và giá trị tối ưu tương lai tương đương. Trong bài ví dụ, p=0 và p=1 thường **không thể gộp**.
-3. **Cuộn lớp bộ nhớ (rolling array):** Nếu `F(i,...)` chỉ phụ thuộc lớp `i+1`, ta có thể lưu hai lớp để giảm bộ nhớ, nhưng vẫn có **các tọa độ logic** `(i,b,p)` trong công thức. Đây là **nén bộ nhớ**, không phải xóa phụ thuộc của bài toán.
+1. **Drop redundant variables:** If a variable is completely determined by the remaining variables, do not store it separately. For example, with fixed total items and initial budget `B`, `spent=B-remaining`, so there is no need to store both `spent` and `remaining`.
+2. **Merge equivalent histories:** Two states can only be merged if their sets of valid continuations and optimal future values are equivalent. In our example problem, `p=0` and `p=1` generally **cannot be merged**.
+3. **Rolling array:** If `F(i,...)` depends only on layer `i+1`, we can keep two layers to save memory while still retaining **the logical coordinates** `(i,b,p)` in the formula. This is **memory compression**, not removing a problem dependency.
 
-Với bài ngân sách + không liền kề:
+For the budget + non-adjacent problem:
 
-- Memoization đệ quy dùng O(nB) bộ nhớ cho cả bảng (cộng O(n) stack).
-- Nếu chỉ cần **giá trị tối ưu**, có thể tính từ i=n−1 về 0 và dùng **hai lớp** `F(i+1,b,p)` và `F(i,b,p)`, mỗi lớp O(B) ô cho hai giá trị p.
-- Khi cần **tái dựng dãy chọn**, chỉ giữ hai lớp thông thường không đủ để truy vết ngược ngay lập tức; phải lưu quyết định, chạy lại một số phép tính, hoặc dùng kỹ thuật truy vết khác.
-- Với một DP tiến dùng cập nhật trực tiếp mảng b, cần xem **chiều duyệt b tăng hay giảm** để tránh dùng một món nhiều lần khi chỉ được chọn 0/1 lần.
+- Recursive memoization uses `O(nB)` memory for the whole table (plus `O(n)` stack).
+- If only the **optimal value** is needed, we can compute from `i=n−1` down to 0 using **two layers** `F(i+1,b,p)` and `F(i,b,p)`, each holding `O(B)` cells for the two values of `p`.
+- When **reconstructing the chosen sequence**, keeping just two layers is usually insufficient for immediate backward traceback; we must store decisions, recompute portions, or use another reconstruction technique.
+- In a forward DP updating a `b` array in-place, check **whether `b` iterates upward or downward** to avoid using an item multiple times in a 0/1 problem.
 
-**Cảnh báo:** “Cuộn lớp” và “xóa p” không tương đương. Cuộn lớp giữ nguyên sự phân biệt p=0/p=1 tại mỗi i; bỏ p làm mất thông tin về tính hợp lệ của hành động chọn tiếp theo.
+**Warning:** "Rolling layers" and "deleting `p`" are not equivalent. Rolling layers preserve the distinction between `p=0` and `p=1` at each `i`; deleting `p` loses whether the next selection is valid.
 
-## 13. Quy trình thiết kế trạng thái áp dụng được cho nhiều bài
+## 13. A General State-Design Process for Many Problems
 
-### Bước A – Xác định chính xác mục tiêu
+### Step A — State the Exact Objective
 
-Trước tiên viết một câu rõ ràng: “Tối đa tổng lợi ích”, “Tối thiểu chi phí”, “Đếm số cách”, hay “Kiểm tra tồn tại”. Điều này quyết định phép kết hợp ở công thức chuyển: max, min, cộng số cách, hoặc OR logic.
+First write a clear sentence: "Maximize total profit," "Minimize cost," "Count ways," or "Check existence." This determines the combiner in the transition: `max`, `min`, summing ways, or logical `OR`.
 
-### Bước B – Xác định thứ tự ra quyết định
+### Step B — Determine the Decision Order
 
-Quyết định xử lý từng phần tử, từng vị trí, từng ngày hay một đoạn? Nếu mỗi bước xử lý phần tử i, chỉ số i thường là một tọa độ trạng thái tự nhiên. Với DP đoạn (*interval DP*), hai chỉ số trái/phải có thể cần thiết để biết phạm vi con; chỉ một chỉ số i không đủ.
+Are decisions made per item, per position, per day, or over an interval? If each step processes item `i`, index `i` is usually a natural state coordinate. For *interval DP*, both left and right indices may be needed to specify the subrange; a single index `i` does not suffice.
 
-### Bước C – Liệt kê các ràng buộc tương lai
+### Step C — List Future Constraints
 
-Với mỗi ràng buộc, hỏi **thông tin nào từ quá khứ có thể làm thay đổi quyết định kế tiếp**:
+For each constraint, ask **what information from the past can change the next decision**:
 
-| Ràng buộc/điều kiện | Thông tin thường cần |
+| Constraint / Condition | Information Usually Needed |
 | --- | --- |
-| Giới hạn ngân sách | Tổng đã dùng hoặc ngân sách còn |
-| Không chọn hai phần tử liền kề | Cờ đã chọn phần tử trước |
-| Không dùng lại phần tử | Chỉ số đã xử lý hoặc tập đã dùng, tùy thứ tự |
-| Không vượt số lần giao dịch | Số lần còn lại hoặc đã dùng |
-| Đường đi cần chìa khóa | Bitmask chìa khóa đã có |
-| Giới hạn theo tiền tố chữ số | Vị trí và cờ tight |
-| Đếm chuỗi tránh mẫu | Trạng thái automaton biểu diễn tiền tố mẫu đã khớp |
-| Duy trì thứ tự phụ thuộc hai chuỗi | Hai chỉ số vị trí |
+| Budget limit | Total spent or remaining budget |
+| No two adjacent elements | Flag indicating previous element was chosen |
+| No reusing elements | Index processed or set used, depending on order |
+| Transaction count limit | Transactions remaining or used |
+| Path requiring keys | Bitmask of collected keys |
+| Digit prefix bound | Position and `tight` flag |
+| Counting strings avoiding a pattern | Automaton state representing matched pattern prefix |
+| Maintaining order across two strings | Two position indices |
 
-Không nên chọn một biến chỉ vì nó xuất hiện trong đề: chỉ đưa vào trạng thái khi nó ảnh hưởng tới **khả năng tiếp tục hoặc giá trị phần còn lại**.
+Do not include a variable just because it appears in the prompt: add it to the state only when it affects **continuation feasibility or remaining value**.
 
-### Bước D – Định nghĩa câu hỏi chính xác mà dp(state) trả lời
+### Step D — Define the Exact Question `dp(state)` Answers
 
-Một định nghĩa tốt nên chỉ ra cả **tập lựa chọn tương lai**, **ràng buộc còn lại**, **đơn vị giá trị** và **điểm kết thúc**. Ví dụ “F(i,b,p) là lợi ích lớn nhất còn kiếm được khi xét các công việc từ i trở đi, còn ngân sách b và p cho biết trạng thái công việc trước” rõ hơn nhiều so với “dp[i][b][p] là đáp án”.
+A good definition specifies **the set of future choices**, **remaining constraints**, **value units**, and **termination point**. For instance, "`F(i,b,p)` is the maximum extra profit from considering jobs `i` onward with budget `b` remaining and `p` indicating the previous job's status" is far clearer than "`dp[i][b][p]` is the answer."
 
-### Bước E – Viết mọi hành động và chuyển trạng thái
+### Step E — Write All Actions and Transitions
 
-Thử liệt kê **đầy đủ** các lựa chọn có thể có. Với từng hành động:
+Enumerate **all** possible choices completely. For each action:
 
-- Điều kiện được phép chọn?
-- Chuyển tới trạng thái nào?
-- Cộng thêm giá trị gì?
-- Có giữ đúng bất biến ràng buộc không?
-- Chỉ số hoặc đại lượng nào giảm/tăng để bảo đảm dừng?
+- Under what condition is it allowed?
+- To which state does it transition?
+- What value does it add?
+- Does it preserve constraint invariants?
+- Which index or quantity decreases/increases to guarantee termination?
 
-Nếu phải hỏi “đã làm gì ba bước trước?” mới tính được chuyển, trạng thái chưa đủ. Hãy thêm đúng thông tin có liên quan, chẳng hạn một trạng thái máy hữu hạn biểu diễn lịch sử cần nhớ.
+If computing a transition requires asking "what happened three steps ago?", the state is insufficient. Add the exact relevant information, such as a finite-state machine state representing the remembered history.
 
-### Bước F – Tìm phản ví dụ cho thiết kế trạng thái
+### Step F — Seek a Counterexample to the State Design
 
-Tự dựng hai lịch sử H1,H2 có **cùng state** theo định nghĩa nhưng khác khả năng tiếp diễn. Đây là cách mạnh để phát hiện biến bị thiếu. Sau khi thêm biến, thử lặp lại phép kiểm tra.
+Construct two histories `H1, H2` that have **the same state** by your definition yet differ in continuation capability. This is a powerful way to catch missing variables. After adding a variable, repeat the check.
 
-### Bước G – Chứng minh đúng và đánh giá độ lớn
+### Step G — Prove Correctness and Estimate Scale
 
-Chứng minh mỗi trạng thái đại diện đúng cho mọi lịch sử được gộp; mỗi chuyển vừa hợp lệ vừa đầy đủ; trường hợp cơ sở đúng; có thứ tự xử lý không chu trình (hoặc một thuật toán phù hợp nếu có chu trình). Đếm số trạng thái và số chuyển **trước khi triển khai** để biết cách lưu đậm đặc, thưa, hay cần cách tiếp cận khác.
+Prove that each state faithfully represents all merged histories; each transition is both valid and exhaustive; base cases are right; and an acyclic evaluation order exists (or an appropriate algorithm if cycles exist). Count states and transitions **before implementing** to decide between dense storage, sparse storage, or another approach.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-1. **Chỉ lưu i vì “đã xử lý tới i”.** Nếu ngân sách hoặc lịch sử ngắn hạn ảnh hưởng tương lai thì trạng thái thiếu.
-2. **Lưu `(i,b)` cho bài cấm chọn hai phần tử liên tiếp.** Hai lịch sử cùng b có thể khác ở việc phần tử trước được chọn hay bỏ.
-3. **Lưu toàn bộ chuỗi lựa chọn vào state dù chỉ cần một cờ.** Tạo số trạng thái có thể tăng theo cấp số mũ vô ích.
-4. **Không phân biệt ngân sách còn lại và ngân sách đã dùng.** Dùng nhầm ý nghĩa có thể khiến điều kiện chọn và công thức chuyển sai.
-5. **Không xác định dp trả quá khứ hay tương lai.** Dạng tốt nhất đã đạt đến trạng thái và dạng lợi ích tốt nhất còn lại có base case/cách chuyển khác nhau.
-6. **Thêm giá trị lợi ích tích lũy thành một chiều chỉ vì cần tối đa nó.** Trong nhiều bài với mục tiêu cộng tính, lợi ích là **giá trị DP**, không phải tọa độ trạng thái.
-7. **Dùng 0 thay cho “chưa tính”.** Giá trị tối ưu 0 hoàn toàn hợp lệ; cần bảng seen hoặc sentinel không mơ hồ.
-8. **Dùng kết quả của nhánh chọn mà không kiểm tra p=0.** Phá điều kiện cấm chọn liền kề.
-9. **Bỏ kiểm tra ngân sách trước khi lấy nhánh chọn.** Có thể tạo b âm hoặc truy cập ngoài bảng.
-10. **Đặt base case sai cho bài đếm.** Đếm số cách hoàn thành ở trạng thái cuối hợp lệ thường trả 1, khác bài tối đa lợi ích trả 0.
-11. **Không lưu thông tin chìa khóa/tài nguyên trong bài đi đường.** Hai lịch sử tới cùng ô nhưng khả năng đi tiếp khác nhau.
-12. **Dùng DP dạng DAG cho bài có chu trình chưa xử lý.** Có thể tạo phụ thuộc vòng và đệ quy không dừng; cần phương pháp phù hợp với đồ thị trạng thái.
-13. **Nén bộ nhớ nhưng vô tình xóa tọa độ logic.** Rolling array chỉ giảm lớp lưu, không làm ràng buộc previousTaken biến mất.
-14. **Sai chiều duyệt của cập nhật 0/1.** Trong bài chọn mỗi món tối đa một lần, cập nhật tại chỗ theo chiều sai có thể tái sử dụng cùng một món.
-15. **Quên các mục tiêu phụ khi có nhiều nghiệm tối ưu.** Nếu đề yêu cầu ít lựa chọn nhất, thứ tự từ điển hay ổn định, quy tắc hòa phải được định nghĩa.
-16. **Giả định budget=0 luôn phải chọn rỗng.** Có thể có công việc cost=0 và value>0; ví dụ Java cho thấy ngân sách 0 vẫn chọn công việc 1.
-17. **Cho phép chi phí âm dù công thức dựa trên chi phí không âm.** Chi phí âm có thể làm b tăng và không còn bị chặn trong 0..B; cần mô hình khác.
-18. **Không tính chi phí trạng thái theo giá trị B.** O(nB) giả đa thức có thể hết bộ nhớ với B lớn dù n nhỏ.
-19. **Coi việc ném StackOverflowError/OutOfMemoryError là lỗi công thức toán học.** Công thức có thể đúng nhưng cần kỹ thuật hiện thực khác cho quy mô dữ liệu.
-20. **Dùng biến `p` nhưng không cập nhật khi bỏ.** Sau nhánh bỏ, phần tử trước của bước kế tiếp **không được chọn** nên phải đặt p=0.
-21. **Gộp trạng thái mà không so sánh điều kiện tương lai.** Hai lịch sử có cùng chỉ số i nhưng khác resource/last-action không nhất thiết tương đương.
-22. **Không phân biệt boolean reachability, count và max/min.** Cùng một tập tọa độ trạng thái có thể cần toán tử chuyển và base khác nhau tùy mục tiêu.
-23. **Tạo bảng [n][B+1][2] khi B cực lớn mà không kiểm tra tài nguyên.** Có thể thiếu bộ nhớ; xem xét bảng thưa/map hoặc thuật toán khác với ràng buộc phù hợp.
-24. **Gọi một state “tối thiểu” chỉ vì nó có ít chiều.** Ít chiều nhưng thiếu thông tin là sai; đúng nhưng nhiều chiều có thể tối ưu sau bằng chứng.
+1. **Storing only `i` because "we processed up to `i`."** If budget or short-term history affects the future, the state is incomplete.
+2. **Storing `(i,b)` for a problem forbidding consecutive picks.** Two histories with the same `b` can differ on whether `i−1` was picked or skipped.
+3. **Storing the entire choice sequence in the state when a single flag suffices.** Can cause an unnecessary exponential blowup in state count.
+4. **Confusing remaining budget with spent budget.** Mixing their meanings causes wrong feasibility checks and wrong transitions.
+5. **Not clarifying whether `dp` represents past or future.** Best-achieved-to-state and best-remaining-value have different base cases and transitions.
+6. **Adding accumulated profit as a state dimension just because we maximize it.** In many problems with additive objectives, profit is the **DP value**, not a state coordinate.
+7. **Using 0 to mean "uncomputed."** An optimal value of 0 is completely valid; use a `seen` table or an unambiguous sentinel.
+8. **Using the take branch without checking `p=0`.** Violates the non-adjacency rule.
+9. **Skipping the budget check before taking.** Can produce negative `b` or out-of-bounds array access.
+10. **Wrong base case for counting problems.** Counting valid completions at the terminal state usually returns 1, unlike profit maximization which returns 0.
+11. **Not storing key/resource state in pathfinding.** Two histories reaching the same cell can have different continuation capabilities.
+12. **Using DAG-style DP on a problem with unhandled cycles.** Can create cyclic dependencies and non-terminating recursion; use a method suited to the state graph.
+13. **Compressing memory and accidentally dropping a logical coordinate.** A rolling array reduces stored layers; it does not eliminate the `previousTaken` constraint.
+14. **Wrong loop direction for 0/1 updates.** When each item can be taken at most once, updating in-place in the wrong direction can reuse the same item.
+15. **Forgetting secondary objectives when ties exist.** If the problem asks for fewest items, lexicographic order, or stability, tie-breaking rules must be defined.
+16. **Assuming `budget=0` always returns value 0.** There may be a job with `cost=0` and `value>0`; the Java example shows budget 0 still selects job 1.
+17. **Allowing negative costs even though the recurrence assumes nonnegative costs.** Negative costs can increase `b` beyond `0..B`; a different model is required.
+18. **Ignoring state cost in terms of `B`.** Pseudo-polynomial `O(nB)` can exhaust memory when `B` is huge even if `n` is small.
+19. **Treating `StackOverflowError`/`OutOfMemoryError` as a flaw in the mathematical recurrence.** The formula may be correct while requiring a different implementation technique at scale.
+20. **Using `p` without resetting it when skipping.** After a skip branch, the previous element for the next step was **not taken**, so `p=0` must be passed.
+21. **Merging states without comparing future conditions.** Two histories sharing `i` but differing in resources or last action are not necessarily equivalent.
+22. **Confusing boolean reachability, counting, and max/min.** The same state coordinates can require different transition operators and base cases depending on the objective.
+23. **Allocating `[n][B+1][2]` when `B` is huge without checking resources.** May run out of memory; consider sparse tables/maps or another algorithm under suitable constraints.
+24. **Calling a state "minimal" just because it has few dimensions.** Few dimensions with missing information is wrong; a correct higher-dimensional state can be optimized later with proof.
 
-## 15. Bài tập tự luyện có đáp án
+## 15. Practice Exercises with Answers
 
-**Bài 1.** Có n phần tử, mỗi phần tử chi phí và lợi ích; ngân sách B; không có ràng buộc giữa các phần tử liền kề. Trạng thái `F(i,b)` có đủ không?
+**Exercise 1.** There are `n` elements, each with a cost and a value; budget `B`; no constraint between adjacent elements. Is state `F(i,b)` sufficient?
 
-**Đáp án:** Có, nếu mọi phần tử từ i trở đi được chọn tối đa một lần theo thứ tự, chi phí không âm và mục tiêu là tối đa tổng lợi ích trong ngân sách b. Không cần nhớ phần tử trước vì nó không ảnh hưởng tới tính hợp lệ của lựa chọn hiện tại.
+**Answer:** Yes, provided every element from `i` onward is chosen at most once in order, costs are nonnegative, and the goal is maximizing total value within budget `b`. There is no need to remember the previous element because it does not affect current choice validity.
 
-**Bài 2.** Thêm điều kiện “không chọn hai phần tử liền kề”. Vì sao phải thêm p?
+**Exercise 2.** Add the constraint "do not choose two adjacent elements." Why must `p` be added?
 
-**Đáp án:** Hai lịch sử cùng (i,b) nhưng khác việc phần tử i−1 được chọn hay không sẽ khác tập hành động hợp lệ: một lịch sử không thể chọn i, lịch sử kia có thể. Vậy trạng thái cần `F(i,b,p)`.
+**Answer:** Two histories with the same `(i,b)` that differ on whether element `i−1` was chosen have different valid action sets: one cannot choose `i`, the other can. Hence the state needs `F(i,b,p)`.
 
-**Bài 3.** Với B=4, chi phí [2,2,2], lợi ích [1,1,100], hãy cho hai lịch sử khác nhau có cùng (i=2,b=2) nhưng khác khả năng chọn phần tử thứ ba.
+**Exercise 3.** With `B=4`, costs `[2,2,2]`, values `[1,1,100]`, give two different histories having the same `(i=2,b=2)` yet differing in the ability to choose the third element.
 
-**Đáp án:** Lịch sử A chọn chỉ số 0, bỏ 1 nên p=0, được phép chọn 2. Lịch sử B bỏ 0, chọn 1 nên p=1, không được phép chọn 2. Đây là phản ví dụ cho state chỉ (i,b).
+**Answer:** History A takes index 0 and skips 1 so `p=0`, allowing index 2. History B skips 0 and takes 1 so `p=1`, forbidding index 2. This is a counterexample against state `(i,b)` alone.
 
-**Bài 4.** Cho costs=[2,3,2,3,2], values=[6,10,8,9,7], B=6. Phương án tối ưu và lợi ích là gì?
+**Exercise 4.** Given `costs=[2,3,2,3,2]`, `values=[6,10,8,9,7]`, `B=6`. What are the optimal selection and total value?
 
-**Đáp án:** Chọn indices [0,2,4], chi phí 2+2+2=6, tổng lợi ích 6+8+7=21. Các phần tử chọn không kề nhau.
+**Answer:** Choose indices `[0,2,4]`, cost `2+2+2=6`, total value `6+8+7=21`. Chosen elements are non-adjacent.
 
-**Bài 5.** Vì sao không lưu `totalValueSoFar` như một chiều trạng thái ở ví dụ Java?
+**Exercise 5.** Why is `totalValueSoFar` not stored as a state dimension in the Java example?
 
-**Đáp án:** F được định nghĩa là giá trị tối ưu **từ hiện tại trở đi**. Hai lịch sử có cùng (i,b,p) có cùng tương lai tối ưu; tổng lợi ích đã có được cộng bên ngoài. Việc thêm totalValueSoFar sẽ tạo các trạng thái trùng về khả năng tiếp diễn.
+**Answer:** `F` is defined as the optimal value **from now onward**. Two histories with the same `(i,b,p)` share the same optimal future; past accumulated value is added outside. Adding `totalValueSoFar` would create duplicate states with identical continuations.
 
-**Bài 6.** Nếu DP đếm số chuỗi nhị phân dài n không chứa "11", ở vị trí i=n trả 0 hay 1?
+**Exercise 6.** If DP counts binary strings of length `n` not containing `"11"`, should position `i=n` return 0 or 1?
 
-**Đáp án:** Trả **1** cho trạng thái hợp lệ, vì đã hình thành đúng một cách hoàn thành. Trong DP tối đa lợi ích, trường hợp hết phần tử thường có phần lợi ích còn lại bằng 0. Mục tiêu khác nên base khác.
+**Answer:** Return **1** for a valid state, because one complete string has been formed. In profit-maximization DP, running out of elements usually has remaining profit 0. Different objectives lead to different base cases.
 
-**Bài 7.** Nếu hai lịch sử đến cùng ô (r,c) nhưng một lịch sử có chìa khóa, một không có, trạng thái `(r,c)` đã đủ chưa?
+**Exercise 7.** If two histories reach the same cell `(r,c)` but one has a key and the other does not, is state `(r,c)` sufficient?
 
-**Đáp án:** Chưa, nếu có cửa yêu cầu chìa khóa trên đường tương lai. Cần thêm tập chìa khóa, thường mã hóa thành bitmask, hoặc một đại lượng tương đương.
+**Answer:** Not yet, if a door along future paths requires that key. We must add the collected key set, typically encoded as a bitmask, or an equivalent quantity.
 
-**Bài 8.** Nén `F(i,b,p)` từ n lớp i xuống hai lớp có xóa được biến p không?
+**Exercise 8.** Does compressing `F(i,b,p)` from `n` layers of `i` down to two layers eliminate variable `p`?
 
-**Đáp án:** Không. Có thể giảm **dung lượng lưu theo i** nhưng vẫn phải lưu giá trị ứng với hai trường hợp p=0 và p=1 ở mỗi lớp; nếu gộp chúng sẽ mất điều kiện hợp lệ khi chọn tiếp.
+**Answer:** No. We can reduce **storage along `i`**, yet we still must store values corresponding to both `p=0` and `p=1` in each layer; merging them would lose feasibility information for the next choice.
 
-**Bài 9.** Với n=100, B=1000, p có hai giá trị, số ô bảng DP đậm đặc cỡ bao nhiêu (bỏ khác biệt nhỏ do lớp i=n)?
+**Exercise 9.** With `n=100`, `B=1000`, and `p` taking two values, roughly how many cells does a dense DP table have (ignoring minor differences at `i=n`)?
 
-**Đáp án:** Khoảng 2×100×1001 = **200.200** ô cho mỗi bảng memo hoặc seen tại i=0..99. Đây là kích thước O(nB), cần cộng riêng overhead của các mảng đa chiều và stack.
+**Answer:** Roughly `2 × 100 × 1001 = 200,200` cells for each `memo` or `seen` table over `i=0..99`. That is `O(nB)` size, plus separate overhead for multidimensional arrays and stack.
 
-**Bài 10.** Vì sao budget=0 không phải lúc nào cũng trả lợi ích 0?
+**Exercise 10.** Why does `budget=0` not always return profit 0?
 
-**Đáp án:** Công việc có cost=0 vẫn có thể chọn. Nếu value>0 và không vi phạm liền kề, việc chọn cải thiện lợi ích mà không tốn ngân sách. Ví dụ cost=[0,0,1], value=[5,7,8], B=0 thì có thể chọn chỉ số 1, nhận 7.
+**Answer:** A job with `cost=0` can still be chosen. If `value>0` and adjacency is not violated, taking it improves profit without spending budget. For example, with `cost=[0,0,1]`, `value=[5,7,8]`, `B=0`, index 1 can be chosen to receive 7.
 
-**Bài 11.** Một trạng thái có đủ thông tin nhưng chứa thêm fullHistory. Sai ở đâu?
+**Exercise 11.** A state is sufficient but also includes `fullHistory`. What is wrong with it?
 
-**Đáp án:** Không nhất thiết sai về **tính đúng**, nhưng gây dư thừa; nhiều lịch sử tương đương bị coi là những trạng thái khác nhau, làm mất lợi ích memoization và có thể tạo số trạng thái quá lớn.
+**Answer:** Not necessarily wrong in **correctness**, but wasteful; many equivalent histories are treated as distinct states, defeating memoization and potentially causing an enormous state space.
 
-**Bài 12.** Muốn DP cho ràng buộc “khoảng cách giữa hai công việc được chọn phải ít nhất 3 chỉ số”, cờ previousTaken 0/1 có đủ không?
+**Exercise 12.** To do DP for the constraint "the index gap between any two chosen jobs must be at least 3," is a 0/1 `previousTaken` flag enough?
 
-**Đáp án:** Không. Cần biết còn phải chờ bao nhiêu chỉ số trước khi được chọn tiếp, hoặc lưu đủ thông tin về vị trí chọn gần nhất. Ví dụ biến `cooldown` với các giá trị 0,1,2 có thể mô tả số bước tiếp theo bị chặn; chuyển phải được thiết kế theo đúng cách đếm khoảng cách.
+**Answer:** No. We need to know how many indices remain before another selection is allowed, or store sufficient information about the most recent selection. For example, a `cooldown` variable taking values `0, 1, 2` can track how many subsequent steps are blocked; transitions must match the exact gap-counting rule.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Trạng thái DP đủ thông tin cho tương lai** là bản tóm tắt của quá khứ khiến mọi lịch sử cùng trạng thái có **cùng lựa chọn tương lai hợp lệ và cùng giá trị tối ưu phần còn lại**. Hãy bắt đầu bằng câu hỏi “Quá khứ còn ảnh hưởng tới những gì?” rồi thử dựng **hai lịch sử cùng state nhưng khác tương lai** để phát hiện biến bị thiếu. Viết rõ ý nghĩa `dp(state)`, chuyển trạng thái, base case, chứng minh tính đầy đủ/hợp lệ, đếm số trạng thái và chi phí. Đối với bài có **ngân sách và cấm chọn hai phần tử liên tiếp**, trạng thái `F(i,remaining,previousTaken)` là đủ, còn `F(i,remaining)` là thiếu. Chỉ nén chiều hoặc cuộn lớp sau khi đã giữ được mọi thông tin ảnh hưởng tới quyết định tiếp theo.
+**A DP state with sufficient information for the future** is a summary of the past such that all histories sharing that state have **the same valid future choices and the same optimal remaining value**. Start by asking "What does the past still affect?" and try building **two histories with the same state yet different futures** to expose missing variables. Clearly write the meaning of `dp(state)`, transitions, base cases, sufficiency/validity proofs, state counts, and costs. For the problem with **a budget and no adjacent selections**, `F(i,remaining,previousTaken)` is sufficient, whereas `F(i,remaining)` is not. Only compress dimensions or roll layers after preserving every piece of information that affects subsequent decisions.

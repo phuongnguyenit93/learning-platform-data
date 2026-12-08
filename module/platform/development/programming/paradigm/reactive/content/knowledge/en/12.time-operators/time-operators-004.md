@@ -1,32 +1,32 @@
-# debounce: chờ khoảng yên lặng trước khi phát giá trị
+# debounce: Waiting for a Quiet Period Before Emitting a Value
 
-Trong một luồng sự kiện, nhiều giá trị có thể đến liên tiếp trong thời gian ngắn. Người dùng gõ từng ký tự vào ô tìm kiếm, kéo thanh trượt, thay đổi kích thước cửa sổ hoặc cập nhật một bộ lọc. Nếu mỗi thay đổi đều kích hoạt một truy vấn hoặc một lần tính toán tốn kém, ứng dụng có thể tạo ra nhiều công việc mà kết quả trung gian không còn cần thiết.
+In an event stream, multiple values can arrive in rapid succession over a short period. A user types characters into a search box, drags a slider, resizes a window, or updates a filter. If every change triggers a query or an expensive computation, the application may generate a lot of work whose intermediate results are no longer needed.
 
-**Debounce** giải quyết tình huống đó bằng cách chờ một khoảng yên lặng sau mỗi giá trị. Mỗi giá trị mới đến trong khoảng chờ sẽ đặt lại bộ đếm thời gian. Chỉ giá trị mới nhất được phát khi không có giá trị tiếp theo xuất hiện trước khi khoảng chờ kết thúc. Cách này hữu ích khi ta quan tâm trạng thái cuối cùng sau một đợt thay đổi hơn là mọi bước trung gian.
+**Debounce** solves that scenario by waiting for a quiet period after each value. Every new value arriving during the wait interval resets the timer. Only the latest value is emitted when no subsequent value appears before the wait interval ends. This is useful when you care about the final state after a burst of changes rather than every intermediate step.
 
-Trong Project Reactor, `Flux.sampleTimeout` biểu diễn mẫu xử lý này bằng một publisher thời gian đi kèm cho từng phần tử. API `Flux` hiện hành mô tả toán tử này là phát giá trị mới nhất khi không có phần tử tiếp theo trong cửa sổ được publisher đi kèm xác định. Khi nguồn hoàn tất, phần tử cuối cùng đang chờ cũng được phát cùng tín hiệu hoàn tất. Vì vậy, khi viết code Reactor, hãy dùng `sampleTimeout` cho hành vi debounce thay vì giả định có phương thức `debounce(Duration)`.
+In Project Reactor, `Flux.sampleTimeout` expresses this pattern using a companion timing publisher for each element. The current `Flux` API describes this operator as emitting the latest value when no subsequent element arrives within the window defined by its companion publisher. When the source completes, the last pending element is also emitted along with the completion signal. Therefore, when writing Reactor code, use `sampleTimeout` for debounce behavior instead of assuming a `debounce(Duration)` method exists.
 
-## 1. Khoảng yên lặng hoạt động như thế nào?
+## 1. How Does the Quiet Period Work?
 
-Giả sử khoảng yên lặng được đặt là 300 mili giây. Khi một giá trị đến, bộ đếm 300 mili giây bắt đầu. Nếu giá trị khác đến trước khi bộ đếm kết thúc, bộ đếm cũ bị hủy và một bộ đếm mới bắt đầu từ giá trị mới nhất. Khi bộ đếm của giá trị cuối cùng kết thúc mà không có giá trị mới, giá trị đó được phát xuống downstream.
+Suppose the quiet period is set to 300 milliseconds. When a value arrives, a 300-millisecond timer starts. If another value arrives before the timer expires, the old timer is cancelled and a new timer starts from the latest value. When the latest value's timer expires without a new value arriving, that value is emitted downstream.
 
 ```text
-Thời gian:       0      100    180                 480       780
-Sự kiện vào:     --A-----B------C-------------------D---------|
+Time:            0      100    180                 480       780
+Input events:    --A-----B------C-------------------D---------|
                   |      |      |                   |
                   timer  timer  timer               timer
-                  reset  reset  reset               chờ đủ 300 ms
+                  reset  reset  reset               waits full 300 ms
 
-Sự kiện ra:      ----------------C-------------------D---------|
+Output events:   ----------------C-------------------D---------|
 ```
 
-Trong đợt đầu, A và B bị thay thế bởi các giá trị mới hơn trước khi khoảng chờ kết thúc. C được phát sau khi không có giá trị mới trong 300 mili giây. D cũng được phát sau khoảng yên lặng của chính nó. Nếu nguồn hoàn tất trong lúc giá trị cuối cùng vẫn đang chờ, `sampleTimeout` phát giá trị cuối đó khi hoàn tất.
+In the first burst, A and B are superseded by newer values before the wait period finishes. C is emitted after no new value arrives for 300 milliseconds. D is likewise emitted after its own quiet period. If the source completes while the final value is still pending, `sampleTimeout` emits that final value upon completion.
 
-Debounce thường được gọi là *trailing-edge debounce*: nó giữ giá trị cuối của một đợt thay đổi. Điều kiện phát không dựa vào số lượng phần tử mà dựa vào thời gian kể từ phần tử gần nhất.
+Debounce is commonly referred to as *trailing-edge debounce*: it retains the last value of a burst of changes. The emission condition is not based on element count, but on elapsed time since the most recent element.
 
-## 2. Dùng sampleTimeout trong Reactor
+## 2. Using sampleTimeout in Reactor
 
-Một ví dụ đơn giản là giảm số truy vấn tìm kiếm khi người dùng nhập liên tiếp:
+A simple example is reducing the number of search queries as a user types continuously:
 
 ```java
 Duration quietPeriod = Duration.ofMillis(300);
@@ -36,9 +36,9 @@ Flux<String> debouncedQueries = queryChanges
     .sampleTimeout(query -> Mono.delay(quietPeriod));
 ```
 
-Mỗi query tạo một `Mono.delay(quietPeriod)` làm publisher thời gian. Nếu một query mới đến trước khi publisher thời gian hiện tại phát tín hiệu, cửa sổ cũ không còn hợp lệ và giá trị cũ không được phát. Khi publisher thời gian của query mới kết thúc mà không có query tiếp theo, query đó được phát ra.
+Each query creates a `Mono.delay(quietPeriod)` as its timing publisher. If a new query arrives before the current timing publisher emits a signal, the old window is invalidated and the old value is not emitted. When the newer query's timing publisher finishes without another query following it, that query is emitted.
 
-Để gọi dịch vụ tìm kiếm sau khi đã debounce, có thể nối pipeline như sau:
+To call a search service after debouncing, the pipeline can be chained as follows:
 
 ```java
 Flux<SearchResult> results = queryChanges
@@ -50,49 +50,49 @@ Flux<SearchResult> results = queryChanges
         : searchService.search(query));
 ```
 
-`sampleTimeout` giảm số query được đưa tới dịch vụ. `distinctUntilChanged` bỏ qua giá trị liên tiếp không đổi. `switchMap` chuyển sang publisher tìm kiếm mới khi query đã debounce mới xuất hiện; publisher tìm kiếm cũ đang hoạt động sẽ bị hủy theo khả năng cancellation của nguồn. Khi người dùng xóa hết nội dung, query rỗng vẫn đi qua bước debounce rồi `switchMap` trả `Flux.empty()`, đồng thời hủy lần tìm kiếm trước đó.
+`sampleTimeout` reduces the number of queries sent to the service. `distinctUntilChanged` skips consecutive unchanged values. `switchMap` switches to a new search publisher when a new debounced query appears; an earlier active search publisher is cancelled according to the source's cancellation capability. When the user clears all input, the blank query still passes through the debounce step, and then `switchMap` returns `Flux.empty()` while cancelling the previous search.
 
-Debounce trì hoãn thời điểm phát chứ không làm thay đổi giá trị. Hãy chọn khoảng chờ theo trải nghiệm mong muốn: quá ngắn có thể vẫn tạo nhiều truy vấn; quá dài khiến giao diện phản hồi chậm sau khi người dùng ngừng thao tác.
+Debounce delays emission time without altering the value. Choose the wait duration according to the desired user experience: too short may still trigger many queries; too long makes the UI feel sluggish after the user stops interacting.
 
-## 3. Phân biệt debounce với sample và throttle
+## 3. Distinguishing debounce from sample and throttle
 
-Các toán tử theo thời gian đều giảm số phần tử đầu ra, nhưng chúng trả lời những câu hỏi khác nhau:
+Time-based operators all reduce the number of output elements, but they answer different questions:
 
-| Cơ chế | Giá trị được giữ | Khi nào phát | Ví dụ sử dụng |
+| Mechanism | Value Kept | When Emitted | Example Use Case |
 | --- | --- | --- | --- |
-| Debounce (`sampleTimeout`) | Giá trị mới nhất trong một đợt liên tục | Sau khi không có giá trị mới trong khoảng yên lặng | Tìm kiếm sau khi người dùng ngừng gõ |
-| `sample(Duration)` | Giá trị mới nhất trong mỗi cửa sổ lấy mẫu cố định | Theo nhịp thời gian định kỳ | Cập nhật biểu đồ theo chu kỳ |
-| `sampleFirst(Duration)` | Giá trị đầu tiên trong mỗi cửa sổ | Ngay khi nhận giá trị đầu, rồi bỏ qua các giá trị trong cửa sổ | Giới hạn thao tác đầu tiên trong một khoảng |
-| `delayElements(Duration)` | Mọi giá trị | Giữ nguyên tất cả, nhưng trì hoãn từng giá trị | Làm chậm tốc độ phát ra |
+| Debounce (`sampleTimeout`) | Latest value in a continuous burst | After no new value arrives during the quiet period | Searching after the user stops typing |
+| `sample(Duration)` | Latest value in each fixed sampling window | On a periodic time cadence | Refreshing charts periodically |
+| `sampleFirst(Duration)` | First value in each window | Immediately upon receiving the first value, then ignores values in the window | Limiting to the first action in an interval |
+| `delayElements(Duration)` | Every value | Keeps all values, delaying each one | Slowing down emission rate |
 
-Ví dụ, `sample(Duration.ofSeconds(1))` có thể phát một giá trị mỗi giây nếu có giá trị mới trong cửa sổ. Nó không chờ một giây yên lặng sau mỗi sự kiện; các mốc lấy mẫu vẫn chạy theo chu kỳ cố định. `sampleFirst` giữ phần tử đầu tiên rồi bỏ qua các phần tử tiếp theo trong cửa sổ. Debounce thì liên tục đặt lại thời điểm phát khi có giá trị mới.
+For example, `sample(Duration.ofSeconds(1))` can emit one value per second if a new value arrived in the window. It does not wait for a quiet second after each event; sampling ticks keep running on a fixed period. `sampleFirst` keeps the first element and drops subsequent elements within the window. Debounce continually resets the emission point whenever a new value arrives.
 
 ```text
-Đầu vào:          --A-B-C------D-E----------F----|
+Input:            --A-B-C------D-E----------F----|
 
 Debounce:         --------C----------E----------F|
-sample (chu kỳ):  -----C----------E----------F----|
+sample (periodic):-----C----------E----------F----|
 sampleFirst:      --A------------D----------F----|
 ```
 
-Sơ đồ minh họa sự khác nhau về ý tưởng; thời điểm cụ thể của `sample(Duration)` phụ thuộc mốc bắt đầu của scheduler và cửa sổ lấy mẫu. Không nên thay một toán tử bằng toán tử khác chỉ vì cả hai đều làm giảm số phần tử.
+The diagram illustrates the conceptual differences; the exact timing of `sample(Duration)` depends on when the scheduler and sampling windows start. Do not swap one operator for another simply because both reduce element counts.
 
-## 4. Debounce không phải timeout
+## 4. Debounce Is Not Timeout
 
-`timeout` theo dõi việc nguồn có phát tín hiệu trong thời gian cho phép hay không. Nếu quá thời gian mà không có tín hiệu, pipeline timeout và thường kết thúc bằng lỗi hoặc chuyển sang publisher dự phòng. Debounce làm điều ngược lại về mục đích: nó chủ động chờ khoảng yên lặng để quyết định khi nào phát giá trị mới nhất.
+`timeout` monitors whether a source emits a signal within an allowed duration. If the duration expires with no signal, the pipeline times out and typically terminates with an error or switches to a fallback publisher. Debounce serves the opposite purpose: it intentionally waits for a quiet period to decide when to emit the latest value.
 
-| Câu hỏi | Toán tử phù hợp |
+| Question | Appropriate Operator |
 | --- | --- |
-| Không có tín hiệu trong thời gian cho phép thì phải báo lỗi? | `timeout` |
-| Có nhiều giá trị liên tiếp thì chỉ phát giá trị cuối sau khoảng yên lặng? | `sampleTimeout` |
-| Muốn phát giá trị mới nhất theo nhịp đều đặn? | `sample(Duration)` |
-| Muốn phát ngay giá trị đầu rồi bỏ qua các giá trị trong một khoảng? | `sampleFirst(Duration)` |
+| Must an error be raised if no signal arrives within the allowed time? | `timeout` |
+| When multiple consecutive values arrive, emit only the last after a quiet period? | `sampleTimeout` |
+| Want to emit the latest value on a regular cadence? | `sample(Duration)` |
+| Want to emit the first value immediately and ignore others for an interval? | `sampleFirst(Duration)` |
 
-Không dùng debounce để phát hiện kết nối im lặng hoặc dịch vụ không phản hồi. Trường hợp đó cần `timeout`, heartbeat hoặc cơ chế giám sát phù hợp.
+Do not use debounce to detect an idle connection or an unresponsive service. That case requires `timeout`, heartbeats, or an appropriate monitoring mechanism.
 
-## 5. Chọn khoảng yên lặng và đơn vị thời gian
+## 5. Choosing the Quiet Period and Time Unit
 
-Khoảng debounce là một tham số nghiệp vụ. Với ô tìm kiếm, 200–400 mili giây thường là điểm bắt đầu để thử nghiệm; với thao tác kéo thanh trượt, có thể chọn khoảng ngắn hơn hoặc kết hợp một sự kiện kết thúc thao tác; với lưu tự động, khoảng chờ có thể dài hơn để tránh ghi dữ liệu sau mỗi lần gõ.
+The debounce duration is a business parameter. For a search box, 200–400 milliseconds is often a good starting point to experiment with; for slider dragging, a shorter interval or combining with a drag-end event may be chosen; for autosave, the wait interval may be longer to avoid writing data after every keystroke.
 
 ```java
 Duration searchQuietPeriod = Duration.ofMillis(300);
@@ -105,18 +105,18 @@ Flux<Document> documentsToSave = documentChanges
     .sampleTimeout(change -> Mono.delay(autosaveQuietPeriod));
 ```
 
-Không có một giá trị phù hợp cho mọi nguồn. Hãy cân nhắc:
+There is no single value that fits all sources. Consider:
 
-- Tần suất sự kiện trung bình và mức độ dồn dập trong một đợt.
-- Chi phí của công việc downstream và giới hạn của dịch vụ được gọi.
-- Độ trễ người dùng có thể chấp nhận sau khi dừng thao tác.
-- Việc bỏ qua các trạng thái trung gian có an toàn với nghiệp vụ hay không.
+- Average event frequency and burstiness.
+- Cost of downstream work and limits of the called service.
+- Delay acceptable to the user after stopping interaction.
+- Whether skipping intermediate states is safe for the business domain.
 
-Debounce chỉ phát khi đã có ít nhất một phần tử. Nếu nguồn hoàn tất mà chưa từng phát phần tử, kết quả vẫn rỗng. Nếu nguồn hoàn tất sau một phần tử đang chờ, `sampleTimeout` phát phần tử cuối cùng cùng với `onComplete`; vì thế một nguồn ngắn hữu hạn có thể phát giá trị cuối ngay khi hoàn tất thay vì chờ đủ toàn bộ khoảng debounce.
+Debounce only emits when at least one element has arrived. If the source completes without ever emitting an element, the result remains empty. If the source completes while a pending element is waiting, `sampleTimeout` emits the final element along with `onComplete`; thus a short finite source may emit its final value immediately upon completion rather than waiting the full debounce interval.
 
-## 6. Scheduler quyết định bộ đếm thời gian chạy ở đâu
+## 6. Scheduler Determines Where Timers Run
 
-`Mono.delay` dùng scheduler thời gian mặc định của Reactor. Nếu cần kiểm soát scheduler, có thể truyền scheduler vào `Mono.delay`:
+`Mono.delay` uses Reactor's default time scheduler. If scheduler control is needed, a scheduler can be passed into `Mono.delay`:
 
 ```java
 Scheduler timer = Schedulers.parallel();
@@ -126,42 +126,42 @@ Flux<String> debounced = queryChanges
     .sampleTimeout(value -> Mono.delay(quietPeriod, timer));
 ```
 
-Scheduler ở đây phục vụ việc đo khoảng thời gian. Nó không tự động chuyển mọi xử lý downstream sang một thread khác theo ý muốn. Nếu cần chuyển công việc phía sau sang scheduler khác, dùng `publishOn` tại vị trí phù hợp; nếu cần điều khiển nơi subscription của nguồn bắt đầu, xem xét `subscribeOn`.
+The scheduler here serves to measure time intervals. It does not automatically move all downstream processing onto another thread as desired. If subsequent work needs to move to a different scheduler, use `publishOn` at the appropriate position; if you need to control where the source subscription starts, consider `subscribeOn`.
 
-Không tạo scheduler mới cho từng sự kiện. Nếu ứng dụng tự tạo scheduler, cần quản lý và dispose nó theo lifecycle của ứng dụng. Với scheduler mặc định của Reactor, không cần tự đóng scheduler dùng chung.
+Do not create a new scheduler per event. If the application creates a custom scheduler, manage and dispose it according to the application lifecycle. With Reactor's default schedulers, there is no need to manually close shared schedulers.
 
-Thời gian debounce là thời gian tương đối được đo bằng scheduler. Nó không phải cam kết rằng callback sẽ chạy chính xác tại mili giây thứ 300: tải CPU, độ trễ lập lịch và cách thread được phân bổ có thể làm thời điểm quan sát muộn hơn. Hãy dùng nó để gom sự kiện theo khoảng yên lặng, không dùng như đồng hồ thời gian thực có độ chính xác cứng.
+Debounce duration is relative time measured by the scheduler. It is not a guarantee that the callback will run at the exact 300th millisecond: CPU load, scheduling latency, and thread allocation can make the observed time later. Use it to coalesce events by quiet periods, not as a hard real-time clock.
 
-## 7. Giới hạn và hệ quả của việc bỏ qua giá trị trung gian
+## 7. Limits and Consequences of Skipping Intermediate Values
 
-Debounce là phép biến đổi có chủ đích loại bỏ phần tử. Nếu một đợt có 20 giá trị đến trong 200 mili giây và khoảng yên lặng là 300 mili giây, downstream thường chỉ nhận giá trị cuối cùng của đợt đó. Các giá trị trước đó không được lưu để phát lần lượt về sau.
+Debounce is a transformation that intentionally discards elements. If a burst brings 20 values within 200 milliseconds and the quiet period is 300 milliseconds, downstream typically receives only the last value of that burst. Earlier values are not stored to be emitted sequentially later.
 
-Điều này phù hợp với trạng thái tìm kiếm, lựa chọn bộ lọc hoặc vị trí con trỏ khi chỉ trạng thái mới nhất có ý nghĩa. Nó không phù hợp khi mọi sự kiện đều phải được xử lý, ví dụ giao dịch tài chính, lệnh thanh toán, sự kiện kiểm toán hoặc thay đổi tồn kho. Với các luồng đó, hãy dùng hàng đợi, buffer, batch hoặc broker bền vững theo hợp đồng dữ liệu.
+This fits search state, filter selections, or cursor positions where only the latest state is meaningful. It is not suitable when every event must be processed—such as financial transactions, payment commands, audit events, or inventory changes. For those streams, use queues, buffers, batches, or durable brokers matching the data contract.
 
-`sampleTimeout` có overload nhận `maxConcurrency` để giới hạn số publisher thời gian hoạt động đồng thời. Tuy nhiên, khi đạt giới hạn này, Reactor có thể bỏ qua phần tử mới cho tới khi có timeout kết thúc. Điều đó thay đổi hành vi lấy mẫu và có thể làm mất giá trị mới nhất mà ứng dụng kỳ vọng. Chỉ dùng overload này sau khi đã đánh giá tốc độ nguồn và chính sách bỏ phần tử; không xem nó là một cách đặt giới hạn bộ nhớ miễn phí.
+`sampleTimeout` has an overload accepting `maxConcurrency` to cap the number of concurrently active timing publishers. However, when this limit is reached, Reactor may drop new elements until a timeout finishes. That alters sampling behavior and can lose the latest value the application expects. Only use this overload after evaluating source rate and drop policy; do not treat it as a free memory limit.
 
-Nếu payload giữ tài nguyên cần giải phóng khi bị loại bỏ, hãy xem xét discard hook phù hợp của Reactor để dọn tài nguyên. Không nên giữ tài nguyên bên ngoài trong payload rồi giả định mọi phần tử đều được subscriber nhận.
+If payloads hold resources that must be released when discarded, consider an appropriate Reactor discard hook to clean up resources. Do not hold external resources inside payloads and assume every element will reach the subscriber.
 
-## 8. Kết hợp debounce với xử lý lỗi và hủy
+## 8. Combining Debounce with Error Handling and Cancellation
 
-Debounce không tự phục hồi lỗi. Nếu nguồn phát `onError`, lỗi được chuyển theo pipeline; nếu publisher thời gian gặp lỗi, pipeline cũng không thể coi cửa sổ đó là một lần chờ thành công. Có thể đặt xử lý lỗi ở vị trí phù hợp với phạm vi mong muốn:
+Debounce does not recover from errors on its own. If the source emits `onError`, the error propagates through the pipeline; if the timing publisher encounters an error, the pipeline cannot treat that window as a successful wait either. Error handling can be placed at a position matching the desired scope:
 
 ```java
 Flux<String> queries = queryChanges
     .sampleTimeout(value -> Mono.delay(Duration.ofMillis(300)))
     .onErrorResume(error -> {
-        log.warn("Không xử lý được luồng nhập tìm kiếm", error);
+        log.warn("Unable to process search input stream", error);
         return Flux.empty();
     });
 ```
 
-Đoạn mã trên chuyển lỗi của cả pipeline debounce thành hoàn tất rỗng. Nếu nghiệp vụ cần báo lỗi cho caller, hãy giữ tín hiệu lỗi hoặc chuyển thành lỗi miền nghiệp vụ thay vì âm thầm bỏ qua.
+The snippet above converts errors from the entire debounce pipeline into an empty completion. If the business logic needs to report errors to the caller, preserve the error signal or translate it into a domain error instead of silently ignoring it.
 
-Khi downstream hủy subscription, Reactor hủy subscription tới nguồn và các publisher thời gian còn hoạt động theo khả năng của từng publisher. Nếu người dùng rời trang hoặc request kết thúc, điều này giúp tránh tiếp tục chờ timer và thực hiện công việc không còn cần thiết. Nếu downstream dùng `switchMap`, publisher xử lý truy vấn cũ cũng có thể bị hủy khi một query debounce mới xuất hiện.
+When downstream cancels the subscription, Reactor cancels the subscription to the source and active timing publishers according to each publisher's capabilities. If a user navigates away or a request ends, this avoids continuing to wait on timers and performing unnecessary work. If downstream uses `switchMap`, the publisher processing the old query can also be cancelled when a new debounced query arrives.
 
-## 9. Kiểm thử debounce bằng virtual time
+## 9. Testing Debounce with Virtual Time
 
-Không cần chờ thật hàng trăm mili giây trong unit test. `StepVerifier.withVirtualTime` cho phép tiến đồng hồ ảo để kiểm tra thời điểm phát:
+There is no need to wait hundreds of real milliseconds in unit tests. `StepVerifier.withVirtualTime` lets you advance a virtual clock to verify emission timing:
 
 ```java
 StepVerifier.withVirtualTime(() ->
@@ -178,18 +178,18 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ```
 
-Ba giá trị đầu đến ngay tại thời điểm bắt đầu, nên `r` và `re` bị thay thế; `rea` được phát sau 300 mili giây yên lặng. Giá trị `react` đến ở mốc 400 mili giây. Nguồn hoàn tất ngay sau đó, nên giá trị cuối được phát cùng hoàn tất theo hành vi của `sampleTimeout`.
+The first three values arrive immediately at the start, so `r` and `re` are superseded; `rea` is emitted after 300 milliseconds of quiet. The value `react` arrives at the 400-millisecond mark. The source completes right after, so the final value is emitted upon completion according to `sampleTimeout` behavior.
 
-Khi kiểm thử, nên bao phủ thêm các trường hợp:
+When testing, also cover these cases:
 
-1. Nhiều phần tử đến trước khi timer kết thúc: chỉ phần tử cuối được phát.
-2. Khoảng cách giữa hai phần tử lớn hơn quiet period: cả hai đều được phát.
-3. Nguồn hoàn tất khi một phần tử còn chờ: phần tử cuối được phát khi hoàn tất.
-4. Nguồn rỗng: không có phần tử nào được phát.
-5. Nguồn lỗi hoặc downstream hủy: xác minh terminal signal và việc dừng công việc liên quan.
+1. Multiple elements arrive before the timer expires: only the last element is emitted.
+2. Gap between two elements exceeds the quiet period: both are emitted.
+3. Source completes while an element is still pending: the final element is emitted upon completion.
+4. Empty source: no elements are emitted.
+5. Source errors or downstream cancels: verify terminal signals and termination of related work.
 
-## 10. Chọn debounce khi trạng thái cuối quan trọng hơn lịch sử thay đổi
+## 10. Choosing Debounce When Final State Matters More Than Change History
 
-Hãy dùng debounce khi các sự kiện liên tiếp biểu diễn những phiên bản mới của cùng một ý định và công việc downstream chỉ cần phiên bản mới nhất sau khi người dùng hoặc nguồn ngừng thay đổi trong một khoảng thời gian. Trong Reactor, `sampleTimeout(value -> Mono.delay(quietPeriod))` là cách diễn đạt trực tiếp cho quy tắc này. Chọn khoảng chờ theo trải nghiệm và chi phí hệ thống, kết hợp `distinctUntilChanged` để bỏ giá trị lặp và `switchMap` khi cần chuyển sang công việc mới nhất.
+Use debounce when consecutive events represent newer versions of the same intent and downstream work only needs the latest version after the user or source stops changing for a period of time. In Reactor, `sampleTimeout(value -> Mono.delay(quietPeriod))` directly expresses this rule. Choose the wait duration based on user experience and system cost, combine with `distinctUntilChanged` to skip repeated values, and use `switchMap` when switching to the latest work.
 
-Trước khi áp dụng, hãy xác nhận rằng bỏ các giá trị trung gian là an toàn. Debounce không làm chậm producer để xử lý đủ mọi phần tử và không thay thế backpressure hoặc lưu trữ bền vững. Khi mọi sự kiện đều có ý nghĩa, hãy giữ toàn bộ luồng và chọn chiến lược điều tiết khác. Khi chỉ trạng thái sau khoảng yên lặng mới quan trọng, debounce giúp giảm công việc dư thừa và giữ pipeline reactive gọn hơn.
+Before applying it, confirm that dropping intermediate values is safe. Debounce does not slow down the producer to process every element and does not replace backpressure or durable storage. When every event carries business meaning, preserve the full stream and choose a different throttling/buffering strategy. When only the state after a quiet period matters, debounce reduces redundant work and keeps reactive pipelines cleaner.

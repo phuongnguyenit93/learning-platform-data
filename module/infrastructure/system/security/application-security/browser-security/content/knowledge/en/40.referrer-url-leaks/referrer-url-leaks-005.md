@@ -1,30 +1,30 @@
-# URL trong log: ngăn rò rỉ dữ liệu nhạy cảm qua access log và telemetry
+# URLs in Logs: Preventing Sensitive Data Leaks via Access Logs and Telemetry
 
-## 1. Vì sao URL trong log là vấn đề bảo mật?
+## 1. Why Are URLs in Logs a Security Issue?
 
-Khi browser gửi request tới website, URL thường đi qua nhiều thành phần: web server, reverse proxy, load balancer, CDN, Web Application Firewall (WAF), API gateway, hệ thống giám sát và nền tảng phân tích. Nhiều thành phần ghi lại URL để điều tra lỗi, đo hiệu năng hoặc phát hiện tấn công.
+When a browser sends a request to a website, the URL typically passes through many components: web servers, reverse proxies, load balancers, CDNs, Web Application Firewalls (WAFs), API gateways, monitoring systems, and analytics platforms. Many of these components record the URL to troubleshoot errors, measure performance, or detect attacks.
 
-URL có thể chứa dữ liệu nhạy cảm trong path hoặc query string: access token, mã đặt lại mật khẩu, mã xác thực một lần, email, số điện thoại, mã đơn hàng, session identifier hoặc chữ ký của signed URL. Nếu hệ thống ghi nguyên URL vào log, dữ liệu đó có thể được sao chép sang SIEM, APM, kho lưu trữ, bản sao lưu và công cụ hỗ trợ.
+A URL can contain sensitive data in the path or query string: access tokens, password reset codes, one-time verification codes, emails, phone numbers, order IDs, session identifiers, or signed URL signatures. If systems write the raw URL to logs, that data can be replicated to SIEMs, APMs, archives, backups, and support tools.
 
-Một URL chỉ tồn tại trong vài giây vẫn có thể tạo ra bản sao dữ liệu trong nhiều tháng. Người vận hành, nhà cung cấp logging hoặc người có quyền đọc log có thể nhìn thấy credential mà người dùng và ứng dụng tưởng rằng chỉ được gửi tới endpoint.
+A URL that exists for only a few seconds can still leave copies of the data around for months. Operators, logging providers, or anyone with log-read permissions could see credentials that users and applications assumed were sent only to the endpoint.
 
-**URL trong log** là rủi ro khi log ghi lại nhiều dữ liệu hơn mức cần thiết để vận hành. Bài học này hướng dẫn nhận diện nơi URL xuất hiện, thiết kế log an toàn, che dữ liệu nhạy cảm trước khi ghi và xử lý khi URL bí mật đã bị lưu.
+**URLs in logs** become a risk whenever logs record more data than needed for operations. This lesson guides you through identifying where URLs appear, designing safe logging, masking sensitive data before writing, and responding when secret URLs have already been stored.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích những thành phần có thể ghi lại URL của một request.
-- Phân biệt request target, query string và fragment.
-- Nhận diện token, PII và capability URL có nguy cơ bị lộ.
-- Thiết kế structured logging theo allowlist.
-- Redact query parameter và path segment trước khi ghi log.
-- Cấu hình reverse proxy để tránh ghi raw request line.
-- Bảo vệ OAuth callback, password reset link và signed URL.
-- Kiểm tra log của CDN, WAF, API gateway, APM và browser telemetry.
-- Ứng phó khi secret đã xuất hiện trong log.
+- Explain which components can record a request's URL.
+- Distinguish between request target, query string, and fragment.
+- Identify tokens, PII, and capability URLs at risk of exposure.
+- Design structured logging using an allowlist.
+- Redact query parameters and path segments before writing logs.
+- Configure reverse proxies to avoid logging raw request lines.
+- Protect OAuth callbacks, password reset links, and signed URLs.
+- Audit logs across CDNs, WAFs, API gateways, APMs, and browser telemetry.
+- Respond when a secret has appeared in logs.
 
-## 2. URL gồm những phần nào?
+## 2. What Components Make Up a URL?
 
-Một URL có thể được mô tả qua các thành phần:
+A URL can be described by its components:
 
 ```text
 https://app.example.com/orders/123?view=full&email=user@example.com#details
@@ -32,17 +32,17 @@ https://app.example.com/orders/123?view=full&email=user@example.com#details
 scheme        authority     path                 query              fragment
 ```
 
-| Thành phần | Ví dụ | Có thể xuất hiện trong HTTP request tới server? |
+| Component | Example | Can appear in HTTP requests to the server? |
 | --- | --- | --- |
-| Scheme | `https` | Không phải phần request-target thông thường; hạ tầng có thể biết từ kết nối hoặc absolute-form request. |
-| Authority | `app.example.com` | Có thể xuất hiện trong Host/`:authority` hoặc absolute-form request. |
-| Path | `/orders/123` | Có. |
-| Query | `?view=full&email=...` | Có. |
-| Fragment | `#details` | Không gửi trong HTTP request-target. Browser giữ fragment ở phía client. |
+| Scheme | `https` | Not part of a typical request-target; infrastructure may know it from the connection or an absolute-form request. |
+| Authority | `app.example.com` | May appear in Host/`:authority` or an absolute-form request. |
+| Path | `/orders/123` | Yes. |
+| Query | `?view=full&email=...` | Yes. |
+| Fragment | `#details` | Not sent in the HTTP request-target. The browser keeps the fragment client-side. |
 
-Server thường nhận path và query trong request target. Reverse proxy hoặc CDN có thể ghi URL đầy đủ, host, query hoặc raw request line. Browser history và JavaScript có thể nhìn thấy cả fragment.
+Servers normally receive the path and query in the request target. Reverse proxies or CDNs may log the full URL, host, query, or raw request line. Browser history and JavaScript can see the fragment as well.
 
-### 2.1 Query string thường bị ghi cùng access log
+### 2.1 Query Strings Are Often Logged with Access Logs
 
 Request:
 
@@ -51,47 +51,47 @@ GET /reset-password?token=ONE_TIME_SECRET&email=person%40example.com HTTP/1.1
 Host: app.example.com
 ```
 
-Một access log ghi request line nguyên vẹn có thể chứa cả token và email. Nhiều web server và proxy mặc định có biến log đại diện cho request URI hoặc request line bao gồm query string.
+An access log recording the intact request line can include both the token and the email. Many web servers and proxies have default log variables representing the request URI or request line including the query string.
 
-### 2.2 Fragment không tới server nhưng vẫn có thể bị lộ
+### 2.2 Fragments Do Not Reach the Server but Can Still Leak
 
-Với URL:
+Given the URL:
 
 ```text
 https://app.example.com/callback#access_token=SECRET
 ```
 
-Browser không gửi fragment trong HTTP request tới server. Tuy nhiên, fragment có thể xuất hiện trong:
+The browser does not send the fragment in HTTP requests to the server. However, the fragment can still appear in:
 
-- Browser history và thanh địa chỉ.
-- JavaScript qua `location.href` hoặc `location.hash`.
-- Analytics, session replay hoặc error reporting do code frontend ghi lại.
-- Screenshot, clipboard, ticket hỗ trợ hoặc nội dung người dùng chia sẻ.
+- Browser history and the address bar.
+- JavaScript via `location.href` or `location.hash`.
+- Analytics, session replay, or error reporting recorded by frontend code.
+- Screenshots, clipboards, support tickets, or user-shared content.
 
-Không đặt token trong fragment chỉ vì server access log không nhận được nó. Script cùng trang vẫn có thể đọc fragment, và một số flow cũ từng đưa token qua fragment.
+Do not put tokens in fragments merely because server access logs do not receive them. Same-page scripts can still read fragments, and some legacy flows used to pass tokens via fragments.
 
-### 2.3 HTTPS không che URL khỏi hạ tầng của chính ứng dụng
+### 2.3 HTTPS Does Not Hide URLs from Your Own Infrastructure
 
-HTTPS mã hóa dữ liệu trên đường truyền giữa các TLS endpoints. Reverse proxy, CDN hoặc server kết thúc TLS vẫn nhìn thấy request target và có thể ghi nó vào log. HTTPS không ngăn log nội bộ, APM hoặc analytics lưu query string.
+HTTPS encrypts data in transit between TLS endpoints. Reverse proxies, CDNs, or servers that terminate TLS still see the request target and can write it to logs. HTTPS does not prevent internal logs, APMs, or analytics from storing query strings.
 
-## 3. Những loại dữ liệu không nên xuất hiện trong URL log
+## 3. Types of Data That Should Not Appear in URL Logs
 
-Hãy coi URL là dữ liệu có thể được ghi, chia sẻ và lưu lâu dài. Các nhóm sau cần được loại bỏ hoặc biến đổi trước khi log:
+Treat URLs as data that can be recorded, shared, and stored long-term. The following categories must be removed or transformed before logging:
 
-| Dữ liệu | Ví dụ | Tác động nếu lộ |
+| Data | Example | Impact if Exposed |
 | --- | --- | --- |
-| Access/refresh/ID token | `access_token`, `refresh_token`, `id_token` | Attacker có thể dùng token theo quyền và thời hạn được cấp. |
-| Session identifier | `session`, `sid` | Có thể chiếm phiên nếu giá trị còn hiệu lực và có thể replay. |
-| Password/reset token | `password`, `reset_token`, `token` | Đặt lại mật khẩu hoặc chiếm tài khoản. |
-| OTP/challenge | `otp`, `code`, `state` | Có thể hoàn tất một bước xác thực nếu còn hiệu lực và ngữ cảnh phù hợp. |
-| API key/client secret | `api_key`, `client_secret` | Dùng dịch vụ hoặc truy cập API dưới danh tính ứng dụng. |
-| Signed URL | `X-Amz-Signature`, `sig`, `signature` | URL có thể là capability cấp quyền tải hoặc ghi tài nguyên. |
-| PII | email, phone, địa chỉ, mã khách hàng | Lộ thông tin cá nhân, liên kết hành vi và vi phạm chính sách dữ liệu. |
-| Dữ liệu nghiệp vụ | mã đơn, mã hóa đơn, mã hồ sơ | Có thể tiết lộ hoạt động hoặc hỗ trợ dò tìm tài nguyên. |
+| Access/refresh/ID tokens | `access_token`, `refresh_token`, `id_token` | Attackers can use tokens within their granted permissions and lifetime. |
+| Session identifiers | `session`, `sid` | Can hijack sessions if the value remains valid and replayable. |
+| Password/reset tokens | `password`, `reset_token`, `token` | Reset passwords or take over accounts. |
+| OTP/challenges | `otp`, `code`, `state` | Can complete an authentication step if still valid and in the right context. |
+| API keys/client secrets | `api_key`, `client_secret` | Consume services or access APIs under the application's identity. |
+| Signed URLs | `X-Amz-Signature`, `sig`, `signature` | The URL can act as a capability granting read or write access to resources. |
+| PII | email, phone, address, customer ID | Personal data exposure, behavioral linking, and data policy violations. |
+| Business data | order ID, invoice ID, record ID | Can disclose activity or assist in resource enumeration. |
 
-### 3.1 Không chỉ tham số có tên token mới nhạy cảm
+### 3.1 Not Only Parameters Named token Are Sensitive
 
-Một giá trị nhạy cảm có thể nằm trong path:
+Sensitive values can reside in the path:
 
 ```text
 /users/person@example.com/invoices/INV-2026-001
@@ -99,17 +99,17 @@ Một giá trị nhạy cảm có thể nằm trong path:
 /download/private-report?key=...
 ```
 
-Không thể dựa vào danh sách tên query parameter để che hết dữ liệu. Hãy xác định route có thể chứa dữ liệu cá nhân hoặc capability trong path và log route template thay vì giá trị thực.
+You cannot rely on a list of query parameter names to mask all data. Identify routes that may carry personal data or capabilities in the path and log route templates instead of actual values.
 
-### 3.2 Giá trị đã encode vẫn là dữ liệu nhạy cảm
+### 3.2 Encoded Values Are Still Sensitive Data
 
-Percent-encoding chỉ thay cách biểu diễn ký tự trong URL, không mã hóa bí mật. Ví dụ `user%40example.com` vẫn là email; Base64URL hoặc URL encoding của token vẫn có thể được giải mã.
+Percent-encoding only changes how characters are represented in a URL; it does not encrypt secrets. For example, `user%40example.com` is still an email; Base64URL or URL encoding of a token can still be decoded.
 
-Không coi URL encoding, Base64, UUID hoặc chuỗi khó đọc là biện pháp bảo vệ. Nếu một giá trị có thể cấp quyền truy cập, hãy xem nó như credential.
+Do not treat URL encoding, Base64, UUIDs, or hard-to-read strings as protection. If a value can grant access, treat it like a credential.
 
-## 4. URL có thể đi qua những log nào?
+## 4. Which Logs Can a URL Pass Through?
 
-Không chỉ ứng dụng ghi access log. Một request có thể được ghi ở nhiều lớp:
+Not only the application writes access logs. A request can be logged at many layers:
 
 ```mermaid
 flowchart TD
@@ -126,92 +126,92 @@ flowchart TD
     O --> R["APM / SIEM / Log storage"]
 ```
 
-| Thành phần | Dữ liệu có thể được ghi |
+| Component | Data That Can Be Logged |
 | --- | --- |
 | CDN/edge | Host, path, query, cache key, status, origin response. |
-| WAF | Request URI, query argument, rule match, mẫu tấn công. |
+| WAF | Request URI, query arguments, rule matches, attack patterns. |
 | Load balancer | Request line, host, path, status, timing. |
 | Reverse proxy/API gateway | Original URI, normalized URI, upstream path, query. |
-| Web server | Access log, error log, redirect target. |
-| Application | URL, route, exception, request object, validation error. |
+| Web server | Access logs, error logs, redirect targets. |
+| Application | URL, route, exceptions, request objects, validation errors. |
 | APM/distributed tracing | HTTP span URL, query, route, request attributes. |
-| Analytics/session replay | Page URL, location, form value hoặc DOM state. |
-| Support/debug tooling | URL được copy vào ticket, screenshot hoặc chat. |
+| Analytics/session replay | Page URL, location, form values, or DOM state. |
+| Support/debug tooling | URLs copied into tickets, screenshots, or chat. |
 
-Một ứng dụng đã redact log của nó vẫn có thể làm lộ URL ở CDN hoặc APM. Cần kiểm tra toàn bộ đường đi và các bản sao downstream.
+An application that redacts its own logs can still leak URLs at the CDN or APM. Audit the entire path and downstream copies.
 
-## 5. Vì sao log thường ghi thừa dữ liệu?
+## 5. Why Do Logs Often Over-Record Data?
 
-Logging ban đầu thường được cấu hình để tối ưu việc debug:
+Logging is often initially configured to optimize debugging:
 
-- Ghi nguyên request line để biết request nào gây lỗi.
-- Ghi URL đầy đủ để phân biệt các truy vấn.
-- Ghi mọi request header và body khi trace lỗi.
-- Thu thập tự động thuộc tính HTTP trong APM.
-- Chuyển log sang bên thứ ba mà không lọc trường nhạy cảm.
-- Giữ log lâu hơn vòng đời của credential.
+- Recording the intact request line to see which request caused an error.
+- Recording full URLs to distinguish between queries.
+- Recording all request headers and bodies when tracing errors.
+- Automatically collecting HTTP attributes in APM.
+- Forwarding logs to third parties without filtering sensitive fields.
+- Retaining logs longer than credential lifetimes.
 
-Các lựa chọn này tạo ra rủi ro tích lũy. Một access token có thể hết hạn trong 10 phút nhưng bản log chứa token vẫn còn trong kho lưu trữ, snapshot, export và hệ thống SIEM.
+These choices create cumulative risk. An access token may expire in 10 minutes, yet log entries containing the token can remain in archives, snapshots, exports, and SIEM systems.
 
-### 5.1 Logging là một bản sao dữ liệu mới
+### 5.1 Logging Creates a New Copy of Data
 
-Khi một secret được ghi vào log, nó có thêm:
+When a secret is written to a log, it gains:
 
-- Một nơi lưu trữ và một nhóm người có quyền đọc.
-- Một chính sách retention và backup riêng.
-- Một chuỗi truyền dữ liệu sang collector, APM hoặc SIEM.
-- Một bề mặt tìm kiếm/export rộng hơn.
-- Một khả năng bị đính kèm vào incident ticket hoặc báo cáo.
+- Another storage location and another group of people with read access.
+- A separate retention and backup policy.
+- A data-forwarding pipeline to collectors, APMs, or SIEMs.
+- A broader search/export surface.
+- A chance of being attached to incident tickets or reports.
 
-Vì vậy, logging cần được thiết kế theo data minimization giống như API và database.
+Therefore, logging must be designed around data minimization just like APIs and databases.
 
-## 6. Rủi ro cụ thể của URL trong log
+## 6. Specific Risks of URLs in Logs
 
-### 6.1 Credential replay
+### 6.1 Credential Replay
 
-Nếu log chứa bearer token hoặc session ID còn hiệu lực, người đọc log có thể dùng credential đó để truy cập API. Với signed URL, người sở hữu link có thể tải hoặc ghi đối tượng trong thời hạn và phạm vi đã ký.
+If logs contain a still-valid bearer token or session ID, anyone reading the logs can use that credential to access APIs. With a signed URL, anyone possessing the link can download or upload objects within the signed timeframe and scope.
 
-### 6.2 Chiếm tài khoản qua reset link
+### 6.2 Account Takeover via Reset Links
 
-Reset link thường chứa token dùng một lần. Nếu access log hoặc APM ghi URL, người có quyền đọc log có thể dùng link trước chủ tài khoản nếu token chưa hết hạn hoặc chưa được tiêu thụ.
+Reset links typically contain a single-use token. If access logs or APMs record the URL, someone with log-read access could use the link before the account owner if the token has not yet expired or been consumed.
 
-### 6.3 Lộ PII và liên kết hành vi
+### 6.3 PII Exposure and Behavioral Linking
 
-Email, số điện thoại, search query hoặc mã hồ sơ trong URL giúp người đọc log liên kết hoạt động của một cá nhân giữa nhiều dịch vụ. Kể cả khi không có token, dữ liệu này vẫn có thể nhạy cảm.
+Emails, phone numbers, search queries, or record IDs in URLs allow log readers to correlate an individual's activity across multiple services. Even without tokens, this data can still be sensitive.
 
-### 6.4 Mở rộng phạm vi sự cố
+### 6.4 Expanded Incident Blast Radius
 
-Một lỗi cấu hình ở một endpoint có thể làm lộ dữ liệu qua nhiều nơi: application log, edge log, tracing, alert và ticket hỗ trợ. Khi sự cố xảy ra, cần tìm mọi bản sao chứ không chỉ sửa log format ở ứng dụng.
+A misconfiguration on a single endpoint can leak data across multiple places: application logs, edge logs, tracing, alerts, and support tickets. When an incident occurs, find all copies rather than merely fixing the application's log format.
 
-## 7. Nguyên tắc thiết kế logging an toàn
+## 7. Principles of Safe Logging Design
 
-**Chỉ ghi những trường cần thiết để vận hành và điều tra.** Dùng structured logging với schema rõ ràng thay vì nối chuỗi URL tùy ý.
+**Log only the fields needed for operations and investigation.** Use structured logging with an explicit schema instead of concatenating arbitrary URL strings.
 
-Một event access log có thể chứa:
+An access log event might include:
 
-| Trường | Ví dụ | Ghi chú |
+| Field | Example | Notes |
 | --- | --- | --- |
-| `timestamp` | thời điểm UTC | Dùng một định dạng nhất quán. |
-| `request_id` | ID ngẫu nhiên | Dùng để nối log qua các service. |
-| `method` | `GET`, `POST` | Thường không nhạy cảm. |
-| `route` | `/orders/:orderId` | Route template, không phải raw path. |
-| `status` | `200`, `401`, `500` | Hữu ích cho vận hành. |
-| `duration_ms` | `42` | Hữu ích cho hiệu năng. |
-| `service` | `orders-api` | Tên service. |
-| `auth_result` | `authenticated`, `denied` | Không ghi credential. |
-| `subject_ref` | mã giả danh/HMAC | Chỉ khi có nhu cầu và có quản lý khóa. |
+| `timestamp` | UTC timestamp | Use a consistent format. |
+| `request_id` | Random ID | Used to correlate logs across services. |
+| `method` | `GET`, `POST` | Usually non-sensitive. |
+| `route` | `/orders/:orderId` | Route template, not raw path. |
+| `status` | `200`, `401`, `500` | Useful for operations. |
+| `duration_ms` | `42` | Useful for performance. |
+| `service` | `orders-api` | Service name. |
+| `auth_result` | `authenticated`, `denied` | Do not log credentials. |
+| `subject_ref` | pseudonymous ID/HMAC | Only when needed and with key management. |
 
-Không cần ghi toàn bộ URL để biết endpoint nào chậm. Route template, method, status, duration và request ID thường đủ cho phần lớn điều tra vận hành.
+You do not need the entire URL to know which endpoint is slow. Route template, method, status, duration, and request ID usually suffice for most operational investigations.
 
-### 7.1 Ưu tiên allowlist thay vì denylist
+### 7.1 Prefer Allowlists Over Denylists
 
-Denylist cố đoán mọi tên trường nhạy cảm như `token`, `secret`, `password`, `code`, `key`. Attacker hoặc ứng dụng có thể dùng tên khác, viết hoa/thường, alias hoặc nhúng giá trị trong path.
+Denylists try to guess every sensitive field name such as `token`, `secret`, `password`, `code`, and `key`. Attackers or applications may use other names, different casing, aliases, or embed values in the path.
 
-Allowlist chỉ chọn các trường được phép ghi, ví dụ `method`, `route`, `status`, `duration_ms` và `request_id`. Những trường còn lại mặc định không được log. Đây là cách giảm rủi ro bỏ sót dữ liệu mới khi API phát triển.
+Allowlists select only permitted fields to write, such as `method`, `route`, `status`, `duration_ms`, and `request_id`. All other fields are excluded by default. This reduces the risk of missing new data as the API evolves.
 
-### 7.2 Log route template, không log raw URL
+### 7.2 Log Route Templates, Not Raw URLs
 
-Thay vì:
+Instead of:
 
 ```json
 {
@@ -219,7 +219,7 @@ Thay vì:
 }
 ```
 
-Ghi:
+Log:
 
 ```json
 {
@@ -230,21 +230,21 @@ Ghi:
 }
 ```
 
-Route template cần được lấy từ router đã match, không tự thay chuỗi theo regex đơn giản nếu path có nhiều dạng encoding hoặc route động.
+Obtain the route template from the matched router rather than using simple regex string replacement when paths have multiple encodings or dynamic segments.
 
-### 7.3 Correlation ID thay cho raw secret
+### 7.3 Correlation IDs Instead of Raw Secrets
 
-Nếu cần liên kết một request với incident, dùng request ID ngẫu nhiên do hệ thống tin cậy tạo. Không dùng token, session ID hoặc URL có secret làm correlation ID.
+If you need to correlate a request with an incident, use a random request ID generated by a trusted system. Do not use tokens, session IDs, or URLs containing secrets as correlation IDs.
 
-Nếu cần đối chiếu một subject trong log, cân nhắc pseudonymous identifier bằng HMAC với khóa quản lý riêng. Hash thường của email hoặc số điện thoại dễ bị dò từ từ điển; HMAC có khóa giúp giảm nguy cơ đó, nhưng giá trị vẫn là dữ liệu có thể liên kết và cần kiểm soát truy cập.
+If you need to correlate a subject across logs, consider a pseudonymous identifier using HMAC with a separately managed key. Unkeyed hashes of emails or phone numbers are vulnerable to dictionary guessing; keyed HMAC reduces that risk, though the value remains linkable data requiring access control.
 
-## 8. Redact query string trước khi ghi log
+## 8. Redacting Query Strings Before Logging
 
-Nếu hệ thống thực sự cần một phần query để điều tra, hãy parse URL bằng thư viện chuẩn, áp dụng allowlist tham số được phép và loại bỏ toàn bộ phần còn lại. Không dùng regex trên raw URL để tìm `token=` vì có thể bỏ sót encoding, chữ hoa/thường, tham số trùng lặp hoặc tên alias.
+If a system genuinely needs part of a query for investigation, parse the URL with a standard library, apply an allowlist of permitted parameters, and discard everything else. Do not use regex on raw URLs to search for `token=` because that can miss encoding, casing, duplicate parameters, or aliases.
 
-### 8.1 Allowlist query parameter
+### 8.1 Query Parameter Allowlists
 
-Ví dụ một endpoint tìm kiếm chỉ cho phép log `page` và `sort`:
+For example, a search endpoint that allows logging only `page` and `sort`:
 
 ```javascript
 function safeQueryForLog(requestUrl) {
@@ -266,27 +266,27 @@ console.log(
 // page=2&sort=recent
 ```
 
-Ví dụ này chỉ minh họa một allowlist cố định. Giá trị được phép log vẫn cần validation độ dài, định dạng và cardinality để tránh log injection hoặc dữ liệu quá lớn.
+This example illustrates a fixed allowlist. Values allowed to be logged still require length, format, and cardinality validation to prevent log injection or oversized entries.
 
-### 8.2 Nếu phải redact theo tên tham số
+### 8.2 When You Must Redact by Parameter Name
 
-Trong hệ thống legacy, có thể cần giữ một số query key và che các key nhạy cảm. Khi đó:
+In legacy systems, it may be necessary to keep certain query keys while masking sensitive keys. In that case:
 
-- So sánh tên key sau khi parse và normalize theo một quy tắc duy nhất.
-- Xử lý tham số trùng lặp, không chỉ lấy giá trị đầu tiên.
-- Redact mọi alias đã biết, không phụ thuộc thứ tự query.
-- Không log raw URL ở một lớp khác trước khi redaction.
-- Kiểm tra nested URL như `redirect_uri` có query riêng.
+- Compare key names after parsing and normalizing under a single consistent rule.
+- Handle duplicate parameters, not just the first value.
+- Redact all known aliases regardless of query order.
+- Do not log the raw URL at an earlier layer before redaction.
+- Inspect nested URLs such as `redirect_uri` that carry their own queries.
 
-Ví dụ tên cần loại bỏ có thể gồm `access_token`, `refresh_token`, `id_token`, `token`, `code`, `state`, `session`, `sid`, `password`, `reset_token`, `otp`, `api_key`, `client_secret`, `signature`, `sig` và `X-Amz-Signature`. Danh sách này chỉ là lớp bảo vệ bổ sung; allowlist trường được ghi vẫn đáng tin cậy hơn.
+Examples of names to strip may include `access_token`, `refresh_token`, `id_token`, `token`, `code`, `state`, `session`, `sid`, `password`, `reset_token`, `otp`, `api_key`, `client_secret`, `signature`, `sig`, and `X-Amz-Signature`. This list is only an extra defense layer; allowlisting logged fields remains more reliable.
 
-### 8.3 Không hash secret rồi mặc định an toàn
+### 8.3 Do Not Hash Secrets and Assume They Are Safe
 
-Hash không khóa của một giá trị ít entropy như email, số điện thoại hoặc mã ngắn có thể bị dò. Nếu cần correlation, dùng HMAC với khóa bí mật được quản lý riêng và có kế hoạch rotation. Không log digest của token nếu không có nhu cầu vận hành rõ ràng.
+Unkeyed hashes of low-entropy values such as emails, phone numbers, or short codes can be guessed. If correlation is needed, use HMAC with a separately managed secret key and a rotation plan. Do not log token digests without a clear operational requirement.
 
-## 9. Structured logging trong ứng dụng Node.js
+## 9. Structured Logging in Node.js Applications
 
-Ví dụ Express ghi request ID, method, route, status và duration. Middleware không ghi `originalUrl`, query, headers hoặc body:
+Express example logging request ID, method, route, status, and duration. The middleware does not log `originalUrl`, query, headers, or body:
 
 ```javascript
 import { randomUUID } from "node:crypto";
@@ -312,50 +312,50 @@ app.use((req, res, next) => {
 });
 ```
 
-Đặt middleware ở vị trí phù hợp với router và framework đang dùng. Trong Express, `req.route` chỉ có sau khi route được match; nếu middleware kết thúc response trước router, route có thể là `unmatched`. Có thể ghi route template trong handler hoặc dùng instrumentation hiểu router.
+Place middleware appropriately relative to your router and framework. In Express, `req.route` is populated only after a route matches; if middleware terminates the response before the router, route may be `unmatched`. You can log route templates in handlers or use router-aware instrumentation.
 
-### 9.1 Không log toàn bộ request object
+### 9.1 Do Not Log the Entire Request Object
 
-Tránh:
+Avoid:
 
 ```javascript
-// Không an toàn: request object có thể chứa URL, headers và dữ liệu khác.
+// Unsafe: request object may contain URL, headers, and other data.
 logger.info({ request: req });
 logger.debug("request " + req.method + " " + req.originalUrl);
 ```
 
-Các middleware debug, serializer hoặc APM có thể tự mở rộng object và ghi nhiều field hơn dự kiến. Hãy tạo object log mới từ các field allowlist.
+Debug middleware, serializers, or APMs may automatically expand objects and log more fields than expected. Construct a new log object from allowlisted fields.
 
-### 9.2 Redact Authorization và Cookie header
+### 9.2 Redact Authorization and Cookie Headers
 
-Nếu APM hoặc logger tự động thu thập headers, cấu hình loại bỏ ít nhất:
+If an APM or logger automatically collects headers, configure it to strip at least:
 
 - `Authorization`
 - `Cookie`
 - `Set-Cookie`
 - `Proxy-Authorization`
-- Header API key tùy hệ thống
+- System-specific API key headers
 
-Không chỉ che `Authorization: Bearer`; cookie session, refresh cookie và custom header cũng có thể là credential.
+Do not mask only `Authorization: Bearer`; session cookies, refresh cookies, and custom headers can also be credentials.
 
-### 9.3 Không log request body theo mặc định
+### 9.3 Do Not Log Request Bodies by Default
 
-Body POST có thể chứa password, OTP, thông tin thanh toán hoặc dữ liệu cá nhân. Chỉ log một schema allowlist đã được review, ví dụ `operation_type` và `validation_result`; không ghi toàn bộ body để debug.
+POST bodies can contain passwords, OTPs, payment information, or personal data. Log only a reviewed allowlist schema, such as `operation_type` and `validation_result`; never record the entire body for debugging.
 
-## 10. Cấu hình reverse proxy và web server
+## 10. Configuring Reverse Proxies and Web Servers
 
-Redaction phải diễn ra ở từng lớp ghi log. Nếu ứng dụng đã bỏ query nhưng reverse proxy vẫn ghi raw request line, secret vẫn bị lưu.
+Redaction must happen at every logging layer. If the application omits queries while the reverse proxy still logs the raw request line, secrets are still stored.
 
 ### 10.1 Nginx
 
-Trong Nginx:
+In Nginx:
 
-- `$request` là request line và có thể chứa query string.
-- `$request_uri` là URI gốc gồm path và query.
-- `$args` là query string.
-- `$uri` là URI hiện tại đã normalize và không gồm query string.
+- `$request` is the request line and may contain the query string.
+- `$request_uri` is the original URI including path and query.
+- `$args` is the query string.
+- `$uri` is the current normalized URI without the query string.
 
-Tránh log `$request` hoặc `$request_uri` khi query có thể chứa secret. Một log format tối giản:
+Avoid logging `$request` or `$request_uri` when queries may contain secrets. A minimal log format:
 
 ```nginx
 log_format safe_access
@@ -369,134 +369,134 @@ log_format safe_access
 access_log /var/log/nginx/access.log safe_access;
 ```
 
-`$uri` không chứa query nhưng vẫn có thể chứa email, ID hoặc token trong path. Với route nhạy cảm, chỉ log route template hoặc một route label do upstream cung cấp đã được kiểm soát. Không thay `$request_uri` bằng `$uri` rồi mặc định path đã an toàn.
+`$uri` excludes the query, yet can still contain emails, IDs, or tokens in the path. For sensitive routes, log only a route template or an upstream-provided controlled route label. Do not swap `$request_uri` for `$uri` and assume the path is safe.
 
 ### 10.2 Apache HTTP Server
 
-Trong Apache, format `%r` ghi request line và có thể chứa query. `%U` ghi URL path; `%q` ghi query string. Nếu không cần query, tránh `%r` và `%q`:
+In Apache, the `%r` format logs the request line and can include the query. `%U` logs the URL path; `%q` logs the query string. When queries are not needed, avoid `%r` and `%q`:
 
 ```apache
 LogFormat "%t %a %m %U %>s %D" safe
 CustomLog logs/access_log safe
 ```
 
-`%U` vẫn chứa path có thể có PII hoặc capability. Hãy xem xét route mapping hoặc loại trừ endpoint nhạy cảm khỏi log path chi tiết.
+`%U` still includes the path, which may contain PII or capabilities. Consider route mapping or excluding sensitive endpoints from detailed path logging.
 
-### 10.3 API gateway, ingress và load balancer
+### 10.3 API Gateways, Ingress, and Load Balancers
 
-Kiểm tra cấu hình access log, tracing và error log của từng gateway/ingress. Một số nền tảng tự động ghi full URL hoặc request attributes. Tìm tùy chọn:
+Inspect the access log, tracing, and error log configurations of each gateway/ingress. Some platforms automatically record full URLs or request attributes. Look for options to:
 
-- Exclude query string.
+- Exclude query strings.
 - Redact selected query/header fields.
-- Log route template thay vì original path.
-- Disable request/response body capture cho route nhạy cảm.
-- Chỉ bật verbose trace tạm thời, có phê duyệt và thời gian kết thúc.
+- Log route templates instead of original paths.
+- Disable request/response body capture for sensitive routes.
+- Enable verbose tracing only temporarily, with approval and an end time.
 
-Không giả định một cấu hình redaction được áp dụng tự động cho mọi log sink hoặc mọi phiên bản agent.
+Do not assume a single redaction setting applies automatically across all log sinks or agent versions.
 
-## 11. CDN, WAF, APM và analytics
+## 11. CDNs, WAFs, APMs, and Analytics
 
-Các sản phẩm edge và observability có thể ghi URL trước khi request tới ứng dụng. Hãy kiểm tra từng nơi:
+Edge and observability products can record URLs before requests reach the application. Check each one:
 
-| Hệ thống | Cần xem |
+| System | What to Check |
 | --- | --- |
-| CDN | Standard logs, real-time logs, cache key, query forwarding, origin request logs. |
-| WAF | Matched variable, request URI, query argument, rule match, sampled request. |
-| APM | HTTP span URL, query attributes, exception context, distributed trace. |
-| Error monitoring | Breadcrumbs, navigation URL, network request, replay payload. |
-| Analytics | Page location, campaign parameter, search term, form capture. |
-| Session replay | Address bar, DOM, form field, network payload và custom event. |
+| CDN | Standard logs, real-time logs, cache keys, query forwarding, origin request logs. |
+| WAF | Matched variables, request URI, query arguments, rule matches, sampled requests. |
+| APM | HTTP span URLs, query attributes, exception context, distributed traces. |
+| Error monitoring | Breadcrumbs, navigation URLs, network requests, replay payloads. |
+| Analytics | Page location, campaign parameters, search terms, form capture. |
+| Session replay | Address bar, DOM, form fields, network payloads, and custom events. |
 
-### 11.1 Tắt capture nhạy cảm theo route
+### 11.1 Disable Sensitive Capture per Route
 
-Đối với `/auth/callback`, `/password/reset`, `/invite/accept` hoặc endpoint có signed link, cấu hình APM/analytics bỏ query, body và header nhạy cảm. Nếu hệ thống không hỗ trợ exclusion đủ chính xác, tắt auto-capture cho route đó và ghi event vận hành tối thiểu riêng.
+For `/auth/callback`, `/password/reset`, `/invite/accept`, or endpoints with signed links, configure APM/analytics to omit sensitive queries, bodies, and headers. If the system lacks sufficiently precise exclusions, disable auto-capture for those routes and emit minimal operational events separately.
 
-### 11.2 Kiểm tra data export và bản sao
+### 11.2 Check Data Exports and Copies
 
-Log có thể được chuyển sang nhiều workspace, region hoặc vendor. Kiểm tra:
+Logs can be forwarded across multiple workspaces, regions, or vendors. Check:
 
-- Collector và pipeline transform.
-- Search index, data lake và SIEM.
-- Snapshot, backup và export tự động.
-- Dashboard, alert và incident ticket.
-- Quyền truy cập của support/vendor.
-- Retention và cơ chế xóa dữ liệu ở downstream.
+- Collectors and pipeline transforms.
+- Search indexes, data lakes, and SIEMs.
+- Automated snapshots, backups, and exports.
+- Dashboards, alerts, and incident tickets.
+- Support/vendor access permissions.
+- Downstream retention and data deletion mechanisms.
 
-Redact sau khi dữ liệu đã tới kho lưu trữ không xóa được các bản sao đã phát sinh trước đó.
+Redacting after data has reached storage does not erase copies created earlier.
 
-## 12. OAuth callback và authorization code trong URL
+## 12. OAuth Callbacks and Authorization Codes in URLs
 
-Authorization Code Flow thường redirect browser về callback với query parameter chứa authorization code và `state`:
+The Authorization Code Flow typically redirects the browser back to the callback with query parameters containing an authorization code and `state`:
 
 ```text
 https://app.example.com/oauth/callback?code=AUTHORIZATION_CODE&state=OPAQUE_STATE
 ```
 
-Authorization code ngắn hạn, dùng một lần và được ràng buộc với redirect URI; với public client, PKCE ràng buộc code với `code_verifier`. Những thuộc tính này giảm rủi ro nhưng không làm code trở thành dữ liệu công khai.
+Authorization codes are short-lived, single-use, and bound to the redirect URI; for public clients, PKCE binds the code to `code_verifier`. These properties reduce risk but do not make the code public data.
 
-Nếu reverse proxy, CDN hoặc APM ghi query string, code và state có thể xuất hiện trong log. Kẻ tấn công có thể thử đổi code nếu lấy được nó trong thời gian còn hiệu lực và thỏa các điều kiện protocol.
+If reverse proxies, CDNs, or APMs log query strings, code and state can appear in logs. An attacker could try to exchange the code if they obtain it while still valid and satisfy protocol constraints.
 
-### 12.1 Giảm dữ liệu tại callback
+### 12.1 Minimize Data at the Callback
 
-- Không log raw URL của callback.
-- Redact `code`, `state`, `error_description` và mọi parameter liên quan tới authentication.
-- Không tải analytics, pixel, font hoặc script bên thứ ba trên callback page.
-- Không ghi URL callback vào error report hoặc session replay.
-- Xác minh state và PKCE; không dùng việc che log thay cho kiểm tra protocol.
-- Sau khi xử lý callback, redirect sang URL sạch không chứa code/state.
+- Do not log raw callback URLs.
+- Redact `code`, `state`, `error_description`, and all authentication-related parameters.
+- Do not load analytics, pixels, fonts, or third-party scripts on the callback page.
+- Do not include the callback URL in error reports or session replay.
+- Verify state and PKCE; do not use log masking as a substitute for protocol checks.
+- After handling the callback, redirect to a clean URL without code/state.
 
-Một redirect sang URL sạch giúp giảm thời gian URL nhạy cảm tồn tại trong browser UI/history hiện tại, nhưng không xóa log đã ghi ở edge hoặc server trước đó.
+Redirecting to a clean URL reduces how long the sensitive URL appears in browser UI/current history, but does not erase logs already recorded at the edge or server.
 
 ### 12.2 response_mode=form_post
 
-Một số authorization server hỗ trợ `response_mode=form_post`, gửi authorization response bằng form POST thay vì query string trong top-level redirect. Cách này có thể giảm code xuất hiện trong URL access log, nhưng không tự động loại bỏ logging rủi ro: request body có thể bị application debug logger, WAF hoặc APM capture.
+Some authorization servers support `response_mode=form_post`, sending the authorization response via form POST rather than query string in a top-level redirect. This can reduce codes appearing in URL access logs, though it does not eliminate logging risk automatically: the request body could still be captured by application debug loggers, WAFs, or APMs.
 
-Chỉ dùng khi authorization server/client hỗ trợ và đã kiểm tra tương thích cookie, SameSite, state và callback. Dù dùng response mode nào, không log code, state hoặc token response.
+Use it only when supported by the authorization server/client and after verifying cookie, SameSite, state, and callback compatibility. Regardless of response mode, never log codes, states, or token responses.
 
-## 13. Password reset và magic link
+## 13. Password Resets and Magic Links
 
-Reset password, invite acceptance và magic link thường dùng URL như một bearer capability:
+Password resets, invite acceptances, and magic links often use the URL as a bearer capability:
 
 ```text
 https://app.example.com/password/reset?token=ONE_TIME_RESET_SECRET
 ```
 
-Người có link có thể hoàn thành hành động được cấp nếu token còn hiệu lực. Vì vậy, link phải được bảo vệ như credential.
+Anyone possessing the link can complete the granted action while the token remains valid. Therefore, the link must be protected like a credential.
 
-### 13.1 Thiết kế token reset
+### 13.1 Designing Reset Tokens
 
-- Sinh token ngẫu nhiên có entropy cao bằng CSPRNG.
-- Chỉ lưu hash của token ở server nếu thiết kế cho phép.
-- Gắn token với đúng user và đúng mục đích.
-- Đặt thời hạn ngắn và dùng một lần.
-- Invalidate token sau khi sử dụng hoặc khi user yêu cầu token mới.
-- Không cho token reset dùng làm access token hoặc session lâu dài.
-- Rate limit việc phát hành và sử dụng token.
+- Generate high-entropy random tokens using a CSPRNG.
+- Store only the token hash on the server if the design permits.
+- Bind the token to the specific user and purpose.
+- Set a short expiration and enforce single use.
+- Invalidate the token after use or when the user requests a new one.
+- Do not allow reset tokens to act as access tokens or long-lived sessions.
+- Rate-limit token issuance and usage.
 
-### 13.2 Giảm khả năng lộ ở trang landing
+### 13.2 Reduce Exposure on the Landing Page
 
-Khi người dùng mở reset link:
+When a user opens a reset link:
 
-1. Edge và application access log không ghi query chứa token.
-2. Trang reset không tải analytics, quảng cáo, chat widget hoặc script bên thứ ba.
-3. Response có `Referrer-Policy: no-referrer` để giảm URL được gửi qua Referer.
-4. Server xác minh token và tạo một trạng thái reset ngắn hạn, ràng buộc với session/transaction.
-5. Redirect sang URL sạch sau khi đã exchange token, nếu flow hỗ trợ.
-6. Chỉ tiêu thụ token khi hành động reset hoàn tất và kiểm tra CSRF phù hợp.
+1. Edge and application access logs do not record queries containing tokens.
+2. The reset page loads no analytics, ads, chat widgets, or third-party scripts.
+3. The response includes `Referrer-Policy: no-referrer` to limit URL transmission via Referer.
+4. The server verifies the token and creates a short-lived reset state bound to the session/transaction.
+5. Redirect to a clean URL after exchanging the token, if the flow supports it.
+6. Consume the token only when the reset action completes and validate CSRF appropriately.
 
-Không tiêu thụ token quá sớm khi chỉ mở link nếu hệ thống email scanner hoặc link preview có thể tự truy cập URL. Thiết kế xác nhận hành động và chống replay theo threat model.
+Do not consume the token prematurely on link open alone if email scanners or link previews might automatically fetch the URL. Design action confirmation and replay resistance according to the threat model.
 
-### 13.3 history.replaceState chỉ là biện pháp bổ sung
+### 13.3 history.replaceState Is Only a Supplementary Measure
 
-Frontend có thể dùng `history.replaceState` để thay URL hiện tại sau khi server đã exchange token thành một reset transaction an toàn. Điều này giúp giảm token còn hiển thị trong thanh địa chỉ và history entry hiện tại.
+The frontend can call `history.replaceState` to replace the current URL after the server exchanges the token for a safe reset transaction. This reduces the token's visibility in the address bar and current history entry.
 
-Nó không xóa request URL khỏi access log, CDN, WAF, proxy, browser extension hoặc telemetry đã thu thập trước đó. Không dùng thao tác frontend này làm biện pháp duy nhất.
+It does not erase the request URL from access logs, CDNs, WAFs, proxies, browser extensions, or previously collected telemetry. Do not use this frontend operation as the sole control.
 
-## 14. Signed URL và presigned URL
+## 14. Signed URLs and Presigned URLs
 
-Signed URL thường chứa chữ ký, expiry và đôi khi có credential identifier trong query. Ai sở hữu URL có thể dùng nó để truy cập object hoặc thực hiện thao tác được ký trong thời hạn cho phép.
+Signed URLs typically contain a signature, expiration, and sometimes a credential identifier in the query. Anyone possessing the URL can use it to access the object or perform the signed operation within the permitted timeframe.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 https://storage.example.com/private/report.pdf
@@ -505,24 +505,24 @@ https://storage.example.com/private/report.pdf
   &X-Amz-Signature=SIGNED_CAPABILITY
 ```
 
-Đây là capability URL. Không ghi nguyên URL vào access log, support ticket, analytics hoặc chat. Không coi chữ ký là dữ liệu vô hại chỉ vì nó được tạo bằng cryptography.
+This is a capability URL. Do not log the intact URL into access logs, support tickets, analytics, or chats. Do not treat the signature as harmless data merely because it was cryptographically generated.
 
-### 14.1 Giới hạn phạm vi signed URL
+### 14.1 Limit the Scope of Signed URLs
 
-- Thời hạn ngắn nhất đáp ứng use case.
-- Chỉ cấp quyền với đúng object, method và operation.
-- Không dùng URL tải xuống để cấp quyền upload hoặc ngược lại.
-- Tránh quyền ghi đè object nếu không cần.
-- Dùng object key khó đoán nhưng không xem tên khó đoán là authorization.
-- Thu hồi bằng cách vô hiệu hóa credential/key hoặc thay đổi quyền object khi hệ thống hỗ trợ.
+- Use the shortest expiration that satisfies the use case.
+- Grant permission only for the exact object, method, and operation.
+- Do not use download URLs to grant upload permissions or vice versa.
+- Avoid overwrite permissions unless needed.
+- Use hard-to-guess object keys, but do not treat unguessable names as authorization.
+- Revoke by invalidating the credential/key or altering object permissions when supported by the system.
 
-### 14.2 Không chuyển signed URL qua công cụ hỗ trợ
+### 14.2 Do Not Pass Signed URLs Through Support Tools
 
-Nếu cần điều tra lỗi download, log request ID, object reference đã giả danh và status. Không paste signed URL vào issue tracker hoặc chat. Khi cần tái hiện, phát một URL thử nghiệm có scope hẹp và expiry ngắn.
+If download errors need investigation, log a request ID, a pseudonymized object reference, and the status. Never paste signed URLs into issue trackers or chats. When reproduction is necessary, issue a test URL with narrow scope and short expiry.
 
-## 15. Path segment cũng có thể làm lộ bí mật
+## 15. Path Segments Can Also Expose Secrets
 
-Một số hệ thống đặt identifier trong path vì thiết kế REST:
+Some systems place identifiers in the path due to REST design:
 
 ```text
 /users/alice@example.com/profile
@@ -530,69 +530,69 @@ Một số hệ thống đặt identifier trong path vì thiết kế REST:
 /account/recovery/RESET_SECRET
 ```
 
-Không phải mọi ID trong path đều cần che, nhưng path có thể chứa PII, capability hoặc dữ liệu nghiệp vụ nhạy cảm. Raw path xuất hiện trong proxy log, analytics và tracing giống query string.
+Not every ID in a path needs masking, yet paths can contain PII, capabilities, or sensitive business data. Raw paths appear in proxy logs, analytics, and tracing just like query strings.
 
-### 15.1 Log route template
+### 15.1 Log Route Templates
 
-Thay:
+Replace:
 
 ```text
 GET /users/alice@example.com/profile
 ```
 
-Bằng:
+With:
 
 ```text
 GET /users/:userId/profile
 ```
 
-Nếu cần phân tích một subject, dùng identifier giả danh được thiết kế cho logging thay vì email hoặc token thực.
+If analyzing a subject is needed, use a pseudonymous identifier designed for logging instead of real emails or tokens.
 
-### 15.2 Không dùng regex thay thế path một cách tùy tiện
+### 15.2 Do Not Use Arbitrary Regex Replacement on Paths
 
-Regex như thay mọi chuỗi sau `/users/` có thể làm sai route hoặc bỏ sót encoding. Dùng router metadata, route name hoặc mapping rõ ràng. Nếu chưa có route template, log method/status/request ID và bỏ raw path đối với endpoint nhạy cảm.
+A regex like replacing every string after `/users/` can misclassify routes or miss encodings. Use router metadata, route names, or explicit mappings. Where route templates are unavailable, log method/status/request ID and omit raw paths for sensitive endpoints.
 
-## 16. Referrer-Policy và rò rỉ URL sang origin khác
+## 16. Referrer-Policy and URL Leaks to Other Origins
 
-Khi browser điều hướng hoặc tải tài nguyên từ trang hiện tại, `Referer` header có thể gửi thông tin URL của trang nguồn. Theo policy hiện đại thường dùng `strict-origin-when-cross-origin`, request same-origin có thể mang URL đầy đủ, còn cross-origin thường chỉ gửi origin; hành vi cụ thể phụ thuộc policy và loại request.
+When the browser navigates or loads resources from the current page, the `Referer` header can send source page URL information. Under the common modern policy `strict-origin-when-cross-origin`, same-origin requests can carry the full URL while cross-origin requests usually send only the origin; exact behavior depends on policy and request type.
 
-Một trang có query chứa dữ liệu nhạy cảm có thể làm lộ URL qua Referer nếu policy cho phép gửi path/query trong ngữ cảnh đó. Fragment và userinfo không được đưa vào Referer theo mô hình referrer hiện đại, nhưng vẫn có thể lộ qua browser-side telemetry.
+A page with sensitive query data can leak its URL via Referer if the policy permits sending path/query in that context. Fragments and userinfo are omitted from Referer under modern referrer rules, though they can still leak via browser-side telemetry.
 
-### 16.1 Đặt Referrer-Policy phù hợp
+### 16.1 Set an Appropriate Referrer-Policy
 
-Ví dụ cho trang nhạy cảm:
+Example for sensitive pages:
 
 ```http
 Referrer-Policy: no-referrer
 ```
 
-Hoặc nếu ứng dụng cần gửi origin nhưng không muốn gửi path/query cross-origin:
+Or if the application needs to send the origin without sending path/query cross-origin:
 
 ```http
 Referrer-Policy: strict-origin
 ```
 
-Chọn policy theo yêu cầu sản phẩm. `no-referrer` giảm thông tin gửi trong Referer; nó không kiểm soát access log của request tới chính server và không xóa URL khỏi history.
+Choose the policy based on product requirements. `no-referrer` reduces information sent in Referer; it does not control access logs for requests to the server itself and does not delete URLs from history.
 
-### 16.2 Hạn chế tài nguyên bên thứ ba trên trang nhạy cảm
+### 16.2 Restrict Third-Party Resources on Sensitive Pages
 
-Trang chứa reset token, invite code hoặc OAuth callback nên tránh tải pixel, analytics, chat widget, quảng cáo và script bên thứ ba. Những thành phần này có thể nhận URL qua navigation context, DOM hoặc code analytics, ngay cả khi browser không gửi full Referer.
+Pages containing reset tokens, invite codes, or OAuth callbacks should avoid loading tracking pixels, analytics, chat widgets, ads, and third-party scripts. These components can obtain the URL via navigation context, the DOM, or analytics code even when the browser does not send a full Referer.
 
-## 17. Cache, history và các kênh URL khác
+## 17. Caching, History, and Other URL Channels
 
-URL nhạy cảm có thể tồn tại ngoài server log:
+Sensitive URLs can persist outside server logs:
 
-| Kênh | Cách giảm rủi ro |
+| Channel | How to Reduce Risk |
 | --- | --- |
-| Browser history | Không đặt credential trong URL; redirect sang URL sạch sau exchange. |
-| Shared proxy/cache | Không cache response nhạy cảm; dùng cache policy phù hợp. |
-| Service Worker/Cache Storage | Không lưu URL có secret hoặc token response vào cache. |
-| Referrer | Dùng Referrer-Policy và loại bỏ third-party resource trên trang nhạy cảm. |
-| Analytics/session replay | Mask URL/query và tắt capture trên route nhạy cảm. |
-| Clipboard/ticket/chat | Không copy capability URL vào công cụ hỗ trợ. |
-| Browser extension | Giảm dữ liệu nhạy cảm trong URL; không giả định extension đều đáng tin. |
+| Browser history | Do not put credentials in URLs; redirect to a clean URL after exchange. |
+| Shared proxies/caches | Do not cache sensitive responses; use an appropriate cache policy. |
+| Service Worker/Cache Storage | Do not store URLs with secrets or token responses in cache. |
+| Referrer | Use Referrer-Policy and remove third-party resources on sensitive pages. |
+| Analytics/session replay | Mask URLs/queries and disable capture on sensitive routes. |
+| Clipboard/tickets/chat | Do not copy capability URLs into support tools. |
+| Browser extensions | Minimize sensitive data in URLs; do not assume extensions are trustworthy. |
 
-Với response có nội dung nhạy cảm hoặc bước exchange credential, cân nhắc:
+For responses with sensitive content or credential exchange steps, consider:
 
 ```http
 Cache-Control: no-store
@@ -600,93 +600,93 @@ Pragma: no-cache
 Referrer-Policy: no-referrer
 ```
 
-Các header này bổ sung cho logging controls; chúng không thay thế redaction ở proxy, server và APM.
+These headers complement logging controls; they do not replace redaction in proxies, servers, and APMs.
 
-## 18. Chuẩn hóa URL và log injection
+## 18. URL Normalization and Log Injection
 
-Kẻ tấn công có thể gửi URL được tạo có chủ đích để làm parser hoặc log viewer xử lý sai:
+Attackers can craft URLs to cause parsers or log viewers to misbehave:
 
-- Tham số trùng lặp như `token=safe&token=secret`.
-- Tên tham số có chữ hoa/thường khác nhau.
-- Percent-encoding của ký tự phân cách hoặc tên key.
-- Nested URL trong `redirect` hoặc `return_to`.
-- Unicode và dấu phân cách không chuẩn.
-- CR/LF hoặc control character nhằm tạo dòng log giả.
+- Duplicate parameters such as `token=safe&token=secret`.
+- Parameter names with mixed casing.
+- Percent-encoding of delimiters or key names.
+- Nested URLs in `redirect` or `return_to`.
+- Unicode and non-standard delimiters.
+- CR/LF or control characters to forge fake log lines.
 
-Không parse URL bằng cách split chuỗi đơn giản rồi giả định chỉ có một giá trị cho mỗi key. Dùng parser URL chuẩn, thống nhất cách normalize và quyết định rõ cách xử lý duplicate parameter.
+Do not parse URLs using naive string splitting and assume only one value per key. Use a standard URL parser, unify normalization, and explicitly decide how duplicate parameters are handled.
 
-### 18.1 Không tin raw query do client gửi
+### 18.1 Do Not Trust Client-Supplied Raw Queries
 
-Nếu log key được phép, chỉ ghi giá trị sau validation:
+If permitted keys are logged, write values only after validation:
 
-- Giới hạn chiều dài.
-- Giới hạn số lần xuất hiện của key.
-- Kiểm tra kiểu và tập giá trị hợp lệ.
-- Loại bỏ control character.
-- Encode theo định dạng log, ví dụ JSON serializer.
+- Enforce length limits.
+- Limit how many times a key can appear.
+- Validate type and allowed value sets.
+- Strip control characters.
+- Encode according to the log format, such as a JSON serializer.
 
-Không nối trực tiếp input người dùng vào một dòng text log. Structured logger cần serialize string đúng cách để CR/LF không tạo entry giả hoặc làm hỏng parser downstream.
+Never concatenate user input directly into a plain-text log line. Structured loggers must properly serialize strings so CR/LF cannot forge entries or break downstream parsers.
 
-### 18.2 Parse một lần, log một representation
+### 18.2 Parse Once, Log One Representation
 
-Một lớp có thể nhìn thấy URL đã normalize, lớp khác lại ghi raw request target. Nếu nhiều thành phần parse khác nhau, redaction ở một nơi có thể bỏ sót cách biểu diễn khác.
+One layer may see a normalized URL while another logs the raw request target. If different components parse differently, redaction at one place may miss another representation.
 
-Thiết kế một schema log có route label và request ID; chỉ những trường đã được kiểm tra mới đi vào log. Không truyền raw URL sang logger downstream với kỳ vọng hệ thống sau sẽ tự che.
+Design a log schema with a route label and request ID; only validated fields enter logs. Do not pass raw URLs to downstream loggers expecting later systems to mask them automatically.
 
-## 19. Retention, access control và bảo vệ log
+## 19. Retention, Access Control, and Log Protection
 
-Ngay cả log đã giảm dữ liệu vẫn có thể chứa thông tin nhạy cảm. Bảo vệ log theo nguyên tắc least privilege:
+Even reduced logs can contain sensitive information. Protect logs according to least privilege:
 
-- Chỉ nhóm vận hành/security cần thiết được đọc log.
-- Dùng SSO, MFA và role-based access.
-- Ghi audit event cho thao tác tìm kiếm/export khi hệ thống hỗ trợ.
-- Mã hóa dữ liệu khi truyền và khi lưu.
-- Tách quyền quản trị logging khỏi quyền đọc dữ liệu nghiệp vụ khi phù hợp.
-- Đặt retention theo mục đích vận hành, pháp lý và điều tra.
-- Xóa hoặc làm mất khả năng truy cập bản sao khi hết retention, gồm cả downstream theo khả năng nền tảng.
+- Grant log-read access only to operations/security teams who need it.
+- Enforce SSO, MFA, and role-based access.
+- Emit audit events for log searches/exports where supported.
+- Encrypt data in transit and at rest.
+- Separate logging administration permissions from business-data read permissions where appropriate.
+- Set retention aligned with operational, legal, and investigative purposes.
+- Delete or render copies inaccessible upon retention expiry, including downstream copies as supported by the platform.
 
-### 19.1 Không giữ log vô thời hạn để tiện debug
+### 19.1 Do Not Retain Logs Indefinitely for Debugging Convenience
 
-Thời gian giữ log cần có lý do cụ thể. Log access thường có thể giữ ngắn hơn audit record cần thiết cho yêu cầu pháp lý. Không trộn log kỹ thuật, audit log và dữ liệu analytics vào một retention policy chung.
+Log retention durations require specific justification. Access logs can normally be kept shorter than audit records needed for legal requirements. Do not mix technical logs, audit logs, and analytics data under a single retention policy.
 
-### 19.2 Audit log cũng không nên chứa credential
+### 19.2 Audit Logs Should Not Contain Credentials Either
 
-Audit log cần trả lời ai làm gì, khi nào, trên đối tượng nào và kết quả ra sao. Nó không cần ghi password, token, reset link hoặc signed URL. Ghi actor ID, action, target reference đã kiểm soát, request ID và outcome.
+Audit logs should answer who did what, when, to which object, and with what outcome. They do not need to record passwords, tokens, reset links, or signed URLs. Log actor ID, action, controlled target reference, request ID, and outcome.
 
-## 20. Quy trình ứng phó khi URL secret đã bị log
+## 20. Incident Response Procedure When a Secret URL Has Been Logged
 
-Nếu phát hiện token hoặc capability URL trong log, coi đó là một credential exposure cho tới khi chứng minh được token không còn hiệu lực.
+If a token or capability URL is discovered in logs, treat it as a credential exposure until proven the token is no longer valid.
 
-Quy trình:
+Procedure:
 
-1. Xác định loại secret, endpoint, thời gian, môi trường và log sink bị ảnh hưởng.
-2. Đánh giá secret còn hiệu lực không, có thể replay không và phạm vi quyền của nó.
-3. Thu hồi access/refresh token, session hoặc signed capability nếu hệ thống hỗ trợ.
-4. Với reset/magic link, invalidate token và phát link mới cho người dùng qua kênh an toàn.
-5. Kiểm tra access log, CDN, WAF, APM, SIEM, export, backup và ticket để xác định phạm vi bản sao.
-6. Giới hạn quyền truy cập log liên quan và giữ bằng chứng cần thiết cho điều tra.
-7. Cấu hình redaction tại lớp đã ghi lộ, kiểm thử bằng dữ liệu giả rồi mới triển khai rộng.
-8. Xác định có request trái phép nào sử dụng credential không; kiểm tra audit trail của resource server.
-9. Xử lý các bản sao log theo incident process, retention và yêu cầu bảo toàn chứng cứ.
-10. Ghi nhận nguyên nhân gốc và thêm regression test để ngăn tái diễn.
+1. Identify the secret type, endpoint, timeframe, environment, and affected log sinks.
+2. Assess whether the secret is still valid, replayable, and what permissions it holds.
+3. Revoke access/refresh tokens, sessions, or signed capabilities if the system supports it.
+4. For reset/magic links, invalidate the token and issue a new link to the user via a secure channel.
+5. Check access logs, CDN, WAF, APM, SIEM, exports, backups, and tickets to determine the scope of copies.
+6. Restrict access to relevant logs and preserve evidence needed for investigation.
+7. Configure redaction at the layer that leaked it, test with synthetic data, then roll out broadly.
+8. Determine whether any unauthorized requests used the credential; check resource server audit trails.
+9. Handle log copies per incident processes, retention rules, and evidence-preservation requirements.
+10. Document the root cause and add regression tests to prevent recurrence.
 
-### 20.1 Không chỉ xóa một dòng log rồi kết thúc sự cố
+### 20.1 Do Not Simply Delete One Log Line and Close the Incident
 
-Log có thể đã được replicate, snapshot hoặc export. Việc xóa một entry trong application log không xóa bản sao ở CDN, SIEM hoặc backup. Cần xác định chính xác các bản sao và phối hợp theo chính sách lưu trữ, bảo toàn chứng cứ và xóa dữ liệu.
+Logs may have been replicated, snapshotted, or exported. Deleting one entry in an application log does not remove copies in the CDN, SIEM, or backups. Identify exact copies and coordinate according to retention, evidence-preservation, and data-deletion policies.
 
-### 20.2 Nếu không thể revoke ngay
+### 20.2 If Immediate Revocation Is Not Possible
 
-Giảm thời gian rủi ro bằng cách vô hiệu hóa session hoặc key liên quan, hạn chế quyền của principal, chặn route hoặc capability theo khả năng hệ thống, và tăng giám sát request đáng ngờ. Thông báo nhóm incident/security để quyết định hành động phù hợp với mức độ ảnh hưởng.
+Reduce the risk window by invalidating related sessions or keys, restricting the principal's permissions, blocking the route or capability as supported by the system, and increasing monitoring for suspicious requests. Notify the incident/security team to decide actions proportional to impact.
 
-Không gửi nguyên secret trong incident ticket. Dùng request ID, timestamp, secret type và fingerprint đã được xử lý an toàn.
+Never include the raw secret in incident tickets. Use request IDs, timestamps, secret types, and safely handled fingerprints.
 
-## 21. Lab: quan sát URL trong access log
+## 21. Lab: Observing URLs in Access Logs
 
-Thực hiện trên localhost bằng dữ liệu giả. Không dùng access token, reset link hoặc URL production.
+Run locally using synthetic data. Do not use production access tokens, reset links, or URLs.
 
-### 21.1 Tạo server thử nghiệm
+### 21.1 Create the Test Server
 
-Tạo file `server.mjs`:
+Create `server.mjs`:
 
 ```javascript
 import http from "node:http";
@@ -694,10 +694,10 @@ import http from "node:http";
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://localhost:8080");
 
-  // Cố ý ghi raw URL để quan sát rủi ro trong lab.
+  // Intentionally log raw URL to observe the risk in the lab.
   console.log("UNSAFE request:", req.method, req.url);
 
-  // Log an toàn hơn: chỉ route cố định và metadata không nhạy cảm.
+  // Safer log: only fixed route and non-sensitive metadata.
   console.log("SAFE event:", JSON.stringify({
     method: req.method,
     route: url.pathname === "/reset-password"
@@ -715,130 +715,130 @@ server.listen(8080, "127.0.0.1", () => {
 });
 ```
 
-Chạy:
+Run:
 
 ```bash
 node server.mjs
 ```
 
-### 21.2 Gửi URL có dữ liệu giả
+### 21.2 Send a URL with Synthetic Data
 
-Trong terminal khác:
+In another terminal:
 
 ```bash
 curl "http://127.0.0.1:8080/reset-password?token=DEMO_ONLY&email=person%40example.test"
 ```
 
-Quan sát terminal server. Dòng UNSAFE chứa token giả và email; event SAFE chỉ chứa route đã kiểm soát.
+Observe the server terminal. The UNSAFE line contains the synthetic token and email; the SAFE event contains only the controlled route.
 
-### 21.3 Thử tham số trùng lặp và encoding
+### 21.3 Test Duplicate Parameters and Encoding
 
 ```bash
 curl "http://127.0.0.1:8080/reset-password?token=first&token=second&Email=person%40example.test"
 ```
 
-Thảo luận:
+Discuss:
 
-- Vì sao chỉ redact key token dạng chữ thường có thể bỏ sót alias hoặc parser behavior?
-- Vì sao route template an toàn hơn raw path?
-- Vì sao dữ liệu giả vẫn hữu ích để kiểm tra logging pipeline?
+- Why redacting only a lowercase `token` key can miss aliases or parser behaviors?
+- Why are route templates safer than raw paths?
+- Why is synthetic data still useful for testing logging pipelines?
 
-### 21.4 Kiểm tra log ở nhiều lớp
+### 21.4 Inspect Logs Across Multiple Layers
 
-Nếu môi trường lab có reverse proxy hoặc APM:
+If the lab environment includes a reverse proxy or APM:
 
-1. Gửi cùng request qua proxy thay vì gọi trực tiếp Node server.
-2. Tìm request trong proxy access log.
-3. Tìm HTTP span hoặc event trong APM.
-4. Kiểm tra query có xuất hiện trong từng log sink không.
-5. Thay cấu hình log format để bỏ query.
-6. Gửi lại request và xác nhận dữ liệu giả không còn xuất hiện.
+1. Send the same request through the proxy instead of calling the Node server directly.
+2. Locate the request in proxy access logs.
+3. Locate the HTTP span or event in APM.
+4. Check whether the query appears in each log sink.
+5. Change the log format configuration to omit queries.
+6. Resend the request and verify the synthetic data no longer appears.
 
-## 22. Kiểm thử redaction tự động
+## 22. Automated Redaction Testing
 
-Tạo test với giá trị canary giả, ví dụ `DEMO_SECRET_9f3a`, rồi xác nhận chuỗi đó không xuất hiện trong log output.
+Create tests with a synthetic canary value, such as `DEMO_SECRET_9f3a`, and verify that the string does not appear in log output.
 
-Một số kiểm tra nên tự động hóa:
+Checks to automate:
 
-- Request chứa query key nhạy cảm không xuất hiện giá trị trong log.
-- Request có secret trong path không ghi raw path.
-- Authorization/Cookie/Set-Cookie bị redact trong APM.
-- Duplicate query parameter không làm lộ giá trị thứ hai.
-- URL nested không bị ghi nguyên vẹn.
-- CR/LF không tạo log entry giả.
-- Route không match vẫn không ghi raw URL.
-- Redaction áp dụng trên cả success, 4xx và 5xx/error paths.
+- Requests with sensitive query keys do not emit values in logs.
+- Requests with secrets in paths do not log raw paths.
+- Authorization/Cookie/Set-Cookie headers are redacted in APM.
+- Duplicate query parameters do not leak the second value.
+- Nested URLs are not logged verbatim.
+- CR/LF does not forge log entries.
+- Unmatched routes still do not log raw URLs.
+- Redaction applies across success, 4xx, and 5xx/error paths.
 
-### 22.1 Kiểm thử bằng canary secret
+### 22.1 Testing with Canary Secrets
 
-Không dùng secret thật để test. Tạo một chuỗi canary không cấp quyền, gửi qua request và tìm trong:
+Never test with real secrets. Generate a non-privileged canary string, send it in requests, and search for it in:
 
-- Application log.
-- Reverse proxy log.
-- CDN/WAF log.
-- APM trace.
-- Error report.
+- Application logs.
+- Reverse proxy logs.
+- CDN/WAF logs.
+- APM traces.
+- Error reports.
 - Analytics/session replay.
 
-Kết quả mong đợi là canary chỉ xuất hiện trong test harness hoặc nơi được chủ đích cho phép, không có trong các log production-like đã được kiểm tra.
+The expected result is that the canary appears only in the test harness or intentionally permitted locations, and is absent from inspected production-like logs.
 
-### 22.2 Test phải bao gồm đường lỗi
+### 22.2 Tests Must Include Error Paths
 
-Logging thường khác nhau giữa response thành công và exception. Gửi canary trong request tạo 400, 401, 404 và 500 ở môi trường test để chắc rằng error handler, tracing và debug middleware cũng không ghi raw URL.
+Logging often differs between successful responses and exceptions. Send the canary in requests producing 400, 401, 404, and 500 in test environments to ensure error handlers, tracing, and debug middleware do not log raw URLs either.
 
-## 23. Những sai lầm thường gặp
+## 23. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách sửa |
+| Mistake | Why It Is Dangerous | Fix |
 | --- | --- | --- |
-| Chỉ redact ở application logger | Proxy/CDN/APM đã ghi URL trước đó. | Kiểm tra mọi lớp và log sink. |
-| Chỉ lọc key token | Secret có thể nằm ở key alias hoặc path. | Allowlist trường log và log route template. |
-| Nghĩ fragment không thể lộ | JavaScript, history và telemetry vẫn đọc được. | Không đặt credential trong fragment. |
-| Dùng URL encoding để che secret | Encoding không phải encryption. | Không gửi secret trong URL; redaction trước log. |
-| Dùng POST rồi log body | Body có thể chứa password/OTP/PII. | Không log body mặc định; allowlist schema. |
-| Bật debug toàn bộ request | Ghi URL, headers, cookies và body. | Debug có thời hạn, redaction và scope hẹp. |
-| Dùng Referrer-Policy thay log redaction | Header không ngăn server log request URL của chính nó. | Cấu hình logging tại edge/server/APM. |
-| Xóa query nhưng giữ raw path | PII/capability có thể nằm trong path. | Dùng route template. |
-| Chỉ kiểm tra access log | Trace, WAF, error report hoặc ticket vẫn chứa URL. | Kiểm tra end-to-end logging pipeline. |
-| Xóa log entry mà không revoke token | Credential có thể đã bị sao chép. | Thu hồi/rotate credential và điều tra bản sao. |
+| Redacting only in the application logger | Proxies/CDNs/APMs already logged the URL earlier. | Inspect all layers and log sinks. |
+| Filtering only the key `token` | Secrets can reside in alias keys or paths. | Allowlist log fields and log route templates. |
+| Thinking fragments cannot leak | JavaScript, history, and telemetry can still read them. | Never put credentials in fragments. |
+| Using URL encoding to hide secrets | Encoding is not encryption. | Do not send secrets in URLs; redact before logging. |
+| Switching to POST and then logging the body | Bodies can contain passwords/OTPs/PII. | Do not log bodies by default; allowlist schemas. |
+| Enabling full request debug logging | Records URLs, headers, cookies, and bodies. | Time-box debug logging with redaction and narrow scope. |
+| Using Referrer-Policy instead of log redaction | The header does not stop a server from logging its own request URLs. | Configure logging at edge/server/APM. |
+| Removing queries while keeping raw paths | PII/capabilities can sit in the path. | Use route templates. |
+| Checking only access logs | Traces, WAFs, error reports, or tickets still contain URLs. | Audit the end-to-end logging pipeline. |
+| Deleting log entries without revoking tokens | Credentials may already have been copied. | Revoke/rotate credentials and investigate copies. |
 
-## 24. Checklist review URL logging
+## 24. URL Logging Review Checklist
 
-- [ ] Không có access token, refresh token, ID token hoặc session ID trong URL.
-- [ ] Không có password reset, OTP, magic link hoặc invite token trong log.
-- [ ] Không ghi nguyên raw request line hoặc full request URL nếu không cần.
-- [ ] Query được loại bỏ hoặc chỉ giữ allowlist đã được review.
-- [ ] Path nhạy cảm được thay bằng route template.
-- [ ] Authorization, Cookie, Set-Cookie và custom API key header được redact.
-- [ ] Request body không được log mặc định.
-- [ ] CDN, WAF, load balancer, reverse proxy và API gateway đã được kiểm tra.
-- [ ] APM, tracing, error reporting, analytics và session replay đã được kiểm tra.
-- [ ] OAuth callback và reset landing page không tải script bên thứ ba không cần thiết.
-- [ ] Referrer-Policy phù hợp với route nhạy cảm.
-- [ ] Token response và response nhạy cảm có cache policy phù hợp.
-- [ ] Log được bảo vệ bằng least privilege, audit, encryption và retention.
-- [ ] Redaction xử lý duplicate parameter, encoding và control character.
-- [ ] Có canary test cho success và error path.
-- [ ] Incident process có bước revoke credential và tìm downstream copies.
+- [ ] No access tokens, refresh tokens, ID tokens, or session IDs in URLs.
+- [ ] No password reset, OTP, magic link, or invite tokens in logs.
+- [ ] Raw request lines or full request URLs are not logged unnecessarily.
+- [ ] Queries are stripped or restricted to a reviewed allowlist.
+- [ ] Sensitive paths are replaced by route templates.
+- [ ] Authorization, Cookie, Set-Cookie, and custom API key headers are redacted.
+- [ ] Request bodies are not logged by default.
+- [ ] CDN, WAF, load balancer, reverse proxy, and API gateway have been audited.
+- [ ] APM, tracing, error reporting, analytics, and session replay have been audited.
+- [ ] OAuth callbacks and reset landing pages load no unnecessary third-party scripts.
+- [ ] Referrer-Policy matches sensitive routes.
+- [ ] Token responses and sensitive responses carry appropriate cache policies.
+- [ ] Logs are protected with least privilege, auditing, encryption, and retention.
+- [ ] Redaction handles duplicate parameters, encoding, and control characters.
+- [ ] Canary tests exist for both success and error paths.
+- [ ] Incident procedures include credential revocation and finding downstream copies.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-1. Vì sao URL query có thể xuất hiện trong nhiều log dù ứng dụng không tự ghi nó?
-2. Path, query và fragment khác nhau thế nào về việc gửi tới server?
-3. Vì sao HTTPS không bảo vệ URL khỏi access log tại TLS termination point?
-4. Những credential nào thường bị lộ qua URL?
-5. Vì sao allowlist log fields an toàn hơn denylist query key?
-6. Vì sao route template giúp giảm rò rỉ PII trong path?
-7. Nginx `$request`, `$request_uri` và `$uri` khác nhau thế nào?
-8. Vì sao POST body cũng cần logging control?
-9. OAuth authorization code có thể lộ qua log trong tình huống nào?
-10. Vì sao password reset và signed URL phải được coi như bearer capability?
-11. Referrer-Policy giảm loại rò rỉ nào và không giải quyết loại nào?
-12. Cần làm gì khi phát hiện token đã xuất hiện trong SIEM hoặc APM?
+1. Why can URL queries appear in multiple logs even when the application does not log them itself?
+2. How do paths, queries, and fragments differ in how they are sent to the server?
+3. Why does HTTPS not protect URLs from access logs at TLS termination points?
+4. Which credentials are commonly exposed through URLs?
+5. Why is allowlisting log fields safer than denylisting query keys?
+6. Why do route templates help reduce PII leakage in paths?
+7. How do Nginx `$request`, `$request_uri`, and `$uri` differ?
+8. Why do POST bodies also require logging controls?
+9. Under what circumstances can OAuth authorization codes leak via logs?
+10. Why must password resets and signed URLs be treated like bearer capabilities?
+11. What type of leaks does Referrer-Policy reduce, and what does it not solve?
+12. What should be done when a token is discovered in a SIEM or APM?
 
-## 26. Tổng kết
+## 26. Summary
 
-URL thường được ghi lại ở nhiều lớp trong hạ tầng web. Query string có thể chứa token, reset code, PII hoặc signed capability; path cũng có thể chứa email, ID hoặc dữ liệu nhạy cảm. Fragment không được gửi trong HTTP request tới server nhưng vẫn có thể lộ qua browser history, JavaScript và telemetry. HTTPS bảo vệ đường truyền, không ngăn TLS endpoint hoặc logging pipeline ghi URL.
+URLs are frequently recorded across multiple layers of web infrastructure. Query strings can contain tokens, reset codes, PII, or signed capabilities; paths can also contain emails, IDs, or sensitive data. Fragments are not sent in HTTP requests to the server, yet can still leak via browser history, JavaScript, and telemetry. HTTPS protects data in transit; it does not prevent TLS endpoints or logging pipelines from recording URLs.
 
-Thiết kế logging an toàn bằng structured event và allowlist field. Ưu tiên method, route template, status, duration, request ID và metadata vận hành; tránh raw URL, query, request object, headers và body. Redact ở CDN, WAF, reverse proxy, web server, application, APM và analytics trước khi dữ liệu được lưu hoặc chuyển tiếp. Kiểm tra cả path, duplicate parameter, encoding và log injection.
+Design safe logging with structured events and field allowlists. Prefer method, route template, status, duration, request ID, and operational metadata; avoid raw URLs, queries, request objects, headers, and bodies. Redact at CDNs, WAFs, reverse proxies, web servers, applications, APMs, and analytics before data is stored or forwarded. Account for paths, duplicate parameters, encoding, and log injection.
 
-OAuth callback, password reset link, magic link và signed URL cần được xem như credential/capability. Giảm thời gian tồn tại của URL nhạy cảm, không tải script bên thứ ba không cần thiết, đặt Referrer-Policy và cache header phù hợp, nhưng không dựa vào các header này để thay logging redaction. Nếu secret đã bị log, đánh giá khả năng replay, revoke hoặc rotate credential, tìm downstream copies và bổ sung canary test để ngăn tái diễn.
+OAuth callbacks, password reset links, magic links, and signed URLs must be treated as credentials/capabilities. Minimize how long sensitive URLs exist, avoid unnecessary third-party scripts, set appropriate Referrer-Policy and cache headers, and never rely on those headers as substitutes for log redaction. If a secret has been logged, assess replayability, revoke or rotate the credential, locate downstream copies, and add canary tests to prevent recurrence.

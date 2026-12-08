@@ -1,83 +1,83 @@
-# Dọn dẹp khi khởi tạo một phần đồ thị thất bại
+# Cleaning Up When Partial Graph Initialization Fails
 
-## 1. Vấn đề: đồ thị chưa lắp xong nhưng tài nguyên đã được mở
+## 1. The Problem: Graph Assembly Fails While Resources Are Already Open
 
-Trong **Dependency Injection (DI)**, một ứng dụng thường khởi tạo các phụ thuộc theo thứ tự: tạo client hoặc connection pool, tạo repository sử dụng chúng, tạo service nhận repository qua constructor, rồi đưa service vào controller. Quá trình này hình thành một **đồ thị đối tượng** (*object graph*).
+In **Dependency Injection (DI)**, an application typically initializes dependencies in order: creating a client or connection pool, creating a repository that uses it, creating a service that receives the repository via constructor, and passing the service to a controller. This process forms an **object graph**.
 
-Giả sử bước đầu đã mở một connection pool, bước tiếp theo đã tạo HTTP client, nhưng việc khởi tạo service hoặc adapter thứ ba bị lỗi. Ứng dụng chưa nhận yêu cầu nào, song **các tài nguyên ở phần đồ thị đã tạo vẫn có thể đang mở**. Nếu mã bootstrap chỉ ném exception rồi bỏ qua chúng, connection, file descriptor, thread hoặc đăng ký listener có thể bị giữ ngoài ý muốn.
+Suppose the first step opens a connection pool and the next step creates an HTTP client, but creating the third service or adapter fails. The application has not received a single request yet, yet **the resources in the already-created portion of the graph may still be open**. If bootstrap code simply throws the exception and ignores them, connections, file descriptors, threads, or listener registrations may remain held unintentionally.
 
-Trong nhóm **Sở hữu tài nguyên** của module **DEPENDENCY_INJECTION**, ta cần giải quyết câu hỏi:
+In the **Resource Ownership** section of the **DEPENDENCY_INJECTION** module, we need to answer:
 
-> Khi việc lắp ghép đồ thị thất bại ở bất kỳ bước nào, ai chịu trách nhiệm dọn dẹp những tài nguyên đã khởi tạo thành công?
+> When assembling the graph fails at any step, who is responsible for cleaning up the resources that were already initialized successfully?
 
-Đây là một phần quan trọng khi học **Dependency Injection** và **Inversion of Control (IoC)**: tách **việc dùng phụ thuộc** khỏi **việc tạo và lắp ghép**, thực hành **constructor injection**, **composition root**, quản lý **scope/vòng đời** và kiểm thử bằng Java thuần trước khi dùng DI container.
+This is a key part of learning **Dependency Injection** and **Inversion of Control (IoC)**: separating **using dependencies** from **creating and wiring them**, practicing **constructor injection**, **composition root**, managing **scope/lifecycle**, and testing in plain Java before using a DI container.
 
-Một nguyên tắc có thể áp dụng ngay:
+One principle you can apply immediately:
 
-**Bên đã nhận quyền sở hữu tài nguyên phải bảo đảm đóng nó nếu không thể chuyển giao quyền sở hữu thành công.** Nếu lắp ghép hoàn chỉnh, quyền sở hữu được chuyển sang thành phần quản lý vòng đời của đồ thị đã chạy; nếu lắp ghép thất bại, bên đang xây dựng đồ thị phải dọn dẹp.
+**Whoever has accepted ownership of a resource must ensure it is closed if ownership cannot be transferred successfully.** If assembly completes, ownership transfers to the component managing the running graph's lifecycle; if assembly fails, the party building the graph must clean up.
 
-### Ví dụ chuỗi khởi tạo
+### Example Initialization Chain
 
 ```mermaid
 flowchart TD
-    START["Composition root: bắt đầu build"]
-    POOL["1. Mở connection pool"]
-    CLIENT["2. Mở notification client"]
-    REPO["3. Tạo repository"]
-    SVC["4. Tạo BookingService"]
-    ROOT["5. Công bố application graph"]
-    FAIL["Lỗi ở bất kỳ bước nào"]
-    CLEAN["Đóng phần đã sở hữu theo thứ tự ngược"]
+    START["Composition root: start building"]
+    POOL["1. Open connection pool"]
+    CLIENT["2. Open notification client"]
+    REPO["3. Create repository"]
+    SVC["4. Create BookingService"]
+    ROOT["5. Publish application graph"]
+    FAIL["Failure at any step"]
+    CLEAN["Close already-owned parts in reverse order"]
 
     START --> POOL --> CLIENT --> REPO --> SVC --> ROOT
-    POOL -. "nếu lỗi" .-> FAIL
-    CLIENT -. "nếu lỗi" .-> FAIL
-    REPO -. "nếu lỗi" .-> FAIL
-    SVC -. "nếu lỗi" .-> FAIL
+    POOL -. "on error" .-> FAIL
+    CLIENT -. "on error" .-> FAIL
+    REPO -. "on error" .-> FAIL
+    SVC -. "on error" .-> FAIL
     FAIL --> CLEAN
 ```
 
-Đồ thị không nhất thiết có tất cả những lớp trên; sơ đồ diễn đạt trình tự tạo và cách xử lý khi **một phần đã khởi tạo thành công**. Tài nguyên nào chưa từng tạo thì không có gì để đóng. Tài nguyên đã mở thành công cần được dọn ở đúng cấp sở hữu.
+A graph does not necessarily contain all of the classes above; the diagram depicts the creation sequence and how to handle **when a portion has already initialized successfully**. Any resource never created has nothing to close. Resources already opened successfully must be cleaned up at the right ownership level.
 
-## 2. Phân biệt phụ thuộc, tài nguyên và quyền sở hữu
+## 2. Distinguishing Dependencies, Resources, and Ownership
 
-Không phải đối tượng nào được inject cũng là tài nguyên phải `close()`. Một `BookingService` chỉ giữ tham chiếu và không tự mở tài nguyên có thể không cần đóng. Ngược lại, adapter sử dụng thread pool, socket, bộ quản lý kết nối hoặc file có thể cần đóng đúng lúc.
+Not every injected object is a resource that must be `close()`d. A `BookingService` that only holds references and opens no resources itself may not need closing. Conversely, an adapter using a thread pool, sockets, a connection manager, or files may need closing at the right time.
 
-| Đối tượng | Có thể cần dọn dẹp? | Ai nên sở hữu? |
+| Object | Might Need Cleanup? | Who Should Own It? |
 | --- | --- | --- |
-| `BookingService` chỉ xử lý nghiệp vụ | Thường không có `close()` riêng nếu không nắm tài nguyên. | Composition root lắp ghép nhưng có thể không cần thao tác dọn dẹp riêng cho service. |
-| `DatabasePool` được tạo một lần cho ứng dụng | Có; pool cần đóng sau khi các consumer ngừng sử dụng. | Thành phần quản lý vòng đời ứng dụng, thường được thiết lập từ composition root. |
-| `BookingRepository` dùng pool được cấp từ ngoài | Chỉ đóng tài nguyên **do chính nó sở hữu**; không tự đóng pool dùng chung. | Repository sở hữu những gì nó tạo và nhận chuyển giao rõ ràng. |
-| `NotificationClient` có socket hoặc executor | Thường có; tùy API client. | Bên đã tạo và nhận quyền đóng, có thể là root ứng dụng. |
-| `Clock` hoặc một value object bất biến | Thường không. | Không cần thiết lập cơ chế close. |
-| Đối tượng theo request | Có thể có session, transaction hoặc buffer cần dọn. | Scope của request, không giữ lại sau khi request kết thúc. |
+| `BookingService` handling only business logic | Usually has no `close()` of its own if it holds no resources. | Composition root wires it, yet may not need separate cleanup for the service. |
+| `DatabasePool` created once for the application | Yes; the pool needs closing after consumers stop using it. | Application lifecycle manager, typically established from the composition root. |
+| `BookingRepository` using an externally provided pool | Only closes resources **it owns itself**; does not close the shared pool itself. | Repository owns what it creates and receives via explicit transfer. |
+| `NotificationClient` with sockets or an executor | Usually yes, depending on the client API. | Whoever created it and received closing authority, possibly the application root. |
+| `Clock` or an immutable value object | Usually no. | No need to establish a close mechanism. |
+| Per-request object | May hold a session, transaction, or buffer needing cleanup. | Request scope; not retained after the request ends. |
 
-**Chia sẻ tham chiếu không đồng nghĩa chia sẻ quyền đóng.** Hai service có thể cùng nhận một connection pool. Nếu một service tự `close()` pool sau lời gọi của mình, service còn lại có thể thất bại. Vì thế phải phân biệt:
+**Sharing a reference does not mean sharing closing authority.** Two services may receive the same connection pool. If one service calls `close()` on the pool itself after its call, the other service may fail. Therefore you must distinguish:
 
-- **Consumer:** dùng dependency để thực hiện nghiệp vụ.
-- **Owner:** có trách nhiệm dọn dẹp và quyết định vòng đời của resource.
-- **Borrower:** được cấp tham chiếu để sử dụng trong một phạm vi, nhưng **không** được tự ý kết thúc tài nguyên của owner.
+- **Consumer:** uses the dependency to perform business work.
+- **Owner:** is responsible for cleanup and deciding the resource's lifecycle.
+- **Borrower:** is granted a reference to use within a scope, yet must **not** terminate the owner's resource on its own.
 
-DI chỉ cho biết cách cấp dependency. Nó **không tự thiết lập** quyền sở hữu khi ta lắp ghép bằng Java thuần. Constructor nhận một `AutoCloseable` không có nghĩa consumer tự động được phép đóng nó.
+DI only defines how dependencies are provided. It **does not automatically establish** ownership when wiring in plain Java. A constructor receiving an `AutoCloseable` does not mean the consumer is automatically allowed to close it.
 
-## 3. Vì sao đoạn mã lắp ghép ngây thơ bị rò rỉ tài nguyên?
+## 3. Why Does Naive Wiring Code Leak Resources?
 
-Xét mô hình sau (các class chỉ minh họa):
+Consider the following pattern (illustrative classes only):
 
 ```java
-DatabasePool pool = new DatabasePool();      // Pool đã được mở.
-NotificationClient client = new NotificationClient(); // Client đã mở.
+DatabasePool pool = new DatabasePool();      // Pool is already open.
+NotificationClient client = new NotificationClient(); // Client is already open.
 
 BookingRepository repository = new JdbcBookingRepository(pool);
 BookingService service = new BookingService(repository, client);
 
-// Nếu constructor của repository hoặc service ném lỗi,
-// ai đóng pool và client?
+// If repository's or service's constructor throws an error,
+// who closes pool and client?
 ```
 
-Nếu bất kỳ constructor nào ở giữa ném exception, luồng điều khiển bỏ qua các bước sau. Hai tài nguyên ban đầu không tự đóng chỉ vì phương thức thoát do exception.
+If any constructor in the middle throws an exception, control flow skips the remaining steps. The two initial resources do not close automatically just because the method exited via an exception.
 
-Một cách viết chưa đủ an toàn khác:
+Another insufficiently safe approach:
 
 ```java
 DatabasePool pool = new DatabasePool();
@@ -92,53 +92,53 @@ try {
 }
 ```
 
-Đoạn này vẫn có vấn đề:
+This snippet still has problems:
 
-1. Nếu tạo `NotificationClient` thất bại, mã **chưa vào khối `try`**, nên `pool` có thể bị bỏ quên.
-2. Nếu `pool.close()` ném exception, lời gọi `client.close()` phía sau có thể không chạy.
-3. Exception từ thao tác đóng có thể che mất lỗi gốc khi khởi tạo.
-4. Chưa làm rõ ai đóng các resource sau khi build thành công và có thể dẫn tới **đóng hai lần** hoặc **đóng ngay trước khi dùng**.
+1. If creating `NotificationClient` fails, execution **has not entered the `try` block**, so `pool` may be left open.
+2. If `pool.close()` throws an exception, the subsequent `client.close()` call may not run.
+3. An exception from the close operation can mask the original initialization error.
+4. It is unclear who closes the resources after a successful build, which can lead to **double closing** or **closing right before use**.
 
-Cần quản lý tài nguyên **ngay từ thời điểm chúng được tạo**, có cơ chế dọn phần đã sở hữu ở mọi đường lỗi và **chuyển giao ownership đúng thời điểm**.
+You must manage resources **from the moment they are created**, have a mechanism to clean up owned parts on every error path, and **transfer ownership at the right moment**.
 
-## 4. Hai trạng thái của ownership: đang build và đã chạy
+## 4. Two Ownership States: Building and Running
 
-Có thể xem quá trình lắp ghép như một giao thức chuyển quyền sở hữu đơn giản:
+You can view assembly as a simple ownership transfer protocol:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Building: Bắt đầu composition
-    Building --> Building: Tạo và đăng ký tài nguyên mới
-    Building --> Failed: Bất kỳ bước khởi tạo nào thất bại
-    Failed --> Closed: Đóng các tài nguyên đã đăng ký
-    Building --> Running: Đồ thị hoàn chỉnh, chuyển quyền sở hữu
-    Running --> Closed: Shutdown / hết scope
+    [*] --> Building: Start composition
+    Building --> Building: Create and register new resource
+    Building --> Failed: Any initialization step fails
+    Failed --> Closed: Close registered resources
+    Building --> Running: Graph complete, transfer ownership
+    Running --> Closed: Shutdown / scope ends
     Closed --> [*]
 ```
 
-Tại thời điểm **Building**, mã xây dựng đồ thị chịu trách nhiệm cho các tài nguyên đã nhận. Tại thời điểm **Running**, một `ApplicationGraph` hoặc lifecycle manager đã nhận quyền sở hữu và sẽ đóng chúng khi ứng dụng kết thúc. Nếu **Failed**, builder dọn dẹp phần đã có; không có graph hoàn chỉnh được công bố cho caller.
+During **Building**, the graph-building code is responsible for the resources it has acquired. During **Running**, an `ApplicationGraph` or lifecycle manager has received ownership and will close them when the application ends. If **Failed**, the builder cleans up what it has; no complete graph is ever exposed to the caller.
 
-| Mốc | Ai đang sở hữu tài nguyên? | Điều kiện để đi tiếp |
+| Milestone | Who Currently Owns the Resources? | Condition to Proceed |
 | --- | --- | --- |
-| Sau khi tạo `Store` | Builder/composition root | Store được đăng ký để dọn nếu bước sau lỗi. |
-| Sau khi tạo `Sender` | Builder/composition root | Sender cũng đã được đăng ký để dọn. |
-| Sau khi tạo `Service` | Builder/composition root | Những bất biến bắt buộc của service đã được thiết lập. |
-| Sau khi hoàn tất `ApplicationGraph` | Graph đang chạy | Builder **chuyển quyền sở hữu** sau khi graph được tạo thành công. |
-| Khi graph kết thúc | Graph/lifecycle manager | Đóng theo thứ tự phù hợp và không để consumer dùng tiếp. |
+| After creating `Store` | Builder/composition root | Store is registered for cleanup if a later step fails. |
+| After creating `Sender` | Builder/composition root | Sender is also registered for cleanup. |
+| After creating `Service` | Builder/composition root | Required service invariants have been established. |
+| After completing `ApplicationGraph` | Running graph | Builder **transfers ownership** after the graph is built successfully. |
+| When the graph ends | Graph/lifecycle manager | Close in appropriate order and prevent further consumer use. |
 
-**Không chuyển ownership trước khi graph thật sự sẵn sàng.** Nếu đánh dấu builder đã bàn giao ngay trước một bước còn có thể ném exception, bước thất bại sẽ để lại tài nguyên không ai chịu trách nhiệm đóng.
+**Do not transfer ownership before the graph is truly ready.** If you mark the builder as having handed off right before a step that can still throw an exception, a failure at that step will leave resources with nobody responsible for closing them.
 
-### Đóng theo thứ tự ngược khởi tạo
+### Closing in Reverse Creation Order
 
-Nếu `NotificationClient` được tạo **sau** `DatabasePool` và phụ thuộc vào pool, hãy đóng client **trước** pool. Tổng quát, khi một resource A sử dụng resource B, hãy dừng/đóng A trước khi đóng B. Thứ tự này thường tương ứng với **ngược thứ tự tạo** khi các resource được tạo theo chiều phụ thuộc.
+If `NotificationClient` is created **after** `DatabasePool` and depends on the pool, close the client **before** the pool. In general, when resource A uses resource B, stop/close A before closing B. This order typically corresponds to **reverse creation order** when resources are created along dependency order.
 
-Đây là quy tắc thực hành, không phải thuật toán duy nhất cho mọi đồ thị. Với resource độc lập, thứ tự có thể không quan trọng; với callback, background thread hoặc chia sẻ đa consumer, cần **dừng hoạt động mới, chờ công việc đang chạy kết thúc, rồi đóng dependency** theo hợp đồng của hệ thống.
+This is a practical rule, not the sole algorithm for every graph. For independent resources, order may not matter; with callbacks, background threads, or multi-consumer sharing, you must **stop new activity, wait for in-flight work to finish, and then close dependencies** according to the system's contract.
 
-## 5. Ví dụ Java thuần: cleanup cả khi build lỗi và khi chạy thành công
+## 5. Plain Java Example: Cleanup Both on Build Failure and on Successful Run
 
-Ví dụ dưới đây minh họa **một ownership protocol có kiểm soát**. Mỗi tài nguyên được đăng ký ngay sau khi tạo. Nếu thất bại ở bước tiếp theo, `BuildScope.close()` đóng phần đã đăng ký. Nếu mọi bước thành công, builder chuyển ownership cho `RunningApp`. Khi `RunningApp` kết thúc, nó đóng những resource của mình bằng `try-with-resources`.
+The example below demonstrates **a controlled ownership protocol**. Each resource is registered immediately after creation. If a later step fails, `BuildScope.close()` closes what has been registered. If all steps succeed, the builder transfers ownership to `RunningApp`. When `RunningApp` finishes, it closes its resources using `try-with-resources`.
 
-Mã chạy với **JDK 11 trở lên**, không cần thư viện DI. Lưu thành `Main.java`:
+The code runs on **JDK 11 or higher**, with no DI libraries required. Save as `Main.java`:
 
 ```java
 import java.util.ArrayDeque;
@@ -156,7 +156,7 @@ public class Main {
         void send(String bookingId);
     }
 
-    // Resource mô phỏng kho lưu trữ có vòng đời riêng.
+    // Resource simulating a repository with its own lifecycle.
     static final class DemoStore implements BookingStore, AutoCloseable {
         private final List<String> events;
         private boolean closed;
@@ -169,7 +169,7 @@ public class Main {
         @Override
         public void save(String bookingId) {
             if (closed) {
-                throw new IllegalStateException("Store đã đóng");
+                throw new IllegalStateException("Store is closed");
             }
             events.add("STORE " + bookingId);
         }
@@ -183,7 +183,7 @@ public class Main {
         }
     }
 
-    // Resource mô phỏng một client gửi thông báo.
+    // Resource simulating a notification client.
     static final class DemoSender
             implements ConfirmationSender, AutoCloseable {
         private final List<String> events;
@@ -197,7 +197,7 @@ public class Main {
         @Override
         public void send(String bookingId) {
             if (closed) {
-                throw new IllegalStateException("Sender đã đóng");
+                throw new IllegalStateException("Sender is closed");
             }
             events.add("SEND " + bookingId);
         }
@@ -211,7 +211,7 @@ public class Main {
         }
     }
 
-    // Consumer dùng dependency qua hợp đồng, không sở hữu quyền đóng.
+    // Consumer uses dependencies via contracts; does not own closing authority.
     static final class BookingService {
         private final BookingStore store;
         private final ConfirmationSender sender;
@@ -223,27 +223,27 @@ public class Main {
 
         void confirm(String bookingId) {
             if (bookingId == null || bookingId.isBlank()) {
-                throw new IllegalArgumentException("bookingId không hợp lệ");
+                throw new IllegalArgumentException("bookingId is invalid");
             }
             store.save(bookingId);
             sender.send(bookingId);
         }
     }
 
-    // Chủ sở hữu tạm trong khi đang xây dựng một phần đồ thị.
+    // Temporary owner while building a partial graph.
     static final class BuildScope implements AutoCloseable {
         private final Deque<AutoCloseable> owned = new ArrayDeque<>();
         private boolean transferred;
 
         <T extends AutoCloseable> T own(T resource) {
             if (transferred) {
-                throw new IllegalStateException("Scope đã chuyển quyền");
+                throw new IllegalStateException("Scope already transferred");
             }
             owned.push(Objects.requireNonNull(resource, "resource"));
             return resource;
         }
 
-        // Chỉ gọi sau khi RunningApp được tạo hoàn chỉnh.
+        // Call only after RunningApp is completely built.
         void transferOwnership() {
             transferred = true;
             owned.clear();
@@ -252,12 +252,12 @@ public class Main {
         @Override
         public void close() throws Exception {
             if (transferred) {
-                return; // RunningApp sẽ quản lý các resource này.
+                return; // RunningApp will manage these resources.
             }
 
             Exception firstFailure = null;
 
-            // pop() lấy resource được đăng ký sau cùng trước.
+            // pop() retrieves the most recently registered resource first.
             while (!owned.isEmpty()) {
                 AutoCloseable resource = owned.pop();
                 try {
@@ -277,7 +277,7 @@ public class Main {
         }
     }
 
-    // Chủ sở hữu của đồ thị sau khi build thành công.
+    // Owner of the graph after a successful build.
     static final class RunningApp implements AutoCloseable {
         private final BookingService service;
         private final DemoStore store;
@@ -297,22 +297,22 @@ public class Main {
 
         @Override
         public void close() {
-            // Khai báo store trước sender để sender được đóng trước.
+            // Declare store before sender so sender closes first.
             try (DemoStore ownedStore = store;
                  DemoSender ownedSender = sender) {
-                // Không cần thao tác trong body.
+                // No body operations needed.
             }
         }
     }
 
-    // Composition root: tạo, đăng ký và chuyển giao resource.
+    // Composition root: creates, registers, and transfers resources.
     static RunningApp build(String failAfter, List<String> events)
             throws Exception {
         Objects.requireNonNull(events, "events");
 
         if (!List.of("ok", "after-store", "after-sender",
                      "after-service").contains(failAfter)) {
-            throw new IllegalArgumentException("Kịch bản không hợp lệ");
+            throw new IllegalArgumentException("Invalid scenario");
         }
 
         try (BuildScope scope = new BuildScope()) {
@@ -327,14 +327,14 @@ public class Main {
             failIfRequested(failAfter, "after-service");
 
             RunningApp graph = new RunningApp(service, store, sender);
-            scope.transferOwnership(); // Đồ thị đã hoàn chỉnh.
+            scope.transferOwnership(); // Graph is now complete.
             return graph;
         }
     }
 
     private static void failIfRequested(String requested, String step) {
         if (requested.equals(step)) {
-            throw new IllegalStateException("Lỗi giả lập: " + step);
+            throw new IllegalStateException("Simulated failure: " + step);
         }
     }
 
@@ -355,16 +355,16 @@ public class Main {
 }
 ```
 
-### Đọc đường đi thành công
+### Reading the Success Path
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main ok
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 OPEN store
@@ -376,13 +376,13 @@ CLOSE sender
 CLOSE store
 ```
 
-Khi `build(...)` thành công, `BuildScope` **không đóng** hai resource vì đã chuyển quyền cho `RunningApp`. Chúng vẫn dùng được trong `graph.run(...)`; sau đó `try (RunningApp graph = ...)` đóng đồ thị, với **sender trước store**.
+When `build(...)` succeeds, `BuildScope` **does not close** the two resources because it transferred ownership to `RunningApp`. They remain usable during `graph.run(...)`; afterward `try (RunningApp graph = ...)` closes the graph, with **sender before store**.
 
-Để ý rằng `BookingService` không gọi `close()` trên hai phụ thuộc. Service chỉ sử dụng hợp đồng `BookingStore` và `ConfirmationSender`; trách nhiệm dọn dẹp thuộc về thành phần nắm vòng đời đồ thị.
+Notice that `BookingService` does not call `close()` on either dependency. The service only uses the `BookingStore` and `ConfirmationSender` contracts; cleanup responsibility belongs to the component holding the graph's lifecycle.
 
-### Đọc những đường đi thất bại
+### Reading the Failure Paths
 
-**Trường hợp 1 — lỗi ngay sau khi tạo store:**
+**Case 1 — failure right after creating store:**
 
 ```bash
 java Main after-store
@@ -391,12 +391,12 @@ java Main after-store
 ```text
 OPEN store
 CLOSE store
-FAIL: Lỗi giả lập: after-store
+FAIL: Simulated failure: after-store
 ```
 
-Lúc đó chưa hề tạo sender. `BuildScope` chỉ đóng **store đã đăng ký**, không cố đóng một object chưa tồn tại.
+At that point, sender had not been created at all. `BuildScope` closes only **the registered store**, without trying to close a non-existent object.
 
-**Trường hợp 2 — lỗi sau khi tạo sender:**
+**Case 2 — failure after creating sender:**
 
 ```bash
 java Main after-sender
@@ -407,12 +407,12 @@ OPEN store
 OPEN sender
 CLOSE sender
 CLOSE store
-FAIL: Lỗi giả lập: after-sender
+FAIL: Simulated failure: after-sender
 ```
 
-Cả hai resource đều đã tạo, nên cả hai được đóng; thứ tự dọn dẹp **ngược với thứ tự đăng ký**.
+Both resources were created, so both are closed; the cleanup order is **reverse of registration order**.
 
-**Trường hợp 3 — lỗi sau khi tạo service:**
+**Case 3 — failure after creating service:**
 
 ```bash
 java Main after-service
@@ -424,17 +424,17 @@ OPEN sender
 CREATE service
 CLOSE sender
 CLOSE store
-FAIL: Lỗi giả lập: after-service
+FAIL: Simulated failure: after-service
 ```
 
-Một `BookingService` đã được tạo, nhưng `RunningApp` chưa được công bố. Vì service không tự sở hữu resource, builder đóng các resource đã đăng ký. Không có việc chuyển quyền sở hữu ở đường lỗi này.
+A `BookingService` was created, yet `RunningApp` was never published. Because the service does not own the resources, the builder closes the registered resources. No ownership transfer takes place on this failure path.
 
-### Vì sao `BuildScope` có `transferOwnership()`?
+### Why Does `BuildScope` Have `transferOwnership()`?
 
-Nếu chỉ dùng:
+If you only used:
 
 ```java
-// Ví dụ sai: build trả graph nhưng resource đóng ngay lúc return.
+// Wrong example: build returns the graph, yet resources close right upon return.
 try (DemoStore store = new DemoStore(events);
      DemoSender sender = new DemoSender(events)) {
     BookingService service = new BookingService(store, sender);
@@ -442,15 +442,15 @@ try (DemoStore store = new DemoStore(events);
 }
 ```
 
-`try-with-resources` sẽ đóng sender và store **trước khi caller nhận graph**. Khi caller gọi service, cả hai resource đã bị đóng. `BuildScope` trong ví dụ chính giữ ownership trong giai đoạn chưa hoàn chỉnh, rồi **ngừng đóng khi đã bàn giao thành công**.
+`try-with-resources` would close sender and store **before the caller receives the graph**. When the caller invokes the service, both resources are already closed. `BuildScope` in the main example holds ownership during the incomplete stage, then **stops closing once handoff succeeds**.
 
-Đoạn mã trên chỉ minh họa sai lầm, không cần ghép vào `Main.java` để chạy lại.
+The snippet above only illustrates the mistake; you do not need to merge it into `Main.java` to run again.
 
-## 6. Kiểm chứng bằng Java thuần: các nhánh thất bại đều dọn đúng
+## 6. Verifying in Plain Java: Every Failure Branch Cleans Up Properly
 
-Để test cả **hành vi thất bại** và **thứ tự đóng**, có thể dùng danh sách sự kiện đã có trong ví dụ; không cần mạng, database hoặc DI container.
+To test both **failure behavior** and **closing order**, you can use the event list already present in the example; no network, database, or DI container is needed.
 
-Thêm class sau **bên ngoài `Main`**, ở cuối tệp `Main.java`:
+Add the following class **outside `Main`**, at the end of `Main.java`:
 
 ```java
 class GraphCleanupTest {
@@ -468,11 +468,11 @@ class GraphCleanupTest {
         }
 
         if (failed != expectFailure) {
-            throw new AssertionError("Sai kết quả lỗi: " + scenario);
+            throw new AssertionError("Wrong failure outcome: " + scenario);
         }
         if (!expectedEvents.equals(events)) {
             throw new AssertionError(
-                    "Sai thứ tự resource: " + scenario + " -> " + events);
+                    "Wrong resource order: " + scenario + " -> " + events);
         }
     }
 
@@ -503,37 +503,37 @@ class GraphCleanupTest {
                 "CLOSE sender",
                 "CLOSE store"));
 
-        System.out.println("PASS: cleanup đúng ở mọi nhánh demo");
+        System.out.println("PASS: cleanup works across all demo branches");
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java GraphCleanupTest
 ```
 
-Kết quả:
+Output:
 
 ```text
-PASS: cleanup đúng ở mọi nhánh demo
+PASS: cleanup works across all demo branches
 ```
 
-Test này kiểm chứng các nhánh thất bại **sau khi tài nguyên đã được đăng ký**, trình tự dọn dẹp và việc tài nguyên còn sử dụng được sau khi chuyển ownership. Nó chưa kiểm chứng exception phát sinh **ngay bên trong constructor của một resource**, lỗi khi `close()`, hay hành vi khi nhiều luồng cùng tạo/đóng graph. Các trường hợp đó cần phân tích riêng.
+This test verifies failure branches **after resources have been registered**, the cleanup sequence, and that resources remain usable after ownership transfer. It does not test exceptions thrown **directly inside a resource's constructor**, errors during `close()`, or behavior when multiple threads create/close graphs concurrently. Those cases require separate analysis.
 
-## 7. Khe hở nguy hiểm: constructor mở tài nguyên rồi tự thất bại
+## 7. Dangerous Gap: Constructor Opens a Resource and Fails Internally
 
-`BuildScope.own(new DemoSender(events))` chỉ có thể nhận tham chiếu **nếu `new DemoSender(...)` đã thành công**. Giả sử constructor của adapter thực tế:
+`BuildScope.own(new DemoSender(events))` can only receive a reference **if `new DemoSender(...)` succeeded**. Suppose a real adapter's constructor:
 
-1. Mở socket hoặc file.
-2. Thực hiện đăng ký/cấu hình.
-3. Bước đăng ký ném exception trước khi constructor trả về.
+1. Opens a socket or file.
+2. Performs registration/configuration.
+3. Throws an exception during registration before the constructor returns.
 
-Khi đó builder **chưa nhận được object để đăng ký**. Chỉ có chính **constructor hoặc factory tạo adapter** biết tài nguyên nào đã được mở ở bên trong. Vì vậy, ranh giới khởi tạo resource phải **tự dọn phần đã mở trước khi ném lỗi**.
+In that case, the builder **never received an object to register**. Only the **constructor or factory creating the adapter** knows which internal resources were opened. Therefore, the resource creation boundary must **clean up what it already opened before throwing the error**.
 
-Một factory Java thuần minh họa ý tưởng bằng `BufferedWriter`:
+A plain Java factory illustrating the idea using `BufferedWriter`:
 
 ```java
 import java.io.BufferedWriter;
@@ -545,11 +545,11 @@ static BufferedWriter openPreparedWriter(Path path) throws IOException {
     BufferedWriter writer = Files.newBufferedWriter(path);
 
     try {
-        // Công việc cấu hình có thể phát sinh IOException sau khi mở file.
+        // Configuration work may throw IOException after opening the file.
         writer.write("HEADER");
         writer.newLine();
 
-        // Chỉ trả về khi chuẩn bị hoàn tất: caller tiếp nhận ownership.
+        // Only return once preparation finishes: caller assumes ownership.
         return writer;
     } catch (IOException | RuntimeException failure) {
         try {
@@ -562,40 +562,40 @@ static BufferedWriter openPreparedWriter(Path path) throws IOException {
 }
 ```
 
-Đây là **một phương thức minh họa riêng**, không đặt trực tiếp sau các `import` của `Main.java` đã có ở mục 5. Khi dùng trong class thực tế, hãy đặt phương thức bên trong class và thêm các import cần thiết.
+This is **a standalone illustrative method**, not placed directly after the `import`s already in `Main.java` from section 5. When using it in a real class, place the method inside a class and add the necessary imports.
 
-Điểm cần học không nằm ở định dạng file. Nó nằm ở **ranh giới chuyển giao**:
+The takeaway is not about file formatting. It is about the **handoff boundary**:
 
-- Nếu `Files.newBufferedWriter(...)` **thành công**, factory hiện đang giữ resource.
-- Nếu chuẩn bị writer **thất bại**, factory đóng writer trước khi ném lỗi.
-- Nếu chuẩn bị writer **thành công**, factory trả writer cho caller và **caller chịu trách nhiệm đóng**.
-- Nếu `close()` cũng lỗi, lỗi dọn dẹp được thêm như **suppressed exception**, giúp không đánh mất nguyên nhân ban đầu.
+- If `Files.newBufferedWriter(...)` **succeeds**, the factory currently holds the resource.
+- If preparing the writer **fails**, the factory closes the writer before throwing.
+- If preparing the writer **succeeds**, the factory returns the writer to the caller and **the caller assumes closing responsibility**.
+- If `close()` also fails, the cleanup error is added as a **suppressed exception**, preserving the root cause.
 
-Không thể trông chờ graph builder đóng một resource mà builder **chưa bao giờ nhận được**. Điều này cũng áp dụng cho constructor mở thread, đăng ký callback, mở connection hoặc tạo nhiều resource phụ bên trong.
+You cannot expect the graph builder to close a resource the builder **never received**. This also applies to constructors that start threads, register callbacks, open connections, or create multiple internal sub-resources.
 
-### Đăng ký ngay sau khi tạo thành công
+### Register Immediately After Successful Creation
 
-Mẫu tốt trong builder là:
+A good pattern in the builder is:
 
 ```java
 DemoStore store = scope.own(new DemoStore(events));
 ```
 
-Ngay khi constructor trả về một object hợp lệ, builder đăng ký nó vào danh sách sở hữu trước khi tiến hành thao tác khởi tạo có thể thất bại tiếp theo.
+As soon as the constructor returns a valid object, the builder registers it in the ownership list before proceeding to the next initialization step that might fail.
 
-Nếu adapter có hai giai đoạn “tạo” rồi “start”, hãy đăng ký nó **trước khi gọi `start()`**, để lỗi trong `start()` vẫn khiến builder đóng adapter. Với một công đoạn mà bản thân nó mở thêm resource rồi thất bại giữa chừng, phương thức đó vẫn phải tự bảo đảm dọn phần resource nội bộ mà nó chưa bàn giao.
+If an adapter has two phases, "create" then "start," register it **before calling `start()`**, so an error in `start()` still causes the builder to close the adapter. For a step that opens additional internal resources and fails mid-way, that method must still ensure cleanup of any internal resources it has not yet handed over.
 
-## 8. Khi chính thao tác close cũng thất bại
+## 8. When the `close()` Operation Itself Fails
 
-Tài nguyên có thể ném exception lúc đóng. Một triển khai cleanup đáng tin cậy cần:
+Resources can throw exceptions while closing. A reliable cleanup implementation must:
 
-- Cố gắng đóng **tất cả** các resource còn đang sở hữu, không dừng ngay ở resource đầu tiên bị lỗi.
-- Giữ được **lỗi chính của quá trình build** để việc debug không bị đánh lạc hướng.
-- Ghi nhận lỗi dọn dẹp để vận hành biết có thể còn tài nguyên chưa được giải phóng hoàn toàn.
+- Attempt to close **all** remaining owned resources, without stopping at the first failing resource.
+- Preserve the **primary build error** so debugging is not misled.
+- Record cleanup failures so operations know some resources might not have been fully released.
 
-### `try-with-resources` và suppressed exceptions
+### `try-with-resources` and Suppressed Exceptions
 
-Java có cơ chế sẵn cho trường hợp lỗi trong body và lỗi khi đóng:
+Java has built-in support for body failures combined with close failures:
 
 ```java
 class FailingClose implements AutoCloseable {
@@ -611,7 +611,7 @@ class FailingClose implements AutoCloseable {
     }
 }
 
-// Đoạn mã minh họa trong một phương thức:
+// Illustrative snippet inside a method:
 try (FailingClose first = new FailingClose("first");
      FailingClose second = new FailingClose("second")) {
     throw new IllegalStateException("build failed");
@@ -623,7 +623,7 @@ try (FailingClose first = new FailingClose("first");
 }
 ```
 
-Kết quả chính:
+Key output:
 
 ```text
 build failed
@@ -631,32 +631,32 @@ close second
 close first
 ```
 
-Trong đó:
+In this output:
 
-- `IllegalStateException("build failed")` vẫn là **exception chính**.
-- Hai lỗi `close` được thêm vào `primary.getSuppressed()` theo thứ tự đóng: `second` rồi `first`.
-- Java tiếp tục thử đóng `first` ngay cả khi đóng `second` thất bại.
+- `IllegalStateException("build failed")` remains the **primary exception**.
+- Both `close` errors are added to `primary.getSuppressed()` in closing order: `second` then `first`.
+- Java still attempts to close `first` even when closing `second` fails.
 
-`BuildScope.close()` ở mục 5 cũng cố gắng đóng tất cả object đã đăng ký và gom các lỗi dọn dẹp. Khi `BuildScope.close()` ném exception **trong lúc body của try-with-resources đang ném lỗi khởi tạo**, Java thêm exception cleanup vào danh sách **suppressed** của lỗi khởi tạo. Khi chỉ việc đóng thất bại mà body không có exception, lỗi đóng sẽ được ném ra trực tiếp.
+`BuildScope.close()` in section 5 similarly attempts to close every registered object and collects cleanup errors. When `BuildScope.close()` throws an exception **while the `try-with-resources` body is throwing an initialization error**, Java attaches the cleanup exception to the initialization error's **suppressed** list. When only closing fails while the body succeeded, the close error is thrown directly.
 
-**Không nên làm mất lỗi ban đầu** bằng kiểu:
+**Do not lose the initial error** with patterns like:
 
 ```java
 catch (Exception buildFailure) {
-    resource.close(); // Có thể ném lỗi mới và che mất buildFailure.
+    resource.close(); // May throw a new error and mask buildFailure.
     throw buildFailure;
 }
 ```
 
-Nếu bắt lỗi thủ công, cần xử lý lỗi đóng và dùng `addSuppressed` hoặc cơ chế tương đương. Tất nhiên, không nên nuốt lỗi cleanup rồi giả vờ mọi thứ đã ổn nếu vận hành cần biết tài nguyên chưa đóng thành công.
+If catching errors manually, handle close errors and use `addSuppressed` or an equivalent mechanism. Of course, do not swallow cleanup errors and pretend everything is fine if operations need to know a resource failed to close.
 
-### Giới hạn thực tế
+### Practical Limitations
 
-`AutoCloseable.close()` có thể là thao tác không idempotent hoặc không thread-safe tùy thư viện. Một số resource khi `close()` lỗi có thể rơi vào trạng thái không xác định; gọi lại `close()` không mặc nhiên an toàn. Ví dụ `DemoStore`/`DemoSender` chủ động làm close idempotent để dễ quan sát, nhưng đó **không phải bảo đảm chung của Java**.
+`AutoCloseable.close()` may be non-idempotent or non-thread-safe depending on the library. Some resources, once `close()` fails, enter an indeterminate state; calling `close()` again is not automatically safe. The sample `DemoStore`/`DemoSender` deliberately made `close()` idempotent for easy observation, yet that **is not a general guarantee in Java**.
 
-## 9. Thứ tự đóng trong đồ thị có dependency chia sẻ
+## 9. Closing Order in a Graph with Shared Dependencies
 
-Ví dụ nhỏ có hai resource độc lập nên ta đóng theo thứ tự ngược lúc tạo. Trong hệ thống thật, các thành phần có thể chia sẻ tài nguyên:
+The small example has two independent resources, so we closed them in reverse creation order. In real systems, components may share resources:
 
 ```mermaid
 flowchart TD
@@ -671,108 +671,108 @@ flowchart TD
     GRAPH --> SENDER
     GRAPH --> POOL
     GRAPH --> HTTP
-    SERVICE -->|"dùng"| REPO
-    SERVICE -->|"dùng"| SENDER
+    SERVICE -->|"uses"| REPO
+    SERVICE -->|"uses"| SENDER
     REPO -->|"borrow"| POOL
     SENDER -->|"borrow"| HTTP
 ```
 
-Nếu `JdbcBookingRepository` chỉ **mượn** pool và `EmailConfirmationSender` chỉ **mượn** HTTP client, hai adapter không nên tự đóng các client dùng chung. Owner có thể quản lý theo trình tự:
+If `JdbcBookingRepository` only **borrows** the pool and `EmailConfirmationSender` only **borrows** the HTTP client, neither adapter should close the shared clients itself. The owner can manage shutdown in this sequence:
 
-1. Dừng nhận công việc mới và cho công việc đang chạy kết thúc theo chính sách shutdown.
-2. Dừng/đóng các thành phần có lifecycle riêng đang phụ thuộc vào pool/client.
-3. Đóng pool và HTTP client sau khi không còn người sử dụng.
-4. Ghi nhận các lỗi phát sinh khi dọn dẹp và xử lý ở mức ứng dụng.
+1. Stop accepting new work and let running work finish per shutdown policy.
+2. Stop/close components with their own lifecycles that depend on the pool/client.
+3. Close the pool and HTTP client after no users remain.
+4. Record cleanup failures and handle them at the application level.
 
-Không có nghĩa `BookingService` luôn cần triển khai `AutoCloseable`. Nếu service chỉ giữ tham chiếu, việc shutdown có thể do owner điều phối và đóng những resource thật sự sở hữu. **Thứ tự đóng cần theo quan hệ phụ thuộc và hoạt động thực tế**, thay vì đơn thuần đảo ngược thứ tự các dòng `new` khi đồ thị phức tạp.
+This does not mean `BookingService` always needs to implement `AutoCloseable`. If the service only holds references, shutdown can be coordinated by the owner to close the resources that are genuinely owned. **Closing order should follow real dependency and runtime usage relationships**, rather than blindly reversing lines of `new` in complex graphs.
 
-### Ownership là “một nơi chịu trách nhiệm cuối cùng”
+### Ownership Means "One Place Bearing Final Responsibility"
 
-Với tài nguyên dùng chung, cần thống nhất một owner chịu trách nhiệm đóng cuối cùng. Nếu nhiều nơi cùng cho rằng mình sở hữu quyền close, dễ **double close** hoặc đóng khi nơi khác còn đang dùng. Nếu không nơi nào chịu trách nhiệm, dễ **leak**.
+For shared resources, agree on one owner bearing final closing responsibility. If multiple places believe they own closing authority, **double close** or closing while others are still using it becomes likely. If nobody takes responsibility, **leaks** become likely.
 
-Khi chuyển quyền sở hữu, hãy chỉ rõ điểm chuyển và cơ chế cleanup nếu chuyển không thành công. Với các API Java có contract đặc thù, tuân thủ quy định của chính thư viện về quyền đóng và quản lý lifecycle.
+When transferring ownership, make the transfer point explicit as well as the cleanup mechanism if the transfer fails. For Java APIs with specific contracts, follow the library's own rules on closing authority and lifecycle management.
 
-## 10. Scope, eager/lazy và tình huống đặc biệt
+## 10. Scope, Eager/Lazy, and Special Cases
 
-Việc dọn dẹp phần đồ thị khởi tạo thất bại luôn phải được xét theo **scope**:
+Cleaning up a partially failed graph initialization must always be considered by **scope**:
 
-| Scope | Ai là owner phù hợp? | Nếu khởi tạo giữa chừng thất bại |
+| Scope | Who Is the Appropriate Owner? | If Mid-Initialization Fails |
 | --- | --- | --- |
-| **Application scope** | Bootstrap/`ApplicationGraph` hoặc lifecycle manager. | Đóng những tài nguyên ứng dụng đã tạo trước khi kết thúc startup hoặc trả lỗi khởi động. |
-| **Request scope** | Bộ quản lý request/transaction. | Dọn session, transaction, stream đã mở trong request; không đóng singleton dùng chung. |
-| **Transient instance** | Factory/caller được trả instance, theo contract. | Factory tự dọn phần chưa bàn giao; caller quản lý resource đã nhận. |
-| **Lazy resource** | Wrapper/lifecycle manager giữ quyền sở hữu sau lần tạo thành công. | Nếu lần tạo đầu thất bại, dọn resource nội bộ đã mở; nếu chưa từng tạo thì không đóng một đối tượng giả định. |
+| **Application scope** | Bootstrap/`ApplicationGraph` or lifecycle manager. | Close already-created application resources before exiting startup or returning a startup error. |
+| **Request scope** | Request/transaction manager. | Clean up sessions, transactions, and streams opened in the request; do not close shared singletons. |
+| **Transient instance** | Factory/caller receiving the instance, per contract. | Factory cleans up un-handed-over parts; caller manages received resources. |
+| **Lazy resource** | Wrapper/lifecycle manager retaining ownership after first successful creation. | If first creation fails, clean up opened internal resources; if never created, do not close a hypothetical object. |
 
-### Eager: lỗi thường dễ nhận thấy trong bootstrap
+### Eager: Failures Are Usually Easy to Spot During Bootstrap
 
-Khi nhiều tài nguyên được khởi tạo ngay lúc startup, lỗi của bước N xảy ra khi một số bước trước đã thành công. Đây là trường hợp cần **cleanup phần đã tạo** rất rõ ràng. Tuy nhiên, tạo object sớm **không bảo đảm** hạ tầng đã được kiểm tra sức khỏe; adapter có thể chỉ thực sự mở kết nối khi gọi lần đầu.
+When multiple resources are initialized right at startup, a failure at step N occurs when earlier steps have already succeeded. This is a clear case requiring **cleanup of already-created parts**. However, eager object creation **does not guarantee** the underlying infrastructure has been health-checked; an adapter might only actually open a connection on its first call.
 
-### Lazy: thất bại có thể xảy ra sau khi ứng dụng chạy
+### Lazy: Failure Can Happen After the Application Is Running
 
-Một lazy wrapper có thể chưa tạo client thật lúc graph được công bố. Khi lần dùng đầu mở client rồi thất bại, **factory/lazy wrapper** phải dọn phần đã mở bên trong; lifecycle manager không nên cố đóng tài nguyên chưa từng tồn tại. Nếu tạo thành công, owner phải theo dõi để đóng lúc kết thúc scope.
+A lazy wrapper might not have created the real client when the graph is published. When the first use opens the client and fails, **the factory/lazy wrapper** must clean up what it opened internally; the lifecycle manager should not attempt to close a resource that never existed. Once created successfully, the owner must track it to close when the scope ends.
 
-Nếu nhiều luồng cùng kích hoạt lazy lần đầu, việc tạo/công bố resource và cleanup cần đồng bộ phù hợp để tránh nhiều bản sao, double close hoặc close trong lúc đang dùng. Constructor injection không tự giải quyết các race condition đó.
+If multiple threads trigger lazy initialization simultaneously, resource creation/publication and cleanup must be properly synchronized to prevent duplicates, double close, or closing while in use. Constructor injection does not automatically solve those race conditions.
 
-### Thất bại không đồng nghĩa rollback nghiệp vụ
+### Failure Does Not Equal Business Rollback
 
-`close()` giúp giải phóng **tài nguyên** như file, socket hay pool. Nó **không tự hoàn tác** một khoản tiền đã thu, bản ghi đã ghi vào database hoặc email đã gửi. Nếu quá trình khởi tạo tác động đến hệ thống ngoài (tạo bảng, đăng ký subscription, gửi event), cần chính sách bù trừ, transaction hoặc khả năng idempotent tương ứng. Không nên nhầm dọn dẹp resource với rollback của các tác động nghiệp vụ.
+`close()` releases **resources** such as files, sockets, or pools. It **does not automatically undo** a collected payment, a database record already committed, or an email already sent. If initialization affects external systems (creating tables, registering subscriptions, sending events), you need corresponding compensation policies, transactions, or idempotency. Do not confuse resource cleanup with rolling back business side effects.
 
-## 11. Khi dùng DI container thì ai chịu trách nhiệm?
+## 11. When Using a DI Container, Who Is Responsible?
 
-Một DI container có thể tự tạo các bean/instance, quản lý một số scope và gọi lifecycle hooks khi kết thúc. Điều đó **không có nghĩa mọi container đều cam kết tự dọn tất cả tài nguyên đã mở nếu graph khởi tạo giữa chừng bị lỗi**.
+A DI container can instantiate beans/instances, manage certain scopes, and invoke lifecycle hooks on termination. That **does not mean every container guarantees automatic cleanup of every open resource if graph initialization fails mid-way**.
 
-Mỗi container có cơ chế riêng đối với:
+Each container has its own mechanisms for:
 
-- Bean đã được tạo hoàn chỉnh và đăng ký vòng đời;
-- Object hoặc tài nguyên được mở **trong constructor/factory nhưng chưa hoàn tất đăng ký**;
-- Resource có scope singleton/request/prototype hay scope tùy chỉnh;
-- Thứ tự gọi callback dọn dẹp và cách xử lý lỗi trong callback;
-- Tài nguyên được tạo ngoài container hoặc được truyền vào dưới dạng borrowed reference.
+- Beans completely created and registered in the lifecycle;
+- Objects or resources opened **inside a constructor/factory that has not finished registration**;
+- Resources with singleton/request/prototype or custom scopes;
+- Order of destruction callbacks and error handling inside callbacks;
+- Resources created outside the container or passed in as borrowed references.
 
-Khi mở rộng từ Java thuần sang container, hãy đọc **hợp đồng lifecycle của framework cụ thể**. Trách nhiệm tự cleanup resource nội bộ khi constructor/factory thất bại vẫn là nguyên tắc an toàn; không nên mặc định container thấy được một resource chưa bao giờ được trả lại cho nó.
+When moving from plain Java to a container, read **the specific framework's lifecycle contract**. Taking responsibility for cleaning up internal resources when a constructor/factory fails remains a safe principle; never assume the container sees a resource that was never returned to it.
 
-Trong Java thuần, composition root có thể dùng `try-with-resources`, một `BuildScope` có quy tắc chuyển giao rõ ràng, hoặc một builder/factory được thiết kế tương đương. Container tự động hóa wiring chứ không thay thế việc hiểu ownership.
+In plain Java, the composition root can use `try-with-resources`, a `BuildScope` with explicit handoff rules, or an equivalently designed builder/factory. The container automates wiring, not understanding ownership.
 
-## 12. Những lỗi phổ biến khi dọn dẹp phần đồ thị
+## 12. Common Mistakes in Partial Graph Cleanup
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ đăng ký cleanup sau khi toàn bộ graph đã tạo xong. | Lỗi giữa chừng khiến resource mở trước đó bị bỏ quên. | Đăng ký resource ngay sau khi khởi tạo thành công. |
-| Constructor mở tài nguyên rồi thất bại mà không tự đóng. | Builder không nhận được object để cleanup. | Constructor/factory tự đóng phần tài nguyên nội bộ chưa bàn giao. |
-| Dùng `try-with-resources` để bao cả graph trả về mà không chuyển ownership. | Graph được trả sau khi resource đã đóng. | Chuyển quyền sở hữu trước khi scope tạm kết thúc hoặc dùng owner riêng cho graph. |
-| Chuyển ownership **trước** bước có thể thất bại. | Nếu bước sau ném lỗi, không còn owner dọn tài nguyên. | Chỉ chuyển khi graph được tạo thành công và sẵn sàng bàn giao. |
-| Đóng resource đầu tiên bị lỗi rồi bỏ các resource còn lại. | Có thể giữ nhiều tài nguyên mở. | Tiếp tục đóng phần còn lại; gom lỗi cleanup. |
-| Lỗi `close()` che mất lỗi xây dựng graph. | Khó biết nguyên nhân gốc. | Giữ exception gốc và ghi thêm suppressed exceptions. |
-| Consumer tự đóng dependency dùng chung. | Consumer khác đang dùng resource bị hỏng. | Đặt quyền đóng tại owner của scope. |
-| Double close một client khi cả adapter và root đều nghĩ mình sở hữu. | Lỗi hoặc shutdown sớm tùy thư viện. | Quy định rõ owned/borrowed và điểm bàn giao. |
-| Đóng connection pool trước khi worker ngừng sử dụng. | Request đang chạy thất bại. | Shutdown theo thứ tự phụ thuộc và có giai đoạn drain. |
-| Cho rằng close tự hoàn tác việc gửi email hoặc ghi database. | Tác động ngoài vẫn còn sau khi lỗi. | Thiết kế transaction/compensation/idempotency riêng. |
-| Cho rằng `final` hoặc DI container tự bảo đảm cleanup. | Resource vẫn có thể bị rò rỉ khi lỗi khởi tạo. | Quản lý lifecycle, scope và owner rõ ràng. |
+| Only registering cleanup after the whole graph is created. | Mid-way failures leave earlier opened resources behind. | Register each resource immediately after successful initialization. |
+| Constructor opens a resource and fails without closing it itself. | Builder receives no object to clean up. | Constructor/factory closes un-handed-over internal resources itself. |
+| Wrapping the returned graph in `try-with-resources` without transferring ownership. | Graph is returned after its resources are already closed. | Transfer ownership before the temporary scope ends or use a separate owner for the graph. |
+| Transferring ownership **before** a step that can fail. | If the later step throws, no owner remains to clean up resources. | Transfer only when the graph is successfully built and ready for handoff. |
+| First resource fails to close and remaining resources are skipped. | Multiple resources may stay open. | Continue closing the rest; aggregate cleanup errors. |
+| `close()` error masks the graph-building error. | Hard to find the root cause. | Preserve the original exception and attach suppressed exceptions. |
+| Consumer closes a shared dependency itself. | Other consumers using the resource break. | Place closing authority on the scope owner. |
+| Double closing a client when both adapter and root think they own it. | Errors or premature shutdown depending on library. | Clarify owned/borrowed and the handoff point. |
+| Closing the connection pool before workers stop using it. | Running requests fail. | Shut down in dependency order with a drain phase. |
+| Assuming close automatically undoes sending emails or writing to the database. | External side effects remain after failure. | Design separate transactions/compensation/idempotency. |
+| Assuming `final` or a DI container automatically guarantees cleanup. | Resources can still leak on initialization failures. | Manage lifecycles, scopes, and owners explicitly. |
 
-## 13. Checklist cho composition root và factory
+## 13. Checklist for Composition Roots and Factories
 
-Khi thêm một resource vào đồ thị, hãy kiểm tra tuần tự:
+When adding a resource to the graph, check in sequence:
 
-1. **Resource được tạo ở đâu?** Nơi tạo có thể đăng ký cleanup ngay sau khi tạo thành công không?
-2. **Ai sở hữu sau mỗi bước?** Builder, graph đã chạy, request scope hay một factory nội bộ?
-3. **Nếu bước N thất bại, những bước nào đã tạo resource thành công?** Có danh sách hoặc scope để đóng toàn bộ phần đó không?
-4. **Nếu constructor/factory mở một resource rồi ném lỗi, ai có thể đóng nó?** Đừng trông chờ caller đóng object chưa được trả về.
-5. **Đã chuyển ownership đúng lúc chưa?** Tránh bàn giao quá sớm hoặc trả graph chứa resource đã đóng.
-6. **Có phụ thuộc chia sẻ không?** Xác định owned/borrowed để tránh double close.
-7. **Có đóng theo thứ tự hợp lý không?** Ngừng sử dụng trước khi đóng dependency bên dưới.
-8. **Nếu `close()` lỗi thì sao?** Những resource khác vẫn được thử đóng? Lỗi gốc vẫn được giữ?
-9. **Nếu tài nguyên lazy chưa từng được tạo?** Shutdown có vô tình kích hoạt khởi tạo để rồi đóng không?
-10. **Đã tách cleanup resource khỏi rollback nghiệp vụ chưa?** Tác động ngoài cần giao thức xử lý riêng.
+1. **Where is the resource created?** Can the creation site register cleanup right after successful creation?
+2. **Who owns it after each step?** The builder, running graph, request scope, or an internal factory?
+3. **If step N fails, which steps have already created resources?** Is there a list or scope to close all of them?
+4. **If a constructor/factory opens a resource and throws, who can close it?** Do not expect the caller to close an object never returned.
+5. **Is ownership transferred at the right time?** Avoid premature handoff or returning a graph holding closed resources.
+6. **Are there shared dependencies?** Clarify owned/borrowed to prevent double close.
+7. **Are they closed in a sound order?** Stop using before closing underlying dependencies.
+8. **What if `close()` fails?** Are other resources still attempted? Is the original error preserved?
+9. **What if a lazy resource was never created?** Could shutdown accidentally trigger initialization only to close it?
+10. **Is resource cleanup separated from business rollback?** External side effects need dedicated handling protocols.
 
-## 14. Bài thực hành và gợi ý tự đối chiếu
+## 14. Practice Exercises and Self-Check Hints
 
-### Bài 1 — Dự đoán thứ tự đóng
+### Exercise 1 — Predict the Closing Order
 
-Giả sử bootstrap tạo `DataSource`, sau đó `MessageClient`, rồi `EventListener`; cả ba cần `close()`. Bước tạo `Controller` thất bại. Hãy vẽ sơ đồ các resource đã tạo và viết thứ tự dọn dẹp hợp lý nếu listener cần message client, còn message client cần datasource.
+Suppose bootstrap creates `DataSource`, then `MessageClient`, then `EventListener`; all three need `close()`. The `Controller` creation step fails. Draw the already-created resources and write a sound cleanup order if the listener needs the message client, and the message client needs the datasource.
 
-### Bài 2 — Tìm lỗi ownership
+### Exercise 2 — Find the Ownership Bug
 
-Xem đoạn mã:
+Look at this snippet:
 
 ```java
 try (DemoStore store = new DemoStore(events);
@@ -782,26 +782,26 @@ try (DemoStore store = new DemoStore(events);
 }
 ```
 
-Giải thích vì sao graph trả về có thể hỏng ngay khi caller dùng. Đề xuất cách sử dụng `BuildScope` hoặc một owner khác để đảm bảo đóng khi build lỗi, đồng thời giữ resource mở sau khi build thành công.
+Explain why the returned graph may break as soon as the caller uses it. Propose how to use `BuildScope` or another owner to guarantee closing on build failure while keeping resources open after a successful build.
 
-### Bài 3 — Mở rộng test có lỗi close
+### Exercise 3 — Extend the Test with a Close Failure
 
-Thay `DemoSender.close()` ở ví dụ bằng implementation có thể ném exception giả lập. Xác định khi build thất bại ở `after-sender` thì `DemoStore.close()` có còn được thử hay không. Hãy quan sát suppressed exceptions và lý do cần giữ lỗi xây dựng graph là exception chính.
+Replace `DemoSender.close()` in the example with an implementation that can throw a simulated exception. Determine whether `DemoStore.close()` is still attempted when the build fails at `after-sender`. Observe suppressed exceptions and why the graph-building error must stay the primary exception.
 
-### Bài 4 — Phân biệt tạo thất bại ở hai thời điểm
+### Exercise 4 — Distinguish Creation Failures at Two Points
 
-So sánh trường hợp `new DemoSender(...)` ném exception **trước khi trả instance** với trường hợp object `DemoSender` đã tạo xong, được đăng ký vào `BuildScope`, nhưng phương thức `start()` ném exception. Ở mỗi tình huống, ai có đủ thông tin để cleanup?
+Compare the case where `new DemoSender(...)` throws an exception **before returning an instance** with the case where the `DemoSender` object was already constructed and registered with `BuildScope`, but its `start()` method throws an exception. In each situation, who has sufficient information to clean up?
 
-### Bài 5 — Scope và chia sẻ
+### Exercise 5 — Scope and Sharing
 
-Hai service dùng chung một `HttpClient` do application root tạo. Một service gặp lỗi trong constructor; các service còn lại chưa được công bố. Ai đóng client? Nếu graph đã chạy và một service xử lý request gặp lỗi, có nên service đó tự đóng client không? Giải thích theo ownership và thời điểm chuyển giao.
+Two services share one `HttpClient` created by the application root. One service fails inside its constructor; the remaining services have not been published yet. Who closes the client? If the graph is already running and a service handling a request fails, should that service close the client itself? Explain in terms of ownership and transfer timing.
 
-### Gợi ý tự đối chiếu
+### Self-Check Hints
 
-- **Bài 1:** nếu mọi resource đã tạo và sở hữu, dừng/đóng `EventListener` trước `MessageClient`, rồi `DataSource` sau cùng. Thứ tự cần phù hợp quan hệ phụ thuộc thực tế.
-- **Bài 2:** `try-with-resources` đóng sender/store khi thoát khối, kể cả lúc `return`. Cần cơ chế chuyển ownership cho `RunningApp` sau khi hoàn tất build; builder chỉ đóng các resource của đường thất bại.
-- **Bài 3:** `BuildScope.close()` tiếp tục lấy resource còn lại dù lần đóng đầu ném lỗi. Nếu body đã ném lỗi build, lỗi cleanup được `try-with-resources` đưa vào `getSuppressed()` của exception chính.
-- **Bài 4:** khi constructor chưa trả object, nó/factory sở hữu việc dọn những tài nguyên **nội bộ** đã mở. Khi object đã được builder đăng ký, builder có thể đóng nó nếu `start()` thất bại; `start()` vẫn phải quản lý phần resource chưa bàn giao do nó tự mở.
-- **Bài 5:** nếu chưa chuyển giao, builder/root phải dọn client. Sau khi graph chạy, việc đóng client dùng chung thuộc application owner ở shutdown, không thuộc một service chỉ vì request của nó thất bại.
+- **Exercise 1:** if all resources were created and owned, stop/close `EventListener` before `MessageClient`, then `DataSource` last. The order should match actual dependency relationships.
+- **Exercise 2:** `try-with-resources` closes sender/store upon exiting the block, including on `return`. You need a mechanism to transfer ownership to `RunningApp` after building completes; the builder only closes resources on the failure path.
+- **Exercise 3:** `BuildScope.close()` continues popping remaining resources even if the first close throws. If the body already threw a build error, `try-with-resources` places the cleanup error into `getSuppressed()` of the primary exception.
+- **Exercise 4:** when a constructor has not returned an object yet, it/its factory owns cleaning up the **internal** resources it opened. Once the object is registered with the builder, the builder can close it if `start()` fails; `start()` must still manage any un-handed-over resources it opened itself.
+- **Exercise 5:** if not transferred yet, the builder/root must clean up the client. Once the graph is running, closing a shared client belongs to the application owner at shutdown, not to a single service merely because one of its requests failed.
 
-**Ghi nhớ:** khi xây dựng một object graph bằng DI thủ công, **mỗi resource phải có owner rõ ràng trong toàn bộ quá trình khởi tạo**. Builder sở hữu tài nguyên đã tạo **cho tới khi chuyển giao thành công**; nếu graph thất bại giữa chừng, builder đóng những gì đã được đăng ký. Factory tự dọn những tài nguyên nó mở nhưng chưa bàn giao. Sau khi chạy thành công, lifecycle owner đóng theo thứ tự phù hợp và bảo toàn thông tin lỗi cleanup. Nguyên tắc này giúp thiết kế composition root, scope và kiểm thử bằng Java thuần vững chắc trước khi dùng DI container.
+**Key takeaway:** when building an object graph with manual DI, **every resource must have a clear owner throughout initialization**. The builder owns created resources **until successful handoff**; if the graph fails mid-way, the builder closes what has been registered. Factories clean up resources they opened but have not handed over. After running successfully, the lifecycle owner closes in the proper order and preserves cleanup failure details. These principles help build solid composition roots, scopes, and plain Java tests before adopting a DI container.

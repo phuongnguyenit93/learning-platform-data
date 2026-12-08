@@ -1,31 +1,31 @@
-# Tìm kiếm tuyến tính và điều kiện dừng sớm
+# Linear Search and Early Stopping Conditions
 
-**Tìm kiếm tuyến tính (linear search, sequential search)** lần lượt kiểm tra các phần tử của một dãy để tìm phần tử thỏa điều kiện. Đây là phương pháp tìm kiếm cơ bản, dùng được cả khi dữ liệu chưa sắp xếp và không có cấu trúc chỉ mục hỗ trợ. Sức mạnh của kỹ thuật nằm ở sự đơn giản và tính đúng đắn dễ chứng minh. Tuy nhiên, **dừng vòng lặp ở đâu** ảnh hưởng trực tiếp đến kết quả, số lần kiểm tra và điều kiện áp dụng.
+**Linear search (sequential search)** checks the elements of a sequence one by one to find an element that satisfies a condition. This is a fundamental search method that works even when the data is unsorted and there is no supporting index structure. The strength of this technique lies in its simplicity and easily provable correctness. However, **where the loop stops** directly affects the result, the number of checks, and the conditions under which it applies.
 
-Bài học tập trung vào hai câu hỏi: (1) khi nào được trả kết quả ngay sau khi gặp phần tử phù hợp; (2) khi nào có thể kết luận rằng **không phần tử nào còn lại** có thể phù hợp, từ đó dừng sớm một cách đúng đắn.
+This lesson focuses on two questions: (1) when you can return a result immediately upon encountering a matching element; (2) when you can conclude that **no remaining element** can match, and thus stop early correctly.
 
-**Mục tiêu:** viết được thuật toán tìm vị trí đầu tiên hoặc cuối cùng theo yêu cầu; giải thích bất biến vòng lặp; dùng điều kiện dừng sớm hợp lệ trên dãy có thứ tự; nhận biết các phản ví dụ khi dữ liệu chưa sắp xếp; đếm số phép so sánh và phân tích best/worst/average case; triển khai và kiểm thử bằng Java 17+.
+**Objectives:** write algorithms to find the first or last position as required; explain loop invariants; use valid early stopping conditions on ordered sequences; recognize counterexamples when data is unsorted; count comparisons and analyze best/worst/average cases; implement and test in Java 17+.
 
-## 1. Bài toán tìm kiếm phải quy định chính xác kết quả
+## 1. A search problem must specify the exact result
 
-Cho dãy `a[0], a[1], ..., a[n−1]`, số nguyên `target` và chỉ số **0-based**. Cụm từ “tìm phần tử target” chưa đủ để chọn điểm dừng. Một số hợp đồng phổ biến là:
+Given a sequence `a[0], a[1], ..., a[n−1]`, an integer `target`, and **0-based** indexing. The phrase "find the element target" is not enough to choose a stopping point. Some common contracts are:
 
-| Mục tiêu | Kết quả cần trả về | Có thể dừng khi gặp lần khớp đầu tiên từ trái? |
+| Goal | Return value required | Can we stop at the first match from the left? |
 |---|---|---|
-| Kiểm tra sự tồn tại | `true` nếu có ít nhất một phần tử bằng `target` | **Có** |
-| Tìm chỉ số đầu tiên | Chỉ số nhỏ nhất `i` thỏa `a[i] == target`, nếu không có thì `-1` | **Có** |
-| Tìm một vị trí bất kỳ | Một chỉ số hợp lệ có giá trị khớp, hoặc `-1` | **Có** |
-| Tìm chỉ số cuối cùng | Chỉ số lớn nhất `i` có giá trị khớp, hoặc `-1` | **Không**, nếu quét từ trái trên dãy chưa biết quy luật |
-| Đếm số lần xuất hiện | Số chỉ số `i` có `a[i] == target` | **Không**, nếu chưa loại trừ được những phần tử còn lại |
-| Liệt kê tất cả vị trí | Danh sách mọi chỉ số khớp, theo yêu cầu thứ tự | **Không**, trừ khi có một quy tắc chặn phần còn lại |
+| Check existence | `true` if at least one element equals `target` | **Yes** |
+| Find first index | Smallest index `i` satisfying `a[i] == target`, or `-1` if absent | **Yes** |
+| Find any position | Any valid index with matching value, or `-1` | **Yes** |
+| Find last index | Largest index `i` with matching value, or `-1` | **No**, if scanning from the left on a sequence with no known ordering rule |
+| Count occurrences | Number of indices `i` with `a[i] == target` | **No**, if remaining elements have not been ruled out |
+| List all positions | List of all matching indices, in the required order | **No**, unless there is a rule bounding the rest |
 
-Ví dụ với `a = [8, 3, 9, 3, 6]` và `target = 3`: chỉ số đầu tiên là 1; chỉ số cuối cùng là 3; số lần xuất hiện là 2; một vị trí bất kỳ có thể là 1 hoặc 3. Nếu dừng tại vị trí 1, thuật toán **đúng cho câu hỏi “đầu tiên”** nhưng **sai cho câu hỏi “cuối cùng” hoặc “đếm tất cả”**.
+For example, with `a = [8, 3, 9, 3, 6]` and `target = 3`: the first index is 1; the last index is 3; the count is 2; any position can be 1 or 3. If it stops at index 1, the algorithm is **correct for the "first" question** but **wrong for the "last" or "count all" question**.
 
-Cần làm rõ thêm: mảng rỗng có hợp lệ không? Phần tử có thể trùng không? “Bằng” nghĩa là `==` cho kiểu nguyên, `equals` cho đối tượng hay phép so sánh do đề bài quy định? Nếu không tìm thấy, trả `-1`, `null`, giá trị tùy chọn hay ném ngoại lệ? Ví dụ bên dưới dùng mảng `int[]` và trả `-1` khi không tìm thấy.
+We should also clarify: Is an empty array valid? Can elements repeat? Does "equal" mean `==` for primitive types, `equals` for objects, or a comparison defined by the problem statement? If not found, should it return `-1`, `null`, an optional value, or throw an exception? The examples below use an `int[]` array and return `-1` when not found.
 
-## 2. Thuật toán tìm kiếm tuyến tính cơ bản
+## 2. Basic linear search algorithm
 
-Giả sử `a` là mảng số nguyên không sắp xếp và cần **vị trí xuất hiện đầu tiên** của `target`:
+Suppose `a` is an unsorted integer array and we need the **first occurrence position** of `target`:
 
 ~~~java
 static int firstIndex(int[] a, int target) {
@@ -38,72 +38,72 @@ static int firstIndex(int[] a, int target) {
 }
 ~~~
 
-Đây là phương thức Java minh họa, cần đặt trong một lớp để biên dịch độc lập. Cách hoạt động:
+This is an illustrative Java method that must be placed inside a class to compile standalone. How it works:
 
-1. Duyệt từ chỉ số 0 tới `n−1`.
-2. Mỗi lần kiểm tra, nếu `a[i] == target` thì trả `i` ngay.
-3. Nếu đã kiểm tra hết dãy mà không thấy, trả `-1`.
+1. Traverse from index 0 to `n−1`.
+2. On each check, if `a[i] == target`, return `i` immediately.
+3. If the entire sequence has been checked without finding it, return `-1`.
 
-Khi tìm **chỉ số đầu tiên**, không cần xét phần sau phần tử khớp đầu tiên: mọi vị trí về sau đều có chỉ số lớn hơn `i`, nên không thể cải thiện đáp án “nhỏ nhất”. Đây là **dừng sớm do mục tiêu đã được đáp ứng**, hoàn toàn không cần mảng được sắp xếp.
+When finding the **first index**, there is no need to inspect anything after the first matching element: every subsequent position has an index larger than `i`, so it cannot improve the "smallest" answer. This is **early stopping because the goal has been met**, and it requires no sorting of the array at all.
 
-Đặc điểm quan trọng: thuật toán không yêu cầu giá trị dương, không yêu cầu các phần tử khác nhau, không yêu cầu kích thước lớn hay nhỏ và không đòi hỏi vùng nhớ phụ tăng theo `n`.
+Important properties: the algorithm does not require positive values, does not require distinct elements, does not require a large or small size, and does not require auxiliary memory that grows with `n`.
 
-## 3. Chứng minh tính đúng đắn bằng bất biến vòng lặp
+## 3. Proving correctness with a loop invariant
 
-Với thuật toán tìm vị trí đầu tiên ở trên, bất biến trước lượt kiểm tra tại chỉ số `i` là:
+For the first-position algorithm above, the invariant before the check at index `i` is:
 
-**“Tất cả các phần tử có chỉ số nhỏ hơn i đã được kiểm tra và đều khác target.”**
+**"All elements with index smaller than i have been checked and are all different from target."**
 
-- **Khởi tạo:** khi `i = 0`, chưa có phần tử đứng trước i, nên bất biến đúng.
-- **Duy trì:** nếu `a[i] != target`, việc tăng i thêm 1 bảo đảm toàn bộ các chỉ số nhỏ hơn i mới đều không khớp.
-- **Dừng do tìm thấy:** nếu `a[i] == target`, bất biến chứng minh không có phần tử khớp nào ở vị trí nhỏ hơn i. Trả i vì vậy chính là trả **lần xuất hiện đầu tiên**.
-- **Dừng do hết dãy:** khi `i = n` mà chưa trả về, mọi phần tử đều đã được kiểm tra và đều khác target; trả `-1` là đúng.
+- **Initialization:** when `i = 0`, no element precedes `i`, so the invariant holds.
+- **Maintenance:** if `a[i] != target`, incrementing `i` by 1 guarantees that all indices smaller than the new `i` do not match.
+- **Termination upon finding:** if `a[i] == target`, the invariant proves there is no matching element at any index smaller than `i`. Returning `i` therefore returns the **first occurrence**.
+- **Termination upon exhausting the sequence:** when `i = n` without returning, every element has been checked and differs from target; returning `-1` is correct.
 
-Cấu trúc chứng minh này cũng cho thấy **vì sao dừng ngay khi gặp giá trị lớn hơn target trên dãy chưa sắp xếp là sai**: bất biến chỉ nói gì về phần đã duyệt, không chứng minh được phần chưa duyệt chứa những gì.
+This proof structure also shows **why stopping immediately when encountering a value greater than target on an unsorted sequence is wrong**: the invariant only states facts about the scanned portion, and proves nothing about what the unscanned portion contains.
 
-Ví dụ phản chứng:
+Counterexample:
 
 `a = [10, 2, 7, 3], target = 3`.
 
-Nếu tại `a[0]=10` ta dừng vì `10 > 3`, thuật toán trả `-1`, nhưng `a[3]=3`. Điều kiện “lớn hơn target” chỉ giúp loại trừ phần còn lại khi dữ liệu có **bảo đảm thứ tự thích hợp**.
+If at `a[0]=10` we stop because `10 > 3`, the algorithm returns `-1`, yet `a[3]=3`. The "greater than target" condition only allows ruling out the rest when the data has an **appropriate ordering guarantee**.
 
-## 4. Phân tích chi phí: tốt nhất, xấu nhất và trung bình
+## 4. Cost analysis: best, worst, and average cases
 
-Gọi `n = a.length` và đếm một lần so sánh khóa khi thực hiện `a[i] == target`.
+Let `n = a.length` and count one key comparison when executing `a[i] == target`.
 
-| Tình huống | Số lần so sánh khóa | Thời gian theo mô hình RAM |
+| Case | Number of key comparisons | Time in RAM model |
 |---|---:|---|
-| Mảng rỗng `n=0` | 0 | Θ(1) cho lời gọi và trả kết quả |
-| Có `target` ngay tại chỉ số 0, `n>0` | 1 | Θ(1) |
-| Lần xuất hiện đầu tiên ở chỉ số `k` | `k+1` | Θ(k+1) |
-| Không có `target` | `n` | Θ(n) khi `n>0` |
-| Chỉ xuất hiện ở vị trí cuối | `n` | Θ(n) |
+| Empty array `n=0` | 0 | Θ(1) for the call and return |
+| `target` at index 0, `n>0` | 1 | Θ(1) |
+| First occurrence at index `k` | `k+1` | Θ(k+1) |
+| `target` absent | `n` | Θ(n) when `n>0` |
+| Appears only at the last position | `n` | Θ(n) |
 
-**Best case:** với `n>0` và target ở vị trí đầu, chỉ cần một phép so sánh, nên Θ(1).
+**Best case:** with `n>0` and target at the first position, only one comparison is needed, so Θ(1).
 
-**Worst case:** target vắng mặt hoặc xuất hiện lần đầu ở cuối dãy, phải kiểm tra n phần tử, nên Θ(n).
+**Worst case:** target is absent or first appears at the end of the sequence, requiring checks of all n elements, so Θ(n).
 
-**Average case:** phải có **giả thiết phân bố đầu vào**. Chẳng hạn target chắc chắn xuất hiện đúng một lần và vị trí của nó phân bố đều trên `0..n−1`, số phép so sánh kỳ vọng là:
+**Average case:** requires an **input distribution assumption**. For example, if target is guaranteed to appear exactly once and its position is uniformly distributed over `0..n−1`, the expected number of comparisons is:
 
 `E[C] = (1 + 2 + ... + n)/n = (n+1)/2 = Θ(n)`.
 
-Nếu có xác suất không tìm thấy, có thể xuất hiện nhiều lần hoặc xác suất các vị trí không đều nhau, giá trị kỳ vọng cần tính lại. Không nên nói “trung bình là n/2” mà không đưa giả thiết.
+If there is a probability of not finding it, multiple occurrences are possible, or position probabilities are not uniform, the expected value must be recalculated. Do not say "on average it is n/2" without stating the assumption.
 
-**Không nhầm O(n) với luôn chạy n lần:** O(n) là cận trên tiệm cận. Dừng sớm giúp giảm số phép kiểm tra trên nhiều đầu vào và có thể cải thiện hiệu năng thực tế, nhưng **không biến worst-case từ O(n) thành O(1)**.
+**Do not confuse O(n) with always running n times:** O(n) is an asymptotic upper bound. Early stopping reduces the number of checks on many inputs and can improve practical performance, but **it does not turn the worst case from O(n) into O(1)**.
 
-Về bộ nhớ phụ, thuật toán chỉ lưu một biến chỉ số và tham số, nên **Θ(1)**. Nếu đầu vào được truyền dưới dạng mảng đã tồn tại, không tính bộ nhớ của mảng gốc vào bộ nhớ phụ.
+In terms of auxiliary space, the algorithm stores only an index variable and parameters, so **Θ(1)**. When the input is passed as an existing array, the memory of the original array is not counted toward auxiliary space.
 
-## 5. Dừng sớm khi tìm thấy: điều kiện thuộc về mục tiêu
+## 5. Early stopping upon finding: goal-dependent conditions
 
-**Điều kiện thứ nhất:** phần tử hiện tại đã cung cấp một đáp án đủ để kết thúc công việc.
+**First condition:** the current element already provides an answer sufficient to finish the job.
 
-- Tìm **sự tồn tại**: chỉ cần một phần tử khớp.
-- Tìm **chỉ số đầu tiên**: khi duyệt từ trái sang phải, chỉ số khớp đầu tiên là nhỏ nhất.
-- Tìm **chỉ số cuối cùng**: khi duyệt từ phải sang trái, chỉ số khớp đầu tiên gặp theo hướng đó là lớn nhất.
-- Tìm **bất kỳ** vị trí thỏa điều kiện: có thể trả ngay khi gặp một vị trí phù hợp.
-- Tìm **giá trị tối ưu** (ví dụ nhỏ nhất/lớn nhất) hoặc **tất cả** kết quả: việc thấy một ứng viên chưa chắc đủ, trừ khi có chứng minh rằng nó đã tối ưu hoặc không còn ứng viên khác.
+- Finding **existence**: only one matching element is needed.
+- Finding **first index**: when traversing left to right, the first matching index is the smallest.
+- Finding **last index**: when traversing right to left, the first matching index encountered in that direction is the largest.
+- Finding **any** position satisfying the condition: can return immediately upon encountering a suitable position.
+- Finding an **optimal value** (e.g., minimum/maximum) or **all** results: seeing one candidate is not necessarily enough, unless there is a proof that it is already optimal or no other candidates remain.
 
-Ví dụ tìm chỉ số cuối cùng trên mảng chưa sắp xếp bằng cách đi từ phải sang trái:
+Example of finding the last index on an unsorted array by going from right to left:
 
 ~~~java
 static int lastIndex(int[] a, int target) {
@@ -116,17 +116,17 @@ static int lastIndex(int[] a, int target) {
 }
 ~~~
 
-Dù dữ liệu không sắp xếp, cách quét ngược vẫn bảo đảm vị trí đầu tiên khớp khi quét từ phải có **chỉ số lớn nhất**. Nếu một đề bài bắt buộc duyệt theo luồng chỉ tiến (không thể quay ngược), phải lưu vị trí khớp mới nhất và tiếp tục đọc tới cuối để tìm “cuối cùng”.
+Even if the data is unsorted, scanning backward guarantees that the first matching position when scanning from the right has the **largest index**. If a problem forces forward-only streaming traversal (cannot go backward), we must store the latest matching position and continue reading to the end to find the "last" one.
 
-Cùng một lệnh `return` là đúng hay sai phụ thuộc vào **định nghĩa kết quả cần trả**, không đơn thuần vào việc điều kiện `a[i] == target` đã đúng.
+Whether the exact same `return` statement is right or wrong depends on the **definition of the required return value**, not merely on whether `a[i] == target` is true.
 
-## 6. Dừng sớm nhờ dãy đã sắp xếp tăng dần
+## 6. Early stopping thanks to an ascending sorted sequence
 
-Giả sử đặc tả bảo đảm mảng đã sắp xếp theo **thứ tự không giảm**:
+Suppose the specification guarantees the array is sorted in **nondecreasing order**:
 
 `a[0] ≤ a[1] ≤ ... ≤ a[n−1]`.
 
-Tìm lần xuất hiện đầu tiên của target bằng quét từ trái sang phải:
+Find the first occurrence of target by scanning from left to right:
 
 ~~~java
 static int firstIndexSorted(int[] a, int target) {
@@ -142,38 +142,38 @@ static int firstIndexSorted(int[] a, int target) {
 }
 ~~~
 
-Đây cũng là phương thức minh họa đặt trong một lớp Java. Ngoài dừng khi đã tìm thấy, thuật toán dừng sớm khi **`a[i] > target`**. Tại sao hợp lệ?
+This is also an illustrative method placed in a Java class. Besides stopping when found, the algorithm stops early when **`a[i] > target`**. Why is this valid?
 
-Do mảng không giảm, với mọi `j > i` ta có `a[j] ≥ a[i] > target`. Vậy **không vị trí còn lại nào có thể bằng target**, nên trả `-1` là đúng.
+Because the array is nondecreasing, for every `j > i` we have `a[j] ≥ a[i] > target`. Thus **no remaining position can equal target**, so returning `-1` is correct.
 
-Nhìn dưới góc độ bất biến, phần đã duyệt không chứa target; khi gặp phần tử lớn hơn target thì **cả phần chưa duyệt cũng được chứng minh là không chứa target**. Chính chứng minh bổ sung này cho phép dừng trước khi tới cuối mảng.
+Seen through the invariant, the scanned part does not contain target; upon encountering an element greater than target, **the entire unscanned part is also proven not to contain target**. This additional proof allows stopping before reaching the end of the array.
 
-### Ví dụ có trùng lặp
+### Example with duplicates
 
 `a = [1, 3, 3, 3, 6, 8]`:
 
-- Tìm `target = 3`: so sánh lần lượt 1, 3; gặp 3 tại chỉ số 1 thì trả 1, chính là **vị trí đầu tiên**.
-- Tìm `target = 4`: so sánh 1, 3, 3, 3, 6; gặp 6 > 4 thì có thể dừng, trả -1. Không cần kiểm tra 8.
-- Tìm `target = 0`: gặp phần tử đầu tiên 1 > 0, trả -1 sau **một** lần so sánh.
-- Tìm `target = 9`: không có phần tử nào vượt 9, phải đi hết sáu phần tử, trả -1.
+- Search `target = 3`: compares 1, 3 in turn; encounters 3 at index 1 and returns 1, which is the **first position**.
+- Search `target = 4`: compares 1, 3, 3, 3, 6; encounters 6 > 4 and can stop, returning -1. No need to check 8.
+- Search `target = 0`: encounters first element 1 > 0, returns -1 after **one** comparison.
+- Search `target = 9`: no element exceeds 9, must traverse all six elements, returns -1.
 
-Lưu ý quan trọng: **dừng sớm trên mảng sắp xếp không đổi worst-case Θ(n)**. Nếu target lớn hơn mọi phần tử hoặc xuất hiện cuối mảng, vẫn phải duyệt hết n phần tử.
+Important note: **early stopping on a sorted array does not change the worst-case Θ(n)**. If target is greater than all elements or appears at the end of the array, it still must check all n elements.
 
-### Mảng giảm dần thì điều kiện đảo lại
+### Descending array reverses the condition
 
-Nếu `a[0] ≥ a[1] ≥ ... ≥ a[n−1]` và duyệt từ trái qua phải để tìm target, có thể kết luận phần còn lại không khớp khi gặp **`a[i] < target`**, bởi tất cả phần sau đều không lớn hơn `a[i]`. Dùng `a[i] > target` như với mảng tăng dần sẽ sai.
+If `a[0] ≥ a[1] ≥ ... ≥ a[n−1]` and we traverse left to right to find target, we can conclude the rest cannot match when encountering **`a[i] < target`**, because all subsequent elements are no greater than `a[i]`. Using `a[i] > target` as for an ascending array would be wrong.
 
-### Đừng nhầm `>=` với `>`
+### Do not confuse `>=` with `>`
 
-Nếu code kiểm tra `if (a[i] >= target) break;` **trước** điều kiện bằng nhau, nó sẽ bỏ lỡ chính phần tử target. Với thuật toán tìm vị trí, phải xét bằng nhau trước rồi mới xét điều kiện loại trừ. Có thể viết một nhánh gộp `if (a[i] >= target) return a[i] == target ? i : -1;`, nhưng cách tách hai điều kiện thường dễ đọc và kiểm chứng hơn.
+If the code checks `if (a[i] >= target) break;` **before** the equality condition, it will miss target itself. For a position-finding algorithm, equality must be checked first, then the exclusion condition. One could write a combined branch `if (a[i] >= target) return a[i] == target ? i : -1;`, though separating the two conditions is usually easier to read and verify.
 
-## 7. Tìm lần xuất hiện cuối cùng trên mảng tăng dần
+## 7. Finding the last occurrence in an ascending array
 
-Khi có phần tử trùng nhau, tìm lần cuối không thể trả ngay khi quét từ trái và gặp target lần đầu. Có hai cách đúng:
+When there are duplicate elements, finding the last occurrence cannot return immediately upon scanning from the left and seeing target for the first time. There are two correct ways:
 
-**Cách 1: quét từ trái, ghi nhận vị trí khớp mới nhất.** Khi gặp phần tử lớn hơn target, có thể dừng do dãy tăng dần. Nếu số lượng target có thể lớn, phải đi qua các phần tử bằng target để biết vị trí cuối.
+**Method 1: scan from the left, recording the most recent matching index.** Upon encountering an element greater than target, it can stop due to the ascending order. If the number of targets can be large, it must walk past all elements equal to target to know the last position.
 
-**Cách 2: quét từ phải sang trái và trả ngay khi gặp target.** Do đi từ chỉ số lớn về nhỏ, đây chính là vị trí cuối. Có thể dừng sớm nếu gặp phần tử **nhỏ hơn** target, vì các phần tử còn lại ở phía trái cũng không lớn hơn phần tử vừa gặp:
+**Method 2: scan from right to left and return immediately upon seeing target.** Since it moves from larger to smaller indices, this is the last position. It can stop early if it encounters an element **smaller than** target, because all remaining elements to the left are no larger than the element just seen:
 
 ~~~java
 static int lastIndexSorted(int[] a, int target) {
@@ -189,43 +189,43 @@ static int lastIndexSorted(int[] a, int target) {
 }
 ~~~
 
-Với `[1,3,3,3,6,8]` và target 3, quét ngược so sánh 8, 6, 3; trả chỉ số 3 sau ba lượt. Nếu target 4, quét 8, 6, 3 rồi dừng khi 3 < 4, trả -1.
+With `[1,3,3,3,6,8]` and target 3, backward scanning compares 8, 6, 3; returns index 3 after three steps. If target is 4, it scans 8, 6, 3 and stops when 3 < 4, returning -1.
 
-Sự khác biệt giữa “lần đầu” và “lần cuối” cho thấy **hướng duyệt cũng là một yếu tố của điều kiện dừng sớm**.
+The difference between "first" and "last" shows that **traversal direction is also an aspect of the early stopping condition**.
 
-## 8. Khi nào hoàn toàn không được dùng dừng sớm theo giá trị?
+## 8. When must value-based early stopping NEVER be used?
 
-Mọi quy tắc loại trừ cần dựa trên **bảo đảm về các phần tử chưa xem**. Các tình huống sau không đủ điều kiện:
+Every exclusion rule must rest on a **guarantee about the unseen elements**. The following situations do not qualify:
 
-1. **Dãy chưa sắp xếp:** gặp số lớn hơn target không chứng minh các số về sau cũng lớn. Phản ví dụ `[10,2,7,3]`, target 3.
-2. **Chỉ một đoạn con được sắp xếp:** gặp số vượt target trong đoạn đầu không suy ra những đoạn sau cũng có thứ tự tương ứng.
-3. **Thứ tự sắp xếp không khớp kiểu so sánh tìm kiếm:** ví dụ dãy đã sắp theo một comparator phân biệt dấu nhưng tìm theo comparator không phân biệt dấu; quy tắc `>` có thể không còn đúng theo tiêu chí đang tìm.
-4. **Dữ liệu thay đổi trong lúc duyệt:** nếu các phần tử được thêm, sửa hoặc hoán đổi mà không duy trì điều kiện thứ tự, chứng minh dựa trên dãy không đổi không áp dụng được.
-5. **Mục tiêu cần toàn bộ vị trí hoặc số lần xuất hiện:** dừng ngay sau khi thấy một vị trí khớp không đáp ứng yêu cầu.
-6. **Điều kiện so sánh không có tính bắc cầu hoặc không ổn định:** nếu cách so sánh có side effect hoặc trả kết quả thay đổi theo thời điểm, không thể áp dụng suy luận từ thứ tự một cách tùy tiện.
+1. **Unsorted sequence:** seeing a number larger than target does not prove subsequent numbers are also large. Counterexample `[10,2,7,3]`, target 3.
+2. **Only a subarray is sorted:** seeing a value exceeding target in the first segment does not imply later segments follow the corresponding order.
+3. **Sort order does not match the search comparator:** e.g., the sequence is sorted by a signed comparator but searched with an unsigned comparator; the `>` rule may no longer hold under the search criterion.
+4. **Data mutates during traversal:** if elements are added, modified, or swapped without preserving the ordering condition, proofs assuming an immutable sequence do not apply.
+5. **Goal requires all positions or the occurrence count:** stopping right after seeing one matching index does not satisfy the requirement.
+6. **Comparison condition is non-transitive or unstable:** if the comparison has side effects or returns results that change over time, ordering-based deductions cannot be applied arbitrarily.
 
-Với một luồng dữ liệu chưa sắp xếp, chỉ việc đã đọc `k` phần tử không cho biết gì chắc chắn về phần còn lại. Để chứng minh không có target, trong trường hợp xấu nhất **phải kiểm tra toàn bộ**. Đây là lý do tính đúng đắn và cận xấu nhất Θ(n) của tìm kiếm tuyến tính có liên hệ trực tiếp.
+With an unsorted data stream, merely having read `k` elements tells you nothing certain about the rest. To prove target is absent, in the worst case **all elements must be checked**. This is why the correctness and the Θ(n) worst-case bound of linear search are directly linked.
 
-### Bất biến tổng quát của dừng sớm
+### General invariant of early stopping
 
-Mọi phép dừng sớm đều cần một trong hai chứng minh:
+Every early stop requires one of two proofs:
 
-- **Đã đủ lời giải:** câu trả lời hiện tại thỏa hợp đồng và không cần thông tin nào từ phần còn lại để kết luận.
-- **Đã loại trừ mọi ứng viên còn lại:** một bất biến, cận trên/cận dưới, thứ tự hoặc điều kiện đơn điệu chứng minh tất cả phần chưa xử lý không thể thay đổi đáp án.
+- **Sufficient solution found:** the current answer satisfies the contract and needs no information from the remaining elements to conclude.
+- **All remaining candidates eliminated:** an invariant, upper/lower bound, ordering, or monotonicity condition proves that all unprocessed elements cannot alter the answer.
 
-Nếu không chỉ ra được ít nhất một chứng minh như trên, “dừng khi thấy có vẻ không còn đáp án” chỉ là phỏng đoán.
+If at least one such proof cannot be demonstrated, "stopping when it looks like no answer remains" is just guesswork.
 
-## 9. Java 17+ hoàn chỉnh: đếm số phép so sánh và dừng sớm
+## 9. Complete Java 17+: counting comparisons and early stopping
 
-Chương trình sử dụng `record` (hỗ trợ trong Java 17) để trả cả **chỉ số tìm thấy** và **số lần so sánh phần tử với khóa**. Bộ đếm không tính điều kiện vòng lặp, tạo đối tượng, phép gán hay việc in kết quả.
+The program uses a `record` (supported in Java 17) to return both the **found index** and the **number of element-to-key comparisons**. The counter does not include loop conditions, object creation, assignments, or printing results.
 
-- `firstAnywhere`: mảng bất kỳ, tìm vị trí đầu tiên.
-- `firstSortedAscending`: mảng tăng không nghiêm ngặt, tìm vị trí đầu tiên và dừng nếu giá trị đã lớn hơn target.
-- `lastSortedAscending`: mảng tăng không nghiêm ngặt, tìm vị trí cuối bằng quét từ phải.
-- Cả ba hàm chấp nhận mảng rỗng và trả `index = -1` nếu không thấy.
-- Hai hàm có chữ `Sorted` **yêu cầu dữ liệu đầu vào đã sắp xếp không giảm**; chúng không tự sắp xếp và không tự kiểm tra tính có thứ tự.
+- `firstAnywhere`: arbitrary array, finds the first position.
+- `firstSortedAscending`: nondecreasing array, finds the first position and stops if a value is already greater than target.
+- `lastSortedAscending`: nondecreasing array, finds the last position by scanning from the right.
+- All three methods accept an empty array and return `index = -1` if not found.
+- The two methods with `Sorted` in their names **require the input data to be sorted nondecreasingly**; they do not sort it or verify orderedness themselves.
 
-Lưu tệp **`LinearSearchEarlyStop.java`**:
+Save the file **`LinearSearchEarlyStop.java`**:
 
 ~~~java
 public final class LinearSearchEarlyStop {
@@ -296,14 +296,14 @@ public final class LinearSearchEarlyStop {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac LinearSearchEarlyStop.java
 java LinearSearchEarlyStop
 ~~~
 
-Kết quả chuẩn:
+Exact output:
 
 ~~~text
 Unsorted first 3: index=1, comparisons=2
@@ -316,29 +316,29 @@ Sorted last missing 4: index=-1, comparisons=3
 Empty array: index=-1, comparisons=0
 ~~~
 
-**Kiểm tra bằng tay:**
+**Manual check:**
 
-- `unsorted=[8,3,9,3,6]`: lần đầu gặp 3 ở chỉ số 1 sau 2 lần kiểm tra; 7 vắng mặt nên cần 5 lần.
-- `sorted=[1,3,3,3,6,8]`: target 4 khiến quét trái kiểm tra 1, 3, 3, 3, 6 rồi dừng, tức 5 lần; không cần xem 8. Target 0 dừng ngay ở 1 sau 1 lần.
-- Tìm lần cuối của 3 bằng quét phải: kiểm tra 8, 6, 3; trả chỉ số 3 sau 3 lần.
-- Tìm lần cuối của 4 bằng quét phải: kiểm tra 8, 6, 3; gặp 3 < 4 rồi dừng, trả -1 sau 3 lần.
-- Mảng rỗng không thực hiện thân vòng lặp, trả -1 với 0 lần so sánh khóa.
+- `unsorted=[8,3,9,3,6]`: first encounters 3 at index 1 after 2 checks; 7 is absent so 5 checks are needed.
+- `sorted=[1,3,3,3,6,8]`: target 4 causes left scan to check 1, 3, 3, 3, 6 and stop, i.e., 5 checks; no need to inspect 8. Target 0 stops immediately at 1 after 1 check.
+- Finding the last occurrence of 3 by right scan: checks 8, 6, 3; returns index 3 after 3 checks.
+- Finding the last occurrence of 4 by right scan: checks 8, 6, 3; encounters 3 < 4 and stops, returning -1 after 3 checks.
+- Empty array does not execute the loop body, returning -1 with 0 key comparisons.
 
-**Phân tích:** mọi phương thức dùng O(1) bộ nhớ phụ và có thời gian O(n) trường hợp xấu, do mỗi phần tử được kiểm tra nhiều nhất một lần. Điều kiện dừng sớm làm giảm số lần so sánh với những đầu vào phù hợp nhưng không làm mất trường hợp xấu tuyến tính.
+**Analysis:** every method uses O(1) auxiliary space and has O(n) worst-case time, since each element is checked at most once. Early stopping reduces the number of comparisons on suitable inputs but does not eliminate the linear worst case.
 
-## 10. Tìm kiếm trên `List`, chuỗi và các phần tử không phải `int`
+## 10. Searching on `List`, strings, and non-`int` elements
 
-Mẫu thuật toán tuyến tính áp dụng cho nhiều kiểu dữ liệu, nhưng **chi phí một lần truy cập hoặc so sánh có thể khác**.
+The linear algorithm pattern applies to many data types, but **the cost of a single access or comparison can differ**.
 
-### 10.1. Mảng và `ArrayList`
+### 10.1. Arrays and `ArrayList`
 
-Với `int[]` hoặc `ArrayList<E>`, truy cập theo chỉ số hợp lệ được xem O(1). Vòng lặp `for (int i = 0; i < n; i++)` cùng phép `a[i]`/`list.get(i)` vì vậy có thể cho O(n) thời gian nếu mỗi phép so sánh là O(1).
+For `int[]` or `ArrayList<E>`, access by a valid index is considered O(1). The loop `for (int i = 0; i < n; i++)` with `a[i]`/`list.get(i)` can therefore achieve O(n) time if each comparison is O(1).
 
-`ArrayList.contains(x)` hoặc `indexOf(x)` thực hiện tìm kiếm dựa trên so sánh bằng nhau; trường hợp xấu là O(n). `indexOf` trả vị trí đầu tiên hoặc -1. Nếu cần tự định nghĩa điều kiện dừng theo thứ tự và có bảo đảm sorted phù hợp, một vòng quét rõ ràng cho phép chứng minh hành vi hơn.
+`ArrayList.contains(x)` or `indexOf(x)` performs equality-based search; the worst case is O(n). `indexOf` returns the first index or -1. If you need to define a custom order-based stopping condition with a suitable sorted guarantee, an explicit scan loop makes it easier to prove the behavior.
 
-### 10.2. `LinkedList` và `Iterable`
+### 10.2. `LinkedList` and `Iterable`
 
-`LinkedList.get(i)` tìm nút theo vị trí, có thể mất O(n) một lần. Nếu gọi `get(i)` trong vòng lặp từ `i=0` tới `n-1`, tổng chi phí có thể lên tới **Θ(n²)**. Để duyệt tuyến tính, dùng iterator hoặc vòng `for-each`:
+`LinkedList.get(i)` locates a node by position, which can take O(n) per call. Calling `get(i)` inside a loop from `i=0` to `n-1` can push the total cost up to **Θ(n²)**. For linear traversal, use an iterator or a `for-each` loop:
 
 ~~~java
 int index = 0;
@@ -351,90 +351,90 @@ for (Integer value : values) {
 return -1;
 ~~~
 
-Đây là đoạn mã minh họa trong **phương thức có tham số `Iterable<Integer> values` và `int target`**, trả kiểu `int`; không phải một lớp độc lập. Với `LinkedList` và phép so sánh hằng số, duyệt bằng iterator tốn O(n) ở trường hợp xấu.
+This is an illustrative snippet inside a **method with parameters `Iterable<Integer> values` and `int target`**, returning `int`; it is not a standalone class. With `LinkedList` and constant-time comparisons, iterator traversal takes O(n) in the worst case.
 
-Nếu muốn dừng sớm dựa trên thứ tự cho `LinkedList`, vẫn có thể quét iterator và dừng khi giá trị vượt ngưỡng. Nhưng dữ liệu liên kết không có truy cập ngẫu nhiên O(1), nên ưu thế của tìm kiếm nhị phân theo chỉ số trên mảng không tự chuyển sang nó.
+If you want order-based early stopping for `LinkedList`, you can still scan with an iterator and stop when the value passes the threshold. However, linked structures lack O(1) random access, so the advantage of index-based binary search on arrays does not carry over automatically.
 
-### 10.3. `String` và đối tượng
+### 10.3. `String` and objects
 
-Với mảng `String[]`, `a[i].equals(target)` có thể phải so sánh nhiều ký tự; nếu độ dài lớn nhất của chuỗi là L, một phép bằng nhau có thể tốn O(L) trong trường hợp xấu, dẫn tới thời gian O(nL) cho quét n chuỗi. Ngoài ra, nếu các phần tử có thể `null`, phải kiểm tra null hoặc dùng cách so sánh an toàn phù hợp.
+For a `String[]` array, `a[i].equals(target)` may have to compare many characters; if the maximum string length is L, one equality check can take O(L) in the worst case, leading to O(nL) time to scan n strings. Additionally, if elements can be `null`, you must check for null or use an appropriate null-safe comparison.
 
-Với dữ liệu đối tượng có `Comparator`, thứ tự dùng để sắp xếp và thứ tự dùng để dừng sớm phải **phù hợp với cùng một comparator**. Nếu comparator coi hai khóa tương đương nhưng `equals` phân biệt chúng, cần định nghĩa rõ thế nào mới là “tìm thấy”; không mặc định hai quan hệ giống nhau.
+For object data with a `Comparator`, the order used for sorting and the order used for early stopping must **match the same comparator**. If the comparator treats two keys as equivalent while `equals` distinguishes them, you must define clearly what counts as "found"; do not assume the two relations are identical.
 
-Đối với `String`, số “ký tự” có thể đo bằng đơn vị mã UTF-16, code point hay cụm ký tự hiển thị; lựa chọn phép so sánh và chi phí phải phù hợp yêu cầu thực tế.
+For `String`, the count of "characters" can be measured in UTF-16 code units, code points, or grapheme clusters; the choice of comparison and its cost must match practical requirements.
 
-## 11. Có nên sắp xếp trước để dừng sớm?
+## 11. Should we sort first in order to stop early?
 
-Nếu mảng ban đầu chưa sắp xếp, sắp xếp nó có thể giúp loại trừ sớm bằng thứ tự, nhưng phải tính **chi phí và sự thay đổi dữ liệu**:
+If the array is initially unsorted, sorting it enables order-based early elimination, but you must account for **the cost and mutation of data**:
 
-- Sắp xếp mảng `int[]` bằng một thuật toán thông thường có thể mất O(n log n) thời gian; `Arrays.sort(int[])` cung cấp một cách triển khai sắp xếp chuẩn nhưng chi phí chính xác tùy thuật toán và phân bố dữ liệu. Không nên bỏ qua bước sắp xếp khi so sánh tổng chi phí.
-- Sau khi sắp xếp, thứ tự phần tử đã thay đổi, nên **chỉ số tìm được trong mảng đã sắp xếp không còn là chỉ số ban đầu**. Nếu bài yêu cầu chỉ số gốc, phải duy trì ánh xạ hoặc chọn cách khác.
-- Với **một lần tìm kiếm**, quét tuyến tính O(n) thường đơn giản hơn sắp xếp rồi tìm.
-- Với **nhiều truy vấn trên mảng đã sắp xếp và cho phép truy cập ngẫu nhiên**, tìm kiếm nhị phân có cận trường hợp xấu O(log n) cho việc xác định có/không có khóa. Nếu cần lần đầu/lần cuối khi có trùng, hãy dùng biến thể lower bound/upper bound với chứng minh điều kiện biên.
-- Nếu chỉ cần một lần đọc dữ liệu dạng luồng, tìm kiếm tuyến tính có thể xử lý từng phần tử ngay khi xuất hiện, không cần giữ toàn bộ mảng hoặc sắp xếp trước.
+- Sorting an `int[]` array with a standard comparison sort can take O(n log n) time; `Arrays.sort(int[])` provides a standard sorting implementation, though exact cost depends on the algorithm and data distribution. Do not omit the sorting step when comparing total cost.
+- After sorting, element positions have changed, so **an index found in the sorted array is no longer the original index**. If the problem requires original indices, you must maintain a mapping or choose another approach.
+- For **a single search**, an O(n) linear scan is usually simpler than sorting first and then searching.
+- For **many queries on a sorted array that supports random access**, binary search has an O(log n) worst-case bound for determining key presence/absence. If you need first/last with duplicates, use lower bound/upper bound variants with boundary-condition proofs.
+- If only a single pass over streaming data is needed, linear search can process each element as it arrives without holding the whole array or sorting beforehand.
 
-Tìm kiếm tuyến tính với dừng sớm do thứ tự vẫn có thể hữu ích cho dãy nhỏ, dữ liệu đang được duyệt tuần tự hoặc khi phần tử phù hợp có khả năng ở gần đầu. Tuy nhiên, **nó không thay thế lợi thế tiệm cận của tìm kiếm nhị phân** khi dữ liệu được lưu để truy cập ngẫu nhiên và đã được sắp xếp.
+Linear search with order-based early stopping can still be useful for small sequences, sequentially traversed data, or when matching elements are likely near the front. However, **it does not replace the asymptotic advantage of binary search** when data is stored for random access and already sorted.
 
-## 12. Tìm kiếm theo điều kiện và ranh giới của dừng sớm
+## 12. Predicate search and the boundary of early stopping
 
-Trong nhiều bài toán, mục tiêu không phải tìm một số bằng target mà tìm **phần tử đầu tiên thỏa vị từ P(x)**, ví dụ:
+In many problems, the goal is not finding a number equal to target, but finding **the first element satisfying predicate P(x)**, for example:
 
-- Nhân viên đầu tiên có điểm đánh giá vượt một ngưỡng.
-- Giao dịch đầu tiên có trạng thái hợp lệ.
-- Phần tử đầu tiên có giá trị chẵn.
-- Sự kiện đầu tiên thỏa điều kiện thời gian.
+- The first employee with an evaluation score above a threshold.
+- The first transaction with a valid status.
+- The first element with an even value.
+- The first event satisfying a time condition.
 
-Nếu mục tiêu là **chỉ số đầu tiên**, có thể quét từ trái và trả ngay khi P(a[i]) đúng, **không cần P đơn điệu**.
+If the goal is the **first index**, we can scan from the left and return as soon as P(a[i]) is true, **without needing P to be monotonic**.
 
-Nhưng nếu muốn dừng và kết luận “về sau sẽ không có phần tử thỏa P”, phải có chứng minh độc lập. Ví dụ, dãy đã sắp xếp không giảm theo giá trị, vị từ cần tìm là “`a[i] == target`”, khi `a[i] > target` thì không phần tử nào sau đó thỏa. Ngược lại, với vị từ “a[i] là số chẵn”, việc gặp một số lẻ trong mảng tăng dần **không** nói rằng các số sau cũng lẻ. Không được dừng dựa trên dấu hiệu không có tính đơn điệu.
+However, if we want to stop and conclude "no element after this will satisfy P", an independent proof is required. For instance, if a sequence is sorted nondecreasingly by value and the predicate is "`a[i] == target`", when `a[i] > target` no subsequent element can satisfy it. Conversely, for the predicate "a[i] is even", encountering an odd number in an ascending array does **not** mean subsequent numbers are also odd. Never stop based on a non-monotonic signal.
 
-Một cách diễn đạt tổng quát: giả sử tại thời điểm i ta có tập ứng viên còn lại S. Chỉ được loại bỏ toàn bộ S nếu bất biến/cận đảm bảo **mọi phần tử trong S đều không thể thay đổi kết quả yêu cầu**. Điều này là nền tảng của các kỹ thuật cắt tỉa (pruning) phức tạp hơn, nhưng ở tìm kiếm tuyến tính cần ghi cụ thể lý do loại bỏ.
+In general terms: suppose at step i the remaining candidate set is S. You may discard all of S only if an invariant/bound guarantees **no element in S can change the required result**. This is the foundation of more complex pruning techniques, but in linear search the reason for elimination must be stated explicitly.
 
-## 13. Kiểm thử biên và phản ví dụ cho điều kiện dừng
+## 13. Boundary tests and counterexamples for stopping conditions
 
-| Trường hợp | Mảng và target | Kết quả cần kiểm tra |
+| Case | Array and target | Result to verify |
 |---|---|---|
-| Dãy rỗng | `[], target=5` | Trả -1, 0 so sánh |
-| Một phần tử khớp | `[5], target=5` | Trả 0 |
-| Một phần tử không khớp | `[5], target=3` | Trả -1 |
-| Khớp ở đầu | `[3,8,2], target=3` | Lần đầu là chỉ số 0, dừng sau 1 lần |
-| Khớp ở cuối | `[8,2,3], target=3` | Lần đầu là chỉ số 2, phải xét cả mảng |
-| Nhiều phần tử trùng | `[3,2,3,3], target=3` | Lần đầu 0, lần cuối 3 |
-| Không tìm thấy | `[1,4,7], target=5` | Trả -1 |
-| Mảng tăng, target nhỏ hơn đầu | `[2,5,8], target=1` | Có thể dừng sau 1 lần |
-| Mảng tăng, target giữa hai giá trị | `[2,5,8], target=6` | Có thể dừng ở giá trị 8 |
-| Mảng tăng, target lớn hơn tất cả | `[2,5,8], target=10` | Kiểm tra cả 3 phần tử, trả -1 |
-| Mảng giảm | `[9,6,4], target=5` | Có thể dừng khi gặp 4 < 5 |
-| Phản ví dụ cho giả định sorted | `[10,2,7,3], target=3` | Quét không sắp xếp phải trả 3; cấm dừng ở 10 |
-| Số âm và số 0 | `[-7,-2,0,3], target=-2` | Tìm thấy ở chỉ số 1; so sánh bình thường |
-| Tìm lần cuối trên mảng tăng | `[1,3,3,3,6], target=3` | Trả chỉ số 3, không trả 1 |
+| Empty sequence | `[], target=5` | Returns -1, 0 comparisons |
+| Single matching element | `[5], target=5` | Returns 0 |
+| Single non-matching element | `[5], target=3` | Returns -1 |
+| Match at start | `[3,8,2], target=3` | First is index 0, stops after 1 check |
+| Match at end | `[8,2,3], target=3` | First is index 2, must inspect whole array |
+| Multiple duplicates | `[3,2,3,3], target=3` | First 0, last 3 |
+| Not found | `[1,4,7], target=5` | Returns -1 |
+| Ascending, target smaller than start | `[2,5,8], target=1` | Can stop after 1 check |
+| Ascending, target between two values | `[2,5,8], target=6` | Can stop at value 8 |
+| Ascending, target larger than all | `[2,5,8], target=10` | Checks all 3 elements, returns -1 |
+| Descending | `[9,6,4], target=5` | Can stop upon seeing 4 < 5 |
+| Counterexample to sorted assumption | `[10,2,7,3], target=3` | Unsorted scan must return 3; must not stop at 10 |
+| Negative numbers and zero | `[-7,-2,0,3], target=-2` | Found at index 1; normal comparison |
+| Last occurrence on ascending array | `[1,3,3,3,6], target=3` | Returns index 3, not 1 |
 
-Đối với dãy nhỏ, có thể kiểm thử đối chiếu với lời giải tham chiếu: duyệt hết mảng để lấy chỉ số đầu/ cuối và đếm tất cả giá trị khớp. Với các phép dừng sớm **chỉ hợp lệ trên dãy sắp xếp**, hãy sinh mảng ngẫu nhiên rồi **sắp xếp trước khi kiểm thử**. Đồng thời dùng một phản ví dụ chưa sắp xếp để đảm bảo người đọc hiểu rõ tiền điều kiện.
+For small sequences, you can cross-check against a reference solution: scan the entire array to obtain first/last indices and count all matching values. For early-stopping variants **valid only on sorted sequences**, generate random arrays and **sort them before testing**. Also include an unsorted counterexample so readers clearly understand the precondition.
 
-## 14. Những sai lầm phổ biến
+## 14. Common mistakes
 
-1. **Dừng khi `a[i] > target` trên mảng chưa sắp xếp:** không thể loại trừ phần sau. Chỉ dùng khi có bảo đảm sắp xếp không giảm đúng theo phép so sánh.
-2. **Trả ngay lần khớp đầu khi đề yêu cầu “cuối cùng” hoặc “tất cả”:** đáp án có thể còn phần tử khác. Chọn hướng duyệt hoặc tiếp tục cập nhật kết quả.
-3. **Thay điều kiện `>` bằng `>=` trước khi kiểm tra bằng:** bỏ lỡ target khi chúng bằng nhau.
-4. **Nhầm chỉ số 0-based và 1-based:** nếu dùng Java array, vị trí đầu là 0 và giá trị báo không thấy thường là -1; chuyển đầu ra theo hợp đồng đề bài.
-5. **Quên mảng rỗng:** vòng lặp không chạy, phải trả đúng giá trị không tìm thấy mà không đọc `a[0]`.
-6. **Cho rằng dừng sớm làm worst-case O(1):** vẫn có thể phải đọc hết n phần tử, nên worst-case Θ(n).
-7. **Quên chi phí mỗi lần so sánh:** đối tượng, chuỗi dài hoặc comparator phức tạp có thể khiến một lượt không còn O(1).
-8. **Dùng `linkedList.get(i)` trong vòng lặp chỉ số:** chi phí truy cập nút làm tổng tìm kiếm có thể O(n²); dùng iterator cho duyệt tuần tự.
-9. **Sắp xếp rồi quên chỉ số gốc:** sau khi sắp, chỉ số của phần tử có thể thay đổi; dùng ánh xạ hoặc tìm trực tiếp nếu yêu cầu vị trí ban đầu.
-10. **Dữ liệu thay đổi nhưng vẫn tin vào thứ tự cũ:** nếu cập nhật phá bất biến sắp xếp, điều kiện dừng dựa trên thứ tự không còn hợp lệ.
-11. **So sánh bằng và so sánh thứ tự không nhất quán:** `equals` và `Comparator` của đối tượng có thể không tương đương; phải xác định cùng tiêu chí tìm kiếm.
-12. **Nhầm “không có phần tử nào đã xem khớp” thành “không có phần tử nào khớp”:** khi chưa đến cuối hoặc chưa loại trừ phần còn lại, kết luận vắng mặt là chưa có chứng minh.
+1. **Stopping when `a[i] > target` on an unsorted array:** cannot eliminate the rest. Only use when nondecreasing order matching the comparison is guaranteed.
+2. **Returning at the first match when the problem asks for "last" or "all":** there may be other elements in the answer. Choose the traversal direction or keep updating the result.
+3. **Replacing `>` with `>=` before checking equality:** misses target when they are equal.
+4. **Confusing 0-based and 1-based indexing:** with Java arrays, the first position is 0 and the not-found sentinel is usually -1; convert the output according to the problem contract.
+5. **Forgetting empty arrays:** the loop does not run, and the algorithm must return the proper not-found value without reading `a[0]`.
+6. **Assuming early stopping makes worst-case O(1):** it may still have to read all n elements, so worst-case is Θ(n).
+7. **Forgetting the cost per comparison:** objects, long strings, or complex comparators can make each step more expensive than O(1).
+8. **Calling `linkedList.get(i)` inside an index loop:** node traversal cost can make total search time O(n²); use an iterator for sequential traversal.
+9. **Sorting and forgetting original indices:** sorting can change element positions; use a mapping or search directly if original indices are required.
+10. **Data mutates while still trusting old order:** if updates break the sorted invariant, order-based stopping conditions become invalid.
+11. **Inconsistent equality and ordering comparisons:** `equals` and an object's `Comparator` may not be consistent; use the exact same search criterion.
+12. **Confusing "no seen element matches" with "no element matches":** before reaching the end or eliminating the remainder, concluding absence lacks proof.
 
-## 15. Checklist trước khi chốt thuật toán
+## 15. Checklist before finalizing the algorithm
 
-- **Kết quả cần trả là gì?** tồn tại, đầu tiên, cuối cùng, một vị trí bất kỳ, đếm số lần hay liệt kê tất cả?
-- **Miền dữ liệu được bảo đảm thế nào?** chưa sắp xếp, tăng không giảm, giảm không tăng, có trùng hay có thể thay đổi?
-- **Hướng duyệt có phù hợp mục tiêu không?** quét trái để tìm đầu, quét phải để tìm cuối nếu truy cập được?
-- **Tại điểm dừng, đã có đáp án đủ tốt chưa?** hay phần còn lại vẫn có thể thay đổi nó?
-- **Nếu dừng vì một giá trị vượt ngưỡng, có bất biến chứng minh tất cả phần còn lại cũng bị loại không?**
-- **Phép so sánh có cùng ngữ nghĩa với cách sắp xếp không?** giá trị `null` hoặc kiểu dữ liệu đối tượng xử lý thế nào?
-- **Tính chi phí có bao gồm truy cập phần tử và so sánh không?** trường hợp tốt nhất, xấu nhất và giả định trung bình đã phân biệt chưa?
-- **Đã thử mảng rỗng, nhiều phần tử trùng, target ở biên, target vắng mặt và một phản ví dụ chưa sắp xếp chưa?**
+- **What result must be returned?** Existence, first, last, any position, count, or list all?
+- **What is guaranteed about the data domain?** Unsorted, nondecreasing, nonincreasing, duplicates allowed, or mutable?
+- **Does the traversal direction match the goal?** Scan left for first, scan right for last if accessible?
+- **At the stopping point, is the answer already good enough?** Or could the remaining part still change it?
+- **If stopping because a value passes a threshold, is there an invariant proving all remaining elements are also eliminated?**
+- **Does the comparison have the same semantics as the sort order?** How are `null` values or object types handled?
+- **Does the cost analysis include element access and comparisons?** Have best case, worst case, and average-case assumptions been distinguished?
+- **Have you tested empty arrays, multiple duplicates, boundary targets, absent targets, and an unsorted counterexample?**
 
-**Ghi nhớ:** tìm kiếm tuyến tính bảo đảm kết quả nhờ duyệt theo thứ tự và kiểm tra từng ứng viên. **Dừng sớm hợp lệ** khi đã có đáp án đáp ứng đầy đủ mục tiêu **hoặc** có chứng minh chắc chắn phần còn lại không thể chứa đáp án cần tìm. Sự khác biệt giữa hai tình huống này quyết định cả tính đúng đắn lẫn số phép so sánh của thuật toán.
+**Key takeaway:** linear search guarantees results by traversing in order and checking every candidate. **Early stopping is valid** when an answer fully satisfying the goal has already been obtained **or** there is a rigorous proof that the remainder cannot contain the desired answer. The distinction between these two situations determines both correctness and the comparison count of the algorithm.

@@ -1,33 +1,33 @@
-# So sánh completion, edge n-gram và search_as_you_type trong Elasticsearch
+# Comparing `completion`, Edge N-gram, and `search_as_you_type` in Elasticsearch
 
-Khi người dùng gõ một truy vấn vào ô tìm kiếm, ứng dụng thường muốn hiển thị gợi ý ngay khi họ chưa nhập xong. Có ba cách phổ biến để xây dựng trải nghiệm này trong Elasticsearch: **Completion Suggester**, **edge n-gram** và **search_as_you_type**. Cả ba đều hỗ trợ tìm kiếm khi đang nhập, nhưng khác nhau về cách lập chỉ mục, kiểu truy vấn, thứ tự từ, xếp hạng, khả năng mở rộng và chi phí lưu trữ.
+When a user types a query into a search box, the application often wants to display suggestions before they finish typing. There are three common ways to build this experience in Elasticsearch: **Completion Suggester**, **edge n-gram**, and **`search_as_you_type`**. All three support search-as-you-type, yet they differ in indexing strategy, query type, word ordering, ranking, scalability, and storage cost.
 
-- **Completion Suggester** dùng cấu trúc completion chuyên biệt, tối ưu cho việc lấy danh sách gợi ý bắt đầu bằng prefix.
-- **Edge n-gram** tạo các prefix token ngay lúc index, sau đó tìm bằng truy vấn text thông thường.
-- **search_as_you_type** là field type được thiết kế riêng cho tìm kiếm khi nhập, tạo các subfield shingle và prefix để kết hợp với multi_match kiểu bool_prefix.
+- **Completion Suggester** uses a dedicated completion structure optimized for retrieving suggestion lists starting with a prefix.
+- **Edge n-gram** emits prefix tokens at index time, then searches using standard text queries.
+- **`search_as_you_type`** is a dedicated field type built for searching while typing, generating shingle and prefix subfields to pair with `multi_match` `bool_prefix`.
 
-Bài học thuộc chương **Gợi ý tìm kiếm** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng tới lập chỉ mục, tìm kiếm toàn văn và phân tích document, từ mapping, analyzer, Query DSL, relevance scoring đến aggregation và vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java/Spring Data Elasticsearch. Nội dung tập trung vào việc chọn đúng chiến lược autocomplete cho danh mục sản phẩm và các ô tìm kiếm trong ứng dụng.
+This lesson belongs to the **Search Suggestions** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers full-text indexing and document analysis—from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search—alongside shard management, query optimization, security, backups, and Java/Spring Data Elasticsearch integration. This content focuses on selecting the right autocomplete strategy for product catalogs and application search boxes.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt Completion Suggester, edge n-gram và search_as_you_type.
-2. Giải thích mỗi chiến lược xử lý prefix ở thời điểm index hay query.
-3. Tạo mapping và analyzer cho edge n-gram.
-4. Dùng Completion Suggester để trả về các lựa chọn gợi ý có trọng số.
-5. Dùng multi_match với bool_prefix trên các subfield search_as_you_type.
-6. Hiểu ảnh hưởng của thứ tự từ, prefix ở đầu chuỗi và prefix của token cuối.
-7. Nhận biết giới hạn max_gram, chi phí index và chi phí bộ nhớ.
-8. Chọn chiến lược theo yêu cầu về độ trễ, relevance, typo tolerance và lọc theo ngữ cảnh.
-9. Kết hợp autocomplete với query/filter để giới hạn tenant, trạng thái và danh mục.
-10. Thiết kế benchmark và kiểm thử chất lượng gợi ý bằng dữ liệu đại diện.
+1. Distinguish the Completion Suggester, edge n-gram, and `search_as_you_type`.
+2. Explain whether each strategy processes prefixes at index time or query time.
+3. Build mappings and analyzers for edge n-gram.
+4. Use the Completion Suggester to return weighted suggestion choices.
+5. Use `multi_match` with `bool_prefix` on `search_as_you_type` subfields.
+6. Understand the impact of word order, leading-string prefixes, and last-token prefixes.
+7. Recognize `max_gram` limits, index overhead, and memory costs.
+8. Choose a strategy based on latency, relevance, typo tolerance, and context filtering requirements.
+9. Combine autocomplete with queries/filters to enforce tenant, status, and category scopes.
+10. Design benchmarks and test suggestion quality with representative data.
 
-## 2. Autocomplete cần giải quyết điều gì?
+## 2. What Does Autocomplete Need to Solve?
 
-Giả sử danh mục có các sản phẩm:
+Suppose a catalog has these products:
 
-| Sản phẩm | Từ khóa gợi ý |
+| Product | Suggestion keywords |
 |---|---|
 | Wireless Noise Cancelling Headphones | wireless, noise, cancelling, headphones |
 | Wireless Earbuds | wireless, earbuds |
@@ -35,46 +35,46 @@ Giả sử danh mục có các sản phẩm:
 | Bluetooth Portable Speaker | bluetooth, portable, speaker |
 | Studio Monitor Headphones | studio, monitor, headphones |
 
-Người dùng có thể nhập:
+Users might type:
 
-- wire: muốn thấy gợi ý bắt đầu bằng Wireless.
-- wireless noi: muốn tìm sản phẩm có các từ Wireless và Noise.
-- head: muốn tìm các tiêu đề có token bắt đầu bằng Head.
-- bluetooth spe: muốn tìm Bluetooth Speaker.
+- `wire`: wants suggestions starting with Wireless.
+- `wireless noi`: wants products containing Wireless and Noise.
+- `head`: wants titles containing a token starting with Head.
+- `bluetooth spe`: wants Bluetooth Speaker.
 
-Một autocomplete tốt cần xác định:
+A good autocomplete design must clarify:
 
-- Gợi ý phải bắt đầu bằng prefix của toàn cụm hay có thể khớp prefix ở bất kỳ token nào?
-- Thứ tự từ có quan trọng không?
-- Có cần ưu tiên sản phẩm phổ biến hoặc được biên tập không?
-- Có cần hỗ trợ typo như wirless?
-- Có cần lọc theo category, trạng thái, ngôn ngữ hoặc quyền truy cập?
-- Có cần trả danh sách suggestion riêng hay trả search hits đầy đủ?
+- Must suggestions start with a prefix of the entire phrase, or can they match prefixes of any token?
+- Does word order matter?
+- Should popular or curated products be prioritized?
+- Is typo tolerance like `wirless` required?
+- Must results filter by category, status, language, or permissions?
+- Should it return a dedicated suggestion list or full search hits?
 
-Các câu trả lời này quyết định cách chọn cơ chế.
+Answers to these questions determine which mechanism to choose.
 
-## 3. So sánh nhanh ba chiến lược
+## 3. Quick Comparison of the Three Strategies
 
-| Tiêu chí | Completion Suggester | Edge n-gram | search_as_you_type |
+| Criterion | Completion Suggester | Edge n-gram | `search_as_you_type` |
 |---|---|---|---|
-| Mục tiêu chính | Danh sách gợi ý prefix | Match prefix của token bằng inverted index | Tìm kiếm khi nhập trên nhiều token |
-| Cách chuẩn bị | Field completion và completion inputs | Analyzer tạo prefix token lúc index | Field type chuyên biệt tạo subfield shingle/prefix |
-| Truy vấn | completion suggester trong suggest | match hoặc query text trên field edge | multi_match với bool_prefix |
-| Prefix ở đầu toàn input | Rất phù hợp | Có thể match prefix ở các token khác | Hỗ trợ prefix token cuối cùng trong truy vấn |
-| Tìm token ở giữa tiêu đề | Không tự nhiên; cần thêm input thay thế | Có thể match prefix ở bất kỳ token nào được index | Có thể match nhiều token theo thứ tự linh hoạt |
-| Xếp hạng | Completion weight và scoring của suggester | Relevance scoring của query text | Relevance scoring kết hợp field/shingle |
-| Typo tolerance | Có tùy chọn fuzzy của completion | Có thể phối hợp fuzzy query nhưng cần cân nhắc chi phí | bool_prefix không hỗ trợ fuzziness trực tiếp; cần chiến lược bổ sung |
-| Lọc ngữ cảnh | Có category/geo contexts | Dùng query/filter thông thường | Dùng query/filter thông thường |
-| Chi phí chính | Cấu trúc completion chuyên biệt trong bộ nhớ | Tăng số term trong inverted index | Tăng subfield và dữ liệu index |
-| Phù hợp | Search box gợi ý cụm từ/sản phẩm phổ biến | Autocomplete token linh hoạt, cần query DSL | Search-as-you-type nhiều từ với relevance tốt |
+| Primary goal | Prefix suggestion list | Token prefix matching via inverted index | Multi-token search while typing |
+| Preparation | `completion` field and completion inputs | Analyzer generates prefix tokens at index time | Dedicated field type generates shingle/prefix subfields |
+| Querying | `completion` suggester under `suggest` | `match` or text queries on the edge field | `multi_match` with `bool_prefix` |
+| Prefix at start of whole input | Very suitable | Can also match prefixes of other tokens | Supports prefix on the query's final token |
+| Matching mid-title tokens | Not natural; requires alternate inputs | Matches prefixes of any indexed token | Matches multiple tokens in flexible order |
+| Ranking | Completion `weight` and suggester scoring | Text query relevance scoring | Relevance scoring combining field/shingles |
+| Typo tolerance | Dedicated completion `fuzzy` option | Can combine with fuzzy queries, mindful of cost | `bool_prefix` does not support `fuzziness` directly; needs supplemental strategy |
+| Context filtering | `category`/`geo` contexts | Standard query/filter clauses | Standard query/filter clauses |
+| Main cost | Dedicated in-memory completion structure | More terms in the inverted index | Additional subfields and indexed data |
+| Best fit | Search boxes suggesting popular phrases/products | Flexible token autocomplete needing Query DSL | Multi-word search-as-you-type with strong relevance |
 
-Không có chiến lược tốt nhất cho mọi ứng dụng. Completion phù hợp khi UI cần một danh sách suggestion riêng. Edge n-gram phù hợp khi muốn kiểm soát analyzer và query như full-text search. search_as_you_type là lựa chọn tiện lợi khi cần match nhiều từ trong tiêu đề mà không tự thiết kế nhiều analyzer/subfield.
+No single strategy is best for every application. Completion fits when the UI needs a dedicated suggestion list. Edge n-gram fits when you want full control over analyzers and full-text queries. `search_as_you_type` is convenient when matching multiple words in titles without designing multiple analyzers/subfields manually.
 
-## 4. Chuẩn bị index thực hành
+## 4. Preparing the Hands-On Index
 
-Ta tạo index catalog_suggest_demo với ba cách lập chỉ mục trên cùng tên sản phẩm để so sánh trực tiếp.
+We create index `catalog_suggest_demo` using all three indexing approaches on the same product names for direct comparison.
 
-### 4.1. Mapping và analyzer
+### 4.1. Mapping and Analyzers
 
 ```http
 PUT /catalog_suggest_demo
@@ -144,15 +144,15 @@ PUT /catalog_suggest_demo
 }
 ```
 
-Mapping có ba field phục vụ ba chiến lược:
+The mapping includes three fields for the three strategies:
 
-- title_suggest: completion field dành cho Completion Suggester.
-- title.edge: text multi-field được index bằng analyzer edge n-gram.
-- title.sayt: search_as_you_type field với các subfield do Elasticsearch tạo.
+- `title_suggest`: `completion` field for the Completion Suggester.
+- `title.edge`: `text` multi-field indexed with the edge n-gram analyzer.
+- `title.sayt`: `search_as_you_type` field with subfields generated by Elasticsearch.
 
-max_ngram_diff được đặt bằng 18 vì max_gram - min_gram = 20 - 2. Cluster/index có giới hạn chênh lệch n-gram; nếu chọn khoảng khác, điều chỉnh setting tương ứng theo phiên bản Elasticsearch đang dùng.
+`max_ngram_diff` is set to 18 because `max_gram - min_gram = 20 - 2`. Clusters/indices enforce a maximum n-gram difference; if picking another range, adjust this setting according to your Elasticsearch version.
 
-### 4.2. Index dữ liệu mẫu
+### 4.2. Indexing Sample Data
 
 ```http
 PUT /catalog_suggest_demo/_doc/p-001
@@ -250,15 +250,15 @@ PUT /catalog_suggest_demo/_doc/p-006
 POST /catalog_suggest_demo/_refresh
 ```
 
-Document p-006 có status inactive để minh họa lọc kết quả. Trường popularity chỉ là số giả lập cho bài học; completion weight được đặt trong completion input và không tự động lấy từ field popularity.
+Document `p-006` has `status: inactive` to illustrate result filtering. The `popularity` field is merely a synthetic number for this lesson; completion `weight` is set inside the completion input and is not automatically derived from `popularity`.
 
 ## 5. Completion Suggester
 
-Completion Suggester là cơ chế chuyên biệt để trả về danh sách gợi ý khi người dùng nhập prefix. Elasticsearch xây dựng cấu trúc completion dựa trên các input đã index, dùng cấu trúc FST được giữ trong bộ nhớ để tối ưu việc tìm kiếm prefix với độ trễ thấp.
+The Completion Suggester is a specialized mechanism for returning a suggestion list as users type prefixes. Elasticsearch builds a completion structure from indexed inputs, using an in-memory FST optimized for low-latency prefix lookup.
 
-### 5.1. Mapping completion
+### 5.1. Completion Mapping
 
-Một field completion cơ bản:
+A basic `completion` field:
 
 ```json
 "title_suggest": {
@@ -266,7 +266,7 @@ Một field completion cơ bản:
 }
 ```
 
-Document có thể cung cấp một chuỗi, một mảng chuỗi hoặc object chứa input, weight và các thông tin liên quan:
+A document can provide a string, an array of strings, or an object with `input`, `weight`, and related metadata:
 
 ```json
 "title_suggest": {
@@ -278,11 +278,11 @@ Document có thể cung cấp một chuỗi, một mảng chuỗi hoặc object 
 }
 ```
 
-- input: các cụm từ có thể được gợi ý.
-- weight: trọng số dùng để ưu tiên suggestion.
-- Có thể thêm nhiều input đồng nghĩa hoặc cách diễn đạt khác cho cùng một document.
+- `input`: phrases eligible for suggestion.
+- `weight`: weight used to prioritize suggestions.
+- Multiple synonyms or alternative phrasings can be added for the same document.
 
-### 5.2. Query prefix
+### 5.2. Prefix Query
 
 ```http
 POST /catalog_suggest_demo/_search
@@ -301,38 +301,38 @@ POST /catalog_suggest_demo/_search
 }
 ```
 
-Completion suggester trả về suggest.product-title với danh sách options. Mỗi option có thể chứa:
+The completion suggester returns `suggest.product-title` with an `options` list. Each option can contain:
 
-- text: nội dung suggestion.
-- _id, _index và _source nếu response được cấu hình trả các metadata tương ứng.
-- _score: điểm của suggestion, chịu ảnh hưởng bởi weight và scoring của completion.
+- `text`: suggestion content.
+- `_id`, `_index`, and `_source` if the response is configured to return those metadata fields.
+- `_score`: suggestion score influenced by `weight` and completion scoring.
 
-Kết quả là danh sách suggestion, không phải danh sách search hits thông thường. Vì vậy client đọc mảng trong suggest, không đọc hits.hits.
+The result is a list of suggestions, not standard search hits. Therefore, clients read the array inside `suggest`, not `hits.hits`.
 
-### 5.3. Prefix được so khớp ở đâu?
+### 5.3. Where Is the Prefix Matched?
 
-Completion Suggester tìm prefix ở đầu input suggestion. Với input Wireless Noise Cancelling Headphones:
+The Completion Suggester matches prefixes starting at the beginning of a suggestion input. For input `Wireless Noise Cancelling Headphones`:
 
-- wire có thể khớp.
-- wireless noi có thể khớp khi prefix tiếp tục theo chuỗi input.
-- head không tự khớp input đó vì head nằm ở token cuối, không phải đầu input.
+- `wire` matches.
+- `wireless noi` matches as the prefix continues along the input string.
+- `head` does not automatically match that input because `head` is the final token, not the start of the input.
 
-Nếu muốn hỗ trợ head cho cùng sản phẩm, thêm input thay thế như Headphones Wireless Noise Cancelling hoặc một completion input riêng phù hợp với cách người dùng tìm. Cần cân nhắc số lượng input vì chúng làm tăng dữ liệu completion.
+To support `head` for the same product, add an alternate input such as `Headphones Wireless Noise Cancelling` or a separate completion input suited to user queries. Watch the number of inputs since they increase completion storage.
 
-### 5.4. Trọng số và thứ tự gợi ý
+### 5.4. Weights and Suggestion Order
 
-Completion input có thể mang weight để ưu tiên cụm từ. Dùng weight cho các tín hiệu biên tập hoặc phổ biến đã được tính ở ứng dụng, chẳng hạn:
+Completion inputs can carry a `weight` to prioritize phrases. Use `weight` for editorial or popularity signals computed by the application, such as:
 
-- Sản phẩm bán chạy.
-- Truy vấn tìm kiếm phổ biến.
-- Thương hiệu được ưu tiên.
-- Gợi ý do biên tập viên quản lý.
+- Best-selling products.
+- Popular search queries.
+- Preferred brands.
+- Editor-curated suggestions.
 
-Không nên coi weight là một công thức relevance tổng quát. Nếu thứ hạng cần kết hợp nhiều tín hiệu động như tồn kho, giá, quyền truy cập hoặc doanh thu theo thời gian, có thể cần truy vấn search thông thường hoặc xử lý ranking ở tầng ứng dụng.
+Do not treat `weight` as a general relevance formula. If ranking must combine dynamic signals like stock, price, permissions, or time-decaying revenue, you may need regular search queries or application-layer ranking.
 
-### 5.5. Fuzzy completion
+### 5.5. Fuzzy Completion
 
-Completion Suggester hỗ trợ fuzzy option để xử lý một số lỗi gõ:
+The Completion Suggester supports a `fuzzy` option to tolerate minor typos:
 
 ```http
 POST /catalog_suggest_demo/_search
@@ -352,13 +352,13 @@ POST /catalog_suggest_demo/_search
 }
 ```
 
-Fuzzy matching có thêm chi phí và có thể tạo suggestion không mong muốn nếu cấu hình quá rộng. Hãy kiểm thử với lỗi gõ thường gặp, giới hạn số option và không bật fuzzy mặc định nếu nhu cầu chỉ là prefix chính xác.
+Fuzzy matching adds cost and can produce unwanted suggestions if configured too broadly. Test against common typos, cap option counts, and avoid enabling fuzziness by default if exact prefixes suffice.
 
-### 5.6. Context suggester
+### 5.6. Context Suggester
 
-Completion field có thể được cấu hình category hoặc geo context để lọc suggestion theo ngữ cảnh. Ví dụ ứng dụng chỉ gợi ý sản phẩm thuộc category hiện tại. Context phải được khai báo trong mapping và được gửi cùng completion input; đây là khả năng riêng của Completion Suggester.
+A `completion` field can configure `category` or `geo` contexts to filter suggestions contextually—for example, suggesting only products in the current category. Contexts must be declared in the mapping and supplied alongside completion inputs; this is specific to the Completion Suggester.
 
-Ví dụ mapping category context:
+Example `category` context mapping:
 
 ```json
 "title_suggest": {
@@ -372,7 +372,7 @@ Ví dụ mapping category context:
 }
 ```
 
-Khi index input, có thể gắn context:
+When indexing inputs, attach the context:
 
 ```json
 "title_suggest": {
@@ -384,7 +384,7 @@ Khi index input, có thể gắn context:
 }
 ```
 
-Và query:
+And query:
 
 ```http
 POST /catalog_suggest_demo/_search
@@ -404,19 +404,19 @@ POST /catalog_suggest_demo/_search
 }
 ```
 
-Context filtering hữu ích cho phân loại hoặc vị trí, nhưng cần bảo đảm context được index đúng và không dùng context do client tự gửi như một ranh giới phân quyền. Điều kiện bảo mật vẫn phải được kiểm soát ở tầng ứng dụng/Elasticsearch security.
+Context filtering helps with categorization or location, but ensure contexts are indexed accurately and never rely on client-sent contexts as a security boundary. Security constraints must still be enforced by the application layer or Elasticsearch security.
 
-Contexts phải được khai báo trong mapping của completion field trước khi index dữ liệu. Ví dụ mapping ở phần này là cấu hình thay thế cho field title_suggest trong index mới; không thể chỉ thêm đoạn JSON context vào một field completion đã tồn tại rồi mong dữ liệu cũ tự có context. Khi thay đổi thiết kế context, cần tạo mapping phù hợp và reindex dữ liệu.
+Contexts must be declared in the `completion` field's mapping before indexing data. The mapping snippet in this section is an alternative configuration for `title_suggest` in a new index; you cannot simply append the context JSON to an existing `completion` field and expect old data to gain contexts. When changing context design, create the updated mapping and reindex the data.
 
-## 6. Edge n-gram
+## 6. Edge N-gram
 
-Edge n-gram là cách tạo các prefix token từ mỗi token trong văn bản khi index. Với token wireless, cấu hình min_gram 2 và max_gram 6 có thể tạo:
+Edge n-gram generates prefix tokens from each token in text at index time. For token `wireless`, `min_gram: 2` and `max_gram: 6` emit:
 
-wi, wir, wire, wirel, wirele.
+`wi`, `wir`, `wire`, `wirel`, `wirele`.
 
-Khi người dùng gõ wire, search analyzer giữ nguyên token wire; truy vấn match trên field edge tìm được term đã được index.
+When the user types `wire`, the search analyzer preserves the token `wire`; a `match` query on the edge field locates the indexed term.
 
-Có thể xem token thực tế bằng Analyze API:
+Inspect actual tokens with the Analyze API:
 
 ```http
 POST /catalog_suggest_demo/_analyze
@@ -426,18 +426,18 @@ POST /catalog_suggest_demo/_analyze
 }
 ```
 
-Response sẽ thể hiện các prefix token đã tạo cho từng từ. Đây là cách kiểm tra nhanh min_gram, max_gram và lowercase trước khi debug search query.
+The response shows the prefix tokens generated for each word. This is a fast way to verify `min_gram`, `max_gram`, and `lowercase` before debugging search queries.
 
-### 6.1. Vì sao dùng hai analyzer?
+### 6.1. Why Use Two Analyzers?
 
-Thông thường cần hai analyzer:
+Typically two analyzers are needed:
 
-- **Index analyzer:** lowercase và tạo edge n-gram.
-- **Search analyzer:** lowercase nhưng không tạo n-gram.
+- **Index analyzer:** lowercases and generates edge n-grams.
+- **Search analyzer:** lowercases without generating n-grams.
 
-Nếu cũng tạo n-gram ở search time, truy vấn có thể bị mở rộng thành nhiều token không cần thiết và làm thay đổi semantics match.
+If n-grams are also generated at search time, the query expands into unnecessary tokens and alters match semantics.
 
-Trong mapping thực hành, hai analyzer đã được khai báo:
+In the hands-on mapping, two analyzers were declared:
 
 ```json
 "analyzer": {
@@ -452,7 +452,7 @@ Trong mapping thực hành, hai analyzer đã được khai báo:
 }
 ```
 
-### 6.2. Truy vấn edge n-gram
+### 6.2. Querying Edge N-gram
 
 ```http
 GET /catalog_suggest_demo/_search
@@ -477,46 +477,46 @@ GET /catalog_suggest_demo/_search
 }
 ```
 
-Với operator and, cả hai token query phải khớp. Vì edge n-gram được tạo cho từng token, prefix noi có thể khớp token Noise dù nó không nằm ở đầu toàn tiêu đề.
+With `operator: and`, both query tokens must match. Because edge n-grams are emitted per token, the prefix `noi` matches token `Noise` even though it is not at the very beginning of the title.
 
-### 6.3. Edge n-gram có thể match token ở giữa
+### 6.3. Edge N-gram Can Match Mid-Title Tokens
 
-Đây là khác biệt quan trọng với Completion Suggester. Nếu tiêu đề là Studio Monitor Headphones, truy vấn head có thể khớp title.edge vì analyzer tạo prefix cho token Headphones.
+This is a key difference from the Completion Suggester. If a title is `Studio Monitor Headphones`, querying `head` matches `title.edge` because the analyzer emitted prefixes for `Headphones`.
 
-Điều này làm edge n-gram phù hợp với autocomplete mà người dùng có thể bắt đầu từ một từ bất kỳ trong tiêu đề. Đổi lại, index lưu nhiều term hơn.
+This makes edge n-gram well suited for autocomplete where users can start from any word in the title. In exchange, the index stores more terms.
 
-### 6.4. max_gram và truy vấn dài
+### 6.4. `max_gram` and Long Queries
 
-Edge n-gram chỉ tạo prefix tới max_gram. Nếu max_gram là 20 nhưng người dùng nhập một token dài hơn 20 ký tự, search analyzer tạo token đầy đủ dài hơn; term đó có thể không tồn tại trong field edge.
+Edge n-gram generates prefixes only up to `max_gram`. If `max_gram` is 20 and a user enters a token longer than 20 characters, the search analyzer emits the full token longer than 20 characters, which will not exist in the edge field.
 
-Các cách xử lý:
+Handling strategies:
 
-- Chọn max_gram phù hợp với độ dài token thực tế và giới hạn index.
-- Dùng match_bool_prefix trên search_as_you_type field hoặc prefix query trên một keyword subfield được thiết kế phù hợp nếu cần fallback cho token dài. Field title chuẩn với analyzer thông thường chỉ khớp token đầy đủ, không tự khớp prefix của token.
-- Có thể thiết kế UI chuyển từ autocomplete sang full-text search khi người dùng nhập đủ dài.
+- Choose `max_gram` to fit real token lengths and index constraints.
+- Use `match_bool_prefix` on a `search_as_you_type` field or a `prefix` query on a properly designed `keyword` subfield as a fallback for long tokens. A standard `title` field with a regular analyzer only matches complete tokens, not token prefixes.
+- Design the UI to transition from autocomplete to full-text search once the user types long enough.
 
-Không tăng max_gram tùy tiện: mỗi prefix bổ sung có thể làm tăng số term và dung lượng inverted index.
+Do not inflate `max_gram` arbitrarily: every extra prefix increases term count and inverted index size.
 
-### 6.5. token filter và tokenizer
+### 6.5. Token Filter vs. Tokenizer
 
-Ví dụ trong bài dùng edge_ngram token filter sau standard tokenizer. Có thể dùng edge_ngram tokenizer thay thế; tokenizer có thêm cấu hình token_chars để xác định nhóm ký tự được giữ trong token. Hãy chọn một cách theo yêu cầu phân tách từ và kiểm thử với dấu câu, số, mã sản phẩm và ngôn ngữ thực tế.
+The lesson's example uses the `edge_ngram` token filter after the `standard` tokenizer. You can use the `edge_ngram` tokenizer instead; the tokenizer adds `token_chars` to choose which character classes stay inside tokens. Pick one approach based on tokenization requirements and test with punctuation, digits, product codes, and real language inputs.
 
-Với tiếng Việt, analyzer mặc định không tự giải quyết mọi vấn đề tách từ tiếng Việt. Cần thử các cụm có dấu, không dấu, dấu gạch nối, mã SKU và cách người dùng nhập thực tế; nếu cần phân đoạn từ tiếng Việt chuyên sâu, cân nhắc analyzer/plugin phù hợp và đánh giá tương thích cluster.
+For Vietnamese, default analyzers do not automatically solve every Vietnamese word-segmentation case. Test accented and unaccented phrases, hyphens, SKU codes, and real user typing; if deep Vietnamese word segmentation is needed, evaluate appropriate analyzers/plugins and check cluster compatibility.
 
-## 7. search_as_you_type
+## 7. `search_as_you_type`
 
-search_as_you_type là field type được Elasticsearch thiết kế cho tìm kiếm khi người dùng đang nhập. Khi mapping field này, Elasticsearch tự tạo các subfield để hỗ trợ shingle và prefix.
+`search_as_you_type` is an Elasticsearch field type designed for search-while-typing. Mapping a field with this type makes Elasticsearch automatically create subfields supporting shingles and prefixes.
 
-Với field title.sayt và max_shingle_size: 3, các subfield quan trọng gồm:
+For `title.sayt` with `max_shingle_size: 3`, the key subfields are:
 
-- title.sayt: field gốc.
-- title.sayt._2gram: shingle hai token.
-- title.sayt._3gram: shingle ba token.
-- title.sayt._index_prefix: subfield prefix được tạo để tối ưu prefix query trên token cuối.
+- `title.sayt`: root field.
+- `title.sayt._2gram`: two-token shingles.
+- `title.sayt._3gram`: three-token shingles.
+- `title.sayt._index_prefix`: prefix subfield created to optimize prefix queries on the final token.
 
-Không cần tự định nghĩa edge n-gram analyzer cho field này.
+No manual edge n-gram analyzer definition is needed for this field.
 
-### 7.1. Query bằng multi_match bool_prefix
+### 7.1. Querying with `multi_match` `bool_prefix`
 
 ```http
 GET /catalog_suggest_demo/_search
@@ -545,31 +545,31 @@ GET /catalog_suggest_demo/_search
 }
 ```
 
-bool_prefix tạo truy vấn dạng match bool prefix: các term trước term cuối được tìm như term thông thường, còn term cuối được tìm theo prefix. Các shingle subfield giúp tăng điểm cho chuỗi từ xuất hiện gần nhau/theo đúng thứ tự.
+`bool_prefix` constructs a match-bool-prefix query: terms before the final term are matched as regular terms, while the final term is matched as a prefix. Shingle subfields boost sequences of words appearing close together and in order.
 
-### 7.2. Thứ tự từ và relevance
+### 7.2. Word Order and Relevance
 
-search_as_you_type có thể tìm các từ trong truy vấn ở thứ tự linh hoạt theo semantics của bool query. Các subfield shingle giúp kết quả có cụm từ khớp liền nhau và đúng thứ tự được xếp hạng cao hơn.
+`search_as_you_type` can match query words in flexible order under `bool` query semantics. Shingle subfields help results with contiguous, ordered phrase matches rank higher.
 
-Ví dụ:
+Examples:
 
-- wireless noi có thể tìm Wireless Noise Cancelling Headphones.
-- noise wireless vẫn có thể tìm document chứa cả hai từ nếu query operator cho phép.
-- Cụm từ có thứ tự liên tiếp có thể nhận điểm tốt hơn qua shingle subfield.
+- `wireless noi` matches `Wireless Noise Cancelling Headphones`.
+- `noise wireless` can still match documents containing both words if the query operator allows it.
+- Consecutive ordered phrases receive higher scores via shingle subfields.
 
-Nếu muốn tất cả token phải có mặt, dùng operator and. Nếu chấp nhận chỉ một phần token khớp, có thể chọn operator khác nhưng phải đánh giá chất lượng kết quả.
+If all tokens must appear, use `operator: and`. If partial token matches are acceptable, choose another operator and evaluate result quality.
 
-### 7.3. Prefix của token cuối
+### 7.3. Prefix of the Last Token
 
-search_as_you_type được thiết kế cho trải nghiệm nhập dần: các từ đã hoàn chỉnh được match như term, còn token cuối có thể là prefix. Subfield _index_prefix giúp xử lý prefix đó hiệu quả.
+`search_as_you_type` is tailored to incremental typing: completed words match as terms, while the last token can be a prefix. Subfield `_index_prefix` accelerates that prefix lookup.
 
-Không nhầm cơ chế này với phrase suggester. Nó không tự sửa chính tả hoặc hiểu ý nghĩa truy vấn; nó thực hiện matching và scoring trên các term đã index.
+Do not confuse this mechanism with the Phrase suggester. It does not auto-correct spelling or understand query semantics; it performs matching and scoring over indexed terms.
 
-### 7.4. Tùy chỉnh max_shingle_size
+### 7.4. Customizing `max_shingle_size`
 
-max_shingle_size xác định kích thước shingle lớn nhất được tạo. Giá trị mặc định là 3; có thể chọn 2, 3 hoặc 4 theo cấu hình field và phiên bản hỗ trợ. Shingle lớn hơn có thể giúp ưu tiên cụm từ dài hơn, nhưng tăng dữ liệu index. Chỉ thay đổi khi có truy vấn thực tế và benchmark chứng minh lợi ích.
+`max_shingle_size` determines the largest shingle created. The default is 3; you can choose 2, 3, or 4 depending on field settings and version support. Larger shingles can boost longer phrases at the cost of larger indices. Change it only when real queries and benchmarks prove a benefit.
 
-## 8. Cùng một prefix, ba kiểu truy vấn
+## 8. Same Prefix, Three Query Types
 
 ### 8.1. Completion Suggester
 
@@ -588,9 +588,9 @@ POST /catalog_suggest_demo/_search
 }
 ```
 
-Kết quả là danh sách suggestion bắt đầu bằng wireless, được xếp theo completion scoring/weight.
+The result is a list of suggestions starting with `wireless`, ranked by completion scoring/weights.
 
-### 8.2. Edge n-gram
+### 8.2. Edge N-gram
 
 ```http
 GET /catalog_suggest_demo/_search
@@ -606,9 +606,9 @@ GET /catalog_suggest_demo/_search
 }
 ```
 
-Kết quả là search hits thông thường, được xếp theo relevance scoring của query.
+The result consists of standard search hits ranked by query relevance scoring.
 
-### 8.3. search_as_you_type
+### 8.3. `search_as_you_type`
 
 ```http
 GET /catalog_suggest_demo/_search
@@ -627,15 +627,15 @@ GET /catalog_suggest_demo/_search
 }
 ```
 
-Kết quả là search hits thông thường, kết hợp match prefix và tín hiệu shingle để xếp hạng.
+The result consists of standard search hits combining prefix matches and shingle signals for ranking.
 
-Ba request có thể trả những tập kết quả khác nhau vì chúng có semantics khác nhau. Đừng so sánh số hit/suggestion mà không thống nhất mục tiêu tìm kiếm và query context.
+The three requests can return different result sets because their semantics differ. Do not compare hit/suggestion counts without aligning search goals and query context.
 
-## 9. Lọc kết quả theo trạng thái, category và quyền truy cập
+## 9. Filtering Results by Status, Category, and Permissions
 
-Completion Suggester có thể dùng contexts nếu mapping được khai báo. Edge n-gram và search_as_you_type dùng query/filter thông thường.
+The Completion Suggester can use `contexts` if declared in the mapping. Edge n-gram and `search_as_you_type` use regular query/filter clauses.
 
-Với hai chiến lược full-text:
+With the two full-text strategies:
 
 ```http
 GET /catalog_suggest_demo/_search
@@ -664,117 +664,117 @@ GET /catalog_suggest_demo/_search
 }
 ```
 
-Filter giúp giới hạn tập document và không đóng góp vào relevance score. Với Completion Suggester, contexts có thể phân loại suggestion theo category/geo, nhưng không thay thế authorization. Luôn kiểm tra tenant và quyền ở server-side; không tin context do client gửi như một ranh giới bảo mật.
+Filters restrict the document set without contributing to relevance scores. For the Completion Suggester, `contexts` categorize suggestions by category/geo, but they do not replace authorization. Always validate tenant and permissions server-side; never trust client-supplied contexts as a security boundary.
 
-## 10. Typo tolerance và synonym
+## 10. Typo Tolerance and Synonyms
 
-Autocomplete prefix và sửa lỗi chính tả là hai yêu cầu khác nhau:
+Prefix autocomplete and spell correction are two separate requirements:
 
-- Completion Suggester có fuzzy option chuyên dụng.
-- Edge n-gram có thể phối hợp với fuzzy query trên field phù hợp, nhưng fuzzy expansion có thể tốn tài nguyên.
-- bool_prefix của search_as_you_type không hỗ trợ fuzziness trực tiếp; có thể chạy thêm một nhánh fuzzy trên field text thông thường nếu sản phẩm cần.
+- Completion Suggester has a dedicated `fuzzy` option.
+- Edge n-gram can pair with fuzzy queries on appropriate fields, though fuzzy expansion can be resource-intensive.
+- `search_as_you_type`'s `bool_prefix` does not support `fuzziness` directly; you can add a fuzzy branch on a regular `text` field if needed.
 
-Synonym cũng cần thiết kế riêng. Với edge n-gram, synonym filter ở index time có thể nhân số token và làm tăng index; synonym search-time thường dễ điều chỉnh hơn nếu analyzer và loại filter hỗ trợ đúng semantics. Với completion, có thể index nhiều input thay thế. Với search_as_you_type, có thể dùng analyzer phù hợp hoặc query bổ sung tùy phiên bản và yêu cầu.
+Synonyms also require separate design. With edge n-gram, an index-time synonym filter multiplies token counts and inflates the index; search-time synonyms are often easier to adjust when the analyzer and filter type support the required semantics. With completion, you can index multiple alternate inputs. With `search_as_you_type`, use suitable analyzers or supplemental queries depending on version and requirements.
 
-Đừng thêm fuzzy và synonym cùng lúc mà không đo chất lượng. Hai cơ chế có thể mở rộng tập kết quả mạnh, làm suggestion kém chính xác và tăng độ trễ.
+Do not add both fuzziness and synonyms simultaneously without measuring quality. Combining both can overly broaden result sets, degrade suggestion precision, and increase latency.
 
-## 11. Relevance và trọng số
+## 11. Relevance and Weights
 
-Ba chiến lược xếp hạng khác nhau:
+The three strategies rank differently:
 
-| Chiến lược | Tín hiệu xếp hạng chính |
+| Strategy | Primary ranking signal |
 |---|---|
-| Completion | Completion weight và scoring của suggester |
-| Edge n-gram | BM25/relevance của query text, field boost và các clause |
-| search_as_you_type | Relevance trên field gốc và shingle subfield; match theo cụm có thể được boost |
+| Completion | Completion `weight` and suggester scoring |
+| Edge n-gram | BM25/text relevance, field boosts, and query clauses |
+| `search_as_you_type` | Relevance on root field and shingle subfields; phrase matches can be boosted |
 
-Với edge n-gram và search_as_you_type, có thể kết hợp function_score, rank_feature hoặc các field boost phù hợp để đưa popularity vào ranking. Với completion, weight là tín hiệu ưu tiên được gắn vào input; nếu cần tính toán ranking phức tạp theo từng request, cân nhắc search hits hoặc hậu xử lý ở ứng dụng.
+With edge n-gram and `search_as_you_type`, you can combine `function_score`, `rank_feature`, or field boosts to incorporate popularity into ranking. With completion, `weight` is a priority signal attached to inputs; if complex per-request ranking calculations are needed, consider search hits or application-layer post-processing.
 
-Không nên chỉ tăng weight/popularity mà bỏ qua tính phù hợp của prefix. Một sản phẩm rất phổ biến nhưng không khớp truy vấn không nên đứng đầu suggestion.
+Never boost weight/popularity while ignoring prefix relevance. A very popular product that does not match the prefix should not top the suggestions.
 
-## 12. Hiệu năng và dung lượng index
+## 12. Performance and Index Size
 
 ### 12.1. Completion Suggester
 
-- Tối ưu cho truy vấn prefix và trả suggestion nhanh.
-- Cấu trúc completion được giữ trong bộ nhớ để phục vụ truy vấn.
-- Số lượng input, độ dài input và số shard ảnh hưởng footprint.
-- Thêm nhiều input thay thế làm tăng kích thước completion structure.
-- Context filtering có thêm dữ liệu và chi phí tương ứng.
+- Optimized for prefix queries and fast suggestion responses.
+- Completion structures stay in memory to serve queries.
+- Input count, input length, and shard count affect memory footprint.
+- Adding many alternate inputs enlarges the completion structure.
+- Context filtering adds data and corresponding overhead.
 
-### 12.2. Edge n-gram
+### 12.2. Edge N-gram
 
-- Mỗi token tạo nhiều prefix term.
-- max_gram càng lớn, số term có thể càng nhiều.
-- Index size, indexing throughput và merge cost có thể tăng.
-- Query dùng inverted index và scoring text thông thường.
-- Phù hợp khi cần kiểm soát analyzer và match prefix ở nhiều token.
+- Every token generates multiple prefix terms.
+- Larger `max_gram` produces more terms.
+- Index size, indexing throughput, and merge costs can increase.
+- Queries use standard inverted index lookups and text scoring.
+- Suitable when analyzer control and multi-token prefix matching are needed.
 
-### 12.3. search_as_you_type
+### 12.3. `search_as_you_type`
 
-- Elasticsearch tạo nhiều subfield/shingle và prefix support.
-- Index size lớn hơn một field text đơn giản.
-- Query thường kết hợp nhiều field nên cần giới hạn số field và boost hợp lý.
-- Tiện dụng cho nhiều token mà không cần tự xây analyzer edge n-gram.
+- Elasticsearch generates multiple subfields/shingles and prefix support.
+- Index size is larger than a simple `text` field.
+- Queries typically combine multiple fields, so limit queried fields and set sensible boosts.
+- Convenient for multi-token matching without hand-crafting edge n-gram analyzers.
 
-### 12.4. Cách benchmark
+### 12.4. How to Benchmark
 
-Chạy cùng tập dữ liệu, cùng prefix và cùng filter; đo:
+Run the same dataset, same prefixes, and same filters; measure:
 
-- P50, P95 và P99 latency.
-- Số suggestion/hits hữu ích trong top 5 hoặc top 10.
-- Tỷ lệ gợi ý đúng trong top K.
-- Index size và số term.
-- Indexing throughput và merge time.
-- Heap, CPU và số request đồng thời.
+- P50, P95, and P99 latency.
+- Useful suggestions/hits in the top 5 or top 10.
+- Accuracy of suggestions in top K.
+- Index size and term count.
+- Indexing throughput and merge duration.
+- Heap, CPU, and concurrent request throughput.
 
-Benchmark cả prefix ngắn (wi), prefix trung bình (wireless no) và truy vấn dài nhiều token. Một chiến lược nhanh với prefix một token có thể không tốt nhất với truy vấn nhiều token.
+Benchmark short prefixes (`wi`), medium prefixes (`wireless no`), and long multi-token queries. A strategy that is fast on a single-token prefix may not be best for multi-token queries.
 
-## 13. Chọn chiến lược theo use case
+## 13. Choosing a Strategy by Use Case
 
-| Nhu cầu sản phẩm | Lựa chọn khởi điểm | Lý do |
+| Product need | Starting choice | Reason |
 |---|---|---|
-| Dropdown gợi ý cụm từ phổ biến khi gõ từ đầu | Completion Suggester | Có input và weight riêng, trả suggestion trực tiếp |
-| Gõ từ bất kỳ trong tiêu đề và match prefix token đó | Edge n-gram | Prefix được index cho từng token |
-| Search box nhập nhiều từ, ưu tiên cụm từ đúng thứ tự | search_as_you_type | Có shingle subfield và bool_prefix |
-| Gợi ý theo category/geo context | Completion Suggester | Context suggester được hỗ trợ trực tiếp |
-| Cần query DSL, filter, function_score và full-text ranking | Edge n-gram hoặc search_as_you_type | Trả search hits và kết hợp query linh hoạt |
-| Cần typo tolerance prefix chuyên dụng | Completion fuzzy | Có fuzzy option riêng |
-| Cần analyzer tùy chỉnh sâu | Edge n-gram | Kiểm soát tokenizer/filter |
+| Dropdown of popular phrases when typing from the start | Completion Suggester | Dedicated inputs and weights, returns suggestions directly |
+| Typing any word in a title and matching that token's prefix | Edge n-gram | Prefixes indexed for every token |
+| Multi-word search box prioritizing ordered phrases | `search_as_you_type` | Provides shingle subfields and `bool_prefix` |
+| Suggestions scoped by category/geo context | Completion Suggester | Context suggester supported directly |
+| Need Query DSL, filters, `function_score`, and full-text ranking | Edge n-gram or `search_as_you_type` | Returns search hits and supports flexible query composition |
+| Need dedicated prefix typo tolerance | Completion `fuzzy` | Has built-in `fuzzy` option |
+| Need deep custom analyzer control | Edge n-gram | Full control over tokenizers and filters |
 
-Một ứng dụng có thể dùng kết hợp: Completion Suggester cho dropdown gợi ý nhanh, search_as_you_type cho trang kết quả khi người dùng nhấn Enter. Chỉ duy trì hai đường index nếu lợi ích UX đủ lớn so với chi phí lưu trữ và vận hành.
+An application can combine strategies: Completion Suggester for a fast dropdown, and `search_as_you_type` for the results page when the user presses Enter. Only maintain two indexing paths if the UX improvement justifies the storage and operational overhead.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-**Lỗi 1 — Dùng Completion Suggester nhưng mong prefix khớp token ở giữa.** Completion tìm từ đầu input; thêm input thay thế nếu cần hỗ trợ từ khác.
+**Mistake 1 — Using Completion Suggester while expecting prefixes to match middle tokens.** Completion matches from the start of the input; add alternate inputs if other words must match.
 
-**Lỗi 2 — Dùng edge n-gram cả ở index và search analyzer.** Thường nên tạo n-gram lúc index và dùng analyzer bình thường khi search.
+**Mistake 2 — Using edge n-gram in both index and search analyzers.** Usually emit n-grams at index time and use a standard analyzer at search time.
 
-**Lỗi 3 — Đặt max_gram quá nhỏ.** Token truy vấn dài hơn max_gram có thể không khớp term đã index.
+**Mistake 3 — Setting `max_gram` too small.** Query tokens longer than `max_gram` fail to match indexed terms.
 
-**Lỗi 4 — Tăng max_gram không kiểm soát.** Nhiều prefix term làm index lớn và tăng chi phí ingest/merge.
+**Mistake 4 — Increasing `max_gram` unchecked.** Many prefix terms inflate index size and raise ingest/merge costs.
 
-**Lỗi 5 — Quên max_ngram_diff.** Khoảng max_gram - min_gram có thể vượt setting cho phép của index/cluster.
+**Mistake 5 — Forgetting `max_ngram_diff`.** The span `max_gram - min_gram` can exceed the index/cluster allowed limit.
 
-**Lỗi 6 — Dùng text field thường để query prefix mà không phân tích analyzer.** Cần chọn field/subfield có semantics autocomplete.
+**Mistake 6 — Querying prefixes on a plain `text` field without checking the analyzer.** Use a field/subfield with autocomplete semantics.
 
-**Lỗi 7 — Dùng search_as_you_type nhưng query sai subfield.** Query bool_prefix thường nên gồm field gốc cùng các shingle subfield được tạo.
+**Mistake 7 — Using `search_as_you_type` while querying the wrong subfields.** `bool_prefix` queries should generally target the root field plus the generated shingle subfields.
 
-**Lỗi 8 — Nghĩ bool_prefix tự sửa lỗi chính tả.** Fuzziness không được hỗ trợ trực tiếp bởi bool_prefix; cần chiến lược bổ sung.
+**Mistake 8 — Assuming `bool_prefix` automatically fixes typos.** `fuzziness` is not supported directly by `bool_prefix`; add a separate strategy if needed.
 
-**Lỗi 9 — Không lọc status/category.** Suggestion có thể trả sản phẩm inactive hoặc không thuộc ngữ cảnh.
+**Mistake 9 — Omitting status/category filters.** Suggestions can return inactive or out-of-context products.
 
-**Lỗi 10 — Coi context suggester là cơ chế phân quyền.** Context lọc suggestion theo metadata, không thay thế security.
+**Mistake 10 — Treating Context Suggester as authorization.** Contexts filter suggestions by metadata; they do not replace security.
 
-**Lỗi 11 — Chỉ xếp hạng theo popularity.** Gợi ý phổ biến nhưng không khớp prefix làm trải nghiệm kém.
+**Mistake 11 — Ranking solely by popularity.** Popular suggestions that fail to match the prefix degrade UX.
 
-**Lỗi 12 — Benchmark chỉ một prefix.** Cần đo nhiều độ dài, số token, tải đồng thời và chất lượng top K.
+**Mistake 12 — Benchmarking only one prefix.** Measure across prefix lengths, token counts, concurrency, and top-K quality.
 
-## 15. Tích hợp Java API Client và Spring Data Elasticsearch
+## 15. Java API Client and Spring Data Elasticsearch Integration
 
-Elasticsearch Java API Client có API riêng cho suggest request và query DSL. Completion Suggester được khai báo trong phần suggest của Search request; edge n-gram và search_as_you_type được truy vấn qua Query DSL.
+The Elasticsearch Java API Client provides distinct APIs for suggest requests and Query DSL. The Completion Suggester is configured in the `suggest` section of a Search request; edge n-gram and `search_as_you_type` are queried via Query DSL.
 
-Ví dụ cấu trúc truy vấn search_as_you_type bằng Java API Client 8.x:
+Example `search_as_you_type` query with Java API Client 8.x:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -815,119 +815,119 @@ public class ProductAutocompleteService {
 }
 ```
 
-Đoạn code minh họa query full-text trả search hits. Completion Suggester dùng builder suggest riêng và kết quả cần đọc từ phần suggestions trong response. Tên builder có thể khác theo phiên bản Java API Client; hãy kiểm tra compile và response JSON trong đúng phiên bản dependency của dự án.
+The snippet illustrates a full-text query returning search hits. The Completion Suggester uses dedicated suggest builders, and results must be read from the `suggest` section of the response. Builder names may vary across Java API Client versions; verify compilation and JSON payloads against your project's exact dependency version.
 
-Với Spring Data Elasticsearch, có thể dùng NativeQuery hoặc ElasticsearchOperations để tạo query. Nên tách service autocomplete khỏi repository CRUD thông thường vì response suggestion và search hits có cấu trúc khác nhau.
+With Spring Data Elasticsearch, you can use `NativeQuery` or `ElasticsearchOperations` to construct queries. Separate autocomplete services from ordinary CRUD repositories because suggestion responses and search hits have different shapes.
 
-### 15.1. DTO và API response
+### 15.1. DTOs and API Responses
 
-Một API dropdown có thể trả:
+A dropdown API can return:
 
-- text: nội dung gợi ý.
-- productId: ID để mở trang sản phẩm.
-- score hoặc weight: tín hiệu xếp hạng nếu cần hiển thị/debug.
-- category: ngữ cảnh phân loại.
+- `text`: suggestion text.
+- `productId`: ID to open the product page.
+- `score` or `weight`: ranking signal if needed for display/debugging.
+- `category`: classification context.
 
-Không nên trả toàn bộ _source của sản phẩm nếu UI chỉ cần tiêu đề và ID. Hãy giới hạn dữ liệu response và kiểm tra quyền truy cập trước khi trả suggestion.
+Do not return the entire product `_source` if the UI needs only title and ID. Limit response payloads and verify access rights before returning suggestions.
 
-## 16. Quy trình kiểm thử autocomplete
+## 16. Autocomplete Testing Workflow
 
-Kiểm thử theo các nhóm:
+Test across these groups:
 
-1. Prefix ở đầu input: wire, wireless.
-2. Prefix nhiều token: wireless noi.
-3. Prefix token giữa/cuối: head, speaker.
-4. Thứ tự từ thay đổi: noise wireless.
-5. Prefix ngắn: wi, để đánh giá số lượng kết quả và nhiễu.
-6. Token dài hơn max_gram.
-7. Chữ hoa/chữ thường, dấu câu và ký tự đặc biệt.
-8. Lỗi gõ: wirless.
-9. Filter status/category/tenant.
-10. Dữ liệu nhiều input synonym hoặc nhiều completion weight.
+1. Leading input prefixes: `wire`, `wireless`.
+2. Multi-token prefixes: `wireless noi`.
+3. Mid/trailing token prefixes: `head`, `speaker`.
+4. Reordered words: `noise wireless`.
+5. Short prefixes: `wi`, to assess result volume and noise.
+6. Tokens longer than `max_gram`.
+7. Letter case, punctuation, and special characters.
+8. Typos: `wirless`.
+9. Status/category/tenant filters.
+10. Data with multiple synonym inputs or varying completion weights.
 
-Đánh giá bằng bộ truy vấn thực tế đã ẩn danh. Ghi nhận top K có đúng ý định người dùng không, thay vì chỉ kiểm tra query có trả ít nhất một kết quả.
+Evaluate against an anonymized real query set. Verify whether the top K results match user intent rather than merely checking that the query returns at least one hit.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài 1 — Completion prefix
+### Exercise 1 — Completion Prefix
 
-Chạy Completion Suggester với wire, wireless và head. Quan sát khác biệt giữa input gốc và input thay thế.
+Run the Completion Suggester with `wire`, `wireless`, and `head`. Observe the difference between the original input and alternate inputs.
 
-**Kết quả mong đợi:** hiểu prefix được so khớp từ đầu completion input.
+**Expected outcome:** understand that prefixes match from the start of completion inputs.
 
-### Bài 2 — Completion weight
+### Exercise 2 — Completion Weight
 
-Thay đổi weight của p-001 và p-002, chạy lại cùng prefix.
+Change weights on `p-001` and `p-002`, and re-run the same prefix.
 
-**Kết quả mong đợi:** quan sát tác động của weight tới thứ tự suggestion.
+**Expected outcome:** observe how weight impacts suggestion order.
 
-### Bài 3 — Fuzzy completion
+### Exercise 3 — Fuzzy Completion
 
-Chạy prefix wirless với và không có fuzzy. So sánh kết quả và latency.
+Run prefix `wirless` with and without `fuzzy`. Compare results and latency.
 
-**Kết quả mong đợi:** hiểu lợi ích và chi phí của typo tolerance.
+**Expected outcome:** understand the benefits and costs of typo tolerance.
 
-### Bài 4 — Edge n-gram
+### Exercise 4 — Edge N-gram
 
-Chạy match trên title.edge với wire, noi và head. So sánh token đầu và token ở giữa tiêu đề.
+Run `match` on `title.edge` with `wire`, `noi`, and `head`. Compare leading tokens and mid-title tokens.
 
-**Kết quả mong đợi:** thấy edge n-gram tạo prefix cho từng token.
+**Expected outcome:** observe that edge n-gram creates prefixes for every token.
 
-### Bài 5 — max_gram
+### Exercise 5 — `max_gram`
 
-Thay đổi max_gram, index lại dữ liệu và thử token truy vấn dài hơn giới hạn.
+Change `max_gram`, reindex the data, and test a query token longer than the limit.
 
-**Kết quả mong đợi:** hiểu giới hạn prefix đã index và cách fallback.
+**Expected outcome:** understand indexed prefix limits and fallback strategies.
 
-### Bài 6 — search_as_you_type
+### Exercise 6 — `search_as_you_type`
 
-Chạy multi_match bool_prefix với wireless noi, sau đó thử noise wireless. Thử operator and và or.
+Run `multi_match` `bool_prefix` with `wireless noi`, then try `noise wireless`. Test `operator: and` and `or`.
 
-**Kết quả mong đợi:** hiểu match token, prefix cuối và tác động của operator.
+**Expected outcome:** understand token matching, trailing prefix matching, and operator effects.
 
-### Bài 7 — So sánh relevance
+### Exercise 7 — Comparing Relevance
 
-Dùng cùng bộ query trên cả ba chiến lược. Ghi lại top 5 và đánh giá kết quả có đúng ý định hay không.
+Run the same query set across all three strategies. Record the top 5 and judge whether results match user intent.
 
-**Kết quả mong đợi:** chọn cơ chế theo chất lượng top K, không chỉ theo số kết quả.
+**Expected outcome:** choose a mechanism by top-K quality, not merely hit count.
 
-### Bài 8 — Lọc theo category và trạng thái
+### Exercise 8 — Filtering by Category and Status
 
-Chỉ gợi ý sản phẩm active thuộc category được chọn. Thử query filter với full-text và context với completion.
+Suggest only `active` products in the selected category. Test query filters with full-text search and `contexts` with completion.
 
-**Kết quả mong đợi:** hiểu hai cách giới hạn ngữ cảnh và vai trò của authorization.
+**Expected outcome:** understand both context-limiting approaches and the role of authorization.
 
-### Bài 9 — Tích hợp Java
+### Exercise 9 — Java Integration
 
-Viết service autocomplete bằng Java API Client cho search_as_you_type; tạo endpoint riêng cho Completion Suggester.
+Write an autocomplete service using the Java API Client for `search_as_you_type`; build a separate endpoint for the Completion Suggester.
 
-**Kết quả mong đợi:** phân biệt response suggestions và hits, ánh xạ sang DTO phù hợp.
+**Expected outcome:** distinguish `suggest` responses from `hits` and map to clean DTOs.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Completion Suggester phù hợp với kiểu trải nghiệm nào?
-2. Edge n-gram tạo prefix ở thời điểm nào?
-3. search_as_you_type tự tạo những subfield nào?
-4. Vì sao Completion Suggester thường tìm từ đầu input?
-5. Làm sao hỗ trợ prefix ở token giữa với Completion Suggester?
-6. Vì sao edge n-gram cần index analyzer và search analyzer khác nhau?
-7. min_gram và max_gram điều khiển điều gì?
-8. max_ngram_diff có vai trò gì?
-9. Điều gì xảy ra khi token truy vấn dài hơn max_gram?
-10. Vì sao edge n-gram có thể tăng dung lượng index?
-11. multi_match bool_prefix xử lý term cuối như thế nào?
-12. Shingle subfield giúp relevance ra sao?
-13. Vì sao bool_prefix không tự hỗ trợ fuzziness?
-14. Completion weight khác popularity field thông thường thế nào?
-15. Context suggester có thay thế authorization không?
-16. Khi nào nên dùng Completion thay cho search_as_you_type?
-17. Khi nào edge n-gram phù hợp hơn?
-18. Nên đo những chỉ số nào khi benchmark autocomplete?
-19. Vì sao cần kiểm thử prefix ngắn và token dài?
-20. Vì sao API suggestion nên có DTO riêng?
+1. What kind of UX does the Completion Suggester fit?
+2. At what stage does edge n-gram create prefixes?
+3. Which subfields does `search_as_you_type` create automatically?
+4. Why does the Completion Suggester match from the start of the input?
+5. How can mid-title token prefixes be supported with the Completion Suggester?
+6. Why does edge n-gram need separate index and search analyzers?
+7. What do `min_gram` and `max_gram` control?
+8. What role does `max_ngram_diff` play?
+9. What happens when a query token exceeds `max_gram`?
+10. Why can edge n-gram increase index size?
+11. How does `multi_match` `bool_prefix` handle the final term?
+12. How do shingle subfields improve relevance?
+13. Why does `bool_prefix` not natively support `fuzziness`?
+14. How does completion `weight` differ from a regular `popularity` field?
+15. Does Context Suggester replace authorization?
+16. When should you use Completion instead of `search_as_you_type`?
+17. When is edge n-gram a better choice?
+18. Which metrics should be measured when benchmarking autocomplete?
+19. Why test both short prefixes and long tokens?
+20. Why should suggestion APIs return dedicated DTOs?
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-**Completion Suggester** tối ưu cho danh sách gợi ý bắt đầu bằng prefix, có input thay thế, weight, fuzzy và context. **Edge n-gram** tạo nhiều prefix term cho từng token lúc index, linh hoạt với token ở giữa nhưng làm tăng dung lượng và chi phí indexing. **search_as_you_type** tạo field gốc cùng shingle/prefix subfield và thường được truy vấn bằng multi_match kiểu bool_prefix, phù hợp tìm kiếm nhiều từ khi người dùng đang nhập.
+**Completion Suggester** excels at suggestion lists starting with a prefix, offering alternate inputs, weights, fuzziness, and contexts. **Edge n-gram** generates prefix terms per token at index time, giving flexibility for mid-title tokens at higher index storage and indexing cost. **`search_as_you_type`** builds a root field alongside shingle/prefix subfields and is typically queried via `multi_match` `bool_prefix`, making it suitable for multi-word search while typing.
 
-Hãy chọn dựa trên hành vi gõ thực tế, yêu cầu thứ tự từ, typo tolerance, lọc ngữ cảnh, relevance và chi phí vận hành. Kiểm thử cùng một bộ prefix trên dữ liệu đại diện, đo top-K quality và latency, rồi mới quyết định có nên duy trì nhiều chiến lược autocomplete song song hay không.
+Choose based on real typing behavior, word-order needs, typo tolerance, contextual filtering, relevance, and operational cost. Test the same prefix suite on representative data, measure top-K quality and latency, and only then decide whether to maintain multiple autocomplete strategies side by side.

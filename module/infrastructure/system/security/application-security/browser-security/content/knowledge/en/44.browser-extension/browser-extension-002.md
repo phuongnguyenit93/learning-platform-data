@@ -1,59 +1,59 @@
-# Extension permission: mô hình quyền và nguyên tắc cấp quyền tối thiểu
+# Extension Permissions: Permission Model and the Principle of Least Privilege
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao browser extension cần permission và permission bảo vệ ranh giới nào.
-2. Phân biệt quyền API trong permissions với quyền truy cập website trong host_permissions.
-3. Phân biệt required permissions, optional permissions và quyền được cấp tạm thời.
-4. Thiết kế activeTab để chỉ truy cập tab người dùng chủ động chọn.
-5. Đọc và giới hạn host match patterns, tránh cấp quyền trên toàn bộ website khi không cần.
-6. Đánh giá rủi ro của các permission nhạy cảm như tabs, cookies, history, downloads, debugger và nativeMessaging.
-7. Kiểm soát content scripts, extension service worker và messaging giữa page với extension.
-8. Xử lý việc người dùng cấp, từ chối, thu hồi hoặc thay đổi quyền trong runtime.
-9. Hiểu khác biệt giữa extension permission, site permission, CORS và browser permission.
-10. Kiểm thử quyền extension bằng DevTools, trang quản lý extension và ma trận kiểm thử.
+1. Explain why browser extensions need permissions and which boundaries permissions protect.
+2. Distinguish API permissions in `permissions` from website access permissions in `host_permissions`.
+3. Distinguish required permissions, optional permissions, and temporarily granted permissions.
+4. Design `activeTab` to access only the tab actively selected by the user.
+5. Read and restrict host match patterns, avoiding granting access to all websites when unnecessary.
+6. Assess the risks of sensitive permissions such as `tabs`, `cookies`, `history`, `downloads`, `debugger`, and `nativeMessaging`.
+7. Control content scripts, extension service workers, and messaging between pages and extensions.
+8. Handle users granting, denying, revoking, or modifying permissions at runtime.
+9. Understand the differences between extension permissions, site permissions, CORS, and browser permissions.
+10. Test extension permissions using DevTools, the extension management page, and a test matrix.
 
-> **Bối cảnh:** Module Browser Security phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; đồng thời thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types và security headers. Browser extension có thể nhận quyền đọc tab, truy cập website, quan sát request hoặc giao tiếp với ứng dụng native. Permission là ranh giới đặc quyền quan trọng; cần cấp đúng quyền, đúng website và đúng thời điểm.
+> **Context:** The Browser Security module analyzes the security boundaries between the browser, origins, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms; it also practices defending against XSS, CSRF, and clickjacking using CSP, Trusted Types, and security headers. Browser extensions can receive privileges to read tabs, access websites, observe requests, or communicate with native applications. Permissions are a critical privilege boundary; the right permissions must be granted for the right websites at the right time.
 
-## 1. Vì sao extension cần permission?
+## 1. Why Do Extensions Need Permissions?
 
-Browser extension là phần mềm chạy bên trong browser nhưng có thể được cấp năng lực vượt quá một website thông thường. Tùy nền tảng và permission, extension có thể:
+A browser extension is software running inside the browser that can be granted capabilities beyond those of an ordinary website. Depending on the platform and permissions, an extension can:
 
-- Đọc hoặc sửa nội dung trang web.
-- Chèn content script vào các website được phép.
-- Đọc URL, tiêu đề hoặc metadata của tab.
-- Quan sát hoặc thay đổi một số request mạng.
-- Quản lý download, bookmark hoặc history.
-- Đọc cookie của các host được cấp quyền.
-- Lưu dữ liệu trong extension storage.
-- Giao tiếp với chương trình native qua Native Messaging.
-- Thay đổi proxy hoặc cấu hình browser trong phạm vi API được phép.
+- Read or modify web page content.
+- Inject content scripts into permitted websites.
+- Read tab URLs, titles, or metadata.
+- Observe or modify certain network requests.
+- Manage downloads, bookmarks, or history.
+- Read cookies for granted hosts.
+- Store data in extension storage.
+- Communicate with native programs via Native Messaging.
+- Change proxy or browser configuration within allowed APIs.
 
-Nếu một extension bị xâm nhập, chứa mã độc hoặc được cấp quyền quá rộng, hậu quả có thể lan tới nhiều website mà người dùng truy cập. Permission model giúp browser yêu cầu khai báo năng lực và cho người dùng cơ hội xem xét.
+If an extension is compromised, contains malicious code, or is granted overly broad permissions, the impact can spread across many websites the user visits. The permission model allows the browser to require capability declarations and gives users an opportunity to review them.
 
-### Permission không phải một nút Allow duy nhất
+### Permissions Are Not a Single Allow Button
 
-Quyền extension thường gồm nhiều lớp:
+Extension permissions typically consist of multiple layers:
 
-1. API permission: cho phép gọi một nhóm API của browser.
-2. Host permission: cho phép extension truy cập các website hoặc origin cụ thể.
-3. Temporary grant: quyền tạm thời do hành động người dùng tạo ra, ví dụ activeTab.
-4. Site permission: quyền của website đối với camera, microphone, location hoặc notification; đây là cơ chế riêng.
-5. Enterprise policy: chính sách quản trị có thể cho phép, chặn hoặc cấu hình extension.
+1. API permission: allows calling a group of browser APIs.
+2. Host permission: allows the extension to access specific websites or origins.
+3. Temporary grant: temporary permission created by a user action, such as `activeTab`.
+4. Site permission: website permissions for camera, microphone, location, or notifications; this is a separate mechanism.
+5. Enterprise policy: administrative policies that can allow, block, or configure extensions.
 
-Một API có thể yêu cầu cả API permission và host permission. Có host permission không có nghĩa extension tự động có mọi API; có API permission cũng không có nghĩa extension được đọc mọi website.
+An API may require both an API permission and a host permission. Having host permission does not mean the extension automatically gets every API; having an API permission also does not mean the extension can read every website.
 
-## 2. Manifest V3 và nơi khai báo permission
+## 2. Manifest V3 and Where Permissions Are Declared
 
-Extension khai báo metadata, quyền và entry point trong manifest.json. Với Chrome Manifest V3, cấu trúc cơ bản có thể như sau:
+An extension declares metadata, permissions, and entry points in `manifest.json`. With Chrome Manifest V3, a basic structure can look like this:
 
     {
       "manifest_version": 3,
       "name": "Example Tab Helper",
       "version": "1.0.0",
-      "description": "Thao tác trên tab sau khi người dùng yêu cầu",
+      "description": "Operate on a tab after user request",
       "permissions": [
         "activeTab",
         "scripting",
@@ -63,15 +63,15 @@ Extension khai báo metadata, quyền và entry point trong manifest.json. Với
         "service_worker": "service-worker.js"
       },
       "action": {
-        "default_title": "Phân tích tab hiện tại"
+        "default_title": "Inspect current tab"
       }
     }
 
-Ví dụ này không khai báo host_permissions cố định. Extension dùng activeTab để xin quyền tạm thời đối với tab mà người dùng chủ động kích hoạt, scripting để chạy script khi được phép và storage để lưu dữ liệu extension.
+This example does not declare permanent `host_permissions`. The extension uses `activeTab` to request temporary access to the tab the user actively triggers, `scripting` to run scripts when permitted, and `storage` to store extension data.
 
 ### permissions
 
-Trường permissions khai báo quyền dùng API của browser, ví dụ:
+The `permissions` field declares permissions to use browser APIs, for example:
 
     "permissions": [
       "storage",
@@ -79,21 +79,21 @@ Trường permissions khai báo quyền dùng API của browser, ví dụ:
       "notifications"
     ]
 
-Các permission cụ thể và cách browser hiển thị cảnh báo có thể khác giữa Chrome, Firefox, Edge và các nền tảng khác.
+Specific permissions and how browsers display warnings can differ across Chrome, Firefox, Edge, and other platforms.
 
 ### host_permissions
 
-Trường host_permissions khai báo website mà extension cần truy cập:
+The `host_permissions` field declares the websites the extension needs to access:
 
     "host_permissions": [
       "https://portal.example.test/*"
     ]
 
-Host permission có thể cần cho việc đọc dữ liệu từ website, gọi một số API trên host hoặc chạy content script theo cấu hình. Nó không tự cấp quyền truy cập website không nằm trong phạm vi được khai báo hoặc được người dùng cấp.
+Host permissions may be needed to read data from a website, call certain APIs on a host, or run content scripts according to configuration. It does not automatically grant access to websites outside the declared scope or not granted by the user.
 
 ### content_scripts.matches
 
-Content script có thể khai báo pattern website cần chạy:
+A content script can declare patterns for websites where it should run:
 
     "content_scripts": [
       {
@@ -105,11 +105,11 @@ Content script có thể khai báo pattern website cần chạy:
       }
     ]
 
-matches xác định nơi content script được chèn. Đây là một phần của thiết kế host access và cần được rà soát cùng host_permissions, optional_host_permissions và browser behavior.
+`matches` determines where the content script is injected. It is part of the host access design and must be reviewed alongside `host_permissions`, `optional_host_permissions`, and browser behavior.
 
-### optional_permissions và optional_host_permissions
+### optional_permissions and optional_host_permissions
 
-Quyền không cần cho mọi người dùng hoặc mọi phiên nên được cân nhắc cấp theo yêu cầu:
+Permissions not needed for every user or every session should be considered for on-demand grants:
 
     {
       "manifest_version": 3,
@@ -126,73 +126,73 @@ Quyền không cần cho mọi người dùng hoặc mọi phiên nên được 
       ]
     }
 
-Extension có thể yêu cầu quyền bổ sung khi người dùng bật tính năng tương ứng. Người dùng có thể từ chối; tính năng phải có fallback rõ ràng.
+The extension can request additional permissions when the user enables the corresponding feature. The user may decline; the feature must have a clear fallback.
 
-## 3. API permission và host permission khác nhau
+## 3. API Permissions and Host Permissions Differ
 
-Đây là hai khái niệm thường bị nhầm lẫn.
+These are two commonly confused concepts.
 
-| Loại quyền | Ví dụ | Cho phép điều gì? |
+| Permission Type | Example | What Does It Allow? |
 | --- | --- | --- |
-| API permission | storage | Gọi API lưu dữ liệu extension |
-| API permission | downloads | Dùng API quản lý download theo quyền browser cấp |
-| API permission | tabs | Truy cập một số thông tin nhạy cảm của tab |
-| Host permission | https://portal.example.test/* | Truy cập host trong phạm vi pattern được cấp |
-| Host permission | https://*.example.test/* | Truy cập host phù hợp dưới domain được khai báo |
-| Temporary grant | activeTab | Tạm cấp quyền host cho tab người dùng vừa chủ động chọn |
+| API permission | storage | Call extension data storage APIs |
+| API permission | downloads | Use download management APIs per browser grant |
+| API permission | tabs | Access certain sensitive tab information |
+| Host permission | https://portal.example.test/* | Access hosts within the granted pattern scope |
+| Host permission | https://*.example.test/* | Access matching hosts under the declared domain |
+| Temporary grant | activeTab | Temporarily grant host access for the tab the user just selected |
 
-### Có API permission nhưng thiếu host permission
+### Having API Permission but Missing Host Permission
 
-Extension có thể có scripting nhưng không có host permission hoặc activeTab cho tab mục tiêu. Khi đó, việc chèn script vào tab có thể bị từ chối.
+An extension might have `scripting` without `host_permissions` or `activeTab` for the target tab. In that case, injecting a script into the tab may be denied.
 
-### Có host permission nhưng thiếu API permission
+### Having Host Permission but Missing API Permission
 
-Extension có thể được phép truy cập một host nhưng vẫn thiếu API permission cần thiết để dùng API đặc biệt như downloads hoặc cookies.
+An extension might be allowed to access a host yet still lack the API permission needed to use specialized APIs such as `downloads` or `cookies`.
 
-### Host permission không phải quyền sở hữu website
+### Host Permission Is Not Website Ownership
 
-Host permission chỉ là quyền mà browser cấp cho extension trong môi trường browser. Nó không cho extension quyền vượt qua authentication, authorization hoặc chính sách của server. Server vẫn phải xác minh session, token và quyền truy cập cho mọi request.
+Host permission is only a privilege granted by the browser to the extension within the browser environment. It does not give the extension the right to bypass server authentication, authorization, or policies. The server must still verify sessions, tokens, and access rights for every request.
 
-## 4. Required và optional permission
+## 4. Required and Optional Permissions
 
-### Required permission
+### Required Permissions
 
-Required permission được khai báo ngay từ đầu khi extension cài đặt hoặc cập nhật. Người dùng có thể thấy cảnh báo hoặc thông tin quyền theo giao diện browser.
+Required permissions are declared upfront when the extension is installed or updated. Users may see permission warnings or notices depending on the browser UI.
 
-Chỉ khai báo required permission nếu chức năng cốt lõi thực sự không thể hoạt động nếu thiếu quyền đó.
+Declare a required permission only if the core functionality truly cannot operate without it.
 
-### Optional permission
+### Optional Permissions
 
-Optional permission chỉ được yêu cầu khi người dùng bật chức năng cần quyền. Ví dụ:
+Optional permissions are requested only when the user enables the feature requiring them. For example:
 
-- Extension quản lý tab chỉ cần downloads khi người dùng bật chức năng lưu báo cáo.
-- Extension làm việc với một portal chỉ cần host permission khi người dùng kết nối portal đó.
-- Extension không cần đọc clipboard trong mọi phiên; chỉ yêu cầu clipboardRead cho chức năng dán đặc biệt nếu browser hỗ trợ và có lý do rõ.
+- A tab management extension only needs `downloads` when the user enables saving reports.
+- An extension working with a portal only needs host permission when the user connects that portal.
+- An extension does not need to read the clipboard in every session; request `clipboardRead` only for a dedicated paste feature if the browser supports it and there is a clear reason.
 
-### Lợi ích của optional permission
+### Benefits of Optional Permissions
 
-- Giảm quyền được cấp khi cài đặt.
-- Người dùng hiểu vì sao extension cần quyền ở thời điểm sử dụng.
-- Giảm hậu quả nếu extension bị xâm nhập trước khi người dùng bật tính năng.
-- Có thể thu hồi quyền khi không còn cần.
+- Reduces permissions granted at install time.
+- Users understand why the extension needs a permission at the time of use.
+- Reduces impact if the extension is compromised before the user enables the feature.
+- Permissions can be revoked when no longer needed.
 
-Optional permission không tự động an toàn. Extension vẫn phải giải thích mục đích, xử lý trường hợp người dùng từ chối và tránh yêu cầu quyền lặp lại gây áp lực.
+Optional permissions are not automatically safe. The extension must still explain the purpose, handle user denial, and avoid repeated nagging prompts.
 
-### Người dùng có thể giới hạn site access
+### Users Can Restrict Site Access
 
-Một số browser cung cấp lựa chọn như chỉ cho extension truy cập khi người dùng bấm, chỉ trên các website cụ thể hoặc trên mọi website. Khi host permission bị withheld, extension không được giả định quyền đã có chỉ vì pattern xuất hiện trong manifest. Phải kiểm tra trạng thái quyền và xử lý việc người dùng cấp quyền theo giao diện browser.
+Some browsers offer options such as allowing the extension access only when clicked, only on specific websites, or on all websites. When host permissions are withheld, the extension must not assume access is granted merely because the pattern appears in the manifest. Check permission status and handle user grants via the browser UI.
 
-Extension không được tự bật lại site access sau khi người dùng đã giới hạn. Các lựa chọn, tên menu và cách browser lưu grant thay đổi theo nền tảng/version; hãy kiểm thử trên browser thực tế.
+The extension must not re-enable site access on its own after the user has restricted it. Options, menu names, and how browsers store grants vary by platform/version; test on the target browser.
 
-### Không có cảnh báo không có nghĩa permission vô hại
+### No Warning Does Not Mean a Harmless Permission
 
-Browser có thể không hiển thị cảnh báo cài đặt riêng cho một số permission hoặc host pattern. Điều đó không có nghĩa dữ liệu được truy cập là không nhạy cảm. Review nội bộ vẫn phải đánh giá tác động của quyền như tabs, history, clipboard, cookies và host access.
+The browser might not display a separate install warning for certain permissions or host patterns. That does not mean the accessed data is non-sensitive. Internal reviews must still assess the impact of permissions like `tabs`, `history`, `clipboard`, `cookies`, and host access.
 
-## 5. activeTab: quyền tạm thời theo hành động người dùng
+## 5. activeTab: Temporary Permission Based on User Action
 
-activeTab cho phép extension có quyền tạm thời đối với tab đang hoạt động sau một số thao tác rõ ràng của người dùng, chẳng hạn bấm nút extension action hoặc dùng command được người dùng kích hoạt.
+`activeTab` gives the extension temporary access to the currently active tab after an explicit user action, such as clicking the extension action button or invoking a user-triggered command.
 
-Ví dụ:
+Example:
 
     {
       "manifest_version": 3,
@@ -203,14 +203,14 @@ Ví dụ:
         "scripting"
       ],
       "action": {
-        "default_title": "Đọc tiêu đề trang"
+        "default_title": "Read page title"
       },
       "background": {
         "service_worker": "service-worker.js"
       }
     }
 
-Trong service-worker.js:
+In `service-worker.js`:
 
     chrome.action.onClicked.addListener(async (tab) => {
       if (!tab.id) return;
@@ -226,189 +226,189 @@ Trong service-worker.js:
       console.log(results);
     });
 
-### activeTab giảm quyền lâu dài
+### activeTab Reduces Long-Term Privileges
 
-Thay vì yêu cầu quyền đọc mọi website, extension chỉ nhận temporary grant khi người dùng chủ động chọn tab. Điều này phù hợp với:
+Instead of requesting permission to read all websites, the extension receives a temporary grant only when the user actively selects a tab. This fits:
 
-- Công cụ trích xuất thông tin trang hiện tại.
-- Bộ đọc nội dung theo yêu cầu.
-- Công cụ chụp hoặc phân tích tab đang mở.
-- Extension chỉ hoạt động khi người dùng bấm nút.
+- Tools that extract info from the current page.
+- On-demand content readers.
+- Capture or analysis tools for the currently open tab.
+- Extensions that only run when the user clicks a button.
 
-### Giới hạn của activeTab
+### Limitations of activeTab
 
-- Không phải quyền vĩnh viễn cho mọi tab.
-- Quyền có thể hết hiệu lực khi tab đóng hoặc điều hướng sang origin khác, theo quy tắc browser.
-- Không cấp quyền truy cập mọi website trong mọi thời điểm.
-- Không thay thế các permission API khác nếu API yêu cầu.
-- Không biến trang bị browser bảo vệ đặc biệt thành trang có thể script tùy ý.
+- Not a permanent permission for all tabs.
+- Access can expire when the tab closes or navigates to a different origin, per browser rules.
+- Does not grant access to all websites at all times.
+- Does not replace other API permissions if an API requires them.
+- Does not turn specially browser-protected pages into arbitrarily scriptable pages.
 
-Hành vi chi tiết có thể khác theo browser và loại thao tác kích hoạt. Hãy kiểm tra tài liệu nền tảng mục tiêu.
+Exact behavior may vary by browser and trigger type. Check the target platform's documentation.
 
-## 6. Host match patterns
+## 6. Host Match Patterns
 
-Host permission và content script thường dùng match pattern:
+Host permissions and content scripts typically use match patterns:
 
     https://portal.example.test/*
 
-Một pattern thường gồm scheme, host và path.
+A pattern generally consists of scheme, host, and path.
 
-### Ví dụ
+### Examples
 
-| Pattern | Phạm vi |
+| Pattern | Scope |
 | --- | --- |
-| https://portal.example.test/* | HTTPS trên host portal.example.test |
-| https://*.example.test/* | HTTPS trên domain và subdomain phù hợp |
-| http://localhost/* | HTTP localhost cho môi trường phát triển |
-| http://*/* | Rất rộng trên HTTP |
-| https://*/* | Rất rộng trên HTTPS |
-| &lt;all_urls&gt; | Phạm vi rất rộng trong các scheme mà browser hỗ trợ cho pattern này |
+| https://portal.example.test/* | HTTPS on host portal.example.test |
+| https://*.example.test/* | HTTPS on the domain and matching subdomains |
+| http://localhost/* | HTTP localhost for development environments |
+| http://*/* | Very broad over HTTP |
+| https://*/* | Very broad over HTTPS |
+| &lt;all_urls&gt; | Very broad scope across schemes supported by the browser for this pattern |
 
-Pattern wildcard không có nghĩa extension truy cập được mọi trang browser nội bộ, trang extension khác hoặc trang được browser bảo vệ. Một số host/scheme yêu cầu người dùng bật quyền riêng, ví dụ file URL.
+A wildcard pattern does not mean the extension can access internal browser pages, other extension pages, or browser-protected pages. Some hosts/schemes require the user to toggle a separate permission, such as file URLs.
 
-### Tránh &lt;all_urls&gt;
+### Avoid &lt;all_urls&gt;
 
-Không dùng &lt;all_urls&gt; chỉ để tránh phải xác định website. Nó có thể khiến extension truy cập lượng lớn dữ liệu duyệt web và làm cảnh báo cài đặt đáng lo ngại.
+Do not use `&lt;all_urls&gt;` just to avoid specifying websites. It can give the extension access to large amounts of browsing data and produce alarming install warnings.
 
-Nếu chức năng chỉ cần một portal:
+If a feature only needs one portal:
 
     "host_permissions": [
       "https://portal.example.test/*"
     ]
 
-Nếu cần nhiều portal:
+If multiple portals are needed:
 
     "host_permissions": [
       "https://crm.example.test/*",
       "https://reports.example.test/*"
     ]
 
-Không khai báo cả *.example.test nếu chỉ có hai host cụ thể cần dùng.
+Do not declare `*.example.test` if only two specific hosts are needed.
 
-### Scheme và wildcard
+### Scheme and Wildcard
 
-Chỉ cho phép scheme cần thiết. Nếu website luôn dùng HTTPS, không thêm HTTP. Với wildcard subdomain, xác định cả domain gốc và các subdomain có thực sự thuộc cùng trust boundary không.
+Allow only the required schemes. If the website always uses HTTPS, do not add HTTP. For wildcard subdomains, determine whether both the apex domain and all subdomains truly belong to the same trust boundary.
 
-### Path trong host permission
+### Path in Host Permissions
 
-Path có thể giúp mô tả match pattern cho content scripts, nhưng mức cấp host access có thể được browser quản lý theo origin/host chứ không phải authorization chi tiết trên từng route. Không coi path pattern là cơ chế bảo vệ dữ liệu nghiệp vụ. Server vẫn phải kiểm tra quyền trên từng endpoint.
+Path can help describe match patterns for content scripts, but host access grants may be managed by the browser at the origin/host level rather than as granular per-route authorization. Do not treat path patterns as a mechanism to protect business data. The server must still enforce permissions on every endpoint.
 
-## 7. Những permission nhạy cảm thường gặp
+## 7. Common Sensitive Permissions
 
-Tên permission và cảnh báo có thể khác theo browser/version. Bảng dưới mô tả rủi ro khái quát, không phải danh sách đầy đủ mọi API.
+Permission names and warnings may vary by browser/version. The table below describes general risks, not an exhaustive list of all APIs.
 
-| Permission/API | Năng lực có thể mở | Rủi ro nếu cấp quá rộng |
+| Permission/API | Capabilities Opened | Risk if Granted Too Broadly |
 | --- | --- | --- |
-| tabs | Đọc metadata nhạy cảm của tab như URL/title khi được cấp quyền phù hợp | Lộ lịch sử hoạt động và thông tin trang |
-| history | Đọc hoặc quản lý lịch sử duyệt web | Theo dõi hoạt động riêng tư |
-| cookies | Đọc/ghi cookie cho host được cấp quyền | Chiếm session hoặc đọc trạng thái xác thực nếu cookie có thể truy cập |
-| webRequest | Quan sát một số request và metadata theo API/policy | Lộ URL, header hoặc metadata mạng |
-| declarativeNetRequest | Áp dụng rule chặn/redirect/modify request theo giới hạn browser | Chặn hoặc thay đổi luồng mạng ngoài dự kiến |
-| downloads | Theo dõi hoặc quản lý download | Lộ tên file, URL và hoạt động tải |
-| clipboardRead | Đọc clipboard theo quyền và điều kiện browser | Lộ mật khẩu hoặc nội dung người dùng vừa sao chép |
-| clipboardWrite | Ghi nội dung vào clipboard | Ghi đè dữ liệu người dùng hoặc gây lừa đảo |
-| debugger | Gắn debugger vào target và quan sát/điều khiển sâu | Đọc dữ liệu trang và thao tác nhạy cảm |
-| nativeMessaging | Giao tiếp với native host trên máy | Mở đường tới dữ liệu và hành động ngoài browser |
-| proxy | Cấu hình proxy trong phạm vi API | Thay đổi đường đi của traffic |
-| management | Quản lý hoặc quan sát extension khác theo API | Lộ phần mềm đã cài và tác động cấu hình extension |
-| webNavigation | Quan sát sự kiện navigation | Theo dõi trang và hành vi điều hướng |
-| notifications | Hiển thị notification | Giả mạo cảnh báo hoặc gây phiền nhiễu |
-| identity | Dùng API xác thực/identity của nền tảng | Sai cấu hình có thể làm lộ token hoặc luồng đăng nhập |
+| tabs | Read sensitive tab metadata like URL/title when appropriately permitted | Exposes activity history and page information |
+| history | Read or manage browsing history | Tracking private activity |
+| cookies | Read/write cookies for granted hosts | Session hijacking or reading auth state if cookies are accessible |
+| webRequest | Observe certain requests and metadata per API/policy | Exposes URLs, headers, or network metadata |
+| declarativeNetRequest | Apply rules to block/redirect/modify requests within browser limits | Unexpectedly blocking or altering network flows |
+| downloads | Monitor or manage downloads | Exposes filenames, URLs, and download activity |
+| clipboardRead | Read clipboard per browser permissions and conditions | Exposes passwords or content the user recently copied |
+| clipboardWrite | Write content to clipboard | Overwrites user data or facilitates phishing |
+| debugger | Attach debugger to target for deep observation/control | Reads page data and performs sensitive actions |
+| nativeMessaging | Communicate with native host on the machine | Opens a path to data and actions outside the browser |
+| proxy | Configure proxy within API scope | Alters traffic routing |
+| management | Manage or observe other extensions per API | Exposes installed software and alters extension configuration |
+| webNavigation | Observe navigation events | Tracks visited pages and navigation behavior |
+| notifications | Display notifications | Spoofs alerts or causes annoyance |
+| identity | Use platform auth/identity APIs | Misconfiguration can leak tokens or login flows |
 
-### tabs không đồng nghĩa với host permission
+### tabs Does Not Equal Host Permission
 
-tabs permission chủ yếu mở khả năng đọc các thuộc tính nhạy cảm như URL, title hoặc favicon của tab. Để inject script hoặc đọc DOM, extension còn cần quyền phù hợp như activeTab hoặc host permission cùng scripting/content script.
+The `tabs` permission primarily opens access to reading sensitive properties like a tab's URL, title, or favicon. To inject scripts or read the DOM, the extension also needs appropriate access such as `activeTab` or host permissions alongside `scripting`/content scripts.
 
-Không khai báo tabs nếu chỉ cần tab.id hoặc khả năng lắng nghe sự kiện không nhạy cảm mà browser cho phép không cần permission đó.
+Do not declare `tabs` if you only need `tab.id` or to listen to non-sensitive events that the browser permits without that permission.
 
-### cookies cần host permission
+### cookies Requires Host Permission
 
-API cookies thường cần permission cookies cùng host permission cho domain liên quan. Không xin quyền cookies trên mọi website nếu chỉ cần thao tác cookie của một dịch vụ cụ thể.
+The `cookies` API typically requires the `cookies` permission together with host permissions for the relevant domains. Do not request `cookies` across all websites if you only need to handle cookies for a specific service.
 
-Cookie HttpOnly không thể bị JavaScript trang đọc trực tiếp, nhưng extension có quyền cookies phù hợp có thể có khả năng đọc cookie theo API browser và host access. Đây là lý do extension permission cần được xem là đặc quyền cao.
+`HttpOnly` cookies cannot be read directly by page JavaScript, but an extension with appropriate `cookies` and host permissions may be able to read them through browser APIs. This is why extension permissions must be treated as high-privilege grants.
 
-### webRequest và declarativeNetRequest
+### webRequest and declarativeNetRequest
 
-Trong Chrome Manifest V3, khả năng dùng webRequest để quan sát request bị giới hạn so với Manifest V2; blocking request thông thường được chuyển sang declarativeNetRequest. Có ngoại lệ hoặc khác biệt theo enterprise policy và browser.
+In Chrome Manifest V3, the ability to use `webRequest` for observing requests is restricted compared to Manifest V2; blocking requests is generally moved to `declarativeNetRequest`. There are exceptions or differences depending on enterprise policies and browsers.
 
-Không thiết kế extension cross-browser bằng cách giả định mọi nền tảng có cùng quyền chặn request. Xác định browser/version và API hỗ trợ trước khi triển khai.
+Do not design a cross-browser extension assuming every platform has the same request-blocking permissions. Identify target browsers/versions and supported APIs before implementing.
 
-### debugger và nativeMessaging
+### debugger and nativeMessaging
 
-Đây là các quyền có tác động lớn. Chỉ dùng khi chức năng cốt lõi thực sự cần điều khiển debugging hoặc giao tiếp với ứng dụng native. Kiểm tra nguồn native host, quyền file/process, input validation và cơ chế cập nhật riêng.
+These are high-impact permissions. Use them only when core functionality genuinely requires debugging control or communicating with a native app. Verify the native host source, file/process permissions, input validation, and separate update mechanisms.
 
-## 8. Permission của extension và site permission
+## 8. Extension Permissions vs. Site Permissions
 
-Extension permission không thay thế permission của website đối với thiết bị hoặc feature của browser.
+Extension permissions do not replace website permissions for device or browser features.
 
-Ví dụ:
+For example:
 
-- Extension có host permission với một website không có nghĩa website đó được phép dùng camera.
-- Extension gọi getUserMedia vẫn chịu secure context và cơ chế browser/user consent tương ứng với context thực thi.
-- Extension permission không tự cấp quyền geolocation hoặc notification cho website.
-- Quyền extension không làm biến mất prompt của hệ điều hành hoặc browser.
+- An extension having host permission for a website does not mean that website is allowed to use the camera.
+- An extension calling `getUserMedia` is still subject to secure context and the browser/user consent mechanisms for its execution context.
+- Extension permissions do not automatically grant geolocation or notification permissions to a website.
+- Extension permissions do not eliminate OS or browser permission prompts.
 
-### Phân biệt các lớp
+### Distinguishing the Layers
 
-| Cơ chế | Chủ thể | Ví dụ |
+| Mechanism | Subject | Example |
 | --- | --- | --- |
 | Extension API permission | Extension | downloads, storage, cookies |
-| Extension host permission | Extension đối với website | https://portal.example.test/* |
+| Extension host permission | Extension toward website | https://portal.example.test/* |
 | Website permission | Origin/document | camera, microphone, location |
-| OS permission | Ứng dụng/browser trên hệ điều hành | Camera, microphone, notification |
-| Server authorization | Người dùng/session trên backend | Được tải báo cáo của tenant nào |
+| OS permission | Application/browser on the OS | Camera, microphone, notifications |
+| Server authorization | User/session on backend | Which tenant's reports can be downloaded |
 
-Không suy ra quyền ở lớp này từ việc đã cấp quyền ở lớp khác.
+Do not infer permissions at one layer from permissions granted at another layer.
 
-## 9. Content script và ranh giới thực thi
+## 9. Content Scripts and Execution Boundaries
 
-Content script chạy trong trang được match nhưng thường có isolated world riêng cho JavaScript environment. Biến và function của content script không tự động chia sẻ với JavaScript page.
+Content scripts run inside matched pages but usually have a separate isolated world for their JavaScript environment. Variables and functions in a content script are not automatically shared with page JavaScript.
 
-Tuy vậy, DOM là tài nguyên dùng chung. Content script đọc/ghi DOM có thể gặp dữ liệu do trang kiểm soát và có thể bị ảnh hưởng bởi nội dung độc hại trong DOM.
+However, the DOM is a shared resource. A content script reading/writing the DOM can encounter page-controlled data and be affected by malicious content in the DOM.
 
-### Isolated world không có nghĩa DOM đáng tin
+### Isolated World Does Not Mean Trusted DOM
 
-Ví dụ content script:
+Content script example:
 
     const title = document.querySelector("h1")?.textContent;
 
-Giá trị title do website kiểm soát. Không dùng nó như lệnh, selector đặc quyền, URL đích hoặc HTML an toàn mà không validate.
+The `title` value is controlled by the website. Do not use it as a command, privileged selector, target URL, or safe HTML without validation.
 
-### Tránh innerHTML
+### Avoid innerHTML
 
-Không chèn dữ liệu từ page vào HTML:
+Do not insert data from the page into HTML:
 
     resultPanel.innerHTML = pageProvidedText;
 
-Ưu tiên:
+Prefer:
 
     resultPanel.textContent = pageProvidedText;
 
-Nếu cần tạo markup, dùng DOM API và kiểm soát giá trị từng node. Trusted Types và CSP có thể hỗ trợ giảm DOM XSS, nhưng không thay input validation và thiết kế message an toàn.
+If markup must be created, use DOM APIs and control each node's values. Trusted Types and CSP can help mitigate DOM XSS, but they do not replace input validation and secure message design.
 
-### MAIN world
+### MAIN World
 
-Một số API cho phép chạy script trong MAIN world để tương tác với JavaScript của trang. MAIN world chia sẻ environment với page và chịu ảnh hưởng của script page. Không đặt secret hoặc privileged extension API vào MAIN world; không tin dữ liệu trả về từ đó.
+Some APIs allow running scripts in the `MAIN` world to interact with the page's JavaScript. The `MAIN` world shares the environment with the page and is exposed to page scripts. Do not place secrets or privileged extension APIs in the `MAIN` world; do not trust data returned from it.
 
-Chỉ dùng MAIN world khi cần tích hợp với page runtime và đã xác định rõ dữ liệu nào có thể bị page sửa.
+Use the `MAIN` world only when integration with the page runtime is required and you have clearly identified what data the page can modify.
 
-### CSP của extension và CSP của page
+### Extension CSP and Page CSP
 
-Extension pages/service worker có CSP riêng theo manifest và giới hạn nền tảng. Content script có execution world khác với page script; CSP của extension không phải một sandbox hoàn chỉnh cho DOM mà content script tương tác.
+Extension pages/service workers have their own CSP defined by the manifest and platform restrictions. Content scripts have a different execution world from page scripts; the extension's CSP is not a complete sandbox for the DOM that the content script interacts with.
 
-Không dùng eval hoặc remote hosted code. Với Manifest V3, extension package phải chứa code thực thi theo chính sách của nền tảng; việc tải JavaScript từ server rồi thực thi thường bị cấm hoặc hạn chế nghiêm ngặt.
+Do not use `eval` or remote hosted code. With Manifest V3, the extension package must contain executable code under platform policies; loading JavaScript from a server and executing it is generally prohibited or strictly restricted.
 
-## 10. Messaging giữa content script và extension
+## 10. Messaging Between Content Script and Extension
 
-Content script thường gửi message tới service worker/background để yêu cầu hành động có đặc quyền.
+Content scripts typically send messages to the service worker/background to request privileged actions.
 
-Ví dụ:
+Example:
 
     chrome.runtime.sendMessage({
       type: "GET_SETTINGS"
     });
 
-Service worker nhận message:
+Service worker receiving the message:
 
     chrome.runtime.onMessage.addListener(
       (message, sender, sendResponse) => {
@@ -422,28 +422,28 @@ Service worker nhận message:
       }
     );
 
-Đây chỉ là khung minh họa. Trong ứng dụng thực, phải xác minh sender, tab, frame và schema message theo loại request.
+This is only an illustrative skeleton. In real applications, you must verify the sender, tab, frame, and message schema according to the request type.
 
-### Không coi message là đáng tin chỉ vì đến từ content script
+### Do Not Treat Messages as Trusted Just Because They Come from a Content Script
 
-Page có thể thao túng DOM mà content script đọc. Một content script có lỗi có thể gửi dữ liệu không hợp lệ tới service worker. Nếu service worker có quyền downloads, cookies hoặc tabs, message có thể trở thành lệnh đặc quyền.
+The page can manipulate the DOM that the content script reads. A buggy content script can send invalid data to the service worker. If the service worker has `downloads`, `cookies`, or `tabs` permissions, messages can turn into privileged commands.
 
-### Kiểm tra sender
+### Verify the Sender
 
-Tùy loại message, kiểm tra:
+Depending on the message type, verify:
 
-- sender.id có đúng extension ID không.
-- sender.url hoặc sender.origin có thuộc website mong đợi không.
-- sender.tab.id có phải tab mà người dùng vừa chọn không.
-- sender.frameId có được phép gửi loại lệnh đó không.
-- Message type có nằm trong allowlist không.
-- Field có đúng kiểu, độ dài và format không.
+- Does `sender.id` match the extension ID?
+- Does `sender.url` or `sender.origin` belong to the expected website?
+- Is `sender.tab.id` the tab the user just selected?
+- Is `sender.frameId` allowed to send that command type?
+- Is the message type in the allowlist?
+- Do fields have valid types, lengths, and formats?
 
-Không chỉ kiểm tra sender.id nếu message có thể đến từ nhiều content script/frame trong cùng extension.
+Do not check only `sender.id` if messages can arrive from multiple content scripts/frames within the same extension.
 
-### Dùng schema và allowlist command
+### Use Schemas and Command Allowlists
 
-Ví dụ:
+Example:
 
     function isValidExportRequest(message) {
       return (
@@ -454,31 +454,31 @@ Ví dụ:
       );
     }
 
-Không tạo API message tổng quát kiểu EXECUTE, FETCH_ANY_URL hoặc RUN_SCRIPT cho content script. Mỗi command nên có mục đích hẹp và quyền tối thiểu.
+Do not create generic message APIs like `EXECUTE`, `FETCH_ANY_URL`, or `RUN_SCRIPT` for content scripts. Each command should have a narrow purpose and minimum privileges.
 
-### Không để page gọi trực tiếp privileged message
+### Do Not Let Pages Directly Invoke Privileged Messages
 
-Nếu extension expose window.postMessage bridge cho page, page có thể gửi message giả. Bridge phải kiểm tra origin, schema, action allowlist và không trả dữ liệu nhạy cảm. Không coi event.source hoặc một secret hardcoded trong page là authentication đủ mạnh.
+If an extension exposes a `window.postMessage` bridge to a page, the page can send forged messages. The bridge must verify origin, schema, and action allowlist, and must not return sensitive data. Do not treat `event.source` or a hardcoded secret in the page as sufficient authentication.
 
-## 11. Extension service worker và quyền đặc quyền
+## 11. Extension Service Worker and Privileged Capabilities
 
-Trong Manifest V3, background logic của Chrome thường chạy trong extension service worker. Service worker có thể được browser đánh thức khi có event rồi bị dừng khi idle.
+In Manifest V3, Chrome's background logic typically runs in an extension service worker. The service worker can be woken up by the browser when events arrive and terminated when idle.
 
-Điều này ảnh hưởng cách thiết kế permission:
+This affects how permissions are designed:
 
-- Không giả định global state luôn tồn tại.
-- Lưu state cần thiết trong storage phù hợp.
-- Xử lý event và message idempotent khi có thể.
-- Không lưu secret lâu dài trong biến global rồi coi đó là bảo vệ.
-- Chỉ thực hiện hành động đặc quyền sau khi kiểm tra nguồn yêu cầu.
+- Do not assume global state always persists.
+- Store needed state in appropriate storage.
+- Handle events and messages idempotently whenever possible.
+- Do not store long-lived secrets in global variables and treat that as protection.
+- Perform privileged actions only after verifying the request source.
 
-### Service worker là nơi tập trung đặc quyền
+### The Service Worker Concentrates Privileges
 
-Nếu content script chỉ đọc DOM nhưng service worker có quyền cookies, downloads và host access rộng, service worker là điểm nhạy cảm. Hãy giữ API surface nhỏ, command rõ ràng và không chuyển tiếp tùy tiện URL hoặc dữ liệu page.
+If a content script only reads the DOM while the service worker has `cookies`, `downloads`, and broad host access, the service worker is a sensitive choke point. Keep its API surface small, commands explicit, and never arbitrarily forward URLs or page data.
 
-### Không fetch URL bất kỳ theo message
+### Do Not Fetch Arbitrary URLs from Messages
 
-Tránh:
+Avoid:
 
     chrome.runtime.onMessage.addListener((message) => {
       if (message.type === "FETCH") {
@@ -486,13 +486,13 @@ Tránh:
       }
     });
 
-Message như vậy có thể biến extension thành confused deputy, dùng host permission hoặc credential của extension để fetch URL do page kiểm soát.
+Such a message can turn the extension into a confused deputy, using the extension's host permissions or credentials to fetch page-controlled URLs.
 
-Thay vào đó, allowlist host và endpoint, kiểm tra scheme/host/path, method, redirect và nội dung response. Không gửi credential tới URL tùy ý.
+Instead, allowlist hosts and endpoints, and check scheme/host/path, method, redirects, and response content. Do not send credentials to arbitrary URLs.
 
-## 12. Yêu cầu optional permission trong runtime
+## 12. Requesting Optional Permissions at Runtime
 
-Extension có thể yêu cầu optional permission khi người dùng bật chức năng. Ví dụ:
+An extension can request optional permissions when the user enables a feature. Example:
 
     async function enableDownloads() {
       const granted = await chrome.permissions.request({
@@ -500,7 +500,7 @@ Extension có thể yêu cầu optional permission khi người dùng bật ch�
       });
 
       if (!granted) {
-        showMessage("Bạn chưa cấp quyền tải xuống.");
+        showMessage("You have not granted download permission.");
         return false;
       }
 
@@ -508,11 +508,11 @@ Extension có thể yêu cầu optional permission khi người dùng bật ch�
       return true;
     }
 
-Lời gọi request cần diễn ra trong user gesture phù hợp theo quy tắc browser. Không gọi ngay khi cài extension hoặc lặp đi lặp lại khi người dùng từ chối.
+The `request` call must occur inside an appropriate user gesture per browser rules. Do not call it immediately upon installation or repeatedly when the user declines.
 
-### Yêu cầu optional host permission
+### Requesting Optional Host Permissions
 
-Ví dụ:
+Example:
 
     async function connectPortal() {
       const granted = await chrome.permissions.request({
@@ -522,14 +522,14 @@ Ví dụ:
       });
 
       if (!granted) {
-        showMessage("Chưa có quyền truy cập portal.");
+        showMessage("No permission to access portal.");
         return;
       }
 
       connectToPortal();
     }
 
-### Kiểm tra quyền đã có
+### Checking Existing Permissions
 
     const hasDownloads = await chrome.permissions.contains({
       permissions: ["downloads"]
@@ -539,9 +539,9 @@ Ví dụ:
       origins: ["https://portal.example.test/*"]
     });
 
-Không giả định permission request luôn được cấp. Kiểm tra trạng thái trước khi dùng API và xử lý lỗi khi permission bị thu hồi giữa chừng.
+Do not assume a permission request is always granted. Check status before calling APIs and handle errors if permissions are revoked mid-operation.
 
-### Lắng nghe thay đổi quyền
+### Listening for Permission Changes
 
     chrome.permissions.onRemoved.addListener((removed) => {
       updateFeaturesAfterPermissionChange(removed);
@@ -551,203 +551,203 @@ Không giả định permission request luôn được cấp. Kiểm tra trạng
       updateFeaturesAfterPermissionChange(added);
     });
 
-API cụ thể có thể khác tên hoặc hỗ trợ theo browser. Thiết kế feature theo trạng thái permission thực tế, không chỉ theo cấu hình manifest.
+Specific API names or support may vary by browser. Design features around actual runtime permission state, not just manifest configuration.
 
-## 13. Quyền có thể bị thu hồi hoặc thay đổi
+## 13. Permissions Can Be Revoked or Modified
 
-Người dùng có thể thay đổi site access hoặc thu hồi optional permission trong trang quản lý extension. Browser cũng có thể yêu cầu xác nhận lại khi extension cập nhật thêm quyền.
+Users can change site access or revoke optional permissions in the extension management page. The browser may also require re-confirmation when an extension updates with additional permissions.
 
-Extension cần:
+The extension needs to:
 
-- Kiểm tra quyền trước khi gọi API.
-- Bắt lỗi permission denied.
-- Cập nhật UI khi quyền bị thu hồi.
-- Không tiếp tục polling hoặc inject script khi không còn quyền.
-- Xóa dữ liệu tạm không còn cần.
-- Cho phép người dùng bật lại chức năng qua hành động rõ ràng.
+- Check permissions before calling APIs.
+- Catch permission denied errors.
+- Update the UI when permissions are revoked.
+- Stop polling or injecting scripts when access is no longer held.
+- Delete temporary data that is no longer needed.
+- Allow the user to re-enable the feature through an explicit action.
 
-### Permission removal và dữ liệu đã lưu
+### Permission Removal and Stored Data
 
-Thu hồi permission không nhất thiết xóa dữ liệu extension đã lưu trước đó. Nếu dữ liệu được thu thập khi quyền còn hiệu lực, extension cần chính sách retention và xóa dữ liệu riêng.
+Revoking a permission does not necessarily delete data the extension previously stored. If data was collected while the permission was active, the extension needs its own retention and deletion policy.
 
-Không coi việc người dùng revoke host permission là lệnh tự động xóa mọi log hoặc bản sao đã gửi tới server. Hãy có quy trình dữ liệu rõ ràng.
+Do not treat the user revoking a host permission as an automatic command deleting all logs or copies already sent to a server. Maintain an explicit data lifecycle process.
 
-### Cập nhật extension và tăng quyền
+### Extension Updates and Permission Escalation
 
-Khi version mới yêu cầu thêm permission, browser có thể hiển thị cảnh báo hoặc yêu cầu người dùng chấp thuận lại tùy nền tảng. Không thêm permission rộng trong một bản cập nhật mà không giải thích chức năng mới.
+When a new version requests additional permissions, the browser may show a warning or require the user to re-approve depending on the platform. Do not add broad permissions in an update without explaining the new functionality.
 
-## 14. Host permission, CORS và network request
+## 14. Host Permissions, CORS, and Network Requests
 
-Host permission và CORS đều liên quan cross-origin nhưng phục vụ các đối tượng khác nhau.
+Host permissions and CORS both relate to cross-origin interactions but serve different subjects.
 
-| Cơ chế | Kiểm soát điều gì? |
+| Mechanism | What Does It Control? |
 | --- | --- |
-| CORS | Browser có cho JavaScript của một origin đọc response cross-origin hay không |
-| Host permission | Extension được browser cho truy cập host nào qua các API extension tương ứng |
-| Same-Origin Policy | Giới hạn tương tác giữa các origin theo quy tắc browser |
-| Server authorization | Request có được phép truy cập tài nguyên hay không |
+| CORS | Whether the browser allows JavaScript of one origin to read a cross-origin response |
+| Host permission | Which hosts the extension is allowed by the browser to access via corresponding extension APIs |
+| Same-Origin Policy | Restricts interactions between origins per browser rules |
+| Server authorization | Whether the request is allowed to access the resource |
 
-### Host permission không phải quyền bỏ qua server authorization
+### Host Permissions Do Not Bypass Server Authorization
 
-Extension có host permission vẫn cần server chấp nhận session/token hợp lệ và kiểm tra quyền user. Host permission không biến request thành admin request.
+An extension with host permissions still needs the server to accept a valid session/token and verify user privileges. Host permissions do not turn requests into admin requests.
 
-### Extension service worker fetch
+### Extension Service Worker Fetch
 
-Trong Chrome extension Manifest V3, extension service worker có thể thực hiện cross-origin fetch tới host được khai báo trong host_permissions theo quy tắc extension platform. Content script và page script có các giới hạn khác; không giả định mọi fetch từ mọi context đều được host permission giải quyết giống nhau.
+In Chrome Manifest V3 extensions, the extension service worker can perform cross-origin fetches to hosts declared in `host_permissions` under extension platform rules. Content scripts and page scripts have different constraints; do not assume all fetches from every context are resolved identically by host permissions.
 
-### Không dùng host permission để lấy dữ liệu không được phép
+### Do Not Use Host Permissions to Collect Unauthorized Data
 
-Permission là sự cho phép từ browser đối với extension, không phải sự đồng ý của website hoặc người sở hữu dữ liệu. Tuân thủ authentication, authorization, terms và chính sách dữ liệu của dịch vụ đích.
+Permission is a grant from the browser to the extension, not consent from the website or data owner. Respect the target service's authentication, authorization, terms, and data policies.
 
-## 15. Cross-browser và khác biệt nền tảng
+## 15. Cross-Browser and Platform Differences
 
-Chrome, Firefox, Edge và Safari có các API tương đồng nhưng không hoàn toàn giống nhau:
+Chrome, Firefox, Edge, and Safari have similar APIs, though not completely identical:
 
-- Tên namespace có thể là chrome.* hoặc browser.*.
-- Manifest V2/V3 và thời điểm hỗ trợ khác nhau.
-- webRequest, declarativeNetRequest và blocking behavior khác nhau.
-- Permission warning và giao diện site access khác nhau.
-- activeTab, optional host permissions và match pattern có chi tiết khác nhau.
-- Extension service worker/background lifecycle khác nhau.
-- Một số API chỉ có trên một nền tảng hoặc cần polyfill.
+- Namespace may be `chrome.*` or `browser.*`.
+- Manifest V2/V3 and support timelines differ.
+- `webRequest`, `declarativeNetRequest`, and blocking behavior differ.
+- Permission warnings and site access UIs differ.
+- `activeTab`, optional host permissions, and match patterns have differing details.
+- Extension service worker/background lifecycles differ.
+- Some APIs exist only on one platform or require polyfills.
 
-### Không giả định manifest chạy giống nhau mọi browser
+### Do Not Assume Manifests Behave Identically Across Browsers
 
-Xác định:
+Determine:
 
-1. Browser mục tiêu và version tối thiểu.
-2. Manifest version hỗ trợ.
-3. API và permission thực sự có.
-4. Cách browser hiển thị và thu hồi permission.
-5. Hành vi khi extension bị suspend/restart.
-6. Giới hạn của site access, private browsing và file URL.
+1. Target browsers and minimum versions.
+2. Supported manifest version.
+3. Actual available APIs and permissions.
+4. How the browser displays and revokes permissions.
+5. Behavior when the extension is suspended/restarted.
+6. Limits of site access, private browsing, and file URLs.
 
-Dùng feature detection và adapter phù hợp thay vì chỉ kiểm tra tên browser.
+Use feature detection and proper adapters rather than merely checking the browser name.
 
-### Private browsing
+### Private Browsing
 
-Extension có thể cần người dùng bật riêng quyền chạy trong private/incognito mode. Không mặc định extension được truy cập dữ liệu private browsing chỉ vì đã cài đặt.
+Extensions may require the user to separately enable running in private/incognito mode. Do not assume an extension can access private browsing data just because it is installed.
 
-Nếu chức năng không cần hoạt động ở private mode, giữ mặc định tắt. Nếu cần, giải thích rõ dữ liệu nào có thể được truy cập và lưu.
+If the feature does not need to run in private mode, keep it disabled by default. If needed, clearly explain what data may be accessed and stored.
 
-### File URL và trang nội bộ browser
+### File URLs and Internal Browser Pages
 
-Truy cập file URL thường cần người dùng bật một tùy chọn riêng và có giới hạn. Trang browser nội bộ như chrome:// hoặc trang quản lý extension thường bị bảo vệ, không thể inject tùy ý.
+Accessing file URLs usually requires the user to enable a separate option and comes with restrictions. Internal browser pages such as `chrome://` or the extension management page are typically protected and cannot be arbitrarily injected.
 
-Không tìm cách vượt các giới hạn này bằng debugger, redirect hoặc kỹ thuật khác.
+Do not attempt to bypass these restrictions using `debugger`, redirects, or other techniques.
 
-## 16. Permission warning và trải nghiệm người dùng
+## 16. Permission Warnings and User Experience
 
-Browser có thể hiển thị cảnh báo permission khi cài đặt hoặc cập nhật. Cảnh báo là một phần của UX bảo mật, nhưng người dùng thường khó đánh giá quyền kỹ thuật.
+The browser may display permission warnings during installation or updates. Warnings are part of security UX, though users often find it hard to evaluate technical permissions.
 
-Extension nên giải thích:
+An extension should explain:
 
-- Quyền cần dùng cho tính năng nào.
-- Website nào sẽ được truy cập.
-- Dữ liệu nào sẽ được đọc hoặc thay đổi.
-- Dữ liệu có được gửi tới server bên ngoài không.
-- Người dùng có thể tắt tính năng hoặc thu hồi quyền ở đâu.
+- Which feature needs the permission.
+- Which websites will be accessed.
+- What data will be read or modified.
+- Whether data is sent to external servers.
+- Where users can disable the feature or revoke the permission.
 
-### Xin quyền đúng thời điểm
+### Requesting Permissions at the Right Time
 
-Tốt:
+Good:
 
-1. Người dùng bật tính năng “Đọc nội dung portal”.
-2. Extension giải thích cần truy cập portal.example.test.
-3. Browser hiển thị prompt quyền nếu cần.
-4. Extension chỉ chạy chức năng sau khi được cấp quyền.
+1. User enables the "Read portal content" feature.
+2. Extension explains it needs access to `portal.example.test`.
+3. Browser shows the permission prompt if needed.
+4. Extension runs the feature only after permission is granted.
 
-Không tốt:
+Bad:
 
-1. Extension vừa cài đã yêu cầu &lt;all_urls&gt;, history, cookies, clipboard và downloads.
-2. Không giải thích chức năng nào cần quyền nào.
-3. Người dùng phải chấp nhận toàn bộ mới dùng được tính năng không liên quan.
+1. Extension requests `&lt;all_urls&gt;`, `history`, `cookies`, `clipboard`, and `downloads` immediately upon install.
+2. No explanation of which feature needs which permission.
+3. User must accept everything just to use an unrelated feature.
 
-### Không gây áp lực cấp quyền
+### Do Not Pressure Users to Grant Permissions
 
-Nếu người dùng từ chối:
+If the user declines:
 
-- Giải thích chức năng nào bị giới hạn.
-- Cho phép tiếp tục dùng phần còn lại.
-- Không hiện prompt liên tục.
-- Không giả mạo thông báo browser.
-- Không tự thay đổi permission scope.
+- Explain which feature is limited.
+- Allow continued use of the rest of the extension.
+- Do not show repeated prompts.
+- Do not spoof browser dialogs.
+- Do not alter permission scope automatically.
 
-## 17. Permission review và least privilege
+## 17. Permission Review and Least Privilege
 
-Trước khi phát hành extension, lập bảng ánh xạ từng permission với tính năng và code path sử dụng.
+Before releasing an extension, map each permission to the features and code paths that use it.
 
-Ví dụ:
+Example:
 
-| Permission | Tính năng | Có thể dùng quyền hẹp hơn? | Quyết định |
+| Permission | Feature | Can a Narrower Permission Be Used? | Decision |
 | --- | --- | --- | --- |
-| storage | Lưu tùy chọn extension | Không cần quyền website | Required |
-| activeTab | Đọc tab sau click | Có thể thay host access lâu dài | Required |
-| scripting | Inject script theo yêu cầu | Chỉ dùng cùng activeTab | Required |
-| downloads | Export file | Có thể là optional | Optional |
-| history | Không có tính năng tương ứng | Không | Loại bỏ |
-| cookies | Không có tính năng tương ứng | Không | Loại bỏ |
-| &lt;all_urls&gt; | Chỉ cần một portal | Dùng exact host pattern | Loại bỏ |
+| storage | Save extension preferences | No website permission needed | Required |
+| activeTab | Read tab after click | Can replace long-term host access | Required |
+| scripting | Inject script on demand | Use only with activeTab | Required |
+| downloads | Export files | Can be optional | Optional |
+| history | No corresponding feature | No | Remove |
+| cookies | No corresponding feature | No | Remove |
+| &lt;all_urls&gt; | Only one portal needed | Use exact host pattern | Remove |
 
-### Câu hỏi rà soát
+### Review Questions
 
-Với mỗi permission, hỏi:
+For each permission, ask:
 
-1. Tính năng nào gọi API cần permission?
-2. Có thể dùng activeTab thay host permission lâu dài không?
-3. Có thể dùng optional permission thay required không?
-4. Có thể giới hạn host hoặc scheme không?
-5. Permission có làm lộ URL, cookie, nội dung trang hoặc dữ liệu clipboard không?
-6. Nếu extension bị compromise, permission cho phép attacker làm gì?
-7. Có thể thực hiện chức năng ở server hoặc qua API hẹp hơn không?
-8. Permission có còn được sử dụng trong code hiện tại không?
+1. Which feature calls an API requiring this permission?
+2. Can `activeTab` be used instead of long-term host permission?
+3. Can an optional permission be used instead of required?
+4. Can the host or scheme be restricted?
+5. Does the permission expose URLs, cookies, page content, or clipboard data?
+6. If the extension is compromised, what does this permission allow an attacker to do?
+7. Can the functionality be performed on the server or via a narrower API?
+8. Is the permission still used in the current codebase?
 
-### Permission không dùng phải xóa
+### Unused Permissions Must Be Removed
 
-Permission thừa vẫn làm tăng quyền khi extension bị xâm nhập và khiến người dùng khó hiểu. Xóa khỏi manifest, code và tài liệu. Không giữ permission “để sau này có thể cần”.
+Redundant permissions still increase privileges if the extension is compromised and confuse users. Remove them from the manifest, code, and documentation. Do not keep permissions "just in case they're needed later."
 
-## 18. Threat model cho extension permission
+## 18. Threat Model for Extension Permissions
 
-Các tài sản cần bảo vệ:
+Assets to protect:
 
-- Cookie/session và access token.
-- Nội dung trang và dữ liệu người dùng.
-- URL, lịch sử và thông tin tab.
+- Session cookies and access tokens.
+- Page content and user data.
+- URLs, history, and tab info.
 - Clipboard.
-- File tải xuống.
-- Cấu hình browser và proxy.
-- Dữ liệu lưu trong extension storage.
-- Kênh Native Messaging và dữ liệu trên máy.
+- Downloaded files.
+- Browser and proxy settings.
+- Data stored in extension storage.
+- Native Messaging channel and local machine data.
 
-### Đối thủ và nguồn dữ liệu không tin cậy
+### Adversaries and Untrusted Data Sources
 
-- Website độc hại mà extension được phép chạy.
-- Quảng cáo hoặc script bên thứ ba trong website.
-- Page DOM bị attacker kiểm soát.
-- Content script có lỗi.
-- Extension dependency bị compromise.
-- Native host có lỗ hổng.
-- Message giả hoặc dữ liệu gửi từ frame không mong đợi.
-- Người dùng cấp nhầm host permission quá rộng.
+- Malicious websites where the extension is permitted to run.
+- Third-party ads or scripts inside websites.
+- Attacker-controlled page DOM.
+- Buggy content scripts.
+- Compromised extension dependencies.
+- Vulnerable native hosts.
+- Forged messages or data sent from unexpected frames.
+- Users accidentally granting overly broad host permissions.
 
-### Kịch bản rủi ro
+### Risk Scenarios
 
-| Kịch bản | Nguyên nhân | Biện pháp |
+| Scenario | Cause | Mitigation |
 | --- | --- | --- |
-| Đọc dữ liệu mọi website | &lt;all_urls&gt; không cần thiết | Exact host allowlist hoặc activeTab |
-| Đọc cookie phiên | cookies + host permission rộng | Không xin cookies nếu không cần; giới hạn host |
-| Extension bị page lừa fetch URL khác | Message handler nhận URL tùy ý | Allowlist endpoint và validate redirect |
-| XSS qua DOM page | Content script dùng innerHTML | textContent, sanitizer và validation |
-| Privileged command bị giả | Message không kiểm tra sender/schema | Validate sender, frame, command và payload |
-| Native host bị lạm dụng | NativeMessaging không kiểm tra input | Schema, allowlist và giới hạn hành động |
-| Clipboard bị đọc ngoài ý muốn | clipboardRead được cấp thường trực | Optional permission và user gesture |
-| Download không mong muốn | downloads được dùng tự động | User confirmation và scope hẹp |
-| Network bị chuyển hướng | Proxy permission rộng | Chỉ cấp proxy khi chức năng bắt buộc |
-| Quyền tăng âm thầm | Update thêm permission không giải thích | Release review và permission change notice |
+| Reading data from all websites | Unnecessary `&lt;all_urls&gt;` | Exact host allowlist or `activeTab` |
+| Reading session cookies | `cookies` + broad host permissions | Do not request `cookies` unless needed; restrict hosts |
+| Extension tricked by page into fetching other URLs | Message handler accepts arbitrary URLs | Allowlist endpoints and validate redirects |
+| XSS via page DOM | Content script uses `innerHTML` | `textContent`, sanitizer, and validation |
+| Forged privileged command | Message lacks sender/schema validation | Validate sender, frame, command, and payload |
+| Native host abuse | `nativeMessaging` lacks input validation | Schema, allowlist, and action restrictions |
+| Unintended clipboard reading | `clipboardRead` granted permanently | Optional permission and user gesture |
+| Unwanted downloads | `downloads` used automatically | User confirmation and narrow scope |
+| Traffic redirection | Broad `proxy` permission | Grant `proxy` only when strictly required |
+| Silent privilege creep | Updates add permissions without explanation | Release review and permission change notices |
 
-## 19. Lab: tạo extension chỉ thao tác tab được chọn
+## 19. Lab: Build an Extension Operating Only on the Selected Tab
 
-Lab minh họa cách dùng activeTab và scripting thay vì xin quyền đọc mọi website. Chạy trong thư mục test riêng và chỉ cài extension do bạn kiểm soát.
+This lab illustrates using `activeTab` and `scripting` instead of requesting permission to read all websites. Run it in a separate test directory and install only extensions you control.
 
 ### manifest.json
 
@@ -760,7 +760,7 @@ Lab minh họa cách dùng activeTab và scripting thay vì xin quyền đọc m
         "scripting"
       ],
       "action": {
-        "default_title": "Đọc tiêu đề tab"
+        "default_title": "Read tab title"
       },
       "background": {
         "service_worker": "service-worker.js"
@@ -785,175 +785,175 @@ Lab minh họa cách dùng activeTab và scripting thay vì xin quyền đọc m
 
         console.log(results[0]?.result);
       } catch (error) {
-        console.error("Không thể đọc tab hiện tại:", error);
+        console.error("Cannot read current tab:", error);
       }
     });
 
-### Thực hành
+### Practice Steps
 
-1. Mở trang quản lý extension của browser.
-2. Bật Developer mode nếu browser yêu cầu.
-3. Load unpacked extension từ thư mục lab.
-4. Mở một website test thông thường.
-5. Bấm icon extension.
-6. Kiểm tra service worker console và kết quả title/origin.
-7. Mở trang browser nội bộ hoặc tab bị bảo vệ và quan sát lỗi bị từ chối.
-8. Điều hướng tab sang origin khác rồi thử lại bằng thao tác click mới.
-9. Mở manifest và xác nhận không có &lt;all_urls&gt; hoặc host_permissions rộng.
+1. Open the browser's extension management page.
+2. Enable Developer mode if required by the browser.
+3. Load unpacked extension from the lab directory.
+4. Open a normal test website.
+5. Click the extension icon.
+6. Check the service worker console and the title/origin output.
+7. Open an internal browser page or protected tab and observe the rejection error.
+8. Navigate the tab to a different origin and try again with a new click action.
+9. Open the manifest and verify there are no `&lt;all_urls&gt;` or broad `host_permissions`.
 
-Lab không đọc cookie, không thu thập lịch sử và không gửi dữ liệu lên server.
+The lab does not read cookies, collect history, or send data to a server.
 
-## 20. Kiểm thử permission bằng DevTools và browser UI
+## 20. Testing Permissions with DevTools and Browser UI
 
-### Bước 1 — Kiểm tra manifest
+### Step 1 — Inspect the Manifest
 
-1. Mở extension source.
-2. Kiểm tra manifest.json.
-3. Liệt kê permissions, optional_permissions, host_permissions và optional_host_permissions.
-4. Kiểm tra content_scripts.matches.
-5. Tìm &lt;all_urls&gt;, wildcard scheme và file access.
-6. Đối chiếu từng permission với tính năng thực sự.
+1. Open the extension source.
+2. Inspect `manifest.json`.
+3. List `permissions`, `optional_permissions`, `host_permissions`, and `optional_host_permissions`.
+4. Check `content_scripts.matches`.
+5. Look for `&lt;all_urls&gt;`, wildcard schemes, and file access.
+6. Map each permission to an actual feature.
 
-### Bước 2 — Kiểm tra quyền đã cấp
+### Step 2 — Inspect Granted Permissions
 
-1. Mở trang quản lý extension.
-2. Xem site access và quyền được cấp.
-3. Thử chuyển từ “On all sites” sang “On click” hoặc site cụ thể nếu browser hỗ trợ.
-4. Kiểm tra private/incognito access đang tắt nếu không cần.
-5. Thu hồi optional permission và xác nhận extension xử lý đúng.
+1. Open the extension management page.
+2. Check site access and granted permissions.
+3. Try switching from "On all sites" to "On click" or specific sites if supported by the browser.
+4. Verify private/incognito access is disabled if unneeded.
+5. Revoke an optional permission and verify the extension handles it properly.
 
-### Bước 3 — Kiểm tra activeTab
+### Step 3 — Test activeTab
 
-1. Cài extension lab.
-2. Mở website test.
-3. Không click extension và quan sát extension không tự inject.
-4. Click action để cấp temporary grant.
-5. Điều hướng sang origin khác.
-6. Thử lại mà không click và xác nhận quyền cũ không được giả định còn hiệu lực.
+1. Install the lab extension.
+2. Open a test website.
+3. Do not click the extension and observe it does not inject automatically.
+4. Click the action to grant temporary access.
+5. Navigate to another origin.
+6. Retry without clicking and verify the old grant is not assumed to remain valid.
 
-### Bước 4 — Kiểm tra messaging
+### Step 4 — Test Messaging
 
-1. Gửi message hợp lệ từ content script.
-2. Gửi message sai type.
-3. Gửi message có field sai kiểu hoặc vượt giới hạn.
-4. Gửi message từ frame không được phép.
-5. Xác nhận service worker từ chối command không hợp lệ.
-6. Kiểm tra không có generic command thực thi URL hoặc script tùy ý.
+1. Send a valid message from the content script.
+2. Send a message with an invalid type.
+3. Send a message with wrong field types or exceeding limits.
+4. Send a message from a disallowed frame.
+5. Verify the service worker rejects invalid commands.
+6. Verify there are no generic commands executing arbitrary URLs or scripts.
 
-### Bước 5 — Kiểm tra network
+### Step 5 — Test Network
 
-1. Mở DevTools của extension service worker.
-2. Gửi request tới host được cấp quyền.
-3. Thử host không nằm trong host permission.
-4. Quan sát CORS, host permission và server authorization riêng biệt.
-5. Xác nhận redirect không đưa credential tới host ngoài allowlist.
+1. Open the extension service worker DevTools.
+2. Send a request to a granted host.
+3. Try a host not in `host_permissions`.
+4. Observe CORS, host permissions, and server authorization separately.
+5. Verify redirects do not pass credentials to hosts outside the allowlist.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Ca kiểm thử | Điều kiện | Kết quả mong đợi |
+| Test Case | Condition | Expected Result |
 | --- | --- | --- |
-| API permission có | storage được khai báo | Extension dùng storage API |
-| API permission thiếu | downloads không được cấp | Feature download bị giới hạn và UI báo rõ |
-| Host permission chính xác | portal host được cấp | Extension truy cập host trong phạm vi policy |
-| Host permission thiếu | Host khác | Request/injection bị browser chặn theo API |
-| activeTab | Người dùng click action | Temporary grant cho tab được chọn |
-| activeTab hết hiệu lực | Tab đổi origin hoặc đóng | Extension không giả định quyền cũ còn |
-| Optional permission | Người dùng chấp nhận | Feature liên quan hoạt động |
-| Optional permission từ chối | Người dùng từ chối | Feature fallback, không lặp prompt |
-| Permission revoked | Người dùng thu hồi | Extension xử lý lỗi và dừng chức năng liên quan |
-| &lt;all_urls&gt; | Review manifest | Chỉ giữ nếu có lý do thực sự và được phê duyệt |
-| tabs vs host | Chỉ có tabs | Không mặc định có quyền đọc DOM mọi tab |
-| cookies | Thiếu host permission | Cookie API không được dùng cho host ngoài phạm vi |
-| Content script DOM | Page trả dữ liệu giả | Extension xử lý như input không tin cậy |
-| Message schema | Payload sai | Service worker từ chối |
-| Sender validation | Message từ frame không mong đợi | Từ chối command nhạy cảm |
-| MAIN world | Page sửa dữ liệu bridge | Extension không tin dữ liệu page |
-| Cross-origin Fetch | Host permission/CORS khác nhau | Xác định rõ context và policy; server vẫn authorization |
-| Private browsing | Chưa bật quyền | Extension không hoạt động trong private mode |
-| File URL | Chưa bật quyền file | Không inject vào file URL |
-| Browser internal page | chrome:// hoặc trang được bảo vệ | Injection bị từ chối |
-| MV3 service worker | Worker bị suspend/restart | State được khôi phục và event xử lý đúng |
-| Permission update | Version thêm quyền | Browser hiển thị thay đổi theo policy nền tảng |
+| API permission present | `storage` declared | Extension uses storage API |
+| API permission missing | `downloads` not granted | Download feature restricted and UI notifies clearly |
+| Exact host permission | Portal host granted | Extension accesses host within policy scope |
+| Host permission missing | Different host | Request/injection blocked by browser per API |
+| `activeTab` | User clicks action | Temporary grant for the selected tab |
+| `activeTab` expired | Tab changes origin or closes | Extension does not assume old grant persists |
+| Optional permission | User accepts | Related feature works |
+| Optional permission denied | User declines | Feature falls back, no nagging prompts |
+| Permission revoked | User revokes | Extension handles error and stops related feature |
+| `&lt;all_urls&gt;` | Manifest review | Retained only with genuine justification and approval |
+| `tabs` vs host | Only `tabs` present | Does not assume permission to read DOM of all tabs |
+| `cookies` | Missing host permission | Cookie API cannot be used for out-of-scope hosts |
+| Content script DOM | Page returns forged data | Extension treats it as untrusted input |
+| Message schema | Invalid payload | Service worker rejects |
+| Sender validation | Message from unexpected frame | Reject sensitive commands |
+| `MAIN` world | Page modifies bridge data | Extension does not trust page data |
+| Cross-origin fetch | Host permission/CORS differ | Context and policy clarified; server still enforces authorization |
+| Private browsing | Permission not enabled | Extension does not run in private mode |
+| File URL | File access not enabled | Does not inject into file URLs |
+| Browser internal page | `chrome://` or protected page | Injection is denied |
+| MV3 service worker | Worker suspended/restarted | State is restored and events handled properly |
+| Permission update | Version adds permission | Browser prompts/displays changes per platform policy |
 
-## 21. Sai lầm thường gặp
+## 21. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Xin &lt;all_urls&gt; cho tiện | Extension có phạm vi website quá rộng | Exact host allowlist hoặc activeTab |
-| Nhầm permissions với host_permissions | Khai báo thiếu hoặc cấp quá quyền | Rà soát API và host riêng |
-| Nghĩ activeTab là quyền vĩnh viễn | Dùng quyền sau khi tab đổi context | Xử lý temporary grant theo browser |
-| Nghĩ tabs cho phép đọc DOM mọi website | Bỏ qua host permission/scripting | Kiểm tra từng lớp quyền |
-| Dùng cookies trên mọi host | Tăng nguy cơ lộ session | Chỉ cấp host và cookies khi thật sự cần |
-| Coi isolated world làm DOM đáng tin | DOM XSS hoặc command injection | Validate dữ liệu page và tránh innerHTML |
-| Tin mọi message từ content script | Page có thể gián tiếp điều khiển API đặc quyền | Validate sender, schema và allowlist command |
-| Cho service worker fetch URL tùy ý | Confused deputy và credential leakage | Allowlist host/endpoint/method/redirect |
-| Dùng MAIN world để chứa secret | Page có thể đọc hoặc sửa dữ liệu | Không đưa secret/privileged API vào MAIN world |
-| Nghĩ host permission thay CORS | Nhầm quyền extension và page script | Phân biệt context request |
-| Nghĩ host permission thay server authorization | Truy cập dữ liệu vượt quyền user | Backend kiểm tra mọi request |
-| Xin tất cả quyền khi cài đặt | UX xấu và tăng blast radius | Optional permission theo tính năng |
-| Không xử lý permission bị revoke | Extension lỗi hoặc tiếp tục hành động sai | Kiểm tra và lắng nghe thay đổi quyền |
-| Dùng API MV2 trong MV3 như cũ | Extension không hoạt động trên browser mục tiêu | Kiểm tra manifest/API theo version |
-| Mặc định bật private access | Có thể đọc hoạt động riêng tư ngoài mong đợi | Tắt nếu không cần, giải thích trước khi bật |
-| Không rà soát permission khi release | Version mới âm thầm mở rộng quyền | Permission diff và review trước phát hành |
+| Requesting `&lt;all_urls&gt;` for convenience | Extension has overly broad website scope | Exact host allowlist or `activeTab` |
+| Confusing `permissions` with `host_permissions` | Missing declarations or over-privileging | Review APIs and hosts separately |
+| Thinking `activeTab` is permanent | Using permission after tab changes context | Handle temporary grants per browser rules |
+| Thinking `tabs` allows reading DOM on all websites | Ignoring host permission/scripting | Verify each permission layer |
+| Using `cookies` across all hosts | Increases risk of session exposure | Grant host and `cookies` only when truly needed |
+| Treating isolated world as making DOM trustworthy | DOM XSS or command injection | Validate page data and avoid `innerHTML` |
+| Trusting all messages from content scripts | Page can indirectly drive privileged APIs | Validate sender, schema, and command allowlist |
+| Letting service worker fetch arbitrary URLs | Confused deputy and credential leakage | Allowlist host/endpoint/method/redirects |
+| Using `MAIN` world to hold secrets | Page can read or alter data | Never place secrets/privileged APIs in `MAIN` world |
+| Thinking host permission replaces CORS | Confusing extension and page script contexts | Distinguish request contexts |
+| Thinking host permission replaces server authorization | Unauthorized user data access | Backend checks every request |
+| Requesting all permissions at install | Poor UX and large blast radius | Optional permissions per feature |
+| Not handling revoked permissions | Extension errors or continues invalid actions | Check and listen for permission changes |
+| Using MV2 APIs unchanged in MV3 | Extension breaks on target browser | Check manifest/APIs per version |
+| Enabling private access by default | May read private activity unexpectedly | Keep off unless needed, explain before enabling |
+| Not reviewing permissions at release | New version silently expands privileges | Permission diff and review before release |
 
-## 22. Câu hỏi củng cố
+## 22. Reinforcement Questions
 
-**Câu 1.** permissions và host_permissions khác nhau thế nào?
+**Question 1.** How do `permissions` and `host_permissions` differ?
 
-**Giải đáp:** permissions cấp năng lực dùng API extension; host_permissions xác định website mà extension được truy cập theo policy browser.
+**Answer:** `permissions` grants capabilities to use extension APIs; `host_permissions` specifies which websites the extension can access under browser policy.
 
-**Câu 2.** activeTab có tác dụng gì?
+**Question 2.** What does `activeTab` do?
 
-**Giải đáp:** Cấp quyền host tạm thời cho tab người dùng chủ động chọn, giúp tránh quyền truy cập mọi website lâu dài.
+**Answer:** Grants temporary host access for the tab the user actively selects, avoiding long-term access to all websites.
 
-**Câu 3.** Vì sao không nên dùng &lt;all_urls&gt;?
+**Question 3.** Why should `&lt;all_urls&gt;` be avoided?
 
-**Giải đáp:** Nó mở rộng phạm vi website rất lớn, tăng nguy cơ lộ dữ liệu và tác động khi extension bị compromise.
+**Answer:** It expands website scope enormously, increasing data exposure risk and impact if the extension is compromised.
 
-**Câu 4.** tabs permission có đồng nghĩa với quyền đọc DOM mọi tab không?
+**Question 4.** Does the `tabs` permission equal permission to read the DOM of all tabs?
 
-**Giải đáp:** Không. Đọc DOM hoặc inject script còn cần host permission hoặc temporary grant và API phù hợp như scripting.
+**Answer:** No. Reading the DOM or injecting scripts also requires host permissions or a temporary grant and appropriate APIs such as `scripting`.
 
-**Câu 5.** Content script chạy trong isolated world có an toàn khi đọc DOM không?
+**Question 5.** Is a content script running in an isolated world safe when reading the DOM?
 
-**Giải đáp:** Không mặc nhiên. JavaScript environment tách biệt nhưng DOM vẫn được page kiểm soát; dữ liệu DOM phải được coi là input không tin cậy.
+**Answer:** Not automatically. The JavaScript environment is separated, but the DOM is still controlled by the page; DOM data must be treated as untrusted input.
 
-**Câu 6.** Vì sao phải kiểm tra message từ content script?
+**Question 6.** Why must messages from content scripts be validated?
 
-**Giải đáp:** Message có thể mang dữ liệu do page điều khiển. Service worker có quyền đặc quyền cần xác minh sender, frame, schema và command.
+**Answer:** Messages can carry page-controlled data. The privileged service worker must verify sender, frame, schema, and command.
 
-**Câu 7.** Host permission có thay CORS không?
+**Question 7.** Does host permission replace CORS?
 
-**Giải đáp:** Không. Host permission áp dụng cho extension context theo API; CORS kiểm soát việc JavaScript page đọc response cross-origin.
+**Answer:** No. Host permissions apply to the extension context per API; CORS controls whether page JavaScript can read cross-origin responses.
 
-**Câu 8.** Host permission có thay authorization của server không?
+**Question 8.** Does host permission replace server authorization?
 
-**Giải đáp:** Không. Backend vẫn phải xác thực và kiểm tra quyền trên từng tài nguyên.
+**Answer:** No. The backend must still authenticate and authorize access to every resource.
 
-**Câu 9.** Khi nào nên dùng optional permission?
+**Question 9.** When should optional permissions be used?
 
-**Giải đáp:** Khi chức năng chỉ cần quyền ở một số thời điểm hoặc do người dùng chủ động bật; extension có thể xin quyền khi user gesture phù hợp.
+**Answer:** When a feature only needs permissions at certain times or when actively enabled by the user; the extension can request permission upon an appropriate user gesture.
 
-**Câu 10.** Extension cần làm gì khi permission bị thu hồi?
+**Question 10.** What must an extension do when a permission is revoked?
 
-**Giải đáp:** Dừng chức năng phụ thuộc quyền, cập nhật UI, xử lý lỗi và không tiếp tục request/injection dựa trên quyền cũ.
+**Answer:** Stop the feature depending on the permission, update the UI, handle errors, and avoid continuing requests/injections based on stale grants.
 
-## 23. Tổng kết
+## 23. Summary
 
-Extension permission là ranh giới đặc quyền giữa extension với browser, website và dữ liệu người dùng. Cần phân biệt API permission, host permission, temporary grant như activeTab, site permission và server authorization. Mỗi lớp trả lời một câu hỏi khác nhau; không thể dùng quyền ở lớp này để thay thế lớp khác.
+Extension permissions form the privilege boundary between the extension, the browser, websites, and user data. Distinguish API permissions, host permissions, temporary grants like `activeTab`, site permissions, and server authorization. Each layer answers a different question; one layer's permission cannot substitute for another's.
 
-Ưu tiên least privilege: chỉ khai báo API thực sự cần, giới hạn host và scheme, dùng optional permission cho tính năng tùy chọn và activeTab khi người dùng chủ động chọn tab. Tránh &lt;all_urls&gt;, cookies, history, debugger, proxy hoặc nativeMessaging nếu chức năng không bắt buộc. Permission bị thu hồi phải được xử lý như một trạng thái runtime bình thường.
+Prioritize least privilege: declare only truly needed APIs, restrict hosts and schemes, use optional permissions for optional features, and use `activeTab` when the user explicitly selects a tab. Avoid `&lt;all_urls&gt;`, `cookies`, `history`, `debugger`, `proxy`, or `nativeMessaging` unless functionally required. Revoked permissions must be handled as a normal runtime state.
 
-Content script và service worker tạo thành ranh giới tin cậy quan trọng. DOM và message từ page phải được xem là dữ liệu không tin cậy; kiểm tra sender, frame, schema và command trước khi thực hiện hành động đặc quyền. Host permission không thay CORS hoặc authorization phía server. Cuối cùng, rà soát permission ở mỗi lần release, giải thích quyền bằng ngôn ngữ người dùng và kiểm thử cả trường hợp được cấp, bị từ chối và bị thu hồi.
+Content scripts and the service worker form an important trust boundary. DOM and messages from pages must be treated as untrusted data; check sender, frame, schema, and command before taking privileged actions. Host permissions do not replace CORS or server-side authorization. Finally, review permissions on every release, explain permissions in user-friendly language, and test granted, denied, and revoked cases.
 
-## Tài liệu tham khảo
+## References
 
-1. [Chrome Extensions — Declare permissions](https://developer.chrome.com/docs/extensions/develop/concepts/declare-permissions): permissions, host permissions và optional permissions.
-2. [Chrome Extensions — activeTab](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab): quyền tạm thời sau thao tác người dùng.
-3. [Chrome Extensions — Match patterns](https://developer.chrome.com/docs/extensions/develop/concepts/match-patterns): cú pháp host match patterns.
-4. [Chrome Extensions — Content scripts](https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts): content script, isolated world và host access.
-5. [Chrome Extensions — Message passing](https://developer.chrome.com/docs/extensions/develop/concepts/messaging): messaging giữa content script và extension contexts.
-6. [Chrome Extensions — Network requests](https://developer.chrome.com/docs/extensions/develop/concepts/network-requests): host permissions và cross-origin requests trong extension.
-7. [Chrome Extensions — Manifest V3 migration](https://developer.chrome.com/docs/extensions/develop/migrate/what-is-mv3): service worker và thay đổi kiến trúc Manifest V3.
-8. [MDN — permissions](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/permissions): permission model của WebExtensions.
-9. [MDN — optional_permissions](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/optional_permissions): quyền tùy chọn và yêu cầu runtime.
+1. [Chrome Extensions — Declare permissions](https://developer.chrome.com/docs/extensions/develop/concepts/declare-permissions): permissions, host permissions, and optional permissions.
+2. [Chrome Extensions — activeTab](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab): temporary permissions after user action.
+3. [Chrome Extensions — Match patterns](https://developer.chrome.com/docs/extensions/develop/concepts/match-patterns): host match pattern syntax.
+4. [Chrome Extensions — Content scripts](https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts): content scripts, isolated world, and host access.
+5. [Chrome Extensions — Message passing](https://developer.chrome.com/docs/extensions/develop/concepts/messaging): messaging between content scripts and extension contexts.
+6. [Chrome Extensions — Network requests](https://developer.chrome.com/docs/extensions/develop/concepts/network-requests): host permissions and cross-origin requests in extensions.
+7. [Chrome Extensions — Manifest V3 migration](https://developer.chrome.com/docs/extensions/develop/migrate/what-is-mv3): service workers and Manifest V3 architectural changes.
+8. [MDN — permissions](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/permissions): WebExtensions permission model.
+9. [MDN — optional_permissions](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/optional_permissions): optional permissions and runtime requests.

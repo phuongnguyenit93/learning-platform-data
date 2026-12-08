@@ -1,12 +1,12 @@
-# Tiêu chí lựa chọn công cụ
+# Tool Selection Criteria
 
-## 1. Vai trò của việc lựa chọn công cụ trong phát triển DSL
+## 1. The Role of Tool Selection in DSL Development
 
-Khi xây dựng một ngôn ngữ miền chuyên biệt (Domain-Specific Language — DSL), nhóm phát triển cần chọn nhiều loại công cụ: parser generator, framework xây dựng ngôn ngữ, compiler infrastructure, runtime, IDE integration, language server, debugger, visualizer, hệ thống kiểm thử, đóng gói và phân phối. Những công cụ này tạo thành môi trường phát triển và vận hành DSL.
+When building a Domain-Specific Language (DSL), a development team must choose many kinds of tools: parser generators, language frameworks, compiler infrastructure, runtimes, IDE integrations, language servers, debuggers, visualizers, testing frameworks, packaging, and distribution tooling. Together, these form the development and operational environment for the DSL.
 
-**Tiêu chí lựa chọn công cụ** là tập hợp yêu cầu và phương pháp dùng để đánh giá một công cụ có phù hợp với mục tiêu, kiến trúc, đội ngũ và vòng đời của DSL hay không. Việc lựa chọn không nên chỉ dựa vào mức độ phổ biến hoặc số lượng tính năng. Một công cụ tốt phải giải quyết đúng vấn đề của dự án, tích hợp được với hệ thống hiện tại, có chi phí vận hành chấp nhận được và có thể duy trì trong thời gian dài.
+**Tool selection criteria** are the requirements and evaluation methods used to judge whether a tool fits a DSL's goals, architecture, team, and lifecycle. Decisions should not rest solely on popularity or feature checklists. A sound tool solves the project's actual problems, integrates with existing systems, carries acceptable operational costs, and remains maintainable over the long term.
 
-Ví dụ, một nhóm muốn xây dựng DSL mô tả workflow:
+For example, suppose a team wants to build a workflow DSL:
 
 ~~~text
 workflow "monthly-report" {
@@ -18,40 +18,40 @@ workflow "monthly-report" {
 }
 ~~~
 
-Nhóm có thể cần:
+The team may need:
 
-- Parser để đọc cú pháp.
-- Framework hoặc thư viện AST để biểu diễn chương trình.
-- Semantic analyzer để kiểm tra schema, kiểu và quy tắc miền.
-- Runtime hoặc compiler backend để thực thi.
-- Language server để hỗ trợ editor.
-- Visualizer để hiển thị pipeline và dependency.
-- Test framework để kiểm tra cú pháp, ngữ nghĩa và hành vi.
-- Công cụ build và package để phát hành module, schema và runtime.
+- A parser to read syntax.
+- A framework or AST library to represent programs.
+- A semantic analyzer to check schemas, types, and domain rules.
+- A runtime or compiler backend to execute workloads.
+- A language server for editor support.
+- A visualizer to render pipelines and dependencies.
+- A testing framework to check syntax, semantics, and behavior.
+- Build and packaging tools to release modules, schemas, and runtimes.
 
-Không phải dự án nào cũng cần tự xây tất cả thành phần. Một framework có thể cung cấp parser, AST, validation và code generation; một workbench có thể tích hợp nhiều công cụ thành môi trường phát triển thống nhất. Nhiệm vụ của nhóm là xác định phần nào nên dùng sẵn, phần nào cần mở rộng và phần nào thực sự phải tự triển khai.
+Not every project needs to build every component from scratch. A framework can supply parsing, ASTs, validation, and code generation; a workbench can integrate multiple tools into one unified environment. The team's job is to determine what to adopt as-is, what to extend, and what truly must be custom-built.
 
-## 2. Phân biệt framework, library, tool và workbench
+## 2. Distinguishing Frameworks, Libraries, Tools, and Workbenches
 
-Các khái niệm thường được dùng gần nhau nhưng có phạm vi khác nhau.
+These terms are often used interchangeably, though they differ in scope.
 
 ### 2.1. Library
 
-Library cung cấp API để ứng dụng gọi khi cần. Nhóm phát triển thường kiểm soát luồng chương trình và gọi thư viện tại các điểm thích hợp.
+A library provides APIs for an application to call when needed. The development team controls program flow and invokes the library at chosen points.
 
-Ví dụ, một thư viện parser có thể cung cấp hàm parse chuỗi DSL thành AST. Ứng dụng tự quyết định lúc nào parse, cách lưu AST và cách chạy semantic analysis.
+For example, a parser library might provide a function that parses a DSL string into an AST. The application decides when to parse, how to store the AST, and how to run semantic analysis.
 
 ### 2.2. Framework
 
-Framework cung cấp cấu trúc, quy ước và vòng đời để xây dựng một loại ứng dụng. Framework có thể gọi code do nhóm phát triển viết tại các extension point.
+A framework provides structure, conventions, and lifecycles for building a category of applications. The framework invokes developer-written code at defined extension points.
 
-Ví dụ, language framework có thể định nghĩa cách khai báo grammar, scope, type system, validator và generator. Nhóm triển khai các phần đặc thù của DSL trong cấu trúc framework quy định.
+For instance, a language framework defines how to declare grammars, scopes, type systems, validators, and generators. The team implements DSL-specific parts inside the structure dictated by the framework.
 
 ### 2.3. Tool
 
-Tool là công cụ thực hiện một nhiệm vụ cụ thể, ví dụ:
+A tool performs a focused task, for example:
 
-- Lexer hoặc parser generator.
+- Lexer or parser generator.
 - Formatter.
 - Linter.
 - Compiler.
@@ -60,74 +60,74 @@ Tool là công cụ thực hiện một nhiệm vụ cụ thể, ví dụ:
 - Package manager.
 - Benchmark tool.
 
-Một tool có thể hoạt động độc lập hoặc được tích hợp vào framework/workbench.
+A tool can operate standalone or be integrated into a framework/workbench.
 
 ### 2.4. Workbench
 
-Workbench là môi trường tích hợp nhiều công cụ và dịch vụ để hỗ trợ một vòng đời công việc. Language workbench thường giúp định nghĩa ngôn ngữ, kiểm tra mô hình, sinh editor, tạo generator và quản lý artifact trong cùng một môi trường.
+A workbench integrates multiple tools and services to support an end-to-end workflow. A language workbench typically helps define languages, inspect models, generate editors, build generators, and manage artifacts within one environment.
 
-Workbench có thể bao gồm:
+A workbench may include:
 
-- Grammar hoặc language definition editor.
-- Model/AST viewer.
-- Scope và type system tooling.
-- Generator và transformation pipeline.
+- Grammar or language definition editors.
+- Model/AST viewers.
+- Scope and type system tooling.
+- Generators and transformation pipelines.
 - Editor support.
-- Debugging và visualization.
-- Build, test và packaging integration.
+- Debugging and visualization.
+- Build, test, and packaging integration.
 
-### 2.5. Không đồng nhất tên gọi với năng lực
+### 2.5. Do Not Equate Labels with Capabilities
 
-Một sản phẩm tự gọi là framework không có nghĩa nó hỗ trợ mọi bước của compiler. Một workbench có thể mạnh về modeling và editor nhưng thiếu runtime phù hợp. Cần đánh giá theo năng lực thực tế, không chỉ theo nhãn sản phẩm.
+Calling a product a "framework" does not guarantee it supports every compiler phase. A "workbench" may excel at modeling and editors while lacking a suitable runtime. Evaluate actual capabilities rather than marketing labels.
 
-## 3. Bắt đầu từ yêu cầu của DSL
+## 3. Starting from DSL Requirements
 
-Trước khi so sánh công cụ, cần hiểu ngôn ngữ sẽ phục vụ ai và giải quyết công việc gì.
+Before comparing tools, understand whom the language serves and what work it performs.
 
-### 3.1. Miền nghiệp vụ
+### 3.1. Business Domain
 
-Xác định DSL mô tả:
+Identify whether the DSL describes:
 
-- Cấu hình hạ tầng.
-- Workflow hoặc orchestration.
-- Quy tắc nghiệp vụ.
-- Truy vấn và xử lý dữ liệu.
-- Mô hình giao diện.
-- Giao thức hoặc state machine.
-- Chính sách bảo mật.
-- Một miền kỹ thuật khác.
+- Infrastructure configuration.
+- Workflows or orchestration.
+- Business rules.
+- Data queries and processing.
+- UI models.
+- Protocols or state machines.
+- Security policies.
+- Another technical domain.
 
-Mỗi miền có kiểu cấu trúc và yêu cầu khác nhau. DSL workflow thường cần dependency graph và scheduler; DSL truy vấn cần schema resolution và query optimizer; DSL cấu hình cần validation, diff và quản lý version.
+Each domain has distinct structures and demands. Workflow DSLs often require dependency graphs and schedulers; query DSLs need schema resolution and query optimizers; configuration DSLs prioritize validation, diffing, and version management.
 
-### 3.2. Người dùng mục tiêu
+### 3.2. Target Users
 
-Xác định người viết DSL là developer, analyst, operator, chuyên gia nghiệp vụ hay người dùng không chuyên lập trình. Điều này ảnh hưởng:
+Determine whether DSL authors are developers, analysts, operators, domain experts, or non-programmers. This influences:
 
-- Độ phức tạp cú pháp.
-- Khả năng đọc và thông báo lỗi.
-- Nhu cầu editor trực quan.
-- Mức kiểm soát được phép cho người dùng.
-- Cách triển khai và phân quyền.
+- Syntactic complexity.
+- Readability and error messages.
+- Need for visual or form editors.
+- Level of control exposed to users.
+- Deployment and authorization model.
 
-Một DSL dành cho developer có thể ưu tiên khả năng mở rộng và tích hợp IDE. DSL dành cho chuyên gia nghiệp vụ có thể cần form editor, validation dễ hiểu và guardrail chặt chẽ.
+A developer-focused DSL may prioritize extensibility and IDE integration. A domain-expert DSL may prioritize form editors, approachable diagnostics, and strict guardrails.
 
-### 3.3. Quy mô và độ phức tạp
+### 3.3. Scale and Complexity
 
-Ước lượng:
+Estimate:
 
-- Số lượng cú pháp và construct.
-- Số lượng module hoặc file.
-- Kích thước chương trình điển hình và lớn nhất.
-- Số loại schema và dependency.
-- Số backend hoặc runtime target.
-- Tần suất thay đổi ngôn ngữ.
-- Số người dùng và số lần thực thi.
+- Number of syntactic forms and constructs.
+- Number of modules or files.
+- Typical and maximum program sizes.
+- Number of schema kinds and dependencies.
+- Number of backends or runtime targets.
+- Frequency of language changes.
+- Number of users and execution volume.
 
-Một parser nhỏ cho vài chục cấu hình không có cùng yêu cầu với compiler cho hàng triệu dòng DSL và nhiều backend.
+A small parser for a few dozen config files has very different demands from a compiler handling millions of DSL lines across multiple backends.
 
-### 3.4. Vòng đời
+### 3.4. Lifecycle
 
-Xem xét toàn bộ vòng đời:
+Consider the entire lifecycle:
 
 ~~~text
 Language Design
@@ -154,620 +154,620 @@ Debugging / Observability
 Evolution and Migration
 ~~~
 
-Không nên chọn công cụ chỉ tối ưu bước parser nếu các bước sau như migration, deployment và debugging mới là phần tốn chi phí lớn.
+Do not pick a tool that optimizes only the parsing stage if downstream stages like migration, deployment, and debugging account for most of the cost.
 
-## 4. Functional fit: mức độ đáp ứng chức năng
+## 4. Functional Fit
 
-Functional fit là mức độ công cụ hỗ trợ các công việc cần thiết của dự án.
+Functional fit measures how well a tool supports the project's required capabilities.
 
-### 4.1. Grammar và parsing
+### 4.1. Grammars and Parsing
 
-Đánh giá:
+Evaluate:
 
-- Có hỗ trợ grammar phù hợp với cú pháp mong muốn không?
-- Có xử lý precedence, associativity và ambiguity không?
-- Có hỗ trợ left recursion hoặc grammar modular không?
-- Có parser recovery để tiếp tục sau lỗi không?
-- Có incremental parsing không?
-- Có thể giữ source location và trivia phục vụ formatter không?
-- Có thể tùy biến diagnostic không?
+- Does it support grammars matching the desired syntax?
+- Does it handle precedence, associativity, and ambiguity?
+- Does it support left recursion or modular grammars?
+- Does it provide error recovery to keep parsing after syntax errors?
+- Does it support incremental parsing?
+- Can it retain source locations and trivia for formatters?
+- Can diagnostics be customized?
 
-Nếu DSL cần cú pháp tự do và grammar phức tạp, parser generator hoặc language framework mạnh có thể phù hợp. Nếu cấu trúc đơn giản và ổn định, parser thư viện nhỏ có thể đủ.
+If the DSL needs expressive, complex syntax, a strong parser generator or language framework may fit. If structure is simple and fixed, a lightweight parser library may suffice.
 
-### 4.2. AST, CST và mô hình dữ liệu
+### 4.2. AST, CST, and Data Models
 
-Kiểm tra công cụ có:
+Check whether the tool provides:
 
-- Mô hình node có kiểu.
-- Visitor hoặc pattern matching.
-- Cơ chế giữ source span.
-- Cấu trúc immutable hoặc API mutation rõ ràng.
-- Serialization và versioning.
-- Hỗ trợ metadata và annotation.
-- Khả năng mở rộng node mới.
+- Typed node models.
+- Visitors or pattern matching.
+- Mechanisms for preserving source spans.
+- Immutable structures or explicit mutation APIs.
+- Serialization and versioning.
+- Metadata and annotation support.
+- Ease of adding new node kinds.
 
-Nếu cần refactoring và formatter, CST hoặc concrete syntax preservation có thể quan trọng. Nếu chủ yếu biên dịch và tối ưu, AST/IR có kiểu có thể phù hợp hơn.
+If refactoring and formatting matter, CSTs or concrete syntax preservation are critical. If compilation and optimization dominate, typed ASTs/IRs may fit better.
 
-### 4.3. Semantic analysis
+### 4.3. Semantic Analysis
 
-Đánh giá khả năng:
+Assess capabilities for:
 
-- Scope và name resolution.
-- Symbol table.
-- Type checking và type inference.
+- Scoping and name resolution.
+- Symbol tables.
+- Type checking and type inference.
 - Constraint validation.
-- Cross-reference giữa module.
-- Import và dependency resolution.
-- Kiểm tra schema ngoài.
-- Diagnostic liên tài liệu.
+- Cross-module references.
+- Import and dependency resolution.
+- External schema checks.
+- Cross-document diagnostics.
 
-Với DSL có quy tắc nghiệp vụ phong phú, semantic analysis thường là phần quan trọng hơn cú pháp. Công cụ chỉ parse được văn bản nhưng không hỗ trợ tốt symbol và type system có thể khiến nhóm phải tự xây nhiều hạ tầng.
+For DSLs rich in business rules, semantic analysis matters more than syntax. Tools that parse text well yet lack symbol and type-system support can force teams to build considerable infrastructure manually.
 
-### 4.4. Transformation và code generation
+### 4.4. Transformation and Code Generation
 
-Kiểm tra:
+Check:
 
-- Có AST transformation hoặc IR pass không?
-- Có quản lý nhiều tầng IR không?
-- Có source mapping và provenance không?
-- Có hỗ trợ nhiều backend không?
-- Có kiểm soát side effect và type trong generator không?
-- Có thể kiểm tra tính đúng của transformation không?
-- Có thể mở rộng instruction hoặc target không?
+- Are AST transformation or IR passes supported?
+- Can multiple IR layers be managed?
+- Are source mappings and provenance preserved?
+- Are multiple backends supported?
+- Are side effects and types controlled in generators?
+- Can transformation correctness be tested?
+- Can instructions or targets be extended?
 
-Nếu DSL cần sinh SQL, Java, bytecode hoặc workflow plan, khả năng backend và kiểm soát semantics cần được đánh giá sớm.
+If the DSL must emit SQL, Java, bytecode, or workflow plans, evaluate backend support and semantic guarantees early.
 
 ### 4.5. Runtime
 
-Nếu DSL được thông dịch hoặc thực thi qua VM, xem xét:
+If the DSL is interpreted or executed via a VM, assess:
 
 - Execution model.
-- Quản lý state và resource.
-- Concurrency và cancellation.
+- State and resource management.
+- Concurrency and cancellation.
 - Exception handling.
 - Sandboxing.
-- Quota và timeout.
+- Quotas and timeouts.
 - Observability.
-- Compatibility giữa runtime và artifact.
+- Compatibility between runtime and artifacts.
 
-Một framework tập trung vào language authoring có thể không cung cấp runtime production-ready. Cần xác định rõ runtime thuộc sản phẩm nào và nhóm sẽ phải tự xây phần gì.
+A language-authoring framework may not include a production-ready runtime. Clarify what the product supplies versus what the team must build.
 
-### 4.6. Developer experience
+### 4.6. Developer Experience
 
-Đánh giá:
+Evaluate:
 
 - Syntax highlighting.
 - Completion.
-- Hover và documentation.
-- Go to definition và find references.
+- Hover and documentation.
+- Go to definition and find references.
 - Rename.
 - Formatting.
-- Diagnostics thời gian thực.
+- Real-time diagnostics.
 - Code actions.
 - Debugging.
-- Visualizer.
+- Visualizers.
 
-Đây là yếu tố quan trọng nếu DSL được sử dụng thường xuyên. Một ngôn ngữ có cú pháp tốt nhưng thiếu tooling có thể gây chi phí sử dụng cao.
+This is vital when a DSL sees daily use. Strong syntax paired with weak tooling drives up usage friction.
 
-## 5. Độ phù hợp với kiến trúc hiện tại
+## 5. Architectural Fit
 
-Một công cụ có nhiều tính năng nhưng khó tích hợp có thể tạo chi phí lớn hơn lợi ích.
+A feature-rich tool that clashes with existing architecture can cost more than it saves.
 
-### 5.1. Ngôn ngữ và runtime nền
+### 5.1. Host Language and Runtime
 
-Xem công cụ hỗ trợ ngôn ngữ lập trình, phiên bản runtime và nền tảng mà dự án đang sử dụng. Ví dụ, nhóm có hệ thống Java có thể ưu tiên thư viện JVM, nhưng vẫn cần đánh giá khả năng gọi từ các thành phần khác.
+Check supported programming languages, runtime versions, and target platforms. For example, a Java-based system may favor JVM libraries, while still verifying interoperability with other components.
 
-### 5.2. Build system
+### 5.2. Build System
 
-Kiểm tra tích hợp với Gradle, Maven, Bazel, npm hoặc hệ thống build hiện có:
+Verify integration with Gradle, Maven, Bazel, npm, or existing build pipelines:
 
-- Dependency declaration.
-- Plugin và task.
-- Incremental build.
-- Cache.
+- Dependency declarations.
+- Plugins and tasks.
+- Incremental builds.
+- Caching.
 - Reproducibility.
 - CI integration.
 
-Nếu phải tạo một quy trình build riêng hoàn toàn, cần tính chi phí bảo trì.
+If an entirely separate build pipeline must be maintained, account for its ongoing cost.
 
-### 5.3. Editor và IDE
+### 5.3. Editors and IDEs
 
-Đánh giá công cụ hỗ trợ VS Code, IntelliJ IDEA, Eclipse, web editor hoặc IDE nội bộ. Nếu dùng LSP, xem mức hỗ trợ và khả năng tích hợp với client mục tiêu.
+Assess support for VS Code, IntelliJ IDEA, Eclipse, web editors, or internal IDEs. When using LSP, check feature coverage and integration quality with target clients.
 
-### 5.4. Storage và repository
+### 5.4. Storage and Repositories
 
-DSL có thể lưu source trong Git, schema registry, object storage hoặc database. Công cụ nên tích hợp được với hệ thống quản lý version, artifact repository và quyền truy cập hiện có.
+DSL sources may live in Git, schema registries, object storage, or databases. The tool should integrate with existing version control, artifact repositories, and access controls.
 
-### 5.5. Hệ thống bên ngoài
+### 5.5. External Systems
 
-Kiểm tra API và connector cho:
+Inspect APIs and connectors for:
 
-- Database.
-- Cloud platform.
-- Workflow engine.
-- Message broker.
-- Authentication provider.
-- Monitoring.
-- Package repository.
+- Databases.
+- Cloud platforms.
+- Workflow engines.
+- Message brokers.
+- Authentication providers.
+- Monitoring systems.
+- Package repositories.
 
-Không nên chọn công cụ chỉ vì có connector quảng cáo nếu connector đó không hỗ trợ authentication, retry, version hoặc vận hành thực tế cần thiết.
+Never pick a tool merely because it advertises a connector if that connector lacks required authentication, retries, versioning, or operational reliability.
 
-### 5.6. Deployment model
+### 5.6. Deployment Model
 
-Xác định công cụ cần chạy:
+Determine where the tool runs:
 
-- Trên máy developer.
-- Trong CI.
-- Trong server tập trung.
-- Trong container.
-- Trên cloud.
-- Trong môi trường offline hoặc mạng hạn chế.
+- On developer workstations.
+- Inside CI.
+- On centralized servers.
+- Inside containers.
+- In the cloud.
+- In offline or restricted-network environments.
 
-Deployment model ảnh hưởng license, bảo mật, cập nhật, hiệu năng và hỗ trợ.
+The deployment model impacts licensing, security, updates, performance, and support.
 
-## 6. Khả năng mở rộng và tùy biến
+## 6. Extensibility and Customization
 
-DSL thường phát triển theo nhu cầu miền. Công cụ cần cho phép mở rộng mà không buộc nhóm phải fork toàn bộ framework.
+DSLs evolve alongside domain requirements. Tools should permit extensions without forcing teams to fork the entire framework.
 
-### 6.1. Extension points
+### 6.1. Extension Points
 
-Tìm hiểu cách thêm:
+Check how to add:
 
-- Grammar rule.
-- AST node.
-- Type hoặc domain type.
-- Validator.
-- Transformation pass.
-- Generator/backend.
-- Runtime function.
-- Editor feature.
-- Plugin.
+- Grammar rules.
+- AST nodes.
+- Domain types.
+- Validators.
+- Transformation passes.
+- Generators/backends.
+- Runtime functions.
+- Editor features.
+- Plugins.
 
-API extension cần ổn định và có tài liệu. Nếu chỉ có thể sửa source nội bộ hoặc phụ thuộc vào class không public, chi phí nâng cấp có thể cao.
+Extension APIs must be stable and documented. If extending requires editing internal source or calling non-public classes, upgrade costs escalate.
 
-### 6.2. Plugin architecture
+### 6.2. Plugin Architecture
 
-Plugin cho phép thêm tính năng độc lập. Cần đánh giá:
+Plugins allow adding independent features. Evaluate:
 
-- Cách đăng ký và khám phá plugin.
+- Registration and discovery mechanisms.
 - Version compatibility.
-- Isolation và permissions.
-- Dependency conflict.
-- Lifecycle và error handling.
+- Isolation and permissions.
+- Dependency conflict handling.
+- Lifecycle and error handling.
 - API stability.
 
-Plugin có thể tăng khả năng mở rộng nhưng cũng tăng bề mặt bảo mật và độ phức tạp vận hành.
+Plugins boost extensibility while increasing security surface area and operational complexity.
 
 ### 6.3. Customization
 
-Một framework có thể cho phép thay đổi diagnostic, syntax convention, code generation template, editor UI hoặc runtime policy. Cần phân biệt customization được hỗ trợ chính thức với việc sửa trực tiếp implementation.
+Frameworks may let you customize diagnostics, syntax conventions, code generation templates, editor UIs, or runtime policies. Distinguish officially supported customization from modifying internal implementations directly.
 
 ### 6.4. Forkability
 
-Fork source code có thể cần thiết trong một số tình huống, nhưng cần đánh giá khả năng duy trì fork, nhận security update và merge upstream. Fork không nên là lựa chọn mặc định chỉ để thay đổi một hành vi có thể mở rộng qua API.
+Forking source code may occasionally be necessary, but evaluate the cost of maintaining the fork, applying security patches, and merging upstream changes. Forking should not be the default path merely to tweak behavior that an API ought to expose.
 
-### 6.5. Extensibility so với complexity
+### 6.5. Extensibility vs. Complexity
 
-Một framework quá linh hoạt có thể khó học và khó cấu hình. Chỉ chọn mức mở rộng mà dự án có khả năng sử dụng và duy trì.
+An overly flexible framework can be hard to learn and configure. Adopt only the level of extensibility the project can effectively use and maintain.
 
-## 7. Hiệu năng và khả năng mở rộng quy mô
+## 7. Performance and Scalability
 
-Hiệu năng cần được đo trên workload thực tế thay vì dựa vào benchmark quảng bá.
+Measure performance on realistic workloads rather than trusting marketing benchmarks.
 
-### 7.1. Parsing performance
+### 7.1. Parsing Performance
 
-Đo thời gian parse theo:
+Measure parse times across:
 
-- File nhỏ và lớn.
-- Grammar đơn giản và phức tạp.
-- Tài liệu lỗi cú pháp.
-- Incremental edit.
-- Workspace nhiều file.
+- Small and large files.
+- Simple and complex grammars.
+- Documents with syntax errors.
+- Incremental edits.
+- Multi-file workspaces.
 
-### 7.2. Semantic analysis
+### 7.2. Semantic Analysis
 
-Name resolution, type inference và validation có thể tốn nhiều thời gian hơn parsing. Đo hiệu năng khi có nhiều module, schema và dependency.
+Name resolution, type inference, and validation often take longer than parsing. Benchmark them with realistic module counts, schemas, and dependencies.
 
-### 7.3. Incremental behavior
+### 7.3. Incremental Behavior
 
-Khi sửa một biểu thức nhỏ, công cụ có thể phân tích lại toàn bộ project hay chỉ phần phụ thuộc? Đo thời gian cập nhật và tính đúng của invalidation.
+When editing a single small expression, does the tool re-analyze the entire project or only dependent parts? Measure update latency and verify invalidation correctness.
 
-### 7.4. Memory usage
+### 7.4. Memory Usage
 
-AST, symbol table, IR, cache và graph visualization có thể chiếm nhiều bộ nhớ. Đo mức dùng bộ nhớ khi mở nhiều file và chạy nhiều compilation song song.
+ASTs, symbol tables, IRs, caches, and graph visualizations can consume substantial memory. Measure memory when many files are open and concurrent compilations run.
 
 ### 7.5. Throughput
 
-Với compiler service hoặc CI, đo số compilation mỗi phút, số request đồng thời và khả năng xử lý khi tải tăng.
+For compiler services or CI, measure compilations per minute, concurrent requests, and behavior under rising load.
 
-### 7.6. Cold start và warm start
+### 7.6. Cold Start vs. Warm Start
 
-Phân biệt thời gian khởi động lần đầu với thời gian sau khi cache và runtime đã sẵn sàng. Với CLI chạy thường xuyên, cold start có thể ảnh hưởng đáng kể.
+Distinguish first-run startup latency from steady-state performance once caches and runtimes are warm. For frequently invoked CLIs, cold start can dominate user experience.
 
 ### 7.7. Scalability
 
-Xem hiệu năng khi tăng:
+Observe performance as scale increases across:
 
-- Số dòng DSL.
-- Số module.
-- Số dependency.
-- Số user/session.
-- Số task thực thi.
-- Số backend hoặc target.
+- DSL line count.
+- Module count.
+- Dependency count.
+- Users/sessions.
+- Execution tasks.
+- Backends or targets.
 
-Một công cụ nhanh ở dự án nhỏ có thể không đáp ứng khi workspace lớn.
+A tool fast on small projects may stall on large workspaces.
 
-## 8. Chất lượng diagnostics và khả năng gỡ lỗi
+## 8. Diagnostic Quality and Debuggability
 
-Lỗi của DSL cần được giải thích ở ngôn ngữ người dùng hiểu được.
+DSL errors must be explained in language users understand.
 
-### 8.1. Source mapping
+### 8.1. Source Mapping
 
-Parser, analyzer và generator cần giữ liên kết từ node nội bộ về source span. Nếu công cụ làm mất vị trí nguồn sau transformation, debugging sẽ khó hơn.
+Parsers, analyzers, and generators must preserve links from internal nodes back to source spans. If transformations strip source positions, debugging becomes much harder.
 
-### 8.2. Error recovery
+### 8.2. Error Recovery
 
-Trong editor, parser nên tiếp tục phân tích phần còn lại sau lỗi cú pháp để không chỉ hiển thị một lỗi duy nhất ở đầu file.
+In editors, parsers should continue analyzing past syntax errors rather than reporting only a single error at the top of the file.
 
-### 8.3. Diagnostic customization
+### 8.3. Diagnostic Customization
 
-Có thể thay đổi code, severity, message, related information và quick fix hay không? Diagnostic code có ổn định giữa các phiên bản không?
+Can error codes, severities, messages, related information, and quick fixes be customized? Are diagnostic codes stable across versions?
 
-### 8.4. Debugger
+### 8.4. Debuggers
 
-Nếu DSL có runtime, đánh giá khả năng:
+If the DSL includes a runtime, evaluate support for:
 
-- Breakpoint ở source DSL.
+- Breakpoints in DSL source.
 - Step over/into/out.
-- Inspect variable.
-- Call stack hoặc task stack.
+- Variable inspection.
+- Call stacks or task stacks.
 - Exception mapping.
-- Debug async hoặc concurrent task.
-- Replay hoặc trace.
+- Debugging async or concurrent tasks.
+- Replay or execution traces.
 
-### 8.5. Explain và visualizer
+### 8.5. Explain Plans and Visualizers
 
-Với DSL workflow hoặc query, explain plan và visualizer có thể quan trọng hơn debugger từng dòng. Cần chọn theo cách người dùng hiểu và vận hành chương trình.
+For workflow or query DSLs, explain plans and visualizers may matter more than line-by-line debuggers. Choose tooling matching how users reason about and operate programs.
 
-### 8.6. Diagnostic quality as acceptance criterion
+### 8.6. Diagnostic Quality as an Acceptance Criterion
 
-Trong proof of concept, hãy cố ý tạo lỗi cú pháp, lỗi kiểu, lỗi schema và lỗi dependency. Đánh giá người dùng có thể xác định nguyên nhân và vị trí sửa mà không cần đọc source code framework hay không.
+During a proof of concept, intentionally inject syntax, type, schema, and dependency errors. Verify whether users can pinpoint causes and fixes without reading the framework's source code.
 
-## 9. Khả năng tương thích và tiến hóa ngôn ngữ
+## 9. Compatibility and Language Evolution
 
-DSL có thể tồn tại lâu hơn phiên bản framework ban đầu. Cần đánh giá công cụ có hỗ trợ evolution không.
+A DSL often outlives the initial version of its framework. Evaluate how well the tool supports evolution.
 
-### 9.1. Grammar evolution
+### 9.1. Grammar Evolution
 
-Thêm cú pháp mới có làm thay đổi cách parse chương trình cũ không? Công cụ có hỗ trợ versioned grammar hoặc feature flag không?
+Does adding new syntax alter how existing programs parse? Does the tool support versioned grammars or feature flags?
 
-### 9.2. Schema evolution
+### 9.2. Schema Evolution
 
-Field, type hoặc constraint có thể thay đổi. Công cụ có hỗ trợ migration, compatibility checking và diagnostic cho schema cũ không?
+Fields, types, and constraints change over time. Does the tool support migrations, compatibility checks, and diagnostics for older schemas?
 
-### 9.3. Artifact compatibility
+### 9.3. Artifact Compatibility
 
-Nếu bytecode hoặc IR được lưu lâu dài, runtime mới có đọc được artifact cũ không? Có format version và migration path không?
+If bytecode or IR is persisted long-term, can newer runtimes execute older artifacts? Are format versions and migration paths available?
 
-### 9.4. Backward và forward compatibility
+### 9.4. Backward and Forward Compatibility
 
-- Backward compatibility: phiên bản mới có thể đọc hoặc xử lý artifact cũ theo hợp đồng.
-- Forward compatibility: phiên bản cũ có thể bỏ qua hoặc xử lý có kiểm soát một số nội dung mới, nếu định dạng cho phép.
+- Backward compatibility: newer versions can read or process older artifacts according to contract.
+- Forward compatibility: older versions can safely ignore or handle newer additions in a controlled way, where formats permit.
 
-Không phải mọi định dạng đều hỗ trợ cả hai. Cần xác định chính sách rõ.
+Not every format supports both. Establish explicit compatibility policies.
 
 ### 9.5. Deprecation
 
-Công cụ nên hỗ trợ cảnh báo cú pháp hoặc API sắp bị loại bỏ, hướng dẫn thay thế và thời gian chuyển đổi.
+Tools should support warnings for deprecated syntax or APIs, replacement guidance, and transition windows.
 
-### 9.6. Migration tooling
+### 9.6. Migration Tooling
 
-Khi DSL thay đổi, có thể cần codemod hoặc migration tool để chuyển source cũ. Đánh giá khả năng tạo AST transformation, giữ comment và source formatting.
+When a DSL changes, codemods or migration tools may be needed to update old sources. Evaluate support for AST transformations that preserve comments and formatting.
 
-## 10. Độ trưởng thành và độ tin cậy của hệ sinh thái
+## 10. Ecosystem Maturity and Reliability
 
-Một công cụ dùng trong production cần được duy trì và có cộng đồng hoặc nhà cung cấp đủ năng lực hỗ trợ.
+A production tool must be actively maintained with a capable community or vendor behind it.
 
-### 10.1. Hoạt động phát triển
+### 10.1. Development Activity
 
-Xem:
+Check:
 
-- Tần suất release.
-- Thời gian xử lý issue.
-- Lịch sử sửa lỗi.
-- Security advisory.
-- Tương thích với phiên bản runtime mới.
-- Chính sách hỗ trợ phiên bản cũ.
+- Release cadence.
+- Issue turnaround time.
+- Bug-fix track record.
+- Security advisories.
+- Compatibility with newer runtimes.
+- Support policies for older versions.
 
-Commit gần đây không tự chứng minh chất lượng; cần xem nội dung và mức ổn định của các release.
+Recent commits alone do not prove quality; examine release stability and substance.
 
-### 10.2. Tài liệu
+### 10.2. Documentation
 
-Tài liệu cần có:
+Essential documentation includes:
 
-- Quick start.
-- API reference.
-- Tutorial.
-- Ví dụ hoàn chỉnh.
-- Migration guide.
-- Troubleshooting.
+- Quick start guides.
+- API references.
+- Tutorials.
+- Complete examples.
+- Migration guides.
+- Troubleshooting guides.
 - Security guidance.
 - Best practices.
 
-Tài liệu tốt giúp giảm phụ thuộc vào một vài thành viên hiểu sâu framework.
+Clear documentation reduces reliance on a handful of specialists who deeply know the framework.
 
-### 10.3. Community và support
+### 10.3. Community and Support
 
-Đánh giá cộng đồng, diễn đàn, issue tracker, mailing list, commercial support và khả năng nhận trợ giúp khi gặp lỗi nghiêm trọng.
+Assess communities, forums, issue trackers, mailing lists, commercial support, and responsiveness when critical bugs arise.
 
 ### 10.4. Ecosystem
 
-Kiểm tra plugin, extension, integration, sample project và công cụ liên quan. Hệ sinh thái rộng có thể giảm công sức tự xây, nhưng số lượng package không quan trọng bằng chất lượng và khả năng tương thích.
+Review plugins, extensions, integrations, sample projects, and companion tools. A broad ecosystem lowers custom engineering effort, though package count matters less than quality and compatibility.
 
-### 10.5. Bus factor
+### 10.5. Bus Factor
 
-Nếu chỉ một cá nhân hiểu cách cấu hình hoặc mở rộng công cụ, dự án có rủi ro phụ thuộc nhân sự. Đánh giá khả năng onboarding và mức độ dễ chuyển giao.
+If only one person understands how to configure or extend the tool, the project carries personnel risk. Evaluate onboarding ease and handoff friendliness.
 
-## 11. License và tổng chi phí sở hữu
+## 11. Licensing and Total Cost of Ownership
 
-Giá mua hoặc phí subscription chỉ là một phần chi phí.
+Purchase price or subscription fees are only part of the cost.
 
-### 11.1. License
+### 11.1. Licensing
 
-Kiểm tra:
+Verify:
 
-- License mã nguồn mở hoặc thương mại.
-- Quyền sử dụng trong sản phẩm thương mại.
-- Quyền phân phối runtime hoặc generated code.
-- Điều kiện copyleft.
-- Giới hạn số developer, server hoặc deployment.
-- Điều khoản sử dụng cloud-hosted service.
-- Quyền sửa đổi và phân phối fork.
+- Open-source or commercial license terms.
+- Rights to use in commercial products.
+- Rights to redistribute runtimes or generated code.
+- Copyleft obligations.
+- Seat, server, or deployment limits.
+- Terms for cloud-hosted services.
+- Rights to modify and distribute forks.
 
-Không nên kết luận license phù hợp chỉ dựa vào tên license; cần đọc điều khoản và chính sách pháp lý của tổ chức.
+Never judge license compatibility by name alone; have legal and compliance stakeholders review actual terms.
 
 ### 11.2. Total Cost of Ownership (TCO)
 
-TCO có thể bao gồm:
+TCO can include:
 
-- License hoặc subscription.
-- Hạ tầng chạy công cụ.
-- Thời gian tích hợp.
-- Thời gian đào tạo.
-- Phát triển plugin hoặc extension.
-- Bảo trì custom code.
-- Chi phí nâng cấp.
-- Chi phí hỗ trợ.
-- Chi phí chuyển đổi nếu thay công cụ.
+- Licenses or subscriptions.
+- Infrastructure to run the tool.
+- Integration engineering time.
+- Training time.
+- Plugin or extension development.
+- Maintenance of custom code.
+- Upgrade effort.
+- Support costs.
+- Switching costs if migrating later.
 
-Một công cụ miễn phí có thể có TCO cao nếu cần nhiều code tùy chỉnh và chuyên gia hiếm. Một sản phẩm thương mại có thể tiết kiệm thời gian nếu giảm đáng kể công sức xây dựng tooling.
+A free tool can carry high TCO if it demands heavy custom code and scarce specialists. A commercial product can save cost if it substantially cuts tooling engineering effort.
 
-### 11.3. Chi phí theo quy mô
+### 11.3. Cost at Scale
 
-Một số sản phẩm tính phí theo developer, project, build minute, request hoặc resource. Cần mô phỏng chi phí ở quy mô dự kiến, không chỉ giá ở gói thử nghiệm.
+Some products charge per developer, project, build minute, request, or resource. Model costs at projected production scale, not merely starter tiers.
 
-### 11.4. Exit cost
+### 11.4. Exit Cost
 
-Nếu sau vài năm phải chuyển công cụ, dữ liệu, grammar, model và plugin có thể xuất được không? Có định dạng mở hoặc API để giảm lock-in không?
+If you must switch tools in a few years, can data, grammars, models, and plugins be exported? Are there open formats or APIs that mitigate lock-in?
 
-## 12. Bảo mật và quản trị
+## 12. Security and Governance
 
-DSL có thể mô tả thao tác nhạy cảm hoặc được thực thi trong môi trường có quyền truy cập dữ liệu thật. Công cụ phát triển và runtime cần đáp ứng yêu cầu bảo mật tương ứng.
+DSLs may express sensitive operations or execute in environments with access to production data. Tooling and runtimes must satisfy corresponding security controls.
 
-### 12.1. Supply chain
+### 12.1. Supply Chain
 
-Kiểm tra nguồn dependency, chữ ký package, checksum, provenance và quy trình cập nhật plugin.
+Verify dependency provenance, package signatures, checksums, and plugin update workflows.
 
 ### 12.2. Sandboxing
 
-Nếu DSL cho phép extension hoặc function do người dùng định nghĩa, xem khả năng sandbox và giới hạn quyền. Không nên giả định compiler framework tự động tạo môi trường thực thi an toàn.
+If the DSL permits user-defined extensions or functions, examine sandboxing and permission boundaries. Never assume a compiler framework provides a safe execution sandbox automatically.
 
-### 12.3. Authentication và authorization
+### 12.3. Authentication and Authorization
 
-Workbench hoặc server tập trung có thể cần SSO, role-based access control, audit log và quản lý secret.
+Workbenches or centralized servers may require SSO, role-based access control, audit logging, and secret management.
 
-### 12.4. Data handling
+### 12.4. Data Handling
 
-Xác định nội dung DSL, schema và diagnostic có thể chứa secret hoặc thông tin nhạy cảm. Kiểm tra dữ liệu được gửi đến cloud service, telemetry hoặc vendor support như thế nào.
+Assess whether DSL content, schemas, and diagnostics could contain secrets or sensitive data. Verify what data reaches cloud services, telemetry, or vendor support.
 
-### 12.5. Vulnerability response
+### 12.5. Vulnerability Response
 
-Nhà cung cấp hoặc dự án mã nguồn mở có quy trình công bố lỗ hổng, release bản vá và thông báo ảnh hưởng hay không?
+Does the vendor or open-source project maintain vulnerability disclosure processes, patch releases, and impact advisories?
 
 ### 12.6. Compliance
 
-Nếu tổ chức có yêu cầu về lưu trữ dữ liệu, audit, residency hoặc kiểm soát truy cập, công cụ phải đáp ứng chính sách đó. Không nên giả định một chứng nhận chung tự động bao phủ mọi cách triển khai.
+If the organization enforces data residency, auditing, retention, or access-control rules, the tool must meet those policies. Never assume a broad certification covers every deployment topology.
 
-## 13. Portability và vendor lock-in
+## 13. Portability and Vendor Lock-In
 
-Một công cụ có thể gắn chặt với định dạng, runtime hoặc nền tảng riêng.
+A tool can tie a project tightly to proprietary formats, runtimes, or platforms.
 
-### 13.1. Open standards
+### 13.1. Open Standards
 
-Ưu tiên định dạng hoặc giao thức có đặc tả rõ và được nhiều implementation hỗ trợ khi phù hợp, ví dụ LSP cho editor integration hoặc định dạng serialization phổ biến.
+Favor well-specified formats and protocols supported by multiple implementations where suitable—for example, LSP for editor integration or standard serialization formats.
 
-### 13.2. Export và import
+### 13.2. Export and Import
 
-Đánh giá có thể xuất:
+Assess whether you can export:
 
-- Grammar.
-- AST hoặc model.
-- Schema.
-- IR.
-- Generated source.
+- Grammars.
+- ASTs or models.
+- Schemas.
+- IRs.
+- Generated sources.
 - Package metadata.
 - Diagnostics.
-- Visualization model.
+- Visualization models.
 
-Khả năng export không chỉ là tải file; cần xem dữ liệu có thể được sử dụng độc lập trong công cụ khác không.
+Export capability is more than downloading a file; check whether exported data works independently in external tools.
 
-### 13.3. Backend portability
+### 13.3. Backend Portability
 
-Nếu DSL cần chạy trên nhiều runtime, framework có hỗ trợ nhiều backend hoặc abstraction phù hợp không? Cần xác định semantics có nhất quán giữa backend hay không.
+If the DSL must target multiple runtimes, does the framework support multiple backends or suitable abstractions? Verify semantic consistency across backends.
 
-### 13.4. Proprietary extension
+### 13.4. Proprietary Extensions
 
-Một số tính năng chỉ có trong phiên bản thương mại hoặc định dạng riêng. Ghi rõ tính năng nào tạo lock-in và tác động nếu hợp đồng hoặc sản phẩm thay đổi.
+Some capabilities exist only in commercial tiers or proprietary formats. Document which features introduce lock-in and the impact if licensing or product roadmaps shift.
 
-### 13.5. Portability có chi phí
+### 13.5. Portability Has a Cost
 
-Không phải mọi dự án đều cần đa nền tảng. Tạo abstraction để hỗ trợ nhiều backend có thể làm tăng độ phức tạp. Chỉ đầu tư khi có nhu cầu thực tế hoặc rủi ro phụ thuộc đủ lớn.
+Not every project needs multi-platform portability. Building abstractions for multiple backends adds complexity. Invest only when justified by real requirements or dependency risks.
 
-## 14. Khả năng sử dụng và đường cong học tập
+## 14. Usability and Learning Curve
 
-Tooling tốt cần phù hợp năng lực của nhóm phát triển và người dùng DSL.
+Good tooling should align with the skills of both developers and DSL users.
 
-### 14.1. Learning curve
+### 14.1. Learning Curve
 
-Đánh giá thời gian để một developer:
+Estimate the time for a developer to:
 
-- Cài đặt môi trường.
-- Tạo DSL tối thiểu.
-- Thêm grammar rule.
-- Thêm validator.
-- Debug một lỗi.
-- Tạo backend hoặc plugin.
-- Phát hành phiên bản.
+- Set up the environment.
+- Build a minimal DSL.
+- Add a grammar rule.
+- Add a validator.
+- Debug an error.
+- Create a backend or plugin.
+- Cut a release.
 
-### 14.2. Conceptual complexity
+### 14.2. Conceptual Complexity
 
-Một framework có thể dùng nhiều khái niệm như metamodel, generator, transformation language, scope provider và workflow. Nếu nhóm không có kinh nghiệm, cần tính chi phí đào tạo.
+A framework may introduce concepts like metamodels, generators, transformation languages, scope providers, and workflows. If the team lacks background in these areas, factor in training costs.
 
-### 14.3. Documentation by example
+### 14.3. Documentation by Example
 
-Ví dụ thực tế có thể rút ngắn thời gian học. Tuy nhiên, cần kiểm tra ví dụ còn tương thích với phiên bản hiện tại và có giải thích giới hạn.
+Realistic examples shorten ramp-up time. Still, confirm examples match the current version and clearly document limitations.
 
-### 14.4. Developer feedback
+### 14.4. Developer Feedback
 
-Cho người dùng mục tiêu thử một tác vụ thật. Quan sát họ có hiểu lỗi, tìm tài liệu và hoàn thành công việc mà không cần trợ giúp liên tục hay không.
+Have target users attempt a realistic task. Observe whether they understand error messages, locate docs, and complete tasks without constant hand-holding.
 
-### 14.5. Operational usability
+### 14.5. Operational Usability
 
-Không chỉ developer mới dùng công cụ. Operator cần đọc được log, plan, diagnostic và trạng thái runtime. Giao diện vận hành cũng cần được đánh giá.
+Developers are not the only users. Operators must read logs, execution plans, diagnostics, and runtime state. Evaluate operational interfaces as well.
 
-## 15. Khả năng kiểm thử và tự động hóa
+## 15. Testability and Automation
 
-Tooling DSL cần hoạt động ổn định trong CI và môi trường phát triển.
+DSL tooling must run reliably in CI and local development.
 
-### 15.1. Test integration
+### 15.1. Test Integration
 
-Kiểm tra có thể tích hợp với unit test, integration test, snapshot test, property-based test và test runner hiện có không.
+Check compatibility with unit tests, integration tests, snapshot tests, property-based tests, and existing test runners.
 
-### 15.2. Golden files
+### 15.2. Golden Files
 
-Parser hoặc generator có thể được kiểm thử bằng input và output mong đợi. Công cụ cần hỗ trợ output ổn định hoặc canonicalization để golden diff có ý nghĩa.
+Parsers or generators can be tested against inputs and expected outputs. The tool should produce deterministic output or support canonicalization so golden diffs stay meaningful.
 
-### 15.3. Property-based testing
+### 15.3. Property-Based Testing
 
-Nếu có thể sinh chương trình DSL ngẫu nhiên, kiểm tra parser không crash, serializer round trip và transformation bảo toàn invariant.
+If random DSL programs can be generated, check that parsers do not crash, serializers round-trip, and transformations preserve invariants.
 
 ### 15.4. Fuzzing
 
-Fuzzing giúp tìm crash hoặc input gây tiêu thụ tài nguyên bất thường trong parser, deserializer và runtime. Xem framework có hỗ trợ fuzz target hoặc dễ tích hợp với công cụ fuzzing không.
+Fuzzing uncovers crashes or excessive resource usage in parsers, deserializers, and runtimes. Check whether the framework offers fuzz targets or integrates cleanly with fuzzing tools.
 
-### 15.5. CI support
+### 15.5. CI Support
 
-Kiểm tra:
+Verify:
 
-- Headless mode.
-- Exit code có ý nghĩa.
-- Diagnostic output có thể máy đọc.
-- Reproducible build.
-- Cache.
+- Headless execution mode.
+- Meaningful exit codes.
+- Machine-readable diagnostic output.
+- Reproducible builds.
+- Caching.
 - Parallel execution.
 - Artifact publishing.
 
-### 15.6. Testability của plugin
+### 15.6. Plugin Testability
 
-Extension point nên có thể kiểm thử độc lập. Plugin không nên bắt buộc khởi chạy toàn bộ IDE hoặc workbench để kiểm tra logic cốt lõi.
+Extension points should be testable in isolation. Plugins should not require launching an entire IDE or workbench just to test core logic.
 
-## 16. Tiêu chí riêng khi chọn parser generator
+## 16. Criteria Specific to Parser Generators
 
-Parser generator là công cụ tạo parser từ grammar. Các tiêu chí cần xem:
+Parser generators produce parsers from grammars. Key criteria include:
 
-- Loại parser được sinh: LL, LR, PEG hoặc parser khác.
-- Hỗ trợ grammar ambiguity và precedence.
-- Khả năng error recovery.
-- Tạo source code cho ngôn ngữ mục tiêu.
-- Tốc độ parse và kích thước parser.
-- Incremental parsing.
-- Hỗ trợ lexical modes và contextual keywords.
-- Source location và Unicode.
-- Tài liệu và công cụ debug grammar.
-- License và khả năng duy trì.
+- Parser class generated: LL, LR, PEG, or other.
+- Handling of grammar ambiguity and precedence.
+- Error recovery capabilities.
+- Code generation for target languages.
+- Parse speed and generated parser size.
+- Incremental parsing support.
+- Lexical modes and contextual keywords.
+- Source locations and Unicode handling.
+- Documentation and grammar debugging tools.
+- Licensing and active maintenance.
 
-Một grammar generator dễ dùng nhưng error recovery yếu có thể gây trải nghiệm editor kém. Ngược lại, parser generator mạnh nhưng yêu cầu kiến thức phức tạp có thể không phù hợp DSL nhỏ.
+An easy-to-use generator with weak error recovery yields a poor editor experience. Conversely, an advanced generator requiring deep theory may be overkill for a tiny DSL.
 
-## 17. Tiêu chí riêng khi chọn language framework hoặc workbench
+## 17. Criteria Specific to Language Frameworks and Workbenches
 
-Language framework/workbench thường bao phủ nhiều bước, vì vậy cần đánh giá độ liền mạch giữa các thành phần.
+Language frameworks and workbenches span many stages, so evaluate how seamlessly components fit together.
 
-### 17.1. Language definition
+### 17.1. Language Definition
 
-Có thể mô tả grammar, type, scope và constraint ở cùng một mô hình không? Có hỗ trợ modular language definition không?
+Can grammar, types, scoping, and constraints be expressed within one cohesive model? Are modular language definitions supported?
 
-### 17.2. Generated tooling
+### 17.2. Generated Tooling
 
-Workbench có tự sinh editor, outline, completion, validation hoặc visualizer không? Generated code có thể tùy chỉnh mà không bị ghi đè khi regenerate không?
+Does the workbench generate editors, outlines, completion, validation, or visualizers? Can generated code be customized without being overwritten on regeneration?
 
-### 17.3. Model transformation
+### 17.3. Model Transformation
 
-Có transformation language, generator template hoặc pipeline quản lý dependency không? Có thể debug transformation không?
+Is there a transformation language, generator templates, or dependency-aware pipelines? Can transformations be debugged?
 
-### 17.4. Runtime integration
+### 17.4. Runtime Integration
 
-Workbench có cung cấp runtime hay chỉ tạo code? Runtime có phù hợp deployment target và security policy không?
+Does the workbench provide a runtime or only emit code? Does the runtime fit target deployment environments and security policies?
 
-### 17.5. Team workflow
+### 17.5. Team Workflow
 
-Có hỗ trợ collaboration, version control, review và merge language definition không? Model hoặc project có thể diff trong Git không?
+Does it support collaboration, version control, code review, and merging language definitions? Can models or projects be diffed cleanly in Git?
 
-### 17.6. Generated artifact ownership
+### 17.6. Generated Artifact Ownership
 
-Phân biệt file do generator quản lý với file developer chỉnh sửa. Nếu regenerate làm mất thay đổi thủ công, cần extension point hoặc vùng tùy chỉnh được bảo vệ.
+Separate generator-managed files from developer-edited files. If regeneration overwrites manual edits, extension points or protected regions are required.
 
-### 17.7. Escape hatch
+### 17.7. Escape Hatches
 
-Khi framework không hỗ trợ một trường hợp đặc thù, nhóm có thể gọi API thấp hơn hoặc viết extension bằng ngôn ngữ thông thường không? Escape hatch giúp xử lý ngoại lệ nhưng không nên trở thành cách triển khai mọi tính năng.
+When the framework lacks support for a special case, can the team drop down to lower-level APIs or write extensions in a general-purpose language? Escape hatches handle exceptions well, though they should not become the implementation pattern for everything.
 
-## 18. Tiêu chí riêng khi chọn IDE và language server
+## 18. Criteria Specific to IDEs and Language Servers
 
-Nếu DSL cần trải nghiệm authoring tốt, đánh giá:
+If the DSL needs a strong authoring experience, evaluate:
 
-- LSP compatibility và capability coverage.
-- Completion chính xác theo scope và type.
-- Diagnostics có source range đúng.
-- Rename và references.
-- Formatting và code actions.
-- Semantic tokens và syntax highlighting.
-- Workspace symbol và navigation.
-- Incremental updates.
-- Multi-root workspace.
-- Cancellation và performance.
-- Debug adapter nếu cần.
-- Extension API và packaging.
+- LSP compatibility and capability coverage.
+- Scope- and type-aware completion.
+- Diagnostics with accurate source ranges.
+- Rename and find references.
+- Formatting and code actions.
+- Semantic tokens and syntax highlighting.
+- Workspace symbols and navigation.
+- Incremental document updates.
+- Multi-root workspace support.
+- Cancellation and responsiveness.
+- Debug adapter support if needed.
+- Extension APIs and packaging.
 
-### 18.1. LSP portability
+### 18.1. LSP Portability
 
-LSP giúp language server phục vụ nhiều editor, nhưng không bảo đảm mọi client hỗ trợ mọi capability. Cần thử trên các client mà người dùng thực tế sử dụng.
+LSP helps a single server support multiple editors, yet not every client supports every capability. Test against the exact clients your users run.
 
-### 18.2. Client-specific features
+### 18.2. Client-Specific Features
 
-Một số tính năng như custom visualization, interactive debugger hoặc specialized refactoring có thể cần extension riêng cho IDE. Cần cân bằng giữa khả năng đa editor và trải nghiệm tích hợp sâu.
+Features such as custom visualizations, interactive debuggers, or specialized refactorings may need IDE-specific extensions. Balance multi-editor reach against deep integration.
 
-### 18.3. Offline và remote development
+### 18.3. Offline and Remote Development
 
-Nếu developer làm việc trong môi trường remote container hoặc offline, language server và dependency của nó cần chạy phù hợp với môi trường đó.
+If developers work in remote containers or offline environments, the language server and its dependencies must run smoothly there.
 
-## 19. Ma trận đánh giá có trọng số
+## 19. Weighted Evaluation Matrix
 
-Khi có nhiều ứng viên, có thể dùng ma trận để so sánh có hệ thống.
+When comparing multiple candidates, a structured matrix enables systematic comparison.
 
-### 19.1. Xác định tiêu chí và trọng số
+### 19.1. Defining Criteria and Weights
 
-Ví dụ:
+Example:
 
-| Tiêu chí | Trọng số |
+| Criterion | Weight |
 |---|---:|
 | Functional fit | 20% |
 | Integration | 15% |
@@ -779,376 +779,376 @@ Ví dụ:
 | Compatibility and evolution | 7% |
 | TCO and licensing | 5% |
 | Learning curve | 3% |
-| **Tổng** | **100%** |
+| **Total** | **100%** |
 
-Trọng số chỉ là ví dụ. Dự án có yêu cầu bảo mật cao có thể tăng trọng số security; dự án cần nhiều backend có thể tăng portability và extensibility.
+Weights are illustrative. High-security projects may raise the security weight; multi-backend projects may emphasize portability and extensibility.
 
-### 19.2. Thang điểm
+### 19.2. Rating Scale
 
-Có thể dùng thang 1 đến 5:
+A 1-to-5 scale can be used:
 
-| Điểm | Diễn giải |
+| Rating | Interpretation |
 |---:|---|
-| 1 | Không đáp ứng hoặc cần tự xây gần như toàn bộ |
-| 2 | Đáp ứng một phần, có nhiều giới hạn |
-| 3 | Đáp ứng yêu cầu cơ bản |
-| 4 | Đáp ứng tốt, có ít hạn chế |
-| 5 | Đáp ứng rất tốt và có bằng chứng phù hợp |
+| 1 | Does not meet requirement, or requires building nearly everything manually |
+| 2 | Partially meets requirement with major limitations |
+| 3 | Meets basic requirements |
+| 4 | Meets requirements well with minor limitations |
+| 5 | Meets requirements exceptionally well with verified evidence |
 
-### 19.3. Tính điểm tổng
+### 19.3. Computing Total Score
 
-Điểm tổng có trọng số:
+Weighted total score:
 
 \[
 Score = \sum_{i=1}^{n} Weight_i \times Rating_i
 \]
 
-Nếu weight được biểu diễn dạng phần trăm, cần chuẩn hóa về tổng bằng 1 hoặc chia kết quả cho 100.
+If weights are expressed as percentages, normalize them to sum to 1 or divide the result by 100.
 
-Ví dụ:
+Example:
 
-| Tiêu chí | Weight | Tool A | Tool B |
+| Criterion | Weight | Tool A | Tool B |
 |---|---:|---:|---:|
 | Functional fit | 0.30 | 5 | 4 |
 | Integration | 0.25 | 3 | 5 |
 | Extensibility | 0.20 | 5 | 3 |
 | TCO | 0.15 | 3 | 4 |
 | Learning curve | 0.10 | 2 | 4 |
-| **Tổng** | **1.00** | **3.95** | **4.05** |
+| **Total** | **1.00** | **3.95** | **4.05** |
 
-Điểm số giúp so sánh có cấu trúc, nhưng không thay thế phân tích. Một tiêu chí bắt buộc không được đáp ứng có thể loại ứng viên dù tổng điểm cao.
+Scores structure comparison, but do not replace engineering judgment. Failing a mandatory requirement can disqualify a candidate despite a high total score.
 
-### 19.4. Must-have và nice-to-have
+### 19.4. Must-Have vs. Nice-to-Have
 
-Phân loại yêu cầu:
+Classify requirements:
 
-- Must-have: không đáp ứng thì không thể dùng.
-- Should-have: quan trọng nhưng có thể có phương án bù.
-- Nice-to-have: tăng tiện ích nhưng không quyết định.
+- Must-have: dealbreaker if unmet.
+- Should-have: important, though workarounds may exist.
+- Nice-to-have: adds convenience without deciding the outcome.
 
-Nên dùng must-have như điều kiện lọc trước khi tính điểm.
+Use must-haves as a pass/fail gate before scoring.
 
-### 19.5. Ghi độ tin cậy của điểm
+### 19.5. Recording Score Confidence
 
-Mỗi điểm nên kèm bằng chứng và mức tin cậy:
+Attach evidence and confidence levels to each score:
 
-- Đã xác nhận bằng prototype.
-- Đã xác nhận qua tài liệu chính thức.
-- Được vendor xác nhận nhưng chưa thử.
-- Chưa rõ.
+- Verified via prototype.
+- Verified via official documentation.
+- Claimed by vendor but untested.
+- Unclear.
 
-Điểm 5 dựa trên quảng cáo không tương đương điểm 5 đã kiểm chứng trong workload thực tế.
+A score of 5 backed only by marketing claims is not equivalent to a 5 verified under realistic workloads.
 
-## 20. Proof of concept (PoC) để xác minh lựa chọn
+## 20. Proof of Concept (PoC) to Validate the Choice
 
-PoC là cách kiểm tra ứng viên bằng một lát cắt thực tế của DSL trước khi cam kết dài hạn.
+A PoC tests a candidate against a realistic slice of the DSL before making a long-term commitment.
 
-### 20.1. Chọn use case đại diện
+### 20.1. Choosing Representative Use Cases
 
-PoC nên có:
+A PoC should exercise:
 
-- Cú pháp cơ bản.
-- Một số cấu trúc lồng nhau.
+- Core syntax.
+- Nested structures.
 - Name resolution.
-- Kiểm tra kiểu.
-- Một quy tắc miền.
-- Một transformation hoặc code generation.
-- Một lỗi cần diagnostic.
-- Một tình huống editor.
-- Một bài test CI.
+- Type checking.
+- A domain rule.
+- A transformation or code generation pass.
+- An error requiring diagnostics.
+- An editor workflow.
+- A CI test.
 
-Không nên chỉ chọn ví dụ đơn giản nhất vì nó có thể không bộc lộ giới hạn của công cụ.
+Do not pick only the simplest toy example, as it will hide the tool's limitations.
 
-### 20.2. Xác định tiêu chí đo
+### 20.2. Defining Metrics
 
-Ví dụ:
+Examples:
 
-- Thời gian triển khai grammar đầu tiên.
-- Thời gian thêm một rule semantic.
-- Độ chính xác source mapping.
-- Thời gian parse file lớn.
-- Độ trễ diagnostics sau edit.
-- Khả năng debug generator.
-- Số dòng custom code.
-- Thời gian build.
-- Mức sử dụng memory.
+- Time to implement the initial grammar.
+- Time to add a semantic rule.
+- Source mapping accuracy.
+- Parse latency on large files.
+- Diagnostic latency after edits.
+- Generator debuggability.
+- Lines of custom glue code.
+- Build duration.
+- Memory footprint.
 
-### 20.3. Kiểm tra failure path
+### 20.3. Testing Failure Paths
 
-Thử cú pháp lỗi, schema thiếu, dependency không tồn tại, runtime exception và input lớn bất thường. Công cụ tốt cần giúp phát hiện và chẩn đoán thất bại, không chỉ chạy được happy path.
+Test syntax errors, missing schemas, unresolved dependencies, runtime exceptions, and abnormally large inputs. Good tools help surface and diagnose failures—not just run happy paths.
 
-### 20.4. Đánh giá khả năng thay đổi
+### 20.4. Testing Changeability
 
-Sau khi PoC hoạt động, thử thay grammar, thêm type, đổi backend hoặc nâng version framework. Nhiều chi phí chỉ xuất hiện khi ngôn ngữ tiến hóa.
+Once the PoC works, try modifying the grammar, adding a type, swapping a backend, or upgrading the framework version. Many hidden costs only appear as the language evolves.
 
-### 20.5. PoC không phải production proof
+### 20.5. A PoC Is Not Production Proof
 
-PoC xác minh tính khả thi và các rủi ro chính. Trước khi production, vẫn cần kiểm tra bảo mật, tải, vận hành, backup, migration, support và quy trình phát hành.
+A PoC verifies feasibility and major risks. Before production rollout, also verify security, load handling, operations, backups, migrations, support, and release processes.
 
-## 21. So sánh build-versus-buy
+## 21. Build-versus-Buy Comparison
 
-Nhóm có thể tự xây tooling, dùng open-source framework hoặc mua sản phẩm thương mại.
+Teams may build custom tooling, adopt open-source frameworks, or purchase commercial products.
 
-### 21.1. Tự xây
+### 21.1. Building In-House
 
-Phù hợp khi:
+Fits when:
 
-- DSL nhỏ và phạm vi rõ.
-- Yêu cầu đặc thù không được công cụ sẵn có hỗ trợ.
-- Nhóm có năng lực compiler phù hợp.
-- Muốn kiểm soát toàn bộ kiến trúc.
+- The DSL is small with a clear scope.
+- Specialized needs are unsupported by existing tools.
+- The team has strong compiler skills.
+- Full architectural control is desired.
 
-Chi phí:
+Costs:
 
-- Phải xây và duy trì parser, diagnostics, tooling.
-- Cần tự xử lý bug, performance và compatibility.
-- Có nguy cơ phụ thuộc vào một vài người.
+- Must build and maintain parsers, diagnostics, and tooling.
+- Must handle bugs, performance, and compatibility internally.
+- Risk of key-person dependency.
 
-### 21.2. Dùng framework mã nguồn mở
+### 21.2. Using Open-Source Frameworks
 
-Phù hợp khi:
+Fits when:
 
-- Có năng lực cốt lõi gần với framework.
-- API và license phù hợp.
-- Có thể mở rộng mà không fork sâu.
-- Cộng đồng hoặc dự án có mức duy trì đủ tin cậy.
+- Core capabilities align closely with the framework.
+- APIs and licensing fit.
+- Extensions require no deep forks.
+- The community or maintainers demonstrate reliable upkeep.
 
-Chi phí:
+Costs:
 
-- Học mô hình framework.
-- Theo dõi thay đổi upstream.
-- Tích hợp và xử lý giới hạn.
-- Có thể cần đóng góp hoặc duy trì fork.
+- Learning the framework's mental model.
+- Tracking upstream changes.
+- Integrating and working around limitations.
+- Possibly contributing fixes or maintaining patches.
 
-### 21.3. Dùng sản phẩm thương mại
+### 21.3. Using Commercial Products
 
-Phù hợp khi:
+Fits when:
 
-- Cần tooling tích hợp và support.
-- Thời gian đưa sản phẩm ra thị trường quan trọng.
-- Chi phí license thấp hơn chi phí tự xây và vận hành.
-- Điều khoản bảo mật và deployment đáp ứng yêu cầu.
+- Integrated tooling and vendor support are needed.
+- Time-to-market is critical.
+- Licensing costs less than building and operating in-house.
+- Security and deployment terms satisfy requirements.
 
-Rủi ro:
+Risks:
 
 - Vendor lock-in.
-- Giá thay đổi.
-- Giới hạn customization.
-- Phụ thuộc roadmap và support của nhà cung cấp.
+- Pricing changes.
+- Customization limits.
+- Dependence on vendor roadmap and support.
 
 ### 21.4. Hybrid
 
-Một lựa chọn phổ biến là dùng parser/framework mã nguồn mở, tự xây semantic model đặc thù, dùng LSP cho editor và dùng runtime riêng. Hybrid giúp tái sử dụng hạ tầng nhưng cần quản lý ranh giới giữa các thành phần.
+A common approach combines open-source parsers/frameworks, a custom domain-specific semantic model, LSP for editors, and a dedicated runtime. Hybrid designs reuse infrastructure while requiring clean boundary management between components.
 
-## 22. Quản lý rủi ro phụ thuộc công cụ
+## 22. Managing Tool Dependency Risk
 
-Sau khi chọn công cụ, cần quản lý rủi ro trong suốt vòng đời.
+After selecting a tool, manage dependency risks across its lifecycle.
 
-### 22.1. Version pinning
+### 22.1. Version Pinning
 
-Pin phiên bản dependency để build tái lập. Nâng cấp có kiểm soát thay vì tự động lấy phiên bản mới nhất.
+Pin dependency versions so builds stay reproducible. Upgrade intentionally rather than pulling latest versions automatically.
 
-### 22.2. Upgrade policy
+### 22.2. Upgrade Policy
 
-Quy định:
+Establish:
 
-- Tần suất xem xét release.
-- Cách đánh giá breaking change.
-- Kiểm thử trước nâng cấp.
-- Thời gian hỗ trợ phiên bản cũ.
-- Quy trình rollback.
+- Cadence for reviewing new releases.
+- Process for evaluating breaking changes.
+- Pre-upgrade test suites.
+- Support windows for older versions.
+- Rollback procedures.
 
-### 22.3. Dependency inventory
+### 22.3. Dependency Inventory
 
-Ghi danh sách framework, plugin, transitive dependency, license và phiên bản. Đây là cơ sở cho security response và migration.
+Maintain an inventory of frameworks, plugins, transitive dependencies, licenses, and versions. This underpins security responses and migrations.
 
-### 22.4. Adapter boundary
+### 22.4. Adapter Boundaries
 
-Đặt adapter giữa mô hình miền của DSL và API framework. Nếu framework thay đổi, adapter có thể cô lập phần cần sửa.
+Place adapters between the DSL's domain model and framework APIs. If the framework changes, adapters isolate the blast radius.
 
-### 22.5. Exportable artifacts
+### 22.5. Exportable Artifacts
 
-Giữ grammar, schema, test fixture, generated source và package metadata trong định dạng có thể quản lý bằng version control. Tránh chỉ lưu trong database hoặc định dạng độc quyền không thể xuất.
+Keep grammars, schemas, test fixtures, generated sources, and package metadata in version-controlled formats. Avoid trapping assets in opaque databases or non-exportable formats.
 
-### 22.6. Exit plan
+### 22.6. Exit Plan
 
-Ghi lại phần nào phụ thuộc đặc thù công cụ và cách thay thế nếu phải chuyển đổi. Không cần xây sẵn toàn bộ đường di chuyển, nhưng cần biết dữ liệu và logic nào có nguy cơ bị khóa.
+Document which parts depend on tool-specific features and how they would be replaced if needed. You do not need to build a full migration path upfront, but you must know which data and logic are exposed to lock-in.
 
-## 23. Ví dụ lựa chọn công cụ cho ba loại DSL
+## 23. Tool Selection Examples for Three DSL Types
 
-### 23.1. DSL cấu hình nhỏ
+### 23.1. Small Configuration DSL
 
-Đặc điểm:
+Characteristics:
 
-- Cú pháp đơn giản.
-- Ít loại dữ liệu.
-- Không cần runtime phức tạp.
-- Người dùng cần diagnostics và validation.
+- Simple syntax.
+- Few data types.
+- No complex runtime.
+- Users need diagnostics and validation.
 
-Ưu tiên:
+Priorities:
 
-- Parser đơn giản, dễ bảo trì.
+- Simple, maintainable parser.
 - Schema validation.
 - Formatter.
-- CLI và CI integration.
-- Error messages rõ.
+- CLI and CI integration.
+- Clear error messages.
 
-Một language workbench lớn có thể quá nặng nếu dự án chỉ cần đọc YAML-like syntax và xác thực vài quy tắc.
+A heavy language workbench is usually overkill if the project merely parses YAML-like syntax and validates a few rules.
 
-### 23.2. DSL workflow
+### 23.2. Workflow DSL
 
-Đặc điểm:
+Characteristics:
 
-- Task và dependency.
+- Tasks and dependencies.
 - Concurrency.
-- Retry, timeout và cancellation.
+- Retries, timeouts, and cancellation.
 - Runtime observability.
 - Visualization.
 
-Ưu tiên:
+Priorities:
 
-- DAG model và validation chu trình.
-- Scheduler/runtime hoặc integration với workflow engine.
-- Task lifecycle và error handling.
-- Timeline và dependency visualizer.
-- Quản lý secret và quyền thực thi.
-- Versioning và migration.
+- DAG model and cycle validation.
+- Scheduler/runtime or workflow engine integration.
+- Task lifecycles and error handling.
+- Timeline and dependency visualizers.
+- Secret management and execution permissions.
+- Versioning and migrations.
 
-Parser không phải rủi ro duy nhất; semantics runtime và vận hành có thể quyết định thành công.
+Parsing is rarely the main risk; runtime semantics and operations often determine success.
 
-### 23.3. DSL truy vấn dữ liệu
+### 23.3. Data Query DSL
 
-Đặc điểm:
+Characteristics:
 
 - Schema resolution.
 - Expression type checking.
 - Query optimization.
-- Nhiều backend.
-- Execution plan.
+- Multiple backends.
+- Execution plans.
 
-Ưu tiên:
+Priorities:
 
 - Typed AST/IR.
-- Query planner hoặc optimizer.
-- Predicate pushdown và projection pruning.
+- Query planner or optimizer.
+- Predicate pushdown and projection pruning.
 - Backend compatibility.
-- Explain plan và metrics.
-- Kiểm thử tương đương kết quả giữa backend.
+- Explain plans and metrics.
+- Cross-backend result equivalence tests.
 
-Một parser generator tốt nhưng thiếu mô hình biểu thức có kiểu và optimizer có thể chưa đủ.
+A great parser generator without a typed expression model and optimizer will fall short.
 
-## 24. Bảng checklist đánh giá ứng viên
+## 24. Candidate Evaluation Checklist
 
-Bảng dưới đây có thể dùng trong buổi đánh giá hoặc PoC. Không phải mọi mục đều bắt buộc cho mọi dự án.
+The checklist below can guide evaluation reviews or PoCs. Not every item applies to every project.
 
-| Nhóm | Câu hỏi đánh giá |
+| Category | Evaluation Question |
 |---|---|
-| Domain fit | Công cụ có hỗ trợ construct và workflow đặc thù của DSL không? |
-| Grammar | Có hỗ trợ grammar, precedence, recovery và incremental parsing không? |
-| Semantic | Có scope, symbol, type và validation phù hợp không? |
-| Transformation | Có AST/IR pass, source mapping và generator không? |
-| Runtime | Có execution model, resource control, cancellation và sandbox không? |
-| IDE | Có completion, diagnostics, navigation, formatting và code action không? |
-| Visualization | Có tree, graph, plan hoặc timeline view cần thiết không? |
-| Integration | Có phù hợp ngôn ngữ, build, storage, CI và deployment hiện tại không? |
-| Extensibility | Có extension point ổn định và plugin isolation không? |
-| Performance | Đáp ứng file, workspace, throughput và memory mục tiêu không? |
-| Evolution | Có versioning, deprecation, migration và compatibility policy không? |
-| Reliability | Release, bug fix, documentation và support có đáng tin không? |
-| Security | Có đáp ứng supply chain, access control, sandbox và data policy không? |
-| License | Điều khoản sử dụng và phân phối có phù hợp không? |
-| TCO | Tổng chi phí triển khai, đào tạo, nâng cấp và vận hành là bao nhiêu? |
-| Portability | Có thể export artifact và chuyển backend/tool khi cần không? |
-| Usability | Người dùng mục tiêu có học và hoàn thành công việc được không? |
-| Testability | Có thể tự động hóa test, CI, fuzzing và reproducible build không? |
+| Domain fit | Does the tool support the DSL's specific constructs and workflows? |
+| Grammar | Does it support grammar rules, precedence, recovery, and incremental parsing? |
+| Semantics | Does it offer suitable scoping, symbols, types, and validation? |
+| Transformation | Does it support AST/IR passes, source mappings, and generators? |
+| Runtime | Does it provide an execution model, resource controls, cancellation, and sandboxing? |
+| IDE | Does it support completion, diagnostics, navigation, formatting, and code actions? |
+| Visualization | Does it support needed tree, graph, plan, or timeline views? |
+| Integration | Does it fit current languages, builds, storage, CI, and deployment targets? |
+| Extensibility | Are extension points stable and plugins isolated? |
+| Performance | Does it meet target file, workspace, throughput, and memory requirements? |
+| Evolution | Are versioning, deprecation, migration, and compatibility policies defined? |
+| Reliability | Are releases, bug fixes, documentation, and support dependable? |
+| Security | Does it meet supply chain, access control, sandbox, and data policies? |
+| License | Do usage and redistribution terms fit? |
+| TCO | What is the total cost across implementation, training, upgrades, and operations? |
+| Portability | Can artifacts be exported and backends/tools swapped if necessary? |
+| Usability | Can target users learn it and complete tasks effectively? |
+| Testability | Can testing, CI, fuzzing, and reproducible builds be automated? |
 
-## 25. Quy trình ra quyết định
+## 25. Decision-Making Process
 
-Một quy trình lựa chọn công cụ có thể triển khai theo các bước:
+A tool selection process can follow these steps:
 
-1. **Thu thập yêu cầu.** Xác định miền, người dùng, quy mô, backend và vòng đời DSL.
-2. **Phân loại công việc.** Tách nhu cầu parser, semantic analysis, runtime, IDE, visualization, packaging và operations.
-3. **Đặt must-have.** Loại các công cụ không đáp ứng yêu cầu bắt buộc.
-4. **Lập danh sách ứng viên.** Gồm tự xây, framework mã nguồn mở, sản phẩm thương mại và phương án hybrid.
-5. **Kiểm tra bằng chứng.** Đọc tài liệu, release history, license, support và security policy.
-6. **Đánh giá kiến trúc.** Xem integration, extension points, portability và vendor lock-in.
-7. **Tạo ma trận có trọng số.** Ghi điểm, bằng chứng và độ tin cậy.
-8. **Thực hiện PoC.** Dùng một use case đại diện có cả happy path và failure path.
-9. **Đo hiệu năng.** Dùng workload và môi trường gần thực tế.
-10. **Ước lượng TCO.** Tính license, engineering, training, operation và exit cost.
-11. **Đánh giá rủi ro.** Xác định phụ thuộc, security, compatibility và khả năng nâng cấp.
-12. **Ghi quyết định.** Nêu lý do chọn, lý do loại ứng viên khác, giả định và điều kiện cần xem xét lại.
-13. **Lập kế hoạch adoption.** Xác định cách tích hợp, đào tạo, version pinning và migration.
+1. **Gather requirements.** Identify domain, users, scale, backends, and DSL lifecycle.
+2. **Categorize capabilities.** Separate parser, semantic analysis, runtime, IDE, visualization, packaging, and operational needs.
+3. **Define must-haves.** Eliminate tools failing mandatory requirements.
+4. **Build a candidate list.** Include custom builds, open-source frameworks, commercial products, and hybrids.
+5. **Verify evidence.** Review docs, release history, licensing, support, and security policies.
+6. **Evaluate architecture.** Examine integration, extension points, portability, and vendor lock-in.
+7. **Build a weighted matrix.** Record scores, evidence, and confidence levels.
+8. **Run a PoC.** Exercise a representative use case covering both happy and failure paths.
+9. **Benchmark performance.** Test realistic workloads and environments.
+10. **Estimate TCO.** Include licenses, engineering, training, operations, and exit costs.
+11. **Assess risks.** Identify dependencies, security, compatibility, and upgrade challenges.
+12. **Document the decision.** State why the choice won, why alternatives were rejected, assumptions, and revisit triggers.
+13. **Plan adoption.** Define integration, training, version pinning, and migration paths.
 
-Quyết định nên có ngày xem xét lại hoặc trigger cụ thể, ví dụ khi quy mô DSL tăng, cần backend mới, framework ngừng hỗ trợ hoặc chi phí vận hành vượt ngưỡng.
+Decisions should specify review dates or explicit triggers—for example, when DSL scale grows, a new backend is required, a framework loses support, or operational costs exceed thresholds.
 
-## 26. Những sai lầm thường gặp
+## 26. Common Mistakes
 
-### 26.1. Chọn theo độ phổ biến
+### 26.1. Choosing by Popularity
 
-Công cụ phổ biến có thể có cộng đồng lớn nhưng không phù hợp semantics hoặc deployment của DSL. Đánh giá bằng yêu cầu thực tế.
+A popular tool may boast a huge community yet fail to match the DSL's semantics or deployment model. Evaluate against real requirements.
 
-### 26.2. Chỉ xem demo happy path
+### 26.2. Looking Only at Happy-Path Demos
 
-Demo đơn giản không bộc lộ parser recovery, error diagnostics, incremental behavior, migration và lỗi runtime. PoC cần bao phủ cả tình huống thất bại.
+Simple demos conceal weak error recovery, poor diagnostics, slow incremental updates, painful migrations, and runtime errors. PoCs must test failure modes.
 
-### 26.3. Chỉ so sánh số lượng tính năng
+### 26.3. Comparing Feature Counts Alone
 
-Tính năng có thể tồn tại nhưng chất lượng, độ ổn định hoặc khả năng tích hợp không đủ. Kiểm tra cách dùng và bằng chứng vận hành.
+Features may exist on paper while lacking quality, stability, or integration readiness. Inspect real usage and operational evidence.
 
-### 26.4. Bỏ qua chi phí bảo trì
+### 26.4. Ignoring Maintenance Costs
 
-Custom extension, fork và plugin cần người duy trì. Tính chi phí nâng cấp và hỗ trợ, không chỉ thời gian xây bản đầu tiên.
+Custom extensions, forks, and plugins require ongoing upkeep. Factor in upgrade and support effort—not just initial build time.
 
-### 26.5. Đánh giá license quá muộn
+### 26.5. Evaluating Licenses Too Late
 
-Một công cụ có thể rất phù hợp kỹ thuật nhưng không được phép dùng hoặc phân phối theo mô hình sản phẩm. Kiểm tra license trước khi đầu tư sâu.
+A technically ideal tool may forbid your product's distribution or usage model. Verify licensing before investing deeply.
 
-### 26.6. Không kiểm tra API extension
+### 26.6. Not Inspecting Extension APIs
 
-Một tính năng có thể hoạt động nhờ sửa class nội bộ nhưng bị phá vỡ ở bản nâng cấp. Ưu tiên extension point được hỗ trợ chính thức.
+A feature might work only by patching internal classes, breaking on the next upgrade. Favor officially supported extension points.
 
-### 26.7. Bỏ qua runtime
+### 26.7. Ignoring the Runtime
 
-Framework có thể giúp định nghĩa ngôn ngữ nhưng không giải quyết an toàn thực thi, concurrency, resource quota hoặc observability. Đánh giá toàn bộ đường đi từ source đến runtime.
+A framework may help define syntax while leaving execution safety, concurrency, resource quotas, or observability unsolved. Evaluate the entire path from source to runtime.
 
-### 26.8. Chỉ đo hiệu năng parser
+### 26.8. Benchmarking Only the Parser
 
-Semantic analysis, generator, build và editor update có thể là bottleneck thật. Đo từng giai đoạn trên workload đại diện.
+Semantic analysis, generation, builds, and editor updates are often the real bottlenecks. Measure each stage on representative workloads.
 
-### 26.9. Tin điểm số tổng tuyệt đối
+### 26.9. Trusting Weighted Totals Blindly
 
-Điểm có trọng số phụ thuộc trọng số và giả định. Một yêu cầu bắt buộc không đạt có thể loại ứng viên dù tổng điểm cao.
+Weighted scores depend heavily on chosen weights and assumptions. Missing a mandatory requirement can disqualify a candidate regardless of its total score.
 
-### 26.10. Không thử nâng cấp
+### 26.10. Skipping Upgrade Tests
 
-PoC với một phiên bản không cho biết công cụ dễ nâng cấp thế nào. Thử nâng một phiên bản hoặc đọc migration history trước khi cam kết.
+Testing a single version does not reveal how painful upgrades are. Test a minor/major upgrade or review migration histories before committing.
 
-### 26.11. Không có exit plan
+### 26.11. Lacking an Exit Plan
 
-Nếu toàn bộ grammar và model nằm trong định dạng độc quyền, chi phí chuyển đổi có thể rất lớn. Xác định artifact nào có thể export và phần nào bị khóa.
+If all grammars and models sit in proprietary formats, switching costs soar. Identify which artifacts export cleanly and which are locked in.
 
-### 26.12. Mua workbench trước khi hiểu workflow
+### 26.12. Buying a Workbench Before Understanding Workflows
 
-Một workbench có thể cung cấp nhiều tính năng không được sử dụng. Làm rõ công việc và người dùng trước, rồi chọn phạm vi tooling cần thiết.
+A workbench can ship many unused capabilities. Clarify tasks and user roles first, then select the required tooling scope.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-1. Phân biệt library, framework, tool và workbench trong phát triển DSL.
-2. Vì sao cần bắt đầu việc chọn công cụ từ miền nghiệp vụ, người dùng và vòng đời DSL?
-3. Functional fit gồm những năng lực nào từ grammar đến runtime?
-4. Khi đánh giá AST/CST, cần xem xét source mapping và khả năng mở rộng ra sao?
-5. Những yếu tố kiến trúc nào có thể làm một công cụ khó tích hợp?
-6. Extension point và plugin architecture cần được đánh giá theo những tiêu chí nào?
-7. Vì sao cần đo hiệu năng parser, semantic analysis, editor và runtime riêng?
-8. Source mapping và error recovery ảnh hưởng thế nào đến trải nghiệm phát triển?
-9. Những vấn đề compatibility nào xuất hiện khi DSL, schema và bytecode tiến hóa?
-10. Độ trưởng thành của hệ sinh thái có thể được đánh giá bằng bằng chứng nào?
-11. Total Cost of Ownership gồm những khoản chi phí nào ngoài license?
-12. Vendor lock-in có thể giảm bằng API, định dạng mở và export artifact ra sao?
-13. Một PoC tốt cần bao gồm những use case và failure path nào?
-14. Ma trận đánh giá có trọng số được tính thế nào và vì sao không thể thay thế judgment?
-15. Những tiêu chí nào quan trọng khi chọn parser generator?
-16. Những tiêu chí nào quan trọng khi chọn language workbench?
-17. Hãy đề xuất bộ công cụ cho một DSL workflow có concurrency, runtime và visualizer; giải thích các trade-off.
-18. Hãy viết một quyết định lựa chọn công cụ ngắn, nêu must-have, ứng viên, bằng chứng, TCO, rủi ro và điều kiện xem xét lại.
+1. Distinguish libraries, frameworks, tools, and workbenches in DSL development.
+2. Why should tool selection begin with the business domain, target users, and DSL lifecycle?
+3. What capabilities constitute functional fit from grammars through runtimes?
+4. When evaluating AST/CST representations, how should source mapping and extensibility be assessed?
+5. What architectural factors can make a tool hard to integrate?
+6. By what criteria should extension points and plugin architectures be evaluated?
+7. Why should parsing, semantic analysis, editor responsiveness, and runtime performance be measured separately?
+8. How do source mapping and error recovery affect developer experience?
+9. What compatibility challenges emerge as DSLs, schemas, and bytecode evolve?
+10. What evidence demonstrates ecosystem maturity?
+11. What costs belong in Total Cost of Ownership beyond license fees?
+12. How do open APIs, open formats, and artifact exports reduce vendor lock-in?
+13. What use cases and failure paths should a strong PoC cover?
+14. How is a weighted evaluation matrix calculated, and why can it not replace engineering judgment?
+15. Which criteria matter most when selecting a parser generator?
+16. Which criteria matter most when selecting a language workbench?
+17. Propose a tool stack for a workflow DSL requiring concurrency, a runtime, and visualization; explain the trade-offs.
+18. Draft a brief tool selection decision record specifying must-haves, candidates, evidence, TCO, risks, and review triggers.

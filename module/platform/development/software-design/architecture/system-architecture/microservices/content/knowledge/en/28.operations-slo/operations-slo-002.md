@@ -1,75 +1,75 @@
-# Ngân sách lỗi và quyết định tốc độ thay đổi trong microservices
+# Error Budgets and Release Velocity Decisions in Microservices
 
-## 1. Vì sao độ tin cậy liên quan trực tiếp đến tốc độ phát hành?
+## 1. Why Does Reliability Relate Directly to Release Velocity?
 
-Một hệ thống microservices không thể bảo đảm 100% mọi request đều thành công trong mọi thời điểm. Lỗi có thể xuất hiện do một bản triển khai mới, bug nghiệp vụ, database quá tải, broker unavailable, đối tác timeout hoặc mạng phân vùng. Nhưng nếu yêu cầu độ tin cậy tuyệt đối, tổ chức có thể ngừng mọi thay đổi và vẫn không đạt được mục tiêu. Nếu chỉ tối ưu tốc độ ra tính năng, tổ chức lại có thể tiêu hao độ tin cậy mà người dùng chấp nhận.
+A microservices system cannot guarantee that 100% of requests succeed at all times. Failures can arise from a new deployment, business logic bugs, an overloaded database, an unavailable broker, partner timeouts, or network partitions. However, demanding absolute reliability could force an organization to halt all changes and still miss the goal. Conversely, optimizing solely for feature delivery speed can exhaust the reliability users expect.
 
-**Error budget (ngân sách lỗi)** là lượng lỗi tối đa được phép trong một khoảng thời gian nếu muốn vẫn đạt **Service Level Objective (SLO)** đã cam kết. Nó tạo một ngôn ngữ định lượng để các nhóm sản phẩm, phát triển, vận hành và lãnh đạo cân bằng **tốc độ thay đổi** với **độ tin cậy thực tế**.
+An **error budget** is the maximum amount of failure allowed over a time window while still meeting the committed **Service Level Objective (SLO)**. It establishes a quantitative shared language so product, engineering, operations, and leadership teams can balance **rate of change** with **actual reliability**.
 
-Ví dụ: một API có SLO thành công ít nhất 99,9% request hợp lệ trong 30 ngày. Khi có 10 triệu request hợp lệ, budget tương ứng là tối đa khoảng 10.000 request không đạt tiêu chí. Nếu sau 20 ngày đã có 9.500 request lỗi và tỷ lệ tiếp tục xấu đi, việc tung liên tục tính năng rủi ro cao có thể không hợp lý. Ngược lại, nếu lỗi rất ít và service còn nhiều budget, nhóm có thể có dư địa thử nghiệm và phát hành nhanh hơn trong phạm vi chính sách.
+Example: an API has an SLO of at least 99.9% valid request success over 30 days. With 10 million valid requests, the corresponding budget is at most roughly 10,000 non-conforming requests. If 9,500 requests have already failed after 20 days and the rate keeps deteriorating, continuously shipping high-risk features may be unreasonable. Conversely, if failures are rare and the service has ample budget remaining, the team has room to experiment and release faster within policy bounds.
 
-**Điểm quan trọng:** error budget không phải “quyền được cố ý gây lỗi”. Nó là công cụ quản trị rủi ro dựa trên trải nghiệm người dùng, dùng để lựa chọn đầu tư vào thay đổi hay cải thiện độ tin cậy.
+**Key point:** an error budget is not a "right to intentionally cause failures." It is a risk-management tool grounded in user experience, used to choose whether to invest in changes or in improving reliability.
 
-Sau bài học, bạn có thể:
-1. Phân biệt SLI, SLO, SLA, reliability target và error budget.
-2. Tính ngân sách lỗi theo số request hoặc theo thời gian mà không trộn lẫn hai đơn vị.
-3. Hiểu burn rate, multi-window alerting và lý do nhìn budget còn lại chưa đủ.
-4. Đề xuất chính sách phát hành khi budget khỏe, suy giảm hoặc đã cạn.
-5. Đánh giá rủi ro của thay đổi bằng canary, blast radius, feature flags và compatibility.
-6. Áp dụng error-budget policy cho luồng xuyên nhiều microservices và những dependency chung.
-7. Thiết kế dashboard, incident review và cơ chế ra quyết định không biến SLO thành công cụ đổ lỗi.
+After this lesson, you will be able to:
+1. Distinguish SLI, SLO, SLA, reliability targets, and error budgets.
+2. Calculate error budgets by request count or by time without mixing the two units.
+3. Understand burn rate, multi-window alerting, and why looking at remaining budget alone is insufficient.
+4. Propose release policies when the budget is healthy, degrading, or exhausted.
+5. Assess change risk using canaries, blast radius, feature flags, and compatibility.
+6. Apply error-budget policies to cross-microservice flows and shared dependencies.
+7. Design dashboards, incident reviews, and decision mechanisms without turning SLOs into a blame tool.
 
-## 2. Nền tảng: SLI, SLO và SLA
+## 2. Foundations: SLI, SLO, and SLA
 
-Ba khái niệm gần nhau nhưng khác mục đích:
+Three closely related concepts with distinct purposes:
 
-| Thuật ngữ | Bản chất | Ví dụ |
+| Term | Essence | Example |
 | --- | --- | --- |
-| **SLI – Service Level Indicator** | Chỉ số định lượng chất lượng mà người dùng nhận được | Tỷ lệ request checkout hoàn tất hợp lệ trong 2 giây |
-| **SLO – Service Level Objective** | Giá trị mục tiêu cho một SLI trong một cửa sổ thời gian | Ít nhất 99,9% checkout requests tốt trong 30 ngày |
-| **SLA – Service Level Agreement** | Cam kết/thỏa thuận có hậu quả khi vi phạm nếu được quy định | Hợp đồng quy định điều kiện hoàn tiền/service credit khi không đạt mục tiêu |
-| **Error budget** | Phần không đạt SLO tối đa có thể chấp nhận | Với SLO 99,9%, phần lỗi cho phép là 0,1% |
-| **Error-budget policy** | Quy tắc tổ chức về quyết định khi tiêu hao budget | Tạm dừng release rủi ro cao khi budget suy giảm nhanh |
+| **SLI – Service Level Indicator** | Quantitative measure of the quality users receive | Ratio of checkout requests completing validly within 2 seconds |
+| **SLO – Service Level Objective** | Target value for an SLI over a time window | At least 99.9% good checkout requests over 30 days |
+| **SLA – Service Level Agreement** | Commitment/agreement with consequences if breached, when specified | Contract defining refund/service credit terms when targets are missed |
+| **Error budget** | Maximum acceptable failure to meet the SLO | With a 99.9% SLO, the allowed error fraction is 0.1% |
+| **Error-budget policy** | Organizational rules for decisions based on budget consumption | Pausing high-risk releases when budget burns rapidly |
 
-Không phải mọi SLO đều là SLA. SLO thường được thiết lập như mục tiêu kỹ thuật/nội bộ và có thể **nghiêm ngặt hơn** một SLA hợp đồng. Một service có nhiều SLI/SLO riêng: availability, latency, freshness, correctness hoặc độ trễ hoàn tất workflow.
+Not every SLO is an SLA. SLOs are typically set as engineering/internal targets and can be **stricter** than a contractual SLA. A service often has multiple distinct SLIs/SLOs: availability, latency, freshness, correctness, or workflow completion time.
 
-Một SLI phải nêu rõ:
-- **Population:** những request/event/user journey nào được tính.
-- **Good event:** điều kiện nào được xem là đáp ứng trải nghiệm mong muốn.
-- **Bad event:** điều kiện nào bị xem là không đáp ứng; không phải mọi HTTP 4xx là lỗi của service.
-- **Cửa sổ đánh giá:** 7 ngày, 28 ngày, 30 ngày hoặc lịch khác.
-- **Nguồn dữ liệu và quy tắc đo:** edge metrics, server metrics, synthetic check, queue/event lifecycle, client telemetry.
-- **Xử lý traffic thấp, missing telemetry và bảo trì:** không được tùy tiện loại bỏ dữ liệu xấu.
+An SLI must clearly state:
+- **Population:** which requests/events/user journeys are counted.
+- **Good event:** what conditions qualify as meeting the desired experience.
+- **Bad event:** what conditions fail to meet it; not every HTTP 4xx is a service error.
+- **Evaluation window:** 7 days, 28 days, 30 days, or another calendar period.
+- **Data sources and measurement rules:** edge metrics, server metrics, synthetic checks, queue/event lifecycle, client telemetry.
+- **Handling low traffic, missing telemetry, and maintenance:** never arbitrarily discard bad data.
 
-Ví dụ SLI:
+Example SLI:
 
 ```text
 Checkout availability SLI =
-  số request checkout đủ điều kiện có kết quả tốt
-  ------------------------------------------------
-  tổng request checkout đủ điều kiện
+  number of eligible checkout requests with a good outcome
+  --------------------------------------------------------
+  total eligible checkout requests
 
 Good:
-  - response được hợp đồng xác nhận thành công
-  - hoặc trạng thái PENDING hợp lệ nếu SLO định nghĩa rõ
+  - response confirmed successful per contract
+  - or valid PENDING state if explicitly defined by the SLO
 
 Bad:
-  - 5xx, timeout, lỗi xử lý do hệ thống
-  - kết quả không đáp ứng hợp đồng trong deadline
+  - 5xx, timeouts, system processing errors
+  - outcome failing to meet the contract within deadline
 
-Không tự động tính:
-  - 400 do client gửi dữ liệu sai
-  - yêu cầu bị chặn hợp lệ bởi chính sách bảo mật
+Not automatically counted as bad:
+  - 400 due to invalid client input
+  - requests legitimately blocked by security policy
 ```
 
-Quyết định phân loại phải bám vào **hành vi người dùng mong đợi**. Nếu hệ thống trả HTTP 200 nhưng thực ra không tạo đơn, đó không nên được coi là thành công chỉ vì status code là 200.
+Classification decisions must follow **expected user behavior**. If the system returns HTTP 200 without actually creating an order, that should not be counted as a success merely because the status code is 200.
 
-## 3. Công thức error budget căn bản
+## 3. Fundamental Error Budget Formulas
 
-Với SLI request-based:
+For a request-based SLI:
 
 ```text
-SLO target:          T (ví dụ 99,9% = 0,999)
+SLO target:          T (e.g., 99.9% = 0.999)
 Error fraction:      E = 1 - T
 Eligible requests:   N
 Allowed bad requests = N × E
@@ -79,234 +79,234 @@ Remaining budget = N × E - B
 Budget consumed = B / (N × E)
 ```
 
-Khi tính số request thực, giá trị budget có thể cần quy tắc làm tròn rõ để dùng cho báo cáo hoặc release gate. N là số request **trong cùng cửa sổ đo**, không phải traffic dự báo tùy ý. Với rolling window, N và B sẽ thay đổi liên tục khi dữ liệu vào/ra cửa sổ.
+When computing actual request counts, budget values may require explicit rounding rules for reporting or release gates. `N` is the request count **within the same measurement window**, not an arbitrary traffic forecast. With a rolling window, `N` and `B` shift continuously as data enters and leaves the window.
 
-Ví dụ SLO 99,9% và 10.000.000 eligible requests:
+Example with a 99.9% SLO and 10,000,000 eligible requests:
 
 ```text
-E = 1 - 0,999 = 0,001 (0,1%)
-Allowed bad requests = 10.000.000 × 0,001
-                     = 10.000
+E = 1 - 0.999 = 0.001 (0.1%)
+Allowed bad requests = 10,000,000 × 0.001
+                     = 10,000
 
-Nếu B = 8.000:
-  Consumed = 8.000 / 10.000 = 80%
-  Remaining = 2.000 bad requests
+If B = 8,000:
+  Consumed = 8,000 / 10,000 = 80%
+  Remaining = 2,000 bad requests
 ```
 
-Một cách diễn giải khác là budget còn 20% **ở thời điểm đo đó**. Nó không chứng minh an toàn để phát hành nếu service đang có sự cố làm burn rate rất cao ngay lúc này.
+Another interpretation is that 20% of the budget remains **at that moment of measurement**. It does not prove it is safe to release if the service is currently experiencing an incident causing a very high burn rate right now.
 
-Với SLI time-based (ví dụ một endpoint được kiểm tra theo từng khoảng thời gian đủ điều kiện), ngân sách tính theo tổng thời gian:
+For a time-based SLI (for example, an endpoint checked over eligible time intervals), the budget is calculated over total duration:
 
 ```text
 Allowed bad time =
   observation_window_duration × (1 - SLO_target)
 ```
 
-Ví dụ 99,9% của 30 ngày:
+Example for 99.9% over 30 days:
 
 ```text
-30 ngày = 43.200 phút
-Allowed bad time = 43.200 × 0,001 = 43,2 phút
+30 days = 43,200 minutes
+Allowed bad time = 43,200 × 0.001 = 43.2 minutes
 ```
 
-**Không được hoán đổi trực tiếp** “10.000 request lỗi” với “43,2 phút downtime”. Request-based SLI phụ thuộc số request và thời điểm có traffic; time-based SLI phụ thuộc cách lấy mẫu/phân loại thời gian. Trong 10 phút outage vào giờ cao điểm, số request xấu có thể rất lớn.
+**Do not directly interchange** "10,000 failed requests" with "43.2 minutes of downtime." A request-based SLI depends on request volume and when traffic occurs; a time-based SLI depends on sampling/time-bucket classification. During a 10-minute outage at peak hours, the number of bad requests can be massive.
 
-## 4. Cách chọn SLI theo trải nghiệm người dùng
+## 4. Choosing SLIs Based on User Experience
 
-Một lỗi chọn SLI có thể làm error budget bị vô nghĩa dù công thức đúng.
+A mistake in SLI selection can render the error budget meaningless even if the formulas are right.
 
 ### Availability
 
-Thường đo tỷ lệ request có kết quả tốt. Với API, cần quyết định trường hợp:
-- 5xx và timeout là bad.
-- 4xx có thể là expected behavior, nhưng 429 do service quá tải có thể là bad tùy hợp đồng.
-- 401 do token hết hạn hợp lệ thường không phải bad, nhưng 401 hàng loạt do JWKS rotation lỗi có thể là bad.
-- Request bị hủy bởi client có tính vào denominator không?
-- Một request retry thành công nhưng người dùng đã bỏ đi có được xem là good không?
+Usually measures the ratio of requests with a good outcome. For APIs, decide how to classify:
+- 5xx and timeouts are bad.
+- 4xx can be expected behavior, though 429 due to service overload may be bad depending on the contract.
+- 401 from an expired valid token is usually not bad, whereas widespread 401s from a broken JWKS rotation can be bad.
+- Are client-aborted requests included in the denominator?
+- Is a request that succeeds on retry after the user already left counted as good?
 
-Kết quả nên được đo gần **ranh giới người dùng nhận dịch vụ**, chẳng hạn Gateway hoặc synthetic client, thay vì chỉ những request đã đến handler của service. Nếu gateway không route được request vào backend, metric backend có thể vẫn đẹp trong khi người dùng thất bại.
+Outcomes should be measured near the **boundary where users receive the service**, such as the Gateway or a synthetic client, rather than only requests reaching the service handler. If the gateway fails to route requests to the backend, backend metrics can stay green while users fail.
 
 ### Latency
 
-Một SLI latency có thể là tỷ lệ request hợp lệ đáp ứng trong một ngưỡng:
+A latency SLI can be the fraction of valid requests answered within a threshold:
 
 ```text
 Good latency request =
-  response tốt và thời gian end-to-end <= 500 ms
+  good response and end-to-end duration <= 500 ms
 
 Latency SLI =
-  số good latency requests / tổng eligible requests
+  number of good latency requests / total eligible requests
 ```
 
-Cần kết hợp correctness và latency đúng hợp đồng: trả HTTP 500 trong 10 ms không nên được xem là một request tốt chỉ vì nhanh. Ngoài phân phối p95/p99, threshold-based SLI thường có ý nghĩa trực tiếp cho error budget.
+Combine correctness and latency per contract: returning HTTP 500 in 10 ms should not count as a good request just because it was fast. Alongside p95/p99 distributions, threshold-based SLIs often map directly to error budgets.
 
-### Correctness và data freshness
+### Correctness and Data Freshness
 
-Một service có thể luôn trả 200 nhưng dữ liệu sai:
-- Đơn hàng hiển thị trạng thái CONFIRMED khi thanh toán chưa xác nhận.
-- Dữ liệu search stale vượt ngưỡng.
-- Worker bỏ sót event hoặc xử lý trùng side effect.
-- Billing tính sai phí hoặc áp sai tỷ giá.
+A service can consistently return 200 while serving wrong data:
+- Orders display `CONFIRMED` status before payment is confirmed.
+- Search data is stale beyond threshold.
+- Workers drop events or process duplicate side effects.
+- Billing miscalculates fees or applies wrong exchange rates.
 
-Các SLO correctness/freshness cần định nghĩa **đơn vị tác động**: giao dịch, bản ghi, event hoặc user journey. Đôi khi phải bổ sung data quality checks và business telemetry; metric HTTP không đủ.
+Correctness/freshness SLOs must define the **unit of impact**: transaction, record, event, or user journey. Sometimes data quality checks and business telemetry must be added; HTTP metrics alone are not enough.
 
-### Asynchronous workflow
+### Asynchronous Workflows
 
-Với event-driven microservices, “consumer vẫn đọc Kafka” không chứng minh người dùng nhận kết quả. SLI có thể đo:
+In event-driven microservices, "consumers are still reading Kafka" does not prove users receive results. An SLI can measure:
 
 ```text
-Tỷ lệ shipment requests hoàn tất trong 2 phút =
-   số operation có trạng thái terminal hợp lệ trong 2 phút
-   -------------------------------------------------------
-   tổng operation đến hạn cần hoàn tất trong cửa sổ đo
+Ratio of shipment requests completed within 2 minutes =
+   operations reaching a valid terminal state within 2 minutes
+   -----------------------------------------------------------
+   total operations due to complete within the measurement window
 ```
 
-Cần dùng cohort và thời điểm đến hạn rõ ràng để tránh đánh dấu operation vừa được enqueue là lỗi trước khi deadline của nó tới. Nếu workflow có trạng thái PENDING hợp lệ, phải xác định PENDING được chấp nhận trong bao lâu.
+Use clear cohorts and due times to avoid marking a newly enqueued operation as failed before its deadline arrives. If a workflow has a valid `PENDING` state, define how long `PENDING` is acceptable.
 
-## 5. Chọn SLO mục tiêu: quá thấp hoặc quá cao đều gây vấn đề
+## 5. Choosing SLO Targets: Too Low or Too High Both Cause Problems
 
-SLO là thỏa thuận về chất lượng có ý nghĩa đối với người dùng và chi phí để đạt chất lượng đó. Không nên chọn 99,999% cho mọi service chỉ vì con số trông ấn tượng.
+An SLO is an agreement on quality meaningful to users and the cost to achieve that quality. Do not choose 99.999% for every service simply because the number looks impressive.
 
-Ví dụ:
-- Checkout và thanh toán thường có rủi ro nghiệp vụ cao, cần SLO gắn với giao dịch.
-- Recommendation service có thể chấp nhận lỗi mà trang sản phẩm vẫn hiển thị.
-- Internal batch report có thể cần freshness “hoàn tất trước 7 giờ sáng” thay vì latency 100 ms.
-- Search index projection có thể có SLO delay dưới vài phút, trong khi audit event delivery có yêu cầu khác.
+Examples:
+- Checkout and payments typically carry high business risk and need transaction-tied SLOs.
+- A recommendation service can tolerate failures while the product page still renders.
+- An internal batch report may need freshness ("complete before 7:00 AM") rather than 100 ms latency.
+- A search index projection may have a lag SLO under a few minutes, while audit event delivery has different requirements.
 
-SLO nên dựa vào:
-1. Kỳ vọng của người dùng và ngưỡng họ nhận ra chất lượng kém.
-2. Dữ liệu lịch sử khả dụng, các incident gần đây và pain points.
-3. Điều kiện hệ thống: lỗi có thể tránh được, chi phí giảm lỗi và độ phức tạp.
-4. Tính quan trọng của hành trình và những downstream bắt buộc.
-5. Rủi ro pháp lý, hợp đồng hoặc bảo mật nếu có.
-6. Mức ngân sách lỗi đủ để đưa ra quyết định thực tế.
+SLOs should be based on:
+1. User expectations and the threshold where they notice degraded quality.
+2. Available historical data, recent incidents, and pain points.
+3. System constraints: avoidable errors, cost of error reduction, and complexity.
+4. Journey criticality and mandatory downstream dependencies.
+5. Legal, contractual, or security risks if applicable.
+6. An error budget large enough to support practical decisions.
 
-Nếu chọn SLO thấp hơn mức người dùng cần, nhóm có thể “đạt SLO” nhưng trải nghiệm tệ. Nếu chọn cao hơn nhiều so với năng lực hoặc không dựa trên nhu cầu, budget luôn cạn và chính sách luôn khóa thay đổi, làm mất vai trò cân bằng.
+If an SLO is lower than what users need, the team can "meet the SLO" while delivering a poor experience. If it is set far above capability or detached from real need, the budget stays exhausted and policy permanently blocks changes, defeating its balancing role.
 
-## 6. Error budget là đơn vị kinh tế của độ tin cậy
+## 6. The Error Budget as the Economic Unit of Reliability
 
-Hãy hình dung hai cực đoan:
+Consider two extremes:
 
-**Chỉ tối ưu release velocity:**
-- Phát hành liên tục nhưng không giới hạn blast radius.
-- Sự cố nhỏ xuất hiện thường xuyên; người dùng mất niềm tin.
-- Team chạy theo rollback/hotfix, tốc độ thực tế về lâu dài giảm.
+**Optimizing solely for release velocity:**
+- Continuous releases without bounding blast radius.
+- Frequent minor incidents erode user trust.
+- Teams chase rollbacks/hotfixes, reducing actual long-term delivery speed.
 
-**Chỉ tối ưu uptime tuyệt đối:**
-- Hạn chế hầu hết thay đổi dù reliability đã đủ tốt.
-- Tính năng cải thiện trải nghiệm chậm được triển khai.
-- Lỗi cơ bản từ hạ tầng, dependency hoặc drift vẫn xảy ra.
-- Độ an toàn giảm vì hoãn vá bảo mật và refactor cần thiết.
+**Optimizing solely for absolute uptime:**
+- Restricting nearly all changes even when reliability is already sufficient.
+- Features that improve user experience ship slowly.
+- Underlying failures from infrastructure, dependencies, or drift still happen.
+- Safety degrades because security patches and needed refactors are delayed.
 
-Error budget tạo một câu hỏi cụ thể: **“Tổ chức còn bao nhiêu dư địa rủi ro, và thay đổi nào đáng dùng dư địa đó?”**
+An error budget frames a concrete question: **"How much risk headroom does the organization have left, and which changes are worth spending that headroom on?"**
 
-Quy trình không chỉ là phản ứng khi budget cạn. Nó còn phân bổ nguồn lực:
-- Khi budget khỏe và ổn định: ưu tiên tính năng mới, tối ưu UX, thử nghiệm trong phạm vi kiểm soát.
-- Khi budget giảm nhanh: giảm blast radius, tăng canary/gates, tập trung nguyên nhân lỗi.
-- Khi budget cạn: ưu tiên giảm incident recurrence, capacity, automation, observability và những thay đổi làm phục hồi reliability.
-- Khi một hạng mục có khả năng tăng reliability: không nên máy móc chặn chỉ vì là “deployment”.
+The process is not just reacting when budget runs out. It also allocates engineering effort:
+- When budget is healthy and stable: prioritize new features, UX improvements, and controlled experiments.
+- When budget drops rapidly: reduce blast radius, strengthen canaries/gates, and focus on error causes.
+- When budget is exhausted: prioritize preventing incident recurrence, capacity, automation, observability, and reliability-restoring changes.
+- When an item is likely to improve reliability: do not mechanically block it just because it is a "deployment."
 
-**Ngân sách lỗi là công cụ cho cả Product và Engineering**, không phải KPI chỉ giao cho nhóm vận hành.
+**The error budget is a tool for both Product and Engineering**, not a KPI handed solely to operations.
 
-## 7. Rolling window và calendar window
+## 7. Rolling Windows vs. Calendar Windows
 
-### Calendar window
+### Calendar Window
 
-Ví dụ SLO 99,9% cho tháng 11. Mọi request từ ngày đầu tới cuối tháng được cộng vào N và B. Sang tháng mới, số liệu budget của cửa sổ mới bắt đầu lại.
+For example, a 99.9% SLO for November. Every request from the first to the last day of the month is added to `N` and `B`. In the new month, budget figures for the new window start fresh.
 
-Ưu điểm: dễ gắn báo cáo theo tháng. Hạn chế: khi gần cuối tháng, budget còn ít hay nhiều có thể khiến quyết định khác biệt mạnh so với đầu tháng; “đổi tháng là hết lỗi” không đúng với trải nghiệm người dùng.
+Advantage: easy to align with monthly reporting. Drawback: near month-end, having little or abundant remaining budget can skew decisions sharply compared to month-start; "a new month resets past errors" does not match user memory.
 
-### Rolling window
+### Rolling Window
 
-Ví dụ tại mọi thời điểm tính lại SLI trong **30 ngày gần nhất**:
+For example, continuously recomputing the SLI over the **most recent 30 days**:
 
 ```text
-Ngày hiện tại - 30 ngày ----------------------> Hiện tại
+Current date - 30 days ----------------------> Present
       ^                                      ^
-      dữ liệu cũ rời cửa sổ                  sự kiện mới vào
+      old data exits window                  new events enter
 ```
 
-Ưu điểm: không có cliff nhân tạo ở ranh giới tháng; phản ánh chất lượng gần đây. Hạn chế: budget còn lại thay đổi cả vì các lỗi cũ dần ra khỏi cửa sổ, không chỉ vì lỗi mới. Dashboard phải diễn giải đúng.
+Advantage: no artificial cliff at month boundaries; reflects recent quality. Drawback: remaining budget also changes as old errors age out of the window, not only from new failures. Dashboards must interpret this accurately.
 
-Cần thống nhất:
-- Ngày/giờ, timezone và cách chốt kỳ.
-- Nguồn tính denominator và dữ liệu thiếu.
-- Cách xử lý incident kéo dài qua cửa sổ.
-- Cửa sổ báo cáo tổ chức và cửa sổ alerting vận hành có thể khác nhau.
+Teams must agree on:
+- Timestamps, timezones, and period boundaries.
+- Denominator sources and handling of missing data.
+- How to treat incidents spanning across windows.
+- That organizational reporting windows and operational alerting windows may differ.
 
-**Không tự reset budget để tuyên bố service khỏe** sau một incident nếu trải nghiệm hiện tại vẫn suy giảm. Rolling SLO là một thước đo, không phải bộ nhớ incident hay cơ chế xóa trách nhiệm khôi phục.
+**Never manually reset the budget to declare a service healthy** after an incident if current experience is still degraded. A rolling SLO is a measurement, not an incident memory or an erasure of remediation responsibility.
 
-## 8. Burn rate: tốc độ tiêu hao budget
+## 8. Burn Rate: Budget Consumption Speed
 
-**Burn rate** đo tốc độ lỗi hiện tại so với tốc độ lỗi trung bình được phép để vừa chạm ngưỡng SLO ở cả cửa sổ.
+**Burn rate** measures the current error rate relative to the average error rate allowed to exactly meet the SLO over the full window.
 
-Với SLO request-based có error allowance `E = 1 - T`:
+For a request-based SLO with error allowance `E = 1 - T`:
 
 ```text
 Observed bad-event fraction over short window = p
 Burn rate = p / E
 ```
 
-Ví dụ SLO 99,9%, E = 0,001:
-- Error rate 0,1% → burn rate = 1.
-- Error rate 0,2% → burn rate = 2.
-- Error rate 1,44% → burn rate = 14,4.
-- Error rate 0,01% → burn rate = 0,1.
+Example for a 99.9% SLO, `E = 0.001`:
+- 0.1% error rate → burn rate = 1.
+- 0.2% error rate → burn rate = 2.
+- 1.44% error rate → burn rate = 14.4.
+- 0.01% error rate → burn rate = 0.1.
 
-**Burn rate 1** nghĩa là đang tiêu budget đúng tốc độ trung bình cho phép; nếu duy trì suốt cửa sổ thì chạm ngưỡng SLO. Burn rate 14,4 nghĩa là tốc độ hiện tại cao gấp 14,4 lần mức được phép. Nó không nói budget hiện còn bao nhiêu.
+**Burn rate 1** means the budget is being consumed at the exact average allowed rate; if sustained for the entire window, it hits the SLO threshold. Burn rate 14.4 means the current rate is 14.4 times the allowed pace. It does not indicate how much budget remains.
 
-Một biểu diễn gần đúng về **phần budget bị tiêu trong khoảng Δt** khi traffic tương đối đều và SLI request-based:
+An approximate expression for the **fraction of budget spent over interval Δt** when traffic is relatively steady and the SLI is request-based:
 
 ```text
 Fraction of budget spent ≈ burn_rate × (Δt / SLO_window)
 ```
 
-Với rolling 30 ngày = 720 giờ:
-- Burn 14,4 duy trì 1 giờ → khoảng 2% budget.
-- Burn 6 duy trì 6 giờ → khoảng 5% budget.
-- Burn 1 duy trì 24 giờ → khoảng 3,33% budget.
+With a 30-day rolling window = 720 hours:
+- Burn 14.4 sustained for 1 hour → about 2% of budget.
+- Burn 6 sustained for 6 hours → about 5% of budget.
+- Burn 1 sustained for 24 hours → about 3.33% of budget.
 
-Những con số này dựa trên giả định lưu lượng phân bố gần đều. Nếu traffic tập trung mạnh theo giờ, **budget request-based tiêu theo số eligible requests**, không tiêu đều theo thời gian. Dashboard phải đo cả error fraction và request counts thay vì chỉ nhân burn rate theo thời gian.
+These numbers assume roughly uniform traffic distribution. If traffic concentrates heavily by hour, a **request-based budget is consumed by eligible request count**, not uniformly by time. Dashboards must track both error fraction and request counts rather than just multiplying burn rate by elapsed time.
 
-### Burn rate cao nhưng budget còn nhiều
+### High Burn Rate with Abundant Remaining Budget
 
-Service mới chạy tốt 28 ngày, còn 95% budget. Một deploy bắt đầu gây 15% request lỗi trong 10 phút. Budget còn nhiều không phải lý do tiếp tục rollout: **burn rate rất cao** cho thấy cần can thiệp trước khi user impact lan rộng.
+A service ran smoothly for 28 days and still has 95% budget left. A deploy starts causing 15% of requests to fail over 10 minutes. Abundant remaining budget is no excuse to keep rolling out: a **very high burn rate** signals immediate intervention before user impact spreads.
 
-### Burn rate thấp nhưng budget đã cạn
+### Low Burn Rate with Exhausted Budget
 
-Service vừa qua incident lớn, hiện error rate ổn định trở lại. Burn rate thấp cho biết sự cố đã chấm dứt, nhưng 30-day rolling budget có thể vẫn âm. Chính sách nên ưu tiên tránh tái phát và phục hồi trust, không phải tự động coi mỗi phút ổn định là đủ để phát hành mọi thay đổi rủi ro cao.
+A service just came out of a major incident, and its error rate is now stable. A low burn rate indicates the outage has ended, yet the 30-day rolling budget may still be negative. Policy should prioritize preventing recurrence and restoring trust, not automatically treating every stable minute as sufficient to ship every high-risk change.
 
-## 9. Multi-window, multi-burn-rate alerting
+## 9. Multi-Window, Multi-Burn-Rate Alerting
 
-Alert chỉ dựa vào “budget còn dưới 10%” thường phát hiện chậm khi một outage đột ngột xảy ra. Alert chỉ dựa vào error rate 5 phút thường nhiều nhiễu do sampling, traffic thấp và burst nhỏ.
+Alerting solely on "remaining budget below 10%" is often too slow when a sudden outage strikes. Alerting solely on a 5-minute error rate is noisy due to sampling, low traffic, and brief bursts.
 
-**Multi-window burn-rate** kết hợp một cửa sổ dài để xác nhận ảnh hưởng liên tục và một cửa sổ ngắn để xác nhận lỗi đang xảy ra. Ví dụ mô hình tham khảo cho SLO 99,9% trong rolling 30 ngày:
+**Multi-window burn-rate** combines a long window to confirm sustained impact and a short window to confirm the error is still ongoing. Example reference model for a 99.9% SLO over rolling 30 days:
 
-| Mức | Cửa sổ dài | Cửa sổ ngắn | Burn threshold | Ý nghĩa vận hành |
+| Tier | Long Window | Short Window | Burn Threshold | Operational Meaning |
 | --- | --- | --- | --- | --- |
-| Nhanh, nghiêm trọng | 1 giờ | 5 phút | 14,4 | Tốc độ cao; cần phản ứng nhanh |
-| Chậm, kéo dài | 6 giờ | 30 phút | 6 | Lỗi không quá đột ngột nhưng ăn budget đáng kể |
+| Fast, severe | 1 hour | 5 minutes | 14.4 | High speed; requires rapid response |
+| Slow, sustained | 6 hours | 30 minutes | 6 | Less abrupt errors that still consume substantial budget |
 
-Cả **hai cửa sổ** nên vượt threshold trước khi alert thuộc nhóm tương ứng kích hoạt, theo quy tắc được thiết kế. Đây là ví dụ phổ biến để suy luận; tổ chức phải điều chỉnh thời gian, mức burn, routing và traffic theo SLO cụ thể.
+Both **windows** should exceed the threshold before the corresponding alert fires, per the designed rule. This is a common reference example for reasoning; organizations must tune durations, burn levels, routing, and traffic guards to each specific SLO.
 
-Với 30-day window và giả định traffic đều:
-- Burn 14,4 trong một giờ tương đương khoảng 2% budget.
-- Burn 6 trong sáu giờ tương đương khoảng 5% budget.
+With a 30-day window and assuming steady traffic:
+- Burn 14.4 over one hour corresponds to roughly 2% of budget.
+- Burn 6 over six hours corresponds to roughly 5% of budget.
 
-Tần suất đánh giá, hoạt động của recording rules, missing metrics và lượng request phải được kiểm chứng. Một API ít traffic có thể có tỷ lệ lỗi 100% chỉ vì một request xấu, nên có thể cần điều kiện tối thiểu về volume hoặc một SLI bổ sung để giảm nhiễu. Nhưng **không được lọc bỏ tất cả request thấp traffic** nếu mỗi request đều cực kỳ quan trọng.
+Evaluation frequency, recording rule behavior, missing metrics, and request volume must be verified. A low-traffic API can hit a 100% error rate from a single bad request, so a minimum volume condition or supplemental SLI may be needed to reduce noise. However, **never filter out all low-traffic alerts** if individual requests are critical.
 
-### Phản ứng khi alert
+### Responding to Alerts
 
-- **Page khẩn cấp:** khi burn đủ cao và ongoing, cần người phản ứng theo on-call.
-- **Ticket/working-hours:** khi burn nhỏ nhưng kéo dài và chưa đến ngưỡng page.
-- **Release guardrail:** dùng burn rate và budget còn lại để giảm rollout speed.
-- **Root-cause:** liên kết alert với operation, dependency, change ID, trace và runbook.
+- **Urgent page:** when burn is high enough and ongoing, requiring an on-call responder.
+- **Ticket/working-hours:** when burn is smaller but sustained and below paging thresholds.
+- **Release guardrail:** use burn rate and remaining budget to throttle rollout speed.
+- **Root cause:** link alerts to operations, dependencies, change IDs, traces, and runbooks.
 
-Alert là tín hiệu để xử lý nguy cơ SLO; không nên tạo một trang cho mỗi service khi cùng một lỗi hạ tầng khiến hàng chục SLO cùng burn. Cần dedup và incident coordination.
+Alerts are signals to address SLO risk; do not generate one page per service when a single infrastructure failure causes dozens of SLOs to burn simultaneously. Use deduplication and incident coordination.
 
-## 10. Còn bao nhiêu budget? Hai góc nhìn cần hiển thị
+## 10. How Much Budget Remains? Two Views to Display
 
-Một dashboard ra quyết định nên hiển thị **tồn kho** và **tốc độ tiêu**:
+A decision-making dashboard should display both **remaining inventory** and **consumption rate**:
 
 ```text
 Error budget remaining:       25%
@@ -319,146 +319,146 @@ Allowed bad requests:     10,000
 Current release version: checkout@2.18.4
 ```
 
-Số liệu chỉ minh họa. Nếu budget còn 25% nhưng burn tăng từ 0,4 lên 15 sau canary, cần đánh giá rollout ngay. Nếu còn 5% nhưng burn ≈0 và sự cố đã xử lý, có thể cần giảm rủi ro phát hành trong thời gian khôi phục thay vì tiếp tục động tác chữa cháy không có giá trị.
+Figures are illustrative. If 25% budget remains yet burn jumps from 0.4 to 15 after a canary, evaluate the rollout immediately. If 5% remains yet burn is ≈0 and the incident is resolved, reduce release risk during recovery instead of making pointless firefighting changes.
 
-Ba câu hỏi:
-1. **Còn bao nhiêu dư địa lỗi?** Budget remaining và các incident còn tác động trong cửa sổ.
-2. **Đang tiêu nhanh hay chậm?** Burn rate theo nhiều khoảng đo.
-3. **Nguồn lỗi thuộc đâu và có thể kiểm soát thế nào?** Endpoint, dependency, deploy, config, resource saturation, security outage.
+Three questions:
+1. **How much error headroom remains?** Remaining budget and incidents still active in the window.
+2. **Is it burning fast or slow?** Burn rate across multiple time horizons.
+3. **Where do errors originate and how can they be controlled?** Endpoint, dependency, deploy, config, resource saturation, or security outage.
 
-Không nên ra quyết định chỉ bằng một phần trăm budget còn lại mà không hiểu người dùng nào bị ảnh hưởng và liệu vấn đề đã dừng.
+Do not make decisions from a single remaining-budget percentage without understanding which users are impacted and whether the issue has stopped.
 
-## 11. Error-budget policy: từ số liệu thành quyết định
+## 11. Error-Budget Policy: Turning Metrics into Decisions
 
-Một chính sách phải **được thống nhất trước khi xảy ra sự cố**, có owner, mức ngưỡng, thời gian hiệu lực và ngoại lệ. Bảng sau là ví dụ để tùy chỉnh, không phải chuẩn bắt buộc:
+A policy must be **agreed upon before an incident occurs**, with owners, thresholds, effective durations, and exceptions. The following table is an example to customize, not a mandatory standard:
 
-| Trạng thái gợi ý | Dữ kiện tham khảo | Hướng hành động |
+| Suggested State | Reference Facts | Direction of Action |
 | --- | --- | --- |
-| **Bình thường** | Budget còn nhiều, burn ổn định dưới ngưỡng | Triển khai theo pipeline thường, canary/rollback chuẩn |
-| **Thận trọng** | Budget giảm nhanh hoặc một burn alert đang kéo dài | Giảm batch release, tăng kiểm tra contract/canary, hạn chế thay đổi rủi ro |
-| **Ưu tiên reliability** | Budget gần cạn, incident lặp lại hoặc burn vượt ngưỡng đáng kể | Hoãn feature release rủi ro cao; ưu tiên fix lỗi, capacity, resilience và telemetry |
-| **Budget đã vượt** | SLO của cửa sổ không đạt hoặc tiếp tục có user impact lớn | Điều tra, áp dụng release exception review, tập trung phục hồi và chống tái phát |
+| **Normal** | Ample budget remaining, burn stable below thresholds | Deploy via normal pipeline with standard canary/rollback |
+| **Caution** | Budget declining rapidly or a burn alert is ongoing | Shrink release batches, strengthen contract/canary checks, limit risky changes |
+| **Prioritize reliability** | Budget nearly exhausted, repeated incidents, or burn substantially above threshold | Defer high-risk feature releases; prioritize bug fixes, capacity, resilience, and telemetry |
+| **Budget exceeded** | Window SLO missed or major user impact continues | Investigate, apply release exception review, focus on recovery and recurrence prevention |
 
-Một tổ chức có thể dùng các ngưỡng như **25%** hoặc **10% budget còn lại** để kích hoạt thảo luận, nhưng đây chỉ là điểm khởi đầu. Các hệ thống ít request hoặc sự cố tác động mạnh tới nhóm khách hàng quan trọng có thể cần quy tắc khác.
+An organization might use thresholds like **25%** or **10% remaining budget** to trigger discussions, though these are only starting points. Low-request systems or incidents severely affecting key customer segments may need different rules.
 
-Chính sách không nên là “đến 0% thì cấm merge mọi commit”. Được phép thực hiện thay đổi giúp **phục hồi hoặc tăng độ tin cậy**, bản vá bảo mật bắt buộc, thay certificate sắp hết hạn, migration phòng mất dữ liệu và các sửa chữa an toàn đã được đánh giá.
+Policy must not mean "at 0%, block merging every commit." Changes that **restore or improve reliability**, mandatory security patches, expiring certificate replacements, data-loss prevention migrations, and reviewed safe fixes remain permitted.
 
-### Quyền quyết định
+### Decision Authority
 
-Một governance rõ ràng nên xác định:
-- Service owner chịu trách nhiệm tín hiệu SLO và tình trạng vận hành.
-- Product owner tham gia ưu tiên giữa chức năng và reliability.
-- SRE/Platform hỗ trợ chuẩn SLI, tooling, capacity và incident review.
-- Release approver/incident commander xử lý ngoại lệ khẩn cấp.
-- Trường hợp nào được rollback tự động, trường hợp nào cần người quyết định.
+Clear governance should establish:
+- Service owners are accountable for SLO signals and operational health.
+- Product owners participate in prioritizing features versus reliability.
+- SRE/Platform supports SLI standards, tooling, capacity, and incident reviews.
+- Release approver/incident commander handles emergency exceptions.
+- Which cases trigger automatic rollback versus human decision.
 
-Không để một dashboard trở thành nguồn quyền tuyệt đối nếu telemetry hỏng hoặc bị thiếu dữ liệu. Mọi ngoại lệ có thể có lý do, thời hạn và kế hoạch giám sát.
+Do not let a dashboard act as an absolute authority if telemetry is broken or missing data. Every exception can carry a rationale, time limit, and monitoring plan.
 
-## 12. Tốc độ thay đổi là gì và vì sao cần quản lý?
+## 12. What Is Change Velocity and Why Manage It?
 
-“Change velocity” không chỉ là số commit hay số lần deploy. Nó gồm khả năng đưa giá trị tới người dùng an toàn, ví dụ:
-- Lead time từ PR đến release có ích.
-- Tần suất phát hành một service độc lập.
-- Thời gian phát hiện lỗi sau triển khai.
-- Thời gian khôi phục khi release gây sự cố.
-- Change failure rate và user impact của thay đổi.
-- Tỷ lệ release chỉ sửa một service mà không cần lockstep toàn hệ thống.
+"Change velocity" is not merely commit count or deploy count. It encompasses the ability to deliver value safely to users, such as:
+- Lead time from PR to useful release.
+- Frequency of releasing a service independently.
+- Time to detect defects after deployment.
+- Time to recover when a release causes an incident.
+- Change failure rate and user impact of changes.
+- Percentage of releases modifying a single service without system-wide lockstep.
 
-Một tổ chức có nhiều deployment nhưng rollback liên tục có thể có velocity biểu kiến cao, còn **effective delivery** thấp. Error budget giúp đưa chi phí user impact vào thảo luận về velocity.
+An organization with many deployments but constant rollbacks may have high apparent velocity yet low **effective delivery**. Error budgets bring the cost of user impact into discussions about velocity.
 
-Đừng đo năng suất cá nhân bằng “số request lỗi do commit của developer X” hoặc “số budget tiêu cho nhóm Y”. Reliability là hệ quả của nhiều yếu tố: kiến trúc, hạ tầng, traffic, quy trình, tests và quyết định product. Nếu biến budget thành chỉ tiêu đổ lỗi, team có thể giấu lỗi, đổi định nghĩa metric hoặc không dám triển khai bản sửa cần thiết.
+Do not measure individual productivity by "failed requests caused by developer X's commit" or "budget spent by team Y." Reliability is the outcome of many factors: architecture, infrastructure, traffic, processes, tests, and product choices. Turning budgets into a blame metric encourages teams to hide failures, redefine metrics, or avoid deploying necessary fixes.
 
-## 13. Quyết định theo loại thay đổi, không chỉ trạng thái budget
+## 13. Deciding by Type of Change, Not Just Budget State
 
-Hai release cùng ngày không có rủi ro giống nhau:
+Two releases on the same day do not carry the same risk:
 
-| Loại thay đổi | Rủi ro | Guardrail phù hợp |
+| Change Type | Risk | Appropriate Guardrails |
 | --- | --- | --- |
-| Sửa nội dung giao diện không tác động backend | Thường nhỏ, tùy phạm vi | CI, canary/feature flag khi cần |
-| Đổi nghiệp vụ checkout | Cao với doanh thu và correctness | Contract, integration, canary, business SLI, rollback |
-| Đổi schema database | Có nguy cơ phá mixed versions/rollback | Expand–migrate–contract, migration tests, data backup |
-| Đổi event schema | Có thể phá consumer cũ và DLQ | Schema compatibility, consumer-driven tests, staged emission |
-| Nâng runtime/library nền tảng | Ảnh hưởng nhiều service | Affected-target CI, phased rollout |
-| Tối ưu performance/DB index | Có thể cải thiện hoặc gây lock | Load test, query analysis, safe migration |
-| Vá lỗi security khẩn cấp | Trì hoãn cũng có rủi ro lớn | Fast-track với canary/rollback và giám sát cao |
-| Rotation certificate/secret sắp hết hạn | Không làm cũng gây outage | Overlap, readiness, staged rollout, validation |
+| UI copy edit with no backend impact | Usually small, scope-dependent | CI, canary/feature flag as needed |
+| Checkout business logic change | High for revenue and correctness | Contract, integration, canary, business SLI, rollback |
+| Database schema change | Risk of breaking mixed versions/rollback | Expand–migrate–contract, migration tests, data backup |
+| Event schema change | Can break old consumers and flood DLQ | Schema compatibility, consumer-driven tests, staged emission |
+| Base runtime/library upgrade | Affects multiple services | Affected-target CI, phased rollout |
+| Performance/DB index tuning | Can improve or cause table locks | Load tests, query analysis, safe migration |
+| Urgent security patch | Delay also carries high risk | Fast-track with canary/rollback and heightened monitoring |
+| Expiring certificate/secret rotation | Not doing it guarantees an outage | Overlap, readiness, staged rollout, validation |
 
-Trong trạng thái budget thấp:
-- Hoãn thay đổi tính năng lớn có blast radius rộng khi không cấp thiết.
-- Ưu tiên sửa incident recurrence, load shedding, retry budget hoặc data corruption.
-- Nếu phải deploy một change risk cao, cần mitigation: canary nhỏ, feature flag tắt mặc định, deploy ngoài peak, owner theo dõi trực tiếp, rollback plan.
-- Dùng telemetry để quyết định dừng/tiếp tục theo **user impact**, không chỉ tỷ lệ pod Ready.
+During a low-budget state:
+- Defer large feature changes with wide blast radius when not urgent.
+- Prioritize fixing incident recurrence, load shedding, retry budgets, or data corruption.
+- If a high-risk change must deploy, apply mitigations: small canary, feature flag off by default, off-peak deploy, direct owner observation, rollback plan.
+- Use telemetry to decide halt/continue by **user impact**, not merely Ready pod ratio.
 
-**Thay đổi được trì hoãn cũng mang rủi ro.** Tránh policy vô tình khóa bản vá CVE, migration chống mất dữ liệu hoặc sửa một lỗi đang làm budget burn.
+**Delayed changes also carry risk.** Avoid policies that inadvertently block CVE patches, data-loss prevention migrations, or fixes for an actively burning bug.
 
-## 14. Canary và progressive delivery giúp bảo toàn budget
+## 14. Canaries and Progressive Delivery Preserve Budget
 
-Canary giảm phạm vi ảnh hưởng trước khi triển khai toàn bộ:
+Canaries limit blast radius before full rollout:
 
 ```text
 New version
      |
      v
-1% traffic → đánh giá SLI/business metrics
+1% traffic → evaluate SLI/business metrics
      |
      v
-5% traffic → đánh giá với lượng mẫu đủ
+5% traffic → evaluate with sufficient sample size
      |
      v
-25% traffic → kiểm tra theo tenant/region/endpoint
+25% traffic → check by tenant/region/endpoint
      |
      v
-100% traffic hoặc rollback
+100% traffic or rollback
 ```
 
-Các tỷ lệ là **ví dụ minh họa**, không là cấu hình mặc định. 1% traffic có thể quá ít để kết luận đối với API lưu lượng thấp hoặc lỗi hiếm. Khi rủi ro xảy ra ở một nhóm tenant, phân phối traffic ngẫu nhiên có thể bỏ sót nhóm đó.
+The percentages are **illustrative examples**, not default configs. 1% traffic may be too little to draw conclusions for low-traffic APIs or rare errors. When risk affects a specific tenant group, random traffic splitting may miss that group.
 
-Canary cần:
-1. Baseline ổn định của version cũ, hoặc cách so sánh điều chỉnh traffic.
-2. Nhóm metric phù hợp: error, latency, correctness, business conversion, DB saturation.
-3. Tính đến sample size và variance; không tuyên bố thành công vì 3 request đều 200.
-4. Deadline đánh giá rõ, xử lý missing metrics.
-5. Rollback dựa trên ngưỡng và mức độ chắc chắn phù hợp.
-6. Tương thích schema/event khi old/new cùng hoạt động.
-7. Audit quyết định tiếp tục hay dừng rollout.
+Canaries require:
+1. A stable baseline of the old version, or traffic-adjusted comparison.
+2. Appropriate metric groups: errors, latency, correctness, business conversion, DB saturation.
+3. Accounting for sample size and variance; never declare success because 3 requests returned 200.
+4. Clear evaluation deadlines and handling of missing metrics.
+5. Rollback based on appropriate thresholds and confidence levels.
+6. Schema/event compatibility while old and new coexist.
+7. Auditing of continue or halt rollout decisions.
 
-Một canary giảm blast radius nhưng **không biến thay đổi phá schema toàn cục thành an toàn**. Nếu migration database chạy trước canary và xóa cột, mọi pod cũ có thể hỏng ngay dù chỉ 1% traffic dùng version mới.
+A canary reduces blast radius, yet **does not make a globally breaking schema change safe**. If a database migration runs before the canary and drops a column, all old pods can break immediately even when only 1% of traffic hits the new version.
 
-## 15. Feature flags, kill switches và giảm phạm vi sự cố
+## 15. Feature Flags, Kill Switches, and Blast Radius Reduction
 
-Feature flag cho phép deploy code nhưng chưa bật đường nghiệp vụ mới. Khi error budget còn ít, mô hình này giúp tách **phát hành artifact** khỏi **kích hoạt rủi ro**.
+Feature flags allow deploying code without enabling the new business path. When error budget is tight, this pattern separates **artifact release** from **risk activation**.
 
 ```text
-Deploy code có feature mới → Flag OFF
+Deploy code with new feature → Flag OFF
             |
             v
-Bật flag cho internal tenant
+Enable flag for internal tenant
             |
             v
-Bật một nhóm user nhỏ
+Enable for a small user cohort
             |
             v
-Theo dõi business SLI và error budget
+Monitor business SLI and error budget
             |
-            +→ Nếu xấu: Flag OFF / rollback
+            +→ If bad: Flag OFF / rollback
             |
             v
-Mở rộng theo đợt
+Expand in waves
 ```
 
-Guardrail:
-- Không để flag trở thành đường bypass authentication/authorization.
-- Có owner, expiry/deletion plan để tránh nợ kỹ thuật.
-- Kiểm thử cả flag ON/OFF và mixed-version behavior.
-- Cấu hình fallback an toàn nếu feature flag service unavailable.
-- Ghi rõ telemetry nào đo cohort bật flag.
-- Với thao tác đã có side effect (thanh toán, ghi dữ liệu), tắt flag không tự đảo ngược các thao tác đã thực hiện; cần reconciliation/compensation.
+Guardrails:
+- Never let flags become an authentication/authorization bypass.
+- Assign an owner and an expiry/deletion plan to avoid technical debt.
+- Test both flag ON/OFF and mixed-version behavior.
+- Configure safe fallbacks if the feature flag service becomes unavailable.
+- Document which telemetry measures the flag-enabled cohort.
+- For operations with side effects (payments, data writes), turning a flag off does not automatically undo already-executed actions; reconciliation/compensation is required.
 
-Nếu flag chỉ ảnh hưởng 5% request, SLI tổng thể có thể che lỗi nghiêm trọng của cohort. Cần đo cả **SLO tổng** và **đường triển khai có rủi ro** để không “lấy số lớn che số nhỏ”.
+If a flag only affects 5% of requests, the aggregate SLI can mask severe errors in that cohort. Measure both the **overall SLO** and the **risky rollout path** so large numbers do not hide small cohorts.
 
-## 16. Microservices: một hành trình có thể đốt nhiều budget
+## 16. Microservices: One Journey Can Burn Multiple Budgets
 
-Ví dụ luồng checkout:
+Example checkout flow:
 
 ```text
 Client
@@ -469,170 +469,170 @@ Gateway → Checkout → Inventory → Payment
                     Database       Provider
 ```
 
-Mỗi service có SLO riêng, nhưng người dùng quan tâm **checkout có hoàn tất đúng và đúng hạn** hay không. Nếu một lời gọi Payment timeout, cả checkout có thể thất bại dù Gateway và Checkout vẫn “up”.
+Each service has its own SLO, yet users care whether **checkout completes accurately and on time**. If a Payment call times out, the entire checkout can fail even while Gateway and Checkout remain "up."
 
-Một số hướng:
-- Đặt **journey SLI** cho hành động checkout qua điểm vào gần người dùng.
-- Đặt SLI riêng cho Checkout, Inventory, Payment để chẩn đoán.
-- Gắn trace và correlation ID để xác định dependency gây ảnh hưởng.
-- Đo timeout ở edge, cả khi downstream không trả error metric.
-- Không nhân đôi một user journey thất bại thành nhiều “bad user requests” chỉ vì các service retry; nhưng mỗi service có thể có chỉ số riêng cho thao tác nó sở hữu.
-- Phân biệt impact ở user level với internal request-level khi báo cáo.
+Recommended practices:
+- Define a **journey SLI** for the checkout action at an entry point close to users.
+- Maintain separate SLIs for Checkout, Inventory, and Payment for diagnostics.
+- Attach traces and correlation IDs to identify the dependency causing impact.
+- Measure timeouts at the edge, even when downstream does not emit error metrics.
+- Do not multiply one failed user journey into many "bad user requests" simply because services retry; however, each service can track its own metric for operations it owns.
+- Distinguish user-level impact from internal request-level metrics when reporting.
 
-### Một phép tính lý thuyết
+### A Theoretical Calculation
 
-Nếu ba service bắt buộc trong đường đồng bộ mỗi cái có availability 99,9% và giả định các lỗi độc lập, xác suất cả ba đồng thời sẵn sàng là:
+If three mandatory services on a synchronous path each have 99.9% availability and failures are assumed independent, the probability that all three are simultaneously available is:
 
 ```text
-0,999 × 0,999 × 0,999 ≈ 0,997003
-                              ≈ 99,7003%
+0.999 × 0.999 × 0.999 ≈ 0.997003
+                              ≈ 99.7003%
 ```
 
-Đây là phép tính minh họa, không phải ước lượng production nếu có lỗi chung, retries, cache, async processing hoặc correlated failures. Nó cho thấy **SLO từng service không tự bảo đảm SLO của hành trình**.
+This is an illustrative calculation, not a production estimate when there are common-mode failures, retries, caching, async processing, or correlated failures. It demonstrates that **individual service SLOs do not automatically guarantee the journey SLO**.
 
-Vì thế cần quyết định error budget ở ít nhất hai mức: user journey quan trọng và các service/dependency phục vụ nó. Các mức phải nhất quán về định nghĩa, không mặc nhiên cộng/trừ ngân sách của các service như một quỹ tiền chung.
+Therefore, error budgets must be decided at least at two levels: critical user journeys and the services/dependencies serving them. Definitions across levels must remain consistent—do not casually add or subtract service budgets as a shared cash pool.
 
-## 17. Phân bổ error budget giữa service và dependency
+## 17. Attributing Error Budget Across Services and Dependencies
 
-Giả sử Checkout SLO 99,9%, trong đó nhiều thành phần cùng đóng góp lỗi. Có thể lập bảng nguyên nhân incident:
+Suppose the Checkout SLO is 99.9%, and multiple components contribute failures. An incident attribution table can be built:
 
-| Nguồn ảnh hưởng | Bad checkout requests (ví dụ) | Quan sát |
+| Impact Source | Bad Checkout Requests (Example) | Observation |
 | --- | ---: | --- |
-| Checkout code | 1.200 | Bug sau deploy |
-| Inventory timeout | 2.300 | Connection pool cạn |
-| Payment provider outage | 3.500 | External dependency |
-| Gateway routing | 500 | Config sai |
-| Unknown/other | 500 | Cần cải thiện tracing |
-| **Tổng** | **8.000** | Trong cửa sổ ví dụ có 10.000 budget |
+| Checkout code | 1,200 | Post-deploy bug |
+| Inventory timeout | 2,300 | Connection pool exhaustion |
+| Payment provider outage | 3,500 | External dependency |
+| Gateway routing | 500 | Misconfiguration |
+| Unknown/other | 500 | Needs better tracing |
+| **Total** | **8,000** | In an example window with 10,000 budget |
 
-Các số liệu này minh họa cách phân nhóm nguyên nhân và giả định **không đếm trùng** các request. Trong thực tế, một request có thể bị ảnh hưởng bởi nhiều nguyên nhân; quy tắc phân loại nên có primary cause hoặc cách phân bổ nhất quán. **Journey error budget là số lỗi người dùng**, không phải phép cộng đơn giản từ dashboard của từng service.
+These figures illustrate grouping root causes and assume **no double-counting** of requests. In practice, a single request may be affected by multiple causes; classification rules should assign a primary cause or a consistent attribution scheme. **The journey error budget counts user failures**, not a simple sum across individual service dashboards.
 
-Một service không thể chỉ tuyên bố “lỗi do provider, không tính vào SLO” nếu người dùng thực sự không hoàn tất được nghiệp vụ và hợp đồng không cho phép loại trừ. Phân tích root cause giúp phân công sửa chữa, không phải xóa user impact.
+A service cannot simply declare "provider's fault, excluded from SLO" if users genuinely could not complete the business flow and the contract does not allow the exclusion. Root-cause analysis assigns remediation work, not an erasure of user impact.
 
-Có thể:
-- Thương lượng SLO phụ thuộc khi chọn provider.
-- Có fallback hoặc trạng thái pending hợp lệ nếu nghiệp vụ cho phép.
-- Giảm synchronous dependencies không cần thiết.
-- Dùng circuit breaker/bulkhead để tránh lỗi lan rộng.
-- Xây reconciliation khi kết quả thanh toán không xác định.
-- Đề xuất business continuity plan khi dependency quan trọng outage.
+Teams can:
+- Negotiate dependency SLOs when selecting providers.
+- Support fallbacks or a valid pending state when the business contract permits.
+- Reduce unnecessary synchronous dependencies.
+- Use circuit breakers/bulkheads to prevent cascading failures.
+- Build reconciliation when payment outcomes are indeterminate.
+- Propose business continuity plans for critical dependency outages.
 
-## 18. Ví dụ đầy đủ: budget còn 20% trước release lớn
+## 18. Full Example: 20% Budget Remaining Before a Major Release
 
-Một hệ checkout dùng request-based SLO 99,9% trên 30 ngày, tại thời điểm đánh giá có:
+A checkout system uses a 30-day request-based SLO of 99.9%, and at evaluation time shows:
 
 ```text
-Eligible requests 30 ngày: 10.000.000
-Allowed bad:             10.000
-Observed bad:             8.000
-Remaining:                2.000 (20%)
-Current burn rate 1h:       0,8
-Next change:      đổi logic pricing và cấu hình retry
+Eligible requests 30d:    10,000,000
+Allowed bad:                  10,000
+Observed bad:                  8,000
+Remaining:                     2,000 (20%)
+Current burn rate 1h:            0.8
+Next change:      pricing logic change and retry config update
 ```
 
-Release mới được dự kiến triển khai cho 100% traffic, nhưng phần thay đổi retry có thể làm nhiều request tới Payment hơn khi provider chậm.
+The new release is planned for 100% of traffic, yet the retry change could send more requests to Payment when the provider slows down.
 
-Một cuộc họp quyết định nên xem:
-1. **Change risk:** có đụng payment correctness, idempotency và concurrency không?
-2. **User impact potential:** nếu có lỗi thì bao nhiêu transaction/tenant bị ảnh hưởng?
-3. **Mitigation:** feature flag, canary, deadline và rollback đã kiểm chứng chưa?
-4. **Reliability debt:** 8.000 lỗi vừa qua đến từ đâu; có lỗi đang lặp lại không?
-5. **Urgency:** feature mới có deadline không thể bỏ hay là cải tiến có thể hoãn?
-6. **Budget forecast:** nếu lỗi tăng trong một giờ cao điểm thì còn bao nhiêu dư địa?
-7. **Ownership:** ai trực dashboard, ai có quyền dừng rollout?
+A decision review should examine:
+1. **Change risk:** does it touch payment correctness, idempotency, and concurrency?
+2. **User impact potential:** if it fails, how many transactions/tenants are impacted?
+3. **Mitigation:** are feature flags, canaries, deadlines, and rollbacks verified?
+4. **Reliability debt:** where did the recent 8,000 errors come from; are any recurring?
+5. **Urgency:** does the new feature have a hard deadline, or is it an improvement that can wait?
+6. **Budget forecast:** if errors spike during a peak hour, how much headroom remains?
+7. **Ownership:** who watches the dashboard, and who has authority to halt rollout?
 
-Một quyết định hợp lý có thể là:
-- Triển khai riêng phần sửa retry budget/guardrail nếu nó giảm rủi ro.
-- Hoãn hoặc giảm phạm vi bật logic pricing mới nếu không cấp thiết.
-- Bật canary nhỏ, có tiêu chí dừng theo checkout SLI và payment anomaly.
-- Không thay đổi schema phá vỡ hoặc tắt đường xử lý cũ khi chưa chứng minh compatibility.
-- Sau release, ghi kết quả so với baseline để cải thiện policy.
+A sound decision might be:
+- Deploy the retry budget/guardrail fix separately if it reduces risk.
+- Defer or narrow enabling the new pricing logic if not urgent.
+- Run a small canary with halt criteria tied to the checkout SLI and payment anomalies.
+- Do not make breaking schema changes or remove the old processing path before proving compatibility.
+- After release, record results against baseline to refine the policy.
 
-Đây là ví dụ quyết định có cân nhắc, **không phải quy tắc tự động** rằng budget 20% thì luôn cấm phát hành.
+This is a weighed judgment example, **not an automatic rule** that 20% budget always bans releases.
 
-## 19. Khi budget đã âm hoặc SLO đã vi phạm
+## 19. When Budget Is Negative or the SLO Is Violated
 
-Nếu tổng bad requests đã vượt allowed budget:
+If total bad requests exceed the allowed budget:
 
 ```text
-Allowed bad: 10.000
-Observed bad: 12.500
-Remaining: -2.500
+Allowed bad: 10,000
+Observed bad: 12,500
+Remaining: -2,500
 Budget consumed: 125%
-SLO trong cửa sổ đang bị vi phạm
+Window SLO is violated
 ```
 
-Cần tách ba việc:
-- **Chặn tình trạng lỗi đang diễn ra:** rollback, toggle off, scale/capacity, fix dependency.
-- **Giảm nguy cơ tái phát:** incident review, test gaps, contract validation, fault isolation.
-- **Khôi phục chính sách phát hành:** quy định khi nào có thể resume, dưới những guardrail nào.
+Separate three tasks:
+- **Stop ongoing errors:** rollback, toggle off, scale/capacity, fix dependency.
+- **Reduce recurrence risk:** incident review, test gaps, contract validation, fault isolation.
+- **Restore release policy:** define when normal releases can resume and under which guardrails.
 
-Trong rolling window, budget có thể trở lại dương khi dữ liệu incident cũ rời cửa sổ và hệ thống ổn định. Điều đó **không tự chứng minh** đã sửa nguyên nhân. Vì vậy cần thêm điều kiện như mitigation đã triển khai, hành động quan trọng có owner, burn ổn định và business SLI hồi phục.
+In a rolling window, the budget can turn positive again as old incident data ages out and the system stabilizes. That **does not prove** the root cause was fixed. Therefore, require additional conditions such as implemented mitigations, assigned owners for key actions, stable burn, and recovered business SLIs.
 
-Một số thay đổi nên được ưu tiên **ngay cả khi budget âm**:
-- Fix bug gây lỗi hiện tại.
-- Vá bảo mật nghiêm trọng.
-- Rotation key/chứng chỉ tránh outage sắp tới.
-- Cải thiện idempotency, bulkhead, timeout, circuit breaker.
-- Migration chống mất dữ liệu hoặc sửa khả năng rollback.
+Certain changes should be prioritized **even when budget is negative**:
+- Fixing the bug causing ongoing errors.
+- Critical security patches.
+- Key/certificate rotations preventing an imminent outage.
+- Improving idempotency, bulkheads, timeouts, and circuit breakers.
+- Data-loss prevention migrations or restoring rollback capability.
 
-Chính sách tốt hạn chế **rủi ro không cần thiết**, không chặn công việc giảm rủi ro.
+A good policy restricts **unnecessary risk**, not risk-reducing work.
 
-## 20. Khi traffic ít hoặc phân bố rất lệch
+## 20. When Traffic Is Low or Highly Skewed
 
-Một API admin mỗi ngày chỉ có 20 request không nên dùng cùng alerting policy như Checkout 100.000 request/phút mà không điều chỉnh.
+An admin API receiving only 20 requests per day should not share the same alerting policy as Checkout at 100,000 requests/minute without adjustment.
 
-Với 20 request và một request lỗi, error rate là 5%. Burn rate so với SLO 99,9% là 50, nhưng một mẫu có thể rất nhiễu. Ngược lại, nếu đó là thao tác chuyển tiền lớn, một lần lỗi có thể rất quan trọng dù traffic thấp.
+With 20 requests and one failure, the error rate is 5%. The burn rate relative to a 99.9% SLO is 50, yet a single sample can be noisy. Conversely, if that request is a large money transfer, a single failure can be critical despite low traffic.
 
-Hướng xử lý:
-- Chọn cửa sổ phù hợp và đảm bảo sample size cho quyết định thống kê.
-- Có alert cho **sự kiện quan trọng tuyệt đối** ngoài error-rate alert.
-- Sử dụng synthetic tests và business transaction checks khi traffic quá thấp.
-- Không làm mất lỗi bằng cách gộp quá nhiều endpoint không cùng criticality.
-- Cân nhắc request weighted SLI hoặc phân tầng customer journey nếu được thống nhất rõ.
-- Nêu tình trạng telemetry missing; “không thấy lỗi” không bằng “đã đo được mọi request”.
-- Có guardrail thủ công cho những thao tác chỉ xảy ra vài lần nhưng hậu quả lớn.
+Approaches:
+- Choose an appropriate window and ensure sample size for statistical decisions.
+- Alert on **absolute critical events** in addition to error-rate alerts.
+- Use synthetic tests and business transaction checks when traffic is too low.
+- Avoid hiding failures by aggregating endpoints of vastly different criticality.
+- Consider request-weighted SLIs or tiered customer journeys if clearly agreed upon.
+- Surface missing telemetry status; "zero errors seen" does not equal "all requests measured."
+- Maintain manual guardrails for rare operations with major consequences.
 
-Một SLI service-wide có thể rất đẹp trong khi 100% request của một khách hàng enterprise bị lỗi. Do đó có thể cần phân tách theo region, class of customer hoặc critical operation ở tầng điều tra, không nhất thiết đặt user ID làm label time series.
+A service-wide SLI can look great while 100% of an enterprise customer's requests fail. Slice by region, customer tier, or critical operation in diagnostics, without necessarily putting user IDs into time-series labels.
 
-## 21. Tác động của latency và partial failure đến budget
+## 21. Impact of Latency and Partial Failures on Budgets
 
-Không phải sự cố nào cũng làm HTTP 500. Một service có thể:
-- Trả 200 sau 30 giây trong khi client timeout sau 3 giây.
-- Trả 202 và để workflow treo quá hạn.
-- Trả thiếu một phần dữ liệu mà UI không thể sử dụng.
-- Retry rồi thành công, nhưng charge khách hàng hai lần.
-- Xử lý duplicate event khiến trạng thái báo cáo sai.
+Not every outage produces HTTP 500. A service can:
+- Return 200 after 30 seconds while the client times out after 3 seconds.
+- Return 202 and leave the workflow stuck past its deadline.
+- Return partial data that the UI cannot use.
+- Retry and succeed, while double-charging the customer.
+- Process duplicate events that corrupt reporting state.
 
-Với latency SLO “99% request hợp lệ được hoàn tất dưới 500 ms”, mỗi request đáp ứng quá 500 ms là **bad event** cho SLO latency dù HTTP 200. Với correctness SLO, request nhanh nhưng sai cũng bad.
+For a latency SLO of "99% of valid requests complete under 500 ms," any request taking over 500 ms is a **bad event** for the latency SLO even with HTTP 200. For a correctness SLO, a fast but wrong response is also bad.
 
-Nhiều SLO có thể cùng tồn tại, ví dụ:
-- Availability ≥ 99,9%.
+Multiple SLOs can coexist, for example:
+- Availability ≥ 99.9%.
 - Latency under 500 ms ≥ 99%.
-- Order payment correctness ≥ 99,99% theo định nghĩa nghiệp vụ.
-- Event-to-effect completion within 2 min ≥ 99,5%.
+- Order payment correctness ≥ 99.99% per business definition.
+- Event-to-effect completion within 2 min ≥ 99.5%.
 
-Không tùy tiện cộng ngân sách của các SLO này thành một con số. Mỗi SLO có population, target và đơn vị riêng. Một lỗi có thể vi phạm nhiều SLO và cần được nhìn từ mỗi góc độ, trong khi incident review vẫn tránh đếm trùng người dùng bị tác động.
+Do not arbitrarily combine these SLO budgets into a single number. Each SLO has its own population, target, and unit. One failure can violate multiple SLOs and should be viewed from each angle, while incident reviews still avoid double-counting impacted users.
 
-## 22. Thu thập telemetry trong môi trường microservices
+## 22. Collecting Telemetry in Microservices Environments
 
-### SLI tốt nên đo tại đâu?
+### Where Should Good SLIs Be Measured?
 
-- **Edge/Gateway:** phù hợp với request success/latency người dùng nhưng có thể không thấy kết quả bất đồng bộ.
-- **Service ingress:** phù hợp với ranh giới riêng một service, giúp phân tích lỗi.
-- **Client/SDK:** cho biết timeout hoặc error mà client thực sự thấy.
-- **Workflow state store:** phù hợp với đơn hàng/shipments/payments hoàn tất sau nhiều event.
-- **Synthetic probes:** bổ sung cho những luồng ít traffic và kiểm tra deployment.
-- **Partner telemetry:** giúp chẩn đoán sự cố ngoài phạm vi, nhưng không thay user journey SLI.
+- **Edge/Gateway:** suitable for user-facing request success/latency, though it may miss async outcomes.
+- **Service ingress:** suitable for a single service's boundary, aiding failure breakdown.
+- **Client/SDK:** reveals timeouts or errors the client actually observes.
+- **Workflow state store:** suitable for orders/shipments/payments completing across multiple events.
+- **Synthetic probes:** supplements low-traffic flows and deployment checks.
+- **Partner telemetry:** helps diagnose external outages, though it does not replace user-journey SLIs.
 
-Metric cần:
-- Operation/route ổn định, status/error class, region, deployment version.
-- Đủ độ phân giải để xem burst, đồng thời lưu aggregate đủ dài cho SLO window.
-- Sampling strategy phù hợp: metrics không nên chỉ dựa vào traces bị sample mà không hiệu chỉnh.
-- Xử lý ingestion delay, counter reset và telemetry gaps.
-- Không chứa secrets, bearer token, giá trị thanh toán nhạy cảm hoặc user ID ở labels.
+Metrics require:
+- Stable operation/route names, status/error classes, region, deployment version.
+- Enough resolution to catch bursts, while retaining aggregates long enough for the SLO window.
+- Proper sampling strategy: metrics must not rely solely on unadjusted sampled traces.
+- Handling of ingestion delay, counter resets, and telemetry gaps.
+- No secrets, bearer tokens, sensitive payment values, or user IDs in labels.
 
-### Ví dụ bộ đếm minh họa
+### Illustrative Counter Example
 
 ```text
 checkout_requests_total{
@@ -646,18 +646,18 @@ checkout_requests_total{
 }
 ```
 
-`outcome` phải được gắn theo quy tắc SLI đã định nghĩa, không tùy tiện dựa riêng vào HTTP status. Với cùng một operation, tổng good+bad phải phản ánh đúng số request eligible trong population đã chọn. Các label values phải nhất quán để truy vấn không bỏ mất một subset traffic.
+`outcome` must be assigned per defined SLI rules, not arbitrarily derived from HTTP status alone. For the same operation, `good + bad` must accurately reflect eligible requests in the chosen population. Label values must stay consistent so queries do not drop a traffic subset.
 
-## 23. PromQL minh họa cho request-based SLI
+## 23. Illustrative PromQL for Request-Based SLIs
 
-Ví dụ có metric:
+Suppose a metric exists:
 
 ```text
 checkout_requests_total{outcome="good"}
 checkout_requests_total{outcome="bad"}
 ```
 
-Tính tỷ lệ bad trong cửa sổ 5 phút bằng PromQL minh họa:
+Compute the bad ratio over a 5-minute window in illustrative PromQL:
 
 ```promql
 sum(rate(checkout_requests_total{outcome="bad"}[5m]))
@@ -668,7 +668,7 @@ clamp_min(
 )
 ```
 
-Với SLO 99,9%, burn rate trong 5 phút:
+With a 99.9% SLO, the 5-minute burn rate is:
 
 ```promql
 (
@@ -680,18 +680,18 @@ Với SLO 99,9%, burn rate trong 5 phút:
 0.001
 ```
 
-Với cửa sổ một giờ, thay `[5m]` bằng `[1h]`. Multi-window alert yêu cầu xây recording rules phù hợp và so sánh **cả cửa sổ dài lẫn ngắn** theo chính sách. Các snippet ở đây minh họa nguyên tắc, không phải cấu hình alert production hoàn chỉnh.
+For a one-hour window, replace `[5m]` with `[1h]`. Multi-window alerts require appropriate recording rules and comparing **both long and short windows** per policy. Snippets here illustrate principles, not ready-to-paste production alert configurations.
 
-Lưu ý:
-- `rate` trên counter có tính đến counter reset theo cơ chế Prometheus, nhưng query vẫn cần xử lý missing series và low traffic.
-- Denominator phải là toàn bộ **eligible requests**, không gộp endpoint ngoài SLO.
-- Nếu histogram/metric đã có labels region/route, aggregation cần giữ hoặc loại labels đúng mục đích.
-- Nếu ở một khoảng không có request, chia cho epsilon có thể trả giá trị 0 thay vì “thiếu dữ liệu”; phải xử lý trường hợp này trong policy và alert.
-- Dữ liệu Prometheus 30 ngày đòi retention/recording đủ, và rolling budget report cần hiểu chênh lệch sampling/retention.
+Notes:
+- `rate` on counters handles counter resets per Prometheus semantics, yet queries still must handle missing series and low traffic.
+- The denominator must cover all **eligible requests**, without mixing in endpoints outside the SLO.
+- If histograms/metrics carry region/route labels, aggregation must preserve or drop labels intentionally.
+- If an interval has zero requests, dividing by epsilon can return `0` rather than "missing data"; handle that case in policy and alerting.
+- 30-day Prometheus data requires sufficient retention/recording rules, and rolling budget reports must account for sampling/retention discrepancies.
 
-### Latency threshold SLI
+### Latency Threshold SLI
 
-Với histogram `http_server_request_duration_seconds` và threshold 0,5 giây, tỷ lệ request dưới ngưỡng có thể được tính bằng histogram bucket:
+With histogram `http_server_request_duration_seconds` and a 0.5-second threshold, the fraction of requests under the threshold can be computed using the histogram bucket:
 
 ```promql
 sum(rate(http_server_request_duration_seconds_bucket{
@@ -706,51 +706,51 @@ clamp_min(
 )
 ```
 
-Đây mới là tỷ lệ theo latency histogram. Nếu metric bao gồm cả request 5xx thì cần điều chỉnh để đo **good result AND within threshold**, chứ không coi một lỗi nhanh là request tốt. Việc instrument histogram và label conventions phụ thuộc framework và version; phải đối chiếu với telemetry thực tế.
+This only computes the latency histogram ratio. If the metric includes 5xx requests, adjust it to measure **good result AND within threshold**, rather than treating a fast error as a good request. Histogram instrumentation and label conventions depend on framework and version; verify against actual telemetry.
 
-## 24. Thiết kế SLO recording và dashboard ra quyết định
+## 24. Designing SLO Recording and Decision Dashboards
 
-Một dashboard dành cho đội vận hành/đội phát hành nên có:
+A dashboard for operations/release teams should include:
 
-| Thành phần | Mục đích |
+| Component | Purpose |
 | --- | --- |
-| SLO name và owner | Biết trách nhiệm và population |
-| Target + rolling window | Thấy mục tiêu định lượng |
-| Eligible events 30 ngày | Biết volume thực |
-| Good/bad events | Xác minh cách tính |
-| Budget allowed/consumed/remaining | Biết dư địa rủi ro |
-| Burn rate 5m/1h/6h | Phát hiện tốc độ lỗi |
-| Current incident status | Phân biệt lỗi đang xảy ra và đã kết thúc |
-| Recent deployments/change IDs | Correlate với sự cố |
-| Top offending operations/regions | Khoanh vùng blast radius |
-| Dependency errors/latency | Xác định nguyên nhân bắc cầu |
-| Release policy state | Quyết định được rút ra theo guardrail |
-| Telemetry health | Phát hiện missing metrics và data delay |
+| SLO name and owner | Clarifies accountability and population |
+| Target + rolling window | Shows quantitative objective |
+| Eligible events 30d | Shows actual volume |
+| Good/bad events | Verifies calculation |
+| Budget allowed/consumed/remaining | Shows risk headroom |
+| Burn rate 5m/1h/6h | Detects error velocity |
+| Current incident status | Distinguishes ongoing vs. ended errors |
+| Recent deployments/change IDs | Correlates with incidents |
+| Top offending operations/regions | Scopes blast radius |
+| Dependency errors/latency | Identifies transitive causes |
+| Release policy state | Surfaces guardrail-driven decisions |
+| Telemetry health | Detects missing metrics and data delay |
 
-Đừng đặt “budget remaining” mà không có link tới SLI specification. Không thể đưa ra quyết định nếu team không biết trường hợp nào được coi là bad.
+Never show "budget remaining" without linking to the SLI specification. Teams cannot make sound decisions if they do not know what qualifies as bad.
 
-Với microservices, dashboard per service là cần thiết để chẩn đoán, nhưng nên có tổng quan **critical journeys** như checkout, đăng nhập, hoàn tiền, nhận thông báo đúng hạn.
+For microservices, per-service dashboards are needed for diagnostics, alongside an overview of **critical journeys** such as checkout, login, refunds, and timely notifications.
 
-## 25. Incident response theo tốc độ tiêu budget
+## 25. Incident Response Driven by Budget Consumption Speed
 
-Khi burn-rate alert kích hoạt:
+When a burn-rate alert fires:
 
-1. **Xác nhận user impact:** SLI nào giảm, operation/region/tenant nào, bao nhiêu request hoặc workflow bị ảnh hưởng.
-2. **Kiểm tra thay đổi gần đây:** deploy, config, feature flag, DB migration, certificate/secret rotation, DNS, provider release.
-3. **Giới hạn blast radius:** rollback/canary stop/flag off nếu an toàn; giảm retry, load shed, circuit breaker.
-4. **Phân biệt nguyên nhân:** upstream/downstream, DB saturation, message lag, auth failures, timeout.
-5. **Điều phối owner:** gọi đúng service owner và platform/dependency owner.
-6. **Theo dõi burn phục hồi:** xác minh error rate và SLI quay về baseline, không chỉ pod Healthy.
-7. **Kiểm tra hậu quả bất đồng bộ:** backlog, pending operations, DLQ, side effects trùng, dữ liệu không nhất quán.
-8. **Ghi sự kiện và quyết định phát hành:** phiên bản nào bị dừng, điều kiện resume là gì.
+1. **Confirm user impact:** which SLI dropped, which operations/regions/tenants, how many requests or workflows are affected.
+2. **Check recent changes:** deploys, configs, feature flags, DB migrations, certificate/secret rotations, DNS, provider releases.
+3. **Contain blast radius:** rollback/halt canary/toggle flag off if safe; reduce retries, shed load, engage circuit breakers.
+4. **Isolate cause:** upstream/downstream, DB saturation, message lag, auth failures, timeouts.
+5. **Coordinate owners:** engage the right service owners and platform/dependency owners.
+6. **Monitor burn recovery:** verify error rates and SLIs return to baseline, not just Healthy pods.
+7. **Inspect async fallout:** backlogs, pending operations, DLQ, duplicate side effects, data inconsistencies.
+8. **Record events and release decisions:** which version was halted and what criteria allow resuming.
 
-Một lỗi nặng đã dừng có thể vẫn khiến rolling budget âm. Trong incident review, phải mô tả cả *đã dừng tiêu budget nhanh chưa* và *đã xây được biện pháp chống tái phát chưa*.
+A severe outage that has stopped can still leave the rolling budget negative. Incident reviews must capture both *whether rapid budget burn stopped* and *whether recurrence preventions were built*.
 
-Không chờ budget về 0% rồi mới xử lý một sự cố hiện hành có tốc độ tiêu rất cao.
+Never wait for the budget to hit 0% before responding to an active incident burning rapidly.
 
-## 26. Error-budget review và postmortem không đổ lỗi
+## 26. Blameless Error-Budget Reviews and Postmortems
 
-Error budget dùng tốt nhất trong một quy trình review định kỳ:
+Error budgets work best within a recurring review cadence:
 
 ```text
 SLO results for last 30 days
@@ -771,115 +771,115 @@ Release policy for next iteration
 Owner + deadline + verification
 ```
 
-Một phiên review có thể hỏi:
-- Những incident nào tiêu nhiều budget nhất?
-- Phần bao nhiêu xuất phát từ thay đổi mới, phần nào từ dependency/hạ tầng/capacity?
-- SLI có phản ánh đúng trải nghiệm người dùng không?
-- Tín hiệu burn rate có báo kịp không?
-- Guardrail nào thiếu: contract tests, canary, rollback, monitoring, timeout, idempotency?
-- Cần cải thiện latency tail hay availability hay correctness?
-- Sau mitigation, test nào chứng minh lỗi không tái phát?
-- Những việc reliability nào nên ưu tiên trước feature release tiếp theo?
+A review session can ask:
+- Which incidents consumed the most budget?
+- How much came from new changes versus dependencies/infrastructure/capacity?
+- Did the SLI accurately reflect user experience?
+- Did burn-rate signals alert in time?
+- Which guardrails were missing: contract tests, canaries, rollbacks, monitoring, timeouts, idempotency?
+- Should investments target tail latency, availability, or correctness?
+- After mitigation, what test proves the failure will not recur?
+- Which reliability items should take priority before the next feature release?
 
-Không cần “phạt” team vì sử dụng error budget cho một đổi mới có giá trị trong phạm vi được chấp nhận. Cần học từ lỗi, giảm xác suất và blast radius, đồng thời giữ trách nhiệm minh bạch về user impact.
+Do not "punish" a team for spending error budget on valuable innovation within accepted bounds. Learn from failures, reduce probability and blast radius, and maintain transparent accountability for user impact.
 
-## 27. Chi phí cơ hội: đầu tư độ tin cậy nào mang lại nhiều giá trị?
+## 27. Opportunity Cost: Which Reliability Investments Yield the Most Value?
 
-Khi budget thấp, không phải tất cả công việc reliability đều có hiệu quả như nhau.
+When budget is low, not all reliability work is equally effective.
 
-Ví dụ:
-- Bổ sung timeout end-to-end có thể ngăn thread pool bị giữ khi provider chậm.
-- Tách bulkhead cho API Recommendations tránh làm hỏng Checkout.
-- Tối ưu query DB giảm p99 và connection saturation.
-- Cải thiện automatic rollback giảm thời gian incident từ 20 phút xuống 3 phút.
-- Thêm idempotency/reconciliation giảm lỗi charge trùng.
-- Cải thiện alert burn-rate giúp phát hiện sự cố nhanh hơn.
-- Chuyển notification sang async nếu nghiệp vụ không cần đồng bộ.
-- Kiểm thử migration trước rollout tránh outage toàn bộ consumer.
+Examples:
+- Adding end-to-end timeouts can stop thread pools from blocking when a provider slows down.
+- Isolating a bulkhead for Recommendations API prevents it from breaking Checkout.
+- Optimizing DB queries lowers p99 and connection saturation.
+- Improving automated rollbacks shrinks incident duration from 20 minutes to 3 minutes.
+- Adding idempotency/reconciliation reduces duplicate charge errors.
+- Improving burn-rate alerting speeds up incident detection.
+- Moving notifications to async if the business flow does not require synchronous delivery.
+- Testing migrations before rollout prevents consumer-wide outages.
 
-Để chọn, đánh giá:
-1. Tần suất failure mode.
-2. Blast radius và mức nghiêm trọng.
-3. Thời gian phát hiện/phục hồi hiện tại.
-4. Khả năng giảm bad events dự kiến.
-5. Chi phí phát triển, vận hành và độ phức tạp mới.
-6. Rủi ro do chính thay đổi reliability mang lại.
+To prioritize, evaluate:
+1. Frequency of the failure mode.
+2. Blast radius and severity.
+3. Current detection/recovery time.
+4. Expected reduction in bad events.
+5. Development cost, operational cost, and newly introduced complexity.
+6. Risk introduced by the reliability change itself.
 
-Đừng mặc định mỗi lần budget cạn phải “làm thêm một tuần infrastructure”. Hãy ưu tiên hành động dựa trên sự cố gây user impact thật và đo kết quả sau triển khai.
+Do not default to "an extra week of infrastructure work" every time budget runs out. Prioritize actions based on incidents causing real user impact and measure outcomes after deployment.
 
-## 28. Khi thay đổi nhằm nâng reliability cũng có rủi ro
+## 28. When Reliability-Focused Changes Also Carry Risk
 
-Một bản fix circuit breaker có thể vô tình mở breaker quá sớm; một migration index có thể khóa bảng; một thay đổi timeout có thể khiến nhiều request bị từ chối. Vì vậy “reliability change” không được miễn kiểm thử và canary.
+A circuit breaker fix can accidentally trip too early; an index migration can lock a table; a timeout tweak can cause excessive rejections. Therefore, "reliability changes" are not exempt from testing and canaries.
 
-Một policy trưởng thành phân biệt **mục đích** và **rủi ro thực thi**:
-- Chấp nhận fast-track một fix làm giảm incident đang diễn ra.
-- Đòi test/fallback/rollback tương xứng với blast radius.
-- Nếu không thể rollback do schema, cần forward-fix hoặc migration strategy.
-- Theo dõi SLI sau thay đổi, không kết luận thành công vì PR được merge.
-- Có owner và escalation nếu fix làm burn rate cao hơn.
+A mature policy distinguishes **intent** from **execution risk**:
+- Permit fast-tracking a fix that mitigates an active incident.
+- Require testing/fallback/rollback commensurate with blast radius.
+- If rollback is impossible due to schema, require a forward-fix or migration strategy.
+- Monitor SLIs after the change; do not declare success just because a PR merged.
+- Assign an owner and escalation path in case the fix increases burn rate.
 
-Tốc độ thay đổi trong giai đoạn cạn budget không nhất thiết về 0; nó nên chuyển trọng tâm sang **thay đổi có lợi ích reliability cao và rủi ro được kiểm soát**.
+Change velocity during budget exhaustion does not necessarily drop to zero; it shifts focus toward **changes with high reliability benefit and controlled risk**.
 
-## 29. Thay đổi nhiều service: không nên khóa cả tổ chức bằng một SLO
+## 29. Multi-Service Changes: Never Lock Down the Whole Organization on One SLO
 
-Nếu Payments đang tiêu budget nghiêm trọng nhưng Docs Service có SLO khỏe, việc cấm mọi release toàn công ty có thể không cần thiết. Ngược lại, nếu nhiều service chia sẻ chung một deployment platform đang lỗi, phát hành bất kỳ service nào dùng platform đó đều có rủi ro.
+If Payments is burning budget severely while Docs Service has a healthy SLO, banning all company-wide releases may be unnecessary. Conversely, if multiple services share a malfunctioning deployment platform, releasing any service on that platform carries risk.
 
-Một policy theo **blast radius và dependency graph**:
-- Gắn SLO policy cho service hoặc user journey cụ thể.
-- Nếu dependency chung suy giảm, áp guardrail cho những service thực sự phụ thuộc.
-- Các thay đổi không ảnh hưởng đường lỗi có thể tiếp tục với bằng chứng phù hợp.
-- Đổi shared library, API Gateway, service mesh hoặc DB schema cần phạm vi review rộng hơn.
-- Không làm ngơ lỗi Journey SLO chỉ vì từng service SLO riêng còn đạt.
-- Khuyến khích service ownership nhưng duy trì incident coordination liên nhóm.
+A policy based on **blast radius and dependency graph**:
+- Tie SLO policies to specific services or user journeys.
+- When a shared dependency degrades, apply guardrails to services that actually depend on it.
+- Changes outside the failing path can proceed with appropriate evidence.
+- Changes to shared libraries, API Gateways, service meshes, or DB schemas require wider review scope.
+- Never ignore a Journey SLO breach simply because individual service SLOs still pass.
+- Encourage service ownership while maintaining cross-team incident coordination.
 
-Một change an toàn ở service A có thể vẫn tăng tải vào dependency B đang bão hòa; “A có budget khỏe” không đủ để bỏ đánh giá hệ thống.
+A safe change in service A can still add load to saturated dependency B; "A has a healthy budget" is insufficient reason to skip system-wide assessment.
 
-## 30. Rolling deploy, contract và budget
+## 30. Rolling Deploys, Contracts, and Budgets
 
-Independent deployment có ích cho velocity, nhưng môi trường thực có old/new service versions đồng thời:
+Independent deployment helps velocity, yet live environments run old and new service versions simultaneously:
 
 ```text
-Checkout v2 → Payment v1   (trong canary)
-Checkout v2 → Payment v2   (sau provider rollout)
-Checkout v1 → Payment v2   (khi rollback)
+Checkout v2 → Payment v1   (during canary)
+Checkout v2 → Payment v2   (after provider rollout)
+Checkout v1 → Payment v2   (during rollback)
 ```
 
-Nếu API/event contract không tương thích, chỉ một đợt rollout có thể tiêu nhiều budget trong vài phút. Vì vậy:
-- Contract tests nên chạy giữa các version được hỗ trợ.
-- Schema migration theo expand–migrate–contract.
-- Feature flag kiểm soát thời điểm phát ra field/enum mới.
-- Canary có đủ lưu lượng đại diện cho các consumer.
-- Rollback được kiểm tra với dữ liệu/event đã phát.
-- Release records ghi image digest, schema version và producer/consumer versions.
-- SLO monitoring phân theo deployment version/cohort khi có đủ cardinality budget.
+If API/event contracts are incompatible, a single rollout can burn massive budget in minutes. Therefore:
+- Run contract tests across supported versions.
+- Follow expand–migrate–contract for schema migrations.
+- Use feature flags to control when new fields/enums are emitted.
+- Ensure canaries receive representative consumer traffic.
+- Test rollbacks against already-emitted data/events.
+- Release records should capture image digests, schema versions, and producer/consumer versions.
+- Slice SLO monitoring by deployment version/cohort where cardinality budget permits.
 
-Đừng coi “một commit green” đồng nghĩa “an toàn deploy 100%”. CI chứng minh một số tính chất; error budget và canary giúp quan sát hành vi hệ thống thật.
+Do not equate "a green commit" with "100% safe to deploy." CI proves specific properties; error budgets and canaries observe live system behavior.
 
-## 31. Rủi ro đo lường: metric đẹp không có nghĩa hệ thống tốt
+## 31. Measurement Risks: Pretty Metrics Do Not Mean a Healthy System
 
-Một số anti-pattern làm số liệu mất giá trị:
+Anti-patterns that strip metrics of value:
 
-**Loại 5xx khỏi denominator:** số request ít hơn và tỷ lệ good có thể tăng giả tạo.
+**Excluding 5xx from the denominator:** fewer requests counted and artificially inflated good ratios.
 
-**Chỉ đo backend:** gateway hoặc DNS lỗi khiến client không tới được backend, SLI backend vẫn đẹp.
+**Measuring only the backend:** gateway or DNS failures prevent clients from reaching the backend while backend SLIs stay green.
 
-**Chỉ đo average latency:** p99 có thể tệ dù average tốt.
+**Measuring only average latency:** p99 can be terrible despite a good average.
 
-**Tính HTTP 200 là thành công tuyệt đối:** workflow chưa hoàn tất hoặc dữ liệu sai vẫn làm người dùng thất bại.
+**Treating HTTP 200 as unconditional success:** incomplete workflows or corrupted data still fail users.
 
-**Bỏ qua một tenant bị lỗi:** aggregation toàn hệ thống che nhóm nhỏ bị ảnh hưởng nghiêm trọng.
+**Ignoring a failing tenant:** global aggregation hides a severely impacted small cohort.
 
-**Chỉ báo budget remaining:** không thấy incident đang đốt budget rất nhanh.
+**Reporting only remaining budget:** misses an active incident burning budget rapidly.
 
-**Cấm release khi thiếu metrics mà không có phương án xử lý:** telemetry outage cần trạng thái “unknown” và quy trình ra quyết định có guardrail, không tự coi là good hay bad tùy tiện.
+**Halting releases on missing metrics without a fallback plan:** telemetry outages need an "unknown" state and a guardrailed decision process, not arbitrary classification as good or bad.
 
-**Đổi định nghĩa SLI sau incident để “lấy lại budget”:** phá lòng tin của chính sách. Nếu định nghĩa sai thật, cần versioning, ghi rõ thời điểm và điều chỉnh minh bạch.
+**Redefining SLIs post-incident to "reclaim budget":** erodes trust in policy. If a definition is genuinely flawed, version it, record the timestamp, and adjust transparently.
 
-**Dùng budget để xếp hạng cá nhân:** khuyến khích giấu incident và làm lệch phân loại lỗi.
+**Using budgets to rank individuals:** incentivizes hiding incidents and skewing error classification.
 
-Mục tiêu là đo trải nghiệm người dùng và điều chỉnh rủi ro, không tạo một bảng điểm đẹp.
+The goal is measuring user experience and steering risk, not crafting a flattering scorecard.
 
-## 32. Một mẫu SLO và error-budget policy bằng Markdown
+## 32. A Sample SLO and Error-Budget Policy in Markdown
 
 ```markdown
 # SLO: Checkout API
@@ -887,92 +887,92 @@ Mục tiêu là đo trải nghiệm người dùng và điều chỉnh rủi ro,
 Owner: Commerce Platform / Checkout
 Service: checkout-api
 SLI:
-  Good = eligible checkout request hoàn tất đúng hợp đồng
-         trong <= 2 giây
-  Bad  = timeout, 5xx, sai business outcome, hoặc chậm hơn 2 giây
+  Good = eligible checkout request completes per contract
+         within <= 2 seconds
+  Bad  = timeout, 5xx, wrong business outcome, or slower than 2 seconds
 Population:
-  Các checkout requests từ người dùng hợp lệ tại API edge
-  theo quy định, trừ invalid client requests được loại rõ ràng
-Target: 99,9%
+  Valid user checkout requests at the API edge
+  as defined, excluding clearly specified invalid client requests
+Target: 99.9%
 Window: rolling 30 days
-Error allowance: 0,1% eligible requests
+Error allowance: 0.1% eligible requests
 
 Alert policy:
-  Fast burn: 14,4 qua 1h AND 5m -> page
-  Slow burn: 6 qua 6h AND 30m -> page/ticket theo mức ảnh hưởng
+  Fast burn: 14.4 over 1h AND 5m -> page
+  Slow burn: 6 over 6h AND 30m -> page/ticket based on impact
 
 Release policy:
-  - Normal: SLO khỏe, không có burn alert nghiêm trọng
-  - Caution: budget giảm nhanh -> canary nhỏ + xem xét release
-  - Restricted: budget gần/cạn -> hoãn thay đổi rủi ro không thiết yếu
-  - Exceptions: urgent security/reliability fixes được review riêng
+  - Normal: healthy SLO, no severe burn alerts
+  - Caution: rapid budget drop -> smaller canary + release review
+  - Restricted: budget near/exhausted -> defer non-essential risky changes
+  - Exceptions: urgent security/reliability fixes reviewed separately
 
 Data sources:
   Edge request metrics
   Checkout workflow business metrics
   Distributed traces
 Runbook:
-  Link tới dashboard, canary stop và rollback procedure
+  Links to dashboard, canary halt, and rollback procedure
 ```
 
-Mẫu minh họa, cần bổ sung owner cụ thể, endpoint, query logic, evidence và version. **Dấu AND của alert cần phản ánh hai cửa sổ cùng vượt ngưỡng** và phù hợp traffic, không triển khai y nguyên khi chưa kiểm tra telemetry.
+This is an illustrative template; add specific owners, endpoints, query logic, evidence, and versioning. **The alert AND condition must reflect both windows crossing the threshold** and match actual traffic—do not deploy verbatim without validating telemetry.
 
-## 33. Bài tập thực hành
+## 33. Practice Exercises
 
-### Bài 1 — Tính ngân sách theo request
+### Exercise 1 — Request-Based Budget Calculation
 
-SLO = 99,9%, cửa sổ có 12.000.000 eligible requests và 7.200 bad requests. Tính allowed bad requests, phần budget đã tiêu, phần còn lại và giải thích vì sao trạng thái budget chưa đủ để kết luận nên rollout.
+SLO = 99.9%, window has 12,000,000 eligible requests and 7,200 bad requests. Calculate allowed bad requests, budget consumed, remaining budget, and explain why remaining budget alone is insufficient to approve a rollout.
 
-### Bài 2 — Tính theo thời gian
+### Exercise 2 — Time-Based Calculation
 
-SLO time-based 99,95% trong 30 ngày. Tính ngân sách downtime theo phút. Giải thích vì sao không thể chuyển trực tiếp số phút này thành số HTTP request lỗi nếu không biết traffic distribution.
+Time-based SLO of 99.95% over 30 days. Compute the downtime budget in minutes. Explain why these minutes cannot be converted directly into failed HTTP request counts without knowing traffic distribution.
 
-### Bài 3 — Burn rate
+### Exercise 3 — Burn Rate
 
-Với SLO 99,9%, error rate trong 1 giờ qua là 1,44%. Tính burn rate và ước lượng phần budget 30 ngày tiêu trong 1 giờ nếu traffic đều. Hãy so sánh với alert có cửa sổ ngắn 5 phút nhưng error rate đã trở lại bình thường.
+With a 99.9% SLO, the error rate over the past 1 hour is 1.44%. Compute the burn rate and estimate the fraction of the 30-day budget consumed in 1 hour under uniform traffic. Compare this with an alert where the 5-minute short window has already returned to normal.
 
-### Bài 4 — SLI đúng cho async
+### Exercise 4 — Accurate SLI for Async
 
-Shipment workflow nhận request và trả 202, sau đó consumer xử lý trong tối đa 2 phút. Định nghĩa good/bad events theo operation deadline, tránh tính 202 là hoàn tất nghiệp vụ. Nêu cách đo backlog age và late completion.
+A shipment workflow accepts requests returning 202, then a consumer processes them within at most 2 minutes. Define good/bad events around the operation deadline without counting 202 as business completion. Describe how to measure backlog age and late completions.
 
-### Bài 5 — Ra quyết định release
+### Exercise 5 — Making a Release Decision
 
-Checkout còn 8% budget, burn rate 6h là 7, Payments vừa có outage. Team đề xuất release refactor pricing lớn. Hãy đưa quyết định có điều kiện và nêu những bằng chứng cần xem trước canary.
+Checkout has 8% budget left, 6h burn rate is 7, and Payments recently had an outage. The team proposes releasing a major pricing refactor. Make a conditional decision and list the evidence needed before a canary.
 
-### Bài 6 — Ngoại lệ hợp lý
+### Exercise 6 — Reasonable Exception
 
-Budget đã âm nhưng certificate TLS của Gateway sẽ hết hạn trong hai ngày. Hãy lập kế hoạch staged certificate rotation, trust validation, canary, monitoring và owner thay vì hoãn mọi thay đổi.
+Budget is negative, yet Gateway's TLS certificate expires in two days. Draft a plan for staged certificate rotation, trust validation, canary, monitoring, and ownership rather than freezing all changes.
 
-### Bài 7 — Multi-service journey
+### Exercise 7 — Multi-Service Journey
 
-Gateway, Orders và Payments đều đạt SLO riêng nhưng checkout user journey không đạt. Nêu ít nhất ba nguyên nhân có thể xảy ra, thiết kế SLI ở edge và phân tích correlation giữa các service.
+Gateway, Orders, and Payments each meet their own SLOs, yet the checkout user journey misses its SLO. List at least three possible causes, design an edge SLI, and analyze cross-service correlation.
 
-### Bài 8 — Dashboard sai
+### Exercise 8 — Misleading Dashboard
 
-Một dashboard chỉ hiển thị uptime pod và HTTP 200 của Checkout backend. Người dùng vẫn báo không thể thanh toán. Hãy bổ sung các tín hiệu và điều kiện good event thực sự.
+A dashboard displays only pod uptime and Checkout backend HTTP 200s. Users still report being unable to pay. Add the signals and real good-event criteria needed.
 
-### Bài 9 — Canary giảm blast radius
+### Exercise 9 — Canary Reducing Blast Radius
 
-New deployment có thể gây tăng timeout ở 5% traffic. Thiết kế metric theo cohort, thời gian quan sát, tiêu chí rollback và cách tính bad events phát sinh từ canary trong budget chung.
+A new deployment might increase timeouts for 5% of traffic. Design cohort metrics, observation duration, rollback criteria, and how bad events from the canary count toward the shared budget.
 
-### Bài 10 — Chính sách tổ chức
+### Exercise 10 — Organizational Policy
 
-Viết policy ngắn cho 3 trạng thái normal/caution/restricted. Xác định owner, release exceptions, rollback authority, metrics tối thiểu và cơ chế review định kỳ không đổ lỗi.
+Write a brief policy covering normal/caution/restricted states. Specify owners, release exceptions, rollback authority, minimum metrics, and a blameless recurring review mechanism.
 
-## 34. Ghi nhớ
+## 34. Key Takeaways
 
-- **SLI đo chất lượng thực; SLO đặt mục tiêu; error budget đo khoảng sai lệch được chấp nhận trong cửa sổ.**
-- **Error budget giúp quyết định đánh đổi giữa đổi mới và reliability**, không phải giấy phép cố ý gây lỗi.
-- **Request-based và time-based budgets không hoán đổi tùy tiện**; luôn nêu denominator và cửa sổ đo.
-- **Burn rate là tốc độ tiêu budget, không phải số budget còn lại.** Phải xem cả hai để phản ứng kịp.
-- **Alert multi-window** giúp phân biệt incident đột ngột với lỗi kéo dài; cần điều chỉnh theo traffic và hành vi thực tế.
-- **Release policy phải được thống nhất trước incident** và có ngoại lệ rõ cho security/reliability fixes.
-- **Canary, feature flags, rollback và contract compatibility** giảm rủi ro mỗi thay đổi; không thay thế đúng đắn của business logic.
-- **SLO theo hành trình người dùng có thể khác SLO từng service**, nhất là khi có timeout bắc cầu và dependency chung.
-- **Mục tiêu không phải 100% uptime bằng mọi giá**, mà là mức chất lượng người dùng cần với tốc độ cải tiến bền vững.
-- **Dùng incident và budget review để học và đầu tư vào reliability**, không để trừng phạt cá nhân hay che giấu sự cố.
+- **SLIs measure actual quality; SLOs set targets; error budgets quantify acceptable deviation within a window.**
+- **Error budgets guide trade-offs between innovation and reliability**, not permission to intentionally break things.
+- **Request-based and time-based budgets are not arbitrarily interchangeable**; always state the denominator and measurement window.
+- **Burn rate is budget consumption speed, not remaining budget.** Track both to respond in time.
+- **Multi-window alerts** distinguish sudden outages from sustained degradation; tune to traffic and real behavior.
+- **Release policies must be agreed upon before incidents** with clear exceptions for security/reliability fixes.
+- **Canaries, feature flags, rollbacks, and contract compatibility** reduce per-change risk; they do not replace business-logic correctness.
+- **User-journey SLOs can differ from per-service SLOs**, especially with transitive timeouts and shared dependencies.
+- **The goal is not 100% uptime at any cost**, but the quality users need alongside sustainable delivery velocity.
+- **Use incidents and budget reviews to learn and invest in reliability**, never to punish individuals or conceal failures.
 
-### Tài liệu tham khảo
+### References
 
 - Google SRE Book — Service Level Objectives: https://sre.google/sre-book/service-level-objectives/
 - Google SRE Book — Embracing Risk: https://sre.google/sre-book/embracing-risk/
@@ -983,4 +983,4 @@ Viết policy ngắn cho 3 trạng thái normal/caution/restricted. Xác định
 - OpenTelemetry — Metrics: https://opentelemetry.io/docs/concepts/signals/metrics/
 - Kubernetes — Deployments: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
 
-Các công thức, ví dụ số và chính sách phát hành trong bài dùng để mô tả nguyên tắc. Khi áp dụng cần kiểm chứng SLI specification, traffic distribution, PromQL/query semantics và nhu cầu vận hành của hệ thống thực tế trước khi dùng làm production gate.
+The formulas, numeric examples, and release policies in this lesson illustrate principles. Before applying them as production gates, validate the SLI specification, traffic distribution, PromQL/query semantics, and operational needs of the actual system.

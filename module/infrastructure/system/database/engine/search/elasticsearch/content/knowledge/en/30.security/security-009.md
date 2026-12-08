@@ -1,65 +1,65 @@
-# Che dữ liệu nhạy cảm, retention và yêu cầu tuân thủ
+# Sensitive Data Masking, Retention, and Compliance Requirements
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, Elasticsearch có thể lưu log, metric, event, hồ sơ khách hàng, nội dung hỗ trợ và dữ liệu nghiệp vụ. Nhiều document chứa thông tin nhận dạng cá nhân (PII), dữ liệu tài chính, định danh tài khoản, địa chỉ mạng hoặc bí mật vận hành. Những dữ liệu này cần được thu thập có mục đích, bảo vệ theo vai trò, lưu trong khoảng thời gian phù hợp và xóa khi hết nhu cầu hợp lệ.
+In the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, Elasticsearch can store logs, metrics, events, customer profiles, support contents, and business data. Many documents contain personally identifiable information (PII), financial records, account identifiers, network addresses, or operational secrets. Such data must be collected purposefully, protected by role, retained for an appropriate period, and deleted once a valid need expires.
 
-Ba nhóm kỹ thuật thường bị nhầm lẫn:
+Three groups of techniques are often confused:
 
-- **Che/loại bỏ dữ liệu khi ingest**: biến đổi hoặc xóa giá trị nhạy cảm trước khi document được index. Ví dụ `redact`, `remove` hoặc tokenization ở tầng ứng dụng.
-- **Giới hạn quyền đọc**: Field-level security (FLS) và document-level security (DLS) giới hạn field/document mà một role được đọc.
-- **Retention và deletion**: Index Lifecycle Management (ILM), data stream lifecycle và Snapshot Lifecycle Management (SLM) quản lý thời gian lưu index, data stream và snapshot.
+- **Data redaction/removal at ingest**: transforming or deleting sensitive values before a document is indexed. Examples include `redact`, `remove`, or application-layer tokenization.
+- **Read access restrictions**: Field-level security (FLS) and document-level security (DLS) limit which fields/documents a role can read.
+- **Retention and deletion**: Index Lifecycle Management (ILM), data stream lifecycles, and Snapshot Lifecycle Management (SLM) govern how long indices, data streams, and snapshots are kept.
 
-Các lớp này bổ trợ cho nhau. Một role không được đọc field không có nghĩa field đó đã bị xóa khỏi `_source`; một index đã bị xóa không có nghĩa mọi snapshot hoặc bản export cũng biến mất; một pipeline redact không thay thế việc giới hạn quyền truy cập và mã hóa dữ liệu.
+These layers complement one another. A role unable to read a field does not mean the field was removed from `_source`; deleting an index does not mean every snapshot or export disappeared; a redaction pipeline does not replace access restrictions and data encryption.
 
-Bài học dùng một hệ thống hỗ trợ khách hàng làm ví dụ. Event đầu vào có thể chứa email, IP và nội dung ticket. Hệ thống cần giữ thông tin đủ để phân tích sự cố, nhưng chỉ một nhóm nhỏ được đọc danh tính khách hàng. Log được lưu theo thời hạn xác định, còn snapshot và audit logs có retention riêng.
+This lesson uses a customer support system as an example. Incoming events may contain emails, IPs, and ticket text. The system must keep enough information for incident analysis, while only a small group can read customer identities. Logs are kept for a fixed timeframe, whereas snapshots and audit logs have separate retentions.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân loại dữ liệu nhạy cảm và xác định trường nào thật sự cần lưu.
-2. Phân biệt redaction, masking, tokenization, pseudonymization, encryption và FLS/DLS.
-3. Xây dựng ingest pipeline để redact dữ liệu trong trường văn bản và loại bỏ field không cần thiết.
-4. Kiểm tra pipeline bằng Simulate API trước khi đưa vào index template.
-5. Tạo role chỉ đọc với FLS/DLS và kiểm tra nguy cơ quyền từ nhiều role bị mở rộng.
-6. Thiết lập retention cho index/data stream bằng ILM hoặc data stream lifecycle.
-7. Quản lý snapshot retention độc lập với index retention.
-8. Xử lý yêu cầu xóa dữ liệu và kiểm tra các bản sao còn lại.
-9. Bảo vệ dữ liệu bằng least privilege, TLS, encryption at rest, keystore và audit logging.
-10. Lập checklist kỹ thuật để hỗ trợ quy trình tuân thủ và kiểm toán.
+1. Classify sensitive data and identify which fields truly need to be stored.
+2. Distinguish redaction, masking, tokenization, pseudonymization, encryption, and FLS/DLS.
+3. Build an ingest pipeline to redact sensitive text fields and remove unnecessary fields.
+4. Test pipelines with the Simulate API before attaching them to index templates.
+5. Create read-only roles with FLS/DLS and check the risk of broad permissions from multiple roles.
+6. Configure retention for indices/data streams using ILM or data stream lifecycles.
+7. Manage snapshot retention independently from index retention.
+8. Handle deletion requests and verify remaining copies.
+9. Protect data with least privilege, TLS, encryption at rest, keystore, and audit logging.
+10. Prepare a technical checklist supporting compliance and auditing processes.
 
-## 2. Phân loại dữ liệu trước khi index
+## 2. Classifying Data Before Indexing
 
-### 2.1. Xác định nhóm dữ liệu
+### 2.1. Identifying Data Categories
 
-Không nên bắt đầu bằng cách bật một processor cho mọi field. Trước hết, lập data inventory và xác định mục đích sử dụng:
+Do not start by enabling a processor on every field. First, create a data inventory and define intended uses:
 
-| Nhóm | Ví dụ | Rủi ro | Cách xử lý thường gặp |
+| Category | Examples | Risk | Common Handling |
 | --- | --- | --- | --- |
-| Định danh trực tiếp | Họ tên, email, số điện thoại, số giấy tờ | Nhận diện một cá nhân | Không thu thập nếu không cần; redact, remove hoặc lưu trong index giới hạn quyền. |
-| Định danh gián tiếp | IP, device ID, session ID, vị trí | Có thể liên kết với người dùng hoặc thiết bị | Giảm độ chi tiết, rút ngắn retention hoặc pseudonymize. |
-| Dữ liệu nghiệp vụ | Ticket ID, trạng thái đơn, loại lỗi | Có thể tiết lộ hoạt động của khách hàng | Giới hạn theo tenant/nhóm và mục đích. |
-| Bí mật xác thực | Password, token, API key, session secret | Có thể cấp quyền truy cập hệ thống | Không index; loại bỏ khỏi log và lưu trong secret manager/keystore. |
-| Dữ liệu tài chính/sức khỏe | Số tài khoản, giao dịch, hồ sơ sức khỏe | Tác động lớn nếu bị lộ | Tách vùng dữ liệu, mã hóa, kiểm soát truy cập chặt và retention rõ ràng. |
-| Dữ liệu vận hành | Stack trace, request body, audit event | Có thể vô tình chứa PII hoặc secret | Scrub trước khi index; giới hạn người đọc và retention riêng. |
+| Direct identifiers | Full name, email, phone number, ID numbers | Identifies an individual | Do not collect if unnecessary; redact, remove, or store in access-restricted indices. |
+| Indirect identifiers | IP, device ID, session ID, location | Can be linked to a user or device | Reduce granularity, shorten retention, or pseudonymize. |
+| Business data | Ticket ID, order status, error type | Can reveal customer activity | Scope by tenant/group and purpose. |
+| Authentication secrets | Passwords, tokens, API keys, session secrets | Can grant system access | Never index; strip from logs and store in secret managers/keystores. |
+| Financial/health data | Account numbers, transactions, medical records | Severe impact if leaked | Isolate data zones, encrypt, enforce strict access control and clear retention. |
+| Operational data | Stack traces, request bodies, audit events | May accidentally contain PII or secrets | Scrub before indexing; restrict readers and set separate retention. |
 
-Một field có thể thuộc nhiều nhóm. Ví dụ IP vừa là dữ liệu kỹ thuật vừa có thể là dữ liệu cá nhân trong bối cảnh cụ thể. Việc phân loại phải dựa vào mục đích, khả năng liên kết và chính sách của tổ chức.
+A single field can belong to multiple categories. For instance, an IP is both technical data and potentially personal data in specific contexts. Classification must reflect purpose, linkability, and organizational policy.
 
-### 2.2. Data minimization
+### 2.2. Data Minimization
 
-Chỉ index dữ liệu cần cho truy vấn, vận hành hoặc bằng chứng được phê duyệt:
+Index only data required for queries, operations, or approved evidence:
 
-- Không ghi password, bearer token, API key, cookie hoặc private key vào document.
-- Tránh lưu toàn bộ request/response body nếu chỉ cần status, latency và route.
-- Không nhân bản field nhạy cảm vào `message`, `event.original`, `labels`, `metadata` hoặc field debug khác.
-- Nếu chỉ cần đối chiếu khách hàng, cân nhắc dùng `customer_ref` thay cho email/phone.
-- Tách dữ liệu nhận dạng khỏi dữ liệu phân tích nếu hai nhóm người dùng có quyền khác nhau.
-- Xác định chủ sở hữu dữ liệu, mục đích, nguồn, nơi lưu, thời hạn và quy trình xóa.
+- Never index passwords, bearer tokens, API keys, cookies, or private keys into documents.
+- Avoid storing entire request/response bodies if only status, latency, and route are needed.
+- Never duplicate sensitive fields into `message`, `event.original`, `labels`, `metadata`, or debug fields.
+- If only customer correlation is needed, consider using `customer_ref` instead of email/phone.
+- Separate identifying data from analytics data if two user groups hold different permissions.
+- Define data owner, purpose, source, storage location, retention, and deletion process.
 
-Không coi việc đặt tên field là `private`, `hidden` hoặc `secret` như một biện pháp bảo mật. Elasticsearch không tự hiểu ý nghĩa nhạy cảm của tên field.
+Never treat naming a field `private`, `hidden`, or `secret` as a security measure. Elasticsearch does not infer sensitivity from field names.
 
-### 2.3. Thiết kế hai vùng dữ liệu
+### 2.3. Designing a Two-Zone Data Layout
 
-Một thiết kế thường hữu ích là tách vùng raw có quyền truy cập rất hạn chế khỏi vùng analytics đã được làm sạch:
+A useful pattern separates a tightly restricted raw zone from a sanitized analytics zone:
 
 ```mermaid
 flowchart LR
@@ -73,43 +73,43 @@ flowchart LR
     E --> I["Shorter, separately approved retention"]
 ```
 
-Nếu nghiệp vụ bắt buộc giữ raw payload, cần xác định rõ ai được đọc, vì sao cần, lưu bao lâu và có thể xóa theo subject/tenant như thế nào. Không tạo raw index chỉ để phòng trường hợp tương lai có thể cần.
+If business requirements mandate keeping raw payloads, explicitly define who can read them, why they are needed, how long they are kept, and how they can be deleted by subject/tenant. Never create a raw index merely "in case it might be useful someday."
 
-## 3. Phân biệt các kỹ thuật che dữ liệu
+## 3. Distinguishing Data Masking Techniques
 
-| Kỹ thuật | Kết quả | Có thể khôi phục giá trị gốc? | Vai trò trong Elasticsearch |
+| Technique | Result | Can Original Value Be Recovered? | Role in Elasticsearch |
 | --- | --- | --- | --- |
-| Redaction | Thay phần nhạy cảm bằng placeholder, ví dụ `<EMAIL>` | Không từ giá trị đã redact | Ingest `redact` processor cho nội dung chuỗi. |
-| Masking hiển thị | Ví dụ chỉ hiện bốn số cuối của số thẻ | Giá trị gốc vẫn tồn tại ở nơi khác | Thường thực hiện ở ứng dụng hoặc pipeline tạo field hiển thị. |
-| Tokenization | Thay giá trị bằng token ngẫu nhiên/ổn định | Có nếu có vault/bảng ánh xạ được bảo vệ | Thường làm ở ứng dụng hoặc dịch vụ tokenization trước khi index. |
-| Pseudonymization | Thay định danh bằng mã giả, có thể liên kết giữa các event | Có thể liên kết lại nếu còn key hoặc thông tin bổ trợ | Tạo field như `customer_ref`; kiểm soát key/mapping ngoài index phân tích. |
-| Anonymization | Biến đổi để không còn nhận diện cá nhân hợp lý | Không nên có khả năng khôi phục thực tế | Cần đánh giá nguy cơ tái nhận dạng; không chỉ đổi tên field. |
-| Encryption | Biến giá trị thành ciphertext | Có, khi có key | Bảo vệ dữ liệu lưu trữ/truyền; mã hóa field ở ứng dụng làm giảm khả năng search trực tiếp. |
-| FLS/DLS | Ẩn field/document khỏi một role khi đọc | Dữ liệu gốc vẫn nằm trong index | Role-based read access, không phải biến đổi dữ liệu. |
+| Redaction | Replaces sensitive parts with placeholders, e.g., `<EMAIL>` | Not from the redacted value | Ingest `redact` processor for string content. |
+| Display masking | E.g., showing only the last four card digits | Original value still exists elsewhere | Usually done in applications or pipelines creating display fields. |
+| Tokenization | Replaces values with random/stable tokens | Yes, if a protected vault/mapping table exists | Usually done in applications or tokenization services before indexing. |
+| Pseudonymization | Replaces identifiers with pseudonyms linkable across events | Can re-link if keys or auxiliary data remain | Creates fields like `customer_ref`; keep keys/mappings outside analytics indices. |
+| Anonymization | Transforms data so individuals are no longer reasonably identifiable | Should have no practical re-identification path | Requires assessing re-identification risk; not merely renaming fields. |
+| Encryption | Converts values to ciphertext | Yes, with the key | Protects stored/transmitted data; app-level field encryption reduces direct searchability. |
+| FLS/DLS | Hides fields/documents from a role during reads | Original data remains in the index | Role-based read access, not data transformation. |
 
-Hash đơn giản không mặc nhiên là anonymization. Email hoặc số điện thoại có không gian giá trị nhỏ có thể bị dò bằng dictionary attack. Nếu cần token ổn định để join, ưu tiên HMAC với secret key được quản lý ngoài document; không lưu key trong `_source`, script params công khai hoặc log. Token có thể liên kết nhiều hoạt động nên vẫn có thể là dữ liệu cá nhân theo bối cảnh.
+Plain hashing is not automatically anonymization. Email addresses or phone numbers have small value spaces susceptible to dictionary attacks. When stable tokens are needed for joins, prefer HMAC with a secret key managed outside documents; never store keys inside `_source`, public script parameters, or logs. Tokens that link multiple activities may still constitute personal data depending on context.
 
-Masking chỉ ở UI không ngăn người dùng truy vấn trực tiếp Elasticsearch. Ngược lại, FLS chỉ giới hạn dữ liệu đọc qua quyền Elasticsearch, không biến `_source` thành dữ liệu đã xóa.
+UI-only masking does not stop users from querying Elasticsearch directly. Conversely, FLS only restricts reads through Elasticsearch permissions and does not erase data from `_source`.
 
-## 4. Redact dữ liệu ngay lúc ingest
+## 4. Redacting Data at Ingest Time
 
-### 4.1. Redact processor hoạt động thế nào?
+### 4.1. How Does the Redact Processor Work?
 
-Redact processor dùng Grok rules để tìm nội dung phù hợp trong một field kiểu chuỗi và thay phần khớp bằng placeholder. Ví dụ email có thể thành `<EMAILADDRESS>` và IP thành `<IP>`. Processor thay mọi lần xuất hiện của pattern đã khớp trong field được chỉ định.
+The redact processor uses Grok rules to find matching content in a string field and replace matched substrings with placeholders. For instance, an email can become `<EMAILADDRESS>` and an IP `<IP>`. The processor replaces every occurrence matching the configured pattern in the specified field.
 
-Các giới hạn cần hiểu:
+Key limitations to understand:
 
-- Processor xử lý field chuỗi được chỉ định; không tự quét mọi field trong document.
-- Pattern chỉ nhận diện những dạng dữ liệu đã được mô tả. Một regex/Grok pattern không thể bảo đảm nhận diện mọi cách viết email, số điện thoại hoặc định danh.
-- Nội dung trong field khác, nested object, attachment hoặc bản sao `event.original` vẫn có thể chứa giá trị gốc.
-- Redact processor là tính năng thương mại và cần license phù hợp.
-- `skip_if_unlicensed: true` khiến processor bỏ qua redact khi license không đủ. Không dùng tùy chọn này nếu chính sách yêu cầu phải redact trước khi index.
+- The processor acts on specified string fields; it does not automatically scan every field in a document.
+- Patterns match only described shapes. A regex/Grok pattern cannot guarantee catching every possible formatting of emails, phone numbers, or identifiers.
+- Content in other fields, nested objects, attachments, or copies in `event.original` may still contain original values.
+- The redact processor is a commercial feature requiring an appropriate license.
+- `skip_if_unlicensed: true` makes the processor skip redaction when the license is insufficient. Never use this option if policy mandates redaction before indexing.
 
-Với dữ liệu cấu trúc như `customer.email`, thường nên remove field hoặc tokenization ở tầng ứng dụng. Redact phù hợp hơn với nội dung tự do như `message`, `comment` hoặc `request_summary`.
+For structured data like `customer.email`, removing the field or tokenizing at the application layer is usually preferable. Redact fits unstructured text better, such as `message`, `comment`, or `request_summary`.
 
-### 4.2. Mô phỏng pipeline trước khi lưu
+### 4.2. Simulating the Pipeline Before Saving
 
-Ví dụ ticket chứa email và IP trong message. Pipeline thay các pattern đó bằng placeholder, loại email có cấu trúc khỏi document và ghi phiên bản chính sách đã áp dụng:
+Example ticket containing an email and IP inside message. The pipeline replaces those patterns with placeholders, removes the structured email from the document, and records the applied policy version:
 
 ```http
 POST /_ingest/pipeline/_simulate?verbose=true
@@ -163,7 +163,7 @@ POST /_ingest/pipeline/_simulate?verbose=true
 }
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```json
 {
@@ -177,13 +177,13 @@ Kết quả mong đợi:
 }
 ```
 
-Tên placeholder có thể khác tùy pattern và version. Hãy kiểm tra output thực tế của cluster. Điểm cần xác nhận là email/IP đã biến mất ở tất cả field được đưa qua pipeline và không còn bản sao raw trong document.
+Placeholder names may vary by pattern and version. Verify your cluster's actual output. The key check is that email/IP disappeared across all fields passed through the pipeline and no raw copy remains in the document.
 
-Vì redact processor cần license phù hợp, hãy kiểm tra entitlement của môi trường trước khi triển khai. Mặc định processor lỗi nếu license không đủ; giữ hành vi fail-closed khi không được phép index dữ liệu chưa redact. Nếu không có license, thực hiện redaction ở ứng dụng hoặc một dịch vụ ingest được kiểm soát và test tương đương trước khi gửi dữ liệu vào Elasticsearch.
+Because the redact processor requires an appropriate license, check your environment's entitlement before deploying. By default, the processor fails if unlicensed; keep this fail-closed behavior when unredacted data must not be indexed. If unlicensed, perform redaction in the application or a controlled ingestion service with equivalent testing before sending data to Elasticsearch.
 
-### 4.3. Lưu pipeline và gắn vào index template
+### 4.3. Saving the Pipeline and Attaching It to an Index Template
 
-Sau khi simulation đạt yêu cầu, lưu pipeline:
+Once simulation meets requirements, save the pipeline:
 
 ```http
 PUT /_ingest/pipeline/support-pii-redaction-v1
@@ -221,7 +221,7 @@ PUT /_ingest/pipeline/support-pii-redaction-v1
 }
 ```
 
-Gắn pipeline làm default pipeline của data stream qua index template:
+Attach the pipeline as the data stream's default pipeline via an index template:
 
 ```http
 PUT /_index_template/support-events-template
@@ -265,38 +265,38 @@ PUT /_index_template/support-events-template
 }
 ```
 
-Tạo data stream mới sau khi template đã được lưu:
+Create the new data stream after saving the template:
 
 ```http
 PUT /_data_stream/logs-support-events-prod
 ```
 
-Đọc lại template và pipeline để xác nhận tên tham chiếu đúng. Khi gửi document vào data stream, default pipeline sẽ được áp dụng trước khi document được index.
+Read back the template and pipeline to verify matching reference names. When indexing documents into the data stream, the default pipeline executes before documents are indexed.
 
-### 4.4. Tránh những đường lọt dữ liệu
+### 4.4. Avoiding Data Leakage Paths
 
-Kiểm tra các bản sao thường bị bỏ quên:
+Inspect commonly overlooked copies:
 
-- `event.original`, `message`, `error.stack_trace` hoặc raw request body.
-- Nested fields như `customer.email`, `customer.phone`, `user.name`.
-- Fields do enrich hoặc script processor thêm vào.
-- Failure store, dead-letter index và retry queue.
-- Audit log, application log, APM payload và snapshot.
-- Các data stream/indices cũ được tạo trước khi template có pipeline.
+- `event.original`, `message`, `error.stack_trace`, or raw request bodies.
+- Nested fields such as `customer.email`, `customer.phone`, `user.name`.
+- Fields added by enrich or script processors.
+- Failure stores, dead-letter indices, and retry queues.
+- Audit logs, application logs, APM payloads, and snapshots.
+- Older data streams/indices created before the template included the pipeline.
 
-Nếu pipeline chỉ redact `message` nhưng `event.original` vẫn chứa toàn bộ message gốc, dữ liệu vẫn có thể bị lộ qua field còn lại.
+If the pipeline redacts `message` while `event.original` retains the full original message, sensitive data can still leak through the remaining field.
 
-### 4.5. Kiểm thử hồi quy
+### 4.5. Regression Testing
 
-Tạo fixture cho email viết thường/hoa, IP IPv4/IPv6, nhiều lần xuất hiện, field thiếu/null, message có Unicode, chuỗi không khớp pattern và dữ liệu cấu trúc ở nested object. So sánh `_source` sau pipeline với expected output.
+Create test fixtures for uppercase/lowercase emails, IPv4/IPv6 addresses, multiple occurrences, missing/null fields, Unicode messages, non-matching strings, and structured data in nested objects. Compare `_source` after pipeline execution against expected outputs.
 
-Không dùng một pattern mẫu làm bằng chứng rằng toàn bộ PII đã được loại bỏ. Cần kiểm thử theo định dạng dữ liệu thực tế và rà soát các field mới khi upstream thay đổi schema.
+Do not treat one sample pattern as proof that all PII has been stripped. Test realistic data formats and re-check newly added fields whenever upstream schemas change.
 
-## 5. Giới hạn quyền đọc bằng FLS và DLS
+## 5. Limiting Read Access with FLS and DLS
 
-### 5.1. Field-level security
+### 5.1. Field-Level Security
 
-FLS cho phép role chỉ đọc các field đã được cấp. Ví dụ nhân viên phân tích có thể đọc ticket ID, thời gian, trạng thái và message đã redact, nhưng không được đọc email hoặc số điện thoại.
+FLS permits a role to read only granted fields. For instance, analysts can read ticket ID, timestamp, status, and the redacted message, but not email or phone numbers.
 
 ```http
 POST /_security/role/support_analyst_read
@@ -324,7 +324,7 @@ POST /_security/role/support_analyst_read
 }
 ```
 
-Role chỉ cho phép đọc những field được liệt kê. Nếu cần loại một field khỏi tập được cấp rộng, có thể dùng `except`:
+This role allows reading only the listed fields. To exclude specific fields from a broad grant, use `except`:
 
 ```json
 {
@@ -341,11 +341,11 @@ Role chỉ cho phép đọc những field được liệt kê. Nếu cần loạ
 }
 ```
 
-Để hạn chế cả field và multi-fields, phải loại field gốc và wildcard của multi-fields. Ví dụ loại `customer.email` và `customer.email.*` nếu mapping có multi-fields. Không đặt FLS trên alias field; hãy bảo vệ tên field cụ thể.
+To restrict both a field and its multi-fields, exclude both the base field and a wildcard for its multi-fields. For example, exclude `customer.email` and `customer.email.*` if the mapping defines multi-fields. Do not apply FLS to alias fields; protect concrete field names.
 
-### 5.2. Document-level security
+### 5.2. Document-Level Security
 
-DLS giới hạn document mà role được đọc bằng một Query DSL filter. Ví dụ nhân viên chỉ xem ticket của tenant `tenant-42`:
+DLS limits which documents a role can read using a Query DSL filter. For example, staff may view only tickets for tenant `tenant-42`:
 
 ```http
 POST /_security/role/tenant_42_support_read
@@ -378,58 +378,58 @@ POST /_security/role/tenant_42_support_read
 }
 ```
 
-Role này kết hợp DLS và FLS: document phải thuộc tenant được phép và chỉ các field đã grant mới được trả về qua document-based read APIs.
+This role combines DLS and FLS: documents must belong to the allowed tenant and only granted fields are returned through document-based read APIs.
 
-### 5.3. Những giới hạn phải kiểm tra
+### 5.3. Limitations That Must Be Checked
 
-- FLS/DLS được thiết kế cho tài khoản có quyền đọc. Không dùng role có FLS/DLS để thực hiện write operations.
-- Nếu role khác cấp quyền rộng trên cùng index mà không có FLS/DLS, quyền tổng hợp có thể rộng hơn dự kiến.
-- Nếu bỏ qua `field_security`, role mặc định có thể đọc tất cả field; nếu bỏ qua DLS `query`, role có thể đọc tất cả document được index privilege cho phép.
-- Nhiều role được kết hợp theo hướng hợp quyền: FLS là union các field được cấp; DLS là OR các query. Một role không có giới hạn tương ứng có thể làm mất hiệu lực giới hạn từ role khác.
-- DLS không ngăn mọi suy luận từ aggregation/statistics. Người dùng có thể học được thông tin tổng hợp về document không được phép đọc.
-- Field multi-fields được lưu như field độc lập; loại field cha không tự động loại các multi-fields.
-- DLS/FLS không phải masking vật lý. Giá trị gốc vẫn tồn tại trong index và có thể được đọc bởi role có quyền rộng hơn.
+- FLS/DLS is designed for read-only accounts. Never use roles with FLS/DLS to execute write operations.
+- If another role grants broad access on the same index without FLS/DLS, combined effective permissions can exceed intended limits.
+- Omitting `field_security` allows reading all fields by default; omitting DLS `query` allows reading all documents permitted by index privileges.
+- Multiple roles combine additively: FLS is the union of granted fields; DLS is the OR of queries. An unrestricted role can nullify restrictions from another role.
+- DLS does not block all inference from aggregations/statistics. Users might learn aggregate details about documents they cannot read directly.
+- Multi-fields are stored as independent fields; excluding a parent field does not automatically exclude its multi-fields.
+- DLS/FLS is not physical masking. Original values remain in the index and can be read by roles with broader privileges.
 
-Nếu cần phân vùng tenant hoặc dữ liệu có yêu cầu cô lập mạnh, cân nhắc tách index/data stream hoặc cluster theo ranh giới bảo mật thay vì phụ thuộc hoàn toàn vào DLS/FLS. Kiểm tra toàn bộ role của user, API keys và service accounts trước khi cấp quyền production.
+For multi-tenant partitioning or data requiring strict isolation, consider separating indices/data streams or clusters along security boundaries rather than relying entirely on DLS/FLS. Review all roles across users, API keys, and service accounts before granting production access.
 
-### 5.4. Kiểm thử quyền bằng từng principal
+### 5.4. Testing Permissions per Principal
 
-Sau khi tạo role, gán role cho user/service account theo quy trình quản lý identity của tổ chức. Đăng nhập bằng đúng principal đó và kiểm tra:
+After creating roles, assign them to a user/service account via your organization's identity management process. Authenticate as that exact principal and verify:
 
-1. Search document thuộc tenant được cấp.
-2. Search document thuộc tenant khác; không được trả về.
-3. GET document và `_source` không hiển thị field bị hạn chế.
-4. Aggregation không làm lộ số lượng/term nhạy cảm ngoài phạm vi.
-5. User không thể dùng update/bulk write trên index có FLS/DLS.
-6. Không có role thứ hai cấp `read` rộng hơn làm vô hiệu giới hạn.
+1. Searching documents belonging to the allowed tenant.
+2. Searching documents belonging to another tenant returns nothing.
+3. GET documents and `_source` omit restricted fields.
+4. Aggregations do not leak out-of-scope sensitive counts or terms.
+5. The user cannot perform update/bulk writes on FLS/DLS-protected indices.
+6. No second role grants broader `read` access that negates restrictions.
 
-Không xác minh bằng tài khoản `superuser`, vì tài khoản đó không đại diện cho quyền thực tế của analyst.
+Never verify using the `superuser` account, as it does not reflect the analyst's actual permissions.
 
-## 6. Thiết kế retention cho index và data stream
+## 6. Designing Retention for Indices and Data Streams
 
-### 6.1. Lập retention schedule
+### 6.1. Defining a Retention Schedule
 
-Retention phải xuất phát từ mục đích sử dụng, yêu cầu hợp đồng, chính sách nội bộ và quy định áp dụng. Không có một thời hạn chung phù hợp cho mọi index:
+Retention should stem from purpose, contractual obligations, internal policies, and applicable regulations. No single duration fits every index:
 
-| Loại dữ liệu | Mục đích | Quyết định retention cần có |
+| Data Type | Purpose | Retention Decision Needed |
 | --- | --- | --- |
-| Security/authentication events | Điều tra truy cập và sự cố | Thời gian đủ cho detection, investigation và audit. |
-| Application logs | Debug và reliability | Giữ đủ cho vận hành; redact PII trước khi lưu. |
-| Customer support events | Theo dõi ticket và chất lượng dịch vụ | Theo vòng đời ticket/hợp đồng; tách raw identity nếu cần. |
-| Financial/audit records | Bằng chứng giao dịch và kiểm toán | Theo yêu cầu pháp lý/hợp đồng được xác nhận bởi bộ phận phụ trách. |
-| Metrics | Phân tích xu hướng | Có thể downsample dữ liệu cũ trước khi xóa. |
-| Failure store / dead-letter | Điều tra ingest lỗi | Retention riêng, thường ngắn hơn dữ liệu đã ingest thành công. |
-| Snapshots | Disaster recovery | Retention riêng với index; phải tính đến dữ liệu nhạy cảm còn trong backup. |
+| Security/authentication events | Access and incident investigation | Long enough for detection, investigation, and audits. |
+| Application logs | Debugging and reliability | Keep long enough for operations; redact PII before storing. |
+| Customer support events | Ticket tracking and service quality | Aligned with ticket/contract lifecycle; separate raw identities if needed. |
+| Financial/audit records | Transaction and audit evidence | Per legal/contractual requirements confirmed by relevant teams. |
+| Metrics | Trend analysis | Can downsample older data before deletion. |
+| Failure stores / dead-letter | Investigate failed ingestion | Separate retention, usually shorter than successfully ingested data. |
+| Snapshots | Disaster recovery | Separate retention from indices; account for sensitive data remaining in backups. |
 
-Mỗi policy cần ghi rõ data owner, purpose, retention start point, thời hạn, ngoại lệ legal hold, người có quyền xóa, snapshot policy và bằng chứng sau khi xóa.
+Each policy should document data owner, purpose, retention start point, duration, legal hold exceptions, deletion authority, snapshot policy, and post-deletion verification evidence.
 
-### 6.2. ILM cho index và data stream
+### 6.2. ILM for Indices and Data Streams
 
-Index Lifecycle Management tự động rollover, chuyển phase và xóa index cũ. Với data stream, ILM quản lý các backing indices theo policy gắn trong index template.
+Index Lifecycle Management automates rollovers, phase transitions, and deletion of old indices. For data streams, ILM manages backing indices according to the policy attached in the index template.
 
-ILM có trên versioned Elastic Stack nhưng không có trong Elasticsearch Serverless. Với Serverless, dùng data stream lifecycle hoặc cơ chế data lifecycle được deployment hỗ trợ.
+ILM exists in versioned Elastic Stack, not in Elasticsearch Serverless. On Serverless, use data stream lifecycles or the lifecycle mechanism supported by the deployment.
 
-Ví dụ policy giữ security/support events trong 365 ngày sau rollover:
+Example policy retaining security/support events for 365 days after rollover:
 
 ```http
 PUT /_ilm/policy/support-events-365d
@@ -455,7 +455,7 @@ PUT /_ilm/policy/support-events-365d
 }
 ```
 
-Trong index template của data stream, thêm ILM policy vào settings:
+In the data stream's index template, include the ILM policy in settings:
 
 ```json
 {
@@ -466,26 +466,26 @@ Trong index template của data stream, thêm ILM policy vào settings:
 }
 ```
 
-Đoạn trên là phần settings cần có trong template đã tạo ở mục 4.3; khi cập nhật index template, gửi lại toàn bộ template definition gồm index pattern, data_stream, mappings và settings. Tên policy phải khớp với policy đã tạo.
+The snippet above shows the settings section needed in the template created in section 4.3; when updating an index template, resubmit the full template definition including index patterns, data_stream, mappings, and settings. Policy names must match the created policy.
 
-Kiểm tra policy và trạng thái từng backing index:
+Inspect policy and backing index status:
 
 ```http
 GET /_ilm/policy/support-events-365d
 GET /logs-support-events-prod/_ilm/explain
 ```
 
-Điểm cần lưu ý:
+Important notes:
 
-- Với policy có rollover, `min_age` của phase sau hot được tính từ thời điểm rollover, không đơn giản từ thời điểm index được tạo.
-- Index chưa rollover có thể có age tính từ creation date.
-- ILM chạy theo chu kỳ nền; đến tuổi retention không có nghĩa index bị xóa đúng tại giây đó.
-- Policy chỉ có hiệu lực trên index/data stream đã được gắn policy qua index template hoặc settings.
-- Kiểm tra trạng thái ILM và lỗi action; đừng giả định policy đã áp dụng chỉ vì API PUT policy trả thành công.
+- In policies with rollover, `min_age` of phases after hot is measured from rollover time, not simply index creation time.
+- Indices that have not rolled over can have age measured from creation date.
+- ILM executes on a background interval; reaching retention age does not mean indices are deleted at that exact second.
+- Policies take effect only on indices/data streams attached via index templates or settings.
+- Inspect ILM state and action errors; do not assume a policy is active merely because PUT policy succeeded.
 
-### 6.3. Data stream lifecycle
+### 6.3. Data Stream Lifecycle
 
-Data stream lifecycle là cơ chế đơn giản hơn cho data streams, tập trung vào rollover và retention; không dùng để quản lý index độc lập. Có thể đặt retention cho data stream hiện có:
+Data stream lifecycle is a simpler mechanism for data streams focused on rollover and retention; it does not manage standalone indices. You can configure retention on an existing data stream:
 
 ```http
 PUT /_data_stream/logs-support-events-prod/_lifecycle
@@ -496,11 +496,11 @@ PUT /_data_stream/logs-support-events-prod/_lifecycle
 GET /_data_stream/logs-support-events-prod/_lifecycle
 ```
 
-Retention của data stream là thời gian tối thiểu dữ liệu được giữ. Sau khi thời gian này trôi qua, Elasticsearch được phép xóa backing index ở một lần chạy lifecycle tiếp theo; nó không cam kết xóa đúng thời điểm retention vừa hết.
+Data stream retention represents the minimum time data is retained. Once that duration passes, Elasticsearch is permitted to delete backing indices during a subsequent lifecycle run; it does not guarantee deletion the exact moment retention expires.
 
-Nếu stream không có data retention riêng và cũng không có global default/max retention, dữ liệu có thể được giữ vô thời hạn. Data stream lifecycle chỉ áp dụng cho data streams, không áp dụng cho index độc lập.
+If a stream has neither its own data retention nor global default/max retention, data may be retained indefinitely. Data stream lifecycle applies only to data streams, not standalone indices.
 
-Data stream lifecycle có thể nhận thêm global default/max retention:
+Data stream lifecycle can also accept global default/max retention settings:
 
 ```http
 PUT /_cluster/settings
@@ -512,26 +512,26 @@ PUT /_cluster/settings
 }
 ```
 
-`default` áp dụng cho data streams không tự cấu hình retention; `max` giới hạn retention tối đa. Kiểm tra effective retention thay vì chỉ nhìn giá trị cấu hình riêng của stream.
+`default` applies to data streams without explicit retention; `max` caps maximum retention. Check effective retention rather than looking solely at stream-specific settings.
 
-Chọn một cơ chế lifecycle làm chủ cho mỗi backing index. Không cấu hình ILM và data stream lifecycle chồng lấn mà không hiểu `index.lifecycle.prefer_ilm` và lifecycle owner đang có hiệu lực. Tính năng, API và availability khác nhau theo version/deployment; kiểm tra tài liệu đúng cluster trước khi triển khai.
+Choose a single primary lifecycle mechanism per backing index. Avoid overlapping ILM and data stream lifecycle configurations without understanding `index.lifecycle.prefer_ilm` and the active lifecycle owner. Feature availability and APIs vary by version/deployment; check documentation for your exact cluster before deploying.
 
-### 6.4. Retention và thời điểm dữ liệu được xóa
+### 6.4. Retention and Actual Deletion Timing
 
-Retention thường là minimum retention, không phải lịch xóa chính xác:
+Retention is typically minimum retention, not an exact deletion timestamp:
 
-- ILM phải hoàn tất các action ở phase trước và chờ lần chạy policy tiếp theo.
-- Data stream lifecycle dựa trên generation time của backing index đã rollover; điều này giúp bảo đảm dữ liệu trong backing index đã vượt thời hạn tối thiểu.
-- Index có thể được giữ lâu hơn nếu policy bị lỗi, allocation bị chặn hoặc lifecycle bị tạm dừng.
-- Dữ liệu late-arriving cần được xem xét riêng vì tuổi backing index không nhất thiết bằng timestamp nghiệp vụ của từng document.
+- ILM must complete actions in prior phases and wait for the next policy execution cycle.
+- Data stream lifecycle relies on the generation time of rolled-over backing indices, ensuring data inside those indices has passed the minimum period.
+- Indices may be retained longer if policies fail, shard allocation is blocked, or lifecycle execution is paused.
+- Late-arriving data needs special consideration because backing index age does not necessarily match the business timestamp of every document.
 
-Với yêu cầu xóa theo tuổi từng document, không thể giả định delete phase của ILM sẽ xóa đúng từng document theo field timestamp. Cần thiết kế index partitioning theo thời gian, delete-by-query có kiểm soát hoặc data model khác phù hợp.
+For per-document age deletion requirements, do not assume ILM's delete phase deletes individual documents by timestamp field. Design time-partitioned indices, controlled delete-by-query workflows, or another suitable data model.
 
-## 7. Xóa dữ liệu và quản lý snapshot
+## 7. Deleting Data and Managing Snapshots
 
-### 7.1. Xóa một nhóm document
+### 7.1. Deleting a Group of Documents
 
-Khi có yêu cầu xóa dữ liệu theo customer reference, có thể dùng Delete by Query:
+When handling a deletion request by customer reference, you can use Delete by Query:
 
 ```http
 POST /logs-support-events-prod/_delete_by_query?conflicts=proceed&wait_for_completion=true
@@ -544,32 +544,32 @@ POST /logs-support-events-prod/_delete_by_query?conflicts=proceed&wait_for_compl
 }
 ```
 
-Chỉ dùng identifier đã được xác minh và giới hạn đúng data streams/indices. Đọc response, kiểm tra `deleted`, `version_conflicts`, `failures` và các index được xử lý. Nếu chạy bất đồng bộ, theo dõi task đến khi hoàn tất.
+Use only verified identifiers and narrow target data streams/indices. Inspect the response for `deleted`, `version_conflicts`, `failures`, and processed indices. If executed asynchronously, monitor the task until completion.
 
-Delete by Query hoạt động trên snapshot của index/data stream tại thời điểm request bắt đầu. Document thay đổi giữa lúc lấy snapshot và lúc delete có thể tạo version conflict. Không coi HTTP 200 là bằng chứng mọi document đã được xóa; cần kiểm tra số lượng, failures và truy vấn xác minh sau thao tác.
+Delete by Query operates on a snapshot of the index/data stream taken when the request starts. Documents modified between snapshot acquisition and deletion can produce version conflicts. Never treat HTTP 200 as proof every matching document was deleted; check counts, failures, and run verification queries afterward.
 
-### 7.2. Xóa toàn bộ index
+### 7.2. Deleting an Entire Index
 
-Nếu retention yêu cầu loại bỏ cả một index đã hết hạn, ILM delete phase là cách phù hợp. API delete index có thể dùng cho thao tác quản trị thủ công, nhưng cần chỉ định chính xác tên index và xác nhận data owner:
+When retention calls for removing an entire expired index, ILM's delete phase is the right mechanism. The delete index API can be used for manual administrative cleanup, provided exact index names and data owner approval are confirmed:
 
 ```http
 DELETE /support-events-archive-2024.01
 ```
 
-Không dùng wildcard rộng như `DELETE /logs-*` trong runbook xóa dữ liệu. Data stream có write backing index hiện tại với quy tắc riêng; ưu tiên lifecycle hoặc API phù hợp với data stream thay vì tự xóa backing index đang hoạt động.
+Never use broad wildcards like `DELETE /logs-*` in deletion runbooks. Data streams have a current write backing index with special rules; prefer lifecycle mechanisms or data stream APIs over manually deleting active backing indices.
 
-### 7.3. Xóa index không tự xóa snapshot
+### 7.3. Deleting Indices Does Not Delete Snapshots
 
-Snapshot là bản sao độc lập phục vụ backup/restore. Xóa index hoặc document trong cluster không tự động xóa bản dữ liệu đã được snapshot trước đó. Vì vậy, khi xử lý yêu cầu erasure, phải rà soát:
+Snapshots are independent copies for backup/restore. Deleting an index or document in the cluster does not automatically remove data from previously taken snapshots. Therefore, during erasure workflows, audit:
 
-- Các snapshot repository và snapshot chứa index/document đó.
-- SLM policy và retention rules.
-- Snapshot export ra kho lưu trữ khác.
-- Data lake, SIEM, log archive, downstream index và bản export.
-- Failure store, dead-letter queue, audit logs và backup ứng dụng.
-- Bản sao ở môi trường test/staging hoặc cluster DR.
+- Snapshot repositories and snapshots containing that index/document.
+- SLM policies and retention rules.
+- Snapshots exported to external storage.
+- Data lakes, SIEMs, log archives, downstream indices, and exports.
+- Failure stores, dead-letter queues, audit logs, and application backups.
+- Copies in test/staging environments or DR clusters.
 
-SLM có thể tự động tạo và xóa snapshot theo policy:
+SLM can automate snapshot creation and deletion by policy:
 
 ```http
 PUT /_slm/policy/support-security-snapshots
@@ -591,88 +591,88 @@ PUT /_slm/policy/support-security-snapshots
 }
 ```
 
-Tên repository là placeholder; phải thay bằng repository đã đăng ký. SLM retention rules chỉ áp dụng cho snapshot được tạo bởi chính policy đó. Snapshot tạo thủ công hoặc từ policy khác cần được quản lý riêng.
+The repository name is a placeholder; replace it with a registered repository. SLM retention rules apply only to snapshots created by that specific policy. Manually created snapshots or snapshots from other policies must be managed separately.
 
-### 7.4. Xử lý legal hold và ngoại lệ
+### 7.4. Handling Legal Holds and Exceptions
 
-Elasticsearch không tự xác định một document đang thuộc legal hold. Tổ chức phải có quy trình ghi nhận hold, owner, phạm vi, ngày bắt đầu/kết thúc và người phê duyệt.
+Elasticsearch does not automatically track whether documents are under legal hold. Organizations must maintain processes recording holds, owners, scope, start/end dates, and approvers.
 
-Khi có hold:
+When a hold applies:
 
-1. Xác định chính xác index/data stream, snapshot và hệ thống downstream thuộc phạm vi.
-2. Tạm ngăn lifecycle xóa dữ liệu trong phạm vi hold theo quy trình đã phê duyệt.
-3. Giới hạn quyền đọc và quyền thay đổi dữ liệu trong thời gian hold.
-4. Ghi audit evidence cho việc đặt, thay đổi và gỡ hold.
-5. Khi hold kết thúc, đánh giá lại retention và chạy xóa phần đã hết thời hạn.
+1. Identify the exact indices/data streams, snapshots, and downstream systems in scope.
+2. Temporarily suspend lifecycle deletion within hold scope per approved procedures.
+3. Restrict read and modification permissions during the hold.
+4. Record audit evidence for placing, modifying, and lifting the hold.
+5. When the hold ends, re-evaluate retention and execute overdue deletions.
 
-Không xóa hoặc chỉnh sửa snapshot repository thủ công để xử lý hold. Cần dùng Snapshot API/SLM và quy trình backup được hỗ trợ.
+Never delete or alter snapshot repository files manually to manage holds. Use supported Snapshot/SLM APIs and backup procedures.
 
-### 7.5. Xác nhận sau khi xóa
+### 7.5. Post-Deletion Verification
 
-Một quy trình erasure hoàn chỉnh nên có:
+A complete erasure record should include:
 
-- Request ID và chủ thể/tenant được xác minh.
-- Truy vấn xác định chính xác document/index cần xóa.
-- Kết quả delete API và danh sách failure/conflict.
-- Truy vấn xác minh không còn dữ liệu trong vùng online.
-- Đối chiếu snapshot/backup retention và hệ thống downstream.
-- Bằng chứng phê duyệt ngoại lệ nếu dữ liệu còn trong backup theo chu kỳ.
+- Verified request ID and subject/tenant.
+- Query identifying the exact documents/indices to delete.
+- Delete API response and list of failures/conflicts.
+- Verification query proving no matching data remains online.
+- Reconciliation of snapshot/backup retention and downstream systems.
+- Exception approval records if data temporarily remains in cyclic backups.
 
-Delete trong Elasticsearch không phải cam kết forensic wipe ngay lập tức mọi byte trên media. Lucene segment, replica, snapshot và backup có vòng đời vật lý riêng. Nếu yêu cầu xóa có mức bảo đảm cao, cần phối hợp quy trình backup expiration, disk lifecycle và key management ngoài API delete thông thường.
+Delete operations in Elasticsearch do not guarantee immediate forensic wiping of every byte on media. Lucene segments, replicas, snapshots, and backups have distinct physical lifecycles. If strict erasure assurances are required, coordinate backup expiration, disk lifecycle, and key management beyond standard delete APIs.
 
-## 8. Bảo vệ dữ liệu khi truyền và khi lưu
+## 8. Protecting Data in Transit and at Rest
 
-### 8.1. TLS cho client và node-to-node
+### 8.1. TLS for Clients and Node-to-Node
 
-Client applications nên kết nối qua HTTPS/TLS để bảo vệ dữ liệu truyền giữa ứng dụng và Elasticsearch. Node-to-node transport là đường truyền bảo mật trọng yếu; Elasticsearch dùng TLS/mTLS để xác thực và mã hóa giao tiếp giữa các node trong cấu hình bảo mật tiêu chuẩn hiện hành.
+Client applications should connect via HTTPS/TLS to protect data moving between applications and Elasticsearch. Node-to-node transport is a critical communication channel; Elasticsearch uses TLS/mTLS to authenticate and encrypt inter-node traffic in standard current security configurations.
 
-Kiểm tra:
+Verify:
 
-- HTTP TLS đã bật trên endpoint client và certificate còn hạn.
-- Certificate SAN/hostname khớp endpoint mà client sử dụng.
-- Client trust đúng CA; không tắt certificate verification trong production.
-- Transport TLS/mTLS bảo vệ mọi node trong cluster.
-- Certificate rotation có lịch, owner và quy trình rollback.
+- HTTP TLS is enabled on client endpoints and certificates are valid.
+- Certificate SANs/hostnames match endpoints clients call.
+- Clients trust the proper CA; never disable certificate verification in production.
+- Transport TLS/mTLS protects all cluster nodes.
+- Certificate rotation has a schedule, owner, and rollback plan.
 
-Không gửi password, API key hoặc dữ liệu cá nhân qua HTTP không mã hóa trên mạng không tin cậy.
+Never transmit passwords, API keys, or personal data over unencrypted HTTP on untrusted networks.
 
-### 8.2. Encryption at rest
+### 8.2. Encryption at Rest
 
-Encryption at rest phụ thuộc deployment:
+Encryption at rest depends on the deployment model:
 
-| Deployment | Tình trạng |
+| Deployment | Status |
 | --- | --- |
-| Elastic Cloud Hosted | Được mã hóa at rest mặc định; có thể chọn customer-managed key theo dịch vụ hỗ trợ. |
-| Elastic Cloud Serverless | Được mã hóa at rest mặc định và security do Elastic quản lý. |
-| Self-managed | Không có disk encryption mặc định; cấu hình mã hóa ở tầng host/storage như dm-crypt hoặc công nghệ tương đương. |
-| ECK/ECE | Không mặc định có encryption at rest; cần thiết kế encryption ở hạ tầng lưu trữ. |
+| Elastic Cloud Hosted | Encrypted at rest by default; customer-managed keys available depending on service tier. |
+| Elastic Cloud Serverless | Encrypted at rest by default with Elastic-managed security. |
+| Self-managed | No built-in disk encryption by default; configure host/storage-level encryption such as dm-crypt or equivalent. |
+| ECK/ECE | Not encrypted at rest by default; design encryption at the storage infrastructure layer. |
 
-Encryption at rest bảo vệ media khi bị truy cập vật lý trái phép, nhưng không ngăn user có quyền Elasticsearch đọc dữ liệu qua API. Vẫn cần authentication, authorization, TLS, key management và audit.
+Encryption at rest protects media against unauthorized physical access, but does not prevent authorized Elasticsearch users from reading data via APIs. Authentication, authorization, TLS, key management, and auditing remain essential.
 
-### 8.3. Keystore và secret management
+### 8.3. Keystore and Secret Management
 
-Không đặt password, cloud credential, API key hoặc token nhạy cảm trong document, index template, script source, pipeline parameter hay file cấu hình thường.
+Never place passwords, cloud credentials, API keys, or sensitive tokens inside documents, index templates, script sources, pipeline parameters, or regular configuration files.
 
-Elasticsearch keystore lưu secure settings được mã hóa at rest. Mỗi node self-managed có keystore riêng; các secure settings cần được phân phối đồng bộ theo hướng dẫn của deployment. Với secret của ứng dụng, ưu tiên secret manager/KMS phù hợp và API key có quyền tối thiểu, thời hạn/rotation rõ ràng.
+The Elasticsearch keystore stores secure settings encrypted at rest. Each self-managed node maintains its own keystore; secure settings must be distributed consistently per deployment guidelines. For application secrets, prefer a secret manager/KMS and least-privilege API keys with explicit expirations and rotation.
 
-Không dùng một API key superuser cho nhiều ứng dụng. Tạo key theo workload, giới hạn index/cluster privileges, theo dõi usage và thu hồi khi không còn cần.
+Never share a superuser API key across multiple applications. Issue per-workload keys, restrict index/cluster privileges, monitor usage, and revoke when no longer needed.
 
-## 9. Audit logging và bằng chứng tuân thủ
+## 9. Audit Logging and Compliance Evidence
 
-### 9.1. Audit logging ghi nhận điều gì?
+### 9.1. What Does Audit Logging Record?
 
-Audit logging có thể ghi nhận các sự kiện như:
+Audit logging can capture events such as:
 
-- Authentication failures và refused connections.
-- Authorization decisions, access denied/granted theo cấu hình.
-- Security configuration changes, user/role/API key changes.
-- Các sự kiện phục vụ điều tra hoạt động bất thường.
+- Authentication failures and refused connections.
+- Authorization decisions, access denied/granted per configuration.
+- Security configuration changes, user/role/API key modifications.
+- Events supporting investigation of anomalous activity.
 
-Audit logging bị tắt mặc định và chỉ có ở một số subscription levels. Khi bật, log được ghi thành file audit riêng trên từng node. Với deployment orchestration, phải forward log sang monitoring deployment; nếu không, log có thể chỉ tồn tại ở container/node và khó truy cập tập trung.
+Audit logging is disabled by default and available at certain subscription levels. When enabled, logs are written to dedicated audit files on each node. In orchestrated deployments, forward logs to a monitoring deployment; otherwise, logs may remain local to containers/nodes and be hard to inspect centrally.
 
-### 9.2. Bật audit logging
+### 9.2. Enabling Audit Logging
 
-Với Elastic Stack 9.5 trở lên, setting audit logging của Elasticsearch là dynamic:
+On Elastic Stack 9.5 and later, Elasticsearch audit logging settings are dynamic:
 
 ```http
 PUT /_cluster/settings
@@ -683,72 +683,72 @@ PUT /_cluster/settings
 }
 ```
 
-Với phiên bản 9.4 trở xuống, cấu hình `xpack.security.audit.enabled: true` trong `elasticsearch.yml` trên mọi node và thực hiện rolling restart theo hướng dẫn phiên bản.
+On version 9.4 and earlier, set `xpack.security.audit.enabled: true` in `elasticsearch.yml` on every node and perform a rolling restart per version guidance.
 
-Audit logs cần được forward đến hệ thống monitoring/security riêng, có access control và retention riêng. Không để chỉ một node giữ log vì node đó có thể mất cùng sự cố đang được điều tra.
+Forward audit logs to a dedicated monitoring/security system with separate access controls and retention. Never leave logs solely on a single node, which could be lost in the very incident being investigated.
 
-### 9.3. Bảo vệ chính audit log
+### 9.3. Protecting Audit Logs Themselves
 
-Audit log có thể tiết lộ username, IP, index name, request metadata và hoạt động truy cập. Vì vậy:
+Audit logs can reveal usernames, IPs, index names, request metadata, and access patterns. Therefore:
 
-- Chỉ security/audit team được đọc audit index hoặc log archive.
-- Không gửi request body vào audit log nếu chưa đánh giá nguy cơ chứa PII/secret.
-- Lọc event types theo use case; bật toàn bộ event có thể tạo volume rất lớn.
-- Correlate request IDs giữa nhiều node để điều tra một client request.
-- Đặt retention và snapshot policy riêng cho audit logs.
-- Theo dõi log shipping failure, disk usage và audit gaps.
+- Allow only security/audit teams to read audit indices or log archives.
+- Do not log request bodies without assessing PII/secret exposure risks.
+- Filter event types by use case; enabling every event can generate massive volumes.
+- Correlate request IDs across multiple nodes to trace a single client request.
+- Set separate retention and snapshot policies for audit logs.
+- Monitor log shipping failures, disk usage, and audit gaps.
 
-Audit log không tự chứng minh hệ thống tuân thủ. Nó cung cấp bằng chứng kỹ thuật; tổ chức vẫn cần chính sách, phân quyền, review định kỳ và quy trình incident response.
+Audit logs alone do not prove compliance. They provide technical evidence; the organization still needs policies, access reviews, periodic audits, and incident response processes.
 
-## 10. Ánh xạ yêu cầu tuân thủ thành kiểm soát kỹ thuật
+## 10. Mapping Compliance Requirements to Technical Controls
 
-Elasticsearch cung cấp cơ chế kỹ thuật để hỗ trợ bảo vệ dữ liệu, nhưng không tự quyết định cơ sở pháp lý, mục đích xử lý, thời hạn bắt buộc hoặc nghĩa vụ thông báo. Những yêu cầu này phụ thuộc quốc gia, ngành, hợp đồng và vai trò của tổ chức trong hoạt động xử lý dữ liệu. Cần để bộ phận pháp chế/privacy/security xác nhận nghĩa vụ áp dụng.
+Elasticsearch provides technical mechanisms to support data protection, but does not determine legal bases, processing purposes, mandatory retention periods, or notification obligations. Those requirements depend on jurisdiction, industry, contracts, and the organization's data processing role. Have legal/privacy/security teams confirm applicable obligations.
 
-| Yêu cầu quản trị | Kiểm soát dữ liệu | Cơ chế Elasticsearch/hạ tầng | Bằng chứng cần lưu |
+| Governance Requirement | Data Control | Elasticsearch/Infrastructure Mechanism | Evidence to Retain |
 | --- | --- | --- | --- |
-| Purpose limitation | Chỉ index field phục vụ mục đích đã phê duyệt | Data minimization, ingest pipeline, schema review | Data inventory, field owner, pipeline version |
-| Access control | Chỉ đúng người/ứng dụng được đọc | Native users/roles, API keys, index privileges, FLS/DLS | Role review, API key inventory, audit events |
-| Confidentiality | Bảo vệ khi truyền và lưu | HTTPS/TLS, transport mTLS, disk encryption, keystore | TLS/certificate inventory, KMS/keystore procedure |
-| Retention limitation | Không lưu lâu hơn thời hạn đã định | ILM, data stream lifecycle, SLM | Policy, effective retention, lifecycle explain, SLM history |
-| Erasure | Xóa đúng chủ thể và phạm vi | Delete by Query, delete index, snapshot expiration, downstream deletion | Request ID, query, delete response, verification evidence |
-| Accountability | Có thể truy vết hành động quan trọng | Audit logging, monitoring, incident logs | Audit log archive, retention, access review |
-| Data residency | Dữ liệu ở region/zone được phép | Deployment region, repository location, network policy | Region inventory, repository location, transfer assessment |
-| Incident response | Phát hiện và điều tra truy cập bất thường | Audit logs, alerting, snapshot/restore, access revocation | Incident timeline, affected indices, remediation record |
+| Purpose limitation | Index only fields serving approved purposes | Data minimization, ingest pipelines, schema reviews | Data inventory, field owners, pipeline versions |
+| Access control | Only authorized people/apps can read | Native users/roles, API keys, index privileges, FLS/DLS | Role reviews, API key inventory, audit events |
+| Confidentiality | Protect in transit and at rest | HTTPS/TLS, transport mTLS, disk encryption, keystore | TLS/certificate inventory, KMS/keystore procedures |
+| Retention limitation | Keep no longer than approved duration | ILM, data stream lifecycle, SLM | Policies, effective retention, lifecycle explain, SLM history |
+| Erasure | Delete exact subject and scope | Delete by Query, delete index, snapshot expiration, downstream deletion | Request ID, query, delete response, verification evidence |
+| Accountability | Trace critical actions | Audit logging, monitoring, incident logs | Audit log archive, retention, access reviews |
+| Data residency | Data stays in approved regions/zones | Deployment region, repository location, network policies | Region inventory, repository location, transfer assessments |
+| Incident response | Detect and investigate anomalous access | Audit logs, alerting, snapshot/restore, access revocation | Incident timeline, affected indices, remediation records |
 
-### 10.1. Quản lý data residency và luồng dữ liệu
+### 10.1. Managing Data Residency and Data Flows
 
-Kiểm tra không chỉ Elasticsearch cluster mà toàn bộ nơi dữ liệu có thể đi đến:
+Inspect not just the Elasticsearch cluster, but every destination data may reach:
 
-- Region/cloud account nơi cluster chạy.
-- Snapshot repository và backup region.
-- Monitoring deployment nhận audit/diagnostic logs.
-- SIEM, data lake, observability platform và hệ thống export.
-- Cross-cluster search/replication và remote clusters.
-- Vendor, subprocessors và dịch vụ inference/enrichment bên ngoài.
+- Cloud region/account hosting the cluster.
+- Snapshot repositories and backup regions.
+- Monitoring deployments receiving audit/diagnostic logs.
+- SIEMs, data lakes, observability platforms, and export systems.
+- Cross-cluster search/replication and remote clusters.
+- Vendors, subprocessors, and external inference/enrichment services.
 
-Một cluster đặt đúng region vẫn có thể gửi dữ liệu ra ngoài qua snapshot repository, remote cluster hoặc log shipping. Lập data-flow diagram và kiểm tra endpoint đích.
+A cluster hosted in the right region can still send data elsewhere through snapshot repositories, remote clusters, or log shipping. Build data-flow diagrams and verify destination endpoints.
 
-### 10.2. Kiểm tra theo chu kỳ
+### 10.2. Periodic Reviews
 
-Tổ chức nên định kỳ:
+Organizations should periodically:
 
-1. Review user, role, API keys và service accounts.
-2. Xác nhận các field mới không vô tình thêm PII vào index đã mở cho analyst.
-3. Kiểm tra pipeline vẫn được gắn với template/data stream mới.
-4. Kiểm tra ILM/DLM/SLM policy và các index đang bị stuck.
-5. Kiểm tra audit log shipping và quyền đọc audit archive.
-6. Thử restore snapshot và kiểm chứng quy trình xóa sau restore.
-7. Rà soát data residency, KMS keys, certificate expiry và secret rotation.
+1. Review users, roles, API keys, and service accounts.
+2. Confirm new fields have not accidentally introduced PII into analyst-accessible indices.
+3. Verify pipelines remain attached to new templates/data streams.
+4. Inspect ILM/DLM/SLM policies and any stuck indices.
+5. Check audit log shipping and read permissions on audit archives.
+6. Test snapshot restores and verify post-restore deletion workflows.
+7. Review data residency, KMS keys, certificate expirations, and secret rotation.
 
-## 11. Thực hành tổng hợp: bảo vệ support events
+## 11. Capstone Lab: Protecting Support Events
 
-Lab sử dụng cluster thử nghiệm và data stream riêng. Không gửi dữ liệu khách hàng thật vào ví dụ.
+This lab uses a test cluster and dedicated data stream. Never send real customer data into the examples.
 
-### Bước 1 — Tạo lifecycle policy
+### Step 1 — Create Lifecycle Policy
 
-Tạo ILM policy ở mục 6.2 với retention 365 ngày sau rollover. Đảm bảo index template của data stream có cả default pipeline và lifecycle policy.
+Create the ILM policy from section 6.2 with 365-day retention after rollover. Ensure the data stream's index template references both the default pipeline and the lifecycle policy.
 
-### Bước 2 — Tạo data stream và index một event mẫu
+### Step 2 — Create the Data Stream and Index a Sample Event
 
 ```http
 PUT /_data_stream/logs-support-events-lab
@@ -766,19 +766,19 @@ POST /logs-support-events-lab/_doc
 }
 ```
 
-Template cần khớp index pattern `logs-support-events-*`. Nếu template được cài trước data stream, default pipeline sẽ redact message và remove customer.email trước khi index. Dùng GET document để xác nhận `_source` đã được làm sạch.
+The template must match the `logs-support-events-*` index pattern. When the template exists before the data stream, the default pipeline redacts message and removes customer.email before indexing. Use GET document to confirm `_source` was sanitized.
 
-### Bước 3 — Tạo role analyst
+### Step 3 — Create Analyst Role
 
-Tạo role chỉ đọc với FLS/DLS như mục 5. Đăng nhập bằng principal được gán role và kiểm tra:
+Create a read-only role with FLS/DLS as shown in section 5. Log in as the assigned principal and verify:
 
-- Document chỉ trả về cho tenant được phép.
-- `customer.email` không xuất hiện trong `_source`.
-- Message không còn email/IP gốc.
-- Role không thể ghi hoặc update document.
-- Các role khác không cấp quyền rộng hơn ngoài dự kiến.
+- Only documents for the permitted tenant are returned.
+- `customer.email` does not appear in `_source`.
+- Message no longer contains the original email/IP.
+- The role cannot write or update documents.
+- No other roles grant broader unintended permissions.
 
-### Bước 4 — Kiểm tra lifecycle
+### Step 4 — Verify Lifecycle
 
 ```http
 GET /_ilm/policy/support-events-365d
@@ -786,15 +786,15 @@ GET /logs-support-events-lab/_ilm/explain
 GET /_data_stream/logs-support-events-lab
 ```
 
-Xác nhận backing index thực sự được quản lý bởi lifecycle policy. Nếu dùng data stream lifecycle thay ILM, kiểm tra effective retention qua lifecycle API tương ứng.
+Confirm the backing index is actively managed by the lifecycle policy. If using data stream lifecycle instead of ILM, verify effective retention via the corresponding lifecycle API.
 
-### Bước 5 — Kiểm tra audit và backup
+### Step 5 — Verify Auditing and Backups
 
-Xác nhận audit logging đã được bật theo version/license của cluster và log được forward đến nơi lưu trữ bảo vệ. Kiểm tra SLM policy tạo snapshot ở repository đã đăng ký và snapshot retention không vượt yêu cầu được phê duyệt.
+Confirm audit logging is enabled per your cluster's version/license and logs forward to protected storage. Check that the SLM policy creates snapshots in the registered repository and snapshot retention does not exceed approved requirements.
 
-### Bước 6 — Mô phỏng yêu cầu xóa
+### Step 6 — Simulate a Deletion Request
 
-Trong lab, dùng customer reference giả để chạy Delete by Query:
+In the lab, use a dummy customer reference to run Delete by Query:
 
 ```http
 POST /logs-support-events-lab/_delete_by_query?wait_for_completion=true
@@ -816,42 +816,42 @@ GET /logs-support-events-lab/_search
 }
 ```
 
-Xác nhận không còn document trong data stream, ghi lại response và kiểm tra snapshot retention. Nếu snapshot được tạo trước khi xóa, dữ liệu có thể vẫn còn trong snapshot cho đến khi snapshot hết hạn hoặc được xử lý theo chính sách backup.
+Verify no matching documents remain in the data stream, record the response, and check snapshot retention. If snapshots were taken prior to deletion, data may persist inside snapshots until snapshots expire or are handled per backup policy.
 
-### Bước 7 — Ghi bằng chứng
+### Step 7 — Record Evidence
 
-Tạo record kiểm thử gồm:
+Create a test record containing:
 
-- Data stream và lifecycle policy áp dụng.
-- Pipeline name/version và kết quả simulation.
-- Role được tạo và test principal.
-- Audit event liên quan đến thay đổi role/pipeline.
-- Delete response và kết quả truy vấn xác minh.
-- Snapshot ID và thời điểm hết hạn theo SLM.
+- Applied data stream and lifecycle policy.
+- Pipeline name/version and simulation output.
+- Created roles and test principal.
+- Audit events related to role/pipeline changes.
+- Delete response and verification query results.
+- Snapshot IDs and expiration dates per SLM.
 
-Không đưa PII hoặc secret thật vào bằng chứng kiểm thử.
+Never include real PII or secrets inside test evidence.
 
 ## 12. Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| PII vẫn xuất hiện trong search result | Pipeline chỉ redact một field; raw copy còn ở `event.original`, nested field hoặc index cũ | Kiểm tra toàn bộ `_source`, pipeline order, template và backing indices. |
-| Redact processor lỗi khi tạo pipeline | License không hỗ trợ hoặc Grok pattern không hợp lệ | Kiểm tra license, pattern và pipeline simulation; dùng app-side redaction nếu không có entitlement. |
-| Pipeline chạy nhưng không redact field | Field không tồn tại/null, tên field sai hoặc processor bị điều kiện `if` bỏ qua | Kiểm tra input document, field path và verbose simulation. |
-| Một số email/IP lọt qua | Pattern không bao phủ định dạng thực tế hoặc message nằm ở field khác | Mở rộng fixture, custom pattern và schema review; không giả định một pattern bao phủ mọi PII. |
-| Analyst vẫn đọc được field nhạy cảm | Một role khác cấp quyền rộng, FLS đặt sai tên field hoặc multi-field chưa bị loại | Kiểm tra toàn bộ roles, field names, alias và multi-fields; test bằng principal thật. |
-| DLS vẫn trả dữ liệu tenant khác | Một role khác không có DLS hoặc DLS query dùng field sai | Kiểm tra hợp quyền OR giữa roles, mapping và query; cân nhắc tách index theo tenant. |
-| User bị giới hạn document nhưng vẫn suy luận được dữ liệu | Aggregations/statistics có thể tiết lộ thông tin tổng hợp | Hạn chế aggregation, dùng index tách biệt cho ranh giới bảo mật mạnh. |
-| ILM không xóa index | Policy chưa gắn vào template/index, rollover chưa xảy ra hoặc phase action lỗi | Kiểm tra `_ilm/explain`, policy và lifecycle execution. |
-| Data stream giữ dữ liệu lâu hơn mong đợi | Retention là minimum retention; lifecycle chạy nền hoặc effective retention bị global setting chi phối | Đọc lifecycle API, effective retention, generation time và poll/run status. |
-| Xóa document nhưng dữ liệu còn trong backup | Snapshot được tạo trước thời điểm xóa | Kiểm tra SLM policy, snapshot repository và backup downstream. |
-| Delete by Query còn document | Version conflict, failure hoặc query không bao phủ mọi index | Đọc response/task, kiểm tra query, rerun có kiểm soát và xác minh lại. |
-| Audit log không có dữ liệu | Audit chưa bật, subscription không hỗ trợ hoặc log chưa được ship | Kiểm tra entitlement, setting trên từng node và monitoring/log forwarding. |
-| Audit log chứa PII không mong muốn | Request body/metadata được log hoặc upstream ghi raw data | Rà soát audit event settings, lọc event và áp dụng retention/access riêng. |
-| Snapshot retention không xóa snapshot thủ công | SLM retention chỉ áp dụng snapshot tạo bởi policy đó | Quản lý snapshot thủ công bằng quy trình riêng và kiểm tra repository inventory. |
-| Secret xuất hiện trong file cấu hình/log | Secret được đặt ở cấu hình thường hoặc debug output | Chuyển sang keystore/secret manager, rotate secret đã lộ và rà soát log/history. |
+| PII still appears in search results | Pipeline redacts only one field; raw copies remain in `event.original`, nested fields, or older indices | Inspect full `_source`, pipeline order, templates, and backing indices. |
+| Redact processor fails when creating pipeline | License does not support it or Grok pattern is invalid | Check license, pattern, and simulation; use app-side redaction if unlicensed. |
+| Pipeline runs without redacting field | Field missing/null, wrong field path, or skipped by `if` condition | Check input document, field path, and verbose simulation. |
+| Some emails/IPs slip through | Pattern misses real formats or text resides in another field | Expand fixtures, custom patterns, and schema reviews; never assume one pattern catches all PII. |
+| Analysts still read sensitive fields | Another role grants broad access, wrong FLS field name, or unexcluded multi-fields | Inspect all roles, field names, aliases, and multi-fields; test with real principals. |
+| DLS still returns other tenants' data | Another role lacks DLS or DLS query uses wrong field | Inspect OR role combination, mappings, and query; consider per-tenant indices. |
+| Document-restricted users still infer data | Aggregations/statistics reveal aggregate details | Restrict aggregations, use separate indices for stronger boundaries. |
+| ILM does not delete indices | Policy not attached to template/index, rollover never occurred, or phase action failed | Inspect `_ilm/explain`, policy, and lifecycle execution. |
+| Data stream keeps data longer than expected | Retention is minimum retention; background execution or global settings govern effective retention | Check lifecycle API, effective retention, generation time, and execution status. |
+| Deleted documents still exist in backups | Snapshots were captured prior to deletion | Review SLM policy, snapshot repositories, and downstream backups. |
+| Delete by Query leaves documents behind | Version conflicts, failures, or query misses some indices | Inspect response/task, refine query, re-run safely, and re-verify. |
+| Audit logs have no data | Auditing disabled, unsupported subscription, or logs not shipped | Verify entitlement, per-node settings, and monitoring/log forwarding. |
+| Audit logs contain unwanted PII | Request bodies/metadata logged or upstream emits raw data | Review audit event settings, filter events, and apply separate retention/access controls. |
+| Snapshot retention ignores manual snapshots | SLM retention applies only to snapshots created by that policy | Manage manual snapshots separately and inspect repository inventories. |
+| Secrets appear in config files/logs | Secrets placed in regular settings or debug output | Move to keystore/secret manager, rotate exposed secrets, and audit logs/history. |
 
-### 12.1. Kiểm tra pipeline đang gắn vào data stream
+### 12.1. Checking the Pipeline Attached to a Data Stream
 
 ```http
 GET /_ingest/pipeline/support-pii-redaction-v1
@@ -859,9 +859,9 @@ GET /_index_template/support-events-template
 GET /_data_stream/logs-support-events-lab
 ```
 
-Kiểm tra template có đúng default pipeline, lifecycle policy và mapping. Các backing indices được tạo trước khi template thay đổi không tự động nhận lại mọi cấu hình mới; cần có kế hoạch migration/rollover phù hợp.
+Confirm the template specifies the right default pipeline, lifecycle policy, and mappings. Backing indices created before template changes do not automatically inherit all new settings; plan appropriate migration/rollover.
 
-### 12.2. Kiểm tra trạng thái ILM
+### 12.2. Checking ILM Status
 
 ```http
 GET /_ilm/status
@@ -869,85 +869,85 @@ GET /logs-support-events-lab/_ilm/explain
 GET /_cluster/settings?flat_settings=true&include_defaults=true
 ```
 
-Đọc step/action hiện tại và lỗi của policy. Không xóa thủ công backing index đang được lifecycle quản lý để né một action bị lỗi.
+Inspect current steps/actions and policy errors. Never manually delete a lifecycle-managed backing index just to bypass a failing action.
 
-### 12.3. Kiểm tra retention của data stream
+### 12.3. Checking Data Stream Retention
 
 ```http
 GET /_data_stream/logs-support-events-lab/_lifecycle
 GET /_cluster/settings?flat_settings=true&include_defaults=true
 ```
 
-Đối chiếu data retention riêng của stream với global default/max retention. Nếu stream đang do ILM quản lý, kiểm tra ILM explain thay vì giả định data stream lifecycle đang điều khiển.
+Compare stream-specific data retention against global default/max retention. If the stream is managed by ILM, inspect ILM explain instead of assuming data stream lifecycle is in control.
 
-## 13. Checklist trước khi đưa vào production
+## 13. Pre-Production Checklist
 
-### Data inventory và minimization
+### Data Inventory and Minimization
 
-1. Đã lập danh sách PII, secrets và field nhạy cảm chưa?
-2. Mỗi field có mục đích, owner và thời hạn lưu rõ ràng chưa?
-3. Có thể loại field hoặc giảm độ chi tiết ngay từ nguồn không?
-4. Raw payload có còn trong message, event.original, failure store hoặc downstream không?
-5. Có tách raw/restricted data khỏi analytics data khi cần không?
+1. Have PII, secrets, and sensitive fields been inventoried?
+2. Does each field have a clear purpose, owner, and retention duration?
+3. Can fields be dropped or reduced in granularity at the source?
+4. Do raw payloads remain in message, event.original, failure stores, or downstream systems?
+5. Are raw/restricted data separated from analytics data where needed?
 
-### Redaction và tokenization
+### Redaction and Tokenization
 
-1. Pipeline đã được simulation với fixture thực tế chưa?
-2. Pattern có bao phủ các định dạng được chấp nhận không?
-3. Đã kiểm tra nested fields, null/missing và multi-field copies chưa?
-4. License của redact processor đã được xác nhận chưa?
-5. Không có cấu hình skip_if_unlicensed làm bỏ qua kiểm soát bắt buộc chứ?
-6. Đã kiểm tra raw event không còn nằm ở field khác chưa?
-7. Tokenization key/mapping có được quản lý ngoài document không?
+1. Has the pipeline been simulated against realistic fixtures?
+2. Do patterns cover accepted formats?
+3. Have nested fields, null/missing fields, and multi-field copies been checked?
+4. Is the redact processor license verified?
+5. Is skip_if_unlicensed absent where mandatory controls must not be skipped?
+6. Have you verified raw events do not persist in other fields?
+7. Are tokenization keys/mappings managed outside documents?
 
-### Access control
+### Access Control
 
-1. Role có đúng index/data stream patterns và privileges tối thiểu không?
-2. FLS/DLS đã được test bằng principal thực tế chưa?
-3. Đã kiểm tra quyền tổng hợp từ mọi role/API key chưa?
-4. Multi-fields, aliases, aggregations và metadata có tạo đường truy cập ngoài dự kiến không?
-5. Tài khoản FLS/DLS có chỉ thực hiện read operations không?
-6. Tenant boundary có cần tách index/cluster thay vì chỉ DLS không?
+1. Do roles use exact index/data stream patterns and minimal privileges?
+2. Have FLS/DLS been tested using real principals?
+3. Have combined permissions across all roles/API keys been checked?
+4. Do multi-fields, aliases, aggregations, or metadata create unintended access paths?
+5. Do FLS/DLS accounts perform read operations only?
+6. Do tenant boundaries require separate indices/clusters instead of DLS alone?
 
-### Retention, deletion và backup
+### Retention, Deletion, and Backups
 
-1. ILM hoặc data stream lifecycle owner đã được xác định chưa?
-2. Effective retention có khớp schedule đã phê duyệt không?
-3. Late-arriving data, rollover và generation time đã được xem xét chưa?
-4. Failure store, audit logs và snapshots có retention riêng chưa?
-5. Delete request có truy vấn, response và verification evidence không?
-6. SLM có quản lý snapshot do policy tạo và snapshot thủ công có quy trình riêng không?
-7. Legal hold có quy trình đặt/gỡ và người phê duyệt không?
-8. Restore test có kiểm tra lại retention và deletion obligations không?
+1. Is the ILM or data stream lifecycle owner clearly identified?
+2. Does effective retention match approved schedules?
+3. Have late-arriving data, rollover, and generation times been accounted for?
+4. Do failure stores, audit logs, and snapshots have separate retention?
+5. Do delete requests capture queries, responses, and verification evidence?
+6. Does SLM manage policy snapshots and are manual snapshots handled separately?
+7. Do legal holds have placement/removal workflows and approvers?
+8. Do restore tests verify retention and deletion obligations?
 
-### Security và audit
+### Security and Auditing
 
-1. HTTP TLS và transport TLS/mTLS đã được kiểm tra chưa?
-2. Encryption at rest đã phù hợp với deployment model chưa?
-3. Secret có nằm trong keystore/KMS thay vì document hoặc log không?
-4. API keys/service accounts có quyền tối thiểu và rotation không?
-5. Audit logging đã được bật, ship và bảo vệ chưa?
-6. Audit log có retention và quyền đọc riêng không?
-7. Region, snapshot repository và downstream destinations có phù hợp data residency không?
+1. Have HTTP TLS and transport TLS/mTLS been verified?
+2. Does encryption at rest match the deployment model?
+3. Are secrets in keystores/KMS rather than documents or logs?
+4. Do API keys/service accounts follow least privilege and rotation?
+5. Is audit logging enabled, shipped, and protected?
+6. Do audit logs have separate retention and read access controls?
+7. Do regions, snapshot repositories, and downstream destinations meet data residency rules?
 
-## 14. Bài tập củng cố
+## 14. Practice Exercises
 
-1. **Data inventory:** phân loại 15 field của support event thành PII, secret, business data và operational metadata; nêu field nào không nên index.
-2. **Redaction:** xây dựng pipeline redact email/IP trong message, remove email có cấu trúc và mô phỏng với ít nhất 8 fixture.
-3. **Pattern coverage:** tạo test case cho email viết hoa, IPv4/IPv6, chuỗi Unicode, field thiếu và nhiều match; tìm trường hợp pattern bỏ sót.
-4. **Pseudonymization:** thiết kế customer_ref dùng HMAC ở tầng ứng dụng; giải thích vì sao plain SHA-256 của email không đủ an toàn.
-5. **FLS:** tạo role chỉ đọc ticket_id, timestamp, status và message; xác nhận email/phone không xuất hiện.
-6. **DLS:** giới hạn analyst theo tenant_id; gán thêm một role rộng để quan sát cách quyền được hợp nhất và giải thích rủi ro.
-7. **ILM:** tạo policy rollover/delete và kiểm tra min_age được tính từ rollover.
-8. **Data stream lifecycle:** cấu hình data_retention, đọc effective_retention và giải thích vì sao xóa có thể diễn ra sau thời hạn tối thiểu.
-9. **Snapshot retention:** tạo SLM policy, chụp snapshot trước khi xóa document và mô tả dữ liệu còn trong backup.
-10. **Erasure workflow:** mô phỏng yêu cầu xóa customer_ref, lưu delete response, kiểm tra downstream và snapshot inventory.
-11. **Audit:** bật audit logging trong môi trường có license phù hợp, forward log và tạo truy vấn điều tra một access_denied event.
-12. **Compliance mapping:** xây dựng ma trận purpose, access, retention, erasure, residency và audit cho một data stream.
+1. **Data inventory:** classify 15 fields of a support event into PII, secrets, business data, and operational metadata; state which fields should not be indexed.
+2. **Redaction:** build a pipeline redacting emails/IPs in message, removing structured emails, and simulate with at least 8 fixtures.
+3. **Pattern coverage:** create test cases for uppercase emails, IPv4/IPv6, Unicode strings, missing fields, and multiple matches; identify cases patterns miss.
+4. **Pseudonymization:** design customer_ref using application-layer HMAC; explain why plain SHA-256 of an email is insufficiently secure.
+5. **FLS:** create a role reading only ticket_id, timestamp, status, and message; confirm email/phone do not appear.
+6. **DLS:** restrict analysts by tenant_id; assign an extra broad role to observe additive merging and explain the risk.
+7. **ILM:** create a rollover/delete policy and verify min_age is measured from rollover.
+8. **Data stream lifecycle:** configure data_retention, inspect effective_retention, and explain why deletion can occur after the minimum period.
+9. **Snapshot retention:** create an SLM policy, take a snapshot before deleting documents, and explain why data remains in backups.
+10. **Erasure workflow:** simulate a deletion request for customer_ref, store the delete response, and check downstream and snapshot inventories.
+11. **Auditing:** enable audit logging in an appropriately licensed environment, forward logs, and write an investigation query for an access_denied event.
+12. **Compliance mapping:** build a matrix of purpose, access, retention, erasure, residency, and auditing for a data stream.
 
-**Tiêu chí hoàn thành:** người học phân biệt được masking với access control, tạo được pipeline redact có kiểm thử, thiết lập FLS/DLS không mở rộng quyền ngoài ý muốn, cấu hình retention cho index/data stream/snapshot và mô tả được quy trình xóa có bằng chứng.
+**Completion criteria:** learners can distinguish masking from access control, build tested redaction pipelines, configure FLS/DLS without unintended privilege expansion, configure retention across indices/data streams/snapshots, and describe an evidenced deletion workflow.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
 - [Elastic — Redact processor](https://www.elastic.co/docs/reference/ingest-processor/redact-processor)
 - [Elastic — Controlling access at the document and field level](https://www.elastic.co/docs/deploy-manage/users-roles/cluster-or-deployment-auth/controlling-access-at-document-field-level)
@@ -962,4 +962,4 @@ GET /_cluster/settings?flat_settings=true&include_defaults=true
 - [Elastic — Enable audit logging](https://www.elastic.co/docs/deploy-manage/monitor/stack-audit-logging/enabling-audit-logs)
 - [Elastic — Elasticsearch audit events](https://www.elastic.co/docs/reference/elasticsearch/elasticsearch-audit-events)
 
-Các cơ chế và API trong bài phụ thuộc version, deployment type và subscription. Quy định pháp lý cũng thay đổi theo jurisdiction và ngành. Hãy xác nhận tài liệu đúng version, chính sách của tổ chức và nghĩa vụ được bộ phận pháp chế/privacy xác nhận trước khi áp dụng retention hoặc deletion trên dữ liệu thật.
+Mechanisms and APIs in this lesson depend on version, deployment type, and subscription. Legal regulations also vary by jurisdiction and industry. Confirm version-accurate documentation, organizational policies, and obligations approved by legal/privacy teams before applying retention or deletion to real data.

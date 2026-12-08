@@ -1,111 +1,111 @@
-# Tính lựa chọn tham lam và cấu trúc con tối ưu
+# Greedy-Choice Property and Optimal Substructure
 
-Trong nhóm **thuật toán tham lam** (*greedy algorithms*), ta xây dựng một lời giải bằng cách liên tục đưa ra **lựa chọn có vẻ tốt nhất tại thời điểm hiện tại**, rồi xử lý phần bài toán còn lại. Điểm hấp dẫn là thường không cần quay lui hay liệt kê mọi phương án. Tuy nhiên, **một lựa chọn tốt ngay trước mắt không tự động tạo ra lời giải tối ưu toàn cục**.
+In **greedy algorithms**, we construct a solution by repeatedly making the **choice that appears best at the current moment**, then handling the remaining subproblem. The appeal is that backtracking or enumerating all options is usually unnecessary. However, **an immediately good choice does not automatically produce a globally optimal solution**.
 
-Hai tính chất trung tâm cần nhận diện và chứng minh là:
+The two central properties to identify and prove are:
 
-1. **Tính lựa chọn tham lam (greedy-choice property):** Tồn tại một lời giải tối ưu chứa lựa chọn tham lam tại bước hiện tại. Vì vậy, ta có thể đưa ra lựa chọn ấy mà không đánh mất khả năng đạt tối ưu.
-2. **Cấu trúc con tối ưu (optimal substructure):** Sau một lựa chọn phù hợp, phần lời giải còn lại phải giải tối ưu bài toán con tương ứng; nếu không, ta có thể thay phần ấy bằng một lời giải tốt hơn và cải thiện lời giải tổng.
+1. **Greedy-choice property:** There exists an optimal solution containing the greedy choice at the current step. Therefore, we can make that choice without losing the ability to reach an optimum.
+2. **Optimal substructure:** After an appropriate choice, the remaining solution must solve the corresponding subproblem optimally; otherwise, we could replace that part with a better solution and improve the overall solution.
 
-Khi kết hợp với **tính khả thi của từng bước**, một bất biến/định lý đúng cho bài toán cụ thể, và lập luận kết thúc, hai tính chất cho phép chứng minh thuật toán tham lam là đúng. **Chỉ nêu tên hai tính chất mà không chứng minh chưa đủ** để tin một quy tắc greedy.
+Combined with **step-by-step feasibility**, a problem-specific invariant/theorem, and a termination argument, these two properties allow us to prove a greedy algorithm is correct. **Merely naming the two properties without proving them is not enough** to trust a greedy rule.
 
-Bài học trình bày ý nghĩa toán học, cách chứng minh bằng **đổi chỗ** (*exchange argument*) và **luôn đi trước** (*stays-ahead*), ví dụ kinh điển **chọn tối đa số hoạt động không giao nhau**, các phản ví dụ, mối quan hệ với quy hoạch động và chương trình Java 17+ hoàn chỉnh.
+This lesson presents their mathematical meaning, how to prove correctness via **exchange argument** and **stays-ahead**, the classic **maximum non-overlapping activity selection** example, counterexamples, the relationship to dynamic programming, and a complete Java 17+ program.
 
-## 1. Ba khái niệm khác nhau: khả thi, tối ưu, lựa chọn tham lam
+## 1. Three Distinct Concepts: Feasibility, Optimality, Greedy Choice
 
-Xét một bài toán tối ưu. Ta có:
+Consider an optimization problem. We have:
 
-- **Tập lời giải khả thi:** những phương án thỏa tất cả ràng buộc.
-- **Hàm mục tiêu:** số lượng công việc, tổng chi phí, tổng giá trị, khoảng cách... cần tối đa hoặc tối thiểu.
-- **Lựa chọn tham lam:** quy tắc chọn một phần tử/hành động **ở bước hiện tại**, dựa trên thông tin đang có, với kỳ vọng dẫn đến mục tiêu tốt nhất.
+- **Feasible solution set:** options satisfying all constraints.
+- **Objective function:** job count, total cost, total value, distance, etc. to maximize or minimize.
+- **Greedy choice:** a rule selecting an element/action **at the current step**, based on currently available information, expecting to lead to the best objective.
 
-Ví dụ, trong bài chọn hoạt động không chồng lấn, có thể đề xuất nhiều quy tắc:
+For example, in non-overlapping activity selection, several rules can be proposed:
 
-- Chọn hoạt động **bắt đầu sớm nhất**.
-- Chọn hoạt động **kết thúc sớm nhất**.
-- Chọn hoạt động **ngắn nhất**.
-- Chọn hoạt động có **thời gian kết thúc muộn nhất**.
+- Pick the activity that **starts earliest**.
+- Pick the activity that **finishes earliest**.
+- Pick the **shortest** activity.
+- Pick the activity that **finishes latest**.
 
-Chỉ một trong những quy tắc phổ biến trên — **kết thúc sớm nhất** — có chứng minh đơn giản cho bài toán **tối đa số hoạt động, mỗi hoạt động có cùng trọng số 1**, trên một máy/nguồn lực với các khoảng thời gian xác định.
+Only one of the common rules above — **earliest finish** — has a simple proof for the problem of **maximizing the number of activities, each with equal weight 1**, on a single machine/resource with fixed time intervals.
 
-Không thể chọn quy tắc chỉ vì nghe có vẻ “tham lam”. Cần chứng minh: sau mỗi lựa chọn, luôn còn một phương án tối ưu tương thích với những gì đã chọn.
+A rule cannot be chosen just because it sounds "greedy." One must prove that after each choice, a compatible optimal solution always remains.
 
-### Ví dụ nhanh: lựa chọn địa phương không đủ
+### Quick Example: Local Choice Is Not Enough
 
-Cho hoạt động `[0,10)`, `[1,2)`, `[2,3)`, `[3,4)`. Chọn hoạt động **bắt đầu sớm nhất** sẽ lấy `[0,10)` rồi không lấy được hoạt động nào khác: tổng **1**. Trong khi chọn ba hoạt động `[1,2)`, `[2,3)` và `[3,4)` có tổng **3**.
+Given activities `[0,10)`, `[1,2)`, `[2,3)`, `[3,4)`. Picking the **earliest-starting** activity takes `[0,10)` and can take no other activities: total **1**. Meanwhile, picking the three activities `[1,2)`, `[2,3)`, and `[3,4)` gives a total of **3**.
 
-Cùng một mục tiêu và cùng bài toán, chỉ cần đổi tiêu chí chọn là đáp án thay đổi. Điều ta cần là **chứng minh quy tắc lựa chọn**, không phải chỉ chứng minh chương trình chạy nhanh.
+With the same objective and the same problem, simply changing the selection criterion changes the answer. What we need is a **proof of the selection rule**, not merely a proof that the program runs fast.
 
-## 2. Tính lựa chọn tham lam (greedy-choice property)
+## 2. Greedy-Choice Property
 
-**Định nghĩa trực quan:** Khi đứng trước một bài toán con còn lại, ta có thể chọn **một lựa chọn greedy g** sao cho **ít nhất một lời giải tối ưu** của bài toán con đó cũng có thể bắt đầu bằng g.
+**Intuitive definition:** When facing a remaining subproblem, we can pick **a greedy choice g** such that **at least one optimal solution** to that subproblem can also begin with g.
 
-Điều này **không** nói rằng mọi lời giải tối ưu đều phải chọn g. Có thể tồn tại nhiều lời giải tối ưu khác nhau, đặc biệt khi có các giá trị bằng nhau hoặc nhiều phương án hòa.
+This does **not** say that every optimal solution must choose g. Multiple different optimal solutions may exist, especially when values tie or options are equivalent.
 
-Với bài toán tối ưu có tập trạng thái S, có thể phát biểu:
+For an optimization problem with state space S, we can state:
 
 ```text
-g = lựa chọn được quy tắc greedy đề xuất từ S.
+g = choice proposed by the greedy rule from S.
 
 Greedy-choice property:
-  tồn tại một lời giải tối ưu OPT(S)
-  tương thích với việc chọn g trước.
+  there exists an optimal solution OPT(S)
+  compatible with choosing g first.
 
-Sau khi cố định g:
-  phần còn lại được giải trên trạng thái S_g.
+After fixing g:
+  the remainder is solved on state S_g.
 ```
 
-Trong một bài toán chọn nhiều phần tử, ta thường biểu diễn:
+In a multi-element selection problem, we often write:
 
 ```text
 OPT(S) = contribution(g) + OPT(S_g)
 ```
 
-**Nhưng** công thức trên chỉ được dùng sau khi đã chứng minh rằng có một nghiệm tối ưu chứa g, trạng thái S_g mô tả chính xác các lựa chọn còn khả thi, và hàm mục tiêu có cách kết hợp tương ứng. Không được giả định phương trình này đúng cho mọi bài toán chỉ vì đã chọn một g nào đó.
+**However**, this formula may be used only after proving that an optimal solution contains g, that state S_g accurately captures the remaining feasible choices, and that the objective function combines accordingly. One must not assume this equation holds for any problem simply because some g was picked.
 
-### Ba câu hỏi để kiểm tra lựa chọn tham lam
+### Three Questions to Test a Greedy Choice
 
-1. **Chọn g có giữ được tính khả thi không?** Một bước không hợp lệ không thể là bước đầu của lời giải đúng.
-2. **Có thể biến một nghiệm tối ưu bất kỳ thành một nghiệm tối ưu chứa g mà không làm mục tiêu tệ hơn không?** Đây là dạng chứng minh bằng **trao đổi/đổi chỗ**.
-3. **Sau khi chọn g, những quyết định còn lại có thể được giải như một bài toán cùng cấu trúc hay không?** Nếu có, ta có cơ sở tiếp tục chọn tham lam ở trạng thái mới.
+1. **Does choosing g preserve feasibility?** An invalid step cannot be the first step of a valid solution.
+2. **Can any optimal solution be transformed into an optimal solution containing g without worsening the objective?** This is the **exchange/swapping** proof style.
+3. **After choosing g, can the remaining decisions be solved as a problem of the same structure?** If so, we have grounds to continue choosing greedily in the new state.
 
-**Đặc biệt:** Một lựa chọn greedy không nhất thiết là lựa chọn có lợi ích tức thời lớn nhất theo mọi thước đo. Trong bài chọn hoạt động, lựa chọn kết thúc sớm nhất có thể không phải hoạt động dài nhất, quan trọng nhất hay bắt đầu sớm nhất; nó tốt vì **để lại nhiều không gian thời gian nhất cho các hoạt động phía sau**.
+**Specifically:** A greedy choice is not necessarily the choice with the largest immediate benefit under every metric. In activity selection, the earliest-finishing choice may not be the longest, most important, or earliest-starting activity; it is good because it **leaves the most time room for subsequent activities**.
 
-## 3. Cấu trúc con tối ưu (optimal substructure)
+## 3. Optimal Substructure
 
-**Định nghĩa:** Một lời giải tối ưu của bài toán lớn được tạo từ các lời giải tối ưu của những bài toán con phù hợp; nếu một phần của lời giải không tối ưu cho bài toán con tương ứng, ta có thể thay bằng lời giải tốt hơn, dẫn đến mâu thuẫn với tính tối ưu ban đầu.
+**Definition:** An optimal solution to a large problem is built from optimal solutions to appropriate subproblems; if part of a solution is not optimal for the corresponding subproblem, we can substitute a better solution, contradicting the original optimality.
 
-Giả sử lời giải tối ưu chứa một lựa chọn đầu g, rồi phần còn lại R. Nếu R chưa tối ưu đối với trạng thái còn lại S_g, tồn tại R' tốt hơn. Khi đó `g + R'` cũng khả thi và có mục tiêu tốt hơn `g + R`, trái giả thiết rằng lời giải ban đầu tối ưu.
+Suppose an optimal solution contains a first choice g, followed by the remainder R. If R is not optimal for the remaining state S_g, there exists a better R'. Then `g + R'` is also feasible and achieves a better objective than `g + R`, contradicting the assumption that the original solution was optimal.
 
-Điểm quan trọng là **S_g phải chứa đúng các ràng buộc sau khi đã chọn g**. Không thể lấy lời giải tối ưu của một bài toán con độc lập rồi ghép vào nếu nó gây vi phạm ràng buộc của lời giải tổng.
+The key point is that **S_g must capture the exact constraints after g has been chosen**. One cannot take an optimal solution to an independent subproblem and combine it if doing so violates constraints of the overall solution.
 
-### Tính con tối ưu không đồng nghĩa có greedy
+### Optimal Substructure Does Not Imply Greedy Works
 
-Rất nhiều bài toán **quy hoạch động** có cấu trúc con tối ưu nhưng không có lựa chọn greedy đơn giản:
+Many **dynamic programming** problems have optimal substructure yet lack a simple greedy choice:
 
-- **Ba lô 0/1 (0/1 knapsack):** Có thể phân theo việc lấy/không lấy từng món, nhưng chọn tỷ lệ giá trị/trọng lượng lớn nhất trước không luôn tối ưu.
-- **Đổi tiền với hệ mệnh giá bất kỳ:** Có thể tối ưu số đồng tiền qua các số tiền nhỏ hơn, nhưng lấy đồng lớn nhất đang dùng được không luôn cho ít đồng nhất.
-- **Lập lịch có trọng số:** Có cấu trúc bài toán con và công thức DP, nhưng chọn công việc kết thúc sớm nhất có thể không tối đa tổng giá trị.
+- **0/1 knapsack:** Can be decomposed by taking/skipping each item, but picking the highest value/weight ratio first is not always optimal.
+- **Coin change with arbitrary denominations:** Can optimize coin count over smaller amounts, yet taking the largest usable coin first does not always yield the fewest coins.
+- **Weighted interval scheduling:** Has subproblem structure and a DP recurrence, yet picking the earliest-finishing job may fail to maximize total value.
 
-Vì vậy, **optimal substructure không đủ để kết luận có thể áp dụng greedy**. Phải chứng minh thêm **greedy-choice property cho đúng quy tắc lựa chọn và đúng mục tiêu**.
+Therefore, **optimal substructure is insufficient to conclude greedy applies**. One must also prove the **greedy-choice property for the specific selection rule and objective**.
 
-Ngược lại, không nên chỉ nêu một phép “trao đổi” mơ hồ rồi bỏ qua bài toán con: thuật toán còn phải chỉ ra rằng sau khi chọn g, phần còn lại thật sự có thể giải tiếp và ghép lại thành nghiệm hợp lệ.
+Conversely, one should not state a vague "exchange" and skip the subproblem: the algorithm must also show that after picking g, the remainder can actually be solved onward and combined into a valid solution.
 
-## 4. Ví dụ chuẩn: chọn tối đa số hoạt động không giao nhau
+## 4. Standard Example: Selecting the Maximum Number of Non-Overlapping Activities
 
-Cho n hoạt động. Hoạt động i có thời điểm bắt đầu `s_i` và kết thúc `f_i`, với `s_i < f_i`. Mỗi hoạt động dùng cùng một tài nguyên; hai hoạt động không được chồng lấn.
+Given n activities. Activity i has start time `s_i` and finish time `f_i`, with `s_i < f_i`. Every activity uses the same single resource; no two activities may overlap.
 
-Bài học sử dụng **khoảng nửa mở [s_i, f_i)**: một hoạt động kết thúc ở t và hoạt động khác bắt đầu đúng t **không chồng lấn**. Do đó điều kiện nhận hoạt động tiếp theo là:
+This lesson uses **half-open intervals [s_i, f_i)**: an activity finishing at t and another starting at exactly t **do not overlap**. Thus the condition to accept the next activity is:
 
 ```text
 next.start >= lastSelected.end
 ```
 
-**Mục tiêu:** Chọn **nhiều hoạt động nhất**, không phải tổng thời lượng lớn nhất hay tổng giá trị lớn nhất. Mỗi hoạt động được tính **1 đơn vị** vào số lượng.
+**Objective:** Select the **most activities**, not the greatest total duration or greatest total value. Each activity counts as **1 unit** toward the total count.
 
-Các hoạt động ví dụ:
+Sample activities:
 
-| ID | Bắt đầu | Kết thúc |
+| ID | Start | End |
 | --- | ---: | ---: |
 | A | 1 | 4 |
 | B | 3 | 5 |
@@ -119,132 +119,132 @@ Các hoạt động ví dụ:
 | J | 2 | 14 |
 | K | 12 | 16 |
 
-Nếu chọn hoạt động theo **thời điểm kết thúc tăng dần**, đáp án greedy lần lượt là:
+If activities are chosen in **ascending order of finish time**, the greedy trace is:
 
 ```text
-Chọn A = [1,4)
-B [3,5): bỏ vì 3 < 4
-C [0,6): bỏ vì 0 < 4
-Chọn D = [5,7) vì 5 >= 4
-E [3,9), F [5,9), G [6,10): bỏ vì bắt đầu < 7
-Chọn H = [8,11) vì 8 >= 7
-I [8,12), J [2,14): bỏ vì bắt đầu < 11
-Chọn K = [12,16) vì 12 >= 11
+Pick A = [1,4)
+B [3,5): skip because 3 < 4
+C [0,6): skip because 0 < 4
+Pick D = [5,7) because 5 >= 4
+E [3,9), F [5,9), G [6,10): skip because start < 7
+Pick H = [8,11) because 8 >= 7
+I [8,12), J [2,14): skip because start < 11
+Pick K = [12,16) because 12 >= 11
 
-Kết quả: [A, D, H, K], tổng 4 hoạt động
+Result: [A, D, H, K], total 4 activities
 ```
 
-Lưu ý sự khác biệt giữa **kết quả tối ưu về số lượng** và **thứ tự ưu tiên khi có nhiều phương án cùng số lượng**. Chẳng hạn có thể tồn tại bộ hoạt động tối ưu khác, nhưng thuật toán chỉ cần trả **một** bộ có số lượng tối đa.
+Note the distinction between **optimality of count** and **priority order when multiple options give the same count**. For instance, another optimal set of activities may exist, yet the algorithm only needs to return **one** set of maximum cardinality.
 
-## 5. Vì sao kết thúc sớm nhất là lựa chọn tham lam an toàn?
+## 5. Why Is Earliest Finish a Safe Greedy Choice?
 
-Gọi g là hoạt động kết thúc sớm nhất trong tập các hoạt động còn khả thi (sau mốc thời gian hiện tại). Cần chứng minh có **một** lịch tối ưu bắt đầu bằng g.
+Let g be the activity that finishes earliest among all still-feasible activities (after the current time marker). We must prove there exists **an** optimal schedule starting with g.
 
-### Chứng minh bằng trao đổi (exchange argument)
+### Proof by Exchange Argument
 
-1. Xét một lịch tối ưu O có các hoạt động không chồng lấn, sắp theo thứ tự thời gian. Gọi o là hoạt động **đầu tiên** trong lịch O.
-2. Vì g kết thúc sớm nhất trong tập đang xét, ta có `finish(g) <= finish(o)`.
-3. Thay o bằng g. Hoạt động g bắt đầu hợp lệ ở mốc hiện tại, nên không vi phạm ràng buộc từ những hoạt động đã chọn trước đó.
-4. Mọi hoạt động sau o trong lịch O đều bắt đầu **không sớm hơn finish(o)**. Vì `finish(g) <= finish(o)`, chúng cũng bắt đầu **không sớm hơn finish(g)**. Do đó việc thay o bằng g **không gây chồng lấn** với các hoạt động tiếp theo.
-5. Lịch sau thay có **cùng số hoạt động** với O, nên vẫn tối ưu và **có chứa g**.
+1. Consider an optimal schedule O of non-overlapping activities, ordered chronologically. Let o be the **first** activity in schedule O.
+2. Since g finishes earliest in the set under consideration, we have `finish(g) <= finish(o)`.
+3. Replace o with g. Activity g starts validly at the current time marker, so it violates no constraints from previously chosen activities.
+4. Every activity after o in schedule O starts **no earlier than finish(o)**. Because `finish(g) <= finish(o)`, they also start **no earlier than finish(g)**. Therefore replacing o with g **causes no overlap** with subsequent activities.
+5. The modified schedule has the **same number of activities** as O, so it remains optimal and **contains g**.
 
-Kết luận: **Lựa chọn hoạt động kết thúc sớm nhất là lựa chọn an toàn**. Có thể cố định g trước mà không làm giảm số hoạt động tối đa có thể chọn.
+Conclusion: **Choosing the earliest-finishing activity is a safe choice**. We can fix g first without reducing the maximum number of activities selectable.
 
-**Chú ý về mặt logic:** Không cần chứng minh g nằm trong **mọi** lịch tối ưu. Ta chỉ cần biến **một lịch tối ưu bất kỳ** thành **một lịch tối ưu chứa g**. Nếu nhiều hoạt động cùng kết thúc sớm nhất, chọn một theo quy tắc hòa xác định (ví dụ bắt đầu sớm rồi ID) vẫn an toàn vì cùng có thời điểm kết thúc nhỏ nhất.
+**Logical note:** It is unnecessary to prove g lies in **every** optimal schedule. We only need to transform **any optimal schedule** into **an optimal schedule containing g**. If multiple activities tie for earliest finish, picking one by a deterministic tie-breaker (e.g., earliest start then ID) remains safe because they share the same minimum finish time.
 
-### Hình dung việc trao đổi
+### Visualizing the Exchange
 
 ```text
-Trước:
+Before:
     o: [----)
-                  các hoạt động sau o
+                  activities after o
                    [---)  [---) ...
 
-Sau khi thay:
+After replacement:
     g: [--)
-                  các hoạt động sau o giữ nguyên
+                  activities after o unchanged
                    [---)  [---) ...
 
-Vì g kết thúc không muộn hơn o, khoảng thời gian dành
-cho các hoạt động sau không bị thu hẹp.
+Because g finishes no later than o, the time window
+for subsequent activities is not narrowed.
 ```
 
-Lập luận này dựa trực tiếp trên **mục tiêu đếm số hoạt động**. Nếu mỗi hoạt động có trọng số giá trị khác nhau, thay o bằng g có thể **giảm tổng giá trị**; khi ấy lập luận giữ nguyên hàm mục tiêu không còn đúng.
+This argument relies directly on the **activity-count objective**. If activities carry different value weights, replacing o with g could **decrease total value**; in that case, the objective-preserving step no longer holds.
 
-## 6. Cấu trúc con tối ưu của bài lập lịch
+## 6. Optimal Substructure of the Scheduling Problem
 
-Khi đã chọn hoạt động g có thời điểm kết thúc f, **mọi hoạt động có start < f đều không thể chọn thêm**. Phần còn lại là tập:
+Once activity g with finish time f is chosen, **no activity with start < f can be added**. The remainder is the set:
 
 ```text
-S_g = { hoạt động i | start_i >= finish(g) }
+S_g = { activity i | start_i >= finish(g) }
 ```
 
-Một lịch tối ưu có chứa g phải có dạng:
+An optimal schedule containing g must have the form:
 
 ```text
-[g] + lịch tối ưu trên S_g
+[g] + optimal schedule on S_g
 ```
 
-**Chứng minh:** Nếu phần lịch sau g **không tối ưu** trên S_g, tồn tại một phần lịch khác có nhiều hoạt động hơn và vẫn tương thích với g. Thay phần lịch cũ bằng phần lịch mới sẽ tạo lịch khả thi có **nhiều hoạt động hơn lịch tối ưu ban đầu**, vô lý.
+**Proof:** If the schedule portion after g were **not optimal** on S_g, there would exist another sub-schedule with more activities that is still compatible with g. Replacing the old portion with the new one would yield a feasible schedule with **more activities than the original optimal schedule**, a contradiction.
 
-Từ tính lựa chọn tham lam đã chứng minh và cấu trúc con tối ưu, ta có thể viết:
+From the proved greedy-choice property and optimal substructure, we can write:
 
 ```text
-OPT(S) = 0                          nếu S rỗng
-OPT(S) = 1 + OPT(S_g)               nếu g kết thúc sớm nhất trong S
+OPT(S) = 0                          if S is empty
+OPT(S) = 1 + OPT(S_g)               if g finishes earliest in S
 ```
 
-Ở đây OPT(S) là **số hoạt động tối đa**, còn S_g là tập còn tương thích với g. Đây là một hệ thức đúng nhờ chứng minh, **không phải công thức được giả định trước**.
+Here OPT(S) is the **maximum activity count**, and S_g is the subset compatible with g. This is a recurrence valid by proof, **not a formula assumed beforehand**.
 
-Áp dụng lặp lại: trong S_g lại chọn hoạt động có thời điểm kết thúc sớm nhất, rồi tiếp tục đến khi không còn hoạt động nào khả thi.
+Applying this repeatedly: within S_g pick the activity with the earliest finish time, continuing until no feasible activities remain.
 
-## 7. Chứng minh bằng “luôn đi trước” (stays-ahead)
+## 7. Proof by "Stays Ahead"
 
-Ngoài trao đổi, ta có thể chứng minh greedy bằng một đại lượng so sánh tiến độ: **thời điểm kết thúc của hoạt động được chọn thứ j**.
+Aside from exchange, we can prove greedy using a progress comparison metric: **the finish time of the j-th chosen activity**.
 
-Gọi:
+Let:
 
-- `g_1, g_2, ...` là dãy hoạt động greedy chọn, theo thứ tự kết thúc.
-- `o_1, o_2, ...` là các hoạt động của một lịch tối ưu bất kỳ, theo thứ tự thời gian.
+- `g_1, g_2, ...` be the sequence of activities chosen by greedy, in finish-time order.
+- `o_1, o_2, ...` be the activities of any optimal schedule, in chronological order.
 
-**Mệnh đề:** Với mọi j tồn tại trong cả hai dãy, ta có:
+**Claim:** For every j existing in both sequences, we have:
 
 ```text
 finish(g_j) <= finish(o_j)
 ```
 
-**Cơ sở j=1:** g_1 là hoạt động kết thúc sớm nhất, nên `finish(g_1) <= finish(o_1)`.
+**Base case j=1:** g_1 is the earliest-finishing activity overall, so `finish(g_1) <= finish(o_1)`.
 
-**Bước quy nạp:** Giả sử `finish(g_(j-1)) <= finish(o_(j-1))`. Vì lịch O khả thi, hoạt động o_j bắt đầu không trước khi o_(j-1) kết thúc:
+**Inductive step:** Assume `finish(g_(j-1)) <= finish(o_(j-1))`. Since schedule O is feasible, activity o_j starts no earlier than o_(j-1) finishes:
 
 ```text
 start(o_j) >= finish(o_(j-1)) >= finish(g_(j-1))
 ```
 
-Vậy o_j **là ứng viên khả thi** sau g_(j-1). Greedy chọn ứng viên kết thúc sớm nhất trong các ứng viên khả thi, nên:
+Thus o_j **is a feasible candidate** after g_(j-1). Greedy chooses the earliest-finishing candidate among all feasible candidates, so:
 
 ```text
 finish(g_j) <= finish(o_j)
 ```
 
-**Kết luận tối ưu:** Giả sử greedy chọn r hoạt động nhưng có lịch tối ưu chọn nhiều hơn r. Sau r lần chọn, kết thúc greedy không muộn hơn hoạt động thứ r của lịch tối ưu. Do đó hoạt động thứ r+1 của lịch tối ưu vẫn **khả thi sau g_r**; greedy sẽ còn chọn được một hoạt động nữa, mâu thuẫn với việc thuật toán đã dừng. Vậy số hoạt động greedy chọn là tối đa.
+**Optimality conclusion:** Suppose greedy chose r activities, yet an optimal schedule chose more than r. After r choices, greedy's finish time is no later than the r-th activity of the optimal schedule. Hence the (r+1)-th activity of the optimal schedule is still **feasible after g_r**; greedy would have been able to select one more activity, contradicting that the algorithm stopped. Thus the count chosen by greedy is maximum.
 
-Chứng minh *stays-ahead* cho thấy tiêu chí **kết thúc sớm nhất** là đại lượng phù hợp. Không nên cố chứng minh “luôn đi trước” bằng số phút đã chiếm, nếu số phút không liên quan đến mục tiêu tối đa số hoạt động.
+The *stays-ahead* proof shows that **earliest finish** is the right measure. One should not try to prove "stays ahead" using occupied minutes if occupied minutes do not relate to maximizing activity count.
 
-## 8. Thiết kế thuật toán tham lam từ các tính chất
+## 8. Designing a Greedy Algorithm from the Properties
 
-Cho bài lập lịch không trọng số:
+For unweighted interval scheduling:
 
-1. **Mô hình hóa chính xác:** Một hoạt động có start, end; mọi hoạt động dùng cùng tài nguyên; chọn tối đa số hoạt động không chồng lấn.
-2. **Quy ước biên:** Các khoảng [start,end) với start<end. Hoạt động sau được chọn nếu `start >= lastEnd`.
-3. **Đề xuất quy tắc:** Chọn hoạt động **kết thúc sớm nhất** trong những hoạt động đang còn khả thi.
-4. **Chứng minh lựa chọn an toàn:** Dùng trao đổi với hoạt động đầu tiên trong một lịch tối ưu.
-5. **Chứng minh bài toán con tối ưu:** Sau khi chọn g, phần còn lại phải là lịch tối ưu trên tập bắt đầu sau thời điểm g kết thúc.
-6. **Hiện thực hiệu quả:** Sắp xếp hoạt động theo end tăng, quét một lần và nhận hoạt động phù hợp.
-7. **Chứng minh bất biến/kết thúc:** Mỗi hoạt động được xét tối đa một lần, các hoạt động đã chọn luôn tương thích; kết quả có số lượng tối đa theo các chứng minh trước.
-8. **Kiểm tra phản ví dụ và biên:** Mảng rỗng, hoạt động trùng khung giờ, hoạt động nối đầu–cuối, thời gian âm, quy tắc hòa, start=end không hợp lệ theo mô hình.
+1. **Model accurately:** An activity has start, end; all activities share one resource; maximize the number of non-overlapping activities.
+2. **Boundary convention:** Intervals [start,end) with start<end. A subsequent activity is accepted if `start >= lastEnd`.
+3. **Propose rule:** Choose the **earliest-finishing** activity among those still feasible.
+4. **Prove safe choice:** Use exchange with the first activity of an optimal schedule.
+5. **Prove optimal subproblem:** After choosing g, the remainder must be an optimal schedule on the subset starting after g's finish time.
+6. **Implement efficiently:** Sort activities by end ascending, scan once, and accept compatible activities.
+7. **Prove invariant/termination:** Each activity is examined at most once, selected activities are always compatible; the result has maximum cardinality by the preceding proofs.
+8. **Check counterexamples and edge cases:** Empty array, identical time slots, end-to-start adjacent activities, negative times, tie-breaking rules, start=end invalid under model.
 
-### Giả mã
+### Pseudocode
 
 ```text
 GREEDY-ACTIVITY-SELECTION(activities):
@@ -260,15 +260,15 @@ GREEDY-ACTIVITY-SELECTION(activities):
     return result
 ```
 
-**Bất biến quét:** Sau khi xét một tiền tố của danh sách đã sắp theo end, tập `result` gồm các hoạt động đôi một không chồng lấn, theo thứ tự kết thúc, và lastEnd là thời điểm kết thúc của hoạt động cuối đã chọn (hoặc -∞ nếu chưa chọn). Khi gặp hoạt động có start≥lastEnd, nhận nó không phá bất biến; nếu start<lastEnd, bỏ nó vì nó không phù hợp với những lựa chọn hiện tại.
+**Scan invariant:** After inspecting a prefix of the list sorted by end, `result` consists of pairwise non-overlapping activities in finish-time order, and lastEnd is the finish time of the last selected activity (or -∞ if none selected yet). When encountering an activity with start≥lastEnd, accepting it preserves the invariant; if start<lastEnd, skipping it avoids conflict with current selections.
 
-Bất biến bảo đảm **tính khả thi**; các chứng minh trao đổi/luôn đi trước phía trên bảo đảm **tối ưu**. Hai kết luận này không nên đánh đồng: một tập hoạt động khả thi không nhất thiết là tập nhiều nhất.
+The invariant guarantees **feasibility**; the exchange/stays-ahead proofs above guarantee **optimality**. These two conclusions must not be conflated: a feasible set of activities is not necessarily the largest set.
 
-## 9. Mã Java 17+ chạy được
+## 9. Runnable Java 17+ Code
 
-Chương trình dùng `record Interval(String id, int start, int end)`, quy ước start < end và khoảng thời gian nửa mở. Dữ liệu đầu vào được **sao chép trước khi sắp xếp**, nên danh sách gốc không bị đổi thứ tự. Trong trường hợp cùng thời điểm kết thúc, comparator so sánh thêm thời điểm bắt đầu rồi ID để kết quả **tái lập được**; quy tắc hòa này không làm thay đổi tính tối ưu về số lượng.
+The program uses `record Interval(String id, int start, int end)`, with convention start < end and half-open intervals. Input data is **cloned before sorting**, so the original list order is unchanged. In case of tied finish times, the comparator also compares start times and then IDs so results are **reproducible**; this tie-breaker does not alter count optimality.
 
-Lưu file **`GreedyChoiceSubstructure.java`**:
+Save file **`GreedyChoiceSubstructure.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -394,14 +394,14 @@ public class GreedyChoiceSubstructure {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac GreedyChoiceSubstructure.java
 java GreedyChoiceSubstructure
 ```
 
-Stdout dự kiến:
+Expected stdout:
 
 ```text
 Sample: [A, D, H, K] (count=4)
@@ -415,216 +415,216 @@ Input first unchanged: A
 Invalid interval: start must be less than end
 ```
 
-**Diễn giải:**
+**Interpretation:**
 
-- **Sample:** Chọn bốn hoạt động theo thời điểm kết thúc; không hoạt động nào trong kết quả chồng lấn.
-- **Ties:** Hai hoạt động Q và R cùng kết thúc tại 4, nhưng P kết thúc ở 2 nên Q có start=2 và được nhận, còn R có start=1 bị bỏ. Quy tắc phụ trong comparator cho thứ tự thử nghiệm xác định.
-- **Negative times:** Dùng thời gian âm vẫn đúng. `lastEnd` là `long` khởi tạo `Long.MIN_VALUE` để hoạt động bắt đầu tại cả `Integer.MIN_VALUE` cũng được xét đúng.
-- **Overlapping:** Trong ba hoạt động cùng chồng lấn, Z kết thúc sớm nhất nên được chọn; tối đa chỉ lấy một trong ba.
-- **Adjacent:** Do dùng khoảng nửa mở, các hoạt động có `end=next.start` có thể cùng xuất hiện trong lịch.
-- **Empty:** Không có hoạt động, kết quả rỗng.
-- **Input first unchanged:** Phương thức sắp xếp **bản sao**, nên không sửa thứ tự mảng đầu vào.
-- **Invalid interval:** Với start=end, constructor chủ động từ chối để tránh mơ hồ về thời lượng và quy ước không giao nhau.
+- **Sample:** Selects four activities by finish time; no activities in the result overlap.
+- **Ties:** Both Q and R finish at 4, while P finishes at 2, so Q has start=2 and is accepted, whereas R has start=1 and is skipped. The secondary key in the comparator ensures deterministic test ordering.
+- **Negative times:** Negative timestamps still work. `lastEnd` is a `long` initialized to `Long.MIN_VALUE` so even an activity starting at `Integer.MIN_VALUE` is handled properly.
+- **Overlapping:** Among three mutually overlapping activities, Z finishes earliest and is selected; at most one of the three can be taken.
+- **Adjacent:** Because of half-open intervals, activities with `end=next.start` can coexist in the schedule.
+- **Empty:** With no activities, the result is empty.
+- **Input first unchanged:** The method sorts a **copy**, so it does not alter the order of the input array.
+- **Invalid interval:** When start=end, the constructor explicitly rejects it to avoid ambiguity about duration and non-overlap conventions.
 
-### Phân tích độ phức tạp của mã
+### Code Complexity Analysis
 
-Với n hoạt động:
+For n activities:
 
-- Sao chép tham chiếu mảng: **O(n)**.
-- Kiểm tra null: **O(n)**.
-- Sắp xếp theo thời điểm kết thúc: **O(n log n)** ở phân tích theo phép so sánh.
-- Quét chọn: **O(n)**.
-- **Tổng:** **O(n log n)** thời gian, chi phí chi phối bởi sắp xếp. Nếu đầu vào đã theo thứ tự kết thúc và không cần sắp, lõi greedy chỉ **O(n)**.
-- **Bộ nhớ:** Bản sao mảng `O(n)`, danh sách kết quả tối đa n phần tử `O(n)` và bộ nhớ tạm của hàm sort tùy hiện thực. Nhìn theo cấp tăng trưởng, tổng không gian phụ/đầu ra tối đa **O(n)**. Không thể nói “O(1) bộ nhớ toàn thuật toán” chỉ vì phép kiểm tra hoạt động tiếp theo dùng một biến lastEnd.
+- Array reference cloning: **O(n)**.
+- Null checking: **O(n)**.
+- Sorting by finish time: **O(n log n)** under comparison-based analysis.
+- Selection scan: **O(n)**.
+- **Total:** **O(n log n)** time, dominated by sorting. If the input is already ordered by finish time and no sorting is needed, the greedy core is only **O(n)**.
+- **Memory:** Array copy `O(n)`, result list of at most n items `O(n)`, and temporary sort memory depending on implementation. In asymptotic growth, total auxiliary/output space is at most **O(n)**. One cannot claim "O(1) memory for the entire algorithm" just because the next-activity check uses one `lastEnd` variable.
 
-Nếu mã được thay để trả danh sách chọn theo thứ tự gốc, cần một bước chuyển đổi bổ sung; thứ tự theo kết thúc là hữu ích vì nó cho biết tại sao từng hoạt động được chọn.
+If the code were changed to return the selected list in original input order, an extra mapping step would be needed; finish-time order is helpful because it shows why each activity was selected.
 
-## 10. Khi nào không thể dùng quy tắc tham lam này?
+## 10. When Can This Greedy Rule Not Be Used?
 
-### 10.1. Bài toán đổi tiền không có hệ mệnh giá đặc biệt
+### 10.1. Coin Change Without a Special Denomination System
 
-Cho các mệnh giá `[1,3,4]` và số tiền cần đổi là 6, mục tiêu là **ít đồng nhất**.
+Given denominations `[1,3,4]` and target amount 6, the goal is **fewest coins**.
 
-**Greedy “luôn lấy đồng lớn nhất không vượt quá phần tiền còn lại”:**
+**Greedy "always pick the largest coin not exceeding the remaining amount":**
 
 ```text
-6 -> lấy 4, còn 2
-2 -> lấy 1, còn 1
-1 -> lấy 1, còn 0
+6 -> take 4, 2 left
+2 -> take 1, 1 left
+1 -> take 1, 0 left
 
-Đáp án greedy: 4 + 1 + 1 = 3 đồng
+Greedy answer: 4 + 1 + 1 = 3 coins
 ```
 
-**Phương án tối ưu:** `3 + 3 = 6`, chỉ **2 đồng**.
+**Optimal solution:** `3 + 3 = 6`, only **2 coins**.
 
-Bài này có thể biểu diễn thành các bài toán con theo số tiền còn lại, nhưng **không có tính lựa chọn tham lam đối với quy tắc “đồng lớn nhất” ở hệ mệnh giá này**. Đối với hệ mệnh giá tùy ý, quy hoạch động là một cách tổng quát hơn để tối thiểu số đồng (nếu tồn tại lời giải). Có những hệ mệnh giá được thiết kế đặc biệt mà greedy đổi tiền đúng, nhưng không được suy rộng cho mọi hệ.
+This problem can be formulated as subproblems by remaining amount, yet it **lacks the greedy-choice property for the "largest coin" rule on this denomination system**. For arbitrary denominations, dynamic programming is a more general way to minimize coin count (if a solution exists). There are specially designed coin systems where greedy coin change is correct, but one must not generalize to all systems.
 
-### 10.2. Ba lô 0/1 không giống ba lô phân số
+### 10.2. 0/1 Knapsack Is Not Fractional Knapsack
 
-Bài **0/1 knapsack**: mỗi món chỉ được chọn **toàn bộ hoặc không chọn**, tổng khối lượng không vượt sức chứa. Giả sử sức chứa=50:
+In **0/1 knapsack**: each item must be taken **whole or not taken**, with total weight not exceeding capacity. Suppose capacity=50:
 
-| Món | Trọng lượng | Giá trị | Giá trị/trọng lượng |
+| Item | Weight | Value | Value/weight |
 | --- | ---: | ---: | ---: |
 | A | 10 | 60 | 6 |
 | B | 20 | 100 | 5 |
 | C | 30 | 120 | 4 |
 
-Greedy theo tỷ lệ chọn A rồi B, tổng trọng lượng 30, tổng giá trị **160**; không thể nhận thêm C. Nghiệm tốt hơn là B+C, trọng lượng 50, giá trị **220**. Chọn tỷ lệ cao nhất trước **không an toàn** cho 0/1 knapsack.
+Ratio greedy picks A then B, total weight 30, total value **160**; it cannot fit C. A better solution is B+C, weight 50, value **220**. Picking the highest ratio first is **unsafe** for 0/1 knapsack.
 
-Nếu **được phép lấy một phần món** (*fractional knapsack*) và giá trị tỷ lệ tuyến tính với phần được lấy, quy tắc ưu tiên tỷ lệ giá trị/trọng lượng cao nhất **có thể được chứng minh tối ưu bằng trao đổi**: thay một lượng trọng lượng của món tỷ lệ thấp bằng cùng lượng từ món tỷ lệ cao mà vẫn khả thi sẽ không làm giảm tổng giá trị. Đây là **một bài toán khác** với điều kiện cấu trúc khác.
+If **taking fractions of items is allowed** (*fractional knapsack*) and value scales linearly with the fraction taken, prioritizing the highest value/weight ratio **can be proved optimal by exchange**: replacing an amount of weight from a lower-ratio item with the same amount from a higher-ratio item while staying feasible never decreases total value. That is **a different problem** with different structural conditions.
 
-### 10.3. Lập lịch có trọng số
+### 10.3. Weighted Interval Scheduling
 
-Giữ ràng buộc không chồng lấn, nhưng mỗi hoạt động có một **giá trị**, mục tiêu tối đa **tổng giá trị**, không phải số hoạt động.
+Keep the non-overlap constraint, but each activity has a **value**, and the goal is to maximize **total value**, not activity count.
 
-Ví dụ:
+Example:
 
 ```text
 A = [0,2), value=2
 B = [2,4), value=2
 C = [0,4), value=10
 
-Greedy kết thúc sớm: A rồi B, tổng value=4
-Nghiệm tốt hơn: chỉ C, tổng value=10
+Earliest-finish greedy: A then B, total value=4
+Better solution: C alone, total value=10
 ```
 
-Ở đây, thay C bằng A có thể giữ **số lượng** không đổi ở bước thay, nhưng làm **tổng giá trị** thấp hơn. Vì thế chứng minh trao đổi cho bài toán không trọng số không áp dụng.
+Here, replacing C with A keeps the **count** unchanged at the replacement step, but yields a **lower total value**. Therefore the unweighted exchange proof does not apply.
 
-Một lời giải phổ biến cho **weighted interval scheduling** dùng quy hoạch động: sắp xếp theo thời điểm kết thúc, tìm hoạt động tương thích gần nhất, và xét việc nhận/bỏ từng hoạt động. Cấu trúc con tối ưu vẫn có, nhưng **lựa chọn kết thúc sớm nhất không còn đảm bảo tối ưu theo giá trị**.
+A common solution for **weighted interval scheduling** uses dynamic programming: sort by finish time, find the latest compatible preceding activity, and decide whether to take or skip each activity. Optimal substructure still exists, yet **earliest finish no longer guarantees optimality by value**.
 
-### 10.4. Khi quy tắc có thể đúng nhưng bằng chứng bị thiếu
+### 10.4. When a Rule Might Work but Lacks a Proof
 
-Đôi khi chạy hàng nghìn test mà greedy vẫn cho đáp án tốt. Điều đó **không phải chứng minh**. Để dùng greedy trong hệ thống cần tính đúng tuyệt đối:
+Sometimes running thousands of tests shows greedy giving good answers. That is **not a proof**. To use greedy in a system requiring absolute correctness:
 
-- Định nghĩa rõ ràng đầu vào, ràng buộc, hàm mục tiêu và cách xử lý giá trị bằng nhau.
-- Viết ra **lựa chọn greedy cụ thể**.
-- Chứng minh mọi quyết định greedy **có thể gắn vào một nghiệm tối ưu**, thường bằng trao đổi hoặc tính chất cấu trúc như cut property.
-- Chứng minh bài toán còn lại có cấu trúc con tối ưu và thao tác ghép không vi phạm ràng buộc.
-- Chứng minh kết thúc, các biên và trường hợp n=0.
-- Khi không tìm được chứng minh hoặc có phản ví dụ, dùng phương pháp khác (DP, tìm kiếm, nhánh cận, v.v.).
+- Clearly define inputs, constraints, objective function, and tie handling.
+- Write down the **exact greedy choice**.
+- Prove every greedy decision **can be embedded into an optimal solution**, typically by exchange or a structural property like the cut property.
+- Prove the remaining problem has optimal substructure and combining steps violates no constraints.
+- Prove termination, edge cases, and the n=0 case.
+- When no proof is found or a counterexample exists, use another method (DP, search, branch-and-bound, etc.).
 
-## 11. Liên hệ các thuật toán tham lam quen thuộc
+## 11. Connection to Familiar Greedy Algorithms
 
-| Bài toán | Lựa chọn tham lam | Ý tưởng đảm bảo tính đúng | Giới hạn cần nhớ |
+| Problem | Greedy choice | Idea ensuring correctness | Limitation to remember |
 | --- | --- | --- | --- |
-| Chọn tối đa số hoạt động không giao nhau, không trọng số | Hoạt động **kết thúc sớm nhất** còn khả thi | Trao đổi hoạt động đầu và cấu trúc con tối ưu | Không áp dụng thẳng cho tổng trọng số |
-| Cây khung nhỏ nhất – Kruskal | Chọn cạnh nhẹ nhất chưa gây chu trình, theo thứ tự trọng số | **Cut property** và lập luận trao đổi | Đồ thị vô hướng; xử lý liên thông/rừng khung phù hợp |
-| Đường đi ngắn – Dijkstra | Cố định đỉnh chưa xử lý có khoảng cách tạm nhỏ nhất | Bất biến khoảng cách và trọng số cạnh **không âm** | Cạnh âm có thể làm bước chốt đỉnh không an toàn |
-| Mã Huffman | Ghép hai nút/trọng số nhỏ nhất còn lại | Trao đổi/cấu trúc cây tiền tố tối ưu | Mục tiêu độ dài mã trung bình, trọng số phù hợp |
-| Ba lô phân số | Chọn món theo tỷ lệ giá trị/trọng lượng cao nhất | Trao đổi một phần khối lượng | Không áp dụng cho ba lô 0/1 |
-| Đổi tiền với hệ mệnh giá bất kỳ | Chọn đồng lớn nhất đang dùng được | **Không có bảo đảm chung** | Phản ví dụ [1,3,4], số tiền 6 |
+| Max non-overlapping unweighted activities | Remaining feasible **earliest-finishing** activity | First-activity exchange and optimal substructure | Does not apply directly to total weight |
+| Minimum spanning tree – Kruskal | Lightest edge not causing a cycle, in weight order | **Cut property** and exchange argument | Undirected graphs; handle connectivity/spanning forest properly |
+| Shortest paths – Dijkstra | Settle unprocessed vertex with smallest tentative distance | Distance invariant and **non-negative** edge weights | Negative edges can make settling vertices unsafe |
+| Huffman coding | Merge two remaining smallest nodes/weights | Exchange/optimal prefix tree structure | Average code length objective, appropriate weights |
+| Fractional knapsack | Pick items by highest value/weight ratio | Fractional weight exchange | Does not apply to 0/1 knapsack |
+| Coin change with arbitrary denominations | Pick largest usable coin | **No general guarantee** | Counterexample [1,3,4], amount 6 |
 
-Bảng trên chỉ nêu hướng trực giác chứng minh, **không thay thế** các giả thiết riêng của từng bài. Dijkstra, Kruskal và Huffman có những bất biến/cấu trúc đối tượng khác nhau; không thể sao chép nguyên văn chứng minh của bài chọn hoạt động cho mọi thuật toán greedy.
+This table only outlines proof directions and **does not replace** the individual assumptions of each problem. Dijkstra, Kruskal, and Huffman rely on different invariants and object structures; one cannot copy the activity-selection proof verbatim for every greedy algorithm.
 
-## 12. So sánh greedy với quy hoạch động và vét cạn
+## 12. Comparing Greedy with Dynamic Programming and Brute Force
 
 ### Greedy
 
-Ở mỗi bước, **cố định một lựa chọn** đã chứng minh là an toàn rồi giải bài toán còn lại. Nếu tiền xử lý dữ liệu và quản lý trạng thái hiệu quả, greedy thường có code ngắn và độ phức tạp thấp.
+At each step, **commit to one choice** proved safe, then solve the remaining subproblem. With efficient preprocessing and state management, greedy often yields short code and low complexity.
 
-Tuy nhiên, thành công phụ thuộc **chứng minh tính lựa chọn tham lam**. Với quy tắc chưa chứng minh, code ngắn và tốc độ cao chỉ cho một kết quả nhanh, không chắc tối ưu.
+However, success depends on **proving the greedy-choice property**. For an unproved rule, short code and high speed only give a fast result, not guaranteed optimality.
 
-### Quy hoạch động (dynamic programming)
+### Dynamic Programming
 
-DP xét **nhiều lựa chọn có thể** thông qua công thức chuyển trạng thái, lưu kết quả bài toán con để tránh tính lại. DP thường cần **optimal substructure** và **các bài toán con chồng lặp** để memoization/tabulation hiệu quả; không đòi hỏi biết trước một lựa chọn địa phương luôn đúng.
+DP evaluates **multiple possible choices** through state transitions, storing subproblem results to avoid recomputation. DP typically needs **optimal substructure** and **overlapping subproblems** for memoization/tabulation to pay off; it does not require knowing in advance that one local choice is always right.
 
-Trong bài lập lịch không trọng số, có thể xây DP xét nhận/bỏ công việc; nhưng khi đã chứng minh quy tắc kết thúc sớm nhất an toàn, greedy thường đơn giản hơn. Trong bài lịch có trọng số, DP thường là phương án phù hợp.
+In unweighted scheduling, one could build DP considering taking/skipping jobs; once earliest-finish is proved safe, greedy is simpler. In weighted scheduling, DP is usually the right approach.
 
-### Vét cạn/backtracking
+### Brute Force / Backtracking
 
-Duyệt nhiều phương án hoặc nhánh lựa chọn, loại nhánh không hợp lệ và tìm nghiệm tốt nhất. Có thể cho kết quả đúng với input nhỏ để **kiểm chứng thử nghiệm** một cài đặt greedy, nhưng thường có chi phí lớn hơn khi n tăng.
+Explores multiple options or choice branches, pruning invalid ones and finding the best solution. It can give exact answers on small inputs to **empirically cross-check** a greedy implementation, though its cost grows rapidly with n.
 
-**Kiểm thử so với brute force không chứng minh greedy:** Nó rất hữu ích để tìm lỗi code hoặc phản ví dụ nhỏ. Nhưng nếu không có phản ví dụ trong tập thử, vẫn cần lập luận toán học về mọi đầu vào hợp lệ.
+**Testing against brute force does not prove greedy:** It is very useful for finding code bugs or small counterexamples. Yet even if no counterexample appears in tests, a mathematical argument for all valid inputs is still needed.
 
-## 13. Phương pháp chứng minh greedy: ba hướng phổ biến
+## 13. Greedy Proof Methods: Three Common Approaches
 
-### 13.1. Exchange argument – trao đổi không làm xấu nghiệm
+### 13.1. Exchange Argument – Exchanging Without Worsening the Solution
 
-Lấy một nghiệm tối ưu bất kỳ. Nếu nó không chứa lựa chọn greedy g, cố gắng **thay** một lựa chọn trong nghiệm bằng g mà vẫn khả thi, không giảm giá trị mục tiêu. Nếu làm được, tồn tại một nghiệm tối ưu chứa g.
+Take any optimal solution. If it does not contain greedy choice g, try to **replace** a choice in the solution with g while keeping feasibility and not decreasing the objective value. If possible, there exists an optimal solution containing g.
 
-Ví dụ bài chọn hoạt động: thay hoạt động đầu tiên của lịch tối ưu bằng hoạt động kết thúc sớm nhất. Vì hoạt động mới kết thúc không muộn hơn, mọi hoạt động phía sau vẫn khả thi.
+Activity selection example: replace the first activity of an optimal schedule with the earliest-finishing activity. Because the new activity finishes no later, all subsequent activities remain feasible.
 
-**Dấu hiệu nên kiểm tra:** Khi thay g, liệu một ràng buộc phụ có bị phá? Nếu có trọng số, liệu mục tiêu có thể giảm? Chỉ cần một trong hai xảy ra là phép trao đổi đã thất bại.
+**Signs to check:** When substituting g, could a secondary constraint break? With weights, could the objective decrease? Either issue invalidates the exchange.
 
-### 13.2. Stays-ahead – luôn không kém theo đại lượng đúng
+### 13.2. Stays-Ahead – Never Worse Under the Right Metric
 
-Chọn một đại lượng so sánh hai lời giải sau j bước, rồi chứng minh greedy **không kém** một lời giải tối ưu ở mỗi bước. Với lập lịch, đại lượng là **thời điểm kết thúc hoạt động thứ j**; càng kết thúc sớm, càng còn nhiều cơ hội chọn thêm hoạt động.
+Choose a metric comparing two solutions after j steps, then prove greedy is **never worse** than an optimal solution at every step. For scheduling, the metric is the **finish time of the j-th activity**; finishing earlier leaves at least as much opportunity to pick more activities.
 
-**Dấu hiệu nên kiểm tra:** Đại lượng có thực sự dự báo khả năng hoàn thành mục tiêu không? “Lợi ích tức thời” chưa chắc là đại lượng phù hợp.
+**Signs to check:** Does the metric truly predict ability to complete the objective? "Immediate gain" is not always the right metric.
 
-### 13.3. Cut property / lựa chọn an toàn ở ranh giới
+### 13.3. Cut Property / Safe Choice at a Boundary
 
-Một số bài toán đồ thị sử dụng tính chất rằng một phần tử qua một ranh giới/cut là **an toàn** để thêm vào một lời giải tối ưu. Ví dụ Kruskal chọn cạnh có trọng số nhỏ nhất qua một cut phù hợp; một phép trao đổi cạnh trên chu trình có thể chứng minh tồn tại cây khung tối ưu chứa cạnh ấy.
+Some graph problems use the property that an element crossing a boundary/cut is **safe** to add to an optimal solution. For example, Kruskal selects the minimum-weight edge crossing an appropriate cut; an edge exchange on a cycle proves an MST exists containing that edge.
 
-**Giới hạn:** Đây là một kiểu chứng minh có giả thiết về cấu trúc đồ thị và tập cạnh, không phải mệnh đề “chọn phần tử nhỏ nhất bất kỳ luôn đúng”.
+**Limitation:** This proof style relies on assumptions about graph and edge structure, not a blanket claim that "picking any smallest element always works."
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-1. **Nhầm local optimum với global optimum.** Tối ưu ngay bước hiện tại chưa bảo đảm tối ưu sau tất cả bước; cần greedy-choice property.
-2. **Chỉ kiểm tra optimal substructure rồi kết luận greedy đúng.** Nhiều bài DP có cấu trúc con tối ưu nhưng quy tắc greedy đề xuất sai.
-3. **Chứng minh có nghiệm chứa g nhưng không nói phần còn lại giải ở đâu.** Phải xác định chính xác trạng thái sau g và các ràng buộc còn lại.
-4. **Nhầm “tồn tại một nghiệm tối ưu chứa g” với “mọi nghiệm tối ưu đều chứa g”.** Chỉ cần sự tồn tại, không cần tính duy nhất.
-5. **Trộn mục tiêu khác nhau.** Tối đa số hoạt động khác tối đa tổng giá trị, khác tối đa tổng thời lượng; mỗi mục tiêu cần quy tắc/chứng minh riêng.
-6. **Chọn bắt đầu sớm nhất trong interval scheduling.** Một hoạt động dài có thể chặn nhiều hoạt động ngắn phía sau.
-7. **Chọn hoạt động ngắn nhất theo thời lượng mà không chứng minh.** Một hoạt động ngắn nhưng nằm giữa hai hoạt động khác có thể làm mất cơ hội nhận cả hai.
-8. **Xử lý sai biên tiếp giáp.** Với [start,end), `next.start == previous.end` là hợp lệ. Nếu bài dùng khoảng đóng có xung đột ở mút, phải thay điều kiện.
-9. **Không xác thực start<end.** Khoảng rỗng hoặc thời gian đảo cần quy ước riêng, không tự mặc định theo code mẫu.
-10. **Nhầm xét hoạt động theo thứ tự kết thúc với thứ tự nhập.** Nếu không sắp trước, một lượt quét tùy ý có thể chọn sai.
-11. **Sắp theo end nhưng bỏ qua việc tính khả thi.** Hoạt động kết thúc sớm vẫn có thể chồng lấn với hoạt động đã chọn; phải kiểm tra start>=lastEnd.
-12. **Giả định có lời giải tối ưu duy nhất.** Nhiều lịch có cùng số lượng; các quy tắc hòa có thể trả lịch khác nhau mà vẫn tối ưu.
-13. **Không phân biệt tiền xử lý và lõi greedy.** Quét là O(n) sau sort, nhưng từ đầu vào bất kỳ tổng thường O(n log n).
-14. **Bỏ qua chi phí bộ nhớ của clone/sort.** Mã dùng bản sao và danh sách kết quả; toàn bộ thuật toán không phải O(1) không gian.
-15. **Suy rộng greedy đổi tiền cho mọi hệ mệnh giá.** Hệ [1,3,4], số tiền 6 là phản ví dụ rõ ràng.
-16. **Áp dụng greedy theo tỷ lệ vào ba lô 0/1.** Chỉ đúng một cách tổng quát cho phiên bản phân số với giả thiết giá trị tuyến tính và trọng lượng dương.
-17. **Sao chép lập luận trao đổi giữa các bài toán không tương đương.** Cần kiểm tra tính khả thi và hàm mục tiêu có được giữ hoặc cải thiện trong phép trao đổi mới hay không.
-18. **Thử nhiều test rồi coi như đã chứng minh.** Test hỗ trợ phát hiện bug, không thay thế chứng minh toán học.
-19. **Mọi lựa chọn greedy hợp lệ đều sẽ dẫn đến kết quả tối ưu.** Chỉ lựa chọn **được chứng minh an toàn** mới có kết luận này, không phải mọi lựa chọn khả thi.
-20. **Dùng so sánh thời gian bằng phép trừ int.** `end1-end2` có thể tràn. Dùng `Comparator.comparingInt(Interval::end)` để so sánh an toàn.
+1. **Confusing local optimum with global optimum.** Being optimal at the current step does not guarantee optimality after all steps; the greedy-choice property is required.
+2. **Checking only optimal substructure and concluding greedy is right.** Many DP problems have optimal substructure while a proposed greedy rule fails.
+3. **Proving a solution contains g without stating where the remainder is solved.** You must specify the exact state after g and the remaining constraints.
+4. **Confusing "there exists an optimal solution containing g" with "every optimal solution contains g."** Existence is needed, not uniqueness.
+5. **Mixing different objectives.** Maximizing activity count differs from maximizing total value or total duration; each objective needs its own rule/proof.
+6. **Picking earliest start in interval scheduling.** One long activity can block many short ones after it.
+7. **Picking shortest duration without proof.** A short activity sitting between two others can prevent taking both.
+8. **Mishandling adjacent boundaries.** With [start,end), `next.start == previous.end` is valid. If the problem uses closed intervals with endpoint conflicts, the condition must change.
+9. **Failing to validate start<end.** Empty or reversed intervals require explicit rules rather than silently following sample code defaults.
+10. **Confusing finish-time order with input order.** Without sorting first, an arbitrary scan can select wrongly.
+11. **Sorting by end but skipping feasibility checks.** An early-finishing activity can still overlap with an already-selected activity; you must check start>=lastEnd.
+12. **Assuming a unique optimal solution.** Multiple schedules can share the maximum count; tie-breakers may return different optimal schedules.
+13. **Not distinguishing preprocessing from the greedy core.** Scanning is O(n) after sorting, but from arbitrary input the total is typically O(n log n).
+14. **Ignoring memory cost of cloning/sorting.** The code uses a copy and result list; the overall algorithm is not O(1) space.
+15. **Generalizing greedy coin change to all coin systems.** System [1,3,4], amount 6 is a clear counterexample.
+16. **Applying ratio greedy to 0/1 knapsack.** Generally valid only for the fractional version with linear values and positive weights.
+17. **Copying exchange arguments across non-equivalent problems.** You must verify whether feasibility and the objective function are preserved or improved in the new exchange.
+18. **Running many tests and treating it as proof.** Tests help catch bugs; they do not replace mathematical proof.
+19. **Assuming any valid greedy choice leads to optimality.** Only a **proved safe** choice carries that conclusion, not just any feasible choice.
+20. **Comparing timestamps via int subtraction.** `end1-end2` can overflow. Use `Comparator.comparingInt(Interval::end)` for safe comparison.
 
-## 15. Bài tập có đáp án và lời giải
+## 15. Exercises with Answers and Explanations
 
-**Bài 1.** Với các hoạt động [1,4), [3,5), [0,6), [5,7), [8,11), [12,16), một cách chọn tối ưu theo số lượng là gì?
+**Exercise 1.** For activities [1,4), [3,5), [0,6), [5,7), [8,11), [12,16), what is an optimal selection by count?
 
-**Đáp án:** Chọn [1,4), [5,7), [8,11), [12,16) được **4** hoạt động. Sắp theo thời điểm kết thúc rồi chọn hoạt động phù hợp tiếp theo cho đúng lịch này.
+**Answer:** Pick [1,4), [5,7), [8,11), [12,16) for **4** activities. Sorting by finish time and picking the next compatible activity produces this exact schedule.
 
-**Bài 2.** Tại sao hoạt động kết thúc sớm nhất có thể thay thế hoạt động đầu tiên trong một lịch tối ưu?
+**Exercise 2.** Why can the earliest-finishing activity replace the first activity in an optimal schedule?
 
-**Đáp án:** Vì nó không kết thúc muộn hơn hoạt động đầu của lịch tối ưu, nên toàn bộ các hoạt động tiếp theo vốn bắt đầu sau hoạt động đầu cũng bắt đầu sau hoạt động greedy. Lịch vẫn khả thi, cùng số lượng, do đó vẫn tối ưu.
+**Answer:** Because it finishes no later than the optimal schedule's first activity, all subsequent activities that started after that first activity also start after the greedy activity. The schedule stays feasible, has the same count, and is therefore still optimal.
 
-**Bài 3.** Sau khi chọn hoạt động g, bài toán con đúng là gì?
+**Exercise 3.** After picking activity g, what is the exact subproblem?
 
-**Đáp án:** Chỉ còn những hoạt động có `start >= finish(g)`. Cần chọn **nhiều hoạt động không giao nhau nhất** trong tập ấy. Những hoạt động bắt đầu sớm hơn finish(g) không còn khả thi.
+**Answer:** Only activities with `start >= finish(g)` remain. We must pick the **maximum number of non-overlapping activities** in that subset. Activities starting earlier than finish(g) are no longer feasible.
 
-**Bài 4.** Nêu một bài toán có optimal substructure nhưng greedy dễ sai.
+**Exercise 4.** Give a problem that has optimal substructure yet greedy easily fails.
 
-**Đáp án:** Đổi tiền với mệnh giá [1,3,4], số tiền 6. Greedy lấy 4+1+1 dùng 3 đồng, còn tối ưu 3+3 dùng 2 đồng. Có thể dùng DP theo số tiền còn lại.
+**Answer:** Coin change with denominations [1,3,4], amount 6. Greedy picks 4+1+1 using 3 coins, while optimal 3+3 uses 2 coins. DP over remaining amount can be used instead.
 
-**Bài 5.** Nếu hoạt động có trọng số, quy tắc kết thúc sớm nhất có còn chắc chắn tối ưu không?
+**Exercise 5.** If activities have weights, is the earliest-finish rule still guaranteed optimal?
 
-**Đáp án:** Không. Hai hoạt động A=[0,2), value2 và B=[2,4), value2 cho tổng 4; hoạt động C=[0,4), value10 một mình cho tổng 10. Quy tắc không trọng số không giải bài toán trọng số.
+**Answer:** No. Two activities A=[0,2), value 2 and B=[2,4), value 2 give total 4; activity C=[0,4), value 10 alone gives total 10. The unweighted rule does not solve the weighted problem.
 
-**Bài 6.** Greedy chọn hoạt động kết thúc sớm có chi phí thời gian bao nhiêu nếu chưa sắp thứ tự đầu vào? Nếu đã sắp?
+**Exercise 6.** What is the time complexity of earliest-finish greedy if the input is unsorted? If already sorted?
 
-**Đáp án:** Chưa sắp: O(n log n) cho sort và O(n) cho quét, tổng O(n log n). Nếu đã có thứ tự tăng theo end: chỉ O(n) để quét chọn.
+**Answer:** Unsorted: O(n log n) for sort and O(n) for scan, total O(n log n). If already in ascending order by end: just O(n) to scan and select.
 
-**Bài 7.** Hai khoảng [2,5) và [5,7) có thể cùng được chọn không?
+**Exercise 7.** Can intervals [2,5) and [5,7) both be selected?
 
-**Đáp án:** Có, vì khoảng nửa mở kết thúc tại 5 không chứa thời điểm 5, và khoảng sau bắt đầu ở 5. Điều kiện `start2 >= end1` được thỏa.
+**Answer:** Yes, because a half-open interval ending at 5 does not include timestamp 5, and the next interval starts at 5. Condition `start2 >= end1` is satisfied.
 
-**Bài 8.** Nếu đổi mục tiêu từ “nhiều hoạt động nhất” thành “tổng thời lượng lớn nhất”, có được giữ nguyên chứng minh greedy không?
+**Exercise 8.** If the objective changes from "most activities" to "greatest total duration," can the same greedy proof be kept?
 
-**Đáp án:** Không. Bước thay hoạt động đầu của lịch tối ưu bằng hoạt động kết thúc sớm nhất có thể làm giảm tổng thời lượng dù lịch vẫn có cùng số lượng. Phải xây dựng cách giải/chứng minh khác cho mục tiêu mới.
+**Answer:** No. Replacing the first activity of an optimal schedule with the earliest-finishing activity can reduce total duration even though the schedule keeps the same count. A different solution/proof must be built for the new objective.
 
-**Bài 9.** Điều gì thiếu nếu một báo cáo chỉ ghi “bài toán có cấu trúc con tối ưu, nên chọn phương án tốt nhất ở mỗi bước”?
+**Exercise 9.** What is missing if a report only states "the problem has optimal substructure, so pick the best option at each step"?
 
-**Đáp án:** Thiếu **chứng minh greedy-choice property** cho lựa chọn cụ thể, thiếu mô tả trạng thái còn lại và cách ghép, cũng có thể thiếu kiểm tra tính khả thi. Cấu trúc con tối ưu một mình không quyết định được nên chọn nhánh nào.
+**Answer:** It lacks a **proof of the greedy-choice property** for the specific choice, lacks a description of the remaining state and recombination, and may lack a feasibility check. Optimal substructure alone does not determine which branch to choose.
 
-**Bài 10.** Trong lập luận stays-ahead, vì sao `finish(g_j) <= finish(o_j)` là hữu ích?
+**Exercise 10.** In the stays-ahead argument, why is `finish(g_j) <= finish(o_j)` useful?
 
-**Đáp án:** Vì greedy kết thúc hoạt động thứ j không muộn hơn lịch tối ưu, nên còn ít nhất cùng mức cơ hội chọn hoạt động tiếp theo. Nếu lịch tối ưu chọn được hoạt động thứ j+1, hoạt động đó cũng tương thích với mốc kết thúc greedy thứ j; greedy không thể dừng sớm hơn trong khi còn ứng viên như vậy.
+**Answer:** Because greedy finishes its j-th activity no later than the optimal schedule, it retains at least the same opportunity to select subsequent activities. If the optimal schedule can select a (j+1)-th activity, that activity is also compatible with greedy's j-th finish time; greedy cannot stop earlier while such a candidate exists.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Greedy-choice property** trả lời: *Có an toàn khi cố định lựa chọn tham lam ngay bây giờ không?* **Optimal substructure** trả lời: *Sau khi cố định lựa chọn ấy, phần còn lại có thể được giải tối ưu như một bài toán con rồi ghép lại không?*
+The **greedy-choice property** answers: *Is it safe to commit to the greedy choice right now?* **Optimal substructure** answers: *After fixing that choice, can the remainder be solved optimally as a subproblem and combined?*
 
-Trong bài **chọn nhiều hoạt động không giao nhau nhất, không trọng số**, quy tắc **chọn hoạt động kết thúc sớm nhất** có thể chứng minh bằng trao đổi hoặc luôn đi trước. Sau mỗi lựa chọn, chỉ xét các hoạt động bắt đầu không trước thời điểm kết thúc vừa chọn. Một lần sắp xếp theo end và một lần quét tạo thuật toán O(n log n), với lõi chọn O(n). Nhưng **đổi mục tiêu hoặc đổi ràng buộc** có thể khiến cùng lựa chọn greedy sai; phải xây dựng lại chứng minh trước khi áp dụng.
+In **maximizing non-overlapping unweighted activities**, the **earliest-finish rule** can be proved via exchange or stays-ahead. After each choice, consider only activities starting no earlier than the chosen finish time. One sort by end and one scan yield an O(n log n) algorithm with an O(n) selection core. However, **changing the objective or constraints** can make the same greedy choice fail; the proof must be rebuilt before applying it.

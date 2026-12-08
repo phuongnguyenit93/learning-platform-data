@@ -1,58 +1,58 @@
-# Đọc quy ước phiên bản ngữ nghĩa và giới hạn của cam kết tương thích
+# Reading Semantic Versioning Conventions and Limits of Compatibility Guarantees
 
-Trong dự án Java, phiên bản xuất hiện ở nhiều nơi: thư viện, plugin Gradle, plugin Maven, ứng dụng, artifact phát hành và cả API mà các module khác sử dụng. Một số version chỉ là nhãn để phân biệt bản build; một số khác còn thể hiện cam kết về mức độ tương thích khi nâng cấp.
+In Java projects, versions appear in many places: libraries, Gradle plugins, Maven plugins, applications, published artifacts, and even APIs consumed by other modules. Some versions are merely labels distinguishing builds; others express a commitment regarding upgrade compatibility.
 
-Semantic Versioning (SemVer) là quy ước phổ biến để diễn đạt cam kết đó bằng ba thành phần `MAJOR.MINOR.PATCH`. Khi hiểu đúng quy ước, người dùng có thể ước lượng mức độ rủi ro khi nâng version và nhà phát triển có nguyên tắc rõ hơn khi phát hành. Tuy nhiên, SemVer chỉ có ý nghĩa trong phạm vi API công khai và chính sách tương thích mà dự án thực sự cam kết. Một chuỗi version đúng định dạng không tự chứng minh rằng hai bản phát hành tương thích với nhau.
+Semantic Versioning (SemVer) is a widely used convention for expressing that commitment via three components: `MAJOR.MINOR.PATCH`. When properly understood, users can estimate upgrade risk and developers follow clearer principles when releasing. However, SemVer only holds meaning within the scope of the public API and compatibility policy that a project genuinely commits to. A properly formatted version string does not by itself prove that two releases are compatible.
 
-## 1. Semantic Versioning là gì?
+## 1. What Is Semantic Versioning?
 
-Semantic Versioning 2.0.0 (thường viết tắt SemVer) là quy ước đánh số phiên bản cho phần mềm. Một phiên bản ổn định có dạng:
+Semantic Versioning 2.0.0 (commonly abbreviated SemVer) is a versioning convention for software. A stable version has the form:
 
 ```text
 MAJOR.MINOR.PATCH
 ```
 
-Ví dụ:
+For example:
 
 ```text
 2.4.7
 ```
 
-Trong đó:
+Where:
 
-- **MAJOR** (`2`): tăng khi có thay đổi không tương thích với API công khai đã cam kết.
-- **MINOR** (`4`): tăng khi bổ sung chức năng tương thích ngược với API công khai hiện có.
-- **PATCH** (`7`): tăng khi sửa lỗi tương thích ngược, không làm thay đổi hợp đồng API theo cách phá vỡ người dùng.
+- **MAJOR** (`2`): incremented for changes incompatible with the committed public API.
+- **MINOR** (`4`): incremented when adding functionality backward-compatibly with the existing public API.
+- **PATCH** (`7`): incremented for backward-compatible bug fixes that do not alter the API contract in a way that breaks users.
 
-Với một thư viện Java, có thể hình dung:
+For a Java library, this can be pictured as:
 
-| Thay đổi | Ví dụ | Thành phần version thường tăng |
+| Change | Example | Version Component Usually Incremented |
 |---|---|---|
-| Sửa lỗi mà không phá hợp đồng API | Sửa trường hợp tính toán sai nhưng giữ nguyên chữ ký và hành vi được tài liệu hóa. | PATCH |
-| Bổ sung API hoặc tính năng tương thích ngược | Thêm một overload mới hoặc thêm một lớp công khai mới mà không làm hỏng cách sử dụng cũ. | MINOR |
-| Thay đổi không tương thích | Xóa phương thức công khai, đổi kiểu tham số hoặc thay đổi hợp đồng khiến mã khách hàng hiện tại không còn hoạt động đúng. | MAJOR |
+| Bug fix without breaking the API contract | Fix an incorrect calculation while keeping signatures and documented behavior intact. | PATCH |
+| Backward-compatible API or feature addition | Add a new overload or add a new public class without breaking existing usage. | MINOR |
+| Incompatible change | Remove a public method, change parameter types, or alter a contract such that existing client code stops working properly. | MAJOR |
 
-SemVer không chỉ là cách viết ba con số. Nó là lời hứa về cách phần mềm sẽ thay đổi giữa các lần phát hành. Lời hứa chỉ đáng tin khi dự án xác định rõ API công khai, phạm vi tương thích và cách kiểm tra các thay đổi.
+SemVer is not merely a notation of three numbers. It is a promise about how software will evolve across releases. That promise is only trustworthy when the project clearly defines its public API, compatibility scope, and how changes are verified.
 
-## 2. API công khai là cơ sở của lời hứa tương thích
+## 2. Public API Is the Basis of the Compatibility Promise
 
-SemVer dựa trên khái niệm *public API*: những giao diện mà người dùng được kỳ vọng sử dụng và dự án cam kết duy trì theo chính sách của mình.
+SemVer relies on the concept of a *public API*: the interfaces users are expected to rely on and the project commits to maintaining under its policy.
 
-Trong thư viện Java, public API thường bao gồm:
+In a Java library, the public API typically includes:
 
-- Các package, class, interface, enum và annotation được công bố để người dùng sử dụng.
-- Constructor, method, field và kiểu generic công khai.
-- Hợp đồng hành vi được tài liệu hóa, chẳng hạn giá trị trả về, exception, thứ tự xử lý và quy tắc null.
-- Các file cấu hình, extension point, annotation hoặc SPI mà thư viện tuyên bố hỗ trợ.
-- Với Gradle plugin, plugin ID, extension DSL, task và thuộc tính được công bố như giao diện cấu hình.
+- Published packages, classes, interfaces, enums, and annotations intended for user consumption.
+- Public constructors, methods, fields, and generic types.
+- Documented behavioral contracts, such as return values, exceptions, processing order, and null handling rules.
+- Configuration files, extension points, annotations, or SPIs that the library claims to support.
+- For a Gradle plugin, plugin IDs, DSL extensions, tasks, and properties published as the configuration interface.
 
-Không phải mọi lớp có modifier `public` trong mã nguồn đều mặc nhiên thuộc public API được hỗ trợ. Một số dự án có package nội bộ, lớp implementation hoặc API đánh dấu incubating/experimental. Dự án cần công bố ranh giới này bằng tài liệu, annotation, module export, quy ước package hoặc chính sách support rõ ràng.
+Not every class with the `public` modifier in source code automatically belongs to the supported public API. Some projects contain internal packages, implementation classes, or APIs marked incubating/experimental. Projects should publish this boundary through documentation, annotations, module exports, package conventions, or clear support policies.
 
-Ngược lại, một hợp đồng có thể tồn tại ngoài chữ ký Java. Ví dụ, người dùng dựa vào thứ tự phần tử trong output, format file cấu hình, tên task Gradle hoặc cách một plugin tạo artifact. Nếu dự án đã công bố và hỗ trợ các hành vi đó, thay đổi chúng cũng có thể là breaking change dù compiler vẫn biên dịch thành công.
+Conversely, a contract can exist outside Java signatures. For instance, users might depend on element ordering in outputs, configuration file formats, Gradle task names, or how a plugin generates artifacts. If a project has documented and supported those behaviors, changing them can still be a breaking change even if the compiler compiles without error.
 
-### 2.1. Ví dụ về API công khai
+### 2.1. Public API Example
 
-Giả sử thư viện cung cấp:
+Suppose a library provides:
 
 ```java
 package com.example.billing;
@@ -64,16 +64,16 @@ public class InvoiceCalculator {
 }
 ```
 
-Người dùng có thể gọi:
+Users can call:
 
 ```java
 InvoiceCalculator calculator = new InvoiceCalculator();
 long amount = calculator.total(1200L, 3);
 ```
 
-Nếu thư viện phát hành bản mới và xóa method `total(long, int)`, mã khách hàng đang gọi method đó không còn biên dịch. Đây là thay đổi không tương thích ở source API và thường cần tăng MAJOR theo SemVer nếu method thuộc public API đã cam kết.
+If the library releases a new version removing the `total(long, int)` method, client code calling that method will no longer compile. This is an incompatible change in the source API and normally requires bumping MAJOR under SemVer if the method belongs to the committed public API.
 
-Nếu thư viện bổ sung overload:
+If the library adds an overload:
 
 ```java
 public long total(long unitPrice, int quantity, long discount) {
@@ -81,67 +81,67 @@ public long total(long unitPrice, int quantity, long discount) {
 }
 ```
 
-và giữ nguyên method cũ cùng hợp đồng, thay đổi này thường là bổ sung tương thích ngược, phù hợp với MINOR.
+while keeping the old method and its contract intact, this change is typically a backward-compatible addition appropriate for MINOR.
 
-## 3. Cách đọc MAJOR, MINOR và PATCH
+## 3. How to Read MAJOR, MINOR, and PATCH
 
-### 3.1. PATCH: sửa lỗi tương thích ngược
+### 3.1. PATCH: Backward-Compatible Bug Fixes
 
-Ví dụ:
+For example:
 
 ```text
 2.4.6 -> 2.4.7
 ```
 
-Một bản patch thường sửa lỗi mà không yêu cầu người dùng thay đổi cách gọi API công khai. Ví dụ thư viện sửa lỗi làm tròn số trong một trường hợp biên nhưng vẫn giữ nguyên chữ ký method và hợp đồng đầu vào/đầu ra được tài liệu hóa.
+A patch release typically fixes defects without requiring users to change how they call the public API. For instance, the library fixes a rounding error in an edge case while keeping method signatures and documented input/output contracts intact.
 
-Patch không có nghĩa là thay đổi nhỏ về số dòng code. Một sửa lỗi có thể thay đổi nhiều file nội bộ, cập nhật dependency hoặc tối ưu thuật toán. Điều quan trọng là bản phát hành vẫn tương thích với những gì đã cam kết.
+Patch does not mean a small diff in lines of code. A bug fix might modify many internal files, update a dependency, or optimize an algorithm. What matters is that the release remains compatible with what was committed.
 
-Có một giới hạn cần lưu ý: nếu người dùng phụ thuộc vào hành vi sai do bug tạo ra, sửa bug có thể làm chương trình của họ thay đổi kết quả. SemVer thường coi hành vi ngoài hợp đồng hoặc lỗi đã được xác định là bug không phải một phần của public API. Nhưng nếu hành vi đó đã được tài liệu hóa, được hỗ trợ hoặc được nhiều người dùng dựa vào như một hợp đồng thực tế, việc sửa có thể gây tác động lớn. Chính sách versioning không thể thay thế việc đánh giá ảnh hưởng.
+One caveat to keep in mind: if users depended on erroneous behavior caused by a bug, fixing the bug can alter their program's results. SemVer generally considers undocumented behavior or identified bugs outside the public API. However, if that behavior was documented, supported, or relied upon by many users as a de facto contract, fixing it can have wide impact. Versioning policy cannot substitute for impact analysis.
 
-### 3.2. MINOR: bổ sung chức năng tương thích ngược
+### 3.2. MINOR: Backward-Compatible Feature Additions
 
-Ví dụ:
+For example:
 
 ```text
 2.4.7 -> 2.5.0
 ```
 
-Khi tăng MINOR, PATCH được đặt về `0`. Bản minor có thể bổ sung API, tính năng hoặc khả năng mới mà vẫn giữ cách sử dụng cũ.
+When incrementing MINOR, PATCH is reset to `0`. A minor release can add new APIs, features, or capabilities while preserving existing usage.
 
-Ví dụ:
+For example:
 
-- Thêm method mới mà không xóa hoặc đổi method cũ.
-- Thêm một implementation mới của interface theo cách người dùng hiện tại vẫn sử dụng được.
-- Thêm một cấu hình tùy chọn có default giữ nguyên hành vi cũ.
-- Thêm task mới cho Gradle plugin mà không thay đổi task hoặc extension đã công bố.
+- Adding a new method without removing or altering old methods.
+- Adding a new interface implementation in a way existing users can still use.
+- Adding an optional configuration with defaults preserving previous behavior.
+- Adding a new task to a Gradle plugin without altering published tasks or extensions.
 
-Tuy nhiên, thêm API vẫn có thể tạo xung đột source compatibility trong một số trường hợp Java. Ví dụ, thêm một overload có thể khiến lời gọi vốn biên dịch trước đây trở nên mơ hồ hoặc chọn overload khác. Vì vậy, “chỉ thêm API” không tự động bảo đảm mọi thay đổi đều an toàn; cần kiểm tra tương tác với mã khách hàng.
+However, adding APIs can still cause source compatibility conflicts in certain Java scenarios. For example, adding an overload can render a previously compiling call ambiguous or cause it to dispatch to a different overload. Therefore, "only adding APIs" does not automatically guarantee every change is safe; verify interactions with client code.
 
-### 3.3. MAJOR: thay đổi không tương thích
+### 3.3. MAJOR: Incompatible Changes
 
-Ví dụ:
+For example:
 
 ```text
 2.5.0 -> 3.0.0
 ```
 
-Khi tăng MAJOR, MINOR và PATCH được đặt về `0`. Đây là tín hiệu cho người dùng rằng bản mới có thể yêu cầu điều chỉnh mã, cấu hình hoặc quy trình tích hợp.
+When incrementing MAJOR, MINOR and PATCH are reset to `0`. This signals to users that the new release may require adjustments to code, configuration, or integration workflows.
 
-Ví dụ breaking change:
+Examples of breaking changes:
 
-- Xóa hoặc đổi tên class, method, constructor hay field công khai.
-- Đổi kiểu tham số hoặc kiểu trả về khiến client không biên dịch hoặc thay đổi cách dispatch.
-- Đổi format file cấu hình mà không hỗ trợ cấu hình cũ.
-- Thay đổi hợp đồng exception, nullability hoặc semantics đã được tài liệu hóa.
-- Đổi plugin ID, tên extension hoặc thuộc tính DSL mà người dùng đang cấu hình.
-- Nâng yêu cầu runtime lên một phiên bản Java mới hơn khiến ứng dụng dùng runtime cũ không thể chạy.
+- Removing or renaming a public class, method, constructor, or field.
+- Changing parameter types or return types so clients fail to compile or dispatch differently.
+- Changing a configuration file format without supporting the old configuration.
+- Changing documented exception, nullability, or semantic contracts.
+- Renaming a plugin ID, extension name, or DSL property that users configure.
+- Raising the runtime requirement to a newer Java version, preventing applications on older runtimes from running.
 
-Tăng MAJOR không có nghĩa bản mới chắc chắn không tương thích với mọi người dùng. Nó có nghĩa người phát hành không còn cam kết duy trì toàn bộ tương thích với public API của major trước. Một số người dùng có thể nâng cấp mà không cần sửa code, nhưng vẫn phải đọc release notes và kiểm thử.
+Incrementing MAJOR does not mean the new release is guaranteed to be incompatible with every user. It means the publisher no longer commits to maintaining full compatibility with the previous major's public API. Some users may upgrade without modifying code, yet they still need to read release notes and test thoroughly.
 
-## 4. Số 0 và giai đoạn phát triển trước 1.0.0
+## 4. Zero and Pre-1.0.0 Development
 
-SemVer dành ý nghĩa đặc biệt cho version `0.y.z`:
+SemVer assigns special meaning to `0.y.z` versions:
 
 ```text
 0.1.0
@@ -149,19 +149,19 @@ SemVer dành ý nghĩa đặc biệt cho version `0.y.z`:
 0.2.1
 ```
 
-Phiên bản `0.y.z` thể hiện phần mềm đang ở giai đoạn phát triển ban đầu. Theo SemVer, public API trong giai đoạn này được xem là chưa ổn định; các thay đổi có thể xảy ra thường xuyên và không nhất thiết phải tuân theo cùng mức cam kết tương thích như từ `1.0.0` trở đi.
+A `0.y.z` version indicates the software is in initial development. Under SemVer, the public API during this stage is considered unstable; changes can occur frequently and do not necessarily carry the same compatibility commitment as `1.0.0` onward.
 
-Điều này không có nghĩa nhóm phát triển nên tùy tiện phá API. Nếu đã có người dùng thử nghiệm hoặc tích hợp, việc thông báo breaking change, migration guide và release notes vẫn rất quan trọng. Một thư viện `0.x` được sử dụng rộng rãi vẫn có thể tạo chi phí nâng cấp lớn dù chưa có lời hứa ổn định chính thức.
+This does not mean the development team should break APIs carelessly. If early adopters or integrations already exist, communicating breaking changes, providing migration guides, and writing release notes remain essential. A widely used `0.x` library can still impose heavy upgrade costs even without a formal stability promise.
 
-Khi phát hành `1.0.0`, dự án tuyên bố public API đã đủ ổn định để bắt đầu cam kết tương thích theo SemVer. Đây là quyết định về chính sách và mức độ trưởng thành, không phải chỉ là đổi số 0 thành số 1.
+When releasing `1.0.0`, the project declares that its public API is stable enough to begin SemVer compatibility commitments. This is a policy and maturity decision, not merely changing a `0` to a `1`.
 
-## 5. Pre-release và build metadata
+## 5. Pre-Release and Build Metadata
 
-SemVer cho phép bổ sung thông tin sau phần `MAJOR.MINOR.PATCH`.
+SemVer allows appending additional information after `MAJOR.MINOR.PATCH`.
 
-### 5.1. Pre-release version
+### 5.1. Pre-Release Versions
 
-Pre-release được thêm sau dấu gạch nối:
+Pre-release identifiers are appended after a hyphen:
 
 ```text
 2.5.0-alpha.1
@@ -169,43 +169,43 @@ Pre-release được thêm sau dấu gạch nối:
 2.5.0-rc.1
 ```
 
-Các nhãn phổ biến:
+Common labels:
 
-- `alpha`: bản thử nghiệm sớm, có thể còn thiếu tính năng hoặc thay đổi nhiều.
-- `beta`: bản thử nghiệm rộng hơn, thường đã có phần lớn tính năng dự kiến.
-- `rc` (release candidate): ứng viên phát hành, chỉ còn các vấn đề cần xử lý trước khi phát hành chính thức.
+- `alpha`: early experimental build; may lack features or change heavily.
+- `beta`: broader testing build; usually has most planned features.
+- `rc` (release candidate): candidate for release, with only final issues left before official release.
 
-Tên nhãn chỉ là quy ước của dự án; SemVer không bắt buộc phải dùng đúng các tên này. Một pre-release có mức precedence thấp hơn phiên bản stable tương ứng:
+Label names are project conventions; SemVer does not require using these exact names. A pre-release has lower precedence than the corresponding stable release:
 
 ```text
 2.5.0-alpha.1 < 2.5.0-beta.1 < 2.5.0-rc.1 < 2.5.0
 ```
 
-Pre-release hữu ích khi cần cho người dùng thử API trước khi phát hành ổn định. Không nên coi `2.5.0-rc.1` là tương đương `2.5.0`; nội dung hoặc API vẫn có thể thay đổi trước bản stable.
+Pre-releases are useful when letting users test APIs before a stable release. Do not treat `2.5.0-rc.1` as equivalent to `2.5.0`; contents or APIs may still change before the stable build.
 
-### 5.2. Build metadata
+### 5.2. Build Metadata
 
-Build metadata được thêm sau dấu cộng:
+Build metadata is appended after a plus sign:
 
 ```text
 2.5.0+build.184
 2.5.0+sha.a1b2c3
 ```
 
-Metadata có thể ghi thông tin build number, commit hoặc pipeline. Theo SemVer, build metadata **không ảnh hưởng đến precedence**. Vì vậy:
+Metadata can record build numbers, commits, or pipeline info. Under SemVer, build metadata **does not affect precedence**. Therefore:
 
 ```text
 2.5.0+build.184
 2.5.0+build.185
 ```
 
-được xem là cùng mức precedence theo SemVer. Không nên dùng metadata như cách tăng version phát hành khi cần một thứ tự ưu tiên cao hơn.
+are considered to have equal precedence under SemVer. Do not use metadata as a way to bump a release version when a higher precedence ordering is needed.
 
-### 5.3. Quy tắc so sánh phiên bản
+### 5.3. Version Comparison Rules
 
-SemVer so sánh trước tiên theo MAJOR, rồi MINOR, rồi PATCH. Nếu ba phần bằng nhau, pre-release được so sánh theo các định danh phân cách bằng dấu chấm. Định danh dạng số được so sánh theo giá trị số; định danh dạng chữ có quy tắc so sánh từ vựng; định danh số có precedence thấp hơn định danh không phải số tại vị trí tương ứng. Một phiên bản stable có precedence cao hơn pre-release cùng bộ ba số.
+SemVer compares first by MAJOR, then MINOR, then PATCH. If those three parts are equal, pre-release segments are compared across dot-separated identifiers. Numeric identifiers are compared numerically; alphanumeric identifiers follow lexical comparison; numeric identifiers have lower precedence than non-numeric identifiers at the corresponding position. A stable version has higher precedence than a pre-release with the same three numbers.
 
-Ví dụ thứ tự:
+Example ordering:
 
 ```text
 1.0.0-alpha
@@ -218,27 +218,27 @@ Ví dụ thứ tự:
 1.0.0
 ```
 
-Không nên tự so sánh version bằng cách tách chuỗi rồi so sánh từ điển. Ví dụ, chuỗi `1.10.0` có version lớn hơn `1.9.0`, dù nếu so sánh text đơn giản thì ký tự `1` ở phần minor có thể bị xếp trước `9` theo cách không mong muốn.
+Do not compare versions by splitting strings and sorting lexicographically. For example, `1.10.0` is a greater version than `1.9.0`, even though simple text comparison might place the character `1` in the minor part before `9` unexpectedly.
 
-## 6. SemVer trong hệ sinh thái Java
+## 6. SemVer in the Java Ecosystem
 
-SemVer thường được dùng cho thư viện Java, plugin và công cụ phát triển. Khi chọn dependency, người dùng cần hiểu version của artifact có ý nghĩa gì và công cụ build đang phân giải version theo quy tắc nào.
+SemVer is commonly used for Java libraries, plugins, and development tools. When choosing a dependency, users need to understand what an artifact's version signifies and which rules the build tool uses to resolve versions.
 
-### 6.1. Version của thư viện Java
+### 6.1. Java Library Versions
 
-Một thư viện có thể phát hành:
+A library might publish:
 
 ```text
 com.example:billing-core:2.4.7
 ```
 
-Trong đó:
+Where:
 
-- `com.example` là group hoặc namespace phát hành.
-- `billing-core` là artifact.
-- `2.4.7` là version.
+- `com.example` is the publishing group or namespace.
+- `billing-core` is the artifact.
+- `2.4.7` is the version.
 
-Người dùng khai báo dependency trong Gradle:
+Users declare the dependency in Gradle:
 
 ```kotlin
 dependencies {
@@ -246,7 +246,7 @@ dependencies {
 }
 ```
 
-Hoặc Maven:
+Or Maven:
 
 ```xml
 <dependency>
@@ -256,11 +256,11 @@ Hoặc Maven:
 </dependency>
 ```
 
-Nếu nhà phát hành tuân thủ SemVer, người dùng có thể đọc version để ước lượng mức thay đổi. Nhưng công cụ build chỉ phân giải artifact theo version và quy tắc của nó; nó không tự kiểm chứng nhà phát hành đã tuân thủ lời hứa SemVer hay chưa.
+If the publisher follows SemVer, users can read the version to estimate the magnitude of change. However, build tools only resolve artifacts according to versions and their resolution rules; they do not automatically verify whether the publisher actually upheld the SemVer promise.
 
-### 6.2. Version của Gradle plugin
+### 6.2. Gradle Plugin Versions
 
-Gradle plugin cũng có version riêng, ví dụ:
+Gradle plugins also carry their own versions, for example:
 
 ```kotlin
 plugins {
@@ -268,23 +268,23 @@ plugins {
 }
 ```
 
-Plugin version có thể tuân theo SemVer, nhưng ngoài API Java còn có giao diện build DSL:
+Plugin versions can follow SemVer, yet beyond Java APIs they also expose a build DSL interface:
 
 - Plugin ID.
-- Tên extension và cấu trúc cấu hình.
-- Tên task và task property công khai.
-- Kiểu task hoặc convention mà người dùng có thể tùy chỉnh.
-- Phiên bản Gradle và JDK tối thiểu được hỗ trợ.
+- Extension names and configuration structures.
+- Task names and public task properties.
+- Task types or conventions users may customize.
+- Minimum supported Gradle and JDK versions.
 
-Ví dụ, đổi tên extension từ `quality` thành `verification` có thể phá build script của người dùng dù không có class Java nào bị xóa. Nếu extension cũ thuộc public API, thay đổi này thường là breaking change.
+For instance, renaming an extension from `quality` to `verification` can break users' build scripts even if no Java class was removed. If the old extension belonged to the public API, this change is typically a breaking change.
 
-### 6.3. SemVer và quy tắc version của Maven/Gradle
+### 6.3. SemVer and Maven/Gradle Version Rules
 
-SemVer là quy ước của nhà phát hành. Maven và Gradle có thuật toán, cú pháp constraint và quy tắc lựa chọn version riêng. Không nên giả định mọi version string trong repository đều được phân tích và sắp xếp chính xác theo toàn bộ SemVer 2.0.0.
+SemVer is a publisher convention. Maven and Gradle have their own version parsing algorithms, constraint syntaxes, and selection rules. Do not assume every version string in a repository is parsed and ordered strictly according to all of SemVer 2.0.0.
 
-Maven hỗ trợ khai báo version cụ thể và version range. Gradle hỗ trợ version constraint, rich version, dynamic selector và dependency resolution strategy. Cú pháp và quy tắc giải quyết của từng công cụ cần được đọc theo tài liệu của công cụ đó.
+Maven supports exact versions and version ranges. Gradle supports version constraints, rich versions, dynamic selectors, and dependency resolution strategies. Each tool's syntax and resolution rules should be read from its documentation.
 
-Ví dụ trong Gradle:
+Example in Gradle:
 
 ```kotlin
 dependencies {
@@ -292,7 +292,7 @@ dependencies {
 }
 ```
 
-Đây là khai báo version cụ thể, dễ truy nguyên hơn một dynamic selector như:
+This is an explicit version declaration, easier to trace than a dynamic selector such as:
 
 ```kotlin
 dependencies {
@@ -300,100 +300,100 @@ dependencies {
 }
 ```
 
-`2.+` yêu cầu Gradle tìm một version phù hợp với selector theo quy tắc version resolution của Gradle. Nó không phải cú pháp SemVer để cam kết rằng mọi bản `2.x` đều tương thích, và kết quả có thể thay đổi khi repository xuất hiện version mới. Với build cần tái lập, nên ưu tiên version cụ thể hoặc dùng dependency constraints, version catalog, dependency locking và verification phù hợp.
+`2.+` asks Gradle to find a matching version under Gradle's version resolution rules. It is not a SemVer syntax guaranteeing every `2.x` release is compatible, and its outcome can change when new versions appear in the repository. For builds requiring reproducibility, prefer explicit versions or use dependency constraints, version catalogs, dependency locking, and appropriate verification.
 
-## 7. Lời hứa tương thích có nhiều chiều
+## 7. Compatibility Promises Are Multi-Dimensional
 
-Khi nói một bản phát hành tương thích ngược, cần xác định tương thích theo chiều nào. Trong hệ sinh thái Java, ít nhất có các lớp sau:
+When calling a release backward-compatible, specify along which dimension it is compatible. In the Java ecosystem, at least the following layers exist:
 
-| Loại tương thích | Câu hỏi cần trả lời | Ví dụ thay đổi có thể phá vỡ |
+| Compatibility Type | Question to Answer | Examples of Potentially Breaking Changes |
 |---|---|---|
-| Source compatibility | Mã nguồn khách hàng có tiếp tục biên dịch không? | Xóa method hoặc đổi kiểu tham số công khai. |
-| Binary compatibility | Bytecode đã biên dịch trước đó có tiếp tục liên kết và chạy không? | Xóa method mà bytecode cũ tham chiếu, thay đổi class hierarchy theo cách không tương thích. |
-| Behavioral compatibility | Chương trình có giữ hành vi đã tài liệu hóa không? | Thay đổi quy tắc làm tròn, thứ tự xử lý hoặc exception được ném ra. |
-| Configuration compatibility | File cấu hình và DSL cũ có còn được chấp nhận không? | Đổi tên key cấu hình hoặc Gradle extension. |
-| Runtime compatibility | Artifact có chạy trên môi trường Java và hệ điều hành đã cam kết không? | Nâng bytecode target hoặc dùng API chỉ có trên JDK mới. |
-| Data/protocol compatibility | Dữ liệu đã lưu hoặc thông điệp trao đổi có còn đọc được không? | Thay schema database hoặc format message mà không có migration. |
+| Source compatibility | Does client source code continue to compile? | Removing a method or changing public parameter types. |
+| Binary compatibility | Does previously compiled bytecode continue to link and run? | Removing a method referenced by old bytecode, or incompatibly altering class hierarchies. |
+| Behavioral compatibility | Does the program retain its documented behavior? | Changing rounding rules, processing order, or thrown exceptions. |
+| Configuration compatibility | Are old configuration files and DSLs still accepted? | Renaming configuration keys or Gradle extensions. |
+| Runtime compatibility | Does the artifact run on committed Java environments and OSes? | Raising the bytecode target or using APIs exclusive to a newer JDK. |
+| Data/protocol compatibility | Can persisted data or exchanged messages still be read? | Changing database schemas or message formats without migration. |
 
-SemVer không tự định nghĩa chi tiết mọi loại tương thích cho mọi sản phẩm. Dự án phải công bố những gì được bảo đảm. Một thư viện có thể cam kết source và binary compatibility nhưng không cam kết giữ nguyên hiệu năng, thời gian thực thi hoặc mọi hành vi nội bộ chưa được tài liệu hóa.
+SemVer does not automatically define every compatibility dimension for every product. Projects must publish what is guaranteed. A library might commit to source and binary compatibility without committing to identical performance, execution latency, or undocumented internal behaviors.
 
-### 7.1. Source compatibility không giống binary compatibility
+### 7.1. Source Compatibility Is Not Binary Compatibility
 
-Source compatibility nói về việc biên dịch lại mã nguồn khách hàng. Binary compatibility nói về việc bytecode đã được biên dịch trước đó có thể liên kết với thư viện mới hay không.
+Source compatibility concerns recompiling client source code. Binary compatibility concerns whether previously compiled bytecode can link against the new library.
 
-Một thay đổi có thể vẫn biên dịch được sau khi khách hàng build lại nhưng lại làm bytecode cũ không chạy; cũng có trường hợp thay đổi overload khiến mã nguồn cũ trở nên mơ hồ dù một số bytecode đã biên dịch vẫn liên kết được. Do đó, kiểm tra compile một project mẫu chưa đủ để kết luận binary compatibility.
+A change might compile cleanly when clients rebuild yet cause precompiled bytecode to fail at runtime; conversely, an overload change can make old source code ambiguous even though some precompiled bytecode still links cleanly. Consequently, simply compiling a sample project is insufficient to prove binary compatibility.
 
-### 7.2. Behavioral compatibility khó xác định hơn
+### 7.2. Behavioral Compatibility Is Harder to Detect
 
-API có thể giữ nguyên chữ ký nhưng thay đổi hành vi. Ví dụ:
+An API can preserve its signature while changing its behavior. For example:
 
 ```java
 public BigDecimal calculateFee(BigDecimal amount) {
-    // Bản cũ làm tròn HALF_UP.
-    // Bản mới chuyển sang HALF_EVEN.
+    // Old version rounded HALF_UP.
+    // New version switched to HALF_EVEN.
 }
 ```
 
-Method vẫn có cùng tên, tham số và kiểu trả về, nhưng kết quả có thể khác với người dùng. Nếu quy tắc làm tròn đã được tài liệu hóa hoặc là một phần của hợp đồng sản phẩm, thay đổi đó có thể là breaking change về hành vi.
+The method keeps the exact same name, parameters, and return type, yet produces different results for users. If the rounding rule was documented or part of the product contract, that change may be a behavioral breaking change.
 
-### 7.3. Tương thích runtime và JDK
+### 7.3. Runtime and JDK Compatibility
 
-Một thư viện có thể giữ nguyên API nhưng nâng yêu cầu runtime từ Java 17 lên Java 21. Ứng dụng chạy trên Java 17 sẽ không thể nạp class file có version mới hơn. Đây là breaking change đối với nhóm người dùng còn chạy Java 17, dù API Java của thư viện không thay đổi.
+A library can keep its API unchanged while raising the runtime requirement from Java 17 to Java 21. Applications running on Java 17 will be unable to load class files with the newer bytecode version. This is a breaking change for users still running Java 17, even though the library's Java API did not change.
 
-Nhà phát hành nên công bố:
+Publishers should document:
 
-- JDK tối thiểu để build thư viện.
-- Java release target/bytecode của artifact.
-- Các JDK/runtime được kiểm thử và hỗ trợ.
-- Phiên bản Gradle hoặc Maven tối thiểu nếu plugin phụ thuộc vào build tool.
+- Minimum JDK required to build the library.
+- Java release/bytecode target of the artifact.
+- Tested and supported JDKs/runtimes.
+- Minimum Gradle or Maven version if a plugin depends on build tool versions.
 
-Việc dùng compiler JDK mới hơn không nhất thiết yêu cầu runtime mới hơn nếu dự án biên dịch với release target phù hợp. Nhưng lời hứa đó cần được kiểm tra cả dependency và runtime thực tế.
+Using a newer JDK compiler does not necessarily require a newer runtime if the project compiles with the appropriate release target. Still, that promise must be verified across both dependencies and actual runtimes.
 
-## 8. Những giới hạn của SemVer
+## 8. Limitations of SemVer
 
-SemVer hữu ích nhưng không phải hệ thống chứng minh tương thích. Có một số giới hạn quan trọng.
+SemVer is helpful, but it is not a compatibility proof system. Several important limitations apply.
 
-### 8.1. SemVer phụ thuộc vào cách định nghĩa public API
+### 8.1. SemVer Depends on How the Public API Is Defined
 
-Nếu dự án không xác định rõ API nào được hỗ trợ, người dùng khó biết thay đổi nào là breaking. Một lớp public nội bộ có thể bị người dùng gọi trực tiếp dù dự án không hề muốn hỗ trợ nó. Ngược lại, DSL hoặc file format có thể là public contract nhưng không xuất hiện trong chữ ký Java.
+If a project does not clearly define which APIs are supported, users struggle to tell which changes are breaking. An internal public class might be called directly by users even though the project never intended to support it. Conversely, a DSL or file format might be a public contract without appearing in Java signatures.
 
-Giải pháp là tài liệu hóa ranh giới API, đánh dấu internal/experimental, duy trì changelog và công bố chính sách deprecation.
+The solution is to document API boundaries, mark internal/experimental APIs, maintain changelogs, and publish deprecation policies.
 
-### 8.2. SemVer không bảo đảm không có bug
+### 8.2. SemVer Does Not Guarantee Zero Bugs
 
-Version `2.4.7` không chứng minh mọi bug đã được sửa hoặc không có regression. Nó chỉ thể hiện loại thay đổi mà nhà phát hành tuyên bố theo quy ước. Người dùng vẫn cần test và theo dõi issue.
+Version `2.4.7` does not prove every bug was fixed or that no regressions exist. It only indicates the kind of change the publisher claims under convention. Users still need to test and track issues.
 
-### 8.3. SemVer không bảo đảm mọi dependency đều tương thích
+### 8.3. SemVer Does Not Guarantee All Dependencies Are Compatible
 
-Một thư viện có thể tuân thủ SemVer nhưng nâng dependency bắc cầu lên bản có hành vi khác hoặc yêu cầu JDK mới hơn. Người dùng cần xem dependency graph và kiểm tra runtime. Version của artifact trực tiếp không nói hết các thành phần được kéo theo.
+A library may adhere to SemVer yet upgrade a transitive dependency to a version with different behavior or a newer JDK requirement. Users need to inspect the dependency graph and verify runtimes. The direct artifact's version does not tell the whole story about everything pulled in transitively.
 
-### 8.4. SemVer không bảo đảm hiệu năng hoặc tài nguyên không đổi
+### 8.4. SemVer Does Not Guarantee Unchanged Performance or Resource Usage
 
-Một bản minor có thể thêm tính năng và làm tăng bộ nhớ, thời gian khởi tạo hoặc số lượng thread. Nếu hiệu năng không nằm trong hợp đồng đã công bố, thay đổi đó có thể không được xem là breaking theo SemVer nhưng vẫn gây ảnh hưởng vận hành.
+A minor release can add features that increase memory usage, startup time, or thread count. If performance is outside the published contract, such a change might not be considered breaking under SemVer yet still cause operational impact.
 
-### 8.5. SemVer không bảo đảm dữ liệu hoặc giao thức có thể migration tự động
+### 8.5. SemVer Does Not Guarantee Automatic Data or Protocol Migration
 
-Một ứng dụng có thể dùng cùng API nhưng thay đổi schema database, cache format hoặc message protocol. Nếu những format đó được lưu trữ hoặc trao đổi qua nhiều phiên bản, cần chính sách migration riêng. Version number không tự chuyển đổi dữ liệu cũ.
+An application can keep the same API while changing database schemas, cache formats, or message protocols. If those formats are persisted or exchanged across versions, a separate migration policy is required. Version numbers do not automatically migrate old data.
 
-### 8.6. SemVer không bảo đảm nhà phát hành thực sự tuân thủ
+### 8.6. SemVer Does Not Guarantee Publisher Compliance
 
-SemVer là quy ước do dự án lựa chọn. Công cụ build không kiểm tra tự động rằng bản `2.5.0` không có breaking change hoặc bản `2.4.8` chỉ sửa lỗi. Nếu nhà phát hành phân loại sai thay đổi, người dùng vẫn có thể gặp lỗi khi nâng cấp.
+SemVer is a convention chosen by a project. Build tools do not automatically verify that release `2.5.0` has no breaking changes or that `2.4.8` only fixes bugs. If a publisher misclassifies a change, users can still encounter failures when upgrading.
 
-### 8.7. SemVer không định nghĩa thời gian hỗ trợ
+### 8.7. SemVer Does Not Define Support Windows
 
-Version không nói bản cũ sẽ được vá bảo mật trong bao lâu, khi nào hết hỗ trợ hoặc người dùng có bao nhiêu thời gian để migration. Đây là chính sách support/lifecycle riêng, cần công bố độc lập.
+A version does not specify how long older versions will receive security patches, when support ends, or how much time users have to migrate. Support/lifecycle policies are separate and must be published independently.
 
-## 9. Quản lý breaking change bằng deprecation và migration
+## 9. Managing Breaking Changes via Deprecation and Migration
 
-Để giảm rủi ro khi thay đổi API, dự án có thể dùng chu trình deprecation:
+To reduce risk when changing APIs, a project can follow a deprecation cycle:
 
-1. Đánh dấu API cũ là deprecated và cung cấp API thay thế.
-2. Ghi rõ version dự kiến loại bỏ và hướng migration.
-3. Duy trì API cũ trong một khoảng thời gian hoặc số major phù hợp với chính sách.
-4. Phát hành breaking change trong major mới.
-5. Cung cấp migration guide, ví dụ trước/sau và ghi chú về hành vi thay đổi.
+1. Mark the old API as deprecated and provide a replacement API.
+2. Document the target removal version and migration path.
+3. Retain the old API for a duration or number of major releases consistent with policy.
+4. Release the breaking change in a new major version.
+5. Provide a migration guide, before/after examples, and notes on behavioral changes.
 
-Ví dụ Java:
+Java example:
 
 ```java
 public class InvoiceClient {
@@ -406,74 +406,74 @@ public class InvoiceClient {
     }
 
     public Receipt submit(Invoice invoice, RequestOptions options) {
-        // Implementation mới.
+        // New implementation.
         return new Receipt();
     }
 }
 ```
 
-Annotation `@Deprecated` giúp IDE và compiler phát cảnh báo cho người dùng. Các thuộc tính `since` và `forRemoval` có thể cung cấp thêm thông tin. Chúng không tự xóa API hoặc tự quyết định version MAJOR; nhà phát hành vẫn cần tuân theo chính sách tương thích của mình.
+The `@Deprecated` annotation lets IDEs and compilers emit warnings for users. The `since` and `forRemoval` attributes provide additional context. They do not remove the API or determine the MAJOR version on their own; publishers still need to follow their compatibility policy.
 
-Migration guide nên giải thích:
+A migration guide should explain:
 
-- API hoặc cấu hình nào thay đổi.
-- Vì sao thay đổi được thực hiện.
-- Cách chuyển mã cũ sang mã mới.
-- Thay đổi hành vi hoặc yêu cầu runtime nào cần chú ý.
-- Cách kiểm thử sau khi nâng cấp.
+- Which APIs or configurations changed.
+- Why the changes were made.
+- How to migrate old code to new code.
+- Any behavioral changes or runtime requirements to watch for.
+- How to test after upgrading.
 
-## 10. Kiểm tra tương thích trước khi phát hành
+## 10. Checking Compatibility Before Release
 
-Để lời hứa SemVer có cơ sở, cần đưa kiểm tra tương thích vào quy trình release.
+For a SemVer promise to have substance, integrate compatibility checks into the release workflow.
 
-### 10.1. Kiểm tra API và binary compatibility
+### 10.1. Checking API and Binary Compatibility
 
-Với thư viện Java, có thể dùng công cụ phân tích API/binary compatibility để so sánh public API giữa artifact hiện tại và artifact mới. Công cụ có thể phát hiện thay đổi như xóa method, đổi modifier, thay đổi hierarchy hoặc thay đổi signature.
+For Java libraries, API/binary compatibility analysis tools can compare the public API between the current artifact and the new artifact. Such tools can detect changes like removed methods, altered modifiers, hierarchy changes, or signature changes.
 
-Kiểm tra này không thay thế review hành vi. Nó chủ yếu phát hiện các thay đổi có thể quan sát ở cấu trúc API và bytecode.
+These checks do not replace behavioral review. They primarily catch structural changes observable in APIs and bytecode.
 
-### 10.2. Chạy test với phiên bản cũ và mới
+### 10.2. Running Tests Against Old and New Versions
 
-Một chiến lược hữu ích là giữ một bộ test tương thích được chạy với:
+A useful strategy is maintaining a compatibility test suite run against:
 
-- Artifact cũ để xác nhận test phản ánh hợp đồng đã công bố.
-- Artifact mới để tìm regression.
-- Các JDK/runtime thuộc phạm vi hỗ trợ.
-- Các phiên bản framework hoặc dependency chính mà thư viện tuyên bố tương thích.
+- The old artifact to confirm the tests reflect the published contract.
+- The new artifact to catch regressions.
+- Supported JDKs/runtimes.
+- Key framework or dependency versions with which the library claims compatibility.
 
-Với plugin build, nên có fixture project áp dụng plugin qua DSL thật và chạy task trên các phiên bản Gradle được hỗ trợ.
+For build plugins, maintain fixture projects applying the plugin via real DSL and executing tasks across supported Gradle versions.
 
-### 10.3. Kiểm tra dependency và runtime
+### 10.3. Checking Dependencies and Runtime
 
-Trước release, kiểm tra dependency tree, version constraints, dependency locking và Java release target. Một bản patch vẫn có thể gây vấn đề nếu kéo theo một dependency mới không tương thích hoặc thay đổi yêu cầu runtime.
+Before releasing, inspect the dependency tree, version constraints, dependency locking, and Java release target. Even a patch release can cause issues if it pulls in an incompatible new dependency or raises runtime requirements.
 
-### 10.4. Review changelog và version bump
+### 10.4. Reviewing the Changelog and Version Bump
 
-Mỗi thay đổi cần được phân loại:
+Every change should be classified:
 
-| Câu hỏi | Nếu câu trả lời là có |
+| Question | If the Answer Is Yes |
 |---|---|
-| Có phá public API hoặc hợp đồng đã cam kết không? | Cân nhắc MAJOR. |
-| Có thêm chức năng tương thích ngược không? | Cân nhắc MINOR. |
-| Chỉ sửa lỗi tương thích ngược không? | Cân nhắc PATCH. |
-| Có thay đổi runtime/JDK hoặc build tool tối thiểu? | Đánh giá xem đây có phải breaking change với nhóm người dùng hiện tại không. |
-| Có thay đổi format dữ liệu hoặc cấu hình? | Xác định khả năng đọc dữ liệu cũ và yêu cầu migration. |
+| Does it break the public API or committed contract? | Consider MAJOR. |
+| Does it add backward-compatible functionality? | Consider MINOR. |
+| Does it only fix bugs backward-compatibly? | Consider PATCH. |
+| Does it change minimum runtime/JDK or build tool requirements? | Evaluate whether this is a breaking change for current users. |
+| Does it change data or configuration formats? | Determine backward readability of old data and migration requirements. |
 
-Không nên tự động chọn PATCH chỉ vì thay đổi được gọi là “bug fix”. Nếu sửa bug làm thay đổi hành vi mà người dùng đã dựa vào như một hợp đồng, cần đánh giá mức độ phá vỡ và công bố rõ.
+Do not automatically choose PATCH just because a change is labeled a "bug fix." If fixing a bug alters behavior users relied upon as a contract, assess the degree of breakage and communicate clearly.
 
-## 11. Đọc version constraint một cách thận trọng
+## 11. Reading Version Constraints Carefully
 
-Người dùng dependency cần phân biệt version phát hành với khoảng version mà build chấp nhận.
+Dependency consumers must distinguish released versions from the version ranges accepted by a build.
 
-Một version cụ thể:
+A specific version:
 
 ```kotlin
 implementation("com.example:billing-core:2.4.7")
 ```
 
-giúp build chọn đúng bản được khai báo (còn phụ thuộc repository, metadata và dependency resolution). Một range hoặc dynamic selector cho phép công cụ chọn trong một tập phiên bản. Điều đó không đồng nghĩa mọi version trong tập đều tương thích theo SemVer.
+helps the build select the exact declared version (subject to repositories, metadata, and dependency resolution). A range or dynamic selector allows the tool to select from a set of versions. That does not mean every version in the set is SemVer-compatible.
 
-Trong Gradle, có thể khai báo version constraint để mô tả giới hạn hoặc phiên bản mong muốn:
+In Gradle, you can declare version constraints to describe bounds or desired versions:
 
 ```kotlin
 dependencies {
@@ -485,51 +485,51 @@ dependencies {
 }
 ```
 
-Ví dụ này minh họa một khoảng version theo cú pháp Gradle; cách so sánh version cụ thể tuân theo cơ chế version ordering của Gradle và metadata được phân giải. Không nên coi nó là một bộ xác minh SemVer. Với môi trường cần tái lập, kết hợp version constraint với dependency locking hoặc version catalog theo chính sách của dự án.
+This example illustrates a version range in Gradle syntax; exact version comparisons follow Gradle's version ordering mechanism and resolved metadata. Do not treat it as a SemVer verifier. For environments needing reproducibility, combine version constraints with dependency locking or version catalogs per project policy.
 
-Trong Maven, version range cũng có thể giới hạn tập phiên bản được chấp nhận. Tuy nhiên, range chỉ giúp chọn version theo metadata và quy tắc Maven; nó không kiểm tra public API hay chạy compatibility test. Với ứng dụng cần kết quả ổn định, version cụ thể thường dễ truy nguyên hơn range rộng.
+In Maven, version ranges can also constrain the set of accepted versions. However, ranges only select versions according to metadata and Maven rules; they do not inspect public APIs or run compatibility tests. For applications needing stable outcomes, exact versions are usually easier to trace than wide ranges.
 
-## 12. Ví dụ xây dựng chính sách version cho thư viện Java
+## 12. Example: Building a Version Policy for a Java Library
 
-Giả sử nhóm phát hành thư viện `billing-core` và công bố hỗ trợ Java 17 trở lên. Chính sách có thể được viết như sau:
+Suppose a team publishes the `billing-core` library and announces support for Java 17 and above. The policy could be written as:
 
-| Thành phần | Cam kết |
+| Element | Commitment |
 |---|---|
-| Versioning | Tuân theo SemVer 2.0.0 từ `1.0.0`. |
-| Public API | Package `com.example.billing` và các extension point được tài liệu hóa. |
-| PATCH | Sửa lỗi tương thích ngược, không chủ ý thay đổi hợp đồng công khai. |
-| MINOR | Thêm chức năng tương thích ngược; API cũ tiếp tục hoạt động. |
-| MAJOR | Có thể xóa/đổi API hoặc thay đổi hợp đồng tương thích. |
-| Java runtime | Artifact được biên dịch theo release 17; kiểm thử trên JDK 17 và các JDK LTS mới hơn trong phạm vi hỗ trợ. |
-| Deprecation | Thông báo API sắp bỏ và cung cấp migration guide trước khi xóa khi có thể. |
-| Support window | Quy định riêng thời gian vá lỗi và bảo mật cho từng major line. |
+| Versioning | Follows SemVer 2.0.0 starting from `1.0.0`. |
+| Public API | Package `com.example.billing` and documented extension points. |
+| PATCH | Backward-compatible bug fixes without intentionally altering public contracts. |
+| MINOR | Backward-compatible feature additions; existing APIs continue to work. |
+| MAJOR | May remove/change APIs or alter compatibility contracts. |
+| Java runtime | Artifact compiled for release 17; tested on JDK 17 and newer supported LTS JDKs. |
+| Deprecation | Announces APIs slated for removal and provides migration guides beforehand where possible. |
+| Support window | Defines bug-fix and security patch durations separately per major line. |
 
-Các cam kết này giúp người dùng hiểu version có ý nghĩa gì. Nếu nhóm không muốn hỗ trợ binary compatibility hoặc không bảo đảm format dữ liệu, cần ghi rõ để tránh người dùng suy diễn quá mức từ SemVer.
+These commitments help users understand what version numbers mean. If the team does not intend to maintain binary compatibility or guarantee data formats, state that explicitly so users do not over-infer guarantees from SemVer.
 
-## 13. Những hiểu lầm thường gặp
+## 13. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| Tăng MINOR nghĩa là không có thay đổi nào ảnh hưởng mã cũ. | MINOR cam kết tương thích ngược theo public API đã xác định; vẫn có thể có bug hoặc tương tác source-level cần kiểm tra. |
-| PATCH chỉ được thay đổi vài dòng code. | PATCH được phân loại theo tác động tương thích, không theo kích thước diff. |
-| Bất kỳ class `public` nào cũng phải được giữ mãi. | Dự án cần xác định public API được hỗ trợ; class nội bộ hoặc experimental có thể có chính sách khác nếu công bố rõ. |
-| `0.x` có nghĩa là không cần changelog. | API chưa ổn định nhưng người dùng vẫn cần biết thay đổi và migration. |
-| `2.+` có nghĩa là mọi version 2.x chắc chắn tương thích. | Dynamic selector chỉ chọn version theo quy tắc công cụ; không xác minh cam kết SemVer. |
-| Cùng MAJOR nghĩa là mọi runtime đều tương thích. | Cần kiểm tra source, binary, behavior, JDK, configuration và dependency. |
-| Build metadata làm version mới hơn. | Build metadata không ảnh hưởng precedence theo SemVer. |
-| Version stable đồng nghĩa không có bug. | Stable chỉ nói về trạng thái phát hành; không phải bảo đảm chất lượng tuyệt đối. |
+| Bumping MINOR means zero changes can affect old code. | MINOR commits to backward compatibility for the defined public API; bugs or source-level interactions may still require testing. |
+| PATCH may only touch a few lines of code. | PATCH is classified by compatibility impact, not diff size. |
+| Any `public` class must be preserved forever. | Projects define their supported public API; internal or experimental classes may follow different policies if clearly stated. |
+| `0.x` means no changelog is needed. | The API is not yet stable, yet users still need to know changes and migration steps. |
+| `2.+` means every 2.x version is guaranteed compatible. | Dynamic selectors only choose versions per tool rules; they do not verify SemVer commitments. |
+| Same MAJOR means every runtime is compatible. | You must check source, binary, behavioral, JDK, configuration, and dependency compatibility. |
+| Build metadata makes a version newer. | Build metadata does not affect SemVer precedence. |
+| Stable version means bug-free. | Stable only indicates release status; it is not an absolute quality guarantee. |
 
-## 14. Nguyên tắc áp dụng SemVer trong dự án Java
+## 14. Principles for Applying SemVer in Java Projects
 
-- Xác định và tài liệu hóa public API trước khi cam kết versioning.
-- Phân loại thay đổi theo tác động đến source, binary, behavior, configuration và runtime.
-- Dùng PATCH cho sửa lỗi tương thích ngược, MINOR cho tính năng tương thích ngược và MAJOR cho breaking change.
-- Công bố rõ chính sách cho version `0.x`, pre-release và API experimental.
-- Dùng deprecation và migration guide để chuẩn bị cho breaking change.
-- Kiểm tra API/binary compatibility, test behavior và runtime trước khi phát hành.
-- Kiểm tra dependency bắc cầu, Java release target và yêu cầu build tool.
-- Không dựa vào version range hoặc dynamic selector như bằng chứng tương thích.
-- Công bố support window, security policy và thời gian maintenance riêng với SemVer.
-- Viết release notes mô tả thay đổi quan sát được, kể cả khi version bump chỉ là PATCH.
+- Define and document the public API before committing to versioning guarantees.
+- Classify changes by their impact on source, binary, behavior, configuration, and runtime.
+- Use PATCH for backward-compatible bug fixes, MINOR for backward-compatible features, and MAJOR for breaking changes.
+- Clearly publish policies for `0.x` versions, pre-releases, and experimental APIs.
+- Use deprecation and migration guides to prepare users for breaking changes.
+- Verify API/binary compatibility, behavioral tests, and runtimes before releasing.
+- Inspect transitive dependencies, Java release targets, and build tool requirements.
+- Do not rely on version ranges or dynamic selectors as proof of compatibility.
+- Publish support windows, security policies, and maintenance durations separately from SemVer.
+- Write release notes describing observable changes, even when the version bump is only PATCH.
 
-SemVer giúp nhà phát hành truyền đạt loại thay đổi mà người dùng có thể kỳ vọng khi nâng cấp. MAJOR báo hiệu có thể có breaking change, MINOR báo hiệu bổ sung tương thích ngược và PATCH báo hiệu sửa lỗi tương thích ngược. Nhưng lời hứa đó chỉ rõ ràng khi dự án định nghĩa public API, các chiều tương thích, runtime được hỗ trợ và quy trình kiểm tra. Trong build Java, version number là tín hiệu để ra quyết định; dependency resolution, compatibility tests, changelog và chính sách hỗ trợ mới cung cấp bằng chứng để nâng cấp an toàn.
+SemVer helps publishers communicate what kinds of changes users can expect when upgrading. MAJOR signals possible breaking changes, MINOR signals backward-compatible additions, and PATCH signals backward-compatible bug fixes. Yet that promise is only clear when a project defines its public API, compatibility dimensions, supported runtimes, and verification process. In Java builds, a version number is a signal for making decisions; dependency resolution, compatibility tests, changelogs, and support policies provide the evidence needed to upgrade safely.

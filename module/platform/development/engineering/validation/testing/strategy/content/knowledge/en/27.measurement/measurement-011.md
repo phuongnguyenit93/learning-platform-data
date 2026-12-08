@@ -1,295 +1,295 @@
-# Trình bày độ bất định, khoảng trống và giới hạn suy luận
+# Presenting Uncertainty, Gaps, and Inference Limits
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Số liệu kiểm thử thường được dùng để đánh giá chất lượng, so sánh bản build, quyết định phát hành và xác định nơi cần đầu tư cải thiện. Tuy nhiên, một con số không tự giải thích dữ liệu được thu thập như thế nào, phần nào chưa được kiểm tra hoặc mức độ chắc chắn của kết luận. Báo cáo ghi “tỷ lệ pass 99%” có thể tạo cảm giác an toàn, nhưng ý nghĩa sẽ rất khác nếu chỉ có mười test, nhiều test bị bỏ qua, kết quả phụ thuộc môi trường hoặc phần rủi ro quan trọng chưa được đo.
+Testing metrics are frequently used to evaluate quality, compare builds, make release decisions, and identify where to invest in improvements. However, a number does not by itself explain how data was collected, what remains untested, or how certain a conclusion is. A report stating “99% pass rate” may feel reassuring, yet its meaning shifts drastically if only ten tests exist, many tests were skipped, results depend on environment state, or critical risks went unmeasured.
 
-Trong VALIDATION_TESTING_STRATEGY, trình bày kết quả đo lường cần làm rõ **độ bất định, khoảng trống và giới hạn suy luận**. Độ bất định cho biết kết quả có thể dao động hoặc sai lệch đến mức nào. Khoảng trống cho biết phần đối tượng, hành vi, dữ liệu hoặc điều kiện chưa được quan sát. Giới hạn suy luận xác định điều gì có thể và không thể kết luận từ bằng chứng hiện có. Ba nội dung này giúp người đọc hiểu đúng mức độ tin cậy và đưa ra quyết định tương xứng với rủi ro.
+Within `VALIDATION_TESTING_STRATEGY`, presenting measurement results requires clarifying **uncertainty, gaps, and inference limits**. Uncertainty indicates how much results can fluctuate or skew. Gaps identify which subjects, behaviors, data, or conditions went unobserved. Inference limits define what can and cannot be concluded from current evidence. Together, these three elements help readers gauge true confidence levels and make decisions proportional to risk.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt số đo, ước lượng, suy luận và quyết định.
-- Nhận diện sai số ngẫu nhiên, sai lệch hệ thống, sai số lấy mẫu và giới hạn công cụ.
-- Trình bày biến thiên, cỡ mẫu, khoảng tin cậy và các giả định của phép đo.
-- Xác định khoảng trống về coverage, dữ liệu, môi trường, nền tảng và nhóm người dùng.
-- Phân biệt dữ liệu bằng không, dữ liệu thiếu, chưa đo và không áp dụng.
-- Tránh suy luận quá mức từ tỷ lệ, xu hướng, tương quan hoặc một lần chạy.
-- Ghi rõ giới hạn của việc so sánh và ngoại suy kết quả sang production.
-- Viết báo cáo đo lường cân bằng giữa kết quả, độ tin cậy, phần chưa biết và hành động tiếp theo.
+- Distinguish measurements, estimates, inferences, and decisions.
+- Identify random error, systematic bias, sampling error, and tooling limitations.
+- Present variance, sample sizes, confidence intervals, and measurement assumptions.
+- Identify gaps across coverage, data, environments, platforms, and user segments.
+- Distinguish zero data, missing data, unmeasured items, and non-applicable items.
+- Avoid over-inferring from rates, trends, correlations, or single runs.
+- Document limits on comparisons and extrapolations to production.
+- Write balanced measurement reports covering results, reliability, unknowns, and follow-up actions.
 
-## 1. Vì sao phải trình bày điều chưa chắc chắn?
+## 1. Why present what is uncertain?
 
-Đo lường là cơ sở để ra quyết định, nhưng phép đo luôn có điều kiện và giới hạn. Một bộ kiểm thử đạt không có nghĩa mọi hành vi đều đúng; một lần chạy hiệu năng tốt không chứng minh hệ thống sẽ đáp ứng tải trong mọi thời điểm; không phát hiện defect trong một mẫu kiểm tra không chứng minh không có lỗi.
+Measurement underpins decision-making, yet measurements always carry conditions and limits. A passing test suite does not mean every behavior is right; a strong performance run does not prove the system handles load at all times; finding zero defects in a test sample does not prove zero bugs exist.
 
-Nếu chỉ trình bày kết quả thuận lợi, người đọc có thể hiểu phạm vi bảo vệ rộng hơn thực tế. Ví dụ:
+Presenting only favorable results leads readers to assume broader protection than reality warrants. Examples:
 
-- Tỷ lệ pass 100% nhưng 20% test bị skip.
-- Không có defect nghiêm trọng trong một đợt test ngắn, nhưng chức năng thanh toán chưa được kiểm tra với giao dịch đồng thời.
-- P95 latency giảm 15%, nhưng bản build mới chạy trên runner có CPU nhanh hơn và cache đã warm.
-- Không ghi nhận lỗi bảo mật trong phạm vi scan tự động, nhưng chưa có kiểm tra phân quyền thủ công hoặc threat-based testing.
-- Tỷ lệ lỗi giảm sau khi triển khai, nhưng lưu lượng và cơ cấu người dùng cũng thay đổi.
+- 100% pass rate yet 20% of tests were skipped.
+- Zero severe defects in a short test cycle, yet checkout was never tested with concurrent transactions.
+- P95 latency dropped 15%, yet the new build ran on a faster CPU runner with warmed caches.
+- Zero security flaws in automated scan scope, yet no manual authorization checks or threat-based testing occurred.
+- Error rates dropped post-deploy, yet traffic volume and user mix changed too.
 
-Một báo cáo có trách nhiệm phải cho biết dữ liệu hỗ trợ kết luận nào, kết luận nào chỉ là giả thuyết và phần nào chưa được kiểm tra. Nêu giới hạn không làm giảm giá trị của kết quả; nó giúp tránh quyết định dựa trên sự chắc chắn giả tạo.
+A responsible report states which conclusions the data supports, which are mere hypotheses, and what remains untested. Stating limits does not diminish results; it prevents decisions built on false certainty.
 
-## 2. Phân biệt số đo, ước lượng, suy luận và quyết định
+## 2. Distinguish measurement, estimate, inference, and decision
 
-Các tầng này có liên hệ nhưng không đồng nghĩa:
+These layers are connected yet not synonymous:
 
-| Tầng | Ý nghĩa | Ví dụ |
+| Layer | Meaning | Example |
 |---|---|---|
-| Số đo (measurement) | Giá trị được ghi nhận theo một quy tắc và công cụ cụ thể. | 1.240 request được gửi trong một lần chạy. |
-| Thống kê mô tả | Tóm tắt dữ liệu đã quan sát. | P95 latency của lần chạy là 420 ms. |
-| Ước lượng (estimate) | Giá trị dùng để đại diện cho một tổng thể hoặc quá trình rộng hơn. | Ước lượng tỷ lệ lỗi request trong điều kiện tải đã chọn. |
-| Suy luận (inference) | Kết luận về tổng thể, nguyên nhân hoặc hành vi chưa quan sát trực tiếp. | Bản build có thể có tỷ lệ lỗi thấp hơn trong điều kiện tương tự. |
-| Quyết định (decision) | Hành động được chọn dựa trên bằng chứng, rủi ro và ngưỡng chấp nhận. | Cho phép rollout có kiểm soát với giám sát bổ sung. |
+| Measurement | Value recorded under a specific rule and tool. | 1,240 requests sent during one run. |
+| Descriptive statistic | Summary of observed data. | P95 latency of that run was 420 ms. |
+| Estimate | Value representing a broader population or process. | Estimated request error rate under chosen load conditions. |
+| Inference | Conclusion about populations, causes, or unobserved behavior. | The build likely achieves lower error rates under similar conditions. |
+| Decision | Action chosen based on evidence, risk, and acceptance thresholds. | Authorize controlled rollout with added monitoring. |
 
-Số đo có thể chính xác về mặt ghi nhận nhưng không đại diện cho mục tiêu cần suy luận. Ví dụ, công cụ ghi đúng 1.240 request nhưng workload không đại diện cho hành vi người dùng thực tế. Tính chính xác của công cụ không bảo đảm tính phù hợp của kết luận.
+A measurement can be recorded accurately yet fail to represent the target of inference. For instance, a tool accurately logs 1,240 requests, yet the synthetic workload fails to reflect real user behavior. Tool precision does not guarantee conclusion validity.
 
-### 2.1. Mô tả điều đã quan sát trước khi suy luận
+### 2.1. Describe observations before inferring
 
-Nên trình bày theo thứ tự:
+Present in sequence:
 
-1. Điều kiện và phạm vi thu thập.
-2. Dữ liệu thực tế đã ghi nhận.
-3. Cách tóm tắt hoặc phân tích.
-4. Kết luận được dữ liệu hỗ trợ.
-5. Giả định và giới hạn.
-6. Quyết định hoặc bước xác minh tiếp theo.
+1. Collection conditions and scope.
+2. Actual recorded data.
+3. Summary or analysis method.
+4. Conclusions supported by the data.
+5. Assumptions and limitations.
+6. Decisions or next verification steps.
 
-Ví dụ:
+Example:
 
-- Quan sát: Trong ba lần chạy với 500 người dùng ảo, P95 latency lần lượt là 410, 438 và 421 ms.
-- Mô tả: Các giá trị nằm trong khoảng 410–438 ms; trung vị giữa ba lần chạy là 421 ms.
-- Kết luận giới hạn: Kết quả trong cấu hình và workload đã thử nằm dưới ngưỡng 500 ms.
-- Giới hạn: Chưa thử tải đột biến, nhiều vùng triển khai hoặc dữ liệu production-scale.
-- Hành động: Bổ sung một lần chạy tải đỉnh và kiểm tra cấu hình autoscaling trước khi kết luận về năng lực production.
+- Observation: Across three runs with 500 virtual users, P95 latencies were 410, 438, and 421 ms.
+- Description: Values ranged from 410–438 ms; median across the three runs was 421 ms.
+- Scoped conclusion: Results under the tested configuration and workload stayed below the 500 ms threshold.
+- Limitations: Spike loads, multi-region deployment, and production-scale data were not tested.
+- Action: Run a peak-load test and check autoscaling config before concluding on production capacity.
 
-Không nên viết “hệ thống luôn phản hồi dưới 500 ms” từ một số lần chạy có điều kiện.
+Do not write “the system always responds under 500 ms” from a handful of conditional runs.
 
-## 3. Các nguồn độ bất định trong đo lường kiểm thử
+## 3. Sources of uncertainty in testing measurement
 
-Độ bất định có thể đến từ quá trình lấy mẫu, bản thân hệ thống, công cụ, môi trường và cách định nghĩa chỉ số. Cần nhận diện nguồn nào có khả năng ảnh hưởng đến kết luận.
+Uncertainty can stem from sampling, the system itself, tooling, environments, and metric definitions. Identify which sources likely affect conclusions.
 
-### 3.1. Biến thiên ngẫu nhiên
+### 3.1. Random variation
 
-Biến thiên ngẫu nhiên là dao động tự nhiên giữa các lần quan sát dù điều kiện được giữ tương đối giống nhau. Ví dụ:
+Random variation is natural fluctuation across observations even when conditions stay relatively similar. Examples:
 
-- Thời gian phản hồi thay đổi theo lịch lập lịch CPU.
-- Request gặp độ trễ mạng khác nhau.
-- Tác vụ nền được xử lý với thời điểm khác nhau.
-- Test có tính ngẫu nhiên tạo ra dữ liệu khác nhau.
-- Tải đồng thời thay đổi nhẹ giữa các lần chạy.
+- Response times shift with CPU scheduling.
+- Requests encounter varying network latency.
+- Background jobs trigger at varying times.
+- Randomized tests generate differing inputs.
+- Concurrent load shifts slightly between runs.
 
-Cách xử lý thường gồm chạy lặp lại, mô tả phân bố thay vì chỉ báo một giá trị và kiểm soát điều kiện có thể kiểm soát. Không nên loại bỏ các kết quả bất lợi chỉ vì chúng làm số trung bình xấu đi.
+Remedies typically include repeated runs, describing distributions rather than single values, and controlling controllable conditions. Never discard unfavorable results merely because they worsen averages.
 
-### 3.2. Sai lệch hệ thống
+### 3.2. Systematic bias
 
-Sai lệch hệ thống làm các phép đo lệch theo một hướng hoặc một cách có cấu trúc. Ví dụ:
+Systematic bias skews measurements structurally in one direction. Examples:
 
-- Đồng hồ máy chạy sai hoặc khác múi giờ.
-- Công cụ đo bỏ sót request thất bại.
-- Dữ liệu test chỉ chứa trường hợp dễ xử lý.
-- Một endpoint được đo qua cache warm trong khi production thường cold.
-- Bộ đếm chỉ ghi nhận test thành công mà bỏ qua test timeout.
-- Cấu hình runner luôn nhanh hơn môi trường mục tiêu.
+- Machine clocks drift or differ in time zones.
+- Measurement tools drop failed requests.
+- Test data contains only easy happy-path cases.
+- An endpoint is measured with warm caches while production runs cold.
+- Counters record successful tests while omitting timeouts.
+- Runner hardware is consistently faster than target environments.
 
-Chạy lặp nhiều lần không tự loại bỏ sai lệch hệ thống. Cần kiểm tra công cụ, định nghĩa chỉ số, thiết kế lấy mẫu và điều kiện thực thi.
+Repeating runs does not eliminate systematic bias. Audit tooling, metric definitions, sampling design, and execution conditions.
 
-### 3.3. Sai số lấy mẫu
+### 3.3. Sampling error
 
-Khi chỉ quan sát một phần tổng thể, mẫu có thể không đại diện. Ví dụ, kiểm thử trên một số tenant lớn không cho biết hành vi của tenant nhỏ; kiểm tra một nhóm trình duyệt không phản ánh mọi thiết bị được hỗ trợ.
+When observing only a subset of a population, the sample may be unrepresentative. For instance, testing a few large tenants misses small-tenant behavior; testing one browser group misses all supported devices.
 
-Cần nêu:
+State:
 
-- Tổng thể muốn đại diện là gì.
-- Cách chọn mẫu.
-- Số lượng mẫu và đơn vị quan sát.
-- Nhóm nào được bao gồm hoặc loại trừ.
-- Mẫu có thể bị lệch ở điểm nào.
+- What target population you aim to represent.
+- How the sample was chosen.
+- Sample size and observation units.
+- Which groups were included or excluded.
+- Where the sample might skew.
 
-Một mẫu lớn vẫn có thể sai lệch nếu cách chọn không phù hợp. Tăng số lượng quan sát không tự sửa được selection bias.
+Even a large sample can be biased if selected improperly. Increasing observation counts does not fix selection bias.
 
-### 3.4. Sai số công cụ và định nghĩa
+### 3.4. Tooling and definition error
 
-Công cụ có thể có độ phân giải, sai số, sampling hoặc giới hạn thu thập. Chỉ số cũng có thể được định nghĩa khác nhau giữa các hệ thống.
+Tools have resolution limits, tolerances, sampling rules, or collection gaps. Metrics may also be defined differently across systems.
 
-Ví dụ, một dashboard tính tỷ lệ pass trên số test đã chạy; dashboard khác tính trên tổng số test gồm cả skipped. Hai tỷ lệ không thể so sánh trực tiếp nếu mẫu số khác nhau.
+For instance, one dashboard computes pass rate over executed tests; another computes it over all tests including skipped ones. The two rates cannot be compared directly with differing denominators.
 
-Nên ghi phiên bản công cụ, cấu hình, đơn vị, cách làm tròn, bộ lọc và quy tắc tính toán. Với metric được lấy từ nhiều nguồn, cần xác định nguồn chuẩn và cách xử lý dữ liệu trùng hoặc thiếu.
+Document tool versions, configurations, units, rounding rules, filters, and formulas. For multi-source metrics, define the authoritative source and handling for duplicates or missing records.
 
-### 3.5. Bất định do mô hình và giả định
+### 3.5. Model and assumption uncertainty
 
-Một số kết quả dựa trên mô hình hoặc giả định, chẳng hạn dự báo throughput khi tăng số instance, mô hình hóa tải hoặc ước lượng tỷ lệ defect lọt qua.
+Some outputs rely on models or assumptions, such as forecasting throughput when scaling instances, load modeling, or estimating defect escape rates.
 
-Giả định có thể không đúng khi:
+Assumptions can fail when:
 
-- Hệ thống thay đổi chế độ hoạt động ở tải cao.
-- Điểm nghẽn chuyển từ CPU sang database hoặc network.
-- Request không độc lập.
-- Dữ liệu có phân bố lệch.
-- Hành vi người dùng thay đổi theo thời gian.
-- Autoscaling có độ trễ hoặc giới hạn.
+- System operating regimes shift under heavy load.
+- Bottlenecks migrate from CPU to database or network.
+- Requests are not independent.
+- Data distributions are skewed.
+- User behavior evolves over time.
+- Autoscaling exhibits lag or hard caps.
 
-Cần ghi mô hình, giả định và phạm vi mà mô hình đã được kiểm chứng. Không trình bày dự báo như số đo thực tế.
+Record models, assumptions, and the range where models were validated. Never present forecasts as measured actuals.
 
-### 3.6. Bất định do môi trường và vận hành
+### 3.6. Environmental and operational uncertainty
 
-Một phép đo có thể bị ảnh hưởng bởi:
+Measurements can be affected by:
 
-- Phiên bản runtime, database, broker hoặc thư viện.
-- Tài nguyên runner và cấu hình container.
-- Cache, dữ liệu nền và tác vụ định kỳ.
-- Mạng, DNS, TLS và phụ thuộc bên ngoài.
-- Feature flag, tenant plan và quyền truy cập.
-- Trạng thái hệ thống trước khi chạy.
-- Thời điểm trong ngày hoặc tải của hệ thống dùng chung.
+- Runtime, database, broker, or library versions.
+- Runner resources and container specs.
+- Caches, background data, and scheduled jobs.
+- Networks, DNS, TLS, and external dependencies.
+- Feature flags, tenant plans, and access permissions.
+- Pre-run system state.
+- Time of day or shared-system load.
 
-Khi điều kiện không ổn định, báo cáo cần phân biệt thay đổi do sản phẩm với thay đổi do môi trường. Nếu không thể cô lập nguyên nhân, kết luận phải giữ ở mức mô tả tương quan.
+When conditions fluctuate, reports must distinguish product-driven changes from environment-driven shifts. If causes cannot be isolated, limit conclusions to describing correlations.
 
-## 4. Thiết kế phép đo trước khi thu thập
+## 4. Design measurements before collecting data
 
-Độ tin cậy của báo cáo bắt đầu từ thiết kế phép đo. Nếu câu hỏi, đơn vị và mẫu số không rõ, phân tích sau đó khó sửa được.
+Report reliability begins with measurement design. If questions, units, and denominators are unclear, post-hoc analysis cannot easily fix them.
 
-### 4.1. Xác định câu hỏi đo lường
+### 4.1. Define measurement questions
 
-Câu hỏi nên cụ thể, có thể kiểm chứng và gắn với quyết định. Ví dụ:
+Questions should be specific, verifiable, and tied to decisions. Examples:
 
-- P95 latency của API tìm kiếm có dưới 500 ms ở mức 300 request/giây không?
-- Tỷ lệ test hồi quy không ổn định thay đổi thế nào sau khi sửa fixture?
-- Bao nhiêu yêu cầu rủi ro cao có ít nhất một test xác minh?
-- Tỷ lệ giao dịch bị lỗi trong một workload nhất định có vượt ngưỡng không?
+- Is search API P95 latency under 500 ms at 300 requests/second?
+- How did unstable regression test rates change after fixing fixtures?
+- How many high-risk requirements have at least one verifying test?
+- Does failed transaction rate under a specific workload exceed threshold?
 
-Tránh câu hỏi mơ hồ như “hệ thống có tốt không?” hoặc “chất lượng đã tăng chưa?” nếu chưa định nghĩa chất lượng và cách đo.
+Avoid vague questions like “is the system good?” or “did quality improve?” without defining quality and measurement methods.
 
-### 4.2. Định nghĩa đơn vị quan sát và mẫu số
+### 4.2. Define observation units and denominators
 
-Mọi tỷ lệ cần có tử số và mẫu số rõ ràng. Ví dụ:
+Every rate needs an explicit numerator and denominator. Examples:
 
-- Pass rate = số test đạt / số test có kết quả hợp lệ.
-- Flaky rate = số test được xác nhận không ổn định / số test được quan sát trong kỳ.
-- Defect density = số defect theo một đơn vị kích thước hoặc phạm vi đã định nghĩa.
-- Requirement coverage = số yêu cầu được kiểm tra theo tiêu chí / tổng số yêu cầu thuộc phạm vi.
+- Pass rate = passed tests / tests with valid conclusive outcomes.
+- Flaky rate = tests confirmed unstable / tests observed in the period.
+- Defect density = defects per defined unit of size or scope.
+- Requirement coverage = requirements verified against criteria / total in-scope requirements.
 
-Cần nêu cách xử lý skipped, blocked, inconclusive, rerun và test bị hủy. Không nên thay đổi mẫu số giữa các kỳ mà không công bố.
+Specify how skipped, blocked, inconclusive, rerun, and canceled tests are handled. Do not shift denominators across periods without announcing it.
 
-### 4.3. Xác định tổng thể và phạm vi
+### 4.3. Define population and scope
 
-Ghi rõ:
+State clearly:
 
-- Sản phẩm, service hoặc component nào.
-- Phiên bản hoặc khoảng thời gian nào.
-- Loại người dùng, tenant hoặc dữ liệu nào.
-- Nền tảng, trình duyệt và thiết bị nào.
-- Môi trường và topology nào.
-- Test suite hoặc nhóm rủi ro nào.
-- Điều kiện loại trừ và lý do.
+- Which product, service, or component.
+- Which version or timeframe.
+- Which user types, tenants, or datasets.
+- Which platforms, browsers, and devices.
+- Which environment and topology.
+- Which test suites or risk groups.
+- Exclusion rules and rationale.
 
-Phạm vi đo càng rõ, người đọc càng dễ xác định kết luận có áp dụng cho quyết định của họ hay không.
+The clearer the measurement scope, the easier readers can judge whether conclusions apply to their decisions.
 
-### 4.4. Xác định ngưỡng và quy tắc trước khi xem kết quả
+### 4.4. Set thresholds and rules before viewing results
 
-Nếu có thể, xác định ngưỡng pass/fail, mức cảnh báo và phương pháp phân tích trước khi thu thập. Điều này giảm nguy cơ chọn ngưỡng sau khi nhìn thấy dữ liệu để làm kết quả có vẻ thuận lợi.
+Where possible, set pass/fail thresholds, alert levels, and analysis rules prior to collection. This lowers the risk of choosing thresholds after seeing data to make results look good.
 
-Ngưỡng cần có nguồn gốc từ yêu cầu, SLA/SLO, risk appetite hoặc quyết định được phê duyệt. Nếu ngưỡng thay đổi, ghi lại thời điểm và lý do để không so sánh sai các kỳ.
+Thresholds should trace to requirements, SLAs/SLOs, risk appetite, or approved decisions. If thresholds change, log timestamps and reasons to avoid miscomparing periods.
 
-## 5. Trình bày biến thiên và phân bố, không chỉ một con số
+## 5. Present dispersion and distributions, not a single number
 
-Một giá trị trung bình có thể che giấu những trường hợp rất chậm hoặc lỗi tập trung ở một nhóm nhỏ. Cần chọn thống kê phù hợp với phân bố và câu hỏi.
+Averages can hide very slow cases or errors clustered in a small segment. Choose statistics matching the distribution and question.
 
-### 5.1. Mean, median và percentile
+### 5.1. Mean, median, and percentiles
 
-- **Mean (trung bình):** tổng giá trị chia cho số quan sát; nhạy với giá trị cực đoan.
-- **Median (trung vị):** giá trị giữa khi sắp xếp; ít bị ảnh hưởng bởi một số ngoại lệ lớn.
-- **Percentile:** ngưỡng mà một tỷ lệ phần trăm quan sát nằm ở hoặc dưới giá trị đó. P95 là giá trị mà khoảng 95% quan sát không vượt quá trong mẫu đã đo.
+- **Mean:** sum of values divided by observation count; sensitive to extreme outliers.
+- **Median:** middle sorted value; less affected by a few large outliers.
+- **Percentile:** threshold at or below which a percentage of observations fall. P95 is the value exceeded by roughly 5% of measured samples.
 
-Với latency, thường nên trình bày median, P90/P95/P99 cùng số lượng request và error rate. P99 có thể dao động mạnh nếu mẫu nhỏ; cần nêu số quan sát và không diễn giải quá chắc chắn.
+For latency, typically report median and P90/P95/P99 alongside request counts and error rates. P99 swings sharply on small samples; state observation counts and avoid overconfident claims.
 
-### 5.2. Range và độ phân tán
+### 5.2. Range and dispersion
 
-Có thể trình bày:
+You can present:
 
 - Min/max.
-- Khoảng tứ phân vị (IQR).
-- Độ lệch chuẩn khi phù hợp.
-- Biểu đồ histogram hoặc box plot.
-- Kết quả theo từng lần chạy.
+- Interquartile range (IQR).
+- Standard deviation where appropriate.
+- Histograms or box plots.
+- Per-run individual results.
 
-Không nên chỉ báo min vì nó thường phản ánh trường hợp thuận lợi. Max cũng cần ngữ cảnh vì có thể là một ngoại lệ đơn lẻ hoặc dấu hiệu của tail latency.
+Avoid reporting only min, which usually reflects best-case runs. Max also needs context, as it could be a lone outlier or a sign of tail latency.
 
-### 5.3. So sánh các lần chạy
+### 5.3. Compare individual runs
 
-Ví dụ, một bài performance test có ba lần chạy:
+For example, a performance test with three runs:
 
-| Lần chạy | P95 latency | Error rate |
+| Run | P95 latency | Error rate |
 |---|---:|---:|
-| 1 | 410 ms | 0,20% |
-| 2 | 438 ms | 0,25% |
-| 3 | 421 ms | 0,22% |
+| 1 | 410 ms | 0.20% |
+| 2 | 438 ms | 0.25% |
+| 3 | 421 ms | 0.22% |
 
-Có thể nói P95 quan sát được nằm trong khoảng 410–438 ms và error rate nằm trong khoảng 0,20–0,25% ở ba lần chạy. Chưa đủ cơ sở để khẳng định hệ thống luôn đạt các giá trị này trong mọi điều kiện. Cần xem thêm workload, số request, trạng thái cache và sự ổn định môi trường.
+You can state observed P95 ranged from 410–438 ms and error rate ranged from 0.20–0.25% across three runs. That is insufficient to claim the system always achieves those figures under all conditions. Check workload, request counts, cache state, and environment stability.
 
-### 5.4. Không trộn các nhóm khác nhau
+### 5.4. Do not merge distinct groups
 
-Nếu latency khác nhau đáng kể theo endpoint, tenant, vùng hoặc loại request, hãy báo cáo riêng khi các nhóm có ý nghĩa. Trung bình gộp có thể che giấu một nhóm bị suy giảm nghiêm trọng.
+If latency differs markedly by endpoint, tenant, region, or request type, report groups separately when meaningful. Pooled averages can hide severe degradation in one group.
 
-Tuy nhiên, không chia nhóm tùy tiện sau khi thấy kết quả xấu. Nêu tiêu chí phân nhóm và lý do; nếu phân tích là khám phá sau quan sát, ghi rõ đây là phát hiện cần xác minh.
+However, do not slice groups arbitrarily after seeing bad numbers. State segmentation criteria and rationale; if an analysis was exploratory post-hoc, label it as a finding needing verification.
 
-## 6. Cỡ mẫu và khoảng tin cậy
+## 6. Sample size and confidence intervals
 
-Khi muốn suy luận từ mẫu sang tổng thể, cần xem xét số lượng quan sát và cách lấy mẫu. Một tỷ lệ từ 10 lần chạy có độ bất định lớn hơn tỷ lệ từ hàng nghìn quan sát độc lập, nhưng số lượng lớn không bảo đảm mẫu đại diện.
+Inferring from samples to populations requires examining observation counts and sampling methods. A rate from 10 runs carries higher uncertainty than one from thousands of independent runs, yet large size alone does not guarantee representativeness.
 
-### 6.1. Tỷ lệ và sai số chuẩn
+### 6.1. Proportions and standard error
 
-Với một tỷ lệ mẫu p được tính từ n quan sát nhị phân, sai số chuẩn xấp xỉ trong điều kiện lấy mẫu độc lập là:
+For a sample proportion \(\hat p\) computed from \(n\) binary observations, approximate standard error under independent sampling is:
 
 \[
 SE(\hat p) \approx \sqrt{\frac{\hat p(1-\hat p)}{n}}
 \]
 
-Trong đó p-hat là tỷ lệ quan sát. Công thức này là xấp xỉ và có thể không phù hợp khi mẫu nhỏ, tỷ lệ gần 0 hoặc 1, hoặc các quan sát phụ thuộc nhau.
+Where \(\hat p\) is the observed proportion. This formula is an approximation and may fail when samples are small, proportions approach 0 or 1, or observations are dependent.
 
-Với tỷ lệ nhỏ hoặc mẫu nhỏ, nên dùng phương pháp khoảng tin cậy phù hợp như Wilson hoặc exact binomial thay vì dựa máy móc vào xấp xỉ chuẩn.
+For small rates or small samples, use appropriate confidence interval methods like Wilson or exact binomial rather than mechanically relying on normal approximations.
 
-### 6.2. Khoảng tin cậy là gì?
+### 6.2. What is a confidence interval?
 
-Khoảng tin cậy mô tả độ bất định của một ước lượng theo phương pháp và giả định thống kê đã chọn. Ví dụ, khoảng tin cậy 95% trong cách diễn giải tần suất có nghĩa là nếu lặp lại quy trình lấy mẫu và tính khoảng rất nhiều lần trong cùng điều kiện, khoảng được tạo ra sẽ bao phủ tham số thật khoảng 95% số lần.
+A confidence interval describes an estimate's uncertainty under chosen statistical methods and assumptions. For instance, a 95% confidence interval in frequentist interpretation means that if sampling and interval calculation were repeated many times under identical conditions, roughly 95% of resulting intervals would cover the true parameter.
 
-Không nên diễn giải một khoảng tin cậy 95% là “có 95% xác suất tham số thật nằm trong khoảng này” theo cách hiểu cổ điển sau khi đã tính khoảng. Cách diễn giải phụ thuộc trường phái thống kê và mô hình được dùng.
+Do not interpret a 95% confidence interval as “a 95% probability the true parameter lies inside this interval” in classical frequentist terms once computed. Exact interpretation depends on the statistical framework and model used.
 
-### 6.3. Ví dụ về tỷ lệ lỗi
+### 6.3. Error rate example
 
-Giả sử 2.000 request trong một bài kiểm thử có 10 request lỗi. Tỷ lệ lỗi quan sát là 0,5%. Báo cáo nên nêu:
+Suppose 2,000 requests in a test produce 10 failed requests. Observed error rate is 0.5%. Reports should state:
 
-- Số request: 2.000.
-- Số request lỗi: 10.
-- Tỷ lệ lỗi quan sát: 0,5%.
-- Cách chọn workload và thời gian chạy.
-- Khoảng tin cậy nếu mục tiêu là ước lượng tỷ lệ trong điều kiện tương tự.
-- Các giới hạn như request không độc lập, phân bố endpoint hoặc môi trường dùng chung.
+- Request count: 2,000.
+- Failed requests: 10.
+- Observed error rate: 0.5%.
+- Workload selection and run duration.
+- Confidence interval if estimating rates under similar conditions.
+- Limitations such as non-independent requests, endpoint mix, or shared environments.
 
-Không nên kết luận tỷ lệ lỗi production là 0,5% chỉ từ bài test này nếu workload và điều kiện không đại diện.
+Do not conclude production error rate is 0.5% solely from this test if workload and conditions are unrepresentative.
 
-### 6.4. Khi không quan sát thấy lỗi
+### 6.4. When zero errors are observed
 
-Không có lỗi trong mẫu không đồng nghĩa rủi ro bằng 0. Với n phép thử Bernoulli độc lập và không quan sát thấy sự cố, quy tắc gần đúng “3/n” thường được dùng làm giới hạn trên khoảng 95% cho xác suất sự cố trong điều kiện giả định phù hợp. Ví dụ, không thấy lỗi trong 1.000 lần thử không chứng minh xác suất lỗi bằng 0; giới hạn trên xấp xỉ theo quy tắc này là 0,3%.
+Zero errors in a sample does not mean risk is zero. For \(n\) independent Bernoulli trials with zero observed failures, the rough “3/n” rule is often used as an approximate 95% upper bound on failure probability under appropriate assumptions. For example, zero failures across 1,000 trials does not prove zero failure probability; the approximate upper bound under this rule is 0.3%.
 
-Quy tắc này không áp dụng máy móc cho request phụ thuộc nhau, dữ liệu không đại diện, test không độc lập hoặc các tình huống có nhiều chế độ hoạt động. Hãy ghi giả định và dùng phương pháp phù hợp với thiết kế thử nghiệm.
+This rule cannot be applied mechanically to dependent requests, unrepresentative data, non-independent tests, or multi-regime systems. Document assumptions and apply methods suited to test design.
 
-### 6.5. Cỡ mẫu không thay thế thiết kế tốt
+### 6.5. Sample size does not replace sound design
 
-Tăng n giúp giảm một số dạng bất định lấy mẫu, nhưng không sửa được:
+Increasing \(n\) shrinks certain sampling uncertainties, yet it cannot fix:
 
-- Mẫu chỉ gồm người dùng hoặc dữ liệu dễ kiểm tra.
-- Công cụ đo sai hoặc bỏ sót kết quả.
-- Điều kiện môi trường không đại diện.
-- Các lần chạy phụ thuộc nhau.
-- Chỉ số không đo đúng khái niệm cần đánh giá.
+- Samples containing only easy users or data.
+- Broken measurement tools or dropped results.
+- Unrepresentative environment conditions.
+- Dependent runs.
+- Metrics failing to measure the intended concept.
 
-Một mẫu nhỏ nhưng được chọn có chủ đích có thể hữu ích cho kiểm tra khám phá; một mẫu lớn nhưng sai lệch có thể dẫn đến kết luận sai.
+A small, purposefully chosen sample helps exploratory checks; a massive yet biased sample still drives wrong conclusions.
 
-## 7. Trình bày khoảng trống về coverage
+## 7. Present coverage gaps
 
-Coverage thường được diễn giải như một tỷ lệ, nhưng mẫu số và ý nghĩa cần được làm rõ. Có nhiều loại coverage khác nhau:
+Coverage is often expressed as a percentage, yet denominators and meanings must be clarified. Many coverage types exist:
 
 - Requirement coverage.
 - Risk coverage.
@@ -297,411 +297,411 @@ Coverage thường được diễn giải như một tỷ lệ, nhưng mẫu s�
 - Test execution coverage.
 - API/contract coverage.
 - Platform/browser coverage.
-- Tenant, role và permission coverage.
-- Data state và boundary coverage.
+- Tenant, role, and permission coverage.
+- Data state and boundary coverage.
 - Performance workload coverage.
 
-Không nên dùng một chỉ số coverage để đại diện cho tất cả.
+Never use one coverage metric to stand for all of them.
 
-### 7.1. Phân biệt được kiểm tra với được bao phủ
+### 7.1. Distinguish checked from covered
 
-Một yêu cầu được liên kết với test không có nghĩa test đã chạy hoặc test có khả năng phát hiện lỗi. Cần phân biệt:
+A requirement linked to a test does not mean the test ran or can catch bugs. Distinguish:
 
-1. Có test được thiết kế.
-2. Test đã được thực thi.
-3. Test có kết quả hợp lệ.
-4. Assertion thực sự kiểm tra hành vi.
-5. Bằng chứng cho thấy rủi ro được kiểm soát ở mức cần thiết.
+1. Test designed.
+2. Test executed.
+3. Test yielded valid result.
+4. Assertions actually verify behavior.
+5. Evidence shows risk is controlled at required levels.
 
-Một dashboard chỉ đếm liên kết requirement-test có thể báo 100% coverage dù nhiều test bị skip hoặc chỉ kiểm tra trạng thái rất sơ sài.
+A dashboard counting requirement-test links may report 100% coverage even while many tests are skipped or check only trivial statuses.
 
-### 7.2. Ghi khoảng trống cụ thể
+### 7.2. Document specific gaps
 
-Ví dụ báo cáo coverage nên nêu:
+A coverage report should explicitly state:
 
-- Đã kiểm tra: API đọc đơn hàng trong hai tenant, với vai trò Admin và Viewer.
-- Chưa kiểm tra: tenant có dữ liệu lớn, người dùng tham gia nhiều tenant, export bất đồng bộ.
-- Không áp dụng: luồng offline vì sản phẩm không hỗ trợ chế độ này.
-- Bị chặn: kiểm tra SSO trên môi trường staging do identity provider thử nghiệm chưa sẵn sàng.
+- Checked: API reading orders across two tenants with Admin and Viewer roles.
+- Unchecked: large-data tenants, multi-tenant users, asynchronous exports.
+- Not applicable: offline flows because the product does not support offline mode.
+- Blocked: SSO checks on staging because the test identity provider was unavailable.
 
-Cách trình bày này hữu ích hơn một con số tổng hợp 85% mà không giải thích 15% còn lại.
+This format is far more useful than a bare 85% summary without explaining the remaining 15%.
 
-### 7.3. Phân loại khoảng trống
+### 7.3. Classify gaps
 
-| Trạng thái | Ý nghĩa | Cách báo cáo |
+| Status | Meaning | How to report |
 |---|---|---|
-| Tested and passed | Đã kiểm tra và đạt. | Ghi test, build, môi trường và kết quả. |
-| Tested and failed | Đã kiểm tra nhưng không đạt. | Liên kết defect và bằng chứng. |
-| Not tested | Chưa thực hiện. | Nêu lý do, rủi ro và kế hoạch. |
-| Blocked | Không thể thực hiện do phụ thuộc hoặc môi trường. | Ghi blocker, owner và điều kiện tiếp tục. |
-| Skipped | Bị bỏ qua theo cấu hình hoặc quyết định. | Nêu lý do, người phê duyệt và ảnh hưởng coverage. |
-| Inconclusive | Đã chạy nhưng kết quả không đủ để kết luận. | Giải thích vấn đề và cách thu thập lại. |
-| Not applicable | Không thuộc phạm vi hoặc không áp dụng theo thiết kế. | Nêu căn cứ loại trừ. |
+| Tested and passed | Checked and passed. | Record test, build, environment, and result. |
+| Tested and failed | Checked and failed. | Link defect and evidence. |
+| Not tested | Not yet executed. | State reason, risk, and plan. |
+| Blocked | Cannot run due to dependencies or environment. | Record blocker, owner, and resume criteria. |
+| Skipped | Bypassed by config or decision. | State reason, approver, and coverage impact. |
+| Inconclusive | Ran yet insufficient to conclude. | Explain issue and recollection plan. |
+| Not applicable | Out of scope or inapplicable by design. | State exclusion rationale. |
 
-Không gộp Not tested, Blocked và Not applicable thành một trạng thái “N/A”. Chúng mang ý nghĩa và mức rủi ro khác nhau.
+Never collapse Not tested, Blocked, and Not applicable into one “N/A” status. Each carries distinct meaning and risk.
 
-## 8. Khoảng trống dữ liệu và thiên lệch
+## 8. Data gaps and bias
 
-Dữ liệu không đầy đủ có thể khiến báo cáo sai lệch. Trước khi phân tích, cần hiểu dữ liệu nào bị thiếu và vì sao.
+Incomplete data skews reports. Before analyzing, understand what data is missing and why.
 
-### 8.1. Phân biệt các trạng thái dữ liệu
+### 8.1. Distinguish data states
 
-- **Zero:** giá trị đo thực sự bằng 0.
-- **Missing:** không có dữ liệu được ghi nhận.
-- **Not measured:** chỉ số chưa được thu thập.
-- **Not applicable:** khái niệm không áp dụng cho đối tượng.
-- **Filtered out:** dữ liệu bị loại theo tiêu chí phân tích.
-- **Unknown:** trạng thái chưa xác định.
+- **Zero:** measured value is genuinely 0.
+- **Missing:** no data was recorded.
+- **Not measured:** metric was never collected.
+- **Not applicable:** concept does not apply to the subject.
+- **Filtered out:** data excluded by analysis rules.
+- **Unknown:** status undetermined.
 
-Ví dụ, error rate bằng 0 khác với error rate không có dữ liệu vì agent telemetry bị mất. Thay missing bằng 0 có thể làm hệ thống trông tốt hơn thực tế.
+For instance, an error rate of 0 differs from missing error rate due to dropped telemetry agents. Replacing missing with 0 makes systems appear healthier than reality.
 
-### 8.2. Các dạng thiên lệch thường gặp
+### 8.2. Common forms of bias
 
-**Selection bias:** chỉ chọn các trường hợp dễ hoặc thuận lợi, khiến mẫu không đại diện.
+**Selection bias:** picking easy or favorable cases, making samples unrepresentative.
 
-**Survivorship bias:** chỉ phân tích những test hoặc request còn lại sau khi các trường hợp thất bại bị loại khỏi tập dữ liệu.
+**Survivorship bias:** analyzing only surviving tests or requests after failing cases dropped out of the dataset.
 
-**Measurement bias:** công cụ hoặc quy trình đo làm kết quả lệch có hệ thống.
+**Measurement bias:** tools or procedures systematically skew results.
 
-**Reporting bias:** chỉ báo cáo chỉ số thuận lợi hoặc chỉ chọn khoảng thời gian đẹp.
+**Reporting bias:** publishing only favorable metrics or cherry-picked time windows.
 
-**Confirmation bias:** tập trung vào bằng chứng ủng hộ giả thuyết ban đầu và bỏ qua kết quả trái chiều.
+**Confirmation bias:** emphasizing evidence backing initial hypotheses while ignoring contradictory findings.
 
-**Missing data bias:** dữ liệu thiếu có liên quan đến kết quả, chẳng hạn request chậm thường timeout trước khi telemetry được ghi.
+**Missing data bias:** missingness correlates with outcomes—e.g., slow requests time out before telemetry flushes.
 
-### 8.3. Kiểm tra dữ liệu thiếu
+### 8.3. Audit missing data
 
-Nên báo cáo:
+Reports should disclose:
 
-- Tỷ lệ bản ghi thiếu theo từng trường.
-- Nhóm hoặc thời điểm bị thiếu.
-- Nguyên nhân đã biết và chưa biết.
-- Cách xử lý trong phân tích.
-- Kết luận có thể thay đổi thế nào nếu dữ liệu thiếu khác với giả định.
+- Missing record rates by field.
+- Groups or periods with missing data.
+- Known and unknown causes.
+- How missingness is handled in analysis.
+- How conclusions might shift if missing data differs from assumptions.
 
-Không nên xóa các bản ghi bất lợi chỉ vì chúng không đầy đủ. Nếu loại dữ liệu, cần nêu tiêu chí và số lượng bị loại.
+Never delete unfavorable records merely because they are incomplete. If excluding data, state criteria and excluded counts.
 
-## 9. Giới hạn khi so sánh giữa các build hoặc giai đoạn
+## 9. Limits when comparing builds or periods
 
-So sánh trước/sau có thể hữu ích, nhưng chỉ đáng tin khi điều kiện đủ tương đồng hoặc sai khác đã được phân tích.
+Before/after comparisons can help, yet they are reliable only when conditions match or differences are analyzed.
 
-### 9.1. Các yếu tố gây nhiễu
+### 9.1. Confounding factors
 
-- Khác runner hoặc tài nguyên.
-- Khác dữ liệu và phân bố request.
-- Khác số lượng test hoặc phiên bản test suite.
-- Khác cấu hình cache, timeout hoặc retry.
-- Khác môi trường, vùng và số instance.
-- Khác feature flag hoặc tenant plan.
-- Khác thời điểm và tải nền.
-- Khác công cụ đo hoặc cách tính metric.
+- Differing runners or hardware resources.
+- Differing datasets and request distributions.
+- Differing test counts or suite versions.
+- Differing cache, timeout, or retry configs.
+- Differing environments, regions, and instance counts.
+- Differing feature flags or tenant plans.
+- Differing run times and background load.
+- Differing measurement tools or metric formulas.
 
-Nếu P95 latency giảm từ 500 ms xuống 430 ms nhưng build mới chạy trên phần cứng nhanh hơn, chưa thể kết luận thay đổi mã làm hệ thống nhanh hơn.
+If P95 latency drops from 500 ms to 430 ms while the new build ran on faster hardware, you cannot conclude code changes sped up the system.
 
-### 9.2. Chuẩn hóa điều kiện so sánh
+### 9.2. Standardize comparison conditions
 
-Khi có thể:
+Where possible:
 
-- Dùng cùng workload và dữ liệu.
-- Dùng cùng loại runner và giới hạn tài nguyên.
-- Cố định cấu hình và phiên bản phụ thuộc.
-- Thực hiện warm-up theo quy trình giống nhau.
-- Chạy lặp lại đủ để quan sát biến thiên.
-- Ghi lại thay đổi không thể giữ cố định.
-- So sánh cùng percentile, cùng đơn vị và cùng mẫu số.
+- Match workloads and datasets.
+- Match runner types and resource caps.
+- Pin configurations and dependency versions.
+- Follow identical warm-up procedures.
+- Repeat runs enough to observe variance.
+- Document changes that cannot be held constant.
+- Compare identical percentiles, units, and denominators.
 
-Nếu không thể chuẩn hóa, cần báo cáo sai khác và tránh diễn giải chênh lệch như tác động nhân quả của bản build.
+If standardization is impossible, report differences and avoid interpreting gaps as causal impacts of the build.
 
-### 9.3. So sánh thay đổi tỷ lệ
+### 9.3. Compare changing rates
 
-Khi báo cáo tỷ lệ, nêu cả số lượng tuyệt đối. Ví dụ, tỷ lệ lỗi giảm từ 2% xuống 1% nghe như giảm một nửa, nhưng cần biết mẫu số là 100 request hay 1 triệu request. Đồng thời, thay đổi cơ cấu request có thể làm tỷ lệ tổng hợp thay đổi dù từng nhóm không cải thiện.
+When reporting rates, include absolute counts. For instance, an error rate dropping from 2% to 1% sounds like halving errors, yet you must know whether the denominator is 100 requests or 1 million requests. Also, shifting request mix can move aggregate rates even when individual groups did not improve.
 
-Có thể trình bày theo nhóm endpoint, tenant hoặc loại giao dịch để phát hiện thay đổi thành phần. Nếu cơ cấu nhóm khác nhau giữa hai kỳ, cần cân nhắc chuẩn hóa hoặc so sánh riêng từng nhóm.
+Break down by endpoint, tenant, or transaction type to catch composition shifts. If group mixes differ between periods, normalize or compare groups separately.
 
-## 10. Giới hạn suy luận nhân quả
+## 10. Limits on causal inference
 
-Tương quan không chứng minh quan hệ nhân quả. Nếu hai chỉ số thay đổi cùng lúc, không thể kết luận một thay đổi gây ra thay đổi kia nếu chưa loại trừ các yếu tố khác.
+Correlation does not prove causation. Two metrics moving together cannot prove one caused the other without ruling out competing explanations.
 
-Ví dụ, sau khi thêm test tự động, số defect được phát hiện tăng. Điều này có thể do:
+For instance, after adding automated tests, detected defects climb. This may stem from:
 
-- Test mới phát hiện được lỗi trước đây bị bỏ sót.
-- Sản phẩm có nhiều thay đổi hơn.
-- Nhóm tăng hoạt động exploratory testing.
-- Quy trình báo cáo lỗi được cải thiện.
-- Một module có rủi ro cao được đưa vào phạm vi.
+- New tests catching previously missed bugs.
+- More product changes shipped.
+- Expanded exploratory testing.
+- Improved bug reporting workflows.
+- A high-risk module entering scope.
 
-Không nên kết luận chất lượng sản phẩm giảm chỉ từ số defect tăng. Cần phân tích phạm vi kiểm tra, số lượng thay đổi, mức độ sử dụng và cách phát hiện.
+Do not conclude product quality dropped solely from rising defect counts. Analyze test scope, change volume, usage levels, and detection methods.
 
-### 10.1. Bằng chứng mạnh hơn cho quan hệ nhân quả
+### 10.1. Stronger evidence for causality
 
-Để đánh giá tác động của một thay đổi, có thể:
+To assess a change's impact:
 
-- Xác định giả thuyết trước.
-- Dùng nhóm đối chứng hoặc baseline phù hợp khi khả thi.
-- Giữ điều kiện khác tương đương.
-- Thay đổi một yếu tố có chủ đích.
-- Đo trước và sau theo cùng định nghĩa.
-- Lặp lại hoặc xác minh trên nhiều giai đoạn.
-- Phân tích yếu tố gây nhiễu.
-- Kiểm tra cơ chế giải thích kết quả.
+- Define hypotheses up front.
+- Use control groups or matching baselines where feasible.
+- Hold other conditions equivalent.
+- Change one factor deliberately.
+- Measure before and after under identical definitions.
+- Repeat or verify across multiple periods.
+- Analyze confounding factors.
+- Check the mechanism explaining outcomes.
 
-Trong hệ thống phần mềm, thử nghiệm A/B, canary hoặc rollout theo nhóm có thể cung cấp bằng chứng tốt hơn so sánh đơn giản trước/sau, nhưng vẫn cần kiểm soát cách phân nhóm và các yếu tố khác.
+In software systems, A/B tests, canaries, or cohort rollouts yield stronger evidence than naive before/after comparisons, yet group assignment and confounders still require control.
 
-### 10.2. Ngôn ngữ kết luận phù hợp
+### 10.2. Appropriate conclusion phrasing
 
-| Mức bằng chứng | Cách diễn đạt phù hợp |
+| Evidence strength | Appropriate phrasing |
 |---|---|
-| Mô tả trực tiếp | “Trong lần chạy này, P95 là 430 ms.” |
-| Quan sát xu hướng | “P95 giảm trong ba lần chạy gần nhất.” |
-| Liên hệ có điều kiện | “Mức giảm xuất hiện sau khi thay đổi cache trong cùng cấu hình đo.” |
-| Bằng chứng nhân quả hạn chế | “Kết quả phù hợp với giả thuyết cache góp phần giảm latency; cần xác minh thêm trên tải đa vùng.” |
-| Bằng chứng thực nghiệm mạnh hơn | “Trong thử nghiệm có đối chứng với workload và tài nguyên tương đương, thay đổi cache làm giảm P95 trong phạm vi đo.” |
+| Direct description | “In this run, P95 was 430 ms.” |
+| Trend observation | “P95 declined across the last three runs.” |
+| Conditional association | “The drop appeared after caching changes under the same measurement config.” |
+| Limited causal evidence | “Results align with the hypothesis that caching helped cut latency; verify further under multi-region load.” |
+| Stronger experimental evidence | “In a controlled experiment with equivalent workload and resources, the cache change reduced P95 within the measured scope.” |
 
-Tránh các từ như “chắc chắn”, “luôn luôn”, “đã loại bỏ hoàn toàn” nếu dữ liệu không hỗ trợ phạm vi đó.
+Avoid absolutes like “certainly,” “always,” or “completely eliminated” when data cannot support that scope.
 
-## 11. Giới hạn ngoại suy kết quả sang production
+## 11. Limits on extrapolating results to production
 
-Môi trường kiểm thử không phải lúc nào cũng đại diện production. Một kết quả có thể đúng trong staging nhưng không áp dụng trực tiếp cho tải, dữ liệu, quyền hoặc topology production.
+Test environments rarely mirror production completely. An outcome valid in staging may not hold directly under production load, data, permissions, or topology.
 
-Trước khi ngoại suy, cần xem xét:
+Before extrapolating, examine:
 
-- Kiến trúc và số instance.
-- Phiên bản runtime, database và phụ thuộc.
-- Kích thước, phân bố và chất lượng dữ liệu.
-- Mẫu tải và concurrency.
-- Mạng, vùng và độ trễ.
-- Cache, autoscaling và giới hạn tài nguyên.
-- Feature flag và cấu hình.
-- Hành vi dịch vụ bên ngoài.
-- Cách telemetry thu thập và sampling.
+- Architecture and instance counts.
+- Runtime, database, and dependency versions.
+- Data size, skew, and quality.
+- Load profiles and concurrency.
+- Networks, regions, and latency.
+- Caches, autoscaling, and resource limits.
+- Feature flags and configurations.
+- External service behaviors.
+- Telemetry collection and sampling rules.
 
-### 11.1. Nêu rõ phạm vi áp dụng
+### 11.1. State applicability scope clearly
 
-Ví dụ:
+Example:
 
-“Bài kiểm thử xác nhận API đáp ứng ngưỡng P95 500 ms với workload 300 request/giây trên staging, hai instance ứng dụng và dữ liệu tổng hợp 2 triệu bản ghi. Kết quả chưa chứng minh khả năng đáp ứng ở tải đột biến 1.000 request/giây, khi failover giữa vùng hoặc với phân bố tenant production.”
+“Tests confirm the API meets the 500 ms P95 threshold at 300 requests/second on staging with two app instances and 2 million synthetic records. Results do not yet prove compliance at 1,000 req/s burst loads, cross-region failover, or production tenant skew.”
 
-Cách viết này cho biết điều đã được chứng minh và phần chưa được chứng minh.
+This phrasing states clearly what is proven and what remains unproven.
 
-### 11.2. Kết hợp bằng chứng trước và sau triển khai
+### 11.2. Combine pre- and post-deploy evidence
 
-Khi rủi ro còn lại chỉ có thể quan sát trong production, có thể dùng:
+When residual risks are only observable in production, use:
 
-- Smoke test giới hạn và an toàn.
+- Limited, safe smoke tests.
 - Synthetic monitoring.
-- Canary hoặc progressive rollout.
-- Theo dõi error rate, latency và metric nghiệp vụ.
-- So sánh nhóm canary với baseline phù hợp.
-- Feature flag và khả năng rollback.
-- Đối soát dữ liệu sau migration.
+- Canary or progressive rollouts.
+- Monitoring error rates, latency, and business metrics.
+- Comparing canary cohorts to matching baselines.
+- Feature flags and rollback readiness.
+- Post-migration data reconciliation.
 
-Đây là kiểm soát bổ sung, không biến kết quả staging thành bằng chứng đầy đủ cho production. Cần có ngưỡng dừng và owner xử lý nếu chỉ số vượt giới hạn.
+These act as supplemental controls; they do not turn staging results into complete production proof. Set stop thresholds and owners in case metrics breach limits.
 
-## 12. Trình bày độ bất định cho các chỉ số kiểm thử phổ biến
+## 12. Present uncertainty for common testing metrics
 
-Mỗi metric có nguồn bất định và giới hạn riêng. Không nên dùng cùng một cách diễn giải cho mọi loại số liệu.
+Every metric carries unique uncertainty sources and limits. Avoid applying one boilerplate interpretation to every metric.
 
 ### 12.1. Pass rate
 
-Pass rate phụ thuộc vào mẫu số, trạng thái skipped, blocked, retry và cách xử lý flaky test.
+Pass rate depends on denominators, skipped/blocked statuses, retries, and flaky handling.
 
-Cần nêu:
+State:
 
-- Số test đạt, thất bại, skipped, blocked và inconclusive.
-- Tổng số test được thiết kế và số thực sự chạy.
-- Kết quả lần đầu và kết quả sau retry.
-- Phạm vi suite, build và môi trường.
-- Test nào không chạy và lý do.
+- Passed, failed, skipped, blocked, and inconclusive counts.
+- Total planned tests vs. actually executed tests.
+- First-attempt results vs. post-retry results.
+- Suite scope, build, and environment.
+- Which tests did not run and why.
 
-Pass rate 100% trên 80 test đã chạy không có nghĩa toàn bộ 100 test trong suite đã đạt nếu 20 test còn lại bị bỏ qua.
+A 100% pass rate across 80 executed tests does not mean all 100 suite tests passed if 20 were skipped.
 
 ### 12.2. Flaky rate
 
-Flaky rate cần định nghĩa đơn vị: số test không ổn định, số lần chạy thất bại bất thường hay số test có ít nhất một lần retry pass. Các định nghĩa khác nhau cho kết quả khác nhau.
+Flaky rate must define units: unstable test count, anomalous failing runs, or tests passing on retry. Differing definitions produce differing figures.
 
-Nên lưu chuỗi kết quả theo test và theo thời gian, số lần chạy, số lần retry và điều kiện môi trường. Một test chỉ chạy một lần không đủ dữ liệu để đánh giá độ ổn định.
+Preserve per-test, time-ordered result histories, run counts, retry counts, and environment conditions. A test run once lacks data to evaluate stability.
 
-### 12.3. Defect detection và defect escape
+### 12.3. Defect detection and defect escape
 
-Số defect được phát hiện phụ thuộc vào phạm vi, thời gian kiểm thử, chất lượng test, mức độ sử dụng và quy trình báo cáo. Số defect lọt qua production cũng phụ thuộc cách phân loại và khả năng phát hiện sau phát hành.
+Detected defects depend on scope, testing time, test quality, usage levels, and reporting workflows. Production escapes also depend on classification rules and post-release observability.
 
-Khi so sánh, nêu:
+When comparing, state:
 
-- Định nghĩa defect và severity.
-- Khoảng thời gian quan sát.
-- Mẫu số như release, change, user hoặc transaction nếu phù hợp.
-- Cách gán defect cho phiên bản.
-- Độ trễ từ phát sinh đến phát hiện.
-- Các lỗi chưa được phân loại hoặc còn tranh luận.
+- Defect and severity definitions.
+- Observation window.
+- Denominators such as releases, changes, users, or transactions if used.
+- Version attribution rules.
+- Lag from introduction to detection.
+- Unclassified or disputed issues.
 
-Không nên so sánh số defect tuyệt đối giữa hai nhóm có quy mô, phạm vi và cách ghi nhận khác nhau mà không chuẩn hóa.
+Never compare raw defect counts across teams with different scales, scopes, and logging habits without normalization.
 
 ### 12.4. Coverage
 
-Coverage cần gắn với loại coverage và phạm vi. Code coverage cao không chứng minh mọi yêu cầu hoặc rủi ro đã được kiểm tra. Requirement coverage cao không chứng minh assertion đủ mạnh. Nêu rõ coverage đo gì và phần nào bị loại trừ.
+Coverage must specify coverage type and scope. High code coverage does not prove all requirements or risks were checked. High requirement coverage does not prove assertions are strong. State what coverage measures and what is excluded.
 
-### 12.5. Thời gian thực thi
+### 12.5. Execution time
 
-Execution time có thể biến thiên theo runner, tải nền, cache và concurrency. Nên báo median hoặc percentile qua nhiều lần chạy, cùng điều kiện và số mẫu. Nếu chỉ có một lần chạy, ghi là thời gian quan sát của lần đó.
+Execution duration fluctuates with runners, background load, caches, and concurrency. Report medians or percentiles across multiple runs with conditions and sample sizes. For a single run, label it as that run's observed duration.
 
-### 12.6. Hiệu năng
+### 12.6. Performance
 
-Latency, throughput và error rate cần được đọc cùng nhau. Tăng throughput bằng cách chấp nhận error rate cao hơn không phải cải thiện toàn diện. Báo workload, số request, warm-up, thời gian duy trì, tài nguyên và các percentile. Ghi rõ phần tải chưa được thử.
+Read latency, throughput, and error rate together. Boosting throughput by accepting higher error rates is not an overall improvement. Report workload, request counts, warm-up, steady-state duration, resources, and percentiles. Note untested load regimes.
 
-## 13. Trình bày bất định và khoảng trống trên dashboard
+## 13. Present uncertainty and gaps on dashboards
 
-Dashboard cần hỗ trợ người đọc hiểu nhanh trạng thái mà không che giấu giới hạn.
+Dashboards should help readers grasp status rapidly without masking limits.
 
-### 13.1. Hiển thị mẫu số và trạng thái
+### 13.1. Display denominators and statuses
 
-Thay vì chỉ hiển thị “Pass rate 98%”, có thể trình bày:
+Instead of showing only “98% Pass rate,” present:
 
-- 980/1.000 test có kết quả hợp lệ đạt.
-- 10 test thất bại.
-- 6 test skipped.
-- 4 test blocked.
-- 12 test có lịch sử flaky trong 30 ngày.
-- 3 nhóm rủi ro cao chưa có kiểm tra tự động.
+- 980/1,000 tests with valid results passed.
+- 10 tests failed.
+- 6 tests skipped.
+- 4 tests blocked.
+- 12 tests with flaky history over 30 days.
+- 3 high-risk groups lacking automated checks.
 
-Các con số trên chỉ là ví dụ. Cần xác định cách tính để các nhóm không cộng trùng trạng thái.
+These figures are examples. Define counting rules so categories do not overlap or double-count.
 
-### 13.2. Hiển thị thời gian và phiên bản
+### 13.2. Display timing and versions
 
-Mỗi widget hoặc bảng cần cho biết:
+Every widget or table should show:
 
-- Khoảng thời gian.
+- Timeframe.
 - Build/release.
 - Environment.
-- Thời điểm cập nhật dữ liệu.
-- Bộ lọc đang áp dụng.
-- Nguồn dữ liệu và phiên bản metric nếu có.
+- Last data update timestamp.
+- Active filters.
+- Data source and metric version if applicable.
 
-Một con số không có timestamp có thể bị hiểu nhầm là trạng thái hiện tại dù dữ liệu đã cũ.
+A number lacking a timestamp can be mistaken for current state even when stale.
 
-### 13.3. Hiển thị mức độ tin cậy và phần chưa đo
+### 13.3. Display confidence levels and unmeasured items
 
-Có thể dùng nhãn:
+Use explicit labels:
 
-- Đã xác minh.
-- Ước lượng.
-- Chưa đủ mẫu.
-- Dữ liệu thiếu.
-- Bị chặn.
-- Chưa kiểm tra.
-- Không áp dụng.
+- Verified.
+- Estimated.
+- Insufficient sample.
+- Missing data.
+- Blocked.
+- Not tested.
+- Not applicable.
 
-Không nên dùng màu xanh cho mọi trường hợp chưa có lỗi. “Chưa kiểm tra” không phải “đạt”; “không có dữ liệu” không phải “không có vấn đề”.
+Avoid coloring every error-free state green. “Not tested” is not “passed”; “no data” is not “no problems.”
 
-## 14. Cách viết báo cáo đo lường cân bằng
+## 14. How to write a balanced measurement report
 
-Một báo cáo tốt nên giúp người đọc đưa ra quyết định, không chỉ liệt kê số liệu.
+A strong report helps readers make decisions rather than merely listing numbers.
 
-### 14.1. Cấu trúc báo cáo gợi ý
+### 14.1. Suggested report structure
 
-1. **Câu hỏi và quyết định cần hỗ trợ:** tại sao đo và ai sẽ dùng kết quả?
-2. **Phạm vi:** sản phẩm, build, môi trường, thời gian, nhóm dữ liệu và test.
-3. **Phương pháp:** công cụ, cách lấy mẫu, định nghĩa metric và điều kiện chạy.
-4. **Kết quả:** số liệu, phân bố, mẫu số và xu hướng.
-5. **Độ bất định:** biến thiên, khoảng tin cậy, sai số và giả định.
-6. **Khoảng trống:** nội dung chưa đo, bị chặn, bị bỏ qua hoặc không đại diện.
-7. **Giới hạn suy luận:** kết luận nào chưa thể rút ra.
-8. **Rủi ro còn lại:** hậu quả và mức độ chấp nhận.
-9. **Hành động tiếp theo:** kiểm tra bổ sung, owner và thời hạn.
+1. **Question and decision supported:** why measure and who uses the outcome?
+2. **Scope:** product, build, environment, timeframe, datasets, and tests.
+3. **Methodology:** tools, sampling, metric definitions, and run conditions.
+4. **Results:** metrics, distributions, denominators, and trends.
+5. **Uncertainty:** dispersion, confidence intervals, errors, and assumptions.
+6. **Gaps:** unmeasured, blocked, skipped, or unrepresentative items.
+7. **Inference limits:** which conclusions cannot yet be drawn.
+8. **Residual risk:** consequences and acceptance status.
+9. **Next actions:** supplemental checks, owners, and deadlines.
 
-### 14.2. Ví dụ cách viết chưa tốt và cách viết tốt hơn
+### 14.2. Poor vs. better phrasing examples
 
-**Chưa tốt:**
+**Poor:**
 
-“Hiệu năng đã cải thiện 20%. Hệ thống sẵn sàng production.”
+“Performance improved by 20%. System is production-ready.”
 
-Câu này không nêu chỉ số, điều kiện, số lần chạy, phạm vi hay giới hạn.
+This omits metrics, conditions, run counts, scope, and limitations.
 
-**Tốt hơn:**
+**Better:**
 
-“Trong bốn lần chạy staging với cùng workload 250 request/giây và cùng loại runner, P95 latency giảm từ trung vị 500 ms xuống 400 ms sau thay đổi. Error rate không tăng trong các lần chạy đã quan sát. Kết quả hỗ trợ nhận định thay đổi cải thiện latency trong cấu hình này. Chưa thử tải đột biến, failover hoặc topology production; cần hoàn tất các kiểm tra đó và theo dõi canary trước khi kết luận về khả năng đáp ứng production.”
+“Across four staging runs with identical 250 req/s workloads and identical runner types, median P95 latency dropped from 500 ms to 400 ms after the change. Error rates did not rise during observed runs. Results support that the change cuts latency in this config. Burst loads, failovers, and production topology remain untested; complete those checks and monitor canary cohorts before concluding production readiness.”
 
-### 14.3. Tách kết quả khỏi khuyến nghị
+### 14.3. Separate results from recommendations
 
-Kết quả mô tả bằng chứng. Khuyến nghị kết hợp bằng chứng với mức rủi ro và ngưỡng chấp nhận. Có thể hai người đồng ý về số liệu nhưng khác nhau về mức rủi ro có thể chấp nhận.
+Results describe evidence. Recommendations blend evidence with risk levels and acceptance thresholds. Two people may agree on the numbers yet disagree on acceptable risk.
 
-Báo cáo nên ghi:
+Reports should distinguish:
 
-- Dữ liệu cho thấy điều gì.
-- Giới hạn dữ liệu.
-- Rủi ro còn lại.
-- Người có thẩm quyền quyết định.
-- Điều kiện để thay đổi quyết định.
+- What data shows.
+- Data limits.
+- Residual risks.
+- Authorized decision-maker.
+- Criteria that would alter the decision.
 
-## 15. Ví dụ tổng hợp: báo cáo kết quả hồi quy trước release
+## 15. Comprehensive example: pre-release regression report
 
-Một release candidate chạy 1.200 test hồi quy. Báo cáo thô ghi 1.176 pass, 8 fail, 10 skipped và 6 blocked.
+A release candidate runs 1,200 regression tests. Raw counts show 1,176 passed, 8 failed, 10 skipped, and 6 blocked.
 
-### 15.1. Mô tả đúng mẫu số
+### 15.1. State denominators accurately
 
-Nếu tính trên 1.190 test có kết quả pass hoặc fail, pass rate là 1.176/1.190, khoảng 98,82%. Nếu tính trên toàn bộ 1.200 test được lên kế hoạch, tỷ lệ pass là 98%. Hai cách tính trả lời hai câu hỏi khác nhau.
+Over 1,190 tests with pass/fail results, pass rate is 1,176/1,190, roughly 98.82%. Over all 1,200 planned tests, pass rate is 98%. Both calculations answer distinct questions.
 
-Báo cáo nên giữ cả trạng thái và mẫu số thay vì chỉ chọn tỷ lệ thuận lợi. Sáu test blocked và mười test skipped vẫn là khoảng trống cần được đánh giá.
+Reports should retain all statuses and denominators instead of cherry-picking the favorable percentage. Six blocked and ten skipped tests remain gaps needing evaluation.
 
-### 15.2. Phân tích theo rủi ro
+### 15.2. Risk-based breakdown
 
-Giả sử trong tám test fail:
+Suppose among the eight failures:
 
-- Ba test liên quan đến hiển thị ít quan trọng.
-- Hai test liên quan đến quyền truy cập tenant.
-- Một test liên quan đến migration dữ liệu.
-- Hai test flaky chưa xác định nguyên nhân.
+- Three involve minor UI display issues.
+- Two involve tenant access permissions.
+- One involves data migration.
+- Two are uninvestigated flaky tests.
 
-Không thể kết luận release sẵn sàng chỉ dựa trên tỷ lệ pass 98,82%. Hai lỗi tenant access và một lỗi migration có thể có tác động cao dù số lượng nhỏ. Cần đánh giá severity, requirement và risk tương ứng.
+Release readiness cannot be concluded from a 98.82% pass rate. Two tenant-access failures and one migration bug carry high impact despite small counts. Assess severity, requirements, and corresponding risks.
 
-### 15.3. Nêu phần chưa được kiểm tra
+### 15.3. State untested portions
 
-Mười test skipped thuộc một trình duyệt ít phổ biến; sáu test blocked do sandbox của đối tác không sẵn sàng. Báo cáo cần nêu trình duyệt nào bị ảnh hưởng, nhóm người dùng có sử dụng hay không, tích hợp nào chưa được xác minh và biện pháp thay thế nào có sẵn.
+Ten skipped tests belong to an uncommon browser; six blocked tests depend on an unavailable partner sandbox. Reports must name the affected browser, whether users actively use it, which partner integration went unverified, and what compensating measures exist.
 
-### 15.4. Kết luận có điều kiện
+### 15.4. Conditional conclusion
 
-Một kết luận cân bằng có thể là:
+A balanced conclusion can read:
 
-“Release candidate đạt 1.176/1.190 test có kết quả hợp lệ. Tám test thất bại đang được phân loại; trong đó có các kiểm tra về tenant isolation và migration cần được xử lý trước khi quyết định phát hành. Mười test bị skipped và sáu test blocked tạo ra khoảng trống về compatibility và tích hợp đối tác. Tỷ lệ pass không đủ để kết luận release sẵn sàng. Cần xác minh các lỗi rủi ro cao, đánh giá biện pháp thay thế cho các test chưa chạy và để release owner quyết định dựa trên risk acceptance.”
+“The release candidate passed 1,176/1,190 tests with valid results. Eight failing tests are being triaged; among them, tenant isolation and migration checks must be resolved before deciding release. Ten skipped and six blocked tests leave compatibility and partner-integration gaps. Pass rate alone is insufficient to declare release readiness. Verify high-risk failures, evaluate mitigations for unrun tests, and let the release owner decide based on risk acceptance.”
 
-## 16. Những sai lầm thường gặp
+## 16. Common pitfalls
 
-- **Chỉ báo số trung bình:** che giấu tail latency và nhóm có kết quả xấu.
-- **Không ghi mẫu số:** tỷ lệ không thể diễn giải hoặc so sánh.
-- **Coi không có lỗi là rủi ro bằng 0:** bỏ qua giới hạn mẫu và coverage.
-- **Đồng nhất missing với zero:** làm kết quả trông tốt hơn thực tế.
-- **Tăng cỡ mẫu nhưng giữ cách chọn sai:** thiên lệch vẫn tồn tại.
-- **Dùng khoảng tin cậy như bảo đảm:** bỏ qua giả định và cách lấy mẫu.
-- **Suy luận nhân quả từ trước/sau:** không kiểm soát yếu tố gây nhiễu.
-- **Ngoại suy staging sang production:** bỏ qua khác biệt topology, tải và dữ liệu.
-- **Gộp các nhóm khác nhau:** che giấu vấn đề ở tenant, endpoint hoặc nền tảng cụ thể.
-- **Chỉ hiển thị pass/fail:** bỏ qua blocked, skipped và inconclusive.
-- **Thay ngưỡng sau khi xem dữ liệu:** làm kết quả khó khách quan.
-- **Chỉ báo kết quả thuận lợi:** khiến người quyết định không thấy khoảng trống.
-- **Dùng ngôn ngữ chắc chắn quá mức:** làm kết luận vượt xa bằng chứng.
-- **Không ghi giả định và giới hạn:** người đọc áp dụng kết quả ngoài phạm vi.
+- **Reporting averages alone:** hides tail latency and poorly performing groups.
+- **Omitting denominators:** renders rates uninterpretable or incomparable.
+- **Equating zero errors with zero risk:** ignores sample and coverage limits.
+- **Equating missing with zero:** makes outcomes look healthier than reality.
+- **Growing sample size while keeping flawed selection:** bias persists.
+- **Treating confidence intervals as guarantees:** ignores assumptions and sampling methods.
+- **Inferring causality from before/after:** leaves confounders uncontrolled.
+- **Extrapolating staging to production:** ignores topology, load, and data differences.
+- **Pooling distinct groups:** masks failures in specific tenants, endpoints, or platforms.
+- **Showing only pass/fail:** hides blocked, skipped, and inconclusive items.
+- **Changing thresholds after viewing data:** compromises objectivity.
+- **Reporting only favorable metrics:** blinds decision-makers to gaps.
+- **Using overly certain wording:** stretches conclusions past available evidence.
+- **Omitting assumptions and limits:** causes readers to apply results out of scope.
 
-## 17. Checklist trình bày độ bất định, khoảng trống và giới hạn
+## 17. Checklist for presenting uncertainty, gaps, and limits
 
-- [ ] Câu hỏi đo lường và quyết định cần hỗ trợ được nêu rõ.
-- [ ] Đơn vị quan sát, tổng thể và mẫu số được định nghĩa.
-- [ ] Phạm vi sản phẩm, build, môi trường và thời gian được ghi.
-- [ ] Phương pháp lấy mẫu và điều kiện thu thập được mô tả.
-- [ ] Nguồn sai số ngẫu nhiên, sai lệch hệ thống và sai số công cụ được xem xét.
-- [ ] Số lượng quan sát và số lần chạy được trình bày.
-- [ ] Thống kê phù hợp với phân bố và câu hỏi.
-- [ ] Khoảng tin cậy hoặc mức bất định được dùng khi phù hợp và có giả định rõ.
-- [ ] Dữ liệu zero, missing, not measured và not applicable được phân biệt.
-- [ ] Test skipped, blocked, failed và inconclusive được hiển thị riêng.
-- [ ] Coverage gap được mô tả theo yêu cầu, rủi ro, nền tảng và điều kiện.
-- [ ] Sai khác giữa các build hoặc môi trường được phân tích.
-- [ ] Không suy luận nhân quả khi chỉ có tương quan hoặc so sánh trước/sau.
-- [ ] Giới hạn ngoại suy sang production được nêu.
-- [ ] Evidence và nguồn dữ liệu có thể truy xuất.
-- [ ] Kết luận không vượt quá bằng chứng.
-- [ ] Rủi ro còn lại, owner và hành động tiếp theo được ghi.
-- [ ] Dashboard hiển thị timestamp, build, environment và bộ lọc.
-- [ ] Ngưỡng và quy tắc tính metric có nguồn gốc rõ ràng.
+- [ ] Measurement question and supported decision are clearly stated.
+- [ ] Observation units, populations, and denominators are defined.
+- [ ] Product scope, build, environment, and timeframe are documented.
+- [ ] Sampling methods and collection conditions are described.
+- [ ] Sources of random error, systematic bias, and tooling error are examined.
+- [ ] Observation counts and run counts are presented.
+- [ ] Statistics match distributions and questions.
+- [ ] Confidence intervals or uncertainty ranges are used where fitting with explicit assumptions.
+- [ ] Zero, missing, not-measured, and not-applicable data are distinguished.
+- [ ] Skipped, blocked, failed, and inconclusive tests display separately.
+- [ ] Coverage gaps are described across requirements, risks, platforms, and conditions.
+- [ ] Differences across builds or environments are analyzed.
+- [ ] Causality is not inferred from correlation or before/after alone.
+- [ ] Extrapolation limits to production are documented.
+- [ ] Evidence and data sources are traceable.
+- [ ] Conclusions do not exceed evidence.
+- [ ] Residual risks, owners, and next actions are recorded.
+- [ ] Dashboards show timestamps, builds, environments, and filters.
+- [ ] Thresholds and metric calculation rules have clear origins.
 
-## Kết luận
+## Conclusion
 
-Trình bày độ bất định, khoảng trống và giới hạn suy luận là phần thiết yếu của đo lường kiểm thử. Hãy nêu rõ điều kiện, mẫu số, cỡ mẫu, biến thiên, sai số và nguồn dữ liệu; phân biệt phần đã kiểm tra với phần bị bỏ qua, bị chặn hoặc chưa đo; đồng thời giới hạn kết luận theo phạm vi bằng chứng. Khoảng tin cậy và thống kê mô tả chỉ có ý nghĩa khi giả định phù hợp. So sánh build, suy luận nhân quả và ngoại suy sang production cần kiểm soát yếu tố gây nhiễu. Một báo cáo tốt không chỉ cho biết con số là bao nhiêu, mà còn giúp người đọc hiểu con số đó chứng minh được điều gì, chưa chứng minh được điều gì và cần làm gì tiếp theo.
+Presenting uncertainty, gaps, and inference limits is an essential part of testing measurement. Explicitly state conditions, denominators, sample sizes, variance, errors, and data sources; separate tested items from skipped, blocked, or unmeasured ones; and bound conclusions within evidence scope. Confidence intervals and descriptive statistics only hold when assumptions fit. Build comparisons, causal inferences, and production extrapolations require controlling confounders. A strong report does not merely tell what the numbers are—it helps readers understand what those numbers prove, what they leave unproven, and what must happen next.

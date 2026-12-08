@@ -1,38 +1,38 @@
-# Đọc mã thoát thay vì chỉ dựa vào dòng BUILD SUCCESS
+# Reading Exit Codes Instead of Relying Only on the BUILD SUCCESS Line
 
-Khi chạy Maven trong terminal hoặc CI/CD, nhiều người nhìn dòng `[INFO] BUILD SUCCESS` ở cuối log rồi kết luận rằng tất cả đã thành công. Dòng tổng kết này hữu ích với người đọc, nhưng **chương trình và hệ điều hành giao tiếp với nhau bằng mã thoát (exit code/exit status)**. Shell, script và CI runner cần dùng trạng thái của tiến trình đã chạy để quyết định tiếp tục, dừng hoặc báo lỗi.
+When running Maven in a terminal or CI/CD pipeline, many people glance at `[INFO] BUILD SUCCESS` at the end of the log and conclude everything succeeded. That summary line is helpful for human readers, but **programs and the operating system communicate using exit codes (exit statuses)**. Shells, scripts, and CI runners inspect the status of the executed process to decide whether to continue, stop, or fail.
 
-**Quy tắc thông thường:** mã thoát `0` nghĩa là tiến trình tự báo thành công; **mã khác `0`** nghĩa là tiến trình báo lỗi hoặc kết thúc bất thường. Với một lần Maven build bình thường, `BUILD SUCCESS` thường đi cùng mã `0`, còn `BUILD FAILURE` thường đi cùng mã khác `0`. Tuy vậy, hai tín hiệu có thể khác nhau khi có script bọc, pipeline, hoặc tùy chọn cố ý bỏ qua lỗi như `--fail-never`.
+**Standard rule:** exit code `0` means the process reported success; **a non-zero code** means the process reported an error or terminated abnormally. In a typical Maven build, `BUILD SUCCESS` normally pairs with `0`, while `BUILD FAILURE` pairs with a non-zero code. However, the two signals can diverge when wrapper scripts, pipelines, or error-ignoring options like `--fail-never` are involved.
 
-Bài này hướng dẫn đọc đúng mã thoát trên Linux/macOS, Windows PowerShell và CMD; xử lý các lệnh chuyển log qua `tee`; phân biệt trạng thái Maven với trạng thái script/CI; và xác minh rằng “lệnh thành công” cũng thực sự đáp ứng điều kiện kiểm thử hoặc phát hành.
+This lesson shows how to read exit codes accurately in Bash (Linux/macOS), Windows PowerShell, and CMD; handle piped logging with `tee`; distinguish Maven's exit status from script/CI statuses; and verify that a "successful command" actually met test or release criteria.
 
-## 1. Phân biệt log, mã thoát và kết quả nghiệp vụ
+## 1. Distinguishing Logs, Exit Codes, and Business Outcomes
 
-Một lần chạy Maven tạo ra ít nhất hai loại thông tin:
+A Maven run produces at least two forms of output:
 
 ```text
        mvn -B clean verify
                 |
-          tiến trình Maven
+          Maven process
             /         \
            /           \
-      stdout/stderr   mã thoát
-       (văn bản)       (số)
+      stdout/stderr   exit code
+        (text)        (number)
            |             |
-     log, nguyên nhân   shell / CI nhận trạng thái
-     lỗi, thời gian     để quyết định tiếp tục
+     logs, error     shell / CI reads status
+     causes, timings to decide next steps
 ```
 
-| Nguồn | Ví dụ | Ý nghĩa |
+| Source | Example | Meaning |
 | --- | --- | --- |
-| Log Maven | `[INFO] BUILD SUCCESS` | Maven ghi thông báo tổng kết build để người đọc theo dõi. |
-| Log Maven | `[INFO] BUILD FAILURE` | Maven ghi thông báo tổng kết lỗi, cần xem log chi tiết. |
-| Exit code | `0` | Tiến trình gọi trả trạng thái thành công theo quy ước. |
-| Exit code | `1` hoặc mã khác `0` | Tiến trình gọi báo thất bại; không nên mặc định mọi lỗi chỉ trả `1`. |
-| Báo cáo plugin test | `target/surefire-reports` | Bằng chứng về test đã chạy, thất bại hoặc bị bỏ qua, khi plugin tương ứng được sử dụng. |
-| Artifact | `target/*.jar` hoặc đầu ra khác | Bằng chứng về thứ đã được đóng gói; không tự chứng minh mọi điều kiện phát hành đã đạt. |
+| Maven log | `[INFO] BUILD SUCCESS` | Maven printed a human-readable build summary. |
+| Maven log | `[INFO] BUILD FAILURE` | Maven printed a failure summary; check detailed logs. |
+| Exit code | `0` | The invoked process returned success per convention. |
+| Exit code | `1` or another non-zero code | The invoked process reported failure; do not assume all failures return `1`. |
+| Test plugin reports | `target/surefire-reports` | Evidence of executed, failed, or skipped tests when the corresponding plugin ran. |
+| Artifacts | `target/*.jar` or other outputs | Evidence of packaged output; does not by itself prove all release criteria passed. |
 
-Một đoạn tổng kết log điển hình có thể trông như sau:
+A typical log summary looks like:
 
 ```text
 [INFO] ------------------------------------------------------------------------
@@ -40,41 +40,41 @@ Một đoạn tổng kết log điển hình có thể trông như sau:
 [INFO] ------------------------------------------------------------------------
 ```
 
-Đây là **mẫu log minh họa**, không phải stdout đầy đủ hoặc cố định của lệnh Maven. Nội dung, thời gian, màu sắc và các dòng bổ sung thay đổi theo phiên bản Maven, plugin và môi trường.
+This is an **illustrative log sample**, not the complete or fixed stdout of a Maven run. Content, timings, colors, and surrounding lines vary by Maven version, plugins, and environment.
 
-Khi công việc được tự động hóa, cần phân biệt ba câu hỏi:
+When automating builds, separate three questions:
 
-1. **Tiến trình Maven báo gì?** Đọc mã thoát của `mvn` hoặc `mvnw`.
-2. **Maven đã làm những gì?** Xem mục tiêu/phase, log và cấu hình plugin.
-3. **Công việc đã đạt yêu cầu chưa?** Xem số test thực thi, artifact, checksum, bước upload hoặc những tiêu chí cần thiết của pipeline.
+1. **What did the Maven process report?** Read the exit code of `mvn` or `mvnw`.
+2. **What did Maven actually execute?** Inspect targets/phases, logs, and plugin configurations.
+3. **Did the work meet requirements?** Check executed test counts, artifacts, checksums, upload steps, or required pipeline gates.
 
-Mã thoát là tín hiệu chính để điều khiển luồng, nhưng nó chỉ có ý nghĩa trong phạm vi những gì lệnh thực tế được cấu hình thực hiện.
+The exit code is the primary signal for control flow, though it is only meaningful within the scope of what the command was configured to do.
 
-## 2. Tại sao không nên chỉ tìm chuỗi BUILD SUCCESS?
+## 2. Why Shouldn't You Just Search for BUILD SUCCESS?
 
-Giả sử một script chỉ kiểm tra log:
+Suppose a script checks only the log text:
 
 ```bash
 mvn clean verify > build.log 2>&1
 grep -q 'BUILD SUCCESS' build.log
 ```
 
-Đây không phải cách tốt để truyền trạng thái Maven cho CI: cuối script, mã thoát có thể là trạng thái **`grep`**. Một số tình huống dễ gây nhầm:
+This is a poor way to report Maven's status to CI: at the end of the script, the exit code becomes **`grep`'s status**. Several pitfalls can mislead string checks:
 
-- Log bị **append** nhiều lần, chứa `BUILD SUCCESS` của lần chạy trước hoặc của một lệnh khác.
-- Một plugin, script hoặc chương trình con in chuỗi `BUILD SUCCESS` như một phần nội dung văn bản.
-- Maven hoàn tất nhưng **bước sau** đó (copy file, đóng gói image, ký artifact, upload) thất bại. Log Maven vẫn có `BUILD SUCCESS`, nhưng cả job không hoàn thành.
-- Script gọi Maven, sau đó gọi `echo` và thoát với mã `0` của `echo`, khiến lỗi Maven bị che.
-- Một lệnh pipeline như `mvn ... | tee build.log` có thể trả kết quả của `tee` thay cho Maven.
-- Maven nhận cờ `-fn` / `--fail-never` và cố tình trả trạng thái thành công đối với lỗi build mà nó đã được yêu cầu bỏ qua.
+- The log was **appended** across runs and contains `BUILD SUCCESS` from an earlier run or another command.
+- A plugin, script, or subprocess prints `BUILD SUCCESS` as ordinary text output.
+- Maven finishes, yet a **later step** (copying files, building an image, signing artifacts, uploading) fails. Maven's log still shows `BUILD SUCCESS`, yet the overall job failed.
+- A script runs Maven, then runs `echo`, and exits with `echo`'s `0` status, masking Maven's failure.
+- A pipeline like `mvn ... | tee build.log` returns `tee`'s status instead of Maven's.
+- Maven received `-fn` / `--fail-never` and deliberately returned success despite build errors it was told to ignore.
 
-Vì vậy, **không so sánh log bằng chuỗi để thay thế việc đọc exit code**. Hãy lưu exit code của đúng tiến trình; dùng log để giải thích nguyên nhân, sau đó xác minh các sản phẩm cần có.
+Therefore, **never replace exit-code checks with log string matching**. Capture the exact process exit code; use logs to explain causes, then verify required deliverables.
 
-## 3. Đọc mã thoát Maven trên Bash (Linux/macOS)
+## 3. Reading Maven's Exit Code in Bash (Linux/macOS)
 
-### 3.1. `$?` phải được đọc ngay sau lệnh
+### 3.1. `$?` Must Be Read Immediately After the Command
 
-Trong Bash, `$?` chứa mã thoát của lệnh hoặc pipeline foreground vừa hoàn tất. Ví dụ:
+In Bash, `$?` holds the exit code of the most recently completed foreground command or pipeline. Example:
 
 ```bash
 mvn -B -ntp clean verify
@@ -83,19 +83,19 @@ maven_status=$?
 printf 'Maven exit code: %s\n' "$maven_status"
 ```
 
-`-B` (batch mode) thích hợp cho tác vụ không tương tác; `-ntp` (no transfer progress) giảm log trạng thái tải dependency trên các phiên bản Maven hỗ trợ. `clean verify` yêu cầu dọn đầu ra cũ rồi chạy đến pha `verify` của vòng đời Maven.
+`-B` (batch mode) suits non-interactive tasks; `-ntp` (no transfer progress) trims dependency download progress logs on supported Maven versions. `clean verify` clears old outputs and runs up to the `verify` lifecycle phase.
 
-**Thứ tự có ý nghĩa.** Trong đoạn sau:
+**Order matters.** In this snippet:
 
 ```bash
 mvn -B -ntp clean verify
-echo 'Đã chạy lệnh Maven'
+echo 'Maven command finished'
 maven_status=$?
 ```
 
-`maven_status` đang nhận trạng thái của `echo`, thường là `0`, **không còn là trạng thái Maven**. Đừng chạy thêm lệnh nào trước khi lưu `$?`.
+`maven_status` receives the exit code of `echo`, usually `0`, **not Maven's status**. Never run another command before saving `$?`.
 
-Nếu cần kết thúc script với đúng trạng thái Maven:
+To exit a script with Maven's exact status:
 
 ```bash
 #!/usr/bin/env bash
@@ -107,25 +107,25 @@ printf 'Maven returned: %s\n' "$maven_status"
 exit "$maven_status"
 ```
 
-Ví dụ này giả định script **không bật `set -e`**. Nếu bật `set -e`, Bash có thể dừng sớm khi Maven thất bại và không chạy tới phép gán status. Khi cần thực hiện xử lý lỗi trước khi thoát, dùng mẫu `if`.
+This example assumes the script **does not have `set -e` active**. If `set -e` is active, Bash may exit immediately when Maven fails before reaching the variable assignment. When error handling is needed before exiting, use an `if` block.
 
-### 3.2. Dùng `if` để kiểm tra và giữ mã gốc
+### 3.2. Using `if` to Check and Preserve the Original Code
 
 ```bash
 #!/usr/bin/env bash
 
 if mvn -B -ntp clean verify; then
-    printf '%s\n' 'Maven trả mã 0'
+    printf '%s\n' 'Maven returned 0'
 else
     maven_status=$?
-    printf 'Maven thất bại, exit code=%s\n' "$maven_status" >&2
+    printf 'Maven failed, exit code=%s\n' "$maven_status" >&2
     exit "$maven_status"
 fi
 ```
 
-Lệnh Maven là điều kiện của `if`. Khi nó trả `0`, chạy nhánh `then`; khi trả nonzero, chuyển sang `else`, tại đó `$?` là mã từ lệnh điều kiện vừa thất bại. Cấu trúc này cũng thuận tiện cho script có `set -e` vì lệnh trong điều kiện `if` là một ngoại lệ với cơ chế dừng khi gặp lỗi.
+The Maven command serves as the condition of `if`. When it returns `0`, the `then` branch runs; when non-zero, the `else` branch runs, where `$?` still holds the failing command's exit code. This pattern also works cleanly with `set -e`, since commands inside an `if` condition are exempt from immediate exit on error.
 
-Một bẫy khác là viết:
+Another trap is writing:
 
 ```bash
 if ! mvn -B -ntp verify; then
@@ -133,11 +133,11 @@ if ! mvn -B -ntp verify; then
 fi
 ```
 
-Toán tử `!` **đảo kết quả**. Nếu Maven trả nonzero, biểu thức `! mvn ...` thành công và `$?` trong nhánh `then` thường là `0`. Nếu muốn giữ mã Maven gốc, dùng `if mvn ...; then ... else maven_status=$?; fi`.
+The `!` operator **negates the status**. When Maven returns non-zero, `! mvn ...` succeeds and `$?` inside `then` is normally `0`. To keep Maven's original exit code, use `if mvn ...; then ... else maven_status=$?; fi`.
 
-### 3.3. Ví dụ minh họa chính xác sự khác biệt
+### 3.3. Exact Demonstration of the Difference
 
-Các lệnh dưới đây **không chạy Maven**; chúng cố ý in nội dung và trả một exit code để thấy hai kênh độc lập.
+The commands below **do not run Maven**; they intentionally print text and return an explicit exit code to illustrate the two independent channels.
 
 ```bash
 (
@@ -147,14 +147,14 @@ Các lệnh dưới đây **không chạy Maven**; chúng cố ý in nội dung 
 printf 'Exit code: %s\n' "$?"
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 BUILD SUCCESS
 Exit code: 7
 ```
 
-Ngược lại:
+Conversely:
 
 ```bash
 (
@@ -164,18 +164,18 @@ Ngược lại:
 printf 'Exit code: %s\n' "$?"
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 BUILD FAILURE
 Exit code: 0
 ```
 
-Trong hai ví dụ, subshell chủ động quyết định mã trả về; chuỗi chữ trên màn hình không tự thay đổi mã đó. Kết luận cũng áp dụng khi script của bạn in một thông báo thành công dù chương trình bên trong đã lỗi.
+In both examples, the subshell explicitly picks the return status; printed text does not alter that code. The same holds when a script prints a success message even though a command inside it failed.
 
-## 4. Ghi log ra file mà vẫn giữ đúng trạng thái
+## 4. Saving Logs to a File While Preserving Exit Status
 
-### 4.1. Redirect `stdout` và `stderr`
+### 4.1. Redirecting `stdout` and `stderr`
 
 ```bash
 mvn -B -ntp clean verify > build.log 2>&1
@@ -186,21 +186,21 @@ printf 'Maven exit code: %s\n' "$maven_status"
 exit "$maven_status"
 ```
 
-`> build.log` tạo/ghi đè log; `2>&1` chuyển cả stderr vào cùng file. Giá trị `maven_status` đã được lưu **trước `tail`**, nên trạng thái cuối cùng vẫn phản ánh Maven. Điều này quan trọng vì `tail` thành công không đồng nghĩa Maven thành công.
+`> build.log` creates or overwrites the log; `2>&1` merges stderr into the same file. `maven_status` is captured **before `tail`**, so the final status still reflects Maven. That matters because `tail` succeeding does not mean Maven succeeded.
 
-Nếu muốn lưu riêng stdout và stderr, có thể redirect ra hai file, nhưng vẫn phải lưu trạng thái ngay sau Maven. Khi dùng CI, cần chú ý nơi lưu trữ log sau khi job kết thúc; file trên runner không tự động trở thành artifact dài hạn.
+To keep stdout and stderr separate, redirect them to two files, still capturing status immediately after Maven. In CI, remember that files written on a runner do not automatically persist as long-term artifacts unless explicitly uploaded.
 
-### 4.2. Cẩn thận với `tee` và pipeline
+### 4.2. Be Careful with `tee` and Pipelines
 
-Một lệnh tiện lợi là:
+A convenient command is:
 
 ```bash
 mvn -B -ntp clean verify 2>&1 | tee build.log
 ```
 
-Nó hiển thị log lên màn hình và lưu vào file. Tuy nhiên, **mặc định Bash lấy mã thoát của lệnh cuối cùng trong pipeline**, tức `tee`. Khi Maven lỗi nhưng `tee` ghi file thành công, `$?` của pipeline có thể là `0`.
+It displays logs on screen and saves them to a file. However, **by default Bash uses the exit code of the last command in the pipeline**, which is `tee`. If Maven fails while `tee` writes the file successfully, `$?` for the pipeline is `0`.
 
-Trong Bash, dùng `pipefail`:
+In Bash, enable `pipefail`:
 
 ```bash
 #!/usr/bin/env bash
@@ -214,14 +214,14 @@ printf 'Pipeline exit code: %s\n' "$pipeline_status"
 exit "$pipeline_status"
 ```
 
-Khi bật `pipefail`, pipeline chỉ trả `0` nếu **mọi lệnh trong pipeline thành công**. Nếu có lỗi, trạng thái là mã của lệnh thất bại nằm xa bên phải nhất. Như vậy, lỗi Maven không bị một `tee` thành công che khuất.
+With `pipefail` enabled, a pipeline returns `0` only if **every command in the pipeline succeeds**. Otherwise, it returns the exit code of the rightmost failing command. That prevents a successful `tee` from masking a Maven failure.
 
-Cần phân biệt:
+Distinguish two needs:
 
-- Muốn runner **thất bại nếu Maven hoặc ghi log lỗi**: `pipefail` là lựa chọn phù hợp.
-- Muốn biết **riêng mã Maven và riêng mã `tee`**: dùng mảng `PIPESTATUS` đặc thù của Bash.
+- Want the runner to **fail if either Maven or log writing fails**: `pipefail` is the right fit.
+- Want **Maven's status and `tee`'s status separately**: use Bash's `PIPESTATUS` array.
 
-Ví dụ dưới đây giả định không bật `set -e` để có thể tiếp tục sau pipeline lỗi:
+The example below assumes `set -e` is off so execution continues after a failing pipeline:
 
 ```bash
 mvn -B -ntp clean verify 2>&1 | tee build.log
@@ -237,13 +237,13 @@ if (( maven_status != 0 || tee_status != 0 )); then
 fi
 ```
 
-Ngay sau pipeline, `PIPESTATUS[0]` là kết quả Maven, `PIPESTATUS[1]` là kết quả `tee`. **Phải lưu cả mảng ngay sau pipeline**; một lệnh khác có thể làm trạng thái bị thay đổi. `PIPESTATUS` là đặc điểm của Bash, không có cùng cú pháp trong POSIX `sh`.
+Immediately after the pipeline, `PIPESTATUS[0]` holds Maven's status and `PIPESTATUS[1]` holds `tee`'s status. **Capture the entire array right after the pipeline**; any subsequent command will overwrite it. `PIPESTATUS` is a Bash feature and is not available with the same syntax in POSIX `sh`.
 
-### 4.3. `set -e` và `pipefail` không thay thế nhau
+### 4.3. `set -e` and `pipefail` Do Not Replace Each Other
 
-`set -e` thường làm Bash dừng khi một lệnh lỗi, nhưng có ngoại lệ trong điều kiện `if`, `while`, kết hợp `&&`, `||`, pipeline và một số ngữ cảnh hàm. Với pipeline, nếu thiếu `pipefail`, `set -e` có thể chỉ nhìn thấy status `0` của `tee`.
+`set -e` usually stops Bash when a command fails, with exceptions for `if`/`while` conditions, `&&`/`||` lists, pipelines, and certain function contexts. For pipelines, without `pipefail`, `set -e` only sees `tee`'s `0` status.
 
-Một script Bash CI thường dùng:
+A common Bash CI script pattern:
 
 ```bash
 #!/usr/bin/env bash
@@ -254,28 +254,28 @@ mvn -B -ntp clean verify 2>&1 | tee build.log
 printf '%s\n' 'Maven verify completed.'
 ```
 
-Nếu Maven trả nonzero, pipeline cũng trở thành nonzero và script dừng trước thông báo cuối. Nếu cần cleanup hoặc thu thập log sau lỗi, hãy dùng `if` và lưu status rõ ràng thay vì chỉ dựa vào `set -e`.
+If Maven returns non-zero, the pipeline also returns non-zero and the script exits before the final `printf`. If you need cleanup or log collection after a failure, use `if` and store the status explicitly instead of relying solely on `set -e`.
 
-### 4.4. Các biểu thức dễ vô tình che lỗi
+### 4.4. Expressions That Accidentally Mask Errors
 
 ```bash
 mvn -B -ntp verify || true
 ```
 
-`true` luôn thành công, nên tổ hợp trên thường trả `0` kể cả khi Maven lỗi. Nó chỉ phù hợp khi yêu cầu rõ ràng là **bỏ qua lỗi**.
+`true` always succeeds, so the expression returns `0` even when Maven fails. Use this only when **ignoring errors** is explicitly intended.
 
 ```bash
 mvn -B -ntp verify
 echo 'Build completed'
 ```
 
-Nếu không kiểm tra kết quả ở giữa, mã thoát cuối script thường là trạng thái của `echo`. Khi viết wrapper script, hãy lưu status của Maven và `exit` với status đó hoặc dừng ngay khi phát hiện lỗi.
+Without checking status in between, the script's final exit code is `echo`'s status. In wrapper scripts, save Maven's status and `exit` with it or stop immediately on error.
 
-## 5. Windows PowerShell: dùng `$LASTEXITCODE`
+## 5. Windows PowerShell: Use `$LASTEXITCODE`
 
-Trong PowerShell, chương trình native như `mvn.cmd` hoặc `mvnw.cmd` trả mã thoát qua biến tự động **`$LASTEXITCODE`**.
+In PowerShell, native executables and scripts like `mvn.cmd` or `mvnw.cmd` report their exit code via the automatic variable **`$LASTEXITCODE`**.
 
-Ví dụ file `verify.ps1` ở thư mục dự án có Maven Wrapper:
+Example `verify.ps1` in a project directory with Maven Wrapper:
 
 ```powershell
 & .\mvnw.cmd -B -ntp clean verify
@@ -292,20 +292,20 @@ Write-Host "Maven succeeded."
 exit 0
 ```
 
-`&` là toán tử gọi lệnh; `.\mvnw.cmd` là script Wrapper trên Windows. Nếu Maven được cài ở `PATH`, có thể gọi `mvn.cmd` thay thế.
+`&` is the call operator; `.\mvnw.cmd` is the Windows Wrapper script. If Maven is installed on `PATH`, `mvn.cmd` can be called instead.
 
-**Không nhầm `$?` với `$LASTEXITCODE`:**
+**Do not confuse `$?` with `$LASTEXITCODE`:**
 
-- `$?` trong PowerShell là giá trị Boolean, cho biết câu lệnh PowerShell gần nhất có được coi là thành công hay không.
-- `$LASTEXITCODE` là giá trị số từ chương trình native gần nhất mà PowerShell theo dõi. Nên lưu thành `$mavenCode` ngay sau lệnh Maven.
+- `$?` in PowerShell is a Boolean indicating whether the last PowerShell command was considered successful.
+- `$LASTEXITCODE` is the integer exit code from the last native program executed. Save it to `$mavenCode` immediately after the Maven command.
 
-Các phiên bản PowerShell có điểm khác nhau trong việc chuyển lỗi native thành PowerShell error record. Không nên giả định `try/catch` tự bắt mọi trường hợp Maven trả nonzero. Kiểm tra `$LASTEXITCODE -ne 0` là cách trực tiếp, dễ hiểu và có thể truyền đúng mã thoát bằng `exit`.
+PowerShell versions differ in how native failures interact with PowerShell error records. Do not assume `try/catch` catches every case where Maven returns non-zero. Checking `$LASTEXITCODE -ne 0` is direct, clear, and propagates the exact code via `exit`.
 
-Đoạn ví dụ dùng `exit` trong **script**. Nếu gõ `exit` trực tiếp ở cửa sổ PowerShell tương tác, nó có thể kết thúc phiên shell; lúc kiểm tra thủ công chỉ cần in giá trị biến.
+The snippet uses `exit` for a **script**. Typing `exit` directly in an interactive PowerShell session closes the shell window; during manual checks, simply print the variable.
 
-## 6. Windows CMD / batch file: dùng `%ERRORLEVEL%`
+## 6. Windows CMD / Batch Files: Use `%ERRORLEVEL%`
 
-Trong Windows Command Prompt, mã thoát của chương trình vừa chạy thường được lấy bằng `%ERRORLEVEL%`. Với một file `verify.cmd`:
+In Windows Command Prompt, the exit code of the last executed program is normally read via `%ERRORLEVEL%`. For a `verify.cmd` file:
 
 ```bat
 @echo off
@@ -316,11 +316,11 @@ echo Maven exit code: %mavenCode%
 exit /b %mavenCode%
 ```
 
-- `call` giúp batch file gọi `mvnw.cmd` rồi quay về script hiện tại để thực hiện tiếp.
-- `set "mavenCode=%ERRORLEVEL%"` lưu kết quả ngay sau Maven.
-- `exit /b %mavenCode%` kết thúc batch và trả đúng trạng thái cho caller.
+- `call` invokes `mvnw.cmd` and returns control to the caller script afterward.
+- `set "mavenCode=%ERRORLEVEL%"` saves the result right after Maven.
+- `exit /b %mavenCode%` exits the batch script and returns the exact status to the caller.
 
-Một điều kiện thường gặp:
+A common conditional check:
 
 ```bat
 call mvnw.cmd -B -ntp clean verify
@@ -330,13 +330,13 @@ if errorlevel 1 (
 )
 ```
 
-**`if errorlevel N` có nghĩa là “mã thoát lớn hơn hoặc bằng N”**, không phải bằng chính xác N. `if errorlevel 1` phù hợp với nhiều lỗi thông thường có mã dương; nếu muốn xử lý **mọi mã khác `0`**, kể cả các trường hợp đặc biệt, lưu `%ERRORLEVEL%` rồi so sánh giá trị và truyền lại như mẫu đầu.
+**`if errorlevel N` means "exit code greater than or equal to N"**, not strictly equal to N. `if errorlevel 1` catches typical positive error codes; to handle **any non-zero code** including unusual cases, store `%ERRORLEVEL%`, compare its value, and propagate it as in the first example.
 
-Trong CMD, `%var%` được mở rộng khi phân tích khối ngoặc. Nếu đặt việc gán và đọc biến trong cùng một khối phức tạp, bạn có thể nhận giá trị cũ. Ví dụ trên cố ý đặt phép gán ngoài khối điều kiện để dễ kiểm soát.
+In CMD, `%var%` variables are expanded when a parenthesized block is parsed. Assigning and reading a variable inside the same compound block can yield stale values. The example above intentionally assigns outside the conditional block for predictability.
 
-## 7. Maven Wrapper: cùng một nguyên tắc, khác launcher
+## 7. Maven Wrapper: Same Principle, Different Launcher
 
-Maven có thể được khởi chạy bằng `mvn`/`mvn.cmd` cài trên máy hoặc bằng Maven Wrapper (`./mvnw`, `.\mvnw.cmd`) do dự án cung cấp.
+Maven can be launched via locally installed `mvn`/`mvn.cmd` or project-bundled Maven Wrapper (`./mvnw`, `.\mvnw.cmd`).
 
 Linux/macOS:
 
@@ -354,71 +354,71 @@ $mavenCode = $LASTEXITCODE
 Write-Host "Wrapper exit code: $mavenCode"
 ```
 
-Wrapper chọn bản phân phối Maven theo cấu hình dự án; điều đó giúp đồng nhất phiên bản Maven giữa máy phát triển và CI. Nó **không miễn** trách nhiệm kiểm tra kết quả. Nếu Wrapper chưa tải được Maven, Java chưa phù hợp hoặc script khởi chạy lỗi, bạn vẫn cần dựa vào mã thoát mà tiến trình Wrapper thực sự trả.
+Wrapper picks the Maven distribution configured by the project, keeping versions consistent between developer machines and CI. It **does not exempt** you from checking the result. If Wrapper fails to download Maven, Java is incompatible, or the launcher script errors out, you still rely on the exit code returned by the Wrapper process.
 
-Nếu một script gọi Wrapper rồi thực hiện các bước khác, trạng thái cuối của script là trạng thái **của script**, không nhất thiết giữ nguyên trạng thái Maven. Hãy truyền mã Maven lên caller hoặc có cơ chế xác định trạng thái tổng thể của công việc.
+If a script invokes Wrapper and then runs additional steps, the script's final status is the **script's own exit code**, not automatically Maven's. Propagate Maven's exit code or combine step statuses explicitly.
 
-## 8. Maven có thể cố ý trả 0 dù build gặp lỗi: `-fn`
+## 8. Maven Can Intentionally Return 0 Despite Build Errors: `-fn`
 
-Một số cờ Maven thay đổi cách reactor xử lý lỗi khi build nhiều module:
+Several Maven flags control how a multi-module reactor handles failures:
 
-| Cờ | Cách xử lý | Tác động cần nhớ |
+| Flag | Behavior | Impact to Remember |
 | --- | --- | --- |
-| `-ff` / `--fail-fast` | Dừng khi gặp project thất bại; là lựa chọn thông thường mặc định. | Lỗi build khiến toàn bộ invocation thất bại. |
-| `-fae` / `--fail-at-end` | Tiếp tục những module không bị ảnh hưởng, rồi báo lỗi ở cuối. | Hữu ích để thu thập nhiều lỗi nhưng vẫn báo build thất bại. |
-| `-fn` / `--fail-never` | Bỏ qua trạng thái thất bại của các project theo chế độ reactor. | **Có thể in `BUILD FAILURE` nhưng trả exit code `0`.** |
+| `-ff` / `--fail-fast` | Stop at the first failing project; the standard default. | Build error causes the entire invocation to fail. |
+| `-fae` / `--fail-at-end` | Continue unaffected modules, then report failure at the end. | Useful to collect multiple errors while still failing the build. |
+| `-fn` / `--fail-never` | Ignore project failure statuses per reactor mode. | **Can print `BUILD FAILURE` while returning exit code `0`.** |
 
-Ví dụ:
+Example:
 
 ```bash
 mvn -fn clean verify
 ```
 
-Khi một module/test làm Maven build thất bại nhưng Maven đang ở chế độ `--fail-never`, log có thể ghi `BUILD FAILURE`, còn tiến trình trả `0`. Điều này là **hành vi được yêu cầu bởi cờ**, không phải lỗi ở Bash. Đừng dùng `-fn` cho cổng chất lượng mà CI bắt buộc phải nhận nonzero khi build hỏng.
+When a module or test fails while `--fail-never` is active, the log can print `BUILD FAILURE` while the process exits with `0`. This is **requested by the flag**, not a Bash bug. Never use `-fn` on quality gates where CI must receive a non-zero exit code on broken builds.
 
-Nếu muốn Maven cố gắng build nhiều module trước khi báo lỗi:
+If you want Maven to try building as many modules as possible before failing:
 
 ```bash
 mvn -fae clean verify
 ```
 
-`--fail-at-end` giúp xem nhiều lỗi hơn và cuối cùng vẫn trả trạng thái thất bại khi build thất bại.
+`--fail-at-end` surfaces more errors and still returns a failing exit code at the end.
 
-Khi bạn thấy `BUILD FAILURE` nhưng shell lại nhận `0`, hãy kiểm tra `-fn` trong lệnh, `MAVEN_ARGS`, `.mvn/maven.config`, cấu hình IDE hoặc wrapper script. Nếu lệnh không có `-fn` nhưng vẫn trả `0`, tiếp tục tìm `|| true`, pipeline hoặc code bọc làm mất trạng thái.
+If you see `BUILD FAILURE` yet the shell receives `0`, check for `-fn` on the command line, in `MAVEN_ARGS`, `.mvn/maven.config`, IDE settings, or wrapper scripts. If `-fn` is not set yet `0` is still returned, check for `|| true`, unguarded pipelines, or wrapper scripts dropping the exit code.
 
-**Lưu ý:** `--fail-never` điều khiển cách Maven xử lý lỗi build theo chế độ đã chọn; nó không phải bảo đảm rằng mọi sự cố khởi động launcher, quyền truy cập hoặc sự cố hệ điều hành đều luôn trả `0`.
+**Note:** `--fail-never` controls how Maven handles project build failures in that mode; it does not guarantee that launcher startup failures, permission errors, or OS-level crashes will return `0`.
 
-## 9. Exit code 0 chưa chứng minh kiểm thử đã chạy
+## 9. Exit Code 0 Does Not Prove Tests Ran
 
-Ngay cả khi log có `BUILD SUCCESS` và mã thoát là `0`, bạn vẫn cần biết **Maven được yêu cầu làm gì**.
+Even when the log says `BUILD SUCCESS` and the exit code is `0`, you still must know **what Maven was asked to do**.
 
-Ví dụ:
+Example:
 
 ```bash
 mvn -B -ntp -DskipTests package
 ```
 
-Tùy chọn `-DskipTests` thường khiến các plugin kiểm thử Maven phổ biến **bỏ qua thực thi test**. Lệnh vẫn có thể kết thúc thành công nếu các bước còn lại không lỗi. Một tùy chọn khác, `-Dmaven.test.skip=true`, có thể yêu cầu bỏ cả việc biên dịch test với các plugin có hỗ trợ.
+`-DskipTests` causes common Maven testing plugins to **skip test execution**. The command can still finish with `0` if remaining steps succeed. Another option, `-Dmaven.test.skip=true`, skips even compiling tests for supporting plugins.
 
-Một số plugin kiểm thử cũng cho phép bỏ qua trạng thái thất bại của test qua các tùy chọn như `testFailureIgnore`. Kết quả “lệnh Maven thành công” vì thế có thể không bằng “toàn bộ test đã vượt cổng chất lượng”.
+Some test plugins also support ignoring test failures via options like `testFailureIgnore`. Therefore, "the Maven command succeeded" may not equal "all tests passed the quality gate".
 
-Khi mục tiêu của CI là xác nhận mã nguồn sẵn sàng phát hành:
+When CI's goal is to certify source code is release-ready:
 
-1. Chạy đúng phase, profile và tùy chọn đã phê duyệt, ví dụ `clean verify`.
-2. Không dùng `-fn` hoặc cơ chế ignore failure cho bước bắt buộc.
-3. Đọc exit code của Maven/Wrapper đúng cách.
-4. Kiểm tra báo cáo test và số lượng test được thực thi nếu đây là tiêu chí bắt buộc, ví dụ `target/surefire-reports` hoặc `target/failsafe-reports` khi các plugin liên quan được chạy.
-5. Xác nhận artifact và các bước sau build nếu pipeline yêu cầu.
+1. Run the approved phase, profile, and options, such as `clean verify`.
+2. Avoid `-fn` or failure-ignoring settings on mandatory steps.
+3. Read the Maven/Wrapper exit code properly.
+4. Check test reports and executed test counts when required, such as `target/surefire-reports` or `target/failsafe-reports` when those plugins ran.
+5. Verify artifacts and post-build steps if required by the pipeline.
 
-**Exit code trả lời “lệnh thực sự báo thành công không?”.** Việc xác minh test/artifact trả lời “lệnh và cấu hình đó đã đáp ứng yêu cầu chất lượng chưa?”.
+**Exit code answers "did the command report success?".** Checking tests and artifacts answers "did that command and configuration satisfy quality requirements?".
 
-## 10. CI/CD: để runner nhận đúng trạng thái
+## 10. CI/CD: Ensuring Runners Receive the True Status
 
-Một runner CI thường coi bước command thất bại khi shell trả mã khác `0`. Vì vậy cần tránh viết script kết thúc bằng lệnh thành công dù Maven đã lỗi.
+A CI runner normally treats a step as failed when the shell returns a non-zero exit code. Avoid scripts that end with a succeeding command after Maven failed.
 
-### 10.1. Một bước GitHub Actions đơn giản
+### 10.1. A Simple GitHub Actions Step
 
-Đây là **đoạn step** minh họa đặt trong `jobs.<job_id>.steps` của workflow; runner được giả định đã có JDK và Maven phù hợp:
+This **illustrative step** sits inside `jobs.<job_id>.steps` in a workflow, assuming the runner already has a compatible JDK and Maven:
 
 ```yaml
 - name: Maven verify
@@ -427,9 +427,9 @@ Một runner CI thường coi bước command thất bại khi shell trả mã k
     mvn -B -ntp clean verify
 ```
 
-Khi Maven trả nonzero và không có cấu hình bỏ qua lỗi, bước thường được đánh dấu thất bại. Nếu dự án dùng Wrapper, thay `mvn` bằng `./mvnw`.
+When Maven returns non-zero without error suppression, the step is marked failed. If the project uses Wrapper, replace `mvn` with `./mvnw`.
 
-Nếu cần lưu log qua `tee`:
+If saving logs via `tee`:
 
 ```yaml
 - name: Maven verify with log
@@ -439,11 +439,11 @@ Nếu cần lưu log qua `tee`:
     mvn -B -ntp clean verify 2>&1 | tee maven.log
 ```
 
-Nếu bỏ `pipefail`, một `tee` thành công có thể che lỗi Maven. File log ở workspace runner cần bước upload artifact/log riêng nếu muốn giữ lại sau job.
+Without `pipefail`, a successful `tee` can hide a Maven failure. A log file written in the runner workspace needs an explicit artifact/log upload step to persist after the job finishes.
 
-### 10.2. Cleanup hoặc thu thập báo cáo sau khi Maven lỗi
+### 10.2. Cleanup or Collecting Reports After Maven Fails
 
-Đôi khi CI phải thu thập log sau khi build thất bại. Mẫu Bash:
+Sometimes CI must collect logs after a failed build. Bash pattern:
 
 ```bash
 #!/usr/bin/env bash
@@ -454,109 +454,109 @@ else
     maven_status=$?
 fi
 
-# Thu thập báo cáo/log ở bước phù hợp của CI.
-# Không thay thế maven_status bằng trạng thái của lệnh cleanup.
+# Collect reports/logs via appropriate CI steps.
+# Do not overwrite maven_status with cleanup command status.
 
 exit "$maven_status"
 ```
 
-Script lưu mã Maven trước khi chạy bước khác, rồi trả lại cho runner. Nếu các bước cleanup cũng có thể lỗi nghiêm trọng, pipeline cần quyết định cách tổng hợp trạng thái theo chính sách riêng.
+The script saves Maven's code before running cleanup, then returns it to the runner. If cleanup steps can also critically fail, the pipeline must combine statuses according to its policy.
 
-### 10.3. Thành công của Maven chưa phải thành công của toàn bộ job
+### 10.3. Maven's Success Is Not the Entire Job's Success
 
-Ví dụ một quy trình gồm build, kiểm tra artifact và upload:
+Consider a workflow with build, artifact checks, and upload:
 
 ```text
-Maven verify -> kiểm tra artifact -> ký/đóng gói -> upload
-      0               0                0           nonzero
+Maven verify -> verify artifact -> sign/package -> upload
+      0               0                0          nonzero
                        |
-                  Maven đã thành công
-              nhưng cả pipeline vẫn thất bại
+                  Maven succeeded
+              yet the whole pipeline failed
 ```
 
-Khi Maven báo `0` nhưng upload lỗi, **job phải báo lỗi** nếu upload là bước bắt buộc. Đừng dùng dòng `BUILD SUCCESS` xuất hiện giữa log làm căn cứ đánh dấu toàn bộ workflow thành công.
+When Maven returns `0` but upload fails, **the job must fail** if upload is mandatory. Never use a `BUILD SUCCESS` line mid-log to declare the entire workflow green.
 
-Ngược lại, nếu Maven lỗi, script cần dừng hoặc trả nonzero ngay cả khi các lệnh in log/cleanup thành công. Các cơ chế `continue-on-error` hoặc “allow failure” chỉ nên áp dụng khi chủ đích của quy trình cho phép bước thất bại.
+Conversely, if Maven fails, the script should stop or return non-zero even if log printing or cleanup succeeds. `continue-on-error` or "allow failure" should only be used when the workflow intentionally permits that step to fail.
 
-## 11. Đọc mã thoát trong các trường hợp thực tế
+## 11. Interpreting Exit Codes in Real Scenarios
 
-| Mã thoát nhận được | Log hiển thị | Điều nên kiểm tra |
+| Received Exit Code | Log Output | What to Check |
 | --- | --- | --- |
-| `0` | `BUILD SUCCESS` | Lệnh/phase, plugin test, artifact, yêu cầu phát hành. |
-| Nonzero | `BUILD FAILURE` | Lỗi dependency, compiler, test, plugin, cấu hình hoặc môi trường trong log. |
-| Nonzero | Có `BUILD SUCCESS` | Tiến trình khác trả lỗi, lỗi wrapper/`tee`/bước sau, log cũ hoặc log thuộc lần chạy khác. |
-| `0` | Có `BUILD FAILURE` | `-fn`, `|| true`, `continue-on-error` hoặc script không truyền lại status. |
-| `0` | Không thấy tổng kết | Log bị redirect, lệnh không thực thi build như mong đợi, plugin thay đổi output hoặc chỉ chạy thao tác khác. |
-| Nonzero | Không thấy tổng kết | Có thể Maven/JVM chưa khởi động, tiến trình bị ngắt hoặc script thất bại trước khi Maven in tổng kết. |
+| `0` | `BUILD SUCCESS` | Command/phase, test plugins, artifacts, release criteria. |
+| Non-zero | `BUILD FAILURE` | Dependency, compiler, test, plugin, config, or environment errors in log. |
+| Non-zero | Shows `BUILD SUCCESS` | Another process failed, wrapper/`tee`/subsequent step failed, or stale/unrelated log. |
+| `0` | Shows `BUILD FAILURE` | `-fn`, `|| true`, `continue-on-error`, or script failed to propagate status. |
+| `0` | No summary visible | Output redirected, command didn't run the expected build, plugin altered output, or ran another task. |
+| Non-zero | No summary visible | Maven/JVM failed to start, process was killed, or script failed before Maven printed a summary. |
 
-Không mặc định mọi lỗi Maven trả đúng mã `1`. Đây là mã phổ biến trong nhiều tình huống, nhưng launcher, script, hệ điều hành hoặc tiến trình bọc có thể trả giá trị khác. Kiểm tra **bằng `== 0` hoặc `!= 0`** là tiêu chí thông dụng để điều khiển luồng.
+Never assume every Maven failure returns `1`. While `1` is common, launchers, scripts, the OS, or wrappers can return other values. Checking **`== 0` or `!= 0`** is the standard control-flow check.
 
-Trên hệ thống Unix, các mã như `130`, `137`, `143` đôi khi liên quan tới tín hiệu kết thúc tiến trình, nhưng phải dựa vào shell/container và log thực tế để kết luận; một con số riêng lẻ không đủ chứng minh lỗi biên dịch Java.
+On Unix systems, codes like `130`, `137`, and `143` sometimes relate to process termination signals, though you must examine the shell/container and actual logs before concluding; a bare exit code alone does not prove a Java compile error.
 
-## 12. Quy trình điều tra khi CI xanh nhưng build đáng ngờ
+## 12. Investigation Workflow When CI Is Green Yet the Build Looks Suspect
 
-**Bước 1. Xem lệnh được gọi thật.** Xác định `mvn` hay `mvnw`, POM được chọn, phase, profile, các cờ `-fn`, `-DskipTests` và các cờ ignore failure. Cấu hình có thể đến từ script, `MAVEN_ARGS`, `.mvn/maven.config` hoặc CI.
+**Step 1. Inspect the exact command invoked.** Verify `mvn` vs. `mvnw`, selected POM, phases, profiles, `-fn`, `-DskipTests`, and ignore-failure flags. Settings may come from scripts, `MAVEN_ARGS`, `.mvn/maven.config`, or CI config.
 
-**Bước 2. Xác định shell hay runner nhận mã nào.** Nếu CI gọi `./build.sh`, nó nhận exit code của script; cần kiểm tra script có bảo toàn trạng thái Maven không.
+**Step 2. Identify which shell or runner receives the exit code.** If CI invokes `./build.sh`, it gets the script's exit code; check whether the script preserves Maven's status.
 
-**Bước 3. Lưu exit code ngay sau Maven.** Bash dùng `$?`, PowerShell dùng `$LASTEXITCODE`, CMD dùng `%ERRORLEVEL%`. Tránh lệnh trung gian trước khi lưu.
+**Step 3. Save the exit code right after Maven.** Bash uses `$?`, PowerShell uses `$LASTEXITCODE`, CMD uses `%ERRORLEVEL%`. Avoid intermediate commands before saving.
 
-**Bước 4. Kiểm tra pipeline và điều kiện.** Với `tee`, bật `pipefail` hoặc dùng `PIPESTATUS` trong Bash. Tìm `|| true`, `-fn` và lệnh `echo` cuối script.
+**Step 4. Inspect pipelines and conditionals.** With `tee`, enable `pipefail` or read `PIPESTATUS` in Bash. Look for `|| true`, `-fn`, and trailing `echo` statements.
 
-**Bước 5. Đọc log của đúng lần chạy.** Tìm lỗi Maven/plugin thực sự; tránh lấy nhầm kết quả của một build trước đó hoặc của lệnh con.
+**Step 5. Read the log from that exact run.** Look for the real Maven/plugin failure; avoid mistaking an earlier build's log or a subprocess's output.
 
-**Bước 6. Kiểm tra đầu ra mong đợi.** Nếu yêu cầu test, kiểm tra báo cáo test; nếu yêu cầu JAR và publish, xác minh artifact và trạng thái upload. Trạng thái Maven chỉ phản ánh công việc mà Maven đã được cấu hình làm.
+**Step 6. Verify expected outputs.** If tests are required, check test reports; if a JAR and publish are required, check the artifact and upload status. Maven's status only reflects what Maven was configured to run.
 
-**Bước 7. Tái hiện có kiểm soát.** Dùng cùng bản Maven/Wrapper, JDK, POM, lệnh và profile. Lưu cùng lúc log và exit code để có bằng chứng liên quan tới cùng một tiến trình.
+**Step 7. Reproduce under controlled conditions.** Use the same Maven/Wrapper version, JDK, POM, command, and profiles. Capture both the log and exit code together as linked evidence from the same run.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-1. **Grep “BUILD SUCCESS” thay vì đọc exit code.** Chuỗi log không thay thế trạng thái tiến trình.
-2. **Đọc `$?` sau `echo` hoặc `tail`.** Khi đó đã đọc trạng thái của lệnh khác.
-3. **Dùng `if ! mvn` rồi đọc `$?` để lấy mã Maven.** Toán tử phủ định đã đảo trạng thái.
-4. **Dùng `mvn | tee` mà không có `pipefail`.** Lỗi Maven có thể bị `tee` che.
-5. **Tin rằng `set -e` tự xử lý mọi pipeline.** Nó có ngoại lệ và không thay thế `pipefail`.
-6. **Nhầm `$?` của PowerShell là exit code số nguyên.** Dùng `$LASTEXITCODE` cho native process.
-7. **Trong batch file, gọi `mvnw.cmd` rồi quên `call`.** Có thể không quay về script để kiểm tra trạng thái.
-8. **Dùng `-fn` ở cổng kiểm tra bắt buộc.** Maven có thể trả `0` dù báo build thất bại.
-9. **Nhìn exit `0` và cho rằng test đã chạy.** Cờ skip test và cấu hình plugin có thể thay đổi điều đó.
-10. **Chỉ kiểm tra Maven mà bỏ qua bước sau.** Artifact publish hoặc deploy lỗi vẫn làm quy trình thất bại.
-11. **Hardcode mã lỗi Maven luôn là `1`.** Mã nonzero cụ thể phụ thuộc lệnh và môi trường.
-12. **Để script kết thúc bằng lệnh luôn thành công.** Mã thoát cuối script không còn phản ánh Maven nếu không truyền trạng thái đúng.
+1. **Grepping for "BUILD SUCCESS" instead of checking the exit code.** Log strings do not replace process status.
+2. **Reading `$?` after `echo` or `tail`.** That reads the exit status of the other command instead.
+3. **Using `if ! mvn` and reading `$?` for Maven's code.** Negation inverts the status.
+4. **Using `mvn | tee` without `pipefail`.** `tee` can mask a Maven failure.
+5. **Assuming `set -e` handles every pipeline.** It has exceptions and does not replace `pipefail`.
+6. **Mistaking PowerShell's `$?` for an integer exit code.** Use `$LASTEXITCODE` for native processes.
+7. **Forgetting `call` before `mvnw.cmd` in a batch file.** Control may not return to the caller script to check status.
+8. **Using `-fn` in a mandatory verification gate.** Maven can exit `0` even when reporting build failures.
+9. **Seeing exit `0` and assuming tests ran.** Skip flags and plugin settings can bypass tests.
+10. **Checking only Maven and ignoring subsequent steps.** Failed artifact publishing or deployment still fails the workflow.
+11. **Hardcoding Maven's error code as `1`.** Specific non-zero codes depend on command and environment.
+12. **Ending a script with an always-succeeding command.** The script's final exit code stops reflecting Maven unless status is explicitly returned.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Câu 1.** Trong Bash, `mvn clean verify | tee build.log` làm Maven thất bại nhưng `tee` thành công. Nếu không bật `pipefail`, `$?` thường là gì?
+**Question 1.** In Bash, `mvn clean verify | tee build.log` sees Maven fail while `tee` succeeds. Without `pipefail`, what is `$?` usually?
 
-**Đáp án:** Thường là `0` vì đó là mã của lệnh cuối pipeline, tức `tee`. Muốn CI phát hiện lỗi Maven, bật `set -o pipefail` hoặc lấy `PIPESTATUS[0]` ngay sau pipeline.
+**Answer:** Usually `0`, because it is the exit code of the last command in the pipeline (`tee`). To let CI detect Maven failures, enable `set -o pipefail` or capture `PIPESTATUS[0]` right after the pipeline.
 
-**Câu 2.** Maven in `BUILD FAILURE` nhưng trả `0`. Lệnh có cờ `-fn`. Có nhất thiết là Maven bị lỗi không?
+**Question 2.** Maven prints `BUILD FAILURE` yet returns `0`. The command includes `-fn`. Is Maven necessarily malfunctioning?
 
-**Đáp án:** Không. `--fail-never` cố ý bỏ qua trạng thái thất bại của project build. Nếu muốn CI báo lỗi, loại cờ này; có thể dùng `-fae` nếu cần thu thập lỗi nhiều module nhưng vẫn thất bại ở cuối.
+**Answer:** No. `--fail-never` intentionally ignores project build failures. To make CI fail, remove `-fn`; you can use `-fae` if you need to collect errors across multiple modules while still failing at the end.
 
-**Câu 3.** Trên PowerShell, bạn cần biết số mã thoát của `.\mvnw.cmd verify`. Đọc `$?` hay `$LASTEXITCODE`?
+**Question 3.** In PowerShell, you need the numeric exit code of `.\mvnw.cmd verify`. Do you read `$?` or `$LASTEXITCODE`?
 
-**Đáp án:** Dùng `$LASTEXITCODE` và lưu ngay vào biến, chẳng hạn `$mavenCode = $LASTEXITCODE`.
+**Answer:** Use `$LASTEXITCODE` and save it immediately to a variable, such as `$mavenCode = $LASTEXITCODE`.
 
-**Câu 4.** `mvn -DskipTests package` trả `0`. Có thể kết luận mọi test đã pass không?
+**Question 4.** `mvn -DskipTests package` returns `0`. Can you conclude all tests passed?
 
-**Đáp án:** Không. Lệnh có thể đã bỏ qua thực thi test. Kiểm tra cấu hình, báo cáo test và điều kiện chất lượng đang được yêu cầu.
+**Answer:** No. That command may have skipped test execution. Check configuration, test reports, and required quality criteria.
 
-**Câu 5.** Script chạy Maven rồi `echo "Done"` và không trả lại trạng thái Maven. Vì sao CI có thể xanh khi Maven lỗi?
+**Question 5.** A script runs Maven, then `echo "Done"`, without returning Maven's status. Why might CI stay green when Maven fails?
 
-**Đáp án:** Exit status cuối của script thường là status lệnh cuối, tức `echo`. Lưu mã Maven rồi trả lại bằng `exit "$maven_status"`, hoặc dùng `if` để dừng khi lỗi.
+**Answer:** The script's final exit status is that of the last command, `echo`. Save Maven's status and return it with `exit "$maven_status"`, or use `if` to stop on failure.
 
-**Câu 6.** Maven báo `BUILD SUCCESS` và status `0`, nhưng bước upload JAR thất bại. Job nên được xem là gì?
+**Question 6.** Maven reports `BUILD SUCCESS` and status `0`, yet the JAR upload step fails. How should the job be treated?
 
-**Đáp án:** Nếu upload là yêu cầu bắt buộc, toàn bộ job phải thất bại. Thành công của Maven chỉ xác nhận bước Maven đã hoàn tất theo cấu hình của bước đó.
+**Answer:** If upload is a required step, the entire job must fail. Maven's success only confirms the Maven step completed as configured.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Apache Maven – CLI Options Reference](https://maven.apache.org/ref/current/maven-embedder/cli.html): `-B`, `-ntp`, `-ff`, `-fae`, `-fn` và các lựa chọn xử lý lỗi.
-- [Apache Maven – Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): vai trò của `compile`, `test`, `package`, `verify`.
-- [Apache Maven – Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): reactor và xử lý thất bại của nhiều module.
-- [GNU Bash Manual – Pipelines](https://www.gnu.org/software/bash/manual/html_node/Pipelines.html): exit status của pipeline và `pipefail`.
-- [GNU Bash Manual – Bash Variables](https://www.gnu.org/software/bash/manual/html_node/Bash-Variables.html): mảng `PIPESTATUS`.
-- [Microsoft Learn – PowerShell automatic variables](https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_automatic_variables): `$LASTEXITCODE` và `$?`.
-- [Microsoft Learn – CMD if](https://learn.microsoft.com/windows-server/administration/windows-commands/if): điều kiện `if errorlevel N`.
-- [GitHub Docs – Workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax): cách chạy shell command trong CI.
+- [Apache Maven – CLI Options Reference](https://maven.apache.org/ref/current/maven-embedder/cli.html): `-B`, `-ntp`, `-ff`, `-fae`, `-fn`, and failure-handling options.
+- [Apache Maven – Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): roles of `compile`, `test`, `package`, `verify`.
+- [Apache Maven – Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): reactor and handling multi-module failures.
+- [GNU Bash Manual – Pipelines](https://www.gnu.org/software/bash/manual/html_node/Pipelines.html): pipeline exit status and `pipefail`.
+- [GNU Bash Manual – Bash Variables](https://www.gnu.org/software/bash/manual/html_node/Bash-Variables.html): `PIPESTATUS` array.
+- [Microsoft Learn – PowerShell automatic variables](https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_automatic_variables): `$LASTEXITCODE` and `$?`.
+- [Microsoft Learn – CMD if](https://learn.microsoft.com/windows-server/administration/windows-commands/if): `if errorlevel N` condition.
+- [GitHub Docs – Workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax): running shell commands in CI.

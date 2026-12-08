@@ -1,14 +1,14 @@
-# Cấu hình javac với srcdir, destdir và cấu trúc package
+# Configuring javac with srcdir, destdir, and Package Structure
 
-Trong Apache Ant, task `javac` gọi trình biên dịch Java để chuyển mã nguồn `.java` thành bytecode `.class`. Để trình biên dịch tìm đúng mã nguồn và ghi kết quả vào đúng vị trí, buildfile cần cấu hình rõ thư mục nguồn (`srcdir`), thư mục đầu ra (`destdir`) và cấu trúc package của mã Java.
+In Apache Ant, the `javac` task invokes the Java compiler to convert `.java` source code into `.class` bytecode. For the compiler to find the right source code and write results to the right location, the buildfile needs to clearly configure the source directory (`srcdir`), output directory (`destdir`), and the package structure of the Java code.
 
-Ba phần này liên hệ trực tiếp với nhau: `srcdir` xác định một hoặc nhiều source root; khai báo `package` trong từng tệp Java xác định tên đầy đủ của lớp; `destdir` là gốc nơi Ant ghi các thư mục package và tệp `.class`. Khi hiểu đúng quan hệ đó, có thể tổ chức mã nguồn dễ bảo trì, biên dịch nhiều package và tái sử dụng cấu hình trong các target khác nhau.
+These three parts are directly related: `srcdir` defines one or more source roots; the `package` declaration in each Java file defines the fully qualified class name; `destdir` is the root where Ant writes package directories and `.class` files. Understanding this relationship properly makes it possible to organize maintainable source code, compile multiple packages, and reuse configurations across different targets.
 
-## 1. Task javac làm gì?
+## 1. What Does the javac Task Do?
 
-`javac` là task biên dịch Java tích hợp của Ant. Task xác định các tệp nguồn cần biên dịch, chuẩn bị classpath và gọi compiler adapter tương ứng với JDK được sử dụng.
+`javac` is Ant's built-in Java compilation task. The task identifies the source files to compile, prepares the classpath, and invokes the compiler adapter corresponding to the JDK in use.
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ```xml
 <target name="compile">
@@ -21,20 +21,20 @@ Ví dụ tối thiểu:
 </target>
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `srcdir="src"` xác định thư mục gốc chứa mã nguồn Java.
-- `destdir="build/classes"` xác định thư mục gốc để ghi bytecode.
-- `mkdir` bảo đảm thư mục đích tồn tại trước khi biên dịch.
-- `includeantruntime="false"` tránh tự động đưa các thư viện runtime của Ant vào classpath biên dịch.
+- `srcdir="src"` defines the root directory containing the Java source code.
+- `destdir="build/classes"` defines the root directory to write bytecode.
+- `mkdir` ensures the destination directory exists before compilation.
+- `includeantruntime="false"` avoids automatically adding Ant's runtime libraries to the compilation classpath.
 
-Nếu không chỉ định `destdir`, compiler có thể ghi các tệp `.class` cạnh tệp nguồn. Với một dự án có build output riêng, nên chỉ định `destdir` để giữ cây mã nguồn và cây kết quả tách biệt.
+If `destdir` is not specified, the compiler may write `.class` files alongside the source files. For a project with separate build output, `destdir` should be specified to keep the source tree and the output tree separate.
 
-## 2. srcdir là source root
+## 2. srcdir Is the Source Root
 
-`srcdir` chỉ định thư mục gốc mà Ant dùng để tìm các tệp nguồn. Đường dẫn trong `srcdir` không phải là đường dẫn tới một package cụ thể; nó là điểm bắt đầu của cây package.
+`srcdir` specifies the root directory that Ant uses to search for source files. The path in `srcdir` is not the path to a specific package; it is the starting point of the package tree.
 
-Ví dụ cấu trúc mã nguồn:
+Example source code structure:
 
 ```text
 project/
@@ -48,7 +48,7 @@ project/
                     └── GreetingService.java
 ```
 
-Trong `Main.java`:
+In `Main.java`:
 
 ```java
 package com.example.app;
@@ -63,7 +63,7 @@ public class Main {
 }
 ```
 
-Trong `GreetingService.java`:
+In `GreetingService.java`:
 
 ```java
 package com.example.app.service;
@@ -75,13 +75,13 @@ public class GreetingService {
 }
 ```
 
-Source root là `src`. Từ gốc đó, đường dẫn `com/example/app/Main.java` tương ứng với package `com.example.app`; đường dẫn `com/example/app/service/GreetingService.java` tương ứng với package `com.example.app.service`.
+The source root is `src`. From that root, the path `com/example/app/Main.java` corresponds to the package `com.example.app`; the path `com/example/app/service/GreetingService.java` corresponds to the package `com.example.app.service`.
 
-Khai báo `srcdir="src"` giúp Ant tìm các tệp nguồn trong cây thư mục này. Nếu đặt `srcdir` trực tiếp thành `src/com/example/app`, Ant sẽ xem thư mục đó là gốc mới; cách đặt này có thể làm việc tìm kiếm package con hoặc source phụ thuộc không còn phù hợp với cấu trúc dự án.
+Declaring `srcdir="src"` helps Ant find source files in this directory tree. If `srcdir` is set directly to `src/com/example/app`, Ant treats that directory as the new root; this setting can make searching for subpackages or dependent sources no longer match the project structure.
 
-## 3. Package quyết định tên đầy đủ của lớp
+## 3. Package Determines the Fully Qualified Class Name
 
-Trong Java, package được xác định bởi câu lệnh `package` ở đầu tệp nguồn. Ví dụ:
+In Java, a package is defined by the `package` statement at the top of the source file. For example:
 
 ```java
 package com.example.app.service;
@@ -90,7 +90,7 @@ public class GreetingService {
 }
 ```
 
-Tên đầy đủ của lớp (*fully qualified class name*) là `com.example.app.service.GreetingService`. Dấu chấm trong tên package tương ứng với các cấp thư mục khi lưu source và class file theo cấu trúc package chuẩn:
+The fully qualified class name is `com.example.app.service.GreetingService`. Dots in the package name correspond to directory levels when storing source and class files in the standard package structure:
 
 ```text
 com.example.app.service.GreetingService
@@ -98,21 +98,21 @@ com.example.app.service.GreetingService
 com/example/app/service/GreetingService.java
 ```
 
-Java compiler dùng khai báo package để xác định tên lớp. Cây thư mục nguồn nên phản ánh package để mã nguồn dễ tìm, để compiler tìm source phụ thuộc theo source path và để các công cụ build, IDE cùng tuân theo một cấu trúc nhất quán.
+The Java compiler uses the package declaration to determine the class name. The source directory tree should reflect the package so that source code is easy to find, so that the compiler can locate dependent sources via the source path, and so that build tools and IDEs all follow a consistent structure.
 
-Nếu tệp không có khai báo `package`, lớp thuộc default package. Trong trường hợp đó, tệp nguồn thường nằm ngay dưới source root và class file được ghi ngay dưới `destdir`. Với ứng dụng thực tế, nên đặt lớp trong package có tên rõ ràng thay vì để lớp ứng dụng trong default package.
+If a file does not have a `package` declaration, the class belongs to the default package. In that case, the source file usually resides directly under the source root and the class file is written directly under `destdir`. For real-world applications, classes should be placed in clearly named packages rather than leaving application classes in the default package.
 
-## 4. destdir là gốc của cây class output
+## 4. destdir Is the Root of the Class Output Tree
 
-`destdir` chỉ định thư mục gốc để compiler ghi các tệp `.class`. Các cấp package được tạo bên dưới thư mục này theo khai báo package của lớp.
+`destdir` specifies the root directory where the compiler writes `.class` files. Package levels are created beneath this directory according to the class's package declaration.
 
-Với cấu trúc nguồn ở trên và cấu hình:
+With the source structure above and the configuration:
 
 ```xml
 <javac srcdir="src" destdir="build/classes" />
 ```
 
-Kết quả dự kiến:
+Expected result:
 
 ```text
 project/
@@ -127,27 +127,27 @@ project/
             └── service/GreetingService.class
 ```
 
-`build/classes` là classpath root cho các lớp vừa biên dịch. Khi chạy ứng dụng, JVM cần classpath trỏ tới `build/classes`, chứ không trỏ trực tiếp tới `build/classes/com/example/app`.
+`build/classes` is the classpath root for the newly compiled classes. When running the application, the JVM needs the classpath pointing to `build/classes`, not directly to `build/classes/com/example/app`.
 
-Ví dụ chạy lớp chính:
+Example of running the main class:
 
 ```shell
 java -cp build/classes com.example.app.Main
 ```
 
-Đường dẫn package được JVM suy ra từ tên lớp đầy đủ. Vì vậy, khi đóng gói JAR, nội dung trong `build/classes` thường được đưa vào archive sao cho các đường dẫn package vẫn được giữ nguyên.
+The package path is inferred by the JVM from the fully qualified class name. Therefore, when packaging a JAR, the contents inside `build/classes` are typically placed into the archive so that the package paths are preserved.
 
-## 5. Phân biệt srcdir, destdir và classpath
+## 5. Distinguishing srcdir, destdir, and classpath
 
-Ba cấu hình này có mục đích khác nhau và không thể thay thế cho nhau:
+These three configurations serve different purposes and are not interchangeable:
 
-| Thuộc tính | Dùng để làm gì? | Ví dụ |
+| Attribute | What is it used for? | Example |
 |---|---|---|
-| `srcdir` | Tìm mã nguồn `.java` cần biên dịch | `src/main/java` |
-| `destdir` | Ghi bytecode `.class` được biên dịch | `build/classes` |
-| `classpath` | Cung cấp các lớp và thư viện mà mã nguồn tham chiếu khi biên dịch | `lib/api.jar` hoặc `build/classes` |
+| `srcdir` | Locate `.java` source files to compile | `src/main/java` |
+| `destdir` | Write compiled `.class` bytecode | `build/classes` |
+| `classpath` | Provide classes and libraries referenced by source code during compilation | `lib/api.jar` or `build/classes` |
 
-Ví dụ, một ứng dụng dùng thư viện bên ngoài `lib/greeting-api.jar`:
+For example, an application uses an external library `lib/greeting-api.jar`:
 
 ```xml
 <path id="compile.classpath">
@@ -168,7 +168,7 @@ Ví dụ, một ứng dụng dùng thư viện bên ngoài `lib/greeting-api.jar
 </target>
 ```
 
-`classpathref` tham chiếu tới một Path đã khai báo bằng `id`. Có thể dùng nested element `<classpath>` thay cho `classpathref` nếu muốn đặt cấu hình ngay trong task:
+`classpathref` references a Path declared with an `id`. A nested `<classpath>` element can be used instead of `classpathref` if you want to place the configuration directly inside the task:
 
 ```xml
 <javac srcdir="src" destdir="build/classes" includeantruntime="false">
@@ -180,11 +180,11 @@ Ví dụ, một ứng dụng dùng thư viện bên ngoài `lib/greeting-api.jar
 </javac>
 ```
 
-Nếu source code tham chiếu lớp trong một module đã biên dịch trước, thư mục output của module đó có thể được thêm vào classpath. Cần phân biệt source root với classpath: source root cung cấp mã `.java`; classpath cung cấp các lớp hoặc thư viện mà compiler cần tìm để giải quyết tham chiếu.
+If source code references classes in a previously compiled module, that module's output directory can be added to the classpath. It is important to distinguish the source root from the classpath: the source root provides `.java` source code; the classpath provides compiled classes or libraries that the compiler needs to look up to resolve references.
 
-## 6. Biên dịch từ nhiều source root
+## 6. Compiling from Multiple Source Roots
 
-Một dự án có thể chia mã nguồn thành nhiều source root, chẳng hạn mã chính, mã được sinh tự động hoặc mã bổ sung:
+A project may split source code into multiple source roots, such as main code, generated code, or supplemental code:
 
 ```text
 project/
@@ -193,7 +193,7 @@ project/
 └── build/classes/
 ```
 
-Có thể truyền nhiều thư mục nguồn qua thuộc tính `srcdir` dạng path hoặc dùng nested element `<src>`:
+Multiple source directories can be passed through the `srcdir` attribute in path form or by using nested `<src>` elements:
 
 ```xml
 <javac destdir="build/classes" includeantruntime="false">
@@ -202,15 +202,15 @@ Có thể truyền nhiều thư mục nguồn qua thuộc tính `srcdir` dạng 
 </javac>
 ```
 
-Mỗi thư mục là một source root độc lập. Ví dụ, nếu `src/generated/java` có tệp `com/example/model/Customer.java` khai báo `package com.example.model;`, lớp được ghi dưới `build/classes/com/example/model/Customer.class` cùng với các lớp từ source root chính.
+Each directory is an independent source root. For example, if `src/generated/java` contains `com/example/model/Customer.java` declaring `package com.example.model;`, the class is written under `build/classes/com/example/model/Customer.class` alongside classes from the main source root.
 
-Khi có nhiều source root, cần tránh để cùng một lớp hoặc cùng một đường dẫn nguồn xuất hiện ở nhiều nơi. Nếu có hai tệp cùng khai báo một fully qualified class name, compiler có thể báo lỗi trùng lớp hoặc kết quả phụ thuộc vào cách các nguồn được đưa vào lần biên dịch.
+When using multiple source roots, avoid having the same class or the same source path appear in multiple places. If two files declare the same fully qualified class name, the compiler may report a duplicate class error or the outcome may depend on how sources are passed into the compilation.
 
-## 7. Chọn tệp nguồn bằng includes và excludes
+## 7. Selecting Source Files with includes and excludes
 
-Task `javac` hỗ trợ các mẫu include và exclude để giới hạn những tệp nguồn được biên dịch. Mặc định, Ant tìm các tệp Java theo mẫu `**/*.java` trong source root.
+The `javac` task supports include and exclude patterns to restrict which source files are compiled. By default, Ant searches for Java files matching `**/*.java` inside the source root.
 
-Ví dụ bỏ qua mã thử nghiệm và mã được sinh tự động:
+Example of skipping test code and generated code:
 
 ```xml
 <javac
@@ -221,13 +221,13 @@ Ví dụ bỏ qua mã thử nghiệm và mã được sinh tự động:
     includeantruntime="false" />
 ```
 
-Các mẫu được đánh giá tương đối với source root. `*` khớp các ký tự trong một thành phần đường dẫn; `**` có thể đi qua nhiều cấp thư mục. Nếu có nhiều nhóm nguồn cần biên dịch với chính sách khác nhau, có thể tạo các target riêng hoặc dùng các nested source/path phù hợp.
+Patterns are evaluated relative to the source root. `*` matches characters within a single path segment; `**` can span across multiple directory levels. If there are multiple source groups that need to be compiled with different policies, separate targets or appropriate nested source/path elements can be used.
 
-Không nên loại bỏ tùy tiện một package chỉ vì tên thư mục của nó có từ `test` hoặc `generated`. Hãy đảm bảo mẫu loại trừ khớp với cấu trúc thực tế và không loại nhầm mã mà ứng dụng cần.
+Do not arbitrarily exclude a package just because its directory name contains the word `test` or `generated`. Ensure that exclusion patterns match the actual structure and do not accidentally exclude code that the application needs.
 
-## 8. Encoding và tùy chọn biên dịch
+## 8. Encoding and Compilation Options
 
-Khi mã nguồn chứa tiếng Việt hoặc ký tự ngoài ASCII, thuộc tính `encoding` giúp compiler đọc tệp theo charset đã dùng khi lưu:
+When source code contains Vietnamese or non-ASCII characters, the `encoding` attribute helps the compiler read files using the charset used when saving them:
 
 ```xml
 <javac
@@ -237,20 +237,20 @@ Khi mã nguồn chứa tiếng Việt hoặc ký tự ngoài ASCII, thuộc tín
     includeantruntime="false" />
 ```
 
-Nếu encoding không khớp, compiler có thể báo lỗi ký tự không hợp lệ hoặc diễn giải sai literal trong mã nguồn. Nên thống nhất UTF-8 cho source code và cấu hình `encoding="UTF-8"` rõ ràng trong buildfile.
+If the encoding does not match, the compiler may report illegal character errors or misinterpret literals in the source code. UTF-8 should be standardized for source code and `encoding="UTF-8"` should be explicitly configured in the buildfile.
 
-Một số thuộc tính thường dùng khác:
+Other commonly used attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `debug` | Yêu cầu tạo thông tin debug trong bytecode |
-| `deprecation` | Hiển thị thông tin về việc sử dụng API deprecated |
-| `nowarn` | Tắt các cảnh báo compiler theo hỗ trợ của compiler adapter |
-| `source` | Phiên bản cú pháp/ngôn ngữ nguồn được chấp nhận |
-| `target` | Phiên bản bytecode đích |
-| `includeantruntime` | Có đưa thư viện runtime của Ant vào classpath biên dịch hay không |
+| `debug` | Request generation of debug information in bytecode |
+| `deprecation` | Display information about usage of deprecated APIs |
+| `nowarn` | Disable compiler warnings as supported by the compiler adapter |
+| `source` | Accepted source language/syntax version |
+| `target` | Target bytecode version |
+| `includeantruntime` | Whether to include Ant's runtime libraries in the compilation classpath |
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```xml
 <javac
@@ -264,11 +264,11 @@ Ví dụ cấu hình:
     includeantruntime="false" />
 ```
 
-Các giá trị `source` và `target` phải phù hợp với JDK/compiler đang chạy và yêu cầu tương thích của ứng dụng. Với JDK hiện đại, cần xem xét cơ chế `--release` nếu muốn ràng buộc cả phiên bản ngôn ngữ lẫn API nền tảng; khả năng truyền tùy chọn này phụ thuộc phiên bản Ant và compiler adapter. Không nên giả định `source`/`target` tự giới hạn toàn bộ API của JDK mới.
+The `source` and `target` values must match the JDK/compiler being run and the application's compatibility requirements. With modern JDKs, consider the `--release` mechanism if you want to constrain both the language version and the platform API; support for passing this option depends on the Ant version and compiler adapter. Do not assume `source`/`target` automatically restricts all APIs of a newer JDK.
 
-## 9. Ví dụ buildfile hoàn chỉnh
+## 9. Complete Buildfile Example
 
-Ví dụ dưới đây biên dịch mã nguồn chính và mã nguồn sinh tự động vào cùng một thư mục class output. Các thư viện JAR trong `lib` được đưa vào classpath.
+The example below compiles main source code and generated source code into the same class output directory. JAR libraries in `lib` are added to the classpath.
 
 ```xml
 <project name="javac-package-example" default="compile">
@@ -305,7 +305,7 @@ Ví dụ dưới đây biên dịch mã nguồn chính và mã nguồn sinh tự
 </project>
 ```
 
-Giả sử cây nguồn là:
+Suppose the source tree is:
 
 ```text
 src/main/java/com/example/app/Main.java
@@ -313,7 +313,7 @@ src/main/java/com/example/app/service/GreetingService.java
 src/generated/java/com/example/model/Customer.java
 ```
 
-Và package trong từng tệp tương ứng với đường dẫn:
+And the package in each file matches its path:
 
 ```java
 // Main.java
@@ -326,7 +326,7 @@ package com.example.app.service;
 package com.example.model;
 ```
 
-Sau khi chạy `ant compile`, cây class output có dạng:
+After running `ant compile`, the class output tree looks like:
 
 ```text
 build/classes/
@@ -340,13 +340,13 @@ build/classes/
             └── Customer.class
 ```
 
-Hai source root được biên dịch vào cùng một `destdir`. Cấu trúc package được bảo toàn, do đó ứng dụng có thể chạy với `build/classes` làm classpath root.
+Both source roots are compiled into the same `destdir`. The package structure is preserved, so the application can run with `build/classes` as the classpath root.
 
-## 10. Biên dịch tăng dần và clean output
+## 10. Incremental Compilation and Cleaning Output
 
-Task `javac` của Ant có thể tránh biên dịch lại các tệp nguồn mà class tương ứng được xem là mới hơn. Việc so sánh dựa trên thông tin tệp và quy tắc biên dịch của task/compiler adapter. Đây là cơ chế incremental cơ bản, không phải hệ thống phân tích phụ thuộc hoàn chỉnh như một số build tool hiện đại.
+Ant's `javac` task can avoid recompiling source files whose corresponding class files are considered newer. The comparison is based on file metadata and the compilation rules of the task/compiler adapter. This is a basic incremental mechanism, not a complete dependency analysis system like some modern build tools.
 
-Nếu thay đổi classpath, phiên bản compiler hoặc cấu hình biên dịch, các class cũ có thể không còn phản ánh chính xác cấu hình mới. Trong trường hợp đó, một target `clean` xóa output cũ trước khi biên dịch giúp tránh giữ lại bytecode lỗi thời.
+If the classpath, compiler version, or compilation configuration changes, old classes may no longer accurately reflect the new configuration. In that case, a `clean` target that deletes old output before compiling helps avoid retaining stale bytecode.
 
 ```xml
 <target name="clean-classes">
@@ -363,35 +363,35 @@ Nếu thay đổi classpath, phiên bản compiler hoặc cấu hình biên dị
 </target>
 ```
 
-Không nhất thiết phải clean trước mọi lần compile nếu incremental build là yêu cầu. Có thể giữ hai target riêng: `compile` để biên dịch thường ngày và `compile-clean` để buộc tạo lại toàn bộ class output khi thay đổi cấu hình hoặc cần kiểm tra bản build sạch.
+It is not necessary to clean before every compile if incremental builds are required. You can keep two separate targets: `compile` for routine compilation and `compile-clean` to force regenerating all class output when configuration changes or a clean build check is needed.
 
-## 11. Lỗi thường gặp khi cấu hình javac
+## 11. Common Errors When Configuring javac
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Ant không tìm thấy tệp nguồn | `srcdir` trỏ sai source root hoặc include loại bỏ tệp | Kiểm tra thư mục nguồn, mẫu include/exclude và cấu trúc thư mục |
-| Không tìm thấy package hoặc lớp được import | Thiếu thư viện trên classpath hoặc thiếu source root cần thiết | Kiểm tra `classpath`, nested `src` và dependency biên dịch |
-| Class file nằm cạnh source | Không cấu hình `destdir` | Chỉ định thư mục output riêng và tạo thư mục trước khi biên dịch |
-| Không tìm thấy lớp khi chạy ứng dụng | Dùng sai classpath root, trỏ vào thư mục package con thay vì gốc output | Đặt classpath là `destdir`, ví dụ `build/classes` |
-| Tệp class nằm trong package không như dự kiến | Khai báo `package` trong source không khớp với cấu trúc mong muốn | Kiểm tra package statement và cây thư mục tương ứng |
-| Ký tự tiếng Việt bị lỗi hoặc compiler báo ký tự không hợp lệ | Encoding nguồn không khớp encoding compiler dùng | Khai báo `encoding` đúng với source, thường là UTF-8 |
-| Ant đưa các lớp không mong muốn vào classpath | Runtime của Ant được tự động thêm vào classpath biên dịch | Đặt `includeantruntime="false"` và khai báo dependency cần thiết tường minh |
-| Kết quả còn class cũ sau khi đổi package hoặc xóa source | Incremental compile không xóa mọi output lỗi thời | Chạy target clean trước khi biên dịch lại |
-| Lỗi phiên bản Java không tương thích | `source`/`target` hoặc JDK compiler không phù hợp | Đồng bộ phiên bản JDK và cấu hình biên dịch; xem xét `--release` khi cần |
+| Ant does not find source files | `srcdir` points to the wrong source root or includes exclude the files | Check source directory, include/exclude patterns, and directory structure |
+| Imported package or class not found | Missing library on the classpath or missing required source root | Check `classpath`, nested `src`, and compilation dependencies |
+| Class files placed next to source files | `destdir` is not configured | Specify a separate output directory and create it before compiling |
+| Class not found when running application | Wrong classpath root used, pointing to a subpackage directory instead of output root | Set classpath to `destdir`, e.g., `build/classes` |
+| Class files located in unexpected package | `package` declaration in source does not match expected structure | Check the package statement and corresponding directory tree |
+| Vietnamese characters corrupted or compiler reports illegal character | Source encoding does not match encoding used by compiler | Declare `encoding` matching the source, usually UTF-8 |
+| Ant includes unwanted classes in classpath | Ant runtime is automatically added to compilation classpath | Set `includeantruntime="false"` and declare required dependencies explicitly |
+| Old classes remain after renaming packages or deleting source | Incremental compile does not delete all stale outputs | Run a clean target before recompiling |
+| Incompatible Java version error | Incompatible `source`/`target` or JDK compiler | Align JDK version and compilation configuration; consider `--release` when needed |
 
-Khi xử lý lỗi, hãy kiểm tra theo thứ tự: source root, package statement, classpath, destdir, encoding và phiên bản compiler. Cách này giúp xác định lỗi thuộc bước tìm nguồn, phân giải dependency hay ghi bytecode.
+When troubleshooting, check in order: source root, package statement, classpath, destdir, encoding, and compiler version. This helps determine whether the error occurs at source discovery, dependency resolution, or bytecode output.
 
-## 12. Quy trình tổ chức srcdir, destdir và package
+## 12. Workflow for Organizing srcdir, destdir, and Packages
 
-Khi cấu hình biên dịch cho một dự án Java bằng Ant, có thể thực hiện theo trình tự sau:
+When configuring compilation for a Java project with Ant, follow this sequence:
 
-1. Xác định một hoặc nhiều source root, thường là `src/main/java` và `src/generated/java`.
-2. Bảo đảm các tệp Java khai báo package phù hợp với cấu trúc thư mục bên dưới source root.
-3. Chọn một `destdir` riêng, chẳng hạn `build/classes`, làm classpath root của kết quả biên dịch.
-4. Khai báo classpath cho các thư viện và module mà mã nguồn tham chiếu.
-5. Đặt encoding và các tùy chọn compiler phù hợp với JDK mục tiêu.
-6. Giới hạn nguồn bằng include/exclude khi dự án có nhiều nhóm mã khác nhau.
-7. Tách target clean khỏi target compile để có thể chọn giữa incremental build và biên dịch sạch.
-8. Kiểm tra cây class output và chạy lớp chính bằng classpath root để xác nhận package được giữ đúng.
+1. Define one or more source roots, typically `src/main/java` and `src/generated/java`.
+2. Ensure Java files declare packages matching the directory structure beneath the source root.
+3. Choose a separate `destdir`, such as `build/classes`, as the classpath root of compilation outputs.
+4. Declare the classpath for libraries and modules referenced by the source code.
+5. Set encoding and compiler options appropriate for the target JDK.
+6. Restrict sources with include/exclude when the project has multiple distinct code groups.
+7. Separate the clean target from the compile target so you can choose between incremental builds and clean compilation.
+8. Inspect the class output tree and run the main class using the classpath root to confirm packages are preserved properly.
 
-`srcdir` xác định nơi Ant tìm mã nguồn; package statement xác định tên đầy đủ của lớp; `destdir` xác định gốc lưu bytecode theo cấu trúc package. Khi ba phần này nhất quán, các task tiếp theo có thể dùng thư mục class output để chạy ứng dụng hoặc đóng gói JAR một cách rõ ràng.
+`srcdir` defines where Ant looks for source code; the package statement defines the fully qualified class name; `destdir` defines the root for storing bytecode by package structure. When these three parts are consistent, subsequent tasks can clearly use the class output directory to run the application or package a JAR.

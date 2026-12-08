@@ -1,131 +1,131 @@
-# Lựa chọn field cần index, doc values và lưu _source
+# Choosing Which Fields to Index, Enable Doc Values, and Store `_source`
 
-Một document Elasticsearch có thể chứa nhiều field, nhưng không phải field nào cũng cần tham gia tìm kiếm, lọc, sắp xếp, aggregation hoặc xử lý bằng script. Mỗi cấu trúc dữ liệu được tạo cho một field đều tiêu thụ dung lượng và làm tăng công việc khi index document. Nếu bật mọi khả năng cho mọi field, index có thể lớn hơn đáng kể mà không đem lại giá trị cho các truy vấn thực tế.
+An Elasticsearch document can contain many fields, yet not every field needs to participate in searching, filtering, sorting, aggregations, or script processing. Every data structure created for a field consumes storage and adds work when indexing documents. Enabling every capability for every field can make an index substantially larger without delivering value to real queries.
 
-Thiết kế mapping tốt bắt đầu bằng cách xác định ứng dụng cần làm gì với từng field. Elasticsearch cung cấp ba cơ chế chính cần phân biệt:
+Good mapping design starts by determining what the application needs to do with each field. Elasticsearch provides three primary mechanisms to distinguish:
 
-- **`index`** tạo cấu trúc phục vụ truy vấn hiệu quả, thường là inverted index hoặc cấu trúc chuyên biệt theo kiểu dữ liệu.
-- **`doc_values`** lưu giá trị theo dạng cột để truy cập theo document, phù hợp với sort, aggregation và script.
-- **`_source`** giữ nội dung JSON được gửi khi index document để có thể lấy lại document, cập nhật hoặc reindex.
+- **`index`** creates structures for efficient querying, typically an inverted index or specialized data-type-specific structures.
+- **`doc_values`** stores values in columnar form for per-document access, suitable for sorting, aggregations, and scripts.
+- **`_source`** retains the JSON payload sent when indexing the document so documents can be retrieved, updated, or reindexed.
 
-Ngoài ba cơ chế trên, mapping còn có `store` để lưu riêng một số field phục vụ fetch. `store` không thay thế inverted index, doc values hoặc `_source`.
+Beyond those three mechanisms, mappings also offer `store` to store individual fields separately for fetching. `store` does not replace the inverted index, doc values, or `_source`.
 
-## 1. Ba cách Elasticsearch lưu và truy cập dữ liệu
+## 1. Three Ways Elasticsearch Stores and Accesses Data
 
-### 1.1. `index`: cấu trúc phục vụ tìm kiếm
+### 1.1. `index`: structures for searching
 
-Khi một field có `index: true`, Elasticsearch tạo cấu trúc dữ liệu để truy vấn field đó hiệu quả. Với `text` và `keyword`, inverted index ánh xạ term sang các document chứa term. Với số, ngày, boolean, IP và tọa độ, Elasticsearch dùng cấu trúc phù hợp với kiểu dữ liệu, chẳng hạn point structures cho các truy vấn theo khoảng.
+When a field has `index: true`, Elasticsearch builds data structures to query that field efficiently. For `text` and `keyword`, an inverted index maps terms to the documents containing them. For numbers, dates, booleans, IPs, and coordinates, Elasticsearch uses structures tailored to the data type, such as point structures for range queries.
 
-Ví dụ, một field `status` kiểu `keyword` có thể được dùng trong truy vấn `term` để tìm nhanh các document có trạng thái `PAID`. Một field `description` kiểu `text` được phân tích thành token để hỗ trợ `match` và các truy vấn toàn văn.
+For example, a `keyword` field `status` can be used in a `term` query to quickly locate documents with status `PAID`. A `text` field `description` is analyzed into tokens to support `match` and full-text queries.
 
-Tham số `index` nhận `true` hoặc `false`, mặc định là `true` với hầu hết field có thể index. Khi đặt `index: false`, field không có cấu trúc tìm kiếm thông thường. Một số kiểu dữ liệu vẫn có thể được truy vấn bằng doc values nếu doc values được bật, nhưng thao tác này quét giá trị trên index và chậm hơn nhiều so với truy vấn qua cấu trúc index. Những field còn lại không thể truy vấn khi không index.
+The `index` parameter accepts `true` or `false`, defaulting to `true` for most indexable fields. When set to `index: false`, the field has no standard search structure. Certain data types can still be queried via doc values if doc values are enabled, but doing so scans values across the index and is much slower than querying through index structures. Other fields cannot be queried at all when unindexed.
 
-### 1.2. `doc_values`: cấu trúc cột cho sort và aggregation
+### 1.2. `doc_values`: columnar structures for sorting and aggregations
 
-Inverted index phù hợp với câu hỏi “term này xuất hiện trong document nào?”. Sort, aggregation và truy cập giá trị của một field theo từng document cần cách truy cập ngược lại: “document này có giá trị nào ở field này?”. `doc_values` giải quyết nhu cầu đó bằng cấu trúc cột được tạo khi index document và lưu trên đĩa.
+An inverted index answers "which documents contain this term?". Sorting, aggregations, and accessing a field's value per document require the reverse lookup: "what value does this document have in this field?". `doc_values` solves that need with a columnar structure built at index time and stored on disk.
 
-Doc values thường được bật mặc định cho các field có hỗ trợ. Chúng phục vụ:
+Doc values are typically enabled by default for supported fields. They serve:
 
-- Sắp xếp theo field, ví dụ sản phẩm giá thấp nhất trước.
-- Aggregation, ví dụ đếm số đơn hàng theo trạng thái hoặc tính trung bình giá trị đơn.
-- Truy cập giá trị field trong Painless script qua `doc['field']`.
-- Một số cách truy vấn trên field chỉ có doc values, với chi phí cao hơn truy vấn thông thường.
+- Sorting by field, such as lowest-priced products first.
+- Aggregations, such as counting orders by status or computing average order value.
+- Accessing field values in Painless scripts via `doc['field']`.
+- Certain queries on doc-value-only fields, at a higher cost than normal queries.
 
-Doc values không phải bản sao của toàn bộ JSON. Chúng lưu giá trị field theo dạng cột và có thể chuẩn hóa biểu diễn so với JSON gốc. Vì vậy, khi cần trả lại document đúng cấu trúc đầu vào, hãy dựa vào `_source`.
+Doc values are not a copy of the entire JSON. They store field values in columnar form and may normalize representation relative to the original JSON. Therefore, when returning documents in their exact input structure is required, rely on `_source`.
 
-Hầu hết field có hỗ trợ doc values đều bật mặc định. `text` và `match_only_text` hỗ trợ doc values nhưng không bật mặc định. Nếu chắc chắn không cần sort, aggregation hoặc đọc field qua script, có thể đặt `doc_values: false` để giảm dung lượng. Khi tắt doc values, field vẫn có thể được tìm kiếm nếu `index` vẫn bật, nhưng sẽ không còn doc values cho các thao tác nói trên.
+Most fields supporting doc values enable them by default. `text` and `match_only_text` support doc values but leave them disabled by default. If you are certain sorting, aggregations, or reading the field via scripts are never needed, you can set `doc_values: false` to save space. With doc values disabled, the field remains searchable if `index` stays enabled, but doc values will no longer be available for the operations above.
 
-### 1.3. `_source`: nội dung JSON của document
+### 1.3. `_source`: the JSON content of the document
 
-`_source` là field metadata chứa body JSON gốc được gửi khi index document. Elasticsearch lưu `_source` mặc định để trả lại document trong Get/Search và hỗ trợ các thao tác cần đọc lại nội dung ban đầu.
+`_source` is a metadata field holding the original JSON body sent when indexing a document. Elasticsearch stores `_source` by default to return documents in Get/Search responses and support operations needing the original content.
 
-`_source` không phải inverted index và bản thân nó không được dùng để tìm kiếm. Ví dụ, nếu `description` chỉ có trong `_source` mà không có cấu trúc index, Elasticsearch không thể thực hiện truy vấn `match` trên field đó.
+`_source` is not an inverted index and cannot itself be used for searching. For instance, if `description` exists only in `_source` without an index structure, Elasticsearch cannot execute a `match` query on that field.
 
-`_source` rất quan trọng cho:
+`_source` is critical for:
 
-- Lấy lại document để ứng dụng hiển thị hoặc xử lý.
-- API `update` và `update_by_query`, vì Elasticsearch cần đọc document hiện tại để áp dụng thay đổi.
-- API `_reindex`, dùng nội dung nguồn để tạo document ở index đích.
-- Một số luồng highlighting và khả năng kiểm tra dữ liệu đã index.
-- Điều tra lỗi truy vấn bằng cách xem dữ liệu đầu vào thực tế.
+- Retrieving documents for the application to display or process.
+- The `update` and `update_by_query` APIs, because Elasticsearch must read the current document to apply changes.
+- The `_reindex` API, which uses source content to create documents in the destination index.
+- Certain highlighting workflows and inspecting indexed data.
+- Investigating query issues by inspecting actual input data.
 
-Tắt `_source` có thể tiết kiệm dung lượng, nhưng làm mất nhiều khả năng vận hành. Chỉ cân nhắc khi đã xác định rõ các tính năng cần thiết không phụ thuộc vào source và có kế hoạch thay thế dữ liệu nguồn lâu dài.
+Disabling `_source` can save disk space, but removes many operational capabilities. Consider it only after verifying that required features do not depend on source and having a long-term plan to substitute source data.
 
-### 1.4. So sánh nhanh
+### 1.4. Quick comparison
 
-| Cơ chế | Câu hỏi mà cơ chế giải quyết | Tác vụ thường dùng | Chi phí cần cân nhắc |
+| Mechanism | Question It Answers | Common Uses | Costs to Consider |
 |---|---|---|---|
-| `index` | Document nào khớp term, khoảng hoặc điều kiện tìm kiếm? | Full-text, term, range, filter, geo query | Dung lượng index và công việc khi ingest |
-| `doc_values` | Giá trị field của document là gì? | Sort, aggregation, script, một số truy vấn doc-value-only | Dung lượng cột và công việc khi ingest |
-| `_source` | JSON document ban đầu là gì? | Fetch, update, reindex, debug | Dung lượng lưu source và chi phí đọc/giải nén |
-| `store` | Giá trị field riêng lẻ nào cần fetch độc lập? | `stored_fields` | Dung lượng stored fields và thêm một cấu hình lưu |
+| `index` | Which documents match a term, range, or search condition? | Full-text, term, range, filter, geo queries | Index storage and ingest-time work |
+| `doc_values` | What is the field's value for a document? | Sort, aggregations, scripts, some doc-value-only queries | Columnar storage and ingest-time work |
+| `_source` | What is the original JSON document? | Fetch, update, reindex, debugging | Source storage and read/decompression cost |
+| `store` | Which individual field values must be fetched independently? | `stored_fields` | Stored fields storage and an extra storage structure |
 
-Một field có thể đồng thời dùng nhiều cơ chế. Ví dụ, `price` có thể vừa được index để lọc theo khoảng, vừa có doc values để sort và aggregation, đồng thời xuất hiện trong `_source` để trả lại document.
+A single field can use multiple mechanisms simultaneously. For example, `price` can be indexed for range filtering, have doc values for sorting and aggregations, and appear in `_source` for returning documents.
 
-## 2. Quyết định field nào cần index
+## 2. Deciding Which Fields Need Indexing
 
-Không nên quyết định chỉ dựa trên tên hoặc kiểu dữ liệu. Hãy xem mọi đường đi của field trong ứng dụng: truy vấn, filter, sort, aggregation, script, fetch và cập nhật.
+Do not decide based solely on field name or data type. Examine every path the field takes in the application: queries, filters, sorting, aggregations, scripts, fetching, and updates.
 
-### 2.1. Phân loại theo cách sử dụng
+### 2.1. Categorizing by usage
 
-| Cách ứng dụng sử dụng field | Cấu hình thường phù hợp | Lý do |
+| How Application Uses Field | Typically Suitable Configuration | Reason |
 |---|---|---|
-| Full-text search | `text` với `index: true` | Analyzer tạo token và inverted index phục vụ tìm kiếm văn bản |
-| Exact match, filter, facet | `keyword` với `index: true`, `doc_values: true` | Tìm chính xác nhanh, đồng thời hỗ trợ aggregation và sort |
-| Range query trên số/ngày | Kiểu `integer`, `long`, `float`, `double`, `date`... với `index: true` | Cấu trúc index chuyên biệt hỗ trợ truy vấn khoảng |
-| Sort hoặc aggregation thường xuyên | Kiểu dữ liệu phù hợp với `doc_values: true` | Truy cập theo cột hiệu quả |
-| Chỉ thỉnh thoảng filter trên một field số hoặc keyword | Có thể cân nhắc `index: false`, giữ `doc_values: true` | Giảm cấu trúc index, đổi lại truy vấn doc-value-only chậm hơn |
-| Chỉ hiển thị hoặc giữ lại để xử lý về sau | Giữ trong `_source`; không index nếu không cần tìm kiếm | Tránh tạo cấu trúc tìm kiếm không được sử dụng |
-| Dùng trong script sort/aggregation | Giữ `doc_values: true` nếu field type hỗ trợ | Script có thể đọc giá trị qua `doc['field']` |
-| Không tìm kiếm, không sort, không aggregation, không script | Có thể tắt `index` và `doc_values` nếu kiểu dữ liệu cho phép | Chỉ lưu giá trị trong source để fetch khi cần |
+| Full-text search | `text` with `index: true` | Analyzer produces tokens and an inverted index for text search |
+| Exact match, filter, facet | `keyword` with `index: true`, `doc_values: true` | Fast exact lookups while supporting aggregations and sorting |
+| Range query on numbers/dates | `integer`, `long`, `float`, `double`, `date`, etc. with `index: true` | Specialized index structures support range queries |
+| Frequent sorting or aggregations | Appropriate data type with `doc_values: true` | Efficient columnar access |
+| Only occasional filtering on a numeric or keyword field | Can consider `index: false` while keeping `doc_values: true` | Reduces index structures in exchange for slower doc-value-only queries |
+| Display only or retained for downstream processing | Keep in `_source`; do not index if searching is unnecessary | Avoids building unused search structures |
+| Used in sort/aggregation scripts | Keep `doc_values: true` if field type supports it | Scripts can read values via `doc['field']` |
+| No search, no sort, no aggregation, no script | Can disable `index` and `doc_values` if data type permits | Stores values only in source to fetch when needed |
 
-Hãy đánh giá tần suất và độ quan trọng của thao tác. Một field hiếm khi được lọc có thể phù hợp với doc-value-only. Nhưng một field nằm trong mọi truy vấn tìm kiếm, điều kiện phân quyền hoặc điều kiện lọc theo tenant cần cấu trúc index để duy trì latency ổn định.
+Evaluate the frequency and criticality of the operation. A rarely filtered field may suit doc-value-only. However, a field present in every search query, authorization check, or tenant filter needs index structures to sustain predictable latency.
 
-### 2.2. Những field thường cần index
+### 2.2. Fields that usually need indexing
 
-Các field sau thường cần index nếu chúng xuất hiện trong điều kiện tìm kiếm hoặc lọc:
+These fields typically need indexing if they appear in search or filter conditions:
 
-- Tên, tiêu đề, mô tả và nội dung cần full-text search.
-- ID nghiệp vụ, mã SKU, email, trạng thái, loại sự kiện cần exact match.
-- Thời gian, giá, số lượng và điểm số dùng trong range query.
-- Tenant ID hoặc owner ID nếu truy vấn thường xuyên lọc theo phạm vi dữ liệu.
-- IP, vị trí địa lý hoặc bounding box nếu ứng dụng có truy vấn tương ứng.
+- Names, titles, descriptions, and bodies requiring full-text search.
+- Business IDs, SKUs, emails, statuses, and event types requiring exact match.
+- Timestamps, prices, quantities, and scores used in range queries.
+- Tenant IDs or owner IDs if queries routinely filter by data scope.
+- IPs, geo locations, or bounding boxes if the application runs corresponding queries.
 
-Với field dùng để lọc dữ liệu theo tenant hoặc quyền truy cập, cần đặc biệt thận trọng khi tắt index. Truy vấn doc-value-only có thể vẫn đúng với một số kiểu field nhưng có chi phí quét lớn; thay đổi này có thể ảnh hưởng cả độ trễ lẫn khả năng đáp ứng tải.
+For fields used to filter data by tenant or access permissions, exercise particular caution before disabling indexing. Doc-value-only queries may still return accurate results for some field types, but carry high scanning cost; this change can impact both latency and load capacity.
 
-### 2.3. Những field có thể không cần index
+### 2.3. Fields that may not need indexing
 
-Các field sau có thể chỉ cần lưu trong `_source`:
+These fields may only need to be stored in `_source`:
 
-- Nội dung phụ chỉ dùng để hiển thị, không tìm kiếm.
-- JSON thô được giữ để đối soát hoặc gửi sang hệ thống khác.
-- Ghi chú nội bộ không xuất hiện trong điều kiện tìm kiếm.
-- Payload phục vụ debug có thời hạn lưu ngắn và không được truy vấn.
-- Các field chỉ được dùng bởi ứng dụng sau khi lấy document.
+- Auxiliary content used solely for display, not search.
+- Raw JSON retained for reconciliation or forwarding to other systems.
+- Internal notes absent from search criteria.
+- Debug payloads with short retention that are never queried.
+- Fields used only by the application after fetching documents.
 
-Nếu một object chỉ cần lưu nguyên trạng và không cần tạo mapping cho các field con, có thể cân nhắc `enabled: false` trên object. Elasticsearch giữ nội dung trong `_source` nhưng không phân tích các field con để index. Cấu hình này khác với `dynamic: false`: hãy chọn theo mục tiêu schema và hành vi với field mới.
+If an object only needs to be stored verbatim without generating mappings for subfields, consider `enabled: false` on the object. Elasticsearch preserves the content in `_source` without analyzing subfields for indexing. This differs from `dynamic: false`; choose according to schema goals and desired behavior for new fields.
 
-Không nên index mọi field chỉ vì dynamic mapping có thể tự tạo mapping. Một payload có hàng trăm key biến động có thể làm mapping phình lớn, tăng metadata và dung lượng. Hãy xác định schema, giới hạn field và cách xử lý dữ liệu mới trước khi đưa vào index.
+Do not index every field simply because dynamic mapping can auto-create mappings. A payload with hundreds of variable keys can bloat mappings, metadata, and storage. Define schemas, field limits, and handling for new fields before ingesting into an index.
 
-## 3. Lựa chọn `doc_values` theo field type
+## 3. Choosing `doc_values` by Field Type
 
-Doc values thường bật mặc định với `keyword`, kiểu số, `date`, `boolean`, `ip`, `geo_point` và nhiều kiểu khác. `text` và `match_only_text` không bật mặc định. Một số field type có giới hạn riêng; hãy kiểm tra tài liệu của field type trước khi cấu hình.
+Doc values are usually enabled by default for `keyword`, numeric types, `date`, `boolean`, `ip`, `geo_point`, and many others. `text` and `match_only_text` leave them off by default. Some field types have specific restrictions; check the field type's documentation before configuring.
 
-| Field type / tình huống | `index` thường dùng | `doc_values` thường dùng | Ghi chú |
+| Field Type / Scenario | Typical `index` | Typical `doc_values` | Notes |
 |---|---:|---:|---|
-| `text` | `true` khi cần full-text search | Mặc định `false` | Dùng multi-field `keyword` cho sort/facet; bật fielddata trên text có thể tiêu thụ nhiều heap |
-| `keyword` | `true` cho exact match và filter | `true` | Phù hợp sort, terms aggregation và script |
-| `long`, `integer`, `double`, `float` | `true` cho term/range query thường xuyên | `true` nếu cần sort/aggregation/script | Có thể dùng doc-value-only cho field hiếm khi truy vấn |
-| `date`, `date_nanos` | `true` cho range/time filter | `true` | Thường cần cả truy vấn theo thời gian và histogram/sort |
-| `boolean`, `ip`, `geo_point` | `true` nếu có truy vấn tương ứng | `true` khi cần sort/aggregation/script | Các kiểu này hỗ trợ truy vấn bằng doc values nếu index tắt, nhưng chậm hơn |
-| Field chỉ để hiển thị | Có thể `false` | Có thể `false` | `_source` vẫn có thể giữ giá trị |
-| `wildcard` | Theo nhu cầu tìm kiếm wildcard | Không thể tắt doc values | Kiểm tra giới hạn riêng của field type |
+| `text` | `true` when full-text search is needed | Default `false` | Use a `keyword` multi-field for sort/facet; enabling fielddata on text can consume heavy heap |
+| `keyword` | `true` for exact match and filtering | `true` | Ideal for sorting, terms aggregations, and scripts |
+| `long`, `integer`, `double`, `float` | `true` for frequent term/range queries | `true` if sort/aggregation/script is needed | Can use doc-value-only for rarely queried fields |
+| `date`, `date_nanos` | `true` for range/time filters | `true` | Commonly needs both time queries and histograms/sorting |
+| `boolean`, `ip`, `geo_point` | `true` if corresponding queries exist | `true` when sort/aggregation/script is needed | These types support doc-value queries if index is disabled, though slower |
+| Display-only field | Can be `false` | Can be `false` | `_source` can still retain the value |
+| `wildcard` | Per wildcard search needs | Cannot disable doc values | Check field-type-specific constraints |
 
-### 3.1. Doc-value-only field
+### 3.1. Doc-value-only fields
 
-Với các kiểu numeric, date, boolean, IP, geo_point và keyword, Elasticsearch có thể truy vấn field khi `index: false` nhưng `doc_values` vẫn bật. Truy vấn sẽ phải quét giá trị theo index thay vì dùng cấu trúc index thông thường, do đó chậm hơn.
+For numeric, date, boolean, IP, geo_point, and keyword types, Elasticsearch can query a field when `index: false` while `doc_values` stays enabled. The query must scan values across the index rather than using standard index structures, making it slower.
 
-Ví dụ, `session_id` dưới đây chủ yếu phục vụ aggregation hoặc một truy vấn kiểm tra hiếm khi xảy ra:
+For example, `session_id` below primarily serves aggregations or rare investigative queries:
 
 ```http
 PUT /events
@@ -150,7 +150,7 @@ PUT /events
 }
 ```
 
-Có thể aggregation trên `session_id` hoặc sort theo `duration_ms`. Truy vấn `term` trên `session_id` vẫn được hỗ trợ vì đây là keyword có doc values, nhưng sẽ chậm hơn cách truy vấn qua inverted index.
+You can aggregate on `session_id` or sort by `duration_ms`. A `term` query on `session_id` is still supported because it is a keyword with doc values, though it will be slower than querying through an inverted index.
 
 ```http
 POST /events/_search
@@ -171,11 +171,11 @@ POST /events/_search
 }
 ```
 
-Chỉ chọn mô hình này sau khi đo trên dữ liệu và tải đại diện. Nếu `session_id` trở thành filter bắt buộc trong hầu hết truy vấn, hãy bật index cho field trong một mapping mới.
+Adopt this pattern only after measuring on representative data and load. If `session_id` becomes a mandatory filter in most queries, enable indexing for the field in a new mapping.
 
-### 3.2. Khi nào tắt doc values?
+### 3.2. When to disable doc values?
 
-Nếu một field đã được index để tìm kiếm nhưng không bao giờ dùng sort, aggregation hoặc script, có thể cân nhắc `doc_values: false` để giảm dung lượng nếu field type hỗ trợ.
+If a field is indexed for searching but never used for sorting, aggregations, or scripts, consider `doc_values: false` to save space if the field type permits it.
 
 ```json
 {
@@ -189,13 +189,13 @@ Nếu một field đã được index để tìm kiếm nhưng không bao giờ 
 }
 ```
 
-Field `request_token` vẫn có thể được truy vấn bằng cấu trúc index, nhưng không thể dùng doc values cho sort, aggregation hoặc `doc['request_token']` trong script. Nếu ứng dụng cần aggregation theo token trong tương lai, việc tắt doc values có thể khiến phải tạo lại index để khôi phục khả năng đó.
+The `request_token` field can still be queried via index structures, but cannot use doc values for sorting, aggregations, or `doc['request_token']` in scripts. If the application later needs to aggregate by token, disabling doc values may require recreating the index to restore that capability.
 
-Không tắt doc values hàng loạt theo quy tắc “field nào không sort thì tắt”. Hãy kiểm tra cả aggregation, script, runtime field, pipeline báo cáo và dashboard. Một field không được sort có thể vẫn được dùng thường xuyên trong aggregation.
+Do not disable doc values across the board using a rule like "disable if never sorted." Check aggregations, scripts, runtime fields, reporting pipelines, and dashboards too. A field never used for sorting might still be used heavily in aggregations.
 
-## 4. Kết hợp `text` và `keyword` bằng multi-fields
+## 4. Combining `text` and `keyword` via Multi-Fields
 
-Một chuỗi có thể cần hai cách xử lý. Người dùng tìm `tai nghe chống ồn` cần phân tích nội dung tiêu đề thành token; giao diện lọc theo thương hiệu hoặc sắp xếp theo tên lại cần giá trị nguyên vẹn. Multi-fields cho phép index cùng một giá trị theo nhiều kiểu field.
+A single string may require two treatments. Users searching `noise cancelling headphones` need the title analyzed into tokens; UI filters by brand or sorting by name need the intact string value. Multi-fields let you index the same value under multiple field types.
 
 ```http
 PUT /products
@@ -223,16 +223,16 @@ PUT /products
 }
 ```
 
-`name` được phân tích để full-text search. `name.raw` giữ giá trị keyword để sort hoặc aggregation; `brand` cũng dùng keyword cho exact match/facet. `price` có cấu trúc số để lọc theo khoảng và doc values để sort/aggregation.
+`name` is analyzed for full-text search. `name.raw` preserves the keyword value for sorting or aggregations; `brand` also uses keyword for exact matches/facets. `price` has numeric structures for range filtering and doc values for sorting/aggregations.
 
-Ví dụ tìm theo tên và sắp xếp theo giá:
+Example searching by name and sorting by price:
 
 ```http
 POST /products/_search
 {
   "query": {
     "match": {
-      "name": "tai nghe chống ồn"
+      "name": "noise cancelling headphones"
     }
   },
   "sort": [
@@ -248,15 +248,15 @@ POST /products/_search
 }
 ```
 
-Không bật `fielddata: true` trên `text` chỉ để sort hoặc terms aggregation nếu có thể dùng multi-field `keyword`. Fielddata được nạp vào heap và có thể gây áp lực bộ nhớ lớn khi field chứa nhiều term khác nhau. Với chuỗi có giá trị dài, hãy cân nhắc `ignore_above` cho keyword subfield; giá trị vượt ngưỡng vẫn có thể còn trong `_source` nhưng không được index trong subfield đó.
+Do not enable `fielddata: true` on `text` just to sort or run terms aggregations when a `keyword` multi-field can be used. Fielddata loads into JVM heap and can cause severe memory pressure when a field contains many distinct terms. For long string values, consider `ignore_above` on the keyword subfield; values exceeding the threshold can still remain in `_source` without being indexed in that subfield.
 
-## 5. Lưu `_source` và các lựa chọn giảm dung lượng
+## 5. Storing `_source` and Space-Saving Options
 
-### 5.1. Giữ `_source` mặc định
+### 5.1. Keeping `_source` by default
 
-Với phần lớn ứng dụng, giữ `_source` là lựa chọn an toàn. Nó cho phép lấy lại document và giúp các API vận hành hoạt động đầy đủ. Trước khi tắt source để tiết kiệm dung lượng, hãy kiểm tra các yêu cầu reindex, update, highlighting, audit, sửa lỗi và khả năng chuyển đổi mapping trong tương lai.
+For most applications, keeping `_source` is the safe choice. It enables retrieving documents and keeps operational APIs fully functional. Before disabling source to save space, check requirements for reindexing, updates, highlighting, auditing, bug investigation, and future mapping migrations.
 
-Nếu ứng dụng chỉ cần trả một số field cho người dùng, dùng source filtering trong Search API:
+If the application only needs to return a few fields to users, use source filtering in the Search API:
 
 ```http
 POST /products/_search
@@ -273,11 +273,11 @@ POST /products/_search
 }
 ```
 
-Source filtering giảm payload trả về và lượng dữ liệu ứng dụng phải xử lý. Nó không loại bỏ các field khỏi `_source` đã lưu trên đĩa và không làm giảm dung lượng index hiện có.
+Source filtering shrinks the returned payload and the amount of data the application processes. It does not remove fields from `_source` stored on disk and does not shrink existing index size.
 
-### 5.2. Không nhầm source filtering với source pruning
+### 5.2. Do not confuse source filtering with source pruning
 
-Mapping cho phép cấu hình `_source.includes` và `_source.excludes` để loại field khỏi source được lưu sau khi index. Đây là thao tác pruning ở thời điểm ingest, khác với source filtering của một request tìm kiếm.
+Mappings allow configuring `_source.includes` and `_source.excludes` to drop fields from the stored source after indexing. This is ingest-time pruning, distinct from per-request source filtering during search.
 
 ```http
 PUT /telemetry
@@ -304,15 +304,15 @@ PUT /telemetry
 }
 ```
 
-Trong ví dụ này, field bị loại khỏi `_source` đã lưu. Dù một field đã được index để tìm kiếm, nếu nó bị prune khỏi source thì các thao tác cần nội dung gốc không thể lấy lại field đó từ `_source`. Điều này có thể làm mất khả năng reindex đầy đủ hoặc cập nhật document theo cách dựa trên source.
+In this example, the excluded fields are omitted from stored `_source`. Even if a field was indexed for search, if it is pruned from source, operations requiring the original content cannot recover that field from `_source`. This can break full reindexing or source-based document updates.
 
-Chỉ dùng source pruning khi đã xác định chắc chắn dữ liệu bị loại không cần cho bất kỳ luồng vận hành hoặc tái xử lý nào. Nếu mục tiêu chỉ là giảm response, hãy dùng source filtering.
+Use source pruning only when certain the omitted data is unnecessary for any operational or reprocessing flow. If the goal is merely shrinking query responses, use source filtering.
 
 ### 5.3. Synthetic `_source`
 
-Synthetic `_source` tái tạo nội dung source khi fetch thay vì lưu nguyên văn toàn bộ JSON đã gửi. Elasticsearch có thể sử dụng doc values và stored fields để dựng lại source. Cách này có thể giảm đáng kể dung lượng, nhưng việc tái tạo thường tốn thời gian hơn đọc source đã lưu trực tiếp.
+Synthetic `_source` reconstructs source content on fetch instead of storing the entire original JSON verbatim. Elasticsearch can use doc values and stored fields to rebuild the source. This can reduce storage significantly, though reconstruction is usually slower than reading stored source directly.
 
-Có thể bật ở thời điểm tạo index:
+It can be enabled at index creation time:
 
 ```http
 PUT /metrics-synthetic
@@ -336,21 +336,21 @@ PUT /metrics-synthetic
 }
 ```
 
-Synthetic source có các đặc điểm cần kiểm tra trước khi áp dụng:
+Synthetic source has characteristics to verify before adoption:
 
-- Truy xuất `_source` thường chậm hơn vì Elasticsearch phải dựng lại nội dung.
-- Dữ liệu được tái tạo có thể khác biểu diễn JSON ban đầu. Thứ tự phần tử trong array hoặc cấu trúc object có thể thay đổi tùy field type và cách lưu.
-- Một số kiểu dữ liệu dùng doc values hoặc stored fields để dựng source mà không cần lưu thêm bản sao; kiểu khác vẫn cần giữ dữ liệu bổ sung.
-- `synthetic_source_keep` có thể giữ nguyên array hoặc source của field/object ở mức cần thiết, nhưng tăng chi phí lưu trữ.
-- Tính năng synthetic source yêu cầu subscription phù hợp; hãy xác nhận quyền sử dụng của deployment trước khi thiết kế dựa vào nó.
+- Retrieving `_source` is generally slower because Elasticsearch must reconstruct the content.
+- Reconstructed data may differ from the original JSON representation. Array element ordering or object structure can shift depending on field type and storage format.
+- Some data types use doc values or stored fields to reconstruct source without storing an extra copy; others still retain auxiliary data.
+- `synthetic_source_keep` can preserve arrays or source of specific fields/objects where needed, at higher storage cost.
+- Synthetic source requires an appropriate subscription; verify your deployment's license entitlements before designing around it.
 
-Ví dụ, một array keyword có thể được chuẩn hóa theo cách lưu của doc values. Nếu ứng dụng phụ thuộc vào thứ tự hoặc phần tử trùng lặp trong array, cần kiểm tra kết quả source tái tạo và cấu hình `synthetic_source_keep` phù hợp.
+For example, a keyword array may be normalized according to doc values storage. If the application depends on array ordering or duplicate elements, inspect the reconstructed source output and configure `synthetic_source_keep` accordingly.
 
-Không chọn synthetic source chỉ vì con số dung lượng thấp hơn. Hãy đo cả dung lượng tiết kiệm được và độ trễ Get/Search khi response có yêu cầu `_source`. Nếu hầu hết truy vấn không cần source, có thể giảm chi phí fetch bằng cách không tải source trong các request đó.
+Do not pick synthetic source solely for a lower disk-usage number. Measure both storage savings and Get/Search latency when responses request `_source`. If most queries do not need source, fetch cost can be reduced simply by omitting source in those requests.
 
-### 5.4. Tắt `_source` hoàn toàn
+### 5.4. Disabling `_source` completely
 
-Có thể cấu hình `_source` disabled trong mapping ở một số index mode:
+`_source` can be disabled in mappings under certain index modes:
 
 ```http
 PUT /minimal-events
@@ -371,15 +371,15 @@ PUT /minimal-events
 }
 ```
 
-Khi `_source` bị tắt, document vẫn có thể được tìm kiếm qua những field đã index, nhưng các tính năng cần đọc lại source bị ảnh hưởng. Những hạn chế quan trọng gồm `update`, `update_by_query`, `_reindex`, một số cách highlighting và khả năng xem document gốc trong công cụ phân tích.
+When `_source` is disabled, documents remain searchable via indexed fields, but features requiring source retrieval are impacted. Key limitations include `update`, `update_by_query`, `_reindex`, certain highlighting modes, and inspecting original documents in analytics tools.
 
-Không tắt `_source` cho index nghiệp vụ nếu hệ thống còn cần di chuyển mapping, nâng cấp major version, đối soát hoặc tái xử lý dữ liệu. Nếu dữ liệu nguồn có thể được tái tạo từ hệ thống khác, hãy kiểm chứng quy trình khôi phục và reindex trước khi chấp nhận thiết kế này. Một số index mode như `logsdb` và `time_series` không cho phép tắt `_source`.
+Do not disable `_source` for business indexes if the system still needs mapping migrations, major version upgrades, reconciliation, or data reprocessing. If source data can be regenerated from another system, validate recovery and reindex workflows before accepting this design. Some index modes such as `logsdb` and `time_series` do not allow disabling `_source`.
 
-## 6. `store`: lưu riêng field để fetch
+## 6. `store`: Storing Individual Fields for Fetching
 
-Mặc định, field có thể được index để tìm kiếm nhưng không được lưu riêng dưới dạng stored field. Giá trị gốc vẫn nằm trong `_source`, vì vậy ứng dụng thường không cần bật `store: true`.
+By default, fields can be indexed for searching without being saved separately as stored fields. Original values remain in `_source`, so applications usually do not need `store: true`.
 
-`store: true` có ích trong trường hợp document có một field rất lớn nhưng request thường chỉ cần lấy một vài field nhỏ. Ví dụ, một tài liệu có tiêu đề, ngày và nội dung dài; nếu ứng dụng cần lấy tiêu đề và ngày mà không cần đọc source lớn, có thể lưu riêng hai field:
+`store: true` helps when documents contain a very large field, yet requests routinely fetch only a few small fields. For instance, an article has a title, date, and long body; if the application needs to fetch title and date without reading a huge source, those two fields can be stored separately:
 
 ```http
 PUT /articles
@@ -402,7 +402,7 @@ PUT /articles
 }
 ```
 
-Yêu cầu fetch các field đã lưu:
+Requesting stored fields:
 
 ```http
 POST /articles/_search
@@ -417,23 +417,23 @@ POST /articles/_search
 }
 ```
 
-Stored fields được trả về dưới dạng array để hỗ trợ cả field đơn trị và đa trị. Nếu ứng dụng cần đúng giá trị và cấu trúc JSON ban đầu, hãy đọc từ `_source`. Nếu chỉ cần một vài field từ source, source filtering thường đơn giản hơn và không cần lưu thêm bản sao riêng.
+Stored fields are returned as arrays to accommodate both single-valued and multi-valued fields. If the application needs exact original values and JSON structure, read from `_source`. If only a few fields from source are needed, source filtering is usually simpler and avoids storing an extra separate copy.
 
-## 7. Ví dụ mapping tổng hợp cho catalog
+## 7. Comprehensive Catalog Mapping Example
 
-Giả sử catalog sản phẩm có các field với mục đích khác nhau:
+Suppose a product catalog has fields with distinct purposes:
 
-| Field | Nhu cầu ứng dụng | Cấu hình đề xuất |
+| Field | Application Need | Recommended Configuration |
 |---|---|---|
-| `name` | Full-text search và sort theo chuỗi nguyên vẹn | `text` cùng multi-field `keyword` |
-| `description` | Full-text search | `text`, doc values mặc định tắt |
-| `brand` | Exact match, filter, facet | `keyword`, index và doc values bật |
-| `price` | Range filter, sort, aggregation | `scaled_float`, index và doc values bật |
-| `created_at` | Range theo thời gian, sort và date histogram | `date`, index và doc values bật |
-| `rarely_used_counter` | Báo cáo hiếm khi lọc theo giá trị | Kiểu số với `index: false`, doc values bật sau khi benchmark |
-| `render_payload` | Chỉ dùng sau khi lấy document | Giữ trong `_source`, không index field con nếu không cần |
+| `name` | Full-text search and sorting by intact string | `text` with a `keyword` multi-field |
+| `description` | Full-text search | `text`, doc values off by default |
+| `brand` | Exact match, filtering, facets | `keyword`, index and doc values enabled |
+| `price` | Range filters, sorting, aggregations | `scaled_float`, index and doc values enabled |
+| `created_at` | Time range queries, sorting, date histograms | `date`, index and doc values enabled |
+| `rarely_used_counter` | Reports rarely filtering by value | Numeric type with `index: false`, doc values enabled after benchmarking |
+| `render_payload` | Used only after fetching document | Keep in `_source`, do not index subfields if unnecessary |
 
-Mapping minh họa:
+Illustrative mapping:
 
 ```http
 PUT /catalog-v1
@@ -480,16 +480,16 @@ PUT /catalog-v1
 }
 ```
 
-`dynamic: strict` làm request index bị từ chối nếu xuất hiện field chưa khai báo. Đây là lựa chọn phù hợp khi schema được kiểm soát và muốn phát hiện sớm thay đổi ngoài dự kiến. Nếu hệ thống cần chấp nhận field mới mà không index, hãy xem xét `dynamic: false` và hiểu rõ hành vi lưu source theo index mode đang sử dụng.
+`dynamic: strict` rejects index requests containing undeclared fields. This fits when schemas are tightly governed and unexpected changes should be caught early. If the system must accept new fields without indexing them, consider `dynamic: false` and verify source storage behavior for the index mode in use.
 
-Index một document:
+Indexing a document:
 
 ```http
 PUT /catalog-v1/_doc/p-1001
 {
   "product_id": "p-1001",
-  "name": "Tai nghe Bluetooth chống ồn X200",
-  "description": "Tai nghe không dây có chống ồn chủ động và pin dài.",
+  "name": "Wireless Noise Cancelling Headphones X200",
+  "description": "Wireless headphones with active noise cancellation and long battery life.",
   "brand": "Acme Audio",
   "price": 2490000,
   "created_at": "2026-11-01T08:30:00Z",
@@ -501,7 +501,7 @@ PUT /catalog-v1/_doc/p-1001
 }
 ```
 
-Truy vấn tìm kiếm, sort và aggregation:
+Search, sort, and aggregation query:
 
 ```http
 POST /catalog-v1/_search
@@ -511,7 +511,7 @@ POST /catalog-v1/_search
       "must": [
         {
           "match": {
-            "name": "tai nghe chống ồn"
+            "name": "noise cancelling headphones"
           }
         }
       ],
@@ -545,56 +545,56 @@ POST /catalog-v1/_search
 }
 ```
 
-Trong mapping này, `render_payload` còn trong `_source` để ứng dụng lấy khi cần, nhưng Elasticsearch không tạo mapping cho các field con của object. `rarely_used_counter` giữ doc values để có thể sort, aggregation hoặc script; nếu truy vấn lọc trên field này thường xuyên hơn dự kiến, cần đo và cân nhắc bật index.
+In this mapping, `render_payload` stays in `_source` for the application to retrieve when needed, while Elasticsearch creates no mappings for the object's subfields. `rarely_used_counter` retains doc values to support sorting, aggregations, or scripts; if filtering on this field happens more often than expected, measure and consider enabling indexing.
 
-## 8. Đo field usage và dung lượng thực tế
+## 8. Measuring Actual Field Usage and Storage
 
-Mapping là giả thuyết thiết kế. Trước khi tắt index hoặc doc values, hãy kiểm tra field có thực sự được sử dụng trong workload hay không và phần nào đang chiếm dung lượng.
+Mappings are design hypotheses. Before turning off indexing or doc values, verify whether the field is genuinely used in workloads and which structures consume storage.
 
-### 8.1. Kiểm tra mapping hiện tại
+### 8.1. Inspecting current mappings
 
-Lấy mapping để kiểm tra field type và các tham số:
+Retrieve mappings to verify field types and parameters:
 
 ```http
 GET /catalog-v1/_mapping
 ```
 
-Không chỉ xem mapping. Hãy kết hợp với log truy vấn, dashboard, job báo cáo, pipeline và code ứng dụng để xác nhận mọi cách sử dụng field.
+Do not look only at mappings. Cross-check query logs, dashboards, reporting jobs, pipelines, and application code to confirm every way fields are used.
 
 ### 8.2. Field Usage Stats API
 
-Elasticsearch ghi nhận cấu trúc field được sử dụng khi truy vấn chạy. API `_field_usage_stats` trả thống kê theo shard về việc truy vấn sử dụng inverted index, stored fields, doc values, points, norms và các cấu trúc khác.
+Elasticsearch tracks which field structures are accessed as queries run. The `_field_usage_stats` API returns per-shard statistics on query usage of inverted indexes, stored fields, doc values, points, norms, and other structures.
 
 ```http
 GET /catalog-v1/_field_usage_stats
 ```
 
-API này giúp phát hiện field hoặc cấu trúc ít được sử dụng trong khoảng thời gian quan sát. Tuy nhiên, số liệu chỉ phản ánh workload đã chạy từ khi thống kê được thu thập. Nếu job báo cáo theo tháng hoặc truy vấn phục hồi sự cố không chạy trong giai đoạn quan sát, không nên kết luận field không cần thiết chỉ dựa vào số đếm thấp. API yêu cầu quyền `manage` trên index và mức độ sẵn có có thể phụ thuộc phiên bản/deployment.
+This API helps spot fields or structures rarely used over the observation period. However, the counts only reflect workloads executed since stats began collecting. If a monthly reporting job or incident-recovery query did not run during the observation window, do not conclude a field is unnecessary based on low counts alone. The API requires `manage` privileges on the index, and availability may depend on version/deployment.
 
 ### 8.3. Analyze Index Disk Usage API
 
-API `_disk_usage` ước lượng dung lượng theo field và cấu trúc dữ liệu như inverted index, stored fields, doc values, points, norms và vector. Đây là API tiêu tốn tài nguyên; hãy chạy trên một index cụ thể trong môi trường phù hợp, không gọi thường xuyên trên toàn bộ cluster.
+The `_disk_usage` API estimates disk usage by field and data structure, such as inverted index, stored fields, doc values, points, norms, and vectors. This is a resource-intensive API; run it on a specific index in an appropriate environment rather than calling it frequently across the whole cluster.
 
 ```http
 POST /catalog-v1/_disk_usage?run_expensive_tasks=true
 ```
 
-Kết quả có `store_size` và các nhóm dung lượng. Dùng phần `fields` để tìm field đang chiếm nhiều chỗ. Số liệu là ước lượng; stored fields được nén chung và một số file metadata không được phân tích đầy đủ. Với index nhỏ, kết quả có thể thiếu chính xác.
+Results include `store_size` and breakdowns by structure. Use the `fields` section to identify fields consuming the most space. Figures are estimates; stored fields are compressed together and some metadata files are not fully broken down. For small indexes, results can be imprecise.
 
-Kết hợp hai API:
+Combining both APIs:
 
-- Field có dung lượng lớn nhưng ít được sử dụng là ứng viên cần xem xét mapping.
-- Field có usage cao và nằm trong truy vấn latency quan trọng thường cần giữ cấu trúc tối ưu.
-- Field dùng chủ yếu cho sort/aggregation cần doc values, kể cả khi không cần index.
-- Field chỉ dùng để hiển thị có thể chỉ cần `_source`.
+- Fields with large footprints and low usage are candidates for mapping review.
+- Fields with high usage in latency-critical queries generally need optimal index structures kept intact.
+- Fields used primarily for sorting/aggregations need doc values even if they do not need indexing.
+- Display-only fields may only need `_source`.
 
-Không xóa cấu trúc chỉ vì API báo usage thấp. Xác nhận thời gian quan sát bao phủ chu kỳ nghiệp vụ, kiểm tra các consumer ngoài Elasticsearch và thử nghiệm trên bản sao index trước.
+Never remove structures solely because an API reports low usage. Confirm the observation window covers full business cycles, check external consumers outside Elasticsearch, and test on a copy of the index first.
 
-## 9. Thay đổi mapping và reindex an toàn
+## 9. Changing Mappings and Reindexing Safely
 
-Các quyết định như bật/tắt `index`, bật/tắt `doc_values` hoặc thay đổi field type tác động đến cấu trúc đã được tạo cho document. Không thể coi chúng như một thay đổi cấu hình có thể áp dụng ngược lên toàn bộ dữ liệu cũ. Khi cần thay đổi cấu trúc lưu trữ, quy trình an toàn thường là tạo index mới với mapping mong muốn, reindex dữ liệu rồi chuyển alias.
+Decisions such as toggling `index`, toggling `doc_values`, or changing a field type affect structures already built for documents. They cannot be treated as configuration changes applied retroactively to existing data. When storage structures must change, the safe procedure is generally creating a new index with the target mapping, reindexing data, and switching aliases.
 
-Ví dụ tạo index đích với `rarely_used_counter` được index để tăng tốc filter:
+Example creating a destination index with `rarely_used_counter` indexed to speed up filtering:
 
 ```http
 PUT /catalog-v2
@@ -626,7 +626,7 @@ PUT /catalog-v2
 }
 ```
 
-Reindex từ index cũ:
+Reindexing from the old index:
 
 ```http
 POST /_reindex
@@ -640,9 +640,9 @@ POST /_reindex
 }
 ```
 
-Trước khi chuyển alias, hãy kiểm tra số lượng document, mapping, kết quả truy vấn, aggregation, sort và dung lượng. Nếu index cũ tiếp tục nhận ghi trong thời gian reindex, cần một chiến lược đồng bộ thay đổi phát sinh, chẳng hạn tạm dừng ghi trong cutover, dual-write có kiểm soát hoặc cơ chế replay thay đổi. Không chuyển alias trước khi dữ liệu đích đã bắt kịp.
+Before switching aliases, verify document counts, mappings, query results, aggregations, sorting, and disk usage. If the old index continues receiving writes during reindex, you need a strategy to sync incremental changes—such as pausing writes during cutover, controlled dual-writes, or replaying changes. Never switch aliases before the destination data has caught up.
 
-Sau khi xác minh, có thể chuyển alias bằng một yêu cầu atomic:
+After verification, switch the alias with a single atomic request:
 
 ```http
 POST /_aliases
@@ -654,91 +654,91 @@ POST /_aliases
 }
 ```
 
-Nếu alias chưa tồn tại, bỏ action `remove` tương ứng và tạo alias trỏ tới index đích. Giữ index cũ trong thời gian rollback theo chính sách vận hành, sau đó mới xóa khi đã xác nhận không còn consumer sử dụng.
+If the alias does not yet exist, omit the corresponding `remove` action and create the alias pointing to the destination index. Retain the old index for a rollback window per operational policy, then delete it only after confirming no consumers remain.
 
-Lưu ý: `_reindex` cần đọc `_source` từ index nguồn. Nếu source đã bị tắt hoặc prune mất field cần thiết, không thể tái tạo đầy đủ document chỉ từ inverted index và doc values. Hãy xác minh dữ liệu nguồn và kế hoạch backfill trước khi chọn cấu hình tiết kiệm dung lượng khó đảo ngược.
+Note: `_reindex` requires reading `_source` from the source index. If source was disabled or pruned of necessary fields, full documents cannot be reconstructed solely from inverted indexes and doc values. Verify source data and backfill plans before choosing hard-to-reverse space-saving settings.
 
-## 10. Quy trình thiết kế mapping theo workload
+## 10. Workload-Driven Mapping Design Workflow
 
-Có thể áp dụng quy trình sau cho mỗi index mới hoặc đợt tối ưu dung lượng:
+You can apply this workflow to every new index or storage optimization pass:
 
-1. **Liệt kê field:** lấy schema từ producer, document mẫu, mapping hiện tại và các field được pipeline bổ sung.
-2. **Ghi mục đích:** đánh dấu mỗi field dùng cho full-text, exact match, filter, range, sort, aggregation, script, fetch hay chỉ lưu trữ.
-3. **Chọn kiểu dữ liệu:** dùng `text` cho văn bản phân tích, `keyword` cho giá trị nguyên vẹn, kiểu số/ngày/IP/geo phù hợp cho điều kiện tương ứng.
-4. **Chọn `index`:** bật cho field cần truy vấn nhanh; cân nhắc doc-value-only cho một số field hiếm khi truy vấn và được hỗ trợ.
-5. **Chọn `doc_values`:** giữ khi có sort, aggregation hoặc script; chỉ tắt sau khi đã kiểm tra tất cả consumer.
-6. **Chọn cách lưu source:** giữ `_source` cho phần lớn ứng dụng; cân nhắc synthetic source nếu đã kiểm tra license, độ trung thực dữ liệu và latency fetch.
-7. **Kiểm thử workload:** chạy truy vấn thực tế, đo indexing throughput, dung lượng, sort, aggregation và fetch latency.
-8. **Quan sát production:** theo dõi usage, disk usage và truy vấn mới sau khi phát hành.
-9. **Thay đổi có kiểm soát:** nếu mapping hiện tại không đáp ứng, tạo index mới, reindex và chuyển alias sau khi xác minh.
+1. **List fields:** gather schemas from producers, sample documents, existing mappings, and fields added by pipelines.
+2. **Document purpose:** mark whether each field is used for full-text, exact match, filtering, range, sorting, aggregations, scripts, fetching, or storage only.
+3. **Choose data types:** use `text` for analyzed text, `keyword` for intact values, and appropriate numeric/date/IP/geo types for their respective predicates.
+4. **Choose `index`:** enable for fields needing fast queries; consider doc-value-only for certain rarely queried, supported fields.
+5. **Choose `doc_values`:** keep when sorting, aggregations, or scripts exist; disable only after checking all consumers.
+6. **Choose source storage:** keep `_source` for most applications; consider synthetic source after verifying licensing, data fidelity, and fetch latency.
+7. **Test against workload:** run realistic queries; measure indexing throughput, disk footprint, sorting, aggregations, and fetch latency.
+8. **Observe in production:** monitor usage, disk usage, and new queries after release.
+9. **Change in a controlled way:** if current mappings fall short, create a new index, reindex, and switch aliases after verification.
 
 ```mermaid
 flowchart TD
-    A[Liệt kê field và consumer] --> B{Field có được truy vấn?}
-    B -->|Không| C{Cần sort, aggregation hoặc script?}
-    C -->|Không| D[Chỉ giữ trong _source nếu cần fetch]
-    C -->|Có| E[Giữ doc_values; cân nhắc index false nếu field type hỗ trợ]
-    B -->|Có| F{Cần truy vấn thường xuyên và nhanh?}
-    F -->|Có| G[index true]
-    F -->|Hiếm khi| H{Kiểu field hỗ trợ doc-value-only?}
-    H -->|Có| E
-    H -->|Không| G
-    D --> I[Benchmark và đo dung lượng]
+    A[List fields and consumers] --> B{Is the field queried?}
+    B -->|No| C{Need sort, aggregation, or script?}
+    C -->|No| D[Keep only in _source if fetch is needed]
+    C -->|Yes| E[Keep doc_values; consider index false if field type supports]
+    B -->|Yes| F{Need frequent and fast queries?}
+    F -->|Yes| G[index true]
+    F -->|Rarely| H{Does field type support doc-value-only?}
+    H -->|Yes| E
+    H -->|No| G
+    D --> I[Benchmark and measure disk usage]
     E --> I
     G --> I
-    I --> J{Chất lượng và hiệu năng đạt yêu cầu?}
-    J -->|Có| K[Phát hành mapping]
-    J -->|Không| L[Điều chỉnh mapping hoặc query]
+    I --> J{Quality and performance meet requirements?}
+    J -->|Yes| K[Release mapping]
+    J -->|No| L[Adjust mapping or queries]
     L --> I
 ```
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-- **Index tất cả field:** tạo inverted index hoặc cấu trúc tìm kiếm không cần thiết, tăng disk và chi phí ingest.
-- **Tắt index trên field lọc quan trọng:** một số kiểu field vẫn truy vấn được qua doc values nhưng phải quét chậm hơn, làm tăng latency.
-- **Tắt doc values trên field dùng aggregation:** truy vấn vẫn có thể tìm qua index nhưng sort, aggregation và script không còn truy cập doc values.
-- **Dùng `text` cho mọi chuỗi:** exact match, sort và facet thường phù hợp với `keyword` hoặc multi-field `keyword`.
-- **Bật `fielddata` cho text mà không đo heap:** có thể gây áp lực bộ nhớ; ưu tiên multi-field keyword nếu phù hợp.
-- **Dùng `_source` như cấu trúc tìm kiếm:** source giữ JSON để fetch, không tạo khả năng query.
-- **Dùng source filtering để kỳ vọng giảm disk:** filtering chỉ thay đổi response của request.
-- **Prune `_source` quá sớm:** có thể làm mất dữ liệu cần cho update, reindex hoặc phục hồi.
-- **Tắt `_source` để tiết kiệm mà chưa kiểm tra:** làm mất nhiều tính năng quản trị và khả năng di chuyển dữ liệu.
-- **Nhầm `store` với doc values:** stored fields dành cho fetch; doc values dành cho truy cập theo cột.
-- **Dựa vào một lần quan sát usage:** workload theo mùa, báo cáo định kỳ và truy vấn sự cố có thể không xuất hiện trong cửa sổ thống kê.
-- **Đổi mapping mà không reindex:** dữ liệu đã index không tự được tái tạo theo cấu hình mới; cần tạo index đích và di chuyển dữ liệu.
+- **Indexing every field:** builds unnecessary inverted indexes or search structures, increasing disk usage and ingest cost.
+- **Disabling indexing on critical filter fields:** some types remain queryable via doc values but scan much more slowly, increasing latency.
+- **Disabling doc values on aggregated fields:** queries can still search via the index, but sorting, aggregations, and scripts lose doc values access.
+- **Using `text` for all strings:** exact matches, sorting, and facets usually fit `keyword` or a `keyword` multi-field.
+- **Enabling `fielddata` on text without measuring heap:** can trigger heavy memory pressure; prefer a `keyword` multi-field where appropriate.
+- **Treating `_source` as a search structure:** source stores JSON for fetching; it does not provide query capability.
+- **Using source filtering expecting disk savings:** filtering alters only the request response.
+- **Pruning `_source` prematurely:** can lose data required for updates, reindexing, or recovery.
+- **Disabling `_source` for savings without checking:** breaks numerous administrative capabilities and data migration paths.
+- **Confusing `store` with doc values:** stored fields serve fetching; doc values serve columnar access.
+- **Relying on a single usage snapshot:** seasonal workloads, periodic reports, and incident queries might not appear in the stats window.
+- **Changing mappings without reindexing:** already-indexed data is not automatically rebuilt under the new settings; you must create a target index and migrate data.
 
-## 12. Bài thực hành
+## 12. Hands-On Exercise
 
-Một hệ thống lưu 20 triệu sự kiện. Mỗi document có `event_name`, `tenant_id`, `event_time`, `severity`, `message`, `debug_payload` và `sample_count`. Truy vấn production thường tìm theo `event_name`, `tenant_id`, khoảng `event_time` và `severity`; dashboard aggregation theo `event_name` và `severity`; `debug_payload` chỉ được lấy khi điều tra sự cố; `sample_count` chỉ được dùng trong báo cáo hàng tuần.
+A system stores 20 million events. Each document has `event_name`, `tenant_id`, `event_time`, `severity`, `message`, `debug_payload`, and `sample_count`. Production queries commonly search by `event_name`, `tenant_id`, `event_time` ranges, and `severity`; dashboards aggregate by `event_name` and `severity`; `debug_payload` is retrieved only during incident investigations; `sample_count` is used only in weekly reports.
 
-Hãy thực hiện:
+Complete the following steps:
 
-1. Chọn field type và cấu hình `index`/`doc_values` cho từng field. Giải thích lý do theo workload.
-2. Thiết kế mapping để `message` hỗ trợ full-text search và `event_name` hỗ trợ exact match cùng aggregation.
-3. Quyết định có nên index `sample_count` hay dùng doc-value-only; nêu phép đo cần có trước khi quyết định.
-4. Giữ `debug_payload` trong source nhưng tránh tạo mapping cho các key con biến động.
-5. Index dữ liệu mẫu, chạy truy vấn filter, full-text, sort và aggregation để xác nhận mapping hoạt động.
-6. Chạy `_field_usage_stats` trong một cửa sổ bao phủ cả báo cáo hàng tuần và `_disk_usage` trên index thử nghiệm.
-7. Tạo mapping phiên bản mới với một thay đổi, reindex dữ liệu và so sánh dung lượng, indexing throughput, query latency và fetch latency.
+1. Choose the field type and `index`/`doc_values` configuration for each field. Explain your reasoning based on the workload.
+2. Design the mapping so `message` supports full-text search while `event_name` supports exact match and aggregations.
+3. Decide whether to index `sample_count` or use doc-value-only; state the measurements required before finalizing.
+4. Preserve `debug_payload` in source while avoiding generating mappings for dynamic subkeys.
+5. Index sample data and run filter, full-text, sort, and aggregation queries to confirm the mapping works.
+6. Run `_field_usage_stats` over a window covering the weekly report and `_disk_usage` on the test index.
+7. Create a new mapping version with one change, reindex the data, and compare storage size, indexing throughput, query latency, and fetch latency.
 
-**Câu hỏi tự kiểm tra**
+**Self-check questions**
 
-1. Vì sao `index` và `doc_values` phục vụ hai kiểu truy cập dữ liệu khác nhau?
-2. Những kiểu field nào có thể truy vấn khi `index: false` nhưng doc values vẫn bật?
-3. Điều gì xảy ra với sort và aggregation nếu `doc_values` bị tắt?
-4. Vì sao source filtering không làm giảm dung lượng `_source` đã lưu?
-5. Khi nào nên dùng `store: true` thay vì đọc field từ `_source`?
-6. Synthetic `_source` tiết kiệm dung lượng bằng cách nào và có thể làm thay đổi biểu diễn dữ liệu ra sao?
-7. Vì sao cần giữ `_source` để `_reindex` hoạt động đầy đủ?
-8. Nếu một field ít được dùng trong `_field_usage_stats`, cần xác minh điều gì trước khi tắt index hoặc doc values?
+1. Why do `index` and `doc_values` serve two different data access patterns?
+2. Which field types can be queried when `index: false` while doc values remain enabled?
+3. What happens to sorting and aggregations if `doc_values` is disabled?
+4. Why does source filtering not shrink the size of stored `_source`?
+5. When should `store: true` be used instead of reading fields from `_source`?
+6. How does synthetic `_source` save space and how can it alter data representation?
+7. Why must `_source` be kept for `_reindex` to work completely?
+8. If a field shows low usage in `_field_usage_stats`, what must be verified before disabling index or doc values?
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Elasticsearch mapping parameter: `index`](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/mapping-index) — cách bật/tắt cấu trúc index và giới hạn truy vấn doc-value-only.
-- [Elasticsearch mapping parameter: `doc_values`](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/doc-values) — lưu trữ dạng cột, mặc định theo field type và doc-value-only fields.
-- [Elasticsearch `_source` field](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/mapping-source-field) — source mặc định, synthetic source, source pruning và các tính năng phụ thuộc source.
-- [Elasticsearch mapping parameter: `store`](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/mapping-store) — stored fields và cách fetch field riêng lẻ.
-- [Source index settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/source) — các chế độ `stored`, `synthetic` và `disabled`.
-- [Get field usage stats API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-field-usage-stats) — thống kê cấu trúc field được workload sử dụng.
-- [Analyze index disk usage API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-disk-usage) — ước lượng dung lượng theo field và cấu trúc lưu trữ.
-- [Tune for disk usage](https://www.elastic.co/docs/deploy-manage/production-guidance/optimize-performance/disk-usage) — hướng dẫn tối ưu dung lượng và tránh index field không sử dụng.
+- [Elasticsearch mapping parameter: `index`](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/mapping-index) — enabling/disabling index structures and doc-value-only query limitations.
+- [Elasticsearch mapping parameter: `doc_values`](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/doc-values) — columnar storage, defaults by field type, and doc-value-only fields.
+- [Elasticsearch `_source` field](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/mapping-source-field) — default source, synthetic source, source pruning, and source-dependent features.
+- [Elasticsearch mapping parameter: `store`](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/mapping-store) — stored fields and fetching individual fields.
+- [Source index settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/source) — `stored`, `synthetic`, and `disabled` modes.
+- [Get field usage stats API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-field-usage-stats) — statistics on field structures used by workloads.
+- [Analyze index disk usage API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-disk-usage) — disk usage estimation by field and storage structure.
+- [Tune for disk usage](https://www.elastic.co/docs/deploy-manage/production-guidance/optimize-performance/disk-usage) — guidance on optimizing storage and avoiding indexing unused fields.

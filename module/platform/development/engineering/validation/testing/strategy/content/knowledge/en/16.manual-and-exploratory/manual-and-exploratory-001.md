@@ -1,334 +1,333 @@
-# Xác định công việc cần nhận định của con người
+# Identifying Work That Requires Human Judgment
 
-Tự động hóa giúp kiểm tra nhanh, lặp lại và nhất quán những điều kiện có kết quả mong đợi rõ ràng. Tuy nhiên, nhiều câu hỏi về chất lượng sản phẩm cần người hiểu bối cảnh quan sát, đặt câu hỏi, diễn giải dấu hiệu và cân nhắc hậu quả. Ví dụ, một luồng có thực sự dễ hiểu với người dùng mới không, một cảnh báo bảo mật có thể khai thác trong kiến trúc hiện tại không, hay một hành vi bất thường có vi phạm quy tắc nghiệp vụ không — những câu hỏi này thường cần nhận định của con người.
+Automation helps verify conditions with clear expected outcomes quickly, repeatedly, and consistently. However, many questions about product quality require someone who understands the context to observe, ask questions, interpret signals, and weigh consequences. For example, whether a flow is truly intuitive for a new user, whether a security alert is exploitable in the current architecture, or whether an unexpected behavior violates a business rule — these questions often require human judgment.
 
-Xác định công việc cần nhận định của con người là quyết định quan trọng khi xây dựng chiến lược kiểm thử. Mục tiêu không phải phân loại mọi hoạt động thành thủ công hoặc tự động một cách cứng nhắc. Nhóm cần xác định phần nào có thể được thực thi lặp lại bằng máy, phần nào cần con người khám phá hoặc đánh giá, và điểm nào cần người có thẩm quyền đưa ra quyết định. Cách phân chia phù hợp giúp sử dụng chuyên môn đúng chỗ, giữ phản hồi nhanh và tạo bằng chứng đủ tin cậy cho quyết định chất lượng.
+Identifying work that requires human judgment is an important decision when building a testing strategy. The goal is not to rigidly classify every activity as manual or automated. The team needs to determine which parts can be executed repeatedly by machines, which parts require humans to explore or evaluate, and at which points an authorized person must make a decision. An appropriate division of labor puts expertise in the right place, keeps feedback fast, and produces sufficiently reliable evidence for quality decisions.
 
-## 1. Phân biệt thực thi thủ công và nhận định của con người
+## 1. Distinguishing manual execution from human judgment
 
-Một hoạt động được thực hiện thủ công chưa chắc cần nhiều nhận định. Ngược lại, một quy trình tự động vẫn có thể cần người diễn giải kết quả hoặc phê duyệt hành động.
+An activity performed manually does not necessarily require much judgment. Conversely, an automated process may still require humans to interpret results or approve actions.
 
-Cần phân biệt ba lớp công việc:
+Three layers of work should be distinguished:
 
-- **Thực thi:** thao tác hoặc chạy phép kiểm tra để tạo kết quả. Việc này có thể do con người hoặc công cụ thực hiện.
-- **Diễn giải:** hiểu kết quả trong ngữ cảnh, xác định ý nghĩa, mức độ tin cậy, nguyên nhân và tác động. Công việc này thường cần chuyên môn của con người.
-- **Quyết định:** lựa chọn sửa, chấp nhận, điều tra thêm, giới hạn phát hành hoặc dừng triển khai. Quyết định có thể cần người sở hữu nghiệp vụ, rủi ro hoặc sản phẩm phê duyệt.
+- **Execution:** operating or running a check to produce a result. This can be performed by a human or a tool.
+- **Interpretation:** understanding results in context, determining meaning, confidence level, cause, and impact. This work often requires human expertise.
+- **Decision:** choosing to fix, accept, investigate further, limit a release, or halt deployment. Decisions may require approval from a business, risk, or product owner.
 
-Ví dụ, người kiểm thử có thể chạy thủ công một kịch bản đăng nhập theo các bước cố định. Nếu kết quả luôn có thể xác định bằng một assertion, việc thực thi có thể tự động hóa. Nhưng khi đánh giá thông báo lỗi có giúp người dùng hiểu cách khắc phục hay không, người kiểm thử cần quan sát và nhận định. Nếu phát hiện một lỗi có thể ảnh hưởng giao dịch, người có thẩm quyền cần quyết định mức rủi ro có thể chấp nhận.
+For example, a tester may manually execute a login script following fixed steps. If the outcome can always be determined by an assertion, execution can be automated. However, when evaluating whether an error message helps users understand how to recover, the tester needs to observe and exercise judgment. If a defect is found that could affect transactions, an authorized person must decide what level of risk is acceptable.
 
-Vì vậy, hãy phân loại từng phần của công việc thay vì gắn nhãn cả hoạt động là “manual” hoặc “automated”.
+Therefore, classify each part of the work rather than labeling an entire activity as “manual” or “automated”.
 
-## 2. Nhận diện các dấu hiệu cần con người tham gia
+## 2. Recognizing signals that require human involvement
 
-Một công việc thường cần nhận định của con người khi có một hoặc nhiều đặc điểm sau:
+Work typically requires human judgment when it has one or more of the following characteristics:
 
-- **Kết quả mong đợi chưa thể mô tả đầy đủ bằng quy tắc:** yêu cầu dùng những từ như dễ hiểu, tự nhiên, phù hợp, hữu ích hoặc tin cậy.
-- **Bối cảnh ảnh hưởng đến kết luận:** cùng một hành vi có thể đúng trong tình huống này nhưng gây hại trong tình huống khác.
-- **Cần khám phá điều chưa biết:** nhóm chưa biết trước mọi đường đi, dữ liệu hoặc tương tác có thể tạo ra lỗi.
-- **Có nhiều tín hiệu cần tổng hợp:** log, hành vi người dùng, dữ liệu nghiệp vụ và phản hồi từ nhiều thành phần cần được diễn giải cùng nhau.
-- **Hậu quả cần phán đoán chuyên môn:** một phát hiện có thể là cảnh báo sai, rủi ro có điều kiện hoặc vấn đề nghiêm trọng tùy kiến trúc.
-- **Đánh giá phụ thuộc người dùng mục tiêu:** khả năng sử dụng, khả năng tiếp cận, ngôn ngữ, nội dung và mức độ phù hợp cần được xem xét từ góc nhìn con người.
-- **Cần giải quyết mâu thuẫn hoặc ngoại lệ:** tiêu chí chưa rõ, yêu cầu xung đột hoặc bằng chứng chưa đủ để kết luận tự động.
-- **Quyết định có trách nhiệm và thẩm quyền:** chấp nhận rủi ro, miễn trừ, nghiệm thu hoặc phát hành cần người chịu trách nhiệm.
+- **Expected outcomes cannot yet be fully specified by rules:** requirements use words such as easy to understand, natural, appropriate, helpful, or trustworthy.
+- **Context affects the conclusion:** the same behavior may be right in one situation and harmful in another.
+- **Unknowns need to be explored:** the team does not know in advance every path, data value, or interaction that could produce a defect.
+- **Multiple signals need to be synthesized:** logs, user behavior, business data, and responses from multiple components must be interpreted together.
+- **Consequences require expert judgment:** a finding may be a false positive, a conditional risk, or a severe issue depending on the architecture.
+- **Evaluation depends on target users:** usability, accessibility, language, content, and suitability must be assessed from a human perspective.
+- **Conflicts or exceptions need resolution:** criteria are unclear, requirements conflict, or evidence is insufficient for an automated conclusion.
+- **Decisions carry accountability and authority:** risk acceptance, waivers, sign-off, or release require an accountable person.
 
-Các dấu hiệu này không có nghĩa phải thực hiện mọi việc bằng tay. Công cụ vẫn có thể thu thập dữ liệu, chạy kịch bản, phát hiện mẫu hoặc sắp xếp kết quả; con người tập trung vào phần cần hiểu và quyết định.
+These signals do not mean everything must be done by hand. Tools can still collect data, run scripts, detect patterns, or organize results; humans focus on the parts requiring understanding and decision-making.
 
-## 3. Dùng tiêu chí để quyết định mức độ tự động hóa
+## 3. Using criteria to decide the level of automation
 
-Có thể đánh giá công việc theo một số chiều. Không cần tạo điểm số phức tạp cho mọi nhiệm vụ; bảng câu hỏi giúp nhóm thảo luận có căn cứ.
+Work can be evaluated along several dimensions. There is no need to create complex scores for every task; a table of guiding questions helps the team hold grounded discussions.
 
-| Chiều đánh giá | Dễ tự động hóa hơn khi | Cần nhận định của con người hơn khi |
+| Evaluation dimension | Easier to automate when | More human judgment needed when |
 |---|---|---|
-| Kết quả mong đợi | Có điều kiện pass/fail rõ ràng | Có nhiều kết quả chấp nhận được hoặc cần diễn giải |
-| Tính lặp lại | Dữ liệu và bước thực hiện ổn định | Cần thay đổi hướng theo quan sát |
-| Tần suất | Chạy thường xuyên trên mỗi thay đổi | Chỉ cần thực hiện theo sự kiện hoặc theo đợt |
-| Bối cảnh | Ít phụ thuộc người dùng, nghiệp vụ hoặc môi trường | Phụ thuộc vai trò, mục tiêu, hoàn cảnh hoặc hệ quả |
-| Khám phá | Các trường hợp đã biết và được mô hình hóa | Cần tìm tình huống mới hoặc giả thuyết chưa biết |
-| Dữ liệu đầu vào | Có thể tạo và kiểm soát bằng máy | Cần đánh giá nội dung, ngữ nghĩa hoặc dữ liệu thực tế |
-| Chẩn đoán | Lỗi có dấu hiệu và nguồn rõ | Cần tổng hợp nhiều nguồn và loại trừ giả thuyết |
-| Chi phí | Tự động hóa giảm đáng kể công lặp lại | Chi phí tạo và duy trì tự động hóa lớn hơn lợi ích |
-| Rủi ro quyết định | Có thể xử lý theo chính sách đã định | Cần người có thẩm quyền cân nhắc hậu quả và ngoại lệ |
+| Expected outcome | Clear pass/fail conditions exist | Multiple acceptable outcomes exist or interpretation is needed |
+| Repeatability | Data and execution steps are stable | Direction needs to change based on observations |
+| Frequency | Run frequently on every change | Only needed per event or periodically |
+| Context | Low dependence on users, business domain, or environment | Depends on role, goal, circumstance, or consequences |
+| Exploration | Known and modeled cases | Need to discover new scenarios or unknown hypotheses |
+| Input data | Can be generated and controlled by machine | Need to evaluate content, semantics, or realistic data |
+| Diagnosis | Failures have clear symptoms and sources | Need to synthesize multiple sources and rule out hypotheses |
+| Cost | Automation significantly reduces repetitive work | Cost of creating and maintaining automation outweighs benefit |
+| Decision risk | Can be handled by predefined policy | Authorized person must weigh consequences and exceptions |
 
-Một công việc có thể có điểm số tự động hóa cao ở khâu thực thi nhưng thấp ở khâu đánh giá. Ví dụ, công cụ có thể tự động quét khả năng tiếp cận và báo lỗi tương phản, nhưng chuyên gia vẫn cần xác định mức ảnh hưởng trong luồng thực tế và kiểm tra các vấn đề mà công cụ không phát hiện.
+A task may score high for automation on execution but low on evaluation. For example, a tool can automatically scan accessibility and report contrast errors, but an expert still needs to determine impact in real flows and check issues the tool does not detect.
 
-## 4. Nhận định trong kiểm thử thăm dò
+## 4. Judgment in exploratory testing
 
-Kiểm thử thăm dò (exploratory testing) là hoạt động học hỏi, thiết kế và thực thi kiểm thử diễn ra đồng thời. Người kiểm thử quan sát sản phẩm, hình thành giả thuyết, chọn thao tác tiếp theo và điều chỉnh hướng dựa trên kết quả.
+Exploratory testing is an activity in which learning, test design, and test execution happen simultaneously. The tester observes the product, forms hypotheses, chooses the next action, and adjusts direction based on results.
 
-Cách tiếp cận này hữu ích khi:
+This approach is useful when:
 
-- Yêu cầu chưa mô tả hết hành vi.
-- Tính năng mới hoặc thay đổi lớn chưa có lịch sử lỗi.
-- Nhiều thành phần tương tác theo cách khó dự đoán.
-- Nhóm cần tìm lỗi ngoài các trường hợp đã viết thành test case.
-- Phản hồi người dùng hoặc sự cố gợi ý một tình huống chưa được mô hình hóa.
+- Requirements do not yet describe all behaviors.
+- New features or major changes lack a defect history.
+- Multiple components interact in ways that are hard to predict.
+- The team needs to find defects beyond written test cases.
+- User feedback or incidents suggest a scenario that has not yet been modeled.
 
-Kiểm thử thăm dò không phải thao tác ngẫu nhiên không mục tiêu. Người kiểm thử cần có mục tiêu, phạm vi, thời gian và cách ghi nhận phát hiện. Một test charter có thể mô tả:
+Exploratory testing is not random interaction without a goal. The tester needs a goal, scope, timebox, and a way to record findings. A test charter may describe:
 
-- **Mục tiêu:** câu hỏi hoặc rủi ro muốn khám phá.
-- **Phạm vi:** tính năng, vai trò, môi trường và dữ liệu.
-- **Giới hạn:** điều kiện không được vượt qua hoặc thao tác có thể gây tác động.
-- **Hướng khám phá:** các giả thuyết hoặc nhóm tình huống nên thử.
-- **Bằng chứng:** ghi chú, log, ảnh, video, dữ liệu và bước tái hiện.
-- **Kết quả:** phát hiện, câu hỏi mới và phần chưa được kiểm tra.
+- **Goal:** the question or risk to explore.
+- **Scope:** features, roles, environment, and data.
+- **Boundaries:** conditions not to cross or actions that could cause side effects.
+- **Exploration direction:** hypotheses or groups of scenarios to try.
+- **Evidence:** notes, logs, screenshots, videos, data, and reproduction steps.
+- **Results:** findings, new questions, and untested areas.
 
-Ví dụ, với chức năng tải tệp, người kiểm thử có thể khám phá việc đổi tên tệp trong lúc tải, mất kết nối, gửi lại yêu cầu, tải tệp trùng, mở nhiều tab và thay đổi quyền giữa chừng. Một kịch bản cố định có thể kiểm tra một số tình huống đã biết; người kiểm thử quan sát các tương tác và phát hiện giả định chưa được xem xét.
+For example, with a file upload feature, a tester may explore renaming a file mid-upload, losing connection, resubmitting requests, uploading duplicate files, opening multiple tabs, and changing permissions partway through. A fixed script can check several known scenarios; the tester observes interactions and uncovers unexamined assumptions.
 
-Sau buổi khám phá, những tình huống có giá trị lặp lại nên được chuyển thành test case hoặc kiểm tra tự động phù hợp. Như vậy, nhận định của con người giúp mở rộng hiểu biết, còn tự động hóa bảo vệ những hành vi đã được xác nhận.
+After an exploratory session, scenarios with repeatable value should be converted into test cases or appropriate automated checks. In this way, human judgment expands understanding, while automation protects already-verified behaviors.
 
-## 5. Đánh giá khả năng sử dụng và trải nghiệm người dùng
+## 5. Evaluating usability and user experience
 
-Khả năng sử dụng không chỉ là giao diện không có lỗi hiển thị. Cần biết người dùng mục tiêu có hiểu thông tin, tìm được hành động phù hợp, hoàn thành nhiệm vụ và phục hồi khi mắc lỗi hay không.
+Usability is more than an interface without visual bugs. You need to know whether target users understand information, find the right actions, complete tasks, and recover when they make mistakes.
 
-Con người cần tham gia khi đánh giá:
+Humans need to be involved when evaluating:
 
-- Nội dung và nhãn điều khiển có dễ hiểu với người dùng mục tiêu không.
-- Luồng thao tác có phù hợp với nhiệm vụ thực tế không.
-- Thông báo lỗi có giúp người dùng hiểu điều gì xảy ra và bước tiếp theo là gì không.
-- Trạng thái tải, chờ, thành công và thất bại có được truyền đạt rõ không.
-- Người dùng có bị dẫn đến quyết định sai bởi cách trình bày thông tin không.
-- Sản phẩm có hỗ trợ các nhu cầu, kinh nghiệm và bối cảnh sử dụng khác nhau không.
+- Whether content and control labels are understandable to target users.
+- Whether interaction flows fit real-world tasks.
+- Whether error messages help users understand what happened and what the next step is.
+- Whether loading, waiting, success, and failure states are communicated clearly.
+- Whether users could be misled into wrong decisions by how information is presented.
+- Whether the product supports diverse needs, experience levels, and usage contexts.
 
-Có thể kết hợp kiểm tra tự động với đánh giá của con người. Công cụ có thể xác minh phần tử có tên truy cập, liên kết có hợp lệ hoặc trang có cấu trúc cơ bản. Người kiểm thử và người dùng đại diện cần đánh giá liệu tên đó có truyền đạt đúng mục đích, thứ tự thao tác có hợp lý và nhiệm vụ có thể hoàn thành trong bối cảnh thực tế hay không.
+Automated checks can be combined with human evaluation. Tools can verify that elements have accessible names, links are valid, or pages have basic structure. Testers and representative users need to evaluate whether those names convey the intended purpose, whether the step sequence makes sense, and whether tasks can be completed in real contexts.
 
-Khi tổ chức usability test, hãy xác định nhiệm vụ, nhóm người tham gia, môi trường, cách quan sát và tiêu chí phân tích trước. Tránh hướng dẫn người tham gia từng bước đến mức che khuất vấn đề thiết kế. Ghi lại điểm dừng, lỗi thao tác, câu hỏi, thời gian hoàn thành và nhận xét; đồng thời bảo vệ quyền riêng tư của người tham gia.
+When organizing a usability test, define the tasks, participant group, environment, observation method, and analysis criteria beforehand. Avoid guiding participants step by step to the extent that design issues are masked. Record hesitation points, interaction errors, questions, completion times, and feedback, while protecting participant privacy.
 
-## 6. Đánh giá khả năng tiếp cận bằng cả công cụ và chuyên gia
+## 6. Evaluating accessibility with both tools and experts
 
-Kiểm thử khả năng tiếp cận (accessibility testing) cần kết hợp kiểm tra tự động, kiểm tra thủ công và đánh giá với công nghệ hỗ trợ hoặc người dùng có nhu cầu phù hợp.
+Accessibility testing needs to combine automated checks, manual checks, and evaluation with assistive technologies or users with relevant needs.
 
-Công cụ tự động có thể phát hiện một số vấn đề như thiếu thuộc tính, độ tương phản theo quy tắc, cấu trúc heading hoặc liên kết không hợp lệ. Nhưng công cụ khó đánh giá đầy đủ:
+Automated tools can detect certain issues such as missing attributes, rule-based color contrast, heading structure, or invalid links. However, tools struggle to fully evaluate:
 
-- Trình đọc màn hình có truyền đạt đúng ý nghĩa và thứ tự nội dung không.
-- Người dùng chỉ dùng bàn phím có tiếp cận được mọi chức năng và biết vị trí focus không.
-- Lỗi biểu mẫu có được liên kết với trường và được thông báo phù hợp không.
-- Nội dung, biểu tượng và hướng dẫn có dễ hiểu không.
-- Luồng thao tác có thể hoàn thành với công nghệ hỗ trợ trong tình huống thực tế không.
+- Whether a screen reader conveys the right meaning and content order.
+- Whether keyboard-only users can reach every function and know where focus is.
+- Whether form errors are associated with fields and announced appropriately.
+- Whether content, icons, and instructions are easy to understand.
+- Whether interaction flows can be completed with assistive technology in realistic situations.
 
-Chuyên gia khả năng tiếp cận cần xác định tiêu chuẩn áp dụng, mức độ nghiêm trọng và phương pháp kiểm tra. Khi phù hợp, người dùng công nghệ hỗ trợ nên tham gia đánh giá để cung cấp bằng chứng từ trải nghiệm thực. Không nên xem một báo cáo quét tự động sạch là bằng chứng đầy đủ rằng sản phẩm có thể tiếp cận.
+Accessibility experts need to determine applicable standards, severity levels, and testing methods. When appropriate, users of assistive technology should participate in evaluation to provide evidence from real experience. A clean automated scan report should not be treated as sufficient proof that a product is accessible.
 
-## 7. Diễn giải phát hiện và kết quả bất thường
+## 7. Interpreting findings and anomalous results
 
-Nhiều công cụ tạo ra cảnh báo cần được người có chuyên môn xác minh. Một cảnh báo bảo mật có thể không khai thác được trong cấu hình thực tế; một cảnh báo hiệu năng có thể do môi trường đo; một lỗi dữ liệu có thể bắt nguồn từ fixture sai thay vì sản phẩm.
+Many tools generate alerts that require verification by someone with domain expertise. A security alert may not be exploitable in the actual configuration; a performance alert may be caused by the measurement environment; a data error may stem from an incorrect fixture rather than the product.
 
-Con người cần tham gia để:
+Humans need to be involved to:
 
-1. Xác định điều kiện tạo ra cảnh báo.
-2. Kiểm tra phạm vi và khả năng tái hiện.
-3. Đối chiếu với kiến trúc, luồng dữ liệu và quyền thực tế.
-4. Phân biệt lỗi sản phẩm, lỗi môi trường, dữ liệu kiểm thử và cảnh báo sai.
-5. Đánh giá tác động và mức độ ưu tiên.
-6. Đề xuất cách khắc phục hoặc giảm thiểu.
-7. Xác định bằng chứng cần có để đóng phát hiện.
+1. Identify the conditions that triggered the alert.
+2. Verify scope and reproducibility.
+3. Cross-check against actual architecture, data flows, and permissions.
+4. Distinguish product defects, environment issues, test data issues, and false positives.
+5. Assess impact and priority.
+6. Propose remediation or mitigation.
+7. Define the evidence required to close the finding.
 
-Ví dụ, công cụ quét dependency báo một thư viện có lỗ hổng. Người có chuyên môn cần xác định phiên bản thực tế được đóng gói, thành phần có được sử dụng trong runtime không, đường gọi có thể tiếp cận không, cấu hình có biện pháp giảm thiểu nào và nghĩa vụ cập nhật ra sao. Công cụ cung cấp tín hiệu; người đánh giá xác định ý nghĩa của tín hiệu trong hệ thống.
+For example, a dependency scanner reports a vulnerable library. An expert needs to determine the actual packaged version, whether the component is used at runtime, whether the call path is reachable, what mitigations exist in configuration, and what update obligations apply. The tool provides a signal; the reviewer determines what that signal means in the system.
 
-Với kết quả hiệu năng, chuyên gia cần phân tích workload, warm-up, cache, nhiễu, phân vị và bottleneck trước khi kết luận. Một lần chạy có độ trễ cao không đủ để kết luận hệ thống không đạt nếu môi trường hoặc phương pháp đo không phù hợp.
+For performance results, an expert needs to analyze workload, warm-up, cache, noise, percentiles, and bottlenecks before drawing conclusions. A single high-latency run is not enough to conclude the system fails if the environment or measurement method is unsuitable.
 
-## 8. Đánh giá nội dung, quy tắc nghiệp vụ và ngữ cảnh
+## 8. Evaluating content, business rules, and context
 
-Một số lỗi không nằm ở cấu trúc dữ liệu mà ở ý nghĩa. Máy có thể xác minh phép tính theo công thức được cung cấp, nhưng người hiểu nghiệp vụ cần xác nhận công thức có đúng với chính sách và trường hợp thực tế hay không.
+Some defects lie not in data structure but in meaning. A machine can verify calculations against a given formula, but someone who understands the business domain must confirm whether the formula matches current policy and real-world cases.
 
-Công việc cần chuyên môn con người khi đánh giá:
+Work requires human expertise when evaluating:
 
-- Nội dung thông báo, hướng dẫn và bản dịch có đúng ngữ cảnh không.
-- Quy tắc nghiệp vụ có phản ánh chính sách hiện hành không.
-- Một ngoại lệ có hợp lệ với loại khách hàng hoặc giao dịch cụ thể không.
-- Cách trình bày dữ liệu có thể khiến người dùng hiểu sai không.
-- Kết quả do hệ thống đề xuất có phù hợp với tình huống và giới hạn đã xác định không.
-- Dữ liệu biên hoặc dữ liệu bất thường có ý nghĩa hợp lệ trong nghiệp vụ không.
+- Whether message copy, instructions, and translations fit the context.
+- Whether business rules reflect current policy.
+- Whether an exception is valid for a specific customer type or transaction.
+- Whether the way data is presented could cause users to misinterpret it.
+- Whether system-recommended results fit the situation and defined boundaries.
+- Whether boundary or unusual data has valid meaning in the business domain.
 
-Ví dụ, một hệ thống có thể tính đúng thuế theo công thức lập trình, nhưng công thức hoặc điều kiện áp dụng đã được diễn giải sai từ chính sách. Kiểm thử tự động sẽ xác nhận chương trình làm đúng điều đã viết; chuyên gia nghiệp vụ cần xác nhận điều đó có đúng với quy tắc cần thực hiện hay không.
+For example, a system may calculate tax accurately according to the programmed formula, yet the formula or applicability conditions were misinterpreted from policy. Automated tests will confirm the program does what was written; a business specialist must confirm whether that matches the rule that should be implemented.
 
-Khi dùng dữ liệu thực tế, người đánh giá cần bảo vệ thông tin nhạy cảm và chỉ truy cập phần cần thiết. Mọi quyết định ngoại lệ phải được ghi nhận cùng căn cứ và thẩm quyền.
+When using real data, evaluators must protect sensitive information and access only what is necessary. Any exception decision must be recorded with its rationale and authority.
 
-## 9. Xác định các điểm cần người phê duyệt
+## 9. Identifying points that require human approval
 
-Một số quyết định không nên được tự động hóa hoàn toàn vì liên quan đến trách nhiệm, mức chấp nhận rủi ro hoặc cam kết với người dùng.
+Some decisions should not be fully automated because they involve accountability, risk appetite, or commitments to users.
 
-Ví dụ:
+Examples:
 
-- Chấp nhận lỗi còn mở trước phát hành.
-- Miễn trừ một quy tắc phân tích hoặc kiểm soát bảo mật.
-- Xác nhận một tiêu chí nghiệm thu định tính.
-- Quyết định dừng hoặc tiếp tục triển khai khi có tín hiệu bất thường.
-- Chấp nhận một giới hạn tương thích hoặc khả năng tiếp cận.
-- Quyết định xử lý dữ liệu hoặc sự cố có tác động đến khách hàng.
-- Phê duyệt phạm vi và kết quả kiểm thử bảo mật chuyên sâu.
+- Accepting open defects prior to release.
+- Waiving an analysis rule or security control.
+- Confirming a qualitative acceptance criterion.
+- Deciding to halt or continue deployment when anomalous signals appear.
+- Accepting a compatibility or accessibility limitation.
+- Deciding how to handle a data issue or incident impacting customers.
+- Approving the scope and results of specialized security testing.
 
-Công cụ có thể tổng hợp dữ liệu và đề xuất trạng thái theo quy tắc. Người có thẩm quyền vẫn cần xem xét bằng chứng, giới hạn và hậu quả trước khi quyết định. Cần phân biệt người thực hiện kiểm thử, người sở hữu rủi ro và người phê duyệt; trong một số trường hợp, các vai trò nên độc lập.
+Tools can aggregate data and propose a status based on rules. An authorized person still needs to review evidence, limitations, and consequences before deciding. Distinguish between the person executing tests, the risk owner, and the approver; in some cases, these roles should be independent.
 
-## 10. Kết hợp tự động hóa với nhận định của con người
+## 10. Combining automation with human judgment
 
-Cách tổ chức hiệu quả thường chia hoạt động thành các phần:
+An effective organization typically divides activities into parts:
 
-- Tự động thu thập dữ liệu, chạy phép kiểm tra lặp lại và phát hiện sai lệch có quy tắc rõ.
-- Con người xem xét các phát hiện có ngữ cảnh, điều tra bất thường và khám phá tình huống mới.
-- Người có thẩm quyền đưa ra quyết định đối với rủi ro, ngoại lệ và nghiệm thu.
-- Kết quả có giá trị được chuyển thành quy tắc, test case hoặc hướng dẫn để giảm công việc lặp lại trong tương lai.
+- Automatically collect data, run repeatable checks, and detect rule-based deviations.
+- Humans review contextual findings, investigate anomalies, and explore new scenarios.
+- Authorized owners make decisions on risks, exceptions, and acceptance.
+- Valuable outcomes are converted into rules, test cases, or guidelines to reduce future repetitive work.
 
-Một luồng phối hợp có thể là:
+A coordination flow might look like:
 
-1. Pipeline chạy test và công cụ phân tích.
-2. Hệ thống gom nhóm kết quả, loại trùng và gắn phiên bản.
-3. Người kiểm thử triage các phát hiện cần diễn giải.
-4. Chuyên gia phù hợp xác minh các vấn đề thuộc lĩnh vực của họ.
-5. Chủ sở hữu sản phẩm hoặc rủi ro quyết định khi cần chấp nhận ngoại lệ.
-6. Nhóm bổ sung kiểm tra tự động cho hành vi ổn định đã được xác nhận.
-7. Các trường hợp cần khám phá hoặc đánh giá định tính tiếp tục được đưa vào kế hoạch thủ công.
+1. Pipeline runs tests and analysis tools.
+2. System groups results, deduplicates them, and tags the version.
+3. Testers triage findings that require interpretation.
+4. Appropriate specialists verify issues in their respective domains.
+5. Product or risk owners decide when exceptions need to be accepted.
+6. The team adds automated checks for confirmed stable behaviors.
+7. Cases requiring exploration or qualitative evaluation continue to be scheduled manually.
 
-Sơ đồ sau thể hiện cách phân chia:
+The following diagram illustrates this division:
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu, thay đổi hoặc tín hiệu chất lượng"] --> B["Tự động chạy kiểm tra có kết quả rõ"]
-    B --> C["Tổng hợp kết quả và phát hiện bất thường"]
-    C --> D{"Có cần ngữ cảnh hoặc nhận định?"}
-    D -->|Không| E["Áp dụng quy tắc xử lý đã duyệt"]
-    D -->|Có| F["Người kiểm thử / chuyên gia xem xét"]
-    F --> G{"Cần quyết định có thẩm quyền?"}
-    G -->|Có| H["Chủ sở hữu rủi ro / sản phẩm quyết định"]
-    G -->|Không| I["Ghi kết luận và hành động"]
+    A["Requirement, change, or quality signal"] --> B["Automate checks with clear outcomes"]
+    B --> C["Aggregate results and detect anomalies"]
+    C --> D{"Context or judgment needed?"}
+    D -->|No| E["Apply approved handling rules"]
+    D -->|Yes| F["Tester / specialist reviews"]
+    F --> G{"Authoritative decision needed?"}
+    G -->|Yes| H["Risk / product owner decides"]
+    G -->|No| I["Record conclusion and action"]
     H --> I
-    E --> J["Lưu bằng chứng và cập nhật kiểm soát"]
+    E --> J["Save evidence and update controls"]
     I --> J
-    J --> K["Chuyển trường hợp lặp lại thành kiểm tra phù hợp"]
+    J --> K["Convert repeatable cases into appropriate checks"]
 ~~~
 
-## 11. Chuẩn bị công việc cần nhận định để có kết quả nhất quán
+## 11. Preparing judgment-based work for consistent results
 
-Nhận định của con người có thể khác nhau giữa người đánh giá. Có thể cải thiện tính nhất quán bằng cách chuẩn bị tiêu chí, hướng dẫn và bằng chứng.
+Human judgment can vary across reviewers. Consistency can be improved by preparing criteria, guidelines, and evidence.
 
-Một hoạt động đánh giá nên xác định:
+An evaluation activity should define:
 
-- Mục tiêu và câu hỏi cần trả lời.
-- Phạm vi, đối tượng và điều kiện.
-- Tiêu chí hoặc rubric đánh giá.
-- Chuyên môn và vai trò của người tham gia.
-- Dữ liệu, môi trường và công cụ hỗ trợ.
-- Cách ghi nhận quan sát và kết luận.
-- Cách xử lý khi người đánh giá bất đồng.
-- Người có quyền xác nhận hoặc phê duyệt.
+- Goal and questions to be answered.
+- Scope, target subjects, and conditions.
+- Evaluation criteria or rubric.
+- Expertise and roles of participants.
+- Data, environment, and supporting tools.
+- How observations and conclusions are recorded.
+- How disagreements between reviewers are handled.
+- Who has authority to confirm or approve.
 
-Với đánh giá định tính, rubric nên mô tả các mức bằng ví dụ cụ thể. Chẳng hạn, thay vì chỉ chấm “dễ sử dụng: 4/5”, ghi nhiệm vụ nào được thực hiện, người dùng gặp trở ngại ở đâu, mức trợ giúp cần thiết và lý do đánh giá.
+For qualitative evaluations, a rubric should describe levels using concrete examples. For instance, rather than merely scoring “usability: 4/5”, record which task was performed, where users encountered obstacles, what level of assistance was needed, and the rationale for the rating.
 
-Với kiểm thử thăm dò, dùng charter và ghi chú phiên làm việc để người khác hiểu đã khám phá điều gì. Với triage bảo mật, dùng quy trình xác minh để các phát hiện cùng loại được đánh giá theo cách tương tự.
+For exploratory testing, use charters and session notes so others understand what was explored. For security triage, use a verification procedure so findings of the same type are evaluated consistently.
 
-Khi hai chuyên gia bất đồng, ghi lại bằng chứng và giả định khác nhau, xác định người có thẩm quyền phân xử hoặc thực hiện kiểm tra bổ sung. Không nên giải quyết bất đồng chỉ bằng cách lấy trung bình các điểm số nếu bản chất tiêu chí cần một kết luận có căn cứ.
+When two experts disagree, record the differing evidence and assumptions, identify the person authorized to arbitrate, or perform additional checks. Disagreements should not be resolved simply by averaging scores when the nature of the criteria requires a grounded conclusion.
 
-## 12. Quản lý thiên lệch và giới hạn trong nhận định
+## 12. Managing bias and limitations in judgment
 
-Nhận định của con người có giá trị nhưng cũng có thể chịu ảnh hưởng của thiên lệch, kinh nghiệm và điều kiện quan sát.
+Human judgment is valuable, but it can also be influenced by bias, prior experience, and observation conditions.
 
-Một số rủi ro thường gặp:
+Common risks include:
 
-- **Thiên lệch xác nhận:** chỉ tìm bằng chứng ủng hộ giả thuyết ban đầu.
-- **Thiên lệch quen thuộc:** đánh giá luồng theo cách người phát triển đã quen dùng, không theo người dùng mới.
-- **Thiên lệch gần đây:** coi lỗi mới gặp là phổ biến hơn thực tế.
-- **Thiên lệch chuyên môn:** quá tập trung vào một lĩnh vực và bỏ qua tác động liên ngành.
-- **Hiệu ứng người quan sát:** người tham gia thay đổi hành vi khi biết mình đang được đánh giá.
-- **Mệt mỏi và áp lực thời gian:** làm giảm khả năng chú ý và bỏ sót tín hiệu.
+- **Confirmation bias:** only looking for evidence that supports an initial hypothesis.
+- **Familiarity bias:** evaluating a flow the way developers are used to using it rather than as a new user would.
+- **Recency bias:** treating a newly encountered defect as more common than it actually is.
+- **Specialization bias:** focusing too heavily on one discipline and overlooking cross-cutting impacts.
+- **Observer effect:** participants changing their behavior when they know they are being evaluated.
+- **Fatigue and time pressure:** reducing attention and causing signals to be missed.
 
-Có thể giảm ảnh hưởng bằng cách:
+Impact can be reduced by:
 
-- Đặt câu hỏi và giả thuyết trước khi kiểm tra.
-- Dùng tiêu chí đánh giá thống nhất.
-- Mời người có góc nhìn khác hoặc người dùng mục tiêu tham gia.
-- Ghi lại quan sát thô trước khi đưa ra kết luận.
-- Tách bằng chứng khỏi diễn giải.
-- Dùng người đánh giá thứ hai với vấn đề rủi ro cao.
-- Thực hiện phiên kiểm tra trong điều kiện phù hợp và có thời gian nghỉ.
-- Xem xét dữ liệu lịch sử thay vì dựa vào một trải nghiệm riêng lẻ.
+- Defining questions and hypotheses before testing.
+- Using consistent evaluation criteria.
+- Inviting people with different perspectives or target users to participate.
+- Recording raw observations before drawing conclusions.
+- Separating evidence from interpretation.
+- Using a second reviewer for high-risk issues.
+- Running testing sessions under suitable conditions with breaks.
+- Reviewing historical data rather than relying on a single isolated experience.
 
-Không nên che giấu bất đồng hoặc mức độ không chắc chắn. Báo cáo cần thể hiện điều gì đã quan sát, điều gì được suy luận và điều gì vẫn cần xác minh.
+Disagreements or uncertainty levels should not be hidden. Reports should show what was observed, what was inferred, and what still needs verification.
 
-## 13. Ghi nhận bằng chứng cho công việc có nhận định
+## 13. Recording evidence for judgment-based work
 
-Bằng chứng của hoạt động cần nhận định không nhất thiết là pass/fail. Nó có thể gồm quan sát, ghi chú, video, log, phản hồi người dùng, kết quả đánh giá chuyên gia hoặc biên bản quyết định.
+Evidence for activities requiring judgment is not necessarily pass/fail. It may include observations, notes, videos, logs, user feedback, expert review results, or decision records.
 
-Một hồ sơ nên ghi:
+A record should capture:
 
-| Nội dung | Điều cần lưu |
+| Item | What to record |
 |---|---|
-| Mục tiêu | Câu hỏi hoặc rủi ro được đánh giá |
-| Phạm vi | Tính năng, phiên bản, vai trò, môi trường và giới hạn |
-| Người tham gia | Vai trò, chuyên môn hoặc nhóm người dùng; chỉ lưu thông tin cá nhân cần thiết |
-| Phương pháp | Charter, nhiệm vụ, rubric, công cụ hoặc quy trình |
-| Quan sát | Hành vi, lỗi, trở ngại và dữ liệu thực tế |
-| Diễn giải | Ý nghĩa, tác động, giả định và mức độ tin cậy |
-| Kết luận | Đạt, không đạt, cần điều tra hoặc chưa đủ bằng chứng |
-| Hành động | Người phụ trách, thời hạn và cách xác minh |
-| Phê duyệt | Người có thẩm quyền và quyết định khi cần |
+| Goal | Question or risk evaluated |
+| Scope | Feature, version, role, environment, and boundaries |
+| Participants | Role, expertise, or user group; store only necessary personal data |
+| Method | Charter, tasks, rubric, tools, or procedure |
+| Observations | Behavior, errors, obstacles, and actual data |
+| Interpretation | Meaning, impact, assumptions, and confidence level |
+| Conclusion | Pass, fail, needs investigation, or insufficient evidence |
+| Actions | Owner, deadline, and verification method |
+| Approval | Authorized person and decision when needed |
 
-Không ghi lại dữ liệu nhạy cảm của người tham gia nếu không cần thiết. Video hoặc bản ghi phiên sử dụng cần có thông báo, quyền truy cập, thời hạn lưu và cách xóa phù hợp.
+Do not record sensitive participant data if unnecessary. Videos or session recordings must have appropriate notice, access controls, retention periods, and deletion procedures.
 
-Khi một phát hiện được xác nhận và có thể lặp lại, hãy chuyển nó thành test case, quy tắc kiểm tra hoặc tiêu chí chấp nhận nếu phù hợp. Giữ liên kết đến bằng chứng khám phá ban đầu để không mất bối cảnh.
+When a finding is confirmed and repeatable, convert it into a test case, check rule, or acceptance criterion if appropriate. Keep a link to the original exploratory evidence so context is not lost.
 
-## 14. Ví dụ: xác định phần việc cần nhận định trong luồng thanh toán
+## 14. Example: identifying work requiring judgment in a checkout flow
 
-Giả sử một nhóm phát triển luồng thanh toán mới. Nhóm có unit test cho công thức, integration test cho API và end-to-end test cho hành trình chính. Tuy vậy, vẫn còn những câu hỏi cần con người đánh giá.
+Suppose a team is developing a new checkout flow. The team has unit tests for formulas, integration tests for APIs, and end-to-end tests for the main journey. Even so, questions remain that require human evaluation.
 
-| Công việc | Phần có thể tự động | Phần cần nhận định của con người |
+| Task | Part that can be automated | Part requiring human judgment |
 |---|---|---|
-| Tính tổng tiền | Kiểm tra công thức, giá trị biên, đơn vị và quy tắc làm tròn đã xác định | Chuyên gia nghiệp vụ xác nhận chính sách tính phí và trường hợp ngoại lệ |
-| Xử lý timeout | Mô phỏng timeout, retry, callback lặp và xác minh idempotency | Người kiểm thử đánh giá thông báo trạng thái có khiến người dùng gửi lại gây rủi ro không |
-| Phân quyền hoàn tiền | Chạy kiểm tra vai trò, API và truy cập chéo tenant | Chuyên gia bảo mật đánh giá mô hình quyền và mức tác động của đường truy cập bất thường |
-| Trải nghiệm thanh toán | Kiểm tra phần tử, trạng thái, điều hướng và lỗi có quy tắc | Người dùng đại diện đánh giá mức dễ hiểu, niềm tin và khả năng phục hồi khi thao tác sai |
-| Phát hiện giao dịch bất thường | Cảnh báo theo ngưỡng và quy tắc đã định | Chuyên gia phân tích xác minh cảnh báo, bối cảnh giao dịch và mức độ cần điều tra |
-| Quyết định phát hành | Tổng hợp kết quả test và các ngưỡng đã thống nhất | Chủ sở hữu sản phẩm và rủi ro quyết định xử lý khoảng trống hoặc ngoại lệ |
+| Total price calculation | Verify defined formulas, boundary values, units, and rounding rules | Business specialist confirms fee policy and exception cases |
+| Timeout handling | Simulate timeouts, retries, duplicate callbacks, and verify idempotency | Tester evaluates whether status messages cause risky resubmissions by users |
+| Refund authorization | Check roles, APIs, and cross-tenant access | Security specialist evaluates permission model and impact of unusual access paths |
+| Checkout experience | Verify elements, states, navigation, and rule-based errors | Representative users evaluate understandability, trust, and recovery after mistakes |
+| Anomalous transaction detection | Alert based on defined thresholds and rules | Analyst verifies alerts, transaction context, and need for investigation |
+| Release decision | Aggregate test results and agreed thresholds | Product and risk owners decide how to handle gaps or exceptions |
 
-Trong phiên kiểm thử thăm dò, người kiểm thử có thể thử bắt đầu thanh toán, chuyển sang ứng dụng khác, quay lại sau khi phiên hết hạn, làm mới trang hoặc đổi phương thức thanh toán. Khi thấy thông báo “đang xử lý” nhưng không rõ giao dịch đã được gửi chưa, người kiểm thử ghi nhận vấn đề về khả năng hiểu trạng thái và đề xuất kiểm tra bổ sung.
+During an exploratory testing session, a tester may try starting checkout, switching to another app, returning after session expiration, refreshing the page, or changing the payment method. Upon seeing a “processing” message without knowing whether the transaction was submitted, the tester records a status comprehension issue and proposes additional checks.
 
-Nhóm sau đó có thể tự động hóa xác minh trạng thái giao dịch và chống trùng lặp. Tuy nhiên, việc thông báo có dễ hiểu với người dùng hay không vẫn cần đánh giá bằng nhiệm vụ và phản hồi phù hợp. Cuối cùng, chủ sở hữu sản phẩm xem xét bằng chứng và quyết định liệu tiêu chí trải nghiệm đã được đáp ứng hay cần cải thiện.
+The team can then automate transaction status verification and deduplication. However, whether the message is understandable to users still needs evaluation through appropriate tasks and feedback. Finally, the product owner reviews the evidence and decides whether experience criteria are met or need improvement.
 
-## 15. Quy trình xác định và quản lý công việc cần nhận định
+## 15. Process for identifying and managing judgment-based work
 
-Có thể áp dụng quy trình sau khi xây dựng chiến lược:
+The following process can be applied when building the strategy:
 
-1. **Liệt kê công việc cần kiểm tra:** bắt đầu từ yêu cầu, rủi ro, thay đổi và câu hỏi chất lượng.
-2. **Xác định kết quả mong đợi:** xem kết quả có thể mô tả bằng quy tắc rõ ràng hay cần diễn giải.
-3. **Phân tách thực thi, diễn giải và quyết định:** xác định phần nào tự động hóa được và phần nào cần người tham gia.
-4. **Chỉ định chuyên môn:** chọn người hiểu nghiệp vụ, bảo mật, hiệu năng, khả năng tiếp cận hoặc trải nghiệm phù hợp.
-5. **Chuẩn bị phương pháp:** định nghĩa charter, rubric, môi trường, dữ liệu và bằng chứng.
-6. **Thực hiện và ghi nhận:** lưu quan sát, kết quả, giả định và giới hạn.
-7. **Triage và quyết định:** xác minh phát hiện, phân loại rủi ro và giao hành động.
-8. **Chuyển kết quả lặp lại thành kiểm tra phù hợp:** bổ sung test tự động hoặc hướng dẫn chuẩn khi hành vi đã rõ.
-9. **Rà soát hiệu quả:** đánh giá chất lượng phát hiện, độ nhất quán, chi phí và khoảng trống còn lại.
+1. **List work to test:** start from requirements, risks, changes, and quality questions.
+2. **Determine expected outcomes:** check whether outcomes can be described by clear rules or require interpretation.
+3. **Separate execution, interpretation, and decision:** identify which parts can be automated and which require human involvement.
+4. **Assign expertise:** select people with appropriate domain, security, performance, accessibility, or UX understanding.
+5. **Prepare methods:** define charters, rubrics, environments, data, and evidence.
+6. **Execute and record:** capture observations, results, assumptions, and limitations.
+7. **Triage and decide:** verify findings, classify risk, and assign actions.
+8. **Convert repeatable outcomes into appropriate checks:** add automated tests or standard guidelines once behavior is clear.
+9. **Review effectiveness:** evaluate finding quality, consistency, cost, and remaining gaps.
 
-## 16. Checklist xác định công việc cần nhận định của con người
+## 16. Checklist for identifying work requiring human judgment
 
-Trước khi chốt cách tổ chức kiểm thử, hãy kiểm tra:
+Before finalizing how testing is organized, check:
 
-- Kết quả mong đợi có thể diễn đạt thành quy tắc pass/fail rõ ràng không?
-- Công việc có phụ thuộc ngữ cảnh, ý nghĩa, trải nghiệm hoặc hậu quả nghiệp vụ không?
-- Có những tình huống chưa biết cần khám phá không?
-- Công cụ có thể thực thi lặp lại phần nào và tạo bằng chứng gì?
-- Ai cần diễn giải cảnh báo, dữ liệu bất thường hoặc kết quả định tính?
-- Có quyết định nào cần chủ sở hữu sản phẩm, rủi ro hoặc chuyên gia phê duyệt không?
-- Người tham gia có đủ chuyên môn và hiểu phạm vi không?
-- Phương pháp, rubric và charter có giúp kết quả nhất quán không?
-- Bằng chứng có tách biệt quan sát, diễn giải và quyết định không?
-- Thiên lệch, giới hạn mẫu và mức không chắc chắn đã được ghi nhận chưa?
-- Phát hiện lặp lại có được chuyển thành test case hoặc kiểm soát phù hợp không?
-- Quyền riêng tư và dữ liệu của người tham gia có được bảo vệ không?
+- Can expected outcomes be expressed as clear pass/fail rules?
+- Does the work depend on context, meaning, user experience, or business consequences?
+- Are there unknown scenarios that need to be explored?
+- Which parts can tools execute repeatedly and what evidence do they produce?
+- Who needs to interpret alerts, anomalous data, or qualitative results?
+- Are there decisions requiring product owner, risk owner, or expert approval?
+- Do participants have sufficient expertise and understand the scope?
+- Do methods, rubrics, and charters help produce consistent results?
+- Does evidence separate observations, interpretations, and decisions?
+- Have biases, sample limitations, and uncertainty levels been recorded?
+- Are repeatable findings converted into appropriate test cases or controls?
+- Are participant privacy and data protected?
 
-Sơ đồ dưới đây tóm tắt cách quyết định phần việc cần nhận định:
+The diagram below summarizes how to decide which work requires judgment:
 
 ~~~mermaid
 flowchart TD
-    A["Công việc kiểm thử hoặc tín hiệu chất lượng"] --> B["Xác định kết quả mong đợi"]
-    B --> C{"Có quy tắc rõ và lặp lại được?"}
-    C -->|Có| D["Tự động hóa thực thi và kiểm tra"]
-    C -->|Không| E["Xác định ngữ cảnh và chuyên môn cần thiết"]
-    E --> F["Con người khám phá hoặc diễn giải"]
-    D --> G["Xem xét bất thường và giới hạn"]
+    A["Testing task or quality signal"] --> B["Determine expected outcome"]
+    B --> C{"Clear rules and repeatable?"}
+    C -->|Yes| D["Automate execution and checks"]
+    C -->|No| E["Identify needed context and expertise"]
+    E --> F["Human explores or interprets"]
+    D --> G["Review anomalies and limitations"]
     F --> G
-    G --> H{"Cần quyết định có thẩm quyền?"}
-    H -->|Có| I["Chủ sở hữu / chuyên gia quyết định"]
-    H -->|Không| J["Ghi kết luận và hành động"]
+    G --> H{"Authoritative decision needed?"}
+    H -->|Yes| I["Owner / specialist decides"]
+    H -->|No| J["Record conclusion and action"]
     I --> J
-    J --> K["Lưu bằng chứng và cải thiện kiểm tra"]
+    J --> K["Save evidence and improve checks"]
 ~~~
 
-Nhận định của con người có giá trị nhất ở nơi kết quả phụ thuộc ngữ cảnh, cần khám phá điều chưa biết hoặc đòi hỏi cân nhắc hậu quả. Tự động hóa vẫn nên đảm nhiệm phần thực thi lặp lại và kiểm tra có quy tắc rõ. Khi phân tách đúng thực thi, diễn giải và quyết định, nhóm vừa giữ được tốc độ phản hồi vừa bảo đảm các kết luận quan trọng có chuyên môn, bằng chứng và trách nhiệm phù hợp.
-
+Human judgment is most valuable where outcomes depend on context, unknowns must be explored, or consequences must be weighed. Automation should still handle repeatable execution and checks with clear rules. By properly separating execution, interpretation, and decision, the team maintains fast feedback while ensuring important conclusions have appropriate expertise, evidence, and accountability.

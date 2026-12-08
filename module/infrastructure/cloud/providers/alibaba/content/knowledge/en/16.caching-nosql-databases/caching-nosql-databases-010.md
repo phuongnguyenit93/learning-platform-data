@@ -1,75 +1,75 @@
-# Alibaba Cloud Elasticsearch và thiết kế chỉ mục tìm kiếm
+# Alibaba Cloud Elasticsearch and Search Index Design
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud: quản trị tài khoản/RAM, VPC, ECS và OSS, cơ sở dữ liệu, container, serverless, tích hợp sự kiện, theo dõi hiệu năng, bảo mật và chi phí. Bài thuộc chương **Cache và cơ sở dữ liệu NoSQL** này giới thiệu **Alibaba Cloud Elasticsearch (ES)** như một **search and analytics engine được quản lý**, nhấn mạnh kỹ năng **thiết kế chỉ mục tìm kiếm (search index design)** chứ không chỉ biết gõ câu truy vấn.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate applications on Alibaba Cloud: IAM/RAM administration, VPC, ECS and OSS, databases, containers, serverless, event integration, observability, security, and cost control. This lesson in the **Caching and NoSQL Databases** chapter introduces **Alibaba Cloud Elasticsearch (ES)** as a **managed search and analytics engine**, emphasizing **search index design** rather than merely typing queries.
 
-Bài toán xuyên suốt: một nền tảng học trực tuyến lưu **khóa học, giảng viên, giá, trạng thái xuất bản và đăng ký học** trong **ApsaraDB RDS**. Người học muốn tìm “lập trình Java”, lọc danh mục, sắp xếp theo ngày/rating, autocomplete và xem số khóa học theo từng cấp độ. Nếu dùng `LIKE '%java%'` trên nhiều bảng SQL với hàng triệu bản ghi, truy vấn có thể tốn I/O và khó xếp hạng độ liên quan. Elasticsearch sử dụng **inverted index** cho tìm kiếm toàn văn, kết hợp **keyword/numeric/date/geo fields**, filter và aggregation để phục vụ những yêu cầu đó.
+Running scenario: an online learning platform stores **courses, instructors, prices, publication states, and enrollments** in **ApsaraDB RDS**. Learners want to search for "Java programming," filter categories, sort by date/rating, use autocomplete, and see course counts per skill level. Running `LIKE '%java%'` across joined SQL tables with millions of rows burns I/O and cannot rank relevance well. Elasticsearch uses an **inverted index** for full-text search alongside **keyword/numeric/date/geo fields**, filters, and aggregations to serve these queries efficiently.
 
-**Quy tắc trọng tâm:** RDS vẫn là **nguồn sự thật cho giao dịch**, còn Elasticsearch thường là **bản chiếu (search projection) có thể tái xây dựng**. Dữ liệu được đồng bộ qua DTS/CDC hoặc một pipeline đáng tin cậy; search index có thể trễ so với transaction vừa commit. Thiết kế đúng mapping/analyzer/shard/alias và vòng đời dữ liệu sẽ tác động trực tiếp đến **tính đúng của kết quả, độ trễ p95, khả năng mở rộng và chi phí**.
+**Core rule:** RDS remains the **transactional source of truth**, while Elasticsearch is typically a **rebuildable search projection**. Data syncs via DTS/CDC or a reliable pipeline; search indexes can lag behind freshly committed transactions. Proper mapping/analyzer/shard/alias design and data lifecycles directly govern **result accuracy, p95 latency, scalability, and cost**.
 
-> **Phạm vi:** các ví dụ REST DSL bên dưới sử dụng những API phổ biến ở Elasticsearch **7.x/8.x** trên Alibaba Cloud. Tài liệu sản phẩm cập nhật **2026** phân biệt Standard Edition, các Enhanced Editions và AI Engine Edition; **không mặc định** mọi plugin, analyzer, ILM API hay vector feature có ở tất cả phiên bản/edition/Region. Trước khi áp dụng, kiểm tra phiên bản **thực sự được Console cung cấp** và tính tương thích của REST client/SDK.
+> **Scope:** REST DSL examples below use APIs common across Elasticsearch **7.x/8.x** on Alibaba Cloud. **2026** product docs distinguish Standard Edition, Enhanced Editions, and AI Engine Edition; **never assume** every plugin, analyzer, ILM API, or vector feature exists in all versions, editions, or Regions. Always check the **exact version offered in Console** and REST client/SDK compatibility before adopting.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **Elasticsearch, RDS, Redis/Tair, OpenSearch và OSS**, giải thích vì sao ES không phải primary transactional database.
-2. Mô tả quan hệ **cluster → node → index → primary shard/replica → document → field/mapping/analyzer**.
-3. Chọn **Alibaba Cloud Elasticsearch edition/version**, Region/VPC, data nodes, Kibana access và security theo workload.
-4. Thiết kế **mapping** với `text`, `keyword`, numeric, `date`, `geo_point`, `object`, `nested`; kiểm soát **dynamic mapping explosion**.
-5. Thiết lập **analysis chain** gồm character filter, tokenizer và token filters; phân biệt index-time và search-time analyzer, nhất là với tiếng Việt.
-6. Viết Search DSL: `match`/`multi_match`/`term`, `bool.filter/must/should`, `range`, `sort`, `aggregations` và phân trang `search_after`.
-7. Tính **primary shards, replica count, dung lượng/indexing overhead**, biết khi nào nên đặt 1 shard và khi nào cần nhiều shards.
-8. Sử dụng **index template, aliases, reindex, rollover/ILM** theo edition có hỗ trợ để thay mapping và quản lý retention.
-9. Thiết kế ingest từ **RDS MySQL → DTS/CDC → ES** với stable document ID, upsert/delete, ordering, backfill và reconciliation.
-10. Vận hành quyền **RAM + X-Pack RBAC**, whitelist, private endpoint, TLS, snapshot và alert cho `green/yellow/red`.
-11. Thực hành tạo index, nạp tài liệu mẫu, tìm kiếm, aggregation, so sánh analyzer, quan sát shard/health và xóa tài nguyên lab an toàn.
-12. Giải thích đánh đổi giữa độ liên quan, chính xác lọc tenant, tốc độ index/search, khả năng chịu lỗi và tổng chi phí cluster.
+1. Distinguish **Elasticsearch, RDS, Redis/Tair, OpenSearch, and OSS**, explaining why ES is not a primary transactional database.
+2. Describe the hierarchy **cluster → node → index → primary shard/replica → document → field/mapping/analyzer**.
+3. Choose **Alibaba Cloud Elasticsearch edition/version**, Region/VPC, data nodes, Kibana access, and security per workload.
+4. Design **mappings** with `text`, `keyword`, numerics, `date`, `geo_point`, `object`, and `nested`; prevent **dynamic mapping explosions**.
+5. Configure **analysis chains** (character filters, tokenizers, token filters); distinguish index-time vs. search-time analyzers, especially for Vietnamese.
+6. Write Search DSL: `match`/`multi_match`/`term`, `bool.filter/must/should`, `range`, `sort`, `aggregations`, and `search_after` pagination.
+7. Size **primary shards, replica counts, storage/indexing overhead**, knowing when 1 shard suffices vs. needing multiple shards.
+8. Use **index templates, aliases, reindexing, and rollover/ILM** (where supported by edition) to evolve mappings and manage retention.
+9. Design ingestion from **RDS MySQL → DTS/CDC → ES** with stable document IDs, upserts/deletes, ordering, backfills, and reconciliation.
+10. Manage **RAM + X-Pack RBAC**, whitelists, private endpoints, TLS, snapshots, and `green/yellow/red` alerts.
+11. Practice creating indexes, bulk-loading sample documents, searching, aggregating, comparing analyzers, inspecting shard health, and cleaning up lab resources safely.
+12. Explain trade-offs across relevance, strict tenant filtering, index/search speed, fault tolerance, and total cluster cost.
 
-## 2. Elasticsearch giải quyết vấn đề gì trong hệ sinh thái Alibaba Cloud?
+## 2. What Problems Does Elasticsearch Solve in Alibaba Cloud?
 
-### 2.1. Tìm kiếm khác giao dịch và cache
+### 2.1. Search Differs from Transactions and Caching
 
-| Dịch vụ | Mô hình dữ liệu và mục tiêu | Ví dụ trên nền tảng học tập | Điều **không nên** kỳ vọng |
+| Service | Data Model & Goal | Learning Platform Example | What You **Should Not** Expect |
 | --- | --- | --- | --- |
-| **ApsaraDB RDS** | SQL, giao dịch ACID, quan hệ và dữ liệu gốc | Ghi danh, thanh toán, thay đổi giá/khóa học | Ranking full-text đa trường phức tạp là mục tiêu chính |
-| **Alibaba Cloud Elasticsearch** | Tìm kiếm toàn văn/structured filter, aggregations, relevance | Tìm khóa học và gợi ý theo chủ đề, lọc rating/category | Thay thế RDS cho tất cả transaction và tính nhất quán ngay lập tức |
-| **Tair/Redis-compatible cache** | Key-value, latency thấp, TTL, ephemeral cache | Cache kết quả/API, rate-limit counters | Full-text inverted-index search như ES |
-| **OSS** | Object storage cho ảnh, video, tệp lớn | Lưu thumbnail, video bài giảng và tài liệu | Truy vấn full-text theo nội dung object mà không có pipeline index |
-| **OpenSearch** | Nền tảng tìm kiếm/đề xuất khác của Alibaba Cloud | Các use case search/ranking riêng | Không phải cùng API/đơn giá/behavior với Elasticsearch |
-| **Simple Log Service (SLS)** | Thu thập, lưu và truy vấn log/observability | Log truy cập API và audit | Mọi loại search application đều nên tự chuyển sang SLS |
+| **ApsaraDB RDS** | SQL, ACID transactions, relations, source data | Enrollments, payments, course/price edits | Complex multi-field full-text relevance ranking |
+| **Alibaba Cloud Elasticsearch** | Full-text/structured filters, aggregations, relevance | Course search, topic suggestions, rating/category facets | Replacing RDS for all transactions and instant consistency |
+| **Tair/Redis-compatible cache** | Key-value, low latency, TTL, ephemeral cache | API/result caching, rate-limit counters | Full-text inverted-index search like ES |
+| **OSS** | Object storage for images, videos, large files | Course thumbnails, lecture videos, PDFs | Full-text queries over object contents without an indexing pipeline |
+| **OpenSearch** | Alibaba Cloud's separate search/recommendation platform | Specialized search/ranking use cases | Identical API, pricing, or behavior to Elasticsearch |
+| **Simple Log Service (SLS)** | Log collection, storage, and observability queries | API access logs and audit trails | Migrating every app search experience onto SLS |
 
-**Elasticsearch không phải cache thay thế Redis/Tair**: ES lưu index bền hơn một ephemeral cache thông thường, nhưng kết quả search có **near-real-time visibility**, replication, refresh và shard consistency riêng. Ngược lại, Redis/Tair không tự biết tokenize văn bản và ranking BM25.
+**Elasticsearch is not a drop-in cache replacing Redis/Tair**: ES persists indexes more durably than ephemeral caches, yet search visibility obeys **near-real-time refresh**, replication, and shard consistency rules. Conversely, Redis/Tair cannot natively tokenize text and score BM25 relevance.
 
-### 2.2. Kiến trúc tham chiếu: RDS giữ dữ liệu, ES phục vụ search
+### 2.2. Reference Architecture: RDS Holds Truth, ES Serves Search
 
 ~~~mermaid
 flowchart LR
-  U["Web / Mobile"] --> API["Spring Boot API trên ECS/ACK"]
-  API -->|"Giao dịch"| RDS["ApsaraDB RDS: source of truth"]
-  API -->|"Tìm kiếm HTTP/REST"| ES["Alibaba Cloud Elasticsearch"]
+  U["Web / Mobile"] --> API["Spring Boot API on ECS/ACK"]
+  API -->|"Transactions"| RDS["ApsaraDB RDS: source of truth"]
+  API -->|"HTTP/REST Search"| ES["Alibaba Cloud Elasticsearch"]
   RDS -->|"DTS CDC / outbox / pipeline"| SYNC["Indexer + transform + dedupe"]
   SYNC --> ES
   ES --> RESULT["IDs + score + facets"]
   RESULT --> API
-  API -->|"Authorize tenant, enrich nếu cần"| U
-  API --> OSS["OSS: media và thumbnail"]
+  API -->|"Authorize tenant, enrich if needed"| U
+  API --> OSS["OSS: media and thumbnails"]
   MON["CloudMonitor / ES monitoring"] -.-> ES
   MON -.-> SYNC
 ~~~
 
-**Không cho trình duyệt gọi trực tiếp ES bằng tài khoản `elastic`.** API chịu trách nhiệm xác thực user, xác định `tenant_id` đã được cấp quyền, bổ sung filter và giới hạn query. Search document chứa **dữ liệu công khai/được cho phép**, không tự động nhân bản toàn bộ thông tin nhạy cảm trong RDS.
+**Never let browsers query ES directly with the `elastic` account.** The API must authenticate users, derive authorized `tenant_id`s, enforce filters, and bound queries. Search documents should hold **public/authorized projections**, never blindly mirroring sensitive RDS PII.
 
-### 2.3. Luồng thay đổi dữ liệu và độ trễ
+### 2.3. Data Change Flow and Visibility Lag
 
-Một giảng viên đổi tên khóa học:
+When an instructor renames a course:
 
-1. Backend cập nhật hàng RDS và commit transaction.
-2. DTS/CDC hoặc outbox chuyển event; indexer biến row thành search document.
-3. Indexer gọi `PUT /index/_doc/{id}` hoặc `_update`.
-4. Elasticsearch ghi vào engine và sau **refresh** document mới trở nên searchable.
-5. Search API trả kết quả mới khi quá trình đồng bộ + refresh đã hoàn tất.
+1. Backend updates the RDS row and commits the transaction.
+2. DTS/CDC or outbox emits the change; the indexer maps the row into a search document.
+3. The indexer calls `PUT /index/_doc/{id}` or `_update`.
+4. Elasticsearch writes to its engine, and after a **refresh**, the document becomes searchable.
+5. The Search API reflects the new name once sync + refresh finish.
 
-**Độ trễ nhìn thấy trên search** xấp xỉ:
+**Search visibility lag** is roughly:
 
 \[
 T_{\text{visibility}} =
@@ -79,91 +79,91 @@ T_{\text{refresh}}+
 T_{\text{query propagation}}.
 \]
 
-Đây là mô hình tư duy, không phải SLA số học cố định. Truy vấn ngay sau khi RDS commit có thể thấy **tên cũ** trong ES; nếu cần read-after-write tuyệt đối cho màn hình chỉnh sửa, đọc lại từ **RDS** hoặc dùng cơ chế wait/ack được thiết kế. `refresh=wait_for` chỉ đợi một refresh cho **lệnh ghi vào ES**, **không** đảm bảo CDC đã chuyển toàn bộ transaction từ RDS.
+This is a conceptual model, not a fixed arithmetic SLA. Querying immediately after RDS commit can still return the **old title** in ES; if an edit screen needs strict read-after-write, read back from **RDS** or use explicit wait/ack flows. Note `refresh=wait_for` only waits for an ES refresh on **that single ES write**—it **never** guarantees CDC has drained upstream RDS commits.
 
-## 3. Alibaba Cloud Elasticsearch: edition, version và hạ tầng cluster
+## 3. Alibaba Cloud Elasticsearch: Editions, Versions, and Cluster Infrastructure
 
-### 3.1. Chọn edition/version theo mục tiêu
+### 3.1. Choosing Edition and Version by Goal
 
-Theo **Features by Version** của Alibaba Cloud Elasticsearch cập nhật tháng 8/2026, catalog có các nhóm **Standard Edition** và **self-developed Enhanced Editions**; Enhanced bao gồm **Vector Enhanced** và **Kernel-enhanced**, với tập version và chức năng khác nhau. Ngoài ra có tài liệu riêng của **AI Engine Edition** với mô hình chỉ mục/vòng đời riêng.
+Per Alibaba Cloud Elasticsearch **Features by Version** (updated August 2026), the catalog spans **Standard Edition** and self-developed **Enhanced Editions** (**Vector Enhanced** and **Kernel-enhanced**), with differing versions and features. There is also **AI Engine Edition** with its own index/lifecycle model.
 
-| Hướng lựa chọn | Khi phù hợp | Điều phải kiểm chứng |
+| Choice | Best For | What to Verify |
 | --- | --- | --- |
-| **Standard Edition** | Cần hành vi API Elasticsearch thông thường, X-Pack và hệ sinh thái plugin phù hợp | Elasticsearch major/minor, control architecture, feature/plugin compatibility |
-| **Kernel-enhanced Edition** | Search/log workloads cần các tối ưu kernel chuyên biệt | Version được bán ở Region, các API/tính năng hỗ trợ |
-| **Vector Enhanced Edition** | Full-text + vector/hybrid/AI search nếu workload thực sự cần | Vector dimensions, kNN API, quantization/feature limits, billing |
-| **AI Engine Edition** | Kiến trúc AI/search engine chuyên dụng của sản phẩm riêng | Không mặc định có `_ilm/*`, hot/warm/cold tiers theo ES truyền thống |
+| **Standard Edition** | Standard Elasticsearch API behavior, X-Pack, and compatible plugin ecosystem | ES major/minor version, control architecture, feature/plugin compatibility |
+| **Kernel-enhanced Edition** | Search/log workloads benefiting from specialized kernel optimizations | Versions sold in Region, supported APIs/features |
+| **Vector Enhanced Edition** | Full-text + vector/hybrid/AI search when truly required | Vector dimensions, kNN APIs, quantization/feature limits, billing |
+| **AI Engine Edition** | Specialized proprietary AI/search engine architecture | Does not support traditional `_ilm/*` or hot/warm/cold tiers by default |
 
-Thông tin hướng dẫn sản phẩm năm 2026 nêu **Vector Enhanced 8.17/8.15** và **Kernel-enhanced 7.16/7.10/6.7** như những lựa chọn tại thời điểm tài liệu; đây **không phải** lời hứa mọi version có ở mọi tài khoản/Region. Hãy kiểm tra Console tại thời điểm mua. Trong bài lab ưu tiên **một Standard/compatible Elasticsearch 8.x** có hỗ trợ các REST DSL đã dùng.
+2026 product guides mention **Vector Enhanced 8.17/8.15** and **Kernel-enhanced 7.16/7.10/6.7** as available examples at publication time; this is **not** a promise every version exists in every account or Region. Check the Console at purchase time. Labs here prefer a **Standard/compatible Elasticsearch 8.x** supporting standard REST DSLs.
 
-**Quan trọng:** Tài liệu **AI Engine Edition** nêu rõ các API **`_ilm/*`, `index.lifecycle.*` và hot/warm/cold/frozen data-tier truyền thống không được hỗ trợ**. Nếu chọn AI Engine Edition, dùng **Data Stream Lifecycle hoặc external scheduler** theo khả năng sản phẩm, không copy ILM policy trong bài vào rồi giả định sẽ chạy.
+**Important:** **AI Engine Edition** docs explicitly state traditional **`_ilm/*`, `index.lifecycle.*`, and hot/warm/cold/frozen data tiers are unsupported**. On AI Engine Edition, use **Data Stream Lifecycle or external schedulers** per product capabilities—do not copy ILM policies from this lesson expecting them to run there.
 
-### 3.2. Những thành phần của cluster
+### 3.2. Cluster Components
 
-| Thành phần | Chức năng | Cần quan sát |
+| Component | Role | What to Monitor |
 | --- | --- | --- |
-| **Cluster manager/master-eligible node** | Quản lý metadata, mappings, shard allocation và cluster state | Election, cluster-state heap/latency, quorum |
-| **Data node** | Lưu Lucene indices, indexing và xử lý search | CPU, JVM heap, disk, I/O, shard count |
-| **Coordinating node** | Nhận request, phân phối search, gom kết quả | Search fan-out, heap, latency |
-| **Kibana** | Dev Tools, dashboard, quản trị qua giao diện | Access whitelist, auth, UI version |
-| **Primary shard** | Phân vùng chính của một index | Write routing và số bản chính |
-| **Replica shard** | Bản sao của primary trên node khác | Read throughput và chịu lỗi node; tốn thêm storage |
-| **Snapshot repository** | Bản backup và công cụ restore | Retention, backup success, cross-cluster restore |
+| **Cluster manager/master-eligible node** | Manages metadata, mappings, shard allocation, cluster state | Elections, cluster-state heap/latency, quorum |
+| **Data node** | Stores Lucene indexes, runs indexing and search | CPU, JVM heap, disk, I/O, shard count |
+| **Coordinating node** | Receives requests, fans out search, merges results | Search fan-out, heap, latency |
+| **Kibana** | Dev Tools, dashboards, admin UI | Access whitelists, auth, UI version |
+| **Primary shard** | Primary partition of an index | Write routing and primary count |
+| **Replica shard** | Copy of a primary on another node | Read scaling and node fault tolerance; extra storage |
+| **Snapshot repository** | Backups and restore targets | Retention, backup success, cross-cluster restore |
 
-Không phải mọi instance type có node role tách riêng. Với **production**, cần xem kiến trúc HA/nhiều data nodes, dedicated master nếu workload yêu cầu và khả năng triển khai Multi-Zone theo product matrix. Một cluster 1 data node dù đặt `number_of_replicas:1` cũng **không thể đặt replica trên cùng node chứa primary**.
+Not all instance types split node roles separately. For **production**, plan HA/multi-data-node clusters, dedicated masters where workload demands, and Multi-Zone topologies per the product matrix. On a 1-data-node cluster, setting `number_of_replicas: 1` **cannot place the replica on the same node as its primary**.
 
-### 3.3. Region, VPC, vSwitch và Kibana access
+### 3.3. Region, VPC, vSwitch, and Kibana Access
 
-Alibaba Cloud Elasticsearch được tạo trong **VPC**. Theo tài liệu tạo cluster năm 2026, network type hỗ trợ là **VPC**; nên đặt ECS/ACK/indexer cùng Region/VPC khi cần kết nối private và có đường mạng phù hợp.
+Alibaba Cloud Elasticsearch deploys inside a **VPC**. Per 2026 cluster-creation docs, **VPC** is the supported network type; place ECS/ACK/indexers in the same Region/VPC for private connectivity.
 
-- **Region**: vị trí dữ liệu, giá, latency, edition/version inventory và compliance.
-- **Zone/vSwitch**: subnet có IP/dung lượng cho cluster; Multi-Zone cần thiết kế theo khả năng sản phẩm.
-- **Data-node type/storage**: CPU/RAM/JVM, SSD/ESSD/cloud disk và hiệu năng theo instance.
-- **Kibana**: một số cluster dùng control architecture **v2** hoặc **v3**, phương thức login và endpoint/port khác nhau; không hardcode URL/port từ bài cũ.
-- **Private endpoint**: ứng dụng trong VPC kết nối internal Elasticsearch endpoint; không public cluster chỉ để tiện test.
-- **Whitelist + X-Pack auth/RBAC**: kiểm soát độc lập network và quyền Elasticsearch.
-- **Billing**: subscription ổn định dài hạn, pay-as-you-go phù hợp lab/tạm thời; không giả định cluster không còn request thì ngừng tính phí.
+- **Region**: governs data residency, pricing, latency, edition/version availability, and compliance.
+- **Zone/vSwitch**: subnet with enough IPs/capacity; verify Multi-Zone support per product.
+- **Data-node spec/storage**: CPU/RAM/JVM, SSD/ESSD/cloud disk performance tiers.
+- **Kibana**: clusters use **v2** or **v3** control architectures with different login methods and endpoints/ports; never hardcode URLs/ports from old guides.
+- **Private endpoint**: in-VPC apps connect to the internal ES endpoint; never expose clusters publicly just for test convenience.
+- **Whitelist + X-Pack auth/RBAC**: separate network and ES authorization controls.
+- **Billing**: subscription for steady long-term workloads, pay-as-you-go for labs/temporary tests; idle clusters still accrue charges.
 
-### 3.4. Kiến trúc production khác lab một node
+### 3.4. Production Architecture vs. Single-Node Lab
 
-| Môi trường | Thiết kế | Hạn chế |
+| Environment | Design | Limitations |
 | --- | --- | --- |
-| **Lab** | Cluster nhỏ, index 1 primary / 0 replica để quan sát | Không chịu lỗi data node, không dùng dữ liệu thật |
-| **Staging** | Tối thiểu đủ data nodes để có replica, network/auth gần production | Benchmark còn phụ thuộc data distribution |
-| **Production** | Nhiều data nodes, replica, cấu hình AZ/fault tolerance, backup/snapshot | Chi phí cao hơn và phải kiểm thử failover/throttle |
-| **Log/time-series lớn** | Time-based indices + rollover + retention và tiers theo hỗ trợ | Cần quản lý số shards và lifecycle |
-| **Hybrid/vector search** | Kiểm chứng edition hỗ trợ vector/kNN + filter | Tốn CPU/RAM/storage, recall/latency cần đo |
+| **Lab** | Small cluster, 1 primary / 0 replicas to observe behavior | No data-node fault tolerance; synthetic data only |
+| **Staging** | Enough data nodes for replicas, prod-like network/auth | Benchmarks still depend on real data distribution |
+| **Production** | Multiple data nodes, replicas, AZ/fault tolerance, snapshots | Higher cost; requires failover/throttle testing |
+| **Large logs/time-series** | Time-based indexes + rollover + retention/tiers per support | Must control shard counts and lifecycles |
+| **Hybrid/vector search** | Verified edition supporting vector/kNN + filters | High CPU/RAM/storage; measure recall and latency |
 
-## 4. Index, document, shard, replica và dung lượng
+## 4. Indexes, Documents, Shards, Replicas, and Storage
 
-### 4.1. Các khái niệm không thể hoán đổi
+### 4.1. Non-Interchangeable Concepts
 
-- **Index**: tập document có cùng mapping/settings; gần với "bảng tìm kiếm", nhưng **không** có transaction và JOIN kiểu RDS.
-- **Document**: JSON object có `_id`, `_source` và các fields được mapping.
-- **Field**: dữ liệu typed như `keyword`, `text`, `long`, `date`.
-- **Mapping**: schema search/index của fields, analyzer và nested relation.
-- **Primary shard**: một phân vùng Lucene của index, quyết định số phân vùng write.
-- **Replica shard**: bản sao primary trên node khác, giúp phục hồi node/đọc song song nhưng không thay backup.
-- **Segment**: cấu trúc Lucene nội bộ được tạo/merge theo indexing lifecycle; việc xóa document có thể để lại tombstones cho tới lúc merge.
-- **Refresh**: làm những thay đổi đã index trở nên searchable; **không** tương đương fsync/backup.
-- **Alias**: tên logic trỏ tới một hoặc nhiều index; giúp đổi index phía sau mà không đổi URL search của app.
+- **Index**: collection of documents sharing mappings/settings; roughly analogous to a "search table," yet **lacking** RDS transactions and JOINs.
+- **Document**: JSON object with `_id`, `_source`, and mapped fields.
+- **Field**: typed data such as `keyword`, `text`, `long`, `date`.
+- **Mapping**: search/index schema defining field types, analyzers, and nested structures.
+- **Primary shard**: a Lucene partition of an index determining write partitioning.
+- **Replica shard**: copy of a primary on a different node enabling node recovery and parallel reads, yet never replacing backups.
+- **Segment**: internal Lucene files created/merged during indexing; deletes leave tombstones until segment merges.
+- **Refresh**: makes newly indexed changes searchable; **not** equivalent to `fsync` or backups.
+- **Alias**: logical pointer to one or more indexes enabling zero-downtime index swaps without changing app search URLs.
 
 ~~~mermaid
 flowchart TB
   ALIAS["Alias courses-read"] --> IDX["Index courses-v1"]
   IDX --> P0["Primary shard 0"]
   IDX --> P1["Primary shard 1"]
-  P0 --> R0["Replica shard 0 — khác data node"]
-  P1 --> R1["Replica shard 1 — khác data node"]
+  P0 --> R0["Replica shard 0 — different data node"]
+  P1 --> R1["Replica shard 1 — different data node"]
   P0 --> L0["Lucene segments/documents"]
   P1 --> L1["Lucene segments/documents"]
 ~~~
 
-### 4.2. Ước tính số primary shards
+### 4.2. Estimating Primary Shard Count
 
-Tài liệu sizing Alibaba Cloud ES (2026) khuyến nghị **tham khảo** kích thước mỗi shard **không quá khoảng 30 GiB**, trường hợp đặc biệt có thể **50 GiB**, và log/index rất lớn có hướng dẫn riêng đến **100 GiB**. Đó là **điểm bắt đầu thiết kế**, không phải quota cứng hoặc chỉ tiêu tối ưu cho mọi workload. Còn phải xét số data nodes, heap, search fan-out, ingestion TPS và retention.
+Alibaba Cloud ES sizing docs (2026) recommend keeping each shard **at roughly 30 GiB or less** (up to **50 GiB** in special cases, or **100 GiB** for very large log indexes). This is a **design starting point**, not a hard quota or universally optimal target. Also consider data node counts, JVM heap, search fan-out, ingest TPS, and retention.
 
-Công thức ước tính ban đầu:
+Initial estimation formulas:
 
 \[
 P_{\text{base}} =
@@ -172,41 +172,41 @@ P_{\text{base}} =
 D_{\text{total}} \approx D_{\text{primary}}(1+R),
 \]
 
-với:
+where:
 
-- `P`: số primary shards.
-- `D_primary`: tổng lượng **đã index trên primary**, **không nhất thiết bằng JSON gốc**.
-- `S_target/shard`: mục tiêu kích thước shard, ví dụ 25–30 GiB để thử.
-- `R`: số replica trên mỗi primary.
-- `D_total`: storage cho shard copies, **chưa** bao gồm merge/temp, logs, filesystem và headroom.
+- `P`: primary shard count.
+- `D_primary`: total **indexed primary bytes**, **not necessarily equal to raw JSON size**.
+- `S_target/shard`: target shard size, e.g., 25–30 GiB as a baseline.
+- `R`: replicas per primary.
+- `D_total`: storage for shard copies, **excluding** merge/temp files, logs, filesystem overhead, and headroom.
 
-**Ví dụ giả định:** dữ liệu primary sau indexing là **120 GiB**, mục tiêu **30 GiB/shard**, nên `ceil(120/30)=4 primary shards`. Nếu đặt **1 replica**, tổng shard copies = **4 × (1+1) = 8**, logical bytes dữ liệu khoảng **240 GiB** trước overhead. Không phải ES chắc chắn xếp đều 8 shards trên 4 node, và cũng không thể chọn 4 chỉ vì đang có 4 nodes; cần kiểm chứng shard allocation theo từng node và AZ.
+**Hypothetical example:** **120 GiB** indexed primary data targeting **30 GiB/shard** yields `ceil(120/30) = 4` primary shards. With **1 replica**, total shard copies = **4 × (1+1) = 8**, totaling ~**240 GiB** before overhead. ES does not guarantee an exact even layout across 4 nodes, nor should you pick 4 shards blindly just because you have 4 nodes—verify shard allocation across nodes and AZs.
 
-Nếu toàn bộ index chỉ **8 GiB**, chọn **1 primary** thường hợp lý hơn 8 primary shards nhỏ. Quá nhiều shards tạo overhead metadata, file descriptors, heap, search coordination, khiến cluster có nhiều index nhỏ mất ổn định.
+If an entire index is only **8 GiB**, **1 primary shard** is usually far better than 8 tiny shards. Excessive shards bloat metadata, file descriptors, JVM heap, and search coordination, destabilizing clusters with many small indexes.
 
-### 4.3. Primary count và replica count khác nhau khi thay đổi
+### 4.3. Changing Primary Count vs. Replica Count
 
-| Thuộc tính | Khi nào chọn | Có thể đổi thế nào |
+| Setting | When Configured | How It Can Change |
 | --- | --- | --- |
-| `index.number_of_shards` | Chủ yếu khi **tạo index** | Không đổi trực tiếp trên open index; dùng reindex hoặc split/shrink theo điều kiện |
-| `index.number_of_replicas` | Khi tạo, có thể điều chỉnh | Thường cập nhật online; tăng replicas cần data nodes khác để allocation |
-| `index.refresh_interval` | Khi thiết kế write vs search visibility | Có thể update; refresh quá thường xuyên tăng indexing overhead |
-| `index.mapping` | Chủ yếu xác định trước khi ingest | Có thể thêm fields hoặc đổi một số settings; **đổi kiểu field đã index thường cần reindex** |
-| `analysis.analyzer` dùng ở field | Thiết kế trước khi index document | Thay analyzer hiện tại thường yêu cầu index mới và reindex |
+| `index.number_of_shards` | Primarily at **index creation** | Cannot alter directly on an open index; use `_reindex`, `_split`, or `_shrink` under constraints |
+| `index.number_of_replicas` | At creation, adjustable | Updatable online; adding replicas requires spare data nodes for allocation |
+| `index.refresh_interval` | Balancing write speed vs. visibility | Updatable; overly frequent refreshes add indexing overhead |
+| `index.mapping` | Primarily defined pre-ingest | Can add new fields or tweak some settings; **changing existing field types generally needs reindexing** |
+| Field `analysis.analyzer` | Designed pre-indexing | Changing an existing field's analyzer typically requires a new index and reindex |
 
-**Đừng tăng primary shards từ 1 lên 10 bằng cách `PUT settings` rồi chờ ES tự chia dữ liệu.** Với index đang có, dùng `_reindex` sang index mới hoặc `_split` có preconditions, và alias cutover.
+**Never try raising primary shards from 1 to 10 via `PUT _settings` expecting ES to split data automatically.** Use `_reindex` into a new index (or `_split` with preconditions) followed by an alias cutover.
 
-### 4.4. Replica, HA và backup là ba câu chuyện khác nhau
+### 4.4. Replicas, HA, and Backups Are Three Different Things
 
-- Một replica bảo vệ khả năng phục vụ khi **một data node** hỏng, nếu replica nằm trên node khác và quorum/cluster state còn ổn.
-- Replicas **không chống xóa nhầm index hoặc document**: thao tác xóa được replicate.
-- Replicas cũng không tự bảo vệ khỏi **lỗi logic, ransomware credentials hoặc mất toàn Region**.
-- **Snapshot** cần có lịch, retention và restore test; snapshot tự động của Alibaba Cloud có các giới hạn riêng và **không đồng nghĩa DR cross-Region**.
-- Với Lab 1 node, `number_of_replicas:0` giúp cluster index có thể green, nhưng **đó là sự đánh đổi cố ý để học**, tuyệt đối không dùng như production HA.
+- Replicas preserve availability when **a data node** fails, provided replicas sit on peer nodes and quorum holds.
+- Replicas **do not protect against accidental deletes** of indexes or documents—deletes replicate too.
+- Replicas do not protect against **logic bugs, compromised credentials, or whole-Region loss**.
+- **Snapshots** require schedules, retention, and restore drills; Alibaba Cloud auto-snapshots carry specific restrictions and **do not equal cross-Region DR**.
+- In a 1-node lab, `number_of_replicas: 0` turns the cluster green, which is **an intentional learning trade-off**—never ship that to production HA.
 
-### 4.5. Số shards tác động đến search như thế nào?
+### 4.5. How Shard Count Affects Search Latency
 
-Một truy vấn search có thể được fan-out đến nhiều shards rồi gom top-k/aggregations:
+A search fans out to shards and merges top-k hits/aggregations:
 
 \[
 T_{\text{search}} \approx T_{\text{coordinator}}
@@ -214,20 +214,20 @@ T_{\text{search}} \approx T_{\text{coordinator}}
 + T_{\text{merge/network}}.
 \]
 
-Đây là mô hình khái niệm, không phải công thức benchmark. Nhiều shards vừa đủ có thể tăng song song và phân tải; **quá nhiều** tạo overhead coordinator/thread pools và tăng tail latency. Quá ít shards khiến một shard quá lớn hoặc write hotspot, khó mở rộng. Cần **load test với corpus và query mix thực**.
+This is a conceptual model, not a benchmark formula. Moderate sharding adds parallelism and spreads load; **too many shards** bloat coordinator/thread-pool overhead and worsen tail latency. Too few shards create oversized shards or write hotspots. **Load-test with your real corpus and query mix.**
 
-## 5. Thiết kế mapping: schema tìm kiếm theo use case
+## 5. Mapping Design: Search Schema by Use Case
 
-### 5.1. Tách search document khỏi mô hình quan hệ
+### 5.1. Separating Search Documents from Relational Models
 
-RDS có các bảng `courses`, `instructors`, `categories`, `sessions`; ES thường lưu một **search document đã denormalize** để query ít lần và xếp hạng tốt:
+RDS normalizes `courses`, `instructors`, `categories`, and `sessions`; ES typically stores a **denormalized search document** to minimize query hops and improve ranking:
 
 ~~~json
 {
   "course_id": "course-1001",
   "tenant_id": "tenant-42",
-  "title": "Lập trình Java từ cơ bản",
-  "description": "Học Java, Spring Boot và API thực hành",
+  "title": "Java Programming from Basics",
+  "description": "Learn Java, Spring Boot, and practical APIs",
   "category": "programming",
   "tags": ["java", "spring-boot"],
   "price": 1299000.0,
@@ -235,7 +235,7 @@ RDS có các bảng `courses`, `instructors`, `categories`, `sessions`; ES thư�
   "enrollment_count": 825,
   "status": "published",
   "published_at": "2026-11-20T08:30:00Z",
-  "instructor": {"id": "teacher-7", "name": "Giảng viên A"},
+  "instructor": {"id": "teacher-7", "name": "Instructor A"},
   "sessions": [
     {"language": "vi", "level": "beginner"},
     {"language": "en", "level": "intermediate"}
@@ -243,27 +243,27 @@ RDS có các bảng `courses`, `instructors`, `categories`, `sessions`; ES thư�
 }
 ~~~
 
-Không copy toàn bộ customer PII, thẻ thanh toán hoặc secret từ RDS sang Elasticsearch. Denormalization làm search nhanh hơn JOIN, nhưng khi tên giảng viên đổi phải cập nhật các document đã lặp tên.
+Never copy customer PII, payment cards, or secrets from RDS to Elasticsearch. Denormalization eliminates JOINs at search time, though changing an instructor's name requires updating every denormalized course document referencing them.
 
-### 5.2. Chọn field types từ câu hỏi truy vấn
+### 5.2. Picking Field Types from Query Patterns
 
-| Dữ liệu | Mapping type | Query pattern | Lưu ý |
+| Data | Mapping Type | Query Pattern | Notes |
 | --- | --- | --- | --- |
-| `title`, `description` | `text` | Full-text `match`, phrase và BM25 | Analyzer ảnh hưởng tokens |
-| `tenant_id`, `course_id` | `keyword` | Exact `term`, sort/facet | Không tokenize ID |
-| `status`, `category`, `tags` | `keyword` | Filter, aggregation | Array string dùng type keyword, không cần array type |
-| `published_at` | `date` | Range, sort, time histogram | Lưu ISO 8601 UTC |
-| `price` | `scaled_float` hoặc số nguyên đơn vị tiền nhỏ | Range/sort, hiển thị | ES không thay ledger RDS |
-| `rating` | `float` | Sort/range/scoring | Kiểm tra nguồn cập nhật |
-| `enrollment_count` | `integer/long` | Popularity và sort | Đồng bộ state version |
-| `instructor` | `object` | Những thuộc tính một đối tượng | Không phải SQL JOIN |
-| `sessions` | `nested` | Match nhiều điều kiện trong **cùng item** | Tốn hidden docs/queries hơn object |
-| `location` | `geo_point` | Geo distance | Phải chuẩn hóa kinh/vĩ độ |
-| `embedding` | `dense_vector` (nếu hỗ trợ) | kNN/hybrid search | Dimension và index settings theo edition |
+| `title`, `description` | `text` | Full-text `match`, phrase, BM25 | Analyzer dictates generated tokens |
+| `tenant_id`, `course_id` | `keyword` | Exact `term`, sorting/facets | Never tokenize IDs |
+| `status`, `category`, `tags` | `keyword` | Filters, aggregations | String arrays map directly to `keyword`—no separate array type needed |
+| `published_at` | `date` | Ranges, sorting, time histograms | Store ISO 8601 UTC |
+| `price` | `scaled_float` or integer minor units | Ranges/sorting, display | ES never replaces RDS ledger |
+| `rating` | `float` | Sorting/ranges/scoring | Verify update source |
+| `enrollment_count` | `integer/long` | Popularity and sorting | Sync state versions |
+| `instructor` | `object` | Single sub-object attributes | Not a SQL JOIN |
+| `sessions` | `nested` | Match multiple conditions on the **same item** | Costs hidden Lucene docs/queries vs. `object` |
+| `location` | `geo_point` | Geo distance | Normalize lat/lon |
+| `embedding` | `dense_vector` (if supported) | kNN/hybrid search | Dimensions and index settings depend on edition |
 
-### 5.3. Mapping lab rõ ràng, không để dynamic type tùy ý
+### 5.3. Explicit Lab Mapping Without Uncontrolled Dynamic Types
 
-Khối lệnh này dành cho **Kibana Dev Tools** (method + path + JSON). Nó dùng **1 primary, 0 replica chỉ cho lab 1 node**. Production cần tính số shards và replica theo fault domains, throughput và storage.
+For **Kibana Dev Tools** (method + path + JSON). Uses **1 primary, 0 replicas for a 1-node lab only**. Production must size shards and replicas for fault domains, throughput, and storage.
 
 ~~~http
 PUT /learning-courses-lab-v1
@@ -321,21 +321,21 @@ PUT /learning-courses-lab-v1
 }
 ~~~
 
-`dynamic: strict` trả lỗi khi ingest field không có trong mapping, giúp phát hiện schema drift trước khi index phình ra. Indexer phải tạo đúng các fields được phép. Nếu muốn giữ metadata phụ nhưng **không index**, cân nhắc `dynamic: false` hoặc trường object riêng. Đừng nâng `index.mapping.total_fields.limit` mà không xử lý nguyên nhân field explosion.
+`dynamic: strict` rejects documents containing unmapped fields, catching schema drift before the index explodes. Indexers must emit exact permitted fields. To store extra metadata without indexing it, consider `dynamic: false` or a disabled `enabled: false` object field. Never raise `index.mapping.total_fields.limit` blindly without fixing the root cause of field explosion.
 
-### 5.4. `text`, `keyword` và multi-fields
+### 5.4. `text`, `keyword`, and Multi-Fields
 
-Với cùng title:
+For the same `title` field:
 
-- `title`: text cho `match`, `match_phrase` và relevance.
-- `title.folded`: text phân tích theo analyzer bỏ dấu, giúp người dùng nhập không dấu.
-- `title.raw`: keyword nguyên giá trị, dùng exact match, sort/aggregation khi phù hợp.
+- `title`: `text` for `match`, `match_phrase`, and relevance.
+- `title.folded`: `text` analyzed with diacritic folding so unaccented queries match.
+- `title.raw`: unanalyzed `keyword` for exact matching and sorting/aggregations where needed.
 
-`term` query trên `title` dạng `text` tìm **token chính xác**, không tự tokenize literal; dùng `match` cho ngôn ngữ tự nhiên. Không bật `fielddata=true` để sort/aggregation text đại trà vì có nguy cơ dùng nhiều JVM heap; ưu tiên `keyword` subfield. Với `ignore_above:256`, title dài có thể không xuất hiện trong `title.raw` dù vẫn có ở `_source`.
+A `term` query on a `text` `title` searches **exact analyzed tokens**, without tokenizing the query input; use `match` for natural text. Never enable `fielddata=true` broadly on `text` fields to sort/aggregate—that spikes JVM heap; use a `keyword` subfield instead. With `ignore_above: 256`, strings over 256 bytes won't be indexed in `title.raw`, even though `_source` still retains them.
 
-### 5.5. `object` và `nested`: false positive của mảng object
+### 5.5. `object` vs. `nested`: Avoiding False Positives in Object Arrays
 
-Từ tài liệu:
+Given:
 
 ~~~json
 {"sessions":[
@@ -344,7 +344,7 @@ Từ tài liệu:
 ]}
 ~~~
 
-Nếu `sessions` là `object` thường, query đồng thời `language=vi`, `level=intermediate` có thể match **qua hai item khác nhau** do flatten. Với `nested`, cả hai điều kiện phải nằm trên **cùng một session**:
+If `sessions` is mapped as a plain `object`, querying `language=vi` AND `level=intermediate` matches **across two separate array elements** due to Lucene flattening. With `nested`, both predicates must hold on the **same session item**:
 
 ~~~http
 GET /learning-courses-lab-v1/_search
@@ -365,58 +365,58 @@ GET /learning-courses-lab-v1/_search
 }
 ~~~
 
-Không dùng nested cho mọi object: nó tạo hidden Lucene docs và tốn search/indexing hơn. Single object như `instructor` có thể là object bình thường.
+Avoid marking every object `nested`: each nested item creates a hidden Lucene document, raising indexing and search costs. Single sub-objects like `instructor` work fine as plain `object`.
 
-### 5.6. Schema evolution và reindex
+### 5.6. Schema Evolution and Reindexing
 
-Đổi field từ `keyword` sang `text`, đổi index-time analyzer, hoặc chia field mới thường **không thể cập nhật dữ liệu đã index tại chỗ**. Cần:
+Switching a field from `keyword` to `text`, altering an index-time analyzer, or splitting fields usually **cannot be applied in-place to existing indexed documents**. Instead:
 
-1. Version schema trong Git/release manifest.
-2. Tạo `learning-courses-v2` với mapping mới.
-3. Backfill từ RDS hoặc `_reindex` theo điều kiện engine.
-4. Bắt kịp CDC, kiểm tra document counts, data correctness và latency.
-5. Chuyển read/write aliases có kiểm soát, giữ đường rollback.
-6. Chỉ xóa v1 sau khi hết cửa sổ rollback.
+1. Version schemas in Git/release manifests.
+2. Create `learning-courses-v2` with the updated mapping.
+3. Backfill from RDS or run `_reindex` per engine support.
+4. Catch up via CDC; validate document counts, data accuracy, and latency.
+5. Swap read/write aliases atomically while keeping a rollback path.
+6. Delete v1 only after the rollback window closes.
 
-Lệnh `PUT /index/_mapping` có thể thêm fields mới trong nhiều trường hợp, nhưng **không có nghĩa sửa bất kỳ type/analyzer đã tồn tại mà không reindex**.
+`PUT /index/_mapping` can add new fields, yet **cannot alter existing field types or analyzers without reindexing**.
 
-## 6. Analyzer và chất lượng tìm kiếm tiếng Việt
+## 6. Analyzers and Vietnamese Search Quality
 
-### 6.1. Analyzer pipeline
+### 6.1. Analyzer Pipeline
 
 ~~~mermaid
 flowchart LR
-  RAW["'Lập trình Java từ cơ bản'"] --> CHAR["Character filters nếu cần"]
+  RAW["'Lập trình Java từ cơ bản'"] --> CHAR["Character filters if needed"]
   CHAR --> TOKEN["Tokenizer: standard / plugin"]
   TOKEN --> FILTER["Token filters: lowercase / asciifolding / synonym"]
   FILTER --> INV["Inverted index: token -> document IDs"]
-  Q["Query text của người học"] --> QA["Search analyzer"]
+  Q["Learner query text"] --> QA["Search analyzer"]
   QA --> MATCH["Token matching + BM25 scoring"]
   INV --> MATCH
 ~~~
 
-- **Character filter** tiền xử lý input (ví dụ chuẩn hóa ký tự/HTML).
-- **Tokenizer** chia input thành token.
-- **Token filter** lowercase, asciifolding, stemming, stop words, synonym, n-gram…
-- **Index-time analyzer** quyết định token lưu; **search-time analyzer** tạo token từ query. Hai bên không tương thích có thể không match.
+- **Character filters** preprocess raw input (e.g., character normalization, HTML stripping).
+- **Tokenizer** splits text into tokens.
+- **Token filters** apply lowercasing, `asciifolding`, stemming, stop words, synonyms, n-grams, etc.
+- **Index-time analyzer** dictates stored tokens; **search-time analyzer** tokenizes the query. Mismatches between them cause missed matches.
 
-### 6.2. "Bỏ dấu" không đồng nghĩa "tách từ tiếng Việt"
+### 6.2. "Stripping Diacritics" Does Not Equal "Vietnamese Word Segmentation"
 
-`standard` tokenizer dùng quy tắc Unicode chung, không hiểu toàn bộ các từ ghép tiếng Việt như `công nghệ thông tin` hoặc `học máy`. `asciifolding` giúp biến thể có/không dấu nhưng **không tự xử lý từ ghép hay nghĩa câu**. Những test cần có:
+The `standard` tokenizer follows generic Unicode rules and does not understand Vietnamese compound words like `công nghệ thông tin` or `học máy`. `asciifolding` bridges accented/unaccented variants, yet **cannot resolve compound terms or sentence semantics**. Essential test cases:
 
-| Query | Ý định | Kiểm tra |
+| Query | Intent | What to Verify |
 | --- | --- | --- |
-| `lap trinh java` | Nhập không dấu | `title.folded` có match văn bản có dấu không |
-| `Lập trình Java` | Đúng cụm | `match_phrase` vs `match` |
-| `học máy` | Từ ghép | Analyzer giữ relevance tốt hay trả sai? |
-| `C++`, `C#` | Tên ngôn ngữ | Tokenizer có bỏ dấu +/# làm sai nghĩa không |
-| `JS` và `JavaScript` | Tên viết tắt | Synonym có false positives không |
-| `SQL cơ bản` | Không dấu/viết hoa hỗn hợp | Lowercase, exact tags và boosts |
-| `cơ sở dữ liệu` | Search nhiều âm tiết | Precision/recall và phrase boost |
+| `lap trinh java` | Unaccented input | Does `title.folded` match accented text? |
+| `Lập trình Java` | Exact phrase | `match_phrase` vs. `match` |
+| `học máy` | Compound word | Does analyzer keep high relevance or return noise? |
+| `C++`, `C#` | Language names | Does tokenizer strip `+`/`#` and distort meaning? |
+| `JS` and `JavaScript` | Abbreviations | Do synonyms introduce false positives? |
+| `SQL cơ bản` | Mixed case/diacritics | Lowercasing, exact tags, and field boosts |
+| `cơ sở dữ liệu` | Multi-syllable search | Precision/recall and phrase boosting |
 
-Production có thể đánh giá **plugin phân đoạn tiếng Việt** nhưng chỉ nếu **edition/version/Region** có plugin phù hợp và được cho phép; hoặc pre-segment text tại indexer vào field phụ. Không bịa tên plugin chắc chắn có sẵn.
+In production, evaluate a **Vietnamese segmentation plugin** only if your **edition/version/Region** offers and permits it, or pre-segment text in the indexer into a dedicated field. Never invent guaranteed plugin names without checking cluster inventory.
 
-### 6.3. Dùng API _analyze để quan sát token thật
+### 6.3. Inspecting Real Tokens with `_analyze`
 
 ~~~http
 POST /learning-courses-lab-v1/_analyze
@@ -429,7 +429,7 @@ POST /learning-courses-lab-v1/_analyze
 }
 ~~~
 
-So sánh:
+Compare against:
 
 ~~~http
 POST /learning-courses-lab-v1/_analyze
@@ -439,49 +439,49 @@ POST /learning-courses-lab-v1/_analyze
 }
 ~~~
 
-Ghi lại **`tokens[].token` thực** và so search behavior; đừng giả định Unicode/tokenization cho mọi version cho ra danh sách giống hệt. Với `title.folded`, index và search sử dụng analyzer folded khi không override `search_analyzer`, nên query không dấu có thể match text có dấu.
+Inspect actual **`tokens[].token`** outputs and compare search results; never assume Unicode tokenization behaves identically across ES versions. For `title.folded`, both indexing and search inherit `vi_folded` unless `search_analyzer` is overridden, allowing unaccented queries to match accented titles.
 
-### 6.4. Synonym, n-gram và fuzziness
+### 6.4. Synonyms, N-Grams, and Fuzziness
 
-- **Synonyms ở index-time** thay tokens đã lưu; đổi quy tắc thường phải reindex.
-- **Search-time synonyms** thuận tiện sửa hơn khi engine hỗ trợ reload/version phù hợp.
-- **edge_ngram** có thể phục vụ autocomplete theo prefix nhưng tăng index size; dùng completion suggester/search-as-you-type khi phù hợp.
-- **Fuzziness** tăng khả năng sửa typo nhưng tốn CPU và có thể match sai tên sản phẩm; không đặt `AUTO` cho mọi query một cách máy móc.
-- **Vietnamese stop words** phải test vì loại bỏ "không" có thể đảo nghĩa. Giữ tên riêng và tên kỹ thuật `C++`/`C#` bằng tags keyword khi cần.
+- **Index-time synonyms** alter stored tokens; rule updates require reindexing.
+- **Search-time synonyms** are easier to update when your engine supports reloadable synonym sets/versions.
+- **`edge_ngram`** supports prefix autocomplete at the cost of larger indexes; evaluate completion suggesters or `search_as_you_type` where appropriate.
+- **Fuzziness** catches typos yet costs CPU and matches unintended product names; avoid slapping `fuzziness: AUTO` blindly onto every query.
+- **Vietnamese stop words** need careful testing—dropping negation words like `không` flips meaning. Preserve technical tokens like `C++`/`C#` in `keyword`/tag fields when needed.
 
-### 6.5. Đánh giá relevance bằng dữ liệu có nhãn
+### 6.5. Evaluating Relevance with Labeled Queries
 
-| Chỉ số | Diễn giải |
+| Metric | Definition |
 | --- | --- |
-| Precision@10 | 10 kết quả đầu có bao nhiêu phù hợp |
-| Recall@k | Trong top k có thu hồi đủ kết quả quan trọng? |
-| MRR/NDCG@k | Tầm quan trọng của thứ hạng |
-| Zero-result rate | Tỷ lệ query không kết quả |
-| p95 latency | Độ trễ tail của search |
-| Freshness lag | Từ RDS commit tới lúc ES searchable |
-| Click/enroll conversion | Người dùng có tìm được bài phù hợp không |
+| Precision@10 | How many of the top 10 results are relevant |
+| Recall@k | What share of all relevant items appear in top k |
+| MRR/NDCG@k | Quality of result ranking order |
+| Zero-result rate | Share of queries returning nothing |
+| p95 latency | Tail search response time |
+| Freshness lag | Delay from RDS commit to ES search visibility |
+| Click/enroll conversion | Whether users actually find and pick relevant courses |
 
-BM25 mặc định chỉ là một phần ranking. Có thể boost `title` cao hơn `description`, dùng business features như rating/enrollment nhưng tránh thiên lệch khóa học nổi tiếng mãi đứng đầu. **Authorization/tenant filter phải bắt buộc, không phụ thuộc điểm BM25**.
+Default BM25 is only a starting point. Boost `title` above `description` and fold in signals like ratings/enrollments cautiously so popular items don't permanently bury relevant newcomers. **Authorization and tenant filters are mandatory—never replace them with BM25 scores.**
 
-## 7. Search DSL: toàn văn, filter, facets, sort và phân trang
+## 7. Search DSL: Full-Text, Filters, Facets, Sorting, and Pagination
 
-### 7.1. Chọn query type cho đúng field
+### 7.1. Matching Query Types to Field Types
 
-| Query | Dùng cho | Lưu ý |
+| Query | Use For | Notes |
 | --- | --- | --- |
-| `match` | `text` title/description | Phân tích query thành tokens theo analyzer |
-| `multi_match` | Search qua nhiều text fields | Có thể boost fields |
-| `match_phrase` | Cụm từ có thứ tự | Phụ thuộc tokens và khoảng cách |
-| `term` / `terms` | `keyword` chính xác: tenant/status/category | Không tự tokenize như `match` |
-| `range` | `date`, numeric giá/rating | Dùng type mapping thực |
-| `bool.filter` | Tenant, trạng thái, giá | Giới hạn kết quả, không tham gia scoring |
-| `bool.must` | Query text bắt buộc | Tham gia scoring |
-| `bool.should` | Tín hiệu ưu tiên | Xem `minimum_should_match` |
-| `nested` | Nhiều thuộc tính trên cùng nested object | Tránh false positive của object arrays |
+| `match` | `text` title/description | Analyzes query string with field's analyzer |
+| `multi_match` | Searching across multiple `text` fields | Supports per-field boosts |
+| `match_phrase` | Ordered phrases | Sensitive to token order and slop/distance |
+| `term` / `terms` | Exact `keyword`: tenant/status/category | Never analyzes input like `match` |
+| `range` | `date`, numeric price/rating | Matches actual mapped field type |
+| `bool.filter` | Tenant, status, price | Filters without affecting relevance scores (cache-friendly) |
+| `bool.must` | Mandatory text queries | Contributes to relevance scoring |
+| `bool.should` | Optional ranking signals | Watch `minimum_should_match` |
+| `nested` | Multiple conditions on one nested element | Prevents false matches across object arrays |
 
-**Quyền truy cập không được quyết định từ điểm score.** `tenant_id` bắt buộc lấy từ identity **server-side**, filter exact và xem xét X-Pack DLS/RBAC theo nhu cầu. Đừng để client gửi một tenant tùy ý rồi tin rằng nó đã được kiểm tra.
+**Access control must never depend on relevance scores.** Derive `tenant_id` **server-side** from verified identity, filter via exact `term`, and evaluate X-Pack DLS/RBAC where needed. Never trust client-supplied tenant IDs without verification.
 
-### 7.2. Ví dụ tìm khóa học xuất bản theo tenant
+### 7.2. Example: Searching Published Courses Within a Tenant
 
 ~~~http
 GET /learning-courses-lab-v1/_search
@@ -515,9 +515,9 @@ GET /learning-courses-lab-v1/_search
 }
 ~~~
 
-`title^4` và `title.folded^3` là **boost lab**, không phải giá trị chuẩn. `track_total_hits: true` có thể làm query tốn công hơn để đếm chính xác ở corpus lớn. `course_id` là keyword tie-breaker; đừng dùng sort theo `_id` như một field có doc_values sẵn để scale deep pagination.
+`title^4` and `title.folded^3` are **lab boosts**, not universal presets. `track_total_hits: true` forces exact total counting, adding overhead on large corpora. `course_id` acts as a `keyword` tie-breaker; avoid sorting on `_id` as if it had `doc_values` for scalable deep pagination.
 
-### 7.3. Facets/Aggregations theo category và giá
+### 7.3. Facets / Aggregations by Category and Price
 
 ~~~http
 GET /learning-courses-lab-v1/_search
@@ -548,9 +548,9 @@ GET /learning-courses-lab-v1/_search
 }
 ~~~
 
-Aggregations trên `keyword` và numeric fields phù hợp cho filter UI. `terms` aggregation phân tán có thể trả doc-count approximation/bounds theo shards và size; nếu yêu cầu số liệu tài chính **chính xác tuyệt đối**, tính ở RDS/analytics nguồn và đối soát, không lấy facet count làm sổ cái.
+Aggregating over `keyword` and numeric fields powers UI filter facets cleanly. Distributed `terms` aggregations can produce approximate doc counts/error bounds across shards depending on `size`; for **strict financial counts**, compute and reconcile in RDS/analytics rather than trusting facet counts as a ledger.
 
-### 7.4. Filter-only search và sort
+### 7.4. Filter-Only Search and Sorting
 
 ~~~http
 GET /learning-courses-lab-v1/_search
@@ -567,17 +567,17 @@ GET /learning-courses-lab-v1/_search
 }
 ~~~
 
-Khi không cần độ liên quan text, sort theo fields nghiệp vụ. Filter context có thể giúp caching, nhưng **không bảo đảm query cache luôn hit**: index refresh, query patterns và node memory ảnh hưởng.
+When full-text relevance isn't needed, sort by business fields. Filter context enables filter caching, though **cache hits aren't guaranteed** across index refreshes, diverse queries, and memory pressure.
 
-### 7.5. Pagination sâu bằng `search_after` và PIT
+### 7.5. Deep Pagination with `search_after` and PIT
 
-`from:100000,size:20` có thể yêu cầu ES giữ/sắp xếp khoảng 100.020 hits qua shards, và có thể vượt `index.max_result_window` (mặc định thường 10.000). Với cuộn nhiều trang liên tiếp, dùng `search_after`, kết hợp **Point In Time (PIT)** khi engine/version hỗ trợ:
+`from: 100000, size: 20` forces ES to rank and discard ~100,020 hits across shards and trips `index.max_result_window` (typically 10,000 by default). For deep scrolling across pages, use `search_after` paired with **Point In Time (PIT)** where supported:
 
 ~~~http
 POST /learning-courses-lab-v1/_pit?keep_alive=1m
 ~~~
 
-Lấy `id` PIT trả về, gửi request không kèm index name khi dùng PIT:
+Pass the returned PIT `id` to `/_search` without an index name in the path:
 
 ~~~http
 POST /_search
@@ -597,30 +597,30 @@ POST /_search
 }
 ~~~
 
-Trang sau thêm `search_after` chứa **tất cả giá trị từ `hits.hits[-1].sort`**, không tự loại tie-breaker (PIT có thể thêm `_shard_doc`). Dùng PIT ID cập nhật nếu response trả và đóng PIT sau khi xong theo tài liệu version; PIT giữ segment contexts, có resource cost. **PIT không cho search biết ngay commit mới trong RDS**.
+Subsequent pages pass `search_after` containing **every sort value from `hits.hits[-1].sort`**—never drop the tie-breaker (PIT may append `_shard_doc`). Update the PIT ID if the response returns a newer one and explicitly close PITs when finished, as open PITs pin segment contexts and consume resources. **PIT never surfaces newly committed RDS changes on its own.**
 
-### 7.6. Ranking và query cost
+### 7.6. Ranking and Query Cost
 
-- Query text `must` để tăng relevance, tenant/status filters phải ở `filter`.
-- `function_score`, recency/popularity boost có thể cải thiện kết quả nhưng tiêu thụ thêm CPU.
-- Không dùng `fuzziness: AUTO` hay leading wildcard cho mọi query, tránh false positive và search explosion.
-- Đo **Precision@k, NDCG@k, zero-result rate, p95 latency** trên cùng corpus, không chỉ nhìn một query đẹp.
+- Keep text scoring in `must` and tenant/status predicates in `filter`.
+- `function_score` and recency/popularity boosts improve relevance while consuming extra CPU.
+- Never apply `fuzziness: AUTO` or leading wildcards (`*term`) globally; they explode matches and CPU.
+- Track **Precision@k, NDCG@k, zero-result rate, and p95 latency** over a real test corpus instead of judging one attractive demo query.
 
-## 8. Ingest từ RDS sang ES: versioning, retry và reconciliation
+## 8. Ingesting from RDS to ES: Versioning, Retries, and Reconciliation
 
-### 8.1. Các lựa chọn ingest
+### 8.1. Ingestion Options
 
-| Cách | Phù hợp | Rủi ro cần giải quyết |
+| Method | Fit | Risks to Address |
 | --- | --- | --- |
-| **DTS (Data Transmission Service)** từ RDS MySQL → ES | Full + incremental sync theo tài liệu Alibaba Cloud | Version/edition, table mapping, delete, lag, failure monitoring |
-| **Transactional outbox + SMQ/EventBridge worker** | Ứng dụng cần control transform, idempotency | Queue delivery at-least-once, retries, DLQ, backfill |
-| **Batch/DataWorks ETL** | Index theo lịch hoặc rebuild | Có freshness lag |
-| **Bulk API từ indexer** | Nạp dữ liệu lớn/định kỳ | Batch/partial errors, throttle |
-| **Application dual-write trực tiếp** | Chỉ khi có protocol repair rõ | RDS và ES không atomic, dễ mất một write |
+| **DTS (Data Transmission Service)** RDS MySQL → ES | Managed full + incremental sync per Alibaba Cloud docs | Version/edition matrix, table mapping, deletes, lag, monitoring |
+| **Transactional outbox + SMQ/EventBridge worker** | Custom transforms, strict idempotency control | At-least-once delivery, retries, DLQ, backfills |
+| **Batch/DataWorks ETL** | Scheduled indexing or full rebuilds | Higher freshness lag |
+| **Bulk API from indexer** | High-volume / periodic loads | Per-item partial errors, throttling |
+| **Direct app dual-write** | Only with explicit repair protocols | RDS + ES aren't atomic; one write easily drops |
 
-Alibaba Cloud có hướng dẫn **DTS RDS MySQL → Elasticsearch**, nhưng không có nghĩa mọi field/transform/update/delete sẽ mặc nhiên hoạt động đúng theo search schema: phải kiểm tra **mapping, primary key, replica lag, engine/Region matrix** và test xóa/đổi trạng thái.
+Alibaba Cloud documents **DTS RDS MySQL → Elasticsearch**, yet never assume every field, transform, update, and delete automatically matches your search schema: verify **mappings, primary keys, replica lag, engine/Region matrices**, and test deletes and status flips.
 
-### 8.2. Kiến trúc đồng bộ an toàn
+### 8.2. Safe Synchronization Architecture
 
 ~~~mermaid
 sequenceDiagram
@@ -633,34 +633,34 @@ sequenceDiagram
   App->>RDS: UPDATE course revision=43; COMMIT
   RDS->>CDC: Change event
   CDC->>W: Upsert course-1001 rev 43
-  W->>ES: Index _id stable, guard revision
+  W->>ES: Index stable _id, guard revision
   ES-->>W: Success or version conflict
   W->>CDC: Ack after durable processing
   Rec->>RDS: Scan changed/stale records
   Rec->>ES: Repair missing or stale documents
 ~~~
 
-Nguyên tắc:
+Core principles:
 
-1. **`_id` ổn định**, ví dụ `tenant-42:course-1001`; không auto-generate ID khi replay cùng course.
-2. **Per-record revision đơn điệu** hoặc checkpoint thứ tự đáng tin; `updated_at` trùng mili-giây chưa chắc đủ.
-3. Retry/duplicate phải idempotent; version cũ đến sau version mới không được ghi đè.
-4. Trạng thái `draft/deleted` phải làm document biến mất khỏi public search; nếu delete event mất, reconciliation tìm và sửa orphan.
-5. Indexer **đọc từ RDS** khi cần chuẩn hóa, không lấy nội dung event chưa xác thực làm sự thật.
-6. Khi giảng viên đổi tên, rebuild những khóa học đã denormalize theo đúng scope.
-7. Khi pipeline down lâu, phải có **backfill/reconciliation** và alert latency/failure.
+1. **Stable `_id`**, e.g., `tenant-42:course-1001`; never auto-generate random IDs on replay.
+2. **Monotonic per-record `revision`** or reliable sequence checkpoints; millisecond `updated_at` collisions aren't enough.
+3. Retries and duplicates must be idempotent; older revisions arriving late must never overwrite newer ones.
+4. `draft`/`deleted` states must drop from public search; if a delete event is lost, reconciliation catches and removes orphans.
+5. Indexers should **read authoritative data from RDS** when enriching rather than trusting partial unverified event payloads.
+6. When an instructor changes their name, reindex all denormalized courses referencing that instructor.
+7. Maintain **backfill/reconciliation** jobs plus lag/failure alerts for extended pipeline outages.
 
-### 8.3. External versioning cần hiểu đúng
+### 8.3. Understanding External Versioning Correctly
 
-Một indexer có revision tăng từ 42 lên 43 có thể dùng **external version** nếu API/version hỗ trợ:
+An indexer tracking revisions rising from 42 to 43 can pass **external versions** if supported by API/version:
 
 ~~~http
 PUT /learning-courses-lab-v1/_doc/tenant-42:course-1001?version=43&version_type=external
 {
   "course_id": "course-1001",
   "tenant_id": "tenant-42",
-  "title": "Java nâng cao",
-  "description": "Bài giảng cập nhật",
+  "title": "Advanced Java",
+  "description": "Updated lecture notes",
   "category": "programming",
   "tags": ["java"],
   "price": 1499000.0,
@@ -668,16 +668,16 @@ PUT /learning-courses-lab-v1/_doc/tenant-42:course-1001?version=43&version_type=
   "enrollment_count": 830,
   "status": "published",
   "published_at": "2026-11-20T08:30:00Z",
-  "instructor": {"id": "teacher-7", "name": "Giảng viên A"},
+  "instructor": {"id": "teacher-7", "name": "Instructor A"},
   "sessions": [{"language": "vi", "level": "advanced"}]
 }
 ~~~
 
-`version_type=external` từ chối update cùng hoặc thấp hơn version đã có (**409 conflict**). Với duplicate cùng revision, phải kiểm tra idempotency/integrity chứ không tự coi mọi 409 là thành công. `external_gte` cho phép version bằng nhau nhưng cần bảo đảm **same version → same payload**; nếu không có thể ghi sai. **Delete tombstone không giữ external version vô hạn**; với long replay cần tombstone/revision lưu bền vững trong RDS/ledger và reconciliation.
+`version_type=external` rejects writes with an equal or lower version (**409 conflict**). On duplicate deliveries of the same revision, verify idempotency/integrity rather than blindly treating all 409s as harmless. `external_gte` allows equal versions, requiring **same version → identical payload** to prevent corruption. **Delete tombstones do not keep external versions forever**; long-window replays need durable revision records in RDS plus periodic reconciliation.
 
-### 8.4. Bulk API và lỗi từng item
+### 8.4. Bulk API and Per-Item Partial Errors
 
-Kibana Dev Tools hỗ trợ **NDJSON** trong `_bulk`, mỗi action line và document line là hai dòng JSON; payload phải có **newline cuối**:
+Kibana Dev Tools accepts **NDJSON** for `_bulk`, pairing one action line and one document line per entry; payloads must end with a **trailing newline**:
 
 ~~~http
 POST /_bulk?refresh=wait_for
@@ -689,9 +689,9 @@ POST /_bulk?refresh=wait_for
 {"course_id":"course-3001","tenant_id":"tenant-99","title":"JavaScript cơ bản","description":"Web frontend","category":"programming","tags":["javascript"],"price":490000.0,"rating":4.0,"enrollment_count":150,"status":"published","published_at":"2026-11-18T10:00:00Z","instructor":{"id":"teacher-6","name":"Giảng viên C"},"sessions":[{"language":"en","level":"beginner"}]}
 ~~~
 
-**HTTP 200 của Bulk không có nghĩa mọi item thành công**. Kiểm tra `errors` và `items[].index.status/error`. Trên production, dùng batch phù hợp và backoff/jitter cho 429/503, quản lý retry budget + DLQ. `refresh=wait_for` tiện cho lab nhưng **không bật cho mỗi event** trên production vì indexing throughput cost. Nếu dùng curl, giữ NDJSON chính xác bằng `--data-binary` và `Content-Type: application/x-ndjson`.
+**HTTP 200 from `_bulk` does not mean every item succeeded.** Inspect `errors` and `items[].index.status/error`. In production, size batches carefully, handle 429/503 with backoff/jitter, and route persistent failures to a DLQ. `refresh=wait_for` is convenient in labs, yet **never enable it per event** in production due to severe indexing throughput penalties. When calling via `curl`, preserve NDJSON formatting with `--data-binary` and `Content-Type: application/x-ndjson`.
 
-### 8.5. Reconciliation sau sự cố
+### 8.5. Post-Incident Reconciliation
 
 ~~~text
 For changed rows in RDS after durable checkpoint:
@@ -707,13 +707,13 @@ Periodically:
   alert on CDC lag, DLQ growth, persistent version conflicts
 ~~~
 
-Mã giả này không bảo đảm transaction atomic giữa RDS và ES; phải thiết kế checkpoint/ordering. **Rebuild toàn bộ search index phải khả thi** mà không làm thay đổi dữ liệu giao dịch trong RDS.
+This pseudocode does not create an atomic transaction across RDS and ES; design strict checkpoints and ordering. **Full search index rebuilds must remain feasible** without touching transactional RDS records.
 
-## 9. Aliases, index templates, reindex và vòng đời dữ liệu
+## 9. Aliases, Index Templates, Reindexing, and Data Lifecycle
 
-### 9.1. Vì sao ứng dụng nên truy cập qua alias?
+### 9.1. Why Should Applications Access Through Aliases?
 
-`learning-courses-read` là tên logic để API search, còn `learning-courses-write` là alias cho indexer. Trước tiên trỏ chúng đến index v1:
+Use `learning-courses-read` as the logical read alias for the API and `learning-courses-write` for the indexer. First point both to v1:
 
 ~~~http
 POST /_aliases
@@ -725,7 +725,7 @@ POST /_aliases
 }
 ~~~
 
-Khi mapping/analyzer cần thay, tạo index v2 và backfill/CDC, sau đó **đổi aliases trong một API call**:
+When mappings or analyzers change, build v2, backfill/CDC catch-up, and **flip aliases atomically in one API call**:
 
 ~~~http
 POST /_aliases
@@ -739,11 +739,11 @@ POST /_aliases
 }
 ~~~
 
-**Alias switch atomic không biến CDC thành transaction atomic.** Nếu có write vào RDS giữa lúc reindex và lúc alias chuyển, phải có **high-watermark/checkpoint và catch-up** hoặc protocol tạm dừng writer/dual-write đúng; nếu không v2 có thể thiếu bản cập nhật. Giữ v1 cho rollback trong thời hạn, nhưng rollback read alias có thể thiếu các updates chỉ tồn tại ở v2.
+**An atomic alias swap does not make CDC atomic.** If RDS receives writes between starting the reindex and flipping the alias, use a **high-watermark checkpoint and CDC catch-up** (or controlled dual-write/pause) so v2 doesn't miss updates. Keep v1 temporarily for rollback, noting rolling read aliases back won't reflect writes applied solely to v2.
 
-### 9.2. Index templates khi tạo nhiều index tương tự
+### 9.2. Index Templates for Recurring Indexes
 
-Template đảm bảo các index mới có mapping/settings theo pattern nhất quán:
+Templates enforce consistent mappings and settings on newly created indexes matching a pattern:
 
 ~~~http
 PUT /_index_template/course-events-template
@@ -767,11 +767,11 @@ PUT /_index_template/course-events-template
 }
 ~~~
 
-Đây là template **môi trường có nhiều nodes**, không phải index 0-replica của lab. Template áp dụng cho **index mới**, không tự rewrite existing mappings. Cần kiểm tra priority/overlap và mô phỏng kết quả trước khi áp cho pattern lớn; không dùng `*` khiến index hệ thống bị ảnh hưởng.
+This template assumes a **multi-node environment**, unlike the 0-replica lab index. Templates apply only to **new indexes**, never rewriting existing mappings. Test pattern priorities/overlaps before applying broadly, and never use `*` matching system indexes.
 
-### 9.3. ILM cho log/time-series, không phải catalog còn sử dụng
+### 9.3. ILM for Logs/Time-Series, Not Active Catalogs
 
-Catalog khóa học không tự xóa theo tuổi 30 ngày. Ngược lại, logs/search events có thời gian lưu. Với **Standard/compatible Elasticsearch có ILM**:
+Never auto-delete active course catalogs after 30 days. Conversely, event logs and search telemetry need retention caps. On **Standard/compatible Elasticsearch supporting ILM**:
 
 ~~~http
 PUT /_ilm/policy/course-events-30d
@@ -795,88 +795,88 @@ PUT /_ilm/policy/course-events-30d
 }
 ~~~
 
-**Chỉ tạo policy chưa đủ để tự rollover**. Phải cấu hình `index.lifecycle.name`, `index.lifecycle.rollover_alias` trong template và bootstrap write alias/index `course-events-000001` với `is_write_index:true`, hoặc dùng data stream và cơ chế lifecycle tương ứng. Kiểm tra phase semantics và xác nhận index mới được tạo thật.
+**Creating a policy alone does not enable rollover.** You must bind `index.lifecycle.name` and `index.lifecycle.rollover_alias` in the template and bootstrap the initial write alias/index `course-events-000001` with `is_write_index: true` (or use data streams). Verify phase transitions confirm new indexes roll over properly.
 
-**AI Engine Edition** có hạn chế: tài liệu phiên bản nêu rõ không hỗ trợ `_ilm/*`/`index.lifecycle.*` truyền thống. Khi chọn AI Engine, dùng Data Stream Lifecycle hoặc external scheduler theo product capabilities; không sao chép policy ILM từ bản ES thông thường.
+**AI Engine Edition limitation:** version docs explicitly note traditional `_ilm/*`/`index.lifecycle.*` APIs are unsupported. Use Data Stream Lifecycle or external schedulers per product capabilities instead of copying standard ILM policies.
 
-### 9.4. Lifecycle APIs và điều kiện
+### 9.4. Lifecycle APIs and Preconditions
 
-| API | Mục tiêu | Rủi ro |
+| API | Goal | Risk |
 | --- | --- | --- |
-| `_reindex` | Copy documents sang index mới/mapping mới | CPU/I/O, không theo dõi CDC updates đồng thời |
-| `_split` | Tăng primary shards khi hợp điều kiện | Read-only/routing/multiplier preconditions |
-| `_shrink` | Giảm primary shards | Allocation/disk/readonly preconditions |
-| `_rollover` | Tạo write index mới theo age/size/docs | Cần alias hoặc data stream |
-| `_forcemerge` | Gộp segments index đã read-only | Tốn I/O, tránh chạy liên tục trên write-hot index |
-| `_close`/`_open` | Đóng/mở index khi bảo trì | Closed index không phục vụ search |
-| `DELETE /index` | Xóa index theo retention/approval | Replicas cũng bị xóa, cần snapshot/restore |
+| `_reindex` | Copy docs to a new index/mapping | CPU/I/O load; ignores concurrent CDC updates unless coordinated |
+| `_split` | Increase primary shards under preconditions | Read-only/routing/multiplier constraints |
+| `_shrink` | Reduce primary shards | Allocation/disk/read-only constraints |
+| `_rollover` | Create new write index by age/size/docs | Requires alias or data stream |
+| `_forcemerge` | Merge segments on read-only indexes | Heavy I/O; never run routinely on write-hot indexes |
+| `_close`/`_open` | Close/open indexes during maintenance | Closed indexes cannot serve searches |
+| `DELETE /index` | Purge expired index upon approval | Deletes replicas too; needs snapshot/restore |
 
-Không thể đổi `number_of_shards` trực tiếp trên open index tùy ý. Reindex/alias là chiến lược triển khai schema rõ ràng cho ứng dụng đang hoạt động.
+You cannot resize `number_of_shards` arbitrarily on an open index. Reindex + alias swaps provide clean schema evolution for live apps.
 
-## 10. Bảo mật Elasticsearch trên Alibaba Cloud
+## 10. Securing Alibaba Cloud Elasticsearch
 
-### 10.1. Ba lớp bảo vệ: mạng, xác thực và phân quyền
+### 10.1. Three Protection Layers: Network, Auth, and Authorization
 
-Theo tài liệu **Access control methods for Elasticsearch clusters** cập nhật năm 2026, một Alibaba Cloud ES cluster có các lớp bảo vệ:
+Per **Access control methods for Elasticsearch clusters** (updated 2026), an Alibaba Cloud ES cluster spans multiple layers:
 
-| Lớp | Công cụ | Cần thực hiện |
+| Layer | Tools | Action Required |
 | --- | --- | --- |
-| **Network** | VPC, private endpoint, IP whitelist, security settings | Chỉ cho ECS/ACK/indexer và nơi quản trị được phép kết nối |
-| **Authentication** | Tài khoản `elastic`/custom user trong Elasticsearch | Xác thực bằng mật khẩu/cơ chế phù hợp, không hardcode credentials |
-| **Authorization** | X-Pack RBAC: roles, index privileges, field/document-level security nếu hỗ trợ | Quyền read-only search riêng, indexer write riêng, operator admin riêng |
-| **Cloud control plane** | RAM policy, resource group, ActionTrail | Quyền tạo/sửa/xóa ES instance khác quyền chạy query trong cluster |
-| **Data security** | TLS, encryption/keys, snapshot policy, data minimization | Không lưu PII không cần thiết, bảo vệ backup và logs |
+| **Network** | VPC, private endpoints, IP whitelists, security rules | Restrict access to ECS/ACK/indexers and approved admins |
+| **Authentication** | `elastic` account / custom ES users | Strong passwords/secrets; never hardcode credentials |
+| **Authorization** | X-Pack RBAC: roles, index/field/document privileges where supported | Separate read-only search, indexer write, and admin roles |
+| **Cloud control plane** | RAM policies, resource groups, ActionTrail | Separate cluster CRUD rights from index query rights |
+| **Data security** | TLS, encryption/keys, snapshot policies, data minimization | Omit unnecessary PII; secure backups and logs |
 
-**RAM control-plane role ≠ Elasticsearch data-plane role.** Một RAM user có quyền xem instance qua Console chưa chắc có quyền `indices:data/read/search` trên một index; ngược lại, user ES được phép search không cần quyền mua/xóa cluster trong Alibaba Cloud.
+**RAM control-plane roles ≠ Elasticsearch data-plane roles.** A RAM user viewing an instance in Console doesn't automatically hold `indices:data/read/search`; conversely, an ES search user needs zero RAM rights to delete clusters.
 
-### 10.2. Endpoint và whitelist
+### 10.2. Endpoints and Whitelists
 
-- **Elasticsearch cluster public network access** mặc định thường bị tắt; nếu cần dùng tạm, bật với **IP whitelist tối thiểu**, sau lab tắt lại.
-- **Private VPC access** là lựa chọn ưu tiên cho Spring Boot/ECS/ACK và CDC worker; giới hạn private whitelist đúng nguồn.
-- **Kibana** có quản lý truy cập riêng. Ở một số kiến trúc v2/v3, public endpoint có thể bật sẵn nhưng whitelist loopback `127.0.0.1,::1` sẽ **ngăn tất cả máy bên ngoài**; điều này không đồng nghĩa Kibana công khai cho toàn Internet.
-- **Kibana v2/v3** khác endpoint/port và phương thức auth. Theo tài liệu 2026, v3 có thể dùng PrivateLink cho private Kibana access. Đọc **Basic Information/Control Architecture Type** của cluster, không đoán mọi cluster Kibana chạy `:5601`.
-- Không đặt `0.0.0.0/0` vào whitelist. Không cấp quyền superuser `elastic` cho ứng dụng production.
-- Không cho mobile/web frontend mang credential ES để query trực tiếp. API backend phải thực thi user/tenant authorization trước khi xây DSL, đồng thời dùng X-Pack roles phù hợp.
+- **ES cluster public network access** is normally disabled by default; if needed briefly for lab, restrict the **IP whitelist tightly** and disable afterward.
+- **Private VPC access** is preferred for Spring Boot/ECS/ACK and CDC workers, paired with tight private whitelists.
+- **Kibana** has separate access controls. On some v2/v3 setups, public access may appear enabled while a loopback whitelist (`127.0.0.1,::1`) **blocks all external machines**—not open to the Internet.
+- **Kibana v2 vs. v3** differs in endpoints, ports, and auth; 2026 docs note v3 supports PrivateLink for private Kibana access. Inspect **Basic Information / Control Architecture Type** rather than assuming `:5601`.
+- Never whitelist `0.0.0.0/0`. Never give runtime production apps the `elastic` superuser.
+- Never ship ES credentials to web/mobile frontends to query ES directly. Backends must enforce user/tenant auth before building DSL, backed by scoped X-Pack roles.
 
-### 10.3. Multi-tenancy: một index hay nhiều indices?
+### 10.3. Multi-Tenancy: One Index or Many Indexes?
 
-| Chiến lược | Ưu điểm | Rủi ro |
+| Strategy | Pros | Risks |
 | --- | --- | --- |
-| **Shared index + `tenant_id` keyword** | Ít shards, dễ search nhiều tenants và quản lý schema | Một query thiếu filter có thể rò dữ liệu; tenant lớn gây skew |
-| **Index per tenant** | Phân tách logical index và mapping/retention riêng | Nhiều tenants nhỏ tạo **quá nhiều shards**, heap/cluster state tăng |
-| **Một vài index theo tenant tiers** | Cân bằng shards/isolations cho small vs enterprise tenants | Routing phức tạp, cần version/schema migration |
-| **Cluster per tenant** | Cô lập tài nguyên và lỗi tốt | Chi phí/tác vụ vận hành lớn |
+| **Shared index + `tenant_id` keyword** | Fewer shards, simple cross-tenant search and schema ops | Missing filter leaks data; mega-tenant creates skew |
+| **Index per tenant** | Logical isolation and custom mappings/retention | Many small tenants cause **shard explosion**, bloating heap/cluster state |
+| **Tiered indexes (small shared vs. enterprise dedicated)** | Balances shard count and isolation | Routing complexity and multi-index schema migrations |
+| **Cluster per tenant** | Strongest resource and fault isolation | High spend and ops overhead |
 
-**Khuyến nghị khởi đầu cho ứng dụng nhiều tenants nhỏ:** shared index, `tenant_id` exact filter được backend enforce và X-Pack index/DLS privileges nếu cần. Với một tenant lớn chiếm đa số dữ liệu, cân nhắc tách index riêng để tránh hotspot; không lạm dụng routing theo tenant khiến một shard quá nóng.
+**Recommended starting point for many small tenants:** shared index with backend-enforced exact `tenant_id` filters and optional X-Pack index/DLS rules. If one mega-tenant holds most documents, split it into a dedicated index to avoid hotspots—avoid abusing custom shard routing that overheats single shards.
 
-**Security invariant:** frontend không gửi toàn bộ Elasticsearch DSL tùy ý rồi backend proxy thẳng tới cluster. Dùng search endpoint có allowlist filter/sort/size, server bổ sung tenant/authorization, giới hạn clause count/deep pagination/query complexity.
+**Security invariant:** never let frontends submit raw ES DSL for the backend to proxy verbatim. Expose structured search parameters with allowlisted filters/sorts/sizes, inject server-side tenant/auth filters, and cap clause counts, deep pagination, and query complexity.
 
-### 10.4. Bí mật, dữ liệu cá nhân và audit
+### 10.4. Secrets, Personal Data, and Auditing
 
-- Dùng **Secrets Manager/KMS** hoặc secret injection đã phê duyệt cho Elasticsearch credentials; không viết vào Git/YAML/Docker image.
-- Giới hạn các fields trong `_source` và document mapping; tránh index dữ liệu thanh toán, email nhạy cảm, token.
-- Nếu dùng `_source` filtering để hiển thị, đó là **giới hạn presentation**, không phải quyền đọc dữ liệu mạnh; user có quyền query cluster có thể đọc các fields khác nếu RBAC không giới hạn.
-- Logs/slow logs có thể chứa query literals, user IDs và search terms; đặt retention/export access theo policy.
-- Áp dụng TLS/HTTPS theo endpoint/certificate của cluster, validate host/certificate thay vì bỏ verification khi production.
-- Rotate credentials và rà soát người có quyền tạo roles, sửa alias, delete index hoặc restore snapshot.
+- Deliver ES credentials via **Secrets Manager/KMS** or approved secret injection—never commit to Git/YAML/Docker images.
+- Minimize fields stored in `_source` and mappings; exclude payment data, sensitive emails, and tokens.
+- `_source` filtering on queries is **presentation filtering only**, not security; users with index read privileges can still query hidden fields unless RBAC/FLS restricts them.
+- Slow logs and query logs can record search terms and user IDs; apply retention and access controls.
+- Enforce HTTPS/TLS with valid certificates and hostnames in production—never disable verification.
+- Rotate credentials and audit permissions to create roles, alter aliases, delete indexes, or restore snapshots.
 
-## 11. Vận hành cluster: health, shards, JVM và snapshot
+## 11. Cluster Operations: Health, Shards, JVM, and Snapshots
 
-### 11.1. Health và tính sẵn sàng
+### 11.1. Cluster Health States
 
-Elasticsearch có health states:
+Elasticsearch reports three states:
 
-| `status` | Ý nghĩa phổ biến | Hành động |
+| `status` | Common Meaning | Action |
 | --- | --- | --- |
-| **green** | Tất cả primary và replica shards đã allocated | Tiếp tục giám sát CPU/heap/disk và p95 |
-| **yellow** | Primary shards allocated nhưng có replica chưa allocated | Search có thể chạy; **mất mức dự phòng** cho shard liên quan |
-| **red** | Một hoặc nhiều primary shards chưa allocated | Có index/data không phục vụ đầy đủ; xử lý khẩn cấp |
+| **green** | All primary and replica shards allocated | Continue monitoring CPU/heap/disk and p95 |
+| **yellow** | Primaries allocated, one or more replicas unassigned | Searches still run; **fault tolerance degraded** on affected shards |
+| **red** | One or more primary shards unassigned | Data/indexes unavailable or incomplete; urgent triage |
 
-Một cluster **lab một node** với `number_of_replicas:1` sẽ thường `yellow` vì ES không đặt replica cùng node chứa primary. Đặt **0 replica** cho lab có thể green nhưng **không phải HA**. Trong production, không giải quyết yellow bằng cách luôn giảm replicas xuống 0; kiểm tra data nodes, node failures, disk watermarks, shard allocation và AZ.
+A **single-node lab** with `number_of_replicas: 1` stays `yellow` because ES refuses to place a replica on the same node as its primary. Setting **0 replicas** turns the lab green yet provides **zero HA**. In production, never fix `yellow` by dropping replicas to 0—inspect node health, disk watermarks, shard allocation, and AZs.
 
-### 11.2. Các API quan sát cơ bản
+### 11.2. Essential Observation APIs
 
-Trong Kibana Dev Tools với user chỉ đọc/được phép:
+In Kibana Dev Tools using a read-authorized account:
 
 ~~~http
 GET /_cluster/health
@@ -887,59 +887,59 @@ GET /_nodes/stats/jvm,fs,indices,thread_pool
 GET /learning-courses-lab-v1/_stats
 ~~~
 
-**`_cat/*` dành cho người vận hành, không phải luôn nên parse trong application**; khi cần machine-readable, ưu tiên JSON APIs hoặc `format=json` theo API hỗ trợ. `_nodes/stats` có thể trả nhiều dữ liệu; tránh polling quá thường xuyên ở cluster lớn.
+**`_cat/*` is formatted for human operators, not app parsing**; use JSON APIs or `format=json` for automation. `_nodes/stats` returns large payloads—avoid tight polling on big clusters.
 
-Giám sát:
+Monitor:
 
-| Tín hiệu | Mục đích |
+| Signal | Purpose |
 | --- | --- |
-| Cluster health, unassigned shards | Mất replica/primary |
-| Data-node disk %, high/flood watermarks | Thiếu disk gây relocation hoặc read-only block |
-| JVM heap %, GC pauses, circuit breakers | Memory pressure, query aggregation quá lớn |
-| CPU, search/query latency p95/p99 | Query bottleneck |
-| Search/index thread-pool queue và rejected count | Query/ingest overload, 429 |
-| Indexing rate, refresh/merge time | Write throughput và segment churn |
-| Shard size/count/node | Shard skew, quá nhiều shard nhỏ |
-| Snapshot success/last successful backup | Có thể restore thực không |
-| DTS/CDC lag, bulk errors/DLQ | Search data stale hoặc thiếu |
-| Search zero-results, NDCG/CTR | Chất lượng search nghiệp vụ |
-| Auth failures / role/whitelist changes | Truy cập trái phép hoặc config drift |
+| Cluster health, unassigned shards | Detect lost replicas/primaries |
+| Data-node disk %, high/flood watermarks | Low disk blocks allocation or turns indexes read-only |
+| JVM heap %, GC pauses, circuit breakers | Memory pressure, oversized aggregations |
+| CPU, search/query p95/p99 | Query bottlenecks |
+| Search/index thread-pool queues & rejections | Query/ingest overload, 429s |
+| Indexing rate, refresh/merge times | Write throughput and segment churn |
+| Shard size/count per node | Shard skew, tiny-shard bloat |
+| Snapshot success / last backup timestamp | Verify actual recoverability |
+| DTS/CDC lag, bulk errors/DLQs | Stale or missing search data |
+| Search zero-results, NDCG/CTR | Business search quality |
+| Auth failures / role/whitelist changes | Unauthorized attempts or config drift |
 
-Alibaba Cloud cung cấp **ES Monitoring and Alerts**, logs và tài liệu **Query Logs** cho slow indexing/search. Slow logs mặc định có threshold cao ở một số sản phẩm; **không có slow log không có nghĩa p95 search tốt**. Có thể cần thiết lập log level/threshold theo khả năng và chi phí dữ liệu.
+Alibaba Cloud provides **ES Monitoring and Alerts**, logs, and **Query Logs** for slow indexing/searches. Default slow-log thresholds can be high in some tiers; **empty slow logs do not prove p95 is fast**. Tune thresholds carefully weighing log storage spend.
 
-### 11.3. Snapshot và khôi phục
+### 11.3. Snapshots and Recovery
 
-Theo tài liệu **Automatic backup and restoration** của Alibaba Cloud ES cập nhật 09/2026:
+Per Alibaba Cloud ES **Automatic backup and restoration** docs (updated 09/2026):
 
-- Automatic snapshot **cần được bật/cấu hình**; không mặc định mọi instance đã có backup phù hợp RPO.
-- Chính sách automatic snapshots được tài liệu mô tả giữ **các bản trong 7 ngày gần nhất**; muốn lâu hơn cần export/manual backup hoặc chính sách khác theo sản phẩm.
-- Automatic snapshot được hướng dẫn **restore vào cluster gốc**; muốn restore sang cluster khác cần **manual backup/restoration** tương ứng.
-- Snapshot **không chứa mọi thứ** như logs, plugins, toàn bộ cấu hình runtime/audit; phải backup **mapping templates/roles/configuration** bằng IaC và quy trình riêng.
-- Tạo snapshot (nhất là first/full) tốn I/O/CPU, nên chọn giờ thấp điểm, giám sát success/partial/failed.
-- Replica **không thay snapshot**: lệnh xóa nhầm index có thể xóa cả primary và replica.
+- Automatic snapshots **must be enabled/configured**; do not assume every cluster backs up to meet your RPO out of the box.
+- Docs state automatic snapshots retain **the last 7 days** by default; longer retention requires manual backups/exports per product policies.
+- Automatic snapshots **restore into the original cluster**; restoring to a separate cluster requires **manual snapshot/restore**.
+- Snapshots **exclude certain items** like logs, plugins, and some runtime/audit configs; back up **templates/roles/configs** in IaC separately.
+- Snapshots (especially initial full snapshots) consume CPU/I/O; schedule off-peak and monitor success/partial/failed states.
+- Replicas **never replace snapshots**: accidental index deletion wipes both primaries and replicas.
 
-**Rebuild từ RDS** là chiến lược phục hồi search catalog, nhưng với index có dữ liệu chỉ tồn tại ở ES (ví dụ search interaction events chưa lưu chỗ khác), snapshot/retention càng quan trọng. Định kỳ diễn tập restore vào môi trường riêng theo tính năng hỗ trợ và đo RTO.
+**Rebuilding from RDS** recovers derived catalog indexes, whereas ES-exclusive data (such as unpersisted search analytics) makes snapshots and retention critical. Run periodic isolated restore drills to verify RTO.
 
-### 11.4. Cảnh báo và runbook khi cluster bị `yellow/red`
+### 11.4. `yellow/red` Alert Runbook
 
-1. Xác định đúng Region, Instance ID và thời điểm cluster đổi trạng thái.
-2. `GET /_cluster/health`, `_cat/shards` để tìm index/shard unassigned.
-3. Kiểm tra node health, disk watermarks, JVM, thread pools và sự kiện nâng cấp/scale.
-4. Kiểm tra allocation explain API nếu edition hỗ trợ, xác định thiếu node khác hay bị chặn bởi filter/tier.
-5. Nếu disk cao, cân nhắc dọn **index có retention hợp lệ**, tăng storage/nodes, giảm logs hoặc ILM; không xóa index đang phục vụ tùy tiện.
-6. Nếu heap cao, kiểm tra quá nhiều shards/fields, expensive aggregations, deep pagination/fuzzy/wildcard queries.
-7. Với index hot, kiểm tra skew theo tenant/routing, phân phối shard và query patterns.
-8. Nếu `red` do mất primary, kiểm tra snapshot và khả năng phục hồi trước khi làm bất kỳ thao tác gây mất dữ liệu nào.
-9. Sau recovery, đối soát CDC lag/doc count, search relevance và API p95; không chỉ chờ health chuyển green.
-10. Lưu postmortem: root cause, RTO, data correctness, cost và phòng tránh.
+1. Record exact Region, Instance ID, and transition timestamp.
+2. Run `GET /_cluster/health` and `_cat/shards` to find unassigned shards/indexes.
+3. Inspect node health, disk watermarks, JVM heap, thread pools, and scaling/upgrade events.
+4. Run `_cluster/allocation/explain` (if supported) to see whether nodes are missing or blocked by allocation rules/tiers.
+5. If disk is full, delete **retention-expired indexes**, expand storage/nodes, trim logs, or tune ILM—never drop active serving indexes recklessly.
+6. If heap is high, hunt excessive shards/fields, heavy aggregations, deep pagination, or fuzzy/wildcard queries.
+7. For hot indexes, check tenant/routing skew, shard placement, and query shapes.
+8. On `red` due to lost primaries, verify snapshots and recovery paths before running any lossy commands.
+9. Post-recovery, verify CDC lag, doc counts, relevance, and API p95—don't stop once health hits green.
+10. Record postmortem: root cause, RTO, data correctness, cost, and prevention.
 
-**Không áp dụng `allocate_stale_primary` hoặc force allocation như mẹo mặc định** vì có thể chấp nhận mất dữ liệu. Những thao tác này chỉ dùng theo runbook DBA/SRE có đánh giá hậu quả.
+**Never run `allocate_stale_primary` or force allocations routinely**, as they accept silent data loss. Use them solely under DBA/SRE runbooks after assessing data loss.
 
-## 12. Sizing và chi phí: search performance không miễn phí
+## 12. Sizing and Cost: Search Performance Is Not Free
 
-### 12.1. Từ JSON nguồn tới dung lượng thực
+### 12.1. From Source JSON to Real Cluster Footprint
 
-Dung lượng index không chỉ là tổng bytes RDS JSON. Phải tính:
+Indexed storage exceeds raw RDS JSON bytes:
 
 \[
 D_{\text{cluster plan}} \approx
@@ -949,77 +949,77 @@ D_{\text{primary indexed}} (1+R)
 + D_{\text{free headroom}}.
 \]
 
-Tài liệu Alibaba Cloud sizing (2026) đưa **mô hình dự trù khoảng 3,4 lần dữ liệu nguồn** cho trường hợp **1 replica**, với giả định indexing overhead và reserved space của tài liệu. Đây là **một phương pháp ước lượng theo mô hình của họ**, không phải giá trị cố định cho mọi schema/analyzer/vector data. Với catalog chứa nhiều text/analyzers/nested/embeddings, **chỉ có đo index thực** mới phản ánh storage đúng.
+Alibaba Cloud sizing docs (2026) cite a **~3.4× source-data heuristic** for **1 replica**, factoring indexing overhead and reserved disk space. Treat this as a **vendor sizing heuristic**, not a fixed constant across every schema, analyzer, or vector setup. With rich text, analyzers, nested docs, or embeddings, **only benchmarking actual sample indexing** tells you real disk usage.
 
-Ví dụ giả định data primary indexed **90 GiB**, 1 replica → shard copies khoảng **180 GiB** trước overhead. Nếu chọn 30 GiB/shard, `P=ceil(90/30)=3` primary; tổng copies **3 × (1+1)=6**. Cần đo xem 3 primary có cân tải search/index tốt trên node topology thực không, không lấy số 3 làm quota chính thức.
+Example: **90 GiB** indexed primary data with 1 replica → ~**180 GiB** shard copies before overhead. At 30 GiB/shard, `P = ceil(90/30) = 3` primaries, yielding **6 total shard copies**. Verify whether 3 primaries spread search/indexing evenly across your node topology rather than treating 3 as a fixed rule.
 
-### 12.2. Những khoản phí cần tính
+### 12.2. Cost Components to Budget
 
-| Khoản | Tác động |
+| Item | Impact |
 | --- | --- |
-| Data/master/Kibana/coordinating nodes theo instance topology | Compute và thời gian sử dụng cluster |
-| Storage size/type, replica count | Disk và storage performance |
-| Cluster Multi-Zone và baseline HA | Nhiều nodes/replicas, AZ/cross-zone traffic |
-| Search ingestion và DTS/DataWorks/SMQ | Công cụ sync, network/processing |
-| Snapshot/OSS/manual backup | Retention và restore data transfer theo sản phẩm |
-| Monitoring, log export và alert | Logs, CloudMonitor/SLS nếu có phí |
-| Public network/PrivateLink/NAT | Network services nếu dùng |
-| Advanced enhanced features/vector | Phí feature hoặc tài nguyên thêm khi bật |
-| Engineering time | Mapping migration, reindex, relevance tuning, incident response |
+| Data/master/Kibana/coordinating nodes per topology | Compute and runtime hours |
+| Storage size/tier, replica count | Disk and I/O performance |
+| Multi-Zone and baseline HA | Extra nodes/replicas and cross-zone traffic |
+| Ingestion and DTS/DataWorks/SMQ | Sync tooling, network, and processing |
+| Snapshots/OSS/manual backups | Retention and restore transfer per product |
+| Monitoring, log exports, and alerts | CloudMonitor/SLS charges |
+| Public network/PrivateLink/NAT | Networking fees if enabled |
+| Enhanced/vector features | Feature or extra resource fees |
+| Engineering effort | Mapping migrations, reindexing, relevance tuning, incident response |
 
-**Subscription** phù hợp workload chạy ổn định lâu dài; **pay-as-you-go** phù hợp lab/dev khi có cleanup. Cluster provisioned vẫn có thể tiếp tục tính phí khi ít request. Không dùng giá hoặc quota giả định của Region khác; kiểm tra Alibaba Cloud ES Pricing/Cost Center theo SKU/edition/Region thực.
+**Subscriptions** suit steady long-term workloads; **pay-as-you-go** fits labs/dev with strict cleanup. Provisioned clusters accrue charges even when idle. Never copy prices or quotas across Regions—check Alibaba Cloud ES Pricing/Cost Center for your exact SKU, edition, and Region.
 
-### 12.3. Những cách tối ưu thường có hiệu quả
+### 12.3. Effective Optimization Tactics
 
-1. **Chỉ index fields cần search/filter/sort**, giảm nested/duplicate text lớn không cần thiết.
-2. Giữ shard size hợp lý, tránh thousands of tiny shards và index per tenant không có lý do.
-3. Tách **hot event logs** khỏi catalog; dùng retention/rollover đúng edition.
-4. Đặt replica đủ SLO/HA, không dùng replicas dư chỉ vì có nhiều nodes.
-5. Tối ưu analyzer/token count, không tạo n-grams trên mọi fields.
-6. Giới hạn search size/deep pagination, wildcards, aggregations trên field cardinality cực cao.
-7. Dùng bulk batching và backoff, giảm refresh thrashing.
-8. Theo dõi index bytes/day, heap, disk watermarks, p95 latency và cost per 1.000 searches.
-9. Dự trù **capacity headroom** cho shard relocations/rolling upgrades.
-10. Kiểm soát feature costs và bandwidth liên AZ theo kiến trúc thực.
+1. **Index only searchable/filterable/sortable fields**; strip unused blobs and nested copies.
+2. Keep shard sizes sensible—avoid thousands of tiny shards or arbitrary index-per-tenant layouts.
+3. Separate **ephemeral event logs** from active catalogs with edition-matched retention/rollover.
+4. Set replicas to meet SLO/HA rather than over-replicating just because nodes exist.
+5. Tune analyzers and token counts—avoid `edge_ngram` on every field.
+6. Bound search sizes, deep pagination, wildcards, and high-cardinality aggregations.
+7. Batch bulk writes with backoff and avoid aggressive refresh intervals.
+8. Track daily index growth, JVM heap, disk watermarks, p95 latency, and cost per 1,000 searches.
+9. Keep **capacity headroom** for shard relocations and rolling upgrades.
+10. Watch feature fees and cross-AZ bandwidth across your topology.
 
-## 13. Thực hành: xây dựng công cụ tìm kiếm khóa học trên ES lab
+## 13. Hands-On Lab: Building a Course Search Engine on an ES Lab
 
-### 13.1. Mục tiêu và điều kiện an toàn
+### 13.1. Objectives and Safety Boundaries
 
-Thực hành trên **Alibaba Cloud Elasticsearch cluster lab được ủy quyền**, **không đụng production**. Học viên phải chứng minh có thể tạo index với mapping rõ, nạp tài liệu, search có filter tenant, thống kê facet, phân tích tokens, đọc cluster/shards, đổi alias và cleanup.
+Execute on an **authorized Alibaba Cloud Elasticsearch lab cluster**, **never touching production**. Demonstrate creating explicit mappings, bulk-loading docs, tenant-filtered search, facets, token analysis, cluster/shard inspection, alias switching, and clean teardown.
 
-| Hạng mục | Giá trị mẫu |
+| Item | Sample Value |
 | --- | --- |
-| Region | Ví dụ `ap-southeast-1` nếu edition và SKU hỗ trợ |
-| Cluster | `learning-es-lab`, pay-as-you-go khi chính sách cho phép |
-| Version | Một **Standard/compatible ES 8.x** hỗ trợ APIs của lab |
-| Network | VPC/vSwitch riêng được phê duyệt, private ES endpoint |
-| Kibana | Dev Tools, whitelist IP/VPC và auth theo control architecture |
-| Index | `learning-courses-lab-v1`, một primary, zero replicas **chỉ lab** |
-| Data | Ba khóa học **giả**, không PII |
-| Accounts | User RBAC riêng cho ingest/search, không dùng `elastic` trong code |
-| Metrics | Index docs/count/size, shard health, search p95, bulk errors |
-| Cleanup | Xóa đúng alias/index/cluster **riêng của lab** sau approval |
+| Region | e.g., `ap-southeast-1` if edition/SKU supports it |
+| Cluster | `learning-es-lab`, pay-as-you-go when policy allows |
+| Version | **Standard/compatible ES 8.x** supporting lab APIs |
+| Network | Approved private VPC/vSwitch, private ES endpoint |
+| Kibana | Dev Tools, IP/VPC whitelist and auth per control architecture |
+| Index | `learning-courses-lab-v1`, 1 primary, 0 replicas **lab only** |
+| Data | Three **synthetic** courses, zero PII |
+| Accounts | Scoped RBAC users for ingest/search; never use `elastic` in app code |
+| Metrics | Doc count/size, shard health, search p95, bulk errors |
+| Cleanup | Delete only **lab-owned** aliases/indexes/cluster upon approval |
 
-**Tạo cluster ES phát sinh chi phí theo node/storage và thời gian giữ cluster**, kể cả khi không gửi query. Đặt billing alert và kế hoạch xóa resource trước khi tạo.
+**ES clusters bill continuously by node/storage/duration**, even at zero QPS. Set billing alerts and a teardown schedule before provisioning.
 
-### 13.2. Bước 1 — Tạo cluster và cấu hình truy cập
+### 13.2. Step 1 — Provision Cluster and Access
 
-Trong **Alibaba Cloud Elasticsearch Console → Elasticsearch Clusters → Create**:
+In **Alibaba Cloud Elasticsearch Console → Elasticsearch Clusters → Create**:
 
-1. Chọn Region/Zone theo nơi đặt ECS/ACK và các engine versions hiển thị thực tế.
-2. Chọn **Standard Edition** hoặc edition tương thích với APIs của bài, pay-as-you-go cho lab nếu có.
-3. Chọn VPC, vSwitch, data-node count/type/storage tối thiểu được Console hỗ trợ; xác nhận phí dự kiến.
-4. Cài mật khẩu admin ES an toàn trong secret manager, không ghi vào Markdown/notebook công khai.
-5. Đợi cluster ở trạng thái Running/Healthy theo Console.
-6. Kiểm tra **control architecture v2/v3** và cấu hình Kibana public/private access đúng đường mạng; whitelist chỉ IP người quản trị được duyệt.
-7. Khi vào Dev Tools, xác nhận user/roles phù hợp, không chuyển user `elastic` cho ứng dụng chạy thật.
+1. Choose Region/Zone co-located with ECS/ACK and check available engine versions.
+2. Pick **Standard Edition** (or compatible edition supporting lesson APIs), pay-as-you-go if permitted.
+3. Select VPC, vSwitch, and minimum Console-supported data-node count/spec/storage; review estimated hourly spend.
+4. Store the ES admin password in a secret manager—never paste into public Markdown/notebooks.
+5. Wait until cluster health reaches Running/Healthy.
+6. Check **control architecture v2/v3** and set Kibana network access, whitelisting only approved admin IPs.
+7. In Dev Tools, set up scoped roles rather than passing `elastic` to runtime apps.
 
-Nếu cluster lab có **1 data node**, dùng `number_of_replicas:0` trong index ví dụ; nếu chọn 1 replica, shard replica có thể unassigned/yellow. Đó là bài học về **HA**, không phải lý do xóa replica khỏi production.
+On a **1-data-node** lab, use `number_of_replicas: 0` on the test index; `1` replica leaves unassigned replicas and `yellow` health. Use this to understand **HA**, not as an excuse to drop replicas in production.
 
-### 13.3. Bước 2 — Kiểm tra cluster trước khi tạo index
+### 13.3. Step 2 — Inspect Cluster Before Indexing
 
-Trong Kibana Dev Tools:
+In Kibana Dev Tools:
 
 ~~~http
 GET /
@@ -1028,11 +1028,11 @@ GET /_cat/nodes?v
 GET /_cat/indices?v
 ~~~
 
-Ghi phiên bản thực, Region/cluster ID, health, data nodes và current indices. Không chạy `DELETE /*` hoặc thao tác wildcard khác để “dọn mặc định”.
+Record actual version, Region/cluster ID, health, data nodes, and existing indexes. Never run `DELETE /*` or wildcard deletes to "wipe the slate clean."
 
-### 13.4. Bước 3 — Tạo mapping và xác minh
+### 13.4. Step 3 — Create Mapping and Verify
 
-Chạy **PUT /learning-courses-lab-v1** ở Mục 5.3, sau đó:
+Run **`PUT /learning-courses-lab-v1`** from Section 5.3, then:
 
 ~~~http
 GET /learning-courses-lab-v1/_mapping
@@ -1040,19 +1040,19 @@ GET /learning-courses-lab-v1/_settings
 GET /_cat/shards/learning-courses-lab-v1?v
 ~~~
 
-**PASS:** fields `tenant_id/status/category` là keyword, `title` là text có multi-fields, `sessions` nested, `price` scaled_float, `dynamic` strict, 1 primary/0 replicas nếu lab một node.
+**PASS:** `tenant_id/status/category` are `keyword`, `title` is `text` with multi-fields, `sessions` is `nested`, `price` is `scaled_float`, `dynamic` is `strict`, and 1 primary / 0 replicas on a 1-node lab.
 
-### 13.5. Bước 4 — Ingest ba tài liệu mẫu bằng Bulk API
+### 13.5. Step 4 — Ingest Three Sample Docs via Bulk API
 
-Dùng NDJSON ở Mục 8.4. Mặc định mong đợi:
+Run the NDJSON payload from Section 8.4. Expected records:
 
-| Document _id | Tenant | Khóa học | Trạng thái |
+| Document `_id` | Tenant | Course | Status |
 | --- | --- | --- | --- |
-| `tenant-42:course-1001` | tenant-42 | Lập trình Java từ cơ bản | published |
-| `tenant-42:course-1002` | tenant-42 | Cơ sở dữ liệu PostgreSQL | published |
-| `tenant-99:course-3001` | tenant-99 | JavaScript cơ bản | published |
+| `tenant-42:course-1001` | `tenant-42` | Lập trình Java từ cơ bản | `published` |
+| `tenant-42:course-1002` | `tenant-42` | Cơ sở dữ liệu PostgreSQL | `published` |
+| `tenant-99:course-3001` | `tenant-99` | JavaScript cơ bản | `published` |
 
-Kiểm tra:
+Verify:
 
 ~~~http
 GET /learning-courses-lab-v1/_count
@@ -1060,13 +1060,13 @@ GET /learning-courses-lab-v1/_doc/tenant-42:course-1001
 GET /learning-courses-lab-v1/_stats
 ~~~
 
-**PASS:** count = 3 nếu trước đó index trống; Bulk response `errors=false`, ba documents đủ mapping và source. Nếu chạy lại cùng `_id` bằng `index` action, count thường vẫn là 3; source có thể được ghi lại và version tăng, không có duplicate IDs. Không dùng biến này làm production change-data versioning; dùng revision/ordering như Mục 8.
+**PASS:** count = 3 (if index started empty), Bulk returned `errors=false`, all three docs have exact mappings and `_source`. Re-running the same `_id` with `index` keeps count at 3 while incrementing `_version` without duplicating IDs. Never rely on implicit overwrites alone in production—use revision versioning as in Section 8.
 
-### 13.6. Bước 5 — Tìm kiếm, filter và facets
+### 13.6. Step 5 — Search, Filter, and Facets
 
-Chạy DSL ở Mục 7.2, thay query nếu cần. Với query `lap trinh java` trong `tenant-42`, kỳ vọng khóa học Java có match (do `title.folded`) và khóa học tenant-99 **không xuất hiện**.
+Run the DSL from Section 7.2. Searching `lap trinh java` within `tenant-42` should match the Java course (via `title.folded`) while **excluding** `tenant-99`'s course.
 
-Test negative tenant isolation:
+Negative tenant isolation test:
 
 ~~~http
 GET /learning-courses-lab-v1/_search
@@ -1080,21 +1080,21 @@ GET /learning-courses-lab-v1/_search
 }
 ~~~
 
-Kết quả cho tenant-99 chỉ được chứa `tenant-99:course-3001` trong dữ liệu lab. Nhưng **đây chỉ là bằng chứng query filter hoạt động**, chưa chứng minh hệ thống auth an toàn nếu frontend có thể tự yêu cầu tenant khác. Backend phải cưỡng bức tenant filter từ token/quyền và các ràng buộc RBAC.
+Results for `tenant-99` must return only `tenant-99:course-3001`. Note **this only verifies the filter query works**, not overall auth safety if clients can spoof tenant parameters. Backends must enforce tenant identity from verified tokens and RBAC.
 
-Chạy query `size:0` với `terms aggregation` để xem hai category của tenant-42: `programming` và `database`, kiểm tra counts thật thay vì giả điền số.
+Run the `size: 0` `terms` aggregation query to observe `tenant-42`'s two categories (`programming`, `database`) and record actual counts rather than guessing.
 
-### 13.7. Bước 6 — Kiểm tra analyzer và mapping strict
+### 13.7. Step 6 — Test Analyzers and Strict Mapping
 
-Test `POST /_analyze` ở Mục 6.3, ghi tokens. Thử document có field không được định nghĩa **chỉ trong lab**:
+Run `POST /_analyze` from Section 6.3 and record tokens. Test inserting an unmapped field **in lab only**:
 
 ~~~http
 PUT /learning-courses-lab-v1/_doc/lab-invalid-field
 {
   "course_id": "lab-invalid",
   "tenant_id": "tenant-42",
-  "title": "Kiểm thử mapping",
-  "description": "Dữ liệu thử",
+  "title": "Mapping test",
+  "description": "Test payload",
   "category": "testing",
   "tags": [],
   "price": 0,
@@ -1108,11 +1108,11 @@ PUT /learning-courses-lab-v1/_doc/lab-invalid-field
 }
 ~~~
 
-**Kỳ vọng có lỗi mapping strict**, document không được thêm. Không sửa mapping bằng cách đặt `dynamic:true` một cách phản xạ; kiểm tra schema/indexer. Đây là test intentional failure, không phải lab fail.
+**Expect a strict mapping exception** rejecting the document. Never "fix" this by flipping `dynamic: true` reflexively; fix the schema or indexer instead. This is an intentional negative test, not a lab failure.
 
-### 13.8. Bước 7 — Nested query và partial update
+### 13.8. Step 7 — Nested Query and Partial Update
 
-Chạy query nested của Mục 5.5 để lọc session `vi + beginner`, kỳ vọng khóa Java có session phù hợp; khóa PostgreSQL `vi + intermediate` không match. Test thay đổi rating qua update:
+Run the Section 5.5 `nested` query for `vi + beginner`; the Java course matches while PostgreSQL (`vi + intermediate`) does not. Update rating partially:
 
 ~~~http
 POST /learning-courses-lab-v1/_update/tenant-42:course-1001?refresh=wait_for
@@ -1121,9 +1121,9 @@ POST /learning-courses-lab-v1/_update/tenant-42:course-1001?refresh=wait_for
 }
 ~~~
 
-Query lại `GET /.../_doc/...` để thấy rating mới. Trong production, rating phải xuất phát từ **RDS/materialized authoritative event**, không cho một user không có quyền cập nhật index trực tiếp.
+Fetch the doc via `GET` to confirm the updated rating. In production, ratings must flow from **RDS/authoritative events**, never allowing unauthorized direct index updates.
 
-### 13.9. Bước 8 — Quan sát kích thước và replica behavior
+### 13.9. Step 8 — Observe Sizes and Replica Behavior
 
 ~~~http
 GET /_cat/indices/learning-courses-lab-v1?v&bytes=kb
@@ -1131,25 +1131,25 @@ GET /_cat/shards/learning-courses-lab-v1?v
 GET /_cluster/health
 ~~~
 
-Bảng cần ghi:
+Record table:
 
-| Metric | Giá trị đo thực |
+| Metric | Actual Measured Value |
 | --- | --- |
 | Index doc count | ... |
-| Store size primary | ... |
-| Number of primary shards | ... |
-| Number of replica shards | ... |
+| Primary store size | ... |
+| Primary shards | ... |
+| Replica shards | ... |
 | Assigned/unassigned shards | ... |
-| Search latency với corpus 3 docs | ... |
+| Search latency (3-doc corpus) | ... |
 | Analyzer tokens | ... |
-| Mapping strict negative test | ... |
-| Error rate/HTTP status | ... |
+| Strict mapping negative test | ... |
+| Error rate / HTTP status | ... |
 
-Corpus 3 docs chỉ kiểm thử **tính đúng API**, không thể kết luận p95/cost của hàng triệu docs. Để benchmark production, cần corpus lớn đại diện và replay query traffic được phê duyệt, không tạo synthetic load vô hạn.
+A 3-doc corpus verifies **API correctness only**, never p95/cost at millions of documents. Production sizing requires representative corpora and approved query replays, never unbounded synthetic floods.
 
-### 13.10. Bước 9 — Thử alias và kế hoạch v2
+### 13.10. Step 9 — Test Aliases and v2 Plan
 
-Tạo **read alias** theo Mục 9 và query:
+Create the **read alias** per Section 9 and query:
 
 ~~~http
 GET /learning-courses-read/_search
@@ -1159,167 +1159,167 @@ GET /learning-courses-read/_search
 }
 ~~~
 
-Vẽ kế hoạch nâng cấp `learning-courses-lab-v2` nếu cần đổi analyzer. **Không cần thực hiện alias cutover thật** trên lab nếu chưa có index v2/backfill; có thể mô phỏng các điều kiện và kiểm tra API bằng một bản copy riêng. Ghi rõ ai sở hữu CDC checkpoint và điều kiện được phép xóa v1.
+Draft a `learning-courses-lab-v2` upgrade plan for changing an analyzer. **You don't need a full live v2 cutover** if no backfill exists; document the preconditions or test with a tiny copy. Specify who owns the CDC checkpoint and when v1 may be dropped.
 
-### 13.11. Bước 10 — Cleanup
+### 13.11. Step 10 — Cleanup
 
-1. Lưu kết quả lab và số liệu **không nhạy cảm**, xác nhận không service nào khác dùng index/aliases.
-2. Kiểm tra `GET /_alias/learning-courses-read` và list index names.
-3. Xóa **aliases chỉ của lab** nếu được phép, hoặc xóa index lab sau khi bảo đảm không có tài nguyên dùng chung.
-4. Chỉ khi đã được cấp quyền và xác nhận index là duy nhất của lab:
+1. Export **non-sensitive** lab results and metrics; confirm no other services depend on lab indexes/aliases.
+2. Check `GET /_alias/learning-courses-read` and index listings.
+3. Delete **lab-only aliases** and lab indexes once confirmed unshared.
+4. Only with explicit permission and confirming the index is purely lab-owned:
 
 ~~~http
 DELETE /learning-courses-lab-v1
 ~~~
 
-5. Xác nhận không còn index lab, tránh xóa index khác qua wildcard.
-6. Trong Console, giải phóng **cluster pay-as-you-go riêng của lab** nếu được duyệt; rà soát snapshot/OSS, DTS tasks, logs, PrivateLink/NAT và các tài nguyên còn phát sinh phí.
-7. Không xóa VPC/vSwitch, RAM role hay Kibana endpoint dùng chung chỉ để dọn một bài.
+5. Confirm lab indexes are gone without touching other indexes via wildcards.
+6. In Console, release **lab-dedicated pay-as-you-go clusters** if approved; check lingering snapshots/OSS, DTS tasks, logs, PrivateLink/NAT, and billable items.
+7. Never delete shared VPCs, vSwitches, RAM roles, or shared Kibana endpoints when cleaning up one lab.
 
-**Không thực hiện `DELETE /_all` hoặc xóa cluster production**. Nếu lab chạy trên cluster dùng chung được phê duyệt, chỉ dọn đúng alias/index riêng của mình.
+**Never execute `DELETE /_all` or delete production clusters.** On shared clusters, delete only your own scoped aliases and indexes.
 
-## 14. Troubleshooting theo triệu chứng
+## 14. Symptom-Based Troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm tra và khắc phục |
+| Symptom | Possible Cause | Check and Remediate |
 | --- | --- | --- |
-| Kibana không vào được | Sai public/private whitelist, endpoint v2/v3, login | Check control architecture, đúng port và IP thật, auth |
-| ECS/ACK không kết nối ES | VPC/Region/whitelist/security group/route | Private endpoint, DNS, port, source IP |
-| `401` | Sai credential/expired secret | Kiểm tra user auth, rotate theo policy |
-| `403` | X-Pack role thiếu quyền index/search | Kiểm tra roles, index privileges |
-| Index `yellow` | Replica unassigned vì thiếu node/zone/space | `_cat/shards`, allocation; không tự hạ replicas production |
-| Cluster `red` | Primary shard mất/unassigned | Node/disk/snapshot, SRE runbook, tránh stale primary force |
-| Disk vượt flood-stage | Dung lượng thấp, write block | Scale storage, dọn index hết retention, xem watermarks |
-| Search chậm khi nhiều index | Quá nhiều shard nhỏ, fan-out | `_cat/indices`, shard sizing, consolidation |
-| Heap/GC cao | Mapping explosion, aggregations, many shards | Field count, cardinality, heap, query profile |
-| `all shards failed` | Mapping/query lỗi hoặc node/shards unhealthy | Error response, index name, shard health |
-| `search_phase_execution_exception` | Query/mapping/shard failure | Shard failures list, wrong sort/field type |
-| `fielddata is disabled on text fields` | Sort/aggregate trực tiếp `text` | Dùng `keyword` multi-field, không bật fielddata tùy tiện |
-| `strict_dynamic_mapping_exception` | Indexer gửi field lạ vào `dynamic:strict` | Validate schema, mapping migration |
-| Query `match` không thấy từ không dấu | Analyzer mismatch/Unicode | `_analyze`, `title.folded`, index-time tokens |
-| `term` trên title không match | `text` đã tokenize | Dùng `match` hoặc `title.raw` cho exact |
-| Nested filter kết quả sai | Mapping `object` thay vì `nested` | Kiểm tra `_mapping` và reindex đúng |
-| Facet counts thiếu | Dùng text/non-keyword hoặc size/shard error | `keyword` field, terms error bounds |
-| Deep pagination lỗi | Vượt `index.max_result_window` | `search_after` + PIT, limit size |
-| Query không ổn định giữa trang | Sort không có tie-breaker, index thay đổi | Sort unique keyword, PIT |
-| Bulk HTTP 200 nhưng thiếu docs | `errors=true` trong items | Retry từng item lỗi, fix mapping/version |
-| Bulk trả 429 | Write/search queue overloaded, ingest quá nhanh | Batch/backoff/jitter, nâng capacity đúng bottleneck |
-| Search chậm dù index đã write | CDC lag/refresh, đọc index cũ | Check refresh/pipeline checkpoint/aliases |
-| Alias vẫn trỏ v1 | Sai cutover hoặc index v2 chưa có | `GET /_alias/...`, kiểm tra atomic actions |
-| Event cũ ghi đè event mới | Thiếu revision/versioning, ordering | External version hoặc guarded update + reconciliation |
-| Unpublish rồi vẫn tìm được | Delete event mất, filter status thiếu, stale index | Backend status filter, reconcile tombstone |
-| ILM policy bị `unknown API` | AI Engine Edition không hỗ trợ ILM | Đọc edition guide, Data Stream Lifecycle/external scheduler |
-| Snapshot tự động không restore sang cluster khác | Auto snapshots giới hạn cluster gốc | Manual snapshot/restore procedure |
-| Có index nhưng storage tăng mãi | Refresh/merge/tombstones, index lifecycle thiếu | ILM/retention, force merge chỉ trên read-only và có approval |
-| Bật replica xong phí/disk tăng | Replica sao chép đầy đủ dữ liệu | Capacity plan, right-size theo SLO |
-| Query `nested` chậm | Nested docs nhiều, query phức tạp | Giảm nested fields/docs, projection, precompute |
-| RDS đúng nhưng ES khác | DTS lag, mapping transform, event loss | Source-of-truth reconciliation và alerts |
+| Cannot access Kibana | Wrong public/private whitelist, v2/v3 endpoint, login | Check control architecture, exact port, source IP, auth |
+| ECS/ACK cannot reach ES | VPC/Region/whitelist/SG/route mismatch | Private endpoint, DNS, port, real source IP |
+| `401` | Wrong credentials / expired secret | Verify user auth, rotate per policy |
+| `403` | X-Pack role lacks index/search privileges | Check roles and index privileges |
+| Index `yellow` | Unassigned replica (missing node/zone/disk) | `_cat/shards`, allocation explain; never drop prod replicas |
+| Cluster `red` | Lost/unassigned primary shard | Node/disk/snapshots, SRE runbook; avoid blind stale-primary force |
+| Disk exceeds flood-stage | Low disk; index switched read-only | Scale disk, purge expired indexes, check watermarks |
+| Slow search across many indexes | Too many tiny shards, wide fan-out | `_cat/indices`, shard sizing, consolidate |
+| High JVM heap/GC | Mapping explosion, heavy aggs, excessive shards | Field counts, cardinality, heap, query profile |
+| `all shards failed` | Mapping/query error or unhealthy shards | Error JSON, index name, shard health |
+| `search_phase_execution_exception` | Query/mapping/shard failure | Inspect `shard_failures`, wrong sort/field type |
+| `fielddata is disabled on text fields` | Sorting/aggregating directly on `text` | Use `keyword` multi-field; avoid enabling fielddata |
+| `strict_dynamic_mapping_exception` | Indexer sent unmapped field to `dynamic: strict` | Validate schema, run mapping migration |
+| `match` misses unaccented query | Analyzer mismatch / Unicode handling | `_analyze`, `title.folded`, check index-time tokens |
+| `term` on `title` misses | `text` field was tokenized | Use `match` or `title.raw` for exact terms |
+| `nested` filter gives false matches | Mapped as `object` instead of `nested` | Inspect `_mapping` and reindex properly |
+| Inaccurate facet counts | Aggregating non-keyword or shard `size` bounds | Use `keyword` field, check `sum_other_doc_count`/bounds |
+| Deep pagination errors | Exceeds `index.max_result_window` | Use `search_after` + PIT, bound sizes |
+| Unstable pages while scrolling | Non-unique sort or live index writes | Add unique `keyword` tie-breaker + PIT |
+| Bulk HTTP 200 yet missing docs | `errors=true` inside `items` | Retry failed items only, fix mapping/version |
+| Bulk returns `429` | Write/search queues overloaded | Batch/backoff/jitter; scale bottlenecked resource |
+| Search misses newly indexed writes | CDC lag / refresh interval / reading old index | Check refresh, pipeline checkpoints, aliases |
+| Alias still points to v1 | Incomplete cutover or missing v2 index | `GET /_alias/...`, verify atomic alias swap |
+| Old event overwrites new event | Missing revision versioning / ordering | External versioning or guarded writes + reconciliation |
+| Unpublished item stays searchable | Lost delete event, missing status filter, stale index | Backend status filter, reconcile tombstones |
+| ILM policy throws `unknown API` | AI Engine Edition lacks traditional ILM | Check edition guide; use Data Stream Lifecycle / external scheduler |
+| Auto-snapshot won't restore to other cluster | Auto-snapshots scoped to original cluster | Use manual snapshot/restore workflow |
+| Storage grows endlessly despite deletes | Merges/tombstones, missing lifecycle | ILM/retention; force-merge read-only indexes only with approval |
+| Enabling replicas raises disk/bills | Replicas duplicate all index data | Capacity plan, right-size per SLO |
+| Slow `nested` queries | Too many nested docs/complex queries | Reduce nested fields/items, projections, precomputation |
+| RDS accurate yet ES differs | DTS lag, mapper bugs, dropped events | Source-of-truth reconciliation and alerts |
 
-**Runbook tối thiểu:** xác nhận **Region/Instance ID/edition/version** → network/auth → `_cluster/health` và shard allocation → mapping/analyzer → query DSL/profile/slow logs → ingest/CDC lag → alias/version → snapshot/restore/billing. Không tăng node count hoặc cấp quyền admin khi nguyên nhân là sai field mapping.
+**Minimum runbook:** confirm **Region/Instance ID/edition/version** → network/auth → `_cluster/health` and shard allocation → mapping/analyzers → query DSL/profile/slow logs → ingest/CDC lag → aliases/versions → snapshots/restore/billing. Never add nodes or grant admin rights to fix a broken field mapping.
 
-### 14.1. Cảnh báo nên có trước production
+### 14.1. Pre-Production Alerts to Configure
 
-- Cluster `red` hoặc `yellow` kéo dài hơn ngưỡng SLO.
-- JVM heap, GC, rejected search/bulk requests, high disk watermarks.
-- Search p95/p99 vượt mục tiêu, no-result rate tăng đột biến.
-- CDC lag/indexer error budget hoặc DLQ phát sinh liên tục.
-- Shard count/size lệch, unassigned shards, replica lag/relocation.
-- Snapshot failed hoặc last successful backup quá cũ.
-- Cost anomalies khi node/storage/replicas tăng ngoài dự báo.
-- Auth failures hoặc thay đổi whitelist, role, alias, template trái phép.
+- Cluster `red` or prolonged `yellow` exceeding SLO.
+- JVM heap, GC pauses, rejected search/bulk tasks, high disk watermarks.
+- Search p95/p99 breaches, sudden zero-result spikes.
+- CDC lag, indexer error budgets, or rising DLQs.
+- Shard count/size skew, unassigned shards, replica lag/relocations.
+- Failed snapshots or stale last-backup timestamps.
+- Cost anomalies from unexpected node/storage/replica growth.
+- Auth failures or unauthorized whitelist/role/alias/template edits.
 
-## 15. Tình huống tổng hợp: tìm kiếm khóa học đa tenant ở quy mô lớn
+## 15. Capstone Scenario: Large-Scale Multi-Tenant Course Search
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Một nền tảng đào tạo trên ACK/ECS sử dụng RDS MySQL lưu **2 triệu khóa học và dữ liệu đăng ký**, OSS lưu media và Elasticsearch cung cấp thanh tìm kiếm. Dữ liệu **sau indexing** ước khoảng **90 GiB primary**, tăng 5 GiB/tháng; tốc độ tìm kiếm cao trong kỳ tuyển sinh, nhiều query nhập **tiếng Việt không dấu**. Có **500 tenants**, trong đó tenant lớn nhất có 35% documents. Một luồng DTS/CDC đồng bộ RDS → ES, trễ thường dưới vài giây nhưng có thể tăng khi RDS/ES quá tải. Dịch vụ cần HA khi một data node lỗi, backup và bảo vệ dữ liệu tenant.
+A training platform on ACK/ECS stores **2 million courses and enrollments** in RDS MySQL, media in OSS, and uses Elasticsearch for search. **Post-indexing primary data** totals ~**90 GiB**, growing 5 GiB/month; search peaks during enrollment seasons with heavy **unaccented Vietnamese** queries. There are **500 tenants**, with the largest tenant holding 35% of documents. DTS/CDC syncs RDS → ES with typical sub-few-second lag that widens under load. Requirements include surviving single data-node failures, backups, and strict tenant isolation.
 
-### 15.2. Yêu cầu thiết kế
+### 15.2. Design Tasks
 
-1. **Chọn product edition và version:** so sánh Standard với Kernel/Vector Enhanced, chỉ chọn tính năng vector nếu đã có yêu cầu ngữ nghĩa đo được. Kiểm tra catalog ở Region.
-2. **Chọn Zone/node topology:** đề xuất cluster nhiều data nodes và nhiều AZ theo support matrix; giải thích vì sao 1-node + 0 replica không đạt HA.
-3. **Tính shard plan:** với 90 GiB primary và target 30 GiB/shard, `ceil(90/30)=3` primary. Khi 1 replica có **6 shard copies** và dung lượng **180 GiB trước headroom/index overhead**; kiểm tra đủ nodes và relocation capacity.
-4. **Thiết kế mapping:** title text + folded/raw, tenant/category/status keyword, price numeric, date, sessions nested chỉ khi cần.
-5. **Đề xuất analyzer tiếng Việt:** đo `standard` vs `vi_folded`; với `C++`, `C#` giữ keyword/tags chuyên biệt; dùng relevance evaluation thay vì đoán.
-6. **Viết Search DSL:** bắt buộc server-side tenant filter, status published, full-text ranking, price filter và category facets; giới hạn size/query complexity.
-7. **Pagination:** so sánh `from/size` với `search_after + PIT` khi người học cuộn hàng trăm trang.
-8. **Đồng bộ dữ liệu:** chọn DTS hoặc transactional outbox; quy định stable `_id`, revision, retry/DLQ, delete/unpublish và reconciliation.
-9. **Out-of-order test:** event revision 101 đến trước 100, bảo đảm index vẫn hiển thị revision 101.
-10. **Thay analyzer:** mô tả tạo index v2, backfill, high-watermark CDC, alias switch và rollback khi ranking regress.
-11. **Đảm bảo bảo mật tenant:** kết hợp application authorization, `tenant_id` exact filters, X-Pack roles/DLS nếu hỗ trợ và audit.
-12. **Đặt SLO:** p95 search (ví dụ 150 ms ở tải đại diện), zero-result rate, NDCG@10, freshness lag p95 và bulk error budget.
-13. **Bảo trì:** data-node disk watermarks, JVM heap/GC, shard imbalance, snapshot success và restore drill.
-14. **Tính chi phí:** data nodes/replicas, disk, master/Kibana topology, DTS, OSS snapshot, network và logs; so pay-as-you-go/subscription.
-15. **ILM:** giải thích vì sao catalog không được delete theo tuổi 30 ngày; logs/search events cần rollover/retention theo edition.
-16. **Kế hoạch DR:** snapshot/manual restore hoặc rebuild từ RDS nếu mất cluster, nêu RTO cho search và tác động tới API khi search unavailable.
+1. **Choose edition & version:** compare Standard vs. Kernel/Vector Enhanced, enabling vector only with measured semantic search requirements. Check Regional catalog.
+2. **Zone/node topology:** propose multi-data-node, multi-AZ cluster per support matrix; explain why 1-node + 0 replicas fails HA.
+3. **Shard plan:** at 90 GiB primary and 30 GiB/shard target, `ceil(90/30) = 3` primaries. With 1 replica, **6 shard copies** take **180 GiB before headroom/overhead**; ensure sufficient nodes and relocation headroom.
+4. **Mapping design:** `title` text + folded/raw, `tenant/category/status` keyword, numeric `price`, `date`, `sessions` nested only if needed.
+5. **Vietnamese analyzer strategy:** compare `standard` vs. `vi_folded`; keep `C++`/`C#` in keyword/tag fields; measure relevance quantitatively instead of guessing.
+6. **Search DSL:** server-enforced tenant filter, `status=published`, full-text ranking, price range, category facets; bound size/complexity.
+7. **Pagination:** compare `from/size` vs. `search_after + PIT` for scrolling hundreds of pages.
+8. **Data sync:** choose DTS or transactional outbox; define stable `_id`, revisions, retries/DLQ, delete/unpublish propagation, and reconciliation.
+9. **Out-of-order test:** revision 101 arrives before 100—ensure revision 101 wins.
+10. **Analyzer upgrade:** design v2 index, backfill, CDC high-watermark catch-up, atomic alias swap, and rollback if ranking regresses.
+11. **Tenant security:** combine app authorization, exact `tenant_id` filters, X-Pack roles/DLS where supported, and auditing.
+12. **SLOs:** p95 search latency (e.g., 150 ms under load), zero-result rate, NDCG@10, p95 freshness lag, bulk error budget.
+13. **Operations:** disk watermarks, JVM heap/GC, shard balance, snapshot success, and restore drills.
+14. **Costing:** data nodes/replicas, disk, master/Kibana topology, DTS, OSS snapshots, network, logs; compare pay-as-you-go vs. subscription.
+15. **ILM:** explain why catalogs must never expire at 30 days while search logs/events use rollover/retention per edition.
+16. **DR plan:** snapshot/manual restore or full RDS rebuild if cluster is lost; state search RTO and API behavior during search outages.
 
-### 15.3. Ma trận tiêu chí đánh giá
+### 15.3. Evaluation Criteria Matrix
 
-| Tiêu chí | Bằng chứng đạt |
+| Criterion | Passing Evidence |
 | --- | --- |
-| Kiến trúc | RDS source of truth, ES projection có thể rebuild |
-| Engine edition | Kiểm chứng version/feature/Region, không giả định ILM/vector |
-| Mapping | Fields đúng type, strict/dynamic policy, nested khi cần |
-| Analyzer | Test token có/không dấu và query set thực tế |
-| Query DSL | Filter tenant exact, relevance và facets đúng |
-| Shard sizing | Có công thức primary/replica, headroom và load test |
-| HA | Data nodes đủ để đặt replica trên node khác, có backup |
-| Ingestion | Stable ID, revision, retry/DLQ, reconciliation |
-| Schema migration | v2 index + catch-up + atomic alias switch có checkpoint |
-| Bảo mật | Private network, whitelist/RBAC, không lộ `elastic` |
-| Hiệu năng | p95, rejected requests, heap, shard stats |
-| Chi phí | Node/storage/replicas/DTS/logs/snapshot được tính |
-| Lab | API mapping, bulk, search, facets, nested, strict error và cleanup |
+| Architecture | RDS source of truth, rebuildable ES projection |
+| Engine edition | Verified version/features/Region; no assumed ILM/vector |
+| Mapping | Exact field types, strict/dynamic rules, nested only where warranted |
+| Analyzers | Token checks for accented/unaccented text and real query sets |
+| Query DSL | Exact tenant filter, relevance, and facets accurate |
+| Shard sizing | Primary/replica math, headroom, and load tests |
+| HA | Multi-node replica placement on distinct nodes plus backups |
+| Ingestion | Stable IDs, revisions, retries/DLQs, reconciliation |
+| Schema migration | v2 index + catch-up + checkpointed atomic alias switch |
+| Security | Private VPC, whitelists/RBAC, never exposes `elastic` |
+| Performance | p95, rejected tasks, heap, shard stats measured |
+| Cost | Nodes/storage/replicas/DTS/logs/snapshots accounted for |
+| Lab | Mapping, bulk, search, facets, nested, strict error test, and cleanup |
 
-### 15.4. Câu hỏi tự kiểm tra
+### 15.4. Self-Check Questions
 
-1. Elasticsearch khác RDS và Redis/Tair về dữ liệu và mục tiêu phục vụ như thế nào?
-2. Vì sao không dùng ES làm nguồn sự thật duy nhất cho thanh toán?
-3. Index, document, primary shard và replica shard khác nhau ở đâu?
-4. Có thể đặt primary và replica cùng một data node để bảo vệ lỗi node không?
-5. Một index 90 GiB primary với mục tiêu 30 GiB/shard cần bao nhiêu primary shards theo ước lượng ban đầu?
-6. Khi số replica từ 0 lên 1, storage index copies thay đổi ra sao?
-7. `text` và `keyword` phù hợp những loại query nào?
-8. Vì sao `term` trên `title` đã analyze thường không cho kết quả giống `match`?
-9. `title.folded` giúp điều gì; nó có tách từ tiếng Việt hoàn chỉnh không?
-10. Khi nào `nested` cần thiết thay vì `object`?
-11. Vì sao dynamic mapping không kiểm soát có thể làm cluster state quá lớn?
-12. Tại sao không nên dùng fielddata cho `text` chỉ để sort một title?
-13. `bool.filter` có tham gia tính relevance score không?
-14. PIT và `search_after` giải quyết vấn đề nào của `from/size`?
-15. Tại sao `_bulk` trả HTTP 200 nhưng vẫn cần kiểm tra `items[].error`?
-16. RDS commit xong, search ES có nhất thiết thấy document ngay không?
-17. Nếu event cũ đến sau event mới, làm sao tránh ghi đè?
-18. Khi delete event mất, cần kiểm tra gì để tránh orphaned search document?
-19. Atomic alias switch có tự bảo vệ khỏi mất CDC updates giữa backfill và cutover không?
-20. ILM tạo policy có tự bật rollover nếu chưa cấu hình write alias/data stream không?
-21. Vì sao AI Engine Edition không thể được giả định có `_ilm/*`?
-22. `yellow` và `red` cluster health khác nhau thế nào?
-23. Replica có thay thế được snapshot/restore không?
-24. Public Kibana endpoint “Enabled” có đồng nghĩa ai cũng đăng nhập được không nếu whitelist chỉ loopback?
-25. Chọn shard count cao hơn luôn làm search p95 nhanh hơn không?
-26. Với nhiều tenants nhỏ, index per tenant có rủi ro gì?
-27. Vì sao các tài liệu đào tạo không nên chứa credential `elastic` hoặc email/PII thật?
-28. Những nhóm chi phí Alibaba Cloud ES nào còn phát sinh khi cluster ít request?
+1. How does Elasticsearch differ from RDS and Redis/Tair in data model and purpose?
+2. Why shouldn't ES be the sole source of truth for payments?
+3. How do index, document, primary shard, and replica shard differ?
+4. Can a primary and its replica sit on the same data node for node-failure HA?
+5. How many primary shards does a 90 GiB primary index need at a 30 GiB/shard target?
+6. When increasing replicas from 0 to 1, how does shard copy storage change?
+7. Which query types fit `text` vs. `keyword`?
+8. Why does `term` on an analyzed `title` rarely match like `match`?
+9. What does `title.folded` solve, and does it perform full Vietnamese word segmentation?
+10. When is `nested` required instead of `object`?
+11. Why can uncontrolled dynamic mapping bloat cluster state?
+12. Why avoid enabling `fielddata` on `text` fields just to sort titles?
+13. Does `bool.filter` contribute to relevance scoring?
+14. What problems of `from/size` do PIT and `search_after` solve?
+15. Why must callers still check `items[].error` when `_bulk` returns HTTP 200?
+16. Once RDS commits, does ES search immediately reflect the new document?
+17. If an older event arrives after a newer one, how do you prevent overwrites?
+18. When a delete event is lost, what catches orphaned search documents?
+19. Does an atomic alias switch prevent losing CDC updates between backfill and cutover?
+20. Does creating an ILM policy turn on rollover without a write alias or data stream?
+21. Why can't AI Engine Edition be assumed to support `_ilm/*`?
+22. How do `yellow` and `red` cluster health differ?
+23. Can replicas replace snapshots/restores?
+24. If public Kibana shows "Enabled" while whitelisted only to loopback, can anyone log in?
+25. Does raising shard counts always lower search p95?
+26. For many small tenants, what risk does index-per-tenant carry?
+27. Why must training docs omit real `elastic` credentials and PII?
+28. Which Alibaba Cloud ES charges continue accruing even with minimal search traffic?
 
-**Định hướng đáp án:** (1) full-text/search projection vs SQL transaction vs key-value cache; (2) ES NRT/eventual, không thay ACID; (3) index tập docs, primary phân vùng, replica là bản sao; (4) không; (5) 3; (6) gần gấp đôi shard bytes trước overhead; (7) full-text vs exact; (8) `term` không analyze input; (9) bỏ dấu, không tách từ chuẩn; (10) cần cùng item array thỏa nhiều điều kiện; (11) field explosion; (12) dùng keyword multi-field; (13) không; (14) deep pagination và view ổn định; (15) item-level partial failure; (16) không; (17) revision + guarded write; (18) reconciliation từ RDS; (19) không; (20) không; (21) edition-specific API; (22) replica thiếu vs primary thiếu; (23) không; (24) không, IP và auth vẫn chặn; (25) không, shard overhead; (26) tiny shards/heap; (27) bảo mật; (28) compute/data nodes, storage, snapshot/logs/DTS và network theo cấu hình.
+**Answer guide:** (1) full-text projection vs. SQL ACID vs. KV cache; (2) NRT/eventual, not ACID; (3) index = doc collection, primary = partition, replica = copy; (4) no; (5) 3; (6) roughly doubles shard bytes before overhead; (7) full-text vs. exact match; (8) `term` skips query analysis; (9) strips diacritics, doesn't segment compound words; (10) matching multiple conditions on the same array item; (11) field explosion; (12) use `keyword` multi-field; (13) no; (14) deep pagination and stable snapshot scrolling; (15) item-level partial failures; (16) no; (17) revisions + guarded writes; (18) RDS reconciliation; (19) no; (20) no; (21) edition-specific APIs; (22) missing replica vs. missing primary; (23) no; (24) no, IP whitelist and auth block access; (25) no, shard overhead; (26) tiny shards/heap bloat; (27) security; (28) compute/data nodes, storage, snapshots/logs/DTS, and network per setup.
 
-## 16. Tổng kết và tài liệu tham khảo
+## 16. Summary and Reference Documentation
 
-### 16.1. Những kết luận phải nhớ
+### 16.1. Key Takeaways
 
-**Một hệ thống tìm kiếm tốt bắt đầu bằng search schema và đường đồng bộ dữ liệu, không bắt đầu bằng tăng số data nodes.** Trên Alibaba Cloud:
+**Great search systems start with schema design and data-sync pipelines, not by blindly adding data nodes.** On Alibaba Cloud:
 
-- RDS giữ giao dịch/quan hệ; Elasticsearch phục vụ full-text, structured filtering, facets và relevance.
-- Mapping đúng (`text`/`keyword`/`nested`/numeric/date) và analyzer phù hợp tiếng Việt quyết định cả **tính đúng lẫn chất lượng tìm kiếm**.
-- Shards/replicas là đơn vị scale và HA; quá nhiều shard tạo overhead, replicas không thay snapshot.
-- `bool.filter` bắt buộc với tenant/status; score BM25 không thay quyền truy cập.
-- Sync từ RDS phải có **stable ID, revision, retry, delete reconciliation**; search có độ trễ near-real-time.
-- Alias/index templates/reindex phục vụ version hóa schema; **ILM chỉ áp khi edition/version hỗ trợ**, và không nên dùng retention log cho catalog khóa học.
-- Vận hành cần private VPC, X-Pack RBAC, snapshots, monitoring JVM/disk/shards, đo p95 relevance/cost và review billing.
+- Keep transactions/relations in RDS; use Elasticsearch for full-text search, structured filters, facets, and relevance.
+- Proper mappings (`text`/`keyword`/`nested`/numerics/dates) and Vietnamese-aware analyzers dictate both **correctness and search quality**.
+- Shards/replicas drive scale and HA; too many shards add overhead, and replicas never replace snapshots.
+- Enforce `bool.filter` on tenant/status; BM25 scores never replace authorization.
+- Sync from RDS using **stable IDs, revisions, retries, and delete reconciliation**, accounting for near-real-time lag.
+- Use aliases, index templates, and reindexing for schema evolution; apply **ILM only where supported**, and never apply log retention drops to active catalogs.
+- Operate securely with private VPCs, X-Pack RBAC, snapshots, JVM/disk/shard monitoring, relevance/p95 tracking, and billing reviews.
 
-**Ghi chú cập nhật:** trang **Create an Alibaba Cloud Elasticsearch cluster**, cập nhật **27/10/2026**, đã liệt kê các phiên bản **9.x** cùng 8.x/7.x ở các edition phù hợp. Không coi các version liệt kê trong bảng 8.17/7.10 ở Mục 3 là **toàn bộ catalog đang được bán**. Tại thời điểm tạo cluster, **Region/Zone, Cluster Type và Version options trên Console mới là quyết định cuối**; ví dụ API bài này ưu tiên ES 8.x để dễ thực hành.
+**Update note:** The **Create an Alibaba Cloud Elasticsearch cluster** doc page (updated **27/10/2026**) now lists **9.x** versions alongside 8.x/7.x on qualifying editions. Do not treat the 8.17/7.10 examples in Section 3 as the **entire available catalog**. At provisioning time, **Region/Zone, Cluster Type, and Version options in the Console are authoritative**; labs here target ES 8.x for consistency.
 
-### 16.2. Tài liệu chính thức Alibaba Cloud
+### 16.2. Official Alibaba Cloud Documentation
 
 - [Alibaba Cloud Elasticsearch — Create cluster, version, Zone, VPC, billing](https://www.alibabacloud.com/help/en/es/user-guide/create-an-alibaba-cloud-elasticsearch-cluster)
 - [Elasticsearch — Features by version and editions](https://www.alibabacloud.com/help/en/es/product-overview/overview-6)
@@ -1334,7 +1334,7 @@ Một nền tảng đào tạo trên ACK/ECS sử dụng RDS MySQL lưu **2 tri�
 - [Elasticsearch — Cluster logs and slow logs](https://www.alibabacloud.com/help/en/es/user-guide/query-logs)
 - [Elasticsearch — AI Engine Edition API/support differences](https://www.alibabacloud.com/help/en/es/ai-engine-edition-user-guide)
 
-### 16.3. Elasticsearch engine references
+### 16.3. Elasticsearch Engine References
 
 - [Elastic — Text field and multi-fields](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/text)
 - [Elastic — Keyword field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/keyword)

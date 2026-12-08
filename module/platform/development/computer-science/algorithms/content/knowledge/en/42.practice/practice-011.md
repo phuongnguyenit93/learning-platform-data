@@ -1,104 +1,104 @@
-# Đánh giá lời giải ngẫu nhiên hoặc gần đúng bằng tiêu chí phù hợp
+# Evaluating Randomized or Approximate Solutions with Appropriate Criteria
 
-Một thuật toán có thể chạy nhanh và thường tìm được lời giải tốt nhưng vẫn chưa đủ cơ sở để kết luận nó đáng tin cậy. Với **thuật toán ngẫu nhiên (randomized algorithm)** hoặc **thuật toán xấp xỉ (approximation algorithm)**, chất lượng kết quả có thể thay đổi theo random seed, dữ liệu đầu vào, ngân sách thời gian và cách thuật toán được chạy.
+An algorithm may run fast and frequently find good answers yet still lack sufficient evidence to be called reliable. For a **randomized algorithm** or **approximation algorithm**, output quality can vary with the random seed, input instance, time budget, and execution policy.
 
-Muốn đánh giá đúng, cần xác định trước **thuật toán đang cam kết điều gì**, rồi chọn thước đo tương ứng. Có bài cần đo xác suất trả lời chính xác; có bài cần đo tỷ lệ đạt một ngưỡng chất lượng; có bài luôn đúng nhưng thời gian chạy biến động; cũng có bài luôn trả một phương án khả thi nhưng chất lượng khác nhau giữa các lần chạy.
+To evaluate properly, first specify **what the algorithm promises**, then choose matching metrics. Some tasks measure probability of an exact answer; some measure frequency of meeting a quality threshold; some are always exact with random runtime; others always return a feasible plan whose quality fluctuates across runs.
 
-Bài thuộc nhóm **Thực hành tổng hợp**, tập trung vào cách thiết kế một thí nghiệm có thể lặp lại, sử dụng oracle khi biết đáp án tối ưu, so sánh chất lượng và độ bất định thống kê, xử lý trường hợp chưa biết optimum, và tránh những kết luận sai khi chỉ nhìn một lần chạy.
+This lesson belongs to **Integrated Practice**, focusing on designing reproducible experiments, using oracles when the optimum is known, comparing quality and statistical uncertainty, handling unknown optima, and avoiding misleading conclusions from a single run.
 
-Ví dụ xuyên suốt là **Max-Cut**: chia đỉnh của đồ thị thành hai phía sao cho số cạnh nối hai phía lớn nhất. Ta cài một thuật toán greedy có thứ tự duyệt ngẫu nhiên, tính optimum chính xác trên đồ thị nhỏ, chạy 500 seed, rồi báo cáo **tỷ lệ đạt ngưỡng, khoảng tin cậy, chất lượng trung bình, trung vị và kết quả tệ nhất**. Chương trình Java 17+ ở cuối bài in kết quả mẫu có thể tái lập.
+The running example is **Max-Cut**: partitioning graph vertices into two sides to maximize the number of edges crossing between them. We implement a greedy algorithm with randomized traversal order, compute exact optima on small graphs, run 500 seeds, and report **threshold attainment rate, confidence intervals, mean quality, median, and worst observed result**. The Java 17+ program at the end prints reproducible sample results.
 
-## 1. Trước tiên phải xác định đang đánh giá điều gì
+## 1. First Identify What Is Being Evaluated
 
-Có ít nhất bốn câu hỏi riêng:
+There are at least four distinct questions:
 
-1. **Tính hợp lệ:** kết quả có thỏa mọi ràng buộc của bài toán không?
-2. **Tính đúng đắn:** nếu bài yêu cầu đáp án chính xác, thuật toán có trả đúng đáp án không?
-3. **Chất lượng:** nếu cho phép xấp xỉ, lời giải tốt đến mức nào so với optimum hoặc một chuẩn tham chiếu?
-4. **Tài nguyên:** cần bao nhiêu thời gian, bộ nhớ, số lần thử hoặc năng lượng để đạt chất lượng đó?
+1. **Feasibility:** does the result satisfy all problem constraints?
+2. **Correctness:** if exact answers are required, does the algorithm return the exact answer?
+3. **Quality:** if approximation is allowed, how close is the solution to the optimum or a reference baseline?
+4. **Resources:** how much time, memory, trial count, or energy is needed to reach that quality?
 
-Không nên gộp bốn câu hỏi thành một con số duy nhất.
+Never collapse all four questions into a single number.
 
-Ví dụ, một thuật toán trả lời đúng 99% lần nhưng 1% lần còn lại vi phạm ràng buộc nghiêm trọng có thể không phù hợp với hệ thống thanh toán. Một heuristic luôn trả phương án hợp lệ nhưng đôi khi kém hơn baseline 30% lại cần đánh giá bằng **chất lượng mục tiêu**, không phải chỉ tỷ lệ chạy thành công.
+For example, an algorithm that answers right 99% of the time yet commits severe constraint violations the remaining 1% may be unacceptable for a payment system. A heuristic that always returns feasible plans yet sometimes trails the baseline by 30% must be evaluated on **objective quality**, not merely completion rate.
 
-### Bảng chọn tiêu chí
+### Metric Selection Table
 
-| Loại cam kết | Chỉ số chính | Chỉ số bổ sung |
+| Type of guarantee | Primary metric | Supporting metrics |
 | --- | --- | --- |
-| Trả lời chính xác với xác suất cao | Success probability | Confidence interval, số lỗi |
-| Luôn đúng, runtime ngẫu nhiên | Runtime distribution | Median, p95, timeout rate |
-| Phương án xấp xỉ | Approximation ratio/gap | Feasibility, mean, median, quantiles |
-| Heuristic không có guarantee | Quality distribution | Worst observed, baseline, robustness |
-| Có nhiều ràng buộc | Feasibility rate | Mức độ vi phạm từng ràng buộc |
-| Thuật toán anytime | Quality theo thời gian | Best-so-far curve, time-to-target |
+| Exact answer with high probability | Success probability | Confidence interval, failure count |
+| Always exact, random runtime | Runtime distribution | Median, p95, timeout rate |
+| Approximate solution | Approximation ratio/gap | Feasibility, mean, median, quantiles |
+| Heuristic without guarantee | Quality distribution | Worst observed, baseline, robustness |
+| Multiple constraints | Feasibility rate | Violation magnitude per constraint |
+| Anytime algorithm | Quality over time | Best-so-far curve, time-to-target |
 
-## 2. Phân biệt randomized, Monte Carlo, Las Vegas và approximation
+## 2. Distinguishing Randomized, Monte Carlo, Las Vegas, and Approximation
 
-Các thuật ngữ này liên quan nhưng không đồng nghĩa.
+These terms are related yet not synonymous.
 
-**Randomized algorithm** sử dụng ngẫu nhiên trong quá trình chạy. Randomness có thể ảnh hưởng kết quả, runtime hoặc cả hai.
+**Randomized algorithm** uses randomness during execution. Randomness may affect output, runtime, or both.
 
-**Monte Carlo algorithm** có thời gian chạy được giới hạn theo thiết kế nhưng có thể trả lời sai với xác suất nhỏ. Cần đo **xác suất trả lời đúng** hoặc xác suất đạt tiêu chí đã cam kết.
+**Monte Carlo algorithm** has bounded runtime by design yet may return an incorrect answer with small probability. Measure **probability of correctness** or probability of meeting the stated criterion.
 
-**Las Vegas algorithm** luôn trả kết quả đúng theo hợp đồng, nhưng thời gian chạy là biến ngẫu nhiên. Cần đo phân phối runtime, số bước và xác suất vượt deadline.
+**Las Vegas algorithm** always returns a valid exact answer per contract, while runtime is a random variable. Measure runtime distribution, step counts, and deadline-miss probability.
 
-**Approximation algorithm** được phép trả lời không tối ưu, nhưng có mục tiêu và thường có guarantee về khoảng cách tới optimum. Cần đo **chất lượng lời giải** và kiểm tra guarantee.
+**Approximation algorithm** may return suboptimal results, yet targets an objective and usually carries a guarantee relative to the optimum. Measure **solution quality** and verify the guarantee.
 
-**Randomized heuristic** có thể tạo các lời giải hợp lệ với chất lượng thay đổi. Nó không tự động có guarantee xấp xỉ chỉ vì sử dụng random seed.
+**Randomized heuristic** can produce feasible solutions of varying quality. Using a random seed does not automatically grant an approximation guarantee.
 
-Một thuật toán có thể vừa randomized vừa approximate. Ví dụ, một thuật toán tìm đường có thể luôn trả một đường hợp lệ nhưng độ dài đường thay đổi giữa các seed.
+An algorithm can be both randomized and approximate. For instance, a routing algorithm may always return a valid route whose length varies across seeds.
 
-### Không đánh đồng “thành công” với “tối ưu”
+### Do Not Equate "Success" with "Optimal"
 
-Nếu thuật toán trả một đường đi hợp lệ dài 120 trong khi đường tối ưu dài 100, nó đã **thành công về tính khả thi** nhưng chưa **đạt tối ưu**. Nếu ngưỡng cho phép là không quá 1.25 lần optimum, nó vẫn đạt tiêu chí xấp xỉ vì 120≤125.
+If an algorithm returns a valid path of length 120 when the optimal path has length 100, it **succeeded in feasibility** yet did not **achieve optimality**. If the allowed threshold is at most 1.25× optimum, it still meets the approximation criterion because 120≤125.
 
-Phải ghi rõ success được định nghĩa bằng điều kiện nào.
+Always state explicitly what condition defines success.
 
-## 3. Xác định objective và chiều tối ưu
+## 3. Specifying the Objective and Optimization Direction
 
-Trước khi chọn metric, hãy viết rõ objective.
+Before choosing metrics, write the objective clearly.
 
-**Bài maximize:** giá trị càng lớn càng tốt, ví dụ số cạnh được cắt trong Max-Cut, lợi nhuận hoặc số việc hoàn thành.
+**Maximization:** larger is better, e.g., cut edges in Max-Cut, profit, or completed jobs.
 
-**Bài minimize:** giá trị càng nhỏ càng tốt, ví dụ chi phí, thời gian hoặc độ dài đường đi.
+**Minimization:** smaller is better, e.g., cost, time, or path length.
 
-**Bài feasibility:** chỉ cần tồn tại phương án thỏa các ràng buộc; objective có thể không quan trọng.
+**Feasibility:** finding any plan satisfying all constraints; objective may be irrelevant.
 
-**Bài đa mục tiêu:** nhiều tiêu chí có thể xung đột, chẳng hạn thời gian, chi phí và mức sử dụng bộ nhớ.
+**Multi-objective:** competing criteria such as runtime, cost, and memory usage.
 
-Không nên đổi chiều objective tùy tiện khi tổng hợp kết quả. Một giá trị 0.95 có thể là tốt trong quality ratio, nhưng có thể là tệ trong error rate.
+Never flip objective direction arbitrarily when summarizing results. A value of 0.95 may be good as a quality ratio yet bad as an error rate.
 
-### Ghi nhận cả objective và constraint
+### Log Both Objective and Constraints
 
-Với mỗi lần chạy, lưu ít nhất:
+For each run, record at least:
 
-- Input instance hoặc ID của instance.
-- Random seed và cấu hình.
-- Kết quả objective.
-- Trạng thái feasible/infeasible.
-- Các ràng buộc bị vi phạm và độ lớn vi phạm.
-- Runtime và tài nguyên quan trọng.
-- Phiên bản thuật toán và môi trường chạy.
+- Input instance or instance ID.
+- Random seed and configuration.
+- Objective result.
+- Feasible/infeasible status.
+- Violated constraints and violation magnitudes.
+- Runtime and key resource usage.
+- Algorithm version and execution environment.
 
-Nếu kết quả không feasible, không nên tính approximation ratio như thể nó là một lời giải hợp lệ. Hãy báo riêng tỷ lệ feasible và cách xử lý vi phạm theo hợp đồng.
+If a result is infeasible, do not include it in approximation ratio averages as if it were valid. Report feasibility rate separately alongside the contract's handling of violations.
 
-## 4. Approximation ratio cho bài maximize
+## 4. Approximation Ratio for Maximization
 
-Giả sử:
+Suppose:
 
-- **OPT** là giá trị tối ưu.
-- **ALG** là giá trị của lời giải thuật toán trả về.
-- Bài toán maximize có giá trị không âm và ALG là feasible.
+- **OPT** is the optimal value.
+- **ALG** is the value returned by the algorithm.
+- The maximization problem has non-negative values and ALG is feasible.
 
-Khi đó:
+Then:
 
 **quality = ALG / OPT**.
 
-Thông thường:
+Typically:
 
 **0≤quality≤1**.
 
-Ví dụ:
+Example:
 
 ~~~text
 OPT = 100
@@ -106,32 +106,32 @@ ALG = 90
 quality = 90/100 = 0.90
 ~~~
 
-Lời giải đạt 90% optimum.
+The solution achieves 90% of the optimum.
 
-Một thuật toán có **approximation factor α≥1** cho bài maximize nếu:
+An algorithm has **approximation factor α≥1** for maximization if:
 
 **ALG ≥ OPT/α**.
 
-Ví dụ α=2 nghĩa là lời giải được bảo đảm ít nhất một nửa optimum.
+For example, α=2 means the solution is guaranteed to be at least half the optimum.
 
-### Đừng nhầm ratio với phần trăm thiếu hụt
+### Do Not Confuse Ratio with Relative Shortfall
 
-Với quality=0.90:
+With quality=0.90:
 
-- Quality đạt được: 90%.
-- Relative shortfall so với OPT: 10%.
+- Quality achieved: 90%.
+- Relative shortfall vs. OPT: 10%.
 
-Hai số có liên hệ nhưng tên gọi khác nhau. Báo cáo nên ghi đúng nhãn.
+The two figures are related yet carry different labels. Reports should label them accurately.
 
-## 5. Approximation ratio cho bài minimize
+## 5. Approximation Ratio for Minimization
 
-Với bài minimize, ALG thường không nhỏ hơn OPT. Để chuẩn hóa quality về khoảng (0,1], dùng:
+For minimization, ALG is typically no smaller than OPT. To normalize quality into `(0,1]`, use:
 
 **quality = OPT / ALG**,
 
-giả sử ALG>0 và feasible.
+assuming ALG>0 and feasible.
 
-Ví dụ:
+Example:
 
 ~~~text
 OPT = 100
@@ -139,174 +139,174 @@ ALG = 125
 quality = 100/125 = 0.80
 ~~~
 
-Lời giải có chi phí cao hơn optimum 25%, tương ứng quality ratio 0.80.
+The solution costs 25% more than optimum, corresponding to quality ratio 0.80.
 
-Một thuật toán có factor α cho bài minimize nếu:
+An algorithm has factor α for minimization if:
 
 **ALG ≤ α·OPT**.
 
-Với α=1.25, lời giải không đắt hơn 1.25 lần optimum.
+With α=1.25, the solution is no more than 1.25 times the optimum.
 
-### Khi objective bằng 0 hoặc âm
+### When the Objective Can Be Zero or Negative
 
-Ratio có thể không xác định hoặc gây hiểu lầm nếu OPT=0, ALG=0 hoặc objective có thể âm.
+Ratios can be undefined or misleading when OPT=0, ALG=0, or values can be negative.
 
-Trong trường hợp đó, hãy dùng:
+In those cases, use:
 
 - Additive gap.
-- Relative error theo một scale được định nghĩa hợp lệ.
-- Một metric theo domain, chẳng hạn số vi phạm, thời gian hoặc chi phí tuyệt đối.
+- Relative error normalized by a valid positive scale.
+- Domain-specific metrics such as violation count, time, or absolute cost.
 
-Không cộng một hằng số tùy ý chỉ để làm mẫu số dương nếu phép biến đổi đó thay đổi ý nghĩa so sánh.
+Do not add an arbitrary constant just to make the denominator positive if doing so distorts comparisons.
 
-## 6. Additive error và multiplicative error
+## 6. Additive Error and Multiplicative Error
 
-Không phải bài nào cũng phù hợp với ratio.
+Not every problem suits a ratio.
 
-**Maximize, additive gap:**
+**Maximization, additive gap:**
 
 **gap = OPT−ALG**.
 
-**Minimize, additive gap:**
+**Minimization, additive gap:**
 
 **gap = ALG−OPT**.
 
-Gap càng nhỏ càng tốt, và bằng 0 khi tối ưu.
+Smaller gap is better, reaching 0 at optimality.
 
-**Relative error** thường chia additive gap cho một scale dương có ý nghĩa, thường là |OPT| khi OPT khác 0 và cách chuẩn hóa đó hợp lý.
+**Relative error** typically divides the additive gap by a meaningful positive scale, often `|OPT|` when OPT≠0 and that normalization makes sense.
 
-### Khi nào dùng loại nào?
+### When to Use Which
 
-- Objective có thang đo ổn định và OPT xa 0: ratio thường dễ diễn giải.
-- Objective gần 0 hoặc có thể âm: additive gap có thể rõ hơn.
-- Hệ thống có ngưỡng nghiệp vụ cố định: báo cả việc đạt ngưỡng hay không.
-- Nhiều đại lượng khác đơn vị: chuẩn hóa theo từng đại lượng trước khi tổng hợp, và giải thích cách chuẩn hóa.
+- Stable-scale objective with OPT far from 0: ratio is easy to interpret.
+- Objective near 0 or possibly negative: additive gap is often clearer.
+- System has fixed business thresholds: also report threshold attainment.
+- Multiple quantities with different units: normalize each before combining, and explain the normalization.
 
-Không nên lấy trung bình thời gian (ms), chi phí (USD) và chất lượng (ratio) trực tiếp thành một số không có định nghĩa.
+Never average runtime (ms), cost (USD), and quality (ratio) directly into an undefined composite number.
 
-## 7. Feasibility là cổng đầu tiên
+## 7. Feasibility Is the First Gate
 
-Một lời giải xấp xỉ vẫn phải đáp ứng các ràng buộc được yêu cầu.
+An approximate solution must still satisfy required constraints.
 
-Ví dụ trong bài phân lịch:
+For example, in scheduling:
 
-- Một công việc không được gán cho hai máy cùng lúc.
-- Máy không xử lý hai công việc chồng thời gian nếu mô hình cấm.
-- Tổng tải không vượt capacity.
-- Mọi công việc bắt buộc đều phải được xử lý.
+- A job cannot be assigned to two machines simultaneously.
+- A machine cannot overlap two jobs if prohibited.
+- Total load cannot exceed capacity.
+- All mandatory jobs must be scheduled.
 
-Một kết quả có objective rất tốt nhưng vi phạm ràng buộc cứng **không phải lời giải feasible**.
+A result with a great objective value that violates a hard constraint **is not a feasible solution**.
 
-### Báo cáo feasibility riêng
+### Report Feasibility Separately
 
-Nếu chạy N lần và có V lần trả phương án hợp lệ:
+If N runs produce V valid plans:
 
 **feasibility rate = V/N**.
 
-Sau đó mới đánh giá objective/quality trên tập kết quả feasible, đồng thời báo rõ số lần bị loại. Nếu hệ thống thực tế dùng fallback khi heuristic thất bại, hãy đo cả **toàn bộ policy gồm fallback**, không chỉ heuristic đứng riêng.
+Only then evaluate objective/quality over feasible results, while explicitly reporting rejected runs. If production uses a fallback when the heuristic fails, evaluate the **combined policy including fallback**, not the heuristic in isolation.
 
-### Ràng buộc mềm và phạt
+### Soft Constraints and Penalties
 
-Nếu một ràng buộc là soft constraint, có thể dùng penalty trong objective nhưng phải nêu:
+If a constraint is soft, penalties can enter the objective, provided you state:
 
-- Mức penalty.
-- Vì sao mức đó phản ánh chi phí thật.
-- Có trade-off nào giữa objective và violation.
-- Kết quả gốc trước penalty.
+- Penalty magnitude.
+- Why that magnitude reflects true cost.
+- Trade-offs between objective and violation.
+- Raw objective before penalties.
 
-Không tùy tiện cộng penalty rất lớn để làm cho một phương án trông “tệ” hơn mà không có căn cứ.
+Do not arbitrarily inflate penalties just to make a plan look worse without justification.
 
-## 8. Oracle và ground truth: biết OPT bằng cách nào?
+## 8. Oracles and Ground Truth: How Do We Know OPT?
 
-Muốn tính ratio chính xác, cần biết **OPT**. Có nhiều cách:
+Computing exact ratios requires **OPT**. Several sources exist:
 
-**Exact oracle:** giải chính xác bằng brute force, dynamic programming, integer programming hoặc một solver tin cậy trên instance nhỏ.
+**Exact oracle:** solve exactly via brute force, dynamic programming, integer programming, or a trusted solver on small instances.
 
-**Best-known solution:** dùng nghiệm tốt nhất đã biết, nhưng phải gọi đúng là best-known chứ không tuyên bố optimum nếu chưa chứng minh.
+**Best-known solution:** use the best known solution, labeled explicitly as best-known rather than calling it optimal without proof.
 
-**Lower/upper bound:** dùng cận toán học để đưa ra bảo đảm một phía.
+**Lower/upper bound:** use mathematical bounds for one-sided certificates.
 
-**Baseline:** dùng thuật toán khác để so sánh tương đối. Baseline không thay thế ground truth.
+**Baseline:** use another algorithm for relative comparison. A baseline does not replace ground truth.
 
-### Cỡ instance phù hợp
+### Appropriate Instance Sizes
 
-Exact oracle có thể quá chậm cho instance lớn. Một quy trình hợp lý:
+Exact oracles may be too slow for large instances. A sound workflow:
 
-1. Sinh các instance nhỏ đủ đa dạng.
-2. Tính OPT chính xác.
-3. Kiểm tra ratio và tính feasible của heuristic trên tập nhỏ.
-4. Với instance lớn, dùng best-known hoặc bounds, đồng thời ghi rõ mức độ chắc chắn.
+1. Generate diverse small instances.
+2. Compute exact OPT.
+3. Verify heuristic feasibility and ratios on the small set.
+4. On large instances, use best-known solutions or bounds, stating certainty levels clearly.
 
-Không ngoại suy rằng kết quả trên n=10 tự động đúng với n=10⁶.
+Never extrapolate that results at n=10 automatically hold at n=10⁶.
 
-## 9. Khi chưa biết OPT: sử dụng bound đúng chiều
+## 9. When OPT Is Unknown: Using Bounds in the Right Direction
 
-Đây là điểm dễ đánh giá sai.
+This is easy to misapply.
 
-### Bài maximize
+### Maximization
 
-Ta biết ALG≤OPT. Nếu có **upper bound UB≥OPT**, thì:
+We know ALG≤OPT. Given an **upper bound UB≥OPT**:
 
 **ALG/UB ≤ ALG/OPT**.
 
-Do đó ALG/UB là **cận dưới hợp lệ** cho quality ratio thật. Nếu UB chưa chặt, cận này có thể bảo thủ.
+Thus `ALG/UB` is a **valid lower bound** on the true quality ratio. If UB is loose, this bound can be conservative.
 
-### Bài minimize
+### Minimization
 
-Ta biết OPT≤ALG. Nếu có **lower bound LB≤OPT**, thì:
+We know OPT≤ALG. Given a **lower bound LB≤OPT**:
 
 **LB/ALG ≤ OPT/ALG**.
 
-Do đó LB/ALG là cận dưới hợp lệ cho quality ratio thật.
+Thus `LB/ALG` is a valid lower bound on the true quality ratio.
 
-### Ví dụ
+### Examples
 
-Maximize:
+Maximization:
 
 ~~~text
 ALG = 80
-OPT chưa biết
+OPT unknown
 UB = 100
 
 ALG/UB = 0.80
 ~~~
 
-Có thể kết luận quality thật **ít nhất 0.80**, không thể kết luận đúng bằng 0.80.
+You can conclude true quality is **at least 0.80**, not equal to 0.80.
 
-Minimize:
+Minimization:
 
 ~~~text
 ALG = 125
-OPT chưa biết
+OPT unknown
 LB = 100
 
 LB/ALG = 0.80
 ~~~
 
-Quality thật **ít nhất 0.80**.
+True quality is **at least 0.80**.
 
-### Hướng bound rất quan trọng
+### Bound Direction Is Critical
 
-- Maximize cần UB để chứng nhận cận dưới của ALG/OPT.
-- Minimize cần LB để chứng nhận cận dưới của OPT/ALG.
+- Maximization needs UB to certify a lower bound on `ALG/OPT`.
+- Minimization needs LB to certify a lower bound on `OPT/ALG`.
 
-Dùng ngược chiều có thể tạo ra một “quality score” lạc quan không được bảo đảm.
+Using the wrong direction produces an unwarranted optimistic "quality score".
 
-## 10. Randomness tạo ra một phân phối kết quả
+## 10. Randomness Produces a Distribution of Outcomes
 
-Với cùng một input, thuật toán randomized có thể trả những kết quả khác nhau do:
+On the exact same input, a randomized algorithm can produce different outputs due to:
 
-- Random order.
+- Random traversal order.
 - Random initialization.
 - Random sampling.
 - Tie-breaking.
-- Random restart.
-- Randomized data structure.
-- Ngân sách thử nghiệm hoặc stopping rule.
+- Random restarts.
+- Randomized data structures.
+- Trial budgets or stopping rules.
 
-Vì vậy, **một lần chạy không mô tả đầy đủ thuật toán**.
+Hence **a single run does not characterize the algorithm**.
 
-Một thí nghiệm thường cố định input và chạy nhiều seed:
+An experiment typically fixes an input and runs multiple seeds:
 
 ~~~text
 instance I
@@ -316,56 +316,56 @@ seed 2 -> quality q2
 seed N -> quality qN
 ~~~
 
-Ta thu được một mẫu từ phân phối kết quả theo randomness của thuật toán trên instance I.
+This yields a sample from the outcome distribution induced by the algorithm's randomness on instance I.
 
-### Hai nguồn biến động khác nhau
+### Two Distinct Sources of Variance
 
-**Biến động theo seed:** cùng một instance nhưng kết quả khác nhau.
+**Across-seed variance:** same instance, different results.
 
-**Biến động theo instance:** bài dễ và bài khó có thể tạo kết quả khác nhau dù dùng cùng thuật toán.
+**Across-instance variance:** easy and hard inputs can yield different results under the same algorithm.
 
-Muốn đánh giá chất lượng trên một lớp input, phải lấy mẫu **nhiều instance**, không chỉ chạy nhiều seed trên một instance.
+To evaluate quality over an input class, sample **multiple instances**, not just multiple seeds on one instance.
 
-## 11. Chọn thống kê mô tả phù hợp
+## 11. Choosing Appropriate Descriptive Statistics
 
-Với các quality ratios q₁,...,qₙ, nên cân nhắc:
+Given quality ratios q₁,...,qₙ, consider reporting:
 
-**Mean:** trung bình, phản ánh chất lượng kỳ vọng nhưng nhạy với outlier.
+**Mean:** average, reflecting expected quality yet sensitive to outliers.
 
-**Median:** trung vị, mô tả lần chạy điển hình và ít nhạy với outlier.
+**Median:** middle value, reflecting a typical run and less sensitive to outliers.
 
-**Minimum/maximum observed:** trường hợp tốt/tệ nhất trong mẫu; không phải worst-case guarantee.
+**Observed min/max:** best/worst in the sample; not a worst-case guarantee.
 
-**Quantiles:** p10, p25, p75, p90 giúp nhìn phân phối.
+**Quantiles:** p10, p25, p75, p90 reveal distribution shape.
 
-**Standard deviation:** mức phân tán quanh mean.
+**Standard deviation:** dispersion around the mean.
 
-**Success rate:** tỷ lệ đạt một ngưỡng định nghĩa trước.
+**Success rate:** fraction meeting a predefined threshold.
 
-**Runtime p50/p95:** thời gian điển hình và đuôi phân phối.
+**Runtime p50/p95:** typical runtime and tail behavior.
 
-### Vì sao không chỉ báo best run?
+### Why Not Report Only the Best Run?
 
-Nếu chạy 1000 seed rồi chỉ báo kết quả tốt nhất, người đọc không biết:
+If you run 1,000 seeds and report only the best result, readers cannot tell:
 
-- Một lần chạy thông thường có tốt không?
-- Cần bao nhiêu thời gian để đạt best?
-- Kết quả best có lặp lại được không?
-- Production có thật sự được phép chạy 1000 restart không?
+- Whether a typical run is any good.
+- How much time it took to reach that best.
+- Whether the best result is reproducible.
+- Whether production can actually afford 1,000 restarts.
 
-Nếu production thực hiện đúng 1000 restart và chọn tốt nhất, hãy đánh giá **policy 1000 restart** như một đơn vị thí nghiệm, với đúng budget đó.
+If production truly performs 1,000 restarts and picks the best, evaluate the **1,000-restart policy** as a single experimental unit with that exact budget.
 
-## 12. Định nghĩa success threshold trước khi chạy
+## 12. Defining the Success Threshold Before Running
 
-Một thí nghiệm có thể định nghĩa:
+An experiment might define:
 
 **success = quality ≥ 0.90**.
 
-Nếu có N lần chạy, S lần thành công:
+Out of N runs, with S successes:
 
 **p̂ = S/N**.
 
-Ví dụ:
+Example:
 
 ~~~text
 N = 500
@@ -373,340 +373,340 @@ S = 362
 p̂ = 362/500 = 0.724
 ~~~
 
-Tức 72.4% lần chạy đạt ít nhất 90% optimum.
+That is, 72.4% of runs reach at least 90% of optimum.
 
-Ngưỡng phải được xác định theo yêu cầu trước khi xem kết quả. Nếu thử nhiều ngưỡng rồi chỉ báo ngưỡng làm thuật toán trông tốt, báo cáo sẽ bị thiên lệch.
+The threshold must be fixed from requirements before inspecting results. Testing many thresholds and reporting only the flattering one introduces reporting bias.
 
-### Ngưỡng có ý nghĩa thực tế
+### Meaningful Practical Thresholds
 
-- SLA: hoàn tất trong 2 giây.
-- Tối ưu: quality≥0.95.
-- Tìm kiếm: trả nghiệm đúng trong 99.9% lượt.
-- Phân lịch: không có vi phạm cứng và chi phí không quá 1.1× baseline.
+- SLA: finish within 2 seconds.
+- Optimization: quality ≥ 0.95.
+- Search: return valid solution in 99.9% of runs.
+- Scheduling: zero hard violations and cost at most 1.1× baseline.
 
-Một ngưỡng 0.90 không mặc nhiên tốt hoặc xấu; ý nghĩa phụ thuộc bài toán.
+A threshold of 0.90 is neither good nor bad by default; its meaning depends on the problem.
 
-## 13. Khoảng tin cậy cho xác suất thành công
+## 13. Confidence Intervals for Success Probability
 
-Tỷ lệ S/N chỉ là **ước lượng điểm**. Khi N hữu hạn, tỷ lệ thật còn bất định.
+The proportion S/N is only a **point estimate**. With finite N, the true rate remains uncertain.
 
-Với các lần chạy Bernoulli và giả thiết độc lập cùng xác suất thành công p, có thể dùng **Wilson score interval** thay vì khoảng Wald đơn giản.
+For Bernoulli trials assuming independence and constant success probability p, use the **Wilson score interval** instead of a simple Wald interval.
 
-Đặt:
+Let:
 
 - p̂=S/N.
-- z là quantile chuẩn, khoảng 1.96 cho mức 95%.
-- N là số lần chạy.
+- z be the standard normal quantile, roughly 1.96 for 95%.
+- N be trial count.
 
-Mẫu số:
+Denominator:
 
 **den = 1 + z²/N**.
 
-Tâm:
+Center:
 
 **center = (p̂ + z²/(2N))/den**.
 
-Nửa độ rộng:
+Half-width:
 
 **half = z·sqrt(p̂(1−p̂)/N + z²/(4N²))/den**.
 
-Khoảng:
+Interval:
 
 **[center−half, center+half]**.
 
-Wilson hoạt động tốt hơn Wald khi tỷ lệ gần 0 hoặc 1 và khi số lần chạy không lớn.
+Wilson behaves better than Wald when p̂ is near 0 or 1 and when trial counts are moderate.
 
-### Cách diễn giải
+### Interpretation
 
-Khoảng tin cậy 95% là thuộc tính của **phương pháp tạo khoảng qua nhiều thí nghiệm lặp**, theo giả thiết thống kê đã chọn. Không nên diễn giải thành “xác suất p nằm trong chính khoảng đã tính là 95%” theo nghĩa xác suất hậu nghiệm.
+A 95% confidence interval is a property of the **interval-construction procedure over repeated experiments** under the statistical assumptions. It should not be interpreted as "the posterior probability that p lies in this fixed interval is 95%".
 
-### Giới hạn giả thiết
+### Assumption Limits
 
-Wilson không sửa được thiết kế lấy mẫu sai. Nếu các lần chạy phụ thuộc mạnh, seed bị tái sử dụng có chủ đích hoặc instance được chọn thiên lệch, khoảng tin cậy có thể gây hiểu nhầm.
+Wilson cannot fix flawed sampling designs. If runs are strongly dependent, seeds are cherry-picked, or instances are biased, confidence intervals can mislead.
 
-## 14. Khoảng tin cậy cho chất lượng trung bình
+## 14. Confidence Intervals for Mean Quality
 
-Với qᵢ là quality ratio trong [0,1], tính:
+Given quality ratios qᵢ in `[0,1]`, compute:
 
 **mean = Σqᵢ/N**.
 
-Độ lệch chuẩn mẫu:
+Sample standard deviation:
 
 **s = sqrt(Σ(qᵢ−mean)²/(N−1))**.
 
-Sai số chuẩn:
+Standard error:
 
 **SE = s/sqrt(N)**.
 
-Một khoảng tin cậy gần đúng 95% khi mẫu đủ lớn:
+An approximate 95% confidence interval for sufficiently large samples:
 
 **mean ± 1.96·SE**.
 
-Với mẫu nhỏ và giả thiết phù hợp, dùng Student t critical value thay 1.96. Nếu phân phối lệch mạnh hoặc có cấu trúc nhiều tầng, có thể dùng bootstrap theo đơn vị lấy mẫu phù hợp.
+For small samples under appropriate assumptions, use the Student t critical value instead of 1.96. For heavily skewed or hierarchical designs, consider bootstrapping at the appropriate sampling unit.
 
-### Mean không phải median
+### Mean Is Not Median
 
-Nếu 95% kết quả rất tốt nhưng 5% kết quả cực tệ, mean có thể giảm mạnh. Ngược lại, median có thể che mất một tail failure quan trọng. Vì vậy hãy báo cả phân vị và tỷ lệ lỗi khi tail risk có ý nghĩa.
+If 95% of outcomes are great yet 5% fail badly, the mean can drop noticeably. Conversely, the median can hide serious tail failures. Report quantiles and failure rates alongside means whenever tail risk matters.
 
-## 15. Ước lượng số lần chạy cần thiết
+## 15. Estimating Required Sample Size
 
-Với biến ngẫu nhiên độc lập X nằm trong [0,1], bất đẳng thức **Hoeffding** cho:
+For independent random variables X in `[0,1]`, **Hoeffding's inequality** gives:
 
 **Pr(|mean−E[X]|≥ε) ≤ 2·exp(−2Nε²)**.
 
-Muốn sai số tối đa ε với xác suất sai không quá δ, có thể chọn:
+To bound error at ε with failure probability at most δ, choose:
 
 **N ≥ ln(2/δ)/(2ε²)**.
 
-Ví dụ:
+Example:
 
 - ε=0.05.
 - δ=0.05.
 - ln(2/0.05)=ln(40).
 
-Suy ra:
+Hence:
 
 **N ≥ ln(40)/(2×0.05²) ≈ 737.78**,
 
-nên cần ít nhất **738 lần chạy** theo bound bảo thủ này.
+requiring at least **738 runs** under this conservative bound.
 
-### Không dùng công thức một cách máy móc
+### Do Not Apply Formulas Mechanically
 
-- Bound giả định các mẫu độc lập.
-- X phải bị chặn trong [0,1].
-- Đây là bảo đảm sai số cho mean, không phải cho median hay p95.
-- N tăng khi muốn ε nhỏ hơn hoặc confidence cao hơn.
-- Nếu lấy nhiều instance và nhiều seed, phải xác định đơn vị lấy mẫu và nguồn biến động cần ước lượng.
+- The bound assumes independent samples.
+- X must be bounded in `[0,1]`.
+- This bounds error on the mean, not median or p95.
+- N grows as ε shrinks or confidence increases.
+- With multiple instances and multiple seeds, clarify the sampling unit and which variance component is being estimated.
 
-Wilson interval thường phù hợp hơn cho xác suất Bernoulli; Hoeffding là bound tổng quát cho biến bị chặn.
+Wilson intervals are usually tighter for Bernoulli probabilities; Hoeffding is a general bound for bounded variables.
 
-## 16. Đánh giá trên một instance và trên cả tập instance
+## 16. Single-Instance vs. Multi-Instance Evaluation
 
-Một thuật toán có thể hoạt động xuất sắc trên một đồ thị nhưng kém trên đồ thị thưa, đồ thị có cộng đồng hoặc dữ liệu mất cân bằng.
+An algorithm may excel on one graph yet perform poorly on sparse graphs, community-structured graphs, or skewed inputs.
 
-Một benchmark tốt nên chia input thành các nhóm có ý nghĩa:
+A solid benchmark groups inputs meaningfully:
 
-- Kích thước nhỏ, vừa, lớn.
-- Mật độ thưa và dày.
-- Cấu trúc ngẫu nhiên và cấu trúc có quy luật.
-- Trường hợp biên, duplicates, outliers.
-- Instance thật và instance tổng hợp.
-- Dữ liệu dễ, trung bình và khó theo một tiêu chí định nghĩa trước.
+- Small, medium, and large sizes.
+- Sparse and dense structures.
+- Random and structured graphs.
+- Edge cases, duplicates, outliers.
+- Real-world and synthetic instances.
+- Easy, medium, and hard tiers by predefined criteria.
 
-### Hai cấp độ báo cáo
+### Two Reporting Levels
 
-**Per-instance:** mean/median quality, success rate, runtime và variability qua seeds.
+**Per-instance:** mean/median quality, success rate, runtime, and cross-seed variability.
 
-**Across-instances:** phân phối kết quả giữa các instance; có thể báo median của per-instance means, worst group hoặc macro-average.
+**Across-instances:** distribution across instances; report median of per-instance means, worst group, or macro-average.
 
-Không để một instance có hàng triệu lần chạy lấn át 100 instance chỉ được chạy một lần nếu mục tiêu là mỗi instance có trọng số ngang nhau.
+Never let one instance with millions of runs outweigh 100 instances run once each if instances are meant to carry equal weight.
 
-### Tách tập tuning và test
+### Separate Tuning and Test Sets
 
-Nếu đã dùng benchmark để chọn tham số, nó trở thành dữ liệu tuning. Nên có tập held-out để đánh giá cuối, giống nguyên tắc train/validation/test trong machine learning.
+If a benchmark was used to tune parameters, it becomes tuning data. Keep a held-out test set for final evaluation, analogous to train/validation/test splits in machine learning.
 
-## 17. So sánh hai thuật toán công bằng
+## 17. Fair Comparison Between Two Algorithms
 
-Khi so A và B:
+When comparing A and B:
 
-1. Dùng cùng tập instance.
-2. Dùng ngân sách thời gian hoặc số lần đánh giá objective tương đương.
-3. Cố định điều kiện phần cứng, runtime, compiler/JDK và tải hệ thống.
-4. Ghi lại seed và cấu hình.
-5. Đo cùng loại metric.
-6. Báo cả chất lượng lẫn runtime.
+1. Use the same instance set.
+2. Match time budgets or objective evaluation counts.
+3. Fix hardware, runtime, compiler/JDK, and background load.
+4. Record seeds and configurations.
+5. Measure identical metrics.
+6. Report both quality and runtime.
 
-### Thiết kế paired comparison
+### Paired Comparison Design
 
-Trên mỗi instance i, tính:
+On each instance i, compute:
 
 **dᵢ = quality(A,i)−quality(B,i)**.
 
-Nếu có thể ghép seed tương ứng một cách hợp lý, dùng cùng seed hoặc cùng nguồn randomness để giảm nhiễu so sánh. Với các thuật toán tiêu thụ random numbers khác nhau, cùng seed không bảo đảm hai đường chạy tương ứng hoàn toàn; cần ghi rõ cách ghép.
+When matching seeds makes sense, share seeds or random streams to reduce comparison noise. When algorithms consume random numbers differently, sharing a seed does not guarantee aligned execution paths; document how pairing is performed.
 
-Báo mean/median của dᵢ và khoảng tin cậy của chênh lệch.
+Report mean/median of dᵢ and a confidence interval for the difference.
 
-### Kiểm định thống kê
+### Statistical Tests
 
-- Paired t-test có thể phù hợp với các hiệu số gần chuẩn và giả thiết cần thiết.
-- Wilcoxon signed-rank hoặc permutation test có thể phù hợp hơn trong một số phân phối khác.
-- Với nhiều thuật toán/metric, phải lưu ý multiple comparisons.
-- Báo **effect size và confidence interval**, không chỉ p-value.
+- Paired t-test can fit near-normal differences under required assumptions.
+- Wilcoxon signed-rank or permutation tests may suit other distributions better.
+- With multiple algorithms/metrics, account for multiple comparisons.
+- Report **effect size and confidence intervals**, not p-values alone.
 
-Một chênh lệch rất nhỏ có thể có p-value thấp khi N cực lớn nhưng không tạo giá trị thực tế.
+A tiny difference can achieve a small p-value at huge N without practical significance.
 
-## 18. Baseline và ablation
+## 18. Baselines and Ablations
 
-Một thuật toán mới nên được so với baseline có ý nghĩa:
+Compare new algorithms against meaningful baselines:
 
-- Random solution đơn giản.
-- Greedy deterministic.
-- Heuristic phổ biến.
-- Best-known solver hoặc exact solver trên instance nhỏ.
-- Phiên bản trước khi thêm thành phần mới.
+- Simple random solution.
+- Deterministic greedy.
+- Established standard heuristic.
+- Best-known or exact solver on small instances.
+- Previous version prior to adding a new component.
 
-**Ablation** tắt từng thành phần để xác định thành phần nào thực sự đóng góp. Ví dụ, so randomized greedy với phiên bản giữ thứ tự đỉnh cố định để biết random ordering cải thiện chất lượng đến đâu.
+**Ablation** disables components one by one to isolate what actually helps. For example, compare randomized greedy against fixed-order greedy to see how much random vertex ordering contributes.
 
-### Không so với baseline yếu tùy tiện
+### Avoid Weak Strawman Baselines
 
-Nếu baseline không được tuning hoặc có budget thấp hơn, kết quả “vượt baseline” không có nhiều ý nghĩa. Hãy dùng baseline mạnh hợp lý và cùng ngân sách.
+If a baseline is untuned or given a smaller budget, "beating the baseline" means little. Use well-tuned baselines with equal budgets.
 
-## 19. Best-of-k restart là một thuật toán khác về mặt đánh giá
+## 19. Best-of-k Restarts Is a Different Algorithm to Evaluate
 
-Giả sử mỗi run tạo quality q và ta chạy k lần rồi lấy lời giải tốt nhất.
+Suppose each run yields quality q and we run k times, keeping the best result.
 
-**Qₖ=max(q₁,...,qₖ)** cho bài maximize quality.
+**Qₖ=max(q₁,...,qₖ)** for maximization.
 
-Khi k tăng, best-of-k thường không giảm, nhưng thời gian và tài nguyên cũng tăng.
+As k grows, best-of-k never worsens, yet runtime and resources grow too.
 
-Cần phân biệt:
+Distinguish:
 
-- Chất lượng trung bình của **một run**.
-- Chất lượng tốt nhất trong **k runs**.
-- Thời gian để thực hiện k runs.
-- Xác suất đạt threshold trong k runs.
+- Mean quality of **a single run**.
+- Best quality across **k runs**.
+- Time required for **k runs**.
+- Probability of reaching a threshold within k runs.
 
-Nếu xác suất một run độc lập đạt threshold là p, xác suất ít nhất một trong k runs đạt là:
+If an independent run reaches the threshold with probability p, at least one of k runs reaches it with probability:
 
 **1−(1−p)ᵏ**.
 
-Công thức này cần giả thiết các run độc lập cùng xác suất p. Nếu seed hoặc trạng thái chia sẻ làm chúng phụ thuộc, công thức có thể không đúng.
+This formula assumes independent runs with identical p. Shared seeds or state can break independence.
 
-### So sánh đúng budget
+### Compare Under Equal Budgets
 
-Nếu A được 100 restarts còn B chỉ có 1, không thể kết luận A có thuật toán tốt hơn mà không tính chi phí. Hãy so cả hai dưới cùng deadline hoặc cùng số lần objective evaluation.
+If A gets 100 restarts while B gets 1, you cannot conclude A's underlying algorithm is superior without accounting for cost. Compare both under the same deadline or evaluation budget.
 
-## 20. Ví dụ xuyên suốt: Max-Cut
+## 20. Running Example: Max-Cut
 
-Cho đồ thị vô hướng G=(V,E). Mỗi đỉnh được đặt vào một trong hai phía S và V\\S.
+Given an undirected graph G=(V,E). Each vertex is assigned to one of two sides S and V\\S.
 
-Một cạnh (u,v) được tính vào cut nếu hai đầu ở hai phía khác nhau.
+An edge (u,v) belongs to the cut if its endpoints lie on opposite sides.
 
-Mục tiêu:
+Goal:
 
-**Maximize cut(S)= số cạnh có hai đầu thuộc hai phía khác nhau.**
+**Maximize cut(S) = number of edges with endpoints on opposite sides.**
 
-Với một đồ thị nhỏ, có thể duyệt tất cả cách chia để tìm **OPT**. Nếu có n đỉnh, có 2ⁿ cách gán phía; vì đảo hai phía không thay đổi cut, ta có thể cố định đỉnh 0 ở phía false và chỉ duyệt:
+On a small graph, all partitions can be enumerated to find **OPT**. With n vertices there are 2ⁿ assignments; since flipping both sides leaves the cut unchanged, we can fix vertex 0 to `false` and enumerate only:
 
-**2⁽ⁿ⁻¹⁾** cách.
+**2⁽ⁿ⁻¹⁾** partitions.
 
-Ví dụ trong chương trình:
+Program example:
 
-- 10 đỉnh.
-- 22 cạnh.
-- Chỉ cần duyệt 2⁹=512 cách phân hoạch.
-- Exact optimum được tính là **16**.
+- 10 vertices.
+- 22 edges.
+- Only 2⁹=512 partitions to check.
+- Exact optimum computed as **16**.
 
-Đây là ground truth của instance mẫu, không phải một khẳng định về mọi đồ thị 10 đỉnh.
+This is the ground truth for the sample instance, not a claim about all 10-vertex graphs.
 
-## 21. Randomized greedy Max-Cut
+## 21. Randomized Greedy Max-Cut
 
-Thuật toán:
+Algorithm:
 
-1. Tạo một thứ tự ngẫu nhiên của các đỉnh.
-2. Duyệt từng đỉnh theo thứ tự ấy.
-3. Với đỉnh đang xét, đếm số cạnh nối tới các đỉnh đã gán phía false và số cạnh nối tới các đỉnh đã gán phía true.
-4. Chọn phía làm nhiều cạnh nối tới các đỉnh trước đó bị cắt hơn.
-5. Nếu hai lựa chọn bằng nhau, tung đồng xu ngẫu nhiên.
-6. Sau khi gán hết đỉnh, tính cut.
+1. Generate a random permutation of vertices.
+2. Process vertices in that order.
+3. For the current vertex, count edges to already-assigned `false` vertices and to already-assigned `true` vertices.
+4. Pick the side that cuts more edges to previously assigned neighbors.
+5. On a tie, flip a fair coin.
+6. After assigning all vertices, compute the cut.
 
-Randomness nằm ở **thứ tự duyệt** và **tie-breaking**. Cùng một đồ thị có thể cho các cut khác nhau.
+Randomness comes from **traversal order** and **tie-breaking**. The same graph can yield different cuts across seeds.
 
-### Một chi tiết cần hiểu đúng
+### A Crucial Detail
 
-Khi gán đỉnh v, thuật toán chỉ xét các cạnh từ v đến những đỉnh đã được gán. Các cạnh nối tới đỉnh chưa gán sẽ được xét sau, khi đầu còn lại được xử lý.
+When placing vertex v, the algorithm considers only edges to already-assigned vertices. Edges to unassigned vertices will be decided later when the other endpoint is processed.
 
-Mỗi cạnh được quyết định đúng một lần: tại thời điểm đỉnh thứ hai trong cạnh được gán phía.
+Each edge is decided exactly once: when its second endpoint is assigned a side.
 
-## 22. Guarantee 1/2 của greedy và vai trò của randomness
+## 22. Greedy's 1/2 Guarantee and the Role of Randomness
 
-Gọi A là số cạnh từ đỉnh hiện tại tới các đỉnh đã gán phía false, B là số cạnh tới các đỉnh đã gán phía true.
+Let A be edges from the current vertex to `false` neighbors, and B be edges to `true` neighbors.
 
-- Nếu đặt v ở phía true, ta cắt A cạnh.
-- Nếu đặt v ở phía false, ta cắt B cạnh.
+- Placing v on `true` cuts A edges.
+- Placing v on `false` cuts B edges.
 
-Greedy chọn phía có số cạnh bị cắt lớn hơn, nên số cạnh mới được cắt **ít nhất max(A,B)≥(A+B)/2**.
+Greedy picks the side cutting more edges, so newly cut edges are **at least max(A,B)≥(A+B)/2**.
 
-Mỗi cạnh của đồ thị được tính đúng một lần khi đầu thứ hai của nó được gán. Cộng qua tất cả đỉnh:
+Each graph edge is counted once when its second endpoint is placed. Summing over all vertices:
 
-**cut do greedy tạo ra ≥ |E|/2**.
+**greedy cut ≥ |E|/2**.
 
-Vì cut tối ưu không thể lớn hơn |E|:
+Since optimal cut cannot exceed |E|:
 
 **ALG/OPT ≥ 1/2**.
 
-Đây là guarantee của thuật toán cụ thể, không phụ thuộc thứ tự ngẫu nhiên. Randomness có thể cải thiện kết quả thực tế nhưng không cần thiết cho bảo đảm 1/2.
+This is a guarantee of this specific algorithm regardless of random order. Randomness can improve empirical results yet is not needed for the 1/2 guarantee.
 
-### Guarantee không đồng nghĩa với kết quả quan sát
+### Guarantee Does Not Equal Observed Sample Result
 
-Một lần chạy đạt 15/16≈0.938 không chứng minh thuật toán luôn đạt 0.938. Bảo đảm lý thuyết ở đây là **ít nhất 0.5** cho mọi đồ thị đầu vào hợp lệ; số 0.938 là một kết quả trung bình thực nghiệm trên một đồ thị cụ thể.
+One run achieving 15/16≈0.938 does not prove the algorithm always reaches 0.938. The theoretical guarantee here is **at least 0.5** for every valid input graph; 0.938 is merely an empirical average on one specific graph.
 
-## 23. Exact oracle và đánh giá một lần chạy
+## 23. Exact Oracle and Single-Run Evaluation
 
-Để đánh giá thuật toán trên đồ thị mẫu:
+To evaluate on the sample graph:
 
-**Bước 1:** tính OPT bằng exact enumeration.
+**Step 1:** compute OPT via exact enumeration.
 
-**Bước 2:** chạy randomized greedy với seed xác định.
+**Step 2:** run randomized greedy with a deterministic seed.
 
-**Bước 3:** tính ALG bằng cách đếm cạnh qua hai phía.
+**Step 3:** compute ALG by counting cross-partition edges.
 
-**Bước 4:** kiểm tra cut hợp lệ và tính quality=ALG/OPT.
+**Step 4:** validate the partition and compute quality=ALG/OPT.
 
-**Bước 5:** lặp qua nhiều seed.
+**Step 5:** repeat across many seeds.
 
-Vì mỗi lời giải Max-Cut là một phân hoạch hai phía, mọi assignment đều feasible trong mô hình không có constraint bổ sung. Nếu bài thực tế có giới hạn kích thước hai phía, chi phí vertex hoặc ràng buộc khác, phải kiểm tra riêng; không được áp dụng metric của Max-Cut thuần túy.
+Because every Max-Cut assignment is a two-way partition, all assignments are feasible when there are no extra constraints. If a real problem adds side-size limits, vertex costs, or extra constraints, validate them explicitly; do not apply unconstrained Max-Cut metrics directly.
 
-### Exact oracle có thể chỉ dùng cho input nhỏ
+### Exact Oracles Fit Only Small Inputs
 
-Độ phức tạp exact enumeration là **O(2⁽ⁿ⁻¹⁾·m)** với m=|E|. Đây chỉ là oracle kiểm thử cho đồ thị nhỏ; không phải thuật toán dùng production cho đồ thị lớn.
+Exact enumeration takes **O(2⁽ⁿ⁻¹⁾·m)** where m=|E|. This is solely a test oracle for small graphs, not a production algorithm for large graphs.
 
-## 24. Báo cáo 500 lần chạy trên đồ thị mẫu
+## 24. Reporting 500 Runs on the Sample Graph
 
-Chương trình sử dụng:
+The program uses:
 
-- 10 đỉnh, 22 cạnh.
+- 10 vertices, 22 edges.
 - OPT=16.
-- 500 seed liên tiếp bắt đầu từ 20261110.
+- 500 consecutive seeds starting at 20261110.
 - Success threshold: quality≥0.90.
-- Một randomized greedy run cho mỗi seed.
+- One randomized greedy run per seed.
 
-Kết quả mẫu:
+Sample results:
 
-| Metric | Kết quả |
+| Metric | Result |
 | --- | ---: |
 | Mean cut | 15.050 |
 | Mean quality ratio | 0.941 |
 | Median quality ratio | 0.938 |
 | Successes ≥0.90 | 362/500 = 0.724 |
-| 95% Wilson CI cho success rate | [0.683, 0.761] |
-| 95% CI gần đúng cho mean quality | [0.936, 0.946] |
-| Best cut quan sát | 16 |
-| Worst cut quan sát | 12 |
-| Mỗi run đạt cut≥ceil(22/2) | Có |
+| 95% Wilson CI for success rate | [0.683, 0.761] |
+| Approx 95% CI for mean quality | [0.936, 0.946] |
+| Observed best cut | 16 |
+| Observed worst cut | 12 |
+| Every run ≥ ceil(22/2) | Yes |
 
-### Diễn giải
+### Interpretation
 
-Trên **instance này**, chất lượng trung bình khoảng 94.1% optimum. Có 72.4% số lần chạy đạt ngưỡng 90%; Wilson interval mô tả độ bất định của tỷ lệ thành công theo các seed đã lấy mẫu.
+On **this instance**, average quality across 500 runs is roughly 94.1% of optimum. 72.4% of runs reach the 90% threshold; the Wilson interval captures sampling uncertainty of the success rate across sampled seeds.
 
-Tất cả 500 lần chạy đều đạt ít nhất 11 cạnh cắt, phù hợp guarantee 1/2. Lần tệ nhất quan sát được là 12; điều này **không chứng minh worst case toàn cục là 12**.
+All 500 runs cut at least 11 edges, matching the 1/2 guarantee. The worst observed run is 12; this **does not prove the global worst case is 12**.
 
-Khoảng tin cậy của mean là xấp xỉ theo normal approximation. Nếu phân phối hoặc thiết kế thí nghiệm khác, nên chọn phương pháp CI phù hợp hơn.
+The mean CI uses normal approximation on 500 runs. Other distributions or experimental designs may call for a different CI method.
 
-## 25. Java 17+ độc lập: đo chất lượng randomized Max-Cut
+## 25. Standalone Java 17+: Measuring Randomized Max-Cut Quality
 
-Chương trình gồm:
+The program contains:
 
-- **buildAdjacency:** dựng danh sách kề và validate đồ thị.
-- **randomizedGreedyCut:** tạo phân hoạch theo thứ tự đỉnh ngẫu nhiên.
-- **cutValue:** tính số cạnh bị cắt.
-- **exactMaxCut:** oracle vét cạn cho n≤25.
-- **wilsonInterval:** khoảng tin cậy 95% cho success rate.
-- **main:** chạy 500 seed, thống kê chất lượng và in kết quả.
+- **buildAdjacency:** builds adjacency lists and validates the graph.
+- **randomizedGreedyCut:** creates a partition in random vertex order.
+- **cutValue:** counts cut edges.
+- **exactMaxCut:** brute-force oracle for n≤25.
+- **wilsonInterval:** 95% confidence interval for success rate.
+- **main:** runs 500 seeds, computes quality statistics, and prints results.
 
-Các cạnh là vô hướng, không có self-loop. Nếu danh sách cạnh chứa nhiều bản ghi cùng cặp đỉnh, mỗi bản ghi được tính như một cạnh song song; instance mẫu không có cạnh trùng.
+Edges are undirected without self-loops. If the edge list repeats a vertex pair, each record counts as a parallel edge; the sample instance has no duplicate edges.
 
-**Tên tệp: RandomizedApproximationEvaluationDemo.java**
+**Filename: RandomizedApproximationEvaluationDemo.java**
 
 ~~~java
 import java.util.Arrays;
@@ -1022,14 +1022,14 @@ public class RandomizedApproximationEvaluationDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or higher**:
 
 ~~~bash
 javac -encoding UTF-8 RandomizedApproximationEvaluationDemo.java
 java RandomizedApproximationEvaluationDemo
 ~~~
 
-**Đầu ra mẫu:**
+**Sample output:**
 
 ~~~text
 Vertices: 10
@@ -1046,221 +1046,221 @@ Best/worst cut: 16 / 12
 Guarantee every run >= ceil(m/2): true
 ~~~
 
-### Những gì chương trình chứng minh được
+### What the Program Demonstrates
 
-- Exact oracle xác định optimum=16 cho đồ thị mẫu.
-- Mỗi lần chạy dùng một seed riêng và có thể tái lập.
-- Mọi cut được tạo đều là một phân hoạch hợp lệ.
-- Greedy đạt ít nhất một nửa số cạnh trên mọi đồ thị hợp lệ.
-- Thống kê mô tả và confidence interval được tính từ 500 lần chạy.
-- Chương trình không chọn best run làm đại diện cho một lần chạy thông thường.
+- The exact oracle establishes optimum=16 for the sample graph.
+- Each run uses an explicit seed and is reproducible.
+- Every produced cut is a valid partition.
+- Greedy achieves at least half the edges on every valid graph.
+- Descriptive statistics and confidence intervals are computed over 500 runs.
+- The program does not present the best run as representative of a typical run.
 
-**Giới hạn:** exact oracle chỉ dùng cho đồ thị nhỏ; ví dụ thống kê chỉ đại diện cho đồ thị đã chọn và cơ chế random seed của chương trình. Mã được trình bày như một chương trình Java 17+ độc lập; cần biên dịch trong môi trường JDK để xác nhận runtime thực tế.
+**Limitations:** the exact oracle applies only to small graphs; statistical results represent only the chosen graph and the program's seeding scheme. The code is provided as a standalone Java 17+ program; compile it in a JDK environment to verify actual runtime execution.
 
-## 26. Đọc kết quả mà không kết luận quá mức
+## 26. Reading Results Without Overclaiming
 
-Mean quality 0.941 có nghĩa là **trung bình trên 500 lần chạy của instance này**, ratio đạt khoảng 94.1%.
+Mean quality 0.941 means **averaged over 500 runs on this instance**, the ratio is roughly 94.1%.
 
-Median 0.938 có nghĩa ít nhất một nửa mẫu có quality không thấp hơn khoảng 0.938 và ít nhất một nửa không cao hơn mức này (tùy quy ước median khi số mẫu chẵn).
+Median 0.938 means at least half the sample has quality no lower than roughly 0.938 and at least half no higher (depending on even-sample median convention).
 
-Success rate 0.724 là tỷ lệ lần chạy đạt threshold 0.90. Wilson CI [0.683,0.761] phản ánh bất định lấy mẫu cho xác suất success dưới mô hình Bernoulli.
+Success rate 0.724 is the fraction of runs meeting threshold 0.90. Wilson CI `[0.683,0.761]` reflects sampling uncertainty for the success probability under a Bernoulli model.
 
-Khoảng mean [0.936,0.946] dùng normal approximation trên mẫu 500 run. Nó không phải bảo đảm rằng mọi input mới có mean trong khoảng ấy.
+The mean interval `[0.936,0.946]` uses normal approximation over the 500-run sample. It is not a guarantee that every new input will have its mean inside that interval.
 
-### Ba phát biểu khác nhau
+### Three Distinct Statements
 
-- **Guarantee:** thuật toán luôn cắt ít nhất một nửa số cạnh.
-- **Observation:** trong 500 run, lần tệ nhất đạt 12/16=0.75.
-- **Estimate:** mean quality trên instance này khoảng 0.941.
+- **Guarantee:** the algorithm always cuts at least half of the edges.
+- **Observation:** across 500 runs, the worst observed achieved 12/16=0.75.
+- **Estimate:** mean quality on this instance is roughly 0.941.
 
-Không được thay phát biểu thứ nhất bằng thứ hai hoặc thứ ba.
+Never substitute the second or third statement for the first.
 
-## 27. Runtime, memory và chất lượng theo thời gian
+## 27. Runtime, Memory, and Quality Over Time
 
-Một heuristic tốt hơn có thể tốn thời gian hơn. Vì vậy cần báo:
+A higher-quality heuristic may consume more time. Therefore report:
 
-- Runtime median và p95.
-- Memory peak.
-- Số lần đánh giá objective.
-- Số restarts.
-- Chất lượng sau các mốc thời gian.
-- Time-to-target: thời gian cần để đạt quality threshold.
+- Median and p95 runtime.
+- Peak memory.
+- Number of objective evaluations.
+- Number of restarts.
+- Quality at time milestones.
+- Time-to-target: time required to hit a quality threshold.
 
-### Benchmark Java
+### Java Benchmarking
 
-Khi đo runtime Java:
+When measuring Java runtime:
 
-1. Tách thời gian compile/JVM startup khỏi thời gian thuật toán nếu mục tiêu là runtime steady-state.
-2. Chạy warm-up để JVM JIT có cơ hội tối ưu.
-3. Dùng **System.nanoTime()** cho khoảng thời gian.
-4. Không trộn thời gian in log/I/O vào thuật toán nếu không phải chi phí production.
-5. Lặp nhiều lần và báo median, p95 cùng môi trường chạy.
-6. Giữ cùng giới hạn heap, CPU và tải hệ thống khi so sánh.
+1. Separate compilation/JVM startup time from algorithm time when targeting steady-state runtime.
+2. Run warm-up so the JVM JIT can optimize hot paths.
+3. Use **`System.nanoTime()`** for elapsed intervals.
+4. Do not mix logging/console I/O into timed sections unless it is production cost.
+5. Repeat many times and report median, p95, and environment details.
+6. Keep heap limits, CPU, and system load uniform across comparisons.
 
-Một microbenchmark nghiêm túc có thể dùng JMH; đừng suy luận từ một lần gọi System.currentTimeMillis.
+Serious microbenchmarks should use JMH; do not draw conclusions from a single `System.currentTimeMillis` call.
 
-### Anytime algorithm
+### Anytime Algorithms
 
-Nếu thuật toán có thể cải thiện lời giải theo thời gian, hãy vẽ:
+If an algorithm improves its solution over time, plot:
 
-**best quality so far vs elapsed time**.
+**best quality so far vs. elapsed time**.
 
-Một thuật toán có thể chậm lúc đầu nhưng đạt chất lượng cao sau 10 giây; thuật toán khác đạt chất lượng tốt trong 100 ms. Deadline của ứng dụng quyết định lựa chọn.
+One algorithm may start slow yet reach high quality in 10 seconds; another may reach good quality in 100 ms. The application deadline dictates the choice.
 
-## 28. Những lỗi đánh giá thường gặp
+## 28. Common Evaluation Mistakes
 
-1. **Chỉ chạy một seed:** không đo được variability.
-2. **Chỉ báo best run:** che giấu chất lượng điển hình và chi phí restart.
-3. **Dùng success không định nghĩa:** người đọc không biết điều kiện đạt là gì.
-4. **Gọi best-known là OPT:** khẳng định quá mức nếu chưa có chứng minh.
-5. **Dùng ratio sai chiều:** maximize và minimize có công thức khác nhau.
-6. **Dùng ratio khi OPT=0:** mẫu số không xác định.
-7. **Đánh giá objective nhưng bỏ feasibility:** lời giải vi phạm constraint vẫn được tính điểm.
-8. **Chỉ báo mean:** outlier và tail failure bị che.
-9. **Chỉ báo median:** tail failure nghiêm trọng có thể biến mất.
-10. **Bỏ confidence interval:** tỷ lệ thành công được trình bày như số chắc chắn.
-11. **Dùng Wald interval cho p gần 0 hoặc 1 mà không cân nhắc:** khoảng có thể kém.
-12. **Chọn sample size tùy ý:** không xét precision mong muốn.
-13. **Xem 500 seed trên một instance là 500 instance độc lập:** nhầm hai nguồn biến động.
-14. **Tuning trên test set:** làm kết quả đánh giá lạc quan.
-15. **So sánh ngân sách không bằng nhau:** thuật toán có nhiều restart hơn được lợi.
-16. **So A/B trên các tập input khác nhau:** khác biệt có thể do dữ liệu.
-17. **Chỉ báo p-value:** thiếu effect size và ý nghĩa thực tế.
-18. **Thử nhiều metric rồi chỉ chọn metric đẹp:** multiple comparisons và selective reporting.
-19. **Không lưu seed:** khó tái lập lỗi hoặc kết quả.
-20. **Dùng cùng seed nhưng không mô tả cách ghép:** tưởng paired experiment trong khi randomness không tương ứng.
-21. **Không giữ phiên bản code/config:** kết quả không thể truy nguyên.
-22. **Đo thời gian gồm cả console output:** benchmark sai mục tiêu.
-23. **Bỏ qua JVM warm-up:** kết quả Java không ổn định.
-24. **Dùng một lần chạy runtime:** không thấy p95 và tail latency.
-25. **Gộp nhiều instance thành một mean không trọng số:** có thể làm lệch ý nghĩa.
-26. **Để instance lớn lấn át tất cả instance nhỏ:** trọng số không đúng mục tiêu.
-27. **Dùng bound sai chiều:** quality lower bound bị báo quá lạc quan.
-28. **Coi empirical worst là theoretical worst-case:** mẫu hữu hạn không chứng minh điều đó.
-29. **Dùng guarantee kỳ vọng như guarantee từng run:** hai loại xác suất khác nhau.
-30. **Nhầm E[ALG]/OPT với E[OPT/ALG] ở bài minimize:** phép lấy kỳ vọng không tuyến tính qua phép chia.
-31. **Không tách failure do timeout khỏi failure do chất lượng:** hai vấn đề khác nhau.
-32. **Không tính fallback trong policy production:** kết quả đánh giá không giống hệ thống thật.
-33. **Tự đặt penalty không có căn cứ:** objective thay đổi.
-34. **Xóa input duplicates trước khi đo:** có thể đổi bài toán.
-35. **Chỉ thử dữ liệu ngẫu nhiên:** bỏ qua worst-case cấu trúc.
-36. **Không thử dữ liệu lệch phân phối:** đánh giá không phản ánh production.
-37. **Coi confidence interval là guarantee deterministic:** sai bản chất thống kê.
-38. **Dùng nhiều seed liên tiếp rồi giả định độc lập tuyệt đối:** cần xem PRNG và thiết kế lấy mẫu.
-39. **Bỏ qua phiên bản PRNG/JDK:** tái lập có thể khác nếu thay đổi thuật toán sinh số.
-40. **Không công bố số lần chạy và tiêu chí dừng:** không thể hiểu budget thực tế.
+1. **Running only one seed:** fails to measure variability.
+2. **Reporting only the best run:** hides typical quality and restart cost.
+3. **Leaving "success" undefined:** readers do not know what condition was met.
+4. **Calling best-known OPT:** overclaims without an optimality proof.
+5. **Flipping ratio direction:** maximization and minimization use reciprocal formulas.
+6. **Using ratios when OPT=0:** division by zero / undefined.
+7. **Evaluating objective while ignoring feasibility:** constraint-violating solutions get scored.
+8. **Reporting only the mean:** outliers and tail failures are masked.
+9. **Reporting only the median:** severe tail failures vanish.
+10. **Omitting confidence intervals:** sample rates appear exact.
+11. **Using Wald intervals blindly near p=0 or 1:** poor coverage.
+12. **Picking sample size arbitrarily:** ignores target precision.
+13. **Treating 500 seeds on one instance as 500 independent instances:** conflates two variance sources.
+14. **Tuning on the test set:** biases evaluation optimistically.
+15. **Comparing unequal budgets:** algorithms granted more restarts gain an unfair edge.
+16. **Comparing A/B on different inputs:** differences may reflect data rather than algorithm.
+17. **Reporting p-values alone:** omits effect size and practical meaning.
+18. **Testing many metrics and cherry-picking the prettiest:** multiple comparisons and selective reporting.
+19. **Not saving seeds:** makes bugs and results irreproducible.
+20. **Using the same seed without documenting pairing:** assumes paired correlation when random streams diverge.
+21. **Not tracking code/config versions:** results become untraceable.
+22. **Timing console output:** distorts benchmarks.
+23. **Skipping JVM warm-up:** Java timings fluctuate wildly.
+24. **Single-run timings:** misses p95 and tail latency.
+25. **Unweighted averaging across disparate instances:** can skew interpretation.
+26. **Letting large instances dominate tiny ones:** misweights per-instance importance.
+27. **Using bounds in the wrong direction:** produces over-optimistic quality lower bounds.
+28. **Treating empirical worst as theoretical worst-case:** finite samples cannot prove worst-case bounds.
+29. **Confusing expectation guarantees with per-run guarantees:** different probabilistic statements.
+30. **Confusing `E[ALG]/OPT` with `E[OPT/ALG]` in minimization:** expectation does not commute with division.
+31. **Not separating timeouts from quality failures:** conflates two distinct failure modes.
+32. **Excluding fallback from production policy evaluation:** evaluation diverges from real systems.
+33. **Arbitrary penalties:** distorts the real objective.
+34. **Deduplicating inputs before measuring:** can alter the problem itself.
+35. **Testing only random instances:** misses structural worst cases.
+36. **Skipping skewed inputs:** evaluation fails to reflect production.
+37. **Treating confidence intervals as deterministic guarantees:** misunderstands statistics.
+38. **Using consecutive seeds while assuming strict independence:** inspect PRNG and sampling design.
+39. **Ignoring PRNG/JDK version:** reproducibility can shift if RNG algorithms change.
+40. **Not reporting trial counts and stopping rules:** hides the actual budget.
 
-## 29. Bài tập tự luyện có đáp án
+## 29. Self-Test Exercises with Answers
 
-**Câu 1.** Thuật toán luôn đúng nhưng runtime thay đổi theo seed thuộc kiểu nào?  
-**Đáp án:** Mô hình Las Vegas là ví dụ điển hình.
+**Q1.** An algorithm that is always exact while runtime varies by seed belongs to which class?  
+**Answer:** Las Vegas is the classic model.
 
-**Câu 2.** Thuật toán chạy trong giới hạn thời gian cố định nhưng có xác suất trả lời sai là gì?  
-**Đáp án:** Monte Carlo.
+**Q2.** An algorithm running in fixed bounded time with some probability of wrong output is what?  
+**Answer:** Monte Carlo.
 
-**Câu 3.** Bài maximize có OPT=100, ALG=90, quality ratio?  
-**Đáp án:** 0.90.
+**Q3.** Maximization with OPT=100, ALG=90, quality ratio?  
+**Answer:** 0.90.
 
-**Câu 4.** Bài minimize có OPT=100, ALG=125, quality ratio?  
-**Đáp án:** 0.80.
+**Q4.** Minimization with OPT=100, ALG=125, quality ratio?  
+**Answer:** 0.80.
 
-**Câu 5.** Approximation factor α=2 cho bài maximize cam kết gì?  
-**Đáp án:** ALG≥OPT/2.
+**Q5.** What does approximation factor α=2 for maximization guarantee?  
+**Answer:** `ALG >= OPT/2`.
 
-**Câu 6.** Approximation factor α=1.5 cho bài minimize cam kết gì?  
-**Đáp án:** ALG≤1.5×OPT.
+**Q6.** What does approximation factor α=1.5 for minimization guarantee?  
+**Answer:** `ALG <= 1.5 * OPT`.
 
-**Câu 7.** Một lời giải objective tốt nhưng vi phạm hard constraint có phải feasible không?  
-**Đáp án:** Không.
+**Q7.** Is a solution with great objective yet violating a hard constraint feasible?  
+**Answer:** No.
 
-**Câu 8.** 362 lần thành công trong 500 run cho p̂ bao nhiêu?  
-**Đáp án:** 0.724.
+**Q8.** 362 successes out of 500 runs gives what p̂?  
+**Answer:** 0.724.
 
-**Câu 9.** Wilson interval dùng để ước lượng điều gì?  
-**Đáp án:** Khoảng tin cậy cho xác suất thành công của các thử nghiệm Bernoulli.
+**Q9.** What does the Wilson interval estimate?  
+**Answer:** A confidence interval for the success probability of Bernoulli trials.
 
-**Câu 10.** Vì sao không chỉ dùng mean?  
-**Đáp án:** Mean có thể che outlier và tail failures; cần thêm median/quantiles.
+**Q10.** Why not rely solely on the mean?  
+**Answer:** Mean can mask outliers and tail failures; also report median/quantiles.
 
-**Câu 11.** Với quality trong [0,1], Hoeffding cần bao nhiêu mẫu cho ε=0.05, δ=0.05 theo bound cơ bản?  
-**Đáp án:** Ít nhất 738.
+**Q11.** For quality in `[0,1]`, how many samples does Hoeffding's basic bound require for ε=0.05, δ=0.05?  
+**Answer:** At least 738.
 
-**Câu 12.** 500 seed trên một đồ thị đo biến động nào?  
-**Đáp án:** Chủ yếu đo biến động do randomness trên instance đó.
+**Q12.** What variance do 500 seeds on one graph measure?  
+**Answer:** Primarily variance due to algorithmic randomness on that specific instance.
 
-**Câu 13.** Muốn đánh giá tổng quát trên input population cần gì thêm?  
-**Đáp án:** Nhiều instance được lấy mẫu phù hợp.
+**Q13.** What more is needed to generalize across an input population?  
+**Answer:** Multiple properly sampled instances.
 
-**Câu 14.** Khi chưa biết OPT của bài maximize, bound nào giúp chứng nhận quality lower bound?  
-**Đáp án:** Upper bound UB≥OPT, dùng ALG/UB.
+**Q14.** When maximization OPT is unknown, which bound certifies a quality lower bound?  
+**Answer:** An upper bound `UB >= OPT`, using `ALG/UB`.
 
-**Câu 15.** Khi chưa biết OPT của bài minimize, bound nào giúp chứng nhận quality lower bound?  
-**Đáp án:** Lower bound LB≤OPT, dùng LB/ALG.
+**Q15.** When minimization OPT is unknown, which bound certifies a quality lower bound?  
+**Answer:** A lower bound `LB <= OPT`, using `LB/ALG`.
 
-**Câu 16.** Vì sao cần ghép A và B trên cùng instance?  
-**Đáp án:** Giảm nhiễu do độ khó khác nhau giữa input.
+**Q16.** Why pair A and B on the same instances?  
+**Answer:** Reduces noise from varying difficulty across inputs.
 
-**Câu 17.** Có thể chỉ so best-of-100 của A với một run của B không?  
-**Đáp án:** Không công bằng nếu budget khác; phải so cùng policy/budget.
+**Q17.** Is it fair to compare best-of-100 of A against a single run of B?  
+**Answer:** No, budgets differ; compare equal policies/budgets.
 
-**Câu 18.** Trong Max-Cut, một cạnh được tính vào cut khi nào?  
-**Đáp án:** Hai đầu cạnh thuộc hai phía khác nhau.
+**Q18.** In Max-Cut, when is an edge counted in the cut?  
+**Answer:** When its two endpoints lie on opposite sides.
 
-**Câu 19.** Exact Max-Cut với 10 đỉnh cần duyệt bao nhiêu partition nếu cố định đỉnh 0?  
-**Đáp án:** 2⁹=512.
+**Q19.** How many partitions must exact Max-Cut check for 10 vertices with vertex 0 fixed?  
+**Answer:** 2⁹=512.
 
-**Câu 20.** Greedy Max-Cut trong ví dụ bảo đảm tối thiểu bao nhiêu cạnh?  
-**Đáp án:** Ít nhất |E|/2, làm tròn lên vì cut là số nguyên.
+**Q20.** In the example, how many edges does greedy Max-Cut guarantee at minimum?  
+**Answer:** At least `|E|/2`, rounded up because cut size is an integer.
 
-**Câu 21.** OPT=16, ALG=12, quality?  
-**Đáp án:** 0.75.
+**Q21.** OPT=16, ALG=12, quality?  
+**Answer:** 0.75.
 
-**Câu 22.** 72.4% success trên một instance có chứng minh 72.4% trên mọi graph không?  
-**Đáp án:** Không.
+**Q22.** Does 72.4% success on one instance prove 72.4% on all graphs?  
+**Answer:** No.
 
-**Câu 23.** Một confidence interval 95% có phải guarantee cho từng input mới không?  
-**Đáp án:** Không.
+**Q23.** Is a 95% confidence interval a guarantee for every new input?  
+**Answer:** No.
 
-**Câu 24.** Vì sao dùng System.nanoTime() thay currentTimeMillis() khi benchmark khoảng thời gian?  
-**Đáp án:** nanoTime được thiết kế để đo elapsed time đơn điệu.
+**Q24.** Why use `System.nanoTime()` instead of `currentTimeMillis()` when benchmarking elapsed time?  
+**Answer:** `nanoTime` is designed for monotonic elapsed-time measurement.
 
-**Câu 25.** Nếu quality threshold được chọn sau khi xem 100 ngưỡng khác nhau, rủi ro là gì?  
-**Đáp án:** Selective reporting/multiple comparisons.
+**Q25.** If a quality threshold is chosen after inspecting 100 candidate thresholds, what is the risk?  
+**Answer:** Selective reporting / multiple comparisons bias.
 
-**Câu 26.** Nếu một policy chạy 10 restarts và chọn best, đơn vị đánh giá nên là gì?  
-**Đáp án:** Toàn bộ policy 10 restarts với ngân sách thời gian tương ứng.
+**Q26.** If a policy runs 10 restarts and picks the best, what should the unit of evaluation be?  
+**Answer:** The entire 10-restart policy with its corresponding time budget.
 
-## 30. Checklist thiết kế một báo cáo đánh giá
+## 30. Checklist for Designing an Evaluation Report
 
-1. Đã nêu rõ bài toán maximize/minimize/feasibility chưa?
-2. Đã định nghĩa objective và đơn vị chưa?
-3. Đã xác định hard constraints và soft constraints chưa?
-4. Đã tách tính feasible khỏi chất lượng chưa?
-5. Đã xác định thuật toán Monte Carlo, Las Vegas hay heuristic approximate chưa?
-6. Đã ghi rõ guarantee lý thuyết hay chỉ là quan sát thực nghiệm chưa?
-7. Đã xác định OPT bằng exact oracle hay chỉ best-known/bounds chưa?
-8. Nếu dùng bound, đã dùng đúng chiều cho maximize/minimize chưa?
-9. Ratio có hợp lệ khi OPT bằng 0 hoặc âm không?
-10. Đã định nghĩa success threshold trước thí nghiệm chưa?
-11. Đã chạy nhiều seed trên cùng instance chưa?
-12. Đã lấy mẫu nhiều instance nếu cần tổng quát hóa chưa?
-13. Đã lưu seed, input ID, config, code version và runtime environment chưa?
-14. Đã báo mean, median và quantiles phù hợp chưa?
-15. Đã báo feasibility rate và success rate chưa?
-16. Đã tính confidence interval phù hợp chưa?
-17. Sample size có đáp ứng precision mong muốn không?
-18. Đã tách biến động do seed với biến động do instance chưa?
-19. Đã dùng baseline đủ mạnh và budget công bằng chưa?
-20. Đã cân nhắc paired comparison, effect size và multiple comparisons chưa?
-21. Đã đo runtime median/p95 và memory chưa?
-22. Đã tách compile, warm-up, I/O và thời gian thuật toán chưa?
-23. Nếu dùng restart, đã tính toàn bộ budget của restart policy chưa?
-24. Đã kiểm tra worst-case cấu trúc và input lệch phân phối chưa?
-25. Đã kiểm tra kết quả bằng exact/brute oracle trên instance nhỏ chưa?
-26. Đã tránh coi best observed là worst-case guarantee chưa?
-27. Đã phân biệt expected guarantee với per-run guarantee chưa?
-28. Đã ghi giới hạn và giả thiết của thống kê chưa?
-29. Người khác có thể tái lập thí nghiệm từ báo cáo không?
-30. Kết luận có đúng phạm vi dữ liệu đã đo không?
+1. Stated clearly whether the problem is maximization, minimization, or feasibility?
+2. Defined the objective and units?
+3. Separated hard constraints from soft constraints?
+4. Separated feasibility from solution quality?
+5. Identified whether the algorithm is Monte Carlo, Las Vegas, or heuristic approximation?
+6. Distinguished theoretical guarantees from empirical observations?
+7. Specified whether OPT comes from an exact oracle or best-known/bounds?
+8. If using bounds, verified the bound direction for maximization vs. minimization?
+9. Checked whether ratios stay valid when OPT can be 0 or negative?
+10. Fixed the success threshold before running the experiment?
+11. Executed multiple seeds on the same instance?
+12. Sampled multiple instances when generalizing?
+13. Recorded seeds, instance IDs, configs, code version, and runtime environment?
+14. Reported mean, median, and relevant quantiles?
+15. Reported feasibility rate and success rate?
+16. Computed appropriate confidence intervals?
+17. Verified sample size matches desired precision?
+18. Separated cross-seed variance from cross-instance variance?
+19. Used strong baselines under equal budgets?
+20. Considered paired comparisons, effect size, and multiple comparisons?
+21. Measured median/p95 runtime and memory?
+22. Separated compile, warm-up, I/O, and algorithm runtime?
+23. When using restarts, accounted for the full restart policy budget?
+24. Tested structural worst cases and skewed distributions?
+25. Verified outputs with an exact/brute-force oracle on small instances?
+26. Avoided treating best observed as a worst-case guarantee?
+27. Distinguished expected guarantees from per-run guarantees?
+28. Documented statistical limits and assumptions?
+29. Can another engineer reproduce the experiment from the report?
+30. Do conclusions stay strictly within the measured data scope?
 
-**Kết luận:** đánh giá một lời giải ngẫu nhiên hoặc gần đúng cần kết hợp **tính khả thi, quality ratio hoặc additive gap, phân phối kết quả, xác suất đạt ngưỡng, độ bất định thống kê và chi phí tài nguyên**. Exact oracle rất hữu ích trên input nhỏ; với input lớn, cần bound và best-known được gắn nhãn chính xác. Nhiều seed cho biết độ biến động do randomness, còn nhiều instance mới cho biết khả năng tổng quát hóa. Một báo cáo tốt luôn phân biệt rõ **bảo đảm lý thuyết, kết quả quan sát và ước lượng thống kê**, nhờ đó người đọc hiểu thuật toán tốt đến đâu và trong điều kiện nào.
+**Conclusion:** Evaluating a randomized or approximate solution requires combining **feasibility, quality ratios or additive gaps, outcome distributions, threshold attainment probabilities, statistical uncertainty, and resource costs**. Exact oracles are invaluable on small inputs; on large inputs, use properly labeled bounds and best-known references. Multiple seeds reveal randomness variance, while multiple instances reveal generalization. A strong report always separates **theoretical guarantees, empirical observations, and statistical estimates**, letting readers see exactly how well the algorithm performs and under what conditions.

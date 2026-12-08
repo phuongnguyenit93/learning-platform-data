@@ -1,41 +1,41 @@
-# Trách nhiệm cốt lõi của Model, View và Controller
+# Core Responsibilities of Model, View, and Controller
 
-Trong module **MODEL_VIEW_CONTROLLER**, ta học cách tổ chức ứng dụng theo Model–View–Controller (MVC) để tách biệt trạng thái và nghiệp vụ, phần trình bày, cùng nơi tiếp nhận tương tác. Sự phân tách này giúp người phát triển lần theo luồng request, xác định hợp đồng dữ liệu giữa các phần, và xử lý biểu mẫu, lỗi, bảo mật cũng như kiểm thử ứng dụng web có hệ thống.
+In the **MODEL_VIEW_CONTROLLER** module, we learn how to organize an application according to Model–View–Controller (MVC) to separate state and business logic, presentation, and interaction handling. This separation helps developers trace the request flow, define data contracts between parts, and systematically handle forms, errors, security, and testing in web applications.
 
-MVC không yêu cầu ứng dụng phải có đúng ba lớp hoặc ba thư mục mang tên Model, View và Controller. Đây là cách phân chia **trách nhiệm**. Một dự án có thể triển khai mỗi trách nhiệm bằng nhiều lớp, package hoặc thành phần; điều quan trọng là mỗi phần có mục đích rõ ràng và không chiếm công việc của phần khác.
+MVC does not require an application to have exactly three classes or three directories named Model, View, and Controller. It is a division of **responsibilities**. A project can implement each responsibility with multiple classes, packages, or components; what matters is that each part has a clear purpose and does not take over another part's work.
 
-## 1. MVC giải quyết vấn đề gì?
+## 1. What Problem Does MVC Solve?
 
-Khi một ứng dụng nhỏ phát triển, một hàm xử lý request rất dễ phải làm tất cả: đọc dữ liệu biểu mẫu, kiểm tra đầu vào, áp dụng quy tắc nghiệp vụ, truy vấn cơ sở dữ liệu, dựng HTML và quyết định chuyển trang. Cách viết này có vẻ nhanh lúc đầu, nhưng khiến thay đổi ở giao diện có thể ảnh hưởng nghiệp vụ, còn thay đổi quy tắc nghiệp vụ có thể buộc ta sửa mã xử lý HTTP.
+As a small application grows, a single request-handling function can easily end up doing everything: reading form data, validating input, applying business rules, querying the database, building HTML, and deciding page navigation. Writing code this way may seem fast at first, but it causes changes in the UI to affect business logic, and changes in business rules to force edits in HTTP-handling code.
 
-MVC chia các mối quan tâm đó thành ba vai trò:
+MVC divides those concerns into three roles:
 
-| Thành phần | Câu hỏi mà thành phần chịu trách nhiệm trả lời | Trọng tâm |
+| Component | Question the component is responsible for answering | Focus |
 | --- | --- | --- |
-| **Model** | Ứng dụng đang quản lý dữ liệu và quy tắc nào? | Trạng thái, dữ liệu có ý nghĩa nghiệp vụ và hành vi nghiệp vụ |
-| **View** | Thông tin cần được trình bày cho người dùng như thế nào? | HTML, mẫu giao diện, định dạng và hiển thị dữ liệu |
-| **Controller** | Ứng dụng cần phản ứng thế nào với tương tác vừa nhận? | Tiếp nhận request, điều phối xử lý và chọn response |
+| **Model** | What data and rules does the application manage? | State, domain-meaningful data, and business behavior |
+| **View** | How should information be presented to the user? | HTML, UI templates, formatting, and data display |
+| **Controller** | How should the application respond to the interaction just received? | Receiving requests, coordinating processing, and selecting responses |
 
-Ba phần phối hợp để hoàn thành một luồng sử dụng. Chúng không phải ba bản sao của cùng một dữ liệu và cũng không nên cùng quyết định một quy tắc.
+The three parts collaborate to complete a usage flow. They are not three copies of the same data, nor should they all decide the same rule.
 
-## 2. Model: quản lý trạng thái và quy tắc nghiệp vụ
+## 2. Model: Managing State and Business Rules
 
-Model đại diện cho dữ liệu và hành vi có ý nghĩa đối với ứng dụng. Model trả lời những câu hỏi như: một đơn hàng có những trạng thái nào, tổng tiền được tính ra sao, khi nào đơn hàng được xác nhận, hoặc người dùng có đủ điều kiện thực hiện một thao tác hay không.
+The Model represents data and behavior that are meaningful to the application. The Model answers questions such as: what states an order can have, how the total amount is calculated, when an order is confirmed, or whether a user meets the conditions to perform an operation.
 
-### Trách nhiệm chính
+### Primary Responsibilities
 
-- **Biểu diễn khái niệm của miền nghiệp vụ.** Ví dụ: **Order**, **OrderLine**, **Product**, **Account**, **Money** hoặc **Booking**. Những đối tượng này diễn tả khái niệm mà ứng dụng cần quản lý, không chỉ là các cột trong bảng dữ liệu.
-- **Giữ và thay đổi trạng thái hợp lệ.** Model xác định trạng thái hiện tại, các thao tác được phép và điều kiện chuyển trạng thái. Một đơn hàng đã bị hủy không nên được xác nhận lại nếu nghiệp vụ không cho phép.
-- **Thực thi quy tắc nghiệp vụ.** Quy tắc như “đơn hàng phải có ít nhất một sản phẩm mới được xác nhận” thuộc về nghiệp vụ. Nếu chỉ đặt quy tắc này trong controller, một luồng khác có thể vô tình bỏ qua nó.
-- **Cung cấp hành vi hoặc khả năng truy cập dữ liệu cho luồng ứng dụng.** Tùy kiến trúc, phần Model có thể bao gồm đối tượng miền, dịch vụ ứng dụng, giao diện repository và các thành phần quản lý trạng thái. Chi tiết lưu trữ thường được đặt sau một ranh giới để quy tắc nghiệp vụ không phụ thuộc trực tiếp vào SQL hay một hệ quản trị cơ sở dữ liệu cụ thể.
+- **Represent domain concepts.** For example: **Order**, **OrderLine**, **Product**, **Account**, **Money**, or **Booking**. These objects express concepts the application needs to manage, not merely columns in a database table.
+- **Hold and transition valid state.** The Model defines the current state, allowed operations, and state transition conditions. A cancelled order should not be confirmed again if business rules do not allow it.
+- **Enforce business rules.** A rule such as "an order must have at least one product before it can be confirmed" belongs to business logic. If this rule is placed only in a controller, another flow might accidentally bypass it.
+- **Provide behavior or data access capabilities for application flows.** Depending on the architecture, the Model part can include domain objects, application services, repository interfaces, and state-management components. Storage details are usually placed behind a boundary so business rules do not depend directly on SQL or a specific database management system.
 
-### Model không đồng nghĩa với cơ sở dữ liệu
+### Model Is Not Synonymous with the Database
 
-Một bản ghi trong bảng **orders** có thể chứa **id**, **status**, **created_at** và các khóa ngoại. Đó là cách lưu trữ. Model còn thể hiện ý nghĩa của dữ liệu và những hành động hợp lệ trên dữ liệu ấy.
+A record in the **orders** table may contain **id**, **status**, **created_at**, and foreign keys. That is how it is stored. The Model also expresses the meaning of the data and the valid actions on that data.
 
-Tương tự, một lớp chỉ có các thuộc tính cùng getter/setter chưa chắc đã thể hiện đầy đủ Model. Nếu mọi quy tắc đều nằm trong controller hoặc dịch vụ điều phối, các đối tượng dữ liệu có thể trở thành những “túi dữ liệu” thụ động. Điều đó không tự động là sai trong mọi kiến trúc, nhưng nhóm phát triển cần đặt quy tắc ở một nơi thống nhất để mọi luồng gọi đều được bảo vệ.
+Similarly, a class with only fields and getters/setters does not necessarily represent a full Model. If all rules reside in controllers or orchestration services, data objects can become passive "data bags." That is not automatically wrong in every architecture, but the development team needs to place rules in a consistent place so every calling flow is protected.
 
-### Ví dụ: quy tắc của đơn hàng
+### Example: Order Rules
 
 ~~~java
 public final class Order {
@@ -70,24 +70,24 @@ public final class Order {
 }
 ~~~
 
-Ví dụ trên cho thấy Model tự bảo vệ trạng thái đơn hàng. Controller có thể yêu cầu xác nhận đơn hàng, nhưng không cần tự tính tổng tiền hay tự kiểm tra mọi điều kiện chuyển trạng thái. Trong ứng dụng thực tế, các kiểu **OrderLine**, **Money**, **OrderStatus** và cơ chế lưu đơn hàng sẽ được định nghĩa phù hợp với miền nghiệp vụ.
+The example above shows that the Model protects the order's state itself. The Controller can request order confirmation, without having to calculate the total or check every state transition condition itself. In a real application, types like **OrderLine**, **Money**, **OrderStatus**, and the order persistence mechanism are defined to fit the business domain.
 
-## 3. View: trình bày thông tin và thu nhận thao tác
+## 3. View: Presenting Information and Capturing Interactions
 
-View chịu trách nhiệm biến dữ liệu đã được chuẩn bị thành nội dung mà người dùng có thể đọc hoặc tương tác. Trong ứng dụng web, View thường là template HTML, trang HTML, component giao diện hoặc một cấu trúc phản hồi được định dạng cho client.
+The View is responsible for turning prepared data into content that the user can read or interact with. In web applications, the View is usually an HTML template, an HTML page, a UI component, or a formatted response structure for a client.
 
-### Trách nhiệm chính
+### Primary Responsibilities
 
-- **Trình bày dữ liệu.** Hiển thị tên sản phẩm, trạng thái đơn hàng, thông báo và các thông tin cần thiết theo bố cục phù hợp.
-- **Định dạng cho người dùng.** Chẳng hạn hiển thị ngày giờ theo múi giờ đã chọn, định dạng số tiền, hoặc chuyển trạng thái kỹ thuật thành nhãn dễ hiểu.
-- **Thể hiện trạng thái giao diện.** View có thể hiển thị thông báo lỗi gắn với trường biểu mẫu, trạng thái đang tải hoặc nội dung rỗng dựa trên dữ liệu được cung cấp.
-- **Tạo điểm tương tác.** Form, nút bấm và liên kết tạo ra request tiếp theo. View mô tả thao tác người dùng có thể thực hiện; Controller tiếp nhận và xử lý request tương ứng.
+- **Present data.** Display product names, order status, messages, and necessary information in an appropriate layout.
+- **Format for the user.** For example, display dates and times in the selected time zone, format monetary amounts, or translate technical statuses into human-readable labels.
+- **Represent UI states.** The View can display error messages attached to form fields, loading states, or empty states based on the provided data.
+- **Provide interaction points.** Forms, buttons, and links generate the next request. The View describes the actions the user can perform; the Controller receives and processes the corresponding request.
 
-View nên tập trung vào cách trình bày. Nó không nên tự truy vấn cơ sở dữ liệu, tự quyết định người dùng có quyền xác nhận đơn hàng hay tự thực hiện quy tắc tính giá. Nếu template phải chứa nhiều điều kiện nghiệp vụ, phần trình bày đang gánh quá nhiều trách nhiệm.
+The View should focus on presentation. It should not query the database directly, decide on its own whether the user has permission to confirm an order, or execute pricing rules itself. If a template has to contain many business conditions, the presentation layer is taking on too many responsibilities.
 
-### Dữ liệu đưa vào View
+### Data Passed into the View
 
-View thường nhận một tập dữ liệu đã được chuẩn bị, đôi khi gọi là **view model** hoặc **presentation model**. Đó có thể là một đối tượng riêng chỉ chứa những trường cần hiển thị, ví dụ:
+The View typically receives a prepared dataset, sometimes called a **view model** or **presentation model**. This can be a dedicated object containing only the fields needed for display, for example:
 
 ~~~java
 public record OrderPageData(
@@ -98,138 +98,138 @@ public record OrderPageData(
 ) {}
 ~~~
 
-View không cần biết dữ liệu được lấy từ bảng nào, phép tính được thực hiện ở đâu, hoặc hệ thống dùng loại cơ sở dữ liệu nào. Nó chỉ cần hợp đồng dữ liệu đủ rõ để trình bày.
+The View does not need to know which table the data was retrieved from, where calculations were performed, or what kind of database the system uses. It only needs a data contract clear enough for presentation.
 
-Ví dụ một template có thể sử dụng các trường trên:
+For example, a template can use the fields above:
 
 ~~~html
-<h1>Đơn hàng <span th:text="${page.orderNumber}"></span></h1>
-<p>Trạng thái: <span th:text="${page.statusLabel}"></span></p>
-<p>Tổng cộng: <span th:text="${page.formattedTotal}"></span></p>
+<h1>Order <span th:text="${page.orderNumber}"></span></h1>
+<p>Status: <span th:text="${page.statusLabel}"></span></p>
+<p>Total: <span th:text="${page.formattedTotal}"></span></p>
 ~~~
 
-Đây là ví dụ template theo cú pháp Thymeleaf. Với React, Vue, JSP hoặc một công nghệ khác, hình thức View khác nhau nhưng trách nhiệm trình bày vẫn tương tự.
+This is an example template using Thymeleaf syntax. With React, Vue, JSP, or another technology, the form of the View differs, but the presentation responsibility remains similar.
 
-## 4. Controller: tiếp nhận request và điều phối
+## 4. Controller: Receiving Requests and Coordinating
 
-Controller là điểm tiếp nhận tương tác từ bên ngoài và chuyển tương tác đó thành hành động của ứng dụng. Trong web MVC, tương tác thường đến dưới dạng HTTP request: truy cập một URL, gửi form, chọn bộ lọc hoặc nhấn nút.
+The Controller is the entry point for external interactions and translates those interactions into application actions. In web MVC, interactions usually arrive as HTTP requests: visiting a URL, submitting a form, selecting a filter, or clicking a button.
 
-### Trách nhiệm chính
+### Primary Responsibilities
 
-- **Tiếp nhận và diễn giải request.** Xác định route, HTTP method, tham số đường dẫn, query parameter, header và dữ liệu trong body.
-- **Kiểm tra dữ liệu ở ranh giới đầu vào.** Kiểm tra định dạng, trường bắt buộc, giới hạn độ dài hoặc kiểu dữ liệu. Những kiểm tra này giúp request có cấu trúc hợp lệ trước khi đi sâu vào xử lý.
-- **Điều phối use case.** Gọi dịch vụ ứng dụng hoặc hành vi Model phù hợp với ý định của người dùng. Controller quyết định gọi thao tác nào, nhưng không nên tự chứa toàn bộ quy tắc nghiệp vụ.
-- **Chọn response.** Sau khi xử lý, Controller quyết định trả trang nào, chuyển hướng đến URL nào, hoặc trả JSON với mã trạng thái HTTP phù hợp.
-- **Chuyển lỗi thành phản hồi thích hợp.** Lỗi đầu vào có thể đưa người dùng trở lại form cùng thông báo; tài nguyên không tồn tại có thể thành HTTP 404; lỗi nghiệp vụ có thể được ánh xạ thành phản hồi dễ hiểu.
+- **Receive and interpret requests.** Identify the route, HTTP method, path parameters, query parameters, headers, and body data.
+- **Validate data at the input boundary.** Check formats, required fields, length limits, or data types. These checks ensure the request has a valid structure before proceeding deeper into processing.
+- **Coordinate the use case.** Call the application service or Model behavior matching the user's intent. The Controller decides which operation to invoke, but should not contain all the business rules itself.
+- **Select the response.** After processing, the Controller decides which page to return, which URL to redirect to, or returns JSON with the appropriate HTTP status code.
+- **Translate errors into appropriate responses.** Input errors can return the user to the form with messages; missing resources can become HTTP 404; business errors can be mapped to understandable responses.
 
-Controller thường là lớp gần HTTP nhất. Vì vậy, nó có thể biết về route, session, cookie, mã trạng thái và định dạng request/response. Model không nên phải phụ thuộc vào các chi tiết này để thực thi quy tắc nghiệp vụ.
+The Controller is usually the layer closest to HTTP. Therefore, it can know about routes, sessions, cookies, status codes, and request/response formats. The Model should not have to depend on these details to enforce business rules.
 
-### Controller không nên trở thành nơi chứa nghiệp vụ
+### The Controller Should Not Become a Container for Business Logic
 
-Một controller có hàng trăm dòng để tính giá, kiểm tra tồn kho, cập nhật nhiều trạng thái và xây dựng câu truy vấn thường khó đọc và khó kiểm thử. Những thao tác này nên được chuyển đến hành vi Model hoặc dịch vụ ứng dụng có tên diễn tả use case.
+A controller with hundreds of lines calculating prices, checking inventory, updating multiple states, and building queries is hard to read and hard to test. Those operations should be moved to Model behavior or an application service named after the use case.
 
-Controller vẫn có thể thực hiện điều phối. Ví dụ, nó nhận **CreateOrderRequest**, gọi **PlaceOrderUseCase**, rồi chọn trang chi tiết đơn hàng. Điều phối là trách nhiệm của Controller; các điều kiện để một đơn hàng hợp lệ là trách nhiệm của nghiệp vụ.
+The Controller can still perform coordination. For example, it receives **CreateOrderRequest**, calls **PlaceOrderUseCase**, and then selects the order details page. Coordination is the Controller's responsibility; the conditions for an order to be valid are the business layer's responsibility.
 
-## 5. Ba thành phần phối hợp trong một request
+## 5. How the Three Components Collaborate in a Request
 
-Xét tình huống người dùng gửi biểu mẫu tạo đơn hàng. Một luồng điển hình có thể diễn ra như sau:
+Consider the scenario where a user submits an order creation form. A typical flow might proceed as follows:
 
-1. Người dùng mở trang tạo đơn hàng. Browser gửi request **GET /orders/new**.
-2. Controller tiếp nhận request và chọn View biểu mẫu. View hiển thị các trường cần nhập.
-3. Người dùng điền thông tin và gửi form. Browser gửi **POST /orders**.
-4. Controller đọc dữ liệu, kiểm tra cấu trúc và định dạng đầu vào, sau đó gọi use case tạo đơn hàng.
-5. Phần nghiệp vụ sử dụng Model để kiểm tra quy tắc, tạo đơn hàng và yêu cầu lưu trạng thái mới qua cơ chế lưu trữ phù hợp.
-6. Khi xử lý thành công, Controller chọn response chuyển hướng đến trang chi tiết. Request tiếp theo lấy dữ liệu cần thiết và View trình bày đơn hàng.
+1. The user opens the order creation page. The browser sends a **GET /orders/new** request.
+2. The Controller receives the request and selects the form View. The View displays the input fields.
+3. The user fills in the information and submits the form. The browser sends **POST /orders**.
+4. The Controller reads the data, validates input structure and format, and then calls the order creation use case.
+5. The business layer uses the Model to check rules, create the order, and request persisting the new state through the appropriate storage mechanism.
+6. Upon success, the Controller selects a redirect response to the detail page. The next request fetches the necessary data, and the View presents the order.
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant C as Controller
     participant M as Model / use case
     participant V as View
 
-    User->>Browser: Mở form tạo đơn hàng
+    User->>Browser: Open order creation form
     Browser->>C: GET /orders/new
-    C->>V: Yêu cầu render form
+    C->>V: Request form render
     V-->>Browser: HTML form
-    User->>Browser: Nhập và gửi dữ liệu
+    User->>Browser: Enter and submit data
     Browser->>C: POST /orders
-    C->>C: Kiểm tra cấu trúc đầu vào
-    C->>M: Gọi use case tạo đơn hàng
-    M->>M: Áp dụng quy tắc nghiệp vụ
-    M-->>C: Kết quả tạo đơn hàng
-    C-->>Browser: Redirect đến trang chi tiết
+    C->>C: Validate input structure
+    C->>M: Call order creation use case
+    M->>M: Apply business rules
+    M-->>C: Order creation result
+    C-->>Browser: Redirect to detail page
     Browser->>C: GET /orders/{id}
-    C->>M: Lấy dữ liệu đơn hàng
-    M-->>C: Dữ liệu nghiệp vụ
-    C->>V: Cung cấp dữ liệu trình bày
-    V-->>Browser: HTML chi tiết đơn hàng
+    C->>M: Retrieve order data
+    M-->>C: Business data
+    C->>V: Provide presentation data
+    V-->>Browser: Order details HTML
 ~~~
 
-Sơ đồ mô tả một cách triển khai phổ biến, không phải giao thức bắt buộc của mọi ứng dụng MVC. Một ứng dụng có thể trả JSON thay vì HTML; khi đó client dùng dữ liệu JSON để cập nhật giao diện. Ranh giới trách nhiệm vẫn có thể giữ nguyên: Controller xử lý giao tiếp, Model thực hiện nghiệp vụ, còn phần giao diện chịu trách nhiệm trình bày.
+The diagram illustrates one common implementation, not a mandatory protocol for every MVC application. An application can return JSON instead of HTML; in that case, the client uses the JSON data to update the UI. The responsibility boundaries can still remain the same: the Controller handles communication, the Model executes business logic, and the UI layer handles presentation.
 
-## 6. Hợp đồng dữ liệu giữa các thành phần
+## 6. Data Contracts Between Components
 
-Các thành phần cần trao đổi dữ liệu, nhưng không nên phụ thuộc vào mọi chi tiết nội bộ của nhau. Hợp đồng dữ liệu xác định thông tin nào được gửi qua ranh giới và ý nghĩa của từng trường.
+Components need to exchange data, but should not depend on each other's internal details. Data contracts define what information is sent across a boundary and the meaning of each field.
 
-| Hợp đồng | Hướng trao đổi thường gặp | Mục đích |
+| Contract | Common exchange direction | Purpose |
 | --- | --- | --- |
-| Request DTO / Form object | Client → Controller | Mô tả dữ liệu người dùng gửi lên |
-| Command / tham số use case | Controller → Model hoặc dịch vụ ứng dụng | Diễn đạt hành động cần thực hiện |
-| Domain object / kết quả nghiệp vụ | Model → Controller | Trả kết quả có ý nghĩa nghiệp vụ |
-| View model / response DTO | Controller → View hoặc client | Chỉ cung cấp dữ liệu cần để trình bày |
+| Request DTO / Form object | Client → Controller | Describes data submitted by the user |
+| Command / use case parameters | Controller → Model or application service | Expresses the action to be performed |
+| Domain object / business result | Model → Controller | Returns results with business meaning |
+| View model / response DTO | Controller → View or client | Provides only the data needed for presentation |
 
-Không phải dự án nào cũng cần một kiểu riêng cho mọi hàng. Với ứng dụng nhỏ, một số cấu trúc có thể được dùng chung khi ranh giới vẫn rõ. Tuy nhiên, việc truyền trực tiếp đối tượng ORM hoặc toàn bộ entity vào template/API có thể làm lộ trường nội bộ, tạo phụ thuộc vào cấu trúc lưu trữ và khiến thay đổi cơ sở dữ liệu ảnh hưởng giao diện.
+Not every project needs a separate type for every row. For a small application, some structures may be shared as long as boundaries remain clear. However, passing ORM objects or full entities directly into templates or APIs can expose internal fields, create coupling to the storage structure, and cause database changes to impact the UI.
 
-Một nguyên tắc thực tế là chỉ gửi qua mỗi ranh giới lượng dữ liệu cần thiết cho công việc của thành phần nhận. Controller không cần chuyển toàn bộ HTTP request vào Model; View không cần nhận kết nối cơ sở dữ liệu; Model không cần biết template nào đang hiển thị kết quả.
+A practical rule is to send across each boundary only the data needed for the receiving component's job. The Controller does not need to pass the entire HTTP request into the Model; the View does not need to receive a database connection; the Model does not need to know which template is displaying the result.
 
-## 7. Đặt kiểm tra, lỗi và bảo mật đúng chỗ
+## 7. Placing Validation, Errors, and Security in the Right Place
 
-Một request thường phải qua nhiều loại kiểm tra. Cần phân biệt mục đích của chúng để tránh đặt mọi điều kiện vào cùng một lớp.
+A request often goes through several kinds of checks. It is necessary to distinguish their purposes to avoid putting every condition into the same layer.
 
-- **Kiểm tra cấu trúc đầu vào** phù hợp ở biên Controller hoặc tầng binding/validation: trường có tồn tại không, số lượng có đúng định dạng không, chuỗi có vượt giới hạn không.
-- **Kiểm tra bất biến nghiệp vụ** phải được bảo vệ trong Model hoặc use case: đơn hàng rỗng không thể xác nhận, số dư không thể âm nếu nghiệp vụ cấm, hoặc một lịch đặt không thể trùng theo quy tắc đã định.
-- **Kiểm tra quyền truy cập** cần được thực thi tại ranh giới bảo vệ use case hoặc tài nguyên. Ẩn nút bấm trong View chỉ cải thiện trải nghiệm; nó không ngăn được request trực tiếp đến endpoint.
-- **Trình bày lỗi** thuộc về response và View: thông báo cần dễ hiểu, không tiết lộ stack trace, câu SQL, token hoặc dữ liệu nội bộ.
+- **Input structure validation** belongs at the Controller boundary or binding/validation layer: whether a field is present, whether a quantity has a valid format, or whether a string exceeds its limit.
+- **Business invariant checks** must be protected in the Model or use case: an empty order cannot be confirmed, a balance cannot be negative if business rules forbid it, or a booking cannot overlap according to defined rules.
+- **Access control checks** need to be enforced at the boundary protecting the use case or resource. Hiding a button in the View only improves UX; it does not prevent direct requests to the endpoint.
+- **Error presentation** belongs to the response and View: messages should be understandable and must not expose stack traces, SQL queries, tokens, or internal data.
 
-Một quy tắc nghiệp vụ quan trọng không nên chỉ được kiểm tra ở giao diện hay một endpoint. Cùng một use case có thể được gọi từ web, API, tác vụ nền hoặc một luồng nội bộ khác. Đặt quy tắc tại lớp nghiệp vụ giúp các đường gọi cùng tuân thủ một điều kiện.
+An important business rule should not be checked only in the UI or in a single endpoint. The same use case may be called from the web, an API, a background job, or another internal flow. Placing the rule in the business layer ensures all call paths enforce the same condition.
 
-## 8. Những dấu hiệu phân chia trách nhiệm chưa tốt
+## 8. Signs of Poor Responsibility Separation
 
-| Dấu hiệu | Vấn đề | Hướng điều chỉnh |
+| Sign | Problem | Corrective direction |
 | --- | --- | --- |
-| Controller tự tính toán giá, cập nhật trạng thái và truy vấn dữ liệu | Controller đang chứa nghiệp vụ và chi tiết lưu trữ | Chuyển quy tắc vào Model, use case hoặc dịch vụ phù hợp; để Controller điều phối |
-| View tự gọi cơ sở dữ liệu hoặc tự quyết định quy tắc nghiệp vụ | Giao diện phụ thuộc vào hạ tầng và logic miền | Chuẩn bị dữ liệu trước khi render; truyền view model rõ ràng |
-| Model phụ thuộc vào request, session hoặc template | Nghiệp vụ bị gắn với giao thức và giao diện | Đưa chi tiết HTTP và trình bày ra ngoài Model |
-| Cùng một quy tắc được lặp lại trong nhiều controller | Các luồng có thể xử lý không nhất quán | Đưa quy tắc về một điểm thực thi chung trong Model/use case |
-| View nhận cả entity lưu trữ với nhiều trường nội bộ | Hợp đồng trình bày quá rộng | Tạo response DTO hoặc view model chỉ gồm dữ liệu cần thiết |
+| Controller calculates prices, updates states, and queries data itself | Controller holds business logic and storage details | Move rules into the appropriate Model, use case, or service; let Controller coordinate |
+| View calls the database or decides business rules itself | UI depends on infrastructure and domain logic | Prepare data before rendering; pass an explicit view model |
+| Model depends on request, session, or template | Business logic is coupled to protocol and UI | Move HTTP and presentation details out of the Model |
+| The same rule is duplicated across multiple controllers | Flows can handle the rule inconsistently | Centralize the rule at a single enforcement point in Model/use case |
+| View receives an entire persistence entity with many internal fields | Presentation contract is too broad | Create a response DTO or view model containing only needed data |
 
-Không nên đánh giá thiết kế chỉ bằng số lượng lớp hoặc độ dài file. Một controller ngắn vẫn có thể gọi một dịch vụ chứa quá nhiều trách nhiệm; một Model có nhiều lớp vẫn có thể rối nếu các lớp phụ thuộc vòng tròn. Hãy lần theo một thay đổi cụ thể: nếu chỉ đổi cách hiển thị ngày tháng mà phải sửa quy tắc nghiệp vụ, ranh giới có thể chưa tốt.
+Design should not be judged solely by class count or file length. A short controller can still call a service holding too many responsibilities; a Model with many classes can still be tangled if classes have circular dependencies. Trace a specific change: if merely changing how dates are displayed requires modifying business rules, the boundaries may be poorly drawn.
 
-## 9. Kiểm thử theo trách nhiệm
+## 9. Testing by Responsibility
 
-Phân chia MVC giúp xác định loại kiểm thử phù hợp:
+The MVC separation helps identify the right types of tests:
 
-- **Model:** kiểm thử đơn vị cho phép tính, chuyển trạng thái và bất biến nghiệp vụ. Ví dụ, xác nhận đơn hàng rỗng phải bị từ chối.
-- **Controller:** kiểm thử request/response, binding dữ liệu, mã HTTP, chuyển hướng, gọi đúng use case và ánh xạ lỗi. Có thể thay thế phụ thuộc bằng mock hoặc fake khi phù hợp.
-- **View:** kiểm thử nội dung và trạng thái trình bày với các dữ liệu đầu vào khác nhau, chẳng hạn đơn hàng có nhiều dòng, danh sách rỗng hoặc có lỗi biểu mẫu.
-- **Tích hợp luồng:** kiểm thử một request đi qua Controller, Model và View hoặc bộ tuần tự hóa để xác nhận hợp đồng giữa các phần hoạt động cùng nhau.
+- **Model:** unit tests for calculations, state transitions, and business invariants. For example, confirming an empty order must be rejected.
+- **Controller:** tests for request/response, data binding, HTTP status codes, redirects, invoking the right use case, and error mapping. Dependencies can be replaced with mocks or fakes where appropriate.
+- **View:** tests for rendered content and presentation states with various inputs, such as an order with multiple lines, an empty list, or form errors.
+- **Flow integration:** tests where a request travels through Controller, Model, and View or serializer to verify that contracts between parts work together.
 
-Không cần kiểm thử cùng một quy tắc ở mọi tầng với cùng một cách. Quy tắc nên có kiểm thử tập trung ở nơi sở hữu nó; kiểm thử tích hợp xác nhận các thành phần kết nối đúng.
+You do not need to test the same rule at every layer in the same way. A rule should have focused tests where it is owned; integration tests verify that components connect properly.
 
-## 10. Cách tự xác định trách nhiệm khi thiết kế
+## 10. How to Determine Responsibilities During Design
 
-Khi thêm một chức năng, hãy mô tả từng quyết định và tự hỏi:
+When adding a feature, describe each decision and ask yourself:
 
-1. Quyết định này liên quan đến ý nghĩa dữ liệu hoặc quy tắc nghiệp vụ? Đặt trong Model hoặc use case.
-2. Quyết định này liên quan đến cách hiển thị, nhãn, bố cục hoặc định dạng? Đặt trong View hoặc thành phần trình bày.
-3. Quyết định này liên quan đến request, tham số, HTTP method, điều phối và response? Đặt trong Controller.
-4. Quyết định này là kiểm tra đầu vào hay bất biến nghiệp vụ? Kiểm tra đầu vào ở ranh giới; bất biến phải được bảo vệ tại lớp nghiệp vụ.
-5. Nhiều luồng cần dùng cùng một quy tắc? Đưa quy tắc về một nơi dùng chung thay vì sao chép vào từng Controller.
+1. Does this decision concern data meaning or business rules? Place it in the Model or use case.
+2. Does this decision concern display, labels, layout, or formatting? Place it in the View or presentation component.
+3. Does this decision concern requests, parameters, HTTP methods, coordination, and responses? Place it in the Controller.
+4. Is this decision input validation or a business invariant? Validate input at the boundary; protect invariants in the business layer.
+5. Do multiple flows need the same rule? Put the rule in one shared place instead of copying it into each Controller.
 
-Ví dụ với chức năng hủy đơn hàng: View hiển thị nút Hủy khi phù hợp; Controller nhận request hủy và xác thực người gọi; use case kiểm tra quyền và điều phối thao tác; Model bảo vệ điều kiện chuyển trạng thái; Controller trả response; View hiển thị trạng thái mới hoặc thông báo lỗi. Cách phân chia này giúp từng phần có thể thay đổi và kiểm thử với ít ảnh hưởng chéo hơn.
+For example, with an order cancellation feature: the View shows the Cancel button when appropriate; the Controller receives the cancel request and authenticates the caller; the use case checks permissions and coordinates the operation; the Model protects the state transition condition; the Controller returns the response; the View displays the new status or an error message. This division allows each part to be changed and tested with fewer cross-cutting impacts.
 
-## Kết luận
+## Conclusion
 
-Model quản lý trạng thái và bảo vệ quy tắc nghiệp vụ; View trình bày thông tin và tạo điểm tương tác; Controller tiếp nhận request, điều phối use case và chọn response. Khi ba trách nhiệm có ranh giới rõ, ứng dụng web dễ thay đổi giao diện, mở rộng luồng xử lý và kiểm thử từng phần hơn. Hãy dùng MVC như một nguyên tắc tổ chức trách nhiệm, đồng thời điều chỉnh số lượng lớp và cách triển khai theo độ phức tạp thực tế của ứng dụng.
+The Model manages state and protects business rules; the View presents information and provides interaction points; the Controller receives requests, coordinates use cases, and selects responses. When these three responsibilities have clear boundaries, a web application is easier to update in UI, extend in processing flows, and test piece by piece. Use MVC as a principle for organizing responsibilities, while adjusting the number of classes and implementation style to the actual complexity of the application.

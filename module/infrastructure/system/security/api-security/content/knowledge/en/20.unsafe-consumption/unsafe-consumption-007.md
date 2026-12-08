@@ -1,231 +1,231 @@
-# Theo dõi thay đổi contract của nhà cung cấp
+# Monitoring Provider Contract Changes
 
-## 1. Vì sao phải theo dõi contract bên ngoài?
+## 1. Why Monitor External Contracts?
 
-Ứng dụng thường tiêu thụ API do đối tác, nhà cung cấp SaaS, cổng thanh toán, dịch vụ định danh hoặc nền tảng cloud vận hành. Consumer dựa vào contract để biết endpoint nào tồn tại, request cần field gì, response có cấu trúc ra sao, lỗi được biểu diễn thế nào và credential nào được yêu cầu.
+Applications routinely consume APIs operated by partners, SaaS vendors, payment gateways, identity providers, or cloud platforms. Consumers rely on the contract to know which endpoints exist, which fields requests require, how responses are structured, how errors are represented, and which credentials are needed.
 
-Contract có thể thay đổi theo thời gian. Nhà cung cấp có thể thêm field, đổi kiểu dữ liệu, bỏ endpoint, thay enum, siết giới hạn, đổi scope OAuth, chuyển base URL hoặc ngừng một phiên bản. Một thay đổi được nhà cung cấp coi là nhỏ vẫn có thể làm consumer lỗi, xử lý sai dữ liệu hoặc mở ra rủi ro bảo mật.
+Contracts evolve over time. Providers can add fields, change data types, remove endpoints, alter enums, tighten limits, change OAuth scopes, migrate base URLs, or retire an API version. A change considered minor by a provider can still break a consumer, cause misinterpretation of data, or introduce a security risk.
 
-Ví dụ, ứng dụng thanh toán đang đọc `status` với các giá trị `PENDING`, `PAID`, `FAILED`. Nhà cung cấp thêm `REVIEW_REQUIRED`. Nếu code consumer dùng nhánh mặc định coi mọi giá trị chưa biết là `PAID`, một thay đổi contract có thể dẫn tới sai lệch nghiệp vụ nghiêm trọng. Tương tự, một field response mới như `accountOwner` có thể bị vô tình ghi vào model nội bộ nếu ứng dụng deserialize trực tiếp vào entity.
+For example, a payment application reads `status` expecting `PENDING`, `PAID`, or `FAILED`. The provider adds `REVIEW_REQUIRED`. If consumer code uses a default branch treating any unknown value as `PAID`, a contract change can cause severe business discrepancies. Similarly, a new response field such as `accountOwner` can accidentally be written into an internal model if the application deserializes directly into entities.
 
-Theo dõi contract là một phần của bảo mật API và quản lý rủi ro phụ thuộc bên ngoài. Mục tiêu là phát hiện thay đổi, hiểu tác động, kiểm thử và phê duyệt trước khi thay đổi ảnh hưởng tới production.
+Contract monitoring is part of API security and third-party dependency risk management. The goal is to detect changes, assess impact, test, and approve them before they affect production.
 
-## 2. Contract của nhà cung cấp bao gồm những gì?
+## 2. What Does a Provider Contract Encompass?
 
-Không nên chỉ theo dõi danh sách endpoint. Một contract API có thể gồm nhiều lớp:
+Do not track only a list of endpoints. An API contract spans multiple layers:
 
-| Thành phần | Nội dung cần theo dõi | Tác động khi thay đổi |
+| Component | What to track | Impact when changed |
 |---|---|---|
-| API description | OpenAPI, AsyncAPI, GraphQL schema, protobuf/gRPC IDL hoặc tài liệu chính thức. | Client sinh mã có thể thay đổi; request/response có thể không còn tương thích. |
-| Endpoint và routing | Base URL, path, HTTP method, host, port, redirect và region. | Request có thể đi sai đích hoặc sang vùng dữ liệu khác. |
-| Request schema | Field, kiểu, required, format, range, enum, default và validation rule. | Request bị từ chối hoặc giá trị bị diễn giải khác. |
-| Response schema | Field, nullability, kiểu, enum, pagination và cấu trúc lồng nhau. | Deserialization lỗi hoặc logic xử lý sai. |
-| Authentication | OAuth flow, issuer, audience, scope, API key, mTLS, token lifetime. | Credential không còn hợp lệ hoặc quyền bị mở rộng/thu hẹp. |
-| Authorization semantics | Ý nghĩa permission, role, ownership và tenant scope. | Consumer có thể được cấp thiếu quyền hoặc quyền quá rộng. |
-| Error contract | Status code, error code, retryability và response body. | Retry sai, bỏ qua lỗi hoặc lặp tác dụng phụ. |
-| Rate limit và quota | Hạn mức, burst, `Retry-After`, pagination và timeout. | Quá tải, mất dữ liệu hoặc tăng chi phí. |
-| Lifecycle | Version, deprecation, sunset, migration window và hỗ trợ. | Consumer tiếp tục dùng phiên bản sắp bị ngừng. |
-| Security requirements | TLS, certificate, webhook signature, IP policy, data classification. | Kênh giao tiếp hoặc cách xác minh dữ liệu không còn an toàn. |
+| API description | OpenAPI, AsyncAPI, GraphQL schema, protobuf/gRPC IDL, or official docs | Generated clients may change; requests/responses may become incompatible |
+| Endpoints and routing | Base URL, path, HTTP method, host, port, redirects, and region | Requests may go to the wrong target or cross data regions |
+| Request schema | Fields, types, required flags, formats, ranges, enums, defaults, validation rules | Requests are rejected or values are interpreted differently |
+| Response schema | Fields, nullability, types, enums, pagination, and nested structures | Deserialization errors or flawed downstream processing |
+| Authentication | OAuth flows, issuer, audience, scopes, API keys, mTLS, token lifetimes | Credentials stop working or privileges widen/narrow |
+| Authorization semantics | Meaning of permissions, roles, ownership, and tenant scope | Consumers may receive too few or overly broad privileges |
+| Error contract | Status codes, error codes, retryability, and response bodies | Incorrect retries, ignored failures, or duplicate side effects |
+| Rate limits and quotas | Quotas, bursts, `Retry-After`, pagination, and timeouts | Overload, dropped data, or higher costs |
+| Lifecycle | Versions, deprecation, sunset, migration windows, and support | Consumers continue relying on soon-to-be-retired versions |
+| Security requirements | TLS, certificates, webhook signatures, IP policies, data classification | Communication channels or verification mechanisms become insecure |
 
-Contract có thể được công bố dưới dạng OpenAPI/Swagger, AsyncAPI, GraphQL SDL, protobuf, JSON Schema, tài liệu versioned hoặc changelog. Hãy xác định nguồn chính thức cho từng nhà cung cấp và ghi lại phiên bản/định danh artifact mà consumer thực sự sử dụng.
+Contracts may be published as OpenAPI/Swagger, AsyncAPI, GraphQL SDL, protobuf, JSON Schema, versioned docs, or changelogs. Identify the authoritative source for each provider and record the exact artifact version/identifier your consumer actually uses.
 
-## 3. Lập inventory nhà cung cấp và contract đang được sử dụng
+## 3. Building an Inventory of Providers and Active Contracts
 
-Không thể giám sát thay đổi nếu tổ chức không biết đang phụ thuộc vào API nào. Mỗi tích hợp nên có một bản ghi inventory với thông tin đủ để xác định owner, môi trường, dữ liệu và tác động.
+An organization cannot monitor changes if it does not know which APIs it depends on. Each integration should have an inventory entry with enough detail to identify owners, environments, data, and impact.
 
-| Trường inventory | Ví dụ nội dung |
+| Inventory field | Example value |
 |---|---|
-| Provider và sản phẩm | `Acme Payments – Payment API`. |
-| Owner nội bộ | Team Payments Platform và người chịu trách nhiệm tích hợp. |
-| Consumer | `checkout-service`, `refund-worker`. |
-| API/version | `Payments API v2`. |
-| Contract source | URL/registry chính thức hoặc artifact được lưu trong repository. |
-| Contract revision | Release tag, commit, version hoặc digest đã phê duyệt. |
-| Environment | Sandbox, staging, production. |
-| Data classification | Thông tin đơn hàng, định danh khách hàng, dữ liệu thanh toán. |
-| Credential model | OAuth client credentials, mTLS hoặc API key. |
-| Network destination | Hostname/region được phép gọi. |
-| Criticality | Mức ảnh hưởng nếu API ngừng hoạt động hoặc đổi contract. |
-| Change channel | Changelog, email kỹ thuật, webhook, portal hoặc release feed. |
-| Deprecation date | Ngày dự kiến ngừng hỗ trợ phiên bản. |
+| Provider and product | `Acme Payments – Payment API` |
+| Internal owner | Payments Platform team and integration owner |
+| Consumers | `checkout-service`, `refund-worker` |
+| API/version | `Payments API v2` |
+| Contract source | Official URL/registry or artifact stored in the repository |
+| Contract revision | Approved release tag, commit, version, or digest |
+| Environment | Sandbox, staging, production |
+| Data classification | Order details, customer identifiers, payment data |
+| Credential model | OAuth client credentials, mTLS, or API key |
+| Network destination | Approved hostnames/regions |
+| Criticality | Business impact if the API goes down or changes contract |
+| Change channel | Changelog, technical email, webhook, portal, or release feed |
+| Deprecation date | Planned end-of-support date for the version |
 
-Inventory nên có owner và được rà soát khi thêm, thay thế hoặc xóa integration. Dựa vào danh sách dependency trong source code đơn thuần có thể bỏ sót endpoint được cấu hình ngoài ứng dụng, webhook, job định kỳ, script vận hành hoặc dịch vụ do team khác quản lý.
+The inventory needs an owner and should be reviewed whenever integrations are added, replaced, or removed. Relying solely on source-code dependency lists can miss externally configured endpoints, webhooks, scheduled jobs, operational scripts, or services managed by other teams.
 
-## 4. Chọn và bảo vệ nguồn contract
+## 4. Selecting and Protecting Contract Sources
 
-Nguồn contract phải có thể xác minh và truy vết. Không lấy schema từ một URL bất kỳ do user hoặc response runtime cung cấp rồi tự động tin tưởng.
+Contract sources must be verifiable and traceable. Never fetch schemas from an arbitrary URL supplied by a user or runtime response and trust them automatically.
 
-Ưu tiên theo thứ tự phù hợp với nhà cung cấp:
+Prioritize sources appropriately per provider:
 
-1. Artifact versioned từ portal/registry chính thức của nhà cung cấp.
-2. Repository chính thức có tag/release và lịch sử thay đổi.
-3. Tài liệu/changelog chính thức có ngày phát hành và phạm vi áp dụng.
-4. Artifact được nhà cung cấp gửi qua kênh xác thực, có chữ ký hoặc checksum/provenance nếu hỗ trợ.
-5. Sandbox/metadata endpoint chỉ dùng để kiểm tra bổ sung, không mặc định là nguồn chuẩn duy nhất.
+1. Versioned artifacts from the provider's official portal or registry.
+2. Official repositories with tags/releases and change history.
+3. Official documentation/changelogs with publication dates and scope.
+4. Artifacts delivered by the provider over an authenticated channel, with signatures or checksums/provenance where supported.
+5. Sandbox/metadata endpoints used only for supplemental checks, not by default as the sole authoritative source.
 
-Khi tải contract tự động:
+When fetching contracts automatically:
 
-- Chỉ cho phép hostname/registry đã được quản trị; dùng HTTPS và xác minh TLS bình thường.
-- Giới hạn quyền đọc artifact và credential truy cập portal; không dùng token production rộng quyền cho job theo dõi.
-- Lưu bản snapshot, thời điểm lấy, provider version, digest và nguồn tải.
-- Xác minh chữ ký/checksum nếu nhà cung cấp công bố; checksum chỉ chứng minh nội dung khớp với giá trị tin cậy đã nhận, không tự chứng minh tác giả.
-- Không chạy code, plugin hoặc script lấy từ contract repository trong pipeline.
-- Không để URL contract do người dùng tự chọn dẫn tới server-side fetch tùy ý; pipeline tải spec cũng có nguy cơ SSRF và cần egress allowlist.
-- Giữ lịch sử phiên bản đã duyệt để có thể so sánh, tái tạo build và điều tra sự cố.
+- Allow only managed hostnames/registries; use HTTPS with normal TLS verification.
+- Restrict read permissions and portal credentials; never give monitoring jobs broad production tokens.
+- Store snapshots along with fetch timestamps, provider versions, digests, and source URLs.
+- Verify signatures/checksums if published by the provider; note that a checksum only proves contents match a trusted hash you received, not authorship on its own.
+- Never execute code, plugins, or scripts pulled from a contract repository inside pipelines.
+- Never allow user-supplied contract URLs to trigger arbitrary server-side fetches; spec-fetching pipelines face SSRF risks too and require egress allowlists.
+- Retain approved version history to compare diffs, reproduce builds, and investigate incidents.
 
-Không nên tự động triển khai mọi thay đổi chỉ vì URL spec đã thay đổi. Một nguồn hợp lệ có thể phát hành breaking change, bị cập nhật nhầm hoặc bị chiếm quyền. Xác thực nguồn là bước đầu; semantic review và kiểm thử vẫn bắt buộc.
+Never auto-deploy changes merely because a spec URL changed. Even a legitimate source can publish breaking changes, suffer an accidental push, or be compromised. Source authentication is step one; semantic review and testing remain mandatory.
 
-## 5. Lưu snapshot và phát hiện thay đổi
+## 5. Storing Snapshots and Detecting Changes
 
-Một quy trình cơ bản có thể gồm:
+A basic workflow may include:
 
-1. Lấy contract từ nguồn chính thức theo lịch hoặc nhận thông báo release.
-2. Xác minh nguồn, TLS, quyền truy cập, chữ ký/checksum và metadata version.
-3. Lưu snapshot mới thành artifact bất biến, không ghi đè bản đã phê duyệt.
-4. Chuẩn hóa định dạng để loại khác biệt không có ý nghĩa như thứ tự key, whitespace hoặc thứ tự danh sách không mang ngữ nghĩa.
-5. Chạy semantic diff theo loại contract, không chỉ so sánh text.
-6. Phân loại thay đổi: breaking, additive, behavioral, security-sensitive hoặc documentation-only.
-7. Tạo báo cáo/PR cho owner review; yêu cầu test và approval theo mức rủi ro.
-8. Chỉ cập nhật baseline đang dùng sau khi thay đổi được chấp nhận và consumer đã sẵn sàng.
+1. Fetch contracts from official sources on a schedule or upon release notifications.
+2. Verify source, TLS, access permissions, signature/checksum, and version metadata.
+3. Store new snapshots as immutable artifacts without overwriting approved baselines.
+4. Normalize formatting to strip meaningless diffs like key order, whitespace, or non-semantic list order.
+5. Run semantic diffing appropriate to the contract format rather than plain text diffing.
+6. Classify changes: breaking, additive, behavioral, security-sensitive, or documentation-only.
+7. Generate reports/PRs for owner review; require tests and approvals based on risk level.
+8. Update the active baseline only after changes are accepted and consumers are ready.
 
 ```mermaid
 flowchart TD
-    A[Provider release hoặc lịch kiểm tra] --> B[Lấy contract từ nguồn đã tin cậy]
-    B --> C[Xác minh nguồn và lưu snapshot]
-    C --> D[Chuẩn hóa và semantic diff]
-    D --> E{Có thay đổi?}
-    E -->|Không| F[Cập nhật thời điểm kiểm tra]
-    E -->|Có| G[Phân loại tác động]
-    G --> H[Contract test và security review]
-    H --> I{Được phê duyệt?}
-    I -->|Không| J[Chặn cập nhật baseline và xử lý với provider]
-    I -->|Có| K[Merge thay đổi và rollout có kiểm soát]
-    K --> L[Theo dõi runtime và deprecation]
+    A[Provider release or scheduled check] --> B[Fetch contract from trusted source]
+    B --> C[Verify source and save snapshot]
+    C --> D[Normalize and semantic diff]
+    D --> E{Changes detected?}
+    E -->|No| F[Update check timestamp]
+    E -->|Yes| G[Classify impact]
+    G --> H[Contract tests and security review]
+    H --> I{Approved?}
+    I -->|No| J[Block baseline update and coordinate with provider]
+    I -->|Yes| K[Merge changes and roll out with controls]
+    K --> L[Monitor runtime and deprecations]
 ```
 
-### Vì sao cần semantic diff?
+### Why Is Semantic Diffing Needed?
 
-Text diff có thể báo thay đổi lớn chỉ vì format hoặc thứ tự field. Ngược lại, một thay đổi ngắn như `required: false` thành `required: true`, `readOnly` thay đổi hoặc scope OAuth bị xóa có thể có tác động lớn. Semantic diff hiểu cấu trúc và ngữ nghĩa của OpenAPI/schema để tạo báo cáo hữu ích hơn.
+Text diffs can flag massive changes merely from reformatting or field reordering. Conversely, a tiny change like `required: false` becoming `required: true`, a changed `readOnly` flag, or a removed OAuth scope can have huge consequences. Semantic diffing understands OpenAPI/schema structure and meaning to produce actionable reports.
 
-Với mỗi provider, hãy chọn công cụ diff phù hợp với định dạng contract và pin phiên bản công cụ trong pipeline. Review các thay đổi bị công cụ đánh dấu; không coi kết quả “no breaking changes” là bằng chứng đầy đủ về tương thích hành vi hoặc bảo mật.
+For each provider, choose a diff tool suited to the contract format and pin the tool version in the pipeline. Review flagged changes manually; never treat a "no breaking changes" tool output as full proof of behavioral or security compatibility.
 
-## 6. Phân loại thay đổi contract
+## 6. Classifying Contract Changes
 
-Không phải mọi thay đổi đều có cùng mức rủi ro. Phân loại cần xét cả chiều request và response, cách consumer deserialize và logic nghiệp vụ.
+Not every change carries the same risk. Classification must examine both request and response directions, how consumers deserialize data, and business logic.
 
-| Loại thay đổi | Ví dụ | Tác động thường gặp |
+| Change type | Examples | Typical impact |
 |---|---|---|
-| Breaking request | Bỏ field, đổi tên, đổi kiểu, thêm field bắt buộc, siết range/format. | Consumer cũ gửi request không còn hợp lệ. |
-| Breaking response | Bỏ field, đổi kiểu, thay cấu trúc lồng nhau hoặc chuyển field thành nullable. | Client lỗi parse hoặc logic nhận `null` ngoài dự kiến. |
-| Enum/union change | Thêm giá trị status hoặc subtype mới. | Client dùng switch exhaustive hoặc parser strict có thể lỗi; nhánh mặc định có thể xử lý sai. |
-| Endpoint change | Đổi path, method, hostname, port hoặc base URL. | Request thất bại hoặc bị chuyển tới đích không được phê duyệt. |
-| Authentication change | Đổi issuer/audience, OAuth flow, scope hoặc certificate requirement. | Token cũ không còn dùng được hoặc consumer được cấp quyền khác. |
-| Authorization change | Thay ý nghĩa role, ownership, tenant hoặc resource scope. | Có thể mở rộng quyền ngoài dự kiến hoặc làm mất quyền cần thiết. |
-| Error/retry change | Đổi status code, error code hoặc `Retry-After`. | Retry không đúng, gây request storm hoặc lặp tác dụng phụ. |
-| Limit change | Giảm page size, body limit, quota hoặc timeout. | Consumer có thể bị throttle, mất trang dữ liệu hoặc timeout. |
-| Additive request | Thêm field optional. | Thường tương thích nếu server bỏ qua field lạ và semantics không đổi. |
-| Additive response | Thêm field response. | Có thể phá strict deserializer hoặc code generator; cần kiểm tra consumer thực tế. |
-| Documentation-only | Sửa mô tả, ví dụ hoặc typo. | Thường ít tác động nhưng cần xác nhận không đổi semantics. |
+| Breaking request | Removing/renaming fields, changing types, adding required fields, tightening ranges/formats | Old consumers send requests that become invalid |
+| Breaking response | Removing fields, changing types, altering nesting, or making fields nullable | Client parsing fails or logic receives unexpected `null` |
+| Enum/union change | Adding new status values or subtypes | Clients with exhaustive switches or strict parsers fail; default branches may misbehave |
+| Endpoint change | Changing path, method, hostname, port, or base URL | Requests fail or hit unapproved destinations |
+| Authentication change | Changing issuer/audience, OAuth flows, scopes, or certificate requirements | Existing tokens stop working or consumers gain different privileges |
+| Authorization change | Changing meanings of roles, ownership, tenants, or resource scopes | Can unintentionally broaden access or break required permissions |
+| Error/retry change | Changing status codes, error codes, or `Retry-After` | Incorrect retries cause request storms or duplicate side effects |
+| Limit change | Lowering page sizes, body limits, quotas, or timeouts | Consumers get throttled, miss pages, or time out |
+| Additive request | Adding optional fields | Usually compatible if the server ignores unknown fields and semantics stay unchanged |
+| Additive response | Adding response fields | Can break strict deserializers or generated clients; must check actual consumers |
+| Documentation-only | Updating descriptions, examples, or typos | Usually low impact, though unchanged semantics must be confirmed |
 
-“Additive” không đồng nghĩa luôn an toàn. Thêm giá trị enum vào response có thể phá client; thêm field vào response có thể làm deserializer strict thất bại; thêm endpoint mới có thể tạo chức năng nhạy cảm cần được inventory và authorization review. Hãy đánh giá dựa trên consumer thực tế và cấu hình parser, không chỉ tên loại thay đổi.
+"Additive" does not automatically mean safe. Adding an enum value in a response can break clients; adding a response field can fail strict deserializers; adding a new endpoint can introduce sensitive capabilities requiring inventory and authorization review. Assess changes against actual consumers and parser configs, not just label names.
 
-## 7. Những thay đổi bảo mật phải được ưu tiên
+## 7. Security-Sensitive Changes Must Be Prioritized
 
-Một thay đổi có thể không phá build nhưng vẫn thay đổi trust boundary hoặc quyền dữ liệu. Đánh dấu security-sensitive khi có các trường hợp:
+A change may not break builds yet still alter trust boundaries or data permissions. Flag changes as security-sensitive whenever they involve:
 
-- Thay base URL, hostname, region, redirect hoặc certificate/TLS policy.
-- Thêm OAuth scope, đổi audience/issuer hoặc nới cách xác thực.
-- Thay đổi permission, role, tenant behavior, object ownership hoặc điều kiện truy cập.
-- Thêm field nhạy cảm vào response, mở rộng dữ liệu cá nhân hoặc dữ liệu thanh toán.
-- Thay đổi webhook signature, thuật toán ký, timestamp tolerance hoặc cơ chế xác minh callback.
-- Thay đổi giới hạn upload/download, pagination, filter hoặc export có thể làm lộ nhiều dữ liệu hơn.
-- Thêm endpoint admin, bulk operation, debug endpoint hoặc thao tác có tác dụng phụ.
-- Thay đổi retry/idempotency semantics, có thể làm consumer gửi lặp giao dịch.
-- Thay đổi schema cho phép dữ liệu đầu vào rộng hơn, expression/filter động hoặc URL do client kiểm soát.
+- Changing base URLs, hostnames, regions, redirects, or certificate/TLS policies.
+- Adding OAuth scopes, changing audience/issuer, or relaxing authentication.
+- Changing permissions, roles, tenant behavior, object ownership, or access conditions.
+- Adding sensitive fields to responses, expanding personal data or payment data.
+- Changing webhook signatures, signing algorithms, timestamp tolerances, or callback verification.
+- Changing upload/download limits, pagination, filters, or exports in ways that expose more data.
+- Adding admin endpoints, bulk operations, debug endpoints, or side-effecting operations.
+- Changing retry/idempotency semantics, risking duplicate consumer transactions.
+- Relaxing schemas to permit broader input, dynamic expressions/filters, or client-controlled URLs.
 
-Thay đổi hostname cần kiểm tra kỹ vì consumer có thể gửi credential đến một origin mới. Không tự động chấp nhận `servers`/base URL mới từ OpenAPI hoặc cấu hình runtime. Destination phải được phê duyệt, allowlist và kiểm soát egress riêng.
+Hostname changes demand strict inspection because consumers may send credentials to a new origin. Never automatically accept new `servers`/base URLs from OpenAPI specs or runtime configs. Destinations must be explicitly approved, allowlisted, and enforced via egress controls.
 
-## 8. Kiểm thử tương thích contract
+## 8. Contract Compatibility Testing
 
-Semantic diff chỉ cho biết cấu trúc thay đổi. Contract test xác nhận consumer và provider vẫn hiểu nhau theo cách ứng dụng đang sử dụng.
+Semantic diffing only reveals structural changes. Contract tests confirm that consumer and provider still understand each other in the ways the application uses the API.
 
-### Consumer-driven contract test
+### Consumer-Driven Contract Tests
 
-Consumer mô tả các tương tác mà nó thực sự cần: method/path, headers, request fields, response fields và điều kiện quan trọng. Provider chạy verification để xác nhận implementation đáp ứng các tương tác đó. Cách này giúp phát hiện thay đổi ảnh hưởng đến consumer cụ thể thay vì chỉ kiểm tra toàn bộ spec.
+The consumer specifies the interactions it actually relies on: method/path, headers, request fields, response fields, and key preconditions. The provider runs verification to confirm its implementation satisfies those expectations. This catches changes affecting specific consumers rather than validating the entire spec generically.
 
-Contract test nên:
+Contract tests should:
 
-- Chỉ mô tả phần API consumer thật sự dùng; tránh khóa mọi chi tiết không cần thiết.
-- Kiểm tra request/response, status code, content type, nullability, enum và error behavior.
-- Dùng dữ liệu giả, không dùng credential hoặc dữ liệu production.
-- Xác minh authorization scope và tenant/resource boundary cho thao tác nhạy cảm.
-- Kiểm tra idempotency/retry nếu API tạo tác dụng phụ.
-- Chạy provider verification khi provider có thể cung cấp sandbox hoặc verification pipeline.
+- Specify only the parts of the API the consumer actually uses; avoid over-constraining irrelevant details.
+- Verify requests/responses, status codes, content types, nullability, enums, and error behavior.
+- Use synthetic data, never production credentials or real customer data.
+- Verify authorization scopes and tenant/resource boundaries for sensitive operations.
+- Verify idempotency/retries when the API triggers side effects.
+- Run provider verification when the provider offers a sandbox or verification pipeline.
 
-### Schema validation và integration test
+### Schema Validation and Integration Tests
 
-Validate request/response mẫu theo schema đã duyệt. Chạy integration test với sandbox của nhà cung cấp để xác minh hành vi thực tế, nhưng giới hạn số lượng request và tránh tạo giao dịch thật. Sandbox có thể khác production; test cần ghi rõ giới hạn đó.
+Validate sample requests/responses against approved schemas. Run integration tests against the provider's sandbox to confirm actual behavior, while bounding request volume and avoiding real transactions. Sandboxes can diverge from production; tests should document those limitations.
 
-Không nên chỉ test “HTTP 200”. Hãy kiểm tra dữ liệu thực tế, error code, pagination, rate limit, auth failure, retry, timeout và các side effect quan trọng.
+Never test only "HTTP 200." Verify real data payloads, error codes, pagination, rate limits, auth failures, retries, timeouts, and critical side effects.
 
-## 9. Xử lý dữ liệu response mới hoặc không mong đợi
+## 9. Handling New or Unexpected Response Data
 
-Consumer cần chịu được thay đổi tương thích mà không vô tình mở rộng quyền dữ liệu.
+Consumers must tolerate compatible changes without accidentally widening data privileges.
 
-- Deserialize response vào DTO riêng của integration, không trực tiếp vào entity/database model nội bộ.
-- Chỉ map field đã được ứng dụng cho phép; không mass-assign field response vào `role`, `tenantId`, `ownerId`, `balance` hoặc trạng thái nội bộ.
-- Với field chưa biết, chọn chính sách rõ: bỏ qua có kiểm soát, lưu raw payload cách ly để điều tra hoặc từ chối nếu field ảnh hưởng quyết định bảo mật.
-- Không mặc định giá trị enum chưa biết là trạng thái thành công, đã thanh toán hoặc được phê duyệt.
-- Xử lý `null`, thiếu field và giá trị mặc định một cách tường minh.
-- Giới hạn độ dài chuỗi, số phần tử, độ sâu JSON và kích thước response.
-- Không hiển thị hoặc log toàn bộ payload nếu có dữ liệu nhạy cảm.
+- Deserialize responses into integration-specific DTOs, never directly into internal entities/database models.
+- Map only application-allowlisted fields; never mass-assign response fields into `role`, `tenantId`, `ownerId`, `balance`, or internal status.
+- For unknown fields, enforce a clear policy: ignore safely, quarantine raw payloads for investigation, or reject if the field affects security decisions.
+- Never default unknown enum values to success, paid, or approved states.
+- Handle `null`, missing fields, and defaults explicitly.
+- Limit string lengths, element counts, JSON depth, and response sizes.
+- Never display or log full payloads if they contain sensitive data.
 
-Ví dụ, khi nhận status thanh toán mới `REVIEW_REQUIRED`, consumer nên chuyển sang trạng thái “cần xử lý/không kết luận” và yêu cầu quy trình nghiệp vụ tương ứng. Không dùng nhánh `default -> SUCCESS` chỉ để tránh lỗi xử lý.
+For example, upon receiving a new payment status `REVIEW_REQUIRED`, the consumer should transition to a "pending review / inconclusive" state and invoke the corresponding business workflow. Never write `default -> SUCCESS` just to avoid handling errors.
 
-## 10. Generated client và dependency update
+## 10. Generated Clients and Dependency Updates
 
-Generated client giúp giảm sai khác giữa code và contract, nhưng code sinh ra cũng là thay đổi phần mềm cần review.
+Generated clients reduce drift between code and contracts, yet generated code is still software change requiring review.
 
-- Pin generator version và cấu hình; tránh pipeline tự động tải bản mới nhất không kiểm soát.
-- Lưu contract snapshot đã duyệt cùng thông tin version/digest.
-- Sinh client trong branch/PR riêng và review diff source, dependency, auth handling, timeout, retry và destination.
-- Kiểm tra code generator có tạo deserializer quá permissive, logging payload hoặc default URL không mong muốn không.
-- Không tự động cập nhật production client chỉ vì spec mới được phát hiện.
-- Scan dependency và xác minh nguồn package; tránh lấy generator/plugin không rõ nguồn.
-- Kiểm thử backward compatibility và rollback về client/spec đã biết tốt.
+- Pin generator versions and configurations; prevent pipelines from pulling latest versions uncontrollably.
+- Store approved contract snapshots with version/digest metadata.
+- Generate clients in dedicated branches/PRs and review diffs across source code, dependencies, auth handling, timeouts, retries, and destinations.
+- Verify whether the code generator produces overly permissive deserializers, payload logging, or unwanted default URLs.
+- Never auto-update production clients simply because a new spec is detected.
+- Scan dependencies and verify package provenance; avoid unverified generators or plugins.
+- Test backward compatibility and ability to roll back to a known-good client/spec.
 
-Generated client không thay thế kiểm tra authorization, validation, SSRF protection, rate limit hoặc output filtering ở ứng dụng.
+Generated clients do not replace application-level authorization checks, validation, SSRF protection, rate limiting, or output filtering.
 
-## 11. Deprecation, versioning và migration window
+## 11. Deprecation, Versioning, and Migration Windows
 
-Nhà cung cấp có thể đánh dấu endpoint/version sắp ngừng hỗ trợ. Theo dõi thông báo deprecation và sunset như một thay đổi có deadline.
+Providers may mark endpoints or versions for retirement. Track deprecation and sunset notices as deadline-driven changes.
 
-| Trạng thái | Hành động của consumer |
+| Status | Consumer action |
 |---|---|
-| Active | Theo dõi contract, giữ integration test và owner. |
-| Deprecated | Ghi nhận ngày thông báo, endpoint thay thế, tác động và kế hoạch migration. |
-| Sunset scheduled | Đặt deadline, triển khai phiên bản mới, chạy song song/canary nếu có thể. |
-| Retired | Ngừng gọi endpoint cũ, thu hồi credential và xóa cấu hình/dependency không còn dùng. |
+| Active | Monitor contract, maintain integration tests and owner |
+| Deprecated | Record announcement date, replacement endpoint, impact, and migration plan |
+| Sunset scheduled | Set deadlines, implement new version, run parallel/canary validation if possible |
+| Retired | Stop calling old endpoint, revoke unused credentials, remove obsolete configs/dependencies |
 
-Kế hoạch migration nên có owner, milestone, môi trường thử nghiệm, tiêu chí hoàn thành và phương án rollback. Không đợi đến sát ngày sunset mới bắt đầu cập nhật. Nếu provider không đưa ra migration window đủ dài, cần đánh giá business continuity và phương án thay thế.
+Migration plans need an owner, milestones, test environments, completion criteria, and rollback plans. Do not wait until just before the sunset date to start updating. If a provider does not offer an adequate migration window, evaluate business continuity and alternative options.
 
-## 12. Đưa theo dõi contract vào CI/CD
+## 12. Integrating Contract Monitoring into CI/CD
 
-Một pipeline có thể áp dụng các gate sau:
+Pipelines can enforce the following gates:
 
-| Gate | Kiểm tra | Kết quả khi thất bại |
+| Gate | Checks | Failure outcome |
 |---|---|---|
-| Source verification | Nguồn contract, version, digest/chữ ký và thời điểm lấy. | Không chấp nhận artifact chưa xác minh. |
-| Schema lint | Cấu trúc spec, security scheme, server URL, schema consistency. | Chặn PR hoặc yêu cầu sửa. |
-| Semantic diff | Breaking và security-sensitive changes. | Yêu cầu owner/security review. |
-| Contract tests | Consumer expectations và provider verification. | Chặn cập nhật integration. |
-| Security tests | Auth scopes, destination allowlist, data exposure, limits, error/retry. | Chặn release nếu có vi phạm. |
-| Generated client review | Dependency, code diff, auth, timeout, retry và URL. | Không tự merge. |
-| Staging verification | Sandbox/staging integration và telemetry. | Không promote production. |
-| Production rollout | Canary, alert và rollback criteria. | Dừng rollout/rollback khi vượt ngưỡng. |
+| Source verification | Contract source, version, digest/signature, and fetch time | Reject unverified artifacts |
+| Schema lint | Spec structure, security schemes, server URLs, schema consistency | Block PR or require fixes |
+| Semantic diff | Breaking and security-sensitive changes | Require owner/security review |
+| Contract tests | Consumer expectations and provider verification | Block integration update |
+| Security tests | Auth scopes, destination allowlists, data exposure, limits, errors/retries | Block release on violations |
+| Generated client review | Dependencies, code diff, auth, timeouts, retries, and URLs | Prevent automatic merge |
+| Staging verification | Sandbox/staging integration and telemetry | Block promotion to production |
+| Production rollout | Canary, alerts, and rollback criteria | Halt rollout / roll back when thresholds breach |
 
 ```yaml
-# Ví dụ metadata nội bộ để pin contract đã được duyệt.
+# Example internal metadata for pinning an approved contract.
 provider: acme-payments
 api: payments-v2
 contract:
@@ -237,47 +237,47 @@ review:
   approved_change: "CHG-1234"
 ```
 
-Đây là metadata minh họa, không phải định dạng chuẩn bắt buộc. Digest cần được lấy từ artifact đã xác minh và cập nhật qua review; không tự tin một giá trị hash được tải cùng một nguồn chưa tin cậy.
+This metadata is illustrative, not a mandatory standard format. Digests must be computed from verified artifacts and updated via review; never trust a hash downloaded alongside an untrusted source.
 
-Pipeline nên tạo báo cáo có thể review: provider/version, thay đổi, mức độ, consumer bị ảnh hưởng, test đã chạy, quyết định và người phê duyệt. Tránh để thông báo thay đổi chỉ nằm trong log build khó tìm.
+Pipelines should generate reviewable reports showing provider/version, changes, severity, affected consumers, executed tests, decisions, and approvers. Avoid burying change notifications inside hard-to-find build logs.
 
-## 13. Theo dõi thay đổi lúc runtime
+## 13. Monitoring Changes at Runtime
 
-Contract được duyệt không bảo đảm provider luôn thực thi đúng contract. Nhà cung cấp có thể rollout không đồng bộ, cấu hình sai hoặc thay đổi behavior trước khi cập nhật spec.
+An approved contract does not guarantee the provider always enforces it consistently. Providers can perform staggered rollouts, misconfigure environments, or change behavior before updating specs.
 
-Runtime monitoring nên quan sát:
+Runtime monitoring should observe:
 
-- Tỷ lệ `4xx`, `5xx`, timeout, TLS/handshake failure và lỗi deserialization.
-- Field bắt buộc bị thiếu, kiểu dữ liệu khác dự kiến, enum chưa biết hoặc response schema violation.
-- Thay đổi `Content-Type`, pagination, error body, retry header và rate-limit header.
-- Thay đổi DNS, certificate, hostname hoặc redirect chain.
-- Tăng response size, số record, độ sâu payload hoặc thời gian xử lý.
-- Thay đổi dữ liệu nhạy cảm được trả về hoặc scope/permission thực tế.
-- Tỷ lệ retry, idempotency conflict, duplicate operation và tác dụng phụ lặp.
+- Rates of `4xx`, `5xx`, timeouts, TLS/handshake failures, and deserialization errors.
+- Missing required fields, unexpected data types, unknown enums, or response schema violations.
+- Changes in `Content-Type`, pagination, error bodies, retry headers, and rate-limit headers.
+- Changes in DNS, certificates, hostnames, or redirect chains.
+- Increases in response size, record counts, payload depth, or processing latency.
+- Changes in returned sensitive data or effective scopes/permissions.
+- Retry rates, idempotency conflicts, duplicate operations, and repeated side effects.
 
-Log nên có provider, API version, operation, status, latency, request/correlation ID, contract revision và loại lỗi. Không ghi token, API key, dữ liệu thanh toán hoặc toàn bộ payload cá nhân. Dùng sampling và redaction để tránh log tạo thêm rủi ro dữ liệu.
+Logs should include provider, API version, operation, status, latency, request/correlation ID, contract revision, and error category. Never log tokens, API keys, payment data, or full personal payloads. Use sampling and redaction so logs do not introduce new data exposure risks.
 
-Khi phát hiện drift, có thể tạm dừng thao tác nhạy cảm, chuyển sang chế độ fail-safe, dùng circuit breaker hoặc fallback đã được thiết kế. Không tự động bỏ qua lỗi schema nếu việc đó có thể biến một trạng thái chưa biết thành thành công. Với thanh toán hoặc quyền truy cập, ưu tiên trạng thái không kết luận và quy trình đối soát.
+When drift is detected, pause sensitive operations, switch to fail-safe mode, or activate circuit breakers and designed fallbacks. Never silently ignore schema errors if doing so could convert an unknown state into success. For payments or access control, prefer inconclusive states and reconciliation workflows.
 
-## 14. Xử lý sự cố khi provider thay đổi ngoài kế hoạch
+## 14. Responding to Unplanned Provider Changes
 
-Khi phát hiện contract hoặc behavior thay đổi bất ngờ:
+When an unexpected contract or behavioral change is detected:
 
-1. Xác định provider, endpoint/version, consumer và môi trường bị ảnh hưởng.
-2. So sánh snapshot đang dùng với spec/changelog mới; xác minh nguồn thay đổi.
-3. Phân loại ảnh hưởng: availability, data integrity, authorization, confidentiality, credential, cost hoặc compliance.
-4. Nếu destination/auth/security requirement thay đổi, tạm dừng outbound call nhạy cảm cho đến khi xác minh.
-5. Kiểm tra request/response đã xảy ra, tác dụng phụ, dữ liệu bị đọc/ghi và giao dịch cần đối soát.
-6. Liên hệ provider qua kênh hỗ trợ đã xác minh; yêu cầu release note, migration path hoặc rollback.
-7. Cập nhật contract/client trong branch có review, chạy test và rollout có kiểm soát.
-8. Nếu credential có thể đã gửi tới host không mong muốn, revoke/rotate và rà soát audit log.
-9. Ghi nhận nguyên nhân, thời gian phát hiện, thời gian khắc phục và cải tiến monitoring.
+1. Identify affected providers, endpoints/versions, consumers, and environments.
+2. Compare the active snapshot against the new spec/changelog; verify the change's authenticity.
+3. Classify impact: availability, data integrity, authorization, confidentiality, credentials, cost, or compliance.
+4. If destinations, auth, or security requirements changed, pause sensitive outbound calls until verified.
+5. Audit recent requests/responses, side effects, read/written data, and transactions needing reconciliation.
+6. Contact the provider via verified support channels; request release notes, migration paths, or rollback.
+7. Update contracts/clients in a reviewed branch, run tests, and roll out under controls.
+8. If credentials may have been sent to an unintended host, revoke/rotate them and inspect audit logs.
+9. Record root cause, time to detect, time to remediate, and monitoring improvements.
 
-Không tự động rollback chỉ bằng cách đổi lại spec nếu provider đã triển khai behavior mới ở production. Cần xác minh phiên bản server thực tế và khả năng tương thích trước khi chọn rollback hoặc forward-fix.
+Do not assume reverting a spec file alone rolls back behavior if the provider has already deployed new behavior in production. Verify the live server version and compatibility before choosing rollback or forward-fix.
 
-## 15. Ví dụ thực tế: provider thêm trạng thái mới
+## 15. Practical Example: Provider Adds a New Status
 
-Giả sử contract hiện tại mô tả:
+Suppose the current contract defines:
 
 ```yaml
 PaymentStatus:
@@ -288,7 +288,7 @@ PaymentStatus:
     - FAILED
 ```
 
-Provider phát hành contract mới:
+The provider publishes a new contract:
 
 ```yaml
 PaymentStatus:
@@ -300,32 +300,32 @@ PaymentStatus:
     - REVIEW_REQUIRED
 ```
 
-Đây là thay đổi additive ở schema, nhưng có thể phá consumer strict. Review cần trả lời:
+This is an additive schema change, yet it can break strict consumers. Review must answer:
 
-- Consumer có switch đầy đủ các enum không?
-- Giá trị chưa biết có bị coi là `PAID` hoặc success không?
-- Quy trình nghiệp vụ cần chờ, yêu cầu người xử lý hay kiểm tra trạng thái khác?
-- Dashboard, alert, reconciliation và báo cáo có phân loại giá trị mới không?
-- Sandbox có thể tạo trạng thái mới để kiểm thử không?
+- Does the consumer exhaustively switch over enums?
+- Could an unknown value be treated as `PAID` or success?
+- Does the business workflow need to wait, route to human review, or query another status?
+- Do dashboards, alerts, reconciliation, and reports classify the new value?
+- Can the sandbox generate this new status for testing?
 
-Một cách xử lý an toàn là biểu diễn trạng thái nội bộ có giá trị `UNKNOWN/REQUIRES_REVIEW`, không cho phép giao dịch hoàn tất cho đến khi hiểu semantics. Khi provider xác nhận ý nghĩa, consumer mới map sang trạng thái domain cụ thể và cập nhật contract test.
+A safe handling pattern is representing an internal state like `UNKNOWN/REQUIRES_REVIEW` and preventing transaction completion until semantics are understood. Once the provider confirms the meaning, the consumer maps it to a concrete domain state and updates contract tests.
 
-## 16. Checklist theo dõi contract nhà cung cấp
+## 16. Checklist for Monitoring Provider Contracts
 
-- [ ] Mọi API bên ngoài đều có inventory, owner, consumer, version và criticality?
-- [ ] Nguồn contract/changelog chính thức được xác định và xác minh?
-- [ ] Snapshot và digest của contract đã duyệt được lưu bất biến?
-- [ ] Có lịch kiểm tra hoặc cơ chế nhận thông báo thay đổi?
-- [ ] Có semantic diff theo đúng định dạng OpenAPI/AsyncAPI/GraphQL/protobuf/schema?
-- [ ] Breaking change và security-sensitive change được phân loại riêng?
-- [ ] Thay đổi base URL, auth, scope, tenant, data exposure và webhook được review bảo mật?
-- [ ] Contract test và provider verification chạy trong CI hoặc staging?
-- [ ] Generated client/generator/dependency được pin và review?
-- [ ] Response mới/enum mới/field mới không làm mass-assign hoặc mặc định thành success?
-- [ ] Destination mới được allowlist và kiểm tra SSRF/egress trước khi dùng?
-- [ ] Có kế hoạch deprecation, migration window, canary và rollback?
-- [ ] Runtime monitoring phát hiện schema drift, auth failure, retry storm và data anomaly?
-- [ ] Có runbook xử lý provider change ngoài kế hoạch và credential exposure?
-- [ ] Báo cáo thay đổi có owner, người duyệt, test evidence và contract revision?
+- [ ] Every external API has an inventory entry, owner, consumers, version, and criticality?
+- [ ] Official contract/changelog sources are identified and verified?
+- [ ] Snapshots and digests of approved contracts are stored immutably?
+- [ ] Scheduled checks or change-notification mechanisms are in place?
+- [ ] Semantic diffing matches the exact OpenAPI/AsyncAPI/GraphQL/protobuf/schema format?
+- [ ] Breaking changes and security-sensitive changes are classified separately?
+- [ ] Changes to base URLs, auth, scopes, tenants, data exposure, and webhooks receive security review?
+- [ ] Contract tests and provider verification run in CI or staging?
+- [ ] Generated clients, generators, and dependencies are pinned and reviewed?
+- [ ] New responses/enums/fields cannot cause mass assignment or default to success?
+- [ ] New destinations are allowlisted and checked for SSRF/egress before use?
+- [ ] Deprecation, migration window, canary, and rollback plans exist?
+- [ ] Runtime monitoring detects schema drift, auth failures, retry storms, and data anomalies?
+- [ ] Runbooks exist for unplanned provider changes and credential exposure?
+- [ ] Change reports record owner, approver, test evidence, and contract revision?
 
-Theo dõi thay đổi contract của nhà cung cấp giúp consumer biết rõ mình đang phụ thuộc vào API version nào, thay đổi nào sắp ảnh hưởng và thay đổi nào có thể làm lệch ranh giới bảo mật. Quy trình hiệu quả kết hợp inventory, nguồn contract tin cậy, snapshot, semantic diff, contract test, review bảo mật, rollout có kiểm soát và runtime monitoring. Không cập nhật mù quáng theo spec mới; mọi thay đổi cần được đánh giá trong ngữ cảnh dữ liệu, quyền, destination và tác dụng phụ mà consumer thực sự sử dụng.
+Monitoring provider contract changes ensures consumers know which API version they depend on, which changes will soon impact them, and which changes could shift security boundaries. An effective process combines an inventory, trusted contract sources, snapshots, semantic diffing, contract tests, security reviews, controlled rollouts, and runtime monitoring. Never update blindly based on a new spec; evaluate every change in the context of the data, permissions, destinations, and side effects the consumer actually uses.

@@ -1,91 +1,91 @@
-# Ngân sách thời gian chờ và chuỗi lời gọi nhiều tầng
+# Timeout Budgets and Multi-Tier Call Chains
 
-Trong module `REACTIVE_PROGRAMMING`, ta xây dựng các luồng sự kiện bất đồng bộ theo hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams, đồng thời thực hành `Mono`, `Flux`, kết hợp toán tử, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Khi một HTTP request đi qua nhiều service, gateway, database hoặc API bên ngoài, mỗi tầng đều tiêu thụ một phần thời gian. Nếu từng tầng tự đặt timeout độc lập mà không xét thời gian đã dùng, tổng thời gian có thể vượt quá thời hạn mà client chấp nhận.
+In the `REACTIVE_PROGRAMMING` module, we build asynchronous event streams under the Publisher–Subscriber contract and Reactive Streams backpressure, while practicing `Mono`, `Flux`, operator composition, schedulers, error handling, and pipeline testing in the Java ecosystem. When an HTTP request traverses multiple services, gateways, databases, or external APIs, each tier consumes a portion of time. If every tier sets an independent timeout without accounting for time already spent, total duration can exceed what the client accepts.
 
-**Ngân sách thời gian chờ** (*timeout budget*) là tổng thời gian tối đa dành cho một thao tác nghiệp vụ, tính từ lúc request bắt đầu đến khi kết quả cần được trả về. Một **deadline** là thời điểm tuyệt đối mà thao tác phải hoàn tất. Mỗi tầng nhận biết deadline chung, tính thời gian còn lại rồi áp dụng giới hạn riêng của mình. Cách làm này giúp các tầng phối hợp, tránh tiếp tục xử lý một request đã hết thời gian hữu ích.
+A **timeout budget** is the maximum total time allocated to a business operation, measured from when the request begins until the result must be returned. A **deadline** is the absolute point in time by which the operation must finish. Each tier inspects the shared deadline, computes remaining time, and enforces its own cap. This coordination prevents tiers from continuing to process a request whose useful time has already expired.
 
-## 1. Vì sao timeout riêng lẻ không đủ?
+## 1. Why Individual Timeouts Are Not Enough
 
-Giả sử client chờ tối đa 1.000 ms. Request đi qua gateway, Order Service, Inventory Service và Payment Service. Nếu mỗi tầng đặt timeout 1.000 ms riêng, thời gian toàn tuyến có thể vượt xa 1 giây:
+Suppose a client waits at most 1,000 ms. The request traverses a gateway, Order Service, Inventory Service, and Payment Service. If each tier sets its own 1,000 ms timeout, end-to-end duration can far exceed 1 second:
 
 ```text
-Client budget: 1.000 ms
+Client budget: 1,000 ms
 
-Gateway:          tối đa 1.000 ms
-Order Service:    tối đa 1.000 ms
-Inventory:        tối đa 1.000 ms
-Payment:          tối đa 1.000 ms
+Gateway:          up to 1,000 ms
+Order Service:    up to 1,000 ms
+Inventory:        up to 1,000 ms
+Payment:          up to 1,000 ms
 ```
 
-Các timeout trên không tạo thành một deadline tổng. Mỗi tầng có thể bắt đầu đồng hồ mới khi nhận request, trong khi client đã tiêu thụ thời gian chờ ở các tầng trước đó.
+These timeouts do not form a total deadline. Each tier may start a fresh clock upon receiving the request, even though the client has already spent wait time in preceding tiers.
 
-Ví dụ, gateway mất 150 ms, Order Service mất 250 ms và Inventory Service mất 300 ms. Khi request đến Payment Service, chỉ còn 300 ms trong ngân sách 1.000 ms. Nếu Payment Service vẫn chờ đủ 1.000 ms, response có thể đến sau khi client đã timeout và đóng kết nối.
+For instance, the gateway takes 150 ms, Order Service takes 250 ms, and Inventory Service takes 300 ms. By the time the request reaches Payment Service, only 300 ms remain in the 1,000 ms budget. If Payment Service still waits a full 1,000 ms, the response may arrive after the client has timed out and closed the connection.
 
-Một deadline chung giải quyết vấn đề này: mỗi tầng chỉ được dùng phần thời gian còn lại. Thời gian đã tiêu thụ ở gateway, queue, connection pool, các lời gọi trước đó và xử lý hiện tại đều thuộc cùng ngân sách.
+A shared deadline solves this: each tier may use only the remaining time. Time spent at the gateway, queues, connection pools, prior calls, and current processing all draw from the same budget.
 
-## 2. Phân bổ ngân sách cho toàn tuyến
+## 2. Allocating Budgets End-to-End
 
-Với chuỗi gọi tuần tự, có thể mô hình hóa tổng ngân sách như sau:
+For sequential call chains, the total budget can be modeled as:
 
 \[
 B_{total} = B_{gateway} + B_{service} + B_{dependencies} + B_{response}
 \]
 
-Trong đó:
+Where:
 
-- `B_gateway`: thời gian xác thực, routing và xử lý tại gateway.
-- `B_service`: thời gian xử lý nghiệp vụ trong service hiện tại.
-- `B_dependencies`: tổng thời gian dành cho các service/database được gọi.
-- `B_response`: phần dự phòng để tổng hợp kết quả, serialize response và ghi dữ liệu về client.
+- `B_gateway`: time for authentication, routing, and gateway handling.
+- `B_service`: business processing time within the current service.
+- `B_dependencies`: total time allocated to downstream services/databases called.
+- `B_response`: reserve to assemble results, serialize the response, and write bytes back to the client.
 
-Ví dụ với ngân sách 1.000 ms:
+Example with a 1,000 ms budget:
 
-| Phần công việc | Ngân sách mục tiêu |
+| Work Segment | Target Budget |
 |---|---:|
-| Gateway và truyền request | 80 ms |
-| Xử lý Order Service | 120 ms |
+| Gateway and request transit | 80 ms |
+| Order Service processing | 120 ms |
 | Inventory Service | 250 ms |
 | Payment Service | 300 ms |
-| Tổng hợp và ghi response | 150 ms |
-| Dự phòng biến động | 100 ms |
-| **Tổng** | **1.000 ms** |
+| Aggregation and writing response | 150 ms |
+| Variance reserve | 100 ms |
+| **Total** | **1,000 ms** |
 
-Đây là kế hoạch phân bổ để thiết kế và đo lường, không phải cam kết mỗi tầng luôn tiêu thụ đúng số mili giây đó. Khi request thực tế đến một tầng, thời gian còn lại mới là giới hạn có thẩm quyền. Nếu Inventory chỉ dùng 100 ms thay vì 250 ms, phần thời gian tiết kiệm có thể được dùng ở tầng sau, miễn là deadline tổng vẫn được giữ.
+This is an allocation plan for design and measurement, not a guarantee that every tier always consumes that exact number of milliseconds. When a request actually arrives at a tier, remaining time is the authoritative limit. If Inventory uses only 100 ms instead of 250 ms, the saved time can be used by later tiers, provided the total deadline is still respected.
 
-Với các dependency được gọi song song, không cộng thời gian của chúng như chuỗi tuần tự. Thời gian chờ nhánh thường bị chi phối bởi nhánh chậm nhất, cộng với chi phí điều phối và bước xử lý tiếp theo. Dù vậy, mọi nhánh vẫn phải dùng chung deadline để một nhánh không tiếp tục chạy quá lâu sau khi toàn request đã hết hạn.
+For dependencies called in parallel, do not sum their durations as in a sequential chain. Branch wait time is typically governed by the slowest branch, plus coordination overhead and subsequent processing. Even so, every branch must share the same deadline so one branch cannot keep running long after the overall request has expired.
 
-## 3. Deadline tổng và giới hạn riêng của từng tầng
+## 3. Overall Deadlines and Per-Tier Caps
 
-Một request nên có:
+A request should carry:
 
-1. **Deadline tổng**: thời điểm cuối cùng mà toàn bộ thao tác còn giá trị.
-2. **Per-hop cap**: giới hạn tối đa dành cho một lời gọi đến dependency.
-3. **Response reserve**: thời gian giữ lại cho service hiện tại xử lý kết quả và trả response.
+1. **Overall deadline:** the final point in time when the entire operation remains valid.
+2. **Per-hop cap:** the maximum duration allocated to a single dependency call.
+3. **Response reserve:** time retained for the current service to process results and return the response.
 
-Thời hạn của một lời gọi dependency nên là giá trị nhỏ hơn giữa giới hạn riêng và thời gian còn lại:
+The time limit for a dependency call should be the smaller of its per-hop cap and remaining time:
 
 \[
 T_{hop} = \min(T_{hop\_cap}, T_{remaining})
 \]
 
-Nếu cần giữ thời gian cho response, service có thể tạo deadline nội bộ sớm hơn deadline client:
+To reserve time for returning a response, a service can establish an internal deadline earlier than the client deadline:
 
 \[
 D_{internal} = D_{client} - T_{response\_reserve}
 \]
 
-Khi `D_internal` đã qua, service ngừng khởi chạy dependency mới để còn thời gian chuyển lỗi, ghi metric và phản hồi. Phần dự phòng cần được đo theo kích thước response và tải thực tế; không nên lấy một tỷ lệ tùy ý áp dụng cho mọi endpoint.
+Once `D_internal` has passed, the service stops launching new dependency calls so time remains to map errors, record metrics, and respond. The reserve should be measured against actual response sizes and load; do not apply an arbitrary percentage across all endpoints.
 
-## 4. Đo thời gian còn lại bằng đồng hồ phù hợp
+## 4. Measuring Remaining Time with the Right Clock
 
-Trong một process Java, dùng `System.nanoTime()` để đo thời gian đã trôi qua và tính deadline nội bộ. Đây là đồng hồ monotonic, không bị điều chỉnh bởi đồng bộ giờ hệ thống như `System.currentTimeMillis()`.
+Inside a Java process, use `System.nanoTime()` to measure elapsed time and compute internal deadlines. It is a monotonic clock and is unaffected by wall-clock adjustments like `System.currentTimeMillis()`.
 
 ```java
 record RequestDeadline(long deadlineNanos) {
 
     static RequestDeadline after(Duration budget) {
         if (budget.isNegative() || budget.isZero()) {
-            throw new IllegalArgumentException("Budget phải lớn hơn 0");
+            throw new IllegalArgumentException("Budget must be greater than 0");
         }
         return new RequestDeadline(System.nanoTime() + budget.toNanos());
     }
@@ -106,38 +106,38 @@ record RequestDeadline(long deadlineNanos) {
 }
 ```
 
-`RequestDeadline` chỉ có ý nghĩa trong process đã tạo nó. Không gửi trực tiếp giá trị `deadlineNanos` sang service khác vì `System.nanoTime()` có mốc tham chiếu riêng trên từng máy. Chỉ dùng hiệu giữa hai lần đọc trong cùng process.
+`RequestDeadline` is meaningful only within the process that created it. Do not send `deadlineNanos` directly to another service because `System.nanoTime()` has an independent origin per machine. Only use differences between two readings within the same process.
 
-Nếu nhận một `Duration` từ tầng gọi, hãy kiểm tra giá trị hợp lệ và giới hạn nó bằng timeout tối đa do service cho phép. Không để client gửi một budget vô hạn khiến request chiếm tài nguyên không giới hạn.
+When receiving a `Duration` from a caller tier, validate it and clamp it to the maximum timeout allowed by the service. Do not let a client send an unbounded budget that holds resources indefinitely.
 
-## 5. Truyền deadline qua ranh giới service
+## 5. Propagating Deadlines Across Service Boundaries
 
-Khi request đi qua nhiều process, các service cần một quy ước truyền deadline. Có hai cách thường gặp:
+When a request crosses multiple processes, services need a deadline-propagation convention. Two common approaches exist:
 
-- **Deadline tuyệt đối**: truyền thời điểm hết hạn theo một chuẩn thời gian chung, ví dụ Unix epoch. Service nhận tính phần còn lại theo đồng hồ của nó. Cách này cần đồng hồ giữa các máy được đồng bộ và phải tính đến clock skew.
-- **Timeout còn lại**: truyền thời lượng còn lại và mỗi intermediary giảm phần thời gian đã tiêu thụ trước khi chuyển tiếp. Cách này cần mọi tầng tuân thủ quy ước; nếu chỉ forward nguyên timeout ban đầu, ngân sách có thể bị làm mới ngoài ý muốn.
+- **Absolute deadline:** transmit the expiration timestamp on a shared time standard such as Unix epoch. The receiving service calculates remaining time against its own clock. This requires synchronized clocks across machines and accounting for clock skew.
+- **Remaining timeout:** transmit remaining duration, and each intermediary subtracts elapsed time before forwarding. This requires every tier to follow the convention; forwarding the original timeout unchanged inadvertently resets the budget.
 
-Với gRPC, deadline là khái niệm được hỗ trợ trực tiếp trong giao thức và client/server API. Khi dùng HTTP nội bộ, tổ chức có thể định nghĩa header deadline hoặc timeout riêng, nhưng phải quy định rõ đơn vị, giới hạn tối đa, cách giảm budget và hành vi khi thiếu header.
+With gRPC, deadlines are natively supported in the protocol and client/server APIs. Over internal HTTP, an organization can define a custom deadline or timeout header, explicitly specifying units, maximum caps, budget decrement rules, and behavior when the header is missing.
 
-Ví dụ một header nội bộ dạng deadline tuyệt đối:
+Example internal header using an absolute deadline:
 
 ```http
 X-Request-Deadline-Epoch-Ms: 1795363200123
 ```
 
-Service nhận header cần:
+A service receiving the header should:
 
-1. Chỉ tin header được thêm hoặc xác thực bởi gateway nội bộ đáng tin cậy.
-2. Từ chối hoặc áp dụng timeout mặc định nếu giá trị sai định dạng hay đã hết hạn.
-3. Clamp deadline vào giới hạn tối đa của service để không cho request kéo dài vô hạn.
-4. Tính thời gian còn lại, chuyển sang monotonic deadline nội bộ.
-5. Khi gọi tiếp service khác, truyền deadline hoặc timeout còn lại theo cùng hợp đồng.
+1. Trust the header only when added or validated by a trusted internal gateway.
+2. Reject or apply a default timeout if the value is malformed or already expired.
+3. Clamp the deadline to the service's maximum allowed limit so requests cannot run indefinitely.
+4. Compute remaining time and convert it to a local monotonic deadline.
+5. Propagate the deadline or remaining timeout under the same contract when calling downstream services.
 
-Không nên tin trực tiếp một header do client bên ngoài tự đặt để bỏ qua giới hạn timeout của hệ thống. Gateway nên xóa giá trị không đáng tin cậy rồi thiết lập deadline dựa trên policy của server.
+Do not trust a header supplied directly by an external client to bypass system timeout limits. The gateway should strip untrusted values and set the deadline according to server policy.
 
-## 6. Áp dụng deadline trong pipeline Reactor
+## 6. Applying Deadlines in Reactor Pipelines
 
-Với một request-response được biểu diễn bằng `Mono`, có thể đặt timeout tổng ở ngoài cùng pipeline và giới hạn riêng cho từng lời gọi dependency. `Mono.timeout(Duration)` phát `TimeoutException` nếu Mono không phát kết quả trong thời hạn.
+For a request-response modeled as `Mono`, you can place an overall timeout at the outermost pipeline and individual caps on each dependency call. `Mono.timeout(Duration)` emits `TimeoutException` if the Mono does not emit a result within the limit.
 
 ```java
 Mono<OrderView> loadOrder(
@@ -167,36 +167,36 @@ Mono<OrderView> loadOrder(
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `Mono.defer` đọc thời gian còn lại khi subscription bắt đầu, không phải lúc lắp ráp bean hoặc controller.
-- Order Service có cap riêng 180 ms nhưng không được vượt deadline còn lại.
-- Sau khi Order trả kết quả, Inventory được cấp budget mới dựa trên thời gian còn lại lúc đó, tối đa 250 ms.
-- `timeout(totalRemaining)` ở ngoài cùng bảo vệ toàn bộ chuỗi lời gọi.
-- Các lời gọi được đặt trong `defer` để việc tạo Publisher và khởi chạy request xảy ra khi pipeline được subscribe.
+- `Mono.defer` reads remaining time at subscription time, not during bean or controller assembly.
+- Order Service has a per-hop cap of 180 ms, but cannot exceed the remaining deadline.
+- After Order returns, Inventory receives a fresh budget computed from the time remaining at that moment, capped at 250 ms.
+- `timeout(totalRemaining)` at the outermost level protects the entire call chain.
+- Calls are wrapped in `defer` so Publisher creation and request initiation occur when the pipeline is subscribed.
 
-Trong code production, nên ánh xạ timeout của từng dependency và timeout tổng thành các loại lỗi có mã riêng để metric và API response phân biệt được tầng gây trễ. Không nên biến tất cả timeout thành một giá trị fallback có vẻ thành công nếu nghiệp vụ không cho phép.
+In production code, map per-dependency timeouts and overall timeouts to distinct error codes so metrics and API responses distinguish which tier caused the delay. Do not turn every timeout into a seemingly successful fallback value if business rules forbid it.
 
-Nếu service cần giữ thời gian cho bước serialize và trả response, hãy truyền một deadline nội bộ đã trừ `response reserve` vào `loadOrder`. Deadline client vẫn được giữ để theo dõi tổng thời gian end-to-end.
+If the service must retain time for serialization and writing the response, pass an internal deadline with `response reserve` already subtracted into `loadOrder`. The client deadline is still preserved to track end-to-end duration.
 
-## 7. Timeout của `Mono` và `Flux` không hoàn toàn giống nhau
+## 7. Timeouts on `Mono` and `Flux` Are Not Identical
 
-`Mono.timeout(Duration)` phù hợp với thao tác cần một kết quả hoặc hoàn tất trong một thời hạn. Với `Flux`, `timeout(Duration)` thường là giới hạn thời gian chờ giữa các tín hiệu: timer được áp dụng cho tín hiệu đầu tiên và được đặt lại khi có phần tử tiếp theo. Đây là **idle timeout**, không nhất thiết là thời hạn tổng của cả stream.
+`Mono.timeout(Duration)` suits operations expecting a single result or completion within a deadline. For `Flux`, `timeout(Duration)` typically limits the wait between signals: the timer applies to the first signal and resets whenever the next element arrives. This is an **idle timeout**, not necessarily the total lifetime limit of the entire stream.
 
-Ví dụ một SSE stream phát đều đặn có thể chạy hàng giờ mà không vi phạm `timeout(Duration.ofSeconds(30))`, miễn là không có khoảng im lặng nào vượt 30 giây. Nếu nghiệp vụ cần giới hạn tổng thời lượng stream, phải thiết kế một deadline tổng riêng. Nếu cần phát hiện stream bị treo, dùng idle timeout. Hai yêu cầu này không nên bị nhầm lẫn.
+For example, an SSE stream emitting steadily can run for hours without violating `timeout(Duration.ofSeconds(30))`, as long as no silent gap exceeds 30 seconds. If business rules require bounding total stream duration, design a separate overall deadline. If you need to detect a stalled stream, use an idle timeout. Do not confuse these two requirements.
 
-| Loại giới hạn | Câu hỏi | Ví dụ |
+| Limit Type | Question | Example |
 |---|---|---|
-| Request deadline | Toàn bộ request phải kết thúc trước khi nào? | API tra cứu hoàn tất trong 800 ms |
-| Per-hop timeout | Một dependency được phép mất tối đa bao lâu? | Inventory tối đa 250 ms |
-| Idle timeout | Bao lâu không có tín hiệu thì coi là bị treo? | SSE không có event trong 30 giây |
-| Total stream lifetime | Một stream được tồn tại tối đa bao lâu? | Subscription báo cáo tối đa 10 phút |
+| Request deadline | By when must the entire request finish? | Lookup API completes within 800 ms |
+| Per-hop timeout | How long may a single dependency take at most? | Inventory at most 250 ms |
+| Idle timeout | How long without signals is considered stalled? | SSE has no event for 30 seconds |
+| Total stream lifetime | What is the maximum lifetime of a stream? | Report subscription lasts at most 10 minutes |
 
-Với stream dài hạn, cần cân nhắc cả chính sách heartbeat, reconnect, cancellation và giới hạn tài nguyên. Không dùng một request-response deadline ngắn cho một subscription vốn được thiết kế để sống lâu.
+For long-lived streams, also account for heartbeat policies, reconnects, cancellation, and resource limits. Do not apply a short request-response deadline to a subscription designed to stay open long-term.
 
-## 8. Retry phải tiêu thụ cùng ngân sách
+## 8. Retries Must Consume the Same Budget
 
-Retry là một phần của thời gian request, bao gồm thời gian chờ backoff, thời gian thiết lập kết nối và thời gian thực thi lại. Không được cấp lại toàn bộ timeout ban đầu cho mỗi lần retry.
+Retries are part of request duration, including backoff wait time, connection establishment, and re-execution time. Never grant the full initial timeout anew for each retry attempt.
 
 ```java
 Mono<Inventory> inventory = Mono.defer(() -> {
@@ -220,13 +220,13 @@ Mono<Inventory> inventory = Mono.defer(() -> {
 });
 ```
 
-Ví dụ này minh họa giới hạn theo deadline và retry có backoff. `Mono.defer` nằm trước `retryWhen`, vì vậy mỗi lần retry đăng ký lại sẽ tính `attemptBudget` mới theo thời gian còn lại. Timeout tổng được tính một lần cho toàn chuỗi retry và bao gồm cả thời gian backoff. Đồng thời, phải bảo đảm thao tác có thể retry an toàn, ví dụ API đọc hoặc thao tác ghi có idempotency key.
+This example demonstrates deadline-bounded retries with backoff. `Mono.defer` sits before `retryWhen`, so each resubscription computes a fresh `attemptBudget` from the remaining time. The overall timeout is applied once across the entire retry chain and includes backoff durations. At the same time, ensure the operation is safe to retry—such as a read API or a write operation with an idempotency key.
 
-Nếu hết budget trong thời gian backoff, không nên bắt đầu attempt mới. Một deadline tổng bên ngoài pipeline sẽ hủy chuỗi khi hết hạn, nhưng việc kiểm tra remaining trước mỗi attempt giúp tránh khởi chạy công việc đã chắc chắn không còn đủ thời gian.
+If the budget runs out during backoff, a new attempt should not start. An outer overall deadline cancels the chain on expiration, while checking remaining time before each attempt avoids starting work guaranteed not to have enough time.
 
-## 9. Fan-out song song và ngân sách chung
+## 9. Parallel Fan-Out and Shared Budgets
 
-Một service có thể gọi nhiều dependency song song bằng `Mono.zip`. Các nhánh không được cấp một deadline mới độc lập; chúng cùng dùng deadline của request:
+A service can call multiple dependencies in parallel using `Mono.zip`. Branches must not be granted independent fresh deadlines; they share the request's deadline:
 
 ```java
 Mono<OrderSummary> summary = Mono.defer(() -> {
@@ -249,35 +249,35 @@ Mono<OrderSummary> summary = Mono.defer(() -> {
 });
 ```
 
-Hai nhánh chạy độc lập nên thời gian chờ thường gần với nhánh chậm nhất thay vì tổng hai nhánh. Tuy nhiên, cả hai vẫn tiêu thụ cùng deadline; nếu một nhánh chậm làm hết thời gian, kết quả toàn request không còn hữu ích và các nhánh còn lại cần được hủy theo khả năng của client.
+The two branches run independently, so waiting time is close to the slowest branch rather than the sum of both. However, both still consume the same deadline; if one slow branch exhausts the time budget, the overall request result is no longer useful and remaining branches should be canceled as supported by the client.
 
-Nếu một nhánh là tùy chọn và có thể fallback, hãy đặt fallback có chủ đích cho nhánh đó. Không nên để một dependency không thiết yếu kéo dài toàn request hoặc âm thầm tạo dữ liệu giả làm sai kết quả nghiệp vụ.
+If a branch is optional and supports fallback, configure an intentional fallback for that branch. Do not let a non-essential dependency stretch the entire request or silently fabricate dummy data that corrupts business results.
 
-## 10. Cancellation khi deadline hết hạn
+## 10. Cancellation When a Deadline Expires
 
-Khi `timeout` phát lỗi timeout, Reactor hủy subscription upstream. Cancellation truyền qua các toán tử và Publisher con theo hợp đồng reactive. Một HTTP client reactive thường có thể hủy request hoặc ngừng đọc response; driver database có thể hỗ trợ hủy query tùy implementation.
+When `timeout` emits a timeout error, Reactor cancels the upstream subscription. Cancellation propagates through operators and inner Publishers according to the reactive contract. A reactive HTTP client can typically abort the request or stop reading the response; database drivers may support query cancellation depending on implementation.
 
-Cancellation không bảo đảm mọi tác vụ bên dưới dừng tức thời:
+Cancellation does not guarantee all underlying work stops instantaneously:
 
-- Một callback CPU đang chạy không tự động bị ngắt ở mọi điểm.
-- Một thư viện blocking có thể tiếp tục chạy dù subscription đã bị hủy.
-- Một thao tác ghi đã được database commit không thể được hoàn tác chỉ vì client timeout sau đó.
-- Một dịch vụ ngoài có thể đã thực hiện side effect trước khi kết nối bị hủy.
+- An active CPU callback is not automatically interrupted at every instruction.
+- A blocking library may keep running even after subscription cancellation.
+- A database write already committed cannot be undone simply because the client later timed out.
+- An external service may have executed side effects before the connection was canceled.
 
-Do đó, deadline phải đi kèm timeout ở client phụ thuộc, giới hạn concurrency, transaction ngắn và idempotency cho thao tác ghi. Không dựa vào cancellation như cơ chế rollback phổ quát.
+Therefore, deadlines must pair with client timeouts, concurrency limits, short transactions, and idempotency for writes. Do not rely on cancellation as a universal rollback mechanism.
 
-Có thể quan sát nguyên nhân kết thúc bằng `doFinally`:
+You can observe termination causes with `doFinally`:
 
 ```java
 Mono<Result> result = operation
     .doFinally(signalType -> metrics.recordTermination(signalType));
 ```
 
-`SignalType` cho biết subscription kết thúc do complete, error hay cancel. Nếu cần phân biệt timeout với lỗi khác, hãy ghi nhận exception trước khi nó được chuyển thành fallback hoặc response nghiệp vụ.
+`SignalType` indicates whether the subscription terminated via complete, error, or cancel. To distinguish timeouts from other failures, record the exception before it is converted into a fallback or business response.
 
-## 11. Kiểm thử deadline bằng virtual time
+## 11. Testing Deadlines with Virtual Time
 
-Không cần chờ thời gian thật để kiểm thử timeout. `StepVerifier.withVirtualTime` cho phép tiến đồng hồ giả lập và xác nhận deadline.
+You do not need to wait in real time to test timeouts. `StepVerifier.withVirtualTime` lets you advance a virtual clock and verify deadlines.
 
 ```java
 StepVerifier.withVirtualTime(() ->
@@ -290,9 +290,9 @@ StepVerifier.withVirtualTime(() ->
     .verify();
 ```
 
-Publisher định thời được tạo bên trong supplier để virtual scheduler được cài trước khi pipeline được lắp ráp. Sau khi tiến đồng hồ 700 ms, thao tác chưa hoàn tất nên subscriber nhận `TimeoutException`.
+Timed Publishers are created inside the supplier so the virtual scheduler is installed before the pipeline is assembled. After advancing the clock by 700 ms, the operation has not finished, so the subscriber receives `TimeoutException`.
 
-Có thể kiểm thử sự khác biệt giữa timeout từng hop và deadline tổng:
+You can also test the difference between per-hop timeouts and an overall deadline:
 
 ```java
 StepVerifier.withVirtualTime(() ->
@@ -306,50 +306,50 @@ StepVerifier.withVirtualTime(() ->
     .verify();
 ```
 
-Hai bước mỗi bước mất 400 ms, nên từng bước có thể nằm trong cap 500 ms riêng, nhưng tổng 800 ms vượt deadline 700 ms. Publisher được tạo bên trong supplier của `withVirtualTime`, bảo đảm các nguồn định thời dùng virtual scheduler. Nên kiểm thử thêm trường hợp bước đầu tiêu thụ gần hết budget khiến bước sau không được khởi chạy.
+Each of the two steps takes 400 ms, so individually they would fit under a 500 ms per-hop cap, yet their 800 ms total exceeds the 700 ms overall deadline. Creating the Publisher inside `withVirtualTime`'s supplier ensures timed sources use the virtual scheduler. You should also test cases where the first step consumes nearly the entire budget, preventing the second step from launching.
 
-## 12. Quan sát và vận hành timeout budget
+## 12. Observing and Operating Timeout Budgets
 
-Chỉ đặt timeout mà không đo lường sẽ khó xác định tầng nào tiêu thụ ngân sách. Nên ghi nhận:
+Setting timeouts without measurement makes it hard to identify which tier is consuming the budget. Record:
 
-- Tổng thời gian end-to-end từ gateway đến response.
-- Thời gian tại từng service và từng dependency.
-- Budget còn lại khi request đến mỗi tầng.
-- Số lần timeout theo dependency và theo endpoint.
-- Số lần retry, thời gian backoff và kết quả sau retry.
-- Số request bị hủy, request tiếp tục chạy sau khi caller đã timeout và lỗi do pool/queue.
-- Phân vị latency như p50, p95 và p99 thay vì chỉ dùng trung bình.
+- Total end-to-end duration from gateway to response.
+- Time spent in each service and each dependency.
+- Remaining budget when a request arrives at each tier.
+- Timeout counts per dependency and per endpoint.
+- Retry counts, backoff duration, and post-retry outcomes.
+- Canceled requests, requests continuing after the caller timed out, and pool/queue errors.
+- Latency percentiles such as p50, p95, and p99 instead of averages alone.
 
-Trace phân tán nên mang trace ID và deadline/budget metadata để có thể so sánh thời gian giữa các span. Tránh log dữ liệu nhạy cảm hoặc header xác thực khi ghi metadata request.
+Distributed traces should carry trace IDs and deadline/budget metadata so durations across spans can be compared. Avoid logging sensitive data or authorization headers when recording request metadata.
 
-Khi phân tích p99, cần kiểm tra cả thời gian chờ connection pool, thread/worker queue, DNS, TLS handshake, retry và serialization. Một dependency có thời gian xử lý database 20 ms vẫn có thể tiêu thụ 200 ms nếu request chờ connection pool hoặc queue trước đó.
+When analyzing p99, check connection pool wait time, thread/worker queues, DNS, TLS handshakes, retries, and serialization. A dependency with 20 ms database execution can still consume 200 ms if requests wait in connection pools or queues beforehand.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Mỗi tầng bắt đầu lại timeout ban đầu | Tổng thời gian vượt deadline client | Truyền deadline và tính remaining ở mỗi hop |
-| Dùng `System.currentTimeMillis()` để đo thời gian nội bộ | Thay đổi đồng hồ hệ thống có thể làm sai phép đo elapsed time | Dùng `System.nanoTime()` trong từng process |
-| Truyền trực tiếp giá trị `nanoTime` sang process khác | Mốc monotonic không có ý nghĩa chung giữa máy | Truyền deadline chuẩn hóa hoặc remaining budget theo hợp đồng |
-| Không giữ thời gian cho response | Dependency hoàn tất sát deadline, service không kịp trả kết quả | Trừ response reserve khỏi deadline nội bộ |
-| Retry với timeout mới đầy đủ | Retry storm và request chạy quá hạn | Mọi attempt và backoff dùng cùng deadline tổng |
-| Nhầm `Flux.timeout` với total stream lifetime | Stream hoạt động lâu vẫn không timeout nếu liên tục có tín hiệu | Phân biệt idle timeout và total lifetime |
-| Nghĩ cancel luôn dừng side effect | Công việc blocking hoặc thao tác đã commit vẫn có thể tiếp tục | Dùng API hỗ trợ cancellation và idempotency |
-| Chỉ đo latency tổng | Không biết tầng nào tiêu thụ budget | Ghi span/metric theo từng hop và remaining budget |
+| Each tier restarts the full initial timeout | Total duration exceeds client deadline | Propagate deadline and compute remaining time at each hop |
+| Using `System.currentTimeMillis()` for internal timing | System clock adjustments skew elapsed time measurements | Use `System.nanoTime()` within each process |
+| Passing raw `nanoTime` across processes | Monotonic origins are not shared across machines | Propagate standardized deadlines or remaining budgets per contract |
+| Leaving no reserve for writing the response | Dependency finishes right at the deadline and the service fails to respond in time | Subtract response reserve from internal deadline |
+| Retrying with a fresh full timeout | Retry storms and requests running past expiration | Share the overall deadline across all attempts and backoffs |
+| Confusing `Flux.timeout` with total stream lifetime | Long-running streams never time out if signals keep arriving | Distinguish idle timeout from total lifetime |
+| Assuming cancel always stops side effects | Blocking work or committed operations may continue | Use cancellation-aware APIs and idempotency |
+| Measuring only total latency | Cannot tell which tier consumes the budget | Record per-hop spans/metrics and remaining budgets |
 
-## 14. Quy trình thiết kế timeout budget
+## 14. Timeout Budget Design Process
 
-Khi thiết kế một chuỗi lời gọi nhiều tầng, hãy thực hiện:
+When designing a multi-tier call chain, follow these steps:
 
-1. **Xác định deadline client** từ yêu cầu trải nghiệm hoặc hợp đồng API.
-2. **Giữ response reserve** cho xử lý cuối, serialize và ghi response.
-3. **Thiết lập deadline nội bộ** ngắn hơn deadline client theo phần dự phòng đã đo.
-4. **Truyền deadline qua từng hop** bằng hợp đồng tin cậy; mỗi tầng clamp vào giới hạn local và tính remaining.
-5. **Đặt per-hop cap** không vượt quá thời gian còn lại.
-6. **Dùng một deadline cho các nhánh song song** thay vì cấp lại budget riêng.
-7. **Tính retry và backoff vào tổng thời gian**; không bắt đầu attempt khi không còn đủ budget.
-8. **Phân biệt timeout, idle timeout và total stream lifetime** theo loại Publisher.
-9. **Kiểm tra cancellation và side effect** ở HTTP client, driver, database và service ngoài.
-10. **Đo p95/p99 và remaining budget** để điều chỉnh phân bổ theo tải thực tế.
+1. **Determine the client deadline** from user-experience requirements or the API contract.
+2. **Reserve response time** for final processing, serialization, and response writing.
+3. **Establish an internal deadline** shorter than the client deadline by the measured reserve.
+4. **Propagate the deadline across hops** via a trusted contract; each tier clamps to local caps and computes remaining time.
+5. **Set per-hop caps** that do not exceed remaining time.
+6. **Share a single deadline across parallel branches** instead of issuing separate budgets.
+7. **Include retries and backoff in total time**; do not start an attempt when remaining budget is insufficient.
+8. **Distinguish request timeouts, idle timeouts, and total stream lifetimes** by Publisher type.
+9. **Verify cancellation and side effects** across HTTP clients, drivers, databases, and external services.
+10. **Measure p95/p99 and remaining budgets** to tune allocations under real traffic.
 
-Ngân sách thời gian chờ giúp các tầng phối hợp quanh một deadline chung. Trong Reactor, `Mono.timeout` và các toán tử liên quan cung cấp cơ chế giới hạn thời gian ở từng đoạn pipeline; `Mono.defer` giúp tính budget tại thời điểm subscription; cancellation giúp dừng các nhánh còn hoạt động khi request hết hạn. Khi deadline được truyền đúng qua service, retry tiêu thụ cùng ngân sách và thời gian response được dự phòng, hệ thống tránh lãng phí tài nguyên cho những request đã quá hạn và giữ latency end-to-end dễ dự đoán hơn.
+Timeout budgets align all tiers around a shared deadline. In Reactor, `Mono.timeout` and related operators bound execution across pipeline segments; `Mono.defer` computes budgets at subscription time; cancellation halts still-running branches when a request expires. When deadlines propagate properly across services, retries share the same budget, and response time is reserved, the system avoids wasting resources on expired requests and keeps end-to-end latency more predictable.

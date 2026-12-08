@@ -1,48 +1,48 @@
-# RENAME, RENAMENX và COPY trong thiết kế khóa Redis
+# RENAME, RENAMENX, and COPY in Redis Key Design
 
-Redis lưu dữ liệu dưới dạng khóa–giá trị. Khi triển khai phiên bản mới, chuyển tên khóa, tạo bản sao để so sánh hoặc tổ chức lại namespace, cần chọn đúng thao tác để tránh xóa nhầm dữ liệu, làm sai TTL hoặc thay đổi ngoài ý muốn mà các Java client đang sử dụng.
+Redis stores data as key–value pairs. When deploying a new version, migrating key names, creating copies for comparison, or reorganizing namespaces, choosing the right operation prevents accidental data deletion, corrupted TTLs, or unintended side effects for Java clients.
 
-Bài thuộc chương **Thiết kế khóa** của module Redis, tập trung vào **RENAME**, **RENAMENX** và **COPY**. Ba lệnh này dùng được với nhiều kiểu dữ liệu Redis như String, Hash, List, Set, Sorted Set và Streams; chúng thao tác trên **tên khóa và đối tượng lưu trữ**, không chuyển đổi kiểu dữ liệu hay định dạng giá trị.
+This lesson belongs to the **Key Design** chapter of the Redis module and focuses on **RENAME**, **RENAMENX**, and **COPY**. These three commands work across multiple Redis data types such as String, Hash, List, Set, Sorted Set, and Streams; they operate on **key names and stored objects**, without converting data types or value formats.
 
-## 1. So sánh nhanh ba lệnh
+## 1. Quick Comparison of the Three Commands
 
-| Đặc điểm | RENAME | RENAMENX | COPY |
+| Feature | RENAME | RENAMENX | COPY |
 | --- | --- | --- | --- |
-| Cú pháp | **RENAME source destination** | **RENAMENX source destination** | **COPY source destination [DB db] [REPLACE]** |
-| Mục đích | Chuyển sang tên mới | Chuyển nếu tên mới chưa tồn tại | Nhân bản sang tên mới |
-| Nguồn sau khi thành công | Biến mất | Biến mất | Vẫn tồn tại |
-| Nếu đích đã tồn tại | Ghi đè | Trả 0, không thay đổi | Trả 0; thêm REPLACE mới ghi đè |
-| Nếu nguồn không tồn tại | Lỗi **ERR no such key** | Lỗi **ERR no such key** | Trả 0 |
-| Giá trị trả về khi thành công | **OK** | **1** | **1** |
-| TTL của đích mới | Theo nguồn | Theo nguồn | Sao chép thời điểm hết hạn của nguồn |
-| Phạm vi database | Trong DB hiện tại | Trong DB hiện tại | Có thể chỉ định DB đích trên standalone |
-| Phiên bản | Từ các phiên bản Redis rất sớm | Từ các phiên bản Redis rất sớm | Redis 6.2 trở lên |
+| Syntax | **RENAME source destination** | **RENAMENX source destination** | **COPY source destination [DB db] [REPLACE]** |
+| Purpose | Move to a new name | Move if the new name does not yet exist | Duplicate to a new name |
+| Source after success | Disappears | Disappears | Remains intact |
+| If destination already exists | Overwrites | Returns 0, no change | Returns 0; add REPLACE to overwrite |
+| If source does not exist | Error **ERR no such key** | Error **ERR no such key** | Returns 0 |
+| Return value on success | **OK** | **1** | **1** |
+| New destination TTL | Inherited from source | Inherited from source | Copies source's expiration time |
+| Database scope | Within current DB | Within current DB | Can specify destination DB on standalone |
+| Version | From very early Redis versions | From very early Redis versions | Redis 6.2 and later |
 
-Trong bảng, **source** và **destination** là hai **tên khóa**. Lệnh **RENAME cart:42 cart:42:old** sẽ đổi tên khóa, không thay nội dung các trường trong Hash.
+In the table, **source** and **destination** are two **key names**. Calling **RENAME cart:42 cart:42:old** renames the key without changing the fields inside the Hash.
 
 ~~~mermaid
 flowchart TD
-    A["Cần thao tác với khóa?"] --> B{"Có cần giữ khóa nguồn?"}
-    B -->|Có| C["COPY"]
-    C --> D{"Đích đã tồn tại?"}
-    D -->|Có, cho phép ghi đè| E["COPY ... REPLACE"]
-    D -->|Không muốn ghi đè| F["COPY mặc định"]
-    B -->|Không| G{"Cho phép ghi đè khóa đích?"}
-    G -->|Có| H["RENAME"]
-    G -->|Không| I["RENAMENX"]
+    A["Need a key operation?"] --> B{"Keep the source key?"}
+    B -->|Yes| C["COPY"]
+    C --> D{"Destination exists?"}
+    D -->|Yes, overwrite allowed| E["COPY ... REPLACE"]
+    D -->|Do not overwrite| F["Default COPY"]
+    B -->|No| G{"Allow overwriting destination?"}
+    G -->|Yes| H["RENAME"]
+    G -->|No| I["RENAMENX"]
 ~~~
 
-**Lưu ý:** các lệnh thao tác ở Redis server, không tự đồng bộ các phiên bản key khác nhau cho ứng dụng. Sau khi đổi tên, thành phần vẫn ghi tên cũ có thể tạo lại khóa cũ.
+**Note:** these commands run on the Redis server and do not automatically synchronize different key versions across the application. After renaming, any component still writing to the old name can recreate the old key.
 
-## 2. RENAME: đổi tên và thay thế khóa đích
+## 2. RENAME: Rename and Replace the Destination Key
 
-### 2.1. Cú pháp và ví dụ
+### 2.1. Syntax and Example
 
 ~~~redis
 RENAME source destination
 ~~~
 
-Khi nguồn tồn tại, Redis đổi tên và trả **OK**. Nếu đích đã có dữ liệu, Redis thay **toàn bộ** đối tượng của đích bằng đối tượng nguồn. Khóa nguồn không còn ở tên ban đầu.
+When the source exists, Redis renames it and returns **OK**. If the destination already holds data, Redis replaces **the entire** destination object with the source object. The source key no longer exists under its original name.
 
 ~~~bash
 redis-cli SET lab:rename:from "version-2"
@@ -58,9 +58,9 @@ redis-cli EXISTS lab:rename:from
 # (integer) 0
 ~~~
 
-Không có bước ghép dữ liệu giữa nguồn và đích. Nếu nguồn là Hash còn đích là String, sau RENAME thì đích là Hash. Nếu nguồn là Sorted Set thì đích vẫn là Sorted Set, giữ nguyên các member và score.
+There is no merge step between source and destination. If source is a Hash and destination is a String, after RENAME the destination is a Hash. If source is a Sorted Set, destination becomes that Sorted Set with all members and scores preserved.
 
-### 2.2. Trường hợp nguồn không tồn tại
+### 2.2. When Source Does Not Exist
 
 ~~~bash
 redis-cli DEL lab:rename:missing
@@ -68,36 +68,36 @@ redis-cli RENAME lab:rename:missing lab:rename:other
 # (error) ERR no such key
 ~~~
 
-Khóa nguồn có thể không tồn tại vì chưa từng được tạo, đã bị xóa hoặc đã hết thời gian sống (TTL). Trước khi điều tra, xem lại tên key, database đang SELECT và khả năng một worker khác đã di chuyển khóa đó.
+The source key may not exist because it was never created, was deleted, or its TTL expired. Before investigating further, verify the key name, the currently SELECTed database, and whether another worker already moved the key.
 
-Nếu hai tên nguồn và đích giống nhau thì thao tác không có ích cho việc đổi schema khóa. Không nên dựa vào trường hợp này; một số phiên bản Redis rất cũ xử lý khác nhau.
+If source and destination are identical, the operation is useless for schema/key changes. Do not rely on this edge case; very old Redis versions handled it differently.
 
-### 2.3. Nguy cơ ghi đè
+### 2.3. Overwrite Risk
 
-Giả sử:
+Suppose:
 
 ~~~text
-orders:42:current -> Hash đơn hàng hiện tại
-orders:42:backup  -> Hash bản lưu cần đối soát
+orders:42:current -> Current order Hash
+orders:42:backup  -> Backup Hash kept for reconciliation
 ~~~
 
-Lệnh:
+The command:
 
 ~~~redis
 RENAME orders:42:current orders:42:backup
 ~~~
 
-sẽ **phá dữ liệu backup trước đó** nếu cả hai khóa tồn tại. Chạy RENAME chỉ khi nghiệp vụ thực sự cho phép thay thế đích. Việc thực thi một lệnh có tính nguyên tử không có nghĩa là thao tác có thể hoàn tác tự động.
+will **destroy the previous backup data** if both keys exist. Run RENAME only when business rules genuinely permit replacing the destination. Atomic execution of a command does not mean the operation can be automatically undone.
 
-## 3. RENAMENX: đổi tên có điều kiện
+## 3. RENAMENX: Conditional Rename
 
-### 3.1. Cú pháp và phản hồi
+### 3.1. Syntax and Response
 
 ~~~redis
 RENAMENX source destination
 ~~~
 
-**NX** là “nếu đích chưa tồn tại”. Nếu nguồn tồn tại và đích trống, Redis đổi tên, trả **1**. Nếu đích tồn tại, Redis giữ nguyên cả hai tên, trả **0**. Nếu nguồn không tồn tại, Redis báo lỗi.
+**NX** means "if destination does not exist." If source exists and destination is absent, Redis renames it and returns **1**. If destination exists, Redis leaves both keys untouched and returns **0**. If source does not exist, Redis returns an error.
 
 ~~~bash
 redis-cli SET lab:nx:draft draft-content
@@ -112,7 +112,7 @@ redis-cli GET lab:nx:final
 # "published-content"
 ~~~
 
-Sau khi chủ động xóa đích trong **môi trường thử nghiệm**:
+After explicitly deleting the destination in a **test environment**:
 
 ~~~bash
 redis-cli DEL lab:nx:final
@@ -125,32 +125,32 @@ redis-cli GET lab:nx:final
 # "draft-content"
 ~~~
 
-### 3.2. Vì sao không kiểm tra EXISTS rồi RENAME?
+### 3.2. Why Not Check EXISTS and Then RENAME?
 
 ~~~text
 Client A: EXISTS article:final -> 0
 Client B: SET article:final "Published by B"
 Client A: RENAME article:draft article:final
-          -> dữ liệu B bị ghi đè
+          -> B's data is overwritten
 ~~~
 
-Có một khoảng thời gian giữa **EXISTS** và **RENAME** mà client khác có thể tạo khóa đích. **RENAMENX** kết hợp điều kiện và việc chuyển tên trong một lệnh nguyên tử phía Redis nên không tạo khoảng hở này.
+There is a gap between **EXISTS** and **RENAME** during which another client can create the destination key. **RENAMENX** combines the existence check and rename into one atomic Redis command, eliminating this gap.
 
-Đây là lựa chọn phù hợp cho **đưa bản nháp thành bản chính thức**, **di chuyển tên cache nếu chưa có kết quả mới**, hoặc **giành quyền đặt một tên đích duy nhất**. Tuy vậy, nếu đích đã tồn tại, trả 0 chỉ mô tả trạng thái xung đột; ứng dụng vẫn phải quyết định giữ đích, kiểm tra version, retry có kiểm soát hay báo lỗi.
+It is a suitable choice for **promoting a draft to published**, **moving a cache key only if no fresh result exists yet**, or **claiming a unique destination name**. Still, when destination already exists, returning 0 only signals a conflict; the application must still decide whether to keep the destination, check versions, perform a controlled retry, or report an error.
 
-### 3.3. Không nhầm với SET NX
+### 3.3. Do Not Confuse with SET NX
 
-**SET key value NX** chỉ thiết lập một giá trị String khi key chưa tồn tại. **RENAMENX** di chuyển **toàn bộ một khóa sẵn có**, kể cả các kiểu Hash, List hoặc Sorted Set, với điều kiện đích chưa tồn tại. Chúng có quy tắc điều kiện tương tự nhưng tác dụng khác nhau.
+**SET key value NX** only sets a String value when the key does not exist. **RENAMENX** moves **an entire existing key**, including Hash, List, or Sorted Set types, provided the destination does not exist. They share similar conditional semantics but perform different actions.
 
-## 4. COPY: sao chép mà vẫn giữ nguyên nguồn
+## 4. COPY: Duplicate While Preserving the Source
 
-### 4.1. Cú pháp
+### 4.1. Syntax
 
 ~~~redis
 COPY source destination [DB destination-db] [REPLACE]
 ~~~
 
-Từ Redis 6.2, **COPY** tạo một khóa mới mang bản sao của giá trị nguồn. Nếu thành công, trả **1**, nguồn vẫn tồn tại. Nếu không thể copy, chẳng hạn đích đã tồn tại mà không có **REPLACE**, hoặc nguồn không tồn tại, trả **0**.
+Available since Redis 6.2, **COPY** creates a new key holding a duplicate of the source value. On success it returns **1**, and the source remains intact. If copying cannot proceed—for example, destination already exists without **REPLACE**, or source does not exist—it returns **0**.
 
 ~~~bash
 redis-cli SET lab:copy:original "active"
@@ -168,9 +168,9 @@ redis-cli GET lab:copy:original
 # "active"
 ~~~
 
-Nguồn và đích là hai khóa **độc lập sau khi sao chép**. COPY không thiết lập alias, không tự cập nhật khóa đích khi nguồn thay đổi.
+Source and destination are **independent keys after copying**. COPY does not create an alias and does not automatically update the destination when the source changes.
 
-### 4.2. COPY với Hash và kiểu dữ liệu phức hợp
+### 4.2. COPY with Hash and Compound Data Types
 
 ~~~bash
 redis-cli HSET lab:copy:product name "Keyboard" stock 8
@@ -186,16 +186,16 @@ redis-cli HGET lab:copy:product stock
 # "8"
 ~~~
 
-Thay đổi stock trong Hash bản sao không ảnh hưởng Hash nguồn. Quy tắc này cũng áp dụng cho việc sửa member của Set hay score của Sorted Set sau khi copy. Một bản sao chỉ mô tả dữ liệu ở **thời điểm lệnh COPY được thực hiện**.
+Modifying `stock` in the copied Hash does not affect the source Hash. The same rule applies to changing Set members or Sorted Set scores after copying. A copy reflects data only at **the moment COPY executed**.
 
-### 4.3. REPLACE cho phép ghi đè
+### 4.3. REPLACE Allows Overwriting
 
 ~~~bash
 redis-cli SET lab:copy:source "new"
 redis-cli SET lab:copy:destination "old"
 
 redis-cli COPY lab:copy:source lab:copy:destination
-# (integer) 0; nguồn và đích giữ nguyên
+# (integer) 0; source and destination unchanged
 
 redis-cli COPY lab:copy:source lab:copy:destination REPLACE
 # (integer) 1
@@ -206,11 +206,11 @@ redis-cli GET lab:copy:destination
 # "new"
 ~~~
 
-**REPLACE** làm COPY thay toàn bộ giá trị và TTL của đích. Nguồn vẫn tồn tại, khác với RENAME.
+**REPLACE** causes COPY to replace both the destination's value and its TTL. The source stays intact, unlike RENAME.
 
-### 4.4. COPY qua database logic khác
+### 4.4. COPY to Another Logical Database
 
-Trong Redis standalone với nhiều database logic:
+In standalone Redis with multiple logical databases:
 
 ~~~bash
 redis-cli -n 0 SET lab:config:source ready
@@ -221,21 +221,21 @@ redis-cli -n 1 GET lab:config:backup
 # "ready"
 ~~~
 
-**DB 1** chỉ là database logic 1 **trên cùng Redis server**. Tham số này không chỉ định máy chủ từ xa và không chuyển dữ liệu giữa các cụm Redis. Redis Cluster chỉ sử dụng database 0 nên không áp dụng ví dụ DB 1 trong Cluster.
+**DB 1** refers only to logical database 1 **on the same Redis server**. This parameter does not target a remote server and does not move data across Redis clusters. Redis Cluster uses only database 0, so the DB 1 example does not apply in Cluster.
 
-## 5. TTL được xử lý thế nào?
+## 5. How Is TTL Handled?
 
-**TTL** quy định thời gian còn lại trước khi Redis cho khóa hết hạn. Một lỗi thường gặp khi đổi tên key cache là vô tình thay TTL của đích.
+**TTL** defines the remaining time before Redis expires a key. A common mistake when renaming cache keys is unintentionally altering the destination's TTL.
 
-| Tình huống | TTL sau thao tác |
+| Scenario | TTL After Operation |
 | --- | --- |
-| **RENAME** thành công | TTL nguồn được chuyển theo khóa sang đích; TTL cũ của đích bị loại bỏ. |
-| **RENAMENX** trả 1 | TTL nguồn chuyển theo khóa sang đích. |
-| **RENAMENX** trả 0 | TTL của cả hai khóa vẫn như trước. |
-| **COPY** trả 1 | Đích nhận thời điểm hết hạn của nguồn tại lúc sao chép. |
-| **COPY ... REPLACE** trả 1 | TTL cũ của đích bị thay bằng thời điểm hết hạn của nguồn. |
+| **RENAME** succeeds | Source's TTL moves with the key to destination; destination's old TTL is discarded. |
+| **RENAMENX** returns 1 | Source's TTL moves with the key to destination. |
+| **RENAMENX** returns 0 | Both keys retain their existing TTLs. |
+| **COPY** returns 1 | Destination receives source's expiration time as of the copy. |
+| **COPY ... REPLACE** returns 1 | Destination's old TTL is replaced by source's expiration time. |
 
-### 5.1. RENAME không khởi động lại TTL
+### 5.1. RENAME Does Not Restart TTL
 
 ~~~bash
 redis-cli SET lab:ttl:from token-value EX 300
@@ -243,12 +243,12 @@ redis-cli SET lab:ttl:to old-value EX 10
 redis-cli RENAME lab:ttl:from lab:ttl:to
 
 redis-cli TTL lab:ttl:to
-# xấp xỉ 300 giây, giảm theo thời gian
+# approximately 300 seconds, counting down over time
 ~~~
 
-Nguồn có TTL 300 giây nên đích nhận hạn hết hạn từ nguồn; TTL 10 giây cũ của đích không còn. Nếu nguồn không có TTL, đích sau RENAME cũng không có TTL, kể cả khi đích cũ từng có TTL.
+Because source had a 300-second TTL, destination inherits source's expiration; destination's old 10-second TTL is gone. If source had no TTL, destination after RENAME also has no TTL, even if destination previously had one.
 
-### 5.2. COPY sao chép thời điểm hết hạn
+### 5.2. COPY Copies the Expiration Timestamp
 
 ~~~bash
 redis-cli SET lab:ttl:otp 123456 EX 120
@@ -256,67 +256,67 @@ redis-cli COPY lab:ttl:otp lab:ttl:otp-copy
 
 redis-cli PTTL lab:ttl:otp
 redis-cli PTTL lab:ttl:otp-copy
-# Hai kết quả gần nhau; khác biệt do thời điểm gọi từng lệnh.
+# Two close values; slight difference due to when each command was called.
 ~~~
 
-COPY **không cấp lại một chu kỳ 120 giây mới** nếu nguồn đã tồn tại một khoảng thời gian trước khi copy. Cả hai khóa kế thừa cùng thời điểm hết hạn tại lúc thao tác.
+COPY **does not grant a fresh 120-second window** if the source already existed for some time before copying. Both keys inherit the same expiration timestamp as of the operation.
 
-**TTL key** trả số giây còn lại; **PTTL key** trả mili giây. Kết quả **-1** nghĩa là khóa tồn tại nhưng không có TTL, còn **-2** nghĩa là khóa không tồn tại.
+**TTL key** returns remaining seconds; **PTTL key** returns milliseconds. A result of **-1** means the key exists without a TTL, and **-2** means the key does not exist.
 
-### 5.3. Đặt TTL riêng cho bản sao
+### 5.3. Setting a Separate TTL for the Copy
 
-Nếu cần bản sao sống lâu hơn hoặc ngắn hơn nguồn, có thể gọi **EXPIRE** sau COPY:
+If the copy needs a longer or shorter lifetime than the source, you can call **EXPIRE** after COPY:
 
 ~~~bash
 redis-cli COPY lab:ttl:otp lab:ttl:archive REPLACE
 redis-cli EXPIRE lab:ttl:archive 3600
 ~~~
 
-Đây là **hai lệnh riêng biệt**. Nếu client khác có thể đọc/sửa khóa đích giữa chúng, hãy thiết kế giao dịch hoặc script phù hợp. Không tự kéo dài TTL của session, OTP hoặc dữ liệu nhạy cảm chỉ vì muốn tạo bản lưu: thời gian lưu phải dựa trên chính sách nghiệp vụ.
+These are **two separate commands**. If another client can read or modify the destination key between them, design an appropriate transaction or script. Do not arbitrarily extend the TTL of sessions, OTPs, or sensitive data merely to keep an archive: retention durations must follow business policy.
 
-## 6. Nguyên tử và các tình huống đồng thời
+## 6. Atomicity and Concurrency Scenarios
 
-Mỗi lệnh **RENAME**, **RENAMENX** hoặc **COPY** là một thao tác nguyên tử trên Redis node. Một client khác không quan sát được nửa đầu của thao tác RENAME, hoặc một Hash mới chỉ được COPY một phần.
+Each **RENAME**, **RENAMENX**, or **COPY** command is a single atomic operation on a Redis node. Another client cannot observe a half-completed RENAME or a partially copied Hash.
 
-Tuy nhiên, **chuỗi nhiều lệnh không tự trở thành giao dịch**.
+However, **a sequence of multiple commands does not automatically become a transaction**.
 
 ~~~text
-T0: Worker A kiểm tra old-key tồn tại.
-T1: Worker B ghi lại old-key.
-T2: Worker A đổi tên old-key -> new-key.
-T3: Worker B vẫn tiếp tục ghi old-key.
-T4: Redis có cả old-key mới và new-key được di chuyển.
+T0: Worker A checks that old-key exists.
+T1: Worker B writes to old-key again.
+T2: Worker A renames old-key -> new-key.
+T3: Worker B keeps writing to old-key.
+T4: Redis now has both a newly written old-key and the migrated new-key.
 ~~~
 
-Việc đổi tên là nguyên tử, nhưng **ứng dụng vẫn sử dụng tên cũ có thể tạo lại tên đó**. Đây là vấn đề cutover, cần phối hợp reader/writer giữa các phiên bản ứng dụng.
+The rename itself is atomic, but **application instances still using the old name can recreate it**. This is a cutover issue requiring reader/writer coordination across application versions.
 
-### 6.1. Những bảo đảm có và không có
+### 6.1. What Is and Is Not Guaranteed
 
-- **RENAME** đảm bảo chuyển khóa trong một thao tác, nhưng ghi đè đích nếu đích đã tồn tại.
-- **RENAMENX** đảm bảo kiểm tra đích trống và đổi tên trong cùng một thao tác.
-- **COPY** đảm bảo bản sao được tạo trong cùng một thao tác, nhưng các lần cập nhật nguồn sau đó không truyền sang đích.
-- Redis không biến chuỗi **COPY → EXPIRE → DEL** thành giao dịch chỉ vì ba lệnh được gửi liên tiếp.
-- Một thao tác atomic ở Redis primary không đồng nghĩa dữ liệu đã bền vững trên toàn bộ replica hoặc storage.
+- **RENAME** guarantees moving the key in one operation, but overwrites the destination if it already exists.
+- **RENAMENX** guarantees checking that destination is empty and renaming in one operation.
+- **COPY** guarantees creating the duplicate in one operation, but subsequent updates to source do not propagate to destination.
+- Redis does not turn **COPY → EXPIRE → DEL** into a transaction just because the three commands are sent back-to-back.
+- An atomic operation on a Redis primary does not mean the data is already durable across all replicas or storage.
 
-Nếu cần kiểm tra nhiều điều kiện rồi thao tác nhiều khóa, có thể cân nhắc **WATCH với MULTI/EXEC** hoặc **Lua scripting**, tuân thủ quy tắc hash slot khi dùng Cluster. Không dùng các cơ chế phức tạp này thay RENAMENX nếu bài toán chỉ là đổi tên khi đích chưa tồn tại.
+If you need to evaluate multiple conditions and mutate multiple keys, consider **WATCH with MULTI/EXEC** or **Lua scripting**, respecting hash slot rules in Cluster. Do not replace RENAMENX with those heavier mechanisms if the requirement is simply renaming when destination is absent.
 
-### 6.2. Race condition khi dọn khóa cũ
+### 6.2. Race Conditions When Cleaning Up Old Keys
 
-Sau **RENAME old-key new-key**, tên **old-key** đã biến mất. Không cần gọi thêm **DEL old-key** để “dọn cho chắc”. Nếu ứng dụng khác đã tạo lại old-key trong lúc này, một lệnh DEL thiếu điều kiện có thể xóa dữ liệu mới.
+After **RENAME old-key new-key**, **old-key** is already gone. There is no need to call **DEL old-key** afterward "just to be safe." If another application instance recreated old-key in the meantime, an unconditional DEL could delete fresh data.
 
-Tương tự, **COPY** không tự đặt khóa nguồn thành chỉ đọc. Trong lúc migration, hai tên có thể được cập nhật theo hai luồng khác nhau. Cần quy định rõ nguồn dữ liệu đáng tin cậy và thời điểm kết thúc giai đoạn song song.
+Similarly, **COPY** does not automatically make the source key read-only. During migration, both names may be updated by different flows. Define clearly which source is authoritative and when the dual-running period ends.
 
-## 7. Redis Cluster và hash slot
+## 7. Redis Cluster and Hash Slots
 
-Trong Redis Cluster, các lệnh thao tác đồng thời với hai khóa như RENAME, RENAMENX và COPY thường yêu cầu **nguồn và đích có cùng hash slot**. Chỉ việc cùng nằm trên một Redis node không đủ nếu chúng thuộc hai slot khác nhau.
+In Redis Cluster, commands operating on two keys simultaneously—such as RENAME, RENAMENX, and COPY—typically require **source and destination to share the same hash slot**. Simply residing on the same Redis node is insufficient if they belong to two different slots.
 
-Các tên sau **không đảm bảo** cùng slot:
+The following names are **not guaranteed** to share a slot:
 
 ~~~redis
 RENAME cart:42:v1 cart:42:v2
 ~~~
 
-Để tạo nhóm khóa cùng slot, dùng Redis hash tag:
+To place a group of keys in the same slot, use a Redis hash tag:
 
 ~~~redis
 RENAME cart:{42}:v1 cart:{42}:v2
@@ -324,43 +324,43 @@ RENAMENX draft:{42}:profile final:{42}:profile
 COPY cart:{42}:v2 cart:{42}:backup
 ~~~
 
-Redis tính slot dựa trên phần trong dấu ngoặc nhọn theo quy tắc hash tag. Trong ba ví dụ trên, hai khóa trong mỗi lệnh đều chứa **{42}** nên cùng slot.
+Redis computes the slot from the substring inside the curly braces according to hash tag rules. In all three examples above, both keys in each command contain **{42}**, so they map to the same slot.
 
 ~~~mermaid
 flowchart LR
-    A["cart:{42}:v1"] --> S["Hash slot của {42}"]
+    A["cart:{42}:v1"] --> S["Hash slot for {42}"]
     B["cart:{42}:v2"] --> S
     C["cart:{42}:backup"] --> S
-    D["cart:{43}:v1"] --> T["Hash slot của {43}"]
+    D["cart:{43}:v1"] --> T["Hash slot for {43}"]
 ~~~
 
-**Không gắn cùng một hash tag như {global} cho toàn bộ khóa** chỉ để các lệnh đổi tên hoạt động. Điều đó có thể khiến toàn bộ tải dồn về một slot/shard và làm Redis Cluster mất khả năng chia đều dữ liệu. Nên nhóm theo thực thể có quan hệ thật sự: đơn hàng, người dùng, giỏ hàng hoặc tenant.
+**Do not apply a single hash tag like {global} to every key** just to make rename commands work. That can funnel all load onto a single slot/shard and defeat Redis Cluster's ability to distribute data evenly. Group only by truly related entities: order, user, shopping cart, or tenant.
 
-Nếu cần di chuyển giữa các slot/nodes hoặc giữa hai cluster khác nhau, phải dùng quy trình migration thích hợp. **COPY ... DB 1** không phải giải pháp chuyển sang cluster khác và Redis Cluster không hỗ trợ các database logic ngoài 0.
+If you need to move data across slots/nodes or between two different clusters, use an appropriate migration workflow. **COPY ... DB 1** is not a way to move data to another cluster, and Redis Cluster does not support logical databases other than 0.
 
-## 8. Hiệu năng, bộ nhớ và rủi ro vận hành
+## 8. Performance, Memory, and Operational Risks
 
-**RENAME** và **RENAMENX** có độ phức tạp điển hình O(1) đối với việc đổi tên. Tuy nhiên, khi RENAME **ghi đè một khóa đích rất lớn**, chi phí giải phóng đối tượng đích cũ có thể gây ra độ trễ đáng kể. Cần thử nghiệm trên dữ liệu tương đương production.
+**RENAME** and **RENAMENX** typically have O(1) complexity for the rename itself. However, when RENAME **overwrites a very large destination key**, freeing the old destination object can cause significant latency. Test with production-like data sizes.
 
-**COPY** phải tạo bản sao giá trị. Độ phức tạp phụ thuộc loại dữ liệu và số phần tử: với nhiều cấu trúc lồng nhau, có thể là O(N) theo số phần tử; đối với String, phần sao chép có ngữ nghĩa độ phức tạp khác. Đối tượng nguồn và đích cùng tồn tại nên dùng thêm bộ nhớ. Đặt số lượng snapshot và kích thước giá trị trong ngân sách RAM, quan sát **used_memory**, **maxmemory**, chính sách eviction và latency thực tế.
+**COPY** must duplicate the value. Complexity depends on data type and element count: for many nested structures it can be O(N) in the number of elements; for Strings, copying has different complexity characteristics. Both source and destination objects coexist, consuming additional memory. Keep snapshot counts and value sizes within your RAM budget while watching **used_memory**, **maxmemory**, eviction policy, and observed latency.
 
-Bảng cân nhắc:
+Risk and mitigation table:
 
-| Tác vụ | Rủi ro quan trọng | Cách kiểm soát |
+| Operation | Key Risk | How to Control |
 | --- | --- | --- |
-| RENAME một key lớn vào tên đích đang có cấu trúc lớn | Ghi đè mất dữ liệu; giải phóng dữ liệu đích có thể gây chậm | Xác nhận quy tắc ghi đè; thử trên staging; theo dõi latency. |
-| RENAMENX trong nhiều worker | Một worker thắng, các worker khác gặp xung đột | Phải kiểm tra phản hồi 1/0, báo hoặc xử lý xung đột. |
-| COPY hàng loạt Hash/Sorted Set lớn | Tăng RAM và CPU, có thể ảnh hưởng cache và eviction | Chia giai đoạn, hạn chế tốc độ và đo tài nguyên. |
-| COPY một key sắp hết TTL | Bản sao cũng sớm hết hạn | Đánh giá TTL và có thể đặt TTL bản sao theo chính sách. |
-| RENAME khi các pod cũ còn ghi vào tên cũ | Key cũ được tạo lại, dữ liệu phân nhánh | Thống nhất cutover reader/writer và quan sát namespace cũ. |
+| RENAME a large key over a destination holding a large structure | Overwrites and loses data; freeing old destination can stall | Confirm overwrite rules; test on staging; monitor latency. |
+| RENAMENX across multiple workers | One worker wins; others hit conflicts | Must inspect 1/0 return value and handle or report conflicts. |
+| Bulk COPY of large Hashes/Sorted Sets | Spikes RAM and CPU; can trigger cache pressure and evictions | Stage in batches, rate-limit, and measure resources. |
+| COPY a key near TTL expiration | The copy also expires soon | Inspect TTL and adjust the copy's TTL per policy if appropriate. |
+| RENAME while old pods still write to the old name | Old key is recreated; data diverges | Coordinate reader/writer cutover and monitor the legacy namespace. |
 
-**COPY không phải backup độc lập.** Nó tạo khóa mới trong cùng Redis deployment, không bảo vệ đầy đủ khỏi xóa nhầm, sự cố node, dữ liệu bị mất khi failover hoặc lỗi chính hệ thống Redis. Muốn khôi phục sau thảm họa cần có chiến lược persistence, snapshot, replication và restore được kiểm thử.
+**COPY is not an independent backup.** It creates a new key within the same Redis deployment and does not fully protect against accidental deletion, node crashes, data loss on failover, or failures of the Redis system itself. Disaster recovery requires tested persistence, snapshots, replication, and restore procedures.
 
-## 9. Dùng trong ứng dụng Java
+## 9. Using These Commands in Java Applications
 
-Trong hệ thống Java sử dụng Lettuce, Jedis hoặc Spring Data Redis, cần dựa vào kết quả trả về của lệnh để phân biệt **thành công**, **xung đột do đích đã tồn tại**, **nguồn không tồn tại** và **lỗi mạng/timeout**.
+In Java systems using Lettuce, Jedis, or Spring Data Redis, rely on command return values to distinguish **success**, **conflict because destination exists**, **missing source**, and **network/timeout errors**.
 
-Ví dụ với Lettuce sync API:
+Example with Lettuce sync API:
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -379,7 +379,7 @@ public final class RenameIfAbsentExample {
                 String source = "cache:{42}:profile:v1";
                 String destination = "cache:{42}:profile:v2";
 
-                // Lệnh điều kiện: chỉ di chuyển nếu đích chưa có.
+                // Conditional command: move only if destination does not exist.
                 Boolean moved = redis.renamenx(source, destination);
 
                 if (Boolean.TRUE.equals(moved)) {
@@ -395,37 +395,37 @@ public final class RenameIfAbsentExample {
 }
 ~~~
 
-Ví dụ giả sử **source** đã có từ trước. Nếu source không có, Redis sẽ báo lỗi lệnh và client có thể ném ngoại lệ, **không** trả false chỉ để diễn đạt việc nguồn thiếu.
+This example assumes **source** already exists. If source is absent, Redis returns a command error and the client may throw an exception rather than returning `false` to indicate a missing source.
 
-Để thao tác trên Redis Cluster thực tế, cần dùng cluster-aware client phù hợp; cách khởi tạo trong ví dụ là cho Redis standalone. Khi dùng COPY từ Java, kiểm tra phiên bản Redis tối thiểu **6.2** và API của phiên bản thư viện tương ứng trước khi áp dụng lựa chọn **REPLACE**.
+For real Redis Cluster deployments, use an appropriate cluster-aware client; the initialization above targets standalone Redis. When calling COPY from Java, verify Redis version **6.2+** and your client library's API before using the **REPLACE** option.
 
-### Timeout và retry
+### Timeouts and Retries
 
-Một Java client có thể gửi RENAME/RENAMENX/COPY rồi gặp **command timeout** do mạng chậm. Timeout ở phía client **không chứng minh Redis chưa thực hiện thao tác**.
+A Java client can send RENAME/RENAMENX/COPY and encounter a **command timeout** due to network slowness. A client-side timeout **does not prove Redis failed to execute the operation**.
 
-Nếu tự động gửi lại RENAME, nguồn có thể đã biến mất. Nếu gửi lại COPY, đích có thể đã được tạo; mặc định COPY lần sau trả 0, còn COPY REPLACE lần sau có thể ghi đè dữ liệu mới của client khác. Đối với migration quan trọng:
+If you blindly retry RENAME, the source may already be gone. If you retry COPY, the destination may already exist; default COPY will return 0 on retry, while COPY REPLACE on retry could overwrite newer data written by another client. For critical migrations:
 
-1. Gắn **operation ID** hoặc version vào kế hoạch chuyển đổi.
-2. Quan sát trạng thái nguồn/đích, kiểu và metadata cần thiết.
-3. Chỉ retry khi biết tác dụng phụ của việc lặp lại.
-4. Thiết kế chiến lược đối soát khi kết quả trả về không chắc chắn.
+1. Attach an **operation ID** or version to the migration plan.
+2. Inspect source/destination state, types, and relevant metadata.
+3. Retry only when you understand the side effects of repetition.
+4. Design a reconciliation strategy when command outcomes are uncertain.
 
-## 10. Quy trình đổi namespace có kiểm soát
+## 10. Controlled Namespace Migration Workflow
 
-Giả sử hệ thống có khóa **cache:v1:product:42** và muốn chuyển sang **cache:v2:product:42**:
+Suppose the system has **cache:v1:product:42** and wants to move to **cache:v2:product:42**:
 
-1. **Xác định quy tắc**: dữ liệu v1 có còn được sửa không? v2 có thể đã tồn tại chưa? TTL có phải giữ như cũ không?
-2. **Chuẩn bị ứng dụng**: chọn thời điểm reader/writer chuyển sang v2; có cần đọc dự phòng v1 trong giai đoạn tương thích không?
-3. **Chọn lệnh**: dùng **COPY** nếu cần giữ v1 để kiểm chứng; dùng **RENAMENX** nếu không được phép ghi đè v2; dùng **RENAME** khi đã chấp thuận thay v2.
-4. **Làm việc theo đợt**: tránh copy hoặc đổi tên lượng khóa lớn cùng lúc trên Redis production.
-5. **Theo dõi**: kiểm tra EXISTS, TTL, tỷ lệ đọc cache v1/v2, ghi lỗi và xung đột.
-6. **Ngừng ghi v1 trước khi dọn**: bảo đảm ứng dụng cũ không tái tạo khóa v1, rồi xử lý khóa dư theo quy trình.
+1. **Define the rules:** can v1 data still be modified? Could v2 already exist? Must TTL be preserved?
+2. **Prepare the application:** pick when readers/writers switch to v2; decide whether fallback reads from v1 are needed during compatibility.
+3. **Choose the command:** use **COPY** if v1 must stay for verification; use **RENAMENX** if overwriting v2 is forbidden; use **RENAME** once replacing v2 is approved.
+4. **Execute in batches:** avoid copying or renaming massive key counts all at once on production Redis.
+5. **Monitor:** track EXISTS, TTL, v1/v2 cache read ratios, write errors, and conflicts.
+6. **Stop v1 writes before cleanup:** verify old instances cannot recreate v1 keys, then remove leftover keys via your cleanup workflow.
 
-Với Redis Cluster, thiết kế **hash tag ngay từ đầu** nếu những khóa dự kiến sẽ cần RENAME/COPY cùng nhau. Trường hợp hai namespace khác slot cần lộ trình chuyển dữ liệu riêng thay vì chỉ chạy lệnh trực tiếp.
+For Redis Cluster, design **hash tags from the beginning** if keys are expected to need RENAME/COPY together. When two namespaces live in different slots, plan a separate data-transfer path rather than relying on direct single-command moves.
 
-## 11. Chẩn đoán thường gặp
+## 11. Common Diagnostics
 
-Các lệnh quan sát cơ bản:
+Basic observation commands:
 
 ~~~bash
 redis-cli EXISTS lab:source
@@ -440,27 +440,27 @@ redis-cli INFO memory
 redis-cli SLOWLOG GET 10
 ~~~
 
-**EXISTS key1 key2** trả tổng số khóa tồn tại trong các tham số, không trả trạng thái riêng của từng key. Để phân biệt chính xác, nên hỏi từng key.
+**EXISTS key1 key2** returns the total count of existing keys among the arguments, not per-key statuses. Query each key individually to distinguish them accurately.
 
-| Hiện tượng | Cách hiểu và kiểm tra |
+| Symptom | Interpretation and What to Check |
 | --- | --- |
-| **ERR no such key** khi RENAME/RENAMENX | Nguồn không có; kiểm tra TTL, database, namespace và writer khác. |
-| **RENAMENX** trả 0 | Đích đã tồn tại; giữ nguyên nguồn, đích và xử lý xung đột. |
-| **COPY** trả 0 | Có thể nguồn thiếu hoặc đích đã tồn tại và không cho REPLACE. |
-| **ERR unknown command 'COPY'** | Kiểm tra Redis version, chính sách lệnh và lệnh có bị vô hiệu hóa hay không. |
-| **CROSSSLOT** | Nguồn và đích thuộc hai hash slot khác nhau trong Redis Cluster. |
-| COPY thành công nhưng bản sao hết TTL nhanh | COPY kế thừa thời điểm hết hạn của nguồn. |
-| RAM tăng mạnh khi COPY | Nguồn và bản sao cùng chiếm bộ nhớ. |
-| Tên khóa cũ xuất hiện trở lại sau RENAME | Một ứng dụng vẫn ghi theo tên cũ. |
-| Timeout sau lệnh nhưng dữ liệu đã đổi | Phản hồi có thể bị trễ hoặc mất; cần đối soát, tránh retry mù. |
+| **ERR no such key** on RENAME/RENAMENX | Source is absent; check TTL, database, namespace, and other writers. |
+| **RENAMENX** returns 0 | Destination already exists; both keys are kept and conflict must be handled. |
+| **COPY** returns 0 | Either source is missing or destination exists without REPLACE. |
+| **ERR unknown command 'COPY'** | Check Redis version, command policies, and whether the command is disabled. |
+| **CROSSSLOT** | Source and destination belong to different hash slots in Redis Cluster. |
+| COPY succeeds but copy expires quickly | COPY inherits source's expiration timestamp. |
+| RAM spikes during COPY | Both source and copy occupy memory simultaneously. |
+| Old key name reappears after RENAME | Some application component is still writing to the old name. |
+| Client timeout yet data changed | Response was delayed or lost; reconcile state instead of blind retries. |
 
-Khi cần tìm nhiều khóa cùng prefix để làm migration, dùng **SCAN** có phân trang trên dữ liệu lớn. Không dùng **KEYS prefix*** một cách tùy tiện ở production vì có thể làm Redis bị chặn trong lúc liệt kê quá nhiều khóa.
+When finding many keys sharing a prefix for migration, use paginated **SCAN** on large datasets. Do not run **KEYS prefix*** casually in production because listing too many keys can block Redis.
 
-## 12. Bài thực hành tổng hợp
+## 12. Comprehensive Practice Lab
 
-Chỉ thực hiện trên Redis local hoặc staging. Dùng prefix **lab:** cho toàn bộ key.
+Run only on local or staging Redis. Use the **lab:** prefix for all keys.
 
-**Bài 1 — Quan sát RENAME và TTL**
+**Exercise 1 — Observing RENAME and TTL**
 
 ~~~bash
 redis-cli SET lab:r:old alpha EX 180
@@ -471,9 +471,9 @@ redis-cli TTL lab:r:new
 redis-cli EXISTS lab:r:old
 ~~~
 
-Kỳ vọng: tên cũ không còn; đích mang **alpha** và thời gian hết hạn của nguồn (xấp xỉ 180 giây), không giữ TTL 10 giây của đích cũ.
+Expected: old name is gone; destination holds **alpha** and source's expiration (~180 seconds), not the destination's old 10-second TTL.
 
-**Bài 2 — Quan sát RENAMENX và xung đột**
+**Exercise 2 — Observing RENAMENX and Conflicts**
 
 ~~~bash
 redis-cli SET lab:n:draft draft
@@ -485,9 +485,9 @@ redis-cli GET lab:n:draft
 redis-cli GET lab:n:final
 ~~~
 
-Kỳ vọng: hai khóa giữ nguyên. Nếu tự xóa đích trong môi trường thực hành rồi chạy lại lệnh, kết quả chuyển thành 1 khi nguồn vẫn còn.
+Expected: both keys remain unchanged. If you delete the destination in your lab environment and rerun the command, the result becomes 1 while source still exists.
 
-**Bài 3 — Quan sát COPY REPLACE**
+**Exercise 3 — Observing COPY REPLACE**
 
 ~~~bash
 redis-cli SET lab:c:source payload EX 120
@@ -505,25 +505,25 @@ redis-cli PTTL lab:c:source
 redis-cli PTTL lab:c:target
 ~~~
 
-Kỳ vọng: hai khóa cùng mang **payload**, nguồn còn tồn tại, TTL của đích xấp xỉ TTL nguồn.
+Expected: both keys hold **payload**, source still exists, and destination's TTL is close to source's TTL.
 
-**Bài 4 — Quy tắc Cluster**
+**Exercise 4 — Cluster Rules**
 
-Phân tích vì sao **RENAMENX draft:{42} live:{42}** dùng cùng slot, trong khi **RENAMENX draft:{42} live:{43}** thường không cùng slot. Nêu rủi ro nếu toàn bộ khóa đều dùng hash tag **{global}**.
+Analyze why **RENAMENX draft:{42} live:{42}** uses the same slot, whereas **RENAMENX draft:{42} live:{43}** usually does not. State the risk if every key uses the hash tag **{global}**.
 
-**Bài 5 — Thiết kế migration cho 30 pod Java**
+**Exercise 5 — Designing a Migration for 30 Java Pods**
 
-Giả sử 30 pod đang đọc/ghi **cache:v1:product:42**; nhóm mới muốn dùng **cache:v2:product:42**. Viết phương án chuyển đổi reader/writer, quyết định lệnh khi đích đã tồn tại, chính sách TTL, kết quả khi timeout, thời điểm được xóa v1 và các metric cần giám sát.
+Suppose 30 pods read/write **cache:v1:product:42**; the team wants to move to **cache:v2:product:42**. Write a plan covering reader/writer cutover, command choice when destination exists, TTL policy, timeout handling, when v1 can be deleted, and metrics to monitor.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Sau RENAME, giá trị và TTL cũ của destination còn được giữ lại không?
-2. Vì sao **EXISTS** rồi **RENAME** không tương đương **RENAMENX**?
-3. COPY trả 0 có chắc chắn nghĩa là đích đã tồn tại không?
-4. COPY một key gần hết TTL có làm key mới được cấp lại toàn bộ TTL không?
-5. Vì sao một Hash đã COPY không tự cập nhật theo Hash nguồn?
-6. Tại sao hai key có cùng prefix trong Cluster chưa chắc được RENAME cho nhau?
-7. Nếu Java client timeout sau khi RENAMENX đã gửi đi, có thể khẳng định thao tác thất bại không?
-8. Khi nào cần COPY thay vì RENAME để hỗ trợ song song hai phiên bản ứng dụng?
+1. After RENAME, are the destination's old value and TTL preserved?
+2. Why is **EXISTS** followed by **RENAME** not equivalent to **RENAMENX**?
+3. Does COPY returning 0 always mean the destination already exists?
+4. Does copying a key close to expiration reset its full TTL on the new key?
+5. Why does a copied Hash not automatically stay in sync with the source Hash?
+6. Why might two keys with the same prefix in Cluster still fail to RENAME onto each other?
+7. If a Java client times out after sending RENAMENX, can you conclude the operation failed?
+8. When should COPY be chosen over RENAME to support two application versions side by side?
 
-**Điểm cần nhớ:** **RENAME** di chuyển và cho phép ghi đè; **RENAMENX** di chuyển khi đích chưa tồn tại; **COPY** tạo bản sao và giữ nguồn. Cả ba đều cần được đặt vào thiết kế namespace, TTL, cấu trúc dữ liệu, đồng thời và phân phối slot thực tế của Redis trước khi dùng để thay đổi dữ liệu đang phục vụ ứng dụng.
+**Key takeaway:** **RENAME** moves and allows overwriting; **RENAMENX** moves only if destination does not exist; **COPY** creates a duplicate while keeping the source. All three must fit into your Redis namespace design, TTL policy, data structures, concurrency model, and actual slot distribution before being used to alter live application data.

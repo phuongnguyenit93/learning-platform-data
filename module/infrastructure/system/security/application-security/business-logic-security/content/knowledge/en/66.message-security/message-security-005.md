@@ -1,69 +1,69 @@
-# Thông điệp trùng lặp (Message duplication)
+# Message duplication
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Message Security**, thông điệp trùng lặp là tình huống một nội dung hoặc một ý định nghiệp vụ được đưa đến consumer nhiều lần. Nguyên nhân có thể là retry hợp lệ, mất phản hồi, lỗi tiến trình, thao tác replay hoặc hành vi cố ý nhằm tạo thêm quyền lợi và tác động.
+In the **Message Security** chapter, message duplication occurs when the same content or business intent is delivered to a consumer multiple times. Causes may include legitimate retries, lost responses, process crashes, replay operations, or deliberate actions aimed at obtaining additional entitlements and effects.
 
-Vấn đề bảo mật logic nghiệp vụ xuất hiện khi mỗi lần nhận message lại tạo một tác động mới: cộng điểm nhiều lần, hoàn tiền nhiều lần, cấp thêm hạn mức, trừ tồn kho hoặc gửi lệnh chi trả lặp.
+The business logic security issue arises when each receipt of a message produces a new effect: crediting points multiple times, refunding multiple times, granting extra quota, deducting inventory, or issuing duplicate payout commands.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt giao message trùng, phát lại và nhiều message cùng biểu diễn một tác động nghiệp vụ.
-- Chọn định danh và phạm vi chống trùng phù hợp với tenant, producer và loại hành động.
-- Phối hợp inbox, unique constraint, transaction và kiểm tra trạng thái để giữ bất biến.
-- Xử lý tranh chấp giữa consumer, mất ack, lỗi trước/sau commit và kết quả bên ngoài chưa rõ.
-- Kiểm thử hành vi đổi message ID, sửa payload, đầu độc khóa và phát lại sau khi dữ liệu chống trùng hết hạn.
+- Distinguish duplicate message delivery, replay, and multiple messages representing a single business effect.
+- Choose deduplication identifiers and scopes aligned with the tenant, producer, and action type.
+- Combine inbox, unique constraints, transactions, and state checks to preserve invariants.
+- Handle consumer contention, lost acks, pre/post-commit failures, and unknown external outcomes.
+- Test changing message IDs, modifying payloads, key poisoning, and replaying after deduplication data expires.
 
-Tên bảng, trạng thái và thuật toán xử lý trong bài là thiết kế minh họa. Cần xác định khóa nghiệp vụ và chính sách retry theo hành vi thực tế của hệ thống.
+Table names, states, and processing algorithms in this lesson are illustrative designs. Business keys and retry policies must be determined based on the actual behavior of the system.
 
-## 2. Vì sao message có thể đến nhiều lần?
+## 2. Why can a message arrive multiple times?
 
-Một hệ thống không cần bị tấn công vẫn có thể phát sinh message trùng:
+A system does not need to be under attack to generate duplicate messages:
 
-1. Producer gửi message nhưng không nhận được xác nhận từ broker, nên gửi lại.
-2. Consumer commit dữ liệu rồi dừng trước khi ack; broker giao lại.
-3. Consumer xử lý chậm, mất kết nối hoặc bị thay thế bởi instance khác.
-4. Outbox publisher gửi xong nhưng không kịp ghi trạng thái đã chuyển.
-5. Người vận hành phát lại dữ liệu từ dead-letter queue hoặc chạy lại một batch.
-6. Một nguồn sự kiện tạo hai message ID cho cùng một sự kiện nghiệp vụ.
+1. A producer sends a message without receiving confirmation from the broker, so it resends.
+2. A consumer commits data and then crashes before acking; the broker redelivers.
+3. A consumer processes slowly, loses connection, or is replaced by another instance.
+4. An outbox publisher finishes sending but fails to record the sent status in time.
+5. An operator replays data from a dead-letter queue or re-runs a batch.
+6. An event source creates two message IDs for the same business event.
 
-RabbitMQ mô tả tình huống producer phải gửi lại khi chưa nhận xác nhận và việc consumer có thể nhận lại message. Consumer cần được thiết kế để chịu được việc giao trùng. [RabbitMQ Reliability Guide](https://www.rabbitmq.com/docs/reliability).
+RabbitMQ describes scenarios where a producer must resend when confirmation is not received and consumers may receive messages again. Consumers must be designed to tolerate duplicate deliveries. [RabbitMQ Reliability Guide](https://www.rabbitmq.com/docs/reliability).
 
-Kẻ tấn công có thể tận dụng những đường retry hợp lệ thay vì phá giao thức: gửi lại webhook, đổi message ID, tạo nhiều yêu cầu đồng thời hoặc yêu cầu replay bằng công cụ quản trị.
+An attacker can exploit legitimate retry paths instead of breaking the protocol: re-sending webhooks, changing message IDs, issuing multiple concurrent requests, or requesting replays via administrative tools.
 
-Mục tiêu bảo vệ là giữ đúng số lần tác động được nghiệp vụ cho phép, kể cả khi việc vận chuyển và xử lý có nhiều lần thử.
+The security objective is to maintain the exact number of effects allowed by business rules, even when transport and processing involve multiple attempts.
 
-## 3. Những dạng trùng lặp cần phân biệt
+## 3. Forms of duplication to distinguish
 
-| Dạng | Ví dụ | Chỉ kiểm tra message ID có đủ không? |
+| Form | Example | Is checking only the message ID sufficient? |
 | --- | --- | --- |
-| Giao lại cùng message | Broker giao lại `MSG-82` sau khi consumer mất ack. | Có thể nhận diện delivery này nếu định danh được giữ ổn định. |
-| Publish lại với ID mới | `MSG-82` và `MSG-93` đều thông báo cùng đơn hàng đã thanh toán. | Không. |
-| Hai producer biểu diễn cùng tác động | Một webhook và một job đối soát cùng đề nghị cộng điểm cho một đơn. | Không. |
-| Replay sau thời gian dài | Message cũ được phát lại sau khi inbox đã dọn. | Không nếu không còn hàng rào nghiệp vụ khác. |
-| Cùng ID nhưng khác nội dung | `MSG-82` lần đầu ghi 100 điểm, lần sau ghi 1000 điểm. | Phải phát hiện xung đột, không chỉ coi là duplicate bình thường. |
-| Nội dung giống nhưng là hai việc hợp lệ | Hai đơn hàng độc lập cùng được cộng 100 điểm. | Không được gộp chỉ vì payload hoặc số điểm giống nhau. |
+| Redelivery of the same message | Broker redelivers `MSG-82` after consumer loses ack. | Can identify this delivery if the identifier is kept stable. |
+| Republish with a new ID | `MSG-82` and `MSG-93` both report that the same order was paid. | No. |
+| Two producers representing the same effect | A webhook and a reconciliation job both propose awarding points for one order. | No. |
+| Replay after a long time | Old message is replayed after the inbox has been purged. | No, unless another business guardrail remains. |
+| Same ID with different content | `MSG-82` first records 100 points, next records 1000 points. | Must detect the conflict, not merely treat it as a normal duplicate. |
+| Same content representing two valid actions | Two independent orders both earn 100 points. | Must not merge merely because payload or point values look identical. |
 
-**Replay** thường nói đến việc đưa lại thông điệp cũ vào hệ thống. **Duplication** mô tả việc một thông điệp hoặc ý định xuất hiện nhiều lần. Replay có thể tạo duplication; duplication cũng có thể xảy ra do lỗi vận chuyển mà không có ý định tấn công.
+**Replay** typically refers to re-injecting old messages back into the system. **Duplication** describes a message or intent appearing multiple times. Replay can cause duplication; duplication can also happen due to transport faults with no malicious intent.
 
-### Idempotency là tính chất của tác động
+### Idempotency is a property of the effect
 
-Một handler có tính idempotent theo một khóa nghiệp vụ khi xử lý lại cùng hành động không làm thay đổi thêm trạng thái nghiệp vụ đã hoàn tất:
+A handler is idempotent with respect to a business key when processing the same action again does not further change the completed business state:
 
 ```text
 businessState(process(process(S, M), M))
     = businessState(process(S, M))
 ```
 
-Ở đây, log lần thử hoặc metric có thể tăng. Điều cần giữ là không cộng thêm điểm, trừ thêm tiền hoặc tạo thêm quyền lợi chỉ vì cùng hành động được xử lý lại.
+Here, attempt logs or metrics may increase. What must be preserved is not awarding extra points, deducting extra money, or creating extra entitlements simply because the same action was processed again.
 
-“Ghi cùng một giá trị” đôi khi có vẻ idempotent, nhưng các tác động đi kèm vẫn có thể lặp. Ví dụ cập nhật `status=PAID` lần hai rồi lại phát một lệnh cộng điểm mới vẫn vi phạm bất biến.
+"Writing the same value" can sometimes look idempotent, yet accompanying side effects may still repeat. For example, updating `status=PAID` a second time and then emitting a new point-awarding command still violates the invariant.
 
-## 4. Tình huống xuyên suốt: cộng điểm thưởng cho đơn hàng
+## 4. End-to-end scenario: awarding loyalty points for an order
 
-Giả sử chương trình `LOYALTY-17` của tenant `T-17` cho phép cộng điểm mua hàng một lần cho mỗi đơn đủ điều kiện. Đơn `ORDER-771` thuộc thành viên `MEMBER-9` được cộng 100 điểm theo bản quy tắc đã xác định.
+Suppose tenant `T-17`'s program `LOYALTY-17` awards purchase points once per eligible order. Order `ORDER-771` belonging to member `MEMBER-9` earns 100 points according to the defined ruleset.
 
-Sự kiện vận chuyển có thể là:
+The transported event may look like:
 
 ```json
 {
@@ -77,73 +77,73 @@ Sự kiện vận chuyển có thể là:
 }
 ```
 
-Producer có thể gửi lại nguyên message hoặc gửi `MSG-93` cùng trỏ tới `ORDER-771`. Consumer phải nhận ra quyền lợi vẫn là một lần cộng điểm mua hàng cho cùng đơn trong cùng chương trình.
+The producer might resend the exact same message or send `MSG-93` also pointing to `ORDER-771`. The consumer must recognize that the entitlement remains one purchase-point award for the same order in the same program.
 
-Các bất biến của ví dụ:
+Invariants of the example:
 
-- Cùng tenant, chương trình và đơn hàng chỉ có một operation `ORDER_EARN`.
-- Thành viên nhận điểm được lấy từ dữ liệu đơn/quyền lợi chuẩn, không từ người nhận tự khai trong message.
-- Điểm được tính từ snapshot quy tắc nghiệp vụ đáng tin cậy; không tin trường `points` do nguồn không có thẩm quyền gửi thêm.
-- Sổ điểm, số dư, trạng thái xử lý, audit và sự kiện đầu ra cùng commit khi nằm trong cùng cơ sở dữ liệu.
-- Hoàn tác hoặc điều chỉnh điểm là operation riêng có liên kết, không xóa dấu vết cộng điểm để cho phép message cũ chạy lại.
+- At most one `ORDER_EARN` operation per tenant, program, and order.
+- The receiving member is taken from authoritative order/entitlement data, not from a self-declared recipient in the message.
+- Points are calculated from a trusted business-rule snapshot; do not trust an additional `points` field sent by an unauthoritative source.
+- Point ledger, balance, processing state, audit, and outbound events commit together when in the same database.
+- Reversing or adjusting points is a separate linked operation, not deleting the earn record to allow an old message to run again.
 
-Khóa tác động minh họa:
+Illustrative effect key:
 
 ```text
 tenantId + programId + orderId + benefitType=ORDER_EARN
 ```
 
-Không thêm số lần thử, message ID hay phiên bản triển khai consumer vào khóa này. Đổi các giá trị vận hành đó không tạo ra quyền lợi mua hàng mới.
+Do not include attempt count, message ID, or consumer deployment version in this key. Changing those operational values does not create a new purchase entitlement.
 
-Trong ví dụ, việc nâng phiên bản quy tắc cũng không tự cho phép cộng lại cho đơn cũ. Nếu nghiệp vụ có một đợt thưởng bổ sung hợp lệ, phải có loại/quyền lợi riêng được định danh và cho phép rõ ràng.
+In the example, upgrading the rule version does not automatically permit re-awarding old orders either. If the business runs a valid supplementary bonus campaign, it must have a distinct, explicitly identified and authorized benefit type.
 
-## 5. Thiết kế định danh và phạm vi chống trùng
+## 5. Designing deduplication identifiers and scopes
 
-### 5.1. Ba lớp định danh
+### 5.1. Three layers of identifiers
 
-| Lớp | Định danh | Vai trò |
+| Layer | Identifier | Role |
 | --- | --- | --- |
-| Vận chuyển | `messageId`, `producerNamespace` | Nhận diện một thông điệp của một nguồn. |
-| Xử lý | `consumerName` | Nhận diện handler hoặc mục đích xử lý độc lập. |
-| Nghiệp vụ | Đơn hàng, chương trình, loại quyền lợi | Bảo vệ số lần tác động được cho phép. |
+| Transport | `messageId`, `producerNamespace` | Identifies one message from one source. |
+| Processing | `consumerName` | Identifies an independent handler or processing purpose. |
+| Business | Order, program, benefit type | Protects the permitted number of effects. |
 
-Inbox có thể dùng khóa:
+The inbox can use the key:
 
 ```text
 (consumerName, producerNamespace, verifiedTenantId, messageId)
 ```
 
-Điều cần lưu ý:
+Points to note:
 
-- `producerNamespace` phải gắn với nguồn đã xác thực, không chỉ là chuỗi `producer` trong body.
-- Tenant phải được xác minh bằng quan hệ nguồn và đối tượng; không để người gửi tùy ý chọn namespace của tenant khác.
-- `consumerName` nên ổn định qua các lần triển khai cùng chức năng. Đổi phiên bản phần mềm không phải lý do mặc định để xử lý lại mọi quyền lợi cũ.
-- Hai consumer có mục đích độc lập, chẳng hạn lưu projection và cộng điểm, cần namespace riêng. Một consumer xử lý xong không được làm consumer khác mất sự kiện hợp lệ.
+- `producerNamespace` must be tied to the authenticated source, not just a `producer` string in the body.
+- Tenant must be verified via source and object relationships; never let senders arbitrarily choose another tenant's namespace.
+- `consumerName` should remain stable across deployments of the same function. Upgrading software versions is not a default reason to reprocess all old entitlements.
+- Two consumers with independent purposes, such as updating a projection and awarding points, need separate namespaces. One consumer finishing must not cause another consumer to drop a valid event.
 
-### 5.2. Khóa nghiệp vụ không do người gửi toàn quyền quyết định
+### 5.2. Business keys must not be solely controlled by the sender
 
-Nếu caller có thể chọn một khóa mới mỗi lần yêu cầu, cơ chế chống trùng theo khóa đó không ngăn được họ tạo nhiều tác động cho cùng đơn. Backend phải suy ra khóa tác động từ đối tượng và loại quyền lợi được phép.
+If callers can pick a fresh key on every request, deduplication by that key cannot prevent them from creating multiple effects for the same order. The backend must derive the effect key from the target object and allowed benefit type.
 
-Ngược lại, nếu khóa quá rộng, chẳng hạn chỉ là `memberId`, một lần cộng điểm có thể chặn mọi đơn hợp lệ tiếp theo của thành viên đó.
+Conversely, if the key is too broad—such as `memberId` alone—one point award could block all subsequent valid orders for that member.
 
-Một khóa tốt cần phân biệt đúng các hành động hợp lệ, đồng thời gom những lần thử của cùng hành động về một tác động.
+A good key properly distinguishes legitimate distinct actions while collapsing retries of the same action onto a single effect.
 
-### 5.3. Ràng buộc khóa với nội dung
+### 5.3. Binding keys to content
 
-Inbox nên lưu fingerprint của nội dung có ý nghĩa: schema, loại sự kiện, tenant, đối tượng và dữ liệu bất biến liên quan. Khi cùng khóa inbox xuất hiện lần nữa:
+The inbox should store a fingerprint of meaningful content: schema, event type, tenant, target object, and relevant immutable data. When the same inbox key appears again:
 
-- Nội dung tương đương: xử lý như giao lại.
-- Nội dung khác: xử lý như xung đột toàn vẹn; không ghi đè dữ liệu cũ hoặc trả thành công như thể không có vấn đề.
+- Equivalent content: handle as redelivery.
+- Different content: handle as an integrity conflict; never overwrite old data or return success as if nothing were wrong.
 
-Fingerprint cần dựa trên biểu diễn chuẩn hóa rõ ràng hoặc byte bất biến theo hợp đồng. Không để khác khoảng trắng JSON làm một sự kiện có ý nghĩa giống nhau trở thành sự kiện khác, cũng không bỏ sót trường ảnh hưởng quyền hoặc tác động.
+The fingerprint must rely on a deterministic canonical representation or immutable contract bytes. Do not let JSON whitespace differences make semantically identical events look different, nor omit fields affecting authorization or effects.
 
-Các metadata có thể thay đổi mỗi lần giao, như số lần thử hoặc thời điểm chuyển, cần được tách khỏi nội dung nghiệp vụ bất biến. Hash không tự chứng minh nguồn gửi; vẫn cần cơ chế kiểm chứng nguồn và tính toàn vẹn phù hợp.
+Metadata that can change per delivery, such as attempt count or delivery timestamp, must be excluded from immutable business content. Hashing does not by itself prove the sender; appropriate source and integrity verification are still required.
 
-## 6. Consumer inbox và hàng rào ở sổ nghiệp vụ
+## 6. Consumer inbox and guardrails at the business ledger
 
-Inbox lưu kết quả xử lý từng message đối với một consumer. Nó giúp nhận diện giao lại cùng message, nhưng vẫn cần unique constraint ở tác động nghiệp vụ để xử lý trường hợp đổi message ID.
+The inbox stores each message's processing result for a consumer. It identifies redeliveries of the same message, yet a unique constraint on the business effect is still needed to handle changing message IDs.
 
-Schema tối giản theo cú pháp PostgreSQL:
+Minimal schema in PostgreSQL syntax:
 
 ```sql
 CREATE TABLE consumer_inbox (
@@ -177,15 +177,15 @@ CREATE TABLE reward_operation (
 );
 ```
 
-Đây là phần cấu trúc phục vụ minh họa chống trùng. Khi hiện thực hóa, cần bổ sung quan hệ tenant, thành viên, chương trình, số dư và các ràng buộc dữ liệu phù hợp. Các định danh và độ dài đầu vào cũng phải được giới hạn trước khi ghi.
+This structure illustrates deduplication. In real implementations, add tenant, member, program, balance relationships, and appropriate data constraints. Identifiers and input lengths must also be bounded before writing.
 
-Trong luồng transaction ngắn của bài, `PROCESSING` chỉ tồn tại trong transaction chưa commit. Trước commit, dòng inbox phải trở thành `COMPLETED` hoặc một kết quả từ chối cuối cùng được định nghĩa. Lỗi có thể retry khiến transaction rollback, nên không để lại một dòng “đã xử lý” chặn mọi lần thử sau.
+In the short-transaction flow of this lesson, `PROCESSING` exists only within an uncommitted transaction. Before commit, the inbox row must transition to `COMPLETED` or a defined terminal rejection outcome. Retryable errors roll back the transaction, avoiding leaving a "processed" row that blocks all subsequent attempts.
 
-Nếu công việc dài đến mức cần commit trạng thái đang xử lý riêng, thiết kế phải có lease, thế hệ xử lý, khôi phục khi worker chết và kiểm tra tại điểm tạo tác động. Một cờ `PROCESSING` vĩnh viễn không phải giải pháp đầy đủ.
+If work is long-running enough to require committing an in-progress state separately, the design needs leases, processing generations, crash recovery, and checks at the effect-creation point. A permanent `PROCESSING` flag is not a complete solution.
 
-## 7. Claim nguyên tử và tranh chấp giữa consumer
+## 7. Atomic claiming and consumer contention
 
-Cách kiểm tra rồi mới ghi sau đây có race condition:
+The following check-then-write pattern has a race condition:
 
 ```java
 if (!inbox.exists(key)) {
@@ -194,9 +194,9 @@ if (!inbox.exists(key)) {
 }
 ```
 
-Hai consumer có thể cùng thấy “chưa tồn tại” rồi cùng cộng điểm. Khóa trong bộ nhớ của một instance cũng không bảo vệ instance khác.
+Two consumers can both observe "does not exist" and both award points. In-memory locks on one instance do not protect other instances either.
 
-Một cách claim bằng PostgreSQL:
+One claiming approach using PostgreSQL:
 
 ```sql
 INSERT INTO consumer_inbox (
@@ -214,21 +214,21 @@ DO NOTHING
 RETURNING message_id;
 ```
 
-Nếu có dòng trả về, transaction vừa claim message mới. Nếu không, cần đọc bản ghi tương ứng và đối chiếu fingerprint, trạng thái, kết quả.
+If a row is returned, the transaction just claimed a new message. Otherwise, load the corresponding record and compare fingerprint, state, and outcome.
 
-PostgreSQL cung cấp `ON CONFLICT DO NOTHING` để không chèn dòng khi xung đột với ràng buộc được chỉ định; `RETURNING` phản ánh dòng thực sự được chèn trong trường hợp này. [PostgreSQL INSERT](https://www.postgresql.org/docs/16/sql-insert.html).
+PostgreSQL provides `ON CONFLICT DO NOTHING` to skip inserting when conflicting with the specified constraint; `RETURNING` reflects the row actually inserted in this case. [PostgreSQL INSERT](https://www.postgresql.org/docs/16/sql-insert.html).
 
-Một chi tiết quan trọng về isolation: ở `READ COMMITTED`, một `INSERT ... DO NOTHING` có thể không chèn do transaction khác dù dòng đó chưa thuộc snapshot lúc câu lệnh bắt đầu. Việc đọc kết quả cần theo cơ chế snapshot thích hợp; không mặc định một CTE trong cùng câu lệnh luôn trả được dòng cạnh tranh. [PostgreSQL Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html).
+An important isolation detail: under `READ COMMITTED`, an `INSERT ... DO NOTHING` may skip inserting due to another transaction even though that row was not yet visible in the snapshot when the statement began. Reading the existing outcome must follow appropriate snapshot semantics; do not assume a CTE in the same statement always returns the contending row. [PostgreSQL Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html).
 
-Trong thiết kế minh họa, sau khi claim không thành công, repository đọc bằng câu lệnh kế tiếp theo isolation đã chọn. Nếu chưa đọc được kết quả ổn định hoặc gặp lỗi serialization/deadlock, rollback và retry có kiểm soát. Không suy diễn “không thấy dòng” thành quyền tạo tác động ngoài transaction.
+In this illustrative design, after a failed claim, the repository reads in a subsequent query under the chosen isolation level. If a stable result cannot be read yet or serialization/deadlock errors occur, roll back and retry under control. Never treat "no row seen" as permission to create an effect outside a transaction.
 
-Cần chỉ định conflict target rõ ràng. Không dùng `DO NOTHING` quá rộng để che mọi lỗi ràng buộc rồi coi chúng đều là duplicate hợp lệ.
+Always specify the conflict target explicitly. Never use an unconstrained `DO NOTHING` that hides unrelated constraint violations and treats them all as valid duplicates.
 
-## 8. Transaction xử lý hoàn chỉnh: mã giả Java
+## 8. Complete processing transaction: Java pseudocode
 
-Đầu vào phải được giới hạn kích thước, giải mã theo schema cố định và kiểm chứng nguồn trước khi vào luồng sau. Producer, tenant và mục đích xử lý phải được xác minh; một message không hợp lệ không được phép chiếm khóa của message hợp lệ.
+Inputs must be size-bounded, decoded against a fixed schema, and source-verified before entering the following flow. Producer, tenant, and processing purpose must be verified; an invalid message must never occupy the lock of a valid message.
 
-Đoạn mã là mã giả Java. Nó giả định inbox, đơn hàng, snapshot quyền lợi, operation, số dư, audit và outbox có thể được phối hợp trong cùng cơ sở dữ liệu giao dịch.
+The code below is Java pseudocode. It assumes inbox, orders, reward snapshots, operations, balances, audit, and outbox can be coordinated within the same transactional database.
 
 ```java
 HandlingResult handle(VerifiedOrderPaid event) {
@@ -291,205 +291,205 @@ HandlingResult handle(VerifiedOrderPaid event) {
 }
 ```
 
-Những điều cần giữ khi hiện thực hóa:
+Requirements to preserve in implementation:
 
-1. Số điểm, người nhận và chương trình đến từ snapshot chuẩn đã được cho phép. Snapshot không được âm thầm thay bằng chính sách mới khi retry.
-2. Luồng xử lý và các luồng thay đổi đơn/quyền lợi liên quan phải dùng thứ tự khóa nhất quán, ví dụ khi cùng cần khóa đơn rồi ví. Đọc điều kiện ở ngoài transaction rồi ghi số dư sau đó không đủ.
-3. Unique constraint của operation là hàng rào cuối cho trường hợp khác message ID. Nếu phát sinh unique violation do tranh chấp, rollback rồi tra cứu/đối chiếu trong transaction thích hợp; không tiếp tục dùng transaction đã lỗi.
-4. Chỉ đánh dấu từ chối cuối cùng khi chính sách thực sự coi đó là kết quả cuối của message. Một phụ thuộc chưa sẵn sàng không được biến thành `REJECTED` vĩnh viễn chỉ để ngừng retry.
-5. Audit và sự kiện đầu ra bắt buộc được ghi cùng transaction hoặc cơ chế bền vững tương đương. Không phát `RewardGranted` trước khi transaction cộng điểm commit.
-6. Consumer ack sau khi kết quả cần lưu đã commit. Nếu xử lý quarantine bằng một kho riêng, việc xác nhận message lỗi cũng phải theo hợp đồng lưu bền vững của đường đó.
-7. Nhánh lấy operation cũ không được cộng điểm lại kể cả khi điểm đã bị thu hồi bằng một operation bù trừ sau đó.
+1. Points, recipient, and program come from the permitted canonical snapshot. The snapshot must not silently switch to a newer policy on retries.
+2. The handler and related order/entitlement modification flows must follow a consistent lock order, such as locking the order before the wallet when both are needed. Reading conditions outside the transaction and updating balances afterward is insufficient.
+3. The operation's unique constraint is the final guardrail for different message IDs. If a unique violation occurs due to contention, roll back and query/reconcile in an appropriate transaction; never keep using a failed transaction.
+4. Mark a terminal rejection only when policy genuinely treats it as the message's final outcome. An unready dependency must not be turned into a permanent `REJECTED` merely to stop retries.
+5. Mandatory audit and outbound events are written in the same transaction or an equivalent durable mechanism. Never emit `RewardGranted` before the point-crediting transaction commits.
+6. The consumer acks after required persistence has committed. If handling quarantine via a separate store, acknowledging the bad message must also follow that path's durability contract.
+7. The existing-operation branch must never re-credit points even if points were later clawed back via a compensating operation.
 
-Mã trả về operation cũ phục vụ nội bộ consumer. Nếu có API công khai tra cứu kết quả, API vẫn phải kiểm tra quyền hiện tại theo tenant và đối tượng; biết khóa idempotency không tự cấp quyền xem thông tin đơn hoặc thành viên.
+Returning an existing operation ID serves internal consumer handling. If a public API exposes lookup of results, that API must still enforce current authorization by tenant and object; knowing an idempotency key does not grant permission to view order or member details.
 
-## 9. Ranh giới commit, ack và các cửa sổ lỗi
+## 9. Commit boundaries, acks, and failure windows
 
 ```mermaid
 sequenceDiagram
     participant B as Broker
     participant C as Consumer
-    participant DB as Cơ sở dữ liệu
+    participant DB as Database
 
-    B->>C: Giao message
-    C->>DB: Claim inbox trong transaction
-    C->>DB: Kiểm tra quyền và trạng thái
-    C->>DB: Ghi operation, số dư, audit, outbox, inbox completed
-    DB-->>C: Commit thành công
+    B->>C: Deliver message
+    C->>DB: Claim inbox in transaction
+    C->>DB: Verify authorization and state
+    C->>DB: Write operation, balance, audit, outbox, inbox completed
+    DB-->>C: Commit succeeded
     C->>B: Ack
 ```
 
-Các cửa sổ lỗi cần được xử lý khác nhau:
+Each failure window must be handled differently:
 
-| Vị trí lỗi | Điều có thể xảy ra | Cách xử lý |
+| Failure point | What can happen | Handling |
 | --- | --- | --- |
-| Trước khi mở transaction | Chưa có thay đổi nghiệp vụ. | Retry hoặc từ chối theo loại lỗi. |
-| Sau claim, trước commit | Inbox và các thay đổi chưa commit. | Rollback toàn bộ; message có thể được thử lại. |
-| Commit thành công, trước ack | Tác động đã tồn tại; broker có thể giao lại. | Nhận diện inbox/operation cũ rồi ack, không cộng thêm. |
-| Mất kết nối lúc chờ commit | Consumer chưa biết commit có thành công không. | Tra cứu theo khóa ổn định hoặc retry cùng khóa để giải quyết kết quả. |
-| Ack trước commit rồi tiến trình chết | Message có thể không được giao lại dù chưa có tác động. | Tránh thứ tự này trong thiết kế đã chọn. |
+| Before opening transaction | No business changes occurred. | Retry or reject based on error type. |
+| After claim, before commit | Inbox and changes are uncommitted. | Roll back entirely; message may be retried. |
+| Commit succeeded, before ack | Effect already exists; broker may redeliver. | Recognize existing inbox/operation and ack without adding more. |
+| Connection lost awaiting commit | Consumer does not know if commit succeeded. | Query by stable key or retry with the same key to resolve outcome. |
+| Ack before commit then process crashes | Message may not be redelivered even though no effect occurred. | Avoid this order in the chosen design. |
 
-Hai lỗi thiết kế đối xứng:
+Two symmetric design bugs:
 
 ```text
-Commit "đã xử lý" trước -> lỗi trước khi cộng điểm
-=> Có thể bỏ mất quyền lợi hợp lệ.
+Commit "processed" first -> fail before crediting points
+=> Legitimate entitlement can be lost.
 
-Commit cộng điểm trước -> lỗi trước khi lưu "đã xử lý"
-=> Có thể cộng lại khi message đến lần nữa.
+Commit crediting points first -> fail before saving "processed"
+=> Points can be credited again when the message arrives again.
 ```
 
-Lưu inbox và tác động trong cùng transaction ngắn loại bỏ khoảng trống giữa hai commit cục bộ đó. Nó không tự đưa broker hoặc dịch vụ bên ngoài vào cùng transaction.
+Persisting inbox and effect in the same short transaction eliminates the gap between those two local commits. It does not automatically pull the broker or external services into the same transaction.
 
-## 10. Outbox và tác động ở hệ thống khác
+## 10. Outbox and effects in other systems
 
-Outbox giúp ghi tác động cục bộ và ý định phát sự kiện trong cùng transaction. Publisher có thể gửi nhiều lần, nên phía nhận vẫn cần chống tác động trùng.
+An outbox writes local effects and event-emission intent in the same transaction. The publisher can still send multiple times, so the receiving side still needs duplicate-effect protection.
 
-Ví dụ sau khi cộng điểm, hệ thống gửi `RewardGranted` cho dịch vụ thông báo. Mỗi lần publisher thử lại phải giữ định danh sự kiện bất biến. Việc thay message ID tùy tiện làm phía nhận khó nhận diện cùng một sự kiện, dù phía nhận vẫn nên có khóa nghiệp vụ phù hợp.
+For example, after awarding points, the system emits `RewardGranted` to the notification service. Every publisher retry must keep the event identifier immutable. Arbitrarily changing the message ID makes it harder for the receiver to recognize the same event, though the receiver should still maintain an appropriate business key.
 
-Nếu hành động là hoàn tiền hoặc tạo chi trả ở một nhà cung cấp ngoài, inbox cục bộ không đủ:
+If the action is a refund or payout at an external provider, a local inbox is insufficient:
 
 ```text
-Consumer gọi nhà cung cấp -> nhà cung cấp thực hiện
-                         -> kết nối bị ngắt
-Consumer chưa lưu được kết quả -> gọi lại có thể tạo tác động thứ hai
+Consumer calls provider -> provider executes
+                        -> connection drops
+Consumer failed to save outcome -> calling again may create a second effect
 ```
 
-Một thiết kế thường cần:
+A sound design typically requires:
 
-- Operation được lưu trước với định danh ổn định và trạng thái chuẩn bị gửi.
-- Khóa idempotency được giữ nguyên qua retry tại nhà cung cấp nếu họ hỗ trợ cơ chế phù hợp.
-- Theo dõi kết quả chưa rõ, tra cứu hoặc đối soát thay vì mặc định thất bại.
-- Tách trạng thái “đã tiếp nhận lệnh cục bộ” khỏi “tác động bên ngoài đã hoàn tất”.
+- Pre-persisting the operation with a stable identifier and ready-to-dispatch state.
+- Keeping the idempotency key identical across retries at the provider if it supports an appropriate mechanism.
+- Tracking unknown outcomes, querying, or reconciling instead of assuming failure.
+- Separating "locally accepted command" from "external effect completed."
 
-Nếu bên nhận không cung cấp cách chống trùng hoặc tra cứu đáng tin cậy, không thể bảo đảm tác động bên ngoài chỉ diễn ra một lần chỉ bằng Redis, inbox hoặc một khóa SQL ở phía mình.
+If the receiving side provides no reliable deduplication or lookup mechanism, you cannot guarantee exactly-once external effects solely via Redis, an inbox, or a local SQL lock.
 
-Không ghi `COMPLETED` với ý nghĩa “đã hoàn tiền” chỉ vì outbox đã được lưu. Hợp đồng trạng thái cần nói rõ đã hoàn tất bước nào.
+Never record `COMPLETED` meaning "refunded" simply because an outbox row was saved. State contracts must clearly express which step actually completed.
 
-## 11. Những cách chống trùng dễ gây lỗi bảo mật
+## 11. Deduplication approaches prone to security bugs
 
-### 11.1. Chỉ dùng cache hoặc khóa có TTL
+### 11.1. Relying solely on caches or TTL-based locks
 
-Một `SET NX` trong Redis có thể hỗ trợ phối hợp, nhưng nếu số dư ở SQL thì hai nơi không tự commit nguyên tử. Các cửa sổ lỗi vẫn tồn tại giữa giữ khóa, cập nhật dữ liệu và ghi kết quả.
+A `SET NX` in Redis can aid coordination, but if balances live in SQL, the two stores do not commit atomically. Failure windows remain between holding the lock, updating data, and writing outcomes.
 
-TTL hết hạn có thể cho phép xử lý lại. TTL quá dài có thể khóa một tác vụ chết mà không có đường khôi phục. Không dùng thời gian tồn tại của một khóa tạm làm bằng chứng duy nhất rằng tác động đã hoặc chưa xảy ra.
+TTL expiration can allow re-execution. Too long a TTL can lock out a dead task with no recovery path. Never use the lifetime of a temporary lock as the sole proof of whether an effect occurred.
 
-Cache có thể là tối ưu tra cứu; hàng rào đúng đắn vẫn phải dựa trên kết quả commit và bất biến ở nơi tạo tác động. Bộ lọc xác suất như Bloom filter có thể có false positive, nên một kết quả “có thể đã thấy” không được trực tiếp làm rơi message hợp lệ.
+Caches can optimize lookups; real guardrails must still rely on committed results and invariants at the point of effect creation. Probabilistic filters such as Bloom filters have false positives, so a "possibly seen" result must never directly drop a valid message.
 
-### 11.2. Chỉ tin cờ redelivery hoặc message ID
+### 11.2. Trusting only redelivery flags or message IDs
 
-Cờ giao lại mô tả một phần lịch sử vận chuyển. Producer có thể publish message mới cho cùng đơn, nên consumer phải giữ unique constraint nghiệp vụ cho cả message mới.
+A redelivery flag describes part of transport history. A producer can publish a new message for the same order, so the consumer must enforce business unique constraints even for new messages.
 
-Tương tự, không coi mọi unique violation là duplicate bình thường. Xung đột khóa khác hoặc cùng khóa nhưng khác nội dung cần được phân loại, không bị nuốt bằng `catch (Exception) { ack(); }`.
+Likewise, never treat every unique violation as a benign duplicate. Different-key conflicts or same-key-different-content violations must be classified, not swallowed with `catch (Exception) { ack(); }`.
 
-### 11.3. Băm toàn payload làm định danh nghiệp vụ
+### 11.3. Hashing the entire payload as the business identifier
 
-Hai hành động hợp lệ có payload giống nhau có thể bị gộp nhầm. Hai payload cùng ý nghĩa nhưng khác timestamp hoặc thứ tự trường có thể lại bị coi là khác nhau. Hash là công cụ đối chiếu nội dung theo hợp đồng, không thay thế việc xác định danh tính nghiệp vụ.
+Two valid actions with identical payloads could be erroneously merged. Two payloads with the same meaning but different timestamps or field ordering could be treated as different. Hashing is a contract-based content comparison tool, not a replacement for defining business identity.
 
-### 11.4. Dùng upsert để ghi đè kết quả đã có
+### 11.4. Using upsert to overwrite existing outcomes
 
-Nếu cùng khóa đi kèm số điểm hoặc người nhận khác, không được cập nhật operation cũ theo payload đến sau. Cần giữ dữ liệu cũ, chặn tác động mới và ghi nhận xung đột theo chính sách điều tra.
+If the same key arrives with different points or a different recipient, never update the old operation with the later payload. Keep old data intact, block the new effect, and record the conflict per investigation policy.
 
-### 11.5. Cấp namespace từ dữ liệu chưa xác minh
+### 11.5. Assigning namespaces from unverified data
 
-Kẻ gửi có thể khai tenant hoặc producer của bên khác để chiếm khóa, gây từ chối dịch vụ hoặc làm lộ kết quả cũ. Kiểm chứng nguồn, schema, tenant và phạm vi hành động phải diễn ra trước khi một kết quả chưa đáng tin trở thành dấu vết chống trùng có thẩm quyền.
+A sender could declare another party's tenant or producer to hijack keys, cause denial of service, or leak old results. Source, schema, tenant, and action scope must be verified before untrusted input becomes an authoritative deduplication record.
 
-Việc chống trùng không tự chứng minh có đủ quyền. Message mới vẫn phải qua kiểm tra quyền và trạng thái; message trùng không được dùng làm cách truy cập kết quả của người khác.
+Deduplication does not by itself prove authorization. New messages must still pass authorization and state checks; duplicate messages must never be used as a way to access someone else's results.
 
-## 12. Thời gian lưu, phát lại và thay đổi phiên bản
+## 12. Retention, replay, and version changes
 
-### 12.1. Xóa inbox không đồng nghĩa được phép tạo lại tác động
+### 12.1. Purging the inbox does not grant permission to re-create effects
 
-Thời gian giữ inbox phải tính đến retry, thời gian nằm trong queue, DLQ, backup và replay thủ công. Không chọn một TTL ngắn chỉ dựa trên độ trễ bình thường của broker.
+Inbox retention must account for retries, queue dwell times, DLQs, backups, and manual replays. Never pick a short TTL based solely on normal broker latency.
 
-Với ví dụ điểm thưởng, dù inbox của `MSG-82` đã hết thời gian lưu, khóa duy nhất ở operation vẫn phải ngăn cộng lại cho cùng đơn. Nếu chính bản ghi operation cũng có thể bị xóa, cần thiết kế dấu vết tối thiểu hoặc giới hạn phát lại có thẩm quyền tương ứng để không mở lại tác động cũ.
+In the loyalty-points example, even after `MSG-82`'s inbox record expires, the unique constraint on the operation must still prevent re-awarding the same order. If operation records themselves can be purged, design minimal persistent markers or corresponding authorized replay restrictions so old effects are never reopened.
 
-Không ấn định thời gian giữ chung cho mọi nghiệp vụ. Lịch sử tài khoản, yêu cầu riêng tư và chính sách lưu giữ cần được giải quyết cùng mô hình chống trùng, không bằng cách tùy tiện giữ mọi payload mãi mãi.
+Do not set one blanket retention period for every workflow. Account history, privacy rules, and retention policies must be designed together with the deduplication model, not by arbitrarily keeping every payload forever.
 
-### 12.2. Replay có kiểm soát
+### 12.2. Controlled replay
 
-Công cụ replay cần:
+Replay tools must:
 
-- Giữ liên kết tới message và tác động nghiệp vụ gốc.
-- Có quyền phù hợp, lý do, phạm vi và dấu vết người thực hiện.
-- Đi qua cùng cổng kiểm tra nghiệp vụ và chống trùng.
-- Phân biệt thử lại cùng tác động với một điều chỉnh nghiệp vụ mới.
+- Preserve linkage to the original message and business effect.
+- Enforce proper permissions, reason, scope, and operator audit trails.
+- Pass through the same business validation and deduplication gates.
+- Distinguish retrying the same effect from creating a new business adjustment.
 
-Muốn bổ sung hoặc thu hồi điểm, tạo operation điều chỉnh có thẩm quyền, định danh riêng và tham chiếu operation gốc. Không xóa inbox hoặc đổi `orderId`/khóa để ép consumer cộng lại.
+To grant additional points or claw back points, create an authorized adjustment operation with its own ID referencing the original operation. Never delete inbox rows or alter `orderId`/keys to force the consumer to credit again.
 
-### 12.3. Chống trùng không thay thế xử lý thứ tự
+### 12.3. Deduplication does not replace ordering
 
-Thông điệp có thể đến sai thứ tự. Ví dụ thông báo hoàn đơn đến trước thông báo thanh toán. Hai message khác nhau không phải duplicate, nhưng thứ tự đó vẫn có thể tạo số dư sai nếu mỗi handler không kiểm tra state machine và quan hệ nhân quả.
+Messages can arrive out of order. For example, a refund notification arrives before a payment notification. Two distinct messages are not duplicates, yet that ordering can still produce wrong balances if handlers do not verify state machines and causality.
 
-Cần quy định trạng thái hiện tại, mốc phiên bản hoặc quy trình đối soát phù hợp. Không tự bỏ mọi sự kiện có version thấp hơn chỉ vì đã thấy version cao hơn nếu các sự kiện đó chứa tác động độc lập vẫn cần xử lý.
+Define current state checks, version milestones, or appropriate reconciliation workflows. Never automatically drop every event with a lower version simply because a higher version was seen if those events carry independent effects that still need processing.
 
-Khi triển khai consumer mới, giữ namespace và khóa tác động ổn định nếu ý nghĩa nghiệp vụ không đổi. Nếu tạo projection mới cần đọc lại toàn bộ lịch sử, dùng phạm vi riêng cho projection đó; đừng để việc xây projection vô tình kích hoạt lại cộng điểm hoặc chi trả.
+When deploying a new consumer, keep namespaces and effect keys stable if business meaning has not changed. If building a new projection that must replay all history, use a separate scope for that projection; never let projection rebuilds accidentally re-trigger point awards or payouts.
 
-## 13. Theo dõi, kiểm toán và phản ứng với lạm dụng
+## 13. Monitoring, auditing, and abuse response
 
-Nên liên kết được:
+Audit trails should link:
 
-- Tenant, producer đã xác thực, consumer và message ID.
-- Loại sự kiện, fingerprint và định danh đối tượng nghiệp vụ.
-- Operation, kết quả lần đầu hoặc tham chiếu operation đã có.
-- Lần thử, quyết định retry, quarantine và lý do chuẩn hóa.
-- Người yêu cầu replay, thời điểm và phạm vi replay.
+- Tenant, authenticated producer, consumer, and message ID.
+- Event type, fingerprint, and business object identifiers.
+- Operation, initial outcome, or reference to existing operation.
+- Attempts, retry decisions, quarantines, and standardized reason codes.
+- Replay requester, timestamp, and replay scope.
 
-Các kết quả nên phân biệt rõ như `APPLIED`, `MESSAGE_DUPLICATE`, `BUSINESS_DUPLICATE`, `IDENTITY_CONTENT_CONFLICT`, `RETRYABLE_FAILURE` và `TERMINAL_REJECTION`. Không ghi một nhãn `success` cho mọi trường hợp rồi dùng nó để đếm số điểm đã cấp.
+Outcomes should clearly distinguish `APPLIED`, `MESSAGE_DUPLICATE`, `BUSINESS_DUPLICATE`, `IDENTITY_CONTENT_CONFLICT`, `RETRYABLE_FAILURE`, and `TERMINAL_REJECTION`. Never log a generic `success` label for all cases and use it to count awarded points.
 
-Metric hữu ích gồm tỷ lệ giao lại, số duplicate theo khóa nghiệp vụ, số xung đột cùng ID khác nội dung, thời gian chờ claim, deadlock/serialization retry và tuổi backlog. Tỷ lệ trùng tăng có thể do sự cố mạng hoặc hành vi lạm dụng; cần đối chiếu nguồn và loại hành động.
+Useful metrics include redelivery rate, duplicates by business key, same-ID-different-content conflicts, claim wait times, deadlock/serialization retries, and backlog age. Rising duplicate rates may indicate network faults or abuse; correlate against source and action type.
 
-Message trùng với số lượng rất lớn vẫn có thể gây cạn tài nguyên dù không tạo thêm điểm. Áp dụng giới hạn kích thước, tốc độ, quota theo nguồn/tenant và retry có backoff phù hợp. Không xử lý mọi duplicate như một sự cố nghiêm trọng riêng lẻ gây bão cảnh báo.
+Floods of duplicate messages can still exhaust resources even when they do not award extra points. Enforce size limits, rate limits, per-source/tenant quotas, and retries with appropriate backoff. Do not treat every individual duplicate as a critical incident causing alert storms.
 
-Không ghi token, chữ ký bí mật hoặc toàn bộ payload nhạy cảm vào log. Với xung đột, lưu bằng chứng tối thiểu và tham chiếu đến nơi có quyền truy cập phù hợp.
+Do not log tokens, signing secrets, or full sensitive payloads. For conflicts, store minimal evidence and references to appropriately access-controlled storage.
 
-## 14. Kiểm thử tình huống tấn công và lỗi
+## 14. Testing attack and failure scenarios
 
-Kiểm thử phải quan sát dữ liệu bền vững và tác động đầu ra, không chỉ mã HTTP, ack hoặc số lần hàm được gọi.
+Tests must inspect persisted data and outbound effects, not just HTTP status codes, acks, or function call counts.
 
-| Tình huống | Cách tạo trong môi trường kiểm thử | Kết quả cần xác minh |
+| Scenario | How to construct in test environment | Result to verify |
 | --- | --- | --- |
-| Giao lại cùng message | Xử lý `MSG-82` hai lần. | Một operation và một lần cộng điểm; lần sau trả kết quả đã có. |
-| ID mới, cùng nghiệp vụ | Gửi `MSG-82` và `MSG-93` cho cùng đơn/chương trình. | Inbox có thể có hai dòng, nhưng chỉ một quyền lợi `ORDER_EARN`. |
-| Cùng ID, khác nội dung | Đổi tenant, đơn hoặc dữ liệu bất biến khi giữ ID. | Phát hiện xung đột trong phạm vi định danh phù hợp; không ghi đè kết quả cũ. |
-| Hai đơn hợp lệ giống điểm | Hai đơn độc lập cùng được cộng 100 điểm. | Cả hai quyền lợi hợp lệ đều được cấp, không gộp theo số điểm/payload. |
-| Giả producer hoặc tenant | Tự khai namespace của nguồn hoặc tenant khác. | Không chiếm được khóa hoặc truy cập kết quả ngoài quyền. |
-| Sửa người nhận/số điểm | Thêm hoặc sửa `memberId`, `points` từ phía không có thẩm quyền. | Consumer dùng dữ liệu chuẩn và từ chối thay đổi không hợp lệ. |
-| Hai consumer cùng message | Đồng bộ hai instance tại bước claim. | Một transaction tạo tác động; transaction còn lại xử lý kết quả cạnh tranh an toàn. |
-| Hai message khác ID đồng thời | Cùng xử lý một đơn từ hai message mới. | Khóa/unique constraint nghiệp vụ ngăn cộng hai lần. |
-| Lỗi sau claim trước commit | Dừng xử lý trước khi commit. | Không còn inbox completed sai; số dư và operation rollback. |
-| Lỗi ghi audit/outbox | Gây lỗi tại đường ghi bắt buộc. | Tác động cục bộ không commit riêng rẽ. |
-| Commit xong trước ack | Dừng consumer sau commit rồi giao lại. | Không cộng thêm và không tạo sự kiện quyền lợi mới. |
-| Mất phản hồi commit | Gây lỗi kết nối khi kết quả commit chưa rõ. | Retry/tra cứu cùng khóa giải quyết được kết quả; không đổi khóa để làm lại. |
-| Inbox hết thời gian lưu | Dọn inbox rồi phát lại message cũ. | Hàng rào operation vẫn giữ số lần quyền lợi theo chính sách. |
-| Inbox/DB chống trùng lỗi | Làm kho đúng đắn không sẵn sàng. | Không bỏ qua kiểm tra để cộng điểm; retry theo chính sách. |
-| Cache hết TTL hoặc restart | Xóa cache trong khi dữ liệu SQL còn nguyên. | Tính đúng đắn không phụ thuộc sự tồn tại của cache. |
-| Replay sau hoàn tác | Thu hồi điểm bằng operation bù trừ rồi phát lại message gốc. | Không cấp lại quyền lợi cũ chỉ vì số dư đã giảm. |
-| Triển khai consumer mới | Nâng phiên bản phần mềm rồi phát lại lịch sử. | Namespace/khóa nghiệp vụ không vô tình mở quyền cộng lại. |
-| Sự kiện sai thứ tự | Cho sự kiện hoàn đơn và thanh toán đến theo thứ tự bất thường. | State machine/đối soát giữ đúng quyền lợi cuối cùng. |
-| Kết quả bên ngoài không rõ | Gây timeout sau khi bên nhận có thể đã thực hiện. | Giữ operation ổn định, đối soát/retry theo hợp đồng; không tạo tác động mới tùy tiện. |
+| Redelivery of same message | Process `MSG-82` twice. | One operation and one point credit; second pass returns existing result. |
+| New ID, same business action | Send `MSG-82` and `MSG-93` for the same order/program. | Inbox may have two rows, yet only one `ORDER_EARN` benefit. |
+| Same ID, different content | Change tenant, order, or immutable fields while keeping ID. | Conflict detected within proper ID scope; old result not overwritten. |
+| Two valid orders with identical points | Two independent orders each earn 100 points. | Both legitimate benefits granted; not merged by points or payload. |
+| Spoofed producer or tenant | Self-declare another source or tenant namespace. | Cannot hijack keys or access out-of-scope results. |
+| Altered recipient/points | Inject or modify `memberId`, `points` from unauthoritative side. | Consumer uses canonical data and rejects invalid modifications. |
+| Two consumers on same message | Synchronize two instances at claim step. | One transaction creates effect; the other handles contention safely. |
+| Two different-ID messages concurrently | Concurrently process one order via two new messages. | Business lock/unique constraint prevents double credit. |
+| Error after claim before commit | Halt processing before commit. | No false completed inbox remains; balance and operation roll back. |
+| Failure writing audit/outbox | Inject error on mandatory write path. | Local effect does not commit in isolation. |
+| Commit succeeds before ack | Kill consumer after commit, then redeliver. | No extra points added and no new benefit event created. |
+| Lost commit response | Inject connection drop when commit outcome is uncertain. | Retry/lookup with same key resolves outcome; do not swap keys to redo. |
+| Inbox retention expired | Purge inbox, then replay old message. | Operation guardrail still enforces allowed benefit count per policy. |
+| Deduplication inbox/DB unavailable | Make source-of-truth store unavailable. | Does not skip checks to award points; retries per policy. |
+| Cache TTL expired or restart | Flush cache while SQL data remains intact. | Correctness does not depend on cache presence. |
+| Replay after clawback | Reverse points via compensating operation, then replay original message. | Does not re-grant old benefit merely because balance decreased. |
+| New consumer deployment | Upgrade software version, then replay history. | Business namespace/key does not accidentally reopen awarding. |
+| Out-of-order events | Deliver refund and payment events in abnormal order. | State machine/reconciliation preserves correct final entitlement. |
+| Unknown external outcome | Inject timeout after receiver may have executed. | Keep operation stable; reconcile/retry per contract; no arbitrary new effect. |
 
-Với tranh chấp, dùng barrier hoặc cơ chế đồng bộ để tái hiện các cửa sổ đọc/ghi. Hai lần gọi nối tiếp không chứng minh được tính đúng đắn khi nhiều instance chạy đồng thời.
+For contention, use barriers or synchronization primitives to reproduce read/write windows. Two sequential calls do not prove correctness when multiple instances run concurrently.
 
-Đối với trường hợp cộng điểm thành công, cần kiểm tra số operation theo khóa nghiệp vụ, số dư chênh lệch, trạng thái inbox, số sự kiện logic trong outbox và các bản ghi audit. Số lần giao một sự kiện có thể lớn hơn một, nhưng không được biến thành nhiều quyền lợi.
+For successful point credits, verify operation count by business key, balance delta, inbox state, logical event count in outbox, and audit records. Delivery count for an event may exceed one, but must never become multiple entitlements.
 
-## 15. Bài tập vận dụng
+## 15. Practice exercise
 
-Đơn `ORDER-771` được cộng 100 điểm theo operation `OP-61`. Consumer đã commit nhưng mất kết nối trước ack. Sau đó:
+Order `ORDER-771` was awarded 100 points under operation `OP-61`. The consumer committed and then lost connection before acking. Afterward:
 
-1. Broker giao lại `MSG-82`.
-2. Người vận hành publish `MSG-93` cho cùng đơn.
-3. Một tiến trình khác gửi lại cùng ý nghĩa với timestamp vận chuyển mới.
-4. Inbox cũ được dọn sau cửa sổ lưu đã công bố.
+1. The broker redelivers `MSG-82`.
+2. An operator publishes `MSG-93` for the same order.
+3. Another process resends the same intent with a new transport timestamp.
+4. Old inbox records are purged after the published retention window.
 
-Hãy xác định cơ chế nào giữ đúng số điểm trong từng trường hợp và vì sao chỉ băm payload hoặc chỉ lưu message ID là chưa đủ.
+Identify which mechanism preserves the correct point total in each case and why payload hashing alone or message ID storage alone is insufficient.
 
-Định hướng xử lý:
+Solution guidance:
 
-- Cùng message trong thời gian còn inbox: dùng khóa inbox và fingerprint để trả operation cũ.
-- Khác message ID: unique constraint theo tenant, chương trình, đơn và loại quyền lợi vẫn chặn tác động mới.
-- Metadata vận chuyển thay đổi không tạo quyền lợi mới; định danh nghiệp vụ và snapshot chuẩn vẫn giữ nguyên.
-- Sau khi inbox được dọn, dấu vết/khóa nghiệp vụ tại nơi tạo tác động vẫn phải bảo vệ đơn cũ theo chính sách đã thiết kế.
-- Hash hỗ trợ so sánh nội dung, còn message ID nhận diện một thông điệp. Cả hai không thay thế việc xác định một quyền lợi được phép xảy ra bao nhiêu lần.
+- Same message while inbox remains: use inbox key and fingerprint to return the existing operation.
+- Different message ID: the unique constraint on tenant, program, order, and benefit type still blocks a new effect.
+- Changed transport metadata creates no new benefit; business identifiers and canonical snapshot remain unchanged.
+- After inbox purge, business markers/keys at the effect-creation store must still protect the old order per designed policy.
+- Hashing aids content comparison, and message ID identifies a single message. Neither replaces defining how many times an entitlement is allowed to occur.
 
-Thông điệp trùng lặp trở thành lỗ hổng logic khi hệ thống coi mỗi lần nhận là một quyền tạo tác động mới. Khi định danh nghiệp vụ ổn định được bảo vệ bằng transaction, ràng buộc duy nhất và kiểm tra quyền/trạng thái, hệ thống có thể retry và replay mà vẫn giữ đúng các bất biến quan trọng.
+Duplicate messages become a logic vulnerability when the system treats every delivery as permission to create a new effect. When stable business identifiers are backed by transactions, unique constraints, and authorization/state checks, systems can retry and replay while preserving critical invariants.

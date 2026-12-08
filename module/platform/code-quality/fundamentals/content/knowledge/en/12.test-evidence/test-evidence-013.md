@@ -1,86 +1,86 @@
-# Không đồng nhất bộ kiểm thử xanh với chứng minh đầy đủ tính đúng đắn
+# Never Equate a Green Test Suite with Complete Proof of Correctness
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Bằng chứng kiểm thử** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta xem xét ý nghĩa thực sự của câu nói “tất cả test đều xanh”. Một bộ kiểm thử chạy thành công là **bằng chứng có giá trị**, nhưng không phải là **chứng minh rằng chương trình đúng với mọi đầu vào, mọi môi trường và mọi tình huống vận hành**.
+In the **Test Evidence** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we examine the true meaning of “all tests are green”. A passing test suite is **valuable evidence**, yet it is not **proof that a program is correct for every input, every environment, and every operational scenario**.
 
-Mục tiêu của module là **hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Để đánh giá sự đáng tin cậy, người phát triển cần biết **bằng chứng nào đã có, giả định nào chưa được kiểm tra và rủi ro nào vẫn còn**.
+The module's goal is **understanding the properties that determine whether source code is reliable, understandable, and easy to change**. To evaluate reliability, developers need to know **which evidence exists, which assumptions remain untested, and which risks still remain**.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích chính xác kết quả **PASS** của một lần chạy kiểm thử chứng minh được điều gì và không chứng minh được điều gì.
-- Phân biệt **test case**, **test oracle** (căn cứ xác định đúng/sai), **độ bao phủ** và **đặc tả hành vi**.
-- Chỉ ra cách một lỗi nghiệp vụ có thể tồn tại dù mọi kiểm thử hiện tại đều xanh.
-- Thiết kế thêm trường hợp biên, bất biến và kiểm thử ở ranh giới tích hợp nhằm củng cố bằng chứng.
-- Đánh giá chất lượng bằng chứng theo **mức độ rủi ro**, thay vì chỉ nhìn một tỷ lệ pass hoặc coverage.
+- Explain accurately what a **PASS** test-run outcome proves and what it does not prove.
+- Distinguish **test cases**, **test oracles** (the basis for determining right/wrong), **coverage**, and **behavioral specifications**.
+- Show how a business defect can still exist even when every current test is green.
+- Design additional boundary cases, invariants, and integration-boundary tests to strengthen evidence.
+- Evaluate evidence quality by **risk level**, rather than looking solely at a pass rate or coverage percentage.
 
-## 2. Kết quả xanh nói lên điều gì?
+## 2. What does a green result tell us?
 
-Một kiểm thử tự động thường chuẩn bị đầu vào hoặc trạng thái, chạy một phần hệ thống rồi so sánh những gì quan sát được với kỳ vọng. Nếu mọi assertion đều đạt và bộ chạy test không báo lỗi, kiểm thử đó được đánh dấu **PASS**.
+An automated test typically prepares inputs or state, runs part of the system, and compares observed outcomes against expectations. If every assertion holds and the test runner reports no errors, the test is marked **PASS**.
 
-Diễn giải có trách nhiệm:
+Responsible interpretation:
 
-> **Với phiên bản mã, dữ liệu, môi trường và các phép kiểm tra đã dùng trong lần chạy này, chưa phát hiện vi phạm nào của những kỳ vọng được kiểm tra.**
+> **For the code version, data, environment, and checks used in this run, no violation of the tested expectations was detected.**
 
-Diễn giải **không** được phép suy ra chỉ từ màu xanh:
+Interpretation **not** permitted from green alone:
 
-> “Chương trình chắc chắn đúng cho mọi dữ liệu, mọi phiên bản, mọi tải và mọi tình huống thực tế.”
+> “The program is definitely right for all data, all versions, all loads, and all real-world situations.”
 
-Ví dụ, nếu một phương thức nhận hàng triệu khả năng đầu vào nhưng bộ test chỉ thử mười trường hợp, kết quả xanh xác nhận **mười trường hợp đó theo kỳ vọng đã viết**, không tự động mở rộng kết luận sang những trường hợp chưa thử.
+For example, if a method accepts millions of possible inputs while the test suite tries only ten cases, green confirms **those ten cases against the written expectations**, without automatically extending that conclusion to untested cases.
 
-Có thể tóm tắt bằng một sự khác biệt về phạm vi:
+This can be summarized by a difference in scope:
 
-| Câu hỏi | Kết quả test xanh có thể hỗ trợ | Điều còn cần chứng cứ |
+| Question | What green tests can support | What still needs evidence |
 | --- | --- | --- |
-| Các đầu vào đã kiểm tra có cho kết quả mong đợi không? | Có, trong điều kiện chạy hiện tại và nếu assertion thực sự kiểm tra kết quả. | Kỳ vọng có đúng với yêu cầu nghiệp vụ không? |
-| Mọi đầu vào hợp lệ có đúng không? | Chưa đủ. | Phân tích miền dữ liệu, trường hợp biên, các bất biến hoặc lập luận/chứng minh phù hợp. |
-| Mọi thành phần tích hợp có tương tác đúng không? | Chỉ khi test có kiểm tra ranh giới đó. | Contract, tích hợp và hành trình thực tế. |
-| Hệ thống ổn định dưới tải và lỗi hạ tầng không? | Unit test thông thường không đủ. | Kiểm thử hiệu năng, khả năng phục hồi và bằng chứng vận hành. |
-| Sau khi refactor, mã vẫn đúng không? | Test xanh giảm rủi ro trong phạm vi đã được kiểm tra. | Những hành vi chưa có test, điều kiện cạnh tranh và tác dụng phụ. |
+| Do tested inputs produce expected results? | Yes, under current run conditions and if assertions actually check results. | Are expectations aligned with business requirements? |
+| Are all valid inputs right? | Not enough. | Domain analysis, boundary cases, invariants, or appropriate reasoning/proofs. |
+| Do all integrated components interact properly? | Only if tests actually verify those boundaries. | Contracts, integration, and realistic journeys. |
+| Is the system stable under load and infra errors? | Ordinary unit tests are insufficient. | Performance, resilience testing, and operational evidence. |
+| After refactoring, is code still right? | Green tests reduce risk within tested scope. | Untested behaviors, race conditions, and side effects. |
 
-**Kiểm thử không chỉ là số ca chạy.** Một nghìn test cùng đi qua một nhánh có thể cung cấp ít thông tin hơn vài test được chọn đúng ở ranh giới và tình huống thất bại.
+**Testing is more than case count.** A thousand tests traversing the same branch can supply less information than a few well-chosen tests at boundaries and failure scenarios.
 
-## 3. Bốn giới hạn thường bị bỏ qua
+## 3. Four commonly overlooked limits
 
-### 3.1. Thiếu trường hợp: thử được nhiều, nhưng chưa thử đúng chỗ
+### 3.1. Missing cases: trying many things, yet missing the right spots
 
-Mỗi bài test có **miền đầu vào và điều kiện môi trường** cụ thể. Lỗi thường nằm ở giá trị biên, dữ liệu rỗng, số âm, tràn số, mã hóa ký tự, thứ tự xử lý, đồng thời hoặc các tổ hợp ít xuất hiện.
+Every test has a specific **input domain and environment condition**. Bugs commonly lurk at boundary values, empty data, negative numbers, overflow, character encoding, processing order, concurrency, or rare combinations.
 
-Độ bao phủ dòng cao vẫn có thể không có một ca nào thử ranh giới quyết định một biểu thức dùng `>` hay `>=`. Độ bao phủ nhánh cũng không đồng nghĩa đã kiểm tra đầy đủ mọi giá trị đi qua nhánh đó.
+High line coverage can still miss a single case probing the boundary deciding `>` vs. `>=`. Branch coverage likewise does not mean every value flowing through that branch was thoroughly checked.
 
-### 3.2. Test oracle có thể sai
+### 3.2. Test oracles can be wrong
 
-**Test oracle** là căn cứ để quyết định kết quả nào được coi là đúng. Với kiểm thử nghiệp vụ, oracle có thể là đặc tả đã được phê duyệt, ví dụ tính tay độc lập, bất biến hoặc kết quả từ hệ thống tham chiếu đáng tin.
+A **test oracle** is the basis for deciding which output is right. For business tests, the oracle may be an approved specification, independent manual calculation, invariant, or trusted reference system.
 
-Nếu cả mã và test cùng hiểu sai yêu cầu, test vẫn xanh. Chẳng hạn, chính sách nói **“miễn phí giao hàng từ 500.000 VND”**, nhưng lập trình viên và người viết test đều hiểu nhầm rằng chỉ **trên 500.000 VND** mới được miễn phí. Mọi test dùng cùng nhận định sai sẽ không cảnh báo lỗi này.
+If both code and tests misunderstand the requirement, tests still pass. For instance, policy says **“free shipping from 500,000 VND”**, yet both developer and test author mistakenly assume only **over 500,000 VND** ships free. Every test built on that shared misconception stays green and silent.
 
-Vì vậy, không nên lấy **kết quả của chính hiện thực đang kiểm thử** để tạo kỳ vọng rồi coi đó là kiểm chứng độc lập.
+Therefore, never take **the output of the implementation under test** to build expectations and call it independent verification.
 
-### 3.3. Môi trường test không giống môi trường thật
+### 3.3. Test environments differ from real environments
 
-Một phương thức thuần có thể dễ kiểm tra bằng unit test; nhưng sản phẩm còn phụ thuộc database, cấu hình, mạng, đồng hồ, cache, concurrency, đặc điểm JVM và các dịch vụ bên ngoài.
+A pure method is easy to unit-test; yet real products depend on databases, configs, networks, clocks, caches, concurrency, JVM specifics, and external services.
 
-Mock trả HTTP 200 không chứng minh adapter thật đã gửi đúng xác thực, xử lý timeout hoặc giải mã payload của đối tác. Database trong bộ nhớ không nhất thiết có cùng ràng buộc giao dịch, locking và kiểu dữ liệu với database sản xuất.
+A mock returning HTTP 200 does not prove the real adapter sends proper auth, handles timeouts, or decodes partner payloads. An in-memory database does not necessarily enforce the same transaction constraints, locking, and data types as the production database.
 
-### 3.4. Test có thể không thực sự quan sát lỗi
+### 3.4. Tests may fail to actually observe errors
 
-Một test không có assertion, assertion kiểm tra sai đối tượng, bắt và bỏ mọi exception hoặc luôn dùng dữ liệu đã được chuẩn hóa có thể kết thúc xanh dù logic quan trọng sai. Test không thực sự chạy vì bị vô hiệu hóa, bị lọc ra khỏi lệnh CI hoặc nằm ngoài tập test được chọn cũng không góp bằng chứng cho lần chạy đó.
+An assertionless test, an assertion checking the wrong object, catching and ignoring exceptions, or always feeding pre-sanitized data can finish green despite broken core logic. Tests skipped due to being disabled, filtered out of CI commands, or omitted from selected test sets contribute zero evidence to that run.
 
-Khi báo cáo “bộ kiểm thử xanh”, cần biết **những test nào đã chạy, trên bản mã nào và những assertion nào được thực thi**.
+When reporting “test suite is green”, state **which tests ran, on which code version, and which assertions executed**.
 
-## 4. Ví dụ Java 17: mọi test hiện tại xanh nhưng hàm vẫn sai
+## 4. Java 17 example: every current test passes yet the function is still wrong
 
-Giả sử cửa hàng tính **thành tiền cho một dòng hàng sau giảm giá**, với chính sách:
+Suppose a store calculates **net price for a line item after discount**, with policy:
 
-1. `unitPriceVnd` là giá một đơn vị, không âm, đơn vị VND.
-2. `quantity` phải là số nguyên **lớn hơn 0**.
-3. `discountVnd` là khoản giảm theo dòng hàng, không âm.
-4. Tổng trước giảm là `unitPriceVnd × quantity`. Khoản giảm áp dụng **không được vượt quá tổng trước giảm**; nếu giảm lớn hơn tổng, thành tiền bằng **0**, không được âm.
-5. Nếu phép nhân không biểu diễn được trong `long`, thao tác phải **báo lỗi rõ ràng** chứ không dùng kết quả tràn số.
+1. `unitPriceVnd` is the unit price, non-negative, in VND.
+2. `quantity` must be an integer **greater than 0**.
+3. `discountVnd` is the line-level discount, non-negative.
+4. Gross total is `unitPriceVnd × quantity`. Applied discount **cannot exceed gross total**; if discount exceeds gross, net price is **0**, never negative.
+5. If multiplication cannot be represented in `long`, the operation must **report an error clearly** instead of using an overflowed result.
 
-Đây là ví dụ học thuật về một dòng hàng, chưa bao gồm thuế, phí, làm tròn số thập phân hay khuyến mãi áp dụng trên toàn đơn.
+This is an academic example of one line item, excluding taxes, fees, decimal rounding, or order-wide promotions.
 
-### 4.1. Hiện thực có lỗi
+### 4.1. Buggy implementation
 
 ```java
 public final class NetPriceCalculator {
@@ -94,15 +94,15 @@ public final class NetPriceCalculator {
 }
 ```
 
-Mã rất ngắn, cú pháp hợp lệ và có thể cho kết quả đúng trong nhiều tình huống thông thường. Nhưng nó có ít nhất ba vấn đề:
+The code is short, syntactically valid, and returns right answers in many ordinary cases. Yet it has at least three defects:
 
-- Không từ chối giá âm, số lượng bằng 0 hoặc khoản giảm âm.
-- Giảm giá vượt tổng trước giảm sẽ cho **thành tiền âm**, trái hợp đồng.
-- Phép nhân `long` có thể tràn số mà không tự ném lỗi.
+- Does not reject negative prices, quantity zero, or negative discounts.
+- Discount exceeding gross produces a **negative net amount**, violating the contract.
+- `long` multiplication can overflow silently without throwing.
 
-### 4.2. Một bộ test xanh chưa đủ
+### 4.2. A green suite that is not enough
 
-Giả sử nhóm hiện chỉ có các ca sau:
+Suppose the team currently has only these cases:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -122,23 +122,23 @@ class NetPriceCalculatorSmokeTest {
 }
 ```
 
-Với hiện thực ở mục 4.1, **cả ba assertion này sẽ đạt**. Tuy nhiên, test không đụng đến giảm giá vượt tổng, đầu vào sai hoặc tràn số. Kết quả xanh **không mâu thuẫn** với việc hàm sai trong các trường hợp còn lại: test đang hỏi những câu mà hiện thực trả lời đúng.
+Against Section 4.1's implementation, **all three assertions pass**. However, tests never touch discount exceeding gross, invalid inputs, or overflow. Green results **do not contradict** the function being wrong in all remaining cases: the tests only asked questions the implementation happened to answer right.
 
-| Đầu vào chưa được test | Hành vi theo hợp đồng | Kết quả của hiện thực lỗi |
+| Untested input | Contract behavior | Buggy implementation output |
 | --- | --- | --- |
 | `calculate(100_000, 1, 120_000)` | `0` | `-20_000` |
-| `calculate(100_000, 0, 0)` | Báo đầu vào không hợp lệ | `0` |
-| `calculate(-10, 1, 0)` | Báo đầu vào không hợp lệ | `-10` |
-| `calculate(Long.MAX_VALUE, 2, 0)` | Báo tràn số | Phép nhân tràn, cho kết quả sai |
+| `calculate(100_000, 0, 0)` | Report invalid input | `0` |
+| `calculate(-10, 1, 0)` | Report invalid input | `-10` |
+| `calculate(Long.MAX_VALUE, 2, 0)` | Report overflow | Multiplication overflows, wrong value |
 
-Ví dụ này cho thấy sự khác nhau giữa **“không có lỗi được các test hiện tại phát hiện”** và **“không có lỗi”**.
+This example highlights the gap between **“no defects found by current tests”** and **“no defects exist”**.
 
-### 4.3. Hiện thực tuân theo hợp đồng đã nêu
+### 4.3. Implementation adhering to the stated contract
 
-Đây là **phiên bản thay thế** cho lớp `NetPriceCalculator` ở mục 4.1, không phải một lớp cần đặt song song trong cùng package.
+This is a **replacement version** for `NetPriceCalculator` in Section 4.1, not a second class sitting side by side in the same package.
 
 ```java
-// NetPriceCalculator.java - phiên bản sau khi sửa
+// NetPriceCalculator.java - fixed version
 public final class NetPriceCalculator {
     private NetPriceCalculator() {}
 
@@ -164,25 +164,25 @@ public final class NetPriceCalculator {
 }
 ```
 
-Điều gì đã thay đổi?
+What changed?
 
-- Đầu vào được kiểm tra tại ranh giới API.
-- `Math.multiplyExact` ném `ArithmeticException` nếu phép nhân tràn miền biểu diễn của `long`.
-- `Math.min` giới hạn giảm giá theo tổng trước giảm. Khi các đầu vào hợp lệ và phép nhân không tràn, kết quả thuộc khoảng từ `0` đến `grossVnd`.
+- Inputs are validated at the API boundary.
+- `Math.multiplyExact` throws `ArithmeticException` if multiplication overflows `long`.
+- `Math.min` caps discount at gross total. For valid inputs without overflow, the result stays in `0` to `grossVnd`.
 
-Điều quan trọng không chỉ là mã mới nhìn rõ ràng hơn. **Quy tắc cần được xác nhận độc lập**: nhóm nghiệp vụ phải thực sự mong muốn khoản giảm vượt tổng được giới hạn về tổng, chứ không phải từ chối cả đơn. Hai lựa chọn đó có thể đều hợp lý trong những hệ thống khác nhau, nhưng dẫn tới hợp đồng và test khác nhau.
+What matters is not just cleaner-looking code. **The rule needs independent confirmation**: business stakeholders must genuinely want discounts exceeding gross capped at gross rather than rejecting the whole order. Either choice makes sense in different systems, leading to different contracts and tests.
 
-## 5. Bổ sung bằng chứng bằng ca biên và trường hợp lỗi
+## 5. Strengthening evidence with boundary and error cases
 
-Sau khi viết rõ đặc tả, test có thể kiểm tra các **lớp tương đương** và **điểm biên**:
+Once the spec is explicit, tests can cover **equivalence classes** and **boundary points**:
 
-- Giảm bằng `0`: thành tiền bằng tổng trước giảm.
-- Giảm **nhỏ hơn**, **bằng** và **lớn hơn** tổng trước giảm.
-- Giá bằng `0`, số lượng nhỏ nhất hợp lệ bằng `1`.
-- Giá âm, số lượng bằng `0` hoặc âm, khoản giảm âm.
-- Phép nhân vừa nằm trong miền `long` và phép nhân vượt giới hạn.
+- Discount `0`: net equals gross.
+- Discount **less than**, **equal to**, and **greater than** gross.
+- Price `0`, minimum valid quantity `1`.
+- Negative price, quantity `0` or negative, negative discount.
+- Multiplication just inside `long` range and multiplication exceeding the limit.
 
-Ví dụ JUnit 5 với test tham số hóa:
+JUnit 5 example with parameterized tests:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -242,29 +242,29 @@ class NetPriceCalculatorTest {
 }
 ```
 
-So với bộ smoke test, phiên bản này cho bằng chứng mạnh hơn về quy tắc giới hạn giảm, miền đầu vào và tràn số. Nhưng nó vẫn **chỉ kiểm tra những trường hợp đã chọn**. Việc có thêm ca biên không biến kiểm thử hữu hạn thành một chứng minh tổng quát.
+Compared to the smoke suite, this version provides stronger evidence for discount clamping, input domains, and overflow. Still, it **tests only the selected cases**. Adding boundary cases does not turn finite testing into universal proof.
 
-### Cần cẩn thận với kỳ vọng của test
+### Be careful with test expectations
 
-Nếu kỳ vọng trong test được tính bằng cách **gọi lại chính `NetPriceCalculator.calculate`** rồi so với kết quả của nó, test có thể trở thành vòng lặp tự xác nhận. Nếu test lặp nguyên xi mọi nhánh của hiện thực để tạo expected, cả hai đoạn mã có thể mắc cùng một lỗi.
+If a test computes expected by **calling `NetPriceCalculator.calculate` itself** and comparing against it, the test becomes a self-confirming loop. If a test copies every branch of the implementation to compute expected, both can share the exact same bug.
 
-Hãy ưu tiên các trường hợp có đáp án rõ từ quy tắc nghiệp vụ, phép tính độc lập, hoặc những bất biến mà **nhiều kiểu triển khai khác nhau** đều phải thỏa mãn.
+Prefer cases with clear answers from business rules, independent arithmetic, or invariants that **any valid implementation** must satisfy.
 
-## 6. Kiểm tra bất biến trên nhiều đầu vào
+## 6. Checking invariants across many inputs
 
-Ngoài vài ví dụ cụ thể, ta có thể hỏi những câu có dạng tổng quát:
+Beyond specific examples, we can ask general questions:
 
-**Bất biến cần có với mọi đầu vào hợp lệ không tràn số:**
+**Invariants required for all valid non-overflowing inputs:**
 
 1. `netVnd >= 0`.
 2. `netVnd <= grossVnd`.
-3. Không có giảm giá (`discountVnd = 0`) thì `netVnd = grossVnd`.
-4. Với cùng giá và số lượng, **tăng khoản giảm không được làm tăng thành tiền**.
-5. Khi khoản giảm bằng hoặc lớn hơn tổng trước giảm, `netVnd = 0`.
+3. With zero discount (`discountVnd = 0`), `netVnd = grossVnd`.
+4. Holding price and quantity fixed, **increasing discount never increases net price**.
+5. When discount equals or exceeds gross total, `netVnd = 0`.
 
-Những quan hệ này không gắn chặt vào số lớp, tên biến hay cách tính cụ thể nên hữu ích khi **refactor**. Có thể dùng property-based testing để tự tạo nhiều đầu vào, rồi kiểm tra chúng.
+These relations do not depend on class names, variable names, or internal structure, making them valuable during **refactors**. Property-based testing can generate many inputs to check them.
 
-Một minh họa chỉ dùng JUnit 5 và `Random` chuẩn của Java:
+An illustration using only JUnit 5 and standard Java `Random`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -282,7 +282,7 @@ class NetPricePropertiesTest {
             long price = random.nextInt(100_001);
             int quantity = 1 + random.nextInt(10);
             long discount = random.nextInt(1_000_001);
-            long gross = price * quantity; // Miền sinh bảo đảm không tràn.
+            long gross = price * quantity; // Generation range avoids overflow.
 
             long net = NetPriceCalculator.calculate(
                     price, quantity, discount);
@@ -302,19 +302,19 @@ class NetPricePropertiesTest {
 }
 ```
 
-**Ưu điểm:** cùng một tập bất biến được chạy trên nhiều tổ hợp giá, số lượng và giảm giá; seed cố định giúp tái hiện khi có lỗi.
+**Advantages:** the same invariant set runs across many combinations of price, quantity, and discount; a fixed seed keeps failures reproducible.
 
-**Giới hạn:** 2.000 mẫu không bao phủ toàn bộ miền `long`, không ngẫu nhiên chạm được mọi ranh giới và không tự kiểm tra phản ứng với đầu vào âm hay tràn số. Những ca ở ranh giới cần được **viết riêng**. Property-based testing chuyên dụng có thể hỗ trợ bộ sinh dữ liệu, thu nhỏ trường hợp lỗi (shrinking) và báo cáo seed, nhưng cũng không tự chứng minh đúng mọi đầu vào.
+**Limits:** 2,000 samples do not cover the entire `long` range, do not reliably hit every boundary, and do not automatically test negative inputs or overflow. Boundary cases must be **written separately**. Dedicated property-based testing tools add generators, shrinking, and seed reporting, yet still do not prove correctness for every input.
 
-Không nên dùng test ngẫu nhiên như cách thay thế hiểu biết nghiệp vụ. Nếu bất biến đã được định nghĩa sai, chạy nhiều mẫu chỉ cho thêm bằng chứng về **một quy tắc sai**.
+Never use random tests to replace domain knowledge. If an invariant is defined wrongly, running thousands of samples only gathers more evidence for a **wrong rule**.
 
-## 7. Độ bao phủ, mutation testing và những con số dễ gây hiểu nhầm
+## 7. Coverage, mutation testing, and easily misunderstood numbers
 
-### 7.1. Coverage nói về phần mã được thực thi
+### 7.1. Coverage speaks only to executed code
 
-**Line coverage** cho biết mức độ dòng mã được chạy qua trong test; **branch coverage** phản ánh một số kết quả nhánh điều khiển đã được đi qua. Các chỉ số này giúp tìm phần chưa được kiểm tra, nhưng không đo trực tiếp liệu **assertion đúng hay đủ**.
+**Line coverage** indicates how much code ran during tests; **branch coverage** reflects how many decision outcomes were traversed. These metrics help spot untested areas, yet do not directly measure whether **assertions are right or sufficient**.
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -323,135 +323,135 @@ void executesMethodButChecksNothing() {
 }
 ```
 
-Test này có thể làm các dòng trong phương thức được tính là đã thực thi, nhưng nó **không xác nhận kết quả 170.000 VND**. Nếu hiện thực trả kết quả sai nhưng không ném lỗi, test vẫn có thể xanh.
+This test marks lines inside the method as executed, yet **never confirms the 170,000 VND result**. If the implementation returns a wrong value without throwing, the test stays green.
 
-Đừng đặt mục tiêu “100% coverage” thay cho việc xác định những **hành vi và rủi ro** cần được kiểm chứng. 100% coverage cũng không nói test đã chạy trên môi trường giống sản xuất.
+Do not substitute “100% coverage” for identifying the **behaviors and risks** needing verification. Nor does 100% coverage mean tests ran in a production-like environment.
 
-### 7.2. Mutation testing đo sức phát hiện một số lỗi được tạo có chủ đích
+### 7.2. Mutation testing measures detection power for intentional edits
 
-**Mutation testing** thay đổi nhỏ trong mã (ví dụ đổi `>=` thành `>`, `+` thành `-`) rồi kiểm tra bộ test có phát hiện được khác biệt không. Nếu mutant khiến test thất bại, test đã cho thấy khả năng phân biệt với **loại sai khác ấy**. Nếu mutant sống sót, có thể cần thêm assertion hoặc đầu vào, nhưng cũng có những mutant tương đương về hành vi trong miền hợp đồng nên không thể bị “giết” bằng test đúng.
+**Mutation testing** makes small edits to code (e.g., `>=` to `>`, `+` to `-`) and checks if tests spot the discrepancy. If a mutant fails tests, the suite demonstrated sensitivity to **that class of deviation**. If a mutant survives, tests may lack assertions or inputs—though equivalent mutants within the contract domain cannot be killed by valid tests.
 
-Mutation score cao là **tín hiệu hỗ trợ**, không phải chứng chỉ rằng chương trình đúng. Nó còn phụ thuộc tập mutant, phạm vi mã được xử lý và cách tính các mutant tương đương.
+A high mutation score is a **supporting signal**, not a certificate of correctness. It also depends on mutant sets, code scope, and how equivalent mutants are counted.
 
-### 7.3. Số lượng test và tỷ lệ pass cũng có giới hạn
+### 7.3. Test counts and pass rates also have limits
 
-| Chỉ số | Cho biết điều gì | Không cho biết điều gì |
+| Metric | What it tells you | What it does NOT tell you |
 | --- | --- | --- |
-| `100% passed` | Không có test đã chạy bị báo thất bại trong lần đó | Mọi tình huống thực tế đều đúng. |
-| Số lượng test lớn | Có nhiều trường hợp/đơn vị kiểm tra | Chúng có độc lập, quan trọng hay có assertion tốt không. |
-| Line/branch coverage | Mức phần mã/nhánh đã được thực thi | Kỳ vọng và quy tắc nghiệp vụ có chính xác không. |
-| Mutation score | Khả năng phát hiện một tập sai khác mô phỏng | Đã phát hiện hết các kiểu bug có thể xảy ra chưa. |
-| Thời gian chạy ngắn | Phản hồi nhanh cho người phát triển | Hệ thống đáp ứng SLO ở tải thật không. |
-| Không có flaky test đã biết | Tín hiệu ít nhiễu hơn | Test có đủ mạnh hoặc môi trường thật đã được kiểm tra chưa. |
+| `100% passed` | No executed test reported failure in that run | All real-world scenarios are right. |
+| Large test count | Many test cases/units exist | Whether they are independent, important, or strongly asserted. |
+| Line/branch coverage | Portion of code/branches executed | Whether expectations and business rules are accurate. |
+| Mutation score | Detection power for a set of simulated edits | Whether all possible real bugs are caught. |
+| Fast runtime | Quick feedback for developers | Whether the system meets SLOs under real load. |
+| Zero known flaky tests | Less noisy signals | Whether tests are strong enough or real envs were checked. |
 
-Nên đọc các chỉ số **cùng với phạm vi test, chất lượng oracle và những rủi ro còn chưa được kiểm tra**.
+Read metrics **alongside test scope, oracle quality, and remaining unverified risks**.
 
-## 8. Những lớp bằng chứng bổ sung cho nhau
+## 8. Complementary layers of evidence
 
-Một dịch vụ Java có thể đúng ở mức hàm tính toán nhưng vẫn sai khi giao tiếp với cơ sở dữ liệu, xử lý đồng thời hoặc vận hành dưới tải. Những cách kiểm chứng khác nhau trả lời những câu hỏi khác nhau:
+A Java service can be right at the calculation-function level yet still fail when talking to a database, handling concurrency, or running under load. Different verification methods answer different questions:
 
-| Hình thức | Bằng chứng chính | Giới hạn quan trọng |
+| Form | Primary evidence | Key limits |
 | --- | --- | --- |
-| **Unit test** | Quy tắc của một đơn vị trong đầu vào được kiểm soát. | Không chứng minh cấu hình hoặc phụ thuộc thật hoạt động đúng. |
-| **Property-based / boundary test** | Nhiều mẫu hoặc bất biến có tính bao quát hơn. | Vẫn phụ thuộc oracle và miền sinh dữ liệu. |
-| **Contract test** | Hai phía của giao diện hiểu cùng dữ liệu, lỗi và hành vi cam kết. | Không chứng minh toàn bộ luồng hoặc chất lượng nghiệp vụ. |
-| **Integration test** | Những thành phần thật phối hợp được ở môi trường test. | Có thể khác cấu hình, tải và dữ liệu sản xuất. |
-| **End-to-end test** | Một hành trình quan trọng hoạt động qua nhiều tầng. | Tốn kém, khó bao phủ mọi tổ hợp và dễ bị ảnh hưởng môi trường. |
-| **Static analysis / type checking** | Một số mẫu lỗi và quy tắc có thể xác minh mà không cần chạy. | Không chứng minh tất cả yêu cầu nghiệp vụ đều đúng. |
-| **Security / performance / resilience testing** | Hành vi dưới tải, tấn công mô phỏng hoặc lỗi phụ thuộc cụ thể. | Chỉ áp dụng cho mô hình đe dọa và điều kiện thử đã chọn. |
-| **Metrics và quan sát vận hành** | Hành vi thật sau triển khai: lỗi, độ trễ, tỷ lệ thất bại. | Không xác định mọi nguyên nhân hay mọi lỗi tiềm ẩn; phát hiện có thể muộn. |
+| **Unit test** | Unit rules under controlled inputs. | Does not prove config or real dependencies work. |
+| **Property-based / boundary test** | Broad samples or general invariants. | Still depends on oracles and generation domains. |
+| **Contract test** | Both sides of an interface agree on data, errors, and committed behavior. | Does not prove full flows or business quality. |
+| **Integration test** | Real components collaborate in a test environment. | May differ from production configs, load, and data. |
+| **End-to-end test** | A critical journey works across layers. | Costly, hard to cover all combinations, environment-sensitive. |
+| **Static analysis / type checking** | Certain bug patterns and rules verified without running. | Does not prove all business requirements hold. |
+| **Security / performance / resilience testing** | Behavior under load, simulated attacks, or specific failures. | Applies only to chosen threat models and test conditions. |
+| **Metrics and operational observability** | Real post-deploy behavior: errors, latency, failure rates. | Does not pinpoint every cause or latent bug; detection may be late. |
 
-### Trường hợp cần nhiều lớp bằng chứng
+### When multiple layers of evidence are needed
 
-Giả sử `NetPriceCalculator` đã có đầy đủ unit test. Trong API thanh toán, còn phải xác minh:
+Suppose `NetPriceCalculator` already has thorough unit tests. In a checkout API, you still must verify:
 
-- **Hợp đồng dữ liệu:** JSON gửi lên có đúng đơn vị tiền và cách biểu diễn số lượng không?
-- **Tích hợp:** các khoản giảm có được áp dụng đúng một lần trong luồng tạo đơn và thanh toán không?
-- **Đồng thời:** hai yêu cầu cập nhật một đơn có làm mất bản ghi hoặc tạo hai giao dịch không?
-- **Vận hành:** lỗi bên thứ ba và timeout có được phát hiện, xử lý và quan sát đúng không?
+- **Data contract:** does incoming JSON use the right currency units and quantity representations?
+- **Integration:** are discounts applied exactly once across order creation and payment?
+- **Concurrency:** do two requests updating an order lose records or trigger duplicate transactions?
+- **Operations:** are third-party errors and timeouts detected, handled, and observed properly?
 
-Unit test của phép tính không thể thay thế bằng chứng về những điều ấy. Ngược lại, một end-to-end test “mua hàng thành công” cũng không tự thay thế kiểm thử biên của phép tính.
+Unit tests of the math cannot replace evidence for those concerns. Conversely, one green “successful purchase” E2E test does not replace boundary testing of the formula.
 
-## 9. Từ “đã kiểm thử” đến lập luận có căn cứ
+## 9. From “tested” to grounded engineering arguments
 
-Khi đánh giá một thay đổi, hãy xem các kết quả test như **một phần của lập luận tin cậy**, thay vì lời khẳng định tuyệt đối.
+When evaluating a change, view test results as **part of a confidence argument**, rather than an absolute declaration.
 
-Một bản ghi đánh giá ngắn có thể gồm:
+A brief review record can include:
 
-| Thành phần | Ví dụ |
+| Component | Example |
 | --- | --- |
-| **Tuyên bố cần hỗ trợ** | Thành tiền một dòng hàng không âm khi đầu vào hợp lệ và tổng trước giảm biểu diễn được. |
-| **Giả định** | Giá và giảm giá tính bằng VND nguyên; số lượng dương; yêu cầu nghiệp vụ giới hạn giảm theo tổng. |
-| **Bằng chứng trực tiếp** | Unit test cho đầu vào âm, giảm bằng/trên/dưới tổng, tràn số; kiểm tra bất biến trên nhiều mẫu. |
-| **Bằng chứng liên quan** | Review quy tắc với người chịu trách nhiệm, contract/integration test của luồng thanh toán. |
-| **Phần chưa được chứng minh** | Mọi tổ hợp giá trị `long`, hệ thống phân tán và các lỗi vận hành chưa được mô phỏng. |
-| **Hành động tiếp theo** | Bổ sung test ở ranh giới xử lý tiền và theo dõi sai lệch giao dịch ở môi trường thực. |
+| **Claim to support** | Line net price is non-negative when inputs are valid and gross fits in `long`. |
+| **Assumptions** | Price and discount are integer VND; quantity positive; business rule caps discount at gross. |
+| **Direct evidence** | Unit tests for negative inputs, discount below/at/above gross, overflow; invariant checks across samples. |
+| **Related evidence** | Rule review with stakeholders, contract/integration tests of payment flow. |
+| **Unproven parts** | All `long` combinations, distributed systems, and unsimulated operational failures. |
+| **Next actions** | Add boundary tests around payment handling and monitor transaction discrepancies in production. |
 
-Trình bày bằng chứng như vậy giúp nhóm nói rõ **mức tin cậy có cơ sở**, biết phần nào đã được bảo vệ khi refactor và ưu tiên rủi ro còn lại.
+Presenting evidence this way lets the team state **justified confidence**, understand what is protected during refactors, and prioritize remaining risks.
 
-### Phân biệt kiểm thử với chứng minh hình thức
+### Distinguishing testing from formal proof
 
-Ở một số hệ thống, có thể dùng **lập luận toán học**, kiểm tra mô hình hoặc phương pháp hình thức để chứng minh một thuộc tính trong **mô hình và các giả định đã xác định**. Ngay cả khi có chứng minh như vậy, vẫn cần xét tính đúng đắn của đặc tả, mô hình môi trường và phần triển khai ngoài phạm vi chứng minh.
+In certain systems, **mathematical reasoning**, model checking, or formal methods can prove a property within **a defined model and stated assumptions**. Even with formal proofs, you must examine specification accuracy, environment modeling, and implementation parts outside proof scope.
 
-Ngược lại, một suite test thông thường dựa trên **các lần thực thi hữu hạn**. Nó có thể rất thuyết phục về một tập rủi ro nhưng không nên được gọi là “chứng minh đầy đủ” nếu không có cơ sở hình thức tương ứng.
+By contrast, an ordinary test suite relies on **finite executions**. It can be highly persuasive for a set of risks, yet should not be called “complete proof” without corresponding formal foundations.
 
-## 10. Ưu tiên kiểm thử theo hậu quả lỗi
+## 10. Prioritizing testing by failure consequences
 
-Không có ngân sách thời gian vô hạn để thử mọi trường hợp. Cách phân bổ nỗ lực tốt hơn là dựa trên **tác động, khả năng xảy ra và khả năng phát hiện lỗi**.
+There is no infinite time budget to try every case. Allocate effort better by **impact, likelihood, and defect detectability**.
 
-| Khu vực | Rủi ro chính | Bằng chứng nên ưu tiên |
+| Area | Primary risk | Evidence to prioritize |
 | --- | --- | --- |
-| Tính tiền, giữ hàng, quyền truy cập | Sai tiền, tồn kho âm, thao tác trái phép | Điều kiện biên, bất biến, kiểm thử lỗi, transaction/integration và security test phù hợp. |
-| Tìm kiếm, lọc danh sách | Bỏ sót hoặc xếp sai kết quả | Tập dữ liệu đại diện, dữ liệu rỗng, thứ tự/điều kiện lọc đã công bố. |
-| Cache hoặc đồng bộ trạng thái | Dữ liệu cũ, race condition | Kiểm thử nhất quán, thời gian, đồng thời, fallback và quan sát hệ thống. |
-| Giao tiếp đối tác | Payload sai, timeout, lỗi tương thích | Contract, integration, thử tình huống lỗi và retry an toàn. |
-| Định dạng nội dung ít rủi ro | Sai hiển thị hoặc ký tự đặc biệt | Test định dạng, dữ liệu biên và kiểm thử giao diện cần thiết. |
+| Pricing, reservations, permissions | Wrong billing, negative stock, unauthorized actions | Boundary conditions, invariants, error tests, suitable transaction/integration and security tests. |
+| Search, list filtering | Dropped or misordered results | Representative datasets, empty data, published sorting/filter rules. |
+| Caching or state sync | Stale data, race conditions | Consistency, time, concurrency, fallback, and observability tests. |
+| Partner communication | Wrong payloads, timeouts, compatibility breaks | Contract, integration, failure injection, and safe retries. |
+| Low-risk content formatting | Display glitches or special characters | Formatting tests, boundary data, and needed UI checks. |
 
-Một thành phần có hậu quả lỗi lớn có thể cần nhiều **loại bằng chứng độc lập** hơn. Không nhất thiết phải tăng số lượng unit test bằng mọi giá; đôi khi một kiểm thử tích hợp về transaction hoặc quyền truy cập mang lại giá trị lớn hơn thêm nhiều phép so sánh thông thường.
+Components with severe failure consequences warrant more **independent forms of evidence**. You do not necessarily add unit tests at any cost; sometimes one integration test on transactions or authorization delivers more value than dozens of ordinary comparisons.
 
-## 11. Quy trình thực hành khi một pull request có test xanh
+## 11. Practical workflow when a pull request has green tests
 
-Trước khi chấp nhận kết luận “thay đổi an toàn”, hãy kiểm tra theo thứ tự:
+Before accepting “change is safe”, verify in order:
 
-1. **Xác nhận phạm vi lần chạy:** các test cần thiết có thật sự được chạy trên đúng commit, đúng cấu hình và phiên bản phụ thuộc không? Có test bị vô hiệu hóa hoặc lọc mất không?
-2. **Đọc yêu cầu thay vì chỉ đọc assertion:** kỳ vọng có được dẫn từ quy tắc nghiệp vụ và hợp đồng đã xác nhận không?
-3. **Xem các trường hợp biên:** đầu vào rỗng, null, 0, âm, giá trị lớn, điểm bằng ngưỡng, dữ liệu trùng và đường lỗi.
-4. **Kiểm tra các bất biến:** có tính chất nào phải đúng với cả một lớp đầu vào mà các ví dụ riêng lẻ chưa thể hiện không?
-5. **Xem tác dụng phụ và tích hợp:** code mới có thay đổi I/O, giao dịch, timeout, bộ nhớ đệm, cấu hình hoặc thứ tự xử lý không? Unit test có bao phủ được không?
-6. **Đọc các chỉ số đúng ý nghĩa:** coverage và mutation score giúp chỉ ra chỗ yếu, nhưng không thay thế review oracle hoặc rủi ro.
-7. **Ghi nhận giới hạn còn lại:** điều gì chưa kiểm tra, vì sao chấp nhận tạm thời, cần theo dõi hoặc bổ sung loại bằng chứng nào?
+1. **Confirm run scope:** did required tests actually run on the right commit, config, and dependency versions? Were any tests disabled or filtered out?
+2. **Read requirements rather than just assertions:** do expectations derive from confirmed business rules and contracts?
+3. **Check boundary cases:** empty, null, 0, negative, large values, threshold points, duplicates, and error paths.
+4. **Check invariants:** are there properties that must hold across an entire input class that individual examples fail to express?
+5. **Inspect side effects and integration:** does new code alter I/O, transactions, timeouts, caches, configs, or processing order? Do unit tests cover those?
+6. **Read metrics accurately:** coverage and mutation scores flag weak spots, yet never replace oracle or risk reviews.
+7. **Note remaining limits:** what stayed untested, why it is temporarily acceptable, and what monitoring or extra evidence is needed?
 
-Nếu test đỏ, đừng tự động sửa expected để làm pipeline xanh; trước tiên phải tìm xem **hành vi có sai hay đặc tả thật sự thay đổi**. Nếu test xanh, đừng tự động ngừng xem xét những phần nằm ngoài câu hỏi mà test đã hỏi.
+If tests turn red, never tweak expected automatically to green the pipeline; first determine whether **behavior is wrong or specifications genuinely changed**. If tests pass, do not stop examining areas outside the questions those tests asked.
 
-## 12. Các ngộ nhận phổ biến
+## 12. Common misconceptions
 
-**“Tất cả test xanh nghĩa là không còn bug.”** Không. Kết quả xanh chỉ có ý nghĩa với phạm vi và kỳ vọng đã được thực thi.
+**“All tests green means zero bugs remain.”** No. Green applies only to the scope and expectations executed.
 
-**“Có 100% coverage thì chắc chắn đúng.”** Không. Coverage không cho biết oracle có đúng, assertion có mạnh và các tổ hợp dữ liệu đã đủ chưa.
+**“100% coverage means definitely right.”** No. Coverage does not reveal whether oracles are right, assertions are strong, or data combinations suffice.
 
-**“Càng nhiều test thì càng đáng tin.”** Chưa chắc. Test trùng lặp, test không assertion hoặc cùng dùng một giả định sai có thể tạo cảm giác an toàn giả.
+**“More tests mean higher trustworthiness.”** Not necessarily. Duplicate tests, assertionless tests, or shared false assumptions create a false sense of security.
 
-**“Mutation score cao chứng minh hết lỗi.”** Không. Nó đo khả năng phát hiện một tập thay đổi mô phỏng, không đại diện cho mọi lỗi thực tế.
+**“High mutation score proves bug-free code.”** No. It measures detection of simulated edits, not all real defects.
 
-**“Đã dùng mock nên không cần kiểm thử tích hợp.”** Mock kiểm soát môi trường để kiểm tra logic; nó không tự chứng minh hành vi của dịch vụ hoặc database thật.
+**“Mocks were used, so integration tests are unnecessary.”** Mocks control environments to test logic; they do not prove real service or database behavior.
 
-**“Kiểm thử ngẫu nhiên đã chạy hàng nghìn lượt nên có thể bỏ ca biên.”** Không. Những giá trị hiếm nhưng quan trọng cần được chọn trực tiếp.
+**“Random testing ran thousands of iterations, so boundary cases can be skipped.”** No. Rare yet critical values must be picked deliberately.
 
-**“Chỉ cần một phép end-to-end đi qua luồng mua hàng thành công.”** Luồng thành công không xác nhận mọi đường lỗi, race condition hoặc trường hợp thanh toán một phần.
+**“One E2E test through a successful purchase flow is enough.”** Happy-path flows do not verify error paths, race conditions, or partial payments.
 
-**“Không thể chứng minh tuyệt đối thì kiểm thử cũng không có giá trị.”** Sai. Kiểm thử là bằng chứng thực nghiệm cực kỳ hữu ích để phát hiện lỗi, ngăn hồi quy và giảm rủi ro. Chỉ cần diễn giải **đúng phạm vi của bằng chứng**.
+**“Without absolute proof, testing has no value.”** False. Testing is hugely valuable empirical evidence for catching defects, preventing regressions, and lowering risk—just interpret it **within its true scope**.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-1. Một hàm tính giảm giá vượt qua 500 unit test, nhưng không test khoản giảm lớn hơn tổng trước giảm. Có thể kết luận nó không trả giá trị âm không? Vì sao?
-2. Trong ví dụ `NetPriceCalculator`, tại sao kiểm thử với `Long.MAX_VALUE` và số lượng `2` cung cấp bằng chứng khác với kiểm thử giá thông thường?
-3. Nếu test so sánh kết quả với chính kết quả do hiện thực đang kiểm thử tính ra, vấn đề về **test oracle** là gì?
-4. Một bộ test đạt 100% line coverage nhưng không có assertion. Bằng chứng thực sự mà nó mang lại là gì?
-5. Unit test dùng fake payment gateway đều xanh. Vì sao vẫn phải kiểm tra idempotency, timeout và giao dịch ở ranh giới thật?
-6. Nếu nhóm sửa policy từ “giảm giá quá tổng thì giới hạn về 0” sang “giảm quá tổng thì từ chối đơn”, có nên giữ nguyên expected cũ chỉ để bảo toàn màu xanh không?
+1. A discount function passes 500 unit tests without testing discounts exceeding gross total. Can we conclude it never returns negative values? Why?
+2. In the `NetPriceCalculator` example, why does testing `Long.MAX_VALUE` with quantity `2` provide different evidence than testing normal prices?
+3. If a test compares output against output calculated by the implementation under test, what is the **test oracle** flaw?
+4. A test suite reaches 100% line coverage with zero assertions. What real evidence does it provide?
+5. Unit tests using a fake payment gateway are all green. Why must idempotency, timeouts, and transactions still be verified at real boundaries?
+6. If a team changes policy from “discount exceeding gross caps net at 0” to “discount exceeding gross rejects the order”, should old expected values stay just to keep tests green?
 
-**Gợi ý:** (1) Không; chưa kiểm tra miền dữ liệu cần thiết và cách tính có thể cho số âm. (2) Nó xác minh đường tràn số có bị báo lỗi rõ thay vì tạo kết quả sai. (3) Test thiếu căn cứ độc lập; cùng một bug có thể xuất hiện ở cả expected và actual. (4) Chỉ biết mã được thực thi mà không tự động phát hiện kết quả sai. (5) Fake không tái hiện đầy đủ tác dụng phụ, lỗi hoặc giao thức của hệ thống thật. (6) Không; đây là **thay đổi hợp đồng nghiệp vụ**, cần cập nhật đặc tả, test và hiện thực theo yêu cầu đã được phê duyệt.
+**Hints:** (1) No; that input domain remains untested and the calculation can still produce negative values. (2) It verifies overflow is reported explicitly instead of returning corrupted numbers. (3) The test lacks an independent baseline; the same defect can appear in both expected and actual. (4) Only that code executed, without detecting wrong results automatically. (5) Fakes do not reproduce real side effects, errors, or protocols fully. (6) No; that is a **business contract change** requiring spec, test, and implementation updates per approved requirements.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-**Bộ kiểm thử xanh là bằng chứng rằng những phép kiểm tra đã chạy không phát hiện sai lệch, không phải chứng minh đầy đủ tính đúng đắn.** Giá trị của bằng chứng phụ thuộc vào **oracle đúng, đầu vào và trường hợp biên được chọn, mức quan sát của assertion, môi trường thử và rủi ro cần bảo vệ**. Hãy kết hợp unit test, kiểm thử bất biến, contract/integration test, phân tích tĩnh, review nghiệp vụ và tín hiệu vận hành khi thích hợp. Diễn giải rõ những gì **đã kiểm tra** và **chưa kiểm tra** giúp nhóm phát triển mã nguồn đáng tin cậy hơn mà vẫn có thể hiểu và thay đổi an toàn.
+**A green test suite is evidence that executed checks detected no deviations, not complete proof of correctness.** The value of evidence depends on **accurate oracles, chosen inputs and boundary cases, assertion observability, test environments, and target risks**. Combine unit tests, invariant checks, contract/integration tests, static analysis, business reviews, and operational signals where appropriate. Explicitly stating what **was tested** and **was not tested** helps teams build more reliable source code that stays understandable and safe to change.

@@ -1,36 +1,36 @@
-# Subscriber: tiếp nhận subscription, dữ liệu và tín hiệu kết thúc
+# Subscriber: Receiving Subscription, Data, and Terminal Signals
 
-Trong Reactive Streams, Subscriber là thành phần tiêu thụ dữ liệu từ Publisher. Subscriber nhận một Subscription, chủ động yêu cầu số phần tử muốn xử lý, tiếp nhận từng phần tử qua callback và kết thúc bằng một trong hai tín hiệu: hoàn tất hoặc lỗi. Hiểu đúng vòng đời này là nền tảng để sử dụng backpressure, hủy luồng và xử lý lỗi trong Project Reactor.
+In Reactive Streams, the Subscriber is the component that consumes data from a Publisher. A Subscriber receives a Subscription, proactively requests the number of elements it wants to process, accepts each element via a callback, and ends with one of two signals: completion or error. Understanding this lifecycle properly is the foundation for using backpressure, stream cancellation, and error handling in Project Reactor.
 
-Bài học thuộc chương **Reactive Streams** của module **REACTIVE_PROGRAMMING**. Module tập trung vào các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure; người học sẽ vận dụng các khái niệm đó khi làm việc với Mono, Flux, toán tử, scheduler, xử lý lỗi và kiểm thử pipeline Java.
+This lesson belongs to the **Reactive Streams** chapter of the **REACTIVE_PROGRAMMING** module. The module focuses on asynchronous event streams, the Publisher–Subscriber contract, and the backpressure mechanism; learners will apply these concepts when working with Mono, Flux, operators, schedulers, error handling, and testing Java pipelines.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả thứ tự các callback mà Publisher gửi đến Subscriber.
-- Giải thích vai trò của Subscription và cách Subscriber điều khiển nhu cầu bằng request.
-- Phân biệt tín hiệu dữ liệu với hai tín hiệu kết thúc onComplete và onError.
-- Viết Subscriber tuân thủ hợp đồng Reactive Streams và xử lý được luồng rỗng, luồng có dữ liệu, luồng lỗi.
-- Dùng BaseSubscriber của Reactor để kiểm soát demand và hủy subscription.
-- Nhận diện các lỗi phổ biến như không request dữ liệu, request không hợp lệ, xử lý chặn trong callback hoặc tiếp tục xử lý sau tín hiệu kết thúc.
+- Describe the order of callbacks that a Publisher sends to a Subscriber.
+- Explain the role of a Subscription and how a Subscriber controls demand using request.
+- Distinguish data signals from the two terminal signals onComplete and onError.
+- Write a Subscriber compliant with the Reactive Streams contract that handles empty streams, streams with data, and error streams.
+- Use Reactor's BaseSubscriber to control demand and cancel subscriptions.
+- Identify common mistakes such as failing to request data, invalid requests, blocking inside callbacks, or continuing to process after a terminal signal.
 
-## 1. Subscriber nằm ở đâu trong hợp đồng Reactive Streams?
+## 1. Where Does Subscriber Fit in the Reactive Streams Contract?
 
-Reactive Streams định nghĩa cách các thành phần trao đổi dữ liệu bất đồng bộ với khả năng điều tiết nhu cầu. Hợp đồng có bốn vai trò:
+Reactive Streams defines how components exchange asynchronous data with demand-throttling capability. The contract has four roles:
 
-- **Publisher** là nguồn phát dữ liệu. Publisher cung cấp phương thức subscribe để một Subscriber đăng ký nhận dữ liệu.
-- **Subscriber** là bên tiêu thụ. Nó nhận Subscription, yêu cầu dữ liệu và triển khai cách xử lý từng tín hiệu.
-- **Subscription** là liên kết điều khiển giữa Publisher và Subscriber. Nó cung cấp hai thao tác chính: request(n) để yêu cầu dữ liệu và cancel() để hủy.
-- **Processor** vừa là Subscriber vừa là Publisher, có thể nhận dữ liệu, biến đổi rồi phát tiếp.
+- **Publisher** is the data-emitting source. The Publisher provides the subscribe method for a Subscriber to register to receive data.
+- **Subscriber** is the consuming side. It receives a Subscription, requests data, and implements how each signal is handled.
+- **Subscription** is the control link between Publisher and Subscriber. It provides two primary operations: request(n) to request data and cancel() to cancel.
+- **Processor** is both a Subscriber and a Publisher, capable of receiving data, transforming it, and emitting it onward.
 
-Publisher không tự ý gửi vô hạn dữ liệu ngay khi Subscriber đăng ký. Sau khi nhận Subscription, Subscriber quyết định lượng dữ liệu sẵn sàng tiếp nhận bằng cách gọi request(n). Cơ chế này giúp hai phía phối hợp theo tốc độ tiêu thụ, thay vì mặc định bên phát luôn nhanh hơn bên nhận.
+A Publisher does not arbitrarily send unbounded data as soon as a Subscriber subscribes. After receiving the Subscription, the Subscriber decides how much data it is ready to receive by calling request(n). This mechanism allows both sides to coordinate according to consumption speed, rather than assuming the emitter is always faster than the receiver.
 
-Trong Java, Reactive Streams định nghĩa các interface trong package org.reactivestreams. Java cũng có bộ interface Flow trong java.util.concurrent từ Java 9 với cùng mô hình giao tiếp. Hai bộ interface có thiết kế tương ứng nhưng là các kiểu Java riêng biệt; khi tích hợp thư viện, cần dùng đúng kiểu mà Publisher và Subscriber của thư viện đó hỗ trợ.
+In Java, Reactive Streams defines its interfaces in the org.reactivestreams package. Java also includes the Flow interfaces in java.util.concurrent since Java 9 with the same communication model. The two interface sets have corresponding designs but are distinct Java types; when integrating libraries, you must use the exact types supported by that library's Publisher and Subscriber.
 
-## 2. Vòng đời tín hiệu mà Subscriber nhận được
+## 2. Lifecycle of Signals Received by a Subscriber
 
-Một subscription thông thường có chuỗi tín hiệu như sau:
+A typical subscription has the following signal sequence:
 
 ~~~text
 Subscriber                 Publisher
@@ -39,27 +39,27 @@ Subscriber                 Publisher
     |<------- onSubscribe -----|
     |                          |
     |-------- request(n) ----->|
-    |<--------- onNext --------|  (0..n lần, tùy dữ liệu và demand)
+    |<--------- onNext --------|  (0..n times, depending on data and demand)
     |<--------- onNext --------|
     |                          |
-    |<------ onComplete -------|  hoặc onError(error)
+    |<------ onComplete -------|  or onError(error)
 ~~~
 
-Thứ tự quan trọng:
+Important ordering:
 
-1. Subscriber gọi subscribe trên Publisher.
-2. Publisher gọi onSubscribe và truyền vào một Subscription.
-3. Subscriber lưu Subscription và gọi request(n) khi sẵn sàng nhận dữ liệu.
-4. Publisher phát không quá lượng dữ liệu đã được yêu cầu, thông qua các lần gọi onNext.
-5. Khi không còn dữ liệu, Publisher gọi onComplete; nếu xảy ra lỗi kết thúc luồng, Publisher gọi onError.
+1. The Subscriber calls subscribe on the Publisher.
+2. The Publisher calls onSubscribe and passes a Subscription.
+3. The Subscriber stores the Subscription and calls request(n) when ready to receive data.
+4. The Publisher emits no more than the requested amount of data through onNext calls.
+5. When no data remains, the Publisher calls onComplete; if a stream-terminating error occurs, the Publisher calls onError.
 
-Một luồng có thể không phát phần tử nào. Ví dụ, một Publisher biểu diễn kết quả tìm kiếm rỗng có thể gọi onSubscribe rồi onComplete mà không gọi onNext. Nếu luồng lỗi ngay từ đầu, Subscriber có thể nhận onSubscribe rồi onError mà chưa nhận phần tử nào.
+A stream may emit zero elements. For example, a Publisher representing an empty search result may call onSubscribe and then onComplete without calling onNext. If a stream fails right at the start, the Subscriber may receive onSubscribe and then onError without having received any elements.
 
-Hai tín hiệu kết thúc loại trừ lẫn nhau. Một subscription kết thúc bằng onComplete hoặc onError, không phải cả hai. Sau tín hiệu kết thúc, Publisher không được gửi thêm onNext cho subscription đó. Subscriber cần xem đây là ranh giới cuối cùng của vòng đời luồng.
+The two terminal signals are mutually exclusive. A subscription terminates with either onComplete or onError, not both. After a terminal signal, the Publisher must not send any further onNext for that subscription. The Subscriber must treat this as the final boundary of the stream lifecycle.
 
-## 3. onSubscribe: nhận quyền điều khiển subscription
+## 3. onSubscribe: Receiving Control of the Subscription
 
-onSubscribe là callback đầu tiên mà Subscriber nhận từ Publisher. Tham số Subscription cho phép Subscriber điều khiển việc nhận dữ liệu:
+onSubscribe is the first callback a Subscriber receives from a Publisher. The Subscription parameter allows the Subscriber to control data reception:
 
 ~~~java
 @Override
@@ -69,30 +69,30 @@ public void onSubscribe(Subscription subscription) {
 }
 ~~~
 
-Trong ví dụ này, Subscriber yêu cầu một phần tử ngay khi đăng ký. Khi phần tử đó được xử lý xong, Subscriber có thể yêu cầu phần tiếp theo. Nếu không gọi request, Subscriber không tạo demand nên Publisher tuân thủ giao thức sẽ không gửi onNext cho phần đăng ký đó.
+In this example, the Subscriber requests one element immediately upon subscription. Once that element is processed, the Subscriber can request the next one. If request is never called, the Subscriber generates no demand, so a protocol-compliant Publisher will not send onNext for that subscription.
 
-Thông thường, Subscriber cần giữ Subscription để có thể request thêm hoặc cancel ở thời điểm phù hợp. Không nên giữ nhiều Subscription cho cùng một Subscriber nếu không có thiết kế rõ ràng về việc hợp nhất các nguồn. Publisher tuân thủ hợp đồng sẽ gửi một Subscription cho lần đăng ký đó; nếu nhận được Subscription không mong đợi trong một triển khai phòng vệ, Subscriber có thể hủy Subscription dư thừa.
+Normally, the Subscriber needs to retain the Subscription so it can request more or cancel at the appropriate time. It should not hold multiple Subscriptions for the same Subscriber unless there is an explicit design for merging sources. A contract-compliant Publisher will send one Subscription for that subscription; if an unexpected Subscription is received in a defensive implementation, the Subscriber can cancel the extra Subscription.
 
-Có thể request ngay trong onSubscribe hoặc request sau khi một phần tử đã được xử lý. Quyết định phụ thuộc vào dung lượng xử lý và cách ứng dụng muốn điều tiết dữ liệu.
+You can call request right inside onSubscribe or after an element has been processed. The decision depends on processing capacity and how the application wants to throttle data.
 
-## 4. request(n): Subscriber chủ động điều tiết dữ liệu
+## 4. request(n): Subscriber Proactively Throttles Data
 
-request(n) biểu thị số phần tử mà Subscriber sẵn sàng nhận thêm. Demand được cộng dồn trên Subscription:
+request(n) indicates the number of additional elements the Subscriber is ready to receive. Demand accumulates on the Subscription:
 
-- request(1) yêu cầu thêm một phần tử.
-- request(10) yêu cầu thêm mười phần tử.
-- Nhiều lần request được cộng lại thành tổng nhu cầu còn lại.
-- request(Long.MAX_VALUE) thường được dùng để biểu thị nhu cầu không giới hạn.
+- request(1) requests one additional element.
+- request(10) requests ten additional elements.
+- Multiple request calls add up to the total remaining demand.
+- request(Long.MAX_VALUE) is commonly used to represent unbounded demand.
 
-Giả sử Subscriber đã request(5), Publisher phát hai phần tử. Demand còn lại là ba. Nếu Subscriber gọi request(4), demand mới là bảy. Publisher chỉ được gửi onNext trong giới hạn demand còn lại.
+Suppose a Subscriber called request(5) and the Publisher emitted two elements. Remaining demand is three. If the Subscriber calls request(4), the new demand is seven. The Publisher may only send onNext within the limit of remaining demand.
 
-request(0) hoặc request một số âm là yêu cầu không hợp lệ. Theo hợp đồng Reactive Streams, Publisher phải báo lỗi bằng IllegalArgumentException qua onError, trừ trường hợp subscription đã bị hủy hoặc đã kết thúc theo các quy tắc tương ứng. Vì vậy, Subscriber luôn phải truyền một số dương khi muốn nhận dữ liệu.
+request(0) or requesting a negative number is an invalid request. Under the Reactive Streams contract, the Publisher must signal an IllegalArgumentException via onError, unless the subscription has already been canceled or terminated according to the corresponding rules. Therefore, a Subscriber must always pass a positive number when it wants to receive data.
 
-Demand không đồng nghĩa với số phần tử chắc chắn sẽ đến. Publisher có thể có ít dữ liệu hơn số đã yêu cầu, có thể hoàn tất sớm hoặc phát lỗi. Tín hiệu onComplete và onError không cần chờ demand còn lại; chúng thông báo trạng thái kết thúc của luồng.
+Demand does not mean the requested number of elements is guaranteed to arrive. A Publisher may have fewer elements than requested, may complete early, or may emit an error. The onComplete and onError signals do not wait for remaining demand; they announce the terminal state of the stream.
 
-### Ví dụ: xử lý từng phần tử rồi yêu cầu phần tiếp theo
+### Example: Processing Element by Element Then Requesting the Next
 
-Đoạn mã sau minh họa một Subscriber tối giản sử dụng Reactive Streams API:
+The following code illustrates a minimal Subscriber using the Reactive Streams API:
 
 ~~~java
 import org.reactivestreams.Subscriber;
@@ -109,23 +109,23 @@ public final class LoggingSubscriber implements Subscriber<Integer> {
 
     @Override
     public void onNext(Integer value) {
-        System.out.println("Nhận được: " + value);
+        System.out.println("Received: " + value);
         subscription.request(1);
     }
 
     @Override
     public void onError(Throwable error) {
-        System.err.println("Luồng thất bại: " + error.getMessage());
+        System.err.println("Stream failed: " + error.getMessage());
     }
 
     @Override
     public void onComplete() {
-        System.out.println("Luồng đã hoàn tất");
+        System.out.println("Stream completed");
     }
 }
 ~~~
 
-Có thể đăng ký Subscriber này với Publisher tương thích, chẳng hạn một Flux của Reactor:
+You can subscribe this Subscriber to a compatible Publisher, such as a Reactor Flux:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -134,86 +134,86 @@ Flux.range(1, 5)
     .subscribe(new LoggingSubscriber());
 ~~~
 
-Subscriber bắt đầu bằng request(1). Sau mỗi lần nhận onNext, nó xử lý giá trị rồi yêu cầu thêm một phần tử. Publisher phát tối đa một phần tử cho mỗi đơn vị demand mới, cho đến khi phát hết dãy và gọi onComplete.
+The Subscriber starts with request(1). After each onNext received, it processes the value and requests one more element. The Publisher emits at most one element per unit of new demand, until it finishes emitting the sequence and calls onComplete.
 
-Ví dụ tập trung vào giao thức nên lược bỏ một số kiểm tra phòng vệ. Trong mã ứng dụng, cần bảo đảm Subscription đã được lưu trước khi dùng, xử lý an toàn nếu có đường đi đồng thời và không để callback ném lỗi ngoài dự kiến. Cũng cần nhớ rằng gọi request trong onNext có thể khiến Publisher tiếp tục phát đồng bộ tùy triển khai; xử lý callback quá nặng hoặc tạo chuỗi gọi lồng nhau sâu có thể ảnh hưởng hiệu năng.
+Because the example focuses on the protocol, it omits some defensive checks. In application code, ensure the Subscription is stored before use, handle concurrency safely if concurrent paths exist, and prevent callbacks from throwing unexpected exceptions. Also remember that calling request inside onNext can cause the Publisher to keep emitting synchronously depending on the implementation; overly heavy callback processing or deep nested call chains can impact performance.
 
-## 5. onNext: tiếp nhận và xử lý một phần tử
+## 5. onNext: Receiving and Processing an Element
 
-Mỗi lần Publisher phát một phần tử, Subscriber nhận phần tử đó qua onNext(T item). Callback này chỉ được gọi khi có demand tương ứng và luồng chưa kết thúc.
+Each time a Publisher emits an element, the Subscriber receives that element via onNext(T item). This callback is only invoked when corresponding demand exists and the stream has not terminated.
 
-Công việc trong onNext thường gồm:
+Work inside onNext typically includes:
 
-- Kiểm tra hoặc chuyển đổi dữ liệu đầu vào.
-- Cập nhật trạng thái tiêu thụ.
-- Chuyển dữ liệu đến bước xử lý tiếp theo.
-- Yêu cầu thêm dữ liệu nếu Subscriber muốn tiếp tục.
+- Validating or transforming input data.
+- Updating consumption state.
+- Forwarding data to the next processing step.
+- Requesting more data if the Subscriber wants to continue.
 
-Subscriber nên giữ callback ngắn và tránh thực hiện I/O chặn kéo dài trong onNext. Trong ứng dụng reactive, callback có thể chạy trên event loop hoặc scheduler được lựa chọn bởi pipeline. Một thao tác chặn kéo dài có thể chiếm luồng xử lý và làm chậm các sự kiện khác. Nếu cần thực hiện công việc nặng hoặc gọi API chặn, hãy thiết kế ranh giới scheduler phù hợp thay vì tùy tiện chặn callback.
+A Subscriber should keep callbacks short and avoid performing long blocking I/O in onNext. In a reactive application, callbacks may run on an event loop or a scheduler chosen by the pipeline. A long blocking operation can occupy the processing thread and delay other events. If you need to perform heavy work or call a blocking API, design an appropriate scheduler boundary instead of arbitrarily blocking callbacks.
 
-Subscriber cũng không nên sửa trực tiếp một đối tượng dữ liệu dùng chung nếu chưa có quy tắc đồng bộ. Dữ liệu có thể được chia sẻ với thành phần khác, và việc cập nhật trạng thái không an toàn có thể tạo ra lỗi tranh chấp.
+A Subscriber should also not directly mutate a shared data object without synchronization rules. Data may be shared with other components, and unsafe state updates can introduce race conditions.
 
-Theo hợp đồng Reactive Streams, các tín hiệu mà một Subscriber nhận từ một subscription phải được tuần tự hóa: Publisher không được gọi chồng lấn các callback onNext, onError hoặc onComplete trên Subscriber đó. Điều này giúp Subscriber xử lý trạng thái theo trình tự. Tuy nhiên, nếu ứng dụng tự chia sẻ trạng thái Subscriber với các luồng khác, ứng dụng vẫn phải tự bảo vệ trạng thái chia sẻ đó.
+Under the Reactive Streams contract, signals a Subscriber receives from a single subscription must be serialized: the Publisher must not invoke onNext, onError, or onComplete callbacks concurrently in an overlapping manner on that Subscriber. This helps the Subscriber process state sequentially. However, if the application itself shares Subscriber state with other threads, the application must still protect that shared state.
 
-## 6. onComplete và onError: hai cách kết thúc luồng
+## 6. onComplete and onError: Two Ways a Stream Ends
 
 ### onComplete
 
-onComplete thông báo Publisher đã phát xong dữ liệu một cách bình thường. Callback này không có tham số:
+onComplete notifies that the Publisher has finished emitting data normally. This callback takes no parameters:
 
 ~~~java
 @Override
 public void onComplete() {
-    System.out.println("Đã nhận đủ dữ liệu");
+    System.out.println("All data received");
     releaseResources();
 }
 ~~~
 
-onComplete có thể đến sau nhiều lần onNext hoặc đến ngay sau onSubscribe nếu Publisher rỗng. Subscriber nên dùng callback này để hoàn tất công việc, ghi nhận trạng thái thành công và giải phóng tài nguyên thuộc quyền sở hữu của mình.
+onComplete can arrive after multiple onNext calls or immediately after onSubscribe if the Publisher is empty. The Subscriber should use this callback to finalize work, record a success state, and release resources it owns.
 
 ### onError
 
-onError(Throwable error) thông báo luồng kết thúc do lỗi:
+onError(Throwable error) notifies that the stream terminated due to an error:
 
 ~~~java
 @Override
 public void onError(Throwable error) {
-    logger.error("Không thể xử lý luồng dữ liệu", error);
+    logger.error("Failed to process data stream", error);
     releaseResources();
 }
 ~~~
 
-onError là tín hiệu kết thúc, không phải thông báo tạm thời để Subscriber tiếp tục chờ dữ liệu mới từ cùng subscription. Sau onError, Publisher không được tiếp tục phát onNext hoặc onComplete cho subscription đó.
+onError is a terminal signal, not a temporary notice for the Subscriber to keep waiting for new data from the same subscription. After onError, the Publisher must not continue emitting onNext or onComplete for that subscription.
 
-Nếu nghiệp vụ cần thử lại, chuyển sang nguồn dự phòng hoặc thay thế lỗi bằng dữ liệu mặc định, hãy quyết định cách xử lý ở pipeline trước khi Subscriber cuối cùng nhận tín hiệu. Trong Reactor, các toán tử như retry, onErrorResume và onErrorReturn có thể thay đổi cách lỗi được truyền xuống subscriber.
+If business logic needs retries, switching to a fallback source, or replacing errors with default data, decide how to handle it in the pipeline before the final Subscriber receives the signal. In Reactor, operators such as retry, onErrorResume, and onErrorReturn can change how errors propagate downstream to the subscriber.
 
-Ví dụ, pipeline có thể chuyển lỗi thành một giá trị dự phòng:
+For example, a pipeline can turn an error into a fallback value:
 
 ~~~java
 Flux<String> names =
     Flux.just("An", "Bình")
         .concatWith(Flux.error(
-            new IllegalStateException("Nguồn dữ liệu bị lỗi")
+            new IllegalStateException("Data source failed")
         ))
-        .onErrorResume(error -> Flux.just("Dữ liệu dự phòng"));
+        .onErrorResume(error -> Flux.just("Fallback data"));
 ~~~
 
-Với pipeline trên, lỗi được xử lý bởi onErrorResume. Subscriber ở cuối pipeline sẽ nhận các giá trị từ luồng thay thế và tín hiệu hoàn tất của luồng thay thế nếu nó thành công. Subscriber cuối không nhất thiết nhìn thấy onError ban đầu vì toán tử đã chuyển lỗi thành một luồng khác.
+With the pipeline above, the error is handled by onErrorResume. The Subscriber at the end of the pipeline will receive values from the replacement stream and its completion signal if it succeeds. The final Subscriber does not necessarily see the original onError because the operator converted the error into another stream.
 
-### Không nhầm lỗi nghiệp vụ với tín hiệu kết thúc
+### Do Not Confuse Business Errors with Terminal Signals
 
-Một giá trị biểu diễn kết quả nghiệp vụ không thành công chưa chắc là tín hiệu onError. Ví dụ, một phần tử kiểu Result có thể chứa trạng thái từ chối thanh toán nhưng Publisher vẫn tiếp tục phát các kết quả khác. Chỉ lỗi làm kết thúc luồng mới được biểu diễn bằng onError. Hãy chọn mô hình dữ liệu phù hợp để không biến mọi tình huống nghiệp vụ thành lỗi hạ tầng.
+A value representing an unsuccessful business outcome is not necessarily an onError signal. For example, an element of type Result might contain a payment-declined status while the Publisher continues emitting other results. Only errors that terminate the stream should be represented by onError. Choose an appropriate data model so every business case is not turned into an infrastructure error.
 
-## 7. cancel(): dừng việc nhận thêm dữ liệu
+## 7. cancel(): Stopping Reception of Further Data
 
-Subscriber gọi cancel() trên Subscription khi không còn muốn nhận dữ liệu. Các tình huống thường gặp:
+A Subscriber calls cancel() on the Subscription when it no longer wants to receive data. Common scenarios include:
 
-- Người dùng rời khỏi màn hình đang theo dõi dữ liệu.
-- Kết quả hiện tại đã đủ để hoàn thành nghiệp vụ.
-- Yêu cầu phía trên đã hết thời gian chờ hoặc bị hủy.
-- Subscriber phát hiện trạng thái khiến việc tiếp tục tiêu thụ không còn ý nghĩa.
+- The user leaves the screen monitoring the data.
+- Current results are sufficient to complete the business task.
+- An upstream request has timed out or been canceled.
+- The Subscriber detects a state where continuing consumption is no longer meaningful.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Override
@@ -228,13 +228,13 @@ public void onNext(Integer value) {
 }
 ~~~
 
-Khi nhận giá trị đạt ngưỡng, Subscriber hủy Subscription và không yêu cầu thêm phần tử. cancel() là tín hiệu điều khiển, không phải tín hiệu kết thúc thành công. Subscriber không nên giả định rằng sau cancel chắc chắn sẽ nhận onComplete; Publisher cũng không có nghĩa vụ gửi một callback kết thúc để xác nhận việc hủy.
+Upon receiving a value reaching the threshold, the Subscriber cancels the Subscription and stops requesting further elements. cancel() is a control signal, not a successful completion signal. A Subscriber should not assume it will definitely receive onComplete after cancel; nor is the Publisher obligated to send a terminal callback to confirm cancellation.
 
-Việc hủy có thể không ngăn được một tín hiệu đã ở trên đường truyền hoặc một thao tác đã bắt đầu. Do đó, mã xử lý cần an toàn khi có công việc đang hoàn tất đồng thời với lúc hủy. Nếu công việc có tác dụng phụ như ghi dữ liệu hoặc trừ tiền, cần có cơ chế kiểm soát nghiệp vụ riêng; cancel không thể tự đảo ngược tác dụng phụ đã xảy ra.
+Cancellation may not prevent a signal already in flight or an operation that has already begun. Therefore, processing code must be safe when work completes concurrently with cancellation. If work has side effects such as writing data or debiting money, separate business control mechanisms are required; cancel cannot automatically reverse side effects that have already occurred.
 
-## 8. Kiểm soát demand bằng BaseSubscriber của Reactor
+## 8. Controlling Demand with Reactor's BaseSubscriber
 
-Khi dùng Project Reactor, có thể kế thừa BaseSubscriber để tùy chỉnh thời điểm request và cancel mà không phải tự triển khai toàn bộ interface Subscriber:
+When using Project Reactor, you can extend BaseSubscriber to customize when request and cancel are called without implementing the entire Subscriber interface yourself:
 
 ~~~java
 import org.reactivestreams.Subscription;
@@ -245,13 +245,13 @@ public class ControlledSubscriber extends BaseSubscriber<Integer> {
 
     @Override
     protected void hookOnSubscribe(Subscription subscription) {
-        System.out.println("Đã đăng ký");
+        System.out.println("Subscribed");
         request(2);
     }
 
     @Override
     protected void hookOnNext(Integer value) {
-        System.out.println("Xử lý: " + value);
+        System.out.println("Processing: " + value);
 
         if (value == 5) {
             cancel();
@@ -263,32 +263,32 @@ public class ControlledSubscriber extends BaseSubscriber<Integer> {
 
     @Override
     protected void hookOnComplete() {
-        System.out.println("Nguồn đã hoàn tất");
+        System.out.println("Source completed");
     }
 
     @Override
     protected void hookOnError(Throwable error) {
-        System.err.println("Nguồn phát lỗi: " + error.getMessage());
+        System.err.println("Source emitted error: " + error.getMessage());
     }
 }
 ~~~
 
-Đăng ký:
+Subscribing:
 
 ~~~java
 Flux.range(1, 10)
     .subscribe(new ControlledSubscriber());
 ~~~
 
-Subscriber bắt đầu với demand bằng hai phần tử. Mỗi lần xử lý một phần tử khác năm, nó yêu cầu thêm một phần tử. Khi nhận giá trị năm, nó hủy subscription. Vì vậy, các giá trị sau đó không còn được yêu cầu. Do hủy là thao tác điều khiển bất đồng bộ, không nên dựa vào việc Publisher luôn dừng tức thì tại đúng ranh giới của callback đang chạy.
+The Subscriber starts with a demand of two elements. Each time it processes an element other than five, it requests one additional element. When it receives five, it cancels the subscription. Thus, subsequent values are no longer requested. Because cancellation is an asynchronous control operation, do not rely on the Publisher always stopping instantaneously at the exact boundary of the running callback.
 
-BaseSubscriber giúp viết logic tiêu thụ theo nhu cầu, nhưng không thay thế việc hiểu giao thức. Nếu chỉ cần xử lý tất cả phần tử với demand không giới hạn, các overload subscribe đơn giản của Reactor thường phù hợp hơn. Chỉ dùng subscriber tùy chỉnh khi có yêu cầu thực sự về tốc độ tiêu thụ, giới hạn batch hoặc điều kiện hủy.
+BaseSubscriber helps write demand-driven consumption logic, but does not replace understanding the protocol. If you simply need to process all elements with unbounded demand, Reactor's simple subscribe overloads are usually more suitable. Only use a custom subscriber when there are genuine requirements on consumption rate, batch limits, or cancellation conditions.
 
-## 9. Demand trong pipeline có nhiều toán tử
+## 9. Demand in a Pipeline with Multiple Operators
 
-Trong Reactor, Subscriber cuối không nhất thiết yêu cầu trực tiếp từng phần tử từ nguồn gốc. Giữa Subscriber và Publisher có thể có nhiều toán tử như map, filter, buffer, flatMap hoặc publishOn. Các toán tử này có thể biến đổi cách demand được truyền lên, lưu đệm một số phần tử hoặc yêu cầu trước một lượng dữ liệu để xử lý hiệu quả.
+In Reactor, the final Subscriber does not necessarily request each element directly from the original source. Between the Subscriber and Publisher there may be multiple operators such as map, filter, buffer, flatMap, or publishOn. These operators can transform how demand propagates upstream, buffer some elements, or prefetch data for efficient processing.
 
-Ví dụ:
+Example:
 
 ~~~java
 Flux.range(1, 100)
@@ -297,51 +297,51 @@ Flux.range(1, 100)
     .buffer(5)
     .subscribe(
         batch -> System.out.println("Batch: " + batch),
-        error -> System.err.println("Lỗi: " + error),
-        () -> System.out.println("Hoàn tất")
+        error -> System.err.println("Error: " + error),
+        () -> System.out.println("Completed")
     );
 ~~~
 
-Subscriber cuối nhận từng batch gồm tối đa năm giá trị đã qua filter và map. Demand của subscriber được phối hợp qua các toán tử; nó không có nghĩa nguồn ban đầu chỉ phát đúng năm số nguyên cho mỗi request(1) ở cuối pipeline. Filter có thể cần đọc nhiều phần tử nguồn để tạo một phần tử đầu ra, còn buffer gom nhiều phần tử thành một phần tử đầu ra.
+The final Subscriber receives batches of up to five values that passed filter and map. The subscriber's demand is coordinated across operators; it does not mean the initial source only emits exactly five integers per request(1) at the end of the pipeline. Filter may need to read multiple source elements to produce one output element, while buffer collects multiple elements into one output element.
 
-Vì vậy, khi phân tích backpressure, cần xem toàn bộ pipeline và chính sách prefetch/buffering của các toán tử, thay vì chỉ nhìn vào số request ở Subscriber cuối. Một toán tử có thể có hàng đợi nội bộ; nếu dữ liệu được đẩy vào nhanh hơn tốc độ xử lý và hàng đợi không được kiểm soát, bộ nhớ vẫn có thể tăng cao.
+Therefore, when analyzing backpressure, you need to examine the whole pipeline and the prefetch/buffering policies of the operators, rather than looking only at the request count on the final Subscriber. An operator may have an internal queue; if data is pushed faster than processing speed and the queue is uncontrolled, memory usage can still grow high.
 
-## 10. Các quy tắc và lỗi thường gặp
+## 10. Rules and Common Mistakes
 
-| Tình huống | Hành vi đúng theo hợp đồng | Cách Subscriber nên xử lý |
+| Situation | Contract-Compliant Behavior | How the Subscriber Should Handle It |
 |---|---|---|
-| Không gọi request | Không có demand nên không có onNext | Yêu cầu một lượng dữ liệu dương khi sẵn sàng |
-| request(0) hoặc số âm | Yêu cầu không hợp lệ; Publisher phải báo IllegalArgumentException qua onError theo giao thức | Luôn xác thực số lượng request |
-| Nguồn không có phần tử | Có thể nhận onComplete ngay sau onSubscribe | Hoàn tất bình thường, không chờ onNext |
-| Nguồn phát lỗi | Nhận onError thay cho onComplete | Ghi nhận lỗi, giải phóng tài nguyên và kết thúc xử lý |
-| Đã nhận tín hiệu kết thúc | Không còn onNext hoặc tín hiệu kết thúc thứ hai | Không tiếp tục request hay xử lý dữ liệu của subscription đã kết thúc |
-| Gọi cancel | Ngừng yêu cầu thêm; không có cam kết nhận onComplete | Xử lý an toàn với công việc đang diễn ra |
-| Callback chạy quá lâu | Có thể làm chậm luồng phát tín hiệu hoặc scheduler | Giữ callback ngắn, chuyển việc chặn sang scheduler phù hợp |
-| Ném exception từ callback | Callback của Subscriber phải trả về bình thường theo hợp đồng | Bắt và xử lý lỗi trong logic callback; không dùng throw để báo lỗi ngược cho Publisher |
+| Not calling request | No demand means no onNext | Request a positive amount of data when ready |
+| request(0) or negative number | Invalid request; Publisher must signal IllegalArgumentException via onError per protocol | Always validate the requested amount |
+| Source has no elements | May receive onComplete immediately after onSubscribe | Complete normally, do not wait for onNext |
+| Source emits error | Receives onError instead of onComplete | Log/record the error, release resources, and finish processing |
+| Terminal signal already received | No more onNext or second terminal signal | Do not continue requesting or processing data on a terminated subscription |
+| Calling cancel | Stop requesting more; no guarantee of receiving onComplete | Handle ongoing work safely |
+| Callback runs too long | Can slow down the signal emission thread or scheduler | Keep callbacks short, offload blocking work to an appropriate scheduler |
+| Throwing exception from callback | Subscriber callbacks must return normally per contract | Catch and handle errors inside callback logic; do not use throw to report errors back to the Publisher |
 
-Một Subscriber đúng giao thức cần lưu ý thêm:
+A protocol-compliant Subscriber should also keep in mind:
 
-- Không truyền null làm phần tử dữ liệu hoặc tham số lỗi. Reactive Streams không cho phép tín hiệu dữ liệu null.
-- Không giả định mọi request sẽ được đáp ứng đầy đủ; nguồn có thể hoàn tất hoặc lỗi trước đó.
-- Không gọi request sau khi đã kết thúc hoặc hủy subscription.
-- Không coi cancel là bảo đảm rằng mọi tác vụ phụ đã được dừng hoặc hoàn tác.
-- Không dùng onError như một callback ghi log rồi tiếp tục chờ dữ liệu. Đây là tín hiệu kết thúc.
-- Không thực hiện công việc chặn kéo dài trên event loop của ứng dụng reactive.
+- Do not pass null as a data element or error parameter. Reactive Streams does not allow null data signals.
+- Do not assume every request will be fully satisfied; the source may complete or error beforehand.
+- Do not call request after terminating or canceling the subscription.
+- Do not treat cancel as a guarantee that all side tasks have been stopped or rolled back.
+- Do not use onError as a logging callback and keep waiting for data. It is a terminal signal.
+- Do not perform long-running blocking work on a reactive application's event loop.
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercise
 
-Một dịch vụ nhận luồng giao dịch từ Publisher. Mỗi giao dịch cần được kiểm tra và ghi vào kho dữ liệu. Kho dữ liệu chỉ xử lý ổn định tối đa 20 giao dịch đồng thời. Khi có lỗi kết nối, luồng cần dừng và báo lỗi cho tầng gọi.
+A service receives a stream of transactions from a Publisher. Each transaction needs to be validated and written to a data store. The data store can only stably handle at most 20 concurrent transactions. On a connection error, the stream needs to stop and report an error to the calling layer.
 
-Hãy thiết kế Subscriber hoặc pipeline Reactor đáp ứng các yêu cầu:
+Design a Subscriber or Reactor pipeline meeting these requirements:
 
-1. Nhận Subscription và bắt đầu với một batch có kích thước phù hợp, ví dụ 10 phần tử.
-2. Sau khi xử lý xong batch, mới yêu cầu thêm dữ liệu.
-3. Nếu giao dịch không hợp lệ theo nghiệp vụ, ghi nhận kết quả từ chối mà không nhất thiết kết thúc toàn bộ luồng.
-4. Nếu kết nối kho dữ liệu thất bại và không thể phục hồi, hủy hoặc kết thúc pipeline theo chính sách lỗi.
-5. Khi tầng gọi hủy yêu cầu, Subscriber phải dừng tiêu thụ và giải phóng tài nguyên thuộc quyền sở hữu của nó.
+1. Receive the Subscription and start with an appropriate batch size, e.g., 10 elements.
+2. Only request more data after finishing processing the batch.
+3. If a transaction is invalid according to business rules, record the rejection result without necessarily terminating the entire stream.
+4. If the data store connection fails unrecoverably, cancel or terminate the pipeline according to the error policy.
+5. When the calling layer cancels the request, the Subscriber must stop consuming and release resources it owns.
 
-Khi đánh giá lời giải, hãy xác định rõ phần nào là demand của Reactive Streams, phần nào là giới hạn đồng thời của kho dữ liệu và phần nào là quy tắc nghiệp vụ. request(10) giới hạn lượng demand mà Subscriber yêu cầu tại thời điểm đó; nó không tự bảo đảm chỉ có tối đa 10 giao dịch đang được ghi đồng thời nếu pipeline bên trong còn có cơ chế xử lý song song hoặc buffer khác. Giới hạn đồng thời cần được áp dụng đúng ở bước ghi dữ liệu.
+When evaluating the solution, clearly identify which part is Reactive Streams demand, which part is the data store's concurrency limit, and which part is business rules. request(10) limits the demand the Subscriber requests at that moment; it does not by itself guarantee that at most 10 transactions are being written concurrently if the internal pipeline has other parallel processing or buffering mechanisms. Concurrency limits must be enforced properly at the data write step.
 
-## Kết luận
+## Conclusion
 
-Subscriber là bên điều khiển nhu cầu tiêu thụ trong hợp đồng Reactive Streams. Nó nhận Subscription qua onSubscribe, yêu cầu dữ liệu bằng request(n), xử lý phần tử qua onNext và nhận đúng một tín hiệu kết thúc là onComplete hoặc onError. Khi không còn nhu cầu, Subscriber có thể gọi cancel để dừng việc nhận thêm. Nắm vững thứ tự tín hiệu và cách demand truyền qua pipeline giúp bạn xây dựng các luồng Mono và Flux có backpressure, xử lý lỗi và hủy tác vụ đúng cách trong ứng dụng Java.
+The Subscriber is the side that controls consumption demand in the Reactive Streams contract. It receives a Subscription via onSubscribe, requests data with request(n), processes elements via onNext, and receives exactly one terminal signal: onComplete or onError. When demand no longer exists, the Subscriber can call cancel to stop receiving more. Mastering signal ordering and how demand propagates through a pipeline helps you build Mono and Flux streams with proper backpressure, error handling, and task cancellation in Java applications.

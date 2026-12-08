@@ -1,137 +1,137 @@
-# Đánh đổi tối ưu hóa với độ rõ ràng và tính đúng đắn
+# Balancing Optimization Against Clarity and Correctness
 
-Trong chương **Hiệu năng và tài nguyên** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta xem xét một tình huống xảy ra thường xuyên khi phát triển phần mềm: **một thay đổi làm chương trình chạy nhanh hơn nhưng có thể khiến mã khó hiểu, khó kiểm thử hoặc không còn giữ nguyên hành vi**.
+In the **Performance and Resources** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we examine a situation that arises constantly in software engineering: **a change makes a program run faster, yet may make code harder to understand, harder to test, or alter its behavior**.
 
-Mục tiêu của **CODE_QUALITY_FUNDAMENTALS** là hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Hiệu năng là một phần của chất lượng: phản hồi chậm hoặc sử dụng tài nguyên quá mức có thể làm hệ thống không đáp ứng yêu cầu. Nhưng hiệu năng không đứng riêng lẻ. Một phép tối ưu khiến số tiền tính sai, mất bản ghi hoặc khiến người bảo trì không thể sửa lỗi một cách an toàn **không phải một cải thiện tổng thể**.
+The goal of **CODE_QUALITY_FUNDAMENTALS** is to understand the properties that determine whether source code is **reliable, understandable, and easy to change**. Performance is part of quality: slow responses or excessive resource consumption can keep a system from meeting requirements. Yet performance does not stand alone. An optimization that miscalculates money, drops records, or makes it unsafe for maintainers to fix bugs **is not an overall improvement**.
 
-> **Tối ưu hóa có giá trị khi giải quyết được một vấn đề hiệu năng đã được xác định, với bằng chứng đo đạc phù hợp, trong khi vẫn bảo vệ hợp đồng hành vi và giữ chi phí bảo trì ở mức chấp nhận được.**
+> **An optimization is valuable when it solves a confirmed performance problem, backed by appropriate measurement evidence, while preserving the behavioral contract and keeping maintenance costs acceptable.**
 
-Bài học này không khuyến khích bỏ qua hiệu năng; nó giúp chọn **thời điểm**, **điểm tác động** và **mức độ phức tạp** hợp lý cho một thay đổi tối ưu hóa, đặc biệt trong ứng dụng Java.
+This lesson does not discourage caring about performance; it helps you choose the right **timing**, **point of leverage**, and **level of complexity** for an optimization, especially in Java applications.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **tính đúng đắn**, **độ rõ ràng**, **thời gian thực thi**, **mức sử dụng tài nguyên** và **khả năng mở rộng**.
-2. Giải thích vì sao một thay đổi làm nhanh hơn ở microbenchmark chưa chắc cải thiện trải nghiệm người dùng hoặc toàn hệ thống.
-3. Đề xuất một phép tối ưu dựa trên mục tiêu, dữ liệu đo và giả thuyết về nút thắt (*bottleneck*).
-4. Nhận diện các đánh đổi: độ phức tạp thuật toán so với bộ nhớ, cache so với dữ liệu lỗi thời, đồng thời so với tính nhất quán, và mã ngắn so với mã dễ hiểu.
-5. Bảo toàn kết quả, ngoại lệ, thứ tự, tác dụng phụ và đặc tính giao dịch khi tối ưu mã Java.
-6. Thiết kế test hồi quy và phép đo trước–sau để đánh giá hiệu quả thực sự.
-7. Quyết định khi nào nên giữ cách viết đơn giản, khi nào nên dùng cấu trúc dữ liệu hoặc cơ chế phức tạp hơn.
-8. Giải thích một quyết định tối ưu trong code review bằng **lợi ích đo được, rủi ro và giới hạn kết luận**.
+1. Distinguish **correctness**, **clarity**, **execution time**, **resource usage**, and **scalability**.
+2. Explain why a change that is faster in a microbenchmark does not guarantee better user experience or whole-system gains.
+3. Propose an optimization grounded in targets, measured data, and a bottleneck hypothesis.
+4. Recognize trade-offs: algorithmic complexity vs. memory, caching vs. stale data, concurrency vs. consistency, and terseness vs. understandability.
+5. Preserve outputs, exceptions, ordering, side effects, and transactional semantics when optimizing Java code.
+6. Design regression tests and before–after measurements to evaluate real impact.
+7. Decide when to keep a simple implementation and when a more complex data structure or mechanism is justified.
+8. Justify an optimization in code review using **measured gains, risks, and conclusion bounds**.
 
-## 2. Tối ưu hóa nhằm cải thiện thuộc tính nào?
+## 2. Which Attribute Is the Optimization Targeting?
 
-Không có một đại lượng “hiệu năng” duy nhất. Những mục tiêu thường gặp:
+There is no single metric called "performance". Common targets include:
 
-| Thuộc tính | Câu hỏi cụ thể | Ví dụ |
+| Attribute | Concrete Question | Example |
 | --- | --- | --- |
-| **Độ trễ (latency)** | Một yêu cầu hoàn tất trong bao lâu? | Thời gian API trả kết quả tìm kiếm. |
-| **Thông lượng (throughput)** | Hệ thống xử lý bao nhiêu công việc trong một khoảng thời gian? | Số đơn hàng được xử lý mỗi giây. |
-| **CPU** | Cần bao nhiêu năng lực tính toán? | Phép tính lặp lại, mã hóa, tuần tự hóa dữ liệu. |
-| **Bộ nhớ** | Ứng dụng dùng bao nhiêu heap và dữ liệu giữ sống? | Tạo nhiều collection trung gian, cache tăng không giới hạn. |
-| **I/O và mạng** | Có bao nhiêu lần đọc/ghi, round trip hoặc dữ liệu truyền? | N+1 database queries, nhiều lời gọi API nối tiếp. |
-| **Đĩa và lưu trữ** | Có bao nhiêu dữ liệu phải lưu/đọc và tồn tại bao lâu? | File tạm, bộ đệm, bảng index, log. |
-| **Khả năng mở rộng** | Hệ thống phản ứng thế nào khi tải tăng? | 100 và 10.000 yêu cầu đồng thời cho kết quả khác nhau. |
+| **Latency** | How long does a single request take to complete? | Time for a search API to return results. |
+| **Throughput** | How much work does the system process per unit time? | Orders processed per second. |
+| **CPU** | How much compute capacity is required? | Repeated calculations, encryption, data serialization. |
+| **Memory** | How much heap and live data does the app retain? | Creating many intermediate collections, unbounded caches. |
+| **I/O & network** | How many reads/writes, round trips, or bytes are transferred? | N+1 database queries, chained sequential API calls. |
+| **Disk & storage** | How much data must be stored/read and for how long? | Temporary files, buffers, indexes, logs. |
+| **Scalability** | How does the system respond as load grows? | 100 vs. 10,000 concurrent requests behave differently. |
 
-Một thay đổi có thể cải thiện đại lượng này nhưng làm xấu đại lượng khác. Ví dụ dùng `HashSet` để tăng tốc kiểm tra thành viên có thể giảm thời gian CPU khi tra cứu nhiều phần tử nhưng cần thêm bộ nhớ và chi phí dựng tập. Giữ cache giảm round trip mạng nhưng thêm chi phí bộ nhớ, invalidation và nguy cơ dữ liệu lỗi thời.
+A single change can improve one metric while hurting another. For example, using a `HashSet` to speed up membership checks can cut CPU time for large lookups while adding memory and set-construction overhead. Keeping a cache cuts network round trips while adding memory cost, invalidation complexity, and stale-data risk.
 
-Cần nêu rõ **cái gì cần tối ưu** và **cái gì không được đánh đổi**. Một hệ thống thanh toán thường không được phép giảm tính đúng đắn để tiết kiệm vài mili giây.
+State explicitly **what needs optimizing** and **what must never be traded away**. A payment system generally cannot sacrifice correctness to save a few milliseconds.
 
-### 2.1. Độ trễ trung bình không mô tả toàn bộ trải nghiệm
+### 2.1. Average Latency Does Not Describe the Full Experience
 
-Giả sử hai cách triển khai có độ trễ trung bình gần bằng nhau, nhưng một cách thường xuyên có vài yêu cầu chậm bất thường. Với ứng dụng tương tác, người dùng có thể chịu ảnh hưởng mạnh bởi những yêu cầu chậm đó.
+Suppose two implementations have nearly identical average latency, yet one regularly exhibits unusually slow outlier requests. For interactive apps, users can be heavily impacted by those slow requests.
 
-Vì vậy, tùy mục tiêu, cần theo dõi **phân vị** như p50, p95 hoặc p99 bên cạnh trung bình. p95 là ngưỡng mà khoảng 95% quan sát có thời gian không vượt quá trong một tập đo và điều kiện đã xác định; nó **không bảo đảm** mọi yêu cầu đều dưới ngưỡng ấy.
+Therefore, depending on goals, track **percentiles** such as p50, p95, or p99 alongside averages. p95 is the threshold not exceeded by roughly 95% of observations under a defined dataset and measurement setup; it **does not guarantee** every single request stays below that mark.
 
-Nếu có yêu cầu “95% yêu cầu hoàn tất trong một mức thời gian nhất định”, phép đo phải dùng dữ liệu đại diện và cùng cách tính trước–sau. Không nên chỉ nhìn một lần gọi chạy nhanh trên máy cá nhân.
+If a requirement says "95% of requests complete within a set duration", measurements must use representative data and identical calculation rules before and after. Never rely on one fast run on a developer laptop.
 
-### 2.2. Chi phí tài nguyên không tự đồng nghĩa với lỗi
+### 2.2. Resource Cost Is Not Automatically a Bug
 
-Một thuật toán sử dụng thêm 20 MB để tiết kiệm một lượng lớn CPU có thể rất hợp lý khi máy chủ có bộ nhớ dư. Cùng thuật toán ấy có thể gây áp lực bộ nhớ trong dịch vụ chạy nhiều instance với giới hạn heap nhỏ.
+An algorithm that uses an extra 20 MB to save significant CPU can be entirely sensible on servers with ample memory. The exact same algorithm can cause memory pressure in a multi-instance service running under tight heap limits.
 
-**Đúng hay sai phụ thuộc ngân sách tài nguyên và bối cảnh vận hành**, không phụ thuộc một quan niệm chung rằng “ít cấp phát nhất luôn tốt nhất”.
+**Good or bad depends on resource budgets and operational context**, not a blanket rule that "fewest allocations is always best".
 
-## 3. Ba câu hỏi trước khi tối ưu
+## 3. Three Questions Before Optimizing
 
-### 3.1. Có vấn đề thực sự cần giải quyết không?
+### 3.1. Is There an Actual Problem to Solve?
 
-Một phương thức “trông có vẻ chậm” chưa phải bằng chứng. Cần tìm hiểu:
+A method that "looks slow" is not evidence. Investigate first:
 
-- Mục tiêu độ trễ hoặc thông lượng là gì?
-- Có sự cố, cảnh báo, SLO bị vi phạm hoặc phản hồi người dùng cụ thể không?
-- Mất thời gian ở CPU, database, mạng, khóa, GC hay một nơi khác?
-- Vấn đề xuất hiện với dữ liệu và tải nào: 10 mục hay 1 triệu mục; một người dùng hay nhiều người đồng thời?
-- Có cần cải thiện ngay hay thay đổi đó chỉ dựa trên dự đoán?
+- What is the latency or throughput target?
+- Is there an incident, alert, SLO breach, or specific user complaint?
+- Is time spent in CPU, database, network, locks, GC, or somewhere else?
+- At what data scale and load does the issue appear: 10 items or 1 million items; one user or many concurrently?
+- Is an immediate fix needed, or is the change purely speculative?
 
-Không nhất thiết phải có sự cố production mới tối ưu. Với bài toán biết chắc quy mô dữ liệu lớn hoặc ràng buộc thời gian nghiêm ngặt, phân tích thuật toán sớm có ích. Tuy nhiên, cần **phát biểu giả định và mục tiêu**, tránh tối ưu theo cảm giác.
+You do not always need a production outage before optimizing. Where large data scales or tight time budgets are known upfront, early algorithmic analysis is valuable. Even then, **state assumptions and targets explicitly** rather than optimizing on gut feel.
 
-### 3.2. Nút thắt nằm ở đâu?
+### 3.2. Where Is the Bottleneck?
 
-Thời gian của một request có thể gồm nhiều thành phần:
+Request duration can span several segments:
 
 ~~~text
-Nhận yêu cầu
+Receive request
     |
     v
-Xác thực ──> Truy vấn database ──> Xử lý Java ──> Gọi API ngoài
-                 |                   |                 |
-               160 ms               4 ms             120 ms
+Authenticate ──> Query database ──> Java logic ──> External API call
+                      |                |                  |
+                    160 ms            4 ms              120 ms
     |
     v
-Trả phản hồi
+Return response
 ~~~
 
-Các con số chỉ để minh họa. Nếu phần Java mất 4 ms trong khi database và API ngoài chiếm phần lớn, việc làm mã Java nhanh gấp đôi chỉ tiết kiệm khoảng 2 ms cho đường đi này, giả sử các thành phần khác không đổi. Điều đó có thể ít giá trị hơn sửa truy vấn, giảm round trip hoặc điều chỉnh tích hợp.
+Numbers are illustrative only. If Java processing takes 4 ms while the database and external API dominate, doubling Java speed saves roughly 2 ms along this path, assuming everything else stays constant. That can be far less valuable than fixing queries, cutting round trips, or adjusting integrations.
 
-**Quy luật Amdahl** nhắc rằng mức tăng tốc tổng thể bị giới hạn bởi tỷ trọng công việc được cải thiện. Nếu chỉ một phần nhỏ thời gian được tối ưu, tăng tốc phần ấy không thể tự động tăng tốc toàn hệ thống theo cùng tỷ lệ.
+**Amdahl's Law** reminds us that overall speedup is capped by the share of work improved. Speeding up a small fraction of total time cannot accelerate the whole system at the same ratio.
 
-### 3.3. Rủi ro hành vi là gì?
+### 3.3. What Are the Behavioral Risks?
 
-Một phép tối ưu có thể tác động đến:
+An optimization can affect:
 
-- **Kết quả:** thứ tự phần tử, giá trị biên, đơn vị tiền, độ chính xác và cách làm tròn.
-- **Ngoại lệ:** lỗi trước đây được ném giờ bị nuốt hoặc đổi kiểu.
-- **Trạng thái:** cache cũ, object chia sẻ, mất cập nhật.
-- **Tác dụng phụ:** ghi log, gửi event hoặc gọi API bị lặp/bỏ sót.
-- **Tính nhất quán:** thao tác vốn nguyên tử bị tách thành nhiều bước độc lập.
-- **Khả năng bảo trì:** logic chuyển thành cấu trúc khó giải thích hoặc phụ thuộc vào chi tiết runtime.
+- **Outputs:** element ordering, edge cases, currency units, precision, and rounding rules.
+- **Exceptions:** errors previously thrown now get swallowed or change type.
+- **State:** stale caches, shared mutable objects, lost updates.
+- **Side effects:** logging, events, or API calls duplicated or skipped.
+- **Consistency:** operations once atomic split into separate steps.
+- **Maintainability:** logic turns into obscure structures or relies on fragile runtime details.
 
-Vì vậy, một đề xuất tối ưu nên kèm **giả thuyết hiệu năng** và **danh sách hành vi phải giữ**.
+Every optimization proposal should pair a **performance hypothesis** with a **list of behaviors that must be preserved**.
 
-## 4. Mô hình đánh đổi giữa tốc độ, độ rõ ràng và tính đúng đắn
+## 4. A Trade-Off Model Across Speed, Clarity, and Correctness
 
-Một phương án tối ưu có thể được đánh giá theo bảng:
+An optimization option can be evaluated via a comparison table:
 
-| Tiêu chí | Cách triển khai đơn giản | Cách tối ưu phức tạp hơn |
+| Criterion | Simpler Implementation | More Complex Optimization |
 | --- | --- | --- |
-| Dễ đọc và sửa | Ít khái niệm, ít trạng thái và phụ thuộc. | Có thể thêm cấu trúc dữ liệu, cache, thread hoặc tham số. |
-| Tính đúng đắn | Hợp đồng và đường đi thường dễ thấy hơn. | Cần giữ nguyên hợp đồng và kiểm tra trường hợp mới. |
-| Thời gian | Có thể đủ nhanh với tập dữ liệu nhỏ. | Có thể nhanh hơn với quy mô hoặc mẫu tải phù hợp. |
-| Bộ nhớ | Ít cấu trúc phụ trợ. | Có thể tăng vì index, bộ đệm hoặc snapshot. |
-| Chi phí vận hành | Ít cơ chế cần theo dõi. | Có thể cần giới hạn cache, metrics, invalidation hoặc xử lý tranh chấp. |
+| Readability & modifiability | Fewer concepts, state, and dependencies. | May introduce extra data structures, caches, threads, or parameters. |
+| Correctness | Contracts and execution paths are easier to see. | Must preserve contracts and test newly introduced cases. |
+| Execution time | Often fast enough for small datasets. | May run faster at larger scales or specific load shapes. |
+| Memory | Few auxiliary structures. | May increase due to indexes, buffers, or snapshots. |
+| Operational cost | Few mechanisms to monitor. | May require cache limits, metrics, invalidation, or contention handling. |
 
-Không nên biến bảng thành công thức cộng điểm máy móc. **Tính đúng đắn và các yêu cầu bắt buộc là ràng buộc**, không phải thứ tự do được phép “mua bớt” bằng tốc độ. Trong các phương án đáp ứng ràng buộc, ta mới so sánh lợi ích hiệu năng và chi phí phức tạp.
+Do not turn this table into a mechanical scoring formula. **Correctness and mandatory requirements are hard constraints**, never items freely traded off for speed. Only among options that satisfy all constraints do we weigh performance gains against complexity costs.
 
-Một nguyên tắc thực tế:
+A practical rule:
 
-> **Giữ thiết kế đơn giản nhất đáp ứng yêu cầu đo được; chỉ thêm độ phức tạp khi lợi ích đủ rõ và có cách kiểm chứng lâu dài.**
+> **Keep the simplest design that meets measurable requirements; add complexity only when gains are clear and sustainably verifiable.**
 
-## 5. Ví dụ Java: thay thuật toán thay vì chỉ làm mã ngắn hơn
+## 5. Java Example: Changing the Algorithm Rather Than Tersening Syntax
 
-Giả sử một hệ thống cần xác định liệu đơn hàng có chứa **bất kỳ mã sản phẩm nào thuộc danh sách chặn** hay không.
+Suppose a system must check whether an order contains **any product code from a blocked list**.
 
-Yêu cầu của ví dụ:
+Requirements for this example:
 
-- Hai danh sách không được `null`.
-- Mã sản phẩm là `String`; phép so sánh có phân biệt chữ hoa–chữ thường.
-- Danh sách có thể rỗng hoặc chứa mã trùng nhau.
-- Kết quả chỉ là `boolean`; không cần giữ thứ tự kết quả hay trả sản phẩm đầu tiên bị chặn.
-- Dữ liệu đầu vào không bị sửa.
-- Tất cả mã đều là chuỗi; ví dụ không xử lý chuẩn hóa Unicode hoặc các quy tắc nghiệp vụ khác.
+- Neither list may be `null`.
+- Product codes are `String`s; comparison is case-sensitive.
+- Lists may be empty or contain duplicate codes.
+- Output is solely `boolean`; no need to preserve matched order or return the first blocked item.
+- Inputs must not be mutated.
+- All codes are strings; the example does not handle Unicode normalization or other domain rules.
 
-### 5.1. Cách viết trực tiếp, dễ hiểu
+### 5.1. Direct, Easy-to-Follow Implementation
 
 ~~~java
 import java.util.List;
@@ -156,13 +156,13 @@ public final class BlockedProducts {
 }
 ~~~
 
-Ưu điểm: ít mã, dễ theo dõi, không tạo thêm collection; với danh sách rất nhỏ, giải pháp có thể đủ nhanh.
+Pros: concise, easy to trace, allocates no extra collection; for very small lists, it can be plenty fast.
 
-Nếu `productCodes` có \(n\) phần tử và `blockedCodes` có \(m\) phần tử, `List.contains` có thể phải quét tối đa \(m\) phần tử ở mỗi lượt. Trường hợp xấu nhất với danh sách thông thường là **O(n × m)** phép so sánh.
+If `productCodes` has \(n\) items and `blockedCodes` has \(m\) items, `List.contains` may scan up to \(m\) items per iteration. Worst-case comparison count for typical lists is **O(n × m)**.
 
-Đó là vấn đề thuật toán có thể đáng chú ý khi hai danh sách lớn.
+That algorithmic cost can matter when both lists grow large.
 
-### 5.2. Phiên bản dùng Set để tối ưu nhiều lần tra cứu
+### 5.2. Set-Based Version for Repeated Lookups
 
 ~~~java
 import java.util.HashSet;
@@ -190,13 +190,13 @@ public final class BlockedProductsFast {
 }
 ~~~
 
-Với các mã `String` bình thường và hàm băm phân bố phù hợp, dựng `HashSet` mất khoảng O(m) thời gian trung bình; tra cứu `contains` trung bình gần O(1) cho mỗi phần tử. Thời gian trung bình trở thành khoảng **O(n + m)**, đổi lại **O(m)** bộ nhớ phụ trợ.
+For ordinary `String` codes with reasonable hash distribution, building the `HashSet` takes roughly O(m) average time; each `contains` lookup averages near O(1). Average runtime becomes roughly **O(n + m)**, in exchange for **O(m)** auxiliary memory.
 
-Đây không phải bảo đảm thời gian cố định cho mọi dữ liệu, cũng không có nghĩa phương án Set luôn nhanh hơn. Khi danh sách chặn chỉ có một hoặc hai mục, chi phí tạo `HashSet`, cấp phát và hash có thể lớn hơn lợi ích của việc quét danh sách.
+This is neither a fixed-time guarantee for all inputs nor proof that the Set version always wins. When the blocked list has only one or two entries, allocating and hashing into `HashSet` can cost more than scanning the list.
 
-**Giá trị của thay đổi:** thuật toán khác nhau khi quy mô tăng; tên và cấu trúc vẫn dễ giải thích. Đây là một ví dụ tốt về tối ưu có cơ sở hơn việc rút gọn vòng lặp thành một biểu thức ngắn khó đọc.
+**Value of the change:** the scaling behavior changes as size grows, while names and structure remain clear. This is a far better-grounded optimization than compressing a loop into an obscure one-liner.
 
-### 5.3. Test bảo vệ hợp đồng, không bảo vệ cấu trúc nội bộ
+### 5.3. Tests Guard the Contract, Not Internal Structure
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -247,127 +247,127 @@ class BlockedProductsFastTest {
 }
 ~~~
 
-Đây là unit test JUnit 5 dùng để bảo vệ những ca có ý nghĩa. Nếu cần bảo đảm hai phương án tương đương trên nhiều dữ liệu, có thể tạo thêm kiểm thử so sánh **cùng đầu vào → cùng kết quả/ngoại lệ** trên các trường hợp đại diện, kể cả đầu vào rỗng, trùng lặp và khác chữ hoa–thường.
+These JUnit 5 unit tests protect key contract cases. To confirm behavioral equivalence across wider inputs, add tests comparing **same input → same result/exception** over representative data, including empty lists, duplicates, and differing letter cases.
 
-Bộ test không tự chứng minh phiên bản dùng Set nhanh hơn. **Đúng đắn được kiểm tra bằng hành vi; hiệu năng cần một phép đo riêng.**
+The unit tests do not prove the Set version is faster. **Correctness is verified by behavioral tests; performance requires separate measurements.**
 
-### 5.4. Một giới hạn khi “tái sử dụng Set” để tránh cấp phát
+### 5.4. A Catch When "Reusing the Set" to Avoid Allocation
 
-Có thể nghĩ đến việc tạo `HashSet` một lần rồi cache lại để nhiều request dùng chung. Điều này chỉ đúng nếu danh sách chặn có chính sách vòng đời và cập nhật phù hợp.
+It is tempting to build the `HashSet` once and cache it across requests. This is safe only if the blocked list has explicit lifecycle and refresh rules.
 
-Nếu danh sách chặn thay đổi sau khi Set được dựng, cache có thể trả kết quả sai do **dữ liệu lỗi thời**. Nếu nhiều thread cùng sửa Set mutable không có cơ chế đồng bộ, còn có rủi ro về nhất quán.
+If blocked codes change after the Set is built, a cached Set returns wrong answers from **stale data**. If multiple threads concurrently mutate a shared Set without synchronization, consistency breaks as well.
 
-Vì vậy, việc tránh chi phí cấp phát cũng đặt ra câu hỏi về **ai sở hữu trạng thái, khi nào refresh và ai được đọc/ghi**. Không nên tiếp tục tối ưu bằng cách đưa Set vào field `static` mutable mà chưa xác định hợp đồng.
+Avoiding allocation costs immediately raises questions about **who owns state, when it refreshes, and who reads/writes it**. Never "optimize further" by stashing a mutable Set in a `static` field without a clear contract.
 
-## 6. Tối ưu thuật toán và cấu trúc dữ liệu thường đáng xem trước mẹo vi mô
+## 6. Algorithmic & Data Structure Choices Usually Outweigh Micro-Tricks
 
-Một lựa chọn cấu trúc dữ liệu phù hợp có thể tạo khác biệt lớn khi quy mô tăng:
+Picking the right data structure makes a major difference as scale increases:
 
-| Bài toán | Cách đơn giản | Phương án đáng cân nhắc khi có lý do |
+| Problem | Simple Approach | Option Worth Considering With Evidence |
 | --- | --- | --- |
-| Kiểm tra một mã có thuộc tập lớn không | `List.contains` trong vòng lặp. | `HashSet` hoặc index phù hợp. |
-| Lấy bản ghi theo khóa nhiều lần | Quét toàn danh sách. | `Map` theo khóa khi có hợp đồng về trùng khóa. |
-| Tìm các dòng dữ liệu theo tiêu chí tại database | Lấy mọi dòng rồi lọc trong Java. | Truy vấn có điều kiện và index thích hợp. |
-| Tìm kiếm lặp lại trên dữ liệu ít thay đổi | Quét và tính lại mọi lần. | Tiền xử lý hoặc cache có giới hạn/vô hiệu hóa rõ. |
-| Nối chuỗi trong vòng lặp rất lớn | `result = result + piece` nhiều lần. | `StringBuilder` dùng trong phạm vi phù hợp. |
+| Check whether codes belong to a large set | `List.contains` in a loop. | `HashSet` or appropriate index. |
+| Look up records by key repeatedly | Scan the whole list. | Keyed `Map` when duplicate-key contracts are clear. |
+| Filter rows by criteria in a database | Fetch all rows then filter in Java. | Filtered query with suitable indexes. |
+| Repeated searches on mostly static data | Scan and recompute every call. | Precompute or bounded cache with clear invalidation. |
+| Concatenate strings in a huge loop | Repeated `result = result + piece`. | Locally scoped `StringBuilder`. |
 
-**Cẩn trọng:** mỗi cấu trúc dữ liệu có ngữ nghĩa riêng. Chuyển `List` sang `Set` làm mất tính trùng lặp và không giữ thứ tự theo hợp đồng của Set tổng quát. Nếu nghiệp vụ cần giữ thứ tự, chọn `LinkedHashSet` hoặc mô hình khác khi phù hợp; nếu cần đếm số lần xuất hiện, `Set` không thể thay thế danh sách như không có gì thay đổi.
+**Be careful:** every data structure carries distinct semantics. Converting a `List` to a `Set` drops duplicates and loses positional order under general `Set` contracts. If order matters, pick `LinkedHashSet` or another model when suitable; if occurrence counts matter, a `Set` cannot silently replace a list.
 
-Tối ưu có ý nghĩa là **chọn đúng cấu trúc cho phép toán cần thực hiện**, đồng thời giữ những thuộc tính dữ liệu mà yêu cầu phụ thuộc vào.
+Meaningful optimization means **picking the right structure for the required operations**, while preserving every data property the requirements depend on.
 
-## 7. Tối ưu tính toán nhưng không đánh đổi kết quả: đặc biệt với số tiền
+## 7. Optimize Computation Without Corrupting Results: Especially Money
 
-Một nguồn lỗi thường gặp là thay kiểu dữ liệu hoặc công thức để giảm CPU/cấp phát mà không xét chính xác số học.
+A common bug source is swapping data types or formulas to trim CPU/allocation without checking arithmetic exactness.
 
-### 7.1. Số thực dấu phẩy động có thể không phù hợp cho tiền
+### 7.1. Floating-Point Numbers Are Often Unsuitable for Money
 
-Ví dụ:
+Example:
 
 ~~~java
 double price = 0.1;
 double fee = 0.2;
-System.out.println(price + fee); // Có thể in 0.30000000000000004
+System.out.println(price + fee); // May print 0.30000000000000004
 ~~~
 
-`double` biểu diễn nhị phân không thể biểu diễn chính xác nhiều phân số thập phân. Nếu yêu cầu là tính tiền với quy tắc làm tròn rõ ràng, thường nên dùng **đơn vị tiền nhỏ nhất bằng kiểu nguyên** khi phù hợp hoặc `BigDecimal` với `scale` và `RoundingMode` đã xác định.
+Binary `double` cannot represent many decimal fractions accurately. When calculating money with explicit rounding rules, prefer **integer minor currency units** where appropriate or `BigDecimal` with an explicit `scale` and `RoundingMode`.
 
-Không nên thay `BigDecimal` bằng `double` chỉ vì microbenchmark cho thấy phép cộng nhanh hơn, nếu việc thay đổi làm sai hợp đồng số học.
+Never swap `BigDecimal` for `double` just because a microbenchmark shows faster addition if doing so violates arithmetic requirements.
 
-### 7.2. Kiểu nguyên cũng có giới hạn tràn số
+### 7.2. Integer Types Can Overflow Too
 
 ~~~java
 long priceCents = Long.MAX_VALUE / 2;
 long quantity = 3;
 
-long total = priceCents * quantity; // Tràn long, không tự ném ngoại lệ
+long total = priceCents * quantity; // Overflows long silently without throwing
 ~~~
 
-Để nhận biết tràn số ở phép nhân:
+To catch multiplication overflow:
 
 ~~~java
 long total = Math.multiplyExact(priceCents, quantity);
 ~~~
 
-`Math.multiplyExact` ném `ArithmeticException` khi kết quả không biểu diễn được trong `long`. Sự khác biệt này có ý nghĩa nghiệp vụ: đôi khi nên từ chối giao dịch hoặc dùng kiểu số có miền lớn hơn, thay vì âm thầm tạo số âm.
+`Math.multiplyExact` throws `ArithmeticException` if the product exceeds `long` range. That behavior matters to business logic: rejecting an overflowed transaction or widening the numeric type beats silently producing negative amounts.
 
-Việc thêm `multiplyExact` cũng có thể **thay đổi hành vi ngoại lệ** của mã cũ. Nếu nhiệm vụ hiện tại là “refactor không đổi hành vi”, cần xác nhận và tách riêng việc sửa lỗi tràn số thay vì xem nó là tối ưu thuần túy.
+Adding `multiplyExact` can also **change the exception behavior** of legacy code. If the current task is strictly a "behavior-preserving refactor", confirm and separate the overflow bug fix rather than treating it as a pure optimization.
 
-### 7.3. Làm tròn và thứ tự phép toán là một phần hợp đồng
+### 7.3. Rounding and Operation Order Are Part of the Contract
 
-Hai cách tính:
+Two calculations:
 
 ~~~java
-// Chiết khấu từng dòng, rồi cộng:
+// Discount per line, then sum:
 long totalDiscountByLine =
         (item1Cents / 10) + (item2Cents / 10);
 
-// Cộng tiền rồi chiết khấu:
+// Sum amounts, then discount:
 long totalDiscountOnSum =
         Math.addExact(item1Cents, item2Cents) / 10;
 ~~~
 
-có thể cho kết quả khác vì phép chia nguyên làm tròn xuống ở mỗi dòng so với làm tròn sau khi cộng. Ví dụ hai dòng 9 đơn vị: cách thứ nhất cho 0, cách thứ hai cho 1.
+These can yield different results because integer division truncates per line vs. once after summing. For two lines of 9 units: the first gives 0, while the second gives 1.
 
-Đừng “gộp phép tính cho nhanh” trước khi xác định chính sách làm tròn theo dòng hay toàn đơn. **Tính đúng đắn không phải chi tiết có thể suy ra từ việc hai biểu thức trông tương đương đại số.**
+Never "combine arithmetic to run faster" before confirming whether rounding applies per line or per order. **Correctness cannot be inferred merely because two expressions look algebraically equivalent.**
 
-## 8. Cache: giảm tính toán nhưng tăng trạng thái phải quản lý
+## 8. Caching: Less Computation, More State to Manage
 
-Caching thường là tối ưu dễ hấp dẫn: kết quả được tính rồi thì giữ lại để khỏi tính nữa. Nhưng cache làm xuất hiện một **bản sao có vòng đời riêng** và câu hỏi **khi nào bản sao không còn đúng**.
+Caching is an appealing optimization: compute once, save the result, skip recomputing. Yet caching creates a **copy with its own lifecycle**, raising the question **when that copy stops being valid**.
 
-### 8.1. Ví dụ rủi ro của cache thiếu khóa
+### 8.1. Example Risk of an Incomplete Cache Key
 
-Giả sử phí vận chuyển phụ thuộc vào `postalCode`, `shippingMethod` và `policyVersion`. Nếu cache chỉ dùng `postalCode` làm khóa, hai lần yêu cầu ở cùng mã bưu chính nhưng phương thức vận chuyển khác nhau có thể nhận sai phí.
+Suppose shipping cost depends on `postalCode`, `shippingMethod`, and `policyVersion`. If the cache keys solely on `postalCode`, two requests in the same postal code using different shipping methods can receive the wrong fee.
 
-Dù cache cho tỷ lệ hit cao và giảm độ trễ đáng kể, nó vẫn **vi phạm yêu cầu** nếu khóa không chứa đủ các yếu tố ảnh hưởng kết quả.
+Even with a high hit rate and lower latency, a cache **violates requirements** whenever its key omits any factor affecting the output.
 
-### 8.2. Những câu hỏi tối thiểu trước khi thêm cache
+### 8.2. Minimum Questions Before Adding a Cache
 
-1. Dữ liệu **nguồn sự thật** ở đâu?
-2. Khóa cache có đại diện đầy đủ cho đầu vào quyết định kết quả không?
-3. Ai cập nhật nguồn và cache biết việc đó khi nào?
-4. Có chấp nhận dữ liệu lỗi thời trong một khoảng thời gian hay không?
-5. Cache có giới hạn dung lượng và thời hạn tồn tại không?
-6. Có nguy cơ để lộ dữ liệu giữa người dùng hoặc tenant không?
-7. Khi cache hỏng/mất, chức năng có vẫn đúng hoặc thất bại có kiểm soát không?
+1. Where is the **source of truth**?
+2. Does the cache key capture every input affecting the result?
+3. Who updates the origin, and when does the cache learn of it?
+4. Is stale data acceptable for any time window?
+5. Does the cache bound capacity and lifetime?
+6. Could shared keys leak data across users or tenants?
+7. If the cache fails or empties, does functionality stay accurate or degrade safely?
 
-TTL (*time to live*) giới hạn khoảng thời gian giữ một mục nhưng **không tự bảo đảm dữ liệu luôn mới trong thời gian TTL**. Với tồn kho, quyền truy cập hoặc giao dịch tài chính, một quyết định quan trọng có thể vẫn cần xác minh tại nguồn dữ liệu có khả năng cập nhật nhất quán.
+TTL (*time to live*) limits how long entries live yet **does not guarantee freshness during the TTL window**. For inventory, authorization, or financial transactions, critical decisions may still require validation against an authoritative, consistently updated source.
 
-### 8.3. Đánh đổi cụ thể
+### 8.3. Concrete Trade-Offs
 
-| Lợi ích cache | Chi phí và rủi ro |
+| Cache Benefit | Cost and Risk |
 | --- | --- |
-| Giảm truy vấn hoặc tính toán lặp lại. | Bộ nhớ tăng và cần eviction. |
-| Giảm độ trễ khi truy cập từ cache. | Tăng độ phức tạp khi xử lý miss, stampede hoặc refresh. |
-| Giảm tải cho hệ thống phụ thuộc. | Có thể lưu dữ liệu lỗi thời hoặc sai phạm vi người dùng. |
-| Cải thiện trải nghiệm trong điều kiện mạng chậm. | Cần giám sát hit ratio, sai lệch dữ liệu, lỗi và mục bị quá hạn. |
+| Cuts repeated queries or computation. | Increases memory and requires eviction. |
+| Lowers read latency on hits. | Adds complexity for misses, stampedes, or refreshes. |
+| Relieves downstream dependencies. | Can serve stale values or cross user scopes. |
+| Improves experience over slow networks. | Requires monitoring hit ratio, staleness, errors, and expirations. |
 
-Chỉ nên thêm cache khi **đặc tính nhất quán có thể chấp nhận được** và **lợi ích đo được xứng với chi phí quản lý trạng thái**.
+Add a cache only when **consistency characteristics are acceptable** and **measured gains outweigh state-management costs**.
 
-## 9. Đồng thời và bất đồng bộ: thông lượng cao hơn có thể đi kèm lỗi mới
+## 9. Concurrency and Async: Higher Throughput Can Introduce New Bugs
 
-Một phép tối ưu phổ biến khác là chạy nhiều phần việc song song. Nhưng song song hóa không miễn phí: có chi phí tạo/lập lịch công việc, contention, đồng bộ và giới hạn của các hệ thống phụ thuộc.
+Running work in parallel is another common optimization. Yet parallelism is not free: scheduling overhead, contention, synchronization, and downstream limits all come into play.
 
-### 9.1. Không phải cứ dùng parallel stream là nhanh
+### 9.1. `parallelStream` Is Not Automatically Faster
 
 ~~~java
 long count = items.parallelStream()
@@ -375,11 +375,11 @@ long count = items.parallelStream()
         .count();
 ~~~
 
-Đoạn này có thể nhanh hơn khi mỗi phép kiểm tra đủ nặng, số phần tử lớn, công việc độc lập và máy có tài nguyên phù hợp. Nhưng nó có thể **chậm hơn** nếu tập dữ liệu nhỏ, chi phí phân tách/phối hợp lớn hoặc bottleneck nằm ở I/O và hệ thống phụ thuộc.
+This can run faster when each check is heavy, items are numerous, checks are independent, and CPU cores are available. It can run **slower** when datasets are small, splitting/coordination overhead dominates, or the real bottleneck is I/O or external systems.
 
-Nếu `isEligible` có tác dụng phụ, phụ thuộc thứ tự hoặc sửa trạng thái chia sẻ, chạy song song còn có thể làm hành vi khác đi. Một lựa chọn tốt là tách phép kiểm tra thuần túy, đo đạc trên dữ liệu đại diện và cân nhắc giới hạn tài nguyên.
+If `isEligible` has side effects, depends on order, or mutates shared state, parallelizing can also change behavior. Keep predicates pure, measure on representative data, and respect resource caps.
 
-### 9.2. Lỗi check-then-act khi tối ưu cập nhật đồng thời
+### 9.2. Check-Then-Act Bugs When Optimizing Concurrent Updates
 
 ~~~java
 if (inventory.available(sku) >= quantity) {
@@ -387,317 +387,316 @@ if (inventory.available(sku) >= quantity) {
 }
 ~~~
 
-Đoạn mã có thể hoạt động khi một request chạy đơn lẻ. Nếu hai request cùng đọc số lượng còn lại rồi đều ghi nhận giữ chỗ, chúng có thể bán vượt tồn kho.
+This works for a single isolated request. When two requests read available stock concurrently and both proceed to reserve, they can oversell inventory.
 
-Việc chuyển sang xử lý nhiều luồng để tăng throughput khiến lỗi rõ hơn, nhưng nguyên nhân là **kiểm tra và cập nhật không nguyên tử tại nơi dữ liệu được sở hữu**.
+Adding concurrency to raise throughput exposes the bug faster, yet the root cause is **non-atomic check-and-update at the data owner**.
 
-Một giải pháp đúng có thể cần giao dịch database, cập nhật có điều kiện hoặc cơ chế khóa được thiết kế theo kho dữ liệu và yêu cầu nhất quán. `synchronized` chỉ trên một instance Java không bảo đảm tính nguyên tử giữa nhiều instance ứng dụng.
+A sound fix may require database transactions, conditional updates, or locking aligned with the data store and consistency contract. Java `synchronized` on one instance does not provide atomicity across multiple application instances.
 
-### 9.3. Bất đồng bộ không làm công việc tự biến mất
+### 9.3. Async Does Not Make Work Disappear
 
-Gọi công việc với `CompletableFuture` có thể giảm thời gian chờ của thread xử lý request, nhưng công việc thực vẫn cần CPU, I/O và bộ nhớ. Nếu nhận vô hạn công việc mà không có giới hạn hàng đợi hoặc khả năng từ chối, hệ thống có thể tăng độ trễ, cạn tài nguyên hoặc mất công việc khi tiến trình dừng.
+Offloading work via `CompletableFuture` frees request-handling threads from waiting, yet the underlying work still needs CPU, I/O, and memory. Admitting unlimited async tasks without bounded queues or rejections can raise latency, exhaust resources, or lose in-flight tasks on shutdown.
 
-Tối ưu cần xét:
+Evaluate:
 
-- Bounded queue, số worker và giới hạn concurrency.
-- Timeout, retry, idempotency và cách xử lý lỗi.
-- Thứ tự công việc có còn quan trọng không?
-- Kết quả có được lưu bền trước khi trả “thành công” không?
-- Có cách quan sát và bảo vệ tác vụ khi tải tăng không?
+- Bounded queues, worker counts, and concurrency limits.
+- Timeouts, retries, idempotency, and error handling.
+- Whether execution order still matters.
+- Whether results must be durably persisted before returning "success".
+- How tasks are observed and protected under heavy load.
 
-Trong thực tế, **một phương thức ngắn trả future** chưa chắc đơn giản hơn một phương thức đồng bộ rõ ràng nếu toàn bộ hợp đồng lỗi và tài nguyên trở nên khó theo dõi.
+In practice, **a short method returning a future** is not necessarily simpler than a clear synchronous method if error paths and resource lifecycles become hard to trace.
 
-## 10. I/O và database: nhiều khi đáng tối ưu hơn vòng lặp Java
+## 10. I/O and Databases: Often Worth Optimizing Before Java Loops
 
-Một ví dụ phổ biến là vấn đề N+1 truy vấn:
+A classic example is the N+1 query problem:
 
 ~~~text
-1 truy vấn lấy 100 đơn hàng
+1 query fetches 100 orders
        |
-       +--> 100 truy vấn riêng để lấy khách hàng của từng đơn
+       +--> 100 separate queries fetch each order's customer
        |
        v
-Tổng cộng 101 truy vấn
+Total: 101 queries
 ~~~
 
-Ngay cả khi mỗi vòng lặp Java chỉ tốn rất ít thời gian, số lượt đi–về database có thể chiếm phần lớn độ trễ.
+Even when the Java loop takes microseconds, database round trips can dominate total latency.
 
-Có thể xem xét:
+Consider:
 
-- Lấy dữ liệu cần thiết bằng truy vấn phù hợp, batch fetching hoặc join khi đúng yêu cầu.
-- Chỉ chọn những cột cần dùng thay vì lấy cả object graph không cần thiết.
-- Dùng index phù hợp với điều kiện lọc và kiểu truy vấn quan trọng.
-- Giảm số lượt gọi mạng bằng batching khi hợp đồng của API cho phép.
-- Phân trang hoặc xử lý theo luồng với tập kết quả lớn thay vì giữ toàn bộ trong heap.
+- Fetching needed data with proper queries, batch fetching, or joins where semantics match.
+- Selecting only needed columns rather than loading huge object graphs.
+- Indexing columns matching critical filters and query patterns.
+- Cutting network round trips via batching where API contracts permit.
+- Paginating or streaming large result sets instead of holding everything on heap.
 
-**Đánh đổi:** lấy quá nhiều dữ liệu bằng một join có thể gây trùng lặp hàng và tăng bộ nhớ; batching có thể tăng độ trễ cho từng phần tử; phân trang có thể làm phức tạp thứ tự và tính nhất quán khi dữ liệu đang thay đổi.
+**Trade-off:** pulling too much via a join can duplicate rows and bloat memory; batching can raise single-item wait latency; pagination complicates ordering and consistency over mutating data.
 
-Không nên quy mọi vấn đề chậm sang thuật toán trong Java khi phép đo cho thấy phần lớn thời gian nằm ngoài JVM.
+Never blame Java algorithms when measurements show most time happens outside the JVM.
 
-## 11. Đo đạc trước–sau: phân biệt hiệu quả thật với nhiễu
+## 11. Before–After Measurement: Separating Real Gains from Noise
 
-Một phép đo có ích phải trả lời cùng một câu hỏi trước và sau thay đổi, dưới điều kiện đủ tương đồng.
+Useful measurements answer the same question before and after a change under sufficiently comparable conditions.
 
-### 11.1. Xác định mục tiêu và tập dữ liệu
+### 11.1. Define Targets and Datasets
 
-Trước khi đo:
+Before measuring:
 
-1. Chọn thao tác cụ thể: ví dụ tìm mã chặn trong hai danh sách.
-2. Chọn kích thước và phân bố dữ liệu đại diện: `n`, `m`, tỷ lệ trúng, chuỗi ngắn/dài, số mã trùng.
-3. Chọn thước đo: thời gian mỗi thao tác, thông lượng, phân bố độ trễ, bộ nhớ cấp phát.
-4. Ghi môi trường: JDK, CPU, mức tải, cấu hình JVM, heap và các phụ thuộc bên ngoài.
-5. Xác định tiêu chí thành công và ràng buộc: cải thiện đủ lớn, không tăng heap vượt ngân sách, test không thất bại.
+1. Pick a specific operation: e.g., checking blocked codes across two lists.
+2. Pick representative sizes and distributions: `n`, `m`, hit rate, string lengths, duplicate rates.
+3. Pick metrics: per-operation time, throughput, latency distribution, allocated bytes.
+4. Record environment: JDK, CPU, load level, JVM flags, heap, external dependencies.
+5. Define pass criteria and constraints: meaningful speedup, memory within budget, zero test failures.
 
-Với ví dụ `List.contains` và `HashSet`, cần đo cả trường hợp **danh sách rất nhỏ** và **danh sách lớn**. Nếu chỉ đo dữ liệu có một triệu phần tử, có thể chọn cách tối ưu không phù hợp với tải thật thường là vài phần tử.
+For `List.contains` vs. `HashSet`, measure both **very small lists** and **large lists**. Measuring only million-element inputs can push an optimization that hurts the common case of a few elements.
 
-### 11.2. Tại sao tự bấm giờ một lần dễ sai trong Java?
+### 11.2. Why One-Off Manual Timing Easily Misleads in Java
 
-Một ví dụ đo đơn giản bằng `System.nanoTime()` có thể chịu ảnh hưởng mạnh bởi:
+A quick timing snippet using `System.nanoTime()` is heavily skewed by:
 
-- JIT compilation và warm-up của JVM.
-- Hoạt động garbage collector.
-- CPU scaling, tiến trình khác và scheduling.
-- Khác biệt dữ liệu cache, cấp phát và trạng thái bộ nhớ.
-- Dead-code elimination hoặc constant folding nếu phép đo được thiết kế sai.
-- Nhiễu do I/O, log hoặc khởi tạo đối tượng nằm trong phạm vi đo.
+- JIT compilation and JVM warm-up.
+- Garbage collector activity.
+- CPU frequency scaling, competing processes, and OS scheduling.
+- CPU cache, allocation, and memory state differences.
+- Dead-code elimination or constant folding in poorly designed loops.
+- I/O, logging, or object setup noise inside the timed block.
 
-`System.nanoTime()` hữu ích để đo thời gian đã trôi qua trong những trường hợp phù hợp, nhưng không có nghĩa chỉ cần một lần gọi là đủ kết luận về tối ưu vi mô.
+`System.nanoTime()` is right for elapsed durations in appropriate contexts, yet one manual call cannot validate micro-optimizations.
 
-### 11.3. Microbenchmark và hệ thống thật trả lời các câu hỏi khác nhau
+### 11.3. Microbenchmarks and Production Systems Answer Different Questions
 
-**Microbenchmark** cô lập một thao tác để so sánh một khía cạnh chi phí. Với Java, **JMH** là một công cụ phổ biến hỗ trợ warm-up, đo nhiều lượt, xử lý kết quả và hạn chế một số sai lệch đo đạc thường gặp.
+A **microbenchmark** isolates one operation to compare one slice of cost. In Java, **JMH** is a standard tool supporting warm-up, multi-iteration runs, result consumption, and avoidance of common measurement pitfalls.
 
-Nhưng microbenchmark không thay thế:
+Yet microbenchmarks do not replace:
 
-- Profiling để xác định phần nào đang chiếm tài nguyên thật.
-- Load test để xem độ trễ khi nhiều yêu cầu đồng thời.
-- Integration test để xác minh truy vấn, kết nối và giao dịch.
-- Giám sát production để đánh giá tải và lỗi thực tế.
+- Profiling to identify what consumes real system resources.
+- Load tests to observe latency under concurrent requests.
+- Integration tests to verify queries, connections, and transactions.
+- Production monitoring to evaluate live traffic and failures.
 
-Một phiên bản nhanh hơn 20% trong microbenchmark có thể không thay đổi đáng kể p95 của API nếu phần lớn thời gian nằm ở mạng hoặc database.
+A 20% speedup in a microbenchmark may leave API p95 untouched if network or database dominates.
 
-### 11.4. Khung ghi nhận một phép tối ưu
+### 11.4. Recording Template for an Optimization
 
-| Trường | Ví dụ thông tin cần ghi |
+| Field | Example Information to Record |
 | --- | --- |
-| Mục tiêu | Giảm độ trễ kiểm tra sản phẩm bị chặn khi danh sách lớn. |
-| Bottleneck quan sát | Phần lớn CPU tập trung ở thao tác `List.contains` lặp lại. |
-| Giả thuyết | Tạo Set một lần giảm tổng số phép so sánh khi số phần tử lớn. |
-| Đầu vào đo | Kích thước hai danh sách, tỷ lệ trúng, loại mã và phân bố dữ liệu. |
-| Thước đo | Thời gian mỗi lượt, cấp phát bộ nhớ, kết quả p95 nếu áp dụng ở service. |
-| Ràng buộc | Không thay đổi kết quả, ngoại lệ, phân biệt chữ hoa–thường. |
-| Đánh đổi | Thêm O(m) bộ nhớ và chi phí xây Set. |
-| Kết luận | Giữ/không giữ tối ưu trong các ngưỡng dữ liệu thực tế đã kiểm tra. |
+| Goal | Reduce latency of checking blocked products on large lists. |
+| Observed bottleneck | Significant CPU spent in repeated `List.contains` scans. |
+| Hypothesis | Building a Set once cuts total comparisons when list sizes are large. |
+| Test inputs | Sizes of both lists, match rate, code formats, and distributions. |
+| Metrics | Time per run, memory allocation, service p95 if applied end-to-end. |
+| Constraints | Preserve outputs, exceptions, and case sensitivity. |
+| Trade-offs | Adds O(m) memory and Set construction cost. |
+| Conclusion | Keep/drop optimization across evaluated real-world data ranges. |
 
-**Lưu ý:** bảng minh họa cách báo cáo, không khẳng định đã thực hiện một phép đo cụ thể hoặc có kết quả tăng tốc nào.
+**Note:** this table illustrates reporting structure; it does not claim any specific benchmark run or speedup occurred.
 
-## 12. Một tối ưu hóa tốt phải đi qua hai nhóm kiểm chứng riêng
+## 12. A Sound Optimization Must Pass Two Separate Verification Suites
 
-Tính đúng đắn và hiệu năng cần **hai loại bằng chứng** vì chúng trả lời hai câu hỏi khác nhau.
+Correctness and performance need **two kinds of evidence** because they answer different questions.
 
-### 12.1. Bằng chứng giữ đúng hành vi
+### 12.1. Evidence Preserving Behavior
 
-Trước và sau thay đổi, cần xem:
+Before and after the change, verify:
 
-- Kết quả trả về có như nhau cho những trường hợp hợp lệ không?
-- Trường hợp lỗi, ngoại lệ và điều kiện biên có giữ hợp đồng không?
-- Thứ tự kết quả có quan trọng không? Có thay đổi thứ tự duyệt hoặc xử lý không?
-- Có đổi quy tắc làm tròn, đơn vị dữ liệu hoặc phạm vi số không?
-- Tác dụng phụ (lưu DB, gửi event, log kiểm toán) có phát sinh đúng số lần và đúng thứ tự không?
-- Trong hệ thống đồng thời, có bảo vệ bất biến và trạng thái sau thao tác không?
-- Test có độc lập với cách cài đặt riêng tư hay đang phụ thuộc cấu trúc mới?
+- Do valid cases return identical outputs?
+- Do error cases, exceptions, and boundary inputs preserve the contract?
+- Does output ordering matter? Did traversal or processing order change?
+- Did rounding rules, data units, or numeric ranges change?
+- Do side effects (DB writes, emitted events, audit logs) fire the right number of times in the right order?
+- Under concurrency, do invariants and post-operation states hold?
+- Are tests independent of private implementation details rather than coupled to the new structure?
 
-Không nhất thiết mỗi tối ưu phải có test mới nếu đã có bộ test đủ mạnh. Nhưng mọi thay đổi có rủi ro nên có bằng chứng tương xứng.
+Not every optimization needs new tests if existing coverage is already thorough. Yet every risky change deserves proportional behavioral evidence.
 
-### 12.2. Bằng chứng đạt mục tiêu hiệu năng
+### 12.2. Evidence Meeting Performance Goals
 
-Sau khi hành vi được bảo vệ, cần đánh giá:
+Once behavior is protected, evaluate:
 
-- Kịch bản đo có trùng với vấn đề ban đầu không?
-- Lợi ích có lớn hơn sai số/nhiễu và ổn định qua nhiều lượt đo không?
-- Chi phí bộ nhớ/GC/I/O có tăng ngoài ngân sách không?
-- Khi tải tăng, sự cải thiện có còn đúng không?
-- Có xuất hiện latency spike hoặc contention mới không?
-- Việc tăng tốc có bù được chi phí tạo và duy trì cơ chế mới không?
+- Does the measurement scenario match the original problem?
+- Are gains larger than measurement noise and stable across repeated runs?
+- Did memory, GC, or I/O costs stay within budget?
+- Do gains hold as load scales up?
+- Did new latency spikes or contention appear?
+- Does the speedup justify creating and maintaining the new mechanism?
 
-Không nên viết test kiểu “hàm phải luôn chạy dưới 5 ms trên mọi máy CI” cho một thao tác nhỏ mà chưa kiểm soát môi trường. Các kiểm thử hiệu năng cần ngưỡng và quy trình đo được thiết kế phù hợp; tránh biến nhiễu máy chạy thành lỗi kiểm thử ngẫu nhiên.
+Never write unit tests asserting "method must run under 5 ms on every CI runner" for a tiny operation without environment control. Performance checks require proper thresholds and harnesses instead of turning host noise into flaky builds.
 
-## 13. Những tối ưu hóa thường gây hại khi áp dụng quá sớm
+## 13. Optimizations That Commonly Cause Harm When Applied Too Early
 
-### 13.1. Giảm vài dòng nhưng tăng chi phí nhận thức
+### 13.1. Shaving Lines While Raising Cognitive Load
 
 ~~~java
-// Ví dụ nén điều kiện, không phải cải thiện chắc chắn:
+// Example of compressed conditionals, not a guaranteed improvement:
 return a ? b ? x : y : c ? z : w;
 ~~~
 
-Cách viết ngắn có thể khó theo dõi hơn một cấu trúc `if/else` rõ ràng. Ít dòng không chứng minh ít CPU, ít nhánh hay ít lỗi.
+Terse expressions are often harder to follow than clear `if/else` blocks. Fewer lines do not prove fewer CPU instructions, branches, or bugs.
 
-### 13.2. Tạo quá nhiều object mutable dùng lại
+### 13.2. Over-Reusing Mutable Objects
 
-Giữ một object mutable trong singleton để tránh cấp phát có thể làm request này ảnh hưởng request khác. Đôi khi chi phí tránh cấp phát nhỏ hơn chi phí đồng bộ hoặc sửa lỗi race condition.
+Holding a mutable object in a singleton to skip allocations can make requests bleed into each other. Avoiding tiny allocations often costs less than synchronizing or fixing race conditions.
 
-Cần đo trước khi đổi một thiết kế không trạng thái, dễ kiểm thử thành một thiết kế chia sẻ trạng thái chỉ để giảm vài allocation.
+Measure before turning a stateless, easy-to-test design into shared mutable state just to save a few allocations.
 
-### 13.3. Loại bỏ validation hoặc xử lý lỗi
+### 13.3. Stripping Validation or Error Handling
 
-Bỏ kiểm tra đầu vào, bỏ `Math.addExact` hoặc nuốt ngoại lệ có thể làm một microbenchmark nhanh hơn, nhưng cũng đổi hợp đồng hoặc giấu lỗi dữ liệu.
+Removing input checks, dropping `Math.addExact`, or swallowing exceptions can make a microbenchmark look faster while silently changing contracts or hiding corrupted data.
 
-Nếu validation có chi phí đáng kể, hãy đo **đúng điểm kiểm tra**, xem có trùng lặp bất hợp lý không và có thể kiểm tra ở ranh giới phù hợp hơn không. Không nên loại bỏ một kiểm tra bảo vệ tính đúng đắn chỉ vì nó làm tăng thời gian thực thi.
+If validation has meaningful cost, measure **the exact check**, remove redundant duplicate checks, and validate at appropriate boundaries. Never remove correctness safeguards solely to trim execution time.
 
-### 13.4. Cache mọi thứ
+### 13.4. Caching Everything
 
-Cache không giới hạn có thể dẫn đến bộ nhớ tăng dần, dữ liệu cũ và chi phí invalidation. Không phải tính toán nào cũng đáng cache; nếu phép tính rất rẻ hoặc dữ liệu đổi liên tục, cache có thể làm hệ thống phức tạp hơn lợi ích.
+Unbounded caches cause growing memory, stale reads, and invalidation complexity. Not every calculation merits caching; for cheap math or rapidly changing data, caches add more complexity than benefit.
 
-### 13.5. Dùng concurrency cho công việc vốn không nghẽn CPU
+### 13.5. Adding Concurrency to Non-CPU-Bound Work
 
-Tăng số thread có thể tăng contention, context switching và tải vào database. Khi bottleneck nằm ở một kho lưu trữ có giới hạn, thêm nhiều request đồng thời có thể làm p95/p99 tệ hơn.
+Adding threads can increase contention, context switching, and database load. When a constrained data store is the bottleneck, raising concurrent requests often worsens p95/p99.
 
-### 13.6. Tự viết thuật toán khó kiểm chứng thay thư viện ổn định
+### 13.6. Hand-Rolling Fragile Algorithms Over Mature Libraries
 
-Một tối ưu tự chế cho sorting, parsing hay thao tác collection có thể thêm nhiều trường hợp biên, code khó đọc và rủi ro bảo mật. Trước khi thay một API thư viện đã hiểu rõ, cần có bằng chứng nó là bottleneck và phương án thay thế giữ đúng hợp đồng.
+Custom implementations of sorting, parsing, or collection logic introduce edge-case bugs, harder code, and security risks. Before replacing a well-understood library API, prove it is the bottleneck and verify the replacement preserves the full contract.
 
-## 14. Khi nào nên ưu tiên tính rõ ràng?
+## 14. When Should Clarity Take Priority?
 
-Ưu tiên giải pháp đơn giản khi:
+Prefer the simpler solution when:
 
-- Độ trễ và tài nguyên đã đáp ứng yêu cầu với khoảng dự phòng phù hợp.
-- Không có bằng chứng thao tác đang xét là bottleneck.
-- Tập dữ liệu nhỏ hoặc hiếm xử lý, chi phí tạo cấu trúc tối ưu không đáng.
-- Phép tối ưu đòi trạng thái dùng chung, cache phức tạp hoặc thêm nhiều nhánh khó kiểm chứng.
-- Mã thuộc nghiệp vụ rủi ro cao và lợi ích đo được quá nhỏ so với độ phức tạp tăng.
-- Nhóm phải thường xuyên thay đổi quy tắc và cấu trúc tối ưu sẽ làm mọi thay đổi khó hơn.
+- Latency and resource usage already meet requirements with safe headroom.
+- No evidence indicates the code in question is a bottleneck.
+- Datasets are small or infrequent, so setup overhead of optimized structures outweighs gains.
+- Optimizing requires shared state, complex caching, or hard-to-test branches.
+- The code handles high-risk business logic while measured gains are tiny compared to complexity cost.
+- Rules change often, and an optimized structure would slow down every future change.
 
-**Ưu tiên rõ ràng không có nghĩa cố tình chậm.** Một thuật toán đơn giản, có ranh giới đúng và dữ liệu rõ nghĩa thường là nền tảng giúp tối ưu có căn cứ sau này.
+**Prioritizing clarity does not mean writing sluggish code.** Simple algorithms with clean boundaries and clear data flows are usually the best foundation for evidence-based optimization later.
 
-### 14.1. Khi nào chấp nhận thêm phức tạp?
+### 14.1. When Is Added Complexity Warranted?
 
-Một cơ chế phức tạp hơn đáng cân nhắc khi:
+A more complex mechanism is worth considering when:
 
-- Yêu cầu hiệu năng hoặc ngân sách tài nguyên quan trọng đang không đạt.
-- Profiling/đo đạc chỉ ra đúng nút thắt mà cơ chế mới giải quyết.
-- Có test đủ mạnh cho kết quả và đường đi lỗi.
-- Cơ chế mới có tên, hợp đồng, phạm vi sở hữu và chiến lược dọn dẹp rõ.
-- Lợi ích đo được đáng kể trong bối cảnh tải thực và vẫn bền qua các lần thay đổi.
-- Nhóm có thể giám sát, rollback hoặc vô hiệu hóa tối ưu khi kết quả vận hành không như kỳ vọng.
+- Critical performance targets or resource budgets are currently missed.
+- Profiling/measurements point directly to the bottleneck the mechanism resolves.
+- Strong tests cover both outputs and error paths.
+- The new mechanism has a clear name, contract, ownership boundary, and cleanup strategy.
+- Measured gains are substantial under realistic load and resilient across normal variations.
+- The team can monitor, disable, or roll back the optimization if operational behavior diverges.
 
-Một tối ưu tốt không nhất thiết là ngắn nhất, nhưng **cần giải thích được vì sao sự phức tạp bổ sung là cần thiết**.
+A good optimization need not be the shortest code, yet **you must be able to explain why the extra complexity is necessary**.
 
-## 15. Tình huống thực tế: tăng tốc tra cứu giá nhưng trả sai chính sách
+## 15. Real-World Scenario: Speeding Up Price Lookups While Returning the Wrong Policy
 
-Một service báo giá có API được gọi nhiều lần mỗi giây. Đội phát triển nhận thấy truy vấn chính sách giá tốn thời gian nên bổ sung cache trong bộ nhớ. Sau khi triển khai, thời gian trung bình giảm, nhưng một số đơn nhận giá sai trong lúc chương trình khuyến mại đổi chính sách.
+A quote service handles an API called many times per second. Seeing that pricing-policy queries take time, the team adds an in-memory cache. After release, average response times drop, yet some orders receive wrong prices during a promotional policy change.
 
-### 15.1. Phân tích nguyên nhân
+### 15.1. Root-Cause Analysis
 
-Giả sử giá phụ thuộc vào:
+Suppose prices depend on:
 
-- Mã sản phẩm.
-- Hạng khách hàng.
-- Khu vực giao hàng.
-- Phiên bản chính sách đang có hiệu lực.
+- Product code.
+- Customer tier.
+- Delivery region.
+- Currently active policy version.
 
-Cache chỉ dùng mã sản phẩm làm khóa. Hai yêu cầu của các nhóm khách hàng khác nhau có thể nhận cùng giá đã cache dù đáng lẽ phải khác.
+The cache keyed only on product code. Requests from different customer tiers could receive the same cached price when they should have differed.
 
-Đây là một ví dụ **tốc độ tăng nhưng tính đúng đắn giảm**. Không nên kết luận phép tối ưu thành công chỉ vì latency trung bình đẹp hơn.
+This is a classic case of **higher speed with lower correctness**. Never declare an optimization successful solely because average latency improved.
 
-### 15.2. Hướng giải quyết
+### 15.2. Resolution Steps
 
-1. **Xác nhận đặc tả giá:** đầu vào nào ảnh hưởng kết quả, thời điểm chính sách có hiệu lực khi nào?
-2. **Chọn khóa cache đúng:** bao gồm các yếu tố cần thiết để phân biệt quyết định giá, hoặc thay cấu trúc lưu cache.
-3. **Xác định chính sách invalidation:** phiên bản, sự kiện thay đổi, TTL và ngữ nghĩa nhất quán phù hợp.
-4. **Bảo vệ quyền truy cập:** không chia sẻ dữ liệu giá cá nhân/tenant không đúng phạm vi.
-5. **Viết test hồi quy:** cùng sản phẩm nhưng khác hạng, khác vùng, khác phiên bản chính sách phải cho kết quả phù hợp.
-6. **Đo cả hai mặt:** thời gian truy vấn, bộ nhớ cache, tỷ lệ hit, tỷ lệ lỗi giá và hành vi khi policy đổi.
-7. **Chuẩn bị rollback:** có thể tắt cache hoặc trở về truy vấn nguồn khi phát hiện sai lệch không?
+1. **Confirm pricing specification:** which inputs affect the price, and when do policies take effect?
+2. **Fix the cache key:** include all factors distinguishing price outcomes, or change cache structure.
+3. **Define invalidation policy:** versions, change events, TTLs, and appropriate consistency semantics.
+4. **Enforce access boundaries:** never share tenant- or customer-specific prices out of scope.
+5. **Add regression tests:** same product across different tiers, regions, and policy versions must produce distinct correct results.
+6. **Measure both sides:** query time, cache memory, hit rate, pricing error rate, and behavior during policy switches.
+7. **Prepare rollback:** can caching be toggled off to fall back to origin queries if mismatches appear?
 
-Sau khi bảo vệ tính đúng đắn, nhóm mới có cơ sở đánh giá lợi ích hiệu năng ròng của cache.
+Only after securing correctness can the team evaluate net performance gains of caching.
 
-## 16. Quy trình đề xuất tối ưu hóa trong code review
+## 16. Proposing Optimizations in Code Review
 
-Một chuỗi sáu bước có thể áp dụng:
+A six-step workflow to follow:
 
-**Bước 1 — Nêu vấn đề đo được.** “Truy vấn chính sách chiếm phần đáng kể độ trễ của request dưới mẫu tải X”, thay vì “đoạn này trông chậm”.
+**Step 1 — State a measurable problem.** "Policy queries account for a major share of request latency under load pattern X", rather than "this looks slow".
 
-**Bước 2 — Xác định hợp đồng hành vi.** Đầu vào, kết quả, thứ tự, ngoại lệ, tác dụng phụ, tính nguyên tử và những tình huống biên phải giữ nguyên.
+**Step 2 — Define the behavioral contract.** Inputs, outputs, ordering, exceptions, side effects, atomicity, and edge cases that must remain unchanged.
 
-**Bước 3 — Chọn phương án ít phức tạp nhất giải quyết nút thắt.** Ví dụ đổi `List.contains` lặp lại thành Set, cải thiện truy vấn hoặc giảm số round trip trước khi cân nhắc cache phức tạp hay song song hóa.
+**Step 3 — Pick the least complex fix for the bottleneck.** E.g., replacing repeated `List.contains` with a Set, tuning queries, or cutting round trips before reaching for complex caches or parallelism.
 
-**Bước 4 — Viết và chạy test hồi quy.** So sánh các trường hợp thông thường, giá trị biên, lỗi hạ tầng và trạng thái khi cần.
+**Step 4 — Write and run regression tests.** Cover normal cases, boundary values, infrastructure failures, and state transitions as needed.
 
-**Bước 5 — Đo trên dữ liệu và tải đại diện.** Ghi lại môi trường, phiên bản, thời gian, CPU, heap hoặc độ trễ phù hợp. Kiểm tra nhiễu và tính ổn định.
+**Step 5 — Measure on representative data and load.** Record environment, versions, timings, CPU, heap, or relevant latency. Check noise and stability.
 
-**Bước 6 — Ghi nhận đánh đổi và quyết định.** Giữ tối ưu nếu lợi ích đủ rõ, hợp đồng đúng và chi phí bảo trì chấp nhận được. Nếu không, có thể quay lại cách đơn giản hơn.
+**Step 6 — Document trade-offs and decide.** Keep the optimization if gains are clear, contracts hold, and maintenance cost is acceptable. Otherwise, revert to the simpler approach.
 
-### 16.1. Mẫu lập luận trong pull request
+### 16.1. Sample Pull Request Rationale
 
-> “Profiling cho thấy việc kiểm tra danh sách mã chặn bằng `List.contains` lặp lại chiếm phần đáng kể CPU khi có hàng chục nghìn mã. Tôi đổi sang tạo `HashSet` một lần trong phạm vi lời gọi để giảm số lần quét. Hai phương án có cùng kết quả cho trường hợp trùng mã, danh sách rỗng và mã khác chữ hoa–thường theo unit test. Phương án mới dùng thêm O(m) bộ nhớ; tôi chưa cache Set giữa các request vì danh sách chặn có thể thay đổi. Chúng ta sẽ so sánh thời gian và mức cấp phát trên tập dữ liệu đại diện trước khi quyết định giữ thay đổi.”
+> "Profiling showed repeated `List.contains` checks against the blocked-code list consumed significant CPU when tens of thousands of codes were present. I switched to building a `HashSet` once per call to cut scan count. Unit tests confirm both implementations match on duplicate codes, empty lists, and case sensitivity. The new version adds O(m) memory; I did not cache the Set across requests because the blocked list can change. We will compare runtime and allocations on representative datasets before deciding to keep the change."
 
-Mô tả này nêu rõ **bằng chứng, dự kiến lợi ích, hợp đồng được giữ và chi phí mới**, thay vì chỉ tuyên bố “code nhanh hơn”.
+This clearly states **evidence, expected benefit, preserved contracts, and new costs**, instead of simply claiming "faster code".
 
-## 17. Bài tập tự đánh giá
+## 17. Self-Assessment Exercises
 
-### Tình huống A: Stream hay vòng lặp?
+### Scenario A: Stream or Loop?
 
-Một lập trình viên thay vòng lặp thường bằng chuỗi `stream().filter().map().toList()` và nói rằng Java Stream luôn nhanh hơn.
+A developer replaces a regular loop with `stream().filter().map().toList()`, claiming Java Streams are always faster.
 
-**Câu hỏi:** có thể kết luận như vậy không? Nên đo điều gì?
+**Question:** Is that conclusion valid? What should be measured?
 
-**Gợi ý:** không có quy tắc “Stream luôn nhanh hơn”. Kết quả phụ thuộc dữ liệu, JVM, pipeline, cấp phát và khả năng tối ưu của runtime. Nên kiểm tra trước–sau về kết quả, thứ tự và ngoại lệ, rồi đo trên dữ liệu đại diện nếu đây thật sự là bottleneck. Ưu tiên cách người bảo trì hiểu rõ khi hiệu năng tương đương.
+**Hint:** There is no rule that "Streams are always faster". Results depend on data, JVM, pipeline, allocations, and runtime optimizations. Verify before–after outputs, ordering, and exceptions, then measure on representative data if this is genuinely a bottleneck. Prefer whichever maintainers understand best when performance is equivalent.
 
-### Tình huống B: Cache tồn kho
+### Scenario B: Inventory Cache
 
-Một nhóm cache số lượng hàng còn lại trong 60 giây để giảm truy vấn database. Dữ liệu tồn kho thay đổi liên tục và đơn đặt hàng phải không được bán vượt số lượng.
+A team caches remaining stock counts for 60 seconds to reduce database queries. Inventory changes continuously and orders must never oversell available stock.
 
-**Câu hỏi:** có thể dựa vào cache để xác nhận bán hàng không?
+**Question:** Can you rely on that cache to confirm sales?
 
-**Gợi ý:** cache có thể hỗ trợ hiển thị hoặc gợi ý theo mức chấp nhận sai lệch, nhưng quyết định giữ chỗ quan trọng cần được bảo đảm bằng cập nhật nhất quán tại nguồn dữ liệu có thẩm quyền. TTL 60 giây không tự bảo đảm tính đúng trong khoảng ấy.
+**Hint:** Caching may support display or estimates within defined staleness tolerances, yet critical reservation decisions must be enforced via consistent updates at the authoritative data store. A 60-second TTL does not ensure accuracy within that window.
 
-### Tình huống C: Tối ưu phép nhân tiền
+### Scenario C: Optimizing Monetary Multiplication
 
-Một đoạn mã dùng `Math.multiplyExact(unitPrice, quantity)`. Để tăng tốc, người sửa thay bằng `unitPrice * quantity` và tất cả test thông thường đều đỗ.
+Code uses `Math.multiplyExact(unitPrice, quantity)`. To speed it up, someone replaces it with `unitPrice * quantity`, and all normal tests pass.
 
-**Câu hỏi:** hợp đồng đã thay đổi ở đâu?
+**Question:** How did the contract change?
 
-**Gợi ý:** phép nhân thông thường có thể tràn số âm thầm; `multiplyExact` phát ngoại lệ khi tràn. Cần test giá trị biên, xác định miền dữ liệu hợp lệ và chỉ đổi hành vi nếu được chủ đích chấp nhận.
+**Hint:** Plain multiplication can overflow silently; `multiplyExact` throws an exception on overflow. Test boundary values, clarify valid numeric domains, and change behavior only if explicitly intended and approved.
 
-### Tình huống D: Microbenchmark cải thiện nhưng API không đổi
+### Scenario D: Microbenchmark Improved, API Unchanged
 
-Một microbenchmark cho thấy hàm xử lý Java nhanh hơn nhiều lần. Load test tổng thể của API gần như không thay đổi, còn p99 vẫn cao.
+A microbenchmark shows a Java method is many times faster. Full API load tests barely move, and p99 remains high.
 
-**Câu hỏi:** những khả năng nào cần điều tra?
+**Question:** What possibilities should be investigated?
 
-**Gợi ý:** hàm có thể chiếm tỷ lệ thời gian nhỏ; bottleneck ở database, mạng, khóa hoặc GC. Kiểm tra profiling của request, phân bố độ trễ, contention và tải; không mặc định microbenchmark sai hoặc lập tức thêm tối ưu khác vào cùng hàm.
+**Hint:** The method may occupy only a tiny share of time; the bottleneck may be database, network, locks, or GC. Inspect request profiling, latency distributions, contention, and load; do not automatically assume the microbenchmark was wrong or immediately pile more optimizations onto the same method.
 
-### Tình huống E: Tối ưu bằng song song hóa
+### Scenario E: Optimizing via Parallelism
 
-Một nhóm chuyển xử lý danh sách đơn sang `parallelStream`. Test đơn luồng đỗ, nhưng một số đơn được tạo hai lần khi chạy tải.
+A team switches order processing to `parallelStream`. Single-threaded tests pass, yet some orders get created twice under load.
 
-**Câu hỏi:** nên xử lý từ đâu?
+**Question:** Where should investigation start?
 
-**Gợi ý:** kiểm tra tác dụng phụ và trạng thái chia sẻ; xác định thao tác ghi nhận đơn có cơ chế idempotency và bảo vệ nguyên tử ở nơi lưu dữ liệu hay không. Tăng thông lượng mà tạo trùng đơn là vi phạm tính đúng đắn.
+**Hint:** Inspect side effects and shared state; verify whether order recording has idempotency and atomic guards at persistence. Raising throughput while creating duplicate orders violates correctness.
 
-## 18. Checklist trước khi chấp nhận một phép tối ưu
+## 18. Checklist Before Accepting an Optimization
 
-- [ ] Tôi nêu rõ độ trễ, thông lượng, CPU, bộ nhớ hoặc tài nguyên nào cần cải thiện.
-- [ ] Có dữ liệu hoặc phân tích chứng minh điểm đang sửa liên quan tới bottleneck.
-- [ ] Tập dữ liệu, tải, môi trường đo và thước đo phù hợp với tình huống thực tế.
-- [ ] Tôi hiểu phép tối ưu làm thay đổi độ phức tạp thuật toán và bộ nhớ như thế nào.
-- [ ] Kết quả, ngoại lệ, thứ tự và những trường hợp biên vẫn đúng theo hợp đồng.
-- [ ] Các phép tính tiền, thời gian, số học và làm tròn đã được xem xét cẩn thận.
-- [ ] Không đưa trạng thái dùng chung hoặc cache vào hệ thống mà thiếu ownership/invalidation.
-- [ ] Không làm mất tính nguyên tử hay tạo race condition khi song song hóa.
-- [ ] Test xác minh hành vi; phép đo hiệu năng xác minh lợi ích — hai loại bằng chứng được phân biệt.
-- [ ] Chỉ số không được diễn giải ngoài phạm vi đã đo, nhất là benchmark nhỏ và dữ liệu không đại diện.
-- [ ] Tác động tới GC, I/O, database và các tài nguyên khác đã được xem xét.
-- [ ] Độ phức tạp tăng thêm có lợi ích đủ lớn và có thể được người khác bảo trì.
-- [ ] Có cách giám sát hoặc quay lại giải pháp cũ nếu tối ưu gây tác động không mong muốn.
-- [ ] Tôi có thể giải thích lựa chọn trong code review bằng bằng chứng thay vì sở thích cú pháp.
+- [ ] I clearly stated whether latency, throughput, CPU, memory, or another resource needs improvement.
+- [ ] Data or analysis proves the edited code relates to the bottleneck.
+- [ ] Test datasets, loads, environment, and metrics match realistic usage.
+- [ ] I understand how the change alters algorithmic and memory complexity.
+- [ ] Outputs, exceptions, ordering, and edge cases still adhere to the contract.
+- [ ] Monetary calculations, timestamps, arithmetic, and rounding were checked carefully.
+- [ ] No shared state or cache was introduced without clear ownership and invalidation.
+- [ ] Parallelism did not break atomicity or introduce race conditions.
+- [ ] Behavioral tests verify correctness; performance measurements verify gains—both kinds of evidence are kept distinct.
+- [ ] Metrics are not extrapolated beyond measured scope, especially from small benchmarks or unrepresentative inputs.
+- [ ] Effects on GC, I/O, databases, and other resources were evaluated.
+- [ ] Added complexity yields sufficient benefit and remains maintainable by others.
+- [ ] Monitoring or rollback paths exist if the optimization causes unexpected regressions.
+- [ ] I can justify the choice in code review using evidence rather than syntax preference.
 
-## 19. Kết luận
+## 19. Conclusion
 
-**Tối ưu hóa hiệu năng** giúp phần mềm đáp ứng yêu cầu về thời gian, thông lượng và tài nguyên. Tuy nhiên, thay đổi chỉ có giá trị khi nó **giữ được tính đúng đắn** và không tạo chi phí hiểu, kiểm thử, vận hành quá lớn so với lợi ích.
+**Performance optimization** helps software meet time, throughput, and resource requirements. However, a change has value only when it **preserves correctness** and avoids imposing comprehension, testing, or operational costs disproportionate to the gain.
 
-Trong **CODE_QUALITY_FUNDAMENTALS**, mã nguồn chất lượng không phải mã chạy nhanh nhất trong một phép đo cô lập, cũng không phải mã ngắn nhất hay nhiều abstraction nhất. Mã nguồn tốt là mã **đáp ứng hợp đồng, dễ hiểu để được sửa an toàn, và sử dụng tài nguyên phù hợp với mục tiêu thực tế**.
+In **CODE_QUALITY_FUNDAMENTALS**, high-quality code is neither the fastest code in an isolated benchmark nor the shortest or most heavily abstracted code. Good code **fulfills its contract, remains understandable enough to modify safely, and uses resources appropriately for real goals**.
 
-Hãy **đo trước, tìm đúng nút thắt, chọn tối ưu nhỏ nhất có giá trị, kiểm tra hành vi và đo lại**. Khi có bằng chứng rõ, một cấu trúc phức tạp hơn có thể hoàn toàn xứng đáng. Khi lợi ích chưa được xác nhận, giải pháp đơn giản và đúng thường là nền tảng đáng tin cậy nhất.
-
+Always **measure first, locate the real bottleneck, pick the smallest valuable optimization, verify behavior, and re-measure**. When backed by solid evidence, added complexity can be completely worthwhile. When gains remain unconfirmed, simple and correct solutions remain the most dependable foundation.

@@ -1,77 +1,77 @@
-# Xác định cơ chế chuẩn bị và đặt lại trạng thái kiểm thử
+# Defining Test State Setup and Reset Mechanisms
 
-Một ca kiểm thử đáng tin cậy cần bắt đầu từ trạng thái đã biết và kết thúc theo cách không làm ảnh hưởng đến lần chạy tiếp theo. Nếu kết quả phụ thuộc vào dữ liệu còn sót, thứ tự chạy, cache cũ, message chưa xử lý hoặc một thao tác của người kiểm thử trước đó, cùng một ca có thể lúc đạt lúc thất bại dù mã sản phẩm không thay đổi.
+A reliable test case must begin from a known state and finish without affecting subsequent runs. If results depend on leftover data, execution order, stale caches, unprocessed messages, or actions from a previous tester, the same test can pass one moment and fail the next even when product code has not changed.
 
-**Chuẩn bị trạng thái kiểm thử (test setup)** là quá trình tạo điều kiện ban đầu cần thiết trước khi thực hiện ca kiểm thử. **Đặt lại hoặc dọn trạng thái (reset/teardown)** là quá trình đưa môi trường và dữ liệu về trạng thái xác định sau khi kiểm thử, hoặc chuẩn bị lại trạng thái đó trước lần chạy tiếp theo. Hai hoạt động này cần được thiết kế cùng nhau: cách tạo dữ liệu phải đi kèm cách quản lý vòng đời dữ liệu; cách khởi tạo dịch vụ phải đi kèm cách dừng và làm sạch dịch vụ.
+**Test state setup** is the process of creating the initial conditions needed before executing a test case. **Reset or teardown** is the process of returning the environment and data to a deterministic state after testing, or restoring that state before the next run. Both activities must be designed together: how data is created must align with how its lifecycle is managed; how services are started must align with how they are stopped and cleaned up.
 
-Trong chiến lược kiểm thử xác thực, trạng thái ban đầu và trạng thái cuối là một phần của điều kiện kiểm thử. Nhóm cần chọn cơ chế phù hợp với loại trạng thái, mức độ cô lập, tốc độ, độ tin cậy và khả năng tái hiện. Không có một cách reset duy nhất phù hợp cho mọi hệ thống; có thể kết hợp fixture, factory, transaction rollback, dữ liệu seed, API quản trị dành cho kiểm thử, container dùng một lần, snapshot hoặc thao tác bù trừ.
+In a validation testing strategy, initial and final state form part of the test conditions. Teams should choose mechanisms aligned with the state type, isolation level, speed, reliability, and reproducibility. No single reset approach fits every system; teams can combine fixtures, factories, transaction rollbacks, seed data, test-support administrative APIs, ephemeral containers, snapshots, or compensating actions.
 
-## 1. Trạng thái kiểm thử gồm những gì?
+## 1. What Does Test State Include?
 
-Trạng thái kiểm thử là toàn bộ điều kiện có thể ảnh hưởng đến hành vi hoặc kết quả của ca. Nó không chỉ là một vài bản ghi trong cơ sở dữ liệu. Tùy hệ thống, trạng thái có thể gồm:
+Test state comprises every condition that can influence a test case's behavior or outcome. It is not merely a few database rows. Depending on the system, state may include:
 
-| Nhóm trạng thái | Ví dụ | Rủi ro nếu không kiểm soát |
+| State Category | Examples | Risk if Uncontrolled |
 |---|---|---|
-| Dữ liệu nghiệp vụ | Người dùng, đơn hàng, số dư, tồn kho, hồ sơ | Ca phụ thuộc dữ liệu do lần chạy trước tạo ra |
-| Cơ sở dữ liệu | Bản ghi, sequence, transaction, constraint, schema | Dữ liệu trùng, sai trạng thái hoặc thứ tự chạy ảnh hưởng kết quả |
-| Cache | Session cache, Redis, cache ứng dụng, CDN | Đọc dữ liệu cũ hoặc trạng thái không đồng nhất |
-| Hàng đợi và sự kiện | Message đang chờ, sự kiện đã xử lý, retry queue | Ca sau nhận message của ca trước hoặc xử lý trùng |
-| Tệp và object storage | Tệp tải lên, báo cáo, ảnh, tài liệu | Tệp cũ làm sai kết quả hoặc dung lượng tích lũy |
-| Danh tính và quyền | Tài khoản, vai trò, token, session | Ca chạy với quyền hoặc phiên đăng nhập không mong đợi |
-| Cấu hình | Feature flag, biến môi trường, giới hạn, endpoint | Hành vi khác nhau giữa các lần chạy |
-| Thời gian và tính ngẫu nhiên | Đồng hồ, timezone, seed, lịch chạy | Kết quả thay đổi theo thời điểm hoặc giá trị ngẫu nhiên |
-| Phụ thuộc bên ngoài | Sandbox thanh toán, dịch vụ email, API đối tác | Dữ liệu và tác dụng phụ nằm ngoài quyền kiểm soát trực tiếp |
-| Tài nguyên hạ tầng | Container, cổng mạng, tiến trình, thư mục tạm | Xung đột tài nguyên, rò rỉ tiến trình hoặc môi trường không sạch |
+| Business data | Users, orders, balances, inventory, profiles | Tests depend on data created by previous runs |
+| Database | Records, sequences, transactions, constraints, schemas | Duplicate data, wrong state, or order-dependent results |
+| Cache | Session cache, Redis, application cache, CDN | Reading stale data or inconsistent state |
+| Queues and events | Pending messages, processed events, retry queues | Later tests consume earlier tests' messages or double-process |
+| Files and object storage | Uploaded files, reports, images, documents | Stale files skew outcomes or accumulate storage |
+| Identity and permissions | Accounts, roles, tokens, sessions | Tests run under unexpected permissions or login sessions |
+| Configuration | Feature flags, environment variables, limits, endpoints | Behavior varies between runs |
+| Time and randomness | Clocks, time zones, seeds, schedules | Results shift with execution time or random values |
+| External dependencies | Payment sandbox, email service, partner APIs | Data and side effects lie outside direct control |
+| Infrastructure resources | Containers, network ports, processes, temp directories | Resource conflicts, process leaks, or dirty environments |
 
-Trước khi thiết kế setup/reset, hãy lập danh sách các trạng thái mà ca thực sự đọc hoặc thay đổi. Không cần làm sạch toàn bộ hệ thống nếu ca chỉ cần một tài khoản và một đơn hàng riêng. Ngược lại, chỉ xóa bản ghi chính có thể chưa đủ nếu ca còn tạo cache, message hoặc tệp liên quan.
+Before designing setup/reset, list the states the test case actually reads or mutates. You do not need to wipe the entire system if a test needs only an isolated account and order. Conversely, deleting only the main record may fall short if the test also generates cache entries, messages, or related files.
 
-## 2. Nguyên tắc của trạng thái kiểm thử đáng tin cậy
+## 2. Principles of Reliable Test State
 
-Một cơ chế chuẩn bị và đặt lại tốt nên đáp ứng các nguyên tắc sau:
+A sound setup and reset mechanism should satisfy these principles:
 
-1. **Trạng thái ban đầu rõ ràng:** Ca biết dữ liệu, quyền, cấu hình và điều kiện nào đang tồn tại trước khi chạy.
-2. **Tái tạo được:** Cùng phiên bản và cùng đầu vào có thể tạo lại điều kiện tương đương.
-3. **Độc lập:** Ca không cần dựa vào việc một ca khác đã chạy trước đó.
-4. **Có thể lặp lại:** Chạy nhiều lần không tạo dữ liệu trùng hoặc làm trạng thái ngày càng lệch.
-5. **Cô lập:** Một ca không làm thay đổi dữ liệu hoặc tài nguyên của ca khác.
-6. **Dọn dẹp có kiểm soát:** Trạng thái được tạo ra được xóa, hoàn tác hoặc cách ly sau khi dùng.
-7. **Có thể chẩn đoán:** Nếu setup hoặc reset thất bại, nhóm biết bước nào và tài nguyên nào bị ảnh hưởng.
-8. **An toàn:** Không xóa dữ liệu ngoài phạm vi, không dùng bí mật hoặc dữ liệu cá nhân không được phép.
+1. **Explicit initial state:** The test knows which data, permissions, configuration, and conditions exist before execution.
+2. **Reproducible:** The same version and inputs can recreate equivalent conditions.
+3. **Independent:** A test does not rely on another test having run beforehand.
+4. **Repeatable:** Running repeatedly does not create duplicate data or cause state drift.
+5. **Isolated:** One test does not alter another test's data or resources.
+6. **Controlled cleanup:** Created state is deleted, reverted, or isolated after use.
+7. **Diagnosable:** If setup or reset fails, the team knows which step and resource were affected.
+8. **Safe:** Never deletes out-of-scope data, and never uses unauthorized secrets or personal data.
 
-Một ca kiểm thử nên tự khai báo điều kiện cần có hoặc dùng một cơ chế chung có hợp đồng rõ. Không nên ngầm giả định rằng tài khoản thử nghiệm luôn ở trạng thái ban đầu hoặc hàng đợi luôn rỗng.
+Each test case should declare its own preconditions or rely on a shared mechanism with an explicit contract. Never implicitly assume a test account starts in a clean initial state or a queue is always empty.
 
-## 3. Phân biệt setup, teardown và reset
+## 3. Distinguishing Setup, Teardown, and Reset
 
-Ba khái niệm thường được dùng gần nhau nhưng có vai trò khác nhau:
+These three terms are closely related yet play distinct roles:
 
-- **Setup:** Tạo dữ liệu và điều kiện trước ca kiểm thử. Ví dụ tạo khách hàng, gán quyền, thêm sản phẩm vào kho và thiết lập feature flag.
-- **Teardown/cleanup:** Thu hồi hoặc xóa tài nguyên mà ca đã tạo sau khi chạy. Ví dụ xóa đơn hàng thử, thu hồi token, xóa tệp và dừng container.
-- **Reset:** Đưa một thành phần hoặc môi trường về trạng thái chuẩn đã định nghĩa. Ví dụ khôi phục database snapshot, xóa cache của namespace thử nghiệm hoặc làm rỗng hàng đợi riêng.
+- **Setup:** Creates data and conditions before a test case. Examples include creating a customer, assigning roles, stocking inventory, and setting feature flags.
+- **Teardown/cleanup:** Reclaims or deletes resources created by the test after execution. Examples include deleting test orders, revoking tokens, removing files, and stopping containers.
+- **Reset:** Restores a component or environment to a defined baseline state. Examples include restoring a database snapshot, flushing a test namespace cache, or draining a dedicated queue.
 
-Reset có thể diễn ra trước hoặc sau ca. Một số nhóm reset trước mỗi ca để bảo đảm điểm xuất phát; một số nhóm tạo namespace mới rồi loại bỏ toàn bộ namespace sau khi hoàn thành. Teardown thường nhắm vào tài nguyên do ca tạo ra, trong khi reset có thể khôi phục một thành phần dùng chung về trạng thái chuẩn.
+Reset can occur before or after a test. Some teams reset before every case to guarantee the starting point; others provision a fresh namespace and discard the whole namespace afterward. Teardown typically targets test-created resources, whereas reset restores a shared component to a clean baseline.
 
-Không nên xem teardown là việc tùy chọn chỉ thực hiện khi ca đạt. Nếu ca thất bại giữa chừng, tài nguyên đã tạo vẫn cần được dọn dẹp. Cơ chế cleanup phải được gọi trong nhánh bảo đảm thực thi như `finally`, `defer` hoặc hook tương đương của framework.
+Never treat teardown as optional and run it only when a test passes. If a test fails mid-execution, created resources still require cleanup. Cleanup must sit in guaranteed execution blocks such as `finally`, `defer`, or equivalent framework hooks.
 
-## 4. Chọn cơ chế chuẩn bị dữ liệu
+## 4. Choosing Data Preparation Mechanisms
 
-### 4.1. Fixture cố định
+### 4.1. Static Fixtures
 
-Fixture là dữ liệu hoặc đối tượng được chuẩn bị trước để nhiều ca có thể sử dụng. Fixture phù hợp khi dữ liệu tương đối ổn định, có ý nghĩa chung và không bị các ca sửa đổi.
+Fixtures are pre-prepared data or objects usable across multiple tests. Fixtures fit well when data is relatively stable, shared in meaning, and unmodified by tests.
 
-Ví dụ fixture có thể gồm:
+Fixture examples:
 
-- Một tài khoản chỉ đọc để kiểm tra quyền xem.
-- Một danh mục sản phẩm mẫu không thay đổi trong bộ kiểm thử.
-- Một bộ mã vùng và mức thuế đã được xác nhận.
-- Một cấu hình giả lập cho dịch vụ đối tác.
+- A read-only account for testing view permissions.
+- A sample product catalog that stays unchanged across the suite.
+- A verified set of region codes and tax rates.
+- A mock configuration for a partner service.
 
-Ưu điểm là dễ hiểu và giảm công chuẩn bị. Hạn chế là fixture dùng chung có thể bị sửa hoặc xóa ngoài ý muốn, tạo phụ thuộc giữa các ca. Nếu một ca cần thay đổi dữ liệu, nên tạo bản sao riêng hoặc dùng factory thay vì sửa fixture chung.
+Benefits include clarity and low setup overhead. Drawbacks occur when shared fixtures are unexpectedly altered or deleted, coupling tests together. If a test needs to mutate data, create an isolated copy or use a factory instead of modifying shared fixtures.
 
-### 4.2. Factory và builder
+### 4.2. Factories and Builders
 
-Factory tạo đối tượng hoặc bản ghi theo tham số; builder cho phép mô tả cấu trúc dữ liệu phức tạp bằng các giá trị mặc định có thể ghi đè. Đây là lựa chọn phù hợp khi mỗi ca cần dữ liệu riêng nhưng vẫn muốn tái sử dụng cách tạo.
+Factories create objects or records from parameters; builders describe complex data structures using overridable defaults. They suit cases where each test needs dedicated data while reusing creation logic.
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ```text
 customer = CustomerFactory.create(
@@ -86,50 +86,50 @@ order = OrderFactory.create(
 )
 ```
 
-Factory nên tạo dữ liệu hợp lệ theo quy tắc miền và trả lại định danh để ca có thể truy vết, kiểm tra và dọn dẹp. Tránh factory tự tạo quá nhiều đối tượng ngầm khiến người đọc không biết trạng thái thực tế. Các giá trị quan trọng nên được nêu rõ trong ca kiểm thử.
+Factories should generate domain-valid data and return identifiers so tests can trace, assert, and clean up. Avoid factories that silently spawn too many hidden objects, obscuring actual state from readers. Important values should be stated explicitly in the test case.
 
-### 4.3. Seed data
+### 4.3. Seed Data
 
-Seed data là dữ liệu nền được nạp vào môi trường hoặc database để hỗ trợ kiểm thử. Nó phù hợp với dữ liệu tham chiếu hoặc trạng thái nền ít thay đổi, chẳng hạn danh mục, loại tiền tệ, quyền mặc định và cấu hình sản phẩm.
+Seed data is baseline data loaded into an environment or database to support testing. It fits reference data or slowly changing baseline state such as categories, currencies, default roles, and product settings.
 
-Seed data cần:
+Seed data should:
 
-- Có phiên bản và nguồn gốc rõ ràng.
-- Có thể nạp lặp mà không tạo bản ghi trùng.
-- Không chứa dữ liệu cá nhân hoặc bí mật không được phép.
-- Có thứ tự phụ thuộc hợp lý, ví dụ tạo bản ghi cha trước bản ghi con.
-- Có cơ chế cập nhật và dọn dẹp khi schema hoặc quy tắc thay đổi.
+- Have explicit versioning and provenance.
+- Be idempotently reloadable without creating duplicates.
+- Contain no unauthorized personal data or secrets.
+- Respect dependency ordering, such as creating parent records before child records.
+- Have update and cleanup mechanisms when schemas or rules change.
 
-Seed data dùng chung không nên chứa trạng thái biến động mà nhiều ca cùng ghi. Những dữ liệu như số dư, tồn kho hoặc trạng thái đơn hàng nên được tạo riêng theo từng ca hoặc từng worker.
+Shared seed data should not hold mutable state written concurrently by multiple tests. Balances, inventory counts, or order statuses should be created per test or per worker.
 
-### 4.4. Chuẩn bị qua API hoặc giao diện
+### 4.4. Setup via API or UI
 
-Ca kiểm thử có thể tạo trạng thái bằng cách gọi API hoặc thực hiện luồng người dùng thật. Cách này hữu ích khi cần xác nhận cả quy trình tạo dữ liệu hoặc khi không nên ghi trực tiếp vào database.
+Tests can create state by calling APIs or running real user flows. This helps when verifying the creation workflow itself or when direct database writes are discouraged.
 
-Tuy nhiên, dùng giao diện để chuẩn bị mọi dữ liệu có thể làm setup chậm và khiến ca phụ thuộc vào nhiều bước không liên quan đến mục tiêu chính. Nếu mục tiêu là kiểm tra thanh toán, việc tạo tài khoản và giỏ hàng qua UI có thể làm tăng thời gian cũng như điểm có thể thất bại. Có thể dùng API kiểm thử hoặc factory để chuẩn bị trước, sau đó dành UI cho hành vi cần xác nhận.
+However, using the UI to prepare every piece of data slows setup and couples tests to unrelated steps. If the goal is testing checkout, creating accounts and carts via the UI increases runtime and failure points. Use test APIs or factories to prepare prerequisites, reserving UI steps for the behavior under verification.
 
-API setup dành cho kiểm thử cần được bảo vệ, chỉ bật trong môi trường phù hợp và không tạo đường truy cập quản trị không được kiểm soát ở sản xuất. Nếu có thể, hãy dùng cùng quy tắc nghiệp vụ với đường đi thật hoặc ghi rõ những kiểm tra nào bị bỏ qua khi tạo dữ liệu trực tiếp.
+Test-setup APIs must be protected, enabled only in appropriate environments, and never create uncontrolled administrative paths in production. Whenever possible, follow the same business validation rules as production paths, or clearly document which checks are bypassed during direct data creation.
 
-## 5. Các cơ chế đặt lại trạng thái phổ biến
+## 5. Common State Reset Mechanisms
 
-Không có một kỹ thuật reset phù hợp cho mọi loại hệ thống. Hãy chọn theo phạm vi thay đổi, tính nguyên tử, tốc độ và khả năng khôi phục.
+No single reset technique suits every system. Choose based on mutation scope, atomicity, speed, and recoverability.
 
-| Cơ chế | Cách hoạt động | Phù hợp khi | Giới hạn cần chú ý |
+| Mechanism | How It Works | Best Suited When | Limitations to Watch |
 |---|---|---|---|
-| Transaction rollback | Chạy thao tác trong transaction rồi rollback | Kiểm thử database trong cùng kết nối và không cần commit ra ngoài | Không hoàn tác được tác dụng phụ đã gửi sang dịch vụ hoặc message broker bên ngoài transaction |
-| Xóa dữ liệu theo namespace | Xóa bản ghi có test ID, tenant hoặc schema riêng | Nhiều ca tạo dữ liệu độc lập | Cần bảo đảm bộ lọc xóa chính xác và xử lý quan hệ phụ thuộc |
-| Truncate/recreate database | Xóa bảng hoặc tạo lại database/schema | Môi trường dùng riêng, cần điểm xuất phát sạch | Có thể chậm, nguy hiểm nếu nhầm môi trường; cần xử lý foreign key và sequence |
-| Snapshot/restore | Khôi phục trạng thái đã chụp | Database hoặc máy ảo cần trạng thái nền phức tạp | Tốn lưu trữ/thời gian; snapshot có thể lỗi thời hoặc chứa dữ liệu nhạy cảm |
-| Container/namespace dùng một lần | Tạo môi trường mới cho lần chạy rồi hủy | Kiểm thử tích hợp và CI cần cô lập cao | Khởi động dịch vụ có thể tốn thời gian và tài nguyên |
-| Reset endpoint hoặc admin API | Gọi thao tác có kiểm soát để đưa thành phần về trạng thái chuẩn | Dịch vụ có cơ chế reset được thiết kế riêng cho kiểm thử | Cần xác thực, giới hạn môi trường và khả năng theo dõi tác dụng phụ |
-| Stub/fake reset | Xóa lịch sử request, trạng thái giả và message đã ghi | Kiểm thử phụ thuộc được mô phỏng | Chỉ reset mô hình giả, không chứng minh trạng thái của dịch vụ thật |
-| Thao tác bù trừ | Tạo hành động ngược để hoàn tác tác dụng nghiệp vụ | Hệ thống phân tán không có transaction chung | Bù trừ có thể thất bại hoặc không đảo ngược hoàn toàn tác dụng phụ |
+| Transaction rollback | Runs operations inside a transaction and rolls back | Database tests within one connection without external commits | Cannot undo side effects sent to external services or message brokers outside the transaction |
+| Namespace-scoped deletion | Deletes records matching a test ID, tenant, or schema | Multiple tests create independent data | Requires exact delete filters and foreign-key handling |
+| Truncate/recreate database | Clears tables or rebuilds database/schema | Dedicated environments needing a clean slate | Can be slow, dangerous if aimed at wrong environment; must handle foreign keys and sequences |
+| Snapshot/restore | Restores a captured state | Databases or VMs needing complex baseline data | Storage/time overhead; snapshots can go stale or hold sensitive data |
+| Ephemeral containers/namespaces | Spins up a fresh environment per run and destroys it | Integration tests and CI needing strong isolation | Service startup consumes time and compute resources |
+| Reset endpoint or admin API | Calls a controlled action to restore baseline state | Services designed with dedicated test-reset support | Requires auth, environment guards, and side-effect tracking |
+| Stub/fake reset | Clears request history, configured responses, and recorded messages | Testing simulated dependencies | Resets only the fake model, proving nothing about real service state |
+| Compensating action | Runs a reverse action to undo business effects | Distributed systems lacking shared transactions | Compensation can fail or fail to fully reverse side effects |
 
-### 5.1. Transaction rollback
+### 5.1. Transaction Rollback
 
-Với kiểm thử database, transaction rollback có thể tạo môi trường sạch nhanh chóng. Ca mở transaction, tạo hoặc sửa dữ liệu, thực hiện hành vi cần kiểm tra và rollback ở cuối.
+For database tests, transaction rollback creates a clean slate rapidly. The test opens a transaction, inserts or updates data, executes the target behavior, and rolls back at the end.
 
-Ví dụ SQL minh họa:
+Illustrative SQL example:
 
 ```sql
 BEGIN;
@@ -137,18 +137,18 @@ BEGIN;
 INSERT INTO customers (id, name)
 VALUES ('test-customer-01', 'Test Customer');
 
--- Thực hiện thao tác và truy vấn kết quả cần xác nhận.
+-- Execute operations and query results to verify.
 
 ROLLBACK;
 ```
 
-Kỹ thuật này hiệu quả khi mọi thao tác nằm trong cùng transaction và cùng cơ chế quản lý. Nếu ứng dụng mở kết nối khác, commit nội bộ, gửi message hoặc gọi API ngoài, rollback của kết nối kiểm thử không thể hoàn tác các tác dụng phụ đó. Cần xác nhận cách transaction của ứng dụng tương tác với transaction kiểm thử trước khi dựa vào kỹ thuật này.
+This works well when all operations share the same transaction and transaction manager. If the application opens a separate connection, commits internally, publishes messages, or calls external APIs, the test connection's rollback cannot revert those side effects. Verify how application transactions interact with test transactions before relying on this technique.
 
-### 5.2. Xóa dữ liệu theo định danh kiểm thử
+### 5.2. Deleting Data by Test Identifier
 
-Một cách phổ biến là gắn dữ liệu do ca tạo với một định danh riêng, chẳng hạn `testRunId`, tenant thử nghiệm hoặc tiền tố có quy ước. Teardown chỉ xóa dữ liệu thuộc định danh đó.
+A common pattern tags test-created data with a dedicated identifier, such as `testRunId`, a test tenant, or a naming prefix. Teardown deletes only records matching that identifier.
 
-Ví dụ:
+Example:
 
 ```text
 runId = createUniqueTestRunId()
@@ -161,40 +161,40 @@ finally:
     deleteTestData(testRunId = runId)
 ```
 
-Định danh cần được truyền qua các thành phần tạo dữ liệu liên quan. Nếu message, tệp hoặc bản ghi con không mang dấu vết này, cleanup có thể để sót tài nguyên. Bộ lọc xóa phải kiểm tra phạm vi và không bao giờ dựa vào một điều kiện rộng có thể khớp dữ liệu thật.
+The identifier must propagate across all related data-producing components. If child records, messages, or files lack that marker, cleanup can leave remnants behind. Delete filters must verify scope and never rely on a broad predicate that could match real data.
 
-### 5.3. Snapshot và môi trường dùng một lần
+### 5.3. Snapshots and Ephemeral Environments
 
-Với hệ thống cần nhiều dữ liệu nền hoặc cấu hình phức tạp, snapshot có thể giúp khôi phục nhanh trạng thái đã biết. Môi trường dùng một lần như container, database riêng hoặc namespace riêng còn giúp giới hạn ảnh hưởng giữa các lần chạy.
+For systems needing extensive baseline data or complex configuration, snapshots enable fast restoration to a known state. Ephemeral environments such as containers, dedicated databases, or isolated namespaces also limit cross-run interference.
 
-Mô hình phổ biến:
+Common pattern:
 
-1. Tạo môi trường hoặc namespace từ image/schema đã version hóa.
-2. Nạp seed data và cấu hình chuẩn.
-3. Chạy ca kiểm thử với định danh riêng.
-4. Thu thập log, báo cáo và bằng chứng cần lưu.
-5. Hủy môi trường hoặc khôi phục snapshot.
+1. Provision an environment or namespace from a versioned image/schema.
+2. Load seed data and baseline configuration.
+3. Run tests with unique identifiers.
+4. Collect logs, reports, and evidence to retain.
+5. Destroy the environment or restore the snapshot.
 
-Snapshot chỉ đáng tin khi biết phiên bản ứng dụng, schema, dữ liệu và cấu hình đi kèm. Không dùng snapshot chứa thông tin sản xuất nhạy cảm nếu chưa được xử lý và phê duyệt theo chính sách dữ liệu.
+Snapshots are trustworthy only when the corresponding application version, schema, data, and configuration are known. Never use snapshots containing sensitive production data unless sanitized and approved under data policy.
 
-## 6. Thiết kế thứ tự setup và cleanup
+## 6. Designing Setup and Cleanup Order
 
-Setup thường phải tạo tài nguyên theo thứ tự phụ thuộc; cleanup thường thực hiện theo thứ tự ngược lại. Nếu đơn hàng phụ thuộc khách hàng, cần tạo khách hàng trước đơn hàng và xóa đơn hàng trước khách hàng.
+Setup typically creates resources in dependency order; cleanup typically runs in reverse order. If an order depends on a customer, create the customer before the order and delete the order before the customer.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart TD
-    A[Tạo namespace kiểm thử] --> B[Nạp cấu hình và dữ liệu nền]
-    B --> C[Tạo tài khoản và quyền]
-    C --> D[Tạo dữ liệu nghiệp vụ]
-    D --> E[Thực hiện ca và thu thập bằng chứng]
-    E --> F[Xóa dữ liệu nghiệp vụ]
-    F --> G[Thu hồi session và tài nguyên phụ]
-    G --> H[Hủy namespace hoặc khôi phục trạng thái chuẩn]
+    A[Create test namespace] --> B[Load config and baseline data]
+    B --> C[Create accounts and permissions]
+    C --> D[Create business data]
+    D --> E[Execute test and collect evidence]
+    E --> F[Delete business data]
+    F --> G[Revoke sessions and secondary resources]
+    G --> H[Destroy namespace or restore baseline state]
 ```
 
-Cleanup cần chạy cả khi assertion thất bại hoặc có exception. Có thể dùng cấu trúc bảo đảm thực thi:
+Cleanup must run even if assertions fail or exceptions occur. Use guaranteed execution constructs:
 
 ```text
 resources = []
@@ -211,97 +211,97 @@ finally:
     cleanupInReverseOrder(resources)
 ```
 
-Đây là giả mã; framework thực tế có thể cung cấp fixture scope, teardown hook, `try/finally`, `defer` hoặc lifecycle callback tương ứng. Nếu cleanup có thể thất bại, cần ghi nhận lỗi cleanup riêng và bảo đảm lỗi đó không bị che bởi lỗi assertion ban đầu.
+This is pseudocode; real frameworks provide fixture scopes, teardown hooks, `try/finally`, `defer`, or equivalent lifecycle callbacks. If cleanup can fail, log cleanup errors separately and ensure they do not mask the original assertion failure.
 
-## 7. Bảo đảm reset an toàn và có thể lặp
+## 7. Ensuring Reset Is Safe and Repeatable
 
-Một thao tác reset tốt nên có tính idempotent: gọi nhiều lần vẫn đưa thành phần về cùng trạng thái mong muốn và không tạo thêm tác dụng phụ. Ví dụ, xóa dữ liệu theo `testRunId` có thể được thiết kế để không lỗi nếu bản ghi đã bị xóa.
+A good reset operation should be idempotent: calling it multiple times brings the component to the same desired state without extra side effects. For example, deleting data by `testRunId` can be designed not to fail if records were already removed.
 
-Các quy tắc an toàn:
+Safety rules:
 
-- Chỉ reset môi trường và namespace đã được xác định rõ là dành cho kiểm thử.
-- Xác nhận định danh môi trường trước thao tác phá hủy dữ liệu.
-- Dùng quyền tối thiểu cần thiết cho setup và cleanup.
-- Không dùng lệnh xóa toàn bộ hoặc reset database dùng chung nếu không có cô lập và phê duyệt phù hợp.
-- Ghi log định danh lần chạy, phạm vi tài nguyên và kết quả cleanup.
-- Thiết kế reset có thể chạy lại sau khi lần trước bị gián đoạn.
-- Đặt timeout và cơ chế retry có giới hạn cho thao tác cleanup.
-- Cảnh báo khi còn tài nguyên mồ côi vượt thời hạn cho phép.
+- Reset only environments and namespaces explicitly designated for testing.
+- Verify the environment identifier before destructive operations.
+- Use least-privilege accounts for setup and cleanup.
+- Never run full wipes or shared-database resets without proper isolation and approval.
+- Log the run ID, resource scope, and cleanup outcome.
+- Design resets to be safely re-runnable after a prior interruption.
+- Set timeouts and bounded retries for cleanup actions.
+- Alert when orphaned resources exceed retention limits.
 
-Nếu reset thất bại, không nên âm thầm tiếp tục chạy ca tiếp theo trên trạng thái không rõ. Có thể cách ly namespace, đánh dấu môi trường bị lỗi và tạo môi trường mới. Điều này giữ cho kết quả của lần chạy tiếp theo có ý nghĩa.
+If a reset fails, do not silently run subsequent tests on unknown state. Quarantine the namespace, mark the environment unhealthy, and spin up a fresh one. This keeps future run results meaningful.
 
-## 8. Cô lập trạng thái khi chạy song song
+## 8. Isolating State Under Parallel Execution
 
-Chạy song song giúp giảm thời gian tổng thể nhưng làm tăng nguy cơ tranh chấp dữ liệu và tài nguyên. Nếu nhiều worker cùng sửa một tài khoản, giỏ hàng hoặc hàng đợi, một ca có thể làm thay đổi điều kiện của ca khác.
+Parallel execution shortens total runtime yet increases data and resource contention risks. If multiple workers edit the same account, cart, or queue, one test can alter another test's preconditions.
 
-Các cách cô lập thường dùng:
+Common isolation strategies:
 
-- Tạo database/schema riêng cho mỗi worker hoặc nhóm ca.
-- Gắn `testRunId` duy nhất vào mọi bản ghi và tài nguyên có thể truy vết.
-- Dùng tenant, bucket, thư mục hoặc queue riêng.
-- Tạo tài khoản riêng cho từng worker khi quyền và trạng thái session có thể thay đổi.
-- Không dùng chung cổng mạng hoặc tên tài nguyên tĩnh nếu tiến trình chạy song song.
-- Khóa tài nguyên dùng chung khi không thể tạo bản sao, đồng thời giới hạn thời gian giữ khóa.
-- Thu dọn tài nguyên sau khi worker hoàn thành hoặc hết thời hạn.
+- Provision a separate database/schema per worker or test group.
+- Attach a unique `testRunId` to all traceable records and resources.
+- Use dedicated tenants, buckets, directories, or queues.
+- Create dedicated accounts per worker when permissions and session state change.
+- Never share static network ports or static resource names across parallel processes.
+- Lock shared resources when duplication is impossible, and cap lock duration.
+- Reclaim resources once a worker completes or times out.
 
-Ví dụ, hai ca cùng kiểm tra thanh toán không nên cùng sử dụng một đơn hàng thử. Mỗi ca cần đơn hàng và idempotency key riêng, sau đó kiểm tra mã giao dịch tương ứng. Nếu buộc phải dùng tài khoản chung, nhóm cần bảo đảm các thao tác không tranh chấp và có quy tắc tuần tự hóa rõ.
+For example, two payment tests must not share the same test order. Each needs its own order and idempotency key, then verifies its corresponding transaction ID. If a shared account is unavoidable, ensure operations do not contend and follow explicit serialization rules.
 
-Không nên dùng thứ tự chạy để che vấn đề cô lập. Một bộ kiểm thử chỉ đạt khi chạy tuần tự nhưng thất bại khi chạy song song có thể đang có phụ thuộc trạng thái hoặc race condition cần xử lý.
+Never use execution order to mask isolation bugs. A suite that passes sequentially yet fails in parallel likely has hidden state dependencies or race conditions to fix.
 
-## 9. Xử lý hệ thống phân tán và tác dụng phụ bên ngoài
+## 9. Handling Distributed Systems and External Side Effects
 
-Trong hệ thống phân tán, một hành động có thể tạo tác dụng phụ ở nhiều nơi: ghi database, phát event, gửi email, gọi thanh toán và cập nhật cache. Một transaction cục bộ không thể rollback tất cả các hệ thống này.
+In distributed systems, one action can trigger side effects in multiple places: database writes, emitted events, emails, payment calls, and cache updates. A local transaction cannot roll back all of these systems.
 
-Có thể dùng các chiến lược:
+Strategies include:
 
-### 9.1. Stub, fake và sandbox
+### 9.1. Stubs, Fakes, and Sandboxes
 
-Thay phụ thuộc bên ngoài bằng stub/fake khi mục tiêu là kiểm tra logic của thành phần hiện tại. Ví dụ, fake email ghi thông điệp vào bộ nhớ thay vì gửi thư thật. Với giao dịch thanh toán, dùng sandbox của nhà cung cấp để tạo giao dịch thử theo quy tắc được hỗ trợ.
+Replace external dependencies with stubs/fakes when testing the current component's logic. For example, a fake mailer records messages in memory instead of sending real emails. For payment transactions, use the provider's sandbox per supported rules.
 
-Stub/fake cần được reset giữa các ca: xóa lịch sử request, trạng thái phản hồi đã cấu hình và message đã ghi. Cần có kiểm thử tích hợp riêng với phụ thuộc thật để xác nhận ranh giới giao tiếp.
+Reset stubs/fakes between tests: clear request histories, configured response states, and recorded messages. Maintain separate integration tests against real dependencies to confirm communication boundaries.
 
-### 9.2. Outbox, queue và event
+### 9.2. Outbox, Queues, and Events
 
-Với message queue, cần biết message nào thuộc lần chạy nào. Có thể dùng topic hoặc queue riêng, correlation ID, test run ID và consumer group riêng. Sau ca, kiểm tra message đã được xử lý hoặc cách ly queue của lần chạy.
+With message queues, distinguish which messages belong to which run. Use dedicated topics or queues, correlation IDs, test run IDs, and separate consumer groups. Afterward, verify messages were processed or isolate the run's queue.
 
-Không nên xóa toàn bộ queue dùng chung để làm sạch một ca. Việc đó có thể xóa message của nhóm khác hoặc tác vụ nền. Nếu không thể tạo queue riêng, cần cơ chế lọc và phối hợp rõ ràng.
+Never purge an entire shared queue to clean up one test. That can wipe messages belonging to other teams or background tasks. If dedicated queues are impossible, enforce clear filtering and coordination.
 
-### 9.3. Thao tác bù trừ
+### 9.3. Compensating Actions
 
-Một số tác dụng phụ không thể xóa trực tiếp, chẳng hạn giao dịch sandbox đã ghi nhận hoặc yêu cầu đã gửi đến dịch vụ bên ngoài. Có thể cần thao tác bù trừ như hủy giao dịch thử, hoàn tác đặt chỗ hoặc vô hiệu hóa tài nguyên.
+Some side effects cannot be deleted directly, such as recorded sandbox transactions or requests sent to external services. Compensating actions—voiding test transactions, releasing reservations, or deactivating resources—may be needed.
 
-Thao tác bù trừ không phải lúc nào cũng đảo ngược hoàn toàn hành động ban đầu. Cần ghi nhận trạng thái, mã tham chiếu và kết quả bù trừ; nếu bù trừ thất bại, đánh dấu tài nguyên cần xử lý và không coi cleanup đã hoàn tất.
+Compensation does not always perfectly reverse the original action. Record status, reference IDs, and compensation outcomes; if compensation fails, flag the resource for follow-up rather than treating cleanup as complete.
 
-## 10. Kiểm soát thời gian, số ngẫu nhiên và cấu hình
+## 10. Controlling Time, Randomness, and Configuration
 
-Thời gian và tính ngẫu nhiên là các nguồn trạng thái dễ bị bỏ quên. Một ca kiểm tra hạn sử dụng có thể đạt hôm nay nhưng thất bại ngày mai nếu dùng đồng hồ thực. Một ca tạo mã ngẫu nhiên có thể khó tái hiện nếu không lưu seed.
+Time and randomness are easily overlooked sources of state. An expiration test can pass today and fail tomorrow if it uses the real clock. A random code test can be hard to reproduce without saving seeds.
 
-Các kỹ thuật hữu ích:
+Useful techniques:
 
-- Dùng clock abstraction hoặc đồng hồ giả để đặt thời điểm kiểm thử.
-- Cố định timezone và locale khi kiểm tra định dạng ngày, tiền tệ và số.
-- Dùng seed xác định cho bộ sinh dữ liệu ngẫu nhiên nếu mục tiêu là kiểm tra logic có thể tái hiện.
-- Lưu seed và đầu vào khi một lần chạy ngẫu nhiên phát hiện lỗi.
-- Reset feature flag và cấu hình về giá trị đã định nghĩa trước mỗi ca.
-- Dùng cấu hình riêng theo môi trường và xác minh cấu hình thực tế khi bắt đầu chạy.
+- Use a clock abstraction or fake clock to set test timestamps.
+- Fix time zone and locale when testing date, currency, and number formatting.
+- Use deterministic seeds for random data generators when reproducible logic checks are desired.
+- Record the seed and inputs whenever a randomized run exposes a failure.
+- Reset feature flags and configuration to defined values before each test.
+- Use environment-specific configuration and verify active values at run start.
 
-Nếu mục tiêu của ca là kiểm tra hành vi ngẫu nhiên hoặc phân phối thống kê, không nên cố định seed cho mọi lần chạy. Có thể dùng seed cố định cho hồi quy tái hiện và một nhóm chạy seed thay đổi theo lịch để khám phá thêm trường hợp.
+If a test aims to evaluate random behavior or statistical distributions, do not lock a single seed across every run. Use a fixed seed for reproducible regression and a scheduled varying-seed suite to explore broader cases.
 
-## 11. Setup và reset theo vòng đời của framework
+## 11. Framework Lifecycle Scope for Setup and Reset
 
-Hầu hết framework kiểm thử cung cấp cơ chế setup/teardown theo phạm vi (scope). Phạm vi càng rộng thì chi phí chuẩn bị được chia sẻ cho nhiều ca càng lớn, nhưng nguy cơ trạng thái dùng chung cũng tăng.
+Most test frameworks offer scoped setup/teardown hooks. Broader scopes amortize setup cost across more tests, yet increase shared-state risks.
 
-| Phạm vi | Thời điểm chuẩn bị và dọn dẹp | Phù hợp khi | Rủi ro |
+| Scope | When Prepared and Cleaned Up | Suitable When | Risks |
 |---|---|---|---|
-| Mỗi assertion hoặc bước | Tạo trạng thái rất nhỏ quanh một phép kiểm tra | Hiếm dùng, chỉ cho helper đặc biệt | Quá nhiều setup làm ca chậm và khó hiểu |
-| Mỗi test case | Trước và sau từng ca | Cần độc lập và dữ liệu thay đổi | Có thể tốn thời gian tạo dữ liệu lặp |
-| Mỗi test class/suite | Một lần cho nhóm ca liên quan | Dữ liệu nền bất biến, chỉ đọc | Ca trong suite có thể phụ thuộc lẫn nhau nếu sửa dữ liệu chung |
-| Mỗi worker/process | Một lần cho worker | Database hoặc service riêng theo worker | Tài nguyên lớn và cần cleanup khi worker bị dừng đột ngột |
-| Mỗi test run | Một lần cho toàn bộ lần chạy | Khởi động container hoặc dịch vụ nền dùng chung, ít thay đổi | Trạng thái dùng chung có thể rò rỉ giữa các ca |
+| Per assertion or step | Minimal state around a single check | Rarely used, specialized helpers only | Excessive setup slows tests and harms readability |
+| Per test case | Before and after each test | Independence and mutable data needed | Repeated data creation can add overhead |
+| Per test class/suite | Once per related test group | Immutable, read-only baseline data | Tests in the suite couple if they mutate shared data |
+| Per worker/process | Once per worker | Dedicated database or service per worker | Heavy resources; requires cleanup if worker crashes |
+| Per test run | Once for the full run | Starting shared containers or rarely mutated baseline services | Shared state can leak across tests |
 
-Chọn scope nhỏ nhất đáp ứng tốc độ và nhu cầu sử dụng chung. Dữ liệu có thể thay đổi nên tạo theo từng ca; dữ liệu tham chiếu bất biến có thể dùng chung nếu được bảo vệ chỉ đọc. Nếu suite cần chia sẻ một trạng thái đã tạo, hãy ghi rõ thứ tự và không chạy song song những ca phụ thuộc vào trạng thái đó.
+Choose the smallest scope meeting speed and sharing needs. Mutable data should be created per test; immutable reference data can be shared if protected read-only. If a suite must share constructed state, declare ordering explicitly and do not run dependent tests in parallel.
 
-Ví dụ giả mã theo fixture:
+Fixture pseudocode example:
 
 ```python
 @fixture
@@ -314,118 +314,118 @@ def order_for_test():
         delete_test_data(run_id)
 ```
 
-Tên decorator và cú pháp có thể khác theo framework; nguyên tắc là fixture cung cấp dữ liệu và luôn chạy cleanup sau khi ca hoàn tất hoặc thất bại.
+Decorator names and syntax vary by framework; the principle is that the fixture supplies data and always executes cleanup after the test passes or fails.
 
-## 12. Kiểm tra chính cơ chế setup/reset
+## 12. Testing the Setup and Reset Mechanisms Themselves
 
-Setup và reset cũng có thể có lỗi. Nếu cơ chế tạo dữ liệu tạo sai quyền, seed thiếu bản ghi hoặc reset xóa nhầm dữ liệu, các ca phía sau có thể cho kết quả sai mà khó nhận ra.
+Setup and reset code can also contain bugs. If data creation assigns wrong permissions, seed scripts omit rows, or resets delete the wrong data, downstream tests can produce misleading results.
 
-Nên kiểm tra cơ chế này bằng các xác nhận sau:
+Verify these mechanisms with checks confirming:
 
-- Setup tạo đúng số lượng và trạng thái dữ liệu cần thiết.
-- Các quan hệ và ràng buộc dữ liệu hợp lệ.
-- Người dùng thử có đúng vai trò và quyền cần kiểm tra.
-- Reset đưa thành phần về trạng thái chuẩn đã mô tả.
-- Chạy reset hai lần vẫn an toàn và cho kết quả như nhau.
-- Cleanup hoạt động khi assertion thất bại hoặc tiến trình bị gián đoạn ở các điểm đã dự kiến.
-- Tài nguyên do ca tạo được truy vết và không còn sau thời hạn cleanup.
-- Reset không ảnh hưởng đến namespace, dữ liệu hoặc queue của worker khác.
+- Setup creates the exact count and state of required data.
+- Data relationships and constraints are valid.
+- Test users receive the exact roles and permissions needed.
+- Reset restores the component to its documented baseline state.
+- Running reset twice is safe and yields the same outcome.
+- Cleanup runs when assertions fail or execution aborts at expected points.
+- Test-created resources are traceable and gone after the cleanup deadline.
+- Reset does not affect other workers' namespaces, data, or queues.
 
-Có thể có một bộ kiểm tra riêng cho công cụ seed, factory, fixture và reset script. Khi các cơ chế này thay đổi, cần chạy kiểm tra của chúng trước khi dựa vào để chuẩn bị bộ kiểm thử lớn.
+Consider maintaining a dedicated check suite for seed scripts, factories, fixtures, and reset scripts. Whenever these utilities change, verify them before relying on them for large suites.
 
-## 13. Ví dụ xuyên suốt: kiểm thử luồng đặt hàng và thanh toán
+## 13. End-to-End Example: Testing an Order and Payment Flow
 
-Giả sử một ca cần xác nhận khách hàng có thể thanh toán một đơn hàng và hệ thống chỉ ghi nhận một giao dịch. Trạng thái liên quan gồm tài khoản, giỏ hàng, tồn kho, đơn hàng, giao dịch sandbox, message xác nhận và cache.
+Suppose a test must verify a customer can pay for an order and the system records only one transaction. Involved state includes account, cart, inventory, order, sandbox transaction, confirmation message, and cache.
 
-Một cách tổ chức:
+One way to organize this:
 
-1. Tạo `testRunId` duy nhất và namespace dữ liệu riêng.
-2. Tạo khách hàng thử có quyền phù hợp và sản phẩm có tồn kho xác định.
-3. Tạo giỏ hàng và đơn hàng ở trạng thái chờ thanh toán bằng factory hoặc API kiểm thử.
-4. Reset fake email và stub event để bắt đầu với lịch sử rỗng.
-5. Gửi yêu cầu thanh toán qua sandbox bằng idempotency key riêng.
-6. Kiểm tra giao dịch được ghi nhận một lần, đơn hàng chuyển trạng thái đúng và message xác nhận có correlation ID tương ứng.
-7. Lưu log, mã đơn, mã giao dịch và kết quả kiểm tra.
-8. Trong teardown, hủy giao dịch sandbox nếu quy trình yêu cầu, xóa message hoặc namespace riêng, xóa tệp và thu hồi session.
-9. Xác nhận cleanup hoàn tất; nếu có tác dụng phụ không thể xóa, ghi lại trạng thái và người xử lý.
+1. Generate a unique `testRunId` and isolated data namespace.
+2. Create a test customer with appropriate permissions and a product with deterministic inventory.
+3. Create a cart and an order awaiting payment via factories or test APIs.
+4. Reset the fake mailer and event stub to start with empty history.
+5. Submit payment to the sandbox using a dedicated idempotency key.
+6. Verify the transaction was recorded once, the order moved to the right status, and the confirmation message carries the matching correlation ID.
+7. Archive logs, order ID, transaction ID, and test results.
+8. In teardown, void the sandbox transaction if required by policy, delete run-scoped messages or namespaces, delete files, and revoke sessions.
+9. Confirm cleanup succeeded; if an unremovable side effect remains, record its state and owner.
 
-Với kiểm thử timeout hoặc gửi lại request, ca cần tạo điều kiện mạng hoặc phản hồi giả có kiểm soát. Không nên dùng một giao dịch sandbox dùng chung cho nhiều ca vì thao tác retry của ca này có thể làm thay đổi kết quả của ca khác.
+For timeout or retry tests, create controlled network conditions or fake responses. Never share one sandbox transaction across multiple tests because one test's retry alters another test's outcome.
 
-Một số trạng thái nền như danh mục sản phẩm hoặc cấu hình thuế có thể dùng chung dưới dạng chỉ đọc. Tồn kho, đơn hàng và giao dịch cần riêng theo ca vì chúng bị thay đổi trong quá trình kiểm thử.
+Baseline data such as product catalogs or tax rules can be shared read-only. Inventory, orders, and transactions must stay isolated per test because they mutate during execution.
 
-## 14. Chẩn đoán khi setup hoặc reset thất bại
+## 14. Diagnosing Setup or Reset Failures
 
-Khi setup thất bại, không nên chạy tiếp assertion như thể điều kiện ban đầu đã đúng. Khi cleanup thất bại, không nên coi môi trường đã sạch.
+When setup fails, do not proceed to run assertions as if preconditions held. When cleanup fails, do not assume the environment is clean.
 
-Thông tin cần ghi nhận:
+Record:
 
-- ID lần chạy và ID ca kiểm thử.
-- Bước setup/reset thất bại và thao tác đang thực hiện.
-- Môi trường, build, namespace và cấu hình liên quan.
-- Định danh tài nguyên được tạo hoặc cần dọn dẹp.
-- Lỗi trả về, log và thời điểm xảy ra.
-- Trạng thái cuối đã xác minh được và tài nguyên còn tồn tại.
-- Người hoặc quy trình chịu trách nhiệm xử lý tiếp.
+- Run ID and test case ID.
+- Failing setup/reset step and operation being executed.
+- Environment, build, namespace, and relevant configuration.
+- Identifiers of resources created or pending cleanup.
+- Returned error, logs, and timestamps.
+- Verified final state and remaining resources.
+- Owner or workflow responsible for follow-up.
 
-Phân loại kết quả:
+Outcome classification:
 
-- **Setup thất bại:** Ca chưa được thực hiện hợp lệ; đánh dấu bị chặn hoặc lỗi hạ tầng theo quy ước.
-- **Assertion thất bại, cleanup đạt:** Có bằng chứng về lỗi kiểm thử và môi trường đã được dọn dẹp.
-- **Assertion đạt, cleanup thất bại:** Hành vi được kiểm tra có thể đạt nhưng lần chạy chưa hoàn tất an toàn; cần xử lý tài nguyên còn sót.
-- **Cả assertion và cleanup thất bại:** Lưu riêng cả hai lỗi để không làm mất nguyên nhân ban đầu.
+- **Setup failed:** The test could not execute validly; mark blocked or infrastructure error per convention.
+- **Assertion failed, cleanup passed:** Valid evidence of a test failure and the environment is clean.
+- **Assertion passed, cleanup failed:** Target behavior may have passed, yet the run did not finish safely; address leftover resources.
+- **Both assertion and cleanup failed:** Preserve both errors separately so the original cause is not lost.
 
-Không nên để lỗi cleanup ghi đè stack trace hoặc bằng chứng của lỗi sản phẩm. Hãy lưu cả hai kết quả và liên kết chúng bằng ID lần chạy.
+Never let cleanup errors overwrite stack traces or evidence of product bugs. Store both outcomes and link them via the run ID.
 
-## 15. Bảo vệ dữ liệu và tránh reset nhầm môi trường
+## 15. Protecting Data and Preventing Accidental Environment Resets
 
-Reset có thể là thao tác phá hủy dữ liệu, vì vậy cần có ranh giới an toàn rõ ràng. Một script xóa dữ liệu dùng cho kiểm thử không được phép vô tình chạy trên môi trường sản xuất hoặc database dùng chung.
+Resets can be destructive, requiring clear safety boundaries. A test data deletion script must never accidentally execute against production or a shared database.
 
-Các biện pháp cần cân nhắc:
+Measures to consider:
 
-- Chỉ bật cơ chế reset ở môi trường được xác định là kiểm thử.
-- Xác minh tên môi trường, database, schema hoặc namespace trước khi xóa.
-- Dùng tài khoản có quyền tối thiểu và không dùng credential sản xuất.
-- Ưu tiên xóa theo định danh lần chạy thay vì xóa toàn bộ.
-- Có giới hạn số bản ghi hoặc phạm vi tài nguyên được phép xóa.
-- Ghi log thao tác reset và kết quả, nhưng không ghi bí mật hoặc dữ liệu nhạy cảm.
-- Dùng dữ liệu tổng hợp hoặc đã ẩn danh; kiểm soát quyền truy cập vào snapshot và fixture.
-- Với thao tác không thể hoàn tác, yêu cầu cơ chế phê duyệt phù hợp với quy trình tổ chức.
+- Enable reset mechanisms only in environments explicitly identified as test environments.
+- Verify environment name, database, schema, or namespace before deleting.
+- Use least-privilege accounts and never use production credentials.
+- Prefer run-scoped deletion over full wipes.
+- Cap the maximum record count or resource scope permitted for deletion.
+- Log reset operations and outcomes without logging secrets or sensitive data.
+- Use synthetic or anonymized data; control access to snapshots and fixtures.
+- For irreversible operations, require approvals matching organizational policy.
 
-Nếu môi trường không thể được xác minh chắc chắn là môi trường thử nghiệm, không chạy thao tác reset. Hãy dừng và xác minh cấu hình trước khi tiếp tục.
+If an environment cannot be verified with certainty as a test environment, abort the reset. Stop and verify configuration before proceeding.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Pitfalls
 
-- **Dựa vào dữ liệu còn sót:** Ca chỉ đạt khi một ca khác đã chạy trước và tạo dữ liệu cần thiết.
-- **Chỉ dọn database:** Cache, queue, tệp, session và dịch vụ ngoài vẫn giữ trạng thái cũ.
-- **Chia sẻ dữ liệu có thể thay đổi:** Các ca chạy song song ghi đè trạng thái của nhau.
-- **Chỉ cleanup khi ca đạt:** Assertion thất bại để lại tài nguyên và làm nhiễu lần chạy sau.
-- **Dùng transaction rollback cho mọi thứ:** Tác dụng phụ ngoài transaction không được hoàn tác.
-- **Dùng fixture chung có thể ghi:** Một ca thay đổi dữ liệu khiến các ca khác phụ thuộc thứ tự.
-- **Reset bằng lệnh xóa rộng:** Có thể xóa nhầm dữ liệu của nhóm khác hoặc môi trường không phù hợp.
-- **Không kiểm tra cleanup:** Nhóm giả định tài nguyên đã được xóa dù thao tác thất bại.
-- **Retry setup không idempotent:** Có thể tạo thêm tài khoản, đơn hàng hoặc message trùng.
-- **Không lưu định danh và log:** Khó biết tài nguyên nào thuộc lần chạy gây lỗi.
-- **Để trạng thái cấu hình trôi dạt:** Feature flag, timezone hoặc seed thay đổi mà không được ghi nhận.
-- **Không xử lý tài nguyên mồ côi:** Container, queue, tệp và dữ liệu thử tích lũy làm môi trường chậm và khó dự đoán.
+- **Relying on leftover data:** A test passes only when another test ran beforehand and created needed data.
+- **Cleaning only the database:** Caches, queues, files, sessions, and external services retain stale state.
+- **Sharing mutable data:** Parallel tests overwrite each other's state.
+- **Cleaning up only on pass:** Assertion failures leave orphaned resources that pollute later runs.
+- **Using transaction rollback for everything:** Side effects outside the transaction are not reverted.
+- **Using writable shared fixtures:** One test mutating data makes other tests order-dependent.
+- **Resetting with broad delete commands:** Risks wiping other teams' data or wrong environments.
+- **Not verifying cleanup:** Teams assume resources were deleted even when cleanup failed.
+- **Non-idempotent setup retries:** Can spawn duplicate accounts, orders, or messages.
+- **Failing to store identifiers and logs:** Hard to tell which resources belong to a failing run.
+- **Letting configuration state drift:** Feature flags, time zones, or seeds change unrecorded.
+- **Ignoring orphaned resources:** Accumulated containers, queues, files, and test data slow environments and cause unpredictability.
 
-## 17. Checklist thiết kế setup và reset
+## 17. Setup and Reset Design Checklist
 
-Trước khi đưa cơ chế chuẩn bị và đặt lại trạng thái vào bộ kiểm thử, nhóm có thể dùng checklist sau:
+Before adopting a state setup and reset mechanism into a test suite, teams can use this checklist:
 
-- [ ] Đã liệt kê dữ liệu, cache, queue, tệp, session, cấu hình và phụ thuộc có ảnh hưởng đến ca.
-- [ ] Trạng thái ban đầu và kết quả cần xác minh được mô tả rõ.
-- [ ] Cơ chế setup phù hợp với mục tiêu và cấp độ kiểm thử.
-- [ ] Dữ liệu thay đổi được tạo riêng hoặc có cơ chế cô lập.
-- [ ] Fixture/seed dùng chung được bảo vệ và có phiên bản.
-- [ ] Cleanup được bảo đảm chạy khi ca đạt, thất bại hoặc phát sinh exception.
-- [ ] Reset có thể chạy lặp an toàn và có phạm vi xác định.
-- [ ] Thứ tự tạo và xóa tài nguyên tuân theo quan hệ phụ thuộc.
-- [ ] Tác dụng phụ bên ngoài được mô phỏng, cách ly hoặc bù trừ có kiểm soát.
-- [ ] Chạy song song không gây tranh chấp dữ liệu hoặc tài nguyên.
-- [ ] Thời gian, seed ngẫu nhiên và cấu hình được kiểm soát hoặc ghi nhận.
-- [ ] Setup/reset có log và thông báo lỗi đủ để chẩn đoán.
-- [ ] Môi trường và quyền reset được xác minh để tránh tác động dữ liệu thật.
-- [ ] Có cơ chế phát hiện và xử lý tài nguyên mồ côi.
-- [ ] Báo cáo phân biệt setup thất bại, assertion thất bại và cleanup thất bại.
+- [ ] Data, caches, queues, files, sessions, configuration, and dependencies affecting the test are listed.
+- [ ] Initial state and outcomes to verify are clearly defined.
+- [ ] Setup mechanism matches the test's objective and level.
+- [ ] Mutable data is created per test or isolated.
+- [ ] Shared fixtures/seed data are protected and versioned.
+- [ ] Cleanup is guaranteed to run on pass, failure, or exception.
+- [ ] Reset is safely repeatable and strictly scoped.
+- [ ] Resource creation and deletion order respects dependencies.
+- [ ] External side effects are simulated, isolated, or compensated under control.
+- [ ] Parallel execution causes no data or resource contention.
+- [ ] Time, random seeds, and configuration are controlled or recorded.
+- [ ] Setup/reset emits logs and error messages sufficient for diagnosis.
+- [ ] Reset target environment and permissions are verified to protect real data.
+- [ ] Mechanisms exist to detect and reclaim orphaned resources.
+- [ ] Reports distinguish setup failures, assertion failures, and cleanup failures.
 
-Một cơ chế chuẩn bị và đặt lại trạng thái tốt giúp mỗi ca bắt đầu từ điều kiện có thể giải thích, chạy độc lập và kết thúc mà không làm nhiễu lần kiểm thử tiếp theo. Khi dữ liệu, phụ thuộc và tài nguyên được quản lý theo vòng đời rõ ràng, nhóm có thể tái hiện lỗi, chạy song song an toàn và tin cậy hơn vào bằng chứng kiểm thử.
+A solid state setup and reset mechanism ensures every test starts from explainable conditions, runs independently, and concludes without interfering with subsequent runs. When data, dependencies, and resources follow explicit lifecycles, teams can reproduce failures, run safely in parallel, and place greater trust in test evidence.

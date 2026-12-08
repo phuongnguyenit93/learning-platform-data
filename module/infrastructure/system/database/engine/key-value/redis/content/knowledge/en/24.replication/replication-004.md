@@ -1,88 +1,88 @@
-# Nhân bản bất đồng bộ và cửa sổ có thể mất dữ liệu trong Redis
+# Asynchronous Replication and the Data-Loss Window in Redis
 
-> **Chương:** Nhân bản  
-> **Dịch vụ:** `DATABASE_ENGINE_KEY_VALUE_REDIS`  
-> **Phạm vi:** Redis primary–replica replication bất đồng bộ; thời điểm xác nhận ghi và truyền dữ liệu; replication ID/offset/backlog/PSYNC; mất dữ liệu khi failover; `WAIT`, `WAITAOF`, `min-replicas-to-write`; replica đọc dữ liệu cũ; persistence, Redis Sentinel/Cluster, Java Jedis, monitoring, ứng phó sự cố và thực hành an toàn.
+> **Chapter:** Replication  
+> **Service:** `DATABASE_ENGINE_KEY_VALUE_REDIS`  
+> **Scope:** Asynchronous Redis primary–replica replication; write acknowledgement vs. data propagation timing; replication ID/offset/backlog/PSYNC; data loss during failover; `WAIT`, `WAITAOF`, `min-replicas-to-write`; stale replica reads; persistence, Redis Sentinel/Cluster, Java Jedis, monitoring, incident response, and safe hands-on practice.
 
-Redis được dùng rộng rãi để phục vụ cache, session, counter, queue, dữ liệu String/Hash/Set/Sorted Set/Streams và nhiều cấu trúc chuyên biệt với độ trễ thấp. Khi một Redis primary dừng hoạt động, hệ thống thường trông đợi một **replica** thay thế để dịch vụ tiếp tục hoạt động. Nhưng có thêm replica **không đồng nghĩa** mọi lệnh `SET` đã trả `OK` trên primary chắc chắn được giữ lại sau khi chuyển vai trò.
+Redis is widely used to serve caches, sessions, counters, queues, String/Hash/Set/Sorted Set/Streams data, and many specialized low-latency structures. When a Redis primary stops operating, systems usually expect a **replica** to take over so the service continues running. However, having replicas **does not mean** every `SET` that returned `OK` on the primary is guaranteed to survive a role switchover.
 
-Nguyên nhân cốt lõi: Redis replication mặc định là **bất đồng bộ**. Primary thực thi ghi và có thể xác nhận ngay với client; các bản sao nhận, áp dụng và xác nhận luồng replication **sau đó**. Khoảng thời gian giữa hai mốc tạo ra **cửa sổ có thể mất dữ liệu** (*data-loss window*). Nếu primary chết trước khi replica được chọn đã nhận write mới, failover có thể tạo một primary mới với trạng thái **cũ hơn** trạng thái mà client từng được báo là thành công.
+The root cause: Redis replication is **asynchronous** by default. The primary executes writes and can acknowledge the client immediately; replicas receive, apply, and acknowledge the replication stream **afterward**. The interval between those two points creates a **data-loss window**. If the primary dies before the promoted replica has received a recent write, failover can produce a new primary with a state **older** than what was reported as successful to the client.
 
 ```text
-Thời điểm                 Primary P                    Replica R
+Time                      Primary P                    Replica R
 ---------                 ---------                    ---------
 t0                        counter = 10                 counter = 10
-t1  client gửi INCR       counter = 11
-t2  P trả "11" cho client  write đã được ACK
-t3                        đang truyền replication      vẫn counter = 10
-t4  P gặp sự cố           không sẵn sàng               vẫn counter = 10
-t5  R được promote        -                            thành primary, counter = 10
+t1  client sends INCR     counter = 11
+t2  P returns "11"        write has been ACKed
+t3                        replicating in transit       still counter = 10
+t4  P fails               unavailable                  still counter = 10
+t5  R is promoted         -                            becomes primary, counter = 10
 
-Client từng nhận "11", nhưng sau failover có thể chỉ thấy "10".
+Client previously received "11", yet after failover may see only "10".
 ```
 
-Đó là **một lịch xảy ra lỗi có thể có**, không phải kết quả của mọi lần failover. Bài học này tập trung giải thích **khi nào** rủi ro xuất hiện, **vì sao** replication offset/lag chưa đủ chứng minh dữ liệu đã bền vững, và **các biện pháp giảm rủi ro** mà không đưa ra lời hứa “zero data loss” thiếu căn cứ.
+This is **one possible failure interleaving**, not the outcome of every failover. This lesson focuses on explaining **when** the risk arises, **why** replication offset/lag alone cannot prove data is durable, and **risk-reduction measures** without making unfounded "zero data loss" promises.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích Redis primary–replica replication mặc định bất đồng bộ.
-2. Phân biệt **primary đã ACK**, **replica đã nhận/áp dụng**, và **đã fsync vào AOF**.
-3. Mô tả cửa sổ mất dữ liệu khi primary crash, network partition hoặc failover.
-4. Hiểu replication ID, offset và replication backlog; phân biệt `PSYNC` với full resynchronization.
-5. Phân tích vì sao replica có thể trả giá trị cũ cho truy vấn đọc và khi nào đọc từ primary là cần thiết.
-6. Giải thích giới hạn an toàn dữ liệu của Redis Sentinel và Redis Cluster.
-7. Dùng `INFO replication`/`ROLE` để theo dõi liên kết, offset và tình trạng replica.
-8. Sử dụng `WAIT` để đợi ACK từ replica và hiểu tại sao `WAIT` **không tạo strong consistency**.
-9. Sử dụng `WAITAOF` (Redis 7.2+) khi cần xác nhận fsync AOF với điều kiện cấu hình phù hợp.
-10. Hiểu `min-replicas-to-write`/`min-replicas-max-lag` và lỗi `NOREPLICAS`.
-11. Thiết kế persistence, idempotency và nguồn dữ liệu có thẩm quyền khi write không được phép mất.
-12. Tích hợp Java Jedis, quản lý cùng connection cho `SET` và `WAIT`, timeout và kết quả không rõ.
-13. Đề xuất monitoring và runbook cho sự cố replication lag, full sync hoặc failover.
-14. Thực hành bằng một cụm primary/replica thử nghiệm mà **không làm gián đoạn production**.
+1. Explain default asynchronous Redis primary–replica replication.
+2. Distinguish **primary ACKed**, **replica received/applied**, and **fsynced to AOF**.
+3. Describe the data-loss window during primary crashes, network partitions, or failovers.
+4. Understand replication ID, offset, and replication backlog; distinguish `PSYNC` from full resynchronization.
+5. Analyze why replicas can return stale values on reads and when reading from the primary is required.
+6. Explain the data-safety limits of Redis Sentinel and Redis Cluster.
+7. Use `INFO replication`/`ROLE` to monitor links, offsets, and replica status.
+8. Use `WAIT` to wait for replica ACKs and understand why `WAIT` **does not create strong consistency**.
+9. Use `WAITAOF` (Redis 7.2+) when AOF fsync confirmation is needed under proper configuration prerequisites.
+10. Understand `min-replicas-to-write`/`min-replicas-max-lag` and `NOREPLICAS` errors.
+11. Design persistence, idempotency, and an authoritative data source when writes must not be lost.
+12. Integrate Java Jedis, manage shared connections for `SET` and `WAIT`, timeouts, and unknown outcomes.
+13. Propose monitoring and runbooks for replication lag, full sync, or failover incidents.
+14. Practice safely on a test primary/replica setup **without disrupting production**.
 
-## 2. Mô hình primary–replica và điều gì được sao chép?
+## 2. Primary–Replica Model and What Gets Replicated?
 
-Trong Redis replication cơ bản:
+In basic Redis replication:
 
-- **Primary (master)** nhận các thao tác ghi của ứng dụng.
-- **Replica (secondary/follower)** nhận luồng dữ liệu thay đổi từ primary để duy trì bản sao.
-- Primary có thể có **nhiều replica**.
-- Replica có thể phục vụ truy vấn đọc nếu cấu hình và yêu cầu độ mới dữ liệu cho phép.
-- Sentinel và Redis Cluster cung cấp các lớp bổ sung để phát hiện sự cố/chuyển vai trò, nhưng không biến dữ liệu thành một log đồng bộ theo quorum commit.
+- **Primary (master)** accepts application write operations.
+- **Replica (secondary/follower)** receives the stream of data changes from the primary to maintain a copy.
+- A primary can have **multiple replicas**.
+- Replicas can serve read queries if configuration and data-freshness requirements permit.
+- Sentinel and Redis Cluster provide additional layers for failure detection and role switchover, but do not turn data into a quorum-committed synchronous log.
 
 ```mermaid
 flowchart LR
     C[Java API Client] -->|SET, INCR, XADD| P[(Redis Primary)]
-    P -->|Replication stream bất đồng bộ| R1[(Replica 1)]
-    P -->|Replication stream bất đồng bộ| R2[(Replica 2)]
-    R1 -.->|Read nếu chấp nhận stale| Q[Read-only service]
-    R2 -.->|Có thể được chọn khi failover| F[Failover controller]
-    P -.->|Có thể được chọn khi failover| F
+    P -->|Asynchronous replication stream| R1[(Replica 1)]
+    P -->|Asynchronous replication stream| R2[(Replica 2)]
+    R1 -.->|Read if stale OK| Q[Read-only service]
+    R2 -.->|Eligible on failover| F[Failover controller]
+    P -.->|Eligible on failover| F
 ```
 
-Những thay đổi được truyền không chỉ là `SET`:
-- String/Hash/Set/Sorted Set/Streams và các cấu trúc dữ liệu khác được thay đổi.
-- Xóa key, thay đổi liên quan TTL, expiration và eviction được phản ánh theo cơ chế đồng bộ Redis.
-- Tác động ghi của Lua/Functions cũng phải được truyền theo mô hình replication tương ứng.
-- Trạng thái replica sau full synchronization thường bao gồm toàn bộ dữ liệu Redis tại mốc đồng bộ cộng các thay đổi đến sau.
+What gets propagated is not just `SET`:
+- Mutations across String/Hash/Set/Sorted Set/Streams and other data structures.
+- Key deletions, TTL changes, expirations, and evictions are reflected per Redis's synchronization mechanism.
+- Write effects of Lua scripts/Functions must also propagate according to the replication model.
+- Replica state after full synchronization generally includes the entire Redis dataset at the sync checkpoint plus subsequent changes.
 
-**Không hiểu replication là copy một lần rồi bỏ đó.** Redis liên tục giữ kết nối và truyền luồng cập nhật khi kết nối khỏe.
+**Do not think of replication as a one-time copy.** Redis maintains a persistent connection and streams updates continuously while the link is healthy.
 
-### 2.1. Replica không phải nguồn ghi độc lập mặc định
+### 2.1. Replicas Are Not Independent Write Sources by Default
 
-Redis replica thường được cấu hình `replica-read-only yes`. Nếu client gửi `SET` vào replica read-only, nó nhận lỗi như `READONLY You can't write against a read only replica`. Việc vô hiệu hóa read-only trong một số môi trường không tạo **multi-primary replication hợp nhất xung đột**: những ghi local trên replica có thể biến mất khi resync.
+Redis replicas are usually configured with `replica-read-only yes`. If a client sends `SET` to a read-only replica, it receives an error like `READONLY You can't write against a read only replica`. Disabling read-only in some setups does not create **conflict-merging multi-primary replication**: local writes on a replica can disappear during resync.
 
-Đối với HA thông thường, ứng dụng phải định tuyến ghi tới **primary hiện hành** theo topology/Sentinel/Cluster client.
+For normal HA, applications must route writes to the **current primary** per topology/Sentinel/Cluster client discovery.
 
-### 2.2. Replication không phải backup
+### 2.2. Replication Is Not Backup
 
-Nếu client xóa nhầm một key trên primary, thay đổi đó có thể được replicate tới tất cả replica. Cả cụm cùng bị xóa nhầm. Replica giúp tăng khả năng sẵn sàng và giảm rủi ro mất write trong nhiều sự cố, nhưng **không** thay lịch sử backup, RDB/AOF và khả năng restore theo thời điểm.
+If a client accidentally deletes a key on the primary, that change can replicate to all replicas. The entire cluster loses it together. Replicas improve availability and reduce write-loss risk in many failures, yet **do not** replace backup history, RDB/AOF, and point-in-time restore capability.
 
-## 3. Trình tự ACK: tại sao client nhận OK trước replica?
+## 3. ACK Sequence: Why Does the Client Receive OK Before Replicas?
 
-Một ghi bất đồng bộ điển hình:
+A typical asynchronous write:
 
 ```mermaid
 sequenceDiagram
@@ -90,119 +90,119 @@ sequenceDiagram
     participant P as Primary
     participant R as Replica
     C->>P: SET key value
-    P->>P: Áp dụng vào RAM
+    P->>P: Apply to RAM
     P-->>C: OK
-    P-->>R: Stream thay đổi
-    R->>R: Xử lý cập nhật
+    P-->>R: Change stream
+    R->>R: Process update
     R-->>P: ACK replication offset
-    Note over C,R: OK của SET có thể đến trước ACK của replica
+    Note over C,R: SET OK can arrive before replica ACK
 ```
 
-Thứ tự thực tế có thể chồng lấn do network scheduling và event loop, nhưng **Redis không bắt primary đợi replica ACK cho từng write mặc định**. Vì vậy, `SET` trả `OK` chứng tỏ primary đã xử lý lệnh trong điều kiện bình thường; nó **không tự chứng minh** replica cụ thể đã nhận, replica khác đã fsync hoặc bản backup offsite đã chứa write.
+Actual ordering can overlap due to network scheduling and the event loop, but **Redis does not make the primary wait for replica ACKs on every write by default**. Thus, `SET` returning `OK` proves the primary processed the command under normal operation; it **does not prove** a specific replica received it, another replica fsynced it, or an offsite backup contains the write.
 
-### 3.1. Ba tầng xác nhận cần tách biệt
+### 3.1. Three Confirmation Layers to Separate
 
-| Tầng | Điều gì đã xảy ra? | Chưa chứng minh |
+| Layer | What Has Happened? | Not Yet Proven |
 | --- | --- | --- |
-| `SET`/`INCR` trả thành công | Primary chấp nhận và xử lý ghi | Có replica đã nhận; ghi đã bền trên đĩa |
-| Replica ACK replication offset | Replica xác nhận đã xử lý đến một vị trí trong replication stream | Replica đã fsync AOF; failover chắc chắn chọn replica này |
-| AOF fsync confirmation | File AOF liên quan được xác nhận fsync theo tiêu chí `WAITAOF` | Bảo đảm giao dịch phân tán hay tuyệt đối không mất dữ liệu |
-| Backup/restore test | Có ảnh dữ liệu đã sao lưu và kiểm tra phục hồi | Mọi write sau mốc backup đều đã bền |
+| `SET`/`INCR` returns success | Primary accepted and processed write | Any replica received it; write is durable on disk |
+| Replica ACK replication offset | Replica confirmed processing up to a replication stream position | Replica fsynced AOF; failover will definitely elect this replica |
+| AOF fsync confirmation | Relevant AOF file confirmed fsynced per `WAITAOF` criteria | Distributed transaction or zero-data-loss guarantee |
+| Backup/restore test | Backed-up data image exists and restore verified | All writes after backup checkpoint are durable |
 
-Trong thiết kế hệ thống, các từ “đã ghi”, “đã nhân bản” và “đã lưu bền” không thể dùng thay nhau.
+In system design, "written", "replicated", and "durably persisted" are not interchangeable terms.
 
-### 3.2. Bản sao đã nhận không nhất thiết là bản được promote
+### 3.2. A Copy That Received the Write Is Not Necessarily Promoted
 
-Nếu có replica R1 và R2, write X đã tới R1 nhưng chưa tới R2, rồi R1 cũng gặp sự cố hoặc không được chọn làm primary, **failover sang R2 vẫn có thể mất X**. Đây là một trong những lý do `WAIT` làm tăng an toàn thực tế nhưng không biến Redis thành một hệ thống consensus commit mạnh.
+If replicas R1 and R2 exist, write X reached R1 but not R2, and then R1 also fails or is not elected as primary, **failing over to R2 can still lose X**. This is one reason `WAIT` improves practical safety without turning Redis into a strong consensus-commit system.
 
-## 4. Định nghĩa cửa sổ có thể mất dữ liệu
+## 4. Defining the Data-Loss Window
 
-Cửa sổ mất dữ liệu có thể hiểu là **tập các thay đổi primary đã ACK nhưng chưa được bảo đảm hiện diện trên node cuối cùng có thể phục vụ sau sự cố**.
+The data-loss window can be understood as **the set of changes acknowledged by the primary that are not yet guaranteed to exist on the node ultimately serving after a failure**.
 
 ```text
-ACK trên primary
+ACK on primary
      |
-     |    <--- cửa sổ không chắc replica được promote đã có write --->
+     |    <--- window where promoted replica may lack write --->
      |
-Replica nhận và xác nhận tới offset liên quan
+Replica receives and ACKs up to relevant offset
      |
-Có thể fsync dữ liệu (nếu AOF/policy/WAITAOF)
+Data may be fsynced (if AOF/policy/WAITAOF)
 ```
 
-**Không có một hằng số “Redis luôn có thể mất tối đa 1 giây”**. Độ rộng cửa sổ phụ thuộc:
-- Tải ghi, network và tốc độ replica áp dụng luồng.
-- Replication lag, buffer backlog và việc mất kết nối.
-- Cấu hình AOF/RDB và tần suất fsync ở primary/replica.
-- Thời gian phát hiện lỗi và chọn primary mới.
-- Replica nào còn sống và được chọn trong failover.
-- Network partition và các primary cũ vẫn có thể ghi trong một khoảng ngắn.
-- Yêu cầu client có/không dùng `WAIT`, `WAITAOF` và kiểm tra trả lời của chúng.
+**There is no constant "Redis can lose at most 1 second."** Window width depends on:
+- Write load, network, and replica stream-application speed.
+- Replication lag, backlog buffers, and disconnects.
+- AOF/RDB configuration and fsync frequency on primary/replicas.
+- Failure detection time and new primary election.
+- Which replica survives and is elected during failover.
+- Network partitions where the old primary may briefly continue accepting writes.
+- Whether clients use `WAIT`, `WAITAOF`, and check their replies.
 
-### 4.1. Không quy đổi trực tiếp sang số byte chênh offset
+### 4.1. Do Not Convert Directly Using Offset Byte Differences
 
-Chênh `master_repl_offset` và offset replica là chênh **vị trí luồng replication**, không phải:
-- Số lệnh Redis bị mất.
-- Số bản ghi nghiệp vụ đã mất.
-- Số mili giây dữ liệu chậm.
-- Số byte của dữ liệu ứng dụng cần restore.
+The difference between `master_repl_offset` and a replica's offset is a difference in **replication stream position**, not:
+- Number of Redis commands lost.
+- Number of business records lost.
+- Milliseconds of data delay.
+- Bytes of application data needing restoration.
 
-Một lệnh tạo payload lớn có thể tăng offset nhiều byte; nhiều lệnh nhỏ cũng thế. Có thể dùng chênh offset như chỉ số **độ trễ luồng** nếu hai bên đang trong cùng history, nhưng **không suy ra số giây RPO bằng cách chia offset cho một hằng số tùy ý**.
+One command with a large payload can advance the offset by many bytes; many small commands can do the same. Offset gap can be used as a **stream lag** indicator when both sides share the same history, but **never derive RPO seconds by dividing offset by an arbitrary constant**.
 
-### 4.2. RPO là mục tiêu, không phải cam kết ngầm của replication
+### 4.2. RPO Is a Target, Not an Implicit Promise of Replication
 
-**Recovery Point Objective (RPO)** mô tả lượng dữ liệu tối đa nghiệp vụ cho phép mất khi khôi phục. Redis replication bất đồng bộ không tự có một upper bound nghiêm ngặt cho mọi sự cố. Khi cần mục tiêu RPO khắt khe, phải thiết kế và kiểm chứng phối hợp persistence, HA, backup và business recovery.
+**Recovery Point Objective (RPO)** describes the maximum tolerable data loss upon recovery. Asynchronous Redis replication has no strict built-in upper bound across all failures. Strict RPO targets must be engineered and verified by combining persistence, HA, backups, and business recovery.
 
-## 5. Ba kịch bản điển hình gây mất dữ liệu
+## 5. Three Typical Data-Loss Scenarios
 
-### 5.1. Primary crash trước khi replica nhận write
+### 5.1. Primary Crashes Before Replica Receives Write
 
 ```text
 t0  Primary A: stock=5
 t1  Client: DECRBY stock 1
-t2  A: stock=4, trả "4"
-t3  Luồng replication chưa tới B
-t4  A tắt đột ngột
-t5  B promote, stock=5
+t2  A: stock=4, returns "4"
+t3  Replication stream has not yet reached B
+t4  A shuts down abruptly
+t5  B promoted, stock=5
 ```
 
-Đây là **lost acknowledged write**. Kết quả nghiệp vụ client từng nhận có thể không còn trên primary mới.
+This is a **lost acknowledged write**. A business outcome already reported to the client may disappear on the new primary.
 
-### 5.2. Network partition và primary cũ vẫn nhận write
+### 5.2. Network Partition Where Old Primary Still Accepts Writes
 
 ```text
-Nhóm mạng X: client C1 ↔ primary cũ A
-Nhóm mạng Y: replica B + controller đủ điều kiện promote B
+Network side X: client C1 ↔ old primary A
+Network side Y: replica B + controller eligible to promote B
 
-A bị cô lập nhưng vẫn có thể tạm thời nhận write của C1.
-B được promote và hình thành lịch sử ghi mới.
-Khi A trở lại, nó phải đồng bộ theo lịch sử primary mới;
-những write chỉ tồn tại trên nhánh A có thể bị loại bỏ.
+A is isolated yet may temporarily accept C1's writes.
+B is promoted and forms a new write history.
+When A returns, it must sync with the new primary's history;
+writes existing only on branch A may be discarded.
 ```
 
-Đây là một kiểu **split-brain/data divergence** trong cửa sổ sự cố. Sentinel/Cluster có cơ chế kiểm soát availability và promotion, nhưng replication bất đồng bộ không biến tất cả write trên primary cũ thành dữ liệu được giữ lại.
+This is a form of **split-brain/data divergence** during the incident window. Sentinel/Cluster have controls for availability and promotion, but asynchronous replication does not preserve writes isolated on an old primary.
 
-### 5.3. Primary và replica cùng hỏng trước khi dữ liệu được lưu bền
+### 5.3. Both Primary and Replica Fail Before Data Is Durably Saved
 
-Ngay cả khi replica đã nhận write trong RAM, nếu cả primary và replica mất điện/hỏng ổ, dữ liệu chưa fsync AOF hoặc chưa được snapshot/backup có thể mất. Replication là **số bản sao RAM/đĩa ở nhiều node**, không phải một guarantee durable commit theo mặc định.
+Even if a replica received the write in RAM, if both primary and replica lose power or suffer disk failure, data not yet fsynced to AOF or captured in snapshots/backups can be lost. Replication provides **copies across multiple nodes' RAM/disks**, not a durable commit guarantee by default.
 
-### 5.4. Vì sao sự cố thứ hai thường nguy hiểm hơn tưởng tượng?
+### 5.4. Why Is the Second Scenario Often Worse Than Expected?
 
-Ứng dụng có thể nhìn thấy:
-- `SET` trả `OK`.
-- Primary cũ vẫn trả `GET` giá trị mới.
-- Một phần client chuyển sang primary mới và đọc giá trị cũ.
+The application may observe:
+- `SET` returns `OK`.
+- Old primary still returns the new value on `GET`.
+- Other clients switch to the new primary and read the old value.
 
-Sau quá trình hợp nhất topology, primary cũ có thể bị đưa về replica và **phải đồng bộ lại** từ primary được chọn. Đừng coi dữ liệu trên primary cũ là source of truth chỉ vì nó chứa các write mới hơn nhưng chưa được hệ HA chọn.
+After topology reconciliation, the old primary may be demoted to a replica and **forced to resync** from the elected primary. Never treat data on the old primary as the source of truth just because it contains newer writes not accepted by the HA system.
 
-## 6. Replication ID và offset: lịch sử thay đổi của Redis
+## 6. Replication ID and Offset: Redis Change History
 
-Redis dùng **replication ID** và **replication offset** để định danh vị trí trong một lịch sử dữ liệu.
+Redis uses **replication ID** and **replication offset** to identify a position within a data history.
 
-- **Replication ID (replid)**: chuỗi nhận diện một lịch sử replication.
-- **Offset**: vị trí tăng theo byte của replication stream, phản ánh lượng thay đổi đã được sản sinh/xử lý.
-- Cặp `(replid, offset)` giúp một replica biết nó đang đứng ở đâu so với primary của **cùng lịch sử**.
+- **Replication ID (replid)**: string identifying a replication history.
+- **Offset**: byte-incrementing position in the replication stream, reflecting the volume of changes produced/processed.
+- The `(replid, offset)` pair lets a replica know where it stands relative to a primary in the **same history**.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 Primary A:
@@ -213,172 +213,172 @@ Replica B:
   replid = H1
   processed offset = 11800
 
-=> B có thể đang thiếu phần đuôi của stream tới offset 12000.
-   Chênh 200 là byte luồng, không phải 200 sự kiện nghiệp vụ.
+=> B may be missing the tail of the stream up to offset 12000.
+   Gap of 200 is stream bytes, not 200 business events.
 ```
 
-### 6.1. Khi failover thay đổi history
+### 6.1. When Failover Changes History
 
-Một replica được promote thường tạo replication ID mới để phân biệt lịch sử ghi mới với lịch sử của primary cũ. Redis có cơ chế **secondary replication ID** (như `master_replid2`) để hỗ trợ một số replica kết nối lại bằng partial sync sau failover.
+A promoted replica normally generates a new replication ID to distinguish the new write history from the old primary's history. Redis provides a **secondary replication ID** mechanism (such as `master_replid2`) to allow some replicas to reconnect via partial sync after failover.
 
-Không lấy offset từ hai node có **replid không liên quan** rồi trừ nhau như thể chúng thuộc một chuỗi ghi chung.
+Never take offsets from two nodes with **unrelated replids** and subtract them as if they belonged to a single shared write sequence.
 
-### 6.2. ROLE khác INFO replication
+### 6.2. ROLE vs. INFO replication
 
 ```redis
 ROLE
 INFO replication
 ```
 
-`ROLE` trả vai trò và thông tin offset/replica dưới dạng đáp ứng máy đọc thuận tiện. `INFO replication` cung cấp các field theo dạng text, thường hữu ích cho monitoring. Trong các bản Redis cũ, tên field có thể chứa từ `slave` dù tài liệu mới gọi là *replica*; parser phải dựa vào protocol/version thực tế.
+`ROLE` returns role and offset/replica information in a convenient machine-readable structure. `INFO replication` provides text fields often useful for monitoring. In older Redis versions, field names may contain `slave` even though modern docs say *replica*; parsers must account for the actual protocol/version.
 
-## 7. PSYNC và replication backlog: bắt kịp sau mất kết nối
+## 7. PSYNC and Replication Backlog: Catching Up After Disconnects
 
-Khi replica mất kết nối ngắn, nó có thể yêu cầu **partial resynchronization** thay vì tải lại toàn bộ dataset. Redis dùng `PSYNC` với replication ID và offset mà replica đã xử lý.
+When a replica has a brief disconnect, it can request **partial resynchronization** instead of downloading the entire dataset. Redis uses `PSYNC` with the replication ID and offset the replica processed.
 
 ```mermaid
 flowchart TD
-    A[Replica kết nối lại] --> B[PSYNC với replid và offset]
-    B --> C{Primary còn history và dữ liệu thiếu trong backlog?}
-    C -->|Có| D[Partial resync: gửi phần thiếu]
-    C -->|Không| E[Full resync: snapshot/dataset + stream tiếp]
-    D --> F[Replica tiếp tục theo kịp primary]
+    A[Replica reconnects] --> B[PSYNC with replid and offset]
+    B --> C{Primary still has history and missing bytes in backlog?}
+    C -->|Yes| D[Partial resync: send missing portion]
+    C -->|No| E[Full resync: snapshot/dataset + subsequent stream]
+    D --> F[Replica continues keeping up with primary]
     E --> F
 ```
 
-**Replication backlog** là một vùng nhớ vòng giữ phần dữ liệu replication stream gần đây. Nó giúp replica bị rớt link ngắn nhận lại những byte đã bỏ lỡ. Nếu replica mất kết nối quá lâu và offset cũ đã bị ghi đè khỏi backlog, Redis có thể phải full synchronization.
+The **replication backlog** is a circular memory buffer holding recent replication stream data. It lets briefly disconnected replicas fetch missed bytes. If a replica stays disconnected too long and its old offset is overwritten from the backlog, Redis may have to perform full synchronization.
 
-### 7.1. Cấu hình và metric backlog
+### 7.1. Backlog Configuration and Metrics
 
 ```redis
 CONFIG GET repl-backlog-size
 INFO replication
 ```
 
-Các field phổ biến:
+Common fields:
 
 - `repl_backlog_active`
 - `repl_backlog_size`
 - `repl_backlog_first_byte_offset`
 - `repl_backlog_histlen`
 
-Kích thước backlog nên được đánh giá theo **throughput thay đổi dữ liệu** và **thời gian mất link dự kiến**. Backlog quá nhỏ làm full sync xảy ra thường xuyên; quá lớn chiếm thêm RAM.
+Backlog size should be evaluated against **data mutation throughput** and **expected disconnect duration**. Too small a backlog causes frequent full syncs; too large consumes extra RAM.
 
-### 7.2. Backlog không phải durable transaction log
+### 7.2. The Backlog Is Not a Durable Transaction Log
 
-Backlog được dùng để đồng bộ replica, không phải kho audit/backup lâu dài. Nó có thể bị ghi đè, mất khi restart, hoặc không còn dữ liệu cần thiết cho một lịch sử khác. Không thiết kế “lấy lại đơn hàng bị mất” bằng cách giả định backlog luôn giữ mọi write đã ACK.
+The backlog is used for replica synchronization, not as a long-term audit/backup store. It can be overwritten, lost on restart, or become irrelevant under a different history. Never design "recover lost orders" assuming the backlog forever retains every ACKed write.
 
-### 7.3. Partial sync không xóa rủi ro failover
+### 7.3. Partial Sync Does Not Eliminate Failover Risk
 
-Nếu replica thành công partial sync **trước** khi primary gặp sự cố, nó có thể chứa các write mới hơn. Nhưng nếu primary chết giữa quá trình và replica chưa nhận phần cuối, những write được primary ACK trong khoảng ấy vẫn có thể mất khi replica được promote.
+If a replica completes partial sync **before** the primary fails, it may contain newer writes. But if the primary dies mid-process before the replica receives the tail, writes ACKed by the primary during that interval can still be lost when the replica is promoted.
 
-## 8. Full resynchronization và ảnh hưởng tài nguyên
+## 8. Full Resynchronization and Resource Impact
 
-Khi không thể `PSYNC` phần thiếu, replica cần **full resynchronization**. Mô hình truyền thống:
+When `PSYNC` cannot supply the missing segment, the replica needs **full resynchronization**. Traditional model:
 
-1. Primary tạo ảnh dataset qua cơ chế RDB/background save hoặc cơ chế full sync phù hợp phiên bản/cấu hình.
-2. Primary đồng thời buffer các write mới để gửi sau phần dataset ban đầu.
-3. Replica nhận và nạp dataset.
-4. Replica áp dụng phần thay đổi đã buffer, rồi tiếp tục stream thường xuyên.
+1. Primary generates a dataset image via RDB/background save or the version/config's full sync mechanism.
+2. Primary concurrently buffers new writes to send after the initial dataset.
+3. Replica receives and loads the dataset.
+4. Replica applies buffered changes, then continues normal streaming.
 
-Cơ chế truyền RDB có thể là **disk-based** hoặc **diskless replication** theo cấu hình/phiên bản. Không giả định mọi server luôn ghi một tệp RDB vật lý trên đĩa trước khi truyền.
+RDB transfer can be **disk-based** or **diskless replication** depending on config/version. Never assume every server always writes a physical RDB file to disk before transferring.
 
-### 8.1. Full sync không hề miễn phí
+### 8.1. Full Sync Is Never Free
 
-- Primary có thể fork, phát sinh copy-on-write.
-- Truyền dataset lớn tiêu thụ network throughput.
-- Replica nạp dataset có thể tăng RAM, CPU và độ trễ.
-- Buffer replication lớn khi write rate cao có thể gây pressure.
-- Nếu link lại rớt, quá trình full sync có thể lặp và làm tình trạng lag tệ hơn.
+- Primary may fork, incurring copy-on-write overhead.
+- Transferring large datasets consumes network throughput.
+- Loading the dataset on the replica can spike RAM, CPU, and latency.
+- Large replication buffers during high write rates can create memory pressure.
+- If the link drops again, full sync can loop and worsen lag.
 
-### 8.2. Truy vấn replica trong lúc sync
+### 8.2. Querying a Replica During Sync
 
-Hành vi phục vụ read khi đang mất kết nối/đồng bộ phụ thuộc cấu hình như `replica-serve-stale-data`. Một số phiên bản có thể tiếp tục trả dữ liệu cũ, trong khi cấu hình nghiêm ngặt hơn trả lỗi cho lệnh dữ liệu bình thường. Không quảng bá replica là nguồn đọc “luôn mới” chỉ vì nó báo vai trò replica hợp lệ.
+Read behavior during disconnection/sync depends on configuration such as `replica-serve-stale-data`. Some setups may continue returning stale data, while stricter configurations return errors for normal data commands. Never advertise a replica as an "always-fresh" read source merely because it reports a valid replica role.
 
-## 9. Đọc từ replica: staleness và read-after-write
+## 9. Reading from Replicas: Staleness and Read-After-Write
 
-Một hệ thống dùng replica để giảm tải đọc có thể gặp:
+A system using replicas to offload reads may encounter:
 
 ```text
-Client C gửi SET profile:42 "new" vào primary.
-Primary trả OK.
-Client C đọc GET profile:42 qua replica.
-Replica chưa áp dụng stream mới nên trả "old".
+Client C sends SET profile:42 "new" to primary.
+Primary returns OK.
+Client C reads GET profile:42 from replica.
+Replica has not yet applied new stream and returns "old".
 ```
 
-Đây là **stale read** có thể xảy ra ngay cả khi primary không gặp sự cố. Do đó:
+This is a **stale read** that can occur even when the primary is completely healthy. Therefore:
 
-| Yêu cầu | Cách định tuyến thường phù hợp |
+| Requirement | Generally Appropriate Routing |
 | --- | --- |
-| Đọc cấu hình/catalog chấp nhận trễ nhỏ | Replica có kiểm tra freshness và fallback |
-| Đọc lại ngay sau ghi của cùng request | Đọc primary hoặc thiết kế causal/read-your-writes phù hợp |
-| Kiểm tra trạng thái vừa thanh toán, phân quyền mới | Nguồn có consistency phù hợp, không tùy tiện đọc replica stale |
-| Dashboard/analytics tổng hợp | Replica nếu lag nằm trong ngưỡng sản phẩm |
-| Giao dịch cần strong read consistency | Database có cơ chế nhất quán tương ứng, không dựa trên async replica mặc định |
+| Config/catalog reads tolerating slight delay | Replica with freshness checks and fallback |
+| Immediate re-read after write in same request | Read primary or appropriate causal/read-your-writes design |
+| Checking just-paid status or newly updated permissions | Source with adequate consistency; do not casually read stale replicas |
+| Aggregated dashboards/analytics | Replica if lag stays within product thresholds |
+| Transactions needing strong read consistency | Database with matching consistency guarantees; not default async replicas |
 
-### 9.1. Replica serve stale data
+### 9.1. Replica Serve Stale Data
 
-Tham số cấu hình thường gặp:
+Common configuration parameters:
 
 ```redis
 CONFIG GET replica-serve-stale-data
 CONFIG GET replica-read-only
 ```
 
-- `replica-serve-stale-data yes`: replica **có thể** tiếp tục trả dữ liệu cũ khi mất liên kết với primary, tùy lệnh/trạng thái.
-- `replica-serve-stale-data no`: nhiều lệnh dữ liệu trả `MASTERDOWN` khi replica không còn liên hệ khỏe với primary.
-- `replica-read-only yes`: ngăn ghi thường trực từ client tới replica.
+- `replica-serve-stale-data yes`: replica **may** continue returning stale data when disconnected from the primary, depending on command/state.
+- `replica-serve-stale-data no`: many data commands return `MASTERDOWN` when the replica lacks a healthy primary link.
+- `replica-read-only yes`: prevents regular client writes directly to the replica.
 
-Cấu hình này ảnh hưởng availability và freshness, nhưng **không làm async replication thành synchronous replication**.
+These settings affect availability and freshness, yet **do not turn async replication into synchronous replication**.
 
-### 9.2. Không dùng TTL của cache để che data stale
+### 9.2. Do Not Use Cache TTL to Mask Stale Data
 
-Một session vừa bị thu hồi ở primary có thể vẫn tồn tại vài thời điểm trên replica. TTL không bảo đảm thông báo revoke đến replica ngay lập tức. Với dữ liệu bảo mật nhạy cảm, cân nhắc đọc source of truth/primary theo policy thay vì replica stale.
+A session just revoked on the primary may briefly remain valid on a replica. TTL does not ensure instant revocation propagation to replicas. For security-sensitive data, consider reading the source of truth/primary per policy rather than stale replicas.
 
-## 10. Redis Sentinel và Redis Cluster không thực hiện quorum commit dữ liệu
+## 10. Redis Sentinel and Redis Cluster Do Not Perform Data Quorum Commits
 
-**Sentinel** giám sát primary/replica, phát hiện lỗi và phối hợp promotion một replica khi đủ điều kiện. **Redis Cluster** bổ sung phân vùng key theo hash slots và cơ chế failover từng primary của slot tương ứng.
+**Sentinel** monitors primary/replicas, detects failures, and coordinates promoting a replica when eligible. **Redis Cluster** adds hash-slot key partitioning and per-slot-primary failover.
 
-Chúng cải thiện **availability**, nhưng **không đợi đa số replica xác nhận mỗi write như một giao thức consensus trên dữ liệu** trước khi primary trả `OK`. Những thay đổi đã được ACK trên primary cũ vẫn có thể không nằm trên replica được promote.
+They improve **availability**, yet **do not wait for a majority of replicas to confirm every write like a data consensus protocol** before the primary returns `OK`. Changes ACKed on an old primary may still be absent from the promoted replica.
 
-### 10.1. Đừng nhầm “quorum Sentinel” với “quorum ghi”
+### 10.1. Do Not Confuse "Sentinel Quorum" with "Write Quorum"
 
-Sentinel quorum dùng để **đánh giá primary lỗi/đồng thuận quyết định điều khiển failover**, không phải một ACK rằng majority replicas đã ghi write nghiệp vụ xuống disk.
+Sentinel quorum is used to **reach agreement on primary failure/control failover decisions**, not an ACK that a majority of replicas have persisted a business write to disk.
 
-### 10.2. Replica được chọn theo tiêu chí nào?
+### 10.2. Criteria for Choosing Which Replica to Promote
 
-Việc chọn replica để promote thường cân nhắc tính hợp lệ, trạng thái kết nối, độ mới offset, ưu tiên và các quy tắc HA cụ thể. Đây là **best effort**. Không suy ra “đã WAIT 1 thì đúng replica ấy chắc chắn được promote”.
+Replica election typically weighs eligibility, link state, offset freshness, priority, and HA rules. This is **best effort**. Do not deduce "since `WAIT 1` ran, that exact replica is guaranteed to be promoted."
 
-### 10.3. Cluster có thể có cửa sổ phân vùng mạng
+### 10.3. Cluster Can Have Network Partition Windows
 
-Một primary cũ bị cô lập khỏi phần lớn cluster có thể có giai đoạn vẫn phục vụ client trước khi từ chối writes hoặc bị thay thế vai trò. Những write trong giai đoạn này có thể mất sau khi topology hội tụ. Các timeout và chính sách cluster giúp thu hẹp tình huống, không loại bỏ tuyệt đối mọi dạng split-brain/lost write.
+An old primary isolated from most of the cluster may continue serving clients briefly before rejecting writes or being replaced. Writes during this window can be lost once topology converges. Cluster timeouts and policies narrow this window rather than eliminating every form of split-brain/lost write.
 
-## 11. WAIT: đợi replication ACK từ replica
+## 11. WAIT: Waiting for Replication ACKs from Replicas
 
-Cú pháp:
+Syntax:
 
 ```redis
 WAIT numreplicas timeout
 ```
 
-- `numreplicas`: số replica tối thiểu muốn đợi xác nhận.
-- `timeout`: **milliseconds**; `0` là **đợi không giới hạn**.
-- Kết quả: **số replica thực tế đã xác nhận** các write trước đó trong ngữ cảnh **cùng connection**.
+- `numreplicas`: minimum number of replicas to wait for acknowledgement.
+- `timeout`: **milliseconds**; `0` means **wait indefinitely**.
+- Return value: **actual number of replicas that acknowledged** prior writes within the **same connection** context.
 
-Ví dụ trên một Redis primary có ít nhất một replica:
+Example on a Redis primary with at least one replica:
 
 ```redis
 SET lab:repl:004:counter 1
 WAIT 1 1000
 ```
 
-Nếu replica đã ACK tới vị trí phù hợp trong vòng 1000 ms, `WAIT` có thể trả `(integer) 1` hoặc hơn. Nếu chưa đủ trước timeout, nó có thể trả `0`. Redis **không tự rollback** `SET` vì `WAIT` hết thời gian.
+If a replica ACKs up to the required offset within 1000 ms, `WAIT` can return `(integer) 1` or more. If insufficient before timeout, it can return `0`. Redis **does not automatically roll back** `SET` when `WAIT` expires.
 
-### 11.1. WAIT phải ở cùng connection với write
+### 11.1. WAIT Must Be on the Same Connection as the Write
 
-Redis theo dõi replication offset của những write trước đó **theo client connection**.
+Redis tracks the replication offset of prior writes **per client connection**.
 
-**Đúng:**
+**Correct:**
 
 ```text
 Connection A:
@@ -386,7 +386,7 @@ Connection A:
     WAIT 1 1000
 ```
 
-**Sai về mục đích bảo vệ write trước đó:**
+**Wrong for protecting the preceding write:**
 
 ```text
 Connection A:
@@ -395,14 +395,14 @@ Connection A:
 Connection B:
     WAIT 1 1000
 
-=> B không tự mang offset của write do A thực hiện.
+=> B does not automatically carry the offset of the write made by A.
 ```
 
-Đây là bẫy thường gặp với connection pool và load balancer. Client library phải giữ cùng **physical connection tới cùng primary** từ lúc write đến lúc `WAIT`.
+This is a common trap with connection pools and load balancers. The client library must preserve the exact **physical connection to the exact primary** from the write through `WAIT`.
 
-### 11.2. WAIT kiểm tra thành công bằng số trả về
+### 11.2. Check WAIT Success by Its Return Value
 
-Sai:
+Wrong:
 
 ```text
 SET key value -> OK
@@ -410,32 +410,32 @@ WAIT 1 1000 -> 0
 return SUCCESS_WITH_REPLICA_ACK
 ```
 
-`WAIT` trả số ACK ngay cả khi timeout; **cần so sánh `ackCount >= requestedCount`**. Nếu không đủ, policy có thể:
-- Trả trạng thái chưa đạt mức bảo vệ replica (nhưng ghi trên primary **có thể đã được thực hiện**).
-- Đợi thêm trong giới hạn deadline hợp lý nếu yêu cầu nghiệp vụ cho phép.
-- Lưu outcome và thực hiện reconciliation, không retry ghi mù.
-- Chuyển sang hệ thống bền hơn khi nghiệp vụ không chấp nhận rủi ro.
+`WAIT` returns the ACK count even on timeout; **compare `ackCount >= requestedCount`**. If insufficient, policy may:
+- Return a status indicating replica protection target was not met (while noting the primary write **may have executed**).
+- Wait further within a reasonable deadline if business rules allow.
+- Record the outcome and perform reconciliation rather than blindly retrying writes.
+- Switch to a more durable store when business logic cannot tolerate the risk.
 
-### 11.3. WAIT không bảo đảm fsync
+### 11.3. WAIT Does Not Guarantee fsync
 
-`WAIT` xác nhận replica đã nhận/xử lý replication stream tới offset; nó **không có nghĩa** replica đã fsync write xuống AOF. Khi primary và replica đồng thời gặp sự cố nguồn/đĩa, dữ liệu vẫn có thể mất.
+`WAIT` confirms replicas received/processed the replication stream up to the offset; it **does not mean** replicas fsynced the write to AOF. If primary and replicas suffer simultaneous power/disk failure, data can still be lost.
 
-### 11.4. WAIT không biến Redis thành hệ thống nhất quán mạnh
+### 11.4. WAIT Does Not Make Redis Strongly Consistent
 
-Ngay cả sau `WAIT 1 1000` trả `1`:
-- Replica đã ACK có thể không còn sống hoặc không được promote.
-- Một replica khác cũ hơn có thể được chọn theo sự cố/thông tin topology.
-- Persistence trên các node có thể không đủ.
-- Split-brain và network partitions vẫn tồn tại.
-- Client timeout sau write/WAIT có thể khiến kết quả nghiệp vụ không rõ.
+Even after `WAIT 1 1000` returns `1`:
+- The ACKed replica might fail or not be promoted.
+- Another older replica might be elected depending on failure/topology info.
+- Persistence on nodes might be insufficient.
+- Split-brain and network partitions still exist.
+- Client timeout after write/WAIT can leave business outcome ambiguous.
 
-WAIT **giảm xác suất mất dữ liệu trong nhiều kịch bản**, không đưa ra **cam kết zero loss**.
+`WAIT` **reduces the probability of data loss across many scenarios**; it does not provide a **zero-loss guarantee**.
 
-## 12. WAIT trong transaction, script và một số phiên bản
+## 12. WAIT in Transactions, Scripts, and Certain Contexts
 
-Theo tài liệu Redis hiện hành, nếu `WAIT` được gọi **bên trong MULTI/EXEC** hoặc **ngữ cảnh không cho phép chặn** như Lua script, nó không block theo cách đợi replica như khi gọi riêng bên ngoài; nó trả số ACK hiện đã biết.
+Per current Redis documentation, if `WAIT` is called **inside MULTI/EXEC** or a **non-blocking context** like a Lua script, it does not block waiting for replicas the way it does when called standalone outside; it returns the currently known ACK count.
 
-Vì thế:
+Therefore:
 
 ```redis
 MULTI
@@ -444,7 +444,7 @@ WAIT 1 1000
 EXEC
 ```
 
-**Không phải mẫu chuẩn để đảm bảo đợi replica cho write mới**. Mẫu rõ ràng hơn:
+**is not a valid pattern for waiting on replicas for the new write**. A clearer pattern is:
 
 ```redis
 MULTI
@@ -453,102 +453,102 @@ EXEC
 WAIT 1 1000
 ```
 
-Đảm bảo **cùng connection**, kiểm tra kết quả `EXEC` trước và số ACK của `WAIT` sau.
+Ensure **the same connection**, checking `EXEC` results first and `WAIT`'s ACK count afterward.
 
-### 12.1. WAIT có làm mất tính nguyên tử của transaction không?
+### 12.1. Does WAIT Break Transaction Atomicity?
 
-Không. Transaction Redis vẫn có semantics nguyên tử theo nghĩa không lệnh khác chen vào trong `EXEC`, nhưng `WAIT` gọi **sau** `EXEC` là bước xác nhận replication riêng biệt. Không có “rollback toàn bộ transaction nếu replica chưa ACK” do `WAIT` cung cấp.
+No. Redis transactions still have atomic execution semantics in that no other command interleaves inside `EXEC`, while `WAIT` called **after** `EXEC` is a separate replication-confirmation step. There is no "roll back entire transaction if replicas haven't ACKed" provided by `WAIT`.
 
-### 12.2. Timeout 0 có nguy cơ treo request
+### 12.2. Timeout 0 Risks Hanging Requests
 
-`WAIT 1 0` đợi không giới hạn cho tới khi đủ ACK; trong môi trường replica down, nó có thể làm thread HTTP/connection bị giữ rất lâu. Với ứng dụng, dùng timeout dương, tổng deadline và circuit breaker.
+`WAIT 1 0` waits indefinitely until enough ACKs arrive; when replicas are down, it can hold HTTP threads/connections for a very long time. In applications, use positive timeouts, overall deadlines, and circuit breakers.
 
-## 13. WAITAOF: chờ xác nhận fsync vào AOF (Redis 7.2+)
+## 13. WAITAOF: Waiting for AOF fsync Confirmation (Redis 7.2+)
 
-Từ Redis Open Source **7.2**, lệnh `WAITAOF` giúp kiểm tra việc những write trước đó đã được **fsync vào AOF** trên local primary và/hoặc số replica yêu cầu.
+Since Redis Open Source **7.2**, `WAITAOF` checks whether prior writes have been **fsynced to AOF** on the local primary and/or the requested number of replicas.
 
-Cú pháp:
+Syntax:
 
 ```redis
 WAITAOF numlocal numreplicas timeout
 ```
 
-Trong đó:
+Where:
 
-- `numlocal` = `0` hoặc `1`: có yêu cầu local Redis fsync hay không.
-- `numreplicas`: số replica cần xác nhận AOF fsync.
-- `timeout`: milliseconds, `0` là không giới hạn.
-- Response: **mảng hai số** `[localFsyncCount, replicaFsyncCount]`.
+- `numlocal` = `0` or `1`: whether local Redis fsync is required.
+- `numreplicas`: number of replicas required to confirm AOF fsync.
+- `timeout`: milliseconds, `0` means unlimited.
+- Response: **two-element integer array** `[localFsyncCount, replicaFsyncCount]`.
 
-Ví dụ **chỉ trên môi trường có AOF phù hợp**:
+Example **only in environments with appropriate AOF enabled**:
 
 ```redis
 SET lab:repl:004:durable "v1"
 WAITAOF 1 1 1000
 ```
 
-Nếu trả:
+If it returns:
 
 ```text
 1) (integer) 1
 2) (integer) 1
 ```
 
-thì những write trước lệnh trên connection đó đã được xác nhận fsync theo yêu cầu ở một local Redis và ít nhất một replica. Nếu trả `[1, 0]` thì **local fsync đạt, replica fsync chưa đạt**, không được báo “hai bản đã bền”.
+then prior writes on that connection have been confirmed fsynced as requested on one local Redis and at least one replica. If it returns `[1, 0]`, then **local fsync succeeded, replica fsync did not**, and you must not report "two copies persisted."
 
-### 13.1. Điều kiện dùng WAITAOF
+### 13.1. Prerequisites for WAITAOF
 
-- Redis hỗ trợ `WAITAOF` (Redis 7.2+ hoặc sản phẩm có compatibility tương ứng).
-- Nếu `numlocal=1`, **AOF phải bật ở local Redis**.
-- Replica được tính phải thực sự hỗ trợ AOF/fsync theo cơ chế yêu cầu.
-- Gọi sau write **trên cùng connection tới đúng primary**.
-- So sánh cả hai số trả về với ngưỡng mong muốn.
-- Tránh `timeout=0` trên đường request có deadline.
-- Không đặt trong `MULTI`/Lua rồi kỳ vọng nó chặn cho đến khi fsync.
+- Redis supports `WAITAOF` (Redis 7.2+ or compatible product).
+- If `numlocal=1`, **AOF must be enabled on local Redis**.
+- Counted replicas must actually support AOF/fsync per the required mechanism.
+- Call after writes **on the same connection to the right primary**.
+- Compare both returned numbers against desired thresholds.
+- Avoid `timeout=0` on request paths with deadlines.
+- Do not place inside `MULTI`/Lua expecting it to block until fsync.
 
-### 13.2. WAITAOF vẫn không phải strong consensus
+### 13.2. WAITAOF Is Still Not Strong Consensus
 
-Ngay cả fsync được xác nhận trên một số node, failover/topology/persistence và các sự cố độc lập còn có rủi ro. Tài liệu Redis khẳng định `WAITAOF` cải thiện an toàn dữ liệu nhưng **không biến Redis thành một strongly-consistent store**.
+Even when fsync is confirmed across several nodes, failovers, topology changes, persistence issues, and independent failures still pose risks. Redis documentation emphasizes that `WAITAOF` improves data safety **without turning Redis into a strongly-consistent store**.
 
-### 13.3. So sánh WAIT và WAITAOF
+### 13.3. Comparing WAIT and WAITAOF
 
-| Tiêu chí | `WAIT` | `WAITAOF` |
+| Criterion | `WAIT` | `WAITAOF` |
 | --- | --- | --- |
-| Khả dụng | Redis 3.0+ | Redis 7.2+ |
-| Đợi điều gì? | Replica ACK các write đã gửi | AOF fsync local/replica |
-| Cú pháp | `WAIT N timeout` | `WAITAOF local N timeout` |
-| Trả về | Số replica đã ACK | Mảng `[local, replicas]` |
-| Cần AOF | Không | Có ở node muốn đếm fsync |
-| Tại sao dùng? | Giảm nguy cơ mất write do replica lag | Tăng cơ hội giữ write sau crash/restart |
-| Đảm bảo zero data loss? | **Không** | **Không** |
-| Trường hợp không nên | Retry nóng/timeout vô hạn, cross-shard thiếu kiểm soát | AOF không bật, version thiếu, yêu cầu SLA vượt khả năng |
+| Availability | Redis 3.0+ | Redis 7.2+ |
+| What it waits for | Replica ACKs for sent writes | Local/replica AOF fsync |
+| Syntax | `WAIT N timeout` | `WAITAOF local N timeout` |
+| Return value | Number of ACKed replicas | Array `[local, replicas]` |
+| Requires AOF | No | Yes on nodes to be counted for fsync |
+| Why use it | Reduce risk of losing writes due to replica lag | Increase chance of retaining writes across crash/restart |
+| Zero data loss guarantee? | **No** | **No** |
+| When not to use | Hot retries / infinite timeouts, uncontrolled cross-shard | AOF disabled, older version, SLAs beyond capability |
 
-## 14. min-replicas-to-write và min-replicas-max-lag
+## 14. min-replicas-to-write and min-replicas-max-lag
 
-Redis Open Source có hai tham số để yêu cầu primary chỉ chấp nhận ghi khi có đủ replica được coi là **đang kết nối và không quá cũ**:
+Redis Open Source has two parameters to require a primary to accept writes only when enough replicas are deemed **connected and sufficiently recent**:
 
 ```conf
 min-replicas-to-write 1
 min-replicas-max-lag 10
 ```
 
-Ý nghĩa: primary chỉ chấp nhận các lệnh ghi khi có ít nhất **một replica đủ điều kiện** với thời gian nhận ACK gần nhất **không quá 10 giây** theo điều kiện kiểm tra.
+Meaning: the primary accepts write commands only when at least **one eligible replica** has a most recent ACK within **no more than 10 seconds** per Redis's check.
 
-**Không hiểu “10 giây” là số giây dữ liệu nhiều nhất có thể mất**. Đây là độ trễ/tuổi lần ACK được dùng để xác định replica đủ điều kiện nhận writes; Redis **không kiểm tra ACK riêng cho mỗi write mới trước khi trả OK** chỉ vì cấu hình này.
+**Do not interpret "10 seconds" as the maximum seconds of data that can be lost.** This is the ACK age/lag used to judge whether a replica counts as eligible; Redis **does not check individual ACKs for each new write before returning OK** solely because of this setting.
 
-### 14.1. Lỗi NOREPLICAS
+### 14.1. NOREPLICAS Error
 
-Nếu không có đủ replica đáp ứng cấu hình, lệnh ghi có thể trả:
+If insufficient replicas satisfy the config, write commands can return:
 
 ```text
 NOREPLICAS Not enough good replicas to write.
 ```
 
-Các lệnh đọc vẫn có thể tiếp tục hoạt động. Đây là lựa chọn **đánh đổi availability để giảm nguy cơ ghi trên primary không có replica khỏe**, chứ không bảo đảm nhất quán tuyệt đối.
+Read commands can still continue working. This is a choice to **trade availability to reduce the risk of writing on a primary with no healthy replicas**, not an absolute consistency guarantee.
 
-### 14.2. Không tự thay đổi cấu hình production khi sự cố
+### 14.2. Do Not Blindly Alter Production Config During Incidents
 
-Những lệnh kiểm tra read-only (với quyền cho phép):
+Read-only inspection commands (when authorized):
 
 ```redis
 CONFIG GET min-replicas-to-write
@@ -556,40 +556,40 @@ CONFIG GET min-replicas-max-lag
 INFO replication
 ```
 
-Khi `NOREPLICAS`, cần xem network, lag, replica down, CPU/disk pressure, full sync và policy HA. Hạ `min-replicas-to-write` xuống `0` có thể khôi phục ghi nhưng **tăng rủi ro mất dữ liệu**; quyết định này cần người chịu trách nhiệm RPO/availability phê duyệt, không phải một retry handler tự động.
+When `NOREPLICAS` occurs, inspect network, lag, down replicas, CPU/disk pressure, full syncs, and HA policy. Lowering `min-replicas-to-write` to `0` can restore writes yet **increases data-loss risk**; that decision belongs to someone accountable for RPO/availability, not an automatic retry handler.
 
-### 14.3. So sánh với WAIT
+### 14.3. Comparison with WAIT
 
-- `min-replicas-to-write`: kiểm tra **điều kiện số replica khỏe** khi primary chấp nhận ghi.
-- `WAIT`: sau write, client yêu cầu **xác nhận offset đã được một số replica nhận**.
-- `WAITAOF`: bổ sung **xác nhận fsync AOF**.
-- Ba cơ chế hỗ trợ lẫn nhau trong những thiết kế phù hợp, nhưng không cung cấp **2PC/quorum commit tuyệt đối**.
+- `min-replicas-to-write`: checks **healthy-replica count condition** when the primary accepts writes.
+- `WAIT`: after writes, client requests **confirmation that a number of replicas received the offset**.
+- `WAITAOF`: adds **AOF fsync confirmation**.
+- The three mechanisms complement one another in appropriate designs, yet do not provide **absolute 2PC/quorum commit**.
 
-## 15. Redis persistence và nhân bản: hai trục độc lập
+## 15. Redis Persistence and Replication: Two Independent Axes
 
-Replica có thể lưu RDB/AOF của riêng mình; primary cũng có thể có AOF/RDB hoặc không. Những chọn lựa này ảnh hưởng **durability khi process/host gặp lỗi**, độc lập với mức lag của replication.
+Replicas can maintain their own RDB/AOF; the primary may also have AOF/RDB or not. These choices govern **durability across process/host failures**, independent of replication lag.
 
-### 15.1. Chỉ replication, không persistence
+### 15.1. Replication Only, No Persistence
 
-Nếu cả primary và replica đều chỉ lưu RAM, một sự cố mất điện đồng thời có thể làm mất toàn bộ dữ liệu đã ACK. Bật nhiều replica trên cùng host/power domain cũng không bảo vệ tốt trước common-mode failure.
+If both primary and replicas keep data solely in RAM, a simultaneous power outage can wipe all ACKed data. Placing multiple replicas on the same host or power domain also fails to protect against common-mode failure.
 
-### 15.2. Chỉ RDB snapshot định kỳ
+### 15.2. Periodic RDB Snapshots Only
 
-Nếu primary crash trước lần snapshot mới, dữ liệu sau snapshot có thể mất nếu không có bản sao/nguồn dữ liệu khác giữ nó. Thậm chí một replica có dữ liệu mới trong RAM vẫn có thể chưa snapshot kịp trước khi nó gặp sự cố.
+If the primary crashes before the next snapshot, writes after the previous snapshot can be lost unless another copy or data source holds them. Even a replica holding new writes in RAM might not have snapshotted before it fails.
 
-### 15.3. AOF appendfsync và điểm fsync
+### 15.3. AOF appendfsync and Fsync Points
 
-Một cấu hình AOF có thể dùng `appendfsync everysec`, `always` hoặc policy khác. Mỗi lựa chọn trao đổi throughput/latency với mức mất dữ liệu khả dĩ khi crash. Không coi một write đã đến replica RAM là AOF đã bền, cũng không khẳng định `everysec` bảo đảm mất đúng tối đa một giây trong **mọi** loại lỗi hệ thống.
+An AOF setup may use `appendfsync everysec`, `always`, or another policy. Each option trades throughput/latency against potential crash data loss. Never assume a write reaching replica RAM means replica AOF is durable, nor claim `everysec` guarantees at most one second of loss under **every** type of system failure.
 
-### 15.4. Primary không persistence và tự restart: trường hợp đặc biệt nguy hiểm
+### 15.4. No-Persistence Primary with Auto-Restart: A Particularly Dangerous Case
 
-Tài liệu Redis cảnh báo: nếu primary cấu hình **không persistence** nhưng bị restart tự động rất nhanh, nó có thể khởi động với **dataset trống** rồi replica kết nối lại và đồng bộ theo primary trống ấy. Kết quả là replica cũng có thể mất dữ liệu đã giữ trước đó.
+Redis documentation warns: if a primary configured **without persistence** auto-restarts very quickly, it can boot with an **empty dataset**, causing replicas to reconnect and sync that empty dataset—wiping data replicas previously held.
 
-Với hệ cần an toàn dữ liệu, **không bật auto-restart mù quáng cho primary không persistence** nếu chưa thiết kế HA/failover và khôi phục phù hợp.
+For systems requiring data safety, **never enable blind auto-restart on a no-persistence primary** without proper HA/failover and recovery orchestration.
 
-## 16. Redis Cluster: cửa sổ mất dữ liệu theo từng shard
+## 16. Redis Cluster: Data-Loss Window per Shard
 
-Một Redis Cluster có nhiều primary; mỗi primary chịu trách nhiệm một tập hash slots. Mỗi primary có thể có các replica riêng.
+A Redis Cluster has multiple primaries; each primary owns a set of hash slots and can have its own replicas.
 
 ```text
 Slot group A: Primary A1 -> Replica A2
@@ -597,32 +597,32 @@ Slot group B: Primary B1 -> Replica B2
 Slot group C: Primary C1 -> Replica C2
 ```
 
-Nếu chỉ A1 crash và A2 được promote, các write chưa tới A2 có thể mất **trong slot group A**. B/C có thể không bị ảnh hưởng trực tiếp. Nhưng một nghiệp vụ liên quan nhiều key trải qua nhiều shard có thể bị **trạng thái lệch giữa shard** nếu ứng dụng không có workflow bù trừ.
+If only A1 crashes and A2 is promoted, writes not yet reaching A2 can be lost **within slot group A**. B and C may be unaffected directly. However, a business workflow spanning multiple keys across shards can enter **cross-shard divergence** unless the app implements compensating workflows.
 
-### 16.1. WAIT trên Cluster không tự đồng bộ nhiều shard
+### 16.1. WAIT on Cluster Does Not Synchronize Across Shards
 
-`WAIT` gắn với replication stream/connection tới một primary cụ thể. Nếu Java client cluster-aware gửi ba write tới ba primary khác nhau, gọi `WAIT` một lần trên một connection bất kỳ **không chứng minh** cả ba primary đã được replica của chúng ACK.
+`WAIT` is tied to the replication stream/connection of a single specific primary. If a cluster-aware Java client sends three writes to three different primaries, calling `WAIT` once on any single connection **does not prove** all three primaries were ACKed by their replicas.
 
-Cần:
-- Biết key nào thuộc primary nào.
-- Thiết kế write và `WAIT`/`WAITAOF` trên đúng connection/node hỗ trợ.
-- Hiểu ràng buộc same-slot đối với transaction/Lua nhiều key.
-- Xử lý partial failure nếu một shard đạt ACK còn shard khác không.
-- Không quảng bá một business transaction nhiều shard là all-or-nothing nếu chưa có cơ chế riêng.
+You need to:
+- Know which key belongs to which primary.
+- Execute writes and `WAIT`/`WAITAOF` on the right supported connection/node.
+- Understand same-slot constraints for multi-key transactions/Lua.
+- Handle partial failure if one shard meets ACKs while another does not.
+- Never advertise a multi-shard business transaction as all-or-nothing without dedicated mechanisms.
 
-### 16.2. Không dồn mọi key vào một hash tag để né vấn đề
+### 16.2. Do Not Cram All Keys Under One Hash Tag to Dodge the Problem
 
-Gom tất cả key vào `{global}` chỉ để có một primary có thể làm **hot slot**, phá phân tán tải và vẫn không bảo đảm an toàn sau primary failover. Cần thiết kế aggregate/partition hợp lý.
+Putting every key under `{global}` just to stay on one primary creates a **hot slot**, destroys load distribution, and still fails to guarantee zero loss across primary failover. Partition aggregates thoughtfully.
 
-## 17. Cùng connection: ví dụ Java Jedis chờ một replica
+## 17. Same Connection: Java Jedis Example Waiting for One Replica
 
-Trong Jedis, tên API cho `WAIT` là `waitReplicas` (vì `Object.wait()` đã tồn tại trong Java). Tài liệu Jedis hiện đại định nghĩa phương thức dạng:
+In Jedis, the API name for `WAIT` is `waitReplicas` (because `Object.wait()` already exists in Java). Modern Jedis defines a method like:
 
 ```java
 long waitReplicas(int replicas, long timeout)
 ```
 
-Ví dụ **chỉ cho primary standalone/lab hoặc client kết nối đúng một primary**:
+Example **for standalone/lab primary or a client connected to one exact primary only**:
 
 ```java
 import java.util.Objects;
@@ -644,7 +644,7 @@ public final class WriteWithReplicaAck {
 
         String key = "lab:repl:004:business:" + businessId;
         try (Jedis jedis = pool.getResource()) {
-            // Phải là CÙNG physical connection tới primary.
+            // Must be the SAME physical connection to primary.
             String reply = jedis.set(key, payload);
             if (!"OK".equals(reply)) {
                 throw new IllegalStateException("Primary write not accepted");
@@ -652,7 +652,7 @@ public final class WriteWithReplicaAck {
 
             long acknowledgments = jedis.waitReplicas(1, 1500);
             if (acknowledgments < 1) {
-                // Redis primary có thể ĐÃ ghi; WAIT thiếu ACK không rollback SET.
+                // Redis primary may HAVE written; missing WAIT ACK does not roll back SET.
                 return Result.PRIMARY_WRITTEN_REPLICA_ACK_NOT_CONFIRMED;
             }
 
@@ -667,79 +667,79 @@ public final class WriteWithReplicaAck {
 }
 ```
 
-**Quan trọng:** đây là ví dụ minh họa cơ chế `WAIT`, chưa phải giải pháp production hoàn chỉnh. Một lỗi socket/timeout giữa `SET` và `WAIT` có thể để lại **outcome unknown**. Để xử lý chính xác, phải gắn business ID, kiểm tra trạng thái tại nguồn và tránh retry ghi có side effect hai lần.
+**Important:** this illustrates the `WAIT` mechanism, not a complete production solution. A socket/timeout error between `SET` and `WAIT` leaves an **unknown outcome**. Handling it properly requires tracking business IDs, checking source state, and avoiding retrying writes with duplicate side effects.
 
-### 17.1. Vì sao không dùng hai lần pool.getResource()?
+### 17.1. Why Not Call pool.getResource() Twice?
 
-Sai:
+Wrong:
 
 ```java
 try (Jedis writer = pool.getResource()) {
     writer.set(key, value);
 }
 try (Jedis reader = pool.getResource()) {
-    reader.waitReplicas(1, 1500); // Không gắn với offset writer trước đó.
+    reader.waitReplicas(1, 1500); // Not tied to the prior writer's offset.
 }
 ```
 
-Hai lần mượn không bảo đảm cùng connection; ngay cả khi pool có lúc trả cùng socket, code không thể dựa vào tình cờ ấy.
+Two separate borrows do not guarantee the same connection; even if the pool happens to return the same socket sometimes, code cannot rely on coincidence.
 
-### 17.2. WAIT không tự tạo idempotency
+### 17.2. WAIT Does Not Create Idempotency
 
-Trong ví dụ trên, `jedis.set(key,payload)` có thể vô tình “idempotent theo giá trị cuối” nếu cùng key và cùng payload. Nhưng thao tác thật như `DECRBY stock 1`, `INCR balance` hoặc `XADD` có side effect khác nhau khi retry. `WAIT`/`WAITAOF` không tạo business dedup.
+In the example above, `jedis.set(key, payload)` might happen to look "last-value idempotent" for the same key and payload. Real operations like `DECRBY stock 1`, `INCR balance`, or `XADD` have distinct side effects when retried. `WAIT`/`WAITAOF` do not provide business deduplication.
 
-### 17.3. Redis Cloud/managed và proxy
+### 17.3. Managed/Redis Cloud and Proxies
 
-Nếu kết nối đi qua proxy/router hoặc sử dụng client tự điều phối Cluster, cần kiểm chứng `WAIT` có gắn đúng context primary/shard trên sản phẩm đó. Không suy ra mẫu `JedisPool` tới một node local áp dụng nguyên trạng cho Redis Cloud Active-Active hoặc Cluster nhiều primary.
+If connections traverse a proxy/router or use a Cluster-routing client, verify whether `WAIT` binds to the proper primary/shard context in that product. Do not assume a local single-node `JedisPool` pattern applies unchanged to Redis Cloud Active-Active or multi-primary Cluster.
 
-## 18. Lỗi sau ghi, timeout và idempotency
+## 18. Post-Write Errors, Timeouts, and Idempotency
 
-Một API xử lý “đặt giữ hàng”:
+An API processing "reserve inventory":
 
 ```text
 1) DECRBY stock:sku17 1
 2) WAIT 1 1000
-3) Trả xác nhận cho client
+3) Return confirmation to client
 ```
 
-Các tình huống:
+Scenarios:
 
-| Tình huống | Trạng thái có thể | Cách ứng dụng xử lý |
+| Scenario | Possible State | How Application Should Handle |
 | --- | --- | --- |
-| `DECRBY` báo lỗi chắc chắn | Write không đạt contract | Sửa dữ liệu/điều kiện |
-| Write trả OK và WAIT đủ ACK | Đã xử lý trên primary + ACK từ replica | Trả mức bảo vệ tương ứng, không khẳng định zero loss |
-| Write trả OK nhưng WAIT thiếu ACK | Primary **có thể đã ghi**, replica chưa xác nhận đủ | Không rollback giả; ghi nhận mức bảo vệ thấp |
-| Timeout khi gửi write | Không biết primary có xử lý chưa | Tra cứu business ID, không retry vô điều kiện |
-| Timeout khi gọi WAIT | Write trước đó có thể đã chạy, ACK có thể đến muộn | Đối soát trạng thái, không gọi write mới mù |
-| Failover giữa write và WAIT | Node/connection thay đổi | Xem outcome unknown; xử lý topology và idempotency |
-| Primary cũ quay lại sau promotion | Có thể cần resync và bỏ history diverged | Không tin riêng primary cũ là source of truth |
+| `DECRBY` returns definitive error | Write failed contract | Fix input/preconditions |
+| Write returns OK and WAIT gets enough ACKs | Processed on primary + replica ACKed | Report matching protection level, never claim zero loss |
+| Write returns OK yet WAIT falls short | Primary **may have written**, insufficient replica ACKs | Do not pretend rollback; record lower protection level |
+| Timeout while sending write | Unknown whether primary executed | Query business ID; never retry unconditionally |
+| Timeout during WAIT | Prior write may have run, ACK may arrive late | Reconcile state; do not blindly issue a new write |
+| Failover between write and WAIT | Node/connection changed | Treat outcome as unknown; handle topology and idempotency |
+| Old primary returns after promotion | May need resync and drop diverged history | Do not trust old primary alone as source of truth |
 
-### 18.1. Idempotency key ở nguồn có thẩm quyền
+### 18.1. Idempotency Key at the Authoritative Source
 
-Một thiết kế an toàn hơn khi nghiệp vụ quan trọng:
+A safer design when business integrity matters:
 
-1. Nhận `operationId` duy nhất từ request.
-2. Database giao dịch có unique constraint/transaction ghi nhận operation và thay đổi có thẩm quyền.
-3. Sự kiện outbox phát cập nhật cache/Redis và có thể retry idempotent.
-4. Redis giữ cache/materialized state; replica giúp HA và scale read.
-5. Sau failover, tái dựng Redis từ source of truth nếu cần.
+1. Receive a unique `operationId` from the request.
+2. Transactional database with unique constraint/transaction records the operation and authoritative change.
+3. Outbox event publishes cache/Redis updates and can retry idempotently.
+4. Redis holds cache/materialized state; replicas aid HA and read scaling.
+5. After failover, rebuild Redis from the source of truth if needed.
 
-Nếu Redis thật sự là nguồn duy nhất, phải thiết kế dedup và persistence nghiêm túc, có khả năng reconcile, chấp nhận rằng Redis asynchronous replication **không cung cấp cam kết ACID xuyên cluster**.
+If Redis truly is the sole store, implement strict deduplication and persistence, maintain reconciliation capability, and accept that asynchronous Redis replication **does not provide cross-cluster ACID guarantees**.
 
-### 18.2. Không biến thiếu ACK thành “cứ gửi lại lệnh”
+### 18.2. Do Not Turn Insufficient ACKs into "Just Re-Send the Command"
 
-Ví dụ `INCR` đã tăng counter rồi `WAIT` trả 0. Nếu client chạy `INCR` lại để “thử replication”, counter có thể thành +2. Nếu cần đợi thêm, xem xét `WAIT` lại trên đúng connection trong giới hạn deadline, chứ **không tái thực hiện write nghiệp vụ** mà không có dedup.
+For instance, `INCR` incremented a counter and then `WAIT` returned 0. If the client runs `INCR` again to "retry replication", the counter becomes +2. To wait longer, consider calling `WAIT` again on the exact same connection within deadline limits—never **re-execute business writes** without deduplication.
 
-## 19. INFO replication: theo dõi liên kết và offset
+## 19. INFO replication: Tracking Links and Offsets
 
-Trên node Redis tự quản lý có quyền phù hợp:
+On a self-managed Redis node with proper permissions:
 
 ```redis
 INFO replication
 ROLE
 ```
 
-Ví dụ **giá trị minh họa, không phải output bảo đảm của mọi Redis**:
+Illustrative **sample values, not guaranteed output of every Redis**:
 
 ```text
 # Replication
@@ -753,7 +753,7 @@ repl_backlog_size:1048576
 repl_backlog_histlen:780000
 ```
 
-Một replica có thể hiển thị:
+A replica may show:
 
 ```text
 role:slave
@@ -766,163 +766,163 @@ slave_read_repl_offset:420500
 slave_repl_offset:420500
 ```
 
-Tên field và tính khả dụng phụ thuộc phiên bản; không hardcode mọi field như bắt buộc có trên server thực.
+Field names and availability depend on version; do not hardcode all fields as mandatory on live servers.
 
-### 19.1. Cách đọc lag theo thời gian
+### 19.1. Reading Lag Over Time
 
-`lag=0` trong dòng `slave0` thường cho thấy replica có phản hồi ACK gần đây theo độ phân giải giây. Nó **không phải bằng chứng zero lag cho từng write vừa được primary ACK trong mili giây này**.
+`lag=0` on `slave0` generally shows the replica responded with a recent ACK at second-level resolution. It is **not proof of zero lag for every write ACKed by the primary within this millisecond**.
 
-`master_last_io_seconds_ago` cho biết thời gian từ lần nhận dữ liệu tương tác với primary, không phải một upper bound chắc chắn của stale read. Cần kết hợp offset, health, business freshness và monitoring.
+`master_last_io_seconds_ago` indicates time since the last interactive I/O with the primary, not a strict upper bound on stale reads. Combine offsets, health, business freshness, and monitoring.
 
-### 19.2. Hãy nhìn cả hướng primary và replica
+### 19.2. Inspect Both Primary and Replica Perspectives
 
-- Trên primary: `connected_slaves`, từng dòng `slaveN` gồm `state`, `offset`, `lag`, backlog và master offset.
-- Trên replica: `master_link_status`, `master_sync_in_progress`, offset, `master_last_io_seconds_ago`, tình trạng tải full sync.
-- Trong Sentinel/Cluster: trạng thái failover, số replica phù hợp và topology/promotion events.
+- On primary: `connected_slaves`, each `slaveN` line (`state`, `offset`, `lag`), backlog, and master offset.
+- On replica: `master_link_status`, `master_sync_in_progress`, offsets, `master_last_io_seconds_ago`, full sync load state.
+- In Sentinel/Cluster: failover state, eligible replica counts, and topology/promotion events.
 
-Một primary hiển thị `connected_slaves:1` không chứng minh replica đang có mọi dữ liệu mới nhất.
+A primary showing `connected_slaves:1` does not prove the replica holds all the latest data.
 
-## 20. Monitoring production: đo cửa sổ rủi ro thay vì đếm node
+## 20. Production Monitoring: Measuring the Risk Window Instead of Counting Nodes
 
-Một dashboard nên có:
+A dashboard should include:
 
-| Metric | Ý nghĩa | Đánh giá |
+| Metric | Meaning | Assessment |
 | --- | --- | --- |
-| Primary/replica roles | Topology thực | Bất ngờ đổi role cần alert |
-| `master_link_status` | Kết nối replica ↔ primary | `down` kéo dài làm tăng rủi ro lag |
-| `connected_slaves` | Số replica primary thấy | So với HA policy |
-| `slaveN.offset` vs master offset | Độ chậm theo byte stream | Chỉ trừ khi cùng history |
-| `slaveN.lag` | Tuổi ACK gần nhất tính bằng giây | Không xem như RPO |
-| `master_sync_in_progress` | Full/partial sync đang diễn ra | Phân tích load và read freshness |
-| Backlog size/histlen | Khả năng PSYNC phần thiếu | So với write throughput/network loss |
-| `WAIT` insufficient ACK rate | Số write thiếu mức bảo vệ kỳ vọng | Metric ứng dụng rất quan trọng |
-| `WAITAOF` fsync counts | Số node đã fsync | Tách local và replicas |
-| `NOREPLICAS` rate | Primary đang từ chối writes do policy | Alert availability |
-| AOF/RDB errors | Lỗi persistence độc lập replication | Rủi ro durability |
-| Failover/promotion count | Thay đổi lịch sử và nguy cơ divergence | Incident analysis |
-| Replica read staleness | Tuổi dữ liệu theo business version | Cần instrumentation ngoài Redis |
-| JVM request latency | p50/p95/p99 write + WAIT | Cân đối safety và latency |
+| Primary/replica roles | Actual topology | Unexpected role changes require alerting |
+| `master_link_status` | Replica ↔ primary link | Prolonged `down` increases lag risk |
+| `connected_slaves` | Replicas visible to primary | Compare against HA policy |
+| `slaveN.offset` vs. master offset | Stream byte lag | Subtract only within same history |
+| `slaveN.lag` | Most recent ACK age in seconds | Do not treat as RPO |
+| `master_sync_in_progress` | Full/partial sync active | Analyze load and read freshness |
+| Backlog size/histlen | Eligibility for `PSYNC` of missed portion | Compare to write throughput/network drops |
+| `WAIT` insufficient ACK rate | Writes missing expected protection level | Crucial application metric |
+| `WAITAOF` fsync counts | Nodes confirmed fsynced | Separate local and replicas |
+| `NOREPLICAS` rate | Primary rejecting writes by policy | Availability alert |
+| AOF/RDB errors | Persistence failures independent of replication | Durability risk |
+| Failover/promotion count | History changes and divergence risk | Incident analysis |
+| Replica read staleness | Data age by business version | Requires instrumentation outside Redis |
+| JVM request latency | p50/p95/p99 write + WAIT | Balance safety and latency |
 
-### 20.1. Metric business version là bằng chứng mạnh hơn
+### 20.1. Business-Version Metrics Are Stronger Evidence
 
-Nếu ứng dụng có update sequence/version trên mỗi aggregate, có thể kiểm tra một số ID mẫu trên primary và replica để thấy **khác biệt quan sát được**. Tuy nhiên, không tự suy ra snapshot toàn Redis nhất quán từ vài ID mẫu; đây là telemetry bổ sung.
+If the application maintains an update sequence/version per aggregate, sampling a few IDs across primary and replica can expose **observable drift**. However, never extrapolate cluster-wide snapshot consistency from a few sample IDs; this is supplementary telemetry.
 
-### 20.2. Không chỉ alert khi replica hoàn toàn down
+### 20.2. Do Not Alert Only When a Replica Is Completely Down
 
-Replica còn `up` nhưng network chậm, CPU bận, disk/AOF fsync nghẽn hoặc full sync lặp đi lặp lại vẫn có thể khiến cửa sổ dữ liệu chưa được bảo vệ lớn. Alert cần bắt cả offset lag, age ACK, full-sync duration và persistence failures.
+A replica that remains `up` yet suffers slow networking, busy CPU, choked disk/AOF fsync, or repeated full syncs can still create a large window of unprotected data. Alerts must cover offset lag, ACK age, full-sync duration, and persistence failures.
 
-## 21. Runbook: xử lý replication lag và sự cố network
+## 21. Runbook: Handling Replication Lag and Network Incidents
 
-Khi phát hiện lag/`NOREPLICAS` hoặc read stale:
+When detecting lag/`NOREPLICAS` or stale reads:
 
-1. Xác định **đúng môi trường/node/shard** và topology hiện tại; không dùng hostname cũ nếu failover vừa xảy ra.
-2. Đọc `INFO replication`/`ROLE` từ primary và replica khi có quyền.
-3. Kiểm tra `master_link_status`, offset, `lag`, `master_sync_in_progress`, backlog.
-4. Xem network connectivity, DNS/TLS/ACL, CPU, disk, memory, full sync và Redis logs.
-5. Đối chiếu rủi ro RPO: primary vẫn nhận writes? `min-replicas-to-write` đang áp? App đã dùng WAIT/WAITAOF?
-6. Nếu replica dùng cho read, cân nhắc **tạm chuyển read sang primary** theo policy khi replica quá cũ.
-7. Không tự promote/reconfigure replica hoặc tắt min-replicas policy trên production.
-8. Khi topology ổn định, kiểm tra business invariants/idempotency và tìm các write có kết quả không rõ.
-9. Giám sát cho tới khi replica theo kịp và persistence/backup trở lại chuẩn.
-10. Ghi sự cố, tiến trình timeline, write ACK có thể bị mất, nguyên nhân gốc và hành động phòng ngừa.
+1. Identify the **exact environment/node/shard** and current topology; do not use old hostnames if failover just happened.
+2. Read `INFO replication`/`ROLE` from primary and replicas when authorized.
+3. Check `master_link_status`, offsets, `lag`, `master_sync_in_progress`, and backlog.
+4. Inspect network connectivity, DNS/TLS/ACLs, CPU, disk, memory, full syncs, and Redis logs.
+5. Assess RPO risk: is the primary still accepting writes? Is `min-replicas-to-write` active? Did the app use WAIT/WAITAOF?
+6. If replicas serve reads, consider **temporarily routing reads to primary** per policy when replicas are too stale.
+7. Do not manually promote/reconfigure replicas or disable min-replicas policies on production.
+8. Once topology stabilizes, verify business invariants/idempotency and identify writes with unknown outcomes.
+9. Monitor until replicas catch up and persistence/backups return to baseline.
+10. Document the incident, timeline, potentially lost ACKed writes, root cause, and preventive actions.
 
-### 21.1. Tránh thao tác làm mất dữ liệu trong lúc điều tra
+### 21.1. Avoid Destructive Operations During Investigation
 
 ```redis
 REPLICAOF NO ONE
 REPLICAOF 127.0.0.1 6379
 ```
 
-Hai lệnh trên là **lệnh đổi role/topology**. Trên một replica, `REPLICAOF NO ONE` có thể promote thành primary; `REPLICAOF host port` có thể làm dữ liệu hiện tại bị thay bởi snapshot/luồng của primary đích. **Không chạy trên production như một bước chẩn đoán thông thường**. Chỉ controller HA/operator được ủy quyền mới thực hiện theo quy trình.
+Both are **role/topology-changing commands**. On a replica, `REPLICAOF NO ONE` can promote it to primary; `REPLICAOF host port` can overwrite its current dataset with the target primary's snapshot/stream. **Never run them on production as routine diagnostic steps.** Only authorized HA controllers or operators execute them under a runbook.
 
-### 21.2. Khi thấy NOREPLICAS
+### 21.2. When Seeing NOREPLICAS
 
-Không coi đây là lỗi client có thể retry vô hạn cho tới khi Redis tự “chịu ghi”. Đây là **một quyết định an toàn dữ liệu cấu hình trên primary**. Cần tìm nguyên nhân replica không đủ điều kiện, đánh giá availability vs RPO và chỉ thay policy sau phê duyệt.
+Do not treat this as a client error to retry infinitely until Redis "gives in and accepts writes." It is an **intentional data-safety gate configured on the primary**. Investigate why replicas fail eligibility, evaluate availability vs. RPO, and change policy only after approval.
 
-## 22. Tình huống thiết kế A: session và token thu hồi
+## 22. Design Scenario A: Sessions and Token Revocation
 
-Một hệ thống auth ghi `session:42 revoked=true` trên primary, đồng thời dịch vụ kiểm tra session lại đọc replica.
+An auth system writes `session:42 revoked=true` to the primary while the session-validation service reads from a replica.
 
-- Primary có thể trả `OK` ngay cho thao tác thu hồi.
-- Replica chưa nhận write, `GET session:42` có thể vẫn thấy session còn hiệu lực.
-- Một lần đọc stale có thể tạo **rủi ro bảo mật** trong cửa sổ replication lag.
+- Primary may immediately return `OK` for revocation.
+- Replica has not yet received the write; `GET session:42` may still show the session active.
+- A stale read creates a **security exposure** during the replication lag window.
 
-Giải pháp kiến trúc:
-- Đường xác thực/thu hồi nhạy cảm không dựa hoàn toàn vào async replica đọc stale.
-- Dùng source-of-truth/primary hoặc hệ thống auth có consistency contract phù hợp.
-- Áp TTL/rotation token, phiên bản quyền, cơ chế revoke list và fail-closed theo yêu cầu.
-- Có kiểm thử network partition/replica lag, không chỉ thử ở một instance local.
+Architectural solutions:
+- Sensitive auth/revocation paths should not rely solely on async stale replica reads.
+- Use the source-of-truth/primary or an auth store with matching consistency contracts.
+- Apply short token TTLs/rotation, permission versioning, revocation lists, and fail-closed logic as required.
+- Test network partitions and replica lag, not just a single local instance.
 
-**Đây không phải bài toán WAIT là đủ.** `WAIT` làm replica có khả năng đã nhận một write, nhưng request xác thực tiếp theo có thể đi tới **replica khác** hoặc xảy ra trong failover; cần policy đọc và định tuyến.
+**`WAIT` alone does not solve this.** `WAIT` increases the odds a replica received a write, yet the next auth request might hit a **different replica** or occur during failover; you need read and routing policies.
 
-## 23. Tình huống thiết kế B: queue và payment
+## 23. Design Scenario B: Queues and Payments
 
-Một worker nhận message từ Redis Streams, ghi `status=processed` trên Redis rồi gửi tác động thanh toán qua hệ thống ngoài.
+A worker consumes a message from Redis Streams, marks `status=processed` in Redis, and triggers an external payment side effect.
 
-Nếu Redis mất acknowledged status sau failover, message có thể được xử lý lại. Nếu ứng dụng không có idempotency, payment bị thực thi hai lần.
+If Redis loses the acknowledged status after failover, the message may be reprocessed. Without application idempotency, the payment executes twice.
 
-Hướng xử lý:
-- Mỗi payment có **stable paymentId** và unique constraint/idempotency ở provider hoặc database.
-- Dùng outbox/transaction phù hợp cho trạng thái nghiệp vụ có thẩm quyền.
-- Redis Streams/replicas có thể giúp phân phối và HA nhưng không đảm bảo exactly-once business effect.
-- Monitor consumer acknowledgments, pending entries và khoảng mất dữ liệu khi failover.
-- Không suy ra từ `XACK` thành công rằng nội dung đã fsync trên mọi replica.
+Mitigations:
+- Give every payment a **stable paymentId** with unique constraints/idempotency at the provider or database.
+- Use outbox/transactions appropriately for authoritative business state.
+- Redis Streams/replicas aid distribution and HA, yet do not guarantee exactly-once business effects.
+- Monitor consumer acknowledgements, pending entries, and failover loss windows.
+- Never infer from a successful `XACK` that contents have been fsynced on every replica.
 
-## 24. Tình huống thiết kế C: cache có thể dựng lại
+## 24. Design Scenario C: Rebuildable Cache
 
-Một Redis cache giữ 2 triệu bản ghi product lấy từ database. Nếu mất vài giây write cache sau failover:
-- Cache có thể chứa giá trị cũ hoặc miss.
-- Ứng dụng có thể reload từ database.
-- RPO của **cache** có thể chấp nhận rộng hơn RPO của **database gốc**.
+A Redis cache stores 2 million product records sourced from a database. If a few seconds of cache writes are lost after failover:
+- The cache may return stale values or misses.
+- The application can reload from the database.
+- Cache **RPO** can safely be looser than **database** RPO.
 
-Tuy nhiên, khi replica đọc dữ liệu cũ, ứng dụng cần tránh trả những giá trị đã bị thu hồi (giá/permission) nếu nghiệp vụ không cho phép. Cache warmup/invalidations và nguồn sự thật vẫn là một phần thiết kế.
+Even so, when reading stale data from replicas, avoid returning revoked values (prices/permissions) if business rules forbid it. Cache warmup/invalidation and the source of truth remain part of the design.
 
-**Không phải mọi hệ thống Redis đều cần `WAIT 2 1000` cho từng `SET cache`**. Chi phí latency/availability có thể lớn hơn lợi ích nếu dữ liệu có thể tái tạo.
+**Not every Redis workload needs `WAIT 2 1000` on every `SET cache`**. Latency and availability costs can outweigh benefits when data is rebuildable.
 
-## 25. Bài thực hành an toàn: quan sát replication và WAIT
+## 25. Safe Hands-On Lab: Observing Replication and WAIT
 
-**Điều kiện bắt buộc:** sử dụng Redis Open Source **riêng để học**, đã có một primary thử nghiệm và một replica thử nghiệm hoặc lab do người quản trị tạo. Ví dụ giả định primary ở `127.0.0.1:6379`, replica ở `127.0.0.1:6380`. Đây **không phải cấu hình production**. Không ép sửa role trên Redis có dữ liệu thật và không kill primary để “xem mất dữ liệu”.
+**Mandatory prerequisites:** use an isolated Redis Open Source **learning environment** with a test primary and test replica or admin-provisioned lab. Assume primary at `127.0.0.1:6379` and replica at `127.0.0.1:6380`. This **is not a production setup**. Never alter roles on Redis holding real data, and never kill a primary to "observe data loss."
 
-### 25.1. Kiểm tra topology không thay đổi dữ liệu
+### 25.1. Inspect Topology Without Modifying Data
 
-Trên primary:
+On primary:
 
 ```bash
 redis-cli -h 127.0.0.1 -p 6379 INFO replication
 redis-cli -h 127.0.0.1 -p 6379 ROLE
 ```
 
-Trên replica:
+On replica:
 
 ```bash
 redis-cli -h 127.0.0.1 -p 6380 INFO replication
 redis-cli -h 127.0.0.1 -p 6380 ROLE
 ```
 
-Kỳ vọng:
-- Primary có `role:master`, thấy ít nhất một replica ở trạng thái online sau sync.
-- Replica có `role:slave`, `master_link_status:up` và `master_sync_in_progress:0` sau khi sync hoàn tất.
+Expected:
+- Primary shows `role:master` and at least one online replica after sync.
+- Replica shows `role:slave`, `master_link_status:up`, and `master_sync_in_progress:0` once sync completes.
 
-Nếu chưa có replica trong lab, không chạy ngay `REPLICAOF` trên instance dùng chung. Hãy dùng **hai instance mới hoàn toàn và rỗng**, có data directory riêng, hoặc để người vận hành thiết lập topology thử nghiệm.
+If no replica exists in your lab yet, never run `REPLICAOF` on a shared instance. Start **two brand-new empty instances** with separate data directories, or ask an administrator to provision the test topology.
 
-### 25.2. Ghi vào primary và đọc từ replica
+### 25.2. Write to Primary and Read from Replica
 
 ```bash
 redis-cli -h 127.0.0.1 -p 6379 SET lab:repl:004:demo v1
 redis-cli -h 127.0.0.1 -p 6380 GET lab:repl:004:demo
 ```
 
-Khi liên kết khỏe và replication đã bắt kịp, replica trả `v1`. Nếu đọc ngay lập tức, nó **có thể** chưa kịp; việc nhiều lần demo nhận v1 ngay không chứng minh nhân bản đồng bộ trong mọi tình huống.
+When the link is healthy and replication has caught up, the replica returns `v1`. Reading immediately **may** miss it; seeing `v1` immediately in repeated demos does not prove replication is synchronous under all conditions.
 
-### 25.3. Quan sát WAIT trên một connection
+### 25.3. Observing WAIT on a Single Connection
 
-Mở một terminal tương tác với **primary**:
+Open an interactive terminal to the **primary**:
 
 ```bash
 redis-cli -h 127.0.0.1 -p 6379
 ```
 
-Trong chính terminal ấy:
+Inside that same terminal:
 
 ```redis
 SET lab:repl:004:demo v2
@@ -930,75 +930,75 @@ WAIT 1 1000
 GET lab:repl:004:demo
 ```
 
-Kỳ vọng khi replica online và kịp ACK:
-- `SET` trả `OK`.
-- `WAIT 1 1000` trả số `>= 1`.
-- `GET` trên primary trả `v2`.
+Expected when the replica is online and ACKs in time:
+- `SET` returns `OK`.
+- `WAIT 1 1000` returns `>= 1`.
+- `GET` on primary returns `v2`.
 
-Nếu `WAIT` trả `0` do timeout, **không** kết luận `SET` tự bị rollback. Kiểm tra lại replica và metric trước khi đánh dấu đáp ứng yêu cầu.
+If `WAIT` returns `0` due to timeout, **do not** conclude `SET` rolled back automatically. Check replica and metrics before declaring failure.
 
-### 25.4. Kiểm tra replica lag và offset
+### 25.4. Checking Replica Lag and Offsets
 
 ```redis
 INFO replication
 ```
 
-Ghi các trường:
+Record:
 - `master_replid`.
 - `master_repl_offset`.
-- `connected_slaves`, `slaveN.offset` và `slaveN.lag`.
-- `repl_backlog_size` và `repl_backlog_histlen`.
+- `connected_slaves`, `slaveN.offset`, and `slaveN.lag`.
+- `repl_backlog_size` and `repl_backlog_histlen`.
 
-Trên replica, ghi `master_link_status`, `master_last_io_seconds_ago`, các offset có sẵn. Tính chênh offset **chỉ khi cùng replication history**; không dùng chênh này để khẳng định đã mất chính xác N lệnh.
+On the replica, record `master_link_status`, `master_last_io_seconds_ago`, and available offsets. Calculate offset gap **only within the same replication history**; do not use it to claim exactly N commands were lost.
 
-### 25.5. Kiểm tra lỗi thiếu replica mà không phá mạng
+### 25.5. Testing Insufficient Replicas Without Breaking Networking
 
-Nếu lab chưa có replica và không được phép tạo thêm, có thể gọi `WAIT 1 300` sau khi `SET` trên standalone Redis **để quan sát** việc lệnh trả số replica thực tế (thường 0), không cần tắt bất kỳ instance nào. Không chỉnh mạng hay ép failover.
+If your lab lacks a replica and you cannot add one, you can run `WAIT 1 300` after `SET` on standalone Redis **to observe** it returning the actual replica count (usually 0) without shutting anything down. Do not alter networking or force failovers.
 
 ```redis
 SET lab:repl:004:single v1
 WAIT 1 300
 ```
 
-Lệnh này có thể trả `0` sau khoảng timeout nếu không có replica ACK. Vẫn phải hiểu write `single=v1` đã được primary xử lý.
+This may return `0` after the timeout if no replica ACKs. Still recognize that the write `single=v1` was processed by the primary.
 
-### 25.6. WAITAOF là bài tùy chọn theo capability
+### 25.6. Optional WAITAOF Exercise (Capability-Dependent)
 
-Chỉ thực hiện nếu Redis test hỗ trợ **Redis 7.2+**, AOF đã bật và hệ thống cho phép:
+Run only if your test Redis supports **Redis 7.2+**, AOF is enabled, and policy allows:
 
 ```redis
 SET lab:repl:004:aof-check v1
 WAITAOF 1 1 1000
 ```
 
-Kiểm tra hai số trả về:
-- Local `>=1` là local fsync đã đạt.
-- Replica `>=1` là ít nhất một replica fsync đã đạt.
-- Nếu số nhỏ hơn yêu cầu, coi là **chưa đủ xác nhận**, không tự retry write.
+Check both returned integers:
+- Local `>=1` means local fsync succeeded.
+- Replica `>=1` means at least one replica fsync succeeded.
+- If either is below target, treat as **insufficient confirmation** rather than retrying the write.
 
-Không tự `CONFIG SET appendonly yes` trên Redis dùng chung để làm bài thực hành vì việc bật AOF có tác động persistence và vận hành.
+Never run `CONFIG SET appendonly yes` on a shared Redis instance for an exercise because enabling AOF has persistence and operational impacts.
 
-### 25.7. Thảo luận failover bằng timeline, không phá primary
+### 25.7. Timeline Discussion on Failover Without Breaking Primary
 
-Cho sơ đồ:
+Given:
 
 ```text
-A ACK write X ở offset 1000.
-R1 đã ACK offset 1000.
-R2 mới ACK offset 980.
-A crash, R1 cũng unreachable, R2 được promote.
+A ACKs write X at offset 1000.
+R1 ACKed offset 1000.
+R2 only ACKed offset 980.
+A crashes, R1 is also unreachable, R2 is promoted.
 ```
 
-Trả lời:
-1. X có chắc tồn tại trên primary mới R2 không?
-2. `WAIT 1` thành công trước crash có đủ bảo đảm không?
-3. Nếu X là thanh toán quan trọng, cần thành phần nào khác?
+Answer:
+1. Is X guaranteed to exist on new primary R2?
+2. Would a successful `WAIT 1` prior to the crash guarantee it?
+3. If X is a critical payment, what additional components are needed?
 
-Kỳ vọng: (1) không chắc, (2) không, (3) nguồn transaction có thẩm quyền, idempotency, persistence và recovery policy.
+Expected: (1) not guaranteed, (2) no, (3) an authoritative transactional source, idempotency, persistence, and a recovery policy.
 
-Không tắt process hoặc dùng `REPLICAOF NO ONE` trên production để chứng minh ví dụ mất write.
+Do not kill processes or run `REPLICAOF NO ONE` on production to demonstrate write loss.
 
-### 25.8. Dọn dữ liệu đúng namespace
+### 25.8. Clean Up Within the Namespace
 
 ```redis
 UNLINK lab:repl:004:demo
@@ -1008,148 +1008,148 @@ UNLINK lab:repl:004:counter
 UNLINK lab:repl:004:durable
 ```
 
-Thực hiện trên **primary** lab. Để replica nhận lệnh xóa qua replication; không ghi/xóa trực tiếp trên replica read-only. Nếu cần kiểm tra, đọc `GET` từ replica sau khi nó theo kịp. Không dùng `FLUSHALL`/`FLUSHDB`, không đổi role hoặc phá volume.
+Execute on the lab **primary**. Let replicas receive the deletions via replication; never write/delete directly on a read-only replica. If verifying, `GET` from the replica after it catches up. Never use `FLUSHALL`/`FLUSHDB`, change roles, or delete volumes.
 
-## 26. Lỗi thường gặp và cách chẩn đoán
+## 26. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `SET` OK nhưng replica trả giá trị cũ | Async replication chưa đến hoặc read từ sai node | `INFO replication`, route đọc và freshness |
-| `WAIT 1 1000` trả 0 | Chưa có replica ACK theo yêu cầu trong timeout | Kiểm tra link/lag; không retry ghi mù |
-| `WAIT` gọi ở pooled connection khác write | Offset không thuộc connection đó | Giữ cùng Jedis connection và đúng primary |
-| `WAIT` trong MULTI không chờ như mong muốn | Ngữ cảnh không cho blocking | Gọi sau EXEC cùng connection |
-| `WAITAOF` báo lỗi với numlocal=1 | AOF local chưa bật hoặc version/ACL không hỗ trợ | Xác minh `INFO persistence`/version |
-| `WAITAOF` trả [1,0] | Local fsync đạt, replica fsync chưa đạt | So ngưỡng, xử lý policy |
-| `NOREPLICAS` | Primary thấy thiếu replica khỏe theo cấu hình | Network, replica lag và policy HA |
-| `READONLY` trên write | Gửi write tới replica hoặc primary đã đổi vai trò | Refresh topology/primary routing |
-| `MASTERDOWN` khi đọc replica | Link down, stale-data mode không cho read | Health/fallback theo consistency |
-| `master_link_status:down` | Network, auth, TLS, primary không sẵn sàng | Check logs/config, không promote tùy tiện |
-| Full sync lặp đi lặp lại | Backlog thiếu, link chập chờn, replica restart | Đo write rate và backlog/I/O |
-| Offset không so sánh được | Replication history/replid khác | Đối chiếu replid/epoch sau failover |
-| ACK rồi sau failover mất dữ liệu | Write chưa tới replica được chọn hoặc chưa durable | RPO, WAIT/WAITAOF + backup/idempotency |
-| Primary không persistence restart rỗng | Dữ liệu chỉ RAM bị mất, replica sync dữ liệu trống | Thiết kế persistence/auto-restart/HA |
-| Cluster một shard vẫn stale dù shard khác khỏe | Mỗi primary có luồng replication riêng | Quan sát đúng shard/slot |
-| HTTP timeout sau write | Kết quả có thể đã được áp dụng | Reconcile theo business operationId |
-| Metric `lag=0` nhưng đọc vẫn có thể stale | Lag theo tuổi ACK, không phải barrier từng write | Dùng read/write routing hoặc WAIT phù hợp |
+| `SET` OK yet replica returns stale value | Async replication not arrived yet or wrong read node | `INFO replication`, read routing and freshness |
+| `WAIT 1 1000` returns 0 | Insufficient replica ACKs within timeout | Check link/lag; do not blindly retry writes |
+| `WAIT` called on a different pooled connection from write | Offset does not belong to that connection | Pin same Jedis connection and right primary |
+| `WAIT` inside MULTI does not wait as expected | Context forbids blocking | Call after EXEC on same connection |
+| `WAITAOF` errors with numlocal=1 | Local AOF disabled or version/ACL unsupported | Verify `INFO persistence`/version |
+| `WAITAOF` returns [1,0] | Local fsync achieved, replica fsync not achieved | Compare thresholds, apply policy |
+| `NOREPLICAS` | Primary sees too few healthy replicas per config | Network, replica lag, and HA policy |
+| `READONLY` on write | Write sent to replica or primary changed role | Refresh topology/primary routing |
+| `MASTERDOWN` on replica read | Link down, stale-data mode disallows reads | Health/fallback per consistency rules |
+| `master_link_status:down` | Network, auth, TLS, primary unavailable | Check logs/config; do not promote arbitrarily |
+| Repeated full syncs | Insufficient backlog, flapping link, replica restarts | Measure write rate and backlog/I/O |
+| Incomparable offsets | Different replication history/replid | Check replid/epoch post-failover |
+| ACKed yet data lost after failover | Write never reached elected replica or not durable | RPO, WAIT/WAITAOF + backup/idempotency |
+| No-persistence primary restarts empty | RAM-only data lost, replica syncs empty dataset | Design persistence/auto-restart/HA |
+| Cluster shard stale while other shards healthy | Each primary has its own replication stream | Inspect exact shard/slot |
+| HTTP timeout after write | Outcome may already be applied | Reconcile using business operationId |
+| `lag=0` yet reads still return stale | `lag` is ACK age, not a per-write barrier | Use proper read/write routing or WAIT |
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-**Câu 1.** Vì sao một lệnh `SET` đã trả `OK` vẫn có thể biến mất sau failover Redis?
+**Q1.** Why can a `SET` command that already returned `OK` still vanish after a Redis failover?
 
-**Câu 2.** “ACK trên primary”, “ACK offset từ replica” và “AOF fsync” khác nhau ở điểm nào?
+**Q2.** How do "ACK on primary", "replica offset ACK", and "AOF fsync" differ?
 
-**Câu 3.** Cửa sổ mất dữ liệu có phải luôn đúng một giây không? Hãy nêu ít nhất bốn yếu tố làm nó thay đổi.
+**Q3.** Is the data-loss window always exactly one second? Name at least four factors that change it.
 
-**Câu 4.** Nếu primary offset 12000, replica offset 11800 với cùng replid, có thể kết luận replica thiếu 200 lệnh không?
+**Q4.** If primary offset is 12000 and replica offset is 11800 under the same replid, can we conclude the replica is missing 200 commands?
 
-**Câu 5.** Replication backlog giúp điều gì? Nó có phải backup lâu dài không?
+**Q5.** What does the replication backlog help with? Is it a long-term backup?
 
-**Câu 6.** Khi nào Redis dùng partial `PSYNC` và khi nào cần full sync?
+**Q6.** When does Redis use partial `PSYNC` and when is a full sync needed?
 
-**Câu 7.** Một ứng dụng vừa đổi password/scope trên primary rồi đọc replica trả dữ liệu cũ. Đây có phải bug Redis không? Thiết kế cần làm gì?
+**Q7.** An app changes a password/scope on the primary and immediately reads stale data from a replica. Is this a Redis bug? What should the design do?
 
-**Câu 8.** Sentinel quorum có tương đương quorum ACK cho từng write nghiệp vụ không?
+**Q8.** Is Sentinel quorum equivalent to a write ACK quorum for each business write?
 
-**Câu 9.** `WAIT 1 1000` trả 0 có nghĩa `SET` trước đó chưa chạy không?
+**Q9.** Does `WAIT 1 1000` returning 0 mean the preceding `SET` never executed?
 
-**Câu 10.** Vì sao `WAIT` phải được gọi trên cùng connection có write? Connection pool ảnh hưởng thế nào?
+**Q10.** Why must `WAIT` be called on the same connection that performed the write? How do connection pools affect this?
 
-**Câu 11.** `WAIT` đã trả 1 nhưng replica được promote khác replica đã ACK. Write có chắc còn không?
+**Q11.** `WAIT` returned 1, yet the promoted replica is not the one that ACKed. Is the write guaranteed to survive?
 
-**Câu 12.** `WAITAOF 1 1 1000` trả `[1,0]` thì điều gì đã được xác nhận, điều gì chưa?
+**Q12.** `WAITAOF 1 1 1000` returns `[1,0]`. What has been confirmed and what has not?
 
-**Câu 13.** Khi AOF local chưa bật, `WAITAOF` với `numlocal=1` có dùng được không?
+**Q13.** When local AOF is disabled, can `WAITAOF` with `numlocal=1` be used?
 
-**Câu 14.** `min-replicas-to-write 1`, `min-replicas-max-lag 10` có bảo đảm mọi write đã tới replica khi primary trả OK không?
+**Q14.** Do `min-replicas-to-write 1` and `min-replicas-max-lag 10` guarantee every write reached a replica when primary returns OK?
 
-**Câu 15.** Lỗi `NOREPLICAS` là gì? Tắt min-replicas policy có tác động ra sao?
+**Q15.** What is the `NOREPLICAS` error? What is the impact of turning off the min-replicas policy?
 
-**Câu 16.** Trong Redis Cluster ba primary, gọi `WAIT` trên một primary có bảo vệ write trên hai primary còn lại không?
+**Q16.** In a three-primary Redis Cluster, does calling `WAIT` on one primary protect writes on the other two primaries?
 
-**Câu 17.** Tại sao không nên chạy một primary không persistence rồi auto-restart mù quáng nếu replica giữ dữ liệu quan trọng?
+**Q17.** Why should you never enable blind auto-restart on a no-persistence primary when replicas hold important data?
 
-**Câu 18.** Bật replica read-only có đồng nghĩa replica không thể trả stale data không?
+**Q18.** Does enabling replica read-only mean a replica cannot return stale data?
 
-**Câu 19.** Vì sao Redis replication không thay thế backup RDB/AOF lịch sử?
+**Q19.** Why does Redis replication not replace historical RDB/AOF backups?
 
-**Câu 20.** Sau timeout ở Java, có thể retry `DECRBY stock 1` vô điều kiện không?
+**Q20.** After a Java timeout, can you unconditionally retry `DECRBY stock 1`?
 
-**Câu 21.** Để giám sát rủi ro mất dữ liệu, nên thu thập các metric nào ngoài số lượng replica?
+**Q21.** To monitor data-loss risk, which metrics should be collected beyond replica count?
 
-**Câu 22.** Nếu vừa có failover, vì sao cần kiểm tra `replid` trước khi so offset giữa hai node?
+**Q22.** After a failover, why check `replid` before comparing offsets between two nodes?
 
-**Câu 23.** Một Redis cache dựng lại được từ PostgreSQL có cần cùng mức bảo đảm như sổ cái thanh toán không?
+**Q23.** Does a Redis cache rebuildable from PostgreSQL need the same guarantees as a payment ledger?
 
-**Câu 24.** Với `WAIT 1 0`, rủi ro đối với thread HTTP khi replica down là gì?
+**Q24.** With `WAIT 1 0`, what is the risk to HTTP threads when replicas are down?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. Primary ACK trước khi replica chắc chắn nhận write; failover có thể chọn replica cũ.
-2. Primary xử lý RAM, replica ACK luồng, AOF xác nhận fsync disk.
-3. Không; network, replica lag, write rate, failover, persistence, topology.
-4. Không; 200 **byte replication stream**, không phải lệnh.
-5. Giúp reconnect dùng partial sync, không phải durable audit log.
-6. Còn replid/history và phần thiếu trong backlog thì partial; nếu không full.
-7. Async replication cho phép stale; cần consistency/routing phù hợp.
-8. Không; Sentinel quorum điều khiển failover, không commit write đa replica.
-9. Không; write có thể đã thành công ở primary, WAIT thiếu ACK.
-10. Offset của write theo connection; hai connection khác nhau không đủ căn cứ.
-11. Không chắc; WAIT giảm rủi ro, không strong consistency.
-12. Local đã fsync, chưa đủ replica fsync.
-13. Không nếu yêu cầu local AOF fsync.
-14. Không; nó kiểm tra số replica ACK đủ gần theo thời gian, không chờ từng write.
-15. Không đủ replica khỏe, primary từ chối writes; tắt policy giảm mức an toàn.
-16. Không; mỗi shard/primary có stream riêng.
-17. Restart trống có thể làm replica đồng bộ lại thành dataset trống.
-18. Không; read-only chỉ giới hạn ghi, không làm dữ liệu luôn mới.
-19. Replication sao chép cả xóa nhầm; backup giữ điểm khôi phục độc lập.
-20. Không; có thể đã trừ một lần, cần operationId/idempotency.
-21. Offset difference cùng history, lag/last ACK, sync status, WAIT failures, AOF/RDB status, failover events.
-22. Offset chỉ so sánh có ý nghĩa trong cùng replication history.
-23. Không; thiết kế RPO theo mức độ mất dữ liệu được chấp nhận.
-24. `timeout 0` đợi không giới hạn, có thể giữ tài nguyên lâu.
+1. Primary ACKs before replicas necessarily receive the write; failover can elect a lagging replica.
+2. Primary processes RAM, replica ACKs stream, AOF confirms disk fsync.
+3. No; network, replica lag, write rate, failover, persistence, topology.
+4. No; 200 **bytes of replication stream**, not commands.
+5. Helps reconnects use partial sync, not a durable audit log.
+6. Compatible replid/history and missing portion in backlog → partial; otherwise full.
+7. Async replication allows staleness; use appropriate consistency/routing.
+8. No; Sentinel quorum governs failover, not multi-replica write commit.
+9. No; write may have succeeded on primary while WAIT lacked ACKs.
+10. Write offset is tracked per connection; two different connections lack that basis.
+11. Not guaranteed; WAIT reduces risk, not strong consistency.
+12. Local fsynced; insufficient replica fsyncs.
+13. No if requiring local AOF fsync.
+14. No; it checks recent replica ACK count over time, not waiting on every write.
+15. Insufficient healthy replicas, primary rejects writes; disabling policy reduces safety.
+16. No; each shard/primary has its own stream.
+17. Empty restart can cause replicas to resync to an empty dataset.
+18. No; read-only restricts writes, not freshness.
+19. Replication copies accidental deletions too; backups retain independent recovery points.
+20. No; it may have decremented once already; requires operationId/idempotency.
+21. Same-history offset gap, lag/last ACK, sync status, WAIT failures, AOF/RDB status, failover events.
+22. Offsets are only meaningful to compare within the same replication history.
+23. No; design RPO around acceptable data loss.
+24. `timeout 0` waits indefinitely, potentially tying up resources for a long time.
 
-## 28. Checklist vận hành và thiết kế an toàn dữ liệu
+## 28. Operations and Data-Safety Design Checklist
 
-| Nhóm | Câu hỏi cần xác minh | Bằng chứng |
+| Area | Verification Question | Evidence |
 | --- | --- | --- |
-| Topology | Primary và replicas thực tế ở đâu? | `ROLE`, `INFO replication` |
-| Network | Replica link up, lag ổn định? | `master_link_status`, ACK age |
-| Replication stream | replid/offset cùng history và backlog đủ? | `INFO replication`, PSYNC/full-sync logs |
-| Read routing | Đường đọc nào chịu được stale? | API contract và read-after-write tests |
-| ACK policy | Cần `WAIT` bao nhiêu replica, timeout bao lâu? | Integration tests cùng connection |
-| Durability | Cần `WAITAOF`/AOF fsync hay chỉ ACK? | Persistence config, test crash/restart |
-| Availability | `min-replicas-to-write` có làm từ chối write? | RPO/availability policy |
-| HA control | Sentinel/Cluster chọn replica thế nào? | Failover drill và topology logs |
-| Cluster | Các business writes trải trên bao nhiêu shard? | Key slot map, sharded tests |
-| RPO | Có chấp nhận mất acknowledged writes không? | SLA, failure analysis |
-| Backup | Có RDB/AOF/offsite và restore drill? | Backup metadata và restore report |
-| Idempotency | Timeout/failover có thể lặp side effect? | Operation ID và dedup tests |
-| Security | Auth/revocation có dùng replica stale không? | Authorization consistency tests |
-| Observability | Có alert lag, ACK failures, failover? | Dashboards và paging policy |
-| Incident | Khi NOREPLICAS/READONLY/MASTERDOWN, ai quyết định? | Runbook/SRE ownership |
-| Capacity | Full sync/COW/network buffer ảnh hưởng tải? | Load test, memory/network metrics |
-| Client | Jedis cluster/HA routing và pool bảo đảm đúng connection? | Dependency/API tests |
-| Production gates | Mức bảo vệ có được kiểm tra qua lỗi thật? | Controlled staging chaos drill |
+| Topology | Where are actual primary and replicas? | `ROLE`, `INFO replication` |
+| Network | Replica links up, lag stable? | `master_link_status`, ACK age |
+| Replication stream | Same history replid/offset and sufficient backlog? | `INFO replication`, PSYNC/full-sync logs |
+| Read routing | Which read paths tolerate staleness? | API contract and read-after-write tests |
+| ACK policy | How many replicas for `WAIT`, what timeout? | Integration tests on same connection |
+| Durability | Need `WAITAOF`/AOF fsync or just ACK? | Persistence config, crash/restart tests |
+| Availability | Could `min-replicas-to-write` reject writes? | RPO/availability policy |
+| HA control | How do Sentinel/Cluster pick replicas? | Failover drills and topology logs |
+| Cluster | Across how many shards do business writes span? | Key slot map, sharded tests |
+| RPO | Is losing acknowledged writes acceptable? | SLA, failure analysis |
+| Backup | Are RDB/AOF/offsite backups and restore drills in place? | Backup metadata and restore reports |
+| Idempotency | Can timeouts/failovers duplicate side effects? | Operation IDs and dedup tests |
+| Security | Do auth/revocation use stale replicas? | Authorization consistency tests |
+| Observability | Alerts for lag, ACK failures, failovers? | Dashboards and paging policies |
+| Incidents | On NOREPLICAS/READONLY/MASTERDOWN, who decides? | Runbooks/SRE ownership |
+| Capacity | Impact of full sync/COW/network buffers on load? | Load tests, memory/network metrics |
+| Client | Does Jedis cluster/HA routing & pooling preserve connection? | Dependency/API tests |
+| Production gates | Protection verified under real fault tests? | Controlled staging chaos drills |
 
-**Chỉ có thể tuyên bố “đã nhân bản đủ” nếu có bằng chứng cho đúng write và đúng cơ chế**; một replica báo `online` hoặc `lag=0` chưa đủ để thay thế barrier `WAIT`, và barrier `WAIT` cũng chưa đủ để cam kết bền vững tuyệt đối.
+**You can only claim "sufficiently replicated" with evidence for the specific write and mechanism**; a replica reporting `online` or `lag=0` cannot substitute for a `WAIT` barrier, and a `WAIT` barrier still cannot promise absolute durability.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis replication — replication async, ID/offset, PSYNC, backlog, min replicas và rủi ro data loss](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/)
-- [Redis WAIT — ACK, cùng connection, timeout và giới hạn consistency](https://redis.io/docs/latest/commands/wait/)
-- [Redis WAITAOF — fsync AOF trên local/replica (Redis 7.2+)](https://redis.io/docs/latest/commands/waitaof/)
-- [Redis INFO — replication fields và chỉ số offset/backlog](https://redis.io/docs/latest/commands/info/)
-- [Redis ROLE — thông tin vai trò và replication offset](https://redis.io/docs/latest/commands/role/)
-- [Redis REPLICAOF — đổi topology và cảnh báo xóa dataset khi sync](https://redis.io/docs/latest/commands/replicaof/)
+- [Redis replication — async replication, ID/offset, PSYNC, backlog, min replicas, and data-loss risks](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/)
+- [Redis WAIT — ACKs, same connection, timeouts, and consistency limits](https://redis.io/docs/latest/commands/wait/)
+- [Redis WAITAOF — local/replica AOF fsync (Redis 7.2+)](https://redis.io/docs/latest/commands/waitaof/)
+- [Redis INFO — replication fields and offset/backlog metrics](https://redis.io/docs/latest/commands/info/)
+- [Redis ROLE — role and replication offset information](https://redis.io/docs/latest/commands/role/)
+- [Redis REPLICAOF — topology changes and dataset replacement warnings](https://redis.io/docs/latest/commands/replicaof/)
 - [Redis PSYNC — partial/full replication synchronization](https://redis.io/docs/latest/commands/psync/)
-- [Redis NOREPLICAS — thiếu replica đủ điều kiện](https://redis.io/docs/latest/develop/reference/errors/common/noreplicas/)
-- [Redis MASTERDOWN — replica mất liên kết, stale-data policy](https://redis.io/docs/latest/develop/reference/errors/common/masterdown/)
-- [Redis persistence — RDB/AOF và tác động durability](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
-- [Redis Sentinel — giám sát primary và failover](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/)
-- [Redis Cluster specification — failover, hash slots và data safety](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
+- [Redis NOREPLICAS — insufficient eligible replicas](https://redis.io/docs/latest/develop/reference/errors/common/noreplicas/)
+- [Redis MASTERDOWN — replica link down, stale-data policy](https://redis.io/docs/latest/develop/reference/errors/common/masterdown/)
+- [Redis persistence — RDB/AOF and durability impact](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
+- [Redis Sentinel — primary monitoring and failover](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/)
+- [Redis Cluster specification — failover, hash slots, and data safety](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
 - [Jedis ServerCommands — waitReplicas / waitAOF API](https://javadoc.io/static/redis.clients/jedis/8.0.1/redis/clients/jedis/commands/ServerCommands.html)
-- [Redis Jedis — Java client, quản lý connection/pooling](https://redis.io/docs/latest/develop/clients/jedis/)
-- [Redis Software — WAIT/WAITAOF và tính nhất quán trong HA](https://redis.io/docs/latest/operate/rs/databases/durability-ha/consistency/)
+- [Redis Jedis — Java client, connection/pooling management](https://redis.io/docs/latest/develop/clients/jedis/)
+- [Redis Software — WAIT/WAITAOF and consistency in HA](https://redis.io/docs/latest/operate/rs/databases/durability-ha/consistency/)
 
-**Ghi nhớ:** Redis replication mặc định **bất đồng bộ**: primary có thể ACK write khi replica chưa nhận, và một failover có thể chuyển sang lịch sử **không chứa write đã được xác nhận cho client**. Replication ID/offset và backlog giúp hiểu, đồng bộ lại và giám sát luồng thay đổi, nhưng không bảo đảm zero loss. `WAIT` đợi ACK replica trên **cùng connection**; `WAITAOF` tăng mức bảo vệ bằng xác nhận **fsync AOF**; `min-replicas-to-write` chỉ giới hạn điều kiện chấp nhận ghi khi có replica đủ khỏe. Tất cả đều là biện pháp **giảm rủi ro**, không thay một thiết kế hoàn chỉnh gồm **source of truth, idempotency, persistence, backup, failover runbook, kiểm thử RPO và routing đọc phù hợp**.
+**Key takeaway:** Redis replication is **asynchronous** by default: the primary can ACK a write before replicas receive it, and a failover can switch to a history **missing writes already acknowledged to the client**. Replication ID/offset and the backlog help track, resync, and monitor the change stream, yet do not guarantee zero loss. `WAIT` waits for replica ACKs on the **same connection**; `WAITAOF` adds protection via **AOF fsync** confirmation; `min-replicas-to-write` only gates write acceptance on having healthy replicas. All are **risk-reduction measures**, not substitutes for a complete design incorporating **source of truth, idempotency, persistence, backups, failover runbooks, RPO testing, and appropriate read routing**.

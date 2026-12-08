@@ -1,136 +1,136 @@
-# Đánh giá tương thích schema trước khi chuyển dữ liệu trên Alibaba Cloud
+# Assessing Schema Compatibility Before Data Migration on Alibaba Cloud
 
-## 1. Bối cảnh: chuyển được dữ liệu chưa chắc ứng dụng chạy đúng
+## 1. Context: Copying Data Does Not Guarantee the Application Will Run Correctly
 
-Một nền tảng học tập vận hành trên **MySQL tự quản lý trong ECS/on-premises** muốn chuyển sang **ApsaraDB RDS for MySQL**, **PolarDB for MySQL** hoặc **RDS for PostgreSQL** để giảm công sức quản trị và tăng độ tin cậy. Nhóm kỹ thuật đã có công cụ sao chép bảng, nhưng ngay khi thử chuyển, phát hiện:
+A learning platform running on **self-managed MySQL in ECS/on-premises** wants to migrate to **ApsaraDB RDS for MySQL**, **PolarDB for MySQL**, or **RDS for PostgreSQL** to reduce operational overhead and improve reliability. The engineering team already has a table-copy tool, yet during an initial test migration they immediately discover:
 
-- Kiểu `DATETIME`, `TIMESTAMP` hoặc timezone cho kết quả khác.
-- `VARCHAR` và collation thay đổi quy tắc so sánh, làm một cặp giá trị từng khác nhau trở thành trùng nhau.
-- Index quá dài đối với đích; bảng hoặc key không thể tạo.
-- Dữ liệu có `NULL`, số vượt miền hoặc text không hợp encoding đích.
-- Foreign key, trigger, view, stored procedure, scheduled event và account/grant không thể tạo hay chạy như trước.
-- API Spring Boot dùng một câu SQL có hàm/kiểu dữ liệu riêng engine cũ, gây lỗi dù schema table đã tạo thành công.
-- Đồng bộ tăng dần bằng binlog/CDC thiếu một điều kiện quan trọng, hoặc trigger ở đích ghi thêm dữ liệu trùng.
+- `DATETIME`, `TIMESTAMP`, or timezone columns return different results.
+- `VARCHAR` and collation changes alter comparison rules, turning previously distinct pairs of values into duplicates.
+- Indexes exceed the destination's length limit; tables or keys fail to create.
+- Data contains `NULL`s, out-of-range numbers, or text incompatible with the target encoding.
+- Foreign keys, triggers, views, stored procedures, scheduled events, and accounts/grants fail to create or execute as before.
+- The Spring Boot API executes a SQL query using a function or data type specific to the old engine, causing errors even though the table schema created cleanly.
+- Incremental binlog/CDC synchronization misses a key prerequisite, or a destination trigger writes duplicate data.
 
-Một công cụ migration báo **precheck 100%** không chứng minh toàn bộ **schema semantics, dữ liệu và ứng dụng** đều tương thích. Muốn giảm rủi ro phải thực hiện **schema compatibility assessment** trước khi sao chép dữ liệu thật.
+A migration tool reporting **100% precheck** does not prove that all **schema semantics, data, and applications** are compatible. To lower risk, you must perform a **schema compatibility assessment** before copying real data.
 
-Bài thuộc chương **Quản trị và di chuyển dữ liệu**, module **CLOUD_PROVIDERS_ALIBABA**. Toàn module hướng tới việc triển khai ứng dụng Alibaba Cloud trên ECS/ACK/SAE, sử dụng RAM/VPC/OSS/RDS/NoSQL, tích hợp sự kiện, bảo mật, mở rộng, giám sát và chi phí. Trong bối cảnh đó, schema assessment là điểm chặn chất lượng trước migration/cutover.
+This lesson belongs to the **Data Governance and Migration** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. The overall module covers deploying Alibaba Cloud applications across ECS/ACK/SAE using RAM/VPC/OSS/RDS/NoSQL, event integration, security, scaling, monitoring, and cost. In this context, schema assessment serves as the quality gate before migration and cutover.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning Outcomes
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **schema, metadata, SQL compatibility, data compatibility, application compatibility**.
-2. Lập inventory nguồn/đích, chọn tiêu chí Go/No-Go và định nghĩa acceptance criteria.
-3. Phát hiện khác biệt **engine version, charset/collation, case sensitivity, data types, constraints, indexes, partitions, triggers, routines, views, grants và DDL**.
-4. Đánh giá data quality trước migration, đặc biệt duplicate keys, nullability, datetime, decimals, text conversion.
-5. Sử dụng đúng vai trò của **DTS Migration Assessment/Precheck**, **DMS Schema Synchronization/Versioning** và **ADAM** cho các trường hợp được hỗ trợ.
-6. Hiểu mô hình **schema → full data → incremental CDC → verification → cutover**, bao gồm các giới hạn.
-7. Tạo bảng issue/risk/remediation và baseline schema version có thể kiểm toán.
-8. Thực hành kiểm tra MySQL nguồn bằng SQL đọc metadata, sinh script kiểm định và test chuyển một schema nhỏ vào RDS.
-9. Kiểm thử SQL của **Spring Boot/JPA/Flyway/Liquibase** và chuẩn bị rollback an toàn.
-10. Thiết lập guardrail RAM, quyền database, VPC/TLS, backup/PITR, downtime và chi phí.
+1. Distinguish **schema, metadata, SQL compatibility, data compatibility, and application compatibility**.
+2. Build a source/target inventory, select Go/No-Go criteria, and define acceptance criteria.
+3. Detect differences in **engine version, charset/collation, case sensitivity, data types, constraints, indexes, partitions, triggers, routines, views, grants, and DDL**.
+4. Assess pre-migration data quality, especially duplicate keys, nullability, datetimes, decimals, and text conversion.
+5. Properly apply **DTS Migration Assessment/Precheck**, **DMS Schema Synchronization/Versioning**, and **ADAM** within supported scenarios.
+6. Understand the **schema → full data → incremental CDC → verification → cutover** model, including its limitations.
+7. Produce an issue/risk/remediation register and an auditable schema version baseline.
+8. Practice inspecting source MySQL via metadata-reading SQL, generate verification scripts, and test migrating a small schema to RDS.
+9. Test **Spring Boot/JPA/Flyway/Liquibase** SQL and prepare a safe rollback.
+10. Establish guardrails for RAM, database privileges, VPC/TLS, backup/PITR, downtime, and cost.
 
-## 2. Từ “schema tương thích” đến “migration đúng nghiệp vụ”
+## 2. From “Compatible Schema” to “Business-Correct Migration”
 
-### 2.1. Phân loại mức tương thích
+### 2.1. Compatibility Layer Breakdown
 
-| Tầng | Cần đánh giá | Ví dụ |
+| Layer | What to Assess | Example |
 | --- | --- | --- |
-| **Kỹ thuật kết nối** | Network, DNS, TLS, database credentials | DTS kết nối RDS đích thành công |
-| **Database engine** | MySQL 5.7/8.0, PostgreSQL, Oracle dialect, edition | Cú pháp `AUTO_INCREMENT` không có nghĩa tương đương trong mọi engine |
-| **Schema object** | Tables, columns, constraints, indexes, views, routines, triggers, sequences, events | `SHOW CREATE TABLE` không chạy nguyên trên PostgreSQL |
-| **Data semantics** | NULL, collation, timezone, precision, binary/string, generated values | Giá trị decimal mất chính xác do mapping sai |
-| **SQL/API** | Queries, stored functions, pagination, ORM SQL generation | Driver/JPA dialect đổi SQL mà production chưa test |
-| **Consistency/CDC** | Source logs, PK/unique key, DDL replication, ordering, conflicts | Table không có PK làm UPDATE khó đồng bộ |
-| **Operational** | Backup, permissions, HA, monitoring, SLO, cost | Cutover đạt nhưng ứng dụng không reconnect tới endpoint |
-| **Governance** | Sensitive data, audit, schema ownership, approval | Source có PII, assessment report lộ tên học viên |
+| **Connectivity** | Network, DNS, TLS, database credentials | DTS connects to target RDS successfully |
+| **Database engine** | MySQL 5.7/8.0, PostgreSQL, Oracle dialect, edition | `AUTO_INCREMENT` syntax does not mean the same thing across all engines |
+| **Schema object** | Tables, columns, constraints, indexes, views, routines, triggers, sequences, events | `SHOW CREATE TABLE` does not execute verbatim on PostgreSQL |
+| **Data semantics** | NULL, collation, timezone, precision, binary/string, generated values | Decimal values lose precision due to wrong mapping |
+| **SQL/API** | Queries, stored functions, pagination, ORM SQL generation | Driver/JPA dialect alters SQL untested in production |
+| **Consistency/CDC** | Source logs, PK/unique keys, DDL replication, ordering, conflicts | Table lacking a PK makes UPDATE sync unreliable |
+| **Operational** | Backup, permissions, HA, monitoring, SLO, cost | Cutover succeeds yet app fails to reconnect to endpoint |
+| **Governance** | Sensitive data, audit, schema ownership, approval | Source holds PII; assessment report leaks student names |
 
-### 2.2. DTS, DMS, ADAM không phải cùng một việc
+### 2.2. DTS, DMS, and ADAM Do Different Jobs
 
-| Công cụ | Vai trò chính | Không nên suy luận |
+| Tool | Primary Role | What Not to Infer |
 | --- | --- | --- |
-| **Data Transmission Service (DTS)** | Schema migration, full data migration, incremental migration/CDC, verification theo scenario | DTS tự sửa mọi SQL/objects và xác nhận logic ứng dụng đúng |
-| **DTS Migration Assessment** | Đánh giá một số tương thích schema như index length, stored procedures, dependent tables khi bật Schema Migration | Assessment result tự làm failed precheck, hoặc phủ kín mọi compatibility |
-| **DTS Precheck** | Kiểm tra điều kiện để DTS task bắt đầu, permissions/connectivity/selected objects theo task | Precheck PASS = dữ liệu đúng, app chạy đúng, không có unsupported objects |
-| **Data Management (DMS)** | Schema design, versioning, compare/synchronize/repair theo database types được hỗ trợ | Schema synchronization cũng chuyển row data |
-| **Advanced Database & Application Migration (ADAM)** | Profile, đánh giá Oracle→target và SQL/object transformation theo supported scope | ADAM hỗ trợ mọi nguồn/đích và tự giải được tất cả logic PL/SQL |
-| **Application tests** | Behavioral parity, transaction, reporting, ORM dialect, timezone/collation | Unit test pass = migration production không có rủi ro |
+| **Data Transmission Service (DTS)** | Schema migration, full data migration, incremental migration/CDC, and verification per scenario | DTS fixes all SQL/objects automatically and validates app logic |
+| **DTS Migration Assessment** | Evaluates certain schema compatibility items such as index length, stored procedures, and dependent tables when Schema Migration is enabled | Assessment results automatically fail precheck, or cover every compatibility aspect |
+| **DTS Precheck** | Checks prerequisites to start a DTS task, permissions/connectivity/selected objects per task | Precheck PASS = accurate data, working app, zero unsupported objects |
+| **Data Management (DMS)** | Schema design, versioning, compare/synchronize/repair for supported database types | Schema synchronization also migrates row data |
+| **Advanced Database & Application Migration (ADAM)** | Profiles and evaluates Oracle→target plus SQL/object transformation within supported scope | ADAM supports all sources/targets and automatically resolves all PL/SQL logic |
+| **Application tests** | Behavioral parity, transactions, reporting, ORM dialect, timezone/collation | Passing unit tests = zero production migration risk |
 
-Theo hướng dẫn **Configure a data migration task by using the new DTS console** cập nhật **12/10/2026**, tùy chọn **Enable Migration Assessment** chỉ xuất hiện khi bật **Schema Migration**, làm precheck lâu hơn và tạo **Assessment Result**; kết quả assessment **không ảnh hưởng precheck pass/fail**. Vì vậy tổ chức phải biến các findings assessment thành **cổng Go/No-Go nội bộ**.
+Per the **Configure a data migration task by using the new DTS console** guide updated **2026-10-12**, the **Enable Migration Assessment** option appears only when **Schema Migration** is enabled, extends precheck duration, and produces an **Assessment Result**; assessment findings **do not affect precheck pass/fail**. Organizations must therefore turn assessment findings into an **internal Go/No-Go gate**.
 
-### 2.3. Các pha kiểm soát
+### 2.3. Control Phases
 
 ~~~mermaid
 flowchart TD
     REQ["Business RTO/RPO + target engine"] --> INV["Inventory source/target metadata and SQL"]
     INV --> ASSESS["Schema + SQL + data compatibility assessment"]
     ASSESS --> RISK{"Critical blockers?"}
-    RISK -->|"Có"| FIX["Remediate DDL/data/app; test again"]
+    RISK -->|"Yes"| FIX["Remediate DDL/data/app; test again"]
     FIX --> ASSESS
-    RISK -->|"Không"| STAGE["Create target schema in isolated staging"]
+    RISK -->|"No"| STAGE["Create target schema in isolated staging"]
     STAGE --> TEST["Dry run full data/CDC + verification"]
     TEST --> GO{"Acceptance criteria met?"}
-    GO -->|"Không"| FIX
-    GO -->|"Có"| CUT["Approved cutover window"]
+    GO -->|"No"| FIX
+    GO -->|"Yes"| CUT["Approved cutover window"]
     CUT --> MON["Post-cutover validation + monitoring"]
     MON --> RETIRE["Retire old path only after rollback window"]
 ~~~
 
-### 2.4. Nguồn sự thật phải được xác định
+### 2.4. Source of Truth Must Be Explicit
 
-Trước migration, ghi rõ:
+Before migrating, document:
 
-- **Source-of-truth database** tại mỗi giai đoạn.
-- **Destination** ban đầu có data chưa? Nếu có, vì sao?
-- Cơ chế **single-writer** trong giai đoạn cutover; có hay không dual-write.
-- Quá trình **CDC** có bắt kịp không; schema/DDL thay đổi trong lúc sync xử lý ra sao.
-- Rollback có yêu cầu reverse CDC hay **new writes reconciliation** không.
-- Các hệ thống bên ngoài (OSS object, event bus, search index) có phụ thuộc DB schema không.
+- The **source-of-truth database** at each phase.
+- Does the **destination** initially hold data? If so, why?
+- The **single-writer** enforcement during cutover; whether dual-write exists or not.
+- Whether **CDC** can keep up; how schema/DDL changes during sync are handled.
+- Whether rollback requires reverse CDC or **new writes reconciliation**.
+- Whether external systems (OSS objects, event bus, search indexes) depend on the DB schema.
 
-Khi migration đang chạy, **không tự ghi business data vào destination** trừ khi được thiết kế/được DTS scenario cho phép: các thay đổi có thể bị overwrite hoặc tạo conflict.
+While migration is running, **never write business data directly into the destination** unless explicitly designed and allowed by the DTS scenario: edits may be overwritten or cause conflicts.
 
-## 3. Khảo sát và chốt phạm vi migration
+## 3. Discovery and Scoping the Migration
 
-### 3.1. Khởi tạo migration manifest
+### 3.1. Creating a Migration Manifest
 
-Lập inventory ít nhất:
+Inventory at minimum:
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| Source engine/version | MySQL 5.7.x self-managed trên ECS | Biết syntax, data type, DDL, binlog |
-| Target engine/version | RDS MySQL 8.0 | Kiểm tra compatibility upgrade |
-| Source region/network | On-premise qua VPN/CEN | Kết nối, RTT, băng thông |
-| Target region/VPC | VPC riêng của learning-prod | Data residency/latency |
-| Source schemas | learning, reporting | Chọn objects và scope |
-| Objects | 120 tables, 12 views, 8 triggers | Dự toán effort |
-| Data size | 400 GiB + binlogs | Dự báo migration runtime |
-| Read/write rate | peak QPS/TPS và binlog GB/h | DTS capacity/CDC lag |
-| Largest tables | submission, attendance, event_log | Batching/verification |
-| Database accounts | source read/replication, target DDL/DML | Least privilege |
-| Applications | Spring Boot, Java batch, BI dashboard | SQL compatibility và cutover |
+| Source engine/version | Self-managed MySQL 5.7.x on ECS | Understand syntax, data types, DDL, binlog |
+| Target engine/version | RDS MySQL 8.0 | Check upgrade compatibility |
+| Source region/network | On-premises via VPN/CEN | Connectivity, RTT, bandwidth |
+| Target region/VPC | Dedicated `learning-prod` VPC | Data residency/latency |
+| Source schemas | `learning`, `reporting` | Object selection and scope |
+| Objects | 120 tables, 12 views, 8 triggers | Estimate effort |
+| Data size | 400 GiB + binlogs | Forecast migration runtime |
+| Read/write rate | Peak QPS/TPS and binlog GB/h | DTS capacity/CDC lag |
+| Largest tables | `submission`, `attendance`, `event_log` | Batching/verification |
+| Database accounts | Source read/replication, target DDL/DML | Least privilege |
+| Applications | Spring Boot, Java batch, BI dashboard | SQL compatibility and cutover |
 | Data classification | PII, grades, payment references | Encryption, masking, retention |
-| Constraints | RPO/RTO, max downtime, SLA | Chọn full vs incremental |
+| Constraints | RPO/RTO, max downtime, SLA | Choose full vs. incremental |
 | Business owner | Product/DBA/SRE/Security | Decision authority |
 
-**Không ghi mật khẩu hoặc AccessKey vào manifest**, chỉ tham chiếu secret names/approved vault.
+**Do not record passwords or AccessKeys in the manifest**; reference secret names or an approved vault only.
 
-### 3.2. Chọn đường di chuyển trước khi đánh giá
+### 3.2. Choosing the Migration Path Before Assessing
 
-| Source → target | Kiểu tương thích trọng tâm | Hướng tiếp cận |
+| Source → Target | Primary Compatibility Focus | Approach |
 | --- | --- | --- |
-| MySQL 5.7 → RDS MySQL 8.0 | MySQL version upgrade, collations, reserved words, SQL mode, index | DTS schema/data + application regression |
+| MySQL 5.7 → RDS MySQL 8.0 | MySQL version upgrade, collations, reserved words, SQL mode, indexes | DTS schema/data + application regression |
 | MySQL → PolarDB for MySQL | Engine compatibility, edition/SQL semantics, proxy behavior | DTS + SQL/index/parameter checks |
-| PostgreSQL self-managed → RDS PostgreSQL | Extensions, roles, collations, sequences, functions | DTS theo supported scenario + PG-native tests |
-| Oracle → PolarDB for PostgreSQL (Oracle-compatible) | PL/SQL/package, types, sequences, synonyms, procedural logic | ADAM assessment/transformation + DTS dữ liệu |
+| Self-managed PostgreSQL → RDS PostgreSQL | Extensions, roles, collations, sequences, functions | DTS per supported scenario + PG-native tests |
+| Oracle → PolarDB for PostgreSQL (Oracle-compatible) | PL/SQL/packages, types, sequences, synonyms, procedural logic | ADAM assessment/transformation + DTS data transfer |
 | MySQL → PostgreSQL | `AUTO_INCREMENT`, `TINYINT`, enum/JSON, quote style, functions | Heterogeneous conversion plan, SQL tests |
-| MySQL → MongoDB/NoSQL | Document/partition model, denormalization, query semantics | Data modeling project, không chỉ DDL translate |
+| MySQL → MongoDB/NoSQL | Document/partition model, denormalization, query semantics | Data modeling project, not mere DDL translation |
 
-Phạm vi DTS source/destination, engine versions và migration types phải tra từ **Migration scenarios** đúng thời điểm. Một trường hợp được hỗ trợ cho **full data** chưa chắc hỗ trợ **schema, incremental DDL hay validation** cùng mức.
+DTS support for source/destination, engine versions, and migration types must be checked in **Migration scenarios** at the current date. A pair supported for **full data** is not guaranteed to support **schema, incremental DDL, or verification** equally.
 
-### 3.3. Inventory object types, không chỉ tables
+### 3.3. Inventory All Object Types, Not Just Tables
 
-Các nhóm thường bỏ sót:
+Frequently missed groups:
 
 - Databases/schemas, tables, columns, primary/unique/check/foreign keys.
 - Secondary/fulltext/spatial/functional indexes, partitions.
@@ -141,18 +141,18 @@ Các nhóm thường bỏ sót:
 - Character sets, collations, timezone, SQL modes, server parameters.
 - Extensions/plugins, UDFs, custom data types, tablespaces.
 - ORM-generated DDL, Flyway/Liquibase changelogs.
-- Binlog/WAL/CDC settings, retention, replicas, backup.
+- Binlog/WAL/CDC settings, retention, replicas, backups.
 
-**Chỉ chọn tables/columns trong DTS** có thể bỏ qua **views, triggers, stored procedures** theo hướng dẫn. Độ đầy đủ phải kiểm chứng dựa trên **object inventory**, không phải chỉ số lượng tables.
+**Selecting only tables/columns in DTS** can omit **views, triggers, and stored procedures** per documentation. Completeness must be verified against the **object inventory**, not merely table counts.
 
-## 4. Chuẩn hóa metadata nguồn và đích
+## 4. Standardizing Source and Target Metadata
 
-### 4.1. Lấy engine/version và các thiết lập MySQL
+### 4.1. Gathering MySQL Engine/Version and Settings
 
-Chạy trên **database thử nghiệm hoặc nguồn được cấp quyền read-only**, không dùng account root:
+Run on a **test database or a source with read-only privileges**, never using the root account:
 
 ~~~sql
--- MySQL source/target inventory, không thay đổi dữ liệu.
+-- MySQL source/target inventory; modifies no data.
 SELECT VERSION() AS mysql_version;
 
 SHOW VARIABLES LIKE 'version_comment';
@@ -167,12 +167,12 @@ SHOW VARIABLES LIKE 'binlog_format';
 SHOW VARIABLES LIKE 'binlog_row_image';
 ~~~
 
-Khi nguồn MySQL tự quản lý và đích là RDS managed, một số server variables **không sửa được**; inventory giúp nhận diện gap, không phải đề nghị cố bật những parameter bị cấm.
+When the source is self-managed MySQL and the target is managed RDS, certain server variables **cannot be modified**; the inventory surfaces gaps rather than suggesting you force restricted parameters.
 
-### 4.2. Lấy table metadata
+### 4.2. Gathering Table Metadata
 
 ~~~sql
--- Thay tên schema bằng tên được duyệt.
+-- Replace schema name with the approved one.
 SELECT TABLE_SCHEMA,
        TABLE_NAME,
        ENGINE,
@@ -194,19 +194,19 @@ WHERE TABLE_SCHEMA = 'learning_lab'
 ORDER BY TABLE_NAME, ORDINAL_POSITION;
 ~~~
 
-`TABLE_ROWS` với InnoDB thường là **ước lượng**, không dùng như row count chính xác. Metadata size cũng có thể không cập nhật tức thời; dùng chúng để sizing sơ bộ và chọn bảng cần kiểm định sâu.
+InnoDB `TABLE_ROWS` is typically an **estimate**—do not treat it as an exact row count. Metadata sizes may also lag slightly; use them for rough sizing and selecting tables for deeper profiling.
 
-### 4.3. Các objects liên quan
+### 4.3. Related Objects
 
 ~~~sql
--- Index composition và collation prefix lengths.
+-- Index composition and collation prefix lengths.
 SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE,
        SEQ_IN_INDEX, COLUMN_NAME, SUB_PART, INDEX_TYPE
 FROM information_schema.STATISTICS
 WHERE TABLE_SCHEMA = 'learning_lab'
 ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX;
 
--- Constraints và khóa tham chiếu.
+-- Constraints and reference keys.
 SELECT CONSTRAINT_NAME, TABLE_NAME, CONSTRAINT_TYPE
 FROM information_schema.TABLE_CONSTRAINTS
 WHERE CONSTRAINT_SCHEMA = 'learning_lab';
@@ -218,7 +218,7 @@ FROM information_schema.KEY_COLUMN_USAGE
 WHERE TABLE_SCHEMA = 'learning_lab'
 ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION;
 
--- Routines/triggers/events; quyền SELECT metadata phụ thuộc user.
+-- Routines/triggers/events; metadata SELECT privilege depends on user.
 SELECT ROUTINE_NAME, ROUTINE_TYPE
 FROM information_schema.ROUTINES
 WHERE ROUTINE_SCHEMA = 'learning_lab';
@@ -233,9 +233,9 @@ FROM information_schema.EVENTS
 WHERE EVENT_SCHEMA = 'learning_lab';
 ~~~
 
-Query trả về rỗng **không chứng minh object không tồn tại** nếu tài khoản thiếu quyền xem metadata. Phải đối chiếu quyền user, object counts và kết quả từ account inventory/DBA được cấp quyền.
+An empty query result **does not prove an object does not exist** if the account lacks metadata read permissions. Cross-check user privileges, object counts, and DBA-authorized inventory results.
 
-### 4.4. Chụp DDL canonical
+### 4.4. Capturing Canonical DDL
 
 ~~~sql
 SHOW CREATE DATABASE learning_lab;
@@ -244,12 +244,12 @@ SHOW CREATE TABLE learning_lab.submission;
 SHOW CREATE VIEW learning_lab.v_recent_submission;
 ~~~
 
-`SHOW CREATE VIEW` chỉ chạy nếu view tồn tại và user có quyền. Stored routines/triggers/events dùng `SHOW CREATE PROCEDURE/FUNCTION/TRIGGER/EVENT` theo MySQL. Cần chuẩn hóa auto-generated names, tablespace/DEFINER, engine options trước khi diff; diff text thô có thể báo sai vì thứ tự/format DDL khác nhau.
+`SHOW CREATE VIEW` runs only if the view exists and the user holds privileges. Stored routines/triggers/events use `SHOW CREATE PROCEDURE/FUNCTION/TRIGGER/EVENT` in MySQL. Normalize auto-generated names, tablespaces/DEFINERs, and engine options before diffing; raw text diffs can produce false positives due to DDL ordering or formatting differences.
 
-### 4.5. PostgreSQL tương đương
+### 4.5. PostgreSQL Equivalents
 
 ~~~sql
--- Chạy bằng psql hoặc client PostgreSQL có quyền.
+-- Run via psql or an authorized PostgreSQL client.
 SELECT current_setting('server_version') AS server_version;
 SHOW server_encoding;
 SHOW lc_collate;
@@ -269,34 +269,34 @@ WHERE table_schema = 'public'
 ORDER BY table_name, ordinal_position;
 ~~~
 
-PostgreSQL metadata/DDL conventions khác MySQL; `SHOW CREATE TABLE` **không phải lệnh PostgreSQL chuẩn**. Sử dụng `pg_dump --schema-only` hoặc catalogs/`psql \d` trong môi trường có quyền phù hợp và so sánh kết quả được normalize.
+PostgreSQL metadata and DDL conventions differ from MySQL; `SHOW CREATE TABLE` **is not a standard PostgreSQL command**. Use `pg_dump --schema-only` or system catalogs/`psql \d` with proper privileges and compare normalized output.
 
-## 5. Data types: “cùng tên” không chắc cùng semantics
+## 5. Data Types: “Same Name” Does Not Imply Same Semantics
 
-### 5.1. Ma trận kiểm tra kiểu dữ liệu
+### 5.1. Data Type Verification Matrix
 
-| Nguồn | Đích hoặc rủi ro | Bài test cần có |
+| Source | Target or Risk | Required Test |
 | --- | --- | --- |
-| MySQL `TINYINT(1)` | Thường dùng cho boolean; JDBC/JPA có thể ánh xạ khác | true/false/NULL, schema constraints |
-| MySQL `UNSIGNED BIGINT` | PostgreSQL `BIGINT` signed có thể không chứa hết miền | Max unsigned value và overflow |
-| `DECIMAL(p,s)` | Precision/scale có thể thay do mapping | Amount lớn, fractional rounding |
-| `FLOAT/DOUBLE` | Sai số nhị phân, order/aggregation khác | Tolerance, NaN/Infinity nếu engine cho phép |
-| `DATETIME` | Không mang timezone; driver parse theo convention | DST, local time, historical values |
-| `TIMESTAMP` | Có conversion timezone tùy engine/session | UTC round trip, boundary dates |
-| `DATE` | Zero dates trong MySQL legacy có thể invalid ở đích | `0000-00-00`, date range |
-| `VARCHAR/TEXT` | Encoding/collation khác có thể đổi bytes/unique | Unicode Vietnamese, emoji, accents |
-| `BINARY/VARBINARY/BLOB` | Không tự chuyển thành text mà không đổi bytes | Hex/hash digest trước/sau |
-| `JSON` | MySQL JSON vs PostgreSQL json/jsonb vs text | Duplicate keys, null, number, index/path ops |
-| `ENUM/SET` | Không có mapping 1-1 sang mọi engine | Allowed values, sorting, invalid values |
-| Geometry/spatial | SRID/index/function support thay đổi | Sample geometry + spatial queries |
-| `AUTO_INCREMENT` / identity | Target sequence/identity & next value | Insert mới sau cutover, concurrent generation |
-| Generated columns | SQL expressions/deterministic constraints khác | Values, DDL syntax, indexing |
-| Default expressions | `CURRENT_TIMESTAMP`, functions, implicit defaults | Insert không truyền field |
-| Nullability | Engine/driver xử lý NULL & empty string khác | Null/empty/whitespace và unique |
+| MySQL `TINYINT(1)` | Often used as boolean; JDBC/JPA may map differently | true/false/NULL, schema constraints |
+| MySQL `UNSIGNED BIGINT` | Signed PostgreSQL `BIGINT` cannot fit full range | Max unsigned value and overflow |
+| `DECIMAL(p,s)` | Precision/scale may shift during mapping | Large amounts, fractional rounding |
+| `FLOAT/DOUBLE` | Binary rounding error, different ordering/aggregation | Tolerance, NaN/Infinity if engine permits |
+| `DATETIME` | Carries no timezone; driver parses by convention | DST, local time, historical values |
+| `TIMESTAMP` | Engine/session timezone conversion | UTC round trip, boundary dates |
+| `DATE` | Legacy MySQL zero dates may be invalid at target | `0000-00-00`, date range |
+| `VARCHAR/TEXT` | Encoding/collation changes affect byte length/uniqueness | Vietnamese Unicode, emoji, accents |
+| `BINARY/VARBINARY/BLOB` | Cannot convert to text without altering bytes | Before/after hex/hash digest |
+| `JSON` | MySQL JSON vs. PostgreSQL json/jsonb vs. text | Duplicate keys, null, numbers, index/path ops |
+| `ENUM/SET` | No 1-to-1 mapping in every engine | Allowed values, sorting, invalid values |
+| Geometry/spatial | SRID/index/function support varies | Sample geometry + spatial queries |
+| `AUTO_INCREMENT` / identity | Target sequence/identity & next value | Post-cutover inserts, concurrent generation |
+| Generated columns | SQL expressions/determinism constraints differ | Values, DDL syntax, indexing |
+| Default expressions | `CURRENT_TIMESTAMP`, functions, implicit defaults | Insert omitting column |
+| Nullability | Engines/drivers treat NULL & empty strings differently | Null/empty/whitespace and uniqueness |
 
-### 5.2. Ví dụ DECIMAL và overflow
+### 5.2. DECIMAL and Overflow Example
 
-Nếu source MySQL dùng:
+If the MySQL source defines:
 
 ~~~sql
 CREATE TABLE invoice_demo (
@@ -305,91 +305,91 @@ CREATE TABLE invoice_demo (
 );
 ~~~
 
-Khi chuyển sang PostgreSQL, cần chọn target type sau khi phân tích miền: `BIGINT` signed không chứa giá trị tới **18.446.744.073.709.551.615** của MySQL unsigned BIGINT; PostgreSQL `BIGINT` tối đa **9.223.372.036.854.775.807**. Có thể cần `NUMERIC(20,0)` hoặc đổi key design, đồng thời sửa Java mapping/API.
+When migrating to PostgreSQL, choose the target type after range analysis: signed `BIGINT` cannot hold values up to MySQL unsigned BIGINT’s **18,446,744,073,709,551,615**; PostgreSQL `BIGINT` maxes out at **9,223,372,036,854,775,807**. You may need `NUMERIC(20,0)` or a redesigned key, plus corresponding Java mapping/API updates.
 
-Tương tự, tiền phải dùng `DECIMAL/NUMERIC` và `BigDecimal`; không tự đổi thành `DOUBLE` cho tiện di chuyển.
+Likewise, monetary fields must use `DECIMAL/NUMERIC` and `BigDecimal`; never convert them to `DOUBLE` for migration convenience.
 
-### 5.3. CHAR/VARCHAR và encoding
+### 5.3. CHAR/VARCHAR and Encoding
 
-Nguồn `latin1` hoặc `utf8mb3` sang `utf8mb4` có thể **tăng bytes/index length** và làm lộ ký tự không decode được. Nếu collation chuyển từ case-sensitive sang case-insensitive, `CourseA` và `coursea` có thể trở thành cùng một giá trị đối với unique index. Nếu chuyển accent sensitivity, các chuỗi có dấu và không dấu cũng có thể xung đột theo collation.
+Moving from `latin1` or `utf8mb3` to `utf8mb4` can **increase byte/index lengths** and surface undecodable characters. Switching from a case-sensitive to a case-insensitive collation can cause `CourseA` and `coursea` to collide under a unique index. Changing accent sensitivity can similarly cause accented and unaccented strings to collide.
 
-**Không chạy `ALTER ... CONVERT TO CHARACTER SET` trên production để thử**: có thể rebuild table, lock, thay bytes/compare semantics và không dễ rollback.
+**Never run `ALTER ... CONVERT TO CHARACTER SET` on production as an experiment**: it can rebuild tables, acquire locks, alter bytes/comparison semantics, and is hard to roll back.
 
-### 5.4. JSON chuyển engine
+### 5.4. Cross-Engine JSON
 
-MySQL `JSON_EXTRACT(...)` và PostgreSQL `jsonb_extract_path(...)` hoặc operators `->` / `->>` không đồng nhất API. Còn khác biệt về:
+MySQL `JSON_EXTRACT(...)` and PostgreSQL `jsonb_extract_path(...)` or `->` / `->>` operators do not share identical APIs. Differences also include:
 
-- Chấp nhận duplicate JSON keys và ordering.
-- SQL NULL khác JSON null.
+- Duplicate JSON key handling and key ordering.
+- SQL NULL vs. JSON `null`.
 - Number precision/serialization.
-- Generated/path indexes và optimizer.
-- Cách JDBC bind JSON.
+- Generated/path indexes and query optimizers.
+- JDBC JSON binding behavior.
 
-Đánh giá JSON là **schema + query + application behavior**, không chỉ table DDL.
+Evaluate JSON across **schema + queries + application behavior**, not just table DDL.
 
-## 6. Charset, collation, timezone và identifier case
+## 6. Charset, Collation, Timezone, and Identifier Case
 
-### 6.1. Collation tạo lỗi khó phát hiện
+### 6.1. Collations Cause Subtle Failures
 
-Hai dữ liệu được coi là distinct trong source có thể collide ở destination:
-
-~~~text
-Source (case-sensitive): user_code = 'ABC' và 'abc' khác nhau.
-Destination (case-insensitive): hai giá trị có thể so sánh bằng nhau.
-Consequence: UNIQUE(user_code) có thể không tạo hoặc fail insert.
-~~~
-
-Kiểm tra **collation thực** của column và target, không đoán mọi MySQL 8.0 đều dùng một collation.
-
-Với MySQL 5.7 → 8.0, `utf8mb4_0900_ai_ci` là collation MySQL 8.0; nếu đi ngược 8.0 → 5.7 không thể dùng collation này như cũ. Dữ liệu tiếng Việt, emoji và ký tự Unicode kết hợp cần regression tests cụ thể.
-
-### 6.2. Timezone và boundary values
-
-Chỉ ghi server timezone là chưa đủ. Phải so sánh:
-
-- OS/system timezone, database session timezone.
-- MySQL `TIMESTAMP` conversion vs `DATETIME` không gắn múi giờ.
-- Java `Instant`, `OffsetDateTime`, `LocalDateTime` và JDBC timezone.
-- Các mốc DST nếu nghiệp vụ có người dùng toàn cầu.
-- Event scheduler/cron timezone và reports query windows.
-
-Ví dụ một bài nộp vào **2026-11-29 00:05 giờ Việt Nam** tương ứng **2026-11-28 17:05 UTC**. Nếu tự coi `DATETIME` là UTC trong khi nguồn lưu local time, hệ thống có thể chuyển điểm nộp bài sang sai ngày.
-
-**Khuyến nghị thiết kế:** lưu thời điểm bằng semantic UTC rõ ràng; lưu timezone logic riêng khi cần hiển thị. Migration phải bảo toàn nghĩa của dữ liệu lịch sử, không ép đổi timezone không kiểm soát.
-
-### 6.3. Object names và case sensitivity
-
-MySQL `lower_case_table_names` kết hợp filesystem/platform có thể khiến:
+Two values considered distinct in the source can collide at the destination:
 
 ~~~text
-Nguồn có tables: Course / course
-Đích case-insensitive: tên bị xung đột
+Source (case-sensitive): user_code = 'ABC' and 'abc' are distinct.
+Destination (case-insensitive): both values may compare equal.
+Consequence: UNIQUE(user_code) may fail to build or fail on insert.
 ~~~
 
-Ngoài ra SQL mapper của Java có thể gửi `SELECT * FROM Course` trong khi DDL đích tạo `course`. **Không tùy ý đổi `lower_case_table_names` trên MySQL 8.0 instance đã khởi tạo**; phải chọn strategy khi provision đích và test trên target engine.
+Inspect **actual column and target collations**—do not assume every MySQL 8.0 instance uses the same default collation.
 
-DTS cung cấp tùy chọn **Capitalization of Object Names in Destination Instance** và **Object Name Mapping** ở những scenario hỗ trợ. Ghi mapping thành manifest và test ORM naming strategy/JDBC metadata lookup sau migration.
+For MySQL 5.7 → 8.0, `utf8mb4_0900_ai_ci` is a MySQL 8.0 collation; downgrading 8.0 → 5.7 cannot retain that collation directly. Vietnamese text, emojis, and combining Unicode characters require explicit regression tests.
 
-### 6.4. Reserved words, identifier quoting và SQL mode
+### 6.2. Timezone and Boundary Values
 
-Ví dụ MySQL legacy có column `rank`, `groups` hoặc `order` không quote đúng; một upgrade hoặc engine khác có thể xem tên là keyword.
+Recording only the server timezone is insufficient. Compare:
 
-- Liệt kê identifiers và so sánh danh sách reserved words của source/target version.
-- Test SQL với backticks cho MySQL và double quotes cho PostgreSQL, không coi hai ký hiệu tương đương.
-- So sánh `sql_mode` như strict mode, `ONLY_FULL_GROUP_BY`, zero-date handling.
-- Kiểm tra application queries: `GROUP BY`, implicit casts, comparison of strings/numbers và pagination semantics.
+- OS/system timezone and database session timezone.
+- MySQL `TIMESTAMP` conversion vs. timezone-naive `DATETIME`.
+- Java `Instant`, `OffsetDateTime`, `LocalDateTime`, and JDBC timezone settings.
+- DST transitions if the business serves global users.
+- Event scheduler/cron timezones and reporting query windows.
 
-Không dùng `SET sql_mode=''` trên production để che lỗi query mà chưa phân tích hậu quả correctness.
+For instance, a submission at **2026-11-29 00:05 Vietnam time** equals **2026-11-28 17:05 UTC**. Treating `DATETIME` as UTC when the source stored local time shifts submission dates to the wrong day.
 
-## 7. Keys, constraints và indexes: điều kiện cho cả migration lẫn CDC
+**Design recommendation:** store instants with explicit UTC semantics; store display timezones separately when needed. Migration must preserve historical meaning rather than forcing uncontrolled timezone shifts.
 
-### 7.1. Khóa chính và unique keys
+### 6.3. Object Names and Case Sensitivity
 
-Một bảng không có primary key (PK) có thể vẫn nhận full copy, nhưng incremental UPDATE/DELETE, conflict detection và row-level verification có thể kém tin cậy hoặc chậm tùy DTS scenario.
+MySQL `lower_case_table_names` combined with filesystem/platform settings can cause:
 
-Theo tài liệu **DTS Migration scenarios** cập nhật **22/09/2026**, nên tránh UPDATE/DELETE thường xuyên trên bảng thiếu PK. Tài liệu **Configure data verification** cập nhật **12/10/2026** nêu DTS không kiểm tra một bảng **hơn 10.000 rows và không có PK/unique index**; incremental verification không hỗ trợ bảng thiếu cả PK lẫn unique constraint.
+~~~text
+Source has tables: Course / course
+Case-insensitive destination: names collide
+~~~
 
-**Inventory bảng thiếu PK** trong MySQL:
+Additionally, a Java SQL mapper might send `SELECT * FROM Course` while target DDL created `course`. **Do not arbitrarily alter `lower_case_table_names` on an already-initialized MySQL 8.0 instance**; choose the strategy when provisioning the target and test on the target engine.
+
+DTS provides **Capitalization of Object Names in Destination Instance** and **Object Name Mapping** on supported scenarios. Record mappings in the manifest and test ORM naming strategies and JDBC metadata lookups post-migration.
+
+### 6.4. Reserved Words, Identifier Quoting, and SQL Mode
+
+For example, legacy MySQL might have unquoted columns named `rank`, `groups`, or `order`; an upgrade or another engine may treat those as keywords.
+
+- List all identifiers and compare against source/target version reserved word lists.
+- Test SQL with backticks for MySQL and double quotes for PostgreSQL; do not treat the two quoting styles as interchangeable.
+- Compare `sql_mode` settings such as strict mode, `ONLY_FULL_GROUP_BY`, and zero-date handling.
+- Check application queries: `GROUP BY`, implicit casts, string/number comparisons, and pagination semantics.
+
+Do not set `SET sql_mode=''` in production to mask query errors without analyzing correctness consequences.
+
+## 7. Keys, Constraints, and Indexes: Prerequisites for Both Migration and CDC
+
+### 7.1. Primary Keys and Unique Keys
+
+A table without a primary key (PK) may still receive a full copy, yet incremental UPDATE/DELETE, conflict detection, and row-level verification can be unreliable or slow depending on the DTS scenario.
+
+Per **DTS Migration scenarios** updated **2026-09-22**, frequent UPDATE/DELETE operations on tables lacking PKs should be avoided. **Configure data verification** updated **2026-10-12** states DTS does not verify tables with **more than 10,000 rows lacking a PK/unique index**; incremental verification does not support tables missing both PK and unique constraints.
+
+**Inventory PK-less tables** in MySQL:
 
 ~~~sql
 SELECT t.TABLE_SCHEMA, t.TABLE_NAME
@@ -406,14 +406,14 @@ WHERE t.TABLE_SCHEMA = 'learning_lab'
 ORDER BY t.TABLE_NAME;
 ~~~
 
-**Không thêm PK tự động chỉ để DTS pass**: key phải unique với dữ liệu đang tồn tại, đồng thời phù hợp logic Java và child foreign keys.
+**Do not automatically add a PK solely to pass DTS**: the key must be unique across existing data while remaining compatible with Java logic and child foreign keys.
 
-### 7.2. Kiểm tra duplicates trước khi thêm unique constraint
+### 7.2. Checking for Duplicates Before Adding Unique Constraints
 
-Ví dụ bảng `student_account` nguồn cho phép email chỉ khác chữ hoa/thường:
+Suppose the source `student_account` table allows emails differing only by letter case:
 
 ~~~sql
--- Kiểm tra trên bản sao lab, không tạo index trên production.
+-- Check on a lab copy; do not create indexes on production.
 SELECT LOWER(TRIM(email)) AS normalized_email,
        COUNT(*) AS occurrence_count
 FROM learning_lab.student_account
@@ -423,18 +423,18 @@ HAVING COUNT(*) > 1
 ORDER BY occurrence_count DESC;
 ~~~
 
-Mục tiêu là tìm các giá trị **có nguy cơ va chạm dưới một quy tắc normalization cụ thể**. Đây chưa phải mô phỏng chính xác mọi collation Unicode của đích; cần kiểm tra bằng **target engine/collation thật** và sample dữ liệu thử.
+The goal is finding values **at risk of colliding under a specific normalization rule**. This does not simulate every target Unicode collation exactly; verify using the **actual target engine/collation** and representative sample data.
 
-Không “sửa” bằng cách tự xóa các rows trùng; phải có business owner xác định row hợp lệ, reference repair và audit trail.
+Never “fix” by deleting duplicate rows yourself; the business owner must determine the valid row, reference repairs, and audit trail.
 
-### 7.3. Index length và byte limits
+### 7.3. Index Length and Byte Limits
 
-Index trên `VARCHAR(255) utf8mb4` có thể dùng tới 4 bytes/ký tự, cộng multi-column key. Giới hạn kích thước index phụ thuộc **InnoDB row format, page size, engine version và cấu hình target**; mức 3072 bytes thường gặp trong những cấu hình hiện đại nhưng **không phải bất biến cho mọi version**.
+An index on `VARCHAR(255) utf8mb4` can consume up to 4 bytes per character, compounded in multi-column keys. Index size limits depend on **InnoDB row format, page size, engine version, and target configuration**; 3072 bytes is common in modern setups but **not universal across all versions**.
 
-Ví dụ:
+Example:
 
 ~~~sql
--- Ý tưởng cấu trúc, phải tạo trên target lab để xác nhận giới hạn thật.
+-- Structural concept; must be created on target lab to confirm actual limit.
 CREATE TABLE example_index (
   id BIGINT PRIMARY KEY,
   external_ref VARCHAR(1000) CHARACTER SET utf8mb4 NOT NULL,
@@ -442,19 +442,19 @@ CREATE TABLE example_index (
 ) ENGINE=InnoDB;
 ~~~
 
-Dùng prefix index `external_ref(191)` làm giảm chiều dài index, nhưng **không bảo đảm unique toàn cột** nếu index chỉ so sánh prefix. Không thay UNIQUE full column bằng UNIQUE prefix mà không phân tích collision và query patterns.
+A prefix index `external_ref(191)` shrinks index length, but **does not enforce full-column uniqueness** because it compares only the prefix. Do not replace a full-column UNIQUE constraint with a prefix UNIQUE without analyzing collisions and query patterns.
 
-Khi target có index length limitation, hướng xử lý có thể là:
+When hitting target index length limits, options include:
 
-- Sửa key length sau khi đo max thực.
-- Dùng generated hash column để tra cứu, nhưng phải giữ collision check so sánh full value.
-- Chọn representation ngắn/opaque ID phù hợp.
-- Thay encoding hoặc index design nếu business cho phép.
-- Xây table/index trên target test và so sánh query plans.
+- Adjusting key length after measuring actual max lengths.
+- Using a generated hash column for lookups while preserving full-value collision checks.
+- Adopting a shorter/opaque ID representation.
+- Adjusting encoding or index design if business rules permit.
+- Building the table/index on a target test instance and comparing query plans.
 
-### 7.4. Foreign keys và thứ tự phụ thuộc
+### 7.4. Foreign Keys and Dependency Ordering
 
-Một migration có thể thất bại khi child table được tạo/nạp dữ liệu trước parent. Tạo FK có thể kiểm tra dữ liệu hiện có và gây DDL locks. Cần dựng **dependency graph**:
+A migration can fail if a child table is created or loaded before its parent. Creating an FK validates existing rows and acquires DDL locks. Build a **dependency graph**:
 
 ~~~mermaid
 flowchart LR
@@ -465,18 +465,18 @@ flowchart LR
     STUDENT --> GRADE
 ~~~
 
-Cần đánh giá:
+Evaluate:
 
-- FK referencing table/column có tồn tại tại đích không.
-- Data types, signedness, charset/collation và độ dài tương thích.
-- `ON DELETE CASCADE`, `RESTRICT` và update behavior có giống không.
-- Có orphan rows ở source dù DDL không khai báo FK không.
-- Có FK cycles/self-references, application transaction ordering và bulk load impact không.
+- Whether referenced FK tables/columns exist at the target.
+- Compatibility of data types, signedness, charset/collation, and lengths.
+- Whether `ON DELETE CASCADE`, `RESTRICT`, and update behaviors match.
+- Whether orphan rows exist on the source even when DDL omits FKs.
+- Whether FK cycles/self-references, application transaction ordering, or bulk load impacts exist.
 
-Kiểm tra orphan dữ liệu giả:
+Check for orphan sample data:
 
 ~~~sql
--- Chỉ dùng lab; trên bảng lớn cần xem index và EXPLAIN trước.
+-- Lab only; on large tables inspect indexes and EXPLAIN first.
 SELECT s.student_id, COUNT(*) AS missing_parent_refs
 FROM learning_lab.submission AS s
 LEFT JOIN learning_lab.student AS st
@@ -487,31 +487,31 @@ ORDER BY missing_parent_refs DESC
 LIMIT 50;
 ~~~
 
-Không bật/tắt `foreign_key_checks` tùy tiện để bỏ qua lỗi và coi migration thành công: có thể chuyển dữ liệu orphan, khiến logic ứng dụng sai. Nếu workflow cần hoãn FK creation cho bulk load, phải có bước **validate/recreate constraints** với kết quả định lượng.
+Do not arbitrarily toggle `foreign_key_checks` to bypass errors and declare success: you could migrate orphaned records and break app logic. If bulk loading defers FK creation, include a quantified **validate/recreate constraints** step.
 
-### 7.5. CHECK, DEFAULT và generated columns
+### 7.5. CHECK, DEFAULT, and Generated Columns
 
-MySQL 5.7 và MySQL 8.0 khác nhau trong mức enforcement của CHECK constraints; PostgreSQL có semantics riêng. Nếu target bắt đầu thực thi một CHECK từng bị nguồn bỏ qua, INSERT/UPDATE có thể fail.
+MySQL 5.7 and MySQL 8.0 differ in `CHECK` constraint enforcement; PostgreSQL has its own semantics. If the target begins enforcing a `CHECK` previously ignored by the source, INSERTs/UPDATEs may fail.
 
-- Test `CHECK(score BETWEEN 0 AND 100)` trên target và dữ liệu lịch sử.
-- Test default value khi INSERT bỏ trống column.
-- Generated column: SQL expression, deterministic functions, stored/virtual behavior.
-- Nullable unique keys: NULL handling có thể khác trong chuyển engine/công cụ verification.
-- Foreign keys/constraints có thể trở thành nguyên nhân DDL failure sau khi schema auto-convert.
+- Test `CHECK(score BETWEEN 0 AND 100)` against the target and historical data.
+- Test default values when INSERTs omit columns.
+- Generated columns: SQL expressions, deterministic functions, stored vs. virtual behavior.
+- Nullable unique keys: NULL handling can differ across engines/verification tools.
+- Foreign keys/constraints can trigger DDL failures after automated schema conversion.
 
-**Tạo DDL thành công không đảm bảo dữ liệu cũ thỏa constraints**; cần profile trước.
+**Successful DDL creation does not guarantee historical data satisfies constraints**; profile data first.
 
-### 7.6. Partitioned tables và query compatibility
+### 7.6. Partitioned Tables and Query Compatibility
 
-Một bảng phân vùng theo tháng có thể:
+A monthly partitioned table may:
 
-- Dùng partitioning syntax/engine khác.
-- Có restrictions về unique indexes chứa partition key.
-- Bị lệch dữ liệu khi chuyển dates/timezone.
-- Gây query-plan regression nếu target không prune partitions tương đương.
-- Cần thay retention job/partition maintenance.
+- Use different partitioning syntax/engines.
+- Impose restrictions requiring unique indexes to include the partition key.
+- Shift rows across partitions under date/timezone changes.
+- Cause query-plan regressions if the target fails to prune partitions identically.
+- Require updated retention jobs/partition maintenance.
 
-Kiểm tra partition metadata:
+Inspect partition metadata:
 
 ~~~sql
 SELECT TABLE_NAME, PARTITION_NAME,
@@ -523,28 +523,28 @@ WHERE TABLE_SCHEMA = 'learning_lab'
 ORDER BY TABLE_NAME, PARTITION_ORDINAL_POSITION;
 ~~~
 
-Không giả định DTS sẽ tự tạo mọi partition đúng target dialect hoặc tiếp tục đồng bộ mọi `ALTER TABLE PARTITION` trong CDC; kiểm tra supported DDL theo **migration scenario**.
+Do not assume DTS creates all partitions in the target dialect or replicates every `ALTER TABLE PARTITION` in CDC; check supported DDL per **migration scenario**.
 
-## 8. Non-table objects: View, Trigger, Routine, Event và quyền
+## 8. Non-Table Objects: Views, Triggers, Routines, Events, and Privileges
 
-### 8.1. Vì sao các objects này dễ bị bỏ sót?
+### 8.1. Why Are These Objects Easily Overlooked?
 
-DTS hỗ trợ schema migration cho **một tập object tùy scenario**; khi chỉ chọn tables/columns, các objects khác như views/triggers/routines có thể không nằm trong Selected Objects. Nếu chỉ kiểm tra tables đã xuất hiện, migration có thể thiếu logic kiểm tra điểm, audit hay email notification được cài trong trigger/event scheduler.
+DTS supports schema migration for **a scenario-dependent set of objects**; selecting only tables/columns can omit views/triggers/routines from Selected Objects. Checking only that tables appeared could leave you missing grading checks, auditing, or email triggers implemented inside triggers or event schedulers.
 
-| Object | Kiểm tra nguồn | Rủi ro tại đích |
+| Object | Source Check | Destination Risk |
 | --- | --- | --- |
-| View | View DDL, dependencies, DEFINER | Missing table, dialect functions, privilege |
-| Trigger | Timing/event, source grants, side effects | Ghi trùng trong incremental replay |
+| View | View DDL, dependencies, DEFINER | Missing table, dialect functions, privileges |
+| Trigger | Timing/event, source grants, side effects | Duplicate writes during incremental replay |
 | Procedure/function | SQL/PL dialect, cursors, exception handlers | Unsupported syntax/runtime behavior |
-| Event scheduler | Frequency, timezone, enabled flag | Job chạy hai lần hoặc không chạy |
-| Account/grant | Roles, DEFINER, access scopes | Migration account thiếu quyền; security drift |
-| Sequence/identity | Current value, next ID | Duplicate ID sau cutover |
-| Extension/UDF | Binary/runtime, superuser requirements | Managed RDS không cho cài extension tùy ý |
-| Materialized view | Refresh jobs/indexing | Không tồn tại/khác engine |
+| Event scheduler | Frequency, timezone, enabled flag | Job runs twice or fails to run |
+| Account/grant | Roles, DEFINER, access scopes | Migration account lacks privileges; security drift |
+| Sequence/identity | Current value, next ID | Duplicate IDs post-cutover |
+| Extension/UDF | Binary/runtime, superuser requirements | Managed RDS restricts arbitrary extensions |
+| Materialized view | Refresh jobs/indexing | Missing or engine-specific differences |
 
-### 8.2. Trigger là rủi ro dữ liệu, không chỉ DDL
+### 8.2. Triggers Are a Data Risk, Not Just DDL
 
-Tài liệu **Configure trigger synchronization or migration** cập nhật **21/08/2026** cảnh báo: nếu trigger chạy ở destination trong lúc DTS full/incremental replication, **cùng một thay đổi nguồn có thể sinh side effect hai lần**.
+The **Configure trigger synchronization or migration** guide updated **2026-08-21** warns that if a trigger fires at the destination during DTS full/incremental replication, **a single source change can produce side effects twice**.
 
 ~~~mermaid
 sequenceDiagram
@@ -562,47 +562,47 @@ sequenceDiagram
     Note over DST: Conflict / duplicate / data divergence
 ~~~
 
-**Cách xử lý phải theo target engine và DTS scenario**:
+**Handling depends on target engine and DTS scenario**:
 
-- Inventory source triggers, dependencies và side effects.
-- Xem `Method to Migrate Triggers in Source Database`.
-- Một số MySQL/MariaDB scenario cho **Automatically Migrate**, DTS thêm điều kiện để trigger đích **không chạy mặc định** trong giai đoạn replication.
-- Một số engine nên dùng **Manual Migration**, kích hoạt trigger sau cutover khi đã ngừng apply dữ liệu và được kiểm thử.
-- Không tự tạo trigger sớm ở destination để “đủ schema” nếu có nguy cơ double execution.
+- Inventory source triggers, dependencies, and side effects.
+- Check `Method to Migrate Triggers in Source Database`.
+- Some MySQL/MariaDB scenarios offer **Automatically Migrate**, where DTS adds conditions so target triggers **do not fire by default** during replication.
+- Other engines call for **Manual Migration**, enabling triggers after cutover once data apply stops and testing finishes.
+- Do not create triggers early on the destination merely for “schema completeness” if double execution is possible.
 
-Theo DTS FAQ, thiếu quyền đọc metadata như `EVENT` hoặc `SELECT` trên `information_schema.TRIGGERS` có thể khiến trigger không được migrate. Cần kiểm tra privilege của account trong scope được duyệt và xác minh danh sách trigger tại target.
+Per the DTS FAQ, lacking metadata read privileges such as `EVENT` or `SELECT` on `information_schema.TRIGGERS` can prevent triggers from migrating. Verify account privileges within approved scope and verify the trigger list on the target.
 
 ### 8.3. DEFINER/SECURITY INVOKER
 
-MySQL view/procedure/trigger có thể chứa `DEFINER='root'@'%'`. Tài khoản này có thể không tồn tại trên RDS, hoặc không được phép có privilege cao tương đương.
+A MySQL view/procedure/trigger may specify `DEFINER='root'@'%'`. That account may not exist on RDS, or equivalent high privileges may be disallowed.
 
-Giải pháp:
+Remediation:
 
-1. Inventory DEFINER và quyền cần thiết.
-2. Map sang service account target quyền tối thiểu.
-3. Đổi definition/security mode khi hợp lệ và test.
-4. Không tạo target root/superuser chỉ để schema DDL chạy.
-5. Kiểm thử caller permissions của Spring Boot và batch jobs.
+1. Inventory DEFINERs and required permissions.
+2. Map to a least-privilege target service account.
+3. Update definitions/security mode where valid and test.
+4. Never create a target root/superuser just to make schema DDL run.
+5. Test caller permissions for Spring Boot and batch jobs.
 
-### 8.4. Stored routines / Oracle PL/SQL
+### 8.4. Stored Routines / Oracle PL/SQL
 
-Với heterogeneous migration từ Oracle, không đủ đổi tên `NUMBER` thành `DECIMAL`. Phải đánh giá:
+In heterogeneous migrations from Oracle, renaming `NUMBER` to `DECIMAL` is nowhere near enough. Evaluate:
 
 - Packages, exception handling, cursor semantics.
-- Functions/procedures giao tiếp với ứng dụng.
-- Sequences và `NEXTVAL`/`CURRVAL`.
+- Functions/procedures invoked by applications.
+- Sequences and `NEXTVAL`/`CURRVAL`.
 - Synonyms, cross-schema references, DB links.
-- Transaction isolation và autonomous transactions.
-- Scheduler jobs và logic thông báo.
-- SQL dialect/optimizer hints, pagination/merge.
+- Transaction isolation and autonomous transactions.
+- Scheduler jobs and notification logic.
+- SQL dialects/optimizer hints, pagination/merges.
 
-**ADAM** có thể đánh giá compatibility của objects/SQL và chuyển đổi một phần supported scope; những điểm không tương thích vẫn cần DBA/app team sửa, test. Không kỳ vọng ADAM tự thay thế toàn bộ nghiệp vụ Oracle.
+**ADAM** can assess object/SQL compatibility and convert part of the supported scope; incompatible elements still require manual modification and testing by DBAs and app teams. Do not expect ADAM to replace entire Oracle business workflows automatically.
 
-### 8.5. Scheduler chạy hai nơi
+### 8.5. Schedulers Running in Two Places
 
-Nếu source database có MySQL Event Scheduler hoặc Oracle DBMS_SCHEDULER job và target cũng được bật trước cutover, công việc hàng ngày có thể chạy **cả ở nguồn và đích**, tạo dữ liệu trùng hoặc gọi external API hai lần.
+If the source uses MySQL Event Scheduler or Oracle `DBMS_SCHEDULER` jobs and the target enables them before cutover, daily jobs can run on **both source and target**, generating duplicate data or calling external APIs twice.
 
-Đặt **scheduler ownership plan**:
+Establish a **scheduler ownership plan**:
 
 ~~~text
 Before cutover: Source scheduler enabled, target scheduler disabled.
@@ -612,28 +612,28 @@ After cutover:  Validate target, then enable target scheduler once.
 Rollback:       Disable target scheduler before re-enabling source.
 ~~~
 
-Không chỉ kiểm tra SQL tables; audit các job ngoài database như Airflow, Spring `@Scheduled`, EventBridge, SAE Jobs, cron trên ECS.
+Do not inspect only SQL tables; audit external schedulers like Airflow, Spring `@Scheduled`, EventBridge, SAE Jobs, and cron on ECS.
 
-## 9. DDL portability, dialect và quyền quản trị
+## 9. DDL Portability, Dialects, and Administrative Privileges
 
-### 9.1. MySQL 5.7 → 8.0: các điểm hay thay đổi
+### 9.1. MySQL 5.7 → 8.0: Frequent Breaking Changes
 
-- Reserved words, removed/changed syntax và `sql_mode`.
-- Default charset/collation và case sensitivity.
-- Removed/deprecated data types hoặc functions.
+- Reserved words, removed/changed syntax, and `sql_mode`.
+- Default charset/collation and case sensitivity.
+- Removed/deprecated data types or functions.
 - Authentication plugins/JDBC driver compatibility.
-- Index/partition behavior và generated columns.
+- Index/partition behavior and generated columns.
 - View/routine DEFINER permissions.
 - Trigger/event privileges.
-- Zero-date, implicit conversion và default value enforcement.
-- MySQL JDBC Connector/J version, TLS và server timezone.
+- Zero-date, implicit conversion, and default value enforcement.
+- MySQL JDBC Connector/J version, TLS, and server timezone.
 - Query execution plan/optimizer changes.
 
-Không ép đổi toàn bộ DDL trước khi xác định target exact minor version và scope. Một migration **cùng engine** vẫn cần application regression.
+Avoid rewriting all DDL before confirming the exact target minor version and scope. Even a **same-engine** migration requires application regression testing.
 
-### 9.2. DDL được auto-convert cần review
+### 9.2. Auto-Converted DDL Needs Review
 
-Một tool có thể chuyển:
+A tool might translate:
 
 ~~~text
 Oracle NUMBER(19,0)  →  Target NUMERIC(19,0) / BIGINT after range analysis
@@ -642,62 +642,62 @@ Oracle DATE          →  Target DATE/TIMESTAMP (not 1:1 semantics by default)
 MySQL AUTO_INCREMENT →  PostgreSQL identity/sequence strategy
 ~~~
 
-Đây là **mappings cần đánh giá**, không phải rules universal. Ví dụ Oracle `DATE` chứa cả ngày và giờ, còn PostgreSQL `DATE` chỉ lưu ngày; nếu tự map Oracle DATE sang PostgreSQL DATE, phần giờ sẽ mất. Cần hiểu semantics từ ứng dụng và dữ liệu thật.
+These are **mappings to evaluate**, not universal rules. For instance, Oracle `DATE` stores both date and time, whereas PostgreSQL `DATE` stores only the calendar date; mapping Oracle `DATE` to PostgreSQL `DATE` truncates time components. Understand semantics from application code and real data.
 
-### 9.3. Changes nên áp dụng ở đâu?
+### 9.3. Where Should Changes Be Applied?
 
-| Phương án | Phù hợp khi | Trade-off |
+| Option | Best When | Trade-Off |
 | --- | --- | --- |
-| Sửa DDL source trước migration | Thay đổi tương thích ngược, giảm nhiều chuyển đổi đích | Rủi ro ảnh hưởng production cũ |
-| Chuyển schema sang target ở staging | Heterogeneous migration, cần test riêng | Cần mapping/CDC hỗ trợ |
-| Transform qua DTS/ADAM | Scenario và object type hỗ trợ | Không bao phủ mọi SQL/business behavior |
-| Dùng DMS Schema Synchronization | Cần đưa target schema tương đồng theo engine/scope | DDL có thể xóa column data; không chuyển row data |
-| Điều chỉnh ứng dụng theo expand/contract | Cả phiên bản cũ và mới cần chạy song song | Tốn thời gian triển khai nhưng dễ rollback |
+| Modify source DDL pre-migration | Backward-compatible changes reducing target conversions | Risk to legacy production |
+| Transform schema on staging target | Heterogeneous migrations needing separate testing | Requires mapping/CDC support |
+| Transform via DTS/ADAM | Scenario and object type supported | Does not cover all SQL/business behavior |
+| Use DMS Schema Synchronization | Need to align target schema per engine/scope | DDL can drop column data; does not move rows |
+| Adjust app via expand/contract | Old and new versions must coexist | Takes longer to roll out, easy rollback |
 
-Ưu tiên cách **reversible, testable và được review**; không thay production source schema phá vỡ client chỉ vì target yêu cầu.
+Prefer **reversible, testable, reviewed** paths; never alter production source schemas in ways that break live clients just to satisfy target preferences.
 
-### 9.4. DDL drift trong lúc migration
+### 9.4. DDL Drift During Migration
 
-Nếu schema source thay đổi sau khi assessment:
+If the source schema changes after assessment:
 
-- Báo cáo compatibility có thể **stale**.
-- DTS incremental DDL support **phụ thuộc scenario/operation**.
-- Một ALTER COLUMN hoặc rename có thể gây CDC failure/difference.
-- DMS Schema Version có thể phát hiện drift và cho compare.
-- ADAM hỗ trợ so sánh lại source schema/metadata để nhận diện changes trong supported workflow.
+- Compatibility reports become **stale**.
+- DTS incremental DDL support **depends on scenario/operation**.
+- An `ALTER COLUMN` or rename can cause CDC failures or divergence.
+- DMS Schema Version can detect drift and support comparisons.
+- ADAM supports re-comparing source schema/metadata to identify changes within supported workflows.
 
-**Thiết lập schema freeze hoặc change control** từ lúc chốt baseline đến cutover, hoặc quy định rõ quy trình đánh giá lại khi có DDL mới.
+**Enforce a schema freeze or change control** from baseline sign-off until cutover, or define a mandatory re-assessment process whenever new DDL ships.
 
-## 10. Data profiling trước khi thử nạp dữ liệu
+## 10. Data Profiling Before Attempting Data Load
 
-### 10.1. Vì sao đánh giá schema cần nhìn vào dữ liệu thật?
+### 10.1. Why Does Schema Assessment Need to Inspect Real Data?
 
-DDL source `email VARCHAR(255) NOT NULL` không chứng minh mọi email có value chuẩn, không bị trùng khi đổi collation hoặc UTF-8 compatible. Một schema có CHECK không enforced trên nguồn có thể chứa rows vi phạm khi đích enforce.
+Source DDL `email VARCHAR(255) NOT NULL` does not prove all emails are valid, remain unique under a new collation, or are UTF-8 clean. A schema with an unenforced CHECK on the source may contain rows that fail when the target enforces it.
 
-Data profiling cần thực hiện **trên sample có kiểm soát hoặc snapshot test**, có quyền và tránh làm chậm source.
+Perform data profiling **on controlled samples or test snapshots** with proper authorization, avoiding source slowdowns.
 
-### 10.2. Bộ kiểm tra dữ liệu đại diện
+### 10.2. Representative Data Checks
 
-| Nhóm | Câu hỏi | Kỹ thuật |
+| Category | Question | Technique |
 | --- | --- | --- |
-| Cardinality | Có duplicate business key? | GROUP BY / unique probe |
-| Nullability | Có NULL trái target constraints? | COUNT NULL |
-| Range | MAX/MIN có vượt type đích? | MIN/MAX, percentile |
-| Length | Chuỗi có vượt VARCHAR/index limit? | CHAR_LENGTH/OCTET_LENGTH |
-| Charset | Có ký tự invalid hoặc mojibake? | Round-trip samples, conversion |
-| Time | Có zero dates, DST ambiguity, timezone mixing? | Range/date samples |
-| Referential integrity | Có child rows không có parent? | LEFT JOIN orphan check |
-| JSON | Có JSON malformed, null/missing/key khác? | JSON validation, path tests |
-| Enumeration | Có enum values không còn hợp lệ? | DISTINCT, frequency |
-| Precision | Số tiền có cần scale lớn hơn đích? | Decimal boundary tests |
-| Sensitive | Có PII/regulated data không? | Discovery/classification/masking |
-| Volume | Largest tables và change rate? | Metadata + sampled counts/log metrics |
+| Cardinality | Any duplicate business keys? | GROUP BY / unique probe |
+| Nullability | Any NULLs violating target constraints? | COUNT NULL |
+| Range | Do MAX/MIN exceed target types? | MIN/MAX, percentiles |
+| Length | Do strings exceed VARCHAR/index limits? | CHAR_LENGTH/OCTET_LENGTH |
+| Charset | Any invalid bytes or mojibake? | Round-trip samples, conversion |
+| Time | Any zero dates, DST ambiguity, mixed timezones? | Range/date samples |
+| Referential integrity | Any child rows missing parents? | LEFT JOIN orphan check |
+| JSON | Malformed JSON, null/missing/different keys? | JSON validation, path tests |
+| Enumeration | Any obsolete enum values? | DISTINCT, frequency |
+| Precision | Do amounts require greater target scale? | Decimal boundary tests |
+| Sensitive | Is PII/regulated data present? | Discovery/classification/masking |
+| Volume | Largest tables and change rates? | Metadata + sampled counts/log metrics |
 
-### 10.3. SQL profile MySQL trên bảng lab
+### 10.3. MySQL Profiling SQL on Lab Tables
 
 ~~~sql
--- Các bảng giả định có columns id, email, score, created_at.
--- Đọc trên database test; production cần limit/index/EXPLAIN.
+-- Assumes tables contain id, email, score, created_at.
+-- Read on test DB; production needs limits/indexes/EXPLAIN.
 
 SELECT COUNT(*) AS total,
        SUM(email IS NULL) AS null_emails,
@@ -720,98 +720,98 @@ SELECT MIN(score) AS min_score,
 FROM learning_lab.submission;
 ~~~
 
-Với hàng trăm triệu rows, `COUNT(*)`/aggregation có thể gây full scans; chạy trên **replica/snapshot**, chọn sampling/online profiling được phê duyệt, hoặc đặt budget/throttle.
+Across hundreds of millions of rows, `COUNT(*)`/aggregations trigger full scans; run on a **replica/snapshot**, use approved sampling/online profiling, or enforce throttling budgets.
 
-### 10.4. Tính bytes và Unicode
+### 10.4. Measuring Bytes and Unicode
 
-`CHAR_LENGTH(text)` đo ký tự theo MySQL; `OCTET_LENGTH(text)` đo bytes. Một `VARCHAR(255)` utf8mb4 có thể chứa 255 ký tự nhưng sử dụng nhiều hơn 255 bytes.
+In MySQL, `CHAR_LENGTH(text)` counts characters while `OCTET_LENGTH(text)` counts bytes. A `utf8mb4` `VARCHAR(255)` holds 255 characters yet uses well over 255 bytes.
 
-Giới hạn index phụ thuộc **bytes** và có thể phụ thuộc collation/row format. Khi chuyển từ latin1 sang utf8mb4, tạo index trên target thật là bài test bắt buộc.
+Index limits depend on **bytes** and may depend on collation/row format. When converting from `latin1` to `utf8mb4`, building indexes on the actual target is a mandatory test.
 
-### 10.5. Profile data không thay data verification
+### 10.5. Data Profiling Does Not Replace Data Verification
 
-Profiling nói “source có rủi ro gì”. Sau chuyển, **data verification** so sánh source/destination và phát hiện sai khác trong dữ liệu đã migrate. Hai kiểm tra khác nhau:
+Profiling answers “what risks exist in the source.” Post-migration, **data verification** compares source/destination and flags discrepancies in migrated data. The two checks differ:
 
 ~~~text
 Before migration: "Can this data fit target constraints and semantics?"
 After migration:  "Did this data arrive correctly and remain consistent?"
 ~~~
 
-Một schema được dựng thành công không đảm bảo toàn bộ dữ liệu có thể nạp; một full-data copy hoàn tất không đảm bảo ứng dụng xử lý đúng.
+A cleanly created schema does not guarantee all data will load; a completed full-data copy does not guarantee the application behaves correctly.
 
-## 11. DTS: Migration Assessment khác Precheck như thế nào?
+## 11. DTS: How Migration Assessment Differs from Precheck
 
-### 11.1. Các lựa chọn trên DTS Console 2026
+### 11.1. Options in the 2026 DTS Console
 
-Tài liệu **Configure a data migration task by using the new DTS console** cập nhật **12/10/2026** hướng dẫn:
+The **Configure a data migration task by using the new DTS console** guide updated **2026-10-12** walks through:
 
-1. Mở **DTS Console → Data Migration**, chọn region.
-2. Chọn **Create Task**, dùng New Configuration Page nếu hiển thị.
-3. Chọn source/target database types, access method, endpoints và credentials.
-4. **Test Connectivity and Proceed**.
-5. Trong **Migration Types** bật **Schema Migration**, cùng Full/Incremental nếu cần.
-6. Chọn objects (database/schema/table/column) và object name mapping.
-7. Bật **Enable Migration Assessment = Yes** khi lựa chọn hỗ trợ.
-8. Review target table name conflict mode và capitalization.
-9. Chọn Advanced Settings, throttling, monitoring, data verification.
-10. **Save Task Settings and Precheck**, đọc **Assessment Result** và failures.
-11. Nếu precheck và **nội bộ acceptance gates** pass, mới mua/start DTS instance.
+1. Open **DTS Console → Data Migration** and select region.
+2. Click **Create Task**, using the New Configuration Page if shown.
+3. Choose source/target database types, access method, endpoints, and credentials.
+4. Click **Test Connectivity and Proceed**.
+5. Under **Migration Types**, enable **Schema Migration**, plus Full/Incremental as needed.
+6. Select objects (database/schema/table/column) and object name mappings.
+7. Enable **Enable Migration Assessment = Yes** when supported.
+8. Review target table name conflict mode and capitalization.
+9. Configure Advanced Settings, throttling, monitoring, and data verification.
+10. Click **Save Task Settings and Precheck**, then inspect **Assessment Result** and failures.
+11. Purchase/start the DTS instance only after precheck and **internal acceptance gates** pass.
 
-Trường **Enable Migration Assessment** có thể không xuất hiện nếu không chọn Schema Migration; không phải setting toàn cục áp dụng cho mọi migration scenario.
+The **Enable Migration Assessment** field may not appear unless Schema Migration is selected; it is not a global setting across all scenarios.
 
-### 11.2. Các mục assessment cụ thể
+### 11.2. Specific Assessment Items
 
-Theo DTS, Migration Assessment kiểm tra một số điều kiện như:
+According to DTS, Migration Assessment evaluates items such as:
 
-- **Index length** tương thích với đích hay không.
-- **Stored procedures** và khả năng dựng object.
+- Whether **index length** is compatible with the destination.
+- **Stored procedures** and object creation feasibility.
 - **Dependent tables/objects**.
-- Các đối tượng schema khác theo source/target scenario.
+- Other schema objects per source/target scenario.
 
-**Không suy luận assessment tự phân tích đầy đủ business SQL, JPA, PII, performance hay data quality**. Những việc đó nằm trong inventory/profiling, ADAM application assessment (khi phù hợp) và test.
+**Do not assume assessment deeply analyzes business SQL, JPA, PII, performance, or data quality.** Those belong to inventory/profiling, ADAM application assessment (where applicable), and testing.
 
-### 11.3. Ba trạng thái đánh giá khác nhau
+### 11.3. Three Distinct Evaluation States
 
-| Kết quả | Ý nghĩa | Hành động |
+| Result | Meaning | Action |
 | --- | --- | --- |
-| DTS **Precheck Failed** | Task chưa được phép start | Sửa check item, chạy lại |
-| DTS **Precheck Passed nhưng Assessment có risks** | Công cụ cho phép start nhưng schema có vấn đề | **No-Go nội bộ** tới khi risk critical được giải quyết |
-| **Precheck Passed + Assessment clean** | Điều kiện công cụ tốt | Vẫn chạy migration rehearsal và application tests |
+| DTS **Precheck Failed** | Task is blocked from starting | Fix failed check item, rerun |
+| DTS **Precheck Passed but Assessment flags risks** | Tool permits starting, yet schema issues exist | **Internal No-Go** until critical risks are resolved |
+| **Precheck Passed + Assessment clean** | Tool checks are clean | Still run migration rehearsal and application tests |
 
-Không bỏ qua warning chỉ để precheck lên 100%. Hướng dẫn DTS cảnh báo việc **Ignore** có thể dẫn tới inconsistent data. Mọi exception phải được duyệt, ghi owner và biện pháp kiểm chứng.
+Do not ignore warnings merely to push precheck to 100%. DTS documentation warns that clicking **Ignore** can cause inconsistent data. Every exception must be approved with an assigned owner and verification measure.
 
-### 11.4. Conflict table mode đặc biệt nguy hiểm
+### 11.4. Table Conflict Modes Are Especially Dangerous
 
-DTS có:
+DTS offers:
 
-- **Precheck and Report Errors**: nếu destination đã có cùng tên table, task có thể báo conflict.
-- **Ignore Errors and Proceed**: bỏ qua conflict check.
+- **Precheck and Report Errors**: if the destination already has a table of the same name, the task reports a conflict.
+- **Ignore Errors and Proceed**: bypasses the conflict check.
 
-Theo DTS, nếu source/destination có PK/unique trùng:
+Per DTS documentation, if source/destination have colliding PK/unique keys:
 
-- Trong **full migration**, existing target record có thể được **giữ** và source record bị bỏ.
-- Trong **incremental migration**, target record có thể bị **ghi đè** bởi source change.
-- Schema khác nhau có thể tạo partial sync/failure.
+- During **full migration**, existing target records may be **retained** while source records are skipped.
+- During **incremental migration**, target records may be **overwritten** by source changes.
+- Differing schemas can cause partial sync or failures.
 
-Vì vậy **không dùng Ignore Errors and Proceed như cách “sửa lỗi nhanh”**. Có thể chọn clean target database được cấp quyền, hoặc object-name mapping, nhưng tránh DROP/TRUNCATE nếu chưa backup và được approve.
+Therefore **never use Ignore Errors and Proceed as a “quick fix.”** Use an approved clean target database or object-name mapping, and avoid DROP/TRUNCATE without backups and approval.
 
-### 11.5. Source/Destination permissions
+### 11.5. Source/Destination Permissions
 
-Ví dụ **RDS MySQL → RDS MySQL** ở DTS new console yêu cầu source account có **SELECT, REPLICATION CLIENT, REPLICATION SLAVE** trên scope cần; destination account có read/write permissions. Schema objects/trigger migration có thể yêu cầu quyền metadata bổ sung.
+For example, **RDS MySQL → RDS MySQL** in the new DTS console requires the source account to have **SELECT, REPLICATION CLIENT, REPLICATION SLAVE** on the needed scope; the destination account needs read/write permissions. Schema objects/trigger migration may need additional metadata rights.
 
-Quyền thực tế tùy engine/scenario; **không cấp SUPER/AdministratorAccess tùy tiện**. Kiểm tra đúng permissions từ tài liệu source/destination combination.
+Exact privileges depend on engine/scenario; **do not grant SUPER/AdministratorAccess indiscriminately**. Check exact privileges in the guide for your source/destination pair.
 
-### 11.6. Mạng và firewall changes
+### 11.6. Network and Firewall Changes
 
-Khi DTS Test Connectivity, công cụ có thể **thêm DTS server CIDR vào RDS whitelist hoặc ECS Security Group** theo access method. Đây là thay đổi security posture cần review:
+During DTS Test Connectivity, the tool may **add DTS server CIDRs to RDS whitelists or ECS Security Groups** depending on the access method. This changes security posture and must be reviewed:
 
-- Source/destination VPC/region và VPN/CEN routing.
-- DB accounts scoped, TLS, secret rotation.
-- Whitelist rules được log và cleanup sau migration.
-- Không mở database toàn Internet.
-- Security review trước khi dùng external/on-prem endpoints.
+- Source/destination VPC/region and VPN/CEN routing.
+- Scoped DB accounts, TLS, secret rotation.
+- Logged whitelist rules and post-migration cleanup.
+- Never open databases to the entire Internet.
+- Security review before using external/on-prem endpoints.
 
-### 11.7. Thứ tự di chuyển theo DTS
+### 11.7. DTS Migration Order
 
 ~~~mermaid
 flowchart LR
@@ -821,65 +821,65 @@ flowchart LR
     D --> E["Lag near zero + approved cutover"]
 ~~~
 
-Tài liệu DTS định nghĩa **Schema Migration**, **Full Data Migration**, **Incremental Data Migration** là ba loại. Với full-only, tránh source writes trong thời gian copy để không bị thiếu dữ liệu. Với near-zero downtime, chọn cả ba trong scenario hỗ trợ, nhưng **không cam kết zero downtime trong mọi trường hợp**: cutover vẫn cần writer freeze, lag catch-up, client reconnect và business validation.
+DTS documentation defines **Schema Migration**, **Full Data Migration**, and **Incremental Data Migration** as three stages. With full-only, avoid source writes during copying to prevent missing data. For near-zero downtime, select all three in supported scenarios, yet **never promise zero downtime unconditionally**: cutover still requires write freeze, lag catch-up, client reconnect, and business validation.
 
-Incremental migration **chạy liên tục** cho đến khi được stop/release; không mặc định task sẽ tự kết thúc.
+Incremental migration **runs continuously** until stopped/released; do not expect the task to stop automatically.
 
-## 12. DMS và ADAM: governance và heterogeneous conversion
+## 12. DMS and ADAM: Governance and Heterogeneous Conversion
 
 ### 12.1. DMS Schema Versioning
 
-**Data Management (DMS)** lưu **schema versions** sau các DDL changes thực hiện qua DMS; versions có thể download/compare/restore theo workflow. Tài liệu **Manage schema versions** cập nhật **20/06/2026** lưu ý: nếu DDL được tạo **bên ngoài DMS**, cần **synchronize metadata** để DMS chụp baseline mới.
+**Data Management (DMS)** stores **schema versions** after DDL changes executed through DMS; versions can be downloaded/compared/restored within the workflow. The **Manage schema versions** guide updated **2026-06-20** notes that if DDL is executed **outside DMS**, you must **synchronize metadata** so DMS captures the new baseline.
 
-Trước migration:
+Before migration:
 
-1. Chụp source schema version.
-2. Dùng DMS data dictionary/metadata để xem objects.
-3. Lưu hash/diff/commit version của DDL trong migration ticket.
-4. Chặn không kiểm soát schema drift.
-5. Sau khi target schema tạo xong, chụp version đích và so sánh.
+1. Capture the source schema version.
+2. Inspect objects via DMS data dictionary/metadata.
+3. Record DDL hashes/diffs/commit versions in the migration ticket.
+4. Prevent unapproved schema drift.
+5. Once the target schema is built, capture the target version and compare.
 
-### 12.2. DMS Schema Synchronization không chuyển row data
+### 12.2. DMS Schema Synchronization Does Not Migrate Row Data
 
-Tài liệu DMS **Synchronize schemas** cập nhật **28/03/2026** nêu:
+DMS **Synchronize schemas** updated **2026-03-28** states:
 
-- So sánh schema của hai databases và **generate DDL** để làm đồng nhất.
-- **Không chuyển row data**.
-- Source có table, đích chưa có → có thể tạo table.
-- Table có ở cả hai → có thể thêm/xóa fields theo difference.
-- Đích có table mà source không có → DMS **không xóa table đích**.
-- **Xóa column có thể xóa vĩnh viễn dữ liệu trong column** khi apply.
+- Compares schemas of two databases and **generates DDL** to align them.
+- **Does not transfer row data**.
+- Table on source, missing on target → can create table.
+- Table on both → can add/drop fields based on differences.
+- Table on target missing from source → DMS **does not drop the target table**.
+- **Dropping a column can permanently delete data in that column** when applied.
 
-Workflow: **configure ticket → analyze schemas → approval → review SQL → execute**. Khi không bật destination execution capability, DMS có thể compare nhưng không execute.
+Workflow: **configure ticket → analyze schemas → approval → review SQL → execute**. Without destination execution capability enabled, DMS can compare but not execute.
 
-**Hệ quả:** DMS Schema Synchronization là công cụ quản trị **DDL drift**, không thay DTS Full/Incremental Migration. Không bấm synchronize lên destination có data quan trọng trước khi đọc generated SQL.
+**Implication:** DMS Schema Synchronization manages **DDL drift**; it does not replace DTS Full/Incremental Migration. Never run synchronize on a destination holding important data without reading the generated SQL first.
 
-### 12.3. DMS Schema Design và repair
+### 12.3. DMS Schema Design and Repair
 
-- **Schema Design**: review DDL theo R&D standard và promote từ dev/test sang production có approval.
-- **Repair table inconsistency**: compare table schema rồi đề xuất DDL đóng gap.
-- **Schema Versioning**: lưu bản history và audit.
-- **Schema Synchronization**: thực thi DDL phù hợp scope.
-- DMS có thể hỗ trợ MySQL, PostgreSQL, SQL Server và các loại khác theo trang tính năng; mỗi workflow có supported types/permissions riêng.
+- **Schema Design**: review DDL against R&D standards and promote dev/test → production with approval.
+- **Repair table inconsistency**: compare table schemas and propose DDL to close gaps.
+- **Schema Versioning**: maintain revision history and audit trails.
+- **Schema Synchronization**: apply DDL within scope.
+- DMS supports MySQL, PostgreSQL, SQL Server, and others per feature pages; each workflow has specific supported types/permissions.
 
-Những công cụ này không giải quyết tự động câu SQL Spring Boot sử dụng không còn hợp lệ trên target engine.
+None of these tools automatically rewrite Spring Boot SQL queries that become invalid on the target engine.
 
-### 12.4. ADAM: đánh giá Oracle và SQL compatibility
+### 12.4. ADAM: Oracle Assessment and SQL Compatibility
 
-Theo **ADAM Overview** cập nhật **28/03/2026**, ADAM tập trung kịch bản **Oracle database → cloud** và cung cấp:
+Per the **ADAM Overview** updated **2026-03-28**, ADAM targets **Oracle database → cloud** migrations and provides:
 
 - Source database profiling/collection.
 - Destination database recommendations.
-- Target **object compatibility** và **SQL compatibility**.
-- Mức độ có thể **automatically convert** và những điểm phải manual transform.
-- Risk estimates, migration workload/cost estimates.
-- Cloud migration plan, schema transformation/correction.
+- Target **object compatibility** and **SQL compatibility**.
+- Degree of **automatic conversion** vs. points needing manual transformation.
+- Risk estimates and migration workload/cost estimates.
+- Cloud migration plans and schema transformation/correction.
 
-Tài liệu các workflow có thể nêu thêm các source versions khác nhau; dùng **scope mới nhất của chính ADAM feature** thay vì mặc định mọi engine đều được hỗ trợ. Ví dụ Oracle 11g → PolarDB Oracle-compatible có workflow đánh giá phù hợp hơn so với chỉ chạy DTS precheck.
+Individual workflows may list different source versions; always consult **the latest scope for the specific ADAM feature** rather than assuming universal engine support. For instance, Oracle 11g → PolarDB Oracle-compatible has an assessment workflow far richer than running DTS precheck alone.
 
-### 12.5. Đọc Compatibility Score đúng cách
+### 12.5. Interpreting Compatibility Scores Properly
 
-Giả sử ADAM báo:
+Suppose ADAM reports:
 
 ~~~text
 Schema objects scanned:       800
@@ -887,29 +887,29 @@ Compatible/direct+auto:       720
 Manual/incompatible:           80
 Object compatibility:          90%
 
-SQL statements sampled:     2.000
-Direct/convertible:         1.700
+SQL statements sampled:     2,000
+Direct/convertible:         1,700
 Incompatible:                300
 SQL compatibility:            85%
 ~~~
 
-**Tất cả số là minh họa**. 90% compatible không có nghĩa 90% production request chạy đúng: 1 procedure không tương thích có thể là payment/grade path cực kỳ quan trọng.
+**All figures are illustrative.** 90% compatibility does not mean 90% of production requests succeed: a single incompatible procedure could be the critical payment or grading path.
 
-Đặt risk severity dựa vào **business criticality, call frequency, transformation effort và data impact**, không xếp theo count objects đơn thuần.
+Assign risk severity based on **business criticality, call frequency, transformation effort, and data impact**, never raw object counts alone.
 
-### 12.6. ADAM assessment data có giới hạn coverage
+### 12.6. ADAM Assessment Data Has Coverage Limits
 
-ADAM có thể phân tích SQL statements được thu thập từ database/log hoặc application assessment theo workflow. Một stored procedure hiếm chạy mỗi quý hoặc SQL chỉ phát sinh khi có sự cố có thể không xuất hiện trong sample.
+ADAM analyzes SQL statements collected from database logs or application assessments per workflow. A stored procedure executed once per quarter or SQL triggered only during incidents may not appear in the sample.
 
-Cần kết hợp:
+Combine:
 
-- Static analysis repository/JPA native queries.
-- Production query logs được phép thu thập/anonymize.
+- Static analysis of repositories/JPA native queries.
+- Approved/anonymized production query logs.
 - Scheduled jobs/reporting queries.
 - Regression/contract tests.
-- Manual review những paths có rủi ro cao.
+- Manual review of high-risk paths.
 
-### 12.7. Phân biệt kết quả của các công cụ
+### 12.7. Distinguishing Tool Outputs
 
 ~~~text
 DTS Migration Assessment:
@@ -928,61 +928,61 @@ Application & data validation:
   "Will users and business operations behave correctly after migration?"
 ~~~
 
-**Không có công cụ đơn lẻ trả lời thay được toàn bộ năm câu hỏi.**
+**No single tool answers all five questions.**
 
-## 13. Compatibility Matrix và xử lý những sai khác có rủi ro
+## 13. Compatibility Matrix and Handling High-Risk Discrepancies
 
-### 13.1. Mỗi finding phải có owner, severity và bằng chứng
+### 13.1. Every Finding Needs an Owner, Severity, and Evidence
 
-| ID | Đối tượng | Sai khác | Mức độ | Phương án xử lý | Acceptance evidence |
+| ID | Object | Discrepancy | Severity | Remediation | Acceptance Evidence |
 | --- | --- | --- | --- | --- | --- |
-| SC-01 | `student_account.email` | Collation đích làm trùng unique email | P0 | Business owner quyết định canonical key | Target unique test, reconciliation |
-| SC-02 | `submission.id` | Unsigned BIGINT vượt miền signed target | P0 | Chọn NUMERIC/ID mapping hợp lệ | Boundary insert/select |
-| SC-03 | `grade_audit_trigger` | Trigger đích có thể ghi trùng trong CDC | P0 | Hoãn kích hoạt, kiểm thử replay | Duplicate count = 0 |
-| SC-04 | `v_student_summary` | DEFINER không tồn tại | P1 | Map target service account least-privilege | View executes under app role |
-| SC-05 | `idx_course_code` | Prefix/index length không tạo được | P1 | Redesign index/length + query plan | CREATE INDEX + EXPLAIN |
-| SC-06 | Report SQL | MySQL function không tồn tại trên PostgreSQL | P1 | Rewrite native SQL/JPA mapping | Integration test parity |
-| SC-07 | `event_log` | Thiếu PK cho incremental verification | P1 | Add stable key hoặc manual validation | DTS/validation coverage |
-| SC-08 | Event scheduler | Chạy cả hai source/target | P0 | Single owner/cutover sequencing | One execution per logical run |
+| SC-01 | `student_account.email` | Target collation causes unique email collision | P0 | Business owner selects canonical key | Target unique test, reconciliation |
+| SC-02 | `submission.id` | Unsigned BIGINT exceeds target signed range | P0 | Select valid NUMERIC/ID mapping | Boundary insert/select |
+| SC-03 | `grade_audit_trigger` | Target trigger could duplicate rows during CDC | P0 | Defer activation, test replay | Duplicate count = 0 |
+| SC-04 | `v_student_summary` | DEFINER does not exist | P1 | Map least-privilege target service account | View executes under app role |
+| SC-05 | `idx_course_code` | Prefix/index length fails creation | P1 | Redesign index/length + query plan | CREATE INDEX + EXPLAIN |
+| SC-06 | Report SQL | MySQL function missing on PostgreSQL | P1 | Rewrite native SQL/JPA mapping | Integration test parity |
+| SC-07 | `event_log` | Lacks PK for incremental verification | P1 | Add stable key or manual validation | DTS/validation coverage |
+| SC-08 | Event scheduler | Active on both source and target | P0 | Single owner/cutover sequencing | One execution per logical run |
 
-**Đây là findings giả định**, không phải vấn đề thực tế của một môi trường đã được kiểm tra.
+**These are hypothetical findings**, not results from a real audited environment.
 
-### 13.2. Mức rủi ro không dựa vào số lượng objects
+### 13.2. Risk Severity Does Not Depend on Object Counts
 
-- **P0 / No-Go:** nguy cơ mất/sai dữ liệu, sai định danh, điểm thi/học phí, CDC/constraints không đáng tin.
-- **P1 / No-Go trừ khi có phương án đã duyệt:** core API lỗi hoặc rollback không khả thi.
-- **P2 / Có thể chấp nhận có điều kiện:** batch/report không thiết yếu có workaround, owner và deadline.
-- **P3 / Theo dõi:** chênh lệch metadata/format không đổi business semantics, đã xác minh.
-- **Unknown:** chưa test, không được tính là compatible.
+- **P0 / No-Go:** risk of data loss/corruption, identity confusion, wrong grades/tuition, unreliable CDC/constraints.
+- **P1 / No-Go unless mitigated with approved plan:** core API failure or infeasible rollback.
+- **P2 / Conditionally acceptable:** non-critical batch/report with workaround, owner, and deadline.
+- **P3 / Monitor:** metadata/formatting difference with verified identical business semantics.
+- **Unknown:** untested; never count as compatible.
 
-ADAM có thể báo 97% objects compatible, nhưng 3% còn lại có thể là procedure tính điểm cuối kỳ; vẫn **No-Go**.
+ADAM might report 97% objects compatible while the remaining 3% includes the final-grade calculation procedure; that remains **No-Go**.
 
-### 13.3. Định nghĩa “resolved”
+### 13.3. Definition of “Resolved”
 
-Một issue chỉ chuyển sang Resolved khi có đủ:
+An issue moves to Resolved only when all of these exist:
 
-1. Source DDL và target DDL/transform version.
-2. Commit/ticket, reviewer và business owner.
-3. Bằng chứng target DDL tạo thành công.
-4. Target data tests với edge values.
-5. Application SQL/integration tests và business behavior.
-6. Kế hoạch rollback và quyền áp dụng change.
-7. DTS assessment/precheck hoặc ADAM/DMS result được cập nhật nếu liên quan.
+1. Source DDL and target DDL/transform version.
+2. Commit/ticket, reviewer, and business owner sign-off.
+3. Proof that target DDL builds cleanly.
+4. Target data tests covering edge values.
+5. Application SQL/integration tests and business behavior validation.
+6. Rollback plan and change execution permissions.
+7. Updated DTS assessment/precheck or ADAM/DMS results if relevant.
 
-Không dùng việc “DTS precheck PASSED” để đánh dấu toàn bộ P0 findings resolved.
+Never use “DTS precheck PASSED” to mark all P0 findings resolved.
 
-## 14. Migration rehearsal: diễn tập trong môi trường cách ly
+## 14. Migration Rehearsal: Dry Runs in an Isolated Environment
 
-### 14.1. Một rehearsal end-to-end
+### 14.1. An End-to-End Rehearsal
 
 ~~~mermaid
 flowchart TD
     SRC["Source metadata + anonymized snapshot"] --> INVENTORY["Inventory, schema baseline"]
     INVENTORY --> ASSESS["DTS / DMS / ADAM assessment"]
     ASSESS --> REM{"Blockers?"}
-    REM -->|"Có"| FIX["Correct DDL, data, app code"]
+    REM -->|"Yes"| FIX["Correct DDL, data, app code"]
     FIX --> ASSESS
-    REM -->|"Không"| DDL["Create target schema staging"]
+    REM -->|"No"| DDL["Create target schema staging"]
     DDL --> FULL["Full migration rehearsal"]
     FULL --> CDC["Incremental CDC if supported"]
     CDC --> VERIFY["Schema + data verification"]
@@ -992,24 +992,24 @@ flowchart TD
     GATE -->|"Go"| RUNBOOK["Cutover + rollback runbook"]
 ~~~
 
-Phải thử **cả objects, data semantics, connection và application**, không chỉ kiểm tra target có tables.
+You must test **objects, data semantics, connectivity, and the application**—not just confirm tables appear on the target.
 
-### 14.2. Dữ liệu và workload đại diện
+### 14.2. Representative Data and Workload
 
-Đảm bảo sample có:
+Ensure samples include:
 
-- Largest tables và primary key ranges.
-- Unicode tiếng Việt, emoji, combining characters, long indexed strings.
-- Empty string, SQL NULL và JSON null.
-- Max/min integer, decimal scales, unsigned limits.
-- Timezone boundaries, zero/legacy dates (nếu nguồn có), lịch sử DST.
-- FK chains, orphan references, partial unique duplicates theo normalization.
-- Stored objects và batch jobs quan trọng.
-- DML rate thực tế, DDL freeze, binlog/CDC lag.
+- Largest tables and primary key ranges.
+- Vietnamese Unicode, emojis, combining characters, long indexed strings.
+- Empty strings, SQL NULL, and JSON `null`.
+- Max/min integers, decimal scales, unsigned limits.
+- Timezone boundaries, zero/legacy dates (if present in source), DST history.
+- FK chains, orphan references, partial unique duplicates under normalization.
+- Critical stored objects and batch jobs.
+- Realistic DML rates, DDL freezes, binlog/CDC lag.
 
-Với dữ liệu nhạy cảm, dùng **masked/synthetic dataset** giữ distribution và edge cases cần kiểm tra. Không đưa student PII thật lên tài khoản staging không đủ quyền.
+For sensitive data, use a **masked/synthetic dataset** preserving distribution and edge cases. Never copy real student PII into under-authorized staging accounts.
 
-### 14.3. Kiểm soát schema drift trong rehearsal
+### 14.3. Controlling Schema Drift During Rehearsal
 
 ~~~text
 T0: Source schema v17 assessed.
@@ -1020,57 +1020,57 @@ T4: Target data and app tests run against frozen baseline.
 Any source DDL after T0 -> re-assess affected objects and rerun tests.
 ~~~
 
-Nếu không thể freeze source DDL, cần mechanism kiểm soát thay đổi, metadata comparison và quy trình update migration plan. Không dùng report của tuần trước để khẳng định cutover hôm nay an toàn.
+If source DDL cannot be frozen, implement change control, metadata comparison, and a migration-plan update workflow. Never use last week’s report to certify today’s cutover.
 
-### 14.4. Kế hoạch timing
+### 14.4. Timing Estimates
 
-Tốc độ full migration phụ thuộc DTS instance class, bandwidth, IOPS, row size, indexes, source load và target spec.
+Full migration speed depends on DTS instance class, bandwidth, IOPS, row size, indexes, source load, and target specs.
 
-Ví dụ **giả định**:
+**Hypothetical** example:
 
 ~~~text
 Source data            = 400 GiB
 Estimated effective transfer = 40 MiB/s
-Estimated theoretical time   = 400 × 1024 / 40 = 10.240 seconds
-                             ≈ 2,84 hours
+Estimated theoretical time   = 400 × 1024 / 40 = 10,240 seconds
+                             ≈ 2.84 hours
 ~~~
 
-Đây là **lower-bound chuyển bytes**, không bao gồm schema creation, row transformations, network protocol, transaction overhead, throttling, CDC catch-up, checksums hay application testing. Không hứa downtime 2,84 giờ dựa vào phép chia này.
+This is a **lower bound for byte transfer**, excluding schema creation, row transformations, network protocol overhead, transaction overhead, throttling, CDC catch-up, checksums, and application testing. Never promise a 2.84-hour downtime window from this division.
 
-## 15. Phân biệt schema compare và data verification
+## 15. Distinguishing Schema Compare from Data Verification
 
-### 15.1. Schema diff có ngữ nghĩa
+### 15.1. Semantic Schema Diff
 
-Kiểm tra:
+Check:
 
-- Table/column names và identifier capitalization.
+- Table/column names and identifier capitalization.
 - Types, precision, scale, nullability, defaults.
 - Charset/collation/engine/partitions.
 - PK, unique, FK, CHECK, index column order/length.
-- View, routine, trigger, event, sequence, DEF/INVOKER.
-- Grants, extensions, server/session settings ảnh hưởng semantic.
-- Schema version theo Flyway/Liquibase/DMS.
+- Views, routines, triggers, events, sequences, DEFINER/INVOKER.
+- Grants, extensions, server/session settings affecting semantics.
+- Schema version in Flyway/Liquibase/DMS.
 
-Text DDL có thể khác do format/tên constraints tự sinh nhưng semantics giống nhau; ngược lại cùng text column type không bảo đảm target charset/timezone giống nguồn. Kết hợp **DMS compare** với metadata query và target behavior tests.
+Text DDL can differ in formatting or auto-generated constraint names while remaining semantically identical; conversely, identical column type text does not guarantee matching target charsets or timezones. Combine **DMS compare** with metadata queries and target behavioral tests.
 
-### 15.2. Data verification sau full copy
+### 15.2. Data Verification After Full Copy
 
-| Kiểm tra | Tại sao | Rủi ro |
+| Check | Why | Risk |
 | --- | --- | --- |
-| Row count theo bảng/PK ranges | Tìm thiếu/thừa rows | Equal counts chưa đủ |
-| PK sets / unique coverage | Tìm missing IDs | Cần indexed sampling |
-| Hash/checksum canonical | Tìm thay đổi giá trị | Raw JSON/time representation khác nhau |
-| MIN/MAX/SUM aggregates | Bắt numeric/time drift | Float rounding |
-| FK/orphan/nullable constraints | Bảo toàn quan hệ | Disable FK có thể che lỗi |
-| Triggers/procedures results | Business side effects | Replay tạo trùng |
-| CDC offset + lag | Convergence của incremental | Source còn writes làm kết quả khác |
-| Application regression | Query/transaction behavior | Compile pass chưa đủ |
-| Identity next values | Tránh key collision sau cutover | Sequence thấp hơn MAX(id) |
+| Row counts by table/PK ranges | Find missing/extra rows | Equal counts are insufficient |
+| PK sets / unique coverage | Find missing IDs | Needs indexed sampling |
+| Canonical hashes/checksums | Detect value drift | Raw JSON/time representations differ |
+| MIN/MAX/SUM aggregates | Catch numeric/time drift | Float rounding |
+| FK/orphan/nullable constraints | Preserve relationships | Disabling FKs masks errors |
+| Trigger/procedure outputs | Business side effects | Replay creates duplicates |
+| CDC offset + lag | Incremental convergence | Ongoing source writes skew results |
+| Application regression | Query/transaction behavior | Passing compilation is insufficient |
+| Identity next values | Avoid post-cutover key collisions | Sequence lower than `MAX(id)` |
 
-### 15.3. SQL đối chiếu bằng cùng một boundary
+### 15.3. Reconciliation SQL Using the Same Boundary
 
 ~~~sql
--- Chạy riêng trên source và destination, chỉ trên lab/snapshot được cấp quyền.
+-- Run separately on source and destination, strictly on authorized lab/snapshot.
 SELECT COUNT(*) AS rows_total,
        MIN(id) AS min_id,
        MAX(id) AS max_id
@@ -1085,9 +1085,9 @@ GROUP BY student_id
 ORDER BY student_id;
 ~~~
 
-Phải thống nhất cách diễn giải timezone, isolation/snapshot boundary và filter. Một truy vấn COUNT trên InnoDB rất lớn có thể scan nhiều dữ liệu; chạy tại test/replica với budget cho phép.
+Agree on timezone interpretation, isolation/snapshot boundaries, and filters. A `COUNT` on a very large InnoDB table can scan significant data; run on test/replica within budget.
 
-### 15.4. Vì sao đếm rows không đủ?
+### 15.4. Why Counting Rows Is Not Enough
 
 ~~~text
 Source PKs      = [1, 2, 3, 4], COUNT=4
@@ -1096,40 +1096,40 @@ Destination PKs = [1, 2, 3, 5], COUNT=4
 Counts equal, but one row missing and one extra.
 ~~~
 
-Bổ sung checksums/hashes theo canonical serialization, PK anti-join trên exported snapshots hoặc công cụ **DTS Data Verification** nếu scenario hỗ trợ.
+Supplement with canonical checksums/hashes, PK anti-joins on exported snapshots, or **DTS Data Verification** where supported by the scenario.
 
-### 15.5. Điều kiện DTS Data Verification
+### 15.5. DTS Data Verification Conditions
 
-Theo **Configure data verification** cập nhật 12/10/2026:
+Per **Configure data verification** updated 2026-10-12:
 
-- Có **full** và **incremental data verification** theo cấu hình.
-- Bảng >10.000 rows không có PK/unique index có thể không được kiểm tra.
-- Incremental verification không hoạt động với bảng thiếu cả PK và unique constraints.
-- Multi-table merging/classic network có limitations riêng.
-- Full verification có thể tạo load vì quét bảng lớn; theo dõi slow queries.
-- Schema verification/row differences cần đọc reports, không chỉ success status.
-- Khi CDC lag, so sánh giữa source/destination có thể sai khác tạm thời.
+- Supports **full** and **incremental data verification** depending on settings.
+- Tables >10,000 rows without a PK/unique index may be skipped.
+- Incremental verification does not work on tables lacking both PK and unique constraints.
+- Multi-table merging and classic networks carry specific limitations.
+- Full verification adds load by scanning large tables; monitor slow queries.
+- Schema verification/row differences require reading reports, not just the success status.
+- During CDC lag, source/destination comparisons can show transient discrepancies.
 
-### 15.6. Canonicalization trước khi hash
+### 15.6. Canonicalization Before Hashing
 
-Cần định nghĩa:
+Define rules for:
 
-1. Decimal giữ precision/scale theo logic, tránh float.
-2. Instant đổi về UTC theo **source time semantics** được xác nhận.
-3. `NULL` khác empty string và JSON null.
-4. Binary BLOB so bytes, không so hiển thị text.
-5. Stable column ordering và primary-key ordering.
-6. Unicode normalization chỉ khi business yêu cầu, không tự thay giá trị.
-7. JSON key order/number representation phải được chuẩn hóa hợp lý.
-8. Generated columns/identity được kiểm tra theo target engine behavior.
+1. Decimals preserving logical precision/scale, avoiding floats.
+2. Instants converted to UTC per confirmed **source time semantics**.
+3. `NULL` distinct from empty string and JSON `null`.
+4. Binary BLOBs compared as bytes, never text display.
+5. Stable column ordering and primary-key ordering.
+6. Unicode normalization only when required by business rules, never altering values silently.
+7. Normalized JSON key order and number representation.
+8. Generated columns/identity verified per target engine behavior.
 
-Hash text `2026-11-29 00:00:00` và `2026-11-28T17:00:00Z` có thể khác dù cùng một thời điểm. Nhưng nếu source DATETIME là local time không xác định timezone, **không được tự suy luận hai giá trị tương đương**.
+String hashes of `2026-11-29 00:00:00` and `2026-11-28T17:00:00Z` differ even though they represent the same instant. Yet if source `DATETIME` is local time without explicit timezone semantics, **never blindly assume two timestamps are equivalent**.
 
-## 16. Spring Boot, JDBC và migration versioning
+## 16. Spring Boot, JDBC, and Migration Versioning
 
-### 16.1. Tránh tự sửa schema bằng Hibernate trong lúc DTS chạy
+### 16.1. Avoid Auto-Modifying Schemas via Hibernate While DTS Runs
 
-Cấu hình sau **nguy hiểm** nếu dùng production:
+The following setting is **dangerous** in production:
 
 ~~~yaml
 spring:
@@ -1138,7 +1138,7 @@ spring:
       ddl-auto: update
 ~~~
 
-Nó có thể tự tạo/sửa schema tại target, lệch với DTS snapshot. Thay vào đó, dùng Flyway/Liquibase hoặc DMS reviewed DDL; để ứng dụng validation:
+It can alter the target schema automatically, diverging from the DTS snapshot. Instead, use Flyway/Liquibase or DMS-reviewed DDL; configure application validation:
 
 ~~~yaml
 spring:
@@ -1147,37 +1147,37 @@ spring:
       ddl-auto: validate
 ~~~
 
-`validate` chỉ kiểm tra một phần mapping từ entity đến schema, không thay test constraints, triggers, collations hoặc native SQL.
+`validate` checks only part of the entity-to-schema mapping and does not replace constraint, trigger, collation, or native SQL testing.
 
-### 16.2. Định nghĩa một DDL owner
+### 16.2. Define a Single DDL Owner
 
-Trước di chuyển, chọn rõ:
+Before migration, explicitly decide:
 
-- DMS Schema Design/ticket hay Flyway/Liquibase changelog nào là authoritative?
-- Source schema version gắn với commit nào?
-- Target có transforms khác source không?
-- DTS có được phép tạo tables hay target đã pre-create DDL?
-- Ai được ALTER source/target khi CDC active?
-- Khi nào mở lại DDL changes sau cutover?
+- Is DMS Schema Design/ticket or a Flyway/Liquibase changelog authoritative?
+- Which commit corresponds to the source schema version?
+- Does the target include transformations differing from the source?
+- Should DTS create tables, or will the target pre-create DDL?
+- Who is authorized to `ALTER` source/target while CDC is active?
+- When do DDL changes reopen post-cutover?
 
-**Không để app tự chạy migration script ở cả source và target** khi database có DTS task đang dùng schema snapshot cũ.
+**Never let the app run migration scripts on both source and target** while a DTS task relies on the old schema snapshot.
 
-### 16.3. Các đường ứng dụng cần test
+### 16.3. Application Paths to Test
 
-| API/batch path | Rủi ro compatibility |
+| API/Batch Path | Compatibility Risk |
 | --- | --- |
 | User registration/login | Unique email, collations, case sensitivity |
 | Course listing | Sort order, pagination, indexes |
-| Assignment submission | PK/FK, generated ID, transaction |
+| Assignment submission | PK/FK, generated IDs, transactions |
 | Grade calculation | DECIMAL rounding, stored routines |
 | Reporting | GROUP BY, dates, timezone, functions |
 | File/OSS metadata | Binary/object key encoding, referential links |
 | Event consumer | Idempotency, CDC/event ordering |
 | Scheduled Java jobs | Single scheduler owner, timezone |
-| Migration runner | DDL drift, schema version lock |
+| Migration runner | DDL drift, schema version locks |
 | Java native queries | Engine-specific JSON/functions/hints |
 
-### 16.4. Java data models
+### 16.4. Java Data Models
 
 ~~~java
 package com.example.learning.migration;
@@ -1192,28 +1192,28 @@ public record SubmissionProjection(
 ) {}
 ~~~
 
-Đây là Java 17+ illustrative record. Nếu nguồn lưu MySQL `DATETIME` local time chưa có timezone semantics rõ, không tự ánh xạ thẳng sang `Instant` và coi tương đương; phải định nghĩa transformation trước.
+This is an illustrative Java 17+ record. If the source stores local MySQL `DATETIME` without clear timezone semantics, do not map straight to `Instant` assuming equivalence; define the transformation first.
 
-Các khác biệt quan trọng khác: MySQL unsigned numbers, JDBC `TINYINT(1)` mapping, JSON/byte arrays, `isolation` và auto-generated keys.
+Other crucial differences: MySQL unsigned numbers, JDBC `TINYINT(1)` mapping, JSON/byte arrays, isolation levels, and auto-generated keys.
 
-### 16.5. Expand/contract cho ứng dụng đang hoạt động
+### 16.5. Expand/Contract for Live Applications
 
-Nếu đổi `student_name` sang `display_name`:
+When renaming `student_name` to `display_name`:
 
-1. **Expand:** tạo field mới và cho code tạm hiểu cả hai fields.
-2. Backfill bằng batch idempotent, so sánh dữ liệu.
-3. Cập nhật code và DTS mappings theo scenario supported.
-4. Tắt ghi field cũ sau khi mọi writers đã migrate.
-5. **Contract:** bỏ field cũ sau rollback window.
+1. **Expand:** add the new column and update code to temporarily understand both columns.
+2. Backfill via an idempotent batch and compare data.
+3. Update code and DTS mappings within supported scenarios.
+4. Stop writing to the old column once all writers migrate.
+5. **Contract:** drop the old column after the rollback window closes.
 
-Không drop field production đang được app cũ hoặc DTS incremental task tham chiếu. Xử lý DDL drift và schema version đồng bộ giữa các tầng.
+Never drop a production column still referenced by old app versions or an active DTS incremental task. Keep DDL drift and schema versions aligned across layers.
 
-## 17. Cutover và rollback: dùng assessment làm cổng quyết định
+## 17. Cutover and Rollback: Using Assessment as a Decision Gate
 
-### 17.1. Tiêu chí Go/No-Go
+### 17.1. Go/No-Go Criteria
 
 ~~~yaml
-# Ví dụ phiếu phê duyệt; KHÔNG phải DTS API schema.
+# Example approval form; NOT a DTS API schema.
 goNoGo:
   sourceEngine: "MySQL 5.7"
   targetEngine: "RDS MySQL 8.0"
@@ -1243,71 +1243,71 @@ goNoGo:
     budgetApproved: true
 ~~~
 
-Các giá trị `true` là **điều kiện kỳ vọng**, không phải xác nhận hệ thống đã pass. Chỉ cập nhật khi có report, timestamp, log và người chịu trách nhiệm.
+The `true` values are **expected conditions**, not proof the system passed. Update them only when backed by reports, timestamps, logs, and named approvers.
 
-### 17.2. Runbook near-zero downtime dạng tham khảo
+### 17.2. Reference Near-Zero-Downtime Runbook
 
-1. Ghi nhận source/destination instance IDs, regions, VPCs, schema versions và chủ sở hữu.
-2. Xác nhận DTS Schema/Full/Incremental migration hỗ trợ cho đúng scenario đã chọn.
-3. Kiểm tra latest successful source backup, log retention/PITR và restore drill.
-4. Xác nhận target schema đã qua assessment, không còn P0/P1 chưa xử lý.
-5. Đợi full data migration và target verification đạt chuẩn.
-6. Theo dõi CDC replication lag, binlog retention, error reports và DDL drift.
-7. Đưa ứng dụng vào write fence/maintenance trong khoảng cutover đã duyệt.
-8. Tạm ngừng các batch/event writers không thuộc app API nếu vẫn ghi nguồn.
-9. Đợi incremental replay bắt kịp final source position.
-10. Chạy last-key-set/checksum/business validation ở snapshot boundary thống nhất.
-11. Đảm bảo target triggers/events không tạo side effects trùng với DTS.
-12. Đổi target JDBC endpoint, secret/config, kiểm tra TLS và Hikari connections.
-13. Chạy canary read/write và queries quan trọng; chỉ bật target writer khi không còn source writers.
-14. Mở traffic theo kế hoạch, giám sát errors/latency và consistency.
-15. Ghi final cutover timestamp, DTS task state, schema version và rollback deadline.
-16. Chỉ retire source/replication/temporary access sau khi hết rollback window và đủ evidence.
+1. Record source/destination instance IDs, regions, VPCs, schema versions, and owners.
+2. Confirm DTS Schema/Full/Incremental migration is supported for the exact scenario.
+3. Verify latest successful source backup, log retention/PITR, and restore drill.
+4. Confirm target schema passed assessment with zero open P0/P1 findings.
+5. Wait for full data migration and target verification to pass.
+6. Monitor CDC replication lag, binlog retention, error reports, and DDL drift.
+7. Place the application in a write fence/maintenance mode during the approved cutover window.
+8. Pause non-API batch/event writers still writing to the source.
+9. Wait for incremental replay to catch up to the final source position.
+10. Run final key-set/checksum/business validation on a consistent snapshot boundary.
+11. Ensure target triggers/events will not create duplicate side effects alongside DTS.
+12. Switch target JDBC endpoint and secrets/config; verify TLS and Hikari connections.
+13. Run canary reads/writes and critical queries; open the target writer only when zero source writers remain.
+14. Open traffic per plan; monitor errors/latency and consistency.
+15. Record final cutover timestamp, DTS task state, schema version, and rollback deadline.
+16. Retire source/replication/temporary access only after the rollback window closes with full evidence.
 
-Thứ tự chính xác của bước xử lý trigger, stop CDC và mở writer **phụ thuộc DTS scenario**. Runbook phải được diễn tập trên staging, không sao chép máy móc và bật trigger đích khi incremental replay còn có thể làm side effects.
+The exact ordering of trigger handling, stopping CDC, and opening the writer **depends on the DTS scenario**. Rehearse the runbook in staging; never copy steps blindly and enable target triggers while incremental replay can still produce duplicate side effects.
 
-### 17.3. Khi nào rollback còn đơn giản?
+### 17.3. When Is Rollback Still Simple?
 
-**Trước khi target nhận ghi business:** Có thể chuyển app trở lại source nếu source còn nguyên vẹn và được giữ là source of truth; cần xác minh những side effects phát sinh ở đích.
+**Before the target receives business writes:** you can route the app back to the source if the source remains intact as the source of truth; verify any side effects generated on the target.
 
-**Sau khi target đã nhận ghi:** Source có thể bị stale. Muốn failback cần reverse replication, export/reconcile target-only writes hoặc business chấp nhận mức mất dữ liệu được phê duyệt. **Không trỏ ứng dụng trở lại source cũ ngay lập tức**, có thể gây split-brain.
+**After the target receives writes:** the source is stale. Failback requires reverse replication, exporting/reconciling target-only writes, or business sign-off on an approved data-loss window. **Do not immediately repoint the app to the old source**, which risks split-brain.
 
-### 17.4. Phân biệt ba loại rollback
+### 17.4. Distinguishing Three Types of Rollback
 
-| Rollback | Cách làm | Rủi ro |
+| Rollback | Mechanism | Risk |
 | --- | --- | --- |
-| DDL plan | Tạo bản mới hoặc revert ALTER khi an toàn | DROP column/index có data loss |
-| App binary/config | Deploy version trước, đổi JDBC endpoint | DB schema target có thể không tương thích version cũ |
-| Business data | Restore/PITR/reverse CDC/reconciliation | RPO, thời gian khôi phục, side effects ngoài DB |
+| DDL plan | Create new version or safely revert ALTER | `DROP` column/index causes data loss |
+| App binary/config | Deploy prior build, switch JDBC endpoint | Target DB schema may be incompatible with older code |
+| Business data | Restore/PITR/reverse CDC/reconciliation | RPO, recovery time, external side effects |
 
-Một kế hoạch rollback có tính thực thi phải chỉ ra **ai làm, ở đâu, khi nào, bằng evidence gì và RPO/RTO chấp nhận được**.
+An actionable rollback plan must specify **who acts, where, when, using what evidence, and within what acceptable RPO/RTO**.
 
-## 18. Bài thực hành A: phát hiện xung đột collation MySQL trước migration
+## 18. Lab A: Detecting MySQL Collation Collisions Before Migration
 
-### 18.1. Mục tiêu
+### 18.1. Objective
 
-Tạo một tình huống hai emails khác nhau theo source collation nhưng trùng theo target collation. Bài lab dùng **MySQL test source** và **RDS MySQL 8.0 test target** đã được cấp quyền; không chạy trên production.
+Reproduce a scenario where two emails are distinct under the source collation yet collide under the target collation. This lab uses a **test MySQL source** and an authorized **test RDS MySQL 8.0 target**; do not run in production.
 
-Mục tiêu không phải ép hai giá trị trở thành trùng, mà là **chứng minh sao chép đúng dữ liệu vẫn có thể fail UNIQUE ở đích khi schema semantics thay đổi**.
+The objective is not forcing two values to collide, but **proving an accurate data copy can still fail target `UNIQUE` creation when schema semantics shift**.
 
-### 18.2. Chuẩn bị
+### 18.2. Preparation
 
-| Thành phần | Giả định |
+| Component | Assumption |
 | --- | --- |
-| Source | MySQL 5.7 test hoặc MySQL compatible test |
-| Target | RDS MySQL 8.0 test |
-| Database | migration_lab |
-| Charset | utf8mb4 |
-| Source collation | utf8mb4_bin |
-| Candidate target collation | utf8mb4_0900_ai_ci |
-| Dữ liệu | Email giả, không phải người dùng thật |
-| Quyền | Read metadata và DDL/DML trong schema lab |
-| Safety | Backup test, rate limit, explicit cleanup |
+| Source | Test MySQL 5.7 or compatible test MySQL |
+| Target | Test RDS MySQL 8.0 |
+| Database | `migration_lab` |
+| Charset | `utf8mb4` |
+| Source collation | `utf8mb4_bin` |
+| Candidate target collation | `utf8mb4_0900_ai_ci` |
+| Data | Synthetic emails, no real users |
+| Privileges | Read metadata and DDL/DML within lab schema |
+| Safety | Test backup, rate limit, explicit cleanup |
 
-### 18.3. Bước A1 — Tạo schema nguồn
+### 18.3. Step A1 — Create Source Schema
 
 ~~~sql
--- Chỉ chạy trên MySQL nguồn LAB.
+-- Run ONLY on the LAB source MySQL.
 CREATE DATABASE migration_lab
   CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
 
@@ -1329,12 +1329,12 @@ SHOW CREATE TABLE migration_lab.student_account;
 SELECT id,email FROM migration_lab.student_account ORDER BY id;
 ~~~
 
-Hai emails khác chữ hoa/thường được phép dưới binary collation trong ví dụ. Không coi điều đó tự động là chính sách account identifier tốt; mục tiêu là phát hiện **semantic drift**.
+Two emails differing only in case are permitted under a binary collation here. Do not treat that automatically as a good account identifier policy; the goal is catching **semantic drift**.
 
-### 18.4. Bước A2 — Thử target collation trong bảng tạm
+### 18.4. Step A2 — Probe Target Collation in a Staging Table
 
 ~~~sql
--- Chỉ chạy trên RDS MySQL 8.0 TARGET LAB; không dùng production.
+-- Run ONLY on TARGET LAB RDS MySQL 8.0; never in production.
 CREATE DATABASE IF NOT EXISTS migration_lab
   CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
@@ -1354,28 +1354,28 @@ FROM migration_lab.email_probe
 GROUP BY email
 HAVING COUNT(*) > 1;
 
--- Dự kiến bị từ chối vì hai giá trị trùng dưới target collation.
+-- Expected to fail because both values match under target collation.
 ALTER TABLE migration_lab.email_probe
 ADD UNIQUE INDEX uk_email (email);
 ~~~
 
-Lệnh ALTER cuối **được kỳ vọng báo duplicate-key error trong lab**. Đó là bằng chứng cần issue SC-01, không phải lý do cho phép DTS ignore conflict. Không tự xóa một trong hai records; business owner quyết định canonical identifier hoặc giữ collation tương thích ở target.
+The final `ALTER` **is expected to throw a duplicate-key error in the lab**. That provides the evidence for issue SC-01—not an excuse to let DTS ignore conflicts. Do not delete either record yourself; the business owner decides the canonical identifier or keeps a compatible target collation.
 
-### 18.5. Bước A3 — Khắc phục an toàn
+### 18.5. Step A3 — Safe Remediation
 
-Các lựa chọn có thể được review:
+Options for review:
 
-- **Giữ collation case-sensitive** ở target khi business cần phân biệt hai emails.
-- **Normalize và hợp nhất** theo policy nghiệp vụ với backfill/ownership và audit.
-- **Tách immutable account ID** khỏi email và điều chỉnh quy tắc unique nếu được chấp thuận.
-- Thay đổi API login để xử lý normalization nhất quán, test security/non-regression.
+- **Keep a case-sensitive collation** at the target if business rules require distinguishing the two emails.
+- **Normalize and merge** per business policy with backfill, ownership, and an audit trail.
+- **Decouple an immutable account ID** from email and adjust uniqueness rules if approved.
+- Update login APIs to normalize consistently and run security/non-regression tests.
 
-Cần so sánh `SELECT`, `ORDER BY`, unique index, API login, export/import và data verification trước Go.
+Compare `SELECT`, `ORDER BY`, unique indexes, login APIs, exports/imports, and data verification before Go.
 
-### 18.6. Bước A4 — Ghi báo cáo
+### 18.6. Step A4 — Record the Report
 
 ~~~yaml
-# Báo cáo lab, KHÔNG phải SQL/DTS API.
+# Lab report; NOT an SQL/DTS API payload.
 labA:
   findingId: SC-01
   sourceCollation: "utf8mb4_bin"
@@ -1387,26 +1387,26 @@ labA:
   evidence: "<DDL + query output + error code>"
 ~~~
 
-Không đánh dấu remediation done khi chưa có SQL và business tests xác nhận.
+Do not mark remediation done until SQL and business tests confirm it.
 
-## 19. Bài thực hành B: inventory, schema diff và DTS Migration Assessment
+## 19. Lab B: Inventory, Schema Diff, and DTS Migration Assessment
 
-### 19.1. Mục tiêu
+### 19.1. Objective
 
-So sánh schema nguồn với target trước khi nạp rows. Thực hành kết hợp **metadata SQL**, **DMS Schema Comparison** và **DTS assessment** theo supported scenario.
+Compare source and target schemas before loading rows. Practice combining **metadata SQL**, **DMS Schema Comparison**, and **DTS assessment** per supported scenario.
 
-### 19.2. Bước B1 — Inventory objects
+### 19.2. Step B1 — Inventory Objects
 
-Trên source MySQL test, chạy SQL ở mục 4 và ghi:
+On the test MySQL source, run the SQL from Section 4 and record:
 
-- Engine/version và `sql_mode`, `lower_case_table_names`.
-- Charset/collation của database/tables/columns.
-- Bảng thiếu PK, indexes và FK chains.
+- Engine/version, `sql_mode`, and `lower_case_table_names`.
+- Database/table/column charsets and collations.
+- Tables missing PKs, indexes, and FK chains.
 - Views, triggers, procedures, functions, scheduled events.
-- Số tables và metadata size.
-- Ngày giờ snapshot/baseline.
+- Table count and metadata size.
+- Snapshot/baseline timestamp.
 
-Ví dụ bảng source:
+Example source summary:
 
 ~~~text
 migration_lab
@@ -1418,76 +1418,76 @@ migration_lab
   tr_submission_audit   TRIGGER
 ~~~
 
-Đây là inventory minh họa; chỉ đánh dấu object exists khi thực tế truy vấn trả về.
+This is an illustrative inventory; mark an object as existing only when actual queries return it.
 
-### 19.3. Bước B2 — Dump cấu trúc để diff (tùy môi trường)
+### 19.3. Step B2 — Dump Structure for Diffing (Environment-Dependent)
 
 ~~~bash
-# Chỉ trên máy LAB với mysql-client có quyền và không chứa credential inline.
-# -p yêu cầu nhập password tương tác, tránh lộ password vào command line.
+# Only on a LAB host with authorized mysql-client; avoid inline credentials.
+# -p prompts interactively so passwords do not appear in command history.
 mysqldump -h "<source-lab-host>" -u "<readonly-metadata-user>" -p \
   --no-data --routines --triggers --events \
   migration_lab > migration_lab_schema_source.sql
 ~~~
 
-Lệnh là **tài liệu thực hành**, không phải một thao tác đã chạy. `mysqldump` có thể cần quyền bổ sung và vẫn phải kiểm soát sensitive metadata, DEFINER, routine definitions, GTID settings và compatibility tool version. Với production lớn, dùng approved snapshot/backup/metadata export và tránh đặt tải không cần thiết lên source.
+This command is **reference lab material**, not a claim of execution. `mysqldump` may need extra privileges and still requires guarding sensitive metadata, DEFINERs, routine definitions, GTID settings, and client version compatibility. In large production systems, use approved snapshots/backups/metadata exports to avoid placing unnecessary load on the source.
 
-### 19.4. Bước B3 — DMS compare/synchronization
+### 19.4. Step B3 — DMS Compare/Synchronization
 
-1. Đăng nhập DMS V5.0 bằng account được cấp quyền.
-2. Chọn **Database Development → Schema Change → Schema Synchronization**, nếu source/target type được hỗ trợ.
-3. Chọn source baseline và target database.
-4. Chỉ chạy phần **Analyze Schemas/Preview DDL** ở lab.
-5. Xuất/ghi differences, phân loại critical vs formatting.
-6. Review generated SQL, đặc biệt **DROP COLUMN** có thể xóa dữ liệu.
-7. Chỉ approve/execute trên target test khi đã có backup và authorization.
-8. Chụp DMS Schema Version sau khi sửa và compare lại.
+1. Log in to DMS V5.0 with an authorized account.
+2. Navigate to **Database Development → Schema Change → Schema Synchronization**, if the source/target types are supported.
+3. Choose the source baseline and target database.
+4. Run **Analyze Schemas/Preview DDL** only in the lab.
+5. Export/record differences, separating critical issues from formatting noise.
+6. Review generated SQL carefully, especially any **DROP COLUMN** that deletes data.
+7. Approve/execute on a test target only with backups and authorization.
+8. Capture a new DMS Schema Version after edits and re-compare.
 
-**Schema Synchronization không chuyển row data**. Không coi "schema synchronized" là đã migrate dữ liệu thành công.
+**Schema Synchronization does not transfer row data.** Never equate “schema synchronized” with a completed data migration.
 
-### 19.5. Bước B4 — DTS assessment/precheck
+### 19.5. Step B4 — DTS Assessment/Precheck
 
-1. Mở DTS → Data Migration → Create Task ở new console.
-2. Chọn MySQL test source, RDS MySQL test target, scopes/credentials đúng.
-3. Test Connectivity, review whitelist changes.
-4. Chọn **Schema Migration** cùng các migration types cần thực hiện.
-5. Chọn objects ở database-level nếu cần cả view/trigger/routine theo scenario, không chỉ tables.
-6. Bật **Enable Migration Assessment = Yes**.
-7. Chọn **Precheck and Report Errors** khi target có khả năng conflict.
-8. Run precheck, mở **Assessment Result** và liệt kê incompatibilities.
-9. Không mua/start migration production chỉ vì precheck PASS.
-10. Đưa findings vào Compatibility Matrix và sửa/kiểm thử trong staging.
+1. Open DTS → Data Migration → Create Task in the new console.
+2. Select test MySQL source, test RDS MySQL target, and proper scopes/credentials.
+3. Run Test Connectivity and review whitelist updates.
+4. Select **Schema Migration** alongside required migration types.
+5. Select objects at the database level if views/triggers/routines are needed per scenario—not just tables.
+6. Set **Enable Migration Assessment = Yes**.
+7. Choose **Precheck and Report Errors** when target conflicts are possible.
+8. Run precheck, open **Assessment Result**, and list incompatibilities.
+9. Do not purchase/start production migration merely because precheck passes.
+10. Log findings in the Compatibility Matrix and fix/test in staging.
 
-### 19.6. Bước B5 — Thu evidence
+### 19.6. Step B5 — Collect Evidence
 
-| Artifact | Cần chứa |
+| Artifact | Must Contain |
 | --- | --- |
 | Source/target DDL | Version, normalized object list, creation order |
-| Metadata diff | Data types, collations, indexes, FK, routines, permissions |
-| DTS Assessment Result | Index length/dependency/routine findings theo scenario |
-| DTS Precheck | Errors/warnings và remediation log |
-| DMS preview SQL | DDL dự kiến execute, reviewer approval |
+| Metadata diff | Data types, collations, indexes, FKs, routines, permissions |
+| DTS Assessment Result | Index length/dependency/routine findings per scenario |
+| DTS Precheck | Errors/warnings and remediation log |
+| DMS preview SQL | Planned DDL to execute, reviewer approval |
 | Risk register | Owner, severity, resolution, evidence |
-| SQL test evidence | Target DDL/test queries và kết quả |
+| SQL test evidence | Target DDL/test queries and outputs |
 | Decision | Go/No-Go, date/time, approver |
 
-### 19.7. Điều kiện hoàn thành lab
+### 19.7. Lab Completion Criteria
 
-Bài lab chỉ PASS khi:
+The lab passes only when:
 
-- DDL critical tables đã tạo trong target test.
-- Không có P0/P1 unresolved theo acceptance criteria.
-- Không mất objects quan trọng do scope selection.
-- Không có target table collision bị bỏ qua tùy tiện.
-- Kết quả precheck và assessment được **đọc riêng**.
-- App JDBC/ORM test có kế hoạch trong rehearsal tiếp theo.
+- Critical table DDL builds on the test target.
+- Zero unresolved P0/P1 items remain under acceptance criteria.
+- No key objects are dropped due to scope selection.
+- Target table collisions are never ignored arbitrarily.
+- Precheck and assessment results are **reviewed separately**.
+- App JDBC/ORM tests are scheduled in the next rehearsal.
 
-## 20. Bài thực hành C: SQL/application compatibility và diễn tập dữ liệu
+## 20. Lab C: SQL/Application Compatibility and Data Rehearsal
 
-### 20.1. Tạo schema và dữ liệu demo
+### 20.1. Create Demo Schema and Data
 
 ~~~sql
--- Chỉ trên MySQL LAB, sau khi đã được quyền CREATE.
+-- Only on MySQL LAB, after receiving CREATE privileges.
 CREATE TABLE migration_lab.course (
   id BIGINT NOT NULL PRIMARY KEY,
   course_code VARCHAR(50) NOT NULL,
@@ -1511,29 +1511,29 @@ INSERT INTO migration_lab.assignment
 VALUES (201,101,'2026-12-01 18:00:00');
 ~~~
 
-Các dates là dữ liệu demo; phải định nghĩa chúng là **UTC hay local time** trước khi chuyển sang engine khác. Không coi `DATETIME` mặc định UTC.
+These dates are demo fixtures; clarify whether they represent **UTC or local time** before migrating to another engine. Never assume `DATETIME` defaults to UTC.
 
-### 20.2. Chạy thử schema-only
+### 20.2. Schema-Only Dry Run
 
-1. Dùng approved DDL plan để tạo schema target test.
-2. Đối chiếu PK/FK/index và column metadata.
-3. Kiểm tra unique code, nullability, default và timezone.
-4. Nếu test heterogeneous target, viết lại DDL đúng dialect trước khi chạy.
-5. Ghi objects không tự chuyển được vào risk register.
+1. Use the approved DDL plan to create the test target schema.
+2. Compare PKs/FKs/indexes and column metadata.
+3. Verify unique codes, nullability, defaults, and timezones.
+4. When testing a heterogeneous target, rewrite DDL to the target dialect first.
+5. Log objects that cannot auto-convert into the risk register.
 
-### 20.3. Chạy full data + incremental theo scenario
+### 20.3. Full Data + Incremental Rehearsal per Scenario
 
-- Chỉ bật DTS task trên **dữ liệu giả và instance test**.
-- Nếu vẫn ghi source trong full copy, phải bật incremental migration được hỗ trợ.
-- Ghi sync lag, source/target CPU, network, task errors.
-- Không ghi trực tiếp destination từ app trong khi DTS là writer.
-- Với DDL source thay đổi, xem operation có được DTS incremental DDL hỗ trợ không.
-- Nếu có table thiếu PK, hiểu limitation verification và bổ sung data checks.
+- Enable DTS tasks only on **synthetic data and test instances**.
+- If the source keeps receiving writes during full copy, enable supported incremental migration.
+- Record sync lag, source/target CPU, network, and task errors.
+- Do not let the app write directly to the destination while DTS is the writer.
+- If source DDL changes, check whether DTS incremental DDL supports that operation.
+- If a table lacks a PK, account for verification limitations and add manual data checks.
 
-### 20.4. Xác minh sau copy
+### 20.4. Post-Copy Verification
 
 ~~~sql
--- Chạy riêng trên source và target test.
+-- Run separately on test source and target.
 SELECT COUNT(*) AS count_course,
        MIN(id) AS min_id,
        MAX(id) AS max_id
@@ -1545,101 +1545,101 @@ JOIN migration_lab.course AS c ON c.id = a.course_id
 ORDER BY a.id;
 ~~~
 
-Đồng thời kiểm tra:
+Also verify:
 
 - Primary/foreign key semantics.
-- Indexes được sử dụng bởi query representative.
-- Insert mới không collide identity/sequence.
-- Connection pool/driver trên target.
-- SQL plans và p95/p99 trên test load.
-- Các edge values của JSON, DECIMAL, timezone và collations.
+- Index usage on representative queries.
+- New inserts do not collide with identity/sequences.
+- Connection pool/driver behavior on the target.
+- SQL query plans and p95/p99 under test load.
+- Edge values for JSON, DECIMAL, timezone, and collations.
 
-### 20.5. Tích hợp Spring Boot
+### 20.5. Spring Boot Integration
 
-Ví dụ cấu hình test:
+Example test configuration:
 
 ~~~yaml
 spring:
   datasource:
     url: "jdbc:mysql://db-target-lab.internal:3306/migration_lab"
     username: "migration_validation_user"
-    # Password được inject từ secret store/environment, không commit.
+    # Password injected from secret store/environment, never committed.
   jpa:
     hibernate:
       ddl-auto: validate
 ~~~
 
-Địa chỉ `db-target-lab.internal` chỉ là placeholder, không phải hostname RDS thật. Không đưa password vào YAML ví dụ, tránh cắt/paste với credential production. Để chạy application thật, cần correct target endpoint, TLS, credentials và dependency.
+`db-target-lab.internal` is a placeholder, not a real RDS hostname. Keep passwords out of example YAML to prevent pasting production credentials. Running a real app requires the actual target endpoint, TLS, credentials, and dependencies.
 
-Test:
+Tests:
 
-1. Spring context khởi động và validate entity mapping.
-2. `GET /courses/101` trả dữ liệu đúng.
-3. Transaction tạo assignment có FK và ID đúng.
-4. Query danh mục có sort/pagination/Unicode đúng.
-5. Report query dùng date window và decimal đúng.
-6. Restart/app reconnect tới target endpoint.
-7. App 4xx/5xx, latency, slow SQL không vượt budget.
+1. Spring context boots and validates entity mappings.
+2. `GET /courses/101` returns accurate data.
+3. Transaction creating an assignment enforces FK and generates valid IDs.
+4. Catalog queries maintain sort order, pagination, and Unicode accuracy.
+5. Reporting queries evaluate date windows and decimals accurately.
+6. App restarts/reconnects cleanly against the target endpoint.
+7. App 4xx/5xx rates, latency, and slow SQL stay within budget.
 
-### 20.6. Chạy negative tests
+### 20.6. Negative Testing
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Target collation không tạo được UNIQUE | Issue P0/P1, không ignore |
-| Target thiếu view | API/report test fail, sửa DDL |
-| Target trigger active trong CDC gây duplicate | Dừng/kiểm tra trigger strategy, reconcile |
-| Source có DDL mới sau baseline | Re-assessment bắt buộc |
-| DTS precheck PASS nhưng Assessment risk | Internal Go/No-Go vẫn có thể NO-GO |
-| Incremental lag chưa bằng ngưỡng | Chưa cutover |
-| Source/target COUNT giống, PK lệch | Data validation fail |
-| DB credentials thiếu quyền metadata | Điều chỉnh least privilege, rerun |
-| App JPA update tự sửa schema | Tắt auto-update, restore baseline |
-| Target đã nhận writes rồi failback | Cần reverse/reconcile, không split-brain |
+| Target collation blocks `UNIQUE` creation | P0/P1 issue raised, not ignored |
+| Target missing a view | API/report test fails, DDL fixed |
+| Target trigger fires during CDC causing duplicates | Stop/fix trigger strategy, reconcile |
+| New source DDL after baseline | Mandatory re-assessment |
+| DTS precheck PASS with Assessment risks | Internal Go/No-Go still yields NO-GO |
+| Incremental lag above threshold | Cutover blocked |
+| Source/target COUNT matches, PKs diverge | Data validation fails |
+| DB credentials lack metadata rights | Adjust least privilege, rerun |
+| App JPA `update` alters schema | Disable auto-update, restore baseline |
+| Failback after target accepted writes | Requires reverse/reconcile, no split-brain |
 
-**Các bài tập này không yêu cầu làm hỏng dữ liệu hay tự động đổi production.** Thực hiện trong môi trường được cấp quyền, có backup, quota, rollback và owner.
+**These exercises never require breaking data or altering production automatically.** Execute in authorized environments with backups, quotas, rollback plans, and clear ownership.
 
-## 21. Troubleshooting schema migration và DTS assessment
+## 21. Troubleshooting Schema Migration and DTS Assessment
 
-### 21.1. Bảng nguyên nhân và bước kiểm tra
+### 21.1. Cause and Investigation Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Bước kiểm tra/khắc phục |
+| Symptom | Likely Cause | Check / Remediation |
 | --- | --- | --- |
-| DTS Test Connectivity failed | VPC, RDS whitelist, TLS, DNS hoặc account | DTS network path, SG/CIDRs, correct endpoint |
-| DDL `CREATE TABLE` fail | Unsupported charset/collation/index length/reserved name | Target engine version, exact SQL error, DDL transform |
-| Unique constraint fail khi nạp | Collation/normalization hoặc duplicate data | Target collation, profiling duplicate keys |
-| Table tồn tại nhưng DTS precheck conflict | Destination có same table name | Object mapping, clean target được approve, không ignore tùy tiện |
-| Precheck PASS nhưng schema không giống | Assessment không phải precheck, sai object scope | Enable Migration Assessment và inventory diff |
-| Views/triggers/procedures bị thiếu | Selected Objects chỉ bao gồm tables/columns | Rà scope và source metadata privileges |
-| Trigger definition không hiện | Source account không có quyền xem metadata | `EVENT`/`information_schema.TRIGGERS` theo DTS guidance |
-| Trigger tạo duplicate rows | Trigger target chạy trong CDC replay | Disable/auto migration strategy đúng scenario |
-| `DEFINER` user không tồn tại | Managed RDS không có source superuser | Remap roles/DEFINER và test permissions |
-| Missing primary key | DTS UPDATE/DELETE/verification gặp giới hạn | Add stable PK nếu hợp lệ, manual validation |
-| Source/target count bằng nhau nhưng API sai | Collation/timezone/decimal/index/JSON khác | Business regression + canonical value comparison |
-| Data Verification bỏ qua table lớn | >10.000 rows thiếu PK/unique index | Đọc verification coverage, bổ sung validation |
-| DDL đổi trong lúc CDC chạy | Unsupported incremental DDL/metadata drift | Schema freeze, DTS supported ops, reassess |
-| DTS incremental lag tăng | High binlog write rate, DDL, resource/network bottleneck | Log volume, DTS task class, throttling, source load |
-| Destination row thay đổi bất ngờ | App khác ghi target trong migration | Single-writer fencing, audit target writers |
-| Verification discrepancy tạm thời | Source còn writes, CDC chưa catch up | Compare cùng snapshot/offset |
-| MySQL → PostgreSQL SQL errors | Dialect, casting, identity/JSON functions khác | ADAM/SQL rewrite, integration test |
-| Spring Boot JPA tự ALTER target | `ddl-auto=update` hoặc Flyway chạy không điều phối | Tắt auto-DDL, quản lý schema owner |
-| API connection error sau switch | Driver, DNS, pool stale, TLS mismatch | JDBC URL/SSL, pool metrics, target endpoint |
-| Report chạy hai lần | Source/target scheduler cùng bật | Single scheduler ownership, idempotency |
-| Storage/fee tăng bất ngờ | DTS runtime, verification, dual environments, backups | Billing, terminate/release unused task |
-| Schema comparison bỏ sót changes | Metadata DMS chưa sync sau outside-DDL | Synchronize DMS dictionary, capture new schema version |
+| DTS Test Connectivity failed | VPC, RDS whitelist, TLS, DNS, or account | Check DTS network path, SG/CIDRs, exact endpoint |
+| DDL `CREATE TABLE` fails | Unsupported charset/collation/index length/reserved name | Check target version, exact SQL error, transform DDL |
+| Unique constraint fails on load | Collation/normalization or duplicate data | Check target collation, profile duplicate keys |
+| Table exists; DTS precheck conflict | Destination already has table name | Object mapping, approved clean target; do not ignore lightly |
+| Precheck PASS yet schemas differ | Assessment differs from precheck; wrong object scope | Enable Migration Assessment and inventory diff |
+| Views/triggers/procedures missing | Selected Objects included only tables/columns | Review scope and source metadata privileges |
+| Trigger definitions missing | Source account lacks metadata read privileges | `EVENT`/`information_schema.TRIGGERS` per DTS guidance |
+| Triggers create duplicate rows | Target trigger fires during CDC replay | Apply scenario-appropriate disable/auto migration strategy |
+| `DEFINER` user missing | Managed RDS lacks source superuser | Remap roles/DEFINER and test permissions |
+| Missing primary key | DTS UPDATE/DELETE/verification limits hit | Add stable PK if valid; manual validation |
+| Source/target counts match yet API fails | Collation/timezone/decimal/index/JSON drift | Business regression + canonical value comparison |
+| Data Verification skips large table | >10,000 rows lacking PK/unique index | Inspect verification coverage; add manual validation |
+| DDL changed while CDC ran | Unsupported incremental DDL/metadata drift | Schema freeze, DTS supported ops, reassess |
+| DTS incremental lag grows | High binlog write rate, DDL, resource/network bottleneck | Log volume, DTS task class, throttling, source load |
+| Destination rows change unexpectedly | Another app writes to target mid-migration | Single-writer fencing, audit target writers |
+| Transient verification discrepancy | Source still writing, CDC catching up | Compare at identical snapshot/offset |
+| MySQL → PostgreSQL SQL errors | Dialect, casting, identity/JSON function differences | ADAM/SQL rewrite, integration tests |
+| Spring Boot JPA auto-ALTERs target | `ddl-auto=update` or uncoordinated Flyway | Disable auto-DDL, enforce schema owner |
+| API connection error post-switch | Driver, DNS, stale pool, TLS mismatch | JDBC URL/SSL, pool metrics, target endpoint |
+| Reports execute twice | Both source/target schedulers enabled | Single scheduler ownership, idempotency |
+| Storage/fees jump unexpectedly | DTS runtime, verification, dual environments, backups | Billing review; terminate/release unused tasks |
+| Schema comparison misses edits | DMS metadata unsynced after outside-DDL | Synchronize DMS dictionary, capture new version |
 
-### 21.2. Rủi ro cụ thể từ online DDL tools
+### 21.2. Specific Risks from Online DDL Tools
 
-Hướng dẫn DTS new console ngày 12/10/2026 nêu tùy chọn xử lý **temporary tables** khi nguồn dùng **DMS Online DDL hoặc gh-ost**. Tài liệu đó cảnh báo công cụ **pt-online-schema-change** không được hỗ trợ trong workflow liên quan và có thể làm DTS task fail.
+The October 12, 2026 DTS new console guide mentions options for handling **temporary tables** when the source uses **DMS Online DDL or gh-ost**. That same guide warns that **pt-online-schema-change** is unsupported in the corresponding workflow and can fail the DTS task.
 
-Không suy luận mọi hình thức online DDL đều transparent với CDC:
+Never assume every online DDL tool is transparent to CDC:
 
-1. Inventory tool tạo shadow tables/triggers ở source.
-2. Đọc cụ thể **DTS Advanced Settings** cho online DDL methods.
-3. Freeze hoặc điều phối migration scripts trong CDC window.
-4. Kiểm tra schema diff sau từng ALTER được phép.
-5. Tránh chọn option “Copy temporary table” mà chưa hiểu write volume, latency và duplicate side effects.
+1. Inventory tools that create shadow tables/triggers on the source.
+2. Read **DTS Advanced Settings** specifically for online DDL methods.
+3. Freeze or coordinate migration scripts around the CDC window.
+4. Run a schema diff after each permitted `ALTER`.
+5. Avoid enabling “Copy temporary table” without understanding write volume, latency, and duplicate side effects.
 
-### 21.3. Đọc một error theo tầng
+### 21.3. Layered Error Triage
 
 ~~~mermaid
 flowchart TD
@@ -1659,22 +1659,22 @@ flowchart TD
     APP --> GO{"Go/No-Go"}
 ~~~
 
-Một lỗi `Access denied` không nên được chữa bằng nâng RDS CPU. Một `index too long` không thể sửa bằng thay network whitelist. Phân loại lỗi dựa trên **evidence**.
+An `Access denied` error cannot be solved by scaling up RDS CPU. An `index too long` error cannot be fixed by altering a network whitelist. Classify failures from **evidence**.
 
-### 21.4. DTS Precheck warning không phải chỉ để bấm Ignore
+### 21.4. DTS Precheck Warnings Are Not Meant to Be Blindly Ignored
 
-Tài liệu DTS cho phép bỏ qua **một số alert có thể ignore** sau khi xác nhận chi tiết, nhưng cảnh báo có thể dẫn đến data inconsistency. Quy trình vận hành:
+DTS allows skipping **certain ignorable alerts** after checking details, yet warns that doing so can cause data inconsistency. Operational workflow:
 
-- Mở **View Details** của từng failed/warning item.
-- Liên kết với issue ID, owner và risk category.
-- Ưu tiên fix; nếu chấp nhận exception phải ghi điều kiện, kiểm thử bổ sung, deadline.
-- Chạy lại precheck và assessment khi thay config.
-- Ghi exact task ID, source/target engine, timestamp, affected objects.
-- Không dùng policy tự động click Ignore với mọi warning.
+- Open **View Details** on every failed/warning item.
+- Link to an issue ID, owner, and risk category.
+- Prefer fixing; if accepting an exception, record conditions, extra tests, and deadlines.
+- Re-run precheck and assessment after config edits.
+- Log exact task ID, source/target engines, timestamp, and affected objects.
+- Never adopt a policy of auto-ignoring all warnings.
 
-### 21.5. Khi cần Alibaba Cloud Support
+### 21.5. Engaging Alibaba Cloud Support
 
-Chuẩn bị:
+Prepare:
 
 ~~~yaml
 # Support case metadata example; redact sensitive content.
@@ -1702,40 +1702,40 @@ issue:
   businessImpact: "<summary>"
 ~~~
 
-Không gửi database passwords, RAM AccessKeys, raw PII, production rows hay full private connection strings vào support case thiếu kiểm soát.
+Never attach database passwords, RAM AccessKeys, raw PII, production rows, or full private connection strings to uncontrolled support tickets.
 
-## 22. Tính chi phí và thời gian cho compatibility assessment
+## 22. Estimating Cost and Time for Compatibility Assessment
 
-### 22.1. Thành phần chi phí
+### 22.1. Cost Components
 
-| Khoản | Vì sao phát sinh |
+| Item | Why It Occurs |
 | --- | --- |
-| Source assessment | SQL metadata scans, DBA time, profiling trên replica/snapshot |
-| DTS migration instance | Full/Incremental task runtime và instance class |
-| DMS/ADAM workflow | Tool availability/feature pricing theo tài khoản và thời điểm |
-| Target RDS/PolarDB | Instance compute/storage dù chưa có traffic production |
+| Source assessment | SQL metadata scans, DBA hours, profiling on replica/snapshot |
+| DTS migration instance | Full/Incremental task runtime and instance class |
+| DMS/ADAM workflow | Tool availability/feature pricing per account and date |
+| Target RDS/PolarDB | Instance compute/storage even before production traffic arrives |
 | Network | DTS transfer bandwidth, VPN/CEN/cross-region egress |
-| Backup/PITR | Data/log backups và restore drills |
-| Staging | Test instance, sample data, extra app environments |
-| Rehearsal | Nhiều lần copy, checksum, load test |
-| Application changes | Java dialect/DAO/ORM tests, deploy/rollback |
-| Observability | SLS/CloudMonitor/ARMS logs/traces và retention |
-| Rollback window | Duy trì source và target cùng lúc |
-| Security/compliance | Sanitization, audit, access review |
+| Backup/PITR | Data/log backups and restore drills |
+| Staging | Test instances, sample data, extra app environments |
+| Rehearsal | Repeated copies, checksums, load tests |
+| Application changes | Java dialect/DAO/ORM testing, deploy/rollback |
+| Observability | SLS/CloudMonitor/ARMS logs/traces and retention |
+| Rollback window | Running source and target concurrently |
+| Security/compliance | Sanitization, audits, access reviews |
 
-**Đừng chỉ dự toán tiền DTS transfer.** Phần tốn effort nhất của heterogeneous migration có thể là rewriting SQL/procedures và kiểm chứng business behavior.
+**Do not budget solely for DTS transfer fees.** In heterogeneous migrations, rewriting SQL/procedures and verifying business behavior often dominates total effort.
 
-### 22.2. Bài tính thời gian lý thuyết
+### 22.2. Theoretical Duration Calculation
 
-Giả sử **không phải thông số Alibaba Cloud cam kết**:
+Assume the following **non-SLA illustrative values**:
 
 ~~~text
 Data to migrate             = 600 GiB
 Measured transfer throughput = 30 MiB/s
 
 Baseline bytes-only time     = 600 × 1024 / 30
-                             = 20.480 seconds
-                             ≈ 5,69 hours
+                             = 20,480 seconds
+                             ≈ 5.69 hours
 
 Practical total also includes:
   - metadata collection and schema creation,
@@ -1746,179 +1746,179 @@ Practical total also includes:
   - verification and user acceptance tests.
 ~~~
 
-Nếu binlog thay đổi nhanh hơn DTS có thể apply, lag tăng dù full copy gần hoàn tất. Cần đo **steady-state incremental apply throughput** và business write-rate peak, không chỉ tổng GiB.
+If binlogs mutate faster than DTS can apply, lag climbs even as full copy nears completion. Measure **steady-state incremental apply throughput** and peak business write rates, not just total GiB.
 
-### 22.3. Băng thông, log churn và batch DML
+### 22.3. Bandwidth, Log Churn, and Batch DML
 
-Theo DTS Migration scenarios ngày 22/09/2026, có các hạn chế/khuyến nghị theo supported workflow về source bandwidth, RTT, log volume, large transactions và high-frequency DDL. Các giá trị trong tài liệu chỉ áp dụng khi **scenario/version đáp ứng**; phải tra trang hướng dẫn của cặp nguồn/đích.
+Per DTS Migration scenarios dated 2026-09-22, supported workflows carry recommendations/limits covering source bandwidth, RTT, log volume, large transactions, and high-frequency DDL. Documented numbers apply only when **the scenario/version matches**; check the dedicated source/target guide.
 
-Những điểm cần đánh giá:
+Assess:
 
-- Log generation rate của **toàn database** có thể lớn hơn nhiều logs của các tables được chọn.
-- Một migration chỉ chọn vài bảng không có nghĩa DTS chỉ đọc đúng binlog của những bảng đó.
-- Batch UPDATE trên BLOB/TEXT lớn có thể làm log backlog.
-- DDL liên tục có thể gây độ trễ/failed tasks.
-- Transaction cực lớn khó replay/verify.
-- Throttle full data QPS/RPS/MBps khi source không chịu được.
+- **Database-wide** log generation rates can far exceed logs from selected tables alone.
+- Selecting only a few tables in migration does not mean DTS reads binlogs exclusively for those tables.
+- Batch `UPDATE`s on large BLOB/TEXT columns can trigger log backlogs.
+- Continuous DDL causes latency or task failures.
+- Huge transactions are difficult to replay and verify.
+- Throttle full-data QPS/RPS/MBps when the source lacks margin.
 
-Không dùng vài giờ transfer lý thuyết để cam kết RTO/RPO hay downtime.
+Never commit RTO/RPO or downtime windows from theoretical transfer hours alone.
 
-### 22.4. Cách tối ưu effort
+### 22.4. Optimizing Effort
 
-- Inventory và profile sớm để phát hiện P0 trước khi tạo task tốn phí.
-- Nhóm objects theo dependency và business criticality.
-- Reuse **transformation rules** khi đã review và có regression tests.
-- Tách **schema-only rehearsal** khỏi full-data rehearsal cho vòng lặp nhanh.
-- Dùng anonymized representative sample cho các tests ban đầu.
-- Chỉ chạy full 600 GiB rehearsal khi schema/app fixes đã ổn định.
-- Theo dõi task class và stop/release resources không còn dùng, đúng workflow DTS.
-- Tránh cleanup sớm nguồn/backup vì tiết kiệm ngắn hạn làm tăng risk rollback.
+- Inventory and profile early to catch P0 blockers before launching billed tasks.
+- Group objects by dependency and business criticality.
+- Reuse **transformation rules** once reviewed and regression-tested.
+- Separate **schema-only rehearsals** from full-data rehearsals for fast iteration.
+- Use anonymized representative samples for early tests.
+- Run full 600 GiB rehearsals only once schema/app fixes stabilize.
+- Monitor task class and stop/release unused resources per DTS workflows.
+- Avoid prematurely deleting the source/backups for short-term savings at the expense of rollback safety.
 
-## 23. Những hiểu nhầm thường gặp
+## 23. Common Misconceptions
 
-**“Cả hai đều MySQL nên schema chắc chắn tương thích.”** Không. Engine version, collation, SQL mode, index limit và JDBC driver vẫn có khác biệt.
+**“Both are MySQL, so schemas are guaranteed compatible.”** False. Engine versions, collations, SQL modes, index limits, and JDBC drivers still introduce differences.
 
-**“DTS Precheck 100% nghĩa là app và dữ liệu đúng.”** Không. Precheck là cổng kỹ thuật để start task; app/business SQL cần test độc lập.
+**“100% DTS Precheck means the app and data are right.”** False. Precheck is a technical start gate; app/business SQL needs independent testing.
 
-**“Migration Assessment có risk thì precheck tự fail.”** Theo DTS 2026, kết quả assessment **không ảnh hưởng** precheck pass/fail. Tổ chức phải tự đặt Go/No-Go.
+**“If Migration Assessment finds risks, precheck automatically fails.”** Under DTS 2026, assessment results **do not affect** precheck pass/fail. Organizations must enforce their own Go/No-Go gate.
 
-**“DMS Schema Synchronization chuyển cả rows.”** Không. Nó chỉ dùng DDL, không di chuyển dữ liệu.
+**“DMS Schema Synchronization also transfers rows.”** False. It handles DDL only, not row data.
 
-**“DMS schema compare sẽ không bao giờ xóa dữ liệu.”** Generated DDL có thể DROP COLUMN và xóa column data. Phải đọc trước khi execute.
+**“DMS schema compare never deletes data.”** Generated DDL can include `DROP COLUMN`, deleting column data. Read SQL before executing.
 
-**“ADAM hỗ trợ mọi database và mọi câu SQL.”** Không. Scope nguồn/đích và tính năng thay đổi theo workflow; có manual transformation points.
+**“ADAM supports every database and every SQL query.”** False. Source/target scope and features vary by workflow; manual transformation points remain.
 
-**“Một bảng tạo được DDL là mọi rows sẽ nạp được.”** Không nếu dữ liệu vi phạm unique/FK/CHECK/charset/range.
+**“If a table’s DDL succeeds, all rows will load.”** False if data violates unique/FK/CHECK/charset/range rules.
 
-**“COUNT source bằng COUNT target là migration chính xác.”** Không. Có thể thiếu và thừa rows bù nhau; cần PK/key verification.
+**“Source COUNT equals target COUNT means the migration is accurate.”** False. Missing and extra rows can offset; PK/key verification is required.
 
-**“NULL, empty string và JSON null giống nhau.”** Không. Semantics khác theo engine/driver.
+**“NULL, empty string, and JSON null are identical.”** False. Semantics vary across engines and drivers.
 
-**“MySQL VARCHAR(255) luôn chiếm tối đa 255 bytes.”** Không với utf8mb4; index byte length cần tính riêng.
+**“MySQL VARCHAR(255) always uses at most 255 bytes.”** False under `utf8mb4`; index byte length must be calculated separately.
 
-**“Chuyển Oracle DATE sang PostgreSQL DATE luôn giữ nguyên giờ.”** Không. Oracle DATE có giờ, PostgreSQL DATE chỉ lưu ngày.
+**“Converting Oracle DATE to PostgreSQL DATE always keeps the time.”** False. Oracle `DATE` includes time; PostgreSQL `DATE` stores dates only.
 
-**“MySQL unsigned BIGINT luôn vừa PostgreSQL BIGINT.”** Không. Miền unsigned lớn hơn signed 64-bit.
+**“MySQL unsigned BIGINT always fits into PostgreSQL BIGINT.”** False. Unsigned 64-bit values exceed signed 64-bit max.
 
-**“Mọi DATETIME luôn được hiểu là UTC.”** Không. Cần xác định source timezone convention.
+**“Every DATETIME is always UTC.”** False. Confirm source timezone conventions.
 
-**“Giữ tên table chữ hoa/chữ thường không gây lỗi.”** Có thể gây collision trên hệ thống/target khác case sensitivity.
+**“Keeping mixed-case table names causes no errors.”** It can collide on systems/targets with different case sensitivity.
 
-**“Chọn tables trong DTS thì views/triggers/procedures cũng tự đầy đủ.”** Không bảo đảm. Object selection scope quan trọng.
+**“Selecting tables in DTS automatically covers all views/triggers/procedures.”** Not guaranteed. Object selection scope matters.
 
-**“Migrate trigger sớm thì mọi audit đều chạy đúng.”** Không. Trigger đích có thể nhân đôi side effects trong CDC.
+**“Migrating triggers early ensures all auditing works accurately.”** False. Target triggers can double side effects during CDC.
 
-**“Read-only replica là backup dùng để rollback data.”** Không. Sai/xóa dữ liệu có thể replicate; cần backup/PITR.
+**“A read-only replica serves as a data rollback backup.”** False. Bad edits/deletes replicate; you need backups/PITR.
 
-**“Không có PK cũng có thể data verify mọi bảng.”** DTS có limitation cho bảng lớn và incremental verification.
+**“Tables without PKs can always be fully verified.”** DTS imposes limitations on large tables and incremental verification without PKs.
 
-**“Bật Ignore Errors and Proceed không ảnh hưởng data.”** Có thể tạo conflict, skips hoặc overwrite tùy pha.
+**“Enabling Ignore Errors and Proceed has no data impact.”** It can cause conflicts, skipped rows, or overwrites depending on the phase.
 
-**“Full migration một lần là zero-downtime cho hệ thống vẫn ghi liên tục.”** Không. Cần incremental CDC/snapshot boundary phù hợp.
+**“One-time full migration is zero-downtime on a live write workload.”** False. You need incremental CDC and proper snapshot boundaries.
 
-**“DTS incremental migration tự kết thúc ngay khi lag = 0.”** Theo docs, task chạy liên tục cho đến khi được stop/release theo workflow.
+**“DTS incremental migration auto-terminates as soon as lag = 0.”** Per docs, the task runs continuously until stopped/released per workflow.
 
-**“Thay schema nguồn khi DTS chạy không cần thông báo.”** Không. DDL support phụ thuộc scenario và baseline có thể stale.
+**“Changing the source schema while DTS runs needs no notice.”** False. DDL support depends on the scenario and baselines can become stale.
 
-**“Hibernate ddl-auto=update sẽ giúp target tương thích.”** Không. Có thể làm schema drift ngoài kiểm soát và phá migration.
+**“Hibernate ddl-auto=update keeps the target compatible.”** False. It risks uncontrolled schema drift that breaks migration.
 
-**“Sau cutover, trỏ lại source là rollback đơn giản.”** Không khi target đã có writes mới; cần reconciliation/reverse sync.
+**“Post-cutover, pointing back to the source is a simple rollback.”** False once the target accepts new writes; reconciliation/reverse sync is required.
 
-**“Migration đã xong thì có thể xóa source và backups ngay.”** Không, cần kết thúc rollback window, retention và approval.
+**“Once migration finishes, you can immediately delete the source and backups.”** False; wait through the rollback window, retention period, and formal approval.
 
-## 24. Checklist production, bài tập ôn tập và tiêu chí đánh giá
+## 24. Production Checklist, Review Exercises, and Evaluation Criteria
 
-### 24.1. Checklist đánh giá trước migration
+### 24.1. Pre-Migration Assessment Checklist
 
-- [ ] Xác định source/target engine, exact versions, edition, region và supported DTS scenario.
-- [ ] Có mục tiêu RPO/RTO và downtime budget được business approve.
-- [ ] Có source/destination schema inventory, object counts và data classification.
-- [ ] Đã thu `SHOW CREATE`/metadata tương ứng, version/hashes và dấu thời gian.
-- [ ] Charset/collation, case sensitivity và SQL mode được so sánh.
-- [ ] Data types/precision/unsigned/JSON/temporal được test với edge values.
-- [ ] PK/unique/FK/CHECK/generated columns và index byte length đã được kiểm tra.
-- [ ] Partitioning/schema engine options và thứ tự dependencies có kế hoạch.
-- [ ] Views/triggers/routines/events/DEFINER/roles được đưa vào scope hoặc manual plan.
-- [ ] Source/target metadata permissions không che giấu objects.
-- [ ] Dữ liệu orphan, duplicate, NULL, out-of-range, invalid charset được profile.
-- [ ] DDL sources của Flyway/Liquibase/DMS được thống nhất một owner.
-- [ ] DTS Migration Assessment được bật khi được hỗ trợ và findings được review.
-- [ ] DTS Precheck warnings/failures được xử lý riêng, không ignore hàng loạt.
-- [ ] Nếu dùng DMS Schema Synchronization, generated DROP/ALTER đã được approve.
-- [ ] Nếu dùng ADAM, source/target đúng supported scope và SQL coverage đã được đánh giá.
-- [ ] Có compatibility matrix với severity, owner, remediation và evidence.
-- [ ] Có test Java Spring Boot/JPA/JDBC dialect trên target staging.
-- [ ] Có backup/PITR/restore drill và rollback window đã duyệt.
-- [ ] Có network VPC/whitelist/TLS, RAM/database least privilege, secrets và audit.
-- [ ] Có source/target single-writer/fencing plan và coordinator cho schedulers/triggers.
-- [ ] Có full/CDC rehearsal, data verification với PK ranges và business consistency.
-- [ ] Có capacity/billing estimate cho DTS, RDS, backups, target app, mạng và observability.
-- [ ] Có cutover/rollback runbook với owner, SLA, Go/No-Go và monitoring.
+- [ ] Identify source/target engines, exact versions, editions, regions, and supported DTS scenario.
+- [ ] Business-approved RPO/RTO targets and downtime budget established.
+- [ ] Source/destination schema inventory, object counts, and data classification documented.
+- [ ] Captured `SHOW CREATE`/equivalent metadata, versions/hashes, and timestamps.
+- [ ] Charsets/collations, case sensitivity, and SQL modes compared.
+- [ ] Data types/precision/unsigned/JSON/temporal edge values tested.
+- [ ] PKs/unique keys/FKs/CHECKs/generated columns and index byte lengths verified.
+- [ ] Partitioning/storage engine options and dependency order planned.
+- [ ] Views/triggers/routines/events/DEFINERs/roles included in scope or manual plan.
+- [ ] Source/target metadata privileges do not hide objects.
+- [ ] Orphan rows, duplicates, NULLs, out-of-range values, and invalid charsets profiled.
+- [ ] Single authoritative DDL owner agreed across Flyway/Liquibase/DMS.
+- [ ] DTS Migration Assessment enabled where supported and findings reviewed.
+- [ ] DTS Precheck warnings/failures handled individually, never bulk-ignored.
+- [ ] If using DMS Schema Synchronization, generated `DROP`/`ALTER` statements approved.
+- [ ] If using ADAM, source/target match supported scope and SQL coverage evaluated.
+- [ ] Compatibility matrix maintained with severity, owner, remediation, and evidence.
+- [ ] Java Spring Boot/JPA/JDBC dialect tested on target staging.
+- [ ] Backup/PITR/restore drill completed and rollback window approved.
+- [ ] VPC/whitelist/TLS, least-privilege RAM/DB accounts, secrets, and auditing in place.
+- [ ] Source/target single-writer/fencing plan and scheduler/trigger coordination ready.
+- [ ] Full/CDC rehearsal, PK-range data verification, and business consistency checks completed.
+- [ ] Capacity/billing estimated across DTS, RDS, backups, target app, network, and observability.
+- [ ] Cutover/rollback runbook includes owner, SLA, Go/No-Go gate, and monitoring.
 
-### 24.2. Câu hỏi tự đánh giá
+### 24.2. Self-Assessment Questions
 
-1. Schema compatibility khác data compatibility và application SQL compatibility ở điểm nào?
-2. DTS Migration Assessment và Precheck có cùng tiêu chí/đầu ra không?
-3. Vì sao Assessment báo vấn đề nhưng Precheck vẫn có thể pass?
-4. DMS Schema Synchronization có chuyển dữ liệu hàng không? Có thể làm mất dữ liệu nào?
-5. Khi nào cần ADAM thay vì chỉ chạy DTS?
-6. Tại sao đánh giá source objects phải bao gồm triggers, views, routines và events?
-7. `UNSIGNED BIGINT` khi chuyển sang PostgreSQL có rủi ro gì?
-8. Vì sao một cặp emails khác nhau ở source có thể trùng ở target?
-9. `VARCHAR(255)` và 255 bytes có giống nhau không?
-10. Zero date và DATETIME timezone tạo rủi ro nào?
-11. Tại sao object name case ảnh hưởng migration?
-12. Index prefix được dùng để giảm byte length có đánh đổi gì?
-13. Khi nào FK tạo lỗi migration dù table DDL đã tạo thành công?
-14. Trigger đích có thể làm sai CDC như thế nào?
-15. Nếu migration account không thấy triggers, có những nguyên nhân nào?
-16. Vì sao không nên sửa `ddl-auto=update` trong production?
-17. DTS Full Data Migration và Incremental Data Migration khác nhau thế nào?
-18. Vì sao CDC lag = 0 không đồng nghĩa ứng dụng có thể cutover không kiểm thử?
-19. Bảng không có PK gặp limitation verification gì?
-20. Tại sao COUNT bằng nhau vẫn có thể sai dữ liệu?
-21. Hash source/target timestamps cần chú ý gì?
-22. Khi nào có thể rollback chỉ bằng đổi JDBC URL?
-23. Tại sao failback sau target writes mới cần reconciliation?
-24. Khi nào một issue “Compatible” vẫn là P0?
-25. Bằng chứng gì phải có trước khi đánh dấu Go trong phiếu duyệt?
+1. How does schema compatibility differ from data compatibility and application SQL compatibility?
+2. Do DTS Migration Assessment and Precheck share the same criteria and outputs?
+3. Why can Assessment report risks while Precheck still passes?
+4. Does DMS Schema Synchronization migrate row data? What data loss can it cause?
+5. When is ADAM needed instead of running DTS alone?
+6. Why must source object assessment include triggers, views, routines, and events?
+7. What risk arises when migrating `UNSIGNED BIGINT` to PostgreSQL?
+8. Why can a pair of distinct emails at the source collide at the target?
+9. Are `VARCHAR(255)` and 255 bytes the same?
+10. What risks do zero dates and `DATETIME` timezones introduce?
+11. Why does object name casing affect migration?
+12. What trade-off comes with prefix indexes used to shrink byte length?
+13. When do FKs break migration even after table DDL builds cleanly?
+14. How can target triggers corrupt CDC?
+15. If a migration account cannot see triggers, what are the likely causes?
+16. Why should `ddl-auto=update` not be enabled in production?
+17. How do DTS Full Data Migration and Incremental Data Migration differ?
+18. Why does CDC lag = 0 not mean the app can cut over without further checks?
+19. What verification limitations affect tables without a PK?
+20. Why can equal `COUNT`s still hide wrong data?
+21. What must be watched when hashing source/target timestamps?
+22. When can rollback be done simply by switching the JDBC URL?
+23. Why does failback after new target writes require reconciliation?
+24. When can an issue with high “Compatible” percentage still be P0?
+25. What evidence is required before signing Go on the approval form?
 
-**Gợi ý trả lời:** (1) Cấu trúc/semantics, nội dung dữ liệu, hành vi SQL ứng dụng. (2) Không; assessment kiểm tra risk/compatibility, precheck điều kiện task. (3) Findings không chặn precheck theo DTS 2026. (4) Không chuyển rows; DROP COLUMN có thể xóa dữ liệu. (5) Heterogeneous Oracle/object/SQL transformation theo scope. (6) Đây là logic/bảo mật phụ thuộc schema. (7) Signed 64-bit không chứa hết unsigned. (8) Collation/normalization khác. (9) Không với multibyte. (10) Date/time bị đổi nghĩa/range. (11) Case sensitivity của target có thể khác. (12) Prefix collision/uniqueness. (13) Orphan hoặc type/index mismatch. (14) Duplicate side effects. (15) Thiếu quyền metadata hoặc object selection. (16) Schema drift ngoài kiểm soát. (17) Snapshot hiện có vs thay đổi liên tục. (18) Còn verification, write fence, app tests. (19) Table >10k không PK/unique có thể bị skip; incremental cần key. (20) Missing/extra rows cân nhau. (21) Canonical timezone/serialization. (22) Trước target-only writes, trong runbook an toàn. (23) Source stale/split-brain. (24) Business-critical procedure có thể nằm trong số ít lỗi. (25) Signed findings, data verification, app tests, backup/rollback, approvals.
+**Answer hints:** (1) Structure/semantics, data contents, app SQL behavior. (2) No; assessment checks risks/compatibility, precheck checks task prerequisites. (3) Findings do not block precheck in DTS 2026. (4) No rows moved; `DROP COLUMN` deletes data. (5) Heterogeneous Oracle object/SQL transformations within scope. (6) Schema-dependent logic and security. (7) Signed 64-bit cannot hold full unsigned range. (8) Different collation/normalization rules. (9) No, with multibyte charsets. (10) Altered date/time meaning or invalid ranges. (11) Target case sensitivity may differ. (12) Prefix collisions/loss of full-column uniqueness. (13) Orphans or type/index mismatches. (14) Duplicate side effects. (15) Missing metadata privileges or narrow object selection. (16) Uncontrolled schema drift. (17) Existing snapshot vs. continuous changes. (18) Still need verification, write fencing, app tests. (19) Tables >10k without PK/unique may be skipped; incremental needs keys. (20) Offsetting missing/extra rows. (21) Canonical timezone/serialization. (22) Before target-only writes, under a safe runbook. (23) Stale source / split-brain. (24) A business-critical procedure sits inside the small incompatible slice. (25) Signed findings, data verification, app tests, backups/rollback, approvals.
 
-## 25. Tài liệu chính thức Alibaba Cloud tham khảo
+## 25. Official Alibaba Cloud Reference Documentation
 
-Những trang dưới đây được đối chiếu theo tài liệu **2026**. Trước khi thực hiện thật, kiểm tra phiên bản/edition/region và trang giới hạn dành riêng cho **source → destination** của bạn.
+The pages below reflect **2026** documentation. Before real execution, verify exact versions/editions/regions and limitation pages for your specific **source → destination** link.
 
 ### 25.1. Data Transmission Service (DTS)
 
-- [DTS: Migration scenarios](https://www.alibabacloud.com/help/en/dts/user-guide/overview-of-data-migration-scenarios) — loại migration, schema/full/incremental, supported scenarios; cập nhật 22/09/2026.
-- [DTS: Configure a data migration task by using the new DTS console](https://www.alibabacloud.com/help/en/dts/getting-started/configure-a-data-migration-task-using-the-new-dts-console) — Enable Migration Assessment, object scopes, name conflicts, precheck, advanced settings; cập nhật 12/10/2026.
-- [DTS: Configure data verification](https://www.alibabacloud.com/help/en/dts/user-guide/enable-data-verification) — full/incremental/schema verification, limitations và coverage; cập nhật 12/10/2026.
-- [DTS: View data verification details](https://www.alibabacloud.com/help/en/dts/user-guide/view-data-verification-details) — result/check details, mismatches và checks.
-- [DTS: Configure trigger synchronization or migration](https://www.alibabacloud.com/help/en/dts/user-guide/synchronize-or-migrate-triggers-from-the-source-database) — trigger side effects, auto/manual approaches; cập nhật 21/08/2026.
-- [DTS: Data migration issues](https://www.alibabacloud.com/help/en/dts/support/data-migration-issues) — quyền metadata trigger, DDL và conflicting tables.
-- [DTS: Data synchronization and migration share the same source](https://www.alibabacloud.com/help/en/dts/support/data-synchronization-and-migration-share-the-same-source) — destination writers, source impact và risk.
-- [DTS: FAQ](https://www.alibabacloud.com/help/en/dts/faq) — precheck, copy, verification và consistency.
+- [DTS: Migration scenarios](https://www.alibabacloud.com/help/en/dts/user-guide/overview-of-data-migration-scenarios) — migration types, schema/full/incremental, supported scenarios; updated 2026-09-22.
+- [DTS: Configure a data migration task by using the new DTS console](https://www.alibabacloud.com/help/en/dts/getting-started/configure-a-data-migration-task-using-the-new-dts-console) — Enable Migration Assessment, object scopes, name conflicts, precheck, advanced settings; updated 2026-10-12.
+- [DTS: Configure data verification](https://www.alibabacloud.com/help/en/dts/user-guide/enable-data-verification) — full/incremental/schema verification, limitations, and coverage; updated 2026-10-12.
+- [DTS: View data verification details](https://www.alibabacloud.com/help/en/dts/user-guide/view-data-verification-details) — result/check details, mismatches, and checks.
+- [DTS: Configure trigger synchronization or migration](https://www.alibabacloud.com/help/en/dts/user-guide/synchronize-or-migrate-triggers-from-the-source-database) — trigger side effects, auto/manual approaches; updated 2026-08-21.
+- [DTS: Data migration issues](https://www.alibabacloud.com/help/en/dts/support/data-migration-issues) — trigger metadata privileges, DDL, and conflicting tables.
+- [DTS: Data synchronization and migration share the same source](https://www.alibabacloud.com/help/en/dts/support/data-synchronization-and-migration-share-the-same-source) — destination writers, source impact, and risks.
+- [DTS: FAQ](https://www.alibabacloud.com/help/en/dts/faq) — precheck, copy, verification, and consistency.
 
 ### 25.2. Data Management (DMS)
 
-- [DMS: Overview](https://www.alibabacloud.com/help/en/dms/overview-13) — schema management, sync và lifecycle.
-- [DMS: Synchronize schemas](https://www.alibabacloud.com/help/en/dms/synchronize-schemas) — DDL compare/sync, không chuyển row data, generated SQL risk; cập nhật 28/03/2026.
-- [DMS: Manage schema versions](https://www.alibabacloud.com/help/en/dms/manage-schema-versions) — schema history, outside-DDL metadata sync; cập nhật 20/06/2026.
-- [DMS: Design schemas](https://www.alibabacloud.com/help/en/dms/design-schemas) — R&D standards, review, approval và promotion; cập nhật 28/02/2026.
-- [DMS: Repair table schema inconsistency](https://www.alibabacloud.com/help/en/dms/repair-table-inconsistency) — compare table gaps và review remediation DDL; cập nhật 30/03/2026.
+- [DMS: Overview](https://www.alibabacloud.com/help/en/dms/overview-13) — schema management, sync, and lifecycle.
+- [DMS: Synchronize schemas](https://www.alibabacloud.com/help/en/dms/synchronize-schemas) — DDL compare/sync, no row data transfer, generated SQL risks; updated 2026-03-28.
+- [DMS: Manage schema versions](https://www.alibabacloud.com/help/en/dms/manage-schema-versions) — schema history, outside-DDL metadata sync; updated 2026-06-20.
+- [DMS: Design schemas](https://www.alibabacloud.com/help/en/dms/design-schemas) — R&D standards, review, approval, and promotion; updated 2026-02-28.
+- [DMS: Repair table schema inconsistency](https://www.alibabacloud.com/help/en/dms/repair-table-inconsistency) — compare table gaps and review remediation DDL; updated 2026-03-30.
 
 ### 25.3. Advanced Database & Application Migration (ADAM)
 
-- [ADAM overview](https://www.alibabacloud.com/help/en/dts/user-guide/adam-overview) — Oracle-focused assessment, target recommendation, schema transformation; cập nhật 28/03/2026.
-- [ADAM: Destination database recommendations](https://www.alibabacloud.com/help/en/dts/user-guide/select-a-destination-database) — object/SQL compatibility score và recommended targets; cập nhật 30/03/2026.
-- [ADAM: Database assessment and analysis](https://www.alibabacloud.com/help/en/dts/user-guide/evaluate-a-database) — object & SQL compatibility, risks, workload; cập nhật 07/05/2026.
-- [ADAM: Online transformation and migration](https://www.alibabacloud.com/help/en/dts/user-guide/database-transformation-and-migration) — migration plans, precheck, schema transformation, source drift và DTS data phase; cập nhật 24/08/2026.
+- [ADAM overview](https://www.alibabacloud.com/help/en/dts/user-guide/adam-overview) — Oracle-focused assessment, target recommendation, schema transformation; updated 2026-03-28.
+- [ADAM: Destination database recommendations](https://www.alibabacloud.com/help/en/dts/user-guide/select-a-destination-database) — object/SQL compatibility score and recommended targets; updated 2026-03-30.
+- [ADAM: Database assessment and analysis](https://www.alibabacloud.com/help/en/dts/user-guide/evaluate-a-database) — object & SQL compatibility, risks, workload; updated 2026-05-07.
+- [ADAM: Online transformation and migration](https://www.alibabacloud.com/help/en/dts/user-guide/database-transformation-and-migration) — migration plans, precheck, schema transformation, source drift, and DTS data phase; updated 2026-08-24.
 
-### 25.4. Application migration
+### 25.4. Application Migration
 
 - [Spring Boot SQL databases](https://docs.spring.io/spring-boot/reference/data/sql.html) — DataSource/JDBC/JPA.
-- [Hibernate ORM schema tooling](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html) — schema validation và ORM mapping.
+- [Hibernate ORM schema tooling](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html) — schema validation and ORM mapping.
 - [Flyway documentation](https://documentation.red-gate.com/fd) — versioned SQL migrations.
 
-**Kết luận:** **Đánh giá tương thích schema trước khi chuyển dữ liệu** là một quy trình quyết định chất lượng migration, không phải chỉ thao tác chạy DTS precheck. Một phương án tốt phải chứng minh **metadata/DDL hợp lệ, data types và collations đúng ngữ nghĩa, keys/constraints và stored logic được bảo toàn, SQL Spring Boot tương thích, CDC/verification hoạt động và có cutover/rollback rõ ràng**. Kết hợp DTS Migration Assessment, DMS Schema Versioning/Synchronization, ADAM (khi phù hợp), data profiling và rehearsal cùng security/FinOps guardrails sẽ giúp chuyển nền tảng học tập lên Alibaba Cloud an toàn, có thể kiểm toán và vận hành ổn định.
+**Conclusion:** **Pre-migration schema compatibility assessment** is a quality-gating discipline, not just clicking DTS precheck. A sound plan must prove **valid metadata/DDL, semantically accurate data types and collations, preserved keys/constraints and stored logic, compatible Spring Boot SQL, working CDC/verification, and clear cutover/rollback procedures**. Combining DTS Migration Assessment, DMS Schema Versioning/Synchronization, ADAM (when applicable), data profiling, and rehearsals alongside security/FinOps guardrails moves the learning platform to Alibaba Cloud safely, auditably, and reliably.

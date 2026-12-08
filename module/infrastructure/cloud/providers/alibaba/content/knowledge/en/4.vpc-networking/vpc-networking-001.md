@@ -1,20 +1,20 @@
-# VPC, vSwitch và phân bố subnet theo Availability Zone trên Alibaba Cloud
+# VPC, vSwitch, and Subnet Distribution by Availability Zone on Alibaba Cloud
 
-## 1. Bài toán và mục tiêu
+## 1. Problem Statement and Objectives
 
-Một ứng dụng ban đầu có thể chỉ cần một máy chủ ECS kết nối cơ sở dữ liệu. Khi đưa ứng dụng lên Production, hệ thống phải tách mạng cho ứng dụng và dữ liệu, mở rộng số máy chủ, xử lý lỗi của một Availability Zone (AZ), đồng thời kết nối có kiểm soát đến Internet và các dịch vụ dùng chung. Nếu thiết kế CIDR, vSwitch và vùng triển khai thiếu nhất quán từ đầu, việc bổ sung ECS, RDS hoặc cụm container sau này có thể vướng cạn địa chỉ, xung đột mạng hoặc phụ thuộc vào một AZ.
+Initially, an application might only need a single ECS server connecting to a database. When moving the application to Production, the system must separate networks for the application and data, scale the number of servers, handle an Availability Zone (AZ) failure, and provide controlled connectivity to the Internet and shared services. If CIDR, vSwitch, and deployment zone designs are inconsistent from the start, adding ECS, RDS, or container clusters later may hit IP exhaustion, network conflicts, or single-AZ dependencies.
 
-Trong chương **Nền tảng mạng VPC** của module **CLOUD_PROVIDERS_ALIBABA**, bài này tập trung vào ba thành phần nền tảng:
+In the **VPC Networking Fundamentals** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, this lesson focuses on three foundational components:
 
-- **Virtual Private Cloud (VPC):** mạng riêng ảo ở cấp Region, giúp tổ chức các tài nguyên cloud trong phạm vi địa chỉ và cấu hình định tuyến do người dùng quản lý.
-- **vSwitch:** đơn vị chia mạng con IPv4/IPv6 (tùy năng lực dịch vụ và cấu hình), thuộc một VPC và gắn với **một Availability Zone** cụ thể.
-- **Availability Zone (AZ):** vùng sẵn sàng trong một Region; việc phân tán workload qua các AZ giúp thiết kế khả năng chịu lỗi, nhưng không tự động bảo đảm tính sẵn sàng cao.
+- **Virtual Private Cloud (VPC):** A Region-level virtual private network that helps organize cloud resources within user-managed IP address ranges and routing configurations.
+- **vSwitch:** An IPv4/IPv6 subnet unit (depending on service capabilities and configuration) that belongs to a VPC and is bound to **a single specific Availability Zone**.
+- **Availability Zone (AZ):** An availability zone within a Region; distributing workloads across AZs helps design fault tolerance, though it does not automatically guarantee high availability.
 
-Sau bài học, người học có thể giải thích đúng phạm vi Region–AZ–VPC–vSwitch, lập kế hoạch CIDR không chồng lấn, bố trí subnet theo tầng ứng dụng và AZ, phân biệt định tuyến với phân quyền truy cập, xây dựng sơ đồ mạng mẫu cho ECS/ACK/RDS, và kiểm tra khả năng mở rộng cùng các điểm lỗi đơn lẻ.
+After this lesson, learners can accurately explain the Region–AZ–VPC–vSwitch scopes, plan non-overlapping CIDRs, lay out subnets by application tier and AZ, distinguish routing from access permissions, build a sample network diagram for ECS/ACK/RDS, and evaluate scalability along with single points of failure.
 
-## 2. Mối quan hệ Region, AZ, VPC và vSwitch
+## 2. Relationship Between Region, AZ, VPC, and vSwitch
 
-### 2.1. Mô hình phân cấp
+### 2.1. Hierarchical Model
 
 ```text
 Alibaba Cloud
@@ -32,80 +32,80 @@ Alibaba Cloud
                     +-- vSwitch data-b (10.42.11.0/24)
 ```
 
-Sơ đồ là **quan hệ quản lý**, chưa thể hiện tất cả tuyến mạng hoặc chính sách bảo mật. Một VPC có thể có nhiều vSwitch ở nhiều AZ trong cùng Region; mỗi vSwitch gắn với một AZ. VPC không tự kéo dài qua nhiều Region. Khi ứng dụng cần hoạt động ở nhiều Region, phải thiết kế các VPC và giải pháp liên kết, định tuyến, dữ liệu và chuyển đổi lưu lượng tương ứng.
+This diagram shows **management relationships**, not all network routes or security policies. A VPC can have multiple vSwitches across multiple AZs in the same Region; each vSwitch is bound to one AZ. A VPC does not span across multiple Regions on its own. When an application needs to operate across multiple Regions, corresponding VPCs and interconnect, routing, data, and traffic-failover solutions must be designed.
 
-| Thành phần | Phạm vi | Quyết định chính | Điều không nên hiểu nhầm |
+| Component | Scope | Key Decisions | What Not to Misunderstand |
 | --- | --- | --- | --- |
-| **Region** | Khu vực địa lý/triển khai do Alibaba Cloud cung cấp | Độ trễ, vị trí dữ liệu, dịch vụ khả dụng, quy định | Không phải tất cả Region đều có cùng AZ hoặc tính năng |
-| **AZ** | Vùng sẵn sàng bên trong một Region | Vị trí hạ tầng phục vụ mục tiêu chịu lỗi | Nhiều AZ không có nghĩa dữ liệu tự được nhân bản |
-| **VPC** | Một Region | Không gian địa chỉ mạng, phạm vi quản trị mạng, kết nối đến mạng khác | Không phải một subnet và không phải mạng toàn cầu |
-| **vSwitch** | Một AZ trong một VPC | Dải địa chỉ con để gắn tài nguyên cần mạng VPC | Không phải router vật lý hay tài nguyên bao trùm nhiều AZ |
-| **Route Table** | Định tuyến cho những vSwitch được liên kết theo cấu hình | Gói tin đi tới next hop nào theo đích | Có route không đồng nghĩa được Security Group cho phép |
-| **Security Group** | Tập quy tắc truy cập gắn với các loại tài nguyên mạng hỗ trợ | Cho phép hoặc hạn chế lưu lượng đến/đi | Không thay thế sơ đồ CIDR và route |
-| **Network ACL** | Kiểm soát ở cấp vSwitch theo tính năng hỗ trợ | Bổ sung kiểm soát lưu lượng subnet | Không tự tạo kết nối giữa các subnet |
+| **Region** | Geographic/deployment area provided by Alibaba Cloud | Latency, data residency, available services, compliance | Not all Regions have the same AZs or features |
+| **AZ** | Availability zone inside a Region | Infrastructure placement for fault-tolerance goals | Multiple AZs do not mean data is automatically replicated |
+| **VPC** | One Region | Network address space, network administration scope, connectivity to other networks | Not a single subnet and not a global network |
+| **vSwitch** | One AZ inside one VPC | Sub-range of addresses for attaching resources that require VPC networking | Not a physical router or a resource spanning multiple AZs |
+| **Route Table** | Routing for associated vSwitches according to configuration | Which next hop packets go to based on destination | Having a route does not mean the Security Group allows it |
+| **Security Group** | Set of access rules attached to supported network resource types | Allow or restrict inbound/outbound traffic | Does not replace CIDR planning and routing |
+| **Network ACL** | vSwitch-level control based on supported features | Supplementary subnet traffic control | Does not automatically establish connectivity between subnets |
 
-Mỗi ECS đặt trong một AZ, kết nối với vSwitch ở AZ phù hợp thông qua giao diện mạng. Các dịch vụ khác như RDS, ACK, ALB hoặc hệ thống serverless có cách chọn vSwitch/AZ riêng; phải kiểm tra tính năng đa AZ thực tế của từng dịch vụ.
+Each ECS instance is placed in one AZ and connects to a vSwitch in the matching AZ via a network interface. Other services such as RDS, ACK, ALB, or serverless systems have their own ways of selecting vSwitches/AZs; you must verify the actual multi-AZ capabilities of each service.
 
-### 2.2. Hai tài nguyên trong hai AZ có giao tiếp được không?
+### 2.2. Can Two Resources in Two Different AZs Communicate?
 
-Trong cùng VPC và cùng Region, các tài nguyên thuộc những vSwitch khác nhau thường có thể giao tiếp qua mạng riêng nếu có đường định tuyến phù hợp và các lớp kiểm soát truy cập cho phép. Điều này **không** có nghĩa mọi cổng đều tự mở hoặc mọi dịch vụ đều có thể truy cập mà không cần cấu hình.
+Within the same VPC and the same Region, resources in different vSwitches can usually communicate over the private network if appropriate routes exist and access control layers permit it. This does **not** mean every port is open by default or that every service can be accessed without configuration.
 
-Ví dụ, ECS ở `10.42.0.20` trong `app-a` có thể cần kết nối đến RDS ở dải `10.42.11.0/24`. Khi chẩn đoán, phải kiểm tra địa chỉ đích/endpoint, route, Security Group, Network ACL nếu áp dụng, cấu hình truy cập của RDS, DNS và tường lửa trên máy.
+For example, an ECS at `10.42.0.20` in `app-a` might need to connect to an RDS instance in the `10.42.11.0/24` range. When troubleshooting, you must check the destination address/endpoint, routes, Security Groups, Network ACLs if applicable, RDS access settings, DNS, and host firewalls.
 
-VPC giúp tổ chức kết nối nội bộ trong Region; thiết kế HA yêu cầu thêm phân bố instance, load balancing, sao chép dữ liệu và thử nghiệm lỗi AZ.
+VPC helps organize internal connectivity within a Region; HA design additionally requires instance distribution, load balancing, data replication, and AZ failure testing.
 
-## 3. CIDR: nền tảng của việc chia vSwitch
+## 3. CIDR: The Foundation of vSwitch Subnetting
 
-### 3.1. Hiểu CIDR và kích thước subnet
+### 3.1. Understanding CIDR and Subnet Sizes
 
-CIDR viết theo dạng `địa-chỉ-mạng/độ-dài-prefix`, chẳng hạn `10.42.0.0/16`. Với IPv4, một prefix `/p` có tổng cộng `2^(32-p)` địa chỉ **theo lý thuyết**. Số IP gắn được cho ECS/ENI ít hơn vì nền tảng dành một số địa chỉ cho mục đích hệ thống và vì giới hạn sản phẩm.
+CIDR is written as `network-address/prefix-length`, such as `10.42.0.0/16`. For IPv4, a `/p` prefix has `2^(32-p)` total **theoretical** addresses. The number of IP addresses assignable to ECS/ENIs is smaller because the platform reserves some addresses for system purposes and due to product limits.
 
-| CIDR | Tổng địa chỉ IPv4 lý thuyết | Thường dùng cho |
+| CIDR | Theoretical Total IPv4 Addresses | Common Use |
 | --- | ---: | --- |
-| `/16` | 65.536 | Không gian địa chỉ VPC tương đối rộng |
-| `/20` | 4.096 | Nhóm subnet cần nhiều IP |
-| `/22` | 1.024 | Tầng ứng dụng hoặc container với mật độ cao hơn |
-| `/24` | 256 | Subnet ứng dụng hoặc cơ sở dữ liệu quy mô vừa |
-| `/26` | 64 | Subnet nhỏ, cần đánh giá số IP khả dụng |
-| `/28` | 16 | Dải rất nhỏ, dễ thiếu địa chỉ khi tăng quy mô |
+| `/16` | 65,536 | Relatively large VPC address space |
+| `/20` | 4,096 | Subnet groups needing many IPs |
+| `/22` | 1,024 | Higher-density application or container tiers |
+| `/24` | 256 | Medium-scale application or database subnets |
+| `/26` | 64 | Small subnets; requires evaluating available IPs |
+| `/28` | 16 | Very small range; prone to IP exhaustion when scaling |
 
-Các con số trên **không phải số IP khả dụng** để cấp cho tài nguyên. Trước khi chốt subnet, cần kiểm tra dải CIDR được Alibaba Cloud cho phép cho VPC/vSwitch, địa chỉ hệ thống được giữ lại, quota và mức sử dụng của dịch vụ chạy trong subnet đó.
+The numbers above are **not usable IPs** available for resource allocation. Before finalizing a subnet, check the CIDR ranges permitted by Alibaba Cloud for VPCs/vSwitches, system-reserved addresses, quotas, and the IP consumption of services running in that subnet.
 
-Giả sử VPC là `10.42.0.0/16`. Hai mạng con `10.42.0.0/24` và `10.42.1.0/24` không chồng lấn. Trái lại, `10.42.0.0/23` bao phủ cả `10.42.0.0/24` lẫn `10.42.1.0/24`; không thể đồng thời sử dụng chúng làm các vSwitch độc lập trong cùng không gian địa chỉ như sơ đồ đã định.
+Suppose the VPC is `10.42.0.0/16`. The two subnets `10.42.0.0/24` and `10.42.1.0/24` do not overlap. In contrast, `10.42.0.0/23` covers both `10.42.0.0/24` and `10.42.1.0/24`; they cannot be used simultaneously as independent vSwitches within the same address space as planned.
 
-### 3.2. Các quy tắc cần tuân thủ
+### 3.2. Rules to Follow
 
-1. **CIDR của vSwitch phải nằm trong không gian địa chỉ được VPC cấp**, theo các ràng buộc hỗ trợ của Alibaba Cloud.
-2. **Các CIDR vSwitch trong cùng VPC không được chồng lấn**. Điều này đúng cả khi vSwitch ở hai AZ khác nhau.
-3. **Địa chỉ mạng phải căn đúng ranh giới prefix**: `10.42.1.0/24` đúng; `10.42.1.7/24` không phải địa chỉ đầu mạng của subnet `/24`.
-4. **Tránh chồng lấn với mạng dự kiến kết nối về sau**, như VPC khác, văn phòng, VPN và trung tâm dữ liệu on-premises. Xung đột CIDR khiến định tuyến hoặc tích hợp dịch vụ liên VPC phức tạp.
-5. **Dự phòng cho tăng trưởng**: các ENI, secondary IP, pod container, gateway và tài nguyên managed service có thể tiêu thụ IP ngoài số lượng ECS dễ nhìn thấy.
+1. **The vSwitch CIDR must fall within the address space allocated to the VPC**, subject to Alibaba Cloud's supported constraints.
+2. **vSwitch CIDRs in the same VPC must not overlap**. This holds even when the vSwitches are in two different AZs.
+3. **The network address must align on the prefix boundary**: `10.42.1.0/24` is valid; `10.42.1.7/24` is not the network base address of a `/24` subnet.
+4. **Avoid overlapping with networks planned for future connection**, such as other VPCs, offices, VPNs, and on-premises data centers. CIDR conflicts complicate routing or cross-VPC service integration.
+5. **Reserve headroom for growth**: ENIs, secondary IPs, container pods, gateways, and managed service resources can consume IPs beyond the visible ECS count.
 
-Với IPv6, cơ chế cấp địa chỉ và giới hạn sản phẩm khác IPv4; không lấy bảng tính `/24` IPv4 để suy ra thiết kế IPv6. Nên lập kế hoạch IPv6 riêng khi có nhu cầu và xác nhận tính năng hỗ trợ trên VPC, vSwitch và loại tài nguyên liên quan.
+For IPv6, addressing mechanisms and product limits differ from IPv4; do not use an IPv4 `/24` calculation table to infer IPv6 design. Plan IPv6 separately when needed and confirm feature support on the VPC, vSwitch, and relevant resource types.
 
-### 3.3. Tại sao không nên dùng đúng một vSwitch lớn?
+### 3.3. Why Not Use Just One Large vSwitch?
 
-Một vSwitch lớn có thể giảm công phân bổ IP lúc đầu nhưng khiến khó kiểm soát cách đặt tài nguyên theo AZ và loại workload. Nếu chỉ có một vSwitch ở AZ A, các ECS gắn vSwitch đó không thể được đặt đồng thời ở AZ B bằng chính vSwitch ấy.
+A single large vSwitch might reduce initial IP allocation effort, but it makes it difficult to control resource placement by AZ and workload type. If there is only one vSwitch in AZ A, ECS instances attached to that vSwitch cannot simultaneously be placed in AZ B using that same vSwitch.
 
-Chia nhiều vSwitch theo AZ và tầng mạng mang lại cấu trúc rõ ràng hơn. Tuy nhiên, **nhiều vSwitch không mặc định tạo cách ly bảo mật**: nếu route nội bộ và policy cho phép, các subnet vẫn trao đổi dữ liệu được. Muốn hạn chế truy cập phải thiết kế Security Group, ACL, quyền dịch vụ và các kiểm soát liên quan.
+Splitting into multiple vSwitches by AZ and network tier provides clearer structure. However, **multiple vSwitches do not create security isolation by default**: if internal routes and policies allow it, subnets can still exchange data. To restrict access, you must configure Security Groups, ACLs, service permissions, and related controls.
 
-## 4. Thiết kế phân bố subnet theo Availability Zone
+## 4. Designing Subnet Distribution Across Availability Zones
 
-### 4.1. Ba tầng mạng trong hai AZ
+### 4.1. Three Network Tiers Across Two AZs
 
-Hãy thiết kế ứng dụng đặt hàng `Orders` trong một Region có hai AZ đáp ứng được loại tài nguyên cần triển khai. Chia VPC `10.42.0.0/16` thành ba loại vSwitch ở mỗi AZ:
+Suppose we design an `Orders` application in a Region with two AZs that support the required resource types. Divide the `10.42.0.0/16` VPC into three vSwitch types in each AZ:
 
-| Vai trò vSwitch | AZ A | AZ B | Thành phần dự kiến |
+| vSwitch Role | AZ A | AZ B | Expected Components |
 | --- | --- | --- | --- |
-| **Ingress** | `ingress-a: 10.42.20.0/24` | `ingress-b: 10.42.21.0/24` | Thành phần tiếp nhận lưu lượng, load balancer khi tính năng yêu cầu vSwitch |
-| **Application** | `app-a: 10.42.0.0/24` | `app-b: 10.42.1.0/24` | ECS hoặc node/pod ACK theo mô hình mạng sử dụng |
-| **Data** | `data-a: 10.42.10.0/24` | `data-b: 10.42.11.0/24` | RDS hoặc dịch vụ dữ liệu hỗ trợ cấu hình vSwitch/AZ tương ứng |
+| **Ingress** | `ingress-a: 10.42.20.0/24` | `ingress-b: 10.42.21.0/24` | Traffic entry components, load balancers when the feature requires a vSwitch |
+| **Application** | `app-a: 10.42.0.0/24` | `app-b: 10.42.1.0/24` | ECS instances or ACK nodes/pods depending on the networking model used |
+| **Data** | `data-a: 10.42.10.0/24` | `data-b: 10.42.11.0/24` | RDS or data services supporting the corresponding vSwitch/AZ configuration |
 
-Ví dụ đặt địa chỉ theo mục đích dễ đọc, nhưng không yêu cầu các dải cùng loại phải đứng liền nhau. Cả sáu subnet đều thuộc VPC `10.42.0.0/16` và không chồng lấn.
+This addressing example groups ranges by purpose for readability, though ranges of the same type are not required to be contiguous. All six subnets belong to the `10.42.0.0/16` VPC and do not overlap.
 
 ```mermaid
 flowchart TB
-    U["Người dùng Internet"] --> L["Điểm vào dịch vụ / Load Balancer"]
+    U["Internet Users"] --> L["Service Entry Point / Load Balancer"]
     subgraph R["Region: VPC 10.42.0.0/16"]
       subgraph ZA["Availability Zone A"]
         IA["ingress-a\n10.42.20.0/24"]
@@ -126,32 +126,32 @@ flowchart TB
     AB --> DB
 ```
 
-Sơ đồ thể hiện **ý định triển khai**, không khẳng định mỗi loại Load Balancer hoặc cơ sở dữ liệu đều dùng vSwitch theo đúng cách đã vẽ. Khi tạo dịch vụ thực tế, chọn các AZ và vSwitch theo quy định của sản phẩm, cấu hình health check/failover và xác nhận thành phần có thể triển khai đa AZ trong Region đã chọn.
+The diagram shows **deployment intent**; it does not assert that every Load Balancer or database type uses vSwitches in the exact way drawn. When provisioning actual services, select AZs and vSwitches per product requirements, configure health checks/failover, and verify that components can deploy multi-AZ in the chosen Region.
 
-### 4.2. Phân tách theo AZ khác phân tách theo tầng
+### 4.2. Separation by AZ vs. Separation by Tier
 
-Hai trục phân bổ phục vụ hai mục đích khác nhau:
+The two allocation axes serve different purposes:
 
-- **Theo AZ:** giảm phụ thuộc một vùng sẵn sàng; ví dụ `app-a` và `app-b` chứa các replica ứng dụng ở hai AZ.
-- **Theo tầng:** giúp tổ chức IP, quyền truy cập và vận hành; ví dụ ECS application không nằm trong cùng dải với thành phần dữ liệu.
+- **By AZ:** Reduces dependency on a single availability zone; for example, `app-a` and `app-b` host application replicas across two AZs.
+- **By Tier:** Helps organize IPs, access permissions, and operations; for example, application ECS instances are not in the same range as data components.
 
-Có thể chọn nhiều hoặc ít vSwitch hơn dựa trên thực tế. Một hệ thống nhỏ có thể bắt đầu với `app-a` và `app-b`, còn cơ sở dữ liệu sử dụng cơ chế vSwitch riêng theo yêu cầu dịch vụ. Một cụm ACK cần số lượng IP lớn có thể cần subnet riêng cho node/pod theo chế độ mạng mà cụm hỗ trợ.
+More or fewer vSwitches may be chosen based on actual needs. A small system might start with `app-a` and `app-b`, while the database uses its own vSwitch mechanism as required by the service. An ACK cluster requiring a large number of IPs may need dedicated subnets for nodes/pods depending on the cluster's supported network mode.
 
-### 4.3. Sai lầm phổ biến: một AZ có một subnet, AZ khác không có
+### 4.3. Common Mistake: One AZ Has a Subnet, the Other AZ Does Not
 
-Nếu có hai bản sao ứng dụng nhưng cả hai đều sử dụng vSwitch trong AZ A, hệ thống vẫn phụ thuộc vào AZ A. Tương tự, đưa ECS sang hai AZ trong khi RDS, NAT hoặc hệ thống lưu trữ chỉ có một điểm lỗi chung có thể khiến ứng dụng không phục hồi khi AZ đó lỗi.
+If there are two application replicas, yet both use a vSwitch in AZ A, the system still depends on AZ A. Similarly, placing ECS across two AZs while RDS, NAT, or storage shares a single point of failure can still prevent the application from recovering when that AZ fails.
 
-Do đó, thiết kế đa AZ phải được đánh giá **theo luồng yêu cầu hoàn chỉnh**, từ DNS/load balancer đến ứng dụng, dữ liệu, hàng đợi, đường outbound và các dependency khác.
+Therefore, multi-AZ design must be evaluated **across the complete request flow**, from DNS/load balancer to application, data, queues, outbound paths, and other dependencies.
 
-## 5. “Public subnet” và “Private subnet” trong Alibaba Cloud
+## 5. "Public Subnet" and "Private Subnet" in Alibaba Cloud
 
-Trong tài liệu thiết kế mạng, người ta thường gọi các subnet là *public* hoặc *private*. Đây là **cách đặt nhãn theo kiến trúc truy cập**, không phải loại vSwitch tự động làm tài nguyên có hay không có Internet.
+In network design documentation, subnets are often labeled *public* or *private*. These are **architectural labels describing access intent**, not a vSwitch type that automatically gives or blocks Internet access for resources.
 
-- **Ingress/public-facing tier:** có thành phần dịch vụ được cấu hình tiếp nhận lưu lượng công khai, chẳng hạn Load Balancer có loại truy cập Internet phù hợp. Tính công khai phụ thuộc endpoint, EIP/gateway và quyền truy cập, không phải tên vSwitch `ingress-a`.
-- **Private application tier:** ECS hoặc container dùng địa chỉ riêng; người dùng ngoài Internet không gọi trực tiếp được nếu không có đường truy cập được cấu hình. Ứng dụng vẫn có thể cần outbound để cập nhật phần mềm hoặc gọi API bên ngoài.
-- **Private data tier:** dịch vụ dữ liệu chỉ chấp nhận kết nối từ các danh tính và mạng ứng dụng được duyệt; tránh đưa database trực tiếp ra Internet nếu không có nhu cầu được phê duyệt.
+- **Ingress/public-facing tier:** Contains service components configured to receive public traffic, such as a Load Balancer with the appropriate Internet access type. Public exposure depends on the endpoint, EIP/gateway, and access rules—not the vSwitch name `ingress-a`.
+- **Private application tier:** ECS instances or containers use private addresses; external Internet users cannot call them directly without a configured access path. The application may still need outbound access to update software or call external APIs.
+- **Private data tier:** Data services accept connections only from approved application identities and networks; avoid exposing databases directly to the Internet unless there is an approved requirement.
 
-Ví dụ, `orders-api` cần nhận HTTP(S) từ Internet nhưng RDS không cần công khai:
+For example, `orders-api` needs to accept HTTP(S) from the Internet, while RDS does not need to be public:
 
 ```text
 Internet
@@ -160,107 +160,107 @@ Internet
 Internet-facing load balancer / endpoint
   |
   v
-ECS hoặc ACK trên vSwitch application (IP riêng)
+ECS or ACK on application vSwitch (private IP)
   |
   v
-RDS private endpoint trên mạng dữ liệu
+RDS private endpoint on data network
 ```
 
-Muốn ECS private chủ động truy cập Internet, thường cần giải pháp outbound như NAT Gateway/SNAT và cấu hình định tuyến phù hợp, hoặc cơ chế Internet access khác được dịch vụ hỗ trợ. NAT không tự tạo khả năng truy cập vào máy từ Internet. EIP, public endpoint và security policy phải được thiết kế riêng; đặt tên một subnet `public` không tự cấp địa chỉ public cho ECS.
+For a private ECS instance to initiate outbound access to the Internet, an outbound solution such as NAT Gateway/SNAT with appropriate routing, or another service-supported Internet access mechanism, is typically required. NAT does not automatically allow inbound connections from the Internet to the machine. EIPs, public endpoints, and security policies must be designed separately; naming a subnet `public` does not automatically assign public addresses to ECS instances.
 
-## 6. Định tuyến, Security Group và Network ACL
+## 6. Routing, Security Groups, and Network ACLs
 
-### 6.1. Route Table xác định đường đi
+### 6.1. Route Tables Determine the Path
 
-VPC có các cơ chế định tuyến mạng nội bộ; người thiết kế sử dụng route table gắn với vSwitch theo tính năng dịch vụ hỗ trợ. Mỗi route thường có đích (destination CIDR) và next hop. Các tuyến có thể phục vụ giao tiếp nội VPC, đến NAT Gateway, VPC peering, Cloud Enterprise Network (CEN), VPN hoặc kết nối chuyên dụng tùy kiến trúc.
+A VPC has internal network routing mechanisms; designers use route tables associated with vSwitches according to supported service features. Each route typically has a destination (destination CIDR) and a next hop. Routes may serve intra-VPC communication, NAT Gateway, VPC peering, Cloud Enterprise Network (CEN), VPN, or dedicated connections depending on the architecture.
 
-| Luồng | Điều cần kiểm tra về mạng |
+| Flow | What to Check on the Network |
 | --- | --- |
-| ECS `app-a` đến ECS `app-b` | Cả hai thuộc đúng VPC, địa chỉ đích đúng, route nội VPC còn hiệu lực |
-| ECS private ra Internet | Cơ chế outbound (ví dụ NAT/SNAT), route, quota, Security Group và DNS |
-| VPC Orders đến VPC Shared Services | CEN/peering hoặc kết nối được hỗ trợ, CIDR không xung đột, route hai chiều |
-| ECS đến mạng văn phòng | VPN/Express Connect/CEN theo thiết kế, định tuyến khứ hồi, firewall |
-| Người dùng Internet tới ứng dụng | Endpoint public/load balancer, listener, health check, policy và backend |
+| ECS `app-a` to ECS `app-b` | Both belong to the right VPC, destination address is correct, intra-VPC route is active |
+| Private ECS to Internet | Outbound mechanism (e.g., NAT/SNAT), route, quota, Security Group, and DNS |
+| Orders VPC to Shared Services VPC | Supported CEN/peering or interconnect, non-conflicting CIDRs, bidirectional routes |
+| ECS to office network | VPN/Express Connect/CEN per design, return routing, firewall |
+| Internet users to application | Public endpoint/load balancer, listener, health check, policy, and backend |
 
-**Route cho phép gói tin biết đường đi; nó không cấp quyền bảo mật.** Nếu route đúng nhưng Security Group chặn TCP/443 thì kết nối vẫn thất bại. Nếu route thiếu đường về, tình trạng timeout cũng có thể xảy ra dù phía gửi được cấu hình đúng.
+**A route tells packets where to go; it does not grant security permission.** If the route is right but a Security Group blocks TCP/443, the connection still fails. If a return route is missing, timeouts can also occur even when the sender is configured properly.
 
-### 6.2. Phân biệt Security Group và Network ACL
+### 6.2. Distinguishing Security Groups and Network ACLs
 
-| Đặc điểm | Security Group | Network ACL |
+| Characteristic | Security Group | Network ACL |
 | --- | --- | --- |
-| Mục tiêu | Kiểm soát truy cập cho tài nguyên mạng như ECS/ENI theo hỗ trợ | Kiểm soát lưu lượng ở ranh giới vSwitch |
-| Cơ chế gắn | Gắn theo tài nguyên/giao diện mạng | Liên kết với vSwitch theo tính năng hỗ trợ |
-| Trạng thái kết nối | Thông thường được thiết kế có trạng thái (stateful) | Quy tắc ACL không theo dõi trạng thái kết nối (stateless) |
-| Phạm vi thực hành | Cho load balancer gọi ứng dụng, ứng dụng gọi DB theo cổng | Bổ sung ranh giới kiểm soát giữa nhóm subnet |
-| Khi chẩn đoán | Kiểm tra ingress/egress và nhóm bảo mật hai đầu | Kiểm tra cả chiều đi và chiều về, kể cả cổng phản hồi |
+| Target | Access control for network resources such as ECS/ENI as supported | Traffic control at the vSwitch boundary |
+| Attachment mechanism | Attached to resources/network interfaces | Associated with vSwitches per supported features |
+| Connection state | Typically designed as stateful | ACL rules do not track connection state (stateless) |
+| Practical scope | Allow load balancer to call app, app to call DB on specific ports | Add control boundaries between subnet groups |
+| When diagnosing | Check ingress/egress and security groups on both ends | Check both outbound and inbound directions, including return ports |
 
-Ví dụ luồng `app-a` tới RDS qua TCP/3306 cần được cho phép bởi các quy tắc bảo mật và cơ chế kiểm soát truy cập của RDS. Với Network ACL stateless, cả yêu cầu và lưu lượng phản hồi phải qua được các quy tắc tương ứng. Với Security Group, kiểm tra nguyên tắc stateful và cấu hình thực tế của tài nguyên đang dùng.
+For example, the flow from `app-a` to RDS over TCP/3306 must be permitted by security rules and RDS access controls. With a stateless Network ACL, both request and response traffic must pass the respective rules. With a Security Group, verify stateful behavior and the actual configuration on the resources in use.
 
-Không nên coi nhiều vSwitch như một “tường lửa” mặc định. Tách subnet là **công cụ tổ chức mạng**, còn chính sách truy cập được cấu hình bằng các cơ chế bảo mật cụ thể.
+Do not treat multiple vSwitches as a default "firewall." Splitting subnets is a **network organization tool**, while access policies are configured using specific security mechanisms.
 
-## 7. Lập kế hoạch dung lượng IP và khả năng mở rộng
+## 7. IP Capacity Planning and Scalability
 
-### 7.1. Dự báo theo IP thực sự tiêu thụ
+### 7.1. Forecasting Based on Actual IP Consumption
 
-Với mỗi vSwitch, ước lượng số IP cần cấp cho tài nguyên trong trạng thái bình thường và khi mở rộng:
+For each vSwitch, estimate the number of IPs needed for resources under normal operation and during scaling:
 
 ```text
-IP cần thiết =
-  IP cho workload hiện tại
-  + IP cho scale-out / rolling deployment
-  + IP phụ cho ENI hoặc container
-  + IP cho load balancer / managed service nếu có
-  + lượng dự phòng theo yêu cầu vận hành
+Required IPs =
+  IPs for current workloads
+  + IPs for scale-out / rolling deployments
+  + Secondary IPs for ENIs or containers
+  + IPs for load balancers / managed services if any
+  + Buffer capacity per operational requirements
 ```
 
-Công thức là công cụ lập kế hoạch, không phải quy tắc phân bổ của Alibaba Cloud. Quyết định subnet size phải căn theo **địa chỉ khả dụng** và quota thực tế.
+This formula is a planning aid, not an Alibaba Cloud allocation rule. Subnet size decisions must be based on **usable addresses** and actual quotas.
 
-Ví dụ `app-a` đang có 30 ECS, dự kiến có thể tăng lên 80 ECS và cần tăng tạm thời khi triển khai phiên bản mới. Nếu kiến trúc còn sử dụng secondary ENI, pod có IP riêng hoặc node dự phòng, subnet `/24` có thể đủ hoặc có thể cần rộng hơn; phải kiểm tra cách dịch vụ tiêu thụ địa chỉ, không chỉ nhân số ECS.
+For example, `app-a` currently has 30 ECS instances, is projected to scale to 80 ECS instances, and needs temporary capacity during new version deployments. If the architecture also uses secondary ENIs, pods with dedicated IPs, or standby nodes, a `/24` subnet might suffice or might need to be larger; you must check how each service consumes addresses rather than just multiplying the ECS count.
 
-### 7.2. Lưu ý đặc biệt cho ACK và dịch vụ quản lý
+### 7.2. Special Considerations for ACK and Managed Services
 
-Cách cấp IP trong Alibaba Cloud Container Service for Kubernetes (ACK) phụ thuộc mô hình networking/CNI, ví dụ nhu cầu ENI và địa chỉ cho pod khi dùng các cấu hình liên quan. Đặt tất cả workload và pod vào một vSwitch quá nhỏ có thể dẫn đến lỗi cấp phát địa chỉ ngay cả khi CPU và RAM vẫn còn.
+IP allocation in Alibaba Cloud Container Service for Kubernetes (ACK) depends on the networking/CNI model—for example, ENI and pod address requirements when using relevant configurations. Placing all workloads and pods into a vSwitch that is too small can lead to address allocation failures even when CPU and RAM are still available.
 
-Tương tự, các dịch vụ managed database hoặc load balancer có yêu cầu cụ thể về vSwitch, AZ và dung lượng IP. Đọc yêu cầu của dịch vụ trước khi cố định CIDR; không mặc định mỗi tài nguyên chỉ cần đúng một IPv4.
+Similarly, managed database or load balancer services have specific requirements regarding vSwitches, AZs, and IP capacity. Read the service requirements before locking in CIDRs; do not assume every resource only needs a single IPv4 address.
 
-### 7.3. Chừa không gian cho tương lai
+### 7.3. Leaving Space for the Future
 
-Trong VPC `10.42.0.0/16`, ví dụ bài học mới dùng các dải `10.42.0.0/24`, `10.42.1.0/24`, `10.42.10.0/24`, `10.42.11.0/24`, `10.42.20.0/24`, `10.42.21.0/24`. Phần còn lại là không gian có thể lập kế hoạch cho dịch vụ mới, nhưng không có nghĩa tất cả địa chỉ chưa dùng đều tự do nếu có ràng buộc cấu hình hoặc CIDR phụ.
+In the `10.42.0.0/16` VPC, the lesson example only uses `10.42.0.0/24`, `10.42.1.0/24`, `10.42.10.0/24`, `10.42.11.0/24`, `10.42.20.0/24`, and `10.42.21.0/24`. The remaining space can be planned for new services, though not all unused addresses are automatically free if there are configuration constraints or secondary CIDRs.
 
-Nên lập bảng phân bổ CIDR với các cột `VPC`, `CIDR`, `AZ`, `Role`, `Owner`, `Purpose`, `Status`, `Capacity`. Kiểm tra trùng lặp trước khi tạo vSwitch mới và khi kết nối VPC với mạng bên ngoài.
+Maintain a CIDR allocation table with columns `VPC`, `CIDR`, `AZ`, `Role`, `Owner`, `Purpose`, `Status`, and `Capacity`. Check for overlaps before creating new vSwitches and when connecting the VPC to external networks.
 
-**Quy tắc vận hành:** thay đổi CIDR hoặc AZ của một vSwitch đang chạy không phải thao tác “đổi nhãn”; việc di chuyển tài nguyên có thể cần tạo vSwitch mới và chuyển workload theo quy trình phù hợp. Hãy để dư địa chỉ và kiểm tra khả năng thay đổi CIDR của VPC/vSwitch trên phiên bản dịch vụ đang dùng trước khi triển khai.
+**Operational rule:** changing the CIDR or AZ of a running vSwitch is not a "label edit"; migrating resources may require creating a new vSwitch and moving workloads through a proper process. Leave spare address space and check VPC/vSwitch CIDR modification capabilities on the service version in use before deploying.
 
-## 8. Khả năng sẵn sàng cao khi dùng nhiều AZ
+## 8. High Availability When Using Multiple AZs
 
-### 8.1. Sơ đồ đa AZ chưa phải hệ thống đa AZ
+### 8.1. A Multi-AZ Diagram Is Not Yet a Multi-AZ System
 
-Một sơ đồ có `app-a` và `app-b` chỉ thực sự giúp tăng khả năng chịu lỗi nếu:
+A diagram with `app-a` and `app-b` only truly improves fault tolerance if:
 
-1. Có instance/pod hoạt động ở **cả hai AZ** thay vì chỉ tạo sẵn vSwitch.
-2. Điểm vào có khả năng chuyển lưu lượng sang backend khỏe mạnh và kiểm tra health check.
-3. Cơ sở dữ liệu có phương án HA, backup, replication hoặc khôi phục phù hợp; cần xác nhận loại RDS/engine/cấu hình hỗ trợ đa AZ.
-4. Các phụ thuộc như NAT, hệ thống cache, queue, DNS và kênh triển khai không tạo điểm lỗi đơn lẻ.
-5. Năng lực của AZ còn lại đủ gánh tải khi AZ kia mất, có xem xét quota và khả năng cấp phát.
-6. Đã kiểm thử trường hợp mất một AZ, mất mạng, instance không phản hồi và rollback dữ liệu.
+1. Active instances/pods run in **both AZs**, rather than merely pre-creating empty vSwitches.
+2. The entry point can route traffic to healthy backends and performs health checks.
+3. The database has an appropriate HA, backup, replication, or recovery plan; verify that the RDS type/engine/configuration supports multi-AZ.
+4. Dependencies such as NAT, caches, queues, DNS, and deployment pipelines do not introduce single points of failure.
+5. The remaining AZ has enough capacity to handle the load if the other AZ is lost, taking quotas and provisioning capacity into account.
+6. Scenarios for losing an AZ, losing network connectivity, unresponsive instances, and data rollback have been tested.
 
-Ví dụ, ứng dụng có 2 ECS ở AZ A và 2 ECS ở AZ B nhưng một database đơn AZ tại A sẽ vẫn có nguy cơ ngừng hoạt động khi AZ A gặp sự cố. Giải pháp là thiết kế HA riêng cho database và xác minh cơ chế failover thực tế, không đơn thuần tạo `data-b`.
+For example, an application with 2 ECS instances in AZ A and 2 ECS instances in AZ B, backed by a single-AZ database in A, is still at risk of downtime if AZ A suffers an outage. The solution is to design HA specifically for the database and verify actual failover behavior, not simply create `data-b`.
 
-### 8.2. Vị trí AZ ảnh hưởng độ trễ và chi phí
+### 8.2. AZ Placement Affects Latency and Cost
 
-Đặt ứng dụng và database khác AZ vẫn có thể hoạt động trong VPC, nhưng lưu lượng qua AZ có thể phát sinh độ trễ hoặc chi phí tùy dịch vụ và biểu phí. Đổi lại, phân tán AZ giúp xây dựng phương án chịu lỗi tốt hơn. Cân bằng giữa mục tiêu RTO/RPO, độ trễ, chi phí, mật độ IP và khả năng của dịch vụ.
+Placing the application and database in different AZs still works within the VPC, though cross-AZ traffic may incur latency or charges depending on the service and pricing schedule. In return, AZ distribution helps build better fault tolerance. Balance RTO/RPO targets, latency, cost, IP density, and service capabilities.
 
-Tên AZ và số AZ khả dụng khác nhau theo Region và có thể thay đổi khả năng cấp tài nguyên theo từng thời điểm. Không hardcode một Zone ID học từ ví dụ vào mọi môi trường; hãy tra AZ được hỗ trợ cho ECS/ACK/RDS/Load Balancer và loại instance tương ứng.
+AZ names and available AZ counts vary by Region, and resource provisioning availability can change over time. Do not hardcode a Zone ID learned from an example into every environment; check supported AZs for ECS/ACK/RDS/Load Balancer and the corresponding instance types.
 
-### 8.3. Một VPC hay nhiều VPC?
+### 8.3. One VPC or Multiple VPCs?
 
-Một VPC có nhiều vSwitch là lựa chọn phù hợp khi các thành phần cùng Region và cùng miền quản trị mạng. Nếu Production cần ranh giới tin cậy độc lập với Development, có thể thiết kế **tài khoản và VPC riêng** cho từng môi trường. Resource Directory và RAM hỗ trợ quản trị tổ chức, còn VPC/vSwitch phục vụ kiến trúc mạng.
+A single VPC with multiple vSwitches is a good fit when components are in the same Region and share the same network governance domain. If Production needs an independent trust boundary from Development, you can design **separate accounts and VPCs** for each environment. Resource Directory and RAM support organizational governance, while VPCs/vSwitches serve network architecture.
 
-Khi hai VPC phải trao đổi dữ liệu, dùng dịch vụ kết nối được Alibaba Cloud hỗ trợ, ví dụ VPC Peering hoặc Cloud Enterprise Network (CEN), kèm định tuyến, bảo mật, DNS và kiểm tra CIDR. Không mặc định hai VPC trong cùng tài khoản hoặc cùng Region tự thông nhau.
+When two VPCs must exchange data, use an Alibaba Cloud-supported interconnect service—such as VPC Peering or Cloud Enterprise Network (CEN)—along with routing, security, DNS, and CIDR checks. Do not assume two VPCs in the same account or the same Region automatically communicate with each other.
 
-## 9. Ví dụ Infrastructure as Code bằng Terraform
+## 9. Infrastructure as Code Example with Terraform
 
-Mẫu sau tạo một VPC và sáu vSwitch theo thiết kế ở mục 4. Nó chỉ mô tả **mạng nền tảng**; chưa tạo ECS, RDS, security group, NAT hoặc load balancer. `zone_a` và `zone_b` là biến đầu vào thực tế của Region được chọn; cần kiểm tra AZ có sẵn và hỗ trợ dịch vụ trước khi triển khai.
+The following template creates one VPC and six vSwitches according to the design in Section 4. It only describes the **foundational network**; it does not create ECS, RDS, security groups, NAT, or load balancers yet. `zone_a` and `zone_b` are input variables for the selected Region; verify AZ availability and service support before deploying.
 
 ```hcl
 terraform {
@@ -315,7 +315,7 @@ resource "alicloud_vswitch" "tier" {
 }
 ```
 
-Trong một project thực, cần quản lý provider version và credentials an toàn, dùng state backend phù hợp, review thay đổi trước khi áp dụng. Ví dụ file `terraform.tfvars` của từng môi trường:
+In a real project, manage provider versions and credentials securely, use an appropriate state backend, and review changes before applying. Example per-environment `terraform.tfvars` file:
 
 ```hcl
 region = "cn-hangzhou"
@@ -323,111 +323,111 @@ zone_a = "<zone-id-a>"
 zone_b = "<zone-id-b>"
 ```
 
-Các chuỗi `<zone-id-a>` và `<zone-id-b>` là **placeholder**, không phải Zone ID hợp lệ. Lấy Zone ID thực từ console/API cho Region đang dùng. Với tài nguyên đi kèm, kiểm tra quota, điều kiện dịch vụ và các chi phí có thể phát sinh.
+The strings `<zone-id-a>` and `<zone-id-b>` are **placeholders**, not valid Zone IDs. Retrieve real Zone IDs from the console/API for the Region in use. For accompanying resources, verify quotas, service conditions, and potential costs.
 
-Quy trình triển khai thử (trong môi trường lab được phép):
+Trial deployment workflow (in an authorized lab environment):
 
 ```bash
 terraform init
 terraform fmt -check
 terraform validate
 terraform plan
-# Kiểm tra plan rồi mới cân nhắc terraform apply trong lab.
+# Review the plan before considering terraform apply in the lab.
 ```
 
-Mẫu IaC cho thấy ràng buộc quan trọng: **mọi vSwitch tham chiếu cùng VPC ID, nhưng mỗi vSwitch được gắn Zone ID của một AZ**. Dù sáu CIDR khác nhau, Terraform vẫn sẽ không khắc phục được sự thiếu dung lượng hoặc loại dịch vụ không hỗ trợ AZ được chọn.
+The IaC template highlights an important constraint: **all vSwitches reference the same VPC ID, but each vSwitch is bound to a single AZ's Zone ID**. Even with six distinct CIDRs, Terraform cannot overcome insufficient capacity or a service type that does not support the chosen AZ.
 
-## 10. Quy trình thiết kế VPC và vSwitch từ đầu
+## 10. Step-by-Step Process for Designing VPCs and vSwitches from Scratch
 
-### Bước 1: Xác định phạm vi và dependency
+### Step 1: Identify Scope and Dependencies
 
-Liệt kê Region dự kiến, yêu cầu vị trí dữ liệu, loại workload (ECS, ACK, RDS, OSS, serverless), luồng Internet, mạng doanh nghiệp và mạng dùng chung. Phân biệt dịch vụ đặt trực tiếp trong VPC với dịch vụ truy cập qua endpoint; không giả định mọi dịch vụ cloud đều cần một vSwitch.
+List the target Region, data residency requirements, workload types (ECS, ACK, RDS, OSS, serverless), Internet flows, corporate networks, and shared networks. Distinguish services placed directly inside a VPC from services accessed via endpoints; do not assume every cloud service requires a vSwitch.
 
-### Bước 2: Chọn chiến lược VPC
+### Step 2: Choose a VPC Strategy
 
-Xác định VPC theo môi trường, đơn vị quản trị hoặc ranh giới bảo mật. Với hệ thống Production, cân nhắc VPC trong tài khoản Production riêng để giới hạn tác động từ Dev. Kiểm tra khả năng tích hợp với các VPC hoặc CIDR on-premises đã tồn tại.
+Define VPCs by environment, administrative unit, or security boundary. For Production systems, consider placing the VPC in a dedicated Production account to isolate blast radius from Dev. Check integration compatibility with existing VPCs or on-premises CIDRs.
 
-### Bước 3: Phân bổ không gian CIDR
+### Step 3: Allocate CIDR Space
 
-Chọn CIDR VPC không xung đột; phân dải theo AZ và tầng ứng dụng, dành vùng dự phòng. Với mỗi subnet, tính số IP cần cho tải bình thường, scale-out, failover, pod/ENI và tài nguyên dịch vụ, rồi chọn prefix theo quy tắc của Alibaba Cloud.
+Select a non-conflicting VPC CIDR; allocate ranges by AZ and application tier while reserving headroom. For each subnet, calculate the IPs needed for normal load, scale-out, failover, pods/ENIs, and service resources, then choose prefixes according to Alibaba Cloud rules.
 
-### Bước 4: Chọn AZ và xây dựng bảng placement
+### Step 4: Select AZs and Build a Placement Table
 
-Chọn ít nhất hai AZ nếu mục tiêu HA yêu cầu và dịch vụ hỗ trợ. Lập bảng `Workload → AZ → vSwitch → CIDR → Owner`. Xác nhận instance type, RDS edition, ACK và load balancer hỗ trợ các AZ dự kiến; tính đến trường hợp AZ không đủ capacity khi scale.
+Choose at least two AZs if HA goals require it and services support it. Create a `Workload → AZ → vSwitch → CIDR → Owner` table. Verify that instance types, RDS editions, ACK, and load balancers support the planned AZs; account for insufficient AZ capacity when scaling.
 
-### Bước 5: Thiết kế kết nối và ranh giới bảo mật
+### Step 5: Design Connectivity and Security Boundaries
 
-Vẽ rõ inbound, east-west (nội VPC), outbound và kết nối hybrid/inter-VPC. Chọn route table, NAT, load balancer, CEN/peering, VPN và endpoint theo luồng thực tế. Quy định Security Group và Network ACL nếu dùng; chỉ mở cổng cần thiết.
+Clearly map inbound, east-west (intra-VPC), outbound, and hybrid/inter-VPC connectivity. Select route tables, NAT, load balancers, CEN/peering, VPN, and endpoints based on actual flows. Define Security Groups and Network ACLs if used; open only required ports.
 
-### Bước 6: Triển khai bằng IaC và kiểm thử
+### Step 6: Deploy via IaC and Test
 
-Tạo VPC/vSwitch trước, sau đó thiết lập route, quyền truy cập, các tài nguyên ứng dụng và cơ sở dữ liệu. Chạy kiểm tra connectivity từ đúng nguồn tới đúng đích. Đánh giá failover bằng cách ngừng một backend ở lab và quan sát health check, đường truyền, database và logging.
+Create VPCs/vSwitches first, then configure routes, access permissions, application resources, and databases. Run connectivity tests from the exact sources to the exact destinations. Evaluate failover by stopping one backend in the lab and observing health checks, traffic paths, the database, and logging.
 
-### Bước 7: Giám sát và quản lý thay đổi
+### Step 7: Monitor and Manage Changes
 
-Theo dõi IP còn trống, mức tăng ENI/pod, sự kiện mạng, route thay đổi, lỗi kết nối và chi phí outbound/cross-AZ. Quản lý đổi CIDR, thêm AZ và mở rộng vSwitch qua change request và plan được review. Lưu sơ đồ cập nhật cùng danh sách owner và tài khoản.
+Monitor available IPs, ENI/pod growth, network events, route changes, connection failures, and outbound/cross-AZ costs. Manage CIDR changes, AZ additions, and vSwitch expansions via change requests and reviewed plans. Maintain updated diagrams along with owners and account lists.
 
-## 11. Kiểm tra kết nối và xử lý sự cố
+## 11. Connectivity Testing and Troubleshooting
 
-Khi một máy ở `app-a` không kết nối được đến database ở `data-b`, kiểm tra theo lớp để tránh sửa sai chỗ:
+When a machine in `app-a` cannot connect to the database in `data-b`, inspect layer by layer to avoid fixing the wrong thing:
 
-| Triệu chứng | Điều cần kiểm tra | Cách xác nhận |
+| Symptom | What to Check | How to Verify |
 | --- | --- | --- |
-| Không thể tạo ECS trong subnet | AZ không hỗ trợ loại ECS, quota, địa chỉ IP vSwitch đã cạn | Xem lỗi cấp phát, danh sách IP/ENI và AZ/instance type |
-| VPC tạo được nhưng vSwitch bị từ chối | CIDR nằm ngoài VPC, chồng lấn hoặc prefix không hợp lệ | Đối chiếu bảng CIDR và các subnet đã tạo |
-| ECS cùng VPC không trao đổi được | Sai IP đích, Security Group, Network ACL, OS firewall, route | Test đúng port từ đúng nguồn, đối chiếu network path |
-| App không kết nối RDS | Whitelist/security controls của RDS, endpoint, port, route, DNS | Test từ một ECS trong subnet ứng dụng với credential hợp lệ |
-| Private ECS không truy cập Internet | Chưa cấu hình NAT/SNAT, route outbound, DNS hoặc SG | Test phân giải DNS và đường đi tới endpoint được phép |
-| Internet không truy cập ứng dụng | Chưa có public endpoint, listener/health check sai, SG chặn | Kiểm tra DNS, EIP hoặc LB, health check và backend |
-| Hai VPC không giao tiếp | Thiếu peering/CEN, route hai chiều, chồng CIDR hoặc chặn quyền | So sánh CIDR, kết nối, route table và policy hai đầu |
-| ACK không tăng được số pod | Thiếu IP trong vSwitch/ENI hoặc quota của node/network | Xem trạng thái pod/node, địa chỉ vSwitch và giới hạn CNI |
-| Hệ thống vẫn ngừng khi AZ A lỗi | Backend, database, gateway hoặc dependency vẫn tập trung ở AZ A | Truy vết toàn bộ luồng, diễn tập AZ failure và health check |
+| Cannot create ECS in subnet | AZ does not support the ECS type, quota, vSwitch IP exhaustion | Check provisioning error, IP/ENI list, and AZ/instance type |
+| VPC created, but vSwitch rejected | CIDR outside VPC, overlapping, or invalid prefix | Cross-check CIDR table and existing subnets |
+| ECS in same VPC cannot communicate | Wrong destination IP, Security Group, Network ACL, OS firewall, route | Test exact port from exact source; trace network path |
+| App cannot connect to RDS | RDS whitelist/security controls, endpoint, port, route, DNS | Test from an ECS in the app subnet with valid credentials |
+| Private ECS has no Internet access | NAT/SNAT not configured, outbound route, DNS, or SG | Test DNS resolution and path to an allowed endpoint |
+| Internet cannot reach application | Missing public endpoint, wrong listener/health check, SG blocking | Check DNS, EIP or LB, health check, and backend |
+| Two VPCs cannot communicate | Missing peering/CEN, bidirectional routes, overlapping CIDRs, or policy block | Compare CIDRs, connections, route tables, and policies on both ends |
+| ACK cannot scale pods | Out of IPs in vSwitch/ENI or node/network quota | Check pod/node status, vSwitch addresses, and CNI limits |
+| System still goes down when AZ A fails | Backends, database, gateway, or dependencies still concentrated in AZ A | Trace entire flow; run AZ failure drill and verify health checks |
 
-**Quy trình chẩn đoán khuyến nghị:**
+**Recommended troubleshooting workflow:**
 
-1. Ghi rõ **nguồn** (account, VPC, vSwitch, AZ, IP), **đích** (IP/endpoint, port, Region) và thời điểm.
-2. Xác nhận DNS và địa chỉ đích; phân biệt kết nối đến endpoint riêng với endpoint Internet.
-3. Xác nhận route cho cả chiều đi và về, kể cả next hop NAT/CEN/VPN nếu có.
-4. Kiểm tra Security Group, Network ACL và quyền dịch vụ của phía đích.
-5. Kiểm tra tiến trình ứng dụng, OS firewall, listener và trạng thái resource.
-6. Dùng log, metric và khả năng chẩn đoán mạng được hỗ trợ trong môi trường để kết luận nguyên nhân, sau đó kiểm thử lại đúng luồng bị lỗi.
+1. Record the exact **source** (account, VPC, vSwitch, AZ, IP), **destination** (IP/endpoint, port, Region), and timestamp.
+2. Verify DNS and the destination address; distinguish connections to private endpoints from Internet endpoints.
+3. Verify routes for both forward and return paths, including NAT/CEN/VPN next hops if present.
+4. Check Security Groups, Network ACLs, and destination service permissions.
+5. Check the application process, OS firewall, listeners, and resource status.
+6. Use logs, metrics, and supported network diagnostics in the environment to determine root cause, then re-test the exact failing flow.
 
-Đừng suy luận `ping` thất bại đồng nghĩa TCP/443 không hoạt động: ICMP có thể bị chặn trong khi ứng dụng vẫn kết nối tốt. Ngược lại, việc mở route nội VPC chưa chứng minh cổng dịch vụ có thể truy cập.
+Do not assume a failed `ping` means TCP/443 is broken: ICMP may be blocked while the application still connects fine. Conversely, having an open intra-VPC route does not prove the service port is reachable.
 
-## 12. Bài thực hành: thiết kế mạng cho hệ thống Orders hai AZ
+## 12. Hands-On Lab: Designing the Network for a Two-AZ Orders System
 
-**Bối cảnh:** Công ty vận hành API Orders trên ECS hoặc ACK, lưu dữ liệu ở RDS, cần tiếp nhận HTTPS, truy cập outbound có kiểm soát và chịu được sự cố một AZ. Region dự kiến có ít nhất hai AZ hỗ trợ các tài nguyên được chọn; cấp cho nhóm một tài khoản lab riêng.
+**Context:** A company runs the Orders API on ECS or ACK, stores data in RDS, needs to receive HTTPS, requires controlled outbound access, and must tolerate a single-AZ failure. The target Region has at least two AZs supporting the chosen resources; the team is provided a dedicated lab account.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Chọn VPC `10.42.0.0/16`, lập bảng sáu vSwitch như mục 4 với tên, CIDR, AZ, vai trò và dung lượng IP dự kiến. Chứng minh không có hai CIDR chồng nhau.
-2. Vẽ luồng `Client → Internet-facing endpoint/LB → ECS/ACK → RDS`; ghi rõ subnet nào đặt từng thành phần, nơi dùng IP riêng và nơi cấp public endpoint.
-3. Tạo VPC và vSwitch bằng Terraform hoặc console trong lab. Xác minh tất cả vSwitch thuộc cùng VPC, nhưng có hai Zone ID khác nhau.
-4. Đề xuất Security Group: Internet chỉ được đi tới entry point qua HTTPS; backend ứng dụng chỉ nhận lưu lượng cần thiết; cơ sở dữ liệu chỉ nhận cổng DB từ nguồn đã duyệt. Bổ sung Network ACL nếu có mục tiêu riêng.
-5. Thiết kế đường outbound cho ECS private và đường đi từ VPC Orders đến một VPC Shared Services, nêu dịch vụ kết nối và kiểm tra không trùng CIDR.
-6. Lập kế hoạch mở rộng từ 20 lên 120 instance/pod, gồm rolling update, ENI, IP dự phòng và việc phân bố tải khi mất một AZ.
-7. Xây dựng ít nhất bốn phép thử: kết nối được phép, kết nối phải bị chặn, scale thử và failover một backend/AZ trong lab. Ghi phương pháp đo và tiêu chí đạt/trượt.
+1. Choose VPC `10.42.0.0/16` and build a table of six vSwitches as in Section 4 with name, CIDR, AZ, role, and planned IP capacity. Prove that no two CIDRs overlap.
+2. Draw the flow `Client → Internet-facing endpoint/LB → ECS/ACK → RDS`; specify which subnet hosts each component, where private IPs are used, and where public endpoints are provisioned.
+3. Create the VPC and vSwitches via Terraform or the console in the lab. Verify that all vSwitches belong to the same VPC, yet have two different Zone IDs.
+4. Propose Security Groups: the Internet can only reach the entry point over HTTPS; the application backend accepts only necessary traffic; the database accepts DB port traffic only from approved sources. Add Network ACLs if there is a specific objective.
+5. Design the outbound path for private ECS instances and the path from the Orders VPC to a Shared Services VPC, stating the interconnect service and verifying non-overlapping CIDRs.
+6. Create a scaling plan from 20 to 120 instances/pods, including rolling updates, ENIs, reserve IPs, and load distribution when one AZ is lost.
+7. Build at least four tests: allowed connection, blocked connection, scale test, and failover of one backend/AZ in the lab. Document measurement methods and pass/fail criteria.
 
-**Mẫu bảng nghiệm thu:**
+**Sample acceptance table:**
 
-| Test | Điều kiện thực hiện | Tiêu chí đạt |
+| Test | Execution Condition | Pass Criteria |
 | --- | --- | --- |
-| T01 — placement | Xem thông tin VPC/vSwitch và địa chỉ ECS | Đúng VPC, hai AZ, sáu CIDR không chồng |
-| T02 — truy cập hợp lệ | Gọi HTTPS đến endpoint công khai đã cấu hình | Backend phản hồi; đường đi tới app đúng thiết kế |
-| T03 — truy cập bị chặn | Thử truy cập RDS trực tiếp từ nguồn không được phép | Kết nối bị chặn theo policy dự kiến |
-| T04 — outbound | ECS private gọi endpoint cho phép qua NAT | Thành công; ECS không cần public IP riêng |
-| T05 — failover | Cho một backend trong AZ A ngừng nhận lưu lượng | LB chuyển sang backend khỏe mạnh ở AZ B trong ngưỡng mục tiêu đã đặt |
-| T06 — mở rộng | Tạo thêm workload trong subnet lab | Không hết IP trước mục tiêu đã tính; cảnh báo/quota được theo dõi |
+| T01 — placement | Inspect VPC/vSwitch details and ECS addresses | Correct VPC, two AZs, six non-overlapping CIDRs |
+| T02 — valid access | Send HTTPS request to configured public endpoint | Backend responds; path to app matches design |
+| T03 — blocked access | Attempt direct RDS access from an unauthorized source | Connection blocked per intended policy |
+| T04 — outbound | Private ECS calls an allowed endpoint via NAT | Succeeds; ECS does not need its own public IP |
+| T05 — failover | Stop one backend in AZ A from receiving traffic | LB shifts to healthy backend in AZ B within target threshold |
+| T06 — scaling | Provision additional workloads in lab subnet | Does not run out of IPs before target; alerts/quotas monitored |
 
-**Đầu ra mong đợi:** sơ đồ mạng, bảng CIDR/AZ, Terraform hoặc cấu hình console, ma trận luồng mạng và biên bản kiểm thử. Không cần chạy dịch vụ có phí kéo dài nếu mục tiêu học tập chỉ yêu cầu thiết kế; khi dùng lab thật, xóa tài nguyên sau nghiệm thu theo quy định để kiểm soát chi phí.
+**Expected deliverables:** network diagram, CIDR/AZ table, Terraform or console configuration, network flow matrix, and test report. Do not leave paid services running unnecessarily if the learning objective only requires design; when using a real lab, delete resources after verification per policy to control costs.
 
-## 13. Những điểm cần ghi nhớ
+## 13. Key Takeaways
 
-- **VPC thuộc một Region; vSwitch thuộc một AZ của VPC.** Muốn phân bố ứng dụng qua nhiều AZ phải tạo và sử dụng vSwitch phù hợp ở từng AZ.
-- **CIDR vSwitch phải không chồng lấn và nằm trong dải hợp lệ của VPC.** Hãy dự báo IP cho ENI, pod, scale-out và dịch vụ quản lý trước khi cố định kích thước subnet.
-- **Tách subnet không tự tách bảo mật.** Route table quyết định đường đi, còn Security Group, Network ACL và các cơ chế dịch vụ kiểm soát truy cập.
-- **Public/private là ý định kết nối, không phải thuộc tính tự động theo tên vSwitch.** Đường vào Internet và đường ra Internet cần các thành phần cũng như cấu hình riêng.
-- **Nhiều AZ chỉ là nền tảng cho HA.** Ứng dụng, dữ liệu, load balancer, gateway và dependency phải có phương án chịu lỗi và được kiểm thử.
-- **Thiết kế mạng phải đi cùng quản trị tài khoản, RAM, giám sát và chi phí**, vì hạ tầng Alibaba Cloud có thể trải từ ECS, OSS, RDS đến container và serverless.
+- **A VPC belongs to one Region; a vSwitch belongs to one AZ in that VPC.** To distribute an application across multiple AZs, you must create and use appropriate vSwitches in each AZ.
+- **vSwitch CIDRs must not overlap and must lie within the VPC's valid range.** Forecast IPs for ENIs, pods, scale-out, and managed services before locking subnet sizes.
+- **Splitting subnets does not automatically isolate security.** Route tables determine paths, while Security Groups, Network ACLs, and service mechanisms control access.
+- **Public/private represents connectivity intent, not an automatic property of a vSwitch name.** Internet inbound and Internet outbound require separate components and configurations.
+- **Multiple AZs are only the foundation for HA.** Applications, data, load balancers, gateways, and dependencies must each have fault-tolerance plans and be tested.
+- **Network design must go hand in hand with account governance, RAM, monitoring, and cost management**, because Alibaba Cloud infrastructure can span from ECS, OSS, and RDS to containers and serverless.
 
-Khi áp dụng thực tế, xác nhận thông số theo tài liệu hiện hành của Alibaba Cloud về **Virtual Private Cloud (VPC)**, **vSwitch**, **Route Table**, **Security Group**, **Network ACL**, **NAT Gateway**, **CEN**, và trang yêu cầu mạng/AZ của từng dịch vụ ECS, ACK, RDS và Load Balancer. Các Region, Zone ID, quota, chính sách giá và năng lực sản phẩm có thể khác nhau.
+When applying in practice, verify specifications against current Alibaba Cloud documentation for **Virtual Private Cloud (VPC)**, **vSwitch**, **Route Table**, **Security Group**, **Network ACL**, **NAT Gateway**, **CEN**, and the network/AZ requirement pages for ECS, ACK, RDS, and Load Balancer. Regions, Zone IDs, quotas, pricing policies, and product capabilities may vary.

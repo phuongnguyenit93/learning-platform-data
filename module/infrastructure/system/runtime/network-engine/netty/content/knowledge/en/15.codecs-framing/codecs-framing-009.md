@@ -1,175 +1,175 @@
-# LengthFieldPrepender và đối xứng chiều mã hóa
+# LengthFieldPrepender and Encoding-Side Symmetry
 
-## 1. Vì sao encoder và decoder phải thống nhất cùng một công thức?
+## 1. Why Must Encoder and Decoder Agree on the Exact Same Formula?
 
-Một TCP server nhận request **PING** và trả **PONG**. Ở tầng ứng dụng, business handler chỉ muốn làm việc với chuỗi `PING` và `PONG`. Trên mạng, mỗi message cần có ranh giới để bên nhận biết chính xác payload kết thúc ở đâu. Một giao thức đơn giản dùng **4 byte length prefix big-endian**, theo sau là payload:
+A TCP server receives a **PING** request and returns **PONG**. At the application layer, the business handler only wants to deal with the strings `PING` and `PONG`. On the wire, each message needs a boundary so the receiver knows exactly where the payload ends. A simple protocol uses a **4-byte big-endian length prefix**, followed by the payload:
 
 ~~~text
 Payload: PING
 
 Frame:
-+--------------------------+----------------------+
-| 4 byte length (big-endian)| payload              |
-+--------------------------+----------------------+
++---------------------------+----------------------+
+| 4-byte length (big-endian)| payload              |
++---------------------------+----------------------+
 | 00 00 00 04               | 50 49 4E 47          |
-+--------------------------+----------------------+
++---------------------------+----------------------+
   length = 4                  P  I  N  G
 ~~~
 
-Khi gửi, **LengthFieldPrepender** thêm trường độ dài vào trước payload. Khi nhận, **LengthFieldBasedFrameDecoder** đọc trường độ dài, chờ đủ byte và tách đúng frame. Hai thành phần này là hai nửa của cùng một định dạng giao thức. Nếu encoder tính độ dài theo một quy ước nhưng decoder diễn giải theo quy ước khác, frame sẽ bị cắt sai, decoder chờ vô hạn hoặc báo frame quá lớn.
+When sending, **LengthFieldPrepender** prepends the length field before the payload. When receiving, **LengthFieldBasedFrameDecoder** reads the length field, waits for sufficient bytes, and extracts the exact frame. These two components are two halves of the same protocol format. If the encoder computes length by one convention while the decoder interprets it by another, frames will be sliced wrongly, the decoder will wait forever, or it will reject frames as oversized.
 
-Đây là bài **“LengthFieldPrepender và đối xứng chiều mã hóa”**, thuộc chương **Codec và định khung** của module **RUNTIME_NETWORK_ENGINE_NETTY**. Module hướng tới xây dựng client/server bất đồng bộ với **EventLoop, Channel, ChannelPipeline, handler, codec, TCP/UDP**, đồng thời quản lý **ByteBuf, reference counting, backpressure, TLS**, kiểm thử **EmbeddedChannel** và tránh chặn EventLoop.
+This lesson covers **"LengthFieldPrepender and Encoding-Side Symmetry"**, part of the **Codecs and Framing** chapter of the **RUNTIME_NETWORK_ENGINE_NETTY** module. The module focuses on building asynchronous clients/servers with **EventLoop, Channel, ChannelPipeline, handlers, codecs, TCP/UDP**, while managing **ByteBuf, reference counting, backpressure, TLS**, testing with **EmbeddedChannel**, and avoiding blocking the EventLoop.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của **LengthFieldPrepender** trên outbound path và **LengthFieldBasedFrameDecoder** trên inbound path.
-2. Đối chiếu chính xác **lengthFieldLength, lengthIncludesLengthFieldLength, lengthAdjustment, lengthFieldOffset, initialBytesToStrip**.
-3. Tính được giá trị length field và **maxFrameLength** cho giao thức có header/payload khác nhau.
-4. Sắp xếp handler đúng thứ tự để outbound message đi qua **StringEncoder → LengthFieldPrepender**.
-5. Hiểu vì sao một frame logic có thể được biểu diễn bằng hai ByteBuf outbound trong EmbeddedChannel.
-6. Kiểm thử round trip, byte order, frame chia/gộp, length sai, payload rỗng và ownership bằng **JUnit 5 + EmbeddedChannel**.
-7. Nhận diện giới hạn của writeFuture, TCP byte stream, TLS, UDP và backpressure trong hệ thống thực tế.
+1. Explain the role of **LengthFieldPrepender** on the outbound path and **LengthFieldBasedFrameDecoder** on the inbound path.
+2. Accurately match **lengthFieldLength, lengthIncludesLengthFieldLength, lengthAdjustment, lengthFieldOffset, and initialBytesToStrip**.
+3. Calculate length field values and **maxFrameLength** for protocols with different headers/payloads.
+4. Order handlers properly so outbound messages pass through **StringEncoder → LengthFieldPrepender**.
+5. Understand why one logical frame may appear as two outbound ByteBufs in EmbeddedChannel.
+6. Test round-trips, byte order, split/coalesced frames, invalid lengths, empty payloads, and ownership using **JUnit 5 + EmbeddedChannel**.
+7. Recognize limitations of writeFuture, TCP byte streams, TLS, UDP, and backpressure in real systems.
 
-## 2. LengthFieldPrepender làm gì?
+## 2. What Does LengthFieldPrepender Do?
 
-**LengthFieldPrepender** là outbound encoder có nhiệm vụ **tạo trường độ dài và đặt nó trước message ByteBuf**. Nó không tự biết cấu trúc business của payload; nó chỉ áp dụng quy tắc framing được cấu hình.
+**LengthFieldPrepender** is an outbound encoder responsible for **creating a length field and placing it in front of a message ByteBuf**. It knows nothing about the payload's business structure; it simply applies the configured framing rule.
 
 ~~~java
 pipeline.addLast("framePrepender", new LengthFieldPrepender(4));
 ~~~
 
-Với payload có **4 byte** là PING, encoder tạo header 4 byte biểu diễn số **4** rồi chuyển header và payload vào outbound pipeline:
+For a **4-byte** payload PING, the encoder creates a 4-byte header representing **4** and forwards both header and payload into the outbound pipeline:
 
 ~~~text
-Input của LengthFieldPrepender:
+Input to LengthFieldPrepender:
   ByteBuf payload = [50 49 4E 47]  readableBytes = 4
 
-Output logic:
+Logical output:
   header  = [00 00 00 04]
   payload = [50 49 4E 47]
 
-Frame trên TCP:
+Frame on TCP:
   [00 00 00 04 50 49 4E 47]
 ~~~
 
-**LengthFieldPrepender không phải decoder** và không xử lý dữ liệu inbound. Nó chạy khi ứng dụng ghi một ByteBuf qua outbound pipeline.
+**LengthFieldPrepender is not a decoder** and does not process inbound data. It executes when the application writes a ByteBuf through the outbound pipeline.
 
-### Nó đếm byte nào?
+### Which Bytes Does It Count?
 
-LengthFieldPrepender tính độ dài dựa trên **readable bytes** của ByteBuf, tức vùng từ **readerIndex đến writerIndex**:
+LengthFieldPrepender computes length from the ByteBuf's **readable bytes**, i.e., the range from **readerIndex to writerIndex**:
 
 \[
 \text{payloadLength} = \text{writerIndex} - \text{readerIndex}.
 \]
 
-Nó không lấy **capacity()** làm độ dài, vì capacity có thể lớn hơn dữ liệu hợp lệ. Nếu ByteBuf có `readerIndex=5`, `writerIndex=13`, length được tính là **8 byte**, không phải 13.
+It does not use **capacity()** as length, since capacity can exceed valid data. If a ByteBuf has `readerIndex=5` and `writerIndex=13`, the computed length is **8 bytes**, not 13.
 
-### Nó có tự encode String không?
+### Does It Encode Strings Automatically?
 
-Không. **LengthFieldPrepender nhận ByteBuf**. Nếu business gọi:
+No. **LengthFieldPrepender accepts ByteBuf**. If business logic calls:
 
 ~~~java
 ctx.writeAndFlush("PONG");
 ~~~
 
-thì outbound pipeline phải có **StringEncoder** để chuyển String thành ByteBuf trước khi LengthFieldPrepender nhận message. Nếu không có encoder thích hợp, Netty có thể báo `UnsupportedMessageTypeException` hoặc lỗi tương ứng ở outbound pipeline.
+the outbound pipeline must include a **StringEncoder** to convert the String into a ByteBuf before LengthFieldPrepender sees the message. Without a suitable encoder, Netty can throw `UnsupportedMessageTypeException` or an outbound pipeline error.
 
-## 3. Các tham số của LengthFieldPrepender
+## 3. Parameters of LengthFieldPrepender
 
-Các constructor phổ biến trong Netty 4.1 cho phép điều khiển:
+Common constructors in Netty 4.1 control:
 
-| Constructor/thuộc tính | Ý nghĩa |
+| Constructor / Property | Meaning |
 | --- | --- |
-| `LengthFieldPrepender(int lengthFieldLength)` | Tạo length field với byte order mặc định; giá trị đếm payload |
-| `LengthFieldPrepender(int lengthFieldLength, boolean lengthIncludesLengthFieldLength)` | Chọn có tính chính trường length vào giá trị được ghi hay không |
-| `LengthFieldPrepender(int lengthFieldLength, int lengthAdjustment, boolean lengthIncludesLengthFieldLength)` | Thêm một lượng điều chỉnh vào độ dài trước khi ghi |
-| `LengthFieldPrepender(ByteOrder byteOrder, int lengthFieldLength)` | Chọn byte order tường minh |
-| Constructor có `ByteOrder`, `lengthFieldLength`, `lengthAdjustment`, `lengthIncludesLengthFieldLength` | Chọn đầy đủ quy tắc byte order và length |
+| `LengthFieldPrepender(int lengthFieldLength)` | Writes length field in default byte order; value counts payload |
+| `LengthFieldPrepender(int lengthFieldLength, boolean lengthIncludesLengthFieldLength)` | Chooses whether the written value includes the length field itself |
+| `LengthFieldPrepender(int lengthFieldLength, int lengthAdjustment, boolean lengthIncludesLengthFieldLength)` | Adds an adjustment to the length before writing |
+| `LengthFieldPrepender(ByteOrder byteOrder, int lengthFieldLength)` | Specifies byte order explicitly |
+| Constructor with `ByteOrder`, `lengthFieldLength`, `lengthAdjustment`, `lengthIncludesLengthFieldLength` | Configures all byte order and length rules |
 
 ### 3.1. lengthFieldLength
 
-Đây là số byte dùng để biểu diễn chiều dài. Những độ rộng thường dùng:
+The number of bytes representing the length. Common widths:
 
-| Độ rộng | Miền unsigned có thể biểu diễn | Ví dụ |
+| Width | Representable Unsigned Range | Example |
 | ---: | ---: | --- |
-| 1 byte | 0 đến 255 | Datagram/message rất nhỏ |
-| 2 byte | 0 đến 65.535 | Protocol có payload tối đa 64 KiB |
-| 3 byte | 0 đến 16.777.215 | Format nhị phân dùng medium integer |
-| 4 byte | 0 đến 4.294.967.295 theo biểu diễn unsigned | Length prefix phổ biến |
-| 8 byte | Miền 64-bit | Protocol cần length field rộng |
+| 1 byte | 0 to 255 | Tiny datagrams/messages |
+| 2 bytes | 0 to 65,535 | Protocols with max 64 KiB payload |
+| 3 bytes | 0 to 16,777,215 | Binary formats using 24-bit medium integers |
+| 4 bytes | 0 to 4,294,967,295 unsigned representation | Most common length prefix |
+| 8 bytes | 64-bit range | Protocols needing wide length fields |
 
-Miền trên mô tả **bit pattern unsigned**; giới hạn thực tế còn phụ thuộc API Java, kích thước ByteBuf tối đa, constructor decoder và giới hạn tài nguyên ứng dụng. Với length 4 byte, không nên nhận payload nhiều gigabyte chỉ vì trường có 32 bit. Đặt **MAX_PAYLOAD** nhỏ hơn nhiều theo nhu cầu dịch vụ.
+These ranges describe **unsigned bit patterns**; practical limits also depend on Java APIs, max ByteBuf size, decoder constructors, and application resource limits. Even with a 4-byte length, you should not accept multi-gigabyte payloads merely because the field is 32 bits wide. Set a much smaller **MAX_PAYLOAD** per service requirements.
 
-**LengthFieldPrepender kiểm tra giá trị có vừa độ rộng trường đã chọn hay không** và có thể ném lỗi nếu độ dài vượt miền cho phép. Ứng dụng vẫn phải validate payload trước khi encode để tạo lỗi nghiệp vụ rõ ràng và tránh cấp phát không cần thiết.
+**LengthFieldPrepender checks whether the value fits the chosen field width** and throws if it exceeds representable bounds. Applications should still validate payloads prior to encoding to surface clear business errors and avoid wasted allocations.
 
 ### 3.2. lengthIncludesLengthFieldLength
 
-Tham số boolean quyết định **giá trị length được ghi có tính số byte của chính trường length hay không**.
+This boolean decides **whether the written length value includes the byte size of the length field itself**.
 
-Với payload PING dài 4 byte:
+For a 4-byte payload PING:
 
-| Cấu hình | Giá trị length được ghi | Frame tổng |
+| Configuration | Written Length Value | Total Frame |
 | --- | ---: | ---: |
-| `new LengthFieldPrepender(4)` | 4 (payload-only) | 4 + 4 = 8 byte |
-| `new LengthFieldPrepender(4, true)` | 8 (length field + payload) | 4 + 4 = 8 byte |
+| `new LengthFieldPrepender(4)` | 4 (payload-only) | 4 + 4 = 8 bytes |
+| `new LengthFieldPrepender(4, true)` | 8 (length field + payload) | 4 + 4 = 8 bytes |
 
-Hai frame có cùng số byte trên wire, nhưng **giá trị trong header khác nhau**. Decoder phải được cấu hình đúng quy ước đó.
+Both frames occupy the exact same bytes on the wire, yet **the value inside the header differs**. The decoder must be configured to match that convention.
 
 ### 3.3. lengthAdjustment
 
-**lengthAdjustment** là lượng được cộng vào độ dài payload trước khi ghi length field. Nó hữu ích khi protocol quy định length bao gồm hoặc loại trừ một số byte bổ sung.
+**lengthAdjustment** is added to the payload length before writing the length field. It helps when the protocol specifies that length includes or excludes extra bytes.
 
-Với constructor ba tham số:
+With the three-argument constructor:
 
 ~~~java
 new LengthFieldPrepender(4, 0, false);
 ~~~
 
-giá trị length là `payloadReadableBytes + 0`, không bao gồm trường length.
+the length value is `payloadReadableBytes + 0`, excluding the length field.
 
 ~~~java
 new LengthFieldPrepender(4, 0, true);
 ~~~
 
-giá trị length là `payloadReadableBytes + 4`, có tính trường length 4 byte.
+the length value is `payloadReadableBytes + 4`, including the 4-byte length field.
 
-Nếu `lengthAdjustment=2`, encoder cộng thêm 2 vào giá trị length ngoài payload và quy tắc include-length-field đã chọn. Không dùng adjustment để “sửa đại” một decoder đang cấu hình sai; hãy viết công thức frame trên giấy trước.
+If `lengthAdjustment=2`, the encoder adds 2 to the length value on top of the payload and the chosen include-length-field setting. Do not use adjustment as a "blind hack" for a misconfigured decoder; write out the frame formula on paper first.
 
 ### 3.4. ByteOrder
 
-Byte order phải giống nhau ở client và server:
+Byte order must match on client and server:
 
 ~~~java
 new LengthFieldPrepender(ByteOrder.BIG_ENDIAN, 4);
 ~~~
 
-hoặc:
+or:
 
 ~~~java
 new LengthFieldPrepender(ByteOrder.LITTLE_ENDIAN, 4);
 ~~~
 
-Trong protocol network, **big-endian** thường được chọn. Nếu client ghi little-endian nhưng server đọc big-endian, header `04 00 00 00` có thể bị hiểu thành length rất lớn. Chọn một byte order trong protocol specification và kiểm tra cả hai phía.
+In network protocols, **big-endian** is commonly chosen. If a client writes little-endian while the server reads big-endian, header `04 00 00 00` can be interpreted as a huge length. Choose one byte order in the protocol specification and test both sides.
 
-## 4. Decoder đối xứng: LengthFieldBasedFrameDecoder
+## 4. Symmetric Decoder: LengthFieldBasedFrameDecoder
 
-**LengthFieldBasedFrameDecoder** đọc trường length từ ByteBuf inbound, xác định tổng chiều dài frame, chờ đủ dữ liệu và phát frame hoàn chỉnh. Những tham số quan trọng:
+**LengthFieldBasedFrameDecoder** reads the length field from inbound ByteBufs, determines total frame length, waits for sufficient data, and emits complete frames. Key parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| **maxFrameLength** | Tổng số byte tối đa của frame, bao gồm header và payload |
-| **lengthFieldOffset** | Offset từ đầu frame đến trường length |
-| **lengthFieldLength** | Độ rộng của length field theo byte |
-| **lengthAdjustment** | Điều chỉnh giá trị length để tính được toàn bộ frame |
-| **initialBytesToStrip** | Số byte đầu frame bỏ khỏi output |
-| **failFast** | Chọn thời điểm báo lỗi khi frame quá dài ở constructor overload tương ứng |
-| **ByteOrder** | Cách diễn giải trường length |
+| **maxFrameLength** | Total max bytes of a frame, including header and payload |
+| **lengthFieldOffset** | Offset from start of frame to length field |
+| **lengthFieldLength** | Width of the length field in bytes |
+| **lengthAdjustment** | Adjustment applied to length value to compute total frame size |
+| **initialBytesToStrip** | Leading bytes stripped from output |
+| **failFast** | Selects when to raise error on oversized frames in matching overloads |
+| **ByteOrder** | How the length field is interpreted |
 
-### Công thức cần thuộc
+### Formula to Know by Heart
 
-Netty tính chiều dài frame theo ý tưởng:
+Netty calculates frame length conceptually as:
 
 \[
 \text{frameLength}
@@ -178,27 +178,27 @@ Netty tính chiều dài frame theo ý tưởng:
 + \text{lengthAdjustment}
 \]
 
-Trong đó:
+Where:
 
 \[
 \text{lengthFieldEndOffset}
 = \text{lengthFieldOffset} + \text{lengthFieldLength}.
 \]
 
-Sau khi frame đủ, decoder có thể loại bỏ `initialBytesToStrip` byte đầu trước khi phát output.
+Once the frame is complete, the decoder can strip `initialBytesToStrip` leading bytes before emitting output.
 
-**lengthFieldValue** là số đọc được từ header theo byte order và độ rộng trường. **lengthFieldEndOffset** là vị trí ngay sau trường length tính từ đầu frame. **lengthAdjustment** làm cho tổng chiều dài tính được khớp với frame thực tế.
+**lengthFieldValue** is the number read from the header per byte order and field width. **lengthFieldEndOffset** is the position immediately after the length field relative to frame start. **lengthAdjustment** aligns the computed sum with the actual frame size.
 
-### Ví dụ payload-only
+### Payload-Only Example
 
 Protocol:
 
 ~~~text
 00 00 00 04 | 50 49 4E 47
-length=4      payload=4 byte
+length=4      payload=4 bytes
 ~~~
 
-Cấu hình:
+Configuration:
 
 ~~~java
 new LengthFieldBasedFrameDecoder(
@@ -210,7 +210,7 @@ new LengthFieldBasedFrameDecoder(
 );
 ~~~
 
-Tính toán:
+Calculation:
 
 ~~~text
 lengthFieldValue       = 4
@@ -218,22 +218,22 @@ lengthFieldEndOffset   = 0 + 4 = 4
 lengthAdjustment       = 0
 frameLength            = 4 + 4 + 0 = 8
 initialBytesToStrip    = 4
-output                 = 4 byte payload PING
+output                 = 4-byte payload PING
 ~~~
 
-Đây là cặp cấu hình đối xứng với:
+This pairs symmetrically with:
 
 ~~~java
 new LengthFieldPrepender(4);
 ~~~
 
-### Ví dụ length bao gồm chính header
+### Header-Inclusive Length Example
 
-Vẫn là frame tổng 8 byte, nhưng header ghi **8**:
+Still an 8-byte total frame, yet the header carries **8**:
 
 ~~~text
 00 00 00 08 | 50 49 4E 47
-length=8      payload=4 byte
+length=8      payload=4 bytes
 ~~~
 
 Encoder:
@@ -249,12 +249,12 @@ new LengthFieldBasedFrameDecoder(
     1028,
     0,
     4,
-    -4, // Trừ 4 byte length field vì length đã tính header.
+    -4, // Subtract 4 length-field bytes since length already includes header.
     4
 );
 ~~~
 
-Tính toán:
+Calculation:
 
 ~~~text
 lengthFieldValue       = 8
@@ -265,21 +265,21 @@ initialBytesToStrip    = 4
 output                 = PING
 ~~~
 
-**Lý do cần -4:** length field đã chứa 4 byte header trong con số 8; công thức decoder vốn cộng `lengthFieldEndOffset=4` để bù phần header trước payload. Trừ lại 4 để không tính header hai lần.
+**Why -4 is needed:** the length field already counts the 4 header bytes inside the value 8; the decoder's formula adds `lengthFieldEndOffset=4` to account for the header before the payload. Subtracting 4 avoids double-counting the header.
 
-## 5. Bảng đối xứng encoder/decoder
+## 5. Encoder/Decoder Symmetry Table
 
-| Quy ước protocol | LengthFieldPrepender | LengthFieldBasedFrameDecoder |
+| Protocol Convention | LengthFieldPrepender | LengthFieldBasedFrameDecoder |
 | --- | --- | --- |
-| Length chỉ đếm payload | `new LengthFieldPrepender(4)` | `max=4+MAX`, `offset=0`, `field=4`, `adjustment=0`, `strip=4` |
-| Length đếm header + payload | `new LengthFieldPrepender(4, true)` | `max=4+MAX`, `offset=0`, `field=4`, `adjustment=-4`, `strip=4` |
-| Little-endian, payload-only | `new LengthFieldPrepender(ByteOrder.LITTLE_ENDIAN, 4)` | Overload decoder có `ByteOrder.LITTLE_ENDIAN`, `adjustment=0` |
-| Length field sau 2 byte magic, đếm payload-only | Cần encoder tạo thêm magic prefix; Prepender ghi length trước payload | `offset=2`, `field=4`, `adjustment=0`, `strip=6` |
-| Length field sau magic, length tính cả 4 byte field | Encoder phải phát đúng magic + length + payload và ghi length theo spec | `offset=2`, `field=4`, `adjustment=-4`, `strip=6` |
+| Length counts payload only | `new LengthFieldPrepender(4)` | `max=4+MAX`, `offset=0`, `field=4`, `adjustment=0`, `strip=4` |
+| Length counts header + payload | `new LengthFieldPrepender(4, true)` | `max=4+MAX`, `offset=0`, `field=4`, `adjustment=-4`, `strip=4` |
+| Little-endian, payload-only | `new LengthFieldPrepender(ByteOrder.LITTLE_ENDIAN, 4)` | Decoder overload with `ByteOrder.LITTLE_ENDIAN`, `adjustment=0` |
+| Length field after 2-byte magic, payload-only | Needs extra encoder to write magic prefix; Prepender writes length before payload | `offset=2`, `field=4`, `adjustment=0`, `strip=6` |
+| Length field after magic, includes 4-byte field | Encoder must emit magic + length + payload with spec length | `offset=2`, `field=4`, `adjustment=-4`, `strip=6` |
 
-**Đối xứng không có nghĩa tham số encoder và decoder giống hệt nhau.** Encoder tính giá trị length cần ghi; decoder suy ra tổng frame từ giá trị đó và vị trí trường. Hai phía phải cho ra **cùng một frameLength thực tế**.
+**Symmetry does not mean encoder and decoder take identical parameters.** The encoder computes the length value to write; the decoder derives total frame size from that value and field position. Both sides must yield the **exact same physical frameLength**.
 
-### Trường hợp length field nằm sau magic
+### Case Where Length Field Follows Magic
 
 Frame:
 
@@ -288,33 +288,33 @@ CA FE | 00 00 00 04 | 50 49 4E 47
 magic    length=4     P  I  N  G
 ~~~
 
-Length field bắt đầu ở offset 2, dài 4 byte. Nếu length chỉ tính payload:
+The length field begins at offset 2 and is 4 bytes long. If length counts only payload:
 
 \[
 \text{frameLength} = 4 + (2+4) + 0 = 10.
 \]
 
-`initialBytesToStrip=6` loại magic và length khỏi output, để downstream chỉ nhận PING. **LengthFieldPrepender chỉ prepends trường length**, không tự tạo magic `CA FE`; ứng dụng cần custom encoder/handler cho phần prefix bổ sung, và thứ tự outbound phải đảm bảo magic được thêm ở ngoài length field.
+`initialBytesToStrip=6` drops magic and length from output, leaving downstream with only PING. **LengthFieldPrepender only prepends the length field**, not magic `CA FE`; the application needs a custom encoder/handler for extra prefixes, with outbound order ensuring magic sits outside the length field.
 
-### Đừng suy luận adjustment bằng cảm giác
+### Never Guess Adjustment by Intuition
 
-Với mỗi protocol, hãy lập bảng:
+For each protocol, write a table:
 
-| Byte trong frame | Offset | Có được length field đếm không? |
+| Bytes in Frame | Offset | Counted by Length Field? |
 | --- | ---: | --- |
-| Magic (nếu có) | 0..1 | Theo đặc tả |
-| Length field | 2..5 hoặc vị trí khác | Theo `lengthIncludesLengthFieldLength` |
-| Type/flags | Sau length | Theo đặc tả |
-| Payload | Phần dữ liệu | Thường có |
-| Checksum/trailer | Cuối frame | Theo đặc tả |
+| Magic (if any) | 0..1 | Per spec |
+| Length field | 2..5 or other position | Per `lengthIncludesLengthFieldLength` |
+| Type/flags | After length | Per spec |
+| Payload | Data portion | Usually yes |
+| Checksum/trailer | End of frame | Per spec |
 
-Sau đó tính `frameLength` từ byte đầu đến byte cuối và so với công thức decoder. Encoder phải ghi đúng con số protocol quy định. Nếu trường length đếm thêm flags hoặc checksum, `lengthAdjustment` của decoder và `lengthAdjustment` của prepender phải phản ánh chính xác phần đó.
+Then compute `frameLength` from first byte to last byte and match against the decoder formula. The encoder must write the exact number specified by the protocol. If the length field also counts flags or checksums, both the decoder's `lengthAdjustment` and the prepender's `lengthAdjustment` must accurately reflect that.
 
-## 6. Sắp xếp ChannelPipeline đúng cho hai chiều
+## 6. Correct Bidirectional ChannelPipeline Ordering
 
-Một lỗi phổ biến là đặt StringEncoder và LengthFieldPrepender sai thứ tự. Pipeline có thứ tự danh sách **Head → Tail**, nhưng outbound event tìm handler theo chiều **từ Tail ngược về Head**.
+A common mistake is ordering StringEncoder and LengthFieldPrepender backward. A pipeline list runs **Head → Tail**, yet outbound events look up handlers **backward from Tail toward Head**.
 
-Với server trao đổi String:
+For a server exchanging Strings:
 
 ~~~java
 pipeline.addLast("frameDecoder",
@@ -328,85 +328,85 @@ pipeline.addLast("stringEncoder",
 pipeline.addLast("business", new PingHandler());
 ~~~
 
-### Inbound path
+### Inbound Path
 
 ~~~text
 HEAD
-  -> frameDecoder       ByteBuf raw -> ByteBuf payload
-  -> framePrepender     bỏ qua (outbound-only)
-  -> stringDecoder      ByteBuf payload -> String
-  -> stringEncoder      bỏ qua (outbound-only)
-  -> business           nhận String
+  -> frameDecoder       raw ByteBuf -> payload ByteBuf
+  -> framePrepender     skipped (outbound-only)
+  -> stringDecoder      payload ByteBuf -> String
+  -> stringEncoder      skipped (outbound-only)
+  -> business           receives String
   -> TAIL
 ~~~
 
-### Outbound path khi business gọi ctx.writeAndFlush(String)
+### Outbound Path When Business Calls ctx.writeAndFlush(String)
 
 ~~~text
 business
-  -> stringEncoder      String -> ByteBuf UTF-8
-  -> stringDecoder      bỏ qua (inbound-only)
-  -> framePrepender     ByteBuf payload -> length header + payload
-  -> frameDecoder       bỏ qua (inbound-only)
+  -> stringEncoder      String -> UTF-8 ByteBuf
+  -> stringDecoder      skipped (inbound-only)
+  -> framePrepender     payload ByteBuf -> length header + payload
+  -> frameDecoder       skipped (inbound-only)
   -> HEAD               transport
 ~~~
 
-**StringEncoder phải đứng sau LengthFieldPrepender trong thứ tự danh sách** (gần business hơn), để khi đi ngược outbound, StringEncoder chạy trước và tạo ByteBuf; sau đó LengthFieldPrepender mới thêm header.
+**StringEncoder must sit after LengthFieldPrepender in the pipeline list** (closer to business), so on the reverse outbound pass StringEncoder runs first to produce a ByteBuf, and then LengthFieldPrepender prepends the header.
 
-Nếu đảo hai handler:
+If the two handlers are swapped:
 
 ~~~text
 HEAD -> stringEncoder -> framePrepender -> ... -> business
 ~~~
 
-Outbound từ business sẽ đi `framePrepender` trước khi StringEncoder chạy. Prepender nhận String thay vì ByteBuf và không thể đóng khung đúng. Hãy kiểm tra **kiểu message tại mỗi ranh giới handler**, không chỉ nhìn tên handler.
+Outbound from business reaches `framePrepender` before StringEncoder runs. The prepender receives a String instead of a ByteBuf and cannot frame it. Check the **message type at every handler boundary**, not just handler names.
 
-### ctx.write và channel.write
+### ctx.write vs. channel.write
 
-- `ctx.writeAndFlush(msg)` bắt đầu outbound từ context hiện tại, đi về Head; các outbound handler **đứng trước context đó** được gọi.
-- `channel.writeAndFlush(msg)` bắt đầu từ Tail, đi ngược về Head; có thể đi qua outbound handler đứng sau business.
-- `ctx.fireChannelRead(msg)` chuyển inbound về phía Tail, không phải thao tác outbound.
+- `ctx.writeAndFlush(msg)` starts outbound traversal from the current context toward Head; outbound handlers **before that context** are invoked.
+- `channel.writeAndFlush(msg)` starts from Tail toward Head; it can pass through outbound handlers placed after business as well.
+- `ctx.fireChannelRead(msg)` forwards inbound toward Tail, not an outbound operation.
 
-Trong ví dụ, gọi từ business context bằng `ctx.writeAndFlush("PONG")` sẽ đi qua StringEncoder và LengthFieldPrepender do cả hai đứng trước business.
+In the example, calling `ctx.writeAndFlush("PONG")` from the business context passes through StringEncoder and LengthFieldPrepender since both precede business.
 
-## 7. LengthFieldPrepender phát ra bao nhiêu ByteBuf?
+## 7. How Many ByteBufs Does LengthFieldPrepender Emit?
 
-Một frame ở tầng giao thức là **một message logic**. Tuy nhiên, **LengthFieldPrepender trong Netty 4.1 là MessageToMessageEncoder** và có thể đưa **header ByteBuf** cùng **payload ByteBuf** thành hai output riêng của outbound pipeline.
+A protocol-layer frame is **one logical message**. However, **LengthFieldPrepender in Netty 4.1 is a MessageToMessageEncoder** and can emit the **header ByteBuf** and **payload ByteBuf** as two separate outbound pipeline outputs.
 
 ~~~text
-Application gọi:
+Application calls:
   ctx.writeAndFlush("PONG")
 
 StringEncoder:
-  String "PONG" -> ByteBuf payload (4 byte)
+  String "PONG" -> payload ByteBuf (4 bytes)
 
 LengthFieldPrepender:
-  ByteBuf header  (4 byte: 00 00 00 04)
-  ByteBuf payload (4 byte: PONG)
+  header ByteBuf  (4 bytes: 00 00 00 04)
+  payload ByteBuf (4 bytes: PONG)
 
 EmbeddedChannel.readOutbound():
-  Lần 1 -> header
-  Lần 2 -> payload
+  1st call -> header
+  2nd call -> payload
 ~~~
 
-Khi transport TCP ghi dữ liệu, hai buffer này vẫn tạo ra **một chuỗi byte liên tục theo thứ tự**. TCP có thể gộp/chia dữ liệu tùy cách vận hành; peer không được dựa vào ranh giới write.
+When the TCP transport writes the data, these two buffers still form **one ordered contiguous byte stream**. TCP may coalesce or split data arbitrarily; peers must never rely on write boundaries.
 
-### Test không được đếm nhầm frame
+### Tests Must Not Miscount Frames
 
-Nếu một response có header và payload tách riêng, test gọi `readOutbound()` hai lần không có nghĩa server trả **hai response**. Test phải ghép chúng theo protocol hoặc kiểm tra riêng:
+If a response arrives with separate header and payload, calling `readOutbound()` twice in a test does not mean the server sent **two responses**. Tests should merge them per protocol or check each explicitly:
 
-1. Header có length bằng payload bytes.
-2. Payload có đúng nội dung.
-3. Không còn ByteBuf outbound dư.
-4. Release cả hai buffer sau khi assert.
+1. Header length equals payload bytes.
+2. Payload holds expected contents.
+3. No leftover outbound ByteBufs remain.
+4. Release both buffers after assertions.
 
-### Ownership của payload
+### Payload Ownership
 
-LengthFieldPrepender quản lý input theo hợp đồng của encoder và phát output hợp lệ cho outbound pipeline. Caller không nên tự release payload ngay sau `writeAndFlush`. Test trở thành owner của các ByteBuf lấy ra từ `readOutbound()` và phải release chúng.
+LengthFieldPrepender manages input per the encoder contract and emits valid outputs down the outbound pipeline. Callers must not manually release payload right after `writeAndFlush`. Tests take ownership of ByteBufs retrieved from `readOutbound()` and must release them.
 
-## 8. Ví dụ Netty TCP server
+## 8. Netty TCP Server Example
 
-Ví dụ dùng **Netty 4.1.x**, giao thức **4 byte big-endian length chỉ đếm payload**, payload là UTF-8. Request `PING` trả `PONG`; `ECHO hello` trả `hello`.
+This example uses **Netty 4.1.x**, a **4-byte big-endian payload-only length** protocol, and UTF-8 payloads. Request `PING` replies `PONG`; `ECHO hello` replies `hello`.
 
 **LengthPrefixServer.java**
 
@@ -495,7 +495,7 @@ public final class LengthPrefixServer {
 
             Channel listening = server.bind(
                 new InetSocketAddress("127.0.0.1", 9000))
-                .sync() // Main thread được phép chờ bind.
+                .sync() // Main thread is allowed to wait on bind.
                 .channel();
             System.out.println("Listening at 127.0.0.1:9000");
             listening.closeFuture().sync();
@@ -507,9 +507,9 @@ public final class LengthPrefixServer {
 }
 ~~~
 
-**Tại sao handler không tự tạo length header?** Vì trách nhiệm đó thuộc `LengthFieldPrepender`. Business chỉ trả String; StringEncoder biến nó thành ByteBuf và prepender áp dụng framing. Tách trách nhiệm giúp thay đổi payload serialization mà không viết lại framing.
+**Why doesn't the handler build the length header itself?** Because that responsibility belongs to `LengthFieldPrepender`. Business returns only a String; StringEncoder converts it into a ByteBuf, and the prepender applies framing. Separating concerns lets you swap payload serialization without rewriting framing.
 
-### Client Java Socket tương ứng
+### Matching Java Socket Client
 
 **LengthPrefixClient.java**
 
@@ -561,23 +561,23 @@ public final class LengthPrefixClient {
 }
 ~~~
 
-`DataOutputStream.writeInt` và `DataInputStream.readInt` sử dụng big-endian, khớp cấu hình Netty trong ví dụ. `readFully` bảo đảm client chờ đủ payload theo length thay vì giả định một lần read trả đủ frame.
+`DataOutputStream.writeInt` and `DataInputStream.readInt` use big-endian, matching Netty's configuration in the example. `readFully` guarantees the client waits for the full payload per length rather than assuming one read returns an entire frame.
 
-## 9. Kiểm thử đối xứng encoder/decoder bằng EmbeddedChannel
+## 9. Testing Encoder/Decoder Symmetry With EmbeddedChannel
 
-**EmbeddedChannel** chạy pipeline trong bộ nhớ, phù hợp để kiểm tra:
+**EmbeddedChannel** runs the pipeline in memory, well-suited for verifying:
 
-- Encoder ghi đúng length field.
-- Decoder tái tạo đúng payload.
-- Header và payload có đúng byte order.
-- Dữ liệu chia nhỏ được cumulate.
-- Một input chứa nhiều frame phát nhiều message.
-- Frame vượt giới hạn bị từ chối.
-- Test giải phóng ByteBuf nhận từ outbound.
+- The encoder writes the right length field.
+- The decoder reconstructs the exact payload.
+- Header and payload use the right byte order.
+- Split data is cumulated.
+- One input with multiple frames emits multiple messages.
+- Oversized frames are rejected.
+- Tests release ByteBufs retrieved from outbound.
 
-Nó không mô phỏng kernel TCP, packet loss, TLS handshake thật hay throughput production.
+It does not simulate kernel TCP, packet loss, real TLS handshakes, or production throughput.
 
-### 9.1. Test LengthFieldPrepender: header và payload
+### 9.1. Testing LengthFieldPrepender: Header and Payload
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -616,9 +616,9 @@ class LengthFieldPrependerTest {
 }
 ~~~
 
-Danh sách handler là `LengthFieldPrepender` rồi `StringEncoder`; outbound đi ngược nên **StringEncoder chạy trước**. Test đọc hai ByteBuf outbound vì prepender phát header và payload như hai thành phần.
+Handler list order is `LengthFieldPrepender` then `StringEncoder`; outbound runs backward so **StringEncoder runs first**. The test reads two outbound ByteBufs because the prepender emits header and payload as two components.
 
-### 9.2. Test decoder đối xứng payload-only
+### 9.2. Testing the Symmetric Payload-Only Decoder
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -656,7 +656,7 @@ class LengthFieldDecoderTest {
     void decoderRejectsFrameAboveConfiguredMaximum() {
         EmbeddedChannel channel = new EmbeddedChannel(
             new LengthFieldBasedFrameDecoder(
-                8, 0, 4, 0, 4)); // Tối đa 4 header + 4 payload.
+                8, 0, 4, 0, 4)); // Max 4 header + 4 payload.
         ByteBuf headerOnly = Unpooled.buffer(4, 4).writeInt(5);
         try {
             assertThrows(TooLongFrameException.class,
@@ -668,9 +668,9 @@ class LengthFieldDecoderTest {
 }
 ~~~
 
-Test xác nhận header bị strip và StringDecoder nhận đúng payload. ByteBuf input được chuyển ownership cho pipeline; test không release thêm input sau `writeInbound`.
+The test confirms the header is stripped and StringDecoder receives the exact payload. Ownership of the input ByteBuf transfers to the pipeline; the test must not release the input again after `writeInbound`.
 
-### 9.3. Round trip qua pipeline hoàn chỉnh
+### 9.3. Round-Trip Through Complete Pipeline
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -744,41 +744,41 @@ class LengthPrefixPipelineTest {
 }
 ~~~
 
-Test thứ nhất chứng minh **header bị chia qua nhiều lần inbound** không làm server phản hồi sớm. Test thứ hai chứng minh **một lần inbound có thể chứa nhiều frame** và business được gọi nhiều lần. Mỗi response logic có header và payload, nên helper đọc hai ByteBuf rồi release cả hai.
+The first test proves **a header split across multiple inbound writes** does not make the server reply early. The second test proves **a single inbound call can hold multiple frames** and invoke business logic multiple times. Each logical response has a header and payload, so the helper reads both ByteBufs and releases both.
 
-## 10. Các biến thể cấu hình thường gặp
+## 10. Common Configuration Variations
 
-### 10.1. Length field tính cả header
+### 10.1. Length Field Includes Header
 
 ~~~java
 EmbeddedChannel encoder = new EmbeddedChannel(
     new LengthFieldPrepender(4, true));
 ~~~
 
-Với payload 4 byte, header value phải là **8**. Decoder tương ứng dùng:
+For a 4-byte payload, the header value must be **8**. The matching decoder uses:
 
 ~~~java
 new LengthFieldBasedFrameDecoder(
     1028, 0, 4, -4, 4);
 ~~~
 
-Không ghép encoder payload-only với decoder include-header hoặc ngược lại.
+Never pair a payload-only encoder with a header-inclusive decoder or vice versa.
 
-### 10.2. Little-endian
+### 10.2. Little-Endian
 
 ~~~java
 LengthFieldPrepender prepender =
     new LengthFieldPrepender(ByteOrder.LITTLE_ENDIAN, 4);
 ~~~
 
-Decoder phải dùng constructor nhận cùng **ByteOrder.LITTLE_ENDIAN**. Với payload dài 4:
+The decoder must use the constructor taking the same **ByteOrder.LITTLE_ENDIAN**. For a 4-byte payload:
 
 ~~~text
 Big-endian:    00 00 00 04
 Little-endian: 04 00 00 00
 ~~~
 
-### 10.3. Độ rộng hai byte
+### 10.3. Two-Byte Width
 
 ~~~java
 new LengthFieldPrepender(2);
@@ -786,107 +786,107 @@ new LengthFieldBasedFrameDecoder(
     2 + MAX_PAYLOAD, 0, 2, 0, 2);
 ~~~
 
-Với length 2 byte, **MAX_PAYLOAD không thể vượt 65.535** theo miền unsigned của trường. Đặt giới hạn ứng dụng thấp hơn nếu dịch vụ cần.
+With a 2-byte length, **MAX_PAYLOAD cannot exceed 65,535** per the field's unsigned range. Enforce a lower application limit if needed by the service.
 
-### 10.4. Length bao gồm một phần bổ sung
+### 10.4. Length Includes an Extra Portion
 
-Giả sử payload ByteBuf đã chứa **1 byte message type + body**, và protocol quy định length field đếm toàn bộ phần đó. Vì type đã nằm trong payload ByteBuf, `LengthFieldPrepender(4)` mặc định đã đếm cả type và body. Không cần thêm adjustment.
+Suppose the payload ByteBuf already contains a **1-byte message type + body**, and the protocol specifies the length field counts all of that. Since the type is already inside the payload ByteBuf, `LengthFieldPrepender(4)` counts both type and body by default. No adjustment is needed.
 
-Nếu protocol quy định trường length **không đếm một trailer 2 byte** nhưng trailer nằm trong frame, encoder phải điều chỉnh length theo định nghĩa đó và decoder phải cộng lại hai byte để tính frame tổng. Việc dùng `lengthAdjustment` cần dựa trên vị trí thực của trailer, không chỉ nhìn kích thước payload business.
+If the protocol specifies the length field **excludes a 2-byte trailer** that sits inside the frame, the encoder must adjust length per that definition and the decoder must add back two bytes to compute total frame size. Using `lengthAdjustment` must reflect the trailer's actual position, not just the business payload size.
 
-### 10.5. Length field không ở đầu frame
+### 10.5. Length Field Not at Start of Frame
 
-Ví dụ có magic 2 byte trước trường length:
+For instance, a 2-byte magic precedes the length field:
 
 ~~~text
 CA FE | 00 00 00 04 | P I N G
 ~~~
 
-`LengthFieldPrepender` không tự thêm magic. Có thể dùng custom outbound encoder hoặc handler để thêm magic cùng length/payload. Decoder đặt:
+`LengthFieldPrepender` does not add magic automatically. You can use a custom outbound encoder or handler to add magic alongside length/payload. The decoder sets:
 
 ~~~java
 new LengthFieldBasedFrameDecoder(
     MAX_FRAME,
-    2, // length field bắt đầu sau 2 byte magic
+    2, // length field starts after 2-byte magic
     4,
     0,
-    6  // strip magic + length nếu output chỉ cần payload
+    6  // strip magic + length if output needs only payload
 );
 ~~~
 
-Nếu trường length đếm **header length field + payload** nhưng không đếm magic, adjustment decoder là **-4**:
+If the length field counts **length field header + payload** excluding magic, the decoder's adjustment is **-4**:
 
 ~~~java
 new LengthFieldBasedFrameDecoder(
     MAX_FRAME, 2, 4, -4, 6);
 ~~~
 
-Tính frame length: lengthValue (4+payload) + endOffset (6) - 4 = 2+4+payload, đúng tổng magic + length + payload.
+Frame length calculation: lengthValue (4+payload) + endOffset (6) - 4 = 2+4+payload, matching total magic + length + payload.
 
-## 11. Bảo vệ length field và tài nguyên
+## 11. Protecting Length Fields and Resources
 
-Length field đến từ mạng là **dữ liệu không đáng tin cậy**. Không cấp phát buffer theo một giá trị do client gửi trước khi validate.
+Network-supplied length fields are **untrusted data**. Never allocate buffers using a client-supplied value before validation.
 
-### Các điều kiện cần kiểm tra
+### Conditions to Check
 
-- Length không âm theo protocol.
-- Length không vượt **MAX_PAYLOAD**.
-- Tổng frame tính theo header + payload + trailer không vượt **MAX_FRAME**.
-- Phép cộng length và offset không overflow.
-- Kích thước sau giải nén hoặc sau decode object cũng có giới hạn riêng.
-- Có timeout/idle policy cho client gửi header rồi giữ kết nối không gửi phần còn lại.
+- Length is non-negative per protocol.
+- Length does not exceed **MAX_PAYLOAD**.
+- Total frame computed from header + payload + trailer does not exceed **MAX_FRAME**.
+- Summing length and offset does not overflow.
+- Size after decompression or object decoding also has its own bounds.
+- Timeouts/idle policies handle clients that send headers and stall without sending the rest.
 
-**LengthFieldBasedFrameDecoder** có giới hạn `maxFrameLength`; frame quá dài sẽ bị từ chối theo policy của decoder. Với custom decoder, phải tự validate length trước khi cộng/cấp phát.
+**LengthFieldBasedFrameDecoder** enforces `maxFrameLength`; oversized frames are rejected per decoder policy. In custom decoders, validate length manually before adding or allocating.
 
-### Empty payload
+### Empty Payloads
 
-Nếu protocol cho phép length=0, LengthFieldPrepender có thể tạo header với giá trị 0. Decoder có thể phát một frame rỗng sau khi strip header. Business handler cần định nghĩa empty message có hợp lệ không.
+If the protocol allows length=0, LengthFieldPrepender can write a header with value 0. The decoder may emit an empty frame after stripping the header. Business handlers must define whether empty messages are valid.
 
-Nếu protocol không cho phép payload rỗng, hãy từ chối ở tầng semantic/business hoặc custom decoder có kiểm tra rõ. Không giả định frame decoder mặc định sẽ hiểu mọi quy tắc nghiệp vụ.
+If the protocol forbids empty payloads, reject them at the semantic/business layer or in a custom decoder with explicit checks. Never assume the default frame decoder knows every business rule.
 
-### Length field quá nhỏ
+### Length Field Too Small
 
-Nếu dùng 1 byte length field, payload 256 byte không thể biểu diễn. LengthFieldPrepender có thể ném lỗi khi giá trị vượt khả năng trường. Ứng dụng nên kiểm tra sớm và trả lỗi phù hợp thay vì để lỗi bất ngờ xảy ra trong outbound pipeline.
+With a 1-byte length field, a 256-byte payload cannot be represented. LengthFieldPrepender throws an error when a value exceeds field capacity. Applications should validate early and return clean errors instead of letting unexpected exceptions happen in the outbound pipeline.
 
-### Không để decoder chờ vô hạn
+### Never Let the Decoder Wait Indefinitely
 
-Một client có thể gửi header hợp lệ báo 1024 byte rồi gửi 1 byte mỗi phút. Decoder giữ cumulation cho đến khi đủ frame hoặc Channel đóng. Cần **read/idle timeout**, giới hạn số connection và chính sách slowloris; chỉ giới hạn maxFrameLength chưa giải quyết được thời gian giữ kết nối.
+A client can send a valid header declaring 1024 bytes and then send 1 byte per minute. The decoder holds cumulation until the frame completes or the Channel closes. You need **read/idle timeouts**, connection caps, and slowloris policies; capping maxFrameLength alone does not limit connection hold duration.
 
-## 12. ByteBuf ownership khi dùng LengthFieldPrepender
+## 12. ByteBuf Ownership When Using LengthFieldPrepender
 
-LengthFieldPrepender là encoder, vì vậy cần hiểu quyền sở hữu input/output:
+LengthFieldPrepender is an encoder, so input/output ownership must be clear:
 
-1. Caller gọi write với ByteBuf payload.
-2. Encoder nhận payload theo hợp đồng của `MessageToMessageEncoder`.
-3. Encoder tạo header ByteBuf và phát output header/payload cho outbound pipeline.
-4. Framework quản lý việc release input của encoder theo contract; output được chuyển tiếp.
-5. Transport xử lý các buffer outbound; caller không release cùng ownership sau khi đã chuyển.
+1. Caller calls write with a payload ByteBuf.
+2. Encoder receives payload per the `MessageToMessageEncoder` contract.
+3. Encoder creates the header ByteBuf and emits header/payload outputs to the outbound pipeline.
+4. Framework manages releasing the encoder's input per contract; outputs are forwarded.
+5. Transport handles outbound buffers; caller must not release the same ownership once transferred.
 
-**Đừng tự release payload ngay sau `ctx.writeAndFlush(payload)`**, và cũng đừng release ByteBuf outbound trong listener của writeFuture. Nếu test lấy header/payload qua `readOutbound()`, test sở hữu chúng và phải release.
+**Do not manually release payload right after `ctx.writeAndFlush(payload)`**, and do not release outbound ByteBufs inside a writeFuture listener. If a test retrieves header/payload via `readOutbound()`, the test owns them and must release them.
 
-### Ví dụ lỗi double release
+### Double Release Bug Example
 
 ~~~java
 ByteBuf payload = ctx.alloc().buffer();
 payload.writeBytes(bytes);
 ctx.writeAndFlush(payload).addListener(done -> {
-    payload.release(); // SAI: outbound pipeline đã nhận ownership.
+    payload.release(); // WRONG: outbound pipeline already took ownership.
 });
 ~~~
 
-### Trường hợp encode thất bại trước khi chuyển output
+### When Encoding Fails Before Output Transfer
 
-Nếu ứng dụng tự viết encoder tạo buffer mới, nó phải release buffer mới khi lỗi xảy ra trước khi output được thêm/chuyển ownership. Với LengthFieldPrepender chuẩn, ưu tiên để codec quản lý theo contract của Netty; không chèn cleanup thủ công ở caller dựa trên phỏng đoán nội bộ.
+If an application writes a custom encoder allocating a new buffer, it must release that new buffer if an error happens before output is added/transferred. With standard LengthFieldPrepender, let the codec manage it per Netty's contract; do not insert manual cleanup in callers based on internal assumptions.
 
-### Reference count khác write completion
+### Reference Count vs. Write Completion
 
-`refCnt()` cho biết reference ownership của ByteBuf; `ChannelFuture` cho biết kết quả thao tác write. Không dùng một cái thay cho cái kia. **WriteFuture success** cũng không chứng minh peer đã đọc hoặc xử lý payload; nếu cần xác nhận nghiệp vụ, protocol phải có response/ACK riêng với request ID.
+`refCnt()` indicates ByteBuf reference ownership; `ChannelFuture` indicates the result of a write operation. Do not conflate them. **A successful WriteFuture** also does not prove the peer read or processed the payload; if business confirmation is needed, the protocol needs a dedicated response/ACK with a request ID.
 
-## 13. TLS, UDP và thứ tự codec
+## 13. TLS, UDP, and Codec Ordering
 
-### TLS: mã hóa ở ngoài framing ứng dụng
+### TLS: Encrypt Outside Application Framing
 
-Với TLS trên TCP, pipeline điển hình:
+With TLS over TCP, a typical pipeline is:
 
 ~~~text
 Inbound:
@@ -904,101 +904,101 @@ Outbound:
     -> Socket ciphertext
 ~~~
 
-`SslHandler` phải nằm sao cho inbound plaintext được giải mã trước khi frame decoder đọc length field; chiều outbound thì frame được tạo trước khi TLS mã hóa. Nếu đặt framing decoder trước TLS, nó sẽ đọc ciphertext như header length và dễ báo frame không hợp lệ.
+`SslHandler` must sit so inbound plaintext is decrypted before the frame decoder reads the length field; outbound frames are constructed before TLS encrypts them. Placing the framing decoder ahead of TLS causes it to read ciphertext as a length header and fail with invalid-frame errors.
 
-**TCP connect success không đồng nghĩa TLS handshake success**. Theo dõi handshakeFuture và xử lý certificate/timeout riêng. LengthFieldPrepender vẫn chỉ đóng khung plaintext của ứng dụng; TLS record framing là tầng khác.
+**TCP connect success does not mean TLS handshake success.** Monitor handshakeFuture and handle certificates/timeouts separately. LengthFieldPrepender still only frames application plaintext; TLS record framing is a separate layer.
 
-### UDP: mỗi datagram đã có ranh giới
+### UDP: Each Datagram Already Has a Boundary
 
-UDP server thường dùng `NioDatagramChannel` và nhận `DatagramPacket`. Ranh giới một datagram đã do transport cung cấp, nên không cần LengthFieldBasedFrameDecoder chỉ để tách datagram A khỏi datagram B. Tuy nhiên, nếu **payload trong một datagram** có cấu trúc length-prefixed hoặc nhiều record, ứng dụng vẫn cần codec để parse nội dung đó.
+A UDP server typically uses `NioDatagramChannel` and receives `DatagramPacket`. Datagram boundaries are already provided by the transport, so LengthFieldBasedFrameDecoder is not needed just to separate datagram A from datagram B. However, if the **payload inside a single datagram** has a length-prefixed structure or multiple records, the application still needs codecs to parse that content.
 
-Datagram có thể mất, trùng hoặc đảo thứ tự. UDP writeFuture success chỉ cho biết thao tác ghi cục bộ hoàn tất theo transport; không chứng minh peer đã nhận datagram. Nếu cần reliability, protocol phải thêm sequence/request ID, ACK và retry phù hợp.
+Datagrams can be lost, duplicated, or reordered. A successful UDP writeFuture only indicates local write completion by the transport; it does not prove the peer received the datagram. If reliability is required, the protocol must add sequence/request IDs, ACKs, and retries.
 
 ### Backpressure
 
-Encoder có thể tạo ByteBuf nhanh hơn client đọc. Khi outbound buffer tăng, `Channel.isWritable()`, `WriteBufferWaterMark` và `channelWritabilityChanged(...)` cung cấp tín hiệu để ứng dụng điều tiết. LengthFieldPrepender **không giới hạn tổng số message pending**, vì vậy cần queue bounded, max concurrent requests, timeout và policy cho slow clients.
+Encoders can produce ByteBufs faster than clients read them. As outbound buffers grow, `Channel.isWritable()`, `WriteBufferWaterMark`, and `channelWritabilityChanged(...)` signal the application to throttle. LengthFieldPrepender **does not limit total pending messages**, so bounded queues, max concurrent requests, timeouts, and slow-client policies are required.
 
-Không chặn EventLoop bằng `sync()`, `await()`, sleep hoặc vòng lặp chờ writable. Không release thủ công ByteBuf đang thuộc outbound queue để “giảm memory”; hãy điều tiết nguồn phát và xử lý queue theo ownership.
+Never block the EventLoop with `sync()`, `await()`, sleep, or loops waiting for writability. Never manually release ByteBufs sitting in the outbound queue to "reduce memory"; throttle producers and handle queues per ownership rules.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Decoder hiểu length lớn bất thường | Client/server khác byte order | Thống nhất BIG_ENDIAN/LITTLE_ENDIAN |
-| Frame bị coi dài hơn thực tế đúng bằng header | Length đã bao gồm header nhưng decoder adjustment vẫn 0 | Dùng adjustment âm bằng phần header đã được tính trong length |
-| Decoder strip mất payload | `initialBytesToStrip` quá lớn | Strip đúng số byte header cần bỏ |
-| Business vẫn thấy length header | `initialBytesToStrip` bằng 0 hoặc sai | Cấu hình strip phù hợp |
-| Outbound báo UnsupportedMessageType | Prepender nhận String thay vì ByteBuf | Đặt StringEncoder trước prepender trên outbound path |
-| Đảo thứ tự encoder/prepender | Outbound duyệt ngược nên prepender chạy trước StringEncoder | Pipeline list: Prepender trước, StringEncoder sau |
-| Test đọc hai ByteBuf và tưởng hai response | Prepender phát header và payload riêng | Ghép theo frame logic trong test |
-| Length vượt miền field | Dùng field quá nhỏ hoặc payload không giới hạn | Validate trước encode, chọn field phù hợp |
-| Memory tăng vì header hợp lệ nhưng body chưa tới | Client gửi frame chậm/giữ kết nối | Idle/read timeout, connection limits |
-| Frame decoder lỗi khi input bị chia | Custom decoder consume header quá sớm | Peek bằng getInt(readerIndex), consume khi đủ |
-| Frame bị dính | Không có decoder hoặc max/adjustment sai | Xác minh công thức và đặt frame decoder |
-| Outbound ByteBuf leak | Test/handler quên release hoặc queue giữ buffer | Ownership map và refCnt checks |
-| Double release | Caller release sau khi write đã chuyển ownership | Để outbound pipeline quản lý |
-| WriteFuture success nhưng peer không xử lý | Nhầm local completion với application ACK | Thêm response/ACK và correlation ID |
-| TLS handshake xong nhưng decoder lỗi | Thứ tự SslHandler/framing sai hoặc format không khớp | TLS decrypt trước frame decode |
+| Decoder reads unusually huge length | Client/server byte order mismatch | Align BIG_ENDIAN/LITTLE_ENDIAN |
+| Frame treated as header-bytes longer than reality | Length already included header, yet decoder adjustment remained 0 | Use negative adjustment equal to header bytes counted in length |
+| Decoder strips away payload | `initialBytesToStrip` too large | Strip exact number of header bytes to omit |
+| Business still sees length header | `initialBytesToStrip` is 0 or wrong | Configure appropriate strip count |
+| Outbound throws UnsupportedMessageType | Prepender received String instead of ByteBuf | Put StringEncoder before prepender on outbound path |
+| Swapped encoder/prepender order | Outbound runs backward so prepender ran before StringEncoder | Pipeline list: Prepender first, StringEncoder second |
+| Test reads two ByteBufs and thinks two responses | Prepender emits header and payload separately | Combine per logical frame in test |
+| Length exceeds field range | Field too narrow or payload unbounded | Validate before encoding, choose appropriate width |
+| Memory grows with valid header but missing body | Slow-sending / stalled client | Idle/read timeouts, connection limits |
+| Frame decoder fails on split input | Custom decoder consumed header too early | Peek with getInt(readerIndex), consume when complete |
+| Frames stick together | Missing decoder or wrong max/adjustment | Verify formula and install frame decoder |
+| Outbound ByteBuf leak | Test/handler forgot release or queue holds buffers | Ownership map and refCnt checks |
+| Double release | Caller released after write transferred ownership | Let outbound pipeline manage it |
+| WriteFuture succeeds yet peer didn't process | Confused local completion with application ACK | Add response/ACK and correlation ID |
+| TLS handshake succeeds then decoder fails | Wrong SslHandler/framing order or format mismatch | TLS decrypt before frame decode |
 
-## 15. Quy trình thiết kế một length-prefixed protocol
+## 15. Process for Designing a Length-Prefixed Protocol
 
-Trước khi code, viết một protocol contract có các thông tin:
+Before coding, write a protocol contract specifying:
 
-| Thuộc tính | Ví dụ của bài |
+| Property | Lesson Example |
 | --- | --- |
 | Transport | TCP |
 | Length field offset | 0 |
-| Length field size | 4 byte |
+| Length field size | 4 bytes |
 | Byte order | Big-endian |
 | Length counts | Payload only |
 | Header bytes | 4 |
 | Max payload | 1024 |
 | Max frame | 1028 |
 | Bytes stripped | 4 |
-| Empty payload | Không cho phép ở business layer |
-| Oversized frame | Decoder reject/close theo policy |
-| Charset | UTF-8 strict cho semantic decoder |
-| Response correlation | Bài demo tuần tự; production dùng request ID nếu concurrent |
+| Empty payload | Disallowed at business layer |
+| Oversized frame | Decoder rejects/closes per policy |
+| Charset | Strict UTF-8 for semantic decoder |
+| Response correlation | Sequential in demo; production uses request IDs if concurrent |
 
-Sau đó:
+Next:
 
-1. Chọn **LengthFieldPrepender** phù hợp với quy ước length.
-2. Tính **LengthFieldBasedFrameDecoder** bằng công thức frameLength.
-3. Kiểm tra byte order hai phía.
-4. Sắp xếp inbound/outbound handler theo kiểu message tại từng ranh giới.
-5. Test encode độc lập, decode độc lập và round trip.
-6. Test fragmented/coalesced input, oversized/zero length, malformed payload.
-7. Rà ownership ByteBuf và Future ở mọi nhánh.
-8. Thêm TCP/TLS integration và load test theo workload thực.
+1. Select **LengthFieldPrepender** matching the length convention.
+2. Compute **LengthFieldBasedFrameDecoder** using the frameLength formula.
+3. Verify byte order on both sides.
+4. Order inbound/outbound handlers according to message types at each boundary.
+5. Test encoding alone, decoding alone, and round-trip.
+6. Test fragmented/coalesced input, oversized/zero length, and malformed payloads.
+7. Audit ByteBuf and Future ownership across all branches.
+8. Add TCP/TLS integration and load tests under realistic workloads.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài tập A — Tính length field
+### Exercise A — Compute the Length Field
 
-Payload dài 17 byte, length field 2 byte:
+Payload is 17 bytes, length field is 2 bytes:
 
-1. Nếu length chỉ đếm payload, giá trị header là bao nhiêu?
-2. Nếu length tính cả header 2 byte, giá trị header là bao nhiêu?
-3. Tổng frame có bao nhiêu byte trong cả hai trường hợp?
-4. Cấu hình `lengthAdjustment` decoder tương ứng là gì?
+1. If length counts payload only, what is the header value?
+2. If length counts the 2-byte header as well, what is the header value?
+3. How many total bytes is the frame in both cases?
+4. What is the matching decoder `lengthAdjustment`?
 
-### Bài tập B — Đối xứng một header khác
+### Exercise B — Symmetry for a Different Header
 
-Protocol có magic 2 byte, length 4 byte, payload N byte. Length field **chỉ đếm payload**:
+A protocol has a 2-byte magic, 4-byte length, and N-byte payload. The length field **counts payload only**:
 
 ~~~text
 CA FE | length(4) | payload(N)
 ~~~
 
-Hãy cấu hình `LengthFieldBasedFrameDecoder` với offset và strip chính xác. Thiết kế encoder tạo magic + length + payload; giải thích vì sao LengthFieldPrepender một mình không sinh magic.
+Configure `LengthFieldBasedFrameDecoder` with the exact offset and strip. Design an encoder emitting magic + length + payload; explain why LengthFieldPrepender alone does not emit magic.
 
-### Bài tập C — Thay byte order
+### Exercise C — Switch Byte Order
 
-Đổi protocol sang little-endian. Viết encoder và decoder cùng ByteOrder, tạo frame PING và kiểm tra header byte thực tế bằng EmbeddedChannel. Giải thích biểu diễn `04 00 00 00`.
+Switch the protocol to little-endian. Write encoder and decoder with the same ByteOrder, encode a PING frame, and inspect the actual header bytes with EmbeddedChannel. Explain the representation `04 00 00 00`.
 
-### Bài tập D — Sửa pipeline sai
+### Exercise D — Fix a Broken Pipeline
 
-Pipeline hiện tại:
+Current pipeline:
 
 ~~~java
 pipeline.addLast("stringEncoder", new StringEncoder(UTF_8));
@@ -1006,62 +1006,62 @@ pipeline.addLast("framePrepender", new LengthFieldPrepender(4));
 pipeline.addLast("business", handler);
 ~~~
 
-Business gọi `ctx.writeAndFlush("PONG")`. Hãy dự đoán handler nào chạy trước và vì sao sai kiểu dữ liệu. Sắp xếp lại pipeline để StringEncoder chạy trước LengthFieldPrepender trên outbound path.
+Business calls `ctx.writeAndFlush("PONG")`. Predict which handler runs first and why the data type mismatches. Reorder the pipeline so StringEncoder runs before LengthFieldPrepender on the outbound path.
 
-### Bài tập E — Length includes field
+### Exercise E — Length Includes Field
 
-Viết một test encoder với `new LengthFieldPrepender(4, true)` và decoder có `lengthAdjustment=-4`. Xác minh payload 4 byte tạo header value 8, frame tổng 8 byte và output decoder chỉ còn payload.
+Write a test with encoder `new LengthFieldPrepender(4, true)` and decoder `lengthAdjustment=-4`. Verify a 4-byte payload produces header value 8, an 8-byte total frame, and decoder output containing only the payload.
 
-### Bài tập F — Nhiều frame trong một lần inbound
+### Exercise F — Multiple Frames in One Inbound Call
 
-Gửi hai frame PING và ECHO hello trong cùng một ByteBuf. Xác minh hai logical response. Đếm số ByteBuf outbound và giải thích vì sao bốn buffer không có nghĩa bốn response.
+Send PING and ECHO hello together in a single ByteBuf. Verify two logical responses. Count the outbound ByteBufs and explain why four buffers do not mean four responses.
 
-### Bài tập G — Giới hạn và slow client
+### Exercise G — Limits and Slow Clients
 
-Một client gửi header length=1024 rồi mỗi 10 giây gửi một byte. Thiết kế idle/read timeout và giới hạn số kết nối. Giải thích tại sao maxFrameLength không đủ để ngăn client giữ cumulation lâu.
+A client sends header length=1024 and then 1 byte every 10 seconds. Design idle/read timeouts and connection limits. Explain why maxFrameLength alone is insufficient to stop a client from holding cumulation for a long time.
 
-### Bài tập H — TLS
+### Exercise H — TLS
 
-Vẽ lại pipeline có SslHandler. Chỉ ra chiều inbound giải mã trước framing, chiều outbound framing trước mã hóa, và Future nào theo dõi TCP connect so với TLS handshake.
+Redraw the pipeline with SslHandler. Point out inbound decryption before framing, outbound framing before encryption, and which Future tracks TCP connect vs. TLS handshake.
 
-### Bài tập I — Ownership
+### Exercise I — Ownership
 
-Viết test lấy header và payload qua `readOutbound()`. Sau khi assert, release cả hai. Cố ý release thêm ở listener của writeFuture và giải thích vì sao gây double release.
+Write a test retrieving header and payload via `readOutbound()`. After assertions, release both. Intentionally release again in a writeFuture listener and explain why this causes a double release.
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-Assessment Questions
 
-1. LengthFieldPrepender nhận kiểu message nào?
-2. Nó lấy length từ capacity hay readableBytes?
-3. `lengthIncludesLengthFieldLength` thay đổi giá trị header ra sao?
-4. `lengthAdjustment` có tác dụng gì trong encoder?
-5. `lengthFieldOffset` và `lengthFieldEndOffset` khác nhau thế nào?
-6. Công thức frameLength của LengthFieldBasedFrameDecoder là gì?
-7. Với payload-only 4-byte length field, adjustment decoder là bao nhiêu?
-8. Khi length field đã tính chính nó, adjustment decoder cần thay đổi ra sao?
-9. `initialBytesToStrip` quyết định phần nào của output?
-10. Vì sao maxFrameLength bao gồm cả header?
-11. Tại sao StringEncoder phải đứng sau LengthFieldPrepender trong danh sách pipeline?
-12. Outbound event đi theo chiều nào trong ChannelPipeline?
-13. Vì sao LengthFieldPrepender có thể tạo hai ByteBuf outbound cho một frame logic?
-14. EmbeddedChannel test phải release các buffer lấy từ readOutbound không?
-15. Vì sao TCP không bảo toàn ranh giới các lần write?
-16. Tại sao một length field lớn cần bị từ chối trước khi decoder giữ quá nhiều dữ liệu?
-17. SslHandler nằm ở đâu so với frame decoder?
-18. UDP datagram có cần stream framing để phân tách các datagram không?
-19. WriteFuture success có phải ACK nghiệp vụ không?
-20. Những metric nào cần theo dõi khi client đọc chậm?
+1. What message type does LengthFieldPrepender accept?
+2. Does it compute length from capacity or readableBytes?
+3. How does `lengthIncludesLengthFieldLength` change the header value?
+4. What does `lengthAdjustment` do in the encoder?
+5. How do `lengthFieldOffset` and `lengthFieldEndOffset` differ?
+6. What is the frameLength formula of LengthFieldBasedFrameDecoder?
+7. With a payload-only 4-byte length field, what is the decoder adjustment?
+8. When the length field includes itself, how must the decoder adjustment change?
+9. What part of output does `initialBytesToStrip` control?
+10. Why does maxFrameLength include the header?
+11. Why must StringEncoder sit after LengthFieldPrepender in the pipeline list?
+12. Which direction do outbound events travel in ChannelPipeline?
+13. Why can LengthFieldPrepender produce two outbound ByteBufs for one logical frame?
+14. Must EmbeddedChannel tests release buffers retrieved from readOutbound?
+15. Why does TCP not preserve write-call boundaries?
+16. Why must a huge length field be rejected before the decoder holds too much data?
+17. Where does SslHandler sit relative to the frame decoder?
+18. Do UDP datagrams need stream framing to separate datagrams?
+19. Is a successful WriteFuture an application ACK?
+20. Which metrics should be tracked when clients read slowly?
 
-**Tiêu chí hoàn thành:** Người học cấu hình được **LengthFieldPrepender** và **LengthFieldBasedFrameDecoder** theo cùng một protocol contract, chứng minh được hai chiều encode/decode tạo và đọc cùng frame, đặt đúng thứ tự pipeline, xử lý giới hạn/ownership và kiểm thử được cả fragmented lẫn coalesced TCP input.
+**Completion Criteria:** Learners can configure **LengthFieldPrepender** and **LengthFieldBasedFrameDecoder** under a shared protocol contract, prove both encode and decode paths handle the exact same frames, order pipelines accurately, handle limits and ownership, and test both fragmented and coalesced TCP inputs.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- **Netty 4.1 — LengthFieldPrepender:** https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldPrepender.html — constructor, lengthAdjustment và lengthIncludesLengthFieldLength.
-- **Netty 4.1 — LengthFieldBasedFrameDecoder:** https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html — công thức frameLength, offset, strip và maxFrameLength.
-- **Netty 4.1 — MessageToMessageEncoder:** https://netty.io/4.1/api/io/netty/handler/codec/MessageToMessageEncoder.html — output list và ownership của input.
-- **Netty 4.1 — StringEncoder:** https://netty.io/4.1/api/io/netty/handler/codec/string/StringEncoder.html — chuyển String thành ByteBuf.
-- **Netty 4.1 — ChannelPipeline:** https://netty.io/4.1/api/io/netty/channel/ChannelPipeline.html — thứ tự inbound/outbound handler.
-- **Netty 4.1 — ChannelFuture:** https://netty.io/4.1/api/io/netty/channel/ChannelFuture.html — kết quả thao tác write bất đồng bộ.
-- **Netty 4.1 — ByteBuf:** https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html — readableBytes, readerIndex, writerIndex và reference count.
-- **Netty 4.1 — EmbeddedChannel:** https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html — kiểm thử pipeline trong bộ nhớ.
-- **Netty 4.1 — SslHandler:** https://netty.io/4.1/api/io/netty/handler/ssl/SslHandler.html — TLS handshake và pipeline integration.
-- **Netty Reference-counted objects:** https://netty.io/wiki/reference-counted-objects.html — ownership, retain và release.
+- **Netty 4.1 — LengthFieldPrepender:** https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldPrepender.html — constructors, lengthAdjustment, and lengthIncludesLengthFieldLength.
+- **Netty 4.1 — LengthFieldBasedFrameDecoder:** https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html — frameLength formula, offset, strip, and maxFrameLength.
+- **Netty 4.1 — MessageToMessageEncoder:** https://netty.io/4.1/api/io/netty/handler/codec/MessageToMessageEncoder.html — output list and input ownership.
+- **Netty 4.1 — StringEncoder:** https://netty.io/4.1/api/io/netty/handler/codec/string/StringEncoder.html — converting String to ByteBuf.
+- **Netty 4.1 — ChannelPipeline:** https://netty.io/4.1/api/io/netty/channel/ChannelPipeline.html — inbound/outbound handler ordering.
+- **Netty 4.1 — ChannelFuture:** https://netty.io/4.1/api/io/netty/channel/ChannelFuture.html — asynchronous write result.
+- **Netty 4.1 — ByteBuf:** https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html — readableBytes, readerIndex, writerIndex, and reference count.
+- **Netty 4.1 — EmbeddedChannel:** https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html — testing pipelines in memory.
+- **Netty 4.1 — SslHandler:** https://netty.io/4.1/api/io/netty/handler/ssl/SslHandler.html — TLS handshake and pipeline integration.
+- **Netty Reference-counted objects:** https://netty.io/wiki/reference-counted-objects.html — ownership, retain, and release.

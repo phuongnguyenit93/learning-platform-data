@@ -1,82 +1,82 @@
-# Độ đúng so với đặc tả và sự khác nhau giữa đúng với có vẻ hợp lý
+# Correctness Against Specification and the Difference Between Correct and Plausible
 
-Một hàm tìm kiếm nhận dãy `[2, 2, 5]`, tìm số `2` và trả về chỉ số `1`. Kết quả này **trông hợp lý** vì `a[1] == 2`. Nhưng nếu yêu cầu là “trả về **vị trí xuất hiện đầu tiên**”, đáp án bắt buộc phải là `0`. Chương trình không gặp lỗi chạy, kiểu dữ liệu đúng và kết quả có vẻ liên quan, song vẫn **sai so với đặc tả**.
+A search function receives the array `[2, 2, 5]`, searches for the number `2`, and returns index `1`. This result **looks plausible** because `a[1] == 2`. However, if the requirement is “return the **first occurrence**”, the answer must be `0`. The program encounters no runtime errors, the data type is right, and the result looks relevant, yet it is still **incorrect against the specification**.
 
-Đây là ranh giới cần phân biệt khi học khoa học máy tính: **độ đúng không được xác định bởi cảm giác kết quả có vẻ ổn, mà bởi việc hành vi chương trình có đáp ứng yêu cầu đã được phát biểu chính xác hay không**. Nhiều lỗi nghiêm trọng trong phần mềm xuất phát từ một nhánh xử lý “hợp lý” ở ví dụ thường gặp nhưng không thỏa điều kiện biên, trường hợp trùng lặp, dữ liệu rỗng hoặc trạng thái thay đổi đồng thời.
+This is the boundary to distinguish when studying computer science: **correctness is not determined by the feeling that a result looks fine, but by whether program behavior satisfies a precisely stated requirement**. Many serious software bugs stem from a handling branch that is “plausible” on common examples but fails boundary conditions, duplicate cases, empty data, or concurrently changing state.
 
-Bài học thuộc chương **Độ đúng chương trình** trong học phần **COMPUTER_SCIENCE_FUNDAMENTALS**. Nội dung đặt nền cho tư duy tính toán, biểu diễn thông tin, logic, đặc tả, thuật toán, cấu trúc dữ liệu và độ phức tạp; đồng thời liên hệ các khái niệm với hệ điều hành, mạng, cơ sở dữ liệu và bài toán thực tế.
+This lesson belongs to the **Program Correctness** chapter in the **COMPUTER_SCIENCE_FUNDAMENTALS** course. Its content lays the foundation for computational thinking, information representation, logic, specification, algorithms, data structures, and complexity; at the same time, it connects concepts to operating systems, networks, databases, and practical problems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **đúng so với đặc tả** là gì và vì sao kết quả trông hợp lý không đủ.
-2. Phân biệt **yêu cầu**, **đặc tả**, **cài đặt**, **bằng chứng kiểm thử** và **chứng minh**.
-3. Viết tiền điều kiện, hậu điều kiện và quy tắc xử lý lỗi cho một hàm nhỏ.
-4. Tìm **phản ví dụ** bác bỏ một khẳng định “đúng với mọi đầu vào hợp lệ”.
-5. Phân biệt **tính đúng bộ phận**, **tính đúng toàn phần**, **tính kết thúc** và các yêu cầu hiệu năng.
-6. Dùng bất biến vòng lặp, lập luận quy nạp và kiểm thử thuộc tính để kiểm chứng thuật toán.
-7. Nhận ra sai lầm do giả định ngầm, so sánh số thực, thay đổi dữ liệu, ràng buộc nghiệp vụ và đồng thời.
-8. Biết chọn loại bằng chứng phù hợp: thử nghiệm, kiểm thử tích hợp, phân tích tĩnh, kiểm chứng hợp đồng hay chứng minh hình thức.
+1. Explain what **correct against specification** means and why a plausible-looking result is not enough.
+2. Distinguish **requirement**, **specification**, **implementation**, **test evidence**, and **proof**.
+3. Write preconditions, postconditions, and error-handling rules for a small function.
+4. Find a **counterexample** to refute a claim that something is “correct for all valid inputs”.
+5. Distinguish **partial correctness**, **total correctness**, **termination**, and performance requirements.
+6. Use loop invariants, inductive reasoning, and property-based testing to verify algorithms.
+7. Recognize mistakes caused by implicit assumptions, floating-point comparisons, data mutation, business constraints, and concurrency.
+8. Know how to choose appropriate evidence: unit/integration tests, static analysis, contract checking, or formal proof.
 
-## 2. Độ đúng là quan hệ giữa chương trình và đặc tả
+## 2. Correctness Is a Relation Between Program and Specification
 
-### 2.1. Ba thành phần phải phân biệt
+### 2.1. Three Components to Distinguish
 
-- **Yêu cầu** (*requirement*): điều người dùng hoặc hệ thống cần, thường được diễn đạt bằng ngôn ngữ tự nhiên. Ví dụ: “Tìm bản ghi của người dùng trong thời gian ngắn”.
-- **Đặc tả** (*specification*): mô tả chính xác hơn **đầu vào hợp lệ**, **đầu ra/biến đổi trạng thái đúng**, **lỗi** và các điều kiện liên quan. Ví dụ: “Với danh sách bản ghi, trả chỉ số nhỏ nhất có `user_id` bằng khóa yêu cầu; nếu không có trả `-1`; không sửa danh sách”.
-- **Cài đặt** (*implementation*): thuật toán và chương trình thực sự làm gì.
+- **Requirement**: what the user or system needs, usually expressed in natural language. Example: “Find a user's record in a short time”.
+- **Specification**: a more precise description of **valid inputs**, **correct outputs/state transitions**, **errors**, and related conditions. Example: “Given a list of records, return the smallest index whose `user_id` equals the requested key; if absent, return `-1`; do not modify the list”.
+- **Implementation**: what the algorithm and program actually do.
 
-Một chương trình có thể **đúng theo một đặc tả nhưng vẫn không đáp ứng nhu cầu thực** nếu đặc tả được viết sai hoặc thiếu. Vì vậy ta cần hai hướng kiểm tra bổ sung:
+A program can be **correct according to a specification yet still fail to meet the real need** if the specification was written incorrectly or incompletely. Therefore, we need two complementary lines of checking:
 
-| Câu hỏi | Trọng tâm |
+| Question | Focus |
 |---|---|
-| Ta đã đặc tả **đúng điều cần xây dựng** chưa? | Xác nhận yêu cầu, nhu cầu và ngữ cảnh sử dụng (*validation*) |
-| Ta đã xây dựng **đúng theo đặc tả** chưa? | Kiểm chứng cài đặt, tính đúng và các cam kết (*verification*) |
+| Did we specify the **right thing to build**? | Validating requirements, needs, and usage context (*validation*) |
+| Did we build it **right according to the specification**? | Verifying implementation, correctness, and commitments (*verification*) |
 
-Trong thực tế, hai khái niệm có thể được dùng với sắc thái khác nhau giữa các chuẩn và tổ chức, nhưng phân biệt về **đúng mục tiêu** và **đúng hợp đồng** luôn hữu ích.
+In practice, the two terms may be used with different nuances across standards and organizations, but distinguishing between **right target** and **meeting the contract** is always useful.
 
-### 2.2. Đúng với những đầu vào nào?
+### 2.2. Correct for Which Inputs?
 
-Giả sử \(D\) là tập giá trị chương trình có thể tiếp nhận, \(P(x)\) là điều kiện đầu vào hợp lệ, \(C\) là chương trình và \(Q(x,y)\) là quan hệ đúng giữa đầu vào \(x\) và kết quả \(y\).
+Suppose \(D\) is the set of values the program can accept, \(P(x)\) is the valid-input condition, \(C\) is the program, and \(Q(x,y)\) is the correctness relation between input \(x\) and result \(y\).
 
-Với chương trình tính toán thuần túy, một cam kết độ đúng điển hình là:
+For a pure computational program, a typical correctness commitment is:
 
 \[
 \forall x\in D,\quad
-P(x)\Rightarrow\bigl(C(x)\text{ kết thúc và }Q(x,C(x))\bigr).
+P(x)\Rightarrow\bigl(C(x)\text{ terminates and }Q(x,C(x))\bigr).
 \]
 
-Đây là cam kết **tính đúng toàn phần** cho tất cả đầu vào hợp lệ trong mô hình thực thi được xét. Nếu chỉ yêu cầu “nếu kết thúc thì kết quả đúng”, đó là **tính đúng bộ phận**, yếu hơn.
+This is a **total correctness** commitment for all valid inputs in the execution model under consideration. If we only require “if it terminates, then the result is correct”, that is **partial correctness**, which is weaker.
 
-Chú ý hai giới hạn:
+Note two limitations:
 
-1. **Miền hợp lệ phải rõ:** “hàm tìm kiếm nhị phân đúng” không có nghĩa hàm đúng trên một dãy bất kỳ; thường cần tiền điều kiện dãy **đã sắp xếp**.
-2. **Quan hệ \(Q\) phải đầy đủ:** “trả một số nguyên” chỉ kiểm tra hình dạng kết quả, không chứng minh đó là đáp án bài toán.
+1. **The valid domain must be clear:** “a correct binary search function” does not mean the function is correct on an arbitrary array; it usually requires the precondition that the array is **sorted**.
+2. **The relation \(Q\) must be complete:** “returns an integer” only checks the shape of the result, not that it is the problem's answer.
 
-### 2.3. Đặc tả cho trạng thái thay đổi
+### 2.3. Specifications for Mutable State
 
-Không phải chương trình nào cũng chỉ nhận đầu vào và trả giá trị. Một giao dịch ngân hàng, bộ lập lịch hay thao tác với tệp còn thay đổi trạng thái.
+Not every program only takes inputs and returns a value. A bank transaction, a scheduler, or a file operation also changes state.
 
-Ta có thể mô tả:
+We can describe it as:
 
 \[
-(x,s_{\text{trước}})\longrightarrow(y,s_{\text{sau}}),
+(x,s_{\text{before}})\longrightarrow(y,s_{\text{after}}),
 \]
 
-trong đó \(x\) là yêu cầu, \(s\) là trạng thái hệ thống, \(y\) là phản hồi.
+where \(x\) is the request, \(s\) is the system state, and \(y\) is the response.
 
-Độ đúng phải xét **cả kết quả và tác dụng phụ**. Ví dụ chuyển 100 đơn vị từ A sang B phải thỏa quy tắc về số dư và bảo toàn tổng tiền trong phạm vi giao dịch, không chỉ trả thông báo “thành công”.
+Correctness must consider **both the result and side effects**. For example, transferring 100 units from A to B must satisfy balance rules and conserve total money within the transaction scope, not merely return a “success” message.
 
-Một hàm trả tổng đúng nhưng âm thầm xóa dữ liệu đầu vào vẫn sai nếu đặc tả yêu cầu không thay đổi dữ liệu.
+A function that returns the right sum while silently deleting the input data is still wrong if the specification requires leaving the data unchanged.
 
-## 3. Vì sao “có vẻ hợp lý” chưa đủ?
+## 3. Why “Looks Plausible” Is Not Enough
 
-### 3.1. Kết quả đúng kiểu nhưng sai ý nghĩa
+### 3.1. Right Type of Result, Wrong Meaning
 
-Xét yêu cầu: “Tìm vị trí **đầu tiên** của `x` trong dãy số nguyên; nếu không có trả `-1`”.
+Consider the requirement: “Find the **first** position of `x` in an integer array; if absent, return `-1`”.
 
-Đoạn mã sau trông tự nhiên:
+The following snippet looks natural:
 
 ~~~python
 def tim_vi_tri_bat_ky(a: list[int], x: int) -> int:
@@ -87,9 +87,9 @@ def tim_vi_tri_bat_ky(a: list[int], x: int) -> int:
     return result
 ~~~
 
-Thử trên `[4, 1, 7]` với `x=1`, chương trình trả `1` và **có vẻ đúng**. Nhưng với `[2, 2, 5]` và `x=2`, chương trình trả `1` thay vì `0`: nó lấy **lần cuối**, không phải lần đầu.
+Tested on `[4, 1, 7]` with `x=1`, the program returns `1` and **looks right**. However, with `[2, 2, 5]` and `x=2`, the program returns `1` instead of `0`: it takes the **last** occurrence, not the first.
 
-Vấn đề không nằm ở cú pháp mà ở **hành vi chương trình khác đặc tả**. Một bản sửa đơn giản:
+The problem lies not in syntax, but in **program behavior differing from the specification**. A simple fix:
 
 ~~~python
 def tim_vi_tri_dau_tien(a: list[int], x: int) -> int:
@@ -104,122 +104,122 @@ assert tim_vi_tri_dau_tien([], 2) == -1
 assert tim_vi_tri_dau_tien([4, 1, 7], 1) == 1
 ~~~
 
-Câu lệnh `return` ngay khi gặp khớp bảo đảm không xét tiếp các vị trí lớn hơn. Nhưng để kết luận đúng cho **mọi dãy hữu hạn** hợp lệ, ta còn cần giải thích tại sao chỉ số đầu tiên được chọn và tại sao thuật toán kết thúc; sẽ làm ở phần sau.
+The `return` statement immediately upon finding a match ensures larger indices are not examined further. Yet to conclude correctness for **all valid finite arrays**, we still need to explain why the first index is chosen and why the algorithm terminates; we will do that later.
 
-### 3.2. Kết quả đúng trên một số ví dụ không chứng minh đúng tổng quát
+### 3.2. Correct Results on Some Examples Do Not Prove General Correctness
 
-Một lập trình viên có thể chạy 1.000 bộ dữ liệu và không thấy lỗi. Điều này mang lại **bằng chứng thực nghiệm**, nhưng không có nghĩa:
+A programmer can run 1,000 datasets and observe no errors. This provides **empirical evidence**, but does not mean:
 
 \[
 \forall x\in I,\quad Correct(x).
 \]
 
-Chỉ cần **một đầu vào hợp lệ** làm chương trình sai là đủ bác bỏ mệnh đề phổ quát. Với ví dụ ở trên, dãy chứa hai lần xuất hiện mục tiêu là phản ví dụ.
+Finding just **one valid input** on which the program fails is enough to refute a universal statement. In the example above, an array containing two occurrences of the target is a counterexample.
 
-Cần lưu ý các bài toán có **nhiều đáp án hợp lệ**: đôi khi không thể so sánh trực tiếp kết quả với một hằng số cố định. Ví dụ tìm một đường đi ngắn nhất có thể có nhiều đường đi cùng độ dài; một thuật toán trả đường khác với ví dụ tham chiếu vẫn đúng nếu đáp ứng hậu điều kiện.
+Note problems with **multiple valid answers**: sometimes a result cannot be compared directly against a fixed constant. For example, finding a shortest path may have multiple paths of the same length; an algorithm returning a different path from the reference example is still correct if it satisfies the postcondition.
 
-### 3.3. Hình thức đúng không thay thế nội dung đúng
+### 3.3. Syntactic or Superficial Validity Does Not Replace Correct Content
 
-Một chương trình có thể:
+A program can:
 
-- Được biên dịch thành công.
-- Không ném ngoại lệ trong các ca đã thử.
-- Tuân thủ quy tắc định dạng mã.
-- Trả dữ liệu đúng kiểu.
-- Chạy nhanh.
-- Vượt qua một bộ kiểm thử thiếu trường hợp biên.
+- Compile successfully.
+- Throw no exceptions on tested cases.
+- Follow code formatting rules.
+- Return data of the right type.
+- Run fast.
+- Pass a test suite that lacks edge cases.
 
-Tất cả những điều trên **có giá trị riêng**, nhưng không đủ để chứng minh hành vi đáp ứng đặc tả. Ngược lại, một chương trình có thể **đúng về kết quả** nhưng quá chậm hoặc dùng quá nhiều bộ nhớ để đáp ứng yêu cầu vận hành. Nếu hiệu năng là một phần của đặc tả, nó cũng phải được kiểm tra.
+All of these **have their own value**, but are not sufficient to prove that behavior meets the specification. Conversely, a program can be **correct in result** yet too slow or consume too much memory to meet operational requirements. If performance is part of the specification, it must also be checked.
 
-## 4. Từ câu tự nhiên đến hợp đồng có thể kiểm chứng
+## 4. From Natural Language Sentences to a Verifiable Contract
 
-Một đặc tả tốt không chỉ ghi tên hàm, kiểu dữ liệu và ví dụ. Nó cần trả lời:
+A good specification does not merely list a function name, data types, and examples. It needs to answer:
 
-| Thành phần | Câu hỏi | Ví dụ tìm kiếm lần đầu |
+| Component | Question | First-occurrence search example |
 |---|---|---|
-| Đầu vào | Có những giá trị gì? | Dãy hữu hạn số nguyên và mục tiêu nguyên |
-| Điều kiện hợp lệ | Dữ liệu phải thỏa gì? | Có thể rỗng, trùng, không cần sắp xếp |
-| Đầu ra | Trả dạng nào? | Chỉ số không âm hoặc `-1` |
-| Hậu điều kiện | Điều gì làm kết quả đúng? | Chỉ số nhỏ nhất có giá trị bằng mục tiêu |
-| Trường hợp đặc biệt | Không có kết quả thì sao? | Trả `-1` |
-| Tác dụng phụ | Dữ liệu có thể thay đổi không? | Không sửa danh sách |
-| Lỗi | Đầu vào không hợp lệ xử lý thế nào? | Lỗi kiểu dữ liệu theo hợp đồng API |
-| Tài nguyên | Có giới hạn gì? | Ví dụ tối đa `n` phép so sánh; bộ nhớ phụ hằng số |
+| Input | What values are accepted? | Finite sequence of integers and integer target |
+| Validity condition | What must the data satisfy? | May be empty, contain duplicates, need not be sorted |
+| Output | What form is returned? | Non-negative index or `-1` |
+| Postcondition | What makes the result right? | Smallest index whose value equals target |
+| Special cases | What if there is no result? | Return `-1` |
+| Side effects | May data be mutated? | Do not modify the list |
+| Errors | How are invalid inputs handled? | Data type error per API contract |
+| Resources | Are there limits? | E.g., at most `n` comparisons; constant auxiliary memory |
 
-Ta có thể phát biểu hậu điều kiện cụ thể cho kết quả \(y\), dãy \(a\), mục tiêu \(x\):
+We can state a concrete postcondition for result \(y\), array \(a\), and target \(x\):
 
 \[
 y=-1 \iff \forall i\in\{0,\ldots,n-1\},\, a_i\ne x,
 \]
 
-hoặc nếu \(0\le y<n\):
+or if \(0\le y<n\):
 
 \[
 a_y=x\ \land\ 
 \forall j<y,\ a_j\ne x.
 \]
 
-Các công thức này **phân biệt được** đáp án `0` với đáp án `1` trên dãy `[2,2,5]`. Mệnh đề đơn giản “`a[y] == x`” thì không làm được điều đó.
+These formulas **distinguish** answer `0` from answer `1` on array `[2,2,5]`. The simple proposition “`a[y] == x`” cannot do that.
 
-### 4.1. Tiền điều kiện và hậu điều kiện
+### 4.1. Preconditions and Postconditions
 
-**Tiền điều kiện** (*precondition*) là điều được bảo đảm trước khi lời gọi được thực hiện theo hợp đồng; **hậu điều kiện** (*postcondition*) là điều cài đặt phải bảo đảm nếu tiền điều kiện được đáp ứng và thực hiện kết thúc theo mô hình áp dụng.
+A **precondition** is a condition guaranteed before a call is executed under the contract; a **postcondition** is a condition the implementation must guarantee if the precondition is met and execution terminates under the applicable model.
 
-Ví dụ với phép chia nguyên có dư:
+Example with integer division with remainder:
 
 ~~~text
 DIVMOD(a, b)
 
 REQUIRES:
-    a là số nguyên không âm
-    b là số nguyên dương
+    a is a non-negative integer
+    b is a positive integer
 
 ENSURES:
-    trả (q, r) nguyên sao cho:
+    returns integers (q, r) such that:
         a = b*q + r
         0 <= r < b
 
 SIDE EFFECTS:
-    không thay đổi a, b
+    does not modify a, b
 ~~~
 
-Chỉ nói “trả thương và dư” thiếu ràng buộc đủ quan trọng để phân biệt các cặp sai. Với `a=17`, `b=5`, kết quả `(2,7)` thỏa phương trình `17=5*2+7` nhưng **vi phạm** `0<=r<5`. Kết quả đúng là `(3,2)` theo hợp đồng này.
+Saying only “returns quotient and remainder” lacks a crucial constraint to rule out wrong pairs. With `a=17`, `b=5`, the result `(2,7)` satisfies `17=5*2+7` but **violates** `0<=r<5`. The right result under this contract is `(3,2)`.
 
-### 4.2. Ghi rõ giả định thay vì âm thầm thêm
+### 4.2. State Assumptions Explicitly Instead of Adding Them Silently
 
-Ví dụ thuật toán tìm kiếm nhị phân cần dãy được sắp xếp. Nếu người sử dụng cung cấp dãy chưa sắp xếp, có ba thiết kế khác nhau:
+For example, binary search requires a sorted array. If a user supplies an unsorted array, there are three different designs:
 
-1. **Tiền điều kiện rõ ràng:** hàm lõi được phép giả định dãy sắp xếp; người gọi chịu trách nhiệm.
-2. **Xác thực và từ chối:** hàm kiểm tra dãy, báo lỗi nếu sai thứ tự.
-3. **Biến đổi đầu vào:** hàm tự sắp xếp hoặc tạo bản sao đã sắp xếp, nhưng phải thay đổi đặc tả về **ý nghĩa chỉ số**, tính ổn định, bộ nhớ và chi phí.
+1. **Explicit precondition:** the core function is allowed to assume the array is sorted; the caller is responsible.
+2. **Validate and reject:** the function checks the array and reports an error if out of order.
+3. **Transform input:** the function sorts or creates a sorted copy itself, but must change the specification regarding **index meaning**, stability, memory, and cost.
 
-Không được coi ba phương án tương đương. Nếu kết quả là vị trí **trong dãy gốc**, tự sắp xếp làm mất ý nghĩa chỉ số nếu không giữ ánh xạ ngược.
+These three options must not be treated as equivalent. If the result is a position **in the original array**, sorting internally destroys index meaning unless an inverse mapping is kept.
 
-### 4.3. Không có một đặc tả duy nhất cho mọi ngữ cảnh
+### 4.3. There Is No Single Specification for Every Context
 
-Cùng bài toán tìm kiếm, “trả **bất kỳ vị trí nào**”, “trả vị trí **đầu tiên**” hoặc “trả **tất cả vị trí**” đều là đặc tả hợp lệ về mặt thiết kế. Độ đúng chỉ có ý nghĩa **sau khi chọn hợp đồng cụ thể**. Muốn giải quyết nhu cầu thực, hợp đồng phải phản ánh ý định của người dùng và các bên liên quan, không phải lựa chọn tùy tiện cho dễ viết mã.
+For the same search problem, “return **any position**”, “return the **first** position”, or “return **all positions**” are all valid specifications from a design standpoint. Correctness only has meaning **after choosing a concrete contract**. To solve a real need, the contract must reflect the intent of users and stakeholders, not arbitrary choices made for coding convenience.
 
-## 5. Tính đúng bộ phận, tính đúng toàn phần và điều kiện dừng
+## 5. Partial Correctness, Total Correctness, and Termination Conditions
 
-Một chương trình có thể trả đáp án đúng **nếu dừng**, nhưng không bao giờ dừng trên một số đầu vào. Khi đó, theo hợp đồng yêu cầu hoàn tất, chương trình chưa đạt độ đúng toàn phần.
+A program may return the right answer **if it halts**, yet never halt on certain inputs. In that case, under a contract requiring completion, the program has not achieved total correctness.
 
-### 5.1. Bộ ba Hoare
+### 5.1. Hoare Triples
 
-Một cách mô tả lập luận về chương trình là **bộ ba Hoare**:
+One way to describe reasoning about programs is the **Hoare triple**:
 
 \[
 \{P\}\ C\ \{Q\}.
 \]
 
-- \(P\): tiền điều kiện.
-- \(C\): chương trình hoặc đoạn lệnh.
-- \(Q\): hậu điều kiện.
+- \(P\): precondition.
+- \(C\): program or statement block.
+- \(Q\): postcondition.
 
-Theo cách diễn giải phổ biến trong logic Hoare, bộ ba này thường thể hiện **tính đúng bộ phận**: nếu trạng thái trước thỏa \(P\) và chương trình \(C\) kết thúc bình thường thì trạng thái sau thỏa \(Q\).
+Under the standard interpretation in Hoare logic, this triple typically expresses **partial correctness**: if the pre-state satisfies \(P\) and program \(C\) terminates normally, then the post-state satisfies \(Q\).
 
-Để có **tính đúng toàn phần**, cần thêm chứng minh \(C\) **kết thúc** trên mọi trạng thái thỏa \(P\), hoặc đặc tả rõ những loại kết thúc/lỗi được chấp nhận.
+To achieve **total correctness**, one must additionally prove that \(C\) **terminates** on all states satisfying \(P\), or explicitly specify what kinds of termination/errors are accepted.
 
-### 5.2. Ví dụ vòng lặp không dừng
+### 5.2. Example of a Non-Terminating Loop
 
 ~~~python
 def dua_ve_khong(n: int) -> int:
@@ -228,37 +228,37 @@ def dua_ve_khong(n: int) -> int:
     return n
 ~~~
 
-Nếu `n=3`, hàm trả `0`. Nhưng với `n=-1` trong mô hình số nguyên không giới hạn, chuỗi biến là `-1, -2, -3, ...` và không bao giờ bằng 0.
+If `n=3`, the function returns `0`. However, with `n=-1` in an unbounded integer model, the sequence of values is `-1, -2, -3, ...` and never reaches 0.
 
-Mệnh đề “**nếu hàm kết thúc thì kết quả bằng 0**” có thể đúng, nhưng mệnh đề “**hàm trả 0 với mọi số nguyên**” sai.
+The statement “**if the function terminates, the result is 0**” may hold, whereas “**the function returns 0 for every integer**” is false.
 
-Hai phương án sửa phải xuất phát từ đặc tả:
+Two fixes must start from the specification:
 
-- Nếu đầu vào hợp lệ chỉ là số nguyên **không âm**, hãy khai báo/kiểm tra điều kiện đó, và chứng minh đại lượng `n` giảm về 0.
-- Nếu mọi số nguyên đều hợp lệ, cần xác định mong muốn với số âm và sửa thuật toán, chẳng hạn tăng số âm dần về 0.
+- If valid inputs are only **non-negative** integers, declare/validate that condition and prove `n` decreases to 0.
+- If all integers are valid, clarify the desired behavior for negative numbers and fix the algorithm, such as incrementing negative numbers toward 0.
 
-**Không nên ngầm sửa bài toán bằng cách từ chối dữ liệu mà đặc tả ban đầu cho phép.** Điều kiện hợp lệ phải được xác nhận như một phần hợp đồng.
+**Do not silently alter the problem by rejecting data that the original specification allowed.** Validity conditions must be confirmed as part of the contract.
 
-### 5.3. Chương trình chạy nhanh vẫn có thể sai
+### 5.3. A Fast Program Can Still Be Wrong
 
-Hàm:
+The function:
 
 ~~~python
 def tim_kiem_rat_nhanh(a: list[int], x: int) -> int:
     return 0
 ~~~
 
-luôn dừng sau một bước, dùng bộ nhớ hằng số, nhưng sai với hầu hết đầu vào. **Độ phức tạp thấp không chứng minh tính đúng**. Ngược lại, một hàm tìm kiếm tuyến tính đúng có thể chưa đạt mục tiêu hiệu năng nếu đặc tả đòi độ trễ nghiêm ngặt trên cơ sở dữ liệu cực lớn.
+always terminates in one step and uses constant memory, yet is wrong for almost all inputs. **Low complexity does not prove correctness**. Conversely, a correct linear search function might fail performance goals if the specification demands strict latency on massive databases.
 
-Đúng về **giá trị đầu ra**, đúng về **trạng thái hệ thống**, đúng về **điều kiện dừng** và đáp ứng **giới hạn tài nguyên** là các cam kết cần được xem xét riêng, rồi kết hợp theo yêu cầu.
+Correctness of **output values**, **system state**, **termination conditions**, and meeting **resource limits** are separate commitments to be examined individually and then combined as required.
 
-## 6. Chứng minh tính đúng của thuật toán tìm vị trí đầu tiên
+## 6. Proving Correctness of the First-Position Search Algorithm
 
-Để thấy sự khác biệt giữa “chạy vài ví dụ thấy đúng” và “có lập luận đúng cho cả miền”, hãy chứng minh thuật toán tìm kiếm tuyến tính ở phần 3.
+To see the difference between “running a few examples that look right” and “having an argument valid over the entire domain”, let us prove the linear search algorithm from Section 3.
 
-### 6.1. Bất biến vòng lặp
+### 6.1. Loop Invariant
 
-Bất biến (*loop invariant*) khi sắp xét vị trí \(i\) là:
+The **loop invariant** right before examining position \(i\) is:
 
 \[
 I(i):\quad
@@ -267,35 +267,35 @@ I(i):\quad
 \forall j\in\{0,\ldots,i-1\},\ a_j\ne x.
 \]
 
-Diễn đạt: “Trong toàn bộ phần dãy đã duyệt **trước \(i\)**, chưa có phần tử nào bằng \(x\).”
+In words: “Across the entire portion of the array scanned **before \(i\)**, no element equals \(x\).”
 
-**Khởi tạo:** Trước lượt đầu, \(i=0\); chưa có vị trí nào được xét, nên điều kiện về các phần tử trước \(i\) đúng.
+**Initialization:** Before the first iteration, \(i=0\); no position has been examined yet, so the condition on elements before \(i\) holds.
 
-**Bảo toàn:** Nếu \(a_i=x\), thuật toán trả ngay. Nếu không khớp, ta biết thêm \(a_i\ne x\); do đó trước lần xét \(i+1\), tất cả phần tử ở các vị trí nhỏ hơn \(i+1\) đều khác \(x\).
+**Maintenance:** If \(a_i=x\), the algorithm returns immediately. If not, we also know \(a_i\ne x\); therefore, before examining \(i+1\), all elements at positions smaller than \(i+1\) differ from \(x\).
 
-**Kết thúc qua nhánh tìm thấy:** Nếu trả \(i\), ta có \(a_i=x\) và bất biến nói không phần tử nào trước \(i\) bằng \(x\). Vì vậy \(i\) là **vị trí đầu tiên**.
+**Termination via found branch:** If it returns \(i\), we have \(a_i=x\) and the invariant says no element before \(i\) equals \(x\). Thus \(i\) is the **first position**.
 
-**Kết thúc khi hết dãy:** Nếu đã duyệt mọi chỉ số \(0\) đến \(n-1\) mà không khớp, bất biến cho biết không có \(x\) trong dãy; kết quả \(-1\) là đúng.
+**Termination at end of array:** If all indices \(0\) through \(n-1\) have been scanned without a match, the invariant tells us \(x\) is absent from the array; returning \(-1\) is right.
 
-### 6.2. Chứng minh kết thúc
+### 6.2. Proving Termination
 
-Khi dùng dạng vòng `while`, có thể đặt đại lượng giảm:
+When written as a `while` loop, we can define a decreasing quantity:
 
 \[
 V=n-i.
 \]
 
-Khi vòng lặp còn tiếp tục, \(i<n\), nên \(V\) là số nguyên dương. Sau một lượt không trả kết quả, \(i\) tăng 1, nên \(V\) giảm 1. Không tồn tại dãy vô hạn các số nguyên không âm giảm nghiêm ngặt. Thuật toán vì vậy kết thúc sau nhiều nhất \(n\) lượt xét phần tử.
+While the loop continues, \(i<n\), so \(V\) is a positive integer. After an iteration that does not return, \(i\) increases by 1, so \(V\) decreases by 1. No infinite strictly decreasing sequence of non-negative integers exists. The algorithm therefore terminates after at most \(n\) element checks.
 
-Kết hợp **bất biến + hậu điều kiện + kết thúc**, ta có lập luận về tính đúng toàn phần trên miền dãy hữu hạn với phép truy cập và so sánh được giả định kết thúc.
+Combining **invariant + postcondition + termination**, we have an argument for total correctness over the domain of finite arrays assuming element access and comparison terminate.
 
-### 6.3. Một ví dụ tìm kiếm nhị phân: đúng khi nào?
+### 6.3. A Binary Search Example: When Is It Correct?
 
-Cho dãy số nguyên **đã sắp xếp không giảm**. Hàm tìm vị trí đầu tiên có giá trị bằng \(x\):
+Given an integer array **sorted in non-decreasing order**, the function to find the first position equal to \(x\):
 
 ~~~python
 def lower_bound_first(a: list[int], x: int) -> int:
-    # Tiền điều kiện: a được sắp xếp không giảm.
+    # Precondition: a is sorted in non-decreasing order.
     left, right = 0, len(a)
 
     while left < right:
@@ -310,33 +310,33 @@ def lower_bound_first(a: list[int], x: int) -> int:
     return -1
 ~~~
 
-**Bất biến để tìm cận dưới:** mọi vị trí nhỏ hơn `left` đều chứa giá trị nhỏ hơn `x`; mọi vị trí từ `right` đến cuối dãy đều có giá trị không nhỏ hơn `x`. Vị trí cận dưới còn nằm giữa hai biên.
+**Invariant for finding lower bound:** every position smaller than `left` holds a value smaller than `x`; every position from `right` to the end of the array has a value not smaller than `x`. The lower-bound position remains between the two boundaries.
 
-**Đại lượng giảm:** `right-left` không âm và giảm nghiêm ngặt khi còn lặp, bởi `mid` nằm trong đoạn `[left,right)`; nhánh trái đặt `left=mid+1`, nhánh phải đặt `right=mid`.
+**Decreasing quantity:** `right-left` is non-negative and strictly decreases while looping, because `mid` lies in `[left,right)`; the left branch sets `left=mid+1`, and the right branch sets `right=mid`.
 
-**Hậu điều kiện:** khi `left==right`, đó là vị trí đầu tiên có phần tử không nhỏ hơn `x`, hoặc vị trí `n`. Nếu vị trí ấy thật sự chứa `x`, trả về; nếu không có `x`, trả `-1`.
+**Postcondition:** when `left==right`, that is the first position with an element not smaller than `x`, or position `n`. If that position actually holds `x`, return it; if `x` is absent, return `-1`.
 
-Cách này có thời gian lõi `O(log(n+1))`, nhưng **độ đúng phụ thuộc tiền điều kiện sắp xếp**. Trên dãy `[2, 1]` với `x=2`, thuật toán có thể trả `-1` dù số 2 tồn tại. Do đó không thể chứng minh đúng trên mọi dãy chưa sắp xếp.
+This approach has core time `O(log(n+1))`, but **correctness depends on the sorted precondition**. On array `[2, 1]` with `x=2`, the algorithm may return `-1` even though 2 exists. Thus it cannot be proven correct on arbitrary unsorted arrays.
 
-## 7. Ví dụ thứ hai: sắp xếp đúng không chỉ là “trông có thứ tự”
+## 7. Second Example: Correct Sorting Is Not Just “Looking Ordered”
 
-Đặc tả của hàm sắp xếp không chỉ yêu cầu đầu ra tăng dần. Với đầu vào là dãy \(a\), kết quả \(b\) cần thỏa **ít nhất hai thuộc tính độc lập**:
+The specification of a sort function does not merely require non-decreasing output. Given input array \(a\), result \(b\) must satisfy **at least two independent properties**:
 
-1. **Thứ tự:** \(b_i\le b_{i+1}\) với mọi vị trí liền kề hợp lệ.
-2. **Bảo toàn đa tập phần tử:** Với mọi giá trị \(v\), số lần \(v\) xuất hiện trong \(b\) bằng số lần \(v\) xuất hiện trong \(a\).
+1. **Order:** \(b_i\le b_{i+1}\) for all valid adjacent positions.
+2. **Multiset preservation:** For every value \(v\), the number of times \(v\) appears in \(b\) equals the number of times \(v\) appears in \(a\).
 
-Ngoài ra có thể cần **tính ổn định** (các phần tử có khóa bằng nhau giữ thứ tự tương đối), không sửa đầu vào, hoặc đáp ứng giới hạn bộ nhớ.
+In addition, **stability** (elements with equal keys preserve relative order), not modifying the input, or meeting memory limits may be required.
 
-### 7.1. Một “thuật toán” trả dãy tăng dần nhưng sai
+### 7.1. An “Algorithm” Returning an Increasing Array That Is Wrong
 
 ~~~python
 def sap_xep_gia(a: list[int]) -> list[int]:
     return list(range(len(a)))
 ~~~
 
-Với `a=[8,3,5]`, hàm trả `[0,1,2]`, nhìn qua **đã được sắp xếp**, nhưng không giữ các giá trị gốc. Nó chỉ thỏa thuộc tính thứ tự; sai thuộc tính bảo toàn đa tập.
+For `a=[8,3,5]`, the function returns `[0,1,2]`, which at a glance **looks sorted**, yet does not preserve the original values. It only satisfies the order property; it fails multiset preservation.
 
-Một ví dụ tinh vi hơn:
+A subtler example:
 
 ~~~python
 def sap_xep_mat_trung(a: list[int]) -> list[int]:
@@ -346,11 +346,11 @@ def sap_xep_mat_trung(a: list[int]) -> list[int]:
 print(sap_xep_mat_trung([3, 1, 3]))  # [1, 3]
 ~~~
 
-Kết quả tăng dần, nhưng làm **mất một số 3**. Nếu nghiệp vụ cần tập giá trị phân biệt thì hàm có thể phù hợp; nếu nghiệp vụ yêu cầu sắp xếp **danh sách giữ nguyên số lần xuất hiện**, hàm sai.
+The result is increasing, but **loses one 3**. If the business logic needs distinct values, the function may fit; if it requires sorting **a list while preserving occurrence counts**, the function is wrong.
 
-### 7.2. Thuộc tính kiểm chứng một phép sắp xếp
+### 7.2. Properties to Verify a Sort
 
-Một cách viết phép kiểm tra, cho dữ liệu nguyên có thể so sánh được:
+One way to write a check, for comparable integer data:
 
 ~~~python
 from collections import Counter
@@ -367,83 +367,83 @@ assert not ket_qua_sap_xep_hop_le([3, 1, 3], [1, 3])
 assert not ket_qua_sap_xep_hop_le([3, 1, 3], [1, 3, 4])
 ~~~
 
-Đây là một **bộ kiểm tra thuộc tính** cho kiểu dữ liệu và đặc tả đã nêu, không phải bản chứng minh mọi thuật toán sắp xếp đều đúng. Nó cũng không kiểm tra tính ổn định, thay đổi đầu vào hay cách xử lý đối tượng không so sánh được.
+This is a **property checker** for the stated data type and specification, not a proof that any sorting algorithm is correct. Nor does it check stability, input mutation, or handling of incomparable objects.
 
-### 7.3. Đặc tả thiếu một thuộc tính có thể hợp thức hóa lỗi
+### 7.3. A Specification Missing One Property Can Legalize a Bug
 
-Nếu tài liệu chỉ ghi “trả về một dãy tăng dần”, hàm trả `[0,1,2]` có thể thỏa **văn bản thiếu chặt chẽ** nhưng không đáp ứng ý định của người dùng. Do vậy cần kiểm tra cả **độ đúng của đặc tả so với nhu cầu thực**, không chỉ tính đúng của chương trình so với vài điều kiện đã viết.
+If documentation only says “return an ascending sequence”, a function returning `[0,1,2]` can satisfy the **loosely written text** while failing the user's intent. Thus we must check both **specification correctness against real needs** and program correctness against written conditions.
 
-Đặc tả thường thiếu những từ quan trọng như “đầu tiên”, “giữ nguyên”, “duy nhất”, “với mọi”, “không vượt quá”, “ổn định” hoặc “ngay cả khi đầu vào rỗng”. Những từ ấy có thể làm thay đổi hoàn toàn phép kiểm tra đúng/sai.
+Specifications often omit critical words such as “first”, “preserve”, “unique”, “for all”, “at most”, “stable”, or “even when input is empty”. Those words can completely change the pass/fail check.
 
-## 8. Phản ví dụ: công cụ nhanh nhất để bác bỏ tính đúng tổng quát
+## 8. Counterexamples: The Fastest Tool to Refute Universal Correctness
 
-Một tuyên bố như:
+A statement such as:
 
 \[
 \forall x\in I,\quad Correct(C,x)
 \]
 
-sẽ sai nếu tìm được **một** \(x\in I\) mà `Correct(C,x)` không đúng. Đầu vào này gọi là **phản ví dụ** (*counterexample*).
+is false if we find **one** \(x\in I\) for which `Correct(C,x)` fails. This input is called a **counterexample**.
 
-### 8.1. Chọn phản ví dụ từ đâu?
+### 8.1. Where to Pick Counterexamples From?
 
-Đừng chỉ thử dữ liệu thuận lợi. Hãy khai thác những đặc tính thường bị bỏ qua:
+Do not test only favorable data. Exploit properties that are frequently overlooked:
 
-| Nhóm đầu vào | Ví dụ | Lỗi thường lộ ra |
+| Input group | Example | Commonly exposed bug |
 |---|---|---|
-| Rỗng | `[]` | Truy cập sai chỉ số, quên đầu ra rỗng |
-| Một phần tử | `[7]` | Sai điều kiện biên hoặc khởi tạo |
-| Trùng lặp | `[2,2,5]` | Nhầm lần đầu/lần cuối, đếm thiếu |
-| Không có đáp án | Tìm `9` trong `[1,4]` | Trả chỉ số mặc định không hợp lệ |
-| Giá trị âm/0 | `[-3,0,5]` | Giả định ngầm rằng số dương |
-| Cận số lớn | Giá trị sát giới hạn kiểu nguyên | Tràn số hoặc sai so sánh |
-| Thứ tự đặc biệt | Dãy tăng, giảm, toàn phần tử bằng nhau | Giả định thứ tự, vòng lặp không tiến triển |
-| Nhiều nghiệm hợp lệ | Hai đường ngắn nhất bằng nhau | Bộ kiểm thử chỉ chấp nhận một đáp án |
-| Dữ liệu đồng thời thay đổi | Một bản ghi bị sửa giữa kiểm tra và ghi | Lỗi tranh chấp, mất cập nhật |
-| Giá trị đặc biệt | `NaN`, `NULL`, múi giờ khác nhau | So sánh có ngữ nghĩa bất ngờ |
+| Empty | `[]` | Invalid index access, forgetting empty output |
+| Single element | `[7]` | Wrong boundary condition or initialization |
+| Duplicates | `[2,2,5]` | Confusing first/last, undercounting |
+| No answer | Find `9` in `[1,4]` | Returning invalid default index |
+| Negative/zero values | `[-3,0,5]` | Implicit assumption of positive numbers |
+| Large numeric bounds | Values near integer type limits | Overflow or wrong comparison |
+| Special ordering | Increasing, decreasing, all-equal arrays | Ordering assumption, non-advancing loop |
+| Multiple valid solutions | Two equal shortest paths | Test suite accepting only one answer |
+| Concurrently modified data | Record altered between check and write | Race condition, lost update |
+| Special values | `NaN`, `NULL`, different time zones | Comparison with unexpected semantics |
 
-Một phản ví dụ **phải thuộc miền mà lời cam kết bao phủ**. Nếu đặc tả yêu cầu dãy đã sắp xếp, đưa một dãy chưa sắp xếp chỉ cho thấy dữ liệu vi phạm tiền điều kiện; nó không bác bỏ tính đúng của thuật toán trên miền hợp lệ. Tuy nhiên, nó có thể bác bỏ **một cam kết khác** nếu API cũng hứa sẽ tự xử lý dữ liệu sai thứ tự.
+A counterexample **must belong to the domain covered by the commitment**. If the specification requires a sorted array, supplying an unsorted array only shows that the data violates the precondition; it does not refute algorithm correctness on the valid domain. However, it may refute **a different commitment** if the API also promised to handle out-of-order data itself.
 
-### 8.2. Thu nhỏ phản ví dụ
+### 8.2. Shrinking a Counterexample
 
-Giả sử kiểm thử phát hiện lỗi trên dãy 10.000 phần tử có mục tiêu xuất hiện nhiều lần. Có thể thu nhỏ dần thành `[2,2]`, mục tiêu `2`; hàm sai trả `1` thay vì `0`.
+Suppose testing discovers a bug on a 10,000-element array where the target appears multiple times. We can gradually shrink it to `[2,2]`, target `2`; the buggy function returns `1` instead of `0`.
 
-Một phản ví dụ nhỏ thường:
+A small counterexample typically:
 
-- Dễ đọc, dễ kiểm tra bằng tay.
-- Làm rõ giả định bị vi phạm.
-- Giúp tạo kiểm thử hồi quy (*regression test*).
-- Tách lỗi thuật toán khỏi những chi tiết dữ liệu không liên quan.
+- Is easy to read and verify by hand.
+- Clarifies the violated assumption.
+- Helps create a **regression test**.
+- Isolates the algorithmic bug from irrelevant data details.
 
-**Không đánh giá phản ví dụ bằng việc “nó hiếm gặp”.** Nếu trường hợp ấy thuộc miền đầu vào và làm sai cam kết, thuật toán chưa đúng toàn phần trên miền đó. Nếu hệ thống có yêu cầu thống kê, xác suất xuất hiện có thể ảnh hưởng ưu tiên sửa lỗi, nhưng không biến kết quả sai thành đúng.
+**Do not dismiss a counterexample as “rare”.** If that case belongs to the input domain and breaks the commitment, the algorithm is not totally correct on that domain. If a system has statistical requirements, probability of occurrence may influence fix priority, but does not turn a wrong result into a right one.
 
-## 9. Kiểm thử phải dựa trên đặc tả, không dựa trên cảm giác
+## 9. Testing Must Be Based on Specifications, Not Intuition
 
-Kiểm thử là cách cung cấp **bằng chứng** rằng chương trình hành xử đúng trong các trường hợp đã xét. Muốn có giá trị, mỗi ca kiểm thử phải có **tiêu chuẩn đánh giá** (*test oracle*) cho biết kết quả nào được chấp nhận.
+Testing provides **evidence** that a program behaves rightly on examined cases. To be valuable, every test case must have a **test oracle** stating which results are acceptable.
 
-Ví dụ:
+Example:
 
 ~~~python
 result = tim_vi_tri_dau_tien([2, 2, 5], 2)
 
-# Kiểm tra yếu: đúng kiểu và trỏ tới một phần tử khớp.
+# Weak check: right type and points to a matching element.
 assert isinstance(result, int)
 assert result >= 0
 assert [2, 2, 5][result] == 2
 
-# Kiểm tra theo đặc tả "lần đầu": mạnh hơn và phát hiện sai khác.
+# Check against "first" specification: stronger and catches discrepancy.
 assert result == 0
 ~~~
 
-Ba kiểm tra đầu đều chấp nhận kết quả `1`, dù sai yêu cầu “đầu tiên”. Một bộ kiểm thử có thể **vượt qua tất cả ca đã viết nhưng vẫn bỏ lọt lỗi** khi phép kiểm tra quá yếu.
+The first three checks all accept `1`, despite violating the “first” requirement. A test suite can **pass all written cases and still let bugs slip through** when checks are too weak.
 
-### 9.1. Kiểm thử ví dụ và kiểm thử thuộc tính
+### 9.1. Example-Based Tests and Property-Based Testing
 
-- **Kiểm thử ví dụ** (*example-based tests*): chọn đầu vào cụ thể, xác định kết quả hoặc điều kiện đầu ra cụ thể.
-- **Kiểm thử thuộc tính** (*property-based testing*): tạo nhiều đầu vào hợp lệ và kiểm tra **một quan hệ tổng quát** phải đúng với mọi kết quả.
-- **Kiểm thử hồi quy** (*regression testing*): giữ lại ca đã phát hiện lỗi để ngăn lỗi tái diễn sau khi sửa hoặc mở rộng mã.
+- **Example-based tests**: pick specific inputs and check specific expected outputs or output conditions.
+- **Property-based testing**: generate many valid inputs and check **a general relation** that must hold for all results.
+- **Regression testing**: retain cases that exposed bugs to prevent bugs from recurring after fixing or extending code.
 
-Ví dụ thuộc tính của hàm tìm kiếm lần đầu:
+Property example for first-occurrence search:
 
 ~~~python
 def dung_dac_ta_tim_dau_tien(a: list[int], x: int, y: int) -> bool:
@@ -468,107 +468,107 @@ kiem_thu_mot_mau([2, 2, 5], 2)
 kiem_thu_mot_mau([-1, 0, 3], 9)
 ~~~
 
-Ở đây, **bộ kiểm tra thuộc tính** cũng là mã có thể chứa lỗi. Muốn tăng mức tin cậy, cần diễn đạt thuộc tính độc lập với thuật toán được thử và kiểm tra những trường hợp biên trong chính bộ kiểm tra.
+Here, the **property checker** is also code that could contain bugs. To increase confidence, express the property independently of the tested algorithm and test edge cases within the checker itself.
 
-### 9.2. Kiểm thử biến hình khi khó biết đáp án chính xác
+### 9.2. Metamorphic Testing When Exact Answers Are Hard to Know
 
-Với các phép tính phức tạp, đôi khi không dễ biết ngay kết quả đúng cho một đầu vào lớn. Có thể dùng **quan hệ biến hình** (*metamorphic relations*) giữa nhiều lượt chạy.
+For complex computations, it is sometimes not easy to know the exact right result for a large input immediately. One can use **metamorphic relations** across multiple runs.
 
-Ví dụ với hàm đếm tần suất của danh sách:
+For example, for a list frequency-counting function:
 
-- Hoán vị thứ tự đầu vào **không được** làm thay đổi số lần xuất hiện của mỗi giá trị.
-- Ghép thêm một phần tử `x` phải làm số đếm của `x` tăng đúng 1, các giá trị khác giữ nguyên.
-- Tần suất của mọi khóa cộng lại bằng độ dài danh sách đầu vào.
+- Permuting input order **must not** change the occurrence count of each value.
+- Appending an element `x` must increase the count of `x` by exactly 1 while leaving other values unchanged.
+- Frequencies of all keys sum to the length of the input list.
 
-Với thuật toán tìm đường đi ngắn nhất trên đồ thị không trọng số, khi **thêm một cạnh**, độ dài đường đi ngắn nhất giữa hai đỉnh đã kết nối **không thể tăng**, miễn là biểu diễn đồ thị và ý nghĩa cạnh không đổi.
+For a shortest-path algorithm on an unweighted graph, when **adding an edge**, the shortest-path length between two already-connected vertices **cannot increase**, provided graph representation and edge semantics remain unchanged.
 
-Các quan hệ biến hình rất hữu ích khi chưa có bộ đáp án mẫu lớn, nhưng **không tự chứng minh toàn bộ cài đặt đúng**: hai kết quả đều sai vẫn có thể vô tình thỏa một quan hệ.
+Metamorphic relations are very useful when large reference answer sets are unavailable, yet **do not by themselves prove the entire implementation correct**: two wrong results can still accidentally satisfy a relation.
 
-### 9.3. Phân lớp tương đương và giá trị biên
+### 9.3. Equivalence Partitioning and Boundary Values
 
-Nếu đầu vào hợp lệ của một hàm là số lượng từ 1 đến 100, các lớp cần xét gồm: hợp lệ ở giữa, đúng cận dưới, đúng cận trên, ngay ngoài cận, sai kiểu, giá trị thiếu. Với dãy, thêm các lớp: rỗng, một phần tử, trùng lặp, chưa sắp xếp, nhiều đáp án.
+If a function's valid input is a count from 1 to 100, partitions to consider include: valid middle, exact lower bound, exact upper bound, just outside bounds, wrong type, and missing value. For arrays, add partitions: empty, single element, duplicates, unsorted, multiple answers.
 
-**Một điều kiện biên thay đổi có thể làm đổi đáp án đúng:** `n < 10` và `n <= 10` khác nhau tại đúng `n=10`. Do đó dùng các ca sát biên thường hiệu quả hơn chỉ chọn giá trị điển hình.
+**Changing one boundary condition can change the right answer:** `n < 10` and `n <= 10` differ right at `n=10`. Therefore, using cases close to boundaries is often more effective than picking only typical values.
 
-### 9.4. Kiểm thử đơn vị, tích hợp và từ đầu đến cuối
+### 9.4. Unit, Integration, and End-to-End Testing
 
-Một hàm có thể đúng khi chạy độc lập nhưng sai khi kết nối với hệ thống:
+A function can be right in isolation yet wrong when wired into a system:
 
-| Mức kiểm thử | Ví dụ câu hỏi |
+| Testing level | Example question |
 |---|---|
-| Đơn vị (*unit*) | Hàm tìm kiếm trả đúng chỉ số theo đặc tả chưa? |
-| Tích hợp (*integration*) | Dữ liệu từ API có được giải mã thành đúng kiểu và thứ tự không? |
-| Từ đầu đến cuối (*end-to-end*) | Người dùng nhận đúng bản ghi, đúng quyền truy cập, đúng trạng thái không? |
-| Tính chất phi chức năng | Hệ thống đáp ứng độ trễ, tính toàn vẹn, giới hạn bộ nhớ theo yêu cầu không? |
-| Kiểm thử chịu tải, lỗi | Khi timeout, mất mạng hoặc tranh chấp, có phá vỡ hợp đồng không? |
+| Unit | Does the search function return the right index per specification? |
+| Integration | Is data from the API decoded into the right type and order? |
+| End-to-end | Does the user receive the right record, right access permissions, and right state? |
+| Non-functional properties | Does the system meet required latency, integrity, and memory bounds? |
+| Load and fault testing | Under timeouts, network loss, or contention, is the contract broken? |
 
-Kiểm thử tốt cần bao phủ nhiều lớp vì lỗi có thể nằm trong **giả định giao tiếp giữa các thành phần**, không chỉ trong thuật toán lõi.
+Good testing must cover multiple layers because bugs may lie in **communication assumptions between components**, not only inside core algorithms.
 
-## 10. Phân tích tĩnh, chứng minh và giới hạn của bằng chứng
+## 10. Static Analysis, Proofs, and Limits of Evidence
 
-### 10.1. Các loại bằng chứng trả lời những câu hỏi khác nhau
+### 10.1. Different Types of Evidence Answer Different Questions
 
-| Phương pháp | Cho biết điều gì? | Giới hạn cần hiểu |
+| Method | What does it show? | Limits to understand |
 |---|---|---|
-| Chạy ví dụ và so kết quả | Chương trình đúng ở những ca đã thử theo phép kiểm tra | Không bao phủ mọi đầu vào |
-| Kiểm thử thuộc tính, fuzzing | Khám phá nhiều dữ liệu và phản ví dụ | Có thể bỏ sót trường hợp; phụ thuộc cách sinh và oracle |
-| Kiểm thử tích hợp | Các thành phần phối hợp đúng ở các tình huống đã chạy | Môi trường thử có thể khác môi trường thật |
-| Phân tích tĩnh, kiểm tra kiểu | Phát hiện một số lớp lỗi mà không cần chạy | Không chứng minh đầy đủ mọi hành vi |
-| Bất biến, quy nạp, bộ ba Hoare | Giải thích vì sao thuộc tính đúng cho cả lớp đầu vào trong mô hình | Cần giả định và lập luận chính xác |
-| Kiểm chứng mô hình (*model checking*) | Xét hữu hạn hoặc biểu diễn trạng thái theo mô hình và tìm phản ví dụ | Độ đúng chỉ được bảo đảm trong mô hình và phạm vi đã xét |
-| Chứng minh hình thức | Chứng minh thuộc tính được hình thức hóa từ tiên đề và quy tắc | Không tự bảo đảm đặc tả đã phản ánh đúng ý định |
+| Running examples and comparing outputs | Program is right on tested cases per check | Does not cover all inputs |
+| Property-based testing, fuzzing | Explores diverse data and counterexamples | Can miss cases; depends on generator and oracle |
+| Integration testing | Components collaborate rightly in executed scenarios | Test environment may differ from production |
+| Static analysis, type checking | Detects certain bug classes without running | Does not fully prove all behaviors |
+| Invariants, induction, Hoare triples | Explains why a property holds for a whole input class in the model | Requires accurate assumptions and reasoning |
+| Model checking | Explores finite or symbolically represented states and finds counterexamples | Correctness guaranteed only within modeled scope |
+| Formal proof | Proves formalized properties from axioms and rules | Does not automatically guarantee specification matches intent |
 
-**Không có phương pháp nào thay được việc đặc tả đúng vấn đề.** Một chương trình được chứng minh đáp ứng một hợp đồng thiếu điều kiện bảo mật vẫn có thể vi phạm yêu cầu bảo mật thực tế.
+**No method replaces specifying the right problem.** A program proven to satisfy a contract missing a security condition can still violate real security requirements.
 
-### 10.2. Đọc một chứng minh phải kiểm tra giả định
+### 10.2. Reading a Proof Requires Checking Assumptions
 
-Một lời chứng minh tìm kiếm nhị phân có thể dùng câu:
+A binary search proof might use the sentence:
 
-> Vì dãy đã sắp xếp, nếu `a[mid] < x` thì mọi vị trí phía trái cũng nhỏ hơn `x`.
+> Because the array is sorted, if `a[mid] < x`, then all positions to the left are also smaller than `x`.
 
-Lập luận này **đúng khi tiền điều kiện sắp xếp được bảo đảm**. Nó không đúng với dãy bất kỳ. Chứng minh không “làm phép thuật”; nó áp dụng quy tắc logic cho các giả định đã nêu.
+This reasoning is **right when the sorted precondition is guaranteed**. It does not hold for an arbitrary array. A proof does not “work magic”; it applies logical rules to stated assumptions.
 
-Khi đọc hoặc viết chứng minh, hãy tự hỏi:
+When reading or writing a proof, ask yourself:
 
-1. **Mô hình dữ liệu** là gì? Số nguyên toán học hay số nguyên cố định có thể tràn?
-2. **Tiền điều kiện** được bảo đảm bởi ai?
-3. **Lời gọi phụ** có kết thúc và tuân thủ hợp đồng không?
-4. **Môi trường** có ổn định trong lúc tính không?
-5. Thuộc tính được chứng minh là **đúng bộ phận** hay đã gồm tính kết thúc?
-6. Có xét **ngoại lệ**, giá trị không hợp lệ và tác dụng phụ theo đúng yêu cầu không?
+1. What is the **data model**? Mathematical integers or fixed-width integers that can overflow?
+2. Who guarantees the **precondition**?
+3. Do **helper calls** terminate and obey their contracts?
+4. Is the **environment** stable during computation?
+5. Is the proven property **partial correctness** or does it include termination?
+6. Are **exceptions**, invalid values, and side effects accounted for as required?
 
-### 10.3. Khi đặc tả không thể quyết định tự động
+### 10.3. When Specifications Cannot Be Decided Automatically
 
-Với chương trình tùy ý, không tồn tại một công cụ tổng quát luôn quyết định đúng việc chương trình có dừng trên mọi đầu vào hay không — đây là nội dung của **bài toán dừng** (*halting problem*). Vì vậy, kiểm chứng chương trình thực tế thường chọn **phạm vi, kiểu dữ liệu, cấu trúc chương trình và thuộc tính cụ thể** có thể phân tích được.
+For arbitrary programs, there exists no general tool that always correctly decides whether a program halts on every input—this is the content of the **halting problem**. Therefore, practical program verification usually chooses **specific scopes, data types, program structures, and properties** that are analyzable.
 
-Không nên suy từ giới hạn này rằng “không thể chứng minh thuật toán nào đúng”. Rất nhiều thuật toán cụ thể có bất biến, quy nạp, đại lượng giảm hoặc chứng minh theo cấu trúc dữ liệu đủ rõ để đạt kết luận chặt chẽ trong miền đã định nghĩa.
+One should not conclude from this limit that “no algorithm can be proven correct”. Many concrete algorithms have clear enough invariants, induction, decreasing quantities, or structural proofs to reach rigorous conclusions within their defined domains.
 
-## 11. Ví dụ nghiệp vụ: kết quả tiền trông hợp lý nhưng sai quy tắc làm tròn
+## 11. Business Example: Monetary Results That Look Plausible Yet Violate Rounding Rules
 
-Một dịch vụ tính chiết khấu có thể trả ra con số rất gần với kỳ vọng của người dùng, nhưng đúng/sai phụ thuộc **công thức và quy tắc làm tròn được quy định**.
+A discount calculation service might return a number very close to user expectations, yet right/wrong depends on **the prescribed formula and rounding rule**.
 
-Giả sử đặc tả minh họa:
+Suppose an illustrative specification states:
 
-- `subtotal_vnd` là số nguyên không âm (đơn vị VND).
-- `discount_percent` là số nguyên từ 0 đến 100.
-- Tiền giảm bằng phần nguyên của tích `subtotal_vnd * discount_percent / 100`.
-- Tiền phải trả bằng tổng trừ tiền giảm; không có tác dụng phụ.
+- `subtotal_vnd` is a non-negative integer (in VND).
+- `discount_percent` is an integer from 0 to 100.
+- Discount amount equals the integer floor of `subtotal_vnd * discount_percent / 100`.
+- Payable amount equals subtotal minus discount amount; no side effects.
 
-Viết toán học:
+Written mathematically:
 
 \[
 D=\left\lfloor\frac{S p}{100}\right\rfloor,
 \qquad T=S-D,
 \]
 
-với \(S\) là tổng trước giảm, \(p\) là phần trăm giảm.
+where \(S\) is the subtotal before discount and \(p\) is the discount percentage.
 
 ~~~python
 def tong_tien_sau_giam(subtotal_vnd: int, discount_percent: int) -> int:
     if type(subtotal_vnd) is not int or subtotal_vnd < 0:
-        raise ValueError("subtotal_vnd phải là số nguyên không âm")
+        raise ValueError("subtotal_vnd must be a non-negative integer")
     if type(discount_percent) is not int or not 0 <= discount_percent <= 100:
-        raise ValueError("discount_percent phải là số nguyên từ 0 đến 100")
+        raise ValueError("discount_percent must be an integer from 0 to 100")
 
     discount_vnd = subtotal_vnd * discount_percent // 100
     return subtotal_vnd - discount_vnd
@@ -579,7 +579,7 @@ assert tong_tien_sau_giam(100, 0) == 100
 assert tong_tien_sau_giam(100, 100) == 0
 ~~~
 
-Một cách cài đặt khác:
+Another implementation:
 
 ~~~python
 def tinh_kieu_khac(subtotal_vnd: int, discount_percent: int) -> int:
@@ -589,43 +589,43 @@ def tinh_kieu_khac(subtotal_vnd: int, discount_percent: int) -> int:
 print(tinh_kieu_khac(105, 10))  # 94
 ~~~
 
-Hàm thứ hai **có vẻ hợp lý**, vì lấy 90% của 105, nhưng theo hợp đồng đã chọn nó sai: phải **làm tròn tiền giảm trước**, không làm tròn trực tiếp tổng sau giảm.
+The second function **looks plausible**, since it takes 90% of 105, yet under the chosen contract it is wrong: it must **round the discount amount first**, not round the post-discount total directly.
 
-**Bài học:** “94 hay 95 đều gần đúng” không phải cách chấp nhận được khi kết quả nghiệp vụ cần **đúng đến đơn vị tiền** và quy tắc làm tròn đã được định nghĩa. Nếu doanh nghiệp chọn quy tắc khác, đặc tả và ca kiểm thử sẽ thay đổi; không thể phán quyết đúng sai khi chưa biết quy tắc.
+**Lesson:** “94 or 95 are both close” is unacceptable when business results require **exactness to the currency unit** and the rounding rule has been defined. If the business chooses another rule, the specification and test cases change; correctness cannot be judged without knowing the rule.
 
-### 11.1. Tại sao cần chú ý biểu diễn số?
+### 11.1. Why Pay Attention to Number Representation?
 
-Với phép tính tiền đòi tính chính xác theo đơn vị nhỏ nhất, số nguyên hoặc kiểu thập phân có quy tắc làm tròn rõ ràng thường phù hợp hơn số thực nhị phân tùy tiện. Ví dụ `0.1+0.2 == 0.3` có thể là `False` trong binary64 vì sai số biểu diễn.
+For monetary calculations requiring exactness in the smallest unit, integers or decimal types with explicit rounding rules are usually more suitable than arbitrary binary floating-point numbers. For example, `0.1+0.2 == 0.3` can be `False` in binary64 due to representation error.
 
-Một bộ kiểm thử dùng `==` trên kết quả của các phép tính số thực xấp xỉ có thể **bác bỏ nhầm** kết quả đủ chính xác, nhưng việc thay mọi phép so sánh bằng dung sai cũng có thể **chấp nhận nhầm** sai lệch nghiệp vụ. Chọn cách so sánh theo miền, đơn vị, mục tiêu chính xác và giới hạn sai số trong đặc tả.
+A test suite using `==` on results of approximate floating-point arithmetic can **falsely reject** sufficiently accurate results, yet replacing every comparison with a tolerance can also **falsely accept** business discrepancies. Choose comparison rules according to the domain, units, precision goals, and error bounds in the specification.
 
-### 11.2. Trường hợp điều kiện đúng trong mã nhưng sai ở hệ thống
+### 11.2. When Conditions Are Right in Code Yet Wrong in the System
 
-Trong hệ thống bán hàng thật, giá có thể được lấy từ cơ sở dữ liệu. Nếu API tính tiền dựa vào trường `unit_price` do trình duyệt gửi và không kiểm tra với nguồn giá có thẩm quyền, phép nhân có thể **đúng về toán học** nhưng **sai về nghiệp vụ và bảo mật**.
+In a real sales system, prices may be fetched from a database. If a billing API relies on a `unit_price` field sent by the browser without verifying against an authoritative price source, the multiplication can be **mathematically right** yet **wrong in business logic and security**.
 
-Vì vậy, độ đúng cần xét **dữ liệu đầu vào có đáng tin không** và **nguồn nào chịu trách nhiệm xác nhận**, không chỉ những phép toán trên giá trị đã nhận.
+Therefore, correctness must examine **whether input data is trustworthy** and **which source is responsible for validation**, not merely arithmetic on received values.
 
-## 12. Khi chương trình tương tác với hệ thống: đúng đầu ra chưa đủ
+## 12. When Programs Interact with Systems: Right Output Is Not Enough
 
-Trong hệ điều hành, mạng và cơ sở dữ liệu, cùng một lời gọi có thể chịu ảnh hưởng của trạng thái bên ngoài, lỗi kết nối, quyền truy cập và việc nhiều tác vụ thực hiện đồng thời. Vì vậy, đặc tả cần làm rõ **đúng trong hoàn cảnh nào, quan sát những gì và bảo đảm đến mức nào**.
+In operating systems, networks, and databases, the same call can be affected by external state, connection errors, access permissions, and concurrent execution of multiple tasks. Thus, specifications must clarify **under what circumstances it is right, what is observed, and to what extent it is guaranteed**.
 
-### 12.1. Cơ sở dữ liệu: kiểm tra rồi ghi không luôn đúng
+### 12.1. Databases: Check-Then-Write Is Not Always Right
 
-Giả sử bảng tồn kho có `stock=1`. Hai yêu cầu mua hàng đến gần nhau:
+Suppose an inventory table has `stock=1`. Two purchase requests arrive closely together:
 
 ~~~text
-Yêu cầu A                 Yêu cầu B
+Request A                 Request B
 ----------------------    ----------------------
-Đọc stock = 1             Đọc stock = 1
-Kiểm tra "stock >= 1"     Kiểm tra "stock >= 1"
-Đồng ý bán                Đồng ý bán
-Ghi stock = 0             Ghi stock = 0
-Báo thành công            Báo thành công
+Read stock = 1            Read stock = 1
+Check "stock >= 1"        Check "stock >= 1"
+Approve sale              Approve sale
+Write stock = 0           Write stock = 0
+Report success            Report success
 ~~~
 
-Mỗi luồng riêng lẻ có thể *trông hợp lý*: kiểm tra có hàng rồi bán. Nhưng sau hai giao dịch thành công, hệ thống đã bán **hai đơn vị hàng** khi chỉ có một đơn vị. Nếu quy tắc nghiệp vụ là “không bán vượt tồn kho”, hệ thống **sai về tính toàn vẹn**.
+Each flow individually may *look plausible*: check availability then sell. Yet after two successful transactions, the system sold **two units** when only one existed. If the business rule is “never oversell inventory”, the system is **wrong regarding integrity**.
 
-Một cách thể hiện điều kiện ở nơi cập nhật là thao tác có điều kiện, ví dụ về ý tưởng SQL:
+One way to express the condition at the update site is a conditional operation, conceptually in SQL:
 
 ~~~sql
 UPDATE inventory
@@ -634,37 +634,37 @@ WHERE product_id = :product_id
   AND stock >= 1;
 ~~~
 
-Ứng dụng phải kiểm tra **số dòng được cập nhật** trong một giao dịch phù hợp. Nếu không cập nhật dòng nào, không được báo đã mua thành công. Thiết kế đầy đủ còn phải tính đến ràng buộc cơ sở dữ liệu, ghi đơn hàng, rollback, mức cô lập và quy tắc retry. Lệnh mẫu trên **không tự động giải quyết mọi vấn đề giao dịch**.
+The application must check the **number of updated rows** within an appropriate transaction. If zero rows are updated, it must not report a successful purchase. A complete design must also account for database constraints, order creation, rollback, isolation levels, and retry rules. The sample statement above **does not automatically solve all transaction issues**.
 
-**Bất biến nghiệp vụ** có thể là:
+A **business invariant** might be:
 
 \[
 stock\ge0
 \]
 
-và với mỗi đơn hàng đã xác nhận thành công, thay đổi tồn kho tương ứng phải được ghi nhận **đúng một lần** theo hợp đồng.
+and for each successfully confirmed order, the corresponding inventory change must be recorded **exactly once** per contract.
 
-Một hàm tính số lượng còn lại đúng về số học vẫn có thể làm sai toàn hệ thống nếu các thao tác đọc–ghi không được thực hiện với tính nguyên tử cần thiết.
+A function computing remaining stock accurately in arithmetic can still cause system-wide errors if read–write operations are not executed with necessary atomicity.
 
-### 12.2. Mạng: báo thành công không đồng nghĩa thực hiện đúng một lần
+### 12.2. Networks: Reporting Success Does Not Mean Executing Exactly Once
 
-Giả sử một dịch vụ nhận yêu cầu “tạo thanh toán”. Máy chủ đã xử lý thành công nhưng gói phản hồi bị mất. Máy khách chờ quá lâu và gửi lại yêu cầu.
+Suppose a service receives a “create payment” request. The server processes it successfully, but the response packet is lost. The client times out waiting and resends the request.
 
-Nếu máy chủ thực hiện yêu cầu thêm lần nữa, người dùng có thể bị ghi nhận **hai giao dịch**. Từ góc nhìn mã xử lý một yêu cầu riêng lẻ, mỗi lần xử lý có thể hợp lệ; từ góc nhìn **đặc tả nghiệp vụ**, việc tạo thanh toán hai lần là sai.
+If the server executes the request a second time, the user may be charged with **two transactions**. From the perspective of code handling a single request, each execution may be valid; from the **business specification** perspective, creating the payment twice is wrong.
 
-Một thiết kế thường dùng **khóa chống lặp** (*idempotency key*) do khách gửi, với quy tắc:
+One design commonly uses an **idempotency key** sent by the client, with rules:
 
-- Cùng khóa và cùng nội dung yêu cầu chỉ được thực hiện tác dụng nghiệp vụ tương ứng theo chính sách đã định.
-- Kết quả đã xử lý được lưu hoặc truy xuất để trả nhất quán cho các lần gửi lại.
-- Khóa cần có phạm vi, thời hạn, quy tắc xử lý khác nội dung, lỗi và tính nhất quán lưu trữ rõ ràng.
+- The same key and same request payload execute the corresponding business effect only according to defined policy.
+- The processed result is stored or retrieved to return consistently on retries.
+- Keys need clear scope, expiration, mismatch-payload handling, error rules, and storage consistency.
 
-**Không nên kết luận có xử lý “đúng một lần” chỉ vì đã thêm một tham số tên `idempotency_key`.** Đó là thuộc tính đầu–cuối cần có cơ chế lưu và kiểm soát cạnh tranh đúng.
+**Do not conclude you have “exactly-once” processing merely because you added a parameter named `idempotency_key`.** That is an end-to-end property requiring proper storage and concurrency control mechanisms.
 
-### 12.3. Hệ điều hành: kết quả đúng nhưng rò rỉ tài nguyên
+### 12.3. Operating Systems: Right Result Yet Resource Leaks
 
-Một thao tác đọc tệp có thể trả nội dung chính xác nhưng không đóng tệp hay giải phóng khóa trong một số nhánh lỗi. Nếu đặc tả bao gồm “không để rò rỉ tài nguyên” hoặc “giải phóng tài nguyên khi thất bại”, chương trình vẫn chưa đúng.
+A file-read operation might return accurate content yet fail to close the file or release a lock in certain error branches. If the specification includes “no resource leaks” or “release resources on failure”, the program is still wrong.
 
-Một cấu trúc quản lý tài nguyên trong Python:
+A resource-management construct in Python:
 
 ~~~python
 def doc_noi_dung(path: str) -> str:
@@ -672,145 +672,145 @@ def doc_noi_dung(path: str) -> str:
         return f.read()
 ~~~
 
-Khối `with` giúp đóng tệp khi rời phạm vi trong nhiều trường hợp, kể cả khi phát sinh ngoại lệ khi đọc. Tuy nhiên độ đúng của hàm vẫn phụ thuộc các điều kiện ngoài mã: quyền truy cập, tệp tồn tại, dữ liệu có thể giải mã UTF-8, tài nguyên còn đủ và hợp đồng về kích thước dữ liệu.
+The `with` block ensures the file is closed upon leaving scope in many cases, including when exceptions arise during reading. Still, the function's correctness depends on external conditions: permissions, file existence, UTF-8 decodability, sufficient resources, and data size contracts.
 
-**Phép chứng minh ở mức thuật toán không phủ nhận khả năng môi trường thất bại.** Nó phải nêu các giả định hoặc quy định đường xử lý lỗi.
+**An algorithmic-level proof does not rule out environmental failures.** It must state assumptions or specify error-handling paths.
 
-### 12.4. Quyền truy cập cũng thuộc độ đúng
+### 12.4. Access Control Also Belongs to Correctness
 
-Một API trả đúng thông tin người dùng yêu cầu, nhưng trả cho **sai người** vì thiếu kiểm tra phân quyền, là sai nếu đặc tả bao gồm bảo mật. Tính đúng không đơn giản là “dữ liệu trả về trùng với bản ghi có ID đã gửi”; nó còn bao gồm **người gọi có quyền xem bản ghi đó** hay không.
+An API that returns the exact information a user requested, yet returns it to the **wrong person** due to missing authorization checks, is wrong if the specification includes security. Correctness is not simply “returned data matches the record with the sent ID”; it also includes whether **the caller has permission to view that record**.
 
-Một tiền điều kiện hoặc quy tắc kiểm tra có thể là:
+A precondition or check rule can be:
 
 \[
 Authorized(user,resource,action).
 \]
 
-Nếu điều kiện này không được đáp ứng, kết quả đúng thường là một nhánh từ chối phù hợp, không phải tiếp tục tính và trả nội dung bí mật.
+If this condition is not met, the right result is typically an appropriate denial branch, not proceeding to compute and return confidential content.
 
-## 13. Có vẻ hợp lý khi chạy, nhưng sai khi bị thay đổi đầu vào hoặc môi trường
+## 13. Plausible When Run, Yet Wrong When Input or Environment Changes
 
-### 13.1. Không thể suy ý nghĩa từ tên biến hoặc ví dụ mẫu
+### 13.1. Meaning Cannot Be Inferred from Variable Names or Sample Examples
 
-Một hàm có tên `is_valid` không được mặc định là “đã xác thực mọi điều kiện”. Nó có thể mới kiểm tra một số trường. Một bảng dữ liệu có cột `status="PAID"` không tự chứng minh mọi tác dụng phụ của thanh toán đã hoàn tất.
+A function named `is_valid` must not be assumed to have “validated all conditions”. It might only check a few fields. A database table with column `status="PAID"` does not by itself prove all payment side effects have completed.
 
-Cần dựa vào **hợp đồng có thể kiểm tra**:
+We must rely on a **verifiable contract**:
 
-- Giá trị được chọn từ nguồn nào?
-- Kiểu, miền và thời điểm quan sát là gì?
-- Kết quả thành công đi kèm thay đổi trạng thái nào?
-- Với dữ liệu thiếu hoặc không nhất quán, hệ thống trả gì?
-- Những phần nào do thành phần khác bảo đảm?
+- From which source is the value chosen?
+- What are the type, domain, and observation point?
+- Which state changes accompany a successful result?
+- Given missing or inconsistent data, what does the system return?
+- Which parts are guaranteed by other components?
 
-### 13.2. Dữ liệu đầu vào ngoài giả định
+### 13.2. Inputs Outside Assumptions
 
-Một thuật toán tính trung bình:
+An averaging algorithm:
 
 ~~~python
 def trung_binh(scores: list[float]) -> float:
     return sum(scores) / len(scores)
 ~~~
 
-trả đúng với nhiều danh sách không rỗng. Nhưng với `[]`, nó phát sinh lỗi chia cho 0. Đây có phải bug không?
+returns rightly for many non-empty lists. However, on `[]`, it raises a division-by-zero error. Is this a bug?
 
-- **Nếu đặc tả cho phép danh sách rỗng** và yêu cầu trả `None`, đây là lỗi.
-- **Nếu đặc tả yêu cầu danh sách không rỗng** và người gọi phải bảo đảm điều đó, ví dụ rỗng nằm ngoài miền hợp lệ; cần xem hợp đồng nói gì về vi phạm tiền điều kiện.
-- **Nếu API công khai hứa từ chối đầu vào rỗng bằng lỗi rõ ràng**, việc phát sinh ngoại lệ không được xử lý có thể không đáp ứng yêu cầu giao diện.
+- **If the specification allows empty lists** and requires returning `None`, this is a bug.
+- **If the specification requires non-empty lists** and the caller must guarantee that, then empty is outside the valid domain; one must check what the contract says about precondition violations.
+- **If a public API promises to reject empty inputs with a clear error**, raising an unhandled exception may fail interface requirements.
 
-Không đủ thông tin để kết luận đúng/sai chỉ từ tên hàm hay một lần chạy. Ta cần **miền hợp lệ và quy tắc lỗi**.
+There is not enough information to judge right/wrong from just a function name or one run. We need the **valid domain and error rules**.
 
-### 13.3. Giá trị đặc biệt làm phá các giả định so sánh
+### 13.3. Special Values Break Comparison Assumptions
 
-Một thuật toán xếp hạng số thực có thể dựa vào luật “hoặc \(x<y\), hoặc \(x=y\), hoặc \(x>y\)”. Luật ấy đúng với các số thực toán học trong thứ tự toàn phần, nhưng không mặc nhiên đúng với `NaN` của số dấu phẩy động IEEE 754: ba phép so sánh này đều có thể trả sai khi có `NaN`.
+A floating-point ranking algorithm might rely on the law “either \(x<y\), \(x=y\), or \(x>y\)”. That law holds for mathematical real numbers in a total order, but does not automatically hold for IEEE 754 floating-point `NaN`: all three comparisons can return false when `NaN` is present.
 
-Do đó một thuật toán sắp xếp được chứng minh đúng theo **thứ tự toàn phần** không tự đúng trên dãy chứa mọi giá trị `float` có thể biểu diễn. Cần quy định rõ miền loại `NaN`, hoặc định nghĩa một phép so sánh có thứ tự toàn phần nhất quán với mục tiêu ứng dụng.
+Therefore, a sorting algorithm proven correct under a **total order** is not automatically correct on arrays containing all representable `float` values. One must explicitly exclude `NaN` from the domain, or define a comparison with a total order consistent with application goals.
 
-### 13.4. Tràn số nguyên làm đổi ý nghĩa phép toán
+### 13.4. Integer Overflow Changes Operation Meaning
 
-Ví dụ tính trung điểm:
+Example of computing a midpoint:
 
 ~~~text
 mid = (left + right) // 2
 ~~~
 
-Trong toán học với số nguyên không giới hạn, phép tính hợp lệ khi `left<=right`. Nhưng ở ngôn ngữ dùng kiểu nguyên cố định, `left+right` có thể tràn số. Một biến thể thường được sử dụng khi hai biên nguyên không âm là:
+In mathematics with unbounded integers, the expression is valid when `left<=right`. Yet in languages using fixed-width integers, `left+right` can overflow. A commonly used variant for non-negative integer bounds is:
 
 ~~~text
 mid = left + (right - left) // 2
 ~~~
 
-Biến thể này tránh cộng trực tiếp hai biên lớn, nhưng vẫn cần kiểm tra phép trừ và các phép toán khác phù hợp giới hạn kiểu số. **Chứng minh trên số nguyên toán học** cần được liên hệ với **mô hình biểu diễn thực tế** để bảo đảm cài đặt đúng.
+This variant avoids directly adding two large bounds, yet still requires checking subtraction and other operations against numeric type limits. **Proofs on mathematical integers** must be connected to the **actual representation model** to ensure a right implementation.
 
-## 14. Quy trình thực hành: đi từ đặc tả tới bằng chứng
+## 14. Practical Workflow: Going from Specification to Evidence
 
-Một quy trình kiểm chứng khả thi cho một hàm hoặc mô-đun nhỏ:
+A workable verification workflow for a small function or module:
 
-1. **Viết mục tiêu chính xác.** “Tìm kiếm” chưa đủ; cần chỉ rõ lần đầu, lần cuối hay bất kỳ vị trí, có được sửa dữ liệu không.
-2. **Chọn miền hợp lệ.** Loại dữ liệu, cận, điều kiện thứ tự, trường hợp rỗng, dữ liệu trùng, tính khả dụng của môi trường.
-3. **Viết hậu điều kiện và lỗi.** Kết quả nào được phép, khi nào trả không tìm thấy và khi nào phải từ chối.
-4. **Liệt kê những giả định không được thay đổi.** Ví dụ dãy phải sắp xếp, không có `NaN`, thao tác cập nhật phải nguyên tử.
-5. **Chọn thuật toán và lập luận bất biến.** Mô tả điều luôn đúng sau mỗi bước, tại sao đúng khi bắt đầu và được bảo toàn.
-6. **Chứng minh tiến triển/kết thúc.** Dùng đại lượng giảm hoặc một lập luận hữu hạn khác, và xét các lời gọi phụ có thể chờ.
-7. **Viết ca kiểm thử từ đặc tả.** Bao gồm bình thường, rỗng, trùng, sát biên, không có kết quả, lỗi kiểu và lỗi trạng thái.
-8. **Chủ động tìm phản ví dụ.** Dùng dữ liệu nhỏ dễ kiểm tra, kiểm thử thuộc tính, fuzzing và thu nhỏ đầu vào gây lỗi.
-9. **Kiểm tra các ranh giới tích hợp.** Dữ liệu có được truyền đúng kiểu/đơn vị không, lỗi được xử lý đúng chưa, có nguy cơ cạnh tranh không.
-10. **Đánh giá tài nguyên và bảo đảm phi chức năng.** Bao gồm bộ nhớ, độ trễ, độ chính xác số, phân quyền, tính nhất quán.
-11. **Ghi lại điều được và chưa được chứng minh.** Ví dụ: “đúng cho mọi dãy số nguyên hữu hạn đã sắp xếp”, không viết quá thành “đúng cho mọi dữ liệu”.
+1. **Write the exact goal.** “Search” is not enough; specify first, last, or any position, and whether data may be mutated.
+2. **Choose the valid domain.** Data types, bounds, ordering conditions, empty cases, duplicates, environmental availability.
+3. **Write postconditions and errors.** What results are allowed, when to return not-found, and when to reject.
+4. **List invariant assumptions.** E.g., array must be sorted, no `NaN`, update operation must be atomic.
+5. **Choose algorithm and invariant argument.** Describe what always holds after each step, why it holds initially, and how it is preserved.
+6. **Prove progress/termination.** Use a decreasing quantity or another finiteness argument, and examine sub-calls that might block.
+7. **Write test cases from the specification.** Include normal, empty, duplicate, boundary, not-found, type-error, and state-error cases.
+8. **Actively seek counterexamples.** Use small easily verifiable data, property-based testing, fuzzing, and shrink failing inputs.
+9. **Check integration boundaries.** Is data passed in the right type/units, are errors handled properly, are there concurrency risks?
+10. **Evaluate resources and non-functional guarantees.** Include memory, latency, numerical precision, authorization, and consistency.
+11. **Document what has and has not been proven.** E.g., “correct for all sorted finite integer arrays”, do not overclaim “correct for all data”.
 
-Có thể hình dung:
+We can visualize this as:
 
 ~~~text
-Yêu cầu thực tế
+Real requirement
       |
       v
-Đặc tả: đầu vào / đầu ra / trạng thái / lỗi
+Specification: input / output / state / errors
       |
       v
-Thuật toán + bất biến + điều kiện dừng
+Algorithm + invariant + termination condition
       |
       v
-Cài đặt cụ thể
+Concrete implementation
       |
-      +--> Kiểm thử ví dụ và trường hợp biên
+      +--> Example-based and boundary testing
       |
-      +--> Thuộc tính, fuzzing, kiểm thử biến hình
+      +--> Properties, fuzzing, metamorphic testing
       |
-      +--> Lập luận hoặc chứng minh hình thức theo phạm vi
+      +--> Reasoning or formal proof within scope
       |
-      +--> Kiểm thử tích hợp, môi trường, tài nguyên
+      +--> Integration, environment, resource testing
       |
       v
-Đối chiếu kết quả với đặc tả và nhu cầu
+Compare results against specification and needs
       |
-      +--> Nếu có phản ví dụ: sửa đặc tả hoặc cài đặt rồi kiểm tra lại
+      +--> If counterexample found: fix specification or implementation, then re-verify
 ~~~
 
-**Không xem kết quả “PASS” của một lần chạy là chứng minh vĩnh viễn.** Thay đổi phiên bản thư viện, cấu trúc dữ liệu, môi trường, đầu vào hoặc hợp đồng nghiệp vụ có thể làm một suy luận từng đúng không còn áp dụng.
+**Do not treat a single “PASS” run as permanent proof.** Changes in library versions, data structures, environment, inputs, or business contracts can invalidate reasoning that once held.
 
-## 15. Những ngộ nhận cần tránh
+## 15. Misconceptions to Avoid
 
-| Ngộ nhận | Vì sao nguy hiểm | Cách đánh giá đúng |
+| Misconception | Why dangerous | Right way to evaluate |
 |---|---|---|
-| Chạy được nghĩa là đúng | Chạy được chỉ xác nhận một số điều kiện thực thi | So với hậu điều kiện và trạng thái được cam kết |
-| Không lỗi ở 1.000 ca nghĩa là đúng mọi đầu vào | Tập ca hữu hạn không phủ toàn miền nói chung | Tìm phản ví dụ, phân tích bất biến và giả định |
-| Đầu ra đúng kiểu là đủ | Có thể đúng kiểu nhưng sai giá trị hoặc ý nghĩa | Kiểm tra quan hệ giữa đầu vào và đầu ra |
-| Trả dãy tăng dần là đã sắp xếp đúng | Có thể mất phần tử hoặc đổi số lần xuất hiện | Kiểm tra thứ tự **và** bảo toàn đa tập |
-| Một đường đi khác đáp án mẫu là sai | Có thể có nhiều đường đi tối ưu | Kiểm tra tiêu chí tối ưu, không chỉ chuỗi đáp án |
-| Hàm nhanh nhất chắc chắn tốt nhất | Có thể sai hoặc không thỏa giới hạn khác | Tính đúng trước, rồi tối ưu có cơ sở |
-| Chứng minh “nếu dừng thì đúng” là đủ | Có thể lặp vô hạn | Bổ sung chứng minh kết thúc khi cần |
-| Có lời chứng minh thì không cần kiểm thử | Chứng minh có thể dùng giả định sai hoặc mô hình thiếu | Kiểm thử triển khai thực và trường hợp tích hợp |
-| Kiểm thử thành công chứng minh đặc tả hợp nhu cầu | Đặc tả có thể thiếu yêu cầu thực | Xác nhận với người dùng, kiểm tra ngữ cảnh nghiệp vụ |
-| Timeout nghĩa là thuật toán đã giải xong | Timeout có thể chỉ chấm dứt chờ | Phân biệt thành công, lỗi và hủy |
-| Chỉ cần đúng phép tính | Tác dụng phụ và quyền truy cập có thể sai | Kiểm tra toàn bộ hợp đồng trạng thái và bảo mật |
-| Lỗi rất hiếm thì chương trình vẫn đúng tổng quát | Một phản ví dụ hợp lệ là đủ bác bỏ ∀ | Tách tính đúng khỏi mức độ ưu tiên sửa lỗi |
+| Running cleanly means right | Running only confirms some execution conditions | Compare against committed postconditions and state |
+| Zero failures in 1,000 cases means right for all inputs | A finite test set does not cover the whole domain in general | Seek counterexamples, analyze invariants and assumptions |
+| Right output type is enough | Can be right type yet wrong value or meaning | Check relation between input and output |
+| Returning an ascending array means properly sorted | May lose elements or alter occurrence counts | Check ordering **and** multiset preservation |
+| A path differing from the sample answer is wrong | Multiple optimal paths may exist | Check optimality criteria, not only exact answer sequence |
+| Fastest function is definitely best | May be wrong or violate other constraints | Correctness first, then principled optimization |
+| Proving “if it halts, it is right” is enough | May loop infinitely | Add termination proof when needed |
+| Having a proof means no testing needed | Proof may use wrong assumptions or incomplete model | Test real implementation and integration cases |
+| Passing tests proves specification fits needs | Specification may miss real requirements | Validate with users, check business context |
+| Timeout means algorithm finished solving | Timeout may only stop waiting | Distinguish success, error, and cancellation |
+| Only arithmetic needs to be right | Side effects and access permissions may be wrong | Check full state and security contract |
+| Very rare bug means program is still generally right | One valid counterexample suffices to refute ∀ | Separate correctness from fix priority |
 
-## 16. Bài luyện tập có lời giải định hướng
+## 16. Practice Exercises with Guided Solutions
 
-Hãy đọc yêu cầu thật kỹ trước khi xem lời giải. Với mỗi bài, cố gắng xác định **miền đầu vào hợp lệ**, **kết quả đúng phải thỏa gì**, một **phản ví dụ** và hướng sửa.
+Read the requirements carefully before looking at the solutions. For each exercise, try to identify the **valid input domain**, **what a right result must satisfy**, a **counterexample**, and a fix direction.
 
-### Bài 1 — Đúng phần tử hay đúng vị trí đầu tiên?
+### Exercise 1 — Right Element or Right First Position?
 
-Đặc tả: Cho dãy `a` và mục tiêu `x`, trả chỉ số nhỏ nhất `i` có `a[i]==x`; nếu không có trả `-1`.
+Specification: Given array `a` and target `x`, return the smallest index `i` with `a[i]==x`; if absent, return `-1`.
 
 ~~~python
 def search(a, x):
@@ -821,36 +821,36 @@ def search(a, x):
     return answer
 ~~~
 
-**Yêu cầu:** Cho phản ví dụ nhỏ nhất có ý nghĩa và sửa mã.
+**Task:** Give the smallest meaningful counterexample and fix the code.
 
-**Lời giải định hướng:** `a=[1,1]`, `x=1` làm hàm trả `1` nhưng đáp án đúng là `0`. Hàm đang lưu lần xuất hiện cuối. Sửa bằng cách `return i` ngay khi phát hiện khớp. Bất biến là các vị trí trước `i` không chứa `x`; nó giúp chứng minh vị trí trả là nhỏ nhất.
+**Guided solution:** `a=[1,1]`, `x=1` makes the function return `1`, whereas the right answer is `0`. The function currently stores the last occurrence. Fix by `return i` immediately upon finding a match. The invariant is that positions before `i` do not contain `x`; it proves the returned position is the smallest.
 
-### Bài 2 — Kết quả sắp xếp có giữ nguyên dữ liệu?
+### Exercise 2 — Does the Sort Result Preserve Data?
 
-Đặc tả: Trả dãy tăng dần nhưng giữ nguyên toàn bộ giá trị và số lần xuất hiện.
+Specification: Return an ascending sequence preserving all values and their occurrence counts.
 
 ~~~python
 def sort_values(a):
     return sorted(set(a))
 ~~~
 
-**Yêu cầu:** Chỉ ra thuộc tính được thỏa, thuộc tính bị vi phạm và phản ví dụ.
+**Task:** Identify the satisfied property, the violated property, and a counterexample.
 
-**Lời giải định hướng:** Với `a=[3,1,3]`, hàm trả `[1,3]`. Thứ tự tăng được thỏa, nhưng thiếu một số 3; thuộc tính **đa tập phần tử** sai. Nếu đặc tả yêu cầu giữ trùng lặp, dùng `sorted(a)` hoặc thuật toán khác chứng minh vừa sắp thứ tự vừa giữ số lần xuất hiện.
+**Guided solution:** For `a=[3,1,3]`, the function returns `[1,3]`. Ascending order is satisfied, yet one 3 is missing; the **multiset property** fails. If the specification requires keeping duplicates, use `sorted(a)` or another algorithm proven to both sort and preserve occurrence counts.
 
-### Bài 3 — Phép chia có dư
+### Exercise 3 — Division with Remainder
 
-Đặc tả nhận `a>=0`, `b>0` và trả `(q,r)` sao cho `a=b*q+r`, `0<=r<b`.
+Specification takes `a>=0`, `b>0` and returns `(q,r)` such that `a=b*q+r`, `0<=r<b`.
 
-Một chương trình trả `(2,7)` cho đầu vào `(17,5)`.
+A program returns `(2,7)` for input `(17,5)`.
 
-**Yêu cầu:** Tại sao kết quả nhìn có vẻ liên quan nhưng sai?
+**Task:** Why does the result look related yet is wrong?
 
-**Lời giải định hướng:** Phương trình `17=5*2+7` đúng, nhưng `r=7` vi phạm `0<=r<5`. Hậu điều kiện là **hội của nhiều điều kiện**; thỏa một phần chưa đủ. Cặp đúng là `(3,2)`.
+**Guided solution:** The equation `17=5*2+7` holds, yet `r=7` violates `0<=r<5`. A postcondition is a **conjunction of multiple conditions**; satisfying part of it is not enough. The right pair is `(3,2)`.
 
-### Bài 4 — Chương trình đúng bộ phận nhưng không đúng toàn phần
+### Exercise 4 — Partially Correct but Not Totally Correct Program
 
-Cho:
+Given:
 
 ~~~python
 def to_zero(n):
@@ -859,122 +859,122 @@ def to_zero(n):
     return n
 ~~~
 
-**Yêu cầu:** Phát biểu “nếu dừng thì trả 0” có đúng không? Phát biểu “dừng và trả 0 với mọi số nguyên” có đúng không?
+**Task:** Is the statement “if it halts, it returns 0” true? Is “halts and returns 0 for every integer” true?
 
-**Lời giải định hướng:** Phát biểu thứ nhất đúng trong mô hình số nguyên toán học và giả định thao tác tính hoàn tất. Phát biểu thứ hai sai vì `n=-1` dẫn đến giảm vô hạn. Muốn chứng minh tính đúng toàn phần, phải giới hạn miền `n>=0` hoặc thiết kế thuật toán xử lý cả số âm theo yêu cầu.
+**Guided solution:** The first statement is true in the mathematical integer model assuming computation steps complete. The second is false because `n=-1` leads to infinite decrementing. To prove total correctness, one must restrict the domain to `n>=0` or design the algorithm to handle negative numbers as required.
 
-### Bài 5 — Dãy chưa được sắp xếp
+### Exercise 5 — Unsorted Array
 
-Một hàm tìm kiếm nhị phân được đặc tả chỉ nhận dãy không giảm. Người dùng gọi với `a=[2,1]`, `x=2`; hàm trả `-1`.
+A binary search function is specified to accept only non-decreasing arrays. A user calls it with `a=[2,1]`, `x=2`; the function returns `-1`.
 
-**Yêu cầu:** Có đủ cơ sở kết luận thuật toán sai trên miền được đặc tả không? Nếu API hứa xử lý mọi dãy nguyên thì sao?
+**Task:** Is there sufficient basis to conclude the algorithm is wrong on the specified domain? What if the API promised to handle any integer array?
 
-**Lời giải định hướng:** Không đủ để bác bỏ độ đúng **trên miền đã sắp xếp**, vì dãy đưa vào vi phạm tiền điều kiện. Nếu API lại cam kết xử lý **mọi dãy**, đây là lỗi hợp đồng ở tầng API: cần tìm kiếm tuyến tính, xác thực và báo lỗi theo quy tắc, hoặc chọn cách khác giữ đúng ý nghĩa chỉ số.
+**Guided solution:** Not enough to refute correctness **on the sorted domain**, because the supplied array violates the precondition. If the API instead promised to handle **any array**, this is a contract bug at the API layer: one must use linear search, validate and report an error per rules, or choose another design that preserves index meaning.
 
-### Bài 6 — Đặc tả sắp xếp quá yếu
+### Exercise 6 — Overly Weak Sort Specification
 
-Một tài liệu yêu cầu duy nhất “trả một dãy không giảm có độ dài `n`”. Hàm sau đáp ứng điều kiện đó với `n=3`:
+A document requires only “return a non-decreasing sequence of length `n`”. The following function satisfies that condition for `n=3`:
 
 ~~~python
 def strange_sort(a):
     return [0] * len(a)
 ~~~
 
-**Yêu cầu:** Phát biểu hàm “đúng đặc tả” có thể đúng không? Vì sao vẫn là một thiết kế sai về nhu cầu?
+**Task:** Could the claim that the function is “correct per specification” be true? Why is it still a flawed design regarding needs?
 
-**Lời giải định hướng:** Nếu chỉ có hai điều kiện **không giảm** và **độ dài giữ nguyên**, hàm này có thể thỏa đúng văn bản thiếu chặt chẽ. Nhưng nó không sắp xếp các giá trị đầu vào. Cần bổ sung điều kiện **đa tập kết quả bằng đa tập đầu vào**, đồng thời làm rõ độ ổn định và tác dụng phụ nếu cần. Bài tập nhắc rằng phải kiểm tra **chất lượng đặc tả**, không chỉ chương trình.
+**Guided solution:** If there are only the two conditions **non-decreasing** and **length preserved**, this function may satisfy the loosely worded text. Yet it does not sort the input values. One must add the condition **output multiset equals input multiset**, and clarify stability and side effects if needed. The exercise reminds us to check **specification quality**, not just the program.
 
-### Bài 7 — Trung bình của danh sách rỗng
+### Exercise 7 — Average of an Empty List
 
-Đặc tả A: nhận **dãy không rỗng** và trả trung bình cộng. Đặc tả B: nhận dãy **có thể rỗng**; nếu rỗng trả `None`.
+Specification A: takes a **non-empty sequence** and returns the arithmetic mean. Specification B: takes a sequence that **may be empty**; if empty, returns `None`.
 
 ~~~python
 def average(a):
     return sum(a) / len(a)
 ~~~
 
-**Yêu cầu:** Đánh giá lời gọi `average([])` dưới hai đặc tả.
+**Task:** Evaluate the call `average([])` under both specifications.
 
-**Lời giải định hướng:** Với A, đầu vào nằm **ngoài tiền điều kiện**; phải xem giao diện có quy định lỗi hay không, chứ không được dùng nó làm phản ví dụ cho cam kết trên dãy không rỗng. Với B, `[]` là đầu vào hợp lệ và chương trình sai vì không trả `None`. Khi viết API công khai nên quy định phản hồi cho đầu vào không hợp lệ, thay vì bỏ ngỏ.
+**Guided solution:** Under A, the input is **outside the precondition**; one must check whether the interface defines an error, rather than using it as a counterexample against the commitment on non-empty sequences. Under B, `[]` is a valid input and the program is wrong because it does not return `None`. When writing public APIs, one should define responses for invalid inputs rather than leaving them unspecified.
 
-### Bài 8 — Tính tiền và thời điểm làm tròn
+### Exercise 8 — Money Calculation and When to Round
 
-Đặc tả: từ tổng `S=105` VND, giảm `p=10%`; tiền giảm là `floor(S*p/100)`, số tiền phải trả là `S - tiền_giảm`.
+Specification: given subtotal `S=105` VND, discount `p=10%`; discount amount is `floor(S*p/100)`, payable amount is `S - discount_amount`.
 
-Hai hàm trả 94 VND và 95 VND.
+Two functions return 94 VND and 95 VND.
 
-**Yêu cầu:** Giá trị nào đúng? Cách kiểm tra “cả hai gần bằng 94,5” có hợp lệ không?
+**Task:** Which value is right? Is checking “both are close to 94.5” valid?
 
-**Lời giải định hướng:** Tiền giảm phải làm tròn xuống từ `10.5` thành `10`; phải trả `95`. Trong hợp đồng yêu cầu chính xác từng VND, không thể chấp nhận kết quả 94 chỉ vì gần 95. Nếu đặc tả quy định làm tròn khác, phải đổi đáp án tham chiếu; không đoán theo cảm giác.
+**Guided solution:** The discount must be rounded down from `10.5` to `10`; payable amount must be `95`. Under a contract requiring exactness to each VND, 94 cannot be accepted merely because it is close to 95. If the specification prescribes different rounding, the reference answer must change; do not guess by feel.
 
-### Bài 9 — Kiểm thử thuộc tính của hàm tìm kiếm
+### Exercise 9 — Property Testing of a Search Function
 
-Một bộ kiểm thử chỉ kiểm tra:
+A test suite only checks:
 
 ~~~python
 i = search(a, x)
 assert i == -1 or a[i] == x
 ~~~
 
-**Yêu cầu:** Tìm ít nhất hai lỗi có thể lọt qua bộ kiểm thử.
+**Task:** Find at least two bugs that can slip past this test suite.
 
-**Lời giải định hướng:** Hàm có thể luôn trả `-1` dù `x` tồn tại; mệnh đề vẫn đúng vì nhánh đầu. Hàm cũng có thể trả vị trí **cuối cùng** thay vì vị trí đầu tiên; nhánh `a[i]==x` vẫn đúng. Cần thêm điều kiện “trả `-1` **khi và chỉ khi** không có mục tiêu” và “nếu trả chỉ số thì mọi phần tử trước đó khác mục tiêu”. Đồng thời cần kiểm tra `0<=i<len(a)` trước khi truy cập, bởi chỉ số âm ngoài `-1` hay chỉ số vượt độ dài có thể làm phép kiểm tra phát sinh ngoại lệ hoặc nhận nhầm phần tử trong Python.
+**Guided solution:** The function could always return `-1` even when `x` exists; the proposition still holds due to the first branch. The function could also return the **last** position instead of the first; the `a[i]==x` branch still holds. One must add “returns `-1` **if and only if** target is absent” and “if an index is returned, all preceding elements differ from target”. Also check `0<=i<len(a)` before indexing, since negative indices other than `-1` or out-of-bounds indices could cause exceptions or match the wrong element in Python.
 
-### Bài 10 — Kiểm thử và chứng minh
+### Exercise 10 — Testing and Proof
 
-Một nhóm chạy một triệu ca tìm kiếm nhị phân với kết quả khớp đáp án tham chiếu. Nhóm khác cung cấp bất biến và chứng minh độ dài khoảng tìm kiếm giảm.
+One team runs one million binary search cases matching reference answers. Another team provides an invariant and proves the search interval length decreases.
 
-**Yêu cầu:** Hai loại bằng chứng có giá trị gì và thiếu điều gì?
+**Task:** What value do both types of evidence provide, and what do they lack?
 
-**Lời giải định hướng:** Kiểm thử cho bằng chứng thực nghiệm trên các ca đã xét, có thể tìm lỗi thực thi, sai kiểu hay sai giả định tích hợp. Chứng minh dựa trên bất biến và đại lượng giảm có thể bao phủ mọi đầu vào **trong miền, mô hình và giả định được chứng minh**. Bằng chứng chứng minh vẫn cần kết nối với **mã được biên dịch/chạy thật** và yêu cầu người dùng; kiểm thử cũng cần oracle đáng tin. Hai phương pháp bổ trợ nhau, không loại trừ nhau.
+**Guided solution:** Testing gives empirical evidence on examined cases and can find implementation bugs, type errors, or integration assumption errors. A proof based on invariants and decreasing quantities can cover all inputs **within the proven domain, model, and assumptions**. Proof evidence still needs to connect to **compiled/running real code** and user requirements; testing also needs a trustworthy oracle. The two methods complement rather than exclude each other.
 
-### Bài 11 — Cập nhật tồn kho đồng thời
+### Exercise 11 — Concurrent Inventory Update
 
-Một sản phẩm còn 1 đơn vị; hai yêu cầu mua đồng thời đều đọc 1, đều báo thành công.
+A product has 1 unit left; two concurrent purchase requests both read 1 and both report success.
 
-**Yêu cầu:** Mỗi yêu cầu có thể trông đúng nhưng hệ thống sai ở đâu? Đề xuất bất biến.
+**Task:** Each request may look right, so where is the system wrong? Propose an invariant.
 
-**Lời giải định hướng:** Tổng số hàng đã xác nhận bán có thể vượt số tồn thực tế. Bất biến ít nhất là `stock>=0` và “mỗi đơn thành công được ghi giảm tồn chính xác theo số lượng đặt”. Phải thực thi kiểm tra/cập nhật với giao dịch hoặc thao tác nguyên tử phù hợp, đồng thời xử lý kết quả không có hàng, cạnh tranh và rollback. Kiểm tra rồi ghi tách rời không đủ.
+**Guided solution:** Total confirmed units sold can exceed actual inventory. At minimum, invariants are `stock>=0` and “each successful order deducts stock by the exact ordered quantity”. Check/update must execute with an appropriate transaction or atomic operation, while handling out-of-stock results, contention, and rollback. Separate check-then-write is insufficient.
 
-### Bài 12 — Retry thanh toán
+### Exercise 12 — Payment Retry
 
-Máy chủ đã tạo thanh toán nhưng phản hồi bị mất. Máy khách gửi lại cùng một yêu cầu.
+The server created a payment, but the response was lost. The client resends the same request.
 
-**Yêu cầu:** Vì sao “mỗi lần gọi hàm create_payment đều chạy thành công” không đủ để kết luận hệ thống đúng?
+**Task:** Why is “every call to create_payment succeeded” not enough to conclude the system is right?
 
-**Lời giải định hướng:** Yêu cầu nghiệp vụ thường muốn một tác dụng thanh toán cho một hành động xác nhận; xử lý hai lần tạo giao dịch trùng là sai về **tác dụng phụ**. Cần hợp đồng về yêu cầu lặp, khóa chống lặp, lưu kết quả đã xử lý và kiểm soát cập nhật đồng thời. Độ đúng phải xét chuỗi tương tác, không chỉ từng lời gọi độc lập.
+**Guided solution:** Business requirements typically expect one payment effect for one confirmed action; processing twice creates duplicate transactions, which is wrong regarding **side effects**. A contract is needed for repeated requests, idempotency keys, storing processed results, and controlling concurrent updates. Correctness must examine the interaction sequence, not just isolated calls.
 
-### Bài 13 — Số thực và dung sai
+### Exercise 13 — Floating Point and Tolerance
 
-Một hàm tính tổng hai số dấu phẩy động trả `0.30000000000000004` cho `0.1+0.2`. Bộ kiểm thử mong `0.3` và dùng `==`.
+A function adding two floating-point numbers returns `0.30000000000000004` for `0.1+0.2`. A test expects `0.3` and uses `==`.
 
-**Yêu cầu:** Có thể kết luận hàm cộng sai không? Khi nào nên dùng dung sai, khi nào không?
+**Task:** Can we conclude the addition function is wrong? When should tolerance be used, and when not?
 
-**Lời giải định hướng:** Chưa thể kết luận: kết quả có thể là phép cộng đúng theo biểu diễn binary64 và quy tắc làm tròn. Nếu đặc tả cho phép sai số, kiểm tra bằng dung sai tuyệt đối/tương đối được chọn theo bài toán. Nếu đặc tả yêu cầu **đơn vị tiền chính xác**, cần dùng biểu diễn phù hợp và quy tắc làm tròn rõ, không tự cho phép sai số chỉ vì dùng `float`.
+**Guided solution:** Not yet: the result may be right addition per binary64 representation and rounding rules. If the specification allows error, check with absolute/relative tolerances chosen for the problem. If the specification requires **exact currency units**, use an appropriate representation and explicit rounding rules rather than allowing error just because `float` was used.
 
-### Bài 14 — Độ đúng khi có nhiều nghiệm
+### Exercise 14 — Correctness with Multiple Solutions
 
-Đồ thị không trọng số có hai đường đi từ A đến D, mỗi đường dài 2 cạnh. Thuật toán trả đường thứ hai thay vì đường thứ nhất trong đáp án mẫu.
+An unweighted graph has two paths from A to D, each of length 2 edges. An algorithm returns the second path instead of the first in the sample answer.
 
-**Yêu cầu:** Thuật toán có sai không?
+**Task:** Is the algorithm wrong?
 
-**Lời giải định hướng:** Nếu đặc tả chỉ yêu cầu **một đường đi ngắn nhất**, cả hai đều đúng nếu chúng hợp lệ, nối đúng đầu–cuối và có độ dài tối thiểu. Nếu đặc tả yêu cầu đường đi theo quy tắc phá hòa (ví dụ đường có thứ tự từ điển nhỏ nhất), chỉ một đường có thể đúng. Bộ kiểm thử phải kiểm tra **thuộc tính của nghiệm**, không ép kết quả trùng chính xác với một đường tham chiếu khi không cần thiết.
+**Guided solution:** If the specification only asks for **a shortest path**, both are right provided they are valid, connect the right endpoints, and have minimum length. If the specification requires a tie-breaking rule (such as lexicographically smallest path), only one path may be right. Tests must check **solution properties** rather than forcing exact equality with one reference path unnecessarily.
 
-## 17. Checklist cuối bài: bằng chứng đúng mạnh hơn cảm giác hợp lý
+## 17. End-of-Lesson Checklist: Sound Evidence Is Stronger Than Plausible Feeling
 
-Khi kiểm tra một chương trình hoặc thuật toán, hãy tự trả lời:
+When reviewing a program or algorithm, ask yourself:
 
-- [ ] **Đúng cái gì?** Đặc tả đã nêu đầy đủ giá trị, trạng thái, lỗi và tác dụng phụ chưa?
-- [ ] **Đúng với ai và khi nào?** Đầu vào thuộc miền nào, môi trường và trạng thái nào được bảo đảm?
-- [ ] **Có thiếu điều kiện không?** “Đầu tiên”, “duy nhất”, “không sửa”, “với mọi”, “không quá”, “đúng một lần” đã được làm rõ?
-- [ ] **Một kết quả nhìn hợp lý có thể sai chỗ nào?** Có trường hợp trùng, rỗng, nhiều nghiệm, giá trị biên hoặc số thực đặc biệt không?
-- [ ] **Có phản ví dụ chưa?** Nếu tìm được một đầu vào hợp lệ làm sai hậu điều kiện, còn cần giả định nào để hiểu đúng lỗi?
-- [ ] **Có lập luận tính đúng?** Bất biến và hậu điều kiện đã được nối với nhau chặt chẽ chưa?
-- [ ] **Có bảo đảm dừng?** Lời gọi phụ, vòng lặp, đệ quy, timeout và môi trường có thể làm chương trình chờ vô hạn không?
-- [ ] **Kiểm thử có oracle đúng?** Nó kiểm tra ý nghĩa kết quả hay chỉ kiểm tra đúng kiểu/có dữ liệu?
-- [ ] **Bằng chứng bao phủ tới đâu?** Các ca đã thử, mô hình được chứng minh, hay toàn bộ miền theo giả định?
-- [ ] **Có trạng thái và cạnh tranh?** Đọc rồi ghi, retry, quyền truy cập, tài nguyên có phá vỡ hợp đồng không?
-- [ ] **Có yêu cầu phi chức năng?** Độ trễ, bộ nhớ, giới hạn sai số, an toàn và tính nhất quán có thuộc tiêu chí đúng không?
-- [ ] **Đặc tả có đúng nhu cầu thực?** Nếu mọi kiểm tra đều PASS nhưng sản phẩm vẫn không giải quyết đúng vấn đề, cần quay lại xác nhận yêu cầu.
+- [ ] **Right against what?** Has the specification stated all values, states, errors, and side effects?
+- [ ] **Right for whom and when?** Which domain do inputs belong to, and what environment and state are guaranteed?
+- [ ] **Are any conditions missing?** Have “first”, “unique”, “unmodified”, “for all”, “at most”, “exactly once” been clarified?
+- [ ] **Where can a plausible-looking result be wrong?** Are there duplicate, empty, multiple-solution, boundary, or special floating-point cases?
+- [ ] **Is there a counterexample?** If a valid input breaks the postcondition, what assumptions are needed to understand the bug properly?
+- [ ] **Is there a correctness argument?** Are the invariant and postcondition tightly connected?
+- [ ] **Is termination guaranteed?** Can helper calls, loops, recursion, timeouts, and the environment cause indefinite waiting?
+- [ ] **Do tests have a right oracle?** Do they check result meaning or only type/presence of data?
+- [ ] **How far does evidence reach?** Tested cases, proven model, or the entire domain under assumptions?
+- [ ] **Are there state and concurrency?** Can check-then-write, retries, access rights, or resources break the contract?
+- [ ] **Are there non-functional requirements?** Do latency, memory, error bounds, security, and consistency belong to correctness criteria?
+- [ ] **Does the specification match real needs?** If all tests PASS yet the product still fails to solve the real problem, return to validating requirements.
 
-**Kết luận:** “Có vẻ hợp lý” là một **ấn tượng**, còn “đúng so với đặc tả” là một **khẳng định cần điều kiện và bằng chứng**. Kết quả đúng kiểu, chạy nhanh hoặc đúng trong vài ví dụ không đủ để kết luận chương trình đúng tổng quát. Hãy xác định rõ miền và hậu điều kiện, tìm phản ví dụ, dùng bất biến/chứng minh nơi thích hợp, kiểm thử trên các ranh giới và xác thực lại nhu cầu thực. Đó là nền tảng để xây dựng thuật toán và hệ thống đáng tin cậy.
+**Conclusion:** “Looks plausible” is an **impression**, whereas “correct against specification” is a **claim requiring conditions and evidence**. Right-typed outputs, fast execution, or passing a few examples are not enough to conclude general correctness. Clarify domains and postconditions, look for counterexamples, use invariants/proofs where appropriate, test boundaries, and re-validate real needs. That is the foundation for building reliable algorithms and systems.

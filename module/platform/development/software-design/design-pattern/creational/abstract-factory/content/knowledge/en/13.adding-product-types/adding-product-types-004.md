@@ -1,41 +1,41 @@
-# Phân tích ảnh hưởng tới mã nguồn, hợp đồng API và các bên triển khai factory
+# Analyzing Impact on Source Code, API Contracts, and Factory Implementers
 
-**Abstract Factory** thuộc nhóm **Creational Design Pattern**: client yêu cầu một factory tạo ra nhiều loại sản phẩm thuộc cùng một họ, chẳng hạn `Button` và `Checkbox` của giao diện sáng hoặc tối. Pattern này giúp **thêm họ sản phẩm mới** tương đối thuận lợi, nhưng có một đánh đổi quan trọng: khi **thêm một loại sản phẩm mới** vào hợp đồng factory, thay đổi thường lan đến **tất cả các Concrete Factory**, kể cả những implementation do nhóm khác hoặc đối tác viết.
+**Abstract Factory** belongs to the **Creational Design Pattern** group: a client asks a factory to create multiple product types belonging to the same family, such as `Button` and `Checkbox` for a light or dark theme. This pattern makes **adding a new product family** relatively convenient, but comes with an important trade-off: when **adding a new product type** to the factory contract, the change typically propagates to **all Concrete Factories**, including implementations written by other teams or partners.
 
-Bài học thuộc chương **Thêm loại sản phẩm** của module **SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY** (học về Abstract Factory trong design pattern). Trọng tâm là nhận diện chính xác những file và thành phần bị ảnh hưởng, phân biệt **tương thích mã nguồn** với **tương thích nhị phân** trong Java, và lên kế hoạch tiến hóa API sao cho mỗi họ vẫn tạo được bộ sản phẩm nhất quán.
+This lesson belongs to the **Adding Product Types** chapter of the **SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY** module (learning about Abstract Factory in Design Patterns). The focus is on pinpointing which files and components are affected, distinguishing **source compatibility** from **binary compatibility** in Java, and planning API evolution so each family still produces a consistent product suite.
 
-## 1. Phân biệt hai hướng thay đổi trong Abstract Factory
+## 1. Distinguishing the two change directions in Abstract Factory
 
-Giả sử ứng dụng có hai họ giao diện `light` và `dark`, mỗi họ tạo hai loại sản phẩm `Button` và `Checkbox`:
+Suppose an application has two UI families `light` and `dark`, each creating two product types `Button` and `Checkbox`:
 
-| Họ sản phẩm | `Button` | `Checkbox` |
+| Product family | `Button` | `Checkbox` |
 | --- | --- | --- |
 | `light` | `LightButton` | `LightCheckbox` |
 | `dark` | `DarkButton` | `DarkCheckbox` |
 
-Có hai kiểu thay đổi khác nhau:
+There are two different kinds of changes:
 
-1. **Thêm một họ sản phẩm**: thêm giao diện `highContrast` với `HighContrastButton` và `HighContrastCheckbox`. Thường tạo một `HighContrastUiFactory` mới, giữ nguyên hợp đồng factory và phần lớn client.
-2. **Thêm một loại sản phẩm**: mọi giao diện nay cần thêm `Slider`. Hợp đồng `UiFactory` phải diễn tả khả năng tạo `Slider`; **cả `LightUiFactory` lẫn `DarkUiFactory` đều phải được xem xét và cập nhật**.
+1. **Adding a product family**: adding a `highContrast` theme with `HighContrastButton` and `HighContrastCheckbox`. Typically you create a new `HighContrastUiFactory`, keeping the factory contract and most clients unchanged.
+2. **Adding a product type**: every theme now needs `Slider`. The `UiFactory` contract must express the ability to create `Slider`; **both `LightUiFactory` and `DarkUiFactory` must be reviewed and updated**.
 
-Ma trận sau minh họa thay đổi thứ hai:
+The following matrix illustrates the second change:
 
-| Họ sản phẩm | `Button` (cũ) | `Checkbox` (cũ) | `Slider` (mới) |
+| Product family | `Button` (existing) | `Checkbox` (existing) | `Slider` (new) |
 | --- | --- | --- | --- |
 | `light` | `LightButton` | `LightCheckbox` | **`LightSlider`** |
 | `dark` | `DarkButton` | `DarkCheckbox` | **`DarkSlider`** |
 
-Trong thiết kế Abstract Factory thông thường, `UiFactory` có một phương thức tạo cho mỗi **loại sản phẩm**. Vì vậy thêm `Slider` không chỉ là tạo hai class mới: thay đổi này còn liên quan tới chữ ký API, các implementer và kiểm thử.
+In a typical Abstract Factory design, `UiFactory` has one creation method per **product type**. Therefore, adding `Slider` is not just creating two new classes: the change also touches API signatures, implementers, and tests.
 
 ```mermaid
 flowchart TD
-    Requirement["Yêu cầu mới: thêm Slider"]
+    Requirement["New requirement: add Slider"]
     Contract["API: Slider + UiFactory.createSlider"]
     Light["LightUiFactory + LightSlider"]
     Dark["DarkUiFactory + DarkSlider"]
-    Clients["Client cần Slider"]
-    Tests["Tests, fakes, mocks, tích hợp"]
-    External["Factory của plugin / bên thứ ba"]
+    Clients["Clients needing Slider"]
+    Tests["Tests, fakes, mocks, integration"]
+    External["Plugin / third-party factories"]
 
     Requirement --> Contract
     Contract --> Light
@@ -47,11 +47,11 @@ flowchart TD
     External --> Tests
 ```
 
-Sơ đồ diễn tả **phạm vi ảnh hưởng khi sửa API**, không có nghĩa client import trực tiếp các Concrete Factory. Client vẫn nên thao tác qua interface.
+The diagram depicts **the blast radius of modifying the API**; it does not mean clients directly import Concrete Factories. Clients should still operate through interfaces.
 
-## 2. Hợp đồng ban đầu: vì sao client không cần biết class cụ thể?
+## 2. Initial contract: why don't clients need to know concrete classes?
 
-Trước khi thêm `Slider`, hợp đồng Java 17 có thể là:
+Before adding `Slider`, the Java 17 contract might look like this:
 
 `Button.java`:
 
@@ -73,7 +73,7 @@ public interface Checkbox {
 }
 ```
 
-`UiFactory.java` (phiên bản ban đầu):
+`UiFactory.java` (initial version):
 
 ```java
 package com.example.ui.api;
@@ -84,22 +84,22 @@ public interface UiFactory {
 }
 ```
 
-Ví dụ một client chỉ cần sử dụng hai sản phẩm:
+Example of a client that only needs to use two products:
 
 ```java
-// Phần thân minh họa bên trong một lớp đã nhận UiFactory từ constructor.
+// Illustrative body inside a class that received UiFactory via its constructor.
 Button button = factory.createButton();
 Checkbox checkbox = factory.createCheckbox();
 System.out.println(button.render() + " | " + checkbox.render());
 ```
 
-`factory` có thể là `LightUiFactory` hoặc `DarkUiFactory`; client không phải sửa khi đổi theme. Nhưng **hợp đồng này chưa có cách tạo `Slider`**, nên client muốn dùng loại sản phẩm mới cần một API bổ sung.
+`factory` can be `LightUiFactory` or `DarkUiFactory`; the client does not need edits when switching themes. However, **this contract does not yet have a way to create `Slider`**, so a client wanting to use the new product type needs an additional API.
 
-## 3. Thêm loại sản phẩm mới làm thay đổi những gì?
+## 3. What does adding a new product type change?
 
-### 3.1. Bổ sung abstract product
+### 3.1. Adding the abstract product
 
-Tạo `Slider.java`:
+Create `Slider.java`:
 
 ```java
 package com.example.ui.api;
@@ -109,11 +109,11 @@ public interface Slider {
 }
 ```
 
-Trong một thư viện UI thật, interface có thể cung cấp `setValue`, `getValue`, sự kiện thay đổi giá trị hoặc thuộc tính truy cập. Bản minh họa chỉ giữ `render()` để làm nổi bật vấn đề tiến hóa factory.
+In a real UI library, the interface might provide `setValue`, `getValue`, value-change events, or accessibility attributes. The illustration keeps only `render()` to highlight the factory evolution problem.
 
-### 3.2. Mở rộng chữ ký Abstract Factory
+### 3.2. Extending the Abstract Factory signature
 
-`UiFactory.java` (phiên bản mới):
+`UiFactory.java` (new version):
 
 ```java
 package com.example.ui.api;
@@ -122,18 +122,18 @@ public interface UiFactory {
     Button createButton();
     Checkbox createCheckbox();
 
-    // Mọi họ phải xác định cách tạo Slider tương thích.
+    // Every family must define how to create a compatible Slider.
     Slider createSlider(int initialValue);
 }
 ```
 
-Phương thức `createSlider` là **abstract** (vì không có phần thân `default`). Khi biên dịch lại từ mã nguồn, mọi lớp Java `concrete` khai báo `implements UiFactory` phải cung cấp phương thức này hoặc kế thừa một implementation hợp lệ từ lớp cha. Nếu không, trình biên dịch báo lỗi.
+The `createSlider` method is **abstract** (since it has no `default` body). When recompiling from source, every Java `concrete` class declaring `implements UiFactory` must provide this method or inherit a valid implementation from a superclass. Otherwise, the compiler reports an error.
 
-Ví dụ lớp cũ:
+Example of an old class:
 
 ```java
-// Trước đây class này hợp lệ; sau khi thêm createSlider() thì không còn
-// biên dịch được từ nguồn nếu chưa triển khai phương thức mới.
+// Previously this class was valid; after adding createSlider() it no longer
+// compiles from source unless the new method is implemented.
 public final class LegacyUiFactory implements UiFactory {
     @Override
     public Button createButton() { /* ... */ return null; }
@@ -143,34 +143,34 @@ public final class LegacyUiFactory implements UiFactory {
 }
 ```
 
-`return null` ở đoạn trên chỉ là **mã rút gọn nhằm chỉ ra chỗ thiếu phương thức**, không phải hướng dẫn trả `null` từ factory. Một factory đúng phải trả về sản phẩm hợp lệ theo contract. Đây là lỗi *triển khai chưa đầy đủ API*, khác với việc có tên lớp `Slider` nhưng client chưa sử dụng.
+`return null` above is only **abbreviated code to pinpoint the missing method**, not an instruction to return `null` from a factory. A proper factory must return valid products according to the contract. This is an *incomplete API implementation* error, distinct from having a `Slider` class name that clients have not used yet.
 
-### 3.3. Cập nhật từng Concrete Factory và concrete product
+### 3.3. Updating every Concrete Factory and concrete product
 
-`LightUiFactory` cần tạo `LightSlider`; `DarkUiFactory` cần tạo `DarkSlider`. Các class mới có thể phải được bổ sung theme token, validate giá trị, adapter cho thư viện UI và test riêng. Chỉ thêm phương thức mới vào interface mà chưa tạo được sản phẩm cho tất cả họ là **chưa hoàn tất thay đổi**.
+`LightUiFactory` needs to create `LightSlider`; `DarkUiFactory` needs to create `DarkSlider`. The new classes may need theme tokens, value validation, UI library adapters, and dedicated tests. Simply adding the new method to the interface without creating products for all families is **an incomplete change**.
 
-### 3.4. Rà soát các thành phần phụ trợ
+### 3.4. Reviewing supporting components
 
-Tác động không dừng ở các file triển khai sản xuất:
+The impact does not stop at production implementation files:
 
-| Thành phần | Cần thay đổi khi nào? | Ví dụ |
+| Component | When does it need changes? | Example |
 | --- | --- | --- |
-| Abstract product API | Khi cần công bố loại sản phẩm mới | Thêm `Slider` |
-| Abstract factory API | Khi mọi họ phải có khả năng tạo loại mới | Thêm `createSlider(int)` |
-| Mỗi Concrete Factory | Khi hợp đồng mới có phương thức abstract | Thêm implementation phương thức |
-| Concrete product theo họ | Khi từng họ cần hành vi/cách hiển thị khác nhau | `LightSlider`, `DarkSlider` |
-| Client **đã tồn tại** | **Không nhất thiết**; nếu chỉ dùng sản phẩm cũ thì có thể giữ nguyên | `LoginScreen` chỉ dùng `Button` |
-| Client **cần tính năng mới** | Khi cần tạo và sử dụng sản phẩm mới | `SettingsScreen` gọi `createSlider` |
-| Test doubles/fakes | Khi fake class trực tiếp implements interface mới | `FakeUiFactory.createSlider` |
-| Test hoặc mock framework | Khi test phụ thuộc hành vi của phương thức mới | Stub `factory.createSlider(50)` |
-| API docs, ví dụ tích hợp, SDK | Khi factory là contract được công bố cho người dùng | Hướng dẫn custom factory cho plugin |
-| Composition root, DI | Khi cấu hình phải chọn implementation đáp ứng contract mới | Kiểm tra factory đăng ký cho từng theme |
+| Abstract product API | When exposing a new product type | Add `Slider` |
+| Abstract factory API | When every family must be able to create the new type | Add `createSlider(int)` |
+| Every Concrete Factory | When the new contract has an abstract method | Add method implementation |
+| Concrete products per family | When each family needs different behavior/rendering | `LightSlider`, `DarkSlider` |
+| **Existing** clients | **Not necessarily**; if they only use old products they can stay untouched | `LoginScreen` only uses `Button` |
+| Clients **needing the new feature** | When they need to create and use the new product | `SettingsScreen` calls `createSlider` |
+| Test doubles / fakes | When a fake class directly implements the new interface | `FakeUiFactory.createSlider` |
+| Tests or mock frameworks | When tests depend on the behavior of the new method | Stub `factory.createSlider(50)` |
+| API docs, integration examples, SDK | When the factory is a contract published to users | Custom factory guide for plugins |
+| Composition root, DI | When configuration must select an implementation matching the new contract | Verify registered factory for each theme |
 
-Một `mock` do framework tạo bằng runtime proxy có thể không gây cùng lỗi biên dịch như fake viết thủ công, nhưng **phương thức mới chưa được stub có thể trả giá trị mặc định** hoặc khiến test không mô tả đúng hành vi. Vì thế vẫn cần rà soát test liên quan.
+A `mock` created by a framework using a runtime proxy might not cause the same compilation error as a hand-written fake, but **an unstubbed new method might return default values** or prevent the test from accurately modeling behavior. Related tests therefore still need review.
 
-## 4. Ví dụ Java 17 hoàn chỉnh: trước và sau khi thêm Slider
+## 4. Complete Java 17 example: before and after adding Slider
 
-Ví dụ này đưa toàn bộ kiểu vào một file `ProductTypeEvolutionDemo.java` để có thể chạy ngay. Trong ứng dụng thật, `UiFactory`, các product interface và từng concrete factory sẽ ở package/file phù hợp; khác biệt chính vẫn là **mọi factory phải triển khai thêm phương thức**.
+This example puts all types into a single file `ProductTypeEvolutionDemo.java` so it can be run immediately. In a real application, `UiFactory`, product interfaces, and each concrete factory live in appropriate packages/files; the main difference remains that **every factory must implement the added method**.
 
 ```java
 import java.util.Locale;
@@ -184,7 +184,7 @@ public final class ProductTypeEvolutionDemo {
         String render();
     }
 
-    // Loại sản phẩm mới trong phiên bản mở rộng.
+    // New product type in the extended version.
     interface Slider {
         String render();
     }
@@ -192,7 +192,7 @@ public final class ProductTypeEvolutionDemo {
     interface UiFactory {
         Button createButton();
         Checkbox createCheckbox();
-        Slider createSlider(int initialValue); // API mới
+        Slider createSlider(int initialValue); // New API
     }
 
     record LightButton() implements Button {
@@ -291,7 +291,7 @@ public final class ProductTypeEvolutionDemo {
                 ? "light"
                 : args[0].trim().toLowerCase(Locale.ROOT);
 
-        // Chọn factory tại composition root, không chọn riêng từng product.
+        // Choose the factory at the composition root, not per individual product.
         UiFactory factory = switch (theme) {
             case "light" -> new LightUiFactory();
             case "dark" -> new DarkUiFactory();
@@ -303,7 +303,7 @@ public final class ProductTypeEvolutionDemo {
 }
 ```
 
-Biên dịch/chạy bằng JDK 17 trở lên:
+Compile/run using JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 ProductTypeEvolutionDemo.java
@@ -311,40 +311,40 @@ java ProductTypeEvolutionDemo light
 java ProductTypeEvolutionDemo dark
 ```
 
-Kết quả tương ứng:
+Corresponding output:
 
 ```text
 LIGHT button | LIGHT checkbox | LIGHT slider=35
 DARK button | DARK checkbox | DARK slider=35
 ```
 
-Trong thiết kế đã mở rộng, `SettingsScreen` chỉ dùng `Button`, `Checkbox`, `Slider` và `UiFactory`. Sự nhất quán của bộ sản phẩm do từng concrete factory chịu trách nhiệm. Phần quan trọng là **không thêm điều kiện `if (theme)` riêng cho `Slider` trong client**: làm vậy có thể tạo slider khác họ với nút và checkbox.
+In the extended design, `SettingsScreen` uses only `Button`, `Checkbox`, `Slider`, and `UiFactory`. Product-suite consistency is each concrete factory's responsibility. The crucial part is **not adding a separate `if (theme)` condition for `Slider` inside the client**: doing so could produce a slider from a different family than the button and checkbox.
 
-## 5. Tương thích mã nguồn và nhị phân của hợp đồng Java
+## 5. Source and binary compatibility of a Java contract
 
-Khi thay một interface Java được nhiều module sử dụng, cần tách bạch hai câu hỏi:
+When modifying a Java interface used by multiple modules, separate two questions:
 
-- **Source compatibility:** mã nguồn của bên triển khai cũ có còn biên dịch khi dùng API mới hay không?
-- **Binary compatibility:** các file `.class`/JAR đã biên dịch trước đó có tiếp tục liên kết và chạy với thư viện API mới hay không?
+- **Source compatibility:** does the source code of old implementers still compile when using the new API?
+- **Binary compatibility:** do previously compiled `.class`/JAR files continue linking and running against the new API library?
 
-Với thao tác **thêm một phương thức abstract mới** vào một interface như `UiFactory`, hậu quả điển hình là:
+With the action of **adding a new abstract method** to an interface like `UiFactory`, the typical consequences are:
 
-| Thành phần | Biên dịch từ mã nguồn với API mới | Chạy binary cũ cùng API mới |
+| Component | Compiling from source with new API | Running old binary with new API |
 | --- | --- | --- |
-| Client chỉ gọi `createButton()` và `createCheckbox()` | Thường không phải sửa | Các lời gọi cũ thường tiếp tục hoạt động |
-| Concrete factory cũ chưa có `createSlider()` | **Lỗi biên dịch** nếu class concrete không thừa hưởng implementation hợp lệ | Việc nạp class/các lời gọi cũ có thể vẫn hoạt động, nhưng **gọi phương thức mới** trên implementation cũ có thể ném `AbstractMethodError` |
-| Concrete factory đã bổ sung `createSlider()` | Hợp lệ nếu chữ ký và kiểu trả về đúng | Cần đóng gói và triển khai phiên bản mới phù hợp |
-| Client mới gọi `createSlider()` | Biên dịch khi nhìn thấy API mới | Cần đảm bảo factory được cấp lúc chạy thực sự có implementation mới |
+| Clients calling only `createButton()` and `createCheckbox()` | Usually no edits needed | Old calls usually continue working |
+| Old concrete factory missing `createSlider()` | **Compile error** if the concrete class does not inherit a valid implementation | Class loading / old calls may still work, but **calling the new method** on the old implementation may throw `AbstractMethodError` |
+| Concrete factory that added `createSlider()` | Valid if signature and return type match | Needs packaging and deploying the matching new version |
+| New client calling `createSlider()` | Compiles when seeing the new API | Must ensure the factory supplied at runtime actually has the new implementation |
 
-Trong Java, **thêm phương thức vào interface không đồng nghĩa mọi binary cũ lập tức không load được**. Tuy nhiên, không thể coi đây là thay đổi an toàn về mặt hành vi: một lời gọi tới phương thức abstract mới trên instance được tạo từ implementation cũ có thể lỗi tại runtime. Các tình huống đặc biệt như xung đột phương thức kế thừa hoặc `default` cũng cần được kiểm tra theo cách dùng thực tế.
+In Java, **adding a method to an interface does not mean every old binary immediately fails to load**. However, this cannot be considered a behaviorally safe change: a call to the new abstract method on an instance created from an old implementation can fail at runtime. Special cases such as inherited or `default` method conflicts also need checking according to actual usage.
 
-### 5.1. Vì sao lỗi biên dịch đôi khi là tín hiệu tốt?
+### 5.1. Why is a compilation error sometimes a good signal?
 
-Khi toàn bộ mã nguồn nằm trong một monorepo và cùng build với nhau, lỗi ở `LightUiFactory`, `DarkUiFactory` hoặc `FakeUiFactory` giúp phát hiện **những bên chưa cập nhật hợp đồng** ngay tại thời điểm tích hợp. Nếu chỉ dựa vào fallback mặc định, chương trình có thể build thành công nhưng lỗi chỉ xuất hiện lúc người dùng mở màn hình có `Slider`.
+When all source code lives in a monorepo and builds together, errors in `LightUiFactory`, `DarkUiFactory`, or `FakeUiFactory` help surface **implementers that have not updated to the contract** right at integration time. If you relied only on a default fallback, the program might build successfully while failures appear only when a user opens the screen containing `Slider`.
 
-### 5.2. Không nên "vá" bằng một `default` giả vờ hỗ trợ
+### 5.2. Do not "patch" with a `default` that pretends to support it
 
-Một cách né lỗi biên dịch thường thấy là:
+A common way to dodge compile errors is:
 
 ```java
 public interface UiFactory {
@@ -357,43 +357,43 @@ public interface UiFactory {
 }
 ```
 
-Đây **có thể** là quyết định có chủ đích nếu API định nghĩa rõ `Slider` là capability **tùy chọn**. Nhưng nó **không đáp ứng** lời hứa "mọi factory tạo được `Slider`". Bên triển khai quên cập nhật sẽ không bị trình biên dịch nhắc; client gọi phương thức mới mới phát hiện lỗi. Tương tự, `return null` hoặc trả một `GenericSlider` không cùng theme có thể che giấu sai lệch contract.
+This **can** be an intentional decision if the API explicitly defines `Slider` as an **optional** capability. However, it **does not fulfill** the promise that "every factory can create `Slider`." Implementers who forget to update will not be reminded by the compiler; clients calling the new method will discover the failure only then. Similarly, `return null` or returning an off-theme `GenericSlider` can mask contract mismatches.
 
-Phương thức `default` có giá trị khi có **hành vi dùng chung thực sự đúng** cho mọi implementation hoặc cần một bước chuyển tiếp đã được tài liệu hóa. Nếu yêu cầu mới là bắt buộc với tất cả họ, triển khai tường minh trong mỗi factory thường dễ kiểm soát hơn.
+A `default` method is valuable when there is **genuinely valid shared behavior** across implementations or a documented transition step is needed. If the new requirement is mandatory for all families, explicit implementation in each factory is usually easier to control.
 
-## 6. Các bên triển khai factory bị ảnh hưởng như thế nào?
+## 6. How are factory implementers affected?
 
-Trong dự án nhỏ, người sở hữu hợp đồng và tất cả implementation có thể là cùng một nhóm. Trong hệ thống plugin, thư viện hoặc nhiều dịch vụ độc lập, **người định nghĩa `UiFactory` có thể không quản lý được mã nguồn của từng implementer**.
+In a small project, the contract owner and all implementations may belong to the same team. In plugin systems, libraries, or independent services, **the owner defining `UiFactory` may not control each implementer's source code**.
 
-| Bên liên quan | Điều có thể bị ảnh hưởng | Việc cần phối hợp |
+| Stakeholder | What can be affected | Coordination needed |
 | --- | --- | --- |
-| Nhóm sở hữu thư viện API | Phiên bản public interface, tài liệu, changelog | Công bố thay đổi và chính sách version |
-| Nhóm phát triển từng theme/provider | Concrete product và phương thức tạo sản phẩm mới | Thêm `createSlider`, kiểm thử sản phẩm cùng họ |
-| Nhóm ứng dụng sử dụng factory | Client mới cần `Slider`; client cũ ít bị ảnh hưởng | Chỉ bật tính năng mới khi factory tương ứng hỗ trợ |
-| Nhóm tích hợp plugin/bên thứ ba | Các lớp implements factory và JAR phát hành riêng | Cập nhật SDK, build lại, kiểm thử tương thích |
-| Nhóm kiểm thử | Fake factory, fixture, mock, contract test | Mở rộng test suite để bao phủ loại sản phẩm mới |
-| Nhóm vận hành/phát hành | Bộ phiên bản API, plugin và ứng dụng được triển khai | Tránh chạy client mới với implementation quá cũ |
+| API library owner team | Public interface version, docs, changelog | Announce changes and versioning policy |
+| Theme / provider dev teams | Concrete products and new product creation methods | Add `createSlider`, test same-family products |
+| Application team using factory | New clients need `Slider`; old clients are minimally affected | Only enable new features when the corresponding factory supports them |
+| Plugin / third-party integrators | Classes implementing factory and separately released JARs | Update SDK, rebuild, test compatibility |
+| QA / testing team | Fake factories, fixtures, mocks, contract tests | Expand test suite to cover the new product type |
+| Ops / release team | Deployed versions of API, plugins, and application | Avoid running new clients with outdated implementations |
 
-Nếu `UiFactory` là **public extension point**, việc thêm phương thức abstract là thay đổi **phá vỡ khả năng biên dịch lại từ nguồn** của implementer chưa cập nhật. Với thư viện áp dụng Semantic Versioning, thay đổi kiểu này thường cần được xem xét như một **breaking API change** và lên kế hoạch tăng phiên bản phù hợp với chính sách của dự án. Không nên tuyên bố an toàn chỉ vì một số binary cũ tiếp tục load được.
+If `UiFactory` is a **public extension point**, adding an abstract method is a change that **breaks source recompilation** for un-updated implementers. For libraries following Semantic Versioning, this kind of change typically needs to be treated as a **breaking API change** and scheduled for a version bump consistent with project policy. You should not declare it safe merely because some old binaries still load.
 
-## 7. Ba chiến lược tiến hóa API
+## 7. Three API evolution strategies
 
-Không có một lựa chọn phù hợp mọi hệ thống. Quyết định phụ thuộc việc `Slider` **bắt buộc** với tất cả họ hay chỉ được hỗ trợ bởi một số biến thể.
+No single option fits every system. The decision depends on whether `Slider` is **mandatory** for all families or only supported by certain variants.
 
-### Chiến lược A: sửa trực tiếp `UiFactory` và cập nhật đồng bộ
+### Strategy A: edit `UiFactory` directly and update in lockstep
 
-Phù hợp khi **tất cả factory đều nằm trong phạm vi kiểm soát** và có thể nâng cấp cùng một đợt phát hành.
+Suitable when **all factories are within your control** and can be upgraded in the same release cycle.
 
-1. Thêm `Slider` và phương thức abstract `createSlider()`.
-2. Cập nhật toàn bộ concrete factory cùng các fake dùng trong test.
-3. Chạy build/test chung, kiểm tra mỗi họ trả đúng loại sản phẩm.
-4. Phát hành đồng bộ API, implementation và các client sử dụng tính năng mới.
+1. Add `Slider` and the abstract method `createSlider()`.
+2. Update all concrete factories along with fakes used in tests.
+3. Run the shared build/tests and verify each family returns the right product type.
+4. Release the API, implementations, and clients using the new feature together.
 
-Ưu điểm: contract rõ ràng, compiler bắt các implementation còn thiếu. Nhược điểm: thay đổi lan đến tất cả implementer, không phù hợp nếu hệ thống có plugin chưa thể cập nhật đồng loạt.
+Pros: clear contract, compiler catches missing implementations. Cons: change ripples to all implementers; unsuitable if the system has plugins that cannot update simultaneously.
 
-### Chiến lược B: công bố interface mở rộng có phiên bản
+### Strategy B: publish a versioned extension interface
 
-Nếu phải duy trì `UiFactory` cũ cho plugin đã phát hành, có thể tạo một hợp đồng kế tiếp:
+If you must preserve the old `UiFactory` for already-released plugins, you can create a successor contract:
 
 ```java
 public interface UiFactory {
@@ -406,43 +406,43 @@ public interface UiFactoryV2 extends UiFactory {
 }
 ```
 
-Đây là **đoạn mô tả quan hệ hai interface**; trong Java production, mỗi `public interface` top-level thường nằm trong file tương ứng. Implementer cũ vẫn có thể cung cấp `UiFactory`; implementer mới hỗ trợ tính năng sẽ triển khai `UiFactoryV2`. Client **bắt buộc** cần `Slider` phải nhận `UiFactoryV2` (hoặc một contract capability tương đương). Composition root phải kiểm tra/chọn đúng implementation; **không ép kiểu tùy tiện** một `UiFactory` cũ sang `UiFactoryV2`.
+This is a **snippet illustrating the relationship between two interfaces**; in production Java, each top-level `public interface` typically resides in its own file. Old implementers can still provide `UiFactory`; new implementers supporting the feature implement `UiFactoryV2`. Clients that **strictly** need `Slider` must accept `UiFactoryV2` (or an equivalent capability contract). The composition root must check/select the right implementation; **do not arbitrarily cast** an old `UiFactory` to `UiFactoryV2`.
 
-Ưu điểm: tránh bắt mọi plugin cũ triển khai ngay phương thức mới. Nhược điểm: có hai mức capability, thêm công việc lắp ghép và cần quy định rõ khi nào có thể ngừng hỗ trợ API cũ.
+Pros: avoids forcing all old plugins to implement the new method immediately. Cons: introduces two capability levels, adds wiring work, and requires clear rules on when the old API can be deprecated/retired.
 
-### Chiến lược C: tách nhóm factory theo capability có ý nghĩa riêng
+### Strategy C: split factory groups by meaningful independent capabilities
 
-Nếu `Slider` là một tính năng độc lập mà chỉ một số sản phẩm cần, có thể tách `SliderFactory` hoặc một nhóm `AdvancedUiFactory`. Cách này hợp lý **khi không có yêu cầu bắt buộc tất cả sản phẩm cùng một họ** hoặc có cơ chế giữ ngữ cảnh thống nhất.
+If `Slider` is an independent feature needed by only some products, you can separate out `SliderFactory` or an `AdvancedUiFactory` group. This makes sense **when there is no mandatory requirement for all products to share one family** or when a mechanism exists to maintain unified context.
 
-Nguy cơ là client lấy `Button` từ `LightUiFactory` nhưng lấy `Slider` từ một factory khác cho theme `dark`. Vì vậy, nếu tách interface, composition root vẫn phải bảo đảm các factory được lắp ghép theo **cùng theme/tenant/provider**, hoặc thiết kế một đối tượng ngữ cảnh bao bọc các capability liên quan.
+The risk is a client obtaining `Button` from `LightUiFactory` while getting `Slider` from a different factory configured for the `dark` theme. Therefore, if splitting interfaces, the composition root must still ensure factories are wired for the **same theme/tenant/provider**, or design a context object wrapping related capabilities.
 
-| Tiêu chí | Sửa trực tiếp API | API phiên bản/capability | Tách factory độc lập |
+| Criterion | Direct API edit | Versioned / capability API | Independent split factory |
 | --- | --- | --- | --- |
-| `Slider` bắt buộc với mọi họ | Phù hợp nhất khi triển khai đồng bộ | Có thể dùng để chuyển tiếp | Thường tăng nguy cơ trộn họ nếu thiếu ràng buộc |
-| Bên thứ ba chưa cập nhật được | Dễ tạo đứt gãy source | Cho phép duy trì implementer cũ | Có thể giảm phạm vi nâng cấp |
-| Độ đơn giản của client mới | Một interface thống nhất | Client cần contract `V2` rõ ràng | Có thể phải nhận nhiều dependency |
-| Chi phí dài hạn | Mỗi loại sản phẩm mới tác động mọi factory | Phải quản lý phiên bản và vòng đời API | Phải quản lý tương thích giữa các factory |
+| `Slider` mandatory for all families | Best fit when deploying in lockstep | Can be used for transition | Often increases family-mixing risk without constraints |
+| Third parties unable to update yet | Easily causes source breakage | Allows retaining old implementers | Can reduce upgrade scope |
+| Simplicity for new clients | Single unified interface | Clients need an explicit `V2` contract | May require injecting multiple dependencies |
+| Long-term cost | Every new product type touches every factory | Must manage API versions and lifecycles | Must manage cross-factory compatibility |
 
-## 8. Quy trình thay đổi an toàn từ yêu cầu đến phát hành
+## 8. Safe change workflow from requirement to release
 
-Giả sử ứng dụng có hai theme nội bộ và một plugin `PartnerUiFactory` do đối tác phát triển. Có thể triển khai theo các bước:
+Suppose the application has two internal themes and a `PartnerUiFactory` plugin developed by a partner. You can roll out in these steps:
 
-1. **Làm rõ contract nghiệp vụ:** `Slider` có bắt buộc ở mọi theme không? Giá trị hợp lệ là gì? Từng họ phải tạo được slider như thế nào? Nếu là tùy chọn, client cần kiểm tra capability ra sao?
-2. **Liệt kê implementer:** tìm các lớp `implements UiFactory`, các lớp kế thừa factory, fake test, runtime proxy/DI registration và plugin công bố ngoài repository. Chỉ tìm trong một module là chưa đủ khi contract được chia sẻ.
-3. **Chọn cách tiến hóa API:** sửa trực tiếp nếu các implementer có thể cập nhật đồng bộ; dùng `UiFactoryV2` hoặc capability nếu cần hỗ trợ plugin cũ trong giai đoạn chuyển tiếp.
-4. **Bổ sung concrete product đúng họ:** `LightSlider`, `DarkSlider` và adapter/renderer theo biến thể; kiểm tra các ràng buộc như khoảng giá trị, theme, accessibility.
-5. **Cập nhật factory và test doubles:** triển khai `createSlider` tại mọi factory có nghĩa vụ hỗ trợ; tránh `null` và fallback không được định nghĩa.
-6. **Kiểm tra mapping tại composition root:** cấu hình `light` phải chọn factory tạo cả `LightButton`, `LightCheckbox`, `LightSlider`; tương tự với `dark`. Khi có plugin cũ, phải từ chối hoặc không bật tính năng mới đối với implementation thiếu capability.
-7. **Build và kiểm thử tích hợp:** biên dịch toàn bộ module có thể kiểm soát, chạy contract test với từng concrete factory và kiểm tra tổ hợp sản phẩm trong luồng thực tế. Với plugin bên thứ ba, chuẩn bị bộ test tương thích có thể chạy khi nâng SDK.
-8. **Phát hành theo thứ tự phù hợp:** đảm bảo phiên bản API, factory và client triển khai tương thích; tài liệu hóa breaking change và kế hoạch deprecate nếu có.
+1. **Clarify the business contract:** Is `Slider` mandatory across all themes? What are the valid values? How must each family create a slider? If optional, how should clients check capability?
+2. **Inventory implementers:** find classes with `implements UiFactory`, factory subclasses, test fakes, runtime proxy/DI registrations, and plugins published outside the repository. Searching inside a single module is insufficient when contracts are shared.
+3. **Choose the API evolution path:** edit directly if implementers can update synchronously; use `UiFactoryV2` or a capability interface if older plugins need support during a transition period.
+4. **Add right-family concrete products:** `LightSlider`, `DarkSlider`, and variant-specific adapters/renderers; verify constraints such as value range, theme, and accessibility.
+5. **Update factories and test doubles:** implement `createSlider` in every factory obligated to support it; avoid `null` and undefined fallbacks.
+6. **Verify mapping at the composition root:** the `light` configuration must choose a factory creating `LightButton`, `LightCheckbox`, and `LightSlider`; likewise for `dark`. With legacy plugins, reject or disable the new feature for implementations lacking the capability.
+7. **Build and run integration tests:** compile all controllable modules, run contract tests against each concrete factory, and verify product combinations in realistic flows. For third-party plugins, prepare a compatibility test suite runnable upon SDK upgrade.
+8. **Release in the proper order:** ensure compatible API, factory, and client versions are deployed; document breaking changes and deprecation plans if any.
 
-Không cần biến mọi thay đổi thành một migration lớn; quy trình có thể rút gọn trong dự án nhỏ. Điều quan trọng là **hợp đồng mới và tất cả factory bắt buộc hỗ trợ nó phải tiến hóa cùng nhau**.
+You do not need to turn every change into a massive migration; the workflow can be streamlined in small projects. What matters is that **the new contract and all factories required to support it evolve together**.
 
-## 9. Viết contract test kiểm tra đồng thời nhiều factory
+## 9. Writing contract tests across multiple factories simultaneously
 
-Đối với yêu cầu “mọi họ có `Slider`”, chỉ kiểm tra `LightSlider` riêng lẻ là chưa đủ. Nên có kiểm thử áp dụng cho mọi factory hiện hành.
+For the requirement "every family has `Slider`," testing `LightSlider` in isolation is insufficient. You should have tests applied to every active factory.
 
-Ví dụ sau dùng **JUnit 5** và lớp `ProductTypeEvolutionDemo` từ phần 4. Tạo `ProductTypeEvolutionDemoTest.java` cùng package mặc định của ví dụ (dự án thật nên đặt test trong package thích hợp):
+The following example uses **JUnit 5** and the `ProductTypeEvolutionDemo` class from Section 4. Create `ProductTypeEvolutionDemoTest.java` in the same default package as the example (a real project should place tests in an appropriate package):
 
 ```java
 import java.util.List;
@@ -475,64 +475,64 @@ class ProductTypeEvolutionDemoTest {
 }
 ```
 
-Bài test minh họa này cần JUnit Jupiter được cấu hình trong dự án. Nó kiểm tra **cả hợp đồng và quan hệ cùng họ** trong mô hình sử dụng chuỗi. Ở UI framework thực, nên kiểm tra token theme, accessibility, trạng thái tương tác và tích hợp widget thực tế thay vì phụ thuộc vào prefix chuỗi.
+This illustrative test requires JUnit Jupiter configured in the project. It checks **both the contract and the same-family relationship** in the string-based model. In a real UI framework, check theme tokens, accessibility, interaction states, and real widget integration instead of relying on string prefixes.
 
-Với library công khai, có thể cung cấp một **bộ contract test dành cho implementer**: các test tự chạy trên từng factory mà plugin đăng ký. Đồng thời cần một bài kiểm tra deployment để xác nhận không còn plugin cũ thiếu capability được đưa vào những client đòi hỏi `Slider`.
+For a public library, you can provide an **implementer contract test suite**: tests that automatically run against each factory registered by a plugin. You also need a deployment check confirming no legacy plugin lacking the capability is wired into clients requiring `Slider`.
 
-## 10. Đo phạm vi thay đổi và xác định rủi ro bảo trì
+## 10. Measuring change scope and identifying maintenance risks
 
-Đặt `F` là số họ sản phẩm và `P` là số loại sản phẩm **trước** khi mở rộng. Nếu mỗi họ có một concrete product riêng cho mỗi loại và mọi sản phẩm đều bắt buộc:
+Let `F` be the number of product families and `P` be the number of product types **before** extension. If each family has a distinct concrete product per type and all products are mandatory:
 
-| Yêu cầu | Công việc phát sinh thường gặp | Quy mô gần đúng |
+| Requirement | Typical resulting work | Approximate scale |
 | --- | --- | --- |
-| Thêm **một họ mới** | Thêm `P` concrete product và một concrete factory mới; sửa cấu hình chọn họ | Phụ thuộc vào `P` |
-| Thêm **một loại sản phẩm mới** | Thêm một product interface, một phương thức vào abstract factory, cập nhật `F` concrete factory và tạo sản phẩm cho từng họ | Phụ thuộc vào `F` |
-| Thêm `K` loại sản phẩm mới | Mỗi factory thường phải có `K` phương thức mới và `K` concrete product nếu không dùng chung | Có thể cần tới `F × K` concrete product |
+| Add **one new family** | Add `P` concrete products and one new concrete factory; update family-selection config | Depends on `P` |
+| Add **one new product type** | Add one product interface, one method to the abstract factory, update `F` concrete factories, and create products per family | Depends on `F` |
+| Add `K` new product types | Each factory typically needs `K` new methods and `K` concrete products if unshared | May require up to `F × K` concrete products |
 
-Đây là **ước lượng công sức thay đổi mã nguồn**, không phải công thức độ phức tạp runtime. Trong thực tế có thể tái sử dụng class, wrapper hoặc cấu hình khiến số file khác đi; chi phí đáng quan tâm hơn là số implementer phải phối hợp, số môi trường phải test và khả năng cập nhật đồng bộ.
+This is a **code-change effort estimate**, not a runtime complexity formula. In practice, class reuse, wrappers, or configuration may alter file counts; the more important cost is the number of implementers to coordinate, environments to test, and feasibility of synchronized updates.
 
-Ví dụ có **5 họ** và thêm **2 loại sản phẩm**, thiết kế tách class riêng có thể phải bổ sung **10 concrete product**, sửa **5 concrete factory** để thêm **2 phương thức** và cập nhật hợp đồng. Nếu 3 trong 5 factory do bên thứ ba phát triển, chi phí đàm phán API, version và xác nhận tương thích có thể lớn hơn công việc viết 10 class.
+For example, with **5 families** and adding **2 product types**, a separate-class design might require adding **10 concrete products**, updating **5 concrete factories** with **2 methods**, and updating the contract. If 3 of the 5 factories are developed by third parties, the cost of API negotiation, versioning, and compatibility verification can outweigh writing the 10 classes.
 
-Một dấu hiệu cần xem xét lại thiết kế là interface cứ tăng thêm phương thức mà nhiều factory liên tục phải ném `UnsupportedOperationException`. Điều đó cho thấy tập loại sản phẩm có thể **không thực sự chung một họ bắt buộc**, hoặc ranh giới factory đang gom quá nhiều trách nhiệm.
+A sign to reconsider the design is an interface continually accumulating methods where many factories repeatedly throw `UnsupportedOperationException`. That indicates the set of product types may **not genuinely share a mandatory family**, or the factory boundary is bundling too many responsibilities.
 
-## 11. Những lỗi thường gặp khi thêm loại sản phẩm
+## 11. Common mistakes when adding a product type
 
-| Sai sót | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Thêm `Slider` nhưng chỉ cập nhật `LightUiFactory` | `DarkUiFactory` lỗi biên dịch khi rebuild; triển khai cũ có thể lỗi runtime khi gọi phương thức mới | Liệt kê tất cả implementer và chạy build/contract test chung |
-| Dùng `default createSlider() -> null` | Client nhận `null`, lỗi muộn tại nơi sử dụng | Xác định capability rõ ràng, không trả `null` như một cách né nghĩa vụ |
-| `DarkUiFactory` trả `LightSlider` | Factory vi phạm bất biến cùng họ dù interface đúng | Test sản phẩm tạo ra trong cùng một factory và review package |
-| Sửa interface public nhưng không thông báo plugin owner | Đối tác không thể rebuild hoặc chưa cung cấp implementation mới | Changelog, chính sách version và bộ kiểm tra tương thích |
-| Client tự `new Slider` theo theme | Quy tắc chọn họ bị lặp; có thể trộn với sản phẩm do factory khác tạo | Để factory cùng họ tạo `Slider` |
-| Chỉ cập nhật production factory, quên fake test | Test fail khi compile hoặc mock trả giá trị không có nghĩa | Rà soát fixture/fake/stub của contract |
-| Tự ép kiểu `UiFactory` sang `UiFactoryV2` | `ClassCastException` khi gặp plugin cũ | Chọn/inject đúng contract và kiểm tra capability tại điểm lắp ráp |
-| Nâng client trước khi có implementation mới ở môi trường chạy | Có thể phát sinh `AbstractMethodError` hoặc lỗi unsupported capability | Phối hợp phiên bản và kiểm tra đủ các factory triển khai |
-| Gom loại sản phẩm chỉ một provider mới có vào interface chung | Các provider khác phải có placeholder vô nghĩa | Cân nhắc API phiên bản hoặc tách capability theo yêu cầu |
+| Add `Slider` but update only `LightUiFactory` | `DarkUiFactory` fails compilation on rebuild; old deployments may fail at runtime when the new method is called | Inventory all implementers and run shared build/contract tests |
+| Use `default createSlider() -> null` | Clients receive `null`, failing later at usage sites | Define capabilities explicitly; never return `null` to dodge obligations |
+| `DarkUiFactory` returns `LightSlider` | Factory violates the same-family invariant despite matching the interface | Test products created within the same factory and review packages |
+| Edit a public interface without notifying plugin owners | Partners cannot rebuild or have not supplied new implementations | Changelog, versioning policy, and compatibility test suite |
+| Client calls `new Slider` directly by theme | Family-selection rules are duplicated; risks mixing with products from another factory | Let the same-family factory create `Slider` |
+| Update only production factories, forget test fakes | Tests fail to compile or mocks return meaningless values | Audit contract fixtures/fakes/stubs |
+| Blindly cast `UiFactory` to `UiFactoryV2` | `ClassCastException` when encountering legacy plugins | Select/inject the right contract and verify capability at wiring time |
+| Upgrade clients before new implementations exist at runtime | May throw `AbstractMethodError` or unsupported-capability errors | Coordinate versions and verify all deployed factories |
+| Bundle a product type available to only one provider into the shared interface | Other providers must supply meaningless placeholders | Consider versioned APIs or capability splitting as needed |
 
-## 12. Bài tập tự kiểm tra và checklist trước khi merge
+## 12. Self-check exercise and pre-merge checklist
 
-**Tình huống:** Một thư viện báo cáo có `ReportFactory` tạo `DocumentWriter` và `ChartRenderer` cho ba định dạng `HTML`, `PDF`, `DOCX`. Nhóm sản phẩm muốn bổ sung `TableRenderer` để mọi báo cáo hiển thị bảng theo đúng định dạng đang chọn. Một trong ba concrete factory là plugin do đối tác triển khai.
+**Scenario:** A reporting library has `ReportFactory` creating `DocumentWriter` and `ChartRenderer` for three formats: `HTML`, `PDF`, and `DOCX`. The product team wants to add `TableRenderer` so every report renders tables in the selected format. One of the three concrete factories is a partner-implemented plugin.
 
-Hãy xác định trước khi sửa mã:
+Determine before editing code:
 
-1. **Hợp đồng nào thay đổi?** Cần bổ sung `TableRenderer` và `ReportFactory.createTableRenderer(...)` nếu sản phẩm mới là bắt buộc với mọi định dạng.
-2. **Những ai phải triển khai?** Cả ba concrete factory, bao gồm plugin của đối tác, cùng các fake/test liên quan.
-3. **Client cũ có phải đổi không?** Không nhất thiết nếu chỉ dùng `DocumentWriter` và `ChartRenderer`; client muốn tạo bảng phải gọi phương thức mới.
-4. **Nếu plugin đối tác chưa kịp nâng cấp?** Không bật chức năng bắt buộc `TableRenderer` với plugin cũ; cân nhắc contract `ReportFactoryV2` hoặc kế hoạch phát hành phối hợp.
-5. **Bất biến cần kiểm tra là gì?** `HTML` tạo writer, chart và table theo HTML; tương tự với PDF và DOCX; không có trường hợp tạo table của định dạng khác.
+1. **Which contract changes?** `TableRenderer` and `ReportFactory.createTableRenderer(...)` must be added if the new product is mandatory across all formats.
+2. **Who must implement it?** All three concrete factories, including the partner plugin, along with related fakes/tests.
+3. **Must old clients change?** Not necessarily if they only use `DocumentWriter` and `ChartRenderer`; clients wanting to create tables must call the new method.
+4. **What if the partner plugin cannot upgrade in time?** Do not enable the mandatory `TableRenderer` feature with the legacy plugin; consider a `ReportFactoryV2` contract or a coordinated release plan.
+5. **What invariant must be tested?** `HTML` creates HTML writer, chart, and table; likewise for PDF and DOCX; no case creates a table from another format.
 
-Trước khi hoàn thành thay đổi, rà soát:
+Before finishing the change, verify:
 
-- [ ] Đã phân biệt rõ **thêm loại sản phẩm** với **thêm họ sản phẩm**.
-- [ ] Đã xác định `Slider`/loại mới là bắt buộc hay tùy chọn đối với từng họ.
-- [ ] Product interface và chữ ký factory mô tả đúng hành vi, tham số và lỗi đầu vào.
-- [ ] Đã cập nhật tất cả concrete factory thuộc phạm vi phải hỗ trợ API mới.
-- [ ] Mỗi concrete factory tạo sản phẩm mới tương thích với các sản phẩm cùng họ.
-- [ ] Đã kiểm tra các fake/mock/test fixture, tài liệu và ví dụ SDK.
-- [ ] Đã đánh giá source compatibility, binary compatibility và nguy cơ runtime với JAR cũ.
-- [ ] Nếu có implementer bên ngoài, đã có kế hoạch version, thông báo và kiểm tra tích hợp.
-- [ ] Client cần loại sản phẩm mới được cấp factory có capability phù hợp.
-- [ ] Composition root không trộn các factory thuộc các họ khác nhau để tạo bộ sản phẩm.
-- [ ] Có contract test chạy cho mọi họ và có kiểm tra phương thức mới trên toàn bộ môi trường cần triển khai.
+- [ ] Clearly distinguished **adding a product type** from **adding a product family**.
+- [ ] Determined whether `Slider`/the new type is mandatory or optional for each family.
+- [ ] Product interface and factory signature accurately describe behavior, parameters, and input errors.
+- [ ] Updated all concrete factories required to support the new API.
+- [ ] Each concrete factory creates a new product compatible with same-family products.
+- [ ] Checked fakes/mocks/test fixtures, documentation, and SDK examples.
+- [ ] Assessed source compatibility, binary compatibility, and runtime risks with older JARs.
+- [ ] If external implementers exist, prepared a versioning, communication, and integration testing plan.
+- [ ] Clients needing the new product type receive a factory with the appropriate capability.
+- [ ] Composition root does not mix factories from different families to assemble a product suite.
+- [ ] Contract tests run for every family and the new method is verified across all deployment environments.
 
-**Ghi nhớ:** Abstract Factory ưu tiên **thêm họ sản phẩm** mà không thay đổi contract của client. Khi **thêm một loại sản phẩm**, hợp đồng factory thường phải mở rộng và kéo theo công việc cho mọi bên triển khai. Sự thay đổi có thể làm hỏng **build từ nguồn**, gây lỗi **lúc chạy** với implementation cũ hoặc làm lẫn sản phẩm khác họ nếu cập nhật không đồng bộ. Phân tích tác động trên toàn bộ implementer, chọn chiến lược tiến hóa API phù hợp và kiểm thử tính tương thích của cả họ là cách quản lý đánh đổi này một cách có kiểm soát.
+**Takeaway:** Abstract Factory favors **adding product families** without altering client contracts. When **adding a product type**, the factory contract usually must expand, creating work for every implementer. The change can break **builds from source**, cause **runtime** errors with older implementations, or mix cross-family products if updated out of sync. Analyzing the impact across all implementers, choosing an appropriate API evolution strategy, and testing family-wide compatibility is how you manage this trade-off in a controlled way.

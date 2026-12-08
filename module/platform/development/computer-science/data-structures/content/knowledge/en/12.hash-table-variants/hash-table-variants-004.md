@@ -1,53 +1,53 @@
-# Băm cuckoo và chuỗi di chuyển khóa khi chèn
+# Cuckoo Hashing and Key Displacement Chains on Insertion
 
-## 1. Tình huống: tìm kiếm nhanh nhưng chèn có thể phải “đuổi” nhiều khóa
+## 1. Scenario: Fast Lookup, Yet Insertion May "Evict" Multiple Keys
 
-Trong một bảng băm thông thường, hai khóa có thể va chạm ở cùng vị trí. **Separate chaining** đặt nhiều khóa trong một bucket; **linear probing** lần lượt dò các ô khác. **Băm cuckoo** (*cuckoo hashing*) dùng một ý tưởng khác: **mỗi khóa có một số ít vị trí hợp lệ đã định trước**, và khi vị trí muốn dùng đã có khóa, khóa mới **đẩy khóa cũ** sang vị trí thay thế của nó.
+In an ordinary hash table, two keys can collide at the same position. **Separate chaining** places multiple keys in a bucket; **linear probing** scans subsequent slots. **Cuckoo hashing** uses a different idea: **each key has a small number of predetermined valid positions**, and when a desired slot is occupied, the new key **evicts the resident key** to its alternate position.
 
-Tên gọi gợi hình ảnh loài chim cuckoo đẩy trứng khác khỏi tổ. Trong thuật toán, một lần chèn có thể tạo ra **chuỗi di chuyển khóa** (*displacement/kick-out chain*):
+The name evokes the cuckoo bird pushing other eggs out of a nest. In the algorithm, one insertion can trigger a **key displacement chain** (*kick-out chain*):
 
 ```text
-Chèn khóa K:
+Insert key K:
 
-ô ứng viên của K đang chứa A
-    └─ K chiếm ô đó, đẩy A đi
-          └─ vị trí thay thế của A đang chứa B
-                └─ A chiếm chỗ, đẩy B đi
-                      └─ vị trí thay thế của B còn trống
-                            └─ đặt B, chèn thành công
+candidate slot of K holds A
+    └─ K takes that slot, evicts A
+          └─ A's alternate slot holds B
+                └─ A takes the spot, evicts B
+                      └─ B's alternate slot is empty
+                            └─ place B, insertion succeeds
 ```
 
-Điểm đặc biệt là **tìm kiếm rất dễ dự đoán**: trong biến thể có hai hàm băm, muốn tìm khóa `k` chỉ cần kiểm tra **tối đa hai ô ứng viên**. Đổi lại, việc **chèn khóa mới** có thể kích hoạt nhiều lần dời khóa, thậm chí phải xây lại bảng khi gặp chu trình không giải quyết được.
+The notable property is that **lookup is highly predictable**: in the two-hash-function variant, finding key `k` requires checking **at most two candidate slots**. In return, **inserting a new key** may trigger multiple relocations, or even require rebuilding the table upon encountering an unresolvable cycle.
 
-Trong chương **Biến thể bảng băm** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**, bài này tập trung vào **bất biến vị trí, thao tác tìm/chèn/xóa, độ phức tạp thời gian và chi phí bộ nhớ** để hiểu khi nào cuckoo hashing phù hợp hơn chaining, open addressing hay các cấu trúc khác như mảng, danh sách liên kết, stack, queue, cây, heap và đồ thị.
+In the **Hash Table Variants** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, this lesson focuses on **placement invariants, find/insert/delete operations, time complexity, and memory cost** to understand when cuckoo hashing fits better than chaining, open addressing, or other structures such as arrays, linked lists, stacks, queues, trees, heaps, and graphs.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phát biểu bất biến “mỗi khóa phải ở một trong các ô ứng viên” của cuckoo hashing.
-2. Theo dõi một chuỗi dời khóa qua hai bảng, không làm mất khóa bị đẩy ra.
-3. Giải thích vì sao **tìm kiếm và xóa** chỉ cần kiểm tra một số ô cố định, còn **chèn** có thể kéo dài.
-4. Phân biệt **chu trình di chuyển**, **bố trí không khả thi**, giới hạn số lần đẩy và **rehash**.
-5. Phân tích hệ số tải theo **tổng số ô**, chi phí kỳ vọng/amortized, bộ nhớ đỉnh và các biến thể nâng cao.
+1. State the invariant "every key must reside in one of its candidate slots" of cuckoo hashing.
+2. Trace a displacement chain across two tables without losing evicted keys.
+3. Explain why **lookup and deletion** inspect only a fixed number of slots, while **insertion** can take longer.
+4. Distinguish **displacement cycles**, **infeasible placements**, kick limits, and **rehashing**.
+5. Analyze load factor over **total slots**, expected/amortized cost, peak memory, and advanced variants.
 
-## 2. Mô hình cơ sở: hai bảng, hai hàm băm
+## 2. Base Model: Two Tables, Two Hash Functions
 
-Xét biến thể giáo dục phổ biến có:
+Consider the common educational variant with:
 
-- Hai mảng `T1` và `T2`, mỗi mảng có `m` ô.
-- Hai hàm băm `h1(k)` và `h2(k)`, trả chỉ số trong `0..m-1`.
-- Mỗi ô trống hoặc chứa **tối đa một mục khóa–giá trị**.
-- `n` là số khóa phân biệt đang tồn tại.
+- Two arrays `T1` and `T2`, each of `m` slots.
+- Two hash functions `h1(k)` and `h2(k)`, returning indices in `0..m-1`.
+- Each slot is empty or holds **at most one key–value entry**.
+- `n` is the number of distinct live keys.
 
-**Bất biến quan trọng nhất:**
+**The most important invariant:**
 
 \[
-\forall k\text{ đang lưu},\qquad
-k\text{ nằm tại }T_1[h_1(k)]
-\quad\text{hoặc}\quad
+\forall k\text{ stored},\qquad
+k\text{ resides at }T_1[h_1(k)]
+\quad\text{or}\quad
 T_2[h_2(k)].
 \]
 
-Nếu `k` là khóa của map, giá trị đi kèm luôn **đi cùng khóa khi di chuyển**. Nếu là set, chỉ cần lưu khóa.
+If `k` is a map key, its associated value always **moves along with the key**. If it is a set, only the key needs storage.
 
 ```text
                          h1(k)
@@ -55,60 +55,60 @@ Nếu `k` là khóa của map, giá trị đi kèm luôn **đi cùng khóa khi d
                     ▼            │
                   T1[i]          │
                     ▲            │
-Khóa k ─────────────┤            │
+Key k ──────────────┤            │
                     ▼            │
                   T2[j]          │
                     ▲            │
                     └────────────┘
                          h2(k)
 
-K chỉ được lưu ở một trong hai vị trí ứng viên, không phải cả hai.
+k is stored in only one of its two candidate slots, not both.
 ```
 
-Sơ đồ trên mô tả **hai lựa chọn vị trí**. Ta không cần một danh sách dài các mục trong một bucket hay quét nhiều ô kế tiếp để tìm một khóa đang tồn tại.
+The diagram depicts **two location choices**. We do not need a long list of entries per bucket or scanning across consecutive slots to find an existing key.
 
-### 2.1. Bảng đơn với hai vị trí có được không?
+### 2.1. Can a Single Table with Two Positions Work?
 
-Có những biến thể cuckoo dùng **một bảng** với nhiều hàm băm, hoặc dùng **bucket** chứa nhiều ô. Bài này chọn **hai bảng tách biệt** để phân biệt rõ vị trí thứ nhất và thứ hai. Hai cách diễn đạt có thể khác nhau về cấu trúc bộ nhớ, ngưỡng tải và quy tắc dịch chuyển; không nên lấy bất biến của một biến thể áp dụng nguyên xi cho biến thể khác.
+There are cuckoo variants using **one table** with multiple hash functions, or **buckets** holding multiple slots. This lesson chooses **two separate tables** to clearly distinguish the first and second positions. Representations can differ in memory layout, load thresholds, and displacement rules; do not apply one variant's exact invariants blindly to another.
 
-### 2.2. Hai hàm băm cần có vai trò gì?
+### 2.2. What Role Do the Two Hash Functions Play?
 
-Về mặt thiết kế, hai hàm băm nên cung cấp các lựa chọn vị trí **đủ phân tán và ít phụ thuộc** với phân bố khóa dự kiến. Nếu mọi khóa cùng có cặp vị trí giống nhau, hai ô đó không thể chứa nhiều hơn hai khóa, dù phần còn lại của bảng trống.
+From a design standpoint, the two hash functions should provide **well-spread, weakly dependent** slot choices for the expected key distribution. If all keys share the same pair of slots, those two slots cannot hold more than two keys regardless of how empty the rest of the table is.
 
-Ví dụ:
+Example:
 
 ```text
 h1(A) = h1(B) = h1(C) = 2
 h2(A) = h2(B) = h2(C) = 4
 
-Chỉ có hai ô ứng viên:
-T1[2] hoặc T2[4]
+Only two candidate slots exist:
+T1[2] or T2[4]
 
-Ba khóa A, B, C không thể cùng tồn tại trong hai ô này.
+Three keys A, B, C cannot coexist in these two slots.
 ```
 
-Đổi capacity hoặc **đổi họ hàm băm/seed** có thể tạo các vị trí ứng viên khác. Chỉ lặp lại đúng hai hàm băm cũ trên bảng cùng kích thước sẽ không giải quyết một cấu hình bất khả thi.
+Changing capacity or **changing the hash family/seed** can generate different candidate slots. Repeating the exact same two hash functions on a table of the same size will not resolve an infeasible configuration.
 
-## 3. Tìm kiếm: tối đa hai vị trí ứng viên
+## 3. Lookup: At Most Two Candidate Slots
 
-Đối với khóa `k`:
+For key `k`:
 
 ```text
 FIND(k):
     i = h1(k)
-    if T1[i] chứa khóa bằng k:
-        return mục ở T1[i]
+    if T1[i] holds key equal to k:
+        return entry at T1[i]
 
     j = h2(k)
-    if T2[j] chứa khóa bằng k:
-        return mục ở T2[j]
+    if T2[j] holds key equal to k:
+        return entry at T2[j]
 
     return NOT_FOUND
 ```
 
-**Tính đúng** dựa trực tiếp trên bất biến: nếu `k` đang tồn tại, nó buộc phải ở `T1[h1(k)]` hoặc `T2[h2(k)]`. Khi hai vị trí đều không chứa `k`, ta kết luận khóa vắng mặt.
+**Correctness** follows directly from the invariant: if `k` exists, it must be at `T1[h1(k)]` or `T2[h2(k)]`. When neither slot holds `k`, we conclude the key is absent.
 
-Ví dụ với `m=5`:
+Example with `m=5`:
 
 ```text
 h1(k) = k mod 5
@@ -117,203 +117,203 @@ h2(k) = floor(k / 5) mod 5
 T1[1] = 1
 T2[2] = 11
 
-Tìm 11:
-    Kiểm tra T1[h1(11)=1] = 1   → không khớp
-    Kiểm tra T2[h2(11)=2] = 11 → tìm thấy
+Find 11:
+    Check T1[h1(11)=1] = 1   → mismatch
+    Check T2[h2(11)=2] = 11  → found
 ```
 
-Ở đây `h1` và `h2` chỉ là **hàm đơn giản để minh họa với khóa nguyên không âm**; chúng không phải lựa chọn băm được khuyên dùng cho triển khai sản xuất.
+Here `h1` and `h2` are merely **simple functions for illustrating non-negative integer keys**; they are not recommended hash choices for production deployments.
 
-### 3.1. Chi phí tìm kiếm
+### 3.1. Lookup Cost
 
-Nếu tính hash và so sánh khóa là `O(1)`:
+Assuming hash evaluation and key comparison are `O(1)`:
 
-- Tìm thấy trong `T1`: tối đa một ô.
-- Tìm thấy trong `T2`: tối đa hai ô.
-- Không tìm thấy: cũng tối đa hai ô.
+- Found in `T1`: at most one slot.
+- Found in `T2`: at most two slots.
+- Not found: also at most two slots.
 
-Vì vậy **số vị trí được truy cập bị chặn bởi hằng số**, kể cả khi hai vị trí đó đều bận. Đây là ưu điểm rất rõ cho hệ thống có nhiều **truy vấn khóa vắng mặt**.
+Thus **the number of accessed locations is bounded by a constant**, even when both slots are occupied. This is a strong advantage for systems with many **absent-key queries**.
 
-Nhưng cần tách **số ô tra cứu** khỏi **thời gian xử lý khóa**: tính hash của một chuỗi rất dài hoặc so sánh hai khóa phức tạp có thể tốn nhiều hơn `O(1)`. Nếu phải truy cập bộ nhớ ngoài, hai lượt truy cập ngẫu nhiên vẫn có chi phí thực tế đáng kể.
+Still, separate **slots inspected** from **key-processing time**: hashing a very long string or comparing complex keys can cost more than `O(1)`. If accessing external memory, two random memory reads still carry substantial real-world cost.
 
-## 4. Xóa khóa: không cần tombstone trong mô hình hai ô ứng viên
+## 4. Key Deletion: No Tombstones Needed in the Two-Slot Model
 
-Muốn xóa `k`, ta kiểm tra hai vị trí ứng viên; nếu tìm được thì đưa ô đó về trạng thái trống và giảm `size`.
+To delete `k`, inspect both candidate positions; if found, clear that slot to empty and decrement `size`.
 
 ```text
 DELETE(k):
-    if T1[h1(k)] chứa k:
-        làm trống ô đó
+    if T1[h1(k)] holds k:
+        clear that slot
         size = size - 1
         return true
 
-    if T2[h2(k)] chứa k:
-        làm trống ô đó
+    if T2[h2(k)] holds k:
+        clear that slot
         size = size - 1
         return true
 
     return false
 ```
 
-**Vì sao không cần tombstone như linear probing?** Trong linear probing, nếu xóa một ô ở giữa chuỗi dò và biến thành `EMPTY`, những khóa nằm phía sau có thể không còn tìm thấy. Trong cuckoo hashing hai vị trí, tìm kiếm **luôn đi thẳng tới các ô ứng viên** theo hash của từng khóa; nó không cần đi qua ô của khóa đã xóa. Do đó làm trống ô vừa xóa **không chặn đường tìm** của khóa khác.
+**Why are tombstones unnecessary unlike linear probing?** In linear probing, deleting a middle slot in a probe chain and turning it into `EMPTY` can make later keys unreachable. In two-position cuckoo hashing, lookup **always jumps directly to each key's candidate slots** based on its own hashes; it does not walk past deleted keys' slots. Clearing a deleted slot therefore **never blocks the lookup path** of another key.
 
-Với mô hình đang xét, tìm và xóa đều `O(1)` số vị trí kiểm tra. Cần bảo đảm không có khóa trùng và mục thực sự được lấy ra. **Xóa không làm các khóa khác phải di chuyển**, trừ khi implementation chủ động có chính sách tái tổ chức riêng.
+In this model, both lookup and deletion check `O(1)` slots. Ensure there are no duplicate keys and the target entry is genuinely removed. **Deletion does not force other keys to move**, unless an implementation deliberately runs a reorganization policy.
 
-## 5. Chèn: chuỗi di chuyển khóa bắt đầu như thế nào?
+## 5. Insertion: How Does a Displacement Chain Start?
 
-Với một khóa mới `k`, ta có thể thử đặt nó tại `T1[h1(k)]`:
+For a new key `k`, we can first try placing it at `T1[h1(k)]`:
 
-1. Nếu ô trống, ghi `k` và kết thúc.
-2. Nếu ô chứa khóa `x`, ghi `k` vào ô đó, **giữ lại `x`** làm khóa cần di chuyển.
-3. Chuyển `x` sang vị trí thay thế `T2[h2(x)]`.
-4. Nếu `T2` đó lại chứa `y`, ghi `x`, đẩy `y` sang `T1[h1(y)]`.
-5. Lặp lại cho tới khi gặp ô trống **hoặc** đạt điều kiện phải dừng và xây lại bảng.
+1. If the slot is empty, write `k` and finish.
+2. If the slot holds key `x`, write `k` there and **keep `x`** as the displaced key to relocate.
+3. Move `x` to its alternate position `T2[h2(x)]`.
+4. If that `T2` slot holds `y`, write `x` and evict `y` to `T1[h1(y)]`.
+5. Repeat until an empty slot is reached **or** a stop condition triggers a table rebuild.
 
 ```text
 insert(k):
-    thử T1[h1(k)]
-        nếu bận, đẩy x
-    thử T2[h2(x)]
-        nếu bận, đẩy y
-    thử T1[h1(y)]
-        nếu bận, đẩy z
+    try T1[h1(k)]
+        if occupied, evict x
+    try T2[h2(x)]
+        if occupied, evict y
+    try T1[h1(y)]
+        if occupied, evict z
     ...
 ```
 
-Điểm dễ sai là sau khi ghi đè một ô, **khóa vừa bị đẩy ra phải được giữ lại** và tiếp tục xử lý. Nếu ghi đè mà không lưu khóa cũ, dữ liệu sẽ bị mất ngay.
+A common bug is overwriting a slot without **preserving the evicted key** for continued placement. Overwriting without saving the old key immediately loses data.
 
-### 5.1. Vì sao có thể gọi là “kick-out chain”?
+### 5.1. Why Call It a "Kick-Out Chain"?
 
-Mỗi lần chuyển khóa có thể khiến một khóa khác mất chỗ. Vì thế một thao tác chèn **không chỉ chạm vào khóa mới**, mà thay đổi vị trí của nhiều khóa đã tồn tại. Điều này làm cho cuckoo hashing có tính chất đặc trưng:
+Each key placement can displace another key. Thus a single insertion **does not touch only the new key**, but alters the positions of several existing keys. This gives cuckoo hashing its signature profile:
 
-- **Tìm kiếm:** số ô tra cứu cố định.
-- **Xóa:** số ô tra cứu cố định.
-- **Chèn:** số lần di chuyển có thể thay đổi lớn theo cấu hình.
+- **Lookup:** fixed number of inspected slots.
+- **Delete:** fixed number of inspected slots.
+- **Insert:** number of relocations can vary widely by configuration.
 
-Đây không phải thao tác dịch cả một đoạn liên tục như mảng động; các ô bị thay đổi có thể nằm **rải rác** ở hai bảng.
+Unlike dynamic array insertion that shifts a contiguous segment, modified slots can be **scattered** across both tables.
 
-## 6. Ví dụ chèn bốn khóa tạo chuỗi đẩy nhiều bước
+## 6. Example of Four Insertions Creating a Multi-Step Displacement Chain
 
-Chọn hai bảng `T1`, `T2`, mỗi bảng `m=5` ô, và quy tắc:
+Choose two tables `T1`, `T2`, each with `m=5` slots, and rules:
 
 \[
 h_1(k)=k\bmod5,\qquad
 h_2(k)=\left\lfloor\frac{k}{5}\right\rfloor\bmod5.
 \]
 
-Ta lần lượt chèn **1, 11, 0, 5**. Chính sách minh họa: **khóa mới luôn thử `T1` trước**; khóa bị đẩy ra sẽ chuyển sang bảng còn lại.
+Insert **1, 11, 0, 5** in order. Illustrative policy: **new keys always try `T1` first**; an evicted key moves to the other table.
 
-### Bước 1 — Chèn 1
+### Step 1 — Insert 1
 
-`h1(1)=1`, `T1[1]` đang trống, nên ghi `1`.
+`h1(1)=1`, `T1[1]` is empty, so write `1`.
 
 ```text
-Chỉ số:    0    1    2    3    4
+Index:     0    1    2    3    4
 T1:       [·,   1,   ·,   ·,   ·]
 T2:       [·,   ·,   ·,   ·,   ·]
 ```
 
-### Bước 2 — Chèn 11
+### Step 2 — Insert 11
 
-`h1(11)=1`. Ô `T1[1]` đang chứa `1`:
+`h1(11)=1`. Slot `T1[1]` holds `1`:
 
-1. Ghi `11` vào `T1[1]`, đẩy `1` ra.
-2. Khóa `1` có `h2(1)=0`; `T2[0]` trống, ghi `1`.
+1. Write `11` into `T1[1]`, evicting `1`.
+2. Key `1` has `h2(1)=0`; `T2[0]` is empty, write `1`.
 
 ```text
-Chỉ số:    0    1    2    3    4
+Index:     0    1    2    3    4
 T1:       [·,  11,   ·,   ·,   ·]
 T2:       [1,   ·,   ·,   ·,   ·]
 ```
 
-### Bước 3 — Chèn 0
+### Step 3 — Insert 0
 
-`h1(0)=0`, `T1[0]` trống. Ghi `0`:
+`h1(0)=0`, `T1[0]` is empty. Write `0`:
 
 ```text
-Chỉ số:    0    1    2    3    4
+Index:     0    1    2    3    4
 T1:       [0,  11,   ·,   ·,   ·]
 T2:       [1,   ·,   ·,   ·,   ·]
 ```
 
-### Bước 4 — Chèn 5 và quan sát chuỗi dời
+### Step 4 — Insert 5 and Trace the Displacement Chain
 
-Khóa `5` có `h1(5)=0`, nhưng `T1[0]` chứa `0`. Các bước:
+Key `5` has `h1(5)=0`, yet `T1[0]` holds `0`. Steps:
 
-| Lượt | Khóa cần đặt | Vị trí được thử | Khóa bị đẩy | Kết quả tạm thời |
+| Turn | Key to Place | Slot Tried | Evicted Key | Intermediate Result |
 | ---: | ---: | --- | ---: | --- |
 | 1 | 5 | `T1[0]` | 0 | `T1[0]=5` |
 | 2 | 0 | `T2[h2(0)=0]` | 1 | `T2[0]=0` |
 | 3 | 1 | `T1[h1(1)=1]` | 11 | `T1[1]=1` |
-| 4 | 11 | `T2[h2(11)=2]` | Không có | `T2[2]=11`, chèn thành công |
+| 4 | 11 | `T2[h2(11)=2]` | None | `T2[2]=11`, insertion succeeds |
 
 ```text
-Trạng thái cuối:
+Final state:
 
-Chỉ số:    0    1    2    3    4
+Index:     0    1    2    3    4
 T1:       [5,   1,   ·,   ·,   ·]
 T2:       [0,   ·,  11,   ·,   ·]
 
-Đường di chuyển:
-   5 → T1[0] → đẩy 0
-   0 → T2[0] → đẩy 1
-   1 → T1[1] → đẩy 11
-  11 → T2[2] → ô trống
+Displacement path:
+   5 → T1[0] → evicts 0
+   0 → T2[0] → evicts 1
+   1 → T1[1] → evicts 11
+  11 → T2[2] → empty slot
 ```
 
-Sau khi chèn, mọi khóa vẫn có mặt đúng một lần. Ví dụ `11` chuyển từ `T1[h1(11)=1]` sang `T2[h2(11)=2]` — cả hai đều hợp lệ.
+After insertion, every key remains present exactly once. For example, `11` moved from `T1[h1(11)=1]` to `T2[h2(11)=2]` — both are valid.
 
-**Nhận xét:** `T2[h2(5)=1]` vốn trống; một chiến lược chủ động kiểm tra cả hai ứng viên của khóa mới có thể đặt `5` vào `T2[1]` mà không cần chuỗi đẩy trên. Ví dụ cố ý **luôn bắt đầu ở `T1`** để thấy cách chuỗi di chuyển phát sinh; số lần di chuyển phụ thuộc chính sách chèn, không chỉ vào tập khóa.
+**Observation:** `T2[h2(5)=1]` was actually empty; a strategy that checks both candidates of the new key upfront could place `5` into `T2[1]` without any displacement chain. The example deliberately **always starts at `T1`** to show how displacement chains arise; relocation counts depend on the insertion policy, not only the key set.
 
-### 6.1. Đếm đúng số khóa và hệ số tải
+### 6.1. Counting Keys and Load Factor Correctly
 
-Hai bảng có tổng `2m=10` ô, chứa `n=4` khóa. Hệ số tải theo **toàn bộ sức chứa** là:
+Two tables total `2m=10` slots, holding `n=4` keys. The load factor over **total capacity** is:
 
 \[
-\alpha_{\text{total}}=\frac{n}{2m}=\frac{4}{10}=0{,}4.
+\alpha_{\text{total}}=\frac{n}{2m}=\frac{4}{10}=0.4.
 \]
 
-Không được nhầm `4/5=0{,}8` với tỷ lệ sử dụng cả hai bảng: đó là `n/m` nếu `m` chỉ kích thước **mỗi bảng**, không phải tổng số slot.
+Do not confuse `4/5=0.8` with total utilization across both tables: that is `n/m` when `m` is the size **per table**, not total slots.
 
-## 7. Giả mã chèn với giới hạn số lần đẩy
+## 7. Insertion Pseudocode with a Kick Limit
 
-Nếu cứ tiếp tục đẩy khóa mãi, thuật toán có thể rơi vào chu trình. Do đó một thiết kế thực tế cần giới hạn `MAX_KICKS` hoặc phát hiện chu trình và thực hiện **rehash/rebuild**.
+If key evictions continue indefinitely, the algorithm may enter a cycle. Therefore, a practical design needs a `MAX_KICKS` limit or cycle detection, followed by **rehash/rebuild**.
 
 ```text
 INSERT_NEW(k):
-    yêu cầu k chưa tồn tại
-    lưu trạng thái cần thiết để có thể phục hồi nếu chèn thất bại
+    require k does not already exist
+    save state needed to recover if insertion fails
 
     carry = k
     side = 1
 
-    lặp tối đa MAX_KICKS lượt:
-        i = h1(carry) nếu side = 1, ngược lại h2(carry)
+    repeat at most MAX_KICKS times:
+        i = h1(carry) if side = 1, else h2(carry)
 
-        nếu T[side][i] trống:
+        if T[side][i] is empty:
             T[side][i] = carry
             size = size + 1
             return SUCCESS
 
-        trao đổi carry và T[side][i]
-        side = bảng còn lại
+        swap carry and T[side][i]
+        side = the other table
 
-    phục hồi trạng thái hoặc đưa tất cả khóa đang có vào bộ nhớ tạm
-    REHASH với vị trí ứng viên mới, bao gồm khóa cần chèn
+    restore state or collect all live keys into temporary storage
+    REHASH with new candidate positions, including the key to insert
 ```
 
-**Giải thích biến `carry`:** nó luôn là khóa **đang không có chỗ trong hai bảng tại thời điểm hiện tại**. Khi trao đổi với ô đã bận, khóa trong ô bị đẩy ra trở thành `carry` mới; khóa vừa được đặt không bị mất.
+**Explanation of `carry`:** it is always the key **currently without a home in either table**. When swapped with an occupied slot, the displaced resident becomes the new `carry`; the newly placed key is never lost.
 
-**Quan trọng về tính nguyên tử:** nếu đạt giới hạn dời khóa, trạng thái tạm thời có thể đã ghi đè nhiều ô. Không được đơn giản ném lỗi và bỏ qua `carry`, vì khi đó một khóa đang có có thể bị mất. Có hai hướng:
+**Crucial for atomicity:** upon hitting the kick limit, intermediate steps have already overwritten multiple slots. You must not simply throw an exception and discard `carry`, as that would lose an existing key. Two approaches:
 
-1. **Rollback:** lưu những thay đổi cần thiết và phục hồi các ô ban đầu trước khi báo thất bại.
-2. **Rebuild:** gom đầy đủ các khóa–giá trị sống, kể cả khóa đang bị đẩy và khóa mới, rồi xây bảng mới; chỉ công bố bảng mới khi thành công.
+1. **Rollback:** save necessary changes and restore the initial slots before reporting failure.
+2. **Rebuild:** collect all live key–value pairs, including the evicted key and new key, and build a fresh table; publish the new table only upon success.
 
-Với map thật, khi chèn một khóa **đã tồn tại**, cần **kiểm tra hai ô ứng viên trước** rồi cập nhật giá trị, không tạo bản sao trùng khóa và không tăng `size`.
+In an actual map, when inserting an **already existing** key, you must **check both candidate slots first** and update its value in place, without creating duplicates or incrementing `size`.
 
-## 8. Cài đặt Python giáo dục: hai bảng và rollback khi không chèn được
+## 8. Educational Python Implementation: Two Tables with Rollback on Failure
 
-Lớp dưới đây lưu **set các số nguyên không âm**, không lưu value, để tập trung vào bất biến vị trí và di chuyển. Hai hàm `h1/h2` cố ý đơn giản; lớp **không tự rehash**, mà phục hồi trạng thái và báo lỗi khi chuỗi đẩy vượt giới hạn. Phần tiếp theo sẽ trình bày cách hoàn thiện bằng rebuild.
+The class below stores a **set of non-negative integers** without values, keeping focus on placement invariants and relocations. Both `h1/h2` are deliberately simple; the class **does not auto-rehash**, instead rolling back state and raising an error when the displacement chain exceeds the limit. Later sections explain completing this with rebuilds.
 
 ```python
 class CuckooIntSet:
@@ -321,7 +321,7 @@ class CuckooIntSet:
 
     def __init__(self, slots_per_table=5):
         if slots_per_table < 2:
-            raise ValueError("Mỗi bảng cần ít nhất 2 slot")
+            raise ValueError("Each table needs at least 2 slots")
         self.m = slots_per_table
         self.t1 = [self._EMPTY] * self.m
         self.t2 = [self._EMPTY] * self.m
@@ -329,7 +329,7 @@ class CuckooIntSet:
 
     def _check_key(self, key):
         if type(key) is not int or key < 0:
-            raise TypeError("Ví dụ chỉ hỗ trợ int không âm")
+            raise TypeError("Example supports non-negative int only")
 
     def h1(self, key):
         return key % self.m
@@ -349,12 +349,12 @@ class CuckooIntSet:
         if self.contains(key):
             return False
 
-        # Giữ bản chụp để không mất khóa nếu chuỗi đẩy thất bại.
+        # Keep snapshot so no key is lost if displacement fails.
         before_t1 = self.t1[:]
         before_t2 = self.t2[:]
 
         carry = key
-        side = 0                       # Bắt đầu ở T1.
+        side = 0                       # Start at T1.
         max_kicks = 2 * self.m
 
         for _ in range(max_kicks):
@@ -367,13 +367,13 @@ class CuckooIntSet:
                 return True
 
             table[index], carry = carry, table[index]
-            side = 1 - side            # Chuyển sang bảng còn lại.
+            side = 1 - side            # Switch to the other table.
 
-        # Phục hồi, không đánh rơi khóa cũ và không tăng size.
+        # Restore state without dropping old keys or changing size.
         self.t1 = before_t1
         self.t2 = before_t2
         raise RuntimeError(
-            "Không đặt được khóa với cấu hình hash hiện tại; cần rehash"
+            "Could not place key with current hashes; rehash needed"
         )
 
     def discard(self, key):
@@ -428,17 +428,17 @@ print(s.snapshot())
 
 print(s.contains(11))   # True
 print(s.contains(99))   # False
-print(s.add(11))        # False: không thêm khóa trùng
+print(s.add(11))        # False: do not add duplicate key
 print(s.discard(0))     # True
-print(s.discard(0))     # False: đã không còn khóa đó
+print(s.discard(0))     # False: already absent
 s.check_invariants()
 ```
 
-Trong `snapshot()`, `None` chỉ dùng để **in ô trống**; tập không chấp nhận `None` làm khóa. Marker nội bộ `_EMPTY` được so sánh bằng **danh tính `is`**, tránh nhầm với một khóa hợp lệ.
+In `snapshot()`, `None` is only used to **display empty slots**; the set does not accept `None` as a key. The internal marker `_EMPTY` is compared by **object identity `is`**, avoiding confusion with any valid key.
 
-### 8.1. Cố ý tạo tình huống không thể chứa cả ba khóa
+### 8.1. Intentionally Creating an Unplaceable Trio
 
-Với `m=5` và các hàm của ví dụ, ba khóa `0`, `25`, `50` đều chỉ có **hai vị trí ứng viên** `T1[0]` hoặc `T2[0]`:
+With `m=5` and the example functions, the three keys `0`, `25`, `50` share only **two candidate slots** `T1[0]` and `T2[0]`:
 
 ```python
 small = CuckooIntSet(5)
@@ -459,243 +459,243 @@ assert not small.contains(50)
 small.check_invariants()
 ```
 
-Đây là ví dụ **bố trí không khả thi** tại hai hàm băm hiện tại, chứ không phải do bảng tổng thể đã đầy: tổng cộng vẫn có 10 ô và trước khi thử khóa thứ ba chỉ dùng hai ô. **Tải thấp không đảm bảo mọi tập khóa đều chèn được**.
+This is an example of an **infeasible placement** under the two current hash functions, not because the overall table is full: there are 10 total slots and only two were occupied before trying the third key. **Low load does not guarantee every key set can be inserted.**
 
-### 8.2. Giới hạn của mã minh họa
+### 8.2. Limitations of the Demo Code
 
-- `h1(k)=k%m` và `h2(k)=(k//m)%m` **không đủ độc lập**, không kháng đầu vào cố ý gây va chạm. Chỉ dùng để theo dõi bằng tay.
-- Bản chụp `before_t1` và `before_t2` tốn thêm `O(m)` bộ nhớ và thời gian **cho mỗi lần chèn**, nên **không đạt chi phí chèn kỳ vọng `O(1)`** của một cài đặt cuckoo hashing được tối ưu. Đây là lựa chọn có chủ ý để đảm bảo rollback dễ hiểu.
-- Chỉ giới hạn `2m` lần đẩy: nó có thể dừng một chuỗi dài **dù tồn tại bố trí hợp lệ**. Khi gặp giới hạn, một bản sản xuất cần thử chiến lược khác, rehash hoặc báo lỗi có kiểm soát.
-- Không có hỗ trợ phát triển table, xóa thu hẹp, concurrency, iterator, lưu giá trị map hay cơ chế chống tấn công hash.
-- Nếu dùng khóa kiểu đối tượng trong map thực, phải bảo đảm **hash và equality nhất quán** và di chuyển cả mục `(key,value)`, không chỉ khóa.
+- `h1(k)=k%m` and `h2(k)=(k//m)%m` are **not independent enough** and do not resist inputs crafted to collide. Use only for hand tracing.
+- Copying `before_t1` and `before_t2` costs extra `O(m)` space and time **per insertion**, so this **does not achieve the expected `O(1)` insertion cost** of an optimized cuckoo implementation. That choice is intentional to keep rollback clear.
+- Limiting to `2m` kicks can stop a long chain **even when a valid placement exists**. When hitting the limit, a production version should try another strategy, rehash, or fail cleanly.
+- Lacks table growth, shrinking on delete, concurrency, iterators, map value storage, and hash-flooding protection.
+- If using object keys in a real map, ensure **consistent hash and equality** and relocate the entire `(key, value)` entry, not just the key.
 
-## 9. Nhìn bằng đồ thị: khóa là cạnh nối hai vị trí
+## 9. Graph View: Keys Are Edges Connecting Two Slots
 
-Một cách hiểu sâu hơn của cuckoo hashing là **đồ thị lưỡng phân** (*bipartite graph*):
+A deeper view of cuckoo hashing is as a **bipartite graph**:
 
-- Mỗi slot `T1[i]` là một đỉnh ở phía trái.
-- Mỗi slot `T2[j]` là một đỉnh ở phía phải.
-- Mỗi khóa `k` là một **cạnh nối** `T1[h1(k)]` với `T2[h2(k)]`.
-- Lưu khóa `k` tại một ô tương đương **gán cạnh đó cho một trong hai đỉnh đầu mút**, với mỗi đỉnh giữ tối đa một cạnh.
+- Each slot `T1[i]` is a vertex on the left.
+- Each slot `T2[j]` is a vertex on the right.
+- Each key `k` is an **edge connecting** `T1[h1(k)]` and `T2[h2(k)]`.
+- Storing key `k` in a slot corresponds to **orienting/assigning that edge to one of its two endpoint vertices**, with each vertex holding at most one assigned edge.
 
 ```text
-Phía T1                         Phía T2
+T1 side                         T2 side
 
-   T1[0] ─── khóa 0 ────────── T2[0]
+   T1[0] ─── key 0 ─────────── T2[0]
       │                         │
-      └────── khóa 5 ─────── T2[1]
+      └────── key 5 ──────── T2[1]
 
-   T1[1] ─── khóa 1 ────────── T2[0]
+   T1[1] ─── key 1 ─────────── T2[0]
       │
-      └────── khóa 11 ─────── T2[2]
+      └────── key 11 ─────── T2[2]
 ```
 
-Chuỗi đẩy khóa có thể xem là **đảo lựa chọn đầu mút** của các cạnh trên một đường đi cho tới khi gặp đỉnh chưa giữ khóa.
+A displacement chain corresponds to **flipping the chosen endpoint** of edges along a path until reaching an unoccupied vertex.
 
-### 9.1. Khi nào bố trí là không thể?
+### 9.1. When Is Placement Impossible?
 
-Nếu một nhóm gồm `r` khóa chỉ có thể dùng chung tổng cộng `s` vị trí ứng viên **khác nhau**, mà `r>s`, chắc chắn không thể chứa hết nhóm. Ví dụ ba khóa `0,25,50` có đúng hai vị trí ứng viên nên `r=3>s=2`.
+If a group of `r` keys collectively has access to only `s` **distinct** candidate positions and `r>s`, they certainly cannot all fit. For example, keys `0, 25, 50` have exactly two candidate slots, so `r=3>s=2`.
 
-Trong mô hình đồ thị hai bảng, mỗi thành phần liên thông chỉ có thể sắp các cạnh vào các đỉnh nếu cấu trúc đáp ứng điều kiện phù hợp; đặc biệt, một thành phần có **nhiều cạnh hơn số đỉnh** thì chắc chắn bất khả thi. Với đồ thị giả vô hướng không có các ràng buộc khác ngoài “mỗi cạnh chọn một đầu mút, mỗi đỉnh giữ một cạnh”, điều kiện mỗi thành phần có **không quá một chu trình độc lập** là đủ cho một cách đặt.
+In the two-table graph model, each connected component can have its edges assigned to vertices only if its structure satisfies appropriate conditions; in particular, a component with **more edges than vertices** is guaranteed infeasible. In an undirected pseudograph with no constraints beyond "each edge picks one endpoint, each vertex holds at most one edge," having **at most one independent cycle** per connected component is sufficient for a valid placement.
 
-**Phân biệt hai tình huống:**
+**Distinguish two situations:**
 
-- **Chuỗi đẩy của một thuật toán bị lặp:** chính sách chọn vị trí có thể đi vòng và không tiến triển.
-- **Không tồn tại bất kỳ cách đặt hợp lệ nào:** các vị trí ứng viên bị ràng buộc quá chặt.
+- **An algorithm's displacement chain loops:** a particular placement policy may walk in circles without making progress.
+- **No valid placement exists at all:** candidate slots are too tightly constrained.
 
-Một **chu trình đơn trong đồ thị không nhất thiết khiến bảng bất khả thi**: các cạnh của chu trình có thể được gán lần lượt cho những đỉnh tương ứng. Không được kết luận “hễ thấy chu trình là bắt buộc thất bại”. Một chiến lược tìm đường tăng (*augmenting path*) hoặc lựa chọn dời khác có thể thành công dù cách đẩy ban đầu bị giới hạn.
+A **single cycle in the graph does not necessarily make the table infeasible**: edges around a single cycle can be assigned one per vertex around the cycle. Do not conclude "seeing a cycle guarantees failure." An **augmenting path** search (such as BFS) or different eviction choice may succeed even when naive kicking loops.
 
-## 10. Hồi phục sau chuỗi đẩy thất bại: rehash và rebuild
+## 10. Recovering from a Failed Displacement Chain: Rehash and Rebuild
 
-Khi số lần dời vượt ngưỡng, một cài đặt cuckoo động thường:
+When relocations exceed the threshold, a dynamic cuckoo implementation typically:
 
-1. Thu thập **toàn bộ mục đang có** và mục mới chưa chèn được. Với map, giữ cả `key` lẫn `value`.
-2. Chọn **hai hàm băm mới** hoặc seed mới; tùy chính sách có thể tăng kích thước bảng.
-3. Tạo hai bảng mới và lần lượt đặt các mục theo cặp vị trí ứng viên mới.
-4. Nếu thất bại tiếp, thử lại với seed/capacity khác trong **giới hạn số lần được thiết kế**.
-5. Chỉ công bố bảng mới khi tất cả mục được đặt thành công, để thao tác lỗi không làm mất trạng thái đang dùng.
+1. Collects **all existing entries** plus the newly failing entry. For a map, keep both `key` and `value`.
+2. Chooses **two new hash functions** or a new seed; depending on policy, may grow the table size.
+3. Allocates two fresh tables and inserts all entries under their new candidate pairs.
+4. If it fails again, retries with another seed/capacity within a **designed retry limit**.
+5. Publishes the new tables only after all entries are successfully placed, so failed operations never corrupt live state.
 
 ```mermaid
 flowchart TD
-    A[Chèn khóa mới] --> B{Một ô ứng viên trống?}
-    B -->|Có| C[Đặt khóa và kết thúc]
-    B -->|Không| D[Đuổi khóa theo chuỗi dời]
-    D --> E{Gặp ô trống?}
-    E -->|Có| C
-    E -->|Không, quá giới hạn| F[Phục hồi hoặc gom đầy đủ mục sống]
-    F --> G[Đổi hash seed và/hoặc tăng capacity]
-    G --> H[Rebuild vào bảng mới]
-    H --> I{Đặt được tất cả?}
-    I -->|Có| J[Công bố bảng mới]
-    I -->|Không| K[Thử seed/kích thước khác hoặc báo lỗi có kiểm soát]
+    A[Insert new key] --> B{One candidate slot empty?}
+    B -->|Yes| C[Place key and finish]
+    B -->|No| D[Evict resident along displacement chain]
+    D --> E{Found empty slot?}
+    E -->|Yes| C
+    E -->|No, limit exceeded| F[Rollback or collect all live entries]
+    F --> G[Change hash seed and/or grow capacity]
+    G --> H[Rebuild into new tables]
+    H --> I{All entries placed?}
+    I -->|Yes| J[Publish new tables]
+    I -->|No| K[Try another seed/size or fail gracefully]
 ```
 
-**Rehash không chỉ là sao chép nguyên vị trí cũ.** Khi hash function hoặc `m` thay đổi, vị trí `h1(k)` và `h2(k)` có thể thay đổi. Mọi mục phải được **tính lại vị trí ứng viên** và đặt theo bất biến của bảng mới.
+**Rehashing is not merely copying old positions verbatim.** When hash functions or `m` change, `h1(k)` and `h2(k)` can change. Every entry must have its **candidate positions recomputed** and be placed according to the new table's invariants.
 
-### 10.1. Chi phí của rebuild
+### 10.1. Rebuild Cost
 
-Một lần rebuild có thể phải:
+A single rebuild may have to:
 
-- Khởi tạo `2m'` slot mới: `O(m')`.
-- Duyệt các mục cũ và chèn lại `n` mục: chi phí tùy số lần dời và khả năng thành công.
-- Giữ bảng cũ và bảng mới đồng thời: tạo **đỉnh bộ nhớ** cao hơn trạng thái ổn định.
+- Initialize `2m'` new slots: `O(m')`.
+- Iterate old entries and re-insert `n` entries: cost depends on relocation counts and success probability.
+- Hold old and new tables simultaneously: creating a higher **peak memory** than steady state.
 
-Trong mô hình ngẫu nhiên phù hợp và tải đủ thấp, phân tích trung bình có thể cho tổng chi phí rebuild được phân bổ theo chuỗi chèn. Tuy nhiên, **không thể hứa mọi lần rebuild đều thành công ở lần đầu**, và không thể lấy kết quả kỳ vọng đó áp dụng cho hàm băm yếu hoặc khóa do đối thủ chủ động chọn.
+Under an appropriate random-hash model and sufficiently low load, average-case analysis can show rebuild cost amortized over sequences of insertions. However, **you cannot promise every rebuild succeeds on the first try**, nor apply that expected result to weak hash functions or adversarially chosen keys.
 
-### 10.2. Khi nào cần thay seed, khi nào cần tăng bảng?
+### 10.2. When to Change Seed vs. Grow the Table?
 
-Nếu các khóa có chung hai vị trí vì hàm băm kém, **đổi seed hoặc họ hàm băm** có thể thay đổi cấu trúc va chạm. Nếu bảng đang gần ngưỡng tải của biến thể, **tăng số slot** giúp cải thiện xác suất tồn tại cách đặt.
+If keys share the same two slots due to poor hashing, **changing the seed or hash family** alters the collision structure. If the table is approaching the variant's load threshold, **increasing slot count** improves the probability that a valid placement exists.
 
-Trên thực tế thường kết hợp cả hai. Nếu bị ràng buộc về bộ nhớ, có thể thử seed mới trước; nếu đã nhiều lần thất bại hoặc tải lớn, cần tăng capacity hay chuyển chiến lược. Phải giới hạn số lần retry hoặc có cơ chế báo lỗi để tránh treo ứng dụng.
+In practice, both are often combined. Under tight memory budgets, try a new seed first; after repeated failures or high load, grow capacity or switch strategies. Always cap retries or report errors to avoid hanging the application.
 
-## 11. Hệ số tải của cuckoo hashing: tính theo tổng số ô
+## 11. Cuckoo Hashing Load Factor: Measured Over Total Slots
 
-Với **hai bảng mỗi bảng `m` slot**, số slot vật lý là `2m`. Định nghĩa rõ:
+With **two tables of `m` slots each**, physical slot count is `2m`. Define clearly:
 
 \[
 \alpha=\frac{n}{2m}.
 \]
 
-Đây là hệ số tải tính theo **tổng capacity**; một số tài liệu chọn `m` làm **tổng số slot** hoặc dùng `n/m` khi `m` là số slot của một bảng. Khi so sánh con số, phải kiểm tra **mẫu số** trước.
+This is the load factor over **total capacity**; some texts use `m` for **total slots** or write `n/m` where `m` is per-table slots. When comparing numbers, check the **denominator** first.
 
-| `n` khóa | `m` slot mỗi bảng | Tổng slot | `α=n/(2m)` |
+| `n` Keys | `m` Slots per Table | Total Slots | `α=n/(2m)` |
 | ---: | ---: | ---: | ---: |
-| 4 | 5 | 10 | 0,40 |
-| 6 | 8 | 16 | 0,375 |
-| 8 | 10 | 20 | 0,40 |
-| 9 | 10 | 20 | 0,45 |
+| 4 | 5 | 10 | 0.40 |
+| 6 | 8 | 16 | 0.375 |
+| 8 | 10 | 20 | 0.40 |
+| 9 | 10 | 20 | 0.45 |
 
-### 11.1. Vì sao không được lấp đầy tới 100%?
+### 11.1. Why Can't It Fill Up to 100%?
 
-Khác linear probing có thể còn slot trống ở vài nơi, cuckoo hashing chỉ cho mỗi khóa **hai vị trí ứng viên**. Một thành phần va chạm có thể không thể bố trí được **ngay khi toàn bảng còn nhiều ô trống**. Khi tải tăng, xác suất gặp những cụm ràng buộc quá chặt cũng tăng.
+Unlike linear probing which can use remaining empty slots elsewhere, cuckoo hashing gives each key only **two candidate slots**. A colliding component can become unplaceable **even while much of the table remains empty**. As load rises, the likelihood of forming overly constrained clusters also grows.
 
-Với **băm cuckoo cổ điển hai lựa chọn, hai bảng, hàm băm đủ ngẫu nhiên và không có stash/bucket mở rộng**, ngưỡng tải khả thi điển hình nằm **gần 50% tổng slot** trong mô hình lý thuyết khi kích thước lớn. Con số này **không phải ngưỡng áp dụng cứng cho mọi implementation**: hash thực tế, chính sách giới hạn dời, kỹ thuật chọn đường dời và các biến thể ảnh hưởng tỷ lệ chèn thành công.
+For **classical two-choice, two-table cuckoo hashing with sufficiently random hashes and no stash or multi-slot buckets**, the typical feasibility threshold lies **near 50% of total slots** in large-scale theoretical models. This number is **not a hard universal rule for all implementations**: real hash functions, kick limits, path-selection heuristics, and variants affect insertion success rates.
 
-Nếu cần mức sử dụng cao hơn, có thể cân nhắc **thêm lựa chọn hash**, **bucket nhiều ô** hoặc **stash** nhỏ, mỗi cách lại đổi bất biến và độ phức tạp.
+If higher space utilization is needed, consider **more hash choices**, **multi-slot buckets**, or a small **stash**, each altering invariants and complexity.
 
-### 11.2. Tải thấp vẫn có thể thất bại
+### 11.2. Low Load Can Still Fail
 
-Ví dụ ba khóa cùng hai vị trí ứng viên với mười slot tổng thể chỉ cần tải `3/10=0{,}3`, nhưng vẫn **không có cách đặt** cho cả ba. Vì thế không thể dùng riêng `α` để đảm bảo thành công: chất lượng phân bố cặp hàm băm cũng là yếu tố thiết yếu.
+For example, three keys sharing two candidate slots in a ten-slot table have load `3/10=0.3`, yet still **have no valid placement** for all three. Thus `α` alone cannot guarantee success: hash pair distribution quality is also essential.
 
-## 12. Phân tích độ phức tạp
+## 12. Complexity Analysis
 
-Xét bảng có `n` khóa sống, hai bảng `m` slot, giả định tính hash và so sánh khóa độ dài cố định có chi phí `O(1)`.
+Consider a table with `n` live keys, two tables of `m` slots each, assuming fixed-length key hashing and equality cost `O(1)`.
 
-| Thao tác | Số ô truy cập / chi phí trong mô hình | Lưu ý |
+| Operation | Slots Accessed / Cost in Model | Notes |
 | --- | --- | --- |
-| `find(k)` | Tối đa 2 ô, **`O(1)` trường hợp xấu nhất về số ô** | Không tính hash/equality trên khóa dài |
-| `contains(k)` | Tối đa 2 ô, `O(1)` về số ô | Bao gồm cả truy vấn thất bại |
-| `delete(k)` | Tối đa 2 ô, `O(1)` về số ô | Không cần dời chuỗi như linear probing |
-| `update(k, v)` khi khóa đã có | Tối đa 2 ô, `O(1)` về số ô | Không đổi `n` |
-| Chèn khi một vị trí ứng viên trống | `O(1)` | Đặt mục trực tiếp |
-| Chèn có `k` lần đẩy | `O(k+1)` | Có thể gây nhiều lần ghi rải rác |
-| Chèn phải rebuild | Có thể `O(m+n)` hoặc cao hơn ở một lần | Có thể nhiều lần thử seed/capacity |
-| Truy cập tất cả phần tử | Thường `O(m+n)` hoặc `O(m)` quét slot | Không có thứ tự khóa tự nhiên |
+| `find(k)` | At most 2 slots, **`O(1)` worst-case in slot count** | Excludes long-key hash/equality cost |
+| `contains(k)` | At most 2 slots, `O(1)` in slot count | Includes unsuccessful queries |
+| `delete(k)` | At most 2 slots, `O(1)` in slot count | No shifting chain like linear probing |
+| `update(k, v)` for existing key | At most 2 slots, `O(1)` in slot count | Does not change `n` |
+| Insert when a candidate slot is empty | `O(1)` | Direct placement |
+| Insert with `k` kicks | `O(k+1)` | Can cause scattered writes |
+| Insert requiring rebuild | Can be `O(m+n)` or higher on one call | May require multiple seed/capacity attempts |
+| Iterate all elements | Typically `O(m+n)` or `O(m)` scanning slots | No natural key ordering |
 
-**Một thao tác chèn riêng lẻ không có bảo đảm `O(1)` trường hợp xấu nhất.** Với giả định hash độc lập phù hợp, tải nằm dưới ngưỡng an toàn và chính sách rebuild hợp lý, các phân tích lý thuyết của cuckoo hashing có thể cho **thời gian chèn kỳ vọng hoặc amortized `O(1)`**. Cần ghi rõ loại bảo đảm và giả định; một cách cài có giới hạn kick-out, rollback sao chép cả bảng hoặc retry không giới hạn có chi phí thực tế khác.
+**An individual insertion has no `O(1)` worst-case guarantee.** Under suitable independent-hash assumptions, load below the safe threshold, and a proper rebuild policy, theoretical analyses of cuckoo hashing can show **expected or amortized `O(1)` insertion time**. Always state the exact guarantee and assumptions; implementations with capped kicks, full-table-copy rollbacks, or unbounded retries have different actual costs.
 
-### 12.1. Bộ nhớ
+### 12.1. Memory
 
-Hai bảng dùng `2m` slot cộng metadata, nên bộ nhớ vùng chứa là **`O(m)`**. Nếu có thêm các mục đối tượng cấp phát riêng, hãy cộng bộ nhớ cho khóa/giá trị và con trỏ tương ứng.
+Two tables use `2m` slots plus metadata, so container storage is **`O(m)`**. If entries are separately allocated objects, add the memory for keys/values and pointers.
 
-Vì load factor cổ điển có thể cần giữ dưới khoảng 0,5 theo **tổng số ô**, cấu trúc có nhiều slot trống tương đối so với số khóa. Đây là đánh đổi để nhận lại số ô tra cứu cố định. Khi rebuild, bảng cũ và mới có thể đồng thời tồn tại, làm tăng bộ nhớ đỉnh.
+Because classical load factor often must stay below roughly 0.5 of **total slots**, the structure retains relatively many empty slots compared to live keys. This is the price paid for a fixed number of lookup probes. During rebuilds, old and new tables may coexist, increasing peak memory.
 
-### 12.2. So sánh với một số bảng băm khác
+### 12.2. Comparison with Other Hash Tables
 
-| Tiêu chí | Separate chaining | Linear probing | Cuckoo hai bảng |
+| Criterion | Separate Chaining | Linear Probing | Two-Table Cuckoo |
 | --- | --- | --- | --- |
-| Đặt khóa | Bucket chứa nhiều mục | Dò qua chuỗi slot | Một trong hai slot ứng viên |
-| Tìm khóa | Phụ thuộc độ dài bucket | Phụ thuộc số probe | Tối đa hai ứng viên |
-| Chèn | Thường không phải đẩy mục của bucket khác | Tìm slot trong chuỗi dò | Có thể đẩy dây chuyền nhiều khóa |
-| Xóa | Xóa mục trong bucket | Cần tombstone hoặc thuật toán dồn phù hợp | Làm trống ô chứa khóa |
-| Tăng tải | Chuỗi bucket dài hơn | Cụm dò dài hơn | Dễ gặp thành phần không thể bố trí |
-| Mặt trái | Metadata node/độ phân tán | Clustering, tombstone | Chuỗi dời dài, rebuild và nhiều ô dự phòng |
+| Key placement | Bucket holds multiple entries | Probes along slot sequence | One of two candidate slots |
+| Lookup | Depends on bucket length | Depends on probe count | At most two candidates |
+| Insertion | Usually does not evict other buckets' entries | Finds empty slot along probe chain | May trigger chain of evictions |
+| Deletion | Remove entry from bucket | Needs tombstones or backward shift | Clear slot holding key |
+| Increasing load | Bucket chains grow longer | Probe clusters grow longer | More likely to hit unplaceable components |
+| Downside | Node metadata / scattered pointers | Clustering, tombstones | Long kick chains, rebuilds, and spare empty slots |
 
-Không có cấu trúc nào “nhanh nhất” cho mọi workload. Nếu ứng dụng bị giới hạn độ trễ **tra cứu**, cuckoo đáng cân nhắc; nếu có chèn thường xuyên ở tải cao và cần đơn giản hóa thao tác, một biến thể bảng băm khác có thể phù hợp hơn.
+No structure is "fastest" for every workload. If an application is constrained by **lookup** latency, cuckoo is worth considering; if it experiences heavy insertions at high load and needs simpler operations, another hash table variant may fit better.
 
-## 13. Những biến thể nâng cao
+## 13. Advanced Variants
 
-### 13.1. Nhiều hơn hai hàm băm
+### 13.1. More Than Two Hash Functions
 
-Cho mỗi khóa `d≥3` vị trí ứng viên. Điều này có thể giảm khả năng rơi vào cấu hình không bố trí được ở cùng tải, nhưng tìm kiếm phải kiểm tra **tối đa `d` vị trí**, và chèn có nhiều lựa chọn cần quản lý hơn. Khi `d` là hằng số, số ô tra cứu vẫn `O(1)`.
+Give each key `d≥3` candidate slots. This reduces the chance of hitting an unplaceable configuration at the same load, yet lookup must inspect **at most `d` slots**, and insertion has more branches to manage. When `d` is constant, slot lookups remain `O(1)`.
 
-### 13.2. Bucketized cuckoo hashing
+### 13.2. Bucketized Cuckoo Hashing
 
-Thay vì một slot mỗi vị trí, mỗi vị trí ứng viên là **bucket có `b` ô**. Khóa có thể ở một ô trong một trong các bucket ứng viên. Điều này có thể nâng mức sử dụng vùng chứa, nhưng tìm kiếm phải kiểm tra các mục trong bucket: với `d` bucket và `b` ô mỗi bucket, số vị trí kiểm tra tối đa khoảng `d×b`, nếu `d,b` cố định vẫn là hằng số.
+Instead of one slot per candidate position, each candidate position is a **bucket of `b` slots**. A key can sit in any slot inside one of its candidate buckets. This can raise container utilization, while lookup must scan entries inside the buckets: with `d` buckets and `b` slots per bucket, maximum inspected slots is around `d×b`, still constant if `d, b` are fixed.
 
 ### 13.3. Stash
 
-Một **stash** nhỏ giữ các khóa tạm thời không thể đặt vào các vị trí chính. Tìm kiếm cần kiểm tra thêm stash (hoặc dùng cấu trúc hỗ trợ nó). Stash giúp giảm xác suất rebuild, nhưng làm tăng bộ nhớ và thay đổi giới hạn số vị trí kiểm tra.
+A small **stash** holds keys that temporarily cannot fit in primary slots. Lookups must check the stash as well (or use a helper structure). A stash lowers rebuild frequency, yet adds memory and alters the strict two-slot lookup bound.
 
-### 13.4. Chọn đường đẩy bằng tìm kiếm
+### 13.4. Search-Based Eviction Paths
 
-Thay vì luôn đẩy một khóa theo chuỗi duy nhất, một số implementation tìm **đường tăng** từ vị trí ứng viên tới một ô trống, có thể dùng BFS trên mạng các vị trí phụ thuộc nhau. Ý tưởng này có thể giảm số lần dời hoặc tìm một bố trí hợp lệ mà cách đẩy ngây thơ không tìm được, nhưng tốn chi phí tìm đường và metadata tạm.
+Instead of always evicting along a single arbitrary chain, some implementations search for an **augmenting path** from candidate slots to an empty slot, such as via BFS over the dependency graph. This can shorten relocations or find valid placements missed by naive kicking, at the expense of path-search overhead and temporary metadata.
 
-Các biến thể này đều có **bất biến riêng**; không được kết luận đặc tính “chỉ kiểm tra đúng hai ô” vẫn đúng nếu thêm bucket, stash hoặc nhiều hàm băm.
+Each variant has **its own invariants**; do not assume "checks exactly two slots" still holds if you add buckets, a stash, or extra hash functions.
 
-## 14. Ứng dụng và cách lựa chọn
+## 14. Applications and Selection Guidance
 
-### 14.1. Tập khóa có nhiều truy vấn vắng mặt
+### 14.1. Workloads with Many Absent-Key Queries
 
-Giả sử dịch vụ phải kiểm tra một mã định danh có nằm trong tập cấp phép hay không. Với cuckoo hai lựa chọn, kể cả mã không tồn tại, kiểm tra chỉ cần xem hai ô ứng viên. Điều này hữu ích khi cần **giới hạn số lần truy cập bộ nhớ** cho một thao tác tra cứu.
+Suppose a service checks whether an identifier belongs to an allowlist. With two-choice cuckoo hashing, even missing IDs require inspecting only two candidate slots. This helps when **bounding memory accesses** per lookup matters.
 
-Tuy nhiên, tính hash có thể là chi phí đáng kể nếu khóa là chuỗi dài; để đảm bảo độ trễ thực tế cần đo cả tính hash, equality, truy cập cache và hoạt động đồng thời.
+However, computing hashes can still be significant if keys are long strings; to confirm real latency, measure hashing, equality, cache behavior, and concurrency together.
 
-### 14.2. Bảng tra trong đường xử lý nhạy độ trễ
+### 14.2. Lookup Tables on Latency-Sensitive Paths
 
-Trong các hệ thống phân loại gói tin, lọc sự kiện hay tra mã, tính dễ dự đoán của **lookup** có thể đáng giá hơn chi phí **insert** lâu hơn. Cần cân nhắc:
+In packet classification, event filtering, or code lookup systems, predictable **lookup** bounds can outweigh occasional slower **inserts**. Consider:
 
-- Tỷ lệ tìm thành công và thất bại.
-- Tần suất thêm/xóa khóa.
-- Giới hạn thời gian chèn tối đa có thể chấp nhận.
-- Mức RAM dự phòng và thời gian rebuild.
-- Hành vi khi hash gặp đầu vào đối kháng.
+- Ratio of hits vs. misses.
+- Frequency of insertions and deletions.
+- Maximum tolerable insert latency spike.
+- Spare RAM budget and rebuild time.
+- Behavior under adversarial hash inputs.
 
-### 14.3. Khi nào nên cân nhắc cấu trúc khác?
+### 14.3. When to Consider Another Structure
 
-- Nếu cần duyệt khóa theo thứ tự hoặc truy vấn khoảng: **cây tìm kiếm cân bằng**.
-- Nếu khóa thuộc miền số nguyên liên tục và không quá lớn: **mảng đánh dấu/bitset** có thể đơn giản hơn.
-- Nếu có nhiều chèn ở tải rất cao: **chaining** hoặc một biến thể open addressing khác có thể giảm tỷ lệ rebuild.
-- Nếu cần lấy phần tử có ưu tiên lớn nhất: **heap/priority queue**, không phải bảng băm đơn thuần.
-- Nếu chỉ cần LIFO/FIFO: **stack/queue**, không cần hash nếu không tra cứu theo khóa.
+- Need ordered key iteration or range queries: **balanced search tree**.
+- Keys form a small, dense integer range: **direct-address array / bitset** can be simpler.
+- Heavy insertions at very high load: **chaining** or another open-addressing variant can reduce rebuilds.
+- Need to extract the highest-priority element: **heap/priority queue**, not a plain hash table.
+- Need only LIFO/FIFO order: **stack/queue**, no hashing needed without keyed lookup.
 
-## 15. Lỗi thường gặp khi cài cuckoo hashing
+## 15. Common Pitfalls When Implementing Cuckoo Hashing
 
-| Lỗi | Hậu quả | Nguyên tắc phòng tránh |
+| Bug | Consequence | Prevention Rule |
 | --- | --- | --- |
-| Chỉ kiểm tra một hash khi tìm | Bỏ sót khóa ở bảng còn lại | Luôn kiểm tra đủ các vị trí ứng viên |
-| Ghi đè khóa cũ mà không giữ lại | Mất dữ liệu | Trao đổi với biến `carry` |
-| Đẩy khóa cũ về lại bảng vừa rời | Có thể lặp vô hạn | Chuyển sang **vị trí thay thế** đúng |
-| Không giới hạn số lần đẩy | Có thể không kết thúc | Đặt giới hạn/đánh dấu chu trình và fallback |
-| Chèn thất bại nhưng không rollback/rebuild | Bảng mất một khóa | Bảo đảm phục hồi hoặc chuyển đủ mục sang bảng mới |
-| Chèn lại khóa đã tồn tại | Tạo khóa trùng, sai `size` | Lookup hai vị trí trước khi thêm |
-| Xóa rồi để lại khóa ở vị trí không hợp lệ | Tìm kiếm sai | Xóa đúng ô ứng viên của khóa |
-| Rehash bằng cách chép nguyên mảng | Khóa sai vị trí theo hash mới | Tính lại các vị trí của mọi mục |
-| Nhầm `n/m` với `n/(2m)` | So sánh load factor sai | Định nghĩa rõ `m` là mỗi bảng hay tổng |
-| Coi có chu trình là chắc chắn vô nghiệm | Rebuild không cần thiết | Phân biệt đường đẩy lặp với cấu hình không thể đặt |
-| Chọn hai hash phụ thuộc mạnh | Nhiều khóa tranh cùng cặp vị trí | Chọn họ hash/seed phù hợp |
-| Quên mang theo giá trị map khi dời | Khóa–giá trị bị ghép sai | Di chuyển **toàn mục** `(key,value)` |
-| Dùng khóa khả biến | Vị trí hash thay đổi khi khóa đổi | Giữ hash/equality ổn định |
-| Truy cập đồng thời không đồng bộ | Reader thấy trạng thái chèn dở | Sử dụng thiết kế concurrent hoặc đồng bộ |
+| Checking only one hash on lookup | Misses keys stored in the other table | Always inspect all candidate slots |
+| Overwriting old key without saving it | Data loss | Swap with `carry` variable |
+| Kicking old key back to the table it just left | Potential infinite loop | Move to the proper **alternate position** |
+| No cap on kick count | May fail to terminate | Set a kick limit / cycle check and fallback |
+| Failed insert without rollback/rebuild | Table loses a key | Ensure restoration or full migration to new tables |
+| Re-inserting an existing key | Creates duplicates, corrupts `size` | Look up both candidate slots before inserting |
+| Deleting and leaving key in invalid state | Incorrect lookups | Clear the exact slot holding the key |
+| Rehashing by copying arrays verbatim | Keys sit in wrong slots under new hashes | Recompute positions for all entries |
+| Confusing `n/m` with `n/(2m)` | Misreading load factor | Define clearly whether `m` is per-table or total |
+| Assuming any cycle means unsolvable | Unnecessary rebuilds | Distinguish looping eviction path from infeasible component |
+| Choosing strongly dependent hashes | Keys contend for the same slot pairs | Pick independent hash families/seeds |
+| Forgetting to move map value during eviction | Key–value pairs get mismatched | Move the **entire `(key, value)`** entry |
+| Using mutable keys | Hash slots change after insertion | Keep hash and equality immutable |
+| Unsynchronized concurrent access | Readers see mid-displacement state | Use concurrent design or synchronization |
 
-### 15.1. Thận trọng khi có nhiều luồng
+### 15.1. Caution with Multiple Threads
 
-Trong lúc đuổi khóa, các ô có thể thay đổi qua nhiều bước. Nếu một luồng tìm khóa trong khi luồng khác đang chèn mà **không có giao thức đồng bộ hóa**, luồng đọc có thể tạm thời không thấy khóa đang nằm trong biến `carry`, dù khóa đó đã tồn tại trước khi chèn. **Lookup hai ô không tự đồng nghĩa với thread safety**. Những triển khai concurrent cần thiết kế riêng cho tính nhất quán, khóa, cơ chế versioning hay biện pháp tương đương.
+During key eviction, slots change across multiple steps. If one thread looks up a key while another thread is inserting **without a synchronization protocol**, the reader may temporarily fail to find an existing key currently held in `carry`. **Two-slot lookup does not automatically imply thread safety.** Concurrent implementations need explicit consistency designs via locks, versioning, or equivalent mechanisms.
 
-## 16. Kiểm thử và chứng minh bất biến
+## 16. Testing and Proving Invariants
 
-### 16.1. Bất biến sau thao tác thành công
+### 16.1. Post-Operation Invariants
 
-Với biến thể hai bảng:
+For the two-table variant:
 
-1. Mọi khóa sống xuất hiện **đúng một lần**.
-2. Nếu `k` nằm ở `T1[i]`, phải có `i=h1(k)`.
-3. Nếu `k` nằm ở `T2[j]`, phải có `j=h2(k)`.
-4. `size` bằng số ô chứa mục sống.
+1. Every live key appears **exactly once**.
+2. If `k` resides in `T1[i]`, then `i=h1(k)`.
+3. If `k` resides in `T2[j]`, then `j=h2(k)`.
+4. `size` equals the number of slots holding live entries.
 5. `0≤size≤2m`.
-6. Thao tác thất bại không làm mất khóa cũ hoặc để bộ nhớ ở trạng thái nửa chèn dở.
+6. Failed operations never drop old keys or leave memory in a half-inserted state.
 
-### 16.2. Kiểm thử kết quả với tập tham chiếu
+### 16.2. Testing Against a Reference Set
 
 ```python
 def test_basic_cuckoo():
@@ -721,51 +721,51 @@ def test_basic_cuckoo():
 test_basic_cuckoo()
 ```
 
-Mã kiểm thử giả định lớp `CuckooIntSet` đã được định nghĩa trong cùng chương trình. Cũng nên thử các nhóm khóa có cùng cặp hash để xác nhận **lỗi chèn dẫn tới rollback đúng**, thay vì làm mất phần tử.
+This test assumes `CuckooIntSet` is defined in the same program. You should also test key groups sharing the same hash pairs to verify **insert failures roll back cleanly** rather than dropping elements.
 
-### 16.3. Các trường hợp biên
+### 16.3. Edge Cases
 
-- Tập rỗng: tìm/xóa khóa chưa có.
-- Một khóa: thêm rồi tìm, xóa, thêm lại.
-- Hai khóa cùng vị trí `h1` nhưng khác `h2`.
-- Ba khóa chỉ tranh đúng hai ô ứng viên.
-- Chuỗi đẩy chạm đúng giới hạn.
-- Khóa đã tồn tại được thêm lần nữa: không tăng `size`.
-- Khóa gây chuỗi đẩy rồi chèn thành công: mọi khóa cũ vẫn tồn tại.
-- Rehash với seed/capacity mới: mọi mục phải tìm được theo hai hash mới.
-- Map có giá trị `None`/`0`/chuỗi rỗng: không được nhầm với marker ô trống.
-- Với ứng dụng concurrent, kiểm tra hợp đồng đồng bộ hóa và trạng thái trong khi rebuild.
+- Empty set: lookup/delete absent keys.
+- Single key: add, find, delete, re-add.
+- Two keys sharing `h1` but differing in `h2`.
+- Three keys contending for only two candidate slots.
+- Displacement chain hitting the exact kick limit.
+- Re-inserting an existing key: must not increment `size`.
+- Key triggering a kick chain that succeeds: all prior keys remain present.
+- Rehash with new seed/capacity: all entries found under new hashes.
+- Map values `None`/`0`/empty string: must not be confused with empty-slot markers.
+- For concurrent applications, test synchronization contracts and behavior during rebuilds.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-**Bài 1 — Hai vị trí.** Với `m=7`, `h1(k)=k mod 7` và `h2(k)=⌊k/7⌋ mod 7`, hãy tính hai vị trí ứng viên cho khóa `10, 17, 24, 31`. Khóa có thể nằm ngoài hai vị trí đó không?
+**Exercise 1 — Two Slots.** With `m=7`, `h1(k)=k mod 7` and `h2(k)=⌊k/7⌋ mod 7`, compute the two candidate slots for keys `10, 17, 24, 31`. Can a key reside outside those two slots?
 
-**Bài 2 — Theo dấu chuỗi đẩy.** Dùng `m=5`, `h1(k)=k mod 5` và `h2(k)=⌊k/5⌋ mod 5`. Lần lượt chèn `1, 11, 0, 5`, luôn bắt đầu tại `T1`. Ghi trạng thái bảng sau mỗi lần chèn và chỉ ra bốn bước dời ở lần cuối.
+**Exercise 2 — Tracing a Displacement Chain.** Using `m=5`, `h1(k)=k mod 5` and `h2(k)=⌊k/5⌋ mod 5`, insert `1, 11, 0, 5` in order, always starting at `T1`. Record the table state after each insert and list the four steps on the final insert.
 
-**Bài 3 — Tìm và xóa.** Trên bảng cuối của Bài 2, cần kiểm tra các ô nào để tìm `11`? Nếu xóa `0`, phải thay đổi ô nào? Có cần tombstone không?
+**Exercise 3 — Lookup and Deletion.** On the final table from Exercise 2, which slots are checked to find `11`? If `0` is deleted, which slot changes? Are tombstones needed?
 
-**Bài 4 — Bố trí không khả thi.** Với `m=5`, ba khóa `0,25,50` có chung hai vị trí ứng viên nào? Vì sao bảng có 10 slot vẫn không chứa được cả ba?
+**Exercise 4 — Infeasible Placement.** With `m=5`, which two candidate slots do keys `0, 25, 50` share? Why can a 10-slot table still not hold all three?
 
-**Bài 5 — Hệ số tải.** Hai bảng, mỗi bảng có 1.024 slot và tổng cộng 850 khóa. Tính `α_total` theo tổng slot. Nếu một tài liệu khác dùng `850/1024`, khác biệt nằm ở cách định nghĩa mẫu số nào?
+**Exercise 5 — Load Factor.** Two tables each have 1,024 slots and 850 total keys. Compute `α_total` over total slots. If another source uses `850/1024`, how does its denominator definition differ?
 
-**Bài 6 — Chu trình và vô nghiệm.** Hãy giải thích vì sao gặp lại một vị trí trong quá trình đẩy không tự chứng minh không tồn tại cách đặt khác. Phân biệt điều kiện “đường đẩy bị lặp” với nhóm `r` khóa chỉ có `s<r` ô ứng viên.
+**Exercise 6 — Cycles vs. Unsolvable Cases.** Explain why revisiting a slot during eviction does not by itself prove no valid placement exists. Distinguish "looping eviction path" from a group of `r` keys having only `s<r` candidate slots.
 
-**Bài 7 — Độ phức tạp.** Vì sao số vị trí tra cứu của cuckoo hashing hai bảng là `O(1)`, nhưng lần chèn riêng lẻ vẫn có thể rất chậm? Nêu các giả định cần để phát biểu thời gian chèn kỳ vọng/amortized.
+**Exercise 7 — Complexity.** Why is lookup slot count `O(1)` in two-table cuckoo hashing, while an individual insertion can still be slow? State the assumptions needed to claim expected/amortized insertion time.
 
-**Bài 8 — Rehash an toàn.** Một lần chèn đã đẩy ba khóa nhưng chưa tìm được ô trống. Liệt kê những dữ liệu phải bảo toàn trước khi xây lại bảng và giải thích tại sao chỉ sao chép các ô hiện đang còn khóa trong hai bảng có thể làm mất một khóa.
+**Exercise 8 — Safe Rehash.** An insert has displaced three keys without finding an empty slot. List what data must be preserved before rebuilding the table and explain why copying only slots currently holding keys in both tables can lose a key.
 
-**Bài 9 — Cuckoo map.** Mở rộng lớp `CuckooIntSet` thành `CuckooIntMap` lưu cả giá trị. Viết đặc tả cho `put` khi khóa đã có, `get` khi khóa vắng mặt và cách dời cặp `(key,value)`.
+**Exercise 9 — Cuckoo Map.** Extend `CuckooIntSet` into `CuckooIntMap` storing values too. Write specifications for `put` when a key already exists, `get` when a key is absent, and moving `(key, value)` pairs.
 
-**Bài 10 — Lựa chọn cấu trúc.** So sánh ba workload: (a) đọc nhiều, chèn rất ít và cần số ô tìm kiếm có giới hạn; (b) cập nhật dồn dập ở tải cao; (c) cần truy vấn khóa nằm trong khoảng. Nêu cấu trúc phù hợp và lý do.
+**Exercise 10 — Structure Selection.** Compare three workloads: (a) read-heavy, very few inserts, bounded lookup slot count needed; (b) heavy updates at high load; (c) range queries over keys. Name a suitable structure for each and why.
 
-### Gợi ý đáp án chọn lọc
+### Selected Answer Hints
 
-- **Bài 1:** `10→(T1[3],T2[1])`; `17→(T1[3],T2[2])`; `24→(T1[3],T2[3])`; `31→(T1[3],T2[4])`.
-- **Bài 2:** cuối cùng `T1=[5,1,·,·,·]`, `T2=[0,·,11,·,·]`; các khóa bị đẩy lần lượt là `0,1,11`.
-- **Bài 3:** tìm `11` thử `T1[1]` rồi `T2[2]`; xóa `0` ở `T2[0]`, không cần tombstone.
-- **Bài 4:** tất cả chỉ được ở `T1[0]` hoặc `T2[0]`; ba khóa tranh hai ô.
-- **Bài 5:** `α_total=850/(2×1024)≈0{,}415`; `850/1024≈0{,}830` dùng `m` là số slot **mỗi bảng** chứ không phải tổng slot.
+- **Exercise 1:** `10→(T1[3],T2[1])`; `17→(T1[3],T2[2])`; `24→(T1[3],T2[3])`; `31→(T1[3],T2[4])`.
+- **Exercise 2:** finally `T1=[5,1,·,·,·]`, `T2=[0,·,11,·,·]`; displaced keys in order are `0, 1, 11`.
+- **Exercise 3:** finding `11` checks `T1[1]` then `T2[2]`; deleting `0` clears `T2[0]`, no tombstone needed.
+- **Exercise 4:** all can only sit in `T1[0]` or `T2[0]`; three keys contend for two slots.
+- **Exercise 5:** `α_total=850/(2×1024)≈0.415`; `850/1024≈0.830` uses `m` as slots **per table** rather than total slots.
 
-## 18. Ghi nhớ
+## 18. Summary
 
-**Băm cuckoo** giữ bất biến mỗi khóa chỉ nằm trong **một số ít vị trí ứng viên**, ví dụ `T1[h1(k)]` hoặc `T2[h2(k)]`. Nhờ đó **tìm kiếm và xóa** chỉ cần kiểm tra tối đa hai ô trong mô hình hai bảng, không phải duyệt bucket hoặc chuỗi linear probing. **Chèn** có thể tạo chuỗi đẩy khóa qua lại; gặp chuỗi lặp hoặc vượt giới hạn cần **rollback, thử đường dời khác hoặc rehash** mà không đánh rơi khóa cũ. Một cách đặt có thể bất khả thi dù bảng còn nhiều ô trống, vì các khóa tranh cùng vị trí ứng viên. Tốc độ chèn kỳ vọng, hệ số tải an toàn, chi phí bộ nhớ và ngưỡng rebuild phụ thuộc **họ hàm băm, chính sách dời và biến thể cuckoo cụ thể**. Hãy chọn cuckoo khi lợi ích của việc **giới hạn số vị trí tra cứu** xứng đáng với độ phức tạp của chèn và tái cấu trúc bảng.
+**Cuckoo hashing** maintains the invariant that each key resides in **one of a small number of candidate slots**, such as `T1[h1(k)]` or `T2[h2(k)]`. Consequently, **lookup and deletion** inspect at most two slots in the two-table model, avoiding bucket traversal or linear-probing chains. **Insertion** can trigger back-and-forth displacement chains; hitting a loop or limit requires **rollback, trying another eviction path, or rehashing** without dropping existing keys. Placement can be impossible even with many empty slots remaining when keys contend for the same candidate locations. Expected insertion speed, safe load factor, memory cost, and rebuild thresholds depend on the **hash family, eviction policy, and specific cuckoo variant**. Choose cuckoo hashing when the benefit of **bounding lookup positions** justifies the complexity of insertion and table reconstruction.

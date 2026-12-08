@@ -1,44 +1,44 @@
-# Thêm node, loại node và kế hoạch bảo trì
+# Adding Nodes, Removing Nodes, and Maintenance Planning
 
-Elasticsearch cho phép mở rộng cluster bằng cách thêm node, phân vai trò chuyên biệt và tự cân bằng shard trên các node đủ điều kiện. Khi cần bảo trì hoặc loại node, quản trị viên phải kiểm soát shard relocation, quorum bầu master và sức chứa còn lại để cluster tiếp tục phục vụ an toàn.
+Elasticsearch allows scaling a cluster by adding nodes, assigning specialized roles, and automatically balancing shards across eligible nodes. When maintaining or removing nodes, administrators must control shard relocation, master election quorum, and remaining capacity so the cluster continues serving safely.
 
-Bài học thuộc chương **Quản trị cluster** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục, tìm kiếm toàn văn, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java/Spring Data Elasticsearch.
+This lesson belongs to the **Cluster Administration** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module teaches indexing, full-text search, mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard administration, query optimization, security, backup, and Java/Spring Data Elasticsearch integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt các vai trò node và chọn topology phù hợp.
-2. Thêm node vào cluster đã hình thành bằng enrollment hoặc discovery.
-3. Xác minh node mới tham gia đúng cluster và nhận đúng role.
-4. Đánh giá capacity trước khi scale out hoặc loại node.
-5. Drain shard khỏi data node bằng allocation filter.
-6. Loại master-eligible node mà vẫn giữ quorum voting.
-7. Thực hiện rolling restart, thay đổi role và full-cluster restart có kiểm soát.
-8. Theo dõi recovery, allocation, health và xử lý các tình huống bảo trì thường gặp.
+1. Distinguish node roles and select an appropriate topology.
+2. Add nodes to a formed cluster using enrollment or discovery.
+3. Verify a new node joined the right cluster and received the right roles.
+4. Evaluate capacity before scaling out or removing nodes.
+5. Drain shards off a data node using allocation filters.
+6. Remove a master-eligible node while preserving voting quorum.
+7. Perform controlled rolling restarts, role changes, and full-cluster restarts.
+8. Monitor recovery, allocation, health, and handle common maintenance scenarios.
 
-> Ví dụ cấu hình trong bài dành cho self-managed Elasticsearch 8.x/9.x. Elastic Cloud Hosted, ECE và ECK có cơ chế quản lý topology riêng; hãy thay đổi capacity qua deployment/operator thay vì tự sửa node trên máy chủ.
+> Configuration examples in this lesson are for self-managed Elasticsearch 8.x/9.x. Elastic Cloud Hosted, ECE, and ECK have their own topology management mechanisms; modify capacity via deployment/operator controls rather than manually editing nodes on servers.
 
-## 1. Node và cluster topology
+## 1. Nodes and Cluster Topology
 
-Một Elasticsearch node là một tiến trình đang chạy. Nhiều node có cùng `cluster.name` và kết nối với nhau tạo thành cluster. Mỗi node có thể giữ một hoặc nhiều role; dù không có role chuyên biệt, mọi node vẫn có thể nhận request từ client và điều phối request tới các node giữ shard.
+An Elasticsearch node is a running process. Multiple nodes sharing the same `cluster.name` and connecting to each other form a cluster. Each node can hold one or more roles; even without a specialized role, every node can receive client requests and coordinate requests to nodes holding shards.
 
-Thêm node thường nhằm một hoặc nhiều mục tiêu:
+Adding nodes typically serves one or more goals:
 
-- Tăng CPU, RAM, disk hoặc I/O cho workload đang quá tải.
-- Tăng khả năng chịu lỗi bằng cách phân tán shard và replica.
-- Tách tải indexing, ingest, search coordination hoặc machine learning.
-- Tách dữ liệu theo data tier và vòng đời.
-- Thay phần cứng cũ, nâng cấp hệ điều hành hoặc bảo trì máy chủ.
-- Tăng network throughput và giảm cạnh tranh tài nguyên giữa workload.
+- Increase CPU, RAM, disk, or I/O for overloaded workloads.
+- Increase fault tolerance by spreading shards and replicas.
+- Separate workloads for indexing, ingest, search coordination, or machine learning.
+- Tier data by data tier and lifecycle.
+- Replace aging hardware, upgrade OS, or maintain servers.
+- Increase network throughput and reduce resource contention across workloads.
 
-Elasticsearch tự cập nhật cluster state, phân bổ replica và cân bằng shard khi node tham gia hoặc rời cluster. Việc node xuất hiện trong `_cat/nodes` chưa có nghĩa là cluster đã hoàn tất recovery; cần theo dõi shard allocation và health đến khi ổn định.
+Elasticsearch automatically updates cluster state, allocates replicas, and balances shards when nodes join or leave the cluster. A node appearing in `_cat/nodes` does not mean the cluster has finished recovery; monitor shard allocation and health until stable.
 
-### 1.1. Ví dụ topology
+### 1.1. Example Topology
 
-Một cluster production có thể tách vai trò như sau:
+A production cluster can separate roles as follows:
 
 ```mermaid
 flowchart TB
-    C["Ứng dụng / Kibana / API clients"] --> LB["Load balancer"]
+    C["Applications / Kibana / API clients"] --> LB["Load balancer"]
     LB --> CO["Coordinating nodes"]
     CO --> D["Data tiers"]
     I["Ingest nodes"] --> D
@@ -52,78 +52,78 @@ flowchart TB
     D --> F["Frozen"]
 ```
 
-Sơ đồ thể hiện các nhóm vai trò logic; không phải mọi cluster đều cần từng nhóm node riêng. Cluster nhỏ có thể kết hợp nhiều role trên cùng node. Khi workload tăng, tách role giúp giới hạn cạnh tranh CPU, heap, disk và network.
+The diagram shows logical role groups; not every cluster needs every separate node group. Small clusters can combine multiple roles on the same node. As workload grows, separating roles limits CPU, heap, disk, and network contention.
 
-### 1.2. Nguyên tắc mở rộng
+### 1.2. Scaling Principles
 
-- Thêm node có role đúng với bottleneck. Thêm data node không tự giải quyết vấn đề nếu nghẽn nằm ở ingest hoặc coordinating.
-- Kiểm tra shard có thể chuyển sang node mới hay không. Allocation filters, tier preference, awareness và disk watermark có thể ngăn việc phân bổ.
-- Chừa headroom cho node failure và recovery; đừng tính capacity chỉ theo trạng thái bình thường.
-- Thêm node theo từng đợt có thể quan sát được. Để cluster hoàn tất relocation trước khi thêm nhiều node hoặc bắt đầu bảo trì tiếp theo.
-- Không tăng số master-eligible node tùy tiện chỉ để tăng data capacity.
+- Add nodes with roles matching the bottleneck. Adding data nodes will not fix bottlenecks in ingest or coordinating.
+- Check whether shards can move onto the new nodes. Allocation filters, tier preferences, awareness, and disk watermarks can block allocation.
+- Leave headroom for node failures and recovery; do not size capacity strictly for steady-state conditions.
+- Add nodes in observable batches. Let the cluster finish relocation before adding more nodes or starting subsequent maintenance.
+- Do not arbitrarily increase master-eligible nodes just to add data capacity.
 
-## 2. Các node role cần biết
+## 2. Node Roles to Know
 
-Role được khai báo bằng `node.roles` trong `elasticsearch.yml`. Khi đặt danh sách này, node chỉ nhận đúng những role được liệt kê. Nếu không khai báo, Elasticsearch mặc định gán nhiều role như `master`, `data`, các data tier, `ingest`, `ml`, `remote_cluster_client` và `transform`.
+Roles are declared via `node.roles` in `elasticsearch.yml`. When this list is set, the node takes only the roles listed. If omitted, Elasticsearch assigns a broad set of default roles such as `master`, `data`, the data tiers, `ingest`, `ml`, `remote_cluster_client`, and `transform`.
 
-Cluster cần ít nhất một node có role `master`, và cần `data_content` cùng `data_hot`, hoặc role tổng quát `data`. Một số tính năng cần thêm role tương ứng.
+A cluster needs at least one node with `master`, and needs `data_content` together with `data_hot`, or the general `data` role. Some features require additional corresponding roles.
 
-| Role | Nhiệm vụ | Khi nào tách riêng |
+| Role | Responsibility | When to dedicate |
 |---|---|---|
-| `master` | Quản lý cluster state, node membership, index metadata và shard allocation | Cluster nhiều node hoặc cluster có workload nặng |
-| `voting_only` | Tham gia quorum bầu master nhưng không được bầu làm elected master; luôn đi cùng `master` | Cần node tie-breaker |
-| `data` | Giữ shard và phục vụ CRUD, search, aggregation trên mọi tier | Cluster đơn giản không dùng tier chuyên biệt |
-| `data_content` | Lưu dữ liệu nội dung không cần di chuyển theo tuổi | Catalog, bài viết, hồ sơ |
-| `data_hot` | Lưu dữ liệu time series mới, ingest và query thường xuyên | Logs, metrics mới |
-| `data_warm` | Lưu dữ liệu cũ hơn, ít ghi hơn | Time series cần truy vấn nhưng ít cập nhật |
-| `data_cold` | Lưu dữ liệu ít truy cập; có thể dùng regular index hoặc fully mounted searchable snapshot | Archive cần local data |
-| `data_frozen` | Phục vụ partially mounted searchable snapshot qua shared cache | Archive rất lớn, query hiếm |
-| `ingest` | Chạy ingest pipeline trước khi index | Parse/enrich workload lớn |
-| `remote_cluster_client` | Tham gia kết nối remote cluster | Cross-cluster search/replication |
-| `ml` | Chạy các chức năng machine learning | Anomaly detection và ML jobs |
-| `transform` | Chạy transform tasks | Continuous/batch transforms |
-| `node.roles: []` | Coordinating-only node, chỉ nhận và điều phối request | Cluster lớn cần offload coordination |
+| `master` | Manages cluster state, node membership, index metadata, and shard allocation | Multi-node clusters or clusters with heavy workloads |
+| `voting_only` | Participates in master election quorum without becoming elected master; always paired with `master` | Need a tie-breaker node |
+| `data` | Holds shards and serves CRUD, search, and aggregations across all tiers | Simple clusters not using specialized tiers |
+| `data_content` | Stores content data that does not age-tier | Catalogs, articles, profiles |
+| `data_hot` | Stores new time-series data with frequent ingest and queries | Recent logs and metrics |
+| `data_warm` | Stores older, less frequently updated data | Time series queried with few updates |
+| `data_cold` | Stores infrequently accessed data; can use regular indices or fully mounted searchable snapshots | Archives needing local data |
+| `data_frozen` | Serves partially mounted searchable snapshots via shared cache | Very large archives queried rarely |
+| `ingest` | Runs ingest pipelines prior to indexing | Heavy parse/enrich workloads |
+| `remote_cluster_client` | Connects to remote clusters | Cross-cluster search/replication |
+| `ml` | Runs machine learning features | Anomaly detection and ML jobs |
+| `transform` | Runs transform tasks | Continuous/batch transforms |
+| `node.roles: []` | Coordinating-only node, solely receives and coordinates requests | Large clusters needing coordination offload |
 
-Mọi node đều có khả năng coordinating. Coordinating-only là một role cấu hình bằng danh sách rỗng, không phải role tên `coordinating`. Thêm quá nhiều coordinating-only node có thể tăng overhead cluster state vì elected master phải chờ acknowledgement từ mọi node.
+Every node has coordinating capability. Coordinating-only is configured with an empty list, not a role named `coordinating`. Adding too many coordinating-only nodes can increase cluster state overhead because the elected master awaits acknowledgments from every node.
 
-### 2.1. Dedicated master-eligible node
+### 2.1. Dedicated Master-Eligible Nodes
 
-Master node xử lý các tác vụ quản lý nhẹ nhưng rất quan trọng. Khi master bị quá tải bởi indexing/search hoặc workload khác, cluster có thể phản hồi chậm với thay đổi cluster state, tạo index, rollover và shard allocation.
+Master nodes handle lightweight but critical management tasks. When a master is overloaded by indexing/search or other workloads, the cluster may respond slowly to cluster state changes, index creation, rollover, and shard allocation.
 
-Trong cluster lớn, nên tách ba dedicated master-eligible nodes:
+In large clusters, separate three dedicated master-eligible nodes:
 
 ```yaml
 node.name: master-01
 node.roles: [ master ]
 ```
 
-Các node này vẫn có thể nhận và điều phối request nhưng không nên được dùng làm endpoint search/indexing chính. Dành CPU, RAM, heap và storage ổn định cho cluster metadata.
+These nodes can still receive and coordinate requests, but should not be used as primary search/indexing endpoints. Reserve steady CPU, RAM, heap, and storage for cluster metadata.
 
-### 2.2. Voting-only node
+### 2.2. Voting-Only Nodes
 
-Voting-only node tham gia bầu cử và commit cluster state nhưng không thể trở thành elected master. Có thể cấu hình một node tie-breaker chuyên biệt:
+A voting-only node participates in elections and cluster state commits, but cannot become the elected master. You can configure a dedicated tie-breaker node:
 
 ```yaml
 node.name: master-voter-03
 node.roles: [ master, voting_only ]
 ```
 
-High availability cần ít nhất ba master-eligible nodes, trong đó ít nhất hai node không phải voting-only. Điều này cho phép cluster tiếp tục bầu master nếu một node gặp sự cố. Không dừng đồng thời một nửa hoặc nhiều hơn các node trong voting configuration.
+High availability requires at least three master-eligible nodes, of which at least two are not `voting_only`. This allows the cluster to keep electing a master if one node fails. Never stop half or more of the nodes in the voting configuration simultaneously.
 
-### 2.3. Data tier và role tổng quát
+### 2.3. Data Tiers and the General Data Role
 
-Một node có thể thuộc nhiều tier. Ví dụ:
+A node can belong to multiple tiers. Example:
 
 ```yaml
 node.name: data-hot-01
 node.roles: [ data_content, data_hot ]
 ```
 
-Để có data tier content và hot, phải bảo đảm cluster có role cần thiết trên các node. Với node chuyên biệt, có thể đặt `data_content` trên nhóm content và `data_hot` trên nhóm hot.
+To provide content and hot data tiers, ensure the cluster has the required roles on nodes. For dedicated nodes, assign `data_content` to the content group and `data_hot` to the hot group.
 
-Không kết hợp role tổng quát `data` với role tier chuyên biệt trên cùng node nếu mục tiêu là ép node vào một tier cụ thể. Role `data` có độ ưu tiên bao phủ các tier chuyên biệt và có thể khiến node nhận shard ở nhiều tier hơn dự định.
+Do not combine the general `data` role with specialized tier roles on the same node if your goal is pinning the node to a specific tier. The `data` role encompasses specialized tiers and can cause the node to receive shards from more tiers than intended.
 
-### 2.4. Ingest, ML và coordinating-only
+### 2.4. Ingest, ML, and Coordinating-Only
 
 Dedicated ingest node:
 
@@ -146,45 +146,45 @@ node.name: coord-01
 node.roles: [ ]
 ```
 
-Cross-cluster search/replication có thể cần `remote_cluster_client`. Nếu tự khai báo role, hãy cộng role cần thiết vào danh sách thay vì mặc định nghĩ rằng chúng vẫn được bật.
+Cross-cluster search/replication may require `remote_cluster_client`. When explicitly declaring roles, add any needed roles to the list rather than assuming they remain enabled by default.
 
-## 3. Thiết kế capacity trước khi thêm node
+## 3. Capacity Planning Before Adding Nodes
 
-Thêm node không đảm bảo mọi shard sẽ chuyển đến node mới. Elasticsearch phải tuân theo các ràng buộc allocation và đánh giá tài nguyên còn lại.
+Adding a node does not guarantee shards will move to the new node. Elasticsearch must honor allocation constraints and evaluate remaining resources.
 
-Trước khi scale, đo:
+Before scaling, measure:
 
-- Disk sử dụng và tốc độ tăng dữ liệu theo từng tier.
-- Heap, memory pressure, CPU và load average.
-- Indexing throughput, search latency p95/p99.
-- Số shard và kích thước shard trên mỗi node.
-- Recovery bandwidth và network throughput.
-- Số lượng replica, allocation awareness và allocation filters.
-- Sức chứa còn lại nếu mất một node hoặc một availability zone.
+- Disk usage and data growth rate per tier.
+- Heap, memory pressure, CPU, and load average.
+- Indexing throughput and search latency p95/p99.
+- Shard counts and shard sizes per node.
+- Recovery bandwidth and network throughput.
+- Replica counts, allocation awareness, and allocation filters.
+- Remaining capacity if a node or an availability zone is lost.
 
-### 3.1. Chọn node theo bottleneck
+### 3.1. Choosing Nodes by Bottleneck
 
-| Triệu chứng | Node/capacity cần xem xét | Điều cần kiểm tra |
+| Symptom | Node/capacity to consider | What to inspect |
 |---|---|---|
-| Disk hot tier tăng nhanh | Thêm `data_hot` hoặc điều chỉnh retention/rollover | Disk watermark, shard size, ingest rate |
-| Search/aggregation CPU cao | Thêm data node phù hợp tier hoặc coordinating capacity | CPU, heap, query concurrency, shard fan-out |
-| Ingest pipeline backlog | Thêm `ingest` node | Ingest processor time/failure, network, bulk size |
-| Master publish/churn chậm | Kiểm tra dedicated master nodes | Heap, CPU, cluster state size, network |
-| ML job tranh CPU với search | Thêm `ml` nodes | Model memory, job allocation, native memory |
-| Transform backlog | Thêm `transform` capacity | Task concurrency, checkpoint time, search/index load |
-| Client coordination quá tải | Cân nhắc coordinating-only node | Search reduce, response size, bulk coordination |
+| Hot tier disk growing fast | Add `data_hot` or tune retention/rollover | Disk watermarks, shard size, ingest rate |
+| High search/aggregation CPU | Add data nodes in matching tier or coordinating capacity | CPU, heap, query concurrency, shard fan-out |
+| Ingest pipeline backlog | Add `ingest` nodes | Ingest processor time/failures, network, bulk size |
+| Slow master publish/churn | Inspect dedicated master nodes | Heap, CPU, cluster state size, network |
+| ML jobs competing with search CPU | Add `ml` nodes | Model memory, job allocation, native memory |
+| Transform backlog | Add `transform` capacity | Task concurrency, checkpoint time, search/index load |
+| Client coordination overloaded | Consider coordinating-only nodes | Search reduce, response size, bulk coordination |
 
-### 3.2. Shard allocation và headroom
+### 3.2. Shard Allocation and Headroom
 
-Elasticsearch không đặt primary và replica của cùng shard trên một node. Shard copy (primary hoặc replica) chỉ được allocate nếu node mới thỏa tier, awareness, allocation filter, disk watermark và các ràng buộc khác. Nếu cluster chỉ có một node hoặc không có node khác đủ điều kiện, replica có thể tiếp tục unassigned.
+Elasticsearch never places primary and replica of the same shard on one node. A shard copy (primary or replica) is allocated only if the new node satisfies tier, awareness, allocation filter, disk watermark, and other constraints. If a cluster has only one node or no other eligible node, replicas may stay unassigned.
 
-Không chỉ kiểm tra tổng disk trống. Kiểm tra dung lượng trên từng node và tier, bởi shard relocation có thể bị chặn bởi disk watermark hoặc awareness. Cần đủ capacity để di chuyển shard khỏi node sắp bảo trì mà không đẩy node đích vượt high watermark.
+Do not check only total free disk. Inspect space on each node and tier, because shard relocation can be blocked by disk watermarks or awareness. You need enough capacity to drain shards off a node scheduled for maintenance without pushing target nodes past the high watermark.
 
-### 3.3. Availability zone và rack awareness
+### 3.3. Availability Zone and Rack Awareness
 
-Đặt master-eligible nodes và data nodes ở các failure domain độc lập khi hạ tầng cho phép. Dùng node attributes và shard allocation awareness để phân tán shard copies theo zone/rack.
+Place master-eligible nodes and data nodes across independent failure domains when infrastructure allows. Use node attributes and shard allocation awareness to spread shard copies by zone/rack.
 
-Ví dụ node attribute:
+Example node attribute:
 
 ```yaml
 node.attr.zone: az-a
@@ -201,32 +201,32 @@ PUT _cluster/settings
 }
 ```
 
-Nếu một zone mất, forced awareness có thể giữ replica unassigned thay vì đặt cả primary và replica vào cùng zone còn lại. Điều này có thể làm cluster yellow nhưng bảo toàn mục tiêu phân tán failure domain. Đánh giá trade-off giữa availability và data-copy isolation trước khi dùng forced awareness.
+If a zone is lost, forced awareness can keep replicas unassigned rather than placing both primary and replica in the surviving zone. This can make the cluster yellow, but preserves failure-domain distribution goals. Evaluate the trade-off between availability and data-copy isolation before using forced awareness.
 
-## 4. Preflight trước khi thêm node
+## 4. Preflight Before Adding a Node
 
-Với self-managed cluster, trước khi khởi động node mới:
+For self-managed clusters, before starting a new node:
 
-1. Xác định bottleneck và role cần thêm.
-2. Kiểm tra phiên bản Elasticsearch và plugin tương thích với cluster hiện tại.
-3. Chọn `node.name` duy nhất; xác nhận `cluster.name` chính xác.
-4. Chuẩn bị data path riêng, trống và có quyền truy cập đúng.
-5. Kiểm tra DNS/IP và transport connectivity giữa node mới với master-eligible nodes.
-6. Kiểm tra firewall cho transport port, thường là `9300`; HTTP API thường dùng `9200`.
-7. Chuẩn bị certificate/CA hoặc enrollment token nếu security tự động được cấu hình.
-8. Xác nhận `cluster.initial_master_nodes` không có trên node gia nhập cluster hiện tại.
-9. Kiểm tra role list có đủ các role cần thiết cho cluster feature.
-10. Ghi lại trạng thái `_cat/nodes`, `_cluster/health`, `_cat/shards` và voting configuration trước thay đổi.
+1. Identify the bottleneck and required roles.
+2. Verify Elasticsearch version and plugin compatibility with the current cluster.
+3. Choose a unique `node.name`; verify the exact `cluster.name`.
+4. Prepare a dedicated, empty data path with proper permissions.
+5. Check DNS/IP and transport connectivity between the new node and master-eligible nodes.
+6. Check firewalls for the transport port, typically `9300`; HTTP API typically uses `9200`.
+7. Prepare certificates/CA or an enrollment token if security auto-configuration is enabled.
+8. Confirm `cluster.initial_master_nodes` is absent on a node joining an existing cluster.
+9. Verify the role list includes all roles needed for cluster features.
+10. Record `_cat/nodes`, `_cluster/health`, `_cat/shards`, and voting configuration before making changes.
 
-Nếu cluster được quản lý bởi ECK, Elastic Cloud Hosted hoặc ECE, hãy thay đổi số lượng/instance type/tier thông qua operator hoặc deployment configuration. Không chạy enrollment thủ công bên ngoài cơ chế orchestration vì controller có thể ghi đè hoặc không quản lý node vừa thêm.
+If the cluster is managed by ECK, Elastic Cloud Hosted, or ECE, change node counts/instance types/tiers via the operator or deployment configuration. Do not run manual enrollment outside orchestration mechanisms, because controllers may overwrite or fail to manage the added node.
 
-## 5. Thêm node vào cluster hiện có bằng enrollment token
+## 5. Adding a Node to an Existing Cluster with an Enrollment Token
 
-Đây là cách thuận tiện cho self-managed cluster đã bật security auto-configuration.
+This is the convenient method for self-managed clusters with security auto-configuration enabled.
 
-### 5.1. Kiểm tra node hiện tại
+### 5.1. Check the Current Cluster
 
-Từ một node đang hoạt động, kiểm tra cluster:
+From a running node, inspect the cluster:
 
 ```http
 GET /
@@ -234,23 +234,23 @@ GET _cat/nodes?v
 GET _cluster/health
 ```
 
-Ghi lại `cluster_name`, node name và cluster UUID. Node mới phải tham gia đúng cluster UUID; các cluster đã hình thành độc lập không thể merge lại bằng cách đổi `cluster.name`.
+Record `cluster_name`, node names, and cluster UUID. The new node must join the exact cluster UUID; independently formed clusters cannot be merged by changing `cluster.name`.
 
-### 5.2. Tạo enrollment token
+### 5.2. Create an Enrollment Token
 
-Trên một node đang thuộc cluster, tạo token dành cho node mới:
+On a node already in the cluster, generate a token for the new node:
 
 ```bash
 bin/elasticsearch-create-enrollment-token -s node
 ```
 
-Trên Windows, công cụ nằm trong thư mục `bin` của bản cài đặt; dùng executable tương ứng với nền tảng.
+On Windows, the tool lives in the `bin` directory of the installation; use the platform's corresponding executable.
 
-Token enrollment có thời hạn ngắn (mặc định 30 phút). Tạo token riêng cho mỗi node và bảo vệ token như secret. Không ghi token vào ticket, shell history dùng chung hoặc log.
+Enrollment tokens are short-lived (default 30 minutes). Generate a separate token for each node and protect tokens as secrets. Do not paste tokens into tickets, shared shell history, or logs.
 
-### 5.3. Khởi động node mới
+### 5.3. Start the New Node
 
-Đặt tên cluster và role mong muốn trong `elasticsearch.yml` trước khi start. Ví dụ một data hot node:
+Set the cluster name and desired roles in `elasticsearch.yml` before starting. Example of a hot data node:
 
 ```yaml
 cluster.name: prod-search
@@ -258,19 +258,19 @@ node.name: data-hot-04
 node.roles: [ data_hot ]
 ```
 
-Khởi động Elasticsearch với enrollment token:
+Start Elasticsearch with the enrollment token:
 
 ```bash
 bin/elasticsearch --enrollment-token <enrollment-token>
 ```
 
-Enrollment process cấu hình thông tin cần thiết để node kết nối bảo mật với cluster. Nếu cài bằng RPM/DEB, công cụ `elasticsearch-reconfigure-node` có thể hỗ trợ cấu hình enrollment.
+The enrollment process configures the information needed for the node to connect securely to the cluster. If installed via RPM/DEB, the `elasticsearch-reconfigure-node` tool can assist with enrollment configuration.
 
-Không cấu hình `cluster.initial_master_nodes` trên node này. Setting đó chỉ dùng khi bootstrap một cluster hoàn toàn mới, không dùng để gia nhập cluster đã hình thành.
+Do not configure `cluster.initial_master_nodes` on this node. That setting is only for bootstrapping a brand-new cluster, not for joining an already formed cluster.
 
-### 5.4. Xác minh node đã gia nhập
+### 5.4. Verify the Node Joined
 
-Từ cluster hiện tại:
+From the existing cluster:
 
 ```http
 GET _cat/nodes?v
@@ -279,18 +279,18 @@ GET _cluster/health
 GET _cat/recovery?v&active_only=true
 ```
 
-Kiểm tra:
+Verify:
 
-- Node mới xuất hiện với tên/IP đúng.
-- Role đúng với mục tiêu.
-- Cluster UUID không đổi.
-- Node không tạo cluster độc lập.
-- Shard được phân bổ theo tier/awareness dự kiến.
-- Recovery hoàn tất và cluster trở lại trạng thái mong đợi.
+- The new node appears with the correct name/IP.
+- Roles match the target.
+- The cluster UUID has not changed.
+- The node did not form an independent cluster.
+- Shards are allocated according to expected tiers/awareness.
+- Recovery completes and the cluster returns to the expected state.
 
-## 6. Thêm node bằng discovery settings
+## 6. Adding a Node Using Discovery Settings
 
-Với môi trường dùng certificate và transport security tự quản lý, có thể cấu hình discovery thủ công. Ví dụ:
+In environments using self-managed certificates and transport security, discovery can be configured manually. Example:
 
 ```yaml
 cluster.name: prod-search
@@ -303,27 +303,27 @@ discovery.seed_hosts:
   - master-03.internal:9300
 ```
 
-`discovery.seed_hosts` chứa địa chỉ master-eligible nodes để node mới tìm cluster. Đây không phải danh sách toàn bộ data nodes. DNS có thể phân giải một hostname thành nhiều địa chỉ.
+`discovery.seed_hosts` lists addresses of master-eligible nodes so the new node can find the cluster. It is not a list of all data nodes. DNS can resolve a single hostname to multiple addresses.
 
-Đảm bảo transport TLS trust và certificate phù hợp với cluster; không tắt certificate verification để “sửa nhanh” lỗi join. Node phải dùng cùng `cluster.name` và kết nối được tới transport endpoint của các master-eligible nodes.
+Ensure transport TLS trust and certificates match the cluster; do not disable certificate verification to "quick-fix" join errors. The node must use the same `cluster.name` and reach the transport endpoints of master-eligible nodes.
 
-### 6.1. Không bootstrap nhầm cluster mới
+### 6.1. Do Not Accidentally Bootstrap a New Cluster
 
-`cluster.initial_master_nodes` chỉ dùng trong lần bootstrap đầu tiên của một cluster mới. Sau khi cluster đã hình thành, loại setting này khỏi cấu hình và không đặt lại cho node gia nhập hoặc node restart.
+`cluster.initial_master_nodes` is used only during the initial bootstrap of a new cluster. Once the cluster has formed, remove this setting from configurations and never re-set it for joining or restarting nodes.
 
-Nếu một node vô tình tự bootstrap thành cluster độc lập, Elasticsearch không thể merge cluster UUID đó vào cluster hiện tại. Dừng node, xác minh nó không chứa dữ liệu duy nhất cần giữ, sau đó làm theo quy trình rebuild node với data path sạch và cấu hình discovery đúng. Không xóa data path trước khi xác minh nguồn gốc và giá trị dữ liệu.
+If a node accidentally bootstraps itself into an independent cluster, Elasticsearch cannot merge that cluster UUID into the existing cluster. Stop the node, verify it holds no unique data that must be kept, then follow the procedure to rebuild the node with a clean data path and proper discovery configuration. Do not delete the data path before verifying data provenance and value.
 
-### 6.2. Cấu hình discovery trên các node hiện có
+### 6.2. Discovery Configuration on Existing Nodes
 
-Sau khi thêm node vào self-managed cluster, cập nhật `discovery.seed_hosts` trên các node để chúng có thể tìm master-eligible nodes khi restart. Giữ danh sách ổn định và dùng hostname/IP có thể phân giải từ mọi node.
+After adding nodes to a self-managed cluster, update `discovery.seed_hosts` on nodes so they can locate master-eligible nodes on restart. Keep the list stable and use hostnames/IPs resolvable from every node.
 
-Không thay đổi `cluster.initial_master_nodes` để “thêm” node. Việc thay đổi voting configuration do Elasticsearch điều phối khi node master-eligible join thành công.
+Do not edit `cluster.initial_master_nodes` to "add" nodes. Updating the voting configuration is coordinated by Elasticsearch when a master-eligible node joins successfully.
 
-## 7. Theo dõi shard relocation sau khi scale out
+## 7. Monitoring Shard Relocation After Scaling Out
 
-Khi node mới tham gia, master có thể phân bổ replica và rebalance shard. Quá trình này sử dụng disk I/O, network, CPU và recovery threads; search/index latency có thể tăng trong thời gian relocation.
+When a new node joins, the master may allocate replicas and rebalance shards. This process uses disk I/O, network, CPU, and recovery threads; search/index latency may rise during relocation.
 
-Các API hữu ích:
+Useful APIs:
 
 ```http
 GET _cluster/health
@@ -333,7 +333,7 @@ GET _cat/shards?v
 GET _cat/recovery?v&active_only=true
 ```
 
-Nếu shard không được allocate, dùng Allocation Explain:
+If shards are not allocated, use Allocation Explain:
 
 ```http
 POST _cluster/allocation/explain
@@ -344,17 +344,17 @@ POST _cluster/allocation/explain
 }
 ```
 
-Response giải thích vì sao shard chưa thể allocate vào node cụ thể, ví dụ disk watermark, tier mismatch, awareness, allocation filter hoặc shard limit.
+The response explains why a shard cannot be allocated to a specific node, such as disk watermarks, tier mismatch, awareness, allocation filters, or shard limits.
 
-Không tăng `node_concurrent_recoveries` một cách tùy tiện để đẩy nhanh scale-out. Giá trị mặc định thường phù hợp; tăng concurrency có thể làm recovery tranh tài nguyên với indexing/search mà không rút ngắn đáng kể tổng thời gian. Theo dõi recovery và workload thực tế trước khi thay đổi.
+Do not arbitrarily raise `node_concurrent_recoveries` to speed up scale-out. Defaults are usually appropriate; raising concurrency can cause recovery to contend with indexing/search without significantly shortening total duration. Monitor actual recovery and workload before making changes.
 
-## 8. Loại data node an toàn
+## 8. Safely Removing a Data Node
 
-Khi loại một data node còn hoạt động, hãy di chuyển toàn bộ shard ra khỏi node trước khi dừng tiến trình. Việc tắt node ngay có thể khiến primary/replica phải recovery qua network, tăng tải và kéo dài thời gian cluster ở trạng thái thiếu redundancy.
+When removing a live data node, relocate all shards off the node before stopping the process. Stopping the node immediately can force primaries/replicas to recover over the network, increasing load and prolonging the time the cluster operates with reduced redundancy.
 
-### 8.1. Kiểm tra node cần loại
+### 8.1. Inspect the Node to Remove
 
-Liệt kê node và shard:
+List nodes and shards:
 
 ```http
 GET _cat/nodes?v
@@ -362,17 +362,17 @@ GET _cat/shards?v
 GET _cluster/health
 ```
 
-Xác định chính xác `node.name`, role, shard count và dung lượng đang dùng. Nếu node chỉ có role `master`, `ingest`, `ml` hoặc coordinating-only và không giữ shard data, có thể bỏ qua bước drain shard; vẫn phải xử lý quorum nếu node có role `master`.
+Identify the exact `node.name`, roles, shard count, and used space. If the node holds only `master`, `ingest`, `ml`, or coordinating-only roles and stores no data shards, you can skip draining shards; you must still handle quorum if the node has the `master` role.
 
-### 8.2. Exclude node khỏi shard allocation
+### 8.2. Exclude the Node from Shard Allocation
 
-Nếu có thể dừng indexing trong thời gian ngắn, flush trước để recovery dễ hơn:
+If indexing can be paused briefly, flush first to make recovery easier:
 
 ```http
 POST /_flush
 ```
 
-Sau đó đặt allocation filter để Elasticsearch không tiếp tục đặt shard mới lên node cần loại và bắt đầu chuyển shard hiện tại sang node khác:
+Then set an allocation filter so Elasticsearch stops placing new shards on the target node and begins moving existing shards to other nodes:
 
 ```http
 PUT _cluster/settings
@@ -383,11 +383,11 @@ PUT _cluster/settings
 }
 ```
 
-Thay `data-hot-04` bằng node name thực tế. Nếu đã có allocation exclude cho node khác, hãy giữ lại các giá trị hiện hành và chỉ bổ sung node cần loại; không ghi đè nhầm policy đang được vận hành.
+Replace `data-hot-04` with the actual node name. If an allocation exclusion already exists for another node, preserve existing values and append the node being removed; do not accidentally overwrite an active operational policy.
 
-`cluster.routing.allocation.exclude._name` là một filter dạng chuỗi. Nếu phải loại nhiều node, giữ tất cả node name cần exclude trong cùng giá trị phân tách bằng dấu phẩy, ví dụ `data-hot-03,data-hot-04`.
+`cluster.routing.allocation.exclude._name` is a string-based filter. If multiple nodes must be removed, keep all excluded node names in the same comma-separated value, for example `data-hot-03,data-hot-04`.
 
-Theo dõi relocation:
+Monitor relocation:
 
 ```http
 GET _cat/shards?v
@@ -395,17 +395,17 @@ GET _cat/recovery?v&active_only=true
 GET _cat/allocation?v
 ```
 
-Chỉ dừng node sau khi không còn shard nào được allocate trên node đó và cluster còn đủ capacity. Nếu shard không di chuyển, dùng `_cluster/allocation/explain` để tìm lý do; có thể thiếu disk, tier, replica target hoặc bị ràng buộc bởi awareness.
+Stop the node only after zero shards remain allocated on that node and the cluster still has sufficient capacity. If shards fail to move, use `_cluster/allocation/explain` to find why; there may be insufficient disk, tier targets, replica targets, or awareness constraints.
 
-### 8.3. Dừng node và gỡ allocation filter
+### 8.3. Stop the Node and Clear the Allocation Filter
 
-Khi node đã trống shard, dừng Elasticsearch bằng cơ chế service/process phù hợp với hệ điều hành:
+Once the node is empty of shards, stop Elasticsearch using the OS-appropriate service/process mechanism:
 
 ```bash
 sudo systemctl stop elasticsearch
 ```
 
-Xác minh cluster health và node count:
+Verify cluster health and node count:
 
 ```http
 GET _cat/nodes?v
@@ -413,7 +413,7 @@ GET _cluster/health
 GET _cat/shards?v
 ```
 
-Sau khi node đã rời cluster, xóa allocation exclusion để các node khác được phép nhận shard trong tương lai:
+After the node has left the cluster, clear the allocation exclusion so other nodes can receive shards in the future:
 
 ```http
 PUT _cluster/settings
@@ -424,17 +424,17 @@ PUT _cluster/settings
 }
 ```
 
-Chỉ đặt giá trị về `null` nếu filter này chỉ phục vụ lần decommission vừa hoàn tất. Nếu trước đó có nhiều node bị exclude, khôi phục danh sách exclude còn hiệu lực thay vì xóa toàn bộ filter đang phục vụ kế hoạch khác.
+Set the value to `null` only if this filter served solely the completed decommission. If multiple nodes were previously excluded, restore the remaining active exclusion list instead of wiping a filter serving another plan.
 
-Không xóa data path của node đã loại cho tới khi quy trình retention/backup và quyết định tái sử dụng máy chủ được phê duyệt. Nếu cần tái sử dụng node với role mới, đọc phần repurpose trước khi thay đổi role.
+Do not delete the removed node's data path until retention/backup procedures and server reuse decisions are approved. If the node will be repurposed with new roles, read the repurpose section before changing roles.
 
-## 9. Master-eligible nodes và voting quorum
+## 9. Master-Eligible Nodes and Voting Quorum
 
-Master-eligible nodes tham gia voting configuration. Một quyết định cluster cần đa số phiếu, tức nhiều hơn một nửa số node trong voting configuration. Nếu không đủ quorum, cluster không thể bầu master mới hoặc commit cluster state update.
+Master-eligible nodes participate in the voting configuration. A cluster decision requires a majority of votes—strictly more than half of the nodes in the voting configuration. Without quorum, the cluster cannot elect a new master or commit cluster state updates.
 
-### 9.1. Kiểm tra voting configuration
+### 9.1. Inspecting the Voting Configuration
 
-Xem voting configuration đã commit:
+View the committed voting configuration:
 
 ```http
 GET _cluster/state?filter_path=metadata.cluster_coordination.last_committed_config
@@ -444,67 +444,67 @@ GET _cluster/state?filter_path=metadata.cluster_coordination.voting_config_exclu
 GET _cat/nodes?v
 ```
 
-Voting configuration không nhất thiết giống toàn bộ master-eligible nodes đang online. Sau khi node join/leave, Elasticsearch cần thời gian và một vòng voting để điều chỉnh cấu hình. Chờ điều chỉnh hoàn tất trước khi tiếp tục loại node master-eligible khác.
+The voting configuration is not necessarily identical to all online master-eligible nodes. After a node joins or leaves, Elasticsearch needs time and a voting round to adjust the configuration. Wait for adjustment to finish before removing another master-eligible node.
 
-Mặc định `cluster.auto_shrink_voting_configuration` là `true`; Elasticsearch tự thu gọn voting configuration trong những điều kiện phù hợp khi cluster có ít nhất ba master-eligible nodes. Nếu setting này bị tắt, quản trị viên phải chủ động xử lý node đã rời bằng voting exclusions API.
+By default, `cluster.auto_shrink_voting_configuration` is `true`; Elasticsearch automatically shrinks the voting configuration under eligible conditions when the cluster has at least three master-eligible nodes. If this setting is disabled, administrators must explicitly handle departed nodes using the voting exclusions API.
 
-### 9.2. Nguyên tắc loại master node
+### 9.2. Principles for Removing Master Nodes
 
-- Giữ ít nhất ba master-eligible nodes cho HA, trong đó ít nhất hai node không phải voting-only.
-- Không dừng đồng thời một nửa hoặc nhiều hơn voting configuration.
-- Loại master-eligible node từng node một nếu có thể; đợi voting configuration ổn định giữa các lần.
-- Nên giữ số master-eligible node nhỏ và ổn định; tăng/giảm data capacity chủ yếu bằng master-ineligible nodes.
-- Nếu chỉ còn hai master-eligible nodes, cả hai đều cần thiết để duy trì tiến trình cluster state. Muốn loại một node phải dùng voting exclusion trước.
+- Keep at least three master-eligible nodes for HA, with at least two not being `voting_only`.
+- Never stop half or more of the voting configuration simultaneously.
+- Remove master-eligible nodes one at a time if possible; wait for the voting configuration to stabilize between removals.
+- Keep the master-eligible node count small and stable; scale data capacity primarily with master-ineligible nodes.
+- If only two master-eligible nodes remain, both are needed to maintain cluster state progress. To remove one, you must use a voting exclusion first.
 
-Loại một trong hai node sẽ để lại cluster chỉ có một master-eligible node, không còn khả năng chịu lỗi master. Chỉ thực hiện nếu đó là thay đổi topology có chủ đích và có kế hoạch bổ sung master-eligible nodes trở lại.
+Removing one of two nodes leaves a cluster with only one master-eligible node, with zero master fault tolerance. Perform this only if it is an intentional topology change with a plan to restore master-eligible nodes.
 
-### 9.3. Khi nào cần voting configuration exclusion?
+### 9.3. When Is a Voting Configuration Exclusion Needed?
 
-Voting exclusion chỉ cần khi loại ít nhất một nửa số master-eligible nodes trong một khoảng thời gian ngắn. Không cần cho master-ineligible node hoặc khi loại ít hơn một nửa số master-eligible nodes.
+A voting exclusion is needed only when removing at least half of the master-eligible nodes within a short period. It is not needed for master-ineligible nodes or when removing fewer than half of the master-eligible nodes.
 
-Ví dụ thêm node vào exclusion list:
+Example adding a node to the exclusion list:
 
 ```http
 POST _cluster/voting_config_exclusions?node_names=master-03&timeout=1m
 ```
 
-API chỉ trả thành công sau khi Elasticsearch xác nhận node đã được loại khỏi voting configuration. Nếu API timeout hoặc trả lỗi, không giả định node đã được loại; kiểm tra voting configuration và retry theo trạng thái thực tế.
+The API returns success only after Elasticsearch confirms the node has been removed from the voting configuration. If the API times out or errors, do not assume the node was removed; inspect the voting configuration and retry based on actual state.
 
-Một node trong exclusion list vẫn hoạt động bình thường cho tới khi dừng. Nếu node đang là elected master, nó sẽ nhường vai trò cho master-eligible node khác còn trong voting configuration khi có thể.
+A node on the exclusion list continues operating normally until stopped. If that node is currently the elected master, it abdicates to another master-eligible node still in the voting configuration when possible.
 
-Sau khi node đã dừng và được loại khỏi cluster, xóa exclusion:
+After the node stops and leaves the cluster, clear the exclusion:
 
 ```http
 DELETE _cluster/voting_config_exclusions
 ```
 
-Exclusion list là cấu hình tồn tại trong cluster state và có giới hạn số lượng. Cluster bình thường không nên giữ các exclusion đã hết mục đích. Nếu chỉ dùng exclusion tạm thời và không loại node vĩnh viễn, có thể xóa bằng `wait_for_removal=false` sau khi đã xác nhận node vẫn cần được tham gia voting configuration trong tương lai.
+The exclusion list persists in cluster state and has a size limit. Healthy clusters should not retain obsolete exclusions. If the exclusion was used only temporarily and the node is not being permanently removed, you can clear it with `wait_for_removal=false` after confirming the node still needs to participate in the voting configuration later.
 
-Lệnh xóa exclusion tạm thời:
+Command to clear a temporary exclusion:
 
 ```http
 DELETE _cluster/voting_config_exclusions?wait_for_removal=false
 ```
 
-## 10. Rolling restart cho bảo trì từng node
+## 10. Rolling Restart for Per-Node Maintenance
 
-Rolling restart dừng và khởi động lại từng node một, giữ các node còn lại phục vụ cluster. Đây là phương án thường dùng khi thay đổi hệ điều hành, cấu hình node hoặc thực hiện bảo trì theo từng máy.
+A rolling restart stops and starts nodes one by one while remaining nodes keep serving the cluster. This is the standard method for OS updates, node configuration changes, or per-host hardware maintenance.
 
-### 10.1. Preflight trước mỗi node
+### 10.1. Preflight Before Each Node
 
-- Cluster không ở trạng thái red; hiểu rõ mọi shard unassigned trước khi bắt đầu.
-- Voting quorum vẫn đủ sau khi dừng node dự kiến.
-- Các data node còn lại có đủ capacity và replica đang active.
-- Disk usage dưới low watermark; node vượt low watermark có thể restart chậm.
-- Không có shard relocation/recovery bất thường hoặc snapshot đang gây tải cao.
-- Đã xác nhận phiên bản, plugin, certificate và cấu hình node sau bảo trì.
-- Có monitoring và quyền truy cập để xác minh node quay lại.
+- Cluster is not red; all pre-existing unassigned shards are understood.
+- Voting quorum remains intact after stopping the planned node.
+- Remaining data nodes have sufficient capacity and active replicas.
+- Disk usage is below the low watermark; nodes above low may restart slowly.
+- No abnormal shard relocation/recovery or heavy snapshot load is running.
+- Node version, plugins, certificates, and post-maintenance config are verified.
+- Monitoring and access are ready to verify the node returns.
 
-Không bảo trì đồng thời nhiều node chỉ vì chúng nằm trong cùng rack hoặc cùng nhóm role. Đặc biệt, không dừng một nửa hoặc nhiều hơn voting configuration cùng lúc.
+Do not maintain multiple nodes simultaneously simply because they share a rack or role group. In particular, never stop half or more of the voting configuration at once.
 
-### 10.2. Tạm dừng replica allocation
+### 10.2. Pause Replica Allocation
 
-Khi restart data node, có thể tạm thời chỉ cho phép primary shard allocation để tránh Elasticsearch bắt đầu tạo replica thay thế trong lúc node sắp quay lại:
+When restarting a data node, you can temporarily permit only primary shard allocation to prevent Elasticsearch from creating replacement replicas while the node is about to return:
 
 ```http
 PUT _cluster/settings
@@ -515,31 +515,31 @@ PUT _cluster/settings
 }
 ```
 
-Thiết lập này chỉ ảnh hưởng các allocation mới. Nó không hủy shard đang được allocate và không ngăn local primary shard recovery trên node vừa restart. Không dùng `none` nếu không có lý do rất cụ thể; nó chặn mọi loại allocation mới.
+This setting affects only new allocations. It does not cancel allocating shards or block local primary shard recovery when the node restarts. Do not use `none` without a very specific reason; it blocks all new allocations.
 
-Ghi lại giá trị allocation trước khi thay đổi. Nếu cluster đã có override do một maintenance khác, phối hợp với owner của thay đổi đó và khôi phục đúng giá trị ban đầu thay vì mặc định xóa override.
+Record the allocation value before changing it. If the cluster already had an override from another maintenance activity, coordinate with that change owner and restore the original value rather than blindly clearing the override.
 
-Nếu workload cho phép, tạm dừng indexing không thiết yếu và flush:
+If workload permits, pause non-essential indexing and flush:
 
 ```http
 POST /_flush
 ```
 
-### 10.3. Restart một node
+### 10.3. Restart a Single Node
 
-Dừng đúng một node:
+Stop exactly one node:
 
 ```bash
 sudo systemctl stop elasticsearch.service
 ```
 
-Thực hiện bảo trì, sau đó khởi động node:
+Perform maintenance, then start the node:
 
 ```bash
 sudo systemctl start elasticsearch.service
 ```
 
-Xác nhận node đã join cluster:
+Verify the node joined the cluster:
 
 ```http
 GET _cat/nodes?v
@@ -547,11 +547,11 @@ GET _cluster/health
 GET _cat/recovery?v&active_only=true
 ```
 
-Không chuyển sang node tiếp theo khi node hiện tại chưa gia nhập cluster và recovery chưa đạt trạng thái mong đợi.
+Do not move to the next node until the current node has joined the cluster and recovery has reached the expected state.
 
-### 10.4. Bật lại allocation và chờ cluster ổn định
+### 10.4. Re-Enable Allocation and Wait for Cluster Stability
 
-Sau khi node đã join và local primary recovery hoàn tất, xóa override allocation để khôi phục hành vi mặc định:
+After the node joins and local primary recovery completes, remove the allocation override to restore default behavior:
 
 ```http
 PUT _cluster/settings
@@ -562,7 +562,7 @@ PUT _cluster/settings
 }
 ```
 
-Chờ replica allocation hoàn tất. Theo dõi:
+Wait for replica allocation to finish. Monitor:
 
 ```http
 GET _cluster/health
@@ -570,32 +570,32 @@ GET _cat/recovery?v&active_only=true
 GET _cat/shards?v
 ```
 
-Chỉ tiếp tục bảo trì node kế tiếp khi cluster đã ổn định theo SLO và redundancy mong đợi. Nếu cluster có replica, thường chờ green trước khi tiếp tục. Sau khi hoàn thành, xác nhận setting allocation đã được xóa và indexing/search workload hoạt động bình thường.
+Proceed to maintain the next node only when the cluster is stable against SLOs and desired redundancy. If the cluster has replicas, typically wait for green before continuing. Once complete, verify the allocation setting was cleared and indexing/search workloads run normally.
 
-### 10.5. Rolling restart master node
+### 10.5. Rolling Restart of Master Nodes
 
-Khi restart master-eligible node, ưu tiên bảo đảm quorum. Nếu có ba master-eligible nodes, chỉ dừng một node tại một thời điểm và chờ node quay lại, voting configuration ổn định trước khi tiếp tục.
+When restarting master-eligible nodes, prioritize maintaining quorum. With three master-eligible nodes, stop only one node at a time and wait for it to return and the voting configuration to stabilize before continuing.
 
-Dedicated master nodes nên được restart theo trình tự riêng với data nodes. Không restart nhiều master-eligible nodes cùng lúc nếu điều đó khiến cluster mất đa số phiếu.
+Dedicated master nodes should be restarted in a separate sequence from data nodes. Never restart multiple master-eligible nodes simultaneously if doing so costs the cluster its vote majority.
 
-## 11. Full-cluster restart
+## 11. Full-Cluster Restart
 
-Full-cluster restart chỉ dùng khi tất cả node phải dừng, ví dụ bảo trì hạ tầng chung hoặc thay đổi không thể triển khai rolling. Cluster sẽ không phục vụ trong thời gian toàn bộ node offline.
+A full-cluster restart is used only when all nodes must stop, such as shared infrastructure maintenance or changes that cannot be rolled out. The cluster will not serve requests while all nodes are offline.
 
-Trình tự tổng quát:
+General sequence:
 
-1. Lập change window và thông báo downtime.
-2. Dừng indexing và các workload có thể ghi; thực hiện flush.
-3. Tạm dừng replica allocation bằng `cluster.routing.allocation.enable: primaries`.
-4. Dừng toàn bộ node theo kế hoạch.
-5. Khởi động dedicated master-eligible nodes trước.
-6. Chờ quorum, elected master và cluster formation.
-7. Khởi động data nodes và các node còn lại.
-8. Chờ local primary shard recovery; cluster thường chuyển từ red sang yellow.
-9. Khôi phục allocation mặc định bằng cách xóa setting `cluster.routing.allocation.enable`.
-10. Chờ replica recovery và trạng thái green trước khi khôi phục đầy đủ indexing/search traffic.
+1. Schedule a change window and announce downtime.
+2. Stop indexing and write workloads; run a flush.
+3. Pause replica allocation via `cluster.routing.allocation.enable: primaries`.
+4. Stop all nodes per plan.
+5. Start dedicated master-eligible nodes first.
+6. Wait for quorum, elected master, and cluster formation.
+7. Start data nodes and remaining nodes.
+8. Wait for local primary shard recovery; the cluster usually transitions from red to yellow.
+9. Restore default allocation by clearing `cluster.routing.allocation.enable`.
+10. Wait for replica recovery and green status before restoring full indexing/search traffic.
 
-Kiểm tra cluster trong quá trình khởi động:
+Inspect the cluster during startup:
 
 ```http
 GET _cat/nodes?v
@@ -604,113 +604,113 @@ GET _cat/recovery?v
 GET _cluster/health
 ```
 
-Không đặt lại `cluster.initial_master_nodes` trong full-cluster restart. Cluster đã bootstrap phải tiếp tục sử dụng cluster metadata và voting configuration hiện có. Setting bootstrap chỉ dành cho lần tạo cluster mới.
+Do not re-add `cluster.initial_master_nodes` during a full-cluster restart. An already bootstrapped cluster must continue using its existing cluster metadata and voting configuration. The bootstrap setting is strictly for creating a new cluster.
 
-Nếu cluster có ML jobs/datafeeds, cần quyết định tạm dừng, dùng upgrade mode hoặc để chúng tự khôi phục tùy workload và subscription. Không bỏ qua các task này nếu chúng chiếm tài nguyên lớn hoặc có yêu cầu continuity riêng.
+If the cluster has ML jobs/datafeeds, decide whether to pause them, use upgrade mode, or let them recover automatically depending on workload and subscription. Do not overlook these tasks if they consume large resources or have specific continuity needs.
 
-## 12. Thay đổi role và repurpose node
+## 12. Changing Roles and Repurposing Nodes
 
-`node.roles` là static setting; thay đổi role cần restart node. Tuy nhiên, đổi role không chỉ là sửa YAML.
+`node.roles` is a static setting; changing roles requires restarting the node. However, changing roles is not just editing YAML.
 
-Data node giữ shard data trên `path.data`. Master-eligible node giữ index metadata và cluster metadata. Khi một node khởi động với role không còn phù hợp với dữ liệu đang có trên data path, Elasticsearch có thể từ chối khởi động để tránh nhập nhầm dữ liệu.
+Data nodes store shard data on `path.data`. Master-eligible nodes store index metadata and cluster metadata. When a node starts with roles that no longer match the data residing on its data path, Elasticsearch may refuse to start to prevent data misinterpretation.
 
-### 12.1. Từ data node thành node không giữ data
+### 12.1. From Data Node to Non-Data Node
 
-Trước tiên, dùng allocation filter để chuyển toàn bộ shard khỏi node. Chỉ sau khi node không còn shard mới được thay đổi role và restart.
+First, use an allocation filter to relocate all shards off the node. Only after the node holds zero shards should you edit roles and restart.
 
-Ví dụ thay node data thành ingest-only:
+Example converting a data node to ingest-only:
 
 ```yaml
 node.name: ingest-04
 node.roles: [ ingest ]
 ```
 
-Nếu node vẫn còn shard data trên data path, nó có thể không khởi động với role mới. Đối với chuyển đổi phức tạp, cách an toàn thường là tạo node mới với data path trống và role mong muốn, rồi loại node cũ theo quy trình drain.
+If shard data remains on the data path, the node may fail to start with the new roles. For complex transitions, the safe approach is usually provisioning a new node with an empty data path and desired roles, then draining and removing the old node.
 
-### 12.2. Từ node có master role thành node không còn master
+### 12.2. From Master Role to Non-Master Role
 
-Master-eligible nodes giữ index metadata và cluster-wide metadata trên data path. Khi bỏ cả `master` và `data`, node có thể từ chối start nếu còn index metadata. Không tái sử dụng data path cũ một cách tùy tiện.
+Master-eligible nodes hold index metadata and cluster-wide metadata on their data paths. When removing both `master` and `data`, the node may refuse to start if index metadata remains. Do not arbitrarily reuse old data paths.
 
-Nếu cần repurpose, hãy làm theo quy trình chính thức và dùng `elasticsearch-node repurpose` chỉ khi đã hiểu chính xác dữ liệu công cụ sẽ xóa. Phương án đơn giản hơn là thêm một node mới với role cần thiết và data path trống, sau đó retire node cũ.
+If repurposing is necessary, follow official procedures and use `elasticsearch-node repurpose` only when you understand the exact data the tool will delete. The simpler alternative is adding a new node with required roles and an empty data path, then retiring the old node.
 
-### 12.3. Thay node bằng node mới
+### 12.3. Replacing a Node with a New Node
 
-Kịch bản thay data node:
+Scenario for replacing a data node:
 
-1. Thêm node mới có cùng tier/role và đủ capacity.
-2. Xác nhận node mới gia nhập đúng cluster.
-3. Chờ Elasticsearch allocate/rebalance shard lên node mới.
-4. Exclude node cũ khỏi allocation.
-5. Chờ tất cả shard rời node cũ.
-6. Dừng node cũ và xác minh cluster health.
-7. Xóa allocation exclusion sau khi node cũ đã rời cluster.
+1. Add a new node with the same tier/roles and sufficient capacity.
+2. Verify the new node joined the right cluster.
+3. Wait for Elasticsearch to allocate/rebalance shards onto the new node.
+4. Exclude the old node from allocation.
+5. Wait for all shards to leave the old node.
+6. Stop the old node and verify cluster health.
+7. Clear the allocation exclusion once the old node has left the cluster.
 
-Kịch bản thay master node:
+Scenario for replacing a master node:
 
-1. Thêm master-eligible node mới và chờ voting configuration cập nhật.
-2. Kiểm tra số phiếu và quorum sau khi thêm.
-3. Nếu loại node cũ cần voting exclusion, thực hiện và chờ API xác nhận.
-4. Dừng node cũ.
-5. Kiểm tra voting configuration, cluster state và master election.
-6. Xóa voting exclusion khi node cũ đã rời cluster.
+1. Add a new master-eligible node and wait for the voting configuration to update.
+2. Check vote count and quorum after adding.
+3. If removing the old node requires a voting exclusion, apply it and wait for API confirmation.
+4. Stop the old node.
+5. Check voting configuration, cluster state, and master election.
+6. Clear the voting exclusion once the old node has left the cluster.
 
-Không copy nguyên `path.data` từ node cũ sang node mới để “thay thế” node. Cluster quản lý node identity, shard allocation và metadata; hãy để Elasticsearch phục hồi/di chuyển shard theo cơ chế được hỗ trợ.
+Do not copy `path.data` directly from an old node to a new node to "replace" a node. The cluster manages node identities, shard allocation, and metadata; let Elasticsearch recover/relocate shards through supported mechanisms.
 
-## 13. Kế hoạch bảo trì theo change window
+## 13. Maintenance Planning by Change Window
 
-Một kế hoạch bảo trì tốt phải có điều kiện bắt đầu, trình tự thao tác, tiêu chí dừng và điều kiện kết thúc. Không chỉ ghi lệnh restart; cần xác định cluster sẽ chịu được node nào mất, shard nào cần di chuyển và ai xác nhận hệ thống đã phục hồi.
+A solid maintenance plan defines entry conditions, execution order, stop criteria, and exit criteria. Do not list only restart commands; define which node losses the cluster can tolerate, which shards must move, and who signs off on system recovery.
 
-### 13.1. Trước change window
+### 13.1. Before the Change Window
 
-- Chốt mục tiêu: thêm node, loại node, đổi role, restart hay thay phần cứng.
-- Xác định chính xác node name, persistent node ID, role, tier, zone và shard đang giữ.
-- Ghi nhận baseline: cluster health, node count, master, voting config, shard count, disk, heap và recovery.
-- Xác nhận replica coverage, allocation awareness và khả năng chịu lỗi trong lúc bảo trì.
-- Kiểm tra snapshot/backup gần nhất và khả năng restore theo RPO/RTO.
-- Xác nhận repository, network, certificate, plugin và phiên bản.
-- Kiểm tra disk watermark, shard relocation, pending tasks và các tác vụ đang chạy.
-- Chuẩn bị lệnh rollback, người trực vận hành và tiêu chí dừng change.
+- Lock in the objective: add node, remove node, change role, restart, or swap hardware.
+- Identify exact node names, persistent node IDs, roles, tiers, zones, and hosted shards.
+- Record baseline: cluster health, node count, master, voting config, shard count, disk, heap, and recovery.
+- Verify replica coverage, allocation awareness, and fault tolerance during maintenance.
+- Verify recent snapshots/backups and restore capability against RPO/RTO.
+- Verify repositories, network, certificates, plugins, and versions.
+- Check disk watermarks, shard relocation, pending tasks, and running jobs.
+- Prepare rollback commands, on-call staff, and abort criteria.
 
-### 13.2. Trong change window
+### 13.2. During the Change Window
 
-1. Chỉ thực hiện một thay đổi topology có thể quan sát tại một thời điểm.
-2. Nếu loại data node, drain shard bằng allocation filter trước khi stop.
-3. Nếu restart data node, tạm dừng replica allocation theo runbook rolling restart.
-4. Nếu thay master-eligible node, bảo đảm quorum và voting configuration trước khi stop.
-5. Thực hiện thay đổi phần cứng/cấu hình rồi start node.
-6. Xác nhận node đã join đúng cluster, đúng role và đúng zone.
-7. Khôi phục allocation settings đã thay đổi.
-8. Chờ shard recovery và health ổn định trước bước tiếp theo.
+1. Make only one observable topology change at a time.
+2. When removing a data node, drain shards via allocation filter before stopping.
+3. When restarting a data node, pause replica allocation per the rolling restart runbook.
+4. When replacing a master-eligible node, ensure quorum and voting configuration before stopping.
+5. Perform hardware/config changes and start the node.
+6. Verify the node joined the right cluster, with the right roles and zone.
+7. Restore modified allocation settings.
+8. Wait for shard recovery and health to stabilize before the next step.
 
-### 13.3. Sau change window
+### 13.3. After the Change Window
 
-- Xác nhận node count, node roles, elected master và voting configuration.
-- Kiểm tra shard không còn unassigned ngoài các trường hợp đã chấp nhận.
-- Kiểm tra allocation filters, `cluster.routing.allocation.enable` và voting exclusions đã được dọn đúng.
-- Kiểm tra indexing/search throughput, latency và error rate.
-- Kiểm tra disk usage, heap, CPU, network và recovery activity.
-- Cập nhật inventory/topology/runbook để phản ánh node mới hoặc node đã loại.
-- Ghi lại sự cố, thời gian recovery và điều chỉnh capacity nếu cần.
+- Confirm node count, node roles, elected master, and voting configuration.
+- Confirm no shards remain unassigned beyond accepted exceptions.
+- Confirm allocation filters, `cluster.routing.allocation.enable`, and voting exclusions have been properly cleaned up.
+- Verify indexing/search throughput, latency, and error rates.
+- Check disk usage, heap, CPU, network, and recovery activity.
+- Update inventory/topology/runbooks to reflect added or removed nodes.
+- Document incidents, recovery duration, and capacity adjustments if needed.
 
-## 14. API quan sát và chẩn đoán cluster
+## 14. Cluster Observation and Diagnostic APIs
 
-Nhóm API sau hữu ích trong quá trình scale và maintenance.
+The following APIs are helpful during scaling and maintenance.
 
-| Mục tiêu | API |
+| Objective | API |
 |---|---|
-| Danh sách node và role | `GET _cat/nodes?v` |
+| Node list and roles | `GET _cat/nodes?v` |
 | Cluster health | `GET _cluster/health` |
-| Master hiện tại | `GET _cat/master?v` |
-| Shard theo node/index | `GET _cat/shards?v` |
-| Disk và shard allocation | `GET _cat/allocation?v` |
-| Recovery đang chạy | `GET _cat/recovery?v&active_only=true` |
+| Current master | `GET _cat/master?v` |
+| Shards by node/index | `GET _cat/shards?v` |
+| Disk and shard allocation | `GET _cat/allocation?v` |
+| Active recoveries | `GET _cat/recovery?v&active_only=true` |
 | Allocation explain | `POST _cluster/allocation/explain` |
 | Node stats | `GET _nodes/stats` |
 | Pending cluster tasks | `GET _cluster/pending_tasks` |
 | Voting configuration | `GET _cluster/state?filter_path=metadata.cluster_coordination.last_committed_config` |
 | Voting exclusions | `GET _cluster/state?filter_path=metadata.cluster_coordination.voting_config_exclusions` |
 
-### 14.1. Kiểm tra node và master
+### 14.1. Checking Nodes and Master
 
 ```http
 GET _cat/nodes?v
@@ -718,9 +718,9 @@ GET _cat/master?v
 GET _cluster/health?pretty
 ```
 
-Đối chiếu node name, IP, role, heap, RAM và CPU. Nếu node mới có mặt nhưng cluster state không ổn định, xem elected master và log discovery trên node đó.
+Cross-check node names, IPs, roles, heap, RAM, and CPU. If a new node is present but cluster state is unstable, inspect the elected master and discovery logs on that node.
 
-### 14.2. Kiểm tra disk và shard distribution
+### 14.2. Checking Disk and Shard Distribution
 
 ```http
 GET _cat/allocation?v
@@ -728,9 +728,9 @@ GET _cat/shards?v
 GET _cluster/stats
 ```
 
-Đừng chỉ nhìn số shard. So sánh disk bytes, shard sizes, tier, primary/replica placement và node load. Số shard bằng nhau không có nghĩa là tải bằng nhau nếu shard có kích thước hoặc indexing load khác nhau.
+Do not look solely at shard count. Compare disk bytes, shard sizes, tiers, primary/replica placement, and node load. Equal shard counts do not mean equal load if shards vary in size or indexing volume.
 
-### 14.3. Allocation explain
+### 14.3. Allocation Explain
 
 ```http
 POST _cluster/allocation/explain
@@ -741,128 +741,127 @@ POST _cluster/allocation/explain
 }
 ```
 
-Allocation Explain trả lý do shard không thể allocate hoặc không được chọn vào một node. Dùng API này trước khi thay đổi allocation settings; không xóa awareness/filter chỉ để ép shard chuyển nếu chưa hiểu mục đích của ràng buộc đó.
+Allocation Explain returns why a shard cannot be allocated or chosen for a node. Use this API before modifying allocation settings; do not remove awareness/filters just to force a shard to move without understanding that constraint's purpose.
 
-### 14.4. Pending tasks và node stats
+### 14.4. Pending Tasks and Node Stats
 
 ```http
 GET _cluster/pending_tasks
 GET _nodes/stats/jvm,os,process,fs,thread_pool,transport,indices
 ```
 
-Pending tasks tăng kéo dài có thể cho thấy elected master đang quá tải hoặc cluster state update chậm. Node stats giúp xác định CPU, heap, filesystem, transport và thread pool đang bị nghẽn ở đâu.
+Sustained growth in pending tasks can indicate an overloaded elected master or slow cluster state updates. Node stats help pinpoint bottlenecks in CPU, heap, filesystem, transport, and thread pools.
 
-## 15. Sự cố thường gặp khi thêm, loại và bảo trì node
+## 15. Common Issues When Adding, Removing, and Maintaining Nodes
 
-| Hiện tượng | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible cause | How to investigate |
 |---|---|---|
-| Node không tìm thấy master | Sai seed hosts, DNS, firewall transport hoặc TLS | Kiểm tra `discovery.seed_hosts`, port 9300, certificate và log discovery |
-| Join bị từ chối do cluster name | `cluster.name` không khớp | Đọc cấu hình node và cluster hiện tại |
-| Node vô tình tạo cluster riêng | Dùng `cluster.initial_master_nodes` hoặc `discovery.type: single-node` sai mục đích | So sánh cluster UUID; dừng node và xử lý theo quy trình rebuild an toàn |
-| Node join nhưng không nhận shard | Role/tier không khớp, allocation filter hoặc disk watermark | Kiểm tra `node.roles`, `_cat/allocation` và Allocation Explain |
-| Shard không rời node cần loại | Thiếu capacity, awareness hoặc replica target | Đọc Allocation Explain; thêm capacity hoặc giải quyết constraint trước |
-| Cluster mất master khi bảo trì | Dừng quá nhiều master-eligible nodes | Khôi phục đủ node để có quorum; không tiếp tục change |
-| Voting exclusion API timeout | Cluster không thể commit voting config hoặc node không được xác định đúng | Kiểm tra committed voting config và trạng thái master |
-| Node không start sau đổi role | Data path còn shard/index metadata không tương thích với role mới | Dùng node mới với data path trống hoặc quy trình repurpose chính thức |
-| Cluster yellow sau rolling restart | Replica allocation đang tạm dừng hoặc recovery chưa xong | Xóa allocation override sau khi node join và theo dõi recovery |
-| Cluster red sau restart | Primary shard chưa allocate hoặc node giữ primary chưa quay lại | Kiểm tra recovery, allocation explain và log |
-| Disk node đích vượt watermark | Shard relocation dồn vào node không đủ dung lượng | Thêm capacity, giảm dữ liệu/retention hoặc điều chỉnh kế hoạch drain |
-| Search latency tăng khi scale out | Recovery/rebalance cạnh tranh CPU, disk và network | Giảm tốc độ thay đổi, theo dõi recovery và workload |
+| Node cannot find master | Wrong seed hosts, DNS, transport firewall, or TLS | Check `discovery.seed_hosts`, port 9300, certificates, and discovery logs |
+| Join rejected due to cluster name | Mismatched `cluster.name` | Read node configuration and current cluster |
+| Node accidentally forms separate cluster | Misused `cluster.initial_master_nodes` or `discovery.type: single-node` | Compare cluster UUIDs; stop node and follow safe rebuild procedure |
+| Node joins but receives no shards | Role/tier mismatch, allocation filter, or disk watermark | Check `node.roles`, `_cat/allocation`, and Allocation Explain |
+| Shards do not leave node being removed | Insufficient capacity, awareness, or replica target | Read Allocation Explain; add capacity or resolve constraint first |
+| Cluster loses master during maintenance | Stopped too many master-eligible nodes | Restore enough nodes for quorum; halt further changes |
+| Voting exclusion API times out | Cluster cannot commit voting config or node misidentified | Check committed voting config and master status |
+| Node fails to start after role change | Data path still holds shard/index metadata incompatible with new roles | Use a new node with an empty data path or official repurpose procedure |
+| Cluster yellow after rolling restart | Replica allocation still paused or recovery unfinished | Clear allocation override once node joins and monitor recovery |
+| Cluster red after restart | Primary shard not allocated or primary-holding node has not returned | Check recovery, Allocation Explain, and logs |
+| Target node disk exceeds watermark | Shard relocation crowded onto node lacking space | Add capacity, reduce data/retention, or adjust drain plan |
+| Search latency spikes during scale-out | Recovery/rebalance competing for CPU, disk, and network | Slow down rate of change, monitor recovery and workload |
 
-### 15.1. Phân biệt node failure và planned removal
+### 15.1. Distinguishing Node Failure from Planned Removal
 
-Khi node chết đột ngột, master phát hiện node rời cluster và bắt đầu xử lý shard theo replica/recovery policy. Khi planned removal, quản trị viên chủ động drain shard trước khi dừng tiến trình để giảm rủi ro và tải recovery.
+When a node crashes unexpectedly, the master detects the departure and handles shards per replica/recovery policy. During planned removal, administrators proactively drain shards before stopping the process to reduce risk and recovery load.
 
-Không dùng cùng một runbook cho hai tình huống. Với node đã mất hoàn toàn, không thể chờ drain shard từ node đó; phải kiểm tra primary/replica còn lại và allocation explain để khôi phục.
+Do not use the same runbook for both scenarios. For a completely lost node, you cannot wait to drain shards from it; inspect remaining primaries/replicas and Allocation Explain to recover.
 
-### 15.2. Nếu cluster mất quorum
+### 15.2. If the Cluster Loses Quorum
 
-Nếu không còn đa số phiếu, các node còn lại không thể tự ý commit cluster state. Khôi phục đủ master-eligible nodes từ voting configuration hoặc làm theo quy trình phục hồi cluster chính thức. Không tạo cluster mới với cùng data path để “lấy lại” dữ liệu và không bootstrap lại bằng `cluster.initial_master_nodes` trên cluster đã hình thành.
+Without a majority of votes, remaining nodes cannot independently commit cluster state. Restore enough master-eligible nodes from the voting configuration or follow official cluster recovery procedures. Do not create a new cluster using the same data path to "get back" data, and do not re-bootstrap using `cluster.initial_master_nodes` on an already formed cluster.
 
-## 16. Nguyên tắc vận hành an toàn
+## 16. Safe Operational Principles
 
-- Giữ số master-eligible nodes nhỏ, cố định và phân tán qua failure domains.
-- Tăng/giảm data capacity bằng master-ineligible nodes nếu không có lý do thay đổi quorum.
-- Khai báo rõ `node.roles`; kiểm tra role bắt buộc khi dùng danh sách role tường minh.
-- Không bootstrap lại cluster đã hình thành.
-- Không copy data path của node này sang node khác.
-- Drain shard trước khi loại data node còn hoạt động.
-- Giữ quorum khi restart hoặc remove master-eligible nodes.
-- Dùng voting exclusions khi thao tác loại ít nhất một nửa master-eligible nodes trong thời gian ngắn.
-- Chờ recovery và voting configuration ổn định trước khi chuyển sang node tiếp theo.
-- Gỡ các persistent cluster settings tạm thời sau khi bảo trì.
-- Không tăng recovery concurrency hoặc tắt allocation rộng chỉ để rút ngắn change window.
-- Dùng snapshot/restore và runbook được kiểm thử; không coi replica là bản backup.
-- Với ECK/ECE/ECH, thay đổi topology bằng công cụ orchestration tương ứng.
+- Keep master-eligible nodes small in number, fixed, and distributed across failure domains.
+- Scale data capacity with master-ineligible nodes unless there is a reason to change quorum.
+- Declare `node.roles` explicitly; check required roles when using an explicit role list.
+- Never re-bootstrap an already formed cluster.
+- Never copy one node's data path to another node.
+- Drain shards before removing a live data node.
+- Preserve quorum when restarting or removing master-eligible nodes.
+- Use voting exclusions when removing at least half of master-eligible nodes in a short span.
+- Wait for recovery and voting configuration to stabilize before moving to the next node.
+- Remove temporary persistent cluster settings after maintenance.
+- Do not raise recovery concurrency or broadly disable allocation just to shorten a change window.
+- Rely on snapshots/restores and tested runbooks; never treat replicas as backups.
+- With ECK/ECE/ECH, modify topology via the respective orchestration tooling.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** Node trong Elasticsearch là gì?  
-*Đáp án:* Một tiến trình Elasticsearch tham gia cluster và thực hiện một hoặc nhiều role.
+**Question 1.** What is an Elasticsearch node?  
+*Answer:* An Elasticsearch process participating in a cluster and performing one or more roles.
 
-**Câu 2.** `node.roles` có tác dụng gì?  
-*Đáp án:* Chỉ định chính xác các role mà node được thực hiện; nếu khai báo, các role không liệt kê sẽ không được gán.
+**Question 2.** What does `node.roles` do?  
+*Answer:* Explicitly specifies the roles a node can perform; if declared, unlisted roles are not assigned.
 
-**Câu 3.** Cluster cần những role dữ liệu tối thiểu nào?  
-*Đáp án:* Cần `master` và `data_content` cùng `data_hot`, hoặc role tổng quát `data`.
+**Question 3.** Which minimum data roles does a cluster need?  
+*Answer:* It needs `master` and `data_content` together with `data_hot`, or the general `data` role.
 
-**Câu 4.** Coordinating-only node được cấu hình thế nào?  
-*Đáp án:* Đặt `node.roles: []`; mọi node vốn đã có khả năng coordinating.
+**Question 4.** How is a coordinating-only node configured?  
+*Answer:* Set `node.roles: []`; every node inherently has coordinating capability.
 
-**Câu 5.** Cluster HA cần tối thiểu bao nhiêu master-eligible nodes?  
-*Đáp án:* Ít nhất ba, trong đó ít nhất hai node không phải voting-only.
+**Question 5.** How many master-eligible nodes does an HA cluster need at minimum?  
+*Answer:* At least three, with at least two not being `voting_only`.
 
-**Câu 6.** Vì sao không nên tăng master-eligible nodes mỗi khi tăng data capacity?  
-*Đáp án:* Master nodes tham gia quorum và cluster state publication; thêm master không cần thiết làm topology/quorum phức tạp hơn.
+**Question 6.** Why should master-eligible nodes not be increased every time data capacity increases?  
+*Answer:* Master nodes participate in quorum and cluster state publication; unnecessary masters make topology and quorum more complex.
 
-**Câu 7.** `discovery.seed_hosts` dùng để làm gì?  
-*Đáp án:* Cung cấp địa chỉ master-eligible nodes để node khám phá cluster.
+**Question 7.** What is `discovery.seed_hosts` used for?  
+*Answer:* Provides addresses of master-eligible nodes so a node can discover the cluster.
 
-**Câu 8.** `cluster.initial_master_nodes` có dùng cho node gia nhập cluster hiện có không?  
-*Đáp án:* Không. Setting này chỉ dành cho bootstrap cluster mới và phải được loại bỏ sau khi cluster hình thành.
+**Question 8.** Is `cluster.initial_master_nodes` used for a node joining an existing cluster?  
+*Answer:* No. This setting is only for bootstrapping a new cluster and must be removed after the cluster forms.
 
-**Câu 9.** Vì sao không thể merge hai cluster đã bootstrap độc lập bằng cách đổi `cluster.name`?  
-*Đáp án:* Cluster có cluster UUID và metadata riêng; Elasticsearch không hỗ trợ merge cluster đã hình thành.
+**Question 9.** Why can two independently bootstrapped clusters not be merged by changing `cluster.name`?  
+*Answer:* Clusters have distinct cluster UUIDs and metadata; Elasticsearch does not support merging formed clusters.
 
-**Câu 10.** Vì sao cần allocation exclude trước khi loại data node còn hoạt động?  
-*Đáp án:* Để Elasticsearch di chuyển shard sang node khác trước khi tiến trình dừng, giảm rủi ro mất dữ liệu và recovery không cần thiết.
+**Question 10.** Why is an allocation exclude needed before removing a live data node?  
+*Answer:* So Elasticsearch moves shards to other nodes before the process stops, reducing data-loss risk and unnecessary recovery.
 
-**Câu 11.** Khi nào cần voting configuration exclusion?  
-*Đáp án:* Khi loại ít nhất một nửa master-eligible nodes trong một khoảng thời gian ngắn.
+**Question 11.** When is a voting configuration exclusion needed?  
+*Answer:* When removing at least half of the master-eligible nodes within a short period.
 
-**Câu 12.** Vì sao phải chờ voting configuration cập nhật sau khi loại master node?  
-*Đáp án:* Elasticsearch cần hoàn tất voting để bảo đảm quorum và khả năng commit cluster state cho các bước tiếp theo.
+**Question 12.** Why must you wait for the voting configuration to update after removing a master node?  
+*Answer:* Elasticsearch must complete voting to maintain quorum and the ability to commit cluster state for subsequent steps.
 
-**Câu 13.** `cluster.routing.allocation.enable: primaries` làm gì trong rolling restart?  
-*Đáp án:* Tạm ngăn allocation replica mới, nhưng vẫn cho phép primary allocation và local primary recovery.
+**Question 13.** What does `cluster.routing.allocation.enable: primaries` do during a rolling restart?  
+*Answer:* Temporarily prevents new replica allocations while still permitting primary allocations and local primary recovery.
 
-**Câu 14.** Khi nào có thể tiếp tục restart node tiếp theo?  
-*Đáp án:* Khi node trước đã join lại, shard recovery đạt trạng thái mong đợi, allocation được bật lại và cluster ổn định.
+**Question 14.** When can you proceed to restart the next node?  
+*Answer:* Once the previous node has rejoined, shard recovery reached the expected state, allocation is re-enabled, and the cluster is stable.
 
-**Câu 15.** Vì sao đổi role của data node cần chuẩn bị data path?  
-*Đáp án:* Data path còn shard/index metadata có thể khiến node từ chối khởi động khi role mới không còn tương thích.
+**Question 15.** Why does changing a data node's role require preparing the data path?  
+*Answer:* Shard/index metadata remaining on the data path can cause the node to refuse startup when new roles are incompatible.
 
-**Câu 16.** Có nên copy `path.data` từ node cũ sang node mới để thay thế không?  
-*Đáp án:* Không. Hãy để Elasticsearch quản lý shard relocation/recovery và node identity theo cơ chế cluster.
+**Question 16.** Should `path.data` be copied from an old node to a new node to replace it?  
+*Answer:* No. Let Elasticsearch manage shard relocation/recovery and node identity via cluster mechanisms.
 
-**Câu 17.** Khi cluster mất quorum, các node còn lại có thể tự bootstrap cluster mới để tiếp tục ghi không?  
-*Đáp án:* Không. Cần khôi phục đủ voting nodes hoặc dùng quy trình phục hồi cluster chính thức.
+**Question 17.** When a cluster loses quorum, can remaining nodes bootstrap a new cluster to resume writes?  
+*Answer:* No. Restore enough voting nodes or follow official cluster recovery procedures.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
-1. [Add and remove Elasticsearch nodes — enrollment, shard evacuation và voting considerations](https://www.elastic.co/docs/deploy-manage/maintenance/add-and-remove-elasticsearch-nodes).
-2. [Node roles — master, data tiers, ingest, ML, transform và coordinating-only](https://www.elastic.co/docs/deploy-manage/distributed-architecture/clusters-nodes-shards/node-roles).
-3. [Discovery and cluster formation settings — seed hosts và initial master nodes](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/discovery-cluster-formation-settings).
-4. [Voting configurations — quorum, HA và voting exclusions](https://www.elastic.co/docs/deploy-manage/distributed-architecture/discovery-cluster-formation/modules-discovery-voting).
+1. [Add and remove Elasticsearch nodes — enrollment, shard evacuation, and voting considerations](https://www.elastic.co/docs/deploy-manage/maintenance/add-and-remove-elasticsearch-nodes).
+2. [Node roles — master, data tiers, ingest, ML, transform, and coordinating-only](https://www.elastic.co/docs/deploy-manage/distributed-architecture/clusters-nodes-shards/node-roles).
+3. [Discovery and cluster formation settings — seed hosts and initial master nodes](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/discovery-cluster-formation-settings).
+4. [Voting configurations — quorum, HA, and voting exclusions](https://www.elastic.co/docs/deploy-manage/distributed-architecture/discovery-cluster-formation/modules-discovery-voting).
 5. [Voting configuration exclusions API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-cluster-post-voting-config-exclusions).
-6. [Rolling restart procedures — replica allocation, restart order và recovery](https://www.elastic.co/docs/deploy-manage/maintenance/start-stop-services/full-cluster-restart-rolling-restart-procedures).
-7. [Cluster-level shard allocation and routing settings — allocation, recovery và rebalancing](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/cluster-level-shard-allocation-routing-settings).
-8. [Important self-managed settings — cluster bootstrap và production configuration](https://www.elastic.co/docs/deploy-manage/deploy/self-managed/important-settings-configuration).
+6. [Rolling restart procedures — replica allocation, restart order, and recovery](https://www.elastic.co/docs/deploy-manage/maintenance/start-stop-services/full-cluster-restart-rolling-restart-procedures).
+7. [Cluster-level shard allocation and routing settings — allocation, recovery, and rebalancing](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/cluster-level-shard-allocation-routing-settings).
+8. [Important self-managed settings — cluster bootstrap and production configuration](https://www.elastic.co/docs/deploy-manage/deploy/self-managed/important-settings-configuration).
 9. [Install a self-managed Elastic Stack — enroll additional nodes](https://www.elastic.co/docs/deploy-manage/deploy/self-managed/tutorial-self-managed-install).
 
-Đối chiếu tài liệu theo phiên bản Elasticsearch và loại deployment. Cấu hình self-managed không được áp dụng nguyên trạng cho ECK, ECE hoặc Elastic Cloud Hosted.
+Cross-check documentation for your Elasticsearch version and deployment type. Self-managed configurations must not be applied verbatim to ECK, ECE, or Elastic Cloud Hosted.
 
-## 19. Kết luận vận hành
+## 19. Operational Conclusion
 
-Thêm node là thao tác mở rộng capacity; loại node và bảo trì là thao tác thay đổi failure domain, shard placement và đôi khi cả voting quorum. Luôn xác định đúng role, kiểm tra capacity, quan sát recovery và chờ cluster ổn định trước khi chuyển sang bước kế tiếp.
-
+Adding nodes is a capacity expansion operation; removing nodes and performing maintenance alter failure domains, shard placement, and sometimes voting quorum. Always verify roles, inspect capacity, watch recovery, and wait for cluster stability before moving to the next step.

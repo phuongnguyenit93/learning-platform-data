@@ -1,136 +1,136 @@
-# Mô-đun có độ gắn kết cao và ranh giới phụ thuộc minh bạch
+# High-Cohesion Modules and Explicit Dependency Boundaries
 
-Một hệ thống phần mềm dễ thay đổi không chỉ cần các class được viết tốt. Nó còn cần được chia thành những mô-đun có trách nhiệm rõ ràng, trong đó các thành phần bên trong cùng phục vụ một mục đích và các phụ thuộc đi qua những hợp đồng được kiểm soát. Khi một thay đổi nghiệp vụ chỉ tác động đến một khu vực có liên quan, đội phát triển có thể hiểu, sửa và kiểm thử khu vực đó mà không phải lần theo một mạng lưới phụ thuộc khó đoán.
+An evolvable software system requires more than well-written classes. It must also be divided into modules with clear responsibilities, where internal components serve a unified purpose and dependencies pass through controlled contracts. When a business change affects only one relevant area, the development team can understand, modify, and test that area without tracing an unpredictable web of dependencies.
 
-Hai thuộc tính quan trọng của thiết kế mô-đun là **độ gắn kết cao (high cohesion)** và **phụ thuộc lỏng, minh bạch (low and explicit coupling)**. Gắn kết cao nghĩa là các thành phần trong một mô-đun cùng đóng góp vào một trách nhiệm hoặc năng lực nghiệp vụ có ý nghĩa. Phụ thuộc minh bạch nghĩa là mô-đun chỉ dựa vào những hợp đồng cần thiết, biết rõ ai sở hữu dữ liệu và quy tắc, đồng thời không truy cập tùy tiện vào chi tiết nội bộ của mô-đun khác.
+Two key properties of modular design are **high cohesion** and **low, explicit coupling**. High cohesion means the components inside a module contribute together toward a meaningful responsibility or business capability. Explicit coupling means a module relies only on necessary contracts, knows clearly who owns data and rules, and never reaches arbitrarily into another module's internal details.
 
-Trong Domain-Driven Design (DDD), việc xác định mô-đun cần bắt đầu từ hiểu biết nghiệp vụ, bounded context và quyền sở hữu mô hình. Package, namespace, thư viện hoặc module của ngôn ngữ lập trình là cách hiện thực các ranh giới đó. Bài học này trình bày cách nhận diện cohesion, đánh giá coupling, tổ chức module theo năng lực nghiệp vụ, thiết kế hướng phụ thuộc, kiểm soát API nội bộ và kiểm thử kiến trúc để hệ thống có thể tiến hóa an toàn.
+In Domain-Driven Design (DDD), identifying modules starts from domain understanding, bounded contexts, and model ownership. Packages, namespaces, libraries, or programming-language modules are ways to realize those boundaries. This lesson explains how to recognize cohesion, evaluate coupling, organize modules around business capabilities, design dependency direction, control internal APIs, and write architecture tests so the system can evolve safely.
 
-## 1. Mô-đun là gì?
+## 1. What is a module?
 
-Mô-đun là một đơn vị tổ chức phần mềm có trách nhiệm và ranh giới được xác định. Tùy quy mô, nó có thể là:
+A module is a unit of software organization with defined responsibilities and boundaries. Depending on scale, it can be:
 
-- Một package hoặc namespace trong codebase.
-- Một thư viện nội bộ có API riêng.
-- Một module của hệ thống build như Maven hoặc Gradle.
-- Một module Java Platform Module System (JPMS).
-- Một dịch vụ triển khai độc lập.
-- Một nhóm package cùng sở hữu một năng lực nghiệp vụ.
+- A package or namespace in a codebase.
+- An internal library with its own API.
+- A build-system module in Maven or Gradle.
+- A Java Platform Module System (JPMS) module.
+- An independently deployed service.
+- A group of packages jointly owning a business capability.
 
-Các mức này không đồng nghĩa. Một bounded context có thể gồm nhiều package và module triển khai; một service có thể chứa nhiều module nội bộ; một package không tự động trở thành bounded context chỉ vì có tên riêng.
+These levels are not synonymous. One bounded context may span multiple packages and deployment modules; one service may contain multiple internal modules; a package does not automatically become a bounded context simply by having a separate name.
 
-Điều quan trọng là mô-đun phải trả lời được:
+What matters is that a module can answer:
 
-- Nó chịu trách nhiệm về năng lực hoặc quy tắc nào?
-- Dữ liệu và mô hình nào thuộc quyền sở hữu của nó?
-- Nó công bố hợp đồng nào cho bên ngoài?
-- Nó phụ thuộc vào những mô-đun nào và vì sao?
-- Những chi tiết nào phải được giữ kín?
+- Which capability or rules is it responsible for?
+- Which data and models fall under its ownership?
+- Which contracts does it expose externally?
+- Which modules does it depend on, and why?
+- Which details must remain hidden?
 
-Nếu không trả lời được các câu hỏi này, ranh giới có thể chỉ là cách chia thư mục chứ chưa phải một ranh giới thiết kế thực sự.
+If these questions cannot be answered, the boundary may merely be directory organization rather than a real design boundary.
 
-## 2. High Cohesion — độ gắn kết cao
+## 2. High Cohesion
 
-**Cohesion** mô tả mức độ các thành phần trong cùng một mô-đun liên quan và phối hợp với nhau để hoàn thành một mục đích có ý nghĩa. Mô-đun có cohesion cao tập trung vào một nhóm trách nhiệm gần nhau, thường thay đổi vì cùng một lý do nghiệp vụ.
+**Cohesion** describes how closely the elements inside a module relate and collaborate to fulfill a meaningful purpose. A highly cohesive module focuses on a tight cluster of responsibilities that typically change together for the same business reason.
 
-Ví dụ, một `Inventory` module có thể sở hữu:
+For example, an `Inventory` module may own:
 
-- Quy tắc tồn kho khả dụng.
-- Reservation và giải phóng reservation.
-- Điều chỉnh số lượng tồn.
-- Kiểm tra khả năng đáp ứng yêu cầu giữ hàng.
-- Repository và domain event của Inventory.
+- Available stock rules.
+- Reservations and reservation releases.
+- Stock quantity adjustments.
+- Availability checks for reservation requests.
+- Inventory repositories and domain events.
 
-Các thành phần này cùng phục vụ năng lực quản lý tồn kho. Chúng có lý do nghiệp vụ để thay đổi cùng nhau và cần hiểu cùng một mô hình.
+These elements work together to serve the inventory management capability. They share business reasons to change together and require understanding the same model.
 
-Ngược lại, nếu `Inventory` module chứa cả logic gửi email, tính điểm khách hàng, tạo hóa đơn và quản lý tài khoản người dùng chỉ vì các class này được gọi trong quy trình đặt hàng, cohesion sẽ thấp. Chúng thuộc những trách nhiệm khác nhau và có nhịp thay đổi khác nhau.
+Conversely, if the `Inventory` module also holds email-sending logic, customer loyalty point calculation, invoice generation, and user account management simply because those classes are invoked during order placement, cohesion is low. They belong to distinct responsibilities with different cadences of change.
 
-### 2.1. Dấu hiệu của cohesion cao
+### 2.1. Signs of high cohesion
 
-- Tên mô-đun thể hiện được một năng lực hoặc khái niệm nghiệp vụ.
-- Các class bên trong cùng đóng góp vào một nhóm use case hoặc quy tắc liên quan.
-- Dữ liệu được sở hữu tại một nơi có thẩm quyền.
-- Thay đổi một quy tắc thường chỉ yêu cầu sửa một vùng có liên quan.
-- Public API của mô-đun nhỏ và có ngữ nghĩa rõ.
-- Người đọc có thể hiểu mục đích mô-đun mà không phải biết toàn bộ hệ thống.
+- The module name expresses a business capability or concept.
+- Internal classes contribute together to a cohesive group of use cases or rules.
+- Data is owned in one authoritative place.
+- Changing a rule generally requires editing only one related area.
+- The module's public API is small and semantically clear.
+- Readers can understand the module's purpose without knowing the entire system.
 
-### 2.2. Cohesion không có nghĩa chỉ có một class hoặc một chức năng
+### 2.2. Cohesion does not mean a single class or function
 
-Một mô-đun có thể chứa nhiều loại thành phần: Aggregate, Value Object, Repository, Domain Service, Application Service, adapter và test. Chúng vẫn có cohesion cao nếu cùng phục vụ một năng lực và tuân theo cùng một quyền sở hữu.
+A module can contain many kinds of components: Aggregates, Value Objects, Repositories, Domain Services, Application Services, adapters, and tests. They still achieve high cohesion when they serve the same capability under unified ownership.
 
-Ví dụ, `Order` Aggregate, `OrderRepository`, `SubmitOrderHandler` và `OrderSubmitted` event có vai trò khác nhau nhưng có thể thuộc cùng Sales/Ordering module vì chúng phối hợp để thực hiện và bảo vệ quy tắc đặt hàng.
+For example, the `Order` Aggregate, `OrderRepository`, `SubmitOrderHandler`, and `OrderSubmitted` event play different technical roles yet belong together in the Sales/Ordering module because they collaborate to execute and enforce ordering rules.
 
-### 2.3. Cohesion được đánh giá theo lý do thay đổi
+### 2.3. Cohesion is judged by reasons to change
 
-Một cách hữu ích để đánh giá ranh giới là hỏi: “Những thành phần này có thường thay đổi vì cùng một yêu cầu nghiệp vụ không?” Nếu hai nhóm code thay đổi vì những quyết định kinh doanh khác nhau, chúng có thể nên ở các mô-đun khác nhau.
+A practical way to evaluate a boundary is to ask: "Do these components normally change for the same business requirement?" If two groups of code change due to different business decisions, they likely belong in separate modules.
 
-Không nên chỉ dựa vào việc các class gọi nhau nhiều hay cùng dùng một bảng database. Quan hệ kỹ thuật có thể thay đổi; trách nhiệm nghiệp vụ và quyền sở hữu mới là cơ sở quan trọng hơn.
+Do not base boundaries solely on call frequency or sharing a database table. Technical links can shift; business responsibility and ownership provide a firmer foundation.
 
-## 3. Low Coupling — giảm phụ thuộc không cần thiết
+## 3. Low Coupling — reducing unnecessary dependencies
 
-**Coupling** là mức độ một mô-đun phụ thuộc vào cấu trúc, hành vi hoặc quyết định của mô-đun khác. Một thay đổi ở mô-đun A có thể buộc mô-đun B phải sửa, kiểm thử lại hoặc triển khai cùng lúc nếu B phụ thuộc quá sâu vào A.
+**Coupling** is the degree to which one module depends on the structure, behavior, or decisions of another module. A change in module A can force module B to be edited, retested, or deployed simultaneously if B depends too deeply on A.
 
-Coupling không thể và cũng không cần loại bỏ hoàn toàn. Các mô-đun trong một hệ thống phải hợp tác. Mục tiêu là giữ phụ thuộc ở mức cần thiết, đi qua hợp đồng ổn định và tránh để một mô-đun biết quá nhiều về chi tiết nội bộ của mô-đun khác.
+Coupling cannot and should not be eliminated entirely. Modules in a system must collaborate. The goal is to keep dependencies to what is necessary, route them through stable contracts, and prevent one module from knowing too much about another's internals.
 
-Ví dụ coupling cao:
+Examples of high coupling:
 
-- Sales truy cập trực tiếp bảng `inventory_stock` để tính lượng hàng khả dụng.
-- Sales import Entity JPA nội bộ của Inventory và tự sửa field.
-- Một module gọi private implementation thông qua reflection.
-- Nhiều module cùng ghi vào một bảng mà không có owner rõ ràng.
-- Module A và B import qua lại các package nội bộ của nhau.
+- Sales directly queries the `inventory_stock` table to calculate available quantity.
+- Sales imports Inventory's internal JPA Entity and modifies its fields.
+- A module invokes private implementations via reflection.
+- Multiple modules write to the same table without a clear owner.
+- Modules A and B import each other's internal packages bilaterally.
 
-Ví dụ coupling được kiểm soát:
+Examples of controlled coupling:
 
-- Sales gửi command `ReserveStock` qua API của Inventory.
-- Inventory trả về `ReservationId` và kết quả nghiệp vụ.
-- Sales lưu tham chiếu đến reservation, không sở hữu số lượng tồn.
-- Inventory có thể thay đổi cách lưu trữ nội bộ mà không buộc Sales thay đổi, miễn contract được giữ.
+- Sales sends a `ReserveStock` command through Inventory's API.
+- Inventory returns a `ReservationId` and business outcome.
+- Sales stores a reference to the reservation without owning stock quantities.
+- Inventory can alter its internal storage without forcing Sales to change, provided the contract holds.
 
-## 4. Cohesion cao và coupling thấp bổ trợ cho nhau
+## 4. High cohesion and low coupling reinforce each other
 
-Hai thuộc tính này nên được xem cùng nhau. Nếu gom tất cả code vào một module duy nhất, có thể giảm coupling giữa các module vì chỉ còn một module, nhưng cohesion sẽ rất thấp và trách nhiệm bị trộn lẫn. Nếu chia mọi class thành module riêng, cohesion của từng module có vẻ đơn giản nhưng số lượng phụ thuộc và chi phí phối hợp tăng mạnh.
+These two properties should be evaluated together. Packing all code into one giant module might reduce inter-module coupling because only one module exists, yet cohesion plummets and responsibilities tangle. Turning every single class into a module makes individual modules look simple while exploding dependency counts and coordination overhead.
 
-Mục tiêu không phải tạo nhiều module nhất hoặc ít module nhất. Mục tiêu là tìm các ranh giới mà bên trong có quan hệ nghiệp vụ chặt chẽ, còn bên ngoài chỉ cần biết một hợp đồng nhỏ.
+The goal is neither the maximum nor minimum number of modules. The goal is finding boundaries with tight business relatedness inside and minimal external contracts outside.
 
-| Thiết kế | Cohesion | Coupling | Hệ quả thường gặp |
+| Design | Cohesion | Coupling | Common consequence |
 |---|---|---|---|
-| Một module chứa mọi năng lực | Thấp | Ít ranh giới rõ nhưng phụ thuộc nội bộ rộng | Thay đổi khó khoanh vùng |
-| Mỗi class là một module | Khó tạo nhóm trách nhiệm có ý nghĩa | Cao do nhiều quan hệ nhỏ | Quá nhiều phối hợp và cấu hình |
-| Module theo năng lực nghiệp vụ | Cao hơn | Có thể kiểm soát qua contract | Dễ hiểu ownership và thay đổi |
-| Chia module theo layer toàn cục | Có thể bị phân tán theo trách nhiệm | Dependency xuyên layer rộng | Quy tắc một use case nằm ở nhiều nơi |
+| One module for all capabilities | Low | Few explicit boundaries, wide internal dependencies | Changes are hard to isolate |
+| Every class is a module | Hard to form meaningful responsibility groups | High due to many fine-grained links | Excessive coordination and configuration |
+| Modules by business capability | Higher | Controllable through contracts | Clear ownership and easier changes |
+| Modules split by global technical layers | Split across responsibilities | Wide cross-layer dependencies | A single use case's rules scatter across places |
 
-## 5. Bắt đầu phân mô-đun từ domain và bounded context
+## 5. Start modularization from the domain and bounded contexts
 
-DDD cung cấp cơ sở để xác định các vùng trách nhiệm: subdomain, bounded context và context map. Các khái niệm này giúp hiểu nơi nào có mô hình và ngôn ngữ riêng, ai sở hữu quy tắc và cách các bên hợp tác.
+DDD provides a foundation for identifying areas of responsibility: subdomains, bounded contexts, and context maps. These concepts clarify where distinct models and languages exist, who owns rules, and how teams collaborate.
 
-Ví dụ một hệ thống thương mại có thể có:
+For example, a commerce system might have:
 
-- **Sales:** quản lý đơn hàng, xác nhận, hủy và chính sách bán hàng.
-- **Inventory:** quản lý tồn kho, reservation và điều chỉnh số lượng.
-- **Payment:** quản lý giao dịch, authorization, capture và refund.
-- **Fulfillment:** quản lý đóng gói, shipment và bàn giao.
-- **Customer:** quản lý hồ sơ và quan hệ khách hàng.
+- **Sales:** manages orders, confirmation, cancellation, and sales policies.
+- **Inventory:** manages stock, reservations, and quantity adjustments.
+- **Payment:** manages transactions, authorization, capture, and refunds.
+- **Fulfillment:** manages packing, shipments, and carrier handover.
+- **Customer:** manages customer profiles and relationships.
 
-Mỗi vùng có thể trở thành một module hoặc một nhóm module. Các ranh giới cần phản ánh ngôn ngữ và quy tắc riêng, không chỉ tên bảng hoặc nhóm API.
+Each area can become a module or group of modules. Boundaries should reflect distinct language and rules, not merely table names or API groupings.
 
-### 5.1. Bounded Context và module không phải một-một bắt buộc
+### 5.1. Bounded Contexts and modules need not be strictly one-to-one
 
-Một bounded context là ranh giới mô hình/ngôn ngữ. Một module là cơ chế tổ chức code. Trong một ứng dụng modular monolith, một bounded context có thể được hiện thực bằng một module lớn gồm nhiều package. Trong một hệ thống phân tán, một bounded context có thể trải qua nhiều deployment component vì lý do vận hành, nhưng quyền sở hữu mô hình vẫn cần rõ.
+A bounded context is a model/language boundary. A module is a code organization mechanism. In a modular monolith, one bounded context may be implemented as one major module containing several packages. In a distributed system, one bounded context may span multiple deployment components for operational reasons while keeping model ownership clear.
 
-Ngược lại, một module kỹ thuật như `shared-kernel` có thể được dùng bởi nhiều context nhưng cần rất nhỏ và chỉ chứa những khái niệm thực sự được chia sẻ. Nếu nó trở thành nơi tập trung mọi Entity, DTO và helper, các context sẽ bị gắn chặt vào một mô hình chung không phù hợp.
+Conversely, a technical module like `shared-kernel` can be used across contexts, yet it must remain very small and hold only genuinely shared concepts. If it becomes the home for every Entity, DTO, and helper, contexts get locked into an ill-fitting common model.
 
-### 5.2. Context Map định hướng phụ thuộc
+### 5.2. Context Maps guide dependency direction
 
-Context Map cho biết quan hệ giữa các bounded context, ví dụ Customer-Supplier, Conformist, Anti-Corruption Layer hoặc Open Host Service. Quan hệ này giúp xác định contract và hướng phụ thuộc hợp lý.
+A Context Map describes relationships between bounded contexts—such as Customer-Supplier, Conformist, Anti-Corruption Layer, or Open Host Service. These relationships help determine appropriate contracts and dependency direction.
 
-Ví dụ, Sales cần biết kết quả giữ hàng từ Inventory. Sales phụ thuộc vào contract do Inventory công bố, nhưng không nên phụ thuộc vào class persistence nội bộ của Inventory. Nếu ngôn ngữ của Inventory khác với mô hình Sales, Sales có thể dùng Anti-Corruption Layer để chuyển đổi.
+For instance, Sales needs stock reservation outcomes from Inventory. Sales depends on the contract published by Inventory, never on Inventory's internal persistence classes. If Inventory's terminology differs from Sales's model, Sales can use an Anti-Corruption Layer to translate.
 
-## 6. Tổ chức module theo năng lực nghiệp vụ
+## 6. Organizing modules by business capability
 
-Một cách tổ chức phổ biến là đặt code theo feature/capability hoặc bounded context thay vì gom tất cả class cùng loại vào package toàn cục.
+A common approach places code by feature/capability or bounded context instead of grouping all classes of the same technical kind into global packages.
 
-Ví dụ cấu trúc theo layer toàn cục:
+Example of global-layer structure:
 
 ```text
 src/main/java/
@@ -149,9 +149,9 @@ src/main/java/
       StockEntity.java
 ```
 
-Với cấu trúc này, một thay đổi trong use case đặt hàng có thể phải đi qua nhiều package chung. Package `services` dễ trở thành nơi chứa logic của nhiều domain khác nhau.
+With this layout, modifying an ordering use case can touch many shared packages. The `services` package easily turns into a grab bag of logic from unrelated domains.
 
-Cấu trúc theo capability:
+Capability-oriented structure:
 
 ```text
 src/main/java/
@@ -173,19 +173,19 @@ src/main/java/
       infrastructure/
 ```
 
-Mỗi vùng có thể nhìn thấy các thành phần cần thiết cho năng lực của nó. Người phát triển làm việc với một use case có thể bắt đầu từ module sở hữu use case và theo dõi các phụ thuộc được công bố.
+Each area exposes the components needed for its capability. Developers working on a use case can start in the owning module and follow its declared dependencies.
 
-### 6.1. Không biến cấu trúc package thành công thức cứng
+### 6.1. Do not turn package layout into a rigid formula
 
-Package theo capability là một lựa chọn, không phải quy tắc bắt buộc cho mọi hệ thống. Với module nhỏ, có thể không cần chia `api`, `application`, `domain`, `infrastructure` thành nhiều package con. Với domain phức tạp, mỗi capability có thể cần thêm package nội bộ.
+Packaging by capability is an option, not a mandatory rule for every system. Small modules may not need separate `api`, `application`, `domain`, and `infrastructure` subpackages. Complex domains may need additional internal packages per capability.
 
-Điều quan trọng là ranh giới phải được bảo vệ. Nếu package `sales` vẫn import tùy ý mọi class trong `inventory.infrastructure`, cấu trúc thư mục chưa tạo ra module độc lập thực sự.
+What matters is enforcing the boundary. If `sales` still freely imports any class inside `inventory.infrastructure`, directory layout alone has not created real module independence.
 
-## 7. Thiết kế API công khai nhỏ và ổn định
+## 7. Designing small, stable public APIs
 
-Mỗi module nên công bố đúng những thao tác và kiểu dữ liệu mà consumer cần. Các class còn lại nên được giữ ở phạm vi nội bộ.
+Each module should expose precisely the operations and data types consumers need. Remaining classes should stay internal.
 
-Ví dụ API Inventory có thể công bố:
+Example public API for Inventory:
 
 ```java
 public interface InventoryService {
@@ -215,13 +215,13 @@ public enum ReservationStatus {
 }
 ```
 
-Consumer biết cách yêu cầu giữ hàng và đọc kết quả. Nó không cần biết Inventory dùng JPA, SQL, cache hay cách tổ chức Aggregate bên trong.
+Consumers know how to request a reservation and inspect the result. They do not need to know whether Inventory uses JPA, SQL, caching, or how its internal Aggregates are structured.
 
-### 7.1. API module là hợp đồng, không phải bản sao toàn bộ domain model
+### 7.1. A module API is a contract, not a mirror of the entire domain model
 
-Không nên công khai mọi Entity, Repository và Value Object nội bộ chỉ để module khác gọi được. Public API cần phản ánh nhu cầu tích hợp, không phơi bày cấu trúc triển khai.
+Do not make every internal Entity, Repository, and Value Object public simply so other modules can call them. Public APIs should reflect integration needs, not expose implementation structures.
 
-Ví dụ không tốt:
+Poor example:
 
 ```java
 public interface InventoryRepository {
@@ -230,19 +230,19 @@ public interface InventoryRepository {
 }
 ```
 
-Consumer giờ phụ thuộc vào Entity JPA và cách lưu trữ của Inventory. Nếu schema hoặc ORM thay đổi, consumer có thể phải sửa dù ngữ nghĩa giữ hàng không đổi.
+Consumers now depend on Inventory's JPA Entity and storage schema. If the schema or ORM changes, consumers may break even when reservation semantics have not changed.
 
-Tốt hơn là công bố command/query contract có ý nghĩa nghiệp vụ, còn Repository chỉ được dùng bên trong module sở hữu Aggregate.
+It is better to expose domain-meaningful command/query contracts while keeping Repositories private to the module that owns the Aggregate.
 
-### 7.2. Phân biệt API nội bộ và API tích hợp từ xa
+### 7.2. Distinguish in-process APIs from remote integration APIs
 
-Một interface Java trong cùng tiến trình có thể là public contract nội bộ. Khi module được tách thành service, contract cần có schema, versioning, serialization, error semantics và quy tắc tương thích. Không nên xem một Java interface tự động là API phân tán hoàn chỉnh.
+A Java interface within the same process can act as an internal public contract. Once a module is extracted into a separate service, the contract requires schemas, versioning, serialization, error semantics, and compatibility rules. Do not mistake a Java interface for a complete distributed API.
 
-## 8. Hướng phụ thuộc phải minh bạch
+## 8. Dependency direction must be explicit
 
-Một module cần biết đến contract mà nó sử dụng. Hướng phụ thuộc nên được lựa chọn có chủ đích để các chi tiết triển khai không kéo ngược vào domain.
+A module needs to know the contracts it uses. Dependency direction should be chosen deliberately so implementation details do not leak back into the domain.
 
-Một cách tổ chức thường gặp:
+A common arrangement:
 
 ```mermaid
 flowchart TD
@@ -253,13 +253,13 @@ flowchart TD
     ADAPTER --> DB[(Database / External System)]
 ```
 
-Application điều phối use case và gọi các port cần thiết. Infrastructure adapter triển khai port. Domain model không phụ thuộc vào framework hoặc database chỉ vì cần truy cập dữ liệu.
+The application layer orchestrates use cases and invokes required ports. Infrastructure adapters implement ports. The domain model does not depend on frameworks or databases simply to access data.
 
 ### 8.1. Dependency Inversion
 
-Dependency Inversion Principle (DIP) khuyến khích chính sách cấp cao không phụ thuộc trực tiếp vào chi tiết cấp thấp. Cả hai nên phụ thuộc vào abstraction có ý nghĩa.
+The Dependency Inversion Principle (DIP) encourages keeping high-level policies independent of low-level details. Both should depend on meaningful abstractions.
 
-Ví dụ:
+For example:
 
 ```java
 public interface OrderRepository {
@@ -268,15 +268,15 @@ public interface OrderRepository {
 }
 ```
 
-Application/domain-facing code sử dụng interface này. Adapter JPA hoặc SQL triển khai interface ở infrastructure. Chi tiết database có thể thay đổi mà không buộc Aggregate biết về ORM.
+Application/domain-facing code uses this interface. A JPA or SQL adapter implements it in infrastructure. Database details can evolve without forcing Aggregates to know about ORM mechanics.
 
-### 8.2. Đừng tạo abstraction chỉ để đảo mũi tên
+### 8.2. Do not create abstractions just to flip arrows
 
-Interface không có ý nghĩa nghiệp vụ, chỉ được tạo để bọc một class duy nhất mà không mang lại ranh giới hay khả năng thay thế thực tế, có thể làm code phức tạp hơn. Abstraction nên biểu đạt một vai trò hoặc contract ổn định, không phải mục tiêu tự thân.
+Interfaces without business meaning, created merely to wrap a single class without establishing a real boundary or substitution need, add unnecessary complexity. Abstractions should express a stable role or contract, not serve as an end in themselves.
 
-## 9. Tránh phụ thuộc vòng
+## 9. Avoiding dependency cycles
 
-Phụ thuộc vòng xuất hiện khi A phụ thuộc B và B lại phụ thuộc A, trực tiếp hoặc qua một chuỗi module.
+A dependency cycle occurs when A depends on B and B depends back on A, either directly or through a chain of modules.
 
 ```mermaid
 flowchart LR
@@ -285,62 +285,62 @@ flowchart LR
     C --> A
 ```
 
-Vòng phụ thuộc làm khó việc khởi tạo, build, kiểm thử và thay đổi độc lập. Nó cũng thường báo hiệu trách nhiệm chưa được phân chia đúng hoặc một contract đang đặt sai nơi.
+Cycles complicate initialization, builds, testing, and independent evolution. They also usually signal poorly divided responsibilities or a contract placed on the wrong side.
 
-### 9.1. Cách phá vòng
+### 9.1. How to break cycles
 
-- Đưa một abstraction có ngữ nghĩa ổn định về phía consumer cần nó.
-- Tạo module contract nhỏ chỉ chứa DTO/port thực sự cần chia sẻ.
-- Dùng event để thông báo sự kiện đã xảy ra thay vì gọi ngược trực tiếp.
-- Dùng application/process manager làm nơi điều phối khi một use case cần phối hợp hai module.
-- Tách phần trách nhiệm chung thực sự thành một module thứ ba có ownership rõ.
+- Place a semantically stable abstraction on the provider or consumer side as appropriate.
+- Create a small contract module containing only genuinely shared DTOs or ports.
+- Use events to announce facts that occurred instead of direct callbacks.
+- Use an application/process manager to coordinate when a single use case spans two modules.
+- Extract genuinely shared responsibilities into a third module with clear ownership.
 
-Không nên tạo `common` hoặc `shared` package rồi chuyển mọi thứ vào đó. Nếu module mới phụ thuộc vào cả A và B, vòng có thể chỉ bị che đi chứ chưa được giải quyết.
+Do not create a `common` or `shared` package and dump everything inside. If that new module depends on both A and B, the cycle may simply be obscured rather than resolved.
 
-### 9.2. Event không phải cách chữa mọi vòng phụ thuộc
+### 9.2. Events are not a cure-all for every cycle
 
-Event phù hợp khi consumer phản ứng với một sự kiện đã xảy ra và có thể xử lý sau. Nếu caller cần một quyết định ngay, event bất đồng bộ có thể không đáp ứng use case. Hãy chọn contract đồng bộ hoặc tách use case theo đúng cam kết nghiệp vụ.
+Events fit when consumers react to something that already happened and can process later. If the caller needs an immediate decision, asynchronous events may not satisfy the use case. Choose synchronous contracts or split the use case to match actual business commitments.
 
-## 10. Phân biệt phụ thuộc compile-time, runtime và dữ liệu
+## 10. Distinguishing compile-time, runtime, and data dependencies
 
-Một sơ đồ module chỉ thể hiện một phần coupling. Cần xem nhiều loại phụ thuộc:
+A module diagram reveals only part of coupling. Inspect all forms of dependency:
 
-| Loại phụ thuộc | Ví dụ | Câu hỏi cần kiểm soát |
+| Dependency type | Example | Control question |
 |---|---|---|
-| Compile-time | `import com.example.inventory.StockEntity` | Consumer có import nội bộ của module khác không? |
-| Runtime | Sales gọi Inventory qua HTTP | Điều gì xảy ra khi provider chậm hoặc ngừng hoạt động? |
-| Data/schema | Sales query trực tiếp bảng Inventory | Ai sở hữu schema và migration? |
-| Deployment | Hai module luôn phải release cùng lúc | Chúng có thực sự cần triển khai độc lập không? |
-| Semantic | Cùng từ “Customer” nhưng nghĩa khác nhau | Hai context có đang dùng nhầm một mô hình chung? |
-| Temporal | Consumer cần event ngay sau producer commit | Độ trễ và thứ tự có được xác định không? |
+| Compile-time | `import com.example.inventory.StockEntity` | Are consumers importing internal classes of another module? |
+| Runtime | Sales calls Inventory via HTTP | What happens when the provider is slow or unavailable? |
+| Data/schema | Sales queries Inventory tables directly | Who owns the schema and migrations? |
+| Deployment | Two modules must always release together | Do they actually need independent deployment? |
+| Semantic | Same word "Customer" with different meanings | Are two contexts accidentally sharing one model? |
+| Temporal | Consumer expects an event right after producer commits | Are latency and ordering clearly defined? |
 
-Một hệ thống có thể có ít compile-time dependency nhưng coupling dữ liệu rất cao nếu nhiều module cùng ghi một schema. Ngược lại, hai service có thể không chia sẻ database nhưng vẫn coupling mạnh nếu contract của chúng thay đổi cùng lúc.
+A system can have minimal compile-time dependencies yet massive data coupling if multiple modules write to the same schema. Conversely, two services may share no database yet remain tightly coupled if their contracts constantly change together.
 
-## 11. Quyền sở hữu dữ liệu là một phần của ranh giới module
+## 11. Data ownership is part of module boundaries
 
-Module có cohesion cao thường sở hữu dữ liệu mà nó chịu trách nhiệm bảo vệ. Các module khác không nên cập nhật trực tiếp dữ liệu đó.
+High-cohesion modules own the data they are responsible for protecting. Other modules should not modify that data directly.
 
-Ví dụ:
+For example:
 
-- Inventory sở hữu `StockItem` và `Reservation`.
-- Sales sở hữu `Order` và `OrderLine`.
-- Payment sở hữu `PaymentAttempt` và `Refund`.
+- Inventory owns `StockItem` and `Reservation`.
+- Sales owns `Order` and `OrderLine`.
+- Payment owns `PaymentAttempt` and `Refund`.
 
-Sales có thể lưu `ReservationId` hoặc tham chiếu kết quả giữ hàng. Nó không tự sửa `reserved_quantity` trong bảng Inventory.
+Sales can store a `ReservationId` or reference a reservation outcome. It does not edit `reserved_quantity` directly in Inventory's tables.
 
-### 11.1. Chia sẻ database không đồng nghĩa chia sẻ ownership
+### 11.1. Sharing a database does not mean sharing ownership
 
-Một modular monolith có thể dùng chung một database vật lý nhưng vẫn cần tách quyền sở hữu bảng và quyền ghi. Module khác có thể đọc qua query API được công bố hoặc read model phù hợp, nhưng không nên phụ thuộc vào schema nội bộ như một contract ngầm.
+A modular monolith can use a single physical database while still separating table ownership and write privileges. Other modules can read via published query APIs or appropriate read models, rather than treating internal schemas as implicit contracts.
 
-### 11.2. Database schema và migration
+### 11.2. Database schemas and migrations
 
-Nếu mỗi module sở hữu một schema hoặc nhóm bảng, cần xác định rõ ai tạo migration, ai có quyền ghi và cách consumer đọc dữ liệu. Việc đổi tên cột nội bộ không nên buộc module khác sửa nếu không có contract công khai phụ thuộc vào cột đó.
+If each module owns a schema or set of tables, clarify who authors migrations, who holds write permissions, and how consumers read data. Renaming an internal column should not break other modules if no public contract depends on that column.
 
-## 12. Anti-Corruption Layer bảo vệ mô hình consumer
+## 12. Anti-Corruption Layers protect the consumer's model
 
-Khi một module tích hợp với hệ thống có ngôn ngữ hoặc mô hình khác, Anti-Corruption Layer (ACL) chuyển đổi dữ liệu bên ngoài sang mô hình nội bộ. ACL giúp consumer tránh để khái niệm, trạng thái hoặc cấu trúc của provider lan vào domain model.
+When a module integrates with a system that uses a different language or model, an Anti-Corruption Layer (ACL) translates external data into the internal model. An ACL prevents external concepts, statuses, or structures from leaking into the domain model.
 
-Ví dụ Payment Provider trả trạng thái:
+For example, a Payment Provider returns status:
 
 ```json
 {
@@ -349,7 +349,7 @@ Ví dụ Payment Provider trả trạng thái:
 }
 ```
 
-Payment Context có thể chuyển thành kiểu miền:
+The Payment Context can map this to a domain type:
 
 ```java
 public enum PaymentStatus {
@@ -361,33 +361,33 @@ public enum PaymentStatus {
 }
 ```
 
-Consumer sử dụng `PaymentStatus.CAPTURED` thay vì phụ thuộc trực tiếp vào chuỗi `CAPTURED_OK` của provider. Khi provider đổi contract, adapter/ACL là nơi chịu phần lớn thay đổi.
+Consumers work with `PaymentStatus.CAPTURED` instead of depending directly on the provider's `"CAPTURED_OK"` string. When the provider alters its contract, the adapter/ACL absorbs most of the impact.
 
-ACL không phải lớp mapping vô nghĩa cho mọi field. Nó cần chuyển đổi ngữ nghĩa, xử lý khác biệt trạng thái, đơn vị, mã lỗi và quy tắc có ý nghĩa.
+An ACL is not a mindless 1-to-1 field mapper. It handles semantic translation, differing states, units, error codes, and meaningful rules.
 
-## 13. Tránh Shared Model quá lớn
+## 13. Avoiding oversized Shared Models
 
-Một thư viện `common-domain` có thể hữu ích nếu chứa khái niệm thật sự chung, ổn định và có cùng ý nghĩa ở các context. Nhưng nếu nó chứa `Customer`, `Order`, `Address`, `Status`, `Repository` và DTO của mọi module, các context sẽ bị buộc dùng chung mô hình.
+A `common-domain` library can be helpful if it holds genuinely shared, stable concepts carrying identical meaning across contexts. However, if it accumulates `Customer`, `Order`, `Address`, `Status`, `Repository`, and DTOs from every module, contexts become forced into a shared model.
 
-Một khái niệm có cùng tên không nhất thiết có cùng ngữ nghĩa. `Customer` trong Sales có thể là người mua; `Customer` trong Billing có thể là chủ thể nhận hóa đơn; `Customer` trong Support có thể là người liên hệ của một tài khoản. Chúng có thể chia sẻ một số identity hoặc dữ liệu tham chiếu nhưng không cần chung một Aggregate.
+A shared name does not guarantee shared semantics. `Customer` in Sales may be the buyer; `Customer` in Billing may be the invoicing entity; `Customer` in Support may be an account contact. They may share an identifier or reference attributes without sharing a single Aggregate.
 
-### 13.1. Khi nào Shared Kernel phù hợp?
+### 13.1. When does a Shared Kernel fit?
 
-Shared Kernel là một phần mô hình được hai context thống nhất chia sẻ có chủ đích. Nó cần:
+A Shared Kernel is a small portion of a model deliberately shared by two contexts. It requires:
 
-- Phạm vi nhỏ.
-- Ownership và quy trình thay đổi rõ.
-- Cùng ngữ nghĩa trong các context sử dụng.
-- Contract và versioning được quản lý.
-- Kiểm thử tương thích cho các consumer.
+- Small scope.
+- Explicit ownership and change process.
+- Identical semantics across participating contexts.
+- Managed contracts and versioning.
+- Compatibility testing for consumers.
 
-Nếu các nhóm không thể phối hợp thay đổi, shared kernel có thể tạo coupling tổ chức và kỹ thuật lớn hơn lợi ích.
+If teams cannot coordinate changes closely, a shared kernel can introduce greater organizational and technical coupling than benefit.
 
-## 14. Thiết kế package Java để bảo vệ ranh giới
+## 14. Designing Java packages to protect boundaries
 
-Trong Java, package và visibility là công cụ đầu tiên để giới hạn chi tiết nội bộ.
+In Java, packages and visibility modifiers are the first line of defense for encapsulating internal details.
 
-Ví dụ:
+For example:
 
 ```text
 com.example.inventory
@@ -406,11 +406,11 @@ com.example.inventory
     StockItemEntity.java
 ```
 
-Consumer chỉ cần phụ thuộc vào `com.example.inventory.api`. Các class domain và infrastructure có thể được giữ package-private hoặc không được export ra module khác theo cách tổ chức phù hợp.
+Consumers only need to depend on `com.example.inventory.api`. Domain and infrastructure classes can stay package-private or unexported across modules according to the chosen structure.
 
-### 14.1. Package-private giúp đóng gói nội bộ
+### 14.1. Package-private enforces internal encapsulation
 
-Java mặc định cho phép class hoặc member không có modifier truy cập trong cùng package. Điều này hữu ích để giữ implementation nội bộ:
+By default in Java, classes or members without access modifiers are accessible only within the same package. This is useful for hiding implementations:
 
 ```java
 public interface InventoryService {
@@ -418,15 +418,15 @@ public interface InventoryService {
 }
 
 final class DefaultInventoryService implements InventoryService {
-    // Implementation chỉ dùng nội bộ package.
+    // Implementation accessible only within the package.
 }
 ```
 
-Không cần khai báo `public` cho mọi class. Public surface càng lớn thì càng nhiều thứ trở thành contract mà module có thể phải duy trì.
+Do not mark every class `public`. The larger the public surface, the more becomes an implicit contract the module may have to maintain.
 
-### 14.2. JPMS exports có chọn lọc
+### 14.2. Selective JPMS exports
 
-Nếu dùng Java Platform Module System, `module-info.java` có thể công bố package API và giữ package implementation không được export:
+If using the Java Platform Module System, `module-info.java` can export API packages while keeping implementation packages unexported:
 
 ```java
 module com.example.inventory {
@@ -434,15 +434,15 @@ module com.example.inventory {
 }
 ```
 
-Đây là ví dụ minh họa. JPMS có quy tắc riêng về `requires`, `exports`, `opens` và reflection. Việc dùng JPMS không tự tạo ra bounded context; nó chỉ giúp thực thi một phần ranh giới module ở compile/runtime.
+This is an illustrative example. JPMS has specific rules regarding `requires`, `exports`, `opens`, and reflection. Using JPMS does not automatically create bounded contexts; it merely enforces module boundaries at compile and runtime.
 
-### 14.3. Không để framework định nghĩa domain boundary
+### 14.3. Do not let frameworks dictate domain boundaries
 
-Package không nên được chia chỉ vì Spring yêu cầu controller, service và repository. Hãy để năng lực nghiệp vụ định hình module, sau đó tổ chức layer nội bộ theo nhu cầu. Framework là chi tiết triển khai, không phải ngôn ngữ chính để xác định ownership.
+Packages should not be organized solely because Spring expects controllers, services, and repositories. Let business capabilities shape modules, then organize internal layers as needed. Frameworks are implementation details, not the primary vocabulary for ownership.
 
-## 15. Ví dụ dependency direction giữa Sales và Inventory
+## 15. Example dependency direction between Sales and Inventory
 
-Sales cần giữ hàng nhưng Inventory sở hữu quy tắc tồn kho. Có thể định nghĩa contract tại ranh giới Inventory:
+Sales needs to reserve stock, while Inventory owns stock rules. You can define a contract at Inventory's boundary:
 
 ```java
 package com.example.inventory.api;
@@ -452,7 +452,7 @@ public interface InventoryOperations {
 }
 ```
 
-Application handler của Sales phụ thuộc vào contract:
+Sales's application handler depends on that contract:
 
 ```java
 package com.example.sales.application;
@@ -483,15 +483,15 @@ public final class SubmitOrderHandler {
 }
 ```
 
-Ví dụ minh họa dependency ở cùng tiến trình. Nếu Inventory là service từ xa, implementation của `InventoryOperations` có thể là HTTP/gRPC adapter. Khi đó cần xử lý timeout, idempotency, lỗi chưa xác định và transaction boundary. Sales không nên giả định lời gọi mạng là một phần của transaction database cục bộ.
+This example shows an in-process dependency. If Inventory runs as a remote service, the implementation of `InventoryOperations` can be an HTTP/gRPC adapter. That introduces timeout handling, idempotency, unknown outcomes, and transaction boundary considerations. Sales must not assume a remote call participates in its local database transaction.
 
-### 15.1. Contract cần ổn định theo ngữ nghĩa
+### 15.1. Contracts should remain semantically stable
 
-Nếu Inventory thay đổi cách lưu tồn từ một bảng sang event-sourced store, contract `reserve` vẫn có thể giữ nguyên. Consumer không cần biết chi tiết đó. Nếu chính sách reservation thay đổi, contract có thể cần version hoặc bổ sung trường; thay đổi phải được quản lý vì ảnh hưởng consumer.
+If Inventory switches stock storage from a relational table to an event-sourced store, the `reserve` contract can remain unchanged. Consumers do not need to know. If reservation policy semantics change, the contract may require versioning or new fields; that change must be managed because it impacts consumers.
 
-## 16. Dependency Injection giúp thay thế implementation
+## 16. Dependency Injection enables swapping implementations
 
-Dependency Injection (DI) cho phép module nhận implementation qua constructor hoặc composition root. Consumer phụ thuộc vào abstraction có ý nghĩa, còn ứng dụng cấu hình implementation cụ thể.
+Dependency Injection (DI) supplies implementations to a module via constructors or a composition root. Consumers depend on meaningful abstractions while the application wires concrete implementations.
 
 ```java
 public final class ReserveStockHandler {
@@ -503,54 +503,54 @@ public final class ReserveStockHandler {
 }
 ```
 
-Trong production, composition root cung cấp `JpaStockRepository`. Trong test, có thể cung cấp in-memory repository hoặc fake phù hợp.
+In production, the composition root provides `JpaStockRepository`. In tests, it can provide an in-memory repository or appropriate fake.
 
-DI không tự động làm coupling thấp. Nếu interface công khai quá nhiều chi tiết hoặc nằm ở sai module, consumer vẫn phụ thuộc vào mô hình không ổn định. Chất lượng abstraction và vị trí ownership quan trọng hơn việc có dùng framework DI hay không.
+DI does not automatically produce low coupling. If interfaces expose too many details or sit in the wrong module, consumers remain coupled to an unstable model. Abstraction quality and ownership placement matter far more than which DI framework is used.
 
-## 17. Tránh module kiểu God Module và Shared Utility
+## 17. Avoiding God Modules and Shared Utilities
 
-Một `CoreModule`, `CommonModule` hoặc `UtilsModule` có thể dần trở thành nơi chứa mọi thứ mà các nhóm không biết đặt ở đâu. Khi nhiều module phụ thuộc vào nó, một thay đổi nhỏ có thể ảnh hưởng toàn hệ thống.
+A `CoreModule`, `CommonModule`, or `UtilsModule` easily turns into a dumping ground for anything teams do not know where to put. Once many modules depend on it, a tiny edit can affect the entire system.
 
-Dấu hiệu cần xem xét:
+Warning signs to review:
 
-- Module có hàng trăm class không cùng một mục đích.
-- Tên package chỉ là `common`, `misc`, `helpers`, `manager`.
-- Nhiều module import các class domain từ module chung.
-- Mọi thay đổi đều phải release module chung trước.
-- Module chung chứa business rule của nhiều bounded context.
+- A module contains hundreds of classes serving no unified purpose.
+- Package names are merely `common`, `misc`, `helpers`, or `manager`.
+- Many modules import domain classes from a shared module.
+- Every change requires releasing the shared module first.
+- The shared module holds business rules belonging to multiple bounded contexts.
 
-Không phải mọi utility đều cần module riêng. Hàm thuần, kỹ thuật và thực sự dùng chung có thể đặt trong thư viện nhỏ. Nhưng quy tắc nghiệp vụ nên ở context sở hữu nó, kể cả khi nhiều context có quy tắc trông giống nhau.
+Not every utility needs its own module. Pure, technical, genuinely cross-cutting helpers can live in a small library. Business rules, however, belong in the context that owns them—even when two contexts happen to have similar-looking rules.
 
-## 18. Đo lường và nhận diện coupling
+## 18. Measuring and spotting coupling
 
-Không cần một con số duy nhất để quyết định chất lượng module. Có thể kết hợp code review, đồ thị phụ thuộc và một số chỉ số:
+No single number determines module quality. Combine code reviews, dependency graphs, and selective metrics:
 
-- **Afferent coupling (Ca):** số module bên ngoài phụ thuộc vào module này.
-- **Efferent coupling (Ce):** số module mà module này phụ thuộc vào.
-- **Instability (I):** thường được tính `Ce / (Ca + Ce)` khi mẫu số khác zero.
-- **Cycle count:** số chu trình trong đồ thị phụ thuộc.
-- **Public API size:** số kiểu/thành phần công khai.
-- **Change coupling:** số module thường phải thay đổi cùng nhau trong các commit hoặc pull request.
+- **Afferent coupling (Ca):** number of external modules depending on this module.
+- **Efferent coupling (Ce):** number of modules this module depends on.
+- **Instability (I):** typically calculated as `Ce / (Ca + Ce)` when the denominator is non-zero.
+- **Cycle count:** number of cycles in the dependency graph.
+- **Public API size:** count of exported types/members.
+- **Change coupling:** number of modules frequently modified together across commits or pull requests.
 
-Các chỉ số này chỉ là tín hiệu, không phải điểm chất lượng tuyệt đối. Một module domain nền tảng có nhiều consumer (Ca cao) có thể ổn định và cần ít phụ thuộc ra ngoài. Một adapter ở rìa hệ thống có thể phụ thuộc nhiều abstraction (Ce cao) nhưng không nhất thiết có thiết kế sai.
+These metrics are signals, not absolute scores. A foundational domain module with many consumers (high Ca) can be highly stable with few outbound dependencies. An edge adapter may depend on several abstractions (high Ce) without indicating flawed design.
 
-### 18.1. Câu hỏi review hữu ích
+### 18.1. Useful review questions
 
-- Khi thay đổi quy tắc này, module nào thực sự cần thay đổi?
-- Consumer có import class nội bộ hoặc truy cập database của provider không?
-- Contract có chứa kiểu framework hoặc persistence không?
-- Có phụ thuộc vòng trực tiếp hoặc gián tiếp không?
-- Có module nào chỉ là nơi chuyển tiếp call mà không sở hữu trách nhiệm?
-- Có thay đổi nào buộc nhiều nhóm release đồng thời không?
-- Tên và API có diễn đạt ngôn ngữ của domain owner không?
+- When this rule changes, which modules genuinely need to change?
+- Do consumers import internal classes or access the provider's database?
+- Do contracts expose framework or persistence types?
+- Are there direct or indirect dependency cycles?
+- Does any module act purely as a pass-through without owning a responsibility?
+- Do changes force multiple teams to release simultaneously?
+- Do names and APIs express the domain owner's language?
 
-## 19. Kiểm thử ranh giới kiến trúc
+## 19. Testing architectural boundaries
 
-Unit test kiểm tra hành vi bên trong module nhưng không tự chứng minh các module tôn trọng ranh giới. Có thể thêm architecture test để phát hiện dependency không hợp lệ.
+Unit tests verify behavior inside a module, but do not automatically prove modules respect boundaries. You can add architecture tests to catch invalid dependencies.
 
-### 19.1. Kiểm tra package dependency
+### 19.1. Checking package dependencies
 
-Với ArchUnit, có thể viết quy tắc minh họa:
+With ArchUnit, an illustrative rule looks like:
 
 ```java
 @AnalyzeClasses(packages = "com.example")
@@ -565,79 +565,79 @@ class ModuleBoundaryTest {
 }
 ```
 
-Quy tắc này ngăn Sales phụ thuộc trực tiếp vào package infrastructure của Inventory. Có thể bổ sung rule cho dependency vòng, access vào package nội bộ hoặc hướng phụ thuộc layer.
+This rule prevents Sales from depending directly on Inventory's infrastructure package. Additional rules can catch dependency cycles, access to internal packages, or forbidden layer dependencies.
 
-### 19.2. Contract test
+### 19.2. Contract tests
 
-Nếu module giao tiếp qua API hoặc message schema, contract test xác minh provider vẫn đáp ứng contract mà consumer dựa vào. Nó giúp phát hiện thay đổi breaking trước khi tích hợp hoặc triển khai.
+When modules communicate over APIs or message schemas, contract tests verify that the provider still satisfies the contracts consumers rely on. They catch breaking changes before integration or deployment.
 
-### 19.3. Integration test tại ranh giới
+### 19.3. Integration tests at boundaries
 
-Kiểm thử adapter và module API để xác minh mapping, transaction, serialization, lỗi và timeout. Không nên chỉ mock mọi dependency trong tất cả test; một số lỗi chỉ xuất hiện khi contract và infrastructure thực sự tương tác.
+Test adapters and module APIs to verify mapping, transactions, serialization, errors, and timeouts. Do not mock every dependency in all tests; certain defects appear only when contracts and infrastructure actually interact.
 
-## 20. Tiến hóa ranh giới khi hiểu biết nghiệp vụ thay đổi
+## 20. Evolving boundaries as business understanding changes
 
-Ranh giới module không phải quyết định bất biến. Khi nghiệp vụ phát triển, nhóm có thể phát hiện hai module nên gộp, một module cần tách hoặc ownership đã chuyển sang context khác.
+Module boundaries are not immutable decisions. As the business evolves, the team may discover two modules should merge, one module should split, or ownership has shifted to another context.
 
-Các dấu hiệu nên xem xét tái cấu trúc:
+Signs it is time to re-evaluate structure:
 
-- Hai module luôn thay đổi cùng nhau vì cùng một quy tắc nghiệp vụ.
-- Một module phải gọi module khác quá nhiều lần để hoàn thành một hành vi nhỏ.
-- Consumer cần nhiều dữ liệu nội bộ vì contract không phản ánh đúng use case.
-- Một module sở hữu nhiều lý do thay đổi không liên quan.
-- Phụ thuộc vòng xuất hiện sau nhiều lần bổ sung tính năng.
-- Một bounded context mới hình thành với ngôn ngữ và quy tắc riêng.
+- Two modules always change together for the same business rule.
+- One module makes chatty back-and-forth calls to another to finish a small behavior.
+- Consumers demand internal data because contracts no longer match use cases.
+- One module accumulates multiple unrelated reasons to change.
+- Dependency cycles emerge after repeated feature additions.
+- A new bounded context emerges with its own language and rules.
 
-### 20.1. Tách module an toàn
+### 20.1. Splitting a module safely
 
-Một quy trình có thể gồm:
+A safe process can include:
 
-1. Xác định năng lực và dữ liệu sẽ chuyển ownership.
-2. Chọn API/event contract giữa module cũ và mới.
-3. Tạo module mới và chuyển một phần code theo từng bước.
-4. Chuyển các call site sang contract mới.
-5. Thêm architecture test để giữ ranh giới.
-6. Chuyển quyền ghi dữ liệu và migration theo kế hoạch.
-7. Xóa đường truy cập nội bộ cũ sau khi mọi consumer đã chuyển.
+1. Identify the capability and data shifting ownership.
+2. Define the API/event contract between the old and new modules.
+3. Create the new module and migrate code incrementally.
+4. Switch call sites over to the new contract.
+5. Add architecture tests to enforce the boundary.
+6. Migrate data write ownership and schemas according to plan.
+7. Remove old internal access paths once all consumers have migrated.
 
-Không nên chỉ di chuyển file rồi giữ nguyên các import xuyên module. Khi đó cấu trúc thư mục thay đổi nhưng coupling không đổi.
+Do not simply move files while leaving cross-module imports intact. That changes directory structure without reducing coupling.
 
-### 20.2. Gộp module khi ranh giới không tạo giá trị
+### 20.2. Merging modules when a boundary adds no value
 
-Nếu hai module nhỏ luôn được phát triển, triển khai và kiểm thử cùng nhau, có thể chúng chưa cần ranh giới độc lập. Gộp có thể giảm ceremony và số contract phải duy trì. Tuy nhiên, cần giữ các package hoặc API nội bộ có ý nghĩa nếu chúng vẫn giúp tổ chức trách nhiệm.
+If two small modules are always developed, deployed, and tested together, they may not yet justify separate boundaries. Merging can reduce ceremony and contract maintenance overhead. Still, preserve meaningful internal packages or APIs if they help organize responsibilities.
 
-## 21. Modular Monolith và Microservices
+## 21. Modular Monoliths and Microservices
 
-High cohesion và explicit dependency hữu ích ở cả modular monolith lẫn microservices.
+High cohesion and explicit dependencies help both modular monoliths and microservices.
 
-**Modular monolith** giữ các module trong một tiến trình hoặc một đơn vị triển khai. Nó cho phép giao tiếp nội bộ nhanh, transaction cục bộ thuận tiện và ít chi phí vận hành hơn. Nhưng nếu các module truy cập tùy tiện vào nội bộ của nhau, monolith sẽ trở thành một khối khó tách.
+A **modular monolith** keeps modules inside a single process or deployment unit. It enables fast in-process communication, convenient local transactions, and lower operational overhead. However, if modules reach arbitrarily into one another's internals, the monolith degrades into a tangled mass that is hard to split.
 
-**Microservices** triển khai các phần độc lập qua network. Chúng làm rõ ranh giới runtime và ownership nhưng tăng chi phí về timeout, retry, eventual consistency, observability, deployment và vận hành.
+**Microservices** deploy parts independently over a network. They sharpen runtime and ownership boundaries, at the cost of timeouts, retries, eventual consistency, observability, deployment, and operational complexity.
 
-Một modular monolith có ranh giới tốt thường là nền tảng hữu ích để cân nhắc tách service khi có nhu cầu thực tế. Không cần tách thành microservices chỉ để chứng minh module đã độc lập.
+A well-bounded modular monolith often provides a solid foundation when evaluating whether to extract a service for concrete reasons. You do not need to split into microservices merely to prove modules are independent.
 
-## 22. Checklist thiết kế mô-đun
+## 22. Module design checklist
 
-- [ ] Mỗi module có mục đích nghiệp vụ hoặc kỹ thuật rõ ràng.
-- [ ] Các thành phần bên trong có cohesion cao và cùng phục vụ một nhóm trách nhiệm.
-- [ ] Ownership của Aggregate, dữ liệu và quy tắc được xác định.
-- [ ] Public API nhỏ, ổn định và thể hiện ngôn ngữ của module.
-- [ ] Consumer không phụ thuộc vào class persistence hoặc implementation nội bộ.
-- [ ] Hướng phụ thuộc được xác định và không có cycle.
-- [ ] Abstraction được đặt tại ranh giới có ý nghĩa, không tạo chỉ để đủ pattern.
-- [ ] Contract đồng bộ/bất đồng bộ có timeout, lỗi, version và idempotency khi cần.
-- [ ] Shared Kernel/common module nhỏ và có quy trình thay đổi rõ.
-- [ ] ACL được dùng khi mô hình bên ngoài khác ngôn ngữ nội bộ.
-- [ ] Package visibility hoặc JPMS được dùng để thực thi encapsulation khi phù hợp.
-- [ ] Database schema có owner và consumer không ghi trực tiếp vào dữ liệu của module khác.
-- [ ] Architecture test ngăn dependency không hợp lệ.
-- [ ] Contract/integration test bảo vệ giao diện module.
-- [ ] Có tiêu chí xem xét tách hoặc gộp module khi nghiệp vụ thay đổi.
+- [ ] Every module has a clear business or technical purpose.
+- [ ] Internal components exhibit high cohesion and serve one group of responsibilities.
+- [ ] Ownership of Aggregates, data, and rules is explicitly defined.
+- [ ] Public APIs are small, stable, and speak the module's language.
+- [ ] Consumers do not depend on persistence classes or internal implementations.
+- [ ] Dependency directions are defined and cycle-free.
+- [ ] Abstractions sit at meaningful boundaries rather than existing solely to satisfy patterns.
+- [ ] Synchronous/asynchronous contracts cover timeouts, errors, versioning, and idempotency as needed.
+- [ ] Shared Kernel / common modules are small with clear change governance.
+- [ ] ACLs are used when external models differ from internal language.
+- [ ] Package visibility or JPMS enforces encapsulation where appropriate.
+- [ ] Database schemas have clear owners and consumers do not write directly to other modules' data.
+- [ ] Architecture tests prevent invalid dependencies.
+- [ ] Contract/integration tests protect module interfaces.
+- [ ] Criteria exist for splitting or merging modules as the domain evolves.
 
-## 23. Kết nối với các khái niệm DDD khác
+## 23. Connecting to other DDD concepts
 
-Bounded Context giúp xác định ranh giới của mô hình và ngôn ngữ; Context Map mô tả quan hệ và cách các context hợp tác. Module hiện thực một phần các ranh giới đó trong code. Aggregate và Repository bảo vệ quyền sở hữu dữ liệu bên trong context; Domain Event và Published Language giúp công bố những thay đổi có ý nghĩa; Anti-Corruption Layer bảo vệ mô hình nội bộ khỏi contract bên ngoài.
+Bounded Contexts define model and language boundaries; Context Maps describe relationships and how contexts collaborate. Modules implement part of those boundaries in code. Aggregates and Repositories protect data ownership inside a context; Domain Events and Published Languages announce meaningful changes; Anti-Corruption Layers shield internal models from external contracts.
 
-High cohesion giúp các thành phần có cùng trách nhiệm ở gần nhau và thay đổi có kiểm soát. Explicit dependency giúp consumer chỉ biết hợp đồng cần thiết, còn provider giữ quyền tự do thay đổi implementation. Khi kết hợp với kiểm thử kiến trúc và quy trình tiến hóa ranh giới, các mô-đun trở thành đơn vị có thể hiểu, kiểm thử và thay đổi độc lập hơn.
+High cohesion keeps components sharing a responsibility close together so changes stay controlled. Explicit dependencies ensure consumers know only necessary contracts while providers retain freedom to change implementations. Combined with architectural tests and boundary-evolution practices, modules become units that can be understood, tested, and modified far more independently.
 
-Thiết kế mô-đun tốt không được đo bằng số package hoặc số interface. Nó được thể hiện qua việc mỗi mô-đun có trách nhiệm dễ giải thích, sở hữu quy tắc rõ ràng và chỉ phụ thuộc vào những hợp đồng cần thiết. Đó là nền tảng để hệ thống DDD tiếp tục phát triển mà không biến mỗi thay đổi thành một cuộc sửa chữa trên toàn bộ codebase.
+Good modular design is not measured by package count or interface count. It shows in each module having an explainable responsibility, clear rule ownership, and dependencies restricted to essential contracts. That is the foundation for letting a DDD system keep growing without turning every change into a codebase-wide rewrite.

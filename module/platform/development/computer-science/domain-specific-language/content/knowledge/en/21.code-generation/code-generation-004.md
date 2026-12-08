@@ -1,10 +1,10 @@
-# Quản lý import
+# Import Management
 
-Trong giai đoạn **sinh mã** (*code generation*) của một DSL (*Domain-Specific Language* – ngôn ngữ chuyên biệt theo miền), compiler thường chuyển các symbol đã được phân giải trong chương trình DSL thành tên kiểu, hàm, module hoặc API của ngôn ngữ đích. Nếu mã đích nằm trong nhiều package hoặc module, compiler còn phải tạo và quản lý các khai báo `import` tương ứng.
+In the **code generation** phase of a DSL (*Domain-Specific Language*), the compiler typically translates resolved symbols from the DSL program into type, function, module, or API names of the target language. When target code spans multiple packages or modules, the compiler must also generate and manage the corresponding `import` declarations.
 
-**Quản lý import** là quá trình xác định những symbol mà mã được sinh ra cần sử dụng, quyết định cách tham chiếu chúng trong ngôn ngữ đích, phát hiện xung đột tên, tạo danh sách import hợp lệ và ghi chúng vào vị trí thích hợp trong tệp đầu ra.
+**Import management** is the process of identifying which symbols the generated code needs to use, deciding how to reference them in the target language, detecting name collisions, producing valid import lists, and writing them at the appropriate position in the output file.
 
-Ví dụ, DSL có thể khai báo:
+For example, a DSL might declare:
 
 ```text
 service Catalog {
@@ -13,7 +13,7 @@ service Catalog {
 }
 ```
 
-Nếu backend sinh Java, mã đầu ra có thể cần:
+If the backend generates Java, the output code may need:
 
 ```java
 import java.time.Instant;
@@ -25,34 +25,34 @@ public class Catalog {
 }
 ```
 
-Danh sách import không nên được tạo bằng cách quét chuỗi đầu ra sau khi sinh mã. Cách đáng tin cậy hơn là để quá trình sinh mã ghi nhận các symbol đích mà nó thực sự tham chiếu, sau đó một import manager quyết định cách viết và xuất các import.
+Import lists should not be created by scanning the output string after code generation. A more reliable approach is having the code generation process record the target symbols it actually references, and then an import manager decides how to write and emit the imports.
 
-Quản lý import ảnh hưởng trực tiếp đến tính đúng đắn và khả năng biên dịch của mã sinh ra. Một import thiếu có thể khiến mã không biên dịch; một import sai có thể trỏ đến kiểu khác cùng tên; một import thừa có thể làm mã khó đọc hoặc vi phạm quy tắc lint; thứ tự không ổn định có thể tạo thay đổi không cần thiết giữa các lần sinh mã.
+Import management directly affects the correctness and compilability of generated code. A missing import can cause code to fail compilation; a wrong import can point to a different type with the same name; an unused import can clutter code or violate lint rules; unstable ordering can cause unnecessary diffs across code generation runs.
 
-## 1. Import trong mã nguồn đích
+## 1. Imports in Target Source Code
 
-Import là khai báo cho phép mã nguồn tham chiếu đến thành phần được định nghĩa ở package, module hoặc namespace khác bằng một tên ngắn hơn hoặc theo quy tắc tra cứu của ngôn ngữ đích.
+An import is a declaration allowing source code to reference an element defined in another package, module, or namespace by a shorter name or according to the lookup rules of the target language.
 
-Ví dụ Java:
+Java example:
 
 ```java
 import java.time.Instant;
 import java.util.List;
 ```
 
-Sau đó mã có thể viết `Instant` và `List` thay vì dùng tên đầy đủ `java.time.Instant` và `java.util.List` ở mọi vị trí.
+Afterward, the code can write `Instant` and `List` instead of using the fully qualified names `java.time.Instant` and `java.util.List` everywhere.
 
-Một ngôn ngữ khác có cú pháp khác. Kotlin dùng `import`, TypeScript dùng `import ... from`, Python dùng `import` hoặc `from ... import`, còn một số ngôn ngữ dùng module declaration hoặc namespace directive. Vì vậy, import manager cần biết quy tắc của **target language** thay vì giả định mọi backend dùng cùng một mô hình.
+Other languages have different syntax. Kotlin uses `import`, TypeScript uses `import ... from`, Python uses `import` or `from ... import`, and some languages use module declarations or namespace directives. Thus, the import manager must understand the rules of the **target language** instead of assuming every backend shares the same model.
 
-### 1.1. Import và tên đầy đủ
+### 1.1. Imports and Fully Qualified Names
 
-Tên đầy đủ (*fully qualified name*) xác định symbol qua toàn bộ đường dẫn namespace hoặc module. Ví dụ:
+A *fully qualified name* identifies a symbol via its entire namespace or module path. For example:
 
 ```text
 java.time.Instant
 ```
 
-Import cho phép dùng tên ngắn:
+Imports allow using the simple name:
 
 ```java
 import java.time.Instant;
@@ -60,19 +60,19 @@ import java.time.Instant;
 Instant createdAt;
 ```
 
-Nếu không import, một số ngôn ngữ vẫn cho phép dùng tên đầy đủ trực tiếp:
+Without an import, some languages still allow using the fully qualified name directly:
 
 ```java
 java.time.Instant createdAt;
 ```
 
-Do đó, import là một cách tổ chức tham chiếu tên, không nhất thiết là thao tác tải thư viện hoặc liên kết thư viện tại thời điểm chạy. Việc phân giải dependency và liên kết module có thể là các cơ chế riêng.
+Therefore, an import is a way to organize name references, not necessarily an operation to load or link a library at runtime. Dependency resolution and module linking can be separate mechanisms.
 
-### 1.2. Import không đồng nghĩa với dependency declaration
+### 1.2. Imports Are Not Equivalent to Dependency Declarations
 
-Một dự án có thể cần khai báo dependency trong file cấu hình build, đồng thời cần import symbol trong từng tệp mã nguồn.
+A project may need to declare a dependency in a build configuration file while also importing symbols in each source file.
 
-Ví dụ:
+Example:
 
 ```text
 build configuration:
@@ -83,40 +83,40 @@ build configuration:
 import com.example.json.JsonObject;
 ```
 
-Dependency declaration cho build system biết thư viện nào cần có trong classpath hoặc module path. Import cho compiler của ngôn ngữ đích biết tên `JsonObject` được tham chiếu từ đâu. Có import nhưng thiếu dependency vẫn có thể không biên dịch; có dependency nhưng không import cũng có thể không phân giải được tên ngắn.
+The dependency declaration tells the build system which library must exist on the classpath or module path. The import tells the target language compiler where `JsonObject` is referenced from. Having an import without a dependency can still fail compilation; having a dependency without an import can also fail to resolve simple names.
 
-## 2. Vì sao code generator cần import manager?
+## 2. Why Does a Code Generator Need an Import Manager?
 
-Khi compiler sinh mã từ DSL, các node AST hoặc IR có thể tham chiếu đến nhiều kiểu và API khác nhau. Nếu mỗi visitor tự viết tên đầy đủ hoặc tự thêm import, logic sẽ bị phân tán và dễ không nhất quán.
+When a compiler generates code from a DSL, AST or IR nodes can reference many different types and APIs. If every visitor writes fully qualified names itself or adds imports manually, logic becomes scattered and easily inconsistent.
 
-Import manager tập trung các trách nhiệm:
+An import manager centralizes these responsibilities:
 
-- Nhận yêu cầu tham chiếu symbol từ các phần của code generator.
-- Xác định tên đích và đường dẫn import tương ứng.
-- Phát hiện nhiều symbol có cùng tên đơn giản.
-- Chọn import tên đơn giản, alias hoặc tên đầy đủ theo khả năng target language.
-- Loại bỏ import trùng và import không dùng.
-- Nhóm và sắp xếp import theo quy ước.
-- Sinh phần header/import section đúng cú pháp.
-- Giữ kết quả ổn định giữa các lần chạy.
+- Receiving symbol reference requests from parts of the code generator.
+- Determining target names and corresponding import paths.
+- Detecting multiple symbols sharing the same simple name.
+- Choosing simple names, aliases, or fully qualified names according to target language capabilities.
+- Removing duplicate and unused imports.
+- Grouping and sorting imports by convention.
+- Generating syntactically valid header/import sections.
+- Keeping output deterministic across runs.
 
-Nhờ đó, code generator chỉ cần yêu cầu “tôi cần kiểu `Instant` của package `java.time`”, thay vì tự quyết định cách viết khai báo import trong từng backend.
+As a result, the code generator only needs to request “I need the `Instant` type from package `java.time`”, instead of deciding how to write import declarations in every backend.
 
-## 3. Phân biệt symbol DSL và symbol của ngôn ngữ đích
+## 3. Distinguishing DSL Symbols and Target Language Symbols
 
-Một symbol trong DSL không nhất thiết ánh xạ một-một sang symbol trong target language.
+A symbol in a DSL does not necessarily map one-to-one to a symbol in the target language.
 
-Ví dụ DSL:
+DSL example:
 
 ```text
 field createdAt: Timestamp
 ```
 
-Backend Java có thể ánh xạ `Timestamp` thành `java.time.Instant`, trong khi backend TypeScript có thể ánh xạ thành `Date`.
+The Java backend may map `Timestamp` to `java.time.Instant`, while the TypeScript backend may map it to `Date`.
 
-Vì vậy, import manager nên làm việc với **target symbol** sau khi mapping, hoặc nhận một đối tượng mô tả target symbol đã được backend xác định.
+Therefore, the import manager should work with **target symbols** after mapping, or receive an object describing the target symbol already determined by the backend.
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ```text
 TargetSymbol {
@@ -128,28 +128,28 @@ TargetSymbol {
 }
 ```
 
-Đây chỉ là ví dụ cấu trúc. Backend có thể cần thêm thông tin như module, nested type, generic arguments, static member, type-only status hoặc cách escape tên.
+This is only a structural example. A backend may need additional information such as module, nested type, generic arguments, static member, type-only status, or name escaping rules.
 
-### 3.1. Không suy ra import chỉ từ tên cuối
+### 3.1. Do Not Infer Imports Solely from the Short Name
 
-Hai target symbol có thể cùng tên ngắn:
+Two target symbols can share the same short name:
 
 ```text
 java.util.Date
 java.sql.Date
 ```
 
-Nếu chỉ lưu `Date`, import manager không thể biết symbol nào được sử dụng. Cần giữ danh tính đầy đủ hoặc một `SymbolId` liên kết đến metadata của target symbol.
+If only `Date` is stored, the import manager cannot know which symbol is used. Full identity or a `SymbolId` linked to the target symbol's metadata must be preserved.
 
-### 3.2. Giữ mapping ở backend
+### 3.2. Keep Mappings in the Backend
 
-DSL frontend có thể biểu diễn `Timestamp` như một kiểu miền. Backend Java ánh xạ sang `Instant`, backend TypeScript ánh xạ sang `Date`, còn backend Python có thể dùng `datetime.datetime`.
+The DSL frontend can represent `Timestamp` as a domain type. The Java backend maps it to `Instant`, the TypeScript backend maps it to `Date`, and the Python backend may use `datetime.datetime`.
 
-Import manager của từng backend nhận target symbol đã được chọn, vì quy tắc import và cú pháp module của các ngôn ngữ này khác nhau.
+Each backend's import manager receives the chosen target symbol, because import rules and module syntaxes differ across these languages.
 
-## 4. Quy trình quản lý import
+## 4. Import Management Workflow
 
-Một quy trình phổ biến gồm các bước:
+A common workflow consists of these steps:
 
 ```text
 DSL AST / IR
@@ -176,35 +176,35 @@ Render import declarations
 Generated source file
 ```
 
-### 4.1. Thu thập yêu cầu import
+### 4.1. Collecting Import Requests
 
-Khi sinh một kiểu, annotation, superclass, hàm hoặc biểu thức, generator yêu cầu import manager tham chiếu target symbol tương ứng.
+When generating a type, annotation, superclass, function, or expression, the generator asks the import manager to reference the corresponding target symbol.
 
-Ví dụ:
+Example:
 
 ```text
 writer.writeType(imports.reference(java.time.Instant))
 ```
 
-Phương thức `reference` có thể trả về tên sẽ được dùng trong mã, đồng thời ghi nhận symbol để xuất import sau này.
+The `reference` method can return the name to be used in code while recording the symbol to emit imports later.
 
-### 4.2. Phân tích xung đột
+### 4.2. Conflict Analysis
 
-Sau khi thu thập symbol, manager kiểm tra xem có hai symbol khác nhau cùng tên đơn giản hay không. Nếu có, nó cần chọn alias hoặc dùng tên đầy đủ.
+After collecting symbols, the manager checks whether two distinct symbols share the same simple name. If so, it must select an alias or use the fully qualified name.
 
-### 4.3. Chuẩn hóa và sắp xếp
+### 4.3. Normalization and Sorting
 
-Các import tương đương được hợp nhất, sau đó sắp xếp theo quy tắc của dự án hoặc formatter. Việc này giúp đầu ra ổn định và dễ đọc.
+Equivalent imports are merged, then sorted according to project or formatter rules. This keeps output stable and readable.
 
-### 4.4. Render
+### 4.4. Rendering
 
-Cuối cùng, backend tạo các dòng import theo grammar của target language và chèn vào vị trí hợp lệ trong tệp.
+Finally, the backend generates import lines according to target language grammar and inserts them at the valid position in the file.
 
-## 5. Mô hình dữ liệu cho import manager
+## 5. Data Model for an Import Manager
 
-Import manager thường cần một cấu trúc lưu target symbol được yêu cầu và cách tham chiếu đã chọn.
+An import manager typically needs a structure to store requested target symbols and chosen reference forms.
 
-Ví dụ mô hình khái niệm:
+Conceptual model example:
 
 ```text
 ImportRequest {
@@ -223,38 +223,38 @@ ImportDecision {
 }
 ```
 
-`ImportRequest` ghi nhận nhu cầu sử dụng symbol. `ImportDecision` là kết quả sau khi manager đã kiểm tra xung đột và quy tắc target language.
+`ImportRequest` records the need to use a symbol. `ImportDecision` is the outcome after the manager checks collisions and target language rules.
 
-### 5.1. Symbol identity
+### 5.1. Symbol Identity
 
-Không nên dùng riêng chuỗi tên ngắn làm khóa. Khóa có thể gồm target ID, module/package và qualified name, hoặc một symbol identity do backend cấp.
+Do not use the short name string alone as a key. Keys can comprise target ID, module/package and qualified name, or a backend-assigned symbol identity.
 
-### 5.2. Loại symbol
+### 5.2. Symbol Kind
 
-Import manager có thể cần phân biệt:
+The import manager may need to distinguish:
 
-- Type hoặc class.
-- Function hoặc method.
-- Constant hoặc value.
-- Namespace hoặc module.
+- Type or class.
+- Function or method.
+- Constant or value.
+- Namespace or module.
 - Annotation/decorator.
 - Static member.
 - Type-only symbol.
 - Extension function.
 
-Một số ngôn ngữ import các loại symbol bằng cùng cú pháp, một số ngôn ngữ phân biệt rõ. Metadata loại symbol giúp backend render đúng.
+Some languages import different symbol kinds with the same syntax; others distinguish them explicitly. Symbol kind metadata helps the backend render accurately.
 
-### 5.3. Vị trí sử dụng
+### 5.3. Usage Sites
 
-Vị trí sử dụng có ích cho diagnostic khi xảy ra xung đột. Nếu `Date` được dùng ở ba chỗ và hai package cùng định nghĩa `Date`, manager có thể báo vị trí các lần sử dụng liên quan hoặc chọn cách viết an toàn.
+Usage sites are helpful for diagnostics when collisions occur. If `Date` is used in three places and two packages define `Date`, the manager can report the locations of the relevant usages or select a safe representation.
 
-## 6. Tên đơn giản, tên đầy đủ và alias
+## 6. Simple Names, Fully Qualified Names, and Aliases
 
-Import manager thường phải chọn cách tham chiếu target symbol trong mã sinh ra.
+The import manager often has to choose how to reference a target symbol in generated code.
 
-### 6.1. Dùng tên đơn giản
+### 6.1. Using Simple Names
 
-Nếu không có xung đột và target language hỗ trợ import thông thường, manager có thể sinh:
+If there is no conflict and the target language supports normal imports, the manager can emit:
 
 ```java
 import java.time.Instant;
@@ -262,22 +262,22 @@ import java.time.Instant;
 Instant createdAt;
 ```
 
-Đây thường là lựa chọn ngắn gọn và dễ đọc.
+This is usually the concise and readable choice.
 
-### 6.2. Dùng tên đầy đủ
+### 6.2. Using Fully Qualified Names
 
-Nếu có xung đột, manager có thể không import một hoặc cả hai symbol và dùng qualified name tại nơi tham chiếu:
+If there is a conflict, the manager can omit importing one or both symbols and use qualified names at reference sites:
 
 ```java
 java.util.Date utilDate;
 java.sql.Date sqlDate;
 ```
 
-Cách này tránh xung đột tên đơn giản. Trong Java, nếu dùng tên đầy đủ ở vị trí type reference thì không cần import tương ứng.
+This avoids simple-name collisions. In Java, using a fully qualified name at a type reference site eliminates the need for a corresponding import.
 
-### 6.3. Dùng alias
+### 6.3. Using Aliases
 
-Một số ngôn ngữ cho phép alias import. Ví dụ Kotlin:
+Some languages allow import aliases. Kotlin example:
 
 ```kotlin
 import java.util.Date as UtilDate
@@ -287,54 +287,54 @@ val created: UtilDate? = null
 val persisted: SqlDate? = null
 ```
 
-TypeScript cũng hỗ trợ alias:
+TypeScript also supports aliases:
 
 ```typescript
 import { Date as CustomDate } from "./custom-date";
 ```
 
-Không phải target language nào cũng hỗ trợ alias theo cùng cách. Backend phải biết cú pháp và quy tắc phạm vi alias của ngôn ngữ đích.
+Not every target language supports aliases in the same way. The backend must know the alias syntax and scoping rules of the target language.
 
-### 6.4. Quy tắc chọn cách tham chiếu
+### 6.4. Rules for Choosing Reference Forms
 
-Một chiến lược phổ biến:
+A common strategy:
 
-1. Dùng tên đơn giản nếu nó không xung đột và có thể import.
-2. Nếu có xung đột, dùng alias nếu target language hỗ trợ và alias ổn định.
-3. Nếu không có alias hoặc alias không phù hợp, dùng tên đầy đủ.
-4. Nếu symbol không thể tham chiếu hợp lệ, phát diagnostic thay vì tạo import sai.
+1. Use the simple name if it does not collide and can be imported.
+2. If there is a collision, use an alias if the target language supports it and the alias is stable.
+3. If aliases are unavailable or unsuitable, use the fully qualified name.
+4. If the symbol cannot be referenced validly, emit a diagnostic instead of generating an invalid import.
 
-Chính sách cụ thể có thể ưu tiên tên đầy đủ để tránh alias khó đọc, hoặc ưu tiên alias để mã gọn. Điều quan trọng là quyết định phải nhất quán.
+Specific policies may prefer qualified names to avoid hard-to-read aliases, or prefer aliases to keep code concise. What matters is that decisions are consistent.
 
-## 7. Phát hiện và giải quyết xung đột tên
+## 7. Detecting and Resolving Name Collisions
 
-Xung đột xảy ra khi hai target symbol khác nhau có cùng tên đơn giản trong cùng phạm vi import.
+Collisions happen when two different target symbols share the same simple name within the same import scope.
 
-Ví dụ:
+Example:
 
 ```text
 java.util.Date
 java.sql.Date
 ```
 
-Nếu mã sinh ra cần cả hai, import manager không thể tạo đồng thời:
+If generated code needs both, the import manager cannot simultaneously generate:
 
 ```java
 import java.util.Date;
 import java.sql.Date;
 ```
 
-và sau đó dùng `Date` cho cả hai, vì tên trở nên mơ hồ.
+and then use `Date` for both, because the name becomes ambiguous.
 
-### 7.1. Bảng theo dõi tên đơn giản
+### 7.1. Simple-Name Tracking Table
 
-Manager có thể duy trì ánh xạ:
+The manager can maintain a mapping:
 
 ```text
 simpleName -> set of target symbols
 ```
 
-Ví dụ:
+Example:
 
 ```text
 Date -> { java.util.Date, java.sql.Date }
@@ -342,11 +342,11 @@ Instant -> { java.time.Instant }
 List -> { java.util.List }
 ```
 
-Nếu một tên chỉ có một symbol, có thể dùng tên ngắn. Nếu có nhiều symbol, manager phải áp dụng chính sách conflict.
+If a name has only one symbol, the short name can be used. If there are multiple symbols, the manager must apply its conflict policy.
 
-### 7.2. Xung đột với tên khai báo trong tệp hiện tại
+### 7.2. Collisions with Declarations in the Current File
 
-Không chỉ các import mới xung đột với nhau. Một kiểu được sinh trong cùng tệp cũng có thể trùng tên với target symbol:
+Imports do not only collide with each other. A type generated in the same file can also share a name with a target symbol:
 
 ```java
 package generated;
@@ -354,25 +354,25 @@ package generated;
 class Date { }
 ```
 
-Nếu tệp cần `java.util.Date`, import manager không thể giả định tên `Date` sẽ luôn trỏ đến kiểu thư viện. Nó cần áp dụng quy tắc name resolution của Java và có thể dùng `java.util.Date` đầy đủ.
+If the file needs `java.util.Date`, the import manager cannot assume `Date` will always refer to the library type. It must apply Java's name resolution rules and potentially use the fully qualified `java.util.Date`.
 
-### 7.3. Xung đột với tên trong cùng package
+### 7.3. Collisions with Names in the Same Package
 
-Một số ngôn ngữ tự động nhìn thấy các kiểu cùng package hoặc module mà không cần import. Import manager phải tính đến các symbol đó, vì import một symbol cùng tên từ package khác có thể bị cấm hoặc gây mơ hồ.
+Some languages automatically make types in the same package or module visible without an import. The import manager must account for those symbols, because importing a symbol with the same name from another package may be forbidden or cause ambiguity.
 
-### 7.4. Xung đột alias
+### 7.4. Alias Collisions
 
-Nếu hai import cùng dùng alias `Json`, manager cần tạo alias khác nhau hoặc chuyển một tham chiếu sang qualified name. Alias được sinh nên ổn định và dễ hiểu, ví dụ `JsonCore` và `JsonSchema`, thay vì thêm số ngẫu nhiên.
+If two imports end up generating the same alias `Json`, the manager needs to generate distinct aliases or fall back to qualified names for one reference. Generated aliases should be stable and meaningful, e.g., `JsonCore` and `JsonSchema`, rather than appending random numbers.
 
-### 7.5. Không giải quyết xung đột bằng cách chọn tùy ý
+### 7.5. Do Not Resolve Collisions by Arbitrary Choice
 
-Chọn symbol đầu tiên được gặp có thể khiến kết quả phụ thuộc thứ tự duyệt AST. Cùng một chương trình có thể sinh mã khác nhau nếu thứ tự traversal thay đổi. Conflict resolution cần dựa trên tập symbol đầy đủ và một quy tắc xác định.
+Picking the first symbol encountered can make results depend on AST traversal order. The same program could generate different code if traversal order changes. Conflict resolution must be based on the complete symbol set and a deterministic rule.
 
-## 8. Import trùng và loại bỏ import không dùng
+## 8. Duplicate Imports and Removing Unused Imports
 
-Trong lúc sinh mã, cùng một target symbol có thể được yêu cầu nhiều lần.
+During code generation, the same target symbol may be requested multiple times.
 
-Ví dụ:
+Example:
 
 ```text
 field createdAt: Instant
@@ -380,37 +380,37 @@ field updatedAt: Instant
 function now(): Instant
 ```
 
-Ba lần sử dụng chỉ cần một import:
+Three usages require only one import:
 
 ```java
 import java.time.Instant;
 ```
 
-Import manager nên khử trùng lặp dựa trên symbol identity hoặc import key đã chuẩn hóa.
+The import manager should deduplicate based on symbol identity or a normalized import key.
 
-### 8.1. Import trùng
+### 8.1. Duplicate Imports
 
-Nếu cùng một import được yêu cầu nhiều lần, chỉ xuất một khai báo. Không nên dựa vào việc loại bỏ chuỗi giống nhau ở cuối pipeline nếu hai chuỗi có thể khác cách escape hoặc alias nhưng cùng ý nghĩa.
+If the same import is requested multiple times, emit only one declaration. Do not rely on deduplicating identical strings at the end of the pipeline if two strings could differ in escaping or aliases while carrying the same meaning.
 
-### 8.2. Import không dùng
+### 8.2. Unused Imports
 
-Nếu generator thu thập import trước khi biết toàn bộ phần thân được sinh ra, một nhánh code có thể không sử dụng symbol như dự kiến. Có thể cần một bước finalize để loại bỏ import không còn được tham chiếu.
+If the generator collects imports before knowing the full generated body, a code branch might end up not using a symbol as expected. A finalize step may be needed to drop unreferenced imports.
 
-Một thiết kế tốt là `reference(symbol)` vừa ghi nhận yêu cầu vừa trả tên sử dụng; import cuối cùng chỉ chứa các symbol thực sự được render.
+A clean design is having `reference(symbol)` both record the request and return the handle/name to use; final imports only include symbols actually rendered.
 
-### 8.3. Import bị loại do dùng tên đầy đủ
+### 8.3. Imports Dropped Due to Using Qualified Names
 
-Nếu conflict resolver quyết định dùng qualified name thay vì import, yêu cầu import tương ứng phải bị loại khỏi danh sách xuất. Nếu không, file có thể chứa import thừa.
+If the conflict resolver decides to use a qualified name instead of an import, the corresponding import request must be removed from the output list. Otherwise, the file may contain superfluous imports.
 
-### 8.4. Không loại import chỉ bằng tìm chuỗi
+### 8.4. Do Not Remove Imports Solely by String Search
 
-Một tên có thể xuất hiện trong comment, string literal hoặc tên thuộc tính mà không phải tham chiếu symbol. Phân tích AST hoặc các yêu cầu import đã thu thập chính xác hơn việc tìm chuỗi trong văn bản đầu ra.
+A name can appear inside a comment, string literal, or property name without being a symbol reference. Analyzing the AST or collected import requests is more accurate than searching strings in output text.
 
-## 9. Import theo nhóm và thứ tự ổn định
+## 9. Grouped Imports and Stable Ordering
 
-Import manager thường cần tạo import section dễ đọc và ổn định.
+Import managers usually need to produce readable and stable import sections.
 
-Ví dụ Java:
+Java example:
 
 ```java
 import java.time.Instant;
@@ -420,21 +420,21 @@ import com.acme.billing.Invoice;
 import com.acme.crm.Customer;
 ```
 
-Các nhóm có thể được phân tách bằng dòng trống:
+Groups can be separated by blank lines:
 
-- Import chuẩn của platform hoặc standard library.
-- Import thư viện bên ngoài.
-- Import nội bộ của project.
+- Platform or standard library imports.
+- External library imports.
+- Internal project imports.
 
-Đây là quy ước phổ biến, không phải quy tắc bắt buộc của mọi ngôn ngữ.
+This is a common convention, not a mandatory rule across all languages.
 
-### 9.1. Sắp xếp alphabetically
+### 9.1. Alphabetical Sorting
 
-Trong mỗi nhóm, có thể sắp xếp theo qualified name hoặc theo module path. Quy tắc cần nhất quán để hai lần sinh mã từ cùng đầu vào tạo import section giống nhau.
+Within each group, imports can be sorted by qualified name or module path. Rules must be consistent so two code generation runs from the same input produce identical import sections.
 
-### 9.2. Nhóm theo package
+### 9.2. Grouping by Package
 
-Một số dự án nhóm theo package hoặc prefix:
+Some projects group by package or prefix:
 
 ```java
 import java.time.*;
@@ -445,27 +445,27 @@ import org.example.json.JsonReader;
 import com.acme.domain.Customer;
 ```
 
-Wildcard import có các trade-off riêng; không nên tự động chuyển sang wildcard chỉ để giảm số dòng import trừ khi chính sách backend cho phép.
+Wildcard imports carry their own trade-offs; do not automatically collapse to wildcards merely to reduce line count unless backend policy allows it.
 
-### 9.3. Deterministic output
+### 9.3. Deterministic Output
 
-Đầu ra xác định (*deterministic output*) có nghĩa cùng source, compiler version, target configuration và dependency metadata tạo ra cùng import list và thứ tự import.
+*Deterministic output* means the same source, compiler version, target configuration, and dependency metadata yield the exact same import list and import order.
 
-Không nên phụ thuộc vào:
+Do not depend on:
 
-- Thứ tự duyệt map không được đảm bảo.
-- Thứ tự file system.
-- Thời điểm task chạy song song hoàn tất.
+- Unordered map iteration order.
+- Filesystem order.
+- Completion timing of parallel tasks.
 - Hash set iteration order.
-- Thứ tự import request phát sinh từ plugin không ổn định.
+- Unstable import request order from plugins.
 
-Có thể thu thập vào set rồi sắp xếp theo comparator rõ ràng trước khi render.
+Collect into a set and sort using an explicit comparator before rendering.
 
-## 10. Wildcard import và import toàn bộ
+## 10. Wildcard and Namespace Imports
 
-Một số ngôn ngữ cho phép import tất cả symbol trong package hoặc module.
+Some languages allow importing all symbols in a package or module.
 
-Ví dụ Java:
+Java example:
 
 ```java
 import java.util.*;
@@ -477,30 +477,30 @@ Python:
 from package.module import *
 ```
 
-TypeScript có thể import namespace:
+TypeScript can import a namespace:
 
 ```typescript
 import * as models from "./models";
 ```
 
-Những cú pháp này không hoàn toàn tương đương nhau. Wildcard có thể đưa nhiều tên vào phạm vi, còn namespace import thường tạo một đối tượng namespace để truy cập thành viên.
+These syntaxes are not completely equivalent. Wildcards bring many names directly into scope, whereas namespace imports typically bind a namespace object for member access.
 
-### 10.1. Ưu điểm
+### 10.1. Advantages
 
-- Giảm số dòng import.
-- Có thể tiện khi dùng nhiều symbol từ cùng một module.
-- Có thể phù hợp với quy ước package hoặc module của dự án.
+- Reduces import line count.
+- Can be convenient when using many symbols from one module.
+- Can align with project package or module conventions.
 
-### 10.2. Nhược điểm
+### 10.2. Disadvantages
 
-- Nguồn gốc của tên đơn giản khó nhìn thấy.
-- Dễ phát sinh xung đột khi package bổ sung symbol mới.
-- Công cụ có thể khó xác định import nào thực sự cần thiết.
-- Mã sinh ra có thể thay đổi ý nghĩa khi dependency được nâng cấp.
+- Origin of simple names is harder to see.
+- Prone to collisions when packages add new symbols.
+- Harder for tools to determine which imports are actually needed.
+- Generated code can change meaning when dependencies are upgraded.
 
-### 10.3. Chính sách wildcard
+### 10.3. Wildcard Policy
 
-Backend có thể cung cấp cấu hình:
+The backend can provide configuration:
 
 ```text
 imports {
@@ -510,11 +510,11 @@ imports {
 }
 ```
 
-Đây là cấu hình minh họa. Nhiều generator nên mặc định import tường minh vì nó thể hiện dependency rõ và tạo đầu ra dễ dự đoán. Nếu hỗ trợ wildcard, cần đặt quy tắc cụ thể khi nào được dùng.
+This is an illustrative configuration. Many generators should default to explicit imports because they make dependencies clear and produce predictable outputs. If wildcards are supported, set explicit rules for when they are allowed.
 
-## 11. Import tĩnh và import thành phần
+## 11. Static Imports and Member Imports
 
-Một số ngôn ngữ cho phép import thành phần tĩnh như hàm hoặc hằng số thay vì chỉ import kiểu hoặc module.
+Some languages allow importing static members such as functions or constants instead of only types or modules.
 
 Java:
 
@@ -522,7 +522,7 @@ Java:
 import static java.lang.Math.max;
 ```
 
-Khi đó mã có thể gọi `max(a, b)` thay vì `Math.max(a, b)`.
+Then code can call `max(a, b)` instead of `Math.max(a, b)`.
 
 TypeScript:
 
@@ -530,49 +530,49 @@ TypeScript:
 import { parse, stringify } from "./json-utils";
 ```
 
-Import manager cần biết target symbol là type, function hay value để sinh đúng cú pháp. Nếu hai hàm cùng tên từ hai module, conflict resolver có thể cần alias hoặc namespace import.
+The import manager needs to know whether a target symbol is a type, function, or value to generate proper syntax. If two functions share the same name from two modules, the conflict resolver may need aliases or namespace imports.
 
-### 11.1. Static import và xung đột hàm
+### 11.1. Static Imports and Function Collisions
 
-Hai module có thể export hàm cùng tên `parse`. Nếu cả hai được import vào cùng scope, lời gọi `parse(...)` có thể mơ hồ hoặc không hợp lệ. Dùng alias hoặc truy cập qua namespace có thể làm rõ nguồn.
+Two modules may export a function named `parse`. If both are imported into the same scope, calling `parse(...)` can be ambiguous or invalid. Using aliases or accessing through namespaces clarifies the origin.
 
-### 11.2. Import type-only
+### 11.2. Type-Only Imports
 
-Một số ngôn ngữ phân biệt import chỉ dùng trong hệ thống kiểu với import cần tồn tại ở runtime. TypeScript hỗ trợ:
+Some languages distinguish imports used only in the type system from imports required to exist at runtime. TypeScript supports:
 
 ```typescript
 import type { Customer } from "./models";
 ```
 
-Nếu generator chỉ dùng `Customer` trong annotation kiểu, nó có thể sinh type-only import. Nếu symbol được dùng như giá trị runtime, cần import theo dạng phù hợp.
+If the generator only uses `Customer` in type annotations, it can emit a type-only import. If the symbol is used as a runtime value, an appropriate value import is needed.
 
-Phân loại này đặc biệt quan trọng khi target compiler loại bỏ type ở runtime hoặc khi module loader phân biệt type và value.
+This distinction is especially important when the target compiler erases types at runtime or when module loaders separate types from values.
 
-## 12. Import và vòng đời module
+## 12. Imports and Module Lifecycle
 
-Import có thể ảnh hưởng cách runtime nạp module, khởi tạo thành phần và xử lý chu trình module. Điều này khác với import chỉ phục vụ biên dịch.
+Imports can affect how a runtime loads modules, initializes components, and handles module cycles. This differs from compile-time-only imports.
 
-### 12.1. Compile-time import
+### 12.1. Compile-Time Imports
 
-Một import có thể chỉ giúp compiler phân giải tên hoặc kiểu. Nó có thể bị loại bỏ hoàn toàn khỏi mã runtime nếu không cần.
+An import may solely help the compiler resolve names or types. It may be completely stripped from runtime code if unnecessary.
 
-### 12.2. Runtime import
+### 12.2. Runtime Imports
 
-Một import có thể khiến runtime nạp module hoặc đánh giá mã khởi tạo. Khi đó, thứ tự import hoặc chu trình module có thể ảnh hưởng hành vi.
+An import may cause the runtime to load a module or evaluate initialization code. In that case, import order or module cycles can affect behavior.
 
-### 12.3. Type-only và value import
+### 12.3. Type-Only vs. Value Imports
 
-Trong target có type/value distinction, import manager cần xác định symbol được dùng ở đâu. Một import chỉ phục vụ type checking có thể không cần phát sinh lệnh nạp module.
+In targets with a type/value distinction, the import manager needs to determine where symbols are used. An import serving only type checking may not need to emit a module-loading instruction.
 
-### 12.4. Tránh thay đổi ngữ nghĩa khi gộp import
+### 12.4. Avoid Altering Semantics When Merging Imports
 
-Không nên gộp hoặc đổi thứ tự import nếu target language quy định import có tác dụng phụ khi module được đánh giá. Việc sắp xếp import alphabetically chỉ an toàn khi thứ tự import không ảnh hưởng ngữ nghĩa hoặc khi target/backend bảo đảm điều đó.
+Do not merge or reorder imports if the target language specifies that imports trigger side effects when modules are evaluated. Alphabetical sorting is safe only when import order has no semantic impact or when the target/backend guarantees it.
 
-## 13. Import nội bộ và symbol được sinh trong cùng output
+## 13. Internal Imports and Symbols Generated in the Same Output
 
-Không phải mọi target symbol đều cần import. Một kiểu có thể được định nghĩa ngay trong tệp đang sinh hoặc trong cùng package/module.
+Not every target symbol needs an import. A type may be defined right in the file being generated or in the same package/module.
 
-Ví dụ:
+Example:
 
 ```java
 package com.acme.generated;
@@ -585,35 +585,35 @@ class CustomerService {
 }
 ```
 
-`CustomerService` không cần import `Customer` vì kiểu nằm trong cùng package và có thể truy cập theo quy tắc Java.
+`CustomerService` does not need to import `Customer` because the type resides in the same package and is accessible per Java rules.
 
-Import manager cần biết context của output file:
+The import manager needs to know the output file's context:
 
-- Package hoặc module hiện tại.
-- Các symbol được định nghĩa trong cùng file.
-- Các symbol thuộc cùng package.
-- Các symbol nested hoặc được export qua namespace.
-- Các symbol mặc định có sẵn trong target language.
+- Current package or module.
+- Symbols defined in the same file.
+- Symbols belonging to the same package.
+- Nested symbols or symbols exported via namespaces.
+- Symbols implicitly available by default in the target language.
 
-### 13.1. Default imports
+### 13.1. Default Imports
 
-Một số ngôn ngữ hoặc framework tự động đưa một số package/symbol vào phạm vi. Backend có thể đánh dấu chúng là implicit import để không phát khai báo dư.
+Some languages or frameworks automatically bring certain packages/symbols into scope. The backend can mark them as implicit imports to avoid emitting redundant declarations.
 
-### 13.2. Nested types
+### 13.2. Nested Types
 
-Một kiểu lồng nhau có thể có tên đầy đủ dạng `Outer.Inner`. Target language có thể cho phép import nested type riêng hoặc yêu cầu tham chiếu qua outer type. Import manager phải dùng metadata và quy tắc backend.
+A nested type may have a qualified name like `Outer.Inner`. The target language may allow importing the nested type directly or require referencing via the outer type. The import manager must follow backend metadata and rules.
 
-### 13.3. Module-local symbols
+### 13.3. Module-Local Symbols
 
-Nếu output file nằm trong cùng module, có thể không cần import nhưng vẫn cần bảo đảm visibility và name resolution đúng.
+If the output file resides in the same module, imports may be unnecessary, though visibility and name resolution must still be ensured.
 
-## 14. Import theo target language
+## 14. Imports by Target Language
 
-Một import manager tổng quát không nên hard-code một cú pháp duy nhất. Backend cần cung cấp chiến lược import riêng.
+A general import manager should not hardcode a single syntax. Backends need to provide language-specific import strategies.
 
 ### 14.1. Java
 
-Java import class hoặc static member:
+Java imports classes or static members:
 
 ```java
 import java.time.Instant;
@@ -621,22 +621,22 @@ import java.util.List;
 import static java.util.Collections.emptyList;
 ```
 
-Java không hỗ trợ alias import tổng quát. Khi có hai kiểu cùng tên đơn giản, thường cần dùng tên đầy đủ cho ít nhất một kiểu. Import cùng package và một số package mặc định có quy tắc riêng.
+Java does not support general import aliases. When two types share a simple name, a fully qualified name is typically needed for at least one of them. Same-package imports and certain default packages follow dedicated rules.
 
 ### 14.2. Kotlin
 
-Kotlin hỗ trợ alias:
+Kotlin supports aliases:
 
 ```kotlin
 import java.util.Date as UtilDate
 import java.sql.Date as SqlDate
 ```
 
-Kotlin cũng có import top-level function và property, nên import manager cần phân biệt package member với class member.
+Kotlin also imports top-level functions and properties, so the import manager must distinguish package members from class members.
 
 ### 14.3. TypeScript / JavaScript
 
-TypeScript có named import, default import, namespace import và type-only import:
+TypeScript has named imports, default imports, namespace imports, and type-only imports:
 
 ```typescript
 import DefaultClient from "./client";
@@ -645,11 +645,11 @@ import type { RequestContext } from "./context";
 import * as Validation from "./validation";
 ```
 
-Module specifier thường là đường dẫn tương đối, package name hoặc alias path theo cấu hình module resolver. Generator cần biết output path để tạo relative import đúng.
+Module specifiers are typically relative paths, package names, or path aliases configured in the module resolver. The generator needs the output path to compute accurate relative imports.
 
 ### 14.4. Python
 
-Python có:
+Python has:
 
 ```python
 import datetime
@@ -657,11 +657,11 @@ from datetime import datetime as DateTime
 from package.models import Customer
 ```
 
-Import có thể thực thi logic nạp module ở runtime. Generator cần tránh tạo chu trình hoặc import có tác dụng phụ ngoài dự kiến, đặc biệt khi module khởi tạo nhiều trạng thái.
+Imports can execute module loading logic at runtime. The generator must avoid creating circular imports or unexpected side effects, especially when modules initialize heavy state.
 
 ### 14.5. C#
 
-C# dùng `using`:
+C# uses `using`:
 
 ```csharp
 using System;
@@ -669,67 +669,67 @@ using System.Collections.Generic;
 using CustomerModel = Acme.Crm.Customer;
 ```
 
-C# hỗ trợ alias namespace và kiểu. Một số phiên bản hỗ trợ global using hoặc using static, vì vậy backend có thể có tùy chọn theo version target.
+C# supports namespace and type aliases. Some versions support global using or using static, so the backend may offer options per target version.
 
-### 14.6. Không áp đặt quy tắc chung lên mọi ngôn ngữ
+### 14.6. Do Not Impose One Rule Across All Languages
 
-Một backend có thể hỗ trợ alias, backend khác không. Một target có thể phân biệt type/value import, target khác không. Import manager nên cung cấp abstraction chung ở mức symbol request và để từng backend quyết định cú pháp, khả năng và giới hạn cụ thể.
+One backend may support aliases while another does not. One target distinguishes type/value imports while another does not. The import manager should provide a common abstraction at the symbol-request level and let each backend decide specific syntax, capabilities, and constraints.
 
-## 15. Đường dẫn import tương đối và tuyệt đối
+## 15. Relative and Absolute Import Paths
 
-Một số ngôn ngữ, đặc biệt JavaScript/TypeScript, thường dùng module specifier tương đối:
+Some languages, notably JavaScript/TypeScript, commonly use relative module specifiers:
 
 ```typescript
 import { Customer } from "../models/customer";
 ```
 
-Một module cũng có thể được tham chiếu bằng package name hoặc alias:
+A module can also be referenced by package name or alias:
 
 ```typescript
 import { Customer } from "@domain/customer";
 ```
 
-### 15.1. Tính đường dẫn từ output file
+### 15.1. Computing Paths from the Output File
 
-Generator cần biết vị trí tệp đầu ra và vị trí module đích để tạo relative path. Ví dụ, nếu output được sinh vào `src/generated/api.ts`, đường dẫn đến `src/models/customer.ts` khác với khi output nằm ở `src/generated/v2/api.ts`.
+The generator needs both the output file location and the target module location to compute relative paths. For example, if output is written to `src/generated/api.ts`, the path to `src/models/customer.ts` differs from when output is at `src/generated/v2/api.ts`.
 
-### 15.2. Chuẩn hóa separator
+### 15.2. Separator Normalization
 
-Module specifier thường dùng `/` bất kể hệ điều hành. Không nên lấy trực tiếp đường dẫn Windows có `\\` để ghi vào import TypeScript nếu target yêu cầu slash chuẩn.
+Module specifiers typically use `/` regardless of OS. Do not directly take Windows paths with `\\` and write them into TypeScript imports if the target requires standard slashes.
 
-### 15.3. Phần mở rộng tệp
+### 15.3. File Extensions
 
-Một số cấu hình yêu cầu import có phần mở rộng `.js`, `.ts` hoặc không có extension. Generator cần tuân theo module resolution strategy của target project.
+Some configurations require imports with `.js` extensions, `.ts` extensions, or no extension. The generator must follow the module resolution strategy of the target project.
 
-### 15.4. Alias path và project configuration
+### 15.4. Path Aliases and Project Configuration
 
-Alias như `@domain/*` chỉ hợp lệ nếu compiler hoặc bundler được cấu hình tương ứng. Code generator không nên tự tạo alias tùy ý mà không cập nhật hoặc kiểm tra cấu hình project.
+Aliases such as `@domain/*` are only valid if the compiler or bundler is configured accordingly. Code generators should not invent arbitrary aliases without updating or verifying project configuration.
 
-## 16. Import và module system
+## 16. Imports and Module Systems
 
-Các target language có thể dùng những module system khác nhau. Import manager cần phân biệt package path, module name và symbol path.
+Target languages use different module systems. The import manager must distinguish package paths, module names, and symbol paths.
 
-### 16.1. Package-based system
+### 16.1. Package-Based Systems
 
-Trong Java, package thường tạo namespace cho class. Import một class dùng tên package và class.
+In Java, packages typically establish namespaces for classes. Importing a class uses its package and class name.
 
-### 16.2. File-based module system
+### 16.2. File-Based Module Systems
 
-Trong JavaScript/TypeScript, module thường gắn với tệp hoặc package entry point. Đường dẫn import phụ thuộc cấu trúc output và cấu hình resolver.
+In JavaScript/TypeScript, modules are typically tied to files or package entry points. Import paths depend on output directory layout and resolver configuration.
 
-### 16.3. Namespace-based system
+### 16.3. Namespace-Based Systems
 
-Một DSL hoặc target language có thể tổ chức symbol theo namespace lồng nhau. Import có thể tham chiếu namespace, symbol hoặc một nhóm thành phần.
+A DSL or target language can organize symbols in nested namespaces. Imports can reference namespaces, symbols, or groups of members.
 
-### 16.4. Module visibility và export
+### 16.4. Module Visibility and Exports
 
-Import manager cần kiểm tra symbol có được export hay không. Việc một symbol tồn tại trong package không có nghĩa module khác có thể import nó.
+The import manager must verify whether a symbol is exported. Simply existing in a package does not mean other modules can import it.
 
-## 17. Quản lý import trong nhiều tệp được sinh
+## 17. Managing Imports Across Multiple Generated Files
 
-Một DSL có thể sinh nhiều tệp từ cùng một mô hình. Mỗi tệp có tập import riêng.
+A DSL can generate multiple files from the same model. Each file has its own set of imports.
 
-Ví dụ:
+Example:
 
 ```text
 generated/
@@ -738,27 +738,27 @@ generated/
 └── InvoiceService.java
 ```
 
-`Customer.java` có thể cần `Instant`; `Invoice.java` cần `BigDecimal` và `Customer`; `InvoiceService.java` cần `Invoice` và `List`.
+`Customer.java` might need `Instant`; `Invoice.java` needs `BigDecimal` and `Customer`; `InvoiceService.java` needs `Invoice` and `List`.
 
-### 17.1. Import scope theo output file
+### 17.1. Per-Output-File Import Scope
 
-Import trong Java hoặc TypeScript thường thuộc phạm vi tệp. Một import trong `Invoice.java` không tự động có hiệu lực trong `InvoiceService.java`.
+Imports in Java or TypeScript are typically file-scoped. An import in `Invoice.java` does not automatically apply to `InvoiceService.java`.
 
-Do đó, mỗi output file cần một import manager hoặc một context import độc lập.
+Therefore, each output file needs an independent import manager or import context.
 
-### 17.2. Chia sẻ registry, không chia sẻ import list
+### 17.2. Share the Registry, Do Not Share the Import List
 
-Các file generator có thể dùng chung symbol registry hoặc target mapping, nhưng danh sách import cuối cùng phải được tính theo những symbol thực sự được tham chiếu trong từng file.
+File generators can share a symbol registry or target mapping, yet the final import list must be computed from the symbols actually referenced in each file.
 
-### 17.3. Sinh theo thứ tự bất kỳ
+### 17.3. Generating in Any Order
 
-Nếu file generation chạy song song, import manager của mỗi file không nên phụ thuộc vào thứ tự file khác được sinh. Điều này giúp kết quả ổn định và tránh trạng thái chia sẻ gây race condition.
+If file generation runs in parallel, each file's import manager should not depend on the order in which other files are generated. This keeps results stable and avoids shared-state race conditions.
 
-## 18. Import manager và template-based code generation
+## 18. Import Managers and Template-Based Code Generation
 
-Một số generator dùng template để sinh mã. Import có thể được quản lý bằng một phần context được template truy cập.
+Some generators use templates to produce code. Imports can be managed via part of the context accessed by templates.
 
-Ví dụ template giả định:
+Hypothetical template example:
 
 ```text
 {{#each imports}}
@@ -772,25 +772,25 @@ public class {{className}} {
 }
 ```
 
-Generator cần thu thập import trước khi render phần header, hoặc dùng một writer có thể ghi nhận symbol khi render rồi finalize header ở bước sau.
+The generator needs to collect imports before rendering the header, or use a writer that records symbols during body rendering and finalizes the header afterward.
 
-### 18.1. Hai lượt render
+### 18.1. Two-Pass Rendering
 
-Một chiến lược là:
+One strategy is:
 
-1. Duyệt model để thu thập tất cả target symbol cần thiết.
-2. Tính import decision và alias.
-3. Render header và phần thân bằng cùng bảng quyết định.
+1. Traverse the model to collect all required target symbols.
+2. Compute import decisions and aliases.
+3. Render both header and body using the same decision table.
 
-Điều này tránh tình trạng template ghi `Instant` nhưng import manager lại quyết định dùng tên đầy đủ hoặc alias khác.
+This prevents situations where a template emits `Instant` while the import manager later decides to use a qualified name or different alias.
 
-### 18.2. Symbol handle thay vì chuỗi
+### 18.2. Symbol Handles Instead of Strings
 
-Template nên nhận một handle hoặc đối tượng target symbol, rồi gọi resolver để lấy tên tham chiếu. Nếu template tự nối package và tên class bằng chuỗi, logic conflict resolution sẽ bị bỏ qua.
+Templates should receive a handle or target symbol object and invoke a resolver to get the reference string. If a template concatenates package and class names manually as strings, conflict resolution logic is bypassed.
 
-## 19. Import manager trong code generator hướng đối tượng
+## 19. Import Managers in Object-Oriented Code Generators
 
-Một API đơn giản có thể như sau:
+A simple API might look like:
 
 ```java
 interface ImportManager {
@@ -800,37 +800,37 @@ interface ImportManager {
 }
 ```
 
-Generator sử dụng:
+Generator usage:
 
 ```java
 TypeReference instant = imports.reference(TargetTypes.INSTANT);
 writer.write("private " + instant.render() + " createdAt;");
 ```
 
-Sau khi sinh body:
+After generating the body:
 
 ```java
 List<ImportDeclaration> declarations = imports.finalizeImports();
 ```
 
-Trong triển khai thực tế, `TypeReference` có thể là một object có render method hoặc một symbol handle được resolve khi render. Tránh trả về chuỗi quá sớm nếu conflict resolution còn có thể thay đổi sau khi phát hiện symbol trùng tên.
+In a real implementation, `TypeReference` can be an object with a render method or a symbol handle resolved at render time. Avoid returning raw strings too early if conflict resolution can still change upon discovering colliding symbols.
 
-### 19.1. Trạng thái collect và finalize
+### 19.1. Collect and Finalize States
 
-Import manager thường có hai giai đoạn:
+An import manager typically has two phases:
 
-- **Collecting:** nhận yêu cầu symbol.
-- **Finalized:** đã quyết định tên tham chiếu, alias và import list.
+- **Collecting:** receiving symbol requests.
+- **Finalized:** reference text, aliases, and import list are decided.
 
-Sau finalize, không nên tiếp tục thêm yêu cầu mới nếu việc đó có thể làm thay đổi quyết định đã dùng trong phần thân. Có thể dùng hai pass hoặc cơ chế deferred reference để tránh vấn đề.
+After finalizing, new requests should not be accepted if they could invalidate decisions already applied in the body. Use two passes or deferred references to avoid this issue.
 
-### 19.2. Reset theo file
+### 19.2. Resetting Per File
 
-Nếu một instance được tái sử dụng cho nhiều output file, cần reset đầy đủ trạng thái hoặc tạo context mới cho mỗi file. Nếu không, import của file trước có thể rò sang file sau.
+If an instance is reused across multiple output files, reset all state completely or create a fresh context per file. Otherwise, imports from a previous file can leak into the next.
 
-## 20. Ví dụ thuật toán import manager
+## 20. Example Import Manager Algorithm
 
-Một thuật toán khái niệm:
+A conceptual algorithm:
 
 ```text
 reference(targetSymbol):
@@ -853,9 +853,9 @@ finalize(currentFileContext):
     return decisions and import declarations
 ```
 
-Trong hệ thống thực tế, `reference` có thể được gọi trước khi biết toàn bộ tập symbol. Vì vậy, `ReferenceHandle` nên trì hoãn việc render tên cho đến khi `finalize` đã quyết định cách tham chiếu.
+In real systems, `reference` can be called before the complete symbol set is known. Therefore, `ReferenceHandle` should defer rendering the name until `finalize` has decided how to reference it.
 
-### 20.1. Pseudocode chi tiết hơn
+### 20.1. More Detailed Pseudocode
 
 ```text
 finalize(requests, fileContext, targetRules):
@@ -882,92 +882,92 @@ finalize(requests, fileContext, targetRules):
     return ImportPlan(decisions, imports)
 ```
 
-Đây là thuật toán minh họa. Một target language có thể cần xử lý overload, extension method, default export, namespace import hoặc type/value namespace riêng.
+This is an illustrative algorithm. A target language may also need to handle overloads, extension methods, default exports, namespace imports, or separate type/value namespaces.
 
-## 21. Xử lý import không hợp lệ
+## 21. Handling Invalid Imports
 
-Import manager không chỉ render chuỗi. Nó còn cần báo lỗi nếu target symbol không thể được tham chiếu hợp lệ.
+An import manager does not merely render strings. It also needs to report errors if a target symbol cannot be validly referenced.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Symbol không tồn tại trong target mapping.
-- Package hoặc module không được export.
-- Dependency target chưa được khai báo.
-- Alias không hợp lệ theo grammar target.
-- Hai symbol không thể phân biệt trong target namespace.
-- Đường dẫn tương đối không thể tính hoặc trỏ ra ngoài vùng được phép.
-- Target version không hỗ trợ cú pháp import cần dùng.
+- Symbol does not exist in target mappings.
+- Package or module is not exported.
+- Target dependency is not declared.
+- Alias is invalid under target grammar.
+- Two symbols cannot be disambiguated in the target namespace.
+- Relative path cannot be computed or points outside permitted regions.
+- Target version does not support the required import syntax.
 
-Ví dụ, DSL yêu cầu sinh một annotation chỉ có ở Java version mới, nhưng target configuration đang chọn Java version cũ. Backend nên phát diagnostic rõ thay vì tạo import đến một API không tồn tại.
+For example, the DSL requires generating an annotation available only in a newer Java version, while target configuration selects an older Java version. The backend should emit a clear diagnostic instead of emitting an import to a non-existent API.
 
-### 21.1. Diagnostic tại symbol sử dụng
+### 21.1. Diagnostics at Usage Sites
 
-Nếu import không thể tạo vì symbol không được export, diagnostic nên gắn với nơi DSL sử dụng symbol đó hoặc nơi mapping target được khai báo.
+If an import cannot be created because a symbol is not exported, the diagnostic should point to where the DSL uses that symbol or where the target mapping is declared.
 
-### 21.2. Không âm thầm bỏ import lỗi
+### 21.2. Do Not Silently Drop Failing Imports
 
-Nếu generator bỏ một import không hợp lệ nhưng vẫn sinh code tham chiếu tên ngắn, output sẽ có lỗi khó hiểu ở bước compile sau. Nên phát diagnostic hoặc dùng tên đầy đủ nếu điều đó giải quyết được vấn đề hợp lệ.
+If a generator drops an invalid import yet still emits code referencing the short name, output will produce confusing errors at the subsequent compile step. Emit a diagnostic, or use the fully qualified name if that resolves the issue validly.
 
-### 21.3. Lỗi cấu hình target
+### 21.3. Target Configuration Errors
 
-Nếu target language hoặc module system không được xác định, generator có thể không biết cách render import. Cần báo lỗi cấu hình ở giai đoạn chuẩn bị backend.
+If the target language or module system is unspecified, the generator may not know how to render imports. Report a configuration error during backend preparation.
 
-## 22. Tối ưu import và định dạng mã
+## 22. Optimizing Imports and Code Formatting
 
-Import manager có thể phối hợp với formatter hoặc style configuration.
+The import manager can coordinate with formatters or style configurations.
 
-Các tùy chọn có thể gồm:
+Options may include:
 
-- Nhóm standard library, external và internal.
-- Sắp xếp alphabetically hoặc theo package.
-- Dùng hoặc cấm wildcard.
-- Giới hạn số import trước khi cân nhắc wildcard.
-- Dòng trống giữa các nhóm.
-- Thứ tự static import.
-- Quy tắc alias.
-- Quy tắc bỏ import không dùng.
+- Grouping standard library, external, and internal imports.
+- Sorting alphabetically or by package.
+- Enabling or forbidding wildcards.
+- Thresholds for import counts before considering wildcards.
+- Blank lines between groups.
+- Static import ordering.
+- Alias rules.
+- Unused import removal rules.
 
-### 22.1. Không trộn logic style với logic phân giải symbol
+### 22.1. Do Not Mix Style Logic with Symbol Resolution Logic
 
-Import manager trước hết phải chọn đúng symbol và cách tham chiếu hợp lệ. Formatter hoặc import organizer có thể sắp xếp và định dạng kết quả sau đó. Không nên để quy tắc style làm thay đổi danh tính symbol được tham chiếu.
+First and foremost, the import manager must pick the right symbol and valid reference form. Formatters or import organizers can sort and format results afterward. Never let style rules alter the identity of referenced symbols.
 
-### 22.2. Tính idempotent
+### 22.2. Idempotence
 
-Một import organizer tốt nên có tính idempotent: chạy nhiều lần trên cùng nội dung không tiếp tục thay đổi thứ tự hoặc cách nhóm import.
+A good import organizer should be idempotent: running multiple times on the same content does not continue changing import ordering or grouping.
 
-### 22.3. Giảm diff không cần thiết
+### 22.3. Reducing Unnecessary Diffs
 
-Nếu thứ tự import thay đổi ngẫu nhiên giữa các lần build, code review sẽ có nhiều diff nhiễu. Sắp xếp ổn định và quy tắc nhóm rõ ràng giúp diff chỉ phản ánh thay đổi thật.
+If import ordering fluctuates randomly across builds, code reviews accumulate noisy diffs. Stable sorting and explicit grouping rules ensure diffs reflect real changes only.
 
-## 23. Import và generated code có thể được chạy lại
+## 23. Imports and Re-Runnable Generated Code
 
-Code generation thường được thực hiện nhiều lần. Import manager phải tạo kết quả giống nhau khi source và cấu hình không đổi.
+Code generation is frequently executed repeatedly. Import managers must produce identical results when source and configuration remain unchanged.
 
-### 23.1. Không giữ trạng thái giữa các lần sinh ngoài ý muốn
+### 23.1. Do Not Retain Unintended State Across Runs
 
-Một instance manager không nên giữ import từ lần sinh file trước nếu file mới là output độc lập. Mỗi lần generation cần context rõ.
+A manager instance should not keep imports from a previous file generation pass if the new file is an independent output. Each generation needs a clean context.
 
-### 23.2. Không phụ thuộc thứ tự traversal
+### 23.2. Do Not Depend on Traversal Order
 
-Nếu visitor duyệt field theo thứ tự khác, import list vẫn phải được chuẩn hóa giống nhau. Thu thập vào set và sort ở bước cuối là một cách thường dùng.
+If a visitor traverses fields in a different order, the import list must still normalize identically. Collecting into a set and sorting at the end is a common practice.
 
-### 23.3. Ổn định alias
+### 23.3. Stable Aliases
 
-Nếu alias được tạo dựa trên thứ tự gặp symbol, chỉ cần traversal đổi là alias có thể đổi. Nên tạo alias từ quy tắc xác định như tên package, module prefix hoặc bảng cấu hình, rồi giải quyết trùng bằng quy tắc ổn định.
+If aliases are generated based on encounter order, merely changing traversal alters aliases. Generate aliases from deterministic rules like package names, module prefixes, or config tables, then resolve collisions deterministically.
 
-### 23.4. Cache import plan
+### 23.4. Caching Import Plans
 
-Nếu cache import plan, cache key cần tính đến target language version, package mapping, output file context, symbol set và import style options. Cùng tập symbol trong hai output file khác nhau có thể cần relative import path khác nhau.
+If caching import plans, cache keys must incorporate target language version, package mapping, output file context, symbol set, and import style options. The same symbol set across two different output files may require different relative import paths.
 
-## 24. Kiểm thử quản lý import
+## 24. Testing Import Management
 
-Import manager cần được kiểm thử ở cấp đơn vị và qua output code thực tế.
+Import managers must be tested at the unit level and against actual generated code.
 
-### 24.1. Kiểm thử import đơn
+### 24.1. Single Import Tests
 
-Với một target symbol không xung đột, xác nhận manager tạo đúng import và trả tên tham chiếu đúng.
+For a non-conflicting target symbol, confirm the manager creates the right import and returns the right reference text.
 
-Ví dụ:
+Example:
 
 ```text
 Request: java.time.Instant
@@ -975,37 +975,37 @@ Expected import: java.time.Instant
 Expected reference: Instant
 ```
 
-### 24.2. Kiểm thử import trùng
+### 24.2. Duplicate Import Tests
 
-Yêu cầu cùng một symbol từ nhiều node và xác nhận chỉ có một import.
+Request the same symbol from multiple nodes and confirm only one import is emitted.
 
-### 24.3. Kiểm thử xung đột tên
+### 24.3. Name Collision Tests
 
-Yêu cầu cả `java.util.Date` và `java.sql.Date`, xác nhận manager dùng alias hoặc qualified name theo chính sách Java backend.
+Request both `java.util.Date` and `java.sql.Date`, and confirm the manager uses aliases or qualified names per the Java backend policy.
 
-### 24.4. Kiểm thử cùng package và default import
+### 24.4. Same-Package and Default Import Tests
 
-Đảm bảo manager không sinh import thừa khi symbol có thể được truy cập theo quy tắc mặc định của target language.
+Ensure the manager does not emit redundant imports when symbols are accessible under target language defaults.
 
-### 24.5. Kiểm thử type-only và runtime import
+### 24.5. Type-Only vs. Runtime Import Tests
 
-Với TypeScript, xác nhận symbol chỉ dùng trong annotation tạo type-only import khi cấu hình cho phép, còn symbol được dùng ở runtime tạo import phù hợp.
+For TypeScript, confirm symbols used solely in type annotations emit type-only imports when configured, while symbols used at runtime emit value imports.
 
-### 24.6. Kiểm thử relative path
+### 24.6. Relative Path Tests
 
-Sinh hai tệp ở các thư mục khác nhau và xác nhận module specifier tương đối được tính từ đúng output location.
+Generate two files in different directories and confirm relative module specifiers are computed from each exact output location.
 
-### 24.7. Kiểm thử tính xác định
+### 24.7. Determinism Tests
 
-Chạy generation nhiều lần với cùng đầu vào nhưng thay đổi thứ tự traversal nội bộ. Import list và nội dung output cần giữ ổn định.
+Run generation multiple times with the same inputs while varying internal traversal order. Import lists and output contents must remain stable.
 
-### 24.8. Compile output
+### 24.8. Compiling Outputs
 
-Một kiểm thử tích hợp có thể đưa mã sinh ra qua compiler của target language để phát hiện import thiếu, sai package, alias không hợp lệ hoặc module specifier sai.
+An integration test can pass generated code through the target language compiler to catch missing imports, wrong packages, invalid aliases, or broken module specifiers.
 
-## 25. Ví dụ tổng hợp: sinh Java từ DSL
+## 25. Comprehensive Example: Generating Java from a DSL
 
-Giả sử DSL:
+Suppose the DSL is:
 
 ```text
 namespace shop {
@@ -1018,16 +1018,16 @@ namespace shop {
 }
 ```
 
-Backend Java có mapping:
+The Java backend has mappings:
 
-| Kiểu DSL | Target type |
+| DSL Type | Target Type |
 |---|---|
 | `UUID` | `java.util.UUID` |
 | `Timestamp` | `java.time.Instant` |
 | `Money` | `com.acme.money.Money` |
 | `Customer` | `com.acme.crm.Customer` |
 
-Import manager thu thập bốn target symbol. Nếu không có xung đột, output có thể là:
+The import manager collects four target symbols. With no conflicts, the output can be:
 
 ```java
 package com.acme.generated.shop;
@@ -1046,21 +1046,21 @@ public class Invoice {
 }
 ```
 
-Nếu trong cùng tệp cần cả `java.sql.Timestamp` và một kiểu `Timestamp` khác, manager phải xử lý conflict theo quy tắc Java. Nó có thể dùng tên đầy đủ cho một kiểu, hoặc điều chỉnh mapping để tránh tên ngắn trùng.
+If the same file also needs both `java.sql.Timestamp` and another `Timestamp` type, the manager must handle the collision per Java rules. It can use the fully qualified name for one type, or adjust mappings to avoid colliding simple names.
 
-Quy trình tổng quát:
+General workflow:
 
-1. Frontend phân giải các kiểu DSL.
-2. Java backend ánh xạ kiểu DSL sang target symbol.
-3. Code generator yêu cầu reference cho từng target symbol.
-4. Import manager thu thập và giải quyết tên.
-5. Generator render class body bằng các reference đã quyết định.
-6. Import manager render import section.
-7. Java compiler kiểm tra mã đầu ra.
+1. Frontend resolves DSL types.
+2. Java backend maps DSL types to target symbols.
+3. Code generator requests references for each target symbol.
+4. Import manager collects and resolves names.
+5. Generator renders class body using decided references.
+6. Import manager renders the import section.
+7. Java compiler checks output code.
 
-## 26. Ví dụ tổng hợp: sinh TypeScript từ DSL
+## 26. Comprehensive Example: Generating TypeScript from a DSL
 
-Giả sử DSL khai báo:
+Suppose the DSL declares:
 
 ```text
 model Invoice {
@@ -1069,14 +1069,14 @@ model Invoice {
 }
 ```
 
-Backend TypeScript ánh xạ:
+TypeScript backend maps:
 
 ```text
 Customer -> ./customer.Customer
 Timestamp -> Date
 ```
 
-Mã sinh ra có thể là:
+Generated code can be:
 
 ```typescript
 import type { Customer } from "./customer";
@@ -1087,67 +1087,67 @@ export interface Invoice {
 }
 ```
 
-`Date` là global type/value có sẵn trong môi trường TypeScript/JavaScript nên có thể không cần import. `Customer` chỉ dùng làm kiểu nên backend có thể chọn `import type`.
+`Date` is a global type/value built into TypeScript/JavaScript environments, so no import is needed. `Customer` is used only as a type, so the backend can choose `import type`.
 
-Nếu `Customer` được dùng trong code runtime:
+If `Customer` is used in runtime code:
 
 ```typescript
 const customer = new Customer();
 ```
 
-backend cần import value tương ứng, không thể chỉ dùng type-only import.
+the backend needs a corresponding value import and cannot use a type-only import alone.
 
-## 27. Những sai lầm thường gặp
+## 27. Common Pitfalls
 
-**Tạo import bằng cách quét chuỗi đầu ra.** Chuỗi giống tên symbol có thể nằm trong comment hoặc literal. Nên thu thập reference từ AST/IR hoặc generator API.
+**Creating imports by scanning output strings.** Strings resembling symbol names can appear in comments or literals. Collect references from AST/IR or generator APIs instead.
 
-**Chỉ lưu tên đơn giản.** Hai package có thể có symbol trùng tên. Cần giữ qualified name hoặc symbol identity.
+**Storing only simple names.** Two packages can have symbols with identical names. Preserve qualified names or symbol identities.
 
-**Nhầm import với dependency declaration.** Import trong mã nguồn không tự thêm thư viện vào build configuration.
+**Confusing imports with dependency declarations.** Source code imports do not automatically add libraries to build configurations.
 
-**Thêm import ngay khi gặp symbol mà không xử lý xung đột toàn cục.** Một symbol được dùng sớm có thể được đặt tên ngắn, nhưng về sau phát hiện symbol khác trùng tên. Cần finalize sau khi thu thập đủ yêu cầu hoặc dùng reference handle trì hoãn.
+**Adding imports immediately upon encountering a symbol without global conflict handling.** A symbol used early might be assigned a short name, yet later another symbol with the same name is discovered. Finalize after collecting all requests or use deferred reference handles.
 
-**Dùng wildcard để che xung đột.** Wildcard không đảm bảo giải quyết được mơ hồ và có thể làm mã khó bảo trì.
+**Using wildcards to mask conflicts.** Wildcards do not guarantee resolving ambiguities and can make code harder to maintain.
 
-**Không phân biệt type-only và runtime import.** Điều này có thể làm module loader hoặc target compiler báo lỗi.
+**Not distinguishing type-only from runtime imports.** This can cause module loaders or target compilers to error.
 
-**Dùng relative path từ thư mục nguồn thay vì thư mục output.** Module specifier phải được tính theo vị trí tệp sinh ra và quy tắc target resolver.
+**Using relative paths from source directories instead of output directories.** Module specifiers must be computed from the generated file's location and target resolver rules.
 
-**Không tính đến symbol cùng package hoặc default import.** Điều này tạo import thừa hoặc import không hợp lệ.
+**Ignoring same-package symbols or default imports.** This produces redundant or invalid imports.
 
-**Sắp xếp dựa vào thứ tự collection không ổn định.** Kết quả build có thể thay đổi không cần thiết giữa các lần chạy.
+**Sorting based on unstable collection order.** Build results can vary needlessly across runs.
 
-**Chia sẻ import list giữa nhiều output file.** Import scope thường thuộc từng tệp; một tệp không tự kế thừa import của tệp khác.
+**Sharing import lists across multiple output files.** Import scope is usually per-file; one file does not automatically inherit another file's imports.
 
-**Tự tạo alias theo thứ tự traversal.** Alias có thể đổi giữa các lần build. Cần quy tắc tạo alias xác định.
+**Generating aliases by traversal order.** Aliases can shift across builds. Deterministic alias generation rules are required.
 
-## 28. Ghi nhớ
+## 28. Takeaways
 
-- Quản lý import là xác định, giải quyết và render các tham chiếu đến symbol của ngôn ngữ đích trong mã được sinh.
-- Import khác dependency declaration: một cái phục vụ name resolution trong source, cái kia quản lý thư viện hoặc module cho build/runtime.
-- Code generator nên yêu cầu target symbol qua import manager thay vì tự nối tên package và tên class.
-- Import manager cần giữ qualified name hoặc symbol identity để phân biệt symbol trùng tên.
-- Khi xung đột, backend có thể dùng alias hoặc qualified name theo khả năng của target language.
-- Import trùng cần được khử; import không dùng hoặc implicit import cần được xử lý theo quy tắc target.
-- Nhóm và sắp xếp import ổn định giúp output dễ đọc và giảm diff không cần thiết.
-- Wildcard, static import, namespace import và type-only import có ngữ nghĩa khác nhau giữa các ngôn ngữ.
-- Mỗi output file thường cần import context riêng; relative path phải được tính từ vị trí file đầu ra.
-- Import plan cần tính đến target version, module system, package mapping và style options.
-- Import manager cần tạo output xác định, kiểm tra conflict và phát diagnostic khi symbol không thể được tham chiếu hợp lệ.
+- Import management identifies, resolves, and renders references to target-language symbols in generated code.
+- Imports differ from dependency declarations: one serves source name resolution, while the other manages libraries or modules for build/runtime.
+- Code generators should request target symbols via an import manager rather than manually concatenating package and class names.
+- Import managers must retain qualified names or symbol identities to distinguish colliding names.
+- Upon collisions, backends can use aliases or qualified names as supported by the target language.
+- Duplicate imports must be deduplicated; unused or implicit imports must be handled per target rules.
+- Stable grouping and sorting keep output readable and minimize unnecessary diffs.
+- Wildcard, static, namespace, and type-only imports carry different semantics across languages.
+- Each output file typically needs its own import context; relative paths must be computed from output file locations.
+- Import plans must account for target version, module system, package mapping, and style options.
+- Import managers must produce deterministic output, check conflicts, and emit diagnostics when symbols cannot be validly referenced.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-1. Quản lý import trong code generation giải quyết vấn đề gì?
-2. Phân biệt import trong mã nguồn với dependency declaration của build system.
-3. Vì sao import manager nên làm việc với target symbol thay vì chỉ tên kiểu DSL?
-4. Tại sao cần lưu qualified name hoặc symbol identity thay vì chỉ simple name?
-5. Khi hai symbol có cùng simple name, backend có thể giải quyết xung đột bằng những cách nào?
-6. Vì sao import manager nên thu thập yêu cầu trước khi finalize danh sách import?
-7. Import trùng và import không dùng được xử lý như thế nào?
-8. Tại sao thứ tự import cần ổn định giữa các lần sinh mã?
-9. Wildcard import có ưu điểm và rủi ro nào?
-10. Phân biệt type-only import với runtime import trong TypeScript.
-11. Khi sinh nhiều tệp TypeScript, relative import path cần được tính từ đâu?
-12. Vì sao mỗi output file thường cần import manager hoặc import context riêng?
-13. Những trường nào cần có trong cache key nếu muốn cache một import plan?
-14. Hãy mô tả các bước import manager thực hiện khi backend Java cần cả `java.util.Date` và `java.sql.Date`.
+1. What problem does import management solve in code generation?
+2. Distinguish source-code imports from build-system dependency declarations.
+3. Why should an import manager work with target symbols rather than DSL type names alone?
+4. Why must qualified names or symbol identities be stored rather than only simple names?
+5. When two symbols share the same simple name, in what ways can the backend resolve the collision?
+6. Why should an import manager collect requests before finalizing the import list?
+7. How are duplicate imports and unused imports handled?
+8. Why must import order remain stable across code generation runs?
+9. What are the advantages and risks of wildcard imports?
+10. Distinguish type-only imports from runtime imports in TypeScript.
+11. When generating multiple TypeScript files, where must relative import paths be computed from?
+12. Why does each output file usually require its own import manager or import context?
+13. Which fields must be included in a cache key if caching an import plan?
+14. Describe the steps an import manager takes when the Java backend needs both `java.util.Date` and `java.sql.Date`.

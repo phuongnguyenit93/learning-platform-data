@@ -1,104 +1,104 @@
-# Giới hạn thu thập tham số chứa dữ liệu nhạy cảm trong advice AOP
+# Limiting Collection of Arguments Containing Sensitive Data in AOP Advice
 
-**Advice** trong lập trình hướng khía cạnh (**Aspect-Oriented Programming – AOP**) có thể quan sát các lời gọi và lần thực thi phương thức, đồng thời nhận thông tin về chữ ký, đối tượng đích, đối tượng đang thực thi, các tham số, kết quả và ngoại lệ tùy cơ chế hỗ trợ. Khả năng nhận dữ liệu này giúp ghi log, audit, tracing và đo lường; nhưng cũng làm một advice ghi log quá rộng trở thành **đường rò rỉ dữ liệu nhạy cảm**.
+**Advice** in **Aspect-Oriented Programming (AOP)** can observe method calls and executions while receiving information about signatures, target objects, executing objects, arguments, results, and exceptions depending on platform support. Receiving this data enables logging, auditing, tracing, and measurement; yet it also turns overly broad logging advice into a **sensitive data leakage channel**.
 
-Một lời gọi nghiệp vụ có thể mang mật khẩu, access token, khóa API, số tài khoản, thông tin sức khỏe, định danh cá nhân, địa chỉ giao hàng hoặc payload tự do do người dùng nhập. Nếu advice mặc định in toàn bộ `args`, serialise object hoặc gọi `toString()`, dữ liệu ấy có thể bị nhân bản vào hệ thống log, công cụ tracing, bộ thu thập metrics, queue, bản sao lưu hoặc trang xử lý sự cố.
+A business call may carry passwords, access tokens, API keys, account numbers, health records, personal identifiers, shipping addresses, or free-form user input. If advice prints the entire `args` by default, serializes objects, or calls `toString()`, that data can be replicated into logging backends, tracing tools, metric collectors, queues, backups, or incident dashboards.
 
-**Nguyên tắc trọng tâm:** giới hạn **ngay tại lúc thu thập**; mặc định **không ghi giá trị tham số**, chỉ lấy những thuộc tính thực sự cần thiết và đã được phân loại là an toàn. Che giấu sau khi dữ liệu thô đã bị gửi đi không phải là biện pháp tương đương.
+**Core principle:** restrict **right at collection time**; by default **do not record argument values**, capturing only attributes that are genuinely required and classified as safe. Masking raw data after it has already been emitted is not equivalent protection.
 
-Bài học này áp dụng cho **AOP nói chung**: phân biệt loại join point, cách expose/binding ngữ cảnh, chính sách tối thiểu hóa dữ liệu, chiến lược biến đổi, giới hạn lưu trữ và cách kiểm thử. Cú pháp pointcut/khả năng đọc tham số phụ thuộc nền tảng AOP; ví dụ Java 17 ở dưới chỉ mô phỏng một lời gọi được chặn qua dynamic proxy để làm rõ các nguyên tắc.
+This lesson applies to **general AOP**: distinguishing join point kinds, context exposure/binding, data minimization policies, transformation strategies, retention limits, and testing approaches. Pointcut syntax and parameter-reading capabilities depend on the AOP platform; the Java 17 example below simply simulates an intercepted call via a dynamic proxy to clarify the principles.
 
-## 1. Đặt đúng ranh giới: pointcut, binding và collection
+## 1. Set the Right Boundaries: Pointcut, Binding, and Collection
 
-Trong AOP:
+In AOP:
 
-- **Join point:** vị trí/sự kiện chương trình mà cơ chế AOP có thể can thiệp, ví dụ method call hoặc method execution khi được hỗ trợ.
-- **Pointcut:** quy tắc chọn join point cần can thiệp, chẳng hạn phương thức thuộc một thành phần hoặc một chữ ký cụ thể.
-- **Advice:** xử lý được chạy ở điểm đã chọn, ví dụ trước khi gọi hoặc sau khi kết thúc.
-- **Context binding/exposure:** cách đưa thông tin của lần thực thi vào advice; có thể gồm `args`, `target`, `this`, signature, result hay exception tùy loại join point.
-- **Weaving:** cách kết hợp advice với code nghiệp vụ bằng khả năng của nền tảng: proxy, biến đổi bytecode hoặc kỹ thuật khác.
+- **Join point:** a program location/event where the AOP mechanism can intercept, such as a method call or method execution when supported.
+- **Pointcut:** a rule selecting which join points to intercept, such as methods belonging to a component or a specific signature.
+- **Advice:** behavior executed at the selected point, such as before invocation or after completion.
+- **Context binding/exposure:** how invocation data is delivered to advice; may include `args`, `target`, `this`, signature, result, or exception depending on join point kind.
+- **Weaving:** how advice is combined with business code using platform capabilities: proxies, bytecode transformation, or other techniques.
 
-Có ba quyết định **khác nhau** cần thực hiện:
+Three **distinct** decisions must be made:
 
-1. **Có được chọn join point này không?** Đây là quyết định phạm vi cấu trúc và điều kiện pointcut.
-2. **Advice có thể nhận thông tin gì?** Đây là khả năng binding của mô hình AOP.
-3. **Thông tin nào được phép thu thập, giữ hoặc phát tán?** Đây là chính sách an toàn dữ liệu.
+1. **Should this join point be selected?** This is a structural scope and pointcut condition decision.
+2. **What information can the advice receive?** This is a binding capability of the AOP model.
+3. **What information is permitted to be collected, retained, or emitted?** This is a data safety policy.
 
-Cơ chế AOP **có thể** cung cấp toàn bộ mảng `Object[] args`, nhưng điều đó không có nghĩa advice **nên** copy toàn bộ mảng vào một event log. Tính năng kỹ thuật và quyền sử dụng dữ liệu là hai việc tách biệt.
+An AOP mechanism **can** pass the entire `Object[] args` array, yet that does not mean advice **should** copy the whole array into a log event. Technical capability and permission to use data are two separate concerns.
 
-Ví dụ mảnh code minh họa:
+Illustrative code snippet:
 
 ~~~java
 checkout.placeOrder(accessToken, shippingAddress, channel, totalCents);
 ~~~
 
-Nếu chỉ cần biết kênh thanh toán và tình trạng thành công, advice có thể phát ra:
+If only the payment channel and success status are needed, the advice can emit:
 
 ~~~text
 event=order.place channel=WEB outcome=SUCCESS
 ~~~
 
-Không có lý do tự động nào để lưu token, địa chỉ, giá trị tổng tiền hoặc toàn bộ `checkout.toString()` chỉ vì những giá trị đó sẵn có tại join point.
+There is no automatic reason to store tokens, addresses, total amounts, or the entire `checkout.toString()` merely because those values are available at the join point.
 
-## 2. Vì sao thu thập tham số tự động lại nguy hiểm?
+## 2. Why Is Automatic Argument Collection Dangerous?
 
-Một mảng args có thể mang dữ liệu từ nhiều vùng tin cậy:
+An `args` array can carry data from multiple trust zones:
 
-| Nhóm dữ liệu | Ví dụ | Rủi ro nếu advice ghi nguyên giá trị |
+| Data Category | Examples | Risk If Advice Logs Raw Values |
 | --- | --- | --- |
-| Bí mật xác thực | Mật khẩu, OTP, API key, refresh token, bearer token | Người có quyền đọc log có thể dùng lại bí mật để truy cập |
-| Định danh phiên | Cookie phiên, session identifier, token reset | Chiếm phiên, liên kết hành vi trái phép |
-| Dữ liệu định danh | Số giấy tờ, địa chỉ, điện thoại, email, tên khách hàng | Xâm phạm riêng tư hoặc liên kết danh tính |
-| Tài chính | Số tài khoản, thông tin thẻ, số dư, nội dung giao dịch | Rò rỉ dữ liệu tài chính, vi phạm chính sách |
-| Dữ liệu đặc biệt nhạy cảm | Hồ sơ sức khỏe, nội dung cá nhân, thông tin trẻ em | Hậu quả riêng tư và pháp lý cao |
-| Bí mật hệ thống | Chuỗi kết nối có mật khẩu, private key, khóa mã hóa | Mở rộng bề mặt tấn công hạ tầng |
-| Payload tự do | Search text, ghi chú, nội dung form, tệp tải lên | Chứa bất kỳ dữ liệu nhạy cảm nào, khó lọc bằng tên |
-| Kết quả và lỗi | Response body, exception message, stack trace | Có thể chứa lại đầu vào, query, token hoặc địa chỉ nội bộ |
+| Authentication secrets | Passwords, OTPs, API keys, refresh tokens, bearer tokens | Anyone with log access can reuse secrets to gain access |
+| Session identifiers | Session cookies, session IDs, reset tokens | Session hijacking, linking unauthorized actions |
+| Identifying data | ID numbers, addresses, phone numbers, emails, customer names | Privacy violations or identity correlation |
+| Financial data | Account numbers, card details, balances, transaction details | Financial data exposure, policy violations |
+| Special sensitive data | Health records, personal content, children's information | High privacy and legal consequences |
+| System secrets | Connection strings with passwords, private keys, encryption keys | Expands infrastructure attack surface |
+| Free-form payloads | Search text, notes, form contents, uploaded files | Can contain any sensitive data, hard to filter by name |
+| Results and errors | Response bodies, exception messages, stack traces | May echo back inputs, queries, tokens, or internal addresses |
 
-Một đối tượng có vẻ vô hại như `OrderRequest` có thể chứa những field bí mật lồng sâu. Gọi `String.valueOf(request)` hoặc serialise toàn bộ object là hành vi **mở rộng phạm vi thu thập**, kể cả khi tên phương thức nghe không liên quan dữ liệu nhạy cảm.
+An innocent-looking object like `OrderRequest` can hold deeply nested secret fields. Calling `String.valueOf(request)` or serializing the entire object **expands collection scope**, even when the method name sounds unrelated to sensitive data.
 
-Dữ liệu có thể bị nhân bản qua nhiều tầng:
+Data can be replicated across many layers:
 
 ~~~text
 Invocation arguments
         |
         v
- Advice giữ/copy giá trị thô
+ Advice retains/copies raw values
         |
         +--> Log formatter / console
         +--> Trace span attribute / baggage
         +--> Event queue / metrics label
         +--> Error reporter / crash dump
-        +--> Tập trung log / backup / kho phân tích
+        +--> Centralized logs / backups / analytics stores
         |
         v
-Nhiều nơi lưu, nhiều quyền truy cập, nhiều vòng đời
+Many storage locations, many access permissions, many lifecycles
 ~~~
 
-Vì vậy, việc định dạng log chỉ là **một điểm bảo vệ**. Cần nghĩ về luồng dữ liệu từ lúc advice đọc args cho đến lúc event bị xóa hoặc được chia sẻ cho hệ thống khác.
+Hence log formatting is only **one defense point**. You must trace the data flow from the moment advice reads `args` until the event is deleted or shared with downstream systems.
 
-## 3. Phân loại dữ liệu trước khi thiết kế advice
+## 3. Classify Data Before Designing Advice
 
-Không nên chờ đến lúc viết dòng log mới đoán tham số có nhạy cảm hay không. Mỗi thao tác được chọn nên có một **hợp đồng ghi nhận dữ liệu (observability data contract)**:
+Do not wait until writing the log statement to guess whether a parameter is sensitive. Each selected operation should have an **observability data contract**:
 
-- **Mục đích:** cần chẩn đoán lỗi, audit hay đo độ trễ?
-- **Loại sự kiện:** thao tác nào, mức độ quan trọng, trạng thái hoàn thành?
-- **Trường được phép:** sự kiện, kênh dạng enum, mã lỗi đã chuẩn hóa, thời lượng hoặc ID tương quan phi nhạy cảm.
-- **Trường cấm:** thông tin xác thực, payload riêng tư, dữ liệu thô không cần thiết.
-- **Biến đổi được phép:** bỏ, phân loại, làm tròn, tổng hợp, mask/tokenize theo chính sách.
-- **Đích gửi:** log, trace, metrics, cảnh báo, audit store.
-- **Quyền truy cập và vòng đời:** ai được đọc, giữ bao lâu, khi nào xóa?
-- **Kiểm thử:** làm sao chứng minh chuỗi canary nhạy cảm không đi vào bất kỳ đầu ra nào?
+- **Purpose:** error diagnostics, auditing, or latency measurement?
+- **Event kind:** which operation, severity, completion status?
+- **Allowed fields:** event, enum channel, normalized error code, duration, or non-sensitive correlation ID.
+- **Forbidden fields:** credentials, private payloads, unnecessary raw data.
+- **Permitted transformations:** omit, categorize, round, aggregate, mask/tokenize per policy.
+- **Destination sinks:** logs, traces, metrics, alerts, audit stores.
+- **Access rights and lifecycle:** who may read, how long retained, when deleted?
+- **Testing:** how to prove sensitive canary strings never appear in any output?
 
-### 3.1 Không đánh giá bằng kiểu dữ liệu đơn giản
+### 3.1. Do Not Judge Simply by Data Type
 
-Một `String` có thể là kênh `"WEB"` hoặc bearer token. Một `int` có thể là số lượng hàng hoặc mã PIN. Một enum có thể mô tả trạng thái thông thường, nhưng cũng có thể là phân loại bệnh. **Không có kiểu Java nào tự chứng minh dữ liệu an toàn để log.**
+A `String` can be channel `"WEB"` or a bearer token. An `int` can be item quantity or a PIN. An enum can describe a normal status, yet can also be a medical diagnosis classification. **No Java type inherently proves data is safe to log.**
 
-Cách làm thích hợp là phân loại **theo ý nghĩa nghiệp vụ và đích thu thập**, không chỉ dựa vào `String`, `int` hay tên tham số.
+The proper approach is classifying **by business meaning and collection destination**, not merely by `String`, `int`, or parameter name.
 
-### 3.2 Chính sách mặc định loại trừ (default-deny)
+### 3.2. Default-Deny Policy
 
-Một quy tắc an toàn có thể là:
+A safe rule can be:
 
 ~~~text
 if field is approved, required, and already safe:
@@ -107,55 +107,55 @@ else:
     do not collect field value
 ~~~
 
-Trường chưa được phân loại **không được tự động cho qua**. Khi thêm một tham số mới, hệ thống log vẫn an toàn theo mặc định. Đây là khác biệt cơ bản giữa **allowlist** và **denylist theo tên trường**.
+Unclassified fields **must not pass through automatically**. When a new parameter is added, logging remains safe by default. This is the fundamental difference between an **allowlist** and a **field-name denylist**.
 
-Denylist có thể bỏ sót tên `pwd`, `credential`, `authorization`, `secretValue` hoặc field lồng sâu dưới một tên khác. Allowlist ngược lại buộc chủ sở hữu hệ thống chủ động tuyên bố điều gì được phép đi vào kênh quan sát.
+A denylist can miss names like `pwd`, `credential`, `authorization`, `secretValue`, or deeply nested fields under another name. Conversely, an allowlist forces system owners to explicitly declare what is allowed into observation channels.
 
-## 4. Tránh những lối tắt dễ làm lộ dữ liệu
+## 4. Avoid Shortcuts That Easily Leak Data
 
-### 4.1 In nguyên mảng args
+### 4.1. Printing the Entire `args` Array
 
 ~~~java
 System.out.println(java.util.Arrays.toString(args));
 ~~~
 
-Đây là **mảnh mã cần tránh đối với dữ liệu không được phân loại**. Nó gọi cách biểu diễn chuỗi của các phần tử; có thể để lộ nhiều trường hoặc chuỗi chứa dữ liệu nhạy cảm. Với mảng lồng nhau, các API biểu diễn sâu còn tăng độ rộng thu thập.
+This is a **snippet to avoid for unclassified data**. It invokes string representations of elements and can expose numerous fields or strings holding sensitive data. With nested arrays, deep representation APIs widen collection even further.
 
-### 4.2 Gọi `toString()` của toàn bộ target hoặc request
+### 4.2. Calling `toString()` on the Whole Target or Request
 
 ~~~java
 logger("request=" + request);
 ~~~
 
-Đây là **mảnh minh họa**, không phải chương trình độc lập. Một `toString()` do mã nghiệp vụ viết có thể in tất cả field, truy cập object lồng nhau, chạy logic không mong muốn hoặc ném ngoại lệ. Advice không nên dựa vào `toString()` của đối tượng tùy ý để quyết định những trường nào được lưu.
+This is an **illustrative snippet**, not a standalone program. A business-written `toString()` may print all fields, traverse nested objects, run unexpected logic, or throw exceptions. Advice should not rely on an arbitrary object's `toString()` to decide which fields get stored.
 
-### 4.3 Dựa hoàn toàn vào regex để che bí mật
+### 4.3. Relying Entirely on Regex to Redact Secrets
 
-Ví dụ thay số thẻ bằng `****` sau khi đã tạo chuỗi log có thể bỏ sót định dạng lạ, dữ liệu phân mảnh hoặc secret xuất hiện ở vị trí không lường trước. Regex phù hợp cho **lớp phòng vệ bổ sung**, không thay việc bỏ trường ngay khi thu thập.
+For example, replacing card numbers with `****` after building a log string can miss unusual formats, fragmented data, or secrets appearing in unexpected places. Regex is suitable as an **additional defense layer**, not a replacement for omitting fields at collection time.
 
-### 4.4 Cho rằng chỉ log DEBUG mới nguy hiểm
+### 4.4. Assuming Only DEBUG Logs Are Risky
 
-Tham số có thể lọt vào event ngay khi tạo dữ liệu, trước khi filter theo mức log, hoặc vào hệ thống tracing và báo lỗi tự động. Log có thể bật ở production khi điều tra sự cố. Cần bảo vệ **bất kể mức log**, không chỉ dựa vào cấu hình tắt DEBUG.
+Parameters can enter events at data creation time, before log-level filtering, or enter automatic tracing and error-reporting systems. Debug logging can also be enabled in production during incident response. Protect **regardless of log level**, rather than relying on DEBUG being turned off.
 
-### 4.5 Ghi thông báo ngoại lệ nguyên văn
+### 4.5. Recording Verbatim Exception Messages
 
 ~~~java
 System.out.println(error.getMessage());
 ~~~
 
-Đây là **mảnh mã rủi ro nếu error message có thể chứa đầu vào**. Ngoại lệ từ HTTP, SQL, validation hoặc ứng dụng có thể nhúng token, địa chỉ, email hoặc payload. Nếu cần trạng thái lỗi, nên chọn **mã lỗi và loại đã chuẩn hóa**, hạn chế ghi chi tiết chưa lọc.
+This is a **risky snippet if error messages can contain inputs**. Exceptions from HTTP, SQL, validation, or application code can embed tokens, addresses, emails, or payloads. When error status is needed, prefer **normalized error codes and types**, avoiding unfiltered details.
 
-## 5. Phạm vi pointcut càng rộng, bề mặt lộ càng lớn
+## 5. Broader Pointcut Scope Means Larger Exposure Surface
 
-Một pointcut chọn mọi method execution trong cả ứng dụng có thể bắt cả:
+A pointcut selecting every method execution across an application can catch:
 
-- Phương thức đăng nhập chứa password/OTP.
-- Phương thức gửi thanh toán chứa dữ liệu thẻ.
-- Phương thức đọc hồ sơ có dữ liệu đặc biệt nhạy cảm.
-- Phương thức xử lý token và khóa hệ thống.
-- Phương thức chỉ dùng nội bộ hoặc mã sinh mà trước đó người viết không để ý.
+- Login methods carrying passwords/OTPs.
+- Payment submission methods carrying card data.
+- Profile-reading methods carrying special sensitive data.
+- Methods handling tokens and system keys.
+- Internal-only methods or generated code the author overlooked.
 
-Vì vậy, một chính sách quan sát tốt thường giới hạn cấu trúc theo **đúng nhóm nghiệp vụ cần quan sát**, sau đó áp dụng **allowlist dữ liệu** ở cấp tham số/trường.
+Thus a sound observation policy usually narrows structural scope to the **exact business group needing observation**, then applies a **data allowlist** at the parameter/field level.
 
 ~~~text
 selected = structuralScope AND allowedJoinPointKind
@@ -169,69 +169,69 @@ event = {
 raw args -> excluded by default
 ~~~
 
-Các biểu thức trên là **giả mã ngữ nghĩa**, không phải cú pháp pointcut phổ quát. Kể cả khi pointcut đủ hẹp, một phương thức thuộc đúng nhóm vẫn có thể nhận secret; phạm vi hẹp không thay thế phân loại field.
+The expressions above are **semantic pseudocode**, not universal pointcut syntax. Even when a pointcut is narrow enough, a method in the right group can still receive secrets; narrow scope does not replace field classification.
 
-### 5.1 Call và execution có thể expose ngữ cảnh khác nhau
+### 5.1. `call` and `execution` Can Expose Different Contexts
 
-Tại **method call join point**, advice có thể quan sát args từ chỗ phát sinh lời gọi, đối tượng đích và đối tượng phía caller nếu mô hình hỗ trợ. Tại **method execution join point**, advice quan sát lần chạy thân phương thức và các tham số của phần thực thi đó.
+At a **method call join point**, advice can observe `args` from the call origin, the target object, and the caller object if supported by the model. At a **method execution join point**, advice observes an execution of the method body and that execution's parameters.
 
-Không phải cơ chế AOP nào cũng expose cả hai loại điểm. Với proxy qua interface, advice chỉ thấy lời gọi **đi qua proxy**; lời gọi trực tiếp hay self-invocation trên target có thể bỏ qua. **Giới hạn phạm vi thu thập** và **giới hạn phạm vi weaving** phải được kiểm chứng riêng: một phép đo không đầy đủ không được trình bày như đã bao phủ mọi đường vào.
+Not every AOP mechanism exposes both point kinds. With interface proxies, advice sees only calls **going through the proxy**; direct calls or self-invocations on the target may bypass it. **Collection-scope limits** and **weaving-scope limits** must be verified separately: an incomplete measurement must not be presented as covering all entry paths.
 
-### 5.2 Target và this cũng có thể chứa secret
+### 5.2. `target` and `this` Can Also Contain Secrets
 
-Không chỉ args: đối tượng `target` hoặc `this` có thể giữ thông tin cấu hình, trạng thái xác thực, cache dữ liệu người dùng và tham chiếu tới object có vòng đời dài. Ghi `target.toString()`, dump toàn bộ field qua reflection hoặc đưa object trực tiếp vào event queue cũng có nguy cơ rò dữ liệu.
+Not only `args`: `target` or `this` objects can hold configuration, authentication state, user data caches, and references to long-lived objects. Logging `target.toString()`, dumping all fields via reflection, or pushing the object straight onto an event queue also risks data leakage.
 
-Nếu chỉ cần biết loại thao tác, dùng **tên sự kiện đã cố định** thay vì trích xuất object. Nếu cần loại target, cân nhắc ánh xạ vào một **nhóm danh mục được duyệt** thay vì in tên lớp đầy đủ, vì tên lớp và đường dẫn nội bộ cũng có thể là thông tin hạ tầng không cần công bố.
+If only the operation kind is needed, use a **fixed event name** instead of extracting the object. If the target kind is needed, consider mapping to an **approved category group** instead of printing full class names, because internal class names and paths can also be infrastructure details better left unpublished.
 
-## 6. Kỹ thuật thu thập an toàn
+## 6. Safe Collection Techniques
 
-### 6.1 Thu thập metadata và trạng thái đã chuẩn hóa
+### 6.1. Collecting Normalized Metadata and Status
 
-Những trường thường dễ kiểm soát hơn nội dung dữ liệu thô:
+These fields are generally easier to control than raw data contents:
 
-| Nhu cầu | Trường có thể xem xét | Điều không nên lấy mặc định |
+| Need | Fields to Consider | What Not to Capture by Default |
 | --- | --- | --- |
-| Đếm lời gọi | Mã sự kiện cố định, success/error | Nguyên mảng tham số |
-| Đo độ trễ | Tên thao tác được duyệt, duration | Response body hoặc credential |
-| Điều tra validation | Mã quy tắc vi phạm, trường phân loại | Giá trị đầu vào bị từ chối |
-| Audit truy cập | Loại thao tác, kết quả allow/deny, chủ thể đã xác thực theo chính sách | Token hoặc payload xác thực |
-| Theo dõi lỗi | Mã lỗi an toàn, nhóm lỗi, request correlation | Exception message chưa lọc |
-| Đo phân bố | Histogram thời gian hoặc lượng dữ liệu được nhóm | Giá trị cá nhân làm label duy nhất |
+| Counting calls | Fixed event code, success/error | Whole parameter array |
+| Measuring latency | Approved operation name, duration | Response body or credentials |
+| Investigating validation | Violated rule code, field category | Rejected input values |
+| Access auditing | Operation kind, allow/deny outcome, authenticated principal per policy | Tokens or authentication payloads |
+| Error tracking | Safe error code, error group, request correlation | Unfiltered exception messages |
+| Distribution metrics | Latency histogram or bucketed data volume | Personal values as unique labels |
 
-Khi một event không cần định danh đối tượng, **bỏ hẳn ID** thường an toàn hơn việc tạo ID thay thế. Nếu thực sự cần correlation, dùng định danh ngẫu nhiên không suy ra thông tin cá nhân và có vòng đời/không gian sử dụng phù hợp.
+When an event does not need an object identifier, **omitting the ID entirely** is usually safer than generating a substitute ID. When correlation is genuinely needed, use random identifiers that cannot deduce personal info and have appropriate lifecycles and usage scope.
 
-### 6.2 Redaction, masking, hashing và tokenization khác nhau
+### 6.2. Redaction, Masking, Hashing, and Tokenization Differ
 
-- **Omission:** bỏ hoàn toàn trường. Đây thường là mặc định tốt nhất cho secret.
-- **Redaction:** thay giá trị bằng nhãn cố định như `<REDACTED>`. Cho biết tham số có mặt nhưng không giữ nội dung.
-- **Masking:** giữ một phần ký tự. Chỉ hợp lệ khi chính sách cho phép; vài ký tự cuối vẫn có thể đủ để liên kết hoặc suy đoán dữ liệu.
-- **Aggregation/bucketing:** thay số cụ thể bằng nhóm có ý nghĩa như `SMALL`, `MEDIUM`, `LARGE`, khi ranh giới được duyệt.
-- **Hashing:** tạo dấu vết một chiều; **hash không salt/không key đối với giá trị dễ đoán vẫn có thể bị dò từ điển**. Kể cả HMAC, giá trị đầu ra có thể là định danh liên kết lâu dài, nên vẫn cần giới hạn quyền và vòng đời.
-- **Tokenization:** ánh xạ dữ liệu sang mã giả thay thế, có thể cho phép tra cứu ngược qua kho ánh xạ được bảo vệ; kho ấy trở thành thành phần nhạy cảm riêng.
-- **Encryption:** bảo vệ nội dung khi lưu/truyền nếu quản lý khóa đúng, nhưng **không xóa bỏ trách nhiệm** tối thiểu hóa thu thập hoặc điều chỉnh quyền đọc giải mã.
+- **Omission:** drop the field completely. Usually the best default for secrets.
+- **Redaction:** replace the value with a fixed label such as `<REDACTED>`. Shows the parameter existed without keeping contents.
+- **Masking:** keep partial characters. Valid only when policy permits; even the last few characters can suffice to correlate or guess data.
+- **Aggregation/bucketing:** replace exact numbers with meaningful buckets like `SMALL`, `MEDIUM`, `LARGE`, with approved boundaries.
+- **Hashing:** produces a one-way digest; **unsalted/unkeyed hashes of predictable values remain vulnerable to dictionary attacks**. Even with HMAC, output values can serve as long-term linkable identifiers, still requiring access limits and lifecycles.
+- **Tokenization:** maps data to substitute pseudonyms, possibly allowing reverse lookup through a protected vault; that vault becomes its own sensitive component.
+- **Encryption:** protects contents at rest/in transit with proper key management, yet **does not remove the duty** to minimize collection or govern decryption permissions.
 
-Không được nói “đã hash nên không còn dữ liệu nhạy cảm” cho mọi trường hợp; tính liên kết qua nhiều event hoặc nguy cơ dò giá trị vẫn có thể tồn tại.
+Never say "it's hashed so it's no longer sensitive" in all cases; cross-event linkability or value guessing risks may still remain.
 
-### 6.3 Không log dữ liệu đầu vào dù có lỗi
+### 6.3. Do Not Log Input Data Even on Errors
 
-Ở nhánh validation fail, log có thể ghi `validation_rule=AMOUNT_NEGATIVE` thay vì `badAmount=-123456789`. Ở nhánh authentication fail, ghi mã lỗi `AUTH_FAILED`, không in credential hay token được cung cấp.
+On validation failure, logs can emit `validation_rule=AMOUNT_NEGATIVE` instead of `badAmount=-123456789`. On authentication failure, emit error code `AUTH_FAILED`, without printing provided credentials or tokens.
 
-Nếu yêu cầu audit cần giữ nhiều thông tin hơn log chẩn đoán thông thường, hãy thiết kế **kênh audit riêng**, dữ liệu được phê duyệt, phân quyền nghiêm ngặt và vòng đời phù hợp. Không nên cho phép một advice log thông thường thu thập vô hạn chỉ vì cùng hệ thống có nhu cầu kiểm toán.
+If audit requirements need more information than routine diagnostic logs, design a **separate audit channel** with approved data, strict access control, and appropriate retention. Do not allow general logging advice to collect unbounded data merely because the same system has auditing needs.
 
-## 7. Java 17: ví dụ chạy độc lập với allowlist và annotation
+## 7. Java 17: Standalone Example with Allowlist and Annotations
 
-Ví dụ sau **không sử dụng ngôn ngữ pointcut của một bộ AOP cụ thể**. Nó dùng dynamic proxy Java để minh họa cách advice có thể nhận `Method` và `args` nhưng **chỉ tạo bản tóm tắt an toàn** cho log.
+The example below **does not use the pointcut language of a specific AOP framework**. It uses a Java dynamic proxy to illustrate how advice can receive `Method` and `args` while **building only a safe summary** for logs.
 
-Hợp đồng:
+Contract:
 
-- `@Sensitive`: tham số chứa thông tin phải che, chỉ log nhãn `<REDACTED>`.
-- `@SafeToLog`: gợi ý một tham số **đã được duyệt** cho mục đích minh họa; code **chỉ cho phép** giá trị thuộc enum `Channel`, không tự log mọi object mang annotation.
-- Không có annotation: `<OMITTED>` theo mặc định.
-- Không log `Method.toString()`, `target.toString()`, toàn bộ `args` hoặc exception message.
-- Với nhánh lỗi, log **category** đã chuẩn hóa, vẫn ném tiếp ngoại lệ nghiệp vụ gốc.
-- Mã là ví dụ **đơn luồng**, không thực hiện thanh toán thật và không xác thực người dùng.
+- `@Sensitive`: parameter holds data to hide; log only the `<REDACTED>` label.
+- `@SafeToLog`: indicates a parameter **approved** for illustration purposes; code **permits only** values of enum `Channel`, rather than blindly logging any object carrying the annotation.
+- No annotation: `<OMITTED>` by default.
+- Never log `Method.toString()`, `target.toString()`, raw `args`, or exception messages.
+- On error paths, log a normalized **category**, while still rethrowing the original business exception.
+- Code is a **single-threaded** example, performs no real payments, and performs no user authentication.
 
-Tạo file `SafeAdviceLoggingDemo.java`:
+Create file `SafeAdviceLoggingDemo.java`:
 
 ~~~java
 import java.lang.annotation.Annotation;
@@ -303,7 +303,7 @@ public class SafeAdviceLoggingDemo {
                 rendered = "<REDACTED>";
             } else if (safe && i < values.length
                     && values[i] instanceof Channel channel) {
-                // name() có tập giá trị hữu hạn được duyệt.
+                // name() has an approved finite set of values.
                 rendered = channel.name();
             }
 
@@ -370,14 +370,14 @@ public class SafeAdviceLoggingDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17+:
+Compile and run with JDK 17+:
 
 ~~~bash
 javac SafeAdviceLoggingDemo.java
 java SafeAdviceLoggingDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 ADVICE event=order.place args=p0=<REDACTED>,p1=<REDACTED>,p2=WEB,p3=<OMITTED>
@@ -389,62 +389,62 @@ ADVICE status=ERROR category=VALIDATION
 CALLER validation error
 ~~~
 
-### 7.1 Vì sao đây là ví dụ thu thập tối thiểu?
+### 7.1. Why Is This an Example of Minimal Collection?
 
-**Thứ nhất**, `sessionToken` và `shippingAddress` ở vị trí 0 và 1 không được chuyển thành chuỗi. Advice chỉ xuất ra nhãn cố định `<REDACTED>`; không cắt chuỗi đầu vào, không in độ dài và không tính hash.
+**First**, `sessionToken` and `shippingAddress` at positions 0 and 1 are never converted to strings. Advice outputs only the fixed label `<REDACTED>`; it does not substring input, log length, or compute hashes.
 
-**Thứ hai**, `channel` là enum với một tập giá trị đã biết; code chỉ dùng `name()` khi annotation cho phép **và** giá trị thực tế thuộc enum đó. Một tham số `String` được gắn cùng annotation sẽ không tự được in nhờ điều kiện kiểm tra kiểu hạn chế.
+**Second**, `channel` is an enum with a known set of values; the code calls `name()` only when the annotation permits **and** the actual value belongs to that enum. A `String` parameter carrying the same annotation would not be printed thanks to the restrictive type check.
 
-**Thứ ba**, `totalCents` không có annotation `@SafeToLog`, nên log chỉ cho biết `p3=<OMITTED>`; nó không suy rằng mọi số nguyên đều an toàn. Tùy hệ thống, giá trị tiền có thể là dữ liệu kinh doanh nhạy cảm.
+**Third**, `totalCents` lacks `@SafeToLog`, so the log reports only `p3=<OMITTED>`; it does not assume every integer is safe. Depending on the system, monetary amounts can be sensitive business data.
 
-**Thứ tư**, advice ghi `SUCCESS` hoặc `ERROR category=VALIDATION` thay vì in kết quả, error message và stack trace. Lỗi nghiệp vụ được truyền ra như cũ; việc ẩn thông tin trên log **không có nghĩa thay đổi ngoại lệ nhận bởi bên gọi**.
+**Fourth**, advice logs `SUCCESS` or `ERROR category=VALIDATION` rather than printing the result, error message, and stack trace. The business error propagates as before; hiding information in logs **does not mean altering the exception received by the caller**.
 
-**Thứ năm**, annotation được đọc từ `Method` của interface `Checkout` mà dynamic proxy cung cấp. Trong ví dụ, annotation được khai báo **trực tiếp ở tham số của interface**. Parameter annotation trên interface không thể mặc định coi là có mặt trên mọi `Method` của lớp triển khai nếu đọc reflection tại một điểm khác. Vì vậy cơ chế AOP thật cần xác định chính xác **chữ ký nào được đọc để phân loại**.
+**Fifth**, annotations are read from the `Method` of the `Checkout` interface supplied by the dynamic proxy. In the example, annotations are declared **directly on the interface parameters**. Parameter annotations on an interface cannot be assumed to appear on the `Method` of the implementation class if reflection is read at a different point. A real AOP mechanism must specify precisely **which signature is read for classification**.
 
-### 7.2 Những giới hạn không được bỏ qua
+### 7.2. Limitations That Must Not Be Ignored
 
-- Dynamic proxy chỉ can thiệp những lời gọi **thông qua proxy**. Nếu gọi trực tiếp `new CheckoutImpl().placeOrder(...)`, advice demo không chạy. Điều này làm phạm vi đo khác, **không chứng minh các đường khác an toàn để log**.
-- Các giá trị `"demo-token"`, `"demo-address"` là **dữ liệu giả** trong mã minh họa, không phải secret thật.
-- Nếu một developer bỏ annotation hoặc thêm tham số mới, chính sách **mặc định bỏ giá trị**; đó là hành vi mong muốn.
-- Annotation là **tín hiệu phân loại**, không tự kiểm định pháp lý hay bảo đảm một field có thật sự an toàn. Quy trình review và kiểm thử vẫn cần thiết.
-- Ví dụ không có logger bất đồng bộ, metric backend, audit store hoặc chính sách retention. Những phần đó cần triển khai theo môi trường thật.
-- Hệ thống có thể có thêm đường log từ thư viện HTTP, ORM, exception handler, request filter hoặc các công cụ profiling độc lập với advice. Bảo đảm riêng tại advice **không bảo đảm toàn ứng dụng không bao giờ lưu secret**.
+- Dynamic proxy intercepts only calls **through the proxy**. Direct calls `new CheckoutImpl().placeOrder(...)` do not run the demo advice. This changes measurement scope and **does not prove other paths are safe to log**.
+- Values `"demo-token"` and `"demo-address"` are **fake data** in illustrative code, not real secrets.
+- If a developer omits annotations or adds a new parameter, the policy **drops the value by default**; that is the desired behavior.
+- Annotations are **classification signals**, not legal compliance checks or guarantees that a field is truly safe. Review and testing remain essential.
+- The example omits asynchronous loggers, metric backends, audit stores, and retention policies. Those must be implemented per the real environment.
+- Systems may have additional logging paths from HTTP libraries, ORMs, exception handlers, request filters, or profilers independent of advice. Guarantees inside advice alone **do not guarantee the whole application never stores secrets**.
 
-## 8. Nhận dữ liệu theo loại advice mà không làm lộ bí mật
+## 8. Receiving Data by Advice Kind Without Leaking Secrets
 
-### 8.1 Before advice
+### 8.1. Before Advice
 
-Before advice thường thấy args trước khi gọi nghiệp vụ. Nó phù hợp để ghi **tên sự kiện an toàn**, số lượng tham số nếu cần, correlation ID hoặc thời điểm bắt đầu. Nhưng **chưa có kết quả**; không được ghi `success=true` tại điểm này chỉ vì phương thức đã được gọi.
+Before advice typically sees `args` prior to invoking business logic. It fits logging **safe event names**, argument count if needed, correlation IDs, or start timestamps. However, **no result exists yet**; never log `success=true` here simply because the method was called.
 
-Một điểm rủi ro là in **mọi tham số đầu vào** trước cả khi biết phương thức có được phép chạy hay không. Người dùng độc hại có thể cố đưa dữ liệu nhạy cảm hoặc chuỗi gây log injection vào các đối số.
+One risk is printing **all input parameters** before even knowing whether the method is permitted to run. Malicious users may try to inject sensitive data or log-injection strings into arguments.
 
-### 8.2 After returning advice
+### 8.2. After-Returning Advice
 
-Loại này có thể nhận **giá trị trả về** ngoài args. Kết quả còn nhạy cảm hơn đầu vào: thông tin hồ sơ, access token mới cấp, dữ liệu tài chính hoặc nội dung tìm kiếm. Nếu mục tiêu chỉ là đếm thành công, lưu `outcome=SUCCESS` thay vì serialize response.
+This kind can receive the **return value** in addition to `args`. Results can be even more sensitive than inputs: profile details, newly issued access tokens, financial data, or search results. If the goal is merely counting successes, log `outcome=SUCCESS` rather than serializing the response.
 
-Đừng giả định kết quả trả về là “an toàn vì là output đã được duyệt”. Nó có thể thuộc một phạm vi phân quyền cao hơn log store.
+Do not assume a return value is "safe because it is approved output." It may belong to a higher privilege level than the log store.
 
-### 8.3 After throwing advice
+### 8.3. After-Throwing Advice
 
-Ngoại lệ có thể chứa input trong message, suppressed exceptions, cause chain và stack trace. Một điểm ghi lỗi chung nên phân loại theo **mã lỗi đã duyệt**; chỉ truyền message và trace vào nơi có mức bảo vệ tương xứng khi có cơ sở cần thiết và chính sách rõ.
+Exceptions can contain inputs in messages, suppressed exceptions, cause chains, and stack traces. A general error-logging point should classify by **approved error codes**; transmit messages and traces only to destinations with commensurate protection when justified and governed by clear policy.
 
-Nếu advice chỉ bắt lỗi để log, nó thường cần **bảo toàn ngoại lệ gốc**; đừng đổi đường thất bại thành thành công chỉ vì muốn giấu lỗi khỏi log.
+If advice catches errors solely to log, it should normally **preserve the original exception**; do not turn a failure path into success just to keep errors out of logs.
 
-### 8.4 Around advice
+### 8.4. Around Advice
 
-Around advice có thể đọc args, gọi tiếp, đổi tham số, đổi kết quả hoặc short-circuit nếu mô hình hỗ trợ. Nó cần tránh:
+Around advice can read `args`, proceed, alter parameters, alter results, or short-circuit if supported by the model. It must avoid:
 
-- Copy toàn bộ args và giữ trong closure/queue lâu hơn yêu cầu.
-- Ghi raw args trước khi gọi tiếp và raw result sau khi trả về.
-- Gọi `toString()` hoặc serializer toàn diện trong `finally`.
-- Trả về nội dung đã bị mask **cho bên gọi** chỉ vì muốn mask log, làm sai hợp đồng nghiệp vụ.
-- Gọi lại `proceed` nhiều lần gây lặp side effect chỉ để thu thập thêm dữ liệu.
+- Copying all `args` and keeping them in closures/queues longer than required.
+- Logging raw `args` before proceeding and raw results after returning.
+- Calling `toString()` or broad serializers inside `finally`.
+- Returning masked content **to the caller** just to mask logs, breaking business contracts.
+- Calling `proceed` multiple times and repeating side effects just to gather extra data.
 
-**Che dữ liệu khi phát event quan sát** phải tách khỏi **dữ liệu nghiệp vụ được chuyển tiếp**. Không tự sửa token/địa chỉ mà nghiệp vụ cần dùng chỉ nhằm làm log an toàn.
+**Masking data when emitting observation events** must be kept separate from **business data forwarded onward**. Do not alter tokens or addresses needed by business logic just to make logs safe.
 
-## 9. Dữ liệu cấu trúc: mục tiêu tốt hơn nội dung tự do
+## 9. Structured Data: A Better Target Than Free-Form Text
 
-Một event có cấu trúc hữu ích có thể gồm:
+A useful structured event might look like:
 
 ~~~text
 event_name: order.place
@@ -455,159 +455,159 @@ duration_bucket: UNDER_50_MS
 trace_id: an approved random correlation identifier
 ~~~
 
-Các giá trị trên là ví dụ của **event schema được thiết kế trước**, không phải dữ liệu thật của một người dùng. Dữ liệu cấu trúc có ích vì:
+These values are examples of a **pre-designed event schema**, not real user data. Structured data helps because:
 
-- Mỗi field có mô tả, loại, ranh giới và chính sách rõ.
-- Có thể giới hạn các trường vào tập enum hoặc khoảng giá trị được duyệt.
-- Dễ kiểm thử sự vắng mặt của field nhạy cảm.
-- Dễ áp dụng thời hạn giữ và quyền truy cập riêng cho mỗi loại sự kiện.
-- Giảm nhu cầu gắn payload tự do vào một chuỗi lớn khó kiểm soát.
+- Each field has a clear description, type, boundary, and policy.
+- Fields can be constrained to approved enums or value ranges.
+- Absence of sensitive fields is easy to test.
+- Distinct retention periods and access rights can apply per event type.
+- Reduces temptation to concatenate free-form payloads into a large, hard-to-control string.
 
-Ngay cả trace ID hoặc mã đối tượng nghiệp vụ cũng có thể **giúp liên kết hoạt động của một cá nhân**. Chúng cần được xem xét theo mục đích và phạm vi; “không phải password” không đồng nghĩa “không nhạy cảm”.
+Even trace IDs or business object codes can **help correlate an individual's activity**. Evaluate them by purpose and scope; "not a password" does not mean "not sensitive".
 
-### 9.1 Cardinality cao cũng là rủi ro
+### 9.1. High Cardinality Is Also a Risk
 
-Đưa email, user ID, số tài khoản, request body hoặc token vào **metric labels** tạo ra rất nhiều chuỗi giá trị khác nhau, gây quá tải lưu trữ và làm lộ dữ liệu trong hệ thống metrics. Để phân tích tỷ lệ lỗi hoặc latency, thường dùng nhãn **bounded** như tên thao tác, trạng thái và nhóm nguyên nhân, không dùng định danh cá nhân làm label.
+Putting emails, user IDs, account numbers, request bodies, or tokens into **metric labels** generates vast numbers of distinct string values, overloading storage and leaking data into the metrics system. To analyze error rates or latency, normally use **bounded** labels such as operation name, status, and cause group—not personal identifiers as labels.
 
-### 9.2 Chống log injection
+### 9.2. Preventing Log Injection
 
-Nếu thật sự phải ghi một chuỗi do bên ngoài cung cấp, cần chặn hoặc escape đúng theo format sink: xuống dòng, carriage return, dấu phân cách, control characters và cấu trúc có thể phá định dạng log. Ưu tiên sử dụng API structured logging có escaping đúng, giới hạn kích thước và schema đã duyệt.
+If an externally provided string must genuinely be recorded, block or escape according to the sink format: newlines, carriage returns, delimiters, control characters, and structures capable of breaking log formats. Prefer structured logging APIs with proper escaping, size limits, and approved schemas.
 
-Sanitization định dạng **không** thay phân loại độ nhạy. Một token đã escape an toàn khỏi log injection vẫn là một token bị lộ nếu ghi nguyên giá trị.
+Format sanitization does **not** replace sensitivity classification. A token safely escaped against log injection is still a leaked token if logged verbatim.
 
-## 10. Giới hạn về vòng đời và nơi lưu
+## 10. Limits on Lifetimes and Storage Locations
 
-### 10.1 Ngay trong bộ nhớ advice
+### 10.1. Right Inside Advice Memory
 
-Đừng giữ tham chiếu toàn bộ `args`, `target`, `this` hoặc response vào một queue lâu dài khi chỉ cần ba trường an toàn. Nếu log bất đồng bộ, hãy tạo **sự kiện nhỏ, bất biến và đã lọc**, thay vì chuyển toàn bộ object rồi định dạng ở consumer.
+Do not store references to entire `args`, `target`, `this`, or responses in a long-lived queue when only three safe fields are needed. For asynchronous logging, create a **small, immutable, filtered event**, rather than passing whole objects and formatting in the consumer.
 
-Sao chép mảng bằng `args.clone()` là **sao chép nông**: các object bên trong vẫn được chia sẻ. Nếu nội dung mutable thay đổi, event ghi sau có thể phản ánh thời điểm khác và làm lộ dữ liệu không lường trước.
+Copying arrays with `args.clone()` is a **shallow copy**: objects inside remain shared. If mutable contents change, an event formatted later may reflect a different moment and leak unexpected data.
 
-### 10.2 Khi truyền đi
+### 10.2. In Transit
 
-Kênh log/trace/audit cần bảo vệ tính bí mật và toàn vẹn khi truyền, cấu hình endpoint đúng, dùng credentials theo nguyên tắc ít quyền. Đảm bảo các hệ thống thu thập thứ ba được phê duyệt trước khi gửi dữ liệu; một SDK telemetry không phải nơi mặc định được phép nhận mọi payload.
+Log/trace/audit channels need confidentiality and integrity protection in transit, accurate endpoint configuration, and least-privilege credentials. Ensure third-party collection systems are approved before sending data; a telemetry SDK is not implicitly authorized to receive all payloads.
 
-### 10.3 Khi lưu trữ và truy cập
+### 10.3. At Rest and Access
 
-- Phân quyền theo vai trò, hạn chế người có thể truy vấn log.
-- Có retention và cơ chế xóa phù hợp chính sách và quy định áp dụng.
-- Xem xét dữ liệu trong bản sao lưu, kho thứ cấp, export và môi trường thử nghiệm.
-- Bảo vệ quyền xem, chia sẻ, tải xuống, tìm kiếm và đối chiếu sự kiện.
-- Kiểm tra nhà cung cấp log/trace có phù hợp với phân loại dữ liệu thực tế.
-- Ghi nhận và kiểm toán việc truy cập log nhạy cảm nếu cần.
+- Role-based access control, restricting who can query logs.
+- Retention and deletion mechanisms matching applicable policies and regulations.
+- Review data in backups, secondary stores, exports, and test environments.
+- Protect permissions to view, share, download, search, and correlate events.
+- Verify log/trace vendors align with actual data classifications.
+- Record and audit access to sensitive logs if required.
 
-Việc **mã hóa lúc lưu** là biện pháp quan trọng, nhưng không cho phép thu thập tùy ý. Dữ liệu nhạy cảm không cần thiết vẫn nên bị loại **trước** khi đến kho lưu trữ.
+**Encryption at rest** is important, yet does not permit arbitrary collection. Unnecessary sensitive data should still be dropped **before** reaching storage.
 
-## 11. Kiểm thử để chứng minh không rò qua advice
+## 11. Testing to Prove No Leaks Through Advice
 
-Một bài kiểm thử tốt phải dùng **giá trị canary giả** có thể tìm kiếm dễ dàng, ví dụ chuỗi như `CANARY_DO_NOT_RECORD_123` đặt vào tham số được phân loại sensitive. Sau đó chạy đủ các đường và kiểm tra không có chuỗi canary trong bất kỳ event/trace/metric được hệ thống thử nghiệm thu thập.
+A good test must use **fake canary values** that are easy to search for, such as a string like `CANARY_DO_NOT_RECORD_123` placed in parameters classified as sensitive. Run all paths and verify that the canary string appears nowhere in any event/trace/metric captured by the test harness.
 
-Nên kiểm tra:
+Test:
 
-1. **Success:** lời gọi thành công không in token, thông tin cá nhân, request body hoặc response nhạy cảm.
-2. **Validation failure:** input sai không được đưa nguyên vào exception log.
-3. **Backend failure:** lỗi từ thư viện/thân phương thức không làm advice vô tình in thông báo chứa dữ liệu nhạy cảm.
-4. **Tham số mới:** nếu thêm field chưa được phân loại, mặc định bị bỏ.
-5. **Object lồng nhau:** `CustomerRequest` chứa secret không bị serialize nguyên object.
-6. **`null`, array, collection, varargs, generic:** cách duyệt không làm mất an toàn khi loại dữ liệu thay đổi.
-7. **Overload:** các chữ ký cùng tên không dùng nhầm metadata annotation hoặc chỉ số tham số.
-8. **Interface/override/proxy:** code đọc annotation tại `Method` đúng như thiết kế; phương thức triển khai không tự được giả định kế thừa parameter annotation.
-9. **After returning / throwing / finally:** không lộ kết quả và message lỗi khi advice ở nhiều giai đoạn.
-10. **Multiple advice:** lớp ngoài và trong không tạo thêm bản sao raw args do một bên lọc còn bên kia log toàn bộ.
-11. **Dynamic sampling / debug level:** bật mức chi tiết cao vẫn không được xuất secret.
-12. **Async logging:** queue/event cuối cùng đã chứa dữ liệu an toàn, không có object nhạy cảm được giữ chờ format.
-13. **Metrics/tracing:** label/attribute và baggage không chứa payload.
-14. **Sink:** cả console, file, collector, exporter, error reporter, backup được kiểm tra ở phạm vi có thể quan sát.
-15. **Performance:** phân loại và tạo event đủ nhanh; advice không gây reentrancy, deadlock hoặc tăng contention quá mức.
+1. **Success:** successful calls never print tokens, personal data, request bodies, or sensitive responses.
+2. **Validation failure:** bad inputs are not copied verbatim into exception logs.
+3. **Backend failure:** errors from libraries or method bodies do not cause advice to accidentally print messages containing sensitive data.
+4. **New parameters:** adding an unclassified field drops it by default.
+5. **Nested objects:** `CustomerRequest` containing secrets is not serialized as a whole object.
+6. **`null`, arrays, collections, varargs, generics:** traversal remains safe when data types vary.
+7. **Overloads:** signatures sharing a name do not misread annotation metadata or parameter indices.
+8. **Interfaces/overrides/proxies:** code reads annotations from the designed `Method`; implementation methods are not assumed to inherit interface parameter annotations.
+9. **After returning / throwing / finally:** results and error messages are not leaked across multi-stage advice.
+10. **Multiple advice:** outer and inner layers do not create an extra raw copy of `args` where one filters and another logs everything.
+11. **Dynamic sampling / debug levels:** turning up verbosity still must not emit secrets.
+12. **Async logging:** queues/final events already hold safe data, with no sensitive objects queued awaiting formatting.
+13. **Metrics/tracing:** labels/attributes and baggage contain no payloads.
+14. **Sinks:** console, files, collectors, exporters, error reporters, and backups are checked within observable scope.
+15. **Performance:** classification and event creation are fast enough; advice causes no reentrancy, deadlocks, or excessive contention.
 
-**Kiểm tra bằng điều kiện phủ định:** `assert(!capturedOutput.contains(canary))` cho mọi đích quan sát được trong test. Đồng thời kiểm tra **những event được phép vẫn tồn tại** để tránh tình trạng “an toàn” bằng cách vô hiệu hóa toàn bộ audit bắt buộc.
+**Negative assertion check:** `assert(!capturedOutput.contains(canary))` across all observable destinations in the test. Also verify **permitted events still appear**, avoiding being "safe" by disabling mandatory auditing altogether.
 
-Không đưa secret thật vào test. Canaries giả có cấu trúc nhận diện riêng giúp phát hiện rò dữ liệu mà không làm phát sinh một vụ rò thật.
+Never put real secrets into tests. Fake canaries with recognizable patterns catch leaks without creating a real breach.
 
-## 12. Tình huống thiết kế: cùng một phương thức, ba nhu cầu khác nhau
+## 12. Design Scenario: One Method, Three Different Needs
 
-Giả sử nghiệp vụ `registerAccount(email, password, consent)` và ba nhóm muốn dùng cùng join point.
+Suppose business operation `registerAccount(email, password, consent)` has three teams wanting to use the same join point.
 
-**Nhóm vận hành** cần biết tỷ lệ thành công và latency. Event phù hợp có thể là `event=account.register`, `outcome=SUCCESS/ERROR`, `duration_ms`. Không cần email hay password.
+**Operations team** needs success rate and latency. A suitable event could be `event=account.register`, `outcome=SUCCESS/ERROR`, `duration_ms`. Neither email nor password is needed.
 
-**Nhóm bảo mật** cần phát hiện các lần đăng ký đáng ngờ. Nó có thể cần trạng thái xác thực, mã nguyên nhân và dấu hiệu gian lận đã chuẩn hóa; nếu cần định danh để điều tra, phải dùng phương pháp được phê duyệt và kho audit có kiểm soát, không tự phát tán email/password vào log ứng dụng.
+**Security team** needs to detect suspicious registrations. It may need verification status, reason codes, and normalized fraud signals; if an identifier is needed for investigation, it must use approved methods and controlled audit stores rather than broadcasting emails/passwords into application logs.
 
-**Nhóm sản phẩm** cần phân tích lựa chọn consent. Có thể cần các giá trị boolean/enum được duyệt và tổng hợp, nhưng cần xem mục đích thu thập, thông báo, quyền riêng tư và giới hạn lưu giữ. Không được suy rằng “đã có args nên dùng toàn bộ args cho analytics”.
+**Product team** needs to analyze consent choices. Approved, aggregated boolean/enum values might be needed, yet collection purpose, notice, privacy, and retention limits must be assessed. Do not infer "since we have `args`, send all `args` to analytics".
 
-**Kết luận tình huống:** một join point có thể phục vụ nhiều mục tiêu, nhưng **mỗi mục tiêu cần schema thu thập riêng**. Gộp các nhu cầu thành một “log everything” sẽ làm tăng rủi ro mà không nhất thiết cải thiện khả năng phân tích.
+**Scenario conclusion:** one join point can serve multiple goals, yet **each goal needs its own collection schema**. Merging requirements into "log everything" raises risk without necessarily improving analytics.
 
-## 13. Các lỗi thường gặp và cách sửa
+## 13. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách tiếp cận tốt hơn |
+| Mistake | Consequence | Better Approach |
 | --- | --- | --- |
-| Log toàn bộ `args` | Rò token, PII, payload lồng nhau | Mặc định omit; allowlist các field tối thiểu |
-| Log mọi `target.toString()` | Rò trạng thái object và thông tin nội bộ | Ghi tên thao tác/nhóm target đã được duyệt |
-| Cho rằng String không nhạy cảm nếu tên là `message` | Tên trường không bảo đảm ý nghĩa | Phân loại theo hợp đồng nghiệp vụ |
-| Dùng blacklist tên `password` duy nhất | Bỏ sót tên khác và trường nested | Default-deny và review schema |
-| Dùng hash đơn giản của email/token | Có thể bị dò và liên kết lâu dài | Omit hoặc dùng cơ chế bảo vệ được phê duyệt |
-| Mask bằng regex sau khi đã gửi log | Bản thô có thể đã tới nhiều sink | Biến đổi trước khi phát event |
-| Ghi exception message trong catch | Message có thể chứa input nhạy cảm | Mã lỗi an toàn, kiểm tra riêng exception detail |
-| In kết quả từ after advice | Response có thể chứa dữ liệu nhạy cảm | Log status hoặc số liệu đã tổng hợp |
-| Tin rằng DEBUG tắt nên không có rủi ro | Có exporter/queue/sink khác | Áp dụng giới hạn ở nguồn thu thập |
-| Bỏ audit bắt buộc để tránh log | Mất dấu vết an ninh | Schema audit tối thiểu có kiểm soát |
-| Sử dụng mọi ID làm metrics label | Cardinality cao và rò định danh | Nhóm trạng thái/tên thao tác hữu hạn |
-| Bắt lớp proxy rồi coi đã bao phủ mọi đường gọi | Direct/self-call có thể bỏ qua proxy | Xác minh phạm vi weaving và mọi điểm bắt buộc |
-| Lưu args cho async formatter | Giữ tham chiếu nhạy cảm, dữ liệu đổi | Tạo event đã lọc và bất biến ngay tại advice |
-| Dùng annotation mà không kiểm thử | Metadata có thể nằm ở chữ ký khác | Xác nhận nguồn Method và chính sách mặc định |
+| Logging all `args` | Leaks tokens, PII, nested payloads | Omit by default; allowlist minimal fields |
+| Logging every `target.toString()` | Leaks object state and internal details | Log approved operation names / target categories |
+| Assuming a `String` named `message` is safe | Field name guarantees no semantics | Classify per business contract |
+| Relying solely on a denylist for `password` | Misses other names and nested fields | Default-deny and schema reviews |
+| Using plain hashes of emails/tokens | Vulnerable to guessing and long-term linking | Omit or use approved protection mechanisms |
+| Masking with regex after emitting logs | Raw copy may have hit multiple sinks | Transform before emitting events |
+| Logging exception messages in `catch` | Messages may echo sensitive inputs | Safe error codes; inspect exception details separately |
+| Printing results from after advice | Responses may hold sensitive data | Log status or aggregated counts |
+| Believing disabled DEBUG prevents risk | Other exporters/queues/sinks exist | Enforce limits at the collection source |
+| Dropping mandatory audits to avoid logs | Loss of security trail | Controlled minimal audit schema |
+| Using all IDs as metric labels | High cardinality and identity leakage | Finite status/operation-name groups |
+| Wrapping a proxy and assuming full coverage | Direct/self-calls can bypass proxy | Verify weaving scope and all mandatory points |
+| Saving `args` for async formatters | Retains sensitive references; data mutates | Build filtered, immutable events right in advice |
+| Using annotations without tests | Metadata may live on a different signature | Confirm `Method` source and default policies |
 
-## 14. Checklist trước khi đưa một advice thu thập dữ liệu vào vận hành
+## 14. Checklist Before Putting Data-Collecting Advice into Production
 
-- [ ] Xác định **mục đích hợp lệ** của từng trường trong event.
-- [ ] Chọn đúng **join point/pointcut**, không dùng phạm vi rộng chỉ vì dễ viết.
-- [ ] Biết `args`, `this`, `target`, `result`, `exception` thực chất là dữ liệu nào ở loại điểm đang xét.
-- [ ] Có bảng phân loại và **default-deny** cho tham số chưa được duyệt.
-- [ ] Không in secret/token/password và payload nhạy cảm, kể cả trong nhánh lỗi.
-- [ ] Không gọi `toString()` hoặc serializer trên object tùy ý.
-- [ ] Nếu dùng annotation, xác minh metadata đúng interface/method/parameter và inheritance/override.
-- [ ] Chỉ phát event **nhỏ, có schema, đã lọc**; không chuyển raw args tới queue.
-- [ ] Các field động được giới hạn kích thước, escape an toàn, không tạo metrics label cardinality vô hạn.
-- [ ] Correlation ID hoặc định danh thay thế tuân thủ chính sách quyền riêng tư.
-- [ ] Sinks và bên thứ ba được phân quyền, mã hóa và áp dụng retention.
-- [ ] Kiểm thử canary qua success/failure/debug/async và nhiều advice cùng can thiệp.
-- [ ] Chức năng audit bắt buộc vẫn hoạt động với **dữ liệu tối thiểu đã được duyệt**.
-- [ ] Advice không làm biến đổi kết quả, ngoại lệ hoặc tác dụng phụ nghiệp vụ chỉ để thay đổi log.
-- [ ] Đánh giá định kỳ khi thêm tham số hoặc mở rộng schema.
+- [ ] Identify a **legitimate purpose** for every field in an event.
+- [ ] Pick the right **join point/pointcut**, avoiding overly broad scope just for convenience.
+- [ ] Know what `args`, `this`, `target`, `result`, and `exception` actually represent at that point kind.
+- [ ] Have a classification table and **default-deny** for unapproved parameters.
+- [ ] Never print secrets/tokens/passwords or sensitive payloads, including on error paths.
+- [ ] Never call `toString()` or serializers on arbitrary objects.
+- [ ] If using annotations, verify metadata across interfaces/methods/parameters and inheritance/overrides.
+- [ ] Emit only **small, schema-defined, filtered** events; never pass raw `args` to queues.
+- [ ] Bound dynamic field sizes, escape safely, and avoid unbounded metric label cardinality.
+- [ ] Ensure correlation IDs or substitute identifiers comply with privacy policies.
+- [ ] Enforce access control, encryption, and retention on sinks and third parties.
+- [ ] Run canary tests across success, failure, debug, async, and multi-advice compositions.
+- [ ] Keep mandatory audits working with **approved minimal data**.
+- [ ] Ensure advice does not alter results, exceptions, or business side effects just to change logs.
+- [ ] Re-evaluate periodically when adding parameters or expanding schemas.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** Một advice có thể truy cập `Object[] args`. Có nên mặc định ghi `Arrays.deepToString(args)` để dễ debug?
+**Question 1.** An advice can access `Object[] args`. Should it log `Arrays.deepToString(args)` by default for easier debugging?
 
-**Đáp:** không. Điều đó có thể serialize dữ liệu nhạy cảm hoặc object lồng nhau. Cần allowlist các trường đã phân loại an toàn, thường chỉ giữ tên thao tác và trạng thái.
+**Answer:** no. That can serialize sensitive data or nested objects. Allowlist fields classified as safe, typically keeping only operation name and status.
 
-**Câu 2.** Nếu thay số tài khoản bằng SHA-256 không có key rồi ghi vào log, dữ liệu có chắc đã vô danh?
+**Question 2.** If an account number is replaced with an unkeyed SHA-256 hash and logged, is the data guaranteed anonymous?
 
-**Đáp:** không. Dữ liệu có không gian giá trị hạn chế có thể bị dò từ điển; hash còn có thể làm liên kết nhiều sự kiện. Cần ưu tiên omission, hoặc cơ chế pseudonymization/hashing được phê duyệt với quản lý khóa và vòng đời phù hợp.
+**Answer:** no. Data with a bounded value space is susceptible to dictionary attacks; hashes also enable linking across events. Prefer omission, or approved pseudonymization/hashing with proper key management and lifecycles.
 
-**Câu 3.** Nếu advice after returning nhận object response, có thể coi nó an toàn vì là dữ liệu do server tạo không?
+**Question 3.** If after-returning advice receives a response object, can it be considered safe because it is server-generated data?
 
-**Đáp:** không. Response có thể chứa thông tin riêng tư, token hoặc bí mật thương mại. Chỉ ghi metadata/kết quả tổng quát được duyệt.
+**Answer:** no. Responses can contain private info, tokens, or trade secrets. Log only approved metadata/summary outcomes.
 
-**Câu 4.** Nếu tên phương thức là `getCustomer`, ta nên log `customerId` để đo latency theo từng khách không?
+**Question 4.** If a method is named `getCustomer`, should we log `customerId` to measure per-customer latency?
 
-**Đáp:** thông thường không dùng ID khách hàng làm label metrics; cardinality cao và làm lộ mối liên kết. Dùng tên thao tác, trạng thái và duration histogram; nếu phải có correlation trong kênh riêng, cần thiết kế có kiểm soát.
+**Answer:** normally do not put customer IDs into metric labels; cardinality is high and it leaks associations. Use operation name, status, and duration histograms; if correlation is required in a separate channel, design it with strict controls.
 
-**Câu 5.** Một param có `@SafeToLog`; vậy có thể gọi `String.valueOf(value)` dù nó là object bất kỳ không?
+**Question 5.** A parameter carries `@SafeToLog`; can we call `String.valueOf(value)` on it even if it is an arbitrary object?
 
-**Đáp:** không. Annotation không thay thế xác minh loại và ý nghĩa giá trị. Ví dụ Java giới hạn việc xuất dữ liệu vào enum `Channel`; object tùy ý vẫn bị omit.
+**Answer:** no. Annotations do not replace verifying value type and meaning. The Java example restricts output to the `Channel` enum; arbitrary objects remain omitted.
 
-**Câu 6.** Nếu proxy advice đã không ghi token, có nghĩa không còn rủi ro rò token trong toàn ứng dụng không?
+**Question 6.** If proxy advice does not log tokens, does that mean there is no token-leakage risk anywhere in the application?
 
-**Đáp:** không. HTTP logging, exception formatter, tracing exporter, ORM, profiler hoặc lời gọi không đi qua proxy vẫn có thể thu thập. Cần kiểm soát theo **toàn luồng dữ liệu**.
+**Answer:** no. HTTP logging, exception formatters, trace exporters, ORMs, profilers, or calls bypassing the proxy can still capture them. Control across the **entire data flow**.
 
-**Câu 7.** Một audit bắt buộc cần biết ai thực hiện thao tác. Có nên tắt toàn bộ audit để không lưu PII?
+**Question 7.** A mandatory audit needs to know who performed an action. Should all auditing be turned off to avoid storing PII?
 
-**Đáp:** không. Cần phân biệt nhật ký nghiệp vụ thường và audit được kiểm soát; audit nên dùng chỉ danh tính đã xác thực và các trường tối thiểu theo chính sách, có phân quyền và retention rõ.
+**Answer:** no. Distinguish routine diagnostic logs from controlled audits; audits should use only authenticated identities and minimal policy-approved fields, with explicit access control and retention.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [OWASP Logging Cheat Sheet – Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): phân loại những nhóm dữ liệu thường không nên ghi nguyên vào log, bảo vệ đường truyền/kho lưu và tránh log injection.
-- [OWASP Secure Logging Benchmark](https://owasp.github.io/www-project-secure-logging-benchmark/): các rủi ro thực tế khi dữ liệu xác thực và dữ liệu cá nhân đi vào log.
-- [Java SE 17 – Executable.getParameterAnnotations()](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Executable.html#getParameterAnnotations()): đọc annotation của từng tham số theo thứ tự khai báo.
-- [Java SE 17 – Dynamic Proxy](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Proxy.html): lớp proxy và cơ chế chuyển lời gọi qua InvocationHandler.
+- [OWASP Logging Cheat Sheet – Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): classifies data categories that generally should not be logged verbatim, protecting transit/storage, and preventing log injection.
+- [OWASP Secure Logging Benchmark](https://owasp.github.io/www-project-secure-logging-benchmark/): real-world risks when authentication and personal data enter logs.
+- [Java SE 17 – Executable.getParameterAnnotations()](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Executable.html#getParameterAnnotations()): reading annotations of each parameter in declaration order.
+- [Java SE 17 – Dynamic Proxy](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Proxy.html): proxy classes and call forwarding via `InvocationHandler`.
 
-**Ghi nhớ:** Một advice nhận được tham số không có nghĩa nó được phép **thu thập toàn bộ tham số**. Hãy chọn đúng join point, hiểu ngữ cảnh, mặc định không lưu dữ liệu thô, chỉ tạo event tối thiểu đã phân loại và kiểm thử nhiều đường ghi để tránh rò rỉ. Quan sát tốt là quan sát **đủ để vận hành đúng**, không phải thu thập càng nhiều càng tốt.
+**Takeaway:** Just because an advice receives arguments does not mean it is allowed to **collect all arguments**. Pick the right join point, understand the context, omit raw data by default, emit only classified minimal events, and test multiple logging paths to prevent leaks. Good observability is observing **enough to operate properly**, not collecting as much as possible.

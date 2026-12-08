@@ -1,142 +1,142 @@
-# Giá trị biên, dữ liệu thiếu và đầu vào không hợp lệ
+# Boundary Values, Missing Data, and Invalid Inputs
 
-Trong module `CODE_QUALITY_FUNDAMENTALS`, mục tiêu là hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Ở chương **Tính đúng đắn**, một trong những câu hỏi quan trọng nhất là: *Chương trình hành xử thế nào khi dữ liệu nằm đúng ranh giới được phép, thiếu thông tin hoặc vi phạm hợp đồng đầu vào?*
+In the `CODE_QUALITY_FUNDAMENTALS` module, the goal is to understand the properties that determine whether source code is **reliable, understandable, and easy to change**. In the **Correctness** chapter, one of the most important questions is: *How does the program behave when data sits right on an allowed boundary, lacks information, or violates the input contract?*
 
-Phần mềm thường được thử bằng ví dụ “đẹp”: số lượng 5, giá tiền 100.000 đồng, tên khách hàng có đủ ký tự. Nhưng nhiều lỗi chỉ xuất hiện ở **0, giá trị tối đa, chuỗi rỗng, trường bị thiếu, ngày cuối tháng hoặc một giá trị chỉ lệch giới hạn một đơn vị**. Tính đúng đắn đòi hỏi hành vi được xác định rõ cho cả các trường hợp ấy, bao gồm việc từ chối đầu vào không hợp lệ theo cách có thể dự đoán.
+Software is often tested with “clean” examples: quantity 5, price 100,000 VND, customer name with sufficient characters. Yet many bugs only surface at **0, maximum values, empty strings, missing fields, end-of-month dates, or values off by a single unit from a limit**. Correctness requires well-defined behavior for all those cases, including rejecting invalid inputs in a predictable way.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định tập đầu vào hợp lệ, các ranh giới và bất biến của một chức năng.
-- Phân biệt trường không xuất hiện, `null`, chuỗi rỗng, khoảng trắng, giá trị mặc định và dữ liệu sai kiểu.
-- Chọn ca kiểm thử giá trị biên và phân hoạch tương đương thay vì chỉ thử dữ liệu thông thường.
-- Viết mã Java kiểm tra đầu vào mà không che giấu lỗi nghiệp vụ.
-- Đánh giá lỗi liên quan đến số học, chuỗi Unicode, thời gian, tập hợp và quan hệ giữa nhiều trường.
-- Xây dựng hợp đồng phản hồi lỗi rõ ràng giữa các tầng hệ thống.
+- Identify the valid input set, boundaries, and invariants of a feature.
+- Distinguish an absent field, `null`, empty string, whitespace, default values, and mistyped data.
+- Select boundary-value and equivalence-partitioning test cases instead of testing only typical data.
+- Write Java input validation code without hiding business errors.
+- Evaluate bugs related to arithmetic, Unicode strings, dates and times, collections, and cross-field relationships.
+- Design clear error response contracts across system layers.
 
-## 1. Tính đúng đắn bắt đầu từ hợp đồng đầu vào
+## 1. Correctness Starts with the Input Contract
 
-Một phép tính cho kết quả đúng trên dữ liệu “bình thường” vẫn có thể sai trên dữ liệu khác. Chẳng hạn, hàm giảm giá viết `if (quantity > 10)` sẽ cho kết quả khác `if (quantity >= 10)` khi số lượng chính xác bằng 10. Không thể quyết định điều kiện nào đúng bằng sở thích viết mã: phải dựa vào **quy tắc nghiệp vụ**.
+A calculation that produces the right result on “normal” data can still be wrong on other inputs. For instance, a discount function written as `if (quantity > 10)` behaves differently from `if (quantity >= 10)` when quantity is exactly 10. You cannot decide which condition is right by coding preference: it must be grounded in **business rules**.
 
-Hợp đồng của một thao tác nên trả lời tối thiểu năm câu hỏi:
+An operation's contract should answer at least five questions:
 
-1. **Đầu vào nào được chấp nhận?** Kiểu dữ liệu, đơn vị, miền giá trị, độ dài, định dạng và quan hệ giữa các trường.
-2. **Giá trị nào là bắt buộc?** Nếu không có trường hoặc trường mang `null`, hệ thống phải xử lý ra sao?
-3. **Đầu vào không hợp lệ được phản hồi thế nào?** Từ chối toàn bộ thao tác, trả mã lỗi có cấu trúc hay dùng giá trị thay thế được thỏa thuận?
-4. **Khi nào thao tác có tác dụng phụ?** Ghi đơn hàng, gửi sự kiện hoặc trừ tiền chỉ được thực hiện sau khi điều kiện bắt buộc đã thỏa mãn?
-5. **Đầu ra nào phải đúng?** Kết quả, trạng thái lưu trữ và bất biến cần giữ kể cả tại các ranh giới.
+1. **What inputs are accepted?** Data types, units, value ranges, lengths, formats, and cross-field relationships.
+2. **Which values are required?** If a field is absent or `null`, how must the system handle it?
+3. **How are invalid inputs reported?** Reject the entire operation, return structured error codes, or use an agreed fallback value?
+4. **When does the operation produce side effects?** Should persisting an order, emitting an event, or charging money happen only after required conditions pass?
+5. **What outputs must hold?** Results, stored state, and invariants to preserve even at boundaries.
 
-Ví dụ, với yêu cầu tính tạm tính đơn hàng:
+For example, for an order subtotal calculation requirement:
 
-| Trường | Hợp đồng minh họa |
+| Field | Illustrative Contract |
 | --- | --- |
-| `quantity` | Bắt buộc; số nguyên từ **1 đến 100**, gồm cả hai đầu. |
-| `unitPrice` | Bắt buộc; số tiền VND **lớn hơn 0**, **không vượt 100.000.000** và có giá trị nguyên đồng. |
-| `note` | Không bắt buộc; thiếu hoặc `null` được hiểu là không ghi chú; chỉ có khoảng trắng cũng được xem là không có ghi chú; ghi chú có nội dung tối đa 200 Unicode code point. |
-| Kết quả | `amount = quantity × unitPrice`; nếu đầu vào không hợp lệ, không tạo kết quả thành công. |
+| `quantity` | Required; integer from **1 to 100**, inclusive. |
+| `unitPrice` | Required; VND amount **greater than 0**, **not exceeding 100,000,000**, and a whole VND value. |
+| `note` | Optional; absent or `null` means no note; whitespace-only is also treated as no note; non-empty note up to 200 Unicode code points. |
+| Output | `amount = quantity × unitPrice`; if input is invalid, do not produce a successful result. |
 
-Đây là một **hợp đồng ví dụ** để học cách kiểm chứng; hệ thống thực tế có thể chọn giới hạn, chính sách làm tròn, tiền tệ và quy tắc về `null` khác. Mọi quyết định phải được thống nhất trước khi cài đặt.
+This is an **example contract** for learning verification; real systems may choose different limits, rounding policies, currencies, and `null` rules. Every decision must be agreed upon before implementation.
 
-Có thể mô tả đường đi tổng quát như sau:
+The overall flow can be illustrated as follows:
 
 ```mermaid
 flowchart TD
-    A["Nhận đầu vào"] --> B{"Đọc được cú pháp và kiểu?"}
-    B -- "Không" --> C["Lỗi định dạng / kiểu"]
-    B -- "Có" --> D{"Đủ trường và đúng miền?"}
-    D -- "Không" --> E["Lỗi xác thực dữ liệu"]
-    D -- "Có" --> F{"Đúng quy tắc liên trường?"}
-    F -- "Không" --> G["Lỗi quy tắc nghiệp vụ"]
-    F -- "Có" --> H["Thực hiện nghiệp vụ"]
-    H --> I["Kết quả và trạng thái hợp lệ"]
+    A["Receive input"] --> B{"Valid syntax and types?"}
+    B -- "No" --> C["Format / type error"]
+    B -- "Yes" --> D{"Required fields present and in range?"}
+    D -- "No" --> E["Data validation error"]
+    D -- "Yes" --> F{"Cross-field rules satisfied?"}
+    F -- "No" --> G["Business rule error"]
+    F -- "Yes" --> H["Execute business logic"]
+    H --> I["Valid output and state"]
 ```
 
-Việc kiểm tra ở ranh giới không thay thế kiểm soát bất biến ở tầng nghiệp vụ. Ví dụ, một request đã được frontend kiểm tra vẫn phải được backend đánh giá; request có thể đến từ ứng dụng cũ, script hoặc một dịch vụ khác.
+Validation at boundaries does not replace invariant checks in the business layer. For example, a request already validated by the frontend must still be evaluated by the backend; requests can arrive from older clients, scripts, or another service.
 
-## 2. Giá trị biên là gì và vì sao dễ sai?
+## 2. What Are Boundary Values and Why Do They Fail Easily?
 
-**Giá trị biên** là dữ liệu nằm ngay tại hoặc sát một giới hạn làm thay đổi hành vi: tối thiểu, tối đa, bằng ngưỡng, trước/sau thời hạn, đầu/cuối vùng hay khi tập hợp chuyển từ rỗng sang có phần tử.
+**Boundary values** are inputs located right on or adjacent to a limit where behavior changes: minimum, maximum, exact threshold, before/after a deadline, start/end of a range, or when a collection transitions from empty to non-empty.
 
-Với một khoảng số nguyên hợp lệ từ **1 đến 100**, hãy bắt đầu từ các điểm:
+For a valid integer range from **1 to 100**, start with these points:
 
-| Giá trị | Vai trò | Kết quả theo hợp đồng |
+| Value | Role | Result per Contract |
 | ---: | --- | --- |
-| `0` | Ngay dưới cận dưới | Từ chối |
-| `1` | Đúng cận dưới | Chấp nhận |
-| `2` | Ngay trên cận dưới | Chấp nhận |
-| `50` | Giá trị điển hình giữa miền | Chấp nhận |
-| `99` | Ngay dưới cận trên | Chấp nhận |
-| `100` | Đúng cận trên | Chấp nhận |
-| `101` | Ngay trên cận trên | Từ chối |
+| `0` | Just below lower bound | Reject |
+| `1` | Exact lower bound | Accept |
+| `2` | Just above lower bound | Accept |
+| `50` | Typical mid-range value | Accept |
+| `99` | Just below upper bound | Accept |
+| `100` | Exact upper bound | Accept |
+| `101` | Just above upper bound | Reject |
 
-Đây là **phân tích giá trị biên** (*boundary value analysis*). Chỉ thử 1 và 100 chưa đủ, vì lỗi thường nằm ở toán tử so sánh `<` so với `<=` hoặc `>` so với `>=`. Ngược lại, không cần thử mọi số từ 1 đến 100 chỉ để xác nhận quy tắc khoảng đơn giản.
+This is **boundary value analysis**. Testing only 1 and 100 is not enough, because bugs often hide in `<` vs. `<=` or `>` vs. `>=` operators. Conversely, there is no need to test every integer from 1 to 100 just to verify a simple range rule.
 
-### 2.1. Phân hoạch tương đương
+### 2.1. Equivalence Partitioning
 
-**Phân hoạch tương đương** (*equivalence partitioning*) chia đầu vào thành các nhóm được kỳ vọng có cách xử lý tương tự; chọn đại diện mỗi nhóm để tránh thử vô hạn.
+**Equivalence partitioning** divides inputs into groups expected to be handled similarly; pick representatives from each group to avoid infinite testing.
 
-Với `quantity`:
+For `quantity`:
 
-- Nhóm hợp lệ: số nguyên trong `[1, 100]`.
-- Nhóm quá nhỏ: `quantity < 1`.
-- Nhóm quá lớn: `quantity > 100`.
-- Nhóm không có giá trị: trường thiếu hoặc `null`.
-- Nhóm sai kiểu ở mức nhận dữ liệu: chuỗi `"năm"`, object hoặc số có phần thập phân nếu API yêu cầu số nguyên.
+- Valid partition: integers in `[1, 100]`.
+- Too-small partition: `quantity < 1`.
+- Too-large partition: `quantity > 100`.
+- Missing-value partition: absent field or `null`.
+- Wrong-type partition at ingestion level: string `"five"`, object, or fractional number when the API requires an integer.
 
-Phân hoạch và kiểm thử biên bổ trợ nhau: phân hoạch chỉ ra **những kiểu tình huống cần kiểm**, còn giá trị biên chỉ ra **những điểm dễ nhầm trong mỗi kiểu tình huống**.
+Partitioning and boundary testing complement each other: partitioning identifies **which categories of scenarios to check**, while boundary values pinpoint **the error-prone points within each category**.
 
-### 2.2. Khoảng đóng, khoảng mở và ngưỡng
+### 2.2. Closed Intervals, Open Intervals, and Thresholds
 
-Đọc kỹ ngôn ngữ hợp đồng:
+Read contract phrasing carefully:
 
-| Mô tả nghiệp vụ | Biểu thức toán | Điều kiện Java |
+| Business Description | Mathematical Expression | Java Condition |
 | --- | --- | --- |
-| Ít nhất 10 | `x ≥ 10` | `x >= 10` |
-| Lớn hơn 10 | `x > 10` | `x > 10` |
-| Tối đa 10 | `x ≤ 10` | `x <= 10` |
-| Nhỏ hơn 10 | `x < 10` | `x < 10` |
-| Từ 1 đến 100, kể cả hai đầu | `1 ≤ x ≤ 100` | `x >= 1 && x <= 100` |
-| Sau thời hạn | `time > deadline` | `time.isAfter(deadline)` |
+| At least 10 | `x ≥ 10` | `x >= 10` |
+| Greater than 10 | `x > 10` | `x > 10` |
+| At most 10 | `x ≤ 10` | `x <= 10` |
+| Less than 10 | `x < 10` | `x < 10` |
+| From 1 to 100, inclusive | `1 ≤ x ≤ 100` | `x >= 1 && x <= 100` |
+| After deadline | `time > deadline` | `time.isAfter(deadline)` |
 
-Hãy ghi rõ một ngưỡng được **bao gồm** hay **loại trừ**. Ví dụ, “miễn phí khi đơn hàng từ 500.000 đồng” thường nghĩa là `subtotal >= 500000`; “miễn phí khi đơn hàng trên 500.000 đồng” nghĩa là `subtotal > 500000`. Hai phát biểu tạo ra kết quả khác nhau đúng tại 500.000 đồng.
+Explicitly record whether a threshold is **inclusive** or **exclusive**. For example, “free shipping for orders from 500,000 VND” usually means `subtotal >= 500000`; “free shipping for orders above 500,000 VND” means `subtotal > 500000`. The two statements produce different results right at 500,000 VND.
 
-### 2.3. Biên không chỉ xuất hiện ở số nguyên
+### 2.3. Boundaries Do Not Only Occur in Integers
 
-- **Số thập phân và tiền:** giá trị 0, phần lẻ nhỏ nhất được phép, giới hạn làm tròn và giới hạn quy mô.
-- **Chuỗi:** 0, 1, tối đa và tối đa + 1 ký tự theo đơn vị đo đã định; khoảng trắng, emoji và dấu tổ hợp.
-- **Danh sách:** 0, 1, đúng giới hạn, quá giới hạn phần tử; có phần tử trùng hoặc phần tử `null`.
-- **Ngày giờ:** thời điểm đúng hạn, trước một đơn vị, sau một đơn vị, cuối tháng và thời điểm chuyển múi giờ.
-- **Phân trang:** trang đầu, trang cuối, trang không tồn tại, kích thước trang bằng 0 hoặc vượt giới hạn.
-- **Dung lượng:** gói tin rỗng, kích thước tối đa cho phép, vượt một byte và số lượng phần tử lồng nhau quá sâu.
+- **Decimals and money:** zero, smallest permitted fractional unit, rounding limits, and scale limits.
+- **Strings:** 0, 1, maximum, and maximum + 1 characters in the defined unit; whitespace, emoji, and combining marks.
+- **Lists:** 0, 1, exact limit, over-limit elements; duplicate elements or `null` elements.
+- **Dates and times:** exact deadline, one unit before, one unit after, end of month, and timezone/DST transitions.
+- **Pagination:** first page, last page, non-existent page, page size 0 or exceeding maximum.
+- **Payload size:** empty payload, maximum allowed size, one byte over, and overly deep nesting.
 
-Không có một “bộ giá trị biên” dùng chung cho mọi chức năng: giới hạn phải được suy ra từ **hợp đồng thật**, không tự đặt dựa trên kiểu dữ liệu.
+There is no universal “boundary value set” for every feature: limits must be derived from the **actual contract**, not guessed from data types.
 
-## 3. Dữ liệu thiếu: phân biệt những tình huống trông giống nhau
+## 3. Missing Data: Distinguishing Similar-Looking Cases
 
-“Không có dữ liệu” có nhiều biểu hiện, và mỗi biểu hiện có thể mang ý nghĩa nghiệp vụ khác nhau:
+“No data” has multiple representations, and each can carry a different business meaning:
 
-| Tình huống | Ví dụ JSON | Ý nghĩa có thể có |
+| Situation | JSON Example | Possible Meaning |
 | --- | --- | --- |
-| **Trường vắng mặt** | `{}` | Người gửi chưa cung cấp, hoặc yêu cầu giữ nguyên giá trị hiện tại trong thao tác cập nhật một phần. |
-| **Giá trị null** | `{"note": null}` | Người gửi chỉ rõ không có giá trị; trong PATCH đôi khi có nghĩa xóa giá trị. |
-| **Chuỗi rỗng** | `{"note": ""}` | Có trường nhưng độ dài bằng 0. |
-| **Chỉ khoảng trắng** | `{"note": "   "}` | Có ký tự nhưng có thể bị xem là rỗng sau chuẩn hóa. |
-| **Số 0** | `{"quantity": 0}` | Là một giá trị số cụ thể; không nên mặc nhiên xem là “thiếu”. |
-| **Danh sách rỗng** | `{"items": []}` | Có danh sách nhưng không có phần tử; có thể hợp lệ hoặc không. |
-| **Sai kiểu** | `{"quantity": "five"}` | Có dữ liệu nhưng không đáp ứng kiểu số nguyên. |
+| **Absent field** | `{}` | Sender omitted it, or requests keeping the current value in a partial update. |
+| **Null value** | `{"note": null}` | Sender explicitly indicated no value; in PATCH sometimes means clearing the value. |
+| **Empty string** | `{"note": ""}` | Field is present with length 0. |
+| **Whitespace only** | `{"note": "   "}` | Contains characters but may be treated as empty after normalization. |
+| **Number 0** | `{"quantity": 0}` | A concrete numeric value; must not be assumed to mean “missing.” |
+| **Empty list** | `{"items": []}` | List is present with zero elements; may be valid or invalid. |
+| **Wrong type** | `{"quantity": "five"}` | Data is present but fails the integer type requirement. |
 
-Các trường hợp trên **không mặc nhiên tương đương**. Trong ví dụ tính tạm tính, `note` có thể gộp thiếu/`null`/chuỗi trắng về “không ghi chú”. Nhưng với cập nhật hồ sơ, yêu cầu thiếu `phone` có thể có nghĩa “giữ nguyên số hiện tại”, còn `"phone": null` có nghĩa “xóa số”. Gộp hai trường hợp sẽ gây mất dữ liệu.
+These cases are **not equivalent by default**. In the subtotal example, `note` may collapse absent/`null`/blank strings to “no note.” Yet for profile updates, omitting `phone` may mean “keep existing number,” whereas `"phone": null` means “remove number.” Merging the two causes data loss.
 
-### 3.1. Kiểu nguyên thủy và giá trị không tồn tại trong Java
+### 3.1. Primitives and Non-Existent Values in Java
 
-Khi nhận dữ liệu từ JSON, cần xác định framework chuyển trường thiếu hoặc `null` sang kiểu Java như thế nào. Với một số cấu hình binding, sử dụng kiểu nguyên thủy `int` có thể làm mất phân biệt giữa **chưa cung cấp** và **giá trị 0**. Dùng `Integer` giúp biểu diễn trạng thái thiếu ở đối tượng Java:
+When binding JSON, verify how the framework maps absent or `null` fields into Java types. Under some binding configurations, using primitive `int` erases the distinction between **not supplied** and **value 0**. Using `Integer` allows representing the missing state in a Java object:
 
 ```java
 record QuoteRequest(Integer quantity, BigDecimal unitPrice, String note) {}
 ```
 
-Đoạn khai báo này cần `import java.math.BigDecimal;`. Khi dữ liệu đã được ánh xạ vào `QuoteRequest`, cả trường `quantity` vắng mặt và trường `quantity` bằng `null` *có thể* cùng cho `quantity() == null`, tùy cấu hình thư viện. Nếu hợp đồng cần phân biệt **vắng mặt** và **null tường minh**, phải kiểm tra cấu trúc JSON gốc hoặc dùng kiểu mô hình hóa trạng thái hiện diện riêng.
+This declaration requires `import java.math.BigDecimal;`. Once data is bound into `QuoteRequest`, both an absent `quantity` field and `"quantity": null` *may* produce `quantity() == null`, depending on library configuration. If the contract must distinguish **absent** from **explicit null**, inspect the raw JSON structure or use a dedicated presence-modeling type.
 
-Ví dụ với Jackson `JsonNode`:
+Example with Jackson `JsonNode`:
 
 ```java
 JsonNode root = objectMapper.readTree(json);
@@ -144,53 +144,53 @@ boolean supplied = root.has("phone");
 boolean explicitNull = supplied && root.get("phone").isNull();
 ```
 
-Với JSON object thông thường, `has("phone")` cho biết có thuộc tính; `get("phone").isNull()` phân biệt thuộc tính có giá trị `null`. Đây là minh họa cách kiểm tra mức JSON, giả định đã có biến `objectMapper` và `json`. Cách ánh xạ mặc định, xử lý khóa trùng hoặc trường lạ còn phụ thuộc cấu hình parser.
+For a standard JSON object, `has("phone")` tells whether the property exists; `get("phone").isNull()` distinguishes a property with value `null`. This illustrates JSON-level checking, assuming `objectMapper` and `json` exist. Default mapping, duplicate-key handling, and unknown fields still depend on parser configuration.
 
-### 3.2. Khi nào được dùng giá trị mặc định?
+### 3.2. When Are Default Values Safe?
 
-Giá trị mặc định chỉ an toàn nếu **được hợp đồng công bố** và không làm thay đổi ý định người dùng. Ví dụ, `pageSize` thiếu có thể mặc định là 20 nếu API quy định như vậy. Nhưng mặc định `quantity = 1` khi trường thiếu trong yêu cầu đặt hàng có thể khiến khách mua món không có ý định mua.
+A default value is safe only when **published in the contract** and it does not alter the user's intent. For example, a missing `pageSize` may default to 20 if the API specifies it. However, defaulting `quantity = 1` when missing in an order request could make a customer buy an item they never intended to purchase.
 
-Không dùng chuỗi rỗng, `0`, `false` hay ngày hiện tại như giá trị thay cho dữ liệu thiếu chỉ vì chúng dễ tạo bằng ngôn ngữ lập trình. Mặc định không đúng có thể khiến hệ thống tạo **kết quả có vẻ hợp lệ nhưng sai nghiệp vụ**, khó phát hiện hơn một lỗi được trả rõ ràng.
+Do not use empty string, `0`, `false`, or the current date as substitutes for missing data merely because they are convenient in the programming language. Wrong defaults can cause the system to return **plausible-looking yet business-incorrect results**, which are harder to detect than an explicit error.
 
-## 4. Đầu vào không hợp lệ: phân lớp để phản hồi đúng
+## 4. Invalid Inputs: Classifying to Respond Properly
 
-Không phải mọi lỗi đầu vào đều có chung nguyên nhân:
+Not all input errors share the same root cause:
 
-| Nhóm lỗi | Ví dụ | Cách xử lý hợp lý |
+| Error Category | Example | Appropriate Handling |
 | --- | --- | --- |
-| Cú pháp hoặc định dạng | JSON thiếu dấu ngoặc, ngày sai định dạng | Từ chối tại tầng giải mã; trả thông tin lỗi định dạng rõ ràng. |
-| Sai kiểu hoặc không biểu diễn được | `quantity = "abc"`, số nguyên vượt kiểu đích | Từ chối chuyển kiểu; tránh tràn số hoặc chuyển đổi ngầm gây mất dữ liệu. |
-| Thiếu trường bắt buộc | Không có `unitPrice` | Từ chối với tên trường và quy tắc bắt buộc. |
-| Ngoài miền hợp lệ | `quantity = -2` hoặc `101` | Từ chối với giới hạn hợp lệ. |
-| Sai ràng buộc liên trường | `endDate < startDate` | Đối chiếu nhiều trường rồi từ chối. |
-| Không thỏa trạng thái nghiệp vụ | Đặt hàng với mã giảm giá đã hết hiệu lực | Trả lỗi nghiệp vụ có thể xử lý, không giả vờ là lỗi lập trình. |
-| Lỗi hệ thống hoặc phụ thuộc | Cơ sở dữ liệu không phản hồi | Xử lý như lỗi vận hành, không quy lỗi cho dữ liệu người gửi nếu đầu vào hợp lệ. |
+| Syntax or format | Malformed JSON missing a brace, badly formatted date | Reject at the decoding layer; return clear format error details. |
+| Wrong type or unrepresentable | `quantity = "abc"`, integer overflowing target type | Reject type conversion; avoid silent overflow or lossy implicit coercion. |
+| Missing required field | Missing `unitPrice` | Reject naming the field and requirement rule. |
+| Out of valid range | `quantity = -2` or `101` | Reject stating valid bounds. |
+| Cross-field rule violation | `endDate < startDate` | Validate fields together and reject. |
+| Business state violation | Ordering with an expired promo code | Return a handleable business error, not masquerading as a coding bug. |
+| System or dependency failure | Database unresponsive | Handle as an operational failure; do not blame user input if the input was valid. |
 
-“Không hợp lệ” là thuộc tính **so với hợp đồng**. Ví dụ chuỗi `"0012"` có thể là mã bưu chính hợp lệ nhưng không phải số lượng hợp lệ; tài khoản người dùng có thể cho phép chuỗi chứa khoảng trắng, còn mã định danh có thể không.
+“Invalid” is defined **relative to the contract**. For example, `"0012"` may be a valid postal code yet an invalid quantity; user accounts may allow spaces in names while identifiers forbid them.
 
-### 4.1. Xác thực dữ liệu trước tác dụng phụ
+### 4.1. Validate Data Before Side Effects
 
-Nếu một API vừa ghi đơn hàng vừa phát sự kiện, hãy xác minh các điều kiện có thể kiểm tra trước khi thực hiện tác dụng phụ. Với dữ liệu đã lưu hoặc có thể thay đổi đồng thời, những ràng buộc như “hàng vẫn còn tồn” còn cần được bảo vệ tại giao dịch hoặc cơ chế điều phối phù hợp.
+If an API both persists an order and emits an event, verify all checkable conditions before executing side effects. For persisted data or concurrently mutable state, constraints such as “sufficient stock remains” must also be protected within an appropriate transaction or coordination mechanism.
 
-Sai lầm phổ biến là ghi một phần dữ liệu, sau đó mới phát hiện đầu vào không hợp lệ. Kết quả có thể là bản ghi dở dang, sự kiện không khớp hoặc chi phí khôi phục khó dự đoán.
+A common mistake is writing partial data first and only then discovering invalid input. The result can be half-written records, mismatched events, or unpredictable recovery costs.
 
-### 4.2. Chuẩn hóa không đồng nghĩa sửa lỗi đầu vào
+### 4.2. Normalization Does Not Mean Silently Fixing Invalid Input
 
-Một số thao tác chuẩn hóa được cho phép khi hợp đồng quy định rõ: bỏ khoảng trắng ở hai đầu **ghi chú**, đổi chuỗi trắng thành “không có ghi chú”, chuẩn hóa cách biểu diễn ngày hoặc mã vùng.
+Certain normalizations are permissible when explicitly defined in the contract: trimming leading/trailing whitespace on a **note**, turning blank strings into “no note,” or canonicalizing date or region-code formats.
 
-Không tùy tiện loại bỏ ký tự, tự cắt chuỗi vượt giới hạn, tự sửa mã định danh, ép ngày sai sang ngày khác hoặc làm tròn giá tiền để đầu vào “vừa” miền hợp lệ. Hành động đó có thể che đi lỗi của bên gửi và tạo ra yêu cầu có nghĩa khác.
+Do not arbitrarily strip characters, truncate over-length strings, alter identifiers, coerce invalid dates into valid ones, or round prices just to make input “fit” the valid range. Doing so hides caller bugs and turns the request into something with a different meaning.
 
-Ví dụ:
+Examples:
 
-- `"  Giao buổi chiều  "` → `"Giao buổi chiều"` có thể đúng theo hợp đồng ghi chú.
-- `"00001234"` → `"1234"` có thể **sai** nếu đây là mã khách hàng hoặc mã bưu chính.
-- `quantity = 101` → tự đổi thành `100` có thể làm giảm số lượng khách muốn mua mà họ không biết.
+- `"  Afternoon delivery  "` → `"Afternoon delivery"` may match the note contract.
+- `"00001234"` → `"1234"` may be **wrong** if this is a customer ID or postal code.
+- `quantity = 101` → silently clamping to `100` reduces the quantity the customer wanted without telling them.
 
-Với dữ liệu nhập để xác thực danh tính hoặc phân quyền, cần đặc biệt thận trọng: các phép chuẩn hóa phải thống nhất giữa nơi tạo, nơi lưu và nơi so sánh giá trị.
+For inputs used in identity authentication or authorization, be especially careful: normalization must be consistent across creation, storage, and comparison.
 
-## 5. Ví dụ Java: kiểm tra ranh giới và dữ liệu thiếu
+## 5. Java Example: Checking Boundaries and Missing Data
 
-Chúng ta hiện thực hợp đồng tính tạm tính ở mục 1 bằng Java 17+. Sử dụng kiểu `Integer` để có thể nhận biết trạng thái thiếu sau ánh xạ, `BigDecimal` để tính số tiền chính xác theo thập phân và một lớp dịch vụ có thể thử nghiệm mà không cần cơ sở dữ liệu.
+We implement the subtotal contract from Section 1 using Java 17+. We use `Integer` so missing state remains distinguishable after binding, `BigDecimal` for exact decimal monetary math, and a service class testable without a database.
 
 ```java
 import java.math.BigDecimal;
@@ -244,45 +244,45 @@ final class QuoteService {
 }
 ```
 
-Điểm cần hiểu trong ví dụ:
+Key points in this example:
 
-1. **Không dereference trước khi kiểm tra:** `request == null` và `quantity == null` được xử lý tường minh, tránh vô tình tạo `NullPointerException` ở logic nghiệp vụ.
-2. **Kiểm tra đúng ranh giới:** `quantity < 1 || quantity > 100` từ chối 0 và 101 nhưng chấp nhận 1 và 100.
-3. **So sánh tiền theo giá trị:** `BigDecimal.compareTo` không phụ thuộc vào khác biệt biểu diễn như `10` và `10.00`. Dùng `stripTrailingZeros().scale() > 0` để từ chối giá trị có phần lẻ thực sự, trong khi vẫn chấp nhận `10.00` vì bằng đúng 10 VND. Chính sách này là lựa chọn của hợp đồng ví dụ.
-4. **Tính chính xác:** `BigDecimal.multiply` tránh sai số biểu diễn số thực nhị phân thường gặp khi dùng `double` cho tiền. Giới hạn đơn giá và số lượng cũng giúp giới hạn miền kết quả.
-5. **Chuẩn hóa ghi chú theo quy định:** `String.strip` loại khoảng trắng đầu/cuối theo cách Java định nghĩa; chuỗi trắng trở thành `null`, trong khi chuỗi có nội dung được giới hạn theo số Unicode code point.
-6. **Từ chối có chủ đích:** ở lớp ví dụ, `IllegalArgumentException` làm rõ lỗi đầu vào. Trong ứng dụng API thật, nên ánh xạ lỗi này sang một phản hồi có cấu trúc được kiểm soát, tránh trả stack trace nội bộ.
+1. **No dereference before checking:** `request == null` and `quantity == null` are handled explicitly, preventing accidental `NullPointerException` inside business logic.
+2. **Exact boundary checks:** `quantity < 1 || quantity > 100` rejects 0 and 101 while accepting 1 and 100.
+3. **Numeric comparison for money:** `BigDecimal.compareTo` ignores representational differences such as `10` vs. `10.00`. `stripTrailingZeros().scale() > 0` rejects truly fractional amounts while accepting `10.00` since it equals exactly 10 VND. This policy is a choice of the example contract.
+4. **Exact arithmetic:** `BigDecimal.multiply` avoids binary floating-point representation errors common with `double` for money. Bounding unit price and quantity also bounds the output range.
+5. **Note normalization per specification:** `String.strip` removes leading/trailing whitespace per Java's definition; blank strings become `null`, while non-empty strings are bounded by Unicode code point count.
+6. **Deliberate rejection:** in this example class, `IllegalArgumentException` makes input errors clear. In a real API application, map these errors to a controlled structured response rather than exposing internal stack traces.
 
-**Lưu ý về Unicode:** Unicode code point không đồng nhất với “ký tự người dùng nhìn thấy” (grapheme cluster). Một chữ kèm dấu tổ hợp hoặc một emoji ghép có thể dùng nhiều code point. Nếu giới hạn ghi chú được thiết kế theo số ký tự hiển thị, cần thống nhất phép đếm phù hợp và kiểm thử các tổ hợp Unicode; không chỉ dựa vào `String.length()`.
+**Unicode note:** a Unicode code point is not the same as a “user-perceived character” (grapheme cluster). A letter with combining accents or a composite emoji can use multiple code points. If note length is specified in visible characters, agree on the proper counting unit and test Unicode combinations rather than relying solely on `String.length()`.
 
-Trong dự án lớn, có thể tách kiểm tra thành một giá trị đã được xác thực (validated value object), dùng Bean Validation ở biên API hoặc trả một cấu trúc tập hợp lỗi. Mục đích ở đây là cho thấy **từng quyết định hợp đồng**, không buộc mọi chương trình phải dùng cùng một loại exception.
+In larger projects, checks can be extracted into a validated value object, Bean Validation at the API boundary, or a structured error collector. The aim here is to show **each contract decision**, not to force every program to use the same exception type.
 
-## 6. Kiểm thử: chấp nhận đúng và từ chối đúng
+## 6. Testing: Accepting Correctly and Rejecting Correctly
 
-Kiểm thử đúng đắn phải xác minh **hai chiều**: trường hợp hợp lệ cho kết quả chính xác; trường hợp không hợp lệ bị từ chối **đúng nguyên nhân và trước khi có tác dụng phụ**. Chỉ kiểm tra rằng “chương trình không crash” là chưa đủ.
+Testing correctness must verify **both directions**: valid cases produce accurate results; invalid cases are rejected **for the right reason and before any side effects**. Merely checking that “the program does not crash” is insufficient.
 
-### 6.1. Ma trận kiểm thử từ hợp đồng
+### 6.1. Test Matrix from the Contract
 
-| Đầu vào hoặc tình huống | Kỳ vọng |
+| Input or Scenario | Expectation |
 | --- | --- |
-| Số lượng 1, đơn giá 10.000 | Chấp nhận, tổng 10.000 |
-| Số lượng 100, đơn giá 10.000 | Chấp nhận, tổng 1.000.000 |
-| Số lượng 0, -1 hoặc 101 | Từ chối `quantity` |
-| Số lượng thiếu hoặc `null` | Từ chối vì bắt buộc |
-| Đơn giá 0 hoặc âm | Từ chối `unitPrice` |
-| Đơn giá 100.000.000 | Chấp nhận ở cận trên |
-| Đơn giá 100.000.001 | Từ chối do vượt cận |
-| Đơn giá 10.00 | Chấp nhận nếu biểu diễn thành `BigDecimal("10.00")` |
-| Đơn giá 10.25 | Từ chối vì có phần lẻ đồng |
-| Đơn giá thiếu hoặc `null` | Từ chối vì bắt buộc |
-| Ghi chú thiếu, `null`, `""` hoặc toàn khoảng trắng | Chấp nhận, `normalizedNote == null` |
-| Ghi chú đúng 200 code point | Chấp nhận |
-| Ghi chú 201 code point | Từ chối |
-| JSON sai cú pháp, sai kiểu hoặc số không parse được | Từ chối tại tầng giải mã/binding trước khi gọi dịch vụ |
+| Quantity 1, unit price 10,000 | Accept, total 10,000 |
+| Quantity 100, unit price 10,000 | Accept, total 1,000,000 |
+| Quantity 0, -1, or 101 | Reject `quantity` |
+| Quantity missing or `null` | Reject as required |
+| Unit price 0 or negative | Reject `unitPrice` |
+| Unit price 100,000,000 | Accept at upper bound |
+| Unit price 100,000,001 | Reject for exceeding bound |
+| Unit price 10.00 | Accept if represented as `BigDecimal("10.00")` |
+| Unit price 10.25 | Reject for fractional Dong |
+| Unit price missing or `null` | Reject as required |
+| Note absent, `null`, `""`, or whitespace-only | Accept, `normalizedNote == null` |
+| Note with exactly 200 code points | Accept |
+| Note with 201 code points | Reject |
+| Malformed JSON, wrong type, or unparseable number | Reject at decoding/binding layer before invoking service |
 
-Trong bảng, ca “JSON sai cú pháp” cần được thử ở tầng HTTP hoặc parser vì `QuoteService` nhận đối tượng Java đã được tạo. Đừng tưởng kiểm thử đơn vị cho dịch vụ có thể chứng minh cấu hình thư viện JSON đang xử lý lỗi kiểu dữ liệu đúng.
+In the table, “Malformed JSON” must be tested at the HTTP or parser layer because `QuoteService` receives an already constructed Java object. Do not assume unit tests on the service prove the JSON library handles data-type errors properly.
 
-### 6.2. Ví dụ kiểm thử JUnit 5
+### 6.2. JUnit 5 Test Example
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -338,8 +338,8 @@ class QuoteServiceTest {
     @Test
     void normalizesOptionalNoteAndChecksItsLength() {
         assertNull(QuoteService.calculate(request(1, "10", "   ")).normalizedNote());
-        assertEquals("Giao buổi chiều",
-                QuoteService.calculate(request(1, "10", "  Giao buổi chiều  "))
+        assertEquals("Afternoon delivery",
+                QuoteService.calculate(request(1, "10", "  Afternoon delivery  "))
                         .normalizedNote());
         assertEquals("x".repeat(200),
                 QuoteService.calculate(request(1, "10", "x".repeat(200)))
@@ -350,93 +350,93 @@ class QuoteServiceTest {
 }
 ```
 
-Chú ý: kết quả `BigDecimal("10.00")` có thang số 2 và được so sánh bằng `equals` với đúng biểu diễn đó trong ví dụ. Khi chỉ cần so sánh **giá trị số**, dùng `compareTo(...) == 0`, hoặc thống nhất biểu diễn tiền trước khi khẳng định; `BigDecimal.equals` còn xét cả `scale`.
+Note: `BigDecimal("10.00")` has scale 2 and is compared with `equals` against that exact representation in the example. When you only need to compare **numeric value**, use `compareTo(...) == 0`, or canonicalize monetary scale before asserting; `BigDecimal.equals` also checks `scale`.
 
-Các ca trên kiểm tra những điểm quan trọng của hợp đồng mẫu. Chúng **không chứng minh** bộ giải mã JSON, HTTP status, schema hoặc giao dịch cơ sở dữ liệu được xử lý đúng; các phần đó cần kiểm thử ở tầng tương ứng.
+These cases test key points of the sample contract. They **do not prove** that the JSON decoder, HTTP status codes, schema, or database transactions are handled correctly; those require tests at their respective layers.
 
-## 7. Những giá trị biên dễ bị bỏ sót
+## 7. Boundary Values Commonly Overlooked
 
-Các trường hợp sau thường gây lỗi ngay cả khi chương trình đã có câu lệnh kiểm tra đầu vào.
+The following cases often cause bugs even when a program already has input validation statements.
 
-### 7.1. Tràn số nguyên và ép kiểu
+### 7.1. Integer Overflow and Casting
 
-`int` trong Java có miền từ `-2_147_483_648` đến `2_147_483_647`. Nếu phép tính vượt giới hạn, phép cộng hoặc nhân `int` thông thường có thể **tràn số mà không tự ném exception**.
+Java `int` spans `-2_147_483_648` to `2_147_483_647`. If an operation exceeds these bounds, ordinary `int` addition or multiplication can **overflow without throwing an exception**.
 
 ```java
 int quantity = 100_000;
 int unitPrice = 100_000;
 
-int wrongTotal = quantity * unitPrice; // Tràn miền int
+int wrongTotal = quantity * unitPrice; // int overflow
 long safeTotal = (long) quantity * unitPrice; // 10_000_000_000
 ```
 
-Tại đây, ép `quantity` thành `long` **trước khi nhân** giúp phép tính diễn ra trên `long`. Ép kiểu sau khi đã nhân bằng `int` không khôi phục được phần đã tràn. Nếu phép tính vẫn có thể vượt `long`, dùng `Math.multiplyExact` để phát hiện tràn số hoặc kiểu số có miền lớn như `BigInteger`/`BigDecimal` theo bài toán.
+Here, casting `quantity` to `long` **before multiplication** ensures arithmetic runs in `long`. Casting after multiplying in `int` cannot recover the overflowed bits. If the calculation can still exceed `long`, use `Math.multiplyExact` to detect overflow or wider types like `BigInteger`/`BigDecimal` as appropriate.
 
-Kiểm thử nên bao gồm:
+Tests should cover:
 
-- Giá trị lớn nhất hợp lệ theo nghiệp vụ.
-- Tích hoặc tổng đạt mức lớn nhất cần lưu/truyền qua API.
-- Giá trị không thể biểu diễn bằng kiểu đích.
-- Số âm bất thường nếu hợp đồng chỉ cho phép số dương.
+- Largest business-valid values.
+- Products or sums reaching maximum sizes stored or sent via API.
+- Values unrepresentable in the target type.
+- Unexpected negative numbers when the contract permits only positive values.
 
-Ví dụ `Integer.parseInt("2147483648")` ném `NumberFormatException` vì vượt miền `int`; đây là lỗi chuyển đổi dữ liệu đầu vào, không phải lý do để mặc định về 0 rồi tiếp tục nghiệp vụ.
+For instance, `Integer.parseInt("2147483648")` throws `NumberFormatException` because it exceeds `int` bounds; this is an input parsing error, not a reason to default to 0 and continue business processing.
 
-### 7.2. Số thực và phép so sánh
+### 7.2. Floating-Point Numbers and Comparisons
 
-Trong nhiều trường hợp, `double` không biểu diễn chính xác một số thập phân như 0,1. Khi cần số tiền, cân nhắc tạo `BigDecimal` từ **chuỗi thập phân** hoặc từ biểu diễn được kiểm soát:
+In many cases, `double` cannot represent decimal fractions such as 0.1 exactly. When money is needed, consider constructing `BigDecimal` from **decimal strings** or a controlled representation:
 
 ```java
 BigDecimal exact = new BigDecimal("0.1");
 BigDecimal fromDouble = new BigDecimal(0.1);
-// Hai giá trị không tương đương tuyệt đối.
+// The two values are not strictly equivalent.
 ```
 
-Đừng dùng so sánh bằng nhau trực tiếp với số thực dấu phẩy động để quyết định một ngưỡng nghiệp vụ chính xác tuyệt đối. Nếu hợp đồng chấp nhận sai số, phải định nghĩa rõ ngưỡng dung sai và cách áp dụng; không dùng một epsilon tùy ý cho mọi đại lượng.
+Do not use direct floating-point equality to decide an exact business threshold. If a contract allows tolerance, explicitly define the tolerance threshold and how it applies; do not use an arbitrary epsilon for every quantity.
 
-Khi thiết kế định dạng JSON, hãy xác định cách xử lý `NaN`, vô cực, số cực lớn, chuỗi biểu diễn số và số có phần mũ. JSON chuẩn không biểu diễn `NaN` hoặc vô cực như giá trị số; cách parser xử lý giá trị không chuẩn phụ thuộc cấu hình.
+When designing JSON formats, specify how `NaN`, infinity, very large numbers, numeric strings, and scientific notation are handled. Standard JSON does not represent `NaN` or infinity as numeric values; how parsers handle non-standard values depends on configuration.
 
-### 7.3. Chuỗi, Unicode và khoảng trắng
+### 7.3. Strings, Unicode, and Whitespace
 
-`String.length()` trả về số **đơn vị mã UTF-16**, không nhất thiết là số Unicode code point hoặc số ký tự hiển thị. Vì vậy giới hạn “tên tối đa 50 ký tự” phải nói rõ “ký tự” tính theo cách nào.
+`String.length()` returns the number of **UTF-16 code units**, not necessarily Unicode code points or visible characters. Therefore, a limit like “name at most 50 characters” must specify how “character” is counted.
 
-Những đầu vào cần cân nhắc:
+Inputs to consider:
 
-- Chuỗi rỗng, chỉ có dấu cách, tab hoặc xuống dòng.
-- Ký tự ngoài ASCII, emoji, chữ có dấu tổ hợp.
-- Chuỗi có ký tự điều khiển hoặc ký tự vô hình.
-- Văn bản đúng giới hạn và vượt giới hạn sau khi chuẩn hóa.
-- Chuỗi rất dài có thể gây tiêu tốn bộ nhớ hoặc thời gian xử lý.
+- Empty string, spaces only, tabs, or newlines.
+- Non-ASCII characters, emoji, letters with combining marks.
+- Strings containing control characters or invisible characters.
+- Text right at the limit and over the limit after normalization.
+- Very long strings that could consume excessive memory or processing time.
 
-Ví dụ `"é"` có thể được biểu diễn bằng một code point dựng sẵn hoặc bằng chữ `e` cộng dấu tổ hợp; hai cách có thể hiển thị giống nhau nhưng khác chuỗi byte và số code point. Nếu nghiệp vụ cần so khớp theo Unicode normalization, chọn chính sách nhất quán và kiểm chứng ở cả nơi tạo lẫn nơi tra cứu; không tự ý áp dụng chuẩn hóa với mật khẩu, khóa kỹ thuật hoặc chữ ký số.
+For example, `"é"` can be represented as a single precomposed code point or as `e` plus a combining acute accent; both render identically yet differ in byte sequences and code point counts. If the business requires matching under Unicode normalization, choose a consistent policy and verify it at both creation and lookup; do not blindly apply normalization to passwords, technical keys, or digital signatures.
 
-### 7.4. Ngày, giờ và múi giờ
+### 7.4. Dates, Times, and Time Zones
 
-Ngày không chỉ là chuỗi đúng định dạng. Cần kiểm tra ngày có tồn tại hay không, thời điểm đúng hạn có được tính hợp lệ, và dữ liệu có gắn múi giờ hay không.
+A date is more than a well-formatted string. You must verify whether the calendar date exists, whether exact deadline instants are valid, and whether data carries a time zone.
 
-Ví dụ:
+Examples:
 
-- Ngày 29/02 chỉ tồn tại ở năm nhuận.
-- `endDate` sớm hơn `startDate` là sai nếu hợp đồng yêu cầu khoảng thời gian có thứ tự.
-- Sự kiện hết hạn lúc 10:00 có bao gồm chính thời điểm 10:00 hay không?
-- Giờ địa phương khi đổi sang giờ mùa hè có thể bị lặp hoặc không tồn tại ở một số múi giờ.
+- February 29 exists only in leap years.
+- `endDate` earlier than `startDate` is invalid if the contract requires an ordered range.
+- For an event expiring at 10:00, is 10:00 sharp included or excluded?
+- Local wall-clock times during Daylight Saving Time transitions can repeat or fail to exist in certain time zones.
 
-Dùng kiểu phù hợp với ý nghĩa: `LocalDate` cho ngày lịch, `Instant` cho một thời điểm toàn cục, `ZonedDateTime` khi cần biểu diễn thời điểm gắn với múi giờ. Đối với các quy tắc dựa trên thời gian hiện tại, đưa `Clock` vào thành phần nghiệp vụ giúp kiểm thử chính xác thời điểm trước, đúng và sau hạn mà không phụ thuộc đồng hồ hệ thống.
+Use types matching semantics: `LocalDate` for calendar dates, `Instant` for global instants, `ZonedDateTime` when time-zone context is needed. For rules depending on current time, inject a `Clock` into business components so tests can deterministically verify before, on, and after deadlines without depending on the system clock.
 
-### 7.5. Tập hợp và quan hệ giữa các phần tử
+### 7.5. Collections and Relationships Between Elements
 
-Một danh sách hợp lệ có thể có giới hạn số lượng, giới hạn độ sâu, yêu cầu thứ tự hoặc cấm phần tử trùng. Những trường hợp cần xem xét gồm:
+A valid list may have size limits, nesting depth limits, ordering requirements, or uniqueness rules. Cases to inspect include:
 
-- Không có thuộc tính danh sách; danh sách `null`; danh sách rỗng `[]`.
-- Một phần tử hợp lệ; số phần tử đúng giới hạn; nhiều hơn một phần tử.
-- Phần tử `null` hoặc sai kiểu; phần tử trùng nhau.
-- Hai dòng hàng cùng mã sản phẩm nhưng giá khác nhau.
-- Tổng cộng các phần tử vượt giới hạn dù mỗi phần tử đều hợp lệ.
+- Missing list property; `null` list; empty list `[]`.
+- Single valid element; exact limit count; exceeding limit.
+- `null` elements or mistyped elements; duplicate elements.
+- Two line items with the same product ID but different prices.
+- Aggregate sum across elements exceeding a limit even though each element is individually valid.
 
-Kiểm tra từng phần tử là cần thiết nhưng chưa đủ nếu hợp đồng còn có bất biến ở **cấp tập hợp**, chẳng hạn tổng số lượng mỗi mã hàng không được vượt tồn kho.
+Validating each element is necessary but insufficient if the contract also includes **collection-level invariants**, such as total quantity per SKU not exceeding stock.
 
-## 8. Kiểm tra ràng buộc liên trường và bất biến
+## 8. Cross-Field Constraints and Invariants
 
-Một input có thể vượt qua kiểm tra từng trường nhưng vẫn sai khi kết hợp chúng. Ví dụ, cả `startDate` và `endDate` đều là ngày hợp lệ nhưng `endDate` lại đứng trước `startDate`.
+An input can pass every single-field check yet remain invalid when fields are combined. For example, both `startDate` and `endDate` are valid dates, yet `endDate` precedes `startDate`.
 
 ```java
 import java.time.LocalDate;
@@ -453,21 +453,21 @@ final class DateRangeRules {
 }
 ```
 
-Ở đây, khoảng ngày cho phép hai đầu bằng nhau. Nếu hợp đồng cần ít nhất một ngày trọn vẹn, điều kiện đúng sẽ khác. Cần làm rõ “ngày cuối cùng có được bao gồm không?” khi chuyển khoảng ngày sang truy vấn dữ liệu; nhiều API chọn khoảng nửa mở `[start, end)` để tránh đếm trùng dữ liệu giữa hai khoảng liền kề.
+Here, the date range allows equal endpoints. If the contract requires at least one full day, the right condition differs. Clarify “is the end date inclusive?” when translating date ranges into data queries; many APIs prefer half-open intervals `[start, end)` to avoid double-counting across adjacent ranges.
 
-Các bất biến liên trường phổ biến khác:
+Other common cross-field invariants:
 
-- Nếu `paymentMethod = "CARD"` thì phải có mã tham chiếu xác nhận hợp lệ.
-- Nếu `discountPercent` khác `null` thì phải nằm trong miền quy định và không đồng thời với kiểu giảm giá không tương thích.
-- `minPrice <= maxPrice` nếu cả hai giới hạn được cung cấp.
-- Thời gian giao hàng phải sau thời gian tạo đơn nếu nghiệp vụ yêu cầu.
-- Số lượng đặt không vượt tồn kho tại thời điểm thực hiện giao dịch.
+- If `paymentMethod = "CARD"`, a valid confirmation reference must be present.
+- If `discountPercent` is non-null, it must fall within the specified range and not coexist with an incompatible discount type.
+- `minPrice <= maxPrice` when both bounds are provided.
+- Delivery time must follow order creation time if business rules require it.
+- Ordered quantity must not exceed inventory at the moment the transaction executes.
 
-Quy tắc gắn với **trạng thái có thể thay đổi đồng thời**, như số lượng hàng còn trong kho, phải được bảo vệ bằng cơ chế giao dịch hoặc kiểm soát tranh chấp phù hợp. Một kiểm tra “còn đủ hàng” thực hiện trước đó ở frontend hoặc ở một truy vấn không khóa không bảo đảm điều kiện vẫn đúng khi ghi đơn.
+Rules tied to **concurrently mutable state**, such as available warehouse stock, must be protected by transactions or appropriate contention controls. An earlier “in stock” check performed on the frontend or in an unlocked query does not guarantee the condition still holds when writing the order.
 
-## 9. Thiết kế phản hồi lỗi để hệ thống có thể sửa sai
+## 9. Designing Error Responses So Callers Can Recover
 
-Khi đầu vào không hợp lệ, hành vi đúng đắn bao gồm **không thực hiện hành động bị cấm** và **cho bên gửi biết cách khắc phục**. Với một API, có thể quy định cấu trúc lỗi như:
+When input is invalid, correct behavior includes **not executing the forbidden action** and **telling the sender how to fix it**. For an API, an error payload might be structured as:
 
 ```json
 {
@@ -481,83 +481,83 @@ Khi đầu vào không hợp lệ, hành vi đúng đắn bao gồm **không th�
 }
 ```
 
-Đây là ví dụ thiết kế, không phải chuẩn bắt buộc. Lựa chọn HTTP status tùy hợp đồng: `400 Bad Request` thường dùng cho dữ liệu yêu cầu không hợp lệ, `422 Unprocessable Content` có thể dùng để phân biệt lỗi ngữ nghĩa trong một số API, `409 Conflict` có thể phù hợp với xung đột trạng thái. Không nên thay đổi cách phân loại tùy tiện giữa các endpoint; bên gọi cần một hợp đồng nhất quán. Lỗi phụ thuộc hệ thống hoặc lỗi triển khai không được ngụy trang thành lỗi đầu vào của người dùng.
+This is an illustrative design, not a mandatory standard. HTTP status choice depends on the contract: `400 Bad Request` is commonly used for invalid request data, `422 Unprocessable Content` may distinguish semantic errors in some APIs, and `409 Conflict` may suit state conflicts. Do not change classification arbitrarily across endpoints; callers need a consistent contract. Dependency failures or implementation bugs must never be disguised as client input errors.
 
-Một phản hồi lỗi hữu ích nên:
+A helpful error response should:
 
-- Có **mã lỗi ổn định** cho máy xử lý; thông điệp diễn giải cho người đọc.
-- Chỉ ra trường hoặc quy tắc bị vi phạm khi có thể.
-- Không tiết lộ stack trace, truy vấn SQL, bí mật, dữ liệu định danh nhạy cảm hoặc chi tiết hạ tầng.
-- Có hành vi nhất quán nếu nhiều trường sai cùng lúc: trả lỗi đầu tiên hay tập hợp lỗi đều được nếu hợp đồng đã xác định.
-- Giúp truy vết trong log/telemetry bằng mã tương quan mà không ghi lại dữ liệu nhạy cảm không cần thiết.
+- Provide a **stable error code** for machine handling and an explanatory message for humans.
+- Identify the violated field or rule whenever possible.
+- Never leak stack traces, SQL queries, secrets, sensitive identifiers, or infrastructure details.
+- Behave consistently when multiple fields are invalid simultaneously: returning either the first error or a collection of errors is fine if specified by the contract.
+- Support tracing in logs/telemetry via a correlation ID without logging unnecessary sensitive data.
 
-Nếu API cần trả nhiều lỗi trong một lần, có thể dùng cấu trúc `errors[]` gồm mã lỗi và đường dẫn trường tương ứng. Nhưng ngay cả khi API chỉ trả lỗi đầu tiên, thứ tự kiểm tra cũng nên nhất quán để kiểm thử và phía gọi có thể dự đoán.
+If an API needs to return multiple errors at once, an `errors[]` structure containing error codes and field paths can be used. Even when an API returns only the first error, validation order should stay consistent so tests and callers can predict it.
 
-### Trách nhiệm ở từng tầng
+### Layer Responsibilities
 
-| Tầng | Loại kiểm tra nên đảm nhiệm | Ví dụ |
+| Layer | Validation Types to Handle | Examples |
 | --- | --- | --- |
-| Bộ giải mã và binding | Cú pháp, kiểu, kích thước payload, giá trị không thể parse | JSON sai định dạng, số nằm ngoài miền `int`. |
-| Tầng HTTP/API | Các trường bắt buộc, định dạng và quy tắc tiếp nhận request | Mã trạng thái và cấu trúc lỗi thống nhất. |
-| Tầng nghiệp vụ | Miền giá trị, quan hệ giữa trường, bất biến và quyền thực hiện thao tác | Số lượng được phép, khoảng ngày hợp lệ, chính sách đơn hàng. |
-| Tầng lưu trữ/giao dịch | Các ràng buộc cần giữ khi ghi, kể cả cập nhật đồng thời | Khóa duy nhất, kiểm soát tồn kho, ràng buộc tham chiếu. |
+| Decoder and binding | Syntax, types, payload size, unparseable values | Malformed JSON, number outside `int` range. |
+| HTTP / API layer | Required fields, formats, request acceptance rules | Consistent status codes and error payload structure. |
+| Business layer | Value domains, cross-field relations, invariants, permissions | Allowed quantities, valid date ranges, order policies. |
+| Storage / transaction layer | Constraints enforced on write, including concurrent updates | Unique keys, stock checks, referential constraints. |
 
-Không phải kiểm tra nào cũng cần lặp ở mọi tầng. Nhưng một điều kiện quan trọng không nên chỉ được bảo vệ bằng giao diện, bởi backend còn nhận yêu cầu từ các nguồn khác.
+Not every check needs to be duplicated in every layer. However, critical constraints must never rely solely on UI validation, since the backend receives requests from other sources too.
 
-## 10. Xây dựng bộ kiểm thử có ý nghĩa
+## 10. Building a Meaningful Test Suite
 
-Một cách hệ thống để chọn kiểm thử cho chức năng mới:
+A systematic way to select tests for a new feature:
 
-1. **Viết hợp đồng.** Liệt kê trường, kiểu, miền hợp lệ, giá trị mặc định, quy tắc liên trường và kết quả/lỗi mong đợi.
-2. **Phân hoạch đầu vào.** Có dữ liệu hợp lệ, thiếu dữ liệu, sai kiểu, ngoài miền, trạng thái không phù hợp và dữ liệu quá lớn.
-3. **Tìm các ranh giới.** Với số nguyên chọn `min-1, min, min+1, max-1, max, max+1` khi biểu diễn được; với thời gian chọn trước/đúng/sau hạn.
-4. **Chọn kết hợp có rủi ro.** Không cần thử mọi tích Descartes của tất cả các trường; ưu tiên các cặp hoặc tổ hợp có tương tác nghiệp vụ, chẳng hạn “đúng giới hạn số lượng” cùng “đúng giới hạn đơn giá”.
-5. **Xác minh cả đầu ra và tác dụng phụ.** Khi dữ liệu sai, kiểm tra không có đơn hàng mới hoặc giao dịch bất thường nếu chức năng có ghi trạng thái.
-6. **Bổ sung kiểm thử tích hợp.** Xác nhận parser, binding, validation, phản hồi HTTP và ràng buộc cơ sở dữ liệu trong cấu hình thực tế.
-7. **Học từ lỗi đã xảy ra.** Mỗi lỗi biên được sửa nên có ca hồi quy xác nhận hành vi mong đợi và ngăn lỗi tái diễn.
+1. **Write the contract.** List fields, types, valid ranges, defaults, cross-field rules, and expected outputs/errors.
+2. **Partition the inputs.** Include valid data, missing data, wrong types, out-of-range values, invalid states, and oversized payloads.
+3. **Locate the boundaries.** For integers choose `min-1, min, min+1, max-1, max, max+1` where representable; for time choose before/at/after deadlines.
+4. **Pick high-risk combinations.** You do not need the full Cartesian product of all fields; prioritize pairs or combinations that interact semantically, such as “exact max quantity” combined with “exact max unit price.”
+5. **Verify both output and side effects.** When input is invalid, check that no new order or stray transaction was created if the feature mutates state.
+6. **Add integration tests.** Verify parser, binding, validation, HTTP responses, and database constraints under realistic configuration.
+7. **Learn from past bugs.** Every fixed boundary bug should get a regression test confirming expected behavior and preventing recurrence.
 
-**Kiểm thử thuộc tính (property-based testing)** có thể bổ sung cho các ví dụ cố định. Thay vì chỉ chọn 5 giá trị, có thể sinh nhiều giá trị hợp lệ và kiểm tra các bất biến, chẳng hạn “với `1 <= quantity <= 100`, kết quả bằng `unitPrice × quantity`”, hoặc “mọi `quantity` ngoài khoảng phải bị từ chối”. Cần giới hạn dữ liệu sinh để giả định của thuộc tính luôn đúng, và vẫn giữ ca sát biên rõ ràng vì những ca này giải thích hợp đồng tốt hơn.
+**Property-based testing** can complement fixed examples. Instead of picking only 5 values, generate many valid values and assert invariants—for example, “for `1 <= quantity <= 100`, result equals `unitPrice × quantity`,” or “every out-of-range `quantity` must be rejected.” Constrain generated data so property assumptions hold, while keeping explicit near-boundary cases since they document the contract more clearly.
 
-**Fuzz testing** với dữ liệu ngẫu nhiên hoặc định dạng bất thường có thể phát hiện crash, parser xử lý sai và tiêu thụ tài nguyên quá mức. Tuy nhiên, không nên xem việc “không crash” là bằng chứng đủ cho tính đúng đắn: một kết quả thành công nhưng tính sai tiền vẫn là lỗi.
+**Fuzz testing** with random or malformed inputs can uncover crashes, parser mishandling, and excessive resource consumption. Still, “no crash” is not sufficient proof of correctness: a successful return with a miscalculated price is still a bug.
 
-Khi viết phép thử tự động, hãy phân biệt:
+When writing automated checks, distinguish:
 
-- **Oracle:** kết quả hoặc hành vi đúng được định nghĩa từ yêu cầu, không lấy lại nguyên công thức đang kiểm thử một cách máy móc.
-- **Determinism:** kiểm thử không phụ thuộc thời điểm hiện tại, dữ liệu dùng chung hoặc thứ tự chạy nếu không cần thiết.
-- **Thông báo khi thất bại:** nêu rõ đầu vào, quy tắc vi phạm và kết quả quan sát để người phát triển khoanh vùng lỗi.
+- **Oracle:** the right outcome or behavior derived from requirements, not mechanically copied from the formula under test.
+- **Determinism:** tests must not unnecessarily depend on current wall-clock time, shared mutable data, or execution order.
+- **Failure messages:** clearly state inputs, violated rules, and observed outputs so developers can isolate defects quickly.
 
-## 11. Những sai lầm phổ biến cần tránh
+## 11. Common Mistakes to Avoid
 
-| Sai lầm | Vì sao nguy hiểm | Cách khắc phục |
+| Mistake | Why It Is Dangerous | How to Fix |
 | --- | --- | --- |
-| Chỉ thử giá trị ở giữa miền | Bỏ sót lỗi điều kiện `<`/`<=` ở ranh giới | Kiểm tra đúng và sát mỗi ngưỡng. |
-| Xem `null`, thiếu trường, `0`, `""` là như nhau | Có thể tạo giá trị giả hoặc xóa dữ liệu khi cập nhật | Quy định ý nghĩa từng trường hợp trong hợp đồng. |
-| Ép kiểu tự động để “cứu” dữ liệu | Có thể mất phần lẻ, mất số 0 đầu, hoặc tràn số | Chuyển đổi rõ ràng và từ chối nếu dữ liệu không biểu diễn được. |
-| Thử chỉ đường thành công | Không biết ứng dụng phản hồi lỗi thế nào | Thử cả dữ liệu sai và sự vắng mặt của tác dụng phụ. |
-| Chỉ dựa vào kiểm tra frontend | Backend vẫn có thể nhận request từ nguồn khác | Duy trì các bất biến quan trọng tại backend/giao dịch. |
-| Làm tròn hoặc cắt dữ liệu mà không thông báo | Lặng lẽ thay đổi ý định người gửi | Chuẩn hóa theo hợp đồng; nếu không, từ chối có giải thích. |
-| Giới hạn độ dài theo `String.length()` khi hợp đồng nói ký tự hiển thị | Unicode có thể bị tính không như mong muốn | Thống nhất đơn vị đo và kiểm thử Unicode. |
-| Kiểm tra tồn kho một lần rồi tin rằng luôn đúng | Có thể phát sinh tranh chấp giữa nhiều yêu cầu | Bảo vệ ràng buộc ở thời điểm ghi giao dịch. |
+| Testing only mid-range values | Misses `<`/`<=` bugs at boundaries | Test exact thresholds and adjacent values. |
+| Treating `null`, absent fields, `0`, and `""` as identical | Can fabricate dummy values or delete data on update | Define each case's meaning in the contract. |
+| Coercing types automatically to “salvage” data | Can lose decimals, strip leading zeros, or overflow | Convert explicitly and reject unrepresentable values. |
+| Testing only the happy path | Leaves error handling unknown | Test invalid data and confirm absence of side effects. |
+| Relying solely on frontend validation | Backend can still receive requests from other callers | Enforce critical invariants in backend/transactions. |
+| Silently rounding or truncating inputs | Quietly alters sender intent | Normalize only per contract; otherwise reject with explanation. |
+| Measuring length via `String.length()` when the contract specifies visible characters | Unicode may be counted unexpectedly | Agree on the measurement unit and test Unicode. |
+| Checking stock once and assuming it stays valid | Concurrency races between requests can occur | Protect constraints at transaction commit time. |
 
-## 12. Tình huống thực hành
+## 12. Practice Scenario
 
-Một API tạo yêu cầu đặt hàng có các trường:
+An order creation API has these fields:
 
-- `productId`: bắt buộc, mã chuỗi có độ dài từ 1 đến 30 theo quy tắc ký tự đã được hệ thống công bố.
-- `quantity`: bắt buộc, số nguyên từ 1 đến 20.
-- `couponCode`: tùy chọn; vắng mặt nghĩa là không dùng mã ưu đãi, `null` cũng được chấp nhận theo hợp đồng này.
-- `deliveryDate`: bắt buộc, ngày giao không sớm hơn ngày hiện tại theo múi giờ kinh doanh được cấu hình.
+- `productId`: required, string code of length 1 to 30 following the system's published character rules.
+- `quantity`: required, integer from 1 to 20.
+- `couponCode`: optional; absent means no promo code, and `null` is also accepted under this contract.
+- `deliveryDate`: required, delivery date no earlier than today in the configured business time zone.
 
-Hãy thực hiện:
+Carry out the following:
 
-1. **Phân hoạch dữ liệu:** với `quantity` và `productId`, liệt kê ít nhất ba lớp hợp lệ/không hợp lệ. Chỉ ra giới hạn nào phải được bổ sung đặc tả trước khi triển khai (chẳng hạn bộ ký tự mã sản phẩm).
-2. **Chọn ca biên:** đề xuất dữ liệu cho số lượng `0, 1, 2, 19, 20, 21`; dự đoán trạng thái chấp nhận hoặc từ chối của từng ca.
-3. **Xác định dữ liệu thiếu:** so sánh `couponCode` vắng mặt, bằng `null`, `""` và `"   "`; trường hợp nào tương đương chỉ khi hợp đồng nói rõ?
-4. **Kiểm thử ngày giao:** thiết kế ca trước hôm nay, đúng hôm nay, ngày mai và một ca ranh giới múi giờ. Giải thích vì sao nên đưa `Clock` hoặc ngày hiện tại được kiểm soát vào bài kiểm thử.
-5. **Kiểm thử an toàn:** giả sử `quantity = 21`, mô tả cách xác minh không tạo đơn hàng và không phát sự kiện xác nhận đơn; phản hồi lỗi nên chứa thông tin gì?
+1. **Partition the data:** for `quantity` and `productId`, list at least three valid/invalid partitions. Identify what constraints must be further specified before implementation (such as the allowed character set for product IDs).
+2. **Choose boundary cases:** propose test values for quantity `0, 1, 2, 19, 20, 21`; predict acceptance or rejection for each.
+3. **Identify missing data:** compare `couponCode` absent, `null`, `""`, and `"   "`; which cases are equivalent only if the contract explicitly says so?
+4. **Test delivery dates:** design cases for before today, today, tomorrow, and a time-zone boundary case. Explain why a controlled `Clock` or current date should be injected into tests.
+5. **Test safely:** given `quantity = 21`, describe how to verify no order was created and no order-confirmation event was emitted; what information should the error response contain?
 
-**Gợi ý tự kiểm tra:** `quantity = 1` và `20` hợp lệ theo khoảng đóng; `0` và `21` bị từ chối. Với `couponCode`, chỉ có *vắng mặt* và `null` đã được hợp đồng cho phép tương đương; chính sách dành cho chuỗi rỗng và chuỗi trắng vẫn cần quyết định. Nếu ngày giao dựa trên ngày địa phương, hai máy ở hai múi giờ có thể có “hôm nay” khác nhau tại cùng một thời điểm, nên miền ngày phải dựa vào múi giờ kinh doanh đã định.
+**Self-check hints:** `quantity = 1` and `20` are valid on the closed interval; `0` and `21` are rejected. For `couponCode`, only *absent* and `null` are already equivalent per the contract; policy for empty and whitespace-only strings still needs a decision. Because delivery date relies on local calendar dates, two machines in different time zones can observe different “todays” at the exact same instant, so date bounds must rely on the designated business time zone.
 
-## Ghi nhớ
+## Key Takeaways
 
-Tính đúng đắn không chỉ là trả kết quả đúng cho đầu vào hợp lệ quen thuộc. Chương trình còn phải **chấp nhận đúng giá trị ở ranh giới, phân biệt đúng những dạng dữ liệu thiếu và từ chối có kiểm soát các đầu vào không phù hợp**. Cách làm đáng tin cậy là viết hợp đồng trước, phân hoạch miền dữ liệu, kiểm tra giá trị sát biên, bảo vệ bất biến ở tầng phù hợp và kiểm thử cả đường thành công lẫn đường lỗi. Khi hợp đồng rõ ràng, người đọc dễ hiểu ý định, người sửa dễ dự đoán tác động và hệ thống đáng tin cậy hơn trước những dữ liệu không như mong đợi.
+Correctness is not merely returning the right output for familiar valid inputs. Programs must also **accept exact boundary values, accurately distinguish forms of missing data, and reject unsuitable inputs in a controlled manner**. A reliable approach is to define the contract first, partition input domains, test near boundaries, protect invariants at the right layer, and test both success and failure paths. When contracts are explicit, readers understand intent, maintainers can predict impact, and the system behaves more reliably under unexpected inputs.

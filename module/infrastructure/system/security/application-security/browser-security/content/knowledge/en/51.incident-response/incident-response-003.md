@@ -1,83 +1,83 @@
-# Cookie compromise: ứng phó khi cookie phiên bị lộ hoặc bị chiếm đoạt
+# Cookie compromise: responding when session cookies are exposed or hijacked
 
-> **Chương:** Ứng phó sự cố  
-> **Học phần:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+> **Chapter:** Incident Response  
+> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — analyzing security boundaries between the browser, origin, cookies, and web applications to understand Same-Origin Policy, CORS, and isolation mechanisms; practicing defenses against XSS, CSRF, and clickjacking using CSP, Trusted Types, security headers, and verifying real behavior.
 
-**Cookie compromise** là sự cố trong đó cookie chứa session identifier hoặc credential có thể bị người không được phép sử dụng. Nếu cookie còn hiệu lực và server chấp nhận nó, kẻ tấn công có thể thực hiện request dưới danh tính của người dùng mà không cần biết mật khẩu. Đây là một dạng chiếm đoạt phiên (session hijacking).
+**Cookie compromise** is an incident in which a cookie containing a session identifier or credential may be usable by an unauthorized party. If the cookie remains valid and the server accepts it, an attacker can send requests under the user's identity without knowing the password. This is a form of session hijacking.
 
-Ứng phó phải bắt đầu bằng việc ngăn session bị lộ tiếp tục được sử dụng. Xóa cookie trong browser chỉ làm sạch một bản lưu ở client; nếu server vẫn chấp nhận session identifier cũ thì người đã sao chép nó vẫn có thể replay. Vì vậy, **thu hồi session ở server là hành động containment quan trọng nhất**. Sau đó mới xóa cookie phía browser, yêu cầu xác thực lại, điều tra nguyên nhân và khôi phục dịch vụ.
+Response must begin by preventing continued use of the exposed session. Deleting cookies in the browser only clears a local client-side copy; if the server still accepts the old session identifier, anyone who copied it can still replay it. Therefore, **server-side session revocation is the most critical containment action**. Afterward, clear browser-side cookies, require re-authentication, investigate the root cause, and restore service.
 
-Phạm vi xử lý phụ thuộc loại bí mật bị lộ. Một session cookie bị đánh cắp thường cần revoke session tương ứng hoặc toàn bộ session của tài khoản. Nếu signing key, refresh-token family hoặc kho session bị lộ, phạm vi có thể mở rộng sang nhiều tài khoản và cần rotate key hoặc vô hiệu hóa hàng loạt credential. Không xoay mọi khóa một cách máy móc khi chỉ có bằng chứng một cookie riêng lẻ bị sao chép; hãy dựa trên phạm vi lộ lọt đã xác minh.
+The scope of handling depends on the type of secret exposed. A single stolen session cookie typically requires revoking that session or all sessions for the account. If a signing key, refresh-token family, or session store is compromised, the scope may expand to multiple accounts and require key rotation or mass credential invalidation. Do not mechanically rotate every key when evidence shows only a single isolated cookie was copied; base actions on the verified exposure scope.
 
-Bài này trình bày runbook từ phát hiện, phân loại, bảo toàn bằng chứng, containment, eradication, recovery đến post-incident review. Nội dung tập trung vào cookie xác thực, session ID, refresh token, session fixation, XSS, CSRF, cookie scope, browser storage và các tín hiệu audit.
+This lesson presents a runbook covering detection, classification, evidence preservation, containment, eradication, recovery, and post-incident review. The content focuses on authentication cookies, session IDs, refresh tokens, session fixation, XSS, CSRF, cookie scope, browser storage, and audit signals.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Nhận diện dấu hiệu cookie hoặc session bị replay.
-2. Phân biệt cookie theft, session fixation, CSRF, XSS và credential compromise.
-3. Xác định session, tài khoản, thiết bị và tài nguyên có thể bị ảnh hưởng.
-4. Bảo toàn bằng chứng mà không ghi cookie hoặc token thô vào log.
-5. Thu hồi một session, tất cả session của tài khoản hoặc toàn bộ session hệ thống theo phạm vi sự cố.
-6. Xử lý opaque session, JWT access token và refresh-token rotation đúng cách.
-7. Quyết định khi nào cần rotate signing key, encryption key hoặc các secret khác.
-8. Xóa cookie phía browser với đúng tên, Path và Domain scope sau khi revoke phía server.
-9. Xử lý session fixation, logout, đổi mật khẩu và thay đổi quyền.
-10. Điều tra nguyên nhân gốc như XSS, TLS thiếu, log leakage, cookie scope rộng hoặc thiết bị bị malware.
-11. Khôi phục an toàn, xác thực lại người dùng và theo dõi dấu hiệu replay sau containment.
-12. Thiết kế hardening, monitoring và diễn tập incident response cho cookie/session.
+1. Recognize indicators of cookie or session replay.
+2. Distinguish between cookie theft, session fixation, CSRF, XSS, and credential compromise.
+3. Identify potentially affected sessions, accounts, devices, and resources.
+4. Preserve evidence without writing raw cookies or tokens into logs.
+5. Revoke a single session, all sessions of an account, or all system sessions according to incident scope.
+6. Properly handle opaque sessions, JWT access tokens, and refresh-token rotation.
+7. Decide when to rotate signing keys, encryption keys, or other secrets.
+8. Clear browser-side cookies with matching name, Path, and Domain scope after server-side revocation.
+9. Handle session fixation, logout, password changes, and privilege changes.
+10. Investigate root causes such as XSS, missing TLS, log leakage, overly broad cookie scope, or malware-infected devices.
+11. Recover safely, re-authenticate users, and monitor for replay indicators after containment.
+12. Design hardening, monitoring, and incident response drills for cookies/sessions.
 
-## 1. Cookie compromise là sự cố gì?
+## 1. What is a cookie compromise incident?
 
-### 1.1 Cookie xác thực có thể hoạt động như bearer credential
+### 1.1 Authentication cookies can act as bearer credentials
 
-Một cookie session thường chứa một giá trị khó đoán để server tra cứu session tương ứng:
+A session cookie typically contains an unpredictable value used by the server to look up the corresponding session:
 
 ~~~http
 Cookie: __Host-session=RANDOM_SESSION_IDENTIFIER
 ~~~
 
-Nếu server chấp nhận giá trị này như bằng chứng phiên hợp lệ, bất kỳ ai sở hữu giá trị đó và có thể gửi request phù hợp đều có thể sử dụng session. Cookie thường không yêu cầu người gửi chứng minh họ là browser ban đầu.
+If the server accepts this value as proof of a valid session, anyone possessing that value who can send matching requests can use the session. Cookies generally do not require the sender to prove they are the original browser.
 
-Vì vậy, khi session cookie bị sao chép, attacker có thể replay nó từ một browser hoặc máy khác. Họ có thể không cần password, MFA code hoặc thao tác đăng nhập mới cho đến khi session bị thu hồi hoặc hết hạn.
+Therefore, when a session cookie is copied, an attacker can replay it from another browser or machine. They may not need a password, MFA code, or fresh login action until the session is revoked or expires.
 
-### 1.2 Phân biệt các loại sự cố liên quan
+### 1.2 Distinguishing related incident types
 
-| Tình huống | Điều gì xảy ra | Hành động trọng tâm |
+| Scenario | What happened | Primary focus action |
 |---|---|---|
-| Cookie/session theft | Attacker sao chép session cookie còn hiệu lực | Revoke session, điều tra kênh lộ lọt |
-| Session replay | Cookie bị lộ được dùng lại từ client khác | Tìm các request cùng session, revoke và kiểm tra hành động |
-| Session fixation | Attacker khiến nạn nhân đăng nhập bằng session ID mà attacker đã biết | Regenerate session ID sau xác thực, revoke ID cũ |
-| XSS | Script không tin cậy chạy trong origin ứng dụng | Chặn XSS, đánh giá session abuse dù cookie có HttpOnly |
-| CSRF | Browser tự gửi cookie hợp lệ khi nạn nhân truy cập trang attacker | CSRF defenses, kiểm tra request; không mặc định là cookie bị đánh cắp |
-| Credential compromise | Password, MFA hoặc recovery credential bị lộ | Reset/revoke credential, kiểm tra đăng nhập và session |
-| Signing key compromise | Khóa ký token bị lộ | Rotate key, từ chối token ký bằng key bị lộ, đánh giá phạm vi toàn hệ thống |
+| Cookie/session theft | Attacker copies a valid session cookie | Revoke session, investigate leakage channel |
+| Session replay | Exposed cookie is reused from a different client | Find requests with the same session, revoke, and audit actions |
+| Session fixation | Attacker causes victim to log in using a session ID known to the attacker | Regenerate session ID after authentication, revoke old ID |
+| XSS | Untrusted script runs within the application origin | Block XSS, assess session abuse even if cookie is HttpOnly |
+| CSRF | Browser automatically sends valid cookie when victim visits attacker page | CSRF defenses, inspect requests; do not assume cookie was stolen |
+| Credential compromise | Password, MFA, or recovery credential is leaked | Reset/revoke credentials, audit logins and sessions |
+| Signing key compromise | Token signing key is leaked | Rotate key, reject tokens signed with leaked key, assess system-wide scope |
 
-Các tình huống có thể xảy ra đồng thời. Ví dụ, XSS có thể cho attacker thực hiện hành động bằng session của nạn nhân mà không đọc được cookie HttpOnly. Điều đó là session abuse, dù không có bằng chứng cookie value đã bị exfiltrate.
+These scenarios can occur simultaneously. For example, XSS can allow an attacker to perform actions using the victim's session without reading an HttpOnly cookie. That constitutes session abuse even without evidence that the cookie value was exfiltrated.
 
-### 1.3 HttpOnly không ngăn mọi hành vi khi có XSS
+### 1.3 HttpOnly does not prevent all actions under XSS
 
-HttpOnly ngăn JavaScript đọc cookie qua document.cookie. Nó giảm một con đường đánh cắp cookie, nhưng XSS vẫn có thể gửi request cùng origin bằng cookie mà browser tự đính kèm.
+HttpOnly stops JavaScript from reading cookies via document.cookie. It closes one cookie theft path, yet XSS can still send same-origin requests using cookies automatically attached by the browser.
 
-Do đó:
+Therefore:
 
-- HttpOnly giúp giảm khả năng đọc trộm session ID bằng script.
-- HttpOnly không ngăn script độc hại thao tác trong phiên đang mở.
-- CSP, output encoding, safe DOM sinks và Trusted Types vẫn quan trọng.
-- Khi có XSS trong origin xác thực, phải điều tra các hành động được thực hiện trong session trong khoảng thời gian bị ảnh hưởng.
+- HttpOnly reduces the ability to steal session IDs via script.
+- HttpOnly does not stop malicious scripts from acting within an active session.
+- CSP, output encoding, safe DOM sinks, and Trusted Types remain essential.
+- When XSS occurs in an authenticated origin, audit all actions performed in sessions during the affected time window.
 
-### 1.4 SameSite không phải cơ chế chống replay
+### 1.4 SameSite is not a replay prevention mechanism
 
-SameSite kiểm soát khi browser gửi cookie trong một số ngữ cảnh cross-site. Nó giúp giảm CSRF, nhưng không ngăn người đã có cookie value gửi request trực tiếp từ client khác.
+SameSite controls when browsers send cookies in certain cross-site contexts. It helps mitigate CSRF, but does not stop someone already holding a cookie value from sending requests directly from another client.
 
-Không coi SameSite=Lax hoặc Strict là biện pháp thu hồi cookie bị đánh cắp. Server-side revocation vẫn cần thiết.
+Do not treat SameSite=Lax or Strict as a way to revoke stolen cookies. Server-side revocation remains mandatory.
 
-## 2. Mô hình cookie và session cần hiểu trước khi ứng phó
+## 2. Cookie and session models to understand before responding
 
-### 2.1 Cookie là dữ liệu phía browser; session thường nằm ở server
+### 2.1 Cookies are browser-side data; sessions usually live on the server
 
-Với opaque session:
+For opaque sessions:
 
 ~~~text
 Browser
@@ -98,46 +98,46 @@ Session store
   +--> session metadata
 ~~~
 
-Cookie chỉ mang một identifier. Server quyết định identifier đó còn hợp lệ hay không. Khi session store đánh dấu revoked, mọi request tiếp theo dùng cùng identifier phải bị từ chối, kể cả attacker đã sao chép cookie trước đó.
+The cookie carries only an identifier. The server decides whether that identifier remains valid. Once the session store marks it revoked, all subsequent requests using the same identifier must be rejected, even if an attacker copied the cookie earlier.
 
-### 2.2 Cookie scope gồm Domain, Path, Secure và SameSite
+### 2.2 Cookie scope includes Domain, Path, Secure, and SameSite
 
-| Thuộc tính | Tác dụng | Lưu ý bảo mật |
+| Attribute | Effect | Security notes |
 |---|---|---|
-| Domain | Xác định host/domain được gửi cookie | Bỏ Domain để tạo host-only cookie; tránh chia sẻ session với subdomain không cần thiết |
-| Path | Giới hạn path request gửi cookie | Không phải ranh giới bảo mật mạnh giữa các ứng dụng cùng host |
-| Secure | Chỉ gửi cookie qua secure transport theo quy tắc browser | Production cần HTTPS toàn bộ |
-| HttpOnly | Không expose cookie cho JavaScript qua document.cookie | Không ngăn XSS gửi request đã xác thực |
-| SameSite | Hạn chế gửi cookie trong cross-site context | Giảm CSRF; không ngăn replay cookie đã bị lấy |
-| Max-Age/Expires | Thời hạn cookie phía browser | Không thay thế session expiry và revocation phía server |
+| Domain | Specifies hosts/domains receiving the cookie | Omit Domain to create a host-only cookie; avoid sharing sessions with unnecessary subdomains |
+| Path | Restricts request paths receiving the cookie | Not a strong security boundary between apps on the same host |
+| Secure | Sends cookie only over secure transport per browser rules | Production requires HTTPS everywhere |
+| HttpOnly | Does not expose cookie to JavaScript via document.cookie | Does not stop XSS from sending authenticated requests |
+| SameSite | Restricts cookie sending in cross-site contexts | Mitigates CSRF; does not stop replay of stolen cookies |
+| Max-Age/Expires | Browser-side cookie lifetime | Does not replace server-side session expiry and revocation |
 
-### 2.3 Ưu tiên host-only cookie cho session
+### 2.3 Prefer host-only cookies for sessions
 
-Cookie xác thực nên có scope hẹp. Nếu không cần chia sẻ với subdomain, bỏ thuộc tính Domain.
+Authentication cookies should have narrow scope. If sharing across subdomains is unnecessary, omit the Domain attribute.
 
-Ví dụ production:
+Production example:
 
 ~~~http
 Set-Cookie: __Host-session=RANDOM_VALUE; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Prefix __Host- yêu cầu Secure, Path=/ và không có Domain trong browser hỗ trợ prefix này. Nó giúp ngăn subdomain đặt cookie cùng tên với scope Domain rộng hơn. Hãy kiểm tra tương thích browser mục tiêu và luôn giữ các thuộc tính thực tế đúng yêu cầu.
+The __Host- prefix requires Secure, Path=/, and no Domain attribute in browsers supporting this prefix. It prevents subdomains from setting a cookie with the same name and a broader Domain scope. Check target browser compatibility and always maintain required attributes accurately.
 
-__Secure- yêu cầu cookie được đặt với Secure, nhưng không áp đặt Path=/ và không cấm Domain như __Host-.
+__Secure- requires the cookie to be set with Secure, but does not mandate Path=/ or forbid Domain like __Host- does.
 
-### 2.4 SameSite chọn theo flow đăng nhập
+### 2.4 Choose SameSite based on login flows
 
-- Strict hạn chế cookie trong cross-site navigation; có thể ảnh hưởng link từ website khác hoặc luồng liên kết ngoài.
-- Lax thường là lựa chọn cân bằng cho session cookie ứng dụng web.
-- None cho phép gửi trong cross-site context và yêu cầu Secure; nếu cần, phải có CSRF defenses mạnh và đánh giá third-party cookie restrictions.
+- Strict restricts cookies in cross-site navigations; may affect links from external websites or external redirect flows.
+- Lax is typically a balanced default for web application session cookies.
+- None allows sending in cross-site contexts and requires Secure; when needed, it requires strong CSRF defenses and evaluation of third-party cookie restrictions.
 
-SameSite=None phải đi cùng Secure. Nếu browser từ chối cookie vì thiếu Secure, session có thể không được lưu như ứng dụng mong đợi.
+SameSite=None must be paired with Secure. If the browser rejects the cookie for lacking Secure, sessions may fail to persist as expected.
 
-Chọn chính sách theo luồng thực tế, kiểm thử login redirect, SSO và payment return. Không hạ SameSite chỉ để làm một flow chạy mà không hiểu tác động CSRF.
+Choose policies based on actual flows and test login redirects, SSO, and payment returns. Never downgrade SameSite solely to make a flow work without understanding CSRF implications.
 
-### 2.5 Session ID phải khó đoán và được rotate
+### 2.5 Session IDs must be unpredictable and rotated
 
-Session identifier cần được tạo bằng CSPRNG với entropy đủ lớn. Ví dụ Node.js:
+Session identifiers must be generated using a CSPRNG with sufficient entropy. Node.js example:
 
 ~~~js
 import { randomBytes } from "node:crypto";
@@ -145,236 +145,236 @@ import { randomBytes } from "node:crypto";
 const sessionId = randomBytes(32).toString("base64url");
 ~~~
 
-Không dùng Math.random(), timestamp, user ID hoặc giá trị có thể dự đoán.
+Never use Math.random(), timestamps, user IDs, or predictable values.
 
-Tạo session ID mới sau:
+Generate a new session ID after:
 
-- Đăng nhập thành công.
-- Hoàn tất MFA hoặc nâng authentication assurance.
-- Thay đổi quyền hoặc chuyển sang vai trò nhạy cảm.
-- Thay đổi thông tin xác thực quan trọng.
-- Phục hồi tài khoản sau sự cố.
+- Successful login.
+- Completing MFA or elevating authentication assurance.
+- Privilege changes or switching to a sensitive role.
+- Changing critical authentication credentials.
+- Account recovery after an incident.
 
-Session ID cũ phải bị revoke để ngăn session fixation và giảm nguy cơ tiếp tục sử dụng identifier đã biết.
+The old session ID must be revoked to prevent session fixation and reduce the risk of continued use of a previously known identifier.
 
-## 3. Dấu hiệu phát hiện cookie compromise
+## 3. Indicators of cookie compromise
 
-### 3.1 Dấu hiệu từ authentication và session logs
+### 3.1 Signals from authentication and session logs
 
-Tín hiệu cần điều tra:
+Signals requiring investigation:
 
-- Cùng một session fingerprint xuất hiện đồng thời từ các network khác nhau trong thời gian bất thường.
-- Session tiếp tục được dùng sau logout hoặc sau khi server đã ghi nhận revoke.
-- Session có hành vi mới ngay sau khi người dùng mở link, tải file hoặc truy cập trang có dấu hiệu XSS.
-- Một phiên thực hiện hành động nhạy cảm mà người dùng không nhận ra.
-- Refresh token bị dùng lại sau khi token family đã rotate.
-- Session hoạt động sau thời gian idle hoặc absolute expiry theo policy.
-- Nhiều session mới được tạo sau một đợt phishing hoặc malware alert.
-- Tài khoản có thay đổi email, MFA, recovery method hoặc quyền mà chủ tài khoản không thực hiện.
+- The same session fingerprint appears simultaneously from different networks within an anomalous timeframe.
+- A session continues to be used after logout or after the server recorded revocation.
+- A session exhibits new behavior right after a user opens a link, downloads a file, or visits a page showing XSS indicators.
+- A session executes sensitive actions the user does not recognize.
+- A refresh token is reused after the token family has already rotated.
+- A session operates beyond idle or absolute expiry limits per policy.
+- Multiple new sessions are created following a phishing campaign or malware alert.
+- An account has email, MFA, recovery method, or privilege changes not performed by the account owner.
 
-### 3.2 Impossible travel chỉ là tín hiệu, không phải bằng chứng
+### 3.2 Impossible travel is a signal, not proof
 
-IP geolocation không chính xác tuyệt đối. VPN, mobile carrier, corporate proxy, NAT và roaming có thể làm địa chỉ IP thay đổi nhanh. Một IP khác hoặc quốc gia khác không đủ để kết luận cookie đã bị đánh cắp.
+IP geolocation is not completely accurate. VPNs, mobile carriers, corporate proxies, NAT, and roaming can cause IP addresses to change rapidly. A different IP or country alone is insufficient to conclude a cookie was stolen.
 
-Kết hợp nhiều yếu tố: thời gian, session reuse, hành động, thiết bị, auth events, user report và threat intelligence. Không khóa tài khoản chỉ vì một IP thay đổi nếu chưa có policy và ngữ cảnh hỗ trợ.
+Combine multiple factors: timing, session reuse, actions, devices, auth events, user reports, and threat intelligence. Do not lock accounts solely due to a single IP change without supporting policy and context.
 
-### 3.3 Phân tích session reuse
+### 3.3 Analyzing session reuse
 
-Có thể lưu metadata an toàn:
+Safe metadata to store:
 
-- Session ID fingerprint bằng HMAC.
-- Account ID nội bộ.
-- Thời điểm tạo, refresh, revoke và hết hạn.
-- IP đã rút gọn hoặc được xử lý theo privacy policy.
-- User-Agent đã chuẩn hóa.
-- Authentication method và assurance level.
-- Các hành động nhạy cảm.
+- Session ID fingerprint via HMAC.
+- Internal Account ID.
+- Creation, refresh, revocation, and expiration timestamps.
+- Truncated or privacy-policy-compliant IP.
+- Normalized User-Agent.
+- Authentication method and assurance level.
+- Sensitive actions.
 - Request ID/correlation ID.
 
-Không lưu raw Cookie header, raw session ID hoặc refresh token vào application log, analytics, trace hay ticket. Người có quyền đọc log không nên có khả năng replay session từ log đó.
+Never store raw Cookie headers, raw session IDs, or refresh tokens in application logs, analytics, traces, or tickets. Anyone with log read access should never be able to replay a session from those logs.
 
-### 3.4 Dấu hiệu từ hạ tầng
+### 3.4 Infrastructure signals
 
-Điều tra các nguồn:
+Investigate these sources:
 
-- CDN, reverse proxy và WAF access logs.
-- Authentication service và session store audit.
-- Application logs và admin audit trails.
-- Error monitoring quanh thời điểm nghi vấn.
-- CSP violation reports nếu có dấu hiệu XSS.
-- Endpoint security/EDR khi thiết bị người dùng bị nghi nhiễm malware.
-- Secret manager audit nếu nghi signing key hoặc database credential bị truy cập.
+- CDN, reverse proxy, and WAF access logs.
+- Authentication service and session store audits.
+- Application logs and admin audit trails.
+- Error monitoring around the suspected timeframe.
+- CSP violation reports if XSS indicators exist.
+- Endpoint security/EDR when user devices are suspected of malware infection.
+- Secret manager audits if signing key or database credential access is suspected.
 
-Đồng bộ thời gian giữa hệ thống để dựng timeline chính xác. Ghi timezone và độ lệch đồng hồ nếu có.
+Synchronize timestamps across systems to build an accurate timeline. Note timezones and any clock skew.
 
-## 4. Phân loại mức độ và phạm vi ảnh hưởng
+## 4. Severity classification and impact scoping
 
-### 4.1 Câu hỏi phân loại ban đầu
+### 4.1 Initial triage questions
 
-Trong giờ đầu, xác định:
+Within the first hour, determine:
 
-1. Có bằng chứng cookie/session value bị lộ hay mới chỉ có hành vi đáng ngờ?
-2. Sự cố chỉ ảnh hưởng một tài khoản hay nhiều tài khoản?
-3. Cookie là opaque session, access token, refresh token hay token chứa quyền?
-4. Session vẫn còn hiệu lực không?
-5. Có hành động trái phép, dữ liệu bị xem hoặc bị thay đổi không?
-6. Có lộ XSS, signing key, database, log hoặc thiết bị đầu cuối không?
-7. Attacker còn truy cập được origin, endpoint hoặc session store không?
-8. Có cần tạm dừng một chức năng để chặn tiếp tục khai thác không?
+1. Is there evidence a cookie/session value was exposed, or only suspicious behavior?
+2. Does the incident affect one account or multiple accounts?
+3. Is the cookie an opaque session, access token, refresh token, or privilege-carrying token?
+4. Is the session still valid?
+5. Were unauthorized actions performed, or data viewed or modified?
+6. Is there exposure of XSS, signing keys, databases, logs, or endpoints?
+7. Can the attacker still access the origin, endpoint, or session store?
+8. Is it necessary to temporarily pause a feature to block ongoing exploitation?
 
-### 4.2 Gợi ý phân loại severity
+### 4.2 Suggested severity classification
 
-| Mức | Ví dụ | Phản ứng khuyến nghị |
+| Level | Example | Recommended response |
 |---|---|---|
-| Critical | Signing key hoặc session store bị lộ; replay diện rộng; tài khoản đặc quyền bị chiếm | Kích hoạt incident command, revoke/rotate diện rộng, cô lập nguồn lộ |
-| High | Session theft được xác nhận; có truy cập dữ liệu hoặc thao tác trái phép | Revoke session/tài khoản liên quan, điều tra data access, yêu cầu re-auth |
-| Medium | Một session đáng ngờ, chưa xác nhận replay hoặc data access | Revoke session nghi vấn, giám sát tăng cường và xác minh người dùng |
-| Low / Informational | Cookie sai cấu hình hoặc cảnh báo chưa có dấu hiệu khai thác | Khắc phục theo change process, theo dõi và kiểm tra lại |
+| Critical | Signing key or session store exposed; widespread replay; privileged account hijacked | Activate incident command, broad revocation/rotation, isolate leak source |
+| High | Confirmed session theft; unauthorized data access or actions observed | Revoke affected sessions/accounts, investigate data access, require re-auth |
+| Medium | Single suspicious session, unconfirmed replay or data access | Revoke suspicious session, increase monitoring, and verify with user |
+| Low / Informational | Misconfigured cookie or alert without signs of exploitation | Remediate via change process, monitor, and re-verify |
 
-Đây là gợi ý phân loại, không thay thế incident severity matrix của tổ chức. Tác động tới dữ liệu, khách hàng, nghĩa vụ pháp lý và quyền đặc biệt có thể làm tăng mức độ.
+These are classification suggestions and do not replace an organization's incident severity matrix. Impact to data, customers, legal obligations, and special privileges can raise severity.
 
-### 4.3 Xác định blast radius
+### 4.3 Determining the blast radius
 
-Lập danh sách:
+Compile a list of:
 
-- Tài khoản và session ID fingerprint bị ảnh hưởng.
-- Thời điểm bắt đầu sớm nhất có thể bị lộ.
-- Các cookie name, Domain, Path và origin liên quan.
-- Access/refresh token family nếu có.
-- Signing key hoặc encryption key có thể liên quan.
-- Hệ thống downstream chấp nhận credential đó.
-- Dữ liệu hoặc hành động có thể bị truy cập.
-- Các phiên bản ứng dụng và browser có cấu hình yếu.
+- Affected accounts and session ID fingerprints.
+- Earliest possible time of exposure.
+- Related cookie names, Domains, Paths, and origins.
+- Access/refresh token families if applicable.
+- Potentially involved signing keys or encryption keys.
+- Downstream systems accepting those credentials.
+- Data or actions potentially accessible.
+- Application and browser versions with weak configurations.
 
-Không mở rộng thu thập dữ liệu cá nhân quá mức cần thiết. Chỉ giữ dữ liệu phục vụ điều tra và theo retention policy.
+Do not collect excessive personal data beyond what is needed. Retain investigative data strictly per retention policy.
 
-## 5. Runbook ứng phó sự cố
+## 5. Incident response runbook
 
-### 5.1 Giai đoạn 0 — Kích hoạt và phân công
+### 5.1 Phase 0 — Activation and assignment
 
-Khi có alert hoặc user report:
+Upon alert or user report:
 
-- Tạo incident ID và ghi thời điểm phát hiện.
-- Chỉ định incident lead, người xử lý identity/session và người điều tra nguồn lộ.
-- Ghi rõ giả thuyết ban đầu và bằng chứng hiện có.
-- Chọn kênh trao đổi nội bộ được phê duyệt.
-- Giữ một timeline chung có timezone.
-- Xác định ai có quyền revoke session hàng loạt hoặc rotate key.
+- Create an incident ID and record detection time.
+- Assign an incident lead, identity/session handler, and leak-source investigator.
+- Clearly state initial hypotheses and existing evidence.
+- Select an approved internal communication channel.
+- Maintain a shared timeline with timezones.
+- Identify who holds authority to mass-revoke sessions or rotate keys.
 
-Không gửi cookie value, token hoặc ảnh chụp DevTools chứa credential qua chat, email hoặc ticket thông thường.
+Never send cookie values, tokens, or DevTools screenshots containing credentials over chat, email, or regular tickets.
 
-### 5.2 Giai đoạn 1 — Containment: chặn credential bị lạm dụng
+### 5.2 Phase 1 — Containment: blocking abused credentials
 
-Ưu tiên theo phạm vi:
+Prioritize by scope:
 
-**Một session bị nghi lộ**
+**Single session suspected exposed**
 
-1. Tìm session theo account và fingerprint.
-2. Đánh dấu session revoked trong session store.
-3. Từ chối request mới dùng session đó.
-4. Gửi lệnh logout/reauth cho client nếu có cơ chế push, nhưng không phụ thuộc vào nó.
-5. Yêu cầu người dùng xác thực lại trên một session mới.
+1. Locate the session by account and fingerprint.
+2. Mark the session revoked in the session store.
+3. Reject new requests using that session.
+4. Send logout/reauth signals to the client if push mechanisms exist, without relying solely on them.
+5. Require the user to re-authenticate on a new session.
 
-**Một tài khoản bị ảnh hưởng**
+**Single account affected**
 
-1. Revoke tất cả session đang hoạt động của tài khoản.
-2. Revoke refresh token family liên quan.
-3. Tăng yêu cầu xác thực cho lần đăng nhập tiếp theo.
-4. Kiểm tra thay đổi password, email, MFA và recovery method.
-5. Xem xét tạm khóa tài khoản nếu attacker vẫn có khả năng điều khiển.
+1. Revoke all active sessions of the account.
+2. Revoke associated refresh token families.
+3. Strengthen authentication requirements for the next login.
+4. Audit changes to password, email, MFA, and recovery methods.
+5. Consider temporarily locking the account if the attacker may still hold control.
 
-**Nhiều tài khoản hoặc key chung bị lộ**
+**Multiple accounts or shared key exposed**
 
-1. Kích hoạt quy trình incident diện rộng.
-2. Vô hiệu hóa mọi credential chịu ảnh hưởng.
-3. Nếu signing key bị lộ, từ chối token được ký bằng key đó và triển khai key mới.
-4. Nếu session store/database bị lộ, đánh giá toàn bộ session và dữ liệu liên quan.
-5. Tạm dừng endpoint hoặc flow đang bị khai thác nếu cần để ngăn phát sinh session mới.
-6. Theo dõi lỗi đăng nhập và tải hệ thống trong quá trình revoke diện rộng.
+1. Trigger broad incident response procedures.
+2. Invalidate all affected credentials.
+3. If a signing key is exposed, reject tokens signed by that key and deploy a new key.
+4. If the session store/database is compromised, evaluate all sessions and related data.
+5. Pause exploited endpoints or flows if needed to prevent new session issuance.
+6. Monitor login errors and system load during widespread revocation.
 
-Không chỉ gửi Set-Cookie để xóa cookie ở browser rồi coi incident đã được containment. Cookie đã sao chép vẫn có thể được replay nếu server chưa revoke.
+Do not merely send Set-Cookie to delete the cookie in the browser and consider the incident contained. Copied cookies can still be replayed unless revoked on the server.
 
-### 5.3 Giai đoạn 2 — Bảo toàn bằng chứng
+### 5.3 Phase 2 — Evidence preservation
 
-Trước khi xóa log hoặc reset hệ thống:
+Before purging logs or resetting systems:
 
-- Xuất auth/session audit logs theo khoảng thời gian liên quan.
-- Bảo toàn CDN/WAF/reverse proxy logs.
-- Ghi lại session fingerprint, request ID, account và timestamp.
-- Lưu các thay đổi account, MFA, password và role.
-- Bảo toàn alert từ EDR, SIEM và error monitoring.
-- Ghi người thu thập, nguồn, thời điểm và checksum của artifact theo quy trình evidence handling.
-- Giới hạn quyền truy cập bằng chứng và ghi audit trail.
+- Export auth/session audit logs for the relevant timeframe.
+- Preserve CDN/WAF/reverse proxy logs.
+- Record session fingerprints, request IDs, accounts, and timestamps.
+- Save account, MFA, password, and role changes.
+- Preserve alerts from EDR, SIEM, and error monitoring.
+- Record collector, source, timestamp, and artifact checksums per evidence handling procedures.
+- Restrict access to evidence and maintain an audit trail.
 
-Không thu thập cookie thô từ browser của nạn nhân nếu không có quy trình forensic được phê duyệt. Không đưa credential vào ticket hoặc log để "chứng minh" nó đã bị lộ.
+Do not collect raw cookies from a victim's browser without an approved forensic procedure. Never place credentials into tickets or logs to "prove" they were leaked.
 
-### 5.4 Giai đoạn 3 — Điều tra nguyên nhân gốc
+### 5.4 Phase 3 — Root cause investigation
 
-Kiểm tra các đường lộ phổ biến:
+Check common exposure vectors:
 
-- XSS hoặc DOM injection trong origin có session.
-- Script bên thứ ba, extension hoặc dependency bị compromise.
-- Cookie thiếu Secure hoặc ứng dụng còn endpoint HTTP.
-- Cookie Domain quá rộng và subdomain bị chiếm.
-- Session/token xuất hiện trong URL, Referer, analytics hoặc logs.
-- Reverse proxy log toàn bộ Cookie header.
-- Backup, crash dump, browser profile hoặc endpoint malware.
-- Session fixation do không rotate ID sau login.
-- Refresh token không rotate hoặc không phát hiện reuse.
-- Signing key hoặc session store credential bị truy cập.
-- CSRF dẫn tới hành động trái phép mà attacker không cần đọc cookie.
+- XSS or DOM injection in an origin holding sessions.
+- Compromised third-party scripts, extensions, or dependencies.
+- Cookies missing Secure or applications retaining active HTTP endpoints.
+- Overly broad cookie Domain combined with subdomain takeover.
+- Sessions/tokens appearing in URLs, Referer, analytics, or logs.
+- Reverse proxies logging full Cookie headers.
+- Backups, crash dumps, browser profiles, or endpoint malware.
+- Session fixation due to missing ID rotation after login.
+- Unrotated refresh tokens or missing reuse detection.
+- Unauthorized access to signing keys or session store credentials.
+- CSRF leading to unauthorized actions without the attacker needing to read the cookie.
 
-Đánh giá xem cookie value thực sự bị exfiltrate hay attacker chỉ dùng browser của nạn nhân để gửi request. Hai tình huống có thể dẫn tới hành động giống nhau nhưng biện pháp khắc phục khác nhau.
+Evaluate whether the cookie value was actually exfiltrated or if the attacker simply used the victim's browser to send requests. Both scenarios can produce similar actions while requiring different remediations.
 
-### 5.5 Giai đoạn 4 — Eradication: loại bỏ nguồn lộ
+### 5.5 Phase 4 — Eradication: eliminating the leak source
 
-Ví dụ:
+Examples:
 
-- Vá XSS bằng contextual output encoding, safe DOM APIs, sanitizer và CSP/Trusted Types.
-- Gỡ hoặc cập nhật script/dependency bị compromise.
-- Thu hẹp cookie Domain và loại bỏ endpoint HTTP.
-- Xóa cookie/token khỏi log pipeline và backup mới.
-- Sửa reverse proxy/WAF để không log Cookie hoặc Authorization header.
-- Sửa session fixation bằng regenerate session ID.
-- Bật refresh token rotation và reuse detection.
-- Rotate signing key nếu key thực sự bị lộ.
-- Xử lý malware/extension compromise trên endpoint theo quy trình IT/security.
+- Patch XSS using contextual output encoding, safe DOM APIs, sanitizers, and CSP/Trusted Types.
+- Remove or update compromised scripts/dependencies.
+- Narrow cookie Domain and eliminate HTTP endpoints.
+- Strip cookies/tokens from log pipelines and new backups.
+- Reconfigure reverse proxies/WAFs not to log Cookie or Authorization headers.
+- Fix session fixation by regenerating session IDs.
+- Enable refresh token rotation and reuse detection.
+- Rotate signing keys if genuinely exposed.
+- Handle endpoint malware/extension compromise per IT/security procedures.
 
-Không chỉ xóa dấu vết mà bỏ nguyên nhân. Nếu XSS còn tồn tại, session mới được cấp có thể lại bị lạm dụng.
+Do not merely erase traces while leaving the root cause intact. If XSS persists, newly issued sessions can be abused again.
 
-### 5.6 Giai đoạn 5 — Recovery
+### 5.6 Phase 5 — Recovery
 
-Chỉ khôi phục sau khi containment và eradication đạt điều kiện:
+Recover only after containment and eradication meet criteria:
 
-1. Xác nhận session cũ không còn được chấp nhận.
-2. Xác nhận key/token cũ đã bị vô hiệu hóa theo phạm vi.
-3. Phát hành session mới sau xác thực phù hợp.
-4. Yêu cầu MFA/step-up authentication nếu rủi ro cao.
-5. Kiểm tra quyền tài khoản và recovery methods.
-6. Xác minh dữ liệu, giao dịch và thay đổi account.
-7. Theo dõi replay, login anomaly và refresh-token reuse.
-8. Kiểm tra tỷ lệ lỗi login, logout và API trong giai đoạn sau triển khai.
+1. Confirm old sessions are no longer accepted.
+2. Confirm old keys/tokens are invalidated per scope.
+3. Issue new sessions after appropriate authentication.
+4. Require MFA/step-up authentication if risk is high.
+5. Audit account permissions and recovery methods.
+6. Verify data, transactions, and account changes.
+7. Monitor for replay, login anomalies, and refresh-token reuse.
+8. Monitor login, logout, and API error rates post-deployment.
 
-Không tự động reset password cho mọi trường hợp nếu chỉ có một session cookie bị lộ và không có bằng chứng password compromise. Tuy nhiên, nếu credential hoặc MFA/recovery channel có thể bị lộ, xử lý chúng theo incident scope.
+Do not automatically force password resets in every case if only a single session cookie leaked with no evidence of password compromise. However, if credentials or MFA/recovery channels could be exposed, handle them according to incident scope.
 
-### 5.7 Giai đoạn 6 — Kết thúc và post-incident review
+### 5.7 Phase 6 — Closure and post-incident review
 
-- Ghi timeline từ phát hiện tới containment.
-- Ghi số tài khoản/session bị ảnh hưởng.
-- Ghi dữ liệu hoặc hành động trái phép đã xác nhận và phần chưa thể xác định.
-- Ghi các key/token đã rotate hoặc revoke.
-- Ghi root cause và control thất bại.
-- Đánh giá nghĩa vụ thông báo khách hàng/cơ quan quản lý theo quy định và quy trình pháp lý của tổ chức.
-- Tạo action items có owner và deadline.
-- Cập nhật detection rule, runbook và diễn tập.
+- Document timeline from detection to containment.
+- Document count of affected accounts/sessions.
+- Document confirmed unauthorized data/actions as well as unknowns.
+- Document rotated or revoked keys/tokens.
+- Document root causes and failed controls.
+- Assess customer/regulator notification obligations per legal and organizational policy.
+- Create action items with owners and deadlines.
+- Update detection rules, runbooks, and drills.
 
-Không đóng incident chỉ vì alert đã hết. Cần xác nhận không còn credential cũ được chấp nhận và nguồn lộ đã được xử lý.
+Do not close the incident solely because alerts stopped. Verify no old credentials remain accepted and the leak source is resolved.
 
-## 6. Thu hồi session ở server
+## 6. Revoking sessions on the server
 
-### 6.1 Opaque session: revoke theo session ID
+### 6.1 Opaque sessions: revoking by session ID
 
-Với session store, một record có thể có:
+In a session store, a record might look like:
 
 ~~~json
 {
@@ -388,9 +388,9 @@ Với session store, một record có thể có:
 }
 ~~~
 
-Server kiểm tra session tồn tại, chưa revoked và chưa hết hạn trên mỗi request cần xác thực. Có thể dùng cache ngắn hạn, nhưng phải có cơ chế invalidation đủ nhanh cho incident response.
+The server verifies the session exists, is not revoked, and has not expired on every authenticated request. Short-lived caching may be used, provided an invalidation mechanism fast enough for incident response exists.
 
-### 6.2 Revoke một session
+### 6.2 Revoking a single session
 
 ~~~js
 async function revokeSession(sessionId) {
@@ -406,11 +406,11 @@ async function revokeSession(sessionId) {
 }
 ~~~
 
-Không ghi sessionId thô. fingerprint nên là HMAC bằng audit key riêng, không dùng plain hash nếu session ID có entropy thấp hoặc cần chống dò offline.
+Never log raw sessionId values. The fingerprint should use HMAC with a separate audit key rather than a plain hash if session IDs have lower entropy or offline guessing resistance is needed.
 
-Trong triển khai thật, HMAC key dùng để tạo fingerprint phải được quản lý ổn định qua các lần restart bằng secret manager/KMS và có quy trình rotation. Không tạo key ngẫu nhiên mới mỗi lần khởi động nếu session store còn tồn tại, vì server sẽ không tra cứu được fingerprint cũ. Có thể tách key dùng cho lookup và key dùng cho audit correlation.
+In real deployments, the HMAC key used for fingerprinting must persist reliably across restarts via a secret manager/KMS and have a rotation procedure. Never generate a fresh random key on every startup while sessions remain in the store, or the server will be unable to look up older fingerprints. Lookup keys and audit correlation keys can be separated.
 
-### 6.3 Revoke tất cả session của một tài khoản
+### 6.3 Revoking all sessions for an account
 
 ~~~js
 async function revokeAllUserSessions(userId, reason) {
@@ -424,11 +424,11 @@ async function revokeAllUserSessions(userId, reason) {
 }
 ~~~
 
-Nếu ứng dụng dùng session version hoặc account auth epoch, có thể tăng version để làm vô hiệu toàn bộ session cũ. Cần bảo đảm mọi service kiểm tra version mới và cache không giữ quyết định cũ quá lâu.
+If the application uses a session version or account auth epoch, incrementing the version invalidates all older sessions. Ensure every service checks the updated version and caches do not retain stale decisions too long.
 
-### 6.4 Kiểm tra revocation trên mỗi request
+### 6.4 Checking revocation on every request
 
-Logic khái quát:
+Conceptual logic:
 
 ~~~js
 async function authenticateRequest(request) {
@@ -457,258 +457,258 @@ async function authenticateRequest(request) {
 }
 ~~~
 
-Ví dụ chỉ minh họa luồng. Trong mô hình này, session store index theo HMAC fingerprint; không lưu raw session ID trong audit record. Production phải validate session format, giới hạn thời gian, kiểm tra auth level và xử lý race condition giữa revoke với request đang chạy. Nếu thiết kế lưu hash/fingerprint thay vì raw ID, mọi đường lookup và revoke phải dùng cùng một phép biến đổi.
+This example illustrates the flow only. In this model, the session store indexes by HMAC fingerprint; raw session IDs are not stored in audit records. Production systems must validate session format, enforce time bounds, verify auth level, and handle race conditions between revocation and in-flight requests. If the design stores hashes/fingerprints rather than raw IDs, every lookup and revocation path must apply the exact same transformation.
 
-### 6.5 Request đang chạy tại thời điểm revoke
+### 6.5 In-flight requests at revocation time
 
-Revoke thường ngăn request mới, nhưng một request đã được xác thực trước thời điểm revoke có thể vẫn đang chạy. Với thao tác nhạy cảm:
+Revocation blocks new requests, yet a request authenticated before revocation may still be executing. For sensitive operations:
 
-- Kiểm tra session/version ngay trước commit nếu kiến trúc hỗ trợ.
-- Dùng transaction và idempotency cho thao tác tài chính.
-- Hủy job nền gắn với session khi có thể.
-- Kiểm tra audit event sau thời điểm revoke.
-- Xác định rõ SLA tối đa từ lúc revoke đến khi mọi node nhận trạng thái mới.
+- Re-check session/version right before commit if supported by the architecture.
+- Use transactions and idempotency for financial operations.
+- Cancel background jobs tied to the session when possible.
+- Audit events occurring around and after revocation time.
+- Define a clear maximum SLA from revocation trigger to propagation across all nodes.
 
-## 7. Xử lý JWT và refresh token
+## 7. Handling JWTs and refresh tokens
 
-### 7.1 JWT access token không tự thu hồi chỉ bằng cách xóa cookie
+### 7.1 JWT access tokens are not revoked merely by deleting cookies
 
-Nếu server chỉ kiểm tra chữ ký và expiry của JWT mà không truy vấn trạng thái session, token đã phát hành có thể còn hợp lệ cho tới exp. Xóa cookie khỏi browser không làm token đã sao chép mất hiệu lực.
+If the server validates only the JWT signature and expiry without querying session state, already-issued tokens remain valid until `exp`. Deleting the cookie from the browser does not invalidate copied tokens.
 
-Các lựa chọn:
+Options:
 
-- Access token lifetime ngắn.
-- jti denylist hoặc token revocation store.
-- Account/session version được kiểm tra khi xác thực.
-- Introspection endpoint cho token opaque.
-- Rotate signing key khi key bị lộ, đồng thời vô hiệu token cũ theo policy.
+- Short access token lifetimes.
+- `jti` denylist or token revocation store.
+- Account/session version checked during authentication.
+- Introspection endpoint for opaque tokens.
+- Signing key rotation when the key is compromised, paired with invalidating older tokens per policy.
 
-Mỗi lựa chọn có trade-off về độ trễ, tính sẵn sàng và khả năng revoke.
+Each option carries trade-offs in latency, availability, and revocation immediacy.
 
-### 7.2 Chỉ rotate signing key khi có căn cứ
+### 7.2 Rotate signing keys only when justified
 
-Nếu một session cookie chứa JWT bị đánh cắp nhưng signing key vẫn an toàn, revoke token/session theo jti, session version hoặc denylist nếu hệ thống hỗ trợ. Rotate signing key sẽ ảnh hưởng diện rộng và có thể làm logout mọi user.
+If a session cookie containing a JWT is stolen while the signing key remains secure, revoke the token/session via `jti`, session version, or denylist if supported. Rotating the signing key has broad impact and can log out all users.
 
-Nếu signing key bị lộ:
+If the signing key is compromised:
 
-1. Xác định key ID (kid) và các token được ký bằng key đó.
-2. Phát hành key mới qua secret/key management process.
-3. Ngừng tin key bị lộ; không giữ nó trong accepted key set chỉ để tránh logout nếu attacker có thể tiếp tục ký token.
-4. Vô hiệu hóa token đã ký bằng key cũ.
-5. Cập nhật mọi verifier/service và cache.
-6. Kiểm tra token refresh, service-to-service và downstream systems.
-7. Audit việc truy cập secret manager và nguồn lộ key.
+1. Identify the key ID (`kid`) and tokens signed by that key.
+2. Issue a new key through the secret/key management process.
+3. Stop trusting the compromised key; never keep it in the accepted key set merely to avoid logouts if attackers could forge new tokens.
+4. Invalidate tokens signed by the old key.
+5. Update all verifiers/services and caches.
+6. Check token refresh, service-to-service, and downstream systems.
+7. Audit secret manager access and the key exposure vector.
 
-Nếu dùng asymmetric signing, private signing key bị lộ là tình huống nghiêm trọng; public key không phải secret nhưng trust configuration vẫn cần cập nhật để từ chối key ID cũ.
+With asymmetric signing, a leaked private signing key is critical; while the public key is not secret, trust configurations must still be updated to reject the old key ID.
 
-### 7.3 Refresh token rotation và reuse detection
+### 7.3 Refresh token rotation and reuse detection
 
-Mỗi lần dùng refresh token, server phát hành token mới và vô hiệu token cũ. Nếu token cũ bị dùng lại, có thể là dấu hiệu token family đã bị sao chép.
+Each time a refresh token is used, the server issues a new token and invalidates the old one. If the old token is reused, it may indicate the token family was copied.
 
-Phản ứng thường gồm:
+Typical responses include:
 
-- Đánh dấu refresh-token family bị compromise.
-- Revoke token family và session liên quan.
-- Yêu cầu đăng nhập lại.
-- Ghi audit event với token fingerprint, không ghi raw token.
-- Kiểm tra thời điểm và client đã dùng token cũ.
-- Xem xét yêu cầu xác thực lại/MFA.
+- Marking the refresh-token family as compromised.
+- Revoking the token family and associated session.
+- Requiring fresh login.
+- Recording an audit event with the token fingerprint, never the raw token.
+- Checking the timestamp and client that reused the old token.
+- Requiring re-authentication/MFA.
 
-Không chỉ rotate token mà vẫn chấp nhận token cũ trong thời gian dài nếu mục tiêu là phát hiện replay.
+Do not continue accepting old tokens for an extended grace window after rotation if the goal is replay detection.
 
-### 7.4 Cookie có thể chứa refresh token
+### 7.4 Cookies may hold refresh tokens
 
-Nếu refresh token nằm trong HttpOnly cookie, server cần revoke token family hoặc grant tương ứng. Clear cookie ở client chỉ ngăn browser đó gửi tiếp; attacker đã sao chép token vẫn có thể sử dụng nếu server còn chấp nhận.
+If a refresh token resides in an HttpOnly cookie, the server must revoke the corresponding token family or grant. Clearing the cookie on the client only stops that browser from sending it; an attacker with a copied token can still use it while the server accepts it.
 
-## 8. Xóa cookie phía browser sau khi revoke
+## 8. Clearing browser-side cookies after revocation
 
-### 8.1 Revoke server trước, expire cookie sau
+### 8.1 Revoke on server first, expire cookie second
 
-Response có thể yêu cầu browser xóa cookie:
+A response can instruct the browser to delete a cookie:
 
 ~~~http
 Set-Cookie: __Host-session=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Với cookie thường, tên, Domain và Path phải khớp scope cookie cần xóa. Cookie host-only và cookie Domain-scoped có thể là các cookie khác nhau dù cùng tên.
+For standard cookies, the name, Domain, and Path must match the scope of the cookie being cleared. Host-only cookies and Domain-scoped cookies can exist separately even with the same name.
 
-Với __Host-session, không thêm Domain và giữ Path=/. Hãy kiểm tra cookie prefix constraints của browser mục tiêu.
+For `__Host-session`, omit Domain and preserve `Path=/`. Verify cookie prefix constraints in target browsers.
 
-### 8.2 Path không phải security boundary
+### 8.2 Path is not a security boundary
 
-Path giúp browser chọn cookie gửi theo URL path, nhưng không nên dùng Path để cô lập các ứng dụng không tin cậy trên cùng host. Ứng dụng cùng origin vẫn có thể tương tác qua nhiều cơ chế browser khác. Dùng origin/site riêng khi cần cô lập mạnh hơn.
+Path helps browsers select which cookies to send by URL path, but Path must not be used to isolate untrusted apps on the same host. Same-origin apps can still interact through numerous other browser mechanisms. Use separate origins/sites when stronger isolation is required.
 
-### 8.3 document.cookie không thể xóa HttpOnly cookie
+### 8.3 document.cookie cannot delete HttpOnly cookies
 
-JavaScript không thể đọc hoặc xóa cookie HttpOnly bằng document.cookie. Server cần gửi Set-Cookie với expiry phù hợp. Không yêu cầu người dùng chạy JavaScript console để xóa session.
+JavaScript cannot read or delete HttpOnly cookies via `document.cookie`. The server must send `Set-Cookie` with an appropriate expiry. Never ask users to run commands in the JavaScript console to clear sessions.
 
-### 8.4 Clear-Site-Data có phạm vi rộng
+### 8.4 Clear-Site-Data has broad scope
 
-Một response có thể dùng:
+A response may use:
 
 ~~~http
 Clear-Site-Data: "cookies"
 ~~~
 
-Header này có thể xóa cookie trong phạm vi domain được browser áp dụng, bao gồm tác động tới subdomain tùy cách triển khai. Đây là biện pháp mạnh và có thể làm người dùng đăng xuất khỏi nhiều ứng dụng cùng site.
+This header clears cookies within the domain scope applied by the browser, including potential impact across subdomains depending on implementation. It is a heavy hammer and can log users out of multiple applications on the same site.
 
-Chỉ dùng sau khi đánh giá blast radius, hỗ trợ browser và yêu cầu recovery. Nó không thay thế server-side revocation vì cookie đã bị sao chép ở nơi khác vẫn có thể được replay.
+Use only after assessing blast radius, browser support, and recovery requirements. It does not replace server-side revocation because copied cookies elsewhere can still be replayed.
 
-### 8.5 Logout phải invalidate session ở server
+### 8.5 Logout must invalidate the session on the server
 
-Một endpoint logout nên:
+A logout endpoint should:
 
-1. Xác thực session hiện tại.
-2. Revoke session trong server store.
-3. Revoke refresh token family nếu session sở hữu family đó.
-4. Trả Set-Cookie expire đúng scope.
-5. Không tiết lộ session identifier trong response/log.
-6. Trả trạng thái thành công an toàn, kể cả session đã hết hạn hoặc đã revoke.
+1. Authenticate the current session.
+2. Revoke the session in the server store.
+3. Revoke the refresh token family if owned by the session.
+4. Return `Set-Cookie` expiring the exact scope.
+5. Never expose session identifiers in responses/logs.
+6. Return a safe success state even if the session was already expired or revoked.
 
-## 9. Điều tra các nguyên nhân gốc thường gặp
+## 9. Investigating common root causes
 
-### 9.1 XSS trong origin có cookie xác thực
+### 9.1 XSS in an origin holding authentication cookies
 
-Kiểm tra:
+Check:
 
-- Stored, reflected và DOM-based XSS.
-- innerHTML, outerHTML, insertAdjacentHTML và document.write.
-- Template escape sai context.
-- URL/script sink và event handler string.
-- Dependency hoặc third-party script.
-- CSP violation và report.
-- Trusted Types enforcement nếu được dùng.
+- Stored, reflected, and DOM-based XSS.
+- `innerHTML`, `outerHTML`, `insertAdjacentHTML`, and `document.write`.
+- Templates escaping for the wrong context.
+- URL/script sinks and event handler strings.
+- Dependencies or third-party scripts.
+- CSP violations and reports.
+- Trusted Types enforcement if enabled.
 
-Nếu có XSS, xác định attacker có thể thực hiện hành động nào dù cookie HttpOnly. Revoke session liên quan, vá XSS và đánh giá dữ liệu bị truy cập hoặc thay đổi.
+If XSS exists, determine what actions an attacker could execute despite HttpOnly cookies. Revoke related sessions, patch XSS, and assess accessed or modified data.
 
-### 9.2 Cookie Domain quá rộng
+### 9.2 Overly broad cookie Domain
 
-Cookie Domain=.example.com có thể được gửi tới nhiều subdomain phù hợp. Nếu một subdomain cũ, CNAME hoặc tenant bị takeover, phạm vi ảnh hưởng có thể lớn hơn dự kiến.
+A `Domain=.example.com` cookie can be sent to many matching subdomains. If an old subdomain, CNAME, or tenant is taken over, the impact scope can be much larger than intended.
 
-Khắc phục:
+Remediation:
 
-- Ưu tiên host-only cookie.
-- Dùng __Host- prefix cho session khi tương thích.
-- Tách nội dung user-generated và app nhạy cảm sang site riêng.
-- Kiểm tra DNS, CNAME và subdomain inventory.
-- Thu hồi session nếu cookie có thể đã được gửi tới host bị compromise.
+- Prefer host-only cookies.
+- Use the `__Host-` prefix for sessions when compatible.
+- Isolate user-generated content and sensitive apps onto separate sites.
+- Audit DNS, CNAMEs, and subdomain inventory.
+- Revoke sessions if cookies could have been sent to a compromised host.
 
-### 9.3 Thiếu Secure hoặc HTTP endpoint còn hoạt động
+### 9.3 Missing Secure attribute or active HTTP endpoints
 
-Secure cookie không được browser gửi qua HTTP theo quy tắc thông thường. Nhưng nếu ứng dụng vẫn cho phép HTTP, attacker có thể khai thác downgrade, mixed content hoặc redirect không an toàn tùy cấu hình.
+Secure cookies are normally not sent by browsers over HTTP. However, if the application still allows HTTP, attackers may exploit downgrade attacks, mixed content, or insecure redirects depending on configuration.
 
-Khắc phục:
+Remediation:
 
-- Chuyển toàn bộ ứng dụng sang HTTPS.
-- Bật HSTS sau khi xác minh subdomain và rollout.
-- Redirect HTTP sang HTTPS ở edge.
-- Không phục vụ form/login/session endpoint qua HTTP.
-- Kiểm tra cookie Secure ở response thật, không chỉ config code.
+- Move the entire application to HTTPS.
+- Enable HSTS after verifying subdomains and rollout.
+- Redirect HTTP to HTTPS at the edge.
+- Never serve forms/login/session endpoints over HTTP.
+- Verify the cookie `Secure` flag on actual responses, not just config code.
 
-### 9.4 Cookie hoặc token lọt vào URL
+### 9.4 Cookies or tokens leaking into URLs
 
-Không đặt session ID hoặc refresh token trong query string, path hay fragment để xác thực. URL có thể xuất hiện trong browser history, Referer, analytics, reverse proxy logs và screenshot.
+Do not place session IDs or refresh tokens in query strings, paths, or fragments for authentication. URLs can appear in browser history, Referer headers, analytics, reverse proxy logs, and screenshots.
 
-Nếu phát hiện token trong URL:
+If tokens are found in URLs:
 
-1. Revoke mọi token đã xuất hiện.
-2. Xác định log, analytics và third-party nào đã nhận URL.
-3. Xóa hoặc hạn chế truy cập log theo retention policy.
-4. Vá flow để dùng cookie/header phù hợp.
-5. Thêm Referrer-Policy phù hợp cho dữ liệu nhạy cảm, nhưng không coi nó thay thế việc bỏ token khỏi URL.
+1. Revoke all exposed tokens.
+2. Identify which logs, analytics, and third parties received the URL.
+3. Purge or restrict log access per retention policy.
+4. Fix the flow to use appropriate cookies/headers.
+5. Add an appropriate `Referrer-Policy` for sensitive data, without treating it as a substitute for removing tokens from URLs.
 
-### 9.5 Logs, traces và support tooling
+### 9.5 Logs, traces, and support tooling
 
-Kiểm tra log middleware có ghi toàn bộ request headers không. Redact Cookie, Set-Cookie, Authorization và token fields trước khi ghi log. APM/tracing cũng có thể thu thập header hoặc body.
+Check whether logging middleware records entire request headers. Redact `Cookie`, `Set-Cookie`, `Authorization`, and token fields prior to logging. APM/tracing can also capture headers or bodies.
 
-Đối với sự cố đã xảy ra, xác định ai có quyền đọc log và liệu credential đã được copy sang hệ thống khác. Chỉ xóa bản ghi theo quy trình evidence/legal hold; tránh phá hủy bằng chứng cần điều tra.
+For incidents that have already occurred, determine who has log read access and whether credentials were copied to other systems. Delete records only per evidence/legal hold procedures; avoid destroying investigative evidence.
 
-### 9.6 Endpoint bị malware hoặc extension độc hại
+### 9.6 Endpoints infected with malware or malicious extensions
 
-Nếu thiết bị người dùng bị compromise, cookie có thể bị lấy từ browser profile hoặc dùng trực tiếp trong browser. Phối hợp endpoint security để cô lập/clean thiết bị, revoke session và kiểm tra đăng nhập mới sau khi thiết bị sạch.
+If a user's device is compromised, cookies can be extracted from the browser profile or used directly inside the browser. Coordinate with endpoint security to isolate/clean the device, revoke sessions, and audit new logins once the device is clean.
 
-Không yêu cầu người dùng gửi browser profile, cookie database hoặc raw cookie qua email. Thu thập forensic artifact theo quy trình endpoint response được phê duyệt.
+Never ask users to email their browser profile, cookie database, or raw cookies. Collect forensic artifacts via approved endpoint response workflows.
 
-## 10. Hardening cookie và session sau sự cố
+## 10. Hardening cookies and sessions post-incident
 
-### 10.1 Cookie cấu hình tối thiểu
+### 10.1 Minimum cookie configuration
 
-Ví dụ cho session cookie trên một ứng dụng HTTPS:
+Example for a session cookie on an HTTPS application:
 
 ~~~http
 Set-Cookie: __Host-session=RANDOM_VALUE; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Đánh giá thêm:
+Additional evaluations:
 
-- Max-Age/Expires ngắn phù hợp với rủi ro.
-- Idle timeout và absolute timeout ở server.
-- Không có Domain nếu không cần chia sẻ subdomain.
-- Cookie value không chứa PII hoặc quyền nghiệp vụ.
-- Không dùng session ID trong URL.
-- Không ghi cookie vào logs.
+- Short Max-Age/Expires proportionate to risk.
+- Server-side idle timeout and absolute timeout.
+- No Domain attribute unless subdomain sharing is required.
+- Cookie value contains no PII or business privileges.
+- No session IDs in URLs.
+- No cookies written to logs.
 
-### 10.2 Idle timeout và absolute timeout
+### 10.2 Idle timeout and absolute timeout
 
-Idle timeout kết thúc session sau một khoảng không có hoạt động phù hợp. Absolute timeout giới hạn tổng tuổi session kể cả khi người dùng hoạt động liên tục.
+Idle timeout ends a session after an appropriate period of inactivity. Absolute timeout caps total session age even under continuous activity.
 
-Thời gian nên dựa trên sensitivity, risk và UX. Với thao tác nhạy cảm, yêu cầu re-authentication hoặc step-up MFA thay vì chỉ dựa vào session còn sống.
+Timeouts should match sensitivity, risk, and UX. For sensitive actions, require re-authentication or step-up MFA rather than relying solely on an active session.
 
-### 10.3 Rotate session ID sau authentication và privilege change
+### 10.3 Rotate session IDs after authentication and privilege changes
 
-Sau login, MFA, password change hoặc role elevation:
+After login, MFA, password change, or role elevation:
 
-- Tạo ID mới bằng CSPRNG.
-- Gắn ID mới với user/session context.
-- Revoke ID cũ.
-- Cập nhật cookie.
-- Audit sự kiện rotate.
-- Không cho phép session ID do client tự chọn.
+- Generate a new ID via CSPRNG.
+- Bind the new ID to the user/session context.
+- Revoke the old ID.
+- Update the cookie.
+- Audit the rotation event.
+- Reject client-chosen session IDs.
 
-### 10.4 CSRF defense nhiều lớp
+### 10.4 Defense-in-depth CSRF protection
 
-Cookie tự động được browser gửi nên session-based app cần CSRF defense phù hợp:
+Because browsers automatically send cookies, session-based apps require proper CSRF defenses:
 
-- SameSite=Lax/Strict theo flow.
-- CSRF token gắn với session hoặc cơ chế double-submit được thiết kế đúng.
-- Kiểm tra Origin/Referer cho unsafe methods khi phù hợp.
-- Fetch Metadata như Sec-Fetch-Site để bổ sung policy.
-- Re-auth/step-up cho hành động nhạy cảm.
-- Không dùng GET để thay đổi trạng thái.
+- `SameSite=Lax`/`Strict` tailored to flows.
+- Session-bound CSRF tokens or properly designed double-submit mechanisms.
+- `Origin`/`Referer` checks for unsafe methods where appropriate.
+- Fetch Metadata such as `Sec-Fetch-Site` to supplement policy.
+- Re-auth/step-up for sensitive actions.
+- Never use GET to mutate state.
 
-SameSite là defense-in-depth. XSS trong same-origin có thể vượt qua nhiều CSRF defense phía client; server vẫn cần kiểm soát quyền và input.
+SameSite provides defense-in-depth. Same-origin XSS can bypass many client-side CSRF defenses; servers must still enforce authorization and input validation.
 
-### 10.5 Không bind session cứng vào IP hoặc User-Agent
+### 10.5 Do not hard-bind sessions to IP or User-Agent
 
-IP và User-Agent hữu ích cho detection, nhưng có thể thay đổi hợp lệ hoặc bị giả mạo. Binding cứng có thể khóa người dùng di động và không ngăn attacker dùng cùng mạng/proxy.
+IP and User-Agent are useful for detection, yet can change legitimately or be spoofed. Hard binding can lock out mobile users and fails to stop attackers sharing the same network/proxy.
 
-Dùng tín hiệu để tăng risk score, yêu cầu re-auth hoặc alert; không coi IP/UA là bằng chứng mật mã về thiết bị.
+Use these signals to elevate risk scores, trigger re-auth, or alert; never treat IP/UA as cryptographic proof of a device.
 
-### 10.6 Session inventory và user controls
+### 10.6 Session inventory and user controls
 
-Cung cấp trang quản lý session có:
+Provide a session management page displaying:
 
-- Danh sách thiết bị/phiên ở mức mô tả an toàn.
-- Thời điểm tạo và hoạt động gần nhất.
-- Nút revoke một session.
-- Nút logout all sessions.
-- Cảnh báo đăng nhập mới và thay đổi MFA.
-- Không hiển thị session ID hoặc raw cookie.
+- Devices/sessions at a safe descriptive level.
+- Creation and last-active timestamps.
+- A button to revoke a single session.
+- A button to log out all sessions.
+- Alerts for new logins and MFA changes.
+- Never display session IDs or raw cookies.
 
-## 11. Lab: mô phỏng server-side session revocation
+## 11. Lab: simulating server-side session revocation
 
-Lab Node.js dưới đây tạo một session giả lập trong bộ nhớ, phát cookie demo, xác thực request và revoke session khi logout. Mục tiêu là chứng minh rằng cookie đã sao chép vẫn bị từ chối sau khi server đánh dấu session revoked.
+The Node.js lab below creates an in-memory simulated session, issues a demo cookie, authenticates requests, and revokes the session on logout. The goal is to prove that copied cookies are rejected once the server marks the session revoked.
 
-Lab không có đăng nhập thật, không sử dụng tài khoản người dùng và không đọc cookie của browser ngoài localhost. Cookie trong lab bỏ Secure để có thể chạy trên HTTP localhost; production phải bật Secure và HTTPS.
+The lab has no real authentication, uses no real user accounts, and reads no browser cookies outside localhost. The lab cookie omits `Secure` so it can run over HTTP localhost; production must enable `Secure` and HTTPS.
 
-### 11.1 Cấu trúc thư mục
+### 11.1 Directory structure
 
 ~~~text
 cookie-compromise-lab/
   server.mjs
 ~~~
 
-### 11.2 Tạo server.mjs
+### 11.2 Creating server.mjs
 
 ~~~js
 import { createServer } from "node:http";
@@ -731,7 +731,7 @@ function readCookie(req, name) {
   const matches = raw.split(";").map(part => part.trim())
     .filter(part => part.startsWith(name + "="));
 
-  // Từ chối cookie trùng tên để tránh parsing ambiguity trong lab.
+  // Reject duplicate cookie names to avoid parsing ambiguity in the lab.
   if (matches.length !== 1) return null;
 
   return matches[0].slice(name.length + 1);
@@ -861,247 +861,247 @@ server.listen(3000, "localhost", () => {
 });
 ~~~
 
-### 11.3 Chạy lab
+### 11.3 Running the lab
 
-Từ thư mục cookie-compromise-lab:
+From the `cookie-compromise-lab` directory:
 
 ~~~bash
 node server.mjs
 ~~~
 
-Mở một terminal khác. Dùng cookie jar riêng cho lab:
+Open another terminal. Use a dedicated cookie jar for the lab:
 
 ~~~bash
 curl -i -c cookie-before-revoke.txt -X POST http://localhost:3000/lab/login
 ~~~
 
-Kiểm tra session:
+Check the session:
 
 ~~~bash
 curl -i -b cookie-before-revoke.txt http://localhost:3000/lab/me
 ~~~
 
-Endpoint trả authenticated=true. Giả lập việc cookie bị sao chép bằng cách giữ nguyên cookie jar trước revoke trong môi trường lab. Không làm thao tác này với cookie thật.
+The endpoint returns `authenticated=true`. Simulate cookie theft by retaining the pre-revocation cookie jar in the lab environment. Never perform this with real cookies.
 
-### 11.4 Revoke session và thử replay
+### 11.4 Revoking the session and testing replay
 
-Gửi logout với cookie jar:
+Send logout with the cookie jar:
 
 ~~~bash
 curl -i -b cookie-before-revoke.txt -c cookie-after-logout.txt -X POST http://localhost:3000/lab/logout
 ~~~
 
-Dùng cookie jar cũ để mô phỏng attacker vẫn giữ bản sao cookie:
+Use the old cookie jar to simulate an attacker still holding a copied cookie:
 
 ~~~bash
 curl -i -b cookie-before-revoke.txt http://localhost:3000/lab/me
 ~~~
 
-Kết quả mong đợi là HTTP 401. Server từ chối session vì record đã có revokedAt, dù cookie value vẫn còn trong cookie jar cũ.
+The expected result is HTTP 401. The server rejects the session because the record has `revokedAt` set, even though the cookie value remains in the old cookie jar.
 
-Đây là điểm cốt lõi của containment: server-side revocation vô hiệu credential đã sao chép.
+This is the core principle of containment: server-side revocation invalidates copied credentials.
 
-### 11.5 Thử revoke all
+### 11.5 Testing revoke-all
 
-Tạo session demo mới rồi gọi:
+Create a new demo session, then call:
 
 ~~~bash
 curl -i -X POST http://localhost:3000/lab/revoke-all
 ~~~
 
-Các cookie demo trước đó của user demo-user đều bị từ chối ở /lab/me. Endpoint revoke-all không có authentication vì lab chạy cục bộ; tuyệt đối không triển khai endpoint tương tự công khai mà không có authorization và audit.
+All previous demo cookies for user `demo-user` are rejected at `/lab/me`. The `revoke-all` endpoint has no authentication because the lab runs locally; never deploy a similar public endpoint without authorization and auditing.
 
-### 11.6 Dọn lab
+### 11.6 Cleaning up the lab
 
-- Dừng server bằng Ctrl+C.
-- Xóa hai cookie jar demo nếu không cần nữa.
-- Không dùng cookie jar của ứng dụng thật trong bài thực hành.
-- Không expose server lab ra mạng LAN hoặc Internet.
+- Stop the server with `Ctrl+C`.
+- Delete the two demo cookie jars if no longer needed.
+- Never use cookie jars from real applications in exercises.
+- Never expose the lab server to a LAN or the Internet.
 
-## 12. Checklist containment theo thời gian
+## 12. Time-based containment checklist
 
-### 12.1 15 phút đầu
+### 12.1 First 15 minutes
 
-- [ ] Mở incident record và ghi thời điểm phát hiện.
-- [ ] Xác định session/account nghi bị compromise.
-- [ ] Revoke session nghi vấn ở server.
-- [ ] Nếu có dấu hiệu nhiều session, revoke toàn bộ session của account.
-- [ ] Nếu key/store bị lộ, kích hoạt quy trình diện rộng.
-- [ ] Bảo toàn auth/session audit logs.
-- [ ] Không copy raw cookie/token vào ticket hoặc chat.
-- [ ] Kiểm tra hành động nhạy cảm gần thời điểm lộ.
+- [ ] Open incident record and note detection timestamp.
+- [ ] Identify suspected compromised sessions/accounts.
+- [ ] Revoke suspicious sessions on the server.
+- [ ] If multiple sessions show indicators, revoke all sessions for the account.
+- [ ] If keys/stores are exposed, activate broad incident procedures.
+- [ ] Preserve auth/session audit logs.
+- [ ] Never copy raw cookies/tokens into tickets or chats.
+- [ ] Inspect sensitive actions around the exposure time.
 
-### 12.2 Trong giờ đầu
+### 12.2 Within the first hour
 
-- [ ] Xác định nguồn lộ có thể xảy ra.
-- [ ] Kiểm tra XSS, Domain scope, TLS, logs, endpoint malware và refresh-token reuse.
-- [ ] Xác định session/token family và downstream services bị ảnh hưởng.
-- [ ] Thu hồi refresh token hoặc key nếu có căn cứ.
-- [ ] Yêu cầu xác thực lại theo risk.
-- [ ] Tạm dừng feature dễ bị khai thác nếu cần.
-- [ ] Phân công owner cho evidence, containment và communication.
+- [ ] Identify possible leak sources.
+- [ ] Check XSS, Domain scope, TLS, logs, endpoint malware, and refresh-token reuse.
+- [ ] Identify affected session/token families and downstream services.
+- [ ] Revoke refresh tokens or keys if justified.
+- [ ] Require re-authentication based on risk.
+- [ ] Pause exploitable features if necessary.
+- [ ] Assign owners for evidence, containment, and communication.
 
-### 12.3 Trong ngày đầu
+### 12.3 Within the first day
 
-- [ ] Vá nguyên nhân gốc và kiểm thử regression.
-- [ ] Xác nhận mọi node/service từ chối credential cũ.
-- [ ] Kiểm tra session mới được phát hành an toàn.
-- [ ] Đánh giá dữ liệu bị xem/sửa/xuất.
-- [ ] Xác định nghĩa vụ thông báo và retention.
-- [ ] Theo dõi replay và refresh-token reuse.
-- [ ] Chuẩn bị recovery support cho người dùng.
+- [ ] Patch root cause and run regression tests.
+- [ ] Verify all nodes/services reject old credentials.
+- [ ] Verify new sessions are issued securely.
+- [ ] Assess data viewed/modified/exported.
+- [ ] Determine notification and retention obligations.
+- [ ] Monitor for replay and refresh-token reuse.
+- [ ] Prepare recovery support for users.
 
-### 12.4 Sau sự cố
+### 12.4 Post-incident
 
-- [ ] Hoàn tất timeline và evidence index.
-- [ ] Đo thời gian phát hiện, containment và recovery.
-- [ ] Kiểm tra cookie attributes trên response thực tế.
-- [ ] Kiểm tra session rotation, expiry và revocation.
-- [ ] Kiểm tra log redaction ở proxy/APM/SIEM.
-- [ ] Cập nhật alert và playbook.
-- [ ] Diễn tập lại tình huống cookie replay.
-- [ ] Theo dõi action item đến khi đóng.
+- [ ] Complete timeline and evidence index.
+- [ ] Measure detection, containment, and recovery times.
+- [ ] Verify cookie attributes on actual responses.
+- [ ] Verify session rotation, expiry, and revocation.
+- [ ] Audit log redaction across proxies/APM/SIEM.
+- [ ] Update alerts and playbooks.
+- [ ] Re-run cookie replay drills.
+- [ ] Track action items to closure.
 
-## 13. Chẩn đoán và lỗi thường gặp
+## 13. Troubleshooting and common mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 |---|---|---|
-| Người dùng logout nhưng attacker vẫn truy cập | Chỉ xóa cookie phía client, session chưa revoke | Invalidate session ở server |
-| Set-Cookie expire nhưng session cũ còn dùng được | Cookie đã được attacker copy | Revoke server-side; cookie clearing không đủ |
-| Chỉ một subdomain bị compromise nhưng nhiều app bị ảnh hưởng | Cookie Domain quá rộng | Thu hẹp scope, host-only cookie, kiểm tra subdomain |
-| HttpOnly bật nhưng vẫn có hành động trái phép | XSS gửi request same-origin bằng cookie tự động | Vá XSS, revoke session và điều tra action logs |
-| SameSite=Lax nhưng session bị replay từ máy khác | SameSite không chống bearer-token replay | Revoke token/session |
-| JWT còn hợp lệ sau logout | Verifier không kiểm tra revocation/version | jti denylist, session version, introspection hoặc expiry ngắn |
-| Rotate signing key gây logout toàn bộ | Key rotation có phạm vi global | Đánh giá blast radius và chuẩn bị rollout/re-auth |
-| Revoke session nhưng một số node vẫn chấp nhận | Cache hoặc replication delay | Invalidation, version check và đo revoke propagation |
-| Xóa cookie không thành công | Domain/Path không khớp hoặc HttpOnly | Gửi Set-Cookie đúng scope từ server |
-| Session ID xuất hiện trong logs | Proxy/APM ghi raw Cookie header | Redact pipeline, đánh giá ai đã truy cập log |
-| IP đổi liên tục gây false positive | VPN, NAT, mobile network hoặc roaming | Kết hợp nhiều tín hiệu, không dùng IP đơn lẻ |
-| Refresh token cũ vẫn dùng được | Rotation không revoke token cũ hoặc reuse detection thiếu | Revoke token family và kiểm thử replay |
-| Session fixation sau login | Không rotate ID sau authentication | Tạo ID mới và revoke ID trước login |
-| Clear-Site-Data đăng xuất nhiều ứng dụng | Phạm vi cookie rộng hơn dự kiến | Dùng có kiểm soát; ưu tiên clear đúng cookie scope |
+| User logged out yet attacker retains access | Only cleared cookie client-side; session unrevoked | Invalidate session on server |
+| Set-Cookie expired yet old session still works | Attacker copied the cookie | Revoke server-side; clearing cookies is insufficient |
+| Only one subdomain compromised yet multiple apps affected | Cookie Domain too broad | Narrow scope, use host-only cookies, audit subdomains |
+| HttpOnly enabled yet unauthorized actions occur | XSS sends same-origin requests with automatic cookies | Patch XSS, revoke sessions, and audit action logs |
+| SameSite=Lax enabled yet session replayed from another machine | SameSite does not block bearer-token replay | Revoke token/session |
+| JWT remains valid after logout | Verifier does not check revocation/version | Use jti denylist, session version, introspection, or short expiry |
+| Signing key rotation logs everyone out | Key rotation has global scope | Assess blast radius and prepare rollout/re-auth |
+| Session revoked yet some nodes still accept it | Cache or replication delay | Implement invalidation, version checks, and measure revoke propagation |
+| Cookie deletion fails | Mismatched Domain/Path or HttpOnly | Send Set-Cookie with matching scope from server |
+| Session IDs appear in logs | Proxy/APM logs raw Cookie header | Redact pipeline, assess who accessed logs |
+| Frequent IP changes trigger false positives | VPN, NAT, mobile network, or roaming | Combine multiple signals; never rely solely on IP |
+| Old refresh token still works | Rotation fails to revoke old token or lacks reuse detection | Revoke token family and test replay |
+| Session fixation after login | ID not rotated after authentication | Generate new ID and revoke pre-login ID |
+| Clear-Site-Data logs out multiple apps | Cookie scope broader than expected | Use carefully; prefer clearing exact cookie scope |
 
-## 14. Ma trận kiểm thử sau khắc phục
+## 14. Post-remediation test matrix
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 |---|---|---|
-| C01 | Session hợp lệ truy cập endpoint bảo vệ | HTTP 200 |
-| C02 | Session đã revoked replay lại | HTTP 401/unauthenticated |
-| C03 | Session hết hạn replay lại | HTTP 401/unauthenticated |
-| C04 | Logout rồi gửi lại cookie cũ | Server từ chối |
-| C05 | Revoke all account sessions | Mọi session cũ của account bị từ chối |
-| C06 | Đăng nhập mới sau revoke | Server phát session ID mới |
-| C07 | Session ID trước login được dùng lại | Bị từ chối sau rotation |
-| C08 | Cookie không có Secure trên production HTTPS | Test cấu hình thất bại |
-| C09 | Session cookie có HttpOnly | document.cookie không đọc được cookie |
-| C10 | Session cookie có SameSite policy đã chọn | Cross-site behavior đúng thiết kế |
-| C11 | Cookie host-only | Không gửi tới subdomain khác |
-| C12 | Cookie __Host- | Secure, Path=/ và không có Domain |
-| C13 | Cookie trùng tên ở nhiều Path | Server xử lý ambiguity an toàn |
-| C14 | Raw Cookie header đi qua proxy log | Log đã redacted |
-| C15 | JWT jti bị revoke | Verifier từ chối token |
-| C16 | Signing key bị rotate | Token ký bằng key bị compromise bị từ chối |
-| C17 | Refresh token cũ được replay | Token family bị revoke theo policy |
-| C18 | Session version tăng | Token/session version cũ bị từ chối |
-| C19 | XSS thử đọc HttpOnly cookie | Script không đọc được giá trị cookie |
-| C20 | XSS gửi request cùng origin | Detection/mitigation vẫn hoạt động; HttpOnly không được coi là đủ |
-| C21 | CSRF request từ site khác | Request bị chặn bởi defense đã thiết kế |
-| C22 | Request sau logout đang chạy | Hành động nhạy cảm có kiểm tra trạng thái trước commit nếu yêu cầu |
-| C23 | Session store replication delay | Revoke propagation nằm trong SLA |
-| C24 | Cookie clear sai Path/Domain | Test phát hiện cookie cũ còn tồn tại |
-| C25 | User logout/login account khác | Không giữ session hoặc dữ liệu account trước |
-| C26 | Incident evidence export | Không có raw cookie/token trong artifact |
+| C01 | Valid session accesses protected endpoint | HTTP 200 |
+| C02 | Revoked session replayed | HTTP 401/unauthenticated |
+| C03 | Expired session replayed | HTTP 401/unauthenticated |
+| C04 | Logout then resend old cookie | Server rejects |
+| C05 | Revoke all account sessions | All old sessions for account rejected |
+| C06 | New login after revocation | Server issues new session ID |
+| C07 | Pre-login session ID reused | Rejected after rotation |
+| C08 | Cookie missing Secure on production HTTPS | Config test fails |
+| C09 | Session cookie has HttpOnly | document.cookie cannot read cookie |
+| C10 | Session cookie has chosen SameSite policy | Cross-site behavior matches design |
+| C11 | Host-only cookie | Not sent to other subdomains |
+| C12 | __Host- cookie | Secure, Path=/, and no Domain |
+| C13 | Duplicate cookie names across Paths | Server handles ambiguity safely |
+| C14 | Raw Cookie header passes through proxy log | Log is redacted |
+| C15 | JWT jti revoked | Verifier rejects token |
+| C16 | Signing key rotated | Tokens signed by compromised key rejected |
+| C17 | Old refresh token replayed | Token family revoked per policy |
+| C18 | Session version incremented | Older token/session versions rejected |
+| C19 | XSS attempts to read HttpOnly cookie | Script cannot read cookie value |
+| C20 | XSS sends same-origin request | Detection/mitigation active; HttpOnly not treated as sufficient |
+| C21 | Cross-site CSRF request | Request blocked by designed defenses |
+| C22 | In-flight request during logout | Sensitive actions verify state before commit if required |
+| C23 | Session store replication delay | Revoke propagation stays within SLA |
+| C24 | Cookie cleared with wrong Path/Domain | Test detects old cookie persists |
+| C25 | User logs out/logs into different account | Retains no session or data from previous account |
+| C26 | Incident evidence export | No raw cookies/tokens in artifacts |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-**Câu 1.** Vì sao xóa cookie ở browser không đủ xử lý cookie compromise?
+**Question 1.** Why is clearing cookies in the browser insufficient for handling a cookie compromise?
 
-**Đáp án:** Attacker có thể đã sao chép cookie. Nếu server vẫn chấp nhận session ID, attacker vẫn replay được. Cần revoke session ở server.
+**Answer:** An attacker may have already copied the cookie. If the server still accepts the session ID, the attacker can still replay it. The session must be revoked on the server.
 
-**Câu 2.** HttpOnly có ngăn XSS thực hiện request đã xác thực không?
+**Question 2.** Does HttpOnly prevent XSS from making authenticated requests?
 
-**Đáp án:** Không. HttpOnly ngăn JavaScript đọc cookie qua document.cookie, nhưng browser vẫn tự gửi cookie trong request phù hợp.
+**Answer:** No. HttpOnly stops JavaScript from reading cookies via `document.cookie`, yet browsers still attach cookies automatically to matching requests.
 
-**Câu 3.** SameSite có ngăn cookie bị replay từ máy khác không?
+**Question 3.** Does SameSite prevent a cookie from being replayed from another machine?
 
-**Đáp án:** Không. SameSite chủ yếu kiểm soát gửi cookie trong cross-site context; nó không vô hiệu bearer credential đã bị sao chép.
+**Answer:** No. SameSite primarily controls cookie transmission in cross-site contexts; it does not invalidate copied bearer credentials.
 
-**Câu 4.** Khi nào cần revoke tất cả session của tài khoản?
+**Question 4.** When must all sessions for an account be revoked?
 
-**Đáp án:** Khi có bằng chứng account compromise, phạm vi session không xác định, refresh-token family bị lộ hoặc risk policy yêu cầu. Nếu chỉ một session bị ảnh hưởng và có thể xác định chắc chắn, có thể revoke session đó rồi tăng giám sát.
+**Answer:** When there is evidence of account compromise, unknown session scope, an exposed refresh-token family, or a risk policy requirement. If only one isolated session is confirmed affected with certainty, that session can be revoked alongside increased monitoring.
 
-**Câu 5.** Khi nào cần rotate signing key?
+**Question 5.** When should a signing key be rotated?
 
-**Đáp án:** Khi signing key bị lộ hoặc có căn cứ rằng attacker có thể ký token giả. Chỉ lộ một JWT/session cookie không tự động chứng minh signing key bị compromise.
+**Answer:** When the signing key is leaked or there is basis to believe an attacker can forge tokens. Exposure of a single JWT/session cookie does not automatically prove the signing key is compromised.
 
-**Câu 6.** Session fixation được ngăn bằng cách nào?
+**Question 6.** How is session fixation prevented?
 
-**Đáp án:** Tạo session ID mới sau authentication hoặc thay đổi privilege, đồng thời revoke ID cũ và không chấp nhận ID do client tự chọn.
+**Answer:** Generate a new session ID after authentication or privilege changes while revoking the old ID and rejecting client-chosen IDs.
 
-**Câu 7.** Vì sao không log raw session ID?
+**Question 7.** Why should raw session IDs never be logged?
 
-**Đáp án:** Log có thể bị nhiều người/hệ thống truy cập. Raw session ID trong log trở thành credential có thể replay; dùng fingerprint HMAC để correlation.
+**Answer:** Logs may be accessible to many people/systems. Raw session IDs in logs become replayable credentials; use HMAC fingerprints for correlation.
 
-**Câu 8.** Refresh token reuse là tín hiệu gì?
+**Question 8.** What does refresh token reuse indicate?
 
-**Đáp án:** Có thể cho thấy token cũ đã bị sao chép hoặc client retry sai. Hệ thống rotation cần phát hiện reuse và revoke family theo policy.
+**Answer:** It may indicate the old token was copied or a client retried incorrectly. Rotation systems must detect reuse and revoke the family per policy.
 
-**Câu 9.** Clear-Site-Data có thay thế server revocation không?
+**Question 9.** Does Clear-Site-Data replace server-side revocation?
 
-**Đáp án:** Không. Header chỉ yêu cầu browser xóa dữ liệu trong phạm vi áp dụng; bản cookie đã sao chép vẫn có thể được attacker dùng.
+**Answer:** No. The header only instructs the browser to clear data within its applicable scope; copied cookies can still be used by an attacker.
 
-**Câu 10.** Vì sao IP/UA không nên là session binding cứng?
+**Question 10.** Why should IP/UA not be used as hard session bindings?
 
-**Đáp án:** Chúng có thể thay đổi hợp lệ và bị giả mạo. Dùng như tín hiệu risk, không phải bằng chứng mật mã về client.
+**Answer:** They can change legitimately and be spoofed. Use them as risk signals, not cryptographic proof of a client.
 
-## 16. Checklist hardening và readiness
+## 16. Hardening and readiness checklist
 
-### Cookie và browser
+### Cookies and browser
 
-- [ ] Session cookie có Secure trong production.
-- [ ] Session cookie có HttpOnly.
-- [ ] Chọn SameSite theo flow và CSRF threat model.
-- [ ] Ưu tiên host-only cookie, bỏ Domain khi không cần.
-- [ ] Dùng __Host- prefix khi phù hợp.
-- [ ] Path không được coi là ranh giới cô lập bảo mật.
-- [ ] Không đặt session/token trong URL.
-- [ ] Không dùng document.cookie để quản lý HttpOnly session.
+- [ ] Session cookies have Secure in production.
+- [ ] Session cookies have HttpOnly.
+- [ ] SameSite selected per flow and CSRF threat model.
+- [ ] Host-only cookies preferred; Domain omitted when unnecessary.
+- [ ] `__Host-` prefix used where compatible.
+- [ ] Path never treated as a security isolation boundary.
+- [ ] No sessions/tokens placed in URLs.
+- [ ] `document.cookie` not used to manage HttpOnly sessions.
 
 ### Session server
 
-- [ ] Session ID dùng CSPRNG với entropy đủ lớn.
-- [ ] Rotate ID sau login/MFA/privilege change.
-- [ ] Revoke ID cũ khi rotate.
-- [ ] Có idle timeout và absolute timeout.
-- [ ] Revoke một session và tất cả session theo account.
-- [ ] Có session version hoặc revocation store phù hợp.
-- [ ] Đo thời gian propagation giữa các node.
-- [ ] Logout invalidates server-side session.
+- [ ] Session IDs generated via CSPRNG with sufficient entropy.
+- [ ] IDs rotated after login/MFA/privilege changes.
+- [ ] Old IDs revoked upon rotation.
+- [ ] Idle timeout and absolute timeout enforced.
+- [ ] Single-session and all-account-session revocation supported.
+- [ ] Session version or revocation store implemented properly.
+- [ ] Propagation latency measured across nodes.
+- [ ] Logout invalidates server-side sessions.
 
-### Token và secret
+### Tokens and secrets
 
-- [ ] Access token lifetime phù hợp.
-- [ ] Có jti/session version/introspection nếu cần revoke.
-- [ ] Refresh token rotation và reuse detection.
-- [ ] Signing key được quản lý trong secret manager/KMS.
-- [ ] Có quy trình key rotation khẩn cấp.
-- [ ] Key compromise dẫn tới từ chối token ký bằng key bị lộ.
-- [ ] Không rotate secret không liên quan nếu chưa có căn cứ.
+- [ ] Appropriate access token lifetime.
+- [ ] `jti`/session version/introspection available if revocation is needed.
+- [ ] Refresh token rotation and reuse detection active.
+- [ ] Signing keys managed in secret manager/KMS.
+- [ ] Emergency key rotation procedure exists.
+- [ ] Key compromise leads to rejecting tokens signed by the leaked key.
+- [ ] Unrelated secrets not rotated without justification.
 
-### Detection và incident response
+### Detection and incident response
 
-- [ ] Auth/session audit log có correlation ID.
-- [ ] Không log Cookie, Set-Cookie hoặc Authorization thô.
-- [ ] Session fingerprint dùng HMAC với key riêng.
-- [ ] Alert cho replay, impossible travel kết hợp tín hiệu khác và refresh-token reuse.
-- [ ] Có runbook revoke session và global revoke.
-- [ ] Bảo toàn evidence trước khi cleanup theo legal/evidence policy.
-- [ ] Có quy trình đánh giá data access và user notification.
-- [ ] Có post-incident action owner và deadline.
+- [ ] Auth/session audit logs include correlation IDs.
+- [ ] Raw Cookie, Set-Cookie, or Authorization headers not logged.
+- [ ] Session fingerprints use HMAC with a dedicated key.
+- [ ] Alerts configured for replay, impossible travel combined with other signals, and refresh-token reuse.
+- [ ] Runbooks exist for single-session and global revocation.
+- [ ] Evidence preserved before cleanup per legal/evidence policy.
+- [ ] Procedures exist for assessing data access and notifying users.
+- [ ] Post-incident action owners and deadlines tracked.
 
-**Ghi nhớ:** Cookie compromise là sự cố credential/session. Thu hồi ở server làm mất hiệu lực bản cookie đã sao chép; xóa cookie ở browser chỉ dọn bản lưu tại client. Phải xác định chính xác session, token family và key nào bị ảnh hưởng, bảo toàn bằng chứng không chứa credential thô, loại bỏ nguồn lộ rồi xác minh replay cũ không còn thành công.
+**Key takeaway:** Cookie compromise is a credential/session incident. Server-side revocation invalidates copied cookies; clearing browser cookies only cleans client-side storage. Identify exactly which sessions, token families, and keys are affected, preserve evidence without raw credentials, eliminate the leak source, and verify old replays no longer succeed.
 
-## Tài liệu tham khảo
+## References
 
 - [RFC 6265bis — Cookies: HTTP State Management Mechanism](https://datatracker.ietf.org/doc/draft-ietf-httpbis-rfc6265bis/)
 - [MDN — HTTP cookies](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies)
@@ -1114,4 +1114,3 @@ Các cookie demo trước đó của user demo-user đều bị từ chối ở 
 - [OWASP — JSON Web Token Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_for_Java_Cheat_Sheet.html)
 - [MDN — Clear-Site-Data header](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Clear-Site-Data)
 - [MDN — Cookie prefixes](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies#cookie_prefixes)
-

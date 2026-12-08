@@ -1,85 +1,85 @@
-# Trạng thái không thể đạt và giá trị khởi tạo trong quy hoạch động
+# Unreachable States and Initialization in Dynamic Programming
 
-**Quy hoạch động (Dynamic Programming, DP)** lưu lời giải của những **trạng thái con** rồi kết hợp chúng theo một công thức chuyển trạng thái. Nhưng không phải trạng thái nào trong bảng cũng có thể xuất hiện từ trạng thái xuất phát hợp lệ. Một sai lầm rất phổ biến là **khởi tạo tất cả các ô bằng `0` mà không xét ý nghĩa của `0`**, khiến trạng thái không thể đạt bị nhầm thành một lời giải hợp lệ.
+**Dynamic Programming (DP)** stores solutions to **substates** and combines them using a transition formula. However, not every state in the table can actually arise from a valid starting state. A very common bug is **initializing every cell to `0` without examining what `0` means**, causing unreachable states to be mistaken for valid solutions.
 
-Hãy phân biệt ngay ba câu hỏi:
+Immediately separate three questions:
 
-1. **Trạng thái biểu diễn điều gì?** Ví dụ `dp[s]` có thể là số đồng xu tối thiểu để đạt **chính xác** tổng `s`, số cách tạo tổng `s`, hoặc điểm số lớn nhất của một đường đi đạt chính xác `s`.
-2. **Trạng thái nào là cơ sở có thật?** Chẳng hạn tổng `0` đạt được bằng cách không chọn đồng xu nào; đây là một trường hợp hợp lệ và có thể làm gốc cho các bước chuyển.
-3. **Trạng thái nào chưa thể đạt?** Ví dụ chỉ có bước tăng `2` và `4` thì tổng `3` không thể được tạo thành. Không được coi nó là một lời giải có chi phí `0` chỉ vì mảng Java mặc định chứa các số `0`.
+1. **What does the state represent?** For example, `dp[s]` might be the minimum coins to reach **exact** sum `s`, the number of ways to form sum `s`, or the maximum score along a path reaching exact `s`.
+2. **Which states are genuine base cases?** For instance, sum `0` is reached by picking zero coins; this is a valid case that anchors subsequent transitions.
+3. **Which states are unreachable?** For example, with only steps `+2` and `+4`, sum `3` cannot be formed. It must not be treated as a zero-cost solution merely because Java arrays default to `0`.
 
-**Nguyên tắc chung:** *giá trị khởi tạo phải khớp với phép toán của công thức chuyển và phải phân biệt được trạng thái có lời giải với trạng thái không có lời giải*. Không tồn tại một sentinel phù hợp cho mọi bài DP.
+**General principle:** *initialization values must match the transition operator and must distinguish solvable states from unsolvable ones*. No single sentinel works for every DP problem.
 
-## 1. Thế nào là một trạng thái không thể đạt?
+## 1. What Is an Unreachable State?
 
-Giả sử bài toán có tập trạng thái `S`, trạng thái xuất phát `s_0` và các phép chuyển hợp lệ. Một trạng thái `s` gọi là **có thể đạt (reachable)** nếu tồn tại ít nhất một chuỗi phép chuyển hợp lệ từ `s_0` tới `s`. Nếu không có chuỗi nào như vậy, `s` là **không thể đạt (unreachable)**.
+Suppose a problem has state set `S`, start state `s_0`, and valid transitions. A state `s` is **reachable** if at least one sequence of valid transitions leads from `s_0` to `s`. If no such sequence exists, `s` is **unreachable**.
 
-Ví dụ, từ tổng `0` chỉ được cộng `2` hoặc `5`, mỗi bước dùng tùy ý số lần:
+For example, starting from sum `0` and only adding `2` or `5`, with unlimited uses of each step:
 
 ```text
-Bắt đầu: 0
-Các bước hợp lệ: +2 hoặc +5
+Start: 0
+Valid steps: +2 or +5
 
-Có thể đạt:   0, 2, 4, 5, 6, 7, 8, 9, 10, ...
-Không đạt:    1, 3
+Reachable:    0, 2, 4, 5, 6, 7, 8, 9, 10, ...
+Unreachable:  1, 3
 
-Đường đi tới 7: 0 -> 2 -> 5?  (sai: 2 -> 5 là +3)
-Đường đi đúng:  0 -> 2 -> 4 -> 6?  (+2 hợp lệ)
-                0 -> 5 -> 7       (+5, rồi +2)
+Path to 7: 0 -> 2 -> 5?  (invalid: 2 -> 5 is +3)
+Valid:     0 -> 2 -> 4 -> 6  (+2 is valid)
+           0 -> 5 -> 7       (+5, then +2)
 ```
 
-Một trạng thái không thể đạt không có nghĩa là chương trình **chưa tính** trạng thái đó. Đây là hai khái niệm riêng:
+An unreachable state does not mean the program **has not computed** it yet. These are distinct concepts:
 
-- **Unreachable:** đã xét đúng những khả năng hợp lệ nhưng **không tồn tại** lời giải.
-- **Uncomputed / chưa tính:** thuật toán chưa thực hiện phép tính hoặc lời gọi đệ quy cho trạng thái ấy.
-- **Reachable with value 0:** tồn tại lời giải và giá trị tối ưu hoặc số liệu của lời giải đúng bằng `0`. Trường hợp này có thật trong nhiều bài toán.
+- **Unreachable:** valid possibilities were checked and **no solution exists**.
+- **Uncomputed:** the algorithm has not yet executed the calculation or recursive call for that state.
+- **Reachable with value 0:** a solution exists and its optimal value or metric happens to equal `0`. This genuinely occurs in many problems.
 
-Cần phân biệt cả ba vì một sentinel như `-1`, `0` hay `null` có thể có ý nghĩa khác tùy hợp đồng DP. Trong **DP đệ quy có ghi nhớ (memoization)**, cờ `visited`/`computed` biểu thị **đã tính** khác với cờ `reachable` biểu thị **có lời giải**.
+All three must be separated because a sentinel like `-1`, `0`, or `null` can mean different things depending on the DP contract. In **top-down DP with memoization**, a `visited`/`computed` flag means **already evaluated**, distinct from a `reachable` flag meaning **a solution exists**.
 
-### Định nghĩa trạng thái phải nói rõ “chính xác” hay “không vượt quá”
+### State Definitions Must Specify "Exact" vs. "At Most"
 
-Với `dp[s]` là **chi phí tối thiểu để tạo chính xác tổng `s`**, trạng thái `3` có thể không đạt khi chỉ có bước `2` và `4`.
+When `dp[s]` is the **minimum cost to reach exact sum `s`**, state `3` is unreachable using only steps `2` and `4`.
 
-Nhưng với `dp[b]` là **giá trị lớn nhất khi dùng không quá `b` đơn vị ngân sách**, phương án **không làm gì** có thể hợp lệ ở **mọi** mức ngân sách, nên một số trạng thái có giá trị cơ sở `0`. Không được bê nguyên cách khởi tạo của bài **không vượt quá** sang bài **chính xác** hoặc ngược lại.
+When `dp[b]` is the **maximum value using at most `b` budget**, doing **nothing** can be valid at **every** budget level, giving base value `0`. Never copy initialization directly from an **at-most** formulation to an **exact** formulation, or vice versa.
 
-## 2. Ba kiểu DP và ba giá trị khởi tạo khác nhau
+## 2. Three DP Modes and Three Different Initializations
 
-Ta thường gặp ba kiểu bài toán:
+Three problem types appear frequently:
 
-| Loại DP | Ý nghĩa `dp[s]` | Trạng thái cơ sở `s=0` | Biểu diễn không thể đạt |
+| DP Type | Meaning of `dp[s]` | Base State `s=0` | Unreachable Representation |
 |---|---|---|---|
-| **Tối thiểu hóa (min)** | Chi phí/số bước ít nhất để đạt đúng `s` | `0` | `+∞` hoặc một sentinel `INF` hợp lệ |
-| **Tối đa hóa (max)** | Điểm cao nhất trong các đường đi đạt đúng `s` | `0` | `-∞` hoặc cờ `reachable=false` |
-| **Đếm số cách (count)** | Số chuỗi thao tác hợp lệ đạt đúng `s` | `1` cho chuỗi rỗng | `0` cách |
-| **Khả thi (boolean)** | Có tồn tại đường đi đạt đúng `s`? | `true` | `false` |
+| **Minimization (`min`)** | Fewest steps/cost to reach exact `s` | `0` | `+∞` or a valid `INF` sentinel |
+| **Maximization (`max`)** | Highest score among paths reaching exact `s` | `0` | `-∞` or a `reachable=false` flag |
+| **Counting (`count`)** | Number of valid operation sequences reaching exact `s` | `1` for empty sequence | `0` ways |
+| **Feasibility (`boolean`)** | Does a path reaching exact `s` exist? | `true` | `false` |
 
-Đây không phải “bảng thần chú”. Tất cả giá trị chỉ đúng **khi trạng thái mang chính xác ý nghĩa đã mô tả**. Nếu bài toán bắt buộc dùng ít nhất một thao tác, có phí khởi động, trạng thái xuất phát bị chặn hoặc có nhiều điểm bắt đầu thì **cơ sở phải thay đổi tương ứng**.
+This is not a "magic cheat sheet." Every entry is valid **only when the state has the exact meaning stated above**. If the problem mandates at least one operation, has an entry fee, blocks the start state, or allows multiple start points, **base cases must change accordingly**.
 
-### Vì sao min thường dùng `INF`?
+### Why Does `min` Typically Use `INF`?
 
-Khi lấy `min`, một trạng thái không có phương án nào phải **không thắng** một phương án có chi phí hữu hạn. Trong số học mở rộng, `min(x,+∞)=x`. Vì vậy, trước khi có đường chuyển hợp lệ, ta có thể hiểu chi phí của trạng thái là `+∞`.
+When taking `min`, an absent option must **never beat** a finite-cost option. In extended arithmetic, `min(x,+∞)=x`. Thus, before any valid transition arrives, a state's cost is logically `+∞`.
 
-### Vì sao max thường dùng `-INF`?
+### Why Does `max` Typically Use `-INF`?
 
-Khi lấy `max`, một trạng thái không có phương án nào không nên thắng điểm số của một phương án thật, kể cả điểm số **âm**. Trong số học mở rộng, `max(x,-∞)=x`. Nếu khởi tạo max DP bằng `0` cho tất cả trạng thái, điểm số âm hợp lệ như `-7` có thể bị thay sai bởi `0` của một trạng thái không tồn tại.
+When taking `max`, an absent option must never beat a real solution's score, even if that score is **negative**. In extended arithmetic, `max(x,-∞)=x`. Initializing a `max` DP to `0` everywhere lets a nonexistent state's `0` wrongly beat a valid negative score like `-7`.
 
-### Vì sao đếm cách dùng `0`, còn cơ sở dùng `1`?
+### Why Does Counting Use `0`, Yet Base `1`?
 
-Trong DP đếm số cách, một trạng thái không đạt có **0 cách**. Nhưng từ tổng `0` tới chính nó có **một chuỗi thao tác rỗng**. Chuỗi rỗng là đơn vị của phép ghép chuỗi; vì vậy:
+In counting DP, an unreachable state has **0 ways**. Yet from sum `0` to itself there is **one empty sequence**. The empty sequence is the identity element of concatenation; therefore:
 
 \[
-ways[0]=1,\qquad ways[s]=0\quad (s>0)\text{ trước khi chuyển}.
+ways[0]=1,\qquad ways[s]=0\quad (s>0)\text{ before transitions}.
 \]
 
-Nếu đặt `ways[0]=0`, một công thức đếm chỉ cộng từ các trạng thái trước sẽ lan truyền toàn `0`, kể cả khi đáp án đúng khác `0`.
+Setting `ways[0]=0` causes an additive counting recurrence to propagate all `0`s even when valid answers are nonzero.
 
-**Tuy nhiên:** nếu đếm **theo modulo `M`**, giá trị `ways[s] % M = 0` có thể xuất hiện ngay cả khi có rất nhiều cách; khi đó **không thể** dùng một kết quả modulo bằng `0` để suy ra trạng thái không đạt. Cần cờ khả thi riêng nếu thuật toán còn cần biết có ít nhất một cách hay không.
+**However:** when counting **modulo `M`**, `ways[s] % M = 0` can occur even when many ways exist; thus you **cannot** infer unreachability from a modular result of `0`. Keep a separate feasibility flag if the algorithm needs to know whether at least one way exists.
 
-## 3. Ví dụ min DP: số đồng xu ít nhất để tạo đúng tổng
+## 3. Min DP Example: Fewest Coins for an Exact Sum
 
-Cho các mệnh giá nguyên dương trong tập `coins`, mỗi mệnh giá được phép dùng **không giới hạn số lần**. Cần số đồng xu tối thiểu để tạo **chính xác** tổng nguyên không âm `target`. Nếu không thể tạo, trả “không thể đạt” thay vì tự coi là `0` đồng xu.
+Given positive integer denominations in `coins`, each usable **unlimited times**. Find the minimum number of coins summing to **exact** nonnegative integer `target`. If impossible, report "unreachable" rather than `0` coins.
 
-Đặt `dp[s]` là số đồng xu ít nhất để tạo đúng `s`. Công thức:
+Let `dp[s]` be the fewest coins summing to exact `s`. Formula:
 
 \[
 dp[0]=0,
@@ -90,95 +90,95 @@ dp[s]=\min_{\substack{c\in coins\\c\le s\\dp[s-c]\ne INF}}
           \{dp[s-c]+1\},\qquad s\ge 1.
 \]
 
-Nếu không có mệnh giá `c` nào dẫn từ một trạng thái đạt được tới `s`, giữ `dp[s]=INF`.
+If no coin `c` transitions from a reachable state to `s`, `dp[s]` stays `INF`.
 
-**Vì sao cần điều kiện `dp[s-c]!=INF`?** Giá trị `INF` chỉ là ký hiệu trong chương trình, không phải chi phí của một lời giải thật. Nếu lấy `INF+1` để tạo ứng viên, ta có thể đếm nhầm một đường đi không tồn tại; nếu sentinel ở sát giới hạn kiểu số, còn có nguy cơ **tràn số**.
+**Why is `dp[s-c]!=INF` needed?** `INF` is a program marker, not the cost of a real solution. Taking `INF+1` as a candidate can fabricate nonexistent paths; if the sentinel is near the integer type limit, it also risks **overflow**.
 
-### Bảng ví dụ với `coins={2,5}`
+### Example Table for `coins={2,5}`
 
-| Tổng s | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+| Sum `s` | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `dp[s]` | 0 | INF | 1 | INF | 2 | 1 | 3 | 2 |
 
-- `dp[0]=0` vì không lấy đồng nào.
-- `dp[1]=INF` và `dp[3]=INF` vì không thể tạo đúng các tổng đó.
-- `dp[4]=2` qua `2+2`; `dp[5]=1` qua một đồng `5`.
-- `dp[7]=2` qua `2+5`.
-- Khi tính `dp[6]`, ta có thể dùng `dp[4]+1=3`, **không** được dùng `dp[1]+1` vì `dp[1]` không thể đạt.
+- `dp[0]=0` using zero coins.
+- `dp[1]=INF` and `dp[3]=INF` because neither sum can be formed.
+- `dp[4]=2` via `2+2`; `dp[5]=1` via one `5`.
+- `dp[7]=2` via `2+5`.
+- When computing `dp[6]`, we can use `dp[4]+1=3`, **not** `dp[1]+1`, because `dp[1]` is unreachable.
 
-**Phản ví dụ cho khởi tạo sai:** nếu Java tạo `new int[target+1]` và để mọi ô mặc định `0`, với mệnh giá `{4,6}` và tổng `7`, giá trị `dp[7]=0` sẽ giống “cần 0 đồng xu” dù thực tế không thể tạo `7`. Dùng `0` làm giá trị khởi tạo ở những trạng thái chưa đạt là sai với định nghĩa **min số đồng xu cho tổng chính xác**.
+**Counterexample for wrong initialization:** if Java allocates `new int[target+1]` and leaves every cell at its default `0`, with coins `{4,6}` and target `7`, `dp[7]=0` looks like "0 coins needed" even though `7` is impossible. Initializing unreached states to `0` violates the definition of **minimum coins for an exact sum**.
 
-### Chiến lược cài đặt
+### Implementation Strategy
 
-- Khởi tạo toàn bộ `dp` bằng một sentinel `INF` đủ lớn.
-- Gán riêng `dp[0]=0`.
-- Duyệt `s` tăng từ `1` tới `target`. Vì mọi `c>0`, `s-c<s` nên trạng thái phụ thuộc đã được tính.
-- Chỉ cập nhật từ `dp[s-c]` nếu nó **thật sự đạt được**.
-- Cuối cùng, nếu `dp[target]==INF` thì trả “không thể đạt”; ngược lại trả số đồng xu tối thiểu.
+- Fill `dp` with a sufficiently large sentinel `INF`.
+- Explicitly set `dp[0]=0`.
+- Iterate `s` upward from `1` to `target`. Since all `c>0`, `s-c<s`, so dependencies are already solved.
+- Update from `dp[s-c]` only when it is **actually reachable**.
+- Finally, if `dp[target]==INF` report "unreachable"; otherwise return the minimum coin count.
 
-Điều kiện `c>0` là một **tiền điều kiện** của mô hình này. Nếu cho phép mệnh giá `0` hoặc âm, tính thứ tự duyệt và định nghĩa số cách/đường đi có thể thay đổi; không áp dụng lại công thức này như thể mọi chuyển đều đi từ trạng thái nhỏ hơn.
+The condition `c>0` is a **precondition** of this model. Allowing `0` or negative coins alters evaluation order and path/count semantics; do not reuse this formula as if every transition comes from a strictly smaller sum.
 
-## 4. Ví dụ max DP: trạng thái đạt được có điểm số âm
+## 4. Max DP Example: Reachable States with Negative Scores
 
-Xét bài toán: bắt đầu với tổng chi phí `0`. Mỗi lần chọn một thao tác có **chi phí nguyên dương** `cost` và **điểm thưởng/phạt nguyên** `reward`, được chọn thao tác nhiều lần. Cần đạt **đúng** tổng chi phí `target` và tối đa tổng điểm. Điểm có thể **âm**.
+Consider: start at total cost `0`. Each move selects an operation with **positive integer cost** `cost` and **integer reward/penalty** `reward`, reusable any number of times. Reach **exact** total cost `target` while maximizing total score. Scores may be **negative**.
 
-Đặt:
+Define:
 
-- `reachable[s]`: có ít nhất một chuỗi thao tác tạo đúng tổng chi phí `s` không?
-- `best[s]`: điểm tối đa **chỉ có ý nghĩa khi `reachable[s]==true`**.
+- `reachable[s]`: does at least one operation sequence sum to exact cost `s`?
+- `best[s]`: maximum score, **meaningful only when `reachable[s]==true`**.
 
-Khởi tạo:
+Initialization:
 
 ```text
 reachable[0] = true
 best[0] = 0
 
 reachable[s] = false, s > 0
-best[s] có thể để 0 mặc định, nhưng TUYỆT ĐỐI không đọc
-nó như một đáp án khi reachable[s] == false.
+best[s] can stay at default 0, but NEVER read it
+as an answer when reachable[s] == false.
 ```
 
-Với thao tác `(cost,reward)`, nếu `cost<=s` và `reachable[s-cost]` thì:
+For operation `(cost,reward)`, if `cost<=s` and `reachable[s-cost]`:
 
 \[
 candidate=best[s-cost]+reward.
 \]
 
-Nếu `s` chưa đạt, ta có thể gán `best[s]=candidate` và bật cờ. Nếu `s` đã đạt, đặt `best[s]=\max(best[s],candidate)`.
+If `s` was unreached, assign `best[s]=candidate` and enable the flag. If `s` was already reached, set `best[s]=\max(best[s],candidate)`.
 
-### Ví dụ mọi điểm đều âm
+### Example Where Every Score Is Negative
 
-Có hai thao tác:
+Two operations:
 
 - `A=(cost=2,reward=-5)`.
 - `B=(cost=3,reward=-2)`.
 
-Bảng kết quả:
+Result table:
 
-| Tổng chi phí s | 0 | 1 | 2 | 3 | 4 | 5 | 6 |
+| Total cost `s` | 0 | 1 | 2 | 3 | 4 | 5 | 6 |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| Có thể đạt? | Có | Không | Có | Có | Có | Có | Có |
-| `best[s]` khi đạt | 0 | — | -5 | -2 | -10 | -7 | -4 |
+| Reachable? | Yes | No | Yes | Yes | Yes | Yes | Yes |
+| `best[s]` when reached | 0 | — | -5 | -2 | -10 | -7 | -4 |
 
-Với `target=5`, chỉ có cách chọn một thao tác A và một thao tác B (theo thứ tự nào cũng được), tổng điểm **`-7`**. Với `target=6`, tốt nhất là B+B đạt **`-4`**, tốt hơn A+A+A đạt `-15`.
+For `target=5`, the only way is one A and one B (in either order), total score **`-7`**. For `target=6`, `B+B` achieves **`-4`**, beating `A+A+A` at `-15`.
 
-Nếu sai lầm khởi tạo `best[s]=0` và dùng trực tiếp `max(best[s],candidate)` mà **không có cờ khả thi**, giá trị `0` của trạng thái chưa đạt sẽ thắng các điểm âm `-5`, `-2` và `-7`. Kết quả có vẻ “không làm gì” nhưng lại vi phạm yêu cầu **đạt đúng chi phí mục tiêu**.
+Mistakenly initializing `best[s]=0` and calling `max(best[s],candidate)` **without a reachability flag** causes the `0` at unreached states to beat `-5`, `-2`, and `-7`. The result looks like "doing nothing," violating the **exact target cost** requirement.
 
-### Có thể dùng `-INF` thay cờ không?
+### Can `-INF` Replace the Flag?
 
-Có, nếu chứng minh được rằng **mọi điểm số hợp lệ đều lớn hơn sentinel**, và phép tính `dp[prev]+reward` không vượt miền số. Nhưng chọn một số “rất âm” tùy ý rồi cộng vào nó là một nguồn lỗi:
+Yes, if you prove **every valid score exceeds the sentinel** and `dp[prev]+reward` stays within numeric bounds. Picking an arbitrary "very negative" number and adding to it, however, invites bugs:
 
-- Giá trị “rất âm” có thể trùng hoặc lớn hơn một **điểm số âm hợp lệ**.
-- Cộng số âm vào `Long.MIN_VALUE` có thể **tràn số** và cho kết quả dương.
-- Kiểm tra bằng `== sentinel` có thể nhầm với một giá trị đạt được bằng số học nếu không bảo vệ miền giá trị.
+- The "very negative" number might equal or exceed a **valid negative score**.
+- Adding a negative number to `Long.MIN_VALUE` can **underflow** into a positive number.
+- Testing `== sentinel` can collide with an arithmetically reachable value unless the range is guarded.
 
-Ví dụ Java bên dưới dùng **`boolean[] reachable` + `long[] best`**, giúp biểu diễn “không đạt” **tách biệt hẳn** khỏi mọi điểm số hợp lệ. Không phải chọn một sentinel thích hợp cho điểm max.
+The Java example below uses **`boolean[] reachable` + `long[] best`**, keeping "unreachable" **completely separate** from every valid score without needing to tune a max-score sentinel.
 
-## 5. Ví dụ DP đếm: trạng thái không thể đạt có 0 cách
+## 5. Counting DP Example: Unreachable States Have 0 Ways
 
-Giả sử có các bước tăng nguyên dương **phân biệt** `steps`. Từ tổng `0`, ta có thể dùng từng bước nhiều lần và **thứ tự các bước được tính là khác nhau**. Đặt `ways[s]` là số chuỗi bước có tổng đúng `s`.
+Suppose we have **distinct** positive integer steps `steps`. Starting at sum `0`, each step can be used multiple times and **step order matters**. Let `ways[s]` be the number of step sequences summing to exact `s`.
 
-Khởi tạo và chuyển:
+Initialization and transition:
 
 \[
 ways[0]=1,\qquad ways[s]=0 \ (s>0),
@@ -186,16 +186,16 @@ ways[0]=1,\qquad ways[s]=0 \ (s>0),
 
 \[
 ways[s]=\sum_{\substack{c\in steps\\c\le s}}ways[s-c]
-\quad\text{cho }s\ge 1.
+\quad\text{for }s\ge 1.
 \]
 
-Với `steps={1,2}`:
+For `steps={1,2}`:
 
-| Tổng s | 0 | 1 | 2 | 3 | 4 | 5 |
+| Sum `s` | 0 | 1 | 2 | 3 | 4 | 5 |
 |---:|---:|---:|---:|---:|---:|---:|
 | `ways[s]` | 1 | 1 | 2 | 3 | 5 | 8 |
 
-Có **5** chuỗi bước tạo đúng `4`:
+There are **5** sequences summing to exact `4`:
 
 ```text
 1+1+1+1
@@ -205,39 +205,39 @@ Có **5** chuỗi bước tạo đúng `4`:
 2+2
 ```
 
-Nếu chỉ có các bước `{2,4}`, tổng `3` có **0 cách**; đó là một kết quả đếm đúng, không cần trả `INF`.
+With only steps `{2,4}`, sum `3` has **0 ways**; that is a valid count, not `INF`.
 
-**Phải phân biệt “chuỗi có thứ tự” với “tổ hợp không xét thứ tự”.** Với `{1,2}` và tổng `4`:
+**Distinguish "ordered sequences" from "unordered combinations."** For `{1,2}` and sum `4`:
 
-- Nếu **thứ tự quan trọng**, có `5` cách như trên.
-- Nếu **thứ tự không quan trọng**, chỉ có `3` cách: bốn đồng `1`; hai đồng `1` và một đồng `2`; hai đồng `2`.
+- If **order matters**, there are `5` ways as above.
+- If **order does not matter**, there are only `3` ways: four `1`s; two `1`s and one `2`; two `2`s.
 
-Trong phiên bản đếm **chuỗi có thứ tự**, vòng ngoài duyệt tổng `s`, vòng trong duyệt từng bước `c`. Nếu chuyển sang vòng ngoài duyệt mệnh giá và vòng trong duyệt tổng tăng, bạn đang tính **tổ hợp không thứ tự** trong mô hình unlimited coin chuẩn. Cùng một khởi tạo `ways[0]=1` nhưng khác **ý nghĩa trạng thái** dẫn đến công thức/chiều duyệt khác.
+In the **ordered sequence** version, the outer loop iterates over sum `s` and the inner loop over each step `c`. Swapping to coins outer and increasing sum inner computes **unordered combinations** in the standard unlimited-coin model. The same initialization `ways[0]=1` with different **state semantics** produces different formulas and loop orders.
 
-### Vì sao ví dụ Java dùng `BigInteger`?
+### Why Does the Java Example Use `BigInteger`?
 
-Số chuỗi bước thường tăng rất nhanh, có thể vượt `int` và `long`. Chẳng hạn với `{1,2}`, `ways[s]` đi theo dãy Fibonacci. Nếu chỉ cần đáp án modulo một số `M`, có thể dùng số nguyên và lấy modulo đúng cách; nhưng nếu cần số lượng **chính xác**, `BigInteger` tránh tràn số do đếm.
+Sequence counts grow very fast, easily exceeding `int` and `long`. For `{1,2}`, `ways[s]` follows Fibonacci. If only the answer modulo `M` is needed, integer modular arithmetic works; when an **exact** count is needed, `BigInteger` prevents count overflow.
 
-Nếu dùng Java `BigInteger[]`, cần khởi tạo từng phần tử bằng `BigInteger.ZERO`: mảng tham chiếu `new BigInteger[n]` mặc định chứa **`null`**, không phải đối tượng đại diện cho số `0`. Sau đó đặt `ways[0]=BigInteger.ONE`. Đây là một dạng lỗi khởi tạo khác với lỗi sentinel trong mảng `int[]`.
+With Java `BigInteger[]`, every element must be initialized to `BigInteger.ZERO`: a reference array `new BigInteger[n]` defaults to **`null`**, not `0`. Then set `ways[0]=BigInteger.ONE`. This is a different initialization pitfall from sentinel bugs in `int[]`.
 
-## 6. Java 17+ chạy được: ba hợp đồng DP cạnh nhau
+## 6. Runnable Java 17+: Three DP Contracts Side by Side
 
-Chương trình dưới đây chứa ba bài toán độc lập, mỗi bài minh họa một cách biểu diễn “không đạt” thích hợp:
+The program below presents three independent problems, each demonstrating the right "unreachable" representation:
 
-1. `minCoins` — **min**: `INF` cho trạng thái không đạt, `0` cho tổng cơ sở.
-2. `countOrderedWays` — **count**: `0` cách cho tổng không đạt, `1` cách cho chuỗi rỗng.
-3. `maxRewardExact` — **max**: cờ `reachable` riêng để phân biệt điểm âm hợp lệ với trạng thái không đạt.
+1. `minCoins` — **min**: `INF` for unreachable states, `0` for base sum.
+2. `countOrderedWays` — **count**: `0` ways for unreachable sums, `1` way for empty sequence.
+3. `maxRewardExact` — **max**: separate `reachable` flag distinguishing valid negative scores from unreachability.
 
-**Quy ước và kiểm tra đầu vào:**
+**Conventions and input validation:**
 
-- Tổng mục tiêu `target` phải không âm và đủ nhỏ để cấp mảng `target+1`; ví dụ chủ động từ chối `Integer.MAX_VALUE` để tránh tràn `target+1`.
-- Mệnh giá/bước trong hai bài đầu phải là **số nguyên dương, không trùng nhau**. Các giá trị trùng được từ chối vì trong bài **đếm**, hai mục giống hệt nhau không nên làm tăng số cách giả tạo.
-- Trong bài max, mọi thao tác có `cost>0`; có thể có nhiều thao tác cùng chi phí nhưng khác điểm thưởng.
-- Những thao tác ở đây được phép dùng **không giới hạn số lần**. Không áp dụng nguyên công thức cho mô hình mỗi thao tác chỉ dùng một lần mà không thay đổi chiều duyệt.
-- Trạng thái chưa đạt ở API min/max được trả bằng `OptionalLong.empty()`; không quy ước một số như `-1` là “không đạt”, vì `-1` có thể là **điểm hợp lệ** trong bài max.
-- Mã không hứa xử lý các `target` cực lớn ngoài giới hạn bộ nhớ thực tế của máy.
+- Target `target` must be nonnegative and small enough to allocate `target+1`; the code rejects `Integer.MAX_VALUE` to prevent `target+1` overflow.
+- Coin/step values in the first two problems must be **positive, distinct integers**. Duplicates are rejected because in **counting**, identical entries should not artificially inflate counts.
+- In the max problem, every move has `cost>0`; multiple moves may share the same cost with different rewards.
+- Moves here can be used **unlimited times**. Do not apply this formula unchanged to single-use models without changing loop direction.
+- Unreachable targets in the min/max APIs return `OptionalLong.empty()`; `-1` is not used as "unreachable" because `-1` can be a **valid score** in the max problem.
+- The code does not promise to handle huge `target` values exceeding practical machine memory.
 
-Lưu thành tệp **`DpUnreachableDemo.java`**:
+Save as **`DpUnreachableDemo.java`**:
 
 ```java
 import java.math.BigInteger;
@@ -259,7 +259,7 @@ public final class DpUnreachableDemo {
         }
     }
 
-    // Mỗi mệnh giá/bước phải dương và không trùng.
+    // Each coin/step must be positive and distinct.
     private static int[] positiveDistinct(int[] values) {
         Objects.requireNonNull(values, "values");
         int[] copy = Arrays.copyOf(values, values.length);
@@ -280,8 +280,8 @@ public final class DpUnreachableDemo {
         return copy;
     }
 
-    // Tối thiểu số đồng xu tạo CHÍNH XÁC target.
-    // Trả empty khi không đạt.
+    // Minimum coins to form EXACT target.
+    // Returns empty when unreachable.
     public static OptionalLong minCoins(int target, int[] coins) {
         checkTarget(target);
         int[] steps = positiveDistinct(coins);
@@ -296,7 +296,7 @@ public final class DpUnreachableDemo {
                     break;
                 }
                 if (dp[sum - coin] == INF) {
-                    continue; // Không chuyển từ trạng thái không đạt.
+                    continue; // Do not transition from unreachable state.
                 }
                 long candidate = dp[sum - coin] + 1L;
                 if (candidate < dp[sum]) {
@@ -309,8 +309,8 @@ public final class DpUnreachableDemo {
             : OptionalLong.of(dp[target]);
     }
 
-    // Đếm chuỗi bước CÓ THỨ TỰ, dùng mỗi bước tùy ý số lần.
-    // BigInteger biểu diễn số cách chính xác, không modulo.
+    // Count ORDERED step sequences with unlimited uses per step.
+    // BigInteger holds exact counts without modulo.
     public static BigInteger countOrderedWays(
             int target, int[] stepsInput) {
         checkTarget(target);
@@ -318,7 +318,7 @@ public final class DpUnreachableDemo {
 
         BigInteger[] ways = new BigInteger[target + 1];
         Arrays.fill(ways, BigInteger.ZERO);
-        ways[0] = BigInteger.ONE; // Một chuỗi rỗng.
+        ways[0] = BigInteger.ONE; // One empty sequence.
 
         for (int sum = 1; sum <= target; sum++) {
             for (int step : steps) {
@@ -341,8 +341,8 @@ public final class DpUnreachableDemo {
         }
     }
 
-    // Tối đa tổng điểm khi đạt CHÍNH XÁC target.
-    // Điểm có thể âm; dùng reachable riêng, không dùng -INF.
+    // Maximize total score when reaching EXACT target.
+    // Scores may be negative; uses separate reachable flag, not -INF.
     public static OptionalLong maxRewardExact(
             int target, Move[] moves) {
         checkTarget(target);
@@ -425,14 +425,14 @@ public final class DpUnreachableDemo {
 }
 ```
 
-Biên dịch và chạy bằng **JDK 17 hoặc mới hơn**:
+Compile and run with **JDK 17 or newer**:
 
 ```bash
 javac DpUnreachableDemo.java
 java DpUnreachableDemo
 ```
 
-**Đầu ra chuẩn:**
+**Standard output:**
 
 ```text
 Min {1,5,7}, target 11: 3
@@ -449,151 +449,151 @@ Max reward exact 0: 0
 Zero step rejected: true
 ```
 
-### Giải thích đầu ra và tính an toàn
+### Explaining Output and Safety
 
-- `minCoins({1,5,7},11)=3`: có thể dùng `5+5+1`, và không có phương án chỉ một hoặc hai đồng xu đạt đúng `11`.
-- `minCoins({4,6},7)` không đạt vì không có tổ hợp số nguyên không âm của `4` và `6` bằng `7`; hàm trả `OptionalLong.empty()`, được hiển thị thành `unreachable`.
-- `minCoins({4,6},8)=2` qua `4+4`. Khi `target=0`, không dùng đồng nào là phương án hợp lệ nên trả `0` ngay cả khi tập mệnh giá rỗng.
-- `countOrderedWays({1,2},4)=5`; `countOrderedWays({2,4},3)=0`. Tập bước rỗng vẫn có đúng **một** chuỗi rỗng đạt tổng `0`.
-- Bài max trả **`-7`** cho `target=5` dù điểm âm; đây là một **đáp án hợp lệ**. `target=1` mới là không thể đạt. `target=6` trả `-4` khi chọn hai thao tác chi phí `3`; `target=0` trả `0`.
-- Mệnh giá `0` bị từ chối vì điều kiện bước dương bảo đảm mỗi lần chuyển đi từ tổng nhỏ tới tổng lớn. Với bài đếm có bước `0` được lặp không giới hạn, số chuỗi thao tác có thể vô hạn; không thể tái sử dụng trực tiếp công thức đếm hữu hạn.
-- Hai API tối ưu trả `OptionalLong` thay vì “một số đặc biệt” từ bên ngoài; điều đó ngăn người gọi vô tình nhầm giá trị `0`, `-1` hoặc điểm âm hợp lệ với trạng thái không đạt.
+- `minCoins({1,5,7},11)=3`: `5+5+1` works, and no 1- or 2-coin plan reaches exact `11`.
+- `minCoins({4,6},7)` is unreachable because no nonnegative integer combination of `4` and `6` equals `7`; it returns `OptionalLong.empty()`, printed as `unreachable`.
+- `minCoins({4,6},8)=2` via `4+4`. When `target=0`, using zero coins is valid, so it returns `0` even with an empty coin array.
+- `countOrderedWays({1,2},4)=5`; `countOrderedWays({2,4},3)=0`. An empty step set still has **one** empty sequence summing to `0`.
+- The max problem returns **`-7`** for `target=5` despite being negative; this is a **valid answer**. `target=1` is the one that is unreachable. `target=6` returns `-4` by taking two cost-`3` moves; `target=0` returns `0`.
+- Step `0` is rejected because positive steps guarantee every transition goes from a smaller sum to a larger sum. In unlimited counting with a `0` step, infinitely many sequences exist; the finite counting formula cannot be reused.
+- The two optimization APIs return `OptionalLong` instead of a "magic number"; callers must explicitly handle **a valid `long` value** versus **no solution**.
 
-**Về tràn số:** Trong `minCoins`, sentinel `INF=Long.MAX_VALUE/4` được dùng chỉ trong phạm vi không âm, và mã **kiểm tra `dp[sum-coin]!=INF` trước khi cộng**. Với mệnh giá nguyên dương và `target` hợp lệ đủ để cấp mảng, số đồng xu tối thiểu không vượt `target`, nhỏ hơn rất nhiều so với `INF`. Trong `maxRewardExact`, điểm mỗi bước là `int` và số bước không thể vượt `target` vì mọi chi phí ít nhất là `1`; tổng điểm thực tế nằm trong giới hạn `long` đối với miền `target` kiểu `int`. Trong `countOrderedWays`, `BigInteger` không tràn số đếm; bộ nhớ và thời gian vẫn có giới hạn thực tế.
+**On overflow:** In `minCoins`, `INF=Long.MAX_VALUE/4` stays in nonnegative range, and code **checks `dp[sum-coin]!=INF` before adding**. With positive denominations and an allocatable `target`, the minimum coin count is at most `target`, far below `INF`. In `maxRewardExact`, per-move rewards are `int` and move counts cannot exceed `target` because every cost is at least `1`; total score stays within `long` for `int`-sized `target`. In `countOrderedWays`, `BigInteger` never overflows counts; memory and time still face practical limits.
 
-## 7. Bất biến và chứng minh tính đúng
+## 7. Invariants and Correctness Proofs
 
-Một bài DP đúng không chỉ nhờ công thức có vẻ hợp lý; ta cần bảo đảm **khởi tạo đúng, chỉ chuyển từ trạng thái hợp lệ và xử lý các phụ thuộc theo thứ tự phù hợp**.
+Correct DP requires more than a plausible formula; we must ensure **accurate initialization, transitions only from valid states, and dependency-respecting evaluation order**.
 
-### 7.1. Min số đồng xu
+### 7.1. Minimum Number of Coins
 
-**Bất biến:** sau khi tính xong `dp[s]`, với mọi tổng `t<=s`, `dp[t]` bằng số đồng xu tối thiểu tạo đúng `t` nếu tồn tại cách tạo; nếu không tồn tại thì `dp[t]=INF`.
+**Invariant:** after computing `dp[s]`, for all `t<=s`, `dp[t]` equals the minimum coins summing to exact `t` if achievable; otherwise `dp[t]=INF`.
 
-Cơ sở `t=0` đúng: dùng `0` đồng để tạo tổng `0`. Giả sử tất cả tổng nhỏ hơn `s` đã được tính đúng. Bất kỳ cách tạo tổng `s` nào đều có một đồng cuối cùng mệnh giá `c`; phần trước đó phải tạo đúng `s-c`. Vì `c>0`, đây là trạng thái nhỏ hơn đã tính. Lấy min của `dp[s-c]+1` trên **những trạng thái `s-c` có thể đạt** tìm đúng số đồng tối thiểu. Nếu không có tiền nhiệm khả thi nào, không thể tạo `s` và giữ `INF`. Theo quy nạp, bảng min đúng.
+Base `t=0` holds: `0` coins make sum `0`. Assume all sums below `s` are computed accurately. Any plan for `s` has a final coin `c`; the preceding prefix makes exact `s-c`. Since `c>0`, that smaller state is already computed. Taking the minimum of `dp[s-c]+1` over **reachable states `s-c`** finds the minimum coin count. If no feasible predecessor exists, `s` cannot be formed and stays `INF`. By induction, the min table is correct.
 
-### 7.2. Đếm chuỗi bước có thứ tự
+### 7.2. Counting Ordered Step Sequences
 
-**Bất biến:** sau khi tính `ways[s]`, giá trị này đúng bằng số chuỗi thao tác tạo tổng `s`.
+**Invariant:** after computing `ways[s]`, its value equals the exact count of operation sequences summing to `s`.
 
-Tổng `0` có đúng một chuỗi rỗng. Với `s>0`, mọi chuỗi kết thúc bằng **một bước cuối `c`** thuộc tập bước phân biệt, và tiền tố của nó tạo đúng `s-c`. Các tập chuỗi được chia theo **bước cuối** là rời nhau; tổng số chuỗi bằng tổng `ways[s-c]`. Nếu không có chuỗi nào, tổng rỗng bằng `0`. Vì `c>0`, các tiền tố đã được tính trước. Điều này chứng minh công thức đếm có thứ tự.
+Sum `0` has one empty sequence. For `s>0`, every sequence ends with **a final step `c`** from the distinct step set, and its prefix sums to exact `s-c`. Groups partitioned by **final step** are disjoint; total sequences equal the sum of `ways[s-c]`. With no valid steps, the empty sum is `0`. Since `c>0`, prefixes are already computed. This proves the ordered-counting formula.
 
-### 7.3. Max điểm với cờ khả thi
+### 7.3. Max Score with Reachability Flag
 
-**Bất biến:** sau khi tính `s`, `reachable[s]` đúng khi có ít nhất một chuỗi thao tác đạt tổng `s`. Nếu đúng, `best[s]` là điểm lớn nhất trong tất cả các chuỗi ấy.
+**Invariant:** after processing `s`, `reachable[s]` is true iff at least one sequence reaches sum `s`. If true, `best[s]` is the maximum score among all such sequences.
 
-Tổng `0` đạt được qua chuỗi rỗng với điểm `0`. Mọi chuỗi đạt `s>0` phải có thao tác cuối với chi phí `c>0`, phần trước đó đạt `s-c`. Chỉ những `s-c` có `reachable=true` mới tạo ứng viên hợp lệ. Mỗi ứng viên có điểm `best[s-c]+reward`. Lấy max qua toàn bộ ứng viên cho điểm tốt nhất; nếu không có ứng viên, cờ khả thi giữ `false`. Vì bước luôn giảm tổng khi đi ngược lại, giả thiết quy nạp đủ để kết luận.
+Sum `0` is reached by the empty sequence with score `0`. Any sequence reaching `s>0` has a last move of cost `c>0`, whose prefix reaches `s-c`. Only `s-c` with `reachable=true` yield valid candidates, each scoring `best[s-c]+reward`. Taking max over all candidates gives the best score; with no candidates, `reachable` stays `false`. Since moves decrease sum backward, the inductive hypothesis suffices.
 
-**Kết luận quan trọng:** một trạng thái `best[s]` có thể chứa `0` do giá trị mặc định của Java nhưng **không mang nghĩa** nếu `reachable[s]==false`. Cách dùng **hai mảng song song** là một hình thức tách *sự tồn tại của lời giải* khỏi *giá trị của lời giải*.
+**Key conclusion:** `best[s]` may hold Java's default `0`, yet it is **meaningless** when `reachable[s]==false`. Using **two parallel arrays** cleanly decouples *solution existence* from *solution value*.
 
-## 8. Memoization: “chưa tính” khác “không đạt”
+## 8. Memoization: "Uncomputed" Differs from "Unreachable"
 
-Với DP **bottom-up**, ta biết thứ tự tính và có thể dùng giá trị ban đầu để biểu diễn không đạt. Với DP **top-down có ghi nhớ**, phải trả lời thêm: một trạng thái đã được gọi và tính xong hay chưa?
+In **bottom-up DP**, evaluation order is explicit and initial values can represent unreachability. In **top-down DP with memoization**, we must also answer: has this state already been called and finished computing?
 
-Giả sử muốn tính một điểm tối ưu có thể âm. Nếu dùng:
+Suppose an optimal score can be negative. Writing:
 
 ```java
-// Mã minh họa rút gọn: CÁCH SAI khi giá trị hợp lệ có thể bằng -1.
+// Brief illustration: WRONG when -1 can be a valid value.
 if (memo[state] != -1) {
     return memo[state];
 }
 ```
 
-thì khi giá trị tối ưu thật bằng `-1`, chương trình sẽ tưởng chưa tính và tính lại. Nếu `-1` còn được dùng cho “không đạt”, có thể nhầm lẫn **ba** trường hợp: chưa tính, không đạt và đạt với giá trị `-1`.
+means when the true optimal score equals `-1`, the program thinks it is uncomputed and recomputes it. If `-1` also denotes "unreachable," **three** situations get conflated: uncomputed, unreachable, and reachable with value `-1`.
 
-Một cách thiết kế chặt chẽ là tách:
-
-```text
-computed[state]  = đã tính trạng thái này chưa?
-reachable[state] = trạng thái này có lời giải không?
-value[state]     = kết quả tối ưu, CHỈ hợp lệ nếu reachable=true
-```
-
-Khi gọi một trạng thái:
-
-1. Nếu `computed[state]` đã đúng, trả kết quả đã lưu (bao gồm cả kết quả “không đạt”).
-2. Nếu chưa tính, xét trạng thái cơ sở và các phép chuyển hợp lệ.
-3. Lưu `reachable` và `value` tương ứng rồi đặt `computed=true`.
-4. Ở các lượt gọi sau, không tính lại dù kết quả trước đó là không thể đạt.
-
-Với mô hình DP theo **đồ thị có chu trình**, chỉ thêm một mảng `computed` sau khi tính xong chưa đủ để giải mọi trường hợp: còn phải kiểm soát **trạng thái đang xét** hoặc dùng thuật toán phù hợp với chu trình. Các ví dụ trong bài có bước chi phí dương và xử lý theo tổng tăng, nên đồ thị phụ thuộc là **không chu trình**.
-
-### Khi nào `-1` là sentinel an toàn?
-
-Nếu chứng minh được **mọi đáp án hợp lệ đều không âm**, ví dụ số bước tối thiểu của một bài toán, `-1` có thể được dùng để báo “không thể đạt” **ở giao diện bên ngoài**. Tuy nhiên, nếu cùng một mảng top-down còn dùng `-1` cho “chưa tính”, ta lại gặp hai ý nghĩa khác nhau. Tốt nhất chọn hai dấu hiệu phân biệt hoặc tách biến trạng thái.
-
-Với **đường đi điểm âm**, `-1` có thể là một đáp án hợp lệ. Không được chọn `-1` làm dấu hiệu không đạt nếu không có cờ bổ sung.
-
-## 9. Biên giới, lưới, đường đi và các bài toán khác
-
-Nguyên tắc khởi tạo còn xuất hiện trong nhiều dạng DP.
-
-### 9.1. Đường đi tối đa trên lưới có vật cản
-
-Giả sử chỉ được đi **sang phải hoặc xuống dưới** từ ô `(0,0)`. Mỗi ô có thể có điểm âm; một số ô bị chặn. Đặt `dp[r][c]` là điểm tối đa để đến ô `(r,c)`, chỉ xét đường đi hợp lệ.
-
-- Nếu ô xuất phát bị chặn, **mọi trạng thái đều không thể đạt**.
-- Nếu ô xuất phát hợp lệ, khởi tạo `dp[0][0]=score[0][0]`, không phải tự động bằng `0` nếu ô xuất phát có điểm.
-- Mỗi ô khác chỉ nhận ứng viên từ ô phía trên hoặc bên trái **nếu tiền nhiệm thật sự có thể đạt** và ô hiện tại không bị chặn.
-- Nếu cả hai tiền nhiệm đều không đạt, ô hiện tại giữ trạng thái không đạt.
-- Vì điểm có thể âm, dùng `reachable[r][c]` hoặc `-INF` an toàn; **không** lấy max với `0` của một đường đi “tự xuất hiện”.
-
-Lưới có một đường đi dài nhận điểm `-10` vẫn là một đường đi hợp lệ. Nếu đích bị chặn hoặc cô lập, kết quả phải là **không đạt**, không phải tự động `0`.
-
-### 9.2. DP 0/1 Knapsack “chính xác trọng lượng”
-
-Khi `dp[w]` là giá trị cao nhất với **tổng trọng lượng bằng đúng `w`**, khởi tạo `dp[0]=0` và các trọng lượng dương là **không đạt**. Với mỗi món hàng dùng tối đa một lần, vòng cập nhật theo trọng lượng thường phải duyệt **giảm dần** để không dùng lại chính món hàng vừa cập nhật.
-
-Nếu bài toán đổi thành **tổng trọng lượng không vượt `W`**, người giải có thể định nghĩa một bảng khác mà phương án rỗng hợp lệ cho mọi ngân sách và giá trị `0` có ý nghĩa. Vì vậy, **chiều duyệt, khởi tạo và trạng thái đều phải theo hợp đồng**, không dựa vào chữ “knapsack” đơn thuần.
-
-### 9.3. Đường đi ngắn nhất trên DAG
-
-Với đồ thị có hướng không chu trình (DAG), có thể đặt `dist[source]=0`, mọi đỉnh khác `INF`, rồi duyệt các đỉnh theo **thứ tự topo**. Chỉ thử nới lỏng cạnh đi ra từ đỉnh có khoảng cách hữu hạn. Nếu một đỉnh không thể đến từ nguồn, `dist[v]` vẫn là `INF`.
-
-Nếu cạnh có trọng số âm, phép cộng sentinel không an toàn càng dễ gây lỗi; phải **kiểm tra đỉnh nguồn của cạnh có thể đạt trước khi cộng**. Đây là DP trên thứ tự topo. Không tự suy ra rằng thuật toán Dijkstra sẽ phù hợp với trọng số âm: đó là bài toán và điều kiện thuật toán khác.
-
-### 9.4. DP đếm với modulo
-
-Khi tính `ways[s]` modulo `M`:
+A clean design separates:
 
 ```text
-ways[s] = (tổng số cách) mod M
+computed[state]  = has this state been evaluated?
+reachable[state] = does this state have a solution?
+value[state]     = optimal result, ONLY valid if reachable=true
 ```
 
-thì `ways[s]=0` chỉ nói rằng số cách chia hết cho `M` hoặc thật sự bằng `0`. Ví dụ có `M` cách khác nhau thì kết quả modulo là `0` nhưng trạng thái **có thể đạt**. Nếu bạn cần dùng thông tin “có ít nhất một cách” để điều khiển chuyển trạng thái khác, hãy lưu **`reachable` riêng** thay vì suy từ giá trị modulo.
+When visiting a state:
 
-## 10. Chọn sentinel an toàn và tránh tràn số
+1. If `computed[state]` is true, return the cached outcome (including "unreachable").
+2. Otherwise, check base cases and valid transitions.
+3. Save `reachable` and `value`, then set `computed=true`.
+4. Subsequent calls never recompute even if the prior outcome was unreachable.
 
-Dùng sentinel số học cần có **cơ sở giới hạn đầu vào**.
+In DP over **cyclic graphs**, adding a `computed` array after completion is not enough: you must also track **in-progress states** or use a cycle-aware algorithm. Our examples have positive-cost steps processed by increasing sum, so the dependency graph is **acyclic**.
 
-### Sentinel cho bài min
+### When Is `-1` a Safe Sentinel?
 
-Với bài số đồng xu, chọn `INF=Long.MAX_VALUE/4` vì giá trị hợp lệ là số đồng xu không âm, và trong mô hình mệnh giá dương, một nghiệm tối ưu không thể dùng quá `target` đồng khi `target` là số nguyên không âm khả thi. Điều này tạo khoảng cách lớn giữa giá trị thật và sentinel trong phạm vi ví dụ.
+If you prove **every valid answer is nonnegative** (like minimum step counts), `-1` can indicate "unreachable" **at the external API boundary**. Still, using `-1` in the same top-down array for "uncomputed" conflates two meanings. Prefer two distinct markers or separate state flags.
 
-Trong một bài min chi phí tổng quát, nếu chi phí có thể cực lớn hoặc âm, cần **chứng minh** một cận trên/cận dưới thật. Nếu không chứng minh được sentinel không trùng đáp án hợp lệ, dùng cờ `reachable` hoặc kiểu `OptionalLong`/đối tượng kết quả sẽ rõ nghĩa hơn.
+With **negative-score paths**, `-1` can be a genuine answer. Never use `-1` as an unreachable marker without an auxiliary flag.
 
-### Sentinel cho bài max
+## 9. Boundaries, Grids, Paths, and Other Problems
 
-`Long.MIN_VALUE` thường được dùng để biểu diễn `-INF`, nhưng không được cộng trực tiếp vào nó:
+Initialization rules apply across many DP patterns.
+
+### 9.1. Maximum-Score Path on a Grid with Obstacles
+
+Suppose you move **right or down only** from `(0,0)`. Cells may have negative scores; some are blocked. Let `dp[r][c]` be the max score to `(r,c)` over valid paths.
+
+- If the start cell is blocked, **all states are unreachable**.
+- If the start cell is valid, initialize `dp[0][0]=score[0][0]`, not automatically `0` if the start cell has a score.
+- Every other open cell accepts candidates from above or left **only if that predecessor is actually reachable**.
+- If both predecessors are unreachable, the current cell remains unreachable.
+- Since scores can be negative, use `reachable[r][c]` or a safe `-INF`; **do not** take `max` with `0` as if a path could start mid-grid.
+
+A grid whose only valid path scores `-10` still has a valid path. If the destination is blocked or isolated, the result must be **unreachable**, not automatically `0`.
+
+### 9.2. 0/1 Knapsack "Exact Weight"
+
+When `dp[w]` is the highest value with **exact total weight `w`**, initialize `dp[0]=0` and positive weights as **unreachable**. With single-use items, the weight update loop normally runs **downward** so an item is not reused in the same pass.
+
+If the problem changes to **total weight at most `W`**, you can define a table where the empty selection is valid at every budget and `0` is meaningful. Thus **loop direction, initialization, and state must follow the contract**, not just the word "knapsack."
+
+### 9.3. Shortest Paths on a DAG
+
+On a directed acyclic graph (DAG), set `dist[source]=0`, all other vertices to `INF`, and iterate vertices in **topological order**. Relax outgoing edges only from vertices with finite distance. Unreachable vertices retain `INF`.
+
+With negative edge weights, unsafe sentinel addition is even more dangerous; **verify the source vertex is reachable before adding**. This is topological DP. Do not infer that Dijkstra works with negative weights: that is a different algorithm with different requirements.
+
+### 9.4. Counting DP with Modulo
+
+When computing `ways[s]` modulo `M`:
+
+```text
+ways[s] = (total ways) mod M
+```
+
+`ways[s]=0` means only that the count is divisible by `M` or genuinely `0`. With `M` distinct ways, the modular count is `0` even though the state **is reachable**. If another transition needs to know "at least one way exists," maintain a **separate `reachable` flag** rather than inferring from the modular remainder.
+
+## 10. Choosing Safe Sentinels and Avoiding Overflow
+
+Numeric sentinels require **input-bound justification**.
+
+### Sentinel for `min` Problems
+
+In coin change, `INF=Long.MAX_VALUE/4` works because valid coin counts are nonnegative and, with positive denominations, an optimal plan uses at most `target` coins for a feasible nonnegative `target`. This leaves a wide gap between real values and the sentinel in example bounds.
+
+In general min-cost problems where costs can be huge or negative, you must **prove** a real upper/lower bound. Without a proof against collisions, a `reachable` flag or `OptionalLong`/result object is clearer.
+
+### Sentinel for `max` Problems
+
+`Long.MIN_VALUE` often represents `-INF`, yet you must never add directly to it:
 
 ```java
-// Sai nếu prev == Long.MIN_VALUE và reward âm:
+// Wrong if prev == Long.MIN_VALUE and reward is negative:
 long candidate = prev + reward;
 
-// Đúng về mặt tồn tại trạng thái: kiểm tra trước.
+// Safe regarding state existence: check first.
 if (prevIsReachable) {
     long candidate = prev + reward;
-    // Sau đó mới so sánh/cập nhật.
+    // Then compare/update.
 }
 ```
 
-Kiểm tra khả thi **chưa tự bảo đảm không tràn** khi tổng các giá trị hợp lệ vượt kiểu số. Với điểm/cost lớn hơn phạm vi mô hình ví dụ, cần dùng `Math.addExact` để phát hiện tràn hoặc kiểu số đủ rộng; nếu cần số nguyên không giới hạn, cân nhắc `BigInteger`.
+Checking reachability **does not guarantee overflow safety** when valid sums exceed the numeric type. For larger scores/costs, use `Math.addExact` to detect overflow or a wider type; for unbounded integers, consider `BigInteger`.
 
-### Đừng biến dấu báo lỗi thành giá trị thật
+### Do Not Mistake Error Sentinels for Real Values
 
-Giá trị trả về `-1` hay `INF` có thể tiện, nhưng phải có quy ước không va chạm. Các API trong mã dùng `OptionalLong` để người gọi phải xử lý hai khả năng: **có một giá trị `long` hợp lệ** hoặc **không có lời giải**. Trong Java:
+Returning `-1` or `INF` can be convenient, provided there is a collision-free convention. The sample APIs return `OptionalLong`, forcing callers to handle two cases: **a valid `long` value** or **no solution**. In Java:
 
 ```java
-// Ví dụ dùng API trong chương trình ở trên.
+// Example calling the class defined above.
 OptionalLong answer = DpUnreachableDemo.minCoins(
     7, new int[] {4, 6}
 );
@@ -604,92 +604,92 @@ if (answer.isPresent()) {
 }
 ```
 
-Đoạn trên là **mã sử dụng thư viện/lớp `DpUnreachableDemo` đã khai báo**, không phải một chương trình độc lập. Nếu gọi `getAsLong()` trên `OptionalLong.empty()` mà không kiểm tra, Java sẽ ném `NoSuchElementException`.
+This snippet **uses the already-declared `DpUnreachableDemo` class**, not a standalone program. Calling `getAsLong()` on `OptionalLong.empty()` without checking throws `NoSuchElementException`.
 
-## 11. Độ phức tạp và ý nghĩa của khởi tạo
+## 11. Complexity and the Cost of Initialization
 
-Gọi `T` là `target` và `m` là số bước/mệnh giá/thao tác hợp lệ:
+Let `T` be `target` and `m` be the number of valid steps/coins/moves:
 
-| Bài toán | Thời gian | Bộ nhớ phụ | Biểu diễn không đạt |
+| Problem | Time | Auxiliary Space | Unreachable Representation |
 |---|---|---|---|
-| Min số đồng xu không giới hạn | `O(m log m + Tm)` với bản kiểm tra/sắp mệnh giá | `O(T+m)` | `INF`, chỉ cộng từ tiền nhiệm hữu hạn |
-| Đếm chuỗi có thứ tự | `O(m log m + Tm)` phép cộng số | `O(T+m)` đối tượng `BigInteger`, chưa kể độ dài bit | `BigInteger.ZERO`, cơ sở `ONE` |
-| Max điểm với chi phí chính xác | `O(Tm)` | `O(T+m)` gồm hai mảng và đầu vào | `reachable=false` |
-| Memoization tổng quát | Phụ thuộc số trạng thái/nhánh chuyển thực sự được thăm | Phụ thuộc bảng nhớ và ngăn xếp | Tách “computed” và “reachable” |
+| Unlimited min coins | `O(m log m + Tm)` with validation/sorting | `O(T+m)` | `INF`, only add from finite predecessors |
+| Ordered sequence count | `O(m log m + Tm)` additions | `O(T+m)` `BigInteger` refs, excluding bit length | `BigInteger.ZERO`, base `ONE` |
+| Exact-cost max score | `O(Tm)` | `O(T+m)` across two arrays and inputs | `reachable=false` |
+| General memoization | Depends on visited states/transitions | Depends on memo table and stack | Separate `computed` and `reachable` |
 
-Với `BigInteger`, mỗi phép cộng không có chi phí cố định khi số cách có nhiều chữ số, nên bảng trên đếm **số phép cộng**, không phải thời gian bit-level chính xác. Khi `T=0`, các vòng theo tổng từ `1` tới `T` không chạy, nhưng kết quả cơ sở vẫn phải đúng.
+With `BigInteger`, additions are not constant-time once counts grow to many digits, so the table counts **additions**, not exact bit-level time. When `T=0`, loops over `1..T` do not run, yet base results must still be right.
 
-Việc **khởi tạo bảng** cũng tốn chi phí: `Arrays.fill(dp,INF)` cần `O(T)` thời gian, và cấp phát mảng dài `T+1` cần `O(T)` bộ nhớ. Không bỏ qua chi phí này khi đánh giá mô hình với miền trạng thái lớn.
+**Table initialization** also has cost: `Arrays.fill(dp,INF)` takes `O(T)` time, and allocating a `T+1` array takes `O(T)` memory. Never ignore this when evaluating models with huge state domains.
 
-Nếu tập trạng thái cực lớn nhưng chỉ có ít trạng thái đạt được, có thể cân nhắc **sparse DP** bằng Map hoặc memoization để chỉ lưu những trạng thái cần thiết. Khi đó phải phân biệt khóa không tồn tại trong Map là **chưa được lưu** với kết quả đã tính là **không thể đạt**.
+If the state space is huge while few states are reachable, consider **sparse DP** with a `Map` or memoization to store only needed states. Even then, distinguish a missing map key (**not yet stored**) from a stored **unreachable** outcome.
 
-## 12. Lỗi thường gặp và cách kiểm tra
+## 12. Common Mistakes and Verification Table
 
-| Lỗi | Vì sao sai | Cách xử lý |
+| Mistake | Why It Is Wrong | Fix |
 |---|---|---|
-| Khởi tạo mọi `dp[s]=0` trong bài min tổng chính xác | Trạng thái không đạt bị xem là chi phí `0` | Dùng `INF`, đặt riêng `dp[0]=0` |
-| Dùng `0` làm mức mặc định của max DP có điểm âm | “Lời giải giả `0`” thắng điểm âm hợp lệ | Dùng `-INF` an toàn hoặc `reachable[]` |
-| Đặt `ways[0]=0` | Không có nguồn để sinh các chuỗi hợp lệ | Đặt `ways[0]=1` cho chuỗi rỗng |
-| Đặt `ways[s]=null` rồi gọi `add` | `NullPointerException` trong Java | `Arrays.fill(ways,BigInteger.ZERO)` |
-| Chuyển từ `INF` mà không kiểm tra | Tạo ứng viên từ trạng thái không tồn tại, có thể tràn | Kiểm tra tiền nhiệm khả thi trước khi cộng |
-| Dùng một dấu `-1` cho vừa “chưa tính” vừa “không đạt” | Memoization không phân biệt hai tình trạng | Dùng `computed[]` và `reachable[]` riêng |
-| Coi số cách modulo bằng `0` là không đạt | Có thể có số cách dương chia hết cho modulo | Lưu khả thi riêng nếu cần |
-| Dùng `int` cho số cách hoặc số điểm tích lũy lớn | Tràn số dù công thức chuyển đúng | `BigInteger` cho số cách chính xác; `long` cho điểm trong miền an toàn |
-| Cho phép bước `0` trong bài đếm chuỗi không giới hạn | Có thể tạo vô số chuỗi cùng tổng, phá mô hình phụ thuộc | Kiểm tra bước dương hoặc đổi mô hình |
-| Quên kiểm tra `target<0` hoặc `target+1` tràn | Cấp mảng sai hoặc ngoại lệ ngoài ý định | Kiểm tra miền trước cấp phát |
-| Duyệt sai chiều với bài mỗi vật chỉ dùng một lần | Tái sử dụng vật đã chọn trong cùng lượt | Chọn chiều duyệt theo 0/1 hay unbounded |
-| Dùng khởi tạo của “không vượt quá” cho “chính xác” | Tính một phương án thiếu ngân sách thành đạt đúng mục tiêu | Viết rõ ý nghĩa trạng thái trước khi khởi tạo |
-| Coi mọi trạng thái đã lưu đều có đường đi | Có thể trả giá trị rác/giá trị mặc định | Giữ thông tin `reachable` hoặc sentinel có chứng minh |
-| Lấy `max` của một tập ứng viên rỗng thành `0` | Tưởng có phương án điểm `0` | Kết quả là không đạt, không phải số `0` |
-| Không kiểm thử mục tiêu `0` | Bỏ sót cơ sở quan trọng nhất | Thử cả tập thao tác rỗng, `target=0` và `target>0` |
+| Initializing all `dp[s]=0` in exact-sum `min` | Unreachable states appear to cost `0` | Use `INF`, set `dp[0]=0` separately |
+| Using `0` as default in `max` DP with negative scores | "Fake `0` solution" beats valid negative scores | Use safe `-INF` or `reachable[]` |
+| Setting `ways[0]=0` | No source to generate valid sequences | Set `ways[0]=1` for empty sequence |
+| Leaving `ways[s]=null` and calling `add` | `NullPointerException` in Java | `Arrays.fill(ways,BigInteger.ZERO)` |
+| Transitioning from `INF` without checking | Builds candidates from nonexistent states, risks overflow | Check predecessor feasibility before adding |
+| Using one `-1` for both "uncomputed" and "unreachable" | Memoization cannot distinguish the two | Use separate `computed[]` and `reachable[]` |
+| Treating modular count `0` as unreachable | Valid count may be a multiple of the modulus | Store reachability separately if needed |
+| Using `int` for large counts or accumulated scores | Silent overflow despite right transition | `BigInteger` for exact counts; `long` within safe bounds |
+| Allowing step `0` in unlimited ordered counting | Creates infinitely many sequences of the same sum | Validate positive steps or change model |
+| Forgetting `target<0` or `target+1` overflow | Invalid array size or unexpected exception | Validate range before allocation |
+| Wrong scan direction with single-use items | Reuses an item within the same pass | Match scan direction to 0/1 vs. unbounded |
+| Using "at most" initialization for "exact" problems | Treats under-budget plan as meeting exact target | State exact semantics before initializing |
+| Assuming every stored state has a path | Can return garbage/default values | Track `reachable` or proven sentinel |
+| Letting `max` over an empty candidate set default to `0` | Claims a score-`0` plan exists | Result is unreachable, not `0` |
+| Not testing `target=0` | Misses the most critical base case | Test empty move sets, `target=0`, and `target>0` |
 
-### Checklist khi thiết kế một bảng DP mới
+### Checklist When Designing a New DP Table
 
-Trước khi viết vòng lặp, nên trả lời:
+Before writing loops, answer:
 
-1. **Trạng thái `dp[state]` có nghĩa chính xác là gì?** Giá trị cho tổng chính xác, ngân sách tối đa, số bước, số đường đi, hay khả thi?
-2. **Trạng thái xuất phát nào hợp lệ?** Có một hay nhiều gốc? Giá trị cơ sở là `0`, `1` hay giá trị từ ô/đỉnh xuất phát?
-3. **Những trạng thái nào ban đầu không thể đạt?** Biểu diễn bằng `INF`, `-INF`, `false`, `0` cách, hay đối tượng kết quả?
-4. **Chuyển trạng thái có tiền điều kiện gì?** Có phải kiểm tra trạng thái trước đã đạt, chỉ số trong miền, không dùng vật hai lần và chi phí dương?
-5. **Thứ tự tính có bảo đảm mọi tiền nhiệm đã biết?** Duyệt tăng/giảm, thứ tự topo, đệ quy có nhớ hay xử lý chu trình riêng?
-6. **Dấu hiệu “chưa tính” có va chạm với đáp án hợp lệ không?** Đặc biệt khi đáp án có thể bằng `0` hoặc âm.
-7. **Kiểu số và sentinel có đủ an toàn?** Có giới hạn đầu vào để chứng minh không tràn và không va chạm không?
-8. **Trạng thái đích có thể không đạt không?** API trả gì, và người gọi phải xử lý ra sao?
+1. **What does `dp[state]` mean precisely?** Exact sum, max budget, step count, path count, or feasibility?
+2. **Which starting states are valid?** Single or multiple origins? Is base value `0`, `1`, or the start cell/vertex score?
+3. **Which states start unreachable?** Represented via `INF`, `-INF`, `false`, `0` ways, or result wrapper?
+4. **What are transition preconditions?** Must predecessor be reachable, index in bounds, item unused, and cost positive?
+5. **Does evaluation order ensure all predecessors are ready?** Forward/backward scan, topological order, memoized recursion, or cycle handling?
+6. **Can "uncomputed" collide with valid answers?** Especially when answers can be `0` or negative?
+7. **Are numeric types and sentinels safe?** Are input bounds proven to prevent overflow and collisions?
+8. **Can the target state be unreachable?** What does the API return, and how must callers handle it?
 
-## 13. Bài tập tự luyện
+## 13. Self-Practice Exercises
 
-**Bài 1 — Giá trị khởi tạo.** Với số đồng xu tối thiểu tạo đúng tổng `s` bằng mệnh giá `{3,5}`, hãy ghi giá trị khởi tạo đúng của `dp[0]` và `dp[s]` cho `s>0`. Tổng `1` và `8` có kết quả gì?
+**Exercise 1 — Initial values.** For minimum coins to form exact sum `s` with `{3,5}`, write the right initial values for `dp[0]` and `dp[s]` (`s>0`). What are the results for sums `1` and `8`?
 
-*Đáp án:* `dp[0]=0`, mọi `s>0` ban đầu là `INF`. Tổng `1` không thể đạt; tổng `8` có kết quả `2` qua `3+5`.
+*Answer:* `dp[0]=0`, all `s>0` start at `INF`. Sum `1` is unreachable; sum `8` gives `2` via `3+5`.
 
-**Bài 2 — Max điểm âm.** Có thao tác `(cost=2,reward=-5)` và `(cost=3,reward=-2)` dùng không giới hạn. Kết quả tối đa khi tổng chi phí phải đúng `5` và `6` là bao nhiêu? Vì sao không phải `0`?
+**Exercise 2 — Max negative score.** Operations `(cost=2,reward=-5)` and `(cost=3,reward=-2)` have unlimited uses. What are the max scores when total cost must equal exact `5` and `6`? Why not `0`?
 
-*Đáp án:* đúng `5` có điểm `-7`; đúng `6` có điểm tốt nhất `-4`. `0` chỉ là điểm của chuỗi rỗng ở tổng `0`, không phải một lời giải cho các tổng `5` hoặc `6`.
+*Answer:* Exact `5` scores `-7`; exact `6` scores best `-4`. `0` is only the empty sequence's score at sum `0`, not a valid solution for sums `5` or `6`.
 
-**Bài 3 — Đếm cách.** Từ tổng `0` chỉ được cộng `1` hoặc `2`, cần đếm chuỗi bước có thứ tự để đạt `3`. Đặt `ways[0]` là bao nhiêu và tìm `ways[3]`.
+**Exercise 3 — Counting ways.** Starting at `0`, only `+1` or `+2` are allowed; count ordered step sequences reaching `3`. What is `ways[0]` and `ways[3]`?
 
-*Đáp án:* `ways[0]=1`. Có ba chuỗi `1+1+1`, `1+2`, `2+1` nên `ways[3]=3`.
+*Answer:* `ways[0]=1`. Three sequences `1+1+1`, `1+2`, `2+1`, so `ways[3]=3`.
 
-**Bài 4 — Trạng thái chưa tính.** Một hàm memoization trả điểm tối ưu có thể là `-1`. Tại sao không nên dùng `memo[state]==-1` để biểu thị “chưa tính” trong khi cũng lưu chính kết quả `-1` vào ô đó?
+**Exercise 4 — Uncomputed states.** A memoized function can return `-1` as an optimal score. Why should `memo[state]==-1` not mean "uncomputed" if `-1` is also stored in that cell?
 
-*Đáp án:* mỗi lần tra cứu sẽ hiểu nhầm giá trị hợp lệ `-1` thành chưa tính, khiến tính lại và có thể vi phạm giả định memoization. Dùng cờ `computed` riêng.
+*Answer:* Every lookup mistakes the valid `-1` for uncomputed, causing recomputation and breaking memoization guarantees. Use a separate `computed` flag.
 
-**Bài 5 — Số cách modulo.** Có đúng `10` cách đạt một trạng thái, nhưng DP lưu số cách modulo `5`. Giá trị bảng là bao nhiêu? Có thể kết luận trạng thái không đạt không?
+**Exercise 5 — Modular counts.** There are `10` ways to reach a state, but the DP stores counts modulo `5`. What is the table value? Can you conclude the state is unreachable?
 
-*Đáp án:* giá trị modulo là `0`; **không**, vì thực tế có `10` cách. Nếu cần biết khả thi, lưu thông tin riêng.
+*Answer:* The modular value is `0`; **no**, because `10` ways actually exist. Track reachability separately if needed.
 
-**Bài 6 — Bước không dương.** Bài đếm chuỗi bước có thứ tự cho phép dùng bước `0` vô hạn lần. Vì sao công thức `ways[s]=Σways[s-c]` không còn là công thức bottom-up hữu hạn đơn giản?
+**Exercise 6 — Non-positive steps.** Ordered sequence counting allows step `0` unlimited times. Why does `ways[s]=Σways[s-c]` stop being a simple finite bottom-up recurrence?
 
-*Gợi ý:* khi `c=0`, công thức phụ thuộc lại chính `ways[s]`; có thể chèn tùy ý số bước `0` vào mỗi chuỗi mà không đổi tổng, sinh vô số chuỗi.
+*Hint:* When `c=0`, the formula depends on `ways[s]` itself; arbitrarily many `0` steps can be inserted into any sequence without changing the sum, producing infinitely many sequences.
 
-**Bài 7 — Lưới có vật cản.** Trên lưới đi phải/xuống, cả ô ngay bên phải và ngay bên dưới điểm xuất phát đều bị chặn. Đích không phải ô xuất phát. Có nên đặt điểm tối đa tại đích bằng `0` không?
+**Exercise 7 — Grid with obstacles.** On a right/down grid, both the cell immediately right and immediately below the start cell are blocked. The target is not the start cell. Should max score at the target be set to `0`?
 
-*Đáp án:* không. Đích **không thể đạt**, cần báo không có đường đi. `0` chỉ có ý nghĩa nếu tồn tại một đường đi hợp lệ với tổng điểm `0`.
+*Answer:* No. The target is **unreachable** and must report no path. `0` is valid only if a real path with total score `0` exists.
 
-**Bài 8 — Tự kiểm thử.** Hãy sinh các tập mệnh giá dương nhỏ và so `minCoins` với BFS trên tổng `0..T`; so `countOrderedWays` với cách đệ quy liệt kê chuỗi khi `T` nhỏ; với bài max, hãy liệt kê mọi chuỗi có tổng chi phí chính xác `T` và đối chiếu điểm tốt nhất. Kiểm tra cả trường hợp **không có chuỗi**, **chuỗi rỗng**, và **điểm âm**.
+**Exercise 8 — Self-testing.** Generate small positive coin sets and compare `minCoins` against BFS over `0..T`; compare `countOrderedWays` against recursive sequence enumeration for small `T`; for the max problem, enumerate all sequences summing to exact `T` and verify the max score. Test **no sequences**, **empty sequence**, and **negative scores**.
 
-## Ghi nhớ
+## Key Takeaways
 
-**DP không chỉ là công thức chuyển; khởi tạo và biểu diễn trạng thái không thể đạt là một phần của chứng minh tính đúng.** Với **min**, khởi tạo chưa đạt bằng `INF` và chỉ cộng từ tiền nhiệm hữu hạn. Với **max**, dùng `-INF` có kiểm soát hoặc tách `reachable[]` để không nhầm đáp án âm với giá trị mặc định `0`. Với **count**, trạng thái không đạt có `0` cách nhưng trạng thái cơ sở thường có **`1` cách là chuỗi rỗng**.
+**DP is more than transitions; initialization and representing unreachable states are part of the correctness proof.** For **min**, initialize unreached states to `INF` and add only from finite predecessors. For **max**, use a guarded `-INF` or separate `reachable[]` so negative answers are never beaten by default `0`. For **count**, unreachable states have `0` ways while the base state usually has **`1` empty sequence**.
 
-Đặc biệt, **“chưa tính”, “không thể đạt” và “đạt được với kết quả bằng 0/âm” là ba tình trạng khác nhau**. Khi xác định rõ chúng, kiểm tra hợp lệ trước mỗi chuyển, chọn đúng thứ tự duyệt và kiểm soát tràn số, bảng DP mới phản ánh đúng lời giải của bài toán.
+Above all, **"uncomputed", "unreachable", and "reachable with result 0/negative" are three distinct conditions**. Only when you separate them, validate transitions, follow the right evaluation order, and prevent overflow does a DP table accurately solve the problem.

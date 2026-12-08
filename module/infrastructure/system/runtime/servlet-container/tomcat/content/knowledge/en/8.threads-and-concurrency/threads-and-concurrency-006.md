@@ -1,16 +1,16 @@
-# Blocking I/O trong Servlet trên nền Connector non-blocking
+# Blocking I/O in Servlets on Top of a Non-Blocking Connector
 
-Apache Tomcat có thể dùng NIO Connector để theo dõi nhiều kết nối mạng bằng Poller/Selector mà không cần giữ một thread riêng cho mỗi socket đang idle. Tuy nhiên, chữ “non-blocking” ở tên Connector không có nghĩa toàn bộ request/response đều non-blocking. Với NIO/NIO2 HTTP Connector tiêu chuẩn, Tomcat đọc request headers theo cách non-blocking và chờ request keep-alive tiếp theo theo cách non-blocking, nhưng đọc request body và ghi response headers/body vẫn là các thao tác blocking ở Connector. Khi request được chuyển vào ứng dụng, phương thức `doGet()`, `doPost()` hoặc service layer cũng có thể gọi JDBC, HTTP client hoặc file API blocking và giữ worker thread.
+Apache Tomcat can use the NIO Connector to monitor many network connections via Poller/Selector without holding a dedicated thread for every idle socket. However, the word "non-blocking" in the Connector's name does not mean the entire request/response cycle is non-blocking. With standard NIO/NIO2 HTTP Connectors, Tomcat reads HTTP request headers in a non-blocking manner and waits for the next keep-alive request in a non-blocking manner, whereas reading the request body and writing response headers/body are still blocking operations at the Connector. Once a request is handed to the application, `doGet()`, `doPost()`, or the service layer may also call blocking JDBC, HTTP client, or file APIs and hold the worker thread.
 
-Đây là điểm quan trọng khi vận hành Tomcat: **Connector non-blocking ở tầng socket và Servlet blocking ở tầng xử lý ứng dụng là hai đặc tính khác nhau**. NIO giúp Tomcat quản lý kết nối hiệu quả; Async Servlet và non-blocking I/O API giúp ứng dụng giảm thời gian giữ request thread khi phải chờ dữ liệu. Muốn chọn đúng cơ chế, cần biết chính xác thread đang bị giữ ở tầng nào.
+This is a key operational point in Tomcat: **a non-blocking Connector at the socket layer and a blocking Servlet at the application processing layer are two different properties**. NIO helps Tomcat manage connections efficiently; Async Servlets and non-blocking I/O APIs help applications reduce how long request threads are held while waiting on data. To choose the right mechanism, you need to know exactly which layer is holding the thread.
 
-## 1. Blocking I/O và non-blocking I/O
+## 1. Blocking I/O and Non-Blocking I/O
 
-### 1.1. Blocking I/O là gì?
+### 1.1. What Is Blocking I/O?
 
-Với thao tác I/O blocking, thread gọi hàm sẽ chờ cho tới khi thao tác có thể tiếp tục hoặc hoàn tất theo hợp đồng của API. Trong thời gian chờ, thread không thể xử lý một request khác.
+With blocking I/O operations, the calling thread waits until the operation can proceed or complete according to the API contract. While waiting, the thread cannot process another request.
 
-Ví dụ trong Servlet:
+Example in a Servlet:
 
 ```java
 protected void doPost(HttpServletRequest request,
@@ -26,120 +26,120 @@ protected void doPost(HttpServletRequest request,
 }
 ```
 
-`InputStream.read()` có thể chờ nếu client chưa gửi đủ dữ liệu tiếp theo. Nếu client upload chậm, thread đang chạy `doPost()` có thể bị giữ trong thời gian dài. Tương tự, `OutputStream.write()` có thể phải chờ khi client nhận dữ liệu chậm và bộ đệm ghi không còn chỗ.
+`InputStream.read()` may wait if the client has not sent enough subsequent data yet. If a client uploads slowly, the thread executing `doPost()` can be held for a long time. Similarly, `OutputStream.write()` can wait when a client reads data slowly and the write buffer has no room left.
 
-Blocking I/O không phải lúc nào cũng xấu. Với request ngắn, thao tác nhanh và tải ổn định, mã blocking thường dễ đọc, dễ debug và đủ hiệu quả. Vấn đề xuất hiện khi nhiều request cùng chờ I/O lâu, khiến thread pool của Tomcat bị chiếm hết.
+Blocking I/O is not always bad. For short requests, fast operations, and steady load, blocking code is usually easier to read, easier to debug, and sufficiently efficient. Problems arise when many requests wait on slow I/O simultaneously, exhausting Tomcat's thread pool.
 
-### 1.2. Non-blocking I/O là gì?
+### 1.2. What Is Non-Blocking I/O?
 
-Với non-blocking I/O, thao tác đọc hoặc ghi chỉ được thực hiện khi dữ liệu hoặc khả năng ghi đã sẵn sàng. Nếu chưa sẵn sàng, thread không phải đứng chờ; thành phần quản lý I/O sẽ thông báo khi trạng thái thay đổi để ứng dụng tiếp tục xử lý.
+With non-blocking I/O, reads or writes are performed only when data or writability is ready. If not ready, the thread does not sit waiting; the I/O management component notifies the application when readiness changes so processing can continue.
 
-Một mô hình đơn giản:
+A simplified model:
 
 ```text
 Blocking:
-Request thread -> read() -> chờ dữ liệu -> xử lý tiếp -> trả response
+Request thread -> read() -> wait for data -> continue processing -> return response
 
 Non-blocking:
-Request thread -> đăng ký listener -> trả thread về pool
-                                      |
-                                      v
-                               Dữ liệu sẵn sàng
-                                      |
-                                      v
-                               Callback được gọi
-                                      |
-                                      v
-                                Đọc/ghi tiếp
+Request thread -> register listener -> return thread to pool
+                                         |
+                                         v
+                                    Data ready
+                                         |
+                                         v
+                                 Callback invoked
+                                         |
+                                         v
+                               Continue read/write
 ```
 
-Non-blocking không có nghĩa thao tác tự hoàn tất nhanh hơn. Nó thay đổi cách thread chờ: thay vì giữ một thread trong lúc chờ, ứng dụng đăng ký sự kiện và tiếp tục khi có thể đọc/ghi. Công việc CPU hoặc một lời gọi JDBC blocking vẫn cần tài nguyên xử lý riêng.
+Non-blocking does not mean operations finish faster on their own. It changes how threads wait: instead of holding a thread while waiting, the application registers for events and continues when reading/writing is possible. CPU work or a blocking JDBC call still requires dedicated execution resources.
 
-### 1.3. Phân biệt ba lớp thường bị nhầm
+### 1.3. Distinguishing Three Commonly Confused Layers
 
-| Lớp | Cơ chế | Ví dụ |
+| Layer | Mechanism | Example |
 |---|---|---|
-| Network Connector | NIO Selector/Poller theo dõi socket có thể đọc/ghi | `Http11NioProtocol` |
-| Servlet request processing | Servlet xử lý đồng bộ hoặc bất đồng bộ | `doGet()`, `AsyncContext` |
-| Application/downstream I/O | API mà service sử dụng để truy cập tài nguyên | JDBC, HTTP client, file I/O, message broker |
+| Network Connector | NIO Selector/Poller monitors socket readability/writability | `Http11NioProtocol` |
+| Servlet request processing | Synchronous or asynchronous Servlet processing | `doGet()`, `AsyncContext` |
+| Application/downstream I/O | APIs used by services to access resources | JDBC, HTTP client, file I/O, message broker |
 
-Một ứng dụng có thể dùng NIO Connector nhưng vẫn blocking ở hai lớp sau. Ví dụ, Tomcat dùng selector để chờ request đến, sau đó chạy servlet trên worker thread; servlet gọi JDBC `executeQuery()` và giữ worker thread cho tới khi database trả kết quả.
+An application can use an NIO Connector while still blocking at the latter two layers. For example, Tomcat uses a selector to wait for incoming requests, then runs the servlet on a worker thread; the servlet calls JDBC `executeQuery()` and holds the worker thread until the database returns results.
 
-## 2. Connector NIO xử lý kết nối như thế nào?
+## 2. How Does the NIO Connector Handle Connections?
 
-### 2.1. Từ socket tới Servlet
+### 2.1. From Socket to Servlet
 
-Với HTTP/1.1 NIO Connector, luồng xử lý khái quát có thể mô tả như sau:
+For an HTTP/1.1 NIO Connector, the high-level flow can be described as follows:
 
 ```mermaid
 flowchart TD
-    A[Client TCP connection] --> B[Acceptor nhận socket]
-    B --> C[Poller / Selector đăng ký readiness]
-    C --> D{Socket có sự kiện?}
-    D -->|Chưa| C
+    A[Client TCP connection] --> B[Acceptor accepts socket]
+    B --> C[Poller / Selector registers readiness]
+    C --> D{Socket has event?}
+    D -->|Not yet| C
     D -->|Readable / Writable| E[Socket processing]
     E --> F[Coyote HTTP processor]
-    F --> G[Catalina Adapter và Container pipeline]
-    G --> H[Filter chain và Servlet]
+    F --> G[Catalina Adapter and Container pipeline]
+    G --> H[Filter chain and Servlet]
     H --> I[Application / service]
     I --> J[HTTP response]
     J --> C
 ```
 
-Ở mức khái quát:
+At a high level:
 
-1. **Acceptor** nhận kết nối TCP mới từ operating system.
-2. **Poller/Selector** theo dõi trạng thái socket, chẳng hạn có dữ liệu để đọc hoặc có thể ghi tiếp.
-3. Khi socket có sự kiện phù hợp, Tomcat tiếp tục xử lý socket và giao công việc giao thức cho cơ chế xử lý tương ứng.
-4. **Coyote** phân tích HTTP và chuyển request qua Adapter.
-5. **Catalina** định tuyến request qua Engine, Host, Context, pipeline, filter và servlet.
-6. Ứng dụng tạo response; Connector gửi dữ liệu về client. Với NIO/NIO2 Connector tiêu chuẩn, việc ghi response headers/body vẫn có thể blocking.
+1. **Acceptor** accepts a new TCP connection from the operating system.
+2. **Poller/Selector** monitors socket status, such as having data to read or being able to write further.
+3. When the socket has an appropriate event, Tomcat continues socket processing and hands protocol work to the corresponding handler.
+4. **Coyote** parses HTTP and forwards the request through the Adapter.
+5. **Catalina** routes the request through Engine, Host, Context, pipeline, filters, and servlet.
+6. The application creates a response; the Connector sends data back to the client. With standard NIO/NIO2 Connectors, writing response headers/body can still block.
 
-Tên thread, số bước và điểm dispatch cụ thể phụ thuộc implementation, phiên bản Tomcat và cấu hình Executor. Sơ đồ nhấn mạnh ranh giới quan trọng: Poller theo dõi readiness của socket; mã Servlet có thể chạy trên worker thread riêng.
+Exact thread names, step counts, and dispatch points depend on implementation, Tomcat version, and Executor configuration. The diagram highlights the key boundary: the Poller monitors socket readiness; Servlet code can run on separate worker threads.
 
-### 2.2. “Non-blocking Connector” không có nghĩa body và response đều non-blocking
+### 2.2. "Non-Blocking Connector" Does Not Mean Body and Response Are Non-Blocking
 
-Bảng so sánh Connector chính thức của Tomcat phân biệt rõ các giai đoạn I/O của Java NIO và NIO2:
+Tomcat's official Connector comparison table clearly distinguishes the I/O stages of Java NIO and NIO2:
 
-| Giai đoạn | NIO/NIO2 Connector tiêu chuẩn |
+| Stage | Standard NIO/NIO2 Connector |
 |---|---|
-| Polling socket | Có |
-| Đọc HTTP request headers | Non-blocking |
-| Đọc HTTP request body | Blocking |
-| Ghi HTTP response headers và body | Blocking |
-| Chờ request tiếp theo trên keep-alive connection | Non-blocking |
+| Socket polling | Yes |
+| Reading HTTP request headers | Non-blocking |
+| Reading HTTP request body | Blocking |
+| Writing HTTP response headers and body | Blocking |
+| Waiting for next request on keep-alive connection | Non-blocking |
 | TLS handshake | Non-blocking |
 
-Đây là điểm cần nhớ khi đọc tài liệu hoặc cấu hình `Http11NioProtocol`: Connector dùng cơ chế polling để quản lý socket và tránh giữ thread cho kết nối đang chờ request tiếp theo, nhưng các giai đoạn body/response vẫn có thể chiếm worker thread. Servlet 3.1+ Non-blocking I/O API bổ sung cơ chế callback cho ứng dụng đọc `ServletInputStream` và ghi `ServletOutputStream` khi sẵn sàng. Đây là lớp API riêng, không tự động được bật chỉ vì Connector dùng NIO.
+This is important to remember when reading docs or configuring `Http11NioProtocol`: the Connector uses polling to manage sockets and avoid holding threads for connections waiting for the next request, yet body/response stages can still occupy worker threads. Servlet 3.1+ Non-blocking I/O APIs add callback mechanisms for applications to read `ServletInputStream` and write `ServletOutputStream` when ready. That is a separate API layer and is not automatically enabled just because the Connector uses NIO.
 
-### 2.3. Poller không giữ worker thread cho mọi kết nối đang idle
+### 2.3. The Poller Does Not Hold a Worker Thread for Every Idle Connection
 
-Khi một kết nối keep-alive chưa có request mới, NIO Connector có thể để socket ở trạng thái được Poller theo dõi. Worker thread đã xử lý request trước đó có thể quay lại pool để phục vụ request khác. Đây là lý do NIO có thể quản lý nhiều kết nối đồng thời hơn số lượng request thread.
+When a keep-alive connection has no new request yet, the NIO Connector can keep the socket monitored by the Poller. The worker thread that handled the previous request can return to the pool to serve another request. This is why NIO can manage more concurrent connections than request threads.
 
-Khi request đến và được dispatch cho ứng dụng, worker thread vẫn phải thực thi logic Servlet. Nếu logic đó blocking, thread bị giữ cho tới khi công việc trả về hoặc bị timeout/interrupt theo cơ chế liên quan.
+Once a request arrives and is dispatched to the application, a worker thread still has to execute Servlet logic. If that logic blocks, the thread is held until the work returns or is timed out/interrupted by relevant mechanisms.
 
-Do đó, không thể suy ra rằng `maxConnections` và `maxThreads` phải bằng nhau. Một Tomcat có thể giữ nhiều socket kết nối hơn số worker thread, nhưng số request đang chạy đồng thời vẫn bị giới hạn bởi thread pool và tài nguyên downstream.
+Therefore, you cannot infer that `maxConnections` and `maxThreads` should be equal. Tomcat can hold more connected sockets than worker threads, yet concurrently running requests are still capped by the thread pool and downstream resources.
 
-### 2.4. NIO không biến mọi thao tác I/O thành non-blocking
+### 2.4. NIO Does Not Turn All I/O Operations into Non-Blocking
 
-NIO Connector kiểm soát socket HTTP giữa client và Tomcat. Nó không tự động chuyển các API sau thành non-blocking:
+The NIO Connector controls the HTTP socket between the client and Tomcat. It does not automatically convert the following APIs to non-blocking:
 
-- `request.getInputStream().read()` khi Servlet đọc request body theo kiểu đồng bộ.
-- `response.getOutputStream().write()` khi ghi response theo kiểu đồng bộ.
-- `DataSource.getConnection()` hoặc `PreparedStatement.executeQuery()`.
-- `Files.readAllBytes()`, `FileInputStream.read()` hoặc thao tác file blocking.
-- HTTP client đồng bộ, LDAP client đồng bộ hoặc lời gọi tới message broker dùng API blocking.
-- `Thread.sleep()`, lock contention hoặc chờ `Future.get()`.
+- `request.getInputStream().read()` when a Servlet reads the request body synchronously.
+- `response.getOutputStream().write()` when writing the response synchronously.
+- `DataSource.getConnection()` or `PreparedStatement.executeQuery()`.
+- `Files.readAllBytes()`, `FileInputStream.read()`, or blocking file operations.
+- Synchronous HTTP clients, synchronous LDAP clients, or message broker calls using blocking APIs.
+- `Thread.sleep()`, lock contention, or waiting on `Future.get()`.
 
-Những thao tác này vẫn chiếm thread gọi chúng. Cần phân tích call stack và thời gian chờ để xác định blocking xảy ra trong Connector, Servlet hay service phụ thuộc.
+These operations still occupy the calling thread. Analyze call stacks and wait times to determine whether blocking occurs in the Connector, Servlet, or dependent services.
 
-## 3. Vì sao Servlet vẫn blocking trên NIO Connector?
+## 3. Why Are Servlets Still Blocking on an NIO Connector?
 
-### 3.1. Servlet đồng bộ là mô hình mặc định
+### 3.1. Synchronous Servlets Are the Default Model
 
-Trong Servlet đồng bộ, Tomcat gọi `service()` rồi phương thức xử lý như `doGet()` hoặc `doPost()` trên thread xử lý request. Khi phương thức trả về, container có thể hoàn tất response và tái sử dụng thread.
+In a synchronous Servlet, Tomcat invokes `service()` and then handler methods such as `doGet()` or `doPost()` on the request-processing thread. When the method returns, the container can complete the response and reuse the thread.
 
-Ví dụ:
+Example:
 
 ```java
 @WebServlet("/orders")
@@ -158,51 +158,51 @@ public class OrdersServlet extends HttpServlet {
 }
 ```
 
-Nếu `orderService.findById()` gọi JDBC đồng bộ, request thread phải chờ database. Nếu `response.getWriter().write()` phải chờ client đọc dữ liệu, request thread cũng có thể bị giữ. Connector NIO không loại bỏ hai điểm chờ này.
+If `orderService.findById()` calls JDBC synchronously, the request thread must wait for the database. If `response.getWriter().write()` has to wait for the client to read data, the request thread can also be held. The NIO Connector does not eliminate either of these wait points.
 
-### 3.2. Các nguồn blocking thường gặp
+### 3.2. Common Sources of Blocking
 
-| Nguồn chờ | Ví dụ | Tác động tới request thread |
+| Wait Source | Example | Impact on Request Thread |
 |---|---|---|
-| Client upload chậm | Đọc request body đồng bộ | Thread giữ trong khi chờ thêm byte từ client |
-| Client download chậm | Ghi response đồng bộ | Thread giữ khi socket/buffer không thể nhận thêm dữ liệu |
-| Database | Lấy connection, query, commit | Thread chờ pool, mạng hoặc database xử lý |
-| HTTP downstream | Gọi REST API đồng bộ | Thread chờ kết nối, response hoặc timeout |
-| File system | Đọc/ghi file lớn | Thread chờ thiết bị lưu trữ hoặc filesystem |
-| Lock và monitor | `synchronized`, `Lock.lock()` | Thread chờ thread khác giải phóng lock |
-| Chờ Future | `future.get()` | Thread chờ kết quả của công việc khác |
-| Sleep/retry | `Thread.sleep()` | Thread không làm việc nhưng vẫn bị chiếm dụng |
+| Slow client upload | Synchronous request body read | Thread held while waiting for more bytes from client |
+| Slow client download | Synchronous response write | Thread held when socket/buffer cannot accept more data |
+| Database | Connection acquisition, query, commit | Thread waits on pool, network, or database execution |
+| Downstream HTTP | Synchronous REST API call | Thread waits for connection, response, or timeout |
+| File system | Large file read/write | Thread waits on storage device or filesystem |
+| Locks and monitors | `synchronized`, `Lock.lock()` | Thread waits for another thread to release lock |
+| Future wait | `future.get()` | Thread waits for result of other work |
+| Sleep/retry | `Thread.sleep()` | Thread does no work yet stays occupied |
 
-Một request có thể đi qua nhiều nguồn blocking nối tiếp. Ví dụ: chờ lấy connection 200 ms, query database 800 ms, gọi API khác 600 ms và ghi response 100 ms. Request thread có thể bị giữ khoảng 1,7 giây dù phần CPU thực tế chỉ dùng một phần nhỏ thời gian đó.
+A single request can hit multiple blocking sources in sequence. For example: 200 ms waiting for a connection, 800 ms querying the database, 600 ms calling another API, and 100 ms writing the response. The request thread may be held for roughly 1.7 seconds even though actual CPU work used only a tiny fraction of that time.
 
-### 3.3. Slow client có thể làm cạn thread pool
+### 3.3. Slow Clients Can Exhaust the Thread Pool
 
-Giả sử nhiều client gửi upload chậm. NIO Poller vẫn quản lý socket hiệu quả, nhưng khi Tomcat dispatch request tới Servlet đồng bộ và Servlet đọc body bằng `InputStream.read()`, các worker thread có thể bị giữ chờ dữ liệu. Khi số request như vậy tăng lên, thread pool còn ít thread rảnh để xử lý request mới.
+Suppose many clients upload slowly. The NIO Poller still manages sockets efficiently, yet once Tomcat dispatches requests to a synchronous Servlet and the Servlet reads bodies using `InputStream.read()`, worker threads can be held waiting for data. As the number of such requests grows, the thread pool runs low on free threads to handle new requests.
 
-Tình huống tương tự xảy ra khi client nhận response chậm. Nếu ứng dụng ghi response lớn bằng blocking output stream, worker thread có thể chờ socket writable.
+A similar situation occurs when clients read responses slowly. If the application writes large responses via a blocking output stream, worker threads can wait for socket writability.
 
-Các biện pháp giảm rủi ro gồm giới hạn kích thước request, đặt timeout phù hợp, giới hạn thời gian xử lý, dùng cơ chế streaming phù hợp và chuyển sang Servlet non-blocking I/O khi thực sự cần.
+Mitigations include bounding request sizes, setting appropriate timeouts, bounding processing times, using proper streaming mechanisms, and switching to Servlet non-blocking I/O when genuinely needed.
 
-## 4. Thread pool và giới hạn đồng thời của Tomcat
+## 4. Thread Pool and Concurrency Limits in Tomcat
 
-### 4.1. `maxThreads` không phải số kết nối tối đa
+### 4.1. `maxThreads` Is Not Maximum Connections
 
-Với Connector dùng Executor nội bộ, `maxThreads` giới hạn số thread xử lý request đồng thời của Connector. Nếu Connector dùng một Executor được khai báo riêng, việc quản lý thread thuộc Executor đó và thuộc tính `maxThreads` trên Connector không còn là nguồn giới hạn chính.
+For a Connector using an internal Executor, `maxThreads` limits the Connector's concurrent request-processing threads. If the Connector uses a separately declared Executor, thread management belongs to that Executor and `maxThreads` on the Connector is no longer the primary limit source.
 
-Các tham số cần phân biệt:
+Parameters to distinguish:
 
-| Thuộc tính | Vai trò |
+| Attribute | Role |
 |---|---|
-| `maxThreads` | Giới hạn thread xử lý khi Connector dùng Executor nội bộ |
-| `minSpareThreads` | Số thread dự phòng tối thiểu mà pool cố duy trì |
-| `maxConnections` | Giới hạn kết nối mà endpoint có thể quản lý đồng thời theo implementation |
-| `acceptCount` | Độ dài hàng đợi do operating system cung cấp cho kết nối mới khi `maxConnections` đã đạt giới hạn |
-| `connectionTimeout` | Thời gian chờ kết nối ở các giai đoạn được Connector quy định; không thay thế timeout của database hoặc HTTP client |
-| Executor `maxThreads` | Giới hạn thread nếu Connector được gắn với Executor dùng chung |
+| `maxThreads` | Processing thread limit when the Connector uses an internal Executor |
+| `minSpareThreads` | Minimum spare threads the pool tries to maintain |
+| `maxConnections` | Limit on connections the endpoint can manage concurrently per implementation |
+| `acceptCount` | Queue length provided by the OS for new connections when `maxConnections` is reached |
+| `connectionTimeout` | Connection wait timeout in stages defined by the Connector; does not replace DB or HTTP client timeouts |
+| Executor `maxThreads` | Thread limit if the Connector is attached to a shared Executor |
 
-Ý nghĩa chi tiết và giá trị mặc định có thể thay đổi theo phiên bản, protocol và cấu hình. Hãy dùng Configuration Reference đúng phiên bản Tomcat đang chạy.
+Exact semantics and defaults may vary by version, protocol, and configuration. Consult the Configuration Reference for the exact Tomcat version you run.
 
-### 4.2. Ví dụ cấu hình NIO Connector
+### 4.2. NIO Connector Configuration Example
 
 ```xml
 <Connector
@@ -215,9 +215,9 @@ Các tham số cần phân biệt:
     acceptCount="100" />
 ```
 
-Các con số trên chỉ là giá trị minh họa, không phải cấu hình tối ưu cho mọi ứng dụng. Khi điều chỉnh cần xem số CPU, thời gian chờ downstream, tỷ lệ request blocking, heap, connection pool và đặc điểm tải thực tế.
+The numbers above are illustrative only, not an optimal configuration for all applications. When tuning, review CPU count, downstream wait times, blocking request ratio, heap, connection pools, and actual load characteristics.
 
-Nếu dùng Executor chung:
+If using a shared Executor:
 
 ```xml
 <Service name="Catalina">
@@ -240,74 +240,74 @@ Nếu dùng Executor chung:
 </Service>
 ```
 
-Executor là phần tử con của `Service` và phải xuất hiện trước Connector tham chiếu tới nó. Trong mô hình này, nhiều Connector có thể dùng chung Executor. Cần tính tổng tải từ tất cả Connector và ứng dụng cùng sử dụng pool đó. Một request chờ database lâu vẫn chiếm một thread trong Executor.
+`Executor` is a child element of `Service` and must appear before Connectors referencing it. In this model, multiple Connectors can share an Executor. Account for total load from all Connectors and applications sharing that pool. A request waiting long on the database still occupies a thread in the Executor.
 
-### 4.3. Blocking I/O làm cạn thread pool ra sao?
+### 4.3. How Does Blocking I/O Exhaust the Thread Pool?
 
-Giả sử pool có 200 worker thread. Nếu 200 request cùng chờ một dịch vụ downstream, pool không còn thread rảnh để chạy request khác, dù CPU của máy có thể vẫn thấp.
+Suppose a pool has 200 worker threads. If 200 requests simultaneously wait on a downstream service, the pool has no free threads left to run other requests, even though machine CPU may still be low.
 
 ```mermaid
 flowchart TD
-    A[Request đến qua NIO Connector] --> B[Dispatch vào worker pool]
-    B --> C{Còn worker rảnh?}
-    C -->|Có| D[Chạy Servlet]
-    C -->|Không| E[Request phải chờ hoặc bị giới hạn ở tầng kết nối/queue]
-    D --> F[Gọi JDBC / HTTP blocking]
-    F --> G[Worker thread bị giữ]
-    G --> H{Downstream trả kết quả?}
-    H -->|Chưa| G
-    H -->|Có| I[Hoàn tất response, trả worker về pool]
+    A[Request arrives via NIO Connector] --> B[Dispatch to worker pool]
+    B --> C{Free worker available?}
+    C -->|Yes| D[Run Servlet]
+    C -->|No| E[Request must wait or is limited at connection/queue layer]
+    D --> F[Call blocking JDBC / HTTP]
+    F --> G[Worker thread is held]
+    G --> H{Downstream returned result?}
+    H -->|Not yet| G
+    H -->|Yes| I[Complete response, return worker to pool]
 ```
 
-Đây là thread starvation do thời gian chờ I/O. Tăng `maxThreads` có thể tạm thời tăng sức chứa, nhưng nếu database hoặc dịch vụ ngoài đã quá tải thì số thread lớn hơn có thể làm hệ thống phía sau chịu thêm áp lực.
+This is thread starvation caused by I/O wait time. Increasing `maxThreads` can temporarily raise capacity, but if the database or external service is already overloaded, more threads can put additional pressure on the backend.
 
-### 4.4. Ước lượng số request đang chờ
+### 4.4. Estimating Waiting Requests
 
-Định luật Little cung cấp ước lượng hữu ích:
+Little's Law provides a useful estimate:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- `L` là số request trung bình đang ở trong hệ thống.
-- `λ` là tốc độ request đến, ví dụ request/giây.
-- `W` là thời gian trung bình một request ở trong hệ thống, tính bằng giây.
+- `L` is the average number of requests currently in the system.
+- `λ` is the request arrival rate, e.g., requests/second.
+- `W` is the average time a request spends in the system, in seconds.
 
-Ví dụ, với 120 request/giây và thời gian xử lý trung bình 0,5 giây:
+For example, at 120 requests/second and an average processing time of 0.5 seconds:
 
 \[
 L = 120 \times 0.5 = 60
 \]
 
-Trung bình có khoảng 60 request đang xử lý hoặc chờ tại thời điểm đó. Nếu thời gian tăng lên 2 giây do downstream chậm:
+On average, around 60 requests are processing or waiting at that time. If duration rises to 2 seconds due to slow downstream:
 
 \[
 L = 120 \times 2 = 240
 \]
 
-Số request đồng thời tăng lên khoảng 240. Nếu tất cả request giữ worker thread trong phần lớn thời gian đó, pool 200 thread có thể bị bão hòa. Đây là ước lượng trung bình; đỉnh tải, phân bố latency và các hàng đợi cần được đo riêng.
+Concurrent requests rise to about 240. If every request holds a worker thread for most of that time, a 200-thread pool can saturate. This is an average estimate; load spikes, latency distributions, and queues must be measured separately.
 
-## 5. Async Servlet: giải phóng request thread trong lúc chờ
+## 5. Async Servlets: Releasing the Request Thread While Waiting
 
-### 5.1. `AsyncContext` giải quyết vấn đề gì?
+### 5.1. What Problem Does `AsyncContext` Solve?
 
-Servlet API hỗ trợ asynchronous processing từ Servlet 3.0. Ứng dụng gọi `request.startAsync()` để chuyển request sang chế độ bất đồng bộ. Khi phương thức Servlet trả về mà chưa gọi `complete()` hoặc `dispatch()`, container giữ request/response ở trạng thái async nhưng có thể trả request thread ban đầu về pool.
+The Servlet API has supported asynchronous processing since Servlet 3.0. An application calls `request.startAsync()` to switch the request to asynchronous mode. When the Servlet method returns without calling `complete()` or `dispatch()`, the container keeps the request/response in async state while allowing the initial request thread to return to the pool.
 
-Một luồng thường gặp:
+A common flow:
 
-1. Tomcat dispatch request tới worker thread.
-2. Servlet gọi `startAsync()` và đăng ký công việc cần thực hiện.
-3. Servlet trả về; request thread ban đầu được giải phóng.
-4. Công việc hoàn thành trên executor hoặc callback khác.
-5. Ứng dụng ghi response rồi gọi `async.complete()`, hoặc gọi `async.dispatch()` để quay lại xử lý trong container.
+1. Tomcat dispatches the request to a worker thread.
+2. The Servlet calls `startAsync()` and registers the work to be performed.
+3. The Servlet returns; the initial request thread is released.
+4. Work completes on another executor or callback.
+5. The application writes the response and calls `async.complete()`, or calls `async.dispatch()` to return to container processing.
 
-Async Servlet giúp request thread của Tomcat không phải chờ toàn bộ thời gian xử lý bất đồng bộ. Tuy nhiên, nó không tự biến một lời gọi blocking thành non-blocking. Nếu worker riêng gọi JDBC đồng bộ và chờ 2 giây, worker đó vẫn bị giữ trong 2 giây; lợi ích là thread pool request của Tomcat không bị chiếm bởi thời gian chờ đó.
+Async Servlets prevent Tomcat's request threads from waiting for the entire asynchronous processing duration. However, they do not automatically convert a blocking call into non-blocking. If a dedicated worker calls synchronous JDBC and waits 2 seconds, that worker is still held for 2 seconds; the benefit is that Tomcat's request thread pool is not occupied during that wait.
 
-### 5.2. Điều kiện bật async
+### 5.2. Requirements to Enable Async
 
-Servlet và tất cả Filter nằm trong chuỗi xử lý cần hỗ trợ async. Với annotation:
+The Servlet and all Filters in the processing chain must support async. With annotations:
 
 ```java
 @WebServlet(urlPatterns = "/reports", asyncSupported = true)
@@ -316,11 +316,11 @@ public class ReportsServlet extends HttpServlet {
 }
 ```
 
-Với Filter, khai báo `asyncSupported = true` trong `@WebFilter` hoặc cấu hình tương ứng trong `web.xml`. Nếu một Filter trong chuỗi không hỗ trợ async, `request.isAsyncSupported()` có thể trả về `false` và gọi `startAsync()` sẽ thất bại với `IllegalStateException`.
+For Filters, declare `asyncSupported = true` in `@WebFilter` or the corresponding `web.xml` configuration. If a Filter in the chain does not support async, `request.isAsyncSupported()` may return `false` and calling `startAsync()` will fail with `IllegalStateException`.
 
-### 5.3. Offload công việc blocking sang executor có giới hạn
+### 5.3. Offloading Blocking Work to a Bounded Executor
 
-Ví dụ sau minh họa một request tạo báo cáo bằng service blocking. Executor cần được quản lý vòng đời và có hàng đợi hữu hạn:
+The following example illustrates a request generating a report via a blocking service. The Executor must have managed lifecycle and a bounded queue:
 
 ```java
 @WebServlet(urlPatterns = "/reports", asyncSupported = true)
@@ -345,7 +345,7 @@ public class ReportsServlet extends HttpServlet {
         try {
             reportExecutor.execute(() -> {
                 try {
-                    // Có thể là JDBC hoặc HTTP client blocking.
+                    // May be blocking JDBC or HTTP client.
                     String report = reportService.generate();
 
                     HttpServletResponse asyncResponse =
@@ -383,50 +383,50 @@ public class ReportsServlet extends HttpServlet {
 }
 ```
 
-Đây là ví dụ khung để minh họa việc tách request thread khỏi worker thực hiện I/O. Trong ứng dụng thực tế, cần bổ sung `AsyncListener` để xử lý timeout/error, hủy công việc phù hợp, tránh worker ghi response sau khi request đã timeout hoặc complete, và đóng `reportExecutor` khi Context dừng. Không dùng executor không giới hạn hoặc tạo một thread mới cho mỗi request. `reportService` cũng cần được inject/khởi tạo theo framework thực tế.
+This is a skeleton example illustrating separating the request thread from the worker performing I/O. In real applications, add an `AsyncListener` to handle timeouts/errors, cancel work appropriately, prevent the worker from writing the response after the request has timed out or completed, and shut down `reportExecutor` when the Context stops. Do not use an unbounded executor or create a new thread per request. `reportService` must also be injected/initialized per the actual framework.
 
-### 5.4. Timeout, lỗi và vòng đời AsyncContext
+### 5.4. Timeouts, Errors, and `AsyncContext` Lifecycle
 
-`AsyncContext` có thể kết thúc theo các cách:
+`AsyncContext` can end in the following ways:
 
-- `complete()`: hoàn tất xử lý async và commit response theo quy trình container.
-- `dispatch()`: chuyển request trở lại container để tiếp tục xử lý một resource/đường dẫn.
-- Timeout: container phát sự kiện timeout; ứng dụng cần xử lý và kết thúc hoặc dispatch theo thiết kế.
-- Error: lỗi trong quá trình async được báo qua callback/listener tương ứng.
+- `complete()`: finishes async processing and commits the response per container workflow.
+- `dispatch()`: transfers the request back to the container to continue processing a resource/path.
+- Timeout: container fires a timeout event; the application must handle it and finish or dispatch per design.
+- Error: errors during async processing are reported via the corresponding callback/listener.
 
-Có thể đăng ký `AsyncListener` để theo dõi:
+You can register an `AsyncListener` to observe:
 
-- `onComplete`: request async hoàn tất.
-- `onTimeout`: quá thời gian cho phép.
-- `onError`: xảy ra lỗi trong quá trình async.
-- `onStartAsync`: một chu kỳ async mới bắt đầu sau dispatch/restart async.
+- `onComplete`: async request completed.
+- `onTimeout`: exceeded allowed duration.
+- `onError`: an error occurred during async processing.
+- `onStartAsync`: a new async cycle began after async dispatch/restart.
 
-Không truy cập request/response sau khi async đã complete. Cũng không để worker thread tiếp tục ghi response khi timeout handler đã hoàn tất request. Cần thiết kế trạng thái hoàn tất dùng chung hoặc cancellation để tránh race condition.
+Do not access request/response after async has completed. Also do not allow a worker thread to continue writing the response after a timeout handler has completed the request. Design shared completion state or cancellation to avoid race conditions.
 
-## 6. Servlet 3.1+ Non-blocking I/O API
+## 6. Servlet 3.1+ Non-Blocking I/O API
 
-### 6.1. Khác biệt với AsyncContext
+### 6.1. Difference from AsyncContext
 
-`AsyncContext` cho phép request tiếp tục xử lý sau khi phương thức Servlet ban đầu trả về. Servlet 3.1 bổ sung API non-blocking cho request/response body:
+`AsyncContext` allows a request to continue processing after the initial Servlet method returns. Servlet 3.1 adds non-blocking APIs for request/response bodies:
 
-- `ServletInputStream.setReadListener(ReadListener)` để đọc khi dữ liệu đầu vào sẵn sàng.
-- `ServletOutputStream.setWriteListener(WriteListener)` để ghi khi output sẵn sàng.
+- `ServletInputStream.setReadListener(ReadListener)` to read when input data is ready.
+- `ServletOutputStream.setWriteListener(WriteListener)` to write when output is ready.
 
-Hai API này dùng callback thay cho việc thread gọi `read()` hoặc `write()` rồi chờ. Non-blocking I/O phải được sử dụng trong async processing hoặc chế độ upgrade theo Servlet specification; trong ví dụ thông thường, gọi `startAsync()` trước khi đăng ký listener.
+These two APIs use callbacks instead of a thread calling `read()` or `write()` and waiting. Non-blocking I/O must be used during async processing or HTTP upgrade mode per the Servlet specification; in typical examples, call `startAsync()` before registering listeners.
 
-Các ví dụ mã trong bài dùng namespace `jakarta.servlet` (Tomcat 10+). Với Tomcat 9, dùng namespace `javax.servlet`; Servlet non-blocking I/O đã có từ Servlet 3.1 nên vẫn tồn tại ở Tomcat 9 / Servlet 4.0.
+Code examples in this article use the `jakarta.servlet` namespace (Tomcat 10+). For Tomcat 9, use the `javax.servlet` namespace; Servlet non-blocking I/O has existed since Servlet 3.1 and thus is available in Tomcat 9 / Servlet 4.0.
 
-### 6.2. Đọc request body bằng `ReadListener`
+### 6.2. Reading the Request Body with `ReadListener`
 
-Các trạng thái cần hiểu:
+States to understand:
 
-- `isReady()`: có thể đọc mà không phải chờ.
-- `isFinished()`: đã đọc hết dữ liệu request body.
-- `onDataAvailable()`: container thông báo có dữ liệu để đọc.
-- `onAllDataRead()`: toàn bộ dữ liệu đã được đọc.
-- `onError(Throwable)`: có lỗi trong quá trình đọc.
+- `isReady()`: whether reading can proceed without blocking.
+- `isFinished()`: whether the entire request body has been read.
+- `onDataAvailable()`: container notifies that data is available to read.
+- `onAllDataRead()`: all data has been read.
+- `onError(Throwable)`: an error occurred during reading.
 
-Ví dụ khung:
+Skeleton example:
 
 ```java
 @WebServlet(urlPatterns = "/upload-stream", asyncSupported = true)
@@ -447,8 +447,8 @@ public class UploadStreamServlet extends HttpServlet {
                 while (input.isReady() && !input.isFinished()) {
                     int length = input.read(buffer);
                     if (length > 0) {
-                        // Chuyển chunk tới sink nhanh, có giới hạn bộ nhớ.
-                        // Không gọi database/file API blocking tại đây.
+                        // Pass chunk to a fast, memory-bounded sink.
+                        // Do not call blocking database/file APIs here.
                         consumeAvailableChunk(buffer, length);
                     }
                 }
@@ -471,13 +471,13 @@ public class UploadStreamServlet extends HttpServlet {
 }
 ```
 
-`consumeAvailableChunk()` là hàm minh họa, không phải API Servlet. Trong triển khai thực tế, cần bảo đảm sink xử lý nhanh hoặc chuyển chunk vào một pipeline có backpressure và giới hạn dung lượng. Nếu hàm này ghi file bằng `FileOutputStream` blocking hoặc gọi JDBC đồng bộ, callback lại bị block và lợi ích non-blocking bị mất.
+`consumeAvailableChunk()` is an illustrative function, not a Servlet API. In a real implementation, ensure the sink processes quickly or hands chunks to a pipeline with backpressure and capacity bounds. If this function writes to a file via blocking `FileOutputStream` or calls synchronous JDBC, the callback blocks again and non-blocking benefits are lost.
 
-Không đọc thêm khi `isReady()` trả về `false`. Không tạo vòng lặp chờ bằng `while (!input.isReady())`; container sẽ gọi callback khi có dữ liệu tiếp theo. `setReadListener()` chỉ được gọi một lần cho stream trong chu kỳ phù hợp, và không trộn `getReader()` với `getInputStream()` trên cùng request.
+Do not read further when `isReady()` returns `false`. Do not write a waiting loop like `while (!input.isReady())`; the container will invoke the callback when more data arrives. `setReadListener()` may only be called once per stream in the appropriate cycle, and do not mix `getReader()` with `getInputStream()` on the same request.
 
-### 6.3. Ghi response bằng `WriteListener`
+### 6.3. Writing the Response with `WriteListener`
 
-Với response lớn hoặc client nhận chậm, `WriteListener` cho phép ứng dụng ghi theo từng đợt khi output stream sẵn sàng.
+For large responses or slow-reading clients, `WriteListener` allows the application to write in batches when the output stream is ready.
 
 ```java
 @WebServlet(urlPatterns = "/download-stream", asyncSupported = true)
@@ -518,75 +518,75 @@ public class DownloadStreamServlet extends HttpServlet {
 }
 ```
 
-`createSmallDemoPayload()` là hàm minh họa. Với file lớn, không nên nạp toàn bộ nội dung vào một mảng byte; hãy dùng nguồn dữ liệu có thể đọc theo chunk, giới hạn bộ nhớ và chỉ lấy chunk tiếp theo khi output sẵn sàng.
+`createSmallDemoPayload()` is an illustrative function. For large files, do not load the entire content into a byte array; use a data source readable in chunks, bound memory, and only fetch the next chunk when output is ready.
 
-Trong `onWritePossible()`, chỉ ghi khi `output.isReady()` là `true`. Khi trả về `false`, dừng ghi và để container gọi callback lại khi socket có thể nhận thêm dữ liệu. Không dùng vòng lặp bận (busy loop) để đợi writable và không gọi `Thread.sleep()` trong callback.
+In `onWritePossible()`, write only while `output.isReady()` is `true`. When it returns `false`, stop writing and let the container invoke the callback again when the socket can accept more data. Do not use a busy loop to wait for writability and do not call `Thread.sleep()` inside the callback.
 
-### 6.4. Non-blocking I/O không tự làm database hoặc file trở thành non-blocking
+### 6.4. Non-Blocking I/O Does Not Make Databases or Files Non-Blocking
 
-`ReadListener` và `WriteListener` chỉ điều khiển luồng đọc/ghi Servlet request/response. Nếu callback gọi:
+`ReadListener` and `WriteListener` only govern reading/writing of Servlet requests/responses. If the callback invokes:
 
-- JDBC blocking,
-- file I/O blocking,
-- HTTP client blocking,
-- một queue API chờ vô hạn,
+- blocking JDBC,
+- blocking file I/O,
+- a blocking HTTP client,
+- a queue API that waits indefinitely,
 
-thì thread callback vẫn có thể bị giữ. Để đạt non-blocking xuyên suốt, các tầng downstream cũng cần API async/non-blocking phù hợp hoặc được tách sang executor có giới hạn với backpressure.
+then the callback thread can still be held. To achieve end-to-end non-blocking behavior, downstream layers must also use appropriate async/non-blocking APIs or be offloaded to a bounded executor with backpressure.
 
-## 7. Chọn giữa blocking, async và non-blocking I/O
+## 7. Choosing Between Blocking, Async, and Non-Blocking I/O
 
-### 7.1. Khi nào giữ Servlet đồng bộ?
+### 7.1. When to Keep Synchronous Servlets?
 
-Servlet đồng bộ là lựa chọn hợp lý khi:
+Synchronous Servlets are a sensible choice when:
 
-- Request xử lý ngắn và thời gian I/O ổn định.
-- Số request đồng thời vừa phải.
-- Framework/service sử dụng API blocking và không có yêu cầu streaming lớn.
-- Đội phát triển muốn giữ luồng code tuyến tính, dễ theo dõi.
+- Requests are short and I/O times are predictable.
+- Concurrent request count is moderate.
+- Frameworks/services use blocking APIs and there is no large streaming requirement.
+- The development team wants linear, easy-to-follow code flow.
 
-Không cần chuyển mọi endpoint sang async chỉ vì Tomcat dùng NIO. Async thêm trạng thái, callback, timeout và khả năng race; chỉ nên áp dụng khi có lợi ích đo được.
+There is no need to convert every endpoint to async merely because Tomcat uses NIO. Async adds state, callbacks, timeouts, and potential race conditions; apply it only when there is a measurable benefit.
 
-### 7.2. Khi nào dùng AsyncContext?
+### 7.2. When to Use AsyncContext?
 
-AsyncContext hữu ích khi request phải chờ một công việc có thời gian hoàn thành không xác định hoặc dài, chẳng hạn:
+`AsyncContext` is useful when a request must wait on work with unpredictable or long completion times, such as:
 
-- Gọi một API bên ngoài với client async.
-- Chờ callback từ hệ thống khác.
-- Xử lý tác vụ nền có kết quả trả về cho request sau đó.
-- Long polling hoặc các request giữ mở để chờ sự kiện.
-- Offload một thao tác blocking sang executor riêng có giới hạn để không giữ Tomcat request thread.
+- Calling an external API with an async client.
+- Waiting for a callback from another system.
+- Processing a background task whose result is returned later for the request.
+- Long polling or requests kept open waiting for events.
+- Offloading a blocking operation to a separate bounded executor to avoid holding Tomcat request threads.
 
-Nếu offload blocking I/O, phải tính thread pool đó như một nguồn tài nguyên riêng. Bounded queue, timeout, cancellation và rejection policy là bắt buộc trong hệ thống tải lớn.
+If offloading blocking I/O, treat that thread pool as a distinct resource. Bounded queues, timeouts, cancellation, and rejection policies are mandatory in high-load systems.
 
-### 7.3. Khi nào dùng Servlet non-blocking I/O?
+### 7.3. When to Use Servlet Non-Blocking I/O?
 
-Non-blocking I/O phù hợp khi ứng dụng cần:
+Non-blocking I/O fits when the application needs:
 
-- Streaming upload/download với client chậm.
-- Xử lý request body lớn theo chunk.
-- Ghi response lớn mà không giữ request thread trong lúc socket chưa writable.
-- Kết hợp với pipeline xử lý dữ liệu có backpressure.
-- Xây dựng gateway hoặc proxy chuyển tiếp dữ liệu theo luồng.
+- Streaming uploads/downloads with slow clients.
+- Processing large request bodies chunk by chunk.
+- Writing large responses without holding request threads while sockets are not writable.
+- Integrating with a data processing pipeline that enforces backpressure.
+- Building a gateway or proxy forwarding streaming data.
 
-Nếu ứng dụng chỉ đọc một JSON nhỏ và query database nhanh, API đồng bộ có thể đơn giản hơn. Nếu cần streaming dữ liệu lớn, non-blocking I/O có thể giảm số thread bị giữ trong thời gian chờ mạng.
+If the application merely reads a small JSON payload and runs a fast database query, synchronous APIs can be simpler. If streaming large payloads is needed, non-blocking I/O can reduce the number of threads held waiting on the network.
 
-### 7.4. Bảng so sánh
+### 7.4. Comparison Table
 
-| Tiêu chí | Servlet blocking | AsyncContext với worker blocking | Servlet non-blocking I/O |
+| Criterion | Blocking Servlet | AsyncContext with Blocking Worker | Servlet Non-Blocking I/O |
 |---|---|---|---|
-| Thread request ban đầu | Giữ tới khi Servlet trả về | Được giải phóng sau khi Servlet trả về | Được giải phóng sau khi đăng ký listener và trả về |
-| Cách chờ dữ liệu | Thread chờ trong `read()`/`write()` | Worker riêng có thể chờ | Callback khi stream sẵn sàng |
-| JDBC blocking | Giữ request thread | Giữ worker thread riêng | Vẫn blocking nếu gọi trực tiếp trong callback |
-| Độ phức tạp | Thấp | Trung bình, cần quản lý async lifecycle | Cao hơn, cần quản lý trạng thái và backpressure |
-| Phù hợp | Request ngắn, logic tuyến tính | Chờ tác vụ dài hoặc API async/offload | Streaming và I/O socket theo readiness |
+| Initial request thread | Held until Servlet returns | Released after Servlet returns | Released after registering listener and returning |
+| How data is waited on | Thread waits inside `read()`/`write()` | Dedicated worker may wait | Callback when stream is ready |
+| Blocking JDBC | Holds request thread | Holds dedicated worker thread | Still blocks if called directly in callback |
+| Complexity | Low | Moderate, requires async lifecycle management | Higher, requires state and backpressure management |
+| Best suited for | Short requests, linear logic | Long waits or async APIs/offloading | Streaming and readiness-driven socket I/O |
 
-## 8. Backpressure và bảo vệ tài nguyên
+## 8. Backpressure and Resource Protection
 
-### 8.1. Vì sao queue vô hạn nguy hiểm?
+### 8.1. Why Are Unbounded Queues Dangerous?
 
-Khi downstream chậm, số request chờ có thể tăng nhanh. Nếu ứng dụng chuyển tất cả công việc sang một queue không giới hạn, Tomcat request thread có thể được giải phóng nhưng heap sẽ tăng do queue giữ task, payload và context của request.
+When a downstream service slows down, waiting requests can grow quickly. If an application moves all work into an unbounded queue, Tomcat request threads may be freed, yet heap usage climbs because the queue retains tasks, payloads, and request contexts.
 
-Một executor có giới hạn:
+A bounded executor:
 
 ```java
 ExecutorService ioExecutor = new ThreadPoolExecutor(
@@ -598,137 +598,137 @@ ExecutorService ioExecutor = new ThreadPoolExecutor(
         new ThreadPoolExecutor.AbortPolicy());
 ```
 
-Khi queue đầy, `RejectedExecutionException` cho phép ứng dụng phản hồi có kiểm soát, chẳng hạn HTTP 503 hoặc 429 tùy chính sách. Không nên âm thầm tạo thêm thread hoặc bỏ task mà không ghi nhận.
+When the queue is full, `RejectedExecutionException` lets the application respond predictably, such as with HTTP 503 or 429 depending on policy. Do not silently spawn more threads or drop tasks without recording them.
 
-### 8.2. Backpressure trong streaming
+### 8.2. Backpressure in Streaming
 
-Với non-blocking output, khi `isReady()` trả về `false`, ứng dụng cần ngừng tạo/đẩy thêm dữ liệu cho tới khi callback tiếp theo cho biết stream sẵn sàng. Đây là điểm phối hợp giữa tốc độ producer và khả năng nhận của client.
+With non-blocking output, when `isReady()` returns `false`, the application should pause producing/pushing more data until the next callback indicates the stream is ready. This coordinates producer speed with client consumption capacity.
 
-Một pipeline tốt nên:
+A good pipeline should:
 
-- Giới hạn số chunk đang nằm trong bộ nhớ.
-- Không đọc dữ liệu upstream nhanh hơn khả năng ghi downstream trong thời gian dài.
-- Hủy hoặc đóng upstream khi client ngắt kết nối.
-- Có timeout cho từng giai đoạn.
-- Giới hạn kích thước request và response.
-- Có cơ chế retry phù hợp nhưng không lặp vô hạn.
+- Bound the number of chunks held in memory.
+- Avoid reading upstream data faster than downstream write capacity over prolonged periods.
+- Cancel or close upstream when the client disconnects.
+- Have timeouts for each stage.
+- Bound request and response sizes.
+- Have appropriate retry logic without infinite loops.
 
-Nếu producer luôn tạo dữ liệu nhanh hơn consumer, backpressure hoặc giới hạn queue là cần thiết để tránh tăng heap không kiểm soát.
+If the producer consistently generates data faster than the consumer, backpressure or queue bounds are essential to avoid unbounded heap growth.
 
-### 8.3. Timeout theo từng tầng
+### 8.3. Per-Layer Timeouts
 
-Không dùng một timeout chung cho mọi loại chờ. Nên phân biệt:
+Do not use a single timeout for all kinds of waits. Distinguish:
 
-| Tầng | Timeout cần xem xét |
+| Layer | Timeouts to consider |
 |---|---|
-| Client → Connector | Connection timeout, upload/read timeout và giới hạn request |
-| Async Servlet | Async timeout và chính sách xử lý `onTimeout` |
-| Executor | Thời gian chờ queue, giới hạn queue và task deadline |
-| JDBC | Connection acquisition timeout, query timeout và transaction timeout |
-| HTTP downstream | Connect timeout, response timeout và cancellation |
-| Load balancer/proxy | Idle timeout, response timeout và drain timeout |
-| Shutdown | Thời gian drain request và grace period của service/container |
+| Client → Connector | Connection timeout, upload/read timeout, and request limits |
+| Async Servlet | Async timeout and `onTimeout` handling policy |
+| Executor | Queue wait time, queue limit, and task deadline |
+| JDBC | Connection acquisition timeout, query timeout, and transaction timeout |
+| Downstream HTTP | Connect timeout, response timeout, and cancellation |
+| Load balancer/proxy | Idle timeout, response timeout, and drain timeout |
+| Shutdown | Request drain time and service/container grace period |
 
-Timeout cần phối hợp theo deadline tổng thể. Nếu proxy timeout sau 30 giây nhưng ứng dụng tiếp tục query trong 2 phút, request thread hoặc worker có thể vẫn bị giữ sau khi client đã bỏ cuộc. Khi request bị hủy, cần truyền cancellation tới công việc downstream nếu API hỗ trợ.
+Timeouts must align with the overall deadline. If a proxy times out after 30 seconds while the application keeps running a query for 2 minutes, request threads or workers may stay occupied after the client has given up. When a request is canceled, propagate cancellation to downstream work if APIs support it.
 
-## 9. Theo dõi blocking và thread starvation trong Tomcat
+## 9. Monitoring Blocking and Thread Starvation in Tomcat
 
-### 9.1. Các chỉ số nên theo dõi
+### 9.1. Metrics to Monitor
 
-Với JMX, có thể theo dõi MBean của ThreadPool và GlobalRequestProcessor. Tên ObjectName phụ thuộc connector, ví dụ `http-nio-8080`.
+With JMX, you can monitor ThreadPool and GlobalRequestProcessor MBeans. ObjectName values depend on the connector, such as `http-nio-8080`.
 
-| Chỉ số | Ý nghĩa | Dấu hiệu cần chú ý |
+| Metric | Meaning | Warning signs |
 |---|---|---|
-| `currentThreadCount` | Số thread hiện có trong pool | Tăng liên tục hoặc tiến gần giới hạn |
-| `currentThreadsBusy` | Số thread đang bận | Thường xuyên gần `maxThreads` |
-| `maxThreads` | Giới hạn thread của pool | Cần so với tải và latency thực tế |
-| `requestCount` | Tổng request đã xử lý | Dùng để tính throughput theo khoảng thời gian |
-| `processingTime` | Tổng thời gian xử lý request theo MBean | Theo dõi xu hướng, kết hợp percentile từ APM |
-| `maxTime` | Thời gian request lâu nhất được ghi nhận | Có thể chỉ ra request bất thường |
-| `errorCount` | Số response lỗi theo bộ đếm | Đối chiếu với HTTP 5xx và log ứng dụng |
+| `currentThreadCount` | Threads currently in pool | Growing continuously or approaching limit |
+| `currentThreadsBusy` | Threads currently busy | Frequently near `maxThreads` |
+| `maxThreads` | Pool thread limit | Compare against actual load and latency |
+| `requestCount` | Total processed requests | Used to compute throughput over an interval |
+| `processingTime` | Cumulative request processing time per MBean | Track trends, combine with percentiles from APM |
+| `maxTime` | Longest recorded request duration | May indicate outlier requests |
+| `errorCount` | Error response count per counter | Correlate with HTTP 5xx and application logs |
 
-Các thuộc tính và tên MBean có thể khác theo phiên bản/connector. Không chỉ nhìn CPU; thread pool bão hòa do I/O blocking có thể xảy ra trong khi CPU vẫn thấp.
+MBean attributes and names may vary by version/connector. Do not look only at CPU; thread pool saturation due to blocking I/O can happen while CPU remains low.
 
-### 9.2. Dùng thread dump để tìm nơi đang block
+### 9.2. Using Thread Dumps to Find Where Threads Block
 
-Khi `currentThreadsBusy` tăng cao, lấy nhiều thread dump cách nhau vài giây để xác định trạng thái ổn định của thread:
+When `currentThreadsBusy` climbs high, take multiple thread dumps spaced a few seconds apart to identify persistent thread states:
 
 ```bash
 jcmd "$TOMCAT_PID" Thread.print
 ```
 
-Các dấu hiệu thường gặp:
+Common signs:
 
-- Nhiều thread `http-nio-8080-exec-*` cùng chờ ở JDBC driver hoặc connection pool.
-- Nhiều thread cùng chờ socket read trong HTTP client.
-- Thread ở `java.io`, `FileInputStream` hoặc filesystem call.
-- Thread `WAITING`/`BLOCKED` tại lock của ứng dụng.
-- Thread chờ `Future.get()` hoặc `CountDownLatch.await()`.
-- Thread nằm trong `ServletInputStream.read()` hoặc `ServletOutputStream.write()` do client chậm.
+- Many `http-nio-8080-exec-*` threads simultaneously waiting in the JDBC driver or connection pool.
+- Many threads waiting on socket reads in an HTTP client.
+- Threads in `java.io`, `FileInputStream`, or filesystem calls.
+- Threads `WAITING`/`BLOCKED` on an application lock.
+- Threads waiting on `Future.get()` or `CountDownLatch.await()`.
+- Threads inside `ServletInputStream.read()` or `ServletOutputStream.write()` due to slow clients.
 
-Một thread dump chỉ là ảnh chụp tại một thời điểm. Nhiều dump liên tiếp giúp phân biệt thread đang chờ hợp lệ, thread bị kẹt lâu và deadlock. Dùng APM/trace để liên kết stack trace với endpoint và downstream call.
+A single thread dump is a point-in-time snapshot. Consecutive dumps help distinguish threads waiting legitimately, stuck threads, and deadlocks. Use APM/traces to tie stack traces to endpoints and downstream calls.
 
-### 9.3. Kết hợp access log và APM
+### 9.3. Combining Access Logs and APM
 
-Access log có thể ghi request path, status, thời gian xử lý và byte gửi/nhận. APM có thể tách thời gian trong Servlet, JDBC, HTTP client và các service call. Khi điều tra, đối chiếu:
+Access logs can record request path, status, processing time, and bytes sent/received. APM can break down time spent in Servlets, JDBC, HTTP clients, and service calls. When investigating, cross-check:
 
-1. Endpoint nào có latency tăng?
-2. Tỷ lệ request chậm có tập trung ở một dependency không?
-3. `currentThreadsBusy` có tăng cùng lúc với latency không?
-4. CPU có cao hay phần lớn thread đang WAITING/BLOCKED?
-5. Connection pool database có cạn không?
-6. Queue của executor async có tăng không?
-7. Có nhiều client upload/download chậm hoặc response lớn không?
+1. Which endpoints show increased latency?
+2. Is the slow request ratio concentrated on a specific dependency?
+3. Does `currentThreadsBusy` rise at the same time as latency?
+4. Is CPU high or are most threads `WAITING`/`BLOCKED`?
+5. Is the database connection pool exhausted?
+6. Is the async executor queue growing?
+7. Are there many slow upload/download clients or large responses?
 
-Chỉ tăng `maxThreads` khi đã biết giới hạn nằm ở thread capacity và downstream đủ sức nhận tải tăng thêm. Nếu database đã hết connection hoặc API ngoài bị rate limit, tăng thread chỉ làm nhiều request cùng chờ hơn.
+Only increase `maxThreads` once you know the bottleneck is thread capacity and downstream services can handle added load. If the database is out of connections or an external API is rate-limited, adding threads only puts more requests into waiting.
 
-## 10. Thực hành: xác định blocking trong một endpoint
+## 10. Practice: Identifying Blocking in an Endpoint
 
-Giả sử `/orders` chạy trên Tomcat NIO Connector. Khi tải tăng, người dùng báo request chậm và CPU không cao.
+Suppose `/orders` runs on Tomcat's NIO Connector. As load rises, users report slow requests while CPU is not high.
 
-**Bước 1 — Kiểm tra thread pool.** Dùng JMX xem `currentThreadsBusy`, `currentThreadCount` và `maxThreads`. Nếu số thread bận gần giới hạn trong thời gian dài, xác định pool có bị bão hòa không.
+**Step 1 — Inspect the thread pool.** Use JMX to check `currentThreadsBusy`, `currentThreadCount`, and `maxThreads`. If busy threads stay close to the limit for a long period, determine whether the pool is saturated.
 
-**Bước 2 — Thu thập thread dump.** Lấy hai hoặc ba dump cách nhau vài giây. Tìm các thread `http-nio-*-exec-*` và call stack nơi chúng chờ.
+**Step 2 — Collect thread dumps.** Capture two or three dumps spaced a few seconds apart. Locate `http-nio-*-exec-*` threads and the call stacks where they wait.
 
-**Bước 3 — Phân loại điểm chờ.** Nếu thread chờ `DataSource.getConnection()`, kiểm tra pool database. Nếu chờ `executeQuery()`, kiểm tra query và database. Nếu chờ socket read trong HTTP client, kiểm tra downstream và response timeout. Nếu chờ `ServletInputStream.read()`, kiểm tra client upload.
+**Step 3 — Classify the wait point.** If threads wait on `DataSource.getConnection()`, inspect the database pool. If waiting on `executeQuery()`, inspect queries and the database. If waiting on socket read in an HTTP client, inspect downstream and response timeouts. If waiting on `ServletInputStream.read()`, inspect client uploads.
 
-**Bước 4 — Đo thời gian từng tầng.** Dùng APM/trace hoặc log có correlation ID để tách thời gian lấy connection, query, gọi API và ghi response. Không ghi credential hoặc payload nhạy cảm vào log.
+**Step 4 — Measure per-layer timings.** Use APM/traces or logs with correlation IDs to separate connection acquisition, query, API calls, and response writing times. Never log credentials or sensitive payloads.
 
-**Bước 5 — Chọn cách xử lý.** Tối ưu query hoặc timeout nếu database chậm; dùng HTTP client async nếu downstream hỗ trợ; dùng AsyncContext với bounded executor nếu cần offload blocking; dùng ReadListener/WriteListener cho streaming request/response.
+**Step 5 — Choose remediation.** Optimize queries or timeouts if the database is slow; use an async HTTP client if downstream supports it; use `AsyncContext` with a bounded executor if offloading blocking work is needed; use `ReadListener`/`WriteListener` for streaming requests/responses.
 
-**Bước 6 — Kiểm thử tải và backpressure.** Kiểm tra latency percentile, thread usage, queue size, memory và số connection downstream. Tạo tình huống client chậm và dependency chậm để xác nhận hệ thống không tạo queue vô hạn.
+**Step 6 — Load test and verify backpressure.** Verify latency percentiles, thread usage, queue size, memory, and downstream connections. Simulate slow clients and slow dependencies to confirm the system does not build unbounded queues.
 
-**Bước 7 — Theo dõi sau thay đổi.** Triển khai từng phần, so sánh metric trước/sau và xác nhận thread pool còn headroom trong giờ cao điểm.
+**Step 7 — Monitor after changes.** Roll out incrementally, compare before/after metrics, and confirm the thread pool retains headroom during peak hours.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Cho rằng NIO Connector làm Servlet non-blocking | Đánh giá thấp số worker thread bị giữ | Phân tích riêng connector, Servlet và downstream I/O |
-| Gọi JDBC đồng bộ trong callback non-blocking | Callback thread vẫn bị block | Dùng API async phù hợp hoặc offload sang executor có giới hạn |
-| Tạo thread mới cho mỗi request | Tăng context switch, heap và nguy cơ cạn tài nguyên | Dùng executor có giới hạn và chính sách từ chối rõ ràng |
-| Dùng queue vô hạn | Heap tăng khi downstream chậm | Dùng bounded queue, backpressure và overload response |
-| Tăng `maxThreads` mà không đo downstream | Database/API ngoài bị quá tải hơn | Kiểm tra pool, timeout, throughput và latency trước khi tăng |
-| Gọi `Future.get()` trong request thread | Thread vẫn chờ kết quả như blocking | Dùng callback/AsyncContext hoặc xử lý đồng bộ nếu công việc ngắn |
-| Vòng lặp chờ `isReady()` | Busy loop tiêu thụ CPU | Thoát callback khi chưa sẵn sàng, chờ callback kế tiếp |
-| Không xử lý async timeout/error | Request treo hoặc worker tiếp tục chạy sau khi client bỏ cuộc | Dùng AsyncListener, cancellation và deadline |
-| Ghi response sau `async.complete()` | Race condition và lỗi response đã đóng | Quản lý trạng thái hoàn tất, chỉ một đường kết thúc |
-| Không đóng executor khi Context stop | Thread còn sống và classloader leak sau redeploy | Dừng executor trong lifecycle callback |
-| Dùng non-blocking API cho mọi endpoint | Tăng độ phức tạp mà không có lợi ích rõ | Chọn theo profile tải và thời gian chờ thực tế |
+| Assuming NIO Connector makes Servlets non-blocking | Underestimating worker threads held | Analyze connector, Servlet, and downstream I/O separately |
+| Calling synchronous JDBC in non-blocking callbacks | Callback thread still blocks | Use suitable async APIs or offload to a bounded executor |
+| Creating a new thread per request | Higher context switching, heap usage, and resource exhaustion risk | Use a bounded executor and clear rejection policy |
+| Using an unbounded queue | Heap grows when downstream slows down | Use a bounded queue, backpressure, and overload responses |
+| Raising `maxThreads` without measuring downstream | Database/external API gets further overloaded | Check pools, timeouts, throughput, and latency before raising |
+| Calling `Future.get()` on request thread | Thread still waits for result like blocking | Use callbacks/`AsyncContext`, or handle synchronously if work is short |
+| Looping on `isReady()` | Busy loop burns CPU | Exit callback when not ready, wait for next callback |
+| Ignoring async timeouts/errors | Hanging requests or workers keep running after client gives up | Use `AsyncListener`, cancellation, and deadlines |
+| Writing response after `async.complete()` | Race condition and closed-response errors | Manage completion state with a single termination path |
+| Not closing executor on Context stop | Surviving threads and classloader leaks after redeploy | Shut down executor in lifecycle callbacks |
+| Using non-blocking APIs for every endpoint | Adds complexity with no clear gain | Choose based on load profile and real wait times |
 
-## 12. Những điểm cần nhớ
+## 12. Key Takeaways
 
-- NIO Connector dùng readiness/selector để quản lý socket hiệu quả; nó không làm cho mã Servlet hoặc service layer tự động non-blocking.
-- Servlet đồng bộ chạy trên request worker thread. Blocking trong request body, response, JDBC, HTTP client hoặc file I/O vẫn giữ thread đó.
-- NIO có thể theo dõi nhiều kết nối idle bằng Poller; `maxConnections` không đồng nghĩa `maxThreads`.
-- `AsyncContext` cho phép trả request thread về pool trong khi request tiếp tục ở trạng thái async. Blocking worker riêng vẫn cần thread và giới hạn riêng.
-- Servlet 3.1+ cung cấp `ReadListener` và `WriteListener`; chỉ đọc/ghi khi `isReady()` cho phép và không busy-wait.
-- Non-blocking I/O ở Servlet stream không làm JDBC hoặc file API trở thành non-blocking.
-- Dùng executor có giới hạn, queue hữu hạn, timeout, cancellation và backpressure để bảo vệ tài nguyên.
-- Theo dõi `currentThreadsBusy`, latency, thread dump, connection pool và thời gian downstream; CPU thấp không loại trừ thread starvation.
-- Chỉ tăng `maxThreads` sau khi đo được bottleneck và xác nhận hệ thống phụ thuộc có thể chịu thêm tải.
+- The NIO Connector uses readiness/selectors to manage sockets efficiently; it does not automatically make Servlet or service-layer code non-blocking.
+- Synchronous Servlets run on request worker threads. Blocking on request bodies, responses, JDBC, HTTP clients, or file I/O still holds that thread.
+- NIO can monitor many idle connections with the Poller; `maxConnections` is not synonymous with `maxThreads`.
+- `AsyncContext` lets you return the request thread to the pool while the request continues in async mode. Separate blocking workers still need their own threads and limits.
+- Servlet 3.1+ provides `ReadListener` and `WriteListener`; only read/write when `isReady()` allows and do not busy-wait.
+- Non-blocking I/O on Servlet streams does not turn JDBC or file APIs into non-blocking calls.
+- Use bounded executors, bounded queues, timeouts, cancellation, and backpressure to protect resources.
+- Monitor `currentThreadsBusy`, latency, thread dumps, connection pools, and downstream timings; low CPU does not rule out thread starvation.
+- Increase `maxThreads` only after measuring the bottleneck and confirming dependencies can handle extra load.
 
-## Tài liệu tham chiếu chính thức
+## Official References
 
 - [Apache Tomcat 11 — HTTP Connector Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html)
 - [Apache Tomcat 11 — Executor Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/executor.html)

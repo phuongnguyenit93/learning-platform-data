@@ -1,25 +1,25 @@
-# Thời điểm phân phối sự kiện trước hoặc sau khi giao dịch hoàn tất
+# Timing of Event Dispatch: Before or After Transaction Completion
 
-Khi một hành động nghiệp vụ làm thay đổi Aggregate, mô hình miền có thể ghi nhận một Domain Event để diễn tả điều vừa xảy ra. Ví dụ, sau khi đơn hàng được xác nhận, `OrderConfirmed` cho biết một cam kết bán hàng đã hình thành. Các thành phần khác có thể cần phản ứng với sự kiện này để giữ chỗ hàng, bắt đầu giao hàng, cập nhật chỉ số hoặc gửi thông báo.
+When a business action modifies an Aggregate, the domain model can record a Domain Event to describe what just happened. For instance, after an order is confirmed, `OrderConfirmed` indicates that a sales commitment has been formed. Other components may need to react to this event to reserve inventory, start shipping, update metrics, or send notifications.
 
-Một quyết định quan trọng là **khi nào xử lý hoặc phân phối sự kiện**: trước khi transaction lưu Aggregate hoàn tất, hay sau khi transaction commit? Nếu phân phối quá sớm, consumer có thể phản ứng với một thay đổi cuối cùng bị rollback. Nếu chỉ publish sau commit bằng một lệnh gửi message riêng, tiến trình có thể dừng giữa lúc commit và publish, khiến sự kiện bị mất.
+A critical decision is **when to handle or dispatch the event**: before the transaction saving the Aggregate finishes, or after the transaction commits? If dispatched too early, consumers may react to a change that ends up rolling back. If published after commit only via a separate message-send call, the process may crash between commit and publish, causing the event to be lost.
 
-Để chọn đúng thời điểm, cần phân biệt ba việc: Aggregate ghi nhận sự kiện trong bộ nhớ; ứng dụng xử lý sự kiện trong phạm vi transaction hiện tại; và hệ thống phân phối thông điệp đến thành phần khác. Ba việc này có thể diễn ra ở những thời điểm khác nhau. Bài này phân tích các lựa chọn, rủi ro, Transactional Outbox, CDC, xử lý trùng, thứ tự sự kiện và cách kiểm thử.
+To choose the right timing, distinguish three activities: the Aggregate recording the event in memory; the application handling the event within the current transaction scope; and the system distributing the message to other components. These three activities can occur at different points in time. This lesson analyzes the options, risks, Transactional Outbox, CDC, deduplication, event ordering, and testing approaches.
 
-Trong `DOMAIN_DRIVEN_DESIGN`, Domain Event là một phần của tactical design bên cạnh Entity, Value Object, Aggregate và Repository. Nó giúp mô tả một sự kiện có ý nghĩa trong ngôn ngữ miền và thông báo cho các phần khác sau khi sự kiện thực sự xảy ra.
+In `DOMAIN_DRIVEN_DESIGN`, Domain Event is part of tactical design alongside Entity, Value Object, Aggregate, and Repository. It expresses a meaningful occurrence in the domain language and notifies other parts after the event actually occurs.
 
-## 1. Phân biệt ghi nhận, xử lý và phân phối sự kiện
+## 1. Distinguishing Recording, Handling, and Dispatching Events
 
-### 1.1. Aggregate ghi nhận Domain Event
+### 1.1. Aggregate Records the Domain Event
 
-Domain Event biểu diễn một sự kiện nghiệp vụ đã xảy ra. Tên thường dùng thì quá khứ, chẳng hạn:
+A Domain Event represents a business occurrence that has happened. Names typically use past tense, such as:
 
-- `OrderPlaced`: đơn hàng đã được đặt.
-- `OrderConfirmed`: đơn hàng đã được xác nhận.
-- `PaymentCaptured`: khoản thanh toán đã được thu.
-- `ReservationReleased`: reservation đã được giải phóng.
+- `OrderPlaced`: an order has been placed.
+- `OrderConfirmed`: an order has been confirmed.
+- `PaymentCaptured`: a payment has been captured.
+- `ReservationReleased`: a reservation has been released.
 
-Aggregate có thể ghi nhận event vào một danh sách nội bộ khi hành vi thành công:
+An Aggregate can record events into an internal list when behavior succeeds:
 
 ```java
 public final class Order {
@@ -46,35 +46,35 @@ public final class Order {
 }
 ```
 
-Việc thêm event vào danh sách chưa phải là gửi message ra broker. Nó chỉ ghi nhận điều đã xảy ra trong quá trình thay đổi trạng thái của Aggregate. Nếu transaction sau đó rollback, event trong bộ nhớ cũng phải bị bỏ đi và không được xem là một sự kiện đã commit.
+Adding an event to a list is not sending a message to a broker. It merely records what happened during the Aggregate's state change. If the transaction later rolls back, the in-memory event must also be discarded and not treated as a committed event.
 
-### 1.2. Xử lý sự kiện trong ứng dụng
+### 1.2. Handling Events in the Application
 
-Application layer có thể lấy các event đã ghi nhận và gọi handler. Handler có thể:
+The Application layer can retrieve recorded events and invoke handlers. A handler can:
 
-- Cập nhật một mô hình hoặc Aggregate khác.
-- Tạo một yêu cầu công việc tiếp theo.
-- Ghi thêm dữ liệu phục vụ audit hoặc read model.
-- Tạo Integration Event để gửi ra hệ thống bên ngoài.
+- Update another model or Aggregate.
+- Create a follow-up work request.
+- Write additional data for auditing or read models.
+- Produce an Integration Event to send to external systems.
 
-Việc handler chạy trước hay sau commit quyết định nó có tham gia cùng transaction database hay không, và những tác động của nó có thể bị rollback cùng thay đổi ban đầu hay không.
+Whether a handler runs before or after commit determines whether it participates in the same database transaction and whether its effects can be rolled back alongside the initial change.
 
-### 1.3. Phân phối ra ngoài
+### 1.3. External Distribution
 
-Phân phối (publish/dispatch) là chuyển thông điệp đến một hoặc nhiều subscriber, message broker hoặc hệ thống khác. Đây là ranh giới có thể phát sinh lỗi mạng, timeout, retry và giao nhận trùng.
+Distribution (publish/dispatch) forwards the message to one or more subscribers, a message broker, or other systems. This is a boundary where network errors, timeouts, retries, and duplicate deliveries can occur.
 
 ```text
-Aggregate hành động
+Aggregate behavior
        |
        v
-Ghi nhận Domain Event trong bộ nhớ
+Record Domain Event in memory
        |
        v
 Application / Unit of Work
        |
-       +----> Xử lý handler nội bộ
+       +----> Run internal handlers
        |
-       +----> Lưu Outbox trong transaction
+       +----> Save Outbox in transaction
                        |
                        v
                  Transaction commit
@@ -83,36 +83,36 @@ Application / Unit of Work
                  Publisher / Broker
                        |
                        v
-                 Consumer bên ngoài
+                 External consumer
 ```
 
-Không nên dùng một từ “dispatch” cho cả việc gọi handler nội bộ và gửi thông điệp ra broker nếu hai thao tác có ngữ nghĩa giao dịch khác nhau. Hãy ghi rõ event đang ở giai đoạn nào.
+Avoid using a single word "dispatch" for both invoking internal handlers and sending messages to a broker if the two operations have different transactional semantics. Clearly state which stage the event is in.
 
-## 2. Transaction hoàn tất nghĩa là gì?
+## 2. What Does Transaction Completion Mean?
 
-### 2.1. Phân biệt persist, flush và commit
+### 2.1. Distinguishing Persist, Flush, and Commit
 
-Khi dùng ORM hoặc transaction manager, các thời điểm sau không giống nhau:
+When using an ORM or transaction manager, these moments are not the same:
 
-1. **Thay đổi trong bộ nhớ:** Aggregate đã đổi trạng thái và ghi nhận event.
-2. **Persist:** persistence context quản lý thay đổi cần lưu.
-3. **Flush:** ORM gửi các câu lệnh SQL xuống database. Việc flush chưa đồng nghĩa transaction đã commit.
-4. **Commit:** database xác nhận transaction hoàn tất theo mức bảo đảm của nó; các thay đổi trở nên có hiệu lực với transaction khác theo isolation semantics.
-5. **Publish:** thông điệp được chuyển đến broker hoặc subscriber. Việc này thường nằm ngoài transaction database trừ khi có một cơ chế tích hợp transaction chuyên biệt.
+1. **In-memory change:** the Aggregate has changed state and recorded an event.
+2. **Persist:** the persistence context tracks changes to be saved.
+3. **Flush:** the ORM sends SQL statements to the database. Flushing does not mean the transaction has committed.
+4. **Commit:** the database confirms transaction completion according to its guarantees; changes become visible to other transactions per isolation semantics.
+5. **Publish:** the message is delivered to a broker or subscriber. This is usually outside the database transaction unless a specialized transaction integration mechanism is used.
 
-Một callback sau `flush` không phải callback sau `commit`. Nếu transaction rollback sau flush, dữ liệu vẫn có thể bị hoàn tác. Khi yêu cầu là chỉ phân phối sự kiện sau khi thay đổi đã commit, phải dùng mốc commit thực sự.
+A post-`flush` callback is not a post-`commit` callback. If the transaction rolls back after a flush, the data can still be undone. When the requirement is to distribute events only after changes have committed, the actual commit boundary must be used.
 
-### 2.2. Vì sao commit là ranh giới quan trọng?
+### 2.2. Why Is Commit an Important Boundary?
 
-Consumer thường hiểu một event như bằng chứng rằng sự kiện nghiệp vụ đã xảy ra. Nếu `OrderConfirmed` được gửi đi, Fulfillment có thể bắt đầu lấy hàng. Nếu transaction tạo Order sau đó rollback, Fulfillment đã hành động dựa trên một cam kết không tồn tại.
+Consumers usually treat an event as proof that the business event happened. If `OrderConfirmed` is sent out, Fulfillment may start picking items. If the transaction creating the Order subsequently rolls back, Fulfillment has acted on a commitment that does not exist.
 
-Do đó, một event được công bố như sự kiện đã xảy ra cần gắn với kết quả commit của thay đổi tạo ra nó. Với các hệ thống dùng event sourcing, ranh giới lưu event stream chính là nguồn sự thật; nhưng khi dùng database thông thường, cần cơ chế bảo đảm sự kiện và thay đổi trạng thái không lệch nhau.
+Therefore, an event published as having happened must be tied to the commit outcome of the change that produced it. In event-sourced systems, the boundary of appending to the event stream is the source of truth; however, when using a conventional database, a mechanism is needed to ensure events and state changes do not diverge.
 
-## 3. Phân phối trước khi transaction commit
+## 3. Dispatching Before Transaction Commit
 
-### 3.1. Cách hoạt động
+### 3.1. How It Works
 
-Một cách triển khai là gọi handler ngay sau khi Aggregate ghi nhận event, trong khi transaction database vẫn đang mở:
+One approach is to invoke handlers immediately after the Aggregate records an event, while the database transaction is still open:
 
 ```text
 BEGIN TRANSACTION
@@ -123,41 +123,41 @@ BEGIN TRANSACTION
 COMMIT
 ```
 
-Nếu handler chỉ cập nhật dữ liệu trong cùng database và cùng transaction, các thay đổi của handler có thể commit hoặc rollback cùng Aggregate ban đầu.
+If a handler only updates data in the same database and same transaction, the handler's changes can commit or roll back together with the initial Aggregate.
 
-Ví dụ, trong một bounded context nhỏ, `OrderConfirmed` có thể làm cập nhật một bảng thống kê nội bộ được coi là một phần của cùng transaction. Nếu bất kỳ bước nào thất bại, toàn bộ thay đổi database có thể rollback.
+For example, in a small bounded context, `OrderConfirmed` might update an internal statistics table considered part of the same transaction. If any step fails, all database changes can roll back.
 
-### 3.2. Ưu điểm
+### 3.2. Advantages
 
-- Handler có thể tham gia cùng transaction với thay đổi Aggregate.
-- Lỗi từ handler có thể khiến transaction ban đầu rollback nếu chính sách yêu cầu.
-- Có thể duy trì tính nguyên tử giữa một số thay đổi database cùng transaction.
-- Logic phản ứng nội bộ có thể hoàn thành trước khi use case trả kết quả.
+- Handlers can participate in the same transaction as the Aggregate change.
+- An error from a handler can roll back the original transaction if policy requires it.
+- Atomicity can be maintained across multiple database changes in the same transaction.
+- Internal reactive logic can finish before the use case returns.
 
-### 3.3. Rủi ro
+### 3.3. Risks
 
-**Event có thể được xử lý dù transaction cuối cùng rollback.** Nếu handler gửi email, gọi API hoặc publish lên broker, tác động đó không thể được database rollback.
+**Events may be acted upon even though the transaction ultimately rolls back.** If a handler sends an email, calls an API, or publishes to a broker, those effects cannot be rolled back by the database.
 
-**Transaction bị kéo dài.** Handler có thể thực hiện nhiều query, gọi dịch vụ chậm hoặc chờ network, làm tăng thời gian giữ khóa và nguy cơ deadlock.
+**Transactions are prolonged.** Handlers may execute multiple queries, call slow services, or wait on the network, increasing lock hold times and deadlock risk.
 
-**Coupling tăng.** Use case ban đầu phụ thuộc thời gian chạy và độ sẵn sàng của tất cả handler đồng bộ.
+**Coupling increases.** The initial use case depends on the runtime duration and availability of all synchronous handlers.
 
-**Vòng lặp event khó kiểm soát.** Handler cập nhật một Aggregate khác và tạo event mới, dẫn đến chuỗi xử lý lồng nhau trong cùng transaction.
+**Hard-to-control event loops.** A handler updates another Aggregate and generates a new event, leading to nested execution chains within the same transaction.
 
-**Ranh giới Aggregate có thể bị làm mờ.** Nếu nhiều Aggregate luôn phải thay đổi cùng transaction để bảo vệ một invariant, cần xem lại liệu ranh giới Aggregate đã đúng chưa.
+**Aggregate boundaries can become blurred.** If multiple Aggregates always have to change in the same transaction to protect an invariant, check whether Aggregate boundaries were drawn correctly.
 
-### 3.4. Khi nào xử lý trước commit có thể phù hợp?
+### 3.4. When Can Pre-Commit Handling Be Appropriate?
 
-Chỉ cân nhắc khi handler:
+Consider it only when the handler:
 
-- Chạy trong cùng tiến trình và cùng transaction database.
-- Không thực hiện side effect không thể rollback như gửi email, gọi HTTP hoặc publish broker.
-- Thực sự cần nguyên tử với thay đổi ban đầu.
-- Có phạm vi nhỏ, thời gian chạy dự đoán được và không tạo phụ thuộc vòng.
+- Runs in the same process and the same database transaction.
+- Performs no non-rollbackable side effects such as sending emails, calling HTTP, or publishing to a broker.
+- Truly needs to be atomic with the initial change.
+- Has a small scope, predictable runtime, and creates no circular dependencies.
 
-Ngay cả trong trường hợp này, cần cân nhắc liệu phần xử lý có nên là một hành vi trực tiếp của Aggregate, một domain service hay một thao tác application service thay vì handler event. Domain Event phù hợp nhất khi nó diễn tả một sự kiện có ý nghĩa và có subscriber thực sự cần phản ứng.
+Even in that case, consider whether the processing should be a direct Aggregate behavior, a domain service, or an application service operation rather than an event handler. Domain Events fit best when they express a meaningful occurrence with subscribers that genuinely need to react.
 
-### 3.5. Ví dụ không an toàn: gửi message trước commit
+### 3.5. Unsafe Example: Sending Messages Before Commit
 
 ```java
 @Transactional
@@ -170,15 +170,15 @@ public void confirmOrder(OrderId id) {
 }
 ```
 
-Nếu `publish` gửi message đến broker ngay lập tức, broker có thể nhận event trước khi database commit. Nếu commit thất bại hoặc transaction rollback, consumer vẫn đã nhận `OrderConfirmed`.
+If `publish` sends the message to the broker immediately, the broker can receive the event before the database commits. If commit fails or the transaction rolls back, consumers have still received `OrderConfirmed`.
 
-Việc gọi `publish` trước dòng `return` không bảo đảm nó xảy ra sau commit. Trong nhiều framework, transaction chỉ commit khi phương thức được quản lý transaction kết thúc thành công.
+Calling `publish` just before the `return` statement does not guarantee it happens after commit. In many frameworks, the transaction only commits once the transaction-managed method exits cleanly.
 
-## 4. Phân phối sau khi transaction commit
+## 4. Distributing After Transaction Commit
 
-### 4.1. Cách hoạt động
+### 4.1. How It Works
 
-Một cách khác là đợi transaction commit xong rồi mới gọi publisher:
+Another approach is to wait for the transaction to commit before calling the publisher:
 
 ```text
 BEGIN TRANSACTION
@@ -189,55 +189,55 @@ COMMIT
   Publish OrderConfirmed
 ```
 
-Điều này ngăn consumer nhận event về một thay đổi đã rollback. Nhưng nếu publish là một thao tác riêng sau commit, vẫn còn một khoảng thời gian có thể mất sự kiện.
+This prevents consumers from receiving events for rolled-back changes. Yet if publishing is a separate operation after commit, a window remains where events can be lost.
 
-### 4.2. Ưu điểm
+### 4.2. Advantages
 
-- Consumer chỉ nhận event sau khi thay đổi nguồn đã commit.
-- Side effect bên ngoài không giữ transaction database mở.
-- Lỗi broker không làm rollback một transaction đã commit.
-- Có thể retry publish mà không lặp lại hành vi nghiệp vụ ban đầu.
+- Consumers receive events only after the source change has committed.
+- External side effects do not hold the database transaction open.
+- Broker failures do not roll back an already-committed transaction.
+- Publishing can be retried without repeating the original business behavior.
 
-### 4.3. Khoảng trống giữa commit và publish
+### 4.3. The Gap Between Commit and Publish
 
-Xét trình tự:
+Consider this sequence:
 
-1. Database commit Order thành công.
-2. Process bị dừng trước khi gửi `OrderConfirmed`.
-3. Order đã ở trạng thái `CONFIRMED`, nhưng broker không có event.
+1. Database commits the Order successfully.
+2. Process stops before sending `OrderConfirmed`.
+3. Order is already in `CONFIRMED` state, but the broker has no event.
 
-Đây là **dual-write problem**: ứng dụng phải ghi vào hai hệ thống độc lập, database và broker. Không có transaction phân tán chung thì không thể bảo đảm cả hai thao tác luôn thành công cùng nhau chỉ bằng cách đặt publish sau commit.
+This is the **dual-write problem**: the application must write to two independent systems, the database and the broker. Without a shared distributed transaction, there is no guarantee both operations always succeed together merely by placing publish after commit.
 
-### 4.4. Callback after-commit không tự giải quyết được dual write
+### 4.4. After-Commit Callbacks Do Not Solve Dual Write Alone
 
-Một số framework cho phép đăng ký callback chạy sau commit. Callback giúp không publish trước commit, nhưng nếu process chết sau commit và trước khi callback hoàn thành, event vẫn bị mất.
+Some frameworks allow registering callbacks to run after commit. Callbacks prevent publishing before commit, but if the process crashes after commit and before the callback finishes, the event is still lost.
 
-Callback after-commit có thể phù hợp cho tác vụ best-effort hoặc hệ thống chấp nhận mất thông báo trong trường hợp hiếm. Với sự kiện cần giao nhận tin cậy, cần lưu dấu vết cần publish một cách nguyên tử với dữ liệu nguồn.
+After-commit callbacks can work for best-effort tasks or systems that tolerate rare notification loss. For events requiring reliable delivery, the intent to publish must be stored atomically with the source data.
 
-## 5. Transactional Outbox: ghi trạng thái và sự kiện trong cùng transaction
+## 5. Transactional Outbox: Writing State and Events in the Same Transaction
 
-### 5.1. Ý tưởng
+### 5.1. The Idea
 
-**Transactional Outbox** giải quyết khoảng trống dual-write bằng cách ghi cả Aggregate và một bản ghi Outbox vào cùng transaction database. Một tiến trình riêng đọc Outbox và publish message sau khi transaction đã commit.
+**Transactional Outbox** solves the dual-write gap by writing both the Aggregate and an Outbox record into the same database transaction. A separate process reads the Outbox and publishes messages after the transaction has committed.
 
 ```mermaid
 flowchart TD
-    A[Application xử lý command] --> B[Aggregate ghi nhận Domain Event]
+    A[Application handles command] --> B[Aggregate records Domain Event]
     B --> C[BEGIN database transaction]
-    C --> D[Lưu Aggregate]
-    D --> E[Lưu message vào Outbox]
-    E --> F{Commit thành công?}
-    F -->|Không| G[Rollback cả Aggregate và Outbox]
-    F -->|Có| H[Outbox Publisher đọc bản ghi đã commit]
-    H --> I[Publish đến Message Broker]
-    I --> J[Đánh dấu đã gửi hoặc lưu checkpoint]
+    C --> D[Save Aggregate]
+    D --> E[Save message to Outbox]
+    E --> F{Commit succeeded?}
+    F -->|No| G[Rollback both Aggregate and Outbox]
+    F -->|Yes| H[Outbox Publisher reads committed records]
+    H --> I[Publish to Message Broker]
+    I --> J[Mark as sent or save checkpoint]
 ```
 
-Nếu transaction rollback, cả trạng thái Aggregate và Outbox đều không được lưu. Nếu commit thành công, Outbox tồn tại bền vững để publisher có thể gửi lại kể cả sau khi process khởi động lại.
+If the transaction rolls back, neither the Aggregate state nor the Outbox is saved. If commit succeeds, the Outbox persists durably so the publisher can resend even after a process restart.
 
-### 5.2. Bảng Outbox cần lưu gì?
+### 5.2. What Should an Outbox Table Store?
 
-Một schema minh họa:
+An illustrative schema:
 
 ```sql
 CREATE TABLE outbox_messages (
@@ -256,22 +256,22 @@ CREATE TABLE outbox_messages (
 );
 ```
 
-Các trường thường cần:
+Commonly needed fields:
 
-- `message_id`: định danh duy nhất của thông điệp để consumer chống xử lý trùng.
-- `aggregate_type` và `aggregate_id`: nguồn phát sinh event.
-- `aggregate_version`: hỗ trợ phát hiện thứ tự hoặc phiên bản thay đổi.
-- `event_type` và `event_version`: loại event và phiên bản schema.
-- `occurred_at`: thời điểm sự kiện xảy ra trong miền.
-- `payload`: dữ liệu event đã được serialize theo hợp đồng.
-- `published_at` hoặc trạng thái tương đương: dấu vết gửi thành công.
-- `attempts` và `last_error`: thông tin phục vụ retry và vận hành.
+- `message_id`: unique identifier of the message so consumers can deduplicate.
+- `aggregate_type` and `aggregate_id`: origin of the event.
+- `aggregate_version`: helps detect change order or version.
+- `event_type` and `event_version`: event kind and schema version.
+- `occurred_at`: timestamp when the event occurred in the domain.
+- `payload`: serialized event data following the contract.
+- `published_at` or equivalent status: record of successful dispatch.
+- `attempts` and `last_error`: information supporting retries and operations.
 
-Schema thực tế có thể dùng trạng thái `PENDING`, `IN_PROGRESS`, `PUBLISHED`, `FAILED`, lease/lock token hoặc checkpoint của CDC. Không phải hệ thống nào cũng cần mọi cột; thiết kế theo khả năng vận hành và lưu lượng thực tế.
+Real schemas may use statuses `PENDING`, `IN_PROGRESS`, `PUBLISHED`, `FAILED`, lease/lock tokens, or CDC checkpoints. Not every system needs every column; design according to operational capabilities and actual traffic.
 
-### 5.3. Ghi Aggregate và Outbox cùng transaction
+### 5.3. Writing Aggregate and Outbox in the Same Transaction
 
-Application service có thể thực hiện:
+The application service can do:
 
 ```java
 @Transactional
@@ -288,13 +288,13 @@ public void confirmOrder(OrderId id) {
 }
 ```
 
-Đoạn code là minh họa cho một transaction database chung. `orderRepository.save` và `outboxRepository.insert` phải dùng cùng transaction manager và cùng database transaction. Nếu hai repository thực chất commit ở hai database độc lập, tính nguyên tử này không còn được bảo đảm.
+This snippet illustrates a shared database transaction. `orderRepository.save` and `outboxRepository.insert` must use the same transaction manager and the same database transaction. If the two repositories actually commit against two independent databases, atomicity is no longer guaranteed.
 
-Trong triển khai thực tế, có thể dùng Unit of Work hoặc transaction listener để thu thập event từ các Aggregate đã thay đổi và ghi Outbox tự động. Chỉ dọn danh sách event trong bộ nhớ sau khi commit thành công, hoặc bỏ Aggregate/Unit of Work đã rollback và tải lại trạng thái; không xóa event quá sớm rồi tiếp tục tái sử dụng object sau rollback. Dù tổ chức code thế nào, điều kiện cốt lõi vẫn là dữ liệu Aggregate và Outbox cùng commit hoặc cùng rollback.
+In real implementations, a Unit of Work or transaction listener can collect events from modified Aggregates and write Outbox entries automatically. Clear the in-memory event list only after successful commit, or discard the rolled-back Aggregate/Unit of Work and reload state; do not clear events too early and then reuse the object after rollback. Regardless of code organization, the core condition remains that Aggregate data and Outbox commit together or roll back together.
 
-### 5.4. Publisher đọc và gửi Outbox
+### 5.4. Publisher Reads and Sends Outbox
 
-Publisher chạy nền, tìm các message chưa gửi, publish đến broker rồi ghi nhận kết quả. Có thể dùng polling:
+The publisher runs in the background, finds unsent messages, publishes to the broker, and records the result. Polling can be used:
 
 ```text
 while running:
@@ -306,21 +306,21 @@ while running:
         increment attempts and schedule retry
 ```
 
-Để nhiều publisher chạy song song, cần cơ chế claim/lease hoặc khóa bản ghi, tránh hai worker xử lý cùng một batch không có kiểm soát. Với database hỗ trợ, có thể dùng `FOR UPDATE SKIP LOCKED` hoặc một cơ chế claim tương đương. Không giữ transaction database mở trong khi chờ broker phản hồi nếu điều đó gây khóa kéo dài; cách claim, publish và mark cần được thiết kế để chấp nhận khả năng gửi trùng.
+To run multiple publishers concurrently, a claim/lease or row-locking mechanism is needed so two workers do not process the same batch uncontrolled. On supporting databases, `FOR UPDATE SKIP LOCKED` or an equivalent claim mechanism can be used. Do not hold a database transaction open while waiting for the broker to respond if that causes long locks; claim, publish, and mark steps must be designed to tolerate duplicate sends.
 
-### 5.5. Tại sao Outbox thường cho at-least-once?
+### 5.5. Why Does Outbox Typically Provide At-Least-Once?
 
-Publisher có thể gửi message thành công đến broker nhưng bị dừng trước khi cập nhật `published_at`. Khi khởi động lại, nó thấy message vẫn chưa được đánh dấu và gửi lần nữa.
+The publisher might successfully send a message to the broker yet crash before updating `published_at`. Upon restarting, it sees the message is still unmarked and sends it again.
 
-Vì vậy, Outbox thường bảo đảm **at-least-once delivery**: message sẽ được thử gửi cho đến khi có xác nhận theo chính sách, nhưng có thể được giao nhiều lần. Đây là lựa chọn thực tế và cần consumer idempotent.
+Therefore, Outbox usually guarantees **at-least-once delivery**: messages will be retried until acknowledged per policy, but may be delivered multiple times. This is a practical trade-off and requires idempotent consumers.
 
-Không nên tuyên bố hệ thống có exactly-once end-to-end chỉ vì có Outbox hoặc broker hỗ trợ một chế độ exactly-once trong phạm vi riêng. Cần xét cả database nguồn, broker, consumer database và mọi side effect tiếp theo.
+Do not claim a system has end-to-end exactly-once delivery solely because of Outbox or a broker supporting an internal exactly-once mode. You must consider the source database, broker, consumer database, and all downstream side effects.
 
-## 6. Change Data Capture (CDC) và Outbox
+## 6. Change Data Capture (CDC) and Outbox
 
-### 6.1. CDC là gì?
+### 6.1. What Is CDC?
 
-Change Data Capture đọc các thay đổi từ transaction log hoặc cơ chế ghi nhận thay đổi của database rồi chuyển chúng thành stream. Nếu Outbox được dùng, CDC có thể đọc các bản ghi Outbox đã commit và phát thành message mà không cần polling bảng liên tục.
+Change Data Capture reads changes from a database's transaction log or change-tracking mechanism and turns them into a stream. When Outbox is used, CDC can read committed Outbox records and emit them as messages without continuously polling the table.
 
 ```text
 Application transaction
@@ -337,38 +337,38 @@ Application transaction
       Message Broker
 ```
 
-CDC không thay thế ý nghĩa của Outbox. Bảng Outbox vẫn xác định những message nghiệp vụ cần phát; CDC là cơ chế vận chuyển thay đổi đã commit từ database đến broker.
+CDC does not replace the purpose of the Outbox. The Outbox table still defines which business messages need to be emitted; CDC is the transport mechanism moving committed changes from the database to the broker.
 
-### 6.2. Polling Outbox và CDC khác nhau thế nào?
+### 6.2. How Do Polling Outbox and CDC Differ?
 
-| Tiêu chí | Polling Outbox | CDC từ Outbox |
+| Criterion | Polling Outbox | CDC From Outbox |
 |---|---|---|
-| Cách đọc | Query các bản ghi chưa gửi | Đọc transaction log/change stream |
-| Độ trễ | Phụ thuộc chu kỳ polling và batch | Có thể gần thời gian thực |
-| Hạ tầng | Cần publisher và cơ chế claim/retry | Cần connector/CDC platform và quản lý offset |
-| Đánh dấu đã gửi | Thường cập nhật trạng thái hoặc checkpoint | Thường dựa vào offset/checkpoint của connector; có thể vẫn cần quản lý retention |
-| Vận hành | Dễ bắt đầu, dễ quan sát bằng SQL | Phức tạp hơn nhưng giảm polling và có thể mở rộng tốt |
-| Phù hợp | Lưu lượng vừa phải, muốn kiểm soát trực tiếp | Lưu lượng lớn hoặc đã có nền tảng CDC |
+| Reading method | Queries unsent records | Reads transaction log / change stream |
+| Latency | Depends on polling interval and batch | Can be near real-time |
+| Infrastructure | Requires publisher and claim/retry mechanism | Requires connector/CDC platform and offset management |
+| Marking sent | Usually updates status or checkpoint | Usually relies on connector offset/checkpoint; may still need retention management |
+| Operations | Easy to start, easy to inspect with SQL | More complex, but reduces polling and scales well |
+| Fit | Moderate traffic, desire direct control | High traffic or existing CDC platform |
 
-CDC vẫn có thể phát lại message khi connector restart hoặc offset được khôi phục. Consumer vẫn phải xử lý trùng. Cũng cần quản lý retention của Outbox, schema, quyền đọc transaction log và khả năng phục hồi connector.
+CDC can still replay messages when a connector restarts or offsets are restored. Consumers must still handle duplicates. You also need to manage Outbox retention, schemas, transaction log read permissions, and connector recovery.
 
-## 7. Consumer phải idempotent
+## 7. Consumers Must Be Idempotent
 
-### 7.1. Vì sao message có thể đến nhiều lần?
+### 7.1. Why Can Messages Arrive Multiple Times?
 
-Giao nhận message thường có thể lặp vì:
+Message delivery can repeat because:
 
-- Publisher không nhận được broker acknowledgement dù broker đã nhận.
-- Publisher chết sau publish nhưng trước khi đánh dấu Outbox.
-- Broker giao lại message khi consumer không acknowledge.
-- Consumer xử lý xong nhưng chết trước khi xác nhận message.
-- CDC connector phát lại từ offset gần nhất.
+- The publisher did not receive the broker acknowledgement even though the broker accepted it.
+- The publisher crashed after publishing but before marking the Outbox.
+- The broker redelivered the message when the consumer did not acknowledge.
+- The consumer finished processing but crashed before acknowledging the message.
+- A CDC connector replayed from the latest offset.
 
-Consumer không nên giả định mỗi message chỉ đến đúng một lần.
+Consumers should never assume each message arrives strictly once.
 
-### 7.2. Dùng message ID để chống xử lý trùng
+### 7.2. Using Message ID for Deduplication
 
-Consumer có thể lưu `message_id` đã xử lý trong bảng Inbox/Processed Messages với unique constraint:
+Consumers can store processed `message_id` values in an Inbox/Processed Messages table with a unique constraint:
 
 ```sql
 CREATE TABLE processed_messages (
@@ -379,15 +379,15 @@ CREATE TABLE processed_messages (
 );
 ```
 
-Trong cùng transaction với cập nhật dữ liệu consumer:
+Within the same transaction as updating consumer data:
 
-1. Thử insert `(consumer_name, message_id)`.
-2. Nếu khóa đã tồn tại, message đã được xử lý; không áp dụng hiệu ứng lần nữa.
-3. Nếu insert thành công, thực hiện thay đổi nghiệp vụ của consumer.
-4. Commit cả dấu vết xử lý và thay đổi nghiệp vụ cùng nhau.
-5. Chỉ acknowledge message sau khi transaction commit thành công.
+1. Attempt to insert `(consumer_name, message_id)`.
+2. If the key already exists, the message has already been processed; do not apply effects again.
+3. If the insert succeeds, apply the consumer's business changes.
+4. Commit both the processing record and the business changes together.
+5. Acknowledge the message only after the transaction commits successfully.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```java
 @Transactional
@@ -404,52 +404,52 @@ public void handle(OrderConfirmed message) {
 }
 ```
 
-`tryRegister` phải dựa vào unique constraint hoặc thao tác nguyên tử tương đương, không chỉ query trước rồi insert sau vì hai consumer có thể chạy đồng thời.
+`tryRegister` must rely on a unique constraint or equivalent atomic operation, not just a query followed by an insert, because two consumers can execute concurrently.
 
-### 7.3. Idempotency không chỉ là bỏ qua message trùng
+### 7.3. Idempotency Is Not Just Ignoring Duplicate Messages
 
-Một số hệ thống không lưu Inbox riêng nhưng làm hành vi idempotent bằng business key hoặc trạng thái đã xử lý. Ví dụ, tạo shipment theo `OrderId` với unique constraint phù hợp có thể ngăn tạo shipment thứ hai.
+Some systems do not keep a separate Inbox table, instead making behavior idempotent using a business key or processed state. For example, creating a shipment by `OrderId` with an appropriate unique constraint can prevent creating a second shipment.
 
-Hãy xác định hiệu ứng nào có thể lặp: tạo bản ghi, trừ tiền, gửi email, tăng số lượng, gọi API bên ngoài. Nếu side effect nằm ngoài transaction consumer, cần idempotency key hoặc cơ chế đối soát ở hệ thống nhận.
+Identify which effects might repeat: creating records, charging money, sending emails, incrementing counters, or calling external APIs. If side effects lie outside the consumer's transaction, an idempotency key or reconciliation mechanism at the receiving system is required.
 
-### 7.4. Retention của Inbox
+### 7.4. Inbox Retention
 
-Nếu xóa message ID đã xử lý quá sớm, một message cũ được replay có thể tạo hiệu ứng lại. Thời gian giữ dấu vết cần dựa trên thời hạn replay, retention của broker, khả năng khôi phục backup và chính sách vận hành.
+If processed message IDs are deleted too early, an old replayed message can trigger effects again. Retention duration for these records should be based on replay windows, broker retention, backup restore capabilities, and operational policies.
 
-## 8. Thứ tự sự kiện và nhiều thay đổi trên cùng Aggregate
+## 8. Event Ordering and Multiple Changes on the Same Aggregate
 
-### 8.1. Không phải mọi event đều được giao theo thứ tự toàn cục
+### 8.1. Not All Events Are Delivered in Global Order
 
-Nhiều broker chỉ bảo đảm thứ tự trong một partition hoặc một nhóm khóa, không bảo đảm thứ tự trên toàn hệ thống. Hai event của cùng một Order có thể đến consumer khác thứ tự nếu được publish qua nhiều luồng hoặc partition khác nhau.
+Many brokers guarantee order only within a partition or key group, not across the entire system. Two events for the same Order can reach a consumer out of order if published across different streams or partitions.
 
-Nếu thứ tự có ý nghĩa, hãy cung cấp khóa phân vùng dựa trên `aggregate_id` hoặc một định danh nghiệp vụ phù hợp để các event của cùng Aggregate đi cùng luồng. Cơ chế cụ thể phụ thuộc broker.
+If order matters, supply a partition key based on `aggregate_id` or an appropriate business identifier so events for the same Aggregate travel through the same stream. Exact mechanics depend on the broker.
 
-### 8.2. Dùng aggregate version hoặc sequence
+### 8.2. Using Aggregate Version or Sequence
 
-Event có thể mang `aggregate_version` hoặc `event_sequence` để consumer phát hiện:
+Events can carry `aggregate_version` or `event_sequence` so consumers can detect:
 
-- Event đã xử lý rồi.
-- Event đến muộn.
-- Có khoảng trống trong chuỗi sự kiện.
-- Hai event có thứ tự không phù hợp với trạng thái consumer.
+- Already-processed events.
+- Late-arriving events.
+- Gaps in the event stream.
+- Two events whose order conflicts with consumer state.
 
-Ví dụ, consumer đã xử lý version 12 nhưng nhận event version 10 thì có thể bỏ qua nếu event cũ không cần replay, hoặc đưa vào quy trình đối soát. Nếu nhận version 14 trong khi đang chờ version 13, consumer có thể trì hoãn hoặc truy vấn lại tùy yêu cầu.
+For example, a consumer that already processed version 12 and receives version 10 can ignore it if stale events do not need replay, or route it to reconciliation. If it receives version 14 while expecting version 13, the consumer can defer or re-query depending on requirements.
 
-### 8.3. Không dùng timestamp làm thứ tự tuyệt đối
+### 8.3. Do Not Use Timestamps as Absolute Order
 
-Thời gian xảy ra event (`occurred_at`) có thể được tạo trên các node có clock lệch nhau. Hai event có timestamp gần nhau không đủ để xác định thứ tự nhân quả. Version hoặc sequence được cấp trong ranh giới Aggregate thường đáng tin hơn cho thứ tự thay đổi của chính Aggregate đó.
+Event occurrence times (`occurred_at`) may be generated on nodes with skewed clocks. Two events with close timestamps are insufficient to determine causal order. Versions or sequences issued within an Aggregate boundary are usually more reliable for the change order of that Aggregate itself.
 
-### 8.4. Một event hay nhiều event trong cùng transaction?
+### 8.4. One Event or Multiple Events in the Same Transaction?
 
-Một transaction có thể làm Aggregate phát sinh nhiều event. Outbox cần giữ thứ tự cần thiết trong cùng Aggregate. Có thể dùng sequence tăng dần, transaction-local ordering hoặc aggregate version cùng event index. Không nên dựa vào thứ tự ngẫu nhiên của truy vấn SQL nếu không có cột sắp xếp rõ ràng.
+One transaction can cause an Aggregate to emit multiple events. The Outbox must preserve required ordering within the same Aggregate. An increasing sequence, transaction-local ordering, or aggregate version with event index can be used. Do not rely on arbitrary SQL query order without an explicit ordering column.
 
-## 9. Domain Event và Integration Event
+## 9. Domain Events and Integration Events
 
-### 9.1. Domain Event phục vụ mô hình miền
+### 9.1. Domain Events Serve the Domain Model
 
-Domain Event diễn tả điều đã xảy ra trong một bounded context. Nó có thể chứa kiểu miền, value object và thuật ngữ phù hợp với mô hình nội bộ.
+A Domain Event expresses what happened within a bounded context. It can contain domain types, value objects, and terms suited to the internal model.
 
-Ví dụ:
+Example:
 
 ```java
 public record OrderConfirmed(
@@ -458,9 +458,9 @@ public record OrderConfirmed(
 ) implements DomainEvent {}
 ```
 
-### 9.2. Integration Event là hợp đồng trao đổi
+### 9.2. Integration Events Are Exchange Contracts
 
-Khi cần thông báo sang bounded context hoặc hệ thống bên ngoài, ứng dụng có thể chuyển Domain Event thành Integration Event với schema được công bố và quản lý phiên bản.
+When notifying other bounded contexts or external systems, the application can translate a Domain Event into an Integration Event with a published, versioned schema.
 
 ```java
 public record OrderConfirmedIntegrationEvent(
@@ -471,203 +471,203 @@ public record OrderConfirmedIntegrationEvent(
 ) {}
 ```
 
-Không nhất thiết phải dùng cùng một class cho cả hai. Tách biệt giúp mô hình nội bộ thay đổi mà không làm vỡ hợp đồng với consumer. Outbox thường lưu Integration Event đã được serialize hoặc một representation ổn định của message cần publish.
+You do not need to use the same class for both. Separation lets the internal model change without breaking consumer contracts. The Outbox usually stores the serialized Integration Event or a stable representation of the message to be published.
 
-### 9.3. Đừng publish mọi Domain Event ra ngoài
+### 9.3. Do Not Publish Every Domain Event Externally
 
-Một số Domain Event chỉ phục vụ logic nội bộ. Chỉ những sự kiện có ý nghĩa với consumer bên ngoài mới cần trở thành Integration Event. Việc công bố quá nhiều chi tiết nội bộ khiến bounded context bị ràng buộc vào mô hình của nhau.
+Some Domain Events serve only internal logic. Only events meaningful to external consumers need to become Integration Events. Publishing too many internal details couples bounded contexts to each other's models.
 
-## 10. Chọn thời điểm phân phối theo loại handler
+## 10. Choosing Dispatch Timing by Handler Type
 
-Không có một thời điểm duy nhất phù hợp cho tất cả handler. Hãy phân loại theo yêu cầu nhất quán và side effect.
+No single timing fits every handler. Categorize by consistency requirements and side effects.
 
-| Loại xử lý | Thời điểm thường phù hợp | Lý do và lưu ý |
+| Processing Type | Usually Appropriate Timing | Reason and Notes |
 |---|---|---|
-| Kiểm tra hoặc tính toán đồng bộ thuộc cùng hành vi Aggregate | Trong hành vi miền, trước khi ghi event | Đây là một phần của quyết định miền, không nhất thiết cần event handler |
-| Cập nhật dữ liệu nội bộ cần nguyên tử với transaction nguồn | Trước commit, trong cùng transaction nếu ranh giới nghiệp vụ cho phép | Lỗi có thể rollback cùng thay đổi nguồn; tránh gọi network |
-| Tạo Outbox message | Trước commit, trong cùng transaction | Đảm bảo dữ liệu nguồn và ý định publish cùng tồn tại hoặc cùng rollback |
-| Publish tới broker hoặc hệ thống bên ngoài | Sau commit, qua Outbox/CDC | Consumer không thấy event của transaction chưa commit; có thể retry |
-| Gửi email, webhook hoặc push notification | Sau commit, qua job/outbox | Side effect không thể rollback; cần retry và idempotency |
-| Cập nhật read model | Thường sau commit, bất đồng bộ | Chấp nhận eventual consistency và có thể rebuild |
-| Best-effort telemetry | Sau commit hoặc theo pipeline quan sát riêng | Có thể chấp nhận mất một số bản ghi tùy yêu cầu |
+| Synchronous checks or calculations within the same Aggregate behavior | Inside domain behavior, before recording the event | Part of the domain decision; does not necessarily need an event handler |
+| Internal data updates needing atomicity with source transaction | Before commit, in the same transaction if business boundaries allow | Failures can roll back with source changes; avoid network calls |
+| Creating Outbox messages | Before commit, in the same transaction | Ensures source data and publishing intent coexist or roll back together |
+| Publishing to brokers or external systems | After commit, via Outbox/CDC | Consumers do not see events from uncommitted transactions; supports retries |
+| Sending emails, webhooks, or push notifications | After commit, via job/outbox | Non-rollbackable side effects; requires retries and idempotency |
+| Updating read models | Usually after commit, asynchronously | Accepts eventual consistency and can be rebuilt |
+| Best-effort telemetry | After commit or via a separate observability pipeline | Can tolerate losing some records depending on requirements |
 
-Nếu một handler trước commit cần cập nhật Aggregate khác, hãy xem xét liệu hai phần có thực sự cần một invariant nguyên tử. Nếu có, có thể ranh giới Aggregate hoặc bounded context cần được xem lại. Nếu không, sự kiện sau commit và eventual consistency thường giúp giảm coupling.
+If a pre-commit handler needs to update another Aggregate, examine whether the two parts truly require an atomic invariant. If yes, Aggregate or bounded context boundaries may need review. If not, post-commit events and eventual consistency usually reduce coupling.
 
-## 11. Ma trận lỗi theo thời điểm phân phối
+## 11. Failure Matrix by Dispatch Timing
 
-| Thời điểm lỗi | Nếu publish trực tiếp trước commit | Nếu publish trực tiếp sau commit | Nếu dùng Outbox |
+| Failure Point | Direct Publish Before Commit | Direct Publish After Commit | Using Outbox |
 |---|---|---|---|
-| Transaction nguồn rollback | Consumer có thể đã nhận event sai | Không publish nếu callback chỉ chạy sau commit | Outbox rollback cùng Aggregate; không có message |
-| Process chết trước commit | Message có thể đã ra ngoài dù dữ liệu rollback | Chưa có message | Aggregate và Outbox chưa commit; không có message |
-| Process chết ngay sau commit | Consumer có thể đã nhận event dù dữ liệu chưa commit tại thời điểm đó | Có thể mất event trong khoảng trống commit-publish | Outbox còn trong database và sẽ được publisher xử lý lại |
-| Broker tạm ngừng | Có thể làm transaction nguồn kéo dài hoặc thất bại | Event có thể mất nếu không có lưu trữ retry bền vững | Outbox giữ message để retry khi broker phục hồi |
-| Publisher chết sau broker nhận nhưng trước khi đánh dấu | Có thể gửi trùng | Có thể gửi trùng nếu retry thủ công | Có thể gửi trùng; consumer cần idempotency |
-| Consumer xử lý xong nhưng chưa acknowledge | Broker có thể giao lại | Broker có thể giao lại | Broker có thể giao lại; Inbox/idempotency bảo vệ hiệu ứng |
+| Source transaction rolls back | Consumer may have received wrong event | Not published if callback runs only after commit | Outbox rolls back with Aggregate; no message |
+| Process crashes before commit | Message may already be out even though data rolled back | No message yet | Aggregate and Outbox uncommitted; no message |
+| Process crashes right after commit | Consumer may have received event even though data was not yet committed then | Event can be lost in the commit-publish gap | Outbox remains in database and will be retried by publisher |
+| Broker temporarily down | Can prolong or fail source transaction | Event may be lost without durable retry storage | Outbox retains message for retry when broker recovers |
+| Publisher crashes after broker acks but before marking | May send duplicate | May send duplicate on manual retry | May send duplicate; consumers need idempotency |
+| Consumer finishes processing without acknowledging | Broker may redeliver | Broker may redeliver | Broker may redeliver; Inbox/idempotency protects effects |
 
-Ma trận này cho thấy Outbox không loại bỏ mọi lỗi. Nó loại bỏ khoảng trống mất message giữa commit dữ liệu nguồn và việc lưu ý định publish. Các bước gửi và tiêu thụ vẫn cần retry, idempotency và quan sát vận hành.
+This matrix shows that Outbox does not eliminate all failures. It eliminates the message-loss gap between committing source data and persisting publishing intent. Sending and consuming steps still require retries, idempotency, and operational observability.
 
-## 12. Vận hành Outbox an toàn
+## 12. Operating an Outbox Safely
 
-### 12.1. Retry có backoff
+### 12.1. Retrying With Backoff
 
-Nếu broker hoặc mạng tạm thời lỗi, publisher nên retry với exponential backoff và jitter để tránh nhiều worker cùng tạo tải đột biến. Cần phân biệt lỗi tạm thời với lỗi dữ liệu không thể gửi như payload sai schema.
+If the broker or network temporarily fails, the publisher should retry with exponential backoff and jitter to prevent multiple workers from causing load spikes. Distinguish transient errors from unsendable data errors like malformed schemas.
 
-### 12.2. Dead-letter và xử lý message lỗi lâu dài
+### 12.2. Dead-Lettering and Persistent Failures
 
-Một message có thể thất bại liên tục vì schema không hợp lệ, kích thước quá lớn hoặc broker từ chối. Cần có trạng thái lỗi, cảnh báo, khả năng kiểm tra payload và quy trình sửa/replay. Không nên âm thầm bỏ qua message sau một số lần retry nếu nghiệp vụ cần nó.
+A message can fail repeatedly due to an invalid schema, excessive size, or broker rejection. You need an error status, alerts, payload inspection capability, and a fix/replay workflow. Do not silently drop a message after several retries if the business needs it.
 
-### 12.3. Không xóa Outbox quá sớm
+### 12.3. Do Not Delete Outbox Records Too Early
 
-Giữ lại message đã publish trong một khoảng thời gian hỗ trợ audit và điều tra. Khi dọn dẹp, cần xem xét checkpoint CDC, khả năng replay, retention broker và yêu cầu tuân thủ. Có thể partition bảng theo thời gian hoặc chuyển archive để tránh bảng tăng vô hạn.
+Retaining published messages for a period supports auditing and investigations. When cleaning up, consider CDC checkpoints, replay capability, broker retention, and compliance requirements. Tables can be partitioned by time or archived to avoid unbounded growth.
 
-### 12.4. Theo dõi các chỉ số
+### 12.4. Monitoring Metrics
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Số lượng message đang chờ.
-- Tuổi của message chờ lâu nhất.
-- Thời gian từ commit đến publish.
-- Tỷ lệ publish thành công và số lần retry.
-- Số message ở trạng thái lỗi/dead-letter.
-- Tỷ lệ consumer duplicate hoặc xử lý thất bại.
-- Độ trễ projection/read model.
+- Number of pending messages.
+- Age of the oldest pending message.
+- Latency from commit to publish.
+- Publish success rate and retry counts.
+- Number of messages in error/dead-letter state.
+- Consumer duplicate rate or processing failures.
+- Projection/read model lag.
 
-Một Outbox có thể hoạt động đúng về mặt code nhưng bị nghẽn nhiều giờ. Theo dõi tuổi message và backlog thường hữu ích hơn chỉ nhìn số lượng publish thành công.
+An Outbox can function correctly in code yet stall for hours. Monitoring message age and backlog is usually more informative than only looking at successful publish counts.
 
-## 13. Kiểm thử thời điểm phân phối
+## 13. Testing Dispatch Timing
 
-### 13.1. Transaction rollback không được tạo message đã commit
+### 13.1. Transaction Rollback Must Not Leave Committed Messages
 
-Kiểm thử cần xác nhận:
+Tests should verify:
 
-1. Aggregate thay đổi và ghi nhận event.
-2. Repository lưu Aggregate và Outbox.
-3. Cố ý làm transaction rollback.
-4. Xác nhận cả thay đổi Aggregate và Outbox đều không tồn tại sau rollback.
-5. Publisher không có message tương ứng để gửi.
+1. Aggregate changes and records an event.
+2. Repository saves Aggregate and Outbox.
+3. Intentionally force the transaction to roll back.
+4. Verify neither the Aggregate change nor the Outbox exists after rollback.
+5. Publisher has no corresponding message to send.
 
-### 13.2. Commit thành công phải để lại Outbox
+### 13.2. Successful Commit Must Leave an Outbox Record
 
-Kiểm thử transaction thành công cần xác nhận Aggregate và Outbox cùng tồn tại sau commit. Không nhất thiết gọi broker thật trong unit test; có thể kiểm tra bản ghi Outbox và kiểm thử publisher riêng.
+Successful transaction tests should verify Aggregate and Outbox coexist after commit. You do not necessarily have to call a real broker in unit tests; you can check the Outbox record and test the publisher separately.
 
-### 13.3. Publisher gửi trùng vẫn an toàn
+### 13.3. Duplicate Publisher Sends Remain Safe
 
-Mô phỏng trường hợp broker đã nhận message nhưng publisher chưa đánh dấu thành công. Publisher gửi lại cùng `message_id`. Consumer phải chỉ tạo một hiệu ứng nghiệp vụ.
+Simulate the case where the broker accepted the message but the publisher has not marked success. The publisher resends the same `message_id`. The consumer must produce only one business effect.
 
-### 13.4. Consumer rollback không được đánh dấu đã xử lý
+### 13.4. Consumer Rollback Must Not Mark Processed
 
-Nếu consumer ghi Inbox rồi cập nhật dữ liệu trong cùng transaction, cố ý làm cập nhật thất bại. Sau rollback, dấu vết Inbox cũng phải rollback để broker có thể giao lại message và consumer thử lại.
+If the consumer writes Inbox and updates data in the same transaction, intentionally fail the update. After rollback, the Inbox record must also roll back so the broker can redeliver the message and the consumer can retry.
 
-### 13.5. Kiểm thử thứ tự event
+### 13.5. Testing Event Ordering
 
-Với Aggregate phát nhiều event, kiểm tra publisher và consumer giữ thứ tự cần thiết theo aggregate ID/version. Mô phỏng event trùng, event đến muộn và event bị thiếu sequence.
+For Aggregates emitting multiple events, verify that publisher and consumer preserve required order by aggregate ID/version. Simulate duplicate events, late events, and missing sequences.
 
-### 13.6. Kiểm thử callback after-commit
+### 13.6. Testing After-Commit Callbacks
 
-Nếu dùng callback after-commit, kiểm thử rằng callback không chạy khi transaction rollback. Đồng thời phải ghi nhận giới hạn: unit test callback không chứng minh được khả năng phục hồi khi process chết sau commit; Outbox hoặc cơ chế bền vững mới giải quyết được khoảng trống đó.
+If using after-commit callbacks, test that callbacks do not run when the transaction rolls back. Also note the limitation: unit testing callbacks does not prove recovery when the process crashes after commit; Outbox or a durable mechanism is what closes that gap.
 
-## 14. Quy trình lựa chọn chiến lược phân phối
+## 14. Process for Selecting a Dispatch Strategy
 
-Có thể đi theo các bước sau:
+You can follow these steps:
 
 ```mermaid
 flowchart TD
-    A[Aggregate ghi nhận Domain Event] --> B{Handler có cần cùng transaction nguồn?}
-    B -->|Có| C{Chỉ cập nhật dữ liệu nội bộ cùng DB?}
-    C -->|Có| D[Xử lý trước commit trong cùng transaction]
-    C -->|Không| E[Xem lại invariant và ranh giới; tránh side effect ngoài]
-    B -->|Không| F{Event cần giao nhận tin cậy sau commit?}
-    F -->|Có| G[Transactional Outbox hoặc CDC]
-    F -->|Không| H[After-commit callback best-effort nếu chấp nhận mất]
-    G --> I[Publisher retry và consumer idempotent]
-    D --> J[Kiểm thử rollback và concurrency]
+    A[Aggregate records Domain Event] --> B{Does handler need the same source transaction?}
+    B -->|Yes| C{Only updating internal data in same DB?}
+    C -->|Yes| D[Handle before commit in same transaction]
+    C -->|No| E[Review invariants and boundaries; avoid external side effects]
+    B -->|No| F{Does event need reliable delivery after commit?}
+    F -->|Yes| G[Transactional Outbox or CDC]
+    F -->|No| H[Best-effort after-commit callback if loss is acceptable]
+    G --> I[Publisher retries and idempotent consumer]
+    D --> J[Test rollback and concurrency]
     E --> J
-    H --> K[Theo dõi giới hạn mất event]
-    I --> L[Kiểm thử duplicate, ordering và replay]
+    H --> K[Monitor event-loss limits]
+    I --> L[Test duplicates, ordering, and replay]
 ```
 
-Trước khi chọn, hãy trả lời:
+Before deciding, answer:
 
-1. Event có ý nghĩa gì và ai cần nhận nó?
-2. Handler có phải tham gia cùng invariant với Aggregate nguồn không?
-3. Handler có cập nhật cùng database hay gọi hệ thống ngoài?
-4. Consumer có được phép thấy event trước khi transaction nguồn commit không?
-5. Nếu process chết ngay sau commit, có chấp nhận mất event không?
-6. Có cần Outbox, CDC hay callback best-effort?
-7. Publisher xử lý retry, lease và dead-letter như thế nào?
-8. Consumer chống xử lý trùng bằng message ID hoặc business key nào?
-9. Có yêu cầu giữ thứ tự theo Aggregate không?
-10. Event schema được version và tương thích ra sao?
-11. Ai theo dõi backlog, lỗi và thời gian phân phối?
+1. What does the event mean and who needs to receive it?
+2. Must the handler share the same invariant as the source Aggregate?
+3. Does the handler update the same database or call external systems?
+4. Are consumers allowed to see the event before the source transaction commits?
+5. If the process crashes immediately after commit, is losing the event acceptable?
+6. Is Outbox, CDC, or a best-effort callback needed?
+7. How does the publisher handle retries, leases, and dead-lettering?
+8. Which message ID or business key does the consumer use for deduplication?
+9. Is per-Aggregate ordering required?
+10. How are event schemas versioned and kept compatible?
+11. Who monitors backlog, errors, and dispatch latency?
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-**Publish ngay khi Aggregate ghi nhận event.** Ghi nhận trong bộ nhớ không đồng nghĩa transaction đã commit. Consumer có thể hành động dựa trên dữ liệu sẽ rollback.
+**Publishing as soon as the Aggregate records an event.** Recording in memory does not mean the transaction has committed. Consumers may act on data that will roll back.
 
-**Cho rằng callback after-commit bảo đảm không mất message.** Callback có thể không chạy nếu process chết sau commit. Với sự kiện quan trọng, lưu ý định publish trong Outbox cùng transaction.
+**Assuming after-commit callbacks guarantee no message loss.** Callbacks may not execute if the process crashes after commit. For critical events, store publishing intent in the Outbox within the same transaction.
 
-**Cho rằng Outbox bảo đảm exactly-once.** Publisher có thể gửi thành công rồi chết trước khi đánh dấu. Hãy thiết kế at-least-once và consumer idempotent.
+**Assuming Outbox guarantees exactly-once.** The publisher can send successfully and then crash before marking. Design for at-least-once and idempotent consumers.
 
-**Gọi HTTP hoặc gửi email trong handler trước commit.** Side effect bên ngoài không rollback cùng database và có thể kéo dài transaction.
+**Calling HTTP or sending emails in a pre-commit handler.** External side effects do not roll back with the database and can prolong transactions.
 
-**Dùng một event class nội bộ làm hợp đồng công khai mãi mãi.** Domain model có thể thay đổi. Tạo Integration Event và version schema khi cần công bố.
+**Using an internal event class as a permanent public contract.** The domain model can evolve. Create Integration Events and version schemas when publishing.
 
-**Không có message ID.** Không có định danh thông điệp, consumer khó nhận diện lần giao lại và tránh hiệu ứng trùng.
+**Lacking a message ID.** Without a message identifier, consumers struggle to detect redeliveries and avoid duplicate effects.
 
-**Đánh dấu Outbox đã gửi trước khi broker xác nhận.** Nếu broker không nhận message, dữ liệu đã bị đánh dấu hoàn tất và có thể mất vĩnh viễn.
+**Marking Outbox as sent before broker confirmation.** If the broker did not receive the message, the record is marked complete and may be lost permanently.
 
-**Đánh dấu Inbox ngoài transaction xử lý nghiệp vụ.** Nếu Inbox commit nhưng cập nhật nghiệp vụ rollback, message lần sau có thể bị bỏ qua dù hiệu ứng chưa xảy ra.
+**Marking Inbox outside the business processing transaction.** If Inbox commits while the business update rolls back, the next delivery may be skipped even though the effect never happened.
 
-**Dùng timestamp để suy ra thứ tự tuyệt đối.** Clock giữa node có thể lệch. Dùng version/sequence trong phạm vi Aggregate khi thứ tự quan trọng.
+**Using timestamps to infer absolute order.** Clocks across nodes can skew. Use version/sequence within an Aggregate scope when order matters.
 
-**Để Outbox tăng vô hạn hoặc lỗi không được theo dõi.** Cần retention, archive, cảnh báo backlog và quy trình xử lý dead-letter.
+**Letting the Outbox grow unbounded or errors go unmonitored.** Retention, archiving, backlog alerts, and dead-letter handling workflows are needed.
 
 ## 16. Checklist
 
-Trước khi triển khai phân phối Domain Event, hãy kiểm tra:
+Before implementing Domain Event dispatch, check:
 
-- [ ] Aggregate chỉ ghi nhận event sau khi hành vi miền thành công.
-- [ ] Đã phân biệt ghi nhận event, xử lý handler và publish message.
-- [ ] Đã xác định rõ transaction boundary và thời điểm commit.
-- [ ] Không publish ra ngoài trước commit nếu consumer hiểu event là sự kiện đã xảy ra.
-- [ ] Handler trước commit chỉ thực hiện công việc có thể rollback trong cùng transaction.
-- [ ] Đã đánh giá khoảng trống dual-write nếu publish trực tiếp sau commit.
-- [ ] Event quan trọng được ghi Outbox cùng transaction với Aggregate.
-- [ ] Publisher chỉ gửi message đã commit và có retry/claim an toàn.
-- [ ] Consumer idempotent bằng Inbox, message ID hoặc business key.
-- [ ] Inbox và thay đổi nghiệp vụ consumer được commit cùng nhau.
-- [ ] Đã xác định thứ tự event theo aggregate ID/version khi cần.
-- [ ] Domain Event và Integration Event có ranh giới rõ.
-- [ ] Event schema có version và chính sách tương thích.
-- [ ] Có giám sát backlog, retry, dead-letter và độ trễ publish.
-- [ ] Có kiểm thử rollback, crash window, duplicate, ordering và replay.
+- [ ] Aggregates record events only after domain behavior succeeds.
+- [ ] Recording events, running handlers, and publishing messages are distinguished.
+- [ ] Transaction boundaries and commit timing are clearly defined.
+- [ ] Nothing is published externally before commit if consumers interpret events as occurrences that have happened.
+- [ ] Pre-commit handlers perform only work that can roll back within the same transaction.
+- [ ] The dual-write gap is evaluated if publishing directly after commit.
+- [ ] Important events are written to the Outbox in the same transaction as the Aggregate.
+- [ ] The publisher sends only committed messages and uses safe retries/claims.
+- [ ] Consumers are idempotent via Inbox, message ID, or business key.
+- [ ] Inbox and consumer business changes commit together.
+- [ ] Event ordering by aggregate ID/version is defined when needed.
+- [ ] Domain Events and Integration Events have clear boundaries.
+- [ ] Event schemas have versioning and compatibility policies.
+- [ ] Monitoring exists for backlog, retries, dead-lettering, and publish latency.
+- [ ] Tests cover rollback, crash window, duplicates, ordering, and replay.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao ghi Domain Event vào danh sách trong Aggregate chưa phải là publish?
-2. Nếu publish `OrderConfirmed` trước khi transaction commit, điều gì có thể xảy ra?
-3. Vì sao callback after-commit vẫn có khoảng trống mất sự kiện?
-4. Transactional Outbox bảo đảm điều gì khi database transaction rollback?
-5. Vì sao Outbox thường cung cấp at-least-once thay vì exactly-once end-to-end?
-6. Consumer nên kết hợp Inbox và cập nhật nghiệp vụ trong transaction như thế nào?
-7. CDC có thay thế Outbox không?
-8. Khi thứ tự event của cùng Aggregate quan trọng, cần dùng thông tin nào?
-9. Khi nào handler trước commit có thể hợp lý?
-10. Vì sao không nên gửi email hoặc gọi HTTP trong handler đồng bộ trước commit?
+1. Why is adding a Domain Event to a list in an Aggregate not publishing yet?
+2. What can happen if `OrderConfirmed` is published before the transaction commits?
+3. Why do after-commit callbacks still have an event-loss window?
+4. What does the Transactional Outbox guarantee when the database transaction rolls back?
+5. Why does Outbox typically provide at-least-once rather than end-to-end exactly-once?
+6. How should a consumer combine Inbox and business updates inside a transaction?
+7. Does CDC replace Outbox?
+8. When the order of events for the same Aggregate matters, what information should be used?
+9. When can a pre-commit handler be reasonable?
+10. Why should emails not be sent or HTTP calls made in a synchronous pre-commit handler?
 
-**Gợi ý trả lời:**
+**Suggested answers:**
 
-- Câu 1: Event mới được ghi nhận trong bộ nhớ của Aggregate. Chưa có bảo đảm transaction commit hoặc thông điệp được chuyển đến consumer.
-- Câu 2: Consumer có thể hành động dựa trên đơn đã xác nhận trong khi transaction nguồn sau đó rollback.
-- Câu 3: Process có thể chết sau commit nhưng trước khi callback hoàn thành; database đã đổi nhưng message chưa được gửi.
-- Câu 4: Aggregate và Outbox cùng rollback nên không để lại message cho một thay đổi chưa commit.
-- Câu 5: Publisher có thể gửi thành công nhưng chết trước khi đánh dấu đã gửi, dẫn đến gửi lại. Consumer cần chống xử lý trùng.
-- Câu 6: Ghi Inbox và thay đổi nghiệp vụ trong cùng transaction; chỉ acknowledge broker sau khi commit. Nếu transaction rollback, dấu vết Inbox cũng rollback.
-- Câu 7: Không. Outbox xác định message nghiệp vụ cần phát; CDC là một cơ chế đọc thay đổi đã commit từ database để chuyển message.
-- Câu 8: Dùng aggregate ID làm partition key và aggregate version/sequence để phát hiện trùng, đến muộn hoặc thiếu thứ tự.
-- Câu 9: Khi handler chỉ cập nhật dữ liệu nội bộ cùng database, thực sự cần nguyên tử với thay đổi nguồn và không thực hiện side effect ngoài transaction.
-- Câu 10: Email/HTTP không rollback cùng database. Consumer hoặc người nhận có thể thấy tác động dù transaction nguồn thất bại; network cũng kéo dài transaction và giữ khóa.
+- Question 1: The event has only been recorded in the Aggregate's memory. There is not yet a guarantee that the transaction committed or the message reached consumers.
+- Question 2: Consumers might act on a confirmed order while the source transaction subsequently rolls back.
+- Question 3: The process can crash after commit but before the callback completes; the database changed, yet the message was not sent.
+- Question 4: The Aggregate and Outbox roll back together, leaving no message for an uncommitted change.
+- Question 5: The publisher can send successfully and then crash before marking it sent, causing a resend. Consumers need deduplication.
+- Question 6: Write the Inbox and business changes in the same transaction; acknowledge the broker only after commit. If the transaction rolls back, the Inbox record rolls back too.
+- Question 7: No. Outbox defines which business messages need to be emitted; CDC is one mechanism for reading committed changes from the database to forward messages.
+- Question 8: Use aggregate ID as the partition key and aggregate version/sequence to detect duplicates, late arrivals, or missing order.
+- Question 9: When the handler only updates internal data in the same database, genuinely needs atomicity with the source change, and performs no external side effects.
+- Question 10: Emails/HTTP do not roll back with the database. Consumers or recipients can see effects even if the source transaction fails; network calls also prolong transactions and hold locks.
 
-## Kết luận
+## Conclusion
 
-Thời điểm phân phối Domain Event phải dựa trên ranh giới transaction và mức độ tin cậy cần có. Xử lý trước commit chỉ phù hợp với công việc nội bộ thực sự cần cùng transaction và có thể rollback. Publish trực tiếp sau commit tránh thông báo thay đổi chưa commit nhưng vẫn có khoảng trống mất message nếu process dừng. Với sự kiện cần giao nhận tin cậy, Transactional Outbox hoặc CDC từ Outbox giúp ghi trạng thái và ý định phát event trong cùng transaction; publisher retry sau commit và consumer xử lý idempotent. Kết hợp message ID, version/sequence, quan sát vận hành và kiểm thử lỗi giúp các bounded context phối hợp mà không đánh đổi tính đúng đắn của mô hình miền.
+Domain Event dispatch timing must be grounded in transaction boundaries and required reliability levels. Pre-commit handling is only suitable for internal work that genuinely needs the same transaction and can roll back. Publishing directly after commit avoids notifying about uncommitted changes, yet still has a message-loss window if the process crashes. For events requiring reliable delivery, Transactional Outbox or CDC from Outbox stores state and publishing intent in the same transaction; the publisher retries after commit and consumers process idempotently. Combining message IDs, version/sequence, operational observability, and failure testing allows bounded contexts to collaborate without trading off domain model correctness.

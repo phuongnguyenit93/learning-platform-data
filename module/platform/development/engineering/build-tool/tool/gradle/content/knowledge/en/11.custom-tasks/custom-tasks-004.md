@@ -1,24 +1,24 @@
-# Khai báo đầu ra bằng @OutputFile, @OutputFiles và @OutputDirectory
+# Declaring Outputs with @OutputFile, @OutputFiles, and @OutputDirectory
 
-**Chủ đề:** Build Tool Gradle  
-**Nhóm kiến thức:** Task tùy chỉnh
+**Topic:** Gradle Build Tool  
+**Knowledge group:** Custom Tasks
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao custom task phải khai báo **đầu ra (outputs)** chứ không chỉ viết file trong @TaskAction.
-2. Phân biệt chính xác **@OutputFile** cho một file, **@OutputFiles** cho một tập file, và **@OutputDirectory** cho một thư mục đầu ra.
-3. Chọn đúng **RegularFileProperty**, **ConfigurableFileCollection** và **DirectoryProperty**, đồng thời biết vị trí đặt annotation trên getter của task type.
-4. Hiểu Gradle dùng **inputs + outputs** để quyết định UP-TO-DATE, kiểm tra output, nhận biết xung đột và liên kết dependency giữa các task.
-5. Viết và chạy custom task Groovy DSL trên một dự án Java 17: sinh một file, nhiều file được khai báo trước, một cây thư mục và một consumer task.
-6. Xử lý lỗi thường gặp: ghi sai vị trí, output trùng nhau, khai báo thiếu input, dùng FileTree cho @OutputFiles, nghĩ @Output... tự bật build cache, hoặc đọc đầu ra trước khi producer chạy.
+1. Explain why a custom task must declare its **outputs** rather than simply writing files inside `@TaskAction`.
+2. Accurately distinguish **@OutputFile** for a single file, **@OutputFiles** for a collection of files, and **@OutputDirectory** for an output directory.
+3. Choose the right **RegularFileProperty**, **ConfigurableFileCollection**, and **DirectoryProperty**, and know where to place annotations on task type getters.
+4. Understand how Gradle uses **inputs + outputs** to decide UP-TO-DATE status, validate outputs, detect overlaps, and link task dependencies.
+5. Write and run Groovy DSL custom tasks in a Java 17 project: generating one file, multiple pre-declared files, a directory tree, and a consumer task.
+6. Troubleshoot common errors: writing to wrong locations, overlapping outputs, missing input declarations, using FileTree for @OutputFiles, assuming @Output... automatically enables the build cache, or reading outputs before the producer runs.
 
-**Thông điệp chính:** Annotation mô tả **hợp đồng đầu ra** của task. Gradle biết *task nào sở hữu output nào*, nhưng chỉ khi bạn khai báo đúng. Task code vẫn phải thực sự tạo nội dung; annotation không tự sinh dữ liệu.
+**Key takeaway:** Annotations describe the task's **output contract**. Gradle knows *which task owns which output*, but only if you declare it properly. Task code must still actually create the content; annotations do not generate data automatically.
 
-## 1. Đầu ra của task là gì?
+## 1. What are task outputs?
 
-Một custom task thường biến dữ liệu đầu vào thành một hoặc nhiều kết quả trên đĩa:
+A custom task typically transforms input data into one or more results on disk:
 
 ~~~text
               Inputs                          Outputs
@@ -30,29 +30,29 @@ Một custom task thường biến dữ liệu đầu vào thành một hoặc n
                                             assets/info.txt
 ~~~
 
-Ví dụ task sinh báo cáo có đầu vào title. Nếu title không đổi và file báo cáo vẫn còn nguyên, Gradle có thể **bỏ qua** việc chạy lại task. Nếu title thay đổi hoặc file output bị xóa/chỉnh sửa, Gradle có lý do để thực thi lại.
+For example, a report-generating task has input `title`. If `title` has not changed and the report file remains intact, Gradle can **skip** rerunning the task. If `title` changes or the output file is deleted/modified, Gradle has reason to re-execute.
 
-Vì vậy, task tốt cần mô tả hai phía:
+Therefore, a well-designed task must describe both sides:
 
-- **Đầu vào (inputs):** những giá trị/file thực sự quyết định output. Ví dụ @Input cho tiêu đề hoặc @InputFile cho template.
-- **Đầu ra (outputs):** các file/thư mục task thực sự tạo và quản lý. Ví dụ @OutputFile cho báo cáo duy nhất.
+- **Inputs:** values/files that actually determine the output. For example, @Input for a title or @InputFile for a template.
+- **Outputs:** files/directories the task actually creates and manages. For example, @OutputFile for a single report.
 
-Không khai báo output thì Gradle thiếu dữ liệu để thực hiện cơ chế UP-TO-DATE chuẩn cho task. Khai báo output sai hoặc không đầy đủ có thể làm task chạy lại không cần thiết, hoặc tệ hơn là bị bỏ qua khi nội dung đáng ra phải thay đổi.
+Without declaring outputs, Gradle lacks the metadata to perform standard UP-TO-DATE checking for the task. Declaring incorrect or incomplete outputs can cause the task to rerun unnecessarily, or worse, be skipped when content ought to change.
 
-### 1.1. Các loại annotation chính
+### 1.1. Primary annotation types
 
-| Annotation | Ý nghĩa | Kiểu thuộc tính hiện đại nên dùng | Khi nào chọn? |
+| Annotation | Meaning | Modern property type to use | When to choose? |
 |---|---|---|---|
-| **@OutputFile** | Một file kết quả | RegularFileProperty | Sinh một báo cáo, manifest, JSON, text, file ZIP... |
-| **@OutputFiles** | Một hoặc nhiều file đầu ra riêng lẻ | ConfigurableFileCollection | Danh sách file có thể xác định trước khi task thực thi |
-| **@OutputDirectory** | Một thư mục, bao gồm những file/thư mục con task quản lý | DirectoryProperty | Sinh một cây file, website, bộ class/resources đã chuyển đổi |
-| **@OutputDirectories** | Nhiều thư mục đầu ra | ConfigurableFileCollection | Ít gặp hơn, khi task thực sự sở hữu nhiều thư mục phân biệt |
+| **@OutputFile** | A single result file | RegularFileProperty | Generating one report, manifest, JSON, text, ZIP file... |
+| **@OutputFiles** | One or more individual output files | ConfigurableFileCollection | List of files determinable before task execution |
+| **@OutputDirectory** | One directory, including files/subdirectories managed by the task | DirectoryProperty | Generating a file tree, website, set of transformed classes/resources |
+| **@OutputDirectories** | Multiple output directories | ConfigurableFileCollection | Less common, when a task truly owns multiple distinct directories |
 
-**Không nhầm @OutputFiles với @OutputDirectory:** Ba file có thể được mô tả là một collection file nếu danh sách đã biết. Ngược lại, nếu task tạo số lượng/tên file bên trong một cây thư mục và không thể khai báo từng đường dẫn trước khi chạy, @OutputDirectory thường thể hiện hợp đồng đúng hơn.
+**Do not confuse @OutputFiles with @OutputDirectory:** Three files can be described as a file collection if the list is known. Conversely, if a task generates a dynamic number/names of files inside a directory tree and cannot declare each path before running, @OutputDirectory usually expresses the contract better.
 
-### 1.2. Vì sao dùng Property API thay vì File thông thường?
+### 1.2. Why use the Property API instead of plain File?
 
-Gradle chấp nhận một số kiểu khai báo file đầu ra, nhưng trong build logic hiện đại nên ưu tiên các managed property:
+Gradle accepts several output file declaration types, but in modern build logic managed properties should be preferred:
 
 ~~~groovy
 @OutputFile
@@ -65,16 +65,16 @@ abstract ConfigurableFileCollection getResultFiles()
 abstract DirectoryProperty getDestinationDirectory()
 ~~~
 
-- **RegularFileProperty** giữ tham chiếu đến một file đơn và được nối với Provider/TaskProvider.
-- **ConfigurableFileCollection** chứa tập file, hỗ trợ from(...) để thêm nguồn và truy vấn files khi thực thi.
-- **DirectoryProperty** mô tả một thư mục; có thể dùng các API layout để chỉ định thư mục con/file con mà không tạo đường dẫn tuyệt đối cứng.
-- **abstract getter** cho phép Gradle cấp implementation/property phù hợp, thay vì task phải tự new các đối tượng đó.
+- **RegularFileProperty** holds a reference to a single file and connects with Provider/TaskProvider.
+- **ConfigurableFileCollection** holds a set of files, supporting `from(...)` to add sources and querying `files` during execution.
+- **DirectoryProperty** describes a directory; layout APIs can specify subdirectories/child files without hardcoding absolute paths.
+- **abstract getter** lets Gradle provide the proper property implementation instead of the task calling `new` manually.
 
-Annotation nên được đặt trên **getter thuộc tính** trong class task Java/Groovy (và ở property tương ứng theo cú pháp ngôn ngữ). Chỉ gắn annotation lên một setter hoặc lên một field trong Java có thể khiến Gradle không nhận như bạn kỳ vọng.
+Annotations should be placed on **property getters** in Java/Groovy task classes (and the corresponding property per language syntax). Attaching annotations only to a setter or a Java field may cause Gradle not to recognize them as expected.
 
-## 2. @OutputFile: một file kết quả rõ ràng
+## 2. @OutputFile: one explicit result file
 
-### 2.1. Cấu trúc
+### 2.1. Structure
 
 ~~~groovy
 abstract class CreateSummary extends DefaultTask {
@@ -93,17 +93,17 @@ abstract class CreateSummary extends DefaultTask {
 }
 ~~~
 
-Đây là **định nghĩa task type**, chưa phải toàn bộ build script chạy độc lập. Task type cần được đặt trong build.gradle hoặc plugin và đăng ký kèm giá trị cho title, summaryFile.
+This is a **task type definition**, not a standalone runnable build script. The task type must be placed in `build.gradle` or a plugin and registered with values for `title` and `summaryFile`.
 
-Giải thích:
+Explanation:
 
-- @Input báo Gradle rằng **title** ảnh hưởng đến nội dung kết quả.
-- @OutputFile khẳng định **summaryFile là một file**, không phải thư mục.
-- summaryFile.get().asFile chỉ biến đường dẫn được cấp bằng Provider thành java.io.File khi action thực thi.
-- TaskAction thực sự ghi nội dung. Nếu chỉ có annotation mà không ghi file, Gradle không tự tạo báo cáo có nội dung thay bạn.
-- output.parentFile.mkdirs() đảm bảo thư mục cha có sẵn. Gradle cũng có cơ chế tạo parent cho @OutputFile trong các trường hợp phù hợp, nhưng code tự kiểm tra thư mục cha vẫn dễ hiểu và không nên dựa vào việc file đã tồn tại.
+- `@Input` tells Gradle that **title** affects the result content.
+- `@OutputFile` states that **summaryFile is a single file**, not a directory.
+- `summaryFile.get().asFile` converts the Provider-supplied path into a `java.io.File` only when the action executes.
+- `TaskAction` actually writes the content. Having only annotations without writing the file does not make Gradle create report contents for you.
+- `output.parentFile.mkdirs()` ensures the parent directory exists. Gradle also creates parent directories for `@OutputFile` in suitable cases, though explicit checking in code remains clear and avoids assuming the directory already exists.
 
-Đăng ký với layout.buildDirectory thay vì đường dẫn cố định:
+Register with `layout.buildDirectory` instead of fixed paths:
 
 ~~~groovy
 tasks.register('createSummary', CreateSummary) {
@@ -114,17 +114,17 @@ tasks.register('createSummary', CreateSummary) {
 }
 ~~~
 
-File kết quả mong đợi là **build/generated/summary/report.txt**. Với title mặc định, nội dung là:
+The expected result file is **build/generated/summary/report.txt**. With the default title, content is:
 
 ~~~text
 title=Java 17
 ~~~
 
-File thực có một ký tự xuống dòng ở cuối. Nếu dùng -Ptitle=... mà chưa nối task title với project property, nội dung **không tự đổi**, bởi trong đoạn này title chỉ có convention literal.
+The actual file ends with one newline character. If you pass `-Ptitle=...` without wiring the task title to a project property, content **does not change automatically**, because in this snippet `title` only has a literal convention.
 
-### 2.2. Dùng Provider để liên kết cấu hình
+### 2.2. Using Provider to wire configuration
 
-Thay cấu hình title bằng một nguồn Gradle:
+Replace the title configuration with a Gradle source:
 
 ~~~groovy
 tasks.register('createSummary', CreateSummary) {
@@ -137,22 +137,22 @@ tasks.register('createSummary', CreateSummary) {
 }
 ~~~
 
-Giờ chạy -PreportTitle=Kotlin sẽ làm input title thay đổi và task có thể thực thi lại. Điều đó xảy ra vì **input đã được khai báo**, không phải vì @OutputFile tự đọc -P.
+Now running `-PreportTitle=Kotlin` changes the `title` input and allows the task to re-execute. That happens because **the input was declared**, not because `@OutputFile` automatically reads `-P`.
 
-**Đừng gọi title.get() khi đang đăng ký task** chỉ để cấu hình file path hoặc String nếu có thể giữ Provider. Lấy giá trị trong @TaskAction hoặc nối Provider vào property khác sẽ giúp Gradle nhìn được quan hệ lazy.
+**Do not call `title.get()` when registering the task** just to configure file paths or Strings if you can keep a Provider. Retrieving values inside `@TaskAction` or wiring Providers into other properties lets Gradle observe lazy relationships.
 
-## 3. @OutputFiles: nhiều file đầu ra có danh sách xác định
+## 3. @OutputFiles: multiple output files with a known list
 
-### 3.1. Khi cần nó
+### 3.1. When needed
 
-Giả sử task luôn sinh hai báo cáo:
+Suppose a task always generates two reports:
 
 ~~~text
 build/generated/many/alpha.txt
 build/generated/many/beta.txt
 ~~~
 
-Cả hai file đều do cùng một task quản lý, đều là kết quả đầu ra. Với danh sách này, dùng @OutputFiles trên ConfigurableFileCollection hợp lý:
+Both files are managed by the same task and are output results. For this list, using `@OutputFiles` on `ConfigurableFileCollection` makes sense:
 
 ~~~groovy
 abstract class CreatePair extends DefaultTask {
@@ -172,7 +172,7 @@ abstract class CreatePair extends DefaultTask {
 }
 ~~~
 
-Đây là task type minh họa. Cấu hình output nên diễn ra trước execution:
+This is an illustrative task type. Output configuration should happen prior to execution:
 
 ~~~groovy
 tasks.register('createPair', CreatePair) {
@@ -184,13 +184,13 @@ tasks.register('createPair', CreatePair) {
 }
 ~~~
 
-- **resultFiles** là một collection gồm những đường dẫn file đã được Gradle nhận diện.
-- from(...) **bổ sung** các file vào collection.
-- Task action duyệt các file và thực sự tạo nội dung.
-- Thay đổi danh sách đường dẫn hoặc nội dung output có thể khiến Gradle đánh dấu task không còn UP-TO-DATE.
-- Trong mã ví dụ, sort theo tên chỉ để thứ tự ghi ổn định, không phải yêu cầu của @OutputFiles.
+- **resultFiles** is a collection containing file paths recognized by Gradle.
+- `from(...)` **adds** files to the collection.
+- The task action iterates over the files and actually writes their contents.
+- Changing the path list or output contents can cause Gradle to mark the task not UP-TO-DATE.
+- In the sample code, sorting by name only ensures deterministic write order, not a requirement of `@OutputFiles`.
 
-Với title=Java 17, hai file chứa:
+With `title=Java 17`, the two files contain:
 
 **alpha.txt**
 
@@ -204,21 +204,21 @@ alpha.txt=Java 17
 beta.txt=Java 17
 ~~~
 
-Chỉ dùng @OutputFiles khi **tập file dự kiến có thể được mô tả trước khi chạy action**, có thể bằng Provider. Nếu task chỉ biết tên file sau khi gọi một API trong execution hoặc số file xuất ra thay đổi tùy nội dung đọc lúc chạy, đừng âm thầm tạo thêm file ngoài danh sách đã khai báo.
+Only use `@OutputFiles` when **the expected set of files can be described before running the action**, possibly using Providers. If the task only learns filenames after calling an API during execution or the number of output files varies with runtime content, do not silently create extra files outside the declared list.
 
-### 3.2. Collection khác directory
+### 3.2. Collection vs directory
 
-@OutputFiles không có nghĩa "mọi file trong thư mục bất kỳ". Nó là một tập đường dẫn đầu ra. Nếu bạn chỉ khai báo alpha.txt, nhưng action còn sinh beta.txt, Gradle không có một hợp đồng output đầy đủ.
+`@OutputFiles` does not mean "every file in an arbitrary directory". It is a set of output paths. If you only declare `alpha.txt` yet the action also produces `beta.txt`, Gradle lacks a complete output contract.
 
-Việc dùng FileTree làm @OutputFiles không phải mẹo an toàn để “tự động gom mọi output”: **task output caching bị vô hiệu hóa nếu tập output chứa file tree** theo tài liệu @OutputFiles. Với một cây kết quả thực sự thuộc quyền sở hữu của task, nên cân nhắc @OutputDirectory và thư mục dành riêng.
+Using a `FileTree` as `@OutputFiles` is not a safe trick to "automatically collect all outputs": **task output caching is disabled if the output set contains a file tree** according to `@OutputFiles` documentation. For a result tree genuinely owned by a task, consider `@OutputDirectory` with a dedicated directory.
 
-Ngoài ConfigurableFileCollection, annotation @OutputFiles còn có thể được áp dụng cho các dạng collection/map theo API được Gradle hỗ trợ. Với map, key phải là **chuỗi không rỗng** và mỗi value phải resolve được thành file. Bài này dùng managed file collection để ví dụ rõ ràng và dễ theo dõi.
+Besides `ConfigurableFileCollection`, `@OutputFiles` can be applied to collection/map types supported by the Gradle API. For maps, keys must be **non-empty strings** and every value must resolve to a file. This lesson uses a managed file collection for clear, easy-to-follow examples.
 
-## 4. @OutputDirectory: một cây thư mục kết quả
+## 4. @OutputDirectory: an output directory tree
 
-### 4.1. Trường hợp điển hình
+### 4.1. Typical case
 
-Một task sinh một trang tài liệu kèm nhiều file con:
+A task generates a documentation site with several child files:
 
 ~~~text
 build/generated/site/
@@ -227,7 +227,7 @@ build/generated/site/
     └── notes.txt
 ~~~
 
-Đầu ra thuộc **một thư mục gốc**. Không nhất thiết phải khai báo hai @OutputFile riêng nếu task thực sự sở hữu và quản lý toàn bộ cây này.
+Outputs belong to **a single root directory**. There is no need to declare two separate `@OutputFile` properties if the task truly owns and manages this entire tree.
 
 ~~~groovy
 abstract class CreateSite extends DefaultTask {
@@ -252,7 +252,7 @@ abstract class CreateSite extends DefaultTask {
 }
 ~~~
 
-Đăng ký:
+Registration:
 
 ~~~groovy
 tasks.register('createSite', CreateSite) {
@@ -263,13 +263,13 @@ tasks.register('createSite', CreateSite) {
 }
 ~~~
 
-**Khác biệt quan trọng:** @OutputDirectory mô tả một **thư mục**. Gradle có thể theo dõi nội dung các file được task tạo trong đó và dùng chúng khi kiểm tra UP-TO-DATE. Đầu ra có thể là nhiều file con, nhiều cấp thư mục mà không phải liệt kê từng tên.
+**Key difference:** `@OutputDirectory` describes a **directory**. Gradle can track the contents of files created by the task inside it and use them for UP-TO-DATE checks. Outputs can span multiple child files and nested directories without listing every name.
 
-**Nhưng thư mục không phải hộp đựng dữ liệu tùy tiện:** Đừng cho các task khác ghi lung tung vào cùng output directory. Khi hai task cùng sở hữu một thư mục hoặc các đường dẫn đầu ra chồng nhau, Gradle khó tách ai đã tạo file nào; build cache có thể bị vô hiệu hóa vì overlapping outputs, các lượt build song song và việc dọn output cũ có thể không an toàn.
+**However, a directory is not an arbitrary shared bucket:** Do not let other tasks write freely into the same output directory. When two tasks share ownership of a directory or output paths overlap, Gradle struggles to separate which task produced which file; the build cache may be disabled due to overlapping outputs, and parallel builds or stale output cleanup may become unsafe.
 
-### 4.2. Chọn thư mục riêng cho từng task
+### 4.2. Choose a separate directory per task
 
-Nên:
+Recommended:
 
 ~~~text
 build/generated/createSite/
@@ -277,42 +277,42 @@ build/generated/createApiDocs/
 build/generated/createClient/
 ~~~
 
-Tránh để các task cùng đánh dấu **build/generated/** là output directory rồi viết vào các thư mục con do người khác cũng quản lý, ví dụ:
+Avoid letting multiple tasks mark **build/generated/** itself as their output directory and then write into subdirectories managed alongside others, for example:
 
 ~~~text
 Task A @OutputDirectory -> build/generated/
 Task B @OutputDirectory -> build/generated/
 ~~~
 
-Ngay cả khi task A viết a.txt và task B viết b.txt, Gradle không thể xác định một chủ sở hữu rõ ràng của thư mục và có thể tắt caching cho task vì output overlap. Hãy tách output roots hoặc mô tả các @OutputFile thực sự rời nhau.
+Even if task A writes `a.txt` and task B writes `b.txt`, Gradle cannot determine a single clear owner of the directory and may disable caching for the tasks due to output overlap. Separate output roots or declare genuinely disjoint `@OutputFile`s.
 
-### 4.3. Một điều ít trực giác về file thêm vào directory
+### 4.3. A counter-intuitive detail about manually added files in a directory
 
-Đối với output directory, Gradle so sánh dấu vết của những output đã biết từ lần chạy trước. Một số file **mới được người dùng thêm bằng tay** trong directory sau khi task chạy có thể bị Gradle bỏ qua khi quyết định task có UP-TO-DATE hay không, vì file đó không phải output đã được task sinh ở lần trước. Đừng dùng việc thêm một file lạ vào thư mục để khẳng định chắc Gradle phải chạy lại.
+For an output directory, Gradle compares fingerprints of known outputs from the previous run. Some files **newly added manually by a user** inside the directory after the task ran may be ignored by Gradle when deciding whether the task is UP-TO-DATE, because those files were not outputs produced by the task previously. Do not rely on dropping an extra file into the directory as proof that Gradle must rerun.
 
-Nếu task cần bảo đảm thư mục chỉ chứa những file hợp lệ, hãy thiết kế **quy tắc dọn file thừa có kiểm soát**, hoặc tạo output directory mới/riêng theo nhiệm vụ; không xóa dữ liệu của task khác.
+If a task needs to guarantee the directory contains only valid files, design **controlled stale-file cleanup rules**, or generate a dedicated task-owned output directory; never delete another task's data.
 
-## 5. So sánh ba annotation trong một bảng
+## 5. Comparing the three annotations in one table
 
-| Câu hỏi | @OutputFile | @OutputFiles | @OutputDirectory |
+| Question | @OutputFile | @OutputFiles | @OutputDirectory |
 |---|---|---|---|
-| Đầu ra được mô tả là gì? | Đúng một file | Một collection các file | Một directory root và các kết quả bên trong |
-| Managed property tiêu biểu | RegularFileProperty | ConfigurableFileCollection | DirectoryProperty |
-| Ví dụ | report.txt | first.txt, second.txt | docs/index.txt và docs/assets/... |
-| Tên file phải biết khi cấu hình? | Đường dẫn file do Property/Provider cung cấp | Các file dự kiến cần xác định khi Gradle đánh giá output | Không phải liệt kê từng file con |
-| Gradle theo dõi gì? | Path và nội dung file | Tập path và nội dung các file | Đường dẫn directory và dấu vết các file output bên trong |
-| Cách tạo thực tế | Task action ghi file | Task action ghi từng file | Task action ghi bên trong thư mục |
-| Cache có tự bật? | Không | Không | Không |
-| Khi nào nên tránh? | Task thực sự sinh cả một cây | File list chỉ xuất hiện sau khi action chạy hoặc dùng FileTree một cách thiếu kiểm soát | Nhiều task cùng dùng một directory |
-| Output trùng với task khác? | Không nên | Không nên | Không nên |
+| What is the output described as? | Exactly one file | A collection of files | One directory root and results inside |
+| Typical managed property | RegularFileProperty | ConfigurableFileCollection | DirectoryProperty |
+| Example | report.txt | first.txt, second.txt | docs/index.txt and docs/assets/... |
+| Must filenames be known at configuration? | File path supplied by Property/Provider | Expected files determinable when Gradle evaluates outputs | No need to list each child file |
+| What does Gradle track? | File path and content | Set of file paths and contents | Directory path and fingerprints of output files inside |
+| Actual creation | Task action writes the file | Task action writes each file | Task action writes inside the directory |
+| Is caching auto-enabled? | No | No | No |
+| When to avoid? | Task actually generates an entire tree | File list only appears after action runs, or careless FileTree usage | Multiple tasks sharing one directory |
+| Output overlaps another task? | Should not | Should not | Should not |
 
-**Kết luận chọn API:** Hãy mô tả **đúng đơn vị sở hữu kết quả**: một file thì @OutputFile; một danh sách các file đã được xác định thì @OutputFiles; một cây output do task sở hữu thì @OutputDirectory.
+**API choice conclusion:** Describe **the exact unit of result ownership**: one file → `@OutputFile`; a predetermined list of files → `@OutputFiles`; a task-owned output tree → `@OutputDirectory`.
 
-## 6. Thực hành hoàn chỉnh — ba loại output trong một dự án Gradle
+## 6. Complete hands-on lab — three output types in one Gradle project
 
-Phần này là dự án **Gradle Groovy DSL + Java 17** có thể chạy độc lập sau khi chuẩn bị Wrapper/JDK phù hợp. Custom tasks được viết bằng Groovy trong build.gradle; một lớp Java 17 nhỏ đi kèm để thể hiện đây là build của dự án Java, nhưng **các annotation Gradle phải đặt trên task type**, không đặt trên lớp Java ứng dụng.
+This section is a **Gradle Groovy DSL + Java 17** project that runs standalone once a compatible Wrapper/JDK is prepared. Custom tasks are written in Groovy inside `build.gradle`; a small Java 17 class accompanies it to demonstrate a Java project build, though **Gradle annotations must go on task types**, not on application Java classes.
 
-### 6.1. Cấu trúc dự án
+### 6.1. Project structure
 
 ~~~text
 gradle-outputs-lab/
@@ -326,7 +326,7 @@ gradle-outputs-lab/
 └── src/main/java/demo/Main.java
 ~~~
 
-Nếu dự án mới chưa có Wrapper, lúc đầu chỉ cần settings.gradle, build.gradle và Main.java; dùng bản Gradle đã cài tương thích chạy **gradle wrapper** một lần rồi dùng script Wrapper được sinh. Môi trường cần JDK phù hợp để chạy Gradle và toolchain Java 17 được cài đặt hoặc provision theo cấu hình hiện hành.
+If a new project lacks a Wrapper, initially you only need `settings.gradle`, `build.gradle`, and `Main.java`; use a compatible installed Gradle to run **gradle wrapper** once and then use the generated Wrapper scripts. The environment needs a compatible JDK to run Gradle and a Java 17 toolchain installed or provisioned per current configuration.
 
 **settings.gradle:**
 
@@ -334,7 +334,7 @@ Nếu dự án mới chưa có Wrapper, lúc đầu chỉ cần settings.gradle,
 rootProject.name = 'gradle-outputs-lab'
 ~~~
 
-**build.gradle — ví dụ đầy đủ:**
+**build.gradle — complete example:**
 
 ~~~groovy
 import org.gradle.api.DefaultTask
@@ -365,7 +365,7 @@ application {
     mainClass = 'demo.Main'
 }
 
-// Một file kết quả.
+// A single result file.
 abstract class WriteOne extends DefaultTask {
     @Input
     abstract Property<String> getTitle()
@@ -382,7 +382,7 @@ abstract class WriteOne extends DefaultTask {
     }
 }
 
-// Một danh sách file kết quả đã xác định.
+// A predetermined list of result files.
 abstract class WriteMany extends DefaultTask {
     @Input
     abstract Property<String> getTitle()
@@ -402,7 +402,7 @@ abstract class WriteMany extends DefaultTask {
     }
 }
 
-// Một cây thư mục kết quả.
+// A result directory tree.
 abstract class WriteFolder extends DefaultTask {
     @Input
     abstract Property<String> getTitle()
@@ -426,7 +426,7 @@ abstract class WriteFolder extends DefaultTask {
     }
 }
 
-// Consumer: nhận file từ producer và được Gradle theo dõi input.
+// Consumer: receives file from producer and has its input tracked by Gradle.
 abstract class InspectOne extends DefaultTask {
     @InputFile
     @PathSensitive(PathSensitivity.RELATIVE)
@@ -438,7 +438,7 @@ abstract class InspectOne extends DefaultTask {
     }
 }
 
-// Nguồn chung cho input; có thể override bằng -PreportTitle=...
+// Shared source for input; can be overridden via -PreportTitle=...
 def reportTitle = providers.gradleProperty('reportTitle')
     .orElse('Java 17')
 
@@ -464,15 +464,15 @@ tasks.register('writeFolder', WriteFolder) {
     )
 }
 
-// flatMap nối output chính xác và mang thông tin producer dependency.
+// flatMap wires the exact output and carries producer dependency metadata.
 tasks.register('inspectOne', InspectOne) {
     inputFile.set(singleTask.flatMap { task -> task.reportFile })
 }
 
-// Task tổng hợp chỉ phụ thuộc ba task sinh báo cáo.
+// Aggregation task depending only on the three report-generating tasks.
 tasks.register('allReports') {
     group = 'verification'
-    description = 'Sinh ba kiểu đầu ra'
+    description = 'Generate three types of outputs'
     dependsOn 'writeOne', 'writeMany', 'writeFolder'
 }
 ~~~
@@ -492,19 +492,19 @@ public final class Main {
 }
 ~~~
 
-**Điểm cần kiểm tra trước khi chạy:**
+**Checklist before running:**
 
-- Import có đầy đủ các annotation và managed property.
-- Mỗi task type có một hoặc nhiều output property được annotate.
-- Những đầu ra có **đường dẫn không trùng nhau**:
-  - build/generated/one/report.txt;
-  - build/generated/many/alpha.txt và beta.txt;
-  - build/generated/folder/ cùng các file con.
-- Cả ba task sinh file dùng input title nên thay -PreportTitle làm thay đổi dữ liệu đầu vào.
-- Task inspectOne có **@InputFile** và nối đến **@OutputFile** của writeOne bằng TaskProvider.flatMap.
-- Dự án Java không cần Maven Central hoặc thư viện ngoài để biên dịch Main; dùng plugin application đi kèm Gradle.
+- Imports include all annotations and managed properties.
+- Each task type has one or more annotated output properties.
+- Outputs have **non-overlapping paths**:
+  - `build/generated/one/report.txt`;
+  - `build/generated/many/alpha.txt` and `beta.txt`;
+  - `build/generated/folder/` and its child files.
+- All three file-generating tasks use the `title` input so changing `-PreportTitle` changes input data.
+- Task `inspectOne` has **@InputFile** and is wired to `writeOne`'s **@OutputFile** via `TaskProvider.flatMap`.
+- The Java project needs neither Maven Central nor external libraries to compile `Main`; it uses the built-in `application` plugin.
 
-### 6.2. Chạy lần đầu
+### 6.2. First run
 
 Linux/macOS:
 
@@ -522,7 +522,7 @@ Windows PowerShell:
 .\gradlew.bat -q run
 ~~~
 
-Các task allReports có thể được thực thi theo thứ tự khác nhau vì không có ràng buộc thứ tự giữa writeOne, writeMany và writeFolder. **Ba dòng phát ra từ các task action** khi chạy allReports là:
+The `allReports` sub-tasks can execute in different orders since there is no ordering constraint among `writeOne`, `writeMany`, and `writeFolder`. **Three lines emitted by task actions** when running `allReports` are:
 
 ~~~text
 one=report.txt
@@ -530,27 +530,27 @@ many=2
 directory=folder
 ~~~
 
-Thứ tự ba dòng có thể khác; không nên viết test dựa vào thứ tự đó.
+The order of these three lines can vary; do not write tests relying on that order.
 
-Khi gọi inspectOne, output file được task writeOne tạo sẵn và consumer in:
+When invoking `inspectOne`, the output file was already created by `writeOne` and the consumer prints:
 
 ~~~text
 read=title=Java 17
 ~~~
 
-Trong ví dụ, inspectOne **không** cần một dependsOn('writeOne') riêng: thông tin dependency đi theo singleTask.flatMap { task -> task.reportFile } và kết nối inputFile.set(...). Nếu gọi inspectOne ngay từ đầu khi chưa có report.txt, Gradle cũng có thể lập lịch producer trước consumer.
+In the example, `inspectOne` **does not** need a separate `dependsOn('writeOne')`: dependency metadata travels along `singleTask.flatMap { task -> task.reportFile }` and the `inputFile.set(...)` connection. Even if `inspectOne` is called from scratch when `report.txt` does not exist yet, Gradle will schedule the producer before the consumer.
 
-Chạy run, chương trình Java in:
+Running `run`, the Java program prints:
 
 ~~~text
 Hello from Java 17
 ~~~
 
-Đây là stdout của Java main, không phải kết quả Gradle kiểm tra output. Những dòng do logger.quiet phát ra sẽ được hiển thị khi task tương ứng thực thi; Gradle có thể in thêm lỗi/toolchain warning tùy môi trường.
+This is stdout from Java main, not the result of Gradle output checking. Lines emitted by `logger.quiet` display when the corresponding task executes; Gradle may print additional errors/toolchain warnings depending on the environment.
 
-### 6.3. Kiểm tra các file trên đĩa
+### 6.3. Checking files on disk
 
-Sau khi allReports chạy, kết quả kỳ vọng:
+After `allReports` runs, expected result:
 
 ~~~text
 build/
@@ -566,9 +566,9 @@ build/
             └── notes.txt
 ~~~
 
-Nội dung:
+Contents:
 
-| File | Dòng nội dung (không hiển thị newline cuối) |
+| File | Content line (trailing newline omitted) |
 |---|---|
 | generated/one/report.txt | title=Java 17 |
 | generated/many/alpha.txt | alpha.txt=Java 17 |
@@ -576,15 +576,15 @@ Nội dung:
 | generated/folder/index.txt | index=Java 17 |
 | generated/folder/details/notes.txt | details=Java 17 |
 
-Trong code, mọi file đều được ghi UTF-8 và có một ký tự xuống dòng cuối nội dung. Bạn có thể mở file bằng trình soạn thảo hoặc lệnh của hệ điều hành để xác minh.
+In code, every file is written in UTF-8 and ends with one trailing newline character. You can open the files with an editor or OS commands to verify.
 
-### 6.4. Chạy lần hai và quan sát UP-TO-DATE
+### 6.4. Second run and observing UP-TO-DATE
 
 ~~~bash
 ./gradlew allReports --console=plain
 ~~~
 
-Nếu không đổi input, code task, Gradle version, file output và môi trường có ảnh hưởng, các task sinh báo cáo thường được báo:
+If inputs, task code, Gradle version, output files, and influencing environment have not changed, the report-generating tasks typically report:
 
 ~~~text
 > Task :writeOne UP-TO-DATE
@@ -592,18 +592,18 @@ Nếu không đổi input, code task, Gradle version, file output và môi trư�
 > Task :writeFolder UP-TO-DATE
 ~~~
 
-**Không giả định thứ tự hoặc số lượng các dòng log cố định.** Task allReports là task tổng hợp không có action sinh output; trạng thái/log của nó có thể khác ba task thực sự tạo file.
+**Do not assume fixed ordering or exact count of log lines.** `allReports` is an aggregation task with no output-generating action; its status/logs may differ from the three file-creating tasks.
 
-Tại sao Gradle skip? Vì dấu vết input và output sau lần chạy trước phù hợp với hiện tại. Chỉ **khai báo @Output... mà không khai báo input title** sẽ khiến Gradle không biết title đổi nên ảnh hưởng tới output.
+Why did Gradle skip them? Because input and output fingerprints from the previous run match the current state. **Declaring `@Output...` without declaring the `title` input** would prevent Gradle from knowing `title` changed and affects outputs.
 
-### 6.5. Sửa input và chạy lại
+### 6.5. Modifying input and rerunning
 
 ~~~bash
 ./gradlew -q allReports -PreportTitle=Gradle
 ./gradlew -q inspectOne -PreportTitle=Gradle
 ~~~
 
-Ba task sinh output thực thi lại (trừ trường hợp đặc biệt do môi trường/cache khác can thiệp) vì title đã đổi từ Java 17 sang Gradle. Kết quả các file có dòng lần lượt:
+The three output-producing tasks execute again (barring special interference from environment/other caches) because `title` changed from `Java 17` to `Gradle`. Resulting files contain the respective lines:
 
 ~~~text
 title=Gradle
@@ -613,17 +613,17 @@ index=Gradle
 details=Gradle
 ~~~
 
-Task inspectOne in:
+`inspectOne` prints:
 
 ~~~text
 read=title=Gradle
 ~~~
 
-Cơ chế là **input @Input**, không phải vì -P tự được hiểu bởi @OutputFile. Build script đã nối Provider của reportTitle tới property title bằng title.set(reportTitle).
+The mechanism is **the `@Input` input**, not `-P` being magically understood by `@OutputFile`. The build script wired the `reportTitle` Provider to the `title` property via `title.set(reportTitle)`.
 
-### 6.6. Xóa một output để kiểm chứng
+### 6.6. Deleting an output to verify
 
-Ví dụ trên Linux/macOS (chỉ xóa file trong thư mục thí nghiệm):
+Example on Linux/macOS (only delete files inside the lab directory):
 
 ~~~bash
 rm build/generated/one/report.txt
@@ -637,46 +637,46 @@ Remove-Item .\build\generated\one\report.txt
 .\gradlew.bat writeOne --console=plain
 ~~~
 
-Task writeOne phải tạo lại report.txt vì đầu ra đã khai báo không còn tồn tại. Khi một output đã được Gradle theo dõi bị xóa hoặc bị sửa, Gradle có lý do để chạy task lại.
+`writeOne` must recreate `report.txt` because its declared output no longer exists. When an output tracked by Gradle is deleted or modified, Gradle has reason to rerun the task.
 
-**Không xóa ngẫu nhiên thư mục build của dự án khác** và không dùng lệnh xóa cache Gradle User Home để thử hiện tượng này. Bài tập chỉ thao tác với file được tạo trong dự án lab.
+**Do not randomly delete `build` directories of other projects** and do not wipe Gradle User Home caches to test this behavior. This exercise only manipulates files created in the lab project.
 
-### 6.7. --rerun-tasks và --build-cache
+### 6.7. --rerun-tasks and --build-cache
 
-Muốn **cố tình chạy lại** action dù task đã UP-TO-DATE:
+To **intentionally rerun** actions even when tasks are `UP-TO-DATE`:
 
 ~~~bash
 ./gradlew writeOne --rerun-tasks
 ~~~
 
-Lệnh này bỏ qua tối ưu UP-TO-DATE và khả năng lấy task output từ build cache cho các task bị buộc rerun. Nó không sửa khai báo output và không cần thiết trong build bình thường.
+This command bypasses UP-TO-DATE optimization and restoring task outputs from the build cache for forced tasks. It does not fix broken output declarations and is unnecessary in normal builds.
 
-Nếu bật build cache:
+When enabling the build cache:
 
 ~~~bash
 ./gradlew writeOne --build-cache
 ~~~
 
-**Không thể kết luận task tự có FROM-CACHE chỉ nhờ @OutputFile.** Một custom task thường phải được tác giả thiết kế để **cacheable** (ví dụ annotation @CacheableTask trên task type), đáp ứng các điều kiện của Gradle và có input/output chính xác, không đụng output overlap hay trạng thái phụ thuộc môi trường.
+**Do not conclude a task automatically gets `FROM-CACHE` just from `@OutputFile`.** A custom task must normally be designed by its author to be **cacheable** (e.g., `@CacheableTask` on the task type), meet Gradle's requirements, have accurate inputs/outputs, and avoid output overlaps or environment-dependent state.
 
-Ba annotation trong bài giúp mô tả output; chúng **không** tự làm task eligible cho task output caching ở mọi cấu hình. Với bài lab, điều quan trọng là kiểm chứng UP-TO-DATE chính xác; caching là bước thiết kế bổ sung sau đó.
+The three annotations in this lesson help describe outputs; they **do not** automatically make tasks eligible for task output caching in every configuration. For this lab, the key is verifying accurate UP-TO-DATE behavior; caching is an additional design step afterward.
 
-## 7. Gradle quyết định UP-TO-DATE như thế nào?
+## 7. How does Gradle decide UP-TO-DATE?
 
-Ở mức khái niệm:
+Conceptually:
 
-1. Trước lần chạy, Gradle xác định những inputs mà task khai báo, output paths mà task sở hữu và thông tin thực thi liên quan.
-2. Sau một lần thực thi thành công, Gradle có thể lưu dấu vết (fingerprint) đầu vào và đầu ra.
-3. Lượt sau, Gradle so sánh dấu vết hiện tại với lần trước.
-4. Nếu các điều kiện phù hợp, task được đánh dấu **UP-TO-DATE** và action không chạy lại.
-5. Nếu input hoặc output liên quan thay đổi, task có thể phải thực thi lại.
-6. Nếu có task output cache và task đủ điều kiện, Gradle có thể lấy đầu ra từ cache (**FROM-CACHE**) thay vì thực thi action.
+1. Before running, Gradle identifies the task's declared inputs, owned output paths, and relevant execution metadata.
+2. After a successful execution, Gradle can store fingerprints of inputs and outputs.
+3. Next run, Gradle compares current fingerprints against the previous run.
+4. If conditions match, the task is marked **UP-TO-DATE** and the action is skipped.
+5. If relevant inputs or outputs change, the task may need to re-execute.
+6. If a task output cache exists and the task is eligible, Gradle can retrieve outputs from cache (**FROM-CACHE**) instead of running the action.
 
-Một task có **output khai báo đúng** là điều kiện cơ bản cho UP-TO-DATE trong trường hợp thông thường; nhưng việc skip còn phụ thuộc task implementation, Gradle, logic upToDateWhen, các annotation khác và dữ liệu thực tế.
+A task having **properly declared outputs** is a foundational requirement for UP-TO-DATE in normal cases; however, skipping also depends on task implementation, Gradle, `upToDateWhen` logic, other annotations, and actual data.
 
-### 7.1. Khai báo đủ input quan trọng như khai báo output
+### 7.1. Declaring all inputs is as important as declaring outputs
 
-Ví dụ sai:
+Incorrect example:
 
 ~~~groovy
 abstract class WrongReport extends DefaultTask {
@@ -685,7 +685,7 @@ abstract class WrongReport extends DefaultTask {
 
     @TaskAction
     void generate() {
-        // Đọc một biến môi trường không khai báo @Input.
+        // Reads an environment variable without declaring @Input.
         String value = System.getenv('BUILD_LABEL') ?: 'unknown'
         File f = outputFile.get().asFile
         f.parentFile.mkdirs()
@@ -694,9 +694,9 @@ abstract class WrongReport extends DefaultTask {
 }
 ~~~
 
-Đoạn này minh họa **anti-pattern**, chưa phải một build hoàn chỉnh. Kết quả phụ thuộc BUILD_LABEL nhưng không có property @Input được khai báo tương ứng. Gradle có thể xem task UP-TO-DATE dù BUILD_LABEL đổi, tùy cách hệ thống phát hiện input; đừng dựa vào việc Gradle sẽ đoán mọi giá trị bạn đọc.
+This snippet illustrates an **anti-pattern**, not a complete build. The result depends on `BUILD_LABEL`, yet no corresponding `@Input` property is declared. Gradle may treat the task as UP-TO-DATE even if `BUILD_LABEL` changes, depending on input detection mechanisms; never rely on Gradle guessing every value you read.
 
-Sửa bằng cách tạo một Property<String> có @Input, nối từ Provider môi trường và cho action đọc property:
+Fix by creating a `Property<String>` with `@Input`, wiring it from an environment Provider, and having the action read the property:
 
 ~~~groovy
 abstract class BetterReport extends DefaultTask {
@@ -724,24 +724,24 @@ tasks.register('betterReport', BetterReport) {
 }
 ~~~
 
-Đây là một **đoạn task type + đăng ký** có thể thêm vào dự án Gradle hỗ trợ các imports phù hợp ở đầu file. Nguồn environment đi qua Provider, rồi thông qua @Input nên Gradle biết giá trị nào ảnh hưởng kết quả. Nếu tác giả muốn strict reproducibility, còn phải xem cách môi trường được kiểm soát trong CI.
+This is a **task type + registration snippet** you can add to a Gradle project supporting the proper imports at the top of the file. The environment source flows through a Provider, then through `@Input`, so Gradle knows which value affects the result. If strict reproducibility is desired, also verify how the environment is controlled in CI.
 
-### 7.2. Kết quả không ổn định làm cache kém tin cậy
+### 7.2. Unstable outputs make caching unreliable
 
-Không nên sinh một file với timestamp ngẫu nhiên hoặc UUID mới mỗi lần mà vẫn tuyên bố output chỉ phụ thuộc một giá trị title:
+Do not generate a file containing a random timestamp or new UUID on every run while claiming the output depends only on a title value:
 
 ~~~groovy
-// Anti-pattern: kết quả thay đổi theo đồng hồ, nhưng thời gian không được mô tả như input.
+// Anti-pattern: output varies with the clock, yet time is not described as an input.
 outputFile.get().asFile.text = new Date().toString()
 ~~~
 
-Nếu cùng inputs nhưng output thay đổi theo thời gian, một cached output của lần chạy trước có thể không tương đương mong muốn hiện tại. Thiết kế task nên **deterministic** nếu muốn áp dụng caching; nếu timestamp là thông tin nghiệp vụ bắt buộc, đưa nó vào input có kiểm soát hoặc không cache task đó tùy mục tiêu.
+If identical inputs yield time-varying outputs, a cached output from a prior run may not match current expectations. Task design should be **deterministic** if caching is desired; if a timestamp is a mandatory business requirement, pass it as a controlled input or do not cache the task depending on goals.
 
-## 8. Đầu ra có thể suy ra task dependency
+## 8. Outputs can infer task dependencies
 
-Một lợi ích lớn của managed output property là khả năng **nối producer → consumer** bằng Provider thay vì đặt dependsOn bằng tay mọi nơi.
+A major benefit of managed output properties is the ability to **wire producer → consumer** via Providers rather than manually scattering `dependsOn` everywhere.
 
-Trong ví dụ hoàn chỉnh:
+In the complete example:
 
 ~~~groovy
 def singleTask = tasks.register('writeOne', WriteOne) {
@@ -756,24 +756,24 @@ tasks.register('inspectOne', InspectOne) {
 }
 ~~~
 
-- singleTask là **TaskProvider<WriteOne>**.
-- task.reportFile là **RegularFileProperty có @OutputFile** trên getter của task.
-- flatMap tạo Provider tới file output mà không gọi singleTask.get() ngay.
-- inputFile.set(...) nối file đó vào **@InputFile** của consumer.
-- Gradle có thể suy ra quan hệ thực thi giữa consumer và producer: không đọc file trước khi task tạo nó.
+- `singleTask` is a **TaskProvider<WriteOne>**.
+- `task.reportFile` is a **RegularFileProperty with `@OutputFile`** on the task's getter.
+- `flatMap` creates a Provider to the output file without calling `singleTask.get()` immediately.
+- `inputFile.set(...)` wires that file to the consumer's **@InputFile**.
+- Gradle can infer the execution relationship between consumer and producer: it will not read the file before the producing task creates it.
 
-Đừng thay nối này bằng code eager:
+Do not replace this wiring with eager code:
 
 ~~~groovy
-// Không nên: lấy File và dùng ngay ở pha configuration.
+// Avoid: retrieving File and using it right in configuration phase.
 def f = singleTask.get().reportFile.get().asFile
 ~~~
 
-Đoạn trên yêu cầu hiện thực hóa/truy vấn quá sớm, và nếu sau đó tự bọc file trong một Provider khác không mang dependency, Gradle có thể mất quan hệ task mà bạn mong đợi. **Đường dẫn có đúng không có nghĩa quan hệ phụ thuộc task đã được khai báo đúng.**
+The snippet above forces early realization/querying, and if you then wrap the file in another Provider lacking dependency metadata, Gradle may lose the task relationship you expected. **Having the right path does not mean task dependencies were properly declared.**
 
-### 8.1. Khi một output directory được consumer dùng làm input
+### 8.1. When an output directory is used by a consumer as input
 
-Đối với @OutputDirectory, consumer có thể dùng @InputDirectory với DirectoryProperty:
+For `@OutputDirectory`, a consumer can use `@InputDirectory` with `DirectoryProperty`:
 
 ~~~groovy
 abstract class ReadSiteIndex extends DefaultTask {
@@ -795,21 +795,21 @@ tasks.register('readSiteIndex', ReadSiteIndex) {
 }
 ~~~
 
-Đây là **đoạn bổ sung** cho build.gradle của bài lab; cần import InputDirectory ở đầu file. Do TaskProvider được nối tới output directory của producer, Gradle có thể suy ra dependency. Consumer thực sự đọc index.txt trong thư mục mà producer đã khai báo.
+This is an **additional snippet** for the lab's `build.gradle`; it requires importing `InputDirectory` at the top of the file. Because `TaskProvider` is wired to the producer's output directory, Gradle can infer the dependency. The consumer actually reads `index.txt` inside the directory declared by the producer.
 
-Nếu consumer chỉ cần một file cụ thể trong output directory, bạn có thể thiết kế một RegularFileProperty provider tới file con qua API directory.file(...), nhưng phải giữ đúng dependency và annotation đầu vào. Với nhiều file, dùng InputFiles và file collection được nối từ task producer theo cơ chế Gradle hỗ trợ, tránh tự lấy File bằng get() lúc configuration.
+If the consumer only needs a specific file inside an output directory, you can design a `RegularFileProperty` provider pointing to the child file via `directory.file(...)`, while preserving dependency metadata and input annotations. For multiple files, use `@InputFiles` and a file collection wired from the producer task per Gradle-supported mechanisms, avoiding calling `get()` on Files during configuration.
 
-## 9. @OutputFiles khác @OutputDirectory trong tình huống động
+## 9. @OutputFiles vs @OutputDirectory in dynamic scenarios
 
-Ví dụ task tạo 10 file cấu hình với tên phụ thuộc danh sách các module. Nếu danh sách module đã được cung cấp bằng một Provider trong configuration, bạn **có thể** tính ra một danh sách path có thể mô tả qua @OutputFiles.
+For example, a task generates 10 config files whose names depend on a list of modules. If the module list is already supplied via a Provider during configuration, you **can** compute a list of paths describable through `@OutputFiles`.
 
-Nếu task phải chạy một công cụ chỉ biết tạo ra những file nào **sau khi thực thi**, thì không thể khai báo đúng danh sách @OutputFiles bằng một bước tĩnh trước action. Trong trường hợp task quản lý toàn bộ thư mục output dành riêng, @OutputDirectory thường phù hợp hơn.
+If the task must run a tool that only reveals which files it generated **after execution**, you cannot accurately declare the `@OutputFiles` list statically before the action. In cases where the task manages an entire dedicated output directory, `@OutputDirectory` usually fits better.
 
-**Tuy nhiên, chọn directory không thay cho khai báo input:** Nếu danh sách module ảnh hưởng output, vẫn phải khai báo nó bằng @Input, @InputFiles hoặc các mô hình input tương đương. Gradle cần biết **điều kiện nào thay đổi kết quả**, bất kể kết quả có bao nhiêu file.
+**However, choosing a directory does not replace declaring inputs:** If the module list affects outputs, you must still declare it with `@Input`, `@InputFiles`, or equivalent input models. Gradle needs to know **what conditions alter the result**, regardless of how many files are produced.
 
-### 9.1. Một task vừa có file output vừa có directory output?
+### 9.1. Can one task have both a file output and a directory output?
 
-Có thể có task sinh một file manifest riêng và một thư mục dữ liệu khác, nếu chúng **không chồng lên nhau** và đều được task quản lý:
+A task can produce a separate manifest file and another data directory, provided they **do not overlap** and are both managed by the task:
 
 ~~~groovy
 abstract class CompositeOutput extends DefaultTask {
@@ -821,37 +821,37 @@ abstract class CompositeOutput extends DefaultTask {
 }
 ~~~
 
-Đây là một **skeleton** minh họa kiểu property, không phải task độc lập chạy được vì chưa có @TaskAction và chưa cấu hình đường dẫn. Khi triển khai, nên để manifestFile ở một path riêng, chẳng hạn build/generated/composite/manifest.json và assetsDir ở build/generated/composite/assets; tránh khai báo một directory chứa những file đồng thời được task khác sở hữu.
+This is a **skeleton** illustrating property types, not a standalone runnable task because it lacks `@TaskAction` and path configuration. When implementing, keep `manifestFile` at its own path, such as `build/generated/composite/manifest.json`, and `assetsDir` at `build/generated/composite/assets`; avoid declaring a directory containing files simultaneously owned by another task.
 
-Với một task tự khai báo cả file và thư mục **trùng lắp nhau**, Gradle và công cụ dọn output khó phân biệt tài nguyên; ưu tiên chọn một đơn vị sở hữu rõ ràng thay vì annotate mọi cấp của cùng một cây.
+If one task declares both files and directories **overlapping one another**, Gradle and output-cleaning tools struggle to distinguish resources; prefer choosing clear units of ownership rather than annotating every level of the same tree.
 
-## 10. @OutputFiles và file tree: hệ quả với build cache
+## 10. @OutputFiles and file trees: consequences for the build cache
 
-Trong Gradle, **FileTree** là tập file được duyệt theo thư mục và pattern. FileTree rất hữu ích khi đọc input files, nhưng khi dùng trực tiếp như một phần output của @OutputFiles có vấn đề:
+In Gradle, a **FileTree** is a set of files traversed by directory and pattern. `FileTree` is very useful when reading input files, yet using it directly as part of `@OutputFiles` has drawbacks:
 
-- Những file có mặt có thể phụ thuộc vào chính quá trình thực thi task, khiến tập output khó biết trước.
-- Tài liệu @OutputFiles quy định **task output caching bị tắt khi tập output chứa file tree**.
-- Cách làm này còn có thể khiến ownership/tracking không rõ ràng nếu pattern quét vào khu vực do task khác ghi.
+- Which files exist may depend on the task execution itself, making the output set hard to know beforehand.
+- `@OutputFiles` documentation states that **task output caching is disabled when the output set contains a file tree**.
+- This approach can also blur ownership/tracking if patterns scan into areas written by another task.
 
-Ví dụ mô tả không khuyến nghị:
+Unrecommended pattern:
 
 ~~~groovy
-// Anti-pattern: dùng fileTree quét thư mục làm "danh sách output".
-// Không phải một đoạn task hoàn chỉnh.
+// Anti-pattern: using fileTree to scan a directory as an "output list".
+// Not a complete task snippet.
 resultFiles.from(fileTree('build/generated/shared'))
 ~~~
 
-Thay vì vậy:
+Instead:
 
-- Nếu có **hai đường dẫn file xác định**: dùng resultFiles.from(fileAProvider, fileBProvider) với @OutputFiles.
-- Nếu một task sở hữu **cả thư mục với cây file thay đổi**: dùng @OutputDirectory trên DirectoryProperty.
-- Nếu nhiều task cần ghi kết quả: tách output directories, hoặc khai báo các output file rời nhau, bảo đảm ownership không chồng lắp.
+- If you have **two known file paths**: use `resultFiles.from(fileAProvider, fileBProvider)` with `@OutputFiles`.
+- If one task owns **an entire directory with a varying file tree**: use `@OutputDirectory` on `DirectoryProperty`.
+- If multiple tasks must write results: separate output directories, or declare disjoint output files ensuring ownership does not overlap.
 
-Đừng chọn @OutputFiles chỉ vì muốn “bật cache”: cả @OutputFiles và @OutputDirectory đều là khai báo đầu ra; khả năng cache còn phụ thuộc nhiều điều kiện khác.
+Do not choose `@OutputFiles` merely hoping to "enable cache": both `@OutputFiles` and `@OutputDirectory` are output declarations; cacheability still depends on multiple other conditions.
 
-## 11. Overlapping outputs và parallel build
+## 11. Overlapping outputs and parallel builds
 
-Một cấu hình sai phổ biến:
+A common misconfiguration:
 
 ~~~text
 Task A -> @OutputFile build/generated/a.txt
@@ -859,11 +859,11 @@ Task B -> @OutputDirectory build/generated/
 Task C -> @OutputFile build/generated/a.txt
 ~~~
 
-- A và C cùng khai báo một file, trực tiếp xung đột.
-- B khai báo sở hữu cả thư mục bao chứa a.txt, nên đụng output của A/C.
-- Khi chạy song song, nhiều task có thể ghi/xóa cùng file; output cache và dọn stale output có thể không an toàn.
+- A and C declare the exact same file, directly colliding.
+- B claims ownership over the entire directory containing `a.txt`, colliding with A/C's outputs.
+- Under parallel execution, multiple tasks may write/delete the same file; output caching and stale output cleanup become unsafe.
 
-Cấu hình tốt hơn:
+Better configuration:
 
 ~~~text
 Task A -> build/generated/taskA/a.txt
@@ -871,29 +871,29 @@ Task B -> build/generated/taskB/
 Task C -> build/generated/taskC/a.txt
 ~~~
 
-Mỗi task có output path riêng. Khi một task **cần dùng** output của task khác, hãy khai báo qua input provider hoặc dependency phù hợp, không cho consumer đồng thời khai báo output của producer thành output riêng của mình.
+Each task has its own output path. When one task **needs to use** another task's output, declare it via an input provider or appropriate dependency; never let the consumer also declare the producer's output as its own output.
 
-### 11.1. Không nhầm đường dẫn con với quyền sở hữu
+### 11.1. Do not confuse shared parent paths with ownership
 
-Một project có thể chia sẻ buildDirectory cho nhiều task nhưng nên đặt đầu ra khác nhau bên dưới nó. Sự tồn tại của build/generated chung **không phải vấn đề** nếu mỗi task đăng ký chính xác những file/directory không đè lên nhau.
+A project can share `buildDirectory` across many tasks while placing distinct outputs underneath it. The existence of a shared `build/generated` folder **is not a problem** if each task registers exact non-overlapping files/directories.
 
-Vấn đề là khi bạn annotate **toàn bộ build/generated** là @OutputDirectory của một task, trong lúc task khác cũng ghi một phần bên trong; lúc ấy Gradle không biết mỗi output thuộc về ai và có thể tắt caching.
+The problem occurs when you annotate **all of `build/generated`** as one task's `@OutputDirectory` while another task also writes part of its content inside; Gradle then cannot tell which output belongs to whom and may disable caching.
 
-### 11.2. Vì sao không nên ghi output vào src/main?
+### 11.2. Why avoid writing outputs into src/main?
 
-Thư mục src/main/java hoặc src/main/resources thường chứa **source do developer quản lý**. Đưa file do task tự sinh vào đó có thể tạo file chưa được ignore, khiến Git bẩn, và khó bảo đảm task dọn đúng kết quả của mình.
+`src/main/java` or `src/main/resources` typically hold **developer-managed sources**. Putting task-generated files there can leave untracked files, dirty Git status, and make it hard to guarantee tasks cleanly remove their own outputs.
 
-Ưu tiên thư mục dưới layout.buildDirectory, ví dụ:
+Prefer directories under `layout.buildDirectory`, for example:
 
 ~~~groovy
 reportDir.set(layout.buildDirectory.dir('generated/codegen'))
 ~~~
 
-Nếu task sinh Java source cho compileJava, hãy khai báo output directory của task và **nối task output vào Java source set** theo API của Gradle, để Gradle suy ra dependency thay vì sửa src/main/java bằng tay.
+If a task generates Java sources for `compileJava`, declare the task's output directory and **wire the task output into the Java source set** via Gradle's API so Gradle infers dependencies instead of manually modifying `src/main/java`.
 
-## 12. Annotation output và runtime API: hai cách mô tả cùng thông tin
+## 12. Output annotations and runtime API: two ways to describe the same metadata
 
-Bạn không bắt buộc phải tạo custom task class cho mọi tác vụ nhỏ. Với task ad-hoc, Gradle cung cấp runtime API **outputs.file**, **outputs.files**, **outputs.dir**:
+You do not have to create a custom task class for every small job. For ad-hoc tasks, Gradle provides runtime APIs **outputs.file**, **outputs.files**, **outputs.dir**:
 
 ~~~groovy
 tasks.register('adHocReport') {
@@ -911,189 +911,189 @@ tasks.register('adHocReport') {
 }
 ~~~
 
-Có thể chạy bằng:
+Can be run with:
 
 ~~~bash
 ./gradlew -q adHocReport
 ~~~
 
-Nếu không có -PadHocLabel, file build/generated/adhoc/report.txt chứa dòng:
+Without `-PadHocLabel`, `build/generated/adhoc/report.txt` contains the line:
 
 ~~~text
 simple
 ~~~
 
-Các cặp tương ứng:
+Corresponding pairs:
 
-| Trong custom task type | Trong ad-hoc task |
+| In a custom task type | In an ad-hoc task |
 |---|---|
 | @Input Property<String> | inputs.property('name', provider) |
 | @OutputFile RegularFileProperty | outputs.file(providerOrFile) |
 | @OutputFiles ConfigurableFileCollection | outputs.files(fileCollectionOrProviders) |
 | @OutputDirectory DirectoryProperty | outputs.dir(directoryProviderOrFile) |
 
-**Ưu tiên custom task type khi task phức tạp hoặc dùng lại nhiều nơi:** annotation cung cấp hợp đồng rõ ràng, kiểm tra input/output và tích hợp tốt với managed Property. Với script ngắn, runtime API vẫn hữu ích nếu bạn khai báo đầy đủ cả input lẫn output.
+**Prefer custom task types when tasks are complex or reused across places:** annotations provide clear contracts, input/output validation, and clean integration with managed Properties. For short scripts, runtime APIs remain useful provided you declare both inputs and outputs completely.
 
-**Không khai báo output hai lần một cách vô ý:** Nếu property của custom task đã có @OutputFile, không cần thêm outputs.file(...) cho cùng path chỉ để “Gradle thấy chắc hơn”. Hai cơ chế là hai cách đăng ký thông tin; dùng nhất quán để tránh hiểu nhầm.
+**Do not accidentally declare outputs twice:** If a custom task property already has `@OutputFile`, there is no need to also call `outputs.file(...)` for the same path just to "make sure Gradle sees it". The two mechanisms are two ways of registering the same metadata; use them consistently to avoid confusion.
 
-## 13. Nên hiểu build cache, UP-TO-DATE và incremental execution khác nhau
+## 13. Understanding how build cache, UP-TO-DATE, and incremental execution differ
 
-Ba khái niệm thường bị trộn lẫn:
+Three concepts are often mixed up:
 
-1. **UP-TO-DATE:** Gradle so sánh inputs/outputs đã ghi nhận và nhận thấy task không cần chạy lại.
-2. **FROM-CACHE:** Gradle tái sử dụng output đã cache của task đủ điều kiện khi cache key phù hợp, có thể không cần chạy action.
-3. **Incremental execution:** Khi task **phải chạy**, một task type có thể chỉ xử lý những input files thực sự thay đổi thông qua InputChanges nếu đã thiết kế incremental input annotation phù hợp.
+1. **UP-TO-DATE:** Gradle compares recorded inputs/outputs and finds the task does not need to rerun.
+2. **FROM-CACHE:** Gradle reuses cached outputs of an eligible task when the cache key matches, potentially skipping the action.
+3. **Incremental execution:** When a task **must run**, a task type may process only input files that actually changed via `InputChanges` if designed with appropriate incremental input annotations.
 
-**@OutputFile/@OutputFiles/@OutputDirectory không tự biến task thành task incremental theo nghĩa InputChanges.** Chúng khai báo kết quả cần theo dõi. Muốn triển khai incremental processing, cần các @InputFiles/@InputDirectory liên quan, @Incremental hoặc @SkipWhenEmpty nếu phù hợp, và @TaskAction nhận InputChanges để xử lý sự khác biệt.
+**`@OutputFile`/`@OutputFiles`/`@OutputDirectory` do not automatically turn a task into an incremental task in the `InputChanges` sense.** They declare tracked results. To implement incremental processing, you need relevant `@InputFiles`/`@InputDirectory`, `@Incremental` or `@SkipWhenEmpty` if appropriate, and a `@TaskAction` accepting `InputChanges` to handle deltas.
 
-Ví dụ chọn công cụ:
+Tool selection examples:
 
-| Mục tiêu | Cơ chế chính |
+| Goal | Primary mechanism |
 |---|---|
-| Không chạy lại task khi input/output không đổi | Khai báo inputs + outputs đúng |
-| Lấy output từ cache thay vì chạy action | Cacheable task + khai báo input/output đúng + bật cache và đáp ứng điều kiện |
-| Chỉ xử lý input files đổi trong một task phải chạy | Incremental task implementation dùng InputChanges |
-| Buộc chạy lại task để chẩn đoán | --rerun-tasks |
-| Xóa output build do task clean quản lý | clean (không phải xóa dependency cache) |
+| Do not rerun task when inputs/outputs are unchanged | Declare inputs + outputs accurately |
+| Fetch output from cache instead of running action | Cacheable task + accurate input/output declarations + cache enabled and conditions met |
+| Only process changed input files inside a running task | Incremental task implementation using `InputChanges` |
+| Force task rerun for diagnostics | `--rerun-tasks` |
+| Clean build outputs managed by `clean` task | `clean` (not wiping dependency cache) |
 
-Không nên chạy --rerun-tasks cho mọi lượt CI vì sẽ bỏ lợi ích UP-TO-DATE và task output cache. Nếu task chạy sai do annotation thiếu, sửa model input/output mới là giải pháp bền vững.
+Do not pass `--rerun-tasks` on every CI run because it discards UP-TO-DATE and task output cache benefits. If a task misbehaves due to missing annotations, fixing the input/output model is the sustainable solution.
 
-## 14. Các lỗi thường gặp và cách sửa
+## 14. Common errors and fixes
 
-### Lỗi 1: Task có @OutputFile nhưng luôn chạy lại
+### Error 1: Task has @OutputFile yet always reruns
 
-**Kiểm tra:** Task có @Input luôn thay đổi không? Có code viết timestamp/random mỗi lần? File output có bị task khác xóa/sửa không? Path output có được cấu hình ổn định không? Task implementation hay Gradle version có thay đổi không? Có --rerun-tasks hoặc outputs.upToDateWhen { false } trong build không?
+**Check:** Does the task have an `@Input` that constantly changes? Does code write timestamps/random values every time? Is the output file deleted/modified by another task? Is the output path configured stably? Did task implementation or Gradle version change? Is `--rerun-tasks` or `outputs.upToDateWhen { false }` in the build?
 
-**Cách sửa:** Thu hẹp đầu vào đúng, tạo đầu ra ổn định, tách ownership và bỏ thao tác ép rerun không cần thiết. Annotation đúng chỉ là một phần của điều kiện UP-TO-DATE.
+**Fix:** Narrow inputs accurately, produce deterministic outputs, isolate ownership, and remove unnecessary forced-rerun logic. Proper annotations are only part of UP-TO-DATE requirements.
 
-### Lỗi 2: Task bị UP-TO-DATE dù input nghiệp vụ thay đổi
+### Error 2: Task stays UP-TO-DATE despite business inputs changing
 
-**Nguyên nhân:** Task đọc environment, file ngoài hoặc property khác nhưng chưa khai báo là input.
+**Cause:** Task reads environment variables, external files, or other properties without declaring them as inputs.
 
-**Cách sửa:** Dùng @Input, @InputFile, @InputFiles hoặc annotation phù hợp. Khi đọc file, khai báo path sensitivity/normalization khi cần; đừng kỳ vọng Gradle tự theo dõi mọi lần gọi System.getenv hoặc File.text trong action.
+**Fix:** Use `@Input`, `@InputFile`, `@InputFiles`, or suitable annotations. When reading files, declare path sensitivity/normalization as needed; do not expect Gradle to automatically track every `System.getenv` or `File.text` call inside an action.
 
-### Lỗi 3: @OutputFile trỏ vào thư mục hoặc @OutputDirectory trỏ vào file
+### Error 3: @OutputFile points to a directory or @OutputDirectory points to a file
 
-**Nguyên nhân:** Chọn annotation sai loại output.
+**Cause:** Wrong output annotation type chosen.
 
-**Cách sửa:** @OutputFile dùng RegularFileProperty cho file, @OutputDirectory dùng DirectoryProperty cho directory. Kiểm tra path và việc đã tồn tại một file/dir trái kiểu tại đó. Gradle có cơ chế validation output; không nên bỏ qua lỗi.
+**Fix:** `@OutputFile` uses `RegularFileProperty` for a file; `@OutputDirectory` uses `DirectoryProperty` for a directory. Check paths and whether an entry of the wrong type already exists there. Gradle performs output validation; do not ignore these errors.
 
-### Lỗi 4: @OutputFiles thiếu một file task thực sự sinh
+### Error 4: @OutputFiles misses a file the task actually creates
 
-**Nguyên nhân:** Danh sách được cấu hình thiếu, hoặc task tạo tên file động sau khi Gradle đã xác định outputs.
+**Cause:** Configured list is incomplete, or the task creates dynamic filenames after Gradle evaluates outputs.
 
-**Cách sửa:** Bổ sung tất cả file có thể xác định trước; nếu không thể và task sở hữu cả cây, chuyển sang output directory riêng với @OutputDirectory. Đừng để file sinh ra mà không có ai sở hữu trong mô hình task.
+**Fix:** Add all predeterminable files; if impossible and the task owns the whole tree, switch to a dedicated output directory with `@OutputDirectory`. Do not produce unowned files outside the task model.
 
-### Lỗi 5: Dùng @OutputFiles trên FileTree nhưng muốn FROM-CACHE
+### Error 5: Using @OutputFiles on a FileTree while expecting FROM-CACHE
 
-**Nguyên nhân:** FileTree trong tập output làm task output caching bị vô hiệu hóa theo API.
+**Cause:** A `FileTree` in the output set disables task output caching per the API.
 
-**Cách sửa:** Chuyển sang file collection tường minh hoặc một DirectoryProperty cho toàn bộ output tree tùy bài toán. Sau đó đánh giá khả năng cacheable của task độc lập, không mặc định annotation mới sẽ đủ.
+**Fix:** Switch to an explicit file collection or a single `DirectoryProperty` for the entire output tree depending on the problem. Then evaluate the task's cacheability independently; do not assume the new annotation alone suffices.
 
-### Lỗi 6: Hai task cùng ghi vào một directory
+### Error 6: Two tasks write into the same directory
 
-**Nguyên nhân:** Output overlap; task không có vùng kết quả riêng.
+**Cause:** Output overlap; tasks lack isolated result areas.
 
-**Cách sửa:** Dùng output paths riêng dưới layout.buildDirectory, chuyển file cần dùng từ producer sang consumer qua Provider. Đừng để hai task cùng sở hữu file nếu một task thực sự chỉ đọc nó.
+**Fix:** Use separate output paths under `layout.buildDirectory`, and pass files needed by consumers from producers via Providers. Never let two tasks share ownership of a file if one task actually only reads it.
 
-### Lỗi 7: Consumer chạy trước producer hoặc thiếu file
+### Error 7: Consumer runs before producer or misses the file
 
-**Nguyên nhân:** Chỉ truyền đường dẫn String/File thủ công, chưa nối TaskProvider output tới input. Nếu dùng một Provider tự tạo không mang task dependency, Gradle không thể luôn suy ra quan hệ producer.
+**Cause:** Passed raw String/File paths manually without wiring `TaskProvider` output to input. Using a custom Provider lacking task dependency metadata prevents Gradle from always inferring the producer relationship.
 
-**Cách sửa:** Dùng taskProvider.flatMap { it.outputFile } với @OutputFile trực tiếp trên getter, rồi inputFile.set(...) vào @InputFile. Đảm bảo consumer task type có annotation đúng và không gọi get() để mở file trong configuration.
+**Fix:** Use `taskProvider.flatMap { it.outputFile }` with `@OutputFile` directly on the getter, then `inputFile.set(...)` into `@InputFile`. Ensure the consumer task type has proper annotations and does not call `get()` to open files during configuration.
 
-### Lỗi 8: Build cache không hoạt động dù task có đủ output annotations
+### Error 8: Build cache does not activate despite complete output annotations
 
-**Nguyên nhân:** Task chưa được opt-in cacheable; input/output không phù hợp; có FileTree trong outputs, output overlap hoặc điều kiện khác của Gradle.
+**Cause:** Task has not opted in as cacheable; inputs/outputs unsuitable; `FileTree` in outputs, output overlap, or other Gradle conditions.
 
-**Cách sửa:** Sau khi xác nhận task deterministic và khai báo input/output hoàn chỉnh, đánh giá @CacheableTask và các giới hạn của caching. Dùng --info để xem lý do Gradle không cache; tránh tuyên bố có cache chỉ vì kết quả UP-TO-DATE.
+**Fix:** After verifying the task is deterministic and inputs/outputs are complete, evaluate `@CacheableTask` and caching constraints. Use `--info` to inspect why Gradle did not cache; avoid claiming caching works just because runs say UP-TO-DATE.
 
-### Lỗi 9: Task dùng DirectoryProperty nhưng file mới tạo thủ công không làm task rerun
+### Error 9: Task uses DirectoryProperty yet a manually created file does not trigger rerun
 
-**Giải thích:** Gradle có thể bỏ qua file thêm vào output directory ngoài tập file đã ghi nhận. Đây không phải bằng chứng annotation sai; phải xác định task nào có trách nhiệm quản lý/dọn file ấy.
+**Explanation:** Gradle may ignore extra files added to an output directory outside recorded outputs. This does not prove the annotation is broken; clarify which task is responsible for managing/cleaning that file.
 
-**Cách sửa:** Giữ output directory riêng và thực hiện việc quản lý file trong action theo hợp đồng của task; không phụ thuộc những file lạ do thao tác bên ngoài.
+**Fix:** Keep output directories isolated and handle file management inside the action per task contract; do not rely on stray external files.
 
-### Lỗi 10: Code Java ứng dụng bị gắn @OutputFile
+### Error 10: Application Java code annotated with @OutputFile
 
-**Nguyên nhân:** Nhầm annotation của **Gradle task implementation** với annotation dữ liệu trong mã ứng dụng Java.
+**Cause:** Confusing **Gradle task implementation** annotations with data annotations inside Java application code.
 
-**Cách sửa:** Đặt @OutputFile/@OutputFiles/@OutputDirectory trên property của class **extends DefaultTask** (Groovy/Java/Kotlin theo cách xây plugin), không đặt trên class Java main bình thường. Plugin Gradle phải load được class task type trước khi dùng nó.
+**Fix:** Place `@OutputFile`/`@OutputFiles`/`@OutputDirectory` on properties of classes **extending DefaultTask** (Groovy/Java/Kotlin when building plugins), never on ordinary Java main classes. Gradle plugins must load task type classes before using them.
 
-### Lỗi 11: File output được tạo trong thư mục source được Git theo dõi
+### Error 11: Output files generated inside Git-tracked source directories
 
-**Nguyên nhân:** Task ghi vào src/main/resources hoặc source directory mà không có quyền sở hữu riêng.
+**Cause:** Task writes to `src/main/resources` or source directories without exclusive ownership.
 
-**Cách sửa:** Sinh file dưới build/generated...; cấu hình consumer/source set để lấy từ task output. Việc giữ source tree sạch giúp build dễ tái lập và tránh thay đổi repository ngoài ý muốn.
+**Fix:** Generate files under `build/generated...`; configure consumers/source sets to consume from task outputs. Keeping the source tree clean makes builds reproducible and prevents unintended repository diffs.
 
-## 15. Checklist đánh giá một custom task có output
+## 15. Checklist for reviewing a custom task with outputs
 
-Trước khi đưa task vào plugin dùng chung, hãy tự hỏi:
+Before putting a task into a shared plugin, ask yourself:
 
-1. **Đầu ra là file, tập file hay directory?** Chọn một annotation tương ứng.
-2. **Task có thực sự sinh đúng các file/thư mục khai báo không?** Kiểm tra path, tên file, charset, cách tạo và quyền ghi.
-3. **Mọi input ảnh hưởng kết quả đã được khai báo chưa?** Không đọc biến môi trường/file ngoài một cách vô hình.
-4. **Đầu ra có thuộc một task duy nhất không?** Kiểm tra tránh trùng file/directory với task khác.
-5. **Path có nằm dưới layout.buildDirectory khi phù hợp không?** Tránh đường dẫn tuyệt đối hoặc viết vào source tree.
-6. **Có giữ Provider lazy không?** Tránh gọi get() trong configuration khi không cần.
-7. **Consumer có nối từ output Provider không?** Ưu tiên inferred task dependency.
-8. **Có test UP-TO-DATE không?** Chạy task hai lần, sửa input, xóa output rồi chạy lại.
-9. **Có xét đến tính deterministic/cacheability không?** Annotation output không đủ để bật build cache.
-10. **Nếu có nhiều file, đã chọn đúng @OutputFiles vs @OutputDirectory chưa?** Đừng dùng FileTree cho output tùy tiện.
-11. **Khi task bị lỗi giữa chừng, có để lại output một phần không?** Xem cách hành động task ghi tệp an toàn, validation và khả năng rerun.
-12. **Có thông điệp lỗi rõ khi input bắt buộc thiếu không?** Để Gradle phát hiện property chưa được cấu hình, hoặc ném lỗi có ngữ cảnh thích hợp.
+1. **Is the output a file, a set of files, or a directory?** Choose the corresponding annotation.
+2. **Does the task actually produce the exact files/directories declared?** Verify paths, filenames, charsets, creation logic, and write permissions.
+3. **Are all inputs affecting results declared?** Never silently read environment variables or external files.
+4. **Do outputs belong exclusively to one task?** Check to avoid file/directory collisions with other tasks.
+5. **Are paths placed under `layout.buildDirectory` when appropriate?** Avoid absolute paths or writing into source trees.
+6. **Are Providers kept lazy?** Avoid calling `get()` during configuration unless necessary.
+7. **Do consumers wire from output Providers?** Prefer inferred task dependencies.
+8. **Has UP-TO-DATE been tested?** Run the task twice, modify input, delete output, and rerun.
+9. **Have determinism/cacheability been evaluated?** Output annotations alone are not enough to enable the build cache.
+10. **If producing multiple files, was `@OutputFiles` vs `@OutputDirectory` chosen properly?** Do not misuse `FileTree` for outputs.
+11. **If a task fails mid-way, could it leave partial outputs?** Check safe file-writing action design, validation, and rerun safety.
+12. **Are error messages clear when required inputs are missing?** Let Gradle catch unconfigured properties or throw contextual errors appropriately.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-check exercises
 
-**Bài 1.** Một task luôn tạo đúng một file build/generated/report.json. Chọn @OutputFile, @OutputFiles hay @OutputDirectory? Managed property nên dùng là gì?
+**Exercise 1.** A task always generates exactly one file `build/generated/report.json`. Choose `@OutputFile`, `@OutputFiles`, or `@OutputDirectory`? Which managed property should be used?
 
-**Bài 2.** Task sinh ba file fixed: a.txt, b.txt, c.txt. Tên file đã biết trước khi execution. Annotation và property nào diễn tả trực tiếp nhất?
+**Exercise 2.** A task generates three fixed files: `a.txt`, `b.txt`, `c.txt`. Filenames are known before execution. Which annotation and property express this most directly?
 
-**Bài 3.** Task chạy một công cụ sinh 5–50 file với tên phụ thuộc nội dung input và sở hữu toàn bộ thư mục build/generated/docs. Nếu không thể khai báo danh sách file trước action, nên chọn gì?
+**Exercise 3.** A task runs a tool generating 5–50 files whose names depend on input contents and owns the entire `build/generated/docs` directory. If the file list cannot be declared before the action, what should be chosen?
 
-**Bài 4.** Một task có @OutputFile cho report.txt nhưng đọc project property reportTitle mà không khai báo @Input. Lần sau chỉ reportTitle đổi, Gradle có bắt buộc biết task phải rerun không?
+**Exercise 4.** A task has `@OutputFile` for `report.txt` yet reads the project property `reportTitle` without declaring `@Input`. Next time only `reportTitle` changes — is Gradle guaranteed to know the task must rerun?
 
-**Bài 5.** Vì sao hai task khác nhau đều khai báo @OutputDirectory trỏ tới build/generated/ là rủi ro, dù action của chúng viết hai file khác nhau?
+**Exercise 5.** Why is it risky for two different tasks to both declare `@OutputDirectory` pointing to `build/generated/`, even if their actions write two different files?
 
-**Bài 6.** Một task có @OutputFiles trả FileTree của thư mục build/generated. Điều gì xảy ra với task output caching?
+**Exercise 6.** A task has `@OutputFiles` returning a `FileTree` of `build/generated`. What happens to task output caching?
 
-**Bài 7.** Consumer có @InputFile và producer có @OutputFile RegularFileProperty. Cần nối inputFile từ TaskProvider của producer thế nào để Gradle biết dependency?
+**Exercise 7.** A consumer has `@InputFile` and a producer has `@OutputFile RegularFileProperty`. How must `inputFile` be wired from the producer's `TaskProvider` so Gradle knows the dependency?
 
-**Bài 8.** Task đã chạy một lần và không đổi input/output. Lần thứ hai báo UP-TO-DATE. Điều này có chứng minh task cacheable và lấy FROM-CACHE không?
+**Exercise 8.** A task ran once and inputs/outputs did not change. The second run reports `UP-TO-DATE`. Does this prove the task is cacheable and retrieved `FROM-CACHE`?
 
-**Bài 9.** @OutputDirectory có tự tạo hàng loạt file index.html, style.css, app.js không? Ai phải viết nội dung các file đó?
+**Exercise 9.** Does `@OutputDirectory` automatically generate `index.html`, `style.css`, and `app.js`? Who must write the contents of those files?
 
-**Bài 10.** Bạn sửa input, task thực thi lại toàn bộ, nhưng chỉ muốn xử lý file input thực sự thay đổi. Có thể đạt mục tiêu đó chỉ nhờ @OutputFiles không?
+**Exercise 10.** You edit an input, the task re-executes fully, yet you want to process only the input files that actually changed. Can that goal be achieved using `@OutputFiles` alone?
 
-**Bài 11.** Trong dự án Groovy DSL, bạn định khai báo một output là @OutputFile File outputFile = new File('build/a.txt') ngay ở cấp root để ghi file. Có gì kém hơn việc dùng @OutputFile abstract RegularFileProperty getOutputFile() trong custom task type và layout.buildDirectory?
+**Exercise 11.** In a Groovy DSL project, you plan to declare an output as `@OutputFile File outputFile = new File('build/a.txt')` right at the root level to write files. What is inferior compared to using `@OutputFile abstract RegularFileProperty getOutputFile()` in a custom task type and `layout.buildDirectory`?
 
-**Bài 12.** Khi chạy ./gradlew inspectOne từ dự án lab mà report.txt chưa tồn tại, tại sao Gradle có thể tự chạy writeOne trước mà không cần dependsOn tường minh trong inspectOne?
+**Exercise 12.** When running `./gradlew inspectOne` in the lab project while `report.txt` does not exist yet, why can Gradle automatically run `writeOne` first without an explicit `dependsOn` inside `inspectOne`?
 
-### Đáp án gợi ý
+### Suggested answers
 
-1. **@OutputFile + RegularFileProperty**: đúng một file.
-2. **@OutputFiles + ConfigurableFileCollection**: mô tả danh sách ba output files đã biết.
-3. **@OutputDirectory + DirectoryProperty**, với thư mục chỉ thuộc task đó.
-4. **Không**. Nếu reportTitle ảnh hưởng output, phải khai báo @Input/Provider hoặc mô hình tương đương.
-5. **Overlap**: Gradle khó phân biệt output ownership, không an toàn cho parallel execution/cache/stale cleanup.
-6. **Output caching bị vô hiệu hóa** nếu @OutputFiles chứa FileTree.
-7. Ví dụ inputFile.set(producer.flatMap { it.outputFile }) với outputFile là getter annotated @OutputFile.
-8. **Không**. UP-TO-DATE và FROM-CACHE khác nhau; task type còn cần đủ điều kiện để cache.
-9. **Không**. @OutputDirectory chỉ khai báo; @TaskAction hoặc công cụ được task gọi phải tự viết file.
-10. **Không**. Đó là thiết kế incremental input processing qua InputChanges và các annotation input phù hợp.
-11. Managed property hỗ trợ lazy configuration, task dependency, đường dẫn linh hoạt; nên khai báo trên task type và gán qua layout.buildDirectory.
-12. Vì Provider lấy từ TaskProvider và @OutputFile của producer mang thông tin phụ thuộc đến @InputFile của consumer.
+1. **@OutputFile + RegularFileProperty**: exactly one file.
+2. **@OutputFiles + ConfigurableFileCollection**: describes a list of three known output files.
+3. **@OutputDirectory + DirectoryProperty**, with a directory dedicated solely to that task.
+4. **No**. If `reportTitle` affects outputs, you must declare `@Input`/Provider or an equivalent model.
+5. **Overlap**: Gradle struggles to distinguish output ownership, unsafe for parallel execution/caching/stale cleanup.
+6. **Output caching is disabled** if `@OutputFiles` contains a `FileTree`.
+7. For example, `inputFile.set(producer.flatMap { it.outputFile })` where `outputFile` is an `@OutputFile`-annotated getter.
+8. **No**. `UP-TO-DATE` and `FROM-CACHE` differ; the task type must also meet caching requirements.
+9. **No**. `@OutputDirectory` is only a declaration; `@TaskAction` or tools invoked by the task must write the files themselves.
+10. **No**. That requires incremental input processing design via `InputChanges` and appropriate input annotations.
+11. Managed properties support lazy configuration, task dependencies, and flexible paths; declare them on the task type and assign via `layout.buildDirectory`.
+12. Because the Provider obtained from the producer's `TaskProvider` and `@OutputFile` carries dependency metadata into the consumer's `@InputFile`.
 
-## Tài liệu chính thức để đọc sâu
+## Official Documentation for Further Reading
 
-- [Gradle User Manual — Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): các annotation input/output, managed types và task type.
-- [Gradle User Manual — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html): dấu vết input/output, UP-TO-DATE, validation và inferred dependencies.
-- [Gradle User Manual — Creating and Registering Tasks](https://docs.gradle.org/current/userguide/writing_tasks.html): task actions, định nghĩa đầu vào và đầu ra, ví dụ Groovy DSL.
-- [Gradle JavaDoc — @OutputFile](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/OutputFile.html): hợp đồng file output đơn.
-- [Gradle JavaDoc — @OutputFiles](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/OutputFiles.html): hợp đồng collection output, lưu ý FileTree và caching.
-- [Gradle JavaDoc — @OutputDirectory](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/OutputDirectory.html): hợp đồng output directory.
-- [Gradle User Manual — Best Practices for Tasks](https://docs.gradle.org/current/userguide/best_practices_tasks.html): output riêng, producer/consumer và Provider lazy.
-- [Gradle User Manual — Build Cache Concepts](https://docs.gradle.org/current/userguide/build_cache_concepts.html): lý do tránh output overlap và phân biệt caching với up-to-date.
-- [Gradle User Manual — Custom Tasks](https://docs.gradle.org/current/userguide/custom_tasks.html): incremental task và InputChanges khi muốn xử lý từng input file thay đổi.
+- [Gradle User Manual — Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): input/output annotations, managed types, and task types.
+- [Gradle User Manual — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html): input/output fingerprinting, UP-TO-DATE, validation, and inferred dependencies.
+- [Gradle User Manual — Creating and Registering Tasks](https://docs.gradle.org/current/userguide/writing_tasks.html): task actions, defining inputs and outputs, Groovy DSL examples.
+- [Gradle JavaDoc — @OutputFile](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/OutputFile.html): single output file contract.
+- [Gradle JavaDoc — @OutputFiles](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/OutputFiles.html): collection output contract, notes on FileTree and caching.
+- [Gradle JavaDoc — @OutputDirectory](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/OutputDirectory.html): output directory contract.
+- [Gradle User Manual — Best Practices for Tasks](https://docs.gradle.org/current/userguide/best_practices_tasks.html): isolated outputs, producer/consumer, and lazy Providers.
+- [Gradle User Manual — Build Cache Concepts](https://docs.gradle.org/current/userguide/build_cache_concepts.html): why to avoid output overlap and distinguishing caching from up-to-date.
+- [Gradle User Manual — Custom Tasks](https://docs.gradle.org/current/userguide/custom_tasks.html): incremental tasks and `InputChanges` when processing individual changed input files.
 
-**Ghi nhớ:** Chọn @OutputFile cho **một file**, @OutputFiles cho **tập file xác định trước**, @OutputDirectory cho **một cây thư mục**. Dùng RegularFileProperty/ConfigurableFileCollection/DirectoryProperty, khai báo đủ inputs, đặt output paths không chồng nhau, nối producer–consumer bằng Provider và kiểm thử UP-TO-DATE. Annotation đầu ra làm Gradle hiểu **đâu là kết quả của task**, không tự tạo kết quả hoặc bảo đảm caching trong mọi tình huống.
+**Remember:** Choose `@OutputFile` for **one file**, `@OutputFiles` for **a predetermined set of files**, and `@OutputDirectory` for **a directory tree**. Use `RegularFileProperty`/`ConfigurableFileCollection`/`DirectoryProperty`, declare all inputs, assign non-overlapping output paths, wire producer–consumer via Providers, and test UP-TO-DATE behavior. Output annotations tell Gradle **where the task's results live**; they do not generate results themselves or guarantee caching in every situation.

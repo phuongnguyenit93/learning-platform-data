@@ -1,65 +1,65 @@
-# Quản lý giao dịch ở lớp ứng dụng
+# Managing Transactions in the Application Layer
 
-Trong Domain-Driven Design (DDD), Application Layer điều phối các ca sử dụng: nhận ý định từ bên ngoài, nạp Aggregate cần thiết, gọi hành vi miền, lưu thay đổi và trả kết quả. Một trách nhiệm quan trọng của lớp này là xác định **ranh giới giao dịch (transaction boundary)** để những thay đổi cần nhất quán được commit hoặc rollback như một đơn vị.
+In Domain-Driven Design (DDD), the Application Layer coordinates use cases: receiving external intent, loading the required Aggregates, invoking domain behavior, persisting changes, and returning results. A key responsibility of this layer is defining the **transaction boundary** so changes that must remain consistent are committed or rolled back as a single unit.
 
-Transaction không nên được mở tùy tiện quanh từng câu lệnh repository, cũng không nên kéo dài qua toàn bộ một quy trình nghiệp vụ nhiều phút hoặc nhiều hệ thống. Ranh giới phù hợp thường bắt đầu khi một use case cần đọc trạng thái có thẩm quyền và kết thúc khi các thay đổi trong một đơn vị nhất quán đã được lưu thành công.
+A transaction should not be opened arbitrarily around individual repository statements, nor should it span an entire business process lasting minutes or crossing multiple systems. An appropriate boundary typically starts when a use case needs to read authoritative state and ends once changes within one consistency unit have been saved successfully.
 
-Application Layer quyết định một use case cần phối hợp những thao tác nào và transaction bao quanh phần nào. Domain Model vẫn chịu trách nhiệm bảo vệ invariant; Repository và Unit of Work thực hiện persistence; Infrastructure cung cấp transaction manager cụ thể. Phân chia này giúp ứng dụng giữ được ý nghĩa nghiệp vụ mà không gắn domain vào database hay framework.
+The Application Layer decides which operations a use case coordinates and what the transaction encloses. The Domain Model remains responsible for protecting invariants; Repositories and Unit of Work handle persistence; Infrastructure provides the concrete transaction manager. This separation keeps business meaning intact without tying the domain to a database or framework.
 
-## 1. Transaction trong ứng dụng DDD là gì?
+## 1. What Is a Transaction in a DDD Application?
 
-Transaction là một đơn vị công việc có quy tắc commit hoặc rollback. Với relational database, transaction thường dựa trên các thuộc tính ACID:
+A transaction is a unit of work with commit or rollback rules. With relational databases, transactions typically rely on ACID properties:
 
-- **Atomicity:** các thay đổi trong transaction cùng thành công hoặc cùng bị hủy.
-- **Consistency:** transaction đưa dữ liệu từ một trạng thái hợp lệ sang trạng thái hợp lệ theo các ràng buộc được bảo vệ.
-- **Isolation:** các transaction đồng thời không nhìn thấy hoặc ghi đè dữ liệu theo cách vi phạm mức cô lập đã chọn.
-- **Durability:** khi commit thành công, dữ liệu được lưu bền vững theo cam kết của hệ thống.
+- **Atomicity:** changes within the transaction either all succeed or are all aborted together.
+- **Consistency:** a transaction transitions data from one valid state to another valid state according to enforced constraints.
+- **Isolation:** concurrent transactions do not see or overwrite data in ways that violate the chosen isolation level.
+- **Durability:** once committed successfully, data is persisted durably according to system guarantees.
 
-Trong DDD, cần xác định transaction phục vụ đơn vị nhất quán nào. Một transaction database thường được dùng để lưu thay đổi của một use case, đặc biệt khi use case thay đổi một Aggregate hoặc một số Aggregate trong cùng một consistency boundary đã được xác định.
+In DDD, you must decide which consistency unit a transaction serves. A database transaction is typically used to persist the changes of one use case, especially when the use case mutates one Aggregate or a small set of Aggregates within a defined consistency boundary.
 
-Transaction không tự định nghĩa quy tắc nghiệp vụ. Nó chỉ cung cấp cơ chế kỹ thuật để các thay đổi được lưu nhất quán. Ví dụ, database transaction có thể bảo đảm cập nhật trạng thái đơn và các dòng hàng cùng commit, nhưng Aggregate vẫn phải kiểm tra đơn có được phép thay đổi hay không.
+Transactions do not define business rules themselves. They only provide the technical mechanism to persist changes consistently. For example, a database transaction can ensure that order status updates and line-item updates commit together, yet the Aggregate must still verify whether the order is allowed to change.
 
-### Transaction không đồng nghĩa với toàn bộ business process
+### A Transaction Is Not Synonymous with an Entire Business Process
 
-Một quy trình đặt hàng có thể gồm:
+An order placement workflow might include:
 
-1. Nhận yêu cầu đặt hàng.
-2. Kiểm tra và xác nhận đơn.
-3. Thu tiền qua payment provider.
-4. Yêu cầu kho giữ hàng.
-5. Tạo shipment.
-6. Gửi thông báo cho khách hàng.
+1. Receiving an order placement request.
+2. Validating and confirming the order.
+3. Capturing payment through a payment provider.
+4. Requesting the warehouse to reserve inventory.
+5. Creating a shipment.
+6. Sending a notification to the customer.
 
-Đây là một business process có thể kéo dài và đi qua nhiều hệ thống. Không nên giữ một database transaction mở từ bước 1 đến bước 6. Các bước ngoài database có độ trễ, có thể thất bại độc lập và không thể rollback bằng lệnh SQL thông thường.
+This is a business process that can be long-running and cross multiple systems. Do not hold a single database transaction open from step 1 through step 6. Steps outside the database have network latency, can fail independently, and cannot be rolled back with ordinary SQL commands.
 
-Cần phân biệt:
+Distinguish between:
 
-| Khái niệm | Phạm vi | Ví dụ |
+| Concept | Scope | Example |
 |---|---|---|
-| Database transaction | Một đơn vị đọc/ghi trong một resource manager | Lưu Order và outbox record cùng commit |
-| Application use case | Một hành động mà ứng dụng cung cấp | ConfirmOrder |
-| Business process | Chuỗi hoạt động nghiệp vụ có thể kéo dài | Đặt hàng, thanh toán, thực hiện và giao hàng |
-| Saga / Process Manager | Điều phối business process qua nhiều transaction | Thanh toán thành công rồi yêu cầu kho giữ hàng |
+| Database transaction | A read/write unit within a single resource manager | Saving Order and an outbox record in the same commit |
+| Application use case | A single capability exposed by the application | ConfirmOrder |
+| Business process | A sequence of business activities that may be long-running | Ordering, paying, fulfilling, and shipping |
+| Saga / Process Manager | Coordinates a business process across multiple transactions | Payment succeeds, then requests warehouse stock reservation |
 
-Một use case có thể chứa một transaction database ngắn. Một business process có thể chứa nhiều use case và nhiều transaction.
+A use case may contain one short database transaction. A business process may span multiple use cases and multiple transactions.
 
-## 2. Vì sao Application Layer thường xác định transaction boundary?
+## 2. Why Does the Application Layer Usually Define the Transaction Boundary?
 
-Application Layer biết use case đang thực hiện và các bước cần phối hợp. Nó có thể xác định:
+The Application Layer knows which use case is executing and which steps need coordination. It can determine:
 
-- Aggregate nào cần được nạp.
-- Hành vi domain nào sẽ được gọi.
-- Repository nào cần lưu thay đổi.
-- Những thay đổi nào phải commit cùng nhau.
-- Khi nào Unit of Work bắt đầu và kết thúc.
-- Kết quả nào được trả về sau commit.
-- Event nào cần được chuyển tiếp sau khi dữ liệu đã commit.
+- Which Aggregates must be loaded.
+- Which domain behaviors will be invoked.
+- Which Repositories must persist changes.
+- Which changes must commit together.
+- When a Unit of Work begins and ends.
+- Which result is returned after commit.
+- Which events must be forwarded after data has committed.
 
-Domain Layer không nên tự mở transaction database hoặc phụ thuộc vào EntityManager, JDBC connection hay annotation của framework. Domain chỉ biểu diễn hành vi và invariant.
+The Domain Layer should not open database transactions itself or depend on `EntityManager`, JDBC connections, or framework annotations. The Domain expresses only behavior and invariants.
 
-Infrastructure Layer triển khai transaction bằng công nghệ cụ thể. Application Layer dùng abstraction hoặc framework configuration để xác định ranh giới use case.
+The Infrastructure Layer implements transactions using concrete technology. The Application Layer uses abstractions or framework configuration to define the use case boundary.
 
-Một cách nhìn đơn giản:
+A simple mental model:
 
     Interface / Adapter
           |
@@ -78,49 +78,49 @@ Một cách nhìn đơn giản:
           v
     Result to caller
 
-Transaction boundary thường bao quanh toàn bộ phần xử lý cần nhất quán của use case, thay vì đặt riêng trên từng câu lệnh ghi.
+The transaction boundary typically encloses the entire portion of processing that must remain consistent in the use case, rather than wrapping each individual write statement separately.
 
-## 3. Transaction boundary và Aggregate boundary
+## 3. Transaction Boundaries and Aggregate Boundaries
 
-Aggregate là ranh giới nhất quán của mô hình miền. Aggregate Root bảo vệ invariant bên trong boundary đó. Đây là cơ sở quan trọng khi quyết định transaction.
+An Aggregate is the consistency boundary of the domain model. The Aggregate Root protects invariants within that boundary. This forms the primary basis for transaction decisions.
 
-Ví dụ, Aggregate Order chứa OrderLine. Khi thay đổi số lượng một dòng hàng, hệ thống có thể cần:
+For instance, the `Order` Aggregate contains `OrderLine`. When updating the quantity of a line item, the system may need to:
 
-- Xác nhận Order còn ở trạng thái cho phép chỉnh sửa.
-- Xác nhận OrderLine thuộc Order.
-- Kiểm tra số lượng hợp lệ.
-- Tính lại tổng tiền.
-- Bảo đảm tổng tiền và các giới hạn của đơn vẫn hợp lệ.
+- Verify that `Order` is still in an editable status.
+- Verify that the `OrderLine` belongs to `Order`.
+- Validate the new quantity.
+- Recalculate the total amount.
+- Ensure the total amount and order limits remain valid.
 
-Nếu các dữ liệu đó thuộc cùng Aggregate, một use case nên nạp Order, gọi hành vi của root và lưu Aggregate trong một transaction phù hợp.
+Because this data belongs to the same Aggregate, a use case should load `Order`, invoke behavior on the root, and save the Aggregate in an appropriate transaction.
 
     OrderRepository.findById(orderId)
         -> order.changeLineQuantity(lineId, quantity)
         -> OrderRepository.save(order)
         -> commit
 
-Không nên mở transaction riêng cho OrderLine rồi transaction khác cho Order nếu các thay đổi phải nhất quán cùng nhau.
+Do not open one transaction for `OrderLine` and another for `Order` if those changes must remain consistent together.
 
-### Không phải lúc nào một transaction cũng chỉ có một Aggregate
+### A Transaction Does Not Always Contain Only One Aggregate
 
-DDD khuyến khích Aggregate nhỏ và giới hạn invariant cần nhất quán tức thời trong một Aggregate. Tuy vậy, một use case có thể cần cập nhật nhiều Aggregate trong cùng một database transaction nếu nghiệp vụ và kiến trúc yêu cầu tính nguyên tử đó.
+DDD encourages small Aggregates and confining immediate-consistency invariants within a single Aggregate. Nonetheless, a use case may need to update multiple Aggregates within the same database transaction if business and architectural requirements demand that atomicity.
 
-Ví dụ, chuyển tiền giữa hai tài khoản trong cùng một bounded context có thể cần ghi giảm số dư tài khoản nguồn và ghi tăng số dư tài khoản đích trong một transaction để không có trạng thái chỉ trừ tiền mà chưa cộng tiền.
+For example, transferring funds between two accounts in the same bounded context may require debiting the source account and crediting the destination account in a single transaction so there is never a state where money is deducted without being credited.
 
-Tuy nhiên, việc thường xuyên cập nhật nhiều Aggregate trong cùng transaction có thể cho thấy:
+However, frequently updating multiple Aggregates in the same transaction can signal that:
 
-- Invariant liên quan đang nằm ngoài Aggregate boundary.
-- Các Aggregate có thể đang được phân chia chưa phù hợp.
-- Use case thực sự cần một quy trình nhiều bước với eventual consistency.
-- Transaction đang trở nên quá rộng và dễ xung đột.
+- Related invariants sit outside Aggregate boundaries.
+- Aggregates may be poorly partitioned.
+- The use case actually calls for a multi-step workflow with eventual consistency.
+- Transactions are growing too broad and prone to contention.
 
-Không nên dùng quy tắc "một transaction chỉ được ghi đúng một Aggregate" như luật tuyệt đối. Hãy xác định consistency requirement của nghiệp vụ và giữ transaction nhỏ nhất có thể mà vẫn bảo đảm yêu cầu đó.
+Do not treat "one transaction may write to strictly one Aggregate" as an absolute law. Identify the business consistency requirements and keep transactions as small as possible while still satisfying those requirements.
 
-## 4. Application Service điều phối transaction
+## 4. How Application Services Coordinate Transactions
 
-Application Service hoặc command handler thường là điểm vào của một use case. Nó tải dữ liệu, gọi domain behavior, lưu thay đổi và trả kết quả.
+An Application Service or command handler is usually the entry point of a use case. It loads data, invokes domain behavior, saves changes, and returns a result.
 
-Ví dụ:
+For example:
 
     public final class ConfirmOrderHandler {
         private final OrderRepository orders;
@@ -141,39 +141,39 @@ Ví dụ:
         }
     }
 
-Ở ví dụ này, handler thể hiện trình tự nghiệp vụ ở mức ứng dụng. Transaction có thể được áp dụng bằng decorator, interceptor, transaction runner hoặc annotation trên application entry point tùy công nghệ.
+In this example, the handler expresses the application-level business sequence. Transactions can be applied via a decorator, interceptor, transaction runner, or annotation on the application entry point depending on the stack.
 
-Điểm quan trọng:
+Key points:
 
-- Application Service không nên tự viết lại invariant của Order.
-- Aggregate Root thực thi confirm() và từ chối chuyển trạng thái không hợp lệ.
-- Repository chịu trách nhiệm lưu Aggregate.
-- Transaction manager bảo đảm thay đổi được commit hoặc rollback.
-- Kết quả thành công chỉ nên được công bố sau khi commit thành công.
+- The Application Service should not rewrite `Order`'s invariants itself.
+- The Aggregate Root executes `confirm()` and rejects invalid state transitions.
+- The Repository is responsible for saving the Aggregate.
+- The transaction manager guarantees changes commit or roll back.
+- Success outcomes should only be announced after commit succeeds.
 
-### Không để Application Service trở thành nơi chứa toàn bộ domain logic
+### Do Not Let the Application Service Hold All Domain Logic
 
-Một handler có quá nhiều điều kiện và thao tác trực tiếp field của entity thường là dấu hiệu domain model đang thiếu hành vi.
+A handler packed with conditionals and direct mutations of entity fields is usually a sign that the domain model lacks behavior.
 
-Ví dụ không tốt:
+Bad example:
 
     if (order.status() == DRAFT && !order.lines().isEmpty()) {
         order.setStatus(CONFIRMED);
     }
 
-Cách này lặp lại quy tắc ở application và có thể bị bỏ qua bởi một use case khác. Nên gọi:
+This duplicates rules in the application layer and can be bypassed by another use case. Instead, call:
 
     order.confirm();
 
-Application Layer điều phối; Domain Layer quyết định hành vi đó có hợp lệ không.
+The Application Layer coordinates; the Domain Layer decides whether the behavior is valid.
 
-## 5. Đặt transaction ở đâu trong code?
+## 5. Where Should Transactions Be Placed in Code?
 
-Có nhiều cách triển khai tùy framework và kiến trúc.
+There are multiple implementation approaches depending on framework and architecture.
 
-### Annotation trên use case
+### Annotations on the Use Case
 
-Với Spring, một application service có thể dùng @Transactional:
+In Spring, an application service can use `@Transactional`:
 
     @Service
     public class ConfirmOrderService {
@@ -195,21 +195,21 @@ Với Spring, một application service có thể dùng @Transactional:
         }
     }
 
-Annotation đặt ở use case cho thấy ranh giới transaction gắn với một hành động ứng dụng. Domain object không cần biết Spring.
+Placing the annotation on the use case shows that the transaction boundary aligns with an application capability. Domain objects do not need to know about Spring.
 
-Cần hiểu hành vi proxy của framework. Với cấu hình proxy mặc định của Spring, self-invocation trong cùng object có thể không đi qua proxy nên annotation trên method được gọi nội bộ có thể không kích hoạt transaction như mong đợi. Các trường hợp method visibility, proxy mode và transaction propagation cũng cần được hiểu theo cấu hình thực tế.
+You must understand framework proxy behavior. Under Spring's default proxy configuration, self-invocation within the same object may bypass the proxy, so annotations on internally called methods may not trigger transactions as expected. Method visibility, proxy mode, and transaction propagation must also match actual configuration.
 
-Không nên đặt @Transactional lên mọi method repository một cách máy móc. Nếu mỗi lệnh repository tự mở và commit một transaction độc lập, use case có thể mất tính nguyên tử giữa các thao tác.
+Do not mechanically put `@Transactional` on every repository method. If every repository call opens and commits an independent transaction, the use case can lose atomicity across operations.
 
-### Transaction runner hoặc Unit of Work abstraction
+### Transaction Runner or Unit of Work Abstraction
 
-Nếu muốn Application Layer ít phụ thuộc framework, có thể định nghĩa một abstraction:
+If you want the Application Layer to have minimal framework coupling, define an abstraction:
 
     public interface TransactionRunner {
         <T> T execute(Supplier<T> work);
     }
 
-Application handler dùng abstraction:
+The application handler uses the abstraction:
 
     public final class ConfirmOrderHandler {
         private final TransactionRunner transactions;
@@ -236,84 +236,84 @@ Application handler dùng abstraction:
         }
     }
 
-Infrastructure có thể triển khai TransactionRunner bằng Spring transaction manager, JTA hoặc cơ chế phù hợp.
+Infrastructure can implement `TransactionRunner` with Spring's transaction manager, JTA, or another suitable mechanism.
 
-Đây là ví dụ khái niệm. Trong dự án thực tế, cần xác định rõ cách truyền exception, rollback rule, read-only transaction và transaction propagation. Không nên tạo abstraction nếu framework hiện tại đã cung cấp ranh giới đơn giản, dễ kiểm thử và không làm domain phụ thuộc vào nó.
+This is a conceptual example. In a real project, explicitly specify exception propagation, rollback rules, read-only transactions, and transaction propagation. Avoid creating an abstraction if the current framework already provides a simple, testable boundary without coupling the domain to it.
 
-## 6. Unit of Work và Repository phối hợp thế nào?
+## 6. How Do Unit of Work and Repositories Work Together?
 
-Unit of Work theo dõi các thay đổi trong một đơn vị công việc và phối hợp ghi chúng xuống persistence. Trong nhiều ORM, Unit of Work được framework thực hiện ngầm thông qua persistence context hoặc session.
+A Unit of Work tracks changes during a unit of work and coordinates persisting them to storage. In many ORMs, the Unit of Work is implemented implicitly via a persistence context or session.
 
-Một luồng thường gặp:
+A typical flow:
 
-1. Bắt đầu transaction và tạo persistence context.
-2. Repository tải Aggregate.
-3. Application gọi hành vi domain.
-4. ORM theo dõi thay đổi hoặc repository đánh dấu Aggregate cần lưu.
-5. Khi flush/commit, các thay đổi được ghi xuống database.
-6. Nếu có lỗi, transaction rollback.
+1. Start a transaction and create a persistence context.
+2. Repository loads the Aggregate.
+3. Application invokes domain behavior.
+4. The ORM tracks changes or the repository marks the Aggregate as dirty/to be saved.
+5. On flush/commit, changes are written to the database.
+6. If an error occurs, the transaction rolls back.
 
-Có hai phong cách phổ biến:
+There are two common styles:
 
-- **Explicit save:** application gọi repository.save(aggregate) sau khi thay đổi.
-- **Change tracking:** ORM theo dõi entity trong persistence context và tự flush khi commit.
+- **Explicit save:** application calls `repository.save(aggregate)` after mutating.
+- **Change tracking:** ORM tracks entities in the persistence context and flushes automatically upon commit.
 
-Cả hai có thể phù hợp. Hãy chọn một quy ước rõ ràng và hiểu thời điểm dữ liệu thực sự được ghi.
+Both can work well. Pick a clear convention and understand when data is actually written.
 
-save() không nhất thiết có nghĩa dữ liệu đã commit. Một số ORM chỉ đồng bộ thay đổi vào transaction khi flush; commit có thể xảy ra sau đó. Vì vậy không được phát thông báo thành công ra bên ngoài chỉ vì phương thức save đã trả về.
+`save()` does not necessarily mean data has committed. Some ORMs only synchronize changes into the transaction during flush; commit happens later. Never broadcast an external success notification simply because `save` returned.
 
-### Repository không nên tự tạo transaction độc lập cho từng thao tác
+### Repositories Should Not Create Independent Transactions per Operation
 
-Nếu findById() mở transaction riêng rồi đóng, save() lại mở transaction khác, use case có thể không còn một snapshot hoặc một đơn vị rollback thống nhất. Repository thường tham gia transaction do use case hoặc tầng điều phối xác định.
+If `findById()` opens and closes its own transaction and `save()` opens another, the use case may lose a consistent snapshot or a unified rollback unit. Repositories usually participate in the transaction defined by the use case or orchestration layer.
 
-Có thể có repository method chạy độc lập cho một tác vụ đơn giản, nhưng đó phải là quyết định có chủ đích chứ không phải hệ quả ngẫu nhiên của từng method.
+A repository method may run independently for a simple standalone task, but that should be a deliberate choice rather than an accidental side effect of every method.
 
-## 7. Read-only transaction cho use case truy vấn
+## 7. Read-Only Transactions for Query Use Cases
 
-Không phải use case nào cũng thay đổi state. Các use case đọc có thể được đánh dấu read-only để thể hiện ý định và giúp framework/database tối ưu phù hợp.
+Not every use case mutates state. Read use cases can be marked read-only to express intent and allow the framework/database to apply appropriate optimizations.
 
-Ví dụ:
+For example:
 
     @Transactional(readOnly = true)
     public OrderDetails getOrder(OrderId id) {
         return queries.findOrderDetails(id);
     }
 
-Read-only transaction có thể hữu ích để:
+Read-only transactions can help:
 
-- Giữ các lần đọc trong một transaction nhất quán.
-- Hạn chế flush ngoài ý muốn trong một số framework.
-- Làm rõ use case không có ý định ghi.
-- Cho phép database hoặc ORM áp dụng tối ưu phù hợp.
+- Keep multiple reads within a consistent transaction.
+- Prevent accidental flushes in some frameworks.
+- Make explicit that the use case has no write intent.
+- Allow the database or ORM to apply suitable optimizations.
 
-Tuy nhiên, readOnly = true không phải lúc nào cũng là một cơ chế bảo mật ngăn tuyệt đối mọi thao tác ghi. Hành vi cụ thể phụ thuộc transaction manager, driver và database. Nếu cần bảo đảm không ghi, hãy dùng quyền database hoặc API chỉ đọc phù hợp.
+However, `readOnly = true` is not always a strict security barrier preventing every write operation. Exact behavior depends on the transaction manager, driver, and database. If strict write prevention is required, use database permissions or a dedicated read-only API.
 
-Với CQRS, query handler có thể đọc projection/read model thay vì khôi phục Aggregate đầy đủ. Query transaction vẫn cần lựa chọn isolation phù hợp với yêu cầu nhất quán của màn hình hoặc báo cáo.
+With CQRS, query handlers can read projections/read models instead of reconstituting full Aggregates. Query transactions still need appropriate isolation levels matching the consistency requirements of the screen or report.
 
-## 8. Transaction và Domain Event
+## 8. Transactions and Domain Events
 
-Một hành vi domain có thể tạo Domain Event, ví dụ OrderConfirmed. Event biểu diễn điều đã xảy ra trong domain. Nhưng event không nên được publish ra broker trước khi transaction lưu Aggregate commit thành công.
+A domain behavior may produce a Domain Event, such as `OrderConfirmed`. The event represents what happened in the domain. Yet the event should not be published to a broker before the transaction saving the Aggregate commits successfully.
 
-Một lỗi thường gặp:
+A common mistake:
 
     order.confirm();
     eventBus.publish(new OrderConfirmed(order.id()));
     orderRepository.save(order);
 
-Nếu save hoặc commit thất bại, hệ thống bên ngoài đã nhận event trong khi Order chưa được xác nhận bền vững.
+If save or commit fails, external systems have already received an event even though the Order was never durably confirmed.
 
-Cách an toàn hơn là ghi nhận event trong cùng Unit of Work và chỉ dispatch sau commit. Tuy nhiên, callback sau commit đơn thuần vẫn có thể mất event nếu tiến trình dừng sau commit nhưng trước khi publish.
+A safer approach is recording events in the same Unit of Work and dispatching them only after commit. Still, a simple after-commit callback can lose events if the process crashes right after commit and before publishing.
 
 ### Transactional Outbox
 
-Transactional Outbox giải quyết khoảng trống giữa database commit và message publish:
+Transactional Outbox bridges the gap between database commit and message publishing:
 
-1. Application gọi domain behavior.
-2. Transaction ghi Aggregate thay đổi.
-3. Cùng transaction ghi một outbox record chứa event.
-4. Database commit cả hai.
-5. Một publisher riêng đọc outbox và gửi message ra broker.
-6. Publisher đánh dấu record đã gửi hoặc lưu trạng thái retry.
+1. Application invokes domain behavior.
+2. Transaction writes Aggregate changes.
+3. Same transaction inserts an outbox record containing the event.
+4. Database commits both atomically.
+5. A separate publisher reads the outbox and dispatches messages to the broker.
+6. The publisher marks records as sent or tracks retry state.
 
 ~~~mermaid
 sequenceDiagram
@@ -332,21 +332,21 @@ sequenceDiagram
     Outbox->>DB: Mark event as published
 ~~~
 
-Outbox record và Aggregate update cùng commit nên không xảy ra trường hợp database đã đổi nhưng event chưa được ghi nhận để gửi.
+Because the outbox record and Aggregate update commit together, you avoid the state where the database changed without recording the event to send.
 
-Publisher có thể gửi lặp nếu bị dừng sau khi broker nhận event nhưng trước khi đánh dấu đã gửi. Vì vậy consumer cần idempotency hoặc deduplication. Outbox giúp bảo đảm không mất ý định publish khi commit thành công; nó không tự bảo đảm message chỉ được gửi đúng một lần.
+The publisher might send duplicates if it crashes after the broker receives the event but before marking it sent. Therefore, consumers need idempotency or deduplication. The Outbox guarantees publish intent is not lost upon successful commit; it does not by itself guarantee exactly-once delivery.
 
-### Event nội bộ và integration event
+### Internal Events and Integration Events
 
-Domain Event phục vụ mô hình miền và có thể mang kiểu dữ liệu nội bộ. Integration Event là hợp đồng trao đổi giữa bounded context hoặc hệ thống khác. Không nên mặc định publish nguyên domain object hoặc toàn bộ event nội bộ ra broker.
+Domain Events serve the domain model and may carry internal data types. Integration Events form contracts exchanged across bounded contexts or external systems. Do not publish raw domain objects or every internal event to the broker by default.
 
-Application/Infrastructure có thể ánh xạ Domain Event sang integration event ổn định, có version và chỉ chứa dữ liệu cần thiết.
+Application/Infrastructure can translate Domain Events into stable, versioned integration events containing only necessary data.
 
-## 9. Không giữ database transaction mở khi gọi dịch vụ ngoài
+## 9. Do Not Hold Database Transactions Open While Calling External Services
 
-Một use case có thể cần gọi payment provider, shipping API hoặc dịch vụ định danh. Những lời gọi này có độ trễ và có thể thất bại độc lập với database.
+A use case may need to call a payment provider, shipping API, or identity service. These calls introduce latency and can fail independently of the database.
 
-Ví dụ không nên làm:
+Example of what to avoid:
 
     begin database transaction
     load Order
@@ -356,29 +356,29 @@ Ví dụ không nên làm:
     save Order
     commit
 
-Nếu dịch vụ ngoài chậm, database connection và lock bị giữ lâu. Nếu payment thành công nhưng transaction database rollback, hệ thống ở trạng thái không nhất quán giữa hai resource.
+If the external service is slow, database connections and locks are held for too long. If the payment succeeds yet the database transaction rolls back, the system ends up inconsistent across two resources.
 
-Một hướng tiếp cận thường dùng:
+A common alternative approach:
 
-1. Transaction ngắn ghi nhận ý định hoặc chuyển trạng thái sang PAYMENT_PENDING.
-2. Commit và phát integration event/command qua outbox.
-3. Worker gọi payment provider ngoài transaction database ban đầu.
-4. Kết quả được nhận lại qua message hoặc callback.
-5. Một use case mới mở transaction, nạp Aggregate và cập nhật trạng thái theo kết quả.
+1. A short transaction records intent or transitions status to `PAYMENT_PENDING`.
+2. Commit and emit an integration event/command via the outbox.
+3. A worker calls the payment provider outside the initial database transaction.
+4. The outcome arrives via message or callback.
+5. A new use case opens a transaction, loads the Aggregate, and updates state based on the result.
 
-Mỗi bước có transaction riêng và có thể retry. Quy trình tổng thể cần mô hình hóa trạng thái trung gian và xử lý thất bại.
+Each step has its own transaction and can be retried. The overall workflow must model intermediate states and handle failures.
 
-### Khi nào vẫn có thể gọi dịch vụ ngoài trong transaction?
+### When Is Calling an External Service Inside a Transaction Still Acceptable?
 
-Một số thao tác rất nhanh và có kiểm soát có thể được gọi trong transaction vì yêu cầu cụ thể. Nhưng cần đánh giá thời gian chờ, khả năng timeout, khả năng retry và tính nhất quán. Mặc định nên tránh giữ transaction database trong khi chờ mạng.
+Some very fast, controlled operations may be called inside a transaction due to specific requirements. However, you must evaluate wait times, timeout risk, retryability, and consistency. By default, avoid holding database transactions across network waits.
 
-## 10. Quy trình nhiều bước: Saga và Process Manager
+## 10. Multi-Step Workflows: Saga and Process Manager
 
-Khi một business process cần phối hợp nhiều bounded context hoặc nhiều resource manager, một database transaction duy nhất thường không thể bao trùm toàn bộ quy trình.
+When a business process coordinates multiple bounded contexts or multiple resource managers, a single database transaction generally cannot wrap the whole workflow.
 
-Saga chia quy trình thành các bước local transaction. Mỗi bước commit dữ liệu trong context của nó và có thể phát event để kích hoạt bước tiếp theo. Nếu bước sau thất bại, quy trình có thể chạy hành động bù trừ (compensation) theo nghiệp vụ.
+A Saga splits the process into local transaction steps. Each step commits data within its context and can emit events to trigger the next step. If a later step fails, the workflow can run compensating actions according to business rules.
 
-Ví dụ đặt hàng:
+Order placement example:
 
     OrderPlaced
         |
@@ -405,256 +405,256 @@ Ví dụ đặt hàng:
                  v
              CancelOrder
 
-Mỗi bước như reserve inventory, authorize payment hay confirm order là một use case có transaction local. Saga/Process Manager theo dõi tiến trình và quyết định bước tiếp theo.
+Each step—reserving inventory, authorizing payment, or confirming the order—is a use case with a local transaction. The Saga/Process Manager tracks progress and decides the next step.
 
-Compensation không phải rollback database. Nếu đã thu tiền, compensation có thể là hoàn tiền; nếu đã giữ hàng, compensation có thể là giải phóng reservation. Những hành động này có ý nghĩa nghiệp vụ riêng và có thể thất bại hoặc cần retry.
+Compensation is not a database rollback. If payment was captured, compensation might be a refund; if stock was reserved, compensation might be releasing the reservation. These actions carry their own business semantics and may themselves fail or require retries.
 
-Không phải quy trình nào cũng cần Saga framework. Một process manager đơn giản hoặc workflow orchestration có thể đủ. Hãy chọn theo độ phức tạp và yêu cầu vận hành.
+Not every workflow needs a Saga framework. A simple process manager or workflow orchestration may suffice. Choose based on complexity and operational needs.
 
-## 11. Transaction isolation và concurrency
+## 11. Transaction Isolation and Concurrency
 
-Isolation level ảnh hưởng đến cách các transaction đồng thời nhìn thấy và thay đổi dữ liệu. Các mức phổ biến gồm:
+Isolation levels affect how concurrent transactions see and modify data. Common levels include:
 
-| Isolation level | Đặc điểm khái quát | Vấn đề cần lưu ý |
+| Isolation level | General characteristics | Issues to watch for |
 |---|---|---|
-| Read Uncommitted | Có thể đọc dữ liệu chưa commit ở một số hệ quản trị | Dirty read |
-| Read Committed | Chỉ đọc dữ liệu đã commit | Non-repeatable read vẫn có thể xảy ra |
-| Repeatable Read | Giữ ổn định dữ liệu đã đọc theo định nghĩa của database | Phantom và hành vi cụ thể tùy hệ quản trị |
-| Serializable | Cố gắng cho kết quả tương đương thực thi tuần tự | Có thể giảm throughput và tăng retry |
+| Read Uncommitted | May read uncommitted data in some DBMSs | Dirty reads |
+| Read Committed | Reads only committed data | Non-repeatable reads can still occur |
+| Repeatable Read | Keeps read data stable per DBMS definition | Phantoms and specific behavior depend on DBMS |
+| Serializable | Aims for outcomes equivalent to serial execution | Can reduce throughput and increase retries |
 
-Tên isolation level không bảo đảm mọi database triển khai hoàn toàn giống nhau. Cần xem tài liệu của hệ quản trị đang dùng và kiểm thử với workload thực tế.
+Isolation level names do not guarantee identical implementation across all databases. Check documentation for your DBMS and test under realistic workloads.
 
-Isolation level không thay thế domain invariant. Nếu Order không được phép xác nhận khi không có dòng hàng, Aggregate vẫn phải kiểm tra điều đó. Database constraint và transaction isolation bổ sung thêm lớp bảo vệ cho dữ liệu.
+Isolation levels do not replace domain invariants. If `Order` must not be confirmed without line items, the Aggregate must still check that condition. Database constraints and transaction isolation add extra layers of protection for data.
 
-### Optimistic concurrency
+### Optimistic Concurrency
 
-Với optimistic locking, Aggregate hoặc persistence record có version. Khi lưu, repository chỉ cập nhật nếu version vẫn bằng expected version đã đọc.
+With optimistic locking, an Aggregate or persistence record carries a version. When saving, the repository updates only if the version still matches the expected version that was read.
 
     UPDATE orders
     SET status = ?, version = version + 1
     WHERE id = ?
       AND version = ?
 
-Nếu không có dòng nào được cập nhật, có thể đã xảy ra concurrent modification. Application cần xử lý theo chính sách: nạp lại Aggregate, đánh giá lại command hoặc trả conflict để người dùng quyết định.
+If zero rows are updated, a concurrent modification may have occurred. The application must handle this per policy: reload the Aggregate, re-evaluate the command, or return a conflict so the user can decide.
 
-Không nên retry trên object cũ. Mỗi lần retry phải dùng state mới và đánh giá lại invariant.
+Do not retry on a stale object. Every retry must use fresh state and re-evaluate invariants.
 
-### Pessimistic locking
+### Pessimistic Locking
 
-Pessimistic locking khóa record hoặc tài nguyên trong transaction để ngăn thay đổi cạnh tranh. Nó có thể phù hợp khi xung đột cao và phạm vi khóa nhỏ, nhưng cần tránh giữ khóa lâu, khóa theo thứ tự không nhất quán hoặc tạo deadlock.
+Pessimistic locking locks records or resources during a transaction to prevent competing modifications. It can fit high-contention, narrow-scope updates, but avoid holding locks for long periods, acquiring locks in inconsistent orders, or causing deadlocks.
 
-Không nên chọn isolation level cao nhất hoặc khóa mọi dữ liệu theo mặc định. Chọn cơ chế theo invariant và contention thực tế.
+Do not default to the highest isolation level or lock all data by habit. Choose mechanisms based on invariants and actual contention.
 
-## 12. Retry và rollback
+## 12. Retries and Rollbacks
 
-Khi một thao tác thất bại, cần phân biệt nguyên nhân:
+When an operation fails, distinguish the cause:
 
-- Domain rule bị vi phạm: không retry tự động chỉ vì lỗi.
-- Optimistic concurrency conflict: có thể reload và re-evaluate.
-- Deadlock: có thể retry toàn bộ transaction bằng transaction mới theo policy.
-- Network timeout tới dịch vụ ngoài: cần retry riêng với idempotency.
-- Database connection failure: tùy thời điểm lỗi, kết quả commit có thể không rõ; cần xử lý cẩn thận.
-- Validation error: yêu cầu đầu vào cần được sửa, retry không giúp ích.
+- Domain rule violated: do not automatically retry on failure alone.
+- Optimistic concurrency conflict: can reload and re-evaluate.
+- Deadlock: can retry the entire transaction with a fresh transaction per policy.
+- Network timeout to external service: requires dedicated retry with idempotency.
+- Database connection failure: depending on when it failed, commit outcome may be unknown; handle carefully.
+- Validation error: input needs fixing; retrying will not help.
 
-Transaction rollback chỉ hoàn tác các thay đổi thuộc transaction resource đó. Nó không thể tự thu hồi email đã gửi, payment đã được provider chấp nhận hoặc message đã publish.
+Transaction rollback only reverts changes within that transactional resource. It cannot automatically unsend an email, reverse a payment already accepted by a provider, or unpublish a message.
 
-Vì vậy, mọi retry phải xét đến side effect và idempotency. Không nên bọc toàn bộ business process trong một vòng retry chung.
+Therefore, every retry must account for side effects and idempotency. Do not wrap an entire business process inside a generic retry loop.
 
-### Rollback rule
+### Rollback Rules
 
-Framework có thể phân biệt exception nào kích hoạt rollback. Ví dụ trong Spring, mặc định transaction rollback với unchecked exception và Error, còn checked exception có quy tắc khác trừ khi được cấu hình. Cần xác định rollback rule rõ cho exception nghiệp vụ và lỗi kỹ thuật; đừng giả định mọi exception đều tự động rollback theo cùng cách.
+Frameworks may distinguish which exceptions trigger rollback. For example, in Spring, transactions roll back by default on unchecked exceptions and `Error`, while checked exceptions follow different rules unless configured. Define explicit rollback rules for business exceptions and technical errors; never assume all exceptions roll back identically.
 
-## 13. Idempotency trong use case có transaction
+## 13. Idempotency in Transactional Use Cases
 
-Client có thể gửi lại cùng request vì timeout hoặc người dùng bấm nút nhiều lần. Nếu use case tạo đơn, thu tiền hoặc giữ hàng, xử lý lặp có thể tạo side effect trùng.
+Clients may resend the same request due to timeouts or repeated button clicks. If a use case creates orders, charges payments, or reserves stock, repeated processing can cause duplicate side effects.
 
-Idempotency key giúp nhận diện cùng một ý định:
+An idempotency key helps identify the same intent:
 
     command:
       idempotencyKey = "REQ-2026-001"
       customerId = C-42
       amount = 500000
 
-Một cách triển khai thường gặp:
+A common implementation pattern:
 
-1. Nhận key và kiểm tra đã có kết quả được lưu chưa.
-2. Nếu đã hoàn tất, trả lại kết quả trước đó.
-3. Nếu chưa có, ghi nhận key trong transaction với unique constraint phù hợp.
-4. Thực hiện thay đổi nghiệp vụ và lưu kết quả.
+1. Receive key and check whether a result is already stored.
+2. If already completed, return the previous result.
+3. If not present, record the key in a transaction with an appropriate unique constraint.
+4. Perform business mutations and persist the result.
 5. Commit.
-6. Nếu request được gửi lại, đọc lại kết quả theo key.
+6. If the request arrives again, read back the result by key.
 
-Idempotency cần được thiết kế theo phạm vi và thời hạn nghiệp vụ. Không nên chỉ kiểm tra key trong bộ nhớ vì nhiều instance có thể nhận cùng request.
+Idempotency should be designed around business scope and retention window. Do not check keys solely in memory because multiple instances can receive the same request.
 
-Với external provider, cần dùng idempotency key của provider nếu có, hoặc một cơ chế đối soát phù hợp. Database transaction nội bộ không bảo đảm provider chỉ xử lý một lần.
+With external providers, pass the provider's idempotency key if supported, or use an appropriate reconciliation mechanism. A local database transaction alone does not guarantee an external provider executes only once.
 
-## 14. Transaction propagation và nested use case
+## 14. Transaction Propagation and Nested Use Cases
 
-Một use case có thể gọi service khác. Nếu cả hai đều khai báo transaction, framework phải quyết định cách transaction lồng nhau hoặc tham gia transaction hiện tại.
+One use case may invoke another service. If both declare transactions, the framework must decide how transactions nest or join the existing transaction.
 
-Các propagation mode thường gặp trong Spring:
+Common Spring propagation modes:
 
-- REQUIRED: tham gia transaction hiện tại hoặc tạo transaction mới nếu chưa có.
-- REQUIRES_NEW: tạm treo transaction hiện tại và tạo transaction độc lập.
-- MANDATORY: yêu cầu phải có transaction hiện tại.
-- SUPPORTS: tham gia nếu có, nếu không thì chạy không transaction.
-- NOT_SUPPORTED: tạm treo transaction hiện tại và chạy không transaction.
-- NEVER: yêu cầu không có transaction hiện tại.
+- `REQUIRED`: join the current transaction or create a new one if none exists.
+- `REQUIRES_NEW`: suspend the current transaction and create an independent transaction.
+- `MANDATORY`: require an active transaction to already exist.
+- `SUPPORTS`: join if active; otherwise execute non-transactionally.
+- `NOT_SUPPORTED`: suspend the current transaction and run non-transactionally.
+- `NEVER`: require that no transaction is currently active.
 
-Không nên chọn propagation chỉ để làm lỗi biến mất. Ví dụ, dùng REQUIRES_NEW cho thao tác ghi một phần của cùng Aggregate có thể khiến thao tác đó commit ngay cả khi use case bên ngoài rollback. Điều này có thể phá vỡ tính nguyên tử mà nghiệp vụ cần.
+Do not pick a propagation mode just to make an error disappear. For example, using `REQUIRES_NEW` to write part of the same Aggregate can cause that part to commit even when the outer use case rolls back. This can break the atomicity the business requires.
 
-Một use case gọi use case khác cần làm rõ:
+When one use case calls another, clarify:
 
-- Có thực sự là một transaction chung không?
-- Phần được gọi có thể commit độc lập không?
-- Nếu phần ngoài rollback, kết quả phần trong có được phép tồn tại không?
-- Có cần tách thành business process với event/saga không?
+- Are they truly one shared transaction?
+- Can the inner part commit independently?
+- If the outer part rolls back, is the inner result allowed to persist?
+- Should they be split into a business process using events/sagas instead?
 
-Đừng để propagation mode trở thành cách ngẫu nhiên quyết định consistency.
+Never let propagation modes become an accidental way of deciding consistency.
 
-## 15. Transaction dài và dữ liệu người dùng chỉnh sửa
+## 15. Long Transactions and User-Edited Data
 
-Một form có thể được mở trong vài phút. Người dùng tải Order, chỉnh sửa trên giao diện rồi bấm Save. Không nên giữ database transaction và lock trong suốt thời gian người dùng suy nghĩ.
+A form may stay open for several minutes. A user loads an `Order`, edits it in the UI, and clicks Save. Do not hold a database transaction and locks open while the user thinks.
 
-Thay vào đó:
+Instead:
 
-1. Khi mở form, đọc dữ liệu cùng version.
-2. Người dùng chỉnh sửa ở client.
-3. Khi submit, mở transaction mới.
-4. Nạp hoặc cập nhật với expected version.
-5. Nếu version đã thay đổi, trả conflict để ứng dụng hiển thị khác biệt hoặc yêu cầu người dùng quyết định.
-6. Commit khi thay đổi hợp lệ.
+1. When opening the form, read the data along with its version.
+2. The user edits on the client.
+3. On submit, open a new transaction.
+4. Load or update using the expected version.
+5. If the version has changed, return a conflict so the app can display differences or ask the user to decide.
+6. Commit when changes are valid.
 
-Đây là optimistic concurrency ở ranh giới request. Transaction database chỉ tồn tại trong thời gian xử lý submit.
+This is optimistic concurrency at the request boundary. The database transaction exists only while handling the submit request.
 
-Không nên nhầm transaction database với conversation hoặc workflow dài của người dùng. Một business process dài cần trạng thái bền vững và cơ chế tiếp tục, không phải một transaction mở liên tục.
+Do not confuse a database transaction with a user conversation or long-running workflow. A long business process needs durable state and continuation mechanisms, not a continuously open transaction.
 
-## 16. Quản lý transaction trong kiểm thử
+## 16. Managing Transactions in Testing
 
-Transaction có thể ảnh hưởng đến cách viết integration test.
+Transactions can influence how integration tests are written.
 
-### Unit test domain
+### Domain Unit Tests
 
-Domain unit test thường không cần database transaction. Chúng kiểm tra:
+Domain unit tests typically do not need database transactions. They verify:
 
-- Hành vi Aggregate.
-- Invariant.
-- Chuyển trạng thái.
-- Domain Event được tạo.
-- Trường hợp domain từ chối hành động.
+- Aggregate behavior.
+- Invariants.
+- State transitions.
+- Emitted Domain Events.
+- Cases where the domain rejects an action.
 
-Nếu unit test domain cần khởi tạo Spring context hoặc database chỉ để kiểm tra một quy tắc, cần xem lại sự phụ thuộc của domain model.
+If a domain unit test needs to boot a Spring context or database just to test a rule, examine the domain model's dependencies.
 
-### Application test
+### Application Tests
 
-Application test có thể dùng fake repository và transaction runner giả để kiểm tra trình tự use case. Tuy nhiên, fake không chứng minh database rollback thực sự hoạt động.
+Application tests can use fake repositories and a fake transaction runner to test use case sequencing. However, fakes do not prove database rollback actually works.
 
-### Repository/transaction integration test
+### Repository/Transaction Integration Tests
 
-Integration test nên kiểm tra:
+Integration tests should verify:
 
-- Nhiều thay đổi thuộc một use case cùng commit.
-- Nếu một bước ghi thất bại, các thay đổi trước đó rollback.
-- Outbox record và Aggregate update cùng transaction.
-- Optimistic locking phát hiện version conflict.
-- Transaction propagation đúng như cấu hình.
-- Read-only behavior theo database/framework đang dùng.
-- Retry mở transaction mới và nạp lại dữ liệu mới.
+- Multiple changes belonging to a use case commit together.
+- If a write step fails, earlier changes roll back.
+- Outbox records and Aggregate updates share the same transaction.
+- Optimistic locking detects version conflicts.
+- Transaction propagation matches configuration.
+- Read-only behavior matches the database/framework in use.
+- Retries open a fresh transaction and reload fresh data.
 
-Ví dụ kịch bản:
+Example scenarios:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| ConfirmOrder thành công | Order được lưu ở trạng thái CONFIRMED |
-| Domain method từ chối | Không có thay đổi được commit |
-| Lưu Aggregate thất bại | Transaction rollback |
-| Outbox insert thất bại | Aggregate update cũng rollback |
-| Hai request cùng ghi version cũ | Một request thành công, request còn lại nhận conflict |
-| Request lặp cùng idempotency key | Không tạo nghiệp vụ trùng |
-| Consumer xử lý event lặp | Không lặp side effect theo idempotency policy |
+| `ConfirmOrder` succeeds | Order is saved in `CONFIRMED` status |
+| Domain method rejects | No changes are committed |
+| Saving Aggregate fails | Transaction rolls back |
+| Outbox insert fails | Aggregate update also rolls back |
+| Two requests write with the same old version | One succeeds; the other receives a conflict |
+| Duplicate request with same idempotency key | No duplicate business effect |
+| Consumer handles duplicate event | No repeated side effect per idempotency policy |
 
-Test nên dùng database hoặc môi trường gần với production khi hành vi isolation, locking và constraint là trọng tâm. In-memory database có thể có semantics khác hệ quản trị production.
+Tests should use a database or environment close to production when isolation, locking, and constraints are the focus. In-memory databases can have different semantics from production DBMSs.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-### Mở transaction quá rộng
+### Opening Transactions Too Broadly
 
-Giữ transaction trong lúc gọi HTTP, chờ người dùng hoặc xử lý nhiều bước kéo dài làm tăng thời gian giữ connection và lock.
+Holding transactions during HTTP calls, waiting for users, or executing long multi-step flows prolongs connection and lock retention.
 
-### Mở transaction quá hẹp
+### Opening Transactions Too Narrowly
 
-Mỗi repository method tự commit khiến một use case có thể lưu một phần thay đổi rồi thất bại ở phần khác.
+Having every repository method auto-commit causes a use case to persist partial changes and fail on others.
 
-### Đưa transaction vào Domain Entity
+### Putting Transactions Inside Domain Entities
 
-Entity gọi transaction manager hoặc phụ thuộc ORM làm domain bị gắn với hạ tầng. Hãy để Application điều phối và Infrastructure triển khai.
+Entities calling transaction managers or depending on ORMs couple the domain to infrastructure. Let Application coordinate and Infrastructure implement.
 
-### Để Application Service chứa invariant
+### Letting Application Services Hold Invariants
 
-Transaction không thay thế Aggregate behavior. Một transaction hoàn toàn có thể commit một trạng thái nghiệp vụ sai nếu domain không bảo vệ invariant.
+Transactions do not replace Aggregate behavior. A transaction can happily commit an invalid business state if the domain fails to protect invariants.
 
-### Publish event trước commit
+### Publishing Events Before Commit
 
-Consumer có thể xử lý một event cho thay đổi chưa bao giờ được lưu thành công. Dùng outbox hoặc cơ chế after-commit có bảo đảm phù hợp.
+Consumers can process an event for a change that was never persisted. Use an outbox or a guaranteed after-commit mechanism.
 
-### Nghĩ rollback có thể hoàn tác mọi side effect
+### Assuming Rollback Undoes All Side Effects
 
-Database rollback không thu hồi payment, email hoặc message đã gửi. Những tác động đó cần compensation, idempotency hoặc workflow riêng.
+Database rollback does not recall payments, emails, or published messages. Those effects need compensation, idempotency, or dedicated workflows.
 
-### Dùng REQUIRES_NEW không có lý do
+### Using `REQUIRES_NEW` Without Reason
 
-Transaction độc lập có thể commit một phần công việc dù use case ngoài thất bại. Hãy xác định rõ ý nghĩa nghiệp vụ trước khi dùng.
+An independent transaction can commit partial work even if the outer use case fails. Clarify business semantics before using it.
 
-### Retry mọi exception
+### Retrying Every Exception
 
-Business rejection, validation failure, optimistic conflict và network timeout có nguyên nhân khác nhau. Chúng cần policy riêng.
+Business rejections, validation failures, optimistic conflicts, and network timeouts have different causes. They require distinct policies.
 
-### Không xử lý kết quả commit không rõ ràng
+### Ignoring Ambiguous Commit Outcomes
 
-Nếu kết nối bị ngắt đúng lúc commit, client có thể không biết transaction đã thành công hay chưa. Idempotency key và khả năng tra cứu kết quả giúp xử lý an toàn.
+If the connection drops right at commit time, the client may not know whether the transaction succeeded. Idempotency keys and status lookup capabilities help handle this safely.
 
-### Dùng transaction thay cho Saga
+### Using Transactions Instead of a Saga
 
-Một transaction database không thể giữ nguyên tử cho toàn bộ các dịch vụ độc lập. Quy trình phân tán cần local transaction, event và compensation.
+One database transaction cannot keep independent services atomic. Distributed processes need local transactions, events, and compensation.
 
-## 18. Quy trình thiết kế transaction cho một use case
+## 18. Workflow for Designing Transactions for a Use Case
 
-Có thể dùng các bước sau khi thiết kế một application use case:
+Use the following steps when designing an application use case:
 
-1. **Mô tả ý định:** xác định command/query và kết quả nghiệp vụ cần đạt.
-2. **Xác định Aggregate:** liệt kê root cần nạp và invariant phải bảo vệ.
-3. **Xác định consistency requirement:** dữ liệu nào bắt buộc phải commit cùng nhau?
-4. **Vẽ transaction boundary:** bắt đầu trước khi đọc state có thẩm quyền và kết thúc sau khi lưu các thay đổi cần nguyên tử.
-5. **Đặt domain behavior:** gọi hành vi Aggregate thay vì sửa field trực tiếp.
-6. **Xác định event:** event nào phát sinh từ thay đổi và cần lưu cùng transaction?
-7. **Xử lý external interaction:** chuyển lời gọi mạng sang bước bất đồng bộ hoặc workflow phù hợp khi có thể.
-8. **Chọn concurrency strategy:** optimistic/pessimistic locking, isolation level và retry policy theo contention.
-9. **Xác định idempotency:** request lặp có thể tạo side effect trùng không?
-10. **Kiểm thử commit/rollback:** xác minh transaction behavior với persistence thực tế.
+1. **Describe intent:** define the command/query and business outcome to achieve.
+2. **Identify Aggregates:** list roots to load and invariants to protect.
+3. **Define consistency requirements:** which data must strictly commit together?
+4. **Draw the transaction boundary:** start before reading authoritative state and end after saving atomic changes.
+5. **Place domain behavior:** invoke Aggregate behavior rather than mutating fields directly.
+6. **Identify events:** which events arise from changes and must be stored in the same transaction?
+7. **Handle external interactions:** move network calls to asynchronous steps or appropriate workflows when possible.
+8. **Choose concurrency strategy:** optimistic/pessimistic locking, isolation level, and retry policy based on contention.
+9. **Define idempotency:** could duplicate requests create duplicate side effects?
+10. **Test commit/rollback:** verify transaction behavior against real persistence.
 
-## 19. Checklist transaction boundary
+## 19. Transaction Boundary Checklist
 
-Trước khi hoàn thiện use case, hãy kiểm tra:
+Before finishing a use case, verify:
 
-- Transaction boundary có gắn với use case rõ ràng không?
-- Aggregate Root có tự bảo vệ invariant không?
-- Các thay đổi cần nhất quán có nằm trong cùng transaction không?
-- Transaction có được giữ ngắn và tránh chờ network không?
-- Repository có tham gia transaction của use case thay vì tự commit từng phần không?
-- Có hiểu rõ Unit of Work và thời điểm flush/commit không?
-- Domain Event có được ghi cùng transaction hoặc dispatch sau commit an toàn không?
-- Outbox có cần thiết để tránh mất integration event không?
-- Consumer và side effect có idempotency không?
-- Optimistic conflict, deadlock và timeout có policy retry riêng không?
-- Transaction propagation có đúng ý nghĩa nghiệp vụ không?
-- Business process nhiều bước có cần Saga/Process Manager không?
-- Read-only use case có ranh giới phù hợp không?
-- Integration test có xác minh rollback, locking và outbox không?
+- Is the transaction boundary clearly tied to the use case?
+- Does the Aggregate Root protect its own invariants?
+- Are changes requiring consistency inside the same transaction?
+- Is the transaction kept short and free of network waits?
+- Do Repositories participate in the use case's transaction rather than committing piecemeal?
+- Are Unit of Work and flush/commit timing clearly understood?
+- Are Domain Events recorded in the same transaction or dispatched safely after commit?
+- Is an Outbox needed to avoid losing integration events?
+- Do consumers and side effects enforce idempotency?
+- Do optimistic conflicts, deadlocks, and timeouts have separate retry policies?
+- Does transaction propagation match business semantics?
+- Does a multi-step business process need a Saga/Process Manager?
+- Do read-only use cases have appropriate boundaries?
+- Do integration tests verify rollback, locking, and outbox behavior?
 
-## 20. Kết luận
+## 20. Conclusion
 
-Application Layer quản lý transaction boundary vì nó hiểu use case cần phối hợp những hành động nào và những thay đổi nào phải được commit cùng nhau. Aggregate Root vẫn là nơi bảo vệ invariant; Repository và Unit of Work phối hợp persistence; Infrastructure cung cấp transaction manager và cơ chế lưu trữ.
+The Application Layer manages transaction boundaries because it knows which actions a use case coordinates and which changes must commit together. The Aggregate Root remains the guardian of invariants; Repositories and Unit of Work coordinate persistence; Infrastructure supplies the transaction manager and storage mechanisms.
 
-Một transaction tốt đủ rộng để bảo đảm tính nhất quán cần thiết, nhưng đủ ngắn để không giữ tài nguyên trong lúc chờ hệ thống bên ngoài hoặc một business process dài. Khi quy trình đi qua nhiều bounded context, hãy dùng local transaction kết hợp event, outbox, idempotency và Saga/Process Manager thay vì cố kéo dài một transaction database.
+A good transaction is wide enough to guarantee required consistency, yet short enough not to hold resources while waiting on external systems or long-running business processes. When workflows cross multiple bounded contexts, combine local transactions with events, an outbox, idempotency, and a Saga/Process Manager rather than stretching a single database transaction.
 
-Tách rõ use case, Aggregate boundary, transaction boundary và business process giúp ứng dụng xử lý thay đổi một cách đáng tin cậy, đồng thời giữ domain model độc lập với công nghệ lưu trữ và điều phối cụ thể.
+Clearly separating use cases, Aggregate boundaries, transaction boundaries, and business processes lets an application handle state changes reliably while keeping the domain model independent of specific storage and orchestration technologies.

@@ -1,48 +1,48 @@
-# Request signing và chẩn đoán sai lệch thời gian trong Alibaba Cloud Java SDK/OpenAPI
+# Request Signing and Clock Skew Diagnosis in the Alibaba Cloud Java SDK/OpenAPI
 
-## 1. Bối cảnh, phạm vi và kết quả học tập
+## 1. Context, Scope, and Learning Outcomes
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud: VPC, ECS, OSS, RDS/PolarDB, ACK, serverless, nhắn tin và các hệ thống quản trị. Một ứng dụng Java/Spring Boot có thể cần gọi **OpenAPI** để:
-- Liệt kê tài nguyên ECS và các vùng đang hỗ trợ.
-- Kiểm tra VPC, vSwitch và Security Group trong quá trình triển khai.
-- Truy vấn trạng thái MSE, RDS, ApsaraMQ hoặc Function Compute qua SDK sản phẩm.
-- Tự động hoá vận hành với quyền RAM role phù hợp.
-- Truy cập OSS bằng **OSS SDK và cơ chế ký riêng**, không nhầm với OpenAPI V3.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate applications on Alibaba Cloud: VPC, ECS, OSS, RDS/PolarDB, ACK, serverless, messaging, and management systems. A Java/Spring Boot application may need to call **OpenAPI** to:
+- List ECS resources and supported regions.
+- Inspect VPCs, vSwitches, and Security Groups during deployment.
+- Query MSE, RDS, ApsaraMQ, or Function Compute status via product SDKs.
+- Automate operations with appropriate RAM role permissions.
+- Access OSS using the **OSS SDK and its dedicated signing mechanism**, without confusing it with OpenAPI V3.
 
-Các API điều khiển tài nguyên yêu cầu xác thực. Với những API dùng Alibaba Cloud OpenAPI Signature V3, client tính **chữ ký mật mã** trên một biểu diễn chuẩn của HTTP request; gateway xác minh chữ ký và **thời điểm phát yêu cầu**. Một request có thể bị từ chối dù code Java đúng cú pháp nếu đồng hồ máy khách lệch, timestamp sai format, request bị chỉnh sửa sau khi ký, thiếu STS security token hoặc dùng sai AccessKey.
+Resource-control APIs require authentication. For APIs using Alibaba Cloud OpenAPI Signature V3, the client computes a **cryptographic signature** over a canonical representation of the HTTP request; the gateway verifies both the signature and **the request timestamp**. A request can be rejected even with syntactically valid Java code if the client clock is skewed, the timestamp format is wrong, the request is altered after signing, the STS security token is missing, or the wrong AccessKey is used.
 
-**Chủ đề trực tiếp:** **Request signing và chẩn đoán sai lệch thời gian**. Bài phân tích cơ chế, cách dùng Java SDK đúng và quy trình phân biệt clock skew với signature/auth/permission errors. Các mức chi phí, an ninh, giám sát và vận hành đều được đặt trong bối cảnh Alibaba Cloud.
+**Direct topic:** **Request signing and clock skew diagnosis**. This lesson analyzes the mechanism, proper Java SDK usage, and a workflow to distinguish clock skew from signature/auth/permission errors. Cost, security, monitoring, and operations are framed in the Alibaba Cloud context.
 
-### 1.1. Sau bài học, người học có thể
+### 1.1. After This Lesson, Learners Can
 
-1. Giải thích **AccessKey ID, AccessKey Secret, STS SecurityToken**, signature, nonce, timestamp và replay protection.
-2. Phân biệt **authentication**, **authorization/RAM permission** và **request validation**.
-3. Nhận diện khác biệt **OpenAPI Signature V3 (ACS3-HMAC-SHA256)** với **RPC Signature V1 (HMAC-SHA1)**, **OSS signature** và một số service-specific API gateways.
-4. Trình bày cấu trúc **CanonicalRequest, CanonicalQueryString, CanonicalHeaders, SignedHeaders, payload SHA-256 và Authorization**.
-5. Hiểu vì sao **UTF-8, HTTP method, path, query, headers, body bytes, Content-Type** phải nhất quán giữa ký và gửi.
-6. Sinh timestamp UTC đúng bằng **java.time.Instant/DateTimeFormatter**, không tự nối local giờ Việt Nam thành UTC.
-7. Giải thích cửa sổ thời gian **15 phút** trong tài liệu OpenAPI V3 và lý do clock skew gây lỗi.
-8. Dùng **Alibaba Cloud Java SDK V2 + Credentials provider** để SDK ký request, ưu tiên RAM role/OIDC/STS thay hard-code credentials.
-9. Chẩn đoán lỗi **timestamp expired/invalid, nonce used, SignatureDoesNotMatch, InvalidAccessKeyId, InvalidSecurityToken, AccessDenied/RAM forbidden** theo service.
-10. Kiểm tra nguồn thời gian trên **Linux ECS (chrony), Windows ECS (W32time), ACK/ECI containers và local dev**.
-11. Viết test vector offline để so **canonicalization, SHA-256 và HMAC**, tránh gửi request thật chỉ để debug.
-12. Thiết kế **NTP/clock offset metrics, logs an toàn, retry idempotent, SDK maintenance và incident runbook**.
+1. Explain **AccessKey ID, AccessKey Secret, STS SecurityToken**, signature, nonce, timestamp, and replay protection.
+2. Distinguish **authentication**, **authorization/RAM permissions**, and **request validation**.
+3. Identify differences among **OpenAPI Signature V3 (ACS3-HMAC-SHA256)**, **RPC Signature V1 (HMAC-SHA1)**, **OSS signatures**, and service-specific API gateways.
+4. Describe the structure of **CanonicalRequest, CanonicalQueryString, CanonicalHeaders, SignedHeaders, payload SHA-256, and Authorization**.
+5. Explain why **UTF-8, HTTP method, path, query, headers, body bytes, and Content-Type** must remain consistent between signing and sending.
+6. Generate valid UTC timestamps using **`java.time.Instant`/`DateTimeFormatter`**, never attaching `Z` directly to local Vietnam time.
+7. Explain the **15-minute** time window in OpenAPI V3 documentation and why clock skew triggers failures.
+8. Use **Alibaba Cloud Java SDK V2 + Credentials provider** to let the SDK sign requests, preferring RAM roles/OIDC/STS over hardcoded credentials.
+9. Diagnose **timestamp expired/invalid, nonce used, `SignatureDoesNotMatch`, `InvalidAccessKeyId`, `InvalidSecurityToken`, and `AccessDenied`/RAM forbidden** by service.
+10. Inspect time sources on **Linux ECS (chrony), Windows ECS (W32time), ACK/ECI containers, and local dev**.
+11. Write offline test vectors to verify **canonicalization, SHA-256, and HMAC**, avoiding live requests solely for debugging.
+12. Design **NTP/clock offset metrics, safe logging, idempotent retries, SDK maintenance, and incident runbooks**.
 
-**Giới hạn phiên bản:** Nội dung được đối chiếu theo tài liệu chính thức đến **29/11/2026**, gồm Alibaba Cloud SDK Java V2, OpenAPI Signature V3, ECS NTP và tài liệu OSS năm 2026. Không mặc định mọi Alibaba Cloud endpoint sử dụng cùng một chữ ký hoặc một bộ mã lỗi. Ví dụ có placeholder, không chứa credential thật; phần minh hoạ canonicalization không phải thư viện production thay thế SDK chính thức.
+**Version boundaries:** Content is cross-referenced with official documentation as of **29/11/2026**, covering Alibaba Cloud SDK Java V2, OpenAPI Signature V3, ECS NTP, and 2026 OSS docs. Do not assume every Alibaba Cloud endpoint uses the same signature or identical error codes. Examples use placeholders containing no real credentials; canonicalization illustrations are not a production library replacing the official SDK.
 
-## 2. Vì sao API cần chữ ký thay vì chỉ có HTTPS?
+## 2. Why Do APIs Need Signatures Instead of Just HTTPS?
 
-**HTTPS/TLS** chủ yếu bảo vệ đường truyền client ↔ endpoint: encryption, endpoint identity và tính toàn vẹn trong connection. **Request signing** xác thực người gọi và gắn một request cụ thể với credential:
-- **AccessKey ID:** cho server biết credential identity nào đang gọi.
-- **AccessKey Secret:** khóa bí mật để tạo HMAC; **không gửi secret** trong request.
-- **Signature:** HMAC được tính trên request đã canonicalize.
-- **Timestamp:** đánh dấu request được tạo khi nào, giới hạn độ cũ.
-- **Nonce:** giá trị duy nhất theo request, hỗ trợ phòng chống replay theo phạm vi dịch vụ.
-- **SecurityToken (STS):** token đi kèm credential tạm thời, ràng buộc role/session và thời hạn.
+**HTTPS/TLS** primarily protects the transport between client and endpoint: encryption, endpoint identity, and in-transit integrity. **Request signing** authenticates the caller and binds a specific request to a credential:
+- **AccessKey ID:** tells the server which credential identity is calling.
+- **AccessKey Secret:** secret key used to compute HMAC; **never sent** in the request.
+- **Signature:** HMAC computed over the canonicalized request.
+- **Timestamp:** marks when the request was created, limiting staleness.
+- **Nonce:** per-request unique value supporting replay protection within service scope.
+- **SecurityToken (STS):** token accompanying temporary credentials, binding role/session and lifetime.
 
-Một attacker không có secret sẽ khó tạo chữ ký hợp lệ cho request có nội dung thay đổi. Tuy nhiên chữ ký **không tự quyết định người gọi có quyền tạo ECS/RDS hay không**: RAM policy/role vẫn phải được đánh giá ở bước authorization.
+An attacker without the secret cannot easily forge a valid signature for a modified request. However, a signature **does not decide whether the caller is allowed to create ECS/RDS resources**: RAM policies/roles are still evaluated during authorization.
 
-### 2.1. Quy trình yêu cầu có chữ ký
+### 2.1. Signed Request Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -66,74 +66,74 @@ sequenceDiagram
     end
 ~~~
 
-Các bước thực tế có thể do service-specific gateway thực hiện theo trình tự hơi khác; biểu đồ thể hiện **ranh giới nguyên lý**, không phải log nội bộ của Alibaba Cloud.
+Actual gateways for specific services may execute steps in slightly different orders; this diagram shows **architectural boundaries**, not internal Alibaba Cloud logs.
 
-### 2.2. Authentication khác authorization
+### 2.2. Authentication vs. Authorization
 
-| Câu hỏi | Cơ chế | Lỗi điển hình |
+| Question | Mechanism | Typical Error |
 | --- | --- | --- |
-| Ai ký request? | AccessKey ID / STS identity | AccessKey không tồn tại hoặc bị vô hiệu |
-| Signature có đúng với request không? | HMAC trên canonical request | SignatureDoesNotMatch / InvalidSignature |
-| Request được tạo lúc nào? | x-acs-date/Timestamp/Date | InvalidTimeStamp.Expired / RequestTimeTooSkewed |
-| Request có bị gửi lại? | Nonce/request timestamp/replay controls | SignatureNonceUsed, khi service kiểm tra |
-| Caller có quyền thao tác? | RAM permissions/resource policy | Forbidden.RAM/AccessDenied |
-| Request có hợp lệ về API? | Action/version/parameters/endpoint | InvalidParameter, UnsupportedAPIVersion |
-| Quota có đủ? | Product throttling/quota | Throttling, rate limit |
+| Who signed the request? | AccessKey ID / STS identity | AccessKey does not exist or is disabled |
+| Does the signature match the request? | HMAC over canonical request | `SignatureDoesNotMatch` / `InvalidSignature` |
+| When was the request created? | `x-acs-date`/Timestamp/Date | `InvalidTimeStamp.Expired` / `RequestTimeTooSkewed` |
+| Was the request replayed? | Nonce/request timestamp/replay controls | `SignatureNonceUsed`, when checked by the service |
+| Is the caller permitted to act? | RAM permissions/resource policy | `Forbidden.RAM`/`AccessDenied` |
+| Is the request API-valid? | Action/version/parameters/endpoint | `InvalidParameter`, `UnsupportedAPIVersion` |
+| Is quota sufficient? | Product throttling/quota | Throttling, rate limit |
 
-**Không sửa đồng hồ chỉ vì gặp HTTP 403**: cần đọc **error code**, vì cùng 403 có thể là permission, token, signature hoặc thời gian tùy product.
+**Do not adjust the clock simply because you got HTTP 403**: read the **error code**, because 403 can mean permissions, token, signature, or time depending on the product.
 
-## 3. Bốn họ cơ chế ký cần phân biệt
+## 3. Four Signing Families to Distinguish
 
-| Phạm vi | Ký / timestamp | Đặc điểm | Cần dùng |
+| Scope | Signing / Timestamp | Characteristics | What to Use |
 | --- | --- | --- | --- |
-| **Alibaba Cloud OpenAPI Signature V3** | **ACS3-HMAC-SHA256**, **x-acs-date** (UTC ISO 8601) | Canonical HTTP request, SignedHeaders và payload hash | SDK V2 tương thích hoặc tài liệu V3 khi gọi native HTTP |
-| **Legacy RPC Signature V1** | **HMAC-SHA1**, query **Timestamp**, SignatureNonce, SignatureVersion=1.0 | Percent-encode và sắp xếp query theo quy tắc RPC V1 | Chỉ với API legacy yêu cầu V1; không trộn với V3 |
-| **OSS data-plane API** | **OSS V4** hoặc cơ chế OSS legacy riêng; **x-oss-date/Date**, presigned URLs | Canonical resource/headers, key derivation theo OSS | OSS SDK và tài liệu phiên bản ký của OSS |
-| **Một số service-specific gateways** | Có thể có khác biệt ở auth/signature/Date | Ví dụ SLS ký request theo contract riêng | Docs chính thức của service/endpoint thực |
+| **Alibaba Cloud OpenAPI Signature V3** | **ACS3-HMAC-SHA256**, **x-acs-date** (UTC ISO 8601) | Canonical HTTP request, SignedHeaders, and payload hash | Compatible SDK V2 or V3 docs for native HTTP |
+| **Legacy RPC Signature V1** | **HMAC-SHA1**, query **Timestamp**, `SignatureNonce`, `SignatureVersion=1.0` | Percent-encode and sort query per RPC V1 rules | Only for legacy APIs requiring V1; never mix with V3 |
+| **OSS data-plane API** | **OSS V4** or legacy OSS scheme; **x-oss-date/Date**, presigned URLs | OSS-specific canonical resource/headers and key derivation | OSS SDK and OSS signature version docs |
+| **Service-specific gateways** | May differ in auth/signature/Date | E.g., SLS signs requests per its own contract | Official docs of the actual service/endpoint |
 
-### 3.1. Đừng suy từ chữ “V2” sai ý nghĩa
+### 3.1. Do Not Misread "V2"
 
-Hai khái niệm độc lập:
-- **Alibaba Cloud Java SDK V2.0**: thế hệ thư viện Java OpenAPI.
-- **Signature V3**: phiên bản **giao thức ký HTTP**.
+Two independent concepts:
+- **Alibaba Cloud Java SDK V2.0**: Java OpenAPI library generation.
+- **Signature V3**: version of the **HTTP signing protocol**.
 
-Không vì dùng “SDK V2” mà ký theo “Signature V2”; SDK mới có thể hỗ trợ/sign V3 theo product capabilities.
+Using "SDK V2" does not mean signing with "Signature V2"; newer SDKs support/sign V3 per product capabilities.
 
-### 3.2. OpenAPI V3 không áp trực tiếp cho mọi OSS operation
+### 3.2. OpenAPI V3 Does Not Apply Directly to Every OSS Operation
 
-OSS có **Signature V4 (OSS4-HMAC-SHA256)** cho data-plane theo tài liệu OSS và một số API có ngày/expiration/signature-in-URL riêng. Không dùng **x-acs-date, x-acs-action, ACS3-HMAC-SHA256** để tự ký GetObject/PutObject rồi kỳ vọng OSS chấp nhận. Với OSS, dùng **OSS SDK**, phương thức V4/presigned URL và đối chiếu tài liệu bucket/region.
+OSS uses **Signature V4 (OSS4-HMAC-SHA256)** for data-plane operations per OSS docs, and certain APIs have specific date/expiration/URL-signature rules. Do not use **x-acs-date, x-acs-action, ACS3-HMAC-SHA256** to hand-sign `GetObject`/`PutObject` expecting OSS to accept it. For OSS, use the **OSS SDK**, V4/presigned URL methods, and verify bucket/region docs.
 
-### 3.3. Legacy RPC: vì sao vẫn cần biết?
+### 3.3. Legacy RPC: Why Still Know It?
 
-Một số mã cũ hoặc tài liệu sản phẩm legacy:
-- Đặt **AccessKeyId, Timestamp, SignatureNonce, SignatureMethod, SignatureVersion** trong query.
-- Dùng **HMAC-SHA1** và RFC3986-style encoding.
-- Timestamp format **yyyy-MM-ddTHH:mm:ssZ** theo UTC.
-- Sắp xếp tham số trước khi ký.
+Some older codebases or legacy product docs:
+- Put **AccessKeyId, Timestamp, SignatureNonce, SignatureMethod, SignatureVersion** in query params.
+- Use **HMAC-SHA1** and RFC3986-style encoding.
+- Use timestamp format **`yyyy-MM-dd'T'HH:mm:ss'Z'`** in UTC.
+- Sort parameters before signing.
 
-Chuyển sang V3 phải thay **toàn bộ canonicalization/headers/signature protocol**, không chỉ đổi HMAC-SHA1 thành HMAC-SHA256.
+Migrating to V3 requires replacing the **entire canonicalization/headers/signature protocol**, not just swapping HMAC-SHA1 for HMAC-SHA256.
 
-## 4. Các trường bắt buộc của OpenAPI Signature V3
+## 4. Required Fields of OpenAPI Signature V3
 
-Theo tài liệu **Alibaba Cloud Request syntax and signature method V3**, common headers chủ yếu gồm:
+Per **Alibaba Cloud Request syntax and signature method V3**, common headers mainly include:
 
-| Header | Ý nghĩa | Ví dụ không chứa secret |
+| Header | Meaning | Secret-Free Example |
 | --- | --- | --- |
-| **host** | Endpoint đúng region/product | ecs.cn-shanghai.aliyuncs.com |
-| **x-acs-action** | Tên OpenAPI operation | DescribeRegions |
-| **x-acs-version** | API version sản phẩm | 2014-05-26 |
-| **x-acs-date** | Thời điểm hiện tại UTC ISO 8601 | 2026-11-29T04:00:00Z (minh họa) |
-| **x-acs-signature-nonce** | Nonce mới cho mỗi request | UUID/random |
-| **x-acs-content-sha256** | Hex SHA-256 của body bytes | e3b0c4... cho body rỗng |
-| **Authorization** | ACS3-HMAC-SHA256 Credential=...,SignedHeaders=...,Signature=... | Không log nguyên vẹn |
-| **x-acs-security-token** | STS SecurityToken khi dùng temporary credentials | Không log token |
-| **content-type** | Media type nếu body/form cần | application/json hoặc application/x-www-form-urlencoded |
+| **host** | Region/product-specific endpoint | `ecs.cn-shanghai.aliyuncs.com` |
+| **x-acs-action** | OpenAPI operation name | `DescribeRegions` |
+| **x-acs-version** | Product API version | `2014-05-26` |
+| **x-acs-date** | Current UTC ISO 8601 time | `2026-11-29T04:00:00Z` (illustrative) |
+| **x-acs-signature-nonce** | Fresh nonce per request | UUID/random |
+| **x-acs-content-sha256** | Hex SHA-256 of body bytes | `e3b0c4...` for empty body |
+| **Authorization** | `ACS3-HMAC-SHA256 Credential=...,SignedHeaders=...,Signature=...` | Never log in full |
+| **x-acs-security-token** | STS SecurityToken when using temporary credentials | Never log token |
+| **content-type** | Media type if body/form requires it | `application/json` or `application/x-www-form-urlencoded` |
 
-**Thời điểm:** tài liệu V3 yêu cầu **x-acs-date** là thời gian trong khoảng **15 phút trước thời điểm gửi**. Timestamp format là **yyyy-MM-ddTHH:mm:ssZ**, ký tự **Z đại diện UTC**, không phải chữ cái trang trí phía sau giờ local.
+**Timestamp:** V3 docs require **x-acs-date** to be within **15 minutes before the time of sending**. Format is **`yyyy-MM-ddTHH:mm:ssZ`**, where **Z represents UTC**, not a decorative suffix pasted after local time.
 
-**Nonce:** phải mới cho từng request. Theo tài liệu V3, cơ chế nonce chống replay được nhấn mạnh cho HTTP; với HTTPS vẫn dùng nonce mới vì protocol yêu cầu. Không kết luận rằng nonce là cơ chế idempotency nghiệp vụ.
+**Nonce:** must be fresh per request. Per V3 docs, nonces protect against replay especially on HTTP; on HTTPS, fresh nonces are still required by the protocol. Do not mistake the nonce for a business idempotency mechanism.
 
-### 4.1. Header Authorization có gì?
+### 4.1. What Is in the Authorization Header?
 
 ~~~text
 Authorization: ACS3-HMAC-SHA256
@@ -142,24 +142,24 @@ Authorization: ACS3-HMAC-SHA256
   Signature=EXAMPLE_LOWERCASE_HEX_SIGNATURE
 ~~~
 
-Trong HTTP thật, **Authorization là một header trên một dòng**, xuống dòng trên chỉ để giải thích. Nếu dùng STS, **x-acs-security-token** cũng phải nằm trong request và được đưa vào tập header ký theo quy tắc V3.
+In real HTTP, **Authorization is a single-line header**; line breaks above are for readability only. When using STS, **x-acs-security-token** must also be present in the request and included in the signed headers set per V3 rules.
 
-### 4.2. Xác định endpoint/action/version trước khi ký
+### 4.2. Identify Endpoint/Action/Version Before Signing
 
-Phải đọc **API metadata của operation**:
-- HTTP method GET/POST/PUT...?
-- RPC-style hay ROA-style?
-- Đường dẫn path là gì?
-- Tham số đặt trong **query**, **formData** hay **body**?
-- Content-Type cần là gì?
-- Product endpoint thuộc region nào?
-- API version nào được hỗ trợ?
+Read the **operation's API metadata**:
+- HTTP method: GET/POST/PUT...?
+- RPC-style or ROA-style?
+- What is the URI path?
+- Are parameters placed in **query**, **formData**, or **body**?
+- What Content-Type is required?
+- Which region does the product endpoint belong to?
+- Which API version is supported?
 
-Nếu một parameter phải ở body nhưng client đưa vào query, chữ ký có thể được tính đúng theo **request sai contract**, và gateway hoặc product vẫn từ chối.
+If a parameter belongs in the body yet the client puts it in the query string, the signature may be mathematically valid for a **contract-violating request**, and the gateway or product will still reject it.
 
-## 5. Quy tắc tạo CanonicalRequest của V3
+## 5. V3 CanonicalRequest Construction Rules
 
-CanonicalRequest là biểu diễn nhất quán của HTTP request để hai phía tính cùng message digest.
+`CanonicalRequest` is a consistent representation of the HTTP request so both sides compute the same message digest.
 
 ~~~text
 CanonicalRequest =
@@ -171,24 +171,24 @@ CanonicalRequest =
   HashedRequestPayload
 ~~~
 
-Các thành phần:
-1. **HTTP method:** đúng với method thực gửi, viết hoa.
-2. **CanonicalURI:** URL path encode theo RFC3986; RPC-style thường là **/**; ROA-style dùng path trong metadata.
-3. **CanonicalQueryString:** query parameters encode tên/giá trị riêng, sắp xếp và nối bằng dấu **&**.
-4. **CanonicalHeaders:** header names lowercase, sorted, trim values; mỗi entry có dấu **newline** cuối.
-5. **SignedHeaders:** các tên đã ký, lowercase, ngăn bằng **;**.
-6. **HashedRequestPayload:** SHA-256 trên **bytes body thật** rồi hex lowercase.
+Components:
+1. **HTTP method:** exact method sent, uppercase.
+2. **CanonicalURI:** RFC3986-encoded URL path; RPC-style is usually **/**; ROA-style uses the path in metadata.
+3. **CanonicalQueryString:** query parameters with individually encoded names/values, sorted and joined by **&**.
+4. **CanonicalHeaders:** lowercase sorted header names with trimmed values; each entry ends with a **newline**.
+5. **SignedHeaders:** lowercase signed header names separated by **;**.
+6. **HashedRequestPayload:** lowercase hex SHA-256 of the **actual body bytes**.
 
 ### 5.1. CanonicalQueryString
 
-Theo tài liệu V3:
-- Dùng UTF-8 và RFC3986 encoding.
-- Sắp xếp theo **tên tham số** tăng dần.
-- Nối encoded **name=value** bằng **&**.
-- Nếu tham số không có value, dùng value rỗng.
-- Với array/object, cần flatten theo metadata API.
+Per V3 docs:
+- Use UTF-8 and RFC3986 encoding.
+- Sort ascending by **parameter name**.
+- Join encoded **`name=value`** with **&**.
+- If a parameter has no value, use an empty value.
+- Flatten arrays/objects per API metadata.
 
-Ví dụ:
+Example:
 
 ~~~text
 Query input: RegionId=cn-shanghai, PageNumber=1
@@ -196,18 +196,18 @@ CanonicalQueryString:
 PageNumber=1&RegionId=cn-shanghai
 ~~~
 
-**Không** dùng output tùy ý của HashMap iteration order để ký. Không double-encode phần trăm và không coi dấu cách **+** trong Java URLEncoder là tương đương **%20** của RFC3986.
+**Never** rely on arbitrary `HashMap` iteration order for signing. Do not double-encode percent signs, and do not treat Java `URLEncoder`'s space **+** as equivalent to RFC3986's **%20**.
 
 ### 5.2. CanonicalURI
 
-- Với RPC-style OpenAPI V3, path canonical điển hình **/**.
-- Với ROA-style, đường dẫn API như **/api/v1/clusters** theo metadata.
-- Dấu **/** phân đoạn path khác ký tự **%2F** nằm trong dữ liệu.
-- URI đã encode để ký phải **trùng bytes biểu diễn thực gửi**; proxy có thể thay đổi path/trailing slash/encoding.
+- For RPC-style OpenAPI V3, the canonical path is typically **/**.
+- For ROA-style, the API path such as **/api/v1/clusters** per metadata.
+- Path separator **/** differs from encoded **%2F** inside data.
+- The signed encoded URI must **match the exact wire representation**; proxies can alter paths, trailing slashes, or encoding.
 
-### 5.3. CanonicalHeaders và SignedHeaders
+### 5.3. CanonicalHeaders and SignedHeaders
 
-Chọn những headers **host, content-type** (nếu có), và các header bắt đầu bằng **x-acs-**, ngoại trừ **Authorization**; đưa chúng về lowercase và sort.
+Include **host**, **content-type** (if present), and headers starting with **x-acs-**, excluding **Authorization**; lowercase and sort them.
 
 ~~~text
 host:ecs.cn-shanghai.aliyuncs.com
@@ -218,25 +218,25 @@ x-acs-signature-nonce:EXAMPLE_NONCE
 x-acs-version:2014-05-26
 ~~~
 
-Mỗi dòng phải kết thúc bằng **LF**, và phần CanonicalHeaders kết thúc bằng LF trước khi nối SignedHeaders. Cần canonicalize header values như docs (trim khoảng trắng đầu/cuối); sai **một LF**, header order, dấu cách hoặc ký tự Unicode có thể khiến HMAC khác.
+Every line must end with **LF**, and the `CanonicalHeaders` block ends with LF before `SignedHeaders`. Canonicalize header values per docs (trim leading/trailing whitespace); a single wrong **LF**, header order, space, or Unicode character produces a different HMAC.
 
-### 5.4. Body hash
+### 5.4. Body Hash
 
-Một body rỗng có SHA-256 hex:
+An empty body has SHA-256 hex:
 
 ~~~text
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ~~~
 
-Body là **{}** (hai bytes ký tự brace) thì SHA-256 hex là **44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a**. Hai trường hợp không giống nhau. Nếu tính SHA trên bytes JSON đã serialize với spaces/key order khác rồi HTTP client serialize lại, signature mismatch.
+A body of **{}** (two brace bytes) has SHA-256 hex **`44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a`**. These two cases are not identical. Computing SHA over serialized JSON bytes with one spacing/key order and letting the HTTP client re-serialize later causes a signature mismatch.
 
-### 5.5. Content-Type cũng thuộc signature
+### 5.5. Content-Type Is Part of the Signature
 
-Nếu ký **content-type:application/json** mà HTTP transport cuối cùng gửi **application/json; charset=utf-8**, canonical headers khác. Phải biết HTTP client có tự chèn/sửa Content-Type hay không, và tính chữ ký **sau khi xác định headers cuối**.
+If you sign **`content-type:application/json`** but the HTTP transport actually sends **`application/json; charset=utf-8`**, canonical headers differ. Know whether your HTTP client modifies `Content-Type`, and compute the signature **after finalizing headers**.
 
-## 6. Từ CanonicalRequest tới chữ ký HMAC V3
+## 6. From CanonicalRequest to the V3 HMAC Signature
 
-Gọi **C** là chuỗi CanonicalRequest, **K** là AccessKey Secret.
+Let **C** be the `CanonicalRequest` string and **K** be the AccessKey Secret.
 
 \[
 H = \operatorname{SHA256}(C_{\mathrm{UTF8}})
@@ -252,50 +252,50 @@ H = \operatorname{SHA256}(C_{\mathrm{UTF8}})
 \right)
 \]
 
-Không tạo HMAC của request body trực tiếp; HMAC dùng **StringToSign**, mà StringToSign chứa hash của **toàn CanonicalRequest**. Không hash trước AccessKey Secret bằng thuật toán khác theo thói quen của AWS SigV4: **ACS3 V3 sử dụng raw AccessKey Secret làm key HMAC-SHA256** theo tài liệu.
+Do not compute HMAC directly on the request body; HMAC uses **StringToSign**, which contains the hash of the **entire CanonicalRequest**. Do not pre-hash or derive the AccessKey Secret out of AWS SigV4 habit: per docs, **ACS3 V3 uses the raw AccessKey Secret as the HMAC-SHA256 key**.
 
-### 6.1. Nguyên tắc bất biến
+### 6.1. Invariance Principle
 
-Cùng canonical bytes + cùng key → cùng signature. Nhưng **mỗi HTTP request mới phải có timestamp/nonce mới**, nên CanonicalRequest và signature thay đổi ngay cả khi business parameters không thay đổi.
+Same canonical bytes + same key → same signature. Yet **each new HTTP request must have a new timestamp/nonce**, so `CanonicalRequest` and the signature change even when business parameters stay constant.
 
-### 6.2. Không nhầm HMAC với mã hóa payload
+### 6.2. Do Not Confuse HMAC with Payload Encryption
 
-SHA-256/HMAC đảm bảo integrity/authenticity theo mô hình chữ ký, **không che nội dung query/body**. Vì vậy:
-- Dùng **HTTPS**.
-- Không đưa secret vào query parameters.
-- Không log full payload/tokens.
-- Không coi SignedHeaders là encryption.
+SHA-256/HMAC provides signature integrity/authenticity, **not encryption of query/body contents**. Therefore:
+- Use **HTTPS**.
+- Never put secrets into query parameters.
+- Never log full payloads/tokens.
+- Never treat `SignedHeaders` as encryption.
 
-## 7. UTC timestamp và sai lệch đồng hồ là gì?
+## 7. What Are UTC Timestamps and Clock Skew?
 
-**Clock skew** là hiệu giữa thời gian thực tại nơi client tạo timestamp và thời gian mà phía server dùng để kiểm tra.
+**Clock skew** is the difference between the real time when the client generates the timestamp and the time the server uses for validation.
 
 \[
 \Delta t = t_{\mathrm{client}} - t_{\mathrm{server}}
 \]
 
-Ví dụ minh họa tại một thời điểm:
+Illustrative example at a point in time:
 - Server UTC: **2026-11-29T04:00:00Z**.
 - Client UTC: **2026-11-29T04:17:00Z**.
-- Client **nhanh 17 phút**.
+- Client is **17 minutes fast**.
 
 \[
-\Delta t=17\times60=1020\ \text{giây}
+\Delta t=17\times60=1020\ \text{seconds}
 \]
 
-Theo giới hạn V3 được nêu trong tài liệu, timestamp ngoài cửa sổ **15 phút** là không hợp lệ. Cần phân biệt request **quá cũ** và request được ghi thời gian **tương lai**: behavior/messages chính xác phụ thuộc product/gateway; không giả định tất cả cùng một mã lỗi.
+Per the V3 limit stated in docs, timestamps outside the **15-minute** window are invalid. Distinguish requests that are **too old** from requests timestamped in the **future**: exact behavior/messages depend on the product/gateway; do not assume all return the exact same error code.
 
-### 7.1. Time zone và clock skew khác nhau
+### 7.1. Time Zone Is Not Clock Skew
 
-Một máy ở Việt Nam có timezone **Asia/Ho_Chi_Minh (UTC+07:00)** có thể hiển thị:
+A machine in Vietnam using timezone **Asia/Ho_Chi_Minh (UTC+07:00)** displays:
 - Local: **11:00 +07:00**.
 - UTC: **04:00 Z**.
 
-Đây là **cùng một instant**, không có skew. Timezone hiển thị khác UTC **không phải lỗi**. Lỗi xảy ra khi application gắn **Z** vào local 11:00 mà không đổi múi giờ, biến 11:00+07 thành 11:00Z — sai 7 giờ.
+These represent the **same instant** with zero skew. A local timezone different from UTC **is not an error**. The bug occurs when an application appends **Z** to local 11:00 without converting time zones, turning 11:00+07 into 11:00Z — off by 7 hours.
 
-### 7.2. Thế nào là thời gian UTC đúng trong Java?
+### 7.2. Producing Proper UTC Time in Java
 
-Dùng **Instant.now()** hoặc OffsetDateTime.now(ZoneOffset.UTC), format theo chuẩn API, không tự cộng/trừ 7 giờ.
+Use **`Instant.now()`** or `OffsetDateTime.now(ZoneOffset.UTC)`, formatted to the API standard, never manually adding/subtracting 7 hours.
 
 ~~~java
 import java.time.Clock;
@@ -319,93 +319,93 @@ public final class UtcTimestampDemo {
 }
 ~~~
 
-**Điểm quan trọng:** **Instant.now() lấy thời gian từ OS clock**. Nó tránh lỗi timezone, **không tự khắc phục đồng hồ OS nhanh/chậm 17 phút**. Dùng NTP/chrony/W32time để đồng bộ thời gian thực; không hard-code giờ cho production.
+**Key point:** **`Instant.now()` reads from the OS clock**. It prevents timezone conversion errors, **not an OS clock running 17 minutes fast/slow**. Use NTP/chrony/W32time to sync real time; never hard-code timestamps in production.
 
-## 8. Cửa sổ 15 phút và replay protection
+## 8. The 15-Minute Window and Replay Protection
 
-OpenAPI Signature V3 yêu cầu **x-acs-date** trong cửa sổ 15 phút trước khi gửi request. OSS data plane cũng mô tả các lỗi clock-skew **RequestTimeTooSkewed** khi khoảng lệch request/server vượt 15 phút, nhưng dùng **cơ chế ký/time headers OSS riêng**.
+OpenAPI Signature V3 requires **x-acs-date** within 15 minutes before sending the request. OSS data plane also reports clock-skew errors **`RequestTimeTooSkewed`** when request/server time differs by over 15 minutes, though it uses **OSS-specific signing/time headers**.
 
-### 8.1. Cửa sổ thời gian không phải expiry của mọi token
+### 8.1. Request Time Window Is Not Every Token's Expiry
 
-Ba thứ khác nhau:
+Three separate lifetimes:
 
-| Thời hạn | Ví dụ | Ý nghĩa |
+| Lifetime | Example | Meaning |
 | --- | --- | --- |
-| **Request timestamp validity** | x-acs-date trong giới hạn V3 | Request đủ mới để verify |
-| **STS token expiration** | Token có Expiration từ STS | Temporary identity còn hiệu lực |
-| **Business request deadline** | Checkout API timeout 2s | Người dùng chờ được bao lâu |
+| **Request timestamp validity** | `x-acs-date` within V3 bounds | Request is fresh enough to verify |
+| **STS token expiration** | Token has `Expiration` from STS | Temporary identity remains valid |
+| **Business request deadline** | Checkout API 2s timeout | How long the user can wait |
 
-Một request có timestamp mới **vẫn fail** nếu STS token đã hết hạn. Một token hợp lệ **vẫn fail** nếu x-acs-date cũ hơn giới hạn. Timeout HTTP không tự gia hạn token.
+A request with a fresh timestamp **still fails** if the STS token has expired. A valid token **still fails** if `x-acs-date` is older than allowed. HTTP timeouts do not extend tokens.
 
-### 8.2. Timestamp không thay nonce
+### 8.2. Timestamps Do Not Replace Nonces
 
-Một request ký lúc 04:00 có thể bị kẻ khác replay **trong thời gian timestamp còn hợp lệ** nếu transport/protection không ngăn. **Nonce mới cho từng request** giúp cơ chế chống replay khi service hỗ trợ kiểm tra. Hãy dùng UUID/secure random; **không** dùng thời điểm làm nonce duy nhất khi nhiều threads/Pods có thể đồng thời tạo request.
+A request signed at 04:00 can be replayed by an adversary **while the timestamp remains valid** if transport/protections allow. **A fresh nonce per request** supports replay defense when the service checks it. Use UUIDs/secure random values; **never** use the timestamp itself as the unique nonce when multiple threads/Pods can issue requests concurrently.
 
-### 8.3. Nonce không thay idempotency key
+### 8.3. Nonces Do Not Replace Idempotency Keys
 
-Cần phân biệt:
-- **SignatureNonce:** ngăn replay ở lớp auth/protocol; **mới mỗi HTTP attempt**.
-- **ClientToken / IdempotencyToken** (khi API hỗ trợ): giữ **cố định cho cùng logical operation** khi retry để tránh tạo tài nguyên hai lần.
-- **RequestId:** do server trả để truy vết một API request; có thể khác mỗi retry.
+Distinguish:
+- **SignatureNonce:** prevents replay at the auth/protocol layer; **fresh per HTTP attempt**.
+- **ClientToken / IdempotencyToken** (where supported by the API): stays **fixed for the same logical operation** across retries to avoid creating duplicate resources.
+- **RequestId:** returned by the server to trace one API request; may differ on every retry.
 
-**Không dùng nonce làm ClientToken**, và không tái sử dụng signature cũ khi retry tạo mới HTTP request.
+**Never use a nonce as `ClientToken`**, and never reuse an old signature when retrying to send a new HTTP request.
 
-## 9. Những cách khiến timestamp sai trong thực tế
+## 9. How Timestamps Go Wrong in Practice
 
-1. **OS clock lệch:** NTP/chrony/W32time không chạy; instance suspend/migrate/resume.
-2. **Timezone conversion sai:** local timezone được gắn hậu tố Z.
-3. **Dùng LocalDateTime.now() với ký tự Z** thay vì Instant/UTC.
-4. **Thời gian dùng cho signature cũ:** request được ký xong rồi nằm trong queue hoặc retry sau >15 phút.
-5. **Serialize request và cache cả Authorization header:** sau retry vẫn gửi ngày/nonce/signature cũ.
-6. **Clock giả trong test rò vào production:** Clock.fixed hoặc mock time không được loại bỏ.
-7. **NTP bị block:** UDP/123 tới NTP servers bị firewall chặn.
-8. **Host/container time drift:** container/ECI chạy trên node có clock không được đồng bộ.
-9. **NTP step trong khi app chạy:** thời gian hệ thống thay đổi mạnh, gây bất thường ở signing/session/metrics.
-10. **Đồng hồ laptop chạy sai sau ngủ lâu:** offline/hibernation/VM snapshot.
-11. **Chênh lệch giây do queueing/network:** pre-sign request quá sớm rồi gửi chậm, đặc biệt batch jobs.
-12. **Sai trường Date theo API khác:** RFC822/GMT của OSS/SLS bị nhầm với ISO8601 x-acs-date V3.
+1. **OS clock drift:** NTP/chrony/W32time stopped; instance suspend/migrate/resume.
+2. **Wrong timezone conversion:** local time gets `Z` appended directly.
+3. **Using `LocalDateTime.now()` with literal `'Z'`** instead of `Instant`/UTC.
+4. **Stale signing time:** request was signed, then queued or retried >15 minutes later.
+5. **Serializing and caching the whole `Authorization` header:** retries resend stale date/nonce/signature.
+6. **Mock test clock leaking to production:** `Clock.fixed` or mocked time left active.
+7. **NTP blocked:** firewall blocks UDP/123 to NTP servers.
+8. **Host/container time drift:** container/ECI runs on a node with an unsynced clock.
+9. **NTP step while app is running:** sudden system clock jumps disrupt signing/sessions/metrics.
+10. **Laptop clock drift after long sleep:** offline/hibernation/VM snapshot.
+11. **Second-level gaps from queueing/network:** pre-signing requests too early before slow sends, especially in batch jobs.
+12. **Wrong Date field across APIs:** confusing OSS/SLS RFC822/GMT Date headers with ISO8601 `x-acs-date` V3.
 
-### 9.1. Không cố “chữa” bằng cách trừ cố định vài phút
+### 9.1. Do Not "Fix" by Subtracting a Fixed Offset
 
-Một workaround tự dùng **Instant.now().minusSeconds(600)** để tránh “future timestamp” có thể khiến request:
-- Bị từ chối khi network chậm.
-- Mất 10 phút cửa sổ hợp lệ.
-- Che tình trạng NTP lỗi.
-- Tạo rủi ro replay/đo thời gian sai.
+A workaround like **`Instant.now().minusSeconds(600)`** to avoid "future timestamps" can cause requests to:
+- Be rejected during slow network transfers.
+- Lose 10 minutes of valid window.
+- Mask broken NTP.
+- Introduce replay risks and distorted timing metrics.
 
-**Sửa đồng hồ hệ điều hành** và thời điểm tạo signature, không sửa timestamp tùy tiện.
+**Fix the OS clock** and signing timing rather than faking timestamps.
 
-### 9.2. Kiểm tra thời điểm đóng dấu vs thời điểm gửi
+### 9.2. Check Signing Time vs. Send Time
 
-Một SDK wrapper có thể tạo signed request sớm, rồi đặt vào queue:
-- 04:00 create header.
-- 04:18 worker mới gửi HTTP.
-- x-acs-date đã cũ 18 phút.
+An SDK wrapper might pre-sign requests and enqueue them:
+- 04:00 creates headers.
+- 04:18 worker sends HTTP.
+- `x-acs-date` is already 18 minutes old.
 
-Giải pháp: **ký tại thời điểm gửi**; khi retry cần để **SDK tự tái ký request mới** (timestamp/nonce mới), không dùng lại raw Authorization.
+Fix: **sign at send time**; on retries, let the **SDK re-sign a fresh request** (new timestamp/nonce) instead of reusing raw `Authorization`.
 
-## 10. Chẩn đoán lỗi thời gian khác lỗi chữ ký
+## 10. Distinguishing Time Errors from Signature Errors
 
-| Dấu hiệu | Khả năng | Hành động đầu tiên |
+| Symptom | Likely Cause | First Action |
 | --- | --- | --- |
-| **InvalidTimeStamp.Expired / InvalidTimeStampExpired** | Timestamp quá xa server time (mã tùy API) | Kiểm OS UTC/NTP, x-acs-date hoặc Timestamp |
-| **InvalidTimeStamp.Format / InvalidTimeStampFormat** | Sai ISO8601 hoặc trường thời gian | Kiểm định format/UTC, không nối Z bừa |
-| **RequestTimeTooSkewed** | Đặc biệt OSS: lệch vượt 15 phút | Kiểm thời gian client & time header OSS |
-| **RequestTimeExpired** | Ví dụ SLS timestamp hết hiệu lực | Kiểm Date header và hệ thống thời gian |
-| **SignatureDoesNotMatch / SignatureNotMatch** | HMAC/canonicalization hoặc AK secret | So CanonicalRequest/headers/body với server |
-| **SignatureNonceUsed** | Nonce đã sử dụng theo API | Sinh nonce mới từng attempt |
-| **InvalidAccessKeyId / DisabledAccessKey** | Key sai/đã xóa/tắt | Kiểm credential source, rotation |
-| **InvalidSecurityToken / ExpiredToken** | STS token sai/hết hạn/không match AK | Refresh role credentials, token header |
-| **Forbidden.RAM / AccessDenied** | Chữ ký có thể đúng nhưng thiếu quyền | Kiểm RAM policy, action/resource/condition |
-| **UnsupportedAPIVersion / InvalidAction** | Version/action/endpoint sai | Đọc OpenAPI metadata |
-| **Throttling** | Vượt QPS/quota | Backoff/rate limit, không đổi AK/ngày |
+| **InvalidTimeStamp.Expired / InvalidTimeStampExpired** | Timestamp too far from server time (API-specific code) | Check OS UTC/NTP, `x-acs-date` or `Timestamp` |
+| **InvalidTimeStamp.Format / InvalidTimeStampFormat** | Invalid ISO8601 or time field | Check formatting/UTC; do not blindly append `Z` |
+| **RequestTimeTooSkewed** | Especially OSS: skew exceeds 15 minutes | Check client clock & OSS time header |
+| **RequestTimeExpired** | E.g., SLS timestamp expired | Check `Date` header and system time |
+| **SignatureDoesNotMatch / SignatureNotMatch** | HMAC/canonicalization or AK secret | Compare `CanonicalRequest`/headers/body with server |
+| **SignatureNonceUsed** | Nonce already used per API | Generate a fresh nonce per attempt |
+| **InvalidAccessKeyId / DisabledAccessKey** | Wrong/deleted/disabled key | Check credential source, rotation |
+| **InvalidSecurityToken / ExpiredToken** | STS token wrong/expired/mismatched with AK | Refresh role credentials, token header |
+| **Forbidden.RAM / AccessDenied** | Signature may be valid, but permissions missing | Check RAM policy, action/resource/conditions |
+| **UnsupportedAPIVersion / InvalidAction** | Wrong version/action/endpoint | Check OpenAPI metadata |
+| **Throttling** | Exceeded QPS/quota | Backoff/rate limit; do not change AK/date |
 
-**Không có một bộ HTTP status cố định cho tất cả dịch vụ.** Cùng mã 400/403 có thể chứa lỗi khác nhau. Đọc **Code, Message, RequestId, response Date** và docs của product thật.
+**There is no single fixed HTTP status across all services.** The same 400/403 status can wrap different errors. Read **Code, Message, RequestId, response Date**, and the real product's docs.
 
-### 10.1. Một ví dụ lỗi OSS
+### 10.1. An OSS Error Example
 
 ~~~xml
-<!-- Định dạng minh họa, KHÔNG phải response thực đã nhận. -->
+<!-- Illustrative format, NOT an actual received response. -->
 <Error>
   <Code>RequestTimeTooSkewed</Code>
   <Message>The difference between the request time and the current time is too large.</Message>
@@ -413,88 +413,88 @@ Giải pháp: **ký tại thời điểm gửi**; khi retry cần để **SDK t�
 </Error>
 ~~~
 
-Không nhầm lỗi này với OpenAPI V3 header **x-acs-date**. OSS yêu cầu giải quyết đồng hồ nhưng **signature algorithm/header** khác.
+Do not confuse this with the OpenAPI V3 **`x-acs-date`** header. OSS requires fixing the clock, yet its **signature algorithm/headers** differ.
 
-### 10.2. Lỗi signature không phải bằng chứng đồng hồ lệch
+### 10.2. A Signature Error Is Not Proof of Clock Skew
 
-Với V3, x-acs-date nằm trong CanonicalHeaders; nếu sửa header sau ký, signature mismatch dù timestamp còn mới. Ví dụ:
-- Client ký x-acs-date 04:00:00Z.
-- Proxy đổi Date thành 04:00:05Z nhưng không tạo HMAC mới.
-- Server tính chữ ký trên header hiện có → khác với signature client.
+In V3, `x-acs-date` is part of `CanonicalHeaders`; modifying a header after signing causes a signature mismatch even with a fresh timestamp. For example:
+- Client signs `x-acs-date` `04:00:00Z`.
+- Proxy rewrites `Date` to `04:00:05Z` without recomputing HMAC.
+- Server computes the signature on the received headers → mismatches client signature.
 
-Kiểm tra hệ thống **cả timestamp lẫn canonicalization** trước khi kết luận.
+Check **both timestamp and canonicalization** systematically before concluding.
 
-## 11. Quy trình xử lý sự cố theo thứ tự an toàn
+## 11. Safe Incident Troubleshooting Workflow
 
 ~~~mermaid
 flowchart TD
-    ERR["OpenAPI trả 400/403"] --> META["Thu Code, Message, RequestId, local UTC, endpoint"]
-    META --> CL{"Code báo time expired/format/skew?"}
-    CL -->|Có| CLOCK["Kiểm UTC Instant, host NTP/chrony/W32time"]
-    CLOCK --> FMT["Kiểm x-acs-date/Date/Timestamp format"]
-    FMT --> REGEN["Đồng bộ clock, tạo fresh request và ký lại"]
-    CL -->|Không| SIG{"Signature mismatch?"}
-    SIG -->|Có| CANON["So method/path/query/header/body hash; AK/token"]
-    SIG -->|Không| AUTH{"Invalid credential/token/RAM?"}
-    AUTH -->|Có| ROLE["Kiểm credential chain, STS expiry, IAM policy"]
-    AUTH -->|Không| API["Kiểm API version, endpoint, parameters, throttling"]
-    CANON --> FIX["Sửa signer/proxy/transport, test offline vector"]
-    ROLE --> FIX2["Refresh creds/cấp quyền đúng, không hard-code"]
-    REGEN --> VERIFY["Thử lại có giới hạn và idempotency"]
+    ERR["OpenAPI returns 400/403"] --> META["Collect Code, Message, RequestId, local UTC, endpoint"]
+    META --> CL{"Code reports time expired/format/skew?"}
+    CL -->|Yes| CLOCK["Check UTC Instant, host NTP/chrony/W32time"]
+    CLOCK --> FMT["Check x-acs-date/Date/Timestamp format"]
+    FMT --> REGEN["Sync clock, build fresh request and re-sign"]
+    CL -->|No| SIG{"Signature mismatch?"}
+    SIG -->|Yes| CANON["Compare method/path/query/header/body hash; AK/token"]
+    SIG -->|No| AUTH{"Invalid credential/token/RAM?"}
+    AUTH -->|Yes| ROLE["Check credential chain, STS expiry, IAM policy"]
+    AUTH -->|No| API["Check API version, endpoint, parameters, throttling"]
+    CANON --> FIX["Fix signer/proxy/transport, test offline vector"]
+    ROLE --> FIX2["Refresh creds/grant right permission, never hard-code"]
+    REGEN --> VERIFY["Retry boundedly with idempotency"]
     FIX --> VERIFY
     FIX2 --> VERIFY
     API --> VERIFY
-    VERIFY --> AUDIT["Quan sát kết quả, ghi incident metadata và phòng ngừa"]
+    VERIFY --> AUDIT["Observe outcome, record incident metadata and prevention"]
 ~~~
 
-### 11.1. Mười phút đầu
+### 11.1. The First Ten Minutes
 
-1. Lưu **HTTP status, Code, Message và RequestId** nếu có.
-2. Ghi **UTC time của host gửi request**, không chỉ timezone display.
-3. Xác định **SDK/version, service endpoint/region, action/API version**.
-4. Kiểm xem sự cố ảnh hưởng **mọi calls hay một host/Pod**.
-5. Đọc **x-acs-date/Timestamp** hoặc Date header (đã redacted) từ request có vấn đề.
-6. So **offset clock** với một nguồn thời gian đáng tin (NTP status).
-7. Phân loại **signature, expired time, invalid credential, RAM, quota**.
-8. Không bật full debug có lộ AK/SecurityToken/body trên production.
-9. Nếu cần sửa NTP system-wide, đi qua runbook/owner, không thao tác timestamp ngầm.
-10. Retest **request ít tác động** (read/list) bằng SDK với identity được cấp quyền, theo dõi RequestId và SLO.
+1. Save **HTTP status, Code, Message, and RequestId** if present.
+2. Record the **UTC time of the sending host**, not just timezone display.
+3. Identify **SDK/version, service endpoint/region, action/API version**.
+4. Check whether the issue affects **all calls or one host/Pod**.
+5. Inspect the redacted **`x-acs-date`/Timestamp** or `Date` header from the failing request.
+6. Check **clock offset** against a trusted time source (NTP status).
+7. Classify **signature, expired time, invalid credential, RAM, or quota**.
+8. Never turn on full debug logging that leaks AK/SecurityToken/bodies in production.
+9. If system-wide NTP changes are needed, go through runbook/owner rather than silently tweaking timestamps.
+10. Retest a **low-impact request** (read/list) via SDK using an authorized identity, monitoring RequestId and SLO.
 
-### 11.2. Một request thành công không kết luận NTP toàn cluster khỏe
+### 11.2. One Successful Request Does Not Prove Cluster-Wide NTP Health
 
-Nếu 1/30 ACK Pods lệch 20 phút:
-- Requests vào 29 Pods vẫn thành công.
-- Chỉ một Pod intermittent fail.
-- Khi reschedule, node lỗi có thể làm Pods khác tiếp tục gặp sự cố.
+If 1 out of 30 ACK Pods is 20 minutes off:
+- Requests hitting 29 Pods still succeed.
+- Only one Pod intermittently fails.
+- Upon rescheduling, the bad node breaks other Pods.
 
-Cần kiểm tra **theo ECS node/ACK worker/ECI instance**, không chỉ theo service name.
+Inspect **per ECS node/ACK worker/ECI instance**, not just by service name.
 
-## 12. Alibaba Cloud Java SDK V2: để SDK ký request
+## 12. Alibaba Cloud Java SDK V2: Let the SDK Sign Requests
 
-Tài liệu **Alibaba Cloud SDK Java V2** cung cấp SDK sản phẩm do OpenAPI Explorer/SDK Center sinh ra. Thay vì xây signer thủ công trong production, quy trình an toàn là:
-1. Chọn product/operation và API version đúng.
-2. Thêm Maven artifact theo SDK Center.
-3. Khởi tạo **Credentials provider** một lần và dùng lại.
-4. Truyền provider vào **Tea OpenAPI Config** cùng endpoint được xác minh.
-5. Tạo request model theo API metadata và gọi client method.
-6. Để SDK xử lý serialization, signing, STS token, HTTP client và error mapping.
-7. Ứng dụng vẫn quản lý **RAM authorization, idempotency, retry budget và audit**.
+**Alibaba Cloud SDK Java V2** provides product SDKs generated by OpenAPI Explorer/SDK Center. Instead of building a manual signer in production, the safe flow is:
+1. Choose the right product/operation and API version.
+2. Add Maven artifacts per SDK Center.
+3. Instantiate the **Credentials provider** once and reuse it.
+4. Pass the provider into **Tea OpenAPI Config** with a verified endpoint.
+5. Build request models per API metadata and invoke client methods.
+6. Let the SDK handle serialization, signing, STS tokens, HTTP transport, and error mapping.
+7. The application still manages **RAM authorization, idempotency, retry budgets, and auditing**.
 
-### 12.1. Các lớp Java khác nhau
+### 12.1. Distinct Java Layers
 
-| Thành phần | Nhiệm vụ | Không được |
+| Component | Responsibility | Must NOT |
 | --- | --- | --- |
-| **com.aliyun.credentials.Client** | Lấy/cache/refresh credentials | In AccessKey Secret hoặc Token |
-| **com.aliyun.teaopenapi.models.Config** | Endpoint, credential, proxy, timeout | Đưa secret vào URL |
-| **Product SDK client** | Typed API operations và models | Tự suy action/version |
-| **Signing logic nội bộ** | Canonicalization và HMAC phù hợp | Thay header sau ký |
-| **Application service** | Business logic, exceptions, idempotency | Auto retry mutation vô hạn |
+| **com.aliyun.credentials.Client** | Fetch/cache/refresh credentials | Print AccessKey Secret or Token |
+| **com.aliyun.teaopenapi.models.Config** | Endpoint, credential, proxy, timeout | Put secrets into URLs |
+| **Product SDK client** | Typed API operations and models | Guess actions/versions |
+| **Internal signing logic** | Appropriate canonicalization and HMAC | Alter headers after signing |
+| **Application service** | Business logic, exceptions, idempotency | Infinitely auto-retry mutations |
 
-### 12.2. Maven dependencies: chọn phiên bản đã thử
+### 12.2. Maven Dependencies: Choose Tested Versions
 
 ~~~xml
-<!-- POM minh họa; thay PIN_* bằng version từ SDK Center
-     và pin dependency trong BOM có kiểm thử. -->
+<!-- Illustrative POM; replace PIN_* with versions from SDK Center
+     and pin dependencies in a tested BOM. -->
 <dependencies>
     <dependency>
         <groupId>com.aliyun</groupId>
@@ -509,9 +509,9 @@ Tài liệu **Alibaba Cloud SDK Java V2** cung cấp SDK sản phẩm do OpenAPI
 </dependencies>
 ~~~
 
-Đây **không phải POM đầy đủ có thể build nguyên xi**. Java SDK sản phẩm có thể yêu cầu artifact/dependencies khác; dùng đúng mã sinh từ OpenAPI Explorer. Không fix version một thư viện mã hóa từ tutorial cũ mà không kiểm compatibility.
+This is **not a complete buildable POM**. Product Java SDKs may require additional artifacts/dependencies; use exact code generated by OpenAPI Explorer. Do not pin a cryptography library version from an old tutorial without verifying compatibility.
 
-### 12.3. Java V2 client sử dụng default credential chain
+### 12.3. Java V2 Client Using the Default Credential Chain
 
 ~~~java
 import com.aliyun.credentials.Client;
@@ -521,7 +521,7 @@ import com.aliyun.ecs20140526.models.DescribeRegionsResponse;
 
 public class EcsReadOnlyDemo {
     public static void main(String[] args) throws Exception {
-        // Provider lấy credentials từ runtime; KHÔNG hard-code AK.
+        // Provider resolves credentials from runtime; DO NOT hard-code AK.
         Client credentialProvider = new Client();
         Config config = new Config()
             .setCredential(credentialProvider)
@@ -537,85 +537,85 @@ public class EcsReadOnlyDemo {
 }
 ~~~
 
-Đoạn Java là **mẫu cấu trúc API** theo SDK V2. Để chạy thật phải pin đúng SDK version, có RAM read permission và network được phép. Bài **không gọi API thật**, không cần AccessKey của người học.
+This Java snippet is an **API structure template** for SDK V2. Running it for real requires pinned SDK versions, RAM read permission, and allowed networking. This lesson **does not invoke live APIs** and requires no learner AccessKeys.
 
-### 12.4. Default credential chain có thể chọn nhầm identity
+### 12.4. The Default Credential Chain Can Pick the Wrong Identity
 
-Theo **Manage Credentials, 06/2026**, chain có thể tìm:
+Per **Manage Credentials, 06/2026**, the chain can search:
 - Java system properties.
 - Environment variables **ALIBABA_CLOUD_ACCESS_KEY_ID / ALIBABA_CLOUD_ACCESS_KEY_SECRET**.
-- **ALIBABA_CLOUD_SECURITY_TOKEN** khi dùng STS.
+- **ALIBABA_CLOUD_SECURITY_TOKEN** when using STS.
 - OIDC RAM role provider.
-- CLI/config profiles theo package.
-- ECS instance RAM role qua metadata.
-- Credentials URI và các providers được version hỗ trợ.
+- CLI/config profiles per package.
+- ECS instance RAM role via metadata.
+- Credentials URI and version-supported providers.
 
-Thứ tự exact của chain **phải tra theo credentials-java version**. Một system property của test có thể được ưu tiên hơn env production, khiến app ký bằng **AK không mong muốn** và nhận AccessDenied. **Không log secret** để xác minh; dùng metadata provider/principal được cho phép và mask AccessKey ID.
+Exact chain order **must be checked against your `credentials-java` version**. A test system property may outrank production env vars, causing the app to sign with an **unintended AK** and hit `AccessDenied`. **Never log secrets** to verify; use allowed provider/principal metadata and mask AccessKey IDs.
 
-### 12.5. Credentials Client nên được dùng lại
+### 12.5. Credentials Clients Should Be Reused
 
-Mỗi request tạo mới Credentials Client có thể:
-- Gây thừa requests tới STS/metadata.
-- Làm hết quotas/throttling.
-- Tạo race khi refresh temporary tokens.
-- Tăng latency và connection overhead.
+Creating a new Credentials Client per request can:
+- Cause redundant calls to STS/metadata.
+- Exhaust quotas/trigger throttling.
+- Create races when refreshing temporary tokens.
+- Add latency and connection overhead.
 
-Theo docs 2026, ưu tiên **singleton/reuse client** để cache/refresh credentials; nếu provider không hỗ trợ self-refresh, phải quản lý expiration và reload theo SDK contract.
+Per 2026 docs, prefer a **singleton/reused client** to cache/refresh credentials; if a provider does not support self-refresh, manage expiration and reloading per the SDK contract.
 
-## 13. Credential strategy theo môi trường Alibaba Cloud
+## 13. Credential Strategy by Alibaba Cloud Environment
 
-| Môi trường | Khi có hỗ trợ | Tránh |
+| Environment | When Supported | Avoid |
 | --- | --- | --- |
-| **ECS** | RAM role của ECS, IMDSv2, Credentials provider | Root AK trong JAR |
-| **ACK Pod** | OIDC/Workload Identity hoặc RAM role integration được hỗ trợ | Shared AK trong image/ConfigMap |
-| **ECI/SAE/FC** | Identity/temporary credential mechanism theo product | Suy rằng có ECS IMDS trên mọi runtime |
-| **Local developer** | RAM least-privilege hoặc CLI profile/STS | Dùng prod AK lưu trong Git |
-| **CI/CD** | Workload federation/AssumeRole, scoped credentials | In AccessKey/STS trong logs |
-| **Third-party service** | STS AssumeRole và ExternalId nếu phù hợp | Trao long-lived root credentials |
+| **ECS** | ECS RAM role, IMDSv2, Credentials provider | Root AK in JAR |
+| **ACK Pod** | Supported OIDC/Workload Identity or RAM role integration | Shared AK in image/ConfigMap |
+| **ECI/SAE/FC** | Product-specific identity/temporary credential mechanism | Assuming ECS IMDS exists everywhere |
+| **Local developer** | Least-privilege RAM or CLI profile/STS | Prod AK committed to Git |
+| **CI/CD** | Workload federation/AssumeRole, scoped credentials | Printing AccessKey/STS in logs |
+| **Third-party service** | STS AssumeRole with ExternalId if appropriate | Handing out long-lived root credentials |
 
-### 13.1. STS token khác request timestamp
+### 13.1. STS Token vs. Request Timestamp
 
-Một temporary credential gồm:
-- AccessKey ID tạm.
-- AccessKey Secret tạm.
+Temporary credentials contain:
+- Temporary AccessKey ID.
+- Temporary AccessKey Secret.
 - **SecurityToken**.
-- Expiration và scope role policy.
+- Expiration and role policy scope.
 
-**SecurityToken phải thuộc cùng session với cặp AK đang ký.** Request có x-acs-date mới vẫn fail nếu token đã hết hạn; token còn hạn vẫn fail nếu request timestamp quá cũ.
+**The SecurityToken must belong to the same session as the signing AK pair.** A request with a fresh `x-acs-date` still fails if the token expired; a valid token still fails if the request timestamp is too old.
 
-### 13.2. Refresh không nên gây nhân đôi side effects
+### 13.2. Refresh Must Not Duplicate Side Effects
 
-Nếu token hết hạn khi đang gửi request:
-- Provider có thể refresh và tạo request mới.
-- **Timestamp/nonce/signature phải được sinh lại**.
-- Với API mutation, kết quả request cũ có thể UNKNOWN; dùng **ClientToken/idempotency parameter** theo operation hỗ trợ.
-- Không retry mù quáng một Create/Modify/Delete chỉ vì network timeout.
+If a token expires mid-request:
+- The provider may refresh and construct a new request.
+- **Timestamp/nonce/signature must be regenerated.**
+- For mutating APIs, the prior request's outcome may be UNKNOWN; use **ClientToken/idempotency parameters** where supported.
+- Never blindly retry Create/Modify/Delete solely on a network timeout.
 
-### 13.3. RAM authorization là lớp độc lập
+### 13.3. RAM Authorization Is an Independent Layer
 
-HMAC đúng chứng minh credential/signature hợp lệ, **không** cấp quyền mặc định. Ví dụ DescribeRegions cần quyền tương ứng; lỗi **Forbidden.RAM** cần xem:
+A valid HMAC proves credential/signature authenticity, **not** default permission. For example, `DescribeRegions` needs its corresponding permission; **`Forbidden.RAM`** requires checking:
 - Action.
 - Resource ARN.
 - Policy conditions.
 - Region/account context.
-- Session policy của STS role.
+- STS role session policy.
 
-Không sửa timestamp để chữa thiếu RAM permission.
+Never change timestamps to fix missing RAM permissions.
 
-## 14. Offline test vector Signature V3, không gọi mạng
+## 14. Offline Signature V3 Test Vector, No Network Calls
 
-Tài liệu OpenAPI V3 cung cấp test vector **cố định để kiểm toán thuật toán**:
+OpenAPI V3 docs provide a **fixed test vector for auditing the algorithm**:
 - Method POST, path **/**.
 - Host **ecs.cn-shanghai.aliyuncs.com**.
 - Action **RunInstances**, API Version **2014-05-26**.
-- x-acs-date **2023-10-26T10:22:32Z**.
+- `x-acs-date` **2023-10-26T10:22:32Z**.
 - Nonce **3156853299f313e23d1673dc12e1703d**.
-- Query ImageId/RegionId, **body rỗng**.
-- **YourAccessKeyId/YourAccessKeySecret** là placeholders từ tài liệu, không phải secret thực.
+- Query `ImageId`/`RegionId`, **empty body**.
+- **YourAccessKeyId/YourAccessKeySecret** are doc placeholders, not real secrets.
 
-**Tuyệt đối không gửi HTTP RunInstances với test vector:** đây là API có side effects và chi phí. Chỉ tạo chuỗi/hàm hash trong JVM offline.
+**Strictly never send an HTTP `RunInstances` call with this test vector:** that API has side effects and charges. Only build strings/hashes offline in the JVM.
 
-### 14.1. Test JDK 17 cho canonical SHA-256 và HMAC
+### 14.1. JDK 17 Test for Canonical SHA-256 and HMAC
 
 ~~~java
 import javax.crypto.Mac;
@@ -640,12 +640,12 @@ public class V3OfflineVector {
     }
 
     public static void main(String[] args) throws Exception {
-        String payloadHash = sha256(""); // Body bytes rỗng.
+        String payloadHash = sha256(""); // Empty body bytes.
         String query =
             "ImageId=win2019_1809_x64_dtc_zh-cn_40G_alibase_20230811.vhd"
             + "&RegionId=cn-shanghai";
 
-        // Headers lowercase/sorted, block kết thúc bằng LF.
+        // Lowercase/sorted headers; block ends with LF.
         String headers = String.join("\n",
             "host:ecs.cn-shanghai.aliyuncs.com",
             "x-acs-action:RunInstances",
@@ -666,7 +666,7 @@ public class V3OfflineVector {
         System.out.println("Canonical hash: " + sha256(canonical));
         System.out.println("Test-only signature: " + signature);
 
-        // Chính thức: so với digest công bố trên trang V3.
+        // Official: compare against the digest published on the V3 page.
         String expectedCanonicalHash =
             "7ea06492da5221eba5297e897ce16e55f964061054b7695beedaac1145b1e259";
         if (!sha256(canonical).equals(expectedCanonicalHash)) {
@@ -676,130 +676,130 @@ public class V3OfflineVector {
 }
 ~~~
 
-Test chỉ dùng literal example keys trong tài liệu và **không gọi network**. Nếu SHA không khớp, cần kiểm newline, query order, headers, URI và body bytes. Nếu canonical hash đúng nhưng HMAC sai, kiểm raw secret/algorithm/UTF-8/lowercase hex.
+This test uses only literal example keys from docs and makes **no network calls**. If the SHA mismatches, inspect newlines, query order, headers, URI, and body bytes. If the canonical hash matches yet HMAC fails, check raw secret, algorithm, UTF-8 encoding, and lowercase hex.
 
-### 14.2. Tại sao không lấy signer mẫu làm thư viện production?
+### 14.2. Why Not Use the Sample Signer as a Production Library?
 
-Ví dụ trên:
-- Không percent-encode arbitrary query/URI.
-- Không flatten nested arrays/objects.
-- Không xử lý STS token.
-- Không bảo đảm final headers/body của HTTP client.
-- Không có retry, timeout, credential refresh, security hardening.
+The snippet above:
+- Does not percent-encode arbitrary queries/URIs.
+- Does not flatten nested arrays/objects.
+- Does not handle STS tokens.
+- Does not guarantee final HTTP client headers/body bytes.
+- Has no retries, timeouts, credential refresh, or security hardening.
 
-**Dùng SDK chính thức cho production.** Offline vector chỉ giúp hiểu lỗi chữ ký và kiểm chứng implementation có sẵn.
+**Use the official SDK in production.** Offline vectors exist only to understand signing errors and verify existing implementations.
 
-## 15. Chẩn đoán SignatureDoesNotMatch theo ba tầng
+## 15. Three-Layer Diagnosis of `SignatureDoesNotMatch`
 
-Khi service trả error có **server CanonicalRequest/StringToSign** (nếu product hỗ trợ), so cẩn thận với dữ liệu client tạo trong **debug sandbox**.
+When a service returns an error containing **server `CanonicalRequest`/`StringToSign`** (if supported by the product), compare carefully against client output in a **debug sandbox**.
 
-### 15.1. Nếu CanonicalRequest khác
+### 15.1. If `CanonicalRequest` Differs
 
-Kiểm:
-- **HTTP method:** GET vs POST.
-- **CanonicalURI:** / vs resource path, slash encoding.
-- **CanonicalQueryString:** sorting, RFC3986 percent encoding, array flatten.
-- **CanonicalHeaders:** lowercase, header order, LF, trim values.
-- **SignedHeaders:** có đúng toàn bộ required header names không?
-- **Payload bytes:** empty body vs {}, JSON whitespace, charset.
-- **Content-Type:** HTTP library có chèn charset không?
-- **STS SecurityToken:** có tồn tại, đúng session, có ký không?
+Check:
+- **HTTP method:** GET vs. POST.
+- **CanonicalURI:** `/` vs. resource path, slash encoding.
+- **CanonicalQueryString:** sorting, RFC3986 percent encoding, array flattening.
+- **CanonicalHeaders:** lowercase, header order, LF, trimmed values.
+- **SignedHeaders:** exact set of required header names?
+- **Payload bytes:** empty body vs. `{}`, JSON whitespace, charset.
+- **Content-Type:** did the HTTP library insert a charset?
+- **STS SecurityToken:** present, right session, included in signature?
 
-### 15.2. Nếu CanonicalRequest giống nhưng StringToSign khác
+### 15.2. If `CanonicalRequest` Matches but `StringToSign` Differs
 
-- SHA-256 tính từ UTF-8 bytes của canonical string.
-- Hex phải là lowercase.
-- StringToSign phải bắt đầu bằng **ACS3-HMAC-SHA256**, LF, rồi canonical SHA.
-- Không thêm newline cuối hoặc carriage return ngoài contract.
+- SHA-256 must be computed over UTF-8 bytes of the canonical string.
+- Hex must be lowercase.
+- `StringToSign` must start with **ACS3-HMAC-SHA256**, LF, then canonical SHA.
+- Do not add trailing newlines or carriage returns outside the contract.
 
-### 15.3. Nếu StringToSign giống nhưng signature khác
+### 15.3. If `StringToSign` Matches but Signature Differs
 
-- AccessKey Secret sai/đã rotate.
-- Trộn AK ID từ account này và Secret từ account khác.
-- STS temporary pair/token không cùng session.
-- HMAC key bị hash/transform sai.
-- Dùng thuật toán từ signature V1/OSS thay cho V3.
+- Wrong or rotated AccessKey Secret.
+- Mixing AK ID from one account with Secret from another.
+- STS temporary pair/token from different sessions.
+- HMAC key hashed/transformed incorrectly.
+- Using V1/OSS signature algorithm instead of V3.
 - SDK/transport version mismatch.
 
-### 15.4. Proxy có thể làm hỏng chữ ký đúng
+### 15.4. Proxies Can Break Valid Signatures
 
-Nếu proxy/load balancer hoặc HTTP client **thay host, Content-Type, path, query hoặc x-acs-date sau signing**, gateway tính HMAC trên bản received khác. Không chỉ nhìn log “request trước khi gửi”; cần so on-wire representation theo phương thức an toàn, **redact Authorization/token/body**.
+If a proxy/load balancer or HTTP client **modifies `host`, `Content-Type`, path, query, or `x-acs-date` after signing**, the gateway computes HMAC over the altered received request. Never inspect only "pre-send" logs; compare the on-wire representation safely, **redacting `Authorization`/tokens/bodies**.
 
-## 16. Endpoint, action và API metadata cần đúng
+## 16. Endpoint, Action, and API Metadata Must Align
 
-| Yếu tố | Ví dụ | Nơi kiểm chứng |
+| Factor | Example | Where to Verify |
 | --- | --- | --- |
 | Product | ECS | SDK Center |
-| Endpoint/region | ecs.cn-shanghai.aliyuncs.com | Official endpoints |
-| Action | DescribeRegions | OpenAPI operation metadata |
-| API version | 2014-05-26 | API reference |
-| HTTP method | GET/POST theo operation | API metadata |
-| Parameter placement | query/formData/body | Metadata field in |
-| Signature type | ACS3 V3 hoặc khác | Product authentication docs |
+| Endpoint/region | `ecs.cn-shanghai.aliyuncs.com` | Official endpoints |
+| Action | `DescribeRegions` | OpenAPI operation metadata |
+| API version | `2014-05-26` | API reference |
+| HTTP method | GET/POST per operation | API metadata |
+| Parameter placement | query/formData/body | Metadata `in` field |
+| Signature type | ACS3 V3 or other | Product authentication docs |
 | RAM identity | ECS read-only role | RAM policy/STS |
-| Time header | x-acs-date / khác | Protocol docs |
+| Time header | `x-acs-date` / other | Protocol docs |
 
-Khi troubleshooting, nên thử **operation read-only với RAM permission tối thiểu** trên sandbox, thay vì gọi RunInstances/CreateInstance/DeleteResource làm phát sinh chi phí.
+When troubleshooting, test a **read-only operation with least-privilege RAM permissions** in a sandbox rather than calling `RunInstances`/`CreateInstance`/`DeleteResource` and incurring charges.
 
-## 17. ECS Linux: kiểm tra đồng hồ và NTP
+## 17. ECS Linux: Checking Clocks and NTP
 
-Tài liệu **Alibaba Cloud ECS Synchronize clocks with NTP servers** cập nhật **15/05/2026** cho biết nhiều ECS public images đã có **chrony** mặc định; một số image cũ dùng ntpd. Chrony/NTP là cơ chế chính để giảm lệch đồng hồ.
+**Alibaba Cloud ECS Synchronize clocks with NTP servers** updated **15/05/2026** notes that many public ECS images ship with **chrony** by default; older images use `ntpd`. Chrony/NTP is the primary mechanism to minimize clock drift.
 
-### 17.1. Chạy các lệnh chỉ đọc
+### 17.1. Read-Only Commands
 
 ~~~bash
-# Kiểm tra giờ UTC và timezone hiển thị.
+# Check UTC time and displayed timezone.
 date -u
 date -R
 timedatectl status
 
-# Nếu hệ thống dùng chrony:
+# If the system uses chrony:
 chronyc tracking
 chronyc sources -v
 
-# Tên service thay đổi theo distribution:
+# Service name varies by distribution:
 systemctl status chronyd
-# hoặc
+# or
 systemctl status chrony
 ~~~
 
-Cần đọc:
-- **date -u:** giờ UTC mà OS tin là đúng, không chứng minh chính xác.
-- **date -R:** giờ local và timezone offset.
-- **timedatectl:** NTP service, system clock synchronized nếu distro hỗ trợ.
-- **chronyc tracking:** last offset, RMS offset, frequency, reference, leap status.
-- **chronyc sources -v:** nguồn NTP được chọn, trạng thái reachable.
-- **systemctl:** daemon hoạt động hay không.
+What to read:
+- **`date -u`:** UTC time according to the OS; does not prove accuracy.
+- **`date -R`:** local time and timezone offset.
+- **`timedatectl`:** NTP service and whether the system clock is synchronized if supported by distro.
+- **`chronyc tracking`:** last offset, RMS offset, frequency, reference, leap status.
+- **`chronyc sources -v`:** selected NTP sources and reachability.
+- **`systemctl`:** whether the daemon is active.
 
-### 17.2. NTP servers Alibaba Cloud
+### 17.2. Alibaba Cloud NTP Servers
 
-Theo tài liệu ECS 2026:
-- **VPC/internal:** **ntp.cloud.aliyuncs.com**, **ntp7.cloud.aliyuncs.com**, **ntp8.cloud.aliyuncs.com**, v.v. theo danh sách hỗ trợ.
-- **Internet/public:** **ntp.aliyun.com**, **ntp1.aliyun.com**, **ntp2.aliyun.com**, v.v.
+Per 2026 ECS docs:
+- **VPC/internal:** **`ntp.cloud.aliyuncs.com`**, **`ntp7.cloud.aliyuncs.com`**, **`ntp8.cloud.aliyuncs.com`**, etc. per supported list.
+- **Internet/public:** **`ntp.aliyun.com`**, **`ntp1.aliyun.com`**, **`ntp2.aliyun.com`**, etc.
 
-Dùng nguồn **phù hợp mạng và chính sách tổ chức**, xác minh UDP/123, VPC route, security group/NACL, DNS. Tài liệu ECS mô tả NTP service Alibaba Cloud **miễn phí**, nhưng không mặc định mọi mạng bên ngoài có thể truy cập endpoint nội mạng.
+Use sources **matching your network and organizational policy**, verifying UDP/123, VPC routes, security groups/NACLs, and DNS. ECS docs describe Alibaba Cloud's NTP service as **free**, though not all external networks can reach internal VPC NTP endpoints.
 
-### 17.3. Khi offset lớn
+### 17.3. When Offset Is Large
 
-Không sửa giờ bằng cách đổi timezone. Một runbook:
-1. Xác định host chính xác bị lỗi.
-2. Ghi NTP source, offset, log và lần sync cuối.
-3. Kiểm DNS/UDP 123 và daemon config.
-4. Kiểm tra host image/customized network.
-5. Có owner/approval trước khi thay đổi clock hệ thống.
-6. Sửa nguồn NTP/daemon theo distro và lịch bảo trì.
-7. Cho chrony điều chỉnh (slew/step) theo chính sách.
-8. Xác minh offset nhỏ lại, request SDK mới đã hợp lệ.
-9. Kiểm event timestamps, scheduled jobs, STS expiry, DB và metrics.
-10. Thực hiện post-incident review.
+Never fix time by changing the timezone. Runbook:
+1. Identify the exact failing host.
+2. Record NTP source, offset, logs, and last sync time.
+3. Check DNS/UDP 123 and daemon config.
+4. Check host image/customized networking.
+5. Obtain owner/approval before modifying system clocks.
+6. Fix NTP source/daemon per distro and maintenance window.
+7. Let chrony adjust (slew/step) per policy.
+8. Verify offset shrinks and fresh SDK requests succeed.
+9. Check event timestamps, scheduled jobs, STS expiry, DBs, and metrics.
+10. Conduct a post-incident review.
 
-**Không mặc định chạy date -s, timedatectl set-time hay chronyc makestep trên production.** Step clock có thể tác động cả host và workloads đang chạy.
+**Do not blindly run `date -s`, `timedatectl set-time`, or `chronyc makestep` in production.** Stepping clocks can disrupt the host and running workloads.
 
-## 18. ECS Windows: W32time chẩn đoán đúng
+## 18. ECS Windows: Proper W32time Diagnostics
 
-Theo ECS NTP docs, Windows dùng **Windows Time Service (W32time)**.
+Per ECS NTP docs, Windows uses **Windows Time Service (W32time)**.
 
-### 18.1. Các lệnh chỉ đọc
+### 18.1. Read-Only Commands
 
 ~~~powershell
 w32tm /query /status
@@ -811,43 +811,43 @@ Get-Date
 Get-TimeZone
 ~~~
 
-Các thông tin nên xem:
-- **Source:** NTP source đang dùng; nếu **Local CMOS Clock**, cần điều tra.
-- **Last Successful Sync Time:** lần đồng bộ gần nhất.
-- **Leap Indicator, Stratum, Root Delay, Root Dispersion:** tín hiệu chất lượng, không phải lúc nào cũng là số offset đo trực tiếp.
-- **Get-Date/ToUniversalTime:** local và UTC theo OS, chưa tự chứng minh độ chính xác.
-- **Get-TimeZone:** cách hiển thị giờ.
+Fields to inspect:
+- **Source:** active NTP source; if **Local CMOS Clock**, investigate.
+- **Last Successful Sync Time:** timestamp of last sync.
+- **Leap Indicator, Stratum, Root Delay, Root Dispersion:** quality signals, not always a direct offset measurement.
+- **`Get-Date`/`ToUniversalTime`:** local and UTC per OS, not proof of external accuracy.
+- **`Get-TimeZone`:** display timezone.
 
-### 18.2. Thao tác sửa cần phê duyệt
+### 18.2. Remediation Commands Require Approval
 
-Tài liệu ECS có lệnh **w32tm /config /manualpeerlist**, restart W32time và **w32tm /resync**, nhưng đó là **lệnh thay đổi hệ thống**. Với Windows domain join, Group Policy/time hierarchy có thể override các nguồn NTP; không áp thủ công trên production mà chưa kiểm governance.
+ECS docs list **`w32tm /config /manualpeerlist`**, restarting W32time, and **`w32tm /resync`**, which are **system-modifying commands**. On domain-joined Windows hosts, Group Policy/time hierarchy may override NTP sources; never apply manually in production without checking governance.
 
-### 18.3. Laptop Windows local
+### 18.3. Local Windows Laptops
 
-Sau sleep/hibernate, đồng hồ đôi khi không sync; kiểm W32time và automatic time settings. Nếu laptop hiển thị 11:00 giờ Việt Nam thì việc UTC là 04:00 là bình thường. **Không đặt timezone thành UTC** chỉ để “fix timestamp”, nếu thời gian thực vẫn sai.
+After sleep/hibernate, clocks occasionally fail to sync; check W32time and automatic time settings. If a laptop displays 11:00 Vietnam time while UTC is 04:00, that is normal. **Never set the OS timezone to UTC** just to "fix timestamps" when the actual clock time is wrong.
 
-## 19. ACK, ECI và container time
+## 19. ACK, ECI, and Container Time
 
-Linux containers trong ACK thường dùng **kernel clock của host node**, có thể đặt timezone hiển thị riêng. Một Pod dùng **TZ=UTC** vẫn có thể lệch 20 phút nếu node clock lệch 20 phút.
+Linux containers on ACK normally share the **host node's kernel clock**, though they may display different timezones. A Pod with **`TZ=UTC`** will still be 20 minutes off if the node clock is 20 minutes off.
 
-### 19.1. Quy trình kiểm tra ACK
+### 19.1. ACK Inspection Procedure
 
-1. Xem Pod/service nào bị API signature errors.
-2. Lấy nodeName của từng Pod lỗi.
-3. Trong container có công cụ, chạy **date -u**.
-4. Trên node, SRE kiểm **chronyc tracking/sources**.
-5. So lỗi trên các Pods của cùng node với nodes khác.
-6. Kiểm node autoscaling/replacement, custom images và NTP network.
-7. Nếu lỗi một node, cô lập hoặc thay node theo runbook, không tự kill toàn cluster.
-8. Sau khi sửa clock, phát **request mới có signature mới**.
-9. Bật monitoring offset theo **node** và credential refresh.
-10. Ghi nguyên nhân: NTP daemon, DNS, UDP 123, IAM, proxy hay app cache.
+1. Identify which Pod/service hits API signature errors.
+2. Retrieve the `nodeName` for each failing Pod.
+3. Inside containers with shell tools, run **`date -u`**.
+4. On the node, SRE checks **`chronyc tracking`/`sources`**.
+5. Compare errors on Pods on the same node vs. other nodes.
+6. Check node autoscaling/replacement, custom images, and NTP networking.
+7. If one node is faulty, cordon/replace the node per runbook; never kill the entire cluster.
+8. After fixing the clock, issue **a new request with a fresh signature**.
+9. Enable **per-node** offset monitoring and credential refresh tracking.
+10. Record root cause: NTP daemon, DNS, UDP 123, IAM, proxy, or app cache.
 
-### 19.2. ECI serverless runtime
+### 19.2. ECI Serverless Runtime
 
-Alibaba Cloud **ECI NTP service** cập nhật **01/04/2026** có tham số **NtpServer.N** khi tạo container group theo API. Không tự giả định có thể SSH vào underlying host chỉnh chrony; dùng cách sản phẩm hỗ trợ hoặc ticket vận hành. Thay timezone trong Pod không sửa NTP.
+Alibaba Cloud **ECI NTP service** docs updated **01/04/2026** provide an **`NtpServer.N`** parameter when creating container groups via API. Do not assume you can SSH onto the underlying host to tune chrony; use product-supported options or ops tickets. Changing `TZ` inside a Pod does not fix NTP.
 
-### 19.3. Ví dụ Dockerfile chỉ thay timezone hiển thị
+### 19.3. Dockerfile Example Only Changes Display Timezone
 
 ~~~dockerfile
 FROM eclipse-temurin:17-jre
@@ -856,17 +856,17 @@ COPY app.jar /app.jar
 ENTRYPOINT ["java", "-jar", "/app.jar"]
 ~~~
 
-Bài này không xây image. Dòng TZ làm log dễ so sánh UTC, **không chạy NTP daemon** và không đồng bộ đồng hồ cho host.
+This lesson does not build images. The `TZ` line makes logs easier to compare in UTC; **it runs no NTP daemon** and does not synchronize the host clock.
 
-### 19.4. Request lỗi chỉ từ một node
+### 19.4. Requests Failing from Only One Node
 
-Nếu 1 trong 12 Pods tạo requests có x-acs-date sai:
-- API errors xen kẽ, không phải mọi requests đều fail.
-- Container restarts không nhất thiết sửa clock.
-- Fix node/system NTP thường hợp lý hơn chỉnh Java time offset.
-- Correlate **pod UID, nodeName, RequestId, source clock offset** để chứng minh.
+If 1 out of 12 Pods sends bad `x-acs-date` values:
+- API errors appear intermittently rather than across all requests.
+- Container restarts do not fix the clock.
+- Fixing node/system NTP makes more sense than applying Java time offsets.
+- Correlate **pod UID, `nodeName`, `RequestId`, and source clock offset** to prove it.
 
-## 20. Java: nhìn thấy UTC và local cùng một instant
+## 20. Java: Viewing UTC and Local Time for the Same Instant
 
 ~~~java
 import java.time.Instant;
@@ -890,47 +890,47 @@ public final class TimeViews {
 }
 ~~~
 
-Hai dòng UTC và Việt Nam biểu diễn **một instant**. So chúng với nhau không đo được NTP offset; cần nguồn giờ tin cậy.
+Both the UTC and Vietnam lines represent **one instant**. Comparing them against each other does not measure NTP offset; a trusted time reference is needed.
 
-### 20.1. So sánh với reference time
+### 20.1. Comparing Against Reference Time
 
-**chronyc tracking** hoặc nguồn monitoring NTP đáng tin cho offset và trạng thái. Không dùng HTTP **Date** từ website bất kỳ làm nguồn thay đổi đồng hồ production, vì proxy/CDN/cache và độ phân giải giây có thể làm sai.
+**`chronyc tracking`** or trusted NTP monitoring reports offset and status. Never use an arbitrary website's HTTP **`Date`** header to adjust production clocks, because proxies/CDNs/caches and 1-second resolution introduce inaccuracy.
 
-Nếu có reference time tin cậy, một công thức ước lượng tại hai thời điểm t0 khi gửi và t1 khi nhận, ts là server time ở response:
+With a trusted reference time, an estimate from send time $t_0$, receive time $t_1$, and server response time $t_s$ is:
 
 \[
 \widehat{\Delta t}=\frac{t_0+t_1}{2}-t_s
 \]
 
-Đây chỉ là **ước lượng chẩn đoán**, chịu sai số network latency bất đối xứng, không thay NTP.
+This is only a **diagnostic estimate**, subject to asymmetric network latency, and does not replace NTP.
 
-### 20.2. Thu thập time metrics ở application
+### 20.2. Collecting Time Metrics in the Application
 
-Có thể ghi:
-- Timestamp UTC của request tạo và bắt đầu gửi.
-- Duration giữa create→send (monotonic timer nếu phù hợp).
-- NTP offset đo từ node monitoring.
-- Số requests bị lỗi time window.
-- Phân bố lỗi theo node/container/region.
+You can record:
+- UTC timestamps of request creation and send start.
+- Duration between creation→send (monotonic timer where appropriate).
+- NTP offset measured by node monitoring.
+- Count of requests failing time windows.
+- Error distribution by node/container/region.
 
-Không log full Authorization/secret để tính offset.
+Never log full `Authorization` headers or secrets to compute offsets.
 
-## 21. Retry và ký lại request với thời gian/nonce mới
+## 21. Retrying and Re-Signing Requests with Fresh Time/Nonce
 
-Khi một request được ký lần đầu:
-- **Attempt 1:** x-acs-date=T1, nonce=N1, signature=S1.
-- **Attempt 2:** phải có T2/N2/S2 mới theo protocol, cho dù business parameters giống nhau.
+When a request is first signed:
+- **Attempt 1:** `x-acs-date=T1`, `nonce=N1`, `signature=S1`.
+- **Attempt 2:** must have fresh `T2`/`N2`/`S2` per protocol, even if business parameters are unchanged.
 
-### 21.1. Sai: queue raw signed HTTP request
+### 21.1. Wrong: Queueing Raw Signed HTTP Requests
 
 ~~~text
 signedRequest = sign(body, timestamp=T1, nonce=N1)
 queue(signedRequest)
 wait 20 minutes
-send(signedRequest)      # Request timestamp đã hết cửa sổ
+send(signedRequest)      # Request timestamp has expired the window
 ~~~
 
-### 21.2. Đúng: queue intent rồi ký ở lúc gửi
+### 21.2. Right: Queue Intent and Sign at Send Time
 
 ~~~text
 queue(logicalOperation)
@@ -938,176 +938,176 @@ when ready:
     credentials = credentialsProvider.getFresh()
     request = sdk.serializeAndSign(logicalOperation)
     send(request)
-    # Nếu retry, SDK tạo fresh signature theo supported retry flow.
+    # On retry, SDK creates a fresh signature per supported retry flow.
 ~~~
 
-Không nên can thiệp x-acs-date thủ công sau khi SDK ký. Nếu phải tự gọi HTTP (không có SDK), tạo timestamp/nonce mới cho **mỗi lần send/retry** và canonicalize final bytes.
+Do not manually tweak `x-acs-date` after the SDK signs. If making raw HTTP calls without an SDK, generate a fresh timestamp/nonce on **every send/retry** and canonicalize the final bytes.
 
-### 21.3. Retry request có side effects
+### 21.3. Retrying Requests with Side Effects
 
-Nếu CreateInstance/ModifySecurityGroup đã được server chấp nhận nhưng client timeout, retry với signature mới **không ngăn thực hiện lại business action**. Cần:
-- **ClientToken/idempotency key** do từng API operation hỗ trợ.
-- Kiểm trạng thái resource/RequestId sau timeout.
-- Retry bounded/backoff và policy cho UNKNOWN outcome.
-- Không tự gọi mutation production để debug signer.
+If `CreateInstance`/`ModifySecurityGroup` was accepted server-side yet timed out client-side, retrying with a fresh signature **does not prevent re-executing the business action**. Require:
+- **`ClientToken`/idempotency keys** supported by each API operation.
+- Resource/`RequestId` state verification after timeouts.
+- Bounded retries/backoff and an `UNKNOWN` outcome policy.
+- Never invoke production mutations just to debug a signer.
 
-### 21.4. Bảng hành động
+### 21.4. Action Table
 
-| Lỗi | Auto retry? | Hướng giải quyết |
+| Error | Auto-Retry? | Resolution |
 | --- | --- | --- |
-| Time expired/skewed | Không lặp vô hạn | Sửa NTP và ký fresh request |
-| Invalid timestamp format | Không | Sửa UTC serialization |
-| Signature mismatch | Không | So canonical/hash/credential |
-| InvalidAccessKeyId | Không | Kiểm identity/rotation |
-| Expired STS token | Có thể sau refresh credentials | Giữ idempotency khi mutation |
-| Forbidden.RAM | Không | Sửa policy/action/resource |
-| Throttling/429 | Có, bounded | Backoff, jitter, quota |
-| 5xx transient | Tùy operation | Idempotency, retry budget |
-| Network timeout sau mutation | Không chắc | Reconcile trước retry |
-| Nonce used | Sinh nonce mới | Kiểm reuse signed object |
+| Time expired/skewed | Never loop endlessly | Fix NTP and sign fresh request |
+| Invalid timestamp format | No | Fix UTC serialization |
+| Signature mismatch | No | Compare canonical/hash/credential |
+| `InvalidAccessKeyId` | No | Check identity/rotation |
+| Expired STS token | Possibly after refreshing credentials | Preserve idempotency for mutations |
+| `Forbidden.RAM` | No | Fix policy/action/resource |
+| Throttling/429 | Yes, bounded | Backoff, jitter, quota |
+| Transient 5xx | Depends on operation | Idempotency, retry budget |
+| Network timeout after mutation | Uncertain | Reconcile before retrying |
+| Nonce used | Generate fresh nonce | Check for reused signed objects |
 
-## 22. Debug logs và RequestId không làm lộ credentials
+## 22. Debug Logs and RequestId Without Leaking Credentials
 
-### 22.1. Nên ghi
+### 22.1. What to Log
 
 - **UTC request created/sent/response timestamps**.
 - Product, action/API version, endpoint/region.
-- HTTP status, service error Code/Message đã redacted.
-- **RequestId** trả về nếu có.
+- HTTP status, redacted service error Code/Message.
+- Returned **RequestId** if available.
 - SDK/credentials package versions.
-- Credential provider **type**, không phải secret.
+- Credential provider **type**, not secrets.
 - Source node/pod/container, p95, retry count.
-- Measured NTP offset và last successful sync.
+- Measured NTP offset and last successful sync.
 
-### 22.2. Không được ghi
+### 22.2. What Never to Log
 
 - AccessKey Secret.
 - STS SecurityToken.
-- Full Authorization.
-- Cookies/JWT và credentials URL.
-- Raw query/body chứa PII/secret.
-- CanonicalRequest/StringToSign của production nếu có sensitive fields mà chưa redacted.
+- Full `Authorization`.
+- Cookies/JWTs and credential URLs.
+- Raw queries/bodies containing PII/secrets.
+- Production `CanonicalRequest`/`StringToSign` if unredacted sensitive fields are present.
 
-SDK Java FAQ cung cấp ví dụ server CanonicalRequest trong error, nhưng **có thể bao gồm request parameters**. Chỉ debug ở sandbox/log sink được hạn chế quyền, dùng redaction và retention ngắn.
+The Java SDK FAQ illustrates server `CanonicalRequest` in error messages, which **may contain request parameters**. Debug that only in access-restricted sandboxes/log sinks with redaction and short retention.
 
-### 22.3. Metrics đề xuất
+### 22.3. Suggested Metrics
 
-| Metric tự xây | Ý nghĩa |
+| Custom Metric | Meaning |
 | --- | --- |
-| openapi_requests_total | Tổng calls/response codes |
-| openapi_auth_failures_total | Phân lỗi signature/credential/RAM |
-| openapi_timestamp_errors_total | Số lỗi clock/date format |
-| node_clock_offset_seconds | Offset đo bằng chrony/agent |
-| ntp_source_unreachable | NTP source không reachable |
-| credential_refresh_errors_total | STS/metadata provider lỗi |
-| sts_token_seconds_until_expiry | Thời gian còn lại của token |
-| sdk_retry_attempts_total | Retry pressure |
-| openapi_client_latency_seconds | Latency p50/p95/p99 |
-| openapi_request_id_missing_total | Không có RequestId để trace |
+| `openapi_requests_total` | Total calls/response codes |
+| `openapi_auth_failures_total` | Breakdown of signature/credential/RAM errors |
+| `openapi_timestamp_errors_total` | Clock/date format errors |
+| `node_clock_offset_seconds` | Offset measured by chrony/agent |
+| `ntp_source_unreachable` | NTP source unreachable |
+| `credential_refresh_errors_total` | STS/metadata provider failures |
+| `sts_token_seconds_until_expiry` | Remaining token lifetime |
+| `sdk_retry_attempts_total` | Retry pressure |
+| `openapi_client_latency_seconds` | Latency p50/p95/p99 |
+| `openapi_request_id_missing_total` | Missing RequestId for tracing |
 
-Tên metric là **đề xuất**, không mặc định là CloudMonitor/ARMS built-ins. Gắn labels có cardinality hợp lý, không đưa full RequestId vào metric label vì bùng nổ cardinality.
+Metric names are **suggestions**, not assumed CloudMonitor/ARMS built-ins. Use reasonable label cardinality; never put full `RequestId` values into metric labels to prevent cardinality explosion.
 
-### 22.4. Ticket hỗ trợ đủ để đối chiếu
+### 22.4. Support Ticket Evidence Sufficient for Correlation
 
-Gửi:
-- RequestId.
-- UTC timestamp và khoảng sự cố.
+Provide:
+- `RequestId`.
+- UTC timestamps and incident window.
 - Product/action/endpoint/region.
 - SDK version + Java/OS.
 - Error Code/Message + HTTP status.
-- NTP status/offset đã lọc.
-- Danh sách affected nodes/pods và steps đã thử.
-- **Không** gửi root AK hoặc STS token.
+- Filtered NTP status/offset.
+- List of affected nodes/pods and steps tried.
+- **Never** send root AKs or STS tokens.
 
-## 23. Phân biệt clock skew với các lỗi an ninh khác
+## 23. Distinguishing Clock Skew from Other Security Failures
 
-| Triệu chứng | Nguyên nhân khác cần loại trừ | Khác biệt |
+| Symptom | Other Causes to Rule Out | Difference |
 | --- | --- | --- |
-| HTTP 403 | RAM deny, role trust, resource policy | NTP đúng vẫn bị denied |
-| SignatureDoesNotMatch | Sai body/method/headers, AK secret | Chỉ sửa clock không giúp |
-| InvalidSecurityToken | Token expired/wrong session | Timestamp mới không giúp |
-| SSL/TLS handshake failed | Root CA, expired certificate, proxy | Không nhất thiết qua signing layer |
-| DNS resolve failure | VPC DNS, endpoint typo | Chưa gửi request để ký xác minh |
-| RequestTimeout | Network/proxy/backend | Không phải RequestTimeTooSkewed |
-| TooManyRequests/Throttling | QPS/quota | Sửa rate/backoff, không đồng hồ |
-| SignatureNonceUsed | Reuse nonce | Clock đúng nhưng nonce cũ |
-| 404/UnsupportedAPIVersion | Wrong action/endpoint/version | Không phải timestamp |
-| OSS presigned URL 403 | Expiry, method/header mismatch, wrong region | Phải đọc OSS V4 docs riêng |
+| HTTP 403 | RAM deny, role trust, resource policy | Correct NTP still gets denied |
+| `SignatureDoesNotMatch` | Wrong body/method/headers, AK secret | Fixing clock alone won't help |
+| `InvalidSecurityToken` | Expired token/wrong session | Fresh timestamp won't help |
+| SSL/TLS handshake failed | Root CA, expired cert, proxy | Fails before/outside signing layer |
+| DNS resolution failure | VPC DNS, endpoint typo | Request never reaches signing verification |
+| `RequestTimeout` | Network/proxy/backend | Not `RequestTimeTooSkewed` |
+| `TooManyRequests`/Throttling | QPS/quota | Fix rate/backoff, not clock |
+| `SignatureNonceUsed` | Reused nonce | Clock is fine, nonce is stale |
+| 404/`UnsupportedAPIVersion` | Wrong action/endpoint/version | Not timestamp |
+| OSS presigned URL 403 | Expiry, method/header mismatch, wrong region | Must consult OSS V4 docs specifically |
 
-### 23.1. TLS certificate dates và clock skew
+### 23.1. TLS Certificate Dates and Clock Skew
 
-Nếu OS clock bị sai nghiêm trọng, **TLS certificate NotBefore/NotAfter validation** cũng có thể fail. Lúc này lỗi xảy ra **trước OpenAPI signature verification**. Vì vậy khi cùng host gặp TLS errors và timestamp expired, kiểm **host NTP** càng quan trọng.
+If the OS clock is severely wrong, **TLS certificate `NotBefore`/`NotAfter` validation** can also fail, occurring **before OpenAPI signature verification**. So when a host suffers both TLS errors and expired timestamps, checking **host NTP** becomes doubly urgent.
 
-### 23.2. Cảnh báo bảo mật nếu timestamp lệch hàng giờ
+### 23.2. Security Warning for Multi-Hour Clock Skew
 
-Sai lệch nhiều giờ có thể làm:
-- Phá điều kiện hiệu lực STS/certificates.
-- Làm audit/event ordering khó tin.
-- Làm scheduler/signed URLs lỗi.
-- Tạo lỗ hổng nếu team vô tình tắt kiểm thời gian.
-- Gây delayed or duplicated retries.
+Drifts of several hours can:
+- Break STS/certificate validity conditions.
+- Corrupt audit/event ordering.
+- Break schedulers/signed URLs.
+- Create vulnerabilities if a team accidentally disables time checks.
+- Cause delayed or duplicated retries.
 
-**Không vô hiệu signature verification hoặc nới time window client-side** như giải pháp. Sửa nguồn giờ và code đúng.
+**Never disable signature verification or widen client-side time windows** as a fix. Fix the time source and the code properly.
 
-## 24. Sự cố giả định: chỉ một ACK worker node bị lệch 21 phút
+## 24. Hypothetical Incident: One ACK Worker Node Drifts by 21 Minutes
 
-### 24.1. Bối cảnh
+### 24.1. Context
 
-Một team triển khai Java/Spring Boot service trên ACK:
-- 10 Pods cùng phiên bản Docker image.
-- 9 Pods chạy trên ECS nodes có chrony khỏe.
-- 1 Pod chạy trên node mới autoscale, NTP egress UDP 123 bị NACL chặn.
-- Các Pods gọi ECS **DescribeRegions** qua Java SDK V2 với RAM role identity.
-- Gateway trả lỗi về timestamp theo điều kiện signing.
-- Chỉ một phần requests fail theo load balancing.
+A team deploys a Java/Spring Boot service on ACK:
+- 10 Pods running the exact same Docker image.
+- 9 Pods run on ECS nodes with healthy chrony.
+- 1 Pod runs on a newly autoscaled node where NACL blocks NTP egress UDP 123.
+- Pods call ECS **`DescribeRegions`** via Java SDK V2 with RAM role identity.
+- Gateway rejects timestamps per signing rules.
+- Only a fraction of requests fail under load balancing.
 
-Các thông số là **giả định học tập**, không phải sự cố Alibaba Cloud thực.
+These parameters are **for educational simulation**, not a real Alibaba Cloud outage.
 
-### 24.2. Tín hiệu theo timeline
+### 24.2. Timeline Signals
 
-| Thời điểm UTC | Sự kiện | Biểu hiện |
+| UTC Time | Event | Symptom |
 | --- | --- | --- |
-| 04:00 | Node autoscale lên | Chưa có đủ NTP reference |
-| 04:05 | Worker trên node gọi OpenAPI | Một phần HTTP calls lỗi |
-| 04:08 | SRE thấy auth failure alert | Error rate tăng 10% gần đúng |
-| 04:10 | Check chronyc tracking | Node lỗi nhanh +21 phút |
-| 04:12 | Kiểm tra VPC rules | UDP 123/NTP không reachable |
-| 04:20 | Sửa network/chrony theo runbook | Offset trở về budget |
-| 04:23 | SDK tạo request mới | Lỗi timestamp giảm |
-| 04:30 | Reconciliation | Không có mutation vì chỉ dùng read-only call |
+| 04:00 | Node autoscales up | Lacks sufficient NTP references |
+| 04:05 | Worker on node calls OpenAPI | Portion of HTTP calls fail |
+| 04:08 | SRE sees auth failure alert | Error rate rises ~10% |
+| 04:10 | Check `chronyc tracking` | Faulty node is +21 minutes fast |
+| 04:12 | Inspect VPC rules | UDP 123/NTP unreachable |
+| 04:20 | Fix network/chrony per runbook | Offset returns within budget |
+| 04:23 | SDK constructs fresh requests | Timestamp errors drop |
+| 04:30 | Reconciliation | Zero mutations since calls were read-only |
 
-### 24.3. Vì sao restart Pod không giải quyết?
+### 24.3. Why Restarting the Pod Does Not Fix It
 
-Pod dùng **host kernel clock**. Restart cùng node có thể tiếp tục lệch. Thay NTP/host hoặc reschedule tới node khỏe theo SOP mới xử lý gốc. Nếu team chỉ tăng HTTP retries, thậm chí có thể tạo **throttling và logs tăng**.
+Pods share the **host kernel clock**. Restarting on the same node retains the skew. Only fixing node NTP or rescheduling onto healthy nodes per SOP resolves the root cause. Simply increasing HTTP retries can trigger **throttling and log inflation**.
 
-### 24.4. Phát hiện và phòng ngừa
+### 24.4. Detection and Prevention
 
-- NTP health check trong ECS node bootstrap/AMI.
-- CloudMonitor/agent metric **clock offset** nếu công cụ triển khai có hỗ trợ.
-- Cảnh báo offset **trước** khi tới 15 phút; chọn budget nội bộ ví dụ dưới 60 giây với margin.
-- Alert errors phân theo **nodeName**.
-- Không đưa Node clock sửa lỗi vào application container.
-- Không lưu request đã ký lâu trong queue.
-- Phân biệt time-skew và Forbidden.RAM để tránh cấp quyền sai.
+- NTP health checks in ECS node bootstrap/AMI.
+- CloudMonitor/agent **clock offset** metrics where supported by tooling.
+- Alert on offset **before** reaching 15 minutes; pick an internal budget like <60 seconds with margin.
+- Break down error alerts by **`nodeName`**.
+- Never put node-clock-fixing privileges into application containers.
+- Never leave signed requests sitting in queues.
+- Distinguish time skew from `Forbidden.RAM` to avoid granting excess permissions.
 
-## 25. Sự cố giả định: Java tự nối Z vào giờ Việt Nam
+## 25. Hypothetical Incident: Java Appends `Z` to Vietnam Local Time
 
-### 25.1. Sai lầm trong code
+### 25.1. Bug in Code
 
 ~~~java
-// SAI: tạo LocalDateTime theo timezone của máy rồi gắn 'Z' như UTC.
-// Nếu local time là 11:00 +07, output "11:00Z" là sai 7 giờ.
+// WRONG: generates LocalDateTime in machine timezone then appends 'Z' as if UTC.
+// If local time is 11:00 +07, output "11:00Z" is off by 7 hours.
 String wrong = java.time.LocalDateTime.now()
     .format(java.time.format.DateTimeFormatter
         .ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'"));
 ~~~
 
-Mã trên chạy không throw exception và chuỗi **hợp lệ về format**, nhưng thời điểm có thể sai nặng.
+This runs without throwing exceptions and outputs a **syntactically valid string**, yet the instant is badly wrong.
 
-### 25.2. Cách đúng
+### 25.2. Correct Approach
 
 ~~~java
-// ĐÚNG: luôn format một instant đã biểu diễn UTC.
+// RIGHT: always format an Instant explicitly in UTC.
 java.time.Instant instant = java.time.Instant.now();
 
 String correct = java.time.format.DateTimeFormatter
@@ -1116,31 +1116,31 @@ String correct = java.time.format.DateTimeFormatter
     .format(instant);
 ~~~
 
-### 25.3. Nên test cả timezone khác
+### 25.3. Test Across Multiple Timezones
 
-Bài unit test phải chạy/so với:
-- Asia/Ho_Chi_Minh.
-- UTC.
-- America/Los_Angeles (có DST).
-- Europe/Berlin (có DST).
-- Fixed Clock trong tests.
+Unit tests should run/verify against:
+- `Asia/Ho_Chi_Minh`.
+- `UTC`.
+- `America/Los_Angeles` (with DST).
+- `Europe/Berlin` (with DST).
+- Fixed `Clock` in tests.
 
-Nếu sử dụng **Instant** thì output UTC không bị ảnh hưởng bởi machine default ZoneId. Nếu sử dụng LocalDateTime, output phụ thuộc timezone mặc định và thường không hợp với x-acs-date V3.
+Using **`Instant`** ensures UTC output is unaffected by the machine's default `ZoneId`. Using `LocalDateTime` couples output to the default timezone and typically breaks V3 `x-acs-date`.
 
-### 25.4. Không nhầm lỗi format với skew
+### 25.4. Do Not Confuse Format Errors with Skew
 
-Timestamp **2026-11-29T11:00:00Z** có thể đúng ISO8601 nhưng sai thời điểm nếu thực sự local 11:00+07. Lỗi có thể biểu hiện “expired/future timestamp” chứ không phải InvalidTimeStamp.Format. Do đó kiểm **semantics của instant**, không chỉ regex.
+Timestamp **`2026-11-29T11:00:00Z`** is valid ISO8601 yet wrong if local time was 11:00+07. The failure surfaces as "expired/future timestamp" rather than `InvalidTimeStamp.Format`. Always verify **instant semantics**, not just regexes.
 
-## 26. Sự cố giả định: ký trước khi đưa vào hàng đợi
+## 26. Hypothetical Incident: Signing Before Queueing
 
-Một job xử lý batch theo lịch:
-1. Tạo SignedRequest lúc **04:00 UTC**.
-2. Đưa request raw vào queue nội bộ.
-3. Downstream pool chậm khiến worker lấy job lúc **04:19 UTC**.
-4. HTTP send dùng lại **Authorization và x-acs-date** cũ.
-5. Gateway reject timestamp quá cũ.
+A scheduled batch job:
+1. Creates `SignedRequest` at **04:00 UTC**.
+2. Pushes raw request onto an internal queue.
+3. Downstream pool slows down; worker dequeues at **04:19 UTC**.
+4. HTTP send reuses old **`Authorization` and `x-acs-date`**.
+5. Gateway rejects the stale timestamp.
 
-### 26.1. Cách sửa kiến trúc
+### 26.1. Architectural Fix
 
 ~~~mermaid
 flowchart TD
@@ -1155,79 +1155,79 @@ flowchart TD
     RESULT -->|Unknown| REC["Reconcile resource / retry with business idempotency"]
 ~~~
 
-**Không queue raw Authorization hoặc STS Token**. Lưu operation metadata đã được giới hạn quyền, không lưu full credentials.
+**Never queue raw `Authorization` or STS Tokens.** Store permission-scoped operation metadata, never full credentials.
 
-### 26.2. Retry sau network timeout
+### 26.2. Retrying After a Network Timeout
 
-Một retry chuẩn về protocol cần signature mới. Nhưng một API mutation đã thực thi có thể trả timeout do response mất. Dùng **operation-specific ClientToken** (nếu API hỗ trợ) và tra cứu trạng thái trước khi retry.
+A protocol-compliant retry requires a fresh signature. However, a mutating API that already executed may time out due to a lost response. Use an **operation-specific `ClientToken`** (if supported) and query state before retrying.
 
-### 26.3. Cách đo độ trễ
+### 26.3. Measuring Delay
 
 Metrics:
-- **queued_at**.
-- **dequeued_at**.
-- **request_signed_at**.
-- **http_send_started_at**.
-- **http_completed_at**.
+- **`queued_at`**.
+- **`dequeued_at`**.
+- **`request_signed_at`**.
+- **`http_send_started_at`**.
+- **`http_completed_at`**.
 
-Nếu khoảng **signed_at→send_started_at** lớn, nguyên nhân là architecture queueing chứ không phải NTP. Không cần đổi clock để chữa.
+If **`signed_at`→`send_started_at`** is large, the cause is queueing architecture rather than NTP. Adjusting clocks will not help.
 
-## 27. Bài thực hành A: offline signature V3 và canonicalization
+## 27. Lab A: Offline V3 Signature and Canonicalization
 
-**Mục tiêu:** Nắm được canonicalization và Hash/HMAC mà **không gọi OpenAPI thật**.
+**Objective:** master canonicalization and Hash/HMAC **without calling live OpenAPI**.
 
-### 27.1. Chuẩn bị
+### 27.1. Preparation
 
 - JDK 17+.
-- File Java test offline từ mục 14 (**không tạo file ngoài phạm vi bài này trong bước STEP4**; người học tự tạo ở môi trường lab).
-- Không cần AccessKey, RAM, cloud account hoặc network.
-- Official V3 test vector ở tài liệu tham khảo.
+- Offline Java test file from section 14 (**do not create extra files outside lesson scope during STEP4**; learners create it in their own lab).
+- No AccessKeys, RAM, cloud account, or networking needed.
+- Official V3 test vector from references.
 
-### 27.2. Các bước
+### 27.2. Steps
 
-1. Chép Java V3OfflineVector vào IDE/test project của người học.
-2. Chạy offline.
-3. Xác minh empty payload SHA256 bằng official digest.
-4. Xác minh canonical request SHA256 như test vector.
-5. Đổi method **POST → GET**, thấy canonical hash đổi.
-6. Đổi query order, thấy hash đổi nếu chuỗi raw không canonical lại.
-7. Đổi Content-Type và bổ sung đúng vào SignedHeaders, thấy hash đổi.
-8. Đổi một ký tự x-acs-date, thấy hash đổi.
-9. Thử body **{}** thay empty body; xác minh hash khác.
-10. Khôi phục vector để test pass.
-11. Giải thích vì sao secret không được log.
-12. Đưa các assertions vào unit test, không gọi API thật.
+1. Copy `V3OfflineVector` into the learner's IDE/test project.
+2. Run offline.
+3. Verify empty payload SHA256 against the official digest.
+4. Verify canonical request SHA256 matches the test vector.
+5. Change method **POST → GET**; observe canonical hash changes.
+6. Change query order; observe hash changes if raw string is not re-canonicalized.
+7. Change `Content-Type` and add it properly to `SignedHeaders`; observe hash changes.
+8. Change one character in `x-acs-date`; observe hash changes.
+9. Test body **{}** instead of empty body; verify hashes differ.
+10. Restore the vector so the test passes.
+11. Explain why secrets must never be logged.
+12. Turn assertions into unit tests without calling live APIs.
 
-### 27.3. Mẫu kết quả
+### 27.3. Sample Result Table
 
-| Thí nghiệm | Expected | Actual | Pass? |
+| Experiment | Expected | Actual | Pass? |
 | --- | --- | --- | --- |
-| Empty payload SHA256 | e3b0c4... | ... | ... |
-| Canonical hash từ official vector | 7ea064... | ... | ... |
-| Đổi method | Hash khác | ... | ... |
-| Đổi x-acs-date | Hash khác | ... | ... |
-| Đổi body empty → {} | Hash khác | ... | ... |
-| Reset test vector | Hash ban đầu | ... | ... |
+| Empty payload SHA256 | `e3b0c4...` | ... | ... |
+| Canonical hash from official vector | `7ea064...` | ... | ... |
+| Change method | Different hash | ... | ... |
+| Change `x-acs-date` | Different hash | ... | ... |
+| Change body empty → `{}` | Different hash | ... | ... |
+| Reset test vector | Original hash | ... | ... |
 
-Không tự điền Actual nếu chưa chạy lab.
+Never fabricate Actual values before running the lab.
 
-### 27.4. Bài tập nâng cao: percent-encoding
+### 27.4. Advanced Exercise: Percent-Encoding
 
-Tạo query có:
-- Dấu cách.
-- Ký tự tiếng Việt.
+Construct a query containing:
+- Spaces.
+- Vietnamese characters.
 - Asterisk **\***.
 - Tilde **~**.
-- Slash **/** trong value.
+- Slash **/** inside a value.
 - Empty value.
 
-Viết function percent-encode RFC3986 cho từng name/value, sort đúng, đối chiếu docs. Kiểm **java.net.URLEncoder** khác RFC3986 (space thành **+**) và cần convert theo quy tắc OpenAPI; không double encode.
+Write an RFC3986 percent-encoder for each name/value, sort properly, and cross-check docs. Verify how **`java.net.URLEncoder`** differs from RFC3986 (space becomes **+**) and convert per OpenAPI rules without double encoding.
 
-## 28. Bài thực hành B: timezone và clock skew giả lập trong Java
+## 28. Lab B: Simulating Timezones and Clock Skew in Java
 
-**Mục tiêu:** Chứng minh lỗi “gắn Z vào giờ local” và request cũ hơn 15 phút.
+**Objective:** demonstrate the "appending Z to local time" bug and requests older than 15 minutes.
 
-### 28.1. Dùng Clock.fixed để test
+### 28.1. Using `Clock.fixed` to Test
 
 ~~~java
 import java.time.Clock;
@@ -1261,409 +1261,409 @@ public class ClockSkewLab {
 }
 ~~~
 
-**Giả lập này không thay OS clock**, nên an toàn hơn chạy lệnh set-time trên ECS production.
+**This simulation does not modify the OS clock**, making it safer than running `set-time` commands on production ECS.
 
-### 28.2. Kịch bản để lý giải
+### 28.2. Scenarios to Reason About
 
-| Scenario | Chênh lệch | Dự kiến theo cửa sổ V3 |
+| Scenario | Offset | Expected per V3 Window |
 | --- | ---: | --- |
-| Clock đúng | 0 s | Qua kiểm tra time |
-| Clock chậm 4 phút | -240 s | Trong cửa sổ 15 phút nếu những điều kiện khác đúng |
-| Clock chậm 17 phút | -1020 s | Quá cũ, không hợp lệ |
-| Clock nhanh 17 phút | +1020 s | Time không hợp lệ theo gateway policy |
-| Timestamp đúng nhưng nonce reuse | 0 s | Có thể bị reject nonce |
-| Timestamp đúng nhưng secret sai | 0 s | Signature mismatch |
-| Timestamp đúng nhưng RAM thiếu | 0 s | Forbidden.RAM |
+| Accurate clock | 0 s | Passes time check |
+| Clock 4 minutes slow | -240 s | Within 15-minute window if other conditions hold |
+| Clock 17 minutes slow | -1020 s | Too old, invalid |
+| Clock 17 minutes fast | +1020 s | Time invalid per gateway policy |
+| Valid timestamp, nonce reused | 0 s | May be rejected for nonce reuse |
+| Valid timestamp, wrong secret | 0 s | Signature mismatch |
+| Valid timestamp, missing RAM | 0 s | `Forbidden.RAM` |
 
-**Lưu ý:** Bảng là mô hình lý giải, không gọi gateway thật và không cam kết một mã lỗi chung cho future time. Kiểm product behavior qua docs/logs.
+**Note:** table is an explanatory model; it makes no live gateway calls and does not guarantee a single uniform error code for future times. Verify product behavior via docs/logs.
 
-### 28.3. Timezone test
+### 28.3. Timezone Test
 
-1. Dùng fixed Instant **2026-11-29T04:00:00Z**.
-2. Format ở Asia/Ho_Chi_Minh, kết quả local **11:00+07**.
-3. Format UTC, kết quả **04:00Z**.
-4. Tạo LocalDateTime 11:00 rồi gắn Z, nó biểu diễn **11:00 UTC**, sai 7 giờ.
-5. Giải thích vì sao chỉ đổi timezone OS sang UTC không thay clock drift.
-6. Thêm unit test bắt lỗi format sai.
+1. Use fixed `Instant` **2026-11-29T04:00:00Z**.
+2. Format in `Asia/Ho_Chi_Minh`: local result **11:00+07**.
+3. Format in UTC: result **04:00Z**.
+4. Create `LocalDateTime` 11:00 and append `Z`: it represents **11:00 UTC**, off by 7 hours.
+5. Explain why merely switching OS timezone to UTC does not fix clock drift.
+6. Add a unit test catching wrong formatting.
 
-## 29. Bài thực hành C: đồng bộ thời gian trên ECS sandbox
+## 29. Lab C: Time Synchronization on an ECS Sandbox
 
-**Điều kiện:** ECS Linux hoặc Windows **sandbox** được cấp phép kiểm tra; có RAM instance role/credential riêng nếu muốn thử read-only API; không sửa production NTP và không chạy mutation API.
+**Prerequisites:** authorized Linux or Windows **ECS sandbox** for inspection; dedicated RAM instance role/credentials if testing read-only APIs; never alter production NTP or run mutating APIs.
 
-### 29.1. Linux branch
+### 29.1. Linux Branch
 
-1. Chạy **date -u**, ghi UTC.
-2. Chạy **timedatectl status**.
-3. Chạy **chronyc tracking**.
-4. Chạy **chronyc sources -v**.
-5. Kiểm selected NTP source có reachable không.
-6. Đọc offset/leap status/last update.
-7. Kiểm firewall policy UDP 123, chỉ nếu có lỗi.
-8. Thử Java TimeViews để chứng minh UTC/local consistent.
-9. Nếu cần sửa NTP trên sandbox, thực hiện theo hướng dẫn ECS với quyền quản trị và phê duyệt.
-10. Test lại offset và API SDK read-only nếu có quyền.
-11. Ghi RequestId/error rate before-after.
-12. Cleanup credentials/temp resources.
+1. Run **`date -u`**, record UTC.
+2. Run **`timedatectl status`**.
+3. Run **`chronyc tracking`**.
+4. Run **`chronyc sources -v`**.
+5. Check whether the selected NTP source is reachable.
+6. Read offset/leap status/last update.
+7. Check UDP 123 firewall policy only if errors occur.
+8. Run Java `TimeViews` to prove UTC/local consistency.
+9. If NTP needs fixing in the sandbox, follow ECS docs with admin permissions and approval.
+10. Re-test offset and read-only SDK API if permitted.
+11. Record before/after `RequestId`/error rates.
+12. Clean up credentials/temp resources.
 
-### 29.2. Windows branch
+### 29.2. Windows Branch
 
-1. Chạy **w32tm /query /status**.
-2. Chạy **w32tm /query /peers**.
-3. Đọc Source/Last Successful Sync Time.
-4. Chạy **Get-Date**, **ToUniversalTime**, **Get-TimeZone**.
-5. Kiểm W32time đang dùng nguồn được phép.
-6. Nếu time sync lỗi, nhờ owner kiểm config/UDP 123/GPO; không tự reset prod.
-7. Sau sửa trên sandbox, chạy lại diagnostics và Java UTC test.
-8. Lưu kết quả không chứa secret.
+1. Run **`w32tm /query /status`**.
+2. Run **`w32tm /query /peers`**.
+3. Read Source / Last Successful Sync Time.
+4. Run **`Get-Date`**, **`ToUniversalTime`**, **`Get-TimeZone`**.
+5. Verify W32time uses an approved source.
+6. If sync fails, have the owner check config/UDP 123/GPO; never reset prod directly.
+7. After sandbox fix, re-run diagnostics and Java UTC test.
+8. Save results without secrets.
 
-### 29.3. Mẫu ghi log kiểm chứng
+### 29.3. Verification Log Template
 
 | Host | OS | UTC observed | NTP source | Offset | OpenAPI Code | RequestId |
 | --- | --- | --- | --- | --- | --- | --- |
-| ecs-sandbox-a | Linux | ... | ... | ... | ... | ... |
-| ecs-sandbox-b | Windows | ... | ... | ... | ... | ... |
+| `ecs-sandbox-a` | Linux | ... | ... | ... | ... | ... |
+| `ecs-sandbox-b` | Windows | ... | ... | ... | ... | ... |
 
-Không bịa số đo offset hoặc RequestId.
+Never invent offsets or `RequestId` values.
 
-## 30. Bài thực hành D: Java SDK read-only và xử lý lỗi
+## 30. Lab D: Read-Only Java SDK and Error Handling
 
-**Điều kiện:** Alibaba Cloud account sandbox, **RAM read-only role**, Java SDK ECS theo SDK Center, ECS endpoint đúng region, VPC/network và credentials đã kết nối. Nếu không có tài nguyên cloud, dừng ở unit tests, không tạo AK mới chỉ để hoàn thành bài.
+**Prerequisites:** Alibaba Cloud sandbox account, **read-only RAM role**, ECS Java SDK per SDK Center, region-matched ECS endpoint, VPC/network, and wired credentials. If no cloud account is available, stop at unit tests; never create new AKs just to finish the lab.
 
-### 30.1. Luồng an toàn
+### 30.1. Safe Workflow
 
-1. Tạo project Java test với SDK V2 và **credentials-java**, pin versions.
-2. Chọn **DescribeRegions** hoặc API read-only khác được cấp quyền.
-3. Init Credentials provider (RAM role/OIDC/STS) theo runtime.
-4. Init Tea Config endpoint sản phẩm/region được tài liệu xác nhận.
-5. Gọi API và lưu **Code/RequestId/latency** nếu trả về.
-6. Trên sandbox, thử **role thiếu permission** để quan sát RAM denial.
-7. Thử invalid region/operation có kiểm soát (không mutation).
-8. Không cố tình tạo AK sai/đăng secrets vào code.
-9. Nếu cần giả lập time-skew, dùng **fake HTTP gateway/mock signer**, không chỉnh clock production.
-10. So error classification theo mục 10.
-11. Quan sát transient 429/5xx response bằng mock, áp bounded retry.
-12. Dọn test identity và kiểm không có AccessKey trong logs.
+1. Create a Java test project with SDK V2 and **`credentials-java`**, pinning versions.
+2. Pick **`DescribeRegions`** or another authorized read-only API.
+3. Initialize the Credentials provider (RAM role/OIDC/STS) per runtime.
+4. Initialize Tea Config with a documented product/region endpoint.
+5. Call the API and save **`Code`/`RequestId`/latency** if returned.
+6. In the sandbox, test an **under-privileged role** to observe RAM denial.
+7. Test a controlled invalid region/operation (non-mutating).
+8. Never intentionally put bad AKs or real secrets into code.
+9. To simulate time skew, use a **fake HTTP gateway/mock signer**, never adjust production clocks.
+10. Compare error classification against section 10.
+11. Observe transient 429/5xx responses via mocks, applying bounded retries.
+12. Clean up test identities and confirm no AccessKeys in logs.
 
-### 30.2. Không cần tắt signature validation để test
+### 30.2. No Need to Disable Signature Validation to Test
 
-Nhiều bài lab bỏ qua kiểm chữ ký hoặc lấy credentials quyền root để “cho đơn giản”, điều đó làm mất giá trị an ninh. Nếu thiếu quyền cloud, người học hoàn toàn có thể hoàn thành lab bằng **offline signature test vector**, local mock response và Java unit tests.
+Many labs skip signature checks or use root credentials "for simplicity," defeating the security purpose. Without cloud permissions, learners can complete the lab using the **offline signature test vector**, local mock responses, and Java unit tests.
 
-### 30.3. Bảng đánh giá
+### 30.3. Evaluation Table
 
 | Test | Expected | Actual | Pass? |
 | --- | --- | --- | --- |
-| Valid provider, read permission | Read-only request success | ... | ... |
+| Valid provider, read permission | Read-only request succeeds | ... | ... |
 | Valid signature, RAM denied | Permission error | ... | ... |
-| Mock signature mismatch | Error được phân loại | ... | ... |
-| Mock time expired | Diagnostic hướng NTP | ... | ... |
-| STS expired simulated | Refresh credential logic | ... | ... |
-| Timeout simulated | Reconciliation/idempotency logic | ... | ... |
-| Logs | Không có secret/token | ... | ... |
+| Mock signature mismatch | Error properly classified | ... | ... |
+| Mock time expired | Diagnostics point to NTP | ... | ... |
+| Simulated STS expired | Credential refresh logic | ... | ... |
+| Simulated timeout | Reconciliation/idempotency logic | ... | ... |
+| Logs | Zero secrets/tokens | ... | ... |
 
-## 31. Fault-injection matrix cho request signing
+## 31. Fault-Injection Matrix for Request Signing
 
-| Test ID | Mô phỏng | Kết quả mong đợi |
+| Test ID | Simulation | Expected Result |
 | --- | --- | --- |
-| S01 | UTC clock chính xác | Timestamp hợp lệ |
-| S02 | Local timezone UTC+7 | UTC serialization không đổi instant |
-| S03 | Gắn Z sai vào LocalDateTime | Tạo timestamp lệch 7h, unit test phát hiện |
-| S04 | Client nhanh 17 phút | Time validity fail |
-| S05 | Client chậm 17 phút | Expired timestamp |
-| S06 | Tái sử dụng signed request sau 20 phút | Request bị từ chối |
-| S07 | Reuse nonce | Nonce uniqueness violation theo product |
-| S08 | Thiếu STS token | Auth fail |
-| S09 | STS token hết hạn | Refresh/new request, không đổi clock |
-| S10 | AK ID/Secret không khớp | Signature fail |
-| S11 | RAM deny | Forbidden; không chữa bằng signing |
-| S12 | HTTP method sau signing bị đổi | Signature fail |
-| S13 | Query order/percent encoding sai | Canonical mismatch |
-| S14 | Proxy đổi Host/Content-Type | Canonical mismatch |
-| S15 | Body empty vs {} | SHA khác |
-| S16 | Java serialization body thay đổi sau signing | Mismatch |
+| S01 | Accurate UTC clock | Valid timestamp |
+| S02 | Local timezone UTC+7 | UTC serialization preserves instant |
+| S03 | Wrongly append `Z` to `LocalDateTime` | 7h-skewed timestamp caught by unit test |
+| S04 | Client 17 minutes fast | Time validity fails |
+| S05 | Client 17 minutes slow | Expired timestamp |
+| S06 | Reuse signed request after 20 minutes | Request rejected |
+| S07 | Reuse nonce | Nonce uniqueness violation per product |
+| S08 | Missing STS token | Auth fails |
+| S09 | Expired STS token | Refresh/new request, not clock change |
+| S10 | Mismatched AK ID/Secret | Signature fails |
+| S11 | RAM deny | Forbidden; not fixed by re-signing |
+| S12 | HTTP method altered post-signing | Signature fails |
+| S13 | Wrong query order/percent encoding | Canonical mismatch |
+| S14 | Proxy alters Host/Content-Type | Canonical mismatch |
+| S15 | Empty body vs. `{}` | Different SHA |
+| S16 | Java body serialization changes after signing | Mismatch |
 | S17 | ECS chrony source unreachable | Clock offset alert |
-| S18 | ACK Pod trên node lệch | Lỗi theo nodeName |
-| S19 | Retry mutation với nonce mới | Cần business idempotency vẫn còn |
-| S20 | SDK version/product signature mismatch | Cần đối chiếu SDK metadata |
-| S21 | OSS V4 request được ký ACS3 | Sai giao thức, đọc OSS docs |
-| S22 | SDK app log toàn Authorization | Security FAIL |
-| S23 | Request time đúng, API wrong version | Metadata error |
-| S24 | NTP sửa xong, retry raw signed request cũ | Vẫn có thể fail; cần ký lại |
+| S18 | ACK Pod on skewed node | Errors localized to `nodeName` |
+| S19 | Retry mutation with fresh nonce | Business idempotency still required |
+| S20 | SDK version/product signature mismatch | Cross-check SDK metadata |
+| S21 | OSS V4 request signed with ACS3 | Wrong protocol; read OSS docs |
+| S22 | SDK app logs full `Authorization` | Security FAIL |
+| S23 | Valid request time, wrong API version | Metadata error |
+| S24 | NTP fixed, retry old raw signed request | Can still fail; must re-sign |
 
-### 31.1. Thế nào là PASS?
+### 31.1. What Counts as PASS?
 
-Không chỉ “HTTP 200”. Một test tốt phải chứng minh:
-- Tạo timestamp UTC đúng theo thời gian thực.
-- Cùng request bytes tạo hash/HMAC đúng.
-- SDK chọn đúng credential provider và refresh token.
-- Một lỗi được phân loại đúng tới time/auth/authorization/API.
-- Không leak secret.
-- Không tạo side effects hoặc chi phí ngoài ý muốn.
-- Retries bounded và idempotent theo contract.
-- Incident/tracing có RequestId.
+Not merely "HTTP 200." A thorough test must prove:
+- Correct UTC timestamps matching real time.
+- Identical request bytes yield matching hashes/HMACs.
+- SDK picks the right credential provider and refreshes tokens.
+- Errors classify accurately across time/auth/authorization/API.
+- Zero secrets leaked.
+- Zero unintended side effects or costs.
+- Retries bounded and idempotent per contract.
+- Incidents/traces retain `RequestId`.
 
-## 32. Runbook production: lỗi timestamp và signature hàng loạt
+## 32. Production Runbook: Mass Timestamp and Signature Errors
 
-### 32.1. Giữ an toàn trước khi khắc phục
+### 32.1. Stabilize Before Remediating
 
-Khi error rate 400/403 tăng sau rollout:
-1. Mở incident, xác định owner/on-call và tác động.
-2. **Dừng rollout** SDK/node image/proxy vừa thay nếu có tương quan.
-3. Giảm retries để tránh throttling, log volume và chi phí.
-4. Không tắt TLS verification, signing hoặc RAM authorization.
-5. Với các API mutation đã timeout, đánh dấu kết quả **UNKNOWN** cho tới khi đối chiếu.
-6. Không cấp AK root để “thử lại”.
+When 400/403 error rates spike after a rollout:
+1. Open an incident; identify owner/on-call and blast radius.
+2. **Halt the rollout** of any newly changed SDK/node image/proxy if correlated.
+3. Throttle retries to avoid throttling storms, log bloat, and cost.
+4. Never disable TLS verification, signing, or RAM authorization.
+5. Mark timed-out mutating APIs as **UNKNOWN** until reconciled.
+6. Never grant a root AK to "retry."
 
-### 32.2. Thu bằng chứng
+### 32.2. Gather Evidence
 
-| Bằng chứng | Cần thu |
+| Evidence | What to Collect |
 | --- | --- |
-| UTC incident window | Từ khi nào lỗi, có trùng deployment không |
-| Product/Action/Version | API metadata và endpoint |
-| Code/Message/HTTP status | Lỗi time, signature, credential, RAM hay quota |
-| RequestId | Tương quan request và support |
-| SDK/Credentials versions | Java SDK và provider runtime |
-| Host/Pod/nodeName | Lỗi theo node hay mọi replicas |
-| Current UTC, x-acs-date | Timestamp có sai format/expired không |
-| NTP source/offset/last sync | chrony hoặc W32time |
+| UTC incident window | Start time, correlation with deployments |
+| Product/Action/Version | API metadata and endpoint |
+| Code/Message/HTTP status | Time, signature, credential, RAM, or quota error |
+| RequestId | Correlate requests and support tickets |
+| SDK/Credentials versions | Java SDK and provider runtime |
+| Host/Pod/nodeName | Node-specific or fleet-wide errors |
+| Current UTC, `x-acs-date` | Formatting or expiry issues |
+| NTP source/offset/last sync | `chrony` or `W32time` |
 | Credential provider type | AK, STS, RAM role/OIDC |
-| STS expiry | Token còn hạn không |
-| Proxy/header changes | Host/path/content-type/body bị đổi không |
-| Retry attempts | Tác động hệ thống và chi phí |
+| STS expiry | Whether token is still valid |
+| Proxy/header changes | Whether Host/path/content-type/body mutated |
+| Retry attempts | System and cost impact |
 
-### 32.3. Điều tra theo nhánh
+### 32.3. Branch-by-Branch Investigation
 
 **Clock/time:**
-- So UTC hiện tại và x-acs-date thật đã gửi.
-- Kiểm chronyc tracking, sources; Windows w32tm.
-- Xác định lỗi timezone conversion hay lệch OS.
-- Sau khi NTP được sửa theo runbook, **tạo HTTP request có chữ ký mới**.
+- Compare current UTC with the actual `x-acs-date` sent.
+- Check `chronyc tracking`/`sources`; Windows `w32tm`.
+- Distinguish timezone conversion bugs from OS clock drift.
+- After fixing NTP per runbook, **send a newly signed HTTP request**.
 
 **Signature:**
-- So CanonicalRequest và StringToSign nếu error có thông tin.
-- Kiểm query sorting, header inclusion, body SHA-256.
-- Kiểm SDK/proxy và AccessKey Secret đúng nguồn.
-- Dùng **offline vector**, không gửi thử mutation thật.
+- Compare `CanonicalRequest` and `StringToSign` if error details provide them.
+- Check query sorting, header inclusion, and body SHA-256.
+- Verify SDK/proxy and the exact AccessKey Secret source.
+- Use **offline vectors**, never live production mutations.
 
 **Authorization:**
-- Kiểm RAM Action/Resource/Condition.
-- Kiểm role trust/STS token/session expiry.
-- Kiểm endpoint/action/API version.
-- Không thay clock để chữa **Forbidden.RAM**.
+- Check RAM Action/Resource/Condition.
+- Check role trust/STS token/session expiry.
+- Check endpoint/action/API version.
+- Never alter clocks to fix **`Forbidden.RAM`**.
 
-### 32.4. Xác minh khôi phục
+### 32.4. Recovery Verification
 
-- Clock offset theo host trở lại trong internal SLO.
-- Các Pods từng lỗi ký lại request mới và thành công với operation read-only.
-- Signature errors và STS refresh errors giảm về baseline.
-- Không có duplicate cloud resources/payment effects.
-- Retry backlog/throttling được kiểm soát.
-- Log không chứa secret; ticket lưu RequestId, nguồn giờ và root cause.
-- Có action items NTP/network/SDK/CI để tránh tái diễn.
+- Per-host clock offset back inside internal SLO.
+- Previously failing Pods re-sign fresh requests and succeed on read-only ops.
+- Signature and STS refresh errors return to baseline.
+- Zero duplicate cloud resources or billing anomalies.
+- Retry backlog/throttling under control.
+- Logs contain zero secrets; ticket records `RequestId`, time source, and root cause.
+- Action items filed for NTP/network/SDK/CI to prevent recurrence.
 
-## 33. OSS và presigned URLs: tương tự lỗi đồng hồ nhưng khác signing
+## 33. OSS and Presigned URLs: Similar Clock Errors, Different Signing
 
-Một backend Java có thể gọi **ECS OpenAPI** và đồng thời tạo **OSS presigned URL**:
-- OpenAPI V3 dùng **ACS3-HMAC-SHA256**, header **x-acs-date**.
-- OSS data plane dùng signature riêng, tài liệu khuyến nghị **OSS Signature V4** với **x-oss-date**, **OSS4-HMAC-SHA256**, credential scope và expiration.
-- OSS có lỗi **RequestTimeTooSkewed** nếu thời gian request không phù hợp theo cơ chế OSS.
+A Java backend may call **ECS OpenAPI** while also generating **OSS presigned URLs**:
+- OpenAPI V3 uses **ACS3-HMAC-SHA256** and header **`x-acs-date`**.
+- OSS data plane uses its own signature; docs recommend **OSS Signature V4** with **`x-oss-date`**, **OSS4-HMAC-SHA256**, credential scope, and expiration.
+- OSS returns **`RequestTimeTooSkewed`** when request time violates OSS limits.
 
-### 33.1. Các nguyên nhân OSS 403
+### 33.1. Causes of OSS 403s
 
-- Máy **tạo chữ ký/URL** bị lệch clock.
-- URL đã hết hạn hoặc chưa tới thời điểm có hiệu lực.
-- Ký GET rồi gửi HEAD/PUT.
-- Signed headers không khớp request thực.
-- Bucket/region/endpoint không khớp.
-- AK/STS session expired hoặc thiếu quyền.
-- Các trường signing theo OSS V4 không đúng.
+- The machine **generating the signature/URL** has clock skew.
+- The URL expired or is not yet valid.
+- Signed as GET then sent as HEAD/PUT.
+- Signed headers mismatch the actual request.
+- Bucket/region/endpoint mismatch.
+- AK/STS session expired or lacks permissions.
+- Invalid OSS V4 signing fields.
 
-**Không chữa OSS SignatureDoesNotMatch bằng mã ACS3 OpenAPI V3.** Dùng OSS SDK và tài liệu OSS.
+**Never fix OSS `SignatureDoesNotMatch` using ACS3 OpenAPI V3 code.** Use the OSS SDK and OSS docs.
 
-### 33.2. Browser timezone không phải luôn là yếu tố quyết định
+### 33.2. Browser Timezone Is Not Always the Deciding Factor
 
-Nếu backend tạo presigned URL bằng server clock và browser gửi URL đó, phía OSS đánh giá thời gian/thông tin **được ký trong URL** và request nó nhận, chứ không tự động lấy đồng hồ hiển thị trên browser. Cần điều tra **ai tạo timestamp**, ai gửi, lúc nào URL được dùng; không quy mọi 403 cho khách hàng có clock laptop sai.
+If the backend creates a presigned URL using the server clock and a browser sends that URL, OSS evaluates the time/fields **signed into the URL** and the incoming request, not the browser's display timezone. Investigate **who generated the timestamp**, who sent it, and when the URL was used; never blame every 403 on a customer's laptop clock.
 
-### 33.3. Không sửa URL sau signing
+### 33.3. Never Modify URLs After Signing
 
-URL query chứa chữ ký được tính trên các trường cụ thể. Sửa x-oss-date, expires, path hoặc encode lại tùy ý có thể làm signature invalid. Nếu URL hết hạn, tạo URL **mới** bằng SDK/credentials hợp lệ và business permission được xác minh.
+URL query parameters hold a signature computed over exact fields. Altering `x-oss-date`, `expires`, paths, or re-encoding arbitrarily invalidates the signature. When a URL expires, generate a **new** URL via the SDK with valid credentials and verified business permissions.
 
-## 34. Bảo mật và kiểm soát chi phí
+## 34. Security and Cost Control
 
-### 34.1. Bảo vệ credential
+### 34.1. Credential Protection
 
-- Ưu tiên **RAM role/STS/OIDC** nếu môi trường hỗ trợ.
-- Không hard-code AccessKey Secret trong JAR, repo, Dockerfile hoặc Nacos Config.
-- Cấp RAM permission tối thiểu.
-- Singleton/reuse Credentials provider và auto-refresh tạm thời.
-- Bảo vệ ECS instance metadata với IMDSv2 khi hỗ trợ.
-- Ngăn Pod không đáng tin truy cập node role credentials.
-- Dùng Secret Manager/KMS nếu cần xử lý credentials không thể lấy bằng RAM role.
-- Rotate/revoke credentials theo policy; audit actions nếu nghi bị lộ.
-- Không in Authorization, STS token hoặc private signing key trong logs.
+- Prefer **RAM role/STS/OIDC** where supported by the environment.
+- Never hard-code AccessKey Secrets in JARs, repos, Dockerfiles, or Nacos Config.
+- Grant least-privilege RAM permissions.
+- Use singleton/reused Credentials providers with temporary auto-refresh.
+- Protect ECS instance metadata with IMDSv2 where supported.
+- Prevent untrusted Pods from accessing node role credentials.
+- Use Secrets Manager/KMS for credentials unobtainable via RAM roles.
+- Rotate/revoke credentials per policy; audit actions on suspected leaks.
+- Never print `Authorization`, STS tokens, or private signing keys in logs.
 
-### 34.2. Network, TLS và NTP
+### 34.2. Networking, TLS, and NTP
 
-- Dùng HTTPS endpoint chính thức.
-- Không tắt TLS hostname/certificate verification khi clock sai.
-- Kiểm proxy không rewrite signed method/path/headers/body.
-- VPC SG/NACL/DNS phải cho phép tới nguồn NTP thích hợp, thường UDP 123.
-- Không dùng public NTP domain trên private network nếu có NTP nội bộ được hỗ trợ.
-- Kiểm security của CI jobs có quyền tạo signed requests.
+- Use official HTTPS endpoints.
+- Never disable TLS hostname/certificate verification when clocks are skewed.
+- Ensure proxies do not rewrite signed methods/paths/headers/bodies.
+- VPC SGs/NACLs/DNS must permit traffic to appropriate NTP sources, typically UDP 123.
+- Do not use public NTP domains on private networks when internal NTP is supported.
+- Lock down security on CI jobs authorized to create signed requests.
 
-### 34.3. Chi phí do retry storm
+### 34.3. Cost from Retry Storms
 
-Một ký lỗi vĩnh viễn có thể dẫn tới:
-- Hàng nghìn OpenAPI retries.
-- Throttling và token refresh overhead.
-- Tăng SLS/ARMS logs và traces.
-- Tăng CPU/connections ở ECS/ACK.
-- Với mutation không idempotent, tạo tài nguyên/requests trùng.
+A permanent signing error can trigger:
+- Thousands of OpenAPI retries.
+- Throttling and token refresh overhead.
+- Bloated SLS/ARMS logs and traces.
+- Elevated CPU/connections on ECS/ACK.
+- Duplicate resources/requests for non-idempotent mutations.
 
-Vì vậy: giới hạn retries, phân loại nonretryable errors, gắn budgeting/tag/alerts và không gửi raw signed requests từ delayed queues.
+Therefore: bound retries, classify nonretryable errors, attach budgets/tags/alerts, and never dispatch raw signed requests from delayed queues.
 
-### 34.4. SLO minh hoạ
+### 34.4. Illustrative SLOs
 
-Nhóm vận hành có thể đặt:
-- Node clock offset bình thường **dưới 30 giây**, cảnh báo trước 60 giây.
-- 99,99% signed requests có timestamp trong cửa sổ cho phép.
-- 0 AccessKey Secrets/STS tokens xuất hiện trong logs.
-- Chưa có duplicate cloud mutations do retry.
-- Alert time skew tăng trước khi đạt 15 phút.
-- Thời gian phát hiện, xử lý theo incident severity.
+An operations team might set:
+- Normal node clock offset **under 30 seconds**, alert before 60 seconds.
+- 99.99% of signed requests carry timestamps within the permitted window.
+- 0 AccessKey Secrets/STS tokens in logs.
+- Zero duplicate cloud mutations from retries.
+- Alert on rising time skew before hitting 15 minutes.
+- Detection and remediation SLAs per incident severity.
 
-**Đây là mục tiêu tự đặt**, không phải SLA/alert thresholds mặc định của Alibaba Cloud.
+**These are self-defined targets**, not default Alibaba Cloud SLAs or alert thresholds.
 
-## 35. Bảng khắc phục sự cố nhanh
+## 35. Quick Troubleshooting Table
 
-| Câu hỏi | Nếu chưa đúng |
+| Question | If Not True |
 | --- | --- |
-| Endpoint/Action/API version đúng? | Xem SDK Center/OpenAPI metadata |
-| Dùng đúng signature protocol theo product? | Không trộn OSS với OpenAPI |
-| x-acs-date ISO8601 UTC? | Dùng Instant.now/UTC formatter |
-| Clock OS thực sự đồng bộ? | chronyc/W32time/NTP agent |
-| Request ký sát lúc gửi? | Đưa signing vào send path |
-| Nonce mới từng attempt? | Không reuse raw SignedRequest |
-| Query/header/body trùng lúc ký? | Kiểm serializer/proxy |
-| Content-Type được ký có đúng lúc gửi? | Đo final headers |
-| Body SHA tính từ final bytes? | Offline hash test |
-| AccessKey ID/Secret tương ứng? | Kiểm credential provider, không log secret |
-| STS SecurityToken còn hạn, đúng session? | Refresh provider |
-| RAM Action/Resource cho phép? | Kiểm least privilege policy |
-| Request bị 403 do auth hay RAM? | Đọc Code/Message/RequestId |
-| API mutation retry có ClientToken? | Dùng API-specific idempotency |
-| NTP nguồn reachable UDP123? | Network/DNS/SG checks |
-| Lỗi chỉ từ một node? | So nodeName/chrony |
-| Logs không leak Authorization? | Redaction/security scan |
-| Có RequestId trong incident ticket? | Bật sanitized errors |
-| SDK node-image upgrade có canary? | Regression tests và rollback |
+| Are Endpoint/Action/API version right? | Check SDK Center/OpenAPI metadata |
+| Using the right signature protocol for the product? | Do not mix OSS with OpenAPI |
+| Is `x-acs-date` UTC ISO8601? | Use `Instant.now`/UTC formatter |
+| Is the OS clock actually synced? | `chronyc`/`W32time`/NTP agent |
+| Is the request signed right before sending? | Move signing into the send path |
+| Fresh nonce per attempt? | Do not reuse raw `SignedRequest` |
+| Query/headers/body identical to when signed? | Check serializer/proxy |
+| Signed `Content-Type` matches wire header? | Inspect final headers |
+| Body SHA computed from final bytes? | Offline hash test |
+| AccessKey ID/Secret match? | Check credential provider; never log secrets |
+| STS `SecurityToken` valid and same session? | Refresh provider |
+| RAM Action/Resource permitted? | Check least-privilege policy |
+| Is 403 due to auth or RAM? | Read Code/Message/RequestId |
+| Mutation retry includes `ClientToken`? | Use API-specific idempotency |
+| NTP source reachable on UDP 123? | Network/DNS/SG checks |
+| Errors from a single node? | Compare `nodeName`/chrony |
+| Logs free of `Authorization` leaks? | Redaction/security scan |
+| `RequestId` attached to incident ticket? | Enable sanitized errors |
+| SDK/node-image upgrades canaried? | Regression tests and rollback |
 
-### 35.1. Những ngộ nhận phải tránh
+### 35.1. Myths to Avoid
 
-- **Timezone Việt Nam +07 không đồng nghĩa clock lệch 7 giờ.**
-- **Đổi TZ=UTC trong container không sửa host clock drift.**
-- **Signature V3 và Java SDK V2 là hai khái niệm phiên bản khác nhau.**
-- **Signed request cũ không thể dùng lại tùy ý sau 20 phút.**
-- **Nonce mới không làm mutation thành idempotent.**
-- **Token còn hạn không chứng minh request timestamp hợp lệ.**
-- **HMAC đúng không thay thế RAM permission.**
-- **Chỉ nhìn HTTP status là không đủ; cần Code/Message.**
-- **Không phải mọi Alibaba Cloud API đều dùng cùng signature.**
-- **Không hash Java object trực tiếp; hash bytes thực gửi.**
-- **Signature mismatch có thể do proxy rewrite hoặc wrong secret, không chỉ NTP.**
-- **NTP daemon installed không chứng minh đang synchronized.**
-- **Restart Pod không sửa kernel clock của node.**
-- **Tăng quyền AK root hoặc tắt TLS không phải phương án debug an toàn.**
+- **Vietnam timezone +07 does not mean 7 hours of clock skew.**
+- **Setting `TZ=UTC` inside a container does not fix host clock drift.**
+- **Signature V3 and Java SDK V2 are two different version concepts.**
+- **Old signed requests cannot be reused arbitrarily after 20 minutes.**
+- **A fresh nonce does not make a mutation idempotent.**
+- **An unexpired token does not prove the request timestamp is valid.**
+- **A valid HMAC does not substitute for RAM permissions.**
+- **Checking HTTP status alone is insufficient; read Code/Message.**
+- **Not all Alibaba Cloud APIs share the same signature.**
+- **Do not hash a Java object directly; hash the exact bytes sent.**
+- **Signature mismatches can stem from proxy rewrites or wrong secrets, not just NTP.**
+- **Having an NTP daemon installed does not prove the clock is synchronized.**
+- **Restarting a Pod does not fix the node's kernel clock.**
+- **Escalating to a root AK or disabling TLS is never a safe debugging step.**
 
-## 36. Checklist production
+## 36. Production Checklist
 
-- [ ] Chọn OpenAPI operation/action/region/endpoint đúng.
-- [ ] Có SDK product đúng version, pin dependencies và security scans.
-- [ ] Dùng Credentials provider theo RAM role/STS/OIDC khi hỗ trợ.
-- [ ] Credentials Client được reuse/cache/refresh.
-- [ ] Không lưu AK root/STS token trong source hoặc logs.
-- [ ] SDK ký tự động; chỉ tự ký nếu cần và có V3 offline test vector.
-- [ ] x-acs-date là UTC ISO8601 từ OS clock được sync.
-- [ ] Nonce mới cho mỗi HTTP attempt.
-- [ ] STS SecurityToken đúng session/được ký theo V3.
-- [ ] Method/URI/query/headers/body không mutate sau signing.
-- [ ] RFC3986 query encoding, payload SHA256 và header sorting đã kiểm nếu native signing.
-- [ ] ECS Linux chrony và NTP source có monitoring offset.
-- [ ] ECS Windows W32time source/last sync được giám sát.
-- [ ] ACK/ECI runtime clock phụ thuộc node/container provider được kiểm.
-- [ ] Network tới approved NTP endpoints/UDP123 được cấu hình.
-- [ ] Alert clock drift sớm hơn ngưỡng 15 phút.
-- [ ] Không dùng Date/time-changing commands trên production ngoài runbook.
-- [ ] Không tắt TLS/verification hay sửa request timestamp để che lỗi.
-- [ ] Errors phân loại theo Code, Message và RequestId.
-- [ ] Không nhầm InvalidTimeStamp với SignatureDoesNotMatch hoặc Forbidden.RAM.
-- [ ] API mutation có ClientToken/reconciliation khi retry.
-- [ ] Không queue raw Authorization hoặc signed HTTP object.
-- [ ] Logs/traces che secrets, tránh metric high-cardinality RequestId.
-- [ ] Có offline signature tests, timezone tests và clock-skew fault injection.
-- [ ] Có canary rollout/rollback cho Java SDK, OS images, proxies.
-- [ ] Có cost alerts, SDK retry budgets và owner/on-call runbooks.
+- [ ] Select the exact OpenAPI operation/action/region/endpoint.
+- [ ] Pin product SDK versions and run security scans.
+- [ ] Use a Credentials provider for RAM roles/STS/OIDC where supported.
+- [ ] Reuse/cache/refresh the Credentials Client.
+- [ ] Never store root AKs or STS tokens in source or logs.
+- [ ] Let the SDK sign automatically; only self-sign if necessary with V3 offline test vectors.
+- [ ] `x-acs-date` is UTC ISO8601 from an NTP-synced OS clock.
+- [ ] Fresh nonce on every HTTP attempt.
+- [ ] STS `SecurityToken` matches session and is signed per V3.
+- [ ] Method/URI/query/headers/body never mutate after signing.
+- [ ] RFC3986 query encoding, payload SHA256, and header sorting verified if native-signing.
+- [ ] ECS Linux `chrony` and NTP sources have offset monitoring.
+- [ ] ECS Windows `W32time` source/last sync are monitored.
+- [ ] ACK/ECI runtime clocks tied to node/container providers are checked.
+- [ ] Network access to approved NTP endpoints/UDP 123 configured.
+- [ ] Clock drift alerts fire well before the 15-minute threshold.
+- [ ] Never run time-altering commands in production outside runbooks.
+- [ ] Never disable TLS/verification or fudge request timestamps to mask errors.
+- [ ] Classify errors by Code, Message, and RequestId.
+- [ ] Do not confuse `InvalidTimeStamp` with `SignatureDoesNotMatch` or `Forbidden.RAM`.
+- [ ] API mutations use `ClientToken`/reconciliation on retries.
+- [ ] Never queue raw `Authorization` headers or signed HTTP objects.
+- [ ] Logs/traces redact secrets; avoid high-cardinality `RequestId` metric labels.
+- [ ] Maintain offline signature tests, timezone tests, and clock-skew fault injection.
+- [ ] Maintain canary rollout/rollback for Java SDKs, OS images, and proxies.
+- [ ] Maintain cost alerts, SDK retry budgets, and owner/on-call runbooks.
 
-## 37. Câu hỏi ôn tập
+## 37. Review Questions
 
-1. HMAC bảo vệ gì mà HTTPS/TLS không đảm nhiệm theo cùng cách?
-2. Vì sao AccessKey Secret không được gửi trong header?
-3. Các thành phần của CanonicalRequest V3 là gì?
-4. Body rỗng và body **{}** có cùng SHA256 không?
-5. Vì sao Content-Type đổi sau signing làm lỗi chữ ký?
-6. Xác định khác biệt OpenAPI V3, legacy RPC V1 và OSS V4.
-7. Header x-acs-date có format/time window thế nào?
-8. Vì sao timezone Asia/Ho_Chi_Minh không tự gây lỗi?
-9. Java Instant.now() có tự sửa đồng hồ host sai không?
-10. Nêu ba nguyên nhân ngoài clock skew gây SignatureDoesNotMatch.
-11. Nêu ba cách phát hiện một ACK node có NTP lỗi.
-12. Chronyc tracking và sources cho biết thông tin gì?
-13. Trên Windows, W32time Source có ý nghĩa gì?
-14. STS Expiration khác timestamp validity thế nào?
-15. Nonce và ClientToken khác nhau thế nào?
-16. Vì sao không retry Create API mù khi request timeout?
-17. Nếu CanonicalRequest client khác server, kiểm những gì trước?
-18. Vì sao không cần log AccessKey để xác định SDK credentials chain?
-19. Khi nào cần dùng OSS SDK thay Tea OpenAPI client?
-20. Một incident ticket đủ bằng chứng nhưng không leak secret cần những trường gì?
-21. Làm sao test clock-skew bằng Java mà không đổi host time?
-22. Tại sao không dùng NTP timezone setting để chữa HTTP signature failure?
-23. Vì sao SDK signing đúng vẫn cần node clock monitoring?
-24. Cần gì để bảo đảm operation retry không tạo duplicate resources?
-25. Hãy viết một runbook 10 bước giải quyết lỗi signing khi một ACK Pod lệch 20 phút.
+1. What does HMAC protect that HTTPS/TLS does not handle the same way?
+2. Why is the AccessKey Secret never sent in headers?
+3. What are the components of V3 `CanonicalRequest`?
+4. Do an empty body and `{}` share the same SHA256?
+5. Why does changing `Content-Type` after signing break the signature?
+6. Distinguish OpenAPI V3, legacy RPC V1, and OSS V4.
+7. What format and time window does `x-acs-date` require?
+8. Why doesn't the `Asia/Ho_Chi_Minh` timezone itself cause errors?
+9. Does Java `Instant.now()` fix a skewed host clock?
+10. List three causes of `SignatureDoesNotMatch` besides clock skew.
+11. List three ways to detect an ACK node with broken NTP.
+12. What do `chronyc tracking` and `sources` tell you?
+13. On Windows, what does `W32time` `Source` indicate?
+14. How does STS `Expiration` differ from request timestamp validity?
+15. How do a nonce and `ClientToken` differ?
+16. Why shouldn't you blindly retry a Create API after a request timeout?
+17. If client `CanonicalRequest` differs from the server's, what do you check first?
+18. Why don't you need to log AccessKeys to identify the SDK credential chain?
+19. When must you use the OSS SDK instead of the Tea OpenAPI client?
+20. Which fields belong in an evidence-rich incident ticket without leaking secrets?
+21. How do you test clock skew in Java without altering the host clock?
+22. Why shouldn't you change NTP timezone settings to fix HTTP signature failures?
+23. Why is node clock monitoring still necessary even when the SDK signs accurately?
+24. What is needed to ensure operation retries do not create duplicate resources?
+25. Write a 10-step runbook to resolve signing errors when an ACK Pod drifts by 20 minutes.
 
-## 38. Tài liệu tham khảo chính thức
+## 38. Official Documentation References
 
-Các tài liệu được đối chiếu trong năm **2026**. Xác minh lại product SDK/release/region/protocol trước khi triển khai.
+References verified in **2026**. Re-verify product SDK/release/region/protocol before deployment.
 
-### 38.1. Alibaba Cloud OpenAPI và Java SDK
+### 38.1. Alibaba Cloud OpenAPI and Java SDK
 
-1. [OpenAPI — Request syntax and signature method V3](https://www.alibabacloud.com/help/en/sdk/product-overview/v3-request-structure-and-signature) — **ACS3-HMAC-SHA256**, canonical request, x-acs-date, test vector và FAQ; cập nhật **28/08/2026**.
-2. [Java SDK V2 — Manage access credentials](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-manage-access-credentials) — default chain, STS/RAM role/OIDC và reuse providers; cập nhật **21/06/2026**.
-3. [Java SDK V2 — Integrate product SDK](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-integrated-sdk) — SDK Center, typed OpenAPI calls; cập nhật **11/09/2026**.
-4. [Alibaba Cloud SDK — Java FAQ](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-faq) — SignatureDoesNotMatch, Server CanonicalRequest và credentials errors.
-5. [Java SDK V2 — Common dependencies and Config](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-sdk/) — Tea OpenAPI Config và connection parameters.
-6. [OpenAPI — Get RequestId](https://www.alibabacloud.com/help/en/openapi/support/how-to-get-requestid) — error response/RequestId troubleshooting.
-7. [Legacy RPC — Common Parameters](https://www.alibabacloud.com/help/en/user-center/developer-reference/common-parameters) — AccessKeyId, Timestamp, SignatureNonce, HMAC-SHA1.
-8. [Legacy RPC — Signature](https://www.alibabacloud.com/help/en/user-center/developer-reference/signature) — canonical query và encoding của V1.
+1. [OpenAPI — Request syntax and signature method V3](https://www.alibabacloud.com/help/en/sdk/product-overview/v3-request-structure-and-signature) — **ACS3-HMAC-SHA256**, canonical request, `x-acs-date`, test vector, and FAQ; updated **28/08/2026**.
+2. [Java SDK V2 — Manage access credentials](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-manage-access-credentials) — default chain, STS/RAM role/OIDC, and reusing providers; updated **21/06/2026**.
+3. [Java SDK V2 — Integrate product SDK](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-integrated-sdk) — SDK Center, typed OpenAPI calls; updated **11/09/2026**.
+4. [Alibaba Cloud SDK — Java FAQ](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-faq) — `SignatureDoesNotMatch`, Server `CanonicalRequest`, and credential errors.
+5. [Java SDK V2 — Common dependencies and Config](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-sdk/) — Tea OpenAPI `Config` and connection parameters.
+6. [OpenAPI — Get RequestId](https://www.alibabacloud.com/help/en/openapi/support/how-to-get-requestid) — error response/`RequestId` troubleshooting.
+7. [Legacy RPC — Common Parameters](https://www.alibabacloud.com/help/en/user-center/developer-reference/common-parameters) — `AccessKeyId`, `Timestamp`, `SignatureNonce`, HMAC-SHA1.
+8. [Legacy RPC — Signature](https://www.alibabacloud.com/help/en/user-center/developer-reference/signature) — V1 canonical query and encoding.
 
-### 38.2. NTP và các lỗi sản phẩm
+### 38.2. NTP and Product Error References
 
-9. [ECS — Synchronize ECS clocks with NTP](https://www.alibabacloud.com/help/en/ecs/user-guide/alibaba-cloud-ntp-server/) — chrony/ntpd/W32time, NTP domains; cập nhật **15/05/2026**.
-10. [ECI — Configure NTP service](https://www.alibabacloud.com/help/en/eci/user-guide/configure-the-ntp-service) — NtpServer.N và container time; cập nhật **01/04/2026**.
-11. [OSS — Resolve RequestTimeTooSkewed](https://www.alibabacloud.com/help/en/oss/the-the-difference-between-the-request-time-and-the-current-time-is-too-large-error-message-is-returned) — giới hạn lệch thời gian 15 phút; cập nhật **21/06/2026**.
-12. [OSS — HTTP 403 errors](https://www.alibabacloud.com/help/en/oss/user-guide/http-403-error-code) — AccessDenied, RequestTimeTooSkewed, wrong signature.
-13. [OSS — POST V4 signature](https://www.alibabacloud.com/help/en/oss/developer-reference/signature-version-4-recommend) — OSS4-HMAC-SHA256 và x-oss-date.
-14. [OSS — V1 Authorization header signatures](https://www.alibabacloud.com/help/en/oss/developer-reference/include-signatures-in-the-authorization-header) — Date/GMT và OSS-specific canonicalization.
-15. [SLS — Common error codes](https://www.alibabacloud.com/help/en/sls/developer-reference/error-codes) — RequestTimeExpired, InvalidRequestTime.
-16. [API Gateway — OpenAPI control-plane error codes](https://www.alibabacloud.com/help/en/api-gateway/traditional-api-gateway/support/control-openapi-error-code-table) — InvalidTimeStamp.Expired, SignatureDoesNotMatch.
+9. [ECS — Synchronize ECS clocks with NTP](https://www.alibabacloud.com/help/en/ecs/user-guide/alibaba-cloud-ntp-server/) — `chrony`/`ntpd`/`W32time`, NTP domains; updated **15/05/2026**.
+10. [ECI — Configure NTP service](https://www.alibabacloud.com/help/en/eci/user-guide/configure-the-ntp-service) — `NtpServer.N` and container time; updated **01/04/2026**.
+11. [OSS — Resolve RequestTimeTooSkewed](https://www.alibabacloud.com/help/en/oss/the-the-difference-between-the-request-time-and-the-current-time-is-too-large-error-message-is-returned) — 15-minute skew limit; updated **21/06/2026**.
+12. [OSS — HTTP 403 errors](https://www.alibabacloud.com/help/en/oss/user-guide/http-403-error-code) — `AccessDenied`, `RequestTimeTooSkewed`, wrong signature.
+13. [OSS — POST V4 signature](https://www.alibabacloud.com/help/en/oss/developer-reference/signature-version-4-recommend) — OSS4-HMAC-SHA256 and `x-oss-date`.
+14. [OSS — V1 Authorization header signatures](https://www.alibabacloud.com/help/en/oss/developer-reference/include-signatures-in-the-authorization-header) — Date/GMT and OSS-specific canonicalization.
+15. [SLS — Common error codes](https://www.alibabacloud.com/help/en/sls/developer-reference/error-codes) — `RequestTimeExpired`, `InvalidRequestTime`.
+16. [API Gateway — OpenAPI control-plane error codes](https://www.alibabacloud.com/help/en/api-gateway/traditional-api-gateway/support/control-openapi-error-code-table) — `InvalidTimeStamp.Expired`, `SignatureDoesNotMatch`.
 17. [OSS — Signed URL FAQ](https://www.alibabacloud.com/help/en/oss/issues-related-to-the-signed-url-of-an-object) — signing/expiry/method mismatch.
 
-**Phiên bản và phạm vi:** Các error codes và cửa sổ thời gian là **đặc thù endpoint/product**. Không lấy OSS V4 hay SLS signing áp dụng cho mọi OpenAPI V3. Mã Java trong bài là code mẫu học thuật và unit tests offline, chưa được biên dịch/triển khai trong STEP 4.
+**Version and scope:** Error codes and time windows are **endpoint/product-specific**. Do not apply OSS V4 or SLS signing across all OpenAPI V3 APIs. Java snippets in this lesson are educational sample code and offline unit tests, not compiled or deployed in STEP 4.
 
-## 39. Kết luận
+## 39. Conclusion
 
-**Request signing** là cơ chế xác thực request dựa trên nội dung HTTP đã canonicalize và credential bí mật. Với Alibaba Cloud OpenAPI V3, SDK tính **ACS3-HMAC-SHA256** từ **HTTP method, URI, query, headers, payload SHA-256**; header **x-acs-date** phải biểu diễn UTC hợp lệ và đủ mới, còn **nonce** phải riêng cho request. **STS token** phải đi cùng temporary AK pair đang còn hạn, trong khi **RAM policy** quyết định có được phép thao tác tài nguyên hay không.
+**Request signing** authenticates requests using canonicalized HTTP content and secret credentials. For Alibaba Cloud OpenAPI V3, the SDK computes **ACS3-HMAC-SHA256** from **HTTP method, URI, query, headers, and payload SHA-256**; header **`x-acs-date`** must express valid, sufficiently fresh UTC time, and **`nonce`** must be unique per request. **STS tokens** must accompany an unexpired temporary AK pair, while **RAM policies** decide whether resource actions are permitted.
 
-Với Java/Spring Boot, nên dùng **SDK V2 và Credentials provider** thay vì tự viết signer production; dùng Java **Instant/UTC**, đồng bộ OS clock qua **NTP/chrony/W32time**, và không tái sử dụng Authorization cũ khi retry. Khi gặp lỗi, dựa vào **Code, Message, RequestId**, phân biệt time skew với canonicalization, credential, STS expiry và RAM deny. Tìm clock skew ở **ECS host/ACK node/ECI runtime**, chứ không chữa bằng đổi timezone, vô hiệu TLS/signature hay cấp quyền root.
+In Java/Spring Boot, rely on **SDK V2 and Credentials providers** instead of writing custom production signers; use Java **`Instant`/UTC**, sync OS clocks via **NTP/chrony/W32time**, and never reuse stale `Authorization` headers across retries. On errors, inspect **Code, Message, RequestId**, separating time skew from canonicalization, credentials, STS expiry, and RAM denial. Look for clock skew at the **ECS host/ACK node/ECI runtime** rather than changing timezones, disabling TLS/signatures, or granting root permissions.
 
-Kết hợp **NTP monitoring, least-privilege credentials, token refresh, HTTPS, offline test vectors, idempotent retries, log redaction và chi phí/incident alerts** giúp ứng dụng Java vận hành OpenAPI Alibaba Cloud an toàn, dễ kiểm chứng và phục hồi khi gặp lỗi.
+Combining **NTP monitoring, least-privilege credentials, token refresh, HTTPS, offline test vectors, idempotent retries, log redaction, and cost/incident alerts** keeps Java applications operating Alibaba Cloud OpenAPI securely, verifiably, and resiliently.

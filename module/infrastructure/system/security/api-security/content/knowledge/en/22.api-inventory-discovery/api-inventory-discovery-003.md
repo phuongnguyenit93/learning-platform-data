@@ -1,128 +1,128 @@
-# Shadow API và undocumented route
+# Shadow APIs and Undocumented Routes
 
-API inventory là danh mục có kiểm soát về những giao diện mà hệ thống thực sự cung cấp: endpoint, method, phiên bản, môi trường, chủ sở hữu, dữ liệu xử lý và chính sách bảo mật. Trong thực tế, danh mục chính thức thường không phản ánh đầy đủ những gì đang chạy. Một service có thể còn route cũ, một mobile app cũ tiếp tục gọi API đã bỏ khỏi tài liệu, hoặc một backend được truy cập trực tiếp mà không đi qua API gateway. Những giao diện này tạo thành *shadow API* hoặc *undocumented route*.
+An API inventory is a controlled catalog of the interfaces a system actually exposes: endpoints, methods, versions, environments, owners, processed data, and security policies. In practice, official catalogs often fail to reflect everything currently running. A service may retain legacy routes, an older mobile app may continue calling an API removed from documentation, or a backend may be accessed directly without going through the API gateway. These interfaces constitute *shadow APIs* or *undocumented routes*.
 
-Một API không có trong tài liệu không nhất thiết là lỗ hổng. Nó có thể là endpoint nội bộ được bảo vệ đúng cách hoặc route mới chưa cập nhật spec. Rủi ro xuất hiện khi tổ chức không biết route tồn tại, không có owner, không kiểm tra quyền, không theo dõi traffic hoặc không có kế hoạch vòng đời. Một endpoint cũ vẫn có thể chứa dữ liệu nhạy cảm và quyền quản trị dù giao diện người dùng hiện tại không còn gọi nó.
+An API missing from documentation is not necessarily a vulnerability. It could be a properly protected internal endpoint or a newly added route whose spec has not yet been updated. Risk arises when the organization does not know the route exists, lacks an owner, skips permission checks, does not monitor traffic, or has no lifecycle plan. An old endpoint can still hold sensitive data and administrative privileges even when the current user interface no longer calls it.
 
-Trong API Security, discovery phải kết hợp nguồn tĩnh và nguồn runtime. OpenAPI, source code hoặc gateway config riêng lẻ đều có thể thiếu. Mục tiêu là tìm ra bề mặt API thực tế, xác minh route nào hợp lệ, đánh giá rủi ro và đưa chúng vào quy trình quản trị liên tục.
+In API Security, discovery must combine static sources and runtime sources. OpenAPI, source code, or gateway configs alone can each have blind spots. The goal is to uncover the actual API surface, verify which routes are valid, assess risk, and bring them under continuous governance.
 
-## 1. Shadow API, undocumented route và zombie API
+## 1. Shadow APIs, undocumented routes, and zombie APIs
 
-Các thuật ngữ thường được dùng gần nhau nhưng có ý nghĩa khác nhau:
+These terms are often used closely together but carry distinct meanings:
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 |---|---|---|
-| Documented API | API đã được đăng ký trong inventory/spec chính thức và có owner | `/api/v2/orders` có OpenAPI, auth policy và nhóm chịu trách nhiệm |
-| Undocumented route | Route đang tồn tại nhưng thiếu hoặc sai tài liệu/inventory | `POST /api/orders/{id}/recalculate` có trong service nhưng không có trong spec |
-| Shadow API | API đang được triển khai hoặc sử dụng ngoài quy trình quản lý/API governance đã phê duyệt | Một service được public qua load balancer riêng, bỏ qua gateway và inventory |
-| Zombie API | API cũ được cho là đã ngừng hoặc không còn được hỗ trợ nhưng vẫn hoạt động | `/api/v1/users` vẫn trả dữ liệu dù client mới đã chuyển sang v3 |
-| Orphaned endpoint | Route không còn owner rõ ràng hoặc owner đã rời nhóm | Endpoint debug còn mở sau khi dự án kết thúc |
+| Documented API | An API registered in the official inventory/spec with an owner | `/api/v2/orders` has an OpenAPI spec, auth policy, and accountable team |
+| Undocumented route | An existing route with missing or inaccurate documentation/inventory | `POST /api/orders/{id}/recalculate` exists in the service but is absent from the spec |
+| Shadow API | An API deployed or used outside approved API governance/management processes | A service exposed publicly via a separate load balancer, bypassing the gateway and inventory |
+| Zombie API | A legacy API considered decommissioned or unsupported that remains active | `/api/v1/users` still returns data even though new clients moved to v3 |
+| Orphaned endpoint | A route without a clear owner or whose owner has left the team | A debug endpoint left open after a project concluded |
 
-Một route có thể đồng thời là undocumented, shadow và zombie. Cần phân loại theo tình trạng quản trị và vòng đời, không chỉ theo tên gọi.
+A single route can simultaneously be undocumented, shadow, and zombie. Classify by governance status and lifecycle rather than by label alone.
 
-## 2. Vì sao API ngoài inventory xuất hiện?
+## 2. Why do APIs appear outside the inventory?
 
-Các nguyên nhân thường gặp:
+Common causes include:
 
-- **Version cũ chưa được gỡ:** mobile app, desktop client hoặc đối tác vẫn dùng API v1 sau khi backend ra v2/v3.
-- **Triển khai khẩn cấp:** nhóm phát triển thêm endpoint để xử lý sự cố nhưng quên cập nhật OpenAPI, gateway policy hoặc security review.
-- **Đường truy cập trực tiếp:** service được expose qua ingress, load balancer, container port hoặc hostname riêng, không đi qua gateway trung tâm.
-- **Route nội bộ bị lộ:** endpoint dành cho vận hành/debug/maintenance vô tình được expose ra mạng công khai.
-- **Khác biệt môi trường:** route tồn tại ở staging, preview, QA hoặc production nhưng inventory chỉ ghi một môi trường.
-- **Tích hợp đối tác:** callback, webhook hoặc API riêng được cấu hình thủ công ngoài quy trình đăng ký.
-- **Tài liệu lỗi thời:** source code thay đổi nhưng spec, developer portal và contract test không được cập nhật.
-- **Framework tự tạo endpoint:** actuator, health, metrics, GraphQL, gRPC reflection hoặc route do plugin/framework cung cấp không được đưa vào inventory.
-- **Shadow IT hoặc dịch vụ mua ngoài:** một nhóm tự triển khai API hoặc SaaS integration mà bộ phận quản trị không biết.
+- **Unremoved older versions:** mobile apps, desktop clients, or partners continue using API v1 after the backend releases v2/v3.
+- **Emergency deployments:** developers add an endpoint to resolve an incident but forget to update OpenAPI, gateway policies, or security reviews.
+- **Direct access paths:** services exposed via separate ingresses, load balancers, container ports, or hostnames, bypassing the central gateway.
+- **Exposed internal routes:** endpoints intended for operations, debugging, or maintenance accidentally exposed to public networks.
+- **Environment discrepancies:** routes exist in staging, preview, QA, or production, while the inventory records only one environment.
+- **Partner integrations:** callbacks, webhooks, or dedicated APIs manually configured outside the registration process.
+- **Stale documentation:** source code changes while specs, developer portals, and contract tests are not updated.
+- **Framework-generated endpoints:** actuators, health, metrics, GraphQL, gRPC reflection, or routes provided by plugins/frameworks omitted from the inventory.
+- **Shadow IT or externally procured services:** a team deploys an API or SaaS integration unknown to governance teams.
 
-Việc route không được frontend gọi không chứng minh route không còn được sử dụng. Client cũ, cron job, webhook, đối tác hoặc service khác có thể vẫn phụ thuộc vào nó.
+The fact that a route is not called by the frontend does not prove it is no longer used. Older clients, cron jobs, webhooks, partners, or other services may still depend on it.
 
-## 3. Vì sao shadow API là rủi ro bảo mật?
+## 3. Why are shadow APIs a security risk?
 
-API ngoài inventory thường thiếu một hoặc nhiều kiểm soát đã áp dụng cho API chính thức:
+APIs outside the inventory often lack one or more controls applied to official APIs:
 
-- Không có authentication hoặc chấp nhận credential yếu/cũ.
-- Có authentication nhưng thiếu function authorization hoặc object-level authorization.
-- Không giới hạn tenant, cho phép đọc dữ liệu của tổ chức khác.
-- Dùng scope rộng hoặc service account có quyền cao.
-- Không có rate limit, payload limit, timeout hoặc quota.
-- Trả dữ liệu debug, stack trace, internal ID, email hoặc thông tin cá nhân.
-- Cho phép HTTP method nguy hiểm hoặc chức năng quản trị không được tài liệu hóa.
-- Chạy phiên bản framework/dependency đã lỗi thời.
-- Bỏ qua WAF, gateway, audit hoặc telemetry chuẩn.
-- Không có owner xử lý cảnh báo, vá lỗi hoặc thu hồi endpoint.
+- No authentication or accepting weak/legacy credentials.
+- Authentication present, but lacking function authorization or object-level authorization.
+- No tenant isolation, allowing data from other organizations to be read.
+- Overly broad scopes or highly privileged service accounts.
+- No rate limits, payload limits, timeouts, or quotas.
+- Returning debug data, stack traces, internal IDs, emails, or personal information.
+- Allowing dangerous HTTP methods or undocumented administrative actions.
+- Running outdated framework/dependency versions.
+- Bypassing WAFs, gateways, auditing, or standard telemetry.
+- Lacking an owner to handle alerts, patch vulnerabilities, or decommission the endpoint.
 
-Một endpoint cũ có thể trở thành đường vòng qua kiểm soát mới. Ví dụ API v2 đã kiểm tra `orders:read` và quyền trên từng order, nhưng route v1 vẫn chỉ yêu cầu token hợp lệ. Attacker có thể gọi trực tiếp route cũ nếu biết hoặc tìm được URL.
+A legacy endpoint can become a bypass around newer controls. For example, API v2 checks `orders:read` and per-order permissions, whereas the v1 route still requires only a valid token. An attacker can call the old route directly if they know or discover the URL.
 
-## 4. Không chỉ dựa vào OpenAPI để tìm API
+## 4. Do not rely solely on OpenAPI to find APIs
 
-OpenAPI/Swagger là nguồn quan trọng để hiểu contract, nhưng chỉ phản ánh những gì được mô tả trong spec. Nó có thể thiếu route nội bộ, route legacy, endpoint phát sinh động hoặc method chưa được khai báo. Ngược lại, spec có thể chứa route đã bị xóa.
+OpenAPI/Swagger is an important source for understanding contracts, yet it reflects only what is described in the spec. It can omit internal routes, legacy routes, dynamically generated endpoints, or undeclared methods. Conversely, the spec can contain routes that were already deleted.
 
-Hãy kết hợp nhiều nguồn độc lập:
+Combine multiple independent sources:
 
-| Nguồn discovery | Có thể phát hiện | Giới hạn |
+| Discovery source | What it can detect | Limitations |
 |---|---|---|
-| OpenAPI/Swagger và developer portal | Route, schema, auth scheme được công bố | Có thể cũ, thiếu hoặc không khớp runtime |
-| Source code và framework route registry | Controller, router, annotation, method mapping | Có thể không thấy route tạo động hoặc dịch vụ ngoài repository |
-| API gateway/ingress/load balancer config | Host, path, method, upstream và exposure | Có thể bỏ sót đường truy cập trực tiếp vào service |
-| Access log và gateway traffic | Route thực sự được gọi, caller, status, volume | Chỉ thấy traffic trong thời gian lưu log; route không được gọi sẽ vắng mặt |
-| Distributed tracing/APM | Luồng gọi giữa service và downstream | Sampling có thể bỏ sót; URL/header cần redaction |
-| DNS, certificate và cloud asset inventory | Hostname, listener, load balancer, public endpoint | Host có thể không còn hoạt động hoặc không phải API |
-| Web/mobile client và SDK | API mà client đang gọi, kể cả version cũ | Không bao phủ mọi client/partner |
-| CI/CD artifact và deployment manifest | Service/route được build hoặc triển khai | Manifest có thể không phản ánh trạng thái thực tế |
-| Webhook/integration registry | Callback và endpoint đối tác | Registry có thể thiếu integration được cấu hình thủ công |
-| Service mesh và network flow | Service-to-service destination và traffic | Không phải mọi giao thức đều dễ ánh xạ thành route HTTP |
+| OpenAPI/Swagger and developer portals | Published routes, schemas, and auth schemes | Can be outdated, incomplete, or mismatched with runtime |
+| Source code and framework route registries | Controllers, routers, annotations, method mappings | May miss dynamically created routes or external-repo services |
+| API gateway/ingress/load balancer configs | Hosts, paths, methods, upstreams, and exposure | Can miss direct access paths to services |
+| Access logs and gateway traffic | Actually invoked routes, callers, status, volume | Sees only traffic within log retention; uncalled routes are absent |
+| Distributed tracing/APM | Inter-service and downstream call flows | Sampling may omit routes; URLs/headers require redaction |
+| DNS, certificates, and cloud asset inventories | Hostnames, listeners, load balancers, public endpoints | Hosts may be inactive or non-API |
+| Web/mobile clients and SDKs | APIs called by clients, including older versions | Does not cover every client/partner |
+| CI/CD artifacts and deployment manifests | Built or deployed services/routes | Manifests may not reflect actual runtime state |
+| Webhook/integration registries | Callbacks and partner endpoints | Registries may omit manually configured integrations |
+| Service meshes and network flows | Service-to-service destinations and traffic | Not all protocols map cleanly to HTTP routes |
 
-So sánh kết quả giữa các nguồn giúp tìm chênh lệch: code có route nhưng gateway không biết; gateway có upstream nhưng inventory không có; traffic gọi host không thuộc danh sách; spec khai báo endpoint nhưng runtime không còn phục vụ.
+Comparing results across sources reveals discrepancies: code has a route unknown to the gateway; the gateway has an upstream absent from the inventory; traffic hits an unlisted host; or a spec declares an endpoint no longer served at runtime.
 
-## 5. Quy trình discovery theo hai hướng: passive và active
+## 5. Two-pronged discovery workflow: passive and active
 
 ### Passive discovery
 
-Passive discovery thu thập metadata từ những hoạt động và cấu hình đang có mà không chủ động gửi request dò tìm endpoint. Nguồn thường dùng là access log, trace, gateway config, service registry, DNS/certificate inventory, source repository và deployment manifest.
+Passive discovery gathers metadata from existing activity and configurations without actively sending probe requests for endpoints. Typical sources include access logs, traces, gateway configs, service registries, DNS/certificate inventories, source repositories, and deployment manifests.
 
-Ưu điểm là ít tác động tới hệ thống và phản ánh route thực sự được sử dụng. Nhược điểm là không phát hiện được route chưa có traffic trong cửa sổ quan sát hoặc chỉ được gọi theo mùa vụ.
+Its advantages are low system impact and reflecting routes actually in use. Its drawback is not detecting routes that received no traffic during the observation window or are only invoked seasonally.
 
-Khi phân tích log/trace, chỉ thu thập route template, method, host, status và metadata cần thiết. Không sao chép access token, cookie, query chứa secret hoặc raw payload vào inventory.
+When analyzing logs/traces, collect only route templates, methods, hosts, status codes, and necessary metadata. Do not copy access tokens, cookies, secret-bearing query strings, or raw payloads into the inventory.
 
 ### Active discovery
 
-Active discovery gửi request có kiểm soát tới các host/path đã nằm trong phạm vi được phép để xác minh route, method, authentication và response. Có thể dùng crawler, API scanner hoặc kiểm tra contract.
+Active discovery sends controlled requests to authorized hosts/paths within scope to verify routes, methods, authentication, and responses. Crawlers, API scanners, or contract checks can be used.
 
-Trước khi chạy:
+Before running:
 
-- Xác định rõ hostname, IP, environment và service thuộc phạm vi kiểm tra.
-- Ưu tiên staging hoặc môi trường kiểm thử; production cần có phê duyệt và giới hạn tốc độ.
-- Dùng tài khoản test với quyền tối thiểu và dữ liệu giả lập.
-- Bắt đầu bằng các phương thức ít tác động như `GET`, `HEAD` hoặc `OPTIONS` nếu endpoint hỗ trợ.
-- Không tự động gọi `POST`, `PUT`, `PATCH` hoặc `DELETE` trên dữ liệu thật khi chưa biết tác động.
-- Đặt request rate, concurrency, timeout và ngưỡng dừng.
-- Ghi lại scanner, thời gian, scope và request ID để owner phân biệt traffic kiểm tra.
+- Clearly define hostnames, IPs, environments, and services in scope.
+- Prefer staging or test environments; production requires approval and rate throttling.
+- Use least-privilege test accounts and synthetic data.
+- Start with low-impact methods like `GET`, `HEAD`, or `OPTIONS` where supported.
+- Do not automatically send `POST`, `PUT`, `PATCH`, or `DELETE` against real data without knowing the side effects.
+- Configure request rates, concurrency, timeouts, and stop thresholds.
+- Log the scanner, timeframe, scope, and request IDs so owners can distinguish test traffic.
 
-Active discovery không phải là lý do để fuzz hoặc brute-force đường dẫn ngoài phạm vi. Mục tiêu là xác minh bề mặt đã biết hoặc được phê duyệt, không gây gián đoạn hay thay đổi dữ liệu.
+Active discovery is not an excuse to fuzz or brute-force out-of-scope paths. The objective is to verify known or approved surfaces without causing disruption or modifying data.
 
-## 6. Lập inventory có đủ thông tin bảo mật
+## 6. Building an inventory with sufficient security context
 
-Một dòng inventory chỉ ghi URL là chưa đủ. Mỗi API/service nên có metadata giúp xác định owner, exposure, dữ liệu và policy.
+An inventory line recording only a URL is insufficient. Every API/service should carry metadata identifying its owner, exposure, data, and policy.
 
-| Trường | Nội dung cần lưu |
+| Field | Information to store |
 |---|---|
-| API/service ID | Định danh ổn định của API hoặc service |
-| Host/base URL | Hostname, base path và environment |
-| Route/method | Path template, HTTP method hoặc operation name |
-| Protocol/style | REST, GraphQL, gRPC, WebSocket, webhook hoặc protocol khác |
-| Version | API version, schema version hoặc trạng thái legacy |
-| Owner | Nhóm chịu trách nhiệm, contact và escalation path |
-| Exposure | Public, partner, internal, private network hoặc management plane |
-| Authentication | OAuth/OIDC, mTLS, API key, session hoặc anonymous |
-| Authorization | Function permission, object policy, tenant scope và service identity |
-| Data classification | Public, internal, confidential, personal hoặc regulated data |
-| Dependencies | Database, service, provider, queue và storage liên quan |
-| Lifecycle | Active, deprecated, sunset planned, retired hoặc unknown |
-| Discovery evidence | Source code, spec, gateway, traffic, DNS hoặc scanner |
-| Last verified | Lần cuối đối chiếu runtime và policy |
-| Security status | Owner assigned, reviewed, exception hoặc remediation pending |
+| API/service ID | Stable identifier for the API or service |
+| Host/base URL | Hostname, base path, and environment |
+| Route/method | Path template, HTTP method, or operation name |
+| Protocol/style | REST, GraphQL, gRPC, WebSocket, webhook, or other protocol |
+| Version | API version, schema version, or legacy status |
+| Owner | Accountable team, contact, and escalation path |
+| Exposure | Public, partner, internal, private network, or management plane |
+| Authentication | OAuth/OIDC, mTLS, API key, session, or anonymous |
+| Authorization | Function permissions, object policies, tenant scope, and service identity |
+| Data classification | Public, internal, confidential, personal, or regulated data |
+| Dependencies | Associated databases, services, providers, queues, and storage |
+| Lifecycle | Active, deprecated, sunset planned, retired, or unknown |
+| Discovery evidence | Source code, spec, gateway, traffic, DNS, or scanner |
+| Last verified | Timestamp of last runtime and policy reconciliation |
+| Security status | Owner assigned, reviewed, exception, or remediation pending |
 
-Ví dụ record minh họa:
+Illustrative example record:
 
 ```yaml
 apiId: orders-api
@@ -146,51 +146,51 @@ discoveredFrom:
 lastVerified: 2026-11-18
 ```
 
-Record trên chỉ là ví dụ cấu trúc. Không đưa token, secret, payload thật hoặc dữ liệu cá nhân vào inventory. Lưu reference tới secret manager hoặc policy document nếu cần, không lưu giá trị bí mật.
+The record above is a structural example. Do not store tokens, secrets, real payloads, or personal data in the inventory. Store references to a secret manager or policy document if needed, never secret values.
 
-## 7. Chuẩn hóa route trước khi so sánh
+## 7. Normalize routes before comparing
 
-Một lỗi phổ biến là so sánh URL dạng chuỗi nguyên văn. Cùng một route có thể xuất hiện dưới nhiều dạng hoặc có cách match khác nhau tùy framework, proxy và server.
+A common mistake is comparing URLs as literal strings. The same route can appear in multiple forms or match differently depending on the framework, proxy, and server.
 
-Hãy chuẩn hóa và lưu các thành phần riêng:
+Normalize and store individual components separately:
 
-- Scheme, hostname, port và environment.
-- Base path và route template, ví dụ `/orders/{orderId}`.
-- HTTP method, bao gồm `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD` và `OPTIONS`.
-- Version trong path, header hoặc media type.
-- Content type và response media type.
-- Query parameter names và schema, không lưu giá trị nhạy cảm.
-- Authentication scheme và permission cần thiết.
-- Trailing slash, chữ hoa/thường và quy tắc percent-encoding theo server thực tế.
-- Redirect, rewrite rule, alias và route do gateway tạo.
+- Scheme, hostname, port, and environment.
+- Base path and route template, e.g., `/orders/{orderId}`.
+- HTTP method, including `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, and `OPTIONS`.
+- Version in the path, header, or media type.
+- Content type and response media type.
+- Query parameter names and schemas, without storing sensitive values.
+- Authentication scheme and required permissions.
+- Trailing slashes, case sensitivity, and percent-encoding rules matching the actual server.
+- Redirects, rewrite rules, aliases, and gateway-generated routes.
 
-Không gộp hai route chỉ vì path gần giống nhau. `GET /users/{id}` và `DELETE /users/{id}` có tác động và quyền khác nhau. `POST /orders/{id}/cancel` cũng có ý nghĩa nghiệp vụ khác `POST /orders` dù cùng method.
+Do not merge two routes just because their paths look similar. `GET /users/{id}` and `DELETE /users/{id}` have different impacts and permissions. `POST /orders/{id}/cancel` also differs in business meaning from `POST /orders` despite sharing the same method.
 
-Các biến thể như `%2F`, encoded dot segment, duplicate slash hoặc path normalization có thể được gateway và backend diễn giải khác nhau. Cần kiểm tra cấu hình route matching và đảm bảo lớp gateway/backend thống nhất cách chuẩn hóa. Không dựa vào một regex đơn giản để kết luận endpoint đã được bảo vệ.
+Variants such as `%2F`, encoded dot segments, duplicate slashes, or path normalization may be interpreted differently by gateways and backends. Check route matching configurations and ensure gateway and backend layers normalize consistently. Do not rely on a simple regex to conclude an endpoint is protected.
 
-## 8. Đừng bỏ sót API không phải REST route thông thường
+## 8. Do not miss non-standard REST APIs
 
-Inventory cần bao phủ mọi bề mặt giao tiếp có thể xử lý dữ liệu hoặc hành động:
+The inventory must cover every communication surface capable of processing data or actions:
 
-| Loại giao diện | Ví dụ cần inventory |
+| Interface type | Examples to inventory |
 |---|---|
-| REST | Path/method và version |
-| GraphQL | Endpoint, schema, query/mutation, resolver và introspection policy |
-| gRPC | Service, RPC method, reflection và transport exposure |
-| WebSocket | Handshake, subprotocol, message type và authorization sau khi kết nối |
-| Webhook | Inbound callback, outbound destination, event type và signature policy |
-| Async API | Queue/topic, event schema, producer/consumer identity và tenant scope |
-| Management/operations | Health, metrics, actuator, admin, debug và maintenance endpoint |
-| File transfer | Upload/download, signed URL và object storage API |
-| Partner API | Hostname, client registration, contract và credential riêng |
+| REST | Path/method and version |
+| GraphQL | Endpoint, schema, queries/mutations, resolvers, and introspection policy |
+| gRPC | Service, RPC methods, reflection, and transport exposure |
+| WebSocket | Handshake, subprotocol, message types, and post-connect authorization |
+| Webhook | Inbound callbacks, outbound destinations, event types, and signature policies |
+| Async API | Queues/topics, event schemas, producer/consumer identities, and tenant scopes |
+| Management/operations | Health, metrics, actuator, admin, debug, and maintenance endpoints |
+| File transfer | Uploads/downloads, signed URLs, and object storage APIs |
+| Partner API | Hostnames, client registrations, contracts, and dedicated credentials |
 
-Một GraphQL endpoint có thể chỉ có một URL nhưng expose nhiều query và mutation. Một WebSocket có thể xác thực lúc handshake nhưng cần phân quyền cho từng message hoặc subscription. Một queue consumer không có URL HTTP nhưng vẫn là API giữa các service. Không giới hạn inventory ở danh sách controller REST.
+A GraphQL endpoint might have a single URL yet expose dozens of queries and mutations. A WebSocket might authenticate at handshake yet require per-message or per-subscription authorization. A queue consumer has no HTTP URL yet still acts as an inter-service API. Do not limit the inventory to a list of REST controllers.
 
-## 9. Phân biệt route tồn tại với route thực sự được expose
+## 9. Distinguish existing routes from actually exposed routes
 
-Route trong source code không nhất thiết truy cập được từ internet. Ngược lại, một service có thể bị expose qua hostname hoặc listener không xuất hiện trong tài liệu.
+A route in source code is not necessarily reachable from the Internet. Conversely, a service can be exposed via a hostname or listener absent from documentation.
 
-Hãy xác minh đường đi:
+Verify the request path:
 
 ```mermaid
 flowchart LR
@@ -201,86 +201,86 @@ flowchart LR
     E --> F[Authorization / Business logic]
 ```
 
-Với từng route, xác định:
+For each route, determine:
 
-- Host nào resolve tới listener?
-- Listener có public IP hoặc public load balancer không?
-- Route có đi qua gateway/WAF/authentication middleware không?
-- Có thể truy cập trực tiếp service bằng IP/port hoặc internal DNS không?
-- Gateway và backend có cùng quy tắc path normalization không?
-- Management port có bị expose chung với application port không?
-- Có route rewrite hoặc alias tạo đường truy cập khác không?
+- Which hosts resolve to the listener?
+- Does the listener have a public IP or public load balancer?
+- Does the route pass through a gateway, WAF, or authentication middleware?
+- Can the service be reached directly by IP/port or internal DNS?
+- Do the gateway and backend share the same path normalization rules?
+- Is the management port exposed alongside the application port?
+- Are there route rewrites or aliases creating alternate access paths?
 
-Một route nội bộ vẫn cần authentication và authorization phù hợp vì mạng nội bộ không phải ranh giới tin cậy tuyệt đối. Network restriction là lớp bổ sung, không thay thế identity và permission.
+An internal route still requires proper authentication and authorization because internal networks are not absolute trust boundaries. Network restrictions are an additional layer, not a substitute for identity and permissions.
 
-## 10. Tìm chênh lệch giữa code, spec, gateway và traffic
+## 10. Finding discrepancies across code, specs, gateways, and traffic
 
-Hãy tạo tập hợp route từ từng nguồn rồi đối chiếu theo host, method, path template, version và environment.
+Build route sets from each source and reconcile by host, method, path template, version, and environment.
 
-| Phát hiện | Cách diễn giải ban đầu | Việc cần xác minh |
+| Finding | Initial interpretation | What to verify |
 |---|---|---|
-| Code có route, spec không có | Undocumented route hoặc spec chưa cập nhật | Owner, traffic, auth và mục đích |
-| Gateway có route, code hiện tại không có | Upstream cũ, rewrite hoặc cấu hình stale | Backend đích, deployment và traffic thực tế |
-| Traffic có host/path ngoài inventory | Shadow API hoặc hostname chưa đăng ký | DNS, certificate, load balancer và service owner |
-| Spec có route nhưng không thấy traffic | API ít dùng, client theo mùa hoặc route đã chết | Cửa sổ quan sát, client cũ và hợp đồng đối tác |
-| Backend có thể truy cập trực tiếp | Bypass gateway hoặc exposure ngoài dự kiến | Network policy, auth middleware và firewall |
-| Route xuất hiện ở production nhưng chỉ tài liệu staging | Drift giữa môi trường | Release manifest và security policy theo môi trường |
+| Route in code, missing from spec | Undocumented route or unupdated spec | Owner, traffic, auth, and purpose |
+| Route in gateway, missing from current code | Stale upstream, rewrite, or stale config | Target backend, deployment, and actual traffic |
+| Traffic has host/path outside inventory | Shadow API or unregistered hostname | DNS, certificates, load balancers, and service owner |
+| Route in spec, no observed traffic | Rarely used API, seasonal client, or dead route | Observation window, legacy clients, and partner contracts |
+| Backend directly reachable | Gateway bypass or unexpected exposure | Network policy, auth middleware, and firewall |
+| Route appears in production but only documented for staging | Cross-environment drift | Release manifests and per-environment security policies |
 
-Không tự động xóa route chỉ vì không thấy traffic trong vài ngày. Một API có thể chỉ được gọi cuối tháng, cuối quý, khi đối soát hoặc trong tình huống khẩn cấp. Cần cửa sổ quan sát phù hợp với chu kỳ nghiệp vụ và xác nhận từ owner/client trước khi retire.
+Do not automatically delete a route solely because no traffic was seen for a few days. An API might only be called at month-end, quarter-end, during reconciliation, or in emergencies. Use an observation window aligned with business cycles and confirm with owners/clients before retiring.
 
-## 11. Đánh giá rủi ro của route chưa được quản lý
+## 11. Assessing risk of unmanaged routes
 
-Ưu tiên điều tra theo mức độ phơi lộ và tác động, không chỉ theo số lượng endpoint.
+Prioritize investigations by exposure and impact, rather than solely by endpoint count.
 
-Các dấu hiệu cần ưu tiên cao:
+High-priority indicators:
 
-- Route public hoặc partner-facing nhưng không có authentication.
-- Có dữ liệu cá nhân, tài chính, bí mật kinh doanh hoặc dữ liệu regulated.
-- Có chức năng admin, impersonation, role management, export, refund hoặc delete.
-- Thiếu function authorization hoặc object/tenant-level authorization.
-- Chấp nhận API key/token dài hạn, scope quá rộng hoặc credential đã hết vòng đời.
-- Cho phép truy vấn/batch không giới hạn hoặc gọi dependency tốn phí.
-- Expose actuator, debug, metrics hoặc cấu hình nội bộ.
-- Có dependency/framework đã hết hỗ trợ hoặc lỗi thời.
-- Không có owner, log/audit hoặc quy trình xử lý sự cố.
-- Có thể truy cập trực tiếp backend bỏ qua gateway policy.
+- Public or partner-facing routes lacking authentication.
+- Handling personal, financial, trade secret, or regulated data.
+- Providing admin, impersonation, role management, export, refund, or delete functionality.
+- Lacking function authorization or object/tenant-level authorization.
+- Accepting long-lived API keys/tokens, overly broad scopes, or expired-lifecycle credentials.
+- Allowing unbounded queries/batches or invoking costly dependencies.
+- Exposing actuator, debug, metrics, or internal configuration.
+- Running unsupported or outdated dependencies/frameworks.
+- Lacking an owner, logs/audits, or incident response procedures.
+- Direct backend reachability bypassing gateway policies.
 
-Một route nội bộ có thể có rủi ro cao nếu nó thực hiện thao tác đặc quyền. Một route public chỉ trả dữ liệu công khai có thể có mức ưu tiên thấp hơn, nhưng vẫn cần owner và lifecycle rõ ràng.
+An internal route can carry high risk if it performs privileged operations. A public route returning only public data may carry lower priority, yet it still requires clear ownership and lifecycle management.
 
-## 12. Xác minh security control trên từng endpoint
+## 12. Verifying security controls on each endpoint
 
-Khi tìm được route, không chỉ đánh dấu “có authentication”. Hãy kiểm tra theo từng lớp:
+Once a route is found, do not merely mark it "has authentication". Inspect across every layer:
 
-| Lớp | Câu hỏi kiểm tra |
+| Layer | Verification questions |
 |---|---|
-| Authentication | Credential được xác minh đúng issuer/audience/signature/expiry hoặc client identity không? |
-| Function authorization | Caller có permission đúng cho action và HTTP method không? |
-| Object authorization | Caller có quyền trên object được tham chiếu không? |
-| Tenant isolation | Query, cache, file và response bị giới hạn theo tenant tin cậy không? |
-| Input validation | Schema, kích thước, enum, range, nested object và unknown field được kiểm soát không? |
-| Resource protection | Rate, concurrency, page size, batch, timeout và payload có giới hạn không? |
-| Data protection | Response chỉ chứa field cần thiết; TLS, cache và secret handling phù hợp không? |
-| Error handling | Không lộ stack trace, SQL, hostname nội bộ hoặc credential không? |
-| Audit/monitoring | Có owner, request correlation, security event và alert không? |
-| Lifecycle | Có version, deprecation plan, support window và retirement owner không? |
+| Authentication | Are credentials verified for issuer/audience/signature/expiry or client identity? |
+| Function authorization | Does the caller have the right permission for the action and HTTP method? |
+| Object authorization | Does the caller have permission on the referenced object? |
+| Tenant isolation | Are queries, caches, files, and responses scoped to the trusted tenant? |
+| Input validation | Are schema, size, enums, ranges, nested objects, and unknown fields controlled? |
+| Resource protection | Are rates, concurrency, page sizes, batches, timeouts, and payloads bounded? |
+| Data protection | Do responses return only required fields; are TLS, caching, and secrets handled properly? |
+| Error handling | Do errors avoid leaking stack traces, SQL, internal hostnames, or credentials? |
+| Audit/monitoring | Are owner, request correlation, security events, and alerts in place? |
+| Lifecycle | Are version, deprecation plan, support window, and retirement owner defined? |
 
-Kiểm tra quyền với nhiều principal và tenant. Một token hợp lệ không chứng minh caller được gọi mọi chức năng. Route v1 và v2 cần cùng tiêu chuẩn bảo mật; không giả định version cũ an toàn vì nó ít được dùng.
+Test permissions across multiple principals and tenants. A valid token does not prove the caller is authorized for every function. Both v1 and v2 routes require the same security bar; never assume an older version is safe just because it sees low usage.
 
-## 13. Kiểm soát endpoint quản trị và debug
+## 13. Controlling administrative and debug endpoints
 
-Endpoint phục vụ vận hành có thể tiết lộ cấu hình, route mapping, health detail, environment variable, dependency status hoặc dữ liệu nội bộ. Ví dụ trong Spring Boot Actuator, endpoint `mappings`, `env`, `configprops`, `heapdump` và `loggers` cần được quản lý cẩn thận.
+Operational endpoints can disclose configurations, route mappings, health details, environment variables, dependency statuses, or internal data. For instance, in Spring Boot Actuator, endpoints like `mappings`, `env`, `configprops`, `heapdump`, and `loggers` require careful management.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ expose endpoint management thật sự cần thiết.
-- Tách management port/network khỏi application traffic khi kiến trúc cho phép.
-- Yêu cầu authentication mạnh và permission riêng cho thao tác quản trị.
-- Giới hạn quyền đọc và ghi theo từng endpoint management.
-- Không expose heap dump, environment, config hoặc mapping chi tiết ra internet.
-- Không coi endpoint `health` là vô hại nếu response chứa tên host, database, dependency hoặc thông tin nội bộ.
-- Kiểm tra cả endpoint do framework/plugin tự tạo và endpoint được bật qua cấu hình môi trường.
+- Expose only strictly necessary management endpoints.
+- Separate management ports/networks from application traffic when architecture allows.
+- Require strong authentication and dedicated permissions for administrative actions.
+- Restrict read and write permissions per management endpoint.
+- Never expose heap dumps, environment variables, configs, or detailed route mappings to the Internet.
+- Do not treat a `health` endpoint as harmless if its response includes hostnames, databases, dependencies, or internal details.
+- Check both endpoints auto-generated by frameworks/plugins and endpoints enabled via environment configuration.
 
-Ví dụ cấu hình Spring Boot Actuator có thể chỉ expose health qua HTTP management interface:
+For example, a Spring Boot Actuator configuration might expose only health over the HTTP management interface:
 
 ```yaml
 management:
@@ -290,82 +290,82 @@ management:
         include: health
 ```
 
-Đây chỉ là một phần cấu hình exposure. Ứng dụng vẫn cần cấu hình security cho management endpoint, quyết định có dùng management port riêng hay không và kiểm tra response health không tiết lộ chi tiết nhạy cảm. Không bật `include: "*"` cho production chỉ để tiện debug.
+This is only part of exposure configuration. The application must still configure security for management endpoints, decide whether to use a dedicated management port, and ensure health responses do not leak sensitive details. Never enable `include: "*"` in production solely for debugging convenience.
 
-## 14. Xử lý route không rõ owner hoặc mục đích
+## 14. Handling routes with unknown owner or purpose
 
-Không nên xóa hoặc block một route ngay khi scanner phát hiện. Trước tiên hãy xác minh:
+Do not delete or block a route immediately when a scanner finds it. First verify:
 
-1. Host/service và deployment nào đang phục vụ route?
-2. Nhóm nào sở hữu code, gateway config và dữ liệu liên quan?
-3. Caller nào đang sử dụng route trong cửa sổ quan sát?
-4. Có client cũ, mobile app, đối tác hoặc job định kỳ phụ thuộc không?
-5. Route có tạo side effect hoặc xử lý dữ liệu nhạy cảm không?
-6. Route có thể được thay bằng API được quản lý nào?
-7. Có thể tạm giới hạn exposure hoặc permission mà không phá vỡ nghiệp vụ không?
+1. Which host/service and deployment serve the route?
+2. Which team owns the code, gateway config, and related data?
+3. Which callers use the route within the observation window?
+4. Do legacy clients, mobile apps, partners, or scheduled jobs depend on it?
+5. Does the route trigger side effects or handle sensitive data?
+6. Can the route be replaced by a managed API?
+7. Can exposure or permissions be temporarily restricted without breaking business operations?
 
-Nếu chưa tìm được owner, gán một owner quản trị tạm thời để điều phối điều tra. Route public có rủi ro cao nhưng không rõ owner cần được escalation tới security/platform team; không để trạng thái `unknown` kéo dài vô thời hạn.
+If an owner cannot yet be found, assign a temporary governance owner to coordinate the investigation. High-risk public routes lacking clear ownership must be escalated to the security/platform team; do not leave the status as `unknown` indefinitely.
 
-Trong thời gian điều tra, có thể áp dụng biện pháp giảm thiểu theo rủi ro như chặn truy cập internet, yêu cầu authentication, giới hạn source network hoặc rate limit. Nhưng phải kiểm tra tác động và không dùng một policy chung làm gián đoạn endpoint hợp lệ của tenant khác.
+During investigation, risk-based mitigations may be applied such as blocking Internet access, requiring authentication, restricting source networks, or applying rate limits. Always test impact and avoid applying a broad policy that disrupts legitimate endpoints for other tenants.
 
-## 15. Deprecation và retirement an toàn
+## 15. Safe deprecation and retirement
 
-Khi xác định route không còn cần thiết hoặc đã được thay thế, hãy thực hiện deprecation có kế hoạch:
+When a route is confirmed unnecessary or superseded, execute a planned deprecation:
 
-1. Xác định owner, client, traffic và dữ liệu bị ảnh hưởng.
-2. Chọn API thay thế và xác nhận chức năng/quyền tương đương.
-3. Thông báo client/đối tác, thời hạn chuyển đổi và hướng dẫn migration.
-4. Có thể dùng header `Deprecation` và `Sunset` nếu phù hợp với contract và hạ tầng.
-5. Theo dõi traffic còn lại theo client/version mà không log token hoặc payload nhạy cảm.
-6. Giảm exposure hoặc scope khi có thể, đồng thời giữ compatibility trong thời hạn đã công bố.
-7. Sau thời hạn, tắt route ở gateway và backend; kiểm tra mọi alias/hostname/HTTP method.
-8. Xóa cấu hình, secret, certificate, DNS record, policy và documentation không còn dùng theo quy trình.
-9. Giữ audit/evidence về thời điểm retire và cách xử lý client còn gọi.
+1. Identify affected owners, clients, traffic, and data.
+2. Select the replacement API and confirm equivalent functionality/permissions.
+3. Notify clients/partners with the transition deadline and migration guide.
+4. Use `Deprecation` and `Sunset` headers where appropriate for the contract and infrastructure.
+5. Monitor remaining traffic by client/version without logging tokens or sensitive payloads.
+6. Reduce exposure or scope where possible while preserving compatibility during the announced window.
+7. After the deadline, disable the route at both gateway and backend; verify all aliases, hostnames, and HTTP methods.
+8. Remove unused configs, secrets, certificates, DNS records, policies, and documentation per procedure.
+9. Retain audit/evidence of the retirement date and how remaining calling clients were handled.
 
-Header `Sunset` có thể công bố thời điểm một tài nguyên dự kiến ngừng hoạt động; `Deprecation` có thể đánh dấu trạng thái deprecated. Header không tự tắt endpoint và không thay thế thông báo trực tiếp cho client/đối tác.
+The `Sunset` header can communicate when a resource is expected to become unresponsive; `Deprecation` can indicate deprecated status. Headers do not disable endpoints automatically and do not replace direct communication with clients/partners.
 
-Không coi việc route không xuất hiện trong spec là đã retire. Cần xác minh ở runtime, gateway, ingress, backend và các host alias. Một route có thể vẫn tồn tại trực tiếp dù gateway đã xóa mapping.
+Do not consider a route retired merely because it is absent from the spec. Verify at runtime across gateways, ingresses, backends, and host aliases. A route may remain directly reachable even after gateway mappings are removed.
 
-## 16. Tích hợp API inventory vào CI/CD
+## 16. Integrating API inventory into CI/CD
 
-Discovery nên trở thành quy trình liên tục thay vì một đợt rà soát duy nhất.
+Discovery should become a continuous process rather than a one-time audit.
 
-Trong CI/CD, có thể:
+In CI/CD, you can:
 
-- Trích xuất route từ framework/build artifact hoặc API specification.
-- So sánh OpenAPI diff để phát hiện endpoint/method/schema mới hoặc bị xóa.
-- Yêu cầu owner, classification, authentication và permission cho route mới.
-- Kiểm tra route mới có xuất hiện trong gateway/ingress config tương ứng không.
-- Chạy contract/security test cho authentication, function/object authorization và tenant isolation.
-- Chặn release nếu route nhạy cảm không có policy hoặc owner theo quy định.
-- Ghi phiên bản inventory gắn với commit/build/deployment.
+- Extract routes from frameworks, build artifacts, or API specifications.
+- Compare OpenAPI diffs to detect added, modified, or removed endpoints/methods/schemas.
+- Require owner, classification, authentication, and permissions for new routes.
+- Verify new routes appear in corresponding gateway/ingress configs.
+- Run contract/security tests for authentication, function/object authorization, and tenant isolation.
+- Block releases if sensitive routes lack required policies or owners.
+- Record inventory versions tied to commits, builds, and deployments.
 
-Không nên chặn mọi route mới chỉ vì chưa có spec nếu pipeline đang hỗ trợ một giao diện nội bộ có quy trình riêng. Thay vào đó, yêu cầu route có loại giao diện, owner, security policy và nguồn contract phù hợp. API governance cần bao phủ REST, GraphQL, gRPC, webhook và async interface.
+Do not block every new route solely for lacking a spec if the pipeline supports an internal interface with its own workflow. Instead, require the route to carry an interface type, owner, security policy, and appropriate contract source. API governance must cover REST, GraphQL, gRPC, webhooks, and async interfaces.
 
-## 17. Runtime discovery và phát hiện drift
+## 17. Runtime discovery and drift detection
 
-Sau khi deploy, đối chiếu route inventory với traffic và cấu hình runtime:
+Post-deployment, reconcile the route inventory against runtime traffic and configs:
 
-- Route/host mới xuất hiện trong gateway hoặc access log.
-- Backend có listener hoặc public address chưa được inventory ghi nhận.
-- Traffic gọi method/path không có trong contract đã đăng ký.
-- Route cũ vẫn có traffic sau ngày sunset.
-- Service có thể truy cập trực tiếp qua network path không được phê duyệt.
-- Authentication/authorization failure tăng ở một route legacy.
-- Endpoint không có owner hoặc chưa được xác minh quá thời hạn.
+- New routes/hosts appearing in gateways or access logs.
+- Backends having uninventoried listeners or public addresses.
+- Traffic calling methods/paths absent from registered contracts.
+- Legacy routes still receiving traffic past their sunset date.
+- Services reachable directly via unapproved network paths.
+- Rising authentication/authorization failures on a legacy route.
+- Endpoints without an owner or overdue for verification.
 
-Tạo cảnh báo drift theo mức độ rủi ro và có quy trình triage. Không alert mỗi lần một URL lạ xuất hiện mà không gom theo host/path template; điều đó tạo quá nhiều nhiễu. Đồng thời không ghi nguyên query/body chứa thông tin cá nhân hoặc token để phục vụ discovery.
+Generate risk-tiered drift alerts with a triage workflow. Do not alert on every unfamiliar URL individually without grouping by host/path template; that creates excessive noise. Likewise, do not log raw queries/bodies containing personal data or tokens for discovery purposes.
 
-## 18. Ví dụ đối chiếu inventory với runtime
+## 18. Example of reconciling inventory against runtime
 
-Giả sử inventory có:
+Suppose the inventory contains:
 
 ```text
 GET  /api/v2/orders/{orderId}       documented, owner=commerce
 POST /api/v2/orders/{orderId}/cancel documented, owner=commerce
 ```
 
-Nhưng gateway traffic ghi nhận:
+Yet gateway traffic logs:
 
 ```text
 GET    /api/v1/orders/{orderId}
@@ -373,53 +373,53 @@ POST   /api/v1/orders/{orderId}/refund
 GET    /actuator/mappings
 ```
 
-Các phát hiện cần được phân loại:
+Findings should be classified as:
 
-- `/api/v1/orders/{orderId}` có thể là zombie/legacy route; xác định client còn sử dụng và so sánh policy với v2.
-- `/api/v1/orders/{orderId}/refund` có tác động tài chính; ưu tiên cao để xác minh authentication, `payments:refund`, object/tenant scope, approval và audit.
-- `/actuator/mappings` có thể tiết lộ cấu trúc route; kiểm tra exposure, network và management security.
+- `/api/v1/orders/{orderId}` may be a zombie/legacy route; identify remaining clients and compare policies against v2.
+- `/api/v1/orders/{orderId}/refund` has financial impact; prioritize highly to verify authentication, `payments:refund`, object/tenant scope, approval, and auditing.
+- `/actuator/mappings` can expose route structures; verify exposure, network controls, and management security.
 
-Không kết luận route nào cũng phải xóa chỉ dựa trên tên. Owner cần xác nhận mục đích và traffic; security team đánh giá mức rủi ro; platform team xác minh đường expose thực tế.
+Do not conclude every route must be deleted based solely on its name. Owners must confirm purpose and traffic; security teams assess risk; platform teams verify the actual exposure path.
 
-## 19. Kiểm thử API discovery và route governance
+## 19. Testing API discovery and route governance
 
-Một quy trình discovery tốt cần được kiểm thử để tránh bỏ sót hoặc tự tạo false positive:
+A solid discovery process needs testing to prevent blind spots or self-inflicted false positives:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Route có trong code và spec | Inventory ghi nhận đúng method, version và owner |
-| Route có trong code nhưng thiếu spec | Tạo finding undocumented route để triage |
-| Gateway có route nhưng backend không còn | Phát hiện stale mapping và xác minh trước khi xóa |
-| Backend public bypass gateway | Phát hiện exposure và yêu cầu policy/network remediation |
-| API v1 vẫn được client cũ gọi | Có owner, usage evidence và deprecation plan |
-| Endpoint debug/actuator xuất hiện | Exposure được kiểm tra; endpoint nhạy cảm không public |
-| Chỉ một HTTP method được ghi trong spec | Discovery phát hiện method khác đang hoạt động |
-| Route có trailing slash/encoded path/alias | Chuẩn hóa và so sánh theo semantics runtime |
-| GraphQL/gRPC/WebSocket/webhook | Được inventory theo đúng loại interface |
-| Không có traffic trong một cửa sổ ngắn | Không tự động retire khi chưa xét chu kỳ nghiệp vụ |
-| Route không có owner | Escalation và gán owner tạm thời |
-| Route bị retire | Gateway, backend, alias và direct access đều không còn phục vụ |
-| Client gọi route đã sunset | Có metric/alert; không log credential hoặc payload nhạy cảm |
+| Route present in code and spec | Inventory records exact method, version, and owner |
+| Route in code but missing spec | Raises undocumented route finding for triage |
+| Gateway has route but backend is gone | Detects stale mapping and verifies before removal |
+| Public backend bypasses gateway | Detects exposure and requires policy/network remediation |
+| API v1 still called by legacy client | Has owner, usage evidence, and deprecation plan |
+| Debug/actuator endpoint appears | Exposure verified; sensitive endpoints are not public |
+| Only one HTTP method listed in spec | Discovery detects other active methods |
+| Route has trailing slash/encoded path/alias | Normalized and compared per runtime semantics |
+| GraphQL/gRPC/WebSocket/webhook | Inventoried under the correct interface type |
+| No traffic in a short window | Not automatically retired without evaluating business cycles |
+| Unowned route | Escalated and assigned a temporary owner |
+| Retired route | Gateway, backend, aliases, and direct access all stop serving |
+| Client calls sunset route | Generates metric/alert without logging credentials or sensitive payloads |
 
-Kiểm thử authorization riêng cho route phát hiện được: token thiếu, token hợp lệ nhưng thiếu permission, object của user khác, tenant khác, HTTP method khác và truy cập trực tiếp backend. Một route có thể đã được inventory nhưng vẫn không an toàn nếu policy không được thực thi.
+Separately test authorization on discovered routes: missing tokens, valid tokens lacking permissions, cross-user objects, cross-tenant access, alternate HTTP methods, and direct backend access. A route can be inventoried yet remain insecure if policies are not enforced.
 
-## 20. Checklist quản trị shadow API
+## 20. Shadow API governance checklist
 
-- [ ] Kết hợp source code, OpenAPI, gateway, traffic, DNS, cloud asset, client và service mesh.
-- [ ] Phân biệt documented, undocumented, shadow, zombie và orphaned API.
-- [ ] Inventory có host, environment, method, route template, version, protocol, owner và lifecycle.
-- [ ] Ghi authentication, function/object authorization, tenant scope và data classification.
-- [ ] Bao phủ REST, GraphQL, gRPC, WebSocket, webhook, async và management endpoint.
-- [ ] Chuẩn hóa path/method/version nhưng giữ đúng semantics của gateway và backend.
-- [ ] Xác minh public exposure, direct backend access và management port.
-- [ ] Active discovery có scope, tài khoản test, rate limit và ngưỡng dừng.
-- [ ] Route chưa rõ owner được triage/escalate, không bị bỏ quên.
-- [ ] Route legacy có owner, client evidence và deprecation/sunset plan.
-- [ ] CI/CD phát hiện route drift và yêu cầu policy cho endpoint mới.
-- [ ] Runtime monitoring phát hiện host/path/method ngoài inventory.
-- [ ] Retirement xác minh ở gateway, backend, DNS, alias, credential và client.
-- [ ] Log/trace phục vụ discovery không chứa token, secret hoặc payload nhạy cảm.
+- [ ] Combine source code, OpenAPI, gateways, traffic, DNS, cloud assets, clients, and service meshes.
+- [ ] Distinguish documented, undocumented, shadow, zombie, and orphaned APIs.
+- [ ] Inventory includes host, environment, method, route template, version, protocol, owner, and lifecycle.
+- [ ] Record authentication, function/object authorization, tenant scope, and data classification.
+- [ ] Cover REST, GraphQL, gRPC, WebSocket, webhooks, async, and management endpoints.
+- [ ] Normalize paths/methods/versions while preserving gateway and backend semantics.
+- [ ] Verify public exposure, direct backend access, and management ports.
+- [ ] Active discovery defines scope, test accounts, rate limits, and stop thresholds.
+- [ ] Routes with unknown owners are triaged/escalated, never forgotten.
+- [ ] Legacy routes have owners, client evidence, and deprecation/sunset plans.
+- [ ] CI/CD detects route drift and enforces policies on new endpoints.
+- [ ] Runtime monitoring detects hosts/paths/methods outside the inventory.
+- [ ] Retirement verifies gateways, backends, DNS, aliases, credentials, and clients.
+- [ ] Logs/traces used for discovery exclude tokens, secrets, or sensitive payloads.
 
-## Kết luận
+## Conclusion
 
-Shadow API và undocumented route xuất hiện khi code, deployment, gateway, client và tài liệu không còn đồng bộ. Chúng có thể giữ quyền cũ, bỏ qua gateway, expose dữ liệu nhạy cảm hoặc không có owner xử lý. Hãy kết hợp discovery từ source, spec, hạ tầng và traffic; chuẩn hóa route theo host, method, version và protocol; sau đó xác minh authentication, function/object authorization, tenant scope và data handling trên từng endpoint. Những route không còn cần thiết phải được deprecate và retire qua quy trình có owner, client communication và kiểm tra runtime. Khi inventory được cập nhật trong CI/CD và đối chiếu liên tục với production, tổ chức có thể phát hiện API ngoài quản lý trước khi chúng trở thành đường truy cập bị bỏ quên.
+Shadow APIs and undocumented routes emerge when code, deployments, gateways, clients, and documentation drift out of sync. They can retain legacy permissions, bypass gateways, expose sensitive data, or lack accountable owners. Combine discovery from source, specs, infrastructure, and traffic; normalize routes by host, method, version, and protocol; and verify authentication, function/object authorization, tenant scope, and data handling on every endpoint. Unneeded routes must be deprecated and retired through a workflow involving owners, client communication, and runtime verification. When inventories are updated in CI/CD and continuously reconciled with production, organizations can catch unmanaged APIs before they become forgotten access paths.

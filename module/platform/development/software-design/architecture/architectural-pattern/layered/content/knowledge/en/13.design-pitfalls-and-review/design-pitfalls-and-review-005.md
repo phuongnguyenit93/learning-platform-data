@@ -1,104 +1,104 @@
-# Rà soát trách nhiệm, hợp đồng và quyền sở hữu của từng tầng
+# Reviewing Layer Responsibilities, Contracts, and Ownership
 
-*Chương: Sai lầm và đánh giá thiết kế*
+*Chapter: Design Pitfalls and Review*
 
-Bài học này thuộc module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, có mục tiêu **Học tổ chức phần mềm theo kiến trúc phân tầng**. Khi rà soát một thiết kế phân tầng, câu hỏi quan trọng không phải là dự án có đủ package mang tên presentation, application, domain và data access hay không. Cần xác định mỗi thành phần đang chịu trách nhiệm gì, hợp đồng giữa nó với thành phần khác có rõ ràng không, và tầng nào thực sự sở hữu quy tắc hoặc dữ liệu đang được xử lý.
+This lesson belongs to the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, aimed at **Learning to organize software using a layered architecture**. When reviewing a layered design, the key question is not whether the project has packages named presentation, application, domain, and data access. You need to determine what each component is responsible for, whether contracts between it and other components are clear, and which layer actually owns the rules or data being processed.
 
-Một thiết kế có thể có cấu trúc thư mục đẹp nhưng vẫn khó thay đổi nếu controller tự quyết định quy tắc nghiệp vụ, repository chứa luồng điều phối, hoặc nhiều tầng cùng sửa trạng thái theo cách riêng. Ngược lại, một ứng dụng nhỏ có ít package vẫn có thể phân tầng tốt nếu mỗi trách nhiệm có nơi chịu trách nhiệm rõ, phụ thuộc đi theo hướng có chủ đích và các ranh giới được kiểm thử.
+A design can have a neat folder structure and still be hard to change if controllers decide business rules themselves, repositories contain orchestration flows, or multiple layers mutate state in their own ways. Conversely, a small application with few packages can still be well-layered if every responsibility has a clear owner, dependencies point in an intentional direction, and boundaries are tested.
 
-Bài học này trình bày cách đánh giá trách nhiệm, hợp đồng và quyền sở hữu bằng một luồng đặt hàng trong Java/Spring. Các nhóm tầng dưới đây là mô hình tham khảo; dự án có thể gộp hoặc tách chúng tùy quy mô và độ phức tạp. Không có một số lượng tầng duy nhất bắt buộc cho mọi hệ thống.
+This lesson presents how to evaluate responsibilities, contracts, and ownership using an order-placement flow in Java/Spring. The layer groupings below are a reference model; projects may merge or split them depending on scale and complexity. There is no single mandatory number of layers for every system.
 
-## 1. Ba câu hỏi cốt lõi khi review
+## 1. Three Core Questions During Review
 
-Với mỗi lớp, package hoặc module, hãy đặt ba câu hỏi:
+For every class, package, or module, ask three questions:
 
-1. **Trách nhiệm:** Thành phần này tồn tại để làm công việc gì? Nó có đang làm thêm việc thuộc một lý do thay đổi khác không?
-2. **Hợp đồng:** Thành phần nhận gì, trả gì, có thể báo lỗi nào và những điều kiện nào caller được phép kỳ vọng?
-3. **Quyền sở hữu:** Ai có thẩm quyền quyết định quy tắc, thay đổi trạng thái hoặc duy trì dữ liệu này? Có nhiều nơi cùng sửa mà không có một nơi kiểm soát không?
+1. **Responsibility:** What job does this component exist to do? Is it doing extra work belonging to a different reason to change?
+2. **Contract:** What does the component accept, return, what errors can it raise, and what conditions may callers expect?
+3. **Ownership:** Who has authority to decide rules, change state, or maintain this data? Are multiple places mutating it without a single point of control?
 
-Ba câu hỏi liên quan chặt chẽ. Nếu trách nhiệm không rõ, hợp đồng thường phơi bày quá nhiều chi tiết. Nếu hợp đồng không rõ, caller dễ dựa vào hành vi ngầm. Nếu quyền sở hữu không rõ, một quy tắc có thể bị sao chép hoặc bị thay đổi từ nhiều đường đi khác nhau.
+These three questions are closely linked. If responsibility is unclear, contracts often expose too many details. If contracts are unclear, callers easily rely on implicit behavior. If ownership is unclear, a rule can be duplicated or modified from multiple paths.
 
-Ví dụ, khi hủy đơn hàng, controller có thể nhận request và gọi use case; application service xác định các bước của ca sử dụng; mô hình đơn hàng quyết định trạng thái hiện tại có cho phép hủy hay không; repository chịu trách nhiệm lưu trạng thái. Nếu controller, service và repository đều tự kiểm tra rồi tự đặt trạng thái `CANCELLED`, quyền sở hữu quy tắc đã bị phân tán.
+For example, when cancelling an order, the controller might receive the request and call the use case; the application service defines the steps of the use case; the order model decides whether the current status allows cancellation; the repository is responsible for persisting the state. If the controller, service, and repository all perform their own checks and directly set the `CANCELLED` status, rule ownership has become fragmented.
 
-## 2. Rà soát trách nhiệm của từng tầng
+## 2. Reviewing Responsibilities of Each Layer
 
-Bảng sau là điểm bắt đầu để đánh giá một thiết kế phổ biến:
+The following table is a starting point for evaluating a common design:
 
-| Tầng | Trách nhiệm chính | Không nên trở thành nơi |
+| Layer | Primary Responsibility | Should Not Become a Place That |
 |---|---|---|
-| Trình bày (presentation) | Giao tiếp với HTTP/UI, kiểm tra cấu trúc đầu vào, chuyển đổi request/response | Nơi chứa toàn bộ quy tắc nghiệp vụ hoặc SQL |
-| Ứng dụng (application) | Điều phối ca sử dụng, quản lý ranh giới công việc, phối hợp các cổng và dịch vụ | Một bản sao của mô hình nghiệp vụ hoặc nơi biết chi tiết giao thức/lưu trữ |
-| Nghiệp vụ/miền (business/domain) | Biểu diễn khái niệm, trạng thái, hành vi và bất biến nghiệp vụ | Nơi phụ thuộc vào HTTP, schema database hoặc framework web |
-| Truy cập dữ liệu (data access) | Thực hiện truy vấn, mapping và thao tác lưu trữ | Nơi tự quyết định toàn bộ luồng nghiệp vụ hoặc trả HTTP response |
+| Presentation | Communicates with HTTP/UI, validates input structure, converts requests/responses | Holds all business rules or SQL |
+| Application | Orchestrates use cases, manages work boundaries, coordinates ports and services | Duplicates the business model or knows protocol/storage details |
+| Business/domain | Expresses business concepts, states, behavior, and invariants | Depends on HTTP, database schemas, or web frameworks |
+| Data access | Executes queries, mappings, and persistence operations | Decides entire business flows itself or returns HTTP responses |
 
-### Tầng trình bày
+### Presentation Layer
 
-Tầng trình bày biết về giao thức mà nó phục vụ. Với REST API, nó có thể biết HTTP method, status code, header, JSON và Bean Validation. Nó chuyển dữ liệu giao tiếp thành command hoặc query mà tầng ứng dụng hiểu.
+The presentation layer knows about the protocol it serves. For a REST API, it may know HTTP methods, status codes, headers, JSON, and Bean Validation. It translates communication data into commands or queries that the application layer understands.
 
-Một controller nên mỏng theo nghĩa trách nhiệm rõ ràng, không phải vì số dòng phải ít. Nếu controller thực hiện phép tính giá, quyết định chuyển trạng thái, tự mở transaction, truy cập nhiều repository và gửi email, nó đang sở hữu quá nhiều lý do thay đổi. Khi API đổi định dạng, quy tắc nghiệp vụ không nên phải thay đổi theo.
+A controller should be thin in the sense of having clear responsibilities, not because line count must be small. If a controller performs price calculations, decides state transitions, opens transactions itself, accesses multiple repositories, and sends emails, it owns too many reasons to change. When the API format changes, business rules should not have to change alongside it.
 
-### Tầng ứng dụng
+### Application Layer
 
-Tầng ứng dụng thể hiện một ca sử dụng: tạo đơn, xác nhận đơn, hủy đơn hoặc tra cứu lịch sử. Nó có thể tải đối tượng, kiểm tra quyền ở phạm vi ca sử dụng, gọi hành vi nghiệp vụ, lưu kết quả và phối hợp các bước khác.
+The application layer expresses a use case: placing an order, confirming an order, cancelling an order, or looking up history. It may load objects, check use-case-level permissions, invoke business behavior, save results, and coordinate other steps.
 
-Application service không nhất thiết chứa quy tắc chi tiết của miền. Ví dụ, nó có thể gọi `order.cancel()` thay vì tự kiểm tra từng trạng thái và gán `order.setStatus(CANCELLED)`. Nó điều phối *khi nào* các khả năng được gọi; mô hình nghiệp vụ quyết định *hành động đó có hợp lệ hay không* theo quy tắc mà nó sở hữu.
+An application service does not necessarily contain detailed domain rules. For example, it can call `order.cancel()` instead of manually checking every status and calling `order.setStatus(CANCELLED)`. It orchestrates *when* capabilities are invoked; the business model decides *whether that action is valid* according to the rules it owns.
 
-### Tầng nghiệp vụ
+### Business Layer
 
-Tầng nghiệp vụ biểu diễn ý nghĩa của hệ thống: đơn hàng là gì, trạng thái nào hợp lệ, điều kiện xác nhận hoặc hủy là gì. Một quy tắc có thể nằm trong entity/value object nếu nó gắn với khái niệm đó, hoặc trong domain service nếu quy tắc phối hợp nhiều khái niệm mà không thuộc tự nhiên về một đối tượng đơn lẻ.
+The business layer expresses the meaning of the system: what an order is, which states are valid, and what conditions govern confirmation or cancellation. A rule can live in an entity/value object if tied to that concept, or in a domain service if the rule coordinates multiple concepts without naturally belonging to a single object.
 
-Không phải mọi ứng dụng đều cần mô hình miền phức tạp hoặc áp dụng đầy đủ DDD. Với CRUD đơn giản, mô hình dữ liệu mỏng có thể phù hợp. Nhưng khi có bất biến và chuyển trạng thái quan trọng, cần xác định rõ nơi bảo vệ chúng để các đường vào không tự diễn giải khác nhau.
+Not every application needs a complex domain model or full DDD adoption. For simple CRUD, a thin data model may suffice. However, when important invariants and state transitions exist, it is necessary to clearly establish where they are protected so different entry paths do not interpret them differently.
 
-### Tầng truy cập dữ liệu
+### Data Access Layer
 
-Tầng truy cập dữ liệu biết về JPA, JDBC, SQL, schema, index và cách chuyển đổi dữ liệu lưu trữ. Nó thực hiện hợp đồng mà tầng trong yêu cầu. Repository có thể trả về mô hình nghiệp vụ hoặc projection phù hợp với use case, tùy thiết kế.
+The data access layer knows about JPA, JDBC, SQL, schemas, indexes, and how stored data is converted. It fulfills the contract required by inner layers. A repository may return business models or projections suited to the use case, depending on the design.
 
-Không nên để controller gọi `EntityManager` hoặc tự tạo câu SQL. Cũng không nên để repository âm thầm quyết định một quy tắc như “đơn hàng này được phép hủy” bằng cách chỉ trả về các bản ghi phù hợp rồi coi đó là toàn bộ quyết định nghiệp vụ. Truy vấn có thể hỗ trợ quyết định; quyền sở hữu quy tắc cần rõ ràng.
+Do not let controllers call `EntityManager` or construct SQL statements themselves. Nor should a repository silently decide a rule like "this order may be cancelled" by only returning matching records and treating that as the entire business decision. Queries can support decisions; rule ownership must remain explicit.
 
-## 3. Phân biệt tầng logic với tier triển khai
+## 3. Distinguishing Logical Layers from Deployment Tiers
 
-Khi review, hãy kiểm tra nhóm có đang nhầm kiến trúc logic với cách triển khai hay không. Controller, application service, domain model và repository adapter có thể nằm trong cùng một ứng dụng Spring Boot, cùng chạy trong một JVM và cùng được triển khai trên một máy chủ. Chúng vẫn là những tầng logic khác nhau.
+During review, check whether the team is confusing logical architecture with deployment topology. Controllers, application services, domain models, and repository adapters can reside in the same Spring Boot application, run in the same JVM, and be deployed on the same server. They remain distinct logical layers.
 
-Ngược lại, một tier triển khai là một tiến trình hoặc môi trường thực thi được phân tách, ví dụ web application gọi một database server qua mạng. Tách tầng logic không tự động yêu cầu tạo microservice, container riêng hoặc dịch vụ mạng cho mỗi tầng.
+Conversely, a deployment tier is a separated process or execution environment—for instance, a web application calling a database server over the network. Separating logical layers does not automatically require creating microservices, separate containers, or network services for each layer.
 
-Việc phân tách deployment có thể hữu ích khi cần mở rộng độc lập, cô lập lỗi, quyền vận hành hoặc chu kỳ phát hành riêng. Nhưng nó cũng thêm độ trễ mạng, lỗi phân tán, quản lý phiên bản và chi phí vận hành. Review nên hỏi lý do triển khai trước khi kết luận rằng mỗi tầng cần một tiến trình riêng.
+Splitting deployment can be helpful when independent scaling, fault isolation, operational ownership, or separate release cycles are needed. However, it also adds network latency, distributed failures, versioning, and operational overhead. Reviews should ask for deployment rationale before concluding that every layer needs its own process.
 
-## 4. Đánh giá hợp đồng ở mỗi ranh giới
+## 4. Evaluating Contracts at Every Boundary
 
-Hợp đồng không chỉ là chữ ký phương thức. Nó gồm dữ liệu vào/ra, ngữ nghĩa, điều kiện, lỗi và tác dụng phụ mà caller có thể dựa vào.
+A contract is not just a method signature. It encompasses inputs/outputs, semantics, preconditions, errors, and side effects that callers can rely on.
 
-| Nội dung hợp đồng | Câu hỏi review |
+| Contract Aspect | Review Question |
 |---|---|
-| Đầu vào | Caller cần cung cấp những gì? Trường nào bắt buộc, trường nào có thể vắng mặt? |
-| Đầu ra | Thành phần trả entity, DTO, kết quả nghiệp vụ hay trạng thái xử lý? |
-| Ngữ nghĩa | Các trường có đơn vị, múi giờ, độ chính xác và ý nghĩa rõ ràng không? |
-| Lỗi | Những lỗi dự kiến nào có thể xảy ra? Caller phân biệt lỗi nghiệp vụ với lỗi kỹ thuật ra sao? |
-| Tác dụng phụ | Thành phần có lưu dữ liệu, phát event hoặc gọi dịch vụ bên ngoài không? |
-| Transaction | Những thay đổi nào được commit cùng nhau? |
-| Tương thích | Thay đổi chữ ký hoặc schema có ảnh hưởng caller hiện tại không? |
+| Input | What must the caller provide? Which fields are required and which may be absent? |
+| Output | Does the component return entities, DTOs, business results, or processing status? |
+| Semantics | Do fields have clear units, time zones, precision, and meaning? |
+| Errors | What expected errors can occur? How do callers distinguish business errors from technical errors? |
+| Side effects | Does the component persist data, emit events, or call external services? |
+| Transaction | Which changes are committed together? |
+| Compatibility | Does changing signatures or schemas affect existing callers? |
 
-Ví dụ, `OrderRepository.findById(OrderId)` có thể trả `Optional<Order>`, nghĩa là đơn có thể không tồn tại. Hợp đồng này không nên buộc caller biết `EntityManager` hoặc tên bảng. Tương tự, `POST /api/orders` có thể nhận `CreateOrderRequest` và trả `OrderResponse`; API không cần trả trực tiếp JPA entity với mọi quan hệ nội bộ.
+For example, `OrderRepository.findById(OrderId)` can return `Optional<Order>`, meaning the order might not exist. This contract should not force callers to know `EntityManager` or table names. Similarly, `POST /api/orders` can accept `CreateOrderRequest` and return `OrderResponse`; the API does not need to return a JPA entity directly with all internal relationships.
 
-Một hợp đồng tốt nói rõ những gì caller cần biết và che giấu chi tiết implementation không thuộc về caller. Tuy nhiên, abstraction quá mơ hồ cũng có hại. Một phương thức `process(Object data)` không diễn đạt rõ nghiệp vụ, kiểu dữ liệu hay lỗi. Hãy giữ hợp đồng cụ thể đủ để người sử dụng hiểu cách gọi và dự đoán kết quả.
+A good contract clearly states what callers need to know and hides implementation details that do not belong to callers. However, overly vague abstractions are also harmful. A method `process(Object data)` does not clearly express business meaning, data types, or errors. Keep contracts specific enough for consumers to understand how to call them and predict outcomes.
 
-## 5. Rà soát quyền sở hữu dữ liệu và trạng thái
+## 5. Reviewing Data and State Ownership
 
-Quyền sở hữu trong thiết kế phân tầng không có nghĩa một lớp phải là nơi vật lý duy nhất chứa dữ liệu. Nó có nghĩa một thành phần hoặc ranh giới được giao trách nhiệm bảo vệ ý nghĩa và quy tắc thay đổi của dữ liệu.
+Ownership in layered design does not mean one class must be the sole physical place holding data. It means one component or boundary is assigned responsibility for protecting the meaning and mutation rules of the data.
 
-Ví dụ với đơn hàng:
+For example, with orders:
 
-- Mô hình `Order` sở hữu các chuyển trạng thái hợp lệ như xác nhận, giao và hủy.
-- Application service sở hữu trình tự của use case, chẳng hạn tải đơn, kiểm tra quyền, yêu cầu hủy và lưu kết quả.
-- Repository sở hữu cách đọc/ghi đơn hàng vào nơi lưu trữ.
-- Controller sở hữu cách biểu diễn kết quả của use case thành HTTP response.
+- The `Order` model owns valid state transitions such as confirming, shipping, and cancelling.
+- The application service owns the use case sequence, such as loading the order, checking permissions, requesting cancellation, and saving the result.
+- The repository owns how the order is read from and written to storage.
+- The controller owns how the use case outcome is represented as an HTTP response.
 
-Database vẫn có thể đặt constraint để bảo vệ dữ liệu trước cập nhật đồng thời hoặc đường ghi khác. Điều đó không làm database trở thành nơi duy nhất diễn đạt mọi quy tắc. Ràng buộc duy nhất, khóa ngoại và not-null là lớp bảo vệ lưu trữ; ý nghĩa nghiệp vụ và phản hồi phù hợp vẫn cần được mô hình hóa ở ứng dụng.
+The database can still define constraints to protect data against concurrent updates or alternate write paths. That does not make the database the sole place expressing all rules. Uniqueness constraints, foreign keys, and not-null checks are storage safeguards; business meaning and appropriate responses still need to be modeled in the application.
 
-Khi nhiều module hoặc dịch vụ cùng cập nhật một loại dữ liệu, cần xác định nguồn có thẩm quyền (source of truth), quy tắc đồng bộ và hợp đồng tích hợp. Không nên để hai dịch vụ cùng sửa trực tiếp một bảng dùng chung mà không có thỏa thuận về quyền sở hữu, vì mỗi bên có thể phá vỡ bất biến mà bên kia kỳ vọng.
+When multiple modules or services update the same type of data, identify the authoritative source (source of truth), synchronization rules, and integration contracts. Do not let two services directly mutate a shared table without an ownership agreement, because each side can break invariants expected by the other.
 
-## 6. Ví dụ review một luồng hủy đơn hàng
+## 6. Example Review of an Order Cancellation Flow
 
-Giả sử hệ thống chỉ cho phép hủy đơn khi đơn còn ở trạng thái `DRAFT` hoặc `CONFIRMED` và chưa được giao. Một thiết kế thiếu ranh giới có thể trông như sau:
+Suppose the system only allows cancelling an order when it is still in `DRAFT` or `CONFIRMED` status and has not been shipped. A design lacking boundaries might look like this:
 
 ~~~java
 @RestController
@@ -123,16 +123,16 @@ public class OrderController {
 }
 ~~~
 
-Khi review, có thể nhận diện một số vấn đề:
+Upon review, several issues can be spotted:
 
-- Controller tự quyết định quy tắc trạng thái và gán trạng thái trực tiếp.
-- Quy tắc hủy chỉ được bảo vệ ở đường HTTP; tác vụ nền hoặc message handler có thể bỏ qua.
-- Controller biết repository và chi tiết lưu trữ.
-- Lời gọi email được thực hiện đồng bộ ngay trong request, khiến phản hồi phụ thuộc vào dịch vụ ngoài.
-- Hợp đồng lỗi chưa rõ: đơn không tồn tại, không thể hủy và lỗi gửi email có thể bị trộn lẫn.
-- Chưa thấy ranh giới transaction bao phủ thay đổi dữ liệu cần commit cùng nhau.
+- The controller decides the status rule itself and assigns status directly.
+- The cancellation rule is only protected on the HTTP path; background jobs or message handlers can bypass it.
+- The controller knows about the repository and persistence details.
+- The email call is executed synchronously during the request, making the response depend on an external service.
+- Error contracts are unclear: missing orders, non-cancellable orders, and email failures can be conflated.
+- There is no visible transaction boundary covering data changes that need to commit together.
 
-Một cách tổ chức rõ hơn:
+A clearer organization:
 
 ~~~java
 @RestController
@@ -152,7 +152,7 @@ public class OrderController {
 }
 ~~~
 
-Tầng ứng dụng điều phối use case:
+The application layer orchestrates the use case:
 
 ~~~java
 @Service
@@ -180,7 +180,7 @@ public class CancelOrderService {
 }
 ~~~
 
-Mô hình nghiệp vụ bảo vệ chuyển trạng thái:
+The business model protects state transitions:
 
 ~~~java
 public class Order {
@@ -197,13 +197,13 @@ public class Order {
 }
 ~~~
 
-Trong ví dụ, event được ghi vào outbox cùng transaction với thay đổi đơn hàng. Một publisher riêng gửi thông báo sau commit. Điều này giữ việc cập nhật đơn và ý định phát event nhất quán trong database, trong khi lời gọi mạng không nằm trong transaction của use case.
+In this example, the event is written to an outbox within the same transaction as the order update. A separate publisher sends notifications after commit. This keeps the order update and the intent to emit an event consistent in the database, while network calls do not sit inside the use case transaction.
 
-Các lớp và kiểu dữ liệu trong ví dụ là minh họa; dự án cần định nghĩa constructor, mapping, exception handler và quy tắc authorization cụ thể. Nếu việc hủy đơn còn yêu cầu hoàn tiền ở hệ thống thanh toán, đó là một bước phối hợp nhiều hệ thống với trạng thái và hành động bù phù hợp, không nên giả định có thể rollback cùng transaction database.
+The classes and data types in this example are illustrative; projects need to define concrete constructors, mappings, exception handlers, and authorization rules. If cancelling an order also requires a refund in a payment system, that is a cross-system coordination step with appropriate states and compensating actions, and one should not assume it can roll back together with the database transaction.
 
-## 7. Kiểm tra hướng phụ thuộc
+## 7. Checking Dependency Direction
 
-Một thiết kế dễ bảo trì thường có hướng phụ thuộc dễ giải thích. Tầng ngoài gọi khả năng của tầng trong; chi tiết lưu trữ triển khai hợp đồng mà ứng dụng cần. Quy tắc miền không nên phụ thuộc vào HTTP hoặc tên bảng database.
+A maintainable design usually has an easy-to-explain dependency direction. Outer layers invoke capabilities of inner layers; storage details implement contracts required by the application. Domain rules should not depend on HTTP or database table names.
 
 ~~~mermaid
 flowchart TD
@@ -214,93 +214,92 @@ flowchart TD
     E --> F[("Database")]
 ~~~
 
-Sơ đồ biểu diễn một cách tổ chức thường gặp. Vị trí khai báo repository interface có thể khác giữa các dự án; điểm cần review là application/domain không bị buộc phụ thuộc vào implementation JPA/JDBC cụ thể.
+The diagram illustrates a common organization. Where repository interfaces are declared can vary between projects; what needs review is that application/domain are not forced to depend on concrete JPA/JDBC implementations.
 
-Những dấu hiệu cần xem xét:
+Symptoms worth examining:
 
-- Domain model import `HttpServletRequest`, `ResponseEntity` hoặc kiểu DTO của controller.
-- Application service tự tạo `EntityManager`, connection hoặc câu SQL.
-- Repository gọi controller hoặc tạo HTTP response.
-- Package phụ thuộc vòng, ví dụ application gọi data adapter trực tiếp trong khi adapter lại cần application service để hoàn tất truy vấn.
-- Một tầng truy cập trực tiếp nhiều tầng khác nhau mà không có quy tắc rõ ràng.
+- Domain models import `HttpServletRequest`, `ResponseEntity`, or controller DTO types.
+- Application services instantiate `EntityManager`, connections, or SQL statements directly.
+- Repositories call controllers or construct HTTP responses.
+- Packages form cyclic dependencies—for instance, application directly calls a data adapter while the adapter needs an application service to finish a query.
+- One layer directly accesses multiple other layers without clear rules.
 
-Một số dự án dùng **closed layering**, trong đó tầng chỉ gọi tầng liền kề. Quy tắc này giúp hạn chế việc controller bỏ qua application service để gọi repository. Dự án khác dùng **open layering**, cho phép một tầng gọi xuyên qua tầng trung gian trong một số trường hợp có lý do, ví dụ query đọc đơn giản. Cả hai có thể hợp lý nếu quy tắc được thống nhất và không làm mờ quyền sở hữu.
+Some projects use **closed layering**, where a layer only calls the adjacent layer. This rule helps prevent controllers from bypassing application services to call repositories. Other projects use **open layering**, allowing a layer to call past an intermediate layer in justified cases, such as simple read queries. Both can be reasonable if the rule is agreed upon and does not blur ownership.
 
-Không nên đánh giá một thiết kế chỉ bằng số lần nhảy qua interface. Một abstraction có ích khi nó bảo vệ hợp đồng, tách lý do thay đổi hoặc tạo điểm kiểm thử. Nếu lớp trung gian chỉ chuyển tiếp tham số mà không có trách nhiệm rõ, nó có thể làm việc đọc mã khó hơn.
+Do not judge a design solely by the number of hops through interfaces. An abstraction is useful when it protects a contract, separates reasons to change, or provides a testing seam. If a middle layer merely forwards parameters with no clear responsibility, it can make the code harder to read.
 
-## 8. Những dấu hiệu thiết kế có vấn đề
+## 8. Signs of Design Problems
 
-| Dấu hiệu | Rủi ro | Hướng review |
+| Symptom | Risk | Review Direction |
 |---|---|---|
-| Fat controller | Giao thức, nghiệp vụ và lưu trữ trộn lẫn | Chuyển điều phối vào use case; đưa quy tắc vào mô hình phù hợp |
-| Application service chứa mọi phép tính | Quy tắc miền phân tán trong các luồng use case | Xác định hành vi thuộc entity, value object hoặc domain service |
-| Anemic model trong miền nhiều quy tắc | Trạng thái có thể bị thay đổi tùy tiện | Bảo vệ bất biến bằng hành vi có tên rõ |
-| Repository quá tổng quát hoặc quá lớn | Caller khó hiểu truy vấn và trách nhiệm | Tổ chức hợp đồng theo nhu cầu truy cập có ý nghĩa |
-| JPA entity đi xuyên mọi tầng | Schema và ORM ảnh hưởng API/domain | Cân nhắc DTO hoặc mapper tại ranh giới có lý do |
-| Nhiều nơi cùng sửa trạng thái | Quy tắc bị sao chép, kết quả không nhất quán | Chỉ định nơi sở hữu chuyển trạng thái |
-| Phụ thuộc vòng hoặc gọi vượt tầng tùy tiện | Khó kiểm thử và thay implementation | Kiểm tra hướng phụ thuộc và quy tắc closed/open |
-| Một interface cho mọi thứ | Hợp đồng mơ hồ, abstraction phình to | Thu hẹp theo use case và khả năng caller cần |
-| Tầng logic bị tách thành quá nhiều dịch vụ triển khai | Thêm độ trễ và chi phí vận hành không cần thiết | Xác minh lý do scale, deploy hoặc ownership độc lập |
+| Fat controller | Protocol, business logic, and persistence are mixed | Move orchestration to use cases; put rules in the appropriate model |
+| Application service contains all calculations | Domain rules scattered across use case flows | Identify behaviors belonging to entities, value objects, or domain services |
+| Anemic model in a rule-heavy domain | State can be mutated arbitrarily | Protect invariants with clearly named behavioral methods |
+| Overly generic or bloated repository | Callers struggle to understand queries and responsibilities | Organize contracts around meaningful access needs |
+| JPA entity crossing every layer | Schema and ORM affect API/domain | Consider DTOs or mappers at justified boundaries |
+| Multiple places mutating the same state | Rules duplicated, inconsistent outcomes | Designate a single owner for state transitions |
+| Cyclic dependencies or arbitrary layer skipping | Hard to test and swap implementations | Check dependency direction and closed/open layering rules |
+| One interface for everything | Vague contracts, bloated abstractions | Narrow down by use case and caller needs |
+| Logical layers split into too many deployment services | Unnecessary latency and operational overhead | Verify independent scaling, deployment, or ownership rationale |
 
-Các dấu hiệu là tín hiệu để đặt câu hỏi, không phải kết luận tự động. Ví dụ, mô hình dữ liệu đơn giản có thể dùng getter/setter mà không gây hại. Một application service có thể chứa một phép tính nhỏ nếu đó là điều phối của ca sử dụng. Điều cần xem xét là độ phức tạp nghiệp vụ, số đường vào và khả năng thay đổi của hệ thống.
+Signs are prompts to ask questions, not automatic verdicts. For example, a simple data model can use getters/setters harmlessly. An application service can contain a small calculation if it is part of use case orchestration. What to evaluate is business complexity, number of entry points, and the system's rate of change.
 
-## 9. Quy trình review một thay đổi cụ thể
+## 9. Process for Reviewing a Specific Change
 
-Review theo một thay đổi thực tế thường hiệu quả hơn kiểm tra package một cách trừu tượng. Có thể đi theo các bước:
+Reviewing against a real change is usually more effective than inspecting packages in the abstract. You can follow these steps:
 
-1. **Lần theo luồng:** bắt đầu từ request, message hoặc job; theo đến nơi quyết định nghiệp vụ và nơi dữ liệu được lưu.
-2. **Đánh dấu trách nhiệm:** với mỗi lớp, ghi nó nhận dữ liệu, điều phối, quyết định quy tắc hay thực hiện lưu trữ.
-3. **Tìm nơi sở hữu quy tắc:** xác định bất biến và chuyển trạng thái quan trọng có một nơi bảo vệ hay đang bị lặp lại.
-4. **Đọc hợp đồng:** xem kiểu đầu vào/đầu ra, exception, nullability, đơn vị và tác dụng phụ.
-5. **Kiểm tra phụ thuộc:** xác định ai import hoặc gọi ai; tìm phụ thuộc ngược, vòng hoặc chi tiết framework bị rò rỉ.
-6. **Kiểm tra transaction và side effect:** xác định thay đổi nào phải commit cùng nhau, lời gọi mạng nào xảy ra ngoài transaction và cách phục hồi.
-7. **Đánh giá kiểm thử:** xem quy tắc được unit test ở đâu, hợp đồng được integration test thế nào và luồng giữa các tầng có được kiểm tra không.
-8. **Đánh giá chi phí:** abstraction hoặc tầng mới có giải quyết vấn đề thực tế không, hay chỉ tăng số lớp và lần chuyển tiếp?
+1. **Trace the flow:** start from a request, message, or job; follow it to where business decisions are made and where data is saved.
+2. **Label responsibilities:** for each class, note whether it receives data, orchestrates, decides rules, or performs persistence.
+3. **Find rule ownership:** determine whether key invariants and state transitions have a single protector or are being duplicated.
+4. **Read contracts:** inspect input/output types, exceptions, nullability, units, and side effects.
+5. **Check dependencies:** identify who imports or calls whom; look for reversed dependencies, cycles, or leaked framework details.
+6. **Check transactions and side effects:** identify which changes must commit together, which network calls occur outside transactions, and recovery strategies.
+7. **Evaluate testing:** see where rules are unit tested, how contracts are integration tested, and whether cross-layer flows are covered.
+8. **Assess cost:** does a new abstraction or layer solve a real problem, or merely increase class count and indirection?
 
-Khi review, hãy yêu cầu bằng chứng cụ thể: một phương thức đang chứa quy tắc nào, một kiểu dữ liệu đang làm rò rỉ chi tiết gì, hoặc một caller nào phụ thuộc vào hành vi ngầm. Nhận xét như “controller quá dày” chỉ hữu ích khi chỉ ra phần trách nhiệm nào đang thuộc về tầng khác và vì sao việc tách ra làm hợp đồng rõ hơn.
+During review, ask for concrete evidence: which rule a method contains, which detail a data type is leaking, or which caller relies on implicit behavior. A comment like "controller is too fat" is only helpful when pointing out which responsibility belongs to another layer and why separating it makes the contract clearer.
 
-## 10. Checklist đánh giá trách nhiệm, hợp đồng và ownership
+## 10. Checklist for Evaluating Responsibilities, Contracts, and Ownership
 
-Có thể dùng checklist sau trong pull request hoặc buổi review kiến trúc:
+You can use the following checklist in pull requests or architecture review sessions:
 
-- [ ] Mỗi thành phần có mục đích và lý do thay đổi tương đối rõ.
-- [ ] Controller xử lý giao thức và chuyển đổi dữ liệu; không tự sở hữu quy tắc miền.
-- [ ] Application service thể hiện trình tự ca sử dụng và các ranh giới công việc.
-- [ ] Quy tắc và bất biến quan trọng được bảo vệ tại mô hình hoặc dịch vụ nghiệp vụ phù hợp.
-- [ ] Repository/adapter đóng gói truy vấn và chi tiết lưu trữ.
-- [ ] Hợp đồng đầu vào, đầu ra, lỗi và tác dụng phụ đủ rõ cho caller.
-- [ ] Kiểu HTTP, JPA hoặc SQL không rò rỉ qua ranh giới nếu caller không cần chúng.
-- [ ] Có nơi chịu trách nhiệm rõ cho mỗi chuyển trạng thái và nguồn dữ liệu có thẩm quyền.
-- [ ] Hướng phụ thuộc không tạo vòng hoặc phụ thuộc ngược khó giải thích.
-- [ ] Transaction chỉ bao phủ các thay đổi dữ liệu cần commit cùng nhau.
-- [ ] Lời gọi mạng và side effect có cơ chế timeout, retry, idempotency hoặc phục hồi phù hợp.
-- [ ] Có unit test cho quy tắc, integration test cho adapter và kiểm thử hợp đồng cho ranh giới quan trọng.
-- [ ] Tầng hoặc dịch vụ triển khai mới có lý do rõ về scale, vận hành, bảo mật hoặc vòng đời phát hành.
+- [ ] Each component has a relatively clear purpose and reason to change.
+- [ ] Controllers handle protocol concerns and data translation; they do not own domain rules.
+- [ ] Application services express use case sequencing and units of work.
+- [ ] Key rules and invariants are protected in the appropriate business models or services.
+- [ ] Repositories/adapters encapsulate queries and storage details.
+- [ ] Input, output, error, and side-effect contracts are clear enough for callers.
+- [ ] HTTP, JPA, or SQL types do not leak across boundaries if callers do not need them.
+- [ ] There is a clear responsible owner for each state transition and an authoritative data source.
+- [ ] Dependency directions do not form cycles or hard-to-explain reversed dependencies.
+- [ ] Transactions only cover data changes that must commit together.
+- [ ] Network calls and side effects have appropriate timeout, retry, idempotency, or recovery mechanisms.
+- [ ] There are unit tests for rules, integration tests for adapters, and contract tests for critical boundaries.
+- [ ] New layers or deployment services have clear justification in scale, operations, security, or release lifecycle.
 
-Không cần mọi dự án áp dụng cùng một cấu trúc lớp hoặc cùng một bộ công nghệ. Checklist giúp nhóm phát hiện trách nhiệm mơ hồ, hợp đồng dễ vỡ và quyền sở hữu bị chia sẻ thiếu kiểm soát. Các ngoại lệ nên được giải thích bằng nhu cầu cụ thể của hệ thống.
+Not every project needs the same class structure or technology stack. The checklist helps teams spot ambiguous responsibilities, fragile contracts, and uncontrolled shared ownership. Exceptions should be explained by specific system needs.
 
-## 11. Cách đưa ra nhận xét review có thể hành động
+## 11. How to Give Actionable Review Feedback
 
-Một nhận xét tốt mô tả vị trí, tác động và hướng cải thiện. Ví dụ:
+Good feedback describes the location, impact, and improvement direction. For example:
 
-- **Chưa rõ:** “Logic này sai tầng.”
-- **Cụ thể hơn:** “`OrderController.cancel()` tự kiểm tra trạng thái và đặt `CANCELLED`. Message handler có thể bỏ qua điều kiện này. Đề nghị đưa điều kiện chuyển trạng thái vào `Order.cancel()` để mọi đường gọi cùng tuân thủ bất biến.”
+- **Unclear:** "This logic is in the wrong layer."
+- **More specific:** "`OrderController.cancel()` checks status itself and sets `CANCELLED`. Message handlers could bypass this condition. Suggest moving the state transition check into `Order.cancel()` so all call paths enforce the invariant."
 
-Hoặc:
+Or:
 
-- **Chưa rõ:** “Repository đang làm quá nhiều.”
-- **Cụ thể hơn:** “`OrderRepository` đang quyết định có được hủy đơn hay không dựa trên trạng thái giao hàng. Đây là quy tắc nghiệp vụ; repository nên cung cấp dữ liệu cần thiết, còn use case/mô hình nghiệp vụ quyết định tính hợp lệ.”
+- **Unclear:** "The repository is doing too much."
+- **More specific:** "`OrderRepository` is deciding whether an order can be cancelled based on shipping status. That is a business rule; the repository should provide the needed data while the use case/business model decides validity."
 
-Hoặc:
+Or:
 
-- **Chưa rõ:** “DTO chưa tốt.”
-- **Cụ thể hơn:** “Response hiện trả `OrderJpaEntity` và làm lộ tên quan hệ JPA cùng các trường nội bộ. Một `OrderResponse` riêng sẽ giúp API giữ hợp đồng ổn định khi schema hoặc mapping thay đổi.”
+- **Unclear:** "The DTO is not good."
+- **More specific:** "The response currently returns `OrderJpaEntity`, exposing JPA relationship names and internal fields. A dedicated `OrderResponse` will help the API keep a stable contract when schemas or mappings change."
 
-Nhận xét review nên phân biệt lỗi thực tế với đề xuất phong cách. Nếu thiết kế hiện tại đáp ứng hợp đồng, dễ kiểm thử và không có rủi ro thay đổi đáng kể, không cần yêu cầu tái cấu trúc chỉ để giống một sơ đồ mẫu.
+Review comments should distinguish real flaws from stylistic preferences. If the current design fulfills contracts, is easy to test, and carries no significant change risk, do not demand refactoring merely to match a textbook diagram.
 
-## 12. Nguyên tắc kết luận khi đánh giá thiết kế phân tầng
+## 12. Concluding Principles When Evaluating Layered Design
 
-Một thiết kế phân tầng tốt giúp người đọc trả lời được: dữ liệu đi vào ở đâu, ca sử dụng được điều phối ở đâu, quy tắc được bảo vệ ở đâu, và chi tiết lưu trữ được thực hiện ở đâu. Hợp đồng giữa các tầng cần diễn đạt đúng nhu cầu của caller; quyền sở hữu trạng thái và quy tắc phải đủ rõ để tránh nhiều thành phần cùng quyết định một việc.
+A good layered design lets readers answer: where data enters, where use cases are orchestrated, where rules are protected, and where persistence details are executed. Contracts between layers should express the caller's actual needs; ownership of state and rules must be clear enough to prevent multiple components from deciding the same thing.
 
-Khi review, hãy ưu tiên những vấn đề có ảnh hưởng đến tính đúng đắn, khả năng thay đổi, kiểm thử và vận hành. Không có một số tầng, một kiểu repository hay một mức độ DDD bắt buộc cho mọi hệ thống. Điều cần đạt là trách nhiệm có chủ đích, hợp đồng có thể hiểu và phụ thuộc có thể giải thích. Nếu một tầng mới hoặc abstraction mới không làm rõ một trong những điều đó, hãy xem xét liệu độ phức tạp bổ sung có thực sự cần thiết hay không.
-
+When reviewing, prioritize issues affecting correctness, changeability, testability, and operations. There is no mandatory number of layers, repository style, or level of DDD for every system. What to strive for is intentional responsibility, understandable contracts, and explainable dependencies. If a new layer or abstraction does not clarify one of those, reconsider whether the added complexity is truly necessary.

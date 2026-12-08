@@ -1,8 +1,8 @@
-# Hiển thị hover
+# Hover Display
 
-Trong một trình soạn thảo DSL (*Domain-Specific Language* – ngôn ngữ chuyên biệt theo miền), **hiển thị hover** (*hover display* hoặc *hover information*) là tính năng hiện một bảng thông tin ngắn khi người dùng đưa con trỏ chuột lên một vị trí trong mã nguồn. Thông tin thường giải thích symbol đang được trỏ tới, kiểu dữ liệu, chữ ký hàm, tài liệu hướng dẫn, giá trị hoặc cảnh báo liên quan.
+In a DSL (*Domain-Specific Language*) editor, **hover display** (or *hover information*) is a feature that shows a concise information panel when the user hovers the mouse pointer over a location in source code. The information typically explains the hovered symbol, data type, function signature, documentation, inferred value, or related warnings.
 
-Ví dụ, người dùng viết:
+For example, suppose the user writes:
 
 ```text
 service "catalog" {
@@ -11,38 +11,38 @@ service "catalog" {
 }
 ```
 
-Khi di chuyển con trỏ lên `replicas`, editor có thể hiển thị:
+When hovering over `replicas`, the editor might show:
 
 ```text
 replicas: Integer
-Số lượng instance của dịch vụ.
-Giá trị hợp lệ: số nguyên dương.
+Number of service instances.
+Valid values: positive integer.
 ```
 
-Khi trỏ vào `region`, hover có thể cho biết kiểu, mô tả trường, các giá trị được hỗ trợ hoặc liên kết đến tài liệu cấu hình.
+When hovering over `region`, hover can show its type, field description, supported values, or a link to configuration docs.
 
-Hover giúp người dùng hiểu mã ngay tại vị trí đang làm việc mà không phải chuyển sang tài liệu khác hoặc tìm định nghĩa thủ công. Nó đặc biệt hữu ích với DSL có nhiều thuộc tính, kiểu miền, hàm tích hợp và quy tắc cấu hình.
+Hover helps users understand code right where they are working without switching to external documentation or manually hunting down definitions. It is especially valuable for DSLs with many attributes, domain types, built-in functions, and configuration rules.
 
-## 1. Hover trong trải nghiệm editor
+## 1. Hover in the Editor Experience
 
-Hover là một dạng trợ giúp theo ngữ cảnh (*contextual assistance*). Editor xác định vị trí con trỏ, hỏi language service thông tin phù hợp với vị trí đó, rồi hiển thị kết quả trong một popup hoặc tooltip.
+Hover is a form of *contextual assistance*. The editor identifies the pointer location, asks the language service for relevant information at that location, and renders the result in a popup or tooltip.
 
-Thông tin có thể gồm:
+Displayed info can include:
 
-- Tên và loại symbol đang được trỏ tới.
-- Kiểu dữ liệu của biến, thuộc tính hoặc biểu thức.
-- Chữ ký hàm, tham số và kiểu trả về.
-- Mô tả tài liệu (*documentation*) của symbol.
-- Giá trị hoặc biểu thức đã được suy luận.
-- Thông tin về enum, constant hoặc literal.
-- Cảnh báo, deprecation hoặc trạng thái không còn được khuyến nghị.
-- Tài liệu ngắn về quy tắc DSL hoặc cú pháp hiện tại.
+- Name and kind of the hovered symbol.
+- Data type of a variable, property, or expression.
+- Function signature, parameters, and return type.
+- Symbol documentation.
+- Inferred value or evaluated expression.
+- Details on enums, constants, or literals.
+- Warnings, deprecations, or discouraged usage notices.
+- Brief notes on DSL rules or active syntax.
 
-Hover thường chỉ hiển thị thông tin để đọc. Nó khác với completion, nơi editor đề xuất những nội dung có thể chèn vào mã; khác với go to definition, nơi editor điều hướng đến vị trí khai báo; và khác với diagnostic, nơi editor báo một vấn đề cần chú ý.
+Hover is typically read-only informational display. It differs from completion, where the editor proposes insertable code; from go to definition, where the editor jumps to a declaration; and from diagnostics, where the editor continuously reports issues needing attention.
 
-### 1.1. Ví dụ về các loại hover
+### 1.1. Examples of Hover Types
 
-Với DSL khai báo dịch vụ:
+In a service declaration DSL:
 
 ```text
 service "catalog" {
@@ -52,20 +52,20 @@ service "catalog" {
 }
 ```
 
-Hover có thể cung cấp nội dung khác nhau tùy vị trí:
+Hover can supply different info depending on position:
 
-| Vị trí | Thông tin có thể hiển thị |
+| Position | Displayed Information |
 |---|---|
-| `replicas` | Kiểu `Integer`, mô tả thuộc tính, giới hạn giá trị |
-| `3` | Kiểu literal, giá trị suy luận, đơn vị nếu có |
-| `image` | Kiểu `String`, mô tả thuộc tính và ví dụ |
-| `deploy` | Chữ ký hàm, tham số, kiểu trả về |
-| `region` trong lời gọi | Tên tham số, kiểu, giá trị được chấp nhận |
-| Tên enum | Mô tả thành viên và trạng thái deprecated nếu có |
+| `replicas` | Type `Integer`, property description, value bounds |
+| `3` | Literal type, inferred value, units if any |
+| `image` | Type `String`, property description and examples |
+| `deploy` | Function signature, parameters, return type |
+| `region` in call | Parameter name, type, accepted values |
+| Enum name | Member description and deprecation notice if any |
 
-### 1.2. Hover theo vị trí, không chỉ theo từ
+### 1.2. Hover by Position, Not Just by Word
 
-Một chuỗi ký tự giống nhau có thể đại diện cho các symbol khác nhau tùy phạm vi.
+Identical character strings can represent different symbols depending on scope.
 
 ```text
 namespace billing {
@@ -77,64 +77,64 @@ namespace inventory {
 }
 ```
 
-Nếu hover lên `Invoice` trong namespace `billing`, editor phải hiển thị tài liệu của `billing.Invoice`; trong namespace `inventory`, nó phải hiển thị tài liệu của `inventory.Invoice`.
+Hovering over `Invoice` in namespace `billing` must display documentation for `billing.Invoice`; in namespace `inventory`, it must display documentation for `inventory.Invoice`.
 
-Vì vậy, hover chất lượng cao thường dựa trên kết quả phân giải tên và symbol identity, không chỉ tìm từ gần con trỏ rồi tra một bảng tên đơn giản.
+Therefore, high-quality hover relies on name resolution and symbol identity rather than simply grabbing the word near the cursor and looking up a flat name table.
 
-## 2. Luồng xử lý hover
+## 2. Hover Processing Flow
 
-Một tính năng hover thường phối hợp editor client, language server hoặc language service, parser, semantic analyzer và hệ thống tài liệu.
+A hover feature typically coordinates the editor client, language server or language service, parser, semantic analyzer, and documentation store.
 
 ```text
-Người dùng đặt con trỏ lên mã
+User hovers pointer over code
             |
             v
-Editor xác định document và position
+Editor determines document and position
             |
             v
-Gửi yêu cầu hover đến language service
+Sends hover request to language service
             |
             v
-Tìm token / AST node tại position
+Finds token / AST node at position
             |
             v
-Phân giải symbol và kiểu dữ liệu
+Resolves symbol and data type
             |
             v
-Thu thập documentation và metadata
+Collects documentation and metadata
             |
             v
-Tạo nội dung hover có cấu trúc
+Builds structured hover content
             |
             v
-Editor hiển thị popup
+Editor renders popup
 ```
 
-Tùy kiến trúc, một số bước có thể đã được tính trước. Ví dụ, AST, symbol table và type information có thể được lưu trong workspace snapshot; khi nhận yêu cầu hover, language service chỉ cần tra cứu dữ liệu đã có.
+Depending on architecture, some steps may be precomputed. For example, the AST, symbol table, and type info may live in a workspace snapshot; upon receiving a hover request, the language service simply queries existing data.
 
-### 2.1. Xác định document
+### 2.1. Identifying the Document
 
-Editor cần gửi định danh tài liệu đang mở, thường là URI hoặc một document handle. URI giúp language service phân biệt những tệp có cùng tên nhưng nằm ở thư mục khác nhau.
+The editor must send the identifier of the open document, typically a URI or document handle. URIs let the language service distinguish files sharing the same filename in different folders.
 
-### 2.2. Xác định position
+### 2.2. Identifying the Position
 
-Vị trí hover thường được gửi dưới dạng dòng và cột hoặc offset. Language service cần quy đổi chính xác về vị trí trong nội dung tài liệu, có xét quy ước encoding mà giao thức sử dụng.
+The hover position is typically sent as line and column or offset. The language service must translate it accurately into the document text, respecting the protocol's position encoding convention.
 
-### 2.3. Tìm node hoặc symbol
+### 2.3. Finding the Node or Symbol
 
-Language service tìm token, AST node hoặc semantic token chứa vị trí được yêu cầu. Nếu con trỏ nằm trên identifier, nó có thể tra symbol reference tương ứng. Nếu con trỏ nằm trên biểu thức, nó có thể lấy kiểu suy luận của biểu thức đó.
+The language service locates the token, AST node, or semantic token enclosing the requested position. If over an identifier, it looks up the corresponding symbol reference. If over an expression, it retrieves the inferred type of that expression.
 
-### 2.4. Tạo nội dung và trả kết quả
+### 2.4. Generating Content and Returning Results
 
-Sau khi có thông tin, service tạo nội dung hover. Kết quả có thể gồm nội dung định dạng Markdown hoặc plaintext, cùng một source range tùy giao thức.
+Once details are gathered, the service constructs the hover payload. Results can contain Markdown or plaintext formatted content, optionally accompanied by a source range depending on the protocol.
 
-## 3. Hover và Language Server Protocol
+## 3. Hover and the Language Server Protocol
 
-Một editor có thể tích hợp trực tiếp với compiler hoặc language service riêng. Một cách phổ biến để hỗ trợ nhiều editor là dùng **Language Server Protocol (LSP)**. LSP định nghĩa giao tiếp giữa editor client và language server cho các tính năng như hover, completion, diagnostics và go to definition.
+An editor can integrate directly with a dedicated compiler or language service. A common way to support many editors is the **Language Server Protocol (LSP)**. LSP defines communication between editor clients and language servers for features such as hover, completion, diagnostics, and go to definition.
 
-Trong LSP, client gửi yêu cầu `textDocument/hover` với tài liệu và vị trí con trỏ. Server trả về một `Hover` chứa nội dung và có thể kèm range.
+In LSP, the client sends a `textDocument/hover` request with the document and cursor position. The server returns a `Hover` containing content and an optional range.
 
-Ví dụ JSON minh họa yêu cầu:
+Illustrative JSON request example:
 
 ```json
 {
@@ -153,7 +153,7 @@ Ví dụ JSON minh họa yêu cầu:
 }
 ```
 
-Server có thể trả về nội dung dạng Markdown:
+The server might return Markdown content:
 
 ```json
 {
@@ -162,111 +162,111 @@ Server có thể trả về nội dung dạng Markdown:
   "result": {
     "contents": {
       "kind": "markdown",
-      "value": "**replicas**: `Integer`\n\nSố lượng instance của dịch vụ."
+      "value": "**replicas**: `Integer`\n\nNumber of service instances."
     }
   }
 }
 ```
 
-Đây là ví dụ rút gọn để minh họa cấu trúc. Tên trường, quy tắc position encoding và chi tiết tương thích cần tuân theo phiên bản LSP mà client/server hỗ trợ.
+This is a simplified example illustrating structure. Field names, position encoding rules, and compatibility details must follow the LSP version supported by the client and server.
 
 ### 3.1. `textDocument/hover`
 
-Đây là request client gửi khi cần thông tin hover. Server nhận document URI và position, sau đó trả về hover hoặc `null` nếu không có thông tin phù hợp.
+This is the request sent by the client when hover info is needed. The server receives the document URI and position, then returns hover content or `null` if no relevant info exists.
 
-### 3.2. Nội dung hover
+### 3.2. Hover Content
 
-LSP cho phép nội dung có định dạng, phổ biến là Markdown hoặc plaintext. Markdown giúp trình bày tên symbol, code block, danh sách tham số và liên kết tài liệu.
+LSP supports formatted content, commonly Markdown or plaintext. Markdown allows rendering symbol names, code blocks, parameter lists, and documentation links cleanly.
 
 ### 3.3. Range
 
-Kết quả hover có thể chứa range mà nội dung áp dụng. Range giúp client biết vùng văn bản liên quan, nhưng việc hiển thị popup cụ thể do editor quyết định.
+A hover response can include the range to which the content applies. The range informs the client of the related text span, while exact popup placement is decided by the editor.
 
-### 3.4. Khả năng của client
+### 3.4. Client Capabilities
 
-Không phải editor nào cũng hiển thị mọi định dạng hoặc tính năng phụ giống nhau. Language server nên trả nội dung theo khả năng được thương lượng hoặc quy ước mà client hỗ trợ.
+Not all editors render every formatting feature or extension identically. The language server should emit content matching negotiated capabilities or conventions supported by the client.
 
-## 4. Xác định đối tượng được hover
+## 4. Identifying the Hovered Target
 
-Việc tìm đối tượng tại vị trí con trỏ là bước nền tảng. Có thể có nhiều trường hợp:
+Finding the target at the cursor position is the foundational step. Many cases arise:
 
-- Con trỏ nằm trên identifier.
-- Con trỏ nằm trên tên hàm hoặc tên kiểu.
-- Con trỏ nằm trên tên tham số.
-- Con trỏ nằm trên literal.
-- Con trỏ nằm trên toán tử.
-- Con trỏ nằm trên keyword.
-- Con trỏ nằm trong comment hoặc string literal.
-- Con trỏ nằm trên khoảng trắng hoặc vị trí không có node.
+- Cursor over an identifier.
+- Cursor over a function name or type name.
+- Cursor over a parameter name.
+- Cursor over a literal.
+- Cursor over an operator.
+- Cursor over a keyword.
+- Cursor inside a comment or string literal.
+- Cursor over whitespace or a position with no node.
 
-### 4.1. Hover trên identifier
+### 4.1. Hovering an Identifier
 
-Ví dụ:
+For example:
 
 ```text
 customerId = customer.id
 ```
 
-Hover trên `customerId` có thể cho biết biến có kiểu gì và được khai báo ở đâu. Hover trên `customer` có thể hiển thị kiểu của biến; hover trên `id` có thể hiển thị kiểu và tài liệu của thuộc tính.
+Hovering `customerId` can show the variable's type and declaration location. Hovering `customer` shows the variable's type; hovering `id` shows the property's type and documentation.
 
-### 4.2. Hover trên hàm
+### 4.2. Hovering a Function
 
-Ví dụ:
+For example:
 
 ```text
 result = calculateTotal(items, taxRate)
 ```
 
-Hover trên `calculateTotal` có thể hiển thị:
+Hovering `calculateTotal` might display:
 
 ```text
 calculateTotal(items: List<Item>, taxRate: Decimal): Money
 
-Tính tổng giá trị các mặt hàng sau khi áp dụng thuế.
+Calculates the total value of items after applying tax.
 ```
 
-### 4.3. Hover trên tham số
+### 4.3. Hovering a Parameter
 
-Nếu con trỏ nằm trên `taxRate` trong lời gọi có tên tham số, editor có thể hiển thị mô tả tham số và kiểu mong đợi.
+If the cursor is over `taxRate` in a named-argument call, the editor can show the parameter description and expected type.
 
-### 4.4. Hover trên literal
+### 4.4. Hovering a Literal
 
-Với:
+Given:
 
 ```text
 timeout = 30s
 ```
 
-Hover trên `30s` có thể hiển thị kiểu `Duration`, giá trị chuẩn hóa tương đương 30 giây hoặc quy tắc đơn vị của DSL.
+Hovering `30s` can display type `Duration`, its normalized equivalent of 30 seconds, or the DSL's unit rules.
 
-### 4.5. Hover trên keyword
+### 4.5. Hovering a Keyword
 
-Một số editor cung cấp mô tả cú pháp cho keyword như `workflow`, `retry`, `transaction` hoặc `match`. Nội dung có thể lấy từ grammar documentation hoặc metadata của language server.
+Some editors provide syntax descriptions for keywords such as `workflow`, `retry`, `transaction`, or `match`. Content can come from grammar documentation or language server metadata.
 
-### 4.6. Hover trên comment và string
+### 4.6. Hovering Comments and Strings
 
-Nếu vị trí nằm trong comment hoặc string literal, server có thể trả về thông tin về escape sequence, interpolation hoặc quy tắc định dạng. Nếu không có nội dung hữu ích, trả `null` là hợp lý.
+Inside comments or string literals, the server can show information on escape sequences, interpolation, or formatting rules. If nothing useful applies, returning `null` is appropriate.
 
-## 5. Hover dựa trên semantic analysis
+## 5. Semantic-Analysis-Driven Hover
 
-Hover hữu ích nhất khi phản ánh ý nghĩa thực tế của mã. Vì vậy, nó thường sử dụng kết quả semantic analysis.
+Hover is most useful when it reflects the actual meaning of code, so it typically leverages semantic analysis results.
 
-### 5.1. Symbol resolution
+### 5.1. Symbol Resolution
 
-Với tên `Customer`, analyzer cần biết nó trỏ đến khai báo nào trong namespace, module và import hiện tại. Hover có thể sử dụng symbol ID để lấy tài liệu và metadata đúng.
+Given a name `Customer`, the analyzer must know which declaration it resolves to under the active namespace, module, and imports. Hover uses the symbol ID to fetch the exact documentation and metadata.
 
-### 5.2. Type information
+### 5.2. Type Information
 
-Type checker có thể cung cấp:
+The type checker can provide:
 
-- Kiểu khai báo của biến.
-- Kiểu suy luận của biểu thức.
-- Kiểu tham số và kiểu trả về.
-- Kiểu generic sau khi thay thế type arguments.
-- Kiểu nullable hoặc optional.
-- Kiểu literal hoặc constant value.
+- Declared type of a variable.
+- Inferred type of an expression.
+- Parameter and return types.
+- Generic types after type argument substitution.
+- Nullable or optional types.
+- Literal types or constant values.
 
-Ví dụ:
+For example:
 
 ```text
 let subtotal = 120.50
@@ -274,46 +274,46 @@ let tax = subtotal * 0.1
 let total = subtotal + tax
 ```
 
-Hover trên `total` có thể hiển thị `Decimal` nếu DSL suy luận kiểu thập phân cho các biểu thức này.
+Hovering `total` can display `Decimal` if the DSL infers decimal types for these expressions.
 
-### 5.3. Generic type
+### 5.3. Generic Types
 
-Với:
+Given:
 
 ```text
 repository: Repository<Customer>
 ```
 
-Hover nên hiển thị kiểu đã được áp dụng `Customer`, không chỉ dạng tổng quát `Repository<T>` nếu type checker đã có thông tin cụ thể.
+Hover should show the instantiated type with `Customer` applied, rather than only the uninstantiated `Repository<T>`, when the type checker has concrete information.
 
-### 5.4. Overload resolution
+### 5.4. Overload Resolution
 
-Một tên hàm có thể có nhiều overload. Hover tại một lời gọi cụ thể nên ưu tiên chữ ký đã được resolver chọn. Nếu chưa đủ thông tin để phân biệt, server có thể hiển thị các overload phù hợp hoặc thông báo chưa thể xác định.
+A function name can have multiple overloads. Hovering a specific call site should prioritize the signature selected by the resolver. If information is insufficient to disambiguate, the server can show candidate overloads or note that it is undetermined.
 
-### 5.5. Type inference chưa hoàn tất
+### 5.5. Incomplete Type Inference
 
-Trong lúc người dùng đang gõ, biểu thức có thể chưa hoàn chỉnh. Hover có thể hiển thị kiểu tạm thời, thông tin một phần hoặc không trả kết quả. Không nên khẳng định một kiểu cuối cùng nếu analyzer chưa đủ dữ liệu.
+While the user types, an expression may be incomplete. Hover can show a tentative type, partial information, or nothing. Avoid stating a final type with certainty when the analyzer lacks complete data.
 
-## 6. Nội dung hover cho từng loại symbol
+## 6. Hover Content by Symbol Kind
 
-Một hover provider có thể dùng template khác nhau tùy loại symbol.
+A hover provider can apply different templates depending on symbol kind.
 
-| Loại symbol | Nội dung phù hợp |
+| Symbol Kind | Appropriate Content |
 |---|---|
-| Variable | Tên, kiểu, giá trị suy luận, vị trí khai báo |
-| Field/property | Kiểu, mô tả, default, constraint |
-| Function | Chữ ký, tham số, kiểu trả về, documentation |
-| Model/type | Tên đầy đủ, fields, generic parameters, mô tả |
-| Enum member | Enum cha, giá trị, ý nghĩa |
-| Constant | Kiểu và giá trị hằng |
-| Keyword | Ý nghĩa cú pháp và ví dụ |
-| Operator | Kiểu toán hạng, kết quả và semantics |
-| Resource | Loại tài nguyên, thuộc tính và trạng thái |
-| Deprecated symbol | Lý do deprecated, phiên bản và thay thế đề xuất |
+| Variable | Name, type, inferred value, declaration location |
+| Field/property | Type, description, default, constraints |
+| Function | Signature, parameters, return type, documentation |
+| Model/type | Qualified name, fields, generic parameters, description |
+| Enum member | Parent enum, value, meaning |
+| Constant | Type and constant value |
+| Keyword | Syntactic meaning and examples |
+| Operator | Operand types, result type, and semantics |
+| Resource | Resource type, properties, and status |
+| Deprecated symbol | Deprecation reason, version, and recommended replacement |
 
-### 6.1. Hover cho thuộc tính DSL
+### 6.1. Hover for DSL Properties
 
-Ví dụ:
+For example:
 
 ```text
 database "orders" {
@@ -321,53 +321,53 @@ database "orders" {
 }
 ```
 
-Hover trên `replicas` có thể hiển thị:
+Hovering `replicas` might show:
 
 ```text
 replicas: Integer
 
-Số bản sao của database service.
+Number of replicas for the database service.
 
 Default: 1
 Minimum: 1
 Maximum: 10
 ```
 
-Thông tin này có thể được định nghĩa trong schema DSL, annotation hoặc metadata của compiler.
+This information can come from a DSL schema, annotations, or compiler metadata.
 
-### 6.2. Hover cho hàm tích hợp
+### 6.2. Hover for Built-In Functions
 
-Một DSL có thể cung cấp hàm miền như:
+A DSL may provide domain functions such as:
 
 ```text
 publish(event: DomainEvent): Result
 ```
 
-Hover có thể giải thích hàm gửi event đến broker, nêu điều kiện lỗi và link đến tài liệu API.
+Hover can explain that the function sends an event to a broker, state error conditions, and link to API docs.
 
-### 6.3. Hover cho enum
+### 6.3. Hover for Enums
 
 ```text
 status = OrderStatus.PAID
 ```
 
-Hover trên `PAID` có thể hiển thị:
+Hovering `PAID` might display:
 
 ```text
 OrderStatus.PAID
 
-Đơn hàng đã được thanh toán thành công.
+The order has been successfully paid.
 ```
 
-### 6.4. Hover cho deprecated symbol
+### 6.4. Hover for Deprecated Symbols
 
-Nếu một thuộc tính đã deprecated:
+If a property is deprecated:
 
 ```text
 legacyRegion = "asia"
 ```
 
-Hover có thể hiển thị cảnh báo và gợi ý:
+Hover can show a notice and suggestion:
 
 ```text
 legacyRegion: String
@@ -376,23 +376,23 @@ Deprecated since version 2.4.
 Use `region` instead.
 ```
 
-Nội dung này bổ sung cho diagnostic warning, không thay thế diagnostic nếu công cụ cần báo vấn đề ở cấp file hoặc CI.
+This supplements diagnostic warnings and does not replace diagnostics when tools need file-level or CI error reporting.
 
-## 7. Kết hợp documentation với type information
+## 7. Combining Documentation with Type Information
 
-Hover thường có hai nguồn nội dung:
+Hover typically draws from two content sources:
 
-1. Thông tin do analyzer suy ra từ chương trình hiện tại.
-2. Tài liệu do người thiết kế DSL hoặc tác giả thư viện cung cấp.
+1. Information inferred by the analyzer from the current program.
+2. Documentation supplied by the DSL designer or library authors.
 
-Ví dụ, analyzer biết `timeout` có kiểu `Duration`, còn documentation giải thích đơn vị mặc định và giới hạn.
+For example, the analyzer knows `timeout` has type `Duration`, while documentation explains default units and bounds.
 
-Một cấu trúc hover có thể được xây dựng như sau:
+A hover structure can be built as:
 
 ```text
 HoverInfo {
     signature: "timeout: Duration"
-    documentation: "Thời gian tối đa chờ phản hồi."
+    documentation: "Maximum time to wait for a response."
     details: [
         "Default: 30s",
         "Minimum: 1s"
@@ -403,114 +403,114 @@ HoverInfo {
 }
 ```
 
-### 7.1. Documentation từ source comment
+### 7.1. Documentation from Source Comments
 
-DSL có thể hỗ trợ comment tài liệu:
+A DSL may support doc comments:
 
 ```text
-/// Số lượng instance của dịch vụ.
-/// Phải là số nguyên dương.
+/// Number of service instances.
+/// Must be a positive integer.
 property replicas: Integer = 1
 ```
 
-Compiler có thể gắn documentation comment với symbol `replicas`, sau đó cung cấp cho hover provider.
+The compiler can attach the doc comment to symbol `replicas` and expose it to the hover provider.
 
-### 7.2. Documentation từ schema metadata
+### 7.2. Documentation from Schema Metadata
 
-Một số DSL mô tả model bằng metadata:
+Some DSLs annotate models with metadata:
 
 ```text
-@description("Vùng triển khai của dịch vụ")
+@description("Deployment region of the service")
 @example("asia-southeast1")
 region: String
 ```
 
-Hover provider có thể đọc các annotation này và trình bày nội dung theo template.
+The hover provider reads these annotations and formats them with a template.
 
-### 7.3. Documentation từ thư viện
+### 7.3. Documentation from Libraries
 
-Nếu symbol đến từ dependency, documentation có thể được lấy từ package metadata, generated API docs hoặc symbol index của thư viện. Cần xác định version dependency để tránh hiển thị tài liệu của phiên bản khác với symbol đang được sử dụng.
+If a symbol comes from a dependency, documentation can come from package metadata, generated API docs, or the library's symbol index. Match the exact dependency version to avoid showing documentation from a different version than the symbol in use.
 
-### 7.4. Ưu tiên và hợp nhất nội dung
+### 7.4. Prioritizing and Merging Content
 
-Một symbol có thể có tài liệu từ nhiều nguồn: comment nguồn, schema registry, package docs và metadata sinh tự động. Công cụ cần quy tắc ưu tiên, tránh hiển thị trùng lặp hoặc nội dung mâu thuẫn.
+A symbol may have docs from several sources: source comments, schema registries, package docs, and generated metadata. The tool needs precedence rules to prevent duplicate text or conflicting details.
 
-## 8. Định dạng nội dung hover
+## 8. Formatting Hover Content
 
-Hover nên ngắn gọn, có cấu trúc và dễ quét mắt. Markdown thường hữu ích vì hỗ trợ tiêu đề, code, danh sách và liên kết.
+Hover should be concise, structured, and easy to scan. Markdown is typically effective because it supports headings, code blocks, lists, and links.
 
-Ví dụ:
+For example:
 
 ```markdown
 **calculateTotal**(`items: List<Item>`): `Money`
 
-Tính tổng giá trị của danh sách mặt hàng.
+Calculates the total value of a list of items.
 
 **Parameters**
-- `items`: Các mặt hàng cần tính.
+- `items`: Items to calculate.
 
 **Returns**
-- `Money`: Tổng giá trị trước khi ghi nhận hóa đơn.
+- `Money`: Total value before invoicing.
 ```
 
-### 8.1. Hiển thị chữ ký trước
+### 8.1. Show Signatures First
 
-Với function hoặc method, chữ ký thường là thông tin người dùng cần nhanh nhất. Documentation dài có thể đặt phía dưới.
+For functions or methods, the signature is usually what users check first. Longer documentation can sit below it.
 
-### 8.2. Dùng code formatting cho tên kỹ thuật
+### 8.2. Use Code Formatting for Technical Names
 
-Tên symbol, kiểu, tham số và literal thường dễ đọc hơn khi dùng inline code hoặc code block.
+Symbol names, types, parameters, and literals read more cleanly in inline code or code blocks.
 
-### 8.3. Tránh nội dung quá dài
+### 8.3. Avoid Overly Long Content
 
-Hover không phải trang tài liệu đầy đủ. Nếu documentation dài, nên hiển thị phần tóm tắt và liên kết mở tài liệu chi tiết. Nội dung quá dài có thể che mã và khiến người dùng khó điều hướng.
+Hover is not a full documentation page. If docs are long, show a summary plus a link to open full documentation. Excessively tall popups obscure code and impede navigation.
 
-### 8.4. Liên kết tài liệu
+### 8.4. Documentation Links
 
-Có thể cung cấp link đến API reference hoặc hướng dẫn. Link cần trỏ đến đúng version của thư viện hoặc DSL để người dùng không đọc nhầm tài liệu mới hơn/cũ hơn.
+Provide links to API references or guides. Point links to the matching version of the library or DSL so users do not read outdated or future documentation.
 
-### 8.5. Nội dung có thể copy
+### 8.5. Copyable Content
 
-Một số editor cho phép chọn và copy nội dung hover. Nên giữ định dạng văn bản rõ ràng và không dựa hoàn toàn vào màu sắc hoặc biểu tượng để truyền đạt ý nghĩa.
+Some editors allow selecting and copying hover text. Keep text formatting clean and avoid relying entirely on color or icons to convey meaning.
 
-## 9. Hover cho diagnostics và cảnh báo
+## 9. Hover for Diagnostics and Warnings
 
-Hover có thể bổ sung thông tin về diagnostic tại vị trí đang trỏ tới.
+Hover can supplement diagnostic messages at the hovered position.
 
-Ví dụ:
+For example:
 
 ```text
 replicas = 0
 ```
 
-Nếu quy tắc yêu cầu số nguyên dương, hover có thể giải thích:
+If a rule requires a positive integer, hover might explain:
 
 ```text
 replicas: Integer
 
-Số lượng instance phải lớn hơn 0.
+Number of instances must be greater than 0.
 Current value: 0
 ```
 
-Tuy nhiên, diagnostic vẫn là cơ chế riêng để báo lỗi. Hover chỉ xuất hiện khi người dùng chủ động trỏ vào vị trí; một lỗi cần được hiển thị liên tục trong Problems panel hoặc dưới dạng underline thì không nên chỉ dựa vào hover.
+Still, diagnostics remain a dedicated mechanism for reporting problems. Hover appears only when the user actively points at a location; errors needing persistent visibility in a Problems panel or underline must never rely solely on hover.
 
-### 9.1. Diagnostic code
+### 9.1. Diagnostic Codes
 
-Nếu có mã lỗi, hover có thể hiển thị mã cùng liên kết giải thích. Điều này giúp người dùng tra cứu chi tiết mà không làm thông điệp chính quá dài.
+If error codes exist, hover can show the code with an explanation link. This lets users look up details without inflating the primary message.
 
-### 9.2. Quick fix
+### 9.2. Quick Fixes
 
-Hover có thể giải thích cách sửa, nhưng thao tác áp dụng quick fix thường thuộc code action. Không nên làm cho việc hover tự động sửa nội dung mà không có hành động rõ ràng từ người dùng.
+Hover can explain how to fix an issue, while applying a quick fix belongs to code actions. Hovering should never silently modify file contents without explicit user action.
 
-### 9.3. Lỗi cú pháp
+### 9.3. Syntax Errors
 
-Nếu parser chưa tạo được node đáng tin cậy tại vị trí đó, service có thể hiển thị thông tin grammar hoặc expected token. Nếu không có thông tin chính xác, trả về không có hover tốt hơn là tạo một mô tả đoán.
+If the parser has not produced a reliable node at that spot, the service can show grammar hints or expected tokens. When no accurate information is available, returning no hover is better than inventing a guess.
 
-## 10. Thiết kế hover provider
+## 10. Designing a Hover Provider
 
-Trong kiến trúc language service, hover provider là thành phần nhận document và position rồi trả nội dung hover.
+In language service architecture, a hover provider accepts a document and position and returns hover content.
 
-Một interface khái niệm:
+A conceptual interface:
 
 ```text
 HoverProvider {
@@ -518,18 +518,18 @@ HoverProvider {
 }
 ```
 
-Provider có thể phối hợp nhiều thành phần:
+The provider can coordinate several components:
 
-- Syntax service tìm node.
-- Symbol resolver xác định symbol.
-- Type service cung cấp kiểu.
-- Documentation provider lấy mô tả.
-- Diagnostic service lấy cảnh báo liên quan.
-- Renderer định dạng nội dung theo khả năng client.
+- Syntax service to locate the node.
+- Symbol resolver to identify the symbol.
+- Type service to supply types.
+- Documentation provider to retrieve descriptions.
+- Diagnostic service to fetch related warnings.
+- Renderer to format content per client capabilities.
 
-### 10.1. Tách provider theo loại thông tin
+### 10.1. Separating Providers by Information Kind
 
-Có thể có provider cho:
+There can be dedicated providers for:
 
 - Symbol hover.
 - Type hover.
@@ -538,88 +538,88 @@ Có thể có provider cho:
 - Keyword hover.
 - Diagnostic hover.
 
-Một orchestrator kết hợp kết quả theo thứ tự ưu tiên. Ví dụ, hover trên identifier đã resolve có thể ưu tiên signature và documentation của symbol; hover trên literal có thể ưu tiên kiểu và giá trị.
+An orchestrator merges results by priority. For instance, hovering a resolved identifier prioritizes symbol signature and docs; hovering a literal prioritizes type and value.
 
-### 10.2. Quy tắc ưu tiên
+### 10.2. Priority Rules
 
-Nếu nhiều provider cùng trả kết quả, cần quy tắc xác định nội dung nào được hiển thị. Có thể hợp nhất các phần bổ sung hoặc chọn provider có độ tin cậy cao nhất.
+When multiple providers return results, rules must govern which content is shown. Complementary parts can be merged or the highest-confidence provider chosen.
 
-Không nên ghép nhiều đoạn giống nhau khiến hover lặp signature hoặc documentation.
+Do not concatenate duplicate fragments that repeat signatures or documentation.
 
-### 10.3. Không có kết quả
+### 10.3. No Result
 
-Nếu con trỏ nằm trên khoảng trắng, comment không có metadata hoặc một token không có thông tin hữu ích, provider có thể trả `null`. Popup rỗng hoặc thông điệp chung chung thường làm trải nghiệm kém hơn.
+If the cursor sits on whitespace, a metadata-free comment, or a token with no useful info, the provider can return `null`. Empty popups or generic filler degrade the experience.
 
-## 11. Hiệu năng và độ trễ
+## 11. Performance and Latency
 
-Hover là thao tác tương tác thường xuyên. Người dùng có thể di chuyển chuột liên tục qua nhiều token, nên service cần trả kết quả nhanh và tránh công việc nặng không cần thiết.
+Hover is a frequent interactive action. Users may sweep the pointer across many tokens continuously, so the service must respond fast and avoid unnecessary heavy work.
 
-### 11.1. Dùng semantic result đã có
+### 11.1. Reusing Existing Semantic Results
 
-Nếu AST, symbol index và type information đã được tính cho document version hiện tại, hover nên tra cứu những kết quả này thay vì chạy lại toàn bộ compiler pipeline.
+If the AST, symbol index, and type info have already been computed for the current document version, hover should query those structures instead of rerunning the entire compiler pipeline.
 
-### 11.2. Debounce và delay ở client
+### 11.2. Client Debouncing and Delay
 
-Editor thường chờ một khoảng ngắn sau khi con trỏ dừng trước khi gửi yêu cầu hover. Cơ chế này tránh gửi request cho mọi pixel di chuyển. Thời gian chờ là quyết định UX của client, không phải quy tắc của DSL.
+Editors normally wait briefly after the pointer stops before issuing a hover request. This prevents firing requests for every pixel moved. Dwell delay is a client UX choice, not a DSL rule.
 
-### 11.3. Hủy request cũ
+### 11.3. Canceling Stale Requests
 
-Nếu người dùng di chuyển con trỏ sang vị trí khác, request cũ có thể không còn cần thiết. Client/server nên hỗ trợ cancellation nếu giao thức cho phép và không tiếp tục tính toán tốn kém cho kết quả đã lỗi thời.
+If the user moves the pointer elsewhere, the previous request becomes obsolete. Client and server should support cancellation when the protocol permits and stop expensive computation for outdated requests.
 
-### 11.4. Không chặn giao diện
+### 11.4. Non-Blocking UI
 
-Language service có thể chạy bất đồng bộ. Editor không nên đóng băng khi hover provider truy vấn symbol index hoặc tài liệu lớn.
+Language services can run asynchronously. The editor should never freeze while the hover provider queries large symbol indexes or external docs.
 
-### 11.5. Giới hạn công việc
+### 11.5. Bounding Work
 
-Hover nên có giới hạn thời gian và kích thước nội dung. Nếu tài liệu ngoài hoặc truy vấn từ xa không phản hồi, có thể trả thông tin cục bộ trước hoặc bỏ phần không thiết yếu.
+Hover should enforce time and content-size limits. If external docs or remote lookups fail to respond promptly, return local info first or omit non-essential parts.
 
-## 12. Cache hover
+## 12. Caching Hover
 
-Hover result có thể được cache để giảm độ trễ, nhưng cache phải gắn với đúng document và semantic state.
+Hover results can be cached to lower latency, provided the cache is keyed to the right document and semantic state.
 
-### 12.1. Cache key
+### 12.1. Cache Keys
 
-Một cache key có thể dựa trên:
+A cache key can incorporate:
 
 - Document URI.
-- Document version hoặc content hash.
-- Position hoặc symbol identity.
+- Document version or content hash.
+- Position or symbol identity.
 - Workspace snapshot ID.
-- Dependency version nếu documentation phụ thuộc dependency.
-- Locale hoặc định dạng nếu nội dung được dịch.
+- Dependency version if documentation depends on a package.
+- Locale or output format if content is localized.
 
-Nếu chỉ cache theo tên symbol, cùng một tên trong hai namespace có thể trả nhầm tài liệu.
+Caching solely by symbol name can serve the wrong documentation when two namespaces share a symbol name.
 
 ### 12.2. Invalidation
 
-Cache cần được làm mới khi:
+Invalidate cached entries when:
 
-- Tài liệu thay đổi.
-- Symbol được rename hoặc đổi kiểu.
-- Dependency version thay đổi.
-- Documentation comment thay đổi.
-- Workspace symbol index được cập nhật.
-- Cấu hình hoặc locale ảnh hưởng nội dung thay đổi.
+- The document changes.
+- A symbol is renamed or changes type.
+- A dependency version changes.
+- Documentation comments change.
+- The workspace symbol index updates.
+- Settings or locale affecting output change.
 
-### 12.3. Cache theo symbol identity
+### 12.3. Caching by Symbol Identity
 
-Nếu nhiều vị trí cùng tham chiếu một symbol, phần documentation và signature có thể được cache theo symbol identity. Phần type inference hoặc context-specific detail có thể cần cache riêng theo vị trí và document snapshot.
+If many sites reference the same symbol, documentation and signatures can be cached by symbol identity. Type inference or context-specific details may still need caching per position and document snapshot.
 
-### 12.4. Tránh dữ liệu lỗi thời
+### 12.4. Avoiding Stale Data
 
-Một hover có thể được tính khi người dùng đang sửa file. Nếu kết quả trả về sau khi document đã đổi version, editor nên bỏ qua hoặc service cần xác nhận version trước khi trả kết quả.
+Hover may be computed while the user edits the file. If a result returns after the document advances to a newer version, the editor should discard it or the server should verify the version before replying.
 
-## 13. Hover trong workspace nhiều tệp
+## 13. Hover in Multi-File Workspaces
 
-DSL thường cho phép import symbol từ file khác. Hover cần hoạt động xuyên file.
+DSLs often allow importing symbols from other files. Hover must operate across file boundaries.
 
-Ví dụ:
+For example:
 
 ```text
 # models/customer.dsl
 namespace crm {
-    /// Hồ sơ khách hàng trong hệ thống.
+    /// Customer profile in the system.
     public model Customer {
         id: String
         name: String
@@ -634,122 +634,122 @@ import crm.Customer
 function register(customer: Customer): Result
 ```
 
-Hover trên `Customer` trong `registration.dsl` có thể hiển thị documentation từ khai báo ở `customer.dsl`, cùng qualified name và kiểu.
+Hovering `Customer` in `registration.dsl` can display documentation from the declaration in `customer.dsl`, along with its qualified name and type.
 
-### 13.1. Symbol index
+### 13.1. Symbol Index
 
-Language service cần có cách tra symbol giữa các tệp. Symbol index có thể lưu qualified name, symbol ID, declaration location, type, visibility và documentation.
+The language service needs a way to look up symbols across files. The symbol index can store qualified name, symbol ID, declaration location, type, visibility, and documentation.
 
-### 13.2. Dependency chưa resolve
+### 13.2. Unresolved Dependencies
 
-Nếu module chưa được tải hoặc dependency chưa resolve, hover có thể hiển thị tên và thông tin một phần, hoặc cho biết symbol chưa được phân giải. Không nên trình bày metadata từ một phiên bản dependency không đúng.
+If a module is not loaded or a dependency is unresolved, hover can show the name and partial info or note that the symbol is unresolved. Do not show metadata from a mismatched dependency version.
 
-### 13.3. Tài liệu từ thư viện ngoài
+### 13.3. Documentation from External Libraries
 
-Nếu symbol đến từ package, hover có thể dùng package documentation hoặc metadata đi kèm. Nội dung cần gắn với đúng package version.
+If a symbol originates from a package, hover can pull package documentation or bundled metadata, bound strictly to the resolved package version.
 
-## 14. Hover và nội dung chưa hoàn chỉnh
+## 14. Hover and Incomplete Content
 
-Người dùng thường hover khi đang viết mã, lúc source có thể chưa parse hoàn chỉnh.
+Users often hover while writing code, before the source parses cleanly.
 
-Ví dụ:
+For example:
 
 ```text
 workflow createOrder(order: Order) {
     validate order.
 ```
 
-Parser có thể chưa biết phần sau dấu chấm. Hover trên `order` vẫn có thể cung cấp kiểu `Order`, trong khi hover trên vị trí sau dấu chấm có thể không có kết quả.
+The parser may not yet recognize what follows the dot. Hovering `order` can still report type `Order`, whereas hovering right after the dot may yield no result.
 
-### 14.1. Error recovery
+### 14.1. Error Recovery
 
-Parser có thể tạo AST một phần hoặc node lỗi để language service tiếp tục cung cấp hover cho các vùng không bị ảnh hưởng.
+The parser can produce a partial AST or error nodes so the language service continues providing hover in unaffected regions.
 
-### 14.2. Semantic result một phần
+### 14.2. Partial Semantic Results
 
-Type checker có thể biết kiểu của một số biểu thức dù phần chương trình còn lại lỗi. Hover nên sử dụng thông tin chắc chắn và tránh suy diễn vượt quá dữ liệu hiện có.
+The type checker may know types for some expressions even when other parts of the program fail. Hover should rely on confident info and avoid speculating beyond available data.
 
-### 14.3. Trạng thái chưa xác định
+### 14.3. Unknown State
 
-Nếu kiểu chưa suy luận được, service có thể hiển thị `Unknown`, `Unresolved` hoặc thông báo phù hợp theo quy ước của DSL. Không nên giả vờ rằng kiểu đã được xác định.
+If a type cannot be inferred yet, the service can display `Unknown`, `Unresolved`, or a DSL-appropriate message. Never pretend a type is known when it is not.
 
-## 15. Trải nghiệm người dùng
+## 15. User Experience
 
-Hover cần xuất hiện đúng lúc, đủ thông tin và không cản trở thao tác soạn thảo.
+Hover should appear at the right moment, provide adequate info, and stay out of the way of editing.
 
-### 15.1. Thời điểm xuất hiện
+### 15.1. Trigger Timing
 
-Popup thường xuất hiện sau khi con trỏ dừng trên một vùng có thể cung cấp thông tin. Nếu xuất hiện ngay lập tức khi con trỏ đi qua, nó có thể gây nhấp nháy và che mã.
+Popups normally appear after the pointer pauses over an informative region. Appearing immediately on mouse motion causes flicker and obscures code.
 
-### 15.2. Vị trí popup
+### 15.2. Popup Placement
 
-Editor thường đặt popup gần con trỏ nhưng tránh vượt khỏi viewport. Nếu popup che dòng quan trọng, người dùng có thể di chuyển con trỏ hoặc mở nội dung ở một panel khác.
+Editors place popups near the cursor while keeping them inside the viewport. If a popup covers critical lines, users can move the cursor away or pin info into another panel.
 
-### 15.3. Kích thước và cuộn
+### 15.3. Size and Scrolling
 
-Nội dung nên ưu tiên thông tin chính. Nếu cần hiển thị documentation dài, popup có thể có giới hạn chiều cao và cuộn nội bộ, hoặc cung cấp thao tác mở tài liệu đầy đủ.
+Prioritize core information. For longer documentation, cap popup height with internal scrolling or offer an action to open full documentation.
 
-### 15.4. Không che thao tác chính
+### 15.4. Not Blocking Primary Actions
 
-Hover không nên xuất hiện khi người dùng đang chọn văn bản, kéo thả, chỉnh sửa hoặc thực hiện thao tác mà popup gây cản trở. Client cần cân nhắc trạng thái con trỏ và tương tác hiện tại.
+Hover should not pop up while the user is selecting text, dragging, actively typing, or performing actions where a tooltip interferes. Clients should check pointer and interaction state.
 
-### 15.5. Tương tác với popup
+### 15.5. Interacting with the Popup
 
-Một số editor cho phép di chuyển con trỏ vào popup để chọn và copy nội dung hoặc nhấn liên kết. Popup cần có hành vi ổn định để không biến mất ngay khi con trỏ rời khỏi token.
+Some editors let users move the pointer into the popup to select and copy text or click links. Keep the popup stable briefly so it does not vanish the instant the pointer leaves the underlying token.
 
-## 16. Khả năng truy cập
+## 16. Accessibility
 
-Hover bằng chuột không đủ cho mọi người dùng. Một tính năng trợ giúp tốt cần có cách truy cập bằng bàn phím và công nghệ hỗ trợ.
+Mouse-driven hover is insufficient for all users. A good assistance feature must be accessible via keyboard and assistive technology.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Có lệnh hoặc phím tắt để hiển thị thông tin tại vị trí con trỏ.
-- Popup có thể nhận focus nếu người dùng cần tương tác.
-- Có thể đóng bằng Escape hoặc thao tác tương đương.
-- Nội dung có thứ tự đọc rõ ràng cho screen reader.
-- Không dùng màu sắc duy nhất để phân biệt error, warning hoặc deprecated.
-- Liên kết có nhãn mô tả, không chỉ là biểu tượng khó hiểu.
-- Nội dung không biến mất quá nhanh khi người dùng chuyển focus.
+- Provide a command or shortcut to show hover info at the caret.
+- Allow the popup to receive focus when users need to interact.
+- Support closing with Escape or an equivalent action.
+- Ensure clear reading order for screen readers.
+- Do not use color alone to distinguish errors, warnings, or deprecations.
+- Give links descriptive labels rather than cryptic icons.
+- Avoid dismissing content too quickly when focus moves.
 
-### 16.1. Keyboard-triggered hover
+### 16.1. Keyboard-Triggered Hover
 
-Editor có thể cung cấp lệnh “Show Hover” hoặc “Show Documentation” để người dùng mở thông tin tại caret hiện tại mà không cần chuột.
+Editors can provide a “Show Hover” or “Show Documentation” command to open information at the current caret without a mouse.
 
-### 16.2. Screen reader
+### 16.2. Screen Readers
 
-Nội dung hover nên dùng cấu trúc heading, danh sách và code hợp lý. Khi popup mở, editor cần thông báo phù hợp mà không đọc lại quá nhiều nội dung ngoài ngữ cảnh.
+Hover content should use sensible headings, lists, and code formatting. When the popup opens, the editor should announce it appropriately without dumping unrelated surrounding noise.
 
-### 16.3. Touch device
+### 16.3. Touch Devices
 
-Thiết bị cảm ứng không có hover liên tục như chuột. Có thể cung cấp thao tác chạm vào symbol, nhấn giữ hoặc lệnh context để mở cùng loại thông tin.
+Touch screens lack continuous mouse hover. Provide tap-on-symbol, long-press, or context-menu actions to open the same information.
 
-## 17. Bảo mật khi hiển thị hover
+## 17. Security When Rendering Hover
 
-Hover content có thể lấy từ source comment, package documentation hoặc nội dung do người dùng khác cung cấp. Vì vậy, editor cần xử lý nội dung như dữ liệu không đáng tin cậy.
+Hover content may come from source comments, package documentation, or text authored by others. Treat all hover content as untrusted data.
 
-### 17.1. Markdown và HTML
+### 17.1. Markdown and HTML
 
-Nếu cho phép Markdown hoặc HTML, renderer cần áp dụng chính sách an toàn. Không nên thực thi script hoặc cho phép nội dung tùy ý truy cập môi trường của editor.
+If Markdown or HTML is permitted, the renderer must enforce safe sanitization policies. Never execute embedded scripts or allow content to access the editor environment.
 
-### 17.2. Liên kết ngoài
+### 17.2. External Links
 
-Link trong documentation nên được xử lý theo chính sách của editor. Người dùng cần biết khi một liên kết sẽ mở trang bên ngoài.
+Links inside documentation must follow editor security policies. Users should know when a link opens an external page.
 
-### 17.3. Không thực thi mã để tạo hover
+### 17.3. Never Execute Code to Generate Hover
 
-Hover không nên tự động chạy mã DSL, macro hoặc script tùy ý chỉ để lấy mô tả. Thông tin nên được lấy từ AST, semantic metadata hoặc documentation đã được xử lý an toàn.
+Hover must never automatically run DSL code, macros, or arbitrary scripts just to produce descriptions. Extract info statically from the AST, semantic metadata, or safely processed documentation.
 
-### 17.4. Bí mật trong dữ liệu
+### 17.4. Secrets in Data
 
-Không nên hiển thị password, token hoặc dữ liệu nhạy cảm trong hover chỉ vì chúng xuất hiện trong giá trị literal. Nếu hover có hiển thị constant value, cần áp dụng chính sách che thông tin cho các trường được đánh dấu secret.
+Do not display passwords, tokens, or sensitive literals in hover merely because they appear as constant values. If hover shows constant values, redact fields marked as secret.
 
-### 17.5. Tài liệu từ dependency
+### 17.5. Dependency Documentation
 
-Package documentation có thể chứa nội dung độc hại hoặc liên kết không an toàn. Renderer nên sanitize nội dung và giới hạn khả năng tương tác.
+Package docs can contain malicious payloads or unsafe links. Sanitize rendered content and restrict interactive capabilities.
 
-## 18. Cấu hình hover trong DSL tooling
+## 18. Configuring Hover in DSL Tooling
 
-Một công cụ DSL có thể cho phép cấu hình loại thông tin hiển thị:
+A DSL tool may expose settings controlling what hover displays:
 
 ```text
 editor {
@@ -763,50 +763,50 @@ editor {
 }
 ```
 
-Đây là cấu hình minh họa. Một số tùy chọn thuộc editor client, một số thuộc language server; không nên giả định tất cả đều do DSL source điều khiển.
+This is an illustrative configuration. Some options belong to the editor client and others to the language server; do not assume DSL source controls all of them.
 
-### 18.1. Tùy chọn theo workspace
+### 18.1. Workspace Options
 
-Workspace có thể chọn mức thông tin hoặc tắt một provider nếu tài liệu quá dài hoặc có quy định bảo mật.
+A workspace may tune detail levels or disable specific providers if docs are verbose or security policies require restriction.
 
-### 18.2. Tùy chọn theo người dùng
+### 18.2. User Options
 
-Người dùng có thể thay đổi delay, kích thước popup hoặc phím tắt theo editor. Những tùy chọn này thường không cần lưu trong source DSL.
+Users can customize dwell delay, popup dimensions, or shortcuts per editor. These preferences normally do not belong in DSL source files.
 
 ### 18.3. Locale
 
-Documentation có thể có nhiều ngôn ngữ. Hover provider có thể chọn nội dung theo locale người dùng nếu package cung cấp bản dịch, đồng thời giữ nguyên tên symbol và chữ ký kỹ thuật.
+Documentation may exist in multiple languages. The hover provider can select text matching the user's locale when packages ship translations, while keeping symbol names and technical signatures intact.
 
-## 19. Tương tác với các tính năng editor khác
+## 19. Interaction with Other Editor Features
 
-Hover là một phần trong hệ sinh thái language tooling và thường chia sẻ dữ liệu với các tính năng khác.
+Hover is part of a language tooling ecosystem and regularly shares data with other features.
 
-| Tính năng | Quan hệ với hover |
+| Feature | Relationship with Hover |
 |---|---|
-| Completion | Có thể dùng cùng symbol/type metadata để giải thích mục được đề xuất |
-| Go to definition | Cùng symbol identity, nhưng điều hướng đến declaration thay vì hiển thị nội dung |
-| Find references | Cùng symbol index để tìm mọi nơi sử dụng |
-| Signature help | Hiển thị tham số trong lúc nhập lời gọi; hover có thể hiển thị toàn bộ signature |
-| Diagnostics | Hover có thể giải thích lỗi tại vị trí, nhưng diagnostic vẫn có vòng đời riêng |
-| Rename | Dựa trên symbol identity, không dựa trên chuỗi tên trong hover |
-| Code actions | Có thể cung cấp cách sửa được nhắc đến trong nội dung hover |
-| Semantic highlighting | Có thể dùng cùng semantic classification để xác định loại symbol |
+| Completion | Can share symbol/type metadata to document suggested items |
+| Go to definition | Shares symbol identity, but jumps to declaration rather than showing a popup |
+| Find references | Shares symbol index to locate all usage sites |
+| Signature help | Shows parameters while typing a call; hover shows the full signature |
+| Diagnostics | Hover can explain errors at a location, though diagnostics have their own lifecycle |
+| Rename | Uses symbol identity, not display strings from hover |
+| Code actions | Can offer fixes referenced in hover text |
+| Semantic highlighting | Can share semantic classification to determine symbol kind |
 
-### 19.1. Dùng chung semantic model
+### 19.1. Sharing a Semantic Model
 
-Nếu mỗi tính năng tự phân giải tên theo cách riêng, kết quả có thể mâu thuẫn: hover nói một kiểu, completion gợi ý kiểu khác, go to definition mở nhầm khai báo. Dùng chung semantic model giúp các tính năng nhất quán.
+If each feature resolves names independently, results can contradict each other: hover reports one type, completion suggests another, and go to definition opens the wrong declaration. Sharing one semantic model keeps features consistent.
 
-### 19.2. Hover và signature help
+### 19.2. Hover and Signature Help
 
-Signature help thường được kích hoạt khi người dùng đang nhập dấu ngoặc hoặc dấu phẩy trong lời gọi hàm. Nó tập trung vào tham số hiện tại. Hover có thể cung cấp chữ ký và documentation khi trỏ vào tên hàm.
+Signature help usually triggers when typing parentheses or commas inside a call, focusing on the active parameter. Hover supplies full signature and docs when pointing at the function name.
 
-### 19.3. Hover và go to definition
+### 19.3. Hover and Go to Definition
 
-Hover có thể hiển thị qualified name hoặc vị trí khai báo, nhưng thao tác điều hướng vẫn nên được cung cấp qua go to definition. Không nên biến popup hover thành cách duy nhất để truy cập định nghĩa.
+Hover can display a qualified name or declaration location, while navigation remains the job of go to definition. Do not make hovering the only way to reach definitions.
 
-## 20. Ví dụ triển khai hover provider
+## 20. Example Hover Provider Implementation
 
-Một provider có thể thực hiện các bước khái niệm:
+A provider can follow these conceptual steps:
 
 ```text
 provideHover(document, position):
@@ -831,26 +831,26 @@ provideHover(document, position):
     return keywordOrLiteralHover(node)
 ```
 
-Đây là pseudocode, không phải API của một thư viện cụ thể. Một implementation thực tế cần xử lý document version, cancellation, range, error recovery và khả năng client.
+This is pseudocode, not an API for a specific library. A real implementation must handle document versions, cancellation, ranges, error recovery, and client capabilities.
 
-### 20.1. Tránh tính lại semantic analysis
+### 20.1. Avoiding Recomputing Semantic Analysis
 
-`workspace.currentSnapshot` đại diện cho kết quả đã được cập nhật từ những thay đổi gần nhất. Nếu snapshot chưa sẵn sàng, service có thể chờ một tác vụ ngắn, trả kết quả một phần hoặc không có hover tùy chính sách.
+`workspace.currentSnapshot` represents results updated from recent edits. If the snapshot is not ready, the service can wait briefly, return partial results, or return no hover depending on policy.
 
-### 20.2. Trả range phù hợp
+### 20.2. Returning Appropriate Ranges
 
-Nếu hover được tạo cho một identifier, range có thể là toàn bộ identifier. Nếu hover áp dụng cho biểu thức, range có thể bao trùm biểu thức đó.
+If hover targets an identifier, the range can span that identifier. If it targets an expression, the range can cover that expression.
 
-### 20.3. Xử lý nhiều provider
+### 20.3. Handling Multiple Providers
 
-Một orchestrator có thể thử symbol provider, type provider và keyword provider theo thứ tự. Khi một provider trả nội dung có độ tin cậy cao, nó có thể được ưu tiên; hoặc nhiều phần có thể được hợp nhất nếu không trùng lặp.
+An orchestrator can invoke symbol, type, and keyword providers in order. When one returns high-confidence content, prioritize it, or merge non-overlapping sections cleanly.
 
-## 21. Ví dụ hover trong DSL khai báo
+## 21. Hover Example in a Declarative DSL
 
-Giả sử DSL:
+Suppose the DSL is:
 
 ```text
-/// Cấu hình triển khai của một dịch vụ.
+/// Deployment configuration for a service.
 service "catalog" {
     replicas = 3
     region = "asia-southeast1"
@@ -858,176 +858,176 @@ service "catalog" {
 }
 ```
 
-Metadata schema:
+Schema metadata:
 
 ```text
 property replicas: Integer {
-    description = "Số lượng instance của dịch vụ."
+    description = "Number of service instances."
     default = 1
     minimum = 1
     maximum = 20
 }
 
 property region: String {
-    description = "Vùng triển khai."
+    description = "Deployment region."
     allowedValues = ["asia-southeast1", "us-central1"]
 }
 ```
 
-Hover trên `replicas` có thể hiển thị:
+Hovering `replicas` might show:
 
 ```text
 replicas: Integer
 
-Số lượng instance của dịch vụ.
+Number of service instances.
 
 Default: 1
 Range: 1..20
 ```
 
-Hover trên `region` có thể hiển thị:
+Hovering `region` might show:
 
 ```text
 region: String
 
-Vùng triển khai.
+Deployment region.
 
 Allowed values:
 - asia-southeast1
 - us-central1
 ```
 
-Nếu giá trị hiện tại là `europe-west1`, diagnostic có thể báo giá trị không được hỗ trợ; hover có thể bổ sung danh sách giá trị hợp lệ.
+If the current value were `europe-west1`, diagnostics can flag an unsupported value while hover supplements the list of valid values.
 
-## 22. Ví dụ hover trong DSL có hàm và kiểu
+## 22. Hover Example in a DSL with Functions and Types
 
-Giả sử thư viện cung cấp:
+Suppose a library provides:
 
 ```text
-/// Tính tổng tiền của các dòng hàng.
-/// Không bao gồm phí vận chuyển.
+/// Calculates total price of line items.
+/// Excludes shipping fees.
 function subtotal(items: List<LineItem>): Money
 ```
 
-Trong mã:
+In code:
 
 ```text
 let total = subtotal(order.items)
 ```
 
-Hover trên `subtotal` có thể hiển thị:
+Hovering `subtotal` might display:
 
 ```text
 subtotal(items: List<LineItem>): Money
 
-Tính tổng tiền của các dòng hàng.
-Không bao gồm phí vận chuyển.
+Calculates total price of line items.
+Excludes shipping fees.
 
 Parameter:
-- items: Danh sách dòng hàng.
+- items: List of line items.
 
 Returns:
-- Money: Tổng giá trị hàng hóa.
+- Money: Total value of goods.
 ```
 
-Hover trên `total` có thể hiển thị kiểu suy luận `Money`, trong khi hover trên `order.items` có thể hiển thị `List<LineItem>`.
+Hovering `total` can show the inferred type `Money`, while hovering `order.items` can show `List<LineItem>`.
 
-## 23. Kiểm thử hover
+## 23. Testing Hover
 
-Hover cần được kiểm thử cả dữ liệu trả về lẫn hành vi tương tác.
+Hover must be tested for both returned content and interactive behavior.
 
-### 23.1. Kiểm thử vị trí
+### 23.1. Position Tests
 
-Đặt cursor tại:
+Place the cursor at:
 
-- Giữa tên symbol.
-- Ký tự đầu và cuối identifier.
-- Tên hàm, tham số và kiểu.
-- Literal và keyword.
-- Comment, string và khoảng trắng.
-- Vị trí ngoài nội dung hoặc cuối dòng.
+- The middle of a symbol name.
+- First and last characters of an identifier.
+- Function names, parameters, and types.
+- Literals and keywords.
+- Comments, strings, and whitespace.
+- Out-of-bounds positions or end of line.
 
-Xác nhận provider tìm đúng node hoặc trả không có kết quả khi phù hợp.
+Verify the provider locates the right node or returns no result when appropriate.
 
-### 23.2. Kiểm thử name resolution
+### 23.2. Name Resolution Tests
 
-Tạo hai symbol cùng tên trong namespace khác nhau và xác nhận hover hiển thị đúng symbol theo import và scope.
+Create two symbols sharing a name in separate namespaces and confirm hover displays the right symbol per imports and scope.
 
-### 23.3. Kiểm thử type information
+### 23.3. Type Information Tests
 
-Kiểm tra biến, biểu thức, generic, overload, nullable type và literal. Đặc biệt kiểm tra trạng thái khi type inference chưa hoàn tất.
+Test variables, expressions, generics, overloads, nullable types, and literals. Specifically test states where type inference is incomplete.
 
-### 23.4. Kiểm thử documentation
+### 23.4. Documentation Tests
 
-Xác nhận documentation comment, package docs, default value và deprecation metadata được hợp nhất theo quy tắc. Kiểm tra trường hợp thiếu documentation.
+Verify doc comments, package docs, default values, and deprecation metadata merge according to rules. Test missing documentation cases.
 
-### 23.5. Kiểm thử nội dung định dạng
+### 23.5. Formatted Content Tests
 
-Kiểm tra Markdown, code block, link, ký tự đặc biệt và nội dung dài. Xác nhận client hiển thị nội dung đúng mà không thực thi HTML hoặc script không an toàn.
+Test Markdown, code blocks, links, special characters, and long text. Verify the client renders cleanly without executing unsafe HTML or scripts.
 
-### 23.6. Kiểm thử cập nhật và cache
+### 23.6. Update and Cache Tests
 
-Sau khi đổi kiểu hoặc documentation, hover phải phản ánh document version mới. Không được trả nội dung từ cache cũ hoặc từ dependency version khác.
+After changing a type or documentation, hover must reflect the new document version. Stale cache entries or mismatched dependency versions must never be served.
 
-### 23.7. Kiểm thử hiệu năng
+### 23.7. Performance Tests
 
-Đo thời gian phản hồi khi hover symbol cục bộ, symbol từ dependency và symbol trong workspace lớn. Kiểm tra cancellation khi người dùng di chuyển con trỏ liên tục.
+Measure response latency for local symbols, dependency symbols, and large workspaces. Test cancellation when the pointer moves continuously.
 
-### 23.8. Kiểm thử khả năng truy cập
+### 23.8. Accessibility Tests
 
-Kiểm tra lệnh keyboard-triggered hover, focus, Escape, screen reader và hành vi trên thiết bị không có chuột.
+Verify keyboard-triggered hover, focus handling, Escape dismissal, screen readers, and behavior on non-mouse devices.
 
-## 24. Những sai lầm thường gặp
+## 24. Common Mistakes
 
-**Chỉ tìm từ gần con trỏ.** Tên giống nhau ở namespace khác nhau có thể là symbol khác nhau. Hover nên dùng semantic resolution khi có thể.
+**Matching only the word near the cursor.** Identical names in different namespaces can be distinct symbols. Hover should use semantic resolution whenever possible.
 
-**Hiển thị kiểu khai báo thay vì kiểu thực tế.** Với generic, overload hoặc inference, cần dùng kết quả semantic của vị trí hiện tại.
+**Showing declared types instead of instantiated types.** For generics, overloads, or inference, use the semantic result at the specific call or usage site.
 
-**Chạy lại toàn bộ compiler cho mỗi hover.** Điều này gây độ trễ. Nên tái sử dụng AST, symbol index và semantic snapshot đã có.
+**Re-running the whole compiler per hover.** Causes severe latency. Reuse cached ASTs, symbol indexes, and semantic snapshots.
 
-**Trả nội dung quá dài.** Hover nên là thông tin ngắn tại chỗ, còn tài liệu đầy đủ có thể mở qua link.
+**Returning overly verbose content.** Hover should provide brief inline help, with links for full documentation.
 
-**Không xử lý document version.** Kết quả cũ có thể xuất hiện sau khi người dùng đã sửa mã.
+**Ignoring document versions.** Stale results can appear after the user has edited the code.
 
-**Cache chỉ theo tên symbol.** Hai symbol cùng tên có thể có kiểu và tài liệu khác nhau. Cần cache theo symbol identity và snapshot phù hợp.
+**Caching only by symbol name.** Two same-named symbols can differ in type and documentation. Key caches by symbol identity and snapshot.
 
-**Dùng hover thay diagnostics.** Lỗi quan trọng cần có diagnostic riêng để người dùng vẫn thấy khi không hover.
+**Using hover instead of diagnostics.** Critical errors need proper diagnostics so users see them without hovering.
 
-**Không hỗ trợ bàn phím và screen reader.** Người dùng không sử dụng chuột sẽ khó tiếp cận thông tin.
+**Neglecting keyboard and screen-reader support.** Users without mice will struggle to access information.
 
-**Render documentation không an toàn.** Nội dung từ source hoặc dependency không được phép thực thi script tùy ý.
+**Rendering documentation unsafely.** Text from source or dependencies must never execute arbitrary scripts.
 
-**Hiển thị giá trị nhạy cảm.** Hover trên literal secret có thể vô tình tiết lộ token hoặc password.
+**Exposing sensitive values.** Hovering secret literals can inadvertently leak tokens or passwords.
 
-**Không xét workspace nhiều tệp.** Symbol từ module khác cần được phân giải và lấy tài liệu theo đúng dependency version.
+**Ignoring multi-file workspaces.** Symbols from other modules must resolve and fetch docs for the right dependency version.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-- Hover hiển thị thông tin theo ngữ cảnh khi người dùng trỏ vào vị trí trong editor.
-- Nội dung thường gồm symbol, kiểu, signature, documentation, metadata và cảnh báo.
-- Hover tốt dựa trên AST, symbol resolution và type information, không chỉ tìm chuỗi ký tự.
-- LSP cung cấp request `textDocument/hover` để editor và language server trao đổi thông tin hover.
-- Nội dung có thể dùng Markdown hoặc plaintext; range giúp xác định vùng liên quan.
-- Documentation có thể đến từ comment nguồn, schema metadata hoặc package docs.
-- Hover khác completion, go to definition, signature help và diagnostics dù có thể dùng chung semantic model.
-- Hiệu năng cần được bảo đảm bằng semantic snapshot, cancellation, giới hạn nội dung và cache có invalidation.
-- Hover trong workspace nhiều tệp cần symbol index và dependency version chính xác.
-- Tính năng cần hỗ trợ bàn phím, screen reader và thiết bị cảm ứng.
-- Nội dung hover phải được sanitize và không được tiết lộ bí mật.
+- Hover displays contextual information when the user points at a location in the editor.
+- Content typically covers symbol, type, signature, documentation, metadata, and notices.
+- Quality hover relies on the AST, symbol resolution, and type info rather than raw text matching.
+- LSP provides `textDocument/hover` for editors and language servers to exchange hover info.
+- Content can use Markdown or plaintext; ranges highlight the relevant text span.
+- Documentation can originate from source comments, schema metadata, or package docs.
+- Hover differs from completion, go to definition, signature help, and diagnostics even when sharing a semantic model.
+- Performance depends on semantic snapshots, cancellation, content bounds, and invalidated caches.
+- Multi-file hover requires a symbol index and accurate dependency versioning.
+- The feature must support keyboards, screen readers, and touch devices.
+- Hover payloads must be sanitized and never reveal secrets.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-1. Hiển thị hover là gì và nó giúp người dùng DSL như thế nào?
-2. Hover khác completion, go to definition và diagnostics ở điểm nào?
-3. Vì sao hover trên hai symbol cùng tên ở namespace khác nhau phải cho kết quả khác nhau?
-4. Luồng xử lý `textDocument/hover` trong LSP gồm những bước nào?
-5. Những loại thông tin nào có thể được hiển thị khi hover trên biến, hàm, thuộc tính và literal?
-6. Vì sao hover nên dùng kết quả semantic analysis thay vì chỉ tìm token theo văn bản?
-7. Documentation có thể được lấy từ những nguồn nào và cần hợp nhất ra sao?
-8. Vì sao hover cần xử lý document version và cancellation?
-9. Cache hover cần những thành phần nào trong cache key và khi nào cần invalidation?
-10. Khi parser chưa hoàn chỉnh, language service có thể cung cấp hover một phần như thế nào?
-11. Những nguyên tắc nào giúp hover dễ truy cập bằng bàn phím và screen reader?
-12. Vì sao nội dung Markdown hoặc documentation từ dependency cần được xử lý an toàn?
-13. Làm thế nào để hover hiển thị đúng symbol trong workspace có nhiều tệp và nhiều module?
-14. Hãy mô tả một hover provider cho thuộc tính `replicas` gồm kiểu, mô tả, default và giới hạn giá trị.
+1. What is hover display and how does it help DSL users?
+2. How does hover differ from completion, go to definition, and diagnostics?
+3. Why must hovering two same-named symbols in different namespaces yield different results?
+4. What steps make up the `textDocument/hover` flow in LSP?
+5. What kinds of information can appear when hovering variables, functions, properties, and literals?
+6. Why should hover use semantic analysis results instead of raw token text lookup?
+7. From what sources can documentation be gathered and how should it be merged?
+8. Why does hover need document version tracking and cancellation?
+9. What components belong in a hover cache key and when must invalidation occur?
+10. When the parser is incomplete, how can a language service still provide partial hover?
+11. Which principles make hover accessible via keyboard and screen readers?
+12. Why must Markdown or dependency documentation be handled safely?
+13. How does hover resolve the right symbol in multi-file, multi-module workspaces?
+14. Describe a hover provider output for property `replicas` including type, description, default, and value bounds.

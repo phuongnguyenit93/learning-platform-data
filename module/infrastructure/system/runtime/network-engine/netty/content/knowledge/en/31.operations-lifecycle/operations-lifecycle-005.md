@@ -1,61 +1,61 @@
-# Drain dữ liệu outbound với thời hạn hữu hạn
+# Drain Outbound Data with a Bounded Deadline
 
-## Mục tiêu
+## Objectives
 
-Khi một dịch vụ Netty dừng, khởi động lại hoặc thay thế một kết nối, các thông điệp đã được chấp nhận có thể vẫn nằm trong hàng đợi của ứng dụng hoặc trong outbound buffer của Channel. Đóng Channel ngay lập tức có thể làm mất những thông điệp đó. Chờ vô hạn để mọi ghi hoàn tất lại khiến tiến trình shutdown có thể bị treo bởi một peer chậm, một kết nối lỗi hoặc một producer vẫn tiếp tục gửi dữ liệu.
+When a Netty service stops, restarts, or replaces a connection, already-accepted messages may still sit in the application's queue or in the Channel's outbound buffer. Closing the Channel immediately can drop those messages. Waiting indefinitely for every write to complete leaves shutdown vulnerable to hanging on a slow peer, a broken connection, or a producer that keeps sending data.
 
-Drain outbound là quy trình ngừng nhận thêm công việc, hoàn tất có kiểm soát những ghi đã được chấp nhận, rồi đóng kết nối. Quy trình phải có deadline hữu hạn. Khi hết thời gian, hệ thống đóng các kết nối còn lại, ghi nhận phần công việc chưa hoàn tất và tiếp tục shutdown.
+Outbound drain is the process of stopping new work, completing already-accepted writes in a controlled manner, and then closing the connection. The procedure must have a bounded deadline. When time runs out, the system closes remaining connections, records unfinished work, and proceeds with shutdown.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt hàng đợi outbound của ứng dụng, outbound buffer của Netty và dữ liệu đã được transport xử lý.
-- Thiết kế trạng thái drain để chặn ghi mới và theo dõi các ghi đang chờ.
-- Dùng ChannelFuture, flush và EventLoop để đóng Channel sau khi các ghi đã hoàn tất.
-- Áp dụng một deadline chung cho nhiều Channel và xử lý các trường hợp timeout hoặc write failure.
-- Giải thích giới hạn của write future với TCP, UDP và TLS.
+- Distinguish the application's outbound queue, Netty's outbound buffer, and data processed by the transport.
+- Design drain states to block new writes and track pending writes.
+- Use ChannelFuture, flush, and EventLoop to close a Channel after writes complete.
+- Apply a shared deadline across multiple Channels and handle timeouts or write failures.
+- Explain the limits of write futures for TCP, UDP, and TLS.
 
-## Drain thực sự bảo đảm điều gì?
+## What Does Drain Actually Guarantee?
 
-Một đường gửi dữ liệu thường có nhiều tầng:
+A sending path typically has multiple layers:
 
-1. Producer tạo thông điệp và có thể đặt nó vào hàng đợi của ứng dụng.
-2. Ứng dụng gọi write hoặc writeAndFlush. Netty đưa thông điệp qua outbound pipeline và có thể giữ dữ liệu trong outbound buffer.
-3. Khi flush được gọi, Netty yêu cầu transport thực hiện các thao tác ghi đang chờ.
-4. Transport và hệ điều hành xử lý dữ liệu theo cơ chế của giao thức.
+1. The producer creates a message and may place it in an application queue.
+2. The application calls write or writeAndFlush. Netty passes the message through the outbound pipeline and may hold data in the outbound buffer.
+3. When flush is called, Netty asks the transport to execute pending write operations.
+4. The transport and operating system handle the data according to protocol mechanics.
 
-Drain phải kiểm soát ít nhất hai nơi mà ứng dụng có thể quan sát được: hàng đợi do ứng dụng quản lý và các ChannelFuture trả về từ thao tác ghi vào Netty. Netty không cung cấp một API công khai, ổn định để ứng dụng dựa vào đó kiểm tra toàn bộ nội dung nội bộ của ChannelOutboundBuffer. Vì vậy, hãy theo dõi các thao tác ghi ngay tại nơi gọi write.
+Drain must control at least two places observable by the application: application-managed queues and the ChannelFutures returned from writing into Netty. Netty does not provide a public, stable API for applications to inspect the entire internal contents of ChannelOutboundBuffer. Therefore, track write operations directly at the write call site.
 
-Một write future thành công có nghĩa là thao tác ghi đã hoàn tất theo hợp đồng của transport và pipeline Netty. Với TCP, điều đó thường cho biết dữ liệu đã được chuyển xuống transport hoặc hệ điều hành chấp nhận ghi; nó không chứng minh ứng dụng ở máy bên kia đã đọc hay xử lý thông điệp. TCP ACK cũng chỉ xác nhận ở tầng TCP. Nếu nghiệp vụ cần xác nhận xử lý, giao thức ứng dụng phải có ACK riêng, thường gắn với message ID hoặc sequence number.
+A successful write future means the write operation completed under Netty's pipeline and transport contract. For TCP, this typically indicates data was handed down to the transport or accepted by the OS for writing; it does not prove the remote application read or processed the message. TCP ACKs also only acknowledge at the TCP layer. If business logic requires processing confirmation, the application protocol must provide its own ACK, usually tied to a message ID or sequence number.
 
-Với UDP, write thành công không bảo đảm datagram đến được đích. UDP không có cơ chế xác nhận giao nhận mặc định. Bởi vậy, cần mô tả chính xác mục tiêu drain: hoàn tất các thao tác ghi cục bộ theo hợp đồng Netty, hay chờ xác nhận nghiệp vụ từ peer. Hai mục tiêu này có thời gian và cơ chế khác nhau.
+For UDP, a successful write does not guarantee the datagram reached its destination. UDP has no built-in delivery acknowledgment mechanism. Hence, define the drain goal accurately: completing local write operations per Netty's contract, or awaiting business acknowledgment from the peer. These two goals have different durations and mechanisms.
 
-## Trạng thái và thứ tự shutdown
+## States and Shutdown Ordering
 
-Một Channel hoặc một kết nối nên có trạng thái vòng đời rõ ràng. Một mô hình tối thiểu gồm:
+A Channel or connection should have explicit lifecycle states. A minimal model includes:
 
-| Trạng thái | Ý nghĩa | Hành vi ghi |
+| State | Meaning | Write Behavior |
 |---|---|---|
-| ACTIVE | Kết nối nhận và gửi công việc bình thường | Chấp nhận ghi mới |
-| DRAINING | Đang kết thúc công việc đã nhận | Từ chối hoặc chuyển hướng ghi mới |
-| CLOSING | Đã hết thời gian hoặc đã drain xong, đang đóng Channel | Không chấp nhận ghi |
-| CLOSED | Channel đã đóng | Không chấp nhận ghi |
+| ACTIVE | Connection receives and sends work normally | Accepts new writes |
+| DRAINING | Finishing already-accepted work | Rejects or redirects new writes |
+| CLOSING | Timed out or finished draining, closing Channel | Accepts no writes |
+| CLOSED | Channel is closed | Accepts no writes |
 
-Việc chuyển ACTIVE sang DRAINING phải có một điểm đồng bộ rõ ràng. Nếu một thread khác vẫn có thể thêm thông điệp vào hàng đợi sau khi drain đã chụp danh sách các ghi đang chờ, drain có thể báo hoàn tất trong khi dữ liệu mới vẫn còn. Có thể đặt cổng ghi ở tầng nghiệp vụ, hoặc đưa mọi quyết định nhận ghi về cùng EventLoop của Channel. Trong cả hai trường hợp, phải bảo đảm không có producer nào vượt qua cổng sau thời điểm bắt đầu drain.
+Transitioning from ACTIVE to DRAINING must have a clear synchronization point. If another thread can still append messages to the queue after drain has snapshotted pending writes, drain may report completion while new data remains. Either place a write gate at the business layer or route all write-acceptance decisions onto the Channel's EventLoop. In either case, ensure no producer slips past the gate once drain starts.
 
-Với một server, trình tự thường là:
+For a server, the usual sequence is:
 
-1. Đánh dấu instance không còn sẵn sàng nhận lưu lượng mới và chờ bộ cân bằng tải ngừng định tuyến tới instance đó nếu hệ thống có bước này.
-2. Đóng ServerChannel để ngừng accept kết nối mới. Việc này không tự đóng các child Channel đã được accept.
-3. Chặn yêu cầu nghiệp vụ mới trên các kết nối hiện có; hoàn tất hoặc hủy có kiểm soát các request đang xử lý theo deadline của chúng.
-4. Dừng producer outbound, đẩy các thông điệp còn nằm trong hàng đợi ứng dụng vào Channel nếu chúng vẫn được phép gửi, rồi flush.
-5. Chờ các write future đã được theo dõi hoàn tất. Đóng Channel khi hoàn tất hoặc khi deadline hết hạn.
-6. Sau khi các Channel đã đóng hoặc đã bị buộc đóng, mới shutdown EventLoopGroup và giải phóng tài nguyên liên quan.
+1. Mark the instance not ready to receive new traffic and wait for the load balancer to stop routing to it if the system includes that step.
+2. Close ServerChannel to stop accepting new connections. This does not automatically close already-accepted child Channels.
+3. Block new business requests on existing connections; complete or cleanly cancel in-flight requests per their deadlines.
+4. Stop outbound producers, push any remaining valid messages from application queues into the Channel via write, and call flush.
+5. Wait for tracked write futures to finish. Close the Channel upon completion or deadline expiration.
+6. After Channels are closed or forced closed, shut down the EventLoopGroup and release associated resources.
 
-Thứ tự này ngăn việc đóng listener bị nhầm là đã đóng tất cả kết nối. Nó cũng tách việc ngừng nhận lưu lượng khỏi việc hoàn tất dữ liệu outbound.
+This ordering prevents confusing listener closure with closing all connections. It also separates stopping incoming traffic from completing outbound data.
 
-## Deadline hữu hạn
+## Bounded Deadline
 
-Dùng một deadline chung cho toàn bộ quy trình shutdown. Khi bắt đầu drain, lấy mốc bằng System.nanoTime(), sau đó tính thời gian còn lại cho từng giai đoạn:
+Use one shared deadline for the entire shutdown process. When starting drain, capture a timestamp with System.nanoTime(), then calculate remaining time for each phase:
 
 ~~~java
 long startedAt = System.nanoTime();
@@ -63,19 +63,19 @@ long budgetNanos = timeout.toNanos();
 
 long remainingNanos = budgetNanos - (System.nanoTime() - startedAt);
 if (remainingNanos <= 0) {
-    // Đã hết ngân sách thời gian.
+    // Time budget has expired.
 }
 ~~~
 
-System.nanoTime() là đồng hồ đơn điệu, phù hợp để đo khoảng thời gian. Không dùng currentTimeMillis() để tính timeout vì đồng hồ hệ thống có thể được điều chỉnh. Ví dụ trên giả định timeout là một Duration hữu hạn, hợp lệ và đủ nhỏ để chuyển sang nanosecond.
+System.nanoTime() is a monotonic clock suitable for measuring elapsed intervals. Do not use currentTimeMillis() for timeout calculations because the system clock can be adjusted. The snippet above assumes timeout is a finite, valid Duration small enough to convert to nanoseconds.
 
-Không cấp một timeout đầy đủ mới cho từng giai đoạn. Nếu shutdown có ngân sách 30 giây, việc dành 30 giây cho từng bước có thể khiến tổng thời gian vượt xa giới hạn dự kiến. Mỗi bước phải nhận phần thời gian còn lại từ deadline chung.
+Do not grant a fresh full timeout to each phase. If shutdown has a 30-second budget, giving 30 seconds per step can push total time far past the intended limit. Each step must receive only the remaining time from the shared deadline.
 
-Có thể đặt một timeout riêng cho từng Channel để giới hạn thời gian chờ ghi, nhưng timeout đó phải bị chặn bởi deadline chung của tiến trình. Khi deadline chung hết hạn, đóng mọi Channel còn lại thay vì chờ từng timeout riêng tiếp tục chạy.
+A per-Channel timeout can be set to bound write wait time, but it must be capped by the process's overall deadline. When the shared deadline expires, close all remaining Channels rather than letting individual timeouts keep running.
 
-## Theo dõi write future và flush
+## Tracking Write Futures and Flushing
 
-Một mẫu triển khai dễ kiểm soát là ghi nhận ChannelFuture của mọi thao tác write, ngừng producer, chụp danh sách future cuối cùng, gọi flush và kết hợp các future thành một kết quả drain. Ví dụ dưới đây minh họa phần chờ các ghi đã được chuyển vào pipeline Netty:
+A controllable implementation pattern is recording the ChannelFuture of every write operation, stopping producers, capturing the final list of futures, calling flush, and combining the futures into a single drain result. The example below illustrates waiting on writes already handed to the Netty pipeline:
 
 ~~~java
 import io.netty.channel.Channel;
@@ -125,12 +125,12 @@ static ChannelFuture drainAndClose(
         ChannelPromise writesDone = channel.newPromise();
         combiner.finish(writesDone);
 
-        // Đẩy các write đang chờ trong outbound pipeline xuống transport.
+        // Push pending writes in the outbound pipeline down to the transport.
         channel.flush();
 
         writesDone.addListener(done -> {
             deadlineTask.cancel(false);
-            // Đóng cả khi ghi lỗi; kết quả chỉ hoàn tất sau khi close xong.
+            // Close even on write error; result completes only after close finishes.
             closeAndComplete(channel, result,
                     done.isSuccess() ? null : done.cause());
         });
@@ -170,111 +170,110 @@ private static void closeAndComplete(
 }
 ~~~
 
-Đây là phần chờ và đóng một Channel, không phải toàn bộ coordinator shutdown của server. Trước khi gọi hàm, ứng dụng phải hoàn tất các việc sau:
+This covers waiting and closing a single Channel, not the entire server shutdown coordinator. Before calling this method, the application must finish the following:
 
-- Chuyển trạng thái sang DRAINING và chặn producer mới.
-- Xử lý hàng đợi outbound do ứng dụng quản lý: gửi các thông điệp còn hợp lệ bằng write, đồng thời lưu mọi ChannelFuture được trả về.
-- Kết hợp danh sách đó với các future của những write đã được gửi trước đó nhưng chưa hoàn tất.
-- Bảo đảm danh sách outstandingWrites là snapshot cuối cùng và không còn thread nào bổ sung write sau snapshot.
+- Transition state to DRAINING and block new producers.
+- Drain application-managed outbound queues: send remaining valid messages via write while saving every returned ChannelFuture.
+- Combine that list with futures from writes submitted earlier that have not yet finished.
+- Ensure outstandingWrites is the final snapshot and no thread adds more writes after the snapshot.
 
-PromiseCombiner hoàn tất promise tổng hợp khi các future thành phần hoàn tất; nếu một thao tác ghi thất bại, lỗi được truyền qua promise tổng hợp. Deadline được lên lịch trên EventLoop để việc đóng Channel diễn ra trong đúng luồng xử lý của Channel. Kết quả trả về cho caller cho biết drain hoàn tất hay thất bại.
+PromiseCombiner completes the aggregate promise once component futures complete; if a write operation fails, the error propagates through the aggregate promise. The deadline is scheduled on the EventLoop so closing the Channel executes on the Channel's own thread. The returned result tells the caller whether drain succeeded or failed.
 
-Trong code thực tế, cần kiểm tra timeout đầu vào, xử lý trường hợp EventLoop đã ngừng nhận task và bảo đảm caller quan sát result. Nếu deadline đã kích hoạt trước khi các write hoàn tất, callback timeout đóng Channel. Callback hoàn tất write có thể chạy sau đó; việc dùng trySuccess và tryFailure giúp kết quả chỉ được quyết định một lần. Đóng Channel nhiều lần là thao tác có thể xử lý theo tính idempotent của lifecycle, nhưng vẫn nên ghi nhận rõ nguyên nhân đóng.
+In production code, validate input timeouts, handle the case where the EventLoop no longer accepts tasks, and ensure callers observe result. If the deadline fires before writes complete, the timeout callback closes the Channel. Write completion callbacks may run afterward; using trySuccess and tryFailure ensures the result is decided only once. Closing a Channel multiple times can be handled per lifecycle idempotency, though close causes should still be clearly recorded.
 
-Hàm minh họa bắt đầu đếm timeout khi beginDrain chạy. Nếu ứng dụng còn mất thời gian xử lý hàng đợi trước đó, hãy bắt đầu deadline chung từ lúc chuyển sang DRAINING và truyền phần thời gian còn lại vào từng bước.
+The helper starts counting timeout when beginDrain runs. If the application spends time processing queues beforehand, start the shared deadline when transitioning to DRAINING and pass the remaining time into each step.
 
-## Quản lý nhiều Channel
+## Managing Multiple Channels
 
-Server thường có một ServerChannel và nhiều child Channel. Nên duy trì tập hợp child Channel đang hoạt động, ví dụ bằng ChannelGroup hoặc registry do ứng dụng quản lý. ChannelGroup thuận tiện cho việc duyệt, broadcast hoặc đóng nhiều Channel; future trả về từ thao tác close của group cho biết việc đóng các Channel đã hoàn tất.
+A server typically has one ServerChannel and many child Channels. Maintain a set of active child Channels, such as via ChannelGroup or an application-managed registry. ChannelGroup is convenient for iterating, broadcasting, or closing multiple Channels; the future returned from the group's close indicates when closing the Channels has completed.
 
-Tuy nhiên, gọi close trên ChannelGroup không tự tạo ra quy trình drain outbound. Trước khi đóng group, mỗi child Channel vẫn cần ngừng nhận ghi mới, flush và chờ các write đã theo dõi. Một coordinator có thể:
+However, calling close on ChannelGroup does not create an outbound drain procedure on its own. Before closing the group, each child Channel still needs to stop accepting new writes, flush, and await tracked writes. A coordinator can:
 
-- Giữ một deadline chung cho server.
-- Gửi lệnh drain đến từng child Channel trên EventLoop tương ứng.
-- Thu thập kết quả drain của từng Channel.
-- Đóng ngay các Channel còn lại khi deadline chung hết hạn.
-- Chỉ shutdown EventLoopGroup sau khi đã xử lý xong các Channel và ghi nhận kết quả.
+- Hold a shared server deadline.
+- Dispatch drain commands to each child Channel on its respective EventLoop.
+- Collect drain results from each Channel.
+- Immediately close remaining Channels when the shared deadline expires.
+- Shut down EventLoopGroup only after Channels have been handled and results recorded.
 
-Không nên chờ tuần tự từng Channel với timeout đầy đủ. Nếu có hàng trăm kết nối, cách đó có thể làm thời gian shutdown tăng theo số lượng kết nối. Hãy khởi động drain song song theo EventLoop của từng Channel và chờ các kết quả dưới cùng một deadline.
+Do not wait sequentially on each Channel with a full timeout. With hundreds of connections, that multiplies shutdown duration by connection count. Start draining in parallel across each Channel's EventLoop and await results under one shared deadline.
 
-Nếu một Channel bị kẹt, deadline chung cho phép các Channel khác hoàn tất mà không bị giữ lại vô hạn. Kết quả tổng hợp nên phân biệt số Channel drain thành công, số Channel timeout và số Channel có write failure.
+If one Channel gets stuck, the shared deadline lets other Channels complete without being held back indefinitely. Aggregate results should distinguish how many Channels drained cleanly, timed out, or hit write failures.
 
-## Backpressure trong lúc drain
+## Backpressure During Drain
 
-Channel.isWritable() phản ánh trạng thái writable dựa trên các ngưỡng WriteBufferWaterMark. Khi lượng dữ liệu outbound vượt high watermark, Channel có thể trở thành unwritable; khi giảm xuống dưới low watermark, trạng thái có thể trở lại writable và Netty phát sự kiện channelWritabilityChanged.
+Channel.isWritable() reflects writability based on WriteBufferWaterMark thresholds. When outbound data exceeds the high watermark, the Channel can become unwritable; when it drops below the low watermark, writability can return and Netty fires channelWritabilityChanged.
 
-Đây là tín hiệu để producer điều tiết tốc độ gửi. Nó không phải tín hiệu drain đã hoàn tất. Một Channel đang writable vẫn có thể có dữ liệu đang chờ; một Channel unwritable có thể trở lại writable sau khi transport xử lý bớt dữ liệu.
+This is a signal for producers to throttle sending rates. It is not a signal that drain has completed. A writable Channel can still have pending data; an unwritable Channel can become writable again as the transport drains data.
 
-Trong DRAINING, producer nên dừng tạo thêm công việc. Nếu vẫn còn hàng đợi nghiệp vụ, cần quyết định rõ thông điệp nào được gửi trong ngân sách còn lại, thông điệp nào được chuyển sang nơi lưu bền vững và thông điệp nào bị loại bỏ. Đừng tiếp tục retry vô hạn trên một Channel đã unwritable hoặc đang đóng.
+During DRAINING, producers should stop creating new work. If business queues still hold items, decide explicitly which messages get sent within the remaining budget, which move to durable storage, and which are dropped. Never retry indefinitely on an unwritable or closing Channel.
 
-Khi loại bỏ một thông điệp chưa được chuyển vào pipeline, ứng dụng vẫn sở hữu thông điệp đó. Nếu thông điệp dùng reference counting, phải giải phóng đúng một lần, chẳng hạn qua ReferenceCountUtil.release(message). Sau khi đã chuyển thông điệp vào outbound pipeline, tuân theo quy tắc ownership của Netty và handler trong pipeline; không tự ý release thêm một lần nếu quyền sở hữu đã được chuyển giao.
+When discarding a message not yet handed to the pipeline, the application still owns that message. If the message uses reference counting, release it exactly once, such as via ReferenceCountUtil.release(message). Once a message has been passed into the outbound pipeline, follow Netty and pipeline handler ownership rules; do not release it an extra time if ownership has already been transferred.
 
-## TCP, UDP và TLS
+## TCP, UDP, and TLS
 
-**TCP:** write future hoàn tất không đồng nghĩa peer đã xử lý dữ liệu. Nếu cần bảo đảm nghiệp vụ, gửi message ID và chờ ACK ở tầng ứng dụng. ACK cần có deadline riêng và phải tính vào ngân sách shutdown. Với một peer mất kết nối, các write chưa hoàn tất có thể thất bại; ứng dụng cần quyết định có ghi lại thông điệp vào hàng đợi bền vững hay báo thất bại cho caller.
+**TCP:** a completed write future does not mean the peer processed the data. If business guarantees are needed, send a message ID and wait for an application-layer ACK. ACKs need their own deadline and must fit inside the shutdown budget. For a disconnected peer, pending writes may fail; the application must decide whether to persist messages to a durable queue or report failure to the caller.
 
-**UDP:** không có khái niệm chờ peer nhận datagram thông qua write future. Drain chỉ có thể giới hạn và hoàn tất các thao tác gửi cục bộ mà Netty hỗ trợ. Nếu nghiệp vụ cần xác nhận, phải thiết kế ACK, retry có giới hạn và chống xử lý trùng ở tầng ứng dụng.
+**UDP:** there is no concept of waiting for the peer to receive a datagram via a write future. Drain can only bound and finish local send operations supported by Netty. If business logic requires confirmation, design application-layer ACKs, bounded retries, and deduplication.
 
-**TLS:** nếu Channel dùng SslHandler, thứ tự đóng cần tính đến dữ liệu mã hóa đang chờ và TLS close_notify. Hãy để outbound pipeline xử lý việc đóng TLS theo API của phiên bản Netty đang dùng, cấu hình timeout đóng TLS phù hợp và dành phần ngân sách còn lại cho bước này. Đóng transport ngay khi chưa hoàn tất bước TLS cần thiết có thể làm phiên kết thúc không sạch. Dù TLS close_notify hoàn tất, điều đó vẫn không chứng minh ứng dụng peer đã xử lý mọi thông điệp nghiệp vụ.
+**TLS:** if a Channel uses SslHandler, close ordering must account for pending encrypted data and TLS close_notify. Let the outbound pipeline handle TLS closure per your Netty version's API, configure an appropriate TLS close timeout, and reserve remaining budget for this step. Closing the transport immediately before required TLS steps finish can cause an unclean session termination. Even if TLS close_notify completes, that still does not prove the peer application processed every business message.
 
-## Liên hệ với shutdownGracefully
+## Relationship to shutdownGracefully
 
-Sau khi ngừng nhận kết nối, hoàn tất hoặc buộc đóng các child Channel và xử lý các ghi outbound, ứng dụng mới nên gọi EventLoopGroup.shutdownGracefully(quietPeriod, timeout, unit). Phương thức này điều phối việc dừng các EventLoop, có quiet period và timeout tối đa theo cấu hình.
+Only after stopping connection acceptance, completing or force-closing child Channels, and handling outbound writes should the application call EventLoopGroup.shutdownGracefully(quietPeriod, timeout, unit). This method coordinates stopping EventLoops with a configured quiet period and maximum timeout.
 
-shutdownGracefully là bước kết thúc vòng đời EventLoopGroup; nó không thay thế việc quản lý hàng đợi nghiệp vụ, theo dõi write future hoặc chờ ACK ở tầng ứng dụng. Nếu gọi quá sớm, ứng dụng có thể không còn EventLoop phù hợp để chạy các bước drain đang chờ. Nếu gọi quá muộn hoặc để một handler chặn EventLoop, timeout được lên lịch trên EventLoop cũng có thể bị thực thi trễ.
+shutdownGracefully ends the lifecycle of the EventLoopGroup; it does not replace managing business queues, tracking write futures, or waiting for application-layer ACKs. Called too early, the application may lack an available EventLoop to run pending drain steps. Called too late—or if a handler blocks the EventLoop—timeouts scheduled on the EventLoop can also execute late.
 
-## Kiểm thử các nhánh quan trọng
+## Testing Critical Branches
 
-Dùng EmbeddedChannel để kiểm tra logic handler và trạng thái Channel trong các tình huống có thể tái lập. Có thể tách phần coordinator khỏi đồng hồ thật để kiểm soát deadline trong unit test.
+Use EmbeddedChannel to verify handler logic and Channel states in reproducible scenarios. Decouple the coordinator from the real clock to control deadlines in unit tests.
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Không còn write đang chờ | Drain hoàn tất và Channel được đóng |
-| Có nhiều write | Chỉ đóng sau khi các write được theo dõi hoàn tất |
-| Một write thất bại | Kết quả drain báo lỗi và Channel được đóng |
-| Write không hoàn tất trước deadline | Kết quả timeout, Channel được đóng |
-| Producer ghi sau khi chuyển sang DRAINING | Ghi mới bị từ chối hoặc được xử lý theo chính sách đã định |
-| Một child Channel chậm | Deadline chung vẫn kết thúc shutdown của server |
-| Thông điệp bị loại khỏi hàng đợi ứng dụng | Tài nguyên reference-counted được giải phóng đúng một lần |
+| No pending writes | Drain completes and Channel is closed |
+| Multiple writes | Closed only after tracked writes finish |
+| One write fails | Drain result reports failure and Channel is closed |
+| Writes fail to finish before deadline | Timeout result, Channel is closed |
+| Producer writes after entering DRAINING | New writes are rejected or handled per defined policy |
+| One slow child Channel | Shared deadline still terminates server shutdown |
+| Message dropped from application queue | Reference-counted resources are released exactly once |
 
-Ngoài kiểm thử đơn vị, nên có kiểm thử tích hợp với peer chủ động đọc chậm, peer ngắt kết nối giữa lúc ghi và peer không gửi ACK nghiệp vụ. Các tình huống này giúp phân biệt write completion ở tầng transport với xác nhận xử lý ở tầng ứng dụng.
+Beyond unit tests, add integration tests with a peer intentionally reading slowly, a peer disconnecting mid-write, and a peer not sending business ACKs. These scenarios distinguish transport-level write completion from application-level processing confirmation.
 
-## Quan sát trong môi trường vận hành
+## Production Observability
 
-Một quy trình drain cần để lại đủ dữ liệu để giải thích vì sao shutdown hoàn tất hoặc bị buộc kết thúc. Những chỉ số hữu ích gồm:
+A drain procedure should leave enough telemetry to explain why shutdown completed or was forced to terminate. Useful metrics include:
 
-- Thời gian từ lúc bắt đầu DRAINING đến khi hoàn tất.
-- Số Channel đang hoạt động tại thời điểm bắt đầu drain và số Channel còn lại khi deadline hết hạn.
-- Số write đang chờ, số byte trong hàng đợi ứng dụng và số write thất bại.
-- Số thông điệp bị loại bỏ hoặc chuyển sang hàng đợi bền vững.
-- Số Channel đóng do hoàn tất, do write failure và do timeout.
-- Số request đang xử lý khi instance ngừng nhận lưu lượng mới.
+- Time from entering DRAINING until completion.
+- Active Channel count when drain starts and remaining Channel count when the deadline expires.
+- Pending write count, bytes in application queues, and failed write count.
+- Messages dropped or moved to durable queues.
+- Channels closed by completion, write failure, and timeout.
+- In-flight requests when the instance stopped accepting new traffic.
 
-Log nên ghi channel ID, trạng thái, số lượng pending và nguyên nhân kết thúc. Tránh ghi payload nhạy cảm của thông điệp. Khi timeout xảy ra, hãy ghi rõ đó là timeout của thao tác ghi cục bộ hay timeout chờ ACK nghiệp vụ.
+Logs should include channel ID, state, pending counts, and termination cause. Avoid logging sensitive message payloads. When a timeout occurs, state clearly whether it timed out waiting on local writes or waiting on business ACKs.
 
-## Các lỗi thiết kế thường gặp
+## Common Design Mistakes
 
-- **Đóng Channel ngay sau write:** write mới được đưa vào pipeline chưa chắc đã hoàn tất; hãy theo dõi future và flush.
-- **Chỉ gọi flush rồi coi như xong:** flush khởi động việc ghi dữ liệu đang chờ, không chứng minh các thao tác ghi đã hoàn tất.
-- **Dựa vào isWritable để xác nhận buffer rỗng:** writability phục vụ backpressure theo watermark, không phải trạng thái drain.
-- **Chờ mọi write vô thời hạn:** một peer chậm có thể giữ tiến trình shutdown mãi mãi; luôn có deadline.
-- **Cấp timeout mới cho từng Channel:** tổng thời gian shutdown có thể tăng theo số lượng kết nối; dùng deadline chung.
-- **Gọi shutdownGracefully quá sớm:** EventLoopGroup có thể dừng trước khi coordinator hoàn tất drain.
-- **Coi write future thành công là ACK nghiệp vụ:** điều đó tạo ra cam kết giao nhận mạnh hơn những gì Netty và TCP cung cấp.
+- **Closing Channel immediately after write:** a write newly submitted to the pipeline may not have finished; track futures and flush.
+- **Calling only flush and assuming completion:** flush initiates writing pending data; it does not prove write operations finished.
+- **Relying on isWritable to confirm empty buffers:** writability serves watermark-based backpressure, not drain status.
+- **Waiting indefinitely for all writes:** a slow peer can hold shutdown forever; always enforce a deadline.
+- **Granting a fresh timeout per Channel:** total shutdown time can scale with connection count; use a shared deadline.
+- **Calling shutdownGracefully too early:** EventLoopGroup may stop before the coordinator finishes draining.
+- **Treating a successful write future as a business ACK:** this assumes delivery guarantees stronger than Netty and TCP provide.
 
-## Bài tập thực hành
+## Practice Exercise
 
-Một server Netty có 200 child Channel. Khi triển khai phiên bản mới, server cần ngừng nhận kết nối mới, cho các request đang xử lý hoàn tất và gửi hết các thông điệp outbound đã được chấp nhận trong tối đa 20 giây.
+A Netty server has 200 child Channels. During a new release deployment, the server must stop accepting new connections, let in-flight requests finish, and send out all already-accepted outbound messages within at most 20 seconds.
 
-Hãy thiết kế coordinator shutdown đáp ứng các yêu cầu sau:
+Design a shutdown coordinator meeting these requirements:
 
-1. Chuyển instance sang trạng thái không sẵn sàng và đóng ServerChannel.
-2. Chặn producer tạo thông điệp outbound mới trên các child Channel.
-3. Theo dõi các ChannelFuture của mọi write đã được chấp nhận và gọi flush.
-4. Chờ các Channel drain song song dưới một deadline 20 giây dùng đồng hồ đơn điệu.
-5. Khi deadline hết hạn, đóng các Channel còn lại và ghi số write chưa hoàn tất.
-6. Chỉ sau đó gọi shutdownGracefully cho EventLoopGroup.
-7. Viết kiểm thử cho trường hợp tất cả write thành công, một write thất bại và một Channel không hoàn tất trước deadline.
+1. Transition the instance to not ready and close ServerChannel.
+2. Block producers from creating new outbound messages on child Channels.
+3. Track ChannelFutures of all accepted writes and call flush.
+4. Wait for Channels to drain in parallel under a 20-second deadline using a monotonic clock.
+5. When the deadline expires, close remaining Channels and log the count of incomplete writes.
+6. Only afterward call shutdownGracefully on EventLoopGroup.
+7. Write tests covering all writes succeeding, one write failing, and one Channel failing to finish before the deadline.
 
-Khi đánh giá thiết kế, hãy trả lời thêm: hệ thống cần write completion ở tầng TCP hay cần ACK nghiệp vụ từ peer? Câu trả lời quyết định liệu theo dõi ChannelFuture đã đủ hay phải dành thêm ngân sách cho giao thức xác nhận của ứng dụng.
-
+When evaluating the design, also answer: does the system need TCP-level write completion or business ACKs from peers? The answer determines whether tracking ChannelFutures suffices or whether extra budget must be reserved for an application acknowledgment protocol.

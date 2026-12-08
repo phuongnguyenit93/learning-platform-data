@@ -1,72 +1,72 @@
-# Changelog cho dự án DSL
+# Changelog for DSL Projects
 
-Một dự án DSL (*Domain-Specific Language*) thường thay đổi theo thời gian. Nhóm phát triển có thể thêm cú pháp mới, sửa semantics của toán tử, bổ sung builtin function, thay đổi compiler, cập nhật runtime hoặc điều chỉnh API tích hợp. Mỗi thay đổi có thể ảnh hưởng tới người viết chương trình DSL, ứng dụng nhúng runtime và các công cụ xung quanh.
+A DSL (*Domain-Specific Language*) project typically evolves over time. The development team may add new syntax, adjust operator semantics, introduce built-in functions, change the compiler, update the runtime, or revise integration APIs. Every change can impact DSL authors, applications embedding the runtime, and surrounding tools.
 
-**Changelog** là bản ghi có tổ chức về những thay đổi đáng chú ý giữa các phiên bản của một sản phẩm. Với DSL, changelog giúp người dùng biết điều gì đã thêm, sửa, loại bỏ hoặc thay đổi cách hoạt động; giúp developer đánh giá tác động khi nâng cấp; và cung cấp lịch sử có thể tra cứu khi điều tra lỗi hoặc tái hiện kết quả cũ.
+A **changelog** is an organized record of notable changes across versions of a product. For a DSL, a changelog tells users what was added, fixed, removed, or changed in behavior; helps developers assess upgrade impact; and provides a searchable history when investigating bugs or reproducing historical results.
 
-Changelog không chỉ là danh sách commit. Commit mô tả hoạt động phát triển ở mức kỹ thuật, trong khi changelog giải thích thay đổi theo tác động đối với người sử dụng ngôn ngữ và hệ sinh thái. Một dòng như “refactor evaluator” ít hữu ích hơn mô tả “phép chia Decimal nay áp dụng rounding mode half-even; kết quả của một số biểu thức có thể khác ở chữ số cuối”.
+A changelog is not just a commit list. Commits describe engineering activity at a technical level, whereas a changelog explains changes in terms of impact on users of the language and ecosystem. A line like "refactor evaluator" is far less helpful than "Decimal division now applies half-even rounding mode; results of some expressions may differ in the final digit".
 
-Ví dụ, một mục changelog của DSL có thể viết:
+For example, a DSL changelog entry might read:
 
 ```markdown
 ## [2.4.0] - 2026-11-15
 
 ### Added
-- Bổ sung toán tử null-coalescing để cung cấp giá trị thay thế khi biểu thức không có dữ liệu.
+- Added the null-coalescing operator to supply a fallback value when an expression lacks data.
 
 ### Changed
-- Compiler nay kiểm tra kiểu của named arguments trước khi tạo bytecode.
+- The compiler now type-checks named arguments prior to bytecode generation.
 
 ### Fixed
-- Sửa lỗi short-circuit khiến vế phải của phép OR đôi khi vẫn được đánh giá.
+- Fixed a short-circuit bug where the right-hand side of OR was occasionally still evaluated.
 
 ### Deprecated
-- Đánh dấu builtin `legacyDate()` là deprecated; dùng `dateFromParts()` cho chương trình mới.
+- Marked the `legacyDate()` built-in as deprecated; use `dateFromParts()` in new programs.
 ```
 
-Mục changelog này nêu phiên bản, ngày phát hành, nhóm thay đổi và tác động đủ rõ để người dùng quyết định có cần cập nhật hoặc sửa chương trình hay không.
+This changelog entry states the version, release date, change categories, and impact clearly enough for users to decide whether they need to update or adjust their programs.
 
-## 1. Vì sao dự án DSL cần changelog?
+## 1. Why Does a DSL Project Need a Changelog?
 
-DSL là một hợp đồng giữa người viết chương trình và runtime. Thay đổi trong grammar, type system hoặc evaluation semantics có thể làm chương trình cũ không parse được, compile khác đi hoặc trả kết quả khác.
+A DSL is a contract between program authors and the runtime. Changes in grammar, the type system, or evaluation semantics can prevent old programs from parsing, alter compilation, or change return values.
 
-Changelog giúp:
+A changelog helps:
 
-- Người dùng biết cú pháp hoặc builtin nào mới xuất hiện.
-- Developer nhận biết thay đổi có thể phá vỡ tương thích.
-- Nhóm vận hành biết runtime nào sửa lỗi hoặc thay đổi hành vi.
-- Người bảo trì hiểu lý do một behavior được thêm, sửa hoặc loại bỏ.
-- Đội hỗ trợ trả lời câu hỏi “điều gì thay đổi từ phiên bản trước?”.
-- Người quản trị quyết định thời điểm nâng cấp.
-- Nhóm kiểm thử liên kết release với các regression và compatibility tests.
-- Nhóm bảo mật truyền đạt bản vá và mức độ ảnh hưởng.
+- Users learn which syntax or built-ins are newly available.
+- Developers spot changes that may break compatibility.
+- Operations teams know which runtime fixes bugs or changes behavior.
+- Maintainers understand why a behavior was added, fixed, or removed.
+- Support teams answer "what changed since the previous version?".
+- Administrators decide when to upgrade.
+- Testing teams link releases to regression and compatibility tests.
+- Security teams communicate patches and impact severity.
 
-Nếu không có changelog, người dùng phải đọc commit history, issue và pull request để tự ghép lại ảnh hưởng. Điều đó tốn thời gian và dễ bỏ sót thay đổi quan trọng.
+Without a changelog, users have to sift through commit histories, issues, and pull requests to piece together effects. That wastes time and easily misses critical changes.
 
-### Changelog là tài liệu hướng tới người dùng
+### Changelogs Are User-Facing Documentation
 
-Một changelog tốt giải thích kết quả mà người dùng sẽ nhận thấy. Nó có thể dẫn tới issue hoặc tài liệu kỹ thuật để cung cấp thêm chi tiết, nhưng bản thân mục changelog cần đủ thông tin để hiểu thay đổi.
+A good changelog explains what users will observe. It can link to issues or technical docs for deeper details, yet the changelog entry itself should provide enough context to understand the change.
 
-Ví dụ:
+Examples:
 
-- Kém rõ: “Update parser”.
-- Rõ hơn: “Parser nay chấp nhận trailing comma trong danh sách argument; chương trình dùng language version 2.4 có thể viết lời gọi nhiều dòng mà không cần xóa dấu phẩy cuối”.
+- Unclear: "Update parser".
+- Clearer: "The parser now accepts trailing commas in argument lists; programs targeting language version 2.4 can format multiline calls without removing the final comma".
 
-## 2. Phân biệt changelog, release notes và commit history
+## 2. Distinguishing Changelogs, Release Notes, and Commit History
 
-Các tài liệu này liên quan nhưng có mục đích khác nhau.
+These artifacts are related but serve different purposes.
 
-| Loại | Mục đích | Độc giả chính | Nội dung |
+| Type | Purpose | Primary Audience | Content |
 |---|---|---|---|
-| Commit history | Ghi lại thay đổi trong repository | Developer | Commit, tác giả, file và thông điệp |
-| Changelog | Tra cứu thay đổi qua các phiên bản | Người dùng và developer | Added, Changed, Fixed, Removed, Security |
-| Release notes | Giải thích một lần phát hành | Người dùng, vận hành, quản lý | Điểm nổi bật, ảnh hưởng, migration và triển khai |
-| Migration guide | Hướng dẫn chuyển từ cách cũ sang mới | Developer và operator | Các bước sửa source, config và deployment |
-| API/Language reference | Mô tả trạng thái hiện hành | Người dùng ngôn ngữ | Cú pháp và semantics đang được hỗ trợ |
+| Commit history | Record repository changes | Developers | Commits, authors, files, messages |
+| Changelog | Look up changes across versions | Users and developers | Added, Changed, Fixed, Removed, Security |
+| Release notes | Explain a single release | Users, ops, managers | Highlights, impact, migration, rollout |
+| Migration guide | Guide moving from old to new | Developers and operators | Steps for updating source, config, deployment |
+| API/Language reference | Describe current state | Language users | Supported syntax and semantics |
 
-Commit history có thể chứa nhiều thay đổi nhỏ nội bộ. Changelog chọn những thay đổi có ý nghĩa đối với người dùng. Release notes thường mở rộng changelog với thông tin về nâng cấp, compatibility và hành động cần thực hiện.
+Commit history may contain many small internal edits. A changelog selects changes meaningful to users. Release notes typically expand on a changelog with upgrade, compatibility, and action-item details.
 
-### Ví dụ về cùng một thay đổi
+### Example of the Same Change
 
 Commit message:
 
@@ -78,94 +78,94 @@ Changelog:
 
 ```markdown
 ### Fixed
-- Serializer giữ nguyên scale của Decimal khi chuyển đổi request và response. Các API phụ thuộc vào định dạng số thập phân nay nhận được biểu diễn nhất quán hơn.
+- The serializer now preserves Decimal scale when converting requests and responses. APIs relying on decimal formatting now receive consistent representations.
 ```
 
-Release notes có thể bổ sung ví dụ trước/sau, phạm vi phiên bản bị ảnh hưởng và cách kiểm tra output sau nâng cấp.
+Release notes can add before/after examples, affected version ranges, and post-upgrade output checks.
 
-## 3. Phạm vi thay đổi cần ghi cho một DSL
+## 3. Scope of Changes to Record for a DSL
 
-Changelog của DSL nên bao quát các lớp mà người dùng có thể phụ thuộc vào.
+A DSL changelog should cover every layer users may depend on.
 
-### Ngôn ngữ và grammar
+### Language and Grammar
 
-- Cú pháp mới.
-- Cú pháp bị deprecated hoặc removed.
-- Thay đổi precedence và associativity.
-- Quy tắc comment, literal hoặc identifier.
-- Thay đổi grammar version.
-- Cải thiện hoặc thay đổi diagnostic.
+- New syntax.
+- Deprecated or removed syntax.
+- Precedence and associativity changes.
+- Comment, literal, or identifier rules.
+- Grammar version changes.
+- Diagnostic improvements or changes.
 
-### Semantics và type system
+### Semantics and Type System
 
-- Thay đổi kiểu dữ liệu.
-- Quy tắc conversion.
-- Nullability và optional values.
-- Scope và name resolution.
-- Thứ tự đánh giá.
+- Data type changes.
+- Conversion rules.
+- Nullability and optional values.
+- Scope and name resolution.
+- Evaluation order.
 - Error behavior.
-- Numeric precision và rounding.
+- Numeric precision and rounding.
 - Collection ordering.
-- Function overload hoặc inference.
+- Function overloads or inference.
 
-### Compiler và runtime
+### Compiler and Runtime
 
-- Backend mới.
-- Tối ưu hiệu năng.
-- Thay đổi bytecode hoặc IR.
-- Sửa lỗi interpreter.
+- New backends.
+- Performance optimizations.
+- Bytecode or IR changes.
+- Interpreter bug fixes.
 - Resource limits.
-- Threading hoặc concurrency behavior.
-- Cache format.
-- Runtime API.
+- Threading or concurrency behavior.
+- Cache formats.
+- Runtime APIs.
 
-### Builtin và extension API
+### Built-ins and Extension APIs
 
-- Function mới.
-- Thay đổi signature.
-- Permission hoặc capability mới.
-- Plugin API.
+- New functions.
+- Signature changes.
+- New permissions or capabilities.
+- Plugin APIs.
 - Extension compatibility.
-- Deprecation hoặc removal.
+- Deprecations or removals.
 
-### Tooling và tích hợp
+### Tooling and Integrations
 
 - Language server.
-- Formatter và linter.
+- Formatter and linter.
 - Debugger.
-- Code generator.
-- SDK.
-- Build plugin.
-- Configuration schema.
-- CLI và deployment packaging.
+- Code generators.
+- SDKs.
+- Build plugins.
+- Configuration schemas.
+- CLI and deployment packaging.
 
-### Bảo mật và vận hành
+### Security and Operations
 
 - Security fixes.
-- Thay đổi default policy.
-- Dependency update có tác động đáng chú ý.
-- Thay đổi authentication hoặc authorization.
-- Artifact signing và verification.
-- Logging, audit và monitoring.
+- Default policy changes.
+- Significant dependency updates.
+- Authentication or authorization changes.
+- Artifact signing and verification.
+- Logging, auditing, and monitoring.
 
-Không phải mọi dependency update đều cần xuất hiện trong changelog công khai. Nên ghi các thay đổi ảnh hưởng tới người dùng, bảo mật, compatibility hoặc khả năng vận hành; các chi tiết nội bộ có thể nằm trong engineering notes.
+Not every dependency update belongs in a public changelog. Record changes affecting users, security, compatibility, or operability; internal details can stay in engineering notes.
 
-## 4. Cấu trúc một changelog dễ đọc
+## 4. Structure of a Readable Changelog
 
-Một cấu trúc phổ biến gồm:
+A common structure includes:
 
-1. Tiêu đề changelog và phạm vi sản phẩm.
-2. Phiên bản mới nhất hoặc mục Unreleased.
-3. Các phiên bản theo thứ tự thời gian ngược.
-4. Nhóm thay đổi trong mỗi phiên bản.
-5. Liên kết tới migration guide, issue hoặc release tag khi hữu ích.
+1. Changelog title and product scope.
+2. Latest version or Unreleased section.
+3. Versions in reverse chronological order.
+4. Change groups within each version.
+5. Links to migration guides, issues, or release tags where helpful.
 
-Ví dụ:
+Example:
 
 ```markdown
 # Changelog
 
-Các thay đổi đáng chú ý của DSL Platform được ghi tại đây.
+Notable changes to the DSL Platform are documented in this file.
 
 ## [Unreleased]
 
@@ -195,103 +195,103 @@ Các thay đổi đáng chú ý của DSL Platform được ghi tại đây.
 - ...
 ```
 
-Mục Unreleased giúp ghi nhận thay đổi đã merge nhưng chưa phát hành. Khi chuẩn bị release, nhóm có thể phân loại, biên tập và chuyển mục đó thành version cụ thể.
+The Unreleased section collects changes that have been merged but not yet released. When preparing a release, the team categorizes, edits, and moves those entries into a specific version.
 
-### Thứ tự phiên bản
+### Version Ordering
 
-Thường đặt phiên bản mới nhất lên đầu để người đọc nhanh chóng thấy thay đổi gần đây. Ngày phát hành nên dùng một định dạng nhất quán, tốt nhất là ISO 8601 dạng ngày nếu không cần giờ.
+Usually place the newest version at the top so readers immediately see recent changes. Release dates should follow a consistent format, preferably ISO 8601 date format when times are unnecessary.
 
-## 5. Các nhóm thay đổi thường dùng
+## 5. Common Change Categories
 
-Một quy ước phổ biến là phân loại thay đổi thành các nhóm rõ nghĩa.
+A standard convention categorizes changes into clear groups.
 
-| Nhóm | Ý nghĩa | Ví dụ trong DSL |
+| Category | Meaning | DSL Example |
 |---|---|---|
-| Added | Tính năng mới | Thêm pattern matching |
-| Changed | Thay đổi behavior hiện có | Decimal comparison dùng semantics mới |
-| Deprecated | Khuyến nghị không dùng nữa | Đánh dấu builtin cũ deprecated |
-| Removed | Thành phần đã bị loại bỏ | Xóa syntax chỉ tồn tại trong phiên bản cũ |
-| Fixed | Sửa lỗi | Sửa lỗi resolve import |
-| Security | Sửa hoặc cải thiện bảo mật | Chặn extension truy cập filesystem ngoài sandbox |
-| Performance | Cải thiện hiệu năng | Giảm thời gian compile module lớn |
-| Documentation | Thay đổi tài liệu | Bổ sung hướng dẫn migration |
+| Added | New features | Added pattern matching |
+| Changed | Changes to existing behavior | Decimal comparisons use new semantics |
+| Deprecated | Discouraged from future use | Marked legacy built-in as deprecated |
+| Removed | Components removed | Removed syntax from legacy version only |
+| Fixed | Bug fixes | Fixed import resolution bug |
+| Security | Security fixes or improvements | Blocked extensions from accessing filesystem outside sandbox |
+| Performance | Performance improvements | Reduced compile times for large modules |
+| Documentation | Documentation changes | Added migration guide |
 
-Có thể gộp Performance vào Changed hoặc Fixed nếu dự án muốn cấu trúc ngắn hơn. Điều quan trọng là định nghĩa thống nhất để contributor biết nên xếp mục vào đâu.
+Performance can be folded into Changed or Fixed if the project prefers a shorter structure. What matters is consistent definitions so contributors know where to place entries.
 
 ### Added
 
-Ghi tính năng mới và version hoặc điều kiện cần để sử dụng.
+Record new features and versions or prerequisites needed to use them.
 
-Ví dụ:
+Example:
 
 ```markdown
 ### Added
-- Hỗ trợ destructuring assignment cho record và tuple trong language version 2.5.
-- Bổ sung builtin `matches()` để kiểm tra chuỗi theo pattern đã biên dịch.
+- Added destructuring assignment for records and tuples in language version 2.5.
+- Added the `matches()` built-in to check strings against precompiled patterns.
 ```
 
 ### Changed
 
-Ghi behavior hiện có đã thay đổi. Cần nói rõ thay đổi có ảnh hưởng tới chương trình cũ hay không.
+Record changes to existing behavior. Explicitly note whether the change affects existing programs.
 
 ```markdown
 ### Changed
-- Toán tử so sánh hai giá trị DateTime nay chuẩn hóa về instant trước khi so sánh. Chương trình phụ thuộc vào so sánh local timestamp cần kiểm tra lại timezone.
+- Comparison between two DateTime values now normalizes to instants before comparing. Programs relying on local timestamp comparisons should verify timezones.
 ```
 
 ### Deprecated
 
-Ghi thành phần vẫn còn hoạt động nhưng không nên dùng trong chương trình mới.
+Record components that still work but should not be used in new programs.
 
-Mục này nên nêu replacement, thời điểm hoặc version dự kiến removal nếu đã xác định và cách nhận warning.
+This section should state the replacement, planned removal timing or version if decided, and how warnings are emitted.
 
 ### Removed
 
-Ghi thành phần đã bị loại bỏ, lý do và đường chuyển đổi. Removal thường là breaking change nếu người dùng có thể đã phụ thuộc vào thành phần đó.
+Record removed components, rationale, and transition paths. Removals are usually breaking changes if users could have depended on the component.
 
 ### Fixed
 
-Nêu lỗi cũ, behavior trước đó và behavior sau khi sửa nếu điều đó ảnh hưởng kết quả.
+State the old bug, prior behavior, and post-fix behavior if it affects outputs.
 
 ### Security
 
-Nêu phạm vi ảnh hưởng và phiên bản đã sửa mà không tiết lộ chi tiết có thể giúp khai thác trước khi người dùng cập nhật. Nếu cần, liên kết tới security advisory riêng.
+State impact scope and fixed versions without disclosing exploit details before users have patched. Link to a dedicated security advisory if needed.
 
-## 6. Phân loại theo mức độ tương thích
+## 6. Classifying by Compatibility Impact
 
-Changelog nên giúp người dùng nhận ra thay đổi nào cần hành động.
+Changelogs should help users identify which changes require action.
 
-Một cách phân loại:
+One classification scheme:
 
-- **Compatible:** chương trình hợp lệ cũ tiếp tục hoạt động theo cùng semantics.
-- **Potentially breaking:** phần lớn chương trình không bị ảnh hưởng, nhưng một số trường hợp có thể đổi behavior.
-- **Breaking:** chương trình hoặc tích hợp cũ cần sửa để hoạt động với phiên bản mới.
-- **Security-sensitive:** thay đổi policy có thể làm một chương trình trước đây chạy được nay bị từ chối.
+- **Compatible:** existing valid programs continue running with the same semantics.
+- **Potentially breaking:** most programs are unaffected, though certain cases may behave differently.
+- **Breaking:** existing programs or integrations must be updated to work with the new version.
+- **Security-sensitive:** policy changes may reject a program that previously ran.
 
-Ví dụ:
+Examples:
 
-| Thay đổi | Mức độ thường gặp |
+| Change | Typical Impact |
 |---|---|
-| Thêm builtin function mới | Compatible |
-| Thêm optional field vào diagnostic | Thường compatible |
-| Đổi precedence của toán tử | Breaking hoặc potentially breaking |
-| Xóa builtin đã deprecated | Breaking |
-| Siết quyền host function | Security-sensitive, có thể breaking |
-| Sửa lỗi compiler tạo kết quả sai | Có thể đổi output, cần đánh giá tác động |
+| Adding a new built-in function | Compatible |
+| Adding an optional field to diagnostics | Usually compatible |
+| Changing operator precedence | Breaking or potentially breaking |
+| Removing a deprecated built-in | Breaking |
+| Tightening host function permissions | Security-sensitive, potentially breaking |
+| Fixing a compiler bug producing wrong results | Can change outputs, requires impact assessment |
 
-Không phải mọi bug fix đều vô hình đối với người dùng. Nếu chương trình từng dựa vào behavior sai, sau khi sửa kết quả có thể thay đổi. Changelog nên nói rõ điều đó.
+Not every bug fix is invisible to users. If programs previously relied on buggy behavior, fixing it can alter results. Changelogs must state that clearly.
 
-## 7. Changelog và Semantic Versioning
+## 7. Changelogs and Semantic Versioning
 
-Semantic Versioning (SemVer) là một quy ước đặt version dạng MAJOR.MINOR.PATCH cho sản phẩm có public API.
+Semantic Versioning (SemVer) is a MAJOR.MINOR.PATCH versioning scheme for products with public APIs.
 
-- **MAJOR:** thay đổi không tương thích.
-- **MINOR:** thêm chức năng tương thích ngược.
-- **PATCH:** sửa lỗi tương thích ngược.
+- **MAJOR:** incompatible changes.
+- **MINOR:** backward-compatible functionality additions.
+- **PATCH:** backward-compatible bug fixes.
 
-Ví dụ version 2.4.1 có cùng major/minor với 2.4.0 nhưng chứa các bản sửa tương thích ngược theo policy dự án.
+For instance, version 2.4.1 shares major/minor with 2.4.0 and contains backward-compatible fixes under the project's policy.
 
-Với DSL, cần xác định SemVer áp dụng cho thành phần nào:
+For a DSL, clarify which components SemVer applies to:
 
 - Language specification.
 - Compiler package.
@@ -301,279 +301,279 @@ Với DSL, cần xác định SemVer áp dụng cho thành phần nào:
 - CLI.
 - Host integration API.
 
-Các thành phần có thể có version riêng. Compiler version 5.x không nhất thiết đồng nghĩa language version 5.x.
+Components can carry independent versions. Compiler version 5.x does not necessarily imply language version 5.x.
 
-### Language version và compiler release
+### Language Versions and Compiler Releases
 
-Một compiler mới có thể hỗ trợ nhiều language versions. Changelog nên phân biệt:
+A new compiler may support multiple language versions. Changelogs should distinguish:
 
-- Phiên bản compiler được phát hành.
-- Language version mới được hỗ trợ.
+- Released compiler version.
+- Newly supported language version.
 - Runtime compatibility.
 - Plugin API version.
 
-Ví dụ, compiler 5.2 có thể thêm backend mới nhưng vẫn compile language version 2.4. Nếu changelog chỉ ghi “version 5.2” mà không nêu language version, người dùng có thể hiểu nhầm.
+For example, compiler 5.2 may add a new backend while still compiling language version 2.4. Saying only "version 5.2" without noting the language version can mislead users.
 
-### SemVer không thay thế compatibility analysis
+### SemVer Does Not Replace Compatibility Analysis
 
-Một thay đổi có vẻ là PATCH vẫn có thể làm chương trình thay đổi kết quả nếu nó sửa bug trong evaluator. Versioning cần dựa trên contract công khai và tác động thực tế, không chỉ dựa vào tên loại commit.
+A seemingly PATCH change can still alter program outputs if it fixes an evaluator bug. Versioning must reflect public contracts and real impact, not just commit labels.
 
-## 8. Ghi breaking changes rõ ràng
+## 8. Documenting Breaking Changes Clearly
 
-Breaking change là thay đổi khiến consumer cần sửa source, configuration hoặc cách tích hợp.
+A breaking change forces consumers to modify source, configuration, or integrations.
 
-Ví dụ:
+Examples:
 
-- Xóa keyword cũ.
-- Đổi type của builtin parameter.
-- Thay đổi function overload resolution.
-- Đổi default value.
-- Thay đổi null semantics.
-- Thay đổi serialization format.
-- Loại bỏ một runtime API.
-- Yêu cầu capability mới.
-- Tăng compiler target hoặc runtime requirement.
+- Removing an old keyword.
+- Changing built-in parameter types.
+- Changing function overload resolution.
+- Changing default values.
+- Changing null semantics.
+- Changing serialization formats.
+- Removing a runtime API.
+- Requiring a new capability.
+- Raising compiler target or runtime requirements.
 
-Một mục breaking change nên trả lời:
+A breaking change entry should answer:
 
-1. Behavior cũ là gì?
-2. Behavior mới là gì?
-3. Ai hoặc chương trình nào bị ảnh hưởng?
-4. Cần sửa source hay configuration ra sao?
-5. Có migration tool hoặc compatibility mode không?
-6. Có thời gian chuyển tiếp không?
+1. What was the old behavior?
+2. What is the new behavior?
+3. Who or which programs are affected?
+4. How must source or configuration be updated?
+5. Is there a migration tool or compatibility mode?
+6. Is there a transition period?
 
-Ví dụ:
+Example:
 
 ```markdown
 ### Breaking Changes
-- Builtin `parseDate(String)` không còn tự suy luận định dạng theo locale. Hãy truyền format tường minh bằng `parseDate(value, format)` để kết quả giống nhau trên mọi môi trường.
-  - Trước đây: `parseDate("03/04/2025")`
-  - Sau khi nâng cấp: `parseDate("03/04/2025", "dd/MM/yyyy")`
+- The `parseDate(String)` built-in no longer infers formats from locale. Pass an explicit format via `parseDate(value, format)` for consistent behavior across environments.
+  - Before: `parseDate("03/04/2025")`
+  - After upgrade: `parseDate("03/04/2025", "dd/MM/yyyy")`
 ```
 
-Đưa ví dụ trước/sau giúp người dùng sửa chương trình nhanh hơn.
+Providing before/after examples helps users update programs faster.
 
-## 9. Deprecation lifecycle
+## 9. Deprecation Lifecycle
 
-Deprecation là quá trình thông báo một tính năng sẽ được thay thế hoặc loại bỏ trong tương lai.
+Deprecation is the process of announcing that a feature will be replaced or removed in the future.
 
-Một lifecycle thường có:
+A typical lifecycle:
 
-1. Tính năng được đánh dấu deprecated.
-2. Compiler hoặc language server phát warning.
-3. Tài liệu đề xuất replacement.
-4. Changelog ghi thời điểm bắt đầu deprecation.
-5. Người dùng có thời gian chuyển đổi.
-6. Removal diễn ra trong một major version hoặc mốc đã công bố.
+1. Feature is marked deprecated.
+2. Compiler or language server emits warnings.
+3. Documentation recommends a replacement.
+4. Changelog records when deprecation began.
+5. Users get a transition window.
+6. Removal occurs in a major release or announced milestone.
 
-Ví dụ:
+Example:
 
 ```text
 @Deprecated(replacement = "dateFromParts")
 function legacyDate(year, month, day)
 ```
 
-Compiler có thể phát diagnostic:
+The compiler may emit a diagnostic:
 
 ```text
 warning DSL-DEPRECATED-004:
 legacyDate() is deprecated; use dateFromParts()
 ```
 
-Changelog nên nói rõ replacement và thời điểm dự kiến removal nếu đã có kế hoạch. Không nên để một API ở trạng thái deprecated vô thời hạn mà không có người chịu trách nhiệm hoặc quyết định rõ.
+Changelogs should state the replacement and planned removal timing if scheduled. Avoid leaving an API deprecated indefinitely without an owner or clear decision.
 
-### Deprecation không phải removal
+### Deprecation Is Not Removal
 
-Một tính năng deprecated vẫn có thể chạy. Người dùng cần phân biệt warning với lỗi. Nếu runtime đã chặn tính năng, đó là removal hoặc policy change và cần được ghi riêng.
+Deprecated features still execute. Users must distinguish warnings from errors. If the runtime already blocks a feature, that is a removal or policy change and should be documented separately.
 
-## 10. Ghi thay đổi semantics
+## 10. Recording Semantic Changes
 
-Thay đổi semantics thường khó nhận ra hơn thay đổi cú pháp vì source vẫn parse và compile thành công.
+Semantic changes are harder to spot than syntax changes because source still parses and compiles cleanly.
 
-Ví dụ:
+Examples:
 
-- Integer division đổi từ truncate về zero sang floor.
-- Boolean evaluation đổi thứ tự hoặc short-circuit.
-- Equality đổi từ identity sang value.
-- Null propagation thay đổi.
-- Decimal rounding mode đổi.
-- Map iteration có thứ tự ổn định.
-- Function argument được đánh giá theo quy tắc khác.
-- Error được ném sớm hơn hoặc chuyển thành Result.
+- Integer division changing from truncate-toward-zero to floor.
+- Boolean evaluation changing order or short-circuiting.
+- Equality changing from identity to value.
+- Null propagation changes.
+- Decimal rounding mode changes.
+- Map iteration gaining deterministic ordering.
+- Function arguments evaluated under new rules.
+- Errors thrown earlier or converted into Results.
 
-Một mục changelog semantics nên nêu:
+A semantic changelog entry should state:
 
-- Construct liên quan.
-- Behavior cũ.
-- Behavior mới.
-- Input hoặc pattern có thể bị ảnh hưởng.
-- Language version áp dụng.
-- Cách kiểm tra hoặc migration.
+- Affected construct.
+- Old behavior.
+- New behavior.
+- Potentially affected inputs or patterns.
+- Applicable language version.
+- How to verify or migrate.
 
-Ví dụ:
+Example:
 
 ```markdown
 ### Changed
-- Phép chia hai Integer nay truncate về zero và trả Integer. Trước đây runtime cũ dùng floor cho số âm. Nếu chương trình dùng số âm, hãy kiểm tra lại kết quả và dùng `floorDiv()` khi cần floor division.
+- Division of two Integers now truncates toward zero and returns an Integer. Previously the legacy runtime used floor division for negative numbers. If programs use negative numbers, re-verify results and use `floorDiv()` where floor division is needed.
 ```
 
-Với thay đổi có thể ảnh hưởng quyết định nghiệp vụ, nên liên kết tới migration guide hoặc test case thể hiện behavior mới.
+For changes impacting business decisions, link to a migration guide or test case demonstrating the new behavior.
 
-## 11. Changelog cho compiler, runtime và tooling
+## 11. Changelogs for Compiler, Runtime, and Tooling
 
-Một sản phẩm DSL có thể phát hành nhiều artifact. Changelog cần xác định thay đổi thuộc thành phần nào.
+A DSL product may release multiple artifacts. Changelogs must identify which component a change belongs to.
 
-Ví dụ:
+Examples:
 
 - Compiler: parser, type checker, optimizer, backend.
-- Runtime: builtin functions, scheduler, memory model.
-- CLI: command, flag, exit code.
+- Runtime: built-in functions, scheduler, memory model.
+- CLI: commands, flags, exit codes.
 - Language server: completion, diagnostics, formatting.
-- SDK: client API, model mapping, error types.
-- Plugin API: extension points, lifecycle và permission.
-- Build plugin: task inputs, cache behavior, toolchain requirements.
+- SDK: client APIs, model mappings, error types.
+- Plugin API: extension points, lifecycle, permissions.
+- Build plugin: task inputs, caching behavior, toolchain requirements.
 
-Có thể dùng tag hoặc heading để phân biệt component:
+Tags or headings can separate components:
 
 ```markdown
 ### Compiler
-- Cải thiện type inference cho generic function.
+- Improved type inference for generic functions.
 
 ### Runtime
-- Giới hạn số bước thực thi mặc định để bảo vệ service.
+- Added default execution step limit to protect services.
 
 ### Language Server
-- Completion nay đề xuất import alias theo module đang mở.
+- Completion now suggests import aliases from the active module.
 
 ### CLI
-- Thêm lệnh `dsl inspect` để xem metadata của compiled artifact.
+- Added the `dsl inspect` command to view compiled artifact metadata.
 ```
 
-Nếu mỗi artifact có version độc lập, release page hoặc package metadata cần chỉ rõ mapping giữa các component.
+If each artifact has an independent version, release pages or package metadata must clearly map versions across components.
 
-## 12. Changelog bảo mật
+## 12. Security Changelogs
 
-Security changes cần thông tin đủ để người dùng đánh giá và cập nhật, nhưng không nên công bố exploit details trước khi có bản vá hoặc kế hoạch phối hợp phù hợp.
+Security entries need enough detail for users to evaluate and patch, without publishing exploit details before patches or coordinated advisories are ready.
 
-Một mục security thường có:
+A security entry typically includes:
 
-- Thành phần bị ảnh hưởng.
-- Phiên bản bị ảnh hưởng nếu đã xác định.
-- Phiên bản đã sửa.
-- Mức độ hoặc advisory reference.
-- Hành động cần thực hiện.
-- Workaround nếu có và đã được xác nhận.
+- Affected component.
+- Affected versions if known.
+- Fixed version.
+- Severity or advisory reference.
+- Required actions.
+- Confirmed workarounds if available.
 
-Ví dụ:
+Example:
 
 ```markdown
 ### Security
-- Sửa lỗi kiểm tra capability trong host function registry có thể cho phép chương trình gọi một function ngoài tập quyền được cấp trong một số cấu hình. Nâng cấp runtime lên 3.8.2 và kiểm tra lại extension permissions.
+- Fixed a capability check flaw in the host function registry that could allow programs to call a function outside granted permissions in certain configurations. Upgrade the runtime to 3.8.2 and review extension permissions.
   - Advisory: SEC-2026-014
 ```
 
-Nếu chi tiết khai thác cần giữ kín, changelog công khai có thể liên kết tới advisory được phát hành theo lịch phối hợp. Tuy nhiên, người dùng cần nhận đủ thông tin để biết họ có bị ảnh hưởng và cần làm gì.
+If exploit details must stay private, public changelogs can link to a coordinated advisory. Still, users must receive enough information to tell whether they are impacted and what action to take.
 
-## 13. Viết một mục changelog có chất lượng
+## 13. Writing Quality Changelog Entries
 
-Một entry tốt thường có cấu trúc:
+A strong entry typically contains:
 
-- Động từ nêu thay đổi.
-- Thành phần hoặc behavior bị tác động.
-- Kết quả mà người dùng nhận được.
-- Phạm vi hoặc điều kiện quan trọng.
-- Hành động cần thực hiện nếu có.
-- Liên kết tới tài liệu sâu hơn.
+- An action verb describing the change.
+- Affected component or behavior.
+- Outcome observed by users.
+- Important scope or conditions.
+- Required user actions if any.
+- Links to deeper documentation.
 
-Ví dụ:
+Example:
 
 ```markdown
-- **Fixed:** Compiler không còn suy luận nhầm kiểu Optional khi một nhánh match trả null. Chương trình dùng generic match expression có thể compile thành công mà trước đây bị báo lỗi type mismatch.
+- **Fixed:** The compiler no longer misinfers Optional types when a match branch returns null. Programs using generic match expressions that previously failed with type mismatch errors now compile cleanly.
 ```
 
-Tránh:
+Avoid:
 
-- Câu chung chung như “Improve performance”.
-- Chỉ ghi tên ticket mà không giải thích.
-- Liệt kê mọi commit.
-- Dùng thuật ngữ nội bộ mà người dùng không hiểu.
-- Khẳng định tương thích nếu chưa có cơ sở.
-- Ghi một behavior mới mà không nói điều kiện áp dụng.
-- Trộn nhiều thay đổi không liên quan trong một bullet.
+- Generic phrases like "Improve performance".
+- Listing only ticket numbers without explanation.
+- Dumping every commit.
+- Using internal jargon unknown to users.
+- Claiming compatibility without verification.
+- Describing a new behavior without applicability conditions.
+- Mixing unrelated changes in one bullet.
 
-### Viết theo góc nhìn người dùng
+### Write from the User's Perspective
 
-Hãy tự hỏi: người dùng cần biết gì để quyết định nâng cấp, sửa chương trình hoặc điều tra vấn đề?
+Ask: what do users need to know to decide on upgrading, updating programs, or investigating issues?
 
-Nếu câu trả lời chỉ là “developer đã sửa file X”, đó thường là thông tin commit chứ chưa phải changelog.
+If the answer is merely "a developer edited file X", that is commit info, not a changelog entry.
 
-## 14. Changelog Unreleased
+## 14. Unreleased Changelogs
 
-Mục Unreleased tập hợp thay đổi đã merge nhưng chưa thuộc release cụ thể.
+The Unreleased section gathers merged changes not yet belonging to a specific release.
 
-Ví dụ:
+Example:
 
 ```markdown
 ## [Unreleased]
 
 ### Added
-- Hỗ trợ union type trong function return.
+- Support union types in function return positions.
 
 ### Fixed
-- Sửa source range của diagnostic trong file có ký tự Unicode ngoài BMP.
+- Fixed diagnostic source ranges in files containing non-BMP Unicode characters.
 ```
 
-Khi phát hành:
+When releasing:
 
-1. Xác nhận phạm vi commit và artifact.
-2. Kiểm tra từng entry có tác động rõ.
-3. Phân loại breaking, added, fixed và security.
-4. Xác định version theo release policy.
-5. Ghi ngày phát hành.
-6. Chuyển mục Unreleased thành version cụ thể.
-7. Tạo mục Unreleased mới.
-8. Liên kết version với tag hoặc release page.
+1. Confirm commit and artifact scope.
+2. Verify each entry clearly explains impact.
+3. Categorize breaking, added, fixed, and security items.
+4. Determine version per release policy.
+5. Record the release date.
+6. Promote Unreleased into the specific version.
+7. Create a fresh Unreleased section.
+8. Link the version to its tag or release page.
 
-Không nên để mục Unreleased chứa thay đổi chưa được merge hoặc chưa có kiểm chứng. Entry có thể được viết sớm nhưng phải phản ánh trạng thái cuối của release.
+Do not put unmerged or unverified changes into Unreleased. Entries may be drafted early, yet must reflect the final state of the release.
 
-## 15. Quy trình từ pull request tới changelog
+## 15. Workflow from Pull Request to Changelog
 
-Changelog có thể được cập nhật thủ công hoặc sinh một phần từ metadata của pull request.
+Changelogs can be updated manually or partially generated from pull request metadata.
 
-Một quy trình thường gặp:
+A common workflow:
 
 ```mermaid
 flowchart TD
-    A["Developer thay đổi DSL"] --> B["Mở pull request"]
-    B --> C["Mô tả user impact"]
-    C --> D["Review code và tests"]
-    D --> E{"Có thay đổi đáng chú ý?"}
-    E -->|Không| F["Ghi lý do không cần changelog"]
-    E -->|Có| G["Thêm changelog fragment"]
+    A["Developer modifies DSL"] --> B["Open pull request"]
+    B --> C["Describe user impact"]
+    C --> D["Review code and tests"]
+    D --> E{"Notable change?"}
+    E -->|No| F["Document why no changelog needed"]
+    E -->|Yes| G["Add changelog fragment"]
     G --> H["Merge"]
     F --> H
     H --> I["Release preparation"]
-    I --> J["Tổng hợp và biên tập changelog"]
+    I --> J["Aggregate and edit changelog"]
     J --> K["Publish release notes"]
 ```
 
-Pull request template có thể yêu cầu:
+Pull request templates may require:
 
-- Loại thay đổi.
-- Thành phần ảnh hưởng.
+- Change type.
+- Affected components.
 - Compatibility impact.
-- Có cần migration guide không.
-- Có cần security advisory không.
-- Changelog fragment hoặc lý do không cần.
+- Whether a migration guide is needed.
+- Whether a security advisory is needed.
+- Changelog fragment or justification for skipping.
 
-Cách này giúp tránh việc đến ngày phát hành mới phải đọc lại toàn bộ lịch sử thay đổi.
+This avoids having to reconstruct the entire change history on release day.
 
-## 16. Changelog fragment và tự động tổng hợp
+## 16. Changelog Fragments and Automated Aggregation
 
-Một dự án nhiều contributor có thể dùng fragment riêng cho mỗi pull request. Khi release, tool tổng hợp các fragment theo category.
+Projects with many contributors can use one fragment file per pull request. At release time, tooling aggregates fragments by category.
 
-Ví dụ fragment:
+Example fragment:
 
 ```yaml
 type: changed
@@ -584,181 +584,181 @@ description: >
 migration: docs/migrations/2.5-decimal-division.md
 ```
 
-Ưu điểm:
+Advantages:
 
-- Mỗi pull request chịu trách nhiệm ghi thay đổi của mình.
-- Conflict trong một changelog file lớn giảm.
-- Tool có thể kiểm tra field bắt buộc.
-- Release manager dễ tổng hợp.
+- Each pull request owns documenting its own change.
+- Merge conflicts on a single large changelog file drop.
+- Tooling can enforce required fields.
+- Release managers aggregate cleanly.
 
-Rủi ro là fragment có thể dùng từ ngữ không nhất quán hoặc bị thiếu. Cần biên tập trước khi publish, và output cuối vẫn phải dễ đọc với người dùng.
+A risk is inconsistent phrasing or missing context across fragments. Edit before publishing so the final output remains readable to users.
 
-## 17. Liên kết changelog với issue, pull request và commit
+## 17. Linking Changelogs to Issues, Pull Requests, and Commits
 
-Liên kết giúp người đọc tìm thêm bối cảnh. Một entry có thể dẫn tới:
+Links help readers find deeper context. Entries can point to:
 
-- Issue mô tả lỗi hoặc yêu cầu.
-- Pull request chứa implementation.
-- Migration guide.
-- API reference.
-- Security advisory.
-- Release tag hoặc artifact.
+- Issues describing bugs or requests.
+- Pull requests containing implementations.
+- Migration guides.
+- API references.
+- Security advisories.
+- Release tags or artifacts.
 
-Changelog công khai không nhất thiết phải lộ mọi thông tin nội bộ. Với issue bảo mật hoặc công việc nội bộ, dùng advisory công khai hoặc tài liệu phù hợp thay vì liên kết một ticket không có quyền truy cập.
+Public changelogs do not need to expose internal trackers. For security issues or private work, link to public advisories or appropriate docs rather than inaccessible tickets.
 
-Liên kết cần ổn định. Nếu ticket bị xóa hoặc đổi ID, changelog lịch sử không nên mất ý nghĩa chính.
+Links should be durable. If a ticket is deleted or renumbered, historical changelogs should not lose their core meaning.
 
-## 18. Changelog và migration guide
+## 18. Changelogs and Migration Guides
 
-Changelog nói điều gì thay đổi. Migration guide nói cách chuyển đổi.
+Changelogs state what changed. Migration guides explain how to transition.
 
-Một thay đổi đơn giản có thể chỉ cần ví dụ trước/sau trong changelog. Thay đổi lớn nên có hướng dẫn riêng.
+A simple change may only need a before/after snippet inside the changelog. Larger changes deserve dedicated guides.
 
-Migration guide có thể gồm:
+A migration guide may include:
 
-1. Phiên bản nguồn và đích.
-2. Thành phần hoặc syntax bị ảnh hưởng.
-3. Cách tìm chương trình cần sửa.
-4. Quy tắc chuyển đổi.
-5. Ví dụ trước/sau.
-6. Tool tự động hỗ trợ nếu có.
-7. Cách chạy compatibility tests.
-8. Rollback hoặc dual-version strategy.
-9. Giới hạn còn lại.
+1. Source and target versions.
+2. Affected components or syntax.
+3. How to find programs needing edits.
+4. Conversion rules.
+5. Before/after examples.
+6. Automated tools if available.
+7. How to run compatibility tests.
+8. Rollback or dual-version strategies.
+9. Remaining limitations.
 
-Ví dụ changelog:
+Example changelog entry:
 
 ```markdown
 ### Breaking Changes
-- Field `timezone` trong DateTime constructor nay bắt buộc khi tạo local timestamp. Xem [Migration Guide 2.5](migrations/2.5-datetime.md) để chuyển đổi source hiện có.
+- The `timezone` field in DateTime constructors is now required when building local timestamps. See [Migration Guide 2.5](migrations/2.5-datetime.md) to update existing source.
 ```
 
-Changelog nên giữ nội dung ngắn vừa đủ và để migration guide xử lý các bước chi tiết.
+Keep changelogs concise and delegate detailed conversion steps to migration guides.
 
-## 19. Quản lý changelog cho nhiều phiên bản đang hỗ trợ
+## 19. Managing Changelogs Across Multiple Supported Releases
 
-Một sản phẩm DSL có thể duy trì nhiều release line, chẳng hạn một nhánh LTS và nhánh hiện hành.
+A DSL product may maintain multiple release lines, such as an LTS branch and a current branch.
 
-Cần phân biệt:
+Distinguish:
 
-- Thay đổi đã có trong mainline.
-- Phiên bản đã phát hành.
-- Bản backport vào nhánh cũ.
-- Bản vá riêng cho một release line.
-- Phiên bản còn được hỗ trợ.
+- Changes landed on mainline.
+- Released versions.
+- Backports to older branches.
+- Line-specific patches.
+- Versions still under support.
 
-Một bug fix có thể xuất hiện ở version 3.2.4 và 3.3.1. Changelog của từng release cần ghi đúng phạm vi. Không nên giả định fix ở nhánh mới tự động có trong nhánh cũ.
+A bug fix might land in versions 3.2.4 and 3.3.1. Each release's changelog must reflect its exact scope. Never assume a fix on a newer branch automatically exists in an older branch.
 
-### Support policy
+### Support Policy
 
-Release notes hoặc trang lifecycle nên nêu thời gian hỗ trợ, thời điểm kết thúc hỗ trợ và chính sách security fixes. Changelog ghi các thay đổi của từng phiên bản, còn support policy mô tả cam kết vòng đời.
+Release notes or lifecycle pages should state support windows, end-of-life dates, and security fix policies. Changelogs record per-version changes, while support policies state lifecycle commitments.
 
-## 20. Changelog cho language version và runtime version
+## 20. Changelogs for Language Versions and Runtime Versions
 
-DSL có thể tách language version khỏi runtime release. Một runtime mới có thể hỗ trợ nhiều language versions, hoặc bỏ hỗ trợ một version cũ.
+A DSL may decouple language versions from runtime releases. A new runtime may support multiple language versions or drop an older one.
 
-Changelog cần phân biệt:
+Changelogs must clarify:
 
-- Syntax/semantics mới thuộc language version nào.
-- Compiler release nào hỗ trợ version đó.
-- Runtime tối thiểu cần có.
-- Plugin API version tương thích.
-- Có cần migrate source hay không.
+- Which language version introduces new syntax/semantics.
+- Which compiler release supports that version.
+- Minimum required runtime.
+- Compatible plugin API versions.
+- Whether source migration is required.
 
-Ví dụ:
+Example:
 
 ```markdown
 ### Added
-- Compiler 5.1 hỗ trợ language version 2.5, bao gồm union types và exhaustive match checking. Runtime 4.0 trở lên cần thiết để chạy artifact target bytecode mới.
+- Compiler 5.1 supports language version 2.5, including union types and exhaustive match checking. Runtime 4.0 or newer is required to run artifacts targeting the new bytecode.
 ```
 
-Nếu không ghi rõ các quan hệ này, người dùng có thể nâng compiler nhưng quên cập nhật runtime hoặc plugin.
+Without explicit mapping, users may upgrade the compiler and forget to update the runtime or plugins.
 
-## 21. Changelog và generated documentation
+## 21. Changelogs and Generated Documentation
 
-Một số phần có thể được tạo tự động từ metadata:
+Some parts can be generated automatically from metadata:
 
-- API operation additions/removals.
-- Builtin function signature changes.
+- Added/removed API operations.
+- Built-in function signature changes.
 - CLI command changes.
 - Deprecated symbols.
-- Plugin API version.
+- Plugin API versions.
 - Schema changes.
 
-Tuy nhiên, tự động diff không thể luôn suy ra user impact. Ví dụ, đổi implementation của evaluator có thể làm kết quả khác mà signature không đổi.
+However, automated diffs cannot always infer user impact. For example, changing an evaluator implementation can alter results without changing any signature.
 
-Một quy trình tốt kết hợp machine-generated diff với phần giải thích do developer viết và review.
+A good workflow pairs machine-generated diffs with developer-written and reviewed explanations.
 
-### Generated API diff
+### Generated API Diffs
 
-Có thể so sánh API schema của hai release để phát hiện:
+Comparing API schemas between two releases can detect:
 
-- Operation mới hoặc bị xóa.
-- Parameter mới hoặc thay đổi required.
-- Type đổi.
-- Error code thay đổi.
-- Security requirement mới.
-- Enum value bị xóa.
+- New or removed operations.
+- New parameters or requiredness changes.
+- Type changes.
+- Changed error codes.
+- New security requirements.
+- Removed enum values.
 
-Kết quả diff nên được kiểm tra với semantics và compatibility policy trước khi đưa vào changelog.
+Diff outputs should be checked against semantics and compatibility policies before entering the changelog.
 
-## 22. Changelog và audit trail
+## 22. Changelogs vs. Audit Trails
 
-Changelog công khai không phải audit log.
+A public changelog is not an audit log.
 
-Audit trail thường ghi chi tiết ai đã thực hiện thao tác nào, khi nào, với object và trạng thái nào. Changelog chọn những thay đổi có ý nghĩa cho người dùng của một release.
+Audit trails record details of who performed which action, when, on which object, and in what state. Changelogs curate user-facing changes in a release.
 
-| Đặc điểm | Changelog | Audit trail |
+| Aspect | Changelog | Audit Trail |
 |---|---|---|
-| Mục tiêu | Giải thích thay đổi sản phẩm | Truy vết hành động |
-| Độc giả | User, developer, operator | Security, compliance, admin |
-| Granularity | Theo release hoặc feature | Theo event |
-| Nội dung | Added, Changed, Fixed | Actor, timestamp, action, object |
-| Tính riêng tư | Có thể công khai | Thường bị giới hạn quyền |
-| Có thể biên tập | Có | Thường append-only hoặc có kiểm soát |
+| Goal | Explain product changes | Trace actions |
+| Audience | Users, developers, operators | Security, compliance, admins |
+| Granularity | By release or feature | By event |
+| Content | Added, Changed, Fixed | Actor, timestamp, action, object |
+| Privacy | Can be public | Usually access-restricted |
+| Editable | Yes | Typically append-only or controlled |
 
-Không nên dùng changelog thay cho audit trail khi cần điều tra ai đã publish một DSL program hoặc thay đổi policy.
+Never substitute a changelog for an audit trail when investigating who published a DSL program or modified a policy.
 
-## 23. Changelog và bảo đảm tái lập
+## 23. Changelogs and Reproducibility Guarantees
 
-Khi điều tra kết quả DSL cũ, chỉ biết compiler version có thể chưa đủ. Cần thêm language version, runtime version, schema revision, plugin versions và cấu hình thực thi.
+When investigating historical DSL outputs, knowing only the compiler version may be insufficient. You may also need language version, runtime version, schema revision, plugin versions, and execution configuration.
 
-Changelog giúp hiểu những thay đổi giữa các version, nhưng không lưu toàn bộ execution environment.
+Changelogs explain differences across versions, yet do not capture full execution environments.
 
-Một execution record có thể tham chiếu:
+An execution record may reference:
 
 - Program revision.
 - Compiler/runtime version.
 - Language version.
 - Schema version.
-- Builtin registry version.
+- Built-in registry version.
 - Plugin versions.
 - Configuration revision.
 - Artifact digest.
 
-Kết hợp metadata này với changelog giúp điều tra vì sao cùng source lại tạo kết quả khác sau nâng cấp.
+Combining this metadata with the changelog helps trace why identical source produced different results after an upgrade.
 
-## 24. Chất lượng và tính nhất quán của changelog
+## 24. Quality and Consistency of Changelogs
 
-Một changelog cần có quy tắc biên tập thống nhất.
+A changelog needs consistent editorial standards.
 
-Các nguyên tắc:
+Principles:
 
-- Mỗi bullet mô tả một thay đổi chính.
-- Dùng động từ cụ thể.
-- Nêu component hoặc construct bị ảnh hưởng.
-- Ghi compatibility impact khi cần.
-- Đưa migration action vào cùng entry hoặc liên kết.
-- Dùng thuật ngữ nhất quán với documentation.
-- Tránh lặp cùng một thay đổi trong nhiều category.
-- Giữ thứ tự version rõ ràng.
-- Kiểm tra link và version reference.
-- Không đưa secret, exploit detail hoặc thông tin riêng tư.
-- Giữ lịch sử đã phát hành ổn định.
+- Each bullet describes one primary change.
+- Use concrete verbs.
+- Name the affected component or construct.
+- Note compatibility impact when applicable.
+- Include or link migration actions in the same entry.
+- Match terminology with documentation.
+- Avoid repeating the same change across multiple categories.
+- Keep version ordering clear.
+- Verify links and version references.
+- Exclude secrets, exploit details, or private info.
+- Keep published history stable.
 
-### Changelog có thể đọc được bằng máy
+### Machine-Readable Changelogs
 
-Nếu cần tự động hóa, có thể dùng metadata có cấu trúc bên cạnh Markdown:
+For automation, structured metadata can sit alongside Markdown:
 
 ```yaml
 version: 2.5.0
@@ -771,139 +771,138 @@ changes:
     migration: docs/migrations/2.5.md
 ```
 
-Markdown vẫn là bản trình bày cho người đọc. Metadata có cấu trúc hỗ trợ release tooling, dashboard hoặc API. Cần tránh duy trì hai nguồn dữ liệu mâu thuẫn; một nguồn nên là canonical và nguồn còn lại được sinh ra.
+Markdown remains the human-readable presentation. Structured metadata powers release tooling, dashboards, or APIs. Avoid maintaining two conflicting manual sources; designate one as canonical and generate the other.
 
-## 25. Changelog trong monorepo và nhiều package
+## 25. Changelogs in Monorepos and Multi-Package Projects
 
-Một monorepo có thể chứa compiler, runtime, CLI, language server và plugin. Một release có thể phát hành một số package nhưng không phải tất cả.
+A monorepo may contain the compiler, runtime, CLI, language server, and plugins. A release may ship some packages but not all.
 
-Có thể tổ chức:
+Options for organization:
 
-- Changelog tổng hợp cho sản phẩm.
-- Changelog riêng cho package có version độc lập.
-- Release manifest chỉ rõ package được phát hành.
-- Link giữa entry cấp sản phẩm và package cụ thể.
+- Consolidated product changelog.
+- Per-package changelogs for independently versioned packages.
+- Release manifest listing shipped packages.
+- Links between product-level entries and individual packages.
 
-Ví dụ:
+Example:
 
 ```markdown
 ## [Platform 5.1.0] - 2026-11-15
 
 ### Compiler
-- Hỗ trợ language version 2.5.
+- Added support for language version 2.5.
 
 ### Runtime
-- Thêm API cancellation cho execution dài.
+- Added cancellation API for long-running executions.
 
 ### CLI
-- Thêm lệnh inspect để xem compiler metadata.
+- Added the inspect command to view compiler metadata.
 ```
 
-Nếu package version độc lập, changelog package cần ghi chính xác version riêng. Không nên gộp tất cả thay đổi của monorepo vào một release nếu người dùng chỉ cài một package.
+If packages are versioned independently, package changelogs must state their exact versions. Avoid bundling every monorepo change into one entry when users install only a single package.
 
-## 26. Changelog cho breaking security defaults
+## 26. Changelogs for Breaking Security Defaults
 
-Đôi khi security improvement thay đổi default behavior. Ví dụ, runtime từ chối host function không có capability thay vì cho phép mặc định.
+Sometimes security hardening changes default behavior. For instance, the runtime denies host functions lacking explicit capabilities instead of permitting them by default.
 
-Đây có thể là thay đổi bảo mật cần thiết nhưng làm chương trình cũ không chạy.
+This may be a necessary security improvement that breaks legacy programs.
 
-Entry nên giải thích:
+Entries should explain:
 
-- Default cũ và mới.
-- Thành phần hoặc cấu hình ảnh hưởng.
-- Vì sao thay đổi được thực hiện ở mức phù hợp để công bố.
-- Cách cấp quyền tối thiểu hợp lệ.
-- Cách kiểm tra trước khi deploy.
-- Có compatibility flag không và flag đó tồn tại bao lâu.
+- Old and new defaults.
+- Affected components or configurations.
+- Why the change was made at a safe disclosure level.
+- How to grant valid least-privilege permissions.
+- How to test before deployment.
+- Whether a compatibility flag exists and for how long.
 
-Không nên hướng dẫn người dùng tắt toàn bộ security controls như một workaround dài hạn. Nếu có chế độ tương thích tạm thời, cần nêu phạm vi và thời hạn rõ.
+Do not tell users to disable all security controls as a long-term workaround. If a temporary compatibility mode exists, state its scope and expiration clearly.
 
-## 27. Kiểm tra changelog trước khi phát hành
+## 27. Checking the Changelog Before Release
 
-Release preparation nên xác nhận changelog phản ánh đúng artifact được phát hành.
+Release preparation should confirm the changelog reflects the actual artifacts being shipped.
 
-Các việc thường làm:
+Common checks:
 
-- Đối chiếu release commits và merged pull requests.
-- Xác nhận mọi user-facing change có entry hoặc lý do không cần.
-- Kiểm tra version và ngày.
-- Xác nhận breaking changes được đánh dấu.
-- Kiểm tra migration guide tồn tại.
-- Xác nhận security entry phù hợp advisory.
-- Kiểm tra link.
-- Xác nhận language/runtime compatibility.
-- Kiểm tra không có nội dung nội bộ hoặc secret.
-- Xác nhận release tag trùng artifact version.
+- Reconcile release commits and merged pull requests.
+- Confirm every user-facing change has an entry or documented skip reason.
+- Verify version numbers and dates.
+- Confirm breaking changes are highlighted.
+- Verify migration guides exist.
+- Confirm security entries align with advisories.
+- Check links.
+- Verify language/runtime compatibility notes.
+- Ensure no internal data or secrets appear.
+- Confirm release tags match artifact versions.
 
-Đây là hoạt động biên tập release. Nó khác với việc chạy test ngữ nghĩa của compiler; changelog cần phản ánh kết quả release đã được xác định.
+This is a release-editing activity. It differs from running compiler semantic tests; the changelog must accurately mirror finalized release contents.
 
-## 28. Những lỗi thường gặp khi viết changelog
+## 28. Common Mistakes When Writing Changelogs
 
-**Chỉ liệt kê commit message.** Người dùng không hiểu tác động. Viết lại theo behavior và lợi ích hoặc ảnh hưởng.
+**Listing only commit messages.** Users cannot grasp impact. Rewrite around behavior, benefits, and effects.
 
-**Không ghi breaking change.** Người dùng nâng cấp bất ngờ gặp lỗi. Nêu rõ behavior cũ/mới và migration.
+**Omitting breaking changes.** Users hit unexpected failures upon upgrading. State old/new behavior and migration steps.
 
-**Trộn compiler version với language version.** Người dùng không biết syntax nào được hỗ trợ. Ghi rõ từng version.
+**Conflating compiler and language versions.** Users do not know which syntax is supported. State each version explicitly.
 
-**Mô tả bug fix quá chung.** “Fix evaluator” không cho biết lỗi gì đã được sửa. Nêu construct và trường hợp ảnh hưởng.
+**Overly vague bug fixes.** "Fix evaluator" says nothing about what broke. Name the construct and affected cases.
 
-**Không nói behavior cũ.** Người dùng không biết chương trình nào có thể thay đổi kết quả. Đưa ví dụ trước/sau khi cần.
+**Omitting prior behavior.** Users cannot tell which programs might change output. Provide before/after examples when helpful.
 
-**Ghi deprecated nhưng không có replacement.** Người dùng không biết chuyển sang đâu. Đề xuất API thay thế và thời điểm removal nếu có.
+**Marking deprecated without replacements.** Users do not know what to switch to. Recommend replacement APIs and removal timelines if known.
 
-**Ghi removal mà không nêu phạm vi.** Người dùng khó tìm source bị ảnh hưởng. Nêu symbol, syntax hoặc config đã bỏ.
+**Listing removals without scope.** Users struggle to find affected source. Name removed symbols, syntax, or config keys.
 
-**Không liên kết migration guide.** Thay đổi lớn trở nên khó áp dụng. Cung cấp hướng dẫn cụ thể.
+**Not linking migration guides.** Large changes become hard to adopt. Provide concrete guidance.
 
-**Đưa quá nhiều chi tiết nội bộ.** Changelog trở thành commit log. Chỉ giữ chi tiết giúp người dùng hiểu thay đổi.
+**Including too many internal details.** The changelog turns into a commit log. Keep only details helping users understand changes.
 
-**Tự động sinh entry mà không biên tập.** Kết quả có thể trùng, khó đọc hoặc sai user impact. Review bản tổng hợp trước release.
+**Auto-generating entries without editing.** Results may duplicate, read poorly, or misstate user impact. Review aggregated entries before releasing.
 
-**Không cập nhật nhiều release line.** Người dùng nhầm bản vá đã có ở nhánh cũ. Ghi đúng version đã nhận fix.
+**Neglecting multiple release lines.** Users mistakenly assume patches exist on older branches. Record exact patched versions.
 
-**Sửa lịch sử release âm thầm.** Khó đối chiếu thông tin đã công bố. Giữ lịch sử ổn định và bổ sung correction khi cần.
+**Silently rewriting published history.** Breaks auditing against prior announcements. Keep history stable and append corrections when needed.
 
-## 29. Quy trình xây dựng changelog cho DSL
+## 29. Process for Building a DSL Changelog
 
-Một quy trình thực tế có thể gồm:
+A practical process:
 
-1. Xác định artifact và versioning policy của compiler, runtime, language và tooling.
-2. Định nghĩa category changelog và quy tắc compatibility.
-3. Thêm yêu cầu changelog vào pull request template.
-4. Yêu cầu contributor mô tả user impact, behavior cũ/mới và migration nếu có.
-5. Ghi fragment hoặc cập nhật mục Unreleased khi thay đổi được merge.
-6. Liên kết entry với issue, pull request và tài liệu liên quan.
-7. Trước release, tổng hợp các entry theo component và category.
-8. Kiểm tra breaking changes, deprecation, security và compatibility.
-9. Viết migration guide cho thay đổi cần hành động.
-10. Xác nhận version, ngày và artifact thực tế.
-11. Publish changelog cùng release notes.
-12. Giữ các mục đã phát hành ổn định và bổ sung correction có dấu vết.
-13. Duy trì changelog riêng nếu package có lifecycle độc lập.
-14. Lưu metadata release để liên kết với provenance và artifact digest.
+1. Define artifacts and versioning policies for compiler, runtime, language, and tooling.
+2. Define changelog categories and compatibility labels.
+3. Add changelog requirements to pull request templates.
+4. Require contributors to describe user impact, old/new behavior, and migrations if needed.
+5. Record fragments or update Unreleased when changes merge.
+6. Link entries to issues, pull requests, and related docs.
+7. Before release, aggregate entries by component and category.
+8. Verify breaking changes, deprecations, security, and compatibility.
+9. Write migration guides for actionable changes.
+10. Confirm versions, dates, and shipped artifacts.
+11. Publish changelog with release notes.
+12. Keep released entries stable and add traced corrections if necessary.
+13. Maintain separate changelogs for independently versioned packages.
+14. Store release metadata linking to provenance and artifact digests.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-Check Questions
 
-1. Changelog là gì và vì sao một dự án DSL cần nó?
-2. Changelog khác commit history, release notes và migration guide như thế nào?
-3. Những lớp thay đổi nào của DSL nên được ghi nhận?
-4. Added, Changed, Deprecated, Removed, Fixed và Security khác nhau ra sao?
-5. Vì sao một bug fix trong evaluator có thể ảnh hưởng compatibility?
-6. SemVer phân biệt MAJOR, MINOR và PATCH như thế nào?
-7. Language version khác compiler/runtime release ra sao?
-8. Một breaking change nên mô tả behavior cũ, mới và migration thế nào?
-9. Deprecation lifecycle thường gồm những giai đoạn nào?
-10. Vì sao thay đổi semantics cần ví dụ cụ thể?
-11. Changelog cho compiler, runtime, CLI và plugin có thể tổ chức ra sao?
-12. Security changelog cần cung cấp thông tin nào mà không làm lộ chi tiết khai thác?
-13. Unreleased section được xử lý như thế nào khi phát hành?
-14. Changelog fragment hỗ trợ quy trình pull request ra sao?
-15. Khi nào cần migration guide riêng?
-16. Changelog cho nhiều release line cần ghi nhận backport thế nào?
-17. Có thể tự động sinh changelog từ API diff đến mức nào?
-18. Changelog khác audit trail như thế nào?
-19. Vì sao changelog không đủ để tái hiện một execution DSL cũ?
-20. Hãy viết mục changelog cho một thay đổi precedence của toán tử, nêu compatibility impact và cách migration.
+1. What is a changelog and why does a DSL project need one?
+2. How does a changelog differ from commit history, release notes, and migration guides?
+3. Which layers of DSL changes should be documented?
+4. How do Added, Changed, Deprecated, Removed, Fixed, and Security differ?
+5. Why can an evaluator bug fix affect compatibility?
+6. How does SemVer distinguish MAJOR, MINOR, and PATCH?
+7. How do language versions differ from compiler/runtime releases?
+8. How should a breaking change document old behavior, new behavior, and migration?
+9. What stages typically make up a deprecation lifecycle?
+10. Why do semantic changes require concrete examples?
+11. How can changelogs be structured across compiler, runtime, CLI, and plugins?
+12. What information should a security changelog provide without exposing exploit details?
+13. How is the Unreleased section handled at release time?
+14. How do changelog fragments support pull request workflows?
+15. When is a separate migration guide required?
+16. How should changelogs across multiple release lines record backports?
+17. To what extent can changelogs be auto-generated from API diffs?
+18. How does a changelog differ from an audit trail?
+19. Why is a changelog alone insufficient to reproduce a historical DSL execution?
+20. Write a changelog entry for an operator precedence change, stating compatibility impact and migration steps.
 
-Changelog biến lịch sử phát triển thành thông tin có thể sử dụng khi nâng cấp và vận hành DSL. Khi mỗi mục nêu rõ component, behavior cũ và mới, mức tương thích cùng hành động cần thiết, người dùng có thể hiểu thay đổi giữa các phiên bản và quản lý việc chuyển đổi có kiểm soát.
-
+A changelog turns development history into actionable guidance for upgrading and operating a DSL. When each entry specifies the component, old and new behavior, compatibility impact, and required actions, users can understand changes across versions and manage transitions safely.

@@ -1,68 +1,68 @@
-# Trình gỡ lỗi
+# Debugger
 
-Khi một chương trình viết bằng ngôn ngữ chuyên biệt cho lĩnh vực (Domain-Specific Language — DSL) cho kết quả không như mong đợi, người phát triển cần biết chương trình đã đi qua những bước nào, giá trị của các biến thay đổi ra sao và điều kiện nào khiến một nhánh được chọn. Đọc lại mã nguồn hoặc thêm các câu lệnh ghi log có thể giúp tìm nguyên nhân, nhưng thường mất thời gian và khó theo dõi khi chương trình có nhiều bước, scope lồng nhau hoặc lời gọi dịch vụ bên ngoài. **Trình gỡ lỗi (debugger)** là công cụ cho phép quan sát và điều khiển quá trình thực thi một cách có hệ thống.
+When a program written in a Domain-Specific Language (DSL) produces unexpected results, developers need to know which steps the program executed, how variable values changed, and which conditions caused a particular branch to be taken. Reading source code or adding log statements can help locate the cause, but it is often slow and hard to follow when programs have many steps, nested scopes, or external service calls. A **debugger** is a tool that allows systematically observing and controlling program execution.
 
-Với DSL, debugger cần hiểu cấu trúc và ngữ nghĩa của ngôn ngữ. Nó phải liên kết vị trí trong mã DSL với node AST hoặc lệnh đã biên dịch, hiển thị biến theo scope, giải thích bước thực thi, quản lý breakpoint và trình bày lỗi tại đúng vị trí nguồn. Nếu DSL mô tả workflow, query, quy tắc nghiệp vụ hoặc mô hình dữ liệu, debugger còn cần thể hiện các khái niệm miền như entity, step, action, event và transaction.
+For a DSL, the debugger must understand the language's structure and semantics. It needs to map positions in DSL code to AST nodes or compiled instructions, display variables by scope, explain execution steps, manage breakpoints, and report errors at the right source locations. If the DSL describes workflows, queries, business rules, or data models, the debugger also needs to surface domain concepts such as entities, steps, actions, events, and transactions.
 
-Debugger không chỉ dành cho người viết interpreter. Nó là một phần của bộ công cụ phát triển DSL, phối hợp với parser, runtime, source map, symbol table, editor và giao thức debug. Một debugger tốt giúp người dùng hiểu được vì sao chương trình có hành vi hiện tại, tái hiện lỗi và xác minh cách sửa.
+A debugger is not solely for interpreter authors. It is part of the DSL development toolkit, working together with the parser, runtime, source maps, symbol tables, editor, and debug protocol. A good debugger helps users understand why a program behaves as it does, reproduce bugs, and verify fixes.
 
-Bài học này trình bày vai trò và kiến trúc của debugger cho DSL, breakpoint, stepping, call stack, inspection, watch expression, source mapping, debug adapter, xử lý lỗi, thực thi workflow, bảo mật, hiệu năng và cách kiểm thử công cụ.
+This lesson covers the role and architecture of a DSL debugger, breakpoints, stepping, call stacks, inspection, watch expressions, source mapping, debug adapters, error handling, workflow execution, security, performance, and how to test the tool.
 
-## 1. Trình gỡ lỗi là gì?
+## 1. What is a Debugger?
 
-Debugger là công cụ hỗ trợ quan sát trạng thái chương trình khi chạy và điều khiển tiến trình thực thi để tìm nguyên nhân của lỗi hoặc hành vi không mong muốn.
+A debugger is a tool that supports observing program state at runtime and controlling execution progress to find the root cause of bugs or unexpected behavior.
 
-Các chức năng cơ bản thường gồm:
+Core capabilities typically include:
 
-- Đặt và gỡ breakpoint.
-- Chạy, tạm dừng và tiếp tục chương trình.
-- Thực thi từng bước.
-- Quan sát call stack hoặc execution stack.
-- Xem giá trị biến và biểu thức.
-- Theo dõi thay đổi trạng thái.
-- Xem lỗi, exception và diagnostic runtime.
-- Điều hướng từ trạng thái runtime về mã nguồn.
-- Tiếp tục thực thi sau khi kiểm tra.
+- Setting and removing breakpoints.
+- Running, pausing, and resuming the program.
+- Stepping through execution.
+- Inspecting the call stack or execution stack.
+- Viewing variable and expression values.
+- Tracking state changes.
+- Inspecting errors, exceptions, and runtime diagnostics.
+- Navigating from runtime state back to source code.
+- Resuming execution after inspection.
 
-Với DSL, các chức năng này cần phản ánh mô hình thực thi riêng. Ví dụ, một workflow có thể có step đang chạy, step chờ, step đã hoàn tất và step thất bại. Một debugger cho DSL workflow nên hiển thị những trạng thái này thay vì chỉ trình bày một stack frame chung chung.
+For a DSL, these capabilities should reflect its specific execution model. For instance, a workflow may have running steps, waiting steps, completed steps, and failed steps. A debugger for a workflow DSL should display these statuses instead of only presenting generic stack frames.
 
-### 1.1. Debugging khác với logging
+### 1.1. Debugging vs. Logging
 
-Logging ghi lại sự kiện hoặc giá trị khi chương trình chạy. Debugger cho phép người dùng dừng tại một điểm, kiểm tra trạng thái hiện tại và điều khiển bước tiếp theo.
+Logging records events or values while a program runs. A debugger lets users pause at a point, inspect current state, and control the next step.
 
-| Công cụ | Cách hoạt động | Khi phù hợp |
-| --- | --- | --- |
-| Logging | Ghi sự kiện và dữ liệu vào log | Theo dõi môi trường production, lịch sử chạy |
-| Tracing | Ghi quan hệ thời gian và luồng qua nhiều thành phần | Phân tích workflow hoặc hệ thống phân tán |
-| Debugger | Tạm dừng, kiểm tra và điều khiển thực thi | Điều tra lỗi có thể tái hiện, hiểu logic |
-| Profiler | Đo thời gian, CPU, bộ nhớ và tài nguyên | Tìm nút thắt hiệu năng |
+| Tool | How It Works | When Appropriate |
+|---|---|---|
+| Logging | Writes events and data to logs | Monitoring production, execution history |
+| Tracing | Records timing and flow relationships across components | Analyzing workflows or distributed systems |
+| Debugger | Pauses, inspects, and controls execution | Investigating reproducible bugs, understanding logic |
+| Profiler | Measures time, CPU, memory, and resources | Finding performance bottlenecks |
 
-Các công cụ có thể bổ sung cho nhau. Log cho biết điều gì đã xảy ra trước đó; trace cho thấy quan hệ giữa các bước; debugger cho phép dừng và xem trạng thái tại một thời điểm cụ thể.
+These tools complement each other. Logs show what happened previously; traces reveal relationships between steps; debuggers allow pausing and inspecting state at a specific moment.
 
-### 1.2. Debugger cho DSL khác debugger cho ngôn ngữ host
+### 1.2. DSL Debuggers vs. Host-Language Debuggers
 
-Một DSL thường chạy bên trong interpreter, runtime hoặc engine được viết bằng Java, Kotlin, JavaScript hay ngôn ngữ khác. Nếu chỉ dùng debugger của host language, người dùng có thể nhìn thấy stack frame của interpreter nhưng không hiểu dòng DSL nào đang được đánh giá.
+A DSL typically runs inside an interpreter, runtime, or engine written in Java, Kotlin, JavaScript, or another host language. Using only the host-language debugger exposes interpreter stack frames while obscuring which DSL line is being evaluated.
 
-Ví dụ, debugger Java có thể dừng tại phương thức evaluateBinaryExpression. Người dùng DSL cần biết rằng chương trình đang thực hiện biểu thức:
+For example, a Java debugger might pause inside a method named `evaluateBinaryExpression`. The DSL user needs to know that the program is evaluating the expression:
 
 ~~~text
 order.total * taxRate
 ~~~
 
-và giá trị hiện tại của order.total là 250000, taxRate là 0.1.
+and that the current value of `order.total` is `250000` and `taxRate` is `0.1`.
 
-Debugger DSL cần cung cấp lớp trừu tượng phù hợp với người viết DSL, đồng thời có thể giữ khả năng đi sâu vào runtime host khi cần cho nhà phát triển công cụ.
+A DSL debugger must provide an abstraction tailored to DSL authors, while optionally retaining the ability to drill down into the host runtime when needed by tool developers.
 
-### 1.3. Debugging và tính đúng đắn của chương trình
+### 1.3. Debugging and Program Correctness
 
-Debugger giúp quan sát và điều tra, nhưng không tự chứng minh chương trình đúng. Một chương trình chạy qua breakpoint mà không có exception vẫn có thể vi phạm quy tắc nghiệp vụ. Cần kết hợp debugging với validation, test, assertion và kiểm tra dữ liệu.
+Debugging aids observation and investigation, but it does not by itself prove a program is correct. A program that passes a breakpoint without throwing an exception can still violate business rules. Combine debugging with validation, tests, assertions, and data checks.
 
-## 2. Kiến trúc debugger cho DSL
+## 2. DSL Debugger Architecture
 
-Một kiến trúc debugger thường gồm editor hoặc debug client, debug adapter, runtime instrumented và nguồn thông tin ánh xạ về DSL.
+A debugger architecture typically comprises an editor or debug client, a debug adapter, an instrumented runtime, and metadata mapping execution back to the DSL.
 
 ~~~text
-Người dùng
+User
     |
     v
 DSL Editor / Debug UI
@@ -91,27 +91,27 @@ DSL Runtime / Interpreter
 DSL Program
 ~~~
 
-Editor hiển thị giao diện. Debug client gửi yêu cầu như launch, set breakpoint, step và inspect. Debug adapter chuyển yêu cầu thành thao tác của runtime. Runtime phát sự kiện khi đến điểm dừng, tạo frame hoặc phát sinh lỗi.
+The editor displays the UI. The debug client sends requests such as launch, set breakpoints, step, and inspect. The debug adapter translates those requests into runtime operations. The runtime emits events when reaching pause points, creating frames, or raising errors.
 
-### 2.1. Thành phần của hệ thống
+### 2.1. System Components
 
-**Debug client:** giao diện người dùng, thường là IDE hoặc editor. Nó hiển thị breakpoint, call stack, biến, watch expressions và trạng thái chạy.
+**Debug client:** the user interface, usually an IDE or editor. It displays breakpoints, call stacks, variables, watch expressions, and execution status.
 
-**Debug adapter:** lớp chuyển đổi giữa giao thức debug và API riêng của runtime. Nó quản lý phiên debug, yêu cầu của client và sự kiện từ runtime.
+**Debug adapter:** the translation layer between the debug protocol and the runtime's specific API. It manages debug sessions, client requests, and runtime events.
 
-**Execution controller:** thành phần có thể tạm dừng, tiếp tục hoặc chạy từng bước. Nó cần phối hợp với scheduler nếu DSL có workflow hoặc async execution.
+**Execution controller:** the component capable of pausing, resuming, or stepping execution. It must coordinate with schedulers if the DSL includes workflows or async execution.
 
-**Breakpoint manager:** lưu breakpoint theo source location, điều kiện, hit count và trạng thái đã xác minh.
+**Breakpoint manager:** tracks breakpoints by source location, conditions, hit counts, and verified status.
 
-**Frame và scope inspector:** cung cấp stack frame, biến cục bộ, tham số, biến môi trường và đối tượng hiện tại.
+**Frame and scope inspector:** provides stack frames, local variables, parameters, environment variables, and current objects.
 
-**Source mapper:** ánh xạ mã thực thi, node AST hoặc mã sinh về file và range trong DSL.
+**Source mapper:** maps executing instructions, AST nodes, or generated code back to DSL files and ranges.
 
-**Variable evaluator:** định dạng và lấy giá trị biến hoặc biểu thức trong context của frame được chọn.
+**Variable evaluator:** retrieves and formats variable values or evaluates expressions within the selected frame's context.
 
-### 2.2. Interpreter và debugger
+### 2.2. Interpreter and Debugger
 
-Interpreter thường duyệt AST và đánh giá node. Đây là vị trí tự nhiên để phát debug event:
+An interpreter typically traverses the AST and evaluates nodes. This is a natural point to emit debug events:
 
 ~~~text
 evaluate(node, context):
@@ -121,15 +121,15 @@ evaluate(node, context):
   return result
 ~~~
 
-Không nhất thiết phải phát event ở mọi node. Debugger có thể chỉ dừng tại statement, action hoặc vị trí có thể thực thi. Phát event quá dày có thể làm runtime chậm đáng kể.
+Events need not be emitted on every node. The debugger may pause only at statements, actions, or executable positions. Emitting events too densely can noticeably slow down the runtime.
 
-### 2.3. Debugger cho mã được biên dịch
+### 2.3. Debugging Compiled Code
 
-Nếu DSL được biên dịch thành bytecode hoặc mã host, debugger cần source map hoặc debug metadata để liên kết instruction với mã DSL. Nếu mã sinh ra không giữ thông tin nguồn, breakpoint có thể dừng ở dòng Java hoặc JavaScript mà người dùng DSL không nhìn thấy.
+If the DSL compiles to bytecode or host code, the debugger needs source maps or debug metadata to link instructions back to DSL code. If generated code omits source information, breakpoints may land on Java or JavaScript lines invisible to DSL users.
 
-### 2.4. Phiên debug
+### 2.4. Debug Sessions
 
-Một phiên debug có thể có các trạng thái:
+A debug session can move through these states:
 
 ~~~text
 Created
@@ -149,34 +149,34 @@ Paused         |
 Terminated
 ~~~
 
-Phiên cần quản lý process hoặc runtime instance, breakpoint, thread/task, frame, source map và trạng thái kết thúc. Khi phiên bị hủy, tài nguyên liên quan phải được giải phóng.
+The session must manage the process or runtime instance, breakpoints, threads/tasks, frames, source maps, and termination state. When the session ends, associated resources must be released.
 
-## 3. Chuẩn bị runtime để hỗ trợ debugging
+## 3. Preparing the Runtime for Debugging
 
-Debugger chỉ hoạt động tốt nếu runtime cung cấp đủ điểm quan sát và điều khiển.
+A debugger works well only if the runtime exposes sufficient observation and control points.
 
-### 3.1. Execution event
+### 3.1. Execution Events
 
-Runtime có thể phát các sự kiện:
+The runtime can emit events such as:
 
-- StatementStarted.
-- StatementCompleted.
-- ExpressionEvaluated.
-- FunctionEntered.
-- FunctionExited.
-- StepStarted.
-- StepCompleted.
-- BreakpointReached.
-- ExceptionRaised.
-- WorkflowSuspended.
-- WorkflowResumed.
-- ExecutionTerminated.
+- `StatementStarted`.
+- `StatementCompleted`.
+- `ExpressionEvaluated`.
+- `FunctionEntered`.
+- `FunctionExited`.
+- `StepStarted`.
+- `StepCompleted`.
+- `BreakpointReached`.
+- `ExceptionRaised`.
+- `WorkflowSuspended`.
+- `WorkflowResumed`.
+- `ExecutionTerminated`.
 
-Không phải sự kiện nào cũng cần gửi đến client. Adapter có thể lọc và tổng hợp để tránh tạo quá nhiều thông điệp.
+Not every event must be sent to the client. The adapter can filter and aggregate events to avoid flooding messages.
 
-### 3.2. Source location trên node
+### 3.2. Source Locations on Nodes
 
-Parser nên giữ source span cho AST node:
+The parser should retain source spans on AST nodes:
 
 ~~~text
 SourceSpan
@@ -187,13 +187,13 @@ SourceSpan
   endColumn
 ~~~
 
-Runtime mang source span theo node hoặc instruction. Khi dừng, debugger dùng thông tin này để highlight đoạn DSL tương ứng.
+The runtime carries source spans along with nodes or instructions. When paused, the debugger uses this information to highlight the corresponding DSL segment.
 
-Cần thống nhất cách đánh số dòng, cột, encoding và range với editor hoặc debug protocol. Một số giao thức dùng chỉ số bắt đầu từ 0 và cột theo UTF-16 code unit; không được tự giả định quy ước.
+Line numbering, column indexing, encoding, and range conventions must align with the editor or debug protocol. Some protocols use 0-based indices and UTF-16 code units; never assume conventions without verifying.
 
-### 3.3. Execution frame
+### 3.3. Execution Frames
 
-Một frame có thể lưu:
+A frame can store:
 
 ~~~text
 ExecutionFrame
@@ -206,11 +206,11 @@ ExecutionFrame
   instructionPosition
 ~~~
 
-Frame đại diện cho một lần gọi function, operation hoặc một đơn vị thực thi tương đương. Nó cho phép debugger hiển thị biến và vị trí đang chạy.
+A frame represents a single call to a function, operation, or equivalent execution unit. It enables the debugger to display variables and the current position.
 
-### 3.4. Debug hooks
+### 3.4. Debug Hooks
 
-Có thể định nghĩa interface để runtime không phụ thuộc trực tiếp vào giao diện editor:
+An interface can decouple the runtime from direct UI dependencies:
 
 ~~~java
 interface DebugHooks {
@@ -232,19 +232,19 @@ interface DebugHooks {
 }
 ~~~
 
-Khi không có debugger, implementation có thể là no-op. Khi bật debug mode, runtime gắn adapter hoặc listener phù hợp.
+When no debugger is attached, the implementation can be a no-op. When debug mode is enabled, the runtime attaches the appropriate adapter or listener.
 
-### 3.5. Chỉ bật instrumentation cần thiết
+### 3.5. Enable Only Necessary Instrumentation
 
-Một runtime có thể chạy ở chế độ thông thường và chế độ debug. Debug mode có thể giữ nhiều metadata hơn, tạo frame snapshot hoặc phát event chi tiết. Nên tránh chi phí này trong mọi lần chạy nếu ứng dụng không cần debugging.
+A runtime can run in normal mode or debug mode. Debug mode may retain extra metadata, capture frame snapshots, or emit detailed events. Avoid paying this cost on every run when debugging is not needed.
 
-## 4. Breakpoint
+## 4. Breakpoints
 
-Breakpoint là điểm mà runtime sẽ tạm dừng khi quá trình thực thi đi đến vị trí được chỉ định và điều kiện breakpoint được thỏa mãn.
+A breakpoint is a point where the runtime pauses when execution reaches the specified location and the breakpoint condition is satisfied.
 
-Người dùng thường đặt breakpoint bằng cách nhấp vào lề editor cạnh một dòng có thể thực thi.
+Users typically set breakpoints by clicking the editor gutter next to an executable line.
 
-Ví dụ DSL:
+DSL example:
 
 ~~~text
 workflow processOrder(order) {
@@ -255,141 +255,141 @@ workflow processOrder(order) {
 }
 ~~~
 
-Nếu đặt breakpoint tại chargePayment, debugger tạm dừng trước hoặc tại thời điểm action này bắt đầu, theo semantics đã định nghĩa.
+Setting a breakpoint at `chargePayment` pauses the debugger before or when this action begins, according to defined semantics.
 
-### 4.1. Breakpoint theo dòng và theo node
+### 4.1. Line Breakpoints vs. Node Breakpoints
 
-Breakpoint theo dòng gắn với line number. Tuy nhiên, một dòng có thể chứa nhiều statement hoặc không chứa statement nào.
+Line breakpoints attach to a line number. However, a single line may contain multiple statements or none at all.
 
-Ví dụ:
+For example:
 
 ~~~text
 if order.total > 0 { chargePayment(order) }
 ~~~
 
-Một dòng có cả điều kiện và action. Debugger cần ánh xạ breakpoint đến node thực thi cụ thể hoặc chọn vị trí gần nhất có thể dừng.
+One line holds both a condition and an action. The debugger must map the breakpoint to a specific executable node or pick the nearest valid pause point.
 
-Breakpoint theo node hoặc source range chính xác hơn vì nó gắn với một AST node hoặc instruction. Editor vẫn có thể hiển thị biểu tượng ở lề dòng.
+Node or source-range breakpoints are more accurate because they bind to an AST node or instruction. Editors can still display the icon in the line gutter.
 
-### 4.2. Breakpoint được xác minh
+### 4.2. Verified Breakpoints
 
-Khi người dùng đặt breakpoint, adapter cần xác minh vị trí đó có thể dừng được không.
+When a user sets a breakpoint, the adapter must verify whether that location can pause.
 
-Breakpoint có thể ở các trạng thái:
+A breakpoint can be in several states:
 
-- Verified: runtime đã gắn được breakpoint.
-- Pending: tài liệu hoặc source map chưa sẵn sàng.
-- Unverified: vị trí không thực thi được hoặc không ánh xạ được.
-- Disabled: breakpoint bị tắt.
+- Verified: the runtime successfully bound the breakpoint.
+- Pending: the document or source map is not ready yet.
+- Unverified: the location is non-executable or unmappable.
+- Disabled: the user disabled the breakpoint.
 
-Editor nên cho biết breakpoint không được xác minh thay vì hiển thị như thể nó hoạt động.
+The editor should indicate unverified breakpoints rather than showing them as active.
 
-### 4.3. Conditional breakpoint
+### 4.3. Conditional Breakpoints
 
-Conditional breakpoint chỉ dừng khi một biểu thức điều kiện đúng.
+A conditional breakpoint pauses only when a condition expression evaluates to true.
 
-Ví dụ, chỉ dừng khi đơn hàng có tổng tiền lớn hơn 1.000.000:
+For example, pause only when an order total exceeds 1,000,000:
 
 ~~~text
 order.total > 1000000
 ~~~
 
-Điều kiện được đánh giá trong context của frame tại breakpoint. Nó nên là biểu thức thuần hoặc có giới hạn tác động phụ. Nếu điều kiện gọi action hoặc thay đổi trạng thái, chính debugger có thể làm thay đổi chương trình đang quan sát.
+The condition evaluates within the frame's context at the breakpoint. It should be a pure expression or strictly limit side effects. If a condition invokes actions or mutates state, the debugger itself alters the program being observed.
 
-### 4.4. Hit count
+### 4.4. Hit Counts
 
-Hit count cho phép dừng sau một số lần vị trí được thực thi.
+Hit counts pause execution after a location has been executed a given number of times.
 
-Ví dụ:
+For example:
 
-- Dừng ở lần thứ 10.
-- Dừng khi số lần chạy lớn hơn 100.
-- Dừng mỗi 50 lần.
+- Pause on the 10th hit.
+- Pause when hit count exceeds 100.
+- Pause every 50 hits.
 
-Hit count hữu ích khi lỗi chỉ xuất hiện sau nhiều vòng lặp hoặc một số lần xử lý bản ghi.
+Hit counts are useful when a bug occurs only after many loop iterations or multiple processed records.
 
-### 4.5. Logpoint
+### 4.5. Logpoints
 
-Logpoint ghi một thông điệp khi chương trình đi qua vị trí, nhưng không tạm dừng. Nó kết hợp tính tiện lợi của logging với vị trí được xác định bằng source mapping.
+A logpoint emits a message when execution passes a location without pausing. It combines the convenience of logging with precise source-mapped placement.
 
-Ví dụ:
+For example:
 
 ~~~text
 Order {order.id} total={order.total}
 ~~~
 
-Logpoint nên hỗ trợ placeholder có kiểm soát và không thực thi biểu thức có tác động phụ ngoài ý muốn.
+Logpoints should support controlled placeholders and avoid executing expressions with unintended side effects.
 
-### 4.6. Breakpoint theo exception hoặc diagnostic
+### 4.6. Exception or Diagnostic Breakpoints
 
-Debugger có thể dừng khi exception được ném, khi một loại diagnostic runtime xuất hiện hoặc khi một workflow step thất bại.
+The debugger can pause when an exception is thrown, a runtime diagnostic occurs, or a workflow step fails.
 
-Có thể cho phép chọn:
+Options may include:
 
-- Dừng khi mọi exception được ném.
-- Chỉ dừng với exception chưa được xử lý.
-- Dừng với một loại domain error cụ thể.
-- Dừng khi constraint bị vi phạm.
-- Dừng khi action trả về trạng thái thất bại.
+- Pause on all thrown exceptions.
+- Pause only on uncaught exceptions.
+- Pause on a specific domain error category.
+- Pause on constraint violations.
+- Pause when an action returns a failure status.
 
-Cần phân biệt exception được bắt bên trong chương trình với exception thoát ra ngoài.
+Distinguish exceptions caught within the program from exceptions escaping outward.
 
-### 4.7. Breakpoint trong mã sinh tự động
+### 4.7. Breakpoints in Generated Code
 
-Nếu DSL sinh mã, breakpoint nên gắn với source DSL. Mã sinh có thể có nhiều dòng cho một node nguồn hoặc một dòng nguồn sinh nhiều instruction. Source map phải xác định vị trí nào có thể dừng và cách highlight.
+If the DSL generates code, breakpoints should bind to the DSL source. Generated code may span multiple lines for one source node, or one source line may generate multiple instructions. The source map must define valid pause points and how to highlight them.
 
-## 5. Điều khiển thực thi: Continue và Step
+## 5. Execution Control: Continue and Step
 
-Debugger cung cấp các lệnh điều khiển để người dùng đi qua chương trình.
+Debuggers provide control commands to move through a program.
 
 ### 5.1. Continue
 
-Continue tiếp tục thực thi cho đến breakpoint tiếp theo, exception được cấu hình hoặc kết thúc chương trình.
+Continue resumes execution until the next breakpoint, configured exception, or program termination.
 
-Nếu runtime có nhiều task, continue có thể tiếp tục tất cả task hoặc chỉ task đang được chọn tùy execution model.
+If the runtime has multiple tasks, continue can resume all tasks or only the selected task depending on the execution model.
 
 ### 5.2. Step Over
 
-Step Over thực thi statement hiện tại. Nếu statement gọi một function, debugger không đi vào từng statement bên trong function mà dừng ở vị trí tiếp theo trong caller.
+Step Over executes the current statement. If the statement calls a function, the debugger does not enter each statement inside that function; it pauses at the next position in the caller.
 
-Ví dụ:
+For example:
 
 ~~~text
 calculateTotal(order)
 publishResult()
 ~~~
 
-Step Over tại calculateTotal sẽ chạy function đó và dừng ở publishResult, nếu không có breakpoint hoặc exception bên trong.
+Stepping over `calculateTotal` executes the function and pauses at `publishResult`, provided no breakpoints or exceptions trigger inside it.
 
 ### 5.3. Step Into
 
-Step Into đi vào function hoặc operation được gọi tại vị trí hiện tại.
+Step Into enters the function or operation invoked at the current position.
 
-Nếu đang ở:
+When positioned at:
 
 ~~~text
 calculateTotal(order)
 ~~~
 
-Step Into có thể mở frame của calculateTotal để người dùng xem các phép tính bên trong.
+Step Into can open the `calculateTotal` frame so the user can inspect internal calculations.
 
-Nếu lời gọi đi vào thư viện hoặc action native không có source DSL, debugger cần chọn cách xử lý: hiển thị frame native, bỏ qua implementation hoặc dừng ở ranh giới lời gọi.
+If the call enters a native library or action without DSL source, the debugger must decide how to handle it: show a native frame, skip the implementation, or pause at the call boundary.
 
 ### 5.4. Step Out
 
-Step Out tiếp tục cho đến khi frame hiện tại kết thúc và quay về caller.
+Step Out continues until the current frame finishes and returns to its caller.
 
-Nó hữu ích khi người dùng đã đi sâu vào một function nhưng muốn quay lại luồng chính.
+It is useful when a user has stepped deep into a function and wants to return to the main flow.
 
 ### 5.5. Step Back
 
-Step Back cho phép quay lại trạng thái thực thi trước đó. Đây là tính năng khó hơn stepping thông thường vì runtime cần lưu snapshot hoặc lịch sử sự kiện đủ để khôi phục.
+Step Back returns to an earlier execution state. This is harder than forward stepping because the runtime must retain snapshots or event histories sufficient for restoration.
 
-Không phải runtime nào cũng hỗ trợ reverse debugging. Nếu không có khả năng khôi phục trạng thái, UI không nên hiển thị Step Back như một lệnh có thể thực hiện.
+Not every runtime supports reverse debugging. If state restoration is unavailable, the UI should not present Step Back as an active command.
 
-### 5.6. Step theo khái niệm DSL
+### 5.6. Stepping by DSL Concepts
 
-Một DSL workflow có thể cung cấp stepping ở mức domain:
+A workflow DSL can offer domain-level stepping:
 
 - Step Into Action.
 - Step Over Workflow Step.
@@ -397,13 +397,13 @@ Một DSL workflow có thể cung cấp stepping ở mức domain:
 - Continue to Next Event.
 - Pause Before Commit.
 
-Đây là mức trừu tượng hữu ích hơn việc chỉ đi qua từng node AST, đặc biệt khi người dùng quan tâm đến tiến trình nghiệp vụ.
+This abstraction is more helpful than stepping through individual AST nodes when users care about business progress.
 
-## 6. Call stack và execution stack
+## 6. Call Stack and Execution Stack
 
-Call stack hiển thị chuỗi lời gọi đang hoạt động tại thời điểm tạm dừng.
+The call stack displays the active chain of calls at the moment of pause.
 
-Ví dụ:
+For example:
 
 ~~~text
 processOrder(order)
@@ -411,24 +411,24 @@ processOrder(order)
       -> calculateTax(total, rate)
 ~~~
 
-Frame trên cùng thường là vị trí đang thực thi. Người dùng có thể chọn frame khác để xem biến trong scope của frame đó.
+The top frame is typically the currently executing position. Users can select other frames to inspect variables within those frames' scopes.
 
-### 6.1. Nội dung của một frame
+### 6.1. Frame Contents
 
-Một frame có thể hiển thị:
+A frame can display:
 
-- Tên function, operation hoặc workflow step.
-- File và dòng nguồn.
-- Tham số.
-- Biến cục bộ.
-- Đối tượng hiện tại.
+- Function, operation, or workflow step name.
+- Source file and line.
+- Parameters.
+- Local variables.
+- Current object.
 - Caller frame.
-- Trạng thái async hoặc suspended.
-- Giá trị trả về nếu runtime giữ được.
+- Async or suspended status.
+- Return value if retained by the runtime.
 
-### 6.2. Frame của interpreter
+### 6.2. Interpreter Frames
 
-Nếu DSL chạy trong interpreter, host stack có thể chỉ có vài phương thức lặp lại:
+If a DSL runs in an interpreter, the host stack may consist of just a few repeating methods:
 
 ~~~text
 Interpreter.evaluate
@@ -437,13 +437,13 @@ Interpreter.invoke
 Interpreter.evaluate
 ~~~
 
-Đây không phải stack có ích cho người viết DSL. Runtime nên duy trì logical frame riêng, phản ánh function và workflow trong chương trình DSL.
+This stack is unhelpful to DSL authors. The runtime should maintain separate logical frames reflecting DSL functions and workflows.
 
-### 6.3. Frame của workflow
+### 6.3. Workflow Frames
 
-Workflow có thể không tương ứng trực tiếp với call stack truyền thống. Một step có thể được lên lịch, tạm dừng chờ sự kiện rồi tiếp tục sau đó.
+Workflows may not correspond directly to a traditional call stack. A step may be scheduled, pause waiting for an event, and resume later.
 
-Debugger có thể hiển thị execution tree:
+The debugger can display an execution tree:
 
 ~~~text
 processOrder
@@ -457,23 +457,23 @@ processOrder
   +-- publishReceipt      Pending
 ~~~
 
-Execution tree giúp người dùng hiểu tiến trình ngay cả khi không có call stack tuyến tính.
+An execution tree helps users follow progress even without a linear call stack.
 
-### 6.4. Stack frame và async task
+### 6.4. Stack Frames and Async Tasks
 
-Một workflow có thể tạo task song song. Mỗi task có logical stack riêng và có thể có quan hệ parent-child.
+A workflow may spawn parallel tasks. Each task has its own logical stack and may have parent-child relationships.
 
-Debugger cần cho người dùng chọn task đang quan sát, hiển thị trạng thái của các task khác và tránh nhầm lẫn giữa frame của task này với task khác.
+The debugger must allow selecting which task to inspect, display statuses of other tasks, and avoid mixing frames between tasks.
 
-### 6.5. Stack depth
+### 6.5. Stack Depth
 
-Đệ quy hoặc gọi lồng sâu có thể tạo stack lớn. UI có thể giới hạn số frame hiển thị ban đầu, cho phép mở rộng khi cần. Runtime cần có giới hạn độ sâu hoặc cơ chế phát hiện recursion runaway nếu DSL có thể chạy chương trình không tin cậy.
+Recursion or deep nesting can create large stacks. The UI can cap initially displayed frames and expand on demand. The runtime must enforce depth limits or runaway recursion detection if the DSL executes untrusted programs.
 
-## 7. Quan sát biến và scope
+## 7. Variable and Scope Inspection
 
-Variable inspection cho phép người dùng xem giá trị hiện tại của biến, tham số và thuộc tính trong frame đã chọn.
+Variable inspection lets users inspect current values of variables, parameters, and properties in the selected frame.
 
-Ví dụ:
+For example:
 
 ~~~text
 Locals
@@ -488,15 +488,15 @@ Current object
     items: 3
 ~~~
 
-### 7.1. Local variables
+### 7.1. Local Variables
 
-Biến cục bộ chỉ tồn tại trong scope hoặc frame hiện tại. Khi chọn frame khác, danh sách locals phải thay đổi theo frame đó.
+Local variables exist only within the current scope or frame. Selecting a different frame must update the locals list accordingly.
 
-### 7.2. Closure và captured variables
+### 7.2. Closures and Captured Variables
 
-Một function có thể sử dụng biến từ scope khai báo. Debugger nên phân biệt local variables với captured variables nếu DSL hỗ trợ closure.
+A function can use variables from its enclosing declaration scope. The debugger should separate local variables from captured variables if the DSL supports closures.
 
-Ví dụ:
+For example:
 
 ~~~text
 function makeThreshold(limit) {
@@ -506,40 +506,40 @@ function makeThreshold(limit) {
 }
 ~~~
 
-Trong closure, limit có thể không phải local của function con nhưng vẫn được giữ trong captured environment.
+In the closure, `limit` is not local to the inner function, yet it remains preserved in the captured environment.
 
-### 7.3. Global và module variables
+### 7.3. Global and Module Variables
 
-Biến ở scope module hoặc môi trường runtime có thể được hiển thị riêng. Không nên trộn mọi binding thành một danh sách không phân biệt vì người dùng khó hiểu biến được khai báo ở đâu.
+Variables in module scope or the runtime environment can be displayed separately. Do not mix all bindings into an undifferentiated list, as users need to see where variables are declared.
 
-### 7.4. Current object
+### 7.4. Current Object
 
-Với DSL có this hoặc context receiver, debugger nên hiển thị đối tượng hiện tại. Người dùng cần biết property được truy cập từ object nào khi có nhiều context lồng nhau.
+For DSLs with `this` or a context receiver, the debugger should show the current object. Users need to know which object supplies a property when multiple contexts are nested.
 
-### 7.5. Lazy value và computed property
+### 7.5. Lazy Values and Computed Properties
 
-Một số giá trị chỉ được tính khi truy cập. Khi debugger mở rộng một biến, việc gọi getter có thể kích hoạt tính toán hoặc I/O. Runtime cần phân biệt:
+Some values are computed only upon access. When a debugger expands a variable, invoking a getter may trigger computation or I/O. The runtime should distinguish:
 
-- Giá trị đã có sẵn.
-- Giá trị được tính thuần.
-- Giá trị lazy chưa đánh giá.
-- Property cần gọi service hoặc truy cập dữ liệu.
+- Already materialized values.
+- Purely computed values.
+- Unevaluated lazy values.
+- Properties requiring service calls or data access.
 
-Debugger nên tránh kích hoạt tác động phụ chỉ vì người dùng mở rộng cây biến.
+The debugger should avoid triggering side effects merely because a user expands a variable tree.
 
-### 7.6. Object graph lớn
+### 7.6. Large Object Graphs
 
-Một biến có thể tham chiếu đến object lớn hoặc collection hàng nghìn phần tử. UI nên hỗ trợ lazy expansion, phân trang và giới hạn số phần tử hiển thị. Không nên serialize toàn bộ object graph trong một phản hồi.
+A variable may reference a large object or a collection of thousands of items. The UI should support lazy expansion, pagination, and element limits. Do not serialize an entire object graph in a single response.
 
-### 7.7. Giá trị nhạy cảm
+### 7.7. Sensitive Values
 
-Debugger có thể hiển thị email, token, thông tin cá nhân hoặc dữ liệu thanh toán. Runtime và adapter cần áp dụng chính sách che giấu hoặc từ chối inspection theo quyền của người dùng.
+Debuggers may expose emails, tokens, personal information, or payment data. The runtime and adapter must apply masking or reject inspection based on user permissions.
 
-## 8. Watch expressions và Evaluate
+## 8. Watch Expressions and Evaluate
 
-Watch expression cho phép người dùng theo dõi một biểu thức trong khi chương trình chạy hoặc khi đang tạm dừng.
+Watch expressions allow users to monitor an expression while the program runs or is paused.
 
-Ví dụ:
+For example:
 
 ~~~text
 order.total
@@ -547,64 +547,64 @@ order.items.size()
 order.total + shippingFee
 ~~~
 
-Khi debugger tạm dừng, các biểu thức được đánh giá trong context của frame đã chọn.
+When the debugger pauses, expressions evaluate in the context of the selected frame.
 
-### 8.1. Watch expression
+### 8.1. Watch Expressions
 
-Watch list thường giữ các biểu thức do người dùng thêm. Mỗi lần dừng, debugger có thể cập nhật kết quả.
+A watch list retains user-added expressions. On each pause, the debugger can refresh results.
 
-Một watch có thể có trạng thái:
+A watch can have statuses:
 
-- Evaluated: đã tính được giá trị.
-- Error: biểu thức không hợp lệ hoặc phát sinh lỗi.
-- Unavailable: không có context phù hợp.
-- Pending: đang chờ kết quả.
-- Disabled: người dùng tạm tắt watch.
+- Evaluated: value computed.
+- Error: expression invalid or threw an error.
+- Unavailable: no valid context available.
+- Pending: waiting for result.
+- Disabled: temporarily turned off by the user.
 
-### 8.2. Evaluate trong console
+### 8.2. Evaluating in the Console
 
-Debug console cho phép nhập biểu thức hoặc câu lệnh để đánh giá trong context hiện tại.
+The debug console allows entering expressions or statements to evaluate in the current context.
 
-Cần phân biệt:
+Distinguish between:
 
-- Evaluate expression: chỉ tính giá trị.
-- Execute statement: có thể thay đổi trạng thái.
-- REPL command: lệnh điều khiển riêng của debugger.
+- Evaluate expression: computes a value only.
+- Execute statement: may mutate state.
+- REPL command: debugger-specific control command.
 
-Không nên coi mọi nội dung nhập vào console là expression thuần. Một câu lệnh gán hoặc action có thể thay đổi chương trình đang debug.
+Do not assume every console entry is a pure expression. An assignment or action can alter the program being debugged.
 
-### 8.3. Side effects trong Evaluate
+### 8.3. Side Effects in Evaluate
 
-Ví dụ:
+For example:
 
 ~~~text
 order.total = 0
 sendPayment(order)
 ~~~
 
-Nếu debugger cho phép thực thi các câu lệnh này, trạng thái chương trình có thể thay đổi. Một số debugger cung cấp chế độ read-only evaluation; số khác cho phép mutation có cảnh báo hoặc xác nhận.
+If the debugger permits executing such statements, program state changes. Some debuggers offer a read-only evaluation mode; others allow mutation with warnings or confirmation.
 
-Chính sách cần rõ ràng và nhất quán. Watch expressions nên ưu tiên biểu thức thuần; console có thể cung cấp khả năng thay đổi trạng thái riêng biệt.
+Policies must be clear and consistent. Watch expressions should favor pure expressions; the console can offer state-mutation capabilities separately.
 
-### 8.4. Context của Evaluate
+### 8.4. Evaluation Context
 
-Biểu thức phải được đánh giá trong frame và scope người dùng đang chọn. Nếu frame đã kết thúc hoặc task đã bị hủy, debugger cần báo context không còn khả dụng.
+Expressions must evaluate within the frame and scope selected by the user. If the frame has exited or the task was cancelled, the debugger must report that the context is no longer available.
 
-### 8.5. Timeout và giới hạn
+### 8.5. Timeouts and Limits
 
-Một watch expression có thể gọi hàm tốn thời gian hoặc duyệt collection lớn. Debugger nên giới hạn thời gian, độ sâu và tài nguyên cho evaluate. Không để một watch làm treo toàn bộ phiên debug.
+A watch expression might invoke an expensive function or scan a huge collection. The debugger should bound evaluation time, depth, and resources. Do not let one watch hang the entire debug session.
 
-## 9. Source mapping và debug metadata
+## 9. Source Mapping and Debug Metadata
 
-Source mapping liên kết vị trí thực thi với vị trí trong mã DSL. Đây là thành phần đặc biệt quan trọng khi DSL được biên dịch hoặc chuyển đổi sang mã host.
+Source mapping links execution positions back to DSL locations. This component is especially important when the DSL is compiled or transpiled into host code.
 
-### 9.1. AST interpreter
+### 9.1. AST Interpreter
 
-Với interpreter duyệt AST, mỗi node có source span. Khi node bắt đầu được đánh giá, runtime có thể phát vị trí đó trực tiếp.
+In an AST-walking interpreter, each node carries a source span. When a node begins evaluation, the runtime can report that location directly.
 
-### 9.2. Generated code
+### 9.2. Generated Code
 
-Giả sử DSL:
+Suppose the DSL:
 
 ~~~text
 workflow processOrder(order) {
@@ -612,7 +612,7 @@ workflow processOrder(order) {
 }
 ~~~
 
-được sinh thành Java:
+compiles to Java:
 
 ~~~java
 public void processOrder(Order order) {
@@ -620,11 +620,11 @@ public void processOrder(Order order) {
 }
 ~~~
 
-Một lỗi tại dòng gọi paymentService cần được hiển thị ở dòng chargePayment trong DSL. Debug metadata có thể ánh xạ range của Java hoặc instruction về source span của DSL.
+An error on the `paymentService` call line should be displayed on the `chargePayment` line in the DSL. Debug metadata can map Java ranges or instructions back to DSL source spans.
 
-### 9.3. Source map
+### 9.3. Source Maps
 
-Một mapping record có thể có dạng:
+A mapping record can take the form:
 
 ~~~text
 GeneratedLocation
@@ -635,41 +635,41 @@ GeneratedLocation
   sourceNodeId
 ~~~
 
-Một source node có thể sinh nhiều đoạn mã; nhiều node nguồn có thể cùng đóng góp vào một đoạn generated code. Mapping vì vậy có thể là quan hệ một-nhiều hoặc nhiều-một.
+One source node may generate multiple code fragments; multiple source nodes may contribute to a single generated code segment. Mappings can therefore be one-to-many or many-to-one.
 
-### 9.4. Breakpoint resolution
+### 9.4. Breakpoint Resolution
 
-Khi client gửi breakpoint tại dòng DSL, adapter cần:
+When a client sends a breakpoint on a DSL line, the adapter must:
 
-1. Xác định node có thể thực thi ở dòng đó.
-2. Tìm instruction hoặc runtime location tương ứng.
-3. Gắn breakpoint.
-4. Trả về trạng thái verified và vị trí thực tế nếu khác yêu cầu.
+1. Identify executable nodes on that line.
+2. Find the corresponding instruction or runtime location.
+3. Attach the breakpoint.
+4. Return the verified status and actual location if adjusted from the request.
 
-Nếu dòng chỉ có comment hoặc declaration không tạo instruction, adapter có thể chuyển breakpoint đến statement tiếp theo theo quy tắc được tài liệu hóa, hoặc đánh dấu không hợp lệ.
+If a line contains only a comment or a declaration producing no instructions, the adapter can shift the breakpoint to the next statement according to documented rules, or mark it invalid.
 
-### 9.5. Source map và phiên bản
+### 9.5. Source Maps and Versions
 
-Source map cần khớp chính xác với mã được thực thi. Nếu DSL file thay đổi sau khi biên dịch nhưng runtime vẫn chạy artifact cũ, breakpoint có thể dừng sai dòng.
+Source maps must match the exact code being executed. If a DSL file changes after compilation while the runtime executes an old artifact, breakpoints can pause on the wrong lines.
 
-Có thể gắn source hash hoặc build ID vào debug metadata để phát hiện mismatch.
+You can attach a source hash or build ID to debug metadata to detect mismatches.
 
-### 9.6. Macro và expansion
+### 9.6. Macros and Expansions
 
-Nếu DSL hỗ trợ macro hoặc template expansion, một đoạn mã nguồn có thể sinh nhiều node. Debugger có thể cần hiển thị cả vị trí call site và vị trí macro definition.
+If the DSL supports macros or template expansion, one source snippet can expand into many nodes. The debugger may need to show both the call site and the macro definition site.
 
-Người dùng có thể muốn step vào expansion hoặc coi macro như một đơn vị. Đây là quyết định giao diện và cần giữ traceability của cả hai vị trí.
+Users may want to step into an expansion or treat the macro as a single unit. This is a UI decision and requires preserving traceability to both locations.
 
-## 10. Debugging trong editor và Language Server
+## 10. Debugging in Editors and Language Servers
 
-Editor cần giao diện và giao thức để điều khiển phiên debug. Language Server Protocol chủ yếu phục vụ tính năng ngôn ngữ như completion và diagnostics; debugging thường dùng Debug Adapter Protocol (DAP) hoặc tích hợp riêng.
+Editors need UI and protocols to control debug sessions. While the Language Server Protocol mainly handles language features like completion and diagnostics, debugging typically uses the Debug Adapter Protocol (DAP) or custom integration.
 
 ### 10.1. Debug Adapter Protocol
 
-DAP là giao thức JSON-based để editor và debug adapter trao đổi các yêu cầu như:
+DAP is a JSON-based protocol allowing editors and debug adapters to exchange requests such as:
 
 - Initialize.
-- Launch hoặc Attach.
+- Launch or Attach.
 - SetBreakpoints.
 - ConfigurationDone.
 - Continue.
@@ -683,11 +683,11 @@ DAP là giao thức JSON-based để editor và debug adapter trao đổi các y
 - Evaluate.
 - Disconnect.
 
-Tên request và khả năng cụ thể phụ thuộc phiên bản giao thức và client.
+Exact request names and capabilities depend on the protocol version and client.
 
-### 10.2. Debug adapter
+### 10.2. Debug Adapter
 
-Adapter chuyển DAP request thành API của DSL runtime:
+The adapter translates DAP requests into DSL runtime API calls:
 
 ~~~text
 DAP Continue
@@ -707,19 +707,19 @@ Adapter
 runtime.getLogicalFrames()
 ~~~
 
-Adapter cũng chuyển runtime event thành stopped, continued, output, breakpoint hoặc terminated event cho editor.
+The adapter also translates runtime events into stopped, continued, output, breakpoint, or terminated events for the editor.
 
-### 10.3. Launch và Attach
+### 10.3. Launch and Attach
 
-Launch yêu cầu adapter khởi chạy chương trình DSL trong debug mode.
+Launch instructs the adapter to start a DSL program in debug mode.
 
-Attach kết nối vào một runtime hoặc process đã chạy và được cấu hình cho phép debugging.
+Attach connects to an already-running runtime or process configured to permit debugging.
 
-Với DSL trong ứng dụng server, attach có thể hữu ích để điều tra một execution cụ thể. Cần xác thực và giới hạn quyền vì debugger có thể quan sát dữ liệu nhạy cảm hoặc điều khiển thực thi.
+For a DSL embedded in a server application, attach can be helpful for investigating a specific execution. Authentication and authorization are required because a debugger can inspect sensitive data and control execution.
 
-### 10.4. Debug configuration
+### 10.4. Debug Configuration
 
-Editor có thể dùng cấu hình:
+An editor can use a configuration such as:
 
 ~~~json
 {
@@ -734,11 +734,11 @@ Editor có thể dùng cấu hình:
 }
 ~~~
 
-Đây là cấu hình minh họa. Adapter cần xác định schema cấu hình, validate đường dẫn và tham số, rồi tạo execution context phù hợp.
+This is an illustrative configuration. The adapter must define a configuration schema, validate paths and parameters, and construct an appropriate execution context.
 
-### 10.5. Debug Console và Variables view
+### 10.5. Debug Console and Variables View
 
-Editor thường có các khu vực:
+Editors typically provide panels for:
 
 - Breakpoints.
 - Call Stack.
@@ -746,23 +746,23 @@ Editor thường có các khu vực:
 - Watch.
 - Debug Console.
 - Output.
-- Threads hoặc Tasks.
+- Threads or Tasks.
 
-Debugger DSL nên cung cấp tên và cấu trúc phù hợp với ngôn ngữ, ví dụ Workflow Steps hoặc Current Entity thay vì chỉ dùng khái niệm host runtime.
+A DSL debugger should supply domain-appropriate names and structures, such as Workflow Steps or Current Entity, rather than relying solely on host-runtime terminology.
 
-### 10.6. Khác biệt giữa Language Server và Debug Adapter
+### 10.6. Differences Between a Language Server and a Debug Adapter
 
-Language Server trả lời câu hỏi về mã nguồn: symbol này là gì, kiểu nào, diagnostics nào, completion nào.
+A Language Server answers questions about source code: what symbol is this, what type is it, what diagnostics apply, what completions fit.
 
-Debug Adapter trả lời câu hỏi về lần chạy: đang dừng ở đâu, frame nào hoạt động, biến có giá trị gì, bước tiếp theo là gì.
+A Debug Adapter answers questions about a run: where is it paused, which frames are active, what values do variables hold, what is the next step.
 
-Hai thành phần có thể dùng chung parser, symbol index và source map, nhưng có vòng đời và giao thức khác nhau.
+Both components can share the parser, symbol index, and source maps, but they have distinct lifecycles and protocols.
 
-## 11. Debugging DSL biểu thức và truy vấn
+## 11. Debugging Expression and Query DSLs
 
-Một DSL biểu thức hoặc truy vấn có thể không có call stack sâu. Debugger cần cung cấp khả năng quan sát các bước đánh giá và giá trị trung gian.
+An expression or query DSL may lack deep call stacks. The debugger should offer visibility into evaluation steps and intermediate values.
 
-Ví dụ:
+For example:
 
 ~~~text
 query expensiveOrders {
@@ -776,9 +776,9 @@ query expensiveOrders {
 }
 ~~~
 
-### 11.1. Step theo pipeline query
+### 11.1. Stepping Through a Query Pipeline
 
-Debugger có thể hiển thị pipeline:
+The debugger can display the pipeline:
 
 ~~~text
 Source: Order
@@ -796,11 +796,11 @@ Projection: id, totalWithTax
 Result rows
 ~~~
 
-Người dùng có thể xem số record trước và sau từng bước, giá trị predicate và một số row mẫu.
+Users can inspect record counts before and after each step, predicate values, and sample rows.
 
-### 11.2. Quan sát predicate
+### 11.2. Inspecting Predicates
 
-Khi predicate trả false, debugger có thể giải thích phần điều kiện nào không thỏa mãn:
+When a predicate returns false, the debugger can explain which subcondition failed:
 
 ~~~text
 status == PAID       true
@@ -808,21 +808,21 @@ total >= minimum     false
 overall predicate    false
 ~~~
 
-Điều này hữu ích hơn việc chỉ dừng ở một dòng query mà không cho biết vì sao record bị loại.
+This is far more informative than merely pausing on a query line without explaining why a record was filtered out.
 
-### 11.3. Dữ liệu lớn và lazy evaluation
+### 11.3. Large Data and Lazy Evaluation
 
-Query có thể xử lý nhiều record hoặc stream. Debugger không nên materialize toàn bộ kết quả chỉ để hiển thị. Có thể giới hạn số row mẫu, dùng pagination và cung cấp thống kê.
+Queries may process large datasets or streams. The debugger should not materialize the entire result set just for display. Limit sample rows, use pagination, and provide summary statistics.
 
-### 11.4. Data privacy
+### 11.4. Data Privacy
 
-Row mẫu có thể chứa thông tin cá nhân. Debugger cần tuân theo data access policy và mask các trường nhạy cảm trước khi gửi đến UI.
+Sample rows may contain personal data. The debugger must obey data access policies and mask sensitive fields before sending them to the UI.
 
-## 12. Debugging workflow và action
+## 12. Debugging Workflows and Actions
 
-Workflow DSL thường có nhiều step, nhánh điều kiện, retry, wait và lời gọi dịch vụ.
+Workflow DSLs often have multiple steps, conditional branches, retries, waits, and service calls.
 
-Ví dụ:
+For example:
 
 ~~~text
 workflow processOrder(order) {
@@ -844,103 +844,103 @@ workflow processOrder(order) {
 }
 ~~~
 
-### 12.1. Workflow timeline
+### 12.1. Workflow Timeline
 
-Debugger có thể hiển thị timeline:
+The debugger can show a timeline:
 
-| Step | Trạng thái | Thời điểm |
-| --- | --- | --- |
+| Step | Status | Time |
+|---|---|---|
 | validate | Completed | 10:00:01 |
 | reserve | Completed | 10:00:02 |
 | charge | Paused | 10:00:03 |
 | notify | Pending | — |
 
-Thời điểm chỉ là ví dụ. UI thực tế cần phân biệt thời gian bắt đầu, thời gian kết thúc và thời lượng.
+Timestamps are illustrative. A real UI needs to distinguish start time, end time, and duration.
 
-### 12.2. Breakpoint trước và sau action
+### 12.2. Breakpoints Before and After Actions
 
-Một action có thể có breakpoint trước khi gọi, sau khi trả kết quả hoặc khi thất bại.
+An action can have breakpoints before invocation, after returning a result, or on failure.
 
-- Before action: kiểm tra input và quyền.
-- After action: kiểm tra output.
-- On failure: xem lỗi và trạng thái retry.
-- Before commit: kiểm tra dữ liệu chuẩn bị ghi.
+- Before action: inspect inputs and permissions.
+- After action: inspect outputs.
+- On failure: inspect error and retry state.
+- Before commit: inspect data about to be persisted.
 
-Không phải action nào cũng có thể tạm dừng an toàn ở giữa. Một action đang giữ transaction hoặc lock có thể cần giới hạn thời gian pause.
+Not every action can safely pause mid-flight. An action holding a transaction or lock may require a bounded pause duration.
 
-### 12.3. Async wait và external event
+### 12.3. Async Waits and External Events
 
-Nếu workflow đang chờ message hoặc timer, debugger có thể hiển thị trạng thái Waiting và lý do chờ. Người dùng cần phân biệt chương trình bị treo với chương trình đang chờ một sự kiện hợp lệ.
+If a workflow is waiting for a message or timer, the debugger can display a `Waiting` status along with the wait reason. Users need to distinguish a hung program from a program validly awaiting an event.
 
-### 12.4. Retry và compensation
+### 12.4. Retries and Compensation
 
-Debugger nên hiển thị attempt number, lỗi của lần trước, delay và trạng thái compensation nếu workflow có retry hoặc saga-like behavior.
+The debugger should show attempt numbers, previous errors, delays, and compensation status if the workflow supports retries or saga-like behavior.
 
-Khi resume, cần biết đang tiếp tục cùng attempt hay bắt đầu một attempt mới. Không nên cho phép thao tác Step làm phát lại một action có side effect mà không có cảnh báo hoặc cơ chế an toàn.
+When resuming, clarify whether the same attempt is continuing or a new attempt is starting. Stepping operations must not replay a side-effecting action without warning or safeguards.
 
-### 12.5. Breakpoint trong workflow song song
+### 12.5. Breakpoints in Parallel Workflows
 
-Nếu hai nhánh chạy song song, breakpoint ở một nhánh có thể tạm dừng task đó hoặc toàn workflow. Chính sách phải rõ để người dùng hiểu các nhánh còn lại có tiếp tục hay không.
+If two branches run concurrently, a breakpoint in one branch can pause only that task or the entire workflow. Policy must be explicit so users know whether sibling branches continue executing.
 
-## 13. Exception, lỗi runtime và xử lý dừng
+## 13. Exceptions, Runtime Errors, and Stop Handling
 
-Debugger có thể dừng khi runtime phát hiện lỗi. Việc phân loại exception giúp người dùng tìm đúng nguyên nhân.
+A debugger can pause when the runtime detects an error. Categorizing exceptions helps users pinpoint root causes.
 
-### 13.1. Exception breakpoints
+### 13.1. Exception Breakpoints
 
-Có thể cấu hình dừng khi:
+Stopping can be configured when:
 
-- Exception được ném.
-- Exception không được bắt.
-- Domain error thuộc một nhóm cụ thể.
-- Assertion thất bại.
-- Constraint violation xảy ra.
-- Action trả về failure.
+- An exception is thrown.
+- An exception goes uncaught.
+- A domain error belongs to a specific category.
+- An assertion fails.
+- A constraint violation occurs.
+- An action returns a failure.
 
-### 13.2. Exception đã được xử lý
+### 13.2. Handled Exceptions
 
-Nếu DSL có try/catch, người dùng có thể muốn dừng tại nơi exception được ném ngay cả khi nó sẽ được bắt, hoặc chỉ dừng khi exception thoát khỏi mọi handler.
+If the DSL supports `try/catch`, users may want to pause where an exception is thrown even if it will be caught, or pause only when an exception escapes all handlers.
 
-Debugger nên cung cấp lựa chọn phù hợp với runtime semantics.
+The debugger should offer choices matching runtime semantics.
 
-### 13.3. Runtime diagnostic
+### 13.3. Runtime Diagnostics
 
-Một số lỗi không phải exception host. Ví dụ, DSL có thể trả về Result.Error, workflow step có trạng thái Failed hoặc validator phát domain diagnostic.
+Some errors are not host exceptions. For example, a DSL may return `Result.Error`, mark a workflow step `Failed`, or emit a domain diagnostic from a validator.
 
-Runtime nên cung cấp một abstraction chung cho failure event nhưng giữ loại và cause cụ thể để UI trình bày chính xác.
+The runtime should provide a unified abstraction for failure events while preserving specific error types and causes for accurate UI presentation.
 
-### 13.4. Source location của lỗi
+### 13.4. Error Source Locations
 
-Khi một action host ném exception, stack trace host có thể chỉ ra adapter hoặc thư viện. Debugger nên giữ source location của call site DSL và hiển thị cả thông tin native khi người dùng cần điều tra sâu.
+When a host action throws an exception, the host stack trace may point into an adapter or library. The debugger should preserve the DSL call site's source location while also making native details available for deep investigation.
 
-### 13.5. Error detail và dữ liệu nhạy cảm
+### 13.5. Error Details and Sensitive Data
 
-Thông báo cho người dùng có thể ngắn gọn, trong khi diagnostic nội bộ chứa cause, correlation ID và stack trace. Không nên gửi secret, credential hoặc toàn bộ payload nhạy cảm đến UI hay log không được bảo vệ.
+User-facing messages can be concise, while internal diagnostics retain causes, correlation IDs, and stack traces. Never send secrets, credentials, or full sensitive payloads to unprotected UIs or logs.
 
-## 14. Logging, tracing và debugger phối hợp
+## 14. Coordinating Logging, Tracing, and Debugging
 
-Trong hệ thống DSL chạy qua nhiều service, một phiên debug đơn lẻ không thể cho thấy toàn bộ lịch sử. Logging và tracing bổ sung thông tin ngoài tiến trình đang tạm dừng.
+In a DSL system spanning multiple services, a single debug session cannot reveal the entire history. Logging and tracing provide context beyond the paused process.
 
-### 14.1. Correlation ID
+### 14.1. Correlation IDs
 
-Mỗi lần thực thi có thể có execution ID hoặc correlation ID. Khi workflow gọi service bên ngoài, ID được truyền qua request để liên kết log và trace.
+Each execution can carry an execution ID or correlation ID. When a workflow calls an external service, the ID propagates through requests to link logs and traces.
 
-### 14.2. Distributed trace
+### 14.2. Distributed Traces
 
-Trace có thể hiển thị span cho:
+Traces can display spans for:
 
-- DSL workflow.
-- Workflow step.
-- Action invocation.
-- Database query.
-- HTTP request.
-- Message publish hoặc consume.
+- The DSL workflow.
+- Workflow steps.
+- Action invocations.
+- Database queries.
+- HTTP requests.
+- Message publishing or consumption.
 
-Debugger có thể hiển thị trace link hoặc correlation ID để người dùng chuyển sang công cụ quan sát hệ thống.
+The debugger can display a trace link or correlation ID so users can jump into an observability tool.
 
-### 14.3. Logpoint và structured logging
+### 14.3. Logpoints and Structured Logging
 
-Logpoint nên tạo structured event nếu có thể:
+Logpoints should produce structured events when possible:
 
 ~~~json
 {
@@ -951,19 +951,19 @@ Logpoint nên tạo structured event nếu có thể:
 }
 ~~~
 
-Định dạng này dễ lọc và tổng hợp hơn một câu text không có cấu trúc. Dữ liệu nhạy cảm vẫn cần được mask.
+This format is easier to filter and aggregate than unstructured text. Sensitive data must still be masked.
 
-### 14.4. Production debugging
+### 14.4. Production Debugging
 
-Dừng một execution production có thể ảnh hưởng người dùng và giữ transaction hoặc tài nguyên. Vì vậy, production thường ưu tiên tracing, snapshot hoặc diagnostic có giới hạn. Nếu cho phép live debugging, cần quyền, audit, timeout và cơ chế cách ly rõ ràng.
+Pausing a production execution can impact users and hold transactions or resources. Consequently, production environments usually favor tracing, snapshots, or bounded diagnostics. If live debugging is allowed, strict authorization, auditing, timeouts, and isolation are required.
 
-## 15. Reverse debugging và execution history
+## 15. Reverse Debugging and Execution History
 
-Reverse debugging cho phép xem trạng thái trước đó và đi lùi qua các bước đã thực thi.
+Reverse debugging enables viewing previous states and stepping backward through executed steps.
 
-### 15.1. Record và replay
+### 15.1. Record and Replay
 
-Một cách tiếp cận là ghi lại các event và input cần thiết:
+One approach records necessary events and inputs:
 
 ~~~text
 Execution History
@@ -974,169 +974,169 @@ Execution History
   5. PaymentRequested
 ~~~
 
-Khi replay, runtime tái tạo trạng thái từ lịch sử. Tuy nhiên, nếu action gọi dịch vụ bên ngoài, replay không được thực hiện side effect lần nữa. Cần dùng recorded result hoặc mock adapter.
+During replay, the runtime reconstructs state from history. However, if an action called an external service, replay must not trigger the side effect again. Use recorded results or mock adapters instead.
 
-### 15.2. Snapshot
+### 15.2. Snapshots
 
-Runtime có thể lưu snapshot của environment, stack và trạng thái workflow tại một số checkpoint. Khi người dùng đi lùi, nó khôi phục snapshot gần nhất rồi replay các event tiếp theo.
+The runtime can store snapshots of the environment, stack, and workflow state at checkpoints. When stepping backward, it restores the nearest prior snapshot and replays subsequent events.
 
-### 15.3. Deterministic replay
+### 15.3. Deterministic Replay
 
-Để replay đúng, cần ghi nhận hoặc kiểm soát:
+For replay to match accurately, record or control:
 
-- Input.
-- Thời gian.
+- Inputs.
+- Timestamps.
 - Random values.
-- Kết quả service call.
-- Event nhận từ bên ngoài.
-- Thứ tự scheduling.
-- Transaction boundary.
-- Phiên bản DSL và runtime.
+- Service call results.
+- Externally received events.
+- Scheduling order.
+- Transaction boundaries.
+- DSL and runtime versions.
 
-Nếu thiếu một trong các yếu tố ảnh hưởng kết quả, replay có thể khác lần chạy ban đầu.
+If any factor influencing execution is missing, replay may diverge from the original run.
 
-### 15.4. Chi phí và giới hạn
+### 15.4. Costs and Limitations
 
-Lịch sử thực thi có thể lớn và chứa dữ liệu nhạy cảm. Cần giới hạn thời gian lưu, dung lượng, quyền truy cập và chính sách mask. Reverse debugging phù hợp với môi trường phát triển hoặc một số workflow có khả năng replay được thiết kế từ đầu.
+Execution histories can grow large and contain sensitive data. Bound retention periods, storage limits, access permissions, and masking rules. Reverse debugging fits development environments or workflows explicitly designed for replayability.
 
-## 16. Debugger cho DSL được biên dịch và generated runtime
+## 16. Debuggers for Compiled DSLs and Generated Runtimes
 
-Một số DSL được biên dịch thành Java, JavaScript, bytecode hoặc một dạng IR trước khi chạy.
+Some DSLs compile into Java, JavaScript, bytecode, or an IR before execution.
 
-### 16.1. Giữ debug metadata
+### 16.1. Preserving Debug Metadata
 
-Compiler có thể tạo metadata gồm:
+The compiler can emit metadata containing:
 
-- Source file và source range.
-- Node ID.
-- Generated instruction range.
-- Logical function name.
-- Parameter và local variable mapping.
+- Source files and source ranges.
+- Node IDs.
+- Generated instruction ranges.
+- Logical function names.
+- Parameter and local variable mappings.
 - Type metadata.
-- Inline hoặc macro expansion mapping.
+- Inline or macro expansion mappings.
 
-Metadata này có thể được lưu cùng artifact hoặc trong file phụ.
+This metadata can be bundled with the artifact or stored in a sidecar file.
 
-### 16.2. Logical variable mapping
+### 16.2. Logical Variable Mapping
 
-Compiler có thể tối ưu hoặc đổi tên biến. Debugger cần ánh xạ biến DSL sang vị trí lưu trữ trong generated runtime.
+Compilers may optimize or rename variables. The debugger must map DSL variables to their storage locations in the generated runtime.
 
-Một biến DSL có thể nằm trong register, stack slot, closure cell hoặc field. Debug adapter nên trình bày tên DSL và giá trị tương ứng thay vì lộ tên compiler-generated.
+A DSL variable might reside in a register, stack slot, closure cell, or field. The debug adapter should present the DSL name and value rather than exposing compiler-generated names.
 
-### 16.3. Inlining và optimization
+### 16.3. Inlining and Optimization
 
-Compiler có thể inline function hoặc loại bỏ biến không còn cần thiết. Khi đó, debugger cần quyết định có thể hiển thị frame logic ban đầu hay không.
+Compilers may inline functions or eliminate unused variables. The debugger must decide whether original logical frames can still be displayed.
 
-Debug build có thể giảm một số tối ưu để giữ khả năng stepping và variable inspection chính xác. Tuy nhiên, behavior giữa debug build và production build cần được kiểm soát để tránh khác biệt ngoài ý muốn.
+Debug builds may disable certain optimizations to keep stepping and variable inspection accurate. However, behavioral differences between debug builds and production builds must be controlled to prevent surprises.
 
-### 16.4. Generated code view
+### 16.4. Generated Code View
 
-Có thể cho phép mở mã sinh để nhà phát triển công cụ điều tra, nhưng người viết DSL nên mặc định thấy source DSL. UI có thể cung cấp chuyển đổi giữa source view và generated view khi có metadata.
+Opening generated code can be permitted for tooling developers, while DSL authors should see DSL source by default. The UI can offer toggling between source view and generated view when metadata is available.
 
-## 17. Debugging trong môi trường đồng thời
+## 17. Debugging in Concurrent Environments
 
-Một DSL có thể chạy nhiều thread, task hoặc workflow execution cùng lúc.
+A DSL may run multiple threads, tasks, or workflow executions simultaneously.
 
-### 17.1. Thread và task view
+### 17.1. Thread and Task Views
 
-Debugger cần hiển thị các execution thread hoặc logical task. Một task có thể đang chạy, chờ, tạm dừng hoặc kết thúc.
+The debugger should show active execution threads or logical tasks. A task can be running, waiting, paused, or terminated.
 
-Tên task nên có ngữ cảnh miền, ví dụ order-1024/charge, thay vì chỉ là thread-17.
+Task names should carry domain context, such as `order-1024/charge`, instead of generic labels like `thread-17`.
 
-### 17.2. Pause all và pause selected task
+### 17.2. Pause All vs. Pause Selected Task
 
-Khi dừng tại breakpoint, debugger có thể:
+When hitting a breakpoint, the debugger can:
 
-- Chỉ tạm dừng task đạt breakpoint.
-- Tạm dừng toàn bộ execution.
-- Tạm dừng các task có quan hệ với task hiện tại.
+- Pause only the task that hit the breakpoint.
+- Pause all executions.
+- Pause tasks related to the current task.
 
-Lựa chọn phụ thuộc runtime. Dừng một task có thể làm task khác tiếp tục thay đổi dữ liệu mà người dùng đang quan sát.
+The choice depends on the runtime. Pausing one task may let other tasks keep mutating data the user is inspecting.
 
-### 17.3. Race condition
+### 17.3. Race Conditions
 
-Một lỗi có thể chỉ xuất hiện khi hai task cập nhật cùng một state. Tạm dừng một task có thể làm thay đổi timing và khiến lỗi biến mất.
+A bug may appear only when two tasks update the same state concurrently. Pausing one task alters timing and may cause the bug to vanish.
 
-Debugger có thể hỗ trợ event trace, task history và synchronization view để điều tra. Không nên coi việc lỗi biến mất khi debug là bằng chứng lỗi đã được sửa.
+The debugger can provide event traces, task histories, and synchronization views to help investigate. Never treat a bug disappearing under the debugger as proof that it is fixed.
 
-### 17.4. Deadlock và wait state
+### 17.4. Deadlocks and Wait States
 
-Với runtime có lock hoặc transaction, debugger có thể hiển thị task đang chờ tài nguyên nào. Nếu runtime có lock graph, UI có thể giúp nhận diện chu trình chờ.
+In runtimes with locks or transactions, the debugger can show which resource a task is waiting on. If the runtime tracks a lock graph, the UI can help identify wait cycles.
 
-### 17.5. Pause safety
+### 17.5. Pause Safety
 
-Không phải điểm nào cũng an toàn để pause. Runtime cần xác định safe point, đặc biệt trong lúc cập nhật cấu trúc dữ liệu hoặc giữ lock. Breakpoint có thể chỉ được kích hoạt ở safe point kế tiếp.
+Not every point is safe to pause. The runtime must identify safe points, especially during data structure updates or lock acquisition. Breakpoints may take effect only at the next safe point.
 
-## 18. Bảo mật và quyền khi debugging
+## 18. Security and Permissions in Debugging
 
-Debugger thường có quyền quan sát nhiều dữ liệu và điều khiển execution. Đây là một năng lực nhạy cảm.
+Debuggers typically possess broad authority to observe data and control execution. This is a sensitive capability.
 
-### 18.1. Xác thực và phân quyền
+### 18.1. Authentication and Authorization
 
-Cần xác định ai được phép:
+Define who is permitted to:
 
-- Khởi chạy phiên debug.
-- Attach vào execution đang chạy.
-- Xem biến và payload.
-- Đánh giá expression.
-- Thay đổi giá trị.
-- Tiếp tục hoặc hủy execution.
-- Xem stack trace và log nhạy cảm.
+- Launch debug sessions.
+- Attach to running executions.
+- View variables and payloads.
+- Evaluate expressions.
+- Modify values.
+- Resume or cancel executions.
+- View stack traces and sensitive logs.
 
-Quyền debug không nhất thiết giống quyền đọc mã nguồn hoặc quyền thực thi workflow.
+Debugging permissions do not necessarily equal source-read or workflow-execution permissions.
 
-### 18.2. Tenant isolation
+### 18.2. Tenant Isolation
 
-Trong môi trường multi-tenant, một người dùng chỉ được attach vào execution thuộc tenant và phạm vi được cấp. Không nên dựa vào execution ID do client gửi mà không kiểm tra quyền sở hữu.
+In multi-tenant environments, a user may attach only to executions belonging to their authorized tenant and scope. Never trust a client-supplied execution ID without verifying ownership.
 
-### 18.3. Mask dữ liệu
+### 18.3. Data Masking
 
-Có thể đánh dấu biến hoặc field là secret, personal data hoặc restricted:
+Variables or fields can be marked as secrets, personal data, or restricted:
 
 ~~~text
 property accessToken: Secret
 property customerEmail: PersonalData
 ~~~
 
-Debugger có thể hiển thị giá trị đã che hoặc chỉ hiển thị trạng thái có giá trị. Chính sách mask cần áp dụng cả trong Variables, Watch, Evaluate, logpoint và export.
+The debugger can show masked values or merely indicate whether a value is set. Masking policies must apply uniformly across Variables, Watch, Evaluate, logpoints, and exports.
 
-### 18.4. Expression evaluation
+### 18.4. Expression Evaluation
 
-Cho phép nhập expression tùy ý có thể mở đường gọi action, truy cập file hoặc thực thi mã host nếu evaluator không giới hạn.
+Allowing arbitrary expression entry can open pathways to invoke actions, access files, or run host code if the evaluator is unconstrained.
 
-Một chế độ read-only nên chỉ cho phép expression thuần. Chế độ mutation hoặc command cần quyền riêng và audit.
+A read-only mode should allow only pure expressions. Mutation or command modes need dedicated permissions and auditing.
 
-### 18.5. Debug port và remote attach
+### 18.5. Debug Ports and Remote Attach
 
-Debug endpoint không nên mở công khai. Cần authentication, TLS hoặc kênh bảo mật tương đương, network restriction, session timeout và audit log.
+Debug endpoints should not be exposed publicly. Require authentication, TLS or equivalent secure channels, network restrictions, session timeouts, and audit logging.
 
-### 18.6. Giới hạn tài nguyên
+### 18.6. Resource Limits
 
-Watch expression, object expansion hoặc step execution có thể tiêu thụ nhiều CPU và bộ nhớ. Cần giới hạn số request đồng thời, thời gian evaluate, số phần tử hiển thị và kích thước payload.
+Watch expressions, object expansion, or stepping can consume significant CPU and memory. Cap concurrent requests, evaluation duration, displayed elements, and payload sizes.
 
-## 19. Hiệu năng và trải nghiệm người dùng
+## 19. Performance and User Experience
 
-Debugger làm thay đổi đặc tính thời gian của chương trình. Một số runtime có thể chậm hơn đáng kể khi bật instrumentation.
+A debugger alters program timing characteristics. Some runtimes slow down noticeably with instrumentation enabled.
 
-### 19.1. Chi phí debug event
+### 19.1. Debug Event Overhead
 
-Phát event ở mọi node AST tạo overhead. Có thể chỉ instrument statement, function boundary, action và breakpoint candidate. Khi người dùng cần stepping chi tiết, runtime bật chế độ chi tiết hơn.
+Emitting events on every AST node creates overhead. You can instrument only statements, function boundaries, actions, and breakpoint candidates. When users need finer-grained stepping, the runtime can enable higher-detail modes.
 
-### 19.2. Lazy inspection
+### 19.2. Lazy Inspection
 
-Không tải mọi biến và toàn bộ object graph ngay khi dừng. Chỉ lấy danh sách cấp đầu, sau đó mở rộng theo yêu cầu.
+Do not load all variables and entire object graphs immediately on pause. Fetch top-level lists first, then expand on demand.
 
 ### 19.3. Batching
 
-Nếu UI cần nhiều giá trị, adapter có thể gom yêu cầu theo frame hoặc scope để giảm round trip. Tuy nhiên, cần giữ giới hạn kích thước phản hồi.
+If the UI needs multiple values, the adapter can batch requests per frame or scope to cut round trips, while still respecting response size limits.
 
-### 19.4. Phản hồi nhanh
+### 19.4. Fast Responsiveness
 
-Breakpoint và pause cần được phản hồi trong thời gian hợp lý. Các thao tác lấy object graph lớn hoặc evaluate phức tạp có thể chạy bất đồng bộ và có trạng thái tiến trình.
+Breakpoints and pauses should respond within reasonable latency. Expensive object graph fetches or complex evaluations can run asynchronously with progress indicators.
 
-### 19.5. Thông báo trạng thái rõ ràng
+### 19.5. Clear Status Reporting
 
-UI nên phân biệt:
+The UI should clearly distinguish:
 
 - Running.
 - Paused at breakpoint.
@@ -1147,75 +1147,75 @@ UI nên phân biệt:
 - Disconnected.
 - Failed to attach.
 
-Điều này tránh người dùng nhầm execution đang chờ với execution bị treo.
+This keeps users from confusing a waiting execution with a frozen one.
 
-## 20. Kiểm thử debugger
+## 20. Testing a Debugger
 
-Debugger là công cụ phức hợp, cần kiểm thử giao thức, runtime, source mapping và trải nghiệm.
+A debugger is a complex tool requiring tests across protocol, runtime, source mapping, and UX.
 
-### 20.1. Breakpoint tests
+### 20.1. Breakpoint Tests
 
-Kiểm tra:
+Test:
 
-- Breakpoint ở statement hợp lệ.
-- Breakpoint ở dòng không thực thi.
-- Conditional breakpoint true và false.
-- Hit count.
-- Breakpoint trong function.
-- Breakpoint trong nested workflow.
-- Breakpoint ở generated code có source map.
+- Breakpoints on valid statements.
+- Breakpoints on non-executable lines.
+- Conditional breakpoints (true and false).
+- Hit counts.
+- Breakpoints inside functions.
+- Breakpoints inside nested workflows.
+- Breakpoints in generated code via source maps.
 
-### 20.2. Stepping tests
+### 20.2. Stepping Tests
 
-Kiểm tra Continue, Step Over, Step Into và Step Out với:
+Test Continue, Step Over, Step Into, and Step Out with:
 
-- Function call.
-- Nested block.
-- Loop.
-- Exception.
-- Async task.
-- Workflow step.
-- Action native.
+- Function calls.
+- Nested blocks.
+- Loops.
+- Exceptions.
+- Async tasks.
+- Workflow steps.
+- Native actions.
 
-Xác minh vị trí dừng và frame hiện tại.
+Verify stop locations and active frames.
 
-### 20.3. Variable inspection tests
+### 20.3. Variable Inspection Tests
 
-Kiểm tra:
+Test:
 
-- Local variable.
-- Parameter.
-- Closure capture.
-- Global/module variable.
+- Local variables.
+- Parameters.
+- Closure captures.
+- Global/module variables.
 - Current object.
-- Null và uninitialized.
-- Collection lớn.
-- Object graph có chu trình.
-- Giá trị nhạy cảm được mask.
+- Null and uninitialized values.
+- Large collections.
+- Cyclic object graphs.
+- Masked sensitive values.
 
-### 20.4. Source mapping tests
+### 20.4. Source Mapping Tests
 
-Với từng node nguồn, kiểm tra generated location hoặc instruction map. Thử trường hợp một node sinh nhiều đoạn mã, nhiều node cùng sinh một instruction và macro expansion.
+For each source node, verify generated locations or instruction mappings. Cover one-to-many generation, many-to-one instruction generation, and macro expansions.
 
-### 20.5. Protocol tests
+### 20.5. Protocol Tests
 
-Kiểm tra request/response, event ordering, cancellation, reconnect và client capability. Adapter cần xử lý request không hợp lệ mà không làm sập runtime.
+Verify request/response handling, event ordering, cancellation, reconnection, and client capabilities. The adapter must handle malformed requests without crashing the runtime.
 
-### 20.6. Security tests
+### 20.6. Security Tests
 
-Xác minh người không có quyền không thể attach, inspect tenant khác, đánh giá expression có tác động phụ hoặc đọc secret. Kiểm tra timeout và giới hạn payload.
+Verify unauthorized users cannot attach, inspect other tenants, evaluate side-effecting expressions, or read secrets. Test timeouts and payload limits.
 
-### 20.7. Performance tests
+### 20.7. Performance Tests
 
-So sánh thời gian thực thi khi tắt debug, bật instrumentation và dừng tại breakpoint. Kiểm tra việc mở rộng object lớn và nhiều watch expressions không làm UI hoặc runtime mất phản hồi.
+Compare execution times with debugging off, instrumentation on, and paused at breakpoints. Verify expanding large objects or evaluating many watch expressions does not hang the UI or runtime.
 
-### 20.8. End-to-end tests
+### 20.8. End-to-End Tests
 
-Tạo một fixture DSL, khởi chạy qua editor hoặc debug adapter, đặt breakpoint, inspect variable, step và kết thúc phiên. Kiểm tra cả nội dung hiển thị lẫn trạng thái runtime.
+Create a DSL fixture, launch via the editor or debug adapter, set breakpoints, inspect variables, step, and terminate the session. Verify both UI-facing outputs and runtime states.
 
-## 21. Ví dụ: điều tra lỗi tính tổng đơn hàng
+## 21. Example: Investigating an Order Total Calculation Bug
 
-Giả sử workflow DSL:
+Consider the workflow DSL:
 
 ~~~text
 workflow calculateOrder(order) {
@@ -1231,13 +1231,13 @@ workflow calculateOrder(order) {
 }
 ~~~
 
-Người dùng nhận thấy một đơn hàng bị từ chối dù tổng tiền dự kiến thấp hơn creditLimit.
+Users notice an order was rejected even though the expected total was below `creditLimit`.
 
-### 21.1. Đặt breakpoint
+### 21.1. Setting a Breakpoint
 
-Đặt breakpoint tại dòng tính total hoặc tại điều kiện if. Chạy workflow với một order cụ thể.
+Set a breakpoint on the `total` calculation line or the `if` condition. Run the workflow with a specific order.
 
-Khi dừng, debugger hiển thị:
+When paused, the debugger displays:
 
 ~~~text
 Frame: calculateOrder
@@ -1249,11 +1249,11 @@ Locals:
   creditLimit = 550000
 ~~~
 
-Giá trị cho thấy điều kiện total > creditLimit là đúng. Vấn đề có thể không nằm ở nhánh if mà ở nguồn của creditLimit hoặc quy tắc nghiệp vụ.
+The values show that `total > creditLimit` is true. The bug may lie not in the `if` branch itself, but in the source of `creditLimit` or the business rules.
 
-### 21.2. Inspect biểu thức
+### 21.2. Inspecting Expressions
 
-Thêm watch:
+Add watches:
 
 ~~~text
 order.customer.creditLimit
@@ -1261,11 +1261,11 @@ subtotal + tax
 subtotal + tax + shippingFee
 ~~~
 
-Nếu creditLimit trong object khác với giá trị người dùng mong đợi, có thể điều tra bước load dữ liệu hoặc mapping.
+If `creditLimit` on the object differs from what the user expected, investigate the data loading or mapping step.
 
 ### 21.3. Step Into
 
-Step Into lời gọi lấy order hoặc tính subtotal để xem từng item. Debugger có thể hiển thị:
+Step Into the call that loads the order or computes `subtotal` to inspect each item. The debugger can display:
 
 ~~~text
 items:
@@ -1274,93 +1274,92 @@ items:
 sum = 500000
 ~~~
 
-Nếu một item bị tính sai, tiếp tục vào function hoặc query chịu trách nhiệm đọc giá.
+If one item was priced incorrectly, step further into the function or query responsible for reading prices.
 
-### 21.4. Kiểm tra source và runtime
+### 21.4. Checking Source and Runtime
 
-Nếu giá trị trong DSL khác dữ liệu database, source map giúp xác định call site và runtime trace giúp theo dõi service đã trả dữ liệu. Debugger không tự sửa dữ liệu; nó cung cấp bằng chứng để xác định tầng gây lỗi.
+If values in the DSL differ from database records, source maps locate the DSL call site and runtime traces follow the service that returned the data. The debugger does not fix data on its own; it provides evidence pinpointing the faulty layer.
 
-### 21.5. Xác minh sau khi sửa
+### 21.5. Verifying After the Fix
 
-Sau khi sửa mapping hoặc công thức, chạy lại cùng input. Có thể giữ breakpoint và watch để so sánh. Sau đó bổ sung test regression để lỗi không tái xuất hiện.
+After fixing the mapping or formula, re-run with the same input. Retain the breakpoints and watches to compare. Then add a regression test so the bug does not reappear.
 
-Ví dụ này cho thấy debugger giúp đi từ triệu chứng đến trạng thái cụ thể và lần theo nguồn dữ liệu, thay vì chỉ nhìn kết quả cuối cùng.
+This example illustrates how a debugger guides you from symptoms to concrete state and traces back to data sources rather than merely examining final outputs.
 
-## 22. Những lỗi thiết kế thường gặp
+## 22. Common Design Pitfalls
 
-**Chỉ dùng debugger của host language.** Người viết DSL phải đọc stack frame của interpreter và khó tìm dòng nguồn. Hãy cung cấp logical frame và source mapping theo DSL.
+**Relying solely on the host-language debugger.** DSL authors are forced to read interpreter frames and struggle to locate source lines. Provide DSL-level logical frames and source mapping.
 
-**Không giữ source location.** Breakpoint và runtime error không thể điều hướng chính xác về mã nguồn. Hãy lưu source span trên AST hoặc debug metadata.
+**Omitting source locations.** Breakpoints and runtime errors cannot navigate accurately back to source code. Retain source spans on AST nodes or debug metadata.
 
-**Breakpoint luôn được coi là hợp lệ.** Dòng comment hoặc declaration không có instruction có thể không dừng được. Hãy xác minh breakpoint và báo trạng thái.
+**Assuming every breakpoint is valid.** Comment lines or non-instruction declarations cannot pause. Verify breakpoints and report their status.
 
-**Step Over và Step Into có semantics mơ hồ.** Người dùng không biết đang bước qua function hay workflow step. Hãy định nghĩa mức stepping của DSL.
+**Ambiguous Step Over and Step Into semantics.** Users cannot tell whether they are stepping over a function or a workflow step. Define DSL stepping granularity explicitly.
 
-**Watch expression gây side effect.** Việc xem biến có thể thay đổi trạng thái chương trình. Hãy ưu tiên evaluate thuần và tách chế độ mutation.
+**Watch expressions causing side effects.** Inspecting variables can mutate program state. Prefer pure evaluation and isolate mutation modes.
 
-**Tải toàn bộ object graph.** Một collection lớn có thể làm runtime chậm hoặc gửi quá nhiều dữ liệu. Hãy dùng lazy expansion, pagination và giới hạn.
+**Loading entire object graphs.** Large collections slow the runtime or flood responses. Use lazy expansion, pagination, and caps.
 
-**Không phân biệt logical frame với host frame.** Người dùng DSL thấy các phương thức interpreter lặp lại. Hãy trình bày frame theo function, operation và step của DSL.
+**Failing to distinguish logical frames from host frames.** DSL users see repeating interpreter methods. Present frames using DSL functions, operations, and steps.
 
-**Source map không khớp artifact.** Breakpoint có thể dừng sai dòng khi source thay đổi sau khi compile. Hãy gắn source hash hoặc build ID.
+**Source maps out of sync with artifacts.** Breakpoints hit wrong lines when source changes after compilation. Attach source hashes or build IDs.
 
-**Pause ở thời điểm không an toàn.** Dừng giữa transaction hoặc thao tác giữ lock có thể gây treo hệ thống. Hãy xác định safe point và timeout.
+**Pausing at unsafe points.** Stopping mid-transaction or while holding locks can stall the system. Define safe points and timeouts.
 
-**Cho phép remote debugging không kiểm soát.** Người dùng có thể xem secret hoặc thay đổi execution. Hãy xác thực, phân quyền, mask và audit.
+**Uncontrolled remote debugging.** Users could read secrets or hijack executions. Enforce authentication, authorization, masking, and auditing.
 
-**Không hỗ trợ async task.** Debugger có thể hiển thị stack tuyến tính không phản ánh workflow song song. Hãy cung cấp task view và logical execution tree.
+**Ignoring async tasks.** Debuggers may show a linear stack that misrepresents concurrent workflows. Provide task views and logical execution trees.
 
-**Không kiểm thử protocol và lifecycle.** Phiên debug có thể để lại process hoặc resource. Hãy kiểm thử launch, attach, disconnect, terminate và cancellation.
+**Skipping protocol and lifecycle tests.** Debug sessions can leak processes or resources. Test launch, attach, disconnect, terminate, and cancellation.
 
-## 23. Quy trình xây dựng debugger cho DSL
+## 23. Process for Building a DSL Debugger
 
-Có thể triển khai theo các giai đoạn sau:
+Implementation can proceed through the following stages:
 
-### Bước 1: Xác định mô hình thực thi
+### Step 1: Define the Execution Model
 
-Làm rõ statement, expression, function, action, workflow step, async task và transaction. Xác định điểm nào có thể pause an toàn.
+Clarify statements, expressions, functions, actions, workflow steps, async tasks, and transactions. Identify where execution can pause safely.
 
-### Bước 2: Giữ source metadata
+### Step 2: Retain Source Metadata
 
-Parser hoặc compiler cần lưu source span, node ID và mapping đến instruction. Nếu có macro hoặc generated code, xác định quy tắc ánh xạ về nguồn.
+The parser or compiler must preserve source spans, node IDs, and instruction mappings. For macros or generated code, define mapping rules back to source.
 
-### Bước 3: Thiết kế logical frame
+### Step 3: Design Logical Frames
 
-Định nghĩa frame, scope, local variable, parameter, captured variable và current object. Tách logical frame của DSL khỏi stack host.
+Define frames, scopes, local variables, parameters, captured variables, and current objects. Decouple DSL logical frames from host stacks.
 
-### Bước 4: Thêm execution hooks
+### Step 4: Add Execution Hooks
 
-Runtime phát event ở statement, function boundary, action, exception và workflow transition. Có thể bật mức instrumentation theo debug configuration.
+Have the runtime emit events at statements, function boundaries, actions, exceptions, and workflow transitions. Allow toggling instrumentation detail via debug config.
 
-### Bước 5: Xây breakpoint manager
+### Step 5: Build the Breakpoint Manager
 
-Hỗ trợ line hoặc node breakpoint, condition, hit count và trạng thái verified. Xác định hành vi khi source hoặc artifact thay đổi.
+Support line or node breakpoints, conditions, hit counts, and verified states. Define behavior when source or artifacts change.
 
-### Bước 6: Xây execution controller
+### Step 6: Build the Execution Controller
 
-Triển khai continue, pause, step over, step into và step out. Nếu hỗ trợ reverse debugging, thiết kế event history hoặc snapshot ngay từ đầu.
+Implement continue, pause, step over, step into, and step out. If supporting reverse debugging, design event histories or snapshots from the start.
 
-### Bước 7: Xây inspection API
+### Step 7: Build the Inspection API
 
-Cung cấp stack trace, scopes, variables và evaluate. Dùng lazy loading, giới hạn payload và chính sách read-only.
+Provide stack traces, scopes, variables, and evaluate. Apply lazy loading, payload limits, and read-only policies.
 
-### Bước 8: Tích hợp editor và debug protocol
+### Step 8: Integrate Editors and Debug Protocols
 
-Dùng DAP hoặc giao thức phù hợp. Kiểm tra capability của client, version tài liệu, launch/attach và lifecycle của phiên.
+Use DAP or an appropriate protocol. Handle client capabilities, document versions, launch/attach, and session lifecycles.
 
-### Bước 9: Xử lý security và concurrency
+### Step 9: Address Security and Concurrency
 
-Xác thực attach, kiểm tra tenant, mask dữ liệu, giới hạn tài nguyên và định nghĩa pause behavior cho task song song.
+Authenticate attaches, enforce tenant isolation, mask data, limit resources, and define pause behavior for parallel tasks.
 
-### Bước 10: Kiểm thử end-to-end
+### Step 10: Test End-to-End
 
-Kiểm thử breakpoint, stepping, source mapping, variables, exceptions, workflow, protocol, security và hiệu năng với các chương trình DSL đại diện.
+Test breakpoints, stepping, source mapping, variables, exceptions, workflows, protocol handling, security, and performance using representative DSL programs.
 
-## 24. Kết luận
+## 24. Conclusion
 
-Trình gỡ lỗi là công cụ giúp quan sát và điều khiển quá trình thực thi DSL. Nó cho phép đặt breakpoint, chạy từng bước, xem stack, kiểm tra biến, đánh giá biểu thức và điều tra exception. Để cung cấp trải nghiệm đúng với ngôn ngữ, debugger cần hiểu AST, scope, symbol, type, workflow và runtime semantics thay vì chỉ phơi bày stack của ngôn ngữ host.
+A debugger is a tool for observing and controlling DSL execution. It enables setting breakpoints, stepping through execution, viewing stacks, inspecting variables, evaluating expressions, and investigating exceptions. To deliver a language-native experience, a debugger must understand ASTs, scopes, symbols, types, workflows, and runtime semantics rather than merely exposing the host language's stack.
 
-Một kiến trúc đáng tin cậy cần source mapping, logical execution frame, breakpoint manager, execution controller, inspection API và debug adapter. Với DSL được biên dịch, debug metadata phải khớp artifact; với workflow bất đồng bộ, debugger cần hiển thị task và trạng thái chờ; với chương trình chạy trên dữ liệu nhạy cảm, inspection và remote attach cần được phân quyền và giới hạn.
+A reliable architecture requires source mapping, logical execution frames, a breakpoint manager, an execution controller, an inspection API, and a debug adapter. For compiled DSLs, debug metadata must match artifacts; for async workflows, the debugger must display tasks and wait states; for programs handling sensitive data, inspection and remote attach must be authorized and bounded.
 
-Hãy bắt đầu từ breakpoint và stepping ở các statement có source location rõ ràng, sau đó bổ sung inspection, watch, workflow view và các khả năng nâng cao. Khi runtime cung cấp trạng thái có cấu trúc và editor trình bày đúng khái niệm của DSL, debugger giúp người dùng tìm nguyên nhân lỗi nhanh hơn và hiểu sâu hơn cách chương trình thực sự vận hành.
-
+Start with breakpoints and stepping on statements that have clear source locations, then add variable inspection, watches, workflow views, and advanced features. When the runtime exposes structured state and the editor presents genuine DSL concepts, a debugger helps users pinpoint bugs faster and understand more deeply how their programs actually execute.

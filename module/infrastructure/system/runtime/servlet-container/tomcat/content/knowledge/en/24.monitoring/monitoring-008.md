@@ -1,41 +1,41 @@
-# Micrometer và tích hợp chỉ số trong ứng dụng Spring Boot
+# Micrometer and Metrics Integration in Spring Boot Applications
 
-Trong hệ thống web Java chạy trên **Apache Tomcat**, việc một ứng dụng trả HTTP 200 không đủ để kết luận dịch vụ khỏe mạnh. Tomcat có thể đang gần hết worker threads, pool JDBC phải chờ quá lâu, JVM liên tục garbage collection hoặc tỷ lệ lỗi 5xx tăng trong khi health check vẫn báo `UP`. Để nhìn thấy những tín hiệu đó theo thời gian, ứng dụng Spring Boot có thể dùng **Micrometer** để đo lường và **Spring Boot Actuator** để công bố các chỉ số cho hệ thống giám sát như Prometheus.
+In Java web applications running on **Apache Tomcat**, an application returning HTTP 200 is not enough to conclude the service is healthy. Tomcat could be nearly out of worker threads, the JDBC pool could be waiting far too long, the JVM could be garbage collecting continuously, or the 5xx error rate could be climbing while health checks still report `UP`. To observe those signals over time, a Spring Boot application can use **Micrometer** for instrumentation and **Spring Boot Actuator** to expose metrics to a monitoring system such as Prometheus.
 
-Chủ đề quan trọng nhất là **xác định chỉ số thuộc phạm vi nào**. Một Spring Boot application chạy với **embedded Tomcat** có thể theo dõi HTTP requests, JVM và một phần trạng thái Connector/Tomcat trong cùng tiến trình. Nhưng khi đóng gói Spring Boot thành **WAR trên một Tomcat độc lập**, Actuator trong WAR và các MBean của Tomcat ở mức container không đương nhiên là cùng một hệ đo lường; cấu hình của ứng dụng cũng không tự thay thế `server.xml` của container bên ngoài.
+The single most critical distinction is **knowing which scope each metric belongs to**. A Spring Boot application running **embedded Tomcat** can monitor HTTP requests, the JVM, and parts of the Connector/Tomcat state within the same process. When Spring Boot is packaged as a **WAR on a standalone Tomcat**, however, Actuator inside the WAR and container-level Tomcat MBeans do not automatically form the same measurement layer, and application configuration does not replace the external container's `server.xml`.
 
-Bài học này cung cấp mô hình đo lường từ HTTP request đến pool/threads/JVM, các cấu hình Gradle/Spring Boot, ví dụ Java tự khai báo Counter/Timer/Gauge, cách xuất dữ liệu Prometheus, truy vấn PromQL, xây dựng dashboard, cảnh báo, bảo vệ endpoint, phân tích cardinality, xử lý lỗi instrumentation và quy trình kiểm thử production.
+This lesson covers the measurement model from HTTP requests down to pools/threads/JVM, Gradle/Spring Boot configuration, Java examples declaring custom Counters/Timers/Gauges, Prometheus exposition, PromQL queries, dashboards, alerting, endpoint security, cardinality analysis, instrumentation troubleshooting, and production verification workflows.
 
-Các ví dụ sử dụng cách tổ chức phổ biến của **Spring Boot 3.x và Micrometer** với Tomcat 10.1 (Jakarta Servlet). Các tên metric, thuộc tính cấu hình, mặc định của Actuator và khả năng tích hợp Tomcat phụ thuộc **Spring Boot, Micrometer, registry, JDK và phiên bản Tomcat** đang chạy; cần đọc lại endpoint thực tế thay vì giả định mọi hệ thống đều tạo cùng một tập metric.
+Examples follow conventions common in **Spring Boot 3.x and Micrometer** with Tomcat 10.1 (Jakarta Servlet). Actual metric names, configuration properties, Actuator defaults, and Tomcat integration depend on the **Spring Boot, Micrometer, registry, JDK, and Tomcat versions** running; inspect the live endpoint rather than assuming every setup emits the exact same metrics.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích khác biệt giữa metric, log, trace và health check.
-2. Mô tả vai trò `MeterRegistry`, Micrometer binder, Spring Boot Actuator, Prometheus và Grafana.
-3. Bật metrics cho một Spring Boot application dùng embedded Tomcat.
-4. Phân biệt `/actuator/metrics` với `/actuator/prometheus`.
-5. Xác định các metric HTTP, JVM, Tomcat Connector, thread, session và connection pool cần quan sát.
-6. Tạo metric nghiệp vụ bằng Counter, Timer, Gauge và DistributionSummary.
-7. Tránh nhãn có cardinality cao, gây nổ chuỗi thời gian và chi phí giám sát.
-8. Cấu hình histogram, tính throughput, error ratio và p95 latency bằng PromQL.
-9. Hiểu ranh giới WAR external Tomcat so với ứng dụng Spring Boot sở hữu embedded server.
-10. Thiết kế dashboard, alert, kiểm soát truy cập và bài kiểm thử xác minh metrics end-to-end.
+1. Explain the differences between metrics, logs, traces, and health checks.
+2. Describe the roles of `MeterRegistry`, Micrometer binders, Spring Boot Actuator, Prometheus, and Grafana.
+3. Enable metrics for a Spring Boot application using embedded Tomcat.
+4. Distinguish `/actuator/metrics` from `/actuator/prometheus`.
+5. Identify key HTTP, JVM, Tomcat Connector, thread, session, and connection pool metrics to monitor.
+6. Create business metrics using `Counter`, `Timer`, `Gauge`, and `DistributionSummary`.
+7. Avoid high-cardinality labels that explode time series and monitoring costs.
+8. Configure histograms and compute throughput, error ratio, and p95 latency in PromQL.
+9. Understand the boundary between a WAR on external Tomcat and a Boot app owning an embedded server.
+10. Design dashboards, alerts, access controls, and end-to-end metrics verification tests.
 
-## 2. Monitoring khác observability như thế nào?
+## 2. How monitoring differs from observability
 
-**Monitoring** thường tập trung vào những trạng thái và điều kiện đã biết, như CPU quá cao, tỷ lệ HTTP 5xx tăng, JVM memory gần đầy. **Observability** mở rộng khả năng suy luận trạng thái nội bộ của hệ thống từ tín hiệu thu thập được, nhất là khi nguyên nhân chưa biết trước.
+**Monitoring** typically focuses on known conditions and thresholds—such as CPU too high, rising HTTP 5xx rates, or nearly full JVM memory. **Observability** extends the ability to infer internal system state from collected telemetry, especially when failure modes were not predicted beforehand.
 
-Ba loại tín hiệu thường được phối hợp:
+Three telemetry signals typically work together:
 
-| Tín hiệu | Câu hỏi chính | Ví dụ |
+| Signal | Primary question | Examples |
 |---|---|---|
-| **Metrics** | Tần suất, mức độ, xu hướng có bất thường không? | 5xx rate, p95 latency, active connections |
-| **Logs** | Sự kiện cụ thể nào đã xảy ra? | Stack trace, timeout tới DB, deploy error |
-| **Traces** | Request đi qua những thành phần nào và tốn thời gian ở đâu? | Proxy → Tomcat → service → PostgreSQL |
+| **Metrics** | Are rates, levels, or distributions abnormal? | 5xx rate, p95 latency, active connections |
+| **Logs** | What specific event occurred? | Stack trace, DB timeout, deploy error |
+| **Traces** | Which components did a request traverse and where did time go? | Proxy → Tomcat → service → PostgreSQL |
 
-Health check trả `UP` chỉ là một tín hiệu, không có nghĩa mọi chức năng nghiệp vụ đều đáp ứng SLO. Ví dụ một node trả `UP` vì JVM đang chạy, nhưng truy vấn database mất 10 giây và 20% người dùng gặp lỗi.
+A health check returning `UP` is only one signal—it does not guarantee business operations meet SLOs. For example, a node can report `UP` because the JVM is running while database queries take 10 seconds and 20% of users encounter errors.
 
 ```mermaid
 flowchart LR
@@ -55,24 +55,24 @@ flowchart LR
     DB --> TRACES
 ```
 
-Với Tomcat, metrics đặc biệt hữu ích để phát hiện **resource saturation** trước khi xuất hiện lỗi rõ rệt.
+With Tomcat, metrics are especially valuable for spotting **resource saturation** before overt failures appear.
 
-## 3. Những thành phần trong stack Micrometer + Spring Boot
+## 3. Components in the Micrometer + Spring Boot stack
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| **Micrometer Core** | API/abstraction khai báo Meter và ghi đo lường |
-| **MeterRegistry** | Quản lý và xuất dữ liệu đo tới một hoặc nhiều backend |
-| **MeterBinder** | Tự động đăng ký nhóm metric cho JVM, Tomcat, datasource hoặc thư viện |
-| **Spring Boot Actuator** | Cung cấp các endpoint vận hành và auto-configuration cho nhiều metric |
-| **Micrometer Observation** | Mô hình quan sát hoạt động; có thể nối metric và trace |
-| **Micrometer Prometheus registry** | Chuyển meters thành định dạng Prometheus để scrape |
-| **Prometheus** | Định kỳ scrape endpoint, lưu chuỗi thời gian và thực thi PromQL |
-| **Grafana** | Dashboard/visualization và alert theo nguồn dữ liệu |
-| **Alertmanager** | Điều phối, gom nhóm và gửi thông báo từ hệ cảnh báo Prometheus |
-| **JMX** | Giao diện quản lý JVM/Tomcat MBeans, có thể cần khi đo external Tomcat |
+| **Micrometer Core** | API/abstraction for declaring Meters and recording measurements |
+| **MeterRegistry** | Manages and exports measurements to one or more backends |
+| **MeterBinder** | Automatically registers metric groups for JVM, Tomcat, datasources, or libraries |
+| **Spring Boot Actuator** | Provides operational endpoints and auto-configuration for many metrics |
+| **Micrometer Observation** | Unified observation API bridging metrics and traces |
+| **Micrometer Prometheus registry** | Formats meters into Prometheus scrape exposition format |
+| **Prometheus** | Periodically scrapes endpoints, stores time series, and executes PromQL |
+| **Grafana** | Dashboards/visualization and alerting over data sources |
+| **Alertmanager** | Groups, deduplicates, routes, and delivers Prometheus alerts |
+| **JMX** | JVM/Tomcat MBean management interface, often needed for external Tomcat |
 
-Luồng thường gặp:
+Typical flow:
 
 ```mermaid
 flowchart LR
@@ -89,59 +89,59 @@ flowchart LR
     REGISTRY --> ACT --> PROM --> GRAF
 ```
 
-Micrometer **không phải kho lưu trữ lịch sử metric**. Một registry trong JVM giữ thông tin đo hiện tại; Prometheus hoặc backend tương ứng thu thập và lưu chuỗi thời gian theo thời gian.
+Micrometer is **not a historical metric database**. The in-JVM registry holds current meter state; Prometheus or a corresponding backend scrapes and stores time series over time.
 
-## 4. Khác biệt giữa pull và push metrics
+## 4. Pull vs. push metrics
 
-Một cách sử dụng phổ biến của Prometheus là **pull**:
+A common Prometheus workflow uses **pull**:
 
-1. Spring Boot cập nhật các meters trong tiến trình.
-2. Actuator công bố trang `/actuator/prometheus`.
-3. Prometheus theo lịch gửi HTTP GET để lấy snapshot.
-4. Prometheus lưu các sample gắn nhãn cùng timestamp và target identity.
-5. Grafana/alert query dữ liệu từ Prometheus.
+1. Spring Boot updates meters in-process.
+2. Actuator exposes `/actuator/prometheus`.
+3. Prometheus sends scheduled HTTP GET scrapes to collect snapshots.
+4. Prometheus stores timestamped samples tagged with target identity.
+5. Grafana/alerting queries data from Prometheus.
 
 ```mermaid
 sequenceDiagram
     participant U as HTTP client
-    participant B as Spring Boot trên Tomcat
+    participant B as Spring Boot on Tomcat
     participant P as Prometheus
     participant G as Grafana
     U->>B: GET /orders
-    B->>B: Cập nhật http.server.requests
+    B->>B: Update http.server.requests
     P->>B: GET /actuator/prometheus
-    B-->>P: Metrics samples
-    P->>P: Lưu chuỗi thời gian
+    B-->>P: Metric samples
+    P->>P: Store time series
     G->>P: PromQL query
-    P-->>G: Dữ liệu theo thời gian
+    P-->>G: Time-series data
 ```
 
-Một số monitoring backends sử dụng push/agent/remote write. Nhưng **không nên dùng một vòng lặp trong Servlet để đẩy mọi request như một metric riêng**; điều đó vừa tốn tài nguyên vừa làm metrics mất ý nghĩa thống kê.
+Some monitoring backends use push/agents/remote write. However, **never write a loop inside a Servlet pushing every single request as a distinct metric event**; that wastes resources and breaks statistical aggregation.
 
-Mỗi scrape là **một ảnh chụp theo thời điểm**. Một metric chưa xuất hiện không nhất thiết có giá trị 0; có thể binder chưa đăng ký, endpoint chưa tạo, chưa có request đi qua, target không scrape được hoặc bộ lọc đã loại series.
+Each scrape is a **point-in-time snapshot**. A missing metric does not necessarily mean zero: the binder might not be registered, the endpoint might not exist, no traffic may have hit it yet, the target may be unscrapable, or filters may have dropped the series.
 
-## 5. Embedded Tomcat và external Tomcat: điểm khác biệt quyết định
+## 5. Embedded Tomcat vs. external Tomcat: the decisive distinction
 
-Spring Boot có hai mô hình triển khai dễ gây nhầm:
+Spring Boot has two deployment models that are easy to confuse:
 
-| Tiêu chí | Boot JAR với embedded Tomcat | Boot WAR trên Tomcat độc lập |
+| Criterion | Boot JAR with embedded Tomcat | Boot WAR on standalone Tomcat |
 |---|---|---|
-| Ai tạo/kiểm soát Tomcat Connector? | Spring Boot auto-configuration | Container ngoài, chủ yếu qua `server.xml` |
-| `server.port` | Thường đặt cổng HTTP của embedded server | Không tự đổi cổng Connector của external Tomcat |
-| `server.tomcat.*` | Áp dụng cho những thuộc tính được Boot hỗ trợ trong embedded Tomcat | Không mặc định điều khiển external Tomcat |
-| JVM metrics | Registry của ứng dụng trong JVM | Registry của ứng dụng vẫn đo JVM dùng chung |
-| HTTP request metrics | Boot instrumentation của ứng dụng | Có thể đo các request đi vào ứng dụng khi Actuator/instrumentation được nạp đúng |
-| Tomcat connector/MBeans | Boot có thể cấu hình và bind các MBeans tương ứng | Cần kiểm tra container MBeans/registry và cơ chế xuất riêng |
-| Nơi cấu hình TLS/threads | Boot/config embedded server | Admin Tomcat ở mức service/container |
-| Context path | Boot config và deployment | WAR/Context mapping do external Tomcat quyết định |
+| Who creates/controls the Tomcat Connector? | Spring Boot auto-configuration | External container, primarily via `server.xml` |
+| `server.port` | Typically sets embedded HTTP port | Does not automatically change external Tomcat Connector port |
+| `server.tomcat.*` | Applies to Boot-supported embedded Tomcat properties | Does not control external Tomcat by default |
+| JVM metrics | App's registry inside the JVM | App's registry still measures the shared JVM |
+| HTTP request metrics | Boot application instrumentation | Can measure requests entering the app if Actuator/instrumentation loads properly |
+| Tomcat connector/MBeans | Boot can configure and bind corresponding MBeans | Must inspect container MBeans/registry and dedicated export mechanism |
+| Where TLS/threads are configured | Boot/embedded server config | Tomcat administration at service/container level |
+| Context path | Boot config and deployment | WAR/Context mapping governed by external Tomcat |
 
-**Đây là ranh giới quan trọng nhất của bài học:** thêm `spring-boot-starter-actuator` vào WAR không tự giám sát đầy đủ mọi Host, Connector và web application khác trong external Tomcat. Có thể cần JMX exporter/agent/monitoring container và quy trình cấu hình riêng.
+**This is the single most important boundary in this lesson:** adding `spring-boot-starter-actuator` to a WAR does not automatically monitor every Host, Connector, and sibling web application in an external Tomcat. You may need a dedicated JMX exporter/agent/container monitoring setup and configuration workflow.
 
-Nếu nhiều WAR cùng chạy trong một JVM, các JVM meters được mỗi ứng dụng xuất ra có thể quan sát **cùng một JVM**, không phải bộ nhớ riêng của từng WAR. Không cộng `jvm.memory.used` của các WAR như những tiến trình độc lập.
+When multiple WARs share one JVM, JVM meters exported by each app observe the **exact same JVM**, not per-WAR memory. Never sum `jvm.memory.used` across co-located WARs as if they were separate processes.
 
-## 6. Chuẩn bị một Spring Boot web application với embedded Tomcat
+## 6. Preparing a Spring Boot web application with embedded Tomcat
 
-Với Spring Boot Gradle build có BOM/dependency management phù hợp, thêm các dependencies:
+In a Spring Boot Gradle build with proper BOM/dependency management, add dependencies:
 
 ```kotlin
 dependencies {
@@ -152,19 +152,19 @@ dependencies {
 }
 ```
 
-Trong mô hình này:
+In this model:
 
-- `spring-boot-starter-web` thường kéo theo embedded Tomcat nếu không thay đổi starter.
-- `spring-boot-starter-actuator` cung cấp Actuator endpoints và auto-configuration.
-- `micrometer-registry-prometheus` cung cấp registry và scrape format của Prometheus.
-- Không cần copy Prometheus registry JAR vào Tomcat `CATALINA_HOME/lib` khi chạy embedded JAR; dependencies thuộc application classpath.
-- Dependency versions cần được quản lý bằng Spring Boot BOM tương thích, không tự phối ngẫu version không được kiểm chứng.
+- `spring-boot-starter-web` pulls in embedded Tomcat unless swapped out.
+- `spring-boot-starter-actuator` provides Actuator endpoints and auto-configuration.
+- `micrometer-registry-prometheus` provides the Prometheus registry and exposition format.
+- You do not need to copy Prometheus registry JARs into Tomcat `CATALINA_HOME/lib` for an embedded JAR; dependencies live on the application classpath.
+- Dependency versions should be aligned via the Spring Boot BOM rather than mixing untested versions arbitrarily.
 
-Sau khi khởi động thành công, cần kiểm tra cả **Actuator exposure** và **registry**. Có Actuator mà không có Prometheus registry thì endpoint Prometheus có thể không tồn tại hoặc không hoạt động như mong đợi.
+After startup, verify both **Actuator exposure** and **the registry**. Having Actuator without the Prometheus registry means the Prometheus endpoint may not exist or function as expected.
 
-## 7. Cấu hình Actuator trong application.properties
+## 7. Configuring Actuator in application.properties
 
-Ví dụ cấu hình **cho môi trường staging có kiểm soát mạng**:
+Example configuration **for a network-controlled staging environment**:
 
 ```properties
 spring.application.name=orders-web
@@ -173,40 +173,40 @@ management.endpoints.web.exposure.include=health,info,metrics,prometheus
 management.endpoint.health.probes.enabled=true
 management.metrics.tags.application=${spring.application.name}
 
-# Bật histogram cho HTTP Timer để tính percentiles ở Prometheus.
+# Enable histograms on HTTP Timer for Prometheus percentile queries.
 management.metrics.distribution.percentiles-histogram.http.server.requests=true
 
-# Với embedded Tomcat ở các Boot version hỗ trợ:
+# For embedded Tomcat on supporting Boot versions:
 server.tomcat.mbeanregistry.enabled=true
 ```
 
-Giải thích:
+Explanation:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `spring.application.name` | Tên logical service giúp nhóm chỉ số |
-| `management.endpoints.web.exposure.include` | Chọn Actuator endpoints cho HTTP |
-| `management.endpoint.health.probes.enabled` | Hỗ trợ nhóm health probes khi version/hạ tầng phù hợp |
-| `management.metrics.tags.application` | Thêm common tag có cardinality thấp |
-| `management.metrics.distribution.percentiles-histogram.http.server.requests` | Yêu cầu histogram cho HTTP server requests để dùng truy vấn quantile |
-| `server.tomcat.mbeanregistry.enabled` | Cho embedded Tomcat đăng ký MBean registry khi tính năng được hỗ trợ |
+| `spring.application.name` | Logical service name for grouping metrics |
+| `management.endpoints.web.exposure.include` | Exposes selected Actuator HTTP endpoints |
+| `management.endpoint.health.probes.enabled` | Enables health probe groups where version/infra applies |
+| `management.metrics.tags.application` | Adds a low-cardinality common tag |
+| `management.metrics.distribution.percentiles-histogram.http.server.requests` | Emits histogram buckets for HTTP server requests for quantile queries |
+| `server.tomcat.mbeanregistry.enabled` | Enables embedded Tomcat MBean registry when supported |
 
-**Cảnh báo:** việc expose `metrics` và `prometheus` lên HTTP **không có nghĩa nên đưa chúng ra Internet**. Phải kiểm soát đường mạng, authentication/authorization và cách Prometheus scrape. Ngay cả khi response không chứa password, metrics có thể tiết lộ endpoint, tên service, trạng thái hệ thống và tải.
+**Warning:** exposing `metrics` and `prometheus` over HTTP **does not mean opening them to the Internet**. Enforce network boundaries, authentication/authorization, and controlled Prometheus scraping. Even without passwords, metrics disclose endpoints, service names, system state, and load.
 
-Không bảo đảm mọi Spring Boot version có chính xác tất cả thuộc tính trên. Khi không thấy Tomcat meters, kiểm tra **actual MBeans, registry binder và Boot configuration properties** trước khi thay ngẫu nhiên các cài đặt.
+Do not assume every Spring Boot version supports all properties identically. When Tomcat meters are missing, inspect **actual MBeans, registry binders, and Boot configuration properties** rather than guessing settings randomly.
 
-## 8. /actuator/health, /actuator/metrics và /actuator/prometheus
+## 8. /actuator/health, /actuator/metrics, and /actuator/prometheus
 
-Ba endpoint có vai trò khác nhau:
+Three endpoints serve distinct purposes:
 
-| Endpoint mặc định | Mục đích |
+| Default endpoint | Purpose |
 |---|---|
-| `/actuator/health` | Đánh giá tình trạng health theo indicators được cấu hình |
-| `/actuator/metrics` | Liệt kê tên meter đã đăng ký trong Micrometer registry |
-| `/actuator/metrics/{name}` | Xem số đo/tag cụ thể theo định dạng Actuator JSON |
-| `/actuator/prometheus` | Xuất registry sang Prometheus exposition format |
+| `/actuator/health` | Evaluates health status from configured indicators |
+| `/actuator/metrics` | Lists registered meter names in the Micrometer registry |
+| `/actuator/metrics/{name}` | Shows measurements/tags for one meter in Actuator JSON format |
+| `/actuator/prometheus` | Exports the registry in Prometheus exposition format |
 
-Ví dụ từ host quản trị được phép:
+Examples from an authorized management host:
 
 ```bash
 curl -fsS http://127.0.0.1:8080/actuator/health
@@ -220,35 +220,35 @@ curl -fsS \
   http://127.0.0.1:8080/actuator/prometheus
 ```
 
-Các request chỉ minh họa khi staging cho phép loopback truy cập và endpoints đã được expose. Đừng mặc định remote client production được phép dùng các URL này.
+These requests assume staging permits loopback access and the endpoints are exposed. Never assume production remote clients are permitted to call these URLs.
 
-Nếu WAR được triển khai dưới Context `/orders` của external Tomcat, đường dẫn có thể là `/orders/actuator/prometheus` thay vì `/actuator/prometheus`, trừ khi cấu hình path/management riêng. Luôn xác minh URL thực tế từ routing và logs.
+If a WAR is deployed under Context `/orders` on external Tomcat, the path may be `/orders/actuator/prometheus` rather than `/actuator/prometheus`, unless custom path/management routing is configured. Always verify live URLs from routing and logs.
 
-## 9. Phân loại Meter: Counter, Timer, Gauge, DistributionSummary
+## 9. Meter types: Counter, Timer, Gauge, DistributionSummary
 
-Micrometer không tạo một loại dữ liệu cho mọi số đo.
+Micrometer does not use one data type for every measurement.
 
-| Meter | Dùng khi | Không nên dùng để |
+| Meter | Use when | Do not use to |
 |---|---|---|
-| **Counter** | Đếm sự kiện tăng dần: đơn hàng tạo thành công, job failed | Lưu giá trị hiện tại có thể tăng/giảm |
-| **Timer** | Đếm và đo duration: HTTP requests, xử lý đơn hàng | Đo đại lượng không phải thời gian |
-| **Gauge** | Đo giá trị tại một thời điểm: queue size, active connections | Đếm số sự kiện xảy ra giữa hai scrape |
-| **DistributionSummary** | Đo phân phối lượng không phải thời gian: payload bytes, batch size | Đo duration khi Timer phù hợp hơn |
-| **LongTaskTimer** | Theo dõi tác vụ dài đang chạy và thời gian của tác vụ | Thay toàn bộ Timer của request ngắn |
+| **Counter** | Counting monotonically increasing events: created orders, failed jobs | Store a current level that rises and falls |
+| **Timer** | Counting and measuring durations: HTTP requests, order processing | Measure non-time quantities |
+| **Gauge** | Sampling instantaneous state: queue size, active connections | Count total events occurring between scrapes |
+| **DistributionSummary** | Measuring non-time size distributions: payload bytes, batch sizes | Measure durations where `Timer` fits better |
+| **LongTaskTimer** | Tracking long-running active tasks and their elapsed duration | Replace `Timer` for all short requests |
 
-Ví dụ:
+Examples:
 
-- `orders.created`: Counter tăng khi một đơn hàng được tạo.
-- `orders.processing`: Timer đo thời gian xử lý.
-- `orders.queue.depth`: Gauge theo dõi số việc còn chờ.
-- `orders.payload.size`: DistributionSummary cho byte payload.
-- `orders.import.active`: LongTaskTimer nếu muốn thấy tác vụ nhập đang chạy rất lâu.
+- `orders.created`: `Counter` incremented when an order is created.
+- `orders.processing`: `Timer` measuring processing duration.
+- `orders.queue.depth`: `Gauge` tracking queued items.
+- `orders.payload.size`: `DistributionSummary` for payload bytes.
+- `orders.import.active`: `LongTaskTimer` to observe long-running imports currently in flight.
 
-Chọn đúng meter giúp Prometheus hiểu các chuỗi count/sum/bucket và tránh sai phép toán dashboard.
+Choosing the right meter ensures Prometheus receives proper count/sum/bucket series and avoids invalid dashboard math.
 
-## 10. Counter: đếm sự kiện nghiệp vụ có ý nghĩa
+## 10. Counter: counting meaningful business events
 
-Ví dụ một service ghi số lần tạo đơn hàng theo kết quả với các nhãn có tập giá trị nhỏ:
+Example service recording order creation outcomes with a tiny tag set:
 
 ```java
 package com.example.orders;
@@ -285,15 +285,15 @@ public class OrderCounters {
 }
 ```
 
-Trong nghiệp vụ, chỉ gọi `recordSuccess()` sau khi điều kiện “đơn hàng đã được tạo thành công” thực sự xảy ra (ví dụ transaction commit hoàn tất). Nếu một request retry nhiều lần, cần xác định một lần thất bại/một lần thành công được tính theo request hay theo business transaction.
+In business logic, call `recordSuccess()` only after the “order created successfully” condition actually holds (e.g., transaction committed). When requests retry multiple times, decide explicitly whether failures/successes count per attempt or per business transaction.
 
-**Counter là đơn điệu tăng trong vòng đời tiến trình**; sau restart, metric có thể reset về 0. Prometheus thường dùng `rate()` hoặc `increase()` thay vì cộng trực tiếp giá trị Counter cuối cùng giữa các thời điểm.
+**Counters increase monotonically over the process lifetime**; after a restart, metrics reset to 0. Prometheus queries typically use `rate()` or `increase()` rather than adding raw Counter values directly across timestamps.
 
-## 11. Timer: đo latency của xử lý nghiệp vụ
+## 11. Timer: measuring business operation latency
 
-`Timer` phù hợp cho thời lượng thao tác Java, không chỉ cho Servlet request.
+`Timer` works well for Java operation durations, not only Servlet requests.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.orders;
@@ -328,13 +328,13 @@ public class OrderProcessingMetrics {
 }
 ```
 
-Ví dụ cố ý giới hạn `result` vào `success/failure`. Không dùng exception message làm tag: mỗi nội dung message khác nhau có thể tạo một time series mới.
+This example intentionally constrains `result` to `success/failure`. Never put exception messages into tags: every distinct message text spawns a new time series.
 
-Timer thường bao gồm số lần đo và tổng thời gian; histogram/percentile phụ thuộc cách cấu hình registry và distribution statistics. Khi Prometheus xuất Timer, tên chuỗi và đơn vị có thể được chuyển đổi, ví dụ `orders_processing_seconds_count` và `orders_processing_seconds_sum`.
+Timers typically emit count and total time; histograms/percentiles depend on registry and distribution statistics config. When exported to Prometheus, names and units convert to conventions such as `orders_processing_seconds_count` and `orders_processing_seconds_sum`.
 
-## 12. Gauge: trạng thái hiện tại không phải tổng sự kiện
+## 12. Gauge: current state, not event totals
 
-Giả sử ứng dụng có hàng đợi tác vụ in-memory và muốn quan sát độ dài hàng đợi:
+Suppose an application has an in-memory task queue and wants to observe queue depth:
 
 ```java
 package com.example.orders;
@@ -368,17 +368,17 @@ public class OrderQueue {
 }
 ```
 
-Điều cần hiểu:
+Key behaviors:
 
-- Gauge đọc một giá trị **tại thời điểm scrape**; nó không nhớ từng lần queue tăng/giảm.
-- Trong ví dụ, `queue` được giữ bởi bean sống cùng ứng dụng, tránh bị garbage collector loại bỏ object chỉ còn weak reference từ Gauge.
-- `LinkedBlockingQueue` có giới hạn để minh họa bounded queue; nếu queue đầy, `offer()` trả false và phải có chính sách nghiệp vụ xử lý.
-- Gauge `orders.queue.depth` ở node A không đại diện tổng backlog của cluster nếu mỗi node có queue riêng.
-- Nếu cần biết số job được nhận/từ chối, dùng thêm Counter, không suy hoàn toàn từ Gauge.
+- A Gauge samples a value **at scrape time**; it does not remember peaks/troughs between scrapes.
+- Here `queue` is strongly referenced by the long-lived Spring bean, preventing garbage collection of an object held only by the Gauge's weak reference.
+- `LinkedBlockingQueue` is bounded to illustrate backpressure; if full, `offer()` returns `false` and must be handled in business logic.
+- `orders.queue.depth` on node A does not represent cluster-wide backlog if each node holds its own local queue.
+- To track accepted vs. rejected jobs, add dedicated Counters rather than inferring from the Gauge.
 
-## 13. DistributionSummary và độ lớn payload
+## 13. DistributionSummary and payload sizes
 
-Khi muốn biết độ lớn batch hoặc payload, dùng `DistributionSummary` thay vì Timer:
+To measure batch sizes or payload sizes, use `DistributionSummary` instead of `Timer`:
 
 ```java
 package com.example.orders;
@@ -407,44 +407,44 @@ public class PayloadMetrics {
 }
 ```
 
-Không ghi nguyên nội dung payload vào metric. Hệ metric lưu số đo tổng hợp; nội dung request có thể chứa PII/token và không phù hợp làm label hay metric value.
+Never record raw payload content into metrics. Metrics capture numerical aggregates; request payloads may contain PII/tokens and have no place in labels or values.
 
-Nếu muốn percentile kích thước payload, cần bật cấu hình distribution/histogram phù hợp với registry đang dùng. Khi thiết kế bucket cho payload, nên dựa trên kích thước hợp lệ của API thay vì tạo hàng nghìn bucket.
+For payload size percentiles, enable distribution/histogram settings supported by your registry. Base buckets on realistic API payload bounds rather than creating thousands of buckets.
 
-## 14. HTTP server requests: chỉ số nền tảng của Spring Boot
+## 14. HTTP server requests: Spring Boot's foundational metric
 
-Trong cấu hình Spring Boot phù hợp, hệ thống có thể đo request HTTP qua meter thường mang tên Micrometer:
+In properly configured Spring Boot apps, HTTP requests are measured under the Micrometer meter commonly named:
 
 ```text
 http.server.requests
 ```
 
-Meter này thường là **Timer**. Các tags phổ biến có thể gồm:
+This meter is usually a **Timer**. Common tags include:
 
-| Tag | Ví dụ | Ý nghĩa |
+| Tag | Example | Meaning |
 |---|---|---|
-| `method` | GET, POST | Phương thức HTTP |
-| `uri` | `/orders/{id}` | Route template, không phải ID cụ thể |
+| `method` | GET, POST | HTTP method |
+| `uri` | `/orders/{id}` | Route template, not concrete IDs |
 | `status` | 200, 404, 500 | HTTP status |
-| `outcome` | SUCCESS, CLIENT_ERROR, SERVER_ERROR | Nhóm kết quả |
-| `exception` | Exception class hoặc none theo instrumentation | Phân loại lỗi |
-| `application` | orders-web | Common tag do cấu hình thêm |
+| `outcome` | `SUCCESS`, `CLIENT_ERROR`, `SERVER_ERROR` | Outcome category |
+| `exception` | Exception class or `none` per instrumentation | Error classification |
+| `application` | `orders-web` | Common tag added via config |
 
-Các tag và cách đặt tên chính xác phụ thuộc Spring Boot/Micrometer/Observation version. Không được suy từ bảng này rằng mọi server đều có tất cả tags.
+Exact tag names depend on Spring Boot, Micrometer, and Observation versions. Never infer from this table that every server emits all of these tags.
 
-Ở Prometheus, Timer thường được chuyển thành những series dạng:
+In Prometheus, this Timer typically exports series like:
 
 ```text
 http_server_requests_seconds_count
 http_server_requests_seconds_sum
-http_server_requests_seconds_bucket   # chỉ khi histogram được xuất
+http_server_requests_seconds_bucket   # only when histograms are exported
 ```
 
-Không nên xem số đo `_sum` là “thời gian xử lý gần nhất”; nó là tổng qua các lần đo theo semantics của Timer/registry.
+Do not read `_sum` as “most recent processing time”; it is cumulative across measurements per Timer/registry semantics.
 
-## 15. Vì sao route template quan trọng hơn raw URL?
+## 15. Why route templates matter more than raw URLs
 
-Giả sử API có đường dẫn:
+Suppose an API serves paths like:
 
 ```text
 GET /orders/10001
@@ -453,57 +453,57 @@ GET /orders/10003
 ...
 ```
 
-Nếu mỗi đường dẫn nguyên gốc trở thành tag `uri`, hệ thống có thể tạo hàng triệu time series khi có nhiều order ID. Hệ quả là memory, CPU và storage của Micrometer/Prometheus tăng nhanh.
+If each raw path becomes the `uri` tag, millions of order IDs generate millions of time series—driving up Micrometer and Prometheus memory, CPU, and storage rapidly.
 
-Thay vào đó, request instrumentation nên sử dụng route template:
+Instead, request instrumentation should emit route templates:
 
 ```text
 uri="/orders/{id}"
 ```
 
-Điều này tạo số tổ hợp hữu hạn hơn, ví dụ `method=GET`, `status=200`, `uri=/orders/{id}`.
+This produces bounded combinations such as `method=GET`, `status=200`, `uri=/orders/{id}`.
 
-Không thêm các tags sau vào mọi request:
+Never attach any of the following as per-request tags:
 
-- User ID, email, session ID.
-- Order ID, transaction ID, request ID.
-- Raw URL có query string.
-- JWT, IP client hoặc User-Agent nguyên văn.
-- Exception message chứa text động.
-- Tên file upload hoặc SQL statement có tham số.
+- User IDs, emails, session IDs.
+- Order IDs, transaction IDs, request IDs.
+- Raw URLs with query strings.
+- JWTs, client IPs, or raw User-Agent strings.
+- Exception messages containing dynamic text.
+- Upload filenames or parameterized SQL statements.
 
-Các giá trị có cardinality cao phù hợp hơn với **logs/traces đã kiểm soát**, không phải metric tags.
+High-cardinality identifiers belong in **controlled logs/traces**, never metric tags.
 
-## 16. Cardinality được tính ra sao?
+## 16. How cardinality is calculated
 
-Số time series xấp xỉ tích của số khả năng của các tags, nhân với số loại series mà một meter tạo ra.
+Time-series count scales roughly as the product of distinct values across tags times the number of series generated per meter.
 
-Ví dụ một HTTP Timer có:
+Example for an HTTP Timer:
 
 ```text
 10 route templates
 × 5 HTTP methods
-× 6 status groups/codes được quan sát
+× 6 observed status codes/groups
 × 3 application instances
-= 900 tổ hợp tag trước khi tính histogram buckets
+= 900 tag combinations before counting histogram buckets
 ```
 
-Nếu mỗi tổ hợp còn có 20 histogram buckets, số series của một nhóm metric có thể tăng lên hàng chục nghìn vì `_bucket`, `_sum`, `_count`.
+With 20 histogram buckets per combination, series for one metric group alone can reach tens of thousands across `_bucket`, `_sum`, and `_count`.
 
-Không lấy phép nhân đơn giản làm số đo thực tế; một số tổ hợp không bao giờ xảy ra và histogram tạo series theo cấu hình cụ thể. Nhưng **cardinality tăng theo tích số chiều tag** là một nguyên tắc thiết kế quan trọng.
+Do not treat simple multiplication as exact production series count; some combinations never occur and histogram layouts vary. Still, **cardinality grows multiplicatively with tag dimensions** as a core design principle.
 
-Một policy tốt:
+Sound policy:
 
-1. Chỉ thêm tag khi nó phục vụ dashboard, SLO hoặc alert.
-2. Xác định tập giá trị tối đa cho từng tag trước khi triển khai.
-3. Đặt giới hạn tags ở ingress/instrumentation khi hỗ trợ.
-4. Dùng template/enum thay giá trị tự do.
-5. Theo dõi số active series, scrape payload size, Prometheus memory và query latency.
-6. Kiểm thử endpoint với traffic thật để phát hiện tag tăng vô hạn.
+1. Add a tag only when it drives dashboards, SLOs, or alerts.
+2. Bound maximum values per tag before shipping.
+3. Enforce tag caps in ingress/instrumentation where supported.
+4. Use templates/enums instead of free-form values.
+5. Monitor active series counts, scrape payload sizes, Prometheus memory, and query latency.
+6. Test endpoints under realistic traffic to catch unbounded tag growth.
 
-## 17. Sử dụng MeterFilter để giới hạn nhãn động
+## 17. Using MeterFilter to cap dynamic tags
 
-Micrometer hỗ trợ `MeterFilter` để chấp nhận, đổi tên, bổ sung hoặc từ chối meters theo điều kiện. Ví dụ giới hạn số giá trị tag `uri` mà registry chấp nhận:
+Micrometer provides `MeterFilter` to accept, rename, enrich, or deny meters conditionally. Example capping distinct `uri` tag values accepted by the registry:
 
 ```java
 package com.example.orders;
@@ -527,61 +527,61 @@ public class MetricsCardinalityConfig {
 }
 ```
 
-Đây là **biện pháp giới hạn hậu quả**, không thay thế việc khắc phục nguồn sinh raw URL. Khi vượt ngưỡng, các meter có tag mới có thể bị từ chối đăng ký; việc đó làm mất visibility của các route mới. Cần theo dõi dấu hiệu meter bị deny và kiểm thử giới hạn khi thêm endpoint trong ứng dụng.
+This is a **damage-control safeguard**, not a substitute for fixing whatever emits raw URLs. Once the cap hits, meters with new tags are denied registration, blinding visibility for new routes. Monitor denied-meter indicators and verify caps whenever adding endpoints.
 
-Một giải pháp tốt hơn là chuẩn hóa route template ngay ở nguồn (Servlet/Spring MVC) và tránh tạo custom metric name/tag trực tiếp từ dữ liệu người dùng.
+Better still, normalize route templates at the source (Servlet/Spring MVC) and never build custom metric names or tags directly from user input.
 
-## 18. Tomcat metrics: thread, connection, session và request
+## 18. Tomcat metrics: threads, connections, sessions, and requests
 
-Ngoài HTTP Timer của ứng dụng, Tomcat còn có dữ liệu vận hành ở mức container/Connector.
+Beyond application HTTP Timers, Tomcat exposes operational data at the container/Connector level.
 
-Các nhóm metric thường đáng quan sát:
+Metric groups typically worth observing:
 
-| Nhóm | Ý nghĩa | Tên Micrometer thường gặp, cần xác minh |
+| Group | Meaning | Common Micrometer names (verify live) |
 |---|---|---|
-| Worker threads | Số thread đang bận và hiện có | `tomcat.threads.busy`, `tomcat.threads.current` |
-| Connections | Số socket/connections tại Connector | `tomcat.connections.current` hoặc meter tương ứng |
-| Sessions | Số HTTP sessions active | `tomcat.sessions.active.current` và nhóm session khác |
-| Global request processing | Request count, bytes, errors, processing time của Connector | Nhóm `tomcat.global.*` |
-| Servlet/request instrumentation | Latency/status của request theo endpoint | `http.server.requests` từ Boot instrumentation |
+| Worker threads | Busy and current pool threads | `tomcat.threads.busy`, `tomcat.threads.current` |
+| Connections | Sockets/connections on Connector | `tomcat.connections.current` or equivalent |
+| Sessions | Active HTTP sessions | `tomcat.sessions.active.current` and related session meters |
+| Global request processing | Connector request count, bytes, errors, processing time | `tomcat.global.*` group |
+| Servlet/request instrumentation | Per-endpoint request latency/status | `http.server.requests` from Boot instrumentation |
 
-**Không khẳng định tất cả tên trên luôn tồn tại trong mọi bản Boot hoặc Tomcat.** Tomcat MBeans được tổ chức theo Engine/Host/Connector và có thể đổi object names; một số meters cần được bật thông qua MBean registry hay binder.
+**Do not claim all names above exist on every Boot or Tomcat version.** Tomcat MBeans are organized by Engine/Host/Connector and ObjectNames can change; some meters require enabling the MBean registry or binder.
 
-Quan sát “Tomcat threads busy” giúp thấy container đang xử lý tải lớn; nhưng không đồng nhất với số HTTP requests in-flight của **một** ứng dụng nếu Tomcat host nhiều WAR.
+Watching “Tomcat threads busy” shows container-level saturation, yet does not equal in-flight HTTP requests of **one** app if Tomcat hosts multiple WARs.
 
-## 19. MBean registry của embedded Tomcat có vai trò gì?
+## 19. Role of embedded Tomcat's MBean registry
 
-Tomcat có JMX MBeans mô tả các thành phần như `ThreadPool`, `GlobalRequestProcessor` và session manager. Micrometer có thể dùng những dữ liệu này qua binder phù hợp.
+Tomcat exposes JMX MBeans for components like `ThreadPool`, `GlobalRequestProcessor`, and session managers. Micrometer can consume these via appropriate binders.
 
-Với Spring Boot embedded Tomcat, một cấu hình thường cần kiểm tra là:
+For Spring Boot embedded Tomcat, a key property to inspect is:
 
 ```properties
 server.tomcat.mbeanregistry.enabled=true
 ```
 
-Khi được hỗ trợ bởi Boot/Tomcat version tương ứng, thuộc tính này giúp bật đăng ký Tomcat MBeans cần cho một số binder. Tuy nhiên:
+When supported by the Boot/Tomcat version, this enables Tomcat MBean registration needed by certain binders. However:
 
-- Nó **không tự bảo đảm** tất cả chỉ số `tomcat.*` đều được xuất.
-- Nếu registry/exporter thiếu hoặc binder không được kích hoạt, endpoint vẫn có thể không có Tomcat metrics.
-- Một số MBeans phụ thuộc trạng thái thực tế: Connector đã khởi động, Context đã deploy, session manager đang hoạt động.
-- Không cần mở cổng JMX remote công khai chỉ để dùng MBeans trong cùng JVM.
+- It **does not automatically guarantee** every `tomcat.*` meter will export.
+- If the registry/exporter is absent or a binder is inactive, Tomcat metrics may still be missing.
+- Some MBeans depend on runtime state: Connector started, Context deployed, session manager active.
+- You do not need to open public remote JMX ports just to use MBeans in-process.
 
-Sau khi bật, gửi request tải thử và kiểm tra thực tế:
+After enabling, send test requests and check live output:
 
 ```bash
 curl -fsS \
   http://127.0.0.1:8080/actuator/metrics | grep tomcat
 ```
 
-Nếu không có, tiếp tục kiểm tra classpath/auto-configuration, MBean registration và Tomcat version thay vì chỉ tăng verbosity log.
+If absent, inspect classpath/auto-configuration, MBean registration, and Tomcat version rather than merely raising log verbosity.
 
-## 20. External Tomcat: metrics của WAR khác metrics của container
+## 20. External Tomcat: WAR metrics vs. container metrics
 
-Khi build Spring Boot thành WAR và triển khai lên Tomcat độc lập:
+When building a Spring Boot WAR and deploying onto standalone Tomcat:
 
 ```mermaid
 flowchart TB
-    JVM["Một Tomcat JVM"]
+    JVM["Single Tomcat JVM"]
     SERVER["Tomcat Server / Connectors / ThreadPools"]
     WAR1["orders.war<br/>Spring Boot Actuator + MeterRegistry"]
     WAR2["billing.war<br/>Spring Boot Actuator + MeterRegistry"]
@@ -591,24 +591,24 @@ flowchart TB
     JVM --> WAR1
     JVM --> WAR2
     SERVER --> JMX --> PROM
-    WAR1 -->|"Metrics ứng dụng"| PROM
-    WAR2 -->|"Metrics ứng dụng"| PROM
+    WAR1 -->|"Application metrics"| PROM
+    WAR2 -->|"Application metrics"| PROM
 ```
 
-Các hệ quả:
+Consequences:
 
-1. Mỗi WAR có thể có một MeterRegistry và `/actuator/prometheus` riêng.
-2. JVM/process metrics từ hai WAR có thể phản ánh **cùng tiến trình** và cần tránh cộng đôi.
-3. `server.tomcat.*` trong WAR **không thay thế** cấu hình Connector của external Tomcat.
-4. Tomcat-level MBeans có thể được quan sát bằng JMX exporter/agent được cấu hình bởi vận hành container.
-5. Các WAR có thể dùng logger, metrics tags, registry và phiên bản dependency khác nhau.
-6. Nếu một WAR không có Actuator, nó không tự xuất metrics riêng chỉ vì WAR khác trong cùng Tomcat dùng Micrometer.
+1. Each WAR may expose its own `MeterRegistry` and `/actuator/prometheus`.
+2. JVM/process metrics from two WARs observe the **same process** and must not be double-counted.
+3. `server.tomcat.*` inside a WAR **does not replace** external Tomcat Connector configuration.
+4. Tomcat-level MBeans can be scraped via a JMX exporter/agent configured at the container operations layer.
+5. Different WARs may ship different loggers, metric tags, registries, and dependency versions.
+6. A WAR lacking Actuator will not export metrics merely because a sibling WAR in the same Tomcat uses Micrometer.
 
-Lý tưởng nên có chiến lược ownership rõ: **metrics ứng dụng do WAR sở hữu; metrics Tomcat/JVM ở mức node/container do hạ tầng sở hữu**. Nếu vẫn scrape process metrics từ từng WAR, dashboard phải lọc/khử trùng theo identity trước khi tổng hợp.
+Ideally establish clear ownership: **WARs own application metrics; infrastructure owns node/container-level Tomcat/JVM metrics**. If scraping process metrics from multiple WARs, deduplicate/filter by process identity before aggregating on dashboards.
 
-## 21. WAR deployment và phạm vi endpoint Actuator
+## 21. WAR deployment and Actuator endpoint scope
 
-Với một Spring Boot WAR, ví dụ application có initializer:
+For a Spring Boot WAR, an application class includes an initializer:
 
 ```java
 package com.example.orders;
@@ -633,7 +633,7 @@ public class OrdersApplication extends SpringBootServletInitializer {
 }
 ```
 
-Với external Tomcat, Gradle WAR packaging thường cần khai báo Tomcat starter ở `providedRuntime` theo hướng dẫn version Boot cụ thể; không đóng gói trùng các Servlet/Tomcat API container đang cung cấp. Ví dụ khái niệm:
+For external Tomcat, Gradle WAR packaging typically declares the Tomcat starter as `providedRuntime` per Boot version guidelines to avoid bundling duplicate Servlet/Tomcat APIs provided by the container. Conceptual snippet:
 
 ```kotlin
 plugins {
@@ -649,52 +649,52 @@ dependencies {
 }
 ```
 
-Đoạn Gradle này **chỉ minh họa dependency scopes**; project vẫn phải cấu hình Spring Boot Gradle plugin, BOM và build conventions thích hợp. Với một WAR được triển khai ở context `/orders`, endpoint có thể là:
+This Gradle snippet **only illustrates dependency scopes**; projects still configure the Spring Boot Gradle plugin, BOM, and build conventions. For a WAR deployed at context `/orders`, the endpoint may be:
 
 ```text
 http://tomcat.internal:8080/orders/actuator/prometheus
 ```
 
-Không suy rằng `management.server.port=9090` trong WAR sẽ mở một Connector riêng trên external Tomcat giống embedded Boot. Port, Host, TLS và giới hạn mạng thực tế vẫn do external Tomcat/proxy quản lý.
+Never assume `management.server.port=9090` inside a WAR opens a separate Connector on external Tomcat like embedded Boot does. Ports, Hosts, TLS, and network limits are still governed by external Tomcat and proxies.
 
-## 22. HTTP request metrics và Tomcat connector metrics khác gì nhau?
+## 22. How HTTP request metrics differ from Tomcat connector metrics
 
-Một route `GET /orders/42` có thể tạo hai kiểu quan sát:
+One route `GET /orders/42` yields two complementary views:
 
-- **Application HTTP metrics:** thời lượng xử lý theo method, URI template, status; phù hợp tính error rate và p95 latency của API.
-- **Tomcat Connector metrics:** tổng connection, thread, bytes và request của Connector hoặc Host; phù hợp phát hiện saturation và tải hạ tầng.
+- **Application HTTP metrics:** processing duration by method, URI template, and status; suited for API error rates and p95 latency.
+- **Tomcat Connector metrics:** total connections, threads, bytes, and requests per Connector or Host; suited for infrastructure load and saturation.
 
-Ví dụ:
+Example:
 
 ```text
 http.server.requests:
     method=GET, uri=/orders/{id}, status=200
-    → số request và tổng thời gian
+    → request count and total duration
 
 Tomcat ThreadPool MBean:
     connector=http-nio-8080
-    → busy threads / current threads / max configured
+    → busy threads / current threads / configured max
 ```
 
-Không nên lấy `tomcat.threads.busy` chia cho `http.server.requests` để tạo “CPU percentage”; hai đại lượng khác đơn vị và phạm vi.
+Never divide `tomcat.threads.busy` by `http.server.requests` to compute “CPU percentage”; the two quantities have incompatible units and scopes.
 
-Nếu một Connector phục vụ nhiều WAR, metric ThreadPool có thể cao do một WAR khác; cần correlation với HTTP metrics theo application, thread dumps và logs để xác định nguyên nhân.
+When a Connector serves multiple WARs, `ThreadPool` busyness may come from another WAR; correlate with per-app HTTP metrics, thread dumps, and logs to isolate the culprit.
 
-## 23. JVM metrics và dấu hiệu áp lực bộ nhớ
+## 23. JVM metrics and signs of memory pressure
 
-Micrometer/Spring Boot thường có các binder cho JVM:
+Micrometer/Spring Boot typically ships binders for JVM telemetry:
 
-| Nhóm | Điều nên xem | Diễn giải |
+| Group | What to watch | Interpretation |
 |---|---|---|
-| Heap memory | Used, committed, max | Bộ nhớ heap đang dùng và hạn |
-| Non-heap memory | Metaspace/code cache | Rủi ro classloader leak, nhiều redeploy |
-| Garbage collection | Pause count/time, heap churn | Pause dài ảnh hưởng tail latency |
-| Threads | Live, daemon, peak | Số Java threads và biến động |
-| CPU/process | CPU usage, process uptime | Dấu hiệu saturation |
-| Class loading | Loaded/unloaded classes | Có thể liên quan redeploy/classloader |
-| File descriptors | Open/max trên nền tảng hỗ trợ | Số socket/file handles còn khả dụng |
+| Heap memory | Used, committed, max | Heap consumption and ceiling |
+| Non-heap memory | Metaspace/code cache | Classloader leak risk across redeploys |
+| Garbage collection | Pause count/time, heap churn | Long pauses degrade tail latency |
+| Threads | Live, daemon, peak | Java thread counts and spikes |
+| CPU/process | CPU usage, process uptime | Saturation indicators |
+| Class loading | Loaded/unloaded classes | Redeploy/classloader lifecycle clues |
+| File descriptors | Open/max on supported platforms | Remaining socket/file handles |
 
-Ví dụ các tên Micrometer thường gặp:
+Common Micrometer names (examples):
 
 ```text
 jvm.memory.used
@@ -706,11 +706,11 @@ system.cpu.usage
 process.uptime
 ```
 
-Nhãn cụ thể của từng metric (như `area`, `id`, `action`) cần đọc từ output. Không kết luận JVM bị memory leak chỉ vì heap used tăng: JVM có thể giữ heap và GC thu hồi theo chu kỳ. Cần xem xu hướng sau full/major GC, workload, metaspace, allocation rate và heap dump theo quy trình bảo mật.
+Exact tags (like `area`, `id`, `action`) must be verified from live output. Never conclude a JVM memory leak solely because heap used rises: the JVM fills heap and reclaims it periodically. Watch post-full/major-GC trends, workload, metaspace, allocation rate, and secured heap dumps.
 
-## 24. Datasource pool metrics và nghẽn JDBC
+## 24. Datasource pool metrics and JDBC bottlenecks
 
-Một HTTP request chậm có thể do Tomcat thread bận chờ connection từ JDBC pool. Với Spring Boot dùng HikariCP, các meter thường gặp là:
+Slow HTTP requests often stem from Tomcat threads waiting on the JDBC pool. With Spring Boot using HikariCP, common meters include:
 
 ```text
 hikaricp.connections.active
@@ -720,50 +720,50 @@ hikaricp.connections.max
 hikaricp.connections.timeout
 ```
 
-Tên và tính khả dụng phụ thuộc version HikariCP/Micrometer và auto-configuration. Nếu ứng dụng dùng **Tomcat-managed JNDI DataSource/DBCP 2** trên external Tomcat, các `hikaricp.*` không tự xuất hiện; cần kiểm tra binder, JMX MBeans hoặc exporter của pool thực tế.
+Names and availability depend on HikariCP/Micrometer versions and auto-configuration. When using a **Tomcat-managed JNDI DataSource/DBCP 2** on external Tomcat, `hikaricp.*` metrics will not appear automatically; inspect the binder, JMX MBeans, or exporter for your actual pool.
 
-Dấu hiệu nên quan sát kết hợp:
+Combined signals to monitor:
 
-1. `http.server.requests` p95/p99 tăng.
-2. Pool active gần max.
-3. Pool pending/waiters tăng.
-4. DB query latency, locks hoặc CPU cao.
-5. Tomcat busy threads cũng tăng.
-6. Lỗi timeout mượn connection xuất hiện trong application logs.
+1. `http.server.requests` p95/p99 climbs.
+2. Pool active nears max.
+3. Pool pending/waiters climb.
+4. DB query latency, locks, or CPU climb.
+5. Tomcat busy threads also climb.
+6. Connection borrow timeouts appear in application logs.
 
-Không sửa nghẽn bằng cách tăng pool từ 20 lên 200 theo cảm tính: tổng connections trên nhiều node có thể vượt giới hạn DB và làm hệ thống chậm hơn.
+Never fix saturation by blindly bumping pool size from 20 to 200: total connections across nodes can overwhelm the database and degrade performance further.
 
-## 25. Histogram, percentile và yêu cầu SLO
+## 25. Histograms, percentiles, and SLO compliance
 
-**Average latency** thường che giấu tail latency. Một API có 99 request hoàn thành dưới 100 ms nhưng 1 request mất 15 giây vẫn có trung bình tương đối thấp so với trải nghiệm người dùng tệ nhất.
+**Average latency** masks tail latency. An API where 99 requests finish under 100 ms and 1 takes 15 seconds still looks fast on average compared to the worst user experience.
 
-Để tính p95/p99 từ Prometheus theo nhiều instance, cần **histogram buckets** phù hợp:
+To compute multi-instance p95/p99 in Prometheus, enable appropriate **histogram buckets**:
 
 ```properties
 management.metrics.distribution.percentiles-histogram.http.server.requests=true
 ```
 
-Có thể đặt ranh giới SLO buckets tùy yêu cầu và hỗ trợ của Spring Boot:
+You can also specify SLO bucket boundaries if supported by your Spring Boot version:
 
 ```properties
 management.metrics.distribution.slo.http.server.requests=100ms,300ms,1s
 ```
 
-Khi bật histogram, số series có thể tăng nhiều lần. Chọn buckets theo ngưỡng kinh doanh thay vì bật bừa trên mọi Timer.
+Enabling histograms multiplies series counts. Pick buckets aligned with business SLOs rather than enabling histograms globally across every Timer.
 
-Phân biệt:
+Distinguish:
 
-- **Client-side percentile:** đo trong từng JVM/window rồi xuất percentile; không thể tổng hợp đơn giản thành percentile toàn cluster.
-- **Histogram buckets:** cho phép Prometheus cộng lượng mẫu theo bucket qua nhiều instance rồi tính `histogram_quantile()`, trong giới hạn độ chính xác của bucket boundaries.
-- **SLO compliance:** tỷ lệ requests đáp ứng ngưỡng, thường được tính từ histogram hoặc counter thích hợp.
+- **Client-side percentiles:** computed per JVM/window and exported; cannot be accurately combined into cluster-wide percentiles.
+- **Histogram buckets:** allow Prometheus to sum bucket counts across instances and compute `histogram_quantile()` within bucket-boundary precision.
+- **SLO compliance:** fraction of requests meeting a latency threshold, typically computed from matching histogram buckets or counters.
 
-Không có bucket series thì truy vấn `histogram_quantile` không thể tạo p95 từ không khí.
+Without bucket series, `histogram_quantile` cannot invent p95 out of thin air.
 
-## 26. PromQL: throughput, tỷ lệ lỗi và latency
+## 26. PromQL: throughput, error rate, and latency
 
-Ví dụ job Prometheus là `orders-web`; tên metric xuất phụ thuộc registry. Trước tiên xác minh thật có các series `http_server_requests_seconds_*` trên endpoint.
+Suppose the Prometheus job is `orders-web`; exported metric names depend on the registry. First verify `http_server_requests_seconds_*` series actually appear on the endpoint.
 
-**Throughput trung bình trong 5 phút (requests/second):**
+**5-minute average throughput (requests/second):**
 
 ```promql
 sum(
@@ -771,7 +771,7 @@ sum(
 )
 ```
 
-**Số requests bị 5xx mỗi giây:**
+**5xx requests per second:**
 
 ```promql
 sum(
@@ -781,7 +781,7 @@ sum(
 )
 ```
 
-**5xx error ratio (0 đến 1 khi có traffic):**
+**5xx error ratio (0 to 1 when traffic exists):**
 
 ```promql
 sum(rate(http_server_requests_seconds_count{
@@ -796,9 +796,9 @@ clamp_min(
 )
 ```
 
-`clamp_min` ở ví dụ giúp tránh chia cho 0 trong một số tình huống nhưng **không làm mất bài toán no traffic**: khi không có traffic, ratio không nên được xem là bằng chứng dịch vụ khỏe mạnh. Cần alert riêng cho target down/traffic bất thường.
+`clamp_min` avoids division by zero in edge cases, yet **does not solve zero-traffic handling**: when traffic stops, a zero ratio is not proof of health. Pair with separate alerts for down targets or abnormal traffic drops.
 
-**p95 HTTP duration từ histogram (giây):**
+**p95 HTTP duration from histogram (seconds):**
 
 ```promql
 histogram_quantile(
@@ -811,11 +811,11 @@ histogram_quantile(
 )
 ```
 
-Với nhiều routes/SLO khác nhau, nên nhóm theo `uri` hoặc dịch vụ thay vì trộn request nặng nhẹ vào một percentile toàn ứng dụng. Đồng thời cần loại các endpoint health/scrape ra khỏi SLO nếu policy yêu cầu, vì traffic giám sát có thể làm méo phân phối.
+With routes having distinct SLOs, group by `uri` or service instead of mixing heavy and lightweight endpoints into one aggregate percentile. Also exclude health/scrape endpoints from SLO queries when policy specifies, lest monitoring traffic skew distributions.
 
-## 27. Cấu hình Prometheus scrape target
+## 27. Configuring Prometheus scrape targets
 
-Một scrape config minh họa cho endpoint monitoring nội bộ có TLS hợp lệ:
+Illustrative scrape configuration for an internal monitoring endpoint with valid TLS:
 
 ```yaml
 scrape_configs:
@@ -831,18 +831,18 @@ scrape_configs:
           team: checkout
 ```
 
-Cấu hình chỉ minh họa cấu trúc scrape. Nó giả định endpoint metrics đã được bảo vệ trong mạng nội bộ, có TLS certificate đúng hostname và Prometheus được phép kết nối. Nếu backend đòi bearer token, basic auth hoặc mTLS thì phải cấu hình cơ chế xác thực/secret thích hợp, không ghi password thật vào file công khai.
+This only illustrates scrape structure. It assumes the metrics endpoint is isolated on an internal network, carries a valid TLS certificate for the hostname, and permits Prometheus connections. If the backend requires bearer tokens, basic auth, or mTLS, configure proper auth/secrets—never place real passwords in public files.
 
-Với external Tomcat WAR ở context `/orders`, cần điều chỉnh `metrics_path` (ví dụ `/orders/actuator/prometheus`) hoặc dùng reverse proxy có route metrics chuyên biệt.
+For an external Tomcat WAR at context `/orders`, adjust `metrics_path` (e.g., `/orders/actuator/prometheus`) or use a reverse proxy with a dedicated metrics route.
 
-Không đặt Prometheus `scrape_interval` quá dày khi endpoint có nhiều series/cardinality và hạ tầng yếu. Cần đo scrape duration, response bytes, sample count và hệ quả với JVM.
+Avoid overly aggressive `scrape_interval` values when endpoints carry high series cardinality on constrained hosts. Measure scrape duration, response bytes, sample counts, and JVM impact.
 
-## 28. Xem và kiểm chứng dữ liệu xuất thực tế
+## 28. Inspecting and verifying real exported data
 
-Một workflow thực tế:
+Practical workflow:
 
 ```bash
-# Từ máy có quyền truy cập endpoint monitoring của staging.
+# From a machine authorized to reach staging monitoring endpoints.
 curl -fsS http://127.0.0.1:8080/actuator/metrics
 
 curl -fsS \
@@ -852,49 +852,49 @@ curl -fsS \
   http://127.0.0.1:8080/actuator/prometheus
 ```
 
-Tại Prometheus, kiểm tra target bằng các metric và truy vấn:
+In Prometheus, verify target health with:
 
 ```promql
 up{job="orders-web"}
 ```
 
-Giá trị `up=1` nghĩa là **Prometheus scrape target thành công trong kỳ gần đây**, không có nghĩa ứng dụng hoàn thành yêu cầu nghiệp vụ hoặc database luôn khỏe. `up=0` có thể do service down, network/firewall, TLS/certificate, authentication, URL sai, scrape timeout hoặc endpoint trả lỗi.
+`up=1` means **Prometheus scraped the target successfully recently**, not that business flows succeed or the database is healthy. `up=0` can stem from a down service, network/firewall block, TLS/cert failure, auth rejection, wrong URL, scrape timeout, or endpoint errors.
 
-Một counter chỉ xuất hiện sau khi có sự kiện tương ứng. Hãy gửi vài request hợp lệ ở staging để tạo `http.server.requests` hoặc business counter, rồi quan sát sự thay đổi qua nhiều scrape.
+Some counters only appear after an event fires. Send valid requests in staging to trigger `http.server.requests` or business counters, then observe updates across scrapes.
 
-## 29. Dashboard RED và USE cho Tomcat
+## 29. RED and USE dashboards for Tomcat
 
-Hai khung tư duy hữu ích:
+Two complementary frameworks:
 
-**RED** cho dịch vụ hướng request:
+**RED** for request-driven services:
 
-- **Rate:** số HTTP requests/giây.
-- **Errors:** số/tỷ lệ requests bị lỗi, cần định nghĩa rõ 4xx hay 5xx.
-- **Duration:** phân phối thời gian xử lý, p50/p95/p99.
+- **Rate:** HTTP requests/second.
+- **Errors:** failing request count/ratio, explicitly specifying 4xx vs. 5xx.
+- **Duration:** processing time distribution, p50/p95/p99.
 
-**USE** cho tài nguyên:
+**USE** for infrastructure resources:
 
-- **Utilization:** mức dùng tài nguyên, ví dụ busy threads so với max threads hoặc heap used ratio.
-- **Saturation:** mức xếp hàng/chờ, ví dụ JDBC pending hoặc connector queue.
-- **Errors:** lỗi cấp tài nguyên như exhausted pool, failed connections.
+- **Utilization:** resource usage, e.g., busy threads vs. max threads or heap ratio.
+- **Saturation:** queuing/waiting, e.g., JDBC pending or connector queues.
+- **Errors:** resource-level failures like pool exhaustion or failed connections.
 
-Dashboard nên có hai tầng:
+Dashboards work best in layers:
 
-| Tầng | Panel đề xuất |
+| Layer | Suggested panels |
 |---|---|
-| Tổng quan dịch vụ | Request rate, 5xx ratio, p95/p99, availability và deploy markers |
-| Tomcat/JVM | Busy/current threads, connections, heap/non-heap, GC pause, CPU, FD |
-| Database | Pool active/idle/pending, borrow timeout, DB query duration |
+| Service overview | Request rate, 5xx ratio, p95/p99, availability, and deploy markers |
+| Tomcat/JVM | Busy/current threads, connections, heap/non-heap, GC pauses, CPU, FDs |
+| Database | Pool active/idle/pending, borrow timeouts, DB query duration |
 | Business | Orders created/failed, processing duration, queue depth |
-| Hạ tầng | Proxy 502/504, target `up`, scrape errors, node health |
+| Infrastructure | Proxy 502/504, target `up`, scrape errors, node health |
 
-Không hiển thị hàng trăm đường biểu diễn khó đọc trên dashboard on-call. Ưu tiên panel trả lời “dịch vụ có đang gây hại cho người dùng không, và cần điều tra lớp nào đầu tiên?”.
+Do not crowd an on-call dashboard with hundreds of unreadable lines. Prioritize panels answering “are users being harmed, and which layer should we inspect first?”.
 
-## 30. Thiết kế alert: dựa vào tác động, tránh nhiễu
+## 30. Alert design: impact-driven, low noise
 
-Không phải cứ metric vượt ngưỡng tức thời là cần page người trực. Nên xác định alert theo tác động và thời gian duy trì.
+Do not page on-call on every instantaneous threshold blip. Base alerts on user impact and sustained duration.
 
-Ví dụ Prometheus rule **minh họa** cho 5xx ratio, kết hợp điều kiện có traffic:
+Illustrative Prometheus rule for 5xx ratio with a minimum-traffic guard:
 
 ```yaml
 groups:
@@ -926,64 +926,64 @@ groups:
           summary: "HTTP 5xx ratio above 5% for 10 minutes"
 ```
 
-Ý nghĩa: cảnh báo nếu error ratio cao hơn 5% trong khoảng thời gian yêu cầu và dịch vụ có tốc độ request đáng kể. **5%/10m/1 rps chỉ là ngưỡng ví dụ**, không phải SLO bắt buộc.
+Meaning: fire if the error ratio exceeds 5% for the required duration while the service handles significant request rate. **5%/10m/1 rps are example thresholds**, not mandatory SLOs.
 
-Những alert khác có thể cần:
+Additional alerts to consider:
 
-- Scrape target `up=0` liên tục, nhưng phân biệt một target và toàn bộ replica.
-- p95 latency vượt SLO.
-- Tomcat busy threads duy trì gần max hoặc connection count bất thường.
-- JDBC pending/timeout tăng.
-- JVM GC pause kéo dài và heap occupancy bất thường.
-- Cardinality/ingest size tăng đột biến.
-- Business success rate sụt dù HTTP vẫn 200.
+- Sustained `up=0` on scrape targets, separating single-target vs. all-replica loss.
+- p95 latency breaching SLO.
+- Tomcat busy threads stuck near max or abnormal connection counts.
+- Climbing JDBC pending/timeouts.
+- Prolonged JVM GC pauses and abnormal heap occupancy.
+- Sudden jumps in cardinality/ingest size.
+- Dropping business success rate even while HTTP returns 200.
 
-Tổ chức nên áp dụng `for` duration, grouping, silencing và runbook links để giảm alert fatigue. Không page chỉ dựa vào một sample CPU cao trong vài giây.
+Use `for` durations, grouping, silencing, and runbook links to curb alert fatigue. Never page off a brief CPU spike lasting a few seconds.
 
-## 31. Tracing và Micrometer Observation: bổ sung cho metrics
+## 31. Tracing and Micrometer Observation: complementing metrics
 
-Spring Boot hiện đại có thể dùng Micrometer Observation để tạo ngữ cảnh quan sát một thao tác; với các bridge/tracing exporter phù hợp, nó có thể liên kết metrics và traces.
+Modern Spring Boot can use Micrometer Observation to instrument operations once; paired with tracing bridges/exporters, it links metrics and traces.
 
-Ví dụ mô hình:
+Conceptual layout:
 
 ```text
 HTTP GET /orders/{id}
   ├── Observation: http.server.requests
   ├── Trace span: incoming HTTP request
-  ├── JDBC span: SQL query (nếu được instrument)
+  ├── JDBC span: SQL query (if instrumented)
   └── Logs: trace_id/request_id
 ```
 
-Micrometer metrics **không tự biến thành tracing** chỉ vì thêm Actuator. Muốn trace cần chọn tracing implementation/exporter và kiểm soát sampling, context propagation, network và dữ liệu nhạy cảm.
+Micrometer metrics **do not automatically turn into distributed tracing** just by adding Actuator. Tracing requires selecting a tracing implementation/exporter and managing sampling, context propagation, networking, and sensitive data.
 
-Có thể dùng annotation như `@Observed` hoặc `@Timed` trong một số cấu hình, nhưng **không phải annotation nào cũng tự hoạt động trên mọi method**: có thể cần AOP/aspect, auto-configuration hoặc framework instrumentation tương ứng. Với thao tác quan trọng, đo bằng MeterRegistry/Observation API tường minh thường dễ xác minh hơn là chỉ thêm annotation mà không kiểm tra số liệu đầu ra.
+Annotations like `@Observed` or `@Timed` work in certain setups, yet **not every annotation works automatically on every method**: AOP/aspects, auto-configuration, or framework support may be required. For critical paths, explicit `MeterRegistry`/Observation API calls are easier to verify than adding annotations blindly without checking exported output.
 
-Không dùng request ID làm metric tag để “nối” metrics và trace. Traces/logs mới là nơi mang các định danh có cardinality cao; metrics tổng hợp theo route, status và service.
+Never use `request_id` as a metric tag to “join” metrics and traces. High-cardinality IDs belong in traces and logs; metrics aggregate by route, status, and service.
 
-## 32. Bảo vệ Actuator và metrics endpoint
+## 32. Securing Actuator and metrics endpoints
 
-Các endpoints vận hành có thể tiết lộ thông tin hạ tầng, cấu trúc route, runtime state và nội dung cấu hình nếu expose quá rộng. Bảo vệ theo nhiều lớp:
+Operational endpoints expose infrastructure details, route structures, runtime state, and configuration if over-exposed. Apply defense in depth:
 
-1. Chỉ expose **những endpoint thật sự cần**.
-2. Giới hạn ingress metrics ở mạng monitoring hoặc kênh nội bộ đã kiểm soát.
-3. Dùng authentication/authorization hoặc mTLS theo chính sách.
-4. Với Spring Security, kiểm tra chính sách `SecurityFilterChain` thực tế của ứng dụng.
-5. Không mặc định `management.server.port` riêng là firewall hoặc isolation.
-6. Không đưa Actuator `env`, `configprops`, `heapdump` hoặc `threaddump` ra public khi không có nhu cầu và kiểm soát nghiêm ngặt.
-7. Không dùng một endpoint metrics unauthenticated để phục vụ Internet chỉ nhằm giảm công cấu hình Prometheus.
-8. Giới hạn rate và chi phí scrape, tránh endpoint trả payload quá lớn.
-9. Bảo vệ credentials scrape trong secret manager hoặc cơ chế cấu hình được quản trị.
-10. Theo dõi access logs của metrics endpoint và hoạt động bất thường.
+1. Expose **only genuinely required endpoints**.
+2. Restrict metrics ingress to monitoring networks or controlled internal paths.
+3. Enforce authentication/authorization or mTLS per policy.
+4. With Spring Security, audit your application's actual `SecurityFilterChain`.
+5. Never treat a separate `management.server.port` as a firewall or isolation boundary.
+6. Never expose Actuator `env`, `configprops`, `heapdump`, or `threaddump` publicly without strict need and tight controls.
+7. Never leave metrics unauthenticated on the Internet just to simplify Prometheus setup.
+8. Bound scrape rates and payload sizes to avoid oversized responses.
+9. Store scrape credentials in secret managers or managed configuration.
+10. Monitor metrics endpoint access logs for anomalous requests.
 
-Khi sử dụng Spring Security, một security chain tự định nghĩa có thể thay đổi auto-config security mặc định của Actuator. **Phải tự kiểm tra rằng metrics/actuator không vô tình public sau khi thêm custom SecurityFilterChain**.
+When configuring Spring Security, a custom security chain can override Actuator's default security auto-configuration. **Always verify that metrics/Actuator endpoints did not become public after adding a custom `SecurityFilterChain`.**
 
-Nếu external Tomcat host nhiều WAR, còn phải bảo vệ **Tomcat Manager/Host Manager/JMX remote** riêng; Actuator security của một WAR không bảo vệ các ứng dụng quản trị đó.
+When external Tomcat hosts multiple WARs, also secure **Tomcat Manager/Host Manager/remote JMX** independently; one WAR's Actuator security does not protect container management apps.
 
-## 33. Dùng JMX để bổ sung chỉ số container external Tomcat
+## 33. Using JMX to supplement external Tomcat container metrics
 
-External Tomcat thường có JMX MBeans cho ThreadPool, GlobalRequestProcessor, Manager sessions và các thành phần container. Khi Micrometer trong WAR không bao phủ toàn bộ, có thể dùng exporter phù hợp để thu thập chúng.
+External Tomcat exposes JMX MBeans for `ThreadPool`, `GlobalRequestProcessor`, Manager sessions, and container components. Where WAR-level Micrometer lacks container coverage, deploy an appropriate exporter to collect them.
 
-Kiến trúc:
+Architecture:
 
 ```mermaid
 flowchart LR
@@ -996,164 +996,164 @@ flowchart LR
     JVM --> WAR --> PROM
 ```
 
-Cần phân biệt:
+Key distinctions:
 
-- JMX MBeans chứa dữ liệu quản lý trong JVM; việc có MBean không đồng nghĩa tự có HTTP endpoint Prometheus.
-- Exporter/agent phải có quyền đọc MBeans và cấu hình lọc tên/labels hợp lý.
-- Không mở JMX remote port unauthenticated hoặc không mã hóa trên mạng công khai.
-- Tránh scrape lặp JVM/process metrics từ nhiều ứng dụng và exporter nếu dashboard tổng hợp sai.
-- Kiểm tra mapping tên MBean sang Prometheus metric names thực tế; không tự giả định chúng giống tên `tomcat.*` của Micrometer.
+- JMX MBeans hold in-JVM management data; having MBeans does not automatically create a Prometheus HTTP endpoint.
+- The exporter/agent needs read permissions on MBeans and sensible name/label filtering.
+- Never open unauthenticated or unencrypted remote JMX ports on public networks.
+- Avoid double-scraping JVM/process metrics across multiple apps and exporters when dashboards aggregate totals.
+- Verify actual MBean-to-Prometheus metric mappings; never assume they match Micrometer's `tomcat.*` names.
 
-Nếu JVM chứa nhiều webapps, nên gắn `instance`, `host`, `connector` và `jvm_id` theo namespace có quản trị, không gắn nhãn user ID hoặc session ID.
+When one JVM hosts multiple webapps, apply `instance`, `host`, `connector`, and `jvm_id` labels cleanly under governance—never user IDs or session IDs.
 
-## 34. Chi phí instrumentation và cardinality budget
+## 34. Instrumentation overhead and cardinality budgets
 
-Metrics có overhead:
+Metrics carry real costs:
 
-- Mỗi meter/tổ hợp tags chiếm bộ nhớ trong registry.
-- Histogram sinh nhiều bucket series.
-- Scrape tạo CPU và network traffic.
-- Prometheus lưu samples, index và chuỗi thời gian.
-- Alert/query phức tạp có thể tiêu thụ CPU đáng kể ở backend.
+- Every meter/tag combination consumes registry heap.
+- Histograms generate many bucket series.
+- Scrapes consume CPU and network bandwidth.
+- Prometheus stores samples, indexes, and time series.
+- Complex alerts/queries consume backend CPU.
 
-Một budget thực tế nên đặt giới hạn cho:
+Establish budgets for:
 
-| Hạng mục | Cần giới hạn/cảnh báo |
+| Item | What to cap/alert on |
 |---|---|
-| Số metric names | Không để mỗi feature sinh hàng nghìn tên động |
-| Số tag values | Không dùng IDs, URLs hoặc exception messages động |
-| Histograms | Bật cho Timer có SLO rõ ràng, không bật toàn cục |
-| Scrape interval | Chọn theo nhu cầu cảnh báo và chi phí |
-| Payload size | Theo dõi kích thước response `/prometheus` |
-| Active time series | Theo dõi tăng trưởng ở registry/Prometheus |
-| Remote write/export buffer | Giới hạn dung lượng khi backend chậm |
-| Retention | Xác định rõ hot data và archival policy |
+| Metric names | Prevent features from generating thousands of dynamic names |
+| Tag values | Ban unbounded IDs, raw URLs, dynamic exception messages |
+| Histograms | Enable only on Timers with explicit SLOs, never globally |
+| Scrape interval | Match alerting needs and cost |
+| Payload size | Track `/prometheus` response size |
+| Active time series | Monitor growth in registry and Prometheus |
+| Remote write/export buffers | Bound buffering when backends slow down |
+| Retention | Define hot data vs. archival policies |
 
-Chẳng hạn một timer với 100 routes × 6 status × 5 methods × 20 buckets × 10 instances có thể tạo số series rất lớn, dù không phải mọi tổ hợp đều hiện hữu. Đây là lý do **route template và tag policy** phải được review như một phần của performance engineering.
+For example, a single Timer with 100 routes × 6 statuses × 5 methods × 20 buckets × 10 instances can yield massive series counts even if not all combinations fire. That is why **route template and tag policies** belong in performance reviews.
 
-## 35. Metrics bị thiếu: kiểm tra theo từng lớp
+## 35. Missing metrics: troubleshooting layer by layer
 
-Nếu `/actuator/metrics` không có `http.server.requests` hoặc `tomcat.*`, đừng sửa cùng lúc quá nhiều cấu hình.
+If `/actuator/metrics` lacks `http.server.requests` or `tomcat.*`, avoid changing multiple settings at once.
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm tra |
+| Symptom | Likely cause | What to check |
 |---|---|---|
-| `/actuator/prometheus` trả 404 | Registry Prometheus thiếu hoặc endpoint không expose | Dependencies, exposure, context path |
-| `/actuator/metrics` trả 404 | Actuator/endpoint không expose hoặc URL sai | Spring Boot starter, management path |
-| Request trả 401/403 | Endpoint được security chain bảo vệ | Credentials/roles/network policy |
-| `http.server.requests` chưa có | Chưa có request được ghi nhận hoặc instrumentation khác biệt | Gửi traffic staging, inspect registry |
-| Không có `tomcat.*` | MBean registry/binder không bật, version khác | Embedded/external, MBeans, Boot config |
-| HikariCP metrics không có | App không dùng Hikari hoặc datasource không được instrument | DataSource implementation, binder |
-| Prometheus `up=0` | Scrape lỗi, endpoint down, TLS/auth/path/timeout | Targets page, curl từ Prometheus |
-| Metrics có nhưng không thấy bucket | Chưa bật histogram cho meter | Distribution config, inspect exposition |
-| Nhiều series với URI động | Raw path bị dùng làm tag | Route template/MeterFilter |
-| Số liệu nhiều lần sau deploy | Scrape lặp target hoặc nhiều WAR cùng JVM | Target labels, exporter topology |
-| JVM process chỉ số bị cộng đôi | Metrics cùng JVM qua nhiều WAR | Scope và unique process identity |
-| Timer count tăng, p95 trống | Không có histogram bucket phù hợp | `_bucket` existence và PromQL |
-| Có traffic nhưng counter reset | Process restart/redeploy | `rate()`, process uptime/deploy markers |
+| `/actuator/prometheus` returns 404 | Prometheus registry missing or endpoint not exposed | Dependencies, exposure, context path |
+| `/actuator/metrics` returns 404 | Actuator/endpoint not exposed or wrong URL | Spring Boot starter, management path |
+| Requests return 401/403 | Security chain blocks endpoint | Credentials/roles/network policy |
+| `http.server.requests` absent | No requests recorded yet or different instrumentation | Send staging traffic, inspect registry |
+| No `tomcat.*` meters | MBean registry/binder disabled, or version difference | Embedded/external, MBeans, Boot config |
+| No HikariCP metrics | App not using Hikari or datasource uninstrumented | DataSource implementation, binder |
+| Prometheus `up=0` | Scrape failure, endpoint down, TLS/auth/path/timeout | Targets page, `curl` from Prometheus |
+| Metrics present yet no buckets | Histograms not enabled for the meter | Distribution config, inspect exposition |
+| Many series with dynamic URIs | Raw path used as tag | Route templates/`MeterFilter` |
+| Multiplied counts after deploy | Duplicate scrape targets or multiple WARs per JVM | Target labels, exporter topology |
+| JVM process metrics double-counted | Shared JVM reported by multiple WARs | Scope and unique process identity |
+| Timer count climbs, p95 empty | No matching histogram buckets | `_bucket` existence and PromQL |
+| Traffic present yet counters reset | Process restart/redeploy | `rate()`, process uptime/deploy markers |
 
-Tập trung chẩn đoán theo thứ tự: **classpath/registry → Actuator exposure → HTTP routing/auth → metrics registration → scrape → PromQL/dashboard**.
+Troubleshoot in order: **classpath/registry → Actuator exposure → HTTP routing/auth → meter registration → scrape → PromQL/dashboards**.
 
-## 36. Kiểm chứng sự chính xác của metrics
+## 36. Verifying metric accuracy
 
-Một metric có thể tồn tại nhưng **sai ý nghĩa**. Những ví dụ cần test:
+A metric can exist yet be **semantically wrong**. Tests to run:
 
-1. Gửi 10 request thành công, quan sát Counter/TIMER count tăng theo số request tương ứng sau scrape.
-2. Gửi request lỗi có chủ đích ở staging, xem `status=500` hay status thực tế được đo.
-3. Nếu một controller trả exception nhưng framework chuyển thành HTTP 200, error ratio dựa trên HTTP 5xx **không phát hiện lỗi nghiệp vụ**; cần business error metric.
-4. Tạo tải chậm có kiểm soát và quan sát Timer duration/histogram.
-5. Thử pool JDBC hết connection trong staging, xem pending/timeout và HTTP duration.
-6. Restart ứng dụng, xác nhận Counter reset nhưng truy vấn `rate()` tiếp tục hợp lý sau đủ samples.
-7. Đổi Context path và đảm bảo metrics/Prometheus scrape path được cập nhật.
-8. Với external Tomcat, thử khi có hai WAR; xác minh container JVM metrics không bị dashboard cộng đôi.
-9. Kiểm tra tags không chứa IDs, PII, raw SQL, request tokens.
-10. Kiểm tra đo lường không gây latency đáng kể dưới tải thử.
+1. Send 10 valid requests and confirm Counter/Timer counts increment accurately after scraping.
+2. Trigger intentional staging errors and verify `status=500` or the true status is recorded.
+3. If a controller catches an exception and returns HTTP 200, HTTP 5xx error ratios **miss the business failure**; verify dedicated business error metrics catch it.
+4. Generate bounded slow load and check Timer duration/histograms.
+5. Exhaust the staging JDBC pool and verify pending/timeouts and HTTP duration move together.
+6. Restart the app and verify Counters reset while `rate()` stays sensible once enough samples arrive.
+7. Change the Context path and confirm metrics/Prometheus scrape paths update accordingly.
+8. On external Tomcat with two WARs, verify container JVM metrics are not double-counted by dashboards.
+9. Audit tags to ensure zero IDs, PII, raw SQL, or tokens appear.
+10. Verify instrumentation adds negligible latency under load tests.
 
-**Không cần tạo payload gây hại** để test. Dùng endpoints staging, feature flags và dữ liệu mô phỏng.
+**No harmful payloads are needed** for testing. Use staging endpoints, feature flags, and synthetic fixtures.
 
-## 37. Runbook điều tra Tomcat chậm bằng Micrometer
+## 37. Runbook: troubleshooting slow Tomcat with Micrometer
 
-Giả sử người dùng báo API đặt hàng chậm, p95 tăng từ 200 ms lên 2 giây.
+Suppose users report slow ordering APIs, with p95 jumping from 200 ms to 2 seconds.
 
-Quy trình gợi ý:
+Suggested workflow:
 
-1. **Xác minh phạm vi:** dịch vụ nào, route nào, thời điểm nào, có deploy vừa diễn ra không.
-2. **RED metrics:** throughput có tăng không, error ratio thay đổi thế nào, p95/p99 route nào bị ảnh hưởng.
-3. **Tomcat threads:** busy threads, current threads và connector connections gần giới hạn chưa.
-4. **JVM:** heap used, GC pause, CPU, file descriptors có bất thường không.
-5. **JDBC:** pool active/pending và query latency có tăng không.
-6. **Proxy/LB:** 502/504, upstream latency, retry, timeout.
-7. **Application logs/traces:** tìm request ID hoặc trace ID cụ thể cùng thời điểm.
-8. **So sánh node:** mọi replica cùng chậm hay chỉ một node.
-9. **Giới hạn thay đổi:** giảm traffic, rollback release hoặc điều chỉnh resource sau khi xác định nguyên nhân.
-10. **Đánh giá hậu sự cố:** bổ sung dashboard/alert, tránh chỉ tăng Tomcat maxThreads mà không giải quyết bottleneck DB.
+1. **Confirm scope:** which service, which route, onset time, any recent deploy?
+2. **RED metrics:** did throughput jump, how did error ratio shift, which routes show high p95/p99?
+3. **Tomcat threads:** are busy threads, current threads, and connector connections near limits?
+4. **JVM:** are heap used, GC pauses, CPU, or file descriptors abnormal?
+5. **JDBC:** are pool active/pending and query latency climbing?
+6. **Proxy/LB:** any 502/504s, upstream latency, retries, or timeouts?
+7. **Application logs/traces:** pull request IDs or trace IDs from the same window.
+8. **Compare nodes:** are all replicas slow or just one node?
+9. **Contain changes:** shed traffic, roll back a release, or adjust resources once root cause is proven.
+10. **Post-incident review:** improve dashboards/alerts and never raise Tomcat `maxThreads` without addressing DB bottlenecks.
 
-Ví dụ: nếu `tomcat.threads.busy` cao, nhưng CPU thấp và JDBC pending tăng, bottleneck có thể là **chờ DB connection**, không phải Tomcat thiếu CPU. Tăng worker threads có thể khiến queue DB còn tắc hơn.
+For example, high `tomcat.threads.busy` paired with low CPU and rising JDBC pending points to **waiting on DB connections**, not Tomcat CPU starvation. Raising worker threads would worsen DB contention.
 
-Ngược lại, nếu CPU và GC pause cao nhưng pool nhàn rỗi, cần xem allocation/GC/application CPU profile.
+Conversely, high CPU and GC pauses with an idle pool point to allocation/GC/application CPU profiling.
 
-## 38. Bài thực hành: triển khai Actuator → Prometheus trên staging
+## 38. Lab exercise: deploying Actuator → Prometheus on staging
 
-**Mục tiêu:** xuất được metrics ứng dụng Spring Boot trên Tomcat, kiểm chứng một custom meter và phát hiện khác biệt khi dùng external Tomcat.
+**Goal:** export Spring Boot app metrics on Tomcat, verify a custom meter, and observe external Tomcat differences.
 
-### Phần A: Embedded Tomcat
+### Part A: Embedded Tomcat
 
-1. Tạo hoặc dùng một Spring Boot 3.x web application staging với embedded Tomcat.
-2. Thêm `spring-boot-starter-actuator` và `micrometer-registry-prometheus` theo BOM.
-3. Bật `health,metrics,prometheus` qua exposure config trên mạng nội bộ.
-4. Thử `/actuator/metrics` và `/actuator/prometheus`.
-5. Gửi 20–50 request hợp lệ vào một API được bảo vệ phù hợp.
-6. Kiểm tra `http.server.requests` và các series Prometheus tương ứng.
-7. Bật `server.tomcat.mbeanregistry.enabled=true`, xác minh Tomcat MBeans/metrics trên version đó.
-8. Thêm `OrderCounters` và `OrderProcessingMetrics` theo các ví dụ trong bài.
-9. Gửi sự kiện nghiệp vụ thành công/thất bại và kiểm tra count/timer thay đổi.
-10. Bật histogram HTTP có chọn lọc và xác minh series bucket tồn tại.
+1. Create or reuse a staging Spring Boot 3.x web app with embedded Tomcat.
+2. Add `spring-boot-starter-actuator` and `micrometer-registry-prometheus` aligned with the BOM.
+3. Expose `health,metrics,prometheus` over an internal network.
+4. Query `/actuator/metrics` and `/actuator/prometheus`.
+5. Send 20–50 valid requests to a properly protected API.
+6. Inspect `http.server.requests` and its Prometheus series.
+7. Enable `server.tomcat.mbeanregistry.enabled=true` and check Tomcat MBeans/metrics for that version.
+8. Add `OrderCounters` and `OrderProcessingMetrics` following the lesson examples.
+9. Trigger success/failure business events and verify counts/timers update.
+10. Selectively enable HTTP histograms and confirm `_bucket` series exist.
 
-### Phần B: Prometheus
+### Part B: Prometheus
 
-11. Cấu hình Prometheus scrape endpoint staging với path, port và authentication đúng.
-12. Truy vấn `up`, throughput, error ratio và p95 trên một quãng thời gian có traffic.
-13. Tạo dashboard nhỏ gồm 5xx ratio, HTTP p95, Tomcat busy threads và JVM heap.
-14. Thử tạm dừng endpoint metrics trên staging, quan sát `up=0` và cảnh báo.
-15. Kiểm tra scrape response/series cardinality và chính sách bảo vệ endpoint.
+11. Configure Prometheus to scrape the staging endpoint with the right path, port, and auth.
+12. Query `up`, throughput, error ratio, and p95 across a traffic window.
+13. Build a small dashboard with 5xx ratio, HTTP p95, Tomcat busy threads, and JVM heap.
+14. Temporarily stop the staging metrics endpoint and observe `up=0` and alerting.
+15. Audit scrape payload size, series cardinality, and endpoint protection.
 
-### Phần C: External WAR
+### Part C: External WAR
 
-16. Build WAR có `SpringBootServletInitializer`, deploy trên external Tomcat staging.
-17. Xác định Context path thật và đổi scrape path nếu cần.
-18. So sánh ứng dụng metrics với MBeans/metrics ở mức Tomcat container.
-19. Nếu deploy WAR thứ hai, xác minh không cộng hai bản copy process metrics của cùng JVM.
-20. Ghi lại những meter tồn tại, binder thiếu, lý do và chiến lược exporter để giám sát container.
-21. Dọn tài nguyên thử nghiệm, khôi phục config và ghi kết quả.
+16. Build a WAR with `SpringBootServletInitializer` and deploy onto external staging Tomcat.
+17. Determine the actual Context path and update the scrape path if needed.
+18. Compare app-level metrics against container-level Tomcat MBeans/metrics.
+19. Deploy a second WAR and verify dashboards do not double-count shared JVM process metrics.
+20. Document present meters, missing binders, reasons, and container exporter strategy.
+21. Clean up test resources, restore configs, and record findings.
 
-Không mở Actuator công khai, không dùng credentials production hay tạo tải quá mức trên môi trường chia sẻ khi thực hành.
+Never expose Actuator publicly, use production credentials, or overload shared environments during practice.
 
-## 39. Checklist production cho Micrometer và Spring Boot trên Tomcat
+## 39. Production checklist for Micrometer and Spring Boot on Tomcat
 
-- [ ] Phân biệt Spring Boot embedded Tomcat với WAR external Tomcat trước khi cấu hình.
-- [ ] Dependencies Actuator/Micrometer/Prometheus registry tương thích với Spring Boot BOM.
-- [ ] Đã xác minh thật sự tồn tại `/actuator/metrics` và `/actuator/prometheus`.
-- [ ] Management endpoint chỉ expose tối thiểu, có network restriction và authentication phù hợp.
-- [ ] Không mặc định `management.server.port` bảo vệ endpoint trên external Tomcat.
-- [ ] Nếu cần Tomcat MBeans, đã bật/kiểm tra registry và binder trên phiên bản thực tế.
-- [ ] Tomcat/JVM metrics ở external container có chiến lược exporter/owner độc lập.
-- [ ] Không cộng trùng JVM/process metrics khi một Tomcat chứa nhiều WAR.
-- [ ] Có HTTP request count, error ratio và p95 latency theo route template.
-- [ ] Histogram chỉ bật cho các Timer thực sự cần đo SLO.
-- [ ] Có business metrics cho lỗi nghiệp vụ mà HTTP status không thể hiện.
-- [ ] Các nhãn dùng tập giá trị có giới hạn; không dùng user ID, order ID, IP hoặc token.
-- [ ] Có MeterFilter/tag policy và theo dõi series cardinality/scrape payload.
-- [ ] Có theo dõi Tomcat threads/connections và JDBC pool active/pending khi khả dụng.
-- [ ] Có JVM heap/non-heap, GC, CPU, thread và file descriptor metrics theo platform.
-- [ ] Prometheus scrape job có path/port/TLS/auth/interval đúng, có monitoring `up`.
-- [ ] Alert theo tác động người dùng và thời gian duy trì, không page vì một mẫu đơn lẻ.
-- [ ] Dashboard RED/USE giúp phân biệt lỗi ứng dụng, Tomcat, JVM và DB.
-- [ ] Có correlation giữa metric và log/trace bằng service, instance và thời gian, không gắn trace ID làm metric tag.
-- [ ] Đã kiểm tra metrics sau restart, redeploy, rotation config và scale-out.
-- [ ] Có budget cho cardinality, histogram, retention và chi phí truy vấn.
-- [ ] Có runbook khi metrics thiếu, p95 tăng, busy threads cao hoặc pool cạn.
-- [ ] Metrics và traces không chứa secrets/PII; truy cập backend observability có ACL.
-- [ ] Có kiểm thử endpoint qua reverse proxy/TLS nhưng không để đường scrape bị Internet truy cập tùy ý.
-- [ ] Đã xác định owner duy trì exporter, dashboards, alert rules và thay đổi version.
-- [ ] Trước production đã chạy test tạo request/lỗi có kiểm soát và chứng minh số đo/alert phản ánh đúng hành vi.
+- [ ] Distinguished Spring Boot embedded Tomcat from WAR on external Tomcat before configuring.
+- [ ] Actuator/Micrometer/Prometheus dependencies match the Spring Boot BOM.
+- [ ] Confirmed `/actuator/metrics` and `/actuator/prometheus` actually exist.
+- [ ] Management endpoints expose the minimum needed, guarded by network restrictions and authentication.
+- [ ] Do not assume `management.server.port` isolates endpoints on external Tomcat.
+- [ ] If Tomcat MBeans are needed, enabled/verified the registry and binder on the live version.
+- [ ] External container Tomcat/JVM metrics have an independent exporter/ownership strategy.
+- [ ] Avoided double-counting JVM/process metrics when one Tomcat hosts multiple WARs.
+- [ ] Tracked HTTP request count, error ratio, and p95 latency by route template.
+- [ ] Histograms enabled only for Timers tied to actual SLOs.
+- [ ] Business metrics capture domain failures hidden behind HTTP 200.
+- [ ] Tags use bounded value sets; never user IDs, order IDs, IPs, or tokens.
+- [ ] `MeterFilter`/tag policy enforced and series cardinality/scrape payload monitored.
+- [ ] Tracked Tomcat threads/connections and JDBC pool active/pending where available.
+- [ ] Tracked JVM heap/non-heap, GC, CPU, threads, and platform file descriptors.
+- [ ] Prometheus scrape job uses correct path/port/TLS/auth/interval and monitors `up`.
+- [ ] Alerts reflect user impact and sustained duration rather than single-sample spikes.
+- [ ] RED/USE dashboards distinguish app, Tomcat, JVM, and DB failures.
+- [ ] Metrics correlate with logs/traces via service, instance, and time—never `traceId` metric tags.
+- [ ] Verified metrics across restarts, redeploys, config rotations, and scale-outs.
+- [ ] Set budgets for cardinality, histograms, retention, and query cost.
+- [ ] Runbooks exist for missing metrics, rising p95, saturated threads, and exhausted pools.
+- [ ] Metrics and traces exclude secrets/PII; observability backends enforce ACLs.
+- [ ] Verified proxy/TLS paths without exposing scrape endpoints to the open Internet.
+- [ ] Assigned clear ownership for exporters, dashboards, alert rules, and version upgrades.
+- [ ] Before production, ran controlled request/error tests proving metrics and alerts behave accurately.
 
-**Micrometer là lớp đo lường trong ứng dụng Java; Actuator là cổng vận hành của Spring Boot; Prometheus/Grafana là hệ thu thập và quan sát dữ liệu theo thời gian.** Khi giám sát Tomcat, chìa khóa không phải bật càng nhiều metric càng tốt, mà là **đặt đúng ranh giới ứng dụng–container–JVM**, chọn tags ít cardinality, đo đủ HTTP latency/error và resource saturation, bảo vệ đường scrape, rồi dùng dashboard/alerts để nối số liệu với tác động thực tế của người dùng. Với WAR chạy trên Tomcat độc lập, luôn xác nhận riêng chỉ số của từng web application và chỉ số của container chung; đó là bước ngăn những kết luận sai phổ biến nhất trong giám sát Spring Boot/Tomcat production.
+**Micrometer is the Java measurement layer; Actuator is Spring Boot's operational gateway; Prometheus/Grafana handle time-series collection and visualization.** When monitoring Tomcat, success lies not in enabling every metric possible, but in **drawing clear app–container–JVM boundaries**, picking low-cardinality tags, measuring HTTP latency/errors alongside resource saturation, securing scrape paths, and connecting dashboards/alerts to real user impact. For WARs on standalone Tomcat, always track per-application metrics separately from shared-container metrics—that step prevents the most common misdiagnoses in Spring Boot/Tomcat production monitoring.

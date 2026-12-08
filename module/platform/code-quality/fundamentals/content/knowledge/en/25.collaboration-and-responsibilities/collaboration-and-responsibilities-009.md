@@ -1,171 +1,171 @@
-# Ghi nhận ngoại lệ và quyết định chấp nhận rủi ro
+# Recording Exceptions and Risk Acceptance Decisions
 
-Trong module `CODE_QUALITY_FUNDAMENTALS`, chúng ta học cách xây dựng mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Ở chương **Cộng tác và trách nhiệm**, một phần công việc của nhóm phát triển là xử lý những trường hợp không thể đáp ứng đầy đủ một quy tắc chất lượng ngay lập tức. Khi đó, nhóm cần ghi nhận ngoại lệ và quyết định chấp nhận rủi ro một cách có trách nhiệm.
+In the `CODE_QUALITY_FUNDAMENTALS` module, we learn how to build source code that is **reliable, understandable, and changeable**. In the **Collaboration and Responsibilities** chapter, part of a development team’s work is handling cases where a quality rule cannot be fully satisfied immediately. In those moments, the team must record exceptions and risk acceptance decisions responsibly.
 
-Ví dụ, một dịch vụ cũ đang dùng thư viện chưa nâng cấp được vì phiên bản mới làm thay đổi giao thức với hệ thống đối tác. Quy tắc nội bộ yêu cầu chỉ dùng phiên bản còn được hỗ trợ. Nhóm có thể cần một khoảng thời gian để kiểm tra tương thích và triển khai nâng cấp. Trong thời gian đó, việc tiếp tục dùng thư viện cũ tạo ra rủi ro bảo mật hoặc vận hành. Một câu ghi chú “tạm chấp nhận” trong PR không đủ để những người khác biết ai đã quyết định, rủi ro nào được chấp nhận, biện pháp giảm thiểu nào đang có và khi nào phải xem xét lại.
+For example, a legacy service uses a library that cannot be upgraded yet because the newer version changes protocol behavior with a partner system. Internal policy requires using only supported versions. The team may need time to verify compatibility and roll out the upgrade. Meanwhile, continuing to run the legacy library introduces security or operational risk. A brief “temporarily accepted” comment on a PR does not tell others who decided, which risks were accepted, which mitigations are active, or when the decision must be reviewed.
 
-**Ngoại lệ không làm cho rủi ro biến mất.** Nó ghi nhận rằng một yêu cầu chưa được đáp ứng trong một phạm vi và khoảng thời gian cụ thể, cùng với quyết định có thẩm quyền về cách xử lý rủi ro còn lại. Quyết định tốt phải có căn cứ, chủ sở hữu, biện pháp kiểm soát và điều kiện hết hiệu lực.
+**Exceptions do not make risks disappear.** They formally record that a requirement is unmet within a specific scope and timeframe, along with an authorized decision on how the remaining risk is managed. A sound decision requires justification, an owner, controls, and expiration conditions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi, ngoại lệ kỹ thuật, miễn trừ tạm thời và quyết định chấp nhận rủi ro.
-- Mô tả rủi ro bằng tài sản, mối đe dọa, điểm yếu, khả năng xảy ra và hậu quả.
-- Phân biệt rủi ro vốn có với rủi ro còn lại sau biện pháp kiểm soát.
-- Ghi nhận phạm vi, lý do, người phê duyệt, chủ sở hữu, thời hạn và điều kiện thu hồi ngoại lệ.
-- Đề xuất biện pháp giảm thiểu có thể kiểm chứng thay vì chỉ ghi lời hứa.
-- Theo dõi ngoại lệ qua PR, issue, ADR, quality gate và hoạt động vận hành.
-- Truyền đạt quyết định để nhóm khác hiểu giới hạn và trách nhiệm của mình.
+- Distinguish defects, technical exceptions, temporary waivers, and risk acceptance decisions.
+- Describe risk using assets, threats, vulnerabilities, likelihood, and impact.
+- Distinguish inherent risk from residual risk after controls.
+- Document scope, rationale, approver, owner, expiration, and revocation triggers for an exception.
+- Propose verifiable compensating controls instead of vague promises.
+- Track exceptions across PRs, issues, ADRs, quality gates, and operations.
+- Communicate decisions so other teams understand their limits and responsibilities.
 
-## 1. Ngoại lệ là gì và không phải là gì?
+## 1. What an Exception Is—and What It Is Not
 
-Một **ngoại lệ (exception)** là quyết định có kiểm soát cho phép một trường hợp cụ thể chưa đáp ứng một quy tắc hoặc tiêu chí thông thường. Ngoại lệ có thể cần thiết khi:
+An **exception** is a controlled decision permitting a specific case to deviate from a standard rule or criterion. Exceptions may be needed when:
 
-- Một phụ thuộc chưa thể nâng cấp mà không gây gián đoạn lớn.
-- Một module cũ chưa đáp ứng tiêu chí coverage mới, trong khi nhóm đang có kế hoạch xử lý theo từng phần.
-- Một bước kiểm tra tự động bị gián đoạn do hạ tầng và cần một quy trình phát hành khẩn cấp có kiểm soát.
-- Một cảnh báo analyzer được xác nhận là false positive trong một phạm vi cụ thể.
-- Một ràng buộc tương thích khiến việc thay đổi ngay lập tức gây lỗi cho client đang hoạt động.
+- A dependency cannot yet be upgraded without major disruption.
+- A legacy module does not yet meet a new coverage threshold while the team executes a phased improvement plan.
+- An automated check is disrupted by infrastructure and an urgent, controlled release path is needed.
+- An analyzer warning is verified as a false positive within a narrow scope.
+- Compatibility constraints mean an immediate change would break active clients.
 
-Tuy nhiên, cần phân biệt các khái niệm:
+However, related concepts must be kept distinct:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Defect/vi phạm** | Hành vi hoặc trạng thái hiện tại không đáp ứng yêu cầu | Endpoint cho phép người dùng xem dữ liệu của tài khoản khác |
-| **Exception/ngoại lệ** | Một trường hợp cụ thể được cho phép xử lý khác quy tắc thông thường theo quyết định có kiểm soát | Tạm giữ phiên bản thư viện cũ trong một dịch vụ đã cô lập |
-| **Waiver/miễn trừ** | Quyết định cho phép không áp dụng một yêu cầu trong phạm vi và thời hạn xác định | Miễn một rule style cho mã được sinh tự động |
-| **Risk acceptance/chấp nhận rủi ro** | Người có thẩm quyền hiểu rủi ro còn lại và quyết định tiếp tục trong giới hạn đã nêu | Chấp nhận khả năng phải rollback trong cửa sổ triển khai đã phê duyệt |
-| **Compensating control/biện pháp kiểm soát bù** | Kiểm soát khác làm giảm khả năng hoặc hậu quả của rủi ro | Cô lập dịch vụ, giới hạn truy cập, tăng giám sát và có kế hoạch rollback |
-| **False positive** | Công cụ báo vấn đề nhưng điều tra cho thấy tình huống không vi phạm quy tắc theo ngữ cảnh | Analyzer hiểu nhầm một API wrapper luôn kiểm tra null |
+| **Defect / violation** | Current behavior or state fails to meet requirements | An endpoint lets a user read another account’s data |
+| **Exception** | A specific case authorized to be handled differently from standard rules under controlled governance | Temporarily retaining an older library version inside an isolated service |
+| **Waiver** | Decision permitting non-application of a requirement within a defined scope and duration | Waiving a style rule for auto-generated code |
+| **Risk acceptance** | Authorized decision-maker understands residual risk and approves proceeding within stated limits | Accepting potential rollback during an approved deployment window |
+| **Compensating control** | Alternative control reducing likelihood or impact of a risk | Process isolation, restricted access, heightened monitoring, and a rollback plan |
+| **False positive** | Tool flags an issue, yet investigation confirms the context does not violate the rule | Analyzer misreads an API wrapper that always checks for null |
 
-Các khái niệm này liên quan nhưng không thay thế nhau. Một false positive đã được xác minh có thể cần suppression có phạm vi; một lỗi thật có thể cần sửa hoặc một ngoại lệ tạm thời được phê duyệt. **Gắn nhãn waiver không biến một defect thành không có rủi ro.**
+These concepts relate closely, yet none substitutes for another. A verified false positive may need a scoped suppression; a real defect may need a fix or an approved temporary exception. **Labeling something a waiver never turns a defect into zero risk.**
 
-### Ngoại lệ không phải cách làm cho dashboard xanh
+### Exceptions Are Not a Way to Turn Dashboards Green
 
-Không nên dùng ngoại lệ để:
+Never use exceptions to:
 
-- Che lỗi thật mà không điều tra nguyên nhân.
-- Tắt toàn bộ analyzer chỉ vì một finding khó xử lý.
-- Bỏ qua test bắt buộc mà không có bằng chứng thay thế hoặc phê duyệt phù hợp.
-- Duy trì một quyết định tạm thời vô thời hạn.
-- Chuyển trách nhiệm cho người review bằng một câu “đã được team đồng ý”.
-- Hợp thức hóa hành vi không tuân thủ yêu cầu bắt buộc mà người phê duyệt không có quyền miễn trừ.
+- Hide real defects without investigating causes.
+- Disable an entire analyzer just to silence one inconvenient finding.
+- Skip mandatory tests without compensating evidence or proper approval.
+- Keep a “temporary” decision running indefinitely.
+- Shift responsibility onto reviewers by claiming “the team agreed.”
+- Legitimize violating mandatory obligations that the approver lacks authority to waive.
 
-Ngoại lệ tốt làm cho tình trạng rủi ro **dễ nhìn thấy và dễ quản lý hơn**. Nếu sau khi tạo ngoại lệ, người khác không thể biết điều gì đang được miễn, lý do là gì và khi nào phải xem lại, hồ sơ đó chưa đủ.
+Good exceptions make risk posture **more visible and easier to govern**. If someone inspecting an exception later cannot tell what is waived, why, and when it must be revisited, the record is incomplete.
 
-## 2. Xác định rủi ro trước khi đề nghị chấp nhận
+## 2. Defining Risk Before Requesting Acceptance
 
-Một quyết định chấp nhận rủi ro cần mô tả được **điều gì có thể xảy ra và hậu quả của nó**. “Mã này chưa đẹp” hoặc “có thể có vấn đề” không đủ cụ thể để đánh giá.
+A risk acceptance decision must explain **what could go wrong and its consequences**. “This code isn’t clean” or “there might be an issue” is too vague to evaluate.
 
-Có thể bắt đầu bằng bốn thành phần:
+Start with four components:
 
-1. **Tài sản hoặc mục tiêu cần bảo vệ:** dữ liệu khách hàng, tính đúng đắn của thanh toán, khả năng phát hành, tính sẵn sàng của dịch vụ, hợp đồng API.
-2. **Mối đe dọa hoặc tình huống:** điều gì có thể xảy ra, do người dùng, hệ thống ngoài, lỗi triển khai, dữ liệu bất thường hoặc thay đổi tương lai?
-3. **Điểm yếu/điều kiện tạo rủi ro:** thiếu kiểm tra, phụ thuộc hết hỗ trợ, test chưa bao phủ, quyền truy cập quá rộng, quy trình rollback chưa được thử.
-4. **Hậu quả và phạm vi:** ai hoặc thành phần nào bị ảnh hưởng, mức độ nghiêm trọng, khả năng khôi phục và tác động nếu xảy ra.
+1. **Asset or objective to protect:** customer data, payment correctness, release readiness, service availability, API contracts.
+2. **Threat or scenario:** what could occur via users, external systems, deployment errors, malformed data, or future changes?
+3. **Weakness / risk-creating condition:** missing checks, unsupported dependency, untested paths, overly broad permissions, untested rollback.
+4. **Consequence and blast radius:** who or what is affected, severity, recoverability, and impact if triggered.
 
-Ví dụ:
+Example:
 
-> **Mô tả mơ hồ:** “Dùng thư viện cũ có rủi ro.”
+> **Vague description:** “Using the old library has risk.”
 >
-> **Mô tả có thể đánh giá:** “Dịch vụ tạo hóa đơn vẫn dùng phiên bản thư viện PDF đã hết hỗ trợ. Nếu đầu vào do người dùng kiểm soát khai thác lỗ hổng trong phiên bản này, tiến trình tạo hóa đơn có thể bị chiếm quyền hoặc gián đoạn. Dịch vụ đang chạy với quyền ghi vào một vùng lưu trữ dùng chung; phạm vi ảnh hưởng có thể vượt một yêu cầu đơn lẻ.”
+> **Assessable description:** “The invoice generator service still uses an end-of-life PDF library version. If user-controlled input exploits a vulnerability in this version, the invoice-rendering process could be compromised or crash. The service currently runs with write access to a shared storage area; blast radius could extend beyond a single request.”
 
-Mô tả thứ hai giúp nhóm điều tra được phiên bản, đường đầu vào, quyền của tiến trình, phạm vi dữ liệu và biện pháp cô lập.
+The second description enables the team to inspect versions, input paths, process privileges, data boundaries, and isolation controls.
 
-### Xác định khả năng xảy ra và hậu quả
+### Assessing Likelihood and Impact
 
-Một cách thảo luận định tính:
+A qualitative discussion guide:
 
-| Khả năng xảy ra | Gợi ý đánh giá |
+| Likelihood | Assessment Guidance |
 | --- | --- |
-| Thấp | Cần nhiều điều kiện hiếm; đã có kiểm soát đáng tin làm giảm khả năng |
-| Trung bình | Có thể xảy ra trong điều kiện vận hành bình thường hoặc đã từng xuất hiện |
-| Cao | Điều kiện xảy ra thường xuyên, dễ kích hoạt hoặc đã có dấu hiệu lặp lại |
+| Low | Requires rare conditions; reliable controls already reduce probability |
+| Medium | Can occur during normal operations or has happened before |
+| High | Trigger conditions occur frequently, are easy to hit, or show warning signs |
 
-| Mức hậu quả | Gợi ý đánh giá |
+| Impact Severity | Assessment Guidance |
 | --- | --- |
-| Thấp | Ảnh hưởng nhỏ, dễ khôi phục, không ảnh hưởng dữ liệu hoặc cam kết quan trọng |
-| Trung bình | Gây gián đoạn có giới hạn, cần xử lý thủ công hoặc ảnh hưởng một nhóm người dùng |
-| Cao | Có thể mất/lộ dữ liệu, giao dịch sai, gián đoạn diện rộng hoặc vi phạm cam kết nghiêm trọng |
-| Rất cao | Có hậu quả nghiêm trọng, khó khôi phục hoặc ảnh hưởng an toàn, pháp lý hay hoạt động thiết yếu |
+| Low | Minor impact, easy recovery, no impact on critical data or commitments |
+| Medium | Limited disruption, manual intervention needed, or affects one user segment |
+| High | Potential data loss/leak, corrupted transactions, broad outage, or severe SLA breach |
+| Critical | Severe consequences, hard recovery, or impacts safety, legal compliance, or core operations |
 
-Đây là thang minh họa; tổ chức có thể dùng ma trận và thuật ngữ khác. Không nên tự gán xác suất chính xác nếu không có dữ liệu. Điều quan trọng là ghi **căn cứ cho đánh giá**: lịch sử sự cố, mức phơi nhiễm, khả năng khai thác, số lượng người dùng, biện pháp kiểm soát và độ khó khôi phục.
+This scale is illustrative; organizations may use different matrices and labels. Never invent exact probabilities without data. What matters is recording **the basis for assessment**: incident history, exposure, exploitability, user count, existing controls, and recovery difficulty.
 
-### Rủi ro vốn có và rủi ro còn lại
+### Inherent Risk vs. Residual Risk
 
-- **Rủi ro vốn có (inherent risk):** rủi ro trước khi tính các biện pháp kiểm soát hiện có hoặc dự kiến.
-- **Rủi ro còn lại (residual risk):** phần rủi ro vẫn tồn tại sau khi các biện pháp kiểm soát đã được triển khai và xác minh.
+- **Inherent risk:** risk before accounting for existing or planned controls.
+- **Residual risk:** risk that remains after controls are implemented and verified.
 
-Ví dụ, thư viện cũ có rủi ro vốn có cao do có lỗ hổng liên quan. Việc cô lập dịch vụ, giới hạn đầu vào, chạy với quyền tối thiểu và tăng giám sát có thể giảm khả năng hoặc hậu quả. Nhưng nếu lỗ hổng vẫn tồn tại, rủi ro còn lại **không bằng không**. Hồ sơ phải mô tả kiểm soát nào đã hoạt động, bằng chứng nào xác nhận và phần nào vẫn chưa được giải quyết.
+For example, an unsupported library carries high inherent risk due to known vulnerabilities. Process isolation, input restrictions, least-privilege execution, and enhanced monitoring lower likelihood or blast radius. Yet while the vulnerability remains present, residual risk **is not zero**. The record must state which controls are active, what evidence confirms them, and what risk remains unmitigated.
 
-### Không nhầm rủi ro với sự bất định
+### Do Not Confuse Risk with Uncertainty
 
-Đôi khi nhóm không biết xác suất hoặc hậu quả vì thiếu thông tin. Đây là **bất định**, không phải bằng chứng rủi ro thấp. Ví dụ chưa từng có sự cố không chứng minh hệ thống an toàn nếu log không đủ để phát hiện sự cố. Khi thiếu dữ liệu, cần ghi điều chưa biết, cách thu thập thêm thông tin và mức thận trọng cần thiết.
+Sometimes teams lack data on likelihood or impact. That is **uncertainty**, not proof of low risk. Having zero recorded incidents does not prove a system is safe if logs cannot even detect attacks. When data is missing, record the unknowns, how additional evidence will be gathered, and the prudence required.
 
-## 3. Chọn cách xử lý: tránh, giảm, chuyển giao hay chấp nhận
+## 3. Choosing a Response: Avoid, Mitigate, Transfer, or Accept
 
-Chấp nhận rủi ro chỉ là một trong những lựa chọn. Trước khi xin ngoại lệ, hãy cân nhắc những phương án khác:
+Accepting risk is only one option. Before requesting an exception, evaluate alternatives:
 
-| Phương án | Ý nghĩa | Ví dụ |
+| Option | Meaning | Example |
 | --- | --- | --- |
-| **Tránh (avoid)** | Thay đổi kế hoạch để loại bỏ tình huống gây rủi ro | Không đưa tính năng dùng thư viện chưa được hỗ trợ vào bản phát hành |
-| **Giảm thiểu (mitigate)** | Thêm kiểm soát để giảm khả năng xảy ra hoặc hậu quả | Cô lập tiến trình, giới hạn quyền, kiểm tra đầu vào, bổ sung test và giám sát |
-| **Chuyển giao/chia sẻ (transfer/share)** | Chuyển một phần trách nhiệm hoặc tổn thất theo hợp đồng/bảo hiểm/dịch vụ | Dùng nhà cung cấp có SLA và điều khoản xử lý sự cố phù hợp |
-| **Chấp nhận (accept)** | Có thẩm quyền quyết định tiếp tục trong giới hạn rủi ro còn lại | Chấp nhận một khoảng thời gian ngắn với kiểm soát bù và lịch thay thế |
+| **Avoid** | Change plans to eliminate the risk-creating situation | Exclude the feature using the unsupported library from this release |
+| **Mitigate** | Add controls to cut likelihood or impact | Isolate process, restrict privileges, validate inputs, add tests and monitoring |
+| **Transfer / share** | Shift part of responsibility or loss via contracts, insurance, or providers | Use a vendor with appropriate SLAs and incident commitments |
+| **Accept** | Authorized decision-maker approves proceeding within stated residual limits | Allow a short window with compensating controls and a replacement schedule |
 
-Chuyển giao không loại bỏ hoàn toàn trách nhiệm của tổ chức. Dùng dịch vụ ngoài vẫn có thể để lại rủi ro về dữ liệu, khả năng sẵn sàng, hợp đồng, phụ thuộc và giám sát nhà cung cấp.
+Transferring risk never removes organizational accountability entirely. Using external vendors still leaves exposure around data, availability, contracts, dependencies, and vendor oversight.
 
-### Khi nào chấp nhận có thể hợp lý?
+### When Is Temporary Acceptance Reasonable?
 
-Một quyết định tạm thời có thể hợp lý khi:
+A temporary exception may be reasonable when:
 
-- Có lý do kinh doanh/vận hành cụ thể để chưa thể xử lý ngay.
-- Phạm vi ảnh hưởng đã được xác định và giới hạn.
-- Các phương án tránh hoặc giảm thiểu đã được cân nhắc.
-- Biện pháp kiểm soát bù khả thi và có thể kiểm tra.
-- Người phê duyệt có thẩm quyền với loại rủi ro và phạm vi đó.
-- Có chủ sở hữu xử lý phần việc còn lại, thời hạn và điều kiện xem lại.
-- Rủi ro còn lại nằm trong mức tổ chức cho phép.
+- Concrete business or operational reasons prevent fixing it immediately.
+- Blast radius is identified and bounded.
+- Avoidance and mitigation options were evaluated.
+- Compensating controls are practical and verifiable.
+- The approver holds authority for that risk category and scope.
+- An owner is assigned to close remaining work, with a deadline and review conditions.
+- Residual risk stays within organizational tolerance.
 
-Ngược lại, nếu rủi ro có thể gây hậu quả không thể chấp nhận hoặc vi phạm yêu cầu bắt buộc mà không có thẩm quyền miễn trừ, không nên dùng ngoại lệ kỹ thuật để tiếp tục. Khi đó phải dừng, giảm phạm vi, chọn phương án an toàn hơn hoặc chuyển cấp có thẩm quyền xử lý.
+Conversely, if the risk threatens unacceptable harm or violates mandatory obligations without waiver authority, never use a technical exception to push ahead. Stop, narrow scope, choose a safer path, or escalate to rightful authority.
 
-### Ma trận rủi ro chỉ là công cụ hỗ trợ
+### Risk Matrices Are Only Decision Aids
 
-Một ma trận khả năng xảy ra × hậu quả có thể giúp ưu tiên thảo luận:
+A likelihood × impact matrix can help prioritize conversation:
 
-| Khả năng / Hậu quả | Thấp | Trung bình | Cao | Rất cao |
+| Likelihood / Impact | Low | Medium | High | Critical |
 | --- | --- | --- | --- | --- |
-| Thấp | Thấp | Thấp | Trung bình | Cao |
-| Trung bình | Thấp | Trung bình | Cao | Rất cao |
-| Cao | Trung bình | Cao | Rất cao | Rất cao |
+| Low | Low | Low | Medium | High |
+| Medium | Low | Medium | High | Critical |
+| High | Medium | High | Critical | Critical |
 
-Ma trận này chỉ minh họa cách xếp loại, không phải chuẩn bắt buộc. Một sự kiện hiếm nhưng có hậu quả đặc biệt nghiêm trọng vẫn có thể cần biện pháp ngăn chặn mạnh. Đừng để điểm số tổng hợp che khuất **một hậu quả không thể chấp nhận**.
+This matrix illustrates one grouping scheme, not a mandatory standard. A rare event with catastrophic impact may still demand strict prevention. Never let a composite matrix rating obscure **an unacceptable consequence**.
 
-## 4. Hồ sơ ngoại lệ cần có những gì?
+## 4. What Must an Exception Record Contain?
 
-Một hồ sơ tốt phải giúp người không tham gia cuộc thảo luận ban đầu hiểu được **quyết định, phạm vi và trách nhiệm**. Tùy quy mô, hồ sơ có thể nằm trong issue, ADR, hệ thống quản lý rủi ro hoặc ticket tuân thủ. Dù lưu ở đâu, cần có liên kết từ PR hoặc quality gate liên quan.
+A good record lets someone outside the original discussion understand **the decision, its scope, and who is accountable**. Depending on scale, it can live in an issue, ADR, risk register, or compliance ticket. Wherever stored, link it from related PRs and quality gates.
 
-### Các trường thông tin cốt lõi
+### Core Information Fields
 
-| Trường | Nội dung cần ghi |
+| Field | Required Content |
 | --- | --- |
-| **ID và trạng thái** | Mã tham chiếu ổn định; draft, pending, approved, rejected, expired, revoked hoặc closed |
-| **Quy tắc bị ngoại lệ** | Rule/policy/quality gate nào chưa được đáp ứng; phiên bản hoặc tiêu chí cụ thể |
-| **Phạm vi** | Dịch vụ, module, endpoint, repo, môi trường, dữ liệu hoặc nhóm người dùng bị ảnh hưởng |
-| **Mô tả hiện trạng** | Điều gì đang xảy ra, từ khi nào, trong điều kiện nào |
-| **Lý do** | Vì sao chưa thể đáp ứng yêu cầu ngay; các lựa chọn đã cân nhắc |
-| **Rủi ro vốn có** | Tình huống, khả năng xảy ra, hậu quả và căn cứ đánh giá |
-| **Biện pháp kiểm soát bù** | Kiểm soát cụ thể, người thực hiện, cách xác minh và bằng chứng |
-| **Rủi ro còn lại** | Điều gì vẫn có thể xảy ra sau kiểm soát |
-| **Chủ sở hữu** | Người chịu trách nhiệm theo dõi và hoàn thành hành động |
-| **Người phê duyệt** | Người/nhóm có thẩm quyền chấp nhận loại rủi ro đó |
-| **Ngày bắt đầu và hết hạn** | Khoảng thời gian ngoại lệ có hiệu lực |
-| **Điều kiện xem lại/thu hồi** | Ngày định kỳ hoặc sự kiện khiến quyết định phải được đánh giá lại |
-| **Kế hoạch xử lý lâu dài** | Công việc, mốc dự kiến, phụ thuộc và liên kết issue/PR |
-| **Bằng chứng và lịch sử** | Log, test, scan, quyết định review, thay đổi trạng thái và người thực hiện |
+| **ID and status** | Stable reference ID; draft, pending, approved, rejected, expired, revoked, or closed |
+| **Waived rule** | Which rule, policy, or quality gate is unmet; specific version or criterion |
+| **Scope** | Affected services, modules, endpoints, repos, environments, data, or user cohorts |
+| **Current state** | What is happening, since when, and under what conditions |
+| **Rationale** | Why immediate compliance is not feasible; alternatives evaluated |
+| **Inherent risk** | Scenario, likelihood, impact, and supporting basis |
+| **Compensating controls** | Concrete controls, implementers, verification methods, and evidence |
+| **Residual risk** | What can still go wrong despite controls |
+| **Owner** | Person/team accountable for tracking and completing remediation |
+| **Approver** | Person/group authorized to accept that class of risk |
+| **Start and expiration dates** | Effective validity window of the exception |
+| **Review / revocation triggers** | Scheduled review dates or events forcing immediate re-evaluation |
+| **Remediation plan** | Tasks, target milestones, dependencies, and linked issues/PRs |
+| **Evidence and history** | Logs, tests, scans, review decisions, status transitions, and actors |
 
-Một hồ sơ không cần dài dòng, nhưng không được bỏ qua các trường quyết định **ai chịu trách nhiệm, ai chấp nhận và khi nào quyết định hết hiệu lực**.
+A record does not need to be verbose, yet it must never omit **who owns follow-through, who approved it, and when it expires**.
 
-### Mẫu ghi nhận ngoại lệ minh họa
+### Illustrative Exception Record Template
 
 ```yaml
 exception:
@@ -213,118 +213,118 @@ exception:
   remediation_issue: "INV-482"
 ```
 
-Đây là **mẫu minh họa**, không phải schema chuẩn của công cụ quản trị rủi ro. Giá trị khả năng/hậu quả, tên nhóm, ID và ngày phải được xác định trong bối cảnh thực tế. Đặc biệt, không sao chép ví dụ rồi coi một biện pháp kiểm soát là đã hoạt động: cần bằng chứng thực thi và người chịu trách nhiệm xác nhận.
+This is an **illustrative example**, not a canonical risk-tool schema. Likelihood/impact ratings, team names, IDs, and dates must reflect real context. In particular, never copy an example and assume a control is active: require execution evidence and owner verification.
 
-### Phạm vi phải đủ hẹp
+### Keep Scope Tight
 
-Một ngoại lệ “cho toàn bộ repository” có thể che nhiều thành phần không liên quan. Hãy giới hạn:
+An exception covering “the entire repository” can hide unrelated components. Restrict by:
 
-- **Theo thành phần:** chỉ dịch vụ hoặc module có lý do.
-- **Theo rule:** chỉ yêu cầu thực sự bị ảnh hưởng.
-- **Theo môi trường:** phân biệt local, test, staging và production.
-- **Theo luồng dữ liệu:** chỉ loại đầu vào hoặc tích hợp liên quan.
-- **Theo thời gian:** có ngày hết hạn, không chỉ ghi “tạm thời”.
+- **Component:** only the justified service or module.
+- **Rule:** only the specific requirement affected.
+- **Environment:** distinguish local, test, staging, and production.
+- **Data flow:** only relevant input types or integrations.
+- **Time:** explicit expiration date, never “temporary.”
 
-Nếu cần mở rộng phạm vi, phải cập nhật hồ sơ và xin phê duyệt lại theo quy trình. Không nên để một ngoại lệ ban đầu cho một module tự động áp dụng cho dịch vụ mới.
+If scope needs expanding, update the record and re-request approval through the process. Never allow an exception granted for one module to automatically cover a new service.
 
-## 5. Biện pháp kiểm soát bù phải cụ thể và kiểm chứng được
+## 5. Compensating Controls Must Be Specific and Verifiable
 
-“Theo dõi chặt hơn” hoặc “cẩn thận khi deploy” không phải biện pháp kiểm soát đủ rõ. Một kiểm soát cần trả lời:
+“Monitor more closely” or “deploy carefully” are not concrete controls. A control must answer:
 
-1. **Làm gì?** Hành động kỹ thuật hoặc quy trình cụ thể.
-2. **Ai sở hữu?** Nhóm hoặc vai trò chịu trách nhiệm thực hiện.
-3. **Áp dụng ở đâu?** Ranh giới và môi trường được bảo vệ.
-4. **Xác minh thế nào?** Test, config review, log, alert hoặc bằng chứng khác.
-5. **Nếu thất bại thì sao?** Hành động ngăn chặn, rollback hoặc escalation.
+1. **What action?** Specific technical or procedural safeguard.
+2. **Who owns it?** Team or role responsible for maintaining it.
+3. **Where does it apply?** Protected boundaries and environments.
+4. **How is it verified?** Tests, config reviews, logs, alerts, or other evidence.
+5. **What if it fails?** Containment, rollback, or escalation steps.
 
-### Ví dụ kiểm soát có thể kiểm tra
+### Examples of Verifiable Controls
 
-| Rủi ro | Kiểm soát bù | Bằng chứng cần giữ |
+| Risk | Compensating Control | Evidence to Keep |
 | --- | --- | --- |
-| Thư viện cũ có thể bị khai thác qua đầu vào | Chỉ chấp nhận nguồn template tin cậy, giới hạn kích thước, cô lập tiến trình và quyền tối thiểu | Test validation, cấu hình triển khai, kiểm tra quyền |
-| Test tích hợp bị gián đoạn do DB test | Chạy kiểm tra bù trên môi trường được kiểm soát trước phát hành; giữ gate blocked cho đến khi có kết quả | Report test, revision, người xác nhận |
-| Một rule analyzer là false positive | Suppression đúng finding/vị trí với lý do và thời hạn; rule vẫn bật ở phần còn lại | Finding ID, review, report sau suppression |
-| Migration chưa thể áp dụng đồng loạt | Migration tương thích ngược, kiểm tra dữ liệu và kế hoạch rollback/forward-fix | Kết quả thử trên bản sao dữ liệu, checksum, runbook |
-| Thiếu test hiệu năng cho một luồng ít dùng | Giới hạn tải/traffic, theo dõi latency và error rate, có ngưỡng dừng | Dashboard, alert, kết quả thử tải đại diện |
-| API cũ chưa thể bỏ | Giới hạn consumer, log usage, thông báo thời điểm ngừng hỗ trợ | Báo cáo client, kế hoạch migration, mốc deprecation |
+| Legacy library exploitable via input | Accept templates only from trusted sources, limit size, isolate process, least privilege | Validation tests, deploy config, permission checks |
+| Integration tests blocked by test DB outage | Run compensating tests in controlled pre-release env; keep gate blocked until passing | Test report, revision ID, verifier |
+| Analyzer rule is a false positive | Suppress only exact finding/location with rationale and expiry; rule stays active elsewhere | Finding ID, review, post-suppression report |
+| Migration cannot roll out atomically | Backward-compatible migration, data checks, rollback/forward-fix plan | Dry-run results on data copy, checksums, runbook |
+| Missing perf tests on low-traffic path | Rate-limit traffic, monitor latency and error rate, define stop thresholds | Dashboards, alerts, representative load results |
+| Legacy API cannot yet be retired | Restrict consumers, log usage, publish deprecation timeline | Client usage report, migration plan, deprecation dates |
 
-Kiểm soát bù có thể giảm **khả năng xảy ra**, **hậu quả**, hoặc cả hai. Chẳng hạn cô lập tiến trình giảm phạm vi ảnh hưởng; alert không ngăn lỗi xảy ra nhưng có thể rút ngắn thời gian phát hiện và khôi phục. Hồ sơ nên nêu rõ loại tác dụng của từng kiểm soát.
+Compensating controls can reduce **likelihood**, **impact**, or both. Process isolation shrinks blast radius; alerts do not prevent failures but shorten detection and recovery time. Records should state how each control reduces risk.
 
-### Không nhầm phát hiện với ngăn chặn
+### Never Confuse Detection with Prevention
 
-- Log giúp điều tra nhưng không nhất thiết ngăn thao tác trái phép.
-- Alert giúp phát hiện nhưng chỉ hữu ích nếu có người nhận, ngưỡng đúng và quy trình phản ứng.
-- Test giúp phát hiện hồi quy trước merge nhưng không bảo vệ dữ liệu production khi có một đường gọi khác chưa được kiểm tra.
-- Backup giúp phục hồi dữ liệu nếu đã được thử và có RPO/RTO phù hợp; việc có file backup không chứng minh khôi phục thành công.
-- Review thủ công có thể giảm rủi ro nhưng phụ thuộc checklist, người review và bằng chứng được xem.
+- Logs aid investigation but do not block unauthorized actions.
+- Alerts aid detection only when someone owns them, thresholds are sound, and response procedures exist.
+- Pre-merge tests catch regressions but do not protect production against untested call paths.
+- Backups enable recovery only if tested with viable RPO/RTO; having backup files does not prove restore works.
+- Manual reviews lower risk only depending on checklists, reviewers, and inspected evidence.
 
-Vì vậy, không nên ghi “đã có monitoring” như bằng chứng rằng rủi ro đã được giảm đầy đủ. Cần chứng minh **tín hiệu được thu, cảnh báo hoạt động và người chịu trách nhiệm có thể hành động**.
+Therefore, never write “monitoring is in place” as proof that risk is adequately mitigated. Prove **signals are collected, alerts fire reliably, and accountable responders can act**.
 
-## 6. Ai đề xuất, ai phê duyệt và ai theo dõi?
+## 6. Who Proposes, Who Approves, and Who Tracks?
 
-Một quyết định rủi ro không nên mơ hồ về trách nhiệm. Người phát hiện vấn đề, người trực tiếp sửa mã và người có quyền chấp nhận rủi ro có thể là những người khác nhau.
+Risk decisions must never have fuzzy accountability. The person who spots a problem, the person editing code, and the person authorized to accept risk are often different people.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Người đề xuất** | Mô tả ngoại lệ, lý do, phạm vi, lựa chọn và bằng chứng ban đầu |
-| **Chủ sở hữu rủi ro** | Chịu trách nhiệm theo dõi rủi ro còn lại và bảo đảm các kiểm soát được duy trì |
-| **Người phê duyệt** | Xác nhận có thẩm quyền, hiểu tác động và chấp nhận mức rủi ro trong phạm vi cho phép |
-| **Người thực hiện kiểm soát** | Triển khai, kiểm tra và lưu bằng chứng cho biện pháp giảm thiểu |
-| **Reviewer kỹ thuật** | Đánh giá tính đúng đắn, phạm vi ảnh hưởng, test và khả năng vận hành |
-| **Nhóm vận hành/bảo mật/chuyên môn liên quan** | Đưa ra đánh giá theo lĩnh vực khi rủi ro vượt phạm vi của nhóm phát triển |
+| **Proposer** | Describes exception, rationale, scope, options, and initial evidence |
+| **Risk owner** | Tracks residual risk and ensures compensating controls remain active |
+| **Approver** | Holds authority, understands impact, and accepts risk within allowed bounds |
+| **Control implementer** | Implements, verifies, and stores evidence for mitigations |
+| **Technical reviewer** | Evaluates correctness, blast radius, tests, and operability |
+| **Operations / security / domain specialists** | Provide specialist review when risk extends beyond the dev team |
 
-Trong nhóm nhỏ, một người có thể kiêm nhiều vai trò, nhưng hồ sơ vẫn nên chỉ rõ **ai đang đảm nhiệm từng trách nhiệm**. Nếu người đề xuất cũng là người phê duyệt, cần kiểm tra quy định nội bộ về độc lập phê duyệt, đặc biệt với rủi ro cao.
+In a small team, one person may hold several roles, yet the record should still state **who holds each accountability**. If proposer and approver are the same person, check internal policies on approval independence—especially for high risks.
 
-### Người review PR không mặc nhiên có quyền chấp nhận mọi rủi ro
+### PR Reviewers Do Not Automatically Hold Risk-Acceptance Authority
 
-Một reviewer có thể đồng ý về cách triển khai kỹ thuật nhưng không có thẩm quyền miễn trừ một yêu cầu bảo mật, dữ liệu hoặc vận hành. Ngược lại, người quản lý có quyền chấp nhận rủi ro kinh doanh vẫn cần ý kiến kỹ thuật để hiểu chính xác khả năng và hậu quả.
+A reviewer may approve code implementation yet lack authority to waive security, data, or operational mandates. Conversely, a business risk owner still needs engineering input to gauge true likelihood and impact.
 
-Phải xác định **quyền phê duyệt theo loại rủi ro và mức độ ảnh hưởng**. Ví dụ, một ngoại lệ style cục bộ có thể được maintainer chấp nhận; ngoại lệ cho kiểm soát bảo mật hoặc dữ liệu nhạy cảm có thể cần vai trò chuyên môn/ủy quyền khác. Không suy đoán quyền hạn từ chức danh chung hoặc từ việc một người có quyền merge PR.
+Define **approval authority by risk type and impact**. A local style waiver may be approved by a maintainer; waiving a security control or sensitive-data rule may require dedicated specialist or leadership sign-off. Never infer authority from generic titles or Git merge permissions.
 
-### Tách quyết định chấp nhận khỏi việc hoàn thành công việc
+### Separate Acceptance from Completion
 
-Người phê duyệt có thể chấp nhận rủi ro còn lại trong một thời gian, nhưng chủ sở hữu vẫn phải:
+An approver may accept residual risk for a window, yet the owner must still:
 
-- Triển khai và duy trì kiểm soát bù.
-- Theo dõi điều kiện hết hiệu lực.
-- Cập nhật trạng thái và bằng chứng.
-- Thực hiện kế hoạch khắc phục.
-- Báo ngay nếu rủi ro thay đổi hoặc kiểm soát không còn hoạt động.
+- Implement and sustain compensating controls.
+- Watch expiration and review triggers.
+- Update status and evidence.
+- Execute the remediation plan.
+- Escalate immediately if risk rises or controls fail.
 
-“Đã được duyệt” không có nghĩa công việc kết thúc. Nó bắt đầu một giai đoạn **theo dõi có trách nhiệm**.
+“Approved” does not finish the work. It begins a period of **accountable stewardship**.
 
-## 7. Thời hạn, điều kiện xem lại và thu hồi ngoại lệ
+## 7. Expiration, Review Conditions, and Revocation
 
-Một ngoại lệ không có hạn dùng dễ trở thành quy tắc ngầm. Hồ sơ cần có **ngày hết hạn hoặc điều kiện kết thúc rõ ràng**, và một lịch xem lại trước khi tới hạn.
+An exception without an expiration date silently turns into an unwritten rule. Every record needs an **explicit expiration date or termination condition** plus an earlier review checkpoint.
 
-### Ba loại mốc cần phân biệt
+### Three Milestones to Distinguish
 
-- **Ngày hết hạn (expiry):** thời điểm sau đó ngoại lệ không còn được coi là hợp lệ nếu chưa phê duyệt lại.
-- **Ngày xem lại (review date):** thời điểm chủ sở hữu đánh giá tiến độ, kiểm soát và mức rủi ro; có thể sớm hơn ngày hết hạn.
-- **Sự kiện kích hoạt (trigger):** sự kiện khiến phải đánh giá lại ngay, dù chưa tới ngày xem lại.
+- **Expiry:** timestamp after which the exception is no longer valid unless re-approved.
+- **Review date:** scheduled checkpoint where the owner reviews progress, controls, and risk posture; may precede expiry.
+- **Trigger event:** occurrence forcing immediate re-evaluation regardless of review date.
 
-Ví dụ trigger:
+Example triggers:
 
-- Có advisory bảo mật mới liên quan đến phụ thuộc.
-- Biện pháp kiểm soát bị vô hiệu hóa hoặc alert không hoạt động.
-- Dịch vụ được mở rộng sang môi trường hoặc nhóm người dùng mới.
-- Có sự cố, near miss hoặc phát hiện mới làm thay đổi đánh giá khả năng/hậu quả.
-- Phiên bản thay thế đã được xác minh tương thích.
-- Hợp đồng đối tác hoặc yêu cầu nghiệp vụ thay đổi.
-- Người sở hữu rủi ro hoặc người phê duyệt thay đổi vai trò.
+- A new security advisory affects the dependency.
+- A compensating control breaks or alerting stops working.
+- The service expands to a new environment or user cohort.
+- An incident, near miss, or new finding changes likelihood/impact.
+- The replacement version passes compatibility checks.
+- Partner contracts or business requirements change.
+- Risk owner or approver changes roles.
 
-### Khi ngoại lệ hết hạn
+### When an Exception Expires
 
-Không nên mặc định tự động kéo dài. Chủ sở hữu cần chọn một trong các trạng thái:
+Never auto-extend by default. The owner must resolve into one of these states:
 
-1. **Closed/Resolved:** yêu cầu ban đầu đã được đáp ứng, kiểm tra xác nhận và ngoại lệ được đóng.
-2. **Renewed/Approved again:** vẫn cần ngoại lệ; đánh giá lại rủi ro, cập nhật kiểm soát và xin phê duyệt mới.
-3. **Revoked:** rủi ro không còn được chấp nhận; dừng luồng liên quan, rollback hoặc áp dụng phương án tránh rủi ro.
-4. **Expired:** thời hạn đã qua mà chưa có quyết định gia hạn; hệ thống cần xử lý theo policy, không tự coi là còn hiệu lực.
+1. **Closed / Resolved:** original requirement is met, verified, and exception closed.
+2. **Renewed / Re-approved:** exception still needed; risk is reassessed, controls updated, and fresh approval obtained.
+3. **Revoked:** risk is no longer acceptable; shut down the affected path, roll back, or apply an avoidance measure.
+4. **Expired:** deadline passed without renewal approval; policy tooling must surface and handle it rather than treating it as active.
 
-Nếu một ngoại lệ hết hạn nhưng dịch vụ vẫn tiếp tục chạy, đó là một tình trạng cần được nhìn thấy và xử lý. Đừng để trường ngày hết hạn chỉ mang tính trang trí.
+If an exception expires while the service keeps running silently, that condition must be visible and addressed. Never leave expiry dates as decorative fields.
 
-### Ví dụ vòng đời ngoại lệ
+### Example Exception Lifecycle
 
 ```mermaid
 stateDiagram-v2
@@ -345,44 +345,44 @@ stateDiagram-v2
     Revoked --> [*]
 ```
 
-Tên trạng thái có thể khác nhau giữa công cụ quản lý. Điều quan trọng là phân biệt **đang chờ**, **đã được phê duyệt**, **đang theo dõi**, **đã hết hạn**, **đã thu hồi** và **đã giải quyết**.
+Exact status names vary across tracking tools. What matters is distinguishing **pending**, **approved**, **monitored**, **expired**, **revoked**, and **resolved**.
 
-## 8. Gắn hồ sơ ngoại lệ với PR, issue và quality gate
+## 8. Linking Exception Records to PRs, Issues, and Quality Gates
 
-Ngoại lệ cần liên kết với nơi phát sinh và nơi theo dõi công việc. Nếu chỉ tồn tại trong một cuộc trò chuyện, nhóm khác hoặc người trực ca sau khó tìm được lý do.
+Exceptions must link directly to where changes are made and tracked. Keeping them in chat threads makes rationale invisible to other teams or future on-call engineers.
 
-Một cách tổ chức có thể là:
+A practical structure links:
 
-- **Issue/risk record:** mô tả rủi ro, phạm vi, owner, approver, expiry, controls và remediation.
-- **PR:** liên kết tới hồ sơ ngoại lệ; giải thích phần nào trong diff dựa trên quyết định đó.
-- **ADR:** lưu quyết định kiến trúc có tác động lâu dài, các lựa chọn và lý do.
-- **CI/quality gate:** liên kết exception ID với finding cụ thể; xác minh suppression/waiver không rộng hơn phạm vi được duyệt.
-- **Runbook/monitoring:** hướng dẫn phản ứng nếu kiểm soát bù phát hiện vấn đề.
+- **Issue / risk record:** describes risk, scope, owner, approver, expiry, controls, and remediation.
+- **PR:** links to the exception record and explains which diff lines rely on that decision.
+- **ADR:** records long-lived architectural choices, alternatives, and rationale.
+- **CI / quality gate:** binds exception ID to a concrete finding and verifies suppressions stay within approved scope.
+- **Runbook / monitoring:** instructs responders if compensating controls detect trouble.
 
-### Ví dụ PR có ngoại lệ
+### Example PR Referencing an Exception
 
-Một mô tả PR phù hợp có thể nêu:
+A clear PR description might state:
 
-> “PR này giữ nguyên phiên bản parser cũ trong dịch vụ `invoice-renderer` theo ngoại lệ `EXC-2026-014`. Ngoại lệ chỉ áp dụng cho dịch vụ và môi trường production đã ghi trong hồ sơ; các dịch vụ mới không được dùng phụ thuộc này. Kiểm soát bù gồm giới hạn nguồn template, giới hạn kích thước đầu vào và quyền filesystem tối thiểu. Chủ sở hữu theo dõi remediation `INV-482`; ngoại lệ hết hạn ngày đã ghi trong hồ sơ. Bằng chứng cấu hình và test validation được đính kèm.”
+> “This PR retains the legacy parser version in `invoice-renderer` under exception `EXC-2026-014`. The exception applies strictly to this service in production; new services may not adopt this dependency. Compensating controls include trusted template sources, input size caps, and least-privilege filesystem permissions. Remediation is tracked in `INV-482`; expiration matches the date in the record. Configuration evidence and validation tests are attached.”
 
-PR cũng cần cho thấy code/config thực tế khớp phạm vi ngoại lệ. Một link tới ticket không đủ nếu diff mở rộng dependency sang một dịch vụ khác hoặc tắt thêm rule không nằm trong quyết định.
+The PR must also match the approved scope in actual code/config. Linking a ticket is insufficient if the diff introduces the dependency into another service or disables unrelated analyzer rules.
 
-### Quality gate có thể hỗ trợ ngoại lệ có kiểm soát
+### Quality Gates Can Enforce Controlled Exceptions
 
-Với finding analyzer đã được xác minh là false positive, hệ thống có thể hỗ trợ suppression theo finding ID, đường dẫn hoặc rule cụ thể. Nhưng cần:
+For findings verified as false positives, tooling can allow scoped suppressions by finding ID, file path, or specific rule. Ensure:
 
-- Giữ rule bật cho phần còn lại.
-- Liên kết suppression với exception/risk record.
-- Giới hạn phạm vi tối thiểu.
-- Có lý do và thời hạn nếu công cụ hỗ trợ.
-- Kiểm tra định kỳ finding còn tồn tại hay đã thay đổi fingerprint.
-- Không cho suppression che những finding mới không liên quan.
+- Rules stay enabled everywhere else.
+- Suppressions link to an exception/risk record.
+- Scope stays minimal.
+- Rationale and expiration are recorded where tooling supports them.
+- Findings are periodically re-checked to see if they vanished or changed fingerprints.
+- Suppressions never mask unrelated new findings.
 
-Nếu công cụ không hỗ trợ expiry hoặc liên kết hồ sơ, nhóm cần cơ chế kiểm tra ngoài, ví dụ danh sách ngoại lệ được review định kỳ. Không giả định một annotation suppression tự hết hạn nếu ngôn ngữ hoặc analyzer không có hành vi đó.
+If tooling lacks expiry or record linking, use an external periodic review list. Never assume an inline suppression annotation auto-expires unless the language or analyzer explicitly supports it.
 
-### Ví dụ cấu hình suppression có phạm vi
+### Example Scoped Suppression Configuration
 
-Đây là cấu trúc khái niệm, không phải cú pháp của một analyzer:
+Conceptual structure, not specific analyzer syntax:
 
 ```yaml
 suppression:
@@ -395,287 +395,286 @@ suppression:
   reviewRequired: true
 ```
 
-Một finding được miễn vì false positive không giống một lỗ hổng thật được chấp nhận. Hồ sơ cần nói rõ **đã xác minh không có vi phạm** hay **vi phạm tồn tại nhưng rủi ro được chấp nhận tạm thời**. Hai quyết định này có căn cứ và trách nhiệm khác nhau.
+Waiving a verified false positive differs fundamentally from accepting a real vulnerability. The record must clarify whether **no violation exists** or **a violation exists and its risk is temporarily accepted**. Those two decisions rest on different evidence and authority.
 
-## 9. Quy trình đề xuất và phê duyệt ngoại lệ
+## 9. Exception Proposal and Approval Workflow
 
-Một quy trình nhất quán giúp nhóm xử lý nhanh mà vẫn giữ được trách nhiệm:
+A consistent workflow helps teams move quickly without losing accountability:
 
-**Bước 1 — Phát hiện và mô tả.** Ghi rule hoặc yêu cầu chưa đáp ứng, thành phần bị ảnh hưởng, bằng chứng và thời điểm phát hiện.
+**Step 1 — Detect and describe.** Log the unmet rule or requirement, affected components, evidence, and detection time.
 
-**Bước 2 — Xác minh tình huống.** Phân biệt defect thật, false positive, thiếu bằng chứng, lỗi môi trường hay giới hạn tương thích. Không xin waiver trước khi hiểu mình đang xử lý loại vấn đề nào.
+**Step 2 — Verify the situation.** Distinguish real defects, false positives, missing evidence, environment failures, and compatibility limits. Never ask for a waiver before knowing what kind of problem you have.
 
-**Bước 3 — Xem xét lựa chọn.** Có thể sửa ngay, rollback, tắt tính năng, cô lập, thay phụ thuộc, giảm phạm vi hoặc chấp nhận tạm thời? Nêu lý do loại bỏ phương án an toàn hơn nếu có.
+**Step 3 — Evaluate alternatives.** Can we fix immediately, roll back, toggle off, isolate, swap dependencies, trim scope, or accept temporarily? Record why safer options were rejected if applicable.
 
-**Bước 4 — Đánh giá rủi ro.** Xác định khả năng, hậu quả, phạm vi, rủi ro vốn có và rủi ro còn lại sau kiểm soát.
+**Step 4 — Assess risk.** Define likelihood, impact, scope, inherent risk, and residual risk after controls.
 
-**Bước 5 — Định nghĩa kiểm soát và kế hoạch khắc phục.** Mỗi hành động có owner, cách xác minh, mốc thời gian và phương án nếu kiểm soát thất bại.
+**Step 5 — Define controls and remediation plan.** Every action needs an owner, verification method, milestone, and fallback if controls fail.
 
-**Bước 6 — Xin đúng người phê duyệt.** Chuyển hồ sơ tới người có thẩm quyền theo loại và mức rủi ro. Nếu chưa có phê duyệt, trạng thái vẫn là pending; không triển khai dựa trên giả định im lặng đồng nghĩa đồng ý.
+**Step 6 — Obtain proper approval.** Route to the rightful authority for that risk type and severity. Until approved, status remains pending; never deploy assuming silence equals consent.
 
-**Bước 7 — Liên kết với thay đổi.** Gắn exception ID vào PR, issue, CI hoặc runbook liên quan. Kiểm tra phạm vi diff không vượt phạm vi được duyệt.
+**Step 7 — Link to the change.** Reference the exception ID in PRs, issues, CI, and runbooks. Verify the diff stays within approved scope.
 
-**Bước 8 — Theo dõi trong thời hạn.** Chủ sở hữu kiểm tra controls, trigger, tiến độ remediation và báo cáo khi có thay đổi.
+**Step 8 — Monitor within validity window.** The owner monitors controls, triggers, remediation progress, and reports changes immediately.
 
-**Bước 9 — Đóng, gia hạn hoặc thu hồi.** Xác minh yêu cầu đã được đáp ứng hoặc đánh giá lại rủi ro và xin phê duyệt mới trước khi hết hạn.
+**Step 9 — Close, renew, or revoke.** Verify compliance and close, or reassess risk and seek fresh approval before expiration.
 
-### Sơ đồ quyết định
+### Decision Flow Diagram
 
 ```mermaid
 flowchart TD
-    A["Phát hiện yêu cầu chưa đáp ứng"] --> B["Xác minh defect, false positive hay giới hạn"]
-    B --> C["Có thể sửa/rollback/loại bỏ rủi ro ngay?"]
-    C -->|Có| D["Thực hiện và xác minh sửa chữa"]
-    C -->|Không| E["Đánh giá phạm vi và rủi ro"]
-    E --> F["Thiết kế kiểm soát bù và remediation"]
-    F --> G["Xin người có thẩm quyền phê duyệt"]
-    G --> H{"Được phê duyệt?"}
-    H -->|Không| I["Không dùng ngoại lệ; giảm phạm vi hoặc dừng"]
-    H -->|Có| J["Liên kết PR/CI và theo dõi"]
-    J --> K{"Đến hạn hoặc có trigger?"}
-    K -->|Không| J
-    K -->|Có| L["Đánh giá lại"]
-    L --> M{"Đã xử lý rủi ro?"}
-    M -->|Có| N["Xác minh và đóng"]
-    M -->|Chưa| O["Gia hạn có phê duyệt hoặc thu hồi"]
+    A["Detect unmet requirement"] --> B["Verify defect, false positive, or constraint"]
+    B --> C["Can fix / roll back / eliminate risk now?"]
+    C -->|Yes| D["Implement and verify fix"]
+    C -->|No| E["Assess scope and risk"]
+    E --> F["Design compensating controls and remediation"]
+    F --> G["Request approval from rightful authority"]
+    G --> H{"Approved?"}
+    H -->|No| I["Do not grant exception; reduce scope or stop"]
+    H -->|Yes| J["Link to PR/CI and monitor"]
+    J --> K{"Expired or trigger hit?"}
+    K -->|No| J
+    K -->|Yes| L["Reassess"]
+    L --> M{"Risk resolved?"}
+    M -->|Yes| N["Verify and close"]
+    M -->|No| O["Renew with approval or revoke"]
 ```
 
-Sơ đồ là quy trình khái niệm. Trong tình huống khẩn cấp, tổ chức có thể có quy trình phê duyệt nhanh, nhưng vẫn cần lưu **ai quyết định, dựa trên thông tin nào, phạm vi nào và khi nào phải xem lại**.
+This diagram shows a conceptual workflow. During emergencies, organizations may allow fast-track approval, yet must still capture **who decided, based on what information, within what scope, and when it must be reviewed**.
 
-## 10. Ngoại lệ khẩn cấp và quyết định trong sự cố
+## 10. Emergency Exceptions and Incident Decisions
 
-Trong một sự cố production, nhóm có thể cần hành động trước khi hoàn tất hồ sơ thông thường. Ví dụ, tạm tắt một kiểm tra gây lỗi triển khai để khôi phục dịch vụ, hoặc rollback một phụ thuộc vừa gây crash.
+During a production outage, teams sometimes must act before completing standard paperwork—such as temporarily bypassing a broken deployment check to restore service, or rolling back a crashing dependency.
 
-Quy trình khẩn cấp nên xác định trước:
+Predefine emergency procedures specifying:
 
-- Ai có quyền tuyên bố tình huống khẩn cấp.
-- Những loại kiểm soát nào có thể được thay đổi và giới hạn nào không được vượt qua.
-- Kênh ghi nhận quyết định trong lúc xử lý.
-- Kiểm soát tạm thời nào phải được duy trì.
-- Ai cập nhật hồ sơ sau khi dịch vụ ổn định.
-- Thời hạn hậu kiểm và điều kiện đóng ngoại lệ.
+- Who can declare an emergency.
+- Which controls may be adjusted and which boundaries remain untouchable.
+- Where real-time decisions are logged during response.
+- Which temporary safeguards stay active.
+- Who updates the formal record once service stabilizes.
+- Post-incident review deadlines and closure conditions.
 
-### Ghi nhận tối thiểu ngay trong sự cố
+### Minimum Real-Time Capture During Incidents
 
-Trong lúc cần phản ứng nhanh, tối thiểu nên lưu:
+When speed matters, record at minimum:
 
-1. Mã sự cố và thời điểm.
-2. Người chỉ huy hoặc người ra quyết định.
-3. Kiểm soát nào bị thay đổi và phạm vi ảnh hưởng.
-4. Lý do cần thay đổi ngay, cùng lựa chọn đã cân nhắc.
-5. Rủi ro mới phát sinh và biện pháp giảm thiểu.
-6. Kết quả quan sát sau thao tác và quyết định tiếp theo.
+1. Incident ID and timestamp.
+2. Incident commander or decision-maker.
+3. Which control was altered and affected scope.
+4. Why immediate action was needed and alternatives considered.
+5. Newly introduced risks and immediate mitigations.
+6. Observed outcome after the action and next steps.
 
-Sau khi ổn định, hoàn thiện hồ sơ, review độc lập khi cần và tạo công việc khôi phục kiểm soát. Một thay đổi khẩn cấp không nên trở thành cấu hình vĩnh viễn mà không ai biết.
+Once stabilized, complete the full record, obtain independent review if required, and schedule restoring the bypassed control. An emergency workaround must never silently become permanent production configuration.
 
-### Ví dụ: tạm bỏ một bước kiểm tra trong pipeline
+### Example: Temporarily Bypassing a Pipeline Step
 
-Giả sử dịch vụ CI dùng để kiểm tra dependency gặp sự cố, trong khi một bản sửa khẩn cấp cần khôi phục lỗi production. Cần phân biệt:
+Suppose a CI dependency-scanning service is down while an emergency hotfix is needed to restore production. Distinguish clearly:
 
-- **Bước quét không chạy được:** chưa có bằng chứng từ lần quét này; không được ghi “không có lỗ hổng”.
-- **Bước quét đã chạy và có finding:** có kết quả cần phân loại; không được gọi là lỗi hạ tầng.
-- **Ngoại lệ phát hành khẩn cấp:** quyết định có thẩm quyền cho phép tiếp tục trong một phạm vi nhất định, kèm kiểm tra thay thế và kế hoạch chạy bù.
+- **Scan could not run:** zero evidence from this run; never report “no vulnerabilities.”
+- **Scan ran and reported findings:** findings require triage; never label them infrastructure noise.
+- **Emergency release exception:** authorized decision allowing release within defined scope, paired with compensating checks and a backfilled scan plan.
 
-Biện pháp bù có thể gồm kiểm tra dependency lockfile bằng công cụ thay thế đã được xác minh, giới hạn thành phần thay đổi, không thêm dependency mới, review bảo mật tập trung và chạy lại scan ngay khi dịch vụ phục hồi. Các biện pháp này chỉ có giá trị nếu **phù hợp với rủi ro cụ thể** và có bằng chứng thực thi.
+Compensating controls might include inspecting dependency lockfiles with a verified alternate tool, restricting changed components, adding zero new dependencies, focused security review, and rerunning the scan immediately upon service recovery. Controls only count if **matched to the concrete risk** with recorded execution evidence.
 
-Nếu kiểm soát bị bỏ qua là yêu cầu bắt buộc theo hợp đồng hoặc quy định mà người phê duyệt không có quyền miễn, quy trình khẩn cấp nội bộ không thể tự tạo quyền miễn trừ đó. Khi không thể xác nhận thẩm quyền, phải chọn phương án an toàn hơn hoặc chuyển cấp theo quy trình phù hợp.
+If the bypassed control is mandated by external contracts or regulations that internal approvers cannot waive, an internal emergency process cannot grant immunity. When authority is uncertain, choose a safer path or escalate properly.
 
-## 11. Theo dõi ngoại lệ như một danh mục có trách nhiệm
+## 11. Managing Exceptions as an Accountable Portfolio
 
-Một nhóm có nhiều ngoại lệ cần quản lý chúng như một danh mục rủi ro, không để mỗi PR tự ghi chú riêng. Việc tổng hợp giúp nhận ra:
+Teams with multiple active exceptions must govern them as a risk portfolio rather than scattered PR comments. Portfolio tracking reveals:
 
-- Ngoại lệ nào sắp hết hạn.
-- Thành phần nào đang có nhiều rủi ro được chấp nhận.
-- Biện pháp kiểm soát nào thường xuyên thất bại.
-- Công việc remediation nào bị trễ.
-- Ngoại lệ nào đã hết lý do nhưng chưa đóng.
-- Cùng một nguyên nhân đang tạo ra nhiều ngoại lệ khác nhau.
+- Which exceptions are nearing expiration.
+- Which components accumulate high accepted risk.
+- Which controls fail repeatedly.
+- Which remediation plans are slipping.
+- Which exceptions no longer have justification yet remain open.
+- Where one underlying root cause generates multiple exceptions.
 
-### Các chỉ số hữu ích
+### Useful Portfolio Metrics
 
-| Chỉ số | Câu hỏi hỗ trợ | Cách diễn giải thận trọng |
+| Metric | Question Supported | Careful Interpretation |
 | --- | --- | --- |
-| Số ngoại lệ đang hiệu lực theo mức rủi ro | Nhóm đang chấp nhận bao nhiêu rủi ro? | Cần xem phạm vi và hậu quả, không chỉ tổng số |
-| Tỷ lệ ngoại lệ quá hạn | Quy trình theo dõi có hoạt động không? | Một ngoại lệ quá hạn ở hệ thống trọng yếu có thể quan trọng hơn nhiều ngoại lệ style |
-| Thời gian trung bình tới khi đóng | Nợ/ngoại lệ tồn tại bao lâu? | Phân bố có thể lệch; xem từng trường hợp quan trọng |
-| Tỷ lệ kiểm soát bù được xác minh | Các biện pháp giảm thiểu có thực sự hoạt động? | Phải xác định tiêu chí “đã xác minh” |
-| Số lần gia hạn | Ngoại lệ tạm có đang trở thành lâu dài? | Gia hạn không tự động sai, nhưng cần xem lại giả định và phương án gốc |
-| Sự cố liên quan ngoại lệ | Rủi ro được chấp nhận có xảy ra không? | Không có sự cố không chứng minh rủi ro bằng không |
-| Remediation trễ hạn | Năng lực xử lý rủi ro có đủ không? | Cần phân tích phụ thuộc, nguồn lực và ưu tiên |
+| Active exceptions by risk tier | How much risk is the team carrying? | Examine scope and impact, not raw count alone |
+| Overdue exception rate | Is tracking discipline working? | One overdue critical-system exception matters more than several minor style waivers |
+| Mean time to close | How long do exceptions/debt linger? | Distributions skew; inspect critical cases individually |
+| Verified compensating control rate | Do mitigations actually function? | Define what counts as “verified” explicitly |
+| Renewal count | Are temporary waivers turning permanent? | Renewals are not automatically wrong, yet demand revisiting assumptions and fixes |
+| Incidents linked to exceptions | Are accepted risks materializing? | Zero incidents does not prove zero risk |
+| Overdue remediation items | Is capacity sufficient to retire risk? | Analyze dependencies, resourcing, and priority |
 
-Không dùng số lượng ngoại lệ thấp làm mục tiêu duy nhất. Nếu nhóm sợ tạo hồ sơ, họ có thể ngừng ghi nhận thay vì giảm rủi ro. Mục tiêu là **minh bạch, có kiểm soát và xử lý đúng ưu tiên**.
+Never treat “fewer exceptions” as the sole target. If teams feel punished for logging exceptions, they stop recording risk rather than reducing it. The objective is **transparency, control, and risk-aligned prioritization**.
 
-### Rà soát định kỳ
+### Periodic Portfolio Reviews
 
-Một buổi rà soát danh mục có thể:
+A portfolio review session can:
 
-1. Xem ngoại lệ sắp hết hạn hoặc đã quá hạn.
-2. Kiểm tra bằng chứng controls và trạng thái remediation.
-3. Đánh giá trigger mới, thay đổi kiến trúc, dữ liệu và môi trường.
-4. Xác định ngoại lệ có thể đóng hoặc thu hẹp phạm vi.
-5. Chọn trường hợp cần escalation vì rủi ro vượt mức chấp nhận.
-6. Cập nhật owner, approver và thời hạn tiếp theo.
+1. Inspect expiring or overdue exceptions.
+2. Verify control evidence and remediation progress.
+3. Evaluate new triggers, architectural shifts, data changes, and environment changes.
+4. Identify exceptions ready to close or narrow in scope.
+5. Escalate cases where risk exceeds tolerance.
+6. Refresh owners, approvers, and upcoming review dates.
 
-Tần suất cần phù hợp với mức rủi ro. Một ngoại lệ ảnh hưởng dữ liệu nhạy cảm có thể cần theo dõi thường xuyên hơn một waiver style cục bộ. Không áp dụng lịch hàng quý cho mọi trường hợp chỉ vì thuận tiện.
+Review cadence must match risk severity. An exception touching sensitive data may need frequent checks rather than waiting for a convenient quarterly review.
 
-## 12. Ví dụ xuyên suốt: chấp nhận tạm thời một phụ thuộc cũ
+## 12. End-to-End Example: Temporarily Accepting a Legacy Dependency
 
-Giả sử nhóm phát triển dịch vụ tạo hóa đơn. Một thư viện PDF đang dùng đã hết thời gian hỗ trợ. Phiên bản thay thế còn được hỗ trợ nhưng có khác biệt trong cách xuống dòng và nhúng font, nên hóa đơn lịch sử có thể đổi hình thức nếu thay ngay. Nhóm phải cân bằng **rủi ro tiếp tục dùng thư viện cũ** với **rủi ro làm sai tài liệu đã phát hành**.
+Suppose a team builds an invoice-generation service. Its current PDF library reached end-of-support. The supported replacement changes line wrapping and font embedding, altering historical invoice appearance if swapped immediately. The team must balance **risk of keeping the legacy library** against **risk of breaking issued document fidelity**.
 
-### 12.1. Xác minh vấn đề
+### 12.1. Verify the Facts
 
-Nhóm cần thu thập:
+Gather:
 
-- Phiên bản và trạng thái hỗ trợ của thư viện.
-- Advisory bảo mật có liên quan, điều kiện khai thác và việc dịch vụ có dùng đường bị ảnh hưởng không.
-- Nguồn dữ liệu đi vào bộ dựng PDF, đặc biệt trường nào do người dùng hoặc đối tác kiểm soát.
-- Quyền filesystem, network và quyền truy cập dữ liệu của tiến trình.
-- Phạm vi hóa đơn bị ảnh hưởng và yêu cầu bảo toàn bản đã phát hành.
-- Kết quả thử nghiệm phiên bản thay thế với các mẫu hóa đơn đại diện.
+- Exact library version and support status.
+- Relevant security advisories, exploit conditions, and whether the service uses affected code paths.
+- Data sources feeding the PDF renderer, especially fields controlled by users or partners.
+- Filesystem, network, and data privileges of the rendering process.
+- Scope of affected invoices and archival integrity requirements.
+- Test results running the replacement against representative invoice templates.
 
-Chỉ biết “đã hết hỗ trợ” chưa đủ để kết luận mức rủi ro cụ thể; cũng không đủ để kết luận có thể tiếp tục an toàn. Cần đánh giá mức phơi nhiễm và hậu quả theo thực tế dịch vụ.
+Knowing only “end-of-support” is not enough to gauge concrete risk—nor enough to assume continuing is safe. Assess real exposure and impact inside the live service.
 
-### 12.2. So sánh phương án
+### 12.2. Compare Options
 
-| Phương án | Lợi ích | Rủi ro/chi phí |
+| Option | Benefit | Risk / Cost |
 | --- | --- | --- |
-| Thay ngay thư viện mới | Loại bỏ phụ thuộc cũ sớm | Có thể đổi nội dung/định dạng hóa đơn; cần kiểm thử và xác nhận tương thích |
-| Tắt chức năng tạo PDF tạm thời | Loại bỏ đường thực thi có rủi ro | Gián đoạn quy trình hóa đơn và hoạt động kinh doanh |
-| Giữ thư viện cũ không kiểm soát | Tránh thay đổi hành vi ngay | Không giảm rủi ro từ phụ thuộc hết hỗ trợ |
-| Giữ tạm với kiểm soát bù và thời hạn ngắn | Có thời gian xác minh thay thế | Rủi ro còn lại vẫn tồn tại; cần kiểm soát và giám sát thực sự |
+| Swap immediately to new library | Eliminates legacy dependency early | Alters invoice layout/formatting; needs compatibility verification |
+| Disable PDF generation temporarily | Removes vulnerable execution path | Disrupts invoicing and business operations |
+| Keep legacy library unchecked | Avoids immediate behavior change | Leaves unsupported-dependency exposure unmitigated |
+| Retain briefly with compensating controls and short expiry | Buys time to verify replacement | Residual risk persists; demands real controls and monitoring |
 
-### 12.3. Định nghĩa kiểm soát bù
+### 12.3. Define Compensating Controls
 
-Nhóm có thể đề xuất:
+The team can propose:
 
-- Chỉ nhận template từ nguồn đã xác thực; không cho người dùng tải lên template tùy ý.
-- Kiểm tra và giới hạn kích thước, số trang, font và loại tài nguyên tham chiếu.
-- Chạy renderer trong container/tiến trình có quyền tối thiểu, filesystem riêng và network bị giới hạn.
-- Giới hạn CPU, memory và thời gian xử lý để tránh làm cạn tài nguyên.
-- Theo dõi lỗi bất thường, crash, thời gian tạo file và đầu vào bị từ chối.
-- Giữ bản sao hóa đơn đã phát hành theo quy trình lưu trữ hiện hành; không âm thầm dựng lại lịch sử bằng thư viện mới.
-- Kiểm thử tương thích trên tập mẫu đại diện và lên kế hoạch chuyển đổi sau khi có xác nhận.
+- Accept templates only from authenticated sources; block arbitrary user-uploaded templates.
+- Validate and cap input sizes, page counts, fonts, and referenced resources.
+- Run the renderer inside a least-privilege container/process with isolated filesystem and restricted network access.
+- Cap CPU, memory, and execution timeouts to prevent resource exhaustion.
+- Monitor unexpected errors, crashes, render durations, and rejected inputs.
+- Retain issued invoice archives under current storage workflows; never silently regenerate historical invoices with the new library.
+- Run compatibility tests on representative templates and schedule migration once verified.
 
-Mỗi kiểm soát phải được kiểm tra bằng cấu hình, test hoặc bằng chứng vận hành. Nếu container có quyền truy cập toàn bộ filesystem, việc ghi “đã cô lập” trong hồ sơ không làm giảm rủi ro.
+Every control must be verified via configuration, tests, or operational checks. If the container can still read/write the whole filesystem, writing “isolated” in the exception record reduces zero risk.
 
-### 12.4. Ghi quyết định và điều kiện kết thúc
+### 12.4. Document the Decision and Exit Conditions
 
-Một quyết định có thể viết:
+A clear decision statement reads:
 
-> “Chấp nhận tạm thời việc dùng thư viện PDF hiện tại chỉ trong dịch vụ `invoice-renderer`, do phiên bản thay thế chưa được xác minh tương thích với mẫu hóa đơn đã phát hành. Rủi ro còn lại là khả năng lỗ hổng của thư viện cũ ảnh hưởng tới tiến trình tạo hóa đơn. Kiểm soát bù gồm giới hạn nguồn template/đầu vào, quyền tiến trình tối thiểu, cô lập tài nguyên và giám sát lỗi. Nhóm hóa đơn sở hữu việc nâng cấp; người có thẩm quyền theo quy trình rủi ro phê duyệt. Ngoại lệ có ngày hết hạn và phải đánh giá lại ngay khi có advisory liên quan hoặc khi kiểm thử tương thích hoàn tất. Nếu kiểm soát bù không hoạt động, dừng đường tạo PDF hoặc áp dụng phương án khẩn cấp đã duyệt.”
+> “Temporarily accept continued use of the current PDF library strictly within `invoice-renderer`, because replacement compatibility with issued invoice templates is not yet verified. Residual risk is potential exploitation of legacy library flaws impacting invoice rendering. Compensating controls include strict template/input limits, least-privilege process execution, resource isolation, and error monitoring. The invoicing team owns the upgrade; authorized risk governance approves per policy. The exception carries an explicit expiration date and must be reassessed immediately upon relevant advisories or completion of compatibility tests. If compensating controls fail, halt PDF generation or trigger the approved contingency plan.”
 
-Đây là ví dụ diễn đạt, không phải quyết định thật hoặc khuyến nghị cho một thư viện cụ thể. **Người phê duyệt phải dựa trên thông tin đã xác minh và quyền hạn thực tế**. Nếu rủi ro vượt mức cho phép, nhóm cần dừng hoặc giảm phạm vi thay vì kéo dài ngoại lệ.
+This is illustrative wording, not a real decision or recommendation for any library. **Approvers must rely on verified facts and real authority.** If risk exceeds tolerance, stop or narrow scope instead of stretching the exception.
 
-### 12.5. Theo dõi và đóng
+### 12.5. Monitor and Close
 
-Trong thời hạn, nhóm:
+During the validity window, the team:
 
-1. Kiểm tra định kỳ cấu hình cô lập và alert.
-2. Theo dõi advisory mới và sự cố liên quan.
-3. Chạy test tương thích với phiên bản thay thế.
-4. Lưu kết quả kiểm thử trên mẫu hóa đơn đã được phê duyệt.
-5. Triển khai theo kế hoạch chuyển đổi và kiểm tra dữ liệu đầu ra.
-6. Đóng ngoại lệ chỉ sau khi xác minh dịch vụ không còn dùng phụ thuộc cũ trong phạm vi đã nêu.
+1. Periodically verifies isolation configurations and alerts.
+2. Watches new advisories and related incidents.
+3. Runs compatibility tests against the replacement library.
+4. Saves test results on approved invoice samples.
+5. Executes the cutover plan and verifies output integrity.
+6. Closes the exception only after confirming the legacy dependency is gone from the specified scope.
 
-Nếu phát hiện thư viện cũ bị khai thác hoặc biện pháp cô lập thất bại, trigger yêu cầu đánh giá ngay; không chờ tới ngày hết hạn.
+If active exploitation is detected or isolation breaks, trigger immediate re-evaluation—never wait for expiration.
 
-## 13. Giao tiếp về ngoại lệ mà không đổ lỗi
+## 13. Communicating About Exceptions Without Blame
 
-Ngoại lệ thường liên quan đến áp lực thời gian, thiếu nguồn lực hoặc quyết định trước đây. Nếu thảo luận theo hướng tìm người có lỗi, mọi người có xu hướng giấu thông tin hoặc né ghi nhận rủi ro. Mục tiêu của hồ sơ là giúp tổ chức **hiểu tình trạng và đưa ra quyết định có trách nhiệm**, không tạo một bản kiểm điểm cá nhân.
+Exceptions often arise under time pressure, resource limits, or past architectural decisions. Framing discussions around who messed up encourages hiding issues or dodging formal risk records. The goal of recording exceptions is helping the organization **see its actual posture and make accountable decisions**, never writing personal reprimands.
 
-### Mô tả sự kiện và tác động, tránh phán xét
+### State Facts and Impact Without Judgment
 
-| Cách viết thiếu hữu ích | Cách viết có thể hành động |
+| Unhelpful Phrasing | Actionable Phrasing |
 | --- | --- |
-| “Team trước làm sai nên giờ không nâng cấp được.” | “Phiên bản hiện tại phụ thuộc API cũ; nâng cấp làm thay đổi output ở ba mẫu hóa đơn đã xác nhận.” |
-| “Dev quên viết test.” | “Đường xử lý timeout chưa có test; lần gần nhất request bị retry đã tạo hai bản ghi.” |
-| “Security bắt buộc quá nhiều rule.” | “Rule này đang chặn một finding; cần xác minh false positive hay rủi ro thật và xác định phạm vi miễn trừ nếu có.” |
-| “Cứ tạm bỏ đi, chắc không sao.” | “Đề xuất ngoại lệ trong phạm vi X, với rủi ro Y, kiểm soát Z và thời hạn T; chờ người có thẩm quyền phê duyệt.” |
+| “The previous team wrote bad code so now we can’t upgrade.” | “Current version relies on legacy APIs; upgrading alters output across three approved invoice templates.” |
+| “Dev forgot tests.” | “The timeout path lacks tests; the latest retried request created duplicate records.” |
+| “Security adds too many blocking rules.” | “This rule flagged a finding; we need to verify false positive vs. real risk and define scoped handling if valid.” |
+| “Let’s just skip it, probably fine.” | “Proposing an exception scoped to X, with risk Y, controls Z, and expiration T; awaiting authorized approval.” |
 
-### Trao đổi đủ thông tin cho từng đối tượng
+### Tailor Information to Each Audience
 
-- **Nhóm phát triển:** biết hành vi cần giữ, code nào chịu ảnh hưởng, kiểm soát nào phải triển khai.
-- **Reviewer/maintainer:** biết lý do, phạm vi diff, bằng chứng test và điều kiện chấp nhận.
-- **Vận hành/on-call:** biết tín hiệu cảnh báo, cách phản ứng, giới hạn và điều kiện rollback.
-- **Người phê duyệt:** biết lựa chọn, hậu quả, rủi ro còn lại, kiểm soát, thời hạn và quyền hạn cần dùng.
-- **Nhóm phụ thuộc/client:** biết API hoặc hành vi nào được duy trì, thay đổi hay sắp hết hỗ trợ.
+- **Development team:** knows which behavior to preserve, affected code, and controls to implement.
+- **Reviewers / maintainers:** know rationale, diff bounds, test evidence, and acceptance criteria.
+- **Operations / on-call:** know warning signals, response steps, limits, and rollback conditions.
+- **Approvers:** know options, consequences, residual risk, controls, expiration, and required authority.
+- **Dependent teams / clients:** know which APIs or behaviors remain supported, changed, or scheduled for deprecation.
 
-Không cần gửi toàn bộ chi tiết kỹ thuật cho mọi người. Nhưng người chịu trách nhiệm phải có đủ thông tin để thực hiện công việc và nhận biết khi điều kiện đã thay đổi.
+Not everyone needs every low-level detail. Yet every accountable party needs enough information to perform their duty and notice when assumptions change.
 
-### Khi có bất đồng
+### Handling Disagreements
 
-Nếu nhóm phát triển và người phê duyệt đánh giá rủi ro khác nhau:
+When developers and approvers assess risk differently:
 
-1. Làm rõ các giả định khác nhau.
-2. Tìm dữ liệu hoặc phép thử có thể xác minh.
-3. Xem lại phạm vi và khả năng giảm thiểu.
-4. Chuyển cấp theo quy trình nếu quyền quyết định không rõ.
-5. Ghi lại ý kiến khác biệt và quyết định cuối cùng.
+1. Surface the differing assumptions explicitly.
+2. Gather verifiable data or run a targeted test.
+3. Re-examine scope narrowing and additional mitigations.
+4. Escalate per governance when decision authority is unclear.
+5. Record dissenting views alongside the final decision.
 
-Không nên xóa ý kiến phản biện khỏi hồ sơ chỉ vì quyết định đã được đưa ra. Một ghi nhận ngắn về giả định còn tranh luận giúp lần review sau hiểu vì sao quyết định có thể cần thay đổi.
+Never erase dissenting rationale once a choice is made. Briefly recording debated assumptions helps future reviewers see what might invalidate the decision later.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách làm phù hợp |
+| Mistake | Why It Is Dangerous | Better Practice |
 | --- | --- | --- |
-| Ghi “được team đồng ý” nhưng không có người phê duyệt | Không rõ ai có thẩm quyền và ai chịu trách nhiệm | Ghi vai trò/người phê duyệt và căn cứ thẩm quyền |
-| Ngoại lệ không có phạm vi | Có thể bị áp dụng cho thành phần khác | Giới hạn module, rule, môi trường và luồng dữ liệu |
-| Không có ngày hết hạn | Quyết định tạm trở thành mặc định | Đặt expiry, review date và trigger |
-| Chỉ ghi rủi ro vốn có | Không biết kiểm soát đã giảm được gì | Ghi residual risk và bằng chứng controls |
-| Ghi “đã có monitoring” mà không thử alert | Tín hiệu có thể không ai nhận hoặc không hành động | Kiểm tra alert, owner, runbook và diễn tập khi phù hợp |
-| Dùng suppression rộng cho một finding | Có thể che lỗi mới không liên quan | Giới hạn finding/rule/path tối thiểu |
-| Chấp nhận rủi ro mà không có remediation | Không có đường thoát khỏi ngoại lệ tạm | Tạo issue, owner, mốc và điều kiện hoàn tất |
-| Tự gia hạn vì chưa kịp sửa | Không đánh giá lại giả định hoặc mức rủi ro | Đánh giá và phê duyệt lại trước khi hết hạn |
-| Coi rerun pass là đã hết flaky | Bỏ qua bằng chứng lần fail đầu | Lưu lịch sử, điều tra nguyên nhân và xác minh độ ổn định |
-| Dùng ngoại lệ nội bộ để bỏ yêu cầu bắt buộc bên ngoài | Người phê duyệt có thể không có quyền miễn | Xác định thẩm quyền và chuyển cấp phù hợp |
-| Đóng ngoại lệ chỉ vì ticket remediation hoàn tất | Có thể chưa xác minh trạng thái triển khai | Kiểm tra code/config thực tế và bằng chứng sau triển khai |
-| Đo thành công bằng số ngoại lệ giảm | Có thể khuyến khích không ghi nhận rủi ro | Đánh giá chất lượng kiểm soát, thời gian xử lý và sự minh bạch |
+| Writing “team agreed” with no named approver | Unclear authority and accountability | Name approver role/person and basis of authority |
+| Scope-free exceptions | Silently spreads to unrelated components | Lock module, rule, environment, and data flow |
+| No expiration date | Temporary choices harden into defaults | Set expiry, review date, and triggers |
+| Logging only inherent risk | Unclear how much controls actually mitigate | Document residual risk and control evidence |
+| Claiming “monitoring exists” without testing alerts | Signals go unseen or unacted upon | Test alerts, owners, runbooks, and drills |
+| Broad suppressions for one finding | Hides unrelated new defects | Restrict to minimal finding/rule/path |
+| Accepting risk with no remediation plan | Zero exit path from temporary deviation | Create issue, owner, milestone, completion criteria |
+| Auto-renewing because fixes slipped | Skips revisiting assumptions and risk | Reassess and re-approve prior to expiry |
+| Treating a passing rerun as fixed flakiness | Erases evidence of the initial failure | Track history, diagnose root cause, verify stability |
+| Using internal waivers for external mandates | Approver may lack legal/contract authority | Verify authority and escalate appropriately |
+| Closing exception when remediation ticket closes | Deployment state may be unverified | Inspect live code/config and post-deploy evidence |
+| Measuring success by fewer logged exceptions | Discourages recording real risks | Measure control quality, resolution time, transparency |
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài 1 — Phân loại tình huống
+### Exercise 1 — Classifying Scenarios
 
-Một analyzer báo null dereference trong phương thức gọi wrapper đã được chứng minh luôn trả về giá trị không null. Một finding khác báo thư viện đang dùng có lỗ hổng liên quan tới đường xử lý dữ liệu do người dùng kiểm soát. Hãy phân biệt false positive và rủi ro thật; nêu bằng chứng cần thu thập và cách xử lý cho từng trường hợp.
+An analyzer reports a null dereference inside a method calling a wrapper proven always to return non-null. Another finding flags a library vulnerability on a code path processing user-controlled input. Distinguish false positive vs. real risk; list evidence to collect and handling steps for each.
 
-### Bài 2 — Viết mô tả rủi ro
+### Exercise 2 — Writing a Risk Description
 
-Một service dùng thư viện hết hỗ trợ nhưng chỉ nhận dữ liệu từ một đối tác. Viết mô tả rủi ro theo bốn thành phần: tài sản, tình huống/mối đe dọa, điểm yếu và hậu quả. Liệt kê dữ liệu còn thiếu để đánh giá khả năng xảy ra và phạm vi ảnh hưởng.
+A service runs an unsupported library but receives data from only one partner. Write a risk description covering all four parts: asset, threat/scenario, weakness, and impact. List missing data needed to assess likelihood and blast radius.
 
-### Bài 3 — Chọn phương án xử lý
+### Exercise 3 — Choosing a Risk Response
 
-Một test tích hợp bắt buộc bị blocked do DB test không sẵn sàng trong khi cần phát hành bản sửa lỗi production. So sánh tránh, giảm thiểu, chuyển giao/chia sẻ và chấp nhận. Nêu điều kiện nào khiến việc phát hành phải dừng và ai cần phê duyệt theo quy trình của tổ chức.
+A required integration test is blocked by a test DB outage while a production hotfix needs shipping. Compare avoid, mitigate, transfer/share, and accept. State stop conditions that must halt release and who must approve under organizational policy.
 
-### Bài 4 — Hoàn thiện hồ sơ ngoại lệ
+### Exercise 4 — Completing an Exception Record
 
-Tạo một bản ghi cho việc tạm giữ phiên bản thư viện cũ. Hồ sơ phải có rule, phạm vi, lý do, rủi ro vốn có/còn lại, controls, owner, approver, expiry, trigger, remediation issue và bằng chứng. Không dùng dữ liệu ví dụ như thể đó là kết quả đã được xác minh.
+Draft a record for temporarily retaining a legacy library version. Include rule, scope, rationale, inherent/residual risk, controls, owner, approver, expiry, triggers, remediation issue, and evidence. Do not treat illustrative placeholders as verified facts.
 
-### Bài 5 — Kiểm tra biện pháp bù
+### Exercise 5 — Verifying Compensating Controls
 
-Nhóm ghi “đã có monitoring” để chấp nhận một ngoại lệ. Hãy thiết kế phép kiểm tra chứng minh log được thu, alert được phát, người nhận được thông báo và runbook có thể thực hiện. Phân biệt khả năng phát hiện với khả năng ngăn chặn.
+A team writes “monitoring is in place” to justify an exception. Design checks proving logs are collected, alerts fire, responders are notified, and runbooks execute cleanly. Distinguish detection capability from prevention capability.
 
-### Bài 6 — Xác định quyền phê duyệt
+### Exercise 6 — Identifying Approval Authority
 
-Một reviewer kỹ thuật đồng ý với waiver style, nhưng PR đồng thời xin bỏ một security gate. Hãy xác định vì sao hai quyết định có thể cần người phê duyệt khác nhau. Nêu cách xử lý khi không rõ người có thẩm quyền.
+A technical reviewer approves a style waiver, yet the PR also asks to bypass a security gate. Explain why these two decisions may require different approvers. Describe how to proceed when authority is unclear.
 
-### Bài 7 — Hết hạn và gia hạn
+### Exercise 7 — Expiration and Renewal
 
-Một ngoại lệ hết hạn sau 30 ngày nhưng remediation chưa hoàn thành. Hãy lập các lựa chọn đóng, gia hạn hoặc thu hồi; nêu thông tin phải đánh giá lại, bằng chứng controls và cách tránh gia hạn tự động.
+An exception reaches its 30-day expiry while remediation remains incomplete. Lay out options to close, renew, or revoke; specify what must be re-evaluated, control evidence required, and how to prevent silent auto-renewal.
 
-### Bài 8 — Ngoại lệ khẩn cấp
+### Exercise 8 — Emergency Exception
 
-Trong sự cố, nhóm tạm bỏ một bước quét dependency để khôi phục dịch vụ. Hãy ghi nhận quyết định tối thiểu trong lúc xử lý và hồ sơ hậu kiểm. Giải thích vì sao “scan không chạy” không thể được báo thành “không có lỗ hổng”.
+During an outage, the team temporarily bypasses dependency scanning to restore service. Record the minimal real-time decision and post-incident record. Explain why “scan did not run” must never be reported as “zero vulnerabilities.”
 
-### Bài 9 — Theo dõi danh mục
+### Exercise 9 — Portfolio Governance
 
-Một nhóm có 20 ngoại lệ, trong đó 5 ngoại lệ đã quá hạn, 3 ngoại lệ được gia hạn hai lần và 2 ngoại lệ không có bằng chứng kiểm soát bù. Hãy đề xuất cách phân loại và ưu tiên xử lý. Không chỉ xếp hạng theo số lượng; xem mức rủi ro và phạm vi ảnh hưởng.
+A team carries 20 active exceptions: 5 are overdue, 3 were renewed twice, and 2 lack evidence for compensating controls. Propose how to triage and prioritize remediation. Never rank by count alone—weigh risk tier and blast radius.
 
-### Bài 10 — Viết thông điệp cho các bên liên quan
+### Exercise 10 — Stakeholder Communication
 
-Soạn một cập nhật ngắn cho nhóm phát triển, vận hành và người phê duyệt về một ngoại lệ đang hiệu lực. Mỗi nhóm cần biết thông tin gì để thực hiện trách nhiệm? Giữ nội dung khách quan, nêu rõ giới hạn và tránh đổ lỗi.
+Draft a concise update for developers, operations, and approvers regarding an active exception. What does each group need to know to fulfill its responsibilities? Keep the tone objective, state limits clearly, and avoid blame.
 
-**Tiêu chí tự đánh giá:** lời giải phải nối được **yêu cầu chưa đáp ứng → rủi ro cụ thể → lựa chọn xử lý → kiểm soát bù → người chịu trách nhiệm/phê duyệt → thời hạn và trigger → bằng chứng đóng**. Một câu “đã được chấp nhận” không đủ nếu thiếu phạm vi, thẩm quyền và kế hoạch theo dõi.
+**Self-assessment criteria:** solutions must connect **unmet requirement → concrete risk → response option → compensating controls → owner/approver → expiration and triggers → closure evidence**. Simply writing “accepted” is insufficient without scope, authority, and a tracking plan.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Ghi nhận ngoại lệ là cách làm cho rủi ro được nhìn thấy và quản lý có trách nhiệm.** Trước khi chấp nhận, hãy xác minh vấn đề, mô tả khả năng và hậu quả, xem xét phương án tránh hoặc giảm thiểu, rồi ghi rõ phạm vi, rủi ro còn lại, kiểm soát bù, chủ sở hữu, người phê duyệt và thời hạn. Liên kết hồ sơ với PR, issue, CI và runbook; theo dõi trigger; đóng, gia hạn hoặc thu hồi dựa trên bằng chứng. Một ngoại lệ được duyệt không làm cho defect biến mất và không thay thế yêu cầu bắt buộc nằm ngoài thẩm quyền. Mục tiêu là giúp các nhóm cộng tác minh bạch, hiểu trách nhiệm và giữ phần mềm **đáng tin cậy, dễ hiểu và dễ thay đổi**.
-
+**Recording exceptions makes risk visible and governable.** Before accepting risk, verify the issue, state likelihood and impact, consider avoidance or mitigation, and document scope, residual risk, compensating controls, owner, approver, and expiration. Link records to PRs, issues, CI, and runbooks; monitor triggers; and close, renew, or revoke based on evidence. An approved exception never erases a defect and never overrides external obligations outside an approver’s authority. The goal is transparent collaboration, clear accountability, and keeping software **reliable, understandable, and changeable**.

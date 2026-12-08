@@ -1,113 +1,113 @@
-# Rút gọn phần mô hình không phục vụ quyết định cần thiết
+# Trimming Model Parts That Do Not Serve the Required Decisions
 
-Một Domain Model tốt không phải là bản sao đầy đủ của thế giới nghiệp vụ. Nó là mô hình có chọn lọc, giúp hệ thống diễn đạt và thực thi những quyết định mà một Bounded Context chịu trách nhiệm. Khi mô hình chứa quá nhiều thuộc tính, quan hệ, trạng thái và abstraction không ảnh hưởng đến quyết định nghiệp vụ, người đọc khó nhận ra điều gì thực sự quan trọng. Mỗi thay đổi cũng trở nên tốn kém vì nhiều thành phần phải được cập nhật dù quy tắc cốt lõi không đổi.
+A good Domain Model is not a complete replica of the business world. It is a selective model that helps the system express and execute the decisions a Bounded Context is responsible for. When a model contains too many attributes, relationships, states, and abstractions that do not affect business decisions, readers struggle to see what actually matters. Every change also becomes costly because many parts must be updated even when the core rule has not changed.
 
-Trong Domain-Driven Design (DDD), rút gọn mô hình không có nghĩa là làm nghèo hiểu biết nghiệp vụ hoặc xóa dữ liệu tùy tiện. Đó là quá trình xác định quyết định nào cần được hỗ trợ, tìm ra khái niệm và quy tắc thực sự tham gia vào quyết định ấy, rồi loại bỏ hoặc chuyển những chi tiết không thuộc trách nhiệm của mô hình. Mô hình có thể nhỏ hơn về số lượng khái niệm nhưng sâu hơn về ngữ nghĩa: mỗi khái niệm có vai trò rõ, hành vi có tên đúng và bất biến được bảo vệ tại nơi phù hợp.
+In Domain-Driven Design (DDD), trimming the model does not mean impoverishing business understanding or arbitrarily deleting data. It is the process of identifying which decisions must be supported, finding the concepts and rules that genuinely participate in those decisions, and removing or relocating details outside the model's responsibility. The model can be smaller in concept count yet deeper in semantics: each concept has a clear role, behaviors have accurate names, and invariants are protected in the right places.
 
-## 1. Domain Model tồn tại để hỗ trợ quyết định nghiệp vụ
+## 1. A Domain Model Exists to Support Business Decisions
 
-Một hệ thống có thể lưu rất nhiều dữ liệu về một khách hàng, đơn hàng hoặc khoản vay. Nhưng không phải dữ liệu nào cũng cần xuất hiện trong Domain Model của mọi Bounded Context.
+A system may store vast amounts of data about a customer, order, or loan. Yet not all of that data needs to appear in the Domain Model of every Bounded Context.
 
-Hãy xét một hệ thống xét duyệt tín dụng. Quyết định cần đưa ra là:
+Consider a credit underwriting system. The decision to make is:
 
-> Có cấp khoản tín dụng này cho người nộp đơn hay không, với hạn mức và điều kiện nào?
+> Should this credit facility be granted to the applicant, at what limit, and under what terms?
 
-Để hỗ trợ quyết định đó, mô hình có thể cần:
+To support that decision, the model may need:
 
-- Thu nhập đủ điều kiện đã được xác minh.
-- Nghĩa vụ nợ hiện tại.
-- Lịch sử thanh toán có liên quan.
-- Mức rủi ro theo chính sách tín dụng.
-- Hạn mức tối đa được phép cấp.
-- Trạng thái và kết quả thẩm định.
+- Verified eligible income.
+- Current debt obligations.
+- Relevant payment history.
+- Risk tier per credit policy.
+- Maximum permitted limit.
+- Underwriting status and outcome.
 
-Màn hình của nhân viên có thể cần thêm ảnh đại diện, ngôn ngữ ưa thích, lịch sử đăng nhập, địa chỉ nhận thư và nhiều dữ liệu khác. Những dữ liệu này có thể quan trọng với các use case khác, nhưng không nhất thiết thuộc mô hình quyết định cấp tín dụng.
+A staff UI screen may additionally need profile avatar, preferred language, login history, mailing address, and other data. Those fields may matter for other use cases, yet they do not necessarily belong in the credit decision model.
 
-Nếu đưa tất cả vào một Applicant Aggregate chỉ vì chúng cùng nói về một người, mô hình sẽ trở thành một kho dữ liệu lớn thay vì một mô hình có trách nhiệm rõ.
+Packing everything into one `Applicant` Aggregate simply because all of it describes one person turns the model into a giant data bucket rather than a model with clear responsibilities.
 
-### 1.1. Câu hỏi kiểm tra một khái niệm
+### 1.1. Questions to Test a Concept
 
-Với mỗi khái niệm, thuộc tính hoặc quan hệ trong mô hình, hãy hỏi:
+For every concept, attribute, or relationship in the model, ask:
 
-1. Nó tham gia vào quyết định nghiệp vụ nào?
-2. Nó bảo vệ bất biến nào?
-3. Nó giúp diễn đạt một quy tắc hoặc chính sách nào?
-4. Nếu bỏ nó khỏi mô hình này, quyết định có thay đổi hoặc mất khả năng giải thích không?
-5. Nếu vẫn cần dữ liệu đó, nó thuộc Bounded Context, read model hay hệ thống lưu trữ nào?
+1. Which business decision does it participate in?
+2. Which invariant does it protect?
+3. Which rule or policy does it help express?
+4. If it is removed from this model, does the decision change or lose explainability?
+5. If that data is still needed, which Bounded Context, read model, or storage system owns it?
 
-Nếu không thể chỉ ra một vai trò cụ thể, khái niệm đó cần được xem xét. Nó có thể là dữ liệu chỉ phục vụ giao diện, chi tiết persistence, metadata kỹ thuật hoặc một khái niệm chưa được hiểu đúng.
+If no specific role can be identified, that concept warrants scrutiny. It may be UI-only data, a persistence detail, technical metadata, or a misunderstood concept.
 
-### 1.2. Mô hình không phải sơ đồ dữ liệu của toàn doanh nghiệp
+### 1.2. A Model Is Not an Enterprise-Wide Data Schema
 
-Một người có thể được mô tả khác nhau trong các Bounded Context:
+One person can be represented differently across Bounded Contexts:
 
-| Bounded Context | Khái niệm trung tâm | Câu hỏi cần hỗ trợ |
+| Bounded Context | Central Concept | Question to Support |
 |---|---|---|
-| Customer Care | Customer Profile | Nhân viên cần thông tin gì để hỗ trợ khách? |
-| Credit Assessment | Credit Applicant | Hồ sơ có đáp ứng chính sách tín dụng không? |
-| Billing | Bill-to Party | Ai chịu trách nhiệm thanh toán? |
-| Identity | Account / Principal | Danh tính này có được xác thực không? |
+| Customer Care | Customer Profile | What info do agents need to assist the customer? |
+| Credit Assessment | Credit Applicant | Does the application satisfy credit policy? |
+| Billing | Bill-to Party | Who is responsible for payment? |
+| Identity | Account / Principal | Is this identity authenticated? |
 
-Các context có thể chia sẻ một định danh tham chiếu, nhưng không cần chia sẻ một Entity khổng lồ với mọi thuộc tính. Mỗi mô hình chọn những khái niệm phù hợp với trách nhiệm của nó.
+Contexts can share a reference identifier without sharing a giant Entity carrying every attribute. Each model selects the concepts aligned with its responsibility.
 
-## 2. Phân biệt mô hình sâu với mô hình rộng
+## 2. Distinguishing a Deep Model from a Wide Model
 
-Mô hình rộng có thể chứa nhiều lớp, trường và quan hệ nhưng vẫn không thể hiện được quy tắc quan trọng. Mô hình sâu tập trung vào một số khái niệm có ý nghĩa, mỗi khái niệm giúp diễn đạt nhiều quyết định liên quan.
+A wide model can contain many classes, fields, and relationships while still failing to express important rules. A deep model focuses on a few meaningful concepts, each helping express multiple related decisions.
 
-| Mô hình rộng nhưng nông | Mô hình sâu và tập trung |
+| Wide but Shallow Model | Deep and Focused Model |
 |---|---|
-| Nhiều DTO và Entity phản ánh mọi cột dữ liệu | Một số khái niệm miền có trách nhiệm rõ |
-| Service tự kiểm tra và thay đổi nhiều field | Hành vi nằm trong Entity/Aggregate hoặc Domain Service |
-| Một trạng thái có thể được gán tùy ý | State transition được bảo vệ bởi bất biến |
-| Quan hệ được tạo vì dữ liệu có liên quan | Quan hệ tồn tại vì quy tắc cần chúng |
-| Mọi màn hình dùng chung một model | Read model được thiết kế theo nhu cầu truy vấn |
-| Thêm abstraction để biểu diễn mọi biến thể | Abstraction chỉ xuất hiện khi có ý nghĩa nghiệp vụ |
+| Many DTOs and Entities mirroring every column | A few domain concepts with clear responsibilities |
+| Services inspect and mutate many fields directly | Behavior lives inside Entity/Aggregate or Domain Service |
+| Status can be assigned arbitrarily | State transitions are protected by invariants |
+| Relationships exist just because data is related | Relationships exist because rules require them |
+| Every screen shares one model | Read models are designed around query needs |
+| Abstractions added for every variation | Abstractions appear only when carrying business meaning |
 
-Độ sâu không đo bằng số lượng pattern hoặc số tầng class. Một Value Object nhỏ như CreditLimit có thể làm mô hình sâu hơn nếu nó gom được ý nghĩa, đơn vị và quy tắc hạn mức vào một khái niệm rõ ràng.
+Depth is not measured by pattern count or class hierarchy depth. A small Value Object like `CreditLimit` can deepen the model if it consolidates limit meaning, currency, and rules into one clear concept.
 
-## 3. Bắt đầu từ quyết định, không bắt đầu từ danh sách field
+## 3. Start from Decisions, Not from Field Lists
 
-Khi nhận yêu cầu xây dựng một tính năng, cách dễ làm nhưng dễ dẫn đến mô hình rộng là hỏi: “Màn hình cần những trường nào?” Câu hỏi này hữu ích cho API hoặc read model, nhưng chưa đủ để thiết kế Domain Model.
+When receiving a feature request, the easiest path—and the easiest way into a wide model—is asking: "Which fields does the screen need?" That question is useful for APIs or read models, yet insufficient for designing a Domain Model.
 
-Hãy bắt đầu bằng việc mô tả quyết định:
+Start by describing the decision:
 
-- Ai đưa ra quyết định?
-- Quyết định được đưa ra trong tình huống nào?
-- Những lựa chọn hợp lệ là gì?
-- Dữ kiện nào có thể làm thay đổi kết quả?
-- Quy tắc nào giới hạn lựa chọn?
-- Hệ thống phải giải thích hoặc lưu lại điều gì sau quyết định?
+- Who makes the decision?
+- In what situation is the decision made?
+- What are the valid options?
+- Which facts can change the outcome?
+- Which rules constrain the options?
+- What must the system explain or record after the decision?
 
-Ví dụ với xét duyệt tín dụng:
+Example in credit underwriting:
 
-| Quyết định | Dữ kiện có ảnh hưởng |
+| Decision | Influencing Facts |
 |---|---|
-| Hồ sơ có đủ điều kiện sơ bộ không? | Tuổi theo quy định, loại sản phẩm, tình trạng xác minh |
-| Khả năng trả nợ có đạt ngưỡng không? | Thu nhập đủ điều kiện, nghĩa vụ nợ, chi phí sinh hoạt theo chính sách |
-| Mức rủi ro thuộc nhóm nào? | Lịch sử thanh toán, dữ liệu tín dụng được phép sử dụng, mô hình rủi ro |
-| Hạn mức tối đa là bao nhiêu? | Khả năng trả nợ, chính sách sản phẩm, giới hạn pháp lý |
-| Hồ sơ được duyệt hay từ chối? | Kết quả các bước và quyền phê duyệt |
+| Does the application pass initial eligibility? | Regulatory age, product type, verification status |
+| Does repayment capacity meet the threshold? | Eligible income, debt obligations, living expenses per policy |
+| Which risk tier does it fall into? | Payment history, permitted credit bureau data, risk model |
+| What is the maximum credit limit? | Repayment capacity, product policy, legal caps |
+| Is the application approved or rejected? | Step outcomes and approval authority |
 
-Một field chỉ nên nằm trong mô hình quyết định nếu nó có ý nghĩa với một hoặc nhiều quy tắc này, hoặc cần thiết để giải thích, kiểm toán và tái dựng quyết định.
+A field belongs in the decision model only if it matters to one or more of these rules, or is required to explain, audit, and reconstruct the decision.
 
-## 4. Truy vết từ quyết định đến khái niệm
+## 4. Tracing from Decisions to Concepts
 
-Một kỹ thuật hữu ích là tạo bảng truy vết:
+A useful technique is building a traceability table:
 
-| Quyết định | Quy tắc | Khái niệm miền | Hành vi |
+| Decision | Rule | Domain Concept | Behavior |
 |---|---|---|---|
-| Tính khả năng trả nợ | Nghĩa vụ định kỳ phải được tính theo chính sách | Income, DebtObligation, RepaymentCapacity | calculateCapacity() |
-| Xác định hạn mức | Không vượt giới hạn sản phẩm và khả năng trả nợ | CreditLimit, ProductPolicy | determineLimit() |
-| Phê duyệt hồ sơ | Chỉ hồ sơ đủ điều kiện và đúng quyền mới được duyệt | CreditApplication, ApprovalAuthority | approve() |
-| Từ chối hồ sơ | Phải có mã lý do hợp lệ | Decision, RejectionReason | reject() |
+| Compute repayment capacity | Recurring obligations must be calculated per policy | Income, DebtObligation, RepaymentCapacity | `calculateCapacity()` |
+| Determine credit limit | Cannot exceed product cap or repayment capacity | CreditLimit, ProductPolicy | `determineLimit()` |
+| Approve application | Only eligible applications with proper authority may be approved | CreditApplication, ApprovalAuthority | `approve()` |
+| Reject application | Must include a valid reason code | Decision, RejectionReason | `reject()` |
 
-Nếu một thuộc tính không thể liên kết với quyết định, quy tắc hoặc yêu cầu lưu vết nào, có thể nó không thuộc mô hình này.
+If an attribute cannot be linked to any decision, rule, or audit requirement, it may not belong in this model.
 
-Không phải mọi khái niệm đều cần một class riêng. Một giá trị đơn giản có thể là field nếu nó không có ngữ nghĩa hoặc hành vi riêng. Ngược lại, một khái niệm có quy tắc và được dùng ở nhiều nơi có thể xứng đáng trở thành Value Object hoặc Domain Service.
+Not every concept needs its own class. A simple value can remain a field if it has no distinct semantics or behavior. Conversely, a rule-bearing concept reused across places may deserve to become a Value Object or Domain Service.
 
-## 5. Ví dụ trước khi rút gọn: Applicant Aggregate ôm quá nhiều dữ liệu
+## 5. Example Before Trimming: An Applicant Aggregate Holding Too Much Data
 
-Giả sử ban đầu hệ thống tạo một Applicant class để chứa tất cả dữ liệu tìm thấy trong các hệ thống khác nhau:
+Suppose initially the system creates an `Applicant` class holding all data found across various systems:
 
 ~~~java
 public class Applicant {
@@ -136,20 +136,20 @@ public class Applicant {
 }
 ~~~
 
-Class này trộn lẫn dữ liệu hồ sơ khách hàng, định danh, chăm sóc khách hàng, lịch sử đăng nhập, việc làm, thu nhập, nghĩa vụ nợ và quyết định tín dụng. Nó có thể khiến mọi thay đổi ở một context ảnh hưởng đến những context khác.
+This class mixes customer profile data, identity, customer care, login history, employment, income, debt obligations, and credit decisions. It can cause changes in one context to impact other contexts.
 
-Vấn đề không nằm ở việc class có nhiều field theo một con số tuyệt đối. Vấn đề là các field phục vụ những mục tiêu khác nhau và không cùng một tập bất biến.
+The problem is not an absolute count of fields. The problem is that the fields serve different goals and do not share one set of invariants.
 
-Ví dụ:
+For example:
 
-- Đổi ngôn ngữ hiển thị không nên làm thay đổi logic xét duyệt.
-- Thêm một support ticket không nên yêu cầu tải toàn bộ lịch sử tín dụng.
-- Cập nhật ảnh đại diện không nên ghi lại Aggregate đang xét duyệt.
-- Thay đổi nghĩa vụ nợ có thể ảnh hưởng khả năng trả nợ và cần được xác minh theo quy tắc tín dụng.
+- Changing display language should not alter underwriting logic.
+- Adding a support ticket should not require loading entire credit history.
+- Updating an avatar should not write to an Aggregate undergoing underwriting.
+- Changing debt obligations can affect repayment capacity and must be verified per credit rules.
 
-## 6. Rút gọn mô hình theo trách nhiệm
+## 6. Trimming the Model by Responsibility
 
-Thay vì giữ một Applicant chứa mọi thứ, hãy xác định mô hình nào sở hữu quyết định tín dụng. Một mô hình minh họa có thể là:
+Instead of keeping an `Applicant` that holds everything, identify which model owns the credit decision. An illustrative model could be:
 
 ~~~java
 public final class CreditApplication {
@@ -173,45 +173,45 @@ public final class CreditApplication {
 }
 ~~~
 
-Mô hình này tập trung vào hồ sơ và quyết định tín dụng. ApplicantReference có thể chỉ chứa định danh cần thiết để liên kết với context sở hữu hồ sơ khách hàng. Thông tin trình bày như avatar hoặc ngôn ngữ không cần nằm trong Aggregate này.
+This model focuses on the application and credit decision. `ApplicantReference` may contain only the identifier needed to link to the context owning customer profiles. Presentation details like avatar or language do not need to live inside this Aggregate.
 
-Đây là ví dụ khái niệm. Trong hệ thống thật, cần quyết định CreditPolicy là Domain Service, Policy object hay một collaborator được truyền vào; cũng cần xác định việc quyết định có thuộc vòng đời Aggregate hay một use case khác.
+This is a conceptual example. In a real system, you must decide whether `CreditPolicy` is a Domain Service, Policy object, or injected collaborator, and determine whether assessment belongs to the Aggregate lifecycle or another use case.
 
-### 6.1. Những gì được giữ lại?
+### 6.1. What Is Kept?
 
-- Định danh hồ sơ.
-- Tham chiếu đến người nộp đơn.
-- Khoản tín dụng được yêu cầu.
-- Vị thế tài chính đã xác minh.
-- Quyết định và lý do.
+- Application identifier.
+- Reference to the applicant.
+- Requested credit amount.
+- Verified financial position.
+- Decision and rationale.
 
-### 6.2. Những gì được chuyển ra?
+### 6.2. What Is Moved Out?
 
-- Avatar và ngôn ngữ: Customer Profile hoặc read model.
-- Lịch sử đăng nhập: Identity/Security context.
-- Support ticket: Customer Care context.
-- Thông tin hiển thị cho danh sách hồ sơ: query projection.
-- Chi tiết lưu trữ như createdAt/updatedAt kỹ thuật: persistence metadata nếu không có ý nghĩa nghiệp vụ.
+- Avatar and language: Customer Profile or read model.
+- Login history: Identity/Security context.
+- Support tickets: Customer Care context.
+- Display info for application lists: query projection.
+- Storage details like technical `createdAt`/`updatedAt`: persistence metadata if devoid of business meaning.
 
-### 6.3. Những gì không được xóa khỏi hệ thống?
+### 6.3. What Must Not Be Deleted from the System?
 
-Rút gọn Aggregate không đồng nghĩa xóa dữ liệu nguồn. Lịch sử đăng nhập có thể cần cho bảo mật; hồ sơ hỗ trợ có thể cần cho chăm sóc khách hàng; ảnh và địa chỉ có thể cần cho một use case khác. Chúng chỉ không cần nằm trong mô hình quyết định tín dụng.
+Trimming an Aggregate does not mean deleting source data. Login history may be needed for security; support records may be needed for customer care; photos and addresses may be needed for another use case. They simply do not belong inside the credit decision model.
 
-## 7. Phân biệt dữ liệu quyết định với dữ liệu hiển thị
+## 7. Distinguishing Decision Data from Display Data
 
-Một dữ liệu có thể cần cho màn hình nhưng không cần cho quyết định. Điều này không làm dữ liệu đó vô ích; nó chỉ gợi ý một mô hình đọc khác.
+A piece of data may be needed for a screen without being needed for a decision. That does not make the data useless; it simply points to a separate read model.
 
-Ví dụ, màn hình danh sách hồ sơ có thể hiển thị:
+For example, an application list screen might display:
 
-- Tên người nộp đơn.
-- Ảnh đại diện.
-- Mã hồ sơ.
-- Số tiền yêu cầu.
-- Trạng thái xử lý.
-- Nhân viên phụ trách.
-- Thời điểm cập nhật gần nhất.
+- Applicant name.
+- Profile avatar.
+- Application code.
+- Requested amount.
+- Processing status.
+- Assigned officer.
+- Last updated time.
 
-Query service có thể tổng hợp dữ liệu từ Credit Assessment và Customer Profile thành một projection:
+A query service can combine data from Credit Assessment and Customer Profile into a projection:
 
 ~~~java
 public record CreditApplicationListItem(
@@ -225,25 +225,25 @@ public record CreditApplicationListItem(
 ) {}
 ~~~
 
-Projection phục vụ hiển thị không cần trở thành Aggregate. Nó có thể được tạo từ nhiều nguồn, tối ưu cho truy vấn và cập nhật theo chiến lược read model.
+A projection serving UI display does not need to be an Aggregate. It can be assembled from multiple sources, optimized for queries, and updated via a read-model strategy.
 
-### 7.1. Command model và read model có mục tiêu khác nhau
+### 7.1. Command Models and Read Models Have Different Goals
 
 | Command/Domain Model | Read Model |
 |---|---|
-| Bảo vệ quyết định và bất biến | Trả dữ liệu thuận tiện cho truy vấn |
-| Có hành vi nghiệp vụ | Thường là projection dữ liệu |
-| Tập trung vào consistency của Aggregate | Có thể chấp nhận eventual consistency |
-| Chỉ giữ dữ kiện cần cho hành vi | Có thể tổng hợp nhiều context |
-| Thay đổi theo quy tắc miền | Thay đổi theo nhu cầu hiển thị và báo cáo |
+| Protects decisions and invariants | Returns data convenient for queries |
+| Holds business behavior | Typically a data projection |
+| Focuses on Aggregate consistency | Can accept eventual consistency |
+| Keeps only facts needed for behavior | Can aggregate across multiple contexts |
+| Changes with domain rules | Changes with display and reporting needs |
 
-Không nên nhồi mọi trường hiển thị vào Aggregate chỉ để tránh viết query projection. Cũng không nên dùng read model làm nguồn sự thật để thực hiện quyết định quan trọng nếu nó có thể bị trễ.
+Do not stuff display fields into an Aggregate just to avoid writing a query projection. Likewise, do not use a read model as the source of truth for critical decisions if it may lag.
 
-## 8. Một khái niệm nên tồn tại khi có ngữ nghĩa
+## 8. A Concept Should Exist When It Has Semantics
 
-Rút gọn không phải là xóa mọi class nhỏ. Một khái niệm đáng giữ khi nó giúp diễn đạt ý nghĩa hoặc bảo vệ quy tắc mà kiểu dữ liệu nguyên thủy không thể hiện rõ.
+Trimming does not mean deleting every small class. A concept is worth keeping when it helps express meaning or protect a rule that primitive types do not capture cleanly.
 
-Ví dụ, thay vì dùng BigDecimal cho mọi loại tiền:
+For example, instead of using `BigDecimal` for every monetary value:
 
 ~~~java
 public record Money(
@@ -264,42 +264,42 @@ public record Money(
 }
 ~~~
 
-Money có ý nghĩa miền: số tiền luôn gắn với tiền tệ và phép cộng cần kiểm tra cùng loại tiền. Đây là abstraction có ích.
+`Money` carries domain meaning: an amount is always bound to a currency, and addition checks matching currencies. This is a useful abstraction.
 
-Ngược lại, tạo một class ApplicantDisplayLabel chỉ bọc một String, không có quy tắc hoặc ngữ nghĩa riêng và chỉ được dùng ở một chỗ có thể không tạo thêm giá trị. Hãy cân nhắc dựa trên ý nghĩa, không dựa trên mong muốn “mỗi field một class”.
+Conversely, creating an `ApplicantDisplayLabel` class that merely wraps a `String`, carries no distinct rules or semantics, and is used in one place may add no value. Decide based on meaning, not a desire for "one class per field."
 
-### 8.1. Dấu hiệu một abstraction có giá trị
+### 8.1. Signs an Abstraction Adds Value
 
-- Có tên nghiệp vụ được chuyên gia hiểu.
-- Có quy tắc hoặc bất biến riêng.
-- Gom nhiều thao tác liên quan vào một khái niệm.
-- Ngăn việc sử dụng sai kiểu hoặc sai đơn vị.
-- Làm cho hành vi của Aggregate rõ hơn.
-- Được dùng lại ở nhiều nơi với cùng ngữ nghĩa.
+- It has a business name understood by experts.
+- It carries its own rules or invariants.
+- It groups related operations into one concept.
+- It prevents misusing types or units.
+- It makes Aggregate behavior clearer.
+- It is reused across places with the same semantics.
 
-### 8.2. Dấu hiệu abstraction có thể thừa
+### 8.2. Signs an Abstraction May Be Redundant
 
-- Chỉ đổi tên một kiểu nguyên thủy mà không thêm ngữ nghĩa.
-- Không có hành vi, bất biến hoặc ranh giới rõ.
-- Chỉ tồn tại để tuân theo một pattern.
-- Tạo nhiều lớp chuyển tiếp nhưng không làm rõ use case.
-- Thay đổi cùng lúc với class duy nhất đang sử dụng nó.
+- It merely renames a primitive type without adding semantics.
+- It has no behavior, invariants, or clear boundary.
+- It exists solely to comply with a pattern.
+- It adds pass-through layers without clarifying the use case.
+- It always changes alongside the single class that uses it.
 
-Một abstraction có thể bắt đầu nhỏ và trở nên có giá trị khi quy tắc xuất hiện. Không cần dự đoán tất cả biến thể tương lai.
+An abstraction can start small and earn its keep as rules emerge. Do not anticipate every future variation upfront.
 
-## 9. Loại bỏ quan hệ không phục vụ quyết định
+## 9. Removing Relationships That Do Not Serve Decisions
 
-Quan hệ giữa các Entity cũng có chi phí. Một mô hình có thể tạo quan hệ hai chiều giữa Applicant, Address, SupportTicket, LoginRecord, Payment và Product chỉ vì chúng có liên quan đến cùng một người.
+Relationships between Entities carry a cost too. A model can end up with bidirectional associations across `Applicant`, `Address`, `SupportTicket`, `LoginRecord`, `Payment`, and `Product` simply because they all relate to the same person.
 
-Trước khi thêm quan hệ, hãy hỏi:
+Before adding a relationship, ask:
 
-- Hành vi nào cần đi qua quan hệ này?
-- Aggregate nào sở hữu vòng đời của đối tượng liên quan?
-- Có cần tải toàn bộ đối tượng hay chỉ cần ID?
-- Quan hệ có thể được truy vấn qua repository/read model không?
-- Việc thêm quan hệ có làm tăng consistency boundary không?
+- Which behavior needs to traverse this relationship?
+- Which Aggregate owns the related object's lifecycle?
+- Do we need to load the entire object or just its ID?
+- Can the relationship be queried through a repository/read model instead?
+- Does adding the relationship expand the consistency boundary?
 
-Ví dụ, CreditApplication thường chỉ cần ApplicantId thay vì giữ toàn bộ Customer Aggregate. Khi cần hiển thị tên khách, query service có thể lấy thông tin từ Customer Profile.
+For example, `CreditApplication` usually only needs `ApplicantId` rather than holding the entire `Customer` Aggregate. When displaying the customer's name, a query service can retrieve it from Customer Profile.
 
 ~~~java
 public record ApplicantReference(ApplicantId value) {
@@ -309,35 +309,35 @@ public record ApplicantReference(ApplicantId value) {
 }
 ~~~
 
-Tham chiếu bằng ID giữ ranh giới ownership rõ ràng. Nó cũng tránh việc một Aggregate phụ thuộc trực tiếp vào vòng đời của Aggregate thuộc context khác.
+Referencing by ID keeps ownership boundaries clear. It also prevents one Aggregate from depending directly on the lifecycle of an Aggregate in another context.
 
-## 10. Không đưa mọi dữ kiện vào một Aggregate
+## 10. Do Not Put Every Fact into One Aggregate
 
-Aggregate là ranh giới nhất quán và bảo vệ bất biến. Nếu một Aggregate chứa quá nhiều dữ kiện không liên quan, transaction và cập nhật đồng thời có thể trở nên nặng nề.
+An Aggregate is a consistency boundary protecting invariants. If an Aggregate contains too many unrelated facts, transactions and concurrent updates become heavy.
 
-Ví dụ, CreditApplication không nhất thiết phải chứa toàn bộ Customer Profile và Login History. Nó chỉ cần dữ liệu tài chính đã được xác minh và tham chiếu người nộp đơn.
+For example, `CreditApplication` does not need to embed the entire Customer Profile and Login History. It only needs verified financial facts and an applicant reference.
 
-Một số dấu hiệu Aggregate đang quá rộng:
+Signs an Aggregate is too wide:
 
-- Một thay đổi giao diện làm khóa hoặc ghi lại Aggregate nghiệp vụ.
-- Nhiều nhóm người dùng cập nhật các phần không liên quan cùng lúc.
-- Aggregate cần tải một graph lớn để thực hiện hành vi nhỏ.
-- Quy tắc của một đối tượng gần như không liên quan đến các đối tượng còn lại.
-- Một transaction thường xuyên kéo dài vì cập nhật dữ liệu ngoài quyết định.
+- A UI change locks or writes to a core business Aggregate.
+- Multiple user groups edit unrelated parts concurrently.
+- The Aggregate must load a large graph to perform a small behavior.
+- Rules for one object are largely unrelated to the remaining objects.
+- A transaction routinely drags on because it updates data outside the decision.
 
-Tuy nhiên, không nên tách Aggregate chỉ để giảm số field. Nếu các đối tượng phải thay đổi nguyên tử để giữ bất biến, chúng có thể cần ở cùng consistency boundary.
+However, do not split an Aggregate solely to reduce field count. If objects must change atomically to preserve an invariant, they may need to remain in the same consistency boundary.
 
-## 11. Phân biệt dữ liệu đầu vào, dữ liệu đã xác minh và kết quả quyết định
+## 11. Distinguishing Input Data, Verified Data, and Decision Outcomes
 
-Trong một quy trình nghiệp vụ, cùng một thông tin có thể có trạng thái tin cậy khác nhau.
+Within a business workflow, the same piece of information can carry different levels of trust.
 
-Ví dụ:
+Examples:
 
-- Applicant khai thu nhập là 40 triệu đồng/tháng.
-- Hệ thống xác minh thu nhập là 36 triệu đồng/tháng.
-- Chính sách chỉ chấp nhận 34 triệu đồng/tháng sau khi điều chỉnh.
+- The applicant declares an income of 40 million VND/month.
+- The system verifies an income of 36 million VND/month.
+- Policy accepts only 34 million VND/month after adjustments.
 
-Không nên lưu tất cả vào một field income rồi ghi đè qua từng bước. Các khái niệm có ngữ nghĩa khác nhau:
+Do not store all of these in one `income` field and overwrite it at each step. The concepts have different semantics:
 
 ~~~java
 public record DeclaredIncome(Money monthlyAmount) {}
@@ -350,21 +350,21 @@ public record VerifiedIncome(
 public record EligibleIncome(Money monthlyAmount) {}
 ~~~
 
-Mô hình này có thể cần cả ba giá trị nếu hệ thống phải giải thích quyết định, kiểm toán hoặc xử lý tranh chấp. Nếu use case không cần phân biệt chúng và không có yêu cầu lưu vết, có thể không cần giữ mọi biểu diễn ở cấp Domain.
+The model may need all three values if the system must explain decisions, audit, or handle disputes. If the use case has no need to distinguish them and no traceability requirement, keeping all representations at the Domain level may be unnecessary.
 
-Điểm quan trọng là không rút gọn bằng cách làm mất sự khác nhau về ý nghĩa.
+The key is not to trim by erasing meaningful distinctions.
 
-## 12. Quyết định nào cần được giải thích?
+## 12. Which Decisions Need Explanation?
 
-Một số quyết định nghiệp vụ cần giải thích vì sao hệ thống chọn một kết quả. Trong trường hợp này, lý do quyết định là dữ kiện của mô hình, không phải metadata phụ.
+Some business decisions must explain why the system chose an outcome. In that case, decision reasons are domain facts, not secondary metadata.
 
-Ví dụ, từ chối tín dụng có thể cần:
+For example, a credit rejection may require:
 
-- Mã lý do từ chối.
-- Phiên bản chính sách đã áp dụng.
-- Các chỉ số đầu vào được phép lưu.
-- Thời điểm đánh giá.
-- Người hoặc hệ thống đưa ra quyết định.
+- Rejection reason code.
+- Applied policy version.
+- Permitted input indicators.
+- Evaluation timestamp.
+- Person or system making the decision.
 
 ~~~java
 public record CreditDecision(
@@ -376,33 +376,33 @@ public record CreditDecision(
 ) {}
 ~~~
 
-Nếu pháp luật, kiểm toán hoặc chính sách nội bộ yêu cầu lưu những dữ liệu này, không được loại bỏ chỉ vì chúng không tham gia vào phép tính cuối cùng. Chúng phục vụ khả năng giải thích và chứng minh quyết định.
+If laws, audits, or internal policies require storing these facts, do not strip them just because they do not participate in the final arithmetic calculation. They serve explainability and proof of the decision.
 
-Rút gọn mô hình cần tính đến các quyết định vận hành, tuân thủ và kiểm toán được yêu cầu, không chỉ quyết định trực tiếp của người dùng.
+Model trimming must account for required operational, compliance, and audit decisions, not just the user's immediate action.
 
-## 13. Phân biệt metadata kỹ thuật với dữ kiện nghiệp vụ
+## 13. Distinguishing Technical Metadata from Business Facts
 
-Một số trường thường xuất hiện trong Entity:
+Several fields commonly appear in Entities:
 
-| Trường | Có thể thuộc đâu? | Câu hỏi cần hỏi |
+| Field | Where Might It Belong? | Question to Ask |
 |---|---|---|
-| createdAt | Persistence hoặc Domain | Thời điểm tạo có ý nghĩa nghiệp vụ hay chỉ phục vụ kỹ thuật? |
-| updatedAt | Persistence | Có quy tắc nào phụ thuộc vào lần cập nhật cuối không? |
-| version | Persistence/concurrency | Có dùng để bảo vệ cập nhật đồng thời không? |
-| approvedAt | Domain | Có cần chứng minh thời điểm phê duyệt không? |
-| approvedBy | Domain/audit | Danh tính người duyệt có ý nghĩa và cần lưu không? |
-| correlationId | Application/Integration | Có phục vụ truy vết workflow không? |
-| rowVersion | Persistence | Có phải chi tiết optimistic locking không? |
+| `createdAt` | Persistence or Domain | Does creation time carry business meaning or only technical tracking? |
+| `updatedAt` | Persistence | Does any rule depend on the last update time? |
+| `version` | Persistence/concurrency | Is it used to protect concurrent updates? |
+| `approvedAt` | Domain | Must we prove the exact approval timestamp? |
+| `approvedBy` | Domain/audit | Is the approver's identity meaningful and required? |
+| `correlationId` | Application/Integration | Does it serve workflow tracing? |
+| `rowVersion` | Persistence | Is it an optimistic locking detail? |
 
-Không nên xóa một field chỉ vì tên nó trông kỹ thuật. Nếu nghiệp vụ dùng thời điểm phê duyệt để tính thời hạn hoặc cần danh tính người duyệt để kiểm toán, đó là dữ kiện có ý nghĩa.
+Do not remove a field solely because its name looks technical. If the business uses approval time to compute deadlines or needs the approver's identity for audits, that is a meaningful domain fact.
 
-Ngược lại, một trường phục vụ ORM không nhất thiết phải xuất hiện trong Domain Model. Có thể giữ nó ở Persistence Entity và mapping.
+Conversely, a field serving ORM needs does not have to appear in the Domain Model. It can stay in the Persistence Entity and mapping layer.
 
-## 14. Đừng rút gọn bằng cách chuyển quy tắc ra ngoài Domain
+## 14. Do Not Trim by Moving Rules Out of the Domain
 
-Một phản ứng sai khi muốn làm Domain Model nhỏ hơn là xóa hành vi khỏi Aggregate rồi đặt tất cả điều kiện vào Application Service.
+A misguided reaction when trying to shrink a Domain Model is stripping behavior out of Aggregates and putting all conditions into an Application Service.
 
-Ví dụ không tốt:
+Poor example:
 
 ~~~java
 public void approve(CreditApplication application) {
@@ -416,9 +416,9 @@ public void approve(CreditApplication application) {
 }
 ~~~
 
-Application đang tự kiểm tra trạng thái và quy tắc thu nhập. Các use case khác có thể quên hoặc áp dụng khác nhau.
+The Application Service is checking status and income rules itself. Other use cases can forget or apply them inconsistently.
 
-Nên giữ hành vi ở mô hình miền:
+Keep behavior in the domain model:
 
 ~~~java
 public void approve(CreditDecision decision, ApprovalAuthority authority) {
@@ -433,11 +433,11 @@ public void approve(CreditDecision decision, ApprovalAuthority authority) {
 }
 ~~~
 
-Ví dụ minh họa; trong thiết kế thật, có thể tách quyết định thẩm định khỏi hành vi phê duyệt cuối cùng. Mục tiêu là giữ bất biến tại nơi có trách nhiệm bảo vệ nó, không chuyển chúng thành các câu if rải rác.
+This example is illustrative; in a real design, underwriting assessment may be separated from final approval behavior. The goal is to keep invariants where they are protected, not scatter them as `if` checks.
 
-## 15. Tránh mô hình hóa quy trình bằng một tập boolean
+## 15. Avoid Modeling Processes with a Set of Booleans
 
-Một mô hình nông thường có nhiều cờ:
+A shallow model often accumulates flags:
 
 ~~~java
 public class CreditApplication {
@@ -450,9 +450,9 @@ public class CreditApplication {
 }
 ~~~
 
-Nhiều boolean cho phép tổ hợp mâu thuẫn như approved=true và rejected=true. Chúng cũng không diễn đạt thứ tự hợp lệ.
+Multiple booleans permit contradictory combinations such as `approved=true` and `rejected=true`. They also fail to express valid ordering.
 
-Nếu quy trình có state machine, hãy dùng một trạng thái có ngữ nghĩa và hành vi chuyển trạng thái:
+If a process has a state machine, use a semantic status and transition behaviors:
 
 ~~~java
 public enum ApplicationStatus {
@@ -466,15 +466,15 @@ public enum ApplicationStatus {
 }
 ~~~
 
-Enum không tự bảo vệ quy tắc. Aggregate vẫn phải quyết định chuyển trạng thái nào hợp lệ và những dữ kiện nào cần có ở mỗi bước.
+An enum does not enforce rules by itself. The Aggregate must still decide which transitions are valid and what data must be present at each step.
 
-Không phải mọi trạng thái đều phải được lưu trong một enum. Nếu một khái niệm có vòng đời độc lập, có thể nó nên là Entity hoặc Aggregate riêng. Hãy để ngữ nghĩa nghiệp vụ quyết định.
+Not every status has to live inside one enum. If a concept has an independent lifecycle, it may belong as a separate Entity or Aggregate. Let business semantics decide.
 
-## 16. Tách mô hình theo Bounded Context
+## 16. Splitting the Model by Bounded Context
 
-Một cách rút gọn hiệu quả là đưa khái niệm về đúng context sở hữu nó thay vì giữ một mô hình dùng chung cho toàn hệ thống.
+An effective way to trim is placing each concept in the context that owns it rather than keeping one shared model across the entire system.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart LR
@@ -496,117 +496,117 @@ flowchart LR
     CA --> CD
 ~~~
 
-Sơ đồ chỉ minh họa trách nhiệm. Customer Care sở hữu thông tin phục vụ chăm sóc; Identity sở hữu danh tính xác thực; Credit Assessment sở hữu dữ liệu và quyết định tín dụng. Các context giao tiếp qua contract hoặc tham chiếu phù hợp, không chia sẻ một Aggregate lớn.
+The diagram illustrates responsibilities. Customer Care owns support profile info; Identity owns authenticated identity; Credit Assessment owns credit facts and decisions. Contexts communicate via contracts or appropriate references rather than sharing one giant Aggregate.
 
-### 16.1. Không chia context theo từng bảng
+### 16.1. Do Not Split Contexts Table by Table
 
-Tách context không phải là tạo một service cho mỗi Entity. Bounded Context phản ánh ranh giới ngôn ngữ và mô hình, không phải ranh giới kỹ thuật tùy tiện.
+Splitting contexts does not mean creating one service per Entity. A Bounded Context reflects language and model boundaries, not arbitrary technical boundaries.
 
-Nếu hai nhóm khái niệm luôn thay đổi cùng nhau vì cùng một chính sách nghiệp vụ, chúng có thể thuộc cùng context. Nếu chúng có quy tắc, ownership và nhịp thay đổi khác nhau, cần xem xét ranh giới riêng.
+If two groups of concepts always change together under the same business policy, they may belong in the same context. If they have different rules, ownership, and rates of change, evaluate separate boundaries.
 
-## 17. Đặt dữ liệu không phục vụ quyết định vào đúng mô hình
+## 17. Placing Non-Decision Data in the Right Model
 
-Khi loại một field khỏi Domain Model, cần xác định nó sẽ đi đâu:
+When removing a field from a Domain Model, decide where it goes:
 
-| Loại dữ liệu | Vị trí có thể phù hợp |
+| Data Category | Potentially Suitable Location |
 |---|---|
-| Dữ liệu trình bày màn hình | Read DTO / Projection |
-| Dữ liệu tìm kiếm | Search index hoặc query model |
-| Metadata ORM | Persistence Entity |
-| Thông tin xác thực | Identity Context |
-| Lịch sử hỗ trợ | Customer Care Context |
-| Audit bắt buộc | Audit store hoặc mô hình audit |
-| Dữ liệu tích hợp | Integration contract |
-| Dữ liệu phân tích | Analytics/Warehouse |
+| Screen display data | Read DTO / Projection |
+| Search data | Search index or query model |
+| ORM metadata | Persistence Entity |
+| Authentication info | Identity Context |
+| Support history | Customer Care Context |
+| Mandatory audit | Audit store or audit model |
+| Integration data | Integration contract |
+| Analytics data | Analytics/Warehouse |
 
-Đừng mặc định chuyển mọi thứ sang một bảng JSON hoặc metadata bag. Một dữ liệu có ý nghĩa nghiệp vụ cần được đặt ở nơi có ownership và chính sách vòng đời rõ ràng.
+Do not blindly dump everything into a JSON column or metadata bag. Data with business meaning needs a clear owner and lifecycle policy.
 
-## 18. Khi nào dữ liệu phụ vẫn phải nằm trong mô hình?
+## 18. When Must Secondary Data Still Remain in the Model?
 
-Một số dữ liệu trông không trực tiếp tham gia quyết định nhưng vẫn cần thiết:
+Some data looks indirect to the calculation yet remains essential:
 
-### 18.1. Giải thích quyết định
+### 18.1. Explaining Decisions
 
-Lý do từ chối, phiên bản policy và bằng chứng xác minh có thể cần để giải thích tại sao hệ thống đưa ra kết quả.
+Rejection reasons, policy version, and verification evidence may be needed to explain why the system reached an outcome.
 
-### 18.2. Tái dựng trạng thái tại thời điểm quyết định
+### 18.2. Reconstructing State at Decision Time
 
-Nếu chính sách thay đổi theo thời gian, hệ thống có thể cần lưu snapshot dữ liệu hoặc policy version đã dùng. Nếu chỉ lưu kết quả cuối cùng, việc kiểm tra lại quyết định cũ có thể không khả thi.
+If policies change over time, the system may need to store a snapshot of input facts or the applied policy version. Storing only the final result can make auditing past decisions impossible.
 
-### 18.3. Kiểm toán và tuân thủ
+### 18.3. Auditing and Compliance
 
-Danh tính actor, thời điểm, nguồn yêu cầu và dấu vết thay đổi có thể là nghĩa vụ pháp lý hoặc nội bộ.
+Actor identity, timestamp, request origin, and change trails may be legal or internal mandates.
 
-### 18.4. Phục hồi và tích hợp
+### 18.4. Recovery and Integration
 
-Correlation ID, message ID hoặc version có thể không thuộc ngôn ngữ miền, nhưng cần ở Application/Infrastructure để retry, replay và quan sát.
+Correlation ID, message ID, or version may not belong to the domain language, yet are needed in Application/Infrastructure for retries, replays, and observability.
 
-Điều quan trọng là đặt đúng tầng. Không phải dữ liệu nào cần thiết cho hệ thống cũng cần nằm trong Domain Entity.
+What matters is placing data in the right layer. Not every piece of data needed by the system belongs inside a Domain Entity.
 
-## 19. Dấu hiệu mô hình đang có quá nhiều chi tiết
+## 19. Signs a Model Has Too Many Unnecessary Details
 
-Hãy xem xét tinh giản khi gặp các dấu hiệu:
+Consider trimming when you see:
 
-- Một Aggregate có nhiều field không được bất kỳ hành vi nào sử dụng.
-- Nhiều Entity chỉ tồn tại để phản chiếu bảng hoặc JSON.
-- Domain Service chủ yếu chuyển dữ liệu giữa các DTO.
-- Application Service chứa nhiều nhánh if để kiểm tra cùng một quy tắc.
-- Một thay đổi không liên quan buộc phải tải và lưu Aggregate lớn.
-- Các quan hệ hai chiều được tạo nhưng không phục vụ hành vi.
-- Một class có nhiều trách nhiệm từ nhiều Bounded Context.
-- Mọi màn hình đều dùng chung một object model.
-- Các abstraction không có ngôn ngữ nghiệp vụ hoặc quy tắc riêng.
-- Người mới đọc mô hình không thể trả lời nó bảo vệ quyết định nào.
+- An Aggregate has many fields never used by any behavior.
+- Multiple Entities exist solely to mirror database tables or JSON.
+- Domain Services mostly copy data between DTOs.
+- Application Services contain many `if` branches checking the same rule.
+- An unrelated edit forces loading and saving a large Aggregate.
+- Bidirectional relationships exist without serving any behavior.
+- One class carries responsibilities from multiple Bounded Contexts.
+- Every screen shares the exact same object model.
+- Abstractions lack business language or distinct rules.
+- Newcomers reading the model cannot answer which decision it protects.
 
-Một dấu hiệu riêng đáng chú ý: nếu phải giải thích một field bằng câu “nó có thể sẽ cần sau này”, hãy ghi nhận giả định đó và chờ nhu cầu thực tế thay vì tự động đưa nó vào mô hình cốt lõi.
+One telltale sign: if you justify a field with "we might need it later," record that assumption and wait for actual demand instead of putting it into the core model automatically.
 
-## 20. Dấu hiệu đã rút gọn quá mức
+## 20. Signs You Have Over-Trimmed
 
-Tinh giản quá đà cũng tạo ra mô hình nông:
+Excessive trimming also creates a shallow model:
 
-- Aggregate chỉ còn các getter/setter.
-- Quy tắc nghiệp vụ bị chuyển vào Controller hoặc Application.
-- Các kiểu tiền, số lượng, tỷ lệ hoặc khoảng thời gian bị biểu diễn bằng primitive không có đơn vị.
-- Không lưu lý do hoặc bằng chứng dù quyết định cần giải thích.
-- Một status chung thay thế nhiều khái niệm có vòng đời khác nhau.
-- Dữ liệu cần bảo vệ bất biến bị tách ra khỏi Aggregate.
-- Các context phải tự suy đoán ý nghĩa từ ID hoặc mã trạng thái.
+- Aggregates are reduced to getters/setters.
+- Business rules are pushed out to Controllers or Application Services.
+- Money, quantities, rates, or durations are represented as unitless primitives.
+- Reasons or evidence are omitted even when decisions require explanation.
+- One generic status replaces multiple concepts with distinct lifecycles.
+- Data required to enforce an invariant is separated from the Aggregate.
+- Contexts must guess meaning from raw IDs or status codes.
 
-Mục tiêu không phải là số field ít nhất. Mục tiêu là mô hình có đủ thông tin để thực hiện và giải thích các quyết định cần thiết, đồng thời không mang trách nhiệm của những context khác.
+The goal is not the fewest fields. The goal is a model with enough semantics to make and explain required decisions without carrying another context's responsibilities.
 
-## 21. Refactor mô hình một cách an toàn
+## 21. Refactoring the Model Safely
 
-Không nên xóa field hoặc quan hệ chỉ dựa trên cảm giác. Hãy thực hiện có kiểm soát:
+Do not delete fields or relationships on gut feeling. Proceed systematically:
 
-1. Liệt kê các quyết định và use case hiện tại.
-2. Truy vết field, method và association đến các quyết định đó.
-3. Tìm các field không có consumer hoặc quy tắc sử dụng.
-4. Xác định dữ liệu có cần cho audit, báo cáo, tích hợp hoặc lịch sử không.
-5. Xác định context hoặc mô hình khác sẽ sở hữu dữ liệu nếu chuyển ra.
-6. Tạo read model hoặc contract thay thế nếu use case vẫn cần dữ liệu.
-7. Chuyển hành vi và bất biến về đúng Entity/Aggregate/Domain Service.
-8. Xóa abstraction hoặc association chỉ sau khi không còn caller.
-9. Cập nhật test theo hành vi và quyết định, không chỉ theo cấu trúc class.
-10. Theo dõi thay đổi với chuyên gia nghiệp vụ để xác nhận mô hình vẫn diễn đạt đúng ngôn ngữ.
+1. List current decisions and use cases.
+2. Trace fields, methods, and associations to those decisions.
+3. Spot fields with no consumer or rule using them.
+4. Check whether data is needed for audit, reporting, integration, or history.
+5. Identify which other context or model will own the data if moved out.
+6. Create replacement read models or contracts if use cases still need the data.
+7. Move behaviors and invariants back into the right Entity/Aggregate/Domain Service.
+8. Delete abstractions or associations only after no callers remain.
+9. Update tests around behavior and decisions, not just class structure.
+10. Review changes with domain experts to confirm the model still expresses the right language.
 
-### 21.1. Thực hiện theo lát cắt use case
+### 21.1. Work by Use Case Slice
 
-Thay vì tái cấu trúc toàn bộ Applicant cùng lúc, có thể bắt đầu với use case AssessCreditApplication:
+Instead of refactoring all of `Applicant` at once, start with the `AssessCreditApplication` use case:
 
-- Xác định dữ liệu thực sự được dùng.
-- Tạo kiểu miền cho các giá trị có quy tắc.
-- Chuyển quyết định vào mô hình miền.
-- Tách dữ liệu hiển thị khỏi Aggregate.
-- Chạy test cho các trường hợp quyết định.
-- Sau đó mới xử lý các use case khác.
+- Identify data actually used.
+- Create domain types for rule-bearing values.
+- Move the decision into the domain model.
+- Separate display data from the Aggregate.
+- Run tests for decision scenarios.
+- Then tackle the remaining use cases.
 
-Cách này giảm rủi ro và giúp nhóm quan sát lợi ích của mô hình mới.
+This reduces risk and lets the team observe the benefits of the new model.
 
-## 22. Kiểm thử mô hình dựa trên quyết định
+## 22. Testing the Model Around Decisions
 
-Test nên thể hiện quy tắc và kết quả, không chỉ kiểm tra getter/setter.
+Tests should express rules and outcomes, not merely check getters/setters.
 
-Ví dụ:
+Example:
 
 ~~~java
 class CreditApplicationTest {
@@ -632,38 +632,38 @@ class CreditApplicationTest {
 }
 ~~~
 
-Ví dụ minh họa, các factory và kiểu miền được giả định đã tồn tại. Test tốt cho biết quyết định nào được đưa ra và vì sao. Nếu test chỉ xác nhận một field status đã đổi, nó có thể bỏ lỡ việc mô hình không còn bảo vệ quy tắc.
+This example is illustrative; factories and domain types are assumed to already exist. Good tests state which decision was made and why. If a test only asserts that a `status` field changed, it can miss that the model stopped protecting the rule.
 
-### 22.1. Test những gì bị loại bỏ
+### 22.1. Test What Was Moved Out
 
-Khi rút gọn, cũng cần kiểm tra các use case vẫn hoạt động:
+When trimming, also verify that use cases continue working:
 
-- Màn hình vẫn có thể lấy avatar từ Customer Profile projection.
-- Audit vẫn lưu actor và thời điểm.
-- API vẫn trả dữ liệu cần thiết.
-- Quyết định tín dụng vẫn có đủ dữ kiện và lý do.
-- Các context không truy cập trực tiếp vào persistence model của nhau.
+- Screens can still fetch avatars from the Customer Profile projection.
+- Audits still record actor and timestamp.
+- APIs still return required fields.
+- Credit decisions still carry sufficient facts and reasons.
+- Contexts do not access each other's persistence models directly.
 
-Điều này chứng minh việc chuyển trách nhiệm không làm mất khả năng của hệ thống.
+This proves shifting responsibilities did not break system capabilities.
 
-## 23. Làm việc với chuyên gia nghiệp vụ
+## 23. Working with Domain Experts
 
-Không thể xác định khái niệm thừa chỉ bằng cách nhìn code. Một field tưởng như không được sử dụng có thể đại diện cho một ngoại lệ hiếm nhưng rất quan trọng. Một quy tắc tưởng như kỹ thuật có thể thực ra là chính sách nghiệp vụ.
+You cannot spot redundant concepts simply by reading code. A seemingly unused field may represent a rare yet crucial exception. A seemingly technical rule may actually be a business policy.
 
-Khi trao đổi với chuyên gia, hãy hỏi:
+When talking with experts, ask:
 
-- Quyết định này dựa trên những dữ kiện nào?
-- Dữ kiện nào có thể thay đổi kết quả?
-- Có ngoại lệ nào cần được phân biệt?
-- Vì sao phải lưu lý do hoặc bằng chứng?
-- Khái niệm nào có ý nghĩa riêng trong ngôn ngữ của bộ phận?
-- Nếu bỏ thông tin này, có thể giải thích quyết định sau này không?
+- Which facts does this decision depend on?
+- Which facts can alter the outcome?
+- Are there exceptions that must be distinguished?
+- Why must reasons or evidence be stored?
+- Which concepts carry distinct meaning in the department's language?
+- If this information is dropped, can the decision still be explained later?
 
-Sử dụng ví dụ cụ thể và tình huống biên thay vì chỉ hỏi “field này có cần không?”. Chuyên gia nghiệp vụ có thể không quan tâm tên class, nhưng họ hiểu điều kiện, ngoại lệ và hậu quả của quyết định.
+Use concrete examples and edge scenarios instead of simply asking "is this field needed?". Domain experts may not care about class names, yet they understand conditions, exceptions, and consequences of decisions.
 
-## 24. Một ví dụ so sánh hoàn chỉnh
+## 24. A Complete Comparison Example
 
-Giả sử yêu cầu ban đầu là “nhân viên có thể duyệt hồ sơ tín dụng”. Mô hình nông có thể dẫn đến:
+Suppose the initial requirement is "staff can approve credit applications." A shallow model might lead to:
 
 ~~~java
 public void approve(String applicationId) {
@@ -674,16 +674,16 @@ public void approve(String applicationId) {
 }
 ~~~
 
-Đoạn code không cho biết:
+This code does not tell us:
 
-- Hồ sơ có đủ điều kiện không?
-- Ai có quyền duyệt hạn mức này?
-- Hạn mức được xác định thế nào?
-- Lý do từ chối được ghi ở đâu?
-- Có thể duyệt lại hồ sơ đã từ chối không?
-- Chính sách nào được áp dụng?
+- Is the application eligible?
+- Who has authority to approve this limit?
+- How is the limit determined?
+- Where are rejection reasons recorded?
+- Can a rejected application be re-approved?
+- Which policy was applied?
 
-Một mô hình tập trung hơn:
+A more focused model:
 
 ~~~java
 public final class CreditApplication {
@@ -717,47 +717,47 @@ public final class CreditApplication {
 }
 ~~~
 
-Ví dụ thể hiện một quyết định có ý nghĩa. Nó không chứa ảnh đại diện, lịch sử đăng nhập hay support ticket vì các dữ liệu đó không giúp quyết định cấp tín dụng. Nhưng nó giữ dữ kiện tài chính đã xác minh, chính sách, thẩm quyền, kết quả và thời điểm quyết định.
+The example expresses a meaningful decision. It contains no avatar, login history, or support tickets because those data points do not help decide credit approval. Yet it retains verified financial facts, policy, authority, outcome, and decision time.
 
-Trong thiết kế thật, cần xác định ApprovalAuthority kiểm tra quyền tổ chức hay giới hạn nghiệp vụ, CreditPolicy sở hữu phép đánh giá nào, và liệu thẩm định với phê duyệt có phải hai use case riêng. Những câu hỏi này cần được giải quyết bằng ngôn ngữ và quy tắc thực tế của domain.
+In a real design, you must determine whether `ApprovalAuthority` checks organizational roles or business limits, which evaluation rules `CreditPolicy` owns, and whether assessment and approval are two distinct use cases. These questions must be resolved using the domain's real language and rules.
 
-## 25. Sơ đồ quyết định có giữ một khái niệm trong Domain Model không
+## 25. Decision Flowchart: Should a Concept Stay in the Domain Model?
 
 ~~~mermaid
 flowchart TD
-    A[Khái niệm hoặc field mới] --> B{Có ảnh hưởng quyết định nghiệp vụ?}
-    B -->|Có| C{Có quy tắc hoặc ngữ nghĩa riêng?}
-    C -->|Có| D[Giữ trong Domain Model với kiểu/hành vi rõ]
-    C -->|Không| E[Giữ như dữ liệu đầu vào phù hợp]
-    B -->|Không| F{Có yêu cầu audit, tuân thủ hoặc lịch sử?}
-    F -->|Có| G[Giữ ở mô hình audit/lịch sử phù hợp]
-    F -->|Không| H{Có use case đọc hoặc trình bày cần?}
-    H -->|Có| I[Đưa vào Read Model/Projection]
-    H -->|Không| J[Không đưa vào mô hình này]
+    A[New concept or field] --> B{Affects business decision?}
+    B -->|Yes| C{Has distinct rules or semantics?}
+    C -->|Yes| D[Keep in Domain Model with clear type/behavior]
+    C -->|No| E[Keep as appropriate input data]
+    B -->|No| F{Required for audit, compliance, or history?}
+    F -->|Yes| G[Keep in appropriate audit/history model]
+    F -->|No| H{Needed by read or display use cases?}
+    H -->|Yes| I[Move to Read Model/Projection]
+    H -->|No| J[Exclude from this model]
 ~~~
 
-Sơ đồ là gợi ý để đặt câu hỏi, không phải quy tắc tự động. Một khái niệm có thể cần ở nhiều mô hình với biểu diễn khác nhau. Điều cần tránh là giữ nó trong một Aggregate chỉ vì nó tồn tại ở đâu đó trong hệ thống.
+This diagram is a prompt for asking questions, not an automated rule. A concept may be needed across multiple models with different representations. What to avoid is keeping it inside an Aggregate solely because it exists somewhere in the system.
 
-## 26. Checklist rút gọn Domain Model
+## 26. Checklist for Trimming a Domain Model
 
-- [ ] Mỗi Aggregate có trách nhiệm nghiệp vụ và bất biến xác định.
-- [ ] Các hành vi quan trọng có tên theo ngôn ngữ domain.
-- [ ] Mỗi field có thể liên kết với quyết định, quy tắc, giải thích hoặc yêu cầu lưu vết.
-- [ ] Dữ liệu hiển thị không bị nhồi vào Aggregate chỉ để tái sử dụng.
-- [ ] Quan hệ giữa Entity tồn tại vì hành vi cần, không chỉ vì dữ liệu có liên quan.
-- [ ] Aggregate không ôm dữ liệu thuộc Bounded Context khác.
-- [ ] Value Object được dùng khi có ngữ nghĩa hoặc quy tắc riêng.
-- [ ] Primitive không làm mất đơn vị, loại hoặc ý nghĩa nghiệp vụ.
-- [ ] Quy tắc không bị chuyển ra Controller hoặc Application để làm Domain nhỏ hơn.
-- [ ] Dữ liệu audit, tuân thủ và giải thích quyết định vẫn được bảo toàn.
-- [ ] Read Model/Projection có ownership và nguồn dữ liệu rõ.
-- [ ] Persistence metadata được đặt ở đúng tầng.
-- [ ] Việc loại bỏ field có kiểm tra consumer và use case phụ thuộc.
-- [ ] Test mô tả quyết định, bất biến và các trường hợp biên.
-- [ ] Chuyên gia nghiệp vụ xác nhận mô hình vẫn diễn đạt đúng quyết định.
+- [ ] Each Aggregate has a defined business responsibility and invariants.
+- [ ] Key behaviors are named in the domain language.
+- [ ] Each field maps to a decision, rule, explanation, or traceability need.
+- [ ] Display data is not stuffed into Aggregates merely for reuse.
+- [ ] Relationships between Entities exist because behavior needs them, not merely because data is related.
+- [ ] Aggregates do not absorb data belonging to other Bounded Contexts.
+- [ ] Value Objects are used when distinct semantics or rules exist.
+- [ ] Primitives do not strip away units, kinds, or business meaning.
+- [ ] Rules are not pushed out to Controllers or Application Services just to shrink the Domain.
+- [ ] Audit, compliance, and decision explanation data remain intact.
+- [ ] Read Models/Projections have clear ownership and data sources.
+- [ ] Persistence metadata sits in the appropriate layer.
+- [ ] Field removal checks dependent consumers and use cases.
+- [ ] Tests describe decisions, invariants, and edge cases.
+- [ ] Domain experts confirm the model still expresses decisions accurately.
 
-## 27. Kết luận
+## 27. Conclusion
 
-Rút gọn phần mô hình không phục vụ quyết định cần thiết là quá trình làm rõ trách nhiệm của Domain Model. Bắt đầu từ những quyết định mà Bounded Context phải hỗ trợ, truy vết ngược đến quy tắc, khái niệm và dữ kiện cần thiết, rồi đặt những phần còn lại vào đúng mô hình như read projection, persistence metadata, audit hoặc context sở hữu dữ liệu.
+Trimming model parts that do not serve the required decisions is the process of clarifying a Domain Model's responsibilities. Start from the decisions a Bounded Context must support, trace back to required rules, concepts, and facts, and place everything else in the right model—such as read projections, persistence metadata, audit stores, or the context that owns the data.
 
-Một mô hình sâu không phải mô hình ít field nhất. Nó là mô hình có đủ ngữ nghĩa để bảo vệ và giải thích quyết định, nhưng không mang theo những chi tiết không liên quan. Khi mỗi Aggregate có ranh giới rõ, mỗi Value Object biểu đạt một ý nghĩa thực và mỗi hành vi bảo vệ một quy tắc cụ thể, hệ thống dễ hiểu hơn, ít coupling hơn và có thể tiến hóa theo ngôn ngữ nghiệp vụ.
+A deep model is not the model with the fewest fields. It is the model with sufficient semantics to protect and explain decisions without carrying unrelated details. When each Aggregate has a clear boundary, each Value Object expresses real meaning, and each behavior protects a specific rule, the system becomes easier to understand, less coupled, and able to evolve alongside the business language.

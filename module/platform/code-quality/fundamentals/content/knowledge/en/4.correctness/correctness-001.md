@@ -1,129 +1,129 @@
-# Chuyển yêu cầu thành hành vi có thể kiểm tra
+# Turning Requirements into Testable Behavior
 
-Một tính năng có thể **chạy không lỗi**, được viết gọn gàng và đạt tỷ lệ bao phủ kiểm thử cao nhưng vẫn trả kết quả sai với mong đợi của người dùng. Nguyên nhân thường không nằm ở cú pháp Java mà ở khoảng cách giữa **điều người dùng yêu cầu**, **điều nhóm phát triển hiểu** và **điều chương trình thực sự làm**.
+A feature can **run without errors**, be cleanly written, and achieve high test coverage yet still return results that violate user expectations. The cause usually lies not in Java syntax, but in the gap between **what the user asked for**, **what the development team understood**, and **what the program actually does**.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, mục tiêu là hiểu những thuộc tính quyết định mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Ở chương **Tính đúng đắn**, bước nền tảng là biến một yêu cầu bằng ngôn ngữ tự nhiên thành **quy tắc rõ ràng, hành vi quan sát được và bằng chứng kiểm tra được**. Khi đó, lập trình viên biết mình phải xây dựng gì, người kiểm thử biết phải xác minh gì và người phụ trách nghiệp vụ có cơ sở để chấp nhận kết quả.
+In the **CODE_QUALITY_FUNDAMENTALS** module, the goal is to understand the properties that determine whether source code is **reliable, understandable, and easy to change**. In the **Correctness** chapter, the foundational step is turning a natural-language requirement into **clear rules, observable behavior, and verifiable evidence**. When this is done, developers know what they must build, testers know what to verify, and business stakeholders have a concrete basis to accept the result.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện những chỗ mơ hồ trong yêu cầu và đặt câu hỏi để làm rõ trước khi triển khai.
-- Chuyển yêu cầu thành **điều kiện đầu vào, đầu ra, quy tắc nghiệp vụ, tình huống lỗi và tiêu chí chấp nhận**.
-- Viết ví dụ hành vi theo mẫu **Given–When–Then**, bao gồm các giá trị biên.
-- Liên kết yêu cầu với mã Java và kiểm thử JUnit để phát hiện sai khác giữa mong đợi và thực tế.
-- Phân biệt việc **kiểm thử chạy thành công** với việc **đã có đủ bằng chứng cho tính đúng đắn**.
+- Identify ambiguities in a requirement and ask clarifying questions before implementation.
+- Translate a requirement into **input conditions, outputs, business rules, error cases, and acceptance criteria**.
+- Write behavioral examples using the **Given–When–Then** template, including boundary values.
+- Link requirements to Java code and JUnit tests to detect discrepancies between expectations and reality.
+- Distinguish between **tests passing** and **having sufficient evidence for correctness**.
 
-## 1. Tính đúng đắn bắt đầu từ yêu cầu có thể xác minh
+## 1. Correctness Starts with a Verifiable Requirement
 
-**Tính đúng đắn (correctness)** là mức độ hành vi của phần mềm đáp ứng những yêu cầu và quy tắc đã được xác định. Không thể kết luận chương trình đúng chỉ vì chương trình biên dịch thành công, không ném ngoại lệ hoặc vượt qua các bài kiểm thử do chính người viết mã lựa chọn.
+**Correctness** is the degree to which software behavior satisfies its defined requirements and rules. A program cannot be concluded to be correct merely because it compiles successfully, throws no exceptions, or passes tests chosen by the author of the code.
 
-Xét yêu cầu ban đầu:
+Consider the initial requirement:
 
-> “Đơn hàng từ 500.000 đồng được miễn phí giao hàng.”
+> “Orders from 500,000 VND qualify for free shipping.”
 
-Câu này có vẻ đơn giản nhưng chưa đủ để triển khai một cách nhất quán:
+This sentence sounds simple, yet it is not sufficient for consistent implementation:
 
-- “Giá trị đơn hàng” là trước hay sau khi áp dụng mã giảm giá?
-- Có tính thuế, phí gói quà hoặc phí vận chuyển vào ngưỡng 500.000 đồng không?
-- Chính xác **500.000 đồng** có được miễn phí không?
-- Áp dụng cho mọi phương thức vận chuyển và mọi địa chỉ giao hàng?
-- Nếu tổng tiền bằng 0, âm hoặc chưa được tính xong thì xử lý thế nào?
-- Khi không đạt ngưỡng, phí giao hàng là bao nhiêu?
+- Is “order value” measured before or after applying discount codes?
+- Are taxes, gift-wrapping fees, or shipping fees included in the 500,000 VND threshold?
+- Does **exactly 500,000 VND** qualify for free shipping?
+- Does this apply to all shipping methods and all delivery addresses?
+- What happens if the total is 0, negative, or has not finished being calculated?
+- When the threshold is not met, what is the shipping fee?
 
-Hai lập trình viên có thể viết hai cách xử lý khác nhau và cả hai đều cho rằng mình đã làm đúng. Vì thế, **việc đầu tiên là thống nhất ý nghĩa của yêu cầu**, không phải viết câu lệnh `if`.
+Two developers can write two different implementations and both believe they did it right. Therefore, **the first step is agreeing on the meaning of the requirement**, not writing an `if` statement.
 
-## 2. Từ câu mô tả sang một hợp đồng hành vi
+## 2. From a Prose Description to a Behavioral Contract
 
-Để minh họa, giả sử nhóm sản phẩm đã xác nhận **các quy tắc sau** cho chức năng *tính phí giao hàng tiêu chuẩn nội địa*. Đây là đặc tả giả định của ví dụ, không phải quy tắc chung của thương mại điện tử.
+To illustrate, suppose the product team has confirmed **the following rules** for the *domestic standard shipping fee calculation* feature. This is a hypothetical example specification, not a universal e-commerce rule.
 
-| Mã | Quy tắc đã làm rõ | Kết quả có thể kiểm tra |
+| ID | Clarified Rule | Testable Result |
 | --- | --- | --- |
-| SHIP-01 | Đầu vào là tổng tiền hàng **sau giảm giá, chưa gồm phí giao hàng**, tính bằng **đồng Việt Nam nguyên đơn vị (VND)** | Hàm nhận một số nguyên biểu diễn số đồng |
-| SHIP-02 | Tổng tiền hàng **từ 500.000 VND trở lên** | Phí giao hàng bằng **0 VND** |
-| SHIP-03 | Tổng tiền hàng **từ 0 đến dưới 500.000 VND** | Phí giao hàng bằng **30.000 VND** |
-| SHIP-04 | Tổng tiền hàng âm | Từ chối với lỗi đầu vào không hợp lệ |
-| SHIP-05 | Tính phí không thay đổi đơn hàng hay gọi dịch vụ bên ngoài | Cùng đầu vào hợp lệ luôn cho cùng kết quả |
+| SHIP-01 | The input is the merchandise total **after discounts, excluding shipping fees**, in **whole Vietnamese Dong (VND)** | The function accepts an integer representing the amount in VND |
+| SHIP-02 | Merchandise total **is 500,000 VND or more** | Shipping fee is **0 VND** |
+| SHIP-03 | Merchandise total **is from 0 to under 500,000 VND** | Shipping fee is **30,000 VND** |
+| SHIP-04 | Negative merchandise total | Reject with an invalid input error |
+| SHIP-05 | Fee calculation does not mutate the order or call external services | The same valid input always produces the same result |
 
-**Phạm vi:** các quy tắc này chỉ áp dụng cho hình thức giao tiêu chuẩn nội địa. Giao nhanh, giao quốc tế, miễn phí theo hạng thành viên và điều kiện đặt hàng thành công là những yêu cầu khác, cần đặc tả riêng nếu sản phẩm có hỗ trợ.
+**Scope:** these rules apply only to domestic standard delivery. Express delivery, international shipping, membership-tier free shipping, and checkout eligibility conditions are separate requirements that need their own specifications if supported by the product.
 
-Chúng ta có thể diễn đạt quy tắc tính phí bằng một hàm:
+We can express the fee calculation rule as a function:
 
 \[
 \operatorname{shippingFee}(t)=
 \begin{cases}
-\text{lỗi}, & t<0\\
+\text{error}, & t<0\\
 30\,000, & 0\le t<500\,000\\
 0, & t\ge 500\,000
 \end{cases}
 \]
 
-Trong đó \(t\) là tổng tiền hàng sau giảm giá, tính bằng VND. Công thức nêu rõ **ranh giới** và **kết quả mong đợi**; vì thế, nó dễ được kiểm tra và chuyển thành mã hơn câu nói ban đầu.
+Where \(t\) is the merchandise total after discounts, in VND. The formula states the **boundaries** and **expected outputs** explicitly; therefore, it is easier to verify and translate into code than the initial statement.
 
-### Những thành phần nên có trong một đặc tả hành vi
+### Essential Components of a Behavioral Specification
 
-| Thành phần | Câu hỏi | Ví dụ ở chức năng tính phí |
+| Component | Question | Example in the Shipping Fee Feature |
 | --- | --- | --- |
-| Đầu vào | Nhận dữ liệu gì, kiểu gì, đơn vị gì? | `long`, số nguyên VND sau giảm giá |
-| Tiền điều kiện | Điều gì phải đúng trước khi xử lý? | Tổng tiền đã được tính và không âm |
-| Quy tắc | Với điều kiện nào, kết quả nào được chọn? | `t >= 500_000` thì phí bằng 0 |
-| Hậu điều kiện | Sau khi xử lý, điều gì phải đúng? | Phí thuộc tập {0, 30.000} VND |
-| Xử lý sai đầu vào | Nếu không đáp ứng điều kiện thì sao? | Báo `IllegalArgumentException` |
-| Tác dụng phụ | Hàm có ghi dữ liệu hoặc gọi bên ngoài? | Không có |
-| Ngoại lệ phạm vi | Điều gì chưa được đặc tả trong chức năng này? | Giao quốc tế, giao hỏa tốc |
+| Input | What data is received, of what type, and in what unit? | `long`, whole VND after discounts |
+| Preconditions | What must be true before processing? | Total has been calculated and is non-negative |
+| Rules | Under which conditions is each result chosen? | `t >= 500_000` yields a fee of 0 |
+| Postconditions | After processing, what must be true? | Fee belongs to the set {0, 30,000} VND |
+| Invalid input handling | What happens if preconditions are not met? | Throw `IllegalArgumentException` |
+| Side effects | Does the function write data or make external calls? | None |
+| Out-of-scope exclusions | What is not specified in this feature? | International shipping, express shipping |
 
-Một yêu cầu **kiểm tra được** khi có thể xác định ít nhất một phép quan sát hoặc phép thử giúp phân biệt **đạt** và **không đạt**. Những câu như “phí giao hàng phải hợp lý” hoặc “chức năng phải chạy tốt” cần được làm rõ thêm vì chưa có thước đo hay kết quả mong đợi.
+A requirement is **testable** when at least one observation or test can be defined to distinguish **pass** from **fail**. Statements such as “shipping fees must be reasonable” or “the feature must work well” need further clarification because they lack measurable criteria or expected outcomes.
 
-## 3. Viết tiêu chí chấp nhận dưới dạng Given–When–Then
+## 3. Writing Acceptance Criteria in Given–When–Then Format
 
-**Given–When–Then** giúp mô tả một tình huống từ góc nhìn hành vi:
+**Given–When–Then** helps describe a scenario from a behavioral perspective:
 
-- **Given** (*Cho trước*): trạng thái hoặc điều kiện ban đầu.
-- **When** (*Khi*): hành động hoặc sự kiện cần kiểm tra.
-- **Then** (*Thì*): kết quả quan sát được phải xảy ra.
+- **Given**: the initial state or precondition.
+- **When**: the action or event under test.
+- **Then**: the observable outcome that must occur.
 
-Ví dụ:
+Example:
 
 ~~~gherkin
-Feature: Tính phí giao hàng tiêu chuẩn nội địa
+Feature: Calculate domestic standard shipping fee
 
-  Scenario: Đạt đúng ngưỡng miễn phí
-    Given tổng tiền hàng sau giảm giá là 500000 VND
-    When hệ thống tính phí giao hàng
-    Then phí giao hàng là 0 VND
+  Scenario: Meets the exact free-shipping threshold
+    Given the merchandise total after discounts is 500000 VND
+    When the system calculates the shipping fee
+    Then the shipping fee is 0 VND
 
-  Scenario: Thấp hơn ngưỡng đúng một đồng
-    Given tổng tiền hàng sau giảm giá là 499999 VND
-    When hệ thống tính phí giao hàng
-    Then phí giao hàng là 30000 VND
+  Scenario: One VND below the threshold
+    Given the merchandise total after discounts is 499999 VND
+    When the system calculates the shipping fee
+    Then the shipping fee is 30000 VND
 
-  Scenario: Tổng tiền không hợp lệ
-    Given tổng tiền hàng sau giảm giá là -1 VND
-    When hệ thống tính phí giao hàng
-    Then hệ thống từ chối đầu vào với lỗi đã quy định
+  Scenario: Invalid merchandise total
+    Given the merchandise total after discounts is -1 VND
+    When the system calculates the shipping fee
+    Then the system rejects the input with the specified error
 ~~~
 
-Đây là các tình huống mô tả hành vi, không nhất thiết phải dùng công cụ BDD chuyên dụng. Chúng có thể được chuyển thành kiểm thử JUnit thông thường. Điều quan trọng là **người phụ trách nghiệp vụ và người phát triển hiểu cùng một kết quả mong đợi**.
+These are behavioral scenarios; they do not necessarily require a dedicated BDD tool. They can be translated directly into regular JUnit tests. What matters is that **business stakeholders and developers share the same expected outcome**.
 
-### Bao phủ các lớp tình huống
+### Covering Scenario Categories
 
-Một trường hợp “đơn hàng 600.000 đồng được miễn phí” chưa đủ để chứng minh toàn bộ quy tắc. Cần xét:
+A single case like “a 600,000 VND order gets free shipping” is not enough to prove the entire rule. You need to consider:
 
-| Loại tình huống | Dữ liệu ví dụ | Kết quả theo đặc tả |
+| Scenario Category | Example Data | Result per Specification |
 | --- | ---: | ---: |
-| Giá trị hợp lệ thấp nhất | 0 | 30.000 |
-| Dưới ngưỡng | 120.000 | 30.000 |
-| **Sát dưới ngưỡng** | **499.999** | **30.000** |
-| **Đúng ngưỡng** | **500.000** | **0** |
-| Sát trên ngưỡng | 500.001 | 0 |
-| Lớn hơn nhiều so với ngưỡng | 2.000.000 | 0 |
-| Đầu vào không hợp lệ | -1 | Lỗi |
+| Lowest valid value | 0 | 30,000 |
+| Below threshold | 120,000 | 30,000 |
+| **Just below threshold** | **499,999** | **30,000** |
+| **Exact threshold** | **500,000** | **0** |
+| Just above threshold | 500,001 | 0 |
+| Far above threshold | 2,000,000 | 0 |
+| Invalid input | -1 | Error |
 
-Việc tập trung vào **giá trị biên** có lý do: sai sót `>` thay vì `>=` thường không lộ ra khi chỉ kiểm thử những giá trị cách ngưỡng quá xa.
+Focusing on **boundary values** has a clear reason: defects like using `>` instead of `>=` often go undetected when testing only values far away from the threshold.
 
-## 4. Chuyển đặc tả thành mã Java
+## 4. Translating the Specification into Java Code
 
-Sau khi các bên đã thống nhất quy tắc, phần cài đặt có thể ngắn và rõ:
+Once all parties have agreed on the rules, the implementation can be short and clear:
 
 ~~~java
 public final class ShippingFeePolicy {
@@ -131,7 +131,7 @@ public final class ShippingFeePolicy {
     private static final long STANDARD_FEE_VND = 30_000L;
 
     private ShippingFeePolicy() {
-        // Utility class: khong can tao doi tuong.
+        // Utility class: no instantiation needed.
     }
 
     public static long calculate(long merchandiseTotalVnd) {
@@ -150,21 +150,21 @@ public final class ShippingFeePolicy {
 }
 ~~~
 
-Ở đây, kiểu `long` được chọn vì đầu vào là **số nguyên VND đã quy định**, không có phần thập phân. Nếu nghiệp vụ có số tiền nhiều đơn vị hoặc phần lẻ, cần mô hình tiền tệ có đơn vị và quy tắc làm tròn rõ ràng, chẳng hạn `BigDecimal` kết hợp mã tiền tệ; không nên ngầm chuyển tiền sang `double` rồi so sánh.
+Here, the `long` type is chosen because the input is **specified as whole VND** without fractional parts. If the domain involves multiple currencies or fractional amounts, a monetary model with explicit units and rounding rules—such as `BigDecimal` paired with a currency code—should be used; money should not be implicitly converted to `double` and compared.
 
-Chú ý sự liên hệ giữa quy tắc và mã:
+Notice the traceability between rules and code:
 
-- `SHIP-01` thể hiện qua tên tham số và đơn vị `Vnd` trong tên.
-- `SHIP-04` nằm ở nhánh kiểm tra tổng âm.
-- `SHIP-02` nằm ở phép so sánh `>= FREE_THRESHOLD_VND`.
-- `SHIP-03` nằm ở nhánh trả phí tiêu chuẩn.
-- `SHIP-05` được hỗ trợ bởi việc hàm chỉ dựa vào tham số và trả kết quả, không đọc trạng thái bên ngoài.
+- `SHIP-01` is reflected in the parameter name and the `Vnd` unit suffix.
+- `SHIP-04` is enforced in the negative-total check branch.
+- `SHIP-02` is implemented by the `>= FREE_THRESHOLD_VND` comparison.
+- `SHIP-03` is handled in the branch returning the standard fee.
+- `SHIP-05` is supported by the function relying solely on its parameter and returning a result without reading external state.
 
-Tên biến, hằng số và cấu trúc chương trình giúp mã **dễ hiểu và dễ thay đổi**, nhưng **tính đúng đắn** vẫn phải được xác nhận bằng phép kiểm tra độc lập với chính mã đó.
+Variable names, constants, and program structure make code **understandable and easy to change**, but **correctness** must still be confirmed through checks independent of the code itself.
 
-## 5. Chuyển tiêu chí thành kiểm thử JUnit 5
+## 5. Turning Criteria into JUnit 5 Tests
 
-Một bộ kiểm thử nhỏ có thể kiểm tra trực tiếp những tình huống đã thống nhất:
+A small test suite can directly verify the agreed-upon scenarios:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -199,117 +199,117 @@ class ShippingFeePolicyTest {
 }
 ~~~
 
-Các giá trị `expectedFeeVnd` xuất phát từ **bảng quy tắc đã được xác nhận**, chứ không tính lại bằng cùng thuật toán trong hàm đang được kiểm tra. Nếu bài kiểm thử sao chép nguyên logic triển khai để tạo kết quả mong đợi, cả mã và test có thể sai theo cùng một cách.
+The `expectedFeeVnd` values come from the **confirmed rule table**, rather than being recomputed using the same algorithm as the function under test. If a test duplicates the implementation logic to generate expected results, both the code and the test can fail in the exact same way.
 
-Kiểm thử đơn vị này phù hợp với **logic tính phí thuần túy**. Khi dữ liệu tổng tiền thực sự được tạo từ giỏ hàng, mã giảm giá hoặc cơ sở dữ liệu, cần thêm kiểm thử ở mức tích hợp để chắc chắn hệ thống truyền vào **tổng sau giảm giá** theo đúng hợp đồng. Một hàm tính phí đúng vẫn có thể cho kết quả nghiệp vụ sai nếu tầng gọi truyền **tổng trước giảm giá**.
+This unit test suite is well suited for **pure fee calculation logic**. When the actual total is derived from a shopping cart, discount codes, or a database, integration tests are needed to ensure the system passes the **post-discount total** in accordance with the contract. A correct fee-calculation function will still produce the wrong business outcome if the caller passes the **pre-discount total**.
 
-## 6. Tiêu chí đúng đắn không chỉ là giá trị trả về
+## 6. Correctness Criteria Are Not Just Return Values
 
-Trong ứng dụng thực tế, hành vi có thể bao gồm **thay đổi trạng thái**, **ghi dữ liệu**, **phát sự kiện** và **giao tiếp hệ thống khác**. Khi đó, tiêu chí chấp nhận phải nêu cả những điều được phép và không được phép xảy ra.
+In real-world applications, behavior can include **state transitions**, **data persistence**, **event emission**, and **communication with other systems**. In those cases, acceptance criteria must specify both what is allowed and what must not happen.
 
-Ví dụ, đối với chức năng xác nhận thanh toán, giả sử quy tắc đã được nghiệp vụ xác nhận:
+For example, for a payment confirmation feature, suppose the business rules have been confirmed as follows:
 
-| Trạng thái ban đầu | Sự kiện | Trạng thái mong đợi | Tác dụng phụ mong đợi |
+| Initial State | Event | Expected State | Expected Side Effect |
 | --- | --- | --- | --- |
-| `PENDING` | Thanh toán thành công | `PAID` | Lưu một lần thanh toán hợp lệ |
-| `PAID` | Nhận lại đúng thông báo thanh toán đã xử lý | `PAID` | Không ghi trùng lần thanh toán |
-| `CANCELLED` | Nhận thông báo thanh toán thành công | Theo chính sách xử lý ngoại lệ đã thống nhất | Không tự ý chuyển sang `PAID` |
+| `PENDING` | Payment succeeded | `PAID` | Persist one valid payment record |
+| `PAID` | Duplicate notification for an already processed payment | `PAID` | Do not record a duplicate payment |
+| `CANCELLED` | Payment succeeded notification received | Per agreed exception-handling policy | Do not automatically transition to `PAID` |
 
-Ở ví dụ này, cần làm rõ thêm quy tắc xử lý tiền đã thu khi đơn bị hủy; bảng chỉ cho thấy cách mô tả **chuyển trạng thái và tác dụng phụ**, chưa phải đặc tả đầy đủ của hệ thống thanh toán.
+In this example, rules for handling funds already captured on a cancelled order still need clarification; the table only illustrates how to describe **state transitions and side effects**, not a complete payment system specification.
 
-Với xử lý song song, một tình huống khác phải xét là **hai thông báo đến gần như đồng thời**. Hai kiểm thử đơn vị chạy tuần tự có thể đều qua, trong khi hệ thống vẫn ghi trùng giao dịch vì thiếu ràng buộc duy nhất hoặc cơ chế đồng bộ. Khi tính đúng đắn phụ thuộc vào trạng thái chia sẻ, cần kiểm thử và bảo vệ cả những điều kiện đồng thời có thể xảy ra.
+With concurrent processing, another scenario to consider is **two notifications arriving nearly simultaneously**. Two sequential unit tests might both pass, while the system still records duplicate transactions due to a missing unique constraint or synchronization mechanism. When correctness depends on shared state, concurrent conditions that can occur must also be tested and guarded against.
 
-## 7. Những kỹ thuật giúp làm rõ đặc tả
+## 7. Techniques for Clarifying Specifications
 
-### Phân lớp tương đương và kiểm tra giá trị biên
+### Equivalence Partitioning and Boundary Value Analysis
 
-Thay vì kiểm tra mọi số nguyên có thể có, chia đầu vào thành **những nhóm được dự kiến xử lý giống nhau**: số âm, từ 0 đến 499.999, từ 500.000 trở lên. Sau đó chọn giá trị đại diện và các điểm sát ranh giới để bắt lỗi so sánh.
+Instead of testing every possible integer, divide inputs into **groups expected to be handled identically**: negative numbers, from 0 to 499,999, and 500,000 or more. Then pick representative values and points adjacent to boundaries to catch comparison defects.
 
-### Bảng quyết định
+### Decision Tables
 
-Khi quy tắc có nhiều điều kiện, lập bảng kết hợp điều kiện và kết quả. Ví dụ nếu thêm loại giao hàng hoặc quyền lợi thành viên, cần trả lời rõ **quy tắc nào được ưu tiên** khi các điều kiện cùng đúng. Bảng quyết định giúp phát hiện tổ hợp bị bỏ sót hoặc các quy tắc mâu thuẫn trước khi viết nhiều nhánh `if`.
+When rules involve multiple conditions, build a table combining conditions and outcomes. For instance, if delivery types or membership tiers are added, explicitly answer **which rule takes priority** when multiple conditions hold simultaneously. Decision tables help uncover missing combinations or conflicting rules before writing nested `if` branches.
 
-### Kiểm thử theo trạng thái
+### State-Based Testing
 
-Với đối tượng có vòng đời (đơn hàng, hồ sơ, yêu cầu phê duyệt), hãy liệt kê các trạng thái, sự kiện và chuyển đổi **được phép hoặc bị từ chối**. Test phải kiểm tra trạng thái sau cùng, dữ liệu đã ghi và tác dụng phụ quan trọng.
+For objects with a lifecycle (orders, applications, approval requests), list the states, events, and **allowed or disallowed transitions**. Tests must verify the final state, persisted data, and critical side effects.
 
-### Bất biến và thuộc tính
+### Invariants and Properties
 
-Một **bất biến (invariant)** là điều luôn phải đúng trong phạm vi đã xác định. Với hàm tính phí ở trên:
+An **invariant** is a condition that must always hold within a defined scope. For the fee calculation function above:
 
-- Mọi đầu vào không âm chỉ có thể trả về **0 hoặc 30.000** VND.
-- Khi tổng tiền tăng, phí giao hàng theo chính sách này **không được tăng**.
-- Với cùng đầu vào hợp lệ, hàm luôn cho cùng kết quả.
+- Every non-negative input can only return **0 or 30,000** VND.
+- As the merchandise total increases, the shipping fee under this policy **must never increase**.
+- Given the same valid input, the function always produces the same result.
 
-Các thuộc tính này có thể được kiểm tra bằng các giá trị sinh tự động (property-based testing), bổ sung cho các ca ví dụ cố định. Tuy nhiên, thuộc tính cũng phải bắt nguồn từ quy tắc nghiệp vụ; không được tự giả định những điều sản phẩm chưa cam kết.
+These properties can be checked using automatically generated values (property-based testing), complementing fixed example cases. However, properties must also originate from business rules; you must never assume guarantees the product has not committed to.
 
-## 8. Từ kiểm thử đến bằng chứng đúng đắn
+## 8. From Testing to Evidence of Correctness
 
-Cần phân biệt ba nhận định:
+Three statements must be distinguished:
 
-1. **Test chạy qua:** chương trình cho kết quả mong đợi trong các trường hợp đã viết.
-2. **Đã kiểm tra các yêu cầu quan trọng:** có liên kết rõ từ từng quy tắc và rủi ro đến các tình huống kiểm thử phù hợp.
-3. **Hệ thống đủ điều kiện chấp nhận:** cả hành vi, tích hợp, dữ liệu và các rủi ro cần thiết đều được xác minh theo tiêu chí đã thống nhất.
+1. **Tests pass:** the program produces expected results for the cases that were written.
+2. **Critical requirements have been tested:** there is a clear link from each rule and risk to appropriate test cases.
+3. **The system is ready for acceptance:** behavior, integration, data, and necessary risks have all been verified against agreed criteria.
 
-Nhận định thứ nhất **không tự suy ra** hai nhận định còn lại. Chẳng hạn, 100% line coverage chỉ cho biết các dòng đã được thực thi trong quá trình kiểm thử; nó không chứng minh rằng đã kiểm tra ngưỡng 500.000 hay tổng tiền sau giảm giá.
+The first statement **does not automatically imply** the other two. For example, 100% line coverage only indicates that lines were executed during testing; it does not prove that the 500,000 threshold or the post-discount total was checked.
 
-Một **bảng truy vết yêu cầu (traceability matrix)** giúp quan sát phần còn thiếu:
+A **traceability matrix** helps surface what is still missing:
 
-| Yêu cầu | Hành vi cần chứng minh | Kiểm thử |
+| Requirement | Behavior to Prove | Tests |
 | --- | --- | --- |
-| SHIP-01 | Đầu vào thể hiện tổng sau giảm giá, đúng đơn vị VND | Kiểm thử tích hợp từ giỏ hàng và mã giảm giá |
-| SHIP-02 | Tổng từ 500.000 VND được miễn phí | Test 500.000, 500.001, 2.000.000 |
-| SHIP-03 | Tổng dưới 500.000 VND chịu phí 30.000 | Test 0, 120.000, 499.999 |
-| SHIP-04 | Tổng âm bị từ chối | Test -1 và kiểm tra loại lỗi |
-| SHIP-05 | Không phát sinh thay đổi trạng thái ngoài ý muốn | Unit test và kiểm tra ranh giới gọi hàm |
+| SHIP-01 | Input represents post-discount total in VND units | Integration test from cart and discount codes |
+| SHIP-02 | Totals from 500,000 VND qualify for free shipping | Tests for 500,000, 500,001, 2,000,000 |
+| SHIP-03 | Totals under 500,000 VND incur a 30,000 fee | Tests for 0, 120,000, 499,999 |
+| SHIP-04 | Negative totals are rejected | Test for -1 and verify exception type |
+| SHIP-05 | No unintended state mutations occur | Unit tests and call-boundary inspection |
 
-Đây là cách biến câu “đã kiểm thử chức năng tính phí” thành bằng chứng có thể xem xét. Trong dự án lớn, bảng này có thể được quản lý bằng ID yêu cầu, tên test, trạng thái thực thi và lịch sử thay đổi.
+This is how “the shipping fee feature has been tested” becomes inspectable evidence. In large projects, this matrix can be managed using requirement IDs, test names, execution status, and change history.
 
-## 9. Quy trình thực hiện trong công việc hằng ngày
+## 9. Daily Workflow in Practice
 
-Một quy trình ngắn, có thể áp dụng từ lúc nhận yêu cầu đến lúc review:
+A concise workflow applicable from requirement intake through code review:
 
-**Bước 1 — Viết lại kết quả người dùng cần.** Mô tả ai thao tác, điều kiện ban đầu và điều gì phải thay đổi. Tách các mục tiêu chung chung như “dễ dùng” ra để bổ sung thước đo riêng.
+**Step 1 — Restate the outcome the user needs.** Describe who performs the action, the initial conditions, and what must change. Separate vague goals like “easy to use” so dedicated measurements can be added.
 
-**Bước 2 — Liệt kê điểm mơ hồ và xác nhận quyết định.** Hỏi về ranh giới, đơn vị, trường hợp lỗi, ngoại lệ, trạng thái và phạm vi. Ghi lại quyết định với người có thẩm quyền nghiệp vụ.
+**Step 2 — List ambiguities and confirm decisions.** Ask about boundaries, units, error cases, exceptions, states, and scope. Record decisions with the authorized business owner.
 
-**Bước 3 — Tạo bảng quy tắc và ví dụ kiểm tra.** Gán ID cho các quy tắc, mô tả đầu vào, đầu ra và tác dụng phụ; viết tối thiểu trường hợp bình thường, trường hợp biên và dữ liệu không hợp lệ.
+**Step 3 — Create a rule table and test examples.** Assign IDs to rules, describe inputs, outputs, and side effects; write at least normal cases, boundary cases, and invalid data cases.
 
-**Bước 4 — Chọn mức kiểm thử.** Dùng unit test cho quy tắc độc lập, integration test cho tương tác thành phần và dữ liệu, contract test cho giao tiếp giữa các hệ thống, end-to-end test cho luồng nghiệp vụ quan trọng khi cần.
+**Step 4 — Choose testing levels.** Use unit tests for isolated rules, integration tests for component and data interactions, contract tests for cross-system communication, and end-to-end tests for critical business flows when needed.
 
-**Bước 5 — Triển khai và đối chiếu với đặc tả.** Đặt tên miền nghiệp vụ rõ ràng, kiểm tra tiền điều kiện và bảo vệ bất biến. Không lấy hành vi tình cờ của chương trình làm tiêu chí chấp nhận.
+**Step 5 — Implement and cross-check against the specification.** Use clear domain naming, validate preconditions, and protect invariants. Do not treat incidental program behavior as acceptance criteria.
 
-**Bước 6 — Review khoảng trống và duy trì truy vết.** Khi thay đổi yêu cầu, cập nhật quy tắc và test tương ứng. Khi phát hiện bug, bổ sung kiểm thử hồi quy để chứng minh lỗi đã được sửa và hạn chế tái xuất hiện.
+**Step 6 — Review gaps and maintain traceability.** When requirements change, update the corresponding rules and tests. When a bug is found, add regression tests to prove the fix and prevent recurrence.
 
-Không cần viết hàng trăm test cho một hàm đơn giản. Cần ưu tiên **những kết quả có ý nghĩa nghiệp vụ, các điểm dễ nhầm và hậu quả lỗi nghiêm trọng**.
+You do not need hundreds of tests for a simple function. Prioritize **business-critical outcomes, error-prone boundaries, and severe failure consequences**.
 
-## 10. Các lỗi thường gặp khi chuyển yêu cầu thành mã
+## 10. Common Pitfalls When Turning Requirements into Code
 
-| Cách làm dễ gây lỗi | Vì sao nguy hiểm | Cách cải thiện |
+| Error-Prone Practice | Why It Is Dangerous | How to Improve |
 | --- | --- | --- |
-| Lập trình trực tiếp từ một câu yêu cầu mơ hồ | Mỗi người tự suy diễn ranh giới | Xác nhận quy tắc và ví dụ trước khi viết mã |
-| Chỉ test một trường hợp “thành công” | Bỏ qua giá trị biên và dữ liệu sai | Phân lớp tương đương, kiểm tra biên, trường hợp lỗi |
-| Tự tính kết quả mong đợi bằng chính thuật toán đang test | Mã và test có thể lặp lại cùng một lỗi | Lấy expected từ bảng quy tắc hoặc nguồn nghiệp vụ độc lập |
-| Chỉ kiểm tra giá trị trả về | Không nhìn thấy ghi trùng dữ liệu hoặc phát sự kiện sai | Kiểm tra trạng thái, dữ liệu lưu và tác dụng phụ |
-| Đồng nhất coverage với đúng đắn | Coverage không đánh giá tính đầy đủ của tình huống | Truy vết yêu cầu và kiểm thử theo rủi ro |
-| Không cập nhật test khi thay đổi chính sách | Test cũ có thể xác nhận hành vi không còn đúng | Đồng bộ yêu cầu, tiêu chí chấp nhận, mã và test |
+| Coding directly from an ambiguous requirement sentence | Everyone infers boundaries differently | Confirm rules and examples before writing code |
+| Testing only a single “happy path” | Misses boundary values and invalid data | Use equivalence partitioning, boundary testing, and error cases |
+| Computing expected values with the same algorithm under test | Code and test may repeat the same bug | Derive expected values from rule tables or an independent business source |
+| Asserting only on return values | Fails to detect duplicate writes or wrong events | Check state, persisted data, and side effects |
+| Equating coverage with correctness | Coverage does not evaluate scenario completeness | Trace requirements and test based on risk |
+| Failing to update tests when policies change | Old tests may validate outdated behavior | Keep requirements, acceptance criteria, code, and tests synchronized |
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-Sản phẩm đưa ra yêu cầu mới: **“Đơn hàng có mã ưu đãi thì tính phí giao hàng theo giá trị sau khi trừ ưu đãi.”** Giả sử ngưỡng miễn phí và mức phí vẫn như các quy tắc SHIP-02, SHIP-03 ở trên.
+Product introduces a new requirement: **“Orders with a promo code have their shipping fee calculated based on the value after subtracting the discount.”** Assume the free-shipping threshold and standard fee remain the same as rules SHIP-02 and SHIP-03 above.
 
-**Câu hỏi A.** Có thể triển khai ngay không? Bạn cần làm rõ thêm ít nhất ba điều gì?
+**Question A.** Can this be implemented immediately? What are at least three things you need to clarify?
 
-**Câu hỏi B.** Với một đơn hàng có tổng trước giảm giá **520.000 VND**, giảm **30.000 VND**, phí giao hàng theo quy tắc đã biết là bao nhiêu?
+**Question B.** For an order with a pre-discount total of **520,000 VND** and a **30,000 VND** discount, what is the shipping fee under the known rules?
 
-**Câu hỏi C.** Viết ít nhất ba tình huống kiểm thử, trong đó có một trường hợp nằm **đúng ngưỡng 500.000 VND sau giảm giá**.
+**Question C.** Write at least three test scenarios, including one that lies **exactly on the 500,000 VND post-discount threshold**.
 
-### Gợi ý
+### Hints
 
-- Cần xác định tổng trước giảm có bao gồm loại phí nào, cách tính mã giảm (theo tiền hay phần trăm), có thể dùng nhiều mã hay không, cách làm tròn và điều gì xảy ra khi giảm vượt tổng tiền hàng.
-- Với dữ liệu của câu B, tổng sau giảm là **490.000 VND**. Nếu đây là tổng tiền hàng hợp lệ dùng cho tính phí tiêu chuẩn nội địa, phí giao hàng là **30.000 VND**.
-- Những ca kiểm tra phù hợp gồm: tổng sau giảm **499.999 VND → 30.000 VND**; **500.000 VND → 0 VND**; **500.001 VND → 0 VND**. Bổ sung test để xác nhận tầng tạo đơn chuyển **giá trị sau giảm** vào hàm tính phí.
+- You need to clarify which fees are included in the pre-discount total, how discounts are calculated (fixed amount or percentage), whether multiple promo codes can be stacked, rounding rules, and what happens when the discount exceeds the merchandise total.
+- With the data in Question B, the post-discount total is **490,000 VND**. Assuming this is a valid merchandise total for domestic standard shipping calculation, the shipping fee is **30,000 VND**.
+- Suitable test cases include: post-discount total **499,999 VND → 30,000 VND**; **500,000 VND → 0 VND**; **500,001 VND → 0 VND**. Add tests to verify that the order creation layer passes the **post-discount value** to the fee calculation function.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Tính đúng đắn bắt đầu từ một kết quả mong đợi được xác định rõ.** Muốn kiểm tra mã có đúng hay không, trước hết phải biết **đúng theo quy tắc nào**, trong **điều kiện nào** và bằng **bằng chứng gì**. Chuyển yêu cầu thành bảng quy tắc, tiêu chí chấp nhận, tình huống kiểm thử và liên kết truy vết giúp phát hiện sai khác sớm, làm mã dễ hiểu hơn và giảm rủi ro khi thay đổi.
+**Correctness begins with a clearly defined expected outcome.** Before checking whether code is right, you must know **which rule it is right according to**, under **what conditions**, and with **what evidence**. Turning requirements into rule tables, acceptance criteria, test scenarios, and traceability links surfaces discrepancies early, makes code easier to understand, and reduces risk during change.

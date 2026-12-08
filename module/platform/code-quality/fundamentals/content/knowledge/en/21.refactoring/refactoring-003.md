@@ -1,36 +1,36 @@
-# Xác định phạm vi hành vi cần được bảo vệ
+# Defining the Scope of Behavior to Be Protected
 
-Một nhóm phát triển muốn chia nhỏ phương thức tính phí giao hàng vì mã khó đọc. Sau khi tái cấu trúc, mọi unit test cũ vẫn xanh, nhưng khách hàng ở đúng ngưỡng miễn phí lại bị tính thêm tiền. Ở một tình huống khác, giá trị trả về không đổi nhưng hệ thống gửi hai thông báo thay vì một. Cả hai cho thấy: **tái cấu trúc an toàn đòi hỏi biết chính xác hành vi nào phải được giữ nguyên trước khi bắt đầu sửa mã**.
+A development team wants to break down a shipping fee calculation method because the code is hard to read. After refactoring, all old unit tests remain green, yet customers right at the free-shipping threshold get overcharged. In another case, the return value stays identical, yet the system sends two notifications instead of one. Both cases show: **safe refactoring requires knowing precisely which behaviors must be preserved before editing code**.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta nghiên cứu những thuộc tính làm mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Ở chương **Tái cấu trúc**, mục tiêu không phải chỉ là làm mã ngắn hoặc đẹp hơn. Mục tiêu là **cải thiện cấu trúc nội bộ trong khi bảo toàn hành vi quan sát được theo hợp đồng đã xác định**, trừ khi có một thay đổi hành vi được phê duyệt và tách bạch.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we study the properties that make source code **reliable, understandable, and easy to change**. In the **Refactoring** chapter, the goal is not merely making code shorter or prettier. The goal is to **improve internal structure while preserving observable behavior per the defined contract**, unless there is an approved and separated behavior change.
 
-Bài học tập trung vào việc chọn **phạm vi hành vi cần bảo vệ**: đầu vào, đầu ra, lỗi, trạng thái, tác dụng phụ, tương tác với phụ thuộc, bảo mật và những đặc tính vận hành thực sự là một phần của yêu cầu.
+This lesson focuses on choosing the **scope of behavior to protect**: inputs, outputs, errors, state, side effects, dependency interactions, security, and operational characteristics that are genuinely part of the requirements.
 
-## 1. Tái cấu trúc bảo vệ điều gì?
+## 1. What Does Refactoring Protect?
 
-**Refactoring (tái cấu trúc)** là thay đổi cấu trúc bên trong của mã nhằm tăng khả năng hiểu, sửa hoặc tổ chức mà **không cố ý đổi hành vi bên ngoài theo hợp đồng**.
+**Refactoring** is changing the internal structure of code to improve readability, modifiability, or organization without **intentionally changing external behavior under the contract**.
 
-Ví dụ:
+Examples:
 
-- Tách một phương thức dài thành các phương thức có tên rõ nghĩa.
-- Loại bỏ quy tắc bị sao chép khi các bản sao thực sự cùng một hợp đồng.
-- Đưa chi tiết gọi SDK ra khỏi lớp nghiệp vụ.
-- Đơn giản hóa cấu trúc điều kiện nhưng giữ nguyên mọi nhánh có ý nghĩa.
-- Tách trách nhiệm của một class khi các phần thay đổi vì những lý do khác nhau.
+- Splitting a long method into clearly named methods.
+- Eliminating duplicated rules when the copies truly share the same contract.
+- Moving SDK invocation details out of a business class.
+- Simplifying conditional structures while preserving all meaningful branches.
+- Separating a class's responsibilities when parts change for different reasons.
 
-Tái cấu trúc **khác với sửa bug**. Nếu trước đây hàm tính sai ở một ngưỡng và sau đó tính đúng, đây là **thay đổi hành vi có chủ đích**, dù bản sửa chỉ thay một ký tự. Tái cấu trúc cũng khác với việc bổ sung tính năng, đổi mã lỗi, thay hợp đồng dữ liệu hay nâng giới hạn nghiệp vụ.
+Refactoring **differs from bug fixing**. If a function previously calculated wrongly at a threshold and afterward calculates rightly, that is an **intentional behavior change**, even if the fix alters only one character. Refactoring also differs from adding features, changing error codes, changing data contracts, or raising business limits.
 
-Một cách diễn đạt hữu ích:
+A helpful phrasing:
 
-> **Tái cấu trúc thay đổi cách hệ thống thực hiện nhiệm vụ, không thay đổi nhiệm vụ mà hệ thống cam kết thực hiện.**
+> **Refactoring changes how the system performs its task, not the task the system commits to perform.**
 
-Tuy nhiên, cụm từ “hành vi không đổi” cần được làm rõ. Nó không chỉ là cùng một giá trị trả về với một input đẹp; đôi khi còn bao gồm **ngoại lệ, dữ liệu đã ghi, số lần gửi thông báo, thứ tự tác dụng phụ và quyền truy cập**.
+However, the phrase "behavior unchanged" needs clarification. It is not only about getting the same return value for one clean input; sometimes it also includes **exceptions, persisted data, notification counts, side-effect ordering, and access permissions**.
 
-## 2. Phạm vi hành vi không đồng nghĩa phạm vi dòng mã
+## 2. Behavioral Scope Does Not Equal Line-of-Code Scope
 
-Khi refactor một phương thức, phạm vi code sửa có thể chỉ một file nhưng **phạm vi hành vi bị ảnh hưởng** có thể lớn hơn nhiều.
+When refactoring a method, the code edit scope may be just one file, yet the **affected behavioral scope** can be much larger.
 
-Ví dụ đường đi:
+Example flow:
 
 ~~~mermaid
 flowchart LR
@@ -41,117 +41,117 @@ flowchart LR
     C --> F["Shipping fee policy"]
 ~~~
 
-Nếu tách ShippingQuoteService, cần xác định:
+If splitting ShippingQuoteService, you need to determine:
 
-- Checkout nhận phí nào với các loại đơn?
-- Thao tác có đổi exception hoặc HTTP response không?
-- Mã có còn coi giao nhanh và vùng xa là hai phụ phí độc lập không?
-- Có luồng nào khác gọi ShippingQuoteService không?
-- Việc tính phí có đang vô tình gọi hoặc phụ thuộc trạng thái bên ngoài không?
+- What fee does Checkout receive for different order types?
+- Does the change alter exceptions or HTTP responses?
+- Does the code still treat express delivery and remote area as two independent surcharges?
+- Do any other flows call ShippingQuoteService?
+- Is the fee calculation accidentally calling or depending on external state?
 
-**Phạm vi cần bảo vệ đi theo hợp đồng của những bên sử dụng**, không chỉ theo kích thước diff.
+**The scope to protect follows the contracts of consumers**, not just diff size.
 
-Một phương thức private có thể được thay hoàn toàn mà không cần kiểm thử trực tiếp từng bước nội bộ, miễn các **kết quả và bất biến quan trọng ở ranh giới thích hợp** vẫn được kiểm chứng.
+A private method can be replaced entirely without directly testing every internal step, provided the **critical outcomes and invariants at the appropriate boundaries** remain verified.
 
-## 3. Phân biệt hành vi hợp đồng, chi tiết triển khai và lỗi đã tồn tại
+## 3. Distinguishing Contractual Behavior, Implementation Details, and Existing Bugs
 
-Không phải mọi đặc điểm của phiên bản cũ đều cần được đóng băng.
+Not every characteristic of the old version needs to be frozen.
 
-| Nhóm | Ví dụ | Khi refactor nên làm gì? |
+| Category | Example | What to Do When Refactoring? |
 | --- | --- | --- |
-| **Hành vi được yêu cầu** | Đơn từ 500.000 VND miễn phí giao tiêu chuẩn. | Giữ nguyên và có assertion rõ. |
-| **Tiền điều kiện** | Tổng tiền không được âm. | Giữ cách từ chối theo hợp đồng. |
-| **Kết quả lỗi** | Đơn đã hủy không được thanh toán lại. | Giữ trạng thái từ chối và không tạo tác dụng phụ trái phép. |
-| **Bất biến bảo mật** | Người dùng không có quyền không được xem tài liệu. | Bảo vệ ở đúng ranh giới và test đường từ chối. |
-| **Chi tiết triển khai** | Dùng if/else hay toán tử điều kiện; tên biến local. | Có thể thay khi hành vi bên ngoài giữ nguyên. |
-| **Tối ưu hóa nội bộ** | Một helper được gọi hai lần hay cache kết quả thuần. | Có thể đổi nếu không phá ràng buộc hiệu năng/tương tác có ý nghĩa. |
-| **Lỗi đã biết** | Ở ngưỡng 500.000 VND bị thu sai phí dù chính sách yêu cầu miễn. | Không tự xem lỗi là hợp đồng; quyết định sửa riêng với test. |
-| **Hành vi chưa rõ** | Một API trả null hay danh sách rỗng tùy nguồn dữ liệu. | Điều tra bên sử dụng và đặc tả trước khi quyết định giữ hay sửa. |
+| **Required behavior** | Orders from 500,000 VND get free standard shipping. | Preserve and assert clearly. |
+| **Preconditions** | Total amount must not be negative. | Preserve rejection behavior per contract. |
+| **Error outcomes** | Canceled orders must not be paid again. | Preserve rejection state and prevent unauthorized side effects. |
+| **Security invariants** | Unauthorized users must not view private documents. | Protect at the right boundary and test denial paths. |
+| **Implementation details** | Using if/else vs. ternary operator; local variable names. | Can change as long as external behavior holds. |
+| **Internal optimizations** | Whether a helper is called twice or caches a pure result. | Can change if it does not break meaningful performance/interaction constraints. |
+| **Known bugs** | Overcharged at the 500,000 VND threshold even though policy requires free. | Do not treat the bug as contract; decide to fix separately with tests. |
+| **Unclear behavior** | An API returns null vs. an empty list depending on data source. | Investigate consumers and specs before deciding to keep or fix. |
 
-Mục tiêu là **bảo toàn điều cần được bảo toàn**, không phải sao chép mọi hành vi tình cờ của hệ thống cũ.
+The goal is to **preserve what must be preserved**, not copy every accidental quirk of the legacy system.
 
-Có trường hợp client đã phụ thuộc vào một hành vi chưa được tài liệu hóa. Khi đó không thể giả định an toàn để thay ngay. Cần xác minh **tính tương thích**, mức sử dụng và phương án chuyển đổi. “Không được công bố” không tự động có nghĩa “không ai phụ thuộc”.
+Sometimes clients already depend on an undocumented behavior. In that case, you cannot assume it is safe to change immediately. You must verify **compatibility**, usage volume, and migration options. "Undocumented" does not automatically mean "nobody depends on it".
 
-## 4. Lập bản đồ hành vi quan sát được
+## 4. Mapping Observable Behavior
 
-Trước khi refactor, viết một **bản đồ hành vi** theo các chiều có liên quan. Không nhất thiết mọi phương thức đều có đủ tất cả các chiều, nhưng cần chủ động kiểm tra thay vì bỏ qua.
+Before refactoring, write a **behavior map** across relevant dimensions. Not every method involves all dimensions, yet you should proactively check them rather than overlook them.
 
-| Chiều hành vi | Câu hỏi bảo vệ | Ví dụ |
+| Behavioral Dimension | Protective Question | Example |
 | --- | --- | --- |
-| **Giá trị trả về** | Input nào tạo output nào? | Phí giao hàng 0, 20.000 hay 50.000 VND. |
-| **Tiền điều kiện** | Dữ liệu nào được phép hoặc bị từ chối? | subtotal âm bị từ chối trước khi tính. |
-| **Ngoại lệ/mã lỗi** | Loại lỗi, điều kiện phát sinh và mã công khai có đổi không? | IllegalArgumentException cho đầu vào âm. |
-| **Trạng thái** | Sau lời gọi, dữ liệu nào được tạo, sửa hoặc xóa? | Đơn chuyển sang CONFIRMED. |
-| **Tác dụng phụ** | Có gửi sự kiện, email, thanh toán hoặc ghi log/audit không? | Chỉ phát một thông báo khi xác nhận thành công. |
-| **Thứ tự thao tác** | Có bước nào phải xảy ra trước bước khác không? | Xác thực quyền trước khi đọc dữ liệu riêng tư. |
-| **Tính đồng thời** | Khi hai lời gọi chạy song song, bất biến có còn đúng? | Không giữ tồn kho âm hoặc tạo hoàn tiền trùng. |
-| **Idempotency** | Gửi lại cùng yêu cầu có tạo tác dụng phụ lặp không? | Cùng khóa yêu cầu không tạo hai giao dịch. |
-| **Hợp đồng bên ngoài** | API, schema, mã lỗi, message hoặc định dạng đã cam kết có giữ nguyên không? | JSON field và HTTP status client dựa vào. |
-| **Tài nguyên/độ trễ có ràng buộc** | Có timeout, giới hạn queue, tải bộ nhớ hoặc SLO nào cần giữ không? | Không giữ toàn bộ file lớn trong RAM. |
+| **Return value** | Which inputs produce which outputs? | Shipping fee 0, 20,000, or 50,000 VND. |
+| **Preconditions** | Which data is permitted or rejected? | Negative subtotal rejected before computing. |
+| **Exceptions/error codes** | Do error types, triggers, and public codes change? | IllegalArgumentException for negative inputs. |
+| **State** | After the call, what data is created, modified, or deleted? | Order transitions to CONFIRMED. |
+| **Side effects** | Are events, emails, payments, or logs/audits emitted? | Publish only one notification upon successful confirmation. |
+| **Operation ordering** | Must one step occur before another? | Check permissions before reading private data. |
+| **Concurrency** | When two calls run concurrently, do invariants hold? | Do not reserve negative inventory or issue duplicate refunds. |
+| **Idempotency** | Does resending the same request create duplicate side effects? | Same request key never creates two transactions. |
+| **External contract** | Are committed APIs, schemas, error codes, messages, or formats intact? | JSON fields and HTTP statuses clients rely on. |
+| **Constrained resources/latency** | Are there timeouts, queue limits, memory caps, or SLOs to keep? | Do not buffer entire large files in RAM. |
 
-**Không phải mọi chi tiết kỹ thuật đều cần assertion.** Hãy bảo vệ các phần người dùng, caller, hệ thống phụ thuộc hoặc vận hành **được phép dựa vào**.
+**Not every technical detail needs an assertion.** Protect the parts users, callers, dependent systems, or operations **are entitled to rely on**.
 
-## 5. Bước đầu: mô tả thay đổi cấu trúc dự định làm
+## 5. First Step: Describe the Intended Structural Change
 
-Giả sử yêu cầu refactor là:
+Suppose the refactoring request is:
 
-> “Phương thức tính báo giá giao hàng đang chứa ba nhánh phí và khó cập nhật. Hãy tách các bước có tên rõ ràng, nhưng giữ nguyên công thức và hợp đồng công khai.”
+> "The shipping quote calculation method contains three fee branches and is hard to update. Extract clearly named steps while keeping the formula and public contract intact."
 
-Trước khi viết code, hãy chốt phạm vi:
+Before writing code, lock down the scope:
 
-**Trong phạm vi refactor:**
+**In scope for refactoring:**
 
-- Tên và cách tổ chức helper private.
-- Cách chia trách nhiệm tính phí cơ bản và các phụ phí.
-- Loại bỏ biểu thức khó đọc, miễn không đổi quy tắc.
+- Names and organization of private helpers.
+- Separating responsibilities for base fee vs. surcharges.
+- Eliminating hard-to-read expressions without changing rules.
 
-**Ngoài phạm vi refactor:**
+**Out of scope for refactoring:**
 
-- Đổi ngưỡng miễn phí từ 500.000 VND sang một giá trị khác.
-- Thêm khuyến mãi hoặc quy tắc khu vực mới.
-- Đổi đơn vị từ VND nguyên sang số thực.
-- Đổi kiểu trả về công khai hoặc loại lỗi được client dựa vào.
-- Thêm lưu dữ liệu hay gửi thông báo mới.
-- Thay đổi quy tắc tính thuế hoặc thanh toán không liên quan.
+- Changing the free threshold from 500,000 VND to another value.
+- Adding new promotions or regional rules.
+- Changing units from integer VND to floating-point.
+- Changing public return types or error types relied upon by clients.
+- Adding new data persistence or notifications.
+- Changing unrelated tax or payment rules.
 
-Việc ghi rõ **phần không được đổi** giúp reviewer tách bug fix và feature khỏi refactor, đồng thời giúp xác định những test bảo vệ phù hợp.
+Explicitly listing **what must not change** helps reviewers separate bug fixes and features from refactoring, while guiding suitable protective tests.
 
-## 6. Ví dụ xuyên suốt: đặc tả phí giao hàng trước khi refactor
+## 6. Running Example: Shipping Fee Spec Before Refactoring
 
-Trong bài học này, chính sách giả định là:
+In this lesson, the hypothetical policy is:
 
-1. **subtotalVnd** phải là số nguyên không âm.
-2. Nếu subtotalVnd **nhỏ hơn 500.000**, phí giao tiêu chuẩn là **30.000 VND**.
-3. Từ **500.000 trở lên**, phí tiêu chuẩn bằng **0 VND**.
-4. Nếu **express = true**, cộng **20.000 VND**.
-5. Nếu **remoteArea = true**, cộng thêm **15.000 VND**.
-6. Hai phụ phí **cộng độc lập** và vẫn áp dụng khi phí tiêu chuẩn bằng 0.
-7. Kết quả trả về tách từng khoản và tổng phí; hàm **không có tác dụng phụ**.
-8. subtotalVnd âm làm phát sinh **IllegalArgumentException**.
+1. **subtotalVnd** must be a non-negative integer.
+2. If subtotalVnd is **less than 500,000**, standard shipping fee is **30,000 VND**.
+3. **500,000 and above**, standard fee equals **0 VND**.
+4. If **express = true**, add **20,000 VND**.
+5. If **remoteArea = true**, add another **15,000 VND**.
+6. Both surcharges **add independently** and still apply when standard fee is 0.
+7. The returned result breaks down each component and the total fee; the function has **no side effects**.
+8. Negative subtotalVnd raises **IllegalArgumentException**.
 
-Ngưỡng và mức phí chỉ là **giả định phục vụ bài học**, không phải chính sách chung của sản phẩm.
+Thresholds and fee amounts are **hypothetical for this lesson**, not a general product policy.
 
-### Ma trận hợp đồng cần bảo vệ
+### Contract Matrix to Protect
 
-| Ca | subtotalVnd | express | remoteArea | Phí tiêu chuẩn | Giao nhanh | Vùng xa | Tổng |
+| Case | subtotalVnd | express | remoteArea | Standard Fee | Express | Remote Area | Total |
 | --- | ---: | :---: | :---: | ---: | ---: | ---: | ---: |
-| Q01 | 0 | false | false | 30.000 | 0 | 0 | **30.000** |
-| Q02 | 499.999 | false | false | 30.000 | 0 | 0 | **30.000** |
-| Q03 | 500.000 | false | false | 0 | 0 | 0 | **0** |
-| Q04 | 500.001 | false | false | 0 | 0 | 0 | **0** |
-| Q05 | 500.000 | true | false | 0 | 20.000 | 0 | **20.000** |
-| Q06 | 500.000 | false | true | 0 | 0 | 15.000 | **15.000** |
-| Q07 | 499.999 | true | true | 30.000 | 20.000 | 15.000 | **65.000** |
-| Q08 | 500.000 | true | true | 0 | 20.000 | 15.000 | **35.000** |
+| Q01 | 0 | false | false | 30,000 | 0 | 0 | **30,000** |
+| Q02 | 499,999 | false | false | 30,000 | 0 | 0 | **30,000** |
+| Q03 | 500,000 | false | false | 0 | 0 | 0 | **0** |
+| Q04 | 500,001 | false | false | 0 | 0 | 0 | **0** |
+| Q05 | 500,000 | true | false | 0 | 20,000 | 0 | **20,000** |
+| Q06 | 500,000 | false | true | 0 | 0 | 15,000 | **15,000** |
+| Q07 | 499,999 | true | true | 30,000 | 20,000 | 15,000 | **65,000** |
+| Q08 | 500,000 | true | true | 0 | 20,000 | 15,000 | **35,000** |
 | Q09 | -1 | false | false | — | — | — | **IllegalArgumentException** |
 
-Bảng không được tạo bằng cách gọi chính phương thức cần refactor rồi sao chép output. **Kết quả kỳ vọng phải được suy độc lập từ đặc tả đã chốt**.
+The table is not built by calling the method under refactoring and copying its output. **Expected results must be derived independently from the agreed specification**.
 
-Bảng này có chủ đích bao gồm **ngay dưới, bằng và ngay trên ngưỡng**; nếu chỉ kiểm tra đơn 100.000 và 1.000.000 VND, lỗi dùng **>** thay **>=** có thể không bị phát hiện.
+This table intentionally covers **just below, equal to, and just above the threshold**; if you only test orders of 100,000 and 1,000,000 VND, a bug using **>** instead of **>=** can go unnoticed.
 
-## 7. Phiên bản trước: mã gộp nhiều điều kiện
+## 7. Before Version: Code Combining Multiple Conditions
 
-Một implementation Java 17 có thể viết:
+A Java 17 implementation could be written as:
 
 ~~~java
 public final class ShippingQuoteService {
@@ -179,13 +179,13 @@ public final class ShippingQuoteService {
 }
 ~~~
 
-Đoạn code này khá ngắn và hoàn toàn có thể chấp nhận được nếu không có nhu cầu tổ chức lại. Giả sử trong hệ thống thật phương thức chứa thêm nhiều nhánh phụ phí và quy tắc độc lập, nhóm quyết định **đặt tên cho các bước** để giảm rủi ro khi thay đổi.
+This snippet is quite short and perfectly acceptable if there is no need to reorganize it. Suppose in a real system the method holds additional surcharge branches and independent rules, so the team decides to **name the steps** to lower change risk.
 
-Điều cần nhớ: phương thức hiện tại là **mốc hành vi cần so sánh**, nhưng **hợp đồng chính thức** vẫn là đặc tả ở phần 6. Nếu phát hiện phương thức trước vốn có bug, phải phân loại thay vì đưa bug đó vào đặc tả.
+Remember: the current method serves as the **behavioral baseline for comparison**, yet the **official contract** remains the specification in section 6. If you discover the prior method already had a bug, classify it instead of importing that bug into the spec.
 
-## 8. Phiên bản sau: đổi cấu trúc, giữ cùng hợp đồng
+## 8. After Version: Changed Structure, Preserved Contract
 
-Dưới đây là **phiên bản thay thế** của cùng lớp. Không đặt hai bản định nghĩa ShippingQuoteService cạnh nhau trong cùng package khi biên dịch; hãy xem đây là trạng thái trước/sau của một file.
+Below is a **replacement version** of the same class. Do not place two ShippingQuoteService definitions side by side in the same package when compiling; treat these as before/after snapshots of one file.
 
 ~~~java
 public final class ShippingQuoteService {
@@ -227,26 +227,26 @@ public final class ShippingQuoteService {
 }
 ~~~
 
-Những điểm **đã đổi**:
+What **changed**:
 
-- Đặt tên hằng số thay cho giá trị rải trong biểu thức.
-- Tách điều kiện hợp lệ của subtotal thành một helper.
-- Tách phép tính phí tiêu chuẩn thành một helper có ý nghĩa.
-- Đặt tên **totalFee** để kết quả dễ đọc hơn.
+- Named constants instead of literals scattered in expressions.
+- Extracted subtotal validation condition into a helper.
+- Extracted standard fee calculation into a meaningful helper.
+- Named **totalFee** to make the result clearer.
 
-Những điểm **được yêu cầu giữ nguyên**:
+What **must remain unchanged**:
 
-- Chữ ký phương thức công khai **quote(long, boolean, boolean)**.
-- Kiểu trả về và ý nghĩa các thành phần trong **Quote**.
-- Điều kiện subtotal âm bị từ chối bằng **IllegalArgumentException**.
-- Ngưỡng miễn phí, mức phí và phép cộng của các phụ phí.
-- Không có ghi dữ liệu, gọi mạng hay sự kiện mới.
+- Public method signature **quote(long, boolean, boolean)**.
+- Return type and semantics of fields in **Quote**.
+- Rejection of negative subtotals via **IllegalArgumentException**.
+- Free threshold, fee levels, and addition of surcharges.
+- No new data writes, network calls, or events.
 
-Không cần tạo một interface và ba lớp chỉ để chia nhỏ từng phép cộng. **Tách helper là phương tiện tăng khả năng hiểu, không phải mục tiêu số lượng lớp.**
+You do not need to create an interface and three classes just to break up additions. **Extracting helpers is a means to improve understandability, not a class-count goal.**
 
-## 9. Kiểm thử JUnit 5 dựa trên hợp đồng
+## 9. Contract-Based JUnit 5 Tests
 
-Dùng bộ dữ liệu ở phần 6 để bảo vệ **giá trị đầu ra cụ thể**, thay vì chỉ đối chiếu “trước và sau ra cùng kết quả” trên vài trường hợp tùy ý.
+Use the dataset from section 6 to protect **concrete output values**, rather than only checking "before and after yield the same output" on a few arbitrary cases.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -287,48 +287,48 @@ class ShippingQuoteServiceTest {
 }
 ~~~
 
-Đoạn này dùng **JUnit Jupiter Params** cho kiểm thử tham số hóa. Nếu dự án chưa có dependency tương ứng, cần bổ sung vào cấu hình kiểm thử theo quy trình riêng; bài này không chạy build.
+This snippet uses **JUnit Jupiter Params** for parameterized testing. If a project does not yet have the corresponding dependency, it must be added to the test configuration via its own process; this lesson does not run a build.
 
-Các assertion trên bảo vệ:
+These assertions protect:
 
-- Biên **499.999 / 500.000 / 500.001**.
-- Ba thành phần phí **và** tổng phí.
-- Việc cộng hai phụ phí độc lập.
-- Hành vi từ chối subtotal âm.
+- The **499,999 / 500,000 / 500,001** boundary.
+- All three fee components **and** the total fee.
+- Independent addition of the two surcharges.
+- Negative subtotal rejection behavior.
 
-Một assertion chỉ kiểm tra **totalFeeVnd** không nhất thiết phát hiện trường hợp một thành phần phí sai nhưng bị thành phần khác bù lại. Khi client hiển thị từng khoản, **cấu trúc Quote cũng thuộc hợp đồng**.
+An assertion checking only **totalFeeVnd** might fail to catch a bug where one fee component is wrong yet offset by another component. When clients display individual line items, **the Quote structure also belongs to the contract**.
 
-## 10. Không chỉ kiểm thử đường thành công
+## 10. Do Not Test Only the Happy Path
 
-Một refactor có thể giữ nguyên kết quả cho input thông thường nhưng đổi đường lỗi:
+A refactoring can preserve outputs for normal inputs while changing error paths:
 
-- Trước kia đầu vào âm bị từ chối trước khi truy vấn phụ thuộc; sau refactor lại truy vấn rồi mới từ chối.
-- Trước kia một API trả lỗi **NOT_FOUND**; sau refactor lại trả null, dẫn tới lỗi khác ở caller.
-- Trước kia khi thiếu quyền không đọc tài liệu; sau refactor đọc trước rồi mới ném exception.
-- Trước kia đơn đã hủy không tạo sự kiện mới; sau refactor phát thêm sự kiện khi gọi lặp.
+- Previously, negative input was rejected before querying dependencies; after refactoring, it queries first and then rejects.
+- Previously, an API returned error **NOT_FOUND**; after refactoring, it returns null, causing a different failure in the caller.
+- Previously, missing permissions prevented reading documents; after refactoring, it reads first and then throws an exception.
+- Previously, canceled orders did not emit new events; after refactoring, repeated calls emit extra events.
 
-Vì vậy, ma trận hành vi cần bảo vệ phải có cả **đường được phép** và **đường phải dừng**.
+Therefore, the behavioral matrix to protect must include both **permitted paths** and **paths that must stop**.
 
-| Tình huống | Hành vi cần bảo vệ | Assertion phù hợp |
+| Situation | Behavior to Protect | Appropriate Assertion |
 | --- | --- | --- |
-| Input hợp lệ | Kết quả đúng theo yêu cầu. | So sánh giá trị cụ thể và các trường có ý nghĩa. |
-| Input sai kiểu/miền | Từ chối trước tác dụng phụ. | Loại lỗi, không ghi dữ liệu. |
-| Không đủ quyền | Không truy cập dữ liệu ngoài phạm vi. | Phản hồi phù hợp và không gọi điểm đọc/ghi bảo vệ. |
-| Phụ thuộc timeout | Không biến lỗi kỹ thuật thành kết quả nghiệp vụ giả. | Loại lỗi, trạng thái không bị sửa trái hợp đồng. |
-| Gửi trùng yêu cầu | Không tạo tác dụng phụ lặp ngoài chính sách. | Dữ liệu/trạng thái và số lần thực thi có ý nghĩa. |
-| Cập nhật đồng thời | Giữ bất biến trạng thái. | Kiểm thử tích hợp/transaction phù hợp. |
+| Valid input | Output matches requirements. | Compare exact values and meaningful fields. |
+| Invalid input type/domain | Reject prior to side effects. | Error type, no data written. |
+| Insufficient permissions | Do not access out-of-scope data. | Appropriate response and protected read/write points not called. |
+| Dependency timeout | Do not turn technical errors into fake business outcomes. | Error type, state not altered against contract. |
+| Duplicate request submission | Do not create duplicate side effects beyond policy. | Data/state and meaningful execution count. |
+| Concurrent updates | Preserve state invariants. | Suitable integration/transactional tests. |
 
-Điều quan trọng không phải **test càng nhiều loại ngoại lệ càng tốt**, mà là **test những thất bại có khả năng làm sai hợp đồng hoặc tạo rủi ro**.
+The key is not **testing as many exception types as possible**, but **testing failures likely to break the contract or create risk**.
 
-## 11. Hành vi quan sát được bao gồm cả tác dụng phụ
+## 11. Observable Behavior Includes Side Effects
 
-Xem một ca sử dụng gửi thông báo sau khi xác nhận đơn:
+Consider a use case sending a notification after order confirmation:
 
-- Nếu người dùng đã chọn nhận thông báo, gửi **một thông báo**.
-- Nếu người dùng không chọn nhận, **không gửi**.
-- Nếu orderId không hợp lệ, **không gửi** và báo lỗi đầu vào.
+- If the user opted into notifications, send **one notification**.
+- If the user did not opt in, **do not send**.
+- If orderId is invalid, **do not send** and report an input error.
 
-Đoạn Java 17 minh họa ranh giới có tác dụng phụ:
+Java 17 snippet illustrating a boundary with side effects:
 
 ~~~java
 import java.util.Objects;
@@ -357,9 +357,9 @@ public final class ShipmentNotification {
 }
 ~~~
 
-Một refactor có thể chuyển điều kiện từ service sang adapter hoặc trích xuất helper. Nhưng nếu refactor khiến **sender.send** chạy cả khi optedIn = false, hành vi đã đổi dù phương thức vẫn trả **void** như cũ.
+A refactoring may move the condition from the service to an adapter or extract a helper. Yet if refactoring causes **sender.send** to run even when optedIn = false, behavior has changed even though the method still returns **void**.
 
-### Kiểm thử ghi nhận tác dụng phụ có ý nghĩa
+### Testing Meaningful Side Effects
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -402,148 +402,148 @@ class ShipmentNotificationTest {
 }
 ~~~
 
-Ở đây, kiểm tra số lần gửi **không phải phụ thuộc tùy tiện vào triển khai nội bộ**: số thông báo được phát đi chính là một phần kết quả mà hệ thống bên ngoài có thể quan sát.
+Here, checking the number of sends **is not arbitrary coupling to internal implementation**: the number of notifications emitted is part of the outcome observable by external systems.
 
-Tuy nhiên, với hệ thống thật, **gọi Sender một lần không chứng minh nhà cung cấp giao tin đúng một lần**. Cần phân biệt lời gọi từ ứng dụng với kết quả giao thực tế, cơ chế retry và idempotency theo hợp đồng.
+However, in a real system, **calling Sender once does not prove the provider delivered the message exactly once**. You must distinguish application calls from actual delivery outcomes, retry mechanisms, and contractual idempotency.
 
-## 12. Thứ tự thao tác: lúc nào cần bảo vệ?
+## 12. Operation Ordering: When Must It Be Protected?
 
-Có những thứ tự là chi tiết triển khai, có những thứ tự là yêu cầu an toàn.
+Some orderings are implementation details, while others are safety requirements.
 
-**Thứ tự có ý nghĩa:**
+**Meaningful ordering:**
 
 ~~~text
-1. Xác thực danh tính
-2. Kiểm tra quyền với tài nguyên
-3. Đọc dữ liệu nhạy cảm
-4. Trả nội dung đã được phép
+1. Authenticate identity
+2. Check permissions on resource
+3. Read sensitive data
+4. Return permitted content
 ~~~
 
-Nếu refactor chuyển bước đọc lên trước kiểm tra quyền, **đường đi bảo mật đã thay đổi**. Một unit test chỉ assert HTTP 403 có thể không phát hiện việc đọc trái phép nếu dữ liệu đã vào bộ nhớ, log hoặc thành phần khác.
+If a refactoring moves the read step ahead of permission checking, **the security path has changed**. A unit test asserting only HTTP 403 might miss unauthorized reading if data already entered memory, logs, or other components.
 
-Trong các ca ghi dữ liệu, thứ tự hoặc tính nguyên tử có thể liên quan đến:
+In data-writing cases, ordering or atomicity can involve:
 
 - Transaction commit/rollback.
-- Ghi outbox và phát sự kiện.
-- Thu tiền, hoàn tiền và đối soát.
-- Ghi audit theo chính sách.
-- Khóa tài nguyên và kiểm soát đồng thời.
+- Writing outbox and publishing events.
+- Charging, refunding, and reconciliation.
+- Writing audit logs per policy.
+- Resource locking and concurrency control.
 
-**Thứ tự không có ý nghĩa theo hợp đồng** có thể được thay đổi: ví dụ hai phép tính thuần độc lập không gây tác dụng phụ được đảo thứ tự mà không làm đổi kết quả hay giới hạn tài nguyên.
+**Ordering that is non-contractual** can change: for example, two pure independent calculations without side effects can swap order without changing results or resource limits.
 
-Đừng viết test bắt buộc gọi một helper private trước helper khác nếu đó chỉ là cách thực hiện hiện tại. Test như vậy khiến refactor khó hơn mà không bảo vệ người dùng.
+Do not write tests requiring one private helper to be called before another if that is merely how it is currently implemented. Such tests make refactoring harder without protecting users.
 
-## 13. Xác định ranh giới: cái gì là hợp đồng, cái gì là nội bộ?
+## 13. Defining Boundaries: What Is Contract, What Is Internal?
 
-Phạm vi test nên gắn với **lớp ranh giới đủ ổn định**.
+Test scope should attach to a **sufficiently stable boundary layer**.
 
-| Ranh giới | Điều thường cần kiểm chứng | Điều thường không nên khóa cứng |
+| Boundary | What Typically Needs Verification | What Typically Should Not Be Hard-Locked |
 | --- | --- | --- |
-| **Hàm nghiệp vụ thuần** | Giá trị, miền đầu vào, ngoại lệ có ý nghĩa. | Số helper, tên biến local, từng nhánh private. |
-| **Application service** | Trạng thái và tác dụng phụ nghiệp vụ. | Thứ tự mọi lời gọi mock không quan trọng. |
-| **HTTP API** | Status, schema, mã lỗi, trường dữ liệu và tương thích. | Class/controller nội bộ nào thực hiện mapping. |
-| **Persistence** | Dữ liệu được commit đúng, bất biến đồng thời, rollback. | Cú pháp SQL cụ thể nếu không phải hợp đồng hiệu năng hoặc schema. |
-| **Message consumer** | Quy tắc xác nhận message, idempotency, xử lý lỗi và retry. | Cách đặt tên biến đếm hoặc cấu trúc helper. |
-| **Thư viện công khai** | Chữ ký, kiểu dữ liệu, ngoại lệ/đặc tính đã cam kết. | Cách tổ chức nội bộ mà caller không quan sát. |
+| **Pure business function** | Values, input domains, meaningful exceptions. | Helper count, local variable names, individual private branches. |
+| **Application service** | State and business side effects. | Ordering of unimportant mock invocations. |
+| **HTTP API** | Status, schema, error codes, data fields, and compatibility. | Which internal class/controller performs mapping. |
+| **Persistence** | Data committed accurately, concurrency invariants, rollback. | Exact SQL syntax unless it is a performance or schema contract. |
+| **Message consumer** | Ack rules, idempotency, error handling, and retries. | Counter naming or helper structure. |
+| **Public library** | Signatures, data types, committed exceptions/properties. | Internal organization invisible to callers. |
 
-Một refactor có thể giữ đầu ra Java như cũ nhưng đổi **JSON field, HTTP status hoặc source/binary compatibility** của thư viện. Vì thế, với phần mềm có nhiều người dùng, cần cả **unit tests** và **contract/integration tests** theo ranh giới.
+A refactoring can preserve Java return values yet alter **JSON fields, HTTP statuses, or source/binary compatibility** of a library. Therefore, software with multiple consumers needs both **unit tests** and **boundary-specific contract/integration tests**.
 
-Không có yêu cầu rằng mọi chi tiết công khai đều phải bất biến vĩnh viễn. Khi cần đổi hợp đồng, phải **gắn nhãn đó là thay đổi hành vi/hợp đồng riêng**, đánh giá tương thích và có kế hoạch chuyển đổi.
+There is no rule that every public detail must stay immutable forever. When a contract must change, you must **label it as a separate behavior/contract change**, evaluate compatibility, and provide a migration plan.
 
-## 14. Đặc tả, hệ thống hiện tại và hành vi thực sự được dùng
+## 14. Specifications, Current System, and Actual Used Behavior
 
-Đối với mã cũ, không phải lúc nào cũng có tài liệu hợp đồng tốt. Khi ấy, có ba nguồn thông tin cần đối chiếu:
+For legacy code, good contract documentation is not always available. In that case, three sources of truth must be reconciled:
 
-1. **Đặc tả mong muốn:** quy tắc nghiệp vụ, tài liệu API, quyết định đã được phê duyệt.
-2. **Hành vi hiện tại:** điều mã thực sự làm với dữ liệu đầu vào và trạng thái đang có.
-3. **Hành vi mà bên sử dụng đang phụ thuộc:** các mẫu dùng thật của client, công việc vận hành và tích hợp liên quan.
+1. **Desired specification:** business rules, API docs, approved decisions.
+2. **Current behavior:** what the code actually does with existing inputs and state.
+3. **Behavior consumers depend on:** real client usage patterns, operations, and related integrations.
 
-Ba nguồn có thể không trùng nhau. Ví dụ API vốn cam kết sort tăng dần, nhưng bản triển khai hiện trả thứ tự ngẫu nhiên; một client đang tự sort lại. Refactor không nên bất cẩn làm thay đổi hợp đồng mà các bên đang sử dụng, nhưng cũng **không nên chuẩn hóa lỗi** chỉ vì nó đang tồn tại.
+The three sources may conflict. For instance, an API originally promised ascending sort order, yet the current implementation returns random order; one client is sorting on its own. Refactoring must not carelessly break contracts in active use, yet it also **must not legitimize a bug** merely because it currently exists.
 
-Cần phân loại từng bất đồng:
+Classify each discrepancy:
 
-- **Hợp đồng rõ, implementation sai:** ghi bug, test theo hợp đồng và sửa có chủ đích.
-- **Hợp đồng thiếu, hành vi ổn định và có client phụ thuộc:** điều tra, làm rõ hợp đồng, cân nhắc compatibility.
-- **Hành vi vô tình, không có yêu cầu giữ:** có thể thay khi đã đánh giá tác động; tránh cam kết bừa “giữ nguyên mọi byte”.
-- **Không thể xác minh:** ghi rủi ro và giới hạn bằng chứng, không tự suy đoán là an toàn.
+- **Clear contract, wrong implementation:** file a bug, test against the contract, and fix intentionally.
+- **Missing contract, stable behavior with dependent clients:** investigate, clarify contract, consider compatibility.
+- **Accidental behavior, no requirement to preserve:** can change after impact assessment; avoid recklessly promising "preserve every byte".
+- **Unverifiable:** document risks and evidence gaps instead of guessing it is safe.
 
-**Bảo vệ hành vi không có nghĩa khóa cứng mọi bug của phiên bản cũ.**
+**Protecting behavior does not mean locking down every bug of the old version.**
 
-## 15. Characterization tests khi mã cũ chưa có đặc tả đầy đủ
+## 15. Characterization Tests When Legacy Code Lacks Complete Specs
 
-**Characterization test** (kiểm thử ghi nhận hành vi hiện tại) giúp khám phá cách một thành phần cũ thực sự phản hồi ở những trường hợp quan trọng trước khi thay cấu trúc.
+**Characterization tests** (tests recording current behavior) help discover how a legacy component actually responds to key cases before restructuring.
 
-Quy trình:
+Workflow:
 
-1. Chọn input và trạng thái **đại diện cho cách dùng thật**.
-2. Ghi lại output, ngoại lệ và tác dụng phụ của phiên bản hiện tại.
-3. So sánh quan sát với các yêu cầu và quy tắc đã biết.
-4. Phân loại quan sát là **hợp đồng cần giữ**, **bug cần sửa riêng** hay **hành vi chưa rõ**.
-5. Chỉ biến các hành vi cần bảo vệ thành assertion dài hạn.
-6. Sau refactor, chạy lại để phát hiện sai lệch bất ngờ.
+1. Select inputs and states **representative of real usage**.
+2. Record outputs, exceptions, and side effects of the current version.
+3. Compare observations against known requirements and rules.
+4. Classify each observation as **contract to keep**, **bug to fix separately**, or **unclear behavior**.
+5. Convert only behaviors worth protecting into long-term assertions.
+6. After refactoring, re-run to detect unexpected deviations.
 
-Ví dụ, nếu hệ thống cũ với subtotal = 500.000 trả 30.000 dù yêu cầu nói miễn phí, một characterization test có thể ghi nhận thực tế ấy **để hiểu tình trạng ban đầu**, nhưng không nên trở thành test chuẩn bắt buộc giữ phí 30.000 mãi mãi.
+For example, if the legacy system returns 30,000 for subtotal = 500,000 despite requirements stating free, a characterization test may record that fact **to understand the starting state**, yet it should not become a standard test mandating a 30,000 fee forever.
 
-### Golden master và snapshot: dùng có chọn lọc
+### Golden Master and Snapshots: Use Selectively
 
-Một kỹ thuật khác là lưu kết quả của phiên bản cũ thành **golden file** hoặc snapshot rồi so sánh sau refactor. Nó có ích khi output lớn và khó liệt kê thủ công, nhưng có rủi ro:
+Another technique is saving the old version's output as a **golden file** or snapshot and comparing after refactoring. It helps when outputs are large and hard to enumerate manually, but it carries risks:
 
-- Snapshot có thể chứa **bug hiện tại**.
-- Timestamp, ID ngẫu nhiên, thứ tự không được cam kết hoặc dữ liệu môi trường làm test nhiễu.
-- Người review có thể chấp nhận snapshot mới mà chưa hiểu khác biệt.
-- Snapshot có thể chứa thông tin nhạy cảm nếu sao chép dữ liệu thật.
+- Snapshots may capture **existing bugs**.
+- Timestamps, random IDs, uncommitted ordering, or environmental data make tests noisy.
+- Reviewers might approve a new snapshot without understanding the differences.
+- Snapshots may leak sensitive data if copied from production.
 
-Do đó, chỉ snapshot **những phần đầu ra có ý nghĩa**, chuẩn hóa dữ liệu biến động theo hợp đồng, kiểm tra quyền riêng tư và review từng khác biệt. Snapshot là bằng chứng bổ sung, không phải nguồn chân lý tuyệt đối.
+Hence, snapshot only **meaningful parts of the output**, normalize volatile data per contract, check privacy, and review every diff. Snapshots are supplementary evidence, not an absolute source of truth.
 
-## 16. Khi số ca kiểm thử là hữu hạn: chọn phạm vi theo rủi ro
+## 16. When Test Cases Are Finite: Scope Selection by Risk
 
-Không thể kiểm thử mọi đầu vào và mọi lịch chạy. Cần ưu tiên vùng **dễ sai, hậu quả cao hoặc đang chịu ảnh hưởng bởi refactor**.
+You cannot test every input and every execution schedule. Prioritize areas that are **error-prone, high-consequence, or directly impacted by the refactoring**.
 
-Một ma trận lựa chọn:
+A selection matrix:
 
-| Nhóm ưu tiên | Dữ liệu/tình huống nên có | Vì sao |
+| Priority Tier | Data/Scenarios to Include | Why |
 | --- | --- | --- |
-| **Rất cao** | Quyền truy cập, tiền, dữ liệu, transaction, idempotency và ngưỡng nghiệp vụ. | Sai có thể gây hậu quả lớn hoặc khó hoàn tác. |
-| **Cao** | Điều kiện boolean, null, danh sách rỗng, biên số, ngoại lệ và phụ thuộc lỗi. | Dễ sai khi chuyển nhánh, trích xuất method hoặc đổi thứ tự. |
-| **Trung bình** | Ca sử dụng phổ biến, biến thể cấu hình và dữ liệu đại diện. | Bảo vệ hành vi thường xuyên được dùng. |
-| **Theo bối cảnh** | Unicode, timezone, phân phối tải, timeout, thứ tự và tương thích phiên bản. | Quan trọng khi chúng là một phần hợp đồng của thành phần. |
-| **Thấp hơn** | Tên biến local, số helper hoặc cách format code. | Không phải hành vi cần được bảo vệ bằng assertion. |
+| **Very high** | Access control, money, data, transactions, idempotency, and business thresholds. | Mistakes cause major or hard-to-reverse consequences. |
+| **High** | Boolean conditions, nulls, empty lists, numeric boundaries, exceptions, and dependency errors. | Easily broken when moving branches, extracting methods, or reordering. |
+| **Medium** | Common use cases, configuration variants, and representative data. | Protects frequently executed behavior. |
+| **Context-dependent** | Unicode, timezones, load distribution, timeouts, ordering, and version compatibility. | Important when they form part of the component's contract. |
+| **Lower** | Local variable names, helper counts, or code formatting. | Not behaviors that need protection via assertions. |
 
-Đây là **gợi ý lập kế hoạch**, không phải công thức điểm số. Nếu refactor một thuật toán mã hóa, vùng ưu tiên có thể khác hoàn toàn so với một hàm tính phí đơn giản.
+This is a **planning guide**, not a scoring formula. Refactoring a cryptographic algorithm has completely different priority areas than a simple fee calculation function.
 
-Một bộ kiểm thử nhỏ nhưng có ca đúng **499.999/500.000/500.001** có thể mạnh hơn hàng trăm ca đều nằm xa ngưỡng.
+A small test suite with exact cases **499,999/500,000/500,001** can be stronger than hundreds of cases far away from the threshold.
 
-## 17. Chọn mức kiểm thử phù hợp
+## 17. Choosing the Appropriate Test Level
 
-Hệ thống thực thường cần **nhiều mức bằng chứng**, nhưng không nhất thiết mỗi yêu cầu phải có mọi mức.
+Real systems often need **multiple layers of evidence**, though not every requirement needs every layer.
 
-| Mức kiểm thử | Phạm vi bảo vệ | Ví dụ |
+| Test Level | Scope of Protection | Example |
 | --- | --- | --- |
-| **Unit test** | Quy tắc thuần, quyết định, tiền điều kiện và giá trị trả về. | ShippingQuoteService ở phần 9. |
-| **Component/service test** | Điều phối, dữ liệu, ranh giới phụ thuộc và tác dụng phụ tại service. | ShipmentNotification với Sender giả. |
-| **Integration test** | CSDL, framework, transaction, serializer và tương tác kỹ thuật thật. | Rollback khi ghi thất bại; mapping entity. |
-| **Contract test** | Hợp đồng mà consumer/provider hoặc client dựa vào. | JSON schema, mã lỗi và đường API. |
-| **End-to-end test** | Một luồng người dùng quan trọng qua nhiều thành phần. | Đặt hàng, thanh toán và nhận kết quả. |
-| **Performance/load test** | Độ trễ, thông lượng và giới hạn tài nguyên đã cam kết. | p95 và queue wait tại tải đại diện. |
+| **Unit test** | Pure rules, decisions, preconditions, and return values. | ShippingQuoteService in section 9. |
+| **Component/service test** | Orchestration, data, dependency boundaries, and service-level side effects. | ShipmentNotification with fake Sender. |
+| **Integration test** | DB, framework, transactions, serializers, and real technical interactions. | Rollback on write failure; entity mapping. |
+| **Contract test** | Contract relied upon by consumer/provider or client. | JSON schema, error codes, and API routes. |
+| **End-to-end test** | A critical user flow spanning multiple components. | Placing order, paying, and receiving confirmation. |
+| **Performance/load test** | Latency, throughput, and committed resource limits. | p95 and queue wait under representative load. |
 
-**Không nên chỉ đếm số test.** Hãy chọn mức test đủ để quan sát hành vi cần bảo vệ với chi phí chạy và bảo trì hợp lý.
+**Do not merely count tests.** Choose test levels sufficient to observe behaviors worth protecting at reasonable execution and maintenance costs.
 
-Một luồng chạy thật có thể khác unit test vì annotation, proxy, cấu hình DI, serializer hoặc transaction. Đặc biệt khi refactor di chuyển phương thức qua lớp hoặc module, kiểm thử tích hợp thường cần thiết để xác minh hành vi framework.
+A live execution path can differ from unit tests due to annotations, proxies, DI configuration, serializers, or transactions. Especially when refactoring moves methods across classes or modules, integration testing is often needed to verify framework behavior.
 
-## 18. Tránh test khóa cứng chi tiết triển khai
+## 18. Avoid Tests That Hard-Lock Implementation Details
 
-Một kiểm thử dễ vỡ có thể trông như sau về mặt ý tưởng:
+A brittle test might look conceptually like this:
 
 ~~~text
-Khi gọi quote(...):
-  - bắt buộc gọi private helper validateSubtotal đúng một lần
-  - bắt buộc gọi private helper calculateStandardFee đúng một lần
-  - bắt buộc tính phụ phí express trước phụ phí remote
+When calling quote(...):
+  - must call private helper validateSubtotal exactly once
+  - must call private helper calculateStandardFee exactly once
+  - must compute express surcharge before remote surcharge
 ~~~
 
-Nếu các bước thuần này không phải một phần hợp đồng, test đang **khóa cấu trúc nội bộ**. Sau refactor, tên helper và thứ tự tính các phép cộng độc lập có thể thay mà kết quả vẫn đúng.
+If these pure steps are not part of the contract, the test is **locking internal structure**. After refactoring, helper names and the calculation order of independent additions can change while keeping results right.
 
-So sánh với assertion tốt hơn:
+Compare with better assertions:
 
 ~~~text
 Input:
@@ -558,235 +558,235 @@ Expected:
   totalFeeVnd = 35000
 ~~~
 
-Test thứ hai giữ **điều caller thực sự cần**, cho phép implementation tiếp tục được cải thiện.
+The second test preserves **what callers actually need**, allowing the implementation to keep improving.
 
-Ngoại lệ hợp lý: nếu số lần gọi đến API thanh toán là một phần bảo đảm chống thu tiền trùng, thì **số lần gọi là hành vi quan sát được**, không phải chi tiết mock tùy tiện.
+Reasonable exception: if the number of calls to a payment API is part of an anti-double-charge guarantee, then **invocation count is observable behavior**, not an arbitrary mock detail.
 
-## 19. Quan sát thay đổi khi có trạng thái và concurrency
+## 19. Observing Changes With State and Concurrency
 
-Một phương thức đọc và ghi dữ liệu khác hẳn hàm thuần. Khi refactor, có thể vô tình đổi:
+A method that reads and writes data behaves very differently from a pure function. When refactoring, you can accidentally alter:
 
-- **Transaction boundary:** dữ liệu từng commit cùng nhau giờ bị tách.
-- **Atomicity:** hai bước từng được cập nhật nguyên tử giờ có khoảng trống cạnh tranh.
-- **Isolation:** quyết định dùng dữ liệu đã đọc có thể lỗi thời khi người khác cập nhật.
-- **Locking:** thay thứ tự lấy lock có thể tạo deadlock.
-- **Retry:** chuyển một lời gọi vào khối retry có thể khiến tác dụng phụ chạy lặp.
-- **Idempotency:** xử lý lại cùng message có thể tạo thêm bản ghi.
-- **Event ordering:** sự kiện phát ra trước khi dữ liệu được commit.
-- **Failure recovery:** lỗi sau một thao tác thành công có thể để lại trạng thái dở dang.
+- **Transaction boundary:** data that used to commit together is now split.
+- **Atomicity:** two steps once updated atomically now have a race window.
+- **Isolation:** decisions using read data may go stale while others update it.
+- **Locking:** changing lock acquisition order can create deadlocks.
+- **Retry:** moving a call into a retry block can execute side effects repeatedly.
+- **Idempotency:** reprocessing the same message may create extra records.
+- **Event ordering:** events emitted before data is committed.
+- **Failure recovery:** failing after one successful step leaves partial state.
 
-Ví dụ một bất biến: **số lượng tồn kho không được âm**. Kiểm thử tuần tự với một request có thể xanh trong khi hai request đồng thời vẫn bán quá số lượng có sẵn.
+Example invariant: **inventory quantity must never go negative**. Sequential tests with one request can stay green while two concurrent requests still oversell available stock.
 
-Khi refactor chạm tới những vùng này, phạm vi bảo vệ cần được **mở rộng tới transaction, thao tác lưu trữ và kịch bản cạnh tranh**, không chỉ thêm vài unit test cho hàm tính toán.
+When refactoring touches these areas, protective scope must **expand to transactions, storage operations, and contention scenarios**, not just add a few unit tests for calculation functions.
 
-### Không phải mọi concurrency đều cần test ngẫu nhiên
+### Not All Concurrency Needs Random Tests
 
-Kiểm thử bằng Thread.sleep và hy vọng hai luồng va nhau có thể rất kém ổn định. Ưu tiên cơ chế đồng bộ có thể kiểm soát (barrier/latch), test tích hợp phù hợp với CSDL và xác nhận **bất biến cuối cùng**.
+Testing with Thread.sleep and hoping two threads collide can be very unstable. Prefer controllable synchronization mechanisms (barriers/latches), database-appropriate integration tests, and asserting **final invariants**.
 
-Đừng khẳng định một refactor “không đổi hành vi” nếu đã di chuyển ranh giới transaction mà chưa kiểm chứng tác dụng của framework.
+Do not claim a refactoring "preserves behavior" if you moved transaction boundaries without verifying framework effects.
 
-## 20. Ràng buộc hiệu năng và tài nguyên có thuộc hành vi cần giữ không?
+## 20. Do Performance and Resource Constraints Belong to Behavior to Preserve?
 
-Một refactor thuần cấu trúc có thể làm tăng số truy vấn CSDL từ 1 lên 100, hoặc thay cách đọc file theo luồng bằng cách tải toàn bộ vào bộ nhớ. Giá trị trả về vẫn đúng, nhưng chi phí vận hành có thể thay đổi đáng kể.
+A purely structural refactoring can raise DB queries from 1 to 100, or switch streaming file reads to loading everything into memory. Return values stay right, yet operational costs change dramatically.
 
-Nếu hệ thống có **SLO, giới hạn bộ nhớ, giới hạn số lời gọi phụ thuộc hoặc ngân sách thời gian**, những ràng buộc đó cần được xem là **điều kiện chấp nhận** của refactor.
+If the system has **SLOs, memory limits, dependency call limits, or time budgets**, those constraints must be treated as **acceptance criteria** for the refactoring.
 
-Những tín hiệu thường cần theo dõi:
+Signals often worth monitoring:
 
-- Độ trễ trung bình và p95/p99 ở tải đại diện.
-- Số lần truy vấn và số byte truyền qua mạng.
-- Số tác vụ đồng thời, hàng đợi và tỷ lệ từ chối.
-- Bộ nhớ peak, allocation, thời gian GC.
-- Timeout, retry và lượng tác dụng phụ phát sinh.
-- Khác biệt theo kích thước đầu vào.
+- Mean latency and p95/p99 under representative load.
+- Query count and bytes transferred over the network.
+- Concurrent tasks, queue depth, and rejection rate.
+- Peak memory, allocations, GC time.
+- Timeouts, retries, and volume of emitted side effects.
+- Scaling behavior across input sizes.
 
-**Không nhất thiết phải bảo toàn từng nanosecond hoặc cùng số câu lệnh máy.** Mục tiêu là không làm vi phạm **đặc tính vận hành đã cam kết** hoặc gây hồi quy đáng kể ở đường quan trọng. Muốn kết luận cải thiện/suy giảm hiệu năng, phải đo với môi trường và workload có thể so sánh.
+**You do not necessarily have to preserve every nanosecond or machine instruction count.** The goal is not to violate **committed operational characteristics** or cause significant regressions on critical paths. To claim performance improvement or degradation, measure under comparable environments and workloads.
 
-## 21. Quy trình thực hành trước và trong refactor
+## 21. Practical Workflow Before and During Refactoring
 
-Một quy trình an toàn có thể đi theo các bước:
+A safe workflow can follow these steps:
 
 ~~~mermaid
 flowchart TD
-    A["Xác định cấu trúc cần cải thiện"] --> B["Tìm caller và hợp đồng liên quan"]
-    B --> C["Liệt kê hành vi và bất biến cần giữ"]
-    C --> D["Chọn test theo rủi ro và xác định expected độc lập"]
-    D --> E["Ghi baseline: test và quan sát vận hành phù hợp"]
-    E --> F["Refactor một bước nhỏ"]
-    F --> G["Chạy lại kiểm chứng và xem diff"]
-    G --> H{"Hành vi có ngoài phạm vi thay đổi?"}
-    H -- "Có" --> I["Hoàn tác/sửa hoặc tách thành thay đổi riêng"]
+    A["Identify structure to improve"] --> B["Find callers and related contracts"]
+    B --> C["List behaviors and invariants to keep"]
+    C --> D["Choose tests by risk and define independent expecteds"]
+    D --> E["Record baseline: tests and suitable operational observations"]
+    E --> F["Perform one small refactoring step"]
+    F --> G["Re-run verification and inspect diff"]
+    G --> H{"Behavior changed out of scope?"}
+    H -- "Yes" --> I["Revert/fix or split into separate change"]
     I --> F
-    H -- "Không" --> J["Review cấu trúc, hợp đồng và tiếp tục bước nhỏ"]
+    H -- "No" --> J["Review structure, contract, and continue small steps"]
 ~~~
 
-### Bước 1 — Tìm ranh giới và người tiêu thụ
+### Step 1 — Find Boundaries and Consumers
 
-Xác định lớp, method, endpoint hoặc consumer nào sử dụng phần đang sửa. Đừng chỉ tìm tên method trong một file nếu còn cấu hình framework, reflection, serializer hoặc API công khai.
+Identify which classes, methods, endpoints, or consumers use the code being edited. Do not search for method names in a single file if framework configuration, reflection, serializers, or public APIs are involved.
 
-### Bước 2 — Viết hợp đồng hiện hành
+### Step 2 — Write Down the Current Contract
 
-Mô tả input, output, nhánh lỗi, trạng thái và tác dụng phụ. Ghi cả bất biến và các đường không được phép.
+Describe inputs, outputs, error branches, state, and side effects. Note both invariants and disallowed paths.
 
-### Bước 3 — Phân loại điểm chưa rõ
+### Step 3 — Classify Unclear Points
 
-Điều nào được đặc tả, điều nào được suy từ code cũ, điều nào do client thật phụ thuộc? Với bug đã biết, quyết định sửa riêng để không lẫn với thay đổi cấu trúc.
+What is specified, what is inferred from old code, and what do real clients depend on? For known bugs, decide to fix them separately rather than mixing them into structural changes.
 
-### Bước 4 — Chọn test và dữ liệu có sức phát hiện sai lệch
+### Step 4 — Choose Tests and Data With Defect-Detection Power
 
-Chọn biên, trường hợp lỗi, tương tác có ý nghĩa và mức test phù hợp. Đảm bảo expected được xác định độc lập.
+Select boundaries, error cases, meaningful interactions, and suitable test levels. Ensure expected outputs are determined independently.
 
-### Bước 5 — Ghi baseline đáng tin
+### Step 5 — Record a Reliable Baseline
 
-Trước khi sửa, ghi nhận test nào xanh/đỏ, hành vi nào chưa có bằng chứng và các giới hạn môi trường. Nếu baseline đã lỗi, không được quy mọi thất bại sau refactor cho thay đổi mới.
+Before editing, note which tests are green/red, which behaviors lack evidence, and environmental limits. If the baseline already has failures, do not blame every post-refactoring failure on the new change.
 
-### Bước 6 — Thay từng bước nhỏ
+### Step 6 — Change in Small Steps
 
-Trích xuất helper, đổi tên nội bộ hoặc di chuyển trách nhiệm từng phần. Giữ phạm vi diff có thể review, tránh tiện tay đổi chính sách hoặc format cả module.
+Extract a helper, rename internally, or move responsibilities incrementally. Keep diff scope reviewable, avoiding opportunistic policy changes or module-wide reformatting.
 
-### Bước 7 — Kiểm chứng sau mỗi bước
+### Step 7 — Verify After Every Step
 
-Chạy những test phù hợp; xem raw diff; nếu refactor ảnh hưởng framework, transaction hoặc hợp đồng ngoài, bổ sung integration/contract test.
+Run appropriate tests; read the raw diff; if refactoring affects frameworks, transactions, or external contracts, add integration/contract tests.
 
-### Bước 8 — Đánh giá lợi ích thật
+### Step 8 — Evaluate Real Benefit
 
-Mã có dễ đọc hơn không? Trách nhiệm và phụ thuộc rõ hơn không? Có tạo thêm lớp gián tiếp vô nghĩa không? Test có tiếp tục bảo vệ hợp đồng mà không khóa chi tiết nội bộ không?
+Is the code easier to read? Are responsibilities and dependencies clearer? Did it introduce pointless indirection? Do tests keep protecting the contract without locking internal details?
 
-Nếu câu trả lời chỉ là “LOC giảm”, chưa đủ để xác nhận refactor có ích.
+If the only answer is "LOC decreased", that is insufficient to confirm the refactoring helped.
 
-## 22. Cách viết phạm vi bảo vệ trong pull request
+## 22. How to Document Protective Scope in a Pull Request
 
-Một mô tả PR tốt giúp reviewer biết **cần tìm điều gì có thể sai**:
+A good PR description helps reviewers know **what to watch out for**:
 
 ~~~markdown
-## Mục tiêu refactor
-Tách bước tính phí tiêu chuẩn khỏi ShippingQuoteService.quote
-để làm rõ trách nhiệm và giảm độ phức tạp điều kiện.
+## Refactoring Goal
+Extract standard fee calculation from ShippingQuoteService.quote
+to clarify responsibilities and reduce conditional complexity.
 
-## Hành vi phải giữ
-- Chữ ký quote(long, boolean, boolean) và kiểu Quote.
-- Ngưỡng miễn phí tiêu chuẩn 500.000 VND.
-- Phí tiêu chuẩn 30.000 VND dưới ngưỡng.
-- Phụ phí giao nhanh 20.000 VND và vùng xa 15.000 VND.
-- Tổng phí bằng tổng các thành phần.
-- subtotal âm gây IllegalArgumentException.
-- Không thêm tác dụng phụ.
+## Behaviors That Must Be Preserved
+- Signature quote(long, boolean, boolean) and Quote type.
+- Standard free-shipping threshold at 500,000 VND.
+- Standard fee 30,000 VND below threshold.
+- Express surcharge 20,000 VND and remote area surcharge 15,000 VND.
+- Total fee equals sum of components.
+- Negative subtotal throws IllegalArgumentException.
+- No new side effects.
 
-## Ngoài phạm vi
-- Không thay chính sách giá, hợp đồng API hoặc dữ liệu lưu trữ.
-- Không thay cấu hình môi trường hoặc formatter toàn module.
+## Out of Scope
+- No changes to pricing policy, API contract, or persisted data.
+- No changes to environment config or module-wide formatting.
 
-## Bằng chứng cần đính kèm
-- Ca biên 499.999 / 500.000 / 500.001.
-- Các tổ hợp express và remoteArea.
-- Ca đầu vào âm.
-- Kết quả kiểm thử và phần diff liên quan.
+## Evidence to Attach
+- Boundary cases 499,999 / 500,000 / 500,001.
+- Combinations of express and remoteArea.
+- Negative input case.
+- Test results and relevant diff sections.
 ~~~
 
-Đây là **mẫu mô tả**. Khi áp dụng thực tế, cần ghi **kết quả test đã chạy**, không dùng một checklist chưa thực hiện làm bằng chứng hoàn tất.
+This is a **description template**. In real application, record **actual executed test results**, never using an unexecuted checklist as proof of completion.
 
-## 23. Những lỗi thường gặp khi xác định phạm vi bảo vệ
+## 23. Common Pitfalls When Defining Protective Scope
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to Improve |
 | --- | --- | --- |
-| **Chỉ test happy path** | Bỏ sót lỗi biên, quyền, exception hoặc dữ liệu không hợp lệ. | Lập ma trận nhánh theo rủi ro. |
-| **Expected lấy từ code cũ** | Bug hiện tại có thể bị đóng băng thành chuẩn. | Đối chiếu đặc tả và người sở hữu nghiệp vụ. |
-| **Bảo vệ mọi lời gọi nội bộ** | Test vỡ khi chỉ đổi cấu trúc, làm refactor khó khăn. | Assert hợp đồng và tác dụng phụ quan sát được. |
-| **Chỉ kiểm tra giá trị trả về** | Bỏ qua ghi dữ liệu, gửi thông báo trùng hoặc mất transaction. | Test cả trạng thái và tác dụng phụ quan trọng. |
-| **Không xem consumer ngoài module** | Đổi API hoặc schema khiến tích hợp hỏng. | Tìm caller, contract và phiên bản được dùng. |
-| **Gom bug fix vào refactor** | Không biết thay đổi nào làm hành vi khác. | Tách mục tiêu và test hoặc ghi ranh giới rõ. |
-| **Không kiểm tra dữ liệu dùng chung** | Test phụ thuộc thứ tự, khó tái lập. | Fixture cô lập, clock và seed được kiểm soát. |
-| **Giữ nguyên cả giới hạn kỹ thuật không cần thiết** | Đóng băng cấu trúc xấu dù không phải hợp đồng. | Phân biệt SLO/bất biến với chi tiết thực hiện. |
-| **Không kiểm chứng concurrency** | Có thể phát sinh bán quá tồn kho, xử lý lặp. | Test tích hợp/atomicity phù hợp vùng rủi ro. |
-| **Chỉ dựa vào coverage** | Các nhánh có chạy nhưng expected không phát hiện sai. | Test oracle rõ và ca phân biệt lỗi. |
+| **Testing only the happy path** | Misses boundary bugs, permissions, exceptions, or invalid data. | Build a risk-based branch matrix. |
+| **Taking expected values from old code** | Existing bugs may be frozen as standards. | Cross-check specs and business owners. |
+| **Guarding every internal call** | Tests break on structural changes alone, hindering refactoring. | Assert observable contracts and side effects. |
+| **Checking only return values** | Misses DB writes, duplicate notifications, or lost transactions. | Test critical state and side effects too. |
+| **Ignoring external consumers** | Changing APIs or schemas breaks integrations. | Find active callers, contracts, and versions. |
+| **Bundling bug fixes into refactoring** | Unclear which edit altered behavior. | Separate goals and tests or clearly mark boundaries. |
+| **Ignoring shared data** | Order-dependent, hard-to-reproduce tests. | Isolated fixtures, controlled clocks, and seeds. |
+| **Preserving unnecessary technical limits** | Freezes bad structure even when non-contractual. | Distinguish SLOs/invariants from implementation details. |
+| **Not verifying concurrency** | Can lead to overselling stock or duplicate processing. | Integration/atomicity tests suited to risk areas. |
+| **Relying solely on coverage** | Branches run yet expected values miss mistakes. | Clear test oracles and defect-discriminating cases. |
 
-Bất kỳ công cụ tự động nào cũng chỉ hỗ trợ một phần. **Người review phải xác định phần nào là hợp đồng có ý nghĩa và phần nào có thể thay đổi an toàn**.
+Any automated tool only helps partially. **Reviewers must identify which parts are meaningful contracts and which parts can safely change.**
 
-## 24. Bài tập tự luyện
+## 24. Practice Exercises
 
-### Bài 1 — Đúng kết quả nhưng gửi trùng
+### Exercise 1 — Right Result, Duplicate Send
 
-Một refactor OrderConfirmationService giữ nguyên trạng thái đơn và HTTP response. Tuy nhiên, NotificationSender bị gọi hai lần khi đơn được xác nhận.
+A refactoring of OrderConfirmationService keeps order status and HTTP response unchanged. However, NotificationSender is called twice when an order is confirmed.
 
-**Câu hỏi:** Refactor có giữ hành vi không? Bộ test nào thiếu?
+**Question:** Did the refactoring preserve behavior? Which tests are missing?
 
-**Gợi ý:** Không, nếu hợp đồng chỉ phát một thông báo. Cần kiểm tra tác dụng phụ ngoài giá trị trả về và xem đường retry/điều phối có làm lời gọi lặp.
+**Hint:** No, if the contract emits only one notification. You must verify side effects beyond return values and check whether retry/orchestration paths cause duplicate invocations.
 
-### Bài 2 — Sửa bug trong lúc đổi cấu trúc
+### Exercise 2 — Fixing a Bug While Restructuring
 
-Phương thức cũ dùng điều kiện **subtotalVnd > 500_000** nhưng đặc tả yêu cầu **>= 500_000**. Người phát triển sửa toán tử trong cùng PR chia nhỏ phương thức.
+Old code uses condition **subtotalVnd > 500_000**, while the spec requires **>= 500_000**. The developer fixes the operator in the same PR that splits the method.
 
-**Câu hỏi:** Vì sao nên phân biệt hai mục tiêu?
+**Question:** Why should these two goals be distinguished?
 
-**Gợi ý:** Đổi toán tử là sửa hành vi, còn chia nhỏ method là refactor. Cần có expected tại ngưỡng và làm rõ bản thay đổi nào bảo vệ hợp đồng, bản nào sửa kết quả sai.
+**Hint:** Changing the operator is a behavior fix, whereas splitting the method is refactoring. You need expected values at the threshold and clarity on which edit preserves the contract vs. fixes faulty output.
 
-### Bài 3 — Kiểm thử phụ thuộc helper
+### Exercise 3 — Helper-Dependent Test
 
-Sau refactor, một test thất bại vì phương thức private **computeFee** được đổi tên thành **calculateStandardFee**. Mọi phí trả về vẫn đúng và không có tác dụng phụ mới.
+After refactoring, a test fails because private method **computeFee** was renamed to **calculateStandardFee**. All returned fees remain right and no new side effects exist.
 
-**Câu hỏi:** Test này bảo vệ điều gì?
+**Question:** What is this test protecting?
 
-**Gợi ý:** Có thể nó đang khóa chi tiết triển khai thay vì hợp đồng. Hãy kiểm tra kết quả công khai và các bất biến quan trọng.
+**Hint:** It may be locking implementation details rather than the contract. Verify public outputs and important invariants instead.
 
-### Bài 4 — Đổi transaction khi tách service
+### Exercise 4 — Changed Transaction When Splitting Services
 
-Một phương thức từng cập nhật đơn và lưu outbox trong cùng transaction. Sau refactor, hai thao tác được chuyển sang hai service khác nhau và commit riêng. Unit test tính trạng thái vẫn xanh.
+One method previously updated the order and saved the outbox record in the same transaction. After refactoring, the two operations are moved to two separate services committing independently. State-calculation unit tests remain green.
 
-**Câu hỏi:** Phạm vi bảo vệ nào còn thiếu?
+**Question:** What protective scope is missing?
 
-**Gợi ý:** Tính nguyên tử khi ghi, khả năng phục hồi nếu lỗi giữa hai bước, retry và sự nhất quán với event. Cần test tích hợp cho ranh giới transaction.
+**Hint:** Write atomicity, recovery if a failure occurs between the two steps, retries, and consistency with events. Integration tests for transaction boundaries are required.
 
-### Bài 5 — API trả khác lỗi
+### Exercise 5 — API Returns a Different Error
 
-Trước refactor, đầu vào thiếu productCode trả **400** với mã **INVALID_REQUEST**. Sau refactor, một NullPointerException bị catch chung và trả **500**. Không có lỗi với input hợp lệ.
+Before refactoring, input missing productCode returned **400** with code **INVALID_REQUEST**. After refactoring, a NullPointerException is caught globally and returns **500**. There are no errors on valid input.
 
-**Câu hỏi:** Đây có phải refactor bảo toàn hợp đồng?
+**Question:** Is this a contract-preserving refactoring?
 
-**Gợi ý:** Không. Đường lỗi và HTTP contract đã đổi. Cần test cho đầu vào không hợp lệ và mapping exception.
+**Hint:** No. Error paths and the HTTP contract changed. Tests for invalid inputs and exception mapping are needed.
 
-### Bài 6 — Thứ tự có hoặc không có ý nghĩa
+### Exercise 6 — Meaningful vs. Non-Meaningful Ordering
 
-Một hàm tính tổng hai khoản phí không có tác dụng phụ; sau refactor, hai phép tính độc lập bị đảo thứ tự. Một service khác đảo thứ tự từ **kiểm tra quyền → đọc dữ liệu** thành **đọc dữ liệu → kiểm tra quyền**.
+A function sums two fees without side effects; after refactoring, the two independent calculations swap order. Another service swaps **permission check → read data** into **read data → permission check**.
 
-**Câu hỏi:** Vì sao hai thay đổi thứ tự phải được đánh giá khác nhau?
+**Question:** Why must the two ordering changes be evaluated differently?
 
-**Gợi ý:** Thứ tự các phép tính thuần độc lập có thể không quan sát được, nhưng thứ tự bảo vệ truy cập ảnh hưởng đến quyền và khả năng lộ dữ liệu.
+**Hint:** The order of pure independent calculations may be unobservable, whereas access-control order affects permissions and data exposure risk.
 
-### Bài 7 — Code ít hơn, truy vấn nhiều hơn
+### Exercise 7 — Less Code, More Queries
 
-Sau refactor, số dòng giảm 30%, nhưng mỗi dòng đơn hàng gây thêm một truy vấn CSDL; với đơn có nhiều mục, p95 tăng đáng kể.
+After refactoring, line count drops by 30%, yet each order line triggers an extra DB query; for large orders, p95 rises noticeably.
 
-**Câu hỏi:** Cần mở rộng phạm vi bảo vệ thế nào?
+**Question:** How should protective scope be expanded?
 
-**Gợi ý:** Thêm bằng chứng về số truy vấn, hiệu năng ở tải đại diện và ngân sách latency. Giá trị đúng chưa bảo đảm thiết kế đạt yêu cầu vận hành.
+**Hint:** Add evidence on query counts, performance under representative load, and latency budgets. Correct values alone do not guarantee the design meets operational requirements.
 
-### Bài 8 — Snapshot từ hệ thống cũ
+### Exercise 8 — Snapshot From Legacy System
 
-Một golden file chứa cả timestamp, thứ tự ngẫu nhiên và một mã lỗi đã được xác định là bug. Nhóm định chấp nhận toàn bộ snapshot làm expected bắt buộc.
+A golden file contains timestamps, random ordering, and an error code known to be a bug. The team plans to accept the entire snapshot as mandatory expected output.
 
-**Câu hỏi:** Rủi ro nào phát sinh?
+**Question:** What risks arise?
 
-**Gợi ý:** Có thể đóng băng bug và dữ liệu biến động không thuộc hợp đồng. Cần phân loại phần nào được bảo vệ, chuẩn hóa nguồn bất định, và chuyển sửa bug sang thay đổi có chủ đích.
+**Hint:** It can freeze bugs and volatile non-contractual data. Classify what should be protected, normalize nondeterministic sources, and move bug fixing into a deliberate change.
 
-## 25. Checklist trước khi bắt đầu một refactor
+## 25. Checklist Before Starting a Refactoring
 
-Hãy kiểm tra nhanh:
+Quick check:
 
-1. **Mục tiêu cấu trúc là gì?** Có một vấn đề dễ hiểu, dễ thay đổi hoặc phụ thuộc cần cải thiện không?
-2. **Ai sử dụng phần đang đổi?** Đã tìm đúng caller và ranh giới công khai chưa?
-3. **Đầu vào và kết quả nào thuộc hợp đồng?** Có giá trị biên và dữ liệu không hợp lệ không?
-4. **Đường thất bại nào quan trọng?** Ngoại lệ, mã lỗi, không đủ quyền, phụ thuộc lỗi?
-5. **Có trạng thái và tác dụng phụ không?** Test có xác minh điều phải xảy ra và điều phải không xảy ra?
-6. **Có bất biến transaction, đồng thời hoặc idempotency không?**
-7. **Hợp đồng vận hành nào cần giữ?** Tài nguyên, deadline, độ trễ hoặc số lời gọi phụ thuộc?
-8. **Có bug đã biết trong code cũ không?** Đã phân loại và có kế hoạch sửa riêng chưa?
-9. **Expected được xác định từ đâu?** Đặc tả độc lập hay copy output hiện tại?
-10. **Mức test nào phù hợp?** Unit, component, integration, contract hoặc end-to-end?
-11. **Test có khóa chi tiết nội bộ không?** Có thể đổi helper mà vẫn xanh nếu hợp đồng đúng không?
-12. **Baseline và tiêu chí hoàn tất đã rõ chưa?** Có thể chứng minh refactor không đổi hành vi ngoài phạm vi không?
+1. **What is the structural goal?** Is there a concrete readability, modifiability, or dependency issue to improve?
+2. **Who uses the part being changed?** Have callers and public boundaries been accurately identified?
+3. **Which inputs and outputs belong to the contract?** Are boundary values and invalid data covered?
+4. **Which failure paths matter?** Exceptions, error codes, insufficient permissions, dependency errors?
+5. **Are there state and side effects?** Do tests verify both what must happen and what must not happen?
+6. **Are there transaction, concurrency, or idempotency invariants?**
+7. **Which operational contracts must hold?** Resources, deadlines, latency, or dependency call counts?
+8. **Are there known bugs in legacy code?** Classified and planned for separate fixes?
+9. **Where do expected values come from?** Independent specification or copied from current output?
+10. **Which test levels fit?** Unit, component, integration, contract, or end-to-end?
+11. **Do tests lock internal details?** Could helpers change while staying green if the contract holds?
+12. **Are baseline and completion criteria clear?** Can you prove the refactoring did not alter out-of-scope behavior?
 
-Không phải một refactor nhỏ đều cần hàng trăm test. Cần **bằng chứng tương xứng với rủi ro và những ranh giới thực sự bị chạm tới**.
+Not every small refactoring requires hundreds of tests. You need **evidence commensurate with the risk and the boundaries actually touched**.
 
 ---
 
-**Ghi nhớ:** Trước khi tái cấu trúc, hãy xác định **hành vi quan sát được theo hợp đồng** cần giữ, thay vì chỉ nhìn vào những dòng code sẽ sửa. Bảo vệ **đầu ra, tiền điều kiện, đường lỗi, trạng thái, tác dụng phụ, quyền, đồng thời và các giới hạn vận hành có ý nghĩa**, nhưng đừng khóa cứng tên helper hoặc cách chia nội bộ. Khi có bug đã biết, hãy phân biệt rõ **sửa hành vi** với **refactor giữ hành vi**. Một refactor tốt không chỉ làm mã dễ hiểu hơn mà còn có **bằng chứng cụ thể rằng điều quan trọng với người dùng và các bên tích hợp vẫn đúng**.
+**Key takeaway:** Before refactoring, define the **contractual observable behavior** to preserve, rather than looking solely at the lines of code being edited. Protect **outputs, preconditions, error paths, state, side effects, permissions, concurrency, and meaningful operational limits**, without hard-locking helper names or internal decomposition. When known bugs exist, clearly distinguish **fixing behavior** from **behavior-preserving refactoring**. A good refactoring not only makes code easier to understand, but also provides **concrete evidence that what matters to users and integrators remains correct**.

@@ -1,20 +1,20 @@
-# Fat JAR hoặc uber JAR và nguyên tắc gộp thư viện
+# Fat JAR or Uber JAR and Library Merging Principles
 
-Một JAR Java thông thường thường chỉ chứa class và resource của chính project. Khi ứng dụng còn phụ thuộc vào các thư viện bên ngoài, JVM cần tìm những thư viện đó qua classpath hoặc module path lúc chạy. **Fat JAR** (còn gọi là **uber JAR**) là cách đóng gói trong đó class và resource của ứng dụng cùng nội dung cần thiết từ các dependency runtime được đưa vào một JAR lớn hơn.
+A standard Java JAR usually contains only the classes and resources of the project itself. When an application also depends on external libraries, the JVM must locate those libraries via the classpath or module path at runtime. A **Fat JAR** (also called an **uber JAR**) is a packaging approach in which the application's classes and resources, along with required contents from runtime dependencies, are placed into a single larger JAR.
 
-Đóng gói tất cả vào một file giúp phân phối và khởi chạy đơn giản, nhưng việc gộp nhiều JAR đòi hỏi xử lý cẩn thận các class trùng tên, resource, service provider, manifest, chữ ký và metadata đặc biệt. Một JAR tạo ra được chưa chắc đã chạy đúng: nếu chọn nhầm phiên bản thư viện hoặc làm mất metadata khi gộp, ứng dụng có thể lỗi lúc khởi động hoặc chỉ lỗi khi một chức năng cụ thể được gọi.
+Bundling everything into one file simplifies distribution and launching, but merging multiple JARs requires careful handling of colliding class names, resources, service providers, manifests, signatures, and special metadata. Producing a JAR does not guarantee it will run properly: choosing the wrong library version or losing metadata during merging can cause the application to fail on startup or only when a specific feature is invoked.
 
-## 1. JAR thông thường, executable JAR và Fat JAR
+## 1. Plain JAR, Executable JAR, and Fat JAR
 
-Các khái niệm này liên quan nhưng không đồng nghĩa.
+These concepts are related but not synonymous.
 
-### JAR thông thường
+### Plain JAR
 
-JAR là tệp lưu trữ chứa class, resource và metadata của một thư viện hoặc ứng dụng. JAR được tạo bởi Java tool jar hoặc bởi task jar của Gradle.
+A JAR is an archive file containing classes, resources, and metadata of a library or application. JARs are created by the Java `jar` tool or by Gradle's `jar` task.
 
-Với Java plugin, task jar thường đóng gói đầu ra của source set main. Nếu ứng dụng phụ thuộc vào thư viện bên ngoài, các thư viện đó thường không tự động được chép vào JAR thông thường.
+With the Java plugin, the `jar` task normally packages the output of the `main` source set. If the application depends on external libraries, those libraries are normally not copied automatically into a plain JAR.
 
-Ví dụ:
+Example:
 
 ~~~text
 app.jar
@@ -23,13 +23,13 @@ app.jar
     └── Main.class
 ~~~
 
-Nếu Main sử dụng một lớp từ thư viện Gson, JVM vẫn cần tìm JAR Gson khi chạy.
+If `Main` uses a class from the Gson library, the JVM still needs to find the Gson JAR at runtime.
 
 ### Executable JAR
 
-Executable JAR là JAR có khai báo lớp khởi chạy trong manifest, thường là thuộc tính Main-Class.
+An Executable JAR is a JAR declaring a startup class in its manifest, typically via the `Main-Class` attribute.
 
-Ví dụ MANIFEST.MF:
+Example `MANIFEST.MF`:
 
 ~~~text
 Manifest-Version: 1.0
@@ -37,17 +37,17 @@ Main-Class: com.example.app.Main
 
 ~~~
 
-Sau đó có thể chạy:
+Then you can run:
 
 ~~~bash
 java -jar app.jar
 ~~~
 
-Executable JAR không nhất thiết là Fat JAR. Nó có thể chỉ chứa lớp ứng dụng và trỏ đến thư viện ngoài qua thuộc tính Class-Path trong manifest hoặc dựa vào một script khởi chạy cung cấp classpath.
+An Executable JAR is not necessarily a Fat JAR. It may contain only application classes and point to external libraries via the manifest `Class-Path` attribute or rely on a launch script that configures the classpath.
 
-### Fat JAR hoặc uber JAR
+### Fat JAR or Uber JAR
 
-Fat JAR là JAR đóng gói cả class và resource của ứng dụng lẫn dependency runtime đã được chọn. Với ví dụ trên, nội dung có thể trông như:
+A Fat JAR is a JAR that packages both the application's classes/resources and selected runtime dependencies. For the example above, the contents might look like:
 
 ~~~text
 app-all.jar
@@ -58,73 +58,73 @@ app-all.jar
     └── Gson.class
 ~~~
 
-Các thư viện được giải nén và đưa nội dung vào cùng một archive. Thông thường, Fat JAR cũng được cấu hình Main-Class để có thể chạy bằng java -jar.
+Libraries are unpacked and their contents are placed into the same archive. Typically, a Fat JAR is also configured with `Main-Class` so it can be launched with `java -jar`.
 
-Tên **fat JAR** và **uber JAR** thường được dùng thay thế nhau. Đây là cách đóng gói theo quy ước, không phải một định dạng file Java riêng.
+The names **fat JAR** and **uber JAR** are often used interchangeably. This is a packaging convention, not a distinct Java file format.
 
-| Khái niệm | Chứa class ứng dụng | Chứa dependency runtime | Có thể chạy bằng java -jar |
+| Concept | Contains App Classes | Contains Runtime Dependencies | Runnable via `java -jar` |
 |---|---:|---:|---:|
-| JAR thư viện thông thường | Có thể có | Không nhất thiết | Thường không có Main-Class |
-| Executable JAR mỏng | Có | Không nhất thiết | Có, nếu manifest và dependency được cung cấp |
-| Fat/uber JAR | Có | Có, được gộp vào archive | Thường có |
-| Distribution với thư mục lib | Có trong JAR ứng dụng | Có các JAR riêng | Thường chạy qua script |
+| Standard library JAR | May contain | Not necessarily | Usually lacks `Main-Class` |
+| Thin executable JAR | Yes | Not necessarily | Yes, if manifest and dependencies are provided |
+| Fat/uber JAR | Yes | Yes, merged into the archive | Usually yes |
+| Distribution with `lib` directory | Inside app JAR | Separate JARs | Usually launched via script |
 
-## 2. Vì sao cần gộp thư viện?
+## 2. Why Merge Libraries?
 
-Giả sử ứng dụng dùng một HTTP client, JSON parser và logging implementation. Nếu chỉ phát hành JAR ứng dụng, người triển khai phải nhận thêm các JAR dependency và cấu hình đúng classpath.
+Suppose an application uses an HTTP client, a JSON parser, and a logging implementation. If only the application JAR is released, the deployer must also receive the dependency JARs and configure the classpath properly.
 
-Với một ứng dụng nhỏ, điều đó có thể được thực hiện bằng lệnh:
+For a small application, that might be run with:
 
 ~~~bash
 java -cp "app.jar:lib/*" com.example.app.Main
 ~~~
 
-Trên Windows, dấu phân cách classpath là dấu chấm phẩy:
+On Windows, the classpath separator is a semicolon:
 
 ~~~powershell
 java -cp "app.jar;lib/*" com.example.app.Main
 ~~~
 
-Fat JAR gom nội dung cần thiết vào một file:
+A Fat JAR consolidates the required contents into a single file:
 
 ~~~bash
 java -jar app-all.jar
 ~~~
 
-Một số lợi ích:
+Several benefits:
 
-- Phân phối một artifact duy nhất.
-- Lệnh khởi chạy đơn giản.
-- Giảm nguy cơ quên một dependency khi triển khai.
-- Phù hợp với một số môi trường chạy container, job hoặc command-line application.
-- Có thể đóng gói cùng phiên bản dependency đã được chọn trong quá trình build.
+- Distributes a single artifact.
+- Simple launch command.
+- Reduces the risk of forgetting a dependency during deployment.
+- Fits certain container, job, or command-line application environments.
+- Packages the exact dependency versions selected during the build.
 
-Tuy nhiên, Fat JAR không tự giải quyết mọi vấn đề dependency. Nếu hai thư viện yêu cầu các phiên bản không tương thích của cùng một module, build vẫn phải chọn phiên bản phù hợp. Nếu resource bị ghi đè hoặc metadata bị mất khi gộp, ứng dụng có thể chạy sai.
+However, a Fat JAR does not automatically solve all dependency problems. If two libraries require incompatible versions of the same module, the build still has to select a compatible version. If resources are overwritten or metadata is lost during merging, the application may behave incorrectly.
 
-## 3. Gradle task jar và runtimeClasspath
+## 3. Gradle `jar` Task and `runtimeClasspath`
 
-Với Java plugin, task jar tạo JAR từ đầu ra ứng dụng. Dependency runtime thường không được gộp vào task này.
+With the Java plugin, the `jar` task builds a JAR from application outputs. Runtime dependencies are normally not merged in this task.
 
-Gradle phân biệt các configuration như:
+Gradle distinguishes configurations such as:
 
-- **implementation:** dependency cần cho compile và runtime của source set chính.
-- **runtimeOnly:** dependency chỉ cần khi chạy.
-- **compileOnly:** dependency chỉ cần khi biên dịch và không tự động có trong runtime.
-- **testImplementation** và **testRuntimeOnly:** dependency dành cho kiểm thử.
+- **`implementation`:** dependencies needed for compiling and running the main source set.
+- **`runtimeOnly`:** dependencies needed only at runtime.
+- **`compileOnly`:** dependencies needed only at compile time and not automatically present at runtime.
+- **`testImplementation` and `testRuntimeOnly`:** dependencies for testing.
 
-Khi tạo Fat JAR, cần đưa đúng dependency runtime vào archive. Công cụ đóng gói thường sử dụng runtimeClasspath làm nguồn dependency, vì nó chứa các artifact cần thiết khi ứng dụng chạy.
+When building a Fat JAR, the right runtime dependencies must be included in the archive. Packaging tools normally use `runtimeClasspath` as the dependency source because it holds the artifacts needed when the application runs.
 
-Không nên gộp toàn bộ dependency của mọi configuration. Nếu đưa cả test framework, compiler helper hoặc dependency chỉ dùng khi compile vào Fat JAR, file sẽ lớn hơn và có thể chứa thành phần không cần thiết.
+Do not bundle dependencies from every configuration. Including test frameworks, compiler helpers, or compile-only dependencies in a Fat JAR inflates file size and may introduce unwanted components.
 
-Một điểm cần nhớ: Fat JAR chỉ chứa dependency mà Gradle đã phân giải. Nếu dependency bị thiếu trong metadata, bị exclude nhầm hoặc nằm trong một configuration khác, việc gộp không thể tự phát hiện và bổ sung nó.
+One point to remember: a Fat JAR only contains dependencies that Gradle resolved. If a dependency is missing from metadata, accidentally excluded, or placed in a different configuration, merging cannot automatically detect and add it.
 
-## 4. Tạo Fat JAR bằng Gradle Shadow plugin
+## 4. Creating a Fat JAR with the Gradle Shadow Plugin
 
-Gradle Java plugin không cung cấp một task Fat JAR tổng quát có thể tự xử lý mọi quy tắc gộp thư viện. Một lựa chọn phổ biến là **Shadow plugin**, plugin hỗ trợ tạo uber JAR, xử lý resource và relocation package.
+The Gradle Java plugin does not provide a general-purpose Fat JAR task that handles all library merging rules automatically. A popular choice is the **Shadow plugin**, which supports creating uber JARs, handling resources, and package relocation.
 
-Plugin hiện được sử dụng với ID com.gradleup.shadow. Hãy chọn và ghim một phiên bản tương thích với Gradle Wrapper và JDK của dự án; phần version bên dưới là chỗ cần thay bằng phiên bản đã chọn.
+The plugin is currently used under the ID `com.gradleup.shadow`. Choose and pin a version compatible with your project's Gradle Wrapper and JDK; the version placeholder below should be replaced with your chosen version.
 
-Ví dụ build.gradle dùng Groovy DSL:
+Groovy DSL `build.gradle` example:
 
 ~~~groovy
 plugins {
@@ -160,7 +160,7 @@ tasks.named('build') {
 }
 ~~~
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ~~~kotlin
 import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
@@ -198,15 +198,15 @@ tasks.named("build") {
 }
 ~~~
 
-Trong ví dụ, shadowJar là task tạo Fat JAR. archiveClassifier đặt hậu tố all để phân biệt artifact gộp với JAR thường. Main-Class chỉ định lớp có phương thức main, còn mergeServiceFiles() xử lý các descriptor của Java ServiceLoader.
+In this example, `shadowJar` is the task creating the Fat JAR. `archiveClassifier` sets the `all` suffix to distinguish the merged artifact from the plain JAR. `Main-Class` designates the class with the `main` method, while `mergeServiceFiles()` handles Java `ServiceLoader` descriptors.
 
-Sau khi build:
+After building:
 
 ~~~bash
 ./gradlew clean build
 ~~~
 
-Có thể nhận được hai artifact, tên cụ thể phụ thuộc cấu hình version và archive naming:
+you may get two artifacts, with exact names depending on version and archive naming configuration:
 
 ~~~text
 build/libs/
@@ -214,97 +214,97 @@ build/libs/
 └── app-1.0-all.jar
 ~~~
 
-Chạy Fat JAR:
+Run the Fat JAR:
 
 ~~~bash
 java -jar build/libs/app-1.0-all.jar
 ~~~
 
-**Lưu ý:** Ví dụ dùng placeholder cho phiên bản plugin để tránh ghim một phiên bản không phù hợp với Gradle Wrapper của dự án. Thay placeholder bằng phiên bản phát hành tương thích trước khi dùng. Các API cấu hình của plugin cũng cần đối chiếu với phiên bản đang ghim.
+**Note:** The example uses a placeholder for the plugin version to avoid pinning a version incompatible with your project's Gradle Wrapper. Replace the placeholder with a compatible released version before use. Plugin configuration APIs should also be verified against the pinned version.
 
-## 5. Nguyên tắc gộp class và xử lý class trùng tên
+## 5. Class Merging Principles and Handling Duplicate Classes
 
-Khi giải nén nhiều JAR vào một archive, có thể gặp hai thư viện chứa cùng một đường dẫn class, ví dụ:
+When unpacking multiple JARs into one archive, two libraries may contain the exact same class path, for example:
 
 ~~~text
 org/example/Utils.class
 ~~~
 
-Một JAR chứa phiên bản A, JAR khác chứa phiên bản B. Hai class cùng tên không thể được ghép bytecode thành một class hợp lệ bằng cách nối file.
+One JAR contains version A, and another contains version B. Two classes with the same name cannot have their bytecode merged into a single valid class by concatenating files.
 
-Cần quyết định class nào sẽ được dùng:
+You must decide which class gets used:
 
-- Chọn một phiên bản dependency tương thích.
-- Loại dependency không cần thiết khỏi graph.
-- Dùng relocation nếu hai thư viện cần giữ hai namespace riêng và có thể di chuyển an toàn.
-- Thay thư viện có xung đột bằng một implementation tương thích.
+- Select a single compatible dependency version.
+- Exclude an unnecessary dependency from the graph.
+- Use relocation if two libraries must keep separate namespaces and can be relocated safely.
+- Replace a conflicting library with a compatible implementation.
 
-Không nên giải quyết class trùng tên bằng cách tùy tiện lấy file đầu tiên hoặc file cuối cùng. Kết quả có thể phụ thuộc thứ tự dependency và gây lỗi như NoSuchMethodError, NoClassDefFoundError hoặc hành vi sai ở runtime.
+Do not resolve duplicate classes by arbitrarily taking the first or last file. The outcome can depend on dependency ordering and cause `NoSuchMethodError`, `NoClassDefFoundError`, or wrong runtime behavior.
 
-Trước khi đóng gói, có thể kiểm tra graph:
+Before packaging, you can inspect the graph:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Nếu cần tìm nguồn của một module:
+To trace the origin of a module:
 
 ~~~bash
 ./gradlew dependencyInsight --dependency gson --configuration runtimeClasspath
 ~~~
 
-Gradle giải quyết phiên bản dependency trước khi Shadow đóng gói. Fat JAR thường chứa phiên bản đã được chọn trong runtime classpath, không tự giữ nhiều phiên bản của cùng một module để JVM lựa chọn theo từng thư viện cha.
+Gradle resolves dependency versions before Shadow packages them. A Fat JAR normally contains the single version selected in `runtimeClasspath`, rather than retaining multiple versions of the same module for the JVM to pick per calling library.
 
-## 6. Xử lý resource trùng nhau
+## 6. Handling Duplicate Resources
 
-Không chỉ class mới có thể trùng. Nhiều JAR có thể chứa resource cùng đường dẫn, chẳng hạn:
+Classes are not the only thing that can collide. Multiple JARs may contain resources at identical paths, such as:
 
-- META-INF/services/...
-- META-INF/MANIFEST.MF
-- application.properties
-- reference.conf
-- File cấu hình logging.
-- File schema, XML hoặc metadata của framework.
+- `META-INF/services/...`
+- `META-INF/MANIFEST.MF`
+- `application.properties`
+- `reference.conf`
+- Logging configuration files.
+- Schema, XML, or framework metadata files.
 
-Nếu hai archive có cùng đường dẫn resource, công cụ đóng gói phải quyết định giữ bản nào, bỏ bản nào hay gộp nội dung.
+When two archives share the same resource path, the packaging tool must decide whether to keep one copy, drop copies, or merge contents.
 
-Có ba tình huống phổ biến:
+Three common scenarios exist:
 
-1. **Resource chỉ cần một bản:** chọn bản phù hợp và loại các bản còn lại.
-2. **Resource cần kết hợp nội dung:** dùng transformer để nối hoặc hợp nhất theo định dạng.
-3. **Resource xung đột về ý nghĩa:** điều tra thư viện sở hữu resource và chọn cấu hình có chủ đích.
+1. **Only one copy is needed:** select the right copy and drop the others.
+2. **Contents must be combined:** use a transformer to append or merge according to format.
+3. **Semantically conflicting resources:** investigate which library owns the resource and choose configuration deliberately.
 
-Không có một chiến lược chung an toàn cho mọi resource. Ví dụ, nối hai file cấu hình XML không đảm bảo tạo ra XML hợp lệ; giữ một file đầu tiên có thể làm mất khai báo của thư viện khác.
+No single universal strategy is safe for every resource. For instance, concatenating two XML configuration files is not guaranteed to yield valid XML; keeping only the first file can drop declarations from another library.
 
-## 7. ServiceLoader và META-INF/services
+## 7. `ServiceLoader` and `META-INF/services`
 
-Java ServiceLoader tìm implementation thông qua các descriptor nằm trong:
+Java `ServiceLoader` discovers implementations via descriptors located at:
 
 ~~~text
-META-INF/services/<tên-interface>
+META-INF/services/<interface-name>
 ~~~
 
-Ví dụ một thư viện có file:
+For example, one library has:
 
 ~~~text
 META-INF/services/com.example.spi.Formatter
 ~~~
 
-với nội dung:
+with contents:
 
 ~~~text
 com.example.json.JsonFormatter
 ~~~
 
-Một thư viện khác có thể cung cấp:
+Another library may provide:
 
 ~~~text
 com.example.xml.XmlFormatter
 ~~~
 
-Nếu Fat JAR chỉ giữ một file service descriptor, provider còn lại có thể biến mất. Ứng dụng khi đó không phát hiện được tất cả implementation dù class của provider vẫn có trong archive.
+If the Fat JAR retains only one service descriptor file, the other provider can disappear. The application then fails to discover all implementations even though the provider's classes are present in the archive.
 
-Với Shadow plugin, có thể dùng:
+With the Shadow plugin, you can use:
 
 ~~~groovy
 tasks.named('shadowJar') {
@@ -312,33 +312,33 @@ tasks.named('shadowJar') {
 }
 ~~~
 
-Trong Kotlin DSL, dùng mergeServiceFiles() trong cấu hình task ShadowJar tương ứng.
+In Kotlin DSL, call `mergeServiceFiles()` inside the corresponding `ShadowJar` task configuration.
 
-Transformer này hợp nhất các file service descriptor để giữ danh sách provider. Khi cấu hình chiến lược xử lý duplicate resource, cần bảo đảm các file META-INF/services/** được chuyển qua transformer thay vì bị loại bỏ trước khi gộp. Cú pháp cụ thể phụ thuộc phiên bản Shadow plugin.
+This transformer merges service descriptor files to preserve the list of providers. When configuring duplicate resource strategies, ensure `META-INF/services/**` files reach the transformer rather than being excluded before merging. Exact syntax depends on the Shadow plugin version.
 
-Ví dụ một service descriptor sau khi gộp có thể chứa cả hai provider:
+For example, a merged service descriptor may contain both providers:
 
 ~~~text
 com.example.json.JsonFormatter
 com.example.xml.XmlFormatter
 ~~~
 
-Hãy kiểm tra nội dung file trong archive sau khi build và chạy một test sử dụng ServiceLoader để xác nhận các provider vẫn được phát hiện.
+Inspect the file contents inside the archive after building and run a test exercising `ServiceLoader` to confirm all providers are still discovered.
 
-## 8. Metadata của framework và resource cần transformer riêng
+## 8. Framework Metadata and Resources Needing Custom Transformers
 
-Một số framework dùng resource trong META-INF hoặc file cấu hình để phát hiện plugin, auto-configuration, schema hay extension.
+Some frameworks use resources in `META-INF` or configuration files to discover plugins, auto-configurations, schemas, or extensions.
 
-Ví dụ:
+Examples:
 
-- Spring có metadata cho handlers, schemas và auto-configuration.
-- Groovy có metadata cho extension modules.
-- Một số thư viện cấu hình dùng reference.conf.
-- Logging framework có metadata hoặc plugin registry riêng.
+- Spring has metadata for handlers, schemas, and auto-configurations.
+- Groovy has metadata for extension modules.
+- Some configuration libraries use `reference.conf`.
+- Logging frameworks have their own metadata or plugin registries.
 
-Nếu các file này bị ghi đè, ứng dụng có thể khởi động nhưng không phát hiện đủ integration. Vì vậy, cần đọc hướng dẫn đóng gói của framework và cấu hình transformer phù hợp.
+If these files are overwritten, the application may start without discovering all integrations. Therefore, consult the framework's packaging documentation and configure the appropriate transformers.
 
-Shadow hỗ trợ các transformer cho một số định dạng. Với resource dạng văn bản có thể nối nội dung, có thể dùng cơ chế append cho đúng đường dẫn, ví dụ:
+Shadow provides transformers for several formats. For text resources whose contents can be concatenated, you can use `append` on the exact paths, for example:
 
 ~~~groovy
 tasks.named('shadowJar') {
@@ -347,13 +347,13 @@ tasks.named('shadowJar') {
 }
 ~~~
 
-Đây chỉ là ví dụ cho resource mà framework quy định có thể nối. Không nên áp dụng append cho mọi file XML, JSON, properties hoặc resource nhị phân. Mỗi loại cần quy tắc gộp đúng định dạng.
+This is merely an example for resources specified by a framework as appendable. Do not apply `append` blindly to arbitrary XML, JSON, properties, or binary resources. Each type requires format-appropriate merging rules.
 
-Với các framework phiên bản mới, đường dẫn metadata có thể thay đổi. Hãy kiểm tra resource thực tế của dependency và tài liệu tương ứng với phiên bản framework đang dùng.
+Across newer framework versions, metadata paths may change. Inspect the actual resources inside your dependencies and consult documentation for the exact framework version in use.
 
-## 9. Manifest và Main-Class
+## 9. Manifest and `Main-Class`
 
-Manifest của JAR chứa thông tin mô tả archive. Để chạy Fat JAR bằng java -jar, cần có Main-Class hợp lệ:
+A JAR's manifest holds descriptive metadata about the archive. To launch a Fat JAR with `java -jar`, a valid `Main-Class` is required:
 
 ~~~text
 Manifest-Version: 1.0
@@ -361,21 +361,21 @@ Main-Class: com.example.app.Main
 
 ~~~
 
-Nếu thiếu Main-Class, JVM có thể báo:
+Without `Main-Class`, the JVM may report:
 
 ~~~text
 no main manifest attribute, in app-all.jar
 ~~~
 
-Nếu khai báo sai tên lớp, JVM có thể báo không tìm thấy hoặc không nạp được main class.
+If the class name is wrong, the JVM may report that it could not find or load the main class.
 
-Với Fat JAR, dependency đã được gộp vào archive nên thường không cần khai báo Class-Path cho từng thư viện bên ngoài. Main-Class vẫn cần thiết nếu muốn chạy bằng java -jar.
+In a Fat JAR, dependencies are already merged into the archive, so `Class-Path` for individual external libraries is usually unnecessary. `Main-Class` is still required if running via `java -jar`.
 
-Một số thư viện có manifest riêng với thuộc tính đặc biệt. Không nên sao chép manifest của một dependency làm manifest chính cho toàn bộ ứng dụng. Hãy tạo manifest phù hợp với ứng dụng và giữ lại các thuộc tính thực sự cần thiết.
+Some libraries have their own manifests with special attributes. Do not copy a dependency's manifest as the main manifest for the entire application. Generate a manifest tailored to the application and retain only attributes truly needed.
 
-## 10. Chữ ký số và file trong META-INF
+## 10. Digital Signatures and Files in `META-INF`
 
-Một JAR có thể được ký số. Chữ ký thường có các file trong META-INF, ví dụ:
+A JAR can be digitally signed. Signatures typically involve files in `META-INF`, such as:
 
 ~~~text
 META-INF/NAME.SF
@@ -384,16 +384,16 @@ META-INF/NAME.DSA
 META-INF/NAME.EC
 ~~~
 
-Khi thay đổi nội dung JAR bằng cách giải nén và gộp class/resource, chữ ký ban đầu không còn xác nhận đúng nội dung mới. Giữ nguyên signature file từ JAR nguồn có thể làm quá trình xác minh chữ ký thất bại.
+When modifying JAR contents by unpacking and merging classes/resources, original signatures no longer validate the new contents. Keeping signature files from source JARs can cause signature verification to fail.
 
-Nguyên tắc:
+Principles:
 
-- Không mang chữ ký cũ của dependency vào Fat JAR như thể chúng vẫn xác thực archive mới.
-- Loại bỏ signature metadata không còn hợp lệ khi đóng gói lại.
-- Nếu tổ chức yêu cầu ký artifact phát hành, hãy ký **Fat JAR cuối cùng** sau khi mọi nội dung đã được gộp.
-- Lưu giữ bằng chứng build và quy trình ký theo chính sách phát hành.
+- Do not carry old dependency signatures into a Fat JAR as if they still authenticate the new archive.
+- Strip stale signature metadata when repackaging.
+- If your organization requires signing release artifacts, sign the **final Fat JAR** after all contents have been merged.
+- Retain build evidence and signing procedures per release policy.
 
-Có thể dùng exclude pattern trong cấu hình Shadow nếu phù hợp với plugin và chính sách dự án:
+You can use exclude patterns in Shadow configuration if appropriate for your plugin and project policy:
 
 ~~~groovy
 tasks.named('shadowJar') {
@@ -404,13 +404,13 @@ tasks.named('shadowJar') {
 }
 ~~~
 
-Không nên loại toàn bộ thư mục META-INF một cách mù quáng vì ở đó còn có service descriptor, license, notice và metadata cần thiết khác.
+Do not blindly exclude the entire `META-INF` directory, because it also holds service descriptors, licenses, notices, and other essential metadata.
 
-## 11. Relocation: đổi package để tránh xung đột
+## 11. Relocation: Renaming Packages to Avoid Conflicts
 
-**Relocation** là kỹ thuật đổi tên package của class khi tạo Fat JAR. Nó thường được gọi là shading.
+**Relocation** is the technique of renaming a class's package when building a Fat JAR. It is often referred to as shading.
 
-Ví dụ, một ứng dụng muốn đóng gói phiên bản riêng của thư viện nằm dưới package org.example.legacy. Có thể chuyển package đó sang namespace nội bộ:
+For example, suppose an application wants to bundle its own version of a library under package `org.example.legacy`. You can move that package into an internal namespace:
 
 ~~~groovy
 tasks.named('shadowJar') {
@@ -418,118 +418,118 @@ tasks.named('shadowJar') {
 }
 ~~~
 
-Khi đó class được đóng gói dưới namespace mới, giảm nguy cơ đụng tên với một thư viện khác dùng cùng package.
+The classes are then packaged under the new namespace, reducing collision risk with another library using the same package.
 
-Relocation có thể hữu ích khi:
+Relocation can help when:
 
-- Hai dependency cần các phiên bản không tương thích của cùng một thư viện.
-- Một ứng dụng phân phối thư viện nội bộ và muốn tránh xung đột với dependency của ứng dụng khác.
-- Một thư viện được nhúng cần namespace riêng để tránh va chạm trên classpath.
+- Two dependencies require incompatible versions of the same library.
+- An application distributes an internal library and wants to avoid conflicts with another application's dependencies.
+- An embedded library needs a private namespace to avoid classpath collisions.
 
-Nhưng relocation có rủi ro:
+However, relocation carries risks:
 
-- Reflection tìm class bằng tên chuỗi có thể không được cập nhật.
-- File cấu hình, service descriptor hoặc metadata có thể chứa tên class cũ.
-- Serialization, tên class lưu trong dữ liệu hoặc cấu hình bên ngoài có thể bị ảnh hưởng.
-- Native method và thư viện native có thể phụ thuộc tên class/package.
-- Nếu package bị relocation xuất hiện trong public API, consumer có thể không tương thích.
-- Chữ ký số của archive nguồn không còn hợp lệ sau khi biến đổi.
+- Reflection looking up classes by string name may not be updated.
+- Configuration files, service descriptors, or metadata may contain old class names.
+- Serialization or class names persisted in data or external config may break.
+- Native methods and native libraries may depend on class/package names.
+- If a relocated package appears in a public API, consumers may become incompatible.
+- Source archive digital signatures become invalid after transformation.
 
-Relocation không phải công cụ thay thế cho conflict resolution. Chỉ dùng khi hiểu rõ dependency cần chuyển, các điểm tham chiếu bằng tên và cách kiểm thử sau khi đóng gói.
+Relocation is not a substitute for conflict resolution. Only use it when you clearly understand which dependency needs moving, all name-based references, and how to test after packaging.
 
-## 12. Multi-release JAR và tài nguyên đặc biệt
+## 12. Multi-Release JARs and Special Resources
 
-Một số JAR chứa nhiều phiên bản bytecode trong các thư mục:
+Some JARs contain multiple bytecode versions inside directories:
 
 ~~~text
 META-INF/versions/9/
 META-INF/versions/17/
 ~~~
 
-Đây là **multi-release JAR**. JVM có thể chọn implementation phù hợp với phiên bản Java đang chạy nếu manifest có thuộc tính:
+This is a **multi-release JAR**. The JVM can select an implementation matching the running Java version if the manifest includes:
 
 ~~~text
 Multi-Release: true
 ~~~
 
-Khi gộp nội dung của một multi-release JAR vào Fat JAR, cần bảo toàn cấu trúc META-INF/versions/ và manifest attribute phù hợp. Nếu mất thuộc tính Multi-Release: true, JVM có thể không sử dụng các class phiên bản đặc biệt theo cách mong đợi.
+When merging contents of a multi-release JAR into a Fat JAR, preserve the `META-INF/versions/` layout and appropriate manifest attribute. If `Multi-Release: true` is lost, the JVM may not use the version-specific classes as expected.
 
-Ngoài ra, một số dependency chứa native library hoặc resource theo hệ điều hành/kiến trúc. Gộp tất cả vào một archive không làm chúng trở thành thư viện đa nền tảng tự động. Ứng dụng vẫn cần cơ chế chọn và nạp đúng native artifact cho môi trường chạy.
+Additionally, some dependencies contain native libraries or OS/architecture-specific resources. Merging everything into one archive does not automatically make them cross-platform libraries. The application still needs a mechanism to select and load the proper native artifact for the runtime environment.
 
-## 13. Module descriptor và JPMS
+## 13. Module Descriptors and JPMS
 
-JAR modular có thể chứa module-info.class. Một Fat JAR phẳng gộp nhiều JAR vào một archive không thể đơn giản giữ nguyên tất cả module descriptor của các dependency.
+A modular JAR can contain `module-info.class`. A flat Fat JAR merging multiple JARs into one archive cannot simply retain every dependency's module descriptor.
 
-Các module nguồn có thể export package, requires module khác và có ranh giới riêng. Khi giải nén tất cả class vào một JAR, ranh giới module đó không còn được thể hiện như trước.
+Source modules may export packages, require other modules, and define explicit boundaries. Once all classes are unpacked into a single JAR, those module boundaries are no longer represented as before.
 
-Do đó:
+Therefore:
 
-- Fat JAR phẳng thường được sử dụng như một archive trên classpath; khi đó các lớp của nó thuộc unnamed module.
-- Nếu đưa Fat JAR lên module path, archive có thể được xem là một module duy nhất nếu có descriptor hợp lệ, hoặc là automatic module nếu không có descriptor phù hợp.
-- Không thể gộp nhiều module-info.class thành một module descriptor chung bằng cách nối file.
-- Nếu ứng dụng cần JPMS rõ ràng, hãy giữ các module riêng trên module path hoặc thiết kế một module phát hành có descriptor phù hợp.
-- Với ứng dụng cần runtime image tùy chỉnh, có thể xem xét jlink thay vì flatten toàn bộ dependency thành một JAR.
+- Flat Fat JARs are normally used as classpath archives; their classes belong to the unnamed module.
+- If a Fat JAR is placed on the module path, the archive may be treated as a single module if it has a valid descriptor, or as an automatic module if no suitable descriptor exists.
+- Multiple `module-info.class` files cannot be merged into one shared descriptor by concatenating files.
+- If the application requires strict JPMS, keep separate modules on the module path or design a release module with an appropriate descriptor.
+- For applications needing a custom runtime image, consider `jlink` instead of flattening all dependencies into one JAR.
 
-Không nên coi một Fat JAR chạy được bằng java -jar là bằng chứng rằng module boundaries của các dependency vẫn được bảo toàn.
+Do not treat a Fat JAR that runs with `java -jar` as proof that the dependencies' module boundaries were preserved.
 
-## 14. License, NOTICE và nguồn gốc dependency
+## 14. Licenses, NOTICE, and Dependency Provenance
 
-Mỗi dependency có thể mang license, copyright notice và file NOTICE riêng. Khi gộp JAR, các file cùng tên có thể đụng nhau.
+Each dependency may carry its own license, copyright notice, and `NOTICE` file. When merging JARs, identically named files can collide.
 
-Nếu chỉ giữ một file LICENSE hoặc NOTICE, thông tin của các dependency khác có thể bị mất. Việc loại toàn bộ META-INF có thể làm mất thông tin pháp lý hoặc metadata cần thiết.
+If only one `LICENSE` or `NOTICE` file is retained, attributions for other dependencies can be lost. Excluding all of `META-INF` can strip legal information or required metadata.
 
-Một quy trình phát hành nên:
+A release workflow should:
 
-- Xác định license của dependency trực tiếp và bắc cầu.
-- Thu thập license và notice theo chính sách của tổ chức.
-- Gộp hoặc lưu các file pháp lý theo cách giữ được nguồn gốc.
-- Kiểm tra điều kiện phân phối của từng thư viện.
-- Lưu dependency report hoặc SBOM để biết nội dung Fat JAR được tạo từ những artifact nào.
+- Identify licenses of both direct and transitive dependencies.
+- Collect licenses and notices per organizational policy.
+- Merge or retain legal files in a way that preserves attribution.
+- Check the distribution terms of each library.
+- Save a dependency report or SBOM so you know which artifacts built the Fat JAR.
 
-Fat JAR làm artifact dễ phân phối hơn nhưng cũng làm khó nhận biết thư viện nào cung cấp một class cụ thể nếu không có thông tin build đi kèm.
+A Fat JAR makes distributing the artifact easier, but it also makes identifying which library supplied a specific class harder without accompanying build metadata.
 
-## 15. Xung đột phiên bản và thứ tự dependency
+## 15. Version Conflicts and Dependency Ordering
 
-Fat JAR chỉ có một đường dẫn cho một class trong archive. Nếu hai dependency cùng chứa class trùng đường dẫn, không thể giữ cả hai phiên bản nguyên trạng dưới cùng một tên class.
+A Fat JAR has only one path per class in the archive. If two dependencies contain classes at the same path, both versions cannot be kept unmodified under the same class name.
 
-Ví dụ:
+Example:
 
 ~~~text
 library-a -> commons-library:1.0
 library-b -> commons-library:2.0
 ~~~
 
-Nếu cả hai phiên bản có class cùng tên, quá trình gộp cần một quyết định rõ ràng. Gradle thường giải quyết conflict phiên bản trong dependency graph trước khi plugin đóng gói. Hãy xem kết quả:
+If both versions contain identically named classes, merging requires an explicit decision. Gradle usually resolves version conflicts in the dependency graph before the packaging plugin runs. Inspect the result:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Và truy nguyên một module:
+And trace a specific module:
 
 ~~~bash
 ./gradlew dependencyInsight --dependency commons-library --configuration runtimeClasspath
 ~~~
 
-Nếu thư viện A không tương thích với phiên bản được chọn, việc tạo Fat JAR vẫn có thể thành công nhưng ứng dụng có thể lỗi khi gọi chức năng của A.
+If library A is incompatible with the chosen version, Fat JAR creation may still succeed, yet the application may fail when invoking A's functionality.
 
-Các lựa chọn xử lý:
+Resolution options:
 
-- Nâng cấp A để hỗ trợ phiên bản chung.
-- Hạ hoặc nâng dependency trực tiếp theo một phiên bản tương thích.
-- Dùng constraint hoặc platform để thống nhất phiên bản.
-- Exclude dependency bắc cầu không cần thiết và khai báo phiên bản thay thế tương thích.
-- Relocate một dependency nếu cần giữ song song và có thể xử lý các tham chiếu liên quan.
+- Upgrade A to support the unified version.
+- Downgrade or upgrade direct dependencies to a compatible version.
+- Use constraints or a platform to align versions.
+- Exclude an unneeded transitive dependency and declare a compatible replacement version.
+- Relocate a dependency if both must coexist and name references can be handled.
 
-## 16. Những lựa chọn đóng gói thay cho Fat JAR
+## 16. Packaging Alternatives to Fat JARs
 
-Fat JAR không phải lựa chọn duy nhất để phân phối ứng dụng có dependency.
+A Fat JAR is not the only way to distribute an application with dependencies.
 
-### Application plugin và thư mục lib
+### Application Plugin and `lib` Directory
 
-Gradle Application plugin có thể tạo một distribution chứa JAR ứng dụng, các dependency riêng trong thư mục lib và script chạy.
+The Gradle Application plugin can produce a distribution containing the application JAR, separate dependencies in a `lib` directory, and launch scripts.
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 plugins {
@@ -541,13 +541,13 @@ application {
 }
 ~~~
 
-Tạo distribution:
+Create the distribution:
 
 ~~~bash
 ./gradlew installDist
 ~~~
 
-Cấu trúc thường có dạng:
+Typical layout:
 
 ~~~text
 build/install/app/
@@ -560,130 +560,130 @@ build/install/app/
     └── other-library.jar
 ~~~
 
-Script do Gradle tạo cấu hình classpath cho các JAR trong lib. Cách này tránh phải gộp resource và class của tất cả dependency vào một archive.
+Gradle-generated scripts configure the classpath for JARs inside `lib`. This avoids merging resources and classes of all dependencies into one archive.
 
-### Spring Boot executable JAR
+### Spring Boot Executable JAR
 
-Executable JAR của Spring Boot thường đóng gói dependency dưới dạng JAR lồng nhau trong archive, chẳng hạn dưới BOOT-INF/lib, cùng lớp ứng dụng dưới BOOT-INF/classes.
+Spring Boot's executable JAR normally packages dependencies as nested JARs inside the archive, such as under `BOOT-INF/lib`, with application classes under `BOOT-INF/classes`.
 
-Đây là một cách đóng gói executable archive với loader riêng, không phải kiểu uber JAR phẳng trong đó mọi class của dependency đều được giải nén vào cùng một namespace.
+This is an executable archive layout with its own loader, not a flat uber JAR where all dependency classes are unpacked into one shared namespace.
 
-Không nên nhầm cấu trúc Spring Boot executable JAR với Fat JAR do Shadow tạo ra. Cả hai đều có thể chạy bằng java -jar, nhưng cơ chế nạp dependency khác nhau.
+Do not confuse Spring Boot's executable JAR structure with a Fat JAR created by Shadow. Both can run via `java -jar`, but their dependency-loading mechanisms differ.
 
-### Container image
+### Container Image
 
-Một ứng dụng có thể được đóng gói trong container image cùng runtime, JAR và cấu hình môi trường. Cách này phù hợp khi hệ thống triển khai đã sử dụng container orchestration. Tuy vậy, container không tự giải quyết dependency conflict hay metadata bị mất trong JAR.
+An application can be packaged inside a container image along with the runtime, JAR, and environment configuration. This fits deployment systems already using container orchestration. However, containers do not automatically resolve dependency conflicts or missing metadata inside a JAR.
 
-### So sánh
+### Comparison
 
-| Phương án | Cách chứa dependency | Ưu điểm | Điểm cần cân nhắc |
+| Option | How Dependencies Are Stored | Advantages | Considerations |
 |---|---|---|---|
-| Fat/uber JAR | Gộp class và resource vào một JAR | Một file dễ phân phối | Cần xử lý trùng class/resource, service metadata, signature |
-| Application distribution | Các JAR riêng trong lib | Giữ nguyên ranh giới archive, dễ kiểm tra | Phải phân phối cả thư mục và script |
-| Spring Boot executable JAR | JAR dependency lồng nhau | Loader hỗ trợ nested archive | Phụ thuộc cấu trúc và loader của Spring Boot |
-| Container image | JAR hoặc distribution bên trong image | Gói cả runtime và môi trường triển khai | Cần quản lý image, cấu hình và bảo mật container |
+| Fat/uber JAR | Merges classes and resources into one JAR | Single easy-to-distribute file | Must handle colliding classes/resources, service metadata, signatures |
+| Application distribution | Separate JARs in `lib` | Preserves archive boundaries, easy to inspect | Must distribute full directory and scripts |
+| Spring Boot executable JAR | Nested dependency JARs | Loader supports nested archives | Depends on Spring Boot structure and loader |
+| Container image | JAR or distribution inside image | Bundles runtime and deployment environment | Must manage image, configuration, and container security |
 
-## 17. Kiểm tra Fat JAR sau khi tạo
+## 17. Inspecting a Fat JAR After Creation
 
-Sau khi chạy task đóng gói, hãy kiểm tra artifact thực tế thay vì chỉ dựa vào trạng thái build thành công.
+After running the packaging task, inspect the actual artifact rather than relying solely on a successful build status.
 
-### Liệt kê nội dung
+### Listing Contents
 
 ~~~bash
 jar tf build/libs/app-1.0-all.jar
 ~~~
 
-Kiểm tra một số nội dung quan trọng:
+Verify key items:
 
-- Class của ứng dụng có trong archive.
-- Class của dependency cần thiết có trong archive.
-- Service descriptor có được hợp nhất.
-- Resource cấu hình cần thiết còn tồn tại.
-- Signature metadata cũ đã được xử lý.
-- License và NOTICE được giữ theo chính sách.
-- Manifest có Main-Class đúng.
+- Application classes exist in the archive.
+- Required dependency classes exist in the archive.
+- Service descriptors were merged.
+- Required configuration resources remain present.
+- Old signature metadata was handled.
+- Licenses and `NOTICE` files are retained per policy.
+- The manifest has the correct `Main-Class`.
 
-### Kiểm tra manifest
+### Inspecting the Manifest
 
-Có thể giải nén hoặc dùng công cụ archive để đọc:
+You can extract or use archive tools to read:
 
 ~~~text
 META-INF/MANIFEST.MF
 ~~~
 
-Xác nhận giá trị Main-Class khớp tên lớp đầy đủ, bao gồm package.
+Confirm `Main-Class` matches the full class name including package.
 
-### Chạy thử bằng đúng runtime
+### Testing with the Exact Runtime
 
 ~~~bash
 java -jar build/libs/app-1.0-all.jar
 ~~~
 
-Nếu ứng dụng có nhiều chức năng, hãy chạy smoke test cho các đường sử dụng dependency bắc cầu, ServiceLoader, reflection, resource và native library. Một lần khởi động thành công không chứng minh mọi provider hoặc chức năng đều hoạt động.
+If the application has multiple features, run smoke tests covering paths that use transitive dependencies, `ServiceLoader`, reflection, resources, and native libraries. One successful startup does not prove every provider or feature works.
 
-### Kiểm tra dependency và module
+### Checking Dependencies and Modules
 
-Trước khi đóng gói:
+Before packaging:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Nếu ứng dụng dùng JPMS, kiểm tra module descriptor của artifact:
+If the application uses JPMS, inspect the artifact's module descriptor:
 
 ~~~bash
 jar --describe-module --file build/libs/app-1.0-all.jar
 ~~~
 
-Kết quả cần được diễn giải theo cách đóng gói thực tế. Fat JAR phẳng thường không bảo toàn module descriptor của tất cả dependency như các module riêng.
+Interpret results according to actual packaging. Flat Fat JARs usually do not preserve module descriptors of all dependencies like separate modules do.
 
-## 18. Quy trình xây dựng Fat JAR có kiểm soát
+## 18. Controlled Fat JAR Build Workflow
 
-Một quy trình có thể áp dụng trong dự án:
+A workflow you can apply in a project:
 
-1. Xác định lớp main và các dependency thực sự cần ở runtime.
-2. Kiểm tra runtimeClasspath, version conflict và dependency bị exclude.
-3. Chọn plugin đóng gói tương thích với Gradle Wrapper và JDK.
-4. Cấu hình Main-Class và tên artifact.
-5. Xác định chiến lược xử lý duplicate class và resource.
-6. Hợp nhất ServiceLoader descriptor và metadata framework bằng transformer thích hợp.
-7. Xử lý signature metadata, manifest, multi-release JAR và module descriptor.
-8. Giữ lại license, NOTICE và thông tin nguồn gốc dependency.
-9. Tạo artifact và kiểm tra nội dung bằng jar tf.
-10. Chạy java -jar và smoke/integration test trên artifact đã đóng gói.
-11. Quét dependency và artifact cuối cùng theo chính sách bảo mật của dự án.
-12. Ký Fat JAR cuối cùng nếu quy trình phát hành yêu cầu.
+1. Identify the main class and which dependencies are truly needed at runtime.
+2. Check `runtimeClasspath`, version conflicts, and excluded dependencies.
+3. Choose a packaging plugin compatible with your Gradle Wrapper and JDK.
+4. Configure `Main-Class` and artifact naming.
+5. Define strategies for handling duplicate classes and resources.
+6. Merge `ServiceLoader` descriptors and framework metadata using suitable transformers.
+7. Handle signature metadata, manifest, multi-release JARs, and module descriptors.
+8. Retain licenses, `NOTICE` files, and dependency provenance information.
+9. Build the artifact and inspect contents with `jar tf`.
+10. Run `java -jar` and smoke/integration tests against the packaged artifact.
+11. Scan dependencies and the final artifact per project security policy.
+12. Sign the final Fat JAR if required by release policy.
 
-Nên kiểm thử chính artifact phát hành. Chạy test trên classpath Gradle không hoàn toàn tương đương với chạy Fat JAR, vì quá trình gộp có thể làm thay đổi resource, service metadata, manifest và class resolution.
+Test the actual release artifact. Running tests on Gradle's classpath is not entirely equivalent to running the Fat JAR, because merging can alter resources, service metadata, the manifest, and class resolution.
 
-## 19. Các lỗi thường gặp khi tạo hoặc chạy Fat JAR
+## 19. Common Errors When Building or Running a Fat JAR
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| no main manifest attribute | Manifest không có Main-Class | Cấu hình main class cho archive |
-| Could not find or load main class | Sai tên lớp hoặc lớp không có trong archive | Kiểm tra manifest và jar tf |
-| NoClassDefFoundError | Dependency runtime chưa được đóng gói hoặc bị exclude | Kiểm tra runtimeClasspath và nội dung JAR |
-| NoSuchMethodError | Class của phiên bản dependency không tương thích được chọn khi gộp | Dùng dependencyInsight, thống nhất version và chạy test |
-| ServiceLoader không tìm thấy provider | File META-INF/services bị ghi đè hoặc mất | Dùng service file transformer và kiểm tra archive |
-| Framework không tìm thấy plugin hoặc auto-configuration | Metadata framework bị ghi đè hoặc chưa được hợp nhất | Cấu hình transformer theo hướng dẫn framework |
-| SecurityException: Invalid signature file digest | Signature metadata cũ còn trong archive sau khi nội dung thay đổi | Loại signature cũ và ký lại artifact cuối cùng nếu cần |
-| Resource cấu hình bị thiếu | Duplicate strategy giữ nhầm bản hoặc loại file | Xác định quy tắc merge cho từng resource |
-| Lỗi liên quan module hoặc split package | Module descriptor hoặc package boundary không phù hợp với archive phẳng | Giữ module riêng trên module path hoặc chọn phương án đóng gói khác |
-| Fat JAR chạy được ở máy này nhưng lỗi ở máy khác | Khác JDK, OS, native library hoặc cấu hình môi trường | Kiểm tra runtime target, nền tảng và native dependencies |
+| `no main manifest attribute` | Manifest lacks `Main-Class` | Configure main class on the archive |
+| `Could not find or load main class` | Wrong class name or class absent from archive | Check manifest and `jar tf` |
+| `NoClassDefFoundError` | Runtime dependency was not packaged or was excluded | Check `runtimeClasspath` and JAR contents |
+| `NoSuchMethodError` | Incompatible dependency class version was selected during merge | Use `dependencyInsight`, align versions, and run tests |
+| `ServiceLoader` finds no providers | `META-INF/services` file was overwritten or lost | Use service file transformer and inspect archive |
+| Framework misses plugins or auto-configurations | Framework metadata was overwritten or not merged | Configure transformers per framework guidelines |
+| `SecurityException: Invalid signature file digest` | Stale signature metadata remained in archive after contents changed | Strip old signatures and re-sign final artifact if needed |
+| Configuration resource missing | Duplicate strategy kept the wrong copy or excluded the file | Define explicit merge rules per resource |
+| Module or split-package errors | Module descriptors or package boundaries incompatible with flat archive | Keep separate modules on module path or choose another packaging option |
+| Fat JAR works on one machine but fails on another | Different JDK, OS, native libraries, or environment config | Check target runtime, platform, and native dependencies |
 
-## 20. Những nguyên tắc cần nhớ
+## 20. Principles to Remember
 
-- JAR thông thường không tự chứa toàn bộ dependency runtime; executable JAR chỉ cần có entry point phù hợp và không nhất thiết là Fat JAR.
-- Fat/uber JAR gộp class và resource của ứng dụng cùng dependency runtime vào một archive.
-- Gradle Shadow plugin là một lựa chọn phổ biến để tạo Fat JAR; cần ghim phiên bản tương thích với Gradle Wrapper.
-- Class trùng tên không thể ghép bytecode tùy ý; phải giải quyết version conflict hoặc dùng relocation có kiểm soát.
-- Resource trùng nhau cần quy tắc xử lý theo định dạng; không có một chiến lược duplicate chung phù hợp với mọi file.
-- META-INF/services cần được hợp nhất để ServiceLoader phát hiện đầy đủ provider.
-- Manifest cần có Main-Class đúng nếu muốn chạy bằng java -jar.
-- Chữ ký JAR nguồn không còn xác thực nội dung sau khi gộp; ký artifact cuối cùng nếu cần.
-- Giữ metadata framework, multi-release resources, license và NOTICE theo chính sách.
-- Fat JAR phẳng không bảo toàn tự động ranh giới JPMS của các dependency.
-- Kiểm tra runtimeClasspath, nội dung archive và chạy test trên chính artifact đã tạo.
-- Nếu không cần một file duy nhất, Application distribution hoặc container có thể giữ các JAR riêng và giảm độ phức tạp khi gộp.
+- A standard JAR does not automatically include all runtime dependencies; an executable JAR only needs an entry point and is not necessarily a Fat JAR.
+- A Fat/uber JAR merges application classes and resources together with runtime dependencies into a single archive.
+- The Gradle Shadow plugin is a popular choice for creating Fat JARs; pin a version compatible with your Gradle Wrapper.
+- Colliding classes cannot have their bytecode arbitrarily combined; resolve version conflicts or use controlled relocation.
+- Colliding resources require format-aware handling rules; no single duplicate strategy fits every file.
+- `META-INF/services` must be merged so `ServiceLoader` discovers all providers.
+- The manifest needs a valid `Main-Class` to run via `java -jar`.
+- Source JAR signatures no longer authenticate contents after merging; sign the final artifact if required.
+- Retain framework metadata, multi-release resources, licenses, and `NOTICE` files per policy.
+- Flat Fat JARs do not automatically preserve JPMS boundaries across dependencies.
+- Inspect `runtimeClasspath`, archive contents, and run tests against the generated artifact itself.
+- If a single file is not required, an Application distribution or container can keep JARs separate and reduce merging complexity.
 
-Fat JAR giúp việc phân phối ứng dụng Java thuận tiện bằng cách gom các dependency runtime vào một archive. Chất lượng của artifact phụ thuộc vào cách giải quyết phiên bản và xử lý các class, resource, service metadata, manifest, chữ ký và thông tin pháp lý. Chọn chiến lược đóng gói dựa trên môi trường triển khai và kiểm thử chính artifact cuối cùng sẽ giúp tránh lỗi chỉ xuất hiện sau khi phát hành.
+Fat JARs simplify Java application distribution by consolidating runtime dependencies into one archive. Artifact quality depends on how version conflicts are resolved and how classes, resources, service metadata, manifests, signatures, and legal notices are handled. Selecting a packaging strategy based on your deployment environment and testing the final artifact directly prevents failures that otherwise surface only after release.

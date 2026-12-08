@@ -1,72 +1,72 @@
-# Tiến trình đang chạy nhưng ứng dụng chưa triển khai thành công trên Apache Tomcat
+# Running Process but Application Not Deployed Successfully on Apache Tomcat
 
-## 1. Tình huống và mục tiêu học tập
+## 1. Scenario and Learning Objectives
 
-Trong module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, người học tìm hiểu kiến trúc và vận hành Apache Tomcat như servlet container cho ứng dụng web Java: connector, vòng đời servlet, classloader, triển khai WAR, session và JNDI; đồng thời thực hành TLS, logging, giám sát, hiệu năng và xử lý sự cố production. Bài thuộc chương **Chẩn đoán sự cố** này tập trung vào tình huống **tiến trình Tomcat vẫn chạy nhưng một web application không triển khai thành công**.
+In the **RUNTIME_SERVLET_CONTAINER_TOMCAT** module, learners explore the architecture and operation of Apache Tomcat as a servlet container for Java web applications: connectors, servlet lifecycle, classloaders, WAR deployment, sessions, and JNDI; as well as practicing TLS, logging, monitoring, performance, and production troubleshooting. This lesson, part of the **Troubleshooting** chapter, focuses on the scenario where **the Tomcat process is still running, yet a web application fails to deploy successfully**.
 
-Ví dụ sau khi phát hành `orders.war`, nhóm trực vận hành quan sát:
+For example, after releasing `orders.war`, the on-call operations team observes:
 
-- Dịch vụ Tomcat được báo `active (running)`.
-- Cổng 8080 vẫn LISTEN, trang gốc `/` trả HTTP 200.
-- Đường dẫn `/orders/api/health` trả 404 hoặc 503; qua reverse proxy có lúc trả 502.
-- Lệnh triển khai trước đó không báo lỗi sao chép file, nên tưởng rằng WAR đã chạy.
+- The Tomcat service reports `active (running)`.
+- Port 8080 is still in `LISTEN` state, and the root page `/` returns HTTP 200.
+- The path `/orders/api/health` returns 404 or 503; through the reverse proxy it occasionally returns 502.
+- The previous deployment command reported no file copy errors, so it was assumed that the WAR was running.
 
-**Tomcat đang sống, context WAR đã khởi tạo và ứng dụng sẵn sàng nhận traffic là các trạng thái khác nhau.** Phải chẩn đoán từng trạng thái, sau đó kiểm chứng bằng request đến đúng chức năng của ứng dụng.
+**Tomcat being alive, the WAR context being initialized, and the application being ready to receive traffic are distinct states.** You must diagnose each state separately, then verify by sending a request to an actual application endpoint.
 
-Sau bài học, bạn sẽ biết cách xác định tầng hỏng; lần theo nguyên nhân từ log Tomcat, app và proxy; phân biệt lỗi artifact/Java/Servlet API/JNDI với lỗi context path, servlet mapping, dependency hoặc load balancer; và xây dựng quy trình sửa có thể kiểm chứng, rollback.
+After this lesson, you will be able to identify the failing layer; trace the cause from Tomcat, application, and proxy logs; distinguish artifact/Java/Servlet API/JNDI errors from context path, servlet mapping, dependency, or load balancer issues; and build a verifiable, rollback-capable remediation workflow.
 
-## 2. Năm tầng cần chứng minh
+## 2. Five Layers to Prove
 
 ~~~mermaid
 flowchart TD
-    A["Tiến trình JVM/Tomcat còn sống"] --> B["Connector lắng nghe và nhận HTTP"]
-    B --> C["WAR được nhận và context START thành công"]
-    C --> D["Route, cấu hình và dependency sẵn sàng"]
-    D --> E["Proxy / LB / TLS chuyển request đúng ứng dụng"]
+    A["JVM/Tomcat process is alive"] --> B["Connector listens and accepts HTTP"]
+    B --> C["WAR is picked up and context START succeeds"]
+    C --> D["Routes, configuration, and dependencies are ready"]
+    D --> E["Proxy / LB / TLS routes request to the right app"]
 ~~~
 
-| Tầng | Dấu hiệu có thể quan sát | Điều **chưa** được chứng minh |
+| Layer | Observable signal | What is **not** yet proven |
 | --- | --- | --- |
-| JVM còn sống | PID hiện diện; service/container đang chạy | Cổng HTTP đang mở; WAR đã deploy. |
-| Connector hoạt động | Socket LISTEN; có response trực tiếp từ cổng | Context `/orders` tồn tại. |
-| Webapp được khởi động | Context `running`, không có lỗi startup, xử lý được request | Database, cache và các API nghiệp vụ đã sẵn sàng. |
-| Ứng dụng sẵn sàng | Health/readiness và phép thử nghiệp vụ thành công | Public URL đã route đến đúng node. |
-| Luồng người dùng đến đúng app | URL public hoạt động với host, scheme và path mong đợi | Mọi node/phiên bản trong cụm đều khỏe. |
+| JVM is alive | PID present; service/container is running | HTTP port is open; WAR has deployed. |
+| Connector is active | Socket is in LISTEN; direct response from port | Context `/orders` exists. |
+| Webapp is started | Context is `running`, no startup errors, handles requests | Database, cache, and business APIs are ready. |
+| Application is ready | Health/readiness and business checks succeed | Public URL routes to the correct node. |
+| User traffic reaches the right app | Public URL works with expected host, scheme, and path | Every node/version in the cluster is healthy. |
 
-Trang chủ Tomcat hoặc một WAR khác trả HTTP 200 không chứng minh `orders.war` đã triển khai. Ngay cả dòng `Deployment of web application archive ... has finished` cũng chỉ thông báo việc xử lý triển khai đã kết thúc; ngay trước đó có thể là lỗi `Context startup failed`.
+The Tomcat homepage or another WAR returning HTTP 200 does not prove that `orders.war` has deployed. Even the line `Deployment of web application archive ... has finished` only announces that deployment processing has ended; right above it, there may be a `Context startup failed` error.
 
-Ví dụ ở Tomcat standalone, JVM có thể phục vụ nhiều webapp. Một context lỗi không nhất thiết làm toàn bộ Tomcat dừng. Trường hợp ứng dụng chạy **embedded Tomcat trong executable JAR** khác với triển khai WAR vào Tomcat ngoài: trước khi chẩn đoán phải xác định đúng mô hình đang vận hành.
+For example, in standalone Tomcat, a single JVM can serve multiple webapps. One failing context does not necessarily stop all of Tomcat. Running **embedded Tomcat inside an executable JAR** differs from deploying a WAR to an external Tomcat: before diagnosing, you must confirm which operating model is in use.
 
-## 3. Thu thập bằng chứng trước khi sửa
+## 3. Gathering Evidence Before Making Fixes
 
-Trước khi restart hoặc thay đổi nội dung trong `webapps`, ghi lại thông tin tối thiểu:
+Before restarting or modifying anything in `webapps`, record the minimum information:
 
-1. Endpoint bị lỗi gồm **scheme, host, port, context path, route** và HTTP method; trạng thái mong đợi là gì?
-2. Artifact cụ thể nào đã phát hành (tên WAR, checksum/release ID), vào node/container và thời điểm nào?
-3. Tomcat độc lập hay embedded? JVM, Tomcat, Servlet API và Java runtime thuộc phiên bản nào?
-4. Chỉ một node lỗi hay toàn bộ cụm? Request qua proxy khác request trực tiếp vào Tomcat thế nào?
-5. Log nào chứa stack trace hoặc `Caused by:` đầu tiên tương ứng mốc phát hành?
+1. The failing endpoint including **scheme, host, port, context path, route**, and HTTP method; what is the expected status?
+2. Which specific artifact was released (WAR name, checksum/release ID), to which node/container, and at what time?
+3. Standalone or embedded Tomcat? What versions of JVM, Tomcat, Servlet API, and Java runtime are in use?
+4. Is only one node failing or the entire cluster? How does a request via the proxy compare to a direct request to Tomcat?
+5. Which log contains the first stack trace or `Caused by:` corresponding to the release timestamp?
 
-Không xóa thư mục WAR đã giải nén, dọn `work/` hoặc restart liên tục chỉ vì thấy 404. Những thao tác đó làm thay đổi trạng thái và có thể xóa mất bằng chứng. Ghi timeline **bản WAR được đặt lên máy → Tomcat phát hiện → start context → request đầu tiên → lỗi quan sát**, rồi so khớp timestamp theo đúng múi giờ của từng thành phần.
+Do not delete the unpacked WAR directory, wipe `work/`, or restart repeatedly just because you see 404. Those actions alter state and can destroy evidence. Record the timeline **WAR file placed on host → Tomcat detects → context starts → first request → observed error**, and align timestamps according to each component's timezone.
 
-### 3.1. Đúng tiến trình và đúng cổng
+### 3.1. Correct Process and Correct Port
 
-Ví dụ trên Linux khi Tomcat được quản lý bởi systemd:
+Example on Linux when Tomcat is managed by systemd:
 
 ~~~bash
 systemctl status tomcat --no-pager
 journalctl -u tomcat -b -n 200 --no-pager
 
-# Cổng ví dụ 8080; xác định PID nào đang giữ socket.
+# Example port 8080; identify which PID holds the socket.
 ss -ltnp | grep ':8080'
 
-# Một dạng nhận diện Tomcat standalone.
+# One way to identify standalone Tomcat.
 ps -eo pid,args | grep '[o]rg.apache.catalina.startup.Bootstrap'
 ~~~
 
-Tên unit `tomcat` chỉ là ví dụ; nhiều hệ thống dùng unit khác hoặc container. Một port LISTEN do tiến trình **khác** giữ không chứng minh Tomcat mong muốn đang chạy. Dùng PID và cấu hình chạy của đúng instance.
+The unit name `tomcat` is just an example; many systems use different unit names or containers. A port in `LISTEN` held by **another** process does not prove the intended Tomcat is running. Use the PID and runtime configuration of the exact instance.
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-NetTCPConnection -LocalPort 8080 -State Listen |
@@ -77,26 +77,26 @@ Get-CimInstance Win32_Process |
     Select-Object ProcessId, CommandLine
 ~~~
 
-Nếu chạy Docker/Kubernetes, phải xác định port bên trong container, ánh xạ ra host, pod/node đang nhận request và nguồn stdout/stderr; `localhost` trên host có thể khác `localhost` trong container.
+If running in Docker/Kubernetes, identify the port inside the container, the mapping to the host, which pod/node receives the request, and the stdout/stderr log source; `localhost` on the host may differ from `localhost` inside the container.
 
-### 3.2. Thử HTTP trực tiếp vào context
+### 3.2. Testing HTTP Directly Against the Context
 
-Giả sử ứng dụng hứa cung cấp `GET /orders/api/health`:
+Suppose the application is expected to expose `GET /orders/api/health`:
 
 ~~~bash
 curl -sS --connect-timeout 3 --max-time 10 \
   -D - -o /dev/null \
   http://127.0.0.1:8080/orders/api/health
 
-# Xác định mã HTTP mà không bị HTML dài che lấp.
+# Check the HTTP status code without long HTML obscuring it.
 curl -sS --connect-timeout 3 --max-time 10 \
   -o /dev/null -w 'HTTP=%{http_code}\n' \
   http://127.0.0.1:8080/orders/api/health
 ~~~
 
-Trong chẩn đoán, dùng đúng method. `curl -I` tạo request HEAD, có thể nhận 405 ở API chỉ hỗ trợ GET. Không tự đi theo redirect ngay từ đầu vì 302 chuyển sang login rồi hiển thị HTML 200 có thể che lỗi xác thực/routing.
+During diagnostics, use the exact HTTP method. `curl -I` sends a HEAD request, which may receive 405 on an API that only supports GET. Do not follow redirects automatically at first, because a 302 to a login page that then returns 200 HTML can mask authentication or routing errors.
 
-Nếu Tomcat có virtual host, thử thêm `Host` header tương ứng:
+If Tomcat uses virtual hosts, test with the corresponding `Host` header:
 
 ~~~bash
 curl -sS -D - -o /dev/null \
@@ -104,72 +104,72 @@ curl -sS -D - -o /dev/null \
   http://127.0.0.1:8080/orders/api/health
 ~~~
 
-Khi kiểm tra HTTPS theo địa chỉ IP cụ thể, có thể dùng `curl --resolve` để giữ hostname/SNI và chứng thực TLS. Không tắt kiểm tra certificate chỉ để làm request đi qua trong production.
+When testing HTTPS against a specific IP address, you can use `curl --resolve` to preserve the hostname/SNI and verify TLS. Do not disable certificate verification just to make requests pass in production.
 
-| Kết quả | Hướng điều tra hợp lý |
+| Result | Reasonable next investigation step |
 | --- | --- |
-| Connection refused, mã curl `000` | Connector chưa bind, sai interface/port, process hoặc mạng. |
-| HTTP 404 | Context không tồn tại/failed **hoặc** URL, Host, route/mapping sai. |
-| HTTP 401/403 | Ứng dụng có thể đang chạy nhưng chặn bởi authentication/authorization. |
-| HTTP 302 | Xem `Location`: chuyển trang login, đổi host hoặc bổ sung dấu slash. |
-| HTTP 500 | Request đến một thành phần server nhưng xử lý gây lỗi; đọc stack trace của request. |
-| HTTP 502/503 | Phân biệt proxy không kết nối được upstream với readiness hoặc ứng dụng tự trả 503. |
-| Request timeout | Có thể do thread pool, dependency, DNS/network, deadlock hoặc thời gian khởi tạo dài. |
+| Connection refused, curl code `000` | Connector not bound, wrong interface/port, process, or network. |
+| HTTP 404 | Context missing/failed **or** wrong URL, Host, or route/mapping. |
+| HTTP 401/403 | Application may be running, but blocked by authentication/authorization. |
+| HTTP 302 | Check `Location`: redirect to login page, host change, or trailing slash. |
+| HTTP 500 | Request reached a server component, but processing threw an error; read the request's stack trace. |
+| HTTP 502/503 | Distinguish proxy unable to reach upstream from readiness failure or the app returning 503 itself. |
+| Request timeout | Could be thread pool, dependency, DNS/network, deadlock, or slow initialization. |
 
-Mã 404 từ proxy và từ Tomcat không giống nhau; header `Server` không luôn đáng tin vì có thể được thay/ẩn. So sánh trực tiếp tại connector với request qua reverse proxy, kèm access log và request ID, mới xác định được tầng lỗi.
+A 404 from the proxy and a 404 from Tomcat are not the same; the `Server` header is not always reliable because it can be altered or hidden. Only by comparing a direct call to the connector with a request through the reverse proxy—together with access logs and a request ID—can you pinpoint the failing layer.
 
-## 4. Context path và vị trí deploy thường gây nhầm lẫn
+## 4. Context Path and Deployment Location Pitfalls
 
-### 4.1. Tên WAR ảnh hưởng đường dẫn
+### 4.1. WAR Filename Affects the Path
 
-Khi triển khai tự động từ appBase của Host theo quy tắc thông thường:
+With automatic deployment from a Host's `appBase` under standard conventions:
 
-| Tên artifact | Context URL thường gặp |
+| Artifact name | Typical context URL |
 | --- | --- |
 | `ROOT.war` | `/` |
 | `orders.war` | `/orders` |
 | `orders-service.war` | `/orders-service` |
-| `orders##blue.war` | `/orders` — phiên bản context `blue` phục vụ parallel deployment |
+| `orders##blue.war` | `/orders` — context version `blue` for parallel deployment |
 
-Một context descriptor có thể trỏ `docBase` đến WAR nằm ngoài appBase, nên tên WAR không phải luôn là nguồn duy nhất quyết định context. Với parallel deployment, hậu tố sau `##` không xuất hiện trên path người dùng.
+A context descriptor can point `docBase` to a WAR outside `appBase`, so the WAR filename is not always the sole determinant of the context path. With parallel deployment, the suffix after `##` does not appear in the user-facing path.
 
-Ví dụ pipeline đưa `orders-v2.war` lên appBase, Tomcat deploy thành công dưới `/orders-v2`, trong khi proxy vẫn chuyển `/orders/api/health` tới backend `/orders/api/health`. Người dùng nhận 404 dù ứng dụng mới đang chạy bình thường ở path khác.
+For example, the pipeline drops `orders-v2.war` into `appBase`, Tomcat deploys it successfully under `/orders-v2`, while the proxy still forwards `/orders/api/health` to backend `/orders/api/health`. Users see 404 even though the new application is running normally at a different path.
 
-Không dùng việc truy cập `/orders/` trả 404 để kết luận deploy thất bại nếu ứng dụng chỉ map `/api/health` hoặc `/api/v1/orders`. Phải biết route thực sự được ứng dụng cam kết.
+Do not conclude deployment failed just because requesting `/orders/` returns 404 if the application only maps `/api/health` or `/api/v1/orders`. You must know the actual routes the application commits to serving.
 
-### 4.2. Đúng CATALINA_BASE của đúng instance
+### 4.2. The Right CATALINA_BASE for the Right Instance
 
-- `CATALINA_HOME` thường là thư mục chứa binary/bản phân phối Tomcat.
-- `CATALINA_BASE` đại diện cho một instance đang chạy, thường chứa `conf/`, `logs/`, `webapps/`, `work/` và `temp/`. Hai biến có thể trùng trên instance đơn giản.
+- `CATALINA_HOME` is typically the directory containing the Tomcat binaries/distribution.
+- `CATALINA_BASE` represents a specific running instance, typically containing `conf/`, `logs/`, `webapps/`, `work/`, and `temp/`. The two variables may point to the same directory on a single-instance setup.
 
-Với nhiều instance chung `CATALINA_HOME`, chép WAR vào thư mục `webapps` của bản phân phối nhưng không phải appBase của instance đang nhận request sẽ không triển khai ứng dụng lên instance mong muốn.
+When multiple instances share `CATALINA_HOME`, copying a WAR into the distribution's `webapps` directory rather than the `appBase` of the instance receiving traffic will not deploy the application to the intended instance.
 
-Tomcat có thể đọc context descriptor như `CATALINA_BASE/conf/Catalina/localhost/orders.xml`, trỏ tới `docBase` khác. Các cấu hình Host `appBase`, `deployOnStartup`, `autoDeploy` và `unpackWARs` ảnh hưởng quá trình phát hiện, tự triển khai và giải nén.
+Tomcat may read a context descriptor such as `CATALINA_BASE/conf/Catalina/localhost/orders.xml` pointing to another `docBase`. Host settings `appBase`, `deployOnStartup`, `autoDeploy`, and `unpackWARs` affect discovery, automatic deployment, and unpacking.
 
-Quy trình đối chiếu:
+Verification steps:
 
-1. Xác định PID, instance và `CATALINA_BASE` thực sự gắn với cổng cần kiểm tra.
-2. Tìm **đường dẫn deploy** được Tomcat ghi trong log, thay vì chỉ nhìn vị trí pipeline copy artifact.
-3. Xác định context descriptor, tên context và mapping servlet thực tế.
-4. Kiểm tra có WAR, thư mục giải nén hoặc descriptor trùng/chồng lấp gây triển khai ngoài dự kiến hay không.
+1. Identify the PID, instance, and `CATALINA_BASE` actually bound to the port under inspection.
+2. Find the **deployment path** logged by Tomcat, rather than relying only on where the pipeline copied the artifact.
+3. Verify the actual context descriptor, context name, and servlet mappings.
+4. Check for duplicate or overlapping WARs, unpacked directories, or descriptors causing unexpected deployments.
 
-Khi tự động triển khai đang bật, sửa tay thư mục WAR giải nén có thể bị ghi đè trong lần deploy sau; nên sửa artifact nguồn và phát hành bằng quy trình thống nhất.
+When automatic deployment is enabled, manually editing files inside an unpacked WAR directory can be overwritten on the next deploy; fix the source artifact and release through a consistent pipeline.
 
-## 5. Đọc log theo thời điểm deploy
+## 5. Reading Logs Around Deployment Time
 
-Các nơi thường chứa bằng chứng, tùy cấu hình và nền tảng:
+Depending on configuration and platform, evidence is typically found in:
 
-| Nguồn log | Vai trò |
+| Log source | Role |
 | --- | --- |
-| `CATALINA_BASE/logs/catalina.YYYY-MM-DD.log` | Vòng đời container, lỗi deploy/connector. |
-| `CATALINA_BASE/logs/localhost.YYYY-MM-DD.log` | Lỗi của Host/context, listener hoặc servlet. |
-| `catalina.out` | stdout/stderr khi startup script Unix redirect vào đây; không bắt buộc trên Windows, systemd, container. |
-| `journalctl -u <unit>` | Log service systemd khi được cấu hình ghi vào journal. |
-| Container log | stdout/stderr của ứng dụng trong container. |
-| Log framework/ứng dụng | Bean initialization, JDBC/JNDI, migration, thiếu cấu hình, lỗi request. |
-| Proxy/access log | Request có đến đúng backend/context không, mã trả ở mỗi chặng. |
+| `CATALINA_BASE/logs/catalina.YYYY-MM-DD.log` | Container lifecycle, deploy/connector errors. |
+| `CATALINA_BASE/logs/localhost.YYYY-MM-DD.log` | Host/context, listener, or servlet errors. |
+| `catalina.out` | stdout/stderr when Unix startup scripts redirect here; not guaranteed on Windows, systemd, or containers. |
+| `journalctl -u <unit>` | systemd service logs when configured to log to the journal. |
+| Container logs | stdout/stderr of the containerized application. |
+| Framework/application logs | Bean initialization, JDBC/JNDI, migrations, missing config, request errors. |
+| Proxy/access logs | Whether requests reached the right backend/context and status codes at each hop. |
 
-Một diễn biến log mẫu:
+A sample log sequence:
 
 ~~~text
 INFO   HostConfig.deployWAR Deploying web application archive
@@ -181,19 +181,19 @@ INFO   HostConfig.deployWAR Deployment of web application archive
        [.../webapps/orders.war] has finished in [...] ms
 ~~~
 
-Dòng cuối “finished” **không xác nhận thành công**. Lỗi thật thường xuất hiện trong log của context trước đó. Hãy tìm stack trace và chuỗi `Caused by:`, lần tới nguyên nhân gốc có thể hành động được, ví dụ:
+The final “finished” line **does not confirm success**. The real error usually appears in the context logs earlier. Look for the stack trace and the `Caused by:` chain, tracing down to an actionable root cause, for example:
 
 ~~~text
 Caused by: java.lang.NoClassDefFoundError:
     javax/servlet/ServletContextListener
 ~~~
 
-Nếu WAR biên dịch cho namespace `javax.servlet.*` nhưng Tomcat mục tiêu dùng `jakarta.servlet.*` (Tomcat 10 trở lên), class liên quan có thể không tồn tại. Đây là lỗi tương thích API, không phải connector 8080 hay reverse proxy.
+If the WAR was compiled for the `javax.servlet.*` namespace while the target Tomcat uses `jakarta.servlet.*` (Tomcat 10 and later), the referenced class may not exist. This is an API compatibility issue, not port 8080 or the reverse proxy.
 
-Kiểm tra log với phạm vi thời gian cụ thể và đúng instance; ví dụ trên Linux:
+Inspect logs within a specific time window and on the right instance; for example on Linux:
 
 ~~~bash
-# Thay /opt/tomcat-instance bằng CATALINA_BASE thực tế.
+# Replace /opt/tomcat-instance with the actual CATALINA_BASE.
 grep -nE 'SEVERE|Exception|Error|Caused by|failed to start' \
   /opt/tomcat-instance/logs/localhost.*.log
 
@@ -201,18 +201,18 @@ df -h
 df -i
 ~~~
 
-Nếu log chứa mật khẩu, token hoặc ID phiên, che thông tin nhạy cảm trước khi chia sẻ. Đừng chỉ chụp ba dòng cuối vì `LifecycleException` thường bọc một lỗi nguyên nhân nằm phía trên hoặc trong log khác.
+If logs contain passwords, tokens, or session IDs, redact sensitive data before sharing. Do not capture only the last three lines, because `LifecycleException` typically wraps an underlying cause printed earlier or in another log file.
 
-## 6. Sáu nhóm nguyên nhân gốc cần kiểm tra
+## 6. Six Root-Cause Categories to Check
 
-### 6.1. WAR hỏng, sai loại hoặc đóng gói thiếu
+### 6.1. Corrupt, Wrong-Type, or Incomplete WAR
 
-Tomcat triển khai WAR có cấu trúc webapp phù hợp. Class ứng dụng và thư viện thường nằm trong `WEB-INF/classes` và `WEB-INF/lib`. Có thể dùng lệnh đọc nội dung artifact khi điều tra:
+Tomcat deploys WARs with a valid webapp structure. Application classes and libraries normally reside in `WEB-INF/classes` and `WEB-INF/lib`. You can inspect artifact contents during investigation:
 
 ~~~bash
 jar tf orders.war
 
-# Mục có thể xuất hiện:
+# Expected entries may include:
 # META-INF/
 # WEB-INF/
 # WEB-INF/classes/
@@ -220,31 +220,31 @@ jar tf orders.war
 # WEB-INF/web.xml
 ~~~
 
-`WEB-INF/web.xml` có thể không tồn tại vì ứng dụng dùng annotation/programmatic configuration; thiếu file này không tự nó là lỗi. Nhưng một executable JAR bị đổi tên thành `.war`, thiếu listener/controller class, sai thư viện hoặc archive hỏng có thể khiến context không start.
+`WEB-INF/web.xml` may be absent if the application uses annotations or programmatic configuration; its absence is not an error by itself. However, an executable JAR renamed to `.war`, missing listener/controller classes, wrong libraries, or a corrupt archive can prevent the context from starting.
 
-Đối với Spring Boot chạy trên **Tomcat bên ngoài**, kiểm tra WAR packaging và cơ chế bootstrap phù hợp (ví dụ `SpringBootServletInitializer` theo kiến trúc dự án). Đóng gói một executable Spring Boot JAR để chạy bằng `java -jar` không tự làm nó phù hợp để copy vào `webapps`.
+For Spring Boot running on **external Tomcat**, verify WAR packaging and the proper bootstrap mechanism (such as `SpringBootServletInitializer` according to project architecture). Packaging an executable Spring Boot JAR for `java -jar` does not make it suitable for dropping into `webapps`.
 
-Khi thấy `ZipException` hoặc lỗi đọc archive, xác minh checksum của WAR từ pipeline, kích thước và cách truyền file. Nếu pipeline copy trực tiếp một file còn đang ghi vào thư mục auto-deploy, Tomcat có thể phát hiện artifact chưa hoàn chỉnh; cần quy trình đưa artifact vào vị trí deploy sau khi đã chuẩn bị xong.
+When seeing `ZipException` or archive read errors, verify the WAR checksum from the pipeline, file size, and transfer method. If a pipeline copies a file directly into an auto-deploy directory while it is still being written, Tomcat may detect an incomplete artifact; use a deployment workflow that places the artifact into the deploy location only after it is fully written.
 
-### 6.2. Java runtime, Servlet API hoặc classloader không tương thích
+### 6.2. Incompatible Java Runtime, Servlet API, or Classloader
 
-| Dấu hiệu | Nguyên nhân thường gặp | Bước xác minh |
+| Symptom | Common cause | Verification step |
 | --- | --- | --- |
-| `UnsupportedClassVersionError` | Bytecode được build bằng phiên bản Java cao hơn runtime | Xác định **Java của PID Tomcat**, đối chiếu build target, rồi chọn runtime/build tương thích. |
-| `ClassNotFoundException`, `NoClassDefFoundError` | Thiếu JAR/class hoặc namespace Javax/Jakarta lệch | Xem tên class thiếu và classpath trong WAR/container. |
-| `NoSuchMethodError`, `IncompatibleClassChangeError` | Hai phiên bản dependency không tương thích được nạp | So sánh dependency đóng gói và JAR common/container. |
-| `ClassCastException` với classloader khác nhau | Class bị nạp bởi nhiều classloader hoặc chia sẻ thư viện sai | Xác định classloader đang nạp từng class. |
-| Lỗi parse `web.xml` hoặc annotation | Descriptor sai schema, phiên bản Servlet API hoặc khai báo | Đọc lỗi parse và đối chiếu version của container. |
+| `UnsupportedClassVersionError` | Bytecode built with a newer Java version than the runtime | Check the **Java version of the Tomcat PID**, compare against the build target, and align runtime/build compatibility. |
+| `ClassNotFoundException`, `NoClassDefFoundError` | Missing JAR/class or Javax/Jakarta namespace mismatch | Inspect the missing class name and classpath in the WAR/container. |
+| `NoSuchMethodError`, `IncompatibleClassChangeError` | Two incompatible versions of a dependency loaded | Compare packaged dependencies with common/container JARs. |
+| `ClassCastException` with different classloaders | Same class loaded by multiple classloaders or improper shared library placement | Identify which classloader loaded each class. |
+| `web.xml` or annotation parse error | Descriptor schema mismatch, Servlet API version, or invalid declaration | Read the parse error and compare with the container version. |
 
-Tomcat 9 dùng Servlet API thế hệ `javax.servlet.*`, còn Tomcat 10+ dùng `jakarta.servlet.*`. Đổi container đòi hỏi kiểm tra framework và dependency của WAR, không sửa theo cảm tính bằng cách chép thêm các bản Servlet API khác nhau vào `WEB-INF/lib` hoặc `lib`.
+Tomcat 9 uses the `javax.servlet.*` Servlet API generation, whereas Tomcat 10+ uses `jakarta.servlet.*`. Switching containers requires checking the WAR's frameworks and dependencies rather than guessing by copying different Servlet API JARs into `WEB-INF/lib` or `lib`.
 
-`java -version` trong shell của người vận hành chỉ cho biết Java trên PATH lúc ấy. Tomcat service có thể đặt `JAVA_HOME` riêng: phải đối chiếu phiên bản Java của **tiến trình thực sự**.
+`java -version` in an operator's interactive shell only reports the Java binary on PATH at that moment. The Tomcat service may configure a separate `JAVA_HOME`: verify the Java version of the **actual running process**.
 
-### 6.3. Listener, filter, servlet và Spring context lỗi khi start
+### 6.3. Listener, Filter, Servlet, or Spring Context Startup Failure
 
-Một exception trong `ServletContextListener.contextInitialized()`, filter initialization, servlet có `load-on-startup` hoặc application context của framework có thể chặn việc khởi tạo webapp.
+An exception in `ServletContextListener.contextInitialized()`, filter initialization, a `load-on-startup` servlet, or a framework application context can block webapp initialization.
 
-Ví dụ:
+For example:
 
 ~~~text
 SEVERE StandardContext.startInternal One or more listeners failed to start
@@ -252,97 +252,97 @@ Caused by: org.springframework.beans.factory.BeanCreationException: ...
 Caused by: java.sql.SQLNonTransientConnectionException: ...
 ~~~
 
-Không dừng ở lớp `BeanCreationException`; lỗi có thể đến từ database chưa kết nối, migration thất bại, secret không có hoặc cấu hình bean sai. Kiểm tra từ đúng pod/node chạy ứng dụng, không suy luận từ máy người vận hành có thể kết nối database.
+Do not stop at `BeanCreationException`; the underlying failure may be an unreachable database, failed migration, missing secret, or misconfigured bean. Test connectivity from the exact pod/node running the application rather than assuming it works because the operator's workstation can reach the database.
 
-Một số servlet được lazy init: context có thể được báo chạy nhưng lỗi xuất hiện ở **request đầu tiên**. Phân biệt lỗi khởi tạo context với lỗi khi xử lý request bằng timestamp, tên servlet và stack trace.
+Some servlets initialize lazily: the context may report as running, yet the error surfaces on the **first request**. Distinguish context initialization failures from request-time errors using timestamps, servlet names, and stack traces.
 
-### 6.4. JNDI, datasource và cấu hình môi trường
+### 6.4. JNDI, DataSource, and Environment Configuration
 
-Ứng dụng có thể gọi:
+An application may perform:
 
 ~~~java
 Context env = (Context) new InitialContext().lookup("java:comp/env");
 DataSource ds = (DataSource) env.lookup("jdbc/OrdersDb");
 ~~~
 
-Đoạn code minh họa cần các import `javax.naming.Context`, `javax.naming.InitialContext` và `javax.sql.DataSource`; những namespace `javax.naming` và `javax.sql` của JDK **khác** Servlet API `javax.servlet`, không đổi chúng thành `jakarta`.
+This snippet requires importing `javax.naming.Context`, `javax.naming.InitialContext`, and `javax.sql.DataSource`; these JDK `javax.naming` and `javax.sql` packages are **distinct** from the Servlet API `javax.servlet`, so do not rename them to `jakarta`.
 
-Nếu context thiếu `Resource`/`ResourceLink` đúng tên, có thể xuất hiện:
+If the context lacks a matching `Resource` or `ResourceLink`, you may see:
 
 ~~~text
 javax.naming.NameNotFoundException:
   Name [jdbc/OrdersDb] is not bound in this Context
 ~~~
 
-Phân biệt **không tìm được JNDI name** với **lookup thành công nhưng không tạo được connection**. Trường hợp thứ nhất kiểm tra resource descriptor và đúng context; trường hợp thứ hai kiểm tra driver, credentials qua hệ thống secret, network, firewall và trạng thái database. Không đưa thông tin đăng nhập thật vào log hoặc câu lệnh chẩn đoán.
+Distinguish **failing to find the JNDI name** from **lookup succeeding but failing to open a connection**. For the first case, check the resource descriptor and target context; for the second, check the JDBC driver, credentials from the secret store, network, firewall, and database status. Never include real credentials in logs or diagnostic commands.
 
-### 6.5. Quyền file, dung lượng và thư mục tạm
+### 6.5. File Permissions, Disk Space, and Temp Directories
 
-Tomcat cần đọc WAR và trong một số mô hình cần ghi vào appBase, `work/`, `temp/` hoặc thư mục giải nén. Các lỗi như `AccessDeniedException`, `No space left on device`, `FileNotFoundException`, `ZipException` và filesystem read-only có thể khiến deploy dừng.
+Tomcat needs read access to the WAR and, in many setups, write access to `appBase`, `work/`, `temp/`, or the unpacked directory. Errors such as `AccessDeniedException`, `No space left on device`, `FileNotFoundException`, `ZipException`, or a read-only filesystem can halt deployment.
 
-Kiểm tra đúng service account, filesystem/mount, dung lượng và inode; sửa đường dẫn/quyền ở mức cần thiết. Không mở quyền ghi cho tất cả người dùng, không tùy tiện xóa thư mục đang được Tomcat sử dụng trong production. Nếu cần redeploy, chuẩn bị artifact hoàn chỉnh và thao tác bằng quy trình phát hành kiểm soát được.
+Verify the service account, filesystem/mount options, disk space, and inodes; adjust paths/permissions only as needed. Do not grant write permission to all users, and do not arbitrarily delete directories currently in use by Tomcat in production. If redeployment is required, prepare a complete artifact and use a controlled release procedure.
 
-### 6.6. Host, proxy hoặc load balancer sai đường đi
+### 6.6. Host, Proxy, or Load Balancer Routing Mismatch
 
-Một lỗi trong tầng routing có thể giống lỗi deploy:
+A routing-layer error can mimic a deployment failure:
 
-| Triệu chứng | Câu hỏi điều tra |
+| Symptom | Diagnostic question |
 | --- | --- |
-| Direct `/orders/api/health` trả 200, public URL trả 404 | Proxy strip/thêm prefix sai? `Host` header có vào đúng virtual host? |
-| Direct trả 200, public trả 502 | Proxy đang trỏ nhầm port/IP/scheme hay backend health bị loại? |
-| Direct trả 401, public trả 200 trang login | Client/proxy có tự đi theo redirect, cache hoặc rewrite? |
-| Request lúc 200 lúc 404 | Một node chưa deploy, chạy version khác hay routing thiếu sticky? |
-| HTTPS lỗi, HTTP backend chạy | TLS termination, forwarded headers, scheme redirect hoặc cookie/host configuration có khớp? |
+| Direct `/orders/api/health` returns 200, public URL returns 404 | Is the proxy stripping or adding a prefix incorrectly? Does the `Host` header hit the right virtual host? |
+| Direct returns 200, public returns 502 | Is the proxy pointing to the wrong port/IP/scheme, or did backend health checks mark it down? |
+| Direct returns 401, public returns 200 login page | Is the client/proxy following redirects, caching, or rewriting? |
+| Requests alternate between 200 and 404 | Is one node undeployed, running a different version, or lacking sticky routing? |
+| HTTPS fails while HTTP backend works | Do TLS termination, forwarded headers, scheme redirects, or cookie/host settings match? |
 
-So sánh từng chặng với cùng method/path/header: **direct connector của từng node → nội bộ load balancer → tên miền public**. Không kết luận tất cả node hoạt động chỉ từ một request đi qua load balancer.
+Compare each hop using the same method, path, and headers: **direct node connector → internal load balancer → public domain**. Do not conclude all nodes are healthy from a single request passing through the load balancer.
 
-## 7. Kiểm tra trạng thái context qua Manager hoặc JMX
+## 7. Checking Context Status via Manager or JMX
 
-Nếu Tomcat Manager đã được bật sẵn và giới hạn quyền đúng chính sách, có thể xem danh sách context qua API text:
+If Tomcat Manager is already enabled and properly access-controlled per policy, you can inspect the context list via its text API:
 
 ~~~bash
-# Ví dụ tại môi trường nội bộ đã có role manager-script.
-# curl có thể hỏi mật khẩu tương tác khi chỉ cung cấp username.
+# Example in an internal environment with the manager-script role.
+# curl may prompt interactively for the password when only username is provided.
 curl -sS -u operator http://127.0.0.1:8080/manager/text/list
 ~~~
 
-Trạng thái `running` hoặc `stopped` giúp khoanh vùng nhưng **running vẫn chưa đủ để khẳng định readiness**. HTTP 401/403 từ Manager có thể chỉ là thiếu quyền quản trị; không phản ánh trạng thái ứng dụng `/orders`.
+States like `running` or `stopped` help narrow down the issue, but **`running` alone is not enough to prove readiness**. HTTP 401/403 from Manager may simply indicate missing admin credentials rather than the state of `/orders`.
 
-Không bật công khai Manager để tiện debug và không ghi password quản trị vào terminal history. JMX được bảo vệ cũng có thể cung cấp chỉ số về Context, Host, connector và bộ quản lý session tùy phiên bản/config; cần kết hợp request thực để xác minh khả năng phục vụ.
+Do not expose Manager publicly for debugging convenience, and do not record admin passwords in terminal history. Secured JMX can also expose metrics for Context, Host, connectors, and session managers depending on version and configuration; combine this with actual requests to verify serving capability.
 
-## 8. Quy trình chẩn đoán có thể lặp lại
+## 8. Repeatable Diagnostic Workflow
 
 ~~~mermaid
 flowchart TD
-  A["Ghi URL / artifact / node / timestamp"] --> B{"PID + connector đúng có nhận HTTP?"}
-  B -- Không --> X["Kiểm tra service, bind, network và port"]
-  B -- Có --> C{"Endpoint đúng context chạy trực tiếp?"}
-  C -- Có --> P["Kiểm tra proxy, Host, path rewrite, TLS, LB"]
-  C -- Không --> D{"Context đã start?"}
-  D -- Không --> E["Đọc log deploy và root Caused by"]
-  D -- Có --> F["Kiểm tra mapping, auth, dependency, request error"]
-  X --> G["Sửa nguyên nhân có bằng chứng"]
+  A["Record URL / artifact / node / timestamp"] --> B{"Right PID + connector accepting HTTP?"}
+  B -- No --> X["Check service, bind, network, and port"]
+  B -- Yes --> C{"Right context endpoint works directly?"}
+  C -- Yes --> P["Check proxy, Host, path rewrite, TLS, LB"]
+  C -- No --> D{"Has the Context started?"}
+  D -- No --> E["Read deploy logs and root Caused by"]
+  D -- Yes --> F["Check mapping, auth, dependencies, request errors"]
+  X --> G["Fix evidence-backed cause"]
   P --> G
   E --> G
   F --> G
-  G --> H["Deploy kiểm soát, verify direct / public / từng node"]
+  G --> H["Controlled deploy; verify direct / public / every node"]
 ~~~
 
-**Bước 1 — Chốt đúng mục tiêu.** Ghi tên WAR, version/checksum, `CATALINA_BASE`, context path, Host và route cần tồn tại. Phân biệt “job copy artifact thành công” với “Tomcat thực sự start context”.
+**Step 1 — Lock down the target.** Record the WAR name, version/checksum, `CATALINA_BASE`, context path, Host, and expected route. Separate “artifact copy job succeeded” from “Tomcat actually started the context”.
 
-**Bước 2 — Tách lỗi tiến trình, port và context.** Dùng PID/socket rồi request trực tiếp vào API ứng dụng. Một trang ROOT thành công chỉ chứng minh ROOT.
+**Step 2 — Separate process, port, and context.** Verify PID/socket, then send a direct request to the application API. A successful ROOT page only proves ROOT.
 
-**Bước 3 — Đọc log của lần triển khai hiện tại.** Tìm dòng deploy, `StandardContext.startInternal`, `SEVERE`, `Caused by` và log framework. Theo dõi lỗi root ở thời điểm phù hợp, không nhầm log của bản deploy trước.
+**Step 3 — Read logs from the current deployment.** Locate deployment entries, `StandardContext.startInternal`, `SEVERE`, `Caused by`, and framework logs. Follow the root error for the right timestamp, avoiding confusion with previous deployment logs.
 
-**Bước 4 — Chứng minh giả thuyết trước khi sửa.** Nếu log báo thiếu class, kiểm tra Java/API/JAR; nếu lookup JNDI lỗi, đối chiếu resource name; nếu direct 200/public 404, kiểm tra rewrite/context. Mỗi thay đổi nên giải quyết một nguyên nhân xác định.
+**Step 4 — Prove the hypothesis before editing.** If logs report missing classes, check Java/API/JARs; if JNDI lookup fails, check resource names; if direct returns 200 and public returns 404, inspect rewrite/context rules. Each change should address one identified cause.
 
-**Bước 5 — Phát hành và xác minh.** Dùng artifact được kiểm chứng và quy trình có khả năng rollback. Kiểm tra context, direct endpoint, public endpoint và từng node. Quan sát log/metric vài chu kỳ request để chắc chắn không còn 5xx mới.
+**Step 5 — Release and verify.** Use a verified artifact and a rollback-capable procedure. Check the context, direct endpoint, public endpoint, and each node. Watch logs and metrics over several request cycles to confirm no new 5xx errors appear.
 
-**Bước 6 — Ghi nhận nguyên nhân và phòng ngừa.** Bổ sung test deploy WAR trên container đúng phiên bản vào pipeline, smoke test endpoint sau deploy, readiness probe đúng chức năng, cảnh báo deploy failure và rollback rõ ràng.
+**Step 6 — Document cause and prevention.** Add WAR deployment tests on the target container version to the pipeline, post-deploy endpoint smoke tests, functional readiness probes, deploy failure alerts, and a clear rollback plan.
 
-## 9. Tình huống thực hành A: sai Servlet API
+## 9. Practice Scenario A: Wrong Servlet API
 
-Giả sử đã có WAR dùng `javax.servlet.*` của thế hệ Tomcat 9, nhưng đợt nâng cấp chuyển sang Tomcat 10+. Sau deploy:
+Suppose an existing WAR uses `javax.servlet.*` from the Tomcat 9 generation, but an upgrade moves to Tomcat 10+. After deployment:
 
 ~~~text
 systemctl status tomcat                         -> active (running)
@@ -350,7 +350,7 @@ GET http://127.0.0.1:8080/                     -> 200
 GET http://127.0.0.1:8080/orders/api/health     -> 404
 ~~~
 
-Log tương ứng:
+Corresponding log:
 
 ~~~text
 INFO   HostConfig.deployWAR Deploying .../webapps/orders.war
@@ -360,13 +360,13 @@ SEVERE StandardContext.startInternal Context [/orders] startup failed
 INFO   HostConfig.deployWAR Deployment ... has finished in ... ms
 ~~~
 
-**Chẩn đoán:** JVM và connector vẫn phục vụ ROOT; lỗi ở quá trình khởi tạo WAR vì API servlet không tương thích container. Từ “finished” không phủ nhận “failed”.
+**Diagnosis:** The JVM and connector are still serving ROOT; the failure occurs during WAR initialization because the servlet API is incompatible with the container. The word “finished” does not contradict “failed”.
 
-**Sửa:** Nâng framework/dependency và build WAR phù hợp namespace Jakarta cho Tomcat mục tiêu, hoặc rollback về tổ hợp WAR/Tomcat đã được xác minh tương thích. Tránh chép bừa Servlet API JAR vào classpath container. Kiểm chứng bằng triển khai trong môi trường gần production, đọc log mới và request đến `/orders/api/health` theo hợp đồng.
+**Fix:** Upgrade the framework/dependencies and build a WAR targeting the Jakarta namespace for the destination Tomcat, or roll back to a verified compatible WAR/Tomcat combination. Avoid blindly copying Servlet API JARs into the container classpath. Verify by deploying to a production-like environment, checking fresh logs, and hitting `/orders/api/health` per its contract.
 
-## 10. Tình huống thực hành B: deploy tốt nhưng proxy sai path
+## 10. Practice Scenario B: Clean Deploy but Proxy Path Mismatch
 
-Giả sử pipeline tạo `orders-v2.war`, context chạy tại `/orders-v2`:
+Suppose the pipeline produces `orders-v2.war` and the context runs at `/orders-v2`:
 
 ~~~text
 GET http://127.0.0.1:8080/orders-v2/api/health  -> 200
@@ -374,57 +374,56 @@ GET http://127.0.0.1:8080/orders/api/health     -> 404
 GET https://app.example.test/orders/api/health   -> 404
 ~~~
 
-**Chẩn đoán:** Tomcat đã start ứng dụng ở `/orders-v2`. Public path `/orders` không được ánh xạ sang backend đúng. Không có bằng chứng phải sửa bean, database hoặc connector.
+**Diagnosis:** Tomcat started the application at `/orders-v2`. The public path `/orders` is not mapped to the right backend path. There is no evidence requiring bean, database, or connector changes.
 
-**Sửa:** Chuẩn hóa tên/context artifact về `/orders`, hoặc cập nhật có kiểm soát quy tắc rewrite của proxy để chuyển URL công khai tới context đúng. Kiểm tra thêm header `Location`, cookie `Path`, URL tuyệt đối ứng dụng sinh ra và tất cả node đang phục vụ.
+**Fix:** Standardize the artifact name/context back to `/orders`, or perform a controlled update to the proxy rewrite rules so public URLs forward to the right context. Also check `Location` headers, cookie `Path`, application-generated absolute URLs, and all serving nodes.
 
-## 11. Ma trận kiểm thử sau khắc phục
+## 11. Post-Remediation Verification Matrix
 
-| Mã | Phép kiểm tra | Điều kiện đạt |
+| ID | Check | Pass criteria |
 | --- | --- | --- |
-| D01 | Xác định service/PID/socket | PID, port và instance đúng với hệ thống được phát hành. |
-| D02 | Xác nhận artifact | WAR đúng checksum và đúng appBase/docBase. |
-| D03 | Đọc log deploy mới | Context khởi chạy; không còn lỗi deploy/initialization tương ứng. |
-| D04 | Xác nhận context path | Host, context URL và servlet mapping trùng hợp đồng. |
-| D05 | Gọi API trực tiếp | Response đúng status và nội dung/điều kiện nghiệp vụ mong đợi. |
-| D06 | Gọi API qua proxy | Cùng route hoạt động; không bị lỗi rewrite, TLS hoặc LB. |
-| D07 | Kiểm tra dependency | Readiness phản ánh các phụ thuộc cần thiết, không chỉ liveness JVM. |
-| D08 | Kiểm tra auth | 401/403/302 theo chính sách; không nhầm với lỗi deploy. |
-| D09 | Kiểm tra từng node | Mỗi node chạy version đúng và trả kết quả nhất quán. |
-| D10 | Quan sát sau release | Không có spike lỗi khởi tạo, 5xx, latency hoặc restart ngoài dự kiến. |
+| D01 | Verify service/PID/socket | PID, port, and instance match the released system. |
+| D02 | Verify artifact | WAR has expected checksum and sits in the right appBase/docBase. |
+| D03 | Read fresh deploy logs | Context starts cleanly; no corresponding deploy/initialization errors remain. |
+| D04 | Verify context path | Host, context URL, and servlet mappings match the contract. |
+| D05 | Call API directly | Response returns expected status and business payload/conditions. |
+| D06 | Call API via proxy | Same route works; no rewrite, TLS, or LB errors. |
+| D07 | Check dependencies | Readiness reflects required dependencies, not just JVM liveness. |
+| D08 | Check auth | 401/403/302 behave per policy; not confused with deploy failure. |
+| D09 | Check every node | Every node runs the right version and returns consistent results. |
+| D10 | Observe post-release | No spikes in startup errors, 5xx, latency, or unexpected restarts. |
 
-Tránh chỉ dùng `GET /` hoặc `systemctl status` làm smoke test. Cần kiểm tra một endpoint **nằm trong context thật**, có khả năng phát hiện lỗi cần thiết. Readiness không nhất thiết là kiểm tra mọi downstream trong mọi lần gọi; thiết kế theo hợp đồng ứng dụng để tránh probe tạo tải không đáng có.
+Avoid relying solely on `GET /` or `systemctl status` as a smoke test. Always verify an endpoint **inside the real context** capable of detecting relevant failures. Readiness does not necessarily mean hitting every downstream dependency on every poll; design probes per the application contract to avoid unnecessary load.
 
-## 12. Bài tập và tiêu chí hoàn thành
+## 12. Exercises and Completion Criteria
 
-### Bài tập 1 — Chọn phép kiểm tra tiếp theo
+### Exercise 1 — Choose the Next Verification Step
 
-Hãy nêu một phép kiểm chứng phù hợp trước khi thay đổi:
+State one appropriate verification step before making changes:
 
-1. Service active nhưng `ss` không thấy port 8080 do instance dự kiến mở.
-2. ROOT trả 200, `/orders` trả 404, log có `One or more listeners failed to start`.
-3. Request trực tiếp `/orders/api/health` trả 200, qua proxy trả 502.
-4. Manager báo context running, request nghiệp vụ trả 500 cùng `NameNotFoundException: jdbc/OrdersDb`.
-5. WAR mới đã được copy nhưng log của instance trên port 8080 không ghi sự kiện deploy.
+1. Service is active, but `ss` does not show port 8080 opened by the expected instance.
+2. ROOT returns 200, `/orders` returns 404, and logs show `One or more listeners failed to start`.
+3. Direct request `/orders/api/health` returns 200, via proxy returns 502.
+4. Manager reports context `running`, but business requests return 500 with `NameNotFoundException: jdbc/OrdersDb`.
+5. New WAR was copied, yet logs of the instance on port 8080 show no deployment event.
 
-Gợi ý: (1) đối chiếu connector và process-port; (2) đọc đầy đủ cause trong log webapp; (3) kiểm tra upstream, LB và tuyến proxy; (4) xác minh JNDI resource đúng context; (5) đối chiếu appBase, descriptor và `CATALINA_BASE`.
+Hints: (1) check connector and process-port binding; (2) read the full root cause in webapp logs; (3) check upstream, LB, and proxy routing; (4) verify the JNDI resource in the right context; (5) check `appBase`, descriptors, and `CATALINA_BASE`.
 
-### Bài tập 2 — Viết runbook cho WAR của bạn
+### Exercise 2 — Write a Runbook for Your WAR
 
-Điền bảng sau bằng dữ liệu staging hoặc môi trường lab:
+Fill in the table using staging or lab data:
 
-| Dữ liệu | Cần ghi |
+| Field | Details to record |
 | --- | --- |
-| Service, Java, Tomcat | Instance, PID, Java runtime và phiên bản container |
-| Artifact | Tên WAR, version/checksum, nơi Tomcat đọc file |
-| URL | Host, context, method, endpoint bảo đảm tồn tại |
-| Kết quả | HTTP trực tiếp, qua proxy, trên từng node |
-| Log lỗi | Timestamp, nguồn log, exception và root cause |
-| Phân loại | Lỗi process/connector, deploy, readiness hay routing |
-| Bản sửa | Thay đổi có bằng chứng và kế hoạch rollback |
-| Xác minh | Context running, API hoạt động, chỉ số ổn định |
+| Service, Java, Tomcat | Instance, PID, Java runtime, and container version |
+| Artifact | WAR name, version/checksum, where Tomcat reads the file |
+| URL | Host, context, method, guaranteed-existing endpoint |
+| Results | Direct HTTP, via proxy, per node |
+| Error logs | Timestamp, log source, exception, and root cause |
+| Classification | Process/connector, deployment, readiness, or routing failure |
+| Fix | Evidence-backed change and rollback plan |
+| Verification | Context running, API functioning, metrics stable |
 
-Không lưu cookie phiên, password, token hoặc secret vào báo cáo chẩn đoán. Dùng request ID hoặc correlation ID an toàn để liên kết bằng chứng.
+Never store session cookies, passwords, tokens, or secrets in diagnostic reports. Use a safe request ID or correlation ID to link evidence.
 
-**Đạt yêu cầu bài học** khi bạn chỉ ra được vì sao Tomcat còn sống trong lúc WAR không start, xác định chính xác nguyên nhân ở tầng nào, áp dụng bản sửa nhỏ nhất có thể kiểm chứng, và chứng minh ứng dụng đã phục vụ lại qua context, API và tuyến truy cập đúng thiết kế.
-
+**Lesson mastery is achieved** when you can explain why Tomcat stays alive while a WAR fails to start, pinpoint the exact failing layer, apply the smallest verifiable fix, and prove the application is serving again through the intended context, API, and access path.

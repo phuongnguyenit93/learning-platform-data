@@ -1,14 +1,14 @@
-# Tách function của user, operator và administrator
+# Separating User, Operator, and Administrator Functions
 
-Một API có thể xác thực đúng người gọi nhưng vẫn cho phép người đó thực hiện chức năng vượt quá nhiệm vụ của mình. Ví dụ, người dùng thông thường gọi được endpoint khóa tài khoản của người khác; nhân viên hỗ trợ có thể tự đổi role của khách hàng; hoặc tài khoản quản trị có thể truy cập mọi dữ liệu cá nhân dù công việc chỉ cần quản lý cấu hình. Đây là lỗi phân quyền chức năng (Broken Function Level Authorization – BFLA), thường xuất hiện khi hệ thống chỉ kiểm tra đăng nhập hoặc dùng một role quá rộng.
+An API can authenticate the caller accurately yet still allow that person to perform functions beyond their assigned duties. For example, a regular user can invoke an endpoint that disables someone else's account; a support agent can change a customer's role; or an administrative account can access all personal data even when the job only requires managing configuration. This is a function-level authorization flaw (Broken Function Level Authorization – BFLA), which commonly occurs when a system only checks login or uses an overly broad role.
 
-Thiết kế an toàn cần tách rõ chức năng của `user`, `operator` và `administrator`, sau đó ánh xạ từng chức năng thành permission cụ thể và kiểm tra ở server trên mỗi request. Role chỉ là cách gom nhóm permission. Việc người dùng có role nào không tự động chứng minh họ được truy cập mọi đối tượng dữ liệu; API còn phải kiểm tra quyền ở mức object, tenant và điều kiện nghiệp vụ.
+Secure design requires clearly separating the functions of `user`, `operator`, and `administrator`, mapping each function to specific permissions, and enforcing checks on the server for every request. Roles are merely a way to group permissions. Holding a given role does not automatically prove the user may access every data object; the API must also check object-level, tenant-level, and business-condition permissions.
 
-## 1. Function authorization là gì?
+## 1. What is function authorization?
 
-Authentication trả lời câu hỏi “ai đang gọi API?”. Function authorization trả lời câu hỏi “principal này được phép thực hiện hành động nào?”. Object authorization trả lời “principal có được thực hiện hành động đó trên đối tượng cụ thể này không?”. Ba câu hỏi liên quan nhưng độc lập.
+Authentication answers “who is calling the API?”. Function authorization answers “which actions is this principal allowed to perform?”. Object authorization answers “is this principal allowed to perform that action on this specific object?”. These three questions are related but independent.
 
-Ví dụ một hệ thống quản lý đơn hàng có các endpoint:
+For example, an order management system has the endpoints:
 
 ```http
 GET    /api/orders/{id}
@@ -18,102 +18,102 @@ POST   /api/operator/orders/{id}/refund
 PATCH  /api/admin/users/{id}/roles
 ```
 
-Một người dùng đã đăng nhập có thể được phép xem và tạo đơn hàng của chính mình. Điều đó không có nghĩa họ được gọi chức năng hoàn tiền hoặc thay đổi role. Ngược lại, operator có thể được phép xử lý yêu cầu hỗ trợ hoặc hoàn tiền trong hạn mức được giao, nhưng không có quyền tự cấp quyền administrator cho bản thân.
+A logged-in user may be allowed to view and create their own orders. That does not mean they may invoke refund or role-modification functions. Conversely, an operator may handle support requests or issue refunds within an assigned limit, but does not have permission to grant themselves administrator rights.
 
-Function authorization cần được kiểm tra cho từng hành động, bao gồm:
+Function authorization must be checked for each action, including:
 
-- Đọc, tạo, cập nhật, xóa hoặc xuất dữ liệu.
-- Thực hiện thao tác nghiệp vụ như hủy đơn, hoàn tiền, phê duyệt hoặc khóa tài khoản.
-- Quản lý danh tính, role, permission, API key và cấu hình hệ thống.
-- Truy cập chức năng vận hành, hỗ trợ, kiểm tra trạng thái hoặc xem audit log.
-- Gọi chức năng nội bộ qua API, message consumer, scheduled job hoặc service-to-service.
+- Reading, creating, updating, deleting, or exporting data.
+- Performing business operations such as canceling orders, refunding payments, approving requests, or locking accounts.
+- Managing identities, roles, permissions, API keys, and system configuration.
+- Accessing operational, support, status-checking, or audit-log-viewing functions.
+- Invoking internal functions via APIs, message consumers, scheduled jobs, or service-to-service calls.
 
-Ẩn nút trên giao diện hoặc không hiển thị đường dẫn quản trị không phải là kiểm soát phân quyền. Người dùng có thể gọi endpoint trực tiếp bằng curl, Postman hoặc sửa request từ trình duyệt. Server phải kiểm tra quyền ngay cả khi client không hiển thị chức năng đó.
+Hiding buttons in the UI or omitting administrative paths is not an authorization control. Users can call endpoints directly with curl, Postman, or modified browser requests. The server must enforce permissions even when the client does not display that function.
 
-## 2. Phân biệt user, operator và administrator
+## 2. Distinguishing user, operator, and administrator
 
-Ba nhóm này có mục đích và phạm vi trách nhiệm khác nhau. Tên role không phải là policy hoàn chỉnh; cần xác định nhiệm vụ cụ thể và dữ liệu mỗi nhóm được phép thao tác.
+These three groups serve different purposes and hold different scopes of responsibility. Role names are not complete policies; you must define the specific duties and data each group may act upon.
 
-### 2.1. User – người dùng nghiệp vụ
+### 2.1. User – business end user
 
-`user` là người sử dụng sản phẩm hoặc dịch vụ. Các chức năng thường gồm:
+A `user` uses the product or service. Common functions include:
 
-- Xem và cập nhật thông tin cá nhân trong phạm vi được phép.
-- Tạo đơn hàng, yêu cầu dịch vụ hoặc giao dịch cho chính mình.
-- Xem trạng thái, lịch sử và tài liệu thuộc tài khoản của mình.
-- Hủy hoặc thay đổi yêu cầu nếu trạng thái nghiệp vụ cho phép.
-- Quản lý thiết bị, session và tùy chọn riêng.
+- Viewing and updating personal information within permitted scope.
+- Creating orders, service requests, or transactions for themselves.
+- Viewing statuses, history, and documents belonging to their own account.
+- Canceling or modifying requests if business state permits.
+- Managing their own devices, sessions, and preferences.
 
-User không được tự xem dữ liệu của user khác, thay đổi role, truy cập chức năng vận hành hoặc dùng endpoint quản trị. Quyền của user thường cần gắn với quan hệ sở hữu/ủy quyền đối với object, không chỉ với role `USER`.
+Users must not view other users' data on their own, change roles, access operational functions, or call administrative endpoints. User permissions usually need to be tied to ownership/delegation relationships with the object, not solely to the `USER` role.
 
-### 2.2. Operator – nhân viên vận hành hoặc hỗ trợ
+### 2.2. Operator – operations or support staff
 
-`operator` là nhân viên thực hiện nhiệm vụ hỗ trợ khách hàng, vận hành quy trình hoặc xử lý sự cố. Các chức năng có thể gồm:
+An `operator` is an employee who performs customer support, process operations, or incident handling. Functions may include:
 
-- Tìm ticket và xem thông tin tối thiểu cần thiết để xử lý yêu cầu.
-- Cập nhật trạng thái ticket, ghi chú nội bộ hoặc yêu cầu bổ sung thông tin.
-- Xem trạng thái đơn hàng/giao dịch theo phạm vi được phân công.
-- Thực hiện một số thao tác nghiệp vụ có giới hạn, ví dụ hủy yêu cầu chưa xử lý hoặc đề xuất hoàn tiền.
-- Chuyển vụ việc cho nhóm chuyên trách hoặc yêu cầu administrator phê duyệt.
+- Searching tickets and viewing the minimum information needed to resolve requests.
+- Updating ticket statuses, internal notes, or requesting additional information.
+- Viewing order/transaction statuses within their assigned scope.
+- Performing limited business operations, such as canceling unprocessed requests or proposing refunds.
+- Escalating cases to specialized teams or requesting administrator approval.
 
-Operator không mặc nhiên có toàn quyền trên dữ liệu khách hàng. Quyền truy cập có thể bị giới hạn theo queue, nhóm, tenant, khu vực, ca trực, loại ticket hoặc quan hệ phân công. Một operator hỗ trợ khách hàng không cần quyền tạo administrator, thay đổi chính sách xác thực, xem secret, tải toàn bộ dữ liệu hoặc tự phê duyệt khoản hoàn tiền vượt hạn mức.
+Operators do not automatically have unrestricted access to customer data. Access may be constrained by queue, team, tenant, region, shift, ticket type, or assignment relationship. A customer support operator does not need permission to create administrators, alter authentication policies, view secrets, download all customer data, or self-approve refunds above their limit.
 
-### 2.3. Administrator – người quản trị hệ thống
+### 2.3. Administrator – system administrator
 
-`administrator` quản lý cấu hình, danh tính và hoạt động kiểm soát của hệ thống. Chức năng có thể gồm:
+An `administrator` manages configuration, identities, and system controls. Functions may include:
 
-- Quản lý user, trạng thái tài khoản, nhóm và phân quyền.
-- Quản lý cấu hình tích hợp, chính sách bảo mật và tham số vận hành.
-- Quản lý service account, credential, API key hoặc cấu hình xác thực theo quy trình được kiểm soát.
-- Xem audit log và điều tra sự cố trong phạm vi trách nhiệm.
-- Thực hiện thao tác quản trị có tác động rộng, theo cơ chế phê duyệt và ghi nhận.
+- Managing users, account statuses, groups, and access permissions.
+- Managing integration settings, security policies, and operational parameters.
+- Managing service accounts, credentials, API keys, or authentication configuration through controlled workflows.
+- Viewing audit logs and investigating incidents within their scope of responsibility.
+- Performing high-impact administrative operations under approval and logging mechanisms.
 
-Administrator cũng cần quyền tối thiểu. Quản trị tài khoản không đồng nghĩa với quyền đọc mọi nội dung riêng tư của khách hàng. Nếu cần hỗ trợ truy cập dữ liệu nhạy cảm để điều tra, nên có permission riêng, lý do truy cập, thời hạn, audit và phê duyệt phù hợp.
+Administrators also need least privilege. Administering accounts does not mean permission to read all private customer content. If access to sensitive data is needed to investigate an issue, require a separate permission, access justification, time limit, audit logging, and appropriate approval.
 
-### 2.4. Không gom mọi quyền đặc biệt vào một role
+### 2.4. Do not bundle all privileged rights into one role
 
-Role `ADMIN` quá rộng thường trở thành lối tắt trong code: bất kỳ chức năng nào khó phân loại đều được cho administrator. Cách làm này làm tăng thiệt hại khi tài khoản admin bị chiếm và khiến việc kiểm toán khó hơn.
+An overly broad `ADMIN` role often becomes a shortcut in code: any function that is hard to classify gets assigned to administrators. This increases damage when an admin account is compromised and makes auditing harder.
 
-Hãy tách các nhiệm vụ quản trị thành permission riêng, ví dụ `user:read`, `user:disable`, `role:assign`, `security-policy:update`, `audit-log:read` và `credential:rotate`. Một người có thể cần một số permission nhưng không cần toàn bộ quyền quản trị. Với thao tác có rủi ro cao, dùng quy trình phê duyệt hoặc phân tách nhiệm vụ thay vì chỉ thêm permission vào role.
+Split administrative duties into distinct permissions, such as `user:read`, `user:disable`, `role:assign`, `security-policy:update`, `audit-log:read`, and `credential:rotate`. One person may need certain permissions without needing full administrative control. For high-risk actions, use approval workflows or separation of duties rather than merely adding permissions to a role.
 
-## 3. Ma trận chức năng và quyền
+## 3. Function and permission matrix
 
-Trước khi viết code, hãy lập ma trận thể hiện vai trò nào được gọi chức năng nào. Ma trận dưới đây là ví dụ cho một hệ thống quản lý đơn hàng; cần điều chỉnh theo nghiệp vụ thực tế.
+Before writing code, build a matrix showing which role may call which function. The matrix below is an example for an order management system; adapt it to actual business requirements.
 
-| Chức năng | User | Operator | Administrator |
+| Function | User | Operator | Administrator |
 |---|---|---|---|
-| Xem hồ sơ của chính mình | Cho phép | Không mặc định | Không mặc định |
-| Cập nhật hồ sơ của chính mình | Cho phép theo field | Không mặc định | Theo permission quản trị riêng |
-| Xem đơn hàng của mình | Cho phép | Theo ticket/phạm vi phân công | Chỉ khi có nhu cầu và permission riêng |
-| Xem đơn hàng bất kỳ | Từ chối | Chỉ theo phạm vi được giao | Chỉ khi có permission và lý do phù hợp |
-| Tạo đơn hàng | Cho phép theo nghiệp vụ | Không mặc định | Không mặc định |
-| Hủy đơn hàng | Đơn của mình, nếu trạng thái cho phép | Theo nhiệm vụ/hạn mức | Theo permission riêng |
-| Hoàn tiền | Từ chối | Theo hạn mức hoặc cần phê duyệt | Theo quyền và kiểm soát phân tách nhiệm vụ |
-| Quản lý ticket hỗ trợ | Không | Ticket/queue được phân công | Quản lý queue theo permission |
-| Khóa tài khoản | Không | Có thể yêu cầu hoặc khóa tạm theo quy trình | Permission riêng và audit |
-| Gán role cho user | Không | Không | Permission riêng; thao tác nhạy cảm có thể cần phê duyệt |
-| Thay đổi security policy | Không | Không | Chỉ nhóm quản trị bảo mật được ủy quyền |
-| Xem audit log | Không | Sự kiện liên quan nhiệm vụ nếu được phép | Permission riêng, có kiểm soát |
+| View own profile | Allowed | Not by default | Not by default |
+| Update own profile | Allowed by field | Not by default | Under separate admin permission |
+| View own orders | Allowed | Per ticket/assigned scope | Only with need and separate permission |
+| View arbitrary order | Denied | Assigned scope only | Only with permission and valid reason |
+| Create order | Allowed per business rules | Not by default | Not by default |
+| Cancel order | Own order, if state permits | Per task/limit | Under separate permission |
+| Refund | Denied | Within limit or requires approval | Per permission and separation-of-duties controls |
+| Manage support tickets | No | Assigned tickets/queues | Manage queues per permission |
+| Disable account | No | May request or temporarily lock per workflow | Separate permission and audit |
+| Assign role to user | No | No | Separate permission; sensitive changes may require approval |
+| Change security policy | No | No | Authorized security administration group only |
+| View audit logs | No | Task-related events if permitted | Separate permission, controlled |
 
-Ma trận phải thể hiện cả ba trạng thái: cho phép, từ chối và cho phép khi thỏa điều kiện. Ví dụ operator có thể được xem đơn hàng khi ticket được gán cho họ và ticket thuộc queue họ phụ trách. Chỉ ghi “operator được xem đơn hàng” là chưa đủ cụ thể.
+The matrix should represent all three states: allow, deny, and allow when conditions are met. For instance, an operator may view an order when the ticket is assigned to them and belongs to a queue they oversee. Writing only “operator can view orders” is not specific enough.
 
-### 3.1. Từ role sang permission
+### 3.1. From role to permission
 
-Một mô hình RBAC cơ bản ánh xạ user vào role và role vào permission:
+A basic RBAC model maps users to roles and roles to permissions:
 
 ```mermaid
 flowchart TD
-    U[Principal đã xác thực] --> R[Role được gán]
-    R --> P[Permission cụ thể]
+    U[Authenticated principal] --> R[Assigned role]
+    R --> P[Specific permission]
     P --> F[Function / endpoint]
-    F --> O[Kiểm tra quyền trên object]
-    O --> C[Kiểm tra điều kiện nghiệp vụ]
-    C --> A[Cho phép hoặc từ chối]
+    F --> O[Object permission check]
+    O --> C[Business condition check]
+    C --> A[Allow or deny]
 ```
 
-Ví dụ ánh xạ:
+Mapping example:
 
-| Role | Permission minh họa |
+| Role | Illustrative permissions |
 |---|---|
 | `USER` | `profile:read:self`, `profile:update:self`, `order:create`, `order:read:self`, `order:cancel:self` |
 | `OPERATOR` | `ticket:read:assigned`, `ticket:update:assigned`, `order:read:support-scope`, `refund:request` |
@@ -122,21 +122,21 @@ Ví dụ ánh xạ:
 | `SECURITY_ADMIN` | `security-policy:read`, `security-policy:update`, `credential:revoke` |
 | `AUDITOR` | `audit-log:read`, `access-review:read` |
 
-Tên permission nên diễn đạt hành động và tài nguyên. Tránh permission mơ hồ như `manage`, `full_access` hoặc `isAdmin` nếu không có định nghĩa phạm vi rõ ràng. Cần xác định permission áp dụng cho mọi object hay chỉ object thuộc phạm vi của principal.
+Permission names should express the action and resource. Avoid vague permissions like `manage`, `full_access`, or `isAdmin` without clear scope definitions. Specify whether a permission applies to all objects or only objects within the principal's scope.
 
-## 4. Kết hợp RBAC với điều kiện và thuộc tính
+## 4. Combining RBAC with conditions and attributes
 
-RBAC (Role-Based Access Control) phù hợp để quản lý nhóm chức năng theo vai trò. Tuy nhiên, role thường chưa đủ để mô tả phạm vi dữ liệu và điều kiện động. ABAC (Attribute-Based Access Control) cho phép quyết định dựa trên thuộc tính của principal, object, action và environment.
+RBAC (Role-Based Access Control) works well for managing function groups by role. However, roles are often insufficient to express data scope and dynamic conditions. ABAC (Attribute-Based Access Control) enables decisions based on attributes of the principal, object, action, and environment.
 
-Ví dụ operator chỉ được xem ticket khi:
+For example, an operator may view a ticket only when:
 
-- Ticket thuộc queue mà operator được phân công.
-- Ticket thuộc tenant hoặc khu vực operator phụ trách.
-- Ticket đang ở trạng thái cho phép xử lý.
-- Operator đang có ca trực hoặc assignment còn hiệu lực.
-- Yêu cầu không vượt mức dữ liệu được phép xem.
+- The ticket belongs to a queue assigned to the operator.
+- The ticket belongs to the tenant or region the operator oversees.
+- The ticket is in a processable state.
+- The operator has an active shift or valid assignment.
+- The request does not exceed the allowed data visibility level.
 
-Một policy có thể được mô tả như sau:
+A policy can be expressed as:
 
 ```text
 ALLOW ticket:read IF
@@ -146,17 +146,17 @@ ALLOW ticket:read IF
     AND ticket.status in [OPEN, IN_PROGRESS]
 ```
 
-Với administrator, policy có thể yêu cầu permission cụ thể, MFA gần đây và lý do truy cập đối với dữ liệu nhạy cảm. Với user, policy thường kiểm tra quan hệ sở hữu hoặc ủy quyền giữa user và object.
+For administrators, policies may require specific permissions, recent MFA, and an access justification for sensitive data. For users, policies typically verify ownership or delegation between the user and the object.
 
-RBAC và ABAC có thể kết hợp: role xác định nhóm chức năng có thể thực hiện; thuộc tính và quan hệ xác định phạm vi object và điều kiện tại thời điểm request. Khi không có policy cho phép rõ ràng, mặc định từ chối (*deny by default*).
+RBAC and ABAC can work together: roles determine which group of functions can be performed; attributes and relationships define object scope and request-time conditions. When no explicit allow policy applies, deny by default.
 
-## 5. Phòng chống leo thang quyền theo chức năng
+## 5. Preventing function-level privilege escalation
 
-Broken Function Level Authorization xảy ra khi người gọi truy cập được chức năng không dành cho họ. Lỗi có thể xuất hiện ở endpoint quản trị, endpoint nội bộ bị lộ, HTTP method ít được kiểm tra hoặc chức năng mới được thêm nhưng quên gắn policy.
+Broken Function Level Authorization happens when a caller accesses a function not meant for them. Flaws can appear in administrative endpoints, exposed internal endpoints, rarely tested HTTP methods, or newly added functions whose policies were omitted.
 
-### 5.1. Leo thang quyền theo chiều dọc
+### 5.1. Vertical privilege escalation
 
-Vertical privilege escalation là khi principal có quyền thấp gọi được chức năng của role cao hơn. Ví dụ:
+Vertical privilege escalation occurs when a lower-privileged principal invokes a function intended for a higher role or privilege level. Example:
 
 ```http
 PATCH /api/admin/users/U-100/roles HTTP/1.1
@@ -168,57 +168,57 @@ Content-Type: application/json
 }
 ```
 
-Nếu endpoint chỉ kiểm tra token hợp lệ hoặc chỉ kiểm tra user đã đăng nhập, người dùng thường có thể tự gán role admin. Server phải kiểm tra permission `role:assign`, giới hạn loại role có thể gán, kiểm tra người thực hiện có quyền trên đối tượng đích và áp dụng phê duyệt cho thay đổi đặc quyền.
+If the endpoint only checks for a valid token or logged-in user, a regular user can grant themselves the admin role. The server must check the `role:assign` permission, restrict which roles can be assigned, verify the actor's authority over the target object, and require approval for privileged changes.
 
-### 5.2. Gọi endpoint quản trị trực tiếp
+### 5.2. Calling administrative endpoints directly
 
-Việc giao diện không hiển thị nút admin không ngăn người dùng gọi `/api/admin/...`. Mọi route admin/operator phải có authorization server-side. Đường dẫn `/admin` hoặc subdomain `internal` không phải ranh giới bảo mật; endpoint vẫn có thể bị gọi từ mạng ngoài nếu gateway hoặc cấu hình định tuyến thay đổi.
+Omitting an admin button in the UI does not stop users from calling `/api/admin/...`. Every admin/operator route must enforce server-side authorization. Paths like `/admin` or subdomains like `internal` are not security boundaries; endpoints can still be reached externally if gateway or routing rules change.
 
-### 5.3. Bỏ sót HTTP method hoặc route phụ
+### 5.3. Omitting HTTP methods or secondary routes
 
-Đội phát triển có thể bảo vệ `GET /users/{id}` nhưng quên `PATCH`, `DELETE`, `POST /users/{id}/disable` hoặc endpoint bulk export. Hãy kiểm kê theo cả method và route, kể cả:
+A development team might protect `GET /users/{id}` while forgetting `PATCH`, `DELETE`, `POST /users/{id}/disable`, or bulk export endpoints. Inventory by both method and route, including:
 
-- Endpoint bulk, batch, import/export.
-- Endpoint version cũ hoặc alias.
-- Endpoint hỗ trợ/debug, health detail hoặc admin nội bộ.
-- GraphQL mutation, RPC method, message consumer và scheduled job.
-- Chức năng được gọi gián tiếp từ service khác.
+- Bulk, batch, and import/export endpoints.
+- Legacy API versions or aliases.
+- Support/debug endpoints, detailed health checks, or internal admin endpoints.
+- GraphQL mutations, RPC methods, message consumers, and scheduled jobs.
+- Functions invoked indirectly from other services.
 
-### 5.4. Quyền bị kế thừa hoặc gán nhầm
+### 5.4. Inherited or misassigned permissions
 
-Nếu role được kế thừa hoặc một user có nhiều role, cần định nghĩa cách hợp nhất quyền và xử lý xung đột. Không để một role ít đặc quyền vô tình cấp quyền cao hơn hoặc một claim cũ còn hiệu lực sau khi user bị hạ quyền. Khi role/permission thay đổi, cần có cơ chế cập nhật cache, token/session hoặc version quyền theo thời gian chấp nhận được.
+If roles use inheritance or a user holds multiple roles, define how permissions merge and how conflicts are resolved. Do not allow a low-privilege role to accidentally grant higher privileges, or old claims to remain valid after a user is downgraded. When roles/permissions change, update caches, tokens/sessions, or permission versions within an acceptable timeframe.
 
-### 5.5. Mass assignment không phải function authorization
+### 5.5. Mass assignment is not function authorization
 
-Một endpoint user cập nhật hồ sơ có thể bị lợi dụng nếu bind trực tiếp body vào entity và cho phép field `role`, `status`, `isAdmin` hoặc `tenantId`. Đây là vấn đề kiểm soát field đầu vào/mass assignment, có thể dẫn đến leo thang quyền. Dùng request DTO allowlist và kiểm tra riêng mọi thao tác thay đổi đặc quyền.
+A user profile update endpoint can be abused if it binds the request body directly to an entity and permits fields like `role`, `status`, `isAdmin`, or `tenantId`. This is an input field control / mass assignment issue that can lead to privilege escalation. Use allowlisted request DTOs and check every privilege-modifying operation separately.
 
-## 6. Thiết kế endpoint theo vai trò và hành động
+## 6. Designing endpoints by role and action
 
-Nên xác định quyền ở cấp chức năng cụ thể thay vì chỉ chia URL thành `/user`, `/operator`, `/admin`. Namespace có thể giúp tổ chức API nhưng không thay thế policy.
+Permissions should be defined at the specific function level rather than merely dividing URLs into `/user`, `/operator`, and `/admin`. Namespaces can help organize APIs, but they do not replace policies.
 
-Một bảng thiết kế ví dụ:
+An example design table:
 
-| Endpoint | Permission cần có | Kiểm tra bổ sung |
+| Endpoint | Required permission | Additional checks |
 |---|---|---|
-| `GET /api/me` | `profile:read:self` | Principal lấy từ token/session |
-| `PATCH /api/me` | `profile:update:self` | DTO chỉ cho phép field người dùng tự sửa |
-| `GET /api/orders/{id}` | `order:read:self` hoặc `order:read:support-scope` | Kiểm tra owner, tenant hoặc ticket assignment |
-| `POST /api/orders/{id}/cancel` | `order:cancel:self` hoặc permission operator riêng | Trạng thái đơn, thời hạn hủy, hạn mức |
-| `GET /api/operator/tickets/{id}` | `ticket:read:assigned` | Queue, tenant, assignment và trạng thái |
-| `POST /api/operator/tickets/{id}/refund-request` | `refund:request` | Order thuộc phạm vi; số tiền và lý do hợp lệ |
-| `POST /api/operator/refunds/{id}/approve` | `refund:approve:within-limit` | Người tạo không tự phê duyệt; hạn mức và trạng thái |
-| `PATCH /api/admin/users/{id}/roles` | `role:assign` | Không tự cấp quyền cao hơn; audit/phê duyệt |
-| `PATCH /api/admin/security-policy` | `security-policy:update` | MFA gần đây, change approval, audit |
+| `GET /api/me` | `profile:read:self` | Principal obtained from token/session |
+| `PATCH /api/me` | `profile:update:self` | DTO permits only self-editable fields |
+| `GET /api/orders/{id}` | `order:read:self` or `order:read:support-scope` | Verify owner, tenant, or ticket assignment |
+| `POST /api/orders/{id}/cancel` | `order:cancel:self` or separate operator permission | Order state, cancellation window, limits |
+| `GET /api/operator/tickets/{id}` | `ticket:read:assigned` | Queue, tenant, assignment, and state |
+| `POST /api/operator/tickets/{id}/refund-request` | `refund:request` | Order in scope; valid amount and reason |
+| `POST /api/operator/refunds/{id}/approve` | `refund:approve:within-limit` | Creator cannot self-approve; limit and state |
+| `PATCH /api/admin/users/{id}/roles` | `role:assign` | Cannot grant higher privileges than self; audit/approval |
+| `PATCH /api/admin/security-policy` | `security-policy:update` | Recent MFA, change approval, audit |
 
-### 6.1. Kiểm tra theo từng HTTP method
+### 6.1. Checking per HTTP method
 
-Không nên gán một quyền chung cho cả resource nếu các method có tác động khác nhau. `GET` có thể chỉ đọc; `POST` tạo tài nguyên; `PATCH` thay đổi dữ liệu; `DELETE` xóa; một action endpoint như `/approve` hoặc `/refund` có thể mang tác động nghiệp vụ cao hơn cập nhật thông thường.
+Do not assign a single blanket permission across an entire resource if methods have different impacts. `GET` may only read; `POST` creates a resource; `PATCH` updates data; `DELETE` deletes; and action endpoints like `/approve` or `/refund` can carry higher business impact than routine updates.
 
-Ví dụ, `order:read` không nên tự động cho phép `order:cancel`. `user:read` không bao gồm `user:disable`, và `role:read` không bao gồm `role:assign`. Permission cần phản ánh tác động thực tế.
+For example, `order:read` must not automatically allow `order:cancel`. `user:read` does not include `user:disable`, and `role:read` does not include `role:assign`. Permissions must reflect actual impact.
 
-### 6.2. Không tin role hoặc user ID do client gửi
+### 6.2. Do not trust client-sent roles or user IDs
 
-Role, subject và tenant phải lấy từ token/session đã được xác minh hoặc từ dữ liệu server gắn với principal. Không chấp nhận các cách như:
+Roles, subjects, and tenants must come from verified tokens/sessions or server-side data bound to the principal. Do not accept payloads such as:
 
 ```json
 {
@@ -228,15 +228,15 @@ Role, subject và tenant phải lấy từ token/session đã được xác minh
 }
 ```
 
-như bằng chứng về danh tính hoặc quyền. Request body chỉ chứa dữ liệu nghiệp vụ mà client được phép cung cấp. Server tự xác định principal và quyền hiện hành.
+as proof of identity or permissions. Request bodies should contain only the business data the client is allowed to provide. The server determines the active principal and permissions itself.
 
-## 7. Triển khai với Spring Security
+## 7. Implementing with Spring Security
 
-Spring Security cung cấp authorization ở mức request qua `authorizeHttpRequests` và ở mức method qua method security. Có thể dùng cả hai: request-level policy làm lớp kiểm soát đầu vào, method/service-level policy bảo vệ nghiệp vụ kể cả khi service được gọi từ đường khác.
+Spring Security provides request-level authorization via `authorizeHttpRequests` and method-level authorization via method security. Both can be used together: request-level policies serve as an entry boundary, while method/service-level policies protect business logic even when services are invoked from other paths.
 
-### 7.1. Cấu hình quyền theo route
+### 7.1. Configuring permissions by route
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```java
 @Bean
@@ -260,11 +260,11 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Thứ tự matcher rất quan trọng: rule cụ thể cần đứng trước rule tổng quát. Nếu một matcher rộng được đặt trước, nó có thể bắt request trước khi rule chi tiết được xét. Cấu hình trên chỉ minh họa phân vùng route; `operator:access` hoặc `admin:access` chưa đủ để cho phép mọi hành động trong namespace. Những endpoint nhạy cảm vẫn cần permission cụ thể và kiểm tra object ở service.
+Matcher order is critical: specific rules must precede broad rules. If a broad matcher is placed first, it can intercept requests before detailed rules are evaluated. This configuration only illustrates route partitioning; `operator:access` or `admin:access` is not sufficient to allow every action inside those namespaces. Sensitive endpoints still require specific permissions and object checks in the service layer.
 
-Trong ứng dụng thực tế, hãy đặt các permission nhất quán trong authority mapping. Nếu dùng `hasRole("ADMIN")`, Spring mặc định thêm prefix `ROLE_`; nếu dùng `hasAuthority`, chuỗi phải khớp chính xác authority đã cấp. Tránh trộn hai quy ước mà không có chủ đích.
+In production applications, keep permissions consistent in authority mapping. When using `hasRole("ADMIN")`, Spring adds the `ROLE_` prefix by default; when using `hasAuthority`, the string must match the granted authority exactly. Avoid mixing both conventions unintentionally.
 
-### 7.2. Bật method security và kiểm tra chức năng
+### 7.2. Enabling method security and function checks
 
 ```java
 @Configuration
@@ -273,7 +273,7 @@ class MethodSecurityConfiguration {
 }
 ```
 
-Ví dụ service chỉ cho principal có permission yêu cầu tạo yêu cầu hoàn tiền:
+Example service allowing only principals with the required permission to create a refund request:
 
 ```java
 @Service
@@ -300,131 +300,131 @@ class RefundService {
 }
 ```
 
-`@PreAuthorize` kiểm tra quyền chức năng trước khi gọi method. Phần `authorizationService` tiếp tục kiểm tra object/tenant; `refundPolicy` xác minh điều kiện nghiệp vụ như trạng thái đơn, số tiền và hạn mức. Ví dụ này minh họa cấu trúc, cần điều chỉnh transaction boundary, idempotency và xử lý lỗi theo ứng dụng.
+`@PreAuthorize` checks function permission before invoking the method. `authorizationService` further verifies object/tenant access; `refundPolicy` validates business conditions such as order state, amount, and limit. This example illustrates the structure; adapt transaction boundaries, idempotency, and error handling to your application.
 
-Không chỉ dựa vào method annotation nếu method có thể bị gọi qua self-invocation trong cùng bean hoặc một đường gọi không đi qua proxy Spring. Đặt policy ở ranh giới service phù hợp và kiểm thử cả đường gọi HTTP lẫn đường gọi nội bộ. Với thao tác có side effect, không dùng hậu kiểm sau khi method đã thực hiện thay đổi để thay thế kiểm tra trước hành động.
+Do not rely solely on method annotations if a method can be called via self-invocation within the same bean or through a path that bypasses the Spring proxy. Place policies at appropriate service boundaries and test both HTTP and internal call paths. For operations with side effects, never use post-execution checks after changes are made as a substitute for pre-action authorization.
 
-### 7.3. Phản hồi khi bị từ chối
+### 7.3. Responses on denial
 
-- `401 Unauthorized`: request thiếu credential hợp lệ hoặc credential không thể xác thực.
-- `403 Forbidden`: principal đã xác thực nhưng không có quyền thực hiện chức năng.
-- `404 Not Found`: có thể dùng khi policy cần tránh tiết lộ sự tồn tại của object ngoài phạm vi; phải nhất quán với thiết kế API.
+- `401 Unauthorized`: request lacks valid credentials or credentials cannot be authenticated.
+- `403 Forbidden`: principal is authenticated but lacks permission to perform the function.
+- `404 Not Found`: can be used when policy requires avoiding disclosure of out-of-scope objects; must remain consistent with API design.
 
-Không trả chi tiết nội bộ như tên policy, role đặc quyền, stack trace hoặc danh sách user được phép. Ghi log sự kiện từ chối với request ID, principal ID đã kiểm soát, permission cần thiết và endpoint; không ghi token hoặc secret.
+Do not return internal details such as policy names, privileged roles, stack traces, or lists of authorized users. Log denial events with a request ID, sanitized principal ID, required permission, and endpoint; do not log tokens or secrets.
 
-## 8. Operator access và administrator access có kiểm soát
+## 8. Controlled operator access and administrator access
 
-Operator và administrator thường cần quyền cao hơn user, vì vậy cần quy trình cấp, sử dụng, rà soát và thu hồi rõ ràng.
+Operators and administrators generally require higher privileges than regular users, so clear workflows for granting, using, reviewing, and revoking access are essential.
 
-### 8.1. Quyền operator theo nhiệm vụ
+### 8.1. Task-scoped operator permissions
 
-Operator chỉ nên thấy dữ liệu tối thiểu để xử lý nhiệm vụ. Ví dụ:
+Operators should see only the minimum data required to complete their tasks. For example:
 
-- Ticket được gán cho operator hoặc queue họ phụ trách.
-- Thông tin khách hàng được che bớt, chỉ hiển thị field cần thiết.
-- Không cho phép tải hàng loạt dữ liệu khách hàng nếu nhiệm vụ chỉ cần một hồ sơ.
-- Không cho phép tự thay đổi role, policy hoặc credential.
-- Thao tác hoàn tiền, hủy giao dịch hoặc mở khóa tài khoản phải theo hạn mức và trạng thái.
+- Tickets assigned to the operator or queues they manage.
+- Masked customer information displaying only necessary fields.
+- Disallowing bulk downloads of customer data when a task requires only one record.
+- Prohibiting self-modification of roles, policies, or credentials.
+- Requiring limits and valid states for refunds, transaction cancellations, or account unlocks.
 
-Nếu cần truy cập thay mặt khách hàng (impersonation), phải có cơ chế riêng: lý do, ticket liên quan, sự đồng ý hoặc căn cứ được phép, thời hạn ngắn, banner/nhật ký nhận diện phiên hỗ trợ và audit đầy đủ. Không dùng mật khẩu khách hàng hoặc chia sẻ session/token của khách hàng cho operator. Impersonation không được phép vượt qua policy dữ liệu hoặc thực hiện thao tác mà operator vốn không có quyền.
+If acting on behalf of a customer (impersonation) is required, implement a dedicated mechanism: justification, linked ticket, consent or valid authorization basis, short duration, a support session banner/log indicator, and complete auditing. Do not use customer passwords or share customer sessions/tokens with operators. Impersonation must never bypass data policies or execute operations the operator is not permitted to perform.
 
-### 8.2. Administrator theo quyền chuyên trách
+### 8.2. Administrators by specialized responsibility
 
-Tách administrator theo miền trách nhiệm, ví dụ `USER_ADMIN`, `SECURITY_ADMIN`, `BILLING_ADMIN` và `AUDITOR`. Quản trị role không đồng nghĩa với quyền đọc dữ liệu thanh toán; quản trị billing không đồng nghĩa với quyền thay đổi security policy.
+Separate administrators by domain of responsibility, such as `USER_ADMIN`, `SECURITY_ADMIN`, `BILLING_ADMIN`, and `AUDITOR`. Managing roles does not grant permission to read payment data; managing billing does not grant permission to modify security policies.
 
-Tài khoản đặc quyền nên:
+Privileged accounts should:
 
-- Dùng MFA mạnh, ưu tiên phương thức chống phishing.
-- Không dùng chung tài khoản; định danh riêng từng người và từng workload.
-- Dùng tài khoản thường cho công việc hằng ngày, chỉ kích hoạt quyền đặc quyền khi cần.
-- Cấp quyền Just-in-Time (JIT) có thời hạn, lý do và người phê duyệt khi phù hợp.
-- Giới hạn session quản trị, thiết bị và mạng truy cập theo chính sách.
-- Ghi audit bất biến hoặc có kiểm soát chống sửa đổi cho thao tác đặc quyền.
+- Use strong MFA, preferring phishing-resistant methods.
+- Avoid shared accounts; identify each person and each workload individually.
+- Use standard accounts for daily work, activating privileged permissions only when needed.
+- Grant Just-in-Time (JIT) access with expiration, justification, and an approver when appropriate.
+- Restrict administrative sessions, devices, and access networks per policy.
+- Record immutable or tamper-evident audit logs for privileged operations.
 
 ### 8.3. Break-glass access
 
-Trong sự cố nghiêm trọng, có thể cần quyền khẩn cấp để khôi phục dịch vụ. Break-glass phải là cơ chế được thiết kế trước, có người chịu trách nhiệm, thời hạn rất ngắn, cảnh báo ngay khi sử dụng, audit và hậu kiểm bắt buộc. Không để một endpoint bí mật hoặc một API key vĩnh viễn trở thành lối truy cập khẩn cấp không kiểm soát.
+During severe incidents, emergency permissions may be needed to restore service. Break-glass access must be pre-designed, have an accountable owner, very short expiration, immediate alerts upon use, and mandatory auditing and post-incident review. Never leave a secret endpoint or permanent API key as an uncontrolled emergency backdoor.
 
-### 8.4. Phân tách nhiệm vụ và phê duyệt hai người
+### 8.4. Separation of duties and two-person approval
 
-Với thay đổi quyền quản trị, thanh toán lớn, thay đổi người thụ hưởng hoặc thao tác khó hoàn tác, áp dụng separation of duties: người khởi tạo không tự phê duyệt. Policy có thể yêu cầu hai principal khác nhau, mỗi người có permission riêng, và cả hai thao tác được gắn với cùng một request/change ID.
+For administrative permission changes, large payments, beneficiary changes, or hard-to-reverse actions, enforce separation of duties: the initiator cannot self-approve. Policies may require two distinct principals, each holding their own permission, with both actions linked to the same request/change ID.
 
-## 9. Quản lý vòng đời role và permission
+## 9. Managing the lifecycle of roles and permissions
 
-Phân quyền không kết thúc khi tạo role. Quyền cần được cấp đúng, rà soát định kỳ, cập nhật khi thay đổi công việc và thu hồi kịp thời khi người dùng rời tổ chức hoặc đổi nhiệm vụ.
+Authorization does not end once roles are created. Permissions must be granted accurately, reviewed periodically, updated when job duties change, and revoked promptly when users leave the organization or switch roles.
 
-### Cấp quyền
+### Granting permissions
 
-- Xác định chủ sở hữu nghiệp vụ của từng role/permission.
-- Dùng role theo nhiệm vụ và nhóm quyền nhỏ; tránh role `SUPER_ADMIN` dùng cho hoạt động thường ngày.
-- Yêu cầu phê duyệt cho quyền nhạy cảm và ghi nhận lý do cấp.
-- Không cho phép user tự sửa claim, role hoặc permission của chính mình.
+- Identify business owners for every role/permission.
+- Use task-specific roles and small permission groups; avoid a `SUPER_ADMIN` role for routine operations.
+- Require approval for sensitive permissions and record the grant justification.
+- Never allow users to edit their own claims, roles, or permissions.
 
-### Thay đổi và thu hồi
+### Changes and revocation
 
-- Khi hạ quyền hoặc khóa tài khoản, thu hồi session/token hoặc cập nhật version quyền để thay đổi có hiệu lực theo SLA.
-- Xóa assignment hết hạn và quyền tạm thời sau khi nhiệm vụ kết thúc.
-- Kiểm tra quyền kế thừa và role chồng lấn để tránh cấp quyền ngoài dự kiến.
-- Rà soát service account, API client và quyền của operator/admin giống như tài khoản con người.
+- When downgrading permissions or locking accounts, revoke sessions/tokens or bump permission versions so changes take effect within SLA.
+- Remove expired assignments and temporary privileges once a task concludes.
+- Check inherited permissions and overlapping roles to prevent unintended privilege grants.
+- Review service accounts, API clients, and operator/admin privileges just like human accounts.
 
-### Rà soát định kỳ
+### Periodic reviews
 
-Định kỳ đối chiếu danh sách principal, role, permission, owner, thời điểm dùng gần nhất và lý do nghiệp vụ. Tìm quyền không dùng, role quá rộng, tài khoản mồ côi, operator có phạm vi quá lớn và administrator không còn nhiệm vụ tương ứng.
+Periodically reconcile the list of principals, roles, permissions, owners, last used timestamps, and business justifications. Identify unused permissions, overly broad roles, orphaned accounts, operators with excessive scope, and administrators whose duties have changed.
 
-Nếu quyền được nhúng trong JWT, cần cân nhắc thời hạn token, token version, introspection hoặc cơ chế thu hồi phù hợp. Một role bị xóa trong database nhưng JWT cũ vẫn còn hiệu lực có thể khiến quyền cũ tồn tại đến khi token hết hạn nếu resource server không kiểm tra trạng thái mới.
+If permissions are embedded in JWTs, consider token lifetimes, token versioning, introspection, or appropriate revocation mechanisms. A role removed from the database while an old JWT remains valid can leave old privileges active until token expiration if the resource server does not verify current state.
 
-## 10. Audit, giám sát và phát hiện lạm dụng
+## 10. Auditing, monitoring, and abuse detection
 
-Log authorization cần giúp trả lời ai đã thực hiện hành động gì, trên đối tượng nào, khi nào, theo permission nào và kết quả ra sao. Với thao tác đặc quyền, ghi thêm lý do, ticket/change ID, approver và trạng thái step-up nếu có.
+Authorization logs should answer who performed which action, on which object, when, under which permission, and with what outcome. For privileged operations, also record justification, ticket/change ID, approver, and step-up status if applicable.
 
-Các sự kiện nên giám sát:
+Events worth monitoring:
 
-- User gọi endpoint operator/admin hoặc thử nhiều route đặc quyền.
-- Operator truy cập object ngoài queue/tenant hoặc tìm kiếm nhiều hồ sơ không liên quan ticket.
-- Administrator tự cấp role cao hơn, thay đổi policy, tắt MFA hoặc tạo credential mới.
-- Một principal đột ngột gọi endpoint bulk/export hoặc thực hiện nhiều thao tác nhạy cảm.
-- Tỷ lệ `403` tăng cao, request thử ID tuần tự hoặc thay đổi HTTP method để dò chức năng.
-- Quyền JIT, break-glass hoặc impersonation được kích hoạt ngoài quy trình.
+- Users calling operator/admin endpoints or probing multiple privileged routes.
+- Operators accessing objects outside their queue/tenant or querying numerous records unrelated to tickets.
+- Administrators granting themselves higher roles, altering policies, disabling MFA, or creating new credentials.
+- A principal suddenly invoking bulk/export endpoints or performing many sensitive operations.
+- Spikes in `403` rates, sequential ID probing, or HTTP method tampering to discover functions.
+- JIT, break-glass, or impersonation access activated outside normal workflows.
 
-Log nên chứa principal ID, role/permission liên quan, action, resource type/ID, tenant đã kiểm soát, request ID, kết quả và timestamp. Không ghi access token, session cookie, mật khẩu hoặc dữ liệu nhạy cảm đầy đủ nếu không cần thiết. Giới hạn người được xem audit log và bảo vệ log khỏi sửa/xóa.
+Logs should include principal ID, relevant role/permission, action, resource type/ID, verified tenant, request ID, outcome, and timestamp. Do not log access tokens, session cookies, passwords, or full sensitive payloads unnecessarily. Restrict audit log viewers and protect logs from modification or deletion.
 
-## 11. Kiểm thử function authorization
+## 11. Testing function authorization
 
-Kiểm thử cần bao phủ từng endpoint và từng role, bao gồm trường hợp bị từ chối. Không chỉ kiểm thử user hợp lệ gọi thành công.
+Tests must cover every endpoint and every role, including denied scenarios. Do not test only authorized happy paths.
 
-| Nhóm kiểm thử | Tình huống | Kết quả mong đợi |
+| Test category | Scenario | Expected result |
 |---|---|---|
-| Anonymous | Không có token gọi endpoint user/operator/admin | Bị từ chối xác thực |
-| User gọi admin | User gọi endpoint gán role hoặc đổi security policy | `403` hoặc phản hồi che giấu tài nguyên theo policy |
-| User gọi operator | User gọi endpoint xử lý ticket hoặc refund | Bị từ chối |
-| Operator vượt phạm vi | Operator A truy cập ticket của queue/tenant B | Bị từ chối |
-| Operator tự phê duyệt | Người tạo refund request tự gọi approve | Bị từ chối theo separation of duties |
-| Admin thiếu permission chuyên trách | `USER_ADMIN` gọi security policy update | Bị từ chối nếu không có permission đó |
-| Hạ quyền | User bị gỡ role nhưng dùng JWT/session cũ | Quyền cũ bị thu hồi theo SLA thiết kế |
-| Method khác | Kiểm tra GET, POST, PATCH, DELETE và action endpoint | Mỗi hành động áp dụng permission riêng |
-| Route phụ/bulk | Gọi export, batch, version cũ và endpoint nội bộ | Không có đường vòng qua policy |
-| Mass assignment | User gửi field `role`, `isAdmin`, `tenantId` trong body | Field không được phép bị bỏ qua hoặc từ chối |
-| UI bypass | Gọi trực tiếp endpoint dù nút đã bị ẩn | Server vẫn từ chối nếu thiếu quyền |
-| JIT/break-glass | Quyền hết hạn hoặc phiên khẩn cấp kết thúc | Quyền bị thu hồi, có audit và cảnh báo |
-| Audit | Thao tác đặc quyền thành công/thất bại | Có log truy vết, không chứa secret |
+| Anonymous | Unauthenticated call to user/operator/admin endpoint | Rejected for authentication |
+| User calling admin | User calls role assignment or security policy endpoint | `403` or resource-hiding response per policy |
+| User calling operator | User calls ticket handling or refund endpoint | Denied |
+| Out-of-scope operator | Operator A accesses ticket in queue/tenant B | Denied |
+| Operator self-approval | Refund request creator calls approve | Denied per separation of duties |
+| Admin missing specialized permission | `USER_ADMIN` calls security policy update | Denied if lacking that permission |
+| Privilege downgrade | User stripped of role uses old JWT/session | Old privileges revoked per design SLA |
+| Different methods | Test GET, POST, PATCH, DELETE, and action endpoints | Each action enforces its own permission |
+| Secondary/bulk routes | Call export, batch, legacy versions, and internal endpoints | No path bypasses policy |
+| Mass assignment | User sends `role`, `isAdmin`, or `tenantId` in body | Disallowed fields ignored or rejected |
+| UI bypass | Direct endpoint call even though UI button is hidden | Server still rejects if lacking permission |
+| JIT/break-glass | Permission expires or emergency session ends | Privileges revoked with audit and alerts |
+| Audit | Privileged operation succeeds/fails | Traceable log recorded without secrets |
 
-Nên tạo test matrix từ permission matrix và tự động hóa các cặp role/endpoint quan trọng. Khi thêm endpoint mới, yêu cầu khai báo permission và có test cho ít nhất một trường hợp được phép cùng một trường hợp bị từ chối. Kiểm thử tích hợp phải đi qua security filter chain thật; unit test riêng cho hàm policy không đủ để phát hiện cấu hình matcher sai thứ tự.
+Build a test matrix from the permission matrix and automate critical role/endpoint pairs. When adding a new endpoint, require declaring permissions and testing at least one allowed case and one denied case. Integration tests must traverse the real security filter chain; unit tests on policy helper functions alone are insufficient to detect misordered matcher configurations.
 
-## 12. Checklist thiết kế trước khi phát hành
+## 12. Pre-release design checklist
 
-- [ ] Mỗi chức năng đã có permission rõ ràng và chủ sở hữu nghiệp vụ.
-- [ ] Role `USER`, `OPERATOR`, `ADMIN` được tách theo nhiệm vụ thực tế, không gom mọi quyền đặc biệt vào một role.
-- [ ] Mọi route và HTTP method đều có authorization server-side; không dựa vào việc ẩn UI hoặc namespace URL.
-- [ ] Có kiểm tra riêng quyền chức năng và quyền trên object/tenant.
-- [ ] User chỉ thao tác trên dữ liệu của mình hoặc được ủy quyền.
-- [ ] Operator chỉ truy cập queue, tenant, ticket và dữ liệu tối thiểu theo nhiệm vụ.
-- [ ] Administrator được tách theo miền trách nhiệm; thao tác đặc quyền có MFA, JIT, audit hoặc phê duyệt khi cần.
-- [ ] Không tin role, user ID, tenant ID hoặc owner do client gửi.
-- [ ] Request DTO giới hạn field, tránh mass assignment và tự gán quyền.
-- [ ] Có deny-by-default, xử lý `401`/`403` nhất quán và không tiết lộ thông tin nội bộ.
-- [ ] Role/permission có quy trình cấp, rà soát, thay đổi và thu hồi.
-- [ ] JWT/session cũ không giữ quyền quá thời gian chấp nhận sau khi hạ quyền.
-- [ ] Có audit và cảnh báo cho truy cập đặc quyền, impersonation, JIT và break-glass.
-- [ ] Có test matrix cho user/operator/admin, endpoint, HTTP method, object và trường hợp bị từ chối.
+- [ ] Every function has a clear permission and business owner.
+- [ ] `USER`, `OPERATOR`, and `ADMIN` roles are separated by actual duties without bundling all privileged rights into one role.
+- [ ] All routes and HTTP methods enforce server-side authorization; no reliance on hidden UI or URL namespaces.
+- [ ] Function permissions and object/tenant permissions are checked separately.
+- [ ] Users operate only on their own or delegated data.
+- [ ] Operators access only their assigned queues, tenants, tickets, and minimum required data.
+- [ ] Administrators are split by domain; privileged actions enforce MFA, JIT, auditing, or approvals as needed.
+- [ ] Client-supplied roles, user IDs, tenant IDs, or owners are never trusted.
+- [ ] Request DTOs restrict fields, preventing mass assignment and self-privilege assignment.
+- [ ] Deny-by-default is enforced with consistent `401`/`403` handling and no internal disclosure.
+- [ ] Roles/permissions have granting, review, change, and revocation workflows.
+- [ ] Old JWTs/sessions do not retain privileges beyond acceptable timeframes after downgrades.
+- [ ] Auditing and alerts cover privileged access, impersonation, JIT, and break-glass events.
+- [ ] A test matrix covers user/operator/admin, endpoints, HTTP methods, objects, and denied cases.
 
-Tách function của user, operator và administrator là việc xác định rõ trách nhiệm, permission và phạm vi hành động ở server. Role giúp quản lý nhóm quyền; policy theo thuộc tính và quan hệ giới hạn dữ liệu; kiểm tra object bảo đảm principal chỉ thao tác trên tài nguyên được phép; còn audit, MFA, JIT và phê duyệt giúp kiểm soát quyền đặc biệt. Khi mọi endpoint đều được thiết kế theo các lớp này, việc một người đăng nhập thành công không còn đồng nghĩa họ có thể gọi mọi chức năng trong hệ thống.
+Separating user, operator, and administrator functions means defining clear server-side responsibilities, permissions, and action scopes. Roles help manage permission groups; attribute- and relationship-based policies constrain data scope; object checks ensure principals act only on permitted resources; and auditing, MFA, JIT, and approvals keep privileged access under control. When every endpoint is designed with these layers, a successful login no longer implies permission to call every function in the system.

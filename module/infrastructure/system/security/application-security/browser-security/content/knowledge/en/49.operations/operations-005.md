@@ -1,111 +1,111 @@
 # Permission review
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Lập inventory các quyền mà ứng dụng browser, website, iframe, extension và backend đang sử dụng.
-- Phân biệt quyền do người dùng cấp cho browser API với authorization của ứng dụng và quyền truy cập tài nguyên phía server.
-- Rà soát quyền camera, microphone, geolocation, notifications, clipboard, sensor và các API nhạy cảm khác.
-- Kiểm tra `Permissions-Policy`, quyền được ủy quyền cho iframe và phạm vi host permission của browser extension.
-- Xác minh cookie, credential, CORS và CSP không bị hiểu nhầm thành cơ chế cấp quyền nghiệp vụ.
-- Thiết kế quy trình cấp quyền theo nhu cầu, thu hồi, xử lý từ chối và giảm quyền khi tính năng không còn cần.
-- Thực hiện permission review định kỳ, ghi nhận bằng chứng và phát hiện quyền vượt quá nhu cầu thực tế.
+- Inventory permissions used by browser applications, websites, iframes, extensions, and backends.
+- Distinguish user-granted browser API permissions from application authorization and server-side resource access control.
+- Review camera, microphone, geolocation, notifications, clipboard, sensor, and other sensitive API permissions.
+- Audit `Permissions-Policy`, iframe-delegated permissions, and browser extension host permission scopes.
+- Verify that cookies, credentials, CORS, and CSP are not mistaken for business-level authorization mechanisms.
+- Design just-in-time permission requests, revocation, denial handling, and permission reduction when features no longer need them.
+- Perform periodic permission reviews, record evidence, and detect overly broad permissions.
 
-## 1. Permission review là gì?
+## 1. What is a permission review?
 
-Permission review là hoạt động rà soát có hệ thống các quyền mà ứng dụng và những thành phần liên quan đang nắm giữ. Trong môi trường browser, quyền có thể được cấp bởi người dùng thông qua prompt của browser, được giới hạn bởi response header, được khai báo trong manifest của extension hoặc được quyết định bởi backend qua role và scope.
+A permission review is the systematic audit of permissions held by an application and its related components. In a browser environment, permissions may be granted by the user via browser prompts, restricted via response headers, declared in an extension manifest, or decided by the backend through roles and scopes.
 
-Một ứng dụng có thể yêu cầu camera để quét mã, microphone để gọi thoại, geolocation để hiển thị địa điểm, notification để nhắc lịch hoặc clipboard để hỗ trợ thao tác sao chép. Nếu quyền được cấp quá rộng, được giữ quá lâu hoặc không còn cần thiết, rủi ro tăng lên khi website có XSS, dependency bị xâm nhập, extension có lỗi hoặc tài khoản bị chiếm.
+An application might request the camera to scan codes, the microphone for voice calls, geolocation to display nearby places, notifications for calendar reminders, or clipboard access to support copy actions. If permissions are granted too broadly, retained too long, or no longer needed, risk increases when the site suffers XSS, a dependency is compromised, an extension has a bug, or an account is taken over.
 
-Rà soát quyền cần trả lời các câu hỏi:
+A permission review must answer:
 
-- Tính năng nào cần quyền và vì sao?
-- Quyền được cấp cho origin, frame, extension hay principal nào?
-- Quyền có được yêu cầu đúng thời điểm người dùng cần tính năng không?
-- Nếu người dùng từ chối hoặc thu hồi quyền, ứng dụng có hoạt động an toàn không?
-- Quyền có được giới hạn theo thời gian, tài nguyên, hành động và dữ liệu không?
-- Ai chịu trách nhiệm sở hữu quyền, kiểm tra lại và thu hồi khi không còn cần?
-- Bằng chứng nào chứng minh quyền đang được thực thi như thiết kế?
+- Which feature needs the permission and why?
+- Which origin, frame, extension, or principal receives the permission?
+- Is the permission requested right when the user needs the feature?
+- If the user denies or revokes permission, does the application degrade safely?
+- Are permissions bounded by time, resources, actions, and data?
+- Who owns the permission, re-audits it, and revokes it when no longer needed?
+- What evidence proves the permission is enforced as designed?
 
-Permission review không chỉ là kiểm tra danh sách prompt đã xuất hiện. Nó là một phần của vận hành bảo mật: inventory, phê duyệt, giám sát, rà soát định kỳ, xử lý thay đổi và thu hồi quyền.
+Permission review is not merely checking a list of prompts that appeared. It is part of security operations: inventorying, approval, monitoring, periodic review, change management, and permission revocation.
 
-## 2. Phân biệt các lớp quyền trong browser security
+## 2. Distinguishing permission layers in browser security
 
-Nhiều cơ chế có tên gọi hoặc biểu hiện giống “permission” nhưng giải quyết những câu hỏi khác nhau.
+Many mechanisms share names or appearances resembling "permission" yet answer different questions.
 
-| Lớp | Ai quyết định? | Câu hỏi được trả lời | Ví dụ |
+| Layer | Who decides? | Question answered | Examples |
 | --- | --- | --- | --- |
-| Browser permission | Người dùng và browser, đôi khi có thêm policy của tổ chức/OS. | Origin hoặc document có được dùng một capability của thiết bị/browser không? | Camera, microphone, geolocation, notifications. |
-| Permissions Policy | Server của document cha và chính sách nhúng của frame. | Document/frame nào được phép sử dụng một số browser feature? | `camera=()`, `geolocation=(self)`. |
-| Application authorization | Backend và hệ thống identity/access management. | Người dùng đã xác thực có được thực hiện hành động trên resource này không? | Xem hồ sơ, xuất báo cáo, quản trị tenant. |
-| OAuth/OIDC scope | Authorization server và resource server. | Client/token được phép gọi những API hoặc phạm vi nào? | `profile:read`, `files:download`. |
-| Host permission của extension | Người dùng, browser và manifest/quy trình cấp quyền extension. | Extension có thể chạy content script hoặc truy cập host nào? | `https://portal.example.com/*`, `activeTab`. |
-| Cookie policy | Server đặt thuộc tính; browser áp dụng quy tắc cookie/privacy. | Cookie có được lưu, gửi hoặc đọc trong ngữ cảnh hiện tại không? | `Secure`, `HttpOnly`, `SameSite`, `Partitioned`. |
-| CORS | Server khai báo; browser kiểm tra khi JavaScript đọc response cross-origin. | JavaScript từ origin nào được đọc response? | `Access-Control-Allow-Origin`. |
-| CSP | Server đặt policy; browser thực thi. | Trang được tải/chạy những loại resource hoặc script nào? | `script-src`, `frame-ancestors`. |
+| Browser permission | User and browser, sometimes alongside organizational/OS policies. | May an origin or document use a device/browser capability? | Camera, microphone, geolocation, notifications. |
+| Permissions Policy | Parent document server and frame embedding policy. | Which document/frame is allowed to use certain browser features? | `camera=()`, `geolocation=(self)`. |
+| Application authorization | Backend and identity/access management systems. | Is the authenticated user allowed to perform this action on this resource? | View profile, export report, administer tenant. |
+| OAuth/OIDC scope | Authorization server and resource server. | Which APIs or scopes may a client/token call? | `profile:read`, `files:download`. |
+| Extension host permission | User, browser, and extension manifest/permission flow. | Which hosts may an extension inject content scripts into or access? | `https://portal.example.com/*`, `activeTab`. |
+| Cookie policy | Server sets attributes; browser applies cookie/privacy rules. | May cookies be stored, sent, or read in the current context? | `Secure`, `HttpOnly`, `SameSite`, `Partitioned`. |
+| CORS | Server declares; browser enforces when JavaScript reads cross-origin responses. | Which origins may read the response from JavaScript? | `Access-Control-Allow-Origin`. |
+| CSP | Server sets policy; browser enforces. | Which resource types or scripts may the page load/run? | `script-src`, `frame-ancestors`. |
 
-Các lớp này bổ sung cho nhau. Người dùng cấp quyền camera không có nghĩa tài khoản được phép truy cập mọi cuộc gọi. CORS cho phép một origin đọc response không có nghĩa origin đó đã được xác thực. Cookie được gửi không có nghĩa backend phải chấp nhận request. CSP cho phép script chạy không có nghĩa script đó được phép đọc mọi resource phía server.
+These layers complement one another. A user granting camera permission does not mean the account is authorized to access every call. CORS allowing an origin to read a response does not mean that origin is authenticated. Sending a cookie does not mean the backend must accept the request. CSP permitting a script to run does not mean that script is authorized to read every server resource.
 
-Một quy trình review tốt luôn xác định đúng lớp quyền đang được rà soát trước khi đưa ra kết luận.
+A sound review process always identifies the exact permission layer under review before drawing conclusions.
 
-## 3. Xây dựng permission inventory
+## 3. Building a permission inventory
 
-Không thể rà soát quyền nếu không biết quyền đang được sử dụng ở đâu. Hãy lập inventory theo tính năng, principal, origin và chủ sở hữu.
+You cannot review permissions without knowing where they are used. Build an inventory by feature, principal, origin, and owner.
 
-Một bản ghi nên có các trường:
+A record should include:
 
-| Trường | Nội dung cần ghi |
+| Field | Information to record |
 | --- | --- |
-| Permission/capability | Tên quyền hoặc API cần sử dụng. |
-| Feature | Tính năng nghiệp vụ sử dụng quyền. |
-| Principal | Người dùng, role, service account, extension hoặc frame được cấp quyền. |
-| Origin/host | Website, API hoặc host mà quyền áp dụng. |
-| Scope | Resource, method, action, dữ liệu hoặc frame được phép. |
-| Justification | Lý do nghiệp vụ và hậu quả nếu không cấp quyền. |
-| Grant mechanism | Browser prompt, manifest, policy header, role, OAuth scope hoặc cấu hình tổ chức. |
-| Lifetime | Một lần, trong phiên, đến khi thu hồi, hoặc thời hạn token. |
-| Owner | Nhóm chịu trách nhiệm kỹ thuật/nghiệp vụ. |
-| Evidence | Test, manifest, response header, log hoặc cấu hình chứng minh. |
-| Review date | Ngày rà soát gần nhất và thời hạn rà soát tiếp theo. |
-| Revocation path | Cách thu hồi quyền và cách kiểm tra sau thu hồi. |
+| Permission/capability | Name of the permission or API required. |
+| Feature | Business feature using the permission. |
+| Principal | User, role, service account, extension, or frame granted the permission. |
+| Origin/host | Website, API, or host where the permission applies. |
+| Scope | Permitted resources, methods, actions, data, or frames. |
+| Justification | Business rationale and impact if not granted. |
+| Grant mechanism | Browser prompt, manifest, policy header, role, OAuth scope, or org config. |
+| Lifetime | One-time, session, until revoked, or token expiration. |
+| Owner | Technically/business-accountable team. |
+| Evidence | Tests, manifests, response headers, logs, or configs proving enforcement. |
+| Review date | Last review date and next scheduled review date. |
+| Revocation path | How to revoke the permission and verify post-revocation. |
 
-Ví dụ inventory rút gọn:
+Example condensed inventory:
 
-| Feature | Quyền | Phạm vi | Lý do | Review |
+| Feature | Permission | Scope | Justification | Review |
 | --- | --- | --- | --- | --- |
-| Gọi video | Camera, microphone | Origin ứng dụng; chỉ khi người dùng bắt đầu cuộc gọi | Thu hình/âm thanh cho cuộc gọi đang diễn ra | Mỗi release thay đổi media flow và theo chu kỳ vận hành |
-| Bản đồ | Geolocation | Chỉ màn hình tìm địa điểm | Đề xuất vị trí gần người dùng | Khi thay đổi provider hoặc API location |
-| Nhắc lịch | Notifications | Origin ứng dụng | Hiển thị nhắc lịch đã đăng ký | Khi thay đổi notification flow |
-| Chia sẻ báo cáo | Clipboard write | Sau thao tác sao chép của người dùng | Sao chép liên kết hoặc mã tham chiếu | Khi thay đổi chức năng export/share |
-| Extension hỗ trợ portal | Host permission | Một số route của portal | Đánh dấu liên kết và hiển thị công cụ hỗ trợ | Mỗi lần thêm host hoặc API extension |
-| Quản trị tenant | Backend role/scope | Tenant được phân công | Quản lý người dùng trong tenant | Khi thay đổi role, nhân sự hoặc cấu trúc tenant |
+| Video call | Camera, microphone | App origin; only when user starts a call | Capture video/audio for an ongoing call | Every release modifying media flow and per operational cycle |
+| Map | Geolocation | Location search screen only | Suggest places near the user | Whenever provider or location API changes |
+| Calendar reminders | Notifications | App origin | Display subscribed schedule reminders | Whenever notification flow changes |
+| Report sharing | Clipboard write | After user clicks copy | Copy share link or reference code | Whenever export/share feature changes |
+| Portal support extension | Host permission | Specific portal routes | Highlight links and display support tools | Whenever hosts or extension APIs are added |
+| Tenant administration | Backend role/scope | Assigned tenant | Manage users within the tenant | Whenever roles, staff, or tenant structure changes |
 
-Inventory cần phản ánh quyền thực tế trong production. Source code có thể khai báo một quyền nhưng feature không còn sử dụng; ngược lại, dependency hoặc extension có thể yêu cầu quyền mới mà chủ sở hữu tính năng chưa ghi nhận.
+The inventory must reflect actual permissions in production. Source code may declare a permission for a retired feature; conversely, dependencies or extensions may request new permissions unrecorded by the feature owner.
 
-## 4. Browser permissions API
+## 4. Browser Permissions API
 
-Browser cung cấp các API yêu cầu capability của người dùng hoặc thiết bị. Ví dụ phổ biến gồm:
+Browsers expose APIs requesting user or device capabilities. Common examples include:
 
-- Geolocation: lấy vị trí thiết bị.
-- Camera và microphone: truy cập thiết bị media qua `getUserMedia()`.
-- Notifications: hiển thị thông báo của origin.
-- Clipboard: đọc hoặc ghi clipboard theo điều kiện browser.
-- MIDI, Bluetooth, USB, Serial, HID và một số sensor: truy cập thiết bị hoặc capability đặc thù.
+- Geolocation: retrieve device location.
+- Camera and microphone: access media devices via `getUserMedia()`.
+- Notifications: display origin notifications.
+- Clipboard: read or write clipboard contents under browser conditions.
+- MIDI, Bluetooth, USB, Serial, HID, and certain sensors: access specialized devices or capabilities.
 
-Không phải mọi API đều dùng cùng một prompt, cùng một lifetime hoặc cùng một cơ chế query. Hỗ trợ `Permissions API` cũng khác giữa browser và từng permission descriptor.
+Not every API uses the same prompt, lifetime, or query mechanism. `Permissions API` support also differs across browsers and permission descriptors.
 
-### 4.1. Trạng thái `granted`, `prompt` và `denied`
+### 4.1. `granted`, `prompt`, and `denied` states
 
-`navigator.permissions.query()` có thể trả về `PermissionStatus` với trạng thái:
+`navigator.permissions.query()` can return a `PermissionStatus` with state:
 
-| Trạng thái | Ý nghĩa khái quát | Cách ứng dụng xử lý |
+| State | General meaning | How the app should handle it |
 | --- | --- | --- |
-| `granted` | Browser hiện cho phép capability theo policy và trạng thái quyền hiện tại. | Chỉ sử dụng khi người dùng thực sự kích hoạt tính năng; vẫn xử lý lỗi khi capability không khả dụng. |
-| `prompt` | Chưa có quyết định cấp/từ chối rõ ràng hoặc browser có thể cần hỏi người dùng. | Giải thích nhu cầu rồi gọi API đúng thời điểm; không hỏi ngay khi trang vừa tải. |
-| `denied` | Quyền bị từ chối bởi người dùng, browser, policy hoặc một lớp quản trị. | Cung cấp hướng dẫn phù hợp và fallback; không lặp prompt hoặc tìm cách vượt qua quyết định. |
+| `granted` | The browser currently permits the capability per policy and permission state. | Use only when the user actually triggers the feature; still handle errors if the capability is unavailable. |
+| `prompt` | No explicit allow/deny decision exists yet, or the browser may prompt the user. | Explain the need first, then call the API at the right moment; never prompt on initial page load. |
+| `denied` | Permission was denied by the user, browser, policy, or administrative control. | Provide appropriate guidance and fallbacks; do not re-prompt repeatedly or attempt workarounds. |
 
-Ví dụ query geolocation:
+Example querying geolocation:
 
 ```js
 async function getGeolocationPermissionState() {
@@ -117,17 +117,17 @@ async function getGeolocationPermissionState() {
     const status = await navigator.permissions.query({ name: "geolocation" });
     return status.state;
   } catch {
-    // Permission descriptor có thể không được browser hỗ trợ.
+    // Permission descriptor may not be supported by the browser.
     return "unsupported";
   }
 }
 ```
 
-Query permission không tự hiển thị prompt và không chứng minh API sẽ thành công. Browser có thể trả `granted` nhưng thiết bị không có camera, người dùng chưa kết nối thiết bị hoặc OS từ chối truy cập. Ngược lại, một số API không hỗ trợ descriptor tương ứng dù API chính vẫn có thể được gọi theo quy tắc riêng.
+Querying a permission does not trigger a prompt itself and does not guarantee the API will succeed. The browser might return `granted` while the device has no camera, no device is connected, or the OS denies access. Conversely, some APIs do not support a corresponding descriptor even though the main API can still be called under its own rules.
 
-### 4.2. Theo dõi thay đổi quyền
+### 4.2. Watching permission changes
 
-`PermissionStatus` có thể phát sự kiện `change` khi trạng thái quyền thay đổi:
+`PermissionStatus` can emit a `change` event when the permission state changes:
 
 ```js
 async function watchGeolocationPermission() {
@@ -151,62 +151,62 @@ async function watchGeolocationPermission() {
 }
 ```
 
-Ví dụ dùng custom event nội bộ để cập nhật UI. Nếu trang có script không tin cậy hoặc XSS, event/DOM không phải kênh bí mật; không đặt token hay dữ liệu nhạy cảm vào `detail`. Hãy dọn listener khi component hoặc feature kết thúc.
+This example uses an internal custom event to update the UI. If a page contains untrusted scripts or XSS, events/DOM are not confidential channels; do not put tokens or sensitive data in `detail`. Clean up listeners when the component or feature unmounts.
 
-### 4.3. Quyền không đồng nghĩa với khả năng sử dụng
+### 4.3. Permission does not equal availability
 
-Ứng dụng phải xử lý riêng các tình huống:
+Applications must handle these cases separately:
 
-- API không tồn tại trong browser hiện tại.
-- Permission descriptor không được hỗ trợ.
-- Quyền đang ở trạng thái `prompt` hoặc `denied`.
-- Người dùng cấp quyền nhưng thiết bị không có hoặc đang được ứng dụng khác sử dụng.
-- OS-level privacy setting chặn thiết bị.
-- Trang không ở secure context.
-- Permissions Policy chặn document hoặc iframe.
-- Browser thay đổi quyền hoặc thu hồi quyền giữa lúc tính năng đang chạy.
+- The API does not exist in the current browser.
+- The permission descriptor is unsupported.
+- Permission is in `prompt` or `denied` state.
+- The user granted permission, but no device exists or another application holds it.
+- OS-level privacy settings block the device.
+- The page is not in a secure context.
+- Permissions Policy blocks the document or iframe.
+- The browser changes or revokes permission while the feature is running.
 
-Không hiển thị “đã bật camera” chỉ dựa trên `permissions.query()`. Hãy xác minh kết quả thật của `getUserMedia()` và trạng thái track.
+Never display "camera enabled" based solely on `permissions.query()`. Verify the actual result of `getUserMedia()` and track states.
 
-## 5. Yêu cầu quyền đúng thời điểm
+## 5. Requesting permissions at the right moment
 
-Prompt xuất hiện khi người dùng hiểu rõ hành động và lợi ích. Yêu cầu quyền ngay khi mở trang, trước khi giải thích hoặc khi người dùng chưa dùng tính năng có thể gây mất tin tưởng và làm tăng tỷ lệ từ chối.
+Prompts should appear when users clearly understand the action and benefit. Requesting permissions immediately on page open, before explaining, or before the user engages with the feature erodes trust and increases denial rates.
 
-Một flow phù hợp:
+An appropriate flow:
 
-1. Người dùng chọn “Bắt đầu cuộc gọi video”.
-2. Giao diện giải thích cần camera và microphone để truyền hình/âm thanh.
-3. Ứng dụng kiểm tra API có hỗ trợ và gọi `getUserMedia()`.
-4. Nếu browser hiển thị prompt, người dùng tự quyết định.
-5. Nếu được cấp, ứng dụng hiển thị trạng thái thiết bị đang hoạt động và cung cấp nút tắt.
-6. Nếu bị từ chối, ứng dụng cho phép tiếp tục ở chế độ chỉ âm thanh hoặc hướng dẫn mở site settings.
+1. The user clicks "Start video call".
+2. The UI explains why camera and microphone access is needed to transmit video/audio.
+3. The application checks API support and calls `getUserMedia()`.
+4. If the browser displays a prompt, the user decides freely.
+5. If granted, the application indicates active device status and provides a mute/disable control.
+6. If denied, the application allows continuing in audio-only mode or offers guidance to open site settings.
 
-Không:
+Do not:
 
-- Yêu cầu camera/microphone khi người dùng chỉ mở trang giới thiệu.
-- Gọi lại API liên tục để cố làm prompt xuất hiện sau khi người dùng từ chối.
-- Che khuất hoặc gây áp lực để người dùng cấp quyền.
-- Mô tả sai mục đích, ví dụ yêu cầu geolocation với lý do không liên quan.
-- Coi việc bấm “Allow” là đồng ý với mọi mục đích xử lý dữ liệu tiếp theo.
+- Request camera/microphone when the user merely opens an informational landing page.
+- Repeatedly invoke the API to force prompts after user denial.
+- Obscure context or pressure users into granting permissions.
+- Misrepresent purpose, such as requesting geolocation for an unrelated reason.
+- Treat clicking "Allow" as consent for unrelated downstream data processing.
 
-Quyền browser chỉ cho phép truy cập capability theo chính sách browser. Việc ghi, truyền, lưu trữ hoặc chia sẻ dữ liệu thu được vẫn phải tuân theo mục đích, authorization và chính sách dữ liệu của ứng dụng.
+Browser permissions only authorize capability access under browser policy. Recording, transmitting, storing, or sharing captured data must still comply with application purpose, authorization, and data policies.
 
-## 6. Rà soát các quyền nhạy cảm phổ biến
+## 6. Reviewing common sensitive permissions
 
-### 6.1. Camera và microphone
+### 6.1. Camera and microphone
 
-Rà soát:
+Audit:
 
-- Chỉ yêu cầu khi người dùng bắt đầu chức năng cần media.
-- Trang dùng HTTPS hoặc secure context hợp lệ.
-- `Permissions-Policy` chỉ cho phép origin/frame cần thiết.
-- Không bật camera/microphone tự động sau navigation nếu không có hành động rõ ràng và cơ sở hợp lệ.
-- Dừng `MediaStreamTrack` khi người dùng kết thúc hoặc rời tính năng.
-- Không giữ stream sống trong background khi không cần.
-- Không ghi âm/ghi hình hoặc upload media ngoài mục đích đã thông báo.
-- Kiểm tra quyền OS và browser có thể thay đổi trong lúc session đang chạy.
+- Requested only when the user initiates a media-requiring feature.
+- Page runs over HTTPS or a valid secure context.
+- `Permissions-Policy` permits only necessary origins/frames.
+- Camera/microphone are not automatically re-enabled after navigation without explicit user action and valid basis.
+- Stop `MediaStreamTrack` when the user finishes or leaves the feature.
+- Do not keep live streams running in the background unnecessarily.
+- Do not record or upload media outside stated purposes.
+- Account for OS and browser permissions changing mid-session.
 
-Ví dụ dừng media:
+Example stopping media:
 
 ```js
 function stopMediaStream(stream) {
@@ -216,20 +216,20 @@ function stopMediaStream(stream) {
 }
 ```
 
-Test cần xác minh camera/microphone được dừng khi kết thúc cuộc gọi, logout hoặc component bị hủy. Dừng track giải phóng việc sử dụng thiết bị của stream đó; nó không xóa bản ghi đã upload hoặc revoke quyền browser đã cấp.
+Tests must verify that camera/microphone are stopped upon call end, logout, or component unmount. Stopping tracks releases hardware usage for that stream; it does not delete already-uploaded recordings or revoke granted browser permissions.
 
 ### 6.2. Geolocation
 
-Rà soát:
+Audit:
 
-- Chỉ yêu cầu vị trí khi người dùng kích hoạt tính năng cần vị trí.
-- Chọn `enableHighAccuracy`, `timeout` và `maximumAge` theo nhu cầu; không mặc định cần độ chính xác cao.
-- Chỉ lấy vị trí một lần nếu chức năng không cần theo dõi liên tục.
-- Nếu dùng `watchPosition()`, luôn gọi `clearWatch()` khi không còn cần.
-- Không lưu tọa độ chi tiết hoặc gửi về analytics nếu không có mục đích rõ.
-- Cung cấp cách nhập địa chỉ thủ công khi người dùng từ chối.
+- Request location only when the user triggers a location-dependent feature.
+- Choose `enableHighAccuracy`, `timeout`, and `maximumAge` based on need; do not default to high accuracy.
+- Fetch location once if continuous tracking is unnecessary.
+- When using `watchPosition()`, always call `clearWatch()` when no longer needed.
+- Do not store precise coordinates or send them to analytics without a clear purpose.
+- Provide manual address entry when users deny permission.
 
-Ví dụ quản lý watch:
+Example managing a location watch:
 
 ```js
 let watchId;
@@ -256,69 +256,69 @@ function stopLocationWatch() {
 }
 ```
 
-### 6.3. Notifications và Push
+### 6.3. Notifications and Push
 
-Notifications cho phép origin hiển thị thông báo theo cơ chế browser/OS. Push có thể cần service worker và subscription với push service.
+Notifications allow an origin to display notifications via browser/OS mechanisms. Push may require a service worker and a subscription with a push service.
 
-Rà soát:
+Audit:
 
-- Chỉ hỏi quyền sau khi người dùng bật tính năng nhắc lịch hoặc thông báo.
-- Không yêu cầu quyền chỉ để gửi quảng cáo hoặc tăng engagement ngoài mong đợi.
-- Xử lý trạng thái `default`, `granted` và `denied` của Notifications API.
-- Có cách tắt thông báo trong ứng dụng và hủy subscription khi người dùng tắt tính năng.
-- Không chứa dữ liệu nhạy cảm trên lock screen hoặc notification preview.
-- Không coi `Notification.permission === "granted"` là bảo đảm notification luôn được hiển thị; OS/browser có thể chặn hoặc trì hoãn.
+- Prompt only after the user enables reminders or notification features.
+- Do not request permission solely to send ads or unexpected engagement messages.
+- Handle `default`, `granted`, and `denied` states of the Notifications API.
+- Provide an in-app mute/disable option and unsubscribe when the user turns off the feature.
+- Do not include sensitive data on lock screens or notification previews.
+- Do not treat `Notification.permission === "granted"` as guaranteeing notifications will always render; the OS/browser may suppress or delay them.
 
-Khi hủy Push subscription, kiểm tra cả trạng thái ở client và backend. Xóa subscription khỏi database và xử lý endpoint cũ theo thiết kế; không để endpoint push không còn dùng tiếp tục nhận dữ liệu.
+When unsubscribing from Push, check both client and backend state. Delete the subscription from the database and retire the old endpoint as designed; never keep sending data to an unused push endpoint.
 
 ### 6.4. Clipboard
 
-Clipboard read/write có thể tiếp xúc dữ liệu người dùng bên ngoài trang. Rà soát:
+Clipboard read/write can expose user data from outside the page. Audit:
 
-- Chỉ đọc clipboard khi có hành động rõ ràng và browser cho phép.
-- Chỉ ghi đúng nội dung người dùng yêu cầu sao chép.
-- Không tự động đọc clipboard khi tải trang hoặc theo dõi thay đổi clipboard.
-- Không đưa token, password hoặc dữ liệu nhạy cảm vào clipboard trừ khi chức năng yêu cầu và có cảnh báo phù hợp.
-- Kiểm tra secure context, permission/activation và browser support.
+- Read clipboard only upon explicit user action and when permitted by the browser.
+- Write only the exact content the user asked to copy.
+- Never automatically read the clipboard on page load or poll clipboard changes.
+- Never copy tokens, passwords, or sensitive data to the clipboard unless required by the feature with appropriate warnings.
+- Check secure context, permission/user activation, and browser support.
 
-Không giả định `navigator.permissions.query({ name: "clipboard-read" })` được hỗ trợ giống nhau trên mọi browser. Clipboard API có thể dùng user activation hoặc quy tắc riêng ngay cả khi Permissions API không trả descriptor tương ứng.
+Do not assume `navigator.permissions.query({ name: "clipboard-read" })` works uniformly across all browsers. The Clipboard API may rely on user activation or dedicated rules even when the Permissions API lacks a corresponding descriptor.
 
-### 6.5. Bluetooth, USB, Serial, HID và sensor
+### 6.5. Bluetooth, USB, Serial, HID, and sensors
 
-Các API thiết bị có thể cấp quyền cho một thiết bị cụ thể hoặc phiên làm việc, thường qua picker do browser kiểm soát. Rà soát:
+Device APIs can grant access to a specific device or session, typically via a browser-controlled picker. Audit:
 
-- Chỉ mở picker sau thao tác người dùng có mục đích rõ.
-- Chọn đúng device và service/characteristic cần thiết.
-- Không quét hoặc kết nối thiết bị hàng loạt khi không cần.
-- Xử lý disconnect, device removal và permission revocation.
-- Không gửi dữ liệu thiết bị ra server ngoài mục đích đã thông báo.
-- Kiểm tra secure context, browser support và chính sách doanh nghiệp.
+- Open pickers only after clear, intentional user interaction.
+- Select only required devices and services/characteristics.
+- Do not scan or connect to devices in bulk unnecessarily.
+- Handle disconnection, device removal, and permission revocation.
+- Do not exfiltrate device data to servers beyond stated purposes.
+- Check secure context, browser support, and enterprise policies.
 
-Không coi quyền cho một thiết bị là quyền truy cập mọi thiết bị cùng loại. Kiểm tra danh sách thiết bị được phép và trạng thái kết nối trong browser mục tiêu.
+Do not treat permission for one device as permission to access all devices of that type. Verify the permitted device list and connection state in target browsers.
 
-## 7. Permissions Policy và quyền của iframe
+## 7. Permissions Policy and iframe permissions
 
-Permissions Policy cho phép website giới hạn những browser feature mà document và frame có thể sử dụng. Đây là cơ chế giới hạn theo document, khác với prompt do người dùng cấp.
+Permissions Policy allows a website to restrict which browser features documents and frames may use. This is a document-level restriction, distinct from user-granted prompts.
 
-Ví dụ response header:
+Example response header:
 
 ```http
 Permissions-Policy: camera=(), microphone=(), geolocation=(self), payment=()
 ```
 
-Trong ví dụ:
+In this example:
 
-- `camera=()` và `microphone=()` tắt các feature đó trong document/frame theo policy.
-- `geolocation=(self)` chỉ cho phép same-origin context theo allowlist.
-- `payment=()` tắt Payment API nếu ứng dụng không sử dụng.
+- `camera=()` and `microphone=()` disable those features in the document/frames under policy.
+- `geolocation=(self)` permits only the same-origin context per the allowlist.
+- `payment=()` disables the Payment API if unused by the application.
 
-Chỉ cấu hình feature mà browser hỗ trợ và đối chiếu cú pháp hiện hành của từng feature. Không sao chép một allowlist dài từ dự án khác mà không hiểu tác động.
+Configure only features supported by browsers and verify current syntax for each feature. Never copy a long allowlist from another project without understanding its effects.
 
-### 7.1. Ủy quyền có chọn lọc cho iframe
+### 7.1. Selective delegation to iframes
 
-Document cha có thể giới hạn quyền trong header và dùng thuộc tính `allow` để ủy quyền một số feature cho iframe cần thiết.
+A parent document can restrict features in its header and use the `allow` attribute to delegate specific features to necessary iframes.
 
-Ví dụ:
+Example:
 
 ```http
 Permissions-Policy: camera=(), microphone=(), geolocation=(self "https://maps.example.test")
@@ -327,212 +327,212 @@ Permissions-Policy: camera=(), microphone=(), geolocation=(self "https://maps.ex
 ```html
 <iframe
   src="https://maps.example.test/embed"
-  title="Bản đồ"
+  title="Map"
   allow="geolocation">
 </iframe>
 ```
 
-Header của document cha phải cho phép origin được ủy quyền; thuộc tính `allow` của iframe tiếp tục giới hạn feature cho frame đó. Browser còn áp dụng permission của người dùng và các điều kiện khác. `allow` không thể tự mở rộng vượt qua policy của ancestor.
+The parent document header must permit the delegated origin; the iframe's `allow` attribute further scopes features for that frame. Browsers also apply user permissions and other conditions. `allow` cannot expand permissions beyond an ancestor's policy.
 
-Rà soát từng iframe:
+Review each iframe:
 
-- Origin nào sở hữu frame?
-- Frame cần feature nào và cho thao tác gì?
-- Có thể bỏ feature khỏi `allow` không?
-- Frame có redirect sang origin khác không?
-- Có iframe động hoặc third-party script tạo frame ngoài inventory không?
-- Frame có `sandbox` phù hợp và không cấp quyền dư không?
+- Which origin owns the frame?
+- Which features does the frame need and for which actions?
+- Can features be removed from `allow`?
+- Does the frame redirect to another origin?
+- Do dynamic or third-party scripts create frames outside the inventory?
+- Does the frame have an appropriate `sandbox` without excessive privileges?
 
-Không dùng `allow="camera; microphone; geolocation; ..."` cho mọi iframe nếu widget chỉ cần hiển thị nội dung. Nếu iframe không cần camera, microphone, geolocation hoặc payment, không ủy quyền các feature đó.
+Never apply `allow="camera; microphone; geolocation; ..."` to every iframe when a widget only displays content. If an iframe does not need camera, microphone, geolocation, or payment, do not delegate those features.
 
-### 7.2. Permissions Policy và sandbox iframe
+### 7.2. Permissions Policy and sandboxed iframes
 
-`Permissions-Policy` kiểm soát feature browser; thuộc tính `sandbox` giới hạn năng lực của iframe như script, form, popup và origin behavior. Hai cơ chế có mục đích khác nhau và có thể kết hợp.
+`Permissions-Policy` controls browser features; the `sandbox` attribute restricts iframe capabilities such as scripts, forms, popups, and origin behavior. Both mechanisms serve distinct purposes and can be combined.
 
-Ví dụ iframe nội dung không tin cậy:
+Example for an untrusted content iframe:
 
 ```html
 <iframe
   src="https://usercontent.example.test/preview"
   sandbox
   referrerpolicy="no-referrer"
-  title="Bản xem trước nội dung">
+  title="Content preview">
 </iframe>
 ```
 
-Không thêm `allow-scripts`, `allow-same-origin`, `allow-forms` hoặc `allow-popups` trừ khi chức năng cần. Tổ hợp `allow-scripts` và `allow-same-origin` trên iframe cùng origin với trang cha có thể làm suy yếu mục đích sandbox. Kiểm thử các hành vi cần thiết thay vì chỉ xác nhận attribute có mặt.
+Do not add `allow-scripts`, `allow-same-origin`, `allow-forms`, or `allow-popups` unless required by functionality. Combining `allow-scripts` and `allow-same-origin` on an iframe sharing the parent's origin can undermine the sandbox purpose. Test required behaviors rather than merely asserting attribute presence.
 
-## 8. Permission Policy không thay thế CORS, CSP hoặc authorization
+## 8. Permissions Policy does not replace CORS, CSP, or authorization
 
-Các policy browser có thể cùng xuất hiện nhưng giới hạn khác nhau:
+Browser policies may coexist, yet enforce different boundaries:
 
-| Cơ chế | Giới hạn | Không giải quyết |
+| Mechanism | Boundary | Does not solve |
 | --- | --- | --- |
-| Permissions Policy | Browser feature nào document/frame được dùng. | Quyền truy cập API nghiệp vụ hoặc dữ liệu backend. |
-| CSP | Nguồn resource/script và một số hành vi document. | Quyền của người dùng đối với resource phía server. |
-| CORS | JavaScript origin nào được đọc response cross-origin. | Chặn mọi request cross-site hoặc thay thế CSRF protection. |
-| SOP | Quyền đọc giữa các browsing context/origin. | Authorization nghiệp vụ và mọi side effect của request. |
-| Cookie attributes | Khi nào cookie được lưu/gửi/đọc. | Xác minh quyền của principal ở backend. |
-| Backend authorization | Principal được làm gì trên resource nào. | Quyền truy cập camera, clipboard hoặc thiết bị của browser. |
+| Permissions Policy | Which browser features a document/frame may use. | Access rights to business APIs or backend data. |
+| CSP | Resource/script sources and certain document behaviors. | User permissions on server-side resources. |
+| CORS | Which JavaScript origins may read cross-origin responses. | Blocking all cross-site requests or replacing CSRF protection. |
+| SOP | Read access across browsing contexts/origins. | Business authorization and request side effects. |
+| Cookie attributes | When cookies are stored/sent/read. | Verifying principal permissions on the backend. |
+| Backend authorization | What a principal may do on which resource. | Browser access to camera, clipboard, or devices. |
 
-Ví dụ, nếu API trả `Access-Control-Allow-Origin: https://partner.example`, JavaScript của partner có thể đọc response theo CORS. Điều đó không có nghĩa partner được phép đọc mọi account. Backend vẫn phải xác thực token/session và kiểm tra scope/tenant cho từng resource.
+For example, if an API returns `Access-Control-Allow-Origin: https://partner.example`, partner JavaScript can read the response under CORS. That does not mean the partner is authorized to read every account. The backend must still validate tokens/sessions and check scopes/tenants for each resource.
 
-Tương tự, nếu browser cấp geolocation cho origin, server không được mặc định người dùng đã đồng ý lưu tọa độ lâu dài hoặc chia sẻ với đối tác. Consent và mục đích xử lý dữ liệu là quyết định riêng.
+Similarly, if a browser grants geolocation to an origin, the server must not assume the user consented to long-term coordinate storage or partner sharing. Consent and data processing purposes are separate decisions.
 
-## 9. Rà soát quyền của browser extension
+## 9. Reviewing browser extension permissions
 
-Extension có thể có quyền rộng hơn website thông thường vì được cấp API riêng. Rà soát manifest và quyền thực tế sau cài đặt/cập nhật.
+Extensions can hold broader privileges than ordinary websites because they receive dedicated APIs. Review manifests and actual permissions after installation/updates.
 
-Các mục cần kiểm tra:
+Items to audit:
 
-- `permissions`: API extension nào được yêu cầu, ví dụ `storage`, `scripting`, `tabs` hoặc `downloads`.
-- `host_permissions`: host nào extension có thể truy cập qua API cần quyền host.
-- `content_scripts.matches`: website nào nhận content script.
-- `optional_permissions` và `optional_host_permissions`: quyền nào chỉ được xin khi người dùng kích hoạt tính năng.
-- `activeTab`: có thể thay quyền host thường trực bằng quyền tạm thời theo thao tác người dùng không?
-- `web_accessible_resources`: tài nguyên nào được website tải; có chứa dữ liệu nội bộ không?
-- Message handlers: content script/page có thể yêu cầu service worker thực hiện hành động đặc quyền nào?
-- Extension update: có quyền mới nào được thêm và người dùng có được thông báo theo cơ chế browser không?
+- `permissions`: which extension APIs are requested, e.g., `storage`, `scripting`, `tabs`, or `downloads`.
+- `host_permissions`: which hosts the extension can access via host-gated APIs.
+- `content_scripts.matches`: which websites receive content scripts.
+- `optional_permissions` and `optional_host_permissions`: permissions requested only when the user activates a feature.
+- `activeTab`: can permanent host permissions be replaced with temporary user-invoked access?
+- `web_accessible_resources`: which resources can websites load; do they contain internal data?
+- Message handlers: which privileged actions can content scripts/pages request from the service worker?
+- Extension updates: were new permissions added and are users notified per browser mechanisms?
 
-Không cấp `<all_urls>` hoặc quyền `cookies`, `webRequest`, `debugger`, `nativeMessaging` nếu tính năng không cần. Mỗi quyền nên có owner, justification và test chứng minh phạm vi thực tế.
+Do not grant `<all_urls>` or `cookies`, `webRequest`, `debugger`, or `nativeMessaging` if features do not require them. Every permission should have an owner, justification, and tests proving actual scope.
 
-### 9.1. Quyền tùy chọn và cấp quyền đúng lúc
+### 9.1. Optional permissions and just-in-time grants
 
-Nếu extension chỉ cần truy cập một trang sau khi người dùng bấm nút, cân nhắc `activeTab` hoặc optional host permission. Khi yêu cầu quyền mới, giải thích host/API nào sẽ được truy cập và tính năng nào cần quyền đó.
+If an extension only needs access to a page after the user clicks a button, consider `activeTab` or optional host permissions. When requesting new permissions, explain which host/API will be accessed and which feature needs it.
 
-Service worker vẫn phải xác minh `sender.id`, URL, tab/frame và message schema. Có host permission không có nghĩa mọi message từ content script đều được phép gọi mọi API extension.
+Service workers must still validate `sender.id`, URL, tab/frame, and message schemas. Having host permissions does not mean every message from a content script should be permitted to call every extension API.
 
-## 10. Backend roles, OAuth scopes và service permissions
+## 10. Backend roles, OAuth scopes, and service permissions
 
-Permission review của browser security cũng cần đối chiếu quyền backend vì browser thường giữ cookie hoặc token đại diện cho principal.
+A browser security permission review must also cross-check backend permissions because browsers typically hold cookies or tokens representing a principal.
 
-Rà soát:
+Audit:
 
-- Role có đúng chức năng công việc và tenant không?
-- Scope OAuth có tối thiểu theo API/resource cần dùng không?
-- Access token có audience đúng resource server không?
-- Refresh token có rotation, expiry và revoke path phù hợp không?
-- API có kiểm tra object-level authorization thay vì chỉ kiểm tra role chung không?
-- Service account và API key có owner, expiry và phạm vi mạng/resource rõ không?
-- Khi người dùng bị xóa, chuyển nhóm hoặc đổi tenant, quyền cũ có bị thu hồi không?
+- Do roles match job functions and tenants?
+- Are OAuth scopes minimized to required APIs/resources?
+- Do access tokens carry the right audience for the resource server?
+- Do refresh tokens have appropriate rotation, expiration, and revocation paths?
+- Do APIs enforce object-level authorization rather than checking only broad roles?
+- Do service accounts and API keys have clear owners, expirations, and network/resource scopes?
+- When users are removed, change teams, or switch tenants, are old permissions revoked?
 
-Ví dụ, quyền browser cho phép trang đọc clipboard không đồng nghĩa user có quyền export toàn bộ hồ sơ. Endpoint export cần kiểm tra role, scope, tenant và quyền trên từng resource. Không tin các giá trị `userId`, `tenantId`, role hoặc scope do JavaScript gửi trong body.
+For example, browser permission to read the clipboard does not mean the user is authorized to export every profile. The export endpoint must check roles, scopes, tenants, and per-resource permissions. Never trust `userId`, `tenantId`, role, or scope values sent by JavaScript in the request body.
 
-## 11. Thu hồi quyền và xử lý khi người dùng từ chối
+## 11. Permission revocation and handling user denial
 
-Ứng dụng không thể tự ý vượt qua lựa chọn của người dùng trong browser. Một số browser có giao diện site settings để người dùng thay đổi quyền; quyền OS có thể được quản lý riêng. Không phải API nào cũng có phương thức JavaScript để thu hồi grant.
+Applications cannot override user choices in the browser. Browsers expose site settings UIs for users to modify permissions; OS permissions may be managed separately. Not every API provides a JavaScript method to revoke grants.
 
-Khi quyền bị từ chối:
+When permission is denied:
 
-- Dừng thao tác cần capability đó.
-- Giải thích tính năng nào bị ảnh hưởng và cung cấp fallback.
-- Không lặp prompt liên tục hoặc chuyển sang API khác để né quyết định.
-- Cho phép người dùng tiếp tục các tính năng không cần quyền.
-- Chỉ hướng dẫn mở site settings khi người dùng muốn bật lại.
+- Stop the action requiring that capability.
+- Explain which feature is affected and provide a fallback.
+- Do not loop prompts endlessly or switch APIs to bypass the decision.
+- Allow the user to continue using features that do not require the permission.
+- Guide users to open site settings only when they want to re-enable it.
 
-Khi người dùng tắt tính năng hoặc logout:
+When the user disables a feature or logs out:
 
-- Dừng media stream bằng `track.stop()`.
-- Dừng geolocation watch bằng `clearWatch()`.
-- Hủy Push subscription nếu người dùng tắt push theo thiết kế.
-- Dọn state và dữ liệu đã lưu theo retention policy.
-- Thu hồi session/token phía server khi logout hoặc access bị thu hồi.
-- Xóa extension permission qua browser UI hoặc cơ chế quản trị phù hợp nếu quyền thuộc extension.
+- Stop media streams with `track.stop()`.
+- Stop geolocation watches with `clearWatch()`.
+- Cancel Push subscriptions if the user disables push as designed.
+- Clean up stored state and data per retention policy.
+- Revoke server-side sessions/tokens on logout or access revocation.
+- Remove extension permissions through the browser UI or appropriate administrative controls if the permission belongs to an extension.
 
-Không dùng `navigator.permissions.revoke()` như giải pháp phổ quát; hỗ trợ API này đã thay đổi và không có mặt đồng nhất trên browser hiện đại. Với nhiều permission, người dùng phải thu hồi qua giao diện cài đặt browser/OS. Ứng dụng cần phát hiện trạng thái thay đổi và xử lý an toàn.
+Do not rely on `navigator.permissions.revoke()` as a universal solution; API support has changed and is not uniformly available across modern browsers. For many permissions, users must revoke via browser/OS settings UIs. Applications must detect state changes and handle them safely.
 
-## 12. Permission review theo vòng đời vận hành
+## 12. Permission reviews across the operational lifecycle
 
-Rà soát quyền nên diễn ra định kỳ và khi có thay đổi làm thay đổi bề mặt tấn công.
+Permission reviews should occur periodically and whenever changes alter the attack surface.
 
-Các thời điểm cần review:
+Triggers requiring review:
 
-- Trước release có thêm browser API, iframe, extension permission hoặc third-party integration.
-- Khi thêm origin, subdomain, CDN, analytics SDK hoặc vendor script.
-- Khi thay đổi role, OAuth scope, service account hoặc API authorization.
-- Khi thay đổi luồng login, SSO, cookie, token hoặc session.
-- Khi browser thay đổi privacy policy hoặc ngừng hỗ trợ một API.
-- Khi có incident, XSS, dependency compromise hoặc nghi ngờ lạm dụng quyền.
-- Khi nhân sự, vendor, tenant hoặc service owner thay đổi.
-- Theo chu kỳ review định kỳ được tổ chức quy định.
+- Before releases adding browser APIs, iframes, extension permissions, or third-party integrations.
+- When adding origins, subdomains, CDNs, analytics SDKs, or vendor scripts.
+- When changing roles, OAuth scopes, service accounts, or API authorization.
+- When modifying login, SSO, cookie, token, or session flows.
+- When browsers change privacy policies or deprecate an API.
+- Following incidents, XSS, dependency compromise, or suspected permission abuse.
+- When staff, vendors, tenants, or service owners change.
+- On the organization's scheduled periodic review cadence.
 
-### 12.1. Quy trình review
+### 12.1. Review workflow
 
-1. **Thu thập:** lấy permission inventory từ manifest, code, response header, IAM, OAuth provider và cấu hình triển khai.
-2. **Đối chiếu:** so sánh quyền đã khai báo với API/feature thực sự sử dụng và telemetry.
-3. **Đánh giá:** xác định phạm vi, dữ liệu, thời gian tồn tại, khả năng lạm dụng và tác động nếu bị chiếm.
-4. **Xác nhận owner:** yêu cầu nhóm sở hữu giải thích lý do nghiệp vụ và người phê duyệt.
-5. **Thu hẹp:** bỏ quyền thừa, giới hạn origin, frame, scope, role, method hoặc thời gian.
-6. **Kiểm thử:** xác minh quyền hợp lệ vẫn hoạt động và hành vi ngoài phạm vi bị từ chối.
-7. **Triển khai:** thay đổi theo release/configuration process có kiểm soát.
-8. **Giám sát:** theo dõi lỗi, quyền mới phát sinh, request bị từ chối và hành vi bất thường.
-9. **Ghi nhận:** lưu kết quả, exception, owner và ngày review tiếp theo.
+1. **Collect:** gather permission inventories from manifests, code, response headers, IAM, OAuth providers, and deployment configs.
+2. **Reconcile:** compare declared permissions against actually used APIs/features and telemetry.
+3. **Assess:** evaluate scope, data access, lifetime, abuse potential, and impact if compromised.
+4. **Confirm owners:** require owning teams to provide business justification and approvers.
+5. **Narrow:** remove excess permissions and restrict origins, frames, scopes, roles, methods, or durations.
+6. **Test:** verify legitimate permissions still work and out-of-scope actions are denied.
+7. **Deploy:** roll out changes through controlled release/configuration workflows.
+8. **Monitor:** watch for errors, newly appearing permissions, denied requests, and anomalous behavior.
+9. **Document:** store results, exceptions, owners, and next review dates.
 
-Không xóa quyền chỉ dựa trên việc không thấy request trong một khoảng thời gian ngắn. Hãy kiểm tra luồng hiếm, fallback, feature flag và yêu cầu pháp lý/nghiệp vụ trước khi thu hồi.
+Do not delete a permission solely because no requests appeared over a short window. Check rare flows, fallbacks, feature flags, and legal/business requirements before revoking.
 
-### 12.2. Xử lý exception
+### 12.2. Handling exceptions
 
-Một quyền rộng đôi khi cần thiết cho một tính năng đặc thù. Exception cần có:
+Broad permissions are occasionally needed for specialized features. Exceptions require:
 
-- Lý do cụ thể và phạm vi chính xác.
-- Người phê duyệt và owner chịu trách nhiệm.
-- Biện pháp bù trừ.
-- Thời hạn hoặc ngày xem xét lại.
-- Điều kiện thu hồi khi feature/vendor không còn dùng.
-- Test chứng minh quyền chỉ được dùng trong ngữ cảnh được duyệt.
+- Specific rationale and exact scope.
+- Approver and accountable owner.
+- Compensating controls.
+- Expiration or review date.
+- Revocation conditions once the feature/vendor is retired.
+- Tests proving the permission is only used in the approved context.
 
-Không để exception trở thành quyền vĩnh viễn không có owner.
+Never allow exceptions to become permanent ownerless permissions.
 
-## 13. Logging, monitoring và phát hiện lạm dụng
+## 13. Logging, monitoring, and abuse detection
 
-Ứng dụng nên ghi nhận sự kiện liên quan đến quyền ở mức tối thiểu cần thiết:
+Applications should log permission-related events at the minimal necessary level:
 
-- Feature bắt đầu yêu cầu permission và kết quả grant/deny nếu browser/API cung cấp.
-- Người dùng bật/tắt tính năng có dùng camera, microphone, location hoặc notifications.
-- Backend authorization denied, scope mismatch hoặc tenant boundary violation.
-- Extension permission thay đổi hoặc host mới được thêm qua release.
-- CSP/Permissions Policy violation nếu có cơ chế report phù hợp.
-- Push subscription tạo, rotate, hủy hoặc lỗi.
-- Quyền service account/API key được cấp, thay đổi hoặc thu hồi.
+- Feature initiates a permission request and grant/deny outcome if exposed by browser/API.
+- User enables/disables features using camera, microphone, location, or notifications.
+- Backend authorization denials, scope mismatches, or tenant boundary violations.
+- Extension permission changes or newly introduced hosts per release.
+- CSP/Permissions Policy violations where appropriate reporting exists.
+- Push subscription creation, rotation, cancellation, or errors.
+- Service account/API key permission grants, changes, or revocations.
 
-Không ghi tọa độ chính xác, nội dung clipboard, audio/video, token, cookie hoặc payload nhạy cảm chỉ để chứng minh permission được dùng. Thường chỉ cần event code, permission name, origin đã chuẩn hóa, feature, kết quả và correlation ID.
+Never log precise coordinates, clipboard contents, audio/video, tokens, cookies, or sensitive payloads merely to prove permission usage. Usually only event codes, permission names, normalized origins, features, outcomes, and correlation IDs are needed.
 
-### 13.1. Chỉ số vận hành
+### 13.1. Operational metrics
 
-Có thể theo dõi:
+Track:
 
-- Tỷ lệ grant/deny theo feature và browser family ở mức tổng hợp.
-- Số permission được yêu cầu nhưng feature không sử dụng sau khi được cấp.
-- Số iframe hoặc host mới xuất hiện trong inventory.
-- Tỷ lệ API bị từ chối do authorization/scope mismatch.
-- Số extension permission thay đổi theo release.
-- Số token/service account quá hạn hoặc chưa có owner.
-- Thời gian từ khi yêu cầu thu hồi đến khi xác minh đã thu hồi.
+- Aggregate grant/deny rates by feature and browser family.
+- Permissions requested where the feature goes unused after grant.
+- New iframes or hosts appearing in the inventory.
+- API denial rates from authorization/scope mismatches.
+- Extension permission changes per release.
+- Overdue or ownerless tokens/service accounts.
+- Time from revocation request to verified revocation.
 
-Không dùng tỷ lệ grant/deny để gây áp lực người dùng hoặc tự động yêu cầu lại quyền. Dữ liệu permission có thể tiết lộ đặc điểm thiết bị và hành vi; áp dụng aggregation, access control và retention phù hợp.
+Never use grant/deny metrics to pressure users or automatically re-prompt. Permission data can reveal device traits and user behavior; apply appropriate aggregation, access controls, and retention.
 
-## 14. Kiểm thử permission review
+## 14. Testing permission reviews
 
-Kiểm thử cần bao gồm cả trạng thái cho phép, từ chối, không hỗ trợ và thay đổi giữa chừng.
+Testing must cover granted, denied, unsupported, and mid-session revoked states.
 
-| Kịch bản | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | How to test | Expected outcome |
 | --- | --- | --- |
-| Permission chưa được hỏi | Mở feature lần đầu, chưa có grant. | App giải thích nhu cầu và chỉ gọi API sau thao tác người dùng phù hợp. |
-| Permission được cấp | Cấp quyền trong browser test context hoặc site settings. | Feature hoạt động đúng và chỉ dùng capability trong thời gian cần. |
-| Permission bị từ chối | Từ chối trong browser hoặc dùng fixture trạng thái denied. | App hiển thị fallback, không lặp prompt hoặc crash. |
-| Permission bị thu hồi | Thu hồi từ site settings trong khi app đang mở. | App nhận biết lỗi/thay đổi, dừng feature và cập nhật UI. |
-| API không hỗ trợ | Chạy trên browser không có API/descriptor. | App fallback an toàn; không coi unsupported là granted. |
-| OS/device từ chối | Browser báo lỗi khi thiết bị không sẵn sàng. | App xử lý lỗi riêng với permission denied. |
-| Iframe không được ủy quyền | Nhúng widget dưới policy chặn camera/geolocation. | Feature bị chặn trong frame dù người dùng có thể đã cấp quyền ở nơi khác. |
-| Iframe được ủy quyền | Header và `allow` giới hạn đúng origin. | Chỉ frame được chỉ định có thể yêu cầu feature theo browser policy. |
-| Extension host scope | Mở trang trong và ngoài match pattern. | Content script chỉ chạy ở host được cấp. |
-| Backend role | User thiếu role gọi endpoint trực tiếp. | Server từ chối dù browser UI có hiển thị nút hoặc cookie hợp lệ. |
-| OAuth scope | Token thiếu scope gọi API cần scope đó. | Resource server trả lỗi authorization; không dựa vào CORS. |
-| Logout/revoke | Logout rồi gọi lại API bằng session cũ. | Server từ chối; browser state và feature stream được dọn. |
+| Permission not yet prompted | Open feature for the first time with no prior grant. | App explains need and calls API only after appropriate user action. |
+| Permission granted | Grant permission in browser test context or site settings. | Feature works properly and uses capability only while needed. |
+| Permission denied | Deny in browser or use denied state fixture. | App shows fallback without re-prompting or crashing. |
+| Permission revoked | Revoke from site settings while app is open. | App detects error/change, stops feature, and updates UI. |
+| API unsupported | Run on browser lacking API/descriptor. | App falls back safely; never treats unsupported as granted. |
+| OS/device denied | Browser reports error when hardware is unavailable. | App handles error distinctly from permission denied. |
+| Un-delegated iframe | Embed widget under policy blocking camera/geolocation. | Feature is blocked in frame even if user granted elsewhere. |
+| Delegated iframe | Header and `allow` restrict to exact origin. | Only designated frame can request feature per browser policy. |
+| Extension host scope | Open pages inside and outside match patterns. | Content scripts execute only on granted hosts. |
+| Backend role | User lacking role calls endpoint directly. | Server denies even if browser UI shows button or cookie is valid. |
+| OAuth scope | Token lacking scope calls scope-gated API. | Resource server returns authorization error; does not rely on CORS. |
+| Logout/revoke | Log out then replay API call with old session. | Server rejects; browser state and feature streams are cleaned up. |
 
-### 14.1. Kiểm tra browser permission bằng Playwright
+### 14.1. Testing browser permissions with Playwright
 
-Playwright có thể cấp một số quyền cho browser context để test nhánh được phép. Danh sách permission được hỗ trợ tùy browser engine.
+Playwright can grant certain permissions to a browser context to test the allowed branch. Supported permissions vary by browser engine.
 
 ```ts
 import { test, expect } from "@playwright/test";
@@ -552,101 +552,101 @@ test("location feature works when geolocation is granted", async ({ browser }) =
 });
 ```
 
-Đây là fixture tọa độ giả lập. Không dùng vị trí thật của người kiểm thử. Test này xác minh nhánh grant; không chứng minh prompt UI hoặc hành vi từ chối. Dùng unit test cho nhánh permission denied, và manual/cross-browser test khi cần xác minh prompt hoặc site settings thực tế.
+These coordinates are a synthetic fixture. Never use a tester's real location. This test verifies the grant branch; it does not prove prompt UI or denial behavior. Use unit tests for the denied branch, and manual/cross-browser tests when real prompts or site settings must be verified.
 
-### 14.2. Kiểm tra Permissions Policy
+### 14.2. Testing Permissions Policy
 
-Tạo một fixture iframe có API feature cần kiểm tra. Cấu hình response header của parent để chặn feature, sau đó xác minh frame không thể sử dụng API. Chạy test tương ứng trên browser hỗ trợ feature đó.
+Create an iframe fixture calling the feature API under test. Configure the parent response header to block the feature, then verify the frame cannot use the API. Run the corresponding test in a browser supporting that feature.
 
-Ví dụ cấu hình server test:
+Example test server configuration:
 
 ```http
 Permissions-Policy: geolocation=()
 ```
 
-Với iframe được phép, cấu hình allowlist cho origin cụ thể và thuộc tính `allow` phù hợp. Test âm tính phải xác nhận frame ngoài allowlist vẫn bị chặn. Không chỉ assert header string; kiểm tra kết quả API và trạng thái UI.
+For permitted iframes, configure the allowlist for the specific origin and the corresponding `allow` attribute. Negative tests must confirm frames outside the allowlist remain blocked. Do not assert only header strings; verify API outcomes and UI states.
 
-### 14.3. Kiểm tra backend authorization
+### 14.3. Testing backend authorization
 
-Gọi API trực tiếp bằng test client với:
+Call APIs directly with a test client using:
 
-- User không có role.
-- Token thiếu scope.
-- User thuộc tenant khác.
-- Session đã revoke.
-- Resource ID hợp lệ nhưng không thuộc principal.
+- A user lacking the role.
+- A token lacking the scope.
+- A user from another tenant.
+- A revoked session.
+- A valid resource ID not belonging to the principal.
 
-Kết quả phải bị từ chối ở server. Đây là integration/API test; browser permission không thay thế được các kiểm tra này.
+The server must reject all of them. These are integration/API tests; browser permissions cannot substitute for these checks.
 
-## 15. Những lỗi thường gặp
+## 15. Common mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Yêu cầu mọi permission khi tải trang | Người dùng bị hỏi trước khi hiểu nhu cầu và dễ từ chối. | Yêu cầu theo thao tác rõ ràng, đúng feature. |
-| Nghĩ `granted` bảo đảm API luôn hoạt động | OS, thiết bị, policy hoặc trạng thái runtime vẫn có thể chặn. | Xử lý lỗi API thực tế và thiết bị unavailable. |
-| Nghĩ CORS là authorization | Origin được đọc response có thể bị cấp quá rộng; API vẫn cần authz. | Kiểm tra identity, role, scope và resource ở server. |
-| Nghĩ `Permissions-Policy` cấp quyền người dùng | Header chỉ giới hạn feature, không thay browser prompt. | Kiểm tra cả policy, user grant và API result. |
-| Ủy quyền mọi feature cho mọi iframe | Third-party frame có thể truy cập capability không cần thiết. | Allowlist frame origin và feature tối thiểu. |
-| Không dừng media/geolocation khi kết thúc | Thiết bị tiếp tục hoạt động hoặc vị trí tiếp tục được lấy. | Gọi `track.stop()` và `clearWatch()` khi kết thúc. |
-| Không xử lý permission revoke | UI vẫn giả định feature đang hoạt động. | Theo dõi thay đổi khi hỗ trợ và xử lý lỗi runtime. |
-| Coi `HttpOnly` là quyền truy cập API | Script vẫn có thể gửi request bằng cookie. | Bảo vệ CSRF, authorization và XSS riêng. |
-| Cấp host permission extension quá rộng | Extension có thể đọc hoặc thao tác trên nhiều website ngoài nhu cầu. | Dùng host hẹp, optional permission hoặc `activeTab`. |
-| Không review OAuth/service scopes | Service hoặc client giữ quyền lâu dài vượt nhu cầu. | Inventory owner, scope tối thiểu, expiry và revoke. |
-| Không có fallback khi user từ chối | Tính năng lỗi hoặc ứng dụng ép người dùng cấp quyền. | Thiết kế trải nghiệm degraded mode và nhập liệu thủ công khi phù hợp. |
-| Log dữ liệu thu được từ permission | Lộ vị trí, clipboard, media hoặc định danh nhạy cảm. | Log event metadata tối thiểu, không log payload. |
+| Requesting every permission on page load | Users are prompted before understanding the need and often deny. | Request upon explicit user action for the specific feature. |
+| Assuming `granted` guarantees the API always works | OS, hardware, policy, or runtime state can still block access. | Handle real API errors and unavailable hardware. |
+| Treating CORS as authorization | Allowed origins may be overly broad; APIs still need authz. | Verify identity, roles, scopes, and resources server-side. |
+| Assuming `Permissions-Policy` grants user permission | Header only restricts features; it does not replace browser prompts. | Check policy, user grants, and API results. |
+| Delegating every feature to every iframe | Third-party frames gain unnecessary capabilities. | Allowlist frame origins and minimal features. |
+| Not stopping media/geolocation on completion | Hardware stays active or location polling continues. | Call `track.stop()` and `clearWatch()` on completion. |
+| Not handling permission revocation | UI assumes the feature is still active. | Monitor changes where supported and handle runtime errors. |
+| Treating `HttpOnly` as API access control | Scripts can still issue requests carrying cookies. | Protect CSRF, authorization, and XSS independently. |
+| Granting overly broad extension host permissions | Extension can read or act across unnecessary websites. | Use narrow hosts, optional permissions, or `activeTab`. |
+| Not reviewing OAuth/service scopes | Services or clients retain long-lived excess privileges. | Inventory owners, minimize scopes, set expiries, and revoke. |
+| Lacking fallbacks when users deny | Feature breaks or app pressures users to grant permission. | Design degraded modes and manual input where appropriate. |
+| Logging data captured from permissions | Exposes location, clipboard, media, or sensitive identifiers. | Log minimal event metadata, never raw payloads. |
 
-## 16. Checklist permission review định kỳ
+## 16. Periodic permission review checklist
 
-### Browser API và user grant
+### Browser APIs and user grants
 
-- [ ] Mỗi browser permission có feature owner và lý do nghiệp vụ.
-- [ ] Permission chỉ được yêu cầu khi người dùng kích hoạt tính năng cần nó.
-- [ ] Ứng dụng xử lý `granted`, `prompt`, `denied` và `unsupported`.
-- [ ] Có fallback khi người dùng từ chối hoặc thu hồi quyền.
-- [ ] Camera/microphone stream và geolocation watch được dừng đúng lúc.
-- [ ] Không lưu/truyền dữ liệu thu được ngoài mục đích đã xác định.
+- [ ] Every browser permission has a feature owner and business rationale.
+- [ ] Permissions are requested only when the user triggers the feature needing them.
+- [ ] Application handles `granted`, `prompt`, `denied`, and `unsupported`.
+- [ ] Fallbacks exist when users deny or revoke permissions.
+- [ ] Camera/microphone streams and geolocation watches are stopped promptly.
+- [ ] Captured data is neither stored nor transmitted outside defined purposes.
 
-### Document, iframe và extension
+### Documents, iframes, and extensions
 
-- [ ] `Permissions-Policy` được cấu hình theo feature cần dùng.
-- [ ] Iframe chỉ nhận feature được ủy quyền và có origin allowlist rõ.
-- [ ] Iframe không tin cậy có sandbox phù hợp.
-- [ ] Extension `permissions`, `host_permissions` và `matches` ở mức tối thiểu.
-- [ ] Optional permission/`activeTab` được dùng khi phù hợp.
-- [ ] Message handler kiểm tra sender, frame, schema và action.
+- [ ] `Permissions-Policy` is configured according to actually used features.
+- [ ] Iframes receive only delegated features with explicit origin allowlists.
+- [ ] Untrusted iframes have appropriate `sandbox` attributes.
+- [ ] Extension `permissions`, `host_permissions`, and `matches` are minimized.
+- [ ] Optional permissions/`activeTab` are used where appropriate.
+- [ ] Message handlers validate senders, frames, schemas, and actions.
 
-### Backend và credential
+### Backend and credentials
 
-- [ ] Role, OAuth scope, audience và tenant permission có owner.
-- [ ] API kiểm tra authorization ở server cho từng resource/action.
-- [ ] Cookie có thuộc tính phù hợp và session có revoke path.
-- [ ] CORS không cấp origin rộng hơn nhu cầu và không được coi là authorization.
-- [ ] Token/service account/API key có expiry, rotation và quy trình thu hồi.
+- [ ] Roles, OAuth scopes, audiences, and tenant permissions have owners.
+- [ ] APIs enforce server-side authorization per resource/action.
+- [ ] Cookies have proper attributes and sessions have revocation paths.
+- [ ] CORS does not grant origins broader than needed and is never treated as authorization.
+- [ ] Tokens/service accounts/API keys have expiration, rotation, and revocation processes.
 
-### Vận hành và bằng chứng
+### Operations and evidence
 
-- [ ] Inventory có ngày review, owner và evidence.
-- [ ] Quyền mới được rà soát trước release hoặc tích hợp vendor.
-- [ ] Exception có approver, lý do, biện pháp bù trừ và ngày hết hạn/review.
-- [ ] Monitoring không ghi token, cookie, tọa độ, clipboard hoặc media payload.
-- [ ] Test grant, deny, revoke, unsupported và cross-browser đã chạy.
-- [ ] Có xác minh sau khi thu hồi quyền và cleanup dữ liệu liên quan.
+- [ ] Inventory records review dates, owners, and evidence.
+- [ ] New permissions are reviewed before releases or vendor integrations.
+- [ ] Exceptions specify approver, rationale, compensating controls, and expiration/review date.
+- [ ] Monitoring never logs tokens, cookies, coordinates, clipboard contents, or media payloads.
+- [ ] Tests for grant, deny, revoke, unsupported, and cross-browser behavior have run.
+- [ ] Post-revocation verification and related data cleanup are confirmed.
 
-## 17. Bài thực hành
+## 17. Hands-on exercise
 
-Thực hiện permission review cho một staging app có tính năng bản đồ, cuộc gọi video, notification, iframe bản đồ bên thứ ba và một extension hỗ trợ portal. Dùng account và dữ liệu giả.
+Conduct a permission review on a staging app featuring a map, video calls, notifications, a third-party map iframe, and a portal support extension. Use test accounts and synthetic data.
 
-1. Lập inventory quyền browser, iframe, extension, cookie và backend role/scope.
-2. Xác định feature owner, origin, scope, lifetime và lý do cho từng quyền.
-3. Kiểm tra ứng dụng chỉ yêu cầu geolocation khi người dùng bấm “Dùng vị trí của tôi”.
-4. Kiểm tra camera/microphone chỉ bật khi cuộc gọi bắt đầu và track được dừng khi kết thúc.
-5. Cấu hình `Permissions-Policy` để chặn feature không cần và chỉ ủy quyền geolocation cho iframe bản đồ được duyệt.
-6. Thử permission denied, unsupported và revoke; xác nhận ứng dụng có fallback.
-7. Rà soát extension manifest, thu hẹp host permission và kiểm tra message handler.
-8. Gọi API bằng user thiếu role hoặc token thiếu scope; xác nhận server từ chối.
-9. Kiểm tra cookie, CORS và CSP để bảo đảm không dùng chúng thay cho authorization.
-10. Kiểm tra log/telemetry không chứa tọa độ, clipboard, media payload, token hoặc cookie.
-11. Ghi nhận quyền thừa, đề xuất thu hẹp, owner, approver và ngày review tiếp theo.
-12. Chạy regression test cho grant, deny, revoke và các browser mục tiêu.
+1. Inventory browser, iframe, extension, cookie, and backend role/scope permissions.
+2. Identify feature owner, origin, scope, lifetime, and justification for each permission.
+3. Verify the app requests geolocation only when the user clicks "Use my location".
+4. Verify camera/microphone turn on only when a call starts and tracks are stopped when it ends.
+5. Configure `Permissions-Policy` to block unused features and delegate geolocation only to the approved map iframe.
+6. Test permission denied, unsupported, and revoked states; confirm the application provides fallbacks.
+7. Review the extension manifest, narrow host permissions, and audit message handlers.
+8. Call APIs with a user lacking the role or a token lacking the scope; confirm the server denies access.
+9. Check cookies, CORS, and CSP to ensure none are used in place of authorization.
+10. Verify logs/telemetry contain no coordinates, clipboard data, media payloads, tokens, or cookies.
+11. Document excess permissions, propose narrowing, assign owner, approver, and next review date.
+12. Run regression tests for grant, deny, revoke, and target browsers.
 
-Hoàn thành bài thực hành khi mọi quyền đều có mục đích, owner, phạm vi và cách thu hồi; browser chỉ cấp capability cho document/frame cần thiết; backend vẫn kiểm tra authorization độc lập; và ứng dụng xử lý an toàn khi người dùng từ chối hoặc thu hồi quyền.
+The exercise is complete when every permission has a purpose, owner, scope, and revocation path; the browser grants capabilities only to necessary documents/frames; the backend enforces authorization independently; and the application handles user denial or revocation safely.

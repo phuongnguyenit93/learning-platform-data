@@ -1,105 +1,105 @@
-# Cookie, session và dữ liệu chuyển tiếp sau chuyển hướng
+# Cookies, Sessions, and Flash Data Across Redirects
 
-HTTP được thiết kế theo mô hình request/response: mỗi request được xử lý độc lập và máy chủ không tự động nhớ những request trước đó đến từ cùng một người dùng. Tuy nhiên, ứng dụng web thường cần duy trì trạng thái đăng nhập, giỏ hàng, lựa chọn ngôn ngữ hoặc dữ liệu tạm của một quy trình nhiều bước. Cookie, session và dữ liệu chuyển tiếp sau redirect là những cơ chế thường được dùng để đáp ứng nhu cầu này.
+HTTP is designed around a request/response model: each request is processed independently, and the server does not automatically remember previous requests coming from the same user. However, web applications often need to maintain login state, shopping carts, language preferences, or temporary data across a multi-step flow. Cookies, sessions, and flash data across redirects are the mechanisms commonly used to satisfy this need.
 
-Trong mô hình **Model–View–Controller (MVC)**, Controller tiếp nhận request và điều phối phản hồi, Model quản lý trạng thái và quy tắc nghiệp vụ, còn View trình bày dữ liệu. Việc chọn nơi lưu trạng thái ảnh hưởng trực tiếp đến ranh giới giữa client và máy chủ, vòng đời dữ liệu, bảo mật và cách Controller xử lý chuyển hướng.
+In the **Model–View–Controller (MVC)** pattern, the Controller receives requests and coordinates responses, the Model manages state and business rules, and the View presents data. Choosing where to store state directly affects the boundary between client and server, data lifecycle, security, and how the Controller handles redirects.
 
-Cookie được lưu ở trình duyệt và được gửi kèm những request phù hợp. Session thường lưu dữ liệu ở phía máy chủ và dùng một mã định danh để liên kết các request. Flash attributes là dữ liệu ngắn hạn được chuyển từ một request sang request kế tiếp, thường dùng cùng mẫu Post/Redirect/Get (PRG). Ba khái niệm này có liên quan nhưng không thể thay thế cho nhau.
+Cookies are stored in the browser and sent along with matching requests. Sessions typically store data on the server side and use an identifier to link requests. Flash attributes are short-lived data passed from one request to the next, commonly used with the Post/Redirect/Get (PRG) pattern. These three concepts are related, yet not interchangeable.
 
-## 1. Vì sao ứng dụng web cần duy trì trạng thái?
+## 1. Why Do Web Applications Need to Maintain State?
 
-Hãy xem một người dùng đăng nhập rồi mở trang giỏ hàng. Khi chuyển sang trang thanh toán, ứng dụng cần biết người dùng nào đang thao tác và giỏ hàng nào cần được hiển thị. Nếu mỗi request hoàn toàn không có thông tin liên kết, ứng dụng không thể duy trì trải nghiệm liên tục.
+Consider a user who logs in and opens their shopping cart page. When navigating to the checkout page, the application needs to know which user is acting and which cart to display. If each request had zero linking information, the application could not maintain a continuous experience.
 
-Một số ví dụ về trạng thái:
+Examples of state include:
 
-- Danh tính người dùng đã xác thực.
-- Mã giỏ hàng hoặc mã phiên làm việc.
-- Ngôn ngữ và tùy chọn giao diện.
-- Dữ liệu bản nháp trong quy trình nhiều bước.
-- Thông báo “Đã lưu thành công” sau khi chuyển hướng.
-- Bộ lọc hoặc trang hiện tại của một danh sách.
+- Authenticated user identity.
+- Shopping cart ID or session ID.
+- Language and UI preferences.
+- Draft data in a multi-step workflow.
+- A "Saved successfully" notification after a redirect.
+- Filters or the current page of a list.
 
-Không phải mọi dữ liệu đều cần lưu lâu dài. Có dữ liệu chỉ cần tồn tại trong một request, có dữ liệu cần dùng trong một phiên làm việc, và có dữ liệu cần được lưu bền vững trong cơ sở dữ liệu. Chọn sai phạm vi có thể làm dữ liệu biến mất quá sớm, tồn tại quá lâu hoặc bị lộ ra ngoài.
+Not all data needs long-term storage. Some data needs to exist only for a single request, some for a single session, and some must be durably persisted in a database. Picking the wrong scope can cause data to vanish too early, linger too long, or be exposed.
 
-## 2. Cookie là gì?
+## 2. What Is a Cookie?
 
-Cookie là một mẩu dữ liệu nhỏ mà máy chủ yêu cầu trình duyệt lưu lại. Máy chủ gửi cookie trong header `Set-Cookie`; trình duyệt lưu cookie theo các thuộc tính được chỉ định và tự gửi lại trong header `Cookie` ở những request phù hợp.
+A cookie is a small piece of data that the server asks the browser to store. The server sends a cookie in the `Set-Cookie` header; the browser stores the cookie according to the specified attributes and automatically sends it back in the `Cookie` header on matching requests.
 
-Ví dụ, máy chủ gửi:
+For example, the server sends:
 
 ~~~http
 Set-Cookie: theme=dark; Path=/; Max-Age=2592000; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Ở các request tiếp theo thỏa mãn phạm vi cookie, trình duyệt có thể gửi:
+On subsequent requests matching the cookie's scope, the browser may send:
 
 ~~~http
 Cookie: theme=dark
 ~~~
 
-Cookie được lưu ở phía client. Vì vậy, người dùng có thể xóa hoặc sửa cookie thông qua trình duyệt hay công cụ phát request. Ứng dụng phải xem giá trị cookie là dữ liệu không đáng tin cậy, trừ khi nó được bảo vệ bằng cơ chế xác minh phù hợp. Ngay cả cookie đã ký hoặc mã hóa cũng cần kiểm tra thời hạn, mục đích và quyền truy cập.
+Cookies are stored on the client side. Therefore, users can delete or modify cookies via the browser or request-crafting tools. The application must treat cookie values as untrusted data unless protected by an appropriate verification mechanism. Even signed or encrypted cookies require checking expiration, purpose, and access permissions.
 
-### 2.1. Các thuộc tính quan trọng
+### 2.1. Important Attributes
 
-| Thuộc tính | Ý nghĩa | Lưu ý |
+| Attribute | Meaning | Notes |
 |---|---|---|
-| `Name=Value` | Tên và giá trị cookie | Không nên chứa dữ liệu bí mật dạng rõ |
-| `Expires` | Thời điểm cookie hết hạn | Dựa trên ngày giờ tuyệt đối |
-| `Max-Age` | Thời gian tồn tại tính bằng giây | Thường được ưu tiên khi cùng xuất hiện với Expires |
-| `Domain` | Phạm vi host được phép nhận cookie | Chỉ đặt khi thực sự cần chia sẻ giữa subdomain |
-| `Path` | Phạm vi đường dẫn request | Giới hạn nơi trình duyệt gửi cookie, không phải ranh giới bảo mật mạnh |
-| `Secure` | Chỉ gửi cookie qua kết nối HTTPS | Cần dùng cho cookie phiên trong môi trường HTTPS |
-| `HttpOnly` | JavaScript phía trình duyệt không đọc được cookie qua API thông thường | Giảm khả năng lấy cookie bằng XSS nhưng không ngăn XSS thực hiện hành động thay người dùng |
-| `SameSite` | Kiểm soát việc gửi cookie trong ngữ cảnh cross-site | Hỗ trợ giảm rủi ro CSRF, không thay thế toàn bộ cơ chế chống CSRF |
+| `Name=Value` | Cookie name and value | Should not contain plaintext secrets |
+| `Expires` | Timestamp when the cookie expires | Based on an absolute date and time |
+| `Max-Age` | Lifetime in seconds | Usually takes precedence when present alongside `Expires` |
+| `Domain` | Host scope permitted to receive the cookie | Set only when sharing across subdomains is genuinely needed |
+| `Path` | Request path scope | Limits where the browser sends the cookie; not a strong security boundary |
+| `Secure` | Send cookie only over HTTPS connections | Required for session cookies in HTTPS environments |
+| `HttpOnly` | Browser JavaScript cannot read the cookie via standard APIs | Reduces cookie theft via XSS, though does not prevent XSS from acting on the user's behalf |
+| `SameSite` | Controls sending cookies in cross-site contexts | Helps mitigate CSRF risks; does not replace full CSRF protection |
 
-Nếu không có `Expires` hoặc `Max-Age`, cookie thường là cookie phiên của trình duyệt và có thể bị xóa khi phiên trình duyệt kết thúc. Hành vi khôi phục phiên của trình duyệt có thể khiến thời điểm xóa thực tế khác nhau; không nên dùng điều này làm cơ chế bảo đảm thời hạn bảo mật.
+Without `Expires` or `Max-Age`, a cookie is typically a browser session cookie and may be removed when the browser session ends. Browser session-restore behavior can make actual deletion timing vary; do not rely on this as a security expiration guarantee.
 
-### 2.2. Cookie phù hợp để lưu gì?
+### 2.2. What Are Cookies Suitable For?
 
-Cookie thường phù hợp với dữ liệu nhỏ, ít nhạy cảm và cần được trình duyệt gửi tự động, ví dụ:
+Cookies are usually suited for small, low-sensitivity data that needs to be sent automatically by the browser, such as:
 
-- Tùy chọn giao diện như theme.
-- Locale hoặc ngôn ngữ hiển thị.
-- Mã định danh ngẫu nhiên của session.
-- Một số lựa chọn tiện ích có thể khôi phục.
+- UI preferences such as theme.
+- Display locale or language.
+- A random session identifier.
+- Minor convenience selections that can be restored.
 
-Cookie không phù hợp để lưu trực tiếp mật khẩu, OTP, thông tin thẻ, quyền quản trị hoặc dữ liệu nghiệp vụ có thể bị người dùng sửa. Cookie cũng có giới hạn kích thước và được gửi kèm request phù hợp, nên lưu dữ liệu lớn sẽ làm tăng kích thước request.
+Cookies are unsuitable for storing plaintext passwords, OTPs, card details, admin privileges, or business data that users could tamper with. Cookies also have size limits and are sent with matching requests, so storing large data inflates request size.
 
-## 3. Session là gì?
+## 3. What Is a Session?
 
-Session là cơ chế để ứng dụng duy trì trạng thái phía máy chủ giữa nhiều request. Khi người dùng bắt đầu một phiên, máy chủ tạo hoặc sử dụng một session và cấp cho trình duyệt một mã định danh. Trình duyệt thường giữ mã này trong cookie, ví dụ `JSESSIONID` trong ứng dụng Servlet.
+A session is a mechanism for an application to maintain server-side state across multiple requests. When a user begins a session, the server creates or uses a session and issues the browser an identifier. The browser typically stores this identifier in a cookie, such as `JSESSIONID` in Servlet applications.
 
-Luồng cơ bản:
+Basic flow:
 
-1. Trình duyệt gửi request chưa có session.
-2. Máy chủ tạo session và lưu dữ liệu phía server.
-3. Máy chủ gửi cookie chứa session ID.
-4. Trình duyệt gửi lại cookie ở các request phù hợp.
-5. Máy chủ dùng session ID để tìm dữ liệu session tương ứng.
-6. Khi session hết hạn hoặc bị hủy, dữ liệu session được giải phóng theo cơ chế của ứng dụng/container.
+1. Browser sends a request without a session.
+2. Server creates a session and stores data on the server side.
+3. Server sends a cookie containing the session ID.
+4. Browser sends the cookie back on matching requests.
+5. Server uses the session ID to look up the corresponding session data.
+6. When the session expires or is invalidated, session data is freed per the application/container mechanism.
 
 ~~~mermaid
 sequenceDiagram
-    participant B as Trình duyệt
-    participant S as Máy chủ ứng dụng
+    participant B as Browser
+    participant S as Application Server
     participant Store as Session Store
 
     B->>S: GET /login
-    S->>Store: Tạo session
-    Store-->>S: Session ID + dữ liệu
+    S->>Store: Create session
+    Store-->>S: Session ID + data
     S-->>B: Set-Cookie: JSESSIONID=...
     B->>S: POST /login + Cookie
-    S->>Store: Tìm session theo ID
-    Store-->>S: Session hiện tại
-    S->>Store: Cập nhật trạng thái xác thực
+    S->>Store: Look up session by ID
+    Store-->>S: Current session
+    S->>Store: Update authentication state
     S-->>B: Response
 ~~~
 
-Session ID là khóa tham chiếu đến trạng thái phía máy chủ, không phải bản thân toàn bộ dữ liệu session. Người dùng có thể nhìn thấy cookie chứa ID nhưng không nên có khả năng suy ra nội dung session từ ID đó.
+The session ID is a reference key to server-side state, not the entire session data itself. Users can see the cookie holding the ID, but must not be able to deduce session contents from that ID.
 
-### 3.1. Session trong Servlet
+### 3.1. Sessions in Servlets
 
-Servlet API cung cấp `HttpSession` để lưu dữ liệu gắn với một phiên:
+The Servlet API provides `HttpSession` to store data bound to a session:
 
 ~~~java
 @WebServlet("/cart")
@@ -123,74 +123,74 @@ public class CartServlet extends HttpServlet {
 }
 ~~~
 
-`request.getSession()` tạo session nếu chưa có. Nếu chỉ muốn lấy session hiện tại mà không tạo mới, dùng `request.getSession(false)`; kết quả có thể là `null`.
+`request.getSession()` creates a session if none exists. To obtain the current session without creating a new one, use `request.getSession(false)`; the result may be `null`.
 
-Không nên lưu đối tượng quá lớn, connection, request/response hoặc dữ liệu không thể serialize an toàn vào session. Session thường sống lâu hơn một request và có thể được chia sẻ giữa nhiều request hoặc node máy chủ.
+Do not store overly large objects, connections, request/response objects, or non-safely-serializable data in the session. Sessions usually outlive a single request and may be shared across multiple requests or server nodes.
 
-### 3.2. Session không phải cơ sở dữ liệu nghiệp vụ
+### 3.2. A Session Is Not a Business Database
 
-Session thích hợp cho trạng thái tạm gắn với phiên làm việc, không nên trở thành nơi lưu lâu dài mọi dữ liệu của ứng dụng. Ví dụ, giỏ hàng có thể được tham chiếu bằng cart ID trong session, nhưng dữ liệu giỏ hàng cần tồn tại qua nhiều thiết bị hoặc sau khi đăng xuất thường nên được lưu trong kho dữ liệu bền vững gắn với tài khoản.
+Sessions suit temporary state tied to a working session and should not become the long-term store for all application data. For instance, a shopping cart can be referenced by a cart ID in the session, while cart data that must survive across devices or after logout should normally be stored in a persistent data store linked to the account.
 
-Nếu session mất do hết hạn, restart hoặc xóa cache, ứng dụng không nên làm mất dữ liệu nghiệp vụ đã được xác nhận. Hãy xác định rõ dữ liệu nào là tạm thời và dữ liệu nào cần tồn tại độc lập với session.
+If a session is lost due to expiration, restart, or cache eviction, the application should not lose already-confirmed business data. Clearly separate what is temporary from what must exist independently of the session.
 
-## 4. Phân biệt Cookie và Session
+## 4. Distinguishing Cookies and Sessions
 
-| Tiêu chí | Cookie | Session |
+| Criterion | Cookie | Session |
 |---|---|---|
-| Nơi lưu chính | Trình duyệt | Phía máy chủ hoặc session store |
-| Dữ liệu được gửi qua mạng | Giá trị cookie được gửi theo request phù hợp | Thường chỉ gửi session ID trong cookie |
-| Người dùng có thể sửa trực tiếp | Có | Không thể sửa dữ liệu session phía server chỉ bằng cách sửa cookie ID |
-| Dung lượng | Nhỏ, giới hạn bởi trình duyệt và server | Phụ thuộc cấu hình lưu trữ, nhưng vẫn cần giới hạn |
-| Vòng đời | Theo Expires/Max-Age hoặc vòng đời trình duyệt | Theo timeout, invalidation và chính sách lưu trữ |
-| Ví dụ sử dụng | Theme, locale, session ID | Danh tính phiên, draft ngắn hạn, trạng thái quy trình |
-| Rủi ro chính | Giả mạo giá trị, bị đánh cắp, gửi tự động | Session hijacking, fixation, lưu quá nhiều dữ liệu, chia sẻ sai phạm vi |
+| Primary storage location | Browser | Server side or session store |
+| Data sent over the network | Cookie value sent with matching requests | Usually only the session ID is sent in a cookie |
+| Can the user modify directly? | Yes | Cannot modify server-side session data merely by editing the cookie ID |
+| Capacity | Small, bounded by browser and server | Depends on store configuration, yet still needs bounds |
+| Lifecycle | Per `Expires`/`Max-Age` or browser lifecycle | Per timeout, invalidation, and storage policy |
+| Usage examples | Theme, locale, session ID | Session identity, short-lived draft, workflow state |
+| Primary risks | Value tampering, theft, automatic transmission | Session hijacking, fixation, storing too much data, cross-scope sharing |
 
-Cookie và session thường phối hợp với nhau: cookie mang session ID, còn session store giữ trạng thái. Tuy nhiên, ứng dụng cũng có thể dùng session ID qua URL hoặc cơ chế khác; cách đó thường không được khuyến nghị vì ID có thể rò qua lịch sử, log hoặc referrer.
+Cookies and sessions usually work together: the cookie carries the session ID, while the session store holds the state. Applications can also pass session IDs in URLs or other mechanisms; however, that is generally discouraged because the ID can leak via history, logs, or referrers.
 
-## 5. Dữ liệu chuyển tiếp sau redirect là gì?
+## 5. What Is Flash Data Across Redirects?
 
-Trong ứng dụng web, sau khi xử lý một POST thành công, Controller thường chuyển hướng trình duyệt đến một URL khác. Mẫu này được gọi là **Post/Redirect/Get (PRG)**:
+In web applications, after successfully handling a POST, the Controller commonly redirects the browser to another URL. This pattern is called **Post/Redirect/Get (PRG)**:
 
-1. Trình duyệt gửi POST.
-2. Máy chủ xử lý thao tác.
-3. Máy chủ trả phản hồi redirect.
-4. Trình duyệt gửi GET đến URL đích.
-5. Trang kết quả được hiển thị.
+1. Browser sends a POST.
+2. Server processes the operation.
+3. Server returns a redirect response.
+4. Browser sends a GET to the target URL.
+5. The result page is displayed.
 
-PRG giúp người dùng refresh trang kết quả mà không gửi lại POST vừa thực hiện. Tuy nhiên, request GET là một request mới. Các thuộc tính model của request POST không tự động tồn tại ở request GET.
+PRG lets the user refresh the result page without resubmitting the POST they just performed. However, the GET request is a brand-new request. Model attributes from the POST request do not automatically carry over to the GET request.
 
-Có lúc cần chuyển một lượng dữ liệu nhỏ từ POST sang GET, chẳng hạn thông báo “Đã lưu hồ sơ”. Dữ liệu ngắn hạn đó thường được gọi là **flash data** hoặc **flash attributes**.
+Sometimes a small piece of data needs to move from POST to GET, such as a "Profile saved" message. That short-lived data is commonly called **flash data** or **flash attributes**.
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant B as Trình duyệt
-    participant C1 as Controller POST
+    actor User as User
+    participant B as Browser
+    participant C1 as POST Controller
     participant F as Flash Store
-    participant C2 as Controller GET
+    participant C2 as GET Controller
 
-    User->>B: Gửi biểu mẫu
+    User->>B: Submit form
     B->>C1: POST /profile
-    C1->>C1: Cập nhật hồ sơ
-    C1->>F: Lưu thông báo tạm
+    C1->>C1: Update profile
+    C1->>F: Save temporary message
     C1-->>B: Redirect /profile
     B->>C2: GET /profile
-    C2->>F: Lấy flash data
-    F-->>C2: Thông báo tạm
-    C2-->>B: HTML + thông báo
-    B-->>User: Hiển thị kết quả
+    C2->>F: Retrieve flash data
+    F-->>C2: Temporary message
+    C2-->>B: HTML + message
+    B-->>User: Display result
 ~~~
 
-Flash data có vòng đời ngắn, thường chỉ dành cho request kế tiếp phù hợp rồi bị loại bỏ sau khi được tiêu thụ. Nó phù hợp với thông báo thành công, cảnh báo hoặc lỗi ngắn sau redirect, không phải kho lưu trữ cho toàn bộ biểu mẫu hay dữ liệu nghiệp vụ.
+Flash data has a short lifecycle, usually intended only for the next matching request and discarded once consumed. It fits success notices, warnings, or brief errors after a redirect, not storage for entire forms or business data.
 
-## 6. Flash attributes trong Spring MVC
+## 6. Flash Attributes in Spring MVC
 
-Spring MVC cung cấp `RedirectAttributes` để truyền dữ liệu khi redirect. Có hai cách dùng cần phân biệt:
+Spring MVC provides `RedirectAttributes` to pass data across a redirect. Two usages should be distinguished:
 
-- `addAttribute(...)`: thêm thuộc tính vào URL redirect, thường thành path variable hoặc query parameter.
-- `addFlashAttribute(...)`: lưu dữ liệu tạm để request đích có thể nhận, không đưa dữ liệu đó vào URL.
+- `addAttribute(...)`: appends attributes to the redirect URL, typically as path variables or query parameters.
+- `addFlashAttribute(...)`: stores temporary data so the target request can receive it without putting that data in the URL.
 
-Ví dụ:
+Example:
 
 ~~~java
 @PostMapping("/profile")
@@ -206,7 +206,7 @@ public String updateProfile(
     profileService.update(form);
     redirectAttributes.addFlashAttribute(
             "successMessage",
-            "Hồ sơ đã được cập nhật."
+            "Profile has been updated."
     );
     return "redirect:/profile";
 }
@@ -217,36 +217,36 @@ public String profile() {
 }
 ~~~
 
-View đích có thể đọc flash attribute:
+The target View can read the flash attribute:
 
 ~~~html
 <div th:if="${successMessage}" th:text="${successMessage}"></div>
 ~~~
 
-Flash attributes thường được Spring lưu tạm bằng cơ chế FlashMap, thường dựa trên session ở ứng dụng web thông thường. FlashMap có thể gắn với đường dẫn và tham số của redirect để giảm khả năng dữ liệu bị tiêu thụ bởi request không liên quan. Chi tiết lưu trữ và cấu hình có thể phụ thuộc môi trường triển khai.
+Spring typically stores flash attributes temporarily via `FlashMap`, usually backed by the session in standard web applications. A `FlashMap` can be bound to the target redirect path and parameters to reduce the chance of data being consumed by an unrelated request. Storage details and configuration may depend on the deployment environment.
 
-Không nên dùng flash attribute để chuyển mật khẩu, OTP, token truy cập hoặc dữ liệu nhạy cảm. Cũng không nên dùng nó để chuyển một object lớn hoặc trạng thái cần tồn tại qua nhiều bước.
+Do not use flash attributes to pass passwords, OTPs, access tokens, or sensitive data. Nor should they be used to pass large objects or state that needs to survive across multiple steps.
 
-## 7. Chọn nơi lưu dữ liệu theo phạm vi và vòng đời
+## 7. Choosing Where to Store Data by Scope and Lifecycle
 
-Một câu hỏi thiết kế quan trọng là: dữ liệu cần tồn tại trong bao lâu và cần được chia sẻ ở đâu?
+A key design question is: how long does the data need to exist, and where does it need to be shared?
 
-| Phạm vi | Cơ chế phù hợp | Ví dụ |
+| Scope | Appropriate Mechanism | Examples |
 |---|---|---|
-| Trong một lần xử lý request | Request attribute hoặc model của request | Lỗi binding, dữ liệu render trang hiện tại |
-| Sang request GET kế tiếp | Flash attribute | Thông báo sau khi lưu thành công |
-| Trong một phiên làm việc | Session | Trạng thái đăng nhập, mã draft ngắn hạn |
-| Qua nhiều phiên hoặc thiết bị | Cơ sở dữ liệu hoặc kho lưu trữ bền vững | Đơn hàng, giỏ hàng gắn tài khoản, hồ sơ |
-| Cần client giữ tùy chọn nhỏ | Cookie | Theme, locale |
-| Cần chia sẻ giữa các hệ thống | API, token hoặc kho dữ liệu phù hợp | Reference ID hoặc trạng thái được quản lý bởi dịch vụ |
+| Within one request execution | Request attribute or request model | Binding errors, data to render the current page |
+| To the next GET request | Flash attribute | Notification after a successful save |
+| Within a working session | Session | Login state, short-lived draft ID |
+| Across sessions or devices | Database or durable store | Orders, account-bound cart, profile |
+| Client needs to keep a small preference | Cookie | Theme, locale |
+| Shared across systems | API, token, or appropriate data store | Reference IDs or service-managed state |
 
-Không nên chọn session chỉ vì nó tiện để lấy dữ liệu ở request sau. Hãy xem dữ liệu có cần tồn tại khi người dùng đóng trình duyệt, đăng nhập ở thiết bị khác hoặc khi máy chủ khởi động lại không.
+Do not choose the session merely because it is convenient to read data on the next request. Consider whether the data needs to survive when the user closes the browser, logs in on another device, or when the server restarts.
 
-## 8. Session trong Spring MVC
+## 8. Sessions in Spring MVC
 
-Spring MVC có thể làm việc với `HttpSession` trực tiếp hoặc dùng `@SessionAttributes` cho dữ liệu model cần giữ trong phạm vi một quy trình của Controller.
+Spring MVC can work with `HttpSession` directly or use `@SessionAttributes` for model data that needs to persist across a single Controller workflow.
 
-### 8.1. Dùng HttpSession trực tiếp
+### 8.1. Using `HttpSession` Directly
 
 ~~~java
 @PostMapping("/cart/items")
@@ -265,9 +265,9 @@ public String addItem(
 }
 ~~~
 
-Ví dụ này minh họa cách giữ một draft ngắn hạn. Trong ứng dụng thật, cần xác định rõ dữ liệu giỏ hàng có nên nằm trong session hay kho lưu trữ bền vững; đồng thời kiểm tra sản phẩm, giá và tồn kho từ nguồn tin cậy mỗi khi thực hiện thao tác nghiệp vụ.
+This example illustrates keeping a short-lived draft. In a real application, clarify whether cart data should reside in the session or a persistent store; also verify product, price, and stock from a trusted source whenever performing business operations.
 
-### 8.2. Dùng @SessionAttributes cho quy trình của Controller
+### 8.2. Using `@SessionAttributes` for a Controller Workflow
 
 ~~~java
 @Controller
@@ -306,20 +306,20 @@ public class CheckoutController {
 }
 ~~~
 
-`@SessionAttributes` yêu cầu Spring giữ các thuộc tính model được chỉ định trong session trong phạm vi quy trình Controller. Khi quy trình hoàn tất, `SessionStatus.setComplete()` báo cho Spring kết thúc việc lưu các thuộc tính đó. Nó không đồng nghĩa với việc hủy toàn bộ session HTTP hoặc đăng xuất người dùng.
+`@SessionAttributes` instructs Spring to keep the specified model attributes in the session for the duration of the Controller workflow. When the workflow completes, `SessionStatus.setComplete()` tells Spring to stop retaining those attributes. It does not invalidate the entire HTTP session or log the user out.
 
-Ví dụ trên được rút gọn để thể hiện cơ chế. Trong ứng dụng thực tế, cần có bước kiểm tra dữ liệu draft, xác thực quyền, xử lý lỗi nghiệp vụ và bảo đảm không dùng dữ liệu giá hoặc tồn kho cũ khi xác nhận cuối.
+The example above is simplified to demonstrate the mechanism. In a real application, you need draft validation, authorization checks, business error handling, and safeguards against using stale pricing or stock at final confirmation.
 
-## 9. Vòng đời session và quản lý đăng nhập
+## 9. Session Lifecycle and Login Management
 
-Session có thể kết thúc theo nhiều cách:
+A session can end in several ways:
 
-- Người dùng đăng xuất và ứng dụng chủ động invalidate session.
-- Session không hoạt động trong thời gian vượt quá timeout.
-- Quản trị viên hoặc hệ thống vận hành thu hồi session.
-- Session store bị xóa hoặc máy chủ mất trạng thái do cấu hình triển khai.
+- The user logs out and the application explicitly invalidates the session.
+- The session remains inactive past its timeout.
+- An administrator or operations system revokes the session.
+- The session store is cleared or the server loses state due to deployment configuration.
 
-Khi đăng xuất, nên hủy session hiện tại và xóa cookie session theo đúng cấu hình ứng dụng. Ví dụ Servlet:
+On logout, invalidate the current session and remove the session cookie according to application configuration. Servlet example:
 
 ~~~java
 @PostMapping("/logout")
@@ -332,55 +332,55 @@ public String logout(HttpServletRequest request) {
 }
 ~~~
 
-Container hoặc security framework thường quản lý cookie session. Nếu ứng dụng tự quản lý cookie, khi xóa cần gửi lại cookie cùng tên và phạm vi Domain/Path tương ứng với cookie ban đầu, đồng thời đặt thời hạn về quá khứ hoặc Max-Age bằng 0.
+The container or security framework typically manages the session cookie. If the application manages a cookie manually, deleting it requires sending a cookie with the exact same name, `Domain`, and `Path` as the original cookie, while setting its expiration in the past or `Max-Age` to `0`.
 
-### 9.1. Session timeout
+### 9.1. Session Timeout
 
-Timeout giới hạn thời gian session không hoạt động. Trong Servlet, có thể cấu hình timeout theo phút:
+Timeout limits how long a session can remain inactive. In Servlets, you can configure timeout in seconds (representing minutes of inactivity):
 
 ~~~java
 session.setMaxInactiveInterval(20 * 60);
 ~~~
 
-Giá trị trên minh họa 20 phút không hoạt động. Timeout cần cân bằng giữa trải nghiệm và mức độ nhạy cảm của ứng dụng. Hết timeout không nhất thiết đồng nghĩa với việc dữ liệu nghiệp vụ đã lưu bị xóa; chỉ trạng thái session tạm thời bị kết thúc.
+The value above illustrates 20 minutes of inactivity. Timeout must balance user experience against application sensitivity. Hitting a timeout does not mean persisted business data is deleted; only temporary session state is terminated.
 
-### 9.2. Session fixation
+### 9.2. Session Fixation
 
-Session fixation xảy ra khi kẻ tấn công khiến nạn nhân sử dụng một session ID mà kẻ tấn công đã biết. Sau khi đăng nhập, nếu ứng dụng tiếp tục dùng cùng ID, kẻ tấn công có thể lợi dụng nó.
+Session fixation occurs when an attacker tricks a victim into using a session ID known to the attacker. After login, if the application continues using the same ID, the attacker can exploit it.
 
-Sau khi xác thực hoặc nâng quyền, ứng dụng nên đổi session ID hoặc tạo session mới theo cơ chế bảo vệ của framework. Spring Security có chiến lược session fixation protection; nên dùng cấu hình được hỗ trợ thay vì tự xử lý bằng mã tùy tiện.
+After authentication or privilege escalation, the application should rotate the session ID or create a new session using the framework's protection mechanism. Spring Security provides session fixation protection strategies; use supported configuration rather than ad-hoc custom code.
 
-## 10. Bảo mật cookie và session
+## 10. Cookie and Session Security
 
-Session ID thường là một thông tin có giá trị cao: ai nắm được ID hợp lệ có thể có cơ hội sử dụng phiên của người dùng. Cần bảo vệ cả cookie lẫn trạng thái phía máy chủ.
+A session ID is high-value information: anyone holding a valid ID may be able to hijack the user's session. Protect both the cookie and server-side state.
 
-### 10.1. Dùng HTTPS và Secure
+### 10.1. Use HTTPS and `Secure`
 
-Cookie phiên nên được gửi qua HTTPS và gắn thuộc tính `Secure`. Nếu cookie bị gửi qua HTTP không mã hóa, người có khả năng quan sát mạng có thể đánh cắp session ID.
+Session cookies should be sent over HTTPS and marked with the `Secure` attribute. If a cookie is transmitted over unencrypted HTTP, anyone observing the network can steal the session ID.
 
-### 10.2. Dùng HttpOnly
+### 10.2. Use `HttpOnly`
 
-`HttpOnly` ngăn JavaScript đọc cookie qua `document.cookie` trong trình duyệt thông thường. Nó giúp giảm khả năng đánh cắp cookie bằng một số dạng XSS, nhưng không ngăn script độc hại thực hiện request thay người dùng trong trang đang bị khai thác. Vẫn cần phòng chống XSS.
+`HttpOnly` prevents JavaScript from reading the cookie via `document.cookie` in standard browsers. It helps reduce cookie theft via certain forms of XSS, though it does not stop malicious scripts from making requests on the user's behalf within the compromised page. XSS prevention is still required.
 
-### 10.3. Chọn SameSite phù hợp
+### 10.3. Choose `SameSite` Appropriately
 
-- `Strict`: hạn chế gửi cookie trong hầu hết ngữ cảnh điều hướng cross-site; có thể ảnh hưởng luồng liên kết từ bên ngoài.
-- `Lax`: thường cho phép cookie trong một số điều hướng top-level an toàn, đồng thời giảm nhiều request cross-site khác.
-- `None`: cho phép gửi cookie trong ngữ cảnh cross-site và yêu cầu `Secure` trong các trình duyệt hiện đại.
+- `Strict`: restricts sending cookies in almost all cross-site navigation contexts; may affect flows coming from external links.
+- `Lax`: generally allows cookies on certain safe top-level navigations while blocking many other cross-site requests.
+- `None`: allows sending cookies in cross-site contexts and requires `Secure` in modern browsers.
 
-Lựa chọn phụ thuộc vào luồng đăng nhập, tích hợp bên thứ ba và kiến trúc ứng dụng. SameSite là một lớp bảo vệ CSRF, không thay thế token CSRF hoặc kiểm tra Origin/Referer khi phù hợp.
+The choice depends on login flows, third-party integrations, and application architecture. `SameSite` is one layer of CSRF defense, not a replacement for CSRF tokens or `Origin`/`Referer` checks where appropriate.
 
-### 10.4. Không lưu dữ liệu nhạy cảm trong cookie dạng rõ
+### 10.4. Do Not Store Sensitive Data in Plaintext Cookies
 
-Không lưu mật khẩu, OTP, số thẻ hoặc quyền quản trị trực tiếp trong cookie. Mã hóa hoặc ký cookie cũng cần thiết kế khóa, thời hạn, thu hồi và chống phát lại phù hợp. Với trạng thái xác thực, nên dùng cơ chế session hoặc token được thiết kế cho mục đích đó.
+Do not store passwords, OTPs, card numbers, or admin roles directly in cookies. Even encrypted or signed cookies require proper key management, expiration, revocation, and replay protection. For authentication state, use a session or token mechanism designed for that purpose.
 
-### 10.5. Bảo vệ session store
+### 10.5. Protect the Session Store
 
-Session store cần được giới hạn quyền truy cập, bảo vệ mạng và có chính sách thời hạn. Không lưu dữ liệu nhạy cảm không cần thiết. Nếu dùng Redis hoặc một kho tập trung, cần xác thực, mã hóa đường truyền và kiểm soát truy cập phù hợp.
+The session store must have restricted access, network protection, and expiration policies. Do not store unnecessary sensitive data. If using Redis or a centralized store, ensure authentication, transport encryption, and proper access control.
 
-## 11. Cookie trong Jakarta Servlet và cấu hình thuộc tính
+## 11. Cookies in Jakarta Servlet and Attribute Configuration
 
-Với Servlet API, có thể tạo cookie như sau:
+With the Servlet API, a cookie can be created as follows:
 
 ~~~java
 Cookie themeCookie = new Cookie("theme", "dark");
@@ -391,11 +391,11 @@ themeCookie.setSecure(true);
 response.addCookie(themeCookie);
 ~~~
 
-Ví dụ này phù hợp với cookie tùy chọn giao diện trong ứng dụng chạy HTTPS. `HttpOnly` có thể không cần nếu client phải đọc cookie bằng JavaScript; tuy nhiên, nếu không có nhu cầu đó, nên bật. Với cookie session do container quản lý, hãy cấu hình thuộc tính trong Servlet container hoặc framework thay vì tạo cookie session thủ công.
+This example suits a UI preference cookie in an HTTPS application. `HttpOnly` may be omitted if the client must read the cookie via JavaScript; otherwise, enable it. For container-managed session cookies, configure attributes in the Servlet container or framework rather than creating session cookies manually.
 
-Tùy phiên bản Servlet API, cách thiết lập `SameSite` có thể khác. Một số phiên bản mới hỗ trợ thuộc tính cookie mở rộng; với phiên bản cũ, có thể cần cấu hình tại container hoặc reverse proxy. Không nên nối chuỗi header tùy tiện nếu framework đã cung cấp cơ chế cấu hình an toàn.
+Depending on the Servlet API version, configuring `SameSite` may vary. Newer versions support extended cookie attributes; on older versions, configuration at the container or reverse proxy may be needed. Avoid ad-hoc header string concatenation when the framework provides safe configuration APIs.
 
-Với Spring, có thể dùng `ResponseCookie` để tạo cookie ứng dụng:
+With Spring, `ResponseCookie` can be used to build application cookies:
 
 ~~~java
 ResponseCookie cookie = ResponseCookie.from("theme", "dark")
@@ -409,21 +409,21 @@ ResponseCookie cookie = ResponseCookie.from("theme", "dark")
 response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
 ~~~
 
-Không dùng ví dụ cookie theme này để tự triển khai session authentication. Cookie xác thực cần tuân theo cấu hình và vòng đời do security framework quản lý.
+Do not use this theme cookie example to hand-roll session authentication. Authentication cookies must follow the configuration and lifecycle managed by the security framework.
 
-## 12. Flash data, query parameter và session draft khác nhau thế nào?
+## 12. How Do Flash Data, Query Parameters, and Session Drafts Differ?
 
-Khi chuyển hướng, có nhiều cách truyền dữ liệu sang request tiếp theo. Cần chọn theo độ nhạy cảm và thời gian cần giữ.
+Across a redirect, there are several ways to pass data to the next request. Choose based on sensitivity and required lifespan.
 
-| Cơ chế | Dữ liệu nằm ở đâu | Vòng đời | Phù hợp với |
+| Mechanism | Where Data Lives | Lifecycle | Best Suited For |
 |---|---|---|---|
-| Query parameter | URL | Có thể tồn tại trong bookmark, history và log | Bộ lọc tìm kiếm, trang, tab, giá trị không nhạy cảm |
-| Flash attribute | Kho tạm phía server/framework | Thường dùng ở request kế tiếp phù hợp | Thông báo thành công, cảnh báo ngắn |
-| Session attribute | Session phía server | Đến khi xóa, timeout hoặc invalidate | Draft nhiều bước, trạng thái phiên |
-| Database draft | Kho dữ liệu bền vững | Theo chính sách nghiệp vụ | Quy trình dài, có thể tiếp tục trên thiết bị khác |
-| Cookie | Trình duyệt | Theo thời hạn cookie | Tùy chọn nhỏ cần giữ ở client |
+| Query parameter | URL | May persist in bookmarks, history, and logs | Search filters, page, tab, non-sensitive values |
+| Flash attribute | Temporary server/framework store | Usually used on the next matching request | Success messages, brief warnings |
+| Session attribute | Server-side session | Until removed, timed out, or invalidated | Multi-step drafts, session state |
+| Database draft | Durable data store | Per business policy | Long flows, resumable across devices |
+| Cookie | Browser | Per cookie expiration | Small client-held preferences |
 
-Ví dụ query parameter:
+Query parameter example:
 
 ~~~java
 redirectAttributes.addAttribute("page", 2);
@@ -431,128 +431,128 @@ redirectAttributes.addAttribute("sort", "createdAt");
 return "redirect:/orders";
 ~~~
 
-URL đích có thể chứa `?page=2&sort=createdAt`. Dữ liệu này có thể bookmark và chia sẻ, nhưng không nên chứa bí mật hoặc dữ liệu cá nhân nhạy cảm.
+The target URL may contain `?page=2&sort=createdAt`. This data is bookmarkable and shareable, so it must not contain secrets or sensitive personal data.
 
-Ví dụ flash attribute:
+Flash attribute example:
 
 ~~~java
 redirectAttributes.addFlashAttribute(
         "notice",
-        "Đơn hàng đã được tạo."
+        "Order has been created."
 );
 return "redirect:/orders/" + orderId;
 ~~~
 
-Ví dụ session draft:
+Session draft example:
 
 ~~~java
 session.setAttribute("checkoutDraft", draft);
 return "redirect:/checkout/shipping";
 ~~~
 
-Draft có thể được dùng qua nhiều request trong quy trình, nên cần kiểm soát quyền sở hữu, timeout, kích thước và thời điểm xóa.
+A draft may span multiple requests in a workflow, requiring control over ownership, timeout, size, and deletion timing.
 
-## 13. Chọn cơ chế theo tình huống
+## 13. Choosing Mechanisms by Scenario
 
-### Tình huống A: Ghi nhận ngôn ngữ người dùng
+### Scenario A: Remembering User Language
 
-Locale là tùy chọn nhỏ có thể lưu trong cookie nếu ứng dụng muốn duy trì lựa chọn qua nhiều phiên. Máy chủ cần xác thực giá trị locale theo danh sách được hỗ trợ, không dùng chuỗi tùy ý làm đường dẫn hoặc tên resource.
+Locale is a small preference that can be stored in a cookie if the application wants to retain it across sessions. The server must validate the locale value against a supported allowlist and never use arbitrary strings as file paths or resource names.
 
-### Tình huống B: Hiển thị thông báo sau khi lưu hồ sơ
+### Scenario B: Showing a Notification After Saving a Profile
 
-Dùng flash attribute để hiển thị “Hồ sơ đã cập nhật” sau redirect. Không cần tạo session draft lâu dài cho một thông báo chỉ xuất hiện một lần.
+Use a flash attribute to show "Profile updated" after a redirect. There is no need to create a long-lived session draft for a one-time notification.
 
-### Tình huống C: Duy trì trạng thái đăng nhập
+### Scenario C: Maintaining Login State
 
-Dùng cơ chế session hoặc security framework được cấu hình đúng. Cookie chỉ mang session ID hoặc credential token được thiết kế phù hợp; không lưu mật khẩu dạng rõ.
+Use a properly configured session or security framework mechanism. The cookie should carry only a session ID or properly designed credential token; never store plaintext passwords.
 
-### Tình huống D: Thanh toán nhiều bước
+### Scenario D: Multi-Step Checkout
 
-Dữ liệu chưa hoàn tất có thể được lưu trong draft phía server hoặc database, gắn với người dùng và có thời hạn. Không lưu CVV, OTP hoặc bí mật thanh toán trong session draft. Trước bước xác nhận cuối, phải tải lại và kiểm tra giá, tồn kho và quyền từ nguồn tin cậy.
+Incomplete data can be stored in a server-side draft or database, bound to the user and given an expiration. Do not store CVVs, OTPs, or payment secrets in a session draft. Before final confirmation, reload and verify prices, inventory, and permissions from trusted sources.
 
-### Tình huống E: Giữ bộ lọc danh sách đơn hàng
+### Scenario E: Preserving Order List Filters
 
-Nếu bộ lọc không nhạy cảm và cần bookmark/share, query parameter thường phù hợp hơn session. URL mô tả trạng thái tìm kiếm rõ ràng và có thể tải lại.
+If filters are non-sensitive and need bookmarking/sharing, query parameters are usually better than sessions. The URL describes search state clearly and can be reloaded.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-### Lưu quá nhiều dữ liệu vào session
+### Storing Too Much Data in the Session
 
-Session phình to khi chứa toàn bộ entity, danh sách lớn hoặc dữ liệu lặp. Điều này tăng bộ nhớ, chi phí replication và nguy cơ xung đột khi nhiều request đồng thời. Chỉ lưu dữ liệu tạm cần thiết hoặc mã tham chiếu.
+Sessions bloat when filled with entire entities, large lists, or duplicated data. This increases memory usage, replication overhead, and conflict risk across concurrent requests. Store only essential temporary data or reference IDs.
 
-### Dùng cookie làm nơi lưu trạng thái nghiệp vụ
+### Using Cookies to Store Business State
 
-Cookie có thể bị sửa và được gửi từ client. Không dùng cookie để quyết định giá, vai trò, quyền truy cập hoặc trạng thái đơn hàng nếu không có cơ chế xác minh và thiết kế phù hợp. Dữ liệu quan trọng cần được xác định ở phía máy chủ.
+Cookies can be altered and come from the client. Do not use cookies to determine prices, roles, permissions, or order statuses without proper verification and design. Critical data must be determined on the server side.
 
-### Đưa session ID vào URL
+### Putting Session IDs in URLs
 
-Session ID trong URL có thể xuất hiện trong lịch sử trình duyệt, log, bookmark và referrer. Hãy dùng cookie với thuộc tính bảo mật phù hợp cho ứng dụng web thông thường.
+Session IDs in URLs can appear in browser history, logs, bookmarks, and referrers. Use cookies with appropriate security flags for standard web applications.
 
-### Dùng flash attribute cho dữ liệu dài hạn
+### Using Flash Attributes for Long-Term Data
 
-Flash data thường chỉ tồn tại đến request đích phù hợp. Nếu người dùng cần tiếp tục quy trình sau nhiều trang hoặc nhiều ngày, hãy dùng session draft có quản lý vòng đời hoặc lưu draft bền vững.
+Flash data normally survives only until the matching target request. If users need to resume a workflow across multiple pages or days, use a lifecycle-managed session draft or a persistent draft.
 
-### Dùng session để thay thế cơ sở dữ liệu
+### Using Sessions as a Replacement for a Database
 
-Session có thể hết hạn hoặc bị xóa. Đơn hàng đã xác nhận, thanh toán và hồ sơ phải được lưu ở nơi bền vững theo yêu cầu nghiệp vụ.
+Sessions can expire or be cleared. Confirmed orders, payments, and profiles must be persisted in durable storage per business requirements.
 
-### Không xóa dữ liệu session sau khi hoàn tất
+### Failing to Clear Session Data Upon Completion
 
-Draft checkout hoặc trạng thái tạm có thể còn tồn tại sau khi hoàn tất, khiến request sau dùng lại dữ liệu cũ. Hãy xóa thuộc tính hoặc kết thúc phạm vi session attribute đúng lúc.
+Checkout drafts or temporary state can linger after completion, causing subsequent requests to reuse stale data. Remove attributes or mark `@SessionAttributes` status complete at the right time.
 
-### Tin rằng SameSite đủ để chống CSRF
+### Believing `SameSite` Alone Prevents CSRF
 
-SameSite giúp giảm một số request cross-site nhưng không phải cơ chế duy nhất. Cần dùng CSRF token và kiểm tra bảo mật phù hợp với cách xác thực và luồng ứng dụng.
+`SameSite` reduces certain cross-site requests but is not a complete defense on its own. Use CSRF tokens and security checks appropriate for the authentication method and application flows.
 
-### Không đổi session ID sau đăng nhập
+### Not Rotating Session IDs After Login
 
-Nếu session ID cũ được giữ sau khi quyền của người dùng thay đổi, ứng dụng có thể gặp rủi ro session fixation. Hãy dùng cơ chế bảo vệ session fixation của framework.
+If the old session ID is kept after user privileges change, the application may be exposed to session fixation. Use the framework's session fixation protection.
 
-## 15. Kiểm thử cookie, session và flash data
+## 15. Testing Cookies, Sessions, and Flash Data
 
-### Kiểm thử cookie
+### Cookie Testing
 
-- Cookie được gửi với đúng Path, Domain và thời hạn.
-- Cookie xác thực có Secure, HttpOnly và SameSite theo chính sách.
-- Cookie bị xóa bằng đúng tên và phạm vi đã tạo.
-- Giá trị cookie không hợp lệ bị từ chối hoặc bỏ qua an toàn.
+- Cookie is sent with the expected `Path`, `Domain`, and expiration.
+- Authentication cookies carry `Secure`, `HttpOnly`, and `SameSite` per policy.
+- Cookie deletion uses the exact same name and scope with which it was created.
+- Invalid cookie values are safely rejected or ignored.
 
-### Kiểm thử session
+### Session Testing
 
-- Request tiếp theo với session ID hợp lệ truy cập được trạng thái cần thiết.
-- Session không tồn tại được xử lý phù hợp.
-- Logout invalidate session.
-- Session timeout kết thúc trạng thái tạm.
-- Session ID được thay đổi theo chính sách sau xác thực/nâng quyền.
-- Dữ liệu draft không thể bị truy cập bởi người dùng khác.
+- Subsequent requests with a valid session ID access the expected state.
+- Missing or non-existent sessions are handled properly.
+- Logout invalidates the session.
+- Session timeout terminates temporary state.
+- Session ID changes according to policy after authentication/privilege elevation.
+- Draft data cannot be accessed by another user.
 
-### Kiểm thử flash attributes và PRG
+### Flash Attributes and PRG Testing
 
-- POST thành công redirect đến đúng URL.
-- GET kế tiếp nhận được thông báo flash.
-- Thông báo không xuất hiện lại sau khi đã tiêu thụ.
-- Dữ liệu không bị đưa vào URL khi dùng flash attribute.
-- Refresh trang đích không lặp lại thao tác POST.
+- Successful POST redirects to the correct URL.
+- Subsequent GET receives the flash message.
+- Message does not reappear after being consumed.
+- Data is not leaked into the URL when using flash attributes.
+- Refreshing the target page does not repeat the POST action.
 
-### Kiểm thử tích hợp
+### Integration Testing
 
-Kiểm tra luồng request qua security filter, Controller và session store. Với môi trường nhiều node, kiểm tra session có được chia sẻ hoặc định tuyến đúng theo cấu hình triển khai.
+Verify request flows through security filters, Controllers, and the session store. In multi-node environments, verify that sessions are shared or routed properly according to deployment configuration.
 
-## 16. Checklist review trạng thái và vòng đời
+## 16. State and Lifecycle Review Checklist
 
-- [ ] Mỗi loại dữ liệu có phạm vi và vòng đời được xác định rõ.
-- [ ] Cookie chỉ chứa dữ liệu nhỏ, không nhạy cảm hoặc token được thiết kế phù hợp.
-- [ ] Cookie session được cấu hình Secure, HttpOnly và SameSite theo yêu cầu.
-- [ ] Session ID không được đưa vào URL.
-- [ ] Session không chứa connection, request/response hoặc object lớn không cần thiết.
-- [ ] Trạng thái nghiệp vụ bền vững được lưu trong kho dữ liệu phù hợp.
-- [ ] Flash attributes chỉ dùng cho dữ liệu chuyển tiếp ngắn sau redirect.
-- [ ] Query parameter không chứa bí mật và có thể được bookmark khi cần.
-- [ ] Draft nhiều bước có kiểm tra quyền, timeout và cơ chế dọn dẹp.
-- [ ] Logout và session fixation protection được cấu hình.
-- [ ] CSRF được bảo vệ theo cơ chế phù hợp; SameSite chỉ là một lớp bổ sung.
-- [ ] Có kiểm thử vòng đời, phạm vi và quyền truy cập của dữ liệu.
+- [ ] Every data type has a clearly defined scope and lifecycle.
+- [ ] Cookies contain only small, non-sensitive data or properly designed tokens.
+- [ ] Session cookies are configured with `Secure`, `HttpOnly`, and `SameSite` as required.
+- [ ] Session IDs are never placed in URLs.
+- [ ] Sessions do not hold connections, request/response objects, or unnecessary large objects.
+- [ ] Durable business state is stored in an appropriate data store.
+- [ ] Flash attributes are used only for short transitional data after redirects.
+- [ ] Query parameters contain no secrets and can be bookmarked when needed.
+- [ ] Multi-step drafts enforce authorization checks, timeouts, and cleanup mechanisms.
+- [ ] Logout and session fixation protection are configured.
+- [ ] CSRF is protected via appropriate mechanisms; `SameSite` is only an additional layer.
+- [ ] Lifecycle, scope, and access control tests are in place.
 
-## Kết luận
+## Conclusion
 
-Cookie lưu dữ liệu nhỏ ở trình duyệt và được gửi tự động theo phạm vi; session duy trì trạng thái phía máy chủ qua một mã định danh; flash attributes chuyển dữ liệu ngắn hạn sang request kế tiếp, thường sau redirect theo PRG. Hãy chọn cơ chế dựa trên nơi lưu, độ nhạy cảm, thời gian tồn tại và nhu cầu chia sẻ. Cookie cần thuộc tính bảo mật phù hợp, session cần timeout và quản lý vòng đời, còn flash data chỉ nên chứa thông tin chuyển tiếp ngắn. Khi phân biệt rõ các phạm vi này, Controller có thể điều phối request và redirect mà không biến cookie hoặc session thành nơi lưu trữ tùy tiện cho toàn bộ trạng thái nghiệp vụ.
+Cookies store small pieces of data in the browser and are automatically sent according to scope; sessions maintain server-side state via an identifier; flash attributes pass short-lived data to the next request, commonly after a PRG redirect. Choose a mechanism based on storage location, sensitivity, lifespan, and sharing needs. Cookies require appropriate security attributes, sessions require timeouts and lifecycle management, and flash data should carry only brief transitional information. When these scopes are clearly separated, the Controller can coordinate requests and redirects without turning cookies or sessions into an arbitrary dumping ground for all business state.

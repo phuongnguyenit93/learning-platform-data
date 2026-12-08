@@ -1,39 +1,39 @@
-# Quản lý xung đột phiên bản và đồng bộ các mô-đun Netty
+# Managing Version Conflicts and Aligning Netty Modules
 
-Netty được chia thành nhiều artifact Maven/Gradle. Một ứng dụng có thể dùng trực tiếp `netty-transport`, `netty-codec-http` và `netty-handler`, đồng thời nhận thêm các artifact Netty thông qua framework hoặc thư viện nội bộ. Khi các nhánh dependency yêu cầu những phiên bản khác nhau, công cụ build phải chọn phiên bản đưa vào classpath. Nếu lựa chọn đó không tương thích với mã đã biên dịch hoặc các module còn lại, ứng dụng có thể biên dịch thành công nhưng lỗi khi khởi động hay xử lý request.
+Netty is split into multiple Maven/Gradle artifacts. An application may directly use `netty-transport`, `netty-codec-http`, and `netty-handler`, while also pulling in additional Netty artifacts through frameworks or internal libraries. When different dependency branches request different versions, the build tool must pick which version lands on the classpath. If that choice is incompatible with compiled code or the remaining modules, the application can compile cleanly yet fail at startup or while handling requests.
 
-Quản lý phiên bản Netty vì vậy cần được thực hiện trên toàn bộ dependency graph của từng ứng dụng. Mục tiêu là chọn một release đã được kiểm tra, áp dụng nhất quán cho các artifact Netty cùng dòng, hiểu rõ dependency bắc cầu nào đưa chúng vào và xác minh classpath thực tế lúc chạy.
+Netty version management must therefore be applied across the entire dependency graph of each application. The goal is to pick one tested release, apply it consistently across all Netty artifacts in the same line, understand which transitive dependencies pull them in, and verify the actual runtime classpath.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao một ứng dụng Netty có thể nhận nhiều phiên bản từ các dependency bắc cầu.
-- Dùng Netty BOM hoặc dependency constraints để đồng bộ các artifact trong Maven và Gradle.
-- Tổ chức cấu hình phiên bản dùng chung cho dự án nhiều module.
-- Phân tích dependency tree, chọn cách xử lý xung đột và tránh loại bỏ dependency một cách tùy tiện.
-- Kiểm tra native transport, classpath runtime và các lỗi liên kết thường gặp.
+- Explain why a Netty application can pull multiple versions from transitive dependencies.
+- Use the Netty BOM or dependency constraints to align artifacts in Maven and Gradle.
+- Organize shared version configuration for multi-module projects.
+- Analyze dependency trees, resolve conflicts, and avoid arbitrary dependency exclusions.
+- Check native transports, runtime classpaths, and common linkage errors.
 
-## 1. Vì sao các module Netty cần được đồng bộ?
+## 1. Why Must Netty Modules Be Aligned?
 
-Netty là một bộ thư viện mạng có cấu trúc module. Một số artifact thường gặp gồm:
+Netty is a modular networking suite. Common artifacts include:
 
-| Artifact | Vai trò khái quát |
+| Artifact | General Role |
 |---|---|
-| `netty-common` | Các kiểu dữ liệu, tiện ích và thành phần nền tảng dùng chung |
-| `netty-buffer` | `ByteBuf`, allocator và cơ chế quản lý bộ nhớ đệm |
-| `netty-transport` | `Channel`, `EventLoop`, bootstrap và các abstraction transport |
-| `netty-resolver` | API phân giải địa chỉ và tên miền |
-| `netty-codec` | Các abstraction encoder, decoder và codec |
-| `netty-handler` | Các handler và thành phần xử lý trong pipeline |
-| `netty-codec-http` | Codec cho HTTP và các giao thức liên quan |
-| `netty-resolver-dns` | Phân giải DNS qua Netty |
-| `netty-transport-native-epoll` | Transport native dựa trên epoll cho Linux |
-| `netty-transport-native-kqueue` | Transport native dựa trên kqueue cho macOS/BSD |
+| `netty-common` | Shared types, utilities, and foundational components |
+| `netty-buffer` | `ByteBuf`, allocators, and buffer memory management |
+| `netty-transport` | `Channel`, `EventLoop`, bootstrap, and transport abstractions |
+| `netty-resolver` | Address and domain-name resolution APIs |
+| `netty-codec` | Encoder, decoder, and codec abstractions |
+| `netty-handler` | Pipeline handlers and processing components |
+| `netty-codec-http` | Codecs for HTTP and related protocols |
+| `netty-resolver-dns` | DNS resolution via Netty |
+| `netty-transport-native-epoll` | Native transport based on epoll for Linux |
+| `netty-transport-native-kqueue` | Native transport based on kqueue for macOS/BSD |
 
-Danh sách trên chỉ là các module tiêu biểu; một ứng dụng chỉ cần khai báo những phần phục vụ chức năng của nó. Các module có quan hệ phụ thuộc với nhau. Chẳng hạn, codec cần các abstraction transport và buffer; handler có thể sử dụng codec và transport. Vì thế, chọn phiên bản riêng lẻ cho từng artifact có thể tạo ra một tổ hợp mà Netty chưa được phát hành hoặc kiểm tra như một release thống nhất.
+This list covers only representative modules; an application declares only the parts serving its needs. Modules depend on one another. For instance, codecs require transport and buffer abstractions; handlers may use codecs and transports. Picking separate versions per artifact can produce a combination Netty never released or tested as a cohesive whole.
 
-Giả sử dependency graph có các nhánh sau:
+Suppose a dependency graph has these branches:
 
 ```text
 gateway-service
@@ -44,47 +44,47 @@ gateway-service
     └── netty-transport: 4.1.c
 ```
 
-Mỗi thư viện có thể được phát triển và kiểm thử với một phiên bản Netty khác nhau. Maven hoặc Gradle sẽ giải quyết các yêu cầu đó theo quy tắc của công cụ build. Kết quả có thể là một phiên bản được chọn cho từng module, nhưng lựa chọn này không đảm bảo các API mà mọi dependency đã biên dịch đều tương thích với nhau.
+Each library may have been built and tested against a different Netty version. Maven or Gradle resolves those requests according to the build tool's rules. The outcome may assign one version per module, yet that choice does not guarantee all APIs each dependency compiled against remain mutually compatible.
 
-Các triệu chứng thường gặp gồm:
+Common symptoms include:
 
-- `NoSuchMethodError`: mã đã biên dịch gọi một method không tồn tại trong class được nạp lúc chạy.
-- `NoClassDefFoundError` hoặc `ClassNotFoundException`: class cần thiết không có trong classpath hoặc không thể khởi tạo do một lỗi trước đó.
-- `AbstractMethodError`: mã gọi một method mà implementation được nạp không cung cấp theo hợp đồng mà caller mong đợi.
-- `LinkageError`: JVM phát hiện sự không tương thích khi liên kết class hoặc method.
-- `UnsatisfiedLinkError`: native library không tải được, sai nền tảng hoặc không cung cấp symbol cần thiết.
+- `NoSuchMethodError`: compiled code invokes a method absent in the class loaded at runtime.
+- `NoClassDefFoundError` or `ClassNotFoundException`: a required class is missing from the classpath or failed to initialize due to a prior error.
+- `AbstractMethodError`: code calls a method that the loaded implementation does not provide per the caller's expected contract.
+- `LinkageError`: the JVM detects an incompatibility when linking classes or methods.
+- `UnsatisfiedLinkError`: a native library fails to load, targets the wrong platform, or lacks required symbols.
 
-Không phải mọi lỗi trên đều do xung đột phiên bản Netty. Tuy nhiên, khi lỗi xuất hiện sau khi thêm một SDK, nâng framework hoặc thay đổi dependency, việc kiểm tra các artifact Netty trong classpath là bước chẩn đoán quan trọng.
+Not every occurrence of these errors is caused by a Netty version conflict. However, when they surface after adding an SDK, upgrading a framework, or changing dependencies, inspecting Netty artifacts on the classpath is a primary diagnostic step.
 
-## 2. Hiểu cách công cụ build chọn phiên bản
+## 2. Understanding How Build Tools Pick Versions
 
 ### Maven
 
-Maven dùng dependency mediation để chọn phiên bản khi cùng một artifact xuất hiện qua nhiều nhánh. Quy tắc gần nhất trong cây dependency thường quyết định; nếu độ sâu bằng nhau, thứ tự khai báo có thể ảnh hưởng kết quả. `dependencyManagement` cho phép dự án quản lý phiên bản được áp dụng cho dependency trực tiếp và bắc cầu trong phạm vi project.
+Maven uses dependency mediation to pick a version when the same artifact appears across multiple branches. The nearest-definition rule in the dependency tree normally wins; at equal depth, declaration order can determine the outcome. `dependencyManagement` lets a project enforce managed versions across both direct and transitive dependencies within project scope.
 
-Điều này có nghĩa là chỉ nhìn vào phiên bản được khai báo trong một module là chưa đủ. Một thư viện có thể không khai báo Netty trực tiếp nhưng vẫn đưa `netty-handler` hoặc `netty-transport` vào ứng dụng thông qua dependency bắc cầu.
+This means inspecting only the versions declared in one module is insufficient. A library might not declare Netty directly yet still bring `netty-handler` or `netty-transport` into the application transitively.
 
 ### Gradle
 
-Với cấu hình mặc định, Gradle giải quyết xung đột phiên bản bằng cách chọn phiên bản cao hơn trong các yêu cầu tương thích mà nó thu thập được. Kết quả vẫn chịu ảnh hưởng của constraints, rich versions, platforms, resolution rules và metadata của dependency. Vì vậy, kết quả “phiên bản cao nhất” không tự động đồng nghĩa với một tổ hợp Netty đã được kiểm thử tương thích.
+By default, Gradle resolves version conflicts by selecting the highest compatible version among collected requests. Outcomes are still shaped by constraints, rich versions, platforms, resolution rules, and dependency metadata. Therefore, "highest version" does not automatically equal a tested, compatible combination of Netty modules.
 
-Gradle version catalog giúp tập trung tên và phiên bản dependency, nhưng chỉ khai báo alias trong catalog không tự động đồng bộ mọi dependency bắc cầu. Muốn quản lý một nhóm artifact cùng release, hãy dùng platform hoặc constraints.
+Gradle version catalogs centralize dependency coordinates and versions, but merely declaring aliases in a catalog does not align every transitive dependency. To manage an entire release group together, use a platform or constraints.
 
-### BOM giải quyết phần nào?
+### What Does a BOM Solve?
 
-BOM (Bill of Materials) là một POM mô tả các phiên bản dependency được quản lý như một bộ. Netty cung cấp artifact `io.netty:netty-bom`. Khi import BOM, dự án có thể dùng cùng một release cho các artifact Netty mà không lặp lại version ở từng dependency.
+A BOM (Bill of Materials) is a POM describing dependency versions managed as a cohesive set. Netty publishes the `io.netty:netty-bom` artifact. Importing the BOM allows a project to use one unified release across Netty artifacts without repeating versions on each dependency.
 
-BOM giúp đồng bộ quyết định phiên bản trong dependency graph của build. Nó không sửa được một ứng dụng đang nạp hai bản Netty từ hai classloader cô lập, không tự cung cấp native library cho hệ điều hành và cũng không đảm bảo một phiên bản Netty phù hợp với mọi framework. Những điều đó vẫn cần được kiểm tra riêng.
+A BOM aligns version decisions in the build's dependency graph. It does not fix an application loading two Netty versions from isolated classloaders, does not supply OS-specific native binaries by itself, and does not guarantee a chosen Netty version suits every framework. Those must still be verified separately.
 
-## 3. Đồng bộ Netty trong Maven
+## 3. Aligning Netty in Maven
 
-### 3.1. Khai báo một phiên bản tại POM gốc
+### 3.1. Declaring One Version in the Root POM
 
-Trong dự án nhiều module, đặt version property và import Netty BOM tại POM cha hoặc POM quản lý dependency chung:
+In multi-module projects, place the version property and import the Netty BOM in the parent POM or shared dependency-management POM:
 
 ```xml
 <properties>
-    <!-- Chọn release đã được dự án kiểm tra và phê duyệt. -->
+    <!-- Choose a release tested and approved by the project. -->
     <netty.version>4.1.118.Final</netty.version>
 </properties>
 
@@ -101,9 +101,9 @@ Trong dự án nhiều module, đặt version property và import Netty BOM tạ
 </dependencyManagement>
 ```
 
-Phiên bản trong ví dụ chỉ minh họa cú pháp. Khi áp dụng vào dự án thực tế, hãy chọn release đang được hỗ trợ và tương thích với Java runtime, framework cùng các thư viện tích hợp của dự án. Đừng sao chép một version minh họa mà không kiểm tra chính sách nâng cấp hiện hành.
+The version in this example illustrates syntax only. In real projects, choose a supported release compatible with your Java runtime, frameworks, and integrated libraries. Never copy an illustrative version blindly without checking current upgrade policies.
 
-Các module con khai báo dependency mà không lặp version:
+Child modules declare dependencies without repeating versions:
 
 ```xml
 <dependencies>
@@ -122,11 +122,11 @@ Các module con khai báo dependency mà không lặp version:
 </dependencies>
 ```
 
-Maven lấy version được quản lý từ BOM. Khi thêm một module Netty mới, hãy kiểm tra BOM của release đang dùng có quản lý artifact đó hay không. Nếu artifact không được BOM quản lý, cần quyết định version rõ ràng và xem xét lý do nó nằm ngoài bộ dependency chuẩn.
+Maven inherits managed versions from the BOM. When adding a new Netty module, verify whether the BOM for your release manages that artifact. If an artifact is not managed by the BOM, set its version explicitly and examine why it sits outside the standard set.
 
-### 3.2. Đặt BOM ở đúng cấp
+### 3.2. Placing the BOM at the Right Level
 
-Với Maven multi-module, cấu hình chung nên nằm trong parent POM được các module ứng dụng kế thừa. Cách này giúp các module như `gateway`, `tcp-client`, `admin-api` dùng cùng một chính sách phiên bản.
+In multi-module Maven builds, shared configuration should live in a parent POM inherited by application modules. This ensures modules like `gateway`, `tcp-client`, and `admin-api` share the same version policy.
 
 ```text
 platform-parent
@@ -138,18 +138,18 @@ platform-parent
 ├── tcp-client
 │   └── netty-transport
 └── admin-api
-    └── dependency bắc cầu từ framework
+    └── transitive dependencies from framework
 ```
 
-Hãy để parent quản lý version, còn module con khai báo các artifact mà nó thực sự sử dụng. Tránh đặt những version Netty khác nhau trong từng POM con vì cách đó làm chính sách bị phân tán và khó rà soát khi nâng cấp.
+Let the parent manage versions while child modules declare only the artifacts they actually use. Avoid overriding different Netty versions in individual child POMs, which fragments policy and makes upgrades hard to audit.
 
-Một lưu ý khi phát hành thư viện dùng lại: `dependencyManagement` trong parent POM nội bộ không tự động trở thành chính sách quản lý dependency của mọi ứng dụng tiêu thụ thư viện đó. Ứng dụng cuối cùng vẫn nên sở hữu quyết định alignment, hoặc tiêu thụ một BOM/platform được công bố rõ ràng. Thư viện dùng lại cần khai báo metadata dependency phù hợp để consumer có thể giải quyết graph một cách xác định.
+A note when publishing reusable libraries: `dependencyManagement` in an internal parent POM does not automatically govern dependency resolution in external applications consuming your library. The final application should still own alignment decisions or consume a published BOM/platform. Reusable libraries should declare clean dependency metadata so consumers can resolve the graph deterministically.
 
-### 3.3. Quản lý native transport
+### 3.3. Managing Native Transports
 
-Native transport là phần phụ thuộc thêm vào hệ điều hành và kiến trúc CPU. Ví dụ, ứng dụng có thể dùng epoll trên Linux hoặc kqueue trên macOS/BSD. Artifact native và classifier tương ứng phải phù hợp với môi trường triển khai.
+Native transports add dependencies on OS and CPU architecture. For example, an application may use epoll on Linux or kqueue on macOS/BSD. Native artifacts and classifiers must match the deployment environment.
 
-Ví dụ dependency Maven cho một môi trường Linux x86-64 có thể được khai báo như sau; version được kế thừa từ BOM nếu artifact/classifier được BOM quản lý:
+A Maven dependency example for Linux x86-64 can be declared as follows; the version is inherited from the BOM if that artifact/classifier is BOM-managed:
 
 ```xml
 <dependency>
@@ -160,15 +160,15 @@ Ví dụ dependency Maven cho một môi trường Linux x86-64 có thể đư�
 </dependency>
 ```
 
-Classifier và cách đóng gói native artifact có thể thay đổi theo release. Hãy kiểm tra metadata của đúng phiên bản Netty đang dùng và cấu hình profile theo môi trường build/deploy. Không đưa binary Linux vào image chạy macOS hoặc Windows. Nếu ứng dụng hỗ trợ nhiều nền tảng, hãy kiểm tra riêng từng profile hoặc cung cấp cấu hình runtime phù hợp.
+Classifiers and native packaging can change across releases. Check the metadata of the exact Netty version you use and configure build/deploy profiles per target environment. Never bundle Linux binaries into images running macOS or Windows. If supporting multiple platforms, test each profile separately or provide tailored runtime packaging.
 
-Nên có đường fallback NIO nếu ứng dụng yêu cầu khả năng chạy trên môi trường không hỗ trợ native transport. Việc fallback cần được kiểm tra và ghi log rõ ràng để đội vận hành biết transport nào đang hoạt động.
+Provide an NIO fallback if the application must run in environments lacking native transport support. Test and log the fallback clearly so operators know which transport is active.
 
-## 4. Đồng bộ Netty trong Gradle
+## 4. Aligning Netty in Gradle
 
-### 4.1. Dùng platform của Netty
+### 4.1. Using Netty's Platform
 
-Khai báo một version property ở build chung, sau đó import Netty BOM bằng `platform`:
+Declare a version property in shared build configuration, then import the Netty BOM via `platform`:
 
 ```kotlin
 val nettyVersion = "4.1.118.Final"
@@ -182,13 +182,13 @@ dependencies {
 }
 ```
 
-Đây là ví dụ minh họa; hãy thay version bằng release đã được dự án kiểm tra. Với dự án multi-project, có thể đưa version và platform vào convention plugin hoặc cấu hình build dùng chung để các subproject áp dụng cùng chính sách.
+This is an illustrative example; substitute a release vetted by your project. In multi-project builds, put the version and platform in a convention plugin or shared build script so all subprojects apply the same policy.
 
-`platform(...)` thêm các constraints từ BOM vào quá trình giải quyết dependency. Nếu cần áp đặt nghiêm ngặt hơn, Gradle có `enforcedPlatform(...)`; tuy nhiên, lựa chọn này có thể ép phiên bản xuống các dependency khác trong graph của ứng dụng tiêu thụ. Chỉ dùng khi dự án chủ động chấp nhận hành vi đó, đặc biệt thận trọng khi xây dựng thư viện được publish cho nhiều consumer.
+`platform(...)` adds constraints from the BOM into dependency resolution. When stricter enforcement is needed, Gradle offers `enforcedPlatform(...)`; however, this can force downgrades on other dependencies in a consuming application's graph. Only use it when intentionally accepting that behavior, and exercise special caution when publishing libraries consumed by downstream projects.
 
-### 4.2. Dùng constraints khi cần kiểm soát cụ thể
+### 4.2. Using Constraints When Fine-Grained Control Is Needed
 
-Nếu dự án có lý do cần quản lý một artifact riêng, có thể khai báo constraint:
+If a project has a reason to govern a specific artifact, declare a constraint:
 
 ```kotlin
 dependencies {
@@ -197,17 +197,17 @@ dependencies {
             version {
                 strictly(nettyVersion)
             }
-            because("Giữ netty-handler cùng release đã kiểm thử với các module Netty khác")
+            because("Keep netty-handler on the same tested release as other Netty modules")
         }
     }
 }
 ```
 
-Constraint không thay thế việc hiểu dependency graph. Nếu một số artifact Netty khác vẫn được chọn từ release khác, cần mở rộng cách quản lý hoặc dùng BOM để đồng bộ toàn bộ nhóm. Tránh thêm từng constraint rời rạc khi BOM đã mô tả đúng bộ phiên bản cần dùng.
+Constraints do not replace understanding the dependency graph. If other Netty artifacts still resolve from a different release, broaden management or use the BOM to align the whole group. Avoid adding scattered constraints when the BOM already describes the intended version set.
 
-### 4.3. Khóa dependency để build có thể tái lập
+### 4.3. Locking Dependencies for Reproducible Builds
 
-Sau khi chọn và kiểm thử một graph dependency, Gradle dependency locking có thể lưu các phiên bản đã giải quyết. Ví dụ:
+Once a dependency graph is chosen and tested, Gradle dependency locking can record resolved versions:
 
 ```kotlin
 dependencyLocking {
@@ -215,34 +215,34 @@ dependencyLocking {
 }
 ```
 
-Tạo hoặc cập nhật lock state bằng task phù hợp với quy trình build, ví dụ:
+Generate or update lock state using the task suited to your build workflow, for example:
 
 ```bash
 ./gradlew dependencies --write-locks
 ```
 
-Locking giúp các lần build sau không âm thầm thay đổi phiên bản do metadata hoặc dependency mới. Khi nâng Netty, cần chủ động cập nhật lock state, xem diff và chạy lại các kiểm tra runtime. Lock file là bằng chứng về graph đã được chọn, không phải bằng chứng rằng graph đó tương thích.
+Locking prevents subsequent builds from silently shifting versions due to updated metadata or new dependencies. When upgrading Netty, intentionally update lock state, review the diff, and re-run runtime checks. A lock file proves which graph was chosen—not that the graph is compatible.
 
-## 5. Quy trình tìm và xử lý xung đột
+## 5. Step-by-Step Workflow for Finding and Resolving Conflicts
 
-Hãy xử lý theo thứ tự để tìm được dependency đưa phiên bản không mong muốn vào ứng dụng.
+Work sequentially to pinpoint which dependency introduces an unwanted version.
 
-### Bước 1: Xác định cấu hình đang gặp lỗi
+### Step 1: Identify the Failing Configuration
 
-Ghi nhận module, task và môi trường xảy ra lỗi. Phân biệt lỗi ở compile classpath, test runtime, application runtime hay chỉ xuất hiện trong container triển khai. Một dependency có thể có mặt ở `testRuntimeClasspath` nhưng không có ở `runtimeClasspath`, hoặc ngược lại do scope/configuration khác nhau.
+Record the module, task, and environment where the error occurs. Distinguish failures on the compile classpath, test runtime, application runtime, or only inside deployment containers. A dependency may appear on `testRuntimeClasspath` but not `runtimeClasspath`, or vice versa, due to differing scopes/configurations.
 
-### Bước 2: In dependency tree
+### Step 2: Print the Dependency Tree
 
-Với Maven:
+With Maven:
 
 ```bash
 mvn dependency:tree -Dverbose -Dincludes=io.netty
 mvn help:effective-pom
 ```
 
-Lệnh đầu cho thấy các nhánh dependency Netty và những version bị loại do mediation. Lệnh thứ hai giúp kiểm tra cấu hình thực tế sau khi Maven hợp nhất parent POM, profile và `dependencyManagement`.
+The first command shows Netty dependency branches and versions omitted by mediation. The second inspects the effective configuration after Maven merges parent POMs, profiles, and `dependencyManagement`.
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -250,35 +250,35 @@ Với Gradle:
 ./gradlew dependencyInsight --dependency netty-transport --configuration runtimeClasspath
 ```
 
-`dependencyInsight` cho biết dependency nào yêu cầu artifact, version nào được chọn và rule/constraint nào ảnh hưởng quyết định. Thay `runtimeClasspath` bằng configuration đang cần điều tra, chẳng hạn `testRuntimeClasspath`, nếu lỗi chỉ xảy ra trong test.
+`dependencyInsight` shows which dependencies requested the artifact, which version won, and which rules/constraints influenced resolution. Swap `runtimeClasspath` for the failing configuration, such as `testRuntimeClasspath`, if the failure happens only in tests.
 
-### Bước 3: Tìm nguồn đưa Netty vào graph
+### Step 3: Trace the Source Introducing Netty into the Graph
 
-Đối chiếu từng nhánh với các thư viện tích hợp như HTTP client, RPC framework, reactive networking hoặc SDK của nhà cung cấp. Ghi lại:
+Map each branch back to integrating libraries like HTTP clients, RPC frameworks, reactive networking stacks, or vendor SDKs. Record:
 
-- Artifact Netty được yêu cầu.
-- Version được yêu cầu và version cuối cùng được chọn.
-- Dependency cha đưa artifact đó vào graph.
-- Module nào cần API tương ứng.
-- Version được framework hoặc SDK hỗ trợ theo tài liệu của nhà phát hành.
+- The requested Netty artifact.
+- Requested version versus finally selected version.
+- Parent dependency pulling that artifact into the graph.
+- Which modules need the corresponding API.
+- Versions supported by the framework or SDK per vendor documentation.
 
-Không nên chỉ nhìn vào một dòng `netty-all` hay `netty-handler`. Hãy xác định toàn bộ artifact `io.netty` hiện diện trong runtime graph và nguồn của chúng.
+Never look at just one `netty-all` or `netty-handler` line. Identify all `io.netty` artifacts present in the runtime graph and their origins.
 
-### Bước 4: Chọn release đích
+### Step 4: Choose the Target Release
 
-Chọn release theo các yếu tố: chính sách hỗ trợ và cập nhật bảo mật, phiên bản Java, framework tích hợp, API mà ứng dụng sử dụng, native transport và kết quả kiểm thử. Phiên bản cao hơn có thể chứa sửa lỗi mới nhưng vẫn cần xác nhận khả năng tương thích với các thư viện phụ thuộc.
+Select the release based on support and security-patch policies, Java version, integrated frameworks, APIs used by the application, native transports, and test results. A newer version may contain fixes yet still require verifying compatibility with dependent libraries.
 
-Không nâng một artifact đơn lẻ chỉ để làm mất cảnh báo xung đột. Hãy chọn một release Netty thống nhất, sau đó để BOM hoặc platform quản lý tất cả artifact được sử dụng.
+Never bump a single artifact solely to silence a conflict warning. Choose one unified Netty release, then let the BOM or platform govern all used artifacts.
 
-### Bước 5: Áp dụng alignment ở cấp ứng dụng
+### Step 5: Apply Alignment at the Application Level
 
-Import Netty BOM trong Maven hoặc Gradle platform trong Gradle. Nếu một dependency cụ thể vẫn không tương thích, xem xét nâng phiên bản thư viện cha, thay thế SDK hoặc chọn release Netty khác được cả hai bên hỗ trợ.
+Import the Netty BOM in Maven or the Netty platform in Gradle. If a specific dependency remains incompatible, consider upgrading the parent library, swapping the SDK, or picking another Netty release supported by both sides.
 
-### Bước 6: Chỉ exclude khi đã xác định dependency thay thế
+### Step 6: Exclude Only After Identifying the Replacement Dependency
 
-Maven có thể loại một dependency bắc cầu bằng `exclusions`; Gradle có `exclude`. Đây là công cụ xử lý một nhánh không mong muốn, không phải cách mặc định để làm dependency tree trông sạch hơn.
+Maven can drop a transitive dependency via `exclusions`; Gradle offers `exclude`. This is a surgical tool for removing an unwanted branch, not a default way to tidy up a dependency tree.
 
-Ví dụ Maven:
+Maven example:
 
 ```xml
 <dependency>
@@ -294,64 +294,64 @@ Ví dụ Maven:
 </dependency>
 ```
 
-Chỉ áp dụng exclusion nếu ứng dụng hoặc dependency khác cung cấp đúng artifact thay thế với version tương thích. Sau khi exclude, kiểm tra cả compile và runtime graph; nếu module bị loại chứa class mà thư viện cha thực sự cần, ứng dụng có thể chuyển từ lỗi version conflict sang `NoClassDefFoundError`.
+Apply an exclusion only when the application or another dependency supplies the exact replacement artifact at a compatible version. After excluding, inspect both compile and runtime graphs; if the excluded module contains classes the parent library genuinely requires, the app can trade a version conflict for a `NoClassDefFoundError`.
 
-### Bước 7: Xác minh lại graph và hành vi
+### Step 7: Re-verify Graph and Behavior
 
-Chạy lại dependency tree sau khi thay đổi. Xác nhận các artifact Netty cùng dòng đã được căn chỉnh, native artifact đúng nền tảng và không còn dependency ngoài dự kiến. Sau đó chạy kiểm thử module, integration test và đóng gói ứng dụng để xác minh classpath cuối cùng.
+Re-run the dependency tree after edits. Confirm Netty artifacts in the same line are aligned, native artifacts match the target platform, and no unexpected dependencies remain. Then run module tests, integration tests, and package the application to verify the final classpath.
 
-## 6. Đồng bộ trong dự án nhiều module và thư viện dùng chung
+## 6. Aligning Multi-Module Projects and Shared Libraries
 
-Một dự án có nhiều module Java thường có hai tầng quản lý:
+A multi-module Java project typically has two management tiers:
 
-1. **Tầng build chung:** nơi khai báo BOM/platform, version property, dependency constraints và lock state.
-2. **Tầng module:** nơi khai báo các artifact thực sự cần cho chức năng của module, không tự quyết định version riêng nếu đã có chính sách chung.
+1. **Shared build tier:** declares the BOM/platform, version properties, dependency constraints, and lock state.
+2. **Module tier:** declares only artifacts truly needed for the module's features, without setting custom versions when a shared policy exists.
 
-Ví dụ một cấu trúc Gradle:
+Example Gradle structure:
 
 ```text
 network-platform/
 ├── build-logic/
-│   └── convention plugin quản lý dependency chung
+│   └── convention plugin managing shared dependencies
 ├── gateway-service/
-│   └── dùng netty-codec-http và netty-handler
+│   └── uses netty-codec-http and netty-handler
 ├── tcp-client/
-│   └── dùng netty-transport
+│   └── uses netty-transport
 ├── protocol-library/
-│   └── dùng netty-codec
+│   └── uses netty-codec
 └── integration-tests/
-    └── kiểm tra giao tiếp giữa các module
+    └── tests communication across modules
 ```
 
-Các subproject nên nhận cùng platform từ build logic hoặc cấu hình gốc. Nếu mỗi subproject tự khai báo một BOM khác nhau, một ứng dụng ghép các module đó vẫn có thể gặp graph không nhất quán.
+Subprojects should inherit the same platform from build logic or root configuration. If each subproject declares a different BOM, an application combining those modules can still end up with an inconsistent graph.
 
-Khi `protocol-library` được publish để ứng dụng khác sử dụng, hãy xác định rõ chiến lược dependency của thư viện. Thư viện nên khai báo những artifact Netty mà API công khai của nó thực sự cần và công bố thông tin version/constraint phù hợp. Ứng dụng cuối cùng cần có quyền kiểm soát alignment với framework và SDK còn lại. Nếu tổ chức muốn mọi ứng dụng dùng cùng một bộ version, hãy publish một BOM hoặc Gradle platform dùng chung và yêu cầu các ứng dụng import nó.
+When `protocol-library` is published for other applications to consume, define the library's dependency strategy clearly. The library should declare the Netty artifacts its public API requires and publish appropriate version/constraint metadata. The final application must retain control over alignment with its remaining frameworks and SDKs. If an organization wants all applications on the same version set, publish a shared BOM or Gradle platform and have applications import it.
 
-Không cần ép các service độc lập trong những process khác nhau phải dùng cùng một version chỉ vì chúng nằm trong một repository. Điều cần đồng bộ là các artifact cùng tham gia một dependency graph và classloader của một ứng dụng. Các service vẫn cần tuân theo chính sách tương thích và cập nhật chung của tổ chức.
+There is no need to force independent services running in separate processes onto identical versions merely because they live in one repository. What must align are artifacts participating in the same dependency graph and classloader of a single application. Services still follow organization-wide compatibility and upgrade policies.
 
-## 7. Một số trường hợp dễ bị bỏ sót
+## 7. Cases Easily Overlooked
 
-### `netty-all` và các artifact module
+### `netty-all` and Modular Artifacts
 
-Không nên giả định rằng thêm `netty-all` sẽ giải quyết mọi khác biệt dependency. Cách đóng gói artifact tổng hợp có thể khác nhau giữa các dòng/release Netty, và native binary vẫn có thể cần artifact riêng. Tránh trộn một bản `netty-all` đóng gói class với các artifact module có cùng class nếu không hiểu rõ nội dung JAR; class trùng lặp có thể khiến kết quả phụ thuộc thứ tự classpath.
+Never assume adding `netty-all` resolves all dependency discrepancies. How fat/aggregate artifacts are packaged varies across Netty lines/releases, and native binaries may still require separate artifacts. Avoid mixing a class-bundled `netty-all` with individual modular artifacts containing the same classes unless you understand the JAR contents; duplicate classes cause classpath-order-dependent behavior.
 
-Ưu tiên khai báo các module cần dùng và quản lý chúng qua BOM. Nếu dự án chủ động dùng artifact tổng hợp, hãy kiểm tra nội dung JAR và dependency metadata của đúng release đó.
+Prefer declaring individual required modules and managing them via the BOM. If a project intentionally uses an aggregate artifact, inspect the JAR contents and dependency metadata for that exact release.
 
-### Netty native transport và `netty-tcnative`
+### Netty Native Transports and `netty-tcnative`
 
-`netty-transport-native-epoll`, `netty-transport-native-kqueue` và các native transport khác gắn với nền tảng hệ điều hành. Phiên bản artifact cần phù hợp với release Netty, classifier cần khớp OS/CPU và image triển khai cần chứa thư viện native tương thích.
+`netty-transport-native-epoll`, `netty-transport-native-kqueue`, and other native transports are bound to OS platforms. Artifact versions must match the Netty release, classifiers must match OS/CPU, and deployment images must contain compatible native libraries.
 
-`netty-tcnative` là dự án native liên quan đến TLS, được quản lý như dependency riêng. Không giả định version của `netty-tcnative` phải bằng version của Netty core. Hãy theo dõi ma trận tương thích và hướng dẫn của release tương ứng, rồi kiểm tra TLS thực tế trên môi trường triển khai.
+`netty-tcnative` is a separate native project for TLS, managed as an independent dependency. Never assume `netty-tcnative`'s version equals Netty core's version. Follow the compatibility matrix and release notes for your release, then test real TLS on the target deployment environment.
 
-### Shading và classloader
+### Shading and Classloaders
 
-Một số SDK có thể đóng gói hoặc relocate class Netty bên trong JAR riêng. Dependency tree thông thường không luôn thể hiện đầy đủ các class đã được shade. Ứng dụng plugin, container hoặc server có classloader cô lập cũng có thể nạp nhiều bản thư viện trong những phạm vi khác nhau.
+Some SDKs bundle or relocate Netty classes inside their own JARs. Standard dependency trees do not always reveal shaded classes. Plugin-based applications, containers, or servers with isolated classloaders can also load multiple library versions across separate scopes.
 
-Khi dependency tree trông nhất quán nhưng vẫn có lỗi liên kết, kiểm tra nội dung JAR, cấu hình shading, classloader và thứ tự nạp class. Alignment của Maven/Gradle chỉ kiểm soát graph mà build tool biết; nó không tự sửa class đã được đóng gói lại trong một artifact khác.
+When the dependency tree looks consistent yet linkage errors persist, inspect JAR contents, shading setups, classloaders, and classloading order. Maven/Gradle alignment controls only the graph known to the build tool; it cannot fix classes repackaged inside another artifact.
 
-## 8. Kiểm tra phiên bản Netty lúc chạy
+## 8. Checking Netty Versions at Runtime
 
-Dependency tree cho biết kết quả giải quyết ở thời điểm build. Có thể bổ sung log phiên bản được Netty nhận diện khi ứng dụng khởi động để hỗ trợ điều tra môi trường runtime:
+The dependency tree shows build-time resolution. You can add startup version logging as reported by Netty to assist runtime diagnostics:
 
 ```java
 import io.netty.util.Version;
@@ -368,28 +368,28 @@ public final class NettyVersionLogger {
 }
 ```
 
-Gọi `logVersions()` ở giai đoạn khởi tạo ứng dụng hoặc trong diagnostic endpoint nội bộ. Kết quả phụ thuộc các metadata phiên bản có mặt trên classpath và classloader đang được dùng. Nếu ứng dụng có nhiều classloader, hãy kiểm tra từ đúng classloader của thành phần gặp lỗi.
+Invoke `logVersions()` during application initialization or in an internal diagnostic endpoint. Output depends on version metadata present on the classpath and the active classloader. In multi-classloader apps, inspect from the classloader of the failing component.
 
-Thông tin runtime này bổ sung cho dependency tree; nó không thay thế việc xem dependency graph hoặc kiểm tra artifact đã được đóng gói trong JAR/container.
+This runtime check complements the dependency tree; it does not replace reading the dependency graph or inspecting artifacts packaged inside JARs/containers.
 
-## 9. Kiểm thử sau khi đồng bộ
+## 9. Testing After Alignment
 
-Sau mỗi lần thay đổi BOM hoặc version constraint, cần xác minh các lớp hành vi mà ứng dụng đang dùng:
+After every BOM or version-constraint change, verify the behavioral layers used by the application:
 
-| Phạm vi | Nội dung cần kiểm tra |
+| Scope | What to Verify |
 |---|---|
-| Dependency graph | Các artifact Netty trong runtime graph được căn chỉnh theo release đã chọn |
-| Compile | Mã của tất cả module biên dịch với API được quản lý |
-| Pipeline và codec | Encoder/decoder, thứ tự handler và xử lý frame hoạt động đúng |
-| Transport | Khởi tạo server/client, kết nối, đóng channel và xử lý lỗi hoạt động đúng |
-| ByteBuf | Reference counting, release và ownership không phát sinh leak hoặc double release |
-| TLS | Handshake, certificate, hostname verification và đóng kết nối hoạt động đúng |
-| Native | Native library được nạp trên đúng OS/CPU; fallback NIO hoạt động nếu được hỗ trợ |
-| Đóng gói | Runtime classpath trong artifact hoặc container giống với cấu hình đã kiểm tra |
+| Dependency graph | Netty artifacts in the runtime graph align to the chosen release |
+| Compile | All module sources compile against managed APIs |
+| Pipeline and codecs | Encoders/decoders, handler ordering, and framing work properly |
+| Transport | Server/client startup, connections, channel closing, and error handling work properly |
+| `ByteBuf` | Reference counting, release, and ownership cause no leaks or double releases |
+| TLS | Handshakes, certificates, hostname verification, and connection close work properly |
+| Native | Native libraries load on target OS/CPU; NIO fallback works if supported |
+| Packaging | Runtime classpath inside final artifacts or containers matches the tested setup |
 
-`EmbeddedChannel` hữu ích để kiểm thử handler và codec trong môi trường cô lập. Tuy nhiên, kiểm thử này không xác nhận native transport, socket hệ điều hành hoặc TLS handshake thực tế. Hãy bổ sung integration test khởi tạo server/client thật trên các profile triển khai cần hỗ trợ.
+`EmbeddedChannel` helps test handlers and codecs in isolation. However, it does not validate native transports, OS sockets, or real TLS handshakes. Add integration tests launching real servers/clients across supported deployment profiles.
 
-Với Maven, có thể thêm Enforcer `dependencyConvergence` vào CI để phát hiện dependency graph có nhiều version trên các đường dẫn khác nhau. Quy tắc này có thể phát hiện xung đột của cả dependency ngoài Netty, vì vậy cần xử lý các lỗi liên quan một cách có chủ đích.
+With Maven, consider adding Enforcer's `dependencyConvergence` rule in CI to catch dependency graphs resolving multiple versions across paths. This rule catches non-Netty conflicts too, so address reported issues deliberately.
 
 ```xml
 <plugin>
@@ -412,7 +412,7 @@ Với Maven, có thể thêm Enforcer `dependencyConvergence` vào CI để phá
 </plugin>
 ```
 
-Với Gradle, có thể cân nhắc `failOnVersionConflict()` cho các configuration cần kiểm soát chặt:
+With Gradle, consider `failOnVersionConflict()` on strictly controlled configurations:
 
 ```kotlin
 configurations.configureEach {
@@ -420,36 +420,36 @@ configurations.configureEach {
 }
 ```
 
-Rule này áp dụng cho mọi dependency conflict trong configuration, không chỉ Netty; nó có thể làm build thất bại vì xung đột ở thư viện khác. Dùng `dependencyInsight` để xác định nguyên nhân trước khi thay đổi resolution rule hoặc ép version.
+This rule applies to every dependency conflict in the configuration, not just Netty; it can fail builds due to conflicts in unrelated libraries. Use `dependencyInsight` to identify root causes before altering resolution rules or forcing versions.
 
-Trong CI, hãy chạy kiểm tra trên JDK, OS và kiến trúc CPU tương ứng với môi trường phát hành. Build thành công trên máy phát triển không chứng minh native library sẽ tải được trong container production.
+In CI, run checks on the JDK, OS, and CPU architecture matching the release target. A passing build on a developer workstation does not prove native libraries load inside production containers.
 
-## 10. Tình huống thực hành
+## 10. Hands-on Scenario
 
-Một ứng dụng `gateway-service` dùng `netty-codec-http`. Ứng dụng cũng tích hợp `internal-client`, thư viện này kéo `netty-handler` từ một release cũ hơn. Sau đó, một SDK bên thứ ba đưa `netty-transport` từ release mới hơn vào graph. Ứng dụng khởi động được nhưng khi xử lý một loại request nhất định lại phát sinh `NoSuchMethodError` trong một class Netty.
+A `gateway-service` application uses `netty-codec-http`. It also integrates `internal-client`, which pulls `netty-handler` from an older release. Later, a third-party SDK introduces `netty-transport` from a newer release into the graph. The application starts up, but when handling a specific request type it throws `NoSuchMethodError` inside a Netty class.
 
-Hãy xử lý theo quy trình sau:
+Follow this procedure:
 
-1. Chạy `mvn dependency:tree -Dverbose -Dincludes=io.netty` hoặc `dependencyInsight` tương ứng để tìm mọi nhánh đưa Netty vào runtime graph.
-2. Xác định class và method xuất hiện trong stack trace, artifact chứa class đó và phiên bản mà các dependency liên quan yêu cầu.
-3. Kiểm tra release Netty được framework và SDK hỗ trợ; chọn một release thống nhất đáp ứng các yêu cầu tương thích và bảo mật của ứng dụng.
-4. Import Netty BOM ở parent POM hoặc dùng Netty platform ở Gradle build chung.
-5. Nếu SDK không tương thích với release đã chọn, nâng SDK hoặc thay thế phiên bản SDK; chỉ exclude dependency Netty của SDK khi đã xác minh artifact thay thế đáp ứng đầy đủ yêu cầu.
-6. Kiểm tra lại runtime graph, log phiên bản lúc chạy và chạy integration test cho HTTP pipeline, kết nối, TLS cùng transport đang triển khai.
+1. Run `mvn dependency:tree -Dverbose -Dincludes=io.netty` or the equivalent `dependencyInsight` to find all branches pulling Netty into the runtime graph.
+2. Identify the class and method in the stack trace, which artifact contains that class, and what versions the involved dependencies request.
+3. Check Netty releases supported by your frameworks and SDKs; pick one unified release meeting compatibility and security requirements.
+4. Import the Netty BOM in the parent POM or use the Netty platform in the shared Gradle build.
+5. If an SDK is incompatible with the chosen release, upgrade or swap the SDK version; exclude the SDK's Netty dependency only after verifying the replacement satisfies all requirements.
+6. Re-inspect the runtime graph, log runtime versions, and run integration tests covering the HTTP pipeline, connections, TLS, and the deployed transport.
 
-**Câu hỏi tự kiểm tra:**
+**Self-Check Questions:**
 
-1. Vì sao một module khai báo Netty trực tiếp đúng version vẫn có thể chạy với một tổ hợp Netty không tương thích?
-2. Netty BOM khác gì so với việc khai báo cùng một version thủ công ở từng dependency?
-3. Vì sao `enforcedPlatform` hoặc `force` có thể gây tác động ngoài dự kiến khi publish một thư viện dùng chung?
-4. Khi nào cần kiểm tra native classifier và classloader bên cạnh dependency tree?
-5. `EmbeddedChannel` xác minh được những phần nào của pipeline, và những phần nào cần integration test với socket thật?
+1. Why can a module declaring a direct Netty dependency at the right version still run with an incompatible Netty combination?
+2. How does the Netty BOM differ from manually declaring the same version on each dependency?
+3. Why can `enforcedPlatform` or `force` cause unintended impact when publishing a shared library?
+4. When should you inspect native classifiers and classloaders in addition to the dependency tree?
+5. Which parts of a pipeline does `EmbeddedChannel` verify, and which parts require integration tests with real sockets?
 
-## Nguyên tắc áp dụng trong dự án
+## Project Adoption Principles
 
-- Quản lý các artifact Netty trong cùng một ứng dụng bằng một release đã được kiểm thử và một nguồn cấu hình phiên bản chung.
-- Dùng Netty BOM trong Maven hoặc Netty platform trong Gradle; không phân tán version riêng ở từng module con.
-- Kiểm tra runtime dependency graph sau khi thêm hoặc nâng framework, SDK và thư viện nội bộ.
-- Chỉ exclude dependency bắc cầu khi đã xác định rõ artifact thay thế và kiểm thử đầy đủ.
-- Kiểm tra native transport theo OS/CPU, quản lý `netty-tcnative` theo ma trận tương thích riêng và giữ đường fallback phù hợp.
-- Xác minh classpath trong artifact/container và chạy integration test trên môi trường triển khai mục tiêu.
+- Manage Netty artifacts within an application using a single vetted release and one shared version source.
+- Use the Netty BOM in Maven or the Netty platform in Gradle; never scatter custom versions across child modules.
+- Inspect the runtime dependency graph after adding or upgrading frameworks, SDKs, and internal libraries.
+- Exclude transitive dependencies only after identifying the replacement artifact and testing thoroughly.
+- Verify native transports by OS/CPU, manage `netty-tcnative` against its own compatibility matrix, and keep an appropriate fallback path.
+- Verify the classpath in the final artifact/container and run integration tests on the target deployment environment.

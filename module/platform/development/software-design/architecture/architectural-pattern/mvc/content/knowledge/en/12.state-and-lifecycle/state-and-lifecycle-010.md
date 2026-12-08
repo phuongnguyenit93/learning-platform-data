@@ -1,96 +1,96 @@
-# Hết phiên, tải lại trang và thao tác quay lại
+# Session Expiration, Page Reloads, and Back Navigation
 
-Trong ứng dụng web dùng Model–View–Controller (MVC), một màn hình có thể được mở trong thời gian dài, tải lại nhiều lần hoặc được khôi phục khi người dùng nhấn nút Back của trình duyệt. Trong khoảng thời gian đó, phiên đăng nhập có thể hết hạn, dữ liệu trên trang có thể đã cũ và một biểu mẫu có thể đã được gửi nhưng người dùng chưa nhận được phản hồi. Nếu ứng dụng không quản lý các tình huống này rõ ràng, người dùng có thể mất dữ liệu, gửi một hành động nhiều lần hoặc nhìn thấy trạng thái không còn đúng với máy chủ.
+In a web application using Model–View–Controller (MVC), a screen can stay open for a long time, be reloaded multiple times, or be restored when the user clicks the browser's Back button. During that time, the login session may expire, the data on the page may become stale, and a form may have already been submitted before the user received a response. If the application does not handle these situations explicitly, users can lose data, submit an action multiple times, or see state that no longer matches the server.
 
-Thiết kế vòng đời cần xác định trạng thái nào nằm ở trình duyệt, trạng thái nào nằm ở máy chủ, khi nào phải truy vấn lại và cách xử lý khi một request không còn được xác thực. Controller điều phối phản hồi theo từng tình huống; Model vẫn bảo vệ quy tắc và tính nhất quán; View thông báo rõ trạng thái hiện tại để người dùng biết bước tiếp theo.
+Lifecycle design must define which state lives in the browser, which state lives on the server, when to re-query, and how to handle requests that are no longer authenticated. The Controller coordinates responses for each scenario; the Model continues enforcing rules and consistency; the View clearly communicates the current state so users know what to do next.
 
-## 1. Những khái niệm cần phân biệt
+## 1. Concepts to Distinguish
 
-Một ứng dụng web thường có nhiều loại trạng thái tồn tại trong thời gian khác nhau:
+A web application usually has several types of state with different lifetimes:
 
-| Loại trạng thái | Nơi lưu thường gặp | Vòng đời |
+| Type of State | Common Storage | Lifecycle |
 |---|---|---|
-| Trạng thái nghiệp vụ | Cơ sở dữ liệu / Model | Theo vòng đời dữ liệu nghiệp vụ |
-| Phiên đăng nhập | Session phía máy chủ, cookie hoặc cơ chế token | Theo chính sách xác thực và thời hạn |
-| Trạng thái giao diện | DOM, JavaScript state, form state | Theo vòng đời trang hoặc component |
-| Dữ liệu cache | Bộ nhớ trình duyệt, cache HTTP, proxy | Theo chính sách cache và cơ chế hết hạn |
-| Dữ liệu tạm của request | Request attributes, flash attributes | Trong một request hoặc lần chuyển hướng kế tiếp |
-| Dữ liệu chưa lưu của biểu mẫu | Form trong trình duyệt, bộ nhớ tạm được kiểm soát | Có thể mất khi tải lại hoặc đóng trang |
+| Business state | Database / Model | Follows business data lifecycle |
+| Login session | Server-side session, cookie, or token mechanism | Follows authentication policy and lifetime |
+| UI state | DOM, JavaScript state, form state | Follows page or component lifecycle |
+| Cached data | Browser memory, HTTP cache, proxy | Follows cache policy and expiration mechanism |
+| Ephemeral request data | Request attributes, flash attributes | Within one request or the next redirect |
+| Unsaved form data | Form in the browser, controlled temporary store | May be lost on reload or page close |
 
-Không nên coi tất cả các loại trạng thái trên là một. Ví dụ, trang vẫn còn hiển thị tên người dùng không có nghĩa phiên đăng nhập còn hợp lệ. Một biểu mẫu vẫn còn giá trị sau khi nhấn Back không có nghĩa dữ liệu đó đã được lưu. Một trang được trình duyệt khôi phục từ bộ nhớ không có nghĩa dữ liệu bên trong vẫn mới nhất.
+Do not treat all of the above as a single category. For instance, a page still displaying a username does not mean the login session is still valid. A form still holding values after clicking Back does not mean that data was saved. A page restored from browser memory does not mean the data inside is still up to date.
 
-### Session và authentication timeout
+### Session and Authentication Timeout
 
-**Session** thường là vùng trạng thái phía máy chủ được liên kết với một session identifier, thường được trình duyệt gửi lại qua cookie. **Authentication timeout** là thời điểm thông tin xác thực không còn được chấp nhận theo chính sách của ứng dụng. Hai khái niệm có liên quan nhưng không nhất thiết trùng nhau: một ứng dụng có thể có idle timeout, absolute timeout, thời hạn token hoặc yêu cầu xác thực lại cho một thao tác nhạy cảm.
+A **session** is usually a server-side state area linked to a session identifier, typically sent back by the browser via a cookie. **Authentication timeout** is the point when credentials are no longer accepted under the application's policy. These two concepts are related but not necessarily identical: an application may enforce idle timeouts, absolute timeouts, token expirations, or re-authentication requirements for sensitive actions.
 
-- **Idle timeout:** phiên hết hạn sau một khoảng thời gian không có hoạt động được tính là hợp lệ.
-- **Absolute timeout:** phiên hết hạn sau một khoảng thời gian tối đa kể từ lúc được tạo, kể cả khi người dùng vẫn hoạt động.
-- **Token expiry:** access token hết hạn theo trường thời hạn; client có thể cần refresh token hoặc xác thực lại tùy thiết kế.
-- **Session invalidation:** máy chủ chủ động vô hiệu hóa phiên, ví dụ khi đăng xuất hoặc thu hồi quyền.
+- **Idle timeout:** the session expires after a period without valid activity.
+- **Absolute timeout:** the session expires after a maximum total duration since creation, even if the user remains active.
+- **Token expiry:** an access token expires per its expiration field; the client may need a refresh token or re-authentication depending on design.
+- **Session invalidation:** the server explicitly invalidates the session, such as on logout or privilege revocation.
 
-Thời hạn cụ thể phụ thuộc chính sách bảo mật và cấu hình. Không nên giả định mọi ứng dụng đều có cùng thời gian hết phiên hoặc mọi hoạt động trên trang đều gia hạn session.
+Exact lifetimes depend on security policy and configuration. Never assume every application has the same session duration or that every interaction on a page extends the session.
 
-## 2. Luồng tổng thể khi phiên hết hạn
+## 2. Overall Flow When a Session Expires
 
-Giả sử người dùng mở trang chi tiết đơn hàng, để tab đó trong một thời gian rồi nhấn nút xác nhận. Trình duyệt gửi request nhưng cookie phiên đã hết hạn. Máy chủ phải xác định request không còn được xác thực, trả phản hồi phù hợp và không thực hiện thay đổi nghiệp vụ.
+Suppose a user opens an order details page, leaves the tab open for a while, and then clicks confirm. The browser sends the request, but the session cookie has expired. The server must recognize that the request is no longer authenticated, return an appropriate response, and perform no business mutations.
 
 ```mermaid
 flowchart TD
-    U[Người dùng thao tác trên View] --> B[Trình duyệt gửi request]
-    B --> S{Phiên / thông tin xác thực còn hợp lệ?}
-    S -->|Có| C[Controller tiếp nhận]
-    C --> M[Model xử lý và kiểm tra quy tắc]
-    M --> R[Response thành công hoặc lỗi nghiệp vụ]
-    S -->|Không| E[Security layer từ chối request]
-    E --> F{Loại client}
-    F -->|HTML server-side| L[Redirect đăng nhập hoặc trang hết phiên]
-    F -->|API / SPA| A[401 hoặc mã lỗi xác thực]
-    R --> V[View hiển thị kết quả]
+    U[User interacts with View] --> B[Browser sends request]
+    B --> S{Session / credentials still valid?}
+    S -->|Yes| C[Controller receives request]
+    C --> M[Model processes and validates rules]
+    M --> R[Success or business error response]
+    S -->|No| E[Security layer rejects request]
+    E --> F{Client type}
+    F -->|Server-side HTML| L[Redirect to login or session-expired page]
+    F -->|API / SPA| A[401 or authentication error code]
+    R --> V[View displays result]
     L --> V
     A --> V
 ```
 
-Trong Spring Security, bộ lọc bảo mật thường kiểm tra xác thực trước khi request đi đến Controller. Vì vậy, không phải mọi request hết phiên đều được xử lý bởi một phương thức Controller cụ thể. Cần cấu hình entry point, access denied handler hoặc exception handler tương ứng với loại giao diện.
+In Spring Security, security filters typically verify authentication before a request reaches the Controller. Therefore, not every expired-session request is handled by a specific Controller method. Configure the entry point, access denied handler, or exception handler appropriate for each interface type.
 
-### Nguyên tắc quan trọng
+### Key Principles
 
-- Request không được xác thực không được thực hiện hành động nghiệp vụ.
-- Không coi dữ liệu hiển thị trong trình duyệt là bằng chứng phiên còn hợp lệ.
-- Phản hồi hết phiên cần phân biệt với lỗi validation, lỗi nghiệp vụ và lỗi máy chủ.
-- Sau khi người dùng đăng nhập lại, ứng dụng phải quyết định có thể tiếp tục thao tác hay cần tải lại và xác nhận dữ liệu.
-- Không chuyển hướng mù quáng đến một URL do client cung cấp mà chưa kiểm tra đích đến.
+- Unauthenticated requests must never execute business actions.
+- Never treat data displayed in the browser as proof that the session is still valid.
+- Session-expired responses must be distinct from validation errors, business errors, and server errors.
+- After the user logs back in, the application must decide whether the action can proceed or requires reloading and reconfirming data.
+- Never redirect blindly to a client-supplied URL without validating the destination.
 
-## 3. Xử lý hết phiên với trang HTML server-side
+## 3. Handling Session Expiration for Server-Rendered HTML Pages
 
-Với ứng dụng render HTML ở máy chủ, cách phổ biến là chuyển hướng người dùng đến trang đăng nhập hoặc trang thông báo phiên hết hạn. Trang đích có thể giải thích rằng phiên không còn hợp lệ và yêu cầu người dùng đăng nhập lại.
+In server-rendered HTML applications, a common approach is redirecting the user to the login page or a session-expired notice page. The destination page can explain that the session is no longer valid and prompt the user to log in again.
 
-Luồng minh họa:
+Illustrative flow:
 
-1. Người dùng gửi request từ trang đang mở.
-2. Security layer phát hiện chưa được xác thực.
-3. Ứng dụng lưu một đích quay lại an toàn nếu chính sách cho phép.
-4. Trình duyệt được chuyển đến trang đăng nhập.
-5. Sau khi đăng nhập thành công, ứng dụng kiểm tra đích quay lại và tải lại tài nguyên.
-6. Người dùng xác nhận lại hành động nếu dữ liệu hoặc điều kiện có thể đã thay đổi.
+1. User sends a request from an open page.
+2. The security layer detects the request is unauthenticated.
+3. The application saves a safe return destination if policy allows.
+4. The browser is redirected to the login page.
+5. After successful login, the application validates the return destination and reloads the resource.
+6. The user reconfirms the action if data or preconditions could have changed.
 
-Không nên tự động phát lại một POST thay đổi trạng thái chỉ vì người dùng vừa đăng nhập lại. Request cũ có thể đã đến máy chủ trước khi kết nối bị gián đoạn, hoặc trạng thái nghiệp vụ có thể đã thay đổi. Với hành động quan trọng, nên tải lại trạng thái hiện tại và để người dùng xác nhận lại.
+Do not automatically replay a state-mutating POST merely because the user just logged back in. The old request might have reached the server before a connection drop, or business state may have changed in the meantime. For critical actions, reload the current state and let the user confirm again.
 
-### Giữ đích quay lại an toàn
+### Keeping a Safe Return Destination
 
-Nếu ứng dụng muốn đưa người dùng trở lại trang trước đăng nhập, chỉ nên lưu một đường dẫn nội bộ đã được kiểm tra. Không sử dụng URL tùy ý từ query parameter làm đích redirect, vì có thể tạo lỗ hổng open redirect.
+If the application wants to bring the user back to their pre-login page, store only a validated internal path. Never use an arbitrary URL from a query parameter as a redirect target, as it can introduce an open redirect vulnerability.
 
-- Chỉ chấp nhận đường dẫn tương đối thuộc ứng dụng.
-- Dùng allowlist các route hợp lệ.
-- Loại bỏ scheme, host và các dạng URL không mong muốn.
-- Nếu không xác định được đích an toàn, chuyển đến trang mặc định sau đăng nhập.
+- Accept only relative paths belonging to the application.
+- Use an allowlist of valid routes.
+- Strip schemes, hosts, and unwanted URL forms.
+- If no safe destination can be determined, redirect to a default post-login page.
 
-Đích quay lại chỉ nên giúp điều hướng. Nó không phải dữ liệu đáng tin để bỏ qua kiểm tra quyền hoặc quy tắc nghiệp vụ.
+The return destination should only assist navigation. It is never trusted data to bypass permission checks or business rules.
 
-## 4. Xử lý hết phiên với API và SPA
+## 4. Handling Session Expiration for APIs and SPAs
 
-Với giao diện JavaScript hoặc ứng dụng di động, response HTML redirect có thể gây khó xử lý. Client thường mong đợi JSON nhưng lại nhận trang đăng nhập HTML, đôi khi với status 200 OK sau chuỗi redirect. Khi đó mã giao diện có thể cố parse HTML như JSON và hiển thị lỗi không rõ nguyên nhân.
+For JavaScript UIs or mobile apps, an HTML redirect response can be hard to handle. The client expects JSON, yet receives an HTML login page, sometimes with status `200 OK` after following redirects. The UI code may then try to parse HTML as JSON and display a confusing error.
 
-Một hợp đồng API nên trả status và cấu trúc lỗi nhất quán:
+An API contract should return a consistent status and error structure:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -101,21 +101,21 @@ Content-Type: application/problem+json
   "title": "Authentication required",
   "status": 401,
   "code": "SESSION_EXPIRED",
-  "detail": "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
+  "detail": "Your session has expired. Please sign in again."
 }
 ```
 
-Client có thể xử lý 401 ở một nơi chung:
+The client can handle `401` in a centralized place:
 
-- Dừng các thao tác yêu cầu xác thực tiếp theo.
-- Hiển thị thông báo phiên hết hạn.
-- Điều hướng đến luồng đăng nhập hoặc mở hộp thoại xác thực.
-- Sau khi xác thực lại, tải lại dữ liệu cần thiết.
-- Không tự động phát lại mọi request POST/PUT/PATCH/DELETE.
+- Stop subsequent operations that require authentication.
+- Display a session-expired message.
+- Navigate to the login flow or open a re-authentication dialog.
+- After re-authenticating, reload required data.
+- Never automatically replay arbitrary `POST`/`PUT`/`PATCH`/`DELETE` requests.
 
-401 Unauthorized biểu thị request thiếu thông tin xác thực hợp lệ. 403 Forbidden biểu thị người dùng đã được xác thực nhưng không được phép thực hiện hành động. Không nên dùng hai mã này thay thế nhau vì client cần biết nên yêu cầu đăng nhập lại hay thông báo không đủ quyền.
+`401 Unauthorized` indicates the request lacks valid authentication credentials. `403 Forbidden` indicates the user is authenticated but not permitted to perform the action. Never use these two codes interchangeably, because the client needs to know whether to prompt for re-login or show an insufficient-permissions message.
 
-### Ví dụ xử lý phản hồi ở client
+### Client-Side Response Handling Example
 
 ```javascript
 async function loadOrder(orderId) {
@@ -144,40 +144,40 @@ async function loadOrder(orderId) {
 }
 ```
 
-Đây là ví dụ minh họa; trong ứng dụng thật, logic xử lý lỗi xác thực nên được dùng chung ở HTTP client hoặc middleware để mọi màn hình có hành vi thống nhất. Không đưa token, cookie hoặc thông tin xác thực vào thông báo hiển thị hay log phía trình duyệt.
+This is an illustrative example; in a real application, authentication error handling should be centralized in an HTTP client or middleware so every screen behaves consistently. Never expose tokens, cookies, or credentials in displayed messages or browser logs.
 
-## 5. Tải lại trang và mẫu Post/Redirect/Get
+## 5. Page Reloads and the Post/Redirect/Get Pattern
 
-Người dùng có thể nhấn Refresh sau khi xem trang hoặc sau khi gửi biểu mẫu. Nếu response cuối cùng là kết quả trực tiếp của một POST, trình duyệt có thể hỏi người dùng có muốn gửi lại biểu mẫu hay không. Nếu người dùng đồng ý, hành động có thể được gửi lần nữa.
+A user may click Refresh while viewing a page or right after submitting a form. If the final response came directly from a POST, the browser may ask whether to resubmit the form. If the user confirms, the action can be sent a second time.
 
-Mẫu **Post/Redirect/Get (PRG)** giải quyết phần lớn tình huống này:
+The **Post/Redirect/Get (PRG)** pattern addresses most of this scenario:
 
-1. Trình duyệt gửi POST để tạo hoặc thay đổi dữ liệu.
-2. Máy chủ xác thực, kiểm tra và xử lý nghiệp vụ.
-3. Khi xử lý thành công, Controller trả redirect đến một URL GET.
-4. Trình duyệt gửi GET và nhận trang kết quả.
-5. Refresh trang kết quả chỉ gửi lại GET.
+1. Browser sends a POST to create or modify data.
+2. Server authenticates, validates, and processes business logic.
+3. On success, the Controller returns a redirect to a GET URL.
+4. Browser sends a GET and receives the result page.
+5. Refreshing the result page merely resends the GET.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant Controller
     participant Service as Application service
     participant Model
-    User->>Browser: Gửi biểu mẫu
+    User->>Browser: Submit form
     Browser->>Controller: POST /orders/42/confirm
     Controller->>Service: confirm(command)
-    Service->>Model: Kiểm tra và thay đổi trạng thái
-    Model-->>Service: Lưu thành công
-    Service-->>Controller: Hoàn tất sau transaction
+    Service->>Model: Validate and update state
+    Model-->>Service: Saved successfully
+    Service-->>Controller: Completed after transaction
     Controller-->>Browser: 303 See Other /orders/42
     Browser->>Controller: GET /orders/42
     Controller-->>Browser: 200 OK + HTML
-    Browser-->>User: Hiển thị trang kết quả
+    Browser-->>User: Display result page
 ```
 
-Ví dụ Controller Spring MVC:
+Spring MVC Controller example:
 
 ```java
 @PostMapping("/{id}/confirm")
@@ -197,42 +197,42 @@ public String confirm(
     );
 
     redirectAttributes.addFlashAttribute(
-        "message", "Đơn hàng đã được xác nhận"
+        "message", "Order has been confirmed"
     );
     return "redirect:/orders/" + id;
 }
 ```
 
-Spring MVC thường dùng redirect sau khi Controller trả về chuỗi redirect:; có thể cấu hình hoặc chọn status redirect phù hợp với hợp đồng HTTP. Với PRG, 303 See Other diễn đạt rõ rằng trình duyệt nên truy vấn URL đích bằng GET sau POST. Hãy xác minh status thực tế trong cấu hình và kiểm thử Controller.
+Spring MVC typically performs a redirect when a Controller returns a `redirect:` string; you can configure or choose the redirect status matching your HTTP contract. With PRG, `303 See Other` explicitly conveys that the browser should fetch the target URL via GET after a POST. Verify the actual status in configuration and Controller tests.
 
-### PRG không bảo đảm hành động chỉ chạy một lần
+### PRG Does Not Guarantee Exactly-Once Execution
 
-PRG ngăn refresh trang kết quả gửi lại POST trong luồng thông thường. Nó không giải quyết mọi trường hợp gửi trùng:
+PRG stops refreshing the result page from resending the POST in the normal flow. It does not solve every duplicate-submission scenario:
 
-- Người dùng nhấn nút nhiều lần trước khi redirect.
-- Client tự gửi lại request do timeout.
-- Proxy hoặc ứng dụng retry một request.
-- Người dùng mở nhiều tab và gửi cùng hành động.
-- Máy chủ đã commit nhưng kết nối bị ngắt trước khi client nhận response.
+- The user clicks the button multiple times before the redirect arrives.
+- The client resends the request due to a timeout.
+- A proxy or application retries a request.
+- The user opens multiple tabs and submits the same action.
+- The server committed the change, but the connection dropped before the client received the response.
 
-Với hành động có tác động đáng kể như tạo đơn hàng, thanh toán hoặc đặt chỗ, cần thêm bảo vệ ở cấp nghiệp vụ, ví dụ idempotency key, mã giao dịch duy nhất hoặc kiểm tra chuyển trạng thái hợp lệ.
+For high-impact actions like creating orders, payments, or reservations, add business-level protection such as idempotency keys, unique transaction IDs, or valid state-transition checks.
 
-## 6. Idempotency và chống gửi hành động trùng
+## 6. Idempotency and Preventing Duplicate Actions
 
-Một thao tác **idempotent** khi thực hiện nhiều lần với cùng điều kiện vẫn cho kết quả cuối tương đương với một lần thực hiện. GET được định nghĩa là safe và idempotent theo ngữ nghĩa HTTP; PUT và DELETE cũng có ngữ nghĩa idempotent theo chuẩn, dù cách triển khai vẫn phải tuân thủ hợp đồng. POST không mặc nhiên idempotent.
+An operation is **idempotent** when executing it multiple times under the same conditions yields the same final result as executing it once. `GET` is defined as safe and idempotent in HTTP semantics; `PUT` and `DELETE` also carry idempotent semantics by standard, though implementations must still honor the contract. `POST` is not inherently idempotent.
 
-Ví dụ, lệnh xác nhận đơn hàng có thể được thiết kế để:
+For example, an order confirmation command can be designed to:
 
-- Lần đầu chuyển đơn từ DRAFT sang CONFIRMED.
-- Lần tiếp theo phát hiện đơn đã xác nhận và trả kết quả phù hợp mà không tạo tác động phụ lần nữa.
+- Transition the order from `DRAFT` to `CONFIRMED` the first time.
+- On subsequent calls, detect the order is already confirmed and return an appropriate result without triggering side effects again.
 
-Nếu mỗi lần nhận POST đều tạo một khoản thanh toán hoặc gửi một yêu cầu vận chuyển mới, việc chỉ dựa vào nút bị disable ở giao diện là không đủ.
+If every incoming POST creates a new charge or dispatches a new shipping request, relying solely on disabling the UI button is insufficient.
 
-### Idempotency key
+### Idempotency Keys
 
-Client có thể tạo một key duy nhất cho một ý định gửi lệnh và gửi kèm request. Máy chủ lưu key cùng kết quả xử lý trong một phạm vi phù hợp. Nếu nhận lại cùng key, máy chủ trả kết quả đã ghi nhận thay vì thực hiện hành động lần nữa.
+The client can generate a unique key for a single submission intent and send it with the request. The server stores the key alongside the processing result within an appropriate scope. If the same key arrives again, the server returns the recorded result instead of repeating the action.
 
-Một hợp đồng đơn giản:
+A simple contract:
 
 ```http
 POST /api/payments
@@ -240,16 +240,16 @@ Idempotency-Key: 8f6b1e2a-...
 Content-Type: application/json
 ```
 
-Máy chủ cần xác định phạm vi key, thời gian lưu, cách xử lý khi cùng key được gửi với payload khác và tính nguyên tử giữa ghi nhận key với tác động nghiệp vụ. Key không phải cơ chế xác thực hoặc phân quyền; request vẫn phải được xác thực và kiểm tra quyền.
+The server must define key scope, retention duration, behavior when the same key is sent with a different payload, and atomicity between recording the key and applying the business effect. Keys are not an authentication or authorization mechanism; requests still must be authenticated and authorized.
 
-### Kiểm tra trạng thái tại Model
+### State Checks in the Model
 
-Ngay cả khi không dùng idempotency key, Model cần bảo vệ chuyển trạng thái:
+Even without an idempotency key, the Model must protect state transitions:
 
 ```java
 public void confirm(Instant now) {
     if (status == OrderStatus.CONFIRMED) {
-        return; // Nếu nghiệp vụ xác định xác nhận lặp là không gây tác động mới.
+        return; // If business rules define repeated confirmation as a no-op.
     }
 
     if (status != OrderStatus.DRAFT) {
@@ -261,33 +261,33 @@ public void confirm(Instant now) {
 }
 ```
 
-Hành vi lặp cần được quyết định theo nghiệp vụ. Có hệ thống nên trả xung đột 409 Conflict khi đơn đã xác nhận; hệ thống khác có thể trả kết quả hiện tại để hỗ trợ retry an toàn. Nếu hành động có tác động bên ngoài như trừ tiền, gửi thông báo hoặc tạo vận đơn, phải bảo đảm những tác động đó cũng không bị lặp.
+Repeated behavior must be decided by business requirements. Some systems should return `409 Conflict` when an order is already confirmed; others return the current state to support safe retries. If the action causes external side effects like charging money, sending notifications, or creating shipments, ensure those side effects are also deduplicated.
 
-## 7. Nút Back, cache trình duyệt và dữ liệu cũ
+## 7. Back Button, Browser Cache, and Stale Data
 
-Khi người dùng nhấn Back, trình duyệt có thể lấy lại trang từ nhiều nguồn:
+When the user clicks Back, the browser can retrieve the page from several sources:
 
-- **HTTP cache:** lưu response theo chính sách cache và có thể dùng lại hoặc xác thực lại với máy chủ.
-- **Back/Forward Cache (BFCache):** lưu một bản snapshot của trang đang hoạt động, gồm DOM và trạng thái JavaScript, để khôi phục nhanh khi điều hướng Back/Forward.
-- **Tải lại từ máy chủ:** trình duyệt gửi request mới nếu không thể hoặc không chọn khôi phục bản đã lưu.
+- **HTTP cache:** caches responses per cache policy and may reuse or revalidate with the server.
+- **Back/Forward Cache (BFCache):** saves a live snapshot of the page, including DOM and JavaScript state, for instant restoration during Back/Forward navigation.
+- **Reload from server:** the browser sends a fresh request if it cannot or chooses not to restore a cached snapshot.
 
-Các cơ chế này khác nhau. Không nên giả định Back luôn gửi request mới hoặc luôn khôi phục đúng trạng thái trước đó. BFCache có thể khôi phục một trang đã cũ so với dữ liệu máy chủ; HTTP cache có quy tắc riêng dựa trên header.
+These mechanisms differ. Never assume Back always sends a fresh request or always restores exact prior state. BFCache can restore a page that is stale compared to server data; HTTP cache follows its own rules driven by headers.
 
-### Dữ liệu trong trang có thể đã lỗi thời
+### Data on the Page May Already Be Stale
 
-Ví dụ:
+Example:
 
-1. Người dùng mở trang đơn hàng khi trạng thái là DRAFT.
-2. Một người khác xác nhận đơn hàng.
-3. Người dùng đầu tiên mở tab khác hoặc chuyển sang trang khác.
-4. Người dùng nhấn Back và trình duyệt khôi phục trang cũ, vẫn hiển thị nút xác nhận.
-5. Người dùng nhấn nút và gửi POST.
+1. A user opens an order page while its status is `DRAFT`.
+2. Someone else confirms the order.
+3. The first user switches to another tab or navigates to another page.
+4. The user clicks Back, and the browser restores the old page, still showing the confirm button.
+5. The user clicks the button and sends a POST.
 
-Giao diện có thể hiển thị dữ liệu cũ, nhưng máy chủ phải tải trạng thái hiện tại và kiểm tra lại quy tắc trước khi xử lý. Không được tin trạng thái trong DOM, hidden input hoặc JavaScript state.
+The UI may display stale data, so the server must load the current state and re-verify rules before processing. Never trust state stored in the DOM, hidden inputs, or JavaScript state.
 
-### Đồng bộ khi trang được khôi phục
+### Synchronizing When a Page Is Restored
 
-Có thể dùng sự kiện pageshow để nhận biết trang được hiển thị, kể cả khi được khôi phục từ BFCache. Thuộc tính event.persisted cho biết trang có được khôi phục từ BFCache hay không trong các trình duyệt hỗ trợ:
+You can use the `pageshow` event to detect when a page is displayed, including restoration from BFCache. `event.persisted` indicates whether the page was restored from BFCache in supporting browsers:
 
 ```javascript
 window.addEventListener("pageshow", event => {
@@ -297,100 +297,100 @@ window.addEventListener("pageshow", event => {
 });
 ```
 
-Đối với ứng dụng SPA, có thể làm mới dữ liệu khi route được kích hoạt lại hoặc khi tab trở nên visible. Việc làm mới nên có kiểm soát để tránh gọi API không cần thiết mỗi lần người dùng chuyển tab.
+In SPAs, you can refresh data when a route is reactivated or when a tab becomes visible. Refreshing should be controlled to avoid unnecessary API calls every time a user switches tabs.
 
-Không nên dựa vào pageshow như hàng rào bảo mật. Đây chỉ là cơ chế đồng bộ giao diện; máy chủ luôn phải xác thực và kiểm tra trạng thái khi nhận hành động.
+Never rely on `pageshow` as a security boundary. It is only a UI sync mechanism; the server must always authenticate and verify state when receiving actions.
 
-## 8. Chính sách cache cho trang có dữ liệu nhạy cảm
+## 8. Cache Policies for Pages with Sensitive Data
 
-Header cache quyết định trình duyệt và proxy có thể lưu hoặc dùng lại response như thế nào. Cần chọn chính sách theo mức độ nhạy cảm và khả năng chấp nhận dữ liệu cũ.
+Cache headers determine how browsers and proxies store or reuse responses. Choose policies based on sensitivity and tolerance for stale data.
 
-| Directive | Ý nghĩa khái quát | Trường hợp thường cân nhắc |
+| Directive | General Meaning | Typical Use Cases |
 |---|---|---|
-| no-store | Không lưu response vào cache | Trang chứa dữ liệu nhạy cảm cần tránh lưu trữ |
-| no-cache | Có thể lưu nhưng phải xác thực lại trước khi dùng | Nội dung cần kiểm tra tính mới với máy chủ |
-| private | Chỉ cache riêng của client, không cho shared cache | Trang cá nhân hóa không được cache ở proxy dùng chung |
-| max-age | Thời gian response còn mới theo cache | Nội dung có thể dùng lại trong khoảng thời gian xác định |
+| `no-store` | Do not store response in any cache | Pages containing sensitive data where storage must be avoided |
+| `no-cache` | May store, but must revalidate before reuse | Content needing freshness verification with the server |
+| `private` | Cacheable only by client, not shared caches | Personalized pages that must not be cached on shared proxies |
+| `max-age` | Duration response remains fresh in cache | Content reusable for a bounded time window |
 
-Ví dụ header cho trang nhạy cảm:
+Example header for a sensitive page:
 
 ```http
 Cache-Control: no-store
 ```
 
-Với nội dung cá nhân hóa ít nhạy cảm nhưng cần xác thực lại, có thể cân nhắc private, no-cache. Cần hiểu đúng rằng no-cache không đồng nghĩa với không lưu; nếu mục tiêu là cấm lưu trữ thì no-store mới là directive phù hợp. Chính sách thực tế phải được kiểm tra trên các trình duyệt và proxy trong môi trường triển khai.
+For less sensitive personalized content requiring revalidation, `private, no-cache` can be considered. Understand accurately that `no-cache` does not mean "do not store"; if the goal is prohibiting storage, `no-store` is the right directive. Actual behavior should be verified across target browsers and proxies in your deployment environment.
 
-Không nên đặt no-store cho mọi tài nguyên một cách máy móc. CSS, JavaScript có version/hash và hình ảnh công khai có thể hưởng lợi từ cache dài hạn. Hãy phân biệt tài nguyên tĩnh công khai với trang cá nhân hóa hoặc response chứa dữ liệu nhạy cảm.
+Do not apply `no-store` mechanically to every resource. Versioned/hashed CSS, JavaScript, and public images benefit from long-term caching. Distinguish public static assets from personalized pages or sensitive responses.
 
-Một số header có thể ảnh hưởng khả năng BFCache tùy trình duyệt và tình huống. Không nên cố ép trình duyệt không dùng BFCache chỉ để thay thế việc kiểm tra dữ liệu ở máy chủ. Nếu trang được khôi phục, hãy làm mới dữ liệu cần thiết và vẫn kiểm tra mọi thao tác ở server.
+Certain headers can affect BFCache eligibility depending on browser and context. Do not try to force BFCache off solely as a substitute for server-side validation. If a page is restored, refresh needed data and still validate every operation on the server.
 
-## 9. Biểu mẫu chưa lưu và hành vi khi quay lại
+## 9. Unsaved Forms and Back-Navigation Behavior
 
-Người dùng có thể nhập một biểu mẫu dài rồi chuyển sang trang khác hoặc phiên hết hạn. Khi quay lại, dữ liệu có thể còn trong bộ nhớ biểu mẫu, được khôi phục bởi trình duyệt hoặc đã mất. Ứng dụng cần quyết định rõ dữ liệu nào có thể khôi phục.
+A user may fill out a long form, navigate to another page, or have their session expire. When returning, data may remain in form memory, be restored by the browser, or be lost. The application must decide explicitly which data should be recoverable.
 
-### Các lựa chọn giữ dữ liệu biểu mẫu
+### Options for Retaining Form Data
 
-| Cách lưu | Ưu điểm | Giới hạn và lưu ý |
+| Storage Option | Advantages | Limitations & Notes |
 |---|---|---|
-| Giữ trong DOM / BFCache | Không cần lưu riêng, khôi phục nhanh | Không bảo đảm luôn được dùng; có thể mất khi đóng tab hoặc reload |
-| Session phía máy chủ | Có thể khôi phục qua request và thiết bị theo session | Phải giới hạn thời gian, dung lượng và xử lý hết phiên |
-| sessionStorage | Giữ dữ liệu trong một tab qua reload | Không chia sẻ giữa tab; vẫn là dữ liệu phía client |
-| localStorage | Có thể còn sau khi đóng và mở lại trình duyệt | Dữ liệu sống lâu, dễ bị script cùng origin đọc; không phù hợp dữ liệu nhạy cảm |
-| Bản nháp lưu phía máy chủ | Có thể khôi phục ổn định và đồng bộ nhiều thiết bị | Cần quyền truy cập, thời hạn, xóa bản nháp và xử lý xung đột |
+| Keep in DOM / BFCache | No extra storage needed, fast restore | Not guaranteed to be used; may be lost on tab close or reload |
+| Server-side session | Restorable across requests and devices per session | Must limit duration, size, and handle session expiration |
+| `sessionStorage` | Keeps data within one tab across reloads | Not shared across tabs; still client-side data |
+| `localStorage` | Survives closing and reopening the browser | Long-lived, readable by same-origin scripts; unsuitable for sensitive data |
+| Server-side persisted draft | Reliable restore and cross-device sync | Needs authorization, expiration, draft deletion, and conflict handling |
 
-Không nên lưu mật khẩu, token, dữ liệu thanh toán hoặc thông tin nhạy cảm vào Web Storage để khôi phục biểu mẫu. Nếu cần lưu bản nháp, hãy thiết kế nó như một tài nguyên nghiệp vụ riêng có xác thực, phân quyền, thời hạn và quy trình xóa.
+Never store passwords, tokens, payment details, or sensitive info in Web Storage to restore forms. If drafts must be saved, model a draft as its own business resource with authentication, authorization, expiration, and cleanup rules.
 
-### Phân biệt bản nháp với dữ liệu đã gửi
+### Distinguishing a Draft from Submitted Data
 
-Biểu mẫu đang được chỉnh sửa chưa phải là dữ liệu đã lưu. View nên thể hiện rõ trạng thái:
+A form currently being edited is not saved data yet. The View should clearly reflect its state:
 
-- Có thay đổi chưa lưu.
-- Đang gửi.
-- Đã lưu thành công.
-- Gửi thất bại và cần thử lại.
-- Phiên đã hết hạn; người dùng cần xác thực lại.
-- Bản nháp đã cũ hoặc bị thay đổi bởi người khác.
+- Unsaved changes present.
+- Submitting.
+- Saved successfully.
+- Submission failed and needs retry.
+- Session expired; user must re-authenticate.
+- Draft is stale or modified by someone else.
 
-Nếu có thể, ứng dụng nên cảnh báo trước khi người dùng rời trang có thay đổi chưa lưu. Cảnh báo trình duyệt chỉ hỗ trợ trải nghiệm; nó không thay thế lưu bản nháp nếu nghiệp vụ yêu cầu bảo đảm không mất dữ liệu.
+When appropriate, the application can warn before the user leaves a page with unsaved changes. Browser leave warnings only assist UX; they do not replace draft saving if business requirements guarantee zero data loss.
 
-## 10. Flash message và dữ liệu qua redirect
+## 10. Flash Messages and Data Across Redirects
 
-Trong ứng dụng Spring MVC, RedirectAttributes.addFlashAttribute() có thể lưu dữ liệu tạm để hiển thị sau redirect. Flash attribute thường được chuyển qua một lần điều hướng kế tiếp và không phải nơi lưu trạng thái lâu dài.
+In Spring MVC applications, `RedirectAttributes.addFlashAttribute()` can store temporary data to display after a redirect. Flash attributes typically pass through one subsequent navigation and are not a long-term state store.
 
-Ví dụ:
+Example:
 
 ```java
 redirectAttributes.addFlashAttribute(
-    "message", "Thông tin đã được lưu"
+    "message", "Information has been saved"
 );
 return "redirect:/profile";
 ```
 
-Flash message phù hợp cho thông báo ngắn sau một POST thành công. Không nên lưu toàn bộ entity hoặc dữ liệu nhạy cảm vào flash scope. Với nhiều tab hoặc redirect đồng thời, cần hiểu cách framework lưu và tiêu thụ flash attributes; một thông báo có thể được gắn với request kế tiếp không như người dùng dự đoán nếu có nhiều điều hướng cùng lúc.
+Flash messages suit brief notifications after a successful POST. Never store entire entities or sensitive data in flash scope. With multiple tabs or concurrent redirects, understand how the framework stores and consumes flash attributes; a notification may get attached to a different next request than expected if multiple navigations occur simultaneously.
 
-Nếu thông tin cần tồn tại lâu hơn, hãy lưu trạng thái phù hợp trong Model hoặc cơ sở dữ liệu và tải lại bằng GET. Flash message chỉ là thông báo tạm, không phải nguồn sự thật của nghiệp vụ.
+If information must persist longer, store the appropriate state in the Model or database and reload it via GET. A flash message is only a temporary notification, not a business source of truth.
 
-## 11. Xử lý CSRF và session timeout
+## 11. Handling CSRF and Session Timeouts
 
-Với ứng dụng dùng cookie để xác thực, trình duyệt tự động gửi cookie cùng request phù hợp. Vì vậy, các endpoint thay đổi trạng thái cần có cơ chế chống Cross-Site Request Forgery (CSRF) theo kiến trúc bảo mật.
+For applications using cookies for authentication, the browser automatically sends cookies with matching requests. Therefore, state-changing endpoints require Cross-Site Request Forgery (CSRF) protection per the security architecture.
 
-Khi session hết hạn, CSRF token gắn với session cũ cũng có thể không còn hợp lệ. Người dùng có thể gặp lỗi CSRF khi gửi biểu mẫu từ một trang mở lâu.
+When a session expires, the CSRF token bound to the old session may also become invalid. Users can encounter a CSRF error when submitting a form from a long-open page.
 
-Cách xử lý:
+How to handle this:
 
-- Bảo đảm mọi request thay đổi trạng thái dùng HTTP method phù hợp, không dùng GET để thực hiện hành động.
-- Giữ CSRF protection được bật cho các luồng dùng cookie/session theo cấu hình bảo mật.
-- Khi token hết hạn, trả thông báo dễ hiểu và yêu cầu tải lại biểu mẫu để nhận token mới.
-- Không tự động bỏ qua CSRF validation chỉ vì request đến từ một trang cùng ứng dụng.
-- Sau khi xác thực lại, tạo form/request mới với token hiện hành.
+- Ensure all state-changing requests use appropriate HTTP methods; never use GET to perform actions.
+- Keep CSRF protection enabled for cookie/session-authenticated flows per security configuration.
+- When a token expires, return a clear message prompting the user to reload the form to obtain a fresh token.
+- Never silently skip CSRF validation merely because a request originates from a page within the same application.
+- After re-authenticating, generate a new form/request with the current token.
 
-CSRF token không phải session identifier và không thay thế xác thực. Cần bảo vệ cookie phiên bằng các thuộc tính phù hợp như Secure, HttpOnly và SameSite theo cách triển khai, đồng thời vẫn kiểm tra quyền và quy tắc nghiệp vụ.
+A CSRF token is not a session identifier and does not replace authentication. Protect session cookies with appropriate attributes such as `Secure`, `HttpOnly`, and `SameSite` per deployment setup, while still checking permissions and business rules.
 
-## 12. Trạng thái đồng thời và dữ liệu lỗi thời
+## 12. Concurrent State and Stale Data
 
-Ngay cả khi phiên còn hợp lệ, dữ liệu trang có thể cũ do người dùng khác hoặc một tác vụ nền đã thay đổi Model. Đây là vấn đề nhất quán dữ liệu, không chỉ là vấn đề trình duyệt.
+Even when a session remains valid, page data can become stale because another user or a background job modified the Model. This is a data consistency issue, not purely a browser issue.
 
-Một cách phổ biến là optimistic locking với version:
+A common approach is optimistic locking with a version field:
 
 ```java
 @Entity
@@ -403,60 +403,60 @@ public class OrderEntity {
 }
 ```
 
-Khi client hiển thị dữ liệu, có thể đưa version vào một trường của form hoặc response nếu hợp đồng cần kiểm tra phiên bản. Khi cập nhật, application service hoặc repository phải bảo đảm phiên bản vẫn khớp. Nếu có xung đột, trả 409 Conflict hoặc hiển thị thông báo yêu cầu tải lại dữ liệu.
+When displaying data to the client, include the version in a form field or response if the contract requires version checks. On update, the application service or repository must ensure the version still matches. On conflict, return `409 Conflict` or display a message prompting the user to reload the data.
 
-Version gửi từ client không phải bằng chứng đáng tin về quyền hoặc trạng thái; nó chỉ là điều kiện phát hiện dữ liệu cũ. Máy chủ vẫn phải tải dữ liệu hiện tại và kiểm tra bất biến. Với form nhạy cảm, có thể hiển thị hai lựa chọn: tải lại và thử lại, hoặc sao chép nội dung người dùng đã nhập vào một bản nháp an toàn.
+A client-sent version is not trusted proof of permissions or state; it is strictly a condition to detect stale data. The server must still load current state and enforce invariants. For sensitive forms, you can offer two options: reload and retry, or copy the user's entered input into a safe draft.
 
-## 13. Kiểm thử các tình huống vòng đời
+## 13. Testing Lifecycle Scenarios
 
-Không chỉ kiểm thử luồng thành công. Cần mô phỏng việc phiên hết hạn, gửi lại request, refresh và quay lại trang cũ.
+Do not test only the happy path. Simulate session expiration, duplicate requests, refreshes, and navigating back to old pages.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| GET khi session còn hiệu lực | Controller tải dữ liệu và render View đúng |
-| GET khi session hết hạn | HTML client được chuyển đến trang đăng nhập hoặc hết phiên |
-| API request khi session hết hạn | Trả 401 theo hợp đồng JSON, không trả HTML đăng nhập giả dạng thành công |
-| Người dùng đã đăng nhập nhưng thiếu quyền | Trả 403 hoặc phản hồi tương ứng |
-| POST thành công rồi refresh | PRG khiến trình duyệt tải lại GET, không gửi lại POST thông thường |
-| POST bị gửi hai lần | Model hoặc idempotency mechanism ngăn tác động trùng theo chính sách |
-| Back khôi phục trang cũ | Dữ liệu hiển thị được làm mới khi cần; hành động vẫn bị kiểm tra ở máy chủ |
-| CSRF token hết hạn | Request bị từ chối và người dùng nhận hướng dẫn tải lại form |
-| Dữ liệu bị cập nhật ở tab khác | Optimistic locking hoặc quy tắc nghiệp vụ phát hiện xung đột |
-| Biểu mẫu có thay đổi chưa lưu | Người dùng được cảnh báo hoặc có thể khôi phục bản nháp theo thiết kế |
-| Đăng nhập lại sau timeout | Điều hướng về đích an toàn; không tự phát lại hành động nhạy cảm |
+| GET with valid session | Controller loads data and renders the right View |
+| GET with expired session | HTML client redirects to login or session-expired page |
+| API request with expired session | Returns `401` per JSON contract; does not return a login HTML page disguised as success |
+| Authenticated user lacking permissions | Returns `403` or matching response |
+| Successful POST followed by refresh | PRG makes browser reload GET without resending the normal POST |
+| Duplicate POST submission | Model or idempotency mechanism prevents duplicate effects per policy |
+| Back restores old page | Visible data refreshes when needed; actions are still validated on the server |
+| Expired CSRF token | Request is rejected and user receives instructions to reload the form |
+| Data updated in another tab | Optimistic locking or business rules detect the conflict |
+| Form with unsaved changes | User is warned or can restore draft as designed |
+| Re-login after timeout | Navigates to a safe destination; does not auto-replay sensitive actions |
 
-Với Spring MVC, có thể dùng MockMvc để kiểm tra status, redirect, session và phản hồi lỗi. Kiểm thử bảo mật có thể dùng cấu hình Spring Security test để mô phỏng người dùng đã xác thực, chưa xác thực hoặc thiếu quyền. Kiểm thử trình duyệt thực tế cần xác minh hành vi Back/Forward Cache trên các trình duyệt được hỗ trợ.
+With Spring MVC, `MockMvc` can verify statuses, redirects, sessions, and error responses. Security tests can use Spring Security test utilities to simulate authenticated, unauthenticated, or unauthorized users. Real browser tests should verify Back/Forward Cache behavior across supported browsers.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Tin rằng trang còn hiển thị nghĩa là session còn hiệu lực | Request có thể bị thực hiện trong trạng thái chưa xác thực | Kiểm tra xác thực ở mọi request tại server |
-| API hết phiên trả HTML login với status 200 | Client không phân biệt được lỗi xác thực | Trả 401 và cấu trúc lỗi API ổn định |
-| Tự động phát lại POST sau đăng nhập | Có thể tạo tác động nghiệp vụ trùng hoặc sai thời điểm | Tải lại dữ liệu và yêu cầu xác nhận lại |
-| Chỉ dùng PRG để chống gửi trùng | Không bảo vệ được retry và nhiều tab | Dùng idempotency hoặc quy tắc trạng thái ở server |
-| Cho rằng Back luôn tải trang mới | View có thể hiển thị snapshot cũ | Làm mới dữ liệu khi cần và luôn kiểm tra tại server |
-| Dùng no-cache với kỳ vọng không lưu dữ liệu | Response vẫn có thể được lưu nhưng cần revalidate | Dùng no-store khi thực sự cần cấm lưu |
-| Lưu biểu mẫu nhạy cảm trong localStorage | Dữ liệu tồn tại lâu và có thể bị script cùng origin đọc | Dùng bản nháp server-side có quyền và thời hạn |
-| Dùng URL quay lại không kiểm tra | Có thể tạo open redirect | Chỉ chấp nhận đích nội bộ hoặc allowlist |
-| Coi CSRF token và session là một | Có thể xử lý sai vòng đời và cơ chế bảo mật | Quản lý riêng xác thực, session và CSRF |
-| Không kiểm tra dữ liệu đồng thời | Ghi đè trạng thái mới bằng form cũ | Versioning hoặc khóa phù hợp |
+| Believing a visible page means the session is still valid | Actions may be attempted in an unauthenticated state | Verify authentication on every server request |
+| Expired API returning HTML login with status `200` | Client cannot distinguish authentication failure | Return `401` with a stable API error structure |
+| Auto-replaying POST after re-login | Can cause duplicate or untimely business effects | Reload data and ask for reconfirmation |
+| Relying only on PRG against duplicate submissions | Does not protect against retries or multiple tabs | Use idempotency or server-side state rules |
+| Assuming Back always fetches a fresh page | View may display a stale snapshot | Refresh data as needed and always verify on the server |
+| Using `no-cache` expecting zero storage | Response can still be cached and only revalidated | Use `no-store` when storage must genuinely be prevented |
+| Storing sensitive forms in `localStorage` | Data persists long-term and is readable by same-origin scripts | Use server-side drafts with permissions and expiration |
+| Using unvalidated return URLs | Can introduce open redirects | Allow only internal paths or an allowlist |
+| Treating CSRF token and session as identical | Can mishandle lifecycles and security mechanisms | Manage authentication, sessions, and CSRF separately |
+| Not checking concurrent data | Overwrites newer state with a stale form | Apply versioning or appropriate locking |
 
-## 15. Checklist thiết kế vòng đời trang MVC
+## 15. MVC Page Lifecycle Design Checklist
 
-- Đã xác định session, token và dữ liệu giao diện có vòng đời riêng chưa?
-- Mọi request có được xác thực và phân quyền ở phía máy chủ không?
-- HTML và API có hợp đồng xử lý hết phiên phù hợp với từng client không?
-- Redirect sau đăng nhập có giới hạn ở đích nội bộ an toàn không?
-- POST thành công có dùng PRG khi phù hợp không?
-- Hành động có thể bị retry đã có idempotency hoặc kiểm tra trạng thái chưa?
-- View có thể được khôi phục từ BFCache hoặc HTTP cache và hiển thị dữ liệu cũ không?
-- Chính sách cache có phù hợp mức độ nhạy cảm của response không?
-- Biểu mẫu chưa lưu có được xử lý theo mức độ quan trọng của dữ liệu không?
-- CSRF protection có được giữ đúng cho các request thay đổi trạng thái không?
-- Dữ liệu đồng thời có được bảo vệ khỏi cập nhật lỗi thời không?
-- Có kiểm thử session timeout, refresh, Back, retry, CSRF và xung đột dữ liệu không?
+- Are sessions, tokens, and UI data given distinct lifecycles?
+- Is every request authenticated and authorized on the server?
+- Do HTML and API endpoints have session-expiration contracts suited to each client type?
+- Are post-login redirects restricted to safe internal destinations?
+- Do successful POSTs use PRG where appropriate?
+- Do retryable actions have idempotency or state checks?
+- Could Views be restored from BFCache or HTTP cache displaying stale data?
+- Are cache policies aligned with response sensitivity?
+- Are unsaved forms handled proportionally to data criticality?
+- Is CSRF protection maintained properly for state-mutating requests?
+- Is concurrent data protected from stale updates?
+- Are session timeouts, refreshes, Back navigation, retries, CSRF, and data conflicts tested?
 
-## Kết luận
+## Conclusion
 
-Hết phiên, tải lại và quay lại trang là những tình huống bình thường trong vòng đời ứng dụng web. Ứng dụng MVC cần xác thực mỗi request ở máy chủ, phân biệt phản hồi HTML với API, dùng PRG cho biểu mẫu phù hợp, bảo vệ hành động lặp bằng idempotency hoặc quy tắc nghiệp vụ, và làm mới dữ liệu khi trình duyệt khôi phục một trang cũ. Chính sách cache, lưu bản nháp và CSRF phải phù hợp với độ nhạy cảm của dữ liệu. Khi các ranh giới này rõ ràng, người dùng có thể tiếp tục làm việc an toàn mà không nhầm lẫn giữa trạng thái đang hiển thị và trạng thái thật của ứng dụng.
+Session expiration, page reloads, and back navigation are normal occurrences in a web application's lifecycle. An MVC application must authenticate every request on the server, separate HTML responses from API contracts, use PRG for appropriate forms, protect repeated actions with idempotency or business rules, and refresh data when the browser restores an old page. Cache policies, draft persistence, and CSRF handling must match data sensitivity. When these boundaries are clear, users can continue working safely without confusing displayed state with the application's real state.

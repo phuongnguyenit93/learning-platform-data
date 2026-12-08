@@ -1,29 +1,29 @@
-# Liên kết thất bại và cách báo nhiều mẫu cùng kết thúc
+# Failure Links and Reporting Multiple Co-Terminating Patterns
 
-> **Chủ đề:** Computer Science Algorithms → **Tìm kiếm chuỗi**.  
-> **Mục tiêu:** Hiểu cơ chế failure link của thuật toán **Aho–Corasick**, cách quét một văn bản theo trie và liên kết thất bại, và đặc biệt cách **báo mọi mẫu có cùng vị trí kết thúc** bằng output link. Trình bày cả cách đếm số lần xuất hiện không cần phát từng kết quả, xử lý các mẫu trùng ID, Unicode, kiểm thử Java 17 và độ phức tạp.
+> **Topic:** Computer Science Algorithms → **String Searching**.  
+> **Objective:** Understand the **Aho–Corasick** failure-link mechanism, how to scan text using the trie and failure links, and specifically how to **report all patterns ending at the same position** via output links. Also covers counting occurrences without emitting every match, handling duplicate pattern IDs, Unicode, Java 17 testing, and complexity.
 
-## 1. Định nghĩa bài toán
+## 1. Problem Definition
 
-Cho văn bản `T` và một danh sách các mẫu **không rỗng**:
+Given text `T` and a list of **non-empty** patterns:
 
 `P[0], P[1], ..., P[k−1]`.
 
-Mỗi mẫu mang **ID bằng vị trí trong danh sách**. Có thể tồn tại hai ID có nội dung giống nhau, chẳng hạn P[0]=`he` và P[5]=`he`.
+Each pattern carries an **ID equal to its list index**. Two IDs can share identical text, such as `P[0]=he` and `P[5]=he`.
 
-Cần tìm **mọi lần xuất hiện** dưới dạng:
+We need **every occurrence** in the form:
 
 `(patternId, start, endExclusive)`.
 
-Khoảng `[start,endExclusive)` là đoạn text chứa mẫu, đánh số từ 0, **không bao gồm vị trí endExclusive**. Bởi vậy `endExclusive−start` bằng độ dài mẫu trong cùng đơn vị ký tự.
+The interval `[start,endExclusive)` is the matched slice of `T`, 0-based, **excluding `endExclusive`**. Thus `endExclusive−start` equals the pattern length in the same character unit.
 
-Một vị trí kết thúc có thể tương ứng **nhiều mẫu khác nhau**. Một mẫu cũng có thể xuất hiện nhiều lần **chồng lấn**. Trong bài này, khi các mẫu có nội dung trùng nhau nhưng ID khác nhau, mỗi ID tạo **một sự kiện khớp riêng**.
+One ending position can correspond to **multiple distinct patterns**. One pattern can also appear multiple **overlapping** times. In this lesson, when patterns have identical content under different IDs, each ID generates **its own match event**.
 
-### 1.1. Bộ ví dụ xuyên suốt
+### 1.1. Running Example
 
-Các mẫu theo thứ tự:
+Patterns in order:
 
-| ID | Mẫu |
+| ID | Pattern |
 |---:|---|
 | 0 | `he` |
 | 1 | `she` |
@@ -36,14 +36,14 @@ Các mẫu theo thứ tự:
 | 8 | `s` |
 | 9 | `hers` |
 
-Văn bản `T = "ushers"`:
+Text `T = "ushers"`:
 
 ```text
 Index:  0 1 2 3 4 5
 Text:   u s h e r s
 ```
 
-Các kết quả:
+Results:
 
 ```text
 [1,2)  ID 8: s
@@ -58,21 +58,21 @@ Các kết quả:
 [5,6)  ID 8: s
 ```
 
-Tổng **10 sự kiện khớp**. Đặc biệt tại `endExclusive=4` có **4 sự kiện**, tại `endExclusive=6` có **5 sự kiện**.
+Total **10 match events**. Notably, `endExclusive=4` has **4 events**, and `endExclusive=6` has **5 events**.
 
-Nếu thuật toán chỉ in **mẫu dài nhất**, chỉ in **node terminal hiện tại** hoặc chỉ in **một ID** của mỗi node, nó sẽ bỏ sót kết quả. Đây là vấn đề trung tâm của bài học.
+If an algorithm prints only the **longest pattern**, only the **current terminal node**, or only **one ID** per node, it drops matches. That is the central problem of this lesson.
 
-## 2. Trie và ý nghĩa trạng thái
+## 2. Trie and State Meaning
 
-Aho–Corasick bắt đầu từ một **trie**, tức cây lưu tất cả **tiền tố** của các mẫu.
+Aho–Corasick starts with a **trie**, a tree storing all **prefixes** of the patterns.
 
-- `root` biểu diễn chuỗi rỗng.
-- `next[v][c]` trỏ tới node biểu diễn `label(v)` nối ký tự c, nếu cạnh trie đó tồn tại.
-- `label(v)` là chuỗi ký tự đọc từ root tới node v.
+- `root` represents the empty string.
+- `next[v][c]` points to the node representing `label(v)` followed by character `c`, if that trie edge exists.
+- `label(v)` is the character sequence along the path from `root` to `v`.
 - `depth(v)=|label(v)|`.
-- `terminalIds[v]` là **danh sách ID mẫu kết thúc đúng tại v**. Một node terminal có thể chứa nhiều ID của các mẫu trùng nội dung.
+- `terminalIds[v]` is the **list of pattern IDs ending directly at `v`**. A terminal node can hold multiple IDs for duplicate-content patterns.
 
-Ví dụ:
+Example:
 
 ```text
 (root)
@@ -82,34 +82,34 @@ Ví dụ:
   ├─ e*
   └─ r ─ s*
 
-* biểu thị node terminal của một hay nhiều ID
+* marks a terminal node for one or more IDs
 ```
 
-Với 10 mẫu trên, node `he` lưu IDs `[0,5]`; node `hers` lưu IDs `[3,9]`.
+With the 10 patterns above, node `he` stores IDs `[0,5]`; node `hers` stores IDs `[3,9]`.
 
-Trie giải quyết việc chia sẻ tiền tố, nhưng nếu chỉ có trie và thử lại từ từng vị trí đầu text, có thể tốn thời gian lớn. **Failure links** giúp dùng lại phần hậu tố đã quét thay vì bắt đầu lại từ đầu.
+A trie handles shared prefixes, yet searching with only a trie by restarting at each text position can take excessive time. **Failure links** reuse the already-scanned suffix instead of starting over.
 
-### 2.1. Bất biến trạng thái khi scan
+### 2.1. Scan State Invariant
 
-Sau khi đọc xong một tiền tố text, node `state` của Aho–Corasick biểu diễn:
+After reading a prefix of the text, the Aho–Corasick `state` node represents:
 
-**Hậu tố dài nhất của text đã đọc mà đồng thời là một tiền tố của ít nhất một mẫu.**
+**The longest suffix of the text read so far that is also a prefix of at least one pattern.**
 
-Nếu ký tự tiếp theo c có cạnh trie từ state, đi theo cạnh đó. Nếu không, thử các hậu tố ngắn hơn qua failure links.
+If the next character `c` has a trie edge from `state`, follow it. Otherwise, try shorter suffixes via failure links.
 
-Ví dụ sau khi đã đọc `she`, state là node `she`. Khi đọc tiếp ký tự `r`, không có cạnh trie `she→r`; nhưng suffix `he` có cạnh tới node `her`, nên state tiếp theo là `her`.
+For example, after reading `she`, `state` is node `she`. Reading `'r'` next finds no trie edge `she→r`; however, suffix `he` has an edge to `her`, so the next `state` is `her`.
 
-## 3. Failure link: hậu tố dài nhất còn hữu ích
+## 3. Failure Link: Longest Useful Suffix
 
-Với mỗi node v khác root, định nghĩa:
+For each non-root node `v`, define:
 
-`fail[v] = node biểu diễn hậu tố thực sự dài nhất của label(v) cũng là một tiền tố tồn tại trong trie`.
+`fail[v] = the node representing the longest proper suffix of label(v) that is also a prefix present in the trie`.
 
-**Hậu tố thực sự** không được bằng chính chuỗi đang xét; nghĩa là `depth(fail[v]) < depth(v)`. Nếu không có hậu tố như vậy, trỏ root.
+A **proper suffix** cannot equal the entire string; hence `depth(fail[v]) < depth(v)`. If no such suffix exists, it points to `root`.
 
-### 3.1. Ví dụ các liên kết
+### 3.1. Example Links
 
-Với bộ mẫu xuyên suốt:
+For the running pattern set:
 
 - `fail["she"] = "he"`.
 - `fail["he"] = "e"`.
@@ -119,58 +119,58 @@ Với bộ mẫu xuyên suốt:
 - `fail["rs"] = "s"`.
 - `fail["s"] = root`.
 
-Chuỗi thất bại từ `hers`:
+Failure chain from `hers`:
 
 ```text
 hers → ers → rs → s → root
 ```
 
-Những node này biểu diễn **các suffix đang khớp**, không phải các vị trí tùy ý.
+These nodes represent **currently matching suffixes**, not arbitrary positions.
 
-### 3.2. Failure link khác output link
+### 3.2. Failure Link vs. Output Link
 
-`fail[v]` có thể trỏ tới một node **không terminal**. Nó chủ yếu giúp chuyển trạng thái khi **thiếu cạnh**.
+`fail[v]` can point to a **non-terminal** node. Its main role is guiding state transitions when an **edge is missing**.
 
-Trong khi đó, nếu đang cần báo mọi mẫu vừa kết thúc, ta muốn nhảy nhanh giữa các node **terminal** trên chuỗi fail. Vì thế ta xây thêm `outputLink[v]`, được giải thích ở phần 5.
+Meanwhile, when reporting every co-terminating pattern, we want to jump directly among **terminal** nodes on the fail chain. For that we build `outputLink[v]`, explained in Section 5.
 
-Không được nhầm: failure link chỉ đảm bảo **có thể tiếp tục tìm kiếm**, còn output link là cơ chế **không bỏ sót mẫu khớp**.
+Do not confuse them: failure links ensure **searching can continue**, while output links ensure **no matching pattern is missed**.
 
-### 3.3. Tại sao không có vòng fail vô hạn?
+### 3.3. Why Are There No Infinite Fail Loops?
 
-Failure link của mọi node khác root đều đến node có độ sâu nhỏ hơn. Vì depth là số nguyên không âm, đi theo fail cuối cùng sẽ tới root. Chỉ root có `fail[root]=root` theo quy ước.
+Every non-root node's failure link moves to a node of strictly smaller depth. Because depth is a non-negative integer, following `fail` eventually reaches `root`. Only `root` has `fail[root]=root` by convention.
 
-## 4. Xây failure links bằng BFS
+## 4. Building Failure Links with BFS
 
-Tạo xong toàn bộ trie rồi mới xây failure links.
+Build the entire trie first, then construct failure links.
 
-Khởi tạo:
+Initialize:
 
 - `fail[root]=root`.
-- Với các con trực tiếp của root: `fail[child]=root`.
-- Đưa các con root vào queue BFS.
+- For direct children of `root`: `fail[child]=root`.
+- Enqueue all direct children of `root` into the BFS queue.
 
-Khi xử lý cạnh trie `u --c--> v`:
+When processing trie edge `u --c--> v`:
 
-1. Bắt đầu `f=fail[u]`.
-2. Trong khi `f!=root` và node f không có cạnh c, đi `f=fail[f]`.
-3. Nếu từ f có cạnh c, lấy `fail[v]=next[f][c]`.
-4. Nếu không có cạnh c kể cả ở root, lấy `fail[v]=root`.
+1. Start at `f=fail[u]`.
+2. While `f!=root` and node `f` has no edge `c`, set `f=fail[f]`.
+3. If `f` has edge `c`, set `fail[v]=next[f][c]`.
+4. If even `root` lacks edge `c`, set `fail[v]=root`.
 
 ```text
 buildFailures():
-    queue = tất cả con trực tiếp của root
+    queue = all direct children of root
     fail[root] = root
-    fail[child của root] = root
+    fail[child of root] = root
 
-    while queue không rỗng:
+    while queue is not empty:
         u = popFront(queue)
 
-        for mỗi cạnh trie u --c--> v:
+        for each trie edge u --c--> v:
             f = fail[u]
-            while f != root and next[f][c] không tồn tại:
+            while f != root and next[f][c] does not exist:
                 f = fail[f]
 
-            if next[f][c] tồn tại:
+            if next[f][c] exists:
                 fail[v] = next[f][c]
             else:
                 fail[v] = root
@@ -178,21 +178,21 @@ buildFailures():
             pushBack(queue, v)
 ```
 
-Dùng **BFS theo độ sâu** là quan trọng: khi xử lý v, các liên kết của những node nông hơn mà ta dùng để tính `fail[v]` đã được xây xong.
+Using **depth-ordered BFS** is essential: when processing `v`, links of all shallower nodes used to compute `fail[v]` are already finalized.
 
-### 4.1. Tính fail của `she`
+### 4.1. Computing `fail` of `she`
 
-`she` là con của `sh` theo ký tự `e`.
+`she` is the child of `sh` on character `'e'`.
 
-Giả sử `fail["sh"]="h"`. Từ `h` có cạnh `e` tới `he`, nên:
+Given `fail["sh"]="h"`. From `"h"` there is edge `'e'` to `"he"`, so:
 
 `fail["she"]="he"`.
 
-Node `he` terminal, và `fail["he"]="e"` cũng terminal. Tại cùng điểm kết thúc của `she`, các mẫu `she`, `he` và `e` đều khớp.
+Node `"he"` is terminal, and `fail["he"]="e"` is also terminal. At the same ending point of `she`, patterns `she`, `he`, and `e` all match.
 
-### 4.2. Tính fail của `hers`
+### 4.2. Computing `fail` of `hers`
 
-Theo các tiền tố có trong trie:
+Following prefixes present in the trie:
 
 ```text
 fail[hers] = ers
@@ -201,39 +201,39 @@ fail[rs]   = s
 fail[s]    = root
 ```
 
-Tại end cuối văn bản `ushers`, state là `hers`, nên cần báo tất cả ID của node `hers`, `ers`, `rs`, `s`.
+At the end of text `ushers`, `state` is `hers`, so all IDs at `hers`, `ers`, `rs`, and `s` must be reported.
 
-### 4.3. Không thêm mẫu sau khi build rồi giữ nguyên fail
+### 4.3. Do Not Insert New Patterns After Building While Keeping Old Fail Links
 
-Nếu thêm một mẫu mới tạo ra tiền tố/hậu tố mà trước đó chưa có, failure links của các node cũ có thể thay đổi. Cách đơn giản và đúng là **xây lại** automaton khi bộ mẫu được cập nhật; bài toán từ điển động cần cấu trúc chuyên biệt nếu muốn tránh rebuild.
+Adding a new pattern introduces prefixes/suffixes that can invalidate earlier nodes' failure links. The clean, correct approach is **rebuilding** the automaton whenever the dictionary changes; dynamic dictionaries need specialized structures to avoid full rebuilds.
 
-## 5. Báo nhiều mẫu cùng kết thúc bằng outputLink
+## 5. Reporting Co-Terminating Patterns with `outputLink`
 
-Mỗi node v có:
+Each node `v` has:
 
-`terminalIds[v]`: ID mẫu có chuỗi **đúng bằng** `label(v)`.
+`terminalIds[v]`: IDs of patterns whose string **exactly equals** `label(v)`.
 
-Định nghĩa:
+Definition:
 
-`outputLink[v] = node terminal gần nhất nằm trên chuỗi fail bắt đầu từ fail[v]`.
+`outputLink[v] = the nearest terminal node along the fail chain starting from fail[v]`.
 
-Nếu không có node terminal như vậy, `outputLink[v]=root` (sentinel). Không chấp nhận mẫu rỗng trong các chương trình này, nên root không terminal.
+If no such terminal node exists, `outputLink[v]=root` (sentinel). Because empty patterns are disallowed in these programs, `root` is non-terminal.
 
-Khi BFS xây fail của v, có thể tính ngay:
+During BFS when computing `fail[v]`, we immediately compute:
 
 ```text
 f = fail[v]
-if terminalIds[f] không rỗng:
+if terminalIds[f] is non-empty:
     outputLink[v] = f
 else:
     outputLink[v] = outputLink[f]
 ```
 
-Vì node f nông hơn v, `outputLink[f]` đã được tính.
+Since `f` is shallower than `v`, `outputLink[f]` is already computed.
 
-### 5.1. Thao tác emit đúng
+### 5.1. Proper Emit Operation
 
-Sau khi quét mỗi ký tự và cập nhật state:
+After scanning each character and updating `state`:
 
 ```text
 emit terminalIds[state]
@@ -244,11 +244,11 @@ while v != root:
     v = outputLink[v]
 ```
 
-Mỗi bước qua outputLink tới **một node terminal có ít nhất một ID**, nên thời gian báo output tỷ lệ với số match được báo, không phải chiều dài của chuỗi fail có nhiều node không terminal.
+Every `outputLink` hop lands on **a terminal node containing at least one ID**, so output-reporting time is proportional to emitted matches rather than the length of a fail chain containing many non-terminal nodes.
 
-### 5.2. Output của `she`
+### 5.2. Output of `she`
 
-Ở end4, state là `she`:
+At `end=4`, `state` is `she`:
 
 ```text
 node she : terminalIds = [1]
@@ -260,11 +260,11 @@ node e   : terminalIds = [4]
 root     : stop
 ```
 
-Kết quả theo thứ tự này: IDs **1,0,5,4**. Cùng end4, các start tương ứng là 1,2,2,3.
+Results in this order: IDs **1,0,5,4**. Sharing `end=4`, their starts are `1,2,2,3` respectively.
 
-### 5.3. Output của `hers`
+### 5.3. Output of `hers`
 
-Ở end6:
+At `end=6`:
 
 ```text
 hers : [3,9]
@@ -278,78 +278,78 @@ s    : [8]
 root
 ```
 
-Kết quả: IDs **3,9,6,7,8** — năm sự kiện ở cùng một điểm kết thúc.
+Results: IDs **3,9,6,7,8** — five events at a single ending point.
 
-### 5.4. Hai biến thể khác
+### 5.4. Two Alternative Approaches
 
-**Đi cả chuỗi fail khi báo:** từ state liên tục `v=fail[v]`, tại mỗi node kiểm terminalIds. Cách này đúng nhưng có thể phải kiểm rất nhiều node **không terminal**.
+**Walking the entire fail chain on emission:** starting at `state`, repeatedly set `v=fail[v]` and inspect `terminalIds` at every node. Correct, yet may inspect many **non-terminal** nodes.
 
-**Sao chép toàn bộ outputs của fail node:** khi build, dùng:
+**Copying all outputs from fail nodes:** during build, compute:
 
-`outputs[v] = terminalIds[v] nối tiếp outputs[fail[v]]`.
+`outputs[v] = terminalIds[v] concatenated with outputs[fail[v]]`.
 
-Lúc scan chỉ cần phát `outputs[state]`. Đây là biến thể dễ viết, nhưng những danh sách output dài có thể bị **nhân bản qua nhiều node**, làm chi phí xây và bộ nhớ cao, trong trường hợp xấu có thể bậc hai theo độ lớn trie.
+During scan, simply emit `outputs[state]`. Easy to write, yet long output lists can get **replicated across many nodes**, inflating build time and memory—quadratic in trie size in the worst case.
 
-Với từ điển lớn, giữ `terminalIds` và `outputLink` thường tiết kiệm bộ nhớ hơn.
+For large dictionaries, keeping `terminalIds` and `outputLink` is usually much more memory-efficient.
 
-## 6. Duyệt văn bản và lập chỉ số kết quả
+## 6. Scanning Text and Indexing Results
 
-Đặt state=root. Với mỗi ký tự c của T ở index i:
+Start with `state=root`. For each character `c` of `T` at index `i`:
 
 ```text
-while state != root AND next[state][c] không tồn tại:
+while state != root AND next[state][c] does not exist:
     state = fail[state]
 
-if next[state][c] tồn tại:
+if next[state][c] exists:
     state = next[state][c]
 else:
     state = root
 
 endExclusive = i + 1
 
-báo terminalIds[state]
-đi hết outputLink chain và báo mỗi terminalIds
+emit terminalIds[state]
+follow outputLink chain and emit every terminalIds
 ```
 
-Nếu mẫu p có độ dài `len[p]`, ta in:
+If pattern `p` has length `len[p]`, output:
 
 `start=endExclusive−len[p]`.
 
-### 6.1. Bảng chạy cho `ushers`
+### 6.1. Execution Trace for `ushers`
 
-| Index | Ký tự | State sau chuyển | Mẫu được báo |
+| Index | Char | State After Transition | Emitted Patterns |
 |---:|---|---|---|
-| 0 | u | root | Không |
+| 0 | u | root | None |
 | 1 | s | s | s: ID 8 |
-| 2 | h | sh | Không |
+| 2 | h | sh | None |
 | 3 | e | she | she:1, he:0, he:5, e:4 |
-| 4 | r | her | Không |
+| 4 | r | her | None |
 | 5 | s | hers | hers:3, hers:9, ers:6, rs:7, s:8 |
 
-Tổng 10 match. Mẫu ID2 `his` **không xuất hiện**.
+Total 10 matches. Pattern ID 2 `his` **never occurs**.
 
-Vị trí `endExclusive` là 2,4,6, không phải 1,3,5. Nếu đề đòi end **inclusive**, đổi riêng khi xuất: `endInclusive=endExclusive−1`.
+`endExclusive` positions are `2,4,6`, not `1,3,5`. If an **inclusive** end is required, convert upon output: `endInclusive=endExclusive−1`.
 
-### 6.2. Không reset state sau một match
+### 6.2. Do Not Reset State After a Match
 
-Ví dụ `ana` xuất hiện hai lần trong `banana`: `[1,4)` và `[3,6)`, chúng **chồng lấn**. Nếu sau khi báo match thứ nhất mà nhảy thẳng về root, có thể làm mất match thứ hai. Thuật toán Aho–Corasick tiếp tục với state và failure links bình thường.
+For instance `ana` occurs twice in `banana`: `[1,4)` and `[3,6)`, which **overlap**. Jumping straight back to `root` after reporting the first match would miss the second. Aho–Corasick keeps its `state` and failure links normally.
 
-### 6.3. Không dùng số ID để suy độ dài
+### 6.3. Do Not Infer Length from Pattern ID
 
-Một terminal node có thể có nhiều ID, và hai ID giống mẫu cùng độ dài. Luôn lưu `lengths[id]` từ mẫu gốc để tính chính xác start theo cùng đơn vị index.
+One terminal node can hold multiple IDs, and duplicate-content IDs share the same length. Always look up `lengths[id]` from the original patterns to compute `start` accurately in the same index unit.
 
-## 7. Java 17 — Aho–Corasick với failure và output links
+## 7. Java 17 — Aho–Corasick with Failure and Output Links
 
-Mã sau là một chương trình chạy **độc lập**:
+The code below is a **standalone** program:
 
-- Trie và next map dùng Unicode **code points**.
-- Các mẫu trùng nội dung giữ **mọi ID**.
-- Xây failure links và outputLink bằng BFS.
-- Quét text và báo node hiện tại cùng mọi terminal suffix.
-- Chỉ số kết quả dùng `[startCp,endCp)` theo **code point**.
-- Mẫu rỗng bị từ chối; không có mẫu thì automaton chỉ có root.
+- Trie and `next` maps use Unicode **code points**.
+- Duplicate-content patterns keep **every ID**.
+- Builds failure links and `outputLink` via BFS.
+- Scans text and emits the current node plus all terminal suffixes.
+- Match positions use `[startCp,endCp)` in **code points**.
+- Empty patterns are rejected; zero patterns yield an automaton with only `root`.
 
-Lưu thành **AhoCorasickOutputLinksDemo.java**:
+Save as **`AhoCorasickOutputLinksDemo.java`**:
 
 ```java
 import java.util.ArrayDeque;
@@ -502,7 +502,7 @@ public class AhoCorasickOutputLinksDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 AhoCorasickOutputLinksDemo.java
@@ -536,141 +536,141 @@ Empty text matches: 0
 Zero patterns matches: 0
 ```
 
-### 7.1. Thứ tự output có bắt buộc như trên?
+### 7.1. Is This Exact Output Order Mandatory?
 
-Không. Mã này báo **node hiện tại trước**, rồi các terminal suffix theo độ dài giảm dần. Tại một node terminal có nhiều ID trùng chuỗi, ID xuất theo **thứ tự mẫu được thêm**.
+No. This code emits **the current node first**, then terminal suffixes in decreasing length. At a terminal node with duplicate strings, IDs appear in **pattern insertion order**.
 
-Nếu đề yêu cầu sort theo `start` hoặc `patternId`, hãy sort output sau khi tìm. Để **kiểm chứng tập sự kiện**, nên sort các tuple `(start,end,id)` để tránh nhầm khác biệt thứ tự trình bày với lỗi tính đúng.
+If a task requires sorting by `start` or `patternId`, sort the output afterward. To **verify the multiset of events**, sort `(start,end,id)` tuples so presentation order differences are not mistaken for correctness bugs.
 
-### 7.2. Cách hiểu chỉ số Unicode
+### 7.2. Interpreting Unicode Indices
 
-Trong Java, `"😀".length()==2` vì emoji dùng hai UTF-16 code units, nhưng `"😀".codePointCount(0,2)==1`.
+In Java, `"😀".length()==2` because emoji use two UTF-16 code units, whereas `"😀".codePointCount(0,2)==1`.
 
-Chương trình dùng `codePoints().toArray()`, nên:
+The program uses `codePoints().toArray()`, so:
 
-`"a😀a"` có **3 code points** và **4 UTF-16 units**.
+`"a😀a"` has **3 code points** and **4 UTF-16 units**.
 
-Vị trí `[startCp,endCp)` trong output là **code-point offsets**. Nếu dùng API `String.substring`, cần chuyển sang UTF-16 offsets bằng:
+Positions `[startCp,endCp)` in the output are **code-point offsets**. Before calling `String.substring`, convert to UTF-16 offsets with:
 
 `text.offsetByCodePoints(0, codePointOffset)`.
 
-Không truyền trực tiếp chỉ số code point vào substring vì có thể cắt đôi surrogate pair.
+Never pass a code-point index directly to `substring`, or it can split a surrogate pair.
 
-### 7.3. Vì sao từ chối mẫu rỗng?
+### 7.3. Why Reject Empty Patterns?
 
-Mẫu rỗng có thể được định nghĩa là khớp tại **mọi ranh giới** giữa ký tự, tức n+1 vị trí cho text n ký tự. Khi đó root phải được xử lý đặc biệt và cả mốc trước ký tự đầu phải được báo.
+An empty pattern can be defined to match at **every boundary** between characters, i.e., `n+1` positions for an `n`-character text. That requires special handling for `root` and emitting the initial boundary before the first character.
 
-Các chương trình demo chọn hợp đồng **mẫu không rỗng** để root là sentinel, không phát match rỗng ngoài ý muốn.
+These demo programs choose the **non-empty pattern** contract so `root` acts as a sentinel without unintended empty matches.
 
-### 7.4. Có cần chuẩn hóa Unicode?
+### 7.4. Is Unicode Normalization Needed?
 
-Aho–Corasick so **chuỗi code point chính xác**. Hai chuỗi hiển thị giống nhau có thể khác cách biểu diễn Unicode (ký tự dấu dựng sẵn và tổ hợp base+combining mark). Nếu muốn so không phân biệt hoa/thường hoặc chuẩn hóa, cần biến đổi **cả patterns lẫn text** theo cùng quy tắc; nếu độ dài thay đổi, phải lưu ánh xạ vị trí để trả offset về text gốc.
+Aho–Corasick compares **exact code-point sequences**. Visually identical strings can differ in Unicode representation (precomposed characters vs. base+combining mark). If case-insensitivity or canonical equivalence is desired, transform **both patterns and text** under the same rule; if lengths change, store an index map back to original text offsets.
 
-## 8. Chứng minh outputLink báo đủ và không báo sai
+## 8. Proving `outputLink` Reports All Valid Matches and No False Ones
 
-### 8.1. Mọi match có terminal trên failure chain
+### 8.1. Every Match Has a Terminal on the Failure Chain
 
-Giả sử mẫu p kết thúc tại end của text. Khi đó p là hậu tố của đoạn text đã đọc và là đường từ root tới một terminal node trong trie.
+Suppose pattern `p` ends at `end` in the text. Then `p` is a suffix of the text read so far and forms a path from `root` to a terminal node in the trie.
 
-State sau ký tự vừa đọc là **hậu tố dài nhất** của text đã đọc mà là tiền tố trie. Mọi mẫu p khớp ở end là một hậu tố của state đó. Những trie-prefix suffix như vậy xuất hiện trên chuỗi failure links từ state.
+The `state` after reading that character is the **longest suffix** of the scanned text that is a trie prefix. Any pattern `p` matching at `end` is a suffix of that `state`. All such trie-prefix suffixes appear along the failure-link chain from `state`.
 
-Vì vậy terminal node của p là **state hoặc một failure ancestor** của state.
+Hence `p`'s terminal node is either **`state` itself or a failure ancestor** of `state`.
 
-### 8.2. OutputLink bỏ qua đúng những node không terminal
+### 8.2. `outputLink` Skips Exactly Non-Terminal Nodes
 
-BFS đặt outputLink[v] tới **terminal gần nhất trên failure chain**, hoặc dùng outputLink[fail[v]] nếu fail[v] không terminal. Bằng quy nạp theo độ sâu, nó không bỏ sót terminal ancestor nào.
+BFS sets `outputLink[v]` to the **nearest terminal on the failure chain**, or inherits `outputLink[fail[v]]` when `fail[v]` is non-terminal. By induction on depth, no terminal ancestor is ever skipped.
 
-Duyệt state rồi các outputLink vì thế báo **mọi terminal node trên failure chain**, không cần duyệt các node không terminal.
+Traversing `state` and following `outputLink` therefore visits **every terminal node on the failure chain** without wasting steps on non-terminal nodes.
 
-### 8.3. Không có match giả
+### 8.3. No False Matches
 
-Mỗi ID được lưu đúng ở node biểu diễn nội dung mẫu ấy. Nếu node xuất hiện trên failure chain của state khi text kết thúc ở end, nội dung node là **hậu tố của text**, nên việc báo ID là hợp lệ.
+Each ID is stored only at the node matching that exact pattern. Whenever a node appears on `state`'s failure chain at text position `end`, its label is a **suffix of the text**, so emitting its IDs is valid.
 
-### 8.4. Không báo lặp ID tại cùng end
+### 8.4. No Duplicate ID Emissions at the Same `end`
 
-Failure links luôn giảm độ sâu nên không có chu trình. Một terminal node được đi qua tối đa một lần trong chuỗi outputLink; mỗi ID được thêm **một lần vào node terminal của chính mẫu đó**.
+Failure links strictly decrease depth, so no cycles exist. Each terminal node is visited at most once along the `outputLink` chain; each ID is added **once at its own terminal node**.
 
-Do vậy một ID không được báo hai lần ở cùng end. Hai ID có cùng nội dung vẫn xuất hiện thành **hai kết quả hợp lệ**.
+Thus a given ID is never emitted twice at the same `end`. Distinct IDs with identical text still produce **two valid separate events**.
 
-## 9. Chi phí của trie, fail và output
+## 9. Cost of Trie, Fail Links, and Output Reporting
 
-Đặt:
+Let:
 
-- `n`: số code points của text.
-- `L`: tổng độ dài code points của tất cả patterns, tính cả mẫu trùng.
-- `S`: số node trie, luôn `S≤L+1`.
-- `D`: độ dài mẫu lớn nhất.
-- `z`: tổng số sự kiện match, kể cả nhiều ID tại cùng vị trí.
+- `n`: number of code points in the text.
+- `L`: total code-point length of all patterns, including duplicates.
+- `S`: number of trie nodes, always `S≤L+1`.
+- `D`: maximum pattern length.
+- `z`: total number of match events, counting multiple IDs at the same position.
 
-**Xây trie:** O(L) thời gian kỳ vọng và O(L) bộ nhớ với map transitions.
+**Trie construction:** O(L) expected time and O(L) space with map transitions.
 
-**Xây fail thưa theo mã demo:** mỗi cạnh trie có thể phải đi qua nhiều failure links, độ sâu tối đa D. Chặn an toàn đơn giản là **O(L·D) thời gian kỳ vọng**. Không mặc nhiên gọi cách cài `while` fallback thưa là O(L) worst-case.
+**Sparse fail construction as in the demo:** each trie edge can step along multiple failure links, up to depth `D`. A simple safe bound is **O(L·D) expected time**. Do not claim this sparse `while`-fallback implementation runs in O(L) worst-case without qualification.
 
-Với bảng chữ cái cố định có σ ký tự, có thể xây automaton bằng **bảng transition đầy đủ** trong O(Sσ) thời gian và bộ nhớ; cách này bỏ việc đi fallback khi scan nhưng tốn O(Sσ) ô.
+For a fixed alphabet of `σ` symbols, a **complete transition table** automaton can be built in O(Sσ) time and space; this eliminates fallback loops during scanning at the cost of O(Sσ) entries.
 
-**Quét text:** khi đi cạnh trie, depth tăng tối đa1; khi đi fail, depth giảm ít nhất1. Tổng số bước fail trong cả quá trình quét là **O(n) amortized**. Mỗi outputLink dẫn đến node có ít nhất một ID báo. Với lookup HashMap kỳ vọng O(1):
+**Scanning text:** traversing a trie edge increases depth by at most 1; following `fail` decreases depth by at least 1. Total fail steps during the entire scan are **amortized O(n)**. Every `outputLink` hop lands on a node with at least one ID to emit. With expected O(1) HashMap lookup:
 
-**Thời gian scan có báo mọi match: O(n+z) kỳ vọng.**
+**Scan time including reporting all matches: O(n+z) expected.**
 
-Bộ nhớ cho automaton thưa: `O(L+k)` kể ID, nodes, failure links và output links; danh sách kết quả lưu toàn bộ cần thêm **O(z)**. Nếu output dùng callback/streaming, có thể tránh giữ z kết quả.
+Memory for the sparse automaton: `O(L+k)` including IDs, nodes, failure links, and output links; storing the full result list requires an extra **O(z)**. Streaming results via a callback avoids holding `z` results in memory.
 
-### 9.1. Vì sao không thể hứa O(n) nếu phải in mọi kết quả?
+### 9.1. Why Can't O(n) Be Promised When All Matches Must Be Printed?
 
-Với bộ mẫu `a, aa, aaa, ..., a` lặp k lần và text có n ký tự `a`, có thể phát sinh tới Θ(nk) sự kiện. Chỉ riêng việc in z sự kiện đòi Ω(z) thời gian.
+With patterns `a, aa, aaa, ..., a` repeated `k` times and text of `n` `'a'`s, up to Θ(nk) events can occur. Merely printing `z` events takes Ω(z) time.
 
-Nếu chỉ cần **số lần xuất hiện** của mỗi mẫu, thay vì tất cả vị trí, có thể tránh phụ thuộc z bằng kỹ thuật ở phần kế tiếp.
+When only **occurrence counts** per pattern are needed rather than all positions, we can avoid depending on `z` using the technique in the next section.
 
-### 9.2. Map hay bảng chữ cái nhỏ?
+### 9.2. Map vs. Small Alphabet Array
 
-Với chữ thường Latin 26 ký tự, mảng `int[26]` cho chuyển trạng thái có thể rất nhanh và có độ phức tạp lookup worst-case O(1), nhưng dùng nhiều ô nếu trie lớn.
+For 26 lowercase Latin letters, `int[26]` transitions per node are very fast with worst-case O(1) lookup, at the cost of more slots for large tries.
 
-Với Unicode rộng, `Map<Integer,Integer>` thưa phù hợp và tránh giả định chỉ có `a..z`; tuy nhiên lookup HashMap là **O(1) trung bình/kỳ vọng**, không phải cam kết worst-case cố định.
+For broad Unicode, sparse `Map<Integer,Integer>` avoids assuming `'a'..'z'`; however, HashMap lookup is **O(1) average/expected**, not a strict worst-case guarantee.
 
-## 10. Chỉ đếm số match: truyền ngược trên failure tree
+## 10. Counting Matches Only: Reverse Propagation on the Failure Tree
 
-Nếu đề chỉ cần `count[id]` — số lần xuất hiện của từng mẫu — không cần báo từng đoạn `[start,end)`.
+If only `count[id]`—the occurrence count of each pattern—is needed without individual `[start,end)` spans:
 
-Ý tưởng:
+Idea:
 
-1. Mỗi mẫu id lưu `terminalNode[id]` là node cuối trong trie.
-2. Khi scan mỗi ký tự text xong, tăng `visits[state]++`.
-3. Sau scan, xét mọi node v khác root **theo thứ tự ngược BFS** và cộng:
+1. For each pattern `id`, record `terminalNode[id]` as its final node in the trie.
+2. After scanning each text character, increment `visits[state]++`.
+3. After scanning finishes, process all non-root nodes `v` **in reverse BFS order** and add:
 
    `visits[fail[v]] += visits[v]`.
 
-4. Trả `count[id] = visits[terminalNode[id]]`.
+4. Return `count[id] = visits[terminalNode[id]]`.
 
-### 10.1. Chứng minh công thức
+### 10.1. Proving the Formula
 
-Tại một điểm kết thúc end, mọi mẫu khớp có terminal node nằm trên chuỗi fail của state hiện tại. Nếu tăng `visits[state]++`, ta đã ghi nhận **một lần trạng thái hiện tại xuất hiện**.
+At any ending position `end`, every matching pattern has its terminal node along the current `state`'s fail chain. Incrementing `visits[state]++` records **one visit to the current state**.
 
-Truyền visits từ state sang fail[state], rồi sang fail tiếp theo, tương đương cộng một đơn vị vào **mọi suffix state** trên failure chain. Sau khi truyền hết, giá trị visits tại terminal node của mẫu chính là số vị trí kết thúc mẫu đó khớp.
+Propagating `visits` from `state` to `fail[state]`, and onward up the chain, adds one to **every suffix state** on the failure chain. Once propagation finishes, `visits` at each pattern's terminal node equals the exact number of ending positions where that pattern matched.
 
-Phải duyệt **ngược BFS** vì failure links từ node sâu sang node nông: node nông chỉ nên truyền tổng visits của nó sau khi đã nhận đủ mọi đóng góp từ các node sâu.
+We must iterate in **reverse BFS order** because failure links point from deeper nodes to shallower nodes: a shallower node must pass its sum upward only after receiving all contributions from deeper nodes.
 
-### 10.2. Duplicate ID và suffix match
+### 10.2. Duplicate IDs and Suffix Matches
 
-ID0=`he`, ID5=`he` cùng terminal node, nên count của chúng bằng nhau. Nhưng vẫn có **hai phần tử kết quả**.
+ID 0=`he` and ID 5=`he` share the same terminal node, so their counts are equal. Yet there remain **two output entries**.
 
-Với `ushers`, counts theo ID là:
+For `ushers`, counts by ID are:
 
 `[1, 1, 0, 1, 1, 1, 1, 1, 2, 1]`.
 
-Mẫu `his` không xuất hiện ⇒ count0. Mẫu `s` xuất hiện ở `[1,2)` và `[5,6)` ⇒ count2.
+Pattern `his` never appears ⇒ count 0. Pattern `s` appears at `[1,2)` and `[5,6)` ⇒ count 2.
 
-### 10.3. Độ phức tạp đếm
+### 10.3. Counting Complexity
 
-Sau tiền xử lý failure links, scan tốn O(n) kỳ vọng. Reverse BFS tốn O(S); đọc k terminal nodes tốn O(k). Tổng:
+After failure-link preprocessing, scanning takes O(n) expected time. Reverse BFS takes O(S); reading `k` terminal nodes takes O(k). Total:
 
-**O(n+S+k) kỳ vọng**, **không phụ thuộc z**.
+**O(n+S+k) expected**, **independent of `z`**.
 
-Kỹ thuật này phù hợp khi output quá lớn nhưng ta chỉ cần thống kê theo pattern ID.
+This technique excels when outputs are huge and only per-pattern-ID counts are needed.
 
-## 11. Java 17 — đếm occurrences bằng reverse failure propagation
+## 11. Java 17 — Counting Occurrences via Reverse Failure Propagation
 
-Chương trình sau là **độc lập**, không cần outputLink. Nó lưu `terminalNode[]` và BFS order của trie.
+The program below is **standalone** and needs no `outputLink`. It stores `terminalNode[]` and the trie's BFS order.
 
-Lưu thành **AhoCorasickFailureCountDemo.java**:
+Save as **`AhoCorasickFailureCountDemo.java`**:
 
 ```java
 import java.util.ArrayDeque;
@@ -804,7 +804,7 @@ public class AhoCorasickFailureCountDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 AhoCorasickFailureCountDemo.java
@@ -822,23 +822,23 @@ Unicode counts in a😀a: [1, 1, 1, 2]
 No patterns counts: []
 ```
 
-### 11.1. Vì sao có reverse BFS?
+### 11.1. Why Reverse BFS?
 
-Nếu truyền từ root xuống, node `"s"` có thể được xử lý **trước** node `"hers"` gửi phần đóng góp theo chain `hers→ers→rs→s`, khiến count của `"s"` bị thiếu. Reverse BFS bảo đảm trạng thái sâu truyền trước khi trạng thái nông được chốt.
+Propagating top-down from `root` could process `"s"` **before** `"hers"` sends its counts along `hers→ers→rs→s`, undercounting `"s"`. Reverse BFS guarantees deeper states propagate before shallower states finalize.
 
-### 11.2. Nếu chỉ cần số lượng, không cần lưu danh sách Hit
+### 11.2. When Only Counts Are Needed, Don't Store `List<Hit>`
 
-Trong scanner liệt kê, `List<Hit>` có thể lớn tới z. Với Counter, ngoài automaton và input text, chỉ cần `visits[S]` và `counts[k]`, nên không cần tạo mọi kết quả. Với dữ liệu nhiều match lồng nhau, khác biệt bộ nhớ và tốc độ rất đáng kể.
+In the enumerating scanner, `List<Hit>` can grow to size `z`. With `Counter`, aside from the automaton and input text, only `visits[S]` and `counts[k]` are needed, avoiding allocating match objects. On inputs with dense nested matches, the memory and speed difference is huge.
 
-## 12. Java 17 — oracle vét cạn để kiểm mọi match
+## 12. Java 17 — Brute-Force Oracle Checking All Matches
 
-Để kiểm lỗi bỏ sót output, một oracle đơn giản **không dùng trie hay fail** là so từng mẫu trực tiếp với mọi đoạn text có thể kết thúc ở end.
+To catch missed-output bugs, a simple oracle **using neither trie nor fail** directly compares every pattern against every text slice ending at `end`.
 
-Ta so kết quả Aho–Corasick với brute force theo tuple `(start,end,id)` sau khi sort; không chuyển sang `Set` vì có thể che giấu một sự kiện bị báo lặp.
+Compare Aho–Corasick against brute force over sorted `(start,end,id)` tuples; do not convert to a `Set`, which could hide duplicate-emission bugs.
 
-Chương trình dưới còn có một biến thể Aho–Corasick **sao chép outputs của fail node** thay vì dùng outputLink. Cách này dễ kiểm bằng brute nhưng có thể tốn thêm bộ nhớ với dictionary lớn.
+The program below also demonstrates an Aho–Corasick variant that **copies fail-node outputs** instead of using `outputLink`. This is easy to check against brute force, though it can use more memory on large dictionaries.
 
-Lưu thành **AhoCorasickBruteCrossCheckDemo.java**:
+Save as **`AhoCorasickBruteCrossCheckDemo.java`**:
 
 ```java
 import java.util.ArrayDeque;
@@ -1030,7 +1030,7 @@ public class AhoCorasickBruteCrossCheckDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 AhoCorasickBruteCrossCheckDemo.java
@@ -1046,358 +1046,358 @@ Random cases checked: 2000
 All matches equal brute force: true
 ```
 
-### 12.1. Vì sao cần so cả vị trí và ID?
+### 12.1. Why Check Both Positions and IDs?
 
-So duy nhất số match có thể che giấu lỗi “thiếu một kết quả, thừa một kết quả”. Oracle phải so **từng tuple `(start,end,id)`**. Sort để không ép thứ tự phát của trie giống thứ tự duyệt ID trong brute force.
+Comparing only match counts can mask “one missing result, one extra result” errors. The oracle must compare **every `(start,end,id)` tuple**. Sorting avoids forcing the trie's emission order to match brute force's ID loop order.
 
-### 12.2. Vì sao random có seed cố định?
+### 12.2. Why a Fixed Random Seed?
 
-`Random(3742026L)` khiến cùng bộ test được sinh lại mỗi lần chạy, giúp tái hiện lỗi. Alphabet `a,b,c` tạo nhiều prefix, suffix chung và các match chồng lấn. Cách sinh cố tình có thể tạo **hai ID có cùng pattern**.
+`Random(3742026L)` ensures the same test suite runs identically every time, making failures reproducible. Alphabet `a,b,c` generates heavy shared prefixes, suffixes, and overlapping matches. The generator also deliberately produces **duplicate patterns with distinct IDs**.
 
-## 13. Streaming và Unicode
+## 13. Streaming and Unicode
 
-Aho–Corasick có thể quét theo stream mà không giữ toàn bộ văn bản, miễn automaton đã được xây.
+Aho–Corasick can scan a stream without holding the entire text once the automaton is built.
 
-Giữ `state` và `processedCodePoints` giữa các chunk:
+Maintain `state` and `processedCodePoints` across chunks:
 
-1. Nhận một code point c.
-2. Chuyển state bằng trie/fail.
-3. Tăng `processedCodePoints`.
-4. Emit mọi terminal ở state/outputLink.
-5. Match của ID p có `end=processedCodePoints`, `start=end−lengths[p]`.
+1. Read code point `c`.
+2. Advance `state` via trie/fail.
+3. Increment `processedCodePoints`.
+4. Emit all terminals at `state`/`outputLink`.
+5. A hit for ID `p` has `end=processedCodePoints`, `start=end−lengths[p]`.
 
-**Không reset state khi sang chunk mới.** Mẫu có thể bắt đầu ở cuối chunk trước và kết thúc ở đầu chunk sau.
+**Never reset `state` between chunks.** A pattern can start at the end of the previous chunk and finish at the start of the next.
 
-### 13.1. Chunk có thể cắt đôi surrogate pair
+### 13.1. Chunks Can Split a Surrogate Pair
 
-Trong Java, emoji như 😀 là **hai UTF-16 code units**. Nếu stream được chia thành `String` chunks tùy ý, high surrogate có thể nằm cuối chunk1 và low surrogate ở đầu chunk2. Gọi `codePoints()` trên mỗi chunk riêng sẽ không tự ghép lại cặp ở hai phía ranh giới.
+In Java, emoji like `😀` take **two UTF-16 code units**. If a stream is split into arbitrary `String` chunks, the high surrogate can end chunk 1 while the low surrogate starts chunk 2. Calling `codePoints()` on each chunk separately fails to recombine them across the boundary.
 
-Phải giữ **một high surrogate đang chờ** hoặc dùng bộ giải mã có trạng thái, đảm bảo cung cấp các code points hợp lệ cho automaton. Cùng nguyên tắc áp dụng khi đọc UTF-8 byte stream có code point bị chia giữa các block.
+Maintain **a pending high surrogate** or use a stateful decoder to supply valid code points to the automaton. The same rule applies when reading UTF-8 byte streams where a code point splits across read buffers.
 
-### 13.2. Chuẩn hóa text và pattern nhất quán
+### 13.2. Consistent Text and Pattern Normalization
 
-Nếu dùng NFC hoặc lowercase/casefold, phải áp cùng quy tắc cho cả text và patterns. Nếu biến đổi làm thay đổi độ dài, vị trí trên chuỗi đã chuẩn hóa không còn trùng với offset trong text gốc; muốn in offset gốc, cần lưu **ánh xạ chỉ số**. Các chương trình ở đây dùng so khớp chính xác code points đã có.
+If applying NFC or lowercase/casefold, apply the exact same rule to both text and patterns. When transformations change length, positions in the normalized string no longer match original text offsets; to print original offsets, keep an **index mapping**. The programs here perform exact code-point matching.
 
-## 14. Lỗi thường gặp và cách khắc phục
+## 14. Common Mistakes and Fixes
 
-### Lỗi 1 — Chỉ lưu cờ terminal
+### Mistake 1 — Storing Only a Terminal Boolean
 
-`terminal=true` không biểu diễn được hai ID `he` riêng biệt. Dùng `List<Integer> terminalIds`.
+`terminal=true` cannot represent two distinct IDs for `he`. Use `List<Integer> terminalIds`.
 
-### Lỗi 2 — Chỉ báo node state hiện tại
+### Mistake 2 — Reporting Only the Current State Node
 
-Bỏ mẫu là hậu tố của mẫu dài hơn: sau `she`, phải báo cả `he` và `e`. Dùng outputLink hoặc merged outputs.
+Misses suffix patterns of longer patterns: after `she`, `he` and `e` must also be emitted. Use `outputLink` or merged outputs.
 
-### Lỗi 3 — Chỉ báo fail trực tiếp một lần
+### Mistake 3 — Checking Direct `fail` Once Only
 
-Sau `hers` còn `ers`, `rs`, `s`, không thể chỉ kiểm `fail[hers]` rồi dừng.
+After `hers`, `ers`, `rs`, `s` all apply; you cannot check `fail[hers]` once and stop.
 
-### Lỗi 4 — Nhầm failure link là một node terminal
+### Mistake 4 — Assuming Every Failure Link Points to a Terminal Node
 
-Fail có thể trỏ node không terminal; outputLink được thiết kế để bỏ qua các node ấy khi phát kết quả.
+`fail` can point to non-terminal nodes; `outputLink` exists specifically to skip them when emitting results.
 
-### Lỗi 5 — Xây fail bằng DFS tùy ý
+### Mistake 5 — Building `fail` with Arbitrary DFS
 
-Node sâu có thể cần fail của node nông chưa tính. Xây bằng BFS theo độ sâu hoặc một thứ tự bảo đảm phụ thuộc.
+A deep node can depend on a shallower node's uncomputed `fail`. Build with depth-ordered BFS or an order respecting dependencies.
 
-### Lỗi 6 — Sai khái niệm suffix
+### Mistake 6 — Wrong Suffix Definition
 
-Fail là **proper suffix** đồng thời là trie prefix, không phải suffix bất kỳ của chuỗi.
+`fail` must be a **proper suffix** that is also a trie prefix, not an arbitrary suffix.
 
-### Lỗi 7 — Root fail gây vòng lặp
+### Mistake 7 — Root Fail Causing an Infinite Loop
 
-Đặt `fail[root]=root` nhưng vòng fallback phải dừng ở root; không chạy `while` vô hạn nếu root không có transition.
+Setting `fail[root]=root` requires the fallback `while` loop to stop at `root`; never loop infinitely when `root` lacks a transition.
 
-### Lỗi 8 — OutputLink trỏ về chính nó
+### Mistake 8 — `outputLink` Pointing to Itself
 
-OutputLink phải tới terminal failure ancestor **nông hơn**, hoặc root sentinel; nếu trỏ chính nó, vòng emit vô hạn.
+`outputLink` must point to a **strictly shallower** terminal failure ancestor or `root` sentinel; a self-loop makes emission hang forever.
 
-### Lỗi 9 — Reset state sau match
+### Mistake 9 — Resetting `state` After a Match
 
-Có thể bỏ các match chồng lấn như `ana` trong `banana`. Không tự reset state sau emit.
+Misses overlapping matches like `ana` in `banana`. Never reset `state` after emitting.
 
-### Lỗi 10 — Mismatch thì quay root ngay
+### Mistake 10 — Jumping to `root` Immediately on Mismatch
 
-Đường dự phòng có thể tiếp tục: từ `she` đọc `r` phải đi qua `he` tới `her`.
+Backup paths can continue: from `she` on `r`, transition via `he` to `her`.
 
-### Lỗi 11 — Quên báo sau mỗi ký tự
+### Mistake 11 — Forgetting to Emit After Every Character
 
-Nếu chỉ kiểm terminal cuối toàn bộ text, mất những match kết thúc trước đó.
+Checking terminals only at the end of the whole text drops every match ending earlier.
 
-### Lỗi 12 — Deduplicate mẫu khi đề cần output theo ID
+### Mistake 12 — Deduplicating Patterns When Per-ID Output Is Required
 
-Hai mẫu `he` ở ID0,ID5 là **hai kết quả** khi cùng xuất hiện. Không tự gộp.
+Two `he` patterns at IDs 0 and 5 are **two outputs** whenever matched. Do not merge them silently.
 
-### Lỗi 13 — Dùng `.length()` khi output index theo code point
+### Mistake 13 — Using `.length()` When Outputting Code-Point Indices
 
-Một emoji dài2 Java char nhưng1 code point. Tính mẫu length bằng `codePoints()` để offset nhất quán.
+An emoji has length 2 Java `char`s yet 1 code point. Compute pattern length with `codePoints()` so offsets remain consistent.
 
-### Lỗi 14 — Nhầm endInclusive với endExclusive
+### Mistake 14 — Confusing Inclusive End with Exclusive End
 
-Ở text `ushers`, `she` là `[1,4)`, endExclusive4; không in `[1,3)`.
+In `ushers`, `she` is `[1,4)` with `endExclusive=4`; do not print `[1,3)`.
 
-### Lỗi 15 — Chấp nhận empty pattern mà không có định nghĩa
+### Mistake 15 — Accepting Empty Patterns Without Defining Them
 
-Một mẫu rỗng có thể match tại n+1 ranh giới. Các ví dụ này **reject empty pattern** cho nhất quán.
+An empty pattern can match at `n+1` boundaries. These demos **reject empty patterns** for clarity.
 
-### Lỗi 16 — Không xử lý k=0
+### Mistake 16 — Failing to Handle `k=0`
 
-Không có pattern thì scanner chỉ còn root và kết quả phải rỗng.
+With zero patterns, the scanner has only `root` and returns empty results.
 
-### Lỗi 17 — Không xử lý text rỗng
+### Mistake 17 — Failing to Handle Empty Text
 
-Với mẫu không rỗng, text rỗng có 0 match và mảng counts toàn0.
+With non-empty patterns, empty text produces 0 matches and an all-zero counts array.
 
-### Lỗi 18 — Đếm chỉ các lần state trực tiếp terminal
+### Mistake 18 — Counting Only Direct Terminal Visits
 
-Nếu state dài hơn và mẫu là suffix, cần truyền visits qua fail chain để đếm đủ.
+When a longer state matches and patterns are suffixes, visits must be propagated up the fail chain to count accurately.
 
-### Lỗi 19 — Truyền counts theo BFS xuôi
+### Mistake 19 — Propagating Counts with Forward BFS
 
-Node nông truyền trước khi nhận hết đóng góp từ node sâu, nên mất số liệu. Dùng **reverse BFS**.
+Shallower nodes propagate before receiving contributions from deeper nodes, undercounting. Use **reverse BFS**.
 
-### Lỗi 20 — Hứa O(n) khi phải in z kết quả
+### Mistake 20 — Promising O(n) When Printing `z` Results
 
-Chi phí đúng là O(n+z) kỳ vọng trong scan với outputLink.
+Actual complexity is O(n+z) expected during scanning with `outputLink`.
 
-### Lỗi 21 — Hứa sparse build fail luôn O(L) worst-case
+### Mistake 21 — Promising Sparse Fail Construction Is Always O(L) Worst-Case
 
-Cách dùng `while` fallback có thể thử nhiều failure ancestors cho mỗi trie edge; chặn đơn giản O(L·D) kỳ vọng.
+Using `while` fallback can visit multiple failure ancestors per trie edge; a simple bound is O(L·D) expected.
 
-### Lỗi 22 — Copy outputs ở mọi node mà không tính bộ nhớ
+### Mistake 22 — Copying Outputs at Every Node Regardless of Memory
 
-Có thể nhân bản nhiều ID trong nhiều suffix states. OutputLink tiết kiệm hơn cho dictionary lớn.
+Can duplicate many IDs across many suffix states. `outputLink` saves memory for large dictionaries.
 
-### Lỗi 23 — Trộn các chỉ số byte, char, code point
+### Mistake 23 — Mixing Byte, Char, and Code-Point Indices
 
-Đầu vào UTF-8, Java UTF-16 và logical Unicode code point có đơn vị khác nhau. Chọn một hợp đồng offset và chuyển đúng.
+UTF-8 input, Java UTF-16, and logical Unicode code points have different units. Pick one offset contract and convert properly.
 
-### Lỗi 24 — Không giữ state giữa stream chunks
+### Mistake 24 — Not Preserving State Across Stream Chunks
 
-Mất mẫu vượt qua ranh giới chunk. Giữ state và số code points tổng cộng.
+Drops patterns crossing chunk boundaries. Keep `state` and cumulative code points across chunks.
 
-### Lỗi 25 — Không xử lý surrogate bị cắt đôi
+### Mistake 25 — Ignoring Split Surrogates
 
-Decode Unicode theo stream, không coi từng nửa surrogate như hai code points độc lập.
+Decode Unicode across stream chunks rather than treating isolated surrogate halves as two separate code points.
 
-### Lỗi 26 — Thêm mẫu sau build mà không cập nhật fail
+### Mistake 26 — Adding Patterns After Building Without Updating Fail Links
 
-New prefix/suffix làm failure links cũ không còn đủ. Rebuild automaton hoặc dùng giải pháp dynamic.
+New prefixes/suffixes invalidate old failure links. Rebuild the automaton or use a dynamic structure.
 
-### Lỗi 27 — Oracle so kết quả qua Set
+### Mistake 27 — Oracle Comparing Results via a `Set`
 
-Set có thể che giấu lỗi báo trùng. Sort List sự kiện, so cả ID, start,end và số lần.
+A `Set` hides duplicate-emission bugs. Sort result lists and compare ID, `start`, `end`, and multiplicity.
 
-### Lỗi 28 — Bỏ qua thứ tự input mẫu
+### Mistake 28 — Ignoring Pattern Input Order
 
-Nếu output yêu cầu ID, cách lưu `terminalIds` phải giữ ID gốc ngay cả khi có chuỗi trùng.
+When output requires IDs, `terminalIds` must retain original IDs even for duplicate strings.
 
-## 15. Kiểm thử các trường hợp biên
+## 15. Testing Edge Cases
 
-| Case | Kỳ vọng |
+| Case | Expected |
 |---|---|
-| Không có mẫu | 0 sự kiện; counts là mảng rỗng |
-| Text rỗng | 0 sự kiện với mẫu không rỗng |
-| Mẫu dài hơn text | 0 sự kiện |
-| Mẫu trùng nội dung khác ID | Mỗi ID tạo sự kiện riêng |
-| Mẫu là suffix của mẫu khác | Báo tất cả tại cùng end |
-| Chuỗi fail dài `hers→ers→rs→s` | Không bỏ sót terminal suffix |
-| Text có ký tự ngoài trie | Fallback root an toàn |
-| Mismatch nhưng suffix còn transition | Đi fail rồi transition, không reset vô điều kiện |
-| Match chồng lấn | Giữ mọi sự kiện |
-| Text `"aaaa"` với mẫu a,aa,aaa | Counts `[4,3,2]` |
-| Emoji `"a😀a"` | Index theo 3 code points, không 4 |
-| Duplicate `"hers"` | Hai ID cùng `[2,6)` |
-| Cần counts chứ không cần vị trí | Dùng reverse failure propagation |
-| Kết quả rất lớn | Stream/callback thay vì giữ `List<Hit>` |
-| Text chunk cắt giữa match | Giữ state qua chunk |
-| Text chunk cắt giữa surrogate | Giải mã code points trước scan |
+| No patterns | 0 events; empty counts array |
+| Empty text | 0 events for non-empty patterns |
+| Pattern longer than text | 0 events |
+| Duplicate text with distinct IDs | Each ID produces a separate event |
+| Pattern is suffix of another | All reported at same `end` |
+| Long fail chain `hers→ers→rs→s` | No terminal suffix missed |
+| Text contains char outside trie | Safe fallback to `root` |
+| Mismatch while suffix has transition | Follow `fail` then transition, do not reset blindly |
+| Overlapping matches | All events preserved |
+| Text `"aaaa"` with patterns `a,aa,aaa` | Counts `[4,3,2]` |
+| Emoji `"a😀a"` | Indexed as 3 code points, not 4 |
+| Duplicate `"hers"` | Both IDs at `[2,6)` |
+| Counts only, no positions needed | Use reverse failure propagation |
+| Huge match output | Stream/callback instead of holding `List<Hit>` |
+| Chunk split mid-match | Carry `state` across chunks |
+| Chunk split mid-surrogate | Decode code points before scanning |
 
-### 15.1. Mẫu chồng lấn
+### 15.1. Overlapping Patterns
 
-Với `T="banana"`, mẫu `ana` xuất hiện `[1,4)` và `[3,6)`. Hai lần chia sẻ ký tự ở index3; không được dùng logic “phát hiện một match rồi nhảy tới sau match”.
+For `T="banana"`, pattern `ana` occurs at `[1,4)` and `[3,6)`. Both share index 3; never use “find one match then jump past it” logic.
 
-### 15.2. Các mẫu lồng nhau
+### 15.2. Nested Patterns
 
-Với mẫu `a`, `aa`, `aaa` và text `aaaa`, một ranh giới end có thể kết thúc **ba mẫu**. Đây là ví dụ ngắn để bắt lỗi chỉ báo terminal hiện tại.
+With patterns `a`, `aa`, `aaa` and text `aaaa`, a single end boundary can finish **three patterns**. This concise case catches bugs that report only the current terminal.
 
-## 16. Bài tập có đáp án
+## 16. Exercises with Answers
 
-### Bài 1 — Định nghĩa fail
+### Exercise 1 — Fail Definition
 
-Với node `"she"` và trie có `"he"`, fail của `"she"`?
+Given node `"she"` and `"he"` in the trie, what is `fail("she")`?
 
-**Đáp án:** `"he"`.
+**Answer:** `"he"`.
 
-### Bài 2 — Failure chain
+### Exercise 2 — Failure Chain
 
-Bộ mẫu chứa `hers`, `ers`, `rs`, `s`. Chuỗi fail?
+Pattern set contains `hers`, `ers`, `rs`, `s`. What is the fail chain?
 
-**Đáp án:** `hers→ers→rs→s→root`.
+**Answer:** `hers→ers→rs→s→root`.
 
-### Bài 3 — Cùng end4
+### Exercise 3 — Co-Terminating at `end=4`
 
-`ushers` có bao nhiêu match tại endExclusive4 với mẫu đã cho?
+How many matches occur in `ushers` at `endExclusive=4` with the running pattern set?
 
-**Đáp án:** 4 sự kiện theo IDs 1,0,5,4.
+**Answer:** 4 events for IDs 1, 0, 5, 4.
 
-### Bài 4 — Cùng end6
+### Exercise 4 — Co-Terminating at `end=6`
 
-Có bao nhiêu match tại endExclusive6?
+How many matches occur at `endExclusive=6`?
 
-**Đáp án:** 5 sự kiện theo IDs 3,9,6,7,8.
+**Answer:** 5 events for IDs 3, 9, 6, 7, 8.
 
-### Bài 5 — Tổng match
+### Exercise 5 — Total Matches
 
-Cả văn bản `ushers` có bao nhiêu sự kiện theo ID?
+How many total ID-level match events occur across `ushers`?
 
-**Đáp án:** 10.
+**Answer:** 10.
 
-### Bài 6 — Có cần báo suffix?
+### Exercise 6 — Must Suffixes Be Reported?
 
-Tại state `she`, nếu chỉ in ID1 có đầy đủ không?
+At state `she`, is printing ID 1 alone complete?
 
-**Đáp án:** không; còn IDs0,5 của `he` và ID4 của `e`.
+**Answer:** No; IDs 0 and 5 for `he` and ID 4 for `e` also match.
 
-### Bài 7 — Một boolean terminal?
+### Exercise 7 — Single Terminal Boolean?
 
-Hai mẫu giống nhau nhưng khác ID, boolean terminal có đủ để báo từng ID?
+With two identical patterns having distinct IDs, is a boolean `terminal` sufficient to report each ID?
 
-**Đáp án:** không. Cần danh sách terminal IDs.
+**Answer:** No. A list of terminal IDs is needed.
 
-### Bài 8 — OutputLink là gì?
+### Exercise 8 — What Is `outputLink`?
 
-**Đáp án:** node terminal gần nhất trên chuỗi fail sau node hiện tại, hoặc root sentinel.
+**Answer:** The nearest terminal node on the fail chain after the current node, or the `root` sentinel.
 
-### Bài 9 — Tại sao fail giảm depth?
+### Exercise 9 — Why Does `fail` Reduce Depth?
 
-**Đáp án:** fail biểu diễn **proper suffix**, ngắn hơn label(node).
+**Answer:** `fail` represents a **proper suffix**, strictly shorter than `label(node)`.
 
-### Bài 10 — `she` rồi `r`
+### Exercise 10 — `she` Then `r`
 
-Khi state `she` thiếu cạnh r nhưng fail `he` có cạnh r, đi tới đâu?
+When state `she` lacks edge `r` while `fail` `he` has edge `r`, where does it transition?
 
-**Đáp án:** state `her`.
+**Answer:** State `her`.
 
-### Bài 11 — Tính start
+### Exercise 11 — Computing `start`
 
-Mẫu `she` dài3 tại end4 có start bằng?
+Pattern `she` of length 3 at `end=4` has what `start`?
 
-**Đáp án:** 1.
+**Answer:** 1.
 
-### Bài 12 — Mẫu `e` ở end4
+### Exercise 12 — Pattern `e` at `end=4`
 
-Start?
+What is `start`?
 
-**Đáp án:** 3.
+**Answer:** 3.
 
-### Bài 13 — Count của s
+### Exercise 13 — Count of `s`
 
-`"s"` xuất hiện bao nhiêu lần trong `ushers`?
+How many times does `"s"` appear in `ushers`?
 
-**Đáp án:** 2.
+**Answer:** 2.
 
-### Bài 14 — Mẫu không xuất hiện
+### Exercise 14 — Absent Pattern
 
-Count của `his`?
+What is the count of `his`?
 
-**Đáp án:** 0.
+**Answer:** 0.
 
-### Bài 15 — Duplicate he
+### Exercise 15 — Duplicate `he`
 
-ID0 và ID5 có counts ra sao?
+What are the counts of ID 0 and ID 5?
 
-**Đáp án:** cùng bằng1 nhưng ở hai vị trí mảng khác nhau.
+**Answer:** Both equal 1, at two distinct array indices.
 
-### Bài 16 — Reverse BFS
+### Exercise 16 — Reverse BFS
 
-Tại sao không truyền counts từ root xuống?
+Why not propagate counts top-down from `root`?
 
-**Đáp án:** vì node nông có thể chưa nhận đóng góp từ các node sâu, làm đếm thiếu.
+**Answer:** Shallower nodes could propagate before receiving contributions from deeper nodes, undercounting.
 
-### Bài 17 — Độ phức tạp emit
+### Exercise 17 — Emission Complexity
 
-Scan n ký tự, báo z sự kiện, có thể chỉ cần O(n) luôn không?
+Scanning `n` characters and reporting `z` events: can it always take only O(n)?
 
-**Đáp án:** không. Cần ít nhất Ω(z) để phát z sự kiện; với outputLink là O(n+z) kỳ vọng.
+**Answer:** No. Reporting `z` events takes at least Ω(z); with `outputLink` it is O(n+z) expected.
 
-### Bài 18 — Độ phức tạp counts
+### Exercise 18 — Counting Complexity
 
-Sau khi có failure links, đếm tất cả mẫu bằng reverse propagation mất bao nhiêu?
+Once failure links are built, how long does counting all patterns via reverse propagation take?
 
-**Đáp án:** O(n+S+k) kỳ vọng.
+**Answer:** O(n+S+k) expected.
 
-### Bài 19 — a,aa,aaa
+### Exercise 19 — `a,aa,aaa`
 
-Counts trong `aaaa`?
+Counts in `aaaa`?
 
-**Đáp án:** `[4,3,2]`.
+**Answer:** `[4,3,2]`.
 
-### Bài 20 — Empty pattern
+### Exercise 20 — Empty Pattern
 
-Code demo xử lý mẫu rỗng thế nào?
+How does the demo code handle empty patterns?
 
-**Đáp án:** từ chối để tránh mơ hồ về n+1 ranh giới.
+**Answer:** Rejects them to avoid ambiguity over `n+1` boundaries.
 
-### Bài 21 — Emoji
+### Exercise 21 — Emoji
 
-`"a😀a"` có số UTF-16 units và Unicode code points?
+How many UTF-16 units and Unicode code points are in `"a😀a"`?
 
-**Đáp án:** 4 UTF-16 units và 3 code points.
+**Answer:** 4 UTF-16 units and 3 code points.
 
-### Bài 22 — String.substring
+### Exercise 22 — `String.substring`
 
-Có thể dùng code point start trực tiếp trong `substring`?
+Can a code-point `start` be passed directly to `substring`?
 
-**Đáp án:** không; cần đổi sang UTF-16 offset bằng `offsetByCodePoints`.
+**Answer:** No; convert to a UTF-16 offset via `offsetByCodePoints`.
 
-### Bài 23 — Sao chép output
+### Exercise 23 — Output Copying
 
-Nhược điểm sao chép outputs của failure parent?
+What is the drawback of copying outputs from failure parents?
 
-**Đáp án:** có thể nhân bản nhiều ID trên nhiều node, tăng thời gian và bộ nhớ.
+**Answer:** It can replicate many IDs across many nodes, increasing time and memory.
 
-### Bài 24 — Stream chunk
+### Exercise 24 — Stream Chunks
 
-Mẫu bắt đầu ở chunk1, kết thúc ở chunk2. Có reset state?
+A pattern starts in chunk 1 and finishes in chunk 2. Should `state` be reset?
 
-**Đáp án:** không; giữ state và processed code-point offset xuyên chunk.
+**Answer:** No; preserve `state` and processed code-point offset across chunks.
 
-### Bài 25 — Cập nhật dictionary
+### Exercise 25 — Dictionary Updates
 
-Thêm mẫu mới sau build fail có cần build lại?
+Does adding a new pattern after building fail links require rebuilding?
 
-**Đáp án:** thông thường có, vì cấu trúc suffix/prefix mới thay đổi failure links và output links.
+**Answer:** Usually yes, because new suffix/prefix structures alter failure links and output links.
 
-## 17. Checklist cuối bài
+## 17. End-of-Lesson Checklist
 
-1. Đã thống nhất mỗi mẫu có ID riêng, kể cả duplicate strings?
-2. Đã chọn đơn vị chỉ số byte, char hay code point?
-3. Các mẫu rỗng có bị từ chối hoặc có quy ước riêng?
-4. Trie chứa mọi mẫu trước khi xây failure links?
-5. Root và các con root có fail đúng?
-6. Các liên kết fail được tính BFS theo độ sâu?
-7. Fail là proper suffix dài nhất còn thuộc trie prefix?
-8. Khi mismatch, có lần theo fail thay vì reset vội về root?
-9. Sau mỗi ký tự, có báo terminal IDs tại state?
-10. Có báo mọi terminal suffix theo outputLink?
-11. OutputLink có bảo đảm tiến về node nông hơn?
-12. Có lưu nhiều ID ở cùng terminal node?
-13. Có giữ các match chồng lấn?
-14. Có tính `[start,end)` theo cùng đơn vị index với độ dài mẫu?
-15. Có kiểm ví dụ `she→he→e` và `hers→ers→rs→s`?
-16. Có kiểm ID của hai mẫu trùng `he` và hai mẫu trùng `hers`?
-17. Có kiểm trường hợp text rỗng và dictionary rỗng?
-18. Nếu chỉ cần counts, có reverse failure propagation?
-19. Có phân biệt O(n+z) với O(n+S+k)?
-20. Có tính được chi phí xây fail theo cấu trúc transition đã dùng?
-21. Có thử Unicode emoji và offset code point?
-22. Có xử lý decoder khi stream chia đôi surrogate pair?
-23. Có dùng seed cố định cho randomized oracle?
-24. Oracle có so **mọi tuple** start, end, ID?
-25. Không gộp kết quả bằng Set khiến mất số lần?
-26. Nếu dictionary thay đổi, có cập nhật toàn bộ failure/output links?
-27. Nếu z lớn, có chiến lược stream output hoặc chỉ đếm?
-28. Nếu cần sort theo yêu cầu cụ thể, có xử lý thứ tự output?
+1. Agreed that every pattern has its own ID, even duplicate strings?
+2. Chosen the index unit: byte, char, or code point?
+3. Empty patterns either rejected or given an explicit convention?
+4. Trie contains all patterns before failure links are built?
+5. `root` and `root`'s direct children have correct fail links?
+6. Fail links built via depth-ordered BFS?
+7. `fail` is the longest proper suffix that is also a trie prefix?
+8. On mismatch, follows `fail` instead of resetting prematurely to `root`?
+9. After each character, emits `terminalIds` at `state`?
+10. Emits all terminal suffixes along `outputLink`?
+11. `outputLink` guaranteed to point strictly shallower?
+12. Multiple IDs stored at the same terminal node?
+13. Overlapping matches preserved?
+14. `[start,end)` computed using lengths in the same unit as indices?
+15. Tested `she→he→e` and `hers→ers→rs→s`?
+16. Tested IDs of duplicate `he` and duplicate `hers`?
+17. Tested empty text and empty dictionary?
+18. When only counts are needed, used reverse failure propagation?
+19. Distinguished O(n+z) from O(n+S+k)?
+20. Accounted for fail-construction cost based on transition representation?
+21. Tested Unicode emoji and code-point offsets?
+22. Handled decoder splitting surrogate pairs across stream chunks?
+23. Used a fixed seed for randomized oracle tests?
+24. Oracle compares **every tuple** `(start, end, ID)`?
+25. Avoided deduplicating into a `Set` that hides multiplicity bugs?
+26. Rebuilt all fail/output links when dictionary changes?
+27. For huge `z`, streamed/callback output or count-only?
+28. Sorted output afterward if a specific order is required?
 
-**Ghi nhớ:** `fail[v]` dẫn tới **hậu tố thực sự dài nhất của node v cũng là tiền tố trong trie**. `outputLink[v]` dẫn tới **node terminal gần nhất trên failure chain**. Sau mỗi ký tự text, phát terminal của state hiện tại và **tất cả terminal suffix nodes** qua outputLink; vì thế nhiều mẫu có thể cùng kết thúc và mẫu trùng nội dung nhưng khác ID vẫn được báo đủ. Nếu chỉ cần số lần xuất hiện, ghi `visits[state]` trong lúc quét rồi **truyền ngược theo failure tree** để đếm hiệu quả.
+**Takeaway:** `fail[v]` leads to the **longest proper suffix of node `v` that is also a prefix in the trie**. `outputLink[v]` leads to the **nearest terminal node along the failure chain**. After each text character, emit terminals of the current `state` and **all terminal suffix nodes** via `outputLink`; thus multiple co-terminating patterns and duplicate-content patterns with distinct IDs are all reported. When only occurrence counts are needed, tally `visits[state]` during scanning and **propagate upward in reverse BFS order along the failure tree** to count efficiently.

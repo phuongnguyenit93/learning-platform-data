@@ -1,115 +1,115 @@
-# Tổng tiền tố và truy vấn tổng đoạn
+# Prefix Sums and Range Sum Queries
 
-**Tổng tiền tố (prefix sum)** là kỹ thuật tiền xử lý giúp tính nhanh tổng của một đoạn liên tiếp trong mảng. Thay vì cộng lại tất cả phần tử mỗi khi nhận truy vấn, ta lưu các tổng tích lũy từ đầu mảng. Với mảng **không thay đổi**, sau O(n) thời gian xây dựng, một truy vấn tổng đoạn có thể trả lời bằng đúng một phép trừ giữa hai giá trị đã tính sẵn, tức O(1) trong mô hình RAM thông thường.
+**Prefix sum** is a preprocessing technique that enables fast computation of the sum of any contiguous subarray. Instead of summing all elements every time a query arrives, we store cumulative sums from the start of the array. For a **static** (immutable) array, after O(n) construction time, any range sum query can be answered with a single subtraction between two precomputed values—O(1) under the standard RAM model.
 
-Kỹ thuật này xuất hiện trong xử lý dãy, thống kê cửa sổ, truy vấn nhiều khoảng, đếm tần suất, tổng trên ma trận và là nền tảng để hiểu các cấu trúc hỗ trợ truy vấn phức tạp hơn.
+This technique appears in sequence processing, window statistics, multi-range queries, frequency counting, matrix sums, and serves as a foundation for understanding more complex query structures.
 
-**Mục tiêu:** tự xây dựng được mảng tổng tiền tố; chuyển đổi đúng giữa chỉ số 0-based/1-based và đoạn đóng/nửa mở; chứng minh công thức truy vấn; phân tích độ phức tạp; lựa chọn kiểu số tránh tràn; nhận biết trường hợp cần Fenwick tree, segment tree hoặc mảng hiệu thay cho tổng tiền tố tĩnh.
+**Objectives:** build a prefix sum array yourself; convert accurately between 0-based/1-based indexing and closed/half-open intervals; prove the query formula; analyze complexity; choose numeric types to avoid overflow; and recognize when a Fenwick tree, segment tree, or difference array is needed instead of static prefix sums.
 
-## 1. Vì sao cần tổng tiền tố?
+## 1. Why Are Prefix Sums Needed?
 
-Cho mảng có n phần tử:
+Given an array of `n` elements:
 
 `a = [3, -2, 5, 1, -4, 6]`
 
-Giả sử có nhiều truy vấn: “tổng các phần tử từ vị trí L đến R là bao nhiêu?”. Nếu dùng cách trực tiếp, với mỗi truy vấn ta cộng tất cả phần tử trong đoạn được hỏi.
+Suppose there are many queries: "what is the sum of elements from position `L` to `R`?" Using the direct approach, for each query we sum all elements in the requested range.
 
-Ví dụ, đoạn từ vị trí 2 tới 5 theo chỉ số bắt đầu bằng 1 là:
+For example, the segment from position `2` to `5` in 1-based indexing is:
 
 `(-2) + 5 + 1 + (-4) = 0`.
 
-Một truy vấn dài k phần tử tốn Θ(k) phép cộng. Trường hợp xấu nhất đoạn có n phần tử nên tốn Θ(n) cho mỗi truy vấn. Với q truy vấn, tổng thời gian có thể tới **Θ(nq)** nếu nhiều truy vấn đều bao phủ phần lớn mảng; nếu tính cả việc đọc mảng, chi phí là Θ(n + tổng độ dài các đoạn truy vấn).
+A query of length `k` takes Θ(k) additions. In the worst case, the range has `n` elements, costing Θ(n) per query. For `q` queries, total time can reach **Θ(nq)** if many queries cover most of the array; counting array input reading as well, the cost is Θ(n + sum of queried range lengths).
 
-Khi mảng không bị chỉnh sửa giữa các truy vấn, ta đang cộng lại nhiều đoạn chồng lấn. Tổng tiền tố chuyển một phần công việc lặp đi lặp lại thành bước tiền xử lý duy nhất.
+When the array is not modified between queries, we repeatedly sum overlapping segments. Prefix sums turn that repeated work into a single preprocessing step.
 
-## 2. Định nghĩa với chỉ số 0-based và đoạn nửa mở
+## 2. Definition with 0-Based Indexing and Half-Open Ranges
 
-Sử dụng quy ước an toàn, phổ biến trong lập trình:
+Use the safe, standard convention in programming:
 
-- Mảng gốc `a[0], a[1], ..., a[n-1]` có n phần tử.
-- Mảng `prefix` có **n + 1** phần tử, được đánh chỉ số từ 0 tới n.
-- Đặt `prefix[0] = 0`, tức tổng của **đoạn rỗng**.
-- Với `0 ≤ i < n`, xây dựng `prefix[i+1] = prefix[i] + a[i]`.
+- The original array `a[0], a[1], ..., a[n-1]` has `n` elements.
+- The `prefix` array has **n + 1** elements, indexed from `0` to `n`.
+- Set `prefix[0] = 0`, representing the sum of an **empty range**.
+- For `0 ≤ i < n`, build `prefix[i+1] = prefix[i] + a[i]`.
 
-Tương đương:
+Equivalently:
 
-`prefix[k] = a[0] + a[1] + ... + a[k-1]` với `1 ≤ k ≤ n`.
+`prefix[k] = a[0] + a[1] + ... + a[k-1]` for `1 ≤ k ≤ n`.
 
-Như vậy, `prefix[k]` chứa tổng của **k phần tử đầu tiên**, không phải tổng “đến phần tử chỉ số k”. Cách đặt n + 1 ô tránh phải xử lý riêng các đoạn bắt đầu tại vị trí 0.
+Thus, `prefix[k]` holds the sum of the **first `k` elements**, not the sum "up to index `k`". Having `n + 1` slots avoids special-case handling for ranges starting at index `0`.
 
-Ví dụ:
+Example:
 
-| Chỉ số `k` | 0 | 1 | 2 | 3 | 4 | 5 | 6 |
+| Index `k` | 0 | 1 | 2 | 3 | 4 | 5 | 6 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `a[k]` (nếu tồn tại) | 3 | -2 | 5 | 1 | -4 | 6 | — |
+| `a[k]` (if exists) | 3 | -2 | 5 | 1 | -4 | 6 | — |
 | `prefix[k]` | 0 | 3 | 1 | 6 | 7 | 3 | 9 |
 
-Đối với đoạn **nửa mở** `[l, r)`, gồm các phần tử có chỉ số từ l đến r − 1 và thỏa `0 ≤ l ≤ r ≤ n`:
+For a **half-open** interval `[l, r)`, consisting of elements at indices `l` through `r - 1` and satisfying `0 ≤ l ≤ r ≤ n`:
 
 **`sum(l, r) = prefix[r] − prefix[l]`.**
 
-Ví dụ:
+Examples:
 
-- `[0, 4)` chứa `3, -2, 5, 1` ⇒ `prefix[4] − prefix[0] = 7 − 0 = 7`.
-- `[2, 6)` chứa `5, 1, -4, 6` ⇒ `prefix[6] − prefix[2] = 9 − 1 = 8`.
-- `[3, 5)` chứa `1, -4` ⇒ `prefix[5] − prefix[3] = 3 − 6 = -3`.
-- `[4, 4)` là đoạn rỗng ⇒ `prefix[4] − prefix[4] = 0`.
+- `[0, 4)` contains `3, -2, 5, 1` ⇒ `prefix[4] − prefix[0] = 7 − 0 = 7`.
+- `[2, 6)` contains `5, 1, -4, 6` ⇒ `prefix[6] − prefix[2] = 9 − 1 = 8`.
+- `[3, 5)` contains `1, -4` ⇒ `prefix[5] − prefix[3] = 3 − 6 = -3`.
+- `[4, 4)` is an empty interval ⇒ `prefix[4] − prefix[4] = 0`.
 
-**Lợi thế của đoạn nửa mở:** độ dài luôn là `r − l`; ghép hai đoạn liền kề `[l,m)` và `[m,r)` thành `[l,r)` mà không trùng phần tử; đoạn rỗng biểu diễn tự nhiên khi `l=r`.
+**Advantages of half-open intervals:** length is always `r − l`; merging two adjacent intervals `[l, m)` and `[m, r)` yields `[l, r)` with no duplicate elements; an empty range is naturally represented when `l = r`.
 
-## 3. Công thức cho ba cách đánh chỉ số thường gặp
+## 3. Formulas for Three Common Indexing Conventions
 
-Đề bài có thể sử dụng chỉ số và quy ước khác nhau. Phải đọc đúng định nghĩa L, R trước khi viết code.
+Problem statements may use different indexing and interval conventions. Read the exact definition of `L, R` before coding.
 
-| Quy ước của truy vấn | Phần tử thuộc đoạn | Điều kiện hợp lệ | Công thức với `prefix[0]=0` |
+| Query convention | Elements in range | Valid condition | Formula with `prefix[0]=0` |
 |---|---|---|---|
-| 0-based, nửa mở `[l,r)` | `a[l]..a[r-1]` | `0 ≤ l ≤ r ≤ n` | `prefix[r] − prefix[l]` |
-| 0-based, hai đầu bao gồm `[l,r]` | `a[l]..a[r]` | `0 ≤ l ≤ r < n` | `prefix[r+1] − prefix[l]` |
-| 1-based, hai đầu bao gồm `[L,R]` | Phần tử thứ L tới thứ R | `1 ≤ L ≤ R ≤ n` | `prefix[R] − prefix[L−1]` |
+| 0-based, half-open `[l, r)` | `a[l]..a[r-1]` | `0 ≤ l ≤ r ≤ n` | `prefix[r] − prefix[l]` |
+| 0-based, inclusive `[l, r]` | `a[l]..a[r]` | `0 ≤ l ≤ r < n` | `prefix[r+1] − prefix[l]` |
+| 1-based, inclusive `[L, R]` | `L`-th to `R`-th element | `1 ≤ L ≤ R ≤ n` | `prefix[R] − prefix[L−1]` |
 
-Ví dụ trên mảng `[3,-2,5,1,-4,6]`, đoạn gồm các phần tử `5,1,-4` có thể viết:
+For example, on array `[3, -2, 5, 1, -4, 6]`, the segment containing elements `5, 1, -4` can be written as:
 
-- 0-based nửa mở `[2,5)`: `prefix[5] − prefix[2] = 3 − 1 = 2`.
-- 0-based đóng `[2,4]`: `prefix[4+1] − prefix[2] = 2`.
-- 1-based đóng `[3,5]`: `prefix[5] − prefix[3−1] = 2`.
+- 0-based half-open `[2, 5)`: `prefix[5] − prefix[2] = 3 − 1 = 2`.
+- 0-based closed `[2, 4]`: `prefix[4+1] − prefix[2] = 2`.
+- 1-based closed `[3, 5]`: `prefix[5] − prefix[3−1] = 2`.
 
-Ba công thức cho **cùng một đoạn thực tế**. Lỗi lệch một đơn vị (off-by-one) thường xuất hiện khi nhớ một công thức nhưng áp dụng cho quy ước khác.
+All three formulas describe **the exact same physical segment**. Off-by-one errors typically happen when memorizing one formula and applying it to a different convention.
 
-Nếu đề bài định nghĩa đoạn trống hợp lệ, đoạn nửa mở cho phép `l=r` và kết quả 0. Với đoạn đóng, thường chỉ xét `l≤r`; không tự cho rằng `L>R` là hợp lệ khi đề bài không nói vậy.
+If a specification defines an empty range as valid, half-open intervals allow `l = r` with result `0`. For closed intervals, usually only `l ≤ r` is considered; do not assume `L > R` is valid unless the specification explicitly states so.
 
-## 4. Chứng minh tính đúng đắn
+## 4. Proof of Correctness
 
-### 4.1. Bất biến khi xây dựng
+### 4.1. Construction Invariant
 
-Sau khi xử lý i phần tử đầu tiên, bất biến là:
+After processing the first `i` elements, the invariant is:
 
 `prefix[i] = Σ_{j=0}^{i−1} a[j]`.
 
-**Cơ sở:** trước khi đọc phần tử nào, `i=0` và `prefix[0]=0` đúng bằng tổng rỗng.
+**Base case:** before reading any element, `i = 0` and `prefix[0] = 0`, which equals the empty sum.
 
-**Bước quy nạp:** giả sử `prefix[i]` đúng. Khi xử lý `a[i]`, chương trình đặt `prefix[i+1] = prefix[i] + a[i]`. Thay giả thiết quy nạp vào, ta được tổng đúng của `i+1` phần tử đầu. Vì vậy bất biến tiếp tục đúng.
+**Inductive step:** assume `prefix[i]` is correct. When processing `a[i]`, the program sets `prefix[i+1] = prefix[i] + a[i]`. Substituting the inductive hypothesis gives the exact sum of the first `i + 1` elements. Therefore the invariant continues to hold.
 
-**Kết luận:** sau n bước, mọi phần tử `prefix[0..n]` đều biểu diễn đúng tổng tiền tố theo định nghĩa, với giả thiết phép cộng không bị tràn hoặc mất tính chính xác theo kiểu số.
+**Conclusion:** after `n` steps, every entry `prefix[0..n]` accurately represents the prefix sum by definition, assuming addition does not overflow or lose precision in the numeric type.
 
-### 4.2. Chứng minh truy vấn bằng hiệu hai tiền tố
+### 4.2. Query Proof via Difference of Two Prefixes
 
-Với `0 ≤ l ≤ r ≤ n`:
+For `0 ≤ l ≤ r ≤ n`:
 
 `prefix[r] = a[0] + ... + a[l−1] + a[l] + ... + a[r−1]`;
 
 `prefix[l] = a[0] + ... + a[l−1]`.
 
-Lấy hiệu hai biểu thức, các phần tử trước l triệt tiêu, còn lại:
+Subtracting the two expressions cancels all elements before `l`, leaving:
 
 `prefix[r] − prefix[l] = a[l] + ... + a[r−1]`.
 
-Đây chính là tổng của đoạn `[l,r)`. Chứng minh không yêu cầu các phần tử dương, đã sắp xếp hay không trùng nhau. **Số âm hoàn toàn hợp lệ**.
+This is precisely the sum of `[l, r)`. The proof does not require elements to be positive, sorted, or distinct. **Negative numbers are completely valid.**
 
-Lưu ý: việc lấy hiệu đúng về mặt toán học; khi triển khai bằng kiểu số hữu hạn, phải bảo đảm các tổng trung gian và phép trừ không tràn.
+Note: taking the difference is mathematically exact; when implementing with finite-precision numeric types, ensure intermediate sums and subtractions do not overflow.
 
-## 5. Xây dựng và trả lời truy vấn trong Java
+## 5. Building and Answering Queries in Java
 
-Ý tưởng tối giản:
+Minimalist snippet:
 
 ~~~java
 long[] prefix = new long[a.length + 1];
@@ -117,43 +117,43 @@ for (int i = 0; i < a.length; i++) {
     prefix[i + 1] = prefix[i] + a[i];
 }
 
-// Tổng của đoạn nửa mở [l, r):
+// Sum of the half-open interval [l, r):
 long sum = prefix[r] - prefix[l];
 ~~~
 
-Đây là **mảnh mã minh họa**, chưa phải chương trình độc lập; cần có mảng `a` và hai chỉ số `l, r` hợp lệ.
+This is an **illustrative snippet**, not a standalone program; it assumes `a` and valid indices `l, r` are provided.
 
-Nếu mọi phần tử gốc nằm trong `int`, tổng có thể vượt `int`. Sử dụng `long[] prefix` nếu chứng minh được tổng tiền tố và tổng đoạn nằm trong miền `long`. Với dữ liệu có giá trị rất lớn hoặc độ dài rất dài, cần phân tích giới hạn kỹ hơn hoặc dùng số nguyên tùy ý như `BigInteger`, khi đó chi phí phép toán không còn được xem hằng số một cách vô điều kiện.
+Even when every original element fits in `int`, sums can exceed `int`. Use `long[] prefix` if you can prove prefix sums and range sums stay within `long`. For data with extremely large values or very long arrays, analyze bounds more carefully or use arbitrary-precision integers such as `BigInteger`, in which case operation costs can no longer be treated as unconditionally constant.
 
-**Một lợi ích về bộ nhớ:** không bắt buộc phải lưu riêng mảng `a` nếu chỉ cần tổng đoạn và toàn bộ truy vấn xuất hiện sau khi đọc xong dữ liệu. Ta có thể đọc lần lượt từng giá trị, cập nhật `prefix` và bỏ giá trị gốc; nhờ vậy chỉ dùng một mảng `long[n+1]`.
+**A memory benefit:** storing the original array `a` separately is not mandatory if only range sums are needed and all queries appear after all data is read. We can read values one by one, update `prefix`, and discard each original value, thus using only a single `long[n+1]` array.
 
-## 6. Phân tích độ phức tạp
+## 6. Complexity Analysis
 
-Giả sử phép cộng/trừ trên `long` và truy cập một phần tử mảng có chi phí O(1) theo mô hình RAM:
+Assuming `long` addition/subtraction and array element access cost O(1) under the RAM model:
 
-- **Xây dựng:** vòng lặp qua n phần tử, mỗi lần cập nhật một tổng ⇒ Θ(n) thời gian.
-- **Một truy vấn:** đọc hai ô và trừ ⇒ Θ(1) thời gian.
-- **q truy vấn:** Θ(q) thời gian sau tiền xử lý.
-- **Tổng:** Θ(n + q) thời gian nếu cần xây dựng và trả lời q truy vấn.
-- **Bộ nhớ:** Θ(n) cho mảng `prefix`; nếu lưu thêm mảng gốc sẽ tốn thêm Θ(n) nhưng vẫn cùng bậc.
+- **Construction:** loop over `n` elements, updating one sum each time ⇒ Θ(n) time.
+- **Single query:** read two cells and subtract ⇒ Θ(1) time.
+- **`q` queries:** Θ(q) time after preprocessing.
+- **Total:** Θ(n + q) time to build and answer `q` queries.
+- **Space:** Θ(n) for the `prefix` array; retaining the original array uses an extra Θ(n), still the same asymptotic order.
 
-Cách cộng trực tiếp từng đoạn tốn Θ(r−l) với một truy vấn `[l,r)`; tổng là Θ(n + Σ_k (r_k−l_k)) nếu tính cả việc đọc dữ liệu gốc. Trong trường hợp các đoạn đều dài gần n, chi phí trở thành Θ(nq). Tuy nhiên, nếu chỉ có **một truy vấn** và không cần sử dụng lại dữ liệu, quét trực tiếp có thể đơn giản và tiết kiệm bộ nhớ hơn. Tổng tiền tố đáng giá nhất khi có **nhiều truy vấn trên mảng tĩnh**.
+Summing each range directly costs Θ(r − l) for one query `[l, r)`; total time is Θ(n + Σ_k (r_k − l_k)) including reading input. When ranges are all nearly length `n`, cost becomes Θ(nq). However, if there is only **one query** and the data does not need to be reused, a direct scan may be simpler and save memory. Prefix sums pay off most when there are **many queries on a static array**.
 
-**Thời gian và không gian là hai đánh đổi khác nhau:** tiết kiệm thời gian trả lời truy vấn bằng cách chi thêm Θ(n) bộ nhớ cho dữ liệu tiền xử lý. Nếu bộ nhớ rất hạn chế hoặc truy vấn xuất hiện trước khi có đủ dữ liệu, cần lựa chọn khác.
+**Time and space represent a trade-off:** saving query time by spending Θ(n) space on preprocessed data. If memory is tightly constrained or queries arrive before sufficient data is available, another option is needed.
 
-Với đầu ra là q số nguyên, bản thân việc xuất q dòng đã cần xử lý ít nhất lượng ký tự tương ứng. Đánh giá Θ(n + q) thường xem mỗi đáp án kiểu `long` có độ dài ký tự bị chặn và I/O được tối ưu bằng bộ đệm.
+When the output consists of `q` integers, printing `q` lines itself requires processing at least the corresponding number of characters. The Θ(n + q) bound typically assumes each `long` answer has bounded character length and I/O is buffered.
 
-## 7. Ví dụ Java 17+ hoàn chỉnh: truy vấn nhiều đoạn
+## 7. Complete Java 17+ Example: Multiple Range Queries
 
-**Hợp đồng nhập/xuất của ví dụ:**
+**Input/output contract for the example:**
 
-- Dòng đầu gồm hai số nguyên `n q`: số phần tử và số truy vấn.
-- Tiếp theo có đúng n số nguyên có dấu, có thể nằm trên một hoặc nhiều dòng.
-- Mỗi truy vấn gồm `L R`, dùng **chỉ số 1-based và hai đầu bao gồm**, với `1 ≤ L ≤ R ≤ n`.
-- In một dòng cho mỗi truy vấn, theo đúng thứ tự.
-- Giả sử `n, q` là số không âm vừa kiểu `int`, mảng cấp phát được trong bộ nhớ, mỗi phần tử nhập vừa kiểu `long`, và tất cả tổng tiền tố cũng như phép trừ dùng để trả lời truy vấn đều vừa kiểu `long`. Nếu `n=0` thì `q=0` theo hợp đồng.
+- First line contains two integers `n q`: number of elements and number of queries.
+- Next come `n` signed integers, across one or more lines.
+- Each query consists of `L R`, using **1-based inclusive indexing**, with `1 ≤ L ≤ R ≤ n`.
+- Print one line per query, in order.
+- Assume `n, q` are non-negative integers fitting in `int`, the array fits in memory, each input element fits in `long`, and all prefix sums and subtractions for queries fit in `long`. If `n = 0`, then `q = 0` by contract.
 
-Lưu tệp **`PrefixSumQueries.java`**:
+Save file as **`PrefixSumQueries.java`**:
 
 ~~~java
 import java.io.BufferedReader;
@@ -227,14 +227,14 @@ public class PrefixSumQueries {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac PrefixSumQueries.java
 java PrefixSumQueries
 ~~~
 
-Ví dụ nhập vào:
+Sample input:
 
 ~~~text
 6 5
@@ -246,7 +246,7 @@ Ví dụ nhập vào:
 1 6
 ~~~
 
-Kết quả in chính xác:
+Exact printed output:
 
 ~~~text
 7
@@ -256,117 +256,117 @@ Kết quả in chính xác:
 9
 ~~~
 
-**Đối chiếu từng đáp án** với mảng `a=[3,-2,5,1,-4,6]` và `prefix=[0,3,1,6,7,3,9]`:
+**Verifying each answer** against array `a = [3, -2, 5, 1, -4, 6]` and `prefix = [0, 3, 1, 6, 7, 3, 9]`:
 
-| Truy vấn 1-based | Hiệu hai tiền tố | Tổng |
+| 1-based query | Difference of two prefixes | Sum |
 |---|---|---:|
-| `[1,4]` | `prefix[4]-prefix[0] = 7-0` | 7 |
-| `[2,2]` | `prefix[2]-prefix[1] = 1-3` | -2 |
-| `[3,6]` | `prefix[6]-prefix[2] = 9-1` | 8 |
-| `[4,5]` | `prefix[5]-prefix[3] = 3-6` | -3 |
-| `[1,6]` | `prefix[6]-prefix[0] = 9-0` | 9 |
+| `[1, 4]` | `prefix[4] - prefix[0] = 7 - 0` | 7 |
+| `[2, 2]` | `prefix[2] - prefix[1] = 1 - 3` | -2 |
+| `[3, 6]` | `prefix[6] - prefix[2] = 9 - 1` | 8 |
+| `[4, 5]` | `prefix[5] - prefix[3] = 3 - 6` | -3 |
+| `[1, 6]` | `prefix[6] - prefix[0] = 9 - 0` | 9 |
 
-**Các quyết định triển khai cần hiểu:**
+**Implementation decisions to understand:**
 
-1. `prefix` có n + 1 ô, `prefix[0]` mặc định bằng 0 vì Java khởi tạo mảng số nguyên với giá trị 0.
-2. Chỉ số của truy vấn là **1-based đóng**, nên dùng `prefix[right] - prefix[left-1]`. Nếu đề bài dùng 0-based đóng thì công thức phải đổi.
-3. `Math.addExact` và `Math.subtractExact` ném `ArithmeticException` nếu phép toán `long` bị tràn. Điều này giúp phát hiện vi phạm giả thiết kiểu số; nó **không** làm phép tính có độ chính xác vô hạn.
-4. `BufferedReader`/`StringTokenizer` đọc các token qua nhiều dòng, còn `BufferedWriter` ghi nhiều kết quả mà không giữ toàn bộ đầu ra trong một `StringBuilder`.
-5. Thời gian tiền xử lý Θ(n), mỗi truy vấn Θ(1) về phép toán số, bộ nhớ phụ Θ(n) cho `prefix` cộng bộ đệm I/O cố định. Chương trình không cần giữ riêng mảng gốc.
+1. `prefix` has `n + 1` slots; `prefix[0]` defaults to `0` because Java initializes integer arrays to `0`.
+2. Query indices are **1-based inclusive**, so we use `prefix[right] - prefix[left - 1]`. If a problem uses 0-based inclusive indexing, the formula must change.
+3. `Math.addExact` and `Math.subtractExact` throw `ArithmeticException` if a `long` operation overflows. This catches violations of numeric type assumptions; it does **not** provide arbitrary-precision arithmetic.
+4. `BufferedReader`/`StringTokenizer` reads tokens across multiple lines, while `BufferedWriter` outputs many results without holding the entire output in a single `StringBuilder`.
+5. Preprocessing takes Θ(n) time, each query takes Θ(1) arithmetic time, and auxiliary space is Θ(n) for `prefix` plus fixed I/O buffers. The program does not need to store the original array separately.
 
-## 8. Lỗi tràn số và miền giá trị
+## 8. Overflow Errors and Value Domains
 
-Cho `1 ≤ n ≤ 200_000`, `|a[i]| ≤ 10^9`. Một phần tử vừa trong `int`, nhưng tổng tiền tố có thể đạt trị tuyệt đối:
+Given `1 ≤ n ≤ 200_000` and `|a[i]| ≤ 10^9`, each element fits in `int`, but a prefix sum can reach an absolute magnitude of:
 
 `n × 10^9 = 2 × 10^14`.
 
-Vì vậy `int[] prefix` không đủ; `long[]` phù hợp cho bộ giới hạn này. Phải xét cả **giá trị trung gian**, không chỉ kết quả cuối cùng.
+Thus `int[] prefix` is insufficient; `long[]` is appropriate for these constraints. You must consider **intermediate values**, not just the final query result.
 
-Ví dụ đặc biệt:
+Special example:
 
 `a = [Long.MAX_VALUE, 1, -Long.MAX_VALUE, -1]`
 
-Tổng cả mảng bằng 0 về mặt toán học. Nhưng tiền tố thứ hai bằng `Long.MAX_VALUE + 1`, vượt miền `long`, nên **không thể** lưu các tiền tố một cách chính xác trong `long[]`. Chương trình ví dụ sẽ ném lỗi tràn tại `Math.addExact`. Không được lập luận “tổng các đoạn được hỏi nhỏ nên mọi tiền tố đều an toàn”.
+Mathematically, the sum of the entire array is `0`. However, the second prefix sum equals `Long.MAX_VALUE + 1`, exceeding the `long` range, so prefixes **cannot** be stored accurately in `long[]`. The example program will throw an overflow error at `Math.addExact`. Do not argue that "because the queried range sums are small, all prefixes are safe."
 
-Nếu miền của bài cho phép tổng vượt `long`, cần một biểu diễn rộng hơn (ví dụ `BigInteger`) và điều chỉnh giả thiết chi phí. Với yêu cầu chỉ tính **tổng modulo m**, có thể lưu tổng tiền tố modulo m nếu bài toán cần đúng phần dư, nhưng phải xử lý dấu âm và tránh tràn khi cộng/trừ trong mô-đun. Không thay thế tổng chính xác bằng modulo nếu đề bài cần giá trị tổng thật.
+If a problem's constraints allow sums exceeding `long`, a wider representation (such as `BigInteger`) is required and cost assumptions must be adjusted. When only **sums modulo `m`** are needed, prefix sums modulo `m` can be stored if the problem wants exact remainders, but negative signs must be handled and overflow avoided during modular addition/subtraction. Never replace exact sums with modular arithmetic if the problem requires true sum values.
 
-Đặc biệt, **số âm không làm sai công thức tổng tiền tố**. Nó chỉ ảnh hưởng đến tính đơn điệu của tiền tố: khi các phần tử có thể âm, `prefix[i]` không nhất thiết tăng. Vì thế các kỹ thuật dựa vào tính đơn điệu (chẳng hạn tìm kiếm nhị phân trên `prefix` để tìm một ngưỡng) không được áp dụng nếu chưa chứng minh điều kiện riêng.
+In particular, **negative numbers do not invalidate the prefix sum formula**. They only affect prefix monotonicity: when elements can be negative, `prefix[i]` is not guaranteed to increase. Consequently, techniques relying on monotonicity (such as binary searching on `prefix` to find a threshold) cannot be applied without proving separate conditions.
 
-## 9. Truy vấn nhiều đoạn, chi phí tiền xử lý và cách chọn phương án
+## 9. Many Range Queries, Preprocessing Cost, and Choosing an Approach
 
-Giả sử n = 100.000 và q = 100.000, nhiều truy vấn hỏi các đoạn dài gần n. Quét trực tiếp có thể cần số lượng phép cộng cùng bậc với `nq = 10^10`. Tổng tiền tố chỉ cần đọc n phần tử, thực hiện n phép cập nhật tiền tố, rồi q phép trừ để trả lời: cùng bậc với `n+q = 200.000` phép xử lý mức cao, chưa tính I/O và chi tiết môi trường chạy.
+Suppose `n = 100,000` and `q = 100,000`, with many queries asking about ranges nearly of length `n`. Direct scanning may require operations on the order of `nq = 10^10`. Prefix sums only read `n` elements, perform `n` prefix updates, and execute `q` subtractions: on the order of `n + q = 200,000` high-level operations, excluding I/O and runtime details.
 
-Tuy nhiên, nếu q = 1 và chỉ cần tổng của một đoạn ngắn, quét trực tiếp một lần là hợp lý: không cần dành mảng `prefix[n+1]` và không cần tiền xử lý các vị trí khác.
+However, if `q = 1` and only the sum of one short segment is needed, a single direct scan is reasonable: no `prefix[n+1]` array needs to be allocated, and other positions do not need preprocessing.
 
-Để lựa chọn, hãy xác định:
+To choose properly, determine:
 
-- **Dữ liệu có tĩnh không?** Mọi truy vấn có dựa trên cùng một mảng không thay đổi?
-- **Có bao nhiêu truy vấn?** Một truy vấn, vài truy vấn, hay hàng trăm nghìn truy vấn?
-- **Có đủ RAM cho `n+1` tổng không?** Kiểu `long` dùng khoảng `8(n+1)` byte chỉ cho dữ liệu phần tử, ngoài header mảng và I/O.
-- **Cần đáp án chính xác hay modulo?** Miền số có làm tràn kiểu đang chọn không?
-- **Chỉ cần tổng hay còn cần min/max, số lần xuất hiện, kth, cập nhật...?** Không phải mọi phép toán trên đoạn đều xử lý bằng hiệu hai tổng tiền tố.
-- **Đầu vào có đến tuần tự không?** Nếu mỗi truy vấn đến ngay sau một lần cập nhật, tổng tiền tố tĩnh có thể không phù hợp.
+- **Is the data static?** Do all queries operate on the same unchanging array?
+- **How many queries are there?** One query, a few queries, or hundreds of thousands?
+- **Is there enough RAM for `n + 1` sums?** `long` uses roughly `8(n + 1)` bytes just for element data, excluding array headers and I/O.
+- **Is an exact answer or modulo needed?** Can the value range overflow the chosen type?
+- **Are only sums needed, or also `min`/`max`, counts, k-th elements, updates, etc.?** Not every range operation can be handled via the difference of two prefix sums.
+- **Does input arrive online?** If queries arrive interleaved with updates, static prefix sums may not fit.
 
-## 10. Khi có cập nhật phần tử: vì sao tổng tiền tố tĩnh không còn O(1) cho mọi thao tác?
+## 10. With Element Updates: Why Are Static Prefix Sums No Longer O(1) Everywhere?
 
-Giả sử `a[i]` tăng thêm `delta`. Khi đó mọi `prefix[k]` với `k > i` đều phải tăng thêm `delta`. Nếu lưu tường minh mảng tiền tố, sửa một phần tử có thể tốn Θ(n) thời gian cập nhật trong trường hợp xấu, dù truy vấn tổng đoạn sau đó vẫn O(1).
+Suppose `a[i]` increases by `delta`. Then every `prefix[k]` with `k > i` must also increase by `delta`. If the prefix array is stored explicitly, updating a single element can take Θ(n) time in the worst case, even though range sum queries afterward remain O(1).
 
-Ví dụ `a=[3,-2,5,1]` có `prefix=[0,3,1,6,7]`. Nếu thay `a[1]` từ -2 thành 4, tức `delta=6`, các tiền tố `prefix[2], prefix[3], prefix[4]` đều phải tăng 6; tiền tố mới là `[0,3,7,12,13]`.
+For example, `a = [3, -2, 5, 1]` has `prefix = [0, 3, 1, 6, 7]`. If `a[1]` changes from `-2` to `4` (`delta = 6`), then `prefix[2]`, `prefix[3]`, and `prefix[4]` must all increase by `6`; the new prefix array becomes `[0, 3, 7, 12, 13]`.
 
-Với nhiều cập nhật xen kẽ nhiều truy vấn, cân nhắc:
+With many updates interleaved with many queries, consider:
 
-| Loại thao tác cần hỗ trợ | Cấu trúc/chiến lược | Chi phí điển hình |
+| Required operations | Structure / strategy | Typical cost |
 |---|---|---|
-| Chỉ đọc, nhiều tổng đoạn, không cập nhật | Mảng tổng tiền tố | Xây O(n), truy vấn O(1), bộ nhớ O(n) |
-| Một số ít cập nhật, rất nhiều truy vấn giữa các lần cập nhật | Có thể tái xây tiền tố sau mỗi đợt cập nhật | Mỗi lần tái xây O(n), truy vấn O(1) |
-| Cập nhật một phần tử + tổng đoạn xen kẽ | **Fenwick tree (Binary Indexed Tree)** | Cập nhật O(log n), tổng tiền tố O(log n), tổng đoạn từ hai tổng tiền tố O(log n) |
-| Cập nhật một phần tử + truy vấn nhiều loại phép kết hợp | **Segment tree** với phép kết hợp phù hợp | Xây O(n), cập nhật và truy vấn O(log n), thường O(n) bộ nhớ |
-| Nhiều phép **cộng thêm vào cả đoạn**, cuối cùng mới cần mảng kết quả | **Mảng hiệu (difference array)** | Mỗi phép cộng đoạn O(1), kết xuất mảng O(n) |
+| Read-only, many range sums, no updates | Prefix sum array | Build O(n), query O(1), space O(n) |
+| Very few updates, very many queries between updates | Rebuild prefixes after each batch of updates | Each rebuild O(n), query O(1) |
+| Interleaved point updates + range sums | **Fenwick tree (Binary Indexed Tree)** | Update O(log n), prefix sum O(log n), range sum from two prefixes O(log n) |
+| Point updates + various associative range queries | **Segment tree** with suitable associative operation | Build O(n), update and query O(log n), usually O(n) space |
+| Many **range-add** operations, final array needed only at the end | **Difference array** | Each range-add O(1), reconstruct array O(n) |
 
-Điều kiện quan trọng: bảng này mô tả những kịch bản có hợp đồng thao tác khác nhau. Không phải “Fenwick luôn nhanh hơn prefix”; với mảng bất biến, tổng tiền tố trả lời O(1) và đơn giản hơn.
+Important caveat: this table describes scenarios with different operation contracts. It is not true that "Fenwick is always faster than prefix"; on an immutable array, prefix sums answer in O(1) and are simpler.
 
-## 11. Liên hệ với mảng hiệu và cập nhật đoạn
+## 11. Connection to Difference Arrays and Range Updates
 
-**Mảng hiệu** có mục tiêu gần như ngược với tổng tiền tố:
+A **difference array** has nearly the opposite goal of prefix sums:
 
-- Tổng tiền tố tiền xử lý để **đọc tổng một đoạn nhanh**.
-- Mảng hiệu lưu những thay đổi biên để **cộng một giá trị vào cả đoạn nhanh**, rồi xây kết quả khi cần.
+- Prefix sums preprocess to **read a range sum quickly**.
+- Difference arrays record boundary changes to **add a value to an entire range quickly**, then reconstruct the result when needed.
 
-Với chỉ số 0-based và cập nhật cộng `delta` vào đoạn nửa mở `[l,r)`, có thể lưu:
+With 0-based indexing and an update adding `delta` to the half-open interval `[l, r)`, we record:
 
-`diff[l] += delta` và `diff[r] -= delta`,
+`diff[l] += delta` and `diff[r] -= delta`,
 
-với mảng `diff` có ít nhất n + 1 ô. Sau khi ghi tất cả cập nhật, duyệt cộng dồn:
+using a `diff` array of at least `n + 1` slots. After recording all updates, run a cumulative pass:
 
-`running += diff[i]`; `a[i] += running` cho `i = 0..n−1`.
+`running += diff[i]`; `a[i] += running` for `i = 0..n−1`.
 
-Ví dụ bắt đầu từ mảng 5 số 0, cộng 3 vào `[1,4)`:
+For example, starting from an array of five zeros and adding `3` to `[1, 4)`:
 
 `diff = [0, 3, 0, 0, -3, 0]`
 
-Lấy tổng tích lũy ở các vị trí `0..4` thu được `[0,3,3,3,0]`.
+Taking cumulative sums at positions `0..4` yields `[0, 3, 3, 3, 0]`.
 
-Một lần ghi mảng hiệu cần O(1) thao tác, nhưng để truy vấn giá trị ở vị trí bất kỳ **trước khi xây lại mảng**, có thể phải cộng dồn nhiều phần tử. Không được suy ra mảng hiệu tự động hỗ trợ cả **cập nhật đoạn O(1)** và **truy vấn tổng đoạn O(1)** trong một luồng cập nhật-truy vấn tùy ý.
+Recording one update in a difference array takes O(1) operations, but querying the value at an arbitrary position **before reconstructing the array** may require accumulating many elements. Do not conclude that a difference array automatically supports both **O(1) range updates** and **O(1) range sum queries** in an arbitrary stream of interleaved updates and queries.
 
-Khi có cả cập nhật và truy vấn trộn lẫn, cần xem chính xác kiểu cập nhật (cộng đoạn, gán đoạn, cộng điểm...) để chọn Fenwick, segment tree hoặc kỹ thuật khác.
+When updates and queries are mixed, check the exact update type (range add, range assign, point add, etc.) to select a Fenwick tree, segment tree, or another technique.
 
-## 12. Mở rộng: tổng tiền tố hai chiều
+## 12. Extension: Two-Dimensional Prefix Sums
 
-Với ma trận `a` có R hàng và C cột, có thể tính tổng một hình chữ nhật bằng bảng tổng tiền tố 2D. Dùng chỉ số **1-based** cho `a[i][j]` (với `1≤i≤R, 1≤j≤C`) và bảng `P` có hàng 0, cột 0 toàn số 0.
+Given a matrix `a` with `R` rows and `C` columns, the sum of any subrectangle can be computed with a 2D prefix sum table. Use **1-based** indexing for `a[i][j]` (`1 ≤ i ≤ R, 1 ≤ j ≤ C`) and a table `P` whose row `0` and column `0` are all zeros.
 
-Công thức xây dựng:
+Construction formula:
 
 **`P[i][j] = a[i][j] + P[i−1][j] + P[i][j−1] − P[i−1][j−1]`.**
 
-Đây là nguyên lý cộng các hình chữ nhật “bên trên” và “bên trái”, rồi trừ phần bị tính hai lần.
+This follows the principle of adding the rectangles "above" and "to the left", then subtracting the region counted twice.
 
-Tổng hình chữ nhật đóng từ góc trên trái `(r1,c1)` tới góc dưới phải `(r2,c2)`:
+Sum of the closed rectangle from top-left `(r1, c1)` to bottom-right `(r2, c2)`:
 
 **`S = P[r2][c2] − P[r1−1][c2] − P[r2][c1−1] + P[r1−1][c1−1]`.**
 
-Hàng/cột 0 bổ sung giúp công thức hoạt động cả khi hình chữ nhật chạm biên trên hoặc biên trái.
+The extra row/column `0` allows the formula to work seamlessly even when the rectangle touches the top or left border.
 
-Ví dụ ma trận:
+Example matrix:
 
 ~~~text
 1  2  3
@@ -374,65 +374,65 @@ Ví dụ ma trận:
 7  8  9
 ~~~
 
-Hình chữ nhật gồm hàng 2..3 và cột 2..3 có các phần tử `5,6,8,9`, tổng bằng 28. Bảng tiền tố cho biết `P[3][3]=45`, `P[1][3]=6`, `P[3][1]=12`, `P[1][1]=1`, nên `45−6−12+1=28`.
+The rectangle spanning rows `2..3` and columns `2..3` contains elements `5, 6, 8, 9`, summing to `28`. The prefix table gives `P[3][3]=45`, `P[1][3]=6`, `P[3][1]=12`, `P[1][1]=1`, so `45 − 6 − 12 + 1 = 28`.
 
-Xây bảng mất **Θ(RC)** thời gian, mỗi truy vấn hình chữ nhật O(1) theo mô hình RAM, bộ nhớ Θ(RC). Đây là mở rộng trực tiếp của bài toán tổng đoạn một chiều, với công thức bao hàm–loại trừ (inclusion–exclusion). Nếu ma trận cập nhật thường xuyên, bảng tĩnh cũng sẽ cần cập nhật nhiều ô hoặc phải dùng cấu trúc động phù hợp.
+Building the table takes **Θ(RC)** time, each rectangle query takes O(1) under the RAM model, and space is Θ(RC). This is a direct extension of 1D range sums using inclusion–exclusion. If the matrix is updated frequently, a static table will also require updating many cells or switching to an appropriate dynamic structure.
 
-## 13. Mở rộng: đếm phần tử theo tính chất bằng tiền tố
+## 13. Extension: Counting Elements Satisfying a Property Using Prefixes
 
-Tổng tiền tố không chỉ cộng giá trị gốc. Nếu muốn **đếm** số phần tử thỏa điều kiện trong một đoạn, đặt:
+Prefix sums are not restricted to summing raw values. If you want to **count** elements satisfying a condition within a range, set:
 
-`b[i] = 1` nếu `a[i]` thỏa điều kiện, ngược lại `b[i] = 0`.
+`b[i] = 1` if `a[i]` satisfies the condition, otherwise `b[i] = 0`.
 
-Xây `countPrefix` trên `b`. Khi đó số phần tử thỏa điều kiện trong `[l,r)` bằng:
+Build `countPrefix` over `b`. Then the number of elements satisfying the condition in `[l, r)` is:
 
 `countPrefix[r] − countPrefix[l]`.
 
-Ví dụ đếm phần tử chẵn của `[3,2,6,1,8]`: mảng đánh dấu là `[0,1,1,0,1]`; tiền tố đếm là `[0,0,1,2,2,3]`. Đoạn `[1,4)` gồm `2,6,1`, có `2` số chẵn; hiệu `countPrefix[4]-countPrefix[1] = 2-0=2`.
+For example, counting even elements in `[3, 2, 6, 1, 8]`: the indicator array is `[0, 1, 1, 0, 1]`; the count prefix array is `[0, 0, 1, 2, 2, 3]`. Range `[1, 4)` contains `2, 6, 1`, which has `2` even numbers; the difference `countPrefix[4] - countPrefix[1] = 2 - 0 = 2`.
 
-Có thể áp dụng tương tự để đếm số âm, số lớn hơn một ngưỡng cố định, số lần một ký tự cụ thể xuất hiện, hoặc số ô được đánh dấu trong một hàng. Nếu điều kiện thay đổi theo từng truy vấn (ví dụ mỗi truy vấn có một ngưỡng khác nhau), thường không thể chỉ dùng **một** mảng tiền tố đếm; cần tiền xử lý nhiều điều kiện hoặc cấu trúc/phương pháp khác.
+The same idea applies to counting negative numbers, numbers above a fixed threshold, occurrences of a specific character, or marked cells in a row. If the condition varies per query (for instance, each query specifies a different threshold), a **single** count prefix array is usually insufficient; multiple conditions must be preprocessed or another data structure/method used.
 
-## 14. Kiểm thử biên và lỗi thường gặp
+## 14. Edge-Case Testing and Common Errors
 
-### Các trường hợp cần kiểm tra
+### Cases to Test
 
-| Trường hợp | Dữ liệu / truy vấn | Kết quả mong đợi |
+| Case | Data / query | Expected result |
 |---|---|---|
-| Một phần tử | `a=[-7]`, đoạn đóng 1-based `[1,1]` | -7 |
-| Toàn mảng | `a=[3,-2,5]`, `[1,3]` | 6 |
-| Đoạn bắt đầu tại phần tử đầu | `a=[3,-2,5]`, `[1,2]` | 1 |
-| Đoạn kết thúc tại phần tử cuối | `a=[3,-2,5]`, `[2,3]` | 3 |
-| Chỉ một phần tử | `a=[3,-2,5]`, `[2,2]` | -2 |
-| Tất cả số âm | `a=[-3,-1,-2]`, `[1,3]` | -6 |
-| Có số 0 | `a=[0,5,0]`, `[1,3]` | 5 |
-| Đoạn rỗng theo quy ước nửa mở | `[2,2)` | 0 |
-| Tổng vượt `int` | `a=[10^9,10^9,10^9]`, `[1,3]` | 3.000.000.000 bằng `long` |
-| Số truy vấn lớn | Cùng mảng tĩnh, rất nhiều đoạn ngẫu nhiên | Các câu trả lời đúng và tổng thời gian gần Θ(n+q) |
+| Single element | `a=[-7]`, 1-based closed `[1, 1]` | -7 |
+| Whole array | `a=[3, -2, 5]`, `[1, 3]` | 6 |
+| Segment starting at first element | `a=[3, -2, 5]`, `[1, 2]` | 1 |
+| Segment ending at last element | `a=[3, -2, 5]`, `[2, 3]` | 3 |
+| Single-element slice | `a=[3, -2, 5]`, `[2, 2]` | -2 |
+| All negative numbers | `a=[-3, -1, -2]`, `[1, 3]` | -6 |
+| Contains zeros | `a=[0, 5, 0]`, `[1, 3]` | 5 |
+| Empty range under half-open convention | `[2, 2)` | 0 |
+| Sum exceeding `int` | `a=[10^9, 10^9, 10^9]`, `[1, 3]` | `3,000,000,000` in `long` |
+| Large number of queries | Same static array, many random ranges | Correct answers and total time near Θ(n + q) |
 
-Có thể dùng **đối chiếu với cách cộng trực tiếp** trên các mảng nhỏ ngẫu nhiên: xây tiền tố, xét mọi cặp biên hợp lệ `(l,r)` và so sánh `prefix[r]-prefix[l]` với tổng tính bởi vòng lặp. Cách này kiểm tra công thức chỉ số rất hiệu quả.
+You can **cross-check against direct summation** on small random arrays: build prefixes, examine every valid boundary pair `(l, r)`, and compare `prefix[r] - prefix[l]` with a loop-computed sum. This is very effective for catching indexing bugs.
 
-### Những lỗi phổ biến
+### Common Pitfalls
 
-1. **Nhầm kích thước mảng tiền tố:** cấp phát `prefix[n]` thay vì `prefix[n+1]` rồi truy cập `prefix[n]`. Luôn đặt ô 0 cho tổng rỗng khi dùng công thức nửa mở.
-2. **Nhầm 0-based và 1-based:** dùng `prefix[R]-prefix[L]` cho truy vấn đóng 1-based làm bỏ mất phần tử tại L. Hãy viết ra bộ phần tử cụ thể và kiểm tra đoạn có một phần tử.
-3. **Nhầm hai đầu bao gồm và nửa mở:** dùng `prefix[r]-prefix[l]` cho đoạn 0-based đóng `[l,r]` làm bỏ phần tử `a[r]`.
-4. **Lấy hiệu sai thứ tự:** `prefix[l]-prefix[r]` trả số đối của tổng đúng, trừ trường hợp tổng bằng 0.
-5. **Sử dụng `int` cho tổng:** từng phần tử vừa int không đảm bảo tổng cũng vừa int; tính cận `n × max|a[i]|` và kiểm tra thêm phép trừ.
-6. **Cho rằng tiền tố tăng:** với số âm, `prefix` có thể giảm, nên không được dùng tìm kiếm nhị phân theo giá trị tiền tố khi không có tính đơn điệu.
-7. **Giữ tiền tố cũ sau khi cập nhật mảng:** tổng tiền tố đã trở nên lỗi thời. Phải cập nhật lại phần liên quan hoặc chuyển sang cấu trúc động.
-8. **Bỏ qua định dạng I/O:** q truy vấn có thể tạo lượng đầu ra lớn; sử dụng bộ đệm và xử lý đúng cả các số âm.
-9. **Đếm sai bộ nhớ:** nếu giữ cả `a`, `prefix`, kết quả và dữ liệu tạm, mức sử dụng thực tế lớn hơn một mảng tiền tố.
-10. **Áp dụng phép trừ tiền tố cho phép toán khác không có cấu trúc phù hợp:** ví dụ cực tiểu đoạn không bằng hiệu hai “tiền tố cực tiểu”; công thức tổng dựa vào phép cộng có phép nghịch đảo là phép trừ.
+1. **Wrong prefix array size:** allocating `prefix[n]` instead of `prefix[n+1]` and then accessing `prefix[n]`. Always keep slot `0` for the empty sum when using the half-open formula.
+2. **Mixing up 0-based and 1-based indexing:** using `prefix[R] - prefix[L]` for a 1-based closed query drops the element at `L`. Write out concrete elements and test a single-element query.
+3. **Mixing up inclusive and half-open intervals:** using `prefix[r] - prefix[l]` for a 0-based closed range `[l, r]` drops `a[r]`.
+4. **Subtracting in the wrong order:** `prefix[l] - prefix[r]` returns the negation of the true sum, except when the sum is `0`.
+5. **Using `int` for sums:** individual elements fitting in `int` does not guarantee sums fit in `int`; compute the bound `n × max|a[i]|` and check subtraction as well.
+6. **Assuming prefixes are increasing:** with negative numbers, `prefix` can decrease, so binary search on prefix values cannot be used without monotonicity.
+7. **Keeping stale prefixes after modifying the array:** prefix sums become outdated. Either recompute the affected suffix or switch to a dynamic structure.
+8. **Ignoring I/O formatting:** `q` queries can generate large output; use buffering and handle negative numbers properly.
+9. **Miscounting memory:** if storing `a`, `prefix`, results, and temporary buffers, actual usage exceeds a single prefix array.
+10. **Applying prefix subtraction to operations lacking the right structure:** for instance, range minimum is not the difference of two "prefix minima"; the sum formula relies on addition having subtraction as its inverse.
 
-### Checklist trước khi dùng trong một bài thuật toán
+### Pre-Use Checklist for Algorithmic Problems
 
-- Dãy có **bất biến** trong suốt các truy vấn không?
-- Kích thước n, số truy vấn q và giới hạn bộ nhớ là bao nhiêu?
-- Truy vấn dùng chỉ số **0-based hay 1-based**, đoạn **đóng hay nửa mở**?
-- `prefix[0]=0`, độ dài `n+1` và bất biến xây dựng đã đúng chưa?
-- Các tổng tiền tố, hiệu hai tiền tố và số trung gian có nằm trong miền kiểu dữ liệu không?
-- Truy vấn tại đầu, cuối, một phần tử, toàn mảng và (nếu hợp lệ) đoạn rỗng đã được kiểm thử chưa?
-- Có truy vấn/cập nhật khác ngoài tổng đoạn không? Nếu có, mô hình xử lý tĩnh còn đúng không?
-- Đã tách chi phí xây dựng, mỗi truy vấn, bộ nhớ và I/O chưa?
+- Is the sequence **immutable** across all queries?
+- What are the size `n`, query count `q`, and memory limit?
+- Do queries use **0-based or 1-based** indexing, and **closed or half-open** intervals?
+- Are `prefix[0] = 0`, length `n + 1`, and the construction invariant all right?
+- Do all prefix sums, differences of two prefixes, and intermediate values fit within the chosen numeric type?
+- Have queries at the start, end, single elements, full array, and (if valid) empty ranges been tested?
+- Are there other queries/updates besides range sums? If so, does the static model still apply?
+- Have construction cost, per-query cost, memory, and I/O been accounted for separately?
 
-**Ghi nhớ:** với dãy tĩnh, tổng tiền tố biến truy vấn tổng đoạn từ việc cộng lại nhiều phần tử thành **hiệu của hai tổng tích lũy**. Công thức gọn nhưng đòi hỏi quản lý chỉ số chính xác và bảo đảm các phép cộng/trừ không bị tràn theo miền đầu vào.
+**Key takeaway:** for static sequences, prefix sums turn range sum queries from summing many elements into **the difference of two cumulative sums**. The formula is concise, but requires precise index management and ensuring additions/subtractions cannot overflow the input domain.

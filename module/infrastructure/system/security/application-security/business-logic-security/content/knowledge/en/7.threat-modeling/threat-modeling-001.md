@@ -1,115 +1,115 @@
-# Xác định phạm vi mô hình đe dọa nghiệp vụ
+# Defining Business Threat Model Scope
 
-## 1. Phạm vi quyết định điều gì được phân tích
+## 1. Scope Determines What Gets Analyzed
 
-**Phạm vi mô hình đe dọa nghiệp vụ** (*business threat model scope*) xác định phần hoạt động cần phân tích: kết quả phải bảo vệ, tài sản liên quan, tác nhân, luồng xử lý, ranh giới tin cậy, khoảng thời gian và các phụ thuộc.
+**Business threat model scope** defines the slice of operations to be analyzed: the outcomes to protect, associated assets, actors, processing flows, trust boundaries, timeframe, and dependencies.
 
-Một phạm vi hữu ích giúp đội dự án trả lời:
+A useful scope helps the project team answer:
 
-- Đang bảo vệ quyết định và tài sản nào?
-- Ai có thể tác động đến chúng, qua những đường vào nào?
-- Quy tắc nào phải được giữ khi có sửa dữ liệu, bỏ bước, lặp yêu cầu hoặc cạnh tranh?
-- Phần nào được phân tích trực tiếp, phần nào dựa vào một hợp đồng hoặc giả định cần kiểm chứng?
-- Kết luận của mô hình áp dụng đến đâu và khi nào cần cập nhật?
+- Which decisions and assets are being protected?
+- Who can affect them, and through which entry paths?
+- Which rules must hold under data tampering, step skipping, request replay, or concurrency?
+- Which parts are analyzed directly, and which rely on a contract or assumption that requires verification?
+- How far do the model's conclusions apply, and when must it be updated?
 
-Câu “mô hình đe dọa cho service thanh toán” thường chưa đủ rõ. Nó có thể bỏ sót API hỗ trợ, webhook, job đối soát hoặc công cụ gửi lại lệnh, dù các đường đó cùng làm thay đổi một khoản tiền.
+Saying "a threat model for the payment service" is usually not clear enough. It can miss support APIs, webhooks, reconciliation jobs, or replay tools, even though all of those paths modify the same sum of money.
 
-Ngược lại, “phân tích toàn bộ mọi rủi ro của doanh nghiệp” có thể quá rộng để tạo ra quyết định thiết kế và kiểm thử cụ thể. Cần chọn một phần đủ quản lý được nhưng vẫn bao quát những đường có thể phá vỡ quy tắc của phần đó.
+Conversely, "analyzing every risk across the entire enterprise" can be too broad to yield concrete design and testing decisions. You need to select a slice that is manageable yet still covers the paths capable of breaking that slice's rules.
 
-Bài học thuộc chương **Threat Modeling** của module **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**. Trọng tâm là xây dựng phạm vi để sau đó phân tích đúng business invariants, state machine, quyền theo đối tượng, transaction và idempotency.
+This lesson belongs to the **Threat Modeling** chapter of the **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY** module. The focus is on establishing scope so that business invariants, state machines, object-level authorization, transactions, and idempotency can be analyzed accurately afterward.
 
-## 2. Vai trò của phạm vi trong threat modeling
+## 2. The Role of Scope in Threat Modeling
 
-### 2.1. Phạm vi là nền tảng, chưa phải toàn bộ mô hình
+### 2.1. Scope Is the Foundation, Not the Whole Model
 
-Một quá trình threat modeling thường cần làm rõ hệ thống đang xét, điều có thể sai, cách xử lý và cách đánh giá kết quả. [Threat Modeling Manifesto](https://www.threatmodelingmanifesto.org/) trình bày bốn câu hỏi này cùng định hướng phân tích lặp theo các phần có thể quản lý.
+A threat modeling process typically needs to clarify what system is under consideration, what can go wrong, how to handle it, and how to evaluate the results. The [Threat Modeling Manifesto](https://www.threatmodelingmanifesto.org/) presents these four questions along with an iterative approach across manageable slices.
 
-Phạm vi chủ yếu giúp thiết lập một cách hiểu chung về **đối tượng đang được phân tích**. Sau đó đội dự án mới xác định đe dọa, chọn phản ứng và kiểm chứng biện pháp.
+Scope primarily helps establish a shared understanding of **what is being analyzed**. Only after that does the project team identify threats, choose mitigations, and verify controls.
 
-Một tài liệu phạm vi chưa đủ để kết luận hệ thống an toàn. Một danh sách đe dọa cũng chưa chứng minh các biện pháp đã được triển khai hoặc hoạt động đúng.
+A scope document alone is not enough to conclude that a system is secure. Likewise, a list of threats does not prove that controls have been implemented or are working properly.
 
-### 2.2. Phân biệt các khái niệm
+### 2.2. Distinguishing Related Concepts
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 |---|---|---|
-| Phạm vi mô hình | Chúng ta phân tích phần nào và với giả định nào? | Luồng hoàn tiền từ tiếp nhận đến đối soát |
-| Ranh giới tin cậy | Dữ liệu hoặc quyền thay đổi mức tin cậy ở đâu? | Webhook từ nhà cung cấp đi vào ứng dụng |
-| Ranh giới transaction | Những thay đổi nào cùng commit hoặc rollback? | Giữ ngân sách và tạo đề nghị trong một database |
-| Phạm vi sở hữu của nhóm | Nhóm nào vận hành hoặc sửa thành phần nào? | Nhóm đơn hàng không sở hữu cổng thanh toán |
-| Phạm vi kiểm thử | Lần kiểm tra này thực hiện ở đâu và kiểm chứng điều gì? | Kiểm thử consumer với thông điệp lặp trong môi trường thử nghiệm |
+| Model scope | Which part are we analyzing and under what assumptions? | Refund flow from intake through reconciliation |
+| Trust boundary | Where does data or privilege change trust level? | Webhook from a provider entering the application |
+| Transaction boundary | Which changes commit or roll back together? | Reserving budget and creating a request in one database |
+| Team ownership scope | Which team operates or modifies which component? | The orders team does not own the payment gateway |
+| Test scope | Where is this check executed and what does it verify? | Testing the consumer with duplicate messages in a test environment |
 
-Các khái niệm có liên hệ nhưng không đồng nhất. Không sở hữu code của nhà cung cấp không có nghĩa được bỏ qua giao diện tích hợp. Một transaction cục bộ cũng không bao trùm khoản tiền đã chuyển ở hệ thống ngoài.
+These concepts are related but not identical. Not owning the provider's code does not mean you can ignore the integration interface. Likewise, a local transaction does not cover money already transferred in an external system.
 
-### 2.3. Bắt đầu từ kết quả kinh doanh
+### 2.3. Starting from Business Outcomes
 
-Đối với bảo mật logic nghiệp vụ, hãy viết mục tiêu có thể bị phá vỡ:
+For business logic security, write down the objective that can be broken:
 
-> Chỉ hoàn đúng số tiền được phép, cho đúng giao dịch, sau quyết định có thẩm quyền; retry không làm phát sinh thêm khoản hoàn và kết quả chưa rõ phải được làm rõ.
+> Only refund the authorized amount, for the right transaction, following an authorized decision; retries must not generate additional refunds, and ambiguous outcomes must be resolved.
 
-Mục tiêu này cho thấy cần xét quyền, số tiền, phê duyệt, đích hoàn, tính lặp và vòng đời kết quả. Chỉ liệt kê controller, database và message broker sẽ chưa bộc lộ đủ những yêu cầu đó.
+This objective shows that authorization, amount, approval, refund destination, repeatability, and outcome lifecycle all need to be examined. Listing only controllers, databases, and message brokers will not sufficiently expose those requirements.
 
-OWASP khuyến khích phân tích từ quy trình nghiệp vụ và viết các bất biến cần bảo vệ, bên cạnh góc nhìn kỹ thuật. Xem [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html#threat-model-from-the-business-process).
+OWASP recommends analyzing from the business process and writing down the invariants to protect, alongside the technical perspective. See the [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html#threat-model-from-the-business-process).
 
-## 3. Những chiều cần có trong phạm vi
+## 3. Dimensions Required in Scope
 
-| Chiều phạm vi | Nội dung cần làm rõ |
+| Scope Dimension | Content to Clarify |
 |---|---|
-| Mục tiêu | Kết quả đúng và hậu quả cần ngăn |
-| Tài sản | Tiền, hàng, quyền, dữ liệu, hạn mức hoặc năng lực xử lý |
-| Quy tắc | Điều kiện trước/sau, bất biến và điều kiện chuyển trạng thái |
-| Tác nhân | Người dùng, nhân viên, quản trị, dịch vụ và bên ngoài |
-| Năng lực tác động | Sửa tham số, gọi lại, đổi thứ tự, gửi đồng thời hoặc dùng quyền hợp lệ sai mục đích |
-| Vòng đời | Bắt đầu, kết thúc, trạng thái chờ và phục hồi |
-| Đường vào/ra | API, UI, webhook, queue, batch, job và công cụ vận hành |
-| Dữ liệu có thẩm quyền | Nguồn của giá trị, quyền, chủ sở hữu và bằng chứng kết quả |
-| Ranh giới tin cậy | Điểm phải kiểm chứng danh tính, dữ liệu hoặc quyền |
-| Môi trường và biến thể | Phiên bản đang xét, kênh truy cập, cấu hình, tenant và nhà cung cấp |
-| Phụ thuộc/giả định | Điều dựa vào bên khác và cách xác nhận |
-| Trách nhiệm | Người quyết định nghiệp vụ, người xử lý kỹ thuật, người xác nhận bằng chứng |
-| Tiêu chí hoàn thành | Điều kiện đủ để bắt đầu phân tích và cách đánh giá độ bao phủ |
+| Objectives | Correct outcomes and consequences to prevent |
+| Assets | Money, inventory, privileges, data, quotas, or processing capacity |
+| Rules | Preconditions/postconditions, invariants, and state transition conditions |
+| Actors | Users, staff, admins, services, and external parties |
+| Impact capabilities | Modifying parameters, replaying, reordering, concurrent submission, or misusing valid privileges |
+| Lifecycle | Start, end, pending states, and recovery |
+| Entry/exit paths | APIs, UI, webhooks, queues, batches, jobs, and operational tools |
+| Authoritative data | Source of values, permissions, owners, and outcome evidence |
+| Trust boundaries | Points where identity, data, or privileges must be verified |
+| Environment and variants | Version under review, access channels, configuration, tenants, and providers |
+| Dependencies/assumptions | What is relied upon from other parties and how it is confirmed |
+| Responsibilities | Business decision-maker, technical implementer, evidence verifier |
+| Completion criteria | Conditions sufficient to start analysis and how coverage is evaluated |
 
-Không nhất thiết tạo một tài liệu dài cho mọi thay đổi. Mức chi tiết cần đủ để các bên hiểu cùng một hành vi và không vô tình đưa một đường tác động quan trọng ra ngoài.
+It is not necessary to create a lengthy document for every change. The level of detail must be sufficient for stakeholders to share the same understanding of behavior and avoid accidentally leaving a critical impact path out of scope.
 
-## 4. Ví dụ xuyên suốt: hoàn tiền theo đơn đã thu
+## 4. Running Example: Refunding a Captured Order
 
-### 4.1. Mô hình minh họa
+### 4.1. Illustrative Model
 
-Xét một ứng dụng thương mại có luồng hoàn tiền:
+Consider a commerce application with a refund flow:
 
-- Khách có quyền trên đơn hoặc nhân viên hỗ trợ được cấp phạm vi có thể tạo đề nghị.
-- Một người có thẩm quyền khác phải phê duyệt.
-- Tiền hoàn về tham chiếu thanh toán gốc.
-- Cho phép nhiều khoản hoàn từng phần nhưng tổng không vượt phần được phép hoàn.
-- Khi chấp nhận đề nghị, hệ thống giữ ngân sách hoàn tương ứng.
-- Worker gửi lệnh đến nhà cung cấp.
-- Webhook và job đối soát cập nhật kết quả.
+- A customer with permissions on an order or a scoped support agent can create a refund request.
+- Another authorized approver must approve it.
+- Funds are refunded back to the original payment reference.
+- Multiple partial refunds are allowed, provided their total does not exceed the refundable amount.
+- When a request is accepted, the system reserves the corresponding refund budget.
+- A worker dispatches the command to the provider.
+- Webhooks and a reconciliation job update the outcome.
 
-Trong ví dụ, đơn và khoản hoàn dùng VND, không có quy đổi ngoại tệ. Công thức tiền dưới đây dùng mô hình đơn giản chưa có chargeback hoặc bút toán điều chỉnh phức tạp.
+In this example, orders and refunds use VND with no currency conversion. The monetary formula below uses a simplified model without chargebacks or complex adjustment entries.
 
-Đây là kiến trúc và chính sách giả định để học cách xác định phạm vi, không phải mô tả một hệ thống đã được kiểm tra thực tế.
+This is a hypothetical architecture and policy for learning how to define scope, not a description of a system tested in production.
 
-### 4.2. Mục tiêu và tài sản
+### 4.2. Objectives and Assets
 
-| Tài sản | Giá trị cần bảo vệ | Hậu quả nếu sai |
+| Asset | Value to Protect | Consequence If Compromised |
 |---|---|---|
-| Phần tiền được phép hoàn | Không trả vượt hoặc trả nhầm | Tổn thất tiền và nghĩa vụ đối soát |
-| Ngân sách đang giữ | Không chiếm trùng hoặc bị kẹt vô thời hạn | Hoàn vượt hoặc cản trở yêu cầu hợp lệ |
-| Quyết định phê duyệt | Đúng người, nội dung và phiên bản | Thực thi lệnh chưa được chấp thuận |
-| Quyền trên đơn | Đúng khách và tenant | Lộ dữ liệu hoặc thao tác trên tài sản người khác |
-| Định danh thực thi | Cùng nghiệp vụ không được chạy thêm | Hoàn tiền trùng |
-| Hồ sơ kết quả | Phản ánh đúng điều đã biết | Hiển thị sai, xử lý bù sai hoặc che giấu chênh lệch |
+| Refundable amount | No over-refunding or misdirected payouts | Financial loss and reconciliation liability |
+| Reserved budget | No double-claiming or indefinite lockup | Over-refunding or blocking valid requests |
+| Approval decision | Right person, payload, and version | Executing an unapproved command |
+| Order authorization | Right customer and tenant | Data exposure or acting on someone else's asset |
+| Execution identity | Same business operation must not run again | Duplicate refund |
+| Outcome record | Reflects what is actually known | Incorrect display, wrong compensation, or hidden discrepancies |
 
-### 4.3. Các bất biến xác định phạm vi cần bao phủ
+### 4.3. Invariants Defining the Scope to Cover
 
-- **INV-01 — Đúng đối tượng:** người gọi chỉ đọc hoặc tác động đơn trong phạm vi quyền tương ứng.
-- **INV-02 — Giới hạn tiền:** tiền hoàn thành công cộng ngân sách còn giữ không vượt số tiền được phép hoàn của đơn.
-- **INV-03 — Phê duyệt hợp lệ:** chỉ thực thi nội dung đã được duyệt đúng thẩm quyền và đúng phiên bản.
-- **INV-04 — Tách trách nhiệm:** người tạo không tự phê duyệt trong chính sách minh họa.
-- **INV-05 — Không thực thi lặp:** một quyết định thực thi có định danh ổn định không tạo thêm khoản hoàn khi được xử lý lại.
-- **INV-06 — Kết quả có căn cứ:** chỉ ghi thành công khi bằng chứng khớp giao dịch, bên nhận, số tiền, tiền tệ và trạng thái được chấp nhận.
-- **INV-07 — Không mất khả năng phục hồi:** trạng thái chưa rõ và ngân sách liên quan còn được tìm, đối soát và xử lý theo chính sách.
+- **INV-01 — Correct target:** the caller only reads or acts on orders within their corresponding authorization scope.
+- **INV-02 — Monetary limit:** succeeded refunds plus remaining reserved budget do not exceed the order's refundable amount.
+- **INV-03 — Valid approval:** only payload approved by the proper authority and at the matching version is executed.
+- **INV-04 — Separation of duties:** the requester cannot self-approve under the illustrative policy.
+- **INV-05 — No duplicate execution:** an execution decision with a stable identity does not create an additional refund when reprocessed.
+- **INV-06 — Evidence-backed outcome:** success is recorded only when evidence matches the transaction, recipient, amount, currency, and accepted status.
+- **INV-07 — Preserved recoverability:** unknown states and associated reserved budgets remain discoverable, reconcilable, and actionable under policy.
 
-Trong mô hình số lượng tiền đơn giản:
+In the simplified amount model:
 
 ```text
 refundAvailable = refundableBase - refundedSucceeded - refundReserved
@@ -119,122 +119,122 @@ refundReserved >= 0
 refundAvailable >= 0
 ```
 
-Phải xác định trạng thái nào đóng góp vào `refundReserved`. Không được quên các khoản đang chờ duyệt, chờ thực thi hoặc chưa rõ kết quả nếu chúng vẫn chiếm ngân sách.
+You must define which states contribute to `refundReserved`. Do not forget items awaiting approval, awaiting execution, or with unknown outcomes if they still occupy budget.
 
-Nếu mô hình thực tế có chargeback, ví tiền, tín dụng khuyến mãi hoặc tiền tệ khác, cần định nghĩa lại sổ lượng và phạm vi; không áp dụng nguyên công thức này mà bỏ qua các nghĩa vụ liên quan.
+If the real model includes chargebacks, wallets, promotional credits, or multiple currencies, the ledger quantities and scope must be redefined; do not blindly apply this formula while ignoring related obligations.
 
-## 5. Chọn điểm bắt đầu, điểm kết thúc và các nhánh
+## 5. Choosing Start Points, End Points, and Branches
 
-### 5.1. Phạm vi theo thời gian nghiệp vụ
+### 5.1. Scope Along Business Time
 
-**Điểm bắt đầu:** hệ thống tiếp nhận ý định hoàn đối với một đơn đã có dữ liệu thu tiền, trước khi chấp nhận người gọi có quyền và trước khi giữ ngân sách.
+**Start point:** the system receives a refund intent for an order that already has payment collection data, before accepting an authorized caller and before reserving budget.
 
-**Điểm kết thúc của một nhánh:** đề nghị bị từ chối/hủy hợp lệ hoặc có kết quả thực thi đã được xác định, kèm xử lý ngân sách và hồ sơ tương ứng.
+**End point of a branch:** the request is validly rejected/canceled or reaches a determined execution outcome, along with the corresponding budget and record updates.
 
-**Nhánh chưa rõ:** khoản hoàn đang `UNKNOWN` không được coi là đã hoàn thành về mặt nghiệp vụ. Phạm vi phải bao gồm quy trình làm rõ, trách nhiệm và bằng chứng để kết thúc nó.
+**Ambiguous branch:** a refund in `UNKNOWN` status is not considered business-complete. Scope must include the clarification process, ownership, and evidence required to close it out.
 
-Không kết thúc phạm vi tại HTTP 200, lúc đưa message vào queue hoặc lúc nhà cung cấp chỉ báo “đã tiếp nhận”. Những thời điểm đó có thể mới là bước trung gian.
+Do not end the scope at HTTP 200, when enqueuing a message, or when the provider merely reports "accepted." Those moments may only be intermediate steps.
 
-### 5.2. Những nhánh cần có trong ví dụ
+### 5.2. Branches Required in the Example
 
-| Nhánh | Lý do phải xem xét |
+| Branch | Reason to Examine |
 |---|---|
-| Tạo đề nghị hợp lệ | Xác lập quyền, số tiền và ngân sách |
-| Từ chối hoặc hủy | Trả ngân sách một lần và không thực thi về sau |
-| Phê duyệt | Gắn thẩm quyền với nội dung cụ thể |
-| Sửa nội dung | Tránh dùng phê duyệt cũ cho số tiền/đích mới |
-| Thực thi thành công | Cập nhật sổ lượng và bằng chứng |
-| Thất bại xác định | Xử lý ngân sách theo chính sách, tránh hồi sinh lệnh cũ |
-| Timeout hoặc mất response | Phân biệt chưa biết với chưa thực hiện |
-| Webhook trùng/đến muộn | Ngăn cập nhật và tác dụng phụ lặp |
-| Đối soát | Làm rõ chênh lệch với hệ thống ngoài |
-| Can thiệp vận hành | Ngăn công cụ sửa trạng thái bỏ qua quy tắc |
+| Create valid request | Establishes permissions, amount, and budget |
+| Reject or cancel | Releases budget once and prevents future execution |
+| Approve | Binds authority to specific content |
+| Edit content | Prevents reusing an old approval for a new amount/destination |
+| Execution succeeded | Updates ledger quantities and evidence |
+| Deterministic failure | Handles budget per policy, avoids reviving old commands |
+| Timeout or lost response | Distinguishes unknown from unexecuted |
+| Duplicate/late webhook | Prevents duplicate updates and side effects |
+| Reconciliation | Resolves discrepancies with the external system |
+| Operational intervention | Prevents state-fixing tools from bypassing rules |
 
-### 5.3. Khung trạng thái phục vụ việc chốt phạm vi
+### 5.3. State Framework for Finalizing Scope
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING_APPROVAL: Chấp nhận đề nghị và giữ ngân sách
-    PENDING_APPROVAL --> APPROVED: Duyệt đúng nội dung
-    PENDING_APPROVAL --> REJECTED: Từ chối
-    APPROVED --> EXECUTION_PENDING: Giành quyền thực thi
-    EXECUTION_PENDING --> SUCCEEDED: Xác minh thành công
-    EXECUTION_PENDING --> FAILED: Xác định thất bại
-    EXECUTION_PENDING --> UNKNOWN: Chưa rõ kết quả
-    UNKNOWN --> SUCCEEDED: Đối soát
-    UNKNOWN --> FAILED: Đối soát
+    [*] --> PENDING_APPROVAL: Accept request and reserve budget
+    PENDING_APPROVAL --> APPROVED: Approve exact content
+    PENDING_APPROVAL --> REJECTED: Reject
+    APPROVED --> EXECUTION_PENDING: Claim execution right
+    EXECUTION_PENDING --> SUCCEEDED: Verify success
+    EXECUTION_PENDING --> FAILED: Confirm failure
+    EXECUTION_PENDING --> UNKNOWN: Ambiguous outcome
+    UNKNOWN --> SUCCEEDED: Reconcile
+    UNKNOWN --> FAILED: Reconcile
 ```
 
-Sơ đồ lược giản, chưa biểu diễn mọi nhánh hủy và hết hạn. Nó giúp đặt câu hỏi về phạm vi: ai đổi từng trạng thái, căn cứ ở đâu, ngân sách thay đổi thế nào và đường nào có thể bỏ qua bước.
+This diagram is simplified and does not represent every cancellation and expiration branch. It helps raise scoping questions: who transitions each state, where the evidence resides, how budget changes, and which paths could skip steps.
 
-Một sơ đồ chỉ có luồng thành công thường che mất nơi retry, giải phóng ngân sách và tác vụ vận hành có thể phá vỡ bất biến.
+A diagram showing only the happy path often hides where retries, budget releases, and operational tasks can break invariants.
 
-## 6. Xác định tác nhân và năng lực tác động
+## 6. Identifying Actors and Impact Capabilities
 
-### 6.1. Không chỉ mô hình hóa người dùng “xấu” từ bên ngoài
+### 6.1. Do Not Model Only External "Malicious" Users
 
-| Tác nhân | Quyền hoặc khả năng cần xét | Mục tiêu lạm dụng hoặc lỗi liên quan |
+| Actor | Privilege or Capability to Examine | Abuse Goal or Related Failure |
 |---|---|---|
-| Khách hợp lệ | Gửi đề nghị cho đơn trong phạm vi của mình | Đòi vượt tiền, gửi nhiều đề nghị cạnh tranh hoặc đổi đối tượng |
-| Người không có quyền | Gọi trực tiếp endpoint, sửa ID và tham số | Đọc dữ liệu hoặc tạo tác vụ cho đơn khác |
-| Nhân viên hỗ trợ | Tác động thay khách theo grant/chính sách | Dùng quyền quá phạm vi hoặc bỏ căn cứ yêu cầu |
-| Người duyệt | Chấp thuận trong hạn mức | Tự duyệt, duyệt sai nội dung hoặc dùng thẩm quyền sai đối tượng |
-| Quản trị/vận hành | Replay, sửa cấu hình, xử lý ngoại lệ | Thực thi lại hoặc làm mất dấu vết |
-| Worker/dịch vụ | Nhận message và gọi cổng thanh toán | Dùng quyền dịch vụ cho nội dung chưa được chấp nhận |
-| Nhà cung cấp | Tiếp nhận lệnh, trả response và sự kiện | Kết quả chậm, lặp, sai thứ tự hoặc không khớp nghiệp vụ |
+| Legitimate customer | Submit requests for orders in their scope | Claim excess money, submit competing requests, or swap target |
+| Unauthorized user | Call endpoints directly, tamper IDs and parameters | Read data or trigger actions on another order |
+| Support agent | Act on behalf of customer per grant/policy | Exceed granted scope or omit request justification |
+| Approver | Approve within limits | Self-approve, approve wrong content, or misuse authority on wrong target |
+| Admin/Operations | Replay, edit config, handle exceptions | Re-execute or erase audit trails |
+| Worker/service | Consume messages and call payment gateway | Use service privileges on unapproved content |
+| Provider | Accept commands, return responses and events | Delayed, duplicate, out-of-order, or semantically mismatched outcomes |
 
-Một người dùng hợp lệ có thể cố tình tận dụng chức năng đúng định dạng. Một lỗi mạng bình thường cũng có thể gây retry giống hành vi phát lại. Cả hai đều liên quan nếu có thể phá vỡ cùng bất biến.
+A legitimate user may intentionally exploit well-formed features. A normal network error can also trigger retries resembling replay behavior. Both are relevant if they can break the same invariant.
 
-Cần nêu mức năng lực đang xét. Ví dụ, mô hình có thể xét người nắm credential hỗ trợ còn hiệu lực, nhưng không phân tích chi tiết cách xâm nhập nhà cung cấp danh tính. Điều đó không làm quyền hỗ trợ trở thành không cần giới hạn.
+You must state the capability level under consideration. For example, the model may consider someone holding valid support credentials, without detailing how the identity provider itself could be compromised. That does not mean support privileges need no boundaries.
 
-### 6.2. Phân biệt năng lực với kết quả giả định
+### 6.2. Distinguishing Capabilities from Assumed Outcomes
 
-“Kẻ tấn công sửa được `amountVnd` trong request” là một năng lực thường có ở phía client. “Kẻ tấn công sửa được ledger trực tiếp” là một giả định mạnh hơn nhiều.
+"The attacker can modify `amountVnd` in the request" is a capability commonly available on the client side. "The attacker can modify the ledger directly" is a much stronger assumption.
 
-Nếu trộn hai mức này mà không ghi rõ, đội dự án có thể:
+If you mix these two levels without stating it explicitly, the project team may:
 
-- Bỏ qua lạm dụng đơn giản vì quá tập trung vào chiếm toàn bộ database.
-- Kết luận không thể phòng vệ vì đã giả định bên tấn công kiểm soát mọi thành phần.
-- Coi nhân viên nội bộ là hoàn toàn đáng tin và bỏ qua quyền theo đối tượng.
+- Overlook simple abuse because they focus too heavily on full database compromise.
+- Conclude defense is impossible because they assumed the attacker controls every component.
+- Treat internal staff as completely trustworthy and omit object-level authorization.
 
-Hãy viết năng lực đủ cụ thể để dựng được chuỗi hành vi và đánh giá biện pháp.
+Write capabilities specifically enough to construct action sequences and evaluate controls.
 
-## 7. Bao phủ đường vào, đường ra và ranh giới tin cậy
+## 7. Covering Entry Paths, Exit Paths, and Trust Boundaries
 
-### 7.1. Bảng đường vào cho ví dụ
+### 7.1. Entry Path Table for the Example
 
-| ID | Đường vào | Quyết định hoặc tài sản bị tác động |
+| ID | Entry Path | Decision or Asset Affected |
 |---|---|---|
-| EP-01 | API khách tạo/xem/hủy đề nghị | Quyền trên đơn, số tiền và ngân sách |
-| EP-02 | API hỗ trợ tạo đề nghị thay khách | Grant, khách đích và actual actor |
-| EP-03 | API phê duyệt | Thẩm quyền, nội dung và tách trách nhiệm |
-| EP-04 | Webhook thanh toán | Bằng chứng kết quả và trạng thái |
-| EP-05 | Consumer thực thi hoàn | Quyết định đã duyệt và chống tác dụng phụ lặp |
-| EP-06 | Job đối soát | Kết luận cho khoản chưa rõ, sửa chênh lệch có căn cứ |
-| EP-07 | Công cụ vận hành gửi lại/xử lý ngoại lệ | Định danh thực thi, trạng thái và audit |
+| EP-01 | Customer API to create/view/cancel request | Order authorization, amount, and budget |
+| EP-02 | Support API to create request on behalf of customer | Grant, target customer, and actual actor |
+| EP-03 | Approval API | Authority, payload, and separation of duties |
+| EP-04 | Payment webhook | Outcome evidence and status |
+| EP-05 | Refund execution consumer | Approved decision and duplicate side-effect prevention |
+| EP-06 | Reconciliation job | Resolution for unknown items, evidence-based discrepancy fixes |
+| EP-07 | Operational replay/exception-handling tool | Execution identity, state, and audit |
 
-Danh sách này mô tả mô hình minh họa. Khi áp dụng vào dự án, cần đối chiếu route, consumer, lịch chạy và công cụ thực tế; không mặc định tên service đã đại diện đủ mọi đường.
+This list describes the illustrative model. When applying it to a real project, cross-check actual routes, consumers, schedules, and tools; never assume a service name alone represents every path.
 
-API cũ, kênh di động hoặc script nội bộ nếu còn thay đổi cùng dữ liệu phải được đưa vào hoặc ghi rõ quan hệ với mô hình khác. Nhãn “deprecated” không tự làm một route ngừng tác động.
+Legacy APIs, mobile channels, or internal scripts that still mutate the same data must be included or have their relationship to another model documented. A "deprecated" label does not automatically stop a route from having an effect.
 
-Đường ra cũng quan trọng: lệnh đến nhà cung cấp, sự kiện đến hệ thống kế toán và dữ liệu gửi sang audit có thể tạo tác dụng phụ hoặc nghĩa vụ tiếp theo.
+Exit paths matter too: commands sent to the provider, events sent to accounting systems, and data sent to audit logs can create side effects or downstream obligations.
 
-### 7.2. Sơ đồ phạm vi và phụ thuộc
+### 7.2. Scope and Dependency Diagram
 
 ```mermaid
 flowchart LR
-    C["Khách hàng"] --> API
-    S["Nhân viên hỗ trợ"] --> API
-    A["Người duyệt"] --> API
-    I["Dịch vụ danh tính"] -. "Bằng chứng danh tính" .-> API
+    C["Customer"] --> API
+    S["Support Agent"] --> API
+    A["Approver"] --> API
+    I["Identity Service"] -. "Identity evidence" .-> API
 
-    subgraph M["Phạm vi nghiệp vụ hoàn tiền được phân tích"]
-        API["API khách, hỗ trợ và phê duyệt"]
-        U["Policy, trạng thái và ngân sách"]
-        D[("Đề nghị, ledger và idempotency")]
-        W["Outbox và worker"]
-        H["Webhook handler"]
-        R["Job đối soát"]
+    subgraph M["Refund Business Scope Under Analysis"]
+        API["Customer, Support, and Approval APIs"]
+        U["Policy, State, and Budget"]
+        D[("Requests, Ledger, and Idempotency")]
+        W["Outbox and Worker"]
+        H["Webhook Handler"]
+        R["Reconciliation Job"]
         L[("Audit")]
 
         API --> U
@@ -245,297 +245,297 @@ flowchart LR
         R --> U
     end
 
-    W --> P["Nhà cung cấp thanh toán"]
+    W --> P["Payment Provider"]
     P --> H
     R --> P
-    O["Công cụ vận hành"] --> U
+    O["Operational Tools"] --> U
 ```
 
-Khung lớn biểu diễn phạm vi phân tích, không khẳng định mọi thành phần bên trong có cùng mức tin cậy hay cùng transaction. Đây là sơ đồ logic lược giản, không phải mô tả đầy đủ mọi kết nối triển khai.
+The outer box represents the analysis boundary; it does not assert that all components inside share the same trust level or transaction. This is a simplified logical diagram, not a complete depiction of every deployment connection.
 
-Dịch vụ danh tính và nhà cung cấp nằm ngoài phần triển khai được phân tích chi tiết, nhưng dữ liệu và quyền đi qua giao diện với chúng vẫn thuộc câu hỏi của mô hình.
+The identity service and payment provider sit outside the implementation details analyzed deeply, yet data and privileges crossing the interfaces with them still belong to the model's questions.
 
-OWASP mô tả việc dùng sơ đồ hoặc biểu diễn tương đương để làm rõ luồng dữ liệu, kho dữ liệu, tác nhân và ranh giới tin cậy. Xem [OWASP Threat Modeling Cheat Sheet, phần System Modeling](https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html#system-modeling).
+OWASP describes using diagrams or equivalent representations to clarify data flows, data stores, actors, and trust boundaries. See the [OWASP Threat Modeling Cheat Sheet, System Modeling section](https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html#system-modeling).
 
-### 7.3. Những ranh giới cần kiểm tra trong ví dụ
+### 7.3. Boundaries to Inspect in the Example
 
-| Ranh giới | Điều cần kiểm chứng |
+| Boundary | What Must Be Verified |
 |---|---|
-| Client → API | Danh tính, quyền trên đối tượng; dữ liệu client chỉ là đề xuất |
-| Hỗ trợ → tài nguyên khách | Actual actor, grant, tenant, đối tượng và hành động |
-| Dịch vụ danh tính → ứng dụng | Bằng chứng được phát hành và chấp nhận cho đúng mục đích |
-| Producer → consumer | Nguồn message, ngữ cảnh quyền và quan hệ với hồ sơ đã chấp nhận |
-| Ứng dụng → nhà cung cấp | Đúng giao dịch, số tiền, tiền tệ, định danh thực thi |
-| Nhà cung cấp → webhook | Nguồn thông báo, chống lặp và đối chiếu ngữ nghĩa |
-| Công cụ vận hành → dữ liệu nghiệp vụ | Quyền ngoại lệ, điều kiện trạng thái và dấu vết |
+| Client → API | Identity, object-level authorization; client data is merely a proposal |
+| Support → customer resource | Actual actor, grant, tenant, target object, and action |
+| Identity service → application | Evidence is issued and accepted for the right purpose |
+| Producer → consumer | Message origin, authorization context, and link to an accepted record |
+| Application → provider | Right transaction, amount, currency, execution identity |
+| Provider → webhook | Notification source, deduplication, and semantic matching |
+| Operational tool → business data | Exception privileges, state preconditions, and audit trail |
 
-Một ranh giới tin cậy không nhất thiết trùng một hop mạng. Nó xuất hiện khi thay đổi căn cứ tin cậy hoặc quyền có thể sử dụng. Ngược lại, không phải mọi lần gọi giữa hai class đều tạo một miền tin cậy mới.
+A trust boundary does not necessarily coincide with a network hop. It appears wherever the trust basis or usable privileges change. Conversely, not every call between two classes creates a new trust domain.
 
-### 7.4. Thời gian và cạnh tranh là một chiều khác cần bao phủ
+### 7.4. Time and Concurrency Are Another Dimension to Cover
 
-Sơ đồ luồng dữ liệu không tự thể hiện hai request cùng đọc ngân sách cũ. Bổ sung tình huống theo thời gian:
+A data flow diagram does not automatically show two requests reading the same stale budget. Add time-based scenarios:
 
 ```text
-Khoản tiền còn được hoàn: 1.000.000 VND.
+Remaining refundable amount: 1,000,000 VND.
 
-A: kiểm tra còn đủ để hoàn 1.000.000.
-B: kiểm tra còn đủ để hoàn 1.000.000.
-A và B: cùng chấp nhận đề nghị nếu không có điều phối phù hợp.
+A: checks that enough remains to refund 1,000,000.
+B: checks that enough remains to refund 1,000,000.
+A and B: both accept the request if proper coordination is missing.
 ```
 
-Phạm vi phải gồm việc chấp nhận và giữ ngân sách dưới cạnh tranh, không chỉ kiểm tra kiểu dữ liệu của số tiền.
+Scope must include accepting requests and reserving budget under concurrency, not merely validating the data type of the amount.
 
-Tương tự, cần xét quyền bị thu hồi giữa lúc đọc và ghi, nội dung thay đổi sau duyệt, worker chạy lại sau restart và response mất sau tác dụng phụ. Đây là những chiều nhất quán và vòng đời; không nên chỉ gọi chung chúng là “lỗi mạng” rồi đưa ra ngoài.
+Similarly, consider privilege revocation between read and write, content modification after approval, workers restarting mid-flight, and responses lost after side effects. These are consistency and lifecycle dimensions; do not dismiss them generically as "network errors" and push them out of scope.
 
-## 8. Quyết định phần trong và ngoài phạm vi
+## 8. Deciding What Is In Scope and Out of Scope
 
-### 8.1. Bảng quyết định phải có lý do
+### 8.1. Decision Table Must Include Rationale
 
-| Hạng mục | Xử lý trong ví dụ | Lý do và nghĩa vụ còn lại |
+| Item | Handling in Example | Rationale and Remaining Obligation |
 |---|---|---|
-| Quyền trên đơn, grant hỗ trợ | Phân tích trực tiếp | Quyết định ai được tác động tiền |
-| Giữ/giải phóng ngân sách hoàn | Phân tích trực tiếp | Bảo vệ tổng tiền khi cạnh tranh hoặc xử lý lặp |
-| Phê duyệt và nội dung thực thi | Phân tích trực tiếp | Chặn bỏ bước và sửa nội dung sau duyệt |
-| Retry, webhook và đối soát | Phân tích trực tiếp | Kết quả cuối phụ thuộc các đường này |
-| UI xác nhận | Xét ý nghĩa và dữ liệu hiển thị | Backend vẫn phải kiểm tra; không coi UI là hàng rào duy nhất |
-| Giao thức đăng nhập nội bộ của IdP | Không phân tích sâu ở mô hình này | Phải có hợp đồng bằng chứng danh tính và kiểm tra tại ứng dụng |
-| Nội bộ cổng thanh toán | Không phân tích triển khai nội bộ | Vẫn phân tích hợp đồng API, idempotency và xác minh kết quả |
-| Luồng thu tiền gốc | Mô hình phụ thuộc | Xét nguồn ledger, quyền sở hữu và ý nghĩa số tiền đầu vào |
-| Quy trình kiểm định hàng vật lý | Ngoài phần triển khai của ví dụ | Nếu là điều kiện hoàn, phải xác định nguồn trạng thái đủ điều kiện |
-| Tính lương hoặc nghiệp vụ không dùng tài sản này | Ngoài phạm vi | Không nằm trong mục tiêu và chuỗi quyết định đã chọn |
+| Order authorization, support grant | Direct analysis | Decides who can affect money |
+| Reserving/releasing refund budget | Direct analysis | Protects total amount under concurrency or reprocessing |
+| Approval and execution payload | Direct analysis | Blocks step skipping and post-approval tampering |
+| Retries, webhooks, and reconciliation | Direct analysis | Final outcome depends on these paths |
+| Confirmation UI | Examine meaning and displayed data | Backend must still enforce; never treat UI as the sole barrier |
+| IdP internal login protocol | Not deeply analyzed in this model | Must have an identity-evidence contract and application-side checks |
+| Payment gateway internals | Internal implementation not analyzed | Still analyze API contract, idempotency, and outcome verification |
+| Original payment capture flow | Dependency model | Examine ledger source, ownership, and meaning of input amounts |
+| Physical goods inspection process | Outside example implementation | If required for refund eligibility, must identify authoritative eligibility state source |
+| Payroll or unrelated business lines | Out of scope | Outside chosen objectives and decision chain |
 
-“Không phân tích sâu” không có nghĩa “không có rủi ro” hoặc “bên đó hoàn toàn đúng”. Nó có nghĩa mô hình này xử lý giao diện và giả định, còn phần nội bộ có trách nhiệm đánh giá riêng.
+"Not deeply analyzed" does not mean "zero risk" or "that party is infallible." It means this model addresses the interface and assumptions, while internal details carry a separate assessment responsibility.
 
-### 8.2. Đặt ngoài phạm vi không tương đương chấp nhận rủi ro
+### 8.2. Putting Something Out of Scope Is Not Risk Acceptance
 
-Có bốn quyết định khác nhau:
+There are four distinct decisions:
 
-- Một phần không liên quan đến mục tiêu đã chọn.
-- Một phần liên quan nhưng được đánh giá trong mô hình khác.
-- Một giả định cần kiểm chứng trước khi kết luận.
-- Một rủi ro đã được người có thẩm quyền quyết định chấp nhận.
+- A part unrelated to the chosen objectives.
+- A related part evaluated in another model.
+- An assumption requiring verification before concluding.
+- A risk formally accepted by an authorized party.
 
-Không được ghi “ngoài phạm vi” để thay thế quyết định chấp nhận rủi ro mà chưa xác định tác động và người chịu trách nhiệm.
+Never write "out of scope" as a substitute for risk acceptance without identifying the impact and accountable owner.
 
-Ví dụ, bỏ job đối soát vì nhóm hiện tại không sở hữu nó sẽ làm thiếu INV-07. Cách phù hợp là phân tích hợp đồng và trách nhiệm liên nhóm, hoặc mở một phần đánh giá liên quan.
+For example, dropping the reconciliation job because the current team does not own it would break coverage of INV-07. The right approach is to analyze the cross-team contract and responsibilities, or open a linked assessment slice.
 
-### 8.3. Không cắt ngang một bất biến
+### 8.3. Do Not Cut Across an Invariant
 
-Nếu bất biến nói “cùng một quyết định không hoàn tiền hai lần”, phạm vi phải xem được các đường có thể gửi lệnh: worker chính, retry, replay thủ công và đường gọi khác nếu có.
+If an invariant states "the same decision never refunds twice," the scope must inspect all paths capable of dispatching commands: primary worker, retries, manual replay, and any other invocation paths.
 
-Có thể phân tích mỗi đường ở các phần khác nhau, nhưng phải có điểm nối và người kiểm chứng quy tắc chung. Không thể chỉ đánh giá worker chính rồi kết luận cho toàn bộ nghiệp vụ.
+Each path may be analyzed in separate sections, but there must be a connecting point and someone verifying the overall rule. You cannot evaluate only the primary worker and conclude for the entire business process.
 
-## 9. Quản lý giả định và câu hỏi chưa được xác nhận
+## 9. Managing Assumptions and Unconfirmed Questions
 
-### 9.1. Viết giả định thành mệnh đề có thể kiểm chứng
+### 9.1. Writing Assumptions as Verifiable Statements
 
-| ID | Giả định hoặc câu hỏi | Cách xác nhận cần có | Hậu quả nếu sai |
+| ID | Assumption or Question | Verification Needed | Consequence If False |
 |---|---|---|---|
-| ASM-01 | Ledger đầu vào phản ánh số tiền đã thu theo đúng đơn/tenant | Hợp đồng dữ liệu và bằng chứng kiểm tra quan hệ | Tính sai nền tiền được phép hoàn |
-| ASM-02 | Nhà cung cấp hỗ trợ chống trùng trong phạm vi và thời gian phù hợp | Tài liệu tích hợp và kiểm thử hành vi | Retry có thể tạo khoản hoàn mới |
-| ASM-03 | Danh tính và scope hỗ trợ được kiểm chứng phía server | Thiết kế xác thực/phân quyền và kiểm thử | Khách hoặc tenant sai bị tác động |
-| ASM-04 | Mọi đường giữ ngân sách dùng cùng cơ chế nhất quán | Đối chiếu đường ghi và kiểm thử cạnh tranh | Tổng đề nghị vượt phần tiền được phép |
-| ASM-05 | Có chủ thể xử lý các khoản UNKNOWN | Quy trình, dữ liệu truy xuất và bằng chứng vận hành | Tiền/ngân sách kẹt hoặc bị xử lý hai lần |
-| Q-01 | Có API cũ hoặc công cụ nào còn ghi cùng dữ liệu không? | Danh mục triển khai và người phụ trách xác nhận | Bỏ sót đường vượt kiểm soát |
+| ASM-01 | Input ledger accurately reflects captured amounts per order/tenant | Data contract and relationship check evidence | Miscalculates refundable base |
+| ASM-02 | Provider supports deduplication within appropriate scope and window | Integration docs and behavioral testing | Retries may create new refunds |
+| ASM-03 | Identity and support scope are verified server-side | AuthN/AuthZ design and testing | Wrong customer or tenant affected |
+| ASM-04 | All budget-reservation paths use the same consistent mechanism | Write-path audit and concurrency testing | Total requests exceed allowed amount |
+| ASM-05 | An owner handles UNKNOWN items | Runbook, queryable data, and operational evidence | Money/budget stuck or double-processed |
+| Q-01 | Are any legacy APIs or tools still writing the same data? | Deployment inventory and owner confirmation | Missed control-bypass path |
 
-Các dòng này là ví dụ về điều phải xác nhận, không phải bằng chứng chúng đã đúng trong một hệ thống thực tế.
+These rows are examples of items to confirm, not proof that they hold in a real system.
 
-Mỗi mục nên có người phụ trách, trạng thái và điều kiện cần hoàn tất. Đừng chuyển một câu hỏi thành “giả định đúng” chỉ để đóng tài liệu.
+Each item should have an owner, status, and completion criteria. Never turn an open question into a "true assumption" just to close a document.
 
-### 9.2. Tách sự thật, giả thuyết và đề xuất
+### 9.2. Separating Facts, Hypotheses, and Proposals
 
-| Loại thông tin | Cách diễn đạt |
+| Information Type | Phrasing |
 |---|---|
-| Hành vi đã có bằng chứng | “Đường X hiện giữ ngân sách và tạo đề nghị trong cùng transaction theo bằng chứng Y.” |
-| Giả định cần xác nhận | “Mô hình dựa vào điều kiện Z; chưa đủ bằng chứng.” |
-| Kịch bản đe dọa | “Nếu hai đường cùng dùng snapshot cũ, có thể giữ vượt ngân sách.” |
-| Biện pháp dự kiến | “Sẽ dùng cập nhật có điều kiện hoặc điều phối tương đương tại điểm chấp nhận.” |
-| Biện pháp đã kiểm chứng | “Kiểm thử T đã quan sát bất biến được giữ trong điều kiện đã mô tả.” |
+| Evidenced behavior | "Path X currently reserves budget and creates the request in the same transaction per evidence Y." |
+| Assumption needing confirmation | "The model relies on condition Z; insufficient evidence so far." |
+| Threat scenario | "If two paths read the same stale snapshot, they may over-reserve budget." |
+| Planned control | "Will use conditional updates or equivalent coordination at the acceptance point." |
+| Verified control | "Test T observed the invariant held under the described conditions." |
 
-Một kịch bản hợp lý chưa tự là phát hiện lỗi đã xác nhận. Một dòng “dùng transaction” cũng chưa chứng minh đã xử lý đúng các dòng dữ liệu hoặc mức cô lập cần thiết.
+A plausible scenario is not yet a confirmed defect finding. Likewise, a note saying "uses a transaction" does not prove the right rows or required isolation level are handled.
 
-## 10. Một bản phạm vi mẫu có thể dùng để bắt đầu
+## 10. A Starter Scope Template
 
-Bản sau tổng hợp mô hình hoàn tiền đã mô tả. Các mã và vai trò là minh họa; chúng không đại diện cho một lần đánh giá đã hoàn tất.
+The following table summarizes the refund model described above. IDs and roles are illustrative; they do not represent a completed assessment.
 
-| Trường | Nội dung mẫu |
+| Field | Sample Content |
 |---|---|
-| Mã và phiên bản | `TM-REFUND-EXAMPLE/v1` |
-| Quyết định cần hỗ trợ | Thiết kế và kiểm chứng việc hoàn từng phần mà không vượt tiền, sai quyền hoặc thực thi lặp |
-| Luồng | Tiếp nhận đề nghị → giữ ngân sách → duyệt → thực thi → kết quả/đối soát |
-| Phạm vi thời gian | Từ trước khi chấp nhận quyền và nội dung đến khi kết quả được giải quyết cùng ngân sách; bao gồm nhánh chưa rõ |
-| Tài sản | Tiền được phép hoàn, ngân sách giữ, quyết định duyệt, quyền trên đơn và bằng chứng kết quả |
-| Tác nhân | Khách, người ngoài quyền, support, người duyệt, vận hành, worker và nhà cung cấp |
-| Đường vào | EP-01 đến EP-07; phải xác nhận thêm kênh cũ hoặc đường ghi khác trong hệ thống thực tế |
-| Quy tắc | INV-01 đến INV-07 của bài |
-| Phần phân tích trực tiếp | Quyền đối tượng, grant, chuyển trạng thái, ngân sách, định danh lệnh và xử lý sự kiện |
-| Phụ thuộc | Danh tính, ledger thu tiền, hợp đồng nhà cung cấp và điều kiện được hoàn |
-| Ngoài phần triển khai chi tiết | Nội bộ IdP, nội bộ cổng thanh toán, kiểm định vật lý và nghiệp vụ không liên quan |
-| Biến thể đang giả định | VND, hoàn từng phần, phê duyệt độc lập, không có FX hoặc chargeback trong công thức minh họa |
-| Câu hỏi mở | ASM-01 đến ASM-05, Q-01; trạng thái cần được cập nhật theo bằng chứng |
-| Trách nhiệm | Chủ nghiệp vụ, backend, tích hợp thanh toán, hỗ trợ, kiểm thử và vận hành xác nhận phần tương ứng |
-| Kết quả cần tạo tiếp | Kịch bản đe dọa, quyết định xử lý, bằng chứng thiết kế/kiểm thử và các rủi ro còn lại |
+| ID and version | `TM-REFUND-EXAMPLE/v1` |
+| Decision to support | Design and verify partial refunds without over-refunding, broken auth, or duplicate execution |
+| Flow | Request intake → reserve budget → approve → execute → outcome/reconciliation |
+| Time scope | From before accepting privileges and payload until outcome and budget are resolved; includes unknown branch |
+| Assets | Refundable funds, reserved budget, approval decisions, order authorization, and outcome evidence |
+| Actors | Customer, unauthorized caller, support, approver, ops, worker, and provider |
+| Entry paths | EP-01 through EP-07; must confirm legacy channels or other write paths in the actual system |
+| Rules | INV-01 through INV-07 from this lesson |
+| Direct analysis | Object authorization, grants, state transitions, budget, command identity, and event handling |
+| Dependencies | Identity, payment capture ledger, provider contract, and refund eligibility conditions |
+| Outside detailed implementation | IdP internals, payment gateway internals, physical inspection, and unrelated workflows |
+| Assumed variants | VND, partial refunds, independent approval, no FX or chargebacks in the illustrative formula |
+| Open questions | ASM-01 through ASM-05, Q-01; status must be updated with evidence |
+| Responsibilities | Business owner, backend, payment integration, support, QA, and ops confirm their respective parts |
+| Next outputs required | Threat scenarios, mitigation decisions, design/test evidence, and residual risks |
 
-Một bản phạm vi cũng nên ghi ngày, baseline thiết kế và người tham gia khi áp dụng thực tế. “Baseline” cần nhận diện được chính sách và hợp đồng đang xét, không chỉ tên ứng dụng.
+A scope document should also record the date, design baseline, and participants in real-world practice. The "baseline" must identify the specific policies and contracts under review, not just an application name.
 
-Có thể giữ mô hình tổng quan và tách các phần sâu cho ngân sách, quyền hỗ trợ hoặc tích hợp thanh toán. Mỗi phần cần dẫn lại cùng tài sản, bất biến và giao diện để tránh mất tính liên kết.
+You can maintain an overview model and split deep-dive slices for budget, support authorization, or payment integration. Each slice must reference the same assets, invariants, and interfaces to avoid losing cohesion.
 
-## 11. Nối phạm vi với đe dọa, biện pháp và kiểm chứng
+## 11. Linking Scope to Threats, Controls, and Verification
 
-### 11.1. Bảng truy vết khởi đầu
+### 11.1. Initial Traceability Table
 
-Bảng dưới đây là các hướng phân tích và kiểm chứng dự kiến của ví dụ, chưa khẳng định có lỗi hay kiểm thử đã chạy trong một dự án.
+The table below lists expected analysis and verification directions for the example; it does not assert that bugs exist or that tests have run in any project.
 
-| Kịch bản | Phần phạm vi và bất biến | Hướng kiểm soát cần đánh giá | Bằng chứng cần tìm |
+| Scenario | Scope Slice and Invariant | Control Direction to Evaluate | Evidence to Seek |
 |---|---|---|---|
-| TH-01: đổi ID sang đơn người khác | EP-01/02, INV-01 | Quyền theo đối tượng và tenant tại use case/đường dữ liệu | Yêu cầu sai phạm vi không đọc hoặc thay đổi đối tượng |
-| TH-02: sửa số tiền sau duyệt | EP-03/05, INV-03 | Gắn phê duyệt với phiên bản nội dung và kiểm tra trước thực thi | Nội dung mới không sử dụng quyết định cũ |
-| TH-03: hai đề nghị cùng chiếm phần tiền cuối | EP-01/02, INV-02 | Giữ ngân sách nguyên tử trên đúng phạm vi | Tổng ngân sách chấp nhận không vượt phần được phép |
-| TH-04: retry hoặc replay thành khoản hoàn mới | EP-05/07, INV-05 | Định danh thực thi ổn định, idempotency và trạng thái | Nhiều lần gọi kỹ thuật vẫn tương ứng một tác dụng nghiệp vụ |
-| TH-05: webhook không khớp được nhận là thành công | EP-04, INV-06 | Xác minh nguồn và đối chiếu giao dịch, tiền, bên nhận | Không chuyển thành công từ bằng chứng sai ngữ nghĩa |
-| TH-06: giữ ngân sách rồi không tiến triển | EP-01/02/06, INV-07 | Hạn mức, vòng đời đề nghị và quy trình xử lý chờ | Phần giữ được tìm và xử lý đúng, không giải phóng khoản chưa rõ tùy ý |
-| TH-07: support dùng grant cho khách khác | EP-02, INV-01/04 | Phạm vi grant và nguồn danh tính nhân viên | Sai khách/đơn bị chặn, audit giữ actual actor |
-| TH-08: công cụ vận hành bỏ điều kiện | EP-07, INV-03/05/06 | Quyền ngoại lệ, state machine và dấu vết | Replay/sửa trạng thái không âm thầm bỏ bất biến |
+| TH-01: swap ID to another user's order | EP-01/02, INV-01 | Object-level and tenant authorization in use case/data path | Out-of-scope requests neither read nor mutate target |
+| TH-02: alter amount after approval | EP-03/05, INV-03 | Bind approval to content version and verify before execution | Modified payload cannot use prior decision |
+| TH-03: two requests claim the last funds simultaneously | EP-01/02, INV-02 | Atomic budget reservation over the right scope | Total accepted budget does not exceed allowed limit |
+| TH-04: retry or replay becomes a new refund | EP-05/07, INV-05 | Stable execution identity, idempotency, and state | Multiple technical calls still correspond to one business effect |
+| TH-05: mismatched webhook accepted as success | EP-04, INV-06 | Source verification and transaction, amount, recipient matching | Cannot transition to succeeded from semantically wrong evidence |
+| TH-06: budget reserved then stalled indefinitely | EP-01/02/06, INV-07 | Limits, request lifecycle, and pending-handling workflow | Reservations are found and handled properly; unknown items are not arbitrarily released |
+| TH-07: support uses grant for another customer | EP-02, INV-01/04 | Grant scope and staff identity source | Wrong customer/order blocked; audit retains actual actor |
+| TH-08: ops tool bypasses preconditions | EP-07, INV-03/05/06 | Exception privileges, state machine, and audit trail | Replay/status edits do not silently violate invariants |
 
-Bảng này giúp phát hiện thiếu phạm vi. Nếu TH-04 không thể đánh giá vì “không xét công cụ vận hành”, cần xem lại điểm cắt. Nếu TH-06 chỉ kết thúc tại request HTTP, phải bổ sung vòng đời xử lý chờ.
+This table helps detect scope gaps. If TH-04 cannot be evaluated because "ops tools are not examined," revisit the cutoff point. If TH-06 ends at the HTTP request, add the pending-resolution lifecycle.
 
-Một bất biến có thể được bảo vệ bởi nhiều cơ chế. Một cơ chế cũng có thể phục vụ nhiều bất biến; không cần ép quan hệ một–một.
+One invariant may be protected by multiple mechanisms. Conversely, one mechanism may serve multiple invariants; do not force a strict one-to-one mapping.
 
-### 11.2. Viết một chuỗi hành vi thay vì chỉ tên loại lỗi
+### 11.2. Write an Action Sequence Instead of Just a Bug Category Name
 
-Ví dụ TH-04:
+Example TH-04:
 
 ```text
-Mục tiêu:
-- Làm một quyết định hoàn 1.000.000 VND được thực thi hai lần.
+Goal:
+- Cause a single 1,000,000 VND refund decision to be executed twice.
 
-Điều kiện đang xét:
-- Đơn có nền tiền đủ lớn để hai khoản đều chưa vượt tổng.
-- Quyết định R đã được duyệt cho một lần thực thi.
+Conditions considered:
+- Order has a large enough base that two refunds do not exceed total.
+- Decision R has been approved for a single execution.
 
-Chuỗi có thể xảy ra:
-1. Worker gửi R và nhà cung cấp thực hiện.
-2. Response bị mất; trạng thái cục bộ chưa được làm rõ.
-3. Người vận hành replay với một định danh nhà cung cấp mới.
-4. Nhà cung cấp coi đó là yêu cầu khác và hoàn thêm.
+Possible sequence:
+1. Worker dispatches R and provider executes it.
+2. Response is lost; local state remains unresolved.
+3. Operator replays using a new provider identifier.
+4. Provider treats it as a separate request and refunds again.
 
-Bất biến bị đe dọa:
-- INV-05, kể cả tổng tiền vẫn chưa vượt nền tiền của đơn.
+Threatened invariant:
+- INV-05, even though total refunded amount has not exceeded the order base.
 
-Phần cần có trong phạm vi:
-- Worker, kết quả chưa rõ, công cụ replay và hợp đồng chống trùng.
+Required in scope:
+- Worker, ambiguous outcomes, replay tool, and deduplication contract.
 ```
 
-Giới hạn tổng tiền chưa đủ để chặn thực thi hai lần cùng một quyết định. Phạm vi cần giữ cả ngữ nghĩa của quyết định lẫn sổ lượng tổng.
+Capping total money alone is not enough to prevent executing the same decision twice. Scope must cover both decision semantics and aggregate quantities.
 
-### 11.3. Tiêu chí kiểm chứng phải quan sát tác dụng nghiệp vụ
+### 11.3. Verification Criteria Must Observe Business Effects
 
-Ví dụ cho TH-03:
+Example for TH-03:
 
 ```text
-Cho:
-- Phần tiền còn được phép hoàn là 1.000.000 VND.
-- Hai đề nghị độc lập đều yêu cầu 800.000 VND.
+Given:
+- Remaining refundable amount is 1,000,000 VND.
+- Two independent requests each ask for 800,000 VND.
 
-Khi:
-- Hai đường chấp nhận thực sự chạy chồng lấn.
+When:
+- Both acceptance paths genuinely execute concurrently.
 
-Cần quan sát:
-- Không có cả hai đề nghị cùng giữ đủ 800.000 VND.
-- Tổng tiền đã hoàn và ngân sách giữ vẫn trong giới hạn.
-- Đề nghị bị từ chối không để lại phần giữ mồ côi.
+Observed outcome required:
+- Both requests cannot simultaneously reserve the full 800,000 VND.
+- Total refunded and reserved budget remains within limit.
+- Rejected request leaves no orphaned reservation.
 ```
 
-Nếu hợp đồng không cho tự giảm số tiền đề nghị, hệ thống không được tự đổi một đề nghị thành 200.000 VND chỉ để làm phép tổng hợp lệ mà không xử lý xác nhận nội dung.
+If the contract forbids automatically reducing a requested amount, the system must not silently change one request to 200,000 VND just to make the sum valid without handling content confirmation.
 
-Ví dụ cho TH-04 cần quan sát số khoản hoàn logic mà nhà cung cấp chấp nhận, không chỉ số lần gọi HTTP. Retry mạng có thể tạo nhiều lần gọi nhưng vẫn chỉ một khoản hoàn nếu giao thức chống trùng được dùng đúng.
+The TH-04 example must observe the number of logical refunds accepted by the provider, not just the number of HTTP calls. Network retries may generate multiple calls yet still result in only one refund if the deduplication protocol is used correctly.
 
-### 11.4. Phân biệt chọn phạm vi với chọn mức ưu tiên
+### 11.4. Distinguishing Scope Selection from Prioritization
 
-Một đường vào có thể thuộc phạm vi nhưng được phân tích sau trong một vòng làm việc. Ghi rõ mức ưu tiên, người phụ trách và phần chưa kiểm chứng.
+An entry path may belong in scope yet be analyzed later within a work cycle. Explicitly record the priority, owner, and unverified portions.
 
-Không dùng “ưu tiên thấp” như từ đồng nghĩa với “không thể gây rủi ro”. Ngược lại, không cần gán một điểm số rất chính xác khi chưa có dữ liệu về giá trị tài sản, năng lực tác nhân hoặc hiệu lực kiểm soát.
+Do not use "low priority" as a synonym for "cannot cause risk." Conversely, do not assign highly precise scores before having data on asset value, actor capability, or control effectiveness.
 
-Khi ưu tiên, có thể xem xét tác động nghiệp vụ, mức tiếp cận, khả năng lặp/nhân rộng, quyền cần có và mức khó phát hiện. Các tiêu chí cần phản ánh bối cảnh thay vì chỉ số lượng endpoint.
+When prioritizing, consider business impact, accessibility, repeatability/amplification, required privileges, and difficulty of detection. Criteria should reflect context rather than simply counting endpoints.
 
-## 12. Kiểm tra phạm vi đã đủ để phân tích hay chưa
+## 12. Checking Whether Scope Is Sufficient for Analysis
 
-### 12.1. Những câu hỏi kiểm tra hữu ích
+### 12.1. Useful Check Questions
 
-- Mỗi bất biến có những đường nào có thể thay đổi dữ liệu liên quan?
-- Có đường quản trị, batch, consumer hoặc API cũ đang bị bỏ sót không?
-- Mô hình có xét người dùng hợp lệ nhưng hành động không trung thực không?
-- Mỗi giá trị quan trọng có nguồn và bên chịu trách nhiệm rõ không?
-- Phạm vi có xét retry, thao tác đồng thời, hủy và kết quả đến muộn không?
-- Nhánh lỗi có được theo đến khi ngân sách và nghĩa vụ được xử lý không?
-- Mỗi phần ngoài phạm vi có lý do, hợp đồng hoặc mô hình liên quan không?
-- Giả định nào chưa có bằng chứng và ai sẽ làm rõ?
-- Có thể viết phép kiểm chứng cho kết quả nghiệp vụ cần bảo vệ không?
-- Kết luận dự kiến có vượt quá biến thể và môi trường đã mô tả không?
+- For each invariant, which paths can mutate the related data?
+- Are any admin paths, batches, consumers, or legacy APIs being overlooked?
+- Does the model consider legitimate users acting dishonestly?
+- Does every critical value have a clear source and accountable party?
+- Does scope consider retries, concurrent operations, cancellations, and late outcomes?
+- Are error branches followed until budget and obligations are resolved?
+- Does every out-of-scope item have a rationale, contract, or linked model?
+- Which assumptions lack evidence, and who will clarify them?
+- Can verification tests be written for the business outcomes to protect?
+- Do planned conclusions stay within the described variants and environment?
 
-Các câu hỏi này đánh giá chất lượng của việc xác định phạm vi. Chúng không chứng minh hệ thống đã vượt mọi kiểm thử hoặc không còn đe dọa.
+These questions assess the quality of scoping. They do not prove the system passed all tests or has zero remaining threats.
 
-### 12.2. Người tham gia giúp phát hiện điểm cắt sai
+### 12.2. Participants Who Help Catch Bad Cutoffs
 
-| Vai trò | Điều cần làm rõ trong ví dụ |
+| Role | What to Clarify in the Example |
 |---|---|
-| Chủ nghiệp vụ/sản phẩm | Đủ điều kiện hoàn, giới hạn, tách trách nhiệm và hậu quả cần ngăn |
-| Backend Java | Đường vào use case, nơi thực thi policy, transaction và ràng buộc |
-| Tích hợp thanh toán | Ngữ nghĩa response/webhook, định danh và cửa sổ chống trùng |
-| Hỗ trợ | Cách xử lý thay khách, căn cứ grant và đường ngoại lệ |
-| Kiểm thử | Oracle, dữ liệu quan sát, cách tạo cạnh tranh và lỗi giữa chừng |
-| Vận hành | Replay, đối soát, phục hồi và tác vụ thực tế ngoài UI |
-| Bảo mật | Thách thức giả định, ranh giới quyền và cách lạm dụng chuỗi thao tác |
+| Business/Product Owner | Refund eligibility, limits, separation of duties, and consequences to prevent |
+| Java Backend | Use-case entry points, where policies execute, transactions, and constraints |
+| Payment Integration | Response/webhook semantics, identifiers, and deduplication window |
+| Support | Acting on behalf of customers, grant basis, and exception paths |
+| QA | Oracles, observable data, how to create concurrency and mid-flight failures |
+| Operations | Replay, reconciliation, recovery, and real tasks outside the UI |
+| Security | Challenging assumptions, authorization boundaries, and multi-step sequence abuse |
 
-Trong một nhóm nhỏ, một người có thể giữ nhiều vai trò. Điều quan trọng là các góc nhìn và trách nhiệm được đại diện, không phải số người tham gia.
+In a small team, one person may wear multiple hats. What matters is that perspectives and responsibilities are represented, not headcount.
 
-### 12.3. Khi ánh xạ sang ứng dụng Java
+### 12.3. Mapping to a Java Application
 
-Một luồng có thể đi qua controller, application service, domain policy, repository, consumer, scheduler và gateway. Phạm vi cần theo quyết định nghiệp vụ qua các thành phần đó.
+A single flow may traverse controllers, application services, domain policies, repositories, consumers, schedulers, and gateways. Scope must follow the business decision across all those components.
 
-Không nhất thiết một service triển khai tương ứng đúng một phần của mô hình. Một monolith vẫn có nhiều tác nhân và ranh giới quyền; một luồng microservice vẫn có thể được phân tích như một quy trình nghiệp vụ có nhiều ranh giới transaction.
+A deployed service does not necessarily map one-to-one to a single piece of the model. A monolith still has multiple actors and authorization boundaries; a microservice flow can still be analyzed as a single business process with multiple transaction boundaries.
 
-Tài liệu phạm vi nên giúp người triển khai chỉ ra nơi kiểm tra quyền, nơi giành ngân sách, nơi chuyển trạng thái và nơi tạo tác dụng phụ. Nó chưa thay thế thiết kế chi tiết của từng cơ chế.
+The scope document should help implementers pinpoint where authorization is checked, where budget is claimed, where state transitions occur, and where side effects are produced. It does not yet replace the detailed design of each mechanism.
 
-## 13. Khi nào cần mở lại phạm vi?
+## 13. When Should Scope Be Reopened?
 
-| Thay đổi | Vì sao cần xem lại |
+| Change | Why Re-review Is Needed |
 |---|---|
-| Thêm kênh khách chưa đăng nhập hoặc đối tác | Thay đổi bằng chứng danh tính và đường vào |
-| Cho support sửa thêm trường hoặc hỗ trợ tenant khác | Thay đổi quyền đối tượng và phạm vi ủy quyền |
-| Tự động duyệt một nhóm đề nghị | Thay đổi điều kiện INV-03/04 và chủ thể quyết định |
-| Thêm tiền tệ, ví hoặc chargeback | Thay đổi sổ lượng, nền tiền và cách đối soát |
-| Đổi nhà cung cấp hoặc chính sách idempotency | Thay đổi giả định retry và kết quả chưa rõ |
-| Thêm job, consumer hoặc công cụ replay | Thêm đường gây tác dụng phụ |
-| Đổi cơ chế cache/replica cho quyền hoặc số dư | Thay đổi độ mới của dữ liệu quyết định |
-| Tách service hoặc database | Thay đổi ranh giới transaction và điều phối |
-| Sự cố thực tế làm sai một giả định | Kết luận cũ có thể không còn áp dụng |
+| Adding unauthenticated customer or partner channels | Changes identity evidence and entry paths |
+| Allowing support to edit more fields or assist other tenants | Changes object authorization and delegation scope |
+| Auto-approving a group of requests | Changes INV-03/04 conditions and decision-making principal |
+| Adding currencies, wallets, or chargebacks | Changes ledger quantities, monetary base, and reconciliation |
+| Changing provider or idempotency policy | Changes retry and unknown-outcome assumptions |
+| Adding jobs, consumers, or replay tools | Adds paths that produce side effects |
+| Changing caching/replica mechanisms for permissions or balances | Changes freshness of decision data |
+| Splitting services or databases | Changes transaction boundaries and coordination |
+| Real incident invalidating an assumption | Old conclusions may no longer apply |
 
-Thay đổi chính sách có thể hợp lệ, nhưng phải cập nhật bất biến và bằng chứng thay vì tiếp tục dùng kết luận cũ.
+Policy changes may be valid, but invariants and evidence must be updated rather than continuing to rely on old conclusions.
 
-Theo dõi phiên bản mô hình, điều thay đổi, giả định bị ảnh hưởng và các kịch bản phải đánh giá lại. Giữ liên kết giữa phạm vi, thiết kế và kiểm chứng để biết phần nào còn có căn cứ sau thay đổi.
+Track model versions, what changed, affected assumptions, and scenarios requiring re-evaluation. Maintain traceability among scope, design, and verification so you know which parts remain substantiated after changes.
 
-## 14. Những sai lầm khi chốt phạm vi
+## 14. Common Mistakes When Finalizing Scope
 
-| Cách làm | Hệ quả | Cách làm rõ |
+| Practice | Consequence | How to Clarify |
 |---|---|---|
-| Chỉ liệt kê tên service | Không thấy quyết định và tài sản cần bảo vệ | Viết mục tiêu, bất biến và vòng đời |
-| Chỉ theo luồng UI | Bỏ sót API trực tiếp, job và công cụ | Liệt kê mọi đường đổi cùng dữ liệu/tác dụng phụ |
-| Kết thúc tại lúc gửi queue | Bỏ qua lặp, timeout và kết quả cuối | Theo đến xử lý nghĩa vụ và đối soát |
-| Coi nội bộ là đáng tin tuyệt đối | Bỏ qua quyền nhân viên hoặc quyền dịch vụ bị lạm dụng | Mô tả tác nhân, scope và căn cứ quyền |
-| Loại phần khó vì nhóm khác sở hữu | Cắt ngang bất biến liên hệ thống | Ghi hợp đồng và trách nhiệm phối hợp |
-| Coi “ngoài phạm vi” là đã chấp nhận rủi ro | Không có quyết định chịu trách nhiệm | Tách phạm vi, giả định và quyết định rủi ro |
-| Chọn công cụ/phân loại trước khi hiểu luồng | Danh sách chung khó gắn với tác động | Chốt tài sản và hành vi rồi dùng kỹ thuật phù hợp |
-| Coi scanner sạch là mô hình đầy đủ | Thiếu ngữ cảnh quy tắc và chuỗi hành động | Dùng kịch bản và oracle nghiệp vụ |
-| Đánh dấu giả định là đúng mà chưa xác nhận | Kết luận dựa trên nền không có bằng chứng | Ghi trạng thái, người phụ trách và điều kiện xác minh |
+| Listing only service names | Hides decisions and assets to protect | Write objectives, invariants, and lifecycle |
+| Following only UI flows | Misses direct APIs, jobs, and tools | List every path changing the same data/side effects |
+| Stopping at queue enqueue | Misses duplicates, timeouts, and final outcomes | Follow through to obligation resolution and reconciliation |
+| Treating internal parties as unconditionally trusted | Misses abused staff or service privileges | Describe actors, scope, and authorization basis |
+| Excluding hard parts owned by another team | Cuts across cross-system invariants | Document contracts and coordination responsibilities |
+| Treating "out of scope" as risk acceptance | No accountable risk decision | Separate scope, assumptions, and risk decisions |
+| Picking tools/taxonomies before understanding flow | Generic lists hard to tie to impact | Lock down assets and behavior, then apply appropriate techniques |
+| Treating a clean scanner run as a full model | Lacks rule context and action sequences | Use scenarios and business oracles |
+| Marking assumptions true without verification | Conclusions rest on unverified ground | Record status, owner, and verification criteria |
 
-Một phương pháp như STRIDE có thể hỗ trợ đặt câu hỏi về đe dọa sau khi hiểu hệ thống. Nhãn phân loại không tự xác định đầy đủ phạm vi nghiệp vụ hoặc thay thế bất biến.
+A methodology like STRIDE can help prompt threat questions after understanding the system. Classification labels alone neither define business scope completely nor replace invariants.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [OWASP Threat Modeling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html) — mô hình hóa hệ thống, xác định đe dọa, phản ứng và đánh giá.
-- [OWASP Threat Modeling Project](https://owasp.org/projects/threat-modeling-project) — tài nguyên về thực hành threat modeling.
-- [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html) — phân tích từ quy trình và bất biến nghiệp vụ.
-- [Threat Modeling Manifesto](https://www.threatmodelingmanifesto.org/) — câu hỏi cốt lõi, cộng tác và việc duy trì mô hình theo thay đổi.
+- [OWASP Threat Modeling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html) — system modeling, threat identification, mitigation, and validation.
+- [OWASP Threat Modeling Project](https://owasp.org/projects/threat-modeling-project) — resources on threat modeling practices.
+- [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html) — analyzing from business processes and invariants.
+- [Threat Modeling Manifesto](https://www.threatmodelingmanifesto.org/) — core questions, collaboration, and keeping models current with change.
 
-Luồng hoàn tiền, các mã INV/EP/ASM/TH và bản phạm vi trong bài là minh họa. Khi áp dụng, cần thay chúng bằng chính sách, kiến trúc, biến thể triển khai và bằng chứng thực tế của hệ thống.
+The refund flow, INV/EP/ASM/TH IDs, and scope template in this lesson are illustrative. When applying them, replace them with your actual system's policies, architecture, deployment variants, and real evidence.

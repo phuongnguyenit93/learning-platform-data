@@ -1,93 +1,93 @@
-# Transactional message và mẫu transactional outbox trên Alibaba Cloud
+# Transactional Messages and the Transactional Outbox Pattern on Alibaba Cloud
 
-> **Chương:** Nhắn tin và xử lý sự kiện  
-> **Mô-đun:** `CLOUD_PROVIDERS_ALIBABA`  
-> **Bối cảnh:** Xây dựng và vận hành ứng dụng Java/Spring Boot trên Alibaba Cloud, dùng RDS cho dữ liệu giao dịch, Cloud Message Queue cho truyền sự kiện bất đồng bộ, OSS cho object, ECS/ACK/SAE để triển khai dịch vụ, RAM/VPC để bảo vệ kết nối và CloudMonitor/SLS/ARMS để giám sát. Bài học tập trung vào bài toán **ghi dữ liệu và công bố sự kiện nhất quán** khi hai hệ thống độc lập không chia sẻ một giao dịch ACID.
+> **Chapter:** Messaging and Event Processing  
+> **Module:** `CLOUD_PROVIDERS_ALIBABA`  
+> **Context:** Building and operating Java/Spring Boot applications on Alibaba Cloud using RDS for transactional data, Cloud Message Queue for asynchronous event delivery, OSS for object storage, ECS/ACK/SAE for compute, RAM/VPC to secure connectivity, and CloudMonitor/SLS/ARMS for observability. This lesson focuses on **consistent state persistence and event publication** when two independent systems share no single ACID transaction.
 
-## 1. Bài toán mở đầu: đơn hàng đã ghi nhưng sự kiện biến mất
+## 1. Opening Problem: Order Saved, Event Missing
 
-Một ứng dụng `order-service` có logic:
-
-```java
-// PSEUDOCODE: minh họa lỗi dual write, KHÔNG phải cách triển khai an toàn.
-orderRepository.save(order);       // Ghi vào RDS
-rocketMqProducer.send(orderEvent); // Gửi sang broker
-```
-
-Nếu RDS commit thành công nhưng process crash trước khi gửi message, hệ thống có **đơn hàng mới nhưng không có sự kiện**. Dịch vụ kho hàng, thanh toán và báo cáo có thể không bao giờ biết đến đơn này.
-
-Đổi thứ tự cũng không tự sửa vấn đề:
+An `order-service` runs:
 
 ```java
-// PSEUDOCODE: đảo thứ tự tạo một failure window khác.
-rocketMqProducer.send(orderEvent); // Broker xác nhận
-orderRepository.save(order);       // RDS transaction có thể thất bại
+// PSEUDOCODE: illustrates the dual-write bug, NOT a safe implementation.
+orderRepository.save(order);       // Writes to RDS
+rocketMqProducer.send(orderEvent); // Sends to broker
 ```
 
-Khi đó consumer có thể nhận **`OrderCreated` nhưng order chưa từng tồn tại**. Ngoài crash còn có timeout mạng, trả ACK bị mất, database deadlock, message retry và consumer xử lý lặp.
+If RDS commits and the process crashes right before sending the message, the system holds **a new order with no event**. Inventory, payment, and reporting services may never learn about the order.
 
-**Câu hỏi trọng tâm:** Làm sao đảm bảo một thay đổi nghiệp vụ đã commit sẽ **được công bố cuối cùng**, và consumer áp dụng tác động an toàn, khi RDS và broker là hai tài nguyên giao dịch riêng biệt?
+Flipping the order does not fix it either:
 
-Hai kỹ thuật quan trọng là:
+```java
+// PSEUDOCODE: reversing order opens a different failure window.
+rocketMqProducer.send(orderEvent); // Broker acknowledges
+orderRepository.save(order);       // RDS transaction may fail
+```
 
-1. **Transactional message** của broker khi dịch vụ/phiên bản hỗ trợ, tiêu biểu cơ chế **half message + local transaction + transaction check** của Alibaba Cloud Message Queue for Apache RocketMQ.
-2. **Transactional outbox**: ghi business record **và outbox event trong cùng RDS transaction**, sau đó một relay/CDC publisher chuyển event tới message broker.
+Now consumers can receive **`OrderCreated` for an order that never existed**. Beyond crashes, network timeouts, dropped ACKs, DB deadlocks, retries, and duplicate deliveries all break naive code.
 
-Hai kỹ thuật liên quan nhưng **không đồng nghĩa, không tự bảo đảm exactly-once end-to-end** và không được tráo đổi tùy tiện.
+**Core question:** How do you ensure a committed business state change **eventually gets published**, and consumers apply its effects safely, when RDS and the message broker are independent transactional resources?
 
-## 2. Mục tiêu học tập
+Two primary techniques address this:
 
-Sau bài này, người học có thể:
+1. **Broker transactional messages** where supported by the service/edition, exemplified by **half messages + local transactions + transaction checkbacks** in Alibaba Cloud Message Queue for Apache RocketMQ.
+2. **Transactional outbox**: inserting both the business row **and an outbox event within the same RDS transaction**, followed by a relay/CDC publisher forwarding events to the broker.
 
-1. Mô tả lỗi **dual write**, failure window và hệ quả của việc chỉ gọi `@Transactional` ở Spring Boot.
-2. Phân biệt **DB local transaction**, **broker transactional message**, **outbox**, **inbox**, **idempotent consumer**, **saga** và **distributed transaction/2PC**.
-3. Giải thích vòng đời RocketMQ transactional/half message và cơ chế broker checkback theo trạng thái transaction.
-4. Thiết kế callback/transaction checker dựa vào **bằng chứng bền vững**, không dựa một biến RAM của producer.
-5. Xây schema outbox và ghi event cùng order trong một transaction MySQL/PostgreSQL.
-6. Thiết kế relay có claim/lease, publish ACK, retry, recovery và duplicate-safe behavior.
-7. Áp dụng consumer inbox/deduplication và bảo vệ side effects như inventory/payment.
-8. Phân tích eventual consistency, ordering, fan-out, schema versioning, lag, DLQ và replay.
-9. Đưa ra SLO, dashboard, alert, runbook và quy trình khôi phục trên Alibaba Cloud.
-10. Thực hành các kịch bản crash, timeout, broker outage và duplicate delivery trong lab.
+Both techniques relate closely yet are **not identical, never automatically deliver end-to-end exactly-once semantics**, and must never be swapped blindly.
 
-**Giới hạn phiên bản:** Alibaba Cloud có các sản phẩm Message Queue với semantics khác nhau, gồm **Cloud Message Queue for Apache RocketMQ**, dịch vụ tương thích Kafka, Simple Message Queue (SMQ/MNS) và EventBridge. Không mặc định mọi dịch vụ có “transactional message” cùng nghĩa. API RocketMQ 4.x/5.x, loại instance, Region, SDK, transaction checker, retry, topic type và các giới hạn quota có thể khác; những đoạn liên quan SDK phải được đối chiếu với tài liệu sản phẩm đúng phiên bản. Bài dùng **pseudocode** khi không muốn gán nhầm tên method cho SDK cụ thể.
+## 2. Learning Objectives
 
-## 3. Nền tảng: business transaction và integration event
+After completing this lesson, you will be able to:
 
-**Business transaction:** thay đổi trạng thái có ý nghĩa trong RDS, ví dụ tạo order, trừ điểm loyalty, ghi payment ledger. Việc commit phải theo quy tắc ACID của engine cấu hình đúng.
+1. Explain the **dual-write bug**, its failure windows, and why Spring Boot `@Transactional` alone cannot cover both DB and broker.
+2. Differentiate **local DB transactions**, **broker transactional messages**, **outbox**, **inbox**, **idempotent consumers**, **Sagas**, and **distributed 2PC**.
+3. Describe the RocketMQ transactional/half-message lifecycle and broker checkback callbacks.
+4. Design transaction checkers grounded in **durable evidence** rather than volatile producer RAM.
+5. Design outbox schemas and commit orders alongside events in a single MySQL/PostgreSQL transaction.
+6. Build relays with leases/claims, publish ACKs, retries, recovery, and duplicate-safe semantics.
+7. Apply consumer inbox/deduplication guards protecting inventory and payment side effects.
+8. Analyze eventual consistency, ordering, fan-out, schema versioning, lag, DLQs, and replays.
+9. Define SLOs, dashboards, alerts, runbooks, and Alibaba Cloud disaster-recovery plans.
+10. Practice crash, timeout, broker-outage, and duplicate-delivery labs safely.
 
-**Integration event:** thông báo cho các hệ thống khác rằng một sự kiện nghiệp vụ đã xảy ra, ví dụ `OrderCreated`, `OrderPaid`, `InventoryReserved`. Event nên thể hiện điều đã xảy ra, không phải lời hứa rằng mọi downstream đã hoàn tất.
+**Version boundaries:** Alibaba Cloud messaging products follow distinct semantics across **Cloud Message Queue for Apache RocketMQ**, Kafka-compatible services, Simple Message Queue (SMQ/MNS), and EventBridge. Never assume "transactional message" means the same thing everywhere. RocketMQ 4.x/5.x APIs, instance editions, Regions, SDKs, checkers, retries, topic types, and quotas differ; verify SDK specifics against official docs for your exact version. This lesson uses **pseudocode** wherever exact SDK method signatures depend on version.
 
-**Command:** yêu cầu một hệ thống làm việc gì, ví dụ `ReserveInventory`. Event và command có mô hình retry, ownership và idempotency khác nhau; không đặt tên bừa khiến consumer hiểu nhầm.
+## 3. Foundations: Business Transactions vs. Integration Events
 
-### 3.1. Các bất biến nghiệp vụ
+**Business transaction:** an authoritative state mutation in RDS—creating an order, deducting loyalty points, or writing a payment ledger entry—governed by ACID semantics.
 
-Ví dụ người bán yêu cầu:
+**Integration event:** an announcement to other services that a business fact occurred, e.g., `OrderCreated`, `OrderPaid`, or `InventoryReserved`. Events record what happened rather than promising every downstream service finished.
 
-- `OrderCreated` chỉ được công bố nếu order thật sự commit.
-- Mỗi order commit phải có đường công bố event cuối cùng.
-- Không trừ tồn kho hai lần vì cùng một event bị giao lại.
-- Không tạo hai yêu cầu thanh toán chỉ vì consumer timeout.
-- Không xử lý bản cập nhật `version=4` rồi ghi đè bằng `version=3`.
-- Không rò dữ liệu tenant khác qua routing key hoặc payload.
+**Command:** an instruction asking a service to act, e.g., `ReserveInventory`. Events and commands differ in retries, ownership, and idempotency; name them deliberately so consumers never misinterpret intent.
 
-Đây là **invariants**, mạnh hơn “broker ACK thành công”.
+### 3.1. Business Invariants
 
-### 3.2. “Exactly once” nghĩa là exactly once ở đâu?
+For example, the commerce team mandates:
 
-Phải phân biệt:
+- `OrderCreated` publishes only if the order actually committed.
+- Every committed order has a reliable path to publish its event eventually.
+- Inventory is never deducted twice if the same event redelivers.
+- Payment charges never duplicate because a consumer timed out.
+- An older `version=3` update never overwrites `version=4`.
+- Routing keys and payloads never leak cross-tenant data.
 
-| Phát biểu | Ý nghĩa chính xác cần làm rõ |
-| --- | --- |
-| Producer gửi đúng một request | Có thể thất bại trước/khi nhận ACK |
-| Broker lưu đúng một message | Phụ thuộc dedup/transaction/SDK; không nói gì về consumer side effect |
-| Consumer nhận đúng một lần | Retry/redelivery/rebalance thường làm trùng |
-| Consumer ghi DB đúng một lần | Có thể đạt cho một business effect bằng DB transaction + idempotency |
-| Toàn hệ thống xử lý exactly once | Cần chứng minh tất cả side effects và failure domains; không tự suy từ marketing claim |
+These are **business invariants**, far stronger than "the broker returned ACK."
 
-Trong thực tế event-driven, **at-least-once delivery + idempotent consumers** thường là mô hình vận hành phù hợp. “Exactly-once business effect” có thể được xây **cục bộ trong một transaction DB** với unique key/inbox; không tự mở rộng sang email, SMS hay payment provider.
+### 3.2. Where Exactly Does "Exactly Once" Apply?
 
-## 4. Mô hình kiến trúc trên Alibaba Cloud
+Be precise:
+
+| Claim | Exact reality to clarify |
+|---|---|
+| Producer sends one request | Can fail before or while receiving the ACK |
+| Broker stores one message | Depends on dedupe/transaction/SDK scope; says nothing about consumers |
+| Consumer receives once | Retries, redeliveries, and rebalances routinely cause repeats |
+| Consumer writes DB once | Achievable per local effect using a DB transaction + idempotency |
+| Whole system runs exactly once | Requires proving every side effect across all failure domains; never assume from marketing labels |
+
+In real event-driven architectures, **at-least-once delivery + idempotent consumers** is the standard operational model. "Effectively-once business effects" can be achieved **locally inside a single DB transaction** with unique keys/inboxes, never magically extending across email, SMS, or external payment gateways.
+
+## 4. Alibaba Cloud Reference Architecture
 
 ```mermaid
 flowchart LR
@@ -106,65 +106,65 @@ flowchart LR
     Ops -. "Queue / DLQ alerts" .-> MQ
 ```
 
-Trong nhánh outbox, **RDS là hệ thống lưu trữ nguồn** của order và outbox. Broker vận chuyển sự kiện; các consumer thực thi giao dịch trong database riêng. Đường event xử lý **bất đồng bộ**, không có một ACID transaction xuyên mọi dịch vụ.
+In the outbox path, **RDS is the source of truth** for orders and outbox records. The broker transports events while consumers execute local transactions in their own databases **asynchronously**, without a cross-service ACID transaction.
 
-### 4.1. Không mặc định broker chứa toàn bộ business truth
+### 4.1. Never Assume the Broker Holds Complete Business Truth
 
-- `orders` và payment ledger ở RDS chịu trách nhiệm correctness.
-- Outbox event thể hiện ý định công bố đã commit.
-- Broker có retention, retry, DLQ và throughput giới hạn theo dịch vụ/gói.
-- OSS/Data Lake giữ dữ liệu phân tích hoặc chứng từ theo retention riêng.
-- Cache Redis/Tair có thể tăng tốc trạng thái, không thay hàng đợi bền vững hoặc giao dịch RDS.
+- `orders` and payment ledgers in RDS own transactional correctness.
+- Outbox rows record committed publish intent.
+- Brokers enforce bounded retention, retries, DLQs, and throughput limits by SKU.
+- OSS/Data Lakes retain analytics and audit archives under separate retention policies.
+- Redis/Tair accelerates reads/state caches, never replacing durable queues or RDS transactions.
 
-## 5. Dual-write problem: ma trận lỗi
+## 5. Dual-Write Problem: Failure Matrix
 
-| Thứ tự | Điểm hỏng | Kết quả |
-| --- | --- | --- |
-| DB commit → publish | Crash sau DB commit trước send | Có order, thiếu event |
-| DB commit → publish | Send thành công nhưng ACK mất | App không biết message đã được nhận, retry có thể trùng |
-| Publish → DB commit | DB rollback sau broker ACK | Consumer nhận event “ma” |
-| Publish → DB commit | Consumer chạy quá sớm | Consumer query order trước khi có row |
-| DB + broker API trong một hàm Spring | `@Transactional` bao quanh hàm | DB transaction không tự bao cả broker |
-| Consumer ghi DB rồi ACK | Crash trước broker ACK | DB đã ghi, message giao lại |
-| Consumer ACK trước ghi DB | Crash trước DB commit | Broker tưởng xong, mất business effect |
-| Retry không giới hạn | Outage kéo dài | Retry storm, tăng chi phí và phá dependency |
+| Order | Failure point | Outcome |
+|---|---|---|
+| DB commit → publish | Crash after commit before send | Order exists, event missing |
+| DB commit → publish | Send succeeded, ACK dropped | App uncertain; retry risks duplicate |
+| Publish → DB commit | DB rolls back after broker ACK | Consumers receive a "phantom" event |
+| Publish → DB commit | Consumer runs too fast | Consumer queries DB before row commits |
+| DB + broker inside one Spring method | `@Transactional` wraps method | DB transaction manager never includes the broker |
+| Consumer writes DB then ACKs | Crash before broker ACK | DB committed; message redelivered |
+| Consumer ACKs before writing DB | Crash before DB commit | Broker moves on; business effect lost |
+| Unbounded retries | Extended outage | Retry storm inflates bills and crushes dependencies |
 
-**Chốt:** bao một method Spring với `@Transactional` chỉ kiểm soát resource transaction manager được cấu hình. JDBC transaction manager không làm RocketMQ send là một phần của RDS commit.
+**Key point:** wrapping a Spring method in `@Transactional` coordinates only the configured resource `TransactionManager`. A JDBC `TransactionManager` never wraps a RocketMQ `send()` inside an RDS commit.
 
-## 6. Vì sao không mặc định dùng giao dịch phân tán 2PC?
+## 6. Why Avoid Distributed 2PC by Default?
 
-Hai-phase commit (2PC/XA) cố gắng phối hợp nhiều resource qua prepare/commit, nhưng:
+Two-phase commit (2PC/XA) tries to coordinate multiple resources via prepare/commit, yet:
 
-- Không phải mọi broker/API/RDS deployment hỗ trợ XA theo cùng đặc tả.
-- Có thể tăng latency, giữ locks và tạo trạng thái in-doubt khi coordinator lỗi.
-- Khó triển khai qua các microservices độc lập và side effects ngoài DB.
-- Managed service thường hạn chế transaction coordinator hoặc command quyền cao.
-- 2PC không phải giải pháp tự động cho HTTP payment, email hoặc inventory API bên ngoài.
+- Not all brokers, APIs, and RDS topologies support identical XA specs.
+- It increases latency, holds locks longer, and leaves in-doubt transactions when coordinators fail.
+- It couples independent microservices and fails completely on non-DB external APIs.
+- Managed services frequently limit distributed coordinators or privileged XA commands.
+- 2PC does not cover external HTTP payments, emails, or partner inventory APIs.
 
-**Transactional message** và **outbox** giải bài toán bằng cơ chế khác nhau. Chúng chọn một điểm bền vững để quyết định event được công bố, rồi chấp nhận eventual consistency và idempotency downstream.
+**Transactional messages** and **transactional outboxes** solve this differently: pick one durable commit boundary to lock in publish intent, then accept eventual consistency and downstream idempotency.
 
-## 7. Chọn đúng dịch vụ Messaging/Event của Alibaba Cloud
+## 7. Picking the Right Alibaba Cloud Messaging/Event Service
 
-| Dịch vụ | Vai trò thường gặp | Lưu ý liên quan giao dịch |
-| --- | --- | --- |
-| **Cloud Message Queue for Apache RocketMQ** | Pub/sub sự kiện và thông điệp ứng dụng, consumer groups | Có khái niệm transactional message/transaction check ở các phiên bản/tính năng hỗ trợ |
-| **Cloud Message Queue for Apache Kafka** | Event streaming/log, hệ sinh thái Kafka | Kafka transactions/idempotent producer có semantics riêng; không tự gắn với RDS ACID transaction |
-| **Simple Message Queue (SMQ/MNS)** | Queue/topic managed đơn giản | Không giả định có RocketMQ half-message API |
-| **EventBridge** | Event routing, filtering, service integrations | Không biến nhiều resource writes thành một transaction |
-| **RDS** | Business transaction/source of truth | Không tự publish message khi commit nếu chưa có outbox/integration |
-| **DTS / CDC** | Truyền/đồng bộ thay đổi dữ liệu | Connector/DDL/event format và ordering phụ thuộc engine/task |
+| Service | Typical role | Transaction considerations |
+|---|---|---|
+| **Cloud Message Queue for Apache RocketMQ** | Application event pub/sub and consumer groups | Provides half-message transactional messages + checkbacks on supported versions/features |
+| **Cloud Message Queue for Apache Kafka** | High-volume event streaming logs | Kafka transactions/idempotence carry Kafka-only semantics; never atomic with RDS |
+| **Simple Message Queue (SMQ/MNS)** | Lightweight managed queues/topics | No RocketMQ half-message API |
+| **EventBridge** | Event routing, filtering, SaaS/cloud integrations | Cannot wrap multiple resource writes into one transaction |
+| **RDS** | Authoritative business transactions | Does not auto-publish broker events without outbox/CDC |
+| **DTS / CDC** | Change data capture and synchronization | Formats, DDL support, and ordering depend on source engine/task |
 
-**Khuyến nghị quyết định:** nếu mục tiêu là **atomicity giữa business row và “ý định phát event”**, outbox trên cùng RDS là lựa chọn dễ chứng minh vì dựa vào **một DB transaction**. Nếu đội ngũ đã dùng RocketMQ, hiểu transaction checker và có điều kiện vận hành phù hợp, **RocketMQ transactional message** có thể hữu ích. Không chọn dựa vào tên “transactional” mà bỏ qua producer crash windows.
+**Decision guidance:** when you want **atomicity between business rows and publish intent**, a **transactional outbox in the same RDS DB** is the easiest to prove because it rests on **one local DB transaction**. When already committed to RocketMQ with clean checkback capability and operational maturity, **RocketMQ transactional messages** work well too. Never rely on the label "transactional" without closing crash windows.
 
-## 8. RocketMQ transactional message: khái niệm half message
+## 8. RocketMQ Transactional Messages: The Half-Message Concept
 
-Trong mô hình RocketMQ hỗ trợ transactional messages, producer gửi một **half/prepare message** trước. Broker giữ message ở trạng thái **chưa hiển thị cho consumer** cho đến khi producer xác nhận kết quả local transaction:
+In RocketMQ's transactional message flow, the producer first sends a **half (prepared) message**. The broker stores it **invisible to consumers** until the producer confirms local transaction outcome:
 
-- **COMMIT:** message có thể trở nên có thể tiêu thụ.
-- **ROLLBACK:** message không được công bố như một event giao dịch thành công.
-- **UNKNOWN / pending:** broker có thể yêu cầu kiểm tra lại trạng thái giao dịch theo cơ chế checkback.
+- **`COMMIT`:** message becomes visible for consumption.
+- **`ROLLBACK`:** message is discarded and never released as a committed event.
+- **`UNKNOWN` / pending:** broker invokes transaction status checkbacks per schedule.
 
-Mô hình logic:
+Logical flow:
 
 ```mermaid
 sequenceDiagram
@@ -190,50 +190,50 @@ sequenceDiagram
     end
 ```
 
-**Đây là mô hình nghiệp vụ**, không phải xác nhận thứ tự callback/method của mọi SDK RocketMQ Alibaba Cloud. Phiên bản 4.x và 5.x có producer APIs, client lifecycle và giới hạn transaction khác nhau.
+**This shows the conceptual workflow**, not exact callback method signatures across every Alibaba Cloud RocketMQ SDK. Versions 4.x and 5.x have distinct APIs, producer lifecycles, and transaction limits.
 
-### 8.1. Điểm mạnh
+### 8.1. Strengths
 
-- Message được chuẩn bị ở broker trước khi local business transaction chạy theo cơ chế được hỗ trợ.
-- Nếu local transaction không thành công, có thể quyết định rollback message.
-- Nếu producer mất kết nối sau local transaction, broker có đường kiểm tra trạng thái.
-- Có thể tránh tình huống “DB commit rồi mới bắt đầu send” trong những luồng được thiết kế đúng.
+- Half messages stage at the broker prior to running the local DB transaction per supported flow.
+- Local rollbacks can clean up staged messages immediately.
+- Producer crashes after local commit are resolved asynchronously via broker checkbacks.
+- Prevents the "DB committed, send never started" gap in properly structured flows.
 
-### 8.2. Giới hạn
+### 8.2. Limitations
 
-- Không có nghĩa consumer chỉ nhận đúng một lần.
-- Không bảo đảm giao dịch RDS + toàn bộ consumer cùng commit nguyên tử.
-- Cần **transaction checker hoạt động và tra được trạng thái bền vững**.
-- Broker có giới hạn thời gian check, retry, retention, topic, quota, eligibility theo phiên bản/instance.
-- UNKNOWN mãi mãi không phải chiến lược: cần theo dõi và xử lý trạng thái không thể xác định.
-- Giao dịch RDS có thể rollback nhưng một side effect bên ngoài đã xảy ra; không thể tự rollback email/API.
-- Nếu business transaction commit nhưng checker query nhầm replica đang lag và quyết định ROLLBACK, có thể mất event hợp lệ.
+- Does not force consumers to receive exactly once.
+- Never merges producer RDS + all downstream consumers into one global atomic commit.
+- Requires an **operational transaction checker reading durable state**.
+- Brokers enforce checkback limits, timeouts, retention, topic types, and edition eligibility.
+- Returning `UNKNOWN` forever is unsafe—monitor unresolved transactions and reconcile.
+- An RDS rollback cannot undo external emails/API calls triggered prematurely.
+- If a checker reads a lagging read replica and mistakenly answers `ROLLBACK` for a committed order, valid events are permanently lost.
 
-## 9. Transaction checker phải dùng trạng thái bền vững
+## 9. Transaction Checkers Must Read Durable Authoritative State
 
-**Sai:**
+**Wrong:**
 
 ```java
-// PSEUDOCODE SAI: trạng thái producer RAM không tồn tại sau restart.
+// WRONG PSEUDOCODE: in-memory producer state disappears on restart.
 boolean committed = localMap.get(eventId);
 return committed ? COMMIT : ROLLBACK;
 ```
 
-Khi process crash, `localMap` mất; broker hỏi instance mới nhưng không tìm thấy state. Nếu trả ROLLBACK, message của giao dịch đã commit có thể bị loại.
+If the producer restarts, `localMap` empties; a recovering instance sees `false` and returns `ROLLBACK`, dropping an event for an already committed order!
 
-**Đúng về nguyên lý:**
+**Correct principles:**
 
-1. Gán `event_id` hoặc `business_transaction_id` duy nhất và ổn định.
-2. Local transaction ghi business row **và trạng thái giao dịch bền vững** trong RDS khi phù hợp.
-3. Checker query dữ liệu này qua **nguồn có semantics đủ mạnh**, thường primary/authoritative DB, không dùng read replica lag để kết luận “không tồn tại”.
-4. Nếu có bằng chứng COMMITTED, trả COMMIT theo API hỗ trợ.
-5. Nếu có bằng chứng rõ rollback/không thể commit theo quy trình xác định, trả ROLLBACK.
-6. Nếu query timeout, read bị lỗi, hoặc không đủ căn cứ, trả UNKNOWN/retry theo hợp đồng SDK, không suy “DB unreachable” thành rollback.
-7. Có giới hạn đối với trạng thái unknown theo tài liệu; giám sát số lần check/age và có hướng reconcile trước khi broker hết cửa sổ.
+1. Assign a unique, deterministic `event_id` or `business_transaction_id`.
+2. Let the local transaction persist both the business row **and durable transaction evidence** in RDS.
+3. Have the checker query **authoritative primary DB state**, never lagging read replicas to infer absence.
+4. Return `COMMIT` when durable `COMMITTED` evidence exists.
+5. Return `ROLLBACK` only upon clear durable evidence of abort/impossibility.
+6. On timeouts, read failures, or ambiguity, return `UNKNOWN`/retry per SDK contract—never treat "DB unreachable" as `ROLLBACK`.
+7. Track checkback caps/timeouts per broker docs and alert before windows expire.
 
-### 9.1. Race “không thấy row” chưa chắc là rollback
+### 9.1. "Row Not Seen Yet" Does Not Always Mean Rollback
 
-Nếu DB transaction đang chạy/không commit, checker query có thể chưa thấy row. Trả ROLLBACK ngay dựa vào một `SELECT` cho kết quả rỗng có thể sai nếu local transaction sau đó commit. Cần **state machine và timing contract**:
+While a slow DB transaction is still executing, a checker query will not see the uncommitted row yet. Returning `ROLLBACK` on an empty `SELECT` can erase an event right before the TX commits. Model a strict **state and timing contract**:
 
 ```text
 PREPARING -> COMMITTED
@@ -244,18 +244,18 @@ COMMITTED: authoritative DB evidence
 ABORTED: explicit durable cancellation or a proven non-commit condition
 ```
 
-Nếu thiết kế không ghi được trạng thái aborted bền vững, cần thận trọng hơn khi phân biệt “chưa có row vì chưa xong” với “giao dịch đã rollback chắc chắn”.
+Without durable abort records, be conservative distinguishing "still inflight" from "definitely rolled back."
 
-### 9.2. Không dùng eventual read cho quyết định không thể đảo ngược
+### 9.2. Never Make Irreversible Decisions from Eventual Reads
 
-Đọc một read-only replica của RDS có lag để kiểm tra local commit là nguy hiểm. Replica có thể chưa thấy row và checker quyết định rollback message đã commit ở primary. Khi transaction check là một bước điều khiển tính đúng đắn, cần policy đọc phù hợp và test failover/replica lag.
+Querying an async read replica for transaction checks is hazardous: replication lag hides committed rows, tricking checkers into rolling back live messages. Route correctness-critical checks to authoritative primary reads and test failovers/lag explicitly.
 
-## 10. Pseudocode RocketMQ transactional flow
+## 10. RocketMQ Transactional Flow Pseudocode
 
-Các SDK RocketMQ có API không giống nhau giữa phiên bản. Vì vậy đoạn sau là **pseudocode với tên hàm do bài học định nghĩa**, không phải Java SDK có thể biên dịch:
+Because RocketMQ 4.x and 5.x SDK APIs differ, the snippet below uses **lesson-defined pseudocode**, not compilable SDK calls:
 
 ```java
-// PSEUDOCODE, không phải SDK RocketMQ API.
+// PSEUDOCODE, NOT actual RocketMQ SDK APIs.
 eventId = newStableEventId();
 prepared = rocketMq.prepareTransactionalMessage(
     topic = "commerce.order.events",
@@ -264,8 +264,8 @@ prepared = rocketMq.prepareTransactionalMessage(
 );
 
 if (!prepared.confirmed()) {
-    // Chưa có bằng chứng half message đã được chấp nhận.
-    // Không bắt đầu business transaction theo workflow này.
+    // No confirmation broker accepted the half message;
+    // do not start local transaction under this flow.
     return failure;
 }
 
@@ -275,59 +275,59 @@ try {
 } catch (KnownBusinessRollback e) {
     rocketMq.rollbackPreparedTransaction(prepared.transactionId());
 } catch (UncertainOutcome e) {
-    // Không đoán commit/rollback nếu kết quả RDS hoặc broker không rõ.
+    // Never guess COMMIT/ROLLBACK when RDS or broker state is uncertain.
     rocketMq.deferToTransactionCheck(prepared.transactionId());
 }
 ```
 
-**Hạn chế quan trọng:** cú pháp Java này minh họa control flow và cố ý không compile; các method `prepareTransactionalMessage`/`commitPreparedTransaction`/`deferToTransactionCheck` không được tuyên bố tồn tại trên SDK. Để hiện thực, đọc chính xác Alibaba Cloud RocketMQ 4.x/5.x SDK docs, đăng ký transaction checker và kiểm tra producer lifecycle theo bản dùng.
+**Important caveat:** methods like `prepareTransactionalMessage`, `commitPreparedTransaction`, and `deferToTransactionCheck` are purely illustrative and will not compile against any SDK. Consult exact Alibaba Cloud RocketMQ 4.x/5.x docs to wire real listeners, checkers, and producer lifecycles.
 
-### 10.1. Cái gì xảy ra nếu commit broker báo timeout?
+### 10.1. What Happens if Broker `COMMIT` Times Out?
 
-Nếu local RDS commit thành công nhưng response của `COMMIT` từ broker mất, producer không biết chắc message đã công bố chưa. Không tự gửi một event mới với ID khác. Để checker/reconciliation dùng cùng `event_id` và consumer dedup. Nếu phải republish, vẫn dùng stable event ID, không tạo business duplicate.
+If local RDS committed cleanly while the broker's `COMMIT` response timed out, the producer does not know whether consumers will see the message. Never fabricate a new `eventId`; let checkbacks/reconciliation resolve using the original `event_id` while consumers deduplicate safely.
 
-## 11. Failure matrix của RocketMQ transactional message
+## 11. RocketMQ Transactional Message Failure Matrix
 
-| Điểm lỗi | Quan sát | Cách an toàn |
-| --- | --- | --- |
-| Half send chưa xác nhận | Producer không chắc broker có giữ half không | Không bắt đầu local tx theo flow yêu cầu xác nhận; điều tra uncertain send |
-| Local tx rollback | Không có business state committed | Trả rollback message |
-| Local tx commit, COMMIT reply mất | DB có state, broker visibility chưa rõ | Checkback/reconcile trên authoritative DB |
-| Producer crash sau DB commit | Broker chưa nhận final decision | Checker ở process được phục hồi quyết định COMMIT |
-| Checker không tới được RDS | Không biết giao dịch có commit | UNKNOWN nếu API hỗ trợ, bounded retries/incident |
-| Checker dùng replica lag | Không thấy row mới | Không kết luận rollback dựa vào replica stale |
-| Broker hết cửa sổ check | Có nguy cơ xử lý trạng thái unresolved theo policy sản phẩm | Giám sát và kế hoạch reconcile/outbox bổ sung nếu cần |
-| Broker quyết định commit, consumer lỗi | Message retry/DLQ | Consumer idempotency |
-| Topic/quota/config sai | Half message không được broker chấp nhận | Không commit business transaction theo workflow chưa chuẩn bị được |
+| Failure point | Observation | Safe mitigation |
+|---|---|---|
+| Half send unconfirmed | Uncertain whether broker staged half message | Do not commit local TX under half-first flow; investigate send |
+| Local TX rolls back | No business state persisted | Roll back half message |
+| Local TX commits, `COMMIT` reply lost | DB committed, broker visibility uncertain | Checkback/reconcile from authoritative DB |
+| Producer crashes after DB commit | Final decision never sent | New instance checker queries DB and returns `COMMIT` |
+| Checker cannot reach RDS | Cannot verify commit | Return `UNKNOWN` if supported; bounded retries + alert |
+| Checker hits lagging replica | Row absent temporarily | Never infer rollback from stale replica reads |
+| Broker checkback window expires | Unresolved messages follow broker expiry policy | Monitor unresolved age; backstop with outbox/reconciliation |
+| Broker commits, consumer fails | Message retries / enters DLQ | Consumer idempotency + DLQ runbook |
+| Invalid topic/quota/config | Broker rejects half message | Do not execute unprepared business transaction |
 
-**Không khẳng định exact policy broker cho trạng thái unresolved** khi chưa kiểm tra docs/instance version: giới hạn số lần check, khoảng thời gian, final disposition và alert behavior thay đổi.
+**Never assume exact broker unresolved-message disposition** without verifying edition/version docs—max checks, intervals, and final disposition vary.
 
-## 12. Nên dùng transactional message hay transactional outbox?
+## 12. Transactional Message vs. Transactional Outbox
 
-| Tiêu chí | RocketMQ transactional message | Transactional outbox |
-| --- | --- | --- |
-| Điểm bền vững chính | Half message ở broker + trạng thái local DB để check | Business row + outbox row trong một DB transaction |
-| Broker cần sẵn sàng lúc tạo transaction? | Thường cần prepare/half send thành công trước local tx | Không; API có thể commit RDS dù broker tạm ngưng |
-| Phụ thuộc SDK/broker-specific feature | Có | Không ở business transaction; relay cần broker adapter |
-| Phức tạp lớn | Checker và UNKNOWN state, window check, flow chính xác | Relay/CDC, lease, outbox growth, duplicate |
-| Đổi broker | Cần thiết kế lại flow transaction | Giữ outbox table, đổi relay/publisher |
-| Khả năng phục hồi dài hạn | Theo cơ chế broker và checker/time limits | Outbox tồn tại cho đến khi được publish/retained theo policy |
-| Consuming exactly once | Không tự có | Không tự có; cần inbox/idempotency |
-| Độ trễ giao hàng | Sau local transaction/commit decision | Phụ thuộc poll interval/CDC và backlog |
-| Khi broker outage kéo dài | Có thể không tạo giao dịch mới theo flow | Có thể chấp nhận ghi RDS và xếp hàng outbox, tùy capacity/policy |
-| Rủi ro lớn | Checker trả sai, message chưa được quyết định | Relay lỗi, outbox retention/lag quá lớn |
+| Criterion | RocketMQ transactional message | Transactional outbox |
+|---|---|---|
+| Primary durability anchor | Broker half message + DB evidence for checkbacks | Business row + outbox row inside one DB transaction |
+| Needs broker online at TX time? | Usually needs half send to succeed first | No; API commits RDS even during broker outages |
+| SDK/broker lock-in | High | Minimal in business TX; relay isolates broker adapter |
+| Operational complexity | Checker logic, `UNKNOWN` lifecycle, checkback windows | Relay/CDC, leases, table growth, duplicates |
+| Switching brokers | Redesign transaction flow | Keep outbox table; swap relay adapter |
+| Long-term durability | Bounded by broker/checkback limits | Persists in DB per retention policy until published |
+| Exactly-once consumption | No | No; needs consumer inbox/idempotency |
+| Delivery latency | Right after local TX decision | Depends on polling interval / CDC lag |
+| Extended broker outages | May force rejecting new orders | Accepts orders and buffers safely up to DB capacity |
+| Top failure risk | Buggy checker or unresolved expiry | Relay crash/backlog or unpruned table growth |
 
-Hai mô hình có thể kết hợp trong hệ thống phức tạp, nhưng **không dùng kết hợp để tự giả định tạo thành atomic cross-service exactly-once**. Cần xác định một business source of truth, một execution owner và cách reconciliation.
+Complex platforms can combine patterns, yet **combining them never magically creates cross-service exactly-once**. Keep one authoritative source of truth, clear ownership, and end-to-end reconciliation.
 
-## 13. Transactional outbox: ghi business row và event cùng một transaction
+## 13. Transactional Outbox: Writing Business State and Event in One Transaction
 
-**Ý tưởng:** mỗi khi order được tạo, cùng RDS transaction sẽ:
+**Core idea:** whenever an order is created, one RDS transaction executes:
 
-1. Ghi vào bảng `orders`.
-2. Ghi một record `outbox_events` với `event_id`, aggregate, type, payload/version.
-3. Commit cả hai hoặc rollback cả hai.
+1. Insert into `orders`.
+2. Insert into `outbox_events` with `event_id`, aggregate metadata, payload, and version.
+3. Commit both or roll back both together.
 
-Một relay/publisher riêng đọc các event chưa publish và gửi tới broker. Khi broker gặp lỗi, dữ liệu order **vẫn commit** và event chờ trong outbox. Khi broker phục hồi, relay tiếp tục gửi.
+An asynchronous relay/publisher reads unpublished rows and sends them to the broker. During broker downtime, orders **still commit cleanly** while events wait in the outbox until connectivity returns.
 
 ```mermaid
 sequenceDiagram
@@ -350,24 +350,24 @@ sequenceDiagram
     C->>C: Idempotent business processing
 ```
 
-**Bảo đảm nội bộ:** nếu cả order và outbox nằm trong **cùng database và cùng transaction manager/connection**, commit của RDS là điểm nguyên tử bảo đảm *không có order commit mà thiếu outbox row do logic transaction*. Nhưng **broker publish không nằm trong transaction đó**.
+**Internal guarantee:** when `orders` and `outbox_events` share the **same database, `DataSource`, and transaction manager**, RDS atomicity ensures no committed order lacks an outbox row. **Broker publication still remains asynchronous outside that transaction.**
 
-### 13.1. “Eventual publication” có điều kiện
+### 13.1. Conditions for "Eventual Publication"
 
-Outbox giúp **không mất ý định gửi** khi app crash, nhưng chỉ đạt eventual delivery nếu:
+An outbox protects **publish intent** across app crashes, yet achieves eventual delivery only if:
 
-- Database còn hoạt động và outbox row không bị xóa trước giờ.
-- Relay/CDC chạy lại được, theo dõi backlog và retry.
-- Quyền broker/topic/kết nối hợp lệ.
-- Không có lỗi payload schema vĩnh viễn bị nuốt/log rồi bỏ.
-- Có quy trình xử lý poison event và orphan records.
-- Broker retention và consumer processing được quản lý.
+- The DB remains intact and outbox rows are never purged prematurely.
+- Relays/CDC stay healthy with backlog alerts and retries.
+- Broker permissions, topics, and network paths work.
+- Permanent serialization errors are flagged rather than swallowed silently.
+- Poison rows and orphan records have remediation workflows.
+- Broker retention and consumers stay healthy.
 
-Không hứa “100% cuối cùng sẽ phát” khi hệ thống có thể bị tắt mãi mãi, thiếu quyền, event bị xóa do lifecycle hoặc lỗi không có xử lý.
+Never promise "100% guaranteed delivery" if rows can be purged or silent errors ignored.
 
-## 14. Thiết kế schema MySQL cho order và outbox
+## 14. MySQL Schema Design for Orders and Outbox
 
-Ví dụ **MySQL 8.x lab**; đổi phù hợp với RDS version/charset và nhu cầu nghiệp vụ.
+Sample **MySQL 8.x lab** DDL; adapt types, charsets, and constraints for your RDS version and business domain.
 
 ```sql
 CREATE TABLE orders (
@@ -405,21 +405,21 @@ CREATE TABLE outbox_events (
   DEFAULT CHARACTER SET utf8mb4;
 ```
 
-**Không xem đây là DDL production tối ưu sẵn:** `JSON`, `CHAR(36)` UUID, indexes, status enum, partitioning, storage/collation và timestamps cần chọn theo workload/engine. Có thể dùng `BINARY(16)` cho UUID sau khi đánh giá thao tác encode/decode; schema minh họa ưu tiên dễ học.
+**Do not treat this as production-tuned DDL:** evaluate `JSON`, `CHAR(36)` UUID vs. `BINARY(16)`, indexing overhead, status constraints, partitioning, and collations against your workload.
 
-### 14.1. Điều kiện bắt buộc
+### 14.1. Mandatory Preconditions
 
-- `orders` và `outbox_events` cùng một transactional DB resource.
-- Có `event_id` duy nhất, được tạo ổn định trước khi ghi.
-- Payload là **sự kiện nghiệp vụ** hợp lệ tại thời điểm commit, không chứa secrets.
-- `aggregate_version` cho phép phát hiện thứ tự cập nhật trên cùng aggregate.
-- Event retention/replay policy được định nghĩa.
-- Có indexes phục vụ pending scans, nhưng không tạo quá nhiều indexes gây write amplification.
-- Có audit trail lưu trạng thái thử gửi/khôi phục phù hợp.
+- `orders` and `outbox_events` live on the same transactional DB resource.
+- Stable unique `event_id` generated deterministically before persistence.
+- Payload captures committed **business facts** with zero secrets.
+- `aggregate_version` enables downstream order/version detection.
+- Explicit outbox retention and archival policies exist.
+- Indexes speed pending polling without excessive write amplification.
+- Audit columns record delivery attempts and failures.
 
-### 14.2. Không lưu toàn bộ object JPA vào payload
+### 14.2. Never Dump Entire JPA Entities into Payloads
 
-Một entity có lazy relations, PII và trường bí mật không phải integration contract. Dùng DTO event tối thiểu, explicit fields và `schema_version`, ví dụ:
+JPA entities harbor lazy proxies, PII, and internal fields unfit for public contracts. Serialize explicit minimal event DTOs carrying `schemaVersion`:
 
 ```json
 {
@@ -440,11 +440,11 @@ Một entity có lazy relations, PII và trường bí mật không phải integ
 }
 ```
 
-JSON là schema minh họa, không phải format bắt buộc của Alibaba Cloud RocketMQ. Không đưa địa chỉ giao hàng, email, access tokens hoặc chi tiết thẻ thanh toán vào mọi consumer khi không cần.
+This JSON illustrates an event contract, not a mandatory Alibaba Cloud RocketMQ wire format. Omit shipping addresses, emails, tokens, and card numbers unless strictly required.
 
-## 15. Spring Boot: viết order và outbox trong cùng transaction
+## 15. Spring Boot: Writing Order and Outbox in One Transaction
 
-Ví dụ thực tế ở tầng **JDBC** cho MySQL với `NamedParameterJdbcTemplate`, thể hiện nguyên lý transaction.
+Practical **JDBC-layer** MySQL example with `NamedParameterJdbcTemplate`:
 
 ```java
 import java.time.Instant;
@@ -471,8 +471,8 @@ public class CreateOrderService {
     public void createOrder(long id, String trustedTenantId, String currency,
                             String amount) {
         String eventId = UUID.randomUUID().toString();
-        // SQL DATETIME(6) được dùng theo UTC convention đã kiểm chứng
-        // trong JDBC/session; giờ lấy theo Clock/Instant ở domain layer.
+        // DATETIME(6) assumes verified UTC convention across JDBC/session;
+        // domain timestamps originate from Clock/Instant.
         Instant occurredAt = Instant.now();
 
         jdbc.update("""
@@ -509,19 +509,19 @@ public class CreateOrderService {
 }
 ```
 
-**Giả định và giới hạn:**
+**Assumptions and limits:**
 
-- `EventJsonSerializer` là interface do dự án định nghĩa; đây là ví dụ cấu trúc, chưa phải project build hoàn chỉnh.
-- `amount` dùng string để tránh double floating point trong payload; production cần parse/validate bằng `BigDecimal` và enforce đúng precision/currency.
-- Cả hai `jdbc.update` phải dùng **cùng DataSource và transaction manager**; không được vô tình ghi bảng outbox qua một RDS instance/connection transaction khác.
-- `@Transactional` phải được Spring proxy áp dụng; self-invocation hoặc method không đi qua proxy có thể làm annotation không có hiệu lực như mong muốn.
-- Với PostgreSQL, dùng dialect SQL/timestamp/JSON phù hợp và cấu hình JDBC tương ứng, không copy `UTC_TIMESTAMP(6)` từ MySQL.
-- Ghi outbox là một phần của request business, không có network call tới broker trong transaction này.
-- Nếu insert outbox fail, transaction phải rollback order; không catch rồi nuốt lỗi để commit business row.
+- `EventJsonSerializer` is app-defined; code illustrates transaction boundaries rather than a complete project build.
+- `amount` avoids binary floating-point drift; production code parses/validates `BigDecimal` precision and currency rules.
+- Both `jdbc.update` calls must bind to the **exact same `DataSource` and `TransactionManager`**—never accidentally writing outbox rows via a separate DB pool.
+- Calls must traverse the Spring proxy (`@Transactional`); self-invocation within the same bean bypasses transactions.
+- On PostgreSQL, adapt SQL/timestamp/`JSONB` syntax rather than copying MySQL `UTC_TIMESTAMP(6)`.
+- Zero broker network calls execute inside this DB transaction.
+- Outbox insert failures must roll back the entire order—never swallow exceptions and commit an orphan order.
 
-### 15.1. Thử tính nguyên tử
+### 15.1. Testing Atomicity
 
-Tạo lỗi cố ý trong lab khi insert outbox, ví dụ duplicate `event_id` hoặc kích hoạt exception trước commit. Kỳ vọng:
+Inject a deliberate failure on outbox insertion (e.g., duplicate `event_id` or runtime exception before commit). Expected result:
 
 ```text
 orders row committed?       NO
@@ -529,51 +529,51 @@ outbox event committed?     NO
 business result?            Failure; client retry by idempotency policy
 ```
 
-Nếu order vẫn tồn tại nhưng outbox thiếu, kiểm tra transaction manager/DataSource, propagation, exception swallowing, autocommit, async task hoặc hai database resources.
+If `orders` persists without `outbox_events`, inspect your `TransactionManager`/`DataSource` wiring, autocommit defaults, self-invocation, exception catching, or async boundaries.
 
-## 16. @Transactional có những ranh giới cần nhớ
+## 16. `@Transactional` Boundaries to Remember
 
-### 16.1. Không tự áp cho code ngoài proxy
+### 16.1. Proxies Do Not Intercept Internal Self-Calls
 
-Ví dụ `this.createOrder()` gọi trong cùng object có thể bỏ qua proxy AOP. Người dùng cần hiểu Spring transaction semantics và test bằng integration tests với DB thật, không chỉ unit mock repository.
+Calling `this.createOrder()` from another method on the same class skips Spring AOP proxies. Verify transaction behavior with real DB integration tests rather than mocked repository unit tests.
 
-### 16.2. Checked exceptions và rollback rules
+### 16.2. Checked Exceptions and Rollback Rules
 
-Spring `@Transactional` mặc định rollback với unchecked exceptions theo quy tắc framework thông dụng; checked exceptions có thể cần cấu hình rollback. Nếu code catch exception khi ghi outbox rồi trả về “success”, transaction có thể commit order thiếu outbox. Viết test cho failure branch, không chỉ happy path.
+By default, Spring `@Transactional` rolls back on unchecked exceptions; checked exceptions often require explicit `rollbackFor`. Swallowing an outbox write exception lets the order commit without its event. Always test failure paths, not just happy paths.
 
-### 16.3. Không gửi broker message trước khi transaction commit trong outbox path
+### 16.3. Never Send to the Broker Ahead of Commit in an Outbox Flow
 
-Làm như sau là sai:
+Anti-pattern:
 
 ```java
 @Transactional
 public void createOrder() {
     orderRepository.save(order);
-    rocketMq.send(event);  // Consumer có thể thấy event trước DB commit.
+    rocketMq.send(event);  // Consumers may observe the event before DB commits.
     outboxRepository.save(event);
 }
 ```
 
-Thêm outbox nhưng vẫn send đồng bộ bên trong transaction chưa giải quyết dual-write. Nếu muốn fast path publish, chỉ thực hiện sau commit và vẫn giữ relay durable như đường phục hồi; phải chấp nhận duplicate và dùng cùng event ID.
+Sending synchronously inside the transaction reintroduces the dual-write hazard. Any fast-path optimization must execute **after commit** (e.g., `TransactionSynchronization.afterCommit`) while keeping the durable relay as recovery backstop—retaining identical `event_id`s for downstream deduplication.
 
-### 16.4. Không dùng RDS read replica để xác nhận commit mới nhất
+### 16.4. Never Verify Recent Commits Against RDS Read Replicas
 
-Publisher/consumer cần đọc authoritative state khi quyết định correctness; replica có thể lag. Với một số read-only use case replica được dùng, nhưng **không** dùng sự vắng mặt trên replica để kết luận business transaction rollback.
+Relay and checker logic needing authoritative correctness must query the primary endpoint; replica lag causes false negatives.
 
-## 17. Relay/outbox publisher: nhiệm vụ và state machine
+## 17. Outbox Relay / Publisher: Responsibilities and State Machine
 
-Relay chịu trách nhiệm:
+The relay must:
 
-1. Tìm event eligible `NEW` hoặc retry khi `available_at_utc` đến hạn.
-2. Claim event để nhiều worker không cố tình gửi cùng lúc.
-3. Publish tới topic/queue đã chọn, đặt stable event ID/key.
-4. Khi nhận broker ACK, cập nhật trạng thái publish trong RDS.
-5. Nếu lỗi, retry có giới hạn, backoff, ghi error code/attempt.
-6. Nếu worker crash, cho phép reclaim lease sau expiry.
-7. Với poison event, tách `BLOCKED`/manual intervention thay vì bỏ hoặc retry vô hạn.
-8. Theo dõi outbox backlog oldest age, throughput, error và disk growth.
+1. Poll eligible `NEW` or retryable rows whose `available_at_utc` is due.
+2. Claim batches cleanly so multiple relay workers avoid overlapping sends.
+3. Publish to the target topic/queue carrying stable `event_id`/routing keys.
+4. Update outbox status in RDS only upon broker ACK.
+5. Apply bounded retries with backoff, recording error codes and attempt counts.
+6. Reclaim stale leases when workers crash.
+7. Move permanent poison rows to `BLOCKED`/manual triage instead of silent deletion or endless spinning.
+8. Emit metrics for oldest pending age, publish rate, error counts, and DB growth.
 
-Mô hình trạng thái:
+State machine:
 
 ```mermaid
 flowchart LR
@@ -586,18 +586,18 @@ flowchart LR
     Blocked --> Retry
 ```
 
-**Điểm quan trọng:** lease chỉ giới hạn sự chồng chéo giữa relays, không ngăn duplicate hoàn toàn khi relay bị timeout, lease hết giữa lúc broker vẫn xử lý send hoặc ACK mất. Consumer vẫn phải idempotent.
+**Key insight:** leases minimize overlap across relays, yet cannot eliminate duplicates when sends time out, leases expire during slow broker calls, or ACKs drop. Consumer idempotency stays mandatory.
 
-### 17.1. Không biến outbox thành hàng đợi vô hạn không giới hạn
+### 17.1. Never Turn the Outbox into an Unbounded Queue
 
-Với broker outage kéo dài, backlog có thể tăng tới mức chiếm disk RDS và gây nguy hiểm cho OLTP. Cần capacity planning, alerts, circuit breaker và chính sách business khi ngừng chấp nhận giao dịch mới. Không tự xóa unsent events để giải phóng dung lượng vì có thể làm mất nghiệp vụ.
+Extended broker outages grow outbox tables until disk fills and OLTP performance collapses. Enforce capacity headroom, alerts, circuit breakers, and backpressure/shedding policies—never delete unsent critical events merely to free disk.
 
-## 18. Claim batch với MySQL 8.x và SKIP LOCKED
+## 18. Batch Claiming with MySQL 8.x and `SKIP LOCKED`
 
-Dùng một transaction ngắn để claim một batch:
+Claim a batch inside a brief DB transaction:
 
 ```sql
--- MySQL 8.x lab; syntax/lock support kiểm tra trên RDS version thật.
+-- MySQL 8.x lab; confirm syntax and lock semantics on your RDS version.
 START TRANSACTION;
 
 SELECT event_id
@@ -608,102 +608,102 @@ ORDER BY created_at_utc, event_id
 LIMIT 100
 FOR UPDATE SKIP LOCKED;
 
--- Ứng dụng nhận danh sách event IDs và update chính các IDs đó:
+-- App binds the locked event IDs and updates them:
 -- UPDATE outbox_events
 -- SET status = 'CLAIMED',
 --     claimed_by = :worker,
 --     claim_until_utc = DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 60 SECOND),
 --     attempts = attempts + 1
--- WHERE event_id IN (... IDs vừa khóa ...);
+-- WHERE event_id IN (... locked IDs ...);
 
 COMMIT;
 ```
 
-**Đây là SQL workflow minh họa**, chưa phải một stored procedure. `... IDs vừa khóa ...` không phải cú pháp có thể chạy nguyên văn; ứng dụng dùng bind parameters. Không giữ transaction mở trong lúc gọi broker vì sẽ giữ row locks và gây contention.
+**Illustrative SQL flow only** (not a literal stored procedure; bind parameters properly). Commit the claim lease **before** sending over the network to the broker so DB row locks never hang across network I/O.
 
-### 18.1. Vì sao cần SKIP LOCKED?
+### 18.1. Why Use `SKIP LOCKED`?
 
-Nhiều relay workers có thể chọn các rows khác nhau mà không đợi locks của batch đang claim. Nhưng:
+Parallel relay instances grab disjoint batches without blocking behind another worker's locks. Caveats:
 
-- `SKIP LOCKED` không hỗ trợ trên mọi version; MySQL 5.7 cần chiến lược khác.
-- Query có thể trả snapshot không nhất quán theo nghĩa query báo cáo; nó phù hợp cho queue-like work claiming, không dùng cho truy vấn audit.
-- Có thể xảy ra starvation của một số rows nếu liên tục bị lock hoặc retries.
-- ORDER BY không đủ để bảo đảm thứ tự publish qua các workers.
-- Phải có index phù hợp và test isolation-level behavior.
+- Older MySQL 5.7 deployments lack `SKIP LOCKED` and need alternative claiming strategies.
+- Reads reflect queue-claiming snapshots unsuitable for consistent audit reporting.
+- Retried or locked rows can experience relative starvation.
+- `ORDER BY` on polled batches alone does not ensure global publish order across concurrent relays.
+- Requires proper indexing and tested isolation behavior.
 
-### 18.2. Reclaim lease hết hạn
+### 18.2. Reclaiming Expired Leases
 
-Một job riêng phát hiện:
+A recovery sweep detects stalled claims:
 
 ```sql
--- MySQL example; chạy theo lô trong lab.
+-- MySQL example; batch safely in lab.
 SELECT event_id
 FROM outbox_events
 WHERE status = 'CLAIMED'
   AND claim_until_utc < UTC_TIMESTAMP(6);
 ```
 
-Không reset tất cả ngay khi lease hết nếu worker vẫn đang gửi và broker network chậm; dùng owner/token/fencing, lease renewals hoặc timeout cấu hình nhất quán. Reclaim có thể gây duplicate, nên consumers vẫn cần inbox.
+Avoid resetting claims aggressively while a healthy worker is merely waiting on a slow broker ACK; incorporate worker tokens/fencing, lease heartbeats, and conservative timeouts. Because reclaims can cause duplicate publishes, consumers must remain idempotent.
 
-### 18.3. Alternative: PostgreSQL
+### 18.3. PostgreSQL Alternative
 
-PostgreSQL cũng hỗ trợ `FOR UPDATE SKIP LOCKED` trên các version hiện đại, nhưng khác nhau ở cú pháp timestamps, conflict handling, isolation và JSON type. Không chuyển DDL MySQL `JSON`/`DATETIME`/`UTC_TIMESTAMP` nguyên văn sang PostgreSQL.
+Modern PostgreSQL also supports `FOR UPDATE SKIP LOCKED`, though timestamp functions, MVCC conflict behavior, isolation levels, and `JSONB` differ—never run MySQL-specific `DATETIME(6)` / `UTC_TIMESTAMP(6)` syntax verbatim on PostgreSQL.
 
-## 19. Relay crash windows: tại sao publish có thể lặp
+## 19. Relay Crash Windows: Why Duplicates Still Occur
 
 ```text
-T0  Outbox event E ở trạng thái NEW
-T1  Relay A claim E
-T2  Relay A send E tới RocketMQ
-T3  Broker ACK publish E
-T4  Relay A crash trước khi UPDATE outbox status=PUBLISHED
-T5  Lease hết hạn; Relay B claim E và send lại
-T6  Consumer nhận E ít nhất một lần, có thể hai lần
+T0  Outbox event E is NEW
+T1  Relay A claims E
+T2  Relay A sends E to RocketMQ
+T3  Broker ACKs E
+T4  Relay A crashes before UPDATE outbox status=PUBLISHED
+T5  Lease expires; Relay B claims and resends E
+T6  Consumer sees E at least once, possibly twice
 ```
 
-Đây là tính chất cơ bản: **Không có atomic transaction chung giữa broker ACK và RDS mark-published.** Nếu update RDS trước broker ACK sẽ tạo trường hợp ngược còn nguy hiểm hơn: outbox ghi PUBLISHED nhưng message chưa được gửi.
+This reflects a fundamental boundary: **no single atomic transaction spans broker ACK and RDS `PUBLISHED` updates.** Flipping them—marking `PUBLISHED` before broker ACK—is worse, risking lost events if sends fail afterward.
 
-### 19.1. Nên mark published khi nào?
+### 19.1. When to Mark `PUBLISHED`?
 
-Chỉ sau khi publisher có kết quả send xác nhận hợp lệ theo SDK/broker contract. Nếu response timeout/uncertain, không tự mark published. Retry dùng **cùng event_id**; chấp nhận duplicate rồi dedup tại consumer.
+Only after receiving a valid SDK/broker ACK. Never mark `PUBLISHED` on uncertain timeouts. Retry using the **same `event_id`** and rely on consumer deduplication.
 
-### 19.2. Định nghĩa trạng thái “đã gửi”
+### 19.2. What `PUBLISHED` Means—and What It Does Not
 
-- `PUBLISHED`: publisher thấy broker ACK theo API.
-- Không có nghĩa mọi consumer đã xử lý.
-- Không có nghĩa báo cáo BI đã cập nhật.
-- Không có nghĩa message không thể bị broker xóa theo retention.
-- Không đảm bảo downstream exactly once.
+- `PUBLISHED`: the relay received a protocol-level broker ACK.
+- Does **not** mean consumers processed the event.
+- Does **not** mean BI tables updated.
+- Does **not** protect the message past broker retention expiry.
+- Does **not** establish downstream exactly-once execution.
 
-Nếu cần theo dõi downstream, consumer ghi **processing state riêng** và business SLI trên quy trình cuối.
+End-to-end SLIs require tracking consumer completion state independently.
 
-## 20. Relay polling hay CDC từ outbox?
+## 20. Outbox Relay Polling vs. CDC
 
-| Tiêu chí | DB polling | CDC/binlog/WAL |
-| --- | --- | --- |
-| Nguồn event | Quét bảng outbox | Theo dõi commit log database |
-| Độ trễ | Theo poll interval/backlog | Có thể thấp nếu connector ổn |
-| RDS load | SQL queries/index scans/updates | Log read + downstream sink |
-| Phức tạp | Worker, claim/lease, retry | Connector, offset/checkpoint, schema, DLQ |
-| Ordering | Cần thiết kế theo aggregate | Theo source log/partition nhưng end-to-end còn nhiều điều kiện |
-| Failure mode | Worker crash/lease/DB busy | Binlog retention, task lag, resnapshot, duplicate |
-| Broker independence | Publisher tùy adapter | Connector/sink tích hợp cần kiểm chứng |
-| Audit | Outbox status table | Offset/log pipeline + outbox table |
-| Scaling | Parallel workers có limits | Partition/connector capacity |
+| Criterion | DB polling | CDC / binlog / WAL |
+|---|---|---|
+| Event source | SQL queries on `outbox_events` | Database transaction log stream |
+| Latency | Tied to poll interval / backlog | Potentially lower with healthy connectors |
+| RDS load | Index scans and status updates | Log reading + sink pipeline |
+| Complexity | Worker leases, retries, sweeps | Connectors, checkpoints, schemas, DLQs |
+| Ordering | Needs explicit per-aggregate design | Follows source log order yet still needs end-to-end guards |
+| Failure modes | Worker crashes, stale leases, DB lock contention | Binlog retention expiry, connector lag, resnapshots, duplicates |
+| Broker portability | Easy adapter swap inside relay | Tightly coupled to sink connector capabilities |
+| Auditing | Visible state directly in outbox table | Pipeline offsets + outbox table |
+| Scaling | Bounded by concurrent poll contention | Bounded by partition/connector throughput |
 
-Trên Alibaba Cloud, có thể cân nhắc **DTS/CDC hoặc công cụ tích hợp phù hợp** khi product/engine/sink/Region hỗ trợ. Không mặc định DTS tự biến bảng outbox thành RocketMQ topic với event envelope mong muốn; việc map payload, routing key, dedup và failure/replay cần thiết kế.
+On Alibaba Cloud, evaluate **DTS/CDC or supported connectors** where engine, sink, and Region match. Never assume DTS automatically maps raw outbox rows into exact RocketMQ event envelopes, routing keys, and error contracts without explicit transforms and deduplication.
 
-### 20.1. CDC cần kiểm tra retention
+### 20.1. CDC Log Retention Risks
 
-Nếu connector dừng lâu hơn thời gian giữ binlog/WAL và offset không còn, nó có thể không tiếp tục được từ vị trí cũ. Cần backup/snapshot/reconciliation, không tự nhảy tới offset mới nhất rồi tuyên bố không mất event.
+If a CDC connector pauses longer than binlog/WAL retention, checkpoints age out and incremental resume breaks. Maintain snapshots and reconciliation—never fast-forward offsets blindly while pretending zero events were dropped.
 
-### 20.2. Polling không mặc nhiên thua CDC
+### 20.2. Polling Is Not Automatically Inferior to CDC
 
-Với throughput vừa và yêu cầu dễ kiểm soát, indexed polling với batch/lease có thể dễ vận hành. CDC phù hợp volume lớn hoặc latency thấp nhưng tạo thêm dependency, chi phí và quy trình khôi phục. Chọn theo **đo lường thực tế**: p95 event lag, database load, cost, failure recovery và team expertise.
+For moderate throughput and operational simplicity, indexed batch polling with leases is predictable and easy to debug. CDC shines at high volume or sub-second latency, adding infrastructure dependencies and operational complexity. Decide via **measured p95 lag, RDS load, failure recovery, cost, and team skill**.
 
-## 21. Giữ thứ tự event theo aggregate
+## 21. Preserving Event Order Per Aggregate
 
-Một order có thể phát:
+One order emits:
 
 ```text
 OrderCreated(order=42, version=1)
@@ -711,41 +711,41 @@ OrderPaid(order=42, version=2)
 OrderCancelled(order=42, version=3)
 ```
 
-Không bảo đảm global ordering qua nhiều partitions/workers. Relay claim song song có thể gửi version=2 trước version=1 nếu mỗi event ở worker khác nhau.
+Global ordering across partitions and workers does not exist automatically; concurrent relays claiming batches can send `version=2` ahead of `version=1`.
 
-### 21.1. Nguyên tắc ordering
+### 21.1. Ordering Principles
 
-- Có `aggregate_id` và `aggregate_version` tăng theo transaction.
-- Routing key có thể dùng aggregate ID để gom về partition/message group khi broker/topic hỗ trợ, nhưng cần xác minh behavior của Alibaba Cloud RocketMQ edition/version.
-- Tách per-aggregate serial publish nếu business cần causal ordering; tránh lock toàn hệ thống.
-- Consumer có `last_processed_version` bền vững và xử lý duplicate/out-of-order.
-- Không xử lý version 3 như version tiếp theo nếu version 2 còn chưa có, trừ khi event là full snapshot với rule khác.
-- Replay từ DLQ có thể đưa event cũ trở lại; version checks vẫn phải áp dụng.
+- Include monotonic per-transaction `aggregate_id` and `aggregate_version`.
+- Map `aggregate_id` to broker partition/message groups where supported, verifying exact RocketMQ edition/version semantics.
+- Serialize relay publishing per aggregate when causal order is strictly required without locking unrelated aggregates.
+- Track durable `last_processed_version` in consumers to handle duplicates and out-of-order arrivals.
+- Never jump straight to version 3 when version 2 has not applied (unless events are self-contained idempotent state snapshots).
+- Enforce version guards on DLQ replays just as strictly as live streams.
 
-### 21.2. Consumer xử lý out-of-order thế nào?
+### 21.2. How Consumers Handle Out-of-Order Events
 
-| Tình huống | Gợi ý |
-| --- | --- |
-| Nhận lại version đã xử lý | No-op theo event_id/version |
-| Nhận version hiện tại+1 | Áp dụng transaction và cập nhật version |
-| Nhận version tương lai bỏ qua khoảng | Defer/retry/reconcile, không tự lấp khoảng |
-| Event là state snapshot | Có thể upsert nếu version lớn hơn, theo contract |
-| Event là delta `+5` | Cần đảm bảo thứ tự và không áp hai lần |
+| Condition | Recommended reaction |
+|---|---|
+| Re-received already applied version | Idempotent no-op by `event_id`/version |
+| Received `currentVersion + 1` | Apply transaction and advance version |
+| Future version skipping a gap | Defer/retry/reconcile; never skip silently |
+| Full state snapshot event | Upsert strictly if `incomingVersion > currentVersion` per contract |
+| Delta event (e.g., `+5`) | Requires strict ordered application without repeats |
 
-Một số sự kiện độc lập không cần ordering giữa aggregates; tránh thiết kế single-thread toàn hệ thống không cần thiết.
+Independent aggregates never need global single-threaded bottlenecks.
 
-## 22. Consumer inbox: ranh giới của idempotent processing
+## 22. Consumer Inbox: The Idempotent Boundary
 
-Consumer có thể nhận cùng `event_id` nhiều lần do:
+Consumers receive duplicate `event_id`s due to:
 
-- Broker redelivery khi ACK bị mất.
-- Relay republish sau crash.
-- Consumer group rebalance.
-- Operator replay DLQ.
-- Manual retry khi outcome không chắc.
-- Network partition hoặc visibility timeout (theo broker).
+- Broker redeliveries after dropped ACKs.
+- Relay republishes after crashes or lease expiries.
+- Consumer group rebalances.
+- Operator DLQ replays.
+- Manual retries on uncertain outcomes.
+- Network partitions or expired visibility timeouts.
 
-Để không áp cùng business effect hai lần, tạo **inbox table** với unique key theo **consumer identity và event ID**.
+Prevent double execution with an **inbox table** enforcing uniqueness on `(consumer_name, event_id)`:
 
 ```sql
 -- MySQL lab:
@@ -758,9 +758,9 @@ CREATE TABLE consumer_inbox (
   DEFAULT CHARACTER SET utf8mb4;
 ```
 
-Unique key chỉ bảo vệ những event được đánh dấu. **Mark processed phải nằm trong cùng local transaction** với business DB update để tránh inbox đã đánh dấu nhưng side effect chưa commit.
+Uniqueness covers only marked records: **inserting the inbox row must share one local transaction** with the business DB update so an inbox marker never commits if the business mutation failed.
 
-### 22.1. Consumer transaction
+### 22.1. Consumer Transaction Flow
 
 ```mermaid
 sequenceDiagram
@@ -783,11 +783,11 @@ sequenceDiagram
     end
 ```
 
-Ở đây, **một message có thể được nhận nhiều lần nhưng một local DB effect có thể chỉ commit một lần** nếu unique key, transaction boundaries và code đúng. Broker ack vẫn có thể mất, tạo redelivery được coi no-op.
+Thus, **multiple broker deliveries yield one local DB commit** whenever unique constraints, transaction boundaries, and ACKs line up properly. Lost ACKs merely generate harmless no-op redeliveries.
 
-## 23. MySQL idempotent consumer: ví dụ thực hành
+## 23. MySQL Idempotent Consumer: Practical Example
 
-Ví dụ Spring JDBC minh họa logic **chỉ bên trong một MySQL database**. Interface event/parser do dự án định nghĩa; mã chưa tích hợp SDK RocketMQ cụ thể.
+Spring JDBC sample scoped strictly inside **one MySQL database** (event types/parsers app-defined; broker SDK adapter omitted):
 
 ```java
 import java.util.Map;
@@ -798,13 +798,14 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class ReserveInventoryHandler {
     private final NamedParameterJdbcTemplate jdbc;
+
     public ReserveInventoryHandler(NamedParameterJdbcTemplate jdbc) {
         this.jdbc = jdbc;
     }
 
     @Transactional
     public boolean handle(ReserveInventoryEvent event) {
-        // MySQL-only lab: bảng inbox chỉ có một unique key gồm consumer/event.
+        // MySQL-only lab: inbox primary key covers (consumer_name, event_id).
         int inserted = jdbc.update("""
             INSERT IGNORE INTO consumer_inbox
               (consumer_name, event_id, processed_at_utc)
@@ -814,7 +815,7 @@ public class ReserveInventoryHandler {
                 "event", event.eventId()));
 
         if (inserted == 0) {
-            // Đã xử lý (hoặc bị IGNORE vì nguyên nhân khác: cần review warnings).
+            // Already processed (or ignored due to another error—check warnings).
             return false;
         }
 
@@ -831,98 +832,98 @@ public class ReserveInventoryHandler {
 
         if (updated != 1) {
             throw new IllegalStateException("Inventory not reservable");
-            // Transaction rollback cả inbox insert.
+            // Transaction rolls back inbox insert as well.
         }
         return true;
     }
 }
 ```
 
-**Cảnh báo thiết kế:**
+**Design warnings:**
 
-- `ReserveInventoryEvent` và bảng `inventory` chưa được định nghĩa ở đây; code minh họa semantics, không phải dự án build hoàn chỉnh.
-- `INSERT IGNORE` là cú pháp **MySQL** và có thể chuyển một số lỗi dữ liệu thành warning; production nên kiểm soát warning/constraints, chọn SQL upsert/dedup chính xác và không coi mọi `inserted == 0` đều là duplicate.
-- Ví dụ dùng `NamedParameterJdbcTemplate` để bind tham số; ở production cần cấu hình transaction manager và rollback rules đúng với DataSource.
-- Cả inbox và inventory phải nằm trong cùng DataSource/transaction manager; nếu inventory ở DB khác, cần thiết kế saga/compensation khác.
-- Khi `available` không đủ, không retry vô hạn một event mãi mãi nếu đó là kết quả nghiệp vụ; cần ghi `InventoryReservationRejected` hoặc trạng thái failure bền vững theo domain workflow.
-- `eventId` phải ổn định, không để producer tạo ID mới cho mỗi lần retry; phải xác thực tenant và schema.
-- Consumer SDK ACK **sau khi transaction kết thúc thành công**; không ACK ở giữa.
-- Với event khác nhau nhưng cùng order business action, cần **business idempotency key** (ví dụ `order_id`) ngoài event ID, nếu producer có thể phát hai event IDs cho cùng ý định.
+- `ReserveInventoryEvent` and `inventory` DDL are omitted here; code illustrates transaction boundaries rather than a buildable project.
+- `INSERT IGNORE` is **MySQL-specific** and downgrades certain data errors to warnings; production code should inspect exact SQL error codes / duplicate-key exceptions rather than treating every `inserted == 0` as a duplicate.
+- Configure `TransactionManager` and rollback rules on the matching `DataSource`.
+- Inbox and `inventory` must live in the same DB resource; cross-DB updates demand Sagas/compensations.
+- Insufficient stock is a valid business rejection, not an error to retry forever—persist `InventoryReservationRejected` or durable rejection state instead.
+- `eventId` must remain invariant across retries; validate tenant and schema before applying.
+- Call the broker SDK **ACK strictly after the `@Transactional` method commits**—never mid-transaction.
+- When distinct `eventId`s could represent one business action, guard with an additional **business idempotency key** (e.g., `order_id`).
 
-### 23.1. Cập nhật version cũng cần khóa/condition
+### 23.1. Version Updates Require Locks or Conditional Checks
 
-Nếu consumer cần xử lý các phiên bản order event theo thứ tự, đọc và cập nhật `last_seen_version` trong cùng transaction với business state, dùng row locks/optimistic compare-and-set tùy engine. Inbox chống redelivery của **cùng ID**, nhưng không tự chống hai IDs khác nhau có cùng nội dung hoặc event đến sai thứ tự.
+For sequential order versions, read and update `last_seen_version` inside the same transaction via row locks or optimistic compare-and-set. Inboxes stop repeated identical `event_id`s, not conflicting IDs or out-of-order events.
 
-## 24. Idempotency không dừng ở inbox: HTTP/payment/email
+## 24. Idempotency Beyond the Inbox: HTTP, Payments, and Emails
 
-Một consumer nhận `OrderPaid` rồi gọi cổng thanh toán, gửi email hoặc tạo shipment:
+When a consumer triggers external APIs after `OrderPaid`:
 
 ```text
-T0  Consumer gọi payment provider
-T1  Provider thực hiện charge
-T2  Response về client bị timeout
-T3  Consumer retry charge
-T4  Khách hàng có thể bị charge hai lần
+T0  Consumer calls payment provider
+T1  Provider executes charge
+T2  HTTP response times out
+T3  Consumer retries charge
+T4  Customer gets charged twice
 ```
 
-Inbox trong RDS **không** làm external provider tham gia cùng transaction. Cần:
+An RDS inbox **cannot pull an external provider into your DB transaction**. Safeguards:
 
-- Dùng **idempotency key** mà provider hỗ trợ và giữ ổn định theo business operation.
-- Kiểm tra provider state trước khi retry uncertain outcome.
-- Ghi state machine trong DB: `REQUESTED` → `SUCCEEDED`/`FAILED`/`UNKNOWN`.
-- Reconcile với payment provider thay vì tạo request mới vô điều kiện.
-- Với email/SMS, chấp nhận/tránh duplicate theo policy, có durable notification log.
-- Xem saga và compensation nếu nhiều services có tác động riêng.
+- Pass deterministic provider **idempotency keys** tied to the business operation.
+- Query provider status before retrying uncertain outcomes.
+- Persist an internal state ledger: `REQUESTED → SUCCEEDED / FAILED / UNKNOWN`.
+- Reconcile with the provider instead of firing unguarded repeat charges.
+- For email/SMS, log deliveries durably and align duplicates with notification policy.
+- Use Sagas and compensations across multi-service side effects.
 
-### 24.1. Business key quan trọng hơn event ID trong một số nghiệp vụ
+### 24.1. Business Keys Beat Event IDs in Upstream Retries
 
-Nếu client gửi request tạo order hai lần với hai HTTP request IDs, producer có thể tạo hai `OrderCreated` events hợp lệ về mặt kỹ thuật. Inbox theo event ID sẽ xử lý cả hai. Muốn không tạo hai order/charge phải có business idempotency key, unique constraint và domain rule **trước khi phát event**.
+If a caller retries `POST /orders` twice without an HTTP idempotency key, the API creates two valid orders with two distinct `event_id`s—and a consumer inbox happily processes both! Enforce business idempotency keys, unique constraints, and rules **ahead of emitting events**.
 
-## 25. Event schema, compatibility và versioning
+## 25. Event Schemas, Compatibility, and Versioning
 
-Một integration event là **hợp đồng liên dịch vụ**. Không thay payload tùy ý mà không kiểm tra consumers.
+Integration events are **inter-service contracts**. Never alter fields arbitrarily without testing consumers.
 
-### 25.1. Envelope nên có
+### 25.1. Recommended Envelope Fields
 
-- `event_id` ổn định và duy nhất.
-- `event_type` và `schema_version`.
-- `aggregate_type`, `aggregate_id`, `aggregate_version`.
-- `tenant_id` từ trusted context.
-- `occurred_at_utc` (business event time) và `published_at` nếu cần.
-- `trace_id/correlation_id` ở dạng cho phép, không chứa PII.
-- `data` tối thiểu theo contract.
-- Optional `causation_id` để nối chuỗi command/event.
-- Retention/classification và metadata routing nếu yêu cầu.
+- Stable, unique `event_id`.
+- `event_type` and `schema_version`.
+- `aggregate_type`, `aggregate_id`, and `aggregate_version`.
+- `tenant_id` derived from trusted auth context.
+- `occurred_at_utc` (and `published_at` if helpful).
+- Clean `trace_id`/`correlation_id` without PII.
+- Minimal contract `data`.
+- Optional `causation_id` linking commands and events.
+- Retention/routing metadata if required.
 
-### 25.2. Thay schema theo expand-contract
+### 25.2. Evolve Schemas via Expand-and-Contract
 
-Ví dụ version 1:
+Version 1:
 
 ```json
 {"eventType":"OrderCreated","schemaVersion":1,"data":{"orderId":"42"}}
 ```
 
-Version 2 thêm field nullable:
+Version 2 adds a nullable field:
 
 ```json
 {"eventType":"OrderCreated","schemaVersion":2,"data":{"orderId":"42","currency":"VND"}}
 ```
 
-Consumer phải xử lý đúng version được hỗ trợ hoặc reject/defer có kiểm soát; không tự assume field `currency` luôn tồn tại trong event lịch sử. Không thay ý nghĩa `orderId` hoặc money precision mà chỉ tăng version rồi xem là tương thích.
+Consumers must handle older versions gracefully or reject/quarantine cleanly—never assuming new fields always exist on historical events, and never redefining `orderId` semantics or monetary precision in place.
 
-### 25.3. Đừng nhầm event schema với database schema
+### 25.3. Event Schemas Differ from DB Schemas
 
-Một RDS column rename không bắt buộc đổi integration field nếu event contract ổn định. Ngược lại, chuyển event schema có thể yêu cầu consumer deploy dù DB schema không đổi. Giữ các version và compatibility tests độc lập.
+Renaming an RDS column need not alter the external event contract, whereas evolving an integration event affects downstream consumers even if the database stays static. Keep schemas and compatibility tests decoupled.
 
-## 26. Routing key, topic và consumer groups
+## 26. Routing Keys, Topics, and Consumer Groups
 
-Trên broker event, **topic** là kênh trao đổi logic; **consumer group** và **subscription** quyết định ai nhận hoặc cùng chia sẻ công việc theo semantics dịch vụ.
+On event brokers, **topics** act as logical channels while **consumer groups** and **subscriptions** determine fan-out vs. shared load balancing.
 
-Một đề xuất cho commerce:
+Example commerce layout:
 
 ```text
 Topic: commerce.order.events
-  Message key: event_id hoặc aggregate_id theo mục đích
+  Message key: event_id or aggregate_id per purpose
   Event types:
     OrderCreated
     OrderPaid
@@ -935,42 +936,40 @@ Consumer groups:
   notification-dispatch
 ```
 
-Không đặt mỗi email hoặc số điện thoại vào message key; metadata routing thường xuất hiện ở logs/console. Topic cần version/retention/permission/throughput hợp lý.
+Never place user emails or phone numbers in message keys, as routing keys surface in consoles and logs. Align topic retention, permissions, and throughput sizing.
 
-### 26.1. Fan-out không có nghĩa nhiều subscriber dùng một group
+### 26.1. Fan-Out Means Distinct Consumer Groups, Not One Shared Group
 
-Trong nhiều message queue systems, nhiều consumers thuộc **cùng một consumer group** chia sẻ xử lý một message, còn những group độc lập nhận bản sao logic để thực hiện chức năng khác. Nhưng semantics cụ thể của RocketMQ subscription/model và topic/instance type phải được xác minh.
+Typically, instances inside the **same consumer group** load-share messages, while **separate consumer groups** receive independent logical copies—always verify exact subscription semantics on your RocketMQ edition/model. Putting `inventory` and `analytics` in one shared group accidentally starves both services of half the events. Give **each bounded context its own consumer group** and scale instances within each group independently.
 
-Nếu `inventory` và `analytics` cùng group do cấu hình nhầm, có thể không phải mỗi hệ thống đều nhận mọi order event. Thiết kế **mỗi bounded context có group riêng**, scale instances trong group theo throughput.
+### 26.2. Message Keys vs. Ordering Keys
 
-### 26.2. Message key và ordering key khác nhau
+- `event_id` drives deduplication and tracing.
+- `aggregate_id` groups/orders per entity where supported.
+- `tenant_id` aids domain authorization/routing (avoid creating unbounded per-tenant topics by default).
+- `trace_id` aids observability, never business identity.
 
-- `event_id` phục vụ deduplication/tracing.
-- `aggregate_id` phục vụ grouping/ordering theo một entity khi feature hỗ trợ.
-- `tenant_id` phục vụ routing/authorization theo domain; không dùng tenant as a high-cardinality topic mặc định.
-- `trace_id` phục vụ observability, không phải business identity.
+Keep each field dedicated to its role and respect broker header/property limits.
 
-Một key không tự thay thế mọi chức năng. Duy trì envelope rõ ràng và kiểm tra giới hạn header/properties do sản phẩm hỗ trợ.
+## 27. Retries, Backoff, and Dead-Letter Queues
 
-## 27. Retry, backoff và Dead Letter Queue
+Tailor reactions by error type:
 
-Không phải lỗi nào cũng retry giống nhau:
+| Error | Classification | Action |
+|---|---|---|
+| Broker temporarily unavailable | Transient | Bounded retry + exponential backoff/jitter |
+| DB deadlock / connection timeout | Possibly transient | Safe transaction-bounded retry |
+| Schema validation failure | Permanent for current version | Quarantine/DLQ + fix producer/mapping |
+| Consumer lacks topic/DB access | Config / security | Alert; apply least-privilege fix |
+| Insufficient inventory | Business decision | Record durable rejection; stop retrying |
+| Already-processed duplicate | Expected redelivery | No-op and ACK |
+| Arrived ahead of dependency | Temporal / ordering | Bounded defer/retry; reconcile if prolonged |
+| Payment gateway timeout | Uncertain external state | Query idempotency key / provider status |
+| Slow outbox backlog drain | Capacity | Scale/throttle relays; never drop unsent events |
 
-| Lỗi | Phân loại | Phản ứng |
-| --- | --- | --- |
-| Broker tạm unavailable | Transient | Retry bounded + exponential backoff/jitter |
-| DB deadlock/connection timeout | Có thể transient | Retry theo transaction boundary an toàn |
-| Payload không đúng schema | Permanent cho version hiện tại | Quarantine/DLQ và sửa mapping |
-| Consumer thiếu quyền topic/DB | Configuration/security | Alert; khắc phục quyền đúng scope |
-| Inventory không đủ | Business decision | Ghi trạng thái rejection, không retry vô hạn |
-| Duplicate event đã xử lý | Expected redelivery | No-op và ACK |
-| Event đến trước dependency | Temporal/ordering | Defer/retry có giới hạn, reconcile nếu lâu |
-| Payment provider timeout | Ambiguous external outcome | Kiểm tra idempotency key/provider state |
-| Outbox row publish chậm vì backlog | Capacity | Scale/throttle, không xóa event chưa gửi |
+### 27.1. Exponential Backoff
 
-### 27.1. Exponential backoff
-
-Công thức minh họa:
+Illustrative formula:
 
 ```text
 delay_attempt_n = min(max_delay, base_delay * 2^(n-1)) + random_jitter
@@ -980,49 +979,49 @@ max_delay  = 60s
 jitter     = 0..500ms
 ```
 
-Đây là chính sách ứng dụng/relay minh họa, không phải cấu hình mặc định RocketMQ. Trên broker có retry policy và DLQ semantics theo version/consumer mode; không phát triển vòng retry riêng gây vòng lặp với broker retries mà chưa hiểu cơ chế đó.
+This illustrates app/relay backoff rather than RocketMQ defaults. Broker retry schedules vary by SDK and consumer mode; never layer competing application loops blindly atop broker retries without checking cumulative delays.
 
-### 27.2. DLQ không phải nơi bỏ dữ liệu để quên
+### 27.2. A DLQ Is Not a Trash Can to Ignore
 
-Dead Letter Queue lưu những message vượt số lần xử lý cho phép hoặc bị tách theo cơ chế broker khi hỗ trợ. Cần:
+DLQs capture exhausted or quarantined events where configured:
 
-- Có alert theo `DLQ growth` và oldest age.
-- Ghi reason code, event ID, payload schema version và owner.
-- Thiết kế replay tool có xác thực quyền, dry-run, idempotency và audit.
-- Kiểm tra business ordering khi replay event cũ.
-- Không log PII/raw payload công khai.
-- Biết retention của DLQ có hạn; backup/reconciliation cho sự kiện quan trọng nếu yêu cầu.
+- Alert on `DLQ growth` and oldest unreviewed message age.
+- Store reason codes, `eventId`, `schemaVersion`, and an owner.
+- Enforce authorized, audited replay tooling with dry-runs and idempotency.
+- Check `aggregate_version` ordering whenever replaying aged events.
+- Never log raw PII payloads publicly.
+- Remember DLQ retention is finite—back up critical events externally if needed.
 
-Một outbox event bị lỗi serialization vĩnh viễn **không nên** bị xóa sau 10 lần retry; đánh dấu `BLOCKED`, tạo incident và sửa/reprocess có kiểm chứng.
+Never discard an outbox event after 10 serialization errors; flag it **`BLOCKED`**, alert an owner, fix the root issue, and replay safely.
 
-## 28. Replay, TTL, retention và poison messages
+## 28. Replays, TTL, Retention, and Poison Messages
 
-Sự kiện có nhiều mốc retention khác nhau:
+Data lifetimes span multiple tiers:
 
-- Outbox row nằm trong RDS đến khi publisher xác nhận, rồi theo policy giữ audit.
-- Broker message có retention theo gói/loại topic.
-- Consumer inbox cần retention **ít nhất theo replay horizon mong muốn** hoặc cần idempotency bền vững thay thế.
-- DLQ cũng có retention riêng.
-- BI/OSS archive có thể giữ lâu hơn broker nhưng không tự là replay source tương thích.
+- Outbox rows live in RDS until ACKed, then follow audit pruning policies.
+- Broker topics retain messages per SKU/config.
+- Consumer inboxes must retain keys **at least as long as your replay horizon**—or backstop with durable business uniqueness constraints.
+- DLQs carry separate retention bounds.
+- BI/OSS archives live longest, though payloads must remain schema-compatible for replay.
 
-### 28.1. Một lỗi phổ biến: xóa inbox sớm
+### 28.1. Common Trap: Pruning Inbox Tables Too Early
 
-Giả sử inbox chỉ giữ 7 ngày, nhưng operator replay sự kiện 30 ngày tuổi. Consumer quên `event_id`, coi là mới và có thể trừ kho lần nữa. Cần quyết định:
+If `consumer_inbox` prunes after 7 days while an operator replays 30-day-old events, forgotten `event_id`s re-execute and double-deduct inventory! Protect against this by:
 
-1. Retention inbox phù hợp replay/backfill horizon.
-2. Durable business operation key/unique constraint tồn tại lâu dài.
-3. Replay lọc/so sánh trạng thái nghiệp vụ trước side effect.
-4. Với hành động không thể đảo ngược, cần reconciliation và approval trước replay.
+1. Matching inbox retention to backfill/replay windows.
+2. Enforcing durable unique business constraints in core tables.
+3. Filtering replays against current business state before acting.
+4. Requiring reconciliation and approval before replaying irreversible actions.
 
-Không đặt retention dựa trên “broker giữ 3 ngày” nếu vẫn có sự kiện được replay từ kho lâu dài.
+Never size inbox retention from "the broker keeps 3 days" if archives permit longer replays.
 
-### 28.2. Event payload có schema cũ
+### 28.2. Replaying Older Event Schemas
 
-Replay phải hỗ trợ version đã từng phát. Nếu code mới chỉ deserialize version 3 nhưng archive chứa version 1, cần migration adapter/upcaster/compatibility route hoặc quá trình chuyển đổi theo review. Không tự xóa những event “quá cũ” nếu cần audit pháp lý.
+Replays must deserialize legacy schema versions cleanly. Maintain upcasters or compatibility adapters when replaying v1 archives into v3 consumers, and never purge aged legal/audit records blindly.
 
-## 29. Eventual consistency và UX
+## 29. Eventual Consistency and User Experience
 
-Sau khi API tạo đơn hàng, hệ thống có thể ở trạng thái:
+Post-order-creation lifecycle:
 
 ```text
 T0: order committed RDS; outbox NEW
@@ -1034,27 +1033,25 @@ T5: order-service updates order status
 T6: client GET order sees RESERVED
 ```
 
-**Không hứa T1 đã hoàn tất tồn kho/thanh toán**. UI/API nên công bố workflow state rõ và có timeout/reconciliation:
+**Never tell the buyer at T1 that stock and payment already completed.** Expose clear workflow states plus timeouts/reconciliation:
 
-- `CREATED`: RDS commit.
-- `PENDING_INVENTORY`: đang chờ.
-- `RESERVED`: kho xác nhận.
-- `REJECTED`: không đủ hàng.
-- `PAYMENT_PENDING`: đang điều phối thanh toán.
-- `COMPLETED`: nghiệp vụ hoàn tất theo định nghĩa.
-- `FAILED_COMPENSATION_REQUIRED`: cần xử lý/đền bù.
+- `CREATED`: RDS committed.
+- `PENDING_INVENTORY`: awaiting warehouse.
+- `RESERVED`: inventory confirmed.
+- `REJECTED`: out of stock.
+- `PAYMENT_PENDING`: awaiting payment confirmation.
+- `COMPLETED`: business workflow fulfilled.
+- `FAILED_COMPENSATION_REQUIRED`: needs compensation/manual intervention.
 
-Nếu tính năng bắt buộc synchronous consistency ở thời điểm client nhận response, có thể chọn synchronous call hoặc mô hình khác phù hợp; nhưng phải phân tích failure/timeout/transaction boundaries.
+Where UX strictly demands synchronous confirmation at response time, design explicit synchronous boundaries after weighing timeout and failure impacts.
 
-### 29.1. Read-your-writes và nguồn trạng thái
+### 29.1. Read-Your-Writes and Authoritative Sources
 
-API nhận request tạo order có thể trả order ID từ RDS ngay; consumer projection/analytics chưa cập nhật. Nếu client query read model ngay lập tức, có thể thấy `404` tạm. Cần retry nhẹ, load từ RDS authoritative state khi đúng chính sách, hoặc trả `202 Accepted` cùng job/status resource.
+Immediately querying an eventual read projection after `POST /orders` can yield a transient `404`. Mitigate via bounded client polling, authoritative primary fallback reads where appropriate, or `202 Accepted` status endpoints—recognizing eventual consistency as a bounded architectural trade-off rather than a bug.
 
-Không tự coi eventual consistency là lỗi; nó là trade-off phải được giải thích và giới hạn bằng SLO.
+## 30. Sagas and Compensation Across Multi-Service Workflows
 
-## 30. Saga và compensation cho business workflow nhiều dịch vụ
-
-Outbox bảo đảm ý định phát event sau local commit; nó không điều phối toàn bộ chuỗi nhiều local transactions. Với đơn hàng:
+An outbox guarantees publishing after one local commit, without coordinating across services. Multi-service orders use **Saga** workflows:
 
 ```mermaid
 flowchart TD
@@ -1070,26 +1067,26 @@ flowchart TD
     Release --> Cancel
 ```
 
-Đây là một **Saga-style state machine**. Mỗi local step có transaction, event/outbox và idempotency riêng. Khi một bước fail sau khi bước trước đã commit, cần **compensating action** (ví dụ release reservation) chứ không có một `ROLLBACK` xuyên RDS, RocketMQ và payment provider.
+Every step has its own local transaction, outbox, and idempotency. Failing downstream triggers explicit **compensating actions** (e.g., releasing reserved inventory)—there is no distributed `ROLLBACK` spanning RDS, RocketMQ, and payment gateways.
 
-### 30.1. Compensation không phải đảo ngược thời gian
+### 30.1. Compensation Does Not Rewrite History
 
-Refund tiền không đồng nghĩa một payment chưa từng xảy ra. Audit ledger phải ghi cả charge và refund. Tương tự, hủy shipment sau khi đã gửi có thể không khả thi. Thiết kế compensation theo nghiệp vụ và có trạng thái xử lý thủ công khi không thể tự động.
+Issuing a refund does not erase the original charge—both belong in the audit ledger. Likewise, shipped packages may require return workflows rather than instant cancellation. Design business-accurate compensations plus manual fallback states when automation cannot reverse an external step.
 
-### 30.2. Saga orchestration và choreography
+### 30.2. Choreography vs. Orchestration
 
-- **Choreography:** services phản ứng events, ít coordinator trung tâm nhưng lineage/debug khó hơn.
-- **Orchestration:** một coordinator giữ state và gửi commands, dễ nhìn toàn workflow nhưng là dependency cần HA/recovery.
+- **Choreography:** services react to events cleanly with no central coordinator, at the cost of harder end-to-end lineage debugging.
+- **Orchestration:** a stateful coordinator tracks progress and issues commands, improving visibility while introducing a component requiring HA and recovery.
 
-Không dùng một event handler “bí mật” điều phối mọi bước nhưng không lưu state; sẽ khó restart đúng sau crash.
+Never hide multi-step orchestration state inside ephemeral memory across event handlers; persist Saga state cleanly.
 
-## 31. Bảo vệ API khỏi client retry và hai order khác nhau
+## 31. Shielding APIs from Client Retries Generating Duplicate Orders
 
-Transactional outbox chỉ bảo đảm atomicity giữa order row và outbox row trong một transaction. Nếu client retry HTTP `POST /orders` sau timeout, có thể tạo **hai orders khác nhau**, mỗi order có event hợp lệ.
+Outboxes bind one order row to one outbox row, yet client HTTP retries on `POST /orders` can still create **two separate orders**, each emitting valid events.
 
-### 31.1. HTTP idempotency key
+### 31.1. HTTP Idempotency Keys
 
-Thiết kế API:
+API contract:
 
 ```text
 POST /orders
@@ -1101,31 +1098,31 @@ Same key + same payload -> same business result
 Same key + conflicting payload -> conflict
 ```
 
-Lưu mapping key → order/result bằng **unique constraint** trong RDS cùng transaction tạo order/outbox. Thời gian giữ key cần phù hợp retries của client và business risk. Không chỉ đặt key trong Redis có TTL mà không có RDS truth nếu duplicate charge có hậu quả lớn.
+Persist the key → order/result mapping under a **unique constraint in RDS inside the same order-creation transaction**, retaining keys across retry windows. Never trust volatile Redis TTLs alone when duplicate orders risk financial charges.
 
-### 31.2. Mọi tầng có idempotency khác nhau
+### 31.2. Every Layer Needs Its Own Idempotency Anchor
 
-| Tầng | Key | Rủi ro bảo vệ |
-| --- | --- | --- |
-| HTTP API | Client idempotency key | Duplicate business creation |
-| Outbox | Event ID | Double publish/retry |
-| Consumer inbox | Consumer group + event ID | Duplicate DB effect |
-| Business aggregate | Order/operation ID, version | Hai events khác ID cho cùng một action |
-| External payment | Provider idempotency key | Double charge |
+| Layer | Key | Risk mitigated |
+|---|---|---|
+| HTTP API | Client `Idempotency-Key` | Duplicate order creation |
+| Outbox | `event_id` | Duplicate publish retries |
+| Consumer inbox | `consumer_name` + `event_id` | Duplicate DB side effects |
+| Business aggregate | Order/operation ID + version | Distinct `event_id`s repeating one business action |
+| External payment | Provider idempotency key | Double charging |
 | Reporting | Business ID + event version | Double counting |
 
-Một bộ key không thay thế các key còn lại.
+No single key layer replaces the others.
 
-## 32. Bảo đảm thứ tự với optimistic concurrency
+## 32. Enforcing Order via Optimistic Concurrency
 
-Giả sử consumer nhận `InventoryReserved(order=42, version=2)` rồi sau đó nhận lại `OrderCreated(version=1)`:
+Suppose `InventoryReserved(order=42, version=2)` arrives ahead of `OrderCreated(version=1)`:
 
-- Nếu event là **delta**, không được apply version 1 muộn để “quay lùi” state.
-- Nếu event là **snapshot đầy đủ**, có thể bỏ snapshot có version thấp hơn current.
-- Nếu event phải áp tuần tự, version 2 có thể phải đợi version 1 được xử lý.
-- Nếu version gap quá lâu, cần reconcile từ source hoặc DLQ/manual intervention.
+- For **delta** events, never apply stale version 1 to roll state backward.
+- For **full state snapshots**, ignore older versions below current state.
+- For sequential dependencies, defer version 2 until version 1 resolves.
+- On prolonged gaps, reconcile from authoritative sources or escalate via DLQ.
 
-Một mẫu SQL **MySQL lab**:
+**MySQL lab** optimistic update:
 
 ```sql
 UPDATE order_projection
@@ -1135,26 +1132,26 @@ WHERE order_id = :order_id
   AND last_version = :expected_previous_version;
 ```
 
-Nếu updated rows = 0, không có nghĩa đơn hàng lỗi; có thể là duplicate, version gap, missing aggregate hoặc concurrent update. Consumer phải phân biệt theo query bền vững và policy. SQL placeholders do JDBC bind, không gửi nguyên văn vào CLI.
+Zero updated rows does not imply broken logic—check durable state to distinguish duplicates, gaps, missing aggregates, or concurrent races. Always bind SQL parameters via JDBC rather than pasting into shells.
 
-### 32.1. Ordering trong outbox relay
+### 32.1. Ordering Inside Outbox Relays
 
-Claim nhiều outbox events của **cùng aggregate** ở nhiều workers có thể đảo thứ tự publish. Nếu strict per-order ordering là invariant, cần một trong:
+Concurrent relay workers polling the same aggregate can invert publish order. Preserve strict per-aggregate order via:
 
-- Partition/queue strategy theo aggregate ID với producer order được bảo đảm.
-- Serial claim per aggregate hoặc per-shard worker mapping.
-- Causal version check/defer tại consumer.
-- Thiết kế event là snapshot có version để skip stale.
+- Consistent partition/queue hashing per `aggregate_id` with serial production.
+- Serial claiming per aggregate or sticky shard-to-worker ownership.
+- Consumer-side causal version checks/deferrals.
+- Versioned snapshot events allowing stale drops.
 
-**Chỉ đặt `aggregate_version` trong payload không tự bảo đảm broker gửi đúng thứ tự.** Nó cho phép consumer phát hiện/tránh một số sai lệch.
+**Carrying `aggregate_version` in payloads alone never makes the broker enforce ordering**—it equips consumers to detect violations.
 
-## 33. RocketMQ transactional message trong Spring Boot: cấu trúc tích hợp
+## 33. RocketMQ Transactional Messages in Spring Boot: Integration Structure
 
-Đội kỹ thuật cần xác định SDK/version trước khi viết code production. Một cấu trúc hợp lý:
+Confirm SDK/version details before coding. Recommended layering:
 
 ```text
 OrderApplicationService
-  -> RocketMqTransactionalPublisher (adapter, version-specific)
+  -> RocketMqTransactionalPublisher (version-specific adapter)
       -> transaction lifecycle (half/commit/rollback)
       -> OrderLocalTransactionService
       -> OrderTransactionChecker
@@ -1163,13 +1160,13 @@ OrderApplicationService
   -> Metrics / audit / tracing
 ```
 
-### 33.1. Tránh chạy local transaction trong checker
+### 33.1. Never Execute Business Mutations Inside Checkers
 
-Checker **đọc trạng thái đã được commit** để quyết định, không tạo lại order hoặc thực hiện payment. Nếu một instance mới nhận checkback, nó phải có thể kiểm chứng bằng durable event/business transaction ID.
+Checkers **read committed state** to decide `COMMIT`/`ROLLBACK`/`UNKNOWN`—never creating orders or re-charging cards. Any fresh instance receiving a checkback must resolve exclusively from durable IDs in RDS.
 
-### 33.2. Trạng thái UNKNOWN có vòng đời
+### 33.2. Tracking the `UNKNOWN` Lifecycle
 
-Ghi metrics:
+Illustrative app metrics:
 
 ```text
 rocketmq_transaction_half_accepted_total
@@ -1180,42 +1177,42 @@ rocketmq_transaction_check_unknown_total
 rocketmq_transaction_unresolved_age_seconds
 ```
 
-Đây là **tên metric minh họa của ứng dụng**, không phải metrics mặc định từ Alibaba Cloud. Số lần check/timeout/reconciliation phải được đánh giá theo khả năng broker cụ thể.
+These are **illustrative custom metric names**, not default Alibaba Cloud metrics. Check exact broker checkback caps and timeout behaviors in edition docs.
 
-### 33.3. Producer instance restart và checker recovery
+### 33.3. Testing Producer Restarts and Checker Recovery
 
-Test trong lab:
+Lab tests:
 
-1. Gửi half message.
-2. Commit local DB.
-3. Ngắt/kết thúc producer trước khi final decision được gửi.
-4. Khởi động producer/transaction checker qua đường SDK được hỗ trợ.
-5. Xác minh checker tra RDS authoritative DB và quyết định commit.
-6. Consumer nhận event và xử lý idempotent.
-7. Thử tình huống DB không thể đọc: checker không trả rollback sai.
-8. Quan sát timeout/recheck limit và trạng thái cuối thực tế.
+1. Send half message.
+2. Commit local DB transaction.
+3. Terminate the producer before sending final commit/rollback.
+4. Start a fresh producer/checker instance via supported SDK paths.
+5. Confirm checker queries authoritative RDS and returns `COMMIT`.
+6. Confirm consumer receives and handles idempotently.
+7. Simulate unreachable DB during checkback: verify `UNKNOWN`, never false `ROLLBACK`.
+8. Observe retry caps, elapsed limits, and final state.
 
-Không mô phỏng bằng cách kill production instance hoặc tự can thiệp broker internal state.
+**Never simulate crashes by wiping broker metadata or killing live cloud instances**—use clean SDK callbacks and isolated test fault injection.
 
-## 34. Khi broker outage: chính sách kinh doanh khác nhau
+## 34. Comparing Broker-Outage Business Policies
 
-Transactional message và outbox có trade-off về đường write.
+Transactional messages and outboxes trade off write availability differently.
 
-### 34.1. Transactional message
+### 34.1. Transactional Messages
 
-Trong mô hình cần xác nhận half message trước local transaction, nếu broker unavailable, ứng dụng có thể phải **từ chối/tạm dừng giao dịch mới**. Điều này có thể phù hợp khi nghiệp vụ không chấp nhận tồn tại order mà không có cơ chế event đã chuẩn bị. Tuy nhiên nó làm availability của business write phụ thuộc broker.
+When half-message ACK is required before committing locally, broker outages **pause or reject new orders**. That suits strict policies forbidding orders without prepared broker events, though business availability couples directly to the broker.
 
-### 34.2. Transactional outbox
+### 34.2. Transactional Outbox
 
-Nếu RDS khỏe nhưng RocketMQ unavailable:
+While RDS stays healthy during a RocketMQ outage:
 
-- API tạo order vẫn có thể commit cùng outbox.
-- Relay tích lũy backlog và retry.
-- Downstream chậm; inventory/payment chưa hoàn tất.
-- Outbox table/disk có thể tăng mạnh.
-- Cần chính sách tạm dừng traffic hoặc giảm tốc khi backlog vượt giới hạn.
+- APIs continue committing orders + outbox rows.
+- Relays buffer and retry safely.
+- Downstream inventory/payment fulfillment lags behind.
+- Outbox storage grows steadily.
+- Enforce flow-control thresholds if outages stretch excessively.
 
-### 34.3. Backpressure
+### 34.3. Backpressure Sizing
 
 ```text
 Incoming orders per second = 300
@@ -1232,11 +1229,11 @@ Actual RDS disk usage > payload
 (indexes, logs, fragmentation, metadata, backups)
 ```
 
-Tính toán minh họa, không tính load của retries, side effects hoặc schema compression. Nếu broker outage 24 giờ, backlog tăng xấp xỉ 12 lần; đừng không giới hạn outbox rồi tin “RDS auto-expand” sẽ cứu mọi SLO và ngân sách.
+During a 24-hour outage, backlog grows roughly 12x—never leave outbox growth unbounded trusting "RDS auto-scaling" to protect budgets and SLAs.
 
-## 35. Observability end-to-end: từ order commit tới consumer DB effect
+## 35. End-to-End Observability: DB Commit to Consumer Effect
 
-Một trace/metric hữu ích nối:
+Stitch traces and metrics across every hop:
 
 ```mermaid
 sequenceDiagram
@@ -1255,21 +1252,21 @@ sequenceDiagram
     Note over MQ,Consumer: processed_at_utc
 ```
 
-### 35.1. Nhóm signals
+### 35.1. Signal Groups
 
-| Nhóm | SLI/metric đề xuất | Điều báo động |
-| --- | --- | --- |
-| Outbox | Pending count, oldest age, retries, blocked count | Event backlog tăng |
-| Relay | Publish success/error, p95 publish latency | Broker/network hoặc quota gặp vấn đề |
-| Broker | Queue lag, message backlog, retry/DLQ count | Consumers không theo kịp |
-| Consumer | Process p95, failure rate, duplicate no-op | DB dependency hoặc poison event |
-| Business | Commit-to-processed latency theo event | Workflow không đạt SLO |
-| RDS | CPU/IOPS/storage, deadlocks, lock waits | Outbox/consumer DB ảnh hưởng OLTP |
-| Security | Auth failures, unexpected topic access | RAM/ACL/network drift |
-| Durability | Outbox pending older than retention/replay horizon | Nguy cơ mất sự kiện |
-| Costs | Messages/s, storage, retries, cross-Zone | Bill hoặc overprovision bất thường |
+| Group | Recommended SLIs / metrics | Alert condition |
+|---|---|---|
+| Outbox | Pending count, oldest age, retries, blocked count | Backlog or age climbing |
+| Relay | Publish success/error, p95 publish latency | Broker/network/quota faults |
+| Broker | Queue lag, backlog, retry/DLQ counts | Consumers falling behind |
+| Consumer | Process p95, error rate, duplicate no-ops | Downstream DB slowness or poison events |
+| Business | Commit-to-processed latency per event | E2E workflow misses SLO |
+| RDS | CPU/IOPS/disk, deadlocks, lock waits | Outbox/consumer contention hitting OLTP |
+| Security | Auth failures, anomalous topic access | IAM/ACL/network drift |
+| Durability | Unsent outbox older than retention/replay limits | Risk of lost history |
+| Cost | Messages/s, storage, retries, cross-Zone traffic | Unexpected spend spikes |
 
-### 35.2. Tính latency đúng
+### 35.2. Measuring Latency Accurately
 
 ```text
 publish_lag = published_at_utc - committed_at_utc
@@ -1277,41 +1274,41 @@ consume_lag = processed_at_utc - published_at_utc
 end_to_end_lag = processed_at_utc - committed_at_utc
 ```
 
-Mốc giờ giữa các máy có thể có clock skew; ưu tiên timestamp nguồn chuẩn/DB hoặc instrumentation có logic phù hợp. Không cộng p95 publish và p95 consume rồi gọi là p95 end-to-end; đo qua từng event ID hoặc phân phối end-to-end.
+Because host clocks drift, prefer authoritative DB timestamps or properly correlated instrumentation. Never add `p95(publish_lag) + p95(consume_lag)` as `p95(end_to_end_lag)`—measure actual per-event completion distributions directly.
 
-### 35.3. Correlation ID không phải business ID
+### 35.3. Correlation IDs Are Not Event IDs
 
-Trace ID kết nối request/chains, còn event ID hỗ trợ dedup/replay. Khi consumer xử lý lại sau nhiều giờ, nó có thể tạo trace span mới nhưng vẫn giữ event ID cũ và causation context. Không đưa full user email/thẻ thanh toán vào tracing tags.
+Trace IDs follow call graphs while `event_id`s anchor deduplication and replays. Delayed consumer retries spawn fresh trace spans while carrying the original `event_id` and causation metadata. Never attach customer emails or payment cards to trace tags.
 
-## 36. SLA, SLO và chỉ số dữ liệu
+## 36. SLAs, SLOs, and Data Quality Indicators
 
-Ví dụ SLO nội bộ:
+Sample internal SLOs:
 
-- 99% `OrderCreated` committed events được consumer inventory **xử lý hoặc từ chối hợp lệ** trong 60 giây.
-- 99,9% outbox events được relay publish trong 5 phút.
-- Không có outbox events ở `BLOCKED` quá 15 phút mà không alert.
-- Mọi payment state transitions có reconciliation với provider/ledger.
-- Duplicate events không làm trừ inventory hay charge thêm.
+- 99% of committed `OrderCreated` events are **processed or validly rejected** by inventory within 60 s.
+- 99.9% of outbox rows publish within 5 minutes.
+- Zero `BLOCKED` outbox rows remain unalerted beyond 15 minutes.
+- 100% of payment transitions reconcile against provider/ledger records.
+- Duplicate events cause zero extra inventory deductions or charges.
 
-**Các số này chỉ là ví dụ**, không phải SLA mặc định Alibaba Cloud RocketMQ hoặc RDS.
+**These targets are illustrative**, not Alibaba Cloud RocketMQ or RDS SLAs.
 
-### 36.1. Phân biệt processing success
+### 36.1. Distinguishing Processing Outcomes
 
-- `ACK_SUCCESS`: broker được consumer xác nhận theo API.
-- `DB_COMMITTED`: consumer đã lưu business effect.
-- `BUSINESS_REJECTED`: consumer xác định hết hàng, nhưng event đã xử lý hợp lệ.
-- `RETRY_PENDING`: chưa có quyết định.
-- `DLQ/BLOCKED`: cần can thiệp.
+- `ACK_SUCCESS`: consumer confirmed protocol receipt.
+- `DB_COMMITTED`: consumer persisted the business mutation.
+- `BUSINESS_REJECTED`: valid technical execution rejecting out-of-stock orders.
+- `RETRY_PENDING`: awaiting transient resolution.
+- `DLQ/BLOCKED`: requires intervention.
 
-Một event từ `OrderCreated` được xử lý để trả `InventoryRejected` có thể là **processing success về mặt kỹ thuật**, dù đơn hàng không thể hoàn tất. Dashboard phải tách hai khái niệm.
+Handling `OrderCreated` and emitting `InventoryRejected` represents **technical processing success** even when the business order cancels—dashboards must separate both.
 
-### 36.2. SLO phải có mẫu số rõ
+### 36.2. Always Use the Right SLO Denominator
 
-Không chỉ đếm messages đã đến consumer; nếu outbox relay chết, messages **chưa từng vào broker** và mẫu số broker sẽ bỏ sót. Mẫu số của business event delivery cần bắt đầu từ **RDS committed outbox events** trong cửa sổ.
+If a crashed relay stops publishing entirely, counting messages delivered to consumers hides silent gaps. Anchor delivery SLO denominators on **committed RDS outbox rows** inside each time window.
 
-## 37. Throughput và capacity planning
+## 37. Throughput and Capacity Planning
 
-Giả định:
+Hypothetical load:
 
 ```text
 Peak API writes:         500 orders/s
@@ -1325,195 +1322,195 @@ Relay sustainable send:  1,800 events/s
 Consumer effective cap:  1,000 events/s
 ```
 
-Mặc dù relay publish đủ nhanh (1.800 ≥ 1.250), consumer không theo kịp (1.000 < 1.250). Broker backlog tăng khoảng **250 events/s**, chưa tính retries và partition skew. Không kết luận pipeline khỏe chỉ từ outbox queue trống.
+Even with relays outpacing ingress (`1,800 >= 1,250`), consumers lag behind (`1,000 < 1,250`), growing broker backlog by **~250 events/s** before retries and partition skew. An empty outbox alone never guarantees downstream health.
 
-### 37.1. Sizing có nhiều giới hạn
+### 37.1. Multi-Dimensional Bottlenecks
 
-- Relay poll/index scan, batch size và số connections RDS.
-- Broker throughput/quotas/topic types, network bandwidth.
-- Số partitions/queues, ordering constraints, hot aggregate keys.
-- CPU/memory và connection pool của consumers trên ECS/ACK/SAE.
-- Database write IOPS/locks, indexes và inbox growth.
-- Payload serialization/compression cost.
-- DLQ/retry traffic và backfill/replay bursts.
-- Cross-Zone/Region latency, VPC endpoints.
-- SLO latency không chỉ thông lượng trung bình.
+- Relay poll scans, batch sizes, and RDS connections.
+- Broker throughput/quotas, topic types, and network bandwidth.
+- Partition/queue counts, ordering locks, and hot keys.
+- Consumer CPU/RAM and DB pools on ECS/ACK/SAE.
+- DB write IOPS, row locks, indexes, and inbox table growth.
+- Serialization and compression CPU overhead.
+- DLQ/retry traffic plus replay bursts.
+- Cross-Zone/Region RTT and VPC endpoints.
+- Tail latency SLOs rather than flat averages.
 
-### 37.2. Tune bằng đo lường, không nhồi workers
+### 37.2. Tune by Measurement, Not Blind Worker Scaling
 
-Thêm 10 relay workers khi RDS query bottleneck có thể làm tệ hơn. Thêm consumer replicas khi một hot aggregate buộc single-queue processing cũng không giúp. Đo stage latency và concurrency trước, đặt backpressure/rate limit để không đẩy overload sang RDS.
+Adding 10 relay pods worsens an RDS-bound bottleneck; adding consumer replicas fails when one hot aggregate serializes on one queue. Measure per-stage latency and enforce rate caps and backpressure before scaling blindly.
 
-## 38. Chi phí trên Alibaba Cloud
+## 38. Costs on Alibaba Cloud
 
-| Thành phần | Nguyên nhân tiêu thụ tài nguyên |
-| --- | --- |
-| RDS outbox | Inserts, indexes, polling, deletes/archive, binlog/backup |
+| Component | Cost drivers |
+|---|---|
+| RDS outbox | Inserts, indexes, polling queries, deletes/archival, binlogs, backups |
 | RDS consumer inbox | Unique checks, updates, retention/storage |
-| RocketMQ | Message traffic, instances, queues, storage/retention theo pricing model |
-| ECS/ACK/SAE | Relay pods/instances, consumer compute và autoscaling |
-| Network | VPC/cross-Zone/cross-Region/egress khi áp dụng |
-| DTS/CDC | Synchronization tasks, retention/throughput khi dùng |
-| SLS/ARMS/CloudMonitor | Logs, metrics, traces, alerting/billing |
-| OSS archive | Historical event payload, backup, retention |
-| Retry/DLQ | Republish, extra processing, storage |
-| Operations | On-call, incident recovery, reconciliation |
+| RocketMQ | Message calls/traffic, instances, queues, storage/retention per billing SKU |
+| ECS / ACK / SAE | Relay and consumer compute plus autoscaling |
+| Network | VPC/cross-Zone/cross-Region/egress charges where billed |
+| DTS / CDC | Sync tasks, retention, and throughput |
+| SLS / ARMS / CloudMonitor | Logs, metrics, traces, alerting |
+| OSS archive | Historical payloads, storage tiers, retention |
+| Retries / DLQ | Republishes, extra compute, extra storage |
+| Operations | On-call time, incident recovery, reconciliation |
 
-Đơn giá thực phụ thuộc sản phẩm/edition/Region/billing method và thay đổi theo thời gian. Không coi `RocketMQ transactional message` miễn phí hoặc đắt hơn outbox nếu chưa tính total cost (RDS, relay, team, retry, monitoring).
+Unit pricing varies across products, editions, Regions, and billing modes. Never declare RocketMQ transactional messages inherently cheaper or costlier than outboxes without accounting for full RDS, relay, retry, observability, and engineering costs.
 
-### 38.1. Bài toán retention
+### 38.1. Retention Math
 
-Nếu một ngày có 1 triệu events, mỗi outbox row trung bình chiếm 1 KiB payload, **chỉ payload** đã gần 0,95 GiB/ngày (dùng GiB), chưa tính index, row metadata, binlog/backup. Giữ 90 ngày `PUBLISHED` trên RDS có thể không phù hợp; cân nhắc archive/partition retention theo policy. Tuyệt đối không xóa `NEW`/`CLAIMED` chưa có phương án phục hồi.
+At 1M events/day averaging 1 KiB payload, **raw payload alone** adds ~0.95 GiB/day (`GiB`) before indexes, metadata, binlogs, and backups. Holding 90 days of `PUBLISHED` rows inside transactional RDS bloats OLTP storage—prune or archive to OSS per retention policy, while **never deleting unconfirmed `NEW`/`CLAIMED` rows**.
 
-### 38.2. Billing guardrails
+### 38.2. FinOps Guardrails
 
-- Tag resource theo team/service/env nếu sản phẩm hỗ trợ.
-- Theo dõi cost per 1M processed business events, bao gồm retries.
-- Đặt quota/concurrency, retention và giới hạn payload.
-- Dùng OSS archive khi phù hợp thay vì RDS giữ audit payload vô thời hạn.
-- Đo auto-scaling actual utilization, không mở max replicas vô điều kiện.
-- Cân nhắc chi phí egress/cross-region cho disaster recovery.
+- Tag cloud resources by team, service, and environment where supported.
+- Track cost per 1M verified business events including retries.
+- Enforce concurrency caps, retention limits, and payload budgets.
+- Archive cold audit payloads to OSS instead of live OLTP RDS tables.
+- Audit actual autoscaler utilization instead of granting unlimited `maxReplicas`.
+- Factor cross-Region egress into DR designs.
 
-## 39. Bảo mật, tenant isolation và dữ liệu nhạy cảm
+## 39. Security, Tenant Isolation, and Sensitive Data
 
-Một hệ thống event-driven phân phối dữ liệu sang nhiều consumers, khiến quyền truy cập cần được thiết kế cẩn thận.
+Event pipelines broadcast state widely across services, amplifying access-control risks.
 
-### 39.1. Layers cần bảo vệ
+### 39.1. Security Layers
 
-- **VPC/private connectivity:** RDS, RocketMQ endpoint và workloads trong network được quản lý; kiểm soát security groups/allowlists/VPC routes theo khả năng.
-- **RAM và credential:** producer/consumer dùng identity/ACL được hỗ trợ; least privilege theo topic/group, không dùng root/account-wide AccessKey.
-- **TLS:** nếu endpoint hỗ trợ/đòi hỏi, bật encryption in transit và certificate validation.
-- **At-rest encryption:** RDS backup/storage, message persistence và archive theo khả năng edition/KMS.
-- **Payload minimization:** không phát PII, secrets, payment credentials cho mọi subscriber.
-- **Tenant authorization:** nhận tenant ID từ trusted context và kiểm tra ownership khi consumer gọi DB, không tin payload từ nguồn chưa xác thực.
-- **Schema validation:** reject malformed/malicious inputs, giới hạn payload size.
-- **Audit:** producer/consumer identity, schema version, event ID, status và change history.
-- **Retention/data deletion:** cần tính tới broker/DLQ/outbox/OSS/archive khi xử lý yêu cầu xóa theo quy định.
+- **VPC / private endpoints:** keep RDS, RocketMQ endpoints, and apps in managed private networks with tight SGs, allowlists, and routes.
+- **RAM and credentials:** assign least-privilege per-topic/per-group identities and ACLs—never root/account-wide AccessKeys.
+- **TLS:** enable transport encryption and strict certificate validation where supported.
+- **Encryption at rest:** protect RDS backups/storage, broker persistence, and archives with KMS where supported.
+- **Payload minimization:** strip unnecessary PII, secrets, and payment credentials before publishing.
+- **Tenant authorization:** bind `tenant_id` from verified caller context and verify ownership at consumer DB writes.
+- **Schema validation:** enforce payload sizes and schemas to block malformed/malicious injections.
+- **Auditing:** log producer/consumer identities, schema versions, `event_id`s, statuses, and config changes.
+- **Deletion / retention compliance:** account for brokers, DLQs, outboxes, and OSS archives when honoring data-deletion mandates.
 
-### 39.2. Không để event là cổng vượt kiểm soát nghiệp vụ
+### 39.2. Never Let Broker ACLs Bypass Business Authorization
 
-Consumer không nên nhận `InventoryReserved` từ bất kỳ publisher có quyền gửi topic và lập tức xác nhận shipping nếu nó cần đối chiếu order state. Có thể dùng signature/authorization/trusted source/routing rules tùy kiến trúc, nhưng cốt lõi là **validate event origin và business invariants**.
+A shipping consumer should not blindly ship orders upon seeing `InventoryReserved` from any authorized publisher if order invariants forbid it—validate origin, signatures/routing where applicable, and authoritative state.
 
-### 39.3. Thay credentials khi worker đang gửi
+### 39.3. Credential Rotation Mid-Flight
 
-Credential rotation có thể gây publish failure/retry. Lên kế hoạch rotation, verify new credentials, alert auth failures và bounded backoff. Không khắc phục bằng cách mở public broker hoặc cấp wildcard permissions.
+Unplanned rotations disrupt live publishers and consumers; coordinate dual-user rollouts, monitor auth failures, bound retries, and never bypass broken rotations by opening public brokers or wildcard permissions.
 
-## 40. HA/DR đa Zone và đa Region
+## 40. Multi-Zone and Multi-Region HA/DR
 
-Hãy xem riêng các failure domains:
+Inspect each failure domain explicitly:
 
-| Failure | Hệ quả có thể có | Phục hồi |
-| --- | --- | --- |
-| Spring Boot API process crash | Request outcome không rõ | HTTP idempotency key + RDS authoritative check |
-| RDS primary failover | Transactions có thể bị abort, connections reset | Retry DB transactions đúng boundary, verify commit |
-| Relay crash | Lease timeout, duplicate publish | Reclaim + consumer inbox |
-| Broker unavailable | Outbox backlog hoặc transactional prepare fail | Backpressure/restore broker connectivity |
+| Failure | Potential impact | Recovery |
+|---|---|---|
+| Spring Boot API crash | Caller gets ambiguous response | HTTP `Idempotency-Key` + authoritative RDS lookup |
+| RDS primary failover | Open TXs abort, connections reset | Retry TX at safe boundaries; verify commits |
+| Relay crash | Lease expires; duplicate sends | Reclaim lease + consumer inbox |
+| Broker outage | Outbox grows or half-sends fail | Backpressure + reconnect once healthy |
 | Consumer crash | Message redelivery | Inbox + local transaction |
-| Read replica lag | Stale checker/business read | Authoritative reads for correctness |
-| OSS/BI outage | Analytics chậm | Replay/rebuild theo event archive |
-| Zone outage | Nhiều components bị ảnh hưởng | HA topology/data replication theo edition |
-| Region outage | App/RDS/broker/identity/network cùng ảnh hưởng | Cross-region DR plan với consistency/RPO |
-| Operator xóa outbox chưa publish | Mất ý định event | Restore/reconcile từ business truth |
+| Read replica lag | Stale checkers / lookups | Route correctness checks to primary |
+| OSS / BI outage | Delayed analytics | Replay/rebuild from archives |
+| Zone outage | Multi-component disruption | Multi-AZ HA + sync/async replication per edition |
+| Region outage | Compute, RDS, MQ, identity, network down | Cross-region DR plan matching RPO/RTO |
+| Accidental purge of unsent outbox rows | Lost publish intent | Restore/reconcile from business orders |
 
-**Multi-AZ HA không tương đương RPO=0 đa Region.** Nếu RDS phục hồi về thời điểm cũ trong DR Region, outbox và broker có thể chứa tập events khác; cần reconciliation, version và idempotency. Không chỉ chuyển DNS rồi coi hệ thống nhất quán.
+**Multi-AZ HA does not equal cross-Region zero-RPO.** If a DR Region restores RDS to an earlier point-in-time while broker replication holds slightly different events, reconcile versions and idempotency explicitly—never merely flip DNS and declare consistency.
 
-### 40.1. DR cần replay/reconcile từ business truth
+### 40.1. Cross-Region DR Requires Reconciliation from Business Truth
 
-Kịch bản Region A RDS đã commit `OrderCreated` nhưng Region B chưa có row, trong khi broker B nhận event qua replication riêng: consumer có thể xử lý order không tồn tại ở database B. Hoặc ngược lại, RDS B có order nhưng broker B thiếu event. Phải thiết kế phương án restore **đồng bộ logical cutoff**, event replay và idempotent reconciliation.
+If Region A's RDS committed `OrderCreated` and replicated the event to Region B's broker ahead of DB replication, Region B consumers receive an order absent from DB B (or vice versa). Plan **consistent cutoffs, ordered replays, and idempotent reconciliation**.
 
-## 41. Runbook: outbox backlog tăng
+## 41. Runbook: Rising Outbox Backlog
 
-### 41.1. Nhận diện
+### 41.1. Triage
 
-1. Ghi thời điểm UTC, Region, RDS instance, broker instance, topic, app/relay versions.
-2. Kiểm tra `NEW`, `RETRY`, `CLAIMED` quá hạn, `BLOCKED`, oldest age.
-3. Xem relay heartbeat, producer connection/auth/quota errors.
-4. Đo RDS CPU/IO/locks/storage và slow queries.
-5. Đo broker queue health và consumer backlog.
-6. Xác định first bad event/schema version và mọi change tickets gần đây.
+1. Record UTC timestamp, Region, RDS/broker instances, topics, and app/relay versions.
+2. Inspect counts of `NEW`, `RETRY`, expired `CLAIMED`, `BLOCKED`, and oldest pending age.
+3. Check relay heartbeats and producer connection/auth/quota errors.
+4. Check RDS CPU/IOPS/locks/storage and slow queries.
+5. Inspect broker health and consumer lag.
+6. Identify the earliest failing event, `schemaVersion`, and recent change tickets.
 
-### 41.2. Ổn định
+### 41.2. Stabilization
 
-- Nếu producer credentials hết hạn, khôi phục đúng quyền, không dùng account root.
-- Nếu broker outage, giảm retry storm bằng backoff/jitter và policy xử lý traffic.
-- Nếu RDS quá tải, giảm poll batch/concurrency, ưu tiên business writes.
-- Nếu poison payload, chuyển event `BLOCKED` và tạo incident, giữ audit.
-- Nếu reclaim lease không làm việc, sửa state/timeout logic theo review, không xóa hết hàng tồn.
-- Nếu backlog gần full storage, thực hiện capacity/flow-control plan, không xóa unsent events.
+- On expired credentials, rotate/restore least-privilege identities (never root).
+- On broker outages, curb retry storms with backoff/jitter and ingress throttling.
+- On RDS overload, shrink relay poll batches/concurrency to prioritize live OLTP orders.
+- Move poison payloads to `BLOCKED`, file incidents, and preserve audits.
+- Fix broken lease/reclaim timers deliberately—never clear pending backlogs by deletion.
+- Enforce ingress backpressure ahead of storage exhaustion; never purge unsent events.
 
-### 41.3. Khôi phục
+### 41.3. Recovery
 
-1. Đặt tốc độ drain backlog tối đa không vượt broker/consumer capacity.
-2. Kiểm tra event IDs ổn định, duplicates được dedup.
-3. Đo end-to-end lag qua consumer DB effect.
-4. Xác minh không còn gaps theo aggregate IDs/versions.
-5. Ghi số events xử lý, thời gian, chi phí, event blocked còn lại.
-6. Sau sự cố, kiểm tra SLO/RPO và root cause.
+1. Cap backlog drain rates inside broker and consumer limits.
+2. Confirm `event_id`s stay intact and duplicates deduplicate cleanly.
+3. Monitor end-to-end lag to consumer DB commits.
+4. Verify zero `aggregateVersion` gaps remain.
+5. Record drained counts, recovery duration, cost, and remaining `BLOCKED` items.
+6. Audit SLO/RPO compliance and root cause post-incident.
 
-## 42. Runbook: consumer xử lý trùng hoặc sai thứ tự
+## 42. Runbook: Duplicate or Out-of-Order Consumer Effects
 
-### 42.1. Duplicate side effect
+### 42.1. Duplicate Side Effects
 
-1. Xác định đó là **duplicate delivery cùng event ID** hay hai event IDs khác nhau cho cùng business operation.
-2. Kiểm tra inbox unique key và transaction boundary.
-3. Xem consumer ACK timing; có ACK trước DB commit không?
-4. Kiểm tra external API idempotency key có ổn định không.
-5. Với payment/inventory, làm reconciliation từ ledger/DB truth.
-6. Không chỉ xóa duplicate broker messages rồi tuyên bố sự cố đã giải quyết.
+1. Determine whether repeats share **one `event_id`** or carry two `event_id`s for one business action.
+2. Audit `consumer_inbox` unique constraints and transaction boundaries.
+3. Verify consumer ACKs happen strictly *after* DB commits.
+4. Confirm external API idempotency keys stay deterministic across retries.
+5. Reconcile payments and inventory directly against authoritative ledgers.
+6. Never simply purge duplicate broker records and close the ticket.
 
-### 42.2. Out-of-order
+### 42.2. Out-of-Order Execution
 
-1. Đọc aggregate IDs/versions và event IDs.
-2. Kiểm tra routing/partition/queue/producer concurrency.
-3. Đánh giá consumer state last-version và gaps.
-4. Nếu event cũ, no-op nếu contract cho phép.
-5. Nếu thiếu event trung gian, defer + replay/reconcile từ outbox/source.
-6. Không upsert version thấp hơn lên state mới chỉ để “hết lỗi”.
+1. Inspect `aggregate_id`, `aggregate_version`, and `event_id` history.
+2. Check routing keys, partition/queue assignments, and relay/producer concurrency.
+3. Check consumer `last_processed_version` and missing predecessors.
+4. Drop truly stale snapshots safely if contract allows.
+5. For missing predecessors, defer and replay/reconcile from outbox/source.
+6. Never overwrite newer state with older versions merely to silence errors.
 
-## 43. Runbook: RocketMQ transaction check UNKNOWN kéo dài
+## 43. Runbook: Prolonged RocketMQ `UNKNOWN` Checkbacks
 
-1. Ghi half/transaction ID, event ID, producer group/instance/version và broker state theo API được hỗ trợ.
-2. Kiểm tra local RDS transaction evidence trên authoritative endpoint.
-3. Xem checker exceptions/timeouts và broker checkback counters.
-4. Phân biệt **COMMITTED**, **ABORTED** và **IN_PROGRESS/UNCERTAIN** có bằng chứng.
-5. Không kết luận rollback chỉ vì read replica không thấy row.
-6. Kiểm tra checker registration/lifecycle khi producer process thay đổi.
-7. Đối chiếu check timeout/retry limits với tài liệu RocketMQ edition/version.
-8. Nếu giao dịch đã commit mà message không còn khả năng commit vì hết cơ chế, xây reconciliation/re-publish an toàn với **stable event ID**, consumer idempotency.
-9. Nếu không thể xác định, báo incident và quyết định theo data owner, không đoán.
-10. Lưu postmortem và bổ sung monitoring/DR.
+1. Record half/transaction IDs, `event_id`, producer group/instance/version, and broker state via supported APIs.
+2. Query local RDS transaction evidence against the authoritative primary endpoint.
+3. Inspect checker exceptions, timeouts, and broker checkback metrics.
+4. Classify definitively into `COMMITTED`, `ABORTED`, or `IN_PROGRESS`/`UNCERTAIN`.
+5. Never conclude rollback because a read replica lacked the row.
+6. Confirm transaction checker registration/lifecycle across restarts.
+7. Cross-check broker timeout/checkback ceilings in exact RocketMQ version docs.
+8. If an order committed after broker checkback windows expired, reconcile and republish safely with the **same stable `event_id`** for idempotent consumers.
+9. Escalate indeterminate cases to data owners—never guess.
+10. Record postmortem and harden monitoring/DR.
 
-Không giả định operator có thể sửa trạng thái half message tùy ý bằng Redis/RocketMQ shell; dùng API/control plane được nhà cung cấp hỗ trợ và quyền phê duyệt.
+Never attempt ad-hoc broker metadata edits via raw shells; use provider APIs/console under change control.
 
-## 44. Runbook: DLQ, replay và khôi phục sau retention
+## 44. Runbook: DLQ, Replay, and Recovery After Retention Expiry
 
-1. Xác định topic, group, message IDs, retry counts, DLQ retention.
-2. Phân loại lỗi theo schema/permissions/business/permanent/transient.
-3. Xây bản sửa consumer/adapter, test với synthetic message cùng schema.
-4. Chọn scope replay có giới hạn (event IDs và range), có approval.
-5. Xác minh consumer inbox/business idempotency còn đủ retention.
-6. Kiểm tra ordering/aggregate_version khi đưa event cũ vào stream mới.
-7. Dry-run hoặc replay một nhóm rất nhỏ trên lab.
-8. Giám sát DB writes, duplicates no-op, p95, outbox/DLQ lag.
-9. Nếu broker retention đã hết, tìm authoritative RDS/outbox/archive có thể tái tạo event đúng contract.
-10. Lưu replay run ID, operator, before/after counts và reconciliation outcome.
+1. Identify topic, group, message IDs, retry counts, and DLQ retention bounds.
+2. Classify failures: schema, auth, business rejection, permanent bug, or transient outage.
+3. Patch consumers/adapters and verify against synthetic matching schemas.
+4. Scope approved replays tightly by `event_id` and time range.
+5. Verify consumer inbox and business idempotency cover the replay age.
+6. Guard `aggregate_version` ordering when injecting aged events.
+7. Dry-run or test a minimal batch in staging/lab.
+8. Monitor DB writes, no-op skips, p95, and outbox/DLQ lag.
+9. If broker retention expired, reconstruct events strictly matching schema contracts from authoritative RDS/outbox/OSS archives.
+10. Log replay run IDs, operators, before/after counts, and reconciliation verification.
 
-**Không bao giờ giả định có thể khôi phục message sau khi retention hết nếu không lưu nguồn sự kiện khác.** Outbox retention policy và event archives cần gắn với recovery objectives.
+**Never assume expired broker messages are recoverable without an external source of truth.** Align outbox/archive retention directly with recovery objectives.
 
-## 45. Lab 1 — Atomic order + outbox trong RDS
+## 45. Lab 1 — Atomic Order + Outbox in RDS
 
-**Môi trường:** MySQL 8.x lab hoặc RDS test được cấp quyền, ứng dụng Spring Boot, dữ liệu giả. Không dùng production orders/payment. Nếu không có quyền dùng RocketMQ, phần này vẫn thực hiện được bằng RDS local transaction.
+**Environment:** authorized MySQL 8.x lab or test RDS, Spring Boot app, synthetic data—zero production orders/payments. Works with local RDS transactions even without live RocketMQ access.
 
-### 45.1. Chuẩn bị
+### 45.1. Steps
 
-1. Tạo `orders` và `outbox_events` theo DDL mục 14 trong schema lab.
-2. Thêm unique key/business idempotency policy cho order request khi phù hợp.
-3. Chạy `createOrder` với 1 đơn synthetic.
-4. Kiểm tra có đúng một order và một outbox event tương ứng.
-5. Tạo lỗi khi insert outbox trong cùng transaction, thử lại.
-6. Xác minh rollback cả order và outbox.
-7. Ngắt application process ngay sau DB commit; kiểm tra event vẫn còn `NEW`.
+1. Create `orders` and `outbox_events` per Section 14 DDL inside the lab schema.
+2. Add unique constraints / HTTP idempotency policy for order creation as appropriate.
+3. Run `createOrder` for 1 synthetic order.
+4. Verify exactly 1 order row and 1 `outbox_events` row exist.
+5. Force an outbox insert error inside the same transaction and re-run.
+6. Confirm both `orders` and `outbox_events` rolled back cleanly.
+7. Terminate the app right after DB commit; verify the event remains `NEW`.
 
-### 45.2. Truy vấn kiểm tra
+### 45.2. Verification Queries
 
 ```sql
 SELECT o.id, o.status, e.event_id, e.event_type, e.status
@@ -1528,251 +1525,250 @@ FROM outbox_events
 GROUP BY status;
 ```
 
-Kết quả nên có `NEW` sau commit nhưng trước publisher chạy. Nếu order commit mà outbox không có, lab phải báo fail.
+Unpublished rows must read `NEW` post-commit prior to relay startup. Any committed order lacking its outbox row fails the lab.
 
-### 45.3. Bằng chứng nộp
+### 45.3. Required Evidence
 
-- SQL schema, transaction code.
-- One-to-one logical mapping order/version/event ID.
-- Before/after rollback output và exception type.
-- Không có broker call trong business transaction.
-- Giải thích tại sao event có thể được publish muộn nhưng không mất ý định do app crash.
+- DDL and transaction code.
+- 1:1 mapping across order, version, and `event_id`.
+- Pre/post-rollback output and exception details.
+- Confirmation of zero broker calls inside the DB transaction.
+- Explanation of how publish intent survives process crashes.
 
-## 46. Lab 2 — Relay crash, retry và duplicate publish
+## 46. Lab 2 — Relay Crash, Retries, and Duplicate Publishes
 
-**Môi trường:** broker test RocketMQ instance hoặc fake publisher có thể mô phỏng ACK; không gây lỗi trên broker production.
+**Environment:** lab RocketMQ instance or mock publisher capable of simulating ACKs—never disrupt production brokers.
 
-### 46.1. Kịch bản
+### 46.1. Scenario
 
-1. Ghi 20 outbox events `NEW` vào RDS lab.
-2. Relay claim batch bằng transaction ngắn; commit lease.
-3. Publish events với stable `event_id`.
-4. Cố ý cho relay crash **sau broker ACK nhưng trước mark PUBLISHED**.
-5. Quan sát row còn `CLAIMED` hoặc được reclaim thành retry.
-6. Sau lease expiry, chạy relay khác để publish lại.
-7. Xác nhận cùng `event_id` được giữ nguyên.
-8. Consumer inbox thấy duplicate và chỉ thực hiện DB effect một lần.
-9. Quan sát `attempt_count`, backlog oldest age, broker publish count.
-10. Cleanup all test rows sau khi giữ audit kết quả.
+1. Seed 20 `NEW` outbox rows in lab RDS.
+2. Relay claims a batch in a short transaction and commits its lease.
+3. Publish events carrying stable `event_id`s.
+4. Simulate a relay crash **after broker ACK but prior to marking `PUBLISHED`**.
+5. Observe rows left `CLAIMED` until lease expiry transitions them to retryable.
+6. After lease expiry, run a second relay to republish.
+7. Confirm identical `event_id`s are preserved.
+8. Confirm the consumer inbox catches duplicates and mutates DB state once.
+9. Track `attempts`, oldest backlog age, and broker receive counts.
+10. Clean up test rows after capturing evidence.
 
-### 46.2. Kết quả mong đợi
+### 46.2. Expected Outcome
 
-**Không có event bị bỏ quên vĩnh viễn**, nhưng số lần broker nhận event có thể lớn hơn 1. Việc consumer effect chỉ một lần phải được chứng minh bằng DB queries/inbox, không chỉ bằng log “duplicate skipped”.
+**Zero events are forgotten**, even though broker deliveries exceed 1. Prove single business effects via DB queries on `inventory`/`inbox`, not merely "skipped duplicate" log lines.
 
-## 47. Lab 3 — Idempotent consumer với event trùng
+## 47. Lab 3 — Idempotent Consumer Under Duplicate Events
 
-Dùng RDS lab tạo bảng `consumer_inbox` và `inventory`.
+Provision `consumer_inbox` and `inventory` in lab RDS.
 
-### 47.1. Test cases
+### 47.1. Test Cases
 
-| Test | Kết quả kỳ vọng |
-| --- | --- |
-| Event E mới, kho đủ | Trừ số lượng đúng 1 lần và ghi inbox |
-| Gửi E cùng event ID lại | ACK/no-op, inventory không đổi |
-| DB exception trước commit | Cả inbox và inventory rollback |
-| Consumer crash sau DB commit trước ACK | Redelivery, inbox no-op |
-| Event E' khác ID nhưng cùng order | Business key/operation constraint phải ngăn duplicate khi cần |
-| Stock không đủ | Durable business rejection, không retry vô hạn |
-| Event out-of-order | Version policy phát hiện gap/stale |
-| Read replica lag | Không coi absence là dữ liệu gốc không tồn tại |
-| Nhiều consumer instances | Unique constraint chống race dưới concurrent handling |
+| Case | Expected outcome |
+|---|---|
+| New event `E`, sufficient stock | Stock deducts once; inbox records `E` |
+| Repeat delivery of `E` (same `event_id`) | No-op/ACK; stock unchanged |
+| DB exception pre-commit | Both inbox and stock roll back |
+| Crash after DB commit, before ACK | Redelivery treated as inbox no-op |
+| Event `E'` (different ID, same order) | Business key/constraint blocks repeat side effect |
+| Insufficient stock | Durable rejection recorded; no infinite retry |
+| Out-of-order version | Version guard flags gap or stale event |
+| Lagging read replica | Absence never treated as authoritative non-existence |
+| Concurrent consumers | Unique constraints defeat race conditions |
 
-### 47.2. Không lấy unit test mock làm kết luận
+### 47.2. Never Rely Purely on Mocked Unit Tests
 
-Unique constraints, transaction commit/rollback và lock behavior chỉ được kiểm chứng đủ bằng integration tests chạy trên engine tương thích. Một `Mockito.verify(repository).save()` không chứng minh DB effect exactly once.
+Unique constraints, transaction rollbacks, and row locks require real engine integration tests—`Mockito.verify(repository).save()` never proves DB-level exactly-once protection.
 
-## 48. Lab 4 — RocketMQ transactional message và checkback
+## 48. Lab 4 — RocketMQ Transactional Messages and Checkbacks
 
-**Điều kiện:** tổ chức cấp RocketMQ instance lab **hỗ trợ transactional messages**, producer SDK/version được phê duyệt và docs tương ứng. Nếu không có feature/permission, mô tả test cases dưới dạng sơ đồ thay vì chạy lệnh bất hợp lệ.
+**Preconditions:** lab RocketMQ instance **supporting transactional messages**, approved SDK version, and matching docs. If unavailable, document flow diagrams and scenarios rather than running unsupported commands.
 
 ### 48.1. Checklist
 
-1. Xác minh topic type/producer group/instance edition và capability.
-2. Định nghĩa event ID, business transaction evidence và transaction checker.
-3. Half message được broker chấp nhận theo SDK flow.
-4. Simulate local DB commit → quyết định COMMIT, consumer nhận event.
-5. Simulate local DB rollback → quyết định ROLLBACK, consumer không nhận event như committed.
-6. Simulate producer crash sau local commit trước final decision → checker đọc RDS và phục hồi.
-7. Simulate RDS checker timeout → UNKNOWN, không rollback sai.
-8. Simulate stale replica → xác minh policy authoritative read.
-9. Đo số checks, elapsed time, unresolved states và broker limits.
-10. Sau test, xác minh không có duplicate business effect, record result.
+1. Confirm topic type, producer group, edition, and transactional capability.
+2. Define `event_id`, durable TX evidence, and transaction checker.
+3. Verify half-message acceptance per SDK.
+4. Test local DB commit → `COMMIT` → consumer receives event.
+5. Test local DB rollback → `ROLLBACK` → consumers never see event.
+6. Simulate producer crash after DB commit before decision → checker queries RDS and commits.
+7. Simulate checker DB timeout → returns `UNKNOWN`, never false `ROLLBACK`.
+8. Simulate stale replica → verify authoritative primary reads.
+9. Measure checkback counts, elapsed timing, unresolved limits, and broker caps.
+10. Verify zero duplicate business effects and archive results.
 
-**Không tự mô phỏng bằng cách xóa metadata broker hoặc kill instance cloud thật.** Dùng SDK transaction callback/fault injection hợp lệ trong môi trường test riêng.
+**Never corrupt broker metadata or kill shared cloud instances**—use clean SDK fault injection in an isolated lab.
 
-## 49. Lab 5 — Broker outage, backpressure và DLQ
+## 49. Lab 5 — Broker Outages, Backpressure, and DLQ
 
-### 49.1. Broker outage
+### 49.1. Broker Outage
 
-1. Tạo load synthetic 100 events/s trong lab.
-2. Chặn kết nối publisher qua test adapter/proxy có kiểm soát; không phá shared broker.
-3. Quan sát API vẫn có thể commit RDS+outbox theo policy.
-4. Đo tốc độ tăng backlog và disk/storage headroom.
-5. Bật lại broker, drain bằng tốc độ giới hạn.
-6. Đo p95 `commit-to-publish` và `commit-to-process`.
-7. Kiểm tra không có message bị mất và duplicated effects được no-op.
+1. Generate synthetic 100 events/s lab load.
+2. Block publisher egress via a controlled test proxy/adapter without harming shared brokers.
+3. Verify APIs keep committing RDS + outbox cleanly per policy.
+4. Measure backlog growth rate and RDS storage headroom.
+5. Restore broker connectivity and drain under rate caps.
+6. Measure p95 `commit-to-publish` and `commit-to-process`.
+7. Confirm zero lost events and clean duplicate no-ops.
 
-### 49.2. Poison event và DLQ
+### 49.2. Poison Events and DLQ
 
-1. Gửi payload không đúng schema vào topic test theo cơ chế được phép.
-2. Consumer reject có reason code.
-3. Theo retry policy/version, sự kiện có thể đến DLQ.
-4. Alert DLQ growth và xác định owner.
-5. Sửa schema adapter/consumer trên lab.
-6. Replay đúng event ID, xác minh inbox/business state.
-7. Không tăng retry vô hạn hoặc xóa message trước khi reconcile.
+1. Publish an invalid-schema payload to a test topic safely.
+2. Consumer rejects with explicit reason codes.
+3. Verify arrival in DLQ per retry/retention config.
+4. Trigger DLQ growth alerts and assign owner.
+5. Patch consumer/adapter schema handling in lab.
+6. Replay keeping stable `event_id`; confirm inbox/state accuracy.
+7. Never enable infinite retries or delete un-reconciled failures.
 
-### 49.3. Đo chi phí giả định
+### 49.3. Hypothetical Cost Measurement
 
-Ghi số events, số attempts, số message deliveries, CPU relay/consumer, RDS operations, broker resource usage, logs. Dùng billing/quota thật nếu có, không tự gán đơn giá Alibaba Cloud.
+Track event volumes, publish attempts, deliveries, relay/consumer CPU, RDS ops, broker metrics, and log volumes against live billing meters rather than inventing unit prices.
 
-## 50. Production checklist
+## 50. Production Checklist
 
-- [ ] Rõ source of truth cho business transaction và event.
-- [ ] Đã đánh giá dual-write failure windows.
-- [ ] Nếu dùng RocketMQ transactional message: xác minh instance/topic/SDK hỗ trợ.
-- [ ] Transaction checker truy vấn durable authoritative state, không dựa RAM.
-- [ ] Checker phân biệt COMMITTED, ABORTED và UNKNOWN, không rollback mù.
-- [ ] Biết timeout/recheck limits, alert unresolved transactions.
-- [ ] Nếu dùng outbox: business row và event row trong **cùng RDS local transaction**.
-- [ ] Không có broker send trực tiếp trước commit trong outbox business method.
-- [ ] Stable `event_id`, `aggregate_id`, `aggregate_version` và `schema_version`.
-- [ ] HTTP/API idempotency key cho client retries khi business cần.
-- [ ] Outbox schema có indexes, status, attempt, lease, timestamps và error codes phù hợp.
-- [ ] Relay có một execution owner và không giữ DB transaction khi gọi broker.
-- [ ] Relay mark published chỉ sau broker ACK, không trước.
-- [ ] Relay xử lý uncertain ACK, crash, lease expiry và duplicate.
-- [ ] Có strategy cho poison outbox events và backlog disk growth.
-- [ ] Có consumer inbox/business idempotency trong cùng local DB transaction.
-- [ ] Consumer ACK sau DB commit; DB failure phải retry theo SDK contract.
-- [ ] Không coi inbox đủ bảo vệ HTTP/payment/email side effects ngoài DB.
-- [ ] Với money, có provider idempotency key, ledger/reconciliation.
-- [ ] Với inventory, có unique reservation/business key và stock invariant.
-- [ ] Routing/consumer group/fan-out được test với broker edition thật.
-- [ ] Per-aggregate ordering/version gaps/out-of-order có policy.
-- [ ] Event schema versioning/compatibility/PII minimization được review.
-- [ ] Topic/broker/inbox/outbox/DLQ retention khớp replay horizon.
-- [ ] Retry bounded, backoff/jitter, không có retry storm.
-- [ ] DLQ có owner, alert, playbook và replay authorization.
-- [ ] Outbox pending count/oldest age được đo, không bỏ các events chưa publish.
-- [ ] End-to-end business SLI đo từ RDS commit tới consumer effect.
-- [ ] Có correlation ID, metrics và traces không lộ PII.
-- [ ] Tài nguyên RDS/broker/relay/consumer có capacity headroom và guardrails.
-- [ ] VPC/private endpoint, RAM/ACL, TLS/secrets theo least privilege.
-- [ ] Backup/restore/DR plan bao gồm DB/outbox/broker/consumer state.
-- [ ] Đã test crash ở mọi điểm trước/sau DB commit, broker ACK và consumer ACK.
-- [ ] Đã test broker outage và RDS failover trên staging.
-- [ ] Có chi phí dự toán messaging, DB storage/indexes, retries, logs, DR.
-- [ ] Không khẳng định exactly-once end-to-end khi chỉ có broker ACK hoặc producer transaction.
-- [ ] Có runbook replay/reconcile và ownership khi mất/nhân đôi events.
+- [ ] Identified authoritative sources of truth for business state and events.
+- [ ] Audited all dual-write failure windows.
+- [ ] If using RocketMQ transactional messages: verified instance/topic/SDK support.
+- [ ] Transaction checkers query durable authoritative state, never volatile RAM.
+- [ ] Checkers separate `COMMITTED`, `ABORTED`, and `UNKNOWN` without blind rollbacks.
+- [ ] Documented checkback caps/timeouts and alerted on unresolved transactions.
+- [ ] If using outbox: business row and outbox row share **one local RDS transaction**.
+- [ ] Zero pre-commit broker sends inside outbox business methods.
+- [ ] Stable `event_id`, `aggregate_id`, `aggregate_version`, and `schema_version` enforced.
+- [ ] Client retries guarded with HTTP/API `Idempotency-Key`s where needed.
+- [ ] Outbox DDL includes appropriate indexes, statuses, attempts, leases, timestamps, and error codes.
+- [ ] Relays enforce clear ownership and never hold DB locks across broker I/O.
+- [ ] Relays mark `PUBLISHED` strictly after broker ACK.
+- [ ] Relays handle uncertain ACKs, crashes, lease expiries, and duplicate sends cleanly.
+- [ ] Poison outbox rows and backlog storage growth have explicit policies.
+- [ ] Consumer inboxes/idempotency run inside the same local DB transaction as mutations.
+- [ ] Consumers ACK strictly after DB commits; failures retry per SDK contract.
+- [ ] External HTTP/payment/email calls protected separately beyond the RDS inbox.
+- [ ] Monetary operations pair provider idempotency keys with ledgers and reconciliation.
+- [ ] Inventory reservations enforce unique business keys and stock invariants.
+- [ ] Routing, consumer groups, and fan-out tested on actual target broker editions.
+- [ ] Per-aggregate ordering, gaps, and out-of-order rules explicitly handled.
+- [ ] Schemas versioned cleanly with PII minimization reviewed.
+- [ ] Broker, outbox, inbox, and DLQ retention cover full replay horizons.
+- [ ] Retries bounded with backoff/jitter without retry storms.
+- [ ] DLQs carry owners, alerts, runbooks, and authorized replay controls.
+- [ ] Outbox pending counts/oldest age monitored; unsent events never purged arbitrarily.
+- [ ] E2E business SLIs measure from RDS commit to consumer DB effect.
+- [ ] Correlation IDs, metrics, and traces sanitize all PII.
+- [ ] RDS, broker, relay, and consumer capacities include headroom and guardrails.
+- [ ] VPC/private endpoints, RAM/ACLs, TLS, and secrets adhere to least privilege.
+- [ ] Backup/restore/DR plans align DB, outbox, broker, and consumer reconciliation.
+- [ ] Crash tests executed before and after every DB commit, broker ACK, and consumer ACK boundary.
+- [ ] Broker outages and RDS failovers rehearsed in staging.
+- [ ] Estimated costs covering messaging, DB storage/indexes, retries, logs, and DR.
+- [ ] Zero false claims of system-wide exactly-once from broker ACKs or producer TXs alone.
+- [ ] Replay/reconciliation runbooks and ownership assigned for missing/duplicate events.
 
-## 51. Câu hỏi ôn tập
+## 51. Review Questions
 
-1. Vì sao `@Transactional` trên Spring method không biến RDS + broker thành một transaction?
-2. Hai cách sắp xếp DB commit và broker send gây failure windows gì?
-3. Integration event khác business command như thế nào?
-4. Khi nào một event được coi là “đã xảy ra”?
-5. RocketMQ half message là gì và khi nào consumer có thể nhìn thấy?
-6. COMMIT/ROLLBACK/UNKNOWN trong transaction message khác nhau ra sao?
-7. Vì sao checker không được dựa vào Java Map nằm trong RAM?
-8. Vì sao checker query read replica lag có thể trả quyết định sai?
-9. Nếu producer crash sau RDS commit trước broker final decision, làm sao phục hồi?
-10. Những giới hạn của RocketMQ transaction message cần đọc theo SDK/edition nào?
-11. Transactional outbox bảo đảm atomicity tại ranh giới nào?
-12. Vì sao outbox không bảo đảm broker chỉ nhận một lần?
-13. Tại sao relay mark published trước ACK có thể làm mất event?
-14. Tại sao relay mark published sau ACK vẫn có duplicate?
-15. `FOR UPDATE SKIP LOCKED` giúp gì và giới hạn gì?
-16. Lease expiry có thể làm hai relay gửi cùng event không?
-17. Polling outbox và CDC/binlog khác nhau thế nào?
-18. Khi nào cần business idempotency ngoài event ID?
-19. Consumer inbox cần nằm trong transaction nào?
-20. Vì sao ACK message trước DB commit tạo nguy cơ mất business effect?
-21. Nếu payment provider timeout sau charge, retry thế nào?
-22. Vì sao retry `INCR`/reserve stock mù có thể gây double effect?
-23. Outbox retention và inbox retention liên quan replay horizon ra sao?
-24. DLQ khác broker retry như thế nào?
-25. Vì sao một message được replay sau 30 ngày có thể nguy hiểm?
-26. Vì sao aggregate_version không tự đảm bảo broker ordering?
-27. Consumer xử lý version gap thế nào khi event là delta?
-28. Khi nào dùng saga/compensation thay DB rollback?
-29. Outbox có cho phép API tiếp tục hoạt động khi broker outage không?
-30. Broker outage kéo dài có thể làm RDS gặp vấn đề gì?
-31. SLI end-to-end cần mẫu số bắt đầu từ đâu?
-32. Tại sao publish lag và processing lag khác nhau?
-33. Multi-AZ có đồng nghĩa zero-data-loss multi-Region không?
-34. Khi RDS DR restore về thời điểm cũ, event stream phải reconcile ra sao?
-35. Vì sao không log PII trong event key/trace?
-36. Có thể chuyển outbox sang Kafka hoặc EventBridge không, cần thay gì?
-37. Vì sao chạy hai consumers cùng group có thể không tạo fan-out theo kỳ vọng?
-38. Một poison event cần được xử lý thế nào để không làm mất dữ liệu?
-39. Phân biệt duplicate delivery và duplicate business operation.
-40. Chứng cứ nào đủ để nói inventory chỉ bị trừ đúng một lần?
+1. Why can't Spring's `@Transactional` make RDS + message broker commits atomic together?
+2. Which two failure windows appear under naive DB-then-send vs. send-then-DB ordering?
+3. How does an integration event differ from a business command?
+4. When is a business event truly considered "having occurred"?
+5. What is a RocketMQ half message, and when does it become visible to consumers?
+6. How do `COMMIT`, `ROLLBACK`, and `UNKNOWN` behave in transactional messages?
+7. Why must a transaction checker never trust an in-memory Java `Map`?
+8. Why can querying a lagging read replica inside a checker cause data loss?
+9. When a producer crashes after local commit before finalizing the broker decision, how does RocketMQ recover?
+10. Which SDK/edition limits must be checked before choosing RocketMQ transactional messages?
+11. At what exact boundary does a transactional outbox guarantee atomicity?
+12. Why doesn't an outbox guarantee the broker receives an event at most once?
+13. Why does marking `PUBLISHED` before broker ACK risk losing events?
+14. Why does marking `PUBLISHED` *after* broker ACK still allow duplicates?
+15. What problem does `FOR UPDATE SKIP LOCKED` solve, and what are its limits?
+16. How can lease expiry let two relays emit the same event?
+17. Contrast polling outbox relays with CDC/binlog streaming.
+18. When is a business idempotency key needed in addition to `event_id`?
+19. Which transaction must wrap inserting into `consumer_inbox`?
+20. Why does consumer ACK before DB commit risk lost business side effects?
+21. How do you retry safely when a payment provider times out after charging?
+22. Why can blindly retrying stock deductions (`available - units`) corrupt inventory?
+23. How must outbox and inbox retention tie to replay horizons?
+24. How do DLQs differ from standard broker retries?
+25. Why can replaying a 30-day-old event become dangerous?
+26. Why doesn't putting `aggregate_version` in a JSON field make the broker deliver in order?
+27. How should consumers handle version gaps when processing delta events?
+28. When should Sagas and compensations replace simple DB rollbacks?
+29. How do outboxes keep APIs accepting writes across broker outages?
+30. What database risk arises during prolonged broker outages with an outbox?
+31. Where must the denominator start for true end-to-end delivery SLIs?
+32. Why do publish lag and processing lag measure separate bottlenecks?
+33. Does multi-AZ HA guarantee zero-data-loss cross-Region DR?
+34. When RDS fails back to a DR snapshot, how must event streams be reconciled?
+35. Why exclude PII from routing keys and trace tags?
+36. Can an outbox publish to Kafka or EventBridge instead of RocketMQ, and what changes?
+37. Why does putting two services in one consumer group break expected fan-out?
+38. How do you isolate a poison event without silently losing business data?
+39. Distinguish duplicate message delivery from duplicate business operations.
+40. What evidence suffices to prove inventory only deducted once per order?
 
-## 52. Đồ án tổng hợp: order-service với transactional outbox và RocketMQ
+## 52. Capstone Project: `order-service` with Transactional Outbox and RocketMQ
 
-**Bối cảnh:** Spring Boot `order-service` chạy trên Alibaba Cloud SAE/ACK/ECS, ghi RDS MySQL. Hệ thống có `inventory-service`, `payment-service` và `analytics-service`. Event được phát qua **Cloud Message Queue for Apache RocketMQ**; báo cáo downstream có thể đi tới OSS/DataWorks. Người dùng cần tạo đơn có thể khôi phục sau broker failure và không trừ kho/charge hai lần.
+**Scenario:** a Spring Boot `order-service` on Alibaba Cloud SAE/ACK/ECS persisting to RDS MySQL, integrated with `inventory-service`, `payment-service`, and `analytics-service` over **Cloud Message Queue for Apache RocketMQ**, with reporting to OSS/DataWorks. Orders must survive broker failures without double-deducting inventory or double-charging buyers.
 
-### 52.1. Yêu cầu thiết kế
+### 52.1. Design Deliverables
 
-1. Vẽ sơ đồ API → RDS orders/outbox → publisher → RocketMQ → 3 consumer groups.
-2. Định nghĩa invariants của order, inventory, payment và analytics.
-3. So sánh lựa chọn RocketMQ transactional message với outbox theo failure windows.
-4. Nếu dùng transactional message, thiết kế durable transaction state và checker.
-5. Nếu dùng outbox, viết DDL `orders`/`outbox_events`, transaction insert và các indexes.
-6. Thiết kế stable event ID, aggregate ID/version và versioned JSON schema.
-7. Viết relay claim/lease/publish ACK/retry/reclaim, nói rõ duplicate windows.
-8. Viết consumer inbox với unique key và local DB transaction.
-9. Thêm HTTP idempotency key cho tạo order.
-10. Thiết kế inventory reservation unique business key và xử lý out-of-stock.
-11. Thiết kế payment provider idempotency, durable state machine và reconciliation.
-12. Thêm event ordering/version strategy cho `OrderCreated/OrderPaid/OrderCancelled`.
-13. Viết retry policy, DLQ alert, poison event workflow và replay runbook.
-14. Định nghĩa timeouts/backpressure cho broker outage kéo dài.
-15. Tạo metrics/outbox oldest age, broker lag, consumer p95, end-to-end SLO.
-16. Thiết kế IAM/ACL/VPC/TLS, data classification và key/credential rotation.
-17. Đánh giá RDS/Message Queue/compute/observability chi phí và capacity.
-18. Viết DR runbook cho RDS failover, broker outage và Region outage.
-19. Thiết kế tests crash **trước/sau mỗi commit và ACK boundary**.
-20. Chứng minh không có missing business events do app crash trong outbox model và không có duplicate DB effect khi replay.
+1. Architecture diagram spanning API → RDS orders/outbox → relay → RocketMQ → 3 consumer groups.
+2. Formal invariants for order, inventory, payment, and analytics.
+3. Trade-off comparison between RocketMQ transactional messages and outbox across every failure window.
+4. Durable transaction evidence + checker design (if selecting transactional messages).
+5. `orders`/`outbox_events` DDL, atomic insert TX, and optimal indexes (if selecting outbox).
+6. Deterministic `event_id`s, `aggregate_id`/`version`, and versioned JSON contracts.
+7. Relay claim/lease/publish-ACK/retry/reclaim flow highlighting duplicate windows.
+8. Consumer inbox unique constraints and local DB transaction logic.
+9. HTTP `Idempotency-Key` enforcement on order creation.
+10. Unique inventory reservation keys and explicit out-of-stock rejection handling.
+11. Payment gateway idempotency, state machine, and reconciliation.
+12. Per-order ordering/version guards across `OrderCreated` / `OrderPaid` / `OrderCancelled`.
+13. Retry policies, DLQ alerts, poison-event triage, and replay runbooks.
+14. Outbox backpressure and timeout ceilings for prolonged broker outages.
+15. Observability covering oldest outbox age, broker lag, consumer p95, and E2E SLOs.
+16. IAM/ACL/VPC/TLS setup, data classification, and secret rotation plans.
+17. Cost and capacity models across RDS, MQ, compute, and observability.
+18. DR runbooks for RDS failovers, broker outages, and full Region loss.
+19. Crash test plan exercising **before/after every DB commit, broker ACK, and consumer ACK boundary**.
+20. Proof demonstrating zero lost events across app crashes and zero duplicate DB effects across replays.
 
-### 52.2. Ma trận nghiệm thu
+### 52.2. Acceptance Matrix
 
-| Kịch bản | Kỳ vọng |
-| --- | --- |
-| Outbox insert fail | Order rollback |
-| RDS commit thành công, app crash | Outbox còn để relay publish |
-| Broker unavailable 15 phút | Backlog có kiểm soát; API policy rõ |
-| Broker ACK mất | Relay có thể gửi trùng; consumer no-op |
-| Relay crash sau send | Reclaim lease; stable event ID |
-| Consumer crash trước DB commit | Rollback inbox/effect, redelivery an toàn |
-| Consumer crash sau DB commit trước ACK | Redelivery, effect không nhân đôi |
-| Hai order requests cùng idempotency key | Một business order/result |
-| Event v3 trước v2 | Không áp version sai và ghi đè state |
-| Payment provider timeout | Provider key + reconcile, không charge mù |
-| DLQ event replay | Đúng schema và không tạo duplicate effect |
-| RDS failover/read replica lag | Checker không rollback sai |
-| Backlog quá capacity | Backpressure/alert, không xóa unsent |
-| Region recovery | Reconcile RDS/outbox/broker/consumer states |
+| Scenario | Expected outcome |
+|---|---|
+| Outbox insert fails | Order rolls back |
+| RDS commits, app crashes | Outbox holds row for relay publication |
+| 15-min broker outage | Bounded backlog; clear API policy |
+| Dropped broker ACK | Relay may re-send; consumer treats as no-op |
+| Relay crashes post-send | Lease reclaims cleanly; `event_id` preserved |
+| Consumer crashes pre-DB commit | Inbox/effect roll back; safe redelivery |
+| Consumer crashes post-commit pre-ACK | Redelivery executes zero extra effects |
+| Two order calls share `Idempotency-Key` | Single business order and result |
+| Event `v3` arrives before `v2` | Never overwrites or corrupts state out of order |
+| Payment gateway timeout | Provider key + reconciliation; never blind-charge |
+| DLQ event replay | Schema-valid with zero duplicate effects |
+| RDS failover / replica lag | Checker never rolls back committed orders |
+| Backlog exceeds headroom | Backpressure/alerts engage; zero deleted unsent rows |
+| Regional recovery | Reconciled RDS, outbox, broker, and consumer state |
 
-**Tiêu chí đạt:** Dữ liệu và event được thiết kế với một điểm commit rõ; có đường phục hồi khi process/broker lỗi, consumers xử lý duplicate an toàn, external side effects có idempotency/reconciliation và không đánh đồng “transactional message” với toàn hệ thống exactly-once.
+**Passing bar:** consistent commit boundary established for state + events, clean recovery across crashes/broker failures, safe duplicate handling on consumers, idempotency/reconciliation on external calls, and no false claims equating broker features with global exactly-once execution.
 
-## 53. Tài liệu chính thức cần đối chiếu
+## 53. Official Documentation to Cross-Check
 
-Trước khi dùng trên Alibaba Cloud production, cần đối chiếu tài liệu đúng **dịch vụ, version/edition, Region và client SDK**:
+Prior to production on Alibaba Cloud, verify documentation matching your **exact service, edition/version, Region, and SDK**:
 
-- **Alibaba Cloud Cloud Message Queue for Apache RocketMQ — Transactional Messages:** half messages, producer flow, local transactions, transaction checker, timeout/checkback limits, retries và topic/instance restrictions.
-- **Alibaba Cloud Message Queue for Apache RocketMQ — SDK 4.x/5.x and client guides:** producer/consumer lifecycle, transaction checker callback syntax, message keys, groups, ordered messages, ACK/retry/DLQ behavior và metrics.
-- **Alibaba Cloud RocketMQ — Instance/Topic/Consumer Group Management:** quotas, throughput, subscriptions, topology, retention và pricing.
-- **Alibaba Cloud ApsaraDB RDS for MySQL/PostgreSQL:** transaction semantics, isolation/locking, `SKIP LOCKED` support, replication/read replicas, PITR/backup và failover.
-- **Alibaba Cloud Data Transmission Service (DTS):** CDC, data synchronization, source checkpoint/binlog retention, supported sinks và replay limitations khi dùng CDC outbox.
-- **Alibaba Cloud Simple Message Queue / EventBridge / Kafka guides:** chọn đúng abstraction, không áp RocketMQ transactions lên mọi product.
-- **Alibaba Cloud RAM/VPC/KMS:** least privilege, secure network access, credentials và encryption.
-- **Alibaba Cloud CloudMonitor/SLS/ARMS/ActionTrail:** queue lag, alarms, traces, audit và usage/cost.
-- **Spring Framework Transaction Management:** `@Transactional` propagation, rollback rules, proxy mechanics, DataSource/transaction managers.
-- **Spring JDBC/JPA / Spring Data:** local transactions, idempotent consumers, JDBC prepared queries và transaction tests.
-- **MySQL Reference Manual / PostgreSQL docs:** row locking, `FOR UPDATE SKIP LOCKED`, unique constraints, transaction isolation và deadlocks.
-- **Microservices patterns — Transactional Outbox / Idempotent Consumer / Saga:** sự khác nhau giữa commit, publish, duplicate handling và compensation theo mô hình kiến trúc.
+- **Alibaba Cloud Message Queue for Apache RocketMQ — Transactional Messages:** half messages, producer lifecycle, local transactions, transaction checkers, checkback limits/timeouts, retries, and topic/instance constraints.
+- **Alibaba Cloud Message Queue for Apache RocketMQ — SDK 4.x/5.x Client Guides:** producer/consumer lifecycles, checker callback syntax, message keys, groups, ordered delivery, ACK/retry/DLQ mechanics, and metrics.
+- **Alibaba Cloud RocketMQ — Instance/Topic/Consumer Group Management:** quotas, TPS, subscriptions, topology, retention, and billing.
+- **Alibaba Cloud ApsaraDB RDS for MySQL/PostgreSQL:** transaction isolation, locking, `SKIP LOCKED` support, replication lag, PITR/backups, and failover.
+- **Alibaba Cloud Data Transmission Service (DTS):** CDC, data sync, checkpoints/binlog retention, supported sinks, and replay constraints for CDC outboxes.
+- **Alibaba Cloud SMQ / EventBridge / Kafka Guides:** match abstractions correctly without mapping RocketMQ transactions blindly across services.
+- **Alibaba Cloud RAM / VPC / KMS:** least privilege, private networking, credentials, and encryption.
+- **Alibaba CloudMonitor / SLS / ARMS / ActionTrail:** queue lag, alarms, traces, audit logs, and usage/billing.
+- **Spring Framework Transaction Management:** `@Transactional` propagation, rollback rules, proxy boundaries, `DataSource`/`TransactionManager` wiring.
+- **Spring JDBC / JPA / Spring Data:** local transactions, idempotent consumers, parameterized queries, integration transaction tests.
+- **MySQL Reference Manual / PostgreSQL Docs:** row locking, `FOR UPDATE SKIP LOCKED`, unique indexes, isolation levels, deadlocks.
+- **Microservices Patterns — Transactional Outbox / Idempotent Consumer / Saga:** distinguishing commits, publishing, deduplication, and compensation cleanly.
 
-**Nguyên tắc cuối cùng:** **“Đã commit database” không tự có nghĩa “đã phát event”; “broker đã nhận event” không tự có nghĩa “consumer chỉ xử lý một lần”.** RocketMQ transactional message giải quyết bằng half message và kiểm tra local transaction; transactional outbox bảo vệ ý định gửi bằng một local RDS transaction. Cả hai vẫn yêu cầu idempotency, giới hạn retry, observability, security và reconciliation để bảo vệ nghiệp vụ khi mọi thứ có thể hỏng đúng vào ranh giới ACK/commit.
-
+**Final Principle:** **"Database committed" does not automatically mean "event published," and "broker accepted event" does not mean "consumers executed once."** RocketMQ transactional messages bridge the producer boundary via half messages and local-transaction checkbacks; transactional outboxes anchor publish intent inside a single local RDS transaction. Both still demand idempotency, bounded retries, observability, security, and reconciliation to safeguard business state whenever failures strike right at commit and ACK boundaries.

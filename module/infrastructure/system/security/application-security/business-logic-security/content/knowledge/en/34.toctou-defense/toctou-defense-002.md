@@ -1,223 +1,223 @@
 # Use time definition
 
-## 1. “Use time” là thời điểm nào?
+## 1. When is “use time”?
 
-Trong chương **TOCTOU Defense** của module bảo vệ logic nghiệp vụ, *use time* là điểm trong luồng xử lý mà hệ thống thực sự dựa vào một quyền, dữ kiện hoặc kết quả kiểm tra để chấp nhận một hành động có ý nghĩa nghiệp vụ.
+In the **TOCTOU Defense** chapter of the business logic security module, *use time* is the point in the processing flow where the system actually relies on a permission, fact, or check result to accept a business-meaningful action.
 
-TOCTOU là khoảng cách giữa **time of check** và **time of use**: dữ kiện được kiểm tra ở một thời điểm, nhưng được dùng sau khi trạng thái liên quan đã có thể thay đổi. Muốn bảo vệ khoảng cách này, trước hết phải xác định chính xác “dùng” nghĩa là gì.
+TOCTOU is the gap between **time of check** and **time of use**: a fact is checked at one moment, but used after the relevant state may have changed. To defend this gap, we must first define precisely what “use” means.
 
-Ví dụ, giao diện kiểm tra mã giảm giá lúc 10:00 và báo hợp lệ. Người dùng tạo đơn lúc 10:10, khi mã đã hết hạn hoặc hết lượt. Nếu hệ thống dùng kết quả kiểm tra lúc 10:00 để tạo giá cuối cùng mà không có một cam kết giá hợp lệ tương ứng, điều kiện nghiệp vụ bị bỏ qua.
+For example, the UI checks a promo code at 10:00 and reports it is valid. The user places an order at 10:10, when the code has expired or run out of uses. If the system uses the 10:00 check result to produce the final price without a corresponding valid price commitment, the business rule is bypassed.
 
-Nhưng cũng không thể luôn kết luận rằng phải kiểm tra lại mã ở mọi bước sau đó. Nếu lúc đặt đơn hệ thống đã giữ một lượt mã và cam kết mức giá cho đơn, mã hết hạn trước khi thanh toán có thể không làm mất giá đã được cam kết. Điều này phụ thuộc vào **điểm dùng và hợp đồng nghiệp vụ đã chọn**, không chỉ vào khoảng thời gian đã trôi qua.
+Yet we also cannot always conclude that the code must be rechecked at every subsequent step. If at order placement the system reserved a promo use and committed the price for the order, the code expiring before payment might not invalidate the committed price. This depends on the **chosen use point and business contract**, not solely on elapsed time.
 
-“Use time” trước hết là một **sự kiện có ý nghĩa**, không chỉ là một timestamp. Ghi thêm `usedAt` không giải quyết TOCTOU nếu hệ thống chưa biết sự kiện nào được phép tạo ra giá trị đó.
+“Use time” is first and foremost a **meaningful event**, not just a timestamp. Simply recording `usedAt` does not solve TOCTOU if the system has not defined which event is authorized to produce that value.
 
-## 2. Tách các mốc thường bị đánh đồng
+## 2. Separating commonly conflated milestones
 
-| Mốc | Ý nghĩa | Chưa chứng minh được |
+| Milestone | Meaning | What it does not yet prove |
 |---|---|---|
-| Nhận request | Thành phần đã nhận một yêu cầu | Người gọi còn quyền lúc hành động có hiệu lực |
-| Kiểm tra sơ bộ | Dữ kiện đáp ứng điều kiện tại điểm kiểm tra | Điều kiện vẫn đúng ở bước quyết định sau |
-| Chấp nhận có điều kiện | Hệ thống nhận công việc để xét tiếp | Công việc đã được phép thực thi hoặc đã tạo hiệu ứng |
-| Điểm quyết định sử dụng | Hệ thống phân xử điều kiện để áp dụng quyền/tài nguyên theo hợp đồng | Mọi hiệu ứng bên ngoài đã hoàn tất |
-| Commit cục bộ | Thay đổi trong transaction trở nên có hiệu lực theo database | Dịch vụ ngoài đã hoàn tất tác động |
-| Hiệu ứng bên ngoài | Kho giao hàng, cổng thanh toán hoặc storage thực hiện thao tác | Mọi bước khác của workflow đều thành công |
-| Phản hồi cho người dùng | Client nhận kết quả | Đây là lúc thao tác thực sự xảy ra |
+| Request received | The component received a request | The caller still has permission when the action takes effect |
+| Preliminary check | Facts satisfy conditions at the check point | Conditions still hold at the later decision step |
+| Conditional intake | The system accepted work for further evaluation | The work is authorized to execute or has produced effects |
+| Use decision point | The system arbitrates conditions to apply permissions/resources per contract | All external effects are complete |
+| Local commit | Changes in the transaction take effect in the database | External services have completed their side effects |
+| External effect | Warehouse, payment gateway, or storage executes the operation | Every other workflow step succeeded |
+| Response to user | The client receives the outcome | This is when the operation actually occurred |
 
-Có thể ký hiệu:
+We can denote these as:
 
 ```text
-T_check       : kiểm tra một tập điều kiện.
-T_decision    : quyết định sử dụng trong ranh giới được bảo vệ.
-T_commit      : commit thay đổi cục bộ.
-T_effect      : hiệu ứng thực tế ở thành phần khác, nếu có.
-T_response    : phía gọi quan sát được phản hồi.
+T_check       : checking a set of conditions.
+T_decision    : deciding to use within a protected boundary.
+T_commit      : committing local changes.
+T_effect      : actual effect in another component, if any.
+T_response    : caller observes the response.
 ```
 
-Không mặc định các mốc này bằng nhau. Một transaction có thể commit nhưng response bị mất. Một request có thể được xếp hàng rất lâu sau khi kiểm tra sơ bộ. Một dịch vụ ngoài có thể đã thực hiện nhưng hệ thống nội bộ chưa biết kết quả.
+Do not assume these milestones are identical. A transaction may commit while the response is lost. A request may sit in a queue long after a preliminary check. An external service may have executed while the internal system does not yet know the outcome.
 
-Khi định nghĩa `T_use`, cần nói rõ nó ứng với mốc nào và cho **quyền hoặc tài nguyên nào**. “Dùng mã giảm giá” và “thực hiện thanh toán” không nhất thiết có cùng điểm dùng.
+When defining `T_use`, specify which milestone it corresponds to and for **which permission or resource**. “Using a promo code” and “executing a payment” do not necessarily share the same use point.
 
-## 3. Viết định nghĩa sử dụng có thể kiểm chứng
+## 3. Writing a verifiable use definition
 
-Một định nghĩa hữu ích cần trả lời ít nhất các câu hỏi sau:
+A useful definition must answer at least the following questions:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 |---|---|
-| Chủ thể | Ai đang hành động, thay mặt ai, trong tenant nào? |
-| Đối tượng | Đúng đối tượng và phiên bản dữ liệu nào được sử dụng? |
-| Hành động | Đang xem trước, giữ tài nguyên, cam kết giá hay thực thi? |
-| Điều kiện | Quyền, trạng thái, hạn dùng, quota và phê duyệt nào cần đúng? |
-| Điểm phân xử | Thành phần/câu lệnh/transaction nào chấp nhận sử dụng? |
-| Hiệu lực | Thay đổi nào trở nên có hiệu lực nếu quyết định được commit? |
-| Sau quyết định | Điều kiện nào còn phải được kiểm tra ở các bước sau? |
-| Khi không rõ kết quả | Dữ kiện nào dùng để đối soát thay vì thực hiện lại? |
+| Subject | Who is acting, on whose behalf, and within which tenant? |
+| Object | Which exact object and data version are being used? |
+| Action | Is it previewing, reserving resources, committing price, or executing? |
+| Conditions | Which permissions, states, expiration, quotas, and approvals must hold? |
+| Arbitration point | Which component/statement/transaction accepts the usage? |
+| Effect | Which changes take effect if the decision commits? |
+| Post-decision | Which conditions must still be checked at later steps? |
+| Unknown outcome | Which data is used for reconciliation instead of re-executing? |
 
-Ví dụ định nghĩa còn mơ hồ:
+Example of a vague definition:
 
-> Mã phải hợp lệ khi người dùng sử dụng.
+> The code must be valid when the user uses it.
 
-Định nghĩa cụ thể hơn:
+A more concrete definition:
 
-> Với hành động đặt đơn, mã được xét tại điểm admission được bảo vệ sau khi đã nạp và khóa các dữ kiện liên quan. Một lượt mã được giữ cùng với giá đã cam kết và bản ghi đơn trong cùng transaction. Nếu transaction rollback thì không có lượt sử dụng thành công. Hạn mã được đánh giá tại điểm admission này; không cam kết rằng transaction phải commit trước thời điểm hết hạn.
+> For the order placement action, the code is evaluated at the protected admission point after loading and locking the relevant facts. One code use is reserved alongside the committed price and order record in the same transaction. If the transaction rolls back, no successful usage occurs. Code expiration is evaluated at this admission point; there is no guarantee that the transaction must commit before expiration.
 
-Ở đây, *admission* là quyết định chấp nhận thao tác trong ranh giới kiểm soát, không phải việc HTTP request vừa tới server. Định nghĩa trên chủ động phân biệt thời điểm đánh giá hạn với thời điểm commit. Nếu sản phẩm yêu cầu “commit trước hạn” hoặc “thanh toán trước hạn”, phải chọn và triển khai một hợp đồng khác.
+Here, *admission* is the decision to accept the operation within the control boundary, not the moment the HTTP request arrives at the server. The definition above intentionally distinguishes expiration evaluation time from commit time. If the product requires “commit before expiration” or “pay before expiration”, a different contract must be chosen and implemented.
 
-### 3.1. Các invariant nền tảng
+### 3.1. Foundational invariants
 
-| Mã | Invariant |
+| ID | Invariant |
 |---|---|
-| U1 | Điều kiện được kiểm tra phải thuộc đúng chủ thể, tenant, đối tượng, phiên bản và hành động đang dùng |
-| U2 | Quyết định tại `T_use` dựa trên dữ kiện có bảo đảm nhất quán phù hợp, không mặc định tin kết quả sơ bộ cũ |
-| U3 | Quyết định sử dụng và hiệu ứng cục bộ liên quan phải commit nhất quán trong ranh giới đã chọn |
-| U4 | Quyền hoặc tài nguyên đã được giữ/cam kết chỉ có phạm vi và thời hạn mà policy thực sự cấp |
-| U5 | Thay đổi nội dung làm mất hiệu lực chứng cứ cũ phải bị phát hiện trước khi dùng chứng cứ đó |
-| U6 | Retry không tạo thêm một lần sử dụng vì không nhận được phản hồi lần trước |
-| U7 | Hệ thống không mô tả điểm kiểm tra cục bộ như bằng chứng đã kiểm soát hiệu ứng ở dịch vụ khác |
+| U1 | The checked conditions must belong to the exact subject, tenant, object, version, and action being used |
+| U2 | The decision at `T_use` relies on facts with appropriate consistency guarantees, not blindly trusting an old preliminary result |
+| U3 | The use decision and related local effects must commit atomically within the chosen boundary |
+| U4 | A reserved/committed right or resource only has the scope and lifetime that policy actually grants |
+| U5 | Content changes that invalidate old evidence must be detected before using that evidence |
+| U6 | Retries must not create another use simply because the previous response was not received |
+| U7 | The system must not represent a local checkpoint as proof that effects in another service are controlled |
 
-## 4. Ví dụ xuyên suốt: mã giảm giá từ preview đến thanh toán
+## 4. Walkthrough example: promo code from preview to payment
 
-Giả sử mã `PROMO-100` có số lượt giới hạn, thời gian áp dụng và phạm vi sản phẩm. Người mua chỉ được tạo đơn từ giỏ hàng thuộc tenant và tài khoản của mình.
+Suppose code `PROMO-100` has a limited number of uses, an active time window, and product scope. A buyer may only place orders from a cart belonging to their tenant and account.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người mua
-    participant A as Ứng dụng
+    participant U as Buyer
+    participant A as Application
     participant D as Database
-    participant P as Dịch vụ thanh toán
-    U->>A: Xem trước giỏ hàng và mã
-    A->>D: Đọc dữ liệu để tính dự kiến
-    A-->>U: Giá dự kiến, chưa giữ lượt mã
-    U->>A: Đặt đơn cho cart revision đã xem
-    A->>D: Bảo vệ dữ kiện, đánh giá tại T_use
-    A->>D: Giữ lượt + lưu giá cam kết + tạo đơn + outbox
+    participant P as Payment Service
+    U->>A: Preview cart and promo code
+    A->>D: Read data to compute estimate
+    A-->>U: Estimated price, no code use reserved yet
+    U->>A: Place order for reviewed cart revision
+    A->>D: Protect facts, evaluate at T_use
+    A->>D: Reserve use + save committed price + create order + outbox
     D-->>A: Commit
-    A-->>U: Đơn được tạo, giá đã cam kết theo policy
-    A->>P: Yêu cầu thanh toán theo luồng riêng
-    P-->>A: Kết quả hoặc chưa rõ kết quả
+    A-->>U: Order created, price committed per policy
+    A->>P: Request payment in separate flow
+    P-->>A: Result or unknown outcome
 ```
 
-Preview giúp người dùng hiểu kết quả dự kiến. Nếu không giữ tài nguyên hoặc cấp cam kết có hiệu lực, preview không phải bằng chứng còn lượt mã ở lúc đặt đơn.
+Preview helps the user understand the expected outcome. Without reserving resources or issuing a valid commitment, preview is not proof that promo uses remain at order placement time.
 
-### 4.1. Những gì có thể thay đổi sau preview
+### 4.1. What can change after preview
 
-- Người dùng sửa giỏ hàng, địa chỉ hoặc số lượng.
-- Giá sản phẩm hoặc điều kiện khuyến mại thay đổi.
-- Người khác dùng hết quota của mã.
-- Mã hết hạn hoặc bị thu hồi.
-- Tài khoản bị khóa hoặc mất quyền trên giỏ hàng.
+- The user modifies the cart, address, or quantities.
+- Product prices or promotion terms change.
+- Someone else consumes the remaining quota of the code.
+- The code expires or is revoked.
+- The account is locked or loses access to the cart.
 
-Server cần nạp dữ kiện đáng tin cậy và áp dụng đúng hợp đồng tại điểm đặt đơn. Không chỉ nhận lại `discountAmount` hoặc `validated=true` từ client.
+The server must load authoritative facts and apply the right contract at order placement. Do not simply accept `discountAmount` or `validated=true` back from the client.
 
-### 4.2. Giữ giá và kiểm tra lại giá là hai hợp đồng khác nhau
+### 4.2. Holding a price and repricing are different contracts
 
-**Giá dự kiến:** preview không cam kết. Khi đặt đơn, server tính lại từ dữ kiện hợp lệ hiện tại; nếu khác nội dung người dùng đã xác nhận, yêu cầu xác nhận lại theo policy.
+**Estimated price:** preview makes no commitment. At order placement, the server recomputes from current valid facts; if they differ from what the user confirmed, request reconfirmation per policy.
 
-**Giá được bảo đảm:** server phát quote có phiên bản, đối tượng, phạm vi, thời hạn và điều kiện rõ ràng. Nếu quote cần giữ quota, việc giữ đó phải có cơ chế thực sự. Lúc dùng quote, kiểm tra quote còn hiệu lực và đúng giỏ hàng/hành động; không suy từ chữ ký rằng mọi tài nguyên liên quan đã được giữ.
+**Guaranteed price:** the server issues a quote with an explicit version, object, scope, expiration, and conditions. If the quote needs to hold quota, that reservation must have a real mechanism. When using the quote, verify it is still valid and matches the cart/action; do not infer from a signature that all related resources were reserved.
 
-Hai mô hình đều có thể hợp lệ. Lỗi xuất hiện khi giao diện hứa giá được bảo đảm nhưng backend chỉ lưu một kết quả tính thử, hoặc khi một quote cho giỏ cũ được dùng để đặt giỏ mới.
+Both models can be valid. Bugs appear when the UI promises a guaranteed price while the backend only stores an estimate, or when a quote for an old cart is used to place a new cart.
 
-## 5. Một workflow thường có nhiều use time
+## 5. A workflow often has multiple use times
 
-Không nhất thiết tìm một `T_use` duy nhất cho cả hệ thống. Hãy liệt kê từng bước tạo nghĩa vụ hoặc trao quyền mới.
+There is no need to seek a single `T_use` for the entire system. List each step that creates a new obligation or grants a new right.
 
-| Workflow | Điểm dùng cần phân biệt | Câu hỏi policy |
+| Workflow | Use points to distinguish | Policy questions |
 |---|---|---|
-| Đơn dùng mã giảm giá | Giữ lượt mã, cam kết giá, chấp nhận thanh toán | Mã cần còn hạn ở bước nào? Giữ lượt được bao lâu? |
-| Duyệt chi | Ghi phiếu, chốt đủ phiếu, tiếp nhận thực thi, chuyển tiền | Điều kiện nào cố định sau duyệt, điều kiện nào phải kiểm tra lại? |
-| Tải tài liệu | Cấp grant, cấp URL, bắt đầu request nội dung, resume | Mất quyền sau cấp grant có chặn lượt tải mới không? |
-| Import | Upload, preview, duyệt revision, apply từng đơn vị | Quyền ở lúc upload có đủ cho lúc apply không? |
-| Tệp đính kèm | Gắn hồ sơ, duyệt phiên bản, dùng hồ sơ trong quyết định | Nội dung thay đổi có làm phê duyệt cũ mất hiệu lực không? |
-| Xóa tệp | Chấp nhận yêu cầu, thu hồi đọc, xóa object/version | Điều kiện giữ tệp phải đúng tại bước nào? |
+| Order with promo code | Reserve code use, commit price, accept payment | At which step must the code be unexpired? How long is the use held? |
+| Disbursement approval | Record vote, reach quorum, accept for execution, transfer funds | Which conditions freeze after approval, which must be rechecked? |
+| Document download | Issue grant, issue URL, start content request, resume | Does losing permission after grant issuance block new download attempts? |
+| Import | Upload, preview, approve revision, apply each unit | Is upload-time permission sufficient for apply-time? |
+| Attachments | Attach to dossier, approve version, use dossier in decision | Does changing content invalidate prior approval? |
+| File deletion | Accept request, revoke read access, delete object/version | At which step must retention conditions hold? |
 
-Một bước có thể chỉ cấp quyền cho bước tiếp theo trong phạm vi hẹp. Quyền tạo job không tự cấp quyền nhận dữ liệu sau đó. Phê duyệt một phiên bản không tự phê duyệt nội dung được thay dưới cùng ID.
+One step may grant permission to the next step only within a narrow scope. Permission to create a job does not automatically grant permission to receive data later. Approving one version does not automatically approve content swapped under the same ID.
 
-### 5.1. Admission không luôn là hiệu ứng cuối
+### 5.1. Admission is not always the final effect
 
-Nếu `T_use` của một dịch vụ là lúc nhận một intent bền vững, bảo đảm của dịch vụ đó có thể chỉ là “intent đã được chấp nhận hợp lệ”. Nó không tự chứng minh một hệ thống bên ngoài sẽ dùng quyền hiện hành khi thực thi nhiều phút sau.
+If a service's `T_use` is when it accepts a durable intent, that service's guarantee may only be “the intent was validly accepted”. It does not automatically prove an external system will use current permissions when executing minutes later.
 
-Muốn bảo vệ bước ngoài, phải định nghĩa thêm điểm dùng tại thành phần thực thi hoặc cấp một ủy quyền bền vững có điều kiện rõ ràng. Việc này là lựa chọn nghiệp vụ và giao thức, không phải chỉ đổi tên một timestamp.
+To protect the external step, an additional use point must be defined at the executing component, or a durable authorization with explicit conditions must be granted. This is a business and protocol choice, not just renaming a timestamp.
 
-## 6. Chọn mô hình hiệu lực sau kiểm tra
+## 6. Choosing the post-check validity model
 
-### 6.1. Kiểm tra quyền hiện hành tại mỗi lần dùng mới
+### 6.1. Rechecking current permission at each new use
 
-Mô hình này phù hợp khi quyền phải phản ánh thay đổi hiện tại. Ví dụ, mỗi request mới tải một phần tài liệu phải kiểm tra quyền theo policy, kể cả grant đã được cấp trước đó.
+This model fits when permissions must reflect current state. For example, each new request to download a portion of a document must check policy permissions, even if a grant was issued earlier.
 
-Phải làm rõ “lần dùng mới” là từng HTTP request, từng download session hay từng đợt xử lý. Một stream đang gửi byte và một request Range mới có thể có bảo đảm thu hồi khác nhau.
+Clarify whether “new use” means each HTTP request, each download session, or each processing batch. A stream currently sending bytes and a new Range request may have different revocation guarantees.
 
-### 6.2. Snapshot hoặc ủy quyền đã cam kết
+### 6.2. Committed snapshot or authorization
 
-Một quyết định hợp lệ có thể tạo ra quyền hoặc nghĩa vụ được giữ trong một phạm vi xác định. Ví dụ, một reservation đã commit cho phép đơn giữ lượt mã trong thời hạn thanh toán, dù mã ngừng nhận đơn mới.
+A valid decision can create a right or obligation held within a defined scope. For example, a committed reservation allows an order to hold a promo use during the payment window, even if the code stops accepting new orders.
 
-Để dùng mô hình này, cần đối tượng ủy quyền/reservation đáng tin cậy, gắn đúng người nhận, tài nguyên, phiên bản, thao tác, thời hạn và quy tắc thu hồi. Không thể coi một boolean `wasChecked=true` là một cam kết nghiệp vụ đầy đủ.
+To use this model, you need a trustworthy authorization/reservation object bound to the exact recipient, resource, version, operation, expiration, and revocation rules. A boolean `wasChecked=true` cannot serve as a complete business commitment.
 
-Thu hồi mã cho đơn mới và hủy các reservation đang có là hai hành động khác nhau. Nếu policy cho phép thu hồi cả reservation, các bước sau phải tham gia kiểm tra trạng thái đó.
+Revoking a code for new orders and canceling existing reservations are two different actions. If policy allows revoking existing reservations as well, later steps must participate in checking that state.
 
-### 6.3. Xác thực liên tục hoặc kiểm tra theo giai đoạn
+### 6.3. Continuous validation or staged checks
 
-Một số tác vụ dài cần kiểm tra ở các điểm tiếp tục được xác định, chẳng hạn trước mỗi đơn vị import hoặc trước mỗi request tải mới. Không nhất thiết giữ khóa database suốt nhiều phút để đạt điều này.
+Some long-running tasks need checks at defined continuation points, such as before each import unit or before each new download request. Holding database locks for minutes is not necessary to achieve this.
 
-Nếu cần dừng cả tác vụ đang chạy, phải có cơ chế hủy/fencing/gateway phù hợp. Dữ liệu đã gửi hoặc hiệu ứng đã thực hiện không thể được thu hồi chỉ bằng lần kiểm tra tiếp theo.
+If running tasks must also be stopped, appropriate cancellation/fencing/gateway mechanisms are needed. Bytes already sent or effects already executed cannot be recalled merely by the next check.
 
-### 6.4. Không trộn mô hình một cách vô tình
+### 6.4. Avoid mixing models unintentionally
 
-Không tuyên bố “mất quyền chặn ngay mọi lượt dùng mới” trong khi điểm phân phối chấp nhận signed URL bearer còn sống mà không kiểm tra lại. Không tuyên bố “giá đã được giữ” trong khi lúc thanh toán tự đổi mức giảm theo mã hiện tại.
+Do not claim “losing permission immediately blocks all new uses” while the distribution endpoint accepts live signed bearer URLs without rechecking. Do not claim “price is locked” while payment silently recalculates discounts from the current promo code.
 
-Tên endpoint, thông báo giao diện, trạng thái miền và kiểm thử phải cùng phản ánh hợp đồng đã chọn. Một ngoại lệ có chủ đích cần được mô hình hóa rõ; ngoại lệ phát sinh do cache hoặc queue trễ là nguồn lỗ hổng.
+Endpoint names, UI messages, domain states, and tests must all reflect the chosen contract. An intentional exception must be modeled explicitly; exceptions arising from caches or delayed queues are sources of vulnerabilities.
 
-## 7. Thời gian đồng hồ và thứ tự nghiệp vụ
+## 7. Wall-clock time and business ordering
 
-### 7.1. Chọn nguồn thời gian có thẩm quyền
+### 7.1. Choosing an authoritative time source
 
-Client có thể gửi `checkedAt` hoặc `requestedAt`, nhưng không được tự quyết định thời điểm hợp lệ của mã. Server cần nguồn thời gian được policy chấp nhận, với độ chính xác và cách xử lý sai lệch phù hợp.
+The client may send `checkedAt` or `requestedAt`, but must not decide when a code is valid. The server needs a policy-approved time source with appropriate precision and skew handling.
 
-Trong một transaction có tranh chấp, lấy `now` trước khi đợi khóa có thể khiến giá trị đã cũ khi đến điểm quyết định. Nếu hợp đồng yêu cầu xét tại admission sau khi bảo vệ dữ kiện, lấy thời gian ở đúng điểm đó, không tái sử dụng thời gian từ controller hoặc từ message được tạo trước.
+In a contended transaction, reading `now` before waiting for a lock can make the value stale by the time it reaches the decision point. If the contract requires evaluation at admission after protecting facts, read the time right at that point—do not reuse time from the controller or a pre-created message.
 
-Một số cơ chế thời gian của database trả mốc gắn với đầu transaction hoặc đầu câu lệnh, thay vì thời gian thực ở mọi lần gọi. Khi triển khai phải xác minh semantics của nguồn thời gian đang dùng; không giả định mọi hàm mang nghĩa “now” đều giống nhau.
+Some database time mechanisms return a timestamp bound to transaction start or statement start, rather than real-time on every call. When implementing, verify the semantics of the time source in use; do not assume all functions meaning “now” behave identically.
 
-### 7.2. Quy ước biên hết hạn
+### 7.2. Expiration boundary conventions
 
-Ví dụ có thể quy định:
+For example, policy may stipulate:
 
 ```text
 validFrom <= decisionTime < expiresAt
 ```
 
-Tại đúng `expiresAt`, quyền không còn được nhận cho lần admission mới. Chọn độ chính xác lưu trữ và so sánh thống nhất; không so sánh giây ở một nơi nhưng mili giây ở nơi khác rồi tạo cửa sổ khó giải thích.
+At exactly `expiresAt`, the right is no longer accepted for a new admission. Choose consistent storage and comparison precision; do not compare seconds in one place and milliseconds in another, creating hard-to-explain windows.
 
-Dùng biểu diễn thời gian có quy ước timezone rõ. Nếu nghiệp vụ nói “đến hết ngày tại một địa phương”, phải chuyển quy tắc đó thành biên thời gian theo timezone đã xác định; không trông đợi ngày từ máy người dùng tạo ra cùng một kết quả.
+Use a time representation with an explicit timezone convention. If the business says “until end of day in a local timezone”, translate that rule into a boundary timestamp in the specified timezone; do not rely on dates from the user's machine producing the same result.
 
-### 7.3. Kiểm tra trước hạn không tự bảo đảm commit trước hạn
+### 7.3. Checking before expiration does not guarantee committing before expiration
 
-Giả sử admission kiểm tra lúc 09:59:59.900, mã hết hạn lúc 10:00:00 và transaction commit lúc 10:00:00.100. Với hợp đồng xét tại admission đã nêu, đơn vẫn có thể hợp lệ nếu transaction hoàn tất; policy không yêu cầu commit trước hạn.
+Suppose admission checks at 09:59:59.900, the code expires at 10:00:00, and the transaction commits at 10:00:00.100. Under the check-at-admission contract stated above, the order can still be valid if the transaction completes; policy does not require committing before expiration.
 
-Nếu yêu cầu thực sự là “commit phải xảy ra trước hạn”, một lần so sánh thời gian trong code trước commit không chứng minh điều đó. Cần cơ chế và semantics commit/deadline phù hợp ở hệ thống có thẩm quyền hoặc thay đổi hợp đồng. Không gán timestamp kiểm tra thành timestamp commit để che khoảng cách.
+If the true requirement is “commit must occur before expiration”, a code-level time comparison before commit does not prove that. Appropriate mechanisms and commit/deadline semantics at the authoritative system are needed, or the contract must be adjusted. Do not label check time as commit time to mask the gap.
 
-Tương tự, thanh toán được gửi trước hạn không chứng minh cổng thanh toán thực hiện trước hạn. Phải xác định bên nào xét hạn và sự kiện nào được bên đó công nhận.
+Similarly, sending a payment before expiration does not prove the payment gateway executes before expiration. Define which party evaluates expiration and which event that party recognizes.
 
-### 7.4. Thứ tự xác nhận khác thứ tự timestamp
+### 7.4. Arbitration order differs from timestamp order
 
-Thu hồi và sử dụng có thể được phân xử bằng cùng khóa hoặc cơ chế nguyên tử. Thứ tự quyết định khi đó đáng tin hơn việc so hai timestamp từ hai service có thể lệch đồng hồ.
+Revocation and usage can be arbitrated via the same lock or atomic mechanism. The resulting decision order is then more reliable than comparing two timestamps from two services that may have clock skew.
 
-Clock đơn điệu hữu ích để đo khoảng chờ trong một process, nhưng không tự là đồng hồ xác thực thời hạn dùng chung giữa nhiều máy. Đừng dùng thời gian đo latency thay cho thời gian hiệu lực nghiệp vụ.
+A monotonic clock is useful for measuring wait intervals within a single process, but is not a shared expiration authority across machines. Do not use latency-measuring time as business validity time.
 
-## 8. Gắn kiểm tra với điểm dùng bằng cơ chế thực thi
+## 8. Binding checks to the use point with enforcement mechanisms
 
-Định nghĩa đúng `T_use` mới là bước đầu. Phải bảo đảm những thay đổi làm điều kiện sai không thể lọt vào giữa kiểm tra và quyết định sử dụng theo cách trái hợp đồng.
+Correctly defining `T_use` is only the first step. You must ensure that changes invalidating conditions cannot slip in between check and use decision in violation of the contract.
 
-| Cơ chế | Điều có thể bảo vệ | Giới hạn cần chú ý |
+| Mechanism | What it can protect | Limitations to watch |
 |---|---|---|
-| Khóa dữ kiện liên quan | Giữ trạng thái được kiểm tra ổn định trong transaction | Không dừng thời gian trôi; không tự khóa dịch vụ ngoài |
-| Cập nhật có điều kiện/CAS | Chỉ một bên dùng đúng trạng thái hoặc version nguồn | Không bao phủ điều kiện nằm ngoài predicate/giao thức |
-| Snapshot bất biến | Ràng buộc sử dụng với đúng nội dung đã cam kết | Không tự chứng minh quyền hiện tại hoặc tài nguyên còn sẵn |
-| Reservation | Giữ quota/tài nguyên theo đối tượng và thời hạn | Phải thực sự phân xử tài nguyên, có quy tắc hết hạn/giải phóng |
-| Grant/ủy quyền có phạm vi | Chuyển một quyền xác định tới bước dùng sau | Hiệu lực thu hồi tùy cơ chế kiểm tra tại điểm thực thi |
-| Idempotency và ledger | Nhận diện lần dùng đã commit khi retry | Không thay thế authorization hoặc điều kiện dùng mới |
+| Locking relevant facts | Keeps checked state stable during transaction | Does not stop time from passing; does not auto-lock external services |
+| Conditional update / CAS | Only one party uses the exact source state or version | Does not cover conditions outside the predicate/protocol |
+| Immutable snapshot | Binds usage to exact committed content | Does not prove current permission or resource availability |
+| Reservation | Holds quota/resources by object and expiration | Must actually arbitrate resources, with expiration/release rules |
+| Scoped grant/authorization | Passes a defined right to a later use step | Revocation effectiveness depends on enforcement at execution point |
+| Idempotency and ledger | Recognizes already-committed uses on retry | Does not replace authorization or conditions for a new use |
 
-### 8.1. Ví dụ cập nhật quota có điều kiện
+### 8.1. Conditional quota update example
 
-Sau khi bảo vệ đúng dữ kiện và xác định mốc admission theo policy, một cập nhật có thể mang các điều kiện như sau:
+After protecting the right facts and determining the admission point per policy, an update can carry conditions such as:
 
 ```sql
 UPDATE promotion_budget
@@ -232,28 +232,28 @@ WHERE tenant_id = :verified_tenant_id
   AND :admission_time < expires_at;
 ```
 
-SQL chỉ minh họa phần ngân sách khuyến mại, không phải toàn bộ checkout. `admission_time` do hệ thống có thẩm quyền xác định theo hợp đồng đã chọn, không phải thời gian client gửi. Nếu đã đợi khóa, không dùng lại thời gian lấy trước lúc chờ.
+This SQL illustrates only the promotion budget portion, not the entire checkout. `admission_time` is determined by an authoritative system under the chosen contract, not client-supplied time. If the transaction waited for a lock, do not reuse a time read before waiting.
 
-Chỉ khi cập nhật đúng một dòng mới được coi là giành được lượt theo những predicate trên. Giới hạn theo khách hàng, điều kiện sản phẩm, quyền trên giỏ và giá cam kết vẫn cần được bảo vệ trong cùng đơn vị quyết định. Không đọc riêng quota của khách hàng rồi cho nhiều transaction cùng vượt giới hạn đó.
+Only when exactly one row is updated is the use considered acquired under those predicates. Per-customer limits, product conditions, cart permissions, and committed price must still be protected within the same decision unit. Do not read customer quota separately and allow concurrent transactions to exceed that limit.
 
-Nếu tạo đơn hoặc ghi reservation thất bại, cập nhật quota cũng phải rollback. Nếu kết quả cập nhật là 0, không bỏ điều kiện version/thời hạn rồi chạy lại một câu tăng không kiểm soát.
+If order creation or reservation recording fails, the quota update must also roll back. If the update count is 0, do not strip the version/time predicates and rerun an unchecked increment.
 
-### 8.2. Nội dung đã kiểm tra phải là nội dung được dùng
+### 8.2. Checked content must be the used content
 
-Khóa quota không ngăn client tráo giỏ hàng. Kiểm tra cart revision, quote reference và các phạm vi được policy yêu cầu. Nếu một phụ thuộc như giá hoặc nhóm sản phẩm thay đổi mà version gốc không đổi, cần version/khóa/snapshot của phụ thuộc đó.
+Locking quota does not prevent the client from swapping the cart. Check cart revision, quote reference, and scopes required by policy. If a dependency such as price or product group changes without changing the parent version, you need versions/locks/snapshots for that dependency.
 
-Một dấu `approved=true` hoặc chữ ký trên một ID không đủ nếu nội dung dưới ID còn thay đổi. Ràng buộc phải bao phủ đúng dữ kiện làm nên quyết định nghiệp vụ.
+An `approved=true` flag or a signature on an ID alone is insufficient if the content under the ID can still change. Bindings must cover the exact facts that form the business decision.
 
-## 9. Mã giả Java cho điểm dùng tại admission
+## 9. Java pseudocode for a use point at admission
 
-Đoạn dưới là mã giả, không phải implementation chạy ngay. Nó chọn hợp đồng: **hạn mã được xét bằng thời gian có thẩm quyền tại admission được bảo vệ; lượt mã và giá cam kết chỉ có hiệu lực nếu transaction commit**. Đây không phải bảo đảm commit hoặc thanh toán trước khi mã hết hạn.
+The following snippet is pseudocode, not runnable implementation. It adopts the contract: **code expiration is evaluated using authoritative time at protected admission; the code use and committed price take effect only if the transaction commits**. This is not a guarantee of committing or paying before code expiration.
 
-Giả định:
+Assumptions:
 
-- Giỏ hàng, quota, reservation, đơn hàng, ledger và outbox cùng database.
-- Dữ kiện quyền, điều kiện khuyến mại và giá được bảo vệ bằng khóa/version/snapshot phù hợp.
-- Luồng đổi quyền, đổi policy và giải phóng reservation tham gia cơ chế đồng bộ tương ứng.
-- Không gọi dịch vụ thanh toán trong transaction này.
+- Cart, quota, reservation, order, ledger, and outbox share the same database.
+- Permission facts, promotion terms, and pricing are protected by appropriate locks/versions/snapshots.
+- Flows changing permissions, policies, and releasing reservations participate in corresponding synchronization mechanisms.
+- No payment service calls occur inside this transaction.
 
 ```java
 OrderReceipt placeOrder(
@@ -287,7 +287,7 @@ OrderReceipt placeOrder(
         eligibility.requireProtectedNonTemporalConditions(
             principal, cart, promotion, usage, authority);
 
-        // Mốc xét hạn theo policy, lấy sau các bước chờ khóa liên quan.
+        // Policy expiration evaluation point, taken after relevant lock waits.
         Instant admissionTime = timeAuthority.readForAdmission();
 
         boolean reserved = promotions.reserveOneIfEligibleAt(
@@ -316,161 +316,161 @@ OrderReceipt placeOrder(
 }
 ```
 
-`readForAdmission` phải có semantics đã xác định và được triển khai đúng với nguồn thời gian thực tế. Trong ví dụ, timestamp đó biểu diễn mốc mà policy chọn để xét hạn; nó không được ghi nhãn thành thời gian commit. Các bước sau admission không được mở khóa rồi đổi nội dung quyết định trước khi cùng transaction kết thúc.
+`readForAdmission` must have well-defined semantics and be implemented accurately against the real time source. In the example, that timestamp represents the milestone chosen by policy to check expiration; it must not be labeled as commit time. Steps after admission must not unlock and alter decision content before the same transaction ends.
 
-`reserveOneIfEligibleAt` phải bảo vệ quota tổng và những điều kiện thời gian/trạng thái tương ứng. Quota theo khách hàng được kiểm tra trên bản ghi usage đã phân xử, không phải một phép đếm ngoài transaction. Các phương thức lock/claim phải có ràng buộc và xử lý tranh chấp database thực sự.
+`reserveOneIfEligibleAt` must protect total quota and corresponding time/state conditions. Per-customer quota is checked on an arbitrated usage record, not an out-of-transaction count. Lock/claim methods must enforce real constraints and database contention handling.
 
-Giá trong đơn lấy từ `AgreedTerms` đáng tin cậy, không từ số tiền client tự khai. Một terms reference từ preview chỉ được dùng nếu còn đúng nội dung và mô hình giá đã xác nhận; bản preview không tự giữ quota.
+Order pricing comes from authoritative `AgreedTerms`, not client-declared amounts. A terms reference from preview may only be used if content and confirmed pricing model still match; preview itself does not hold quota.
 
-Nếu code không lấy được thời gian phù hợp, không bảo vệ được phụ thuộc quyền hoặc không lưu được reservation, không được báo đã dùng mã thành công. Nếu transaction rollback, không có lượt giữ thành công; nếu commit rồi mất response, đối soát ledger thay vì giữ thêm lượt.
+If the code cannot obtain suitable time, protect permission dependencies, or persist the reservation, it must not report promo usage success. If the transaction rolls back, no reservation succeeded; if it committed and the response was lost, reconcile the ledger rather than reserving another use.
 
-## 10. Điểm dùng khi có queue hoặc dịch vụ ngoài
+## 10. Use points with queues or external services
 
-### 10.1. Thời gian nằm trong message không phải quyền hiện tại
+### 10.1. Time inside a message is not current permission
 
-Một message có `validatedAt` chỉ mô tả lần kiểm tra trước. Worker cần biết nó đang nhận:
+A message containing `validatedAt` only describes a prior check. The worker must know whether it is receiving:
 
-- Một yêu cầu cần được kiểm tra lại tại lúc thực thi.
-- Hay một nghĩa vụ/ủy quyền đã được cấp bền vững, có phạm vi và điều kiện sử dụng cụ thể.
+- A request that must be rechecked at execution time.
+- Or a durably granted obligation/authorization with specific scope and usage conditions.
 
-Không suy ra loại thứ hai chỉ vì message được gửi từ một service nội bộ. Credential của worker cho phép nó truy cập hạ tầng; quyền thực hiện nghiệp vụ vẫn phải có căn cứ đúng.
+Do not assume the latter solely because the message came from an internal service. A worker's credentials grant infrastructure access; business authority still requires a proper basis.
 
-### 10.2. Kiểm tra sát lời gọi mạng vẫn có khoảng cách
+### 10.2. Checking right before a network call still leaves a gap
 
 ```text
-Service A kiểm tra quyền còn hợp lệ.
-Quyền bị thu hồi.
-Service A gửi yêu cầu tới service B.
-Service B thực hiện bằng quyền hạ tầng của A.
+Service A checks permission is valid.
+Permission is revoked.
+Service A sends request to service B.
+Service B executes using A's infrastructure credentials.
 ```
 
-Chỉ thêm một lần `checkPermission()` ngay trước lời gọi không tạo ra tính nguyên tử xuyên hai service. Nếu yêu cầu là quyền hiện hành tại B, B hoặc gateway có thẩm quyền phải tham gia cơ chế kiểm tra/phân xử thích hợp.
+Merely adding a `checkPermission()` call right before the network call does not create atomicity across two services. If current permission is required at B, B or an authoritative gateway must participate in an appropriate checking/arbitration mechanism.
 
-Nếu thiết kế dùng ủy quyền đã cam kết, B phải kiểm tra đúng ủy quyền, hành động, đối tượng, phiên bản, thời hạn và khả năng dùng lại. Khi đó cần công bố cửa sổ hiệu lực/thu hồi thực tế; không gọi nó là kiểm tra quyền tức thời nếu không đáp ứng.
+If the design uses a committed authorization, B must check the exact authorization, action, object, version, expiration, and reusability. The actual validity/revocation window must then be disclosed; do not call it instant permission checking if it does not meet that standard.
 
-### 10.3. Hiệu ứng ngoài phải có điểm xác nhận riêng
+### 10.3. External effects must have their own confirmation point
 
-Outbox giúp nối commit cục bộ với ý định gửi, nhưng không chứng minh hiệu ứng ở đích. Dùng operation ID ổn định, idempotency ở đích khi có, và trạng thái chưa rõ khi mất phản hồi.
+Outbox connects local commit to send intent, but does not prove the effect at the destination. Use a stable operation ID, destination-side idempotency when available, and an unknown state when responses are lost.
 
-Với thanh toán cho đơn đã có giá cam kết, policy phải nói rõ dùng reservation còn hiệu lực là đủ hay cần thêm điều kiện tại lúc tiếp nhận thanh toán. Không tự áp dụng lại mọi điều kiện của mã rồi làm sai một cam kết giá đã được cấp hợp lệ.
+For payments on orders with committed pricing, policy must clarify whether a valid reservation suffices or additional conditions apply at payment intake. Do not blindly reapply all promo rules and break a validly granted price commitment.
 
-## 11. Thu hồi, hết hạn và điểm tiếp tục
+## 11. Revocation, expiration, and continuation points
 
-### 11.1. Thu hồi trước điểm dùng
+### 11.1. Revocation before use point
 
-Nếu hợp đồng yêu cầu quyền hiện hành, một lần thu hồi đã có hiệu lực trước điểm dùng được phân xử phải làm hành động bị chặn. Để chứng minh điều này, thu hồi và sử dụng cần chung cơ chế thứ tự thích hợp.
+If the contract requires current permission, a revocation taking effect before the arbitrated use point must block the action. To prove this, revocation and usage need a shared appropriate ordering mechanism.
 
-Ví dụ, cả hai khóa guard liên quan, rồi thay đổi quyền hoặc chấp nhận hành động trong transaction. Nếu chỉ luồng sử dụng khóa đối tượng còn luồng thu hồi sửa bảng quyền tự do, bảo đảm vẫn có thể bị phá.
+For example, both lock the relevant guard, then update permission or accept the action within a transaction. If only the usage path locks the object while revocation freely updates the permission table, the guarantee can still be broken.
 
-### 11.2. Thu hồi sau điểm dùng
+### 11.2. Revocation after use point
 
-Sau khi một nghĩa vụ đã được chấp nhận hợp lệ, thu hồi có thể chỉ chặn các lần admission mới hoặc có thể vô hiệu cả nghĩa vụ đang chờ, tùy policy.
+Once an obligation has been validly accepted, revocation may block only new admissions or also invalidate pending obligations, depending on policy.
 
-Với đơn đã giữ giá, có thể cần hành động hủy reservation riêng. Với file đã gửi byte, không thể thu hồi những byte người dùng đã nhận. Với tác vụ ngoài đã được đích tiếp nhận, có thể cần quy trình yêu cầu dừng hoặc compensation.
+For an order with held pricing, a separate reservation cancellation action may be needed. For a file whose bytes have been sent, bytes the user already received cannot be recalled. For an external task already accepted by the destination, a stop-request or compensation workflow may be necessary.
 
-Không đổi state thành `REVOKED` rồi kết luận mọi hiệu ứng trước đã được hoàn tác. Ghi rõ phạm vi mà thay đổi đó thực sự kiểm soát.
+Do not flip state to `REVOKED` and conclude all prior effects were undone. Explicitly document the scope that the change actually controls.
 
-### 11.3. Hết hạn không phải một khóa dữ liệu
+### 11.3. Expiration is not a data lock
 
-Thời gian tiếp tục trôi khi transaction giữ khóa. Một lock bảo vệ record khỏi thay đổi không giữ cho một grant luôn còn hạn.
+Time continues to pass while a transaction holds locks. A lock protecting a record from mutation does not keep a grant unexpired.
 
-Vì vậy, cần lấy và xét thời gian ở điểm policy đã chọn. Nếu tác vụ có nhiều điểm dùng mới, mỗi điểm phải có điều kiện tương ứng. Nếu policy cho phép tiếp tục một phiên đã admission trước hạn, đó là quyền được định nghĩa; không phải do expiry vô tình bị bỏ qua.
+Therefore, obtain and check time at the policy-chosen point. If a task has multiple new use points, each point must have corresponding conditions. If policy permits continuing a session admitted before expiration, that is an explicitly defined right—not an accidental omission of expiry.
 
-## 12. Retry không được định nghĩa lại use time tùy tiện
+## 12. Retries must not arbitrarily redefine use time
 
-### 12.1. Replay một lần dùng đã commit
+### 12.1. Replaying a committed use
 
-Nếu đặt đơn đã commit, retry cùng command trả receipt theo quyền hiện tại và không giữ thêm lượt mã. Timestamp admission gốc vẫn mô tả quyết định gốc; không thay bằng thời gian retry để làm lịch sử trông như một lần dùng mới.
+If order placement already committed, retrying the same command returns the receipt subject to current view permissions without reserving another promo use. The original admission timestamp still describes the original decision; do not overwrite it with retry time to make history look like a new use.
 
-Quyền xem receipt và quyền thực hiện thao tác mới là hai quyết định khác nhau. Không vì đã có receipt mà bỏ qua việc tài khoản hiện tại bị khóa hoặc không còn được xem đơn.
+Permission to view a receipt and permission to execute a new operation are two different decisions. Do not skip checking whether the account is currently locked or no longer allowed to view the order just because a receipt exists.
 
-### 12.2. Thử lại một transaction đã rollback
+### 12.2. Retrying a rolled-back transaction
 
-Nếu chắc chắn transaction chưa có hiệu lực và policy cho phép thử lại, đó là lần đánh giá mới. Nó cần dữ kiện và thời gian phù hợp tại điểm admission mới; mã có thể đã hết hạn trong lúc chờ retry.
+If it is certain the transaction had no effect and policy permits retrying, that is a new evaluation. It needs fresh facts and appropriate time at the new admission point; the promo code may have expired while waiting to retry.
 
-Không dùng lại `admissionTime` từ transaction đã rollback để tiếp tục nhận mã sau hạn. Nếu nghiệp vụ muốn bảo lưu quyền thử lại, phải có một reservation hoặc quyền được cấp bền vững thực sự, không chỉ một biến thời gian trong bộ nhớ.
+Do not reuse `admissionTime` from a rolled-back transaction to keep accepting a code past expiration. If the business wants to preserve retry rights, there must be a real durable reservation or grant, not an in-memory time variable.
 
-### 12.3. Kết quả chưa rõ
+### 12.3. Unknown outcomes
 
-Timeout sau commit có thể che giấu một đơn và reservation đã tồn tại. Tra cứu command/operation từ nguồn có thẩm quyền trước khi quyết định nhận lượt mới. Một lần đọc replica trễ không đủ để kết luận chưa xảy ra hiệu ứng.
+A post-commit timeout can hide an existing order and reservation. Query the command/operation from an authoritative source before deciding to claim a new use. A stale replica read is insufficient to conclude no effect occurred.
 
-Khóa idempotency cũng chưa đủ nếu người gọi đổi key để đặt lại cùng giỏ. Trạng thái giỏ, định danh thao tác nghiệp vụ và ràng buộc liên quan cần ngăn hai lần chấp nhận cho cùng một ý định mà hệ thống chỉ cho phép một lần.
+An idempotency key alone is also insufficient if the caller swaps keys to reorder the same cart. Cart state, business operation identifier, and related constraints must prevent accepting the same intent twice when the system allows only once.
 
-## 13. Kiểm thử định nghĩa điểm dùng
+## 13. Testing the use point definition
 
-Kiểm thử phải chứng minh đúng hợp đồng đã viết, không chỉ chứng minh “có gọi lại hàm kiểm tra”. Chuẩn bị đồng hồ có thể điều khiển tại lớp thẩm quyền thời gian, dữ liệu nhiều version và các điểm dừng ở ranh giới transaction.
+Tests must prove the written contract, not merely prove “the check function was called again”. Prepare a controllable clock at the time authority layer, versioned data, and pauses at transaction boundaries.
 
-| Tình huống | Kết quả theo mô hình admission của bài |
+| Scenario | Expected outcome under this lesson's admission model |
 |---|---|
-| Preview hợp lệ, đặt đơn sau khi hết hạn | Không dùng preview để bỏ qua điều kiện admission mới |
-| Còn hạn lúc nhận request, hết hạn trong lúc chờ khóa | Dùng thời gian sau khi bảo vệ dữ kiện; không dùng `now` cũ |
-| Thời điểm admission đúng `expiresAt` | Không nhận lượt mới theo khoảng thời gian đã định nghĩa |
-| Admission trước hạn, commit sau hạn | Có thể được chấp nhận nếu transaction commit, đúng hợp đồng xét tại admission |
-| Transaction rollback sau khi tăng quota | Không có reservation/đơn/lượt dùng thành công tồn tại lệch nhau |
-| Retry transaction đã rollback sau hạn | Đánh giá admission mới; không tái sử dụng thời gian cũ |
-| Mất response sau commit rồi retry sau hạn | Không tạo thêm lượt; receipt gốc theo quyền xem hiện tại |
-| Giỏ thay đổi sau preview | Phát hiện revision/terms không còn khớp; không dùng mức giảm của giỏ cũ |
-| Giá hoặc nhóm sản phẩm đổi | Khóa/version/snapshot bảo vệ đúng các phụ thuộc mà policy yêu cầu |
-| Hai người tranh lượt mã cuối | Chỉ số lượt được phép được nhận; không dựa vào hai preview hợp lệ |
-| Cùng khách hàng tranh hạn mức riêng | Quota cá nhân không bị vượt dù quota tổng còn nhiều |
-| Thu hồi quyền trước admission được phân xử | Không tạo đơn bằng quyền cũ |
-| Thu hồi sau khi đã tạo reservation | Hành vi đúng policy về reservation đang có, không suy đoán |
-| Queue giữ công việc quá lâu | Worker không coi thời gian kiểm tra trong message là quyền hiện tại |
-| Grant hết hạn giữa hai request nội dung | Request mới tuân theo điểm dùng đã chọn cho mô hình tải |
-| Dịch vụ ngoài đã thực hiện nhưng response timeout | Giữ/đối soát kết quả chưa rõ, không thực hiện lại bằng key mới |
-| Client giả `requestedAt` hoặc `validatedAt` | Không thay đổi nguồn thời gian và quyết định hiệu lực |
+| Valid preview, order placed after expiration | Does not use preview to bypass new admission conditions |
+| Valid at request arrival, expires while waiting for lock | Uses time after protecting facts; does not use old `now` |
+| Admission time equals `expiresAt` | Does not accept new use per defined interval |
+| Admission before expiration, commit after expiration | Can be accepted if transaction commits, matching check-at-admission contract |
+| Transaction rolls back after incrementing quota | No mismatched reservation/order/successful use remains |
+| Retry rolled-back transaction after expiration | New admission evaluation; does not reuse old time |
+| Response lost after commit, retry after expiration | Does not create extra use; returns original receipt per current view permission |
+| Cart modified after preview | Detects mismatched revision/terms; does not apply old cart discount |
+| Price or product group changes | Locks/versions/snapshots protect exact dependencies required by policy |
+| Two users race for last promo use | Only allowed number of uses accepted; does not rely on two valid previews |
+| Same customer races personal limit | Individual quota is not exceeded even when total quota has room |
+| Permission revoked before arbitrated admission | Does not create order with old permission |
+| Revoked after reservation created | Behavior follows policy on existing reservations, no guesswork |
+| Queue holds work too long | Worker does not treat check time in message as current permission |
+| Grant expires between two content requests | New request obeys chosen use point for download model |
+| External service executed but response timed out | Preserves/reconciles unknown outcome, does not re-execute with new key |
+| Client spoofs `requestedAt` or `validatedAt` | Does not alter time source or validity decision |
 
-### 13.1. Điều khiển đúng cả thời gian và đồng thời
+### 13.1. Controlling both time and concurrency properly
 
-Đặt barrier để request chờ khóa, dịch đồng hồ qua hạn rồi cho nó tiếp tục. Nếu implementation lấy `now` ở controller, test sẽ phát hiện việc nhận một admission mới bằng thời gian cũ.
+Place a barrier so the request waits for a lock, advance the clock past expiration, then let it proceed. If the implementation read `now` in the controller, the test will catch it accepting a new admission with stale time.
 
-Với quota, dùng hai transaction/kết nối độc lập để tranh cùng lượt. Với thu hồi, chạy cả hai thứ tự: thu hồi được phân xử trước, và admission được phân xử trước. Kết quả phải theo hợp đồng, không theo việc thread nào được log trước.
+For quota, use two independent transactions/connections competing for the same use. For revocation, test both orderings: revocation arbitrated first, and admission arbitrated first. Results must follow the contract, not which thread happened to log first.
 
-Không dùng `sleep` ngẫu nhiên làm bằng chứng chính. Nếu chỉ fake đồng hồ Java nhưng điều kiện thật dùng đồng hồ database, test chưa điều khiển được nguồn thời gian có thẩm quyền.
+Do not use random `sleep` as primary proof. If only the Java clock is faked while real conditions use the database clock, the test has not controlled the authoritative time source.
 
-### 13.2. Kiểm tra cả phần được phép tiếp tục
+### 13.2. Also verify what is allowed to continue
 
-TOCTOU defense không có nghĩa mọi thay đổi sau đó đều phải làm tác vụ thất bại. Cần test cả việc một giá đã cam kết hợp lệ tiếp tục được tôn trọng, hoặc một phiên được phép tiếp tục theo policy không bị đổi quyền một cách ngoài hợp đồng.
+TOCTOU defense does not mean every subsequent change must fail the task. Also test that a validly committed price continues to be honored, or that a session allowed to continue under policy does not have its rights altered outside the contract.
 
-Điều cần bảo vệ là ranh giới quyền và nghĩa vụ đã định nghĩa. Kiểm tra lại quá muộn, sai đối tượng hoặc theo policy khác cũng có thể làm hệ thống sai nghiệp vụ.
+What needs protection is the defined boundary of rights and obligations. Rechecking too late, on the wrong object, or under a different policy can also cause business logic errors.
 
-## 14. Audit để chứng minh đúng điểm sử dụng
+## 14. Auditing to prove the exact use point
 
-Một bản ghi quyết định có thể cần:
+A decision record may need:
 
 ```text
 subjectId, tenantId, action
 objectId, objectRevision, policyRevision
-operationId, reservationId hoặc grantId
+operationId, reservationId or grantId
 usePointKind = CHECKOUT_ADMISSION
 decisionTime, timeAuthority
 conditionsEvaluated, decisionOutcome
 committedResultReference
 ```
 
-Ghi thời gian theo đúng semantics. `decisionTime` không được đổi tên thành `committedAt` nếu đó chỉ là thời gian xét điều kiện. Nếu ghi thời điểm quan sát commit hoặc thu nhận audit, đặt tên phản ánh phạm vi quan sát và không coi nó là thời gian hiệu ứng ngoài.
+Record timestamps according to exact semantics. `decisionTime` must not be renamed to `committedAt` if it is only condition evaluation time. When recording commit observation or audit ingestion time, name it to reflect observation scope and do not treat it as external effect time.
 
-Phân biệt quyết định sơ bộ, admission đã có hiệu lực qua commit, hiệu ứng được đích xác nhận và kết quả chưa rõ. Một log “coupon valid” từ preview không phải bằng chứng mã đã được dùng hợp lệ để tạo đơn.
+Distinguish preliminary decisions, admissions effective via commit, destination-confirmed effects, and unknown outcomes. A “coupon valid” log from preview is not proof a code was validly used to create an order.
 
-Khi điều tra, nối bằng version, operation và reservation, không chỉ so timestamp. Không ghi token, cookie, signed URL hoặc toàn bộ dữ liệu nhạy cảm để chứng minh một điều kiện đã được xét.
+During investigations, correlate using versions, operations, and reservations—not timestamps alone. Do not log tokens, cookies, signed URLs, or full sensitive payloads just to prove a condition was checked.
 
-Các tín hiệu đáng theo dõi gồm nhiều lần dùng preview cũ, command cố dùng revision không khớp, thời gian chờ trước admission dài, retry sau hạn, quote bị dùng ngoài phạm vi và hiệu ứng ngoài chưa được đối soát. Chúng giúp tìm chỗ định nghĩa hoặc thực thi điểm dùng còn sai.
+Signals worth monitoring include repeated use of old previews, commands attempting mismatched revisions, long pre-admission wait times, post-expiration retries, out-of-scope quote usage, and unreconciled external effects. They help locate misdefined or misimplemented use points.
 
-## 15. Bài tập: chuyển một yêu cầu mơ hồ thành hợp đồng thực thi
+## 15. Exercise: turning a vague requirement into an executable contract
 
-Một hệ thống hiện có quy tắc “mã giảm giá phải còn hiệu lực khi dùng”. API preview trả `valid=true`; client lưu kết quả đó. API đặt đơn có thể chờ khóa vài giây, còn thanh toán được worker thực hiện sau vài phút. Khi timeout, client gửi lại bằng key mới.
+A system currently has the rule “a promo code must be valid when used”. The preview API returns `valid=true`; the client caches that result. The order placement API can wait several seconds for locks, while payment is executed by a worker minutes later. On timeout, the client retries with a new key.
 
-Hãy trả lời và thiết kế:
+Answer and design:
 
-1. Preview có cam kết gì hay chỉ là tính dự kiến?
-2. Sự kiện nào là điểm dùng mã: giữ lượt, tạo đơn, tiếp nhận thanh toán hay một sự kiện khác?
-3. Điều kiện nào phải hiện hành, điều kiện nào đã được cố định trong quote/reservation?
-4. Nguồn thời gian nào xét hạn, khoảng hiệu lực có bao gồm đúng thời điểm hết hạn không?
-5. Nếu hết hạn trong lúc chờ khóa hoặc sau admission trước commit, kết quả nào được phép?
-6. Lượt mã, reservation, giá và đơn được commit nhất quán như thế nào?
-7. Retry sau rollback khác retry sau commit chưa nhận response ra sao?
-8. Hệ thống chứng minh điều gì ở bước thanh toán ngoài, và còn cần đối soát điều gì?
+1. Does preview make any commitment or is it only an estimate?
+2. Which event is the code's use point: reserving a use, creating an order, payment intake, or another event?
+3. Which conditions must be current, and which are fixed in a quote/reservation?
+4. Which time source evaluates expiration, and does the validity window include the exact expiration instant?
+5. If expiration occurs while waiting for locks or after admission before commit, which outcomes are allowed?
+6. How are code uses, reservations, pricing, and orders committed atomically?
+7. How does retrying after rollback differ from retrying after a commit whose response was lost?
+8. What does the system prove at the external payment step, and what still requires reconciliation?
 
-Sau khi chọn câu trả lời, viết invariant, state transition, predicate thời gian và các kiểm thử tương ứng. Không bắt đầu bằng cách thêm một trường `checkedAt` rồi coi yêu cầu đã rõ.
+After choosing your answers, write invariants, state transitions, time predicates, and corresponding tests. Do not start by adding a `checkedAt` field and considering the requirement clear.
 
-Thiết kế đạt yêu cầu phải trả lời được: **“Tại sự kiện nào hệ thống thực sự dùng quyền hoặc điều kiện này, và cơ chế nào bảo đảm quyết định đó đúng với nội dung, thời gian và phạm vi đã cam kết?”** Câu trả lời cần thể hiện trong hợp đồng nghiệp vụ và ranh giới thực thi, không chỉ trong một timestamp.
+A satisfactory design must be able to answer: **“At which event does the system actually use this permission or condition, and which mechanism guarantees that decision matches the committed content, time, and scope?”** The answer must live in the business contract and execution boundaries, not just in a timestamp.

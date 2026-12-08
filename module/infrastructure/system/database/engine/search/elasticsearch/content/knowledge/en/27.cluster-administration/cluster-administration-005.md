@@ -1,24 +1,24 @@
-# Allocation Awareness và phân bổ replica theo vùng lỗi
+# Allocation Awareness and Fault-Domain Replica Placement
 
-## 1. Vì sao cần phân bổ shard theo vùng lỗi?
+## 1. Why Allocate Shards by Failure Domain?
 
-Một cluster Elasticsearch có thể chạy trên nhiều máy chủ, rack hoặc availability zone. Nếu primary và replica của cùng một shard nằm trong cùng một vùng hạ tầng, một sự cố tại vùng đó có thể làm mất khả năng truy cập tất cả bản sao của shard.
+An Elasticsearch cluster can run across multiple servers, racks, or availability zones. If both the primary and replica of the same shard reside in the same infrastructure zone, a failure in that zone can make all copies of that shard inaccessible.
 
-Ví dụ một index có một primary và một replica. Nếu cả hai copies nằm trong cùng rack, lỗi nguồn điện hoặc switch của rack đó có thể khiến cả hai cùng biến mất. Replica chỉ tăng khả năng chịu lỗi khi nó được đặt ở một failure domain độc lập với primary.
+For example, consider an index with one primary and one replica. If both copies sit in the same rack, a power or switch failure in that rack can take both out together. A replica only improves fault tolerance when placed in a failure domain independent from the primary.
 
-**Shard Allocation Awareness** cho Elasticsearch biết node nào thuộc cùng rack, zone hoặc vị trí vật lý. Elasticsearch sử dụng thông tin này khi phân bổ và cân bằng shard để giảm nguy cơ đặt các copies của cùng một shard vào cùng failure domain.
+**Shard Allocation Awareness** tells Elasticsearch which nodes belong to the same rack, zone, or physical location. Elasticsearch uses this information when allocating and balancing shards to reduce the risk of placing copies of the same shard in the same failure domain.
 
-**Forced Awareness** bổ sung chính sách về các giá trị location được mong đợi. Khi một zone mất, Elasticsearch có thể để replica ở trạng thái unassigned thay vì dồn các bản sao còn thiếu vào zone sống sót. Cách này giữ nguyên sự tách biệt failure domain và tránh làm quá tải vùng còn lại, đổi lại số replica active giảm trong thời gian sự cố.
+**Forced Awareness** adds a policy specifying expected location values. When a zone is lost, Elasticsearch can leave replicas unassigned instead of crowding missing copies into the surviving zone. This preserves failure-domain separation and avoids overloading the remaining zone, at the cost of fewer active replicas during the outage.
 
-Bài học thuộc chương **Quản trị cluster** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục, tìm kiếm toàn văn, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java hoặc Spring Data Elasticsearch. Allocation awareness là một thành phần quan trọng trong thiết kế cluster phân tán có khả năng chịu lỗi.
+This lesson belongs to the **Cluster Administration** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module teaches indexing, full-text search, mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard administration, query optimization, security, backup, and Java or Spring Data Elasticsearch integration. Allocation awareness is a key component in designing fault-tolerant distributed clusters.
 
-Sau bài học, bạn có thể gắn custom node attributes cho zone/rack, bật awareness, cấu hình forced awareness, hiểu trạng thái replica khi một vùng mất, kiểm tra quyết định allocation và lựa chọn cách triển khai phù hợp với self-managed, ECK hoặc Elastic Cloud.
+After this lesson, you will be able to assign custom node attributes for zones/racks, enable awareness, configure forced awareness, understand replica behavior when a zone fails, inspect allocation decisions, and choose deployment approaches suited to self-managed, ECK, or Elastic Cloud.
 
-## 2. Shard copies và failure domain
+## 2. Shard Copies and Failure Domains
 
-Mỗi primary shard có thể có một hoặc nhiều replica shard. Primary và replica tạo thành các shard copies của cùng một shard ID.
+Each primary shard can have one or more replica shards. Primary and replicas make up the shard copies of the same shard ID.
 
-Ví dụ index có một primary và một replica:
+Example of an index with one primary and one replica:
 
 ```text
 Index: orders
@@ -27,22 +27,22 @@ Shard 0:
   zone-b / node-3: replica
 ```
 
-Nếu zone-a gặp sự cố, replica ở zone-b vẫn có thể được promote thành primary. Nếu cả hai copies cùng ở zone-a, sự cố của zone-a có thể làm mất cả hai.
+If `zone-a` suffers an outage, the replica in `zone-b` can still be promoted to primary. If both copies were in `zone-a`, a `zone-a` outage could take out both.
 
-**Failure domain** là một phạm vi hạ tầng mà một sự cố chung có thể ảnh hưởng đến nhiều node cùng lúc. Các cấp thường gặp:
+A **failure domain** is an infrastructure boundary where a single common failure can affect multiple nodes simultaneously. Common levels:
 
-- **Host**: một máy chủ vật lý hoặc virtual machine host.
-- **Rack**: một nhóm máy chủ dùng chung nguồn điện, switch hoặc hạ tầng rack.
-- **Availability zone**: một vùng hạ tầng độc lập trong một region cloud.
-- **Region**: một khu vực địa lý lớn hơn, thường có mạng và hạ tầng độc lập.
+- **Host**: a physical server or virtual machine host.
+- **Rack**: a group of servers sharing power, switches, or rack infrastructure.
+- **Availability zone**: an independent infrastructure zone within a cloud region.
+- **Region**: a larger geographic area, usually with independent networking and infrastructure.
 
-Awareness chỉ có thể phân phối theo những thuộc tính mà cluster được cung cấp. Nếu các node được gắn nhãn sai hoặc các zone thực tế vẫn dùng chung một failure domain, Elasticsearch không thể tự phát hiện điều đó.
+Awareness can distribute only according to the attributes provided to the cluster. If nodes are mislabeled or physical zones actually share a failure domain, Elasticsearch cannot detect that automatically.
 
-## 3. Allocation awareness hoạt động thế nào?
+## 3. How Does Allocation Awareness Work?
 
-Allocation awareness dùng custom node attributes để nhóm các node theo location. Khi bật một awareness attribute, Elasticsearch cố gắng phân phối shard copies qua các giá trị khác nhau của attribute đó.
+Allocation awareness uses custom node attributes to group nodes by location. When an awareness attribute is enabled, Elasticsearch tries to distribute shard copies across different values of that attribute.
 
-Ví dụ mỗi node có thuộc tính:
+For example, each node has an attribute:
 
 ```text
 node-1: zone = zone-a
@@ -51,7 +51,7 @@ node-3: zone = zone-b
 node-4: zone = zone-b
 ```
 
-Bật awareness theo `zone`:
+Enable awareness by `zone`:
 
 ```http
 PUT /_cluster/settings
@@ -62,70 +62,70 @@ PUT /_cluster/settings
 }
 ```
 
-Nếu index có một primary và một replica, Elasticsearch sẽ cố gắng đặt hai copies ở hai zone khác nhau khi có đủ node và các điều kiện allocation khác cho phép.
+If an index has one primary and one replica, Elasticsearch attempts to place the two copies in two different zones when sufficient nodes and other allocation constraints allow.
 
-Awareness không phải một thuật toán bắt buộc chia đều số shard trên từng node. Nó bổ sung ràng buộc về failure domain vào quyết định allocation; các quy tắc khác như disk watermark, allocation filtering, shard limits và data tier vẫn được áp dụng.
+Awareness is not an algorithm that forces an equal number of shards on each node. It adds a failure-domain constraint to allocation decisions; other rules such as disk watermarks, allocation filtering, shard limits, and data tiers still apply.
 
-## 4. Awareness và Forced Awareness khác nhau
+## 4. Differences Between Awareness and Forced Awareness
 
-| Tiêu chí | Awareness | Forced awareness |
+| Criterion | Awareness | Forced awareness |
 |---|---|---|
-| Cấu hình | `cluster.routing.allocation.awareness.attributes` | `cluster.routing.allocation.awareness.force.<attribute>.values` |
-| Mục đích | Phân tán shard copies theo các location đang có | Khai báo các location bắt buộc được tính đến khi phân bổ |
-| Khi một zone mất | Có thể chuyển copies sang zone còn lại | Có thể để một số replica unassigned |
-| Ưu tiên | Phân phối shard theo topology hiện có | Giữ ranh giới failure domain đã khai báo |
-| Rủi ro cần cân nhắc | Copies có thể tập trung vào vùng còn sống sau sự cố | Số replica active giảm trong thời gian một vùng vắng mặt |
+| Configuration | `cluster.routing.allocation.awareness.attributes` | `cluster.routing.allocation.awareness.force.<attribute>.values` |
+| Purpose | Spread shard copies across currently present locations | Declare required locations to factor into allocation |
+| When a zone is lost | Can move copies to the remaining zone | Can leave some replicas unassigned |
+| Priority | Distribute shards across current topology | Preserve declared failure-domain boundaries |
+| Risk to weigh | Copies may concentrate in surviving zones after an outage | Active replica count drops while a zone is absent |
 
-Nếu không dùng forced awareness, khi một zone mất, Elasticsearch mặc định có thể phân bổ các shard copies bị mất sang các zone còn lại. Điều này giúp phục hồi số copies nhưng có thể làm các zone còn lại phải chứa nhiều shard hơn và khiến các copies cùng shard nằm trong một zone.
+Without forced awareness, when a zone is lost, Elasticsearch can by default allocate the lost shard copies onto remaining zones. This restores copy count but can force remaining zones to hold more shards and put copies of the same shard into one zone.
 
-Khi bật forced awareness và khai báo đầy đủ các zone có thể tồn tại, Elasticsearch ưu tiên để một số replica unassigned khi zone cần thiết không còn. Replica sẽ được phân bổ khi node thuộc zone còn thiếu quay lại hoặc được bổ sung.
+When forced awareness is enabled and all potential zones are declared, Elasticsearch prefers leaving some replicas unassigned while the required zone is missing. Replicas are allocated once nodes in the missing zone return or are added.
 
-Không có lựa chọn nào tốt cho mọi workload. Hãy quyết định dựa trên dung lượng còn lại khi mất zone, yêu cầu chịu lỗi, khả năng chấp nhận replica unassigned và mục tiêu phục hồi.
+No single option fits every workload. Decide based on remaining capacity upon zone loss, fault-tolerance requirements, tolerance for unassigned replicas, and recovery objectives.
 
-## 5. Phạm vi theo kiểu triển khai
+## 5. Scope by Deployment Type
 
-Cách cấu hình awareness phụ thuộc nơi cluster được vận hành:
+How awareness is configured depends on where the cluster runs:
 
-| Kiểu triển khai | Cách sử dụng |
+| Deployment type | Usage |
 |---|---|
-| Self-managed | Có thể tự cấu hình `node.attr.*` trên từng node và cluster awareness settings. |
-| Elastic Cloud Hosted / Elastic Cloud Enterprise | Không thể đặt custom node attributes tùy ý; nền tảng tự quản lý availability-zone awareness theo cấu hình deployment. |
-| Elastic Cloud on Kubernetes (ECK) trước 3.4 | Có thể cấu hình thủ công node attributes, shard awareness và Kubernetes scheduling. |
-| ECK 3.4 trở lên | Ưu tiên trường `zoneAwareness` trên NodeSet để operator cấu hình cả pod scheduling và Elasticsearch awareness. |
+| Self-managed | Configure `node.attr.*` on each node and cluster awareness settings manually. |
+| Elastic Cloud Hosted / Elastic Cloud Enterprise | Cannot set arbitrary custom node attributes; the platform manages availability-zone awareness per deployment config. |
+| Elastic Cloud on Kubernetes (ECK) before 3.4 | Can manually configure node attributes, shard awareness, and Kubernetes scheduling. |
+| ECK 3.4 or later | Prefer the `zoneAwareness` field on NodeSets so the operator configures both pod scheduling and Elasticsearch awareness. |
 
-Trên Elastic Cloud Hosted và ECE, không cố áp dụng hướng dẫn tự đặt `node.attr.zone` như cluster self-managed. Nền tảng đã quản lý phân bố availability zone ở cấp deployment.
+On Elastic Cloud Hosted and ECE, do not try to apply self-managed instructions for setting `node.attr.zone`. The platform already manages availability-zone distribution at the deployment level.
 
-Trên ECK 3.4 trở lên, `zoneAwareness` là cách được khuyến nghị vì operator phối hợp topology spread constraints, node label và Elasticsearch allocation awareness. Nên bật nhất quán trên tất cả NodeSets; thay đổi này có thể kích hoạt một lần rolling restart trên toàn bộ NodeSets. Cấu hình thủ công chỉ nên dùng khi cần một topology đặc biệt mà trường built-in chưa đáp ứng.
+On ECK 3.4 or later, `zoneAwareness` is recommended because the operator coordinates topology spread constraints, node labels, and Elasticsearch allocation awareness. Enable it consistently across all NodeSets; changing this may trigger a rolling restart across all NodeSets. Manual configuration should be used only when a special topology is needed that the built-in field does not cover.
 
-## 6. Thiết kế topology trước khi cấu hình
+## 6. Designing Topology Before Configuring
 
-Trước khi bật awareness, lập bảng ánh xạ node với hạ tầng thực tế:
+Before enabling awareness, map nodes to actual infrastructure:
 
-| Node | Zone | Rack | Vai trò |
+| Node | Zone | Rack | Role |
 |---|---|---|---|
 | es-data-1 | zone-a | rack-a1 | data |
 | es-data-2 | zone-a | rack-a2 | data |
 | es-data-3 | zone-b | rack-b1 | data |
 | es-data-4 | zone-b | rack-b2 | data |
 
-Các thuộc tính phải phản ánh failure domain thật. Ví dụ, nếu hai VM nằm trên cùng một host vật lý, gắn chúng vào hai rack khác nhau sẽ tạo cảm giác an toàn sai.
+Attributes must reflect real failure domains. For instance, if two VMs run on the same physical host, labeling them in two different racks creates a false sense of safety.
 
-Hãy xác định:
+Determine:
 
-- Có bao nhiêu zone/rack độc lập?
-- Mỗi zone có bao nhiêu data node và dung lượng lưu trữ?
-- Mỗi index có bao nhiêu replica?
-- Khi mất một zone, vùng còn lại có đủ CPU, memory, disk và network để tiếp tục workload không?
-- Có bao nhiêu master-eligible node và chúng được phân bố ra sao?
-- Client có thể kết nối qua nhiều zone hoặc load balancer có khả năng chịu lỗi không?
+- How many independent zones/racks exist?
+- How many data nodes and how much storage capacity are in each zone?
+- How many replicas does each index have?
+- If one zone is lost, do the remaining zones have enough CPU, memory, disk, and network to sustain the workload?
+- How many master-eligible nodes exist and how are they distributed?
+- Can clients connect across multiple zones or through a fault-tolerant load balancer?
 
-Allocation awareness bảo vệ vị trí shard copies. Nó không tự bảo đảm cluster vẫn bầu được master, client vẫn kết nối được hoặc dung lượng còn lại đủ cho workload.
+Allocation awareness protects shard copy placement. It does not by itself guarantee the cluster can still elect a master, clients can still connect, or remaining capacity is enough for the workload.
 
-## 7. Gắn custom node attributes
+## 7. Assigning Custom Node Attributes
 
-Với self-managed cluster, khai báo thuộc tính riêng cho từng node trong `elasticsearch.yml`.
+For self-managed clusters, declare attributes individually on each node in `elasticsearch.yml`.
 
-Node thuộc zone-a, rack-a1:
+Node in `zone-a`, `rack-a1`:
 
 ```yaml
 node.name: es-data-1
@@ -133,7 +133,7 @@ node.attr.zone: zone-a
 node.attr.rack_id: rack-a1
 ```
 
-Node thuộc zone-b, rack-b1:
+Node in `zone-b`, `rack-b1`:
 
 ```yaml
 node.name: es-data-3
@@ -141,19 +141,19 @@ node.attr.zone: zone-b
 node.attr.rack_id: rack-b1
 ```
 
-Có thể dùng tham số dòng lệnh khi khởi động node:
+Command-line flags can be used when starting a node:
 
 ```bash
 ./bin/elasticsearch -Enode.attr.zone=zone-a -Enode.attr.rack_id=rack-a1
 ```
 
-Các node có cùng location phải dùng cùng một giá trị thuộc tính. Giá trị phân biệt chữ hoa/thường và phải nhất quán; ví dụ `zone-a` và `Zone-A` được xem là hai giá trị khác nhau.
+Nodes in the same location must use the exact same attribute value. Values are case-sensitive and must be consistent; for example, `zone-a` and `Zone-A` are treated as two different values.
 
-Nếu dùng nhiều awareness attributes, khai báo từng thuộc tính trên node. Không gắn giá trị giả hoặc giá trị ngẫu nhiên chỉ để làm node đủ điều kiện allocation.
+If using multiple awareness attributes, declare each attribute on the node. Do not assign fake or random values just to make a node eligible for allocation.
 
-## 8. Bật awareness theo zone
+## 8. Enabling Zone Awareness
 
-Sau khi các node có thuộc tính `zone`, bật awareness ở cấp cluster:
+After nodes have the `zone` attribute, enable awareness at the cluster level:
 
 ```http
 PUT /_cluster/settings
@@ -164,9 +164,9 @@ PUT /_cluster/settings
 }
 ```
 
-Setting này là dynamic, có thể cập nhật qua Cluster Update Settings API mà không cần restart cluster. Nên dùng `persistent` để giữ cấu hình qua restart.
+This setting is dynamic and can be updated via the Cluster Update Settings API without restarting the cluster. Use `persistent` to retain the configuration across restarts.
 
-Nếu muốn awareness theo rack:
+If you want rack awareness:
 
 ```http
 PUT /_cluster/settings
@@ -177,7 +177,7 @@ PUT /_cluster/settings
 }
 ```
 
-Nếu cần xét cả zone và rack:
+If both zone and rack need to be considered:
 
 ```http
 PUT /_cluster/settings
@@ -188,17 +188,17 @@ PUT /_cluster/settings
 }
 ```
 
-Khi khai báo nhiều thuộc tính, Elasticsearch xét từng attribute riêng trong quyết định allocation. Vì vậy, cần thiết kế giá trị zone và rack sao cho phản ánh đúng topology và không tạo các nhóm mâu thuẫn.
+When declaring multiple attributes, Elasticsearch evaluates each attribute independently in allocation decisions. Therefore, design zone and rack values so they accurately reflect topology and do not create conflicting groups.
 
-## 9. Xác minh node attributes
+## 9. Verifying Node Attributes
 
-Dùng Nodes Info API để đọc attributes:
+Use the Nodes Info API to read attributes:
 
 ```http
 GET /_nodes?filter_path=nodes.*.name,nodes.*.attributes
 ```
 
-Response rút gọn:
+Abbreviated response:
 
 ```json
 {
@@ -221,23 +221,23 @@ Response rút gọn:
 }
 ```
 
-Kiểm tra cluster settings:
+Check cluster settings:
 
 ```http
 GET /_cluster/settings?include_defaults=true&filter_path=*.cluster.routing.allocation.awareness*
 ```
 
-Nếu một data node không có `zone`, hoặc tên attribute bị gõ sai, node đó không tham gia allocation theo awareness attribute tương ứng. Hãy kiểm tra toàn bộ node đủ điều kiện chứa shard, không chỉ một node đại diện.
+If a data node lacks `zone`, or an attribute name has a typo, that node does not participate in allocation for that awareness attribute. Check all nodes eligible to hold shards, not just a single representative node.
 
-## 10. Quan sát shard placement trước và sau awareness
+## 10. Observing Shard Placement Before and After Awareness
 
-Dùng CAT Shards API:
+Use the CAT Shards API:
 
 ```http
 GET /_cat/shards/orders?v&h=index,shard,prirep,state,node
 ```
 
-Ví dụ placement trước khi awareness được bật:
+Example placement before awareness is enabled:
 
 ```text
 index  shard  prirep  state    node
@@ -245,9 +245,9 @@ orders 0      p       STARTED  es-data-1
 orders 0      r       STARTED  es-data-2
 ```
 
-Nếu `es-data-1` và `es-data-2` đều ở `zone-a`, primary và replica đang cùng failure domain.
+If `es-data-1` and `es-data-2` are both in `zone-a`, primary and replica share the same failure domain.
 
-Sau khi awareness hoạt động và cluster đủ node, placement có thể trở thành:
+After awareness takes effect and the cluster has sufficient nodes, placement can become:
 
 ```text
 index  shard  prirep  state    node
@@ -255,37 +255,37 @@ orders 0      p       STARTED  es-data-1
 orders 0      r       STARTED  es-data-3
 ```
 
-Ở đây primary nằm trong `zone-a`, replica nằm trong `zone-b`. Thứ tự primary/replica không quyết định zone nào được ưu tiên; mục tiêu là phân tán copies theo các location.
+Here, the primary is in `zone-a` and the replica is in `zone-b`. Whether a copy is primary or replica does not determine which zone is preferred; the goal is to spread copies across locations.
 
-## 11. Awareness tự cân bằng khi thêm zone
+## 11. Awareness Rebalances Automatically When Adding a Zone
 
-Giả sử cluster ban đầu chỉ có hai node trong `zone-a`. Khi bật awareness theo zone, Elasticsearch chưa thể tách primary và replica sang hai zone vì chỉ có một giá trị location đang tồn tại.
+Suppose the cluster initially has only two nodes in `zone-a`. When zone awareness is enabled, Elasticsearch cannot yet split primary and replica across two zones because only one location value exists.
 
-Khi thêm node ở `zone-b`, Elasticsearch có thể di chuyển shard copies để phân bố chúng giữa hai zone.
+When nodes in `zone-b` are added, Elasticsearch can move shard copies to distribute them between the two zones.
 
-Ví dụ:
+Example:
 
 ```text
-Ban đầu:
+Initially:
   es-data-1: zone-a
   es-data-2: zone-a
 
-Sau khi thêm zone-b:
+After adding zone-b:
   es-data-1: zone-a
   es-data-2: zone-a
   es-data-3: zone-b
   es-data-4: zone-b
 ```
 
-Với một primary và một replica, Elasticsearch cố gắng đặt một copy ở mỗi zone. Việc di chuyển vẫn chịu ảnh hưởng của disk watermarks, shard allocation filters, node roles, shard limits và các decider khác.
+With one primary and one replica, Elasticsearch attempts to place one copy in each zone. Movement remains subject to disk watermarks, shard allocation filters, node roles, shard limits, and other deciders.
 
-Không nên kỳ vọng thay đổi placement diễn ra ngay tức thời. Theo dõi recovery và relocation cho đến khi cluster đạt trạng thái mong muốn.
+Do not expect placement changes to finish instantaneously. Monitor recovery and relocation until the cluster reaches the desired state.
 
-## 12. Bật Forced Awareness
+## 12. Enabling Forced Awareness
 
-Giả sử awareness attribute là `zone`, các zone hợp lệ là `zone-a` và `zone-b`.
+Suppose the awareness attribute is `zone`, and valid zones are `zone-a` and `zone-b`.
 
-Cấu hình forced awareness:
+Configure forced awareness:
 
 ```http
 PUT /_cluster/settings
@@ -297,72 +297,72 @@ PUT /_cluster/settings
 }
 ```
 
-Danh sách forced values phải liệt kê tất cả giá trị location có thể xuất hiện trong topology. Nếu bổ sung `zone-c`, cần cập nhật danh sách forced values trước hoặc trong quy trình mở rộng zone để Elasticsearch tính đến zone mới.
+The forced values list must include every location value that may exist in the topology. If adding `zone-c`, update the forced values list before or during the zone expansion procedure so Elasticsearch accounts for the new zone.
 
-Forced awareness không tạo node ở zone còn thiếu. Nó chỉ ảnh hưởng quyết định allocation khi một hoặc nhiều giá trị location được khai báo không hiện diện.
+Forced awareness does not create nodes in the missing zone. It only affects allocation decisions when one or more declared location values are absent.
 
-## 13. Điều gì xảy ra khi một zone mất?
+## 13. What Happens When a Zone Is Lost?
 
-Giả sử index có một primary và một replica, hai copies được đặt ở hai zone khác nhau:
+Suppose an index has one primary and one replica, with the two copies placed in two different zones:
 
 ```text
-Trước sự cố:
+Before outage:
   zone-a: primary shard 0
   zone-b: replica shard 0
 ```
 
-Nếu `zone-b` mất:
+If `zone-b` is lost:
 
-- Replica ở zone-b biến mất cùng node.
-- Primary ở zone-a vẫn có thể tiếp tục phục vụ.
-- Forced awareness không cho phép đặt replica đó vào zone-a chỉ để đủ số copies.
-- Replica ở zone-b ở trạng thái unassigned cho đến khi location phù hợp quay lại hoặc có thể được phân bổ hợp lệ.
-- Khi zone-b phục hồi, Elasticsearch có thể recovery replica và đưa cluster trở lại trạng thái đủ copies.
+- The replica in `zone-b` disappears along with its node.
+- The primary in `zone-a` can continue serving.
+- Forced awareness does not allow placing that replica into `zone-a` just to meet copy count.
+- The replica from `zone-b` remains unassigned until an eligible location returns or can be validly allocated.
+- When `zone-b` recovers, Elasticsearch can recover the replica and return the cluster to full copy count.
 
-Với awareness không có forced values, Elasticsearch mặc định có thể phân bổ replica sang zone-a. Khi đó số copies được phục hồi nhanh hơn, nhưng cả primary và replica có thể cùng nằm trong zone-a trong thời gian zone-b vắng mặt.
+With awareness without forced values, Elasticsearch can by default allocate the replica into `zone-a`. Copy count is restored faster, but both primary and replica may sit inside `zone-a` while `zone-b` is absent.
 
-## 14. Ví dụ so sánh khi mất một zone
+## 14. Comparison Example When One Zone Is Lost
 
-| Trạng thái | Awareness thường | Forced awareness |
+| State | Regular awareness | Forced awareness |
 |---|---|---|
-| Cả zone-a và zone-b hoạt động | Primary/replica được phân tán giữa hai zone | Primary/replica được phân tán giữa hai zone |
-| Zone-b mất | Replica có thể được phân bổ lại sang zone-a | Replica được giữ unassigned |
-| Số copies active | Có thể trở lại đủ số copies nếu còn capacity | Giảm trong thời gian zone thiếu |
-| Tải lên zone-a | Có thể tăng vì nhận thêm shard copies | Tránh tự động dồn thêm replica do zone-b mất |
-| Phục hồi zone-b | Có thể cần relocation để phân tán lại | Replica có thể được phân bổ trở lại zone-b |
+| Both `zone-a` and `zone-b` healthy | Primary/replica spread across both zones | Primary/replica spread across both zones |
+| `zone-b` lost | Replica may be reallocated to `zone-a` | Replica is kept unassigned |
+| Active copy count | May return to full count if capacity allows | Reduced while the zone is missing |
+| Load on `zone-a` | May increase from receiving extra shard copies | Avoids automatically crowding extra replicas due to `zone-b` loss |
+| `zone-b` recovers | May need relocation to redistribute | Replica can be allocated back to `zone-b` |
 
-Forced awareness là một quyết định chính sách. Nếu mục tiêu là tiếp tục đủ số replica bằng mọi giá, awareness thường có thể phù hợp hơn. Nếu mục tiêu là giữ failure-domain separation và không dồn toàn bộ bản sao vào vùng còn lại, forced awareness phù hợp hơn.
+Forced awareness is a policy decision. If the goal is to maintain full replica count at all costs, regular awareness may fit better. If the goal is to preserve failure-domain separation and avoid piling all copies onto surviving zones, forced awareness fits better.
 
-Trong cả hai trường hợp, cần đánh giá khả năng đọc/ghi khi mất zone, replica recovery time và capacity của vùng còn lại.
+In both cases, evaluate read/write capability during zone loss, replica recovery time, and remaining zone capacity.
 
-## 15. Số zone, số replica và khả năng chịu lỗi
+## 15. Zone Count, Replica Count, and Fault Tolerance
 
-Số shard copies được cấu hình cho mỗi shard là:
+The configured number of shard copies per shard is:
 
 ```text
 number_of_copies = 1 + number_of_replicas
 ```
 
-Một index có một primary và một replica có hai copies. Khi có hai zone, awareness có thể phân tán hai copies qua hai zone.
+An index with one primary and one replica has two copies. With two zones, awareness can spread the two copies across two zones.
 
-Ví dụ thiết kế:
+Design examples:
 
-| Số zone | Replica | Tổng copies | Mục tiêu |
+| Zones | Replicas | Total copies | Objective |
 |---:|---:|---:|---|
-| 2 | 0 | 1 | Không có bản sao dự phòng. |
-| 2 | 1 | 2 | Có thể đặt một copy ở mỗi zone. |
-| 3 | 1 | 2 | Hai copies có thể nằm ở hai zone khác nhau; vẫn còn zone không chứa copy. |
-| 3 | 2 | 3 | Có thể phân phối copies qua cả ba zone nếu capacity và các rule cho phép. |
+| 2 | 0 | 1 | No backup copy. |
+| 2 | 1 | 2 | Can place one copy in each zone. |
+| 3 | 1 | 2 | Two copies can sit in two different zones; one zone holds no copy. |
+| 3 | 2 | 3 | Can distribute copies across all three zones if capacity and rules allow. |
 
-Bảng chỉ mô tả khả năng bố trí về mặt topology. Không có nghĩa tăng replica tự động bảo đảm chịu lỗi nếu thiếu node, dung lượng hoặc master quorum.
+The table describes topological placement possibilities only. It does not mean increasing replicas automatically guarantees fault tolerance if nodes, disk space, or master quorum are lacking.
 
-Số lượng giá trị của awareness attribute ảnh hưởng cách Elasticsearch phân phối copies giữa các location. Nếu số node giữa các location mất cân đối hoặc index có nhiều replica, một số replica có thể vẫn unassigned dù cluster còn node. Hãy kiểm tra số copies, số location, số node và allocation decisions thay vì chỉ nhìn tổng số node.
+The number of awareness attribute values affects how Elasticsearch distributes copies across locations. If node counts across locations are uneven or an index has many replicas, some replicas may stay unassigned even though the cluster has nodes. Check copy counts, location counts, node counts, and allocation decisions rather than looking only at total nodes.
 
-Nếu cần chịu lỗi của bất kỳ một zone, điều quan trọng là mọi shard phải còn ít nhất một copy hợp lệ khi một zone bất kỳ biến mất. Với nhiều zone, awareness giúp trải các copies qua các location; số replica cần thiết phụ thuộc số zone và số zone có thể mất đồng thời.
+If you need to survive the loss of any single zone, it is crucial that every shard retains at least one valid copy when any single zone disappears. With multiple zones, awareness helps spread copies across locations; the required replica count depends on the number of zones and how many zones may be lost concurrently.
 
-## 16. Kết hợp nhiều awareness attributes
+## 16. Combining Multiple Awareness Attributes
 
-Có thể dùng nhiều thuộc tính để xét nhiều cấp failure domain, ví dụ:
+Multiple attributes can be used to account for multiple failure-domain tiers, for example:
 
 ```text
 zone-a / rack-a1
@@ -371,7 +371,7 @@ zone-b / rack-b1
 zone-b / rack-b2
 ```
 
-Bật cả hai:
+Enable both:
 
 ```http
 PUT /_cluster/settings
@@ -384,15 +384,15 @@ PUT /_cluster/settings
 }
 ```
 
-Elasticsearch xét từng attribute riêng. Vì vậy, cấu hình này không có nghĩa nó hiểu các cặp zone/rack như một khóa duy nhất. Hãy đảm bảo giá trị rack thực sự có ý nghĩa trên toàn cluster và tránh tái sử dụng tên gây hiểu nhầm.
+Elasticsearch evaluates each attribute separately. Therefore, this setting does not mean it treats zone/rack pairs as a single composite key. Ensure rack values are meaningful cluster-wide and avoid reusing misleading names.
 
-Nếu mục tiêu chính là tránh mất cả hai copies khi một zone mất, `zone` thường là awareness attribute quan trọng nhất. Thêm rack awareness khi topology và số lượng copies cho phép phân tán sâu hơn.
+If the main goal is to avoid losing both copies when one zone fails, `zone` is usually the most important awareness attribute. Add rack awareness when topology and copy counts allow deeper distribution.
 
-## 17. Phân biệt awareness với allocation filtering
+## 17. Distinguishing Awareness from Allocation Filtering
 
-Awareness là quy tắc phân phối shard copies theo location. Allocation filtering là cơ chế giới hạn hoặc loại node dựa trên thuộc tính.
+Awareness is a rule for distributing shard copies across locations. Allocation filtering is a mechanism for restricting or excluding nodes based on attributes.
 
-Ví dụ allocation filter ở cấp index:
+Example index-level allocation filter:
 
 ```http
 PUT /orders/_settings
@@ -401,19 +401,19 @@ PUT /orders/_settings
 }
 ```
 
-Cấu hình này yêu cầu shard của index chỉ được phân bổ trên node có `zone=zone-a`. Nếu đồng thời bật awareness để phân tán qua `zone-a` và `zone-b`, hai yêu cầu có thể mâu thuẫn và khiến replica unassigned.
+This setting requires the index's shards to be allocated only on nodes with `zone=zone-a`. If awareness is simultaneously enabled to spread across `zone-a` and `zone-b`, the two requirements can conflict and leave replicas unassigned.
 
-Không dùng allocation filtering để mô phỏng awareness. Nếu mục tiêu là tránh đặt primary và replica cùng zone, hãy dùng awareness. Chỉ dùng require/include/exclude filters khi thật sự muốn giới hạn nơi index được phép nằm.
+Do not use allocation filtering to simulate awareness. If the goal is to avoid placing primary and replica in the same zone, use awareness. Use `require`/`include`/`exclude` filters only when you genuinely want to restrict where an index is allowed to reside.
 
-Kiểm tra index settings trước khi thay đổi:
+Check index settings before making changes:
 
 ```http
 GET /orders/_settings?include_defaults=true
 ```
 
-## 18. same_shard.host và giới hạn theo host
+## 18. same_shard.host and Host-Level Restriction
 
-Elasticsearch vốn không đặt hai copies của cùng một shard lên cùng một node. Tuy nhiên, nếu chạy nhiều Elasticsearch node trên cùng một máy chủ vật lý, hai copies vẫn có thể nằm trên hai node khác nhau nhưng cùng host.
+By default, Elasticsearch never places two copies of the same shard on the same node. However, if multiple Elasticsearch nodes run on the same physical server, two copies can still sit on two different nodes sharing the same host.
 
 Setting:
 
@@ -426,30 +426,30 @@ PUT /_cluster/settings
 }
 ```
 
-Khi bật, Elasticsearch không cho phép nhiều copies của cùng một shard được phân bổ lên các node khác nhau nhưng có cùng network address/host.
+When enabled, Elasticsearch prevents multiple copies of the same shard from being allocated to different nodes that share the same network address/host.
 
-Setting này hữu ích khi chạy nhiều node trên một host. Nó không thay thế zone awareness: hai host khác nhau vẫn có thể nằm trong cùng rack hoặc availability zone.
+This setting is useful when running multiple nodes per host. It does not replace zone awareness: two different hosts can still sit in the same rack or availability zone.
 
-## 19. Các allocation deciders có thể ảnh hưởng kết quả
+## 19. Allocation Deciders That Can Affect Outcomes
 
-Awareness chỉ là một trong nhiều decider tham gia quyết định allocation. Một replica có thể vẫn unassigned dù topology đã đúng.
+Awareness is only one of many deciders participating in allocation decisions. A replica may still remain unassigned even when topology is correct.
 
-| Decider hoặc điều kiện | Ý nghĩa |
+| Decider or condition | Meaning |
 |---|---|
-| `awareness` | Giới hạn phân phối theo location values. |
-| `same_shard` | Không đặt primary và replica của cùng shard trên cùng node. |
-| `filter` | Index hoặc cluster allocation filters loại node khỏi tập ứng viên. |
-| `disk_threshold` | Disk watermark ngăn node nhận thêm shard. |
-| `shards_limit` | Node đạt giới hạn số shard. |
-| `max_retry` | Shard đã vượt số lần allocation retry tự động. |
-| `throttling` | Recovery hoặc relocation bị giới hạn concurrency. |
-| `data_tier` | Node không thuộc data tier phù hợp với index. |
+| `awareness` | Restricts distribution according to location values. |
+| `same_shard` | Never puts primary and replica of the same shard on the same node. |
+| `filter` | Index or cluster allocation filters exclude nodes from candidates. |
+| `disk_threshold` | Disk watermarks block a node from receiving more shards. |
+| `shards_limit` | Node has reached its shard count limit. |
+| `max_retry` | Shard exceeded automatic allocation retry attempts. |
+| `throttling` | Recovery or relocation is limited by concurrency. |
+| `data_tier` | Node does not belong to a data tier matching the index. |
 
-Đừng gỡ awareness chỉ vì một replica không được phân bổ. Hãy đọc allocation explanation để biết decider nào trả về `NO` hoặc `THROTTLE`.
+Do not remove awareness simply because a replica is unallocated. Read the allocation explanation to see which decider returned `NO` or `THROTTLE`.
 
-## 20. Chẩn đoán bằng Cluster Allocation Explain API
+## 20. Diagnosing with the Cluster Allocation Explain API
 
-Khi replica ở trạng thái unassigned, gọi:
+When a replica is unassigned, call:
 
 ```http
 POST /_cluster/allocation/explain
@@ -460,16 +460,16 @@ POST /_cluster/allocation/explain
 }
 ```
 
-API trả về thông tin như:
+The API returns details such as:
 
-- `current_state`: trạng thái hiện tại của shard.
-- `unassigned_info`: lý do shard trở thành unassigned.
-- `can_allocate`: kết luận tổng quát về khả năng phân bổ.
-- `allocate_explanation`: giải thích chính.
-- `node_allocation_decisions`: quyết định theo từng node.
-- `deciders`: danh sách decider cùng lý do `YES`, `NO` hoặc `THROTTLE`.
+- `current_state`: current state of the shard.
+- `unassigned_info`: reason the shard became unassigned.
+- `can_allocate`: overall conclusion on allocation ability.
+- `allocate_explanation`: primary explanation.
+- `node_allocation_decisions`: per-node decisions.
+- `deciders`: list of deciders with `YES`, `NO`, or `THROTTLE` reasons.
 
-Ví dụ một node bị từ chối bởi awareness:
+Example of a node rejected by awareness:
 
 ```json
 {
@@ -485,39 +485,39 @@ Ví dụ một node bị từ chối bởi awareness:
 }
 ```
 
-Response trên chỉ minh họa cấu trúc. Hãy đọc thông báo thực tế từ cluster vì lý do cụ thể phụ thuộc topology, settings và phiên bản.
+The response above only illustrates structure. Read the actual message from the cluster because specific reasons depend on topology, settings, and version.
 
-API yêu cầu cluster privilege phù hợp; tài liệu API liệt kê `monitor` và `manage`. Dùng quyền tối thiểu phù hợp cho người vận hành.
+The API requires appropriate cluster privileges; API documentation lists `monitor` and `manage`. Apply least privilege appropriate for operators.
 
-## 21. Quy trình kiểm tra khi replica unassigned
+## 21. Troubleshooting Procedure When a Replica Is Unassigned
 
-Khi một replica không được phân bổ, làm theo thứ tự:
+When a replica is not allocated, proceed in order:
 
-1. Kiểm tra node và attributes bằng `GET /_nodes`.
-2. Kiểm tra awareness và forced values bằng `GET /_cluster/settings`.
-3. Kiểm tra trạng thái shard bằng `GET /_cat/shards`.
-4. Gọi Allocation Explain cho shard unassigned.
-5. Đọc các decider `NO` và `THROTTLE`.
-6. Kiểm tra node thuộc zone còn thiếu có thật sự hoạt động không.
-7. Kiểm tra disk watermark, allocation filters, shard limits và data tier.
-8. Sửa nguyên nhân gốc, sau đó để Elasticsearch tự allocation/recovery.
-9. Xác minh placement mới bằng CAT Shards và cluster health.
+1. Check nodes and attributes via `GET /_nodes`.
+2. Check awareness and forced values via `GET /_cluster/settings`.
+3. Check shard status via `GET /_cat/shards`.
+4. Call Allocation Explain for the unassigned shard.
+5. Read `NO` and `THROTTLE` deciders.
+6. Check whether nodes in the missing zone are actually running.
+7. Check disk watermarks, allocation filters, shard limits, and data tiers.
+8. Fix the root cause, then let Elasticsearch allocate/recover automatically.
+9. Verify the new placement using CAT Shards and cluster health.
 
-Nếu `can_allocate` là `no_valid_shard_copy`, vấn đề không chỉ là awareness. Elasticsearch không tìm thấy bản sao dữ liệu hợp lệ; cần kiểm tra các node từng giữ in-sync copies và khôi phục từ snapshot nếu không còn bản sao tốt.
+If `can_allocate` is `no_valid_shard_copy`, the issue is not just awareness. Elasticsearch cannot find a valid data copy; check the nodes that previously held in-sync copies and restore from snapshot if no good copy remains.
 
-Nếu shard đã vượt số lần retry allocation, cần sửa nguyên nhân trước rồi mới dùng reroute retry. Không chạy reroute liên tục khi điều kiện awareness hoặc capacity vẫn không cho phép allocation.
+If the shard has exceeded allocation retry attempts, fix the cause first and then use reroute retry. Do not run reroute repeatedly while awareness or capacity conditions still disallow allocation.
 
-## 22. Phục hồi sau khi zone quay lại
+## 22. Recovery After a Zone Returns
 
-Khi zone bị mất trở lại hoạt động:
+When a lost zone returns to operation:
 
-- Các node gia nhập cluster và công bố lại node attributes.
-- Elasticsearch kiểm tra lại các shard copies cần phân bổ.
-- Forced awareness cho phép replica được phân bổ khi location value cần thiết hiện diện.
-- Replica recovery đồng bộ dữ liệu từ primary hoặc nguồn shard hợp lệ.
-- Rebalancing tiếp tục cho đến khi placement đáp ứng awareness và các allocation rules.
+- Nodes rejoin the cluster and re-advertise node attributes.
+- Elasticsearch re-evaluates shard copies needing allocation.
+- Forced awareness allows replicas to be allocated once the required location value is present.
+- Replica recovery syncs data from the primary or a valid shard source.
+- Rebalancing continues until placement satisfies awareness and allocation rules.
 
-Theo dõi:
+Monitor:
 
 ```http
 GET /_cluster/health/orders
@@ -525,89 +525,88 @@ GET /_cat/recovery/orders?v
 GET /_cat/shards/orders?v&h=index,shard,prirep,state,node
 ```
 
-Không coi node vừa gia nhập là bằng chứng cluster đã phục hồi hoàn toàn. Chờ replica recovery hoàn tất, kiểm tra shard state và xác nhận cluster health theo mục tiêu vận hành.
+Do not treat a node having just joined as proof the cluster has fully recovered. Wait for replica recovery to finish, check shard states, and confirm cluster health meets operational targets.
 
-## 23. Best practices
+## 23. Best Practices
 
-- **Gắn attribute theo hạ tầng thật**: dùng zone/rack độc lập, không đặt nhãn tùy tiện.
-- **Đặt replica phù hợp**: index không có replica thì awareness không tạo ra bản sao dự phòng.
-- **Bảo đảm capacity**: tính dung lượng zone còn lại khi một zone mất.
-- **Chọn forced awareness có chủ đích**: chấp nhận replica unassigned nếu ưu tiên giữ failure-domain separation.
-- **Dùng persistent settings**: quản lý cấu hình cluster qua API và lưu lại trong quy trình vận hành.
-- **Đồng bộ node attributes**: mọi data node đủ điều kiện phải khai báo đúng location.
-- **Kiểm tra các decider khác**: disk, filters, shard limits và data tier có thể chặn allocation.
-- **Kiểm thử zone failure ở staging**: quan sát replica, tải, read/write và recovery.
-- **Theo dõi master quorum**: shard awareness không thay thế thiết kế master-eligible nodes đa vùng.
-- **Giữ snapshot độc lập**: replica không thay thế backup.
-- **Dùng cấu hình được operator hỗ trợ**: với ECK 3.4+, ưu tiên `zoneAwareness`; với Cloud Hosted/ECE, để nền tảng quản lý availability zone.
-- **Ghi lại topology và quyết định**: lưu sơ đồ zone, rack, số replica và kết quả allocation explain để hỗ trợ audit.
+- **Assign attributes based on real infrastructure**: use independent zones/racks; do not assign arbitrary labels.
+- **Set appropriate replicas**: if an index has no replicas, awareness cannot create backup copies.
+- **Ensure capacity**: calculate surviving zone capacity when one zone is lost.
+- **Choose forced awareness intentionally**: accept unassigned replicas if prioritizing failure-domain separation.
+- **Use persistent settings**: manage cluster configuration via APIs and record it in operational procedures.
+- **Keep node attributes consistent**: all eligible data nodes must declare accurate locations.
+- **Check other deciders**: disk, filters, shard limits, and data tiers can block allocation.
+- **Test zone failure in staging**: observe replicas, load, reads/writes, and recovery.
+- **Monitor master quorum**: shard awareness does not replace multi-zone master-eligible node design.
+- **Keep independent snapshots**: replicas do not replace backups.
+- **Use operator-supported configuration**: on ECK 3.4+, prefer `zoneAwareness`; on Cloud Hosted/ECE, let the platform manage availability zones.
+- **Document topology and decisions**: store zone/rack diagrams, replica counts, and allocation explain outputs to support audits.
 
-## 24. Lỗi thường gặp và cách xử lý
+## 24. Common Issues and Resolution
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Replica không tách khỏi primary | Awareness chưa bật hoặc node attributes không đúng. | Kiểm tra `node.attr.zone` và cluster awareness setting. |
-| Tất cả copies nằm ở một zone sau sự cố | Không bật forced awareness nên Elasticsearch phân bổ lại vào zone còn lại. | Cấu hình forced values nếu cần giữ replica unassigned khi thiếu zone. |
-| Replica vẫn unassigned dù zone đã có node | Attribute thiếu/sai, filter, disk watermark hoặc shard limit. | Dùng Allocation Explain và sửa decider trả `NO`. |
-| Một node không nhận shard nào | Node không có giá trị cho awareness attribute được yêu cầu. | Bổ sung đúng node attribute và xác minh node info. |
-| Thêm zone mới nhưng shard chưa di chuyển | Recovery/rebalance chưa hoàn tất hoặc decider khác chặn. | Theo dõi CAT recovery, allocation explain và cluster health. |
-| Bật rack và zone cùng lúc tạo placement bất ngờ | Các attributes được xét riêng, không phải một cặp khóa duy nhất. | Thiết kế lại giá trị và kiểm thử topology nhiều thuộc tính. |
-| Allocation filter làm awareness không thể thỏa | Filter chỉ cho phép một zone nhưng awareness cần nhiều location. | Điều chỉnh index-level filters theo mục tiêu thực tế. |
-| Nhiều node cùng host chứa copies | `same_shard.host` đang false trong mô hình nhiều node/host. | Cân nhắc bật setting và vẫn dùng awareness theo rack/zone. |
-| ECK tự khởi động lại NodeSets sau thay đổi | `zoneAwareness` áp dụng cấu hình cluster-wide. | Bật cấu hình đồng nhất trên các NodeSets và lên lịch rolling restart. |
-| Không thể cấu hình custom attributes trên Cloud Hosted | Nền tảng không cho người dùng đặt node attributes tùy ý. | Dùng availability-zone configuration do Cloud quản lý. |
+| Replica does not separate from primary | Awareness not enabled or wrong node attributes. | Check `node.attr.zone` and cluster awareness settings. |
+| All copies sit in one zone after an outage | Forced awareness not enabled, so Elasticsearch reallocated to the surviving zone. | Configure forced values if replicas must stay unassigned when a zone is missing. |
+| Replica stays unassigned even though zone has nodes | Missing/wrong attribute, filter, disk watermark, or shard limit. | Run Allocation Explain and fix the decider returning `NO`. |
+| A node receives no shards | Node lacks a value for the required awareness attribute. | Add the right node attribute and verify node info. |
+| New zone added but shards have not moved | Recovery/rebalance not finished or blocked by another decider. | Monitor CAT recovery, allocation explain, and cluster health. |
+| Enabling rack and zone together produces unexpected placement | Attributes are evaluated independently, not as a single unique key pair. | Redesign values and test multi-attribute topology. |
+| Allocation filter prevents awareness from being satisfied | Filter permits only one zone while awareness needs multiple locations. | Adjust index-level filters to match actual goals. |
+| Multiple nodes on the same host hold copies | `same_shard.host` is false in a multi-node-per-host model. | Consider enabling the setting while still using rack/zone awareness. |
+| ECK restarts NodeSets after change | `zoneAwareness` applies cluster-wide configuration. | Enable consistently across NodeSets and schedule a rolling restart. |
+| Cannot configure custom attributes on Cloud Hosted | Platform disallows arbitrary user node attributes. | Use Cloud-managed availability-zone configuration. |
 
-## 25. Bài tập thực hành
+## 25. Practice Exercises
 
-**Bài 1 — Mục tiêu.** Vì sao cần shard allocation awareness?
+**Exercise 1 — Objective.** Why is shard allocation awareness needed?
 
-*Đáp án:* Để Elasticsearch biết các node thuộc cùng failure domain và phân phối primary/replica sang các location khác nhau, giảm nguy cơ mất mọi bản sao khi một vùng gặp sự cố.
+*Answer:* So Elasticsearch knows which nodes share a failure domain and distributes primaries/replicas across different locations, reducing the risk of losing all copies when one zone fails.
 
-**Bài 2 — Node attributes.** Hai node cùng rack cần khai báo `rack_id` như thế nào?
+**Exercise 2 — Node attributes.** How should two nodes in the same rack declare `rack_id`?
 
-*Đáp án:* Cả hai phải dùng cùng giá trị, ví dụ `node.attr.rack_id: rack-a1`.
+*Answer:* Both must use the exact same value, for example `node.attr.rack_id: rack-a1`.
 
-**Bài 3 — Bật awareness.** Setting nào bật awareness theo zone?
+**Exercise 3 — Enabling awareness.** Which setting enables zone-based awareness?
 
-*Đáp án:* `cluster.routing.allocation.awareness.attributes: zone`.
+*Answer:* `cluster.routing.allocation.awareness.attributes: zone`.
 
-**Bài 4 — Forced awareness.** Cluster có `zone-a` và `zone-b`. Setting nào khai báo cả hai location bắt buộc?
+**Exercise 4 — Forced awareness.** A cluster has `zone-a` and `zone-b`. Which setting declares both required locations?
 
-*Đáp án:* `cluster.routing.allocation.awareness.force.zone.values: zone-a,zone-b`.
+*Answer:* `cluster.routing.allocation.awareness.force.zone.values: zone-a,zone-b`.
 
-**Bài 5 — Mất zone.** Với một primary và một replica, forced awareness đang bật, zone chứa replica bị mất. Replica sẽ đi đâu?
+**Exercise 5 — Zone loss.** With one primary and one replica, forced awareness enabled, and the zone holding the replica lost, where does the replica go?
 
-*Đáp án:* Replica có thể ở trạng thái unassigned thay vì được chuyển sang zone còn lại. Nó được phân bổ lại khi location phù hợp quay lại và các điều kiện allocation thỏa mãn.
+*Answer:* The replica may stay unassigned instead of being moved to the remaining zone. It is reallocated when a matching location returns and allocation conditions are met.
 
-**Bài 6 — Không có forced awareness.** Khi một zone mất, Elasticsearch có thể làm gì với replica?
+**Exercise 6 — Without forced awareness.** When a zone is lost, what can Elasticsearch do with the replica?
 
-*Đáp án:* Mặc định có thể phân bổ shard copies sang zone còn lại nếu các decider và capacity cho phép.
+*Answer:* By default, it can allocate shard copies to the remaining zone if deciders and capacity permit.
 
-**Bài 7 — Nhiều attributes.** `zone,rack_id` có nghĩa Elasticsearch coi cặp này là một giá trị duy nhất không?
+**Exercise 7 — Multiple attributes.** Does `zone,rack_id` mean Elasticsearch treats the pair as a single unique value?
 
-*Đáp án:* Không. Elasticsearch xét từng awareness attribute riêng.
+*Answer:* No. Elasticsearch evaluates each awareness attribute independently.
 
-**Bài 8 — Cloud Hosted.** Có thể tự cấu hình custom node attributes như self-managed trên Elastic Cloud Hosted không?
+**Exercise 8 — Cloud Hosted.** Can you manually configure custom node attributes on Elastic Cloud Hosted like on self-managed?
 
-*Đáp án:* Không. Hosted/ECE tự quản lý availability-zone awareness theo cấu hình deployment.
+*Answer:* No. Hosted/ECE automatically manages availability-zone awareness per deployment configuration.
 
-**Bài 9 — Chẩn đoán.** API nào giải thích vì sao một replica unassigned?
+**Exercise 9 — Diagnosis.** Which API explains why a replica is unassigned?
 
-*Đáp án:* `POST /_cluster/allocation/explain`, truyền index, shard ID và `primary: false`.
+*Answer:* `POST /_cluster/allocation/explain`, passing the index, shard ID, and `primary: false`.
 
-**Bài 10 — Giới hạn.** Awareness có thay thế replica, master quorum hoặc snapshot không?
+**Exercise 10 — Limitations.** Does awareness replace replicas, master quorum, or snapshots?
 
-*Đáp án:* Không. Awareness chỉ điều khiển placement; cần replica để có shard copy dự phòng, master-eligible nodes để duy trì cluster coordination và snapshot để backup/restore.
+*Answer:* No. Awareness only controls placement; you still need replicas for backup shard copies, master-eligible nodes to maintain cluster coordination, and snapshots for backup/restore.
 
-## 26. Tài liệu tham khảo
+## 26. References
 
-- [Elastic — Shard allocation awareness](https://www.elastic.co/docs/deploy-manage/distributed-architecture/shard-allocation-relocation-recovery/shard-allocation-awareness): node attributes, awareness, forced awareness và phạm vi deployment.
-- [Elastic — Cluster-level shard allocation and routing settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/cluster-level-shard-allocation-routing-settings): awareness settings, forced values, allocation filters, same-shard-host và rebalancing.
+- [Elastic — Shard allocation awareness](https://www.elastic.co/docs/deploy-manage/distributed-architecture/shard-allocation-relocation-recovery/shard-allocation-awareness): node attributes, awareness, forced awareness, and deployment scope.
+- [Elastic — Cluster-level shard allocation and routing settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/cluster-level-shard-allocation-routing-settings): awareness settings, forced values, allocation filters, same-shard-host, and rebalancing.
 - [Elastic — Node settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/node-settings): custom node attributes.
-- [Elastic — Explain the shard allocations API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cluster-allocation-explain): giải thích shard unassigned và quyết định theo từng node.
-- [Elastic — Troubleshooting allocation with the cluster allocation API](https://www.elastic.co/docs/troubleshoot/elasticsearch/cluster-allocation-api-examples): các tình huống unassigned, allocation delay, max retry và no valid shard copy.
-- [Elastic — Advanced Elasticsearch node scheduling (ECK)](https://www.elastic.co/docs/deploy-manage/deploy/cloud-on-k8s/advanced-elasticsearch-node-scheduling): zone awareness, topology spread constraints và cấu hình ECK 3.4+.
-- [Elastic — Resilience in larger clusters](https://www.elastic.co/docs/deploy-manage/production-guidance/availability-and-resilience/resilience-in-larger-clusters): yêu cầu về zone, replica, master-eligible nodes và khả năng chịu lỗi.
+- [Elastic — Explain the shard allocations API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cluster-allocation-explain): explaining unassigned shards and per-node decisions.
+- [Elastic — Troubleshooting allocation with the cluster allocation API](https://www.elastic.co/docs/troubleshoot/elasticsearch/cluster-allocation-api-examples): unassigned scenarios, allocation delay, max retry, and no valid shard copy.
+- [Elastic — Advanced Elasticsearch node scheduling (ECK)](https://www.elastic.co/docs/deploy-manage/deploy/cloud-on-k8s/advanced-elasticsearch-node-scheduling): zone awareness, topology spread constraints, and ECK 3.4+ configuration.
+- [Elastic — Resilience in larger clusters](https://www.elastic.co/docs/deploy-manage/production-guidance/availability-and-resilience/resilience-in-larger-clusters): requirements for zones, replicas, master-eligible nodes, and fault tolerance.
 
-**Ghi nhớ:** Awareness giúp phân phối shard copies theo rack hoặc zone. Forced awareness giữ các failure domain đã khai báo và có thể để replica unassigned khi một zone mất, thay vì dồn bản sao sang vùng còn lại. Hãy xác minh node attributes, cluster settings, replica count và allocation explain; awareness chỉ là một phần của thiết kế HA, cần đi cùng capacity, master quorum, client routing và snapshot.
-
+**Remember:** Awareness helps distribute shard copies across racks or zones. Forced awareness preserves declared failure domains and can leave replicas unassigned when a zone fails instead of crowding copies into surviving regions. Verify node attributes, cluster settings, replica counts, and allocation explain; awareness is just one part of HA design and must go hand in hand with capacity, master quorum, client routing, and snapshots.

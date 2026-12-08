@@ -1,161 +1,161 @@
-# Khác biệt giữa container đang chạy, dịch vụ sẵn sàng và ứng dụng khỏe mạnh
+# Difference Between a Running Container, a Ready Service, and a Healthy Application
 
-Khi triển khai ứng dụng bằng container, trạng thái hiển thị là `running` thường được hiểu nhầm là ứng dụng đã hoạt động bình thường. Trên thực tế, một container có thể đang chạy trong khi tiến trình ứng dụng vẫn khởi tạo, chưa mở cổng phục vụ, chưa kết nối được cơ sở dữ liệu hoặc đang gặp lỗi khiến mọi yêu cầu đều thất bại. Ngược lại, một ứng dụng có thể vẫn xử lý được một số yêu cầu dù một thành phần phụ trợ đang suy giảm.
+When deploying applications with containers, seeing a status of `running` is frequently mistaken for meaning the application is operating normally. In reality, a container can be running while the application process is still initializing, has not opened its serving port yet, cannot connect to a database, or is failing every incoming request. Conversely, an application might still handle some requests even while an auxiliary component is degraded.
 
-Cần phân biệt ba khái niệm:
+Three concepts must be distinguished:
 
-- **Container đang chạy (running):** tiến trình chính của container chưa kết thúc và runtime đang duy trì container ở trạng thái chạy.
-- **Dịch vụ sẵn sàng (ready):** ứng dụng đã hoàn tất các bước cần thiết và có thể nhận, xử lý loại lưu lượng mà hệ thống định tuyến đến nó tại thời điểm hiện tại.
-- **Ứng dụng khỏe mạnh (healthy):** ứng dụng đang vận hành trong giới hạn chấp nhận được theo các tiêu chí sức khỏe đã xác định, chẳng hạn khả năng xử lý, lỗi, độ trễ và trạng thái các chức năng quan trọng.
+- **Running container (`running`):** the container's main process has not exited and the runtime is keeping the container in the running state.
+- **Ready service (`ready`):** the application has finished required startup steps and can receive and process the kind of traffic routed to it right now.
+- **Healthy application (`healthy`):** the application is operating within acceptable bounds against defined health criteria, such as throughput, errors, latency, and the state of critical functions.
 
-Ba khái niệm có liên quan nhưng không thay thế cho nhau. Runtime theo dõi trạng thái container; bộ điều phối hoặc hệ thống cân bằng tải sử dụng tín hiệu readiness để quyết định gửi lưu lượng; ứng dụng và nền tảng giám sát kết hợp nhiều tín hiệu để đánh giá sức khỏe tổng thể. Phân biệt đúng các tín hiệu này giúp tránh đưa ứng dụng chưa sẵn sàng vào phục vụ, khởi động lại nhầm một ứng dụng chỉ đang chờ phụ thuộc và bỏ sót lỗi nghiệp vụ dù container vẫn chạy.
+These three concepts are related, but none substitutes for the others. The runtime tracks container state; orchestrators or load balancers use readiness signals to decide where to send traffic; applications and monitoring platforms combine multiple signals to assess overall health. Distinguishing these signals cleanly avoids sending traffic to unready instances, restarting an app that is merely waiting on a dependency, or overlooking business failures just because the container is still running.
 
-## 1. Trạng thái running chỉ nói gì?
+## 1. What Does the `running` State Alone Tell Us?
 
-Container là một môi trường thực thi được cô lập bằng các cơ chế của hệ điều hành như namespace và cgroup. Runtime tạo container, thiết lập filesystem, mạng, giới hạn tài nguyên và khởi chạy tiến trình được cấu hình làm tiến trình chính.
+A container is an execution environment isolated via OS mechanisms such as namespaces and cgroups. The runtime creates the container, sets up the filesystem, networking, and resource limits, and launches the configured main process.
 
-Trong Docker, trạng thái vòng đời container thường gồm các trạng thái như `created`, `running`, `paused`, `restarting`, `exited` và `dead`. Khi container ở trạng thái `running`, tiến trình chính của nó vẫn đang tồn tại theo quan sát của runtime. Điều đó không chứng minh rằng ứng dụng đã hoàn tất khởi tạo hoặc đang xử lý yêu cầu đúng.
+In Docker, container lifecycle states typically include `created`, `running`, `paused`, `restarting`, `exited`, and `dead`. When a container is `running`, its main process still exists from the runtime's perspective. That does not prove the application finished initialization or is handling requests correctly.
 
-Ví dụ, tiến trình máy chủ web có thể khởi động trước, sau đó mới:
+For example, a web server process might start first and only afterward:
 
-1. Đọc cấu hình và bí mật từ môi trường.
-2. Nạp schema, cache hoặc dữ liệu ban đầu.
-3. Thiết lập kết nối đến cơ sở dữ liệu và message broker.
-4. Khởi tạo pool kết nối, worker và hàng đợi nội bộ.
-5. Đăng ký tuyến HTTP và bắt đầu nhận yêu cầu.
+1. Read configuration and secrets from the environment.
+2. Load schemas, caches, or initial data.
+3. Establish connections to databases and message brokers.
+4. Initialize connection pools, workers, and internal queues.
+5. Register HTTP routes and begin accepting requests.
 
-Trong khoảng thời gian giữa bước khởi động tiến trình và lúc ứng dụng sẵn sàng, container vẫn có thể là `running`. Nếu bộ cân bằng tải gửi yêu cầu ngay, người dùng có thể nhận lỗi 5xx, timeout hoặc phản hồi thiếu dữ liệu.
+During the window between process launch and application readiness, the container is already `running`. If a load balancer sends requests immediately, users may see 5xx errors, timeouts, or incomplete responses.
 
-Một trường hợp khác là tiến trình chính còn sống nhưng một worker quan trọng đã chết hoặc bị treo. Nếu chương trình dùng supervisor giữ PID 1 hoạt động, container vẫn có thể ở trạng thái `running` dù chức năng thực tế không còn hoạt động. Do đó, quan sát tiến trình là cần thiết nhưng chưa đủ để đánh giá dịch vụ.
+Another case is when the main process stays alive while a critical worker has died or hung. If a program uses a supervisor keeping PID 1 alive, the container remains `running` even though actual functionality has stopped. Therefore, observing the process is necessary, but insufficient to evaluate the service.
 
-### 1.1. Vòng đời container và trạng thái sức khỏe
+### 1.1. Container Lifecycle vs. Health Status
 
-Docker tách trạng thái vòng đời container khỏi trạng thái health được tạo bởi lệnh kiểm tra sức khỏe (health check). Khi ảnh container khai báo `HEALTHCHECK`, Docker có thể hiển thị trạng thái health như:
+Docker separates container lifecycle state from health status produced by a health check command. When a container image declares `HEALTHCHECK`, Docker can display health states such as:
 
-- `starting`: đang trong giai đoạn khởi động hoặc chưa có lần kiểm tra thành công.
-- `healthy`: lần kiểm tra gần nhất thành công theo quy tắc health check.
-- `unhealthy`: số lần kiểm tra thất bại liên tiếp đã đạt ngưỡng cấu hình.
+- `starting`: currently in startup period or no check has succeeded yet.
+- `healthy`: most recent check succeeded per health check rules.
+- `unhealthy`: consecutive failed checks reached the configured threshold.
 
-Một container có thể đồng thời ở trạng thái vòng đời `running` và health `starting`, `healthy` hoặc `unhealthy`. Health check chỉ cho biết lệnh kiểm tra đã trả kết quả như thế nào; nó không tự chứng minh mọi chức năng nghiệp vụ đều đúng.
+A container can simultaneously have lifecycle state `running` and health status `starting`, `healthy`, or `unhealthy`. A health check only indicates what the check command returned; it does not prove every business function works.
 
-Ví dụ:
+Example:
 
-| Trạng thái container | Health status | Diễn giải có thể xảy ra |
+| Container state | Health status | Possible interpretation |
 |---|---|---|
-| `running` | `starting` | Tiến trình đang khởi tạo hoặc chưa có lần kiểm tra thành công |
-| `running` | `healthy` | Health check thành công; vẫn cần kiểm tra chất lượng chức năng thực tế |
-| `running` | `unhealthy` | Tiến trình còn chạy nhưng health check thất bại liên tiếp |
-| `exited` | Không còn trạng thái health đang cập nhật | Tiến trình chính đã kết thúc; cần xem exit code và log |
+| `running` | `starting` | Process is initializing or has not passed a check yet |
+| `running` | `healthy` | Health check passed; real functional quality still needs monitoring |
+| `running` | `unhealthy` | Process is still running, but health check failed consecutively |
+| `exited` | Health status no longer updating | Main process exited; check exit code and logs |
 
-Trong Docker Engine, trạng thái `unhealthy` tự nó không đồng nghĩa container sẽ được tự động khởi động lại. Restart policy thông thường phản ứng với việc container dừng hoặc thoát, không phải chỉ vì health check báo `unhealthy`. Một hệ thống triển khai bên ngoài có thể quan sát health status và thực hiện hành động bổ sung, nhưng cần cấu hình rõ hành vi đó.
+In Docker Engine, `unhealthy` alone does not automatically restart the container. Standard restart policies react to containers stopping or exiting, not merely a health check reporting `unhealthy`. An external deployment system may watch health status and act on it, though that behavior must be explicitly configured.
 
-## 2. Dịch vụ sẵn sàng nhận lưu lượng là gì?
+## 2. What Does It Mean for a Service to Be Ready for Traffic?
 
-**Readiness** trả lời câu hỏi: *Nếu gửi yêu cầu đến instance này ngay bây giờ, nó có thể phục vụ đúng loại yêu cầu đó không?*
+**Readiness** answers the question: *If a request is sent to this instance right now, can it serve that type of request properly?*
 
-Một dịch vụ có thể đã chạy nhưng chưa ready vì:
+A service can be running yet unready because:
 
-- Chưa hoàn tất migration hoặc khởi tạo dữ liệu bắt buộc.
-- Chưa nạp xong cấu hình hoặc chứng chỉ.
-- Chưa thiết lập được kết nối đến phụ thuộc bắt buộc.
-- Pool kết nối hoặc worker chưa sẵn sàng.
-- Hàng đợi nội bộ đã đầy, không thể nhận thêm công việc.
-- Đang tắt có kiểm soát và cần ngừng nhận yêu cầu mới.
+- Migrations or mandatory data initialization have not finished.
+- Configuration or certificates have not finished loading.
+- Connections to mandatory dependencies have not been established.
+- Connection pools or workers are not ready.
+- Internal queues are full and cannot accept more work.
+- It is shutting down gracefully and must stop taking new requests.
 
-Readiness thường là tín hiệu để bộ cân bằng tải hoặc bộ điều phối thêm hay loại instance khỏi tập đích nhận lưu lượng. Nếu một instance không ready, hệ thống nên ngừng định tuyến yêu cầu mới đến instance đó, trong khi vẫn có thể để tiến trình chạy để hoàn tất khởi tạo hoặc phục hồi.
+Readiness is typically the signal load balancers or orchestrators use to add or remove an instance from the pool of traffic targets. If an instance is not ready, the system should stop routing new requests to it while letting the process keep running to finish initialization or recover.
 
-Readiness không nhất thiết có nghĩa mọi phụ thuộc đều hoàn hảo. Một dịch vụ có thể vẫn phục vụ các chức năng chính khi một hệ thống phụ trợ không bắt buộc bị gián đoạn. Quy tắc readiness cần dựa trên khả năng phục vụ thực tế và mức độ quan trọng của từng phụ thuộc.
+Readiness does not require every dependency to be in perfect shape. A service might still handle core capabilities when a non-essential auxiliary system is disrupted. Readiness rules should reflect actual serving capability and the criticality of each dependency.
 
-### 2.1. Readiness khác với liveness
+### 2.1. Readiness vs. Liveness
 
-Hai tín hiệu thường bị nhầm lẫn:
+Two signals are often confused:
 
-- **Liveness** trả lời: tiến trình có còn hoạt động và có khả năng tiếp tục tiến triển không? Nếu liveness thất bại kéo dài, bộ điều phối có thể khởi động lại container.
-- **Readiness** trả lời: instance có nên nhận lưu lượng mới vào lúc này không? Nếu readiness thất bại, hệ thống thường loại instance khỏi các endpoint phục vụ, nhưng không cần khởi động lại container.
+- **Liveness** asks: is the process still alive and able to make forward progress? If liveness fails persistently, the orchestrator may restart the container.
+- **Readiness** asks: should this instance receive new traffic right now? If readiness fails, the system normally removes the instance from serving endpoints without restarting the container.
 
-Ví dụ, ứng dụng đang chờ cơ sở dữ liệu khôi phục. Nó vẫn có thể chạy bình thường và tự kết nối lại khi cơ sở dữ liệu hoạt động. Trong thời gian chờ, readiness có thể báo chưa sẵn sàng để tránh gửi thêm yêu cầu đến instance. Liveness vẫn thành công vì tiến trình không bị treo và có thể phục hồi. Nếu liveness cũng kiểm tra trực tiếp cơ sở dữ liệu, mọi instance có thể bị khởi động lại cùng lúc trong khi nguyên nhân thật nằm ở dịch vụ cơ sở dữ liệu.
+For example, an application is waiting for a database to recover. It is still running properly and will reconnect once the database comes back. While waiting, readiness can report unready to avoid routing more requests to the instance. Liveness stays healthy because the process is not hung and can recover. If liveness also directly checked the database, all instances might get restarted at once when the real root cause is the database service.
 
-### 2.2. Startup probe bảo vệ giai đoạn khởi tạo
+### 2.2. Startup Probes Protect Initialization
 
-Một số ứng dụng cần thời gian khởi động dài để nạp mô hình, đọc dữ liệu lớn hoặc khởi tạo runtime. **Startup probe** cho phép bộ điều phối chờ quá trình khởi tạo hoàn tất trước khi áp dụng các kiểm tra liveness và readiness thông thường.
+Some applications need long startup times to load models, read large datasets, or initialize runtimes. A **startup probe** lets the orchestrator wait until initialization finishes before applying regular liveness and readiness checks.
 
-Startup, readiness và liveness có mục đích khác nhau:
+Startup, readiness, and liveness serve distinct purposes:
 
-| Tín hiệu | Câu hỏi | Khi thất bại |
+| Signal | Question | When failing |
 |---|---|---|
-| Startup | Ứng dụng đã hoàn tất khởi tạo chưa? | Có thể tiếp tục thử trong giới hạn; nếu vượt ngưỡng, container bị khởi động lại |
-| Readiness | Instance có thể nhận yêu cầu mới không? | Loại instance khỏi tập đích nhận traffic |
-| Liveness | Tiến trình có còn hoạt động đúng để tiếp tục không? | Khởi động lại container theo chính sách của bộ điều phối |
+| Startup | Has the app finished initializing? | Keeps retrying within limits; if threshold exceeded, container is restarted |
+| Readiness | Can the instance accept new requests? | Removes instance from traffic-receiving endpoints |
+| Liveness | Is the process healthy enough to keep running? | Restarts container per orchestrator policy |
 
-Một ứng dụng có thể đang startup nhưng container vẫn running. Sau khi startup thành công, readiness mới xác định instance đã nhận traffic được chưa. Trong lúc phục vụ, liveness tiếp tục phát hiện trường hợp tiến trình bị treo hoặc không còn khả năng phục hồi.
+An application may be in startup while the container is already running. Once startup passes, readiness determines whether the instance can take traffic. During operation, liveness continues catching wedged or unrecoverable processes.
 
-## 3. Ứng dụng khỏe mạnh có nghĩa gì?
+## 3. What Does a Healthy Application Mean?
 
-**Application health** là đánh giá rộng hơn về việc ứng dụng có đang đáp ứng các tiêu chí vận hành và nghiệp vụ hay không. Một endpoint health trả về HTTP 200 chỉ là một phép đo cụ thể. Nếu endpoint chỉ kiểm tra tiến trình HTTP còn phản hồi, nó có thể báo thành công ngay cả khi thao tác thanh toán, truy vấn dữ liệu hoặc xử lý hàng đợi đang lỗi.
+**Application health** is a broader assessment of whether an application meets operational and business criteria. A health endpoint returning HTTP 200 is only one specific measurement. If an endpoint only checks whether the HTTP server responds, it might succeed even when payments, data queries, or queue processing are broken.
 
-Sức khỏe ứng dụng có thể được nhìn qua nhiều khía cạnh:
+Application health can be viewed across multiple dimensions:
 
-- **Khả năng xử lý:** các tuyến quan trọng có phản hồi và hoàn tất công việc không?
-- **Độ trễ:** thời gian phản hồi có nằm trong giới hạn mong muốn không?
-- **Tỷ lệ lỗi:** số lượng hoặc tỷ lệ yêu cầu thất bại có vượt ngưỡng không?
-- **Phụ thuộc:** cơ sở dữ liệu, cache, broker hoặc dịch vụ ngoài có đáp ứng những thao tác bắt buộc không?
-- **Tài nguyên:** CPU, bộ nhớ, file descriptor, thread và hàng đợi có bị cạn kiệt không?
-- **Tính đúng đắn nghiệp vụ:** dữ liệu và kết quả xử lý có thỏa mãn các bất biến quan trọng không?
+- **Serving capability:** do critical routes respond and complete work?
+- **Latency:** are response times within desired bounds?
+- **Error rate:** is the count or rate of failed requests below threshold?
+- **Dependencies:** are databases, caches, brokers, or external services serving required operations?
+- **Resources:** are CPU, memory, file descriptors, threads, and queues free of exhaustion?
+- **Business correctness:** do data and processing outputs satisfy key invariants?
 
-Không phải tất cả tiêu chí này đều phù hợp để đặt trong một health check chạy mỗi vài giây. Một kiểm tra quá rộng có thể tạo ra nhiều cảnh báo giả, khiến instance bị loại khỏi traffic dù vẫn phục vụ được phần lớn chức năng. Một kiểm tra quá hẹp lại dễ báo healthy khi một chức năng cốt lõi đã hỏng.
+Not all of these criteria belong in a health check running every few seconds. An overly broad check can trigger false alarms, pulling instances out of traffic even while they still serve most features. An overly narrow check easily reports healthy when a core feature is broken.
 
-Nên phân biệt:
+Distinguish between:
 
-- **Health check ngắn và ổn định:** kiểm tra trạng thái cần thiết để quyết định có nên gửi traffic hoặc khởi động lại.
-- **Giám sát vận hành:** theo dõi latency, error rate, saturation, tài nguyên và các phụ thuộc.
-- **Kiểm thử tổng hợp (synthetic check):** thực hiện một luồng nghiệp vụ đại diện từ bên ngoài để kiểm tra trải nghiệm đầu cuối.
-- **Kiểm tra tính đúng đắn dữ liệu:** xác minh bất biến, đối soát hoặc tính nhất quán theo chu kỳ thích hợp.
+- **Fast, stable health checks:** verify conditions needed to decide traffic routing or restarts.
+- **Operational monitoring:** track latency, error rate, saturation, resources, and dependencies.
+- **Synthetic checks:** run representative end-to-end business flows externally to verify user experience.
+- **Data correctness checks:** verify invariants, reconciliation, or consistency on an appropriate schedule.
 
-Một ứng dụng có thể ready nhưng đang degraded: nó vẫn phục vụ phần lớn yêu cầu, nhưng độ trễ cao hoặc một chức năng phụ bị lỗi. Tín hiệu degraded nên được ghi nhận và cảnh báo theo mức độ ảnh hưởng, thay vì tự động coi mọi suy giảm là lý do khởi động lại.
+An application can be ready yet degraded: it serves most requests, while latency is elevated or a secondary feature fails. A degraded state should be recorded and alerted by impact severity rather than automatically treating every degradation as grounds for a restart.
 
-## 4. Các tín hiệu này phối hợp với nhau như thế nào?
+## 4. How Do These Signals Work Together?
 
-Mối quan hệ giữa running, readiness và health có thể minh họa bằng các tình huống:
+The relationship among running, readiness, and health can be illustrated through scenarios:
 
-| Tình huống | Container running? | Ready? | Health tổng thể |
+| Scenario | Container running? | Ready? | Overall health |
 |---|---|---|---|
-| Tiến trình vừa khởi động, đang nạp dữ liệu | Có | Chưa | Đang khởi tạo |
-| Ứng dụng hoạt động bình thường, đủ khả năng phục vụ | Có | Có | Healthy |
-| Ứng dụng chạy nhưng phụ thuộc bắt buộc tạm thời không truy cập được | Có | Có thể chưa | Degraded hoặc unhealthy tùy chức năng |
-| Tiến trình còn sống nhưng bị deadlock, không xử lý yêu cầu | Có | Không | Unhealthy |
-| Instance đang drain để dừng có kiểm soát | Có | Không nhận traffic mới | Có thể vẫn healthy trong lúc hoàn tất yêu cầu cũ |
-| Tiến trình chính đã thoát | Không | Không | Không hoạt động |
+| Process just started, loading data | Yes | No | Initializing |
+| App operating normally, full serving capacity | Yes | Yes | Healthy |
+| App running, mandatory dependency temporarily unreachable | Yes | Likely no | Degraded or unhealthy depending on feature |
+| Process alive but deadlocked, not handling requests | Yes | No | Unhealthy |
+| Instance draining for graceful shutdown | Yes | Not taking new traffic | May remain healthy while finishing in-flight requests |
+| Main process has exited | No | No | Inactive |
 
-Bảng này là mô hình khái niệm. Việc một nền tảng hiển thị trạng thái cụ thể còn phụ thuộc vào probe, health check, bộ điều phối và quy tắc định tuyến được cấu hình.
+This table is a conceptual model. How a given platform displays exact status depends on configured probes, health checks, orchestrators, and routing rules.
 
-Một luồng triển khai điển hình:
+A typical deployment flow:
 
 ~~~mermaid
 flowchart TD
-    A["Runtime tạo container"] --> B["Tiến trình chính chạy"]
-    B --> C["Ứng dụng khởi tạo"]
-    C --> D{"Startup hoàn tất?"}
-    D -->|"Chưa"| E["Tiếp tục chờ / kiểm tra startup"]
+    A["Runtime creates container"] --> B["Main process runs"]
+    B --> C["Application initializes"]
+    C --> D{"Startup complete?"}
+    D -->|"No"| E["Wait / check startup"]
     E --> D
-    D -->|"Rồi"| F{"Readiness đạt?"}
-    F -->|"Chưa"| G["Không gửi traffic mới"]
+    D -->|"Yes"| F{"Readiness passing?"}
+    F -->|"No"| G["Do not send new traffic"]
     G --> F
-    F -->|"Đạt"| H["Đưa instance vào tập nhận traffic"]
-    H --> I["Giám sát readiness và liveness"]
-    I --> J{"Liveness thất bại kéo dài?"}
-    J -->|"Có"| K["Khởi động lại container"]
-    J -->|"Không"| L{"Readiness còn đạt?"}
-    L -->|"Không"| G
-    L -->|"Có"| H
+    F -->|"Yes"| H["Add instance to traffic pool"]
+    H --> I["Monitor readiness and liveness"]
+    I --> J{"Liveness fails persistently?"}
+    J -->|"Yes"| K["Restart container"]
+    J -->|"No"| L{"Readiness still passing?"}
+    L -->|"No"| G
+    L -->|"Yes"| H
 ~~~
 
-Trong quá trình phục vụ, readiness có thể chuyển từ đạt sang không đạt nếu instance quá tải hoặc mất phụ thuộc bắt buộc. Khi khả năng phục vụ trở lại, readiness có thể chuyển về đạt và instance được đưa lại vào tập nhận traffic. Liveness chỉ nên thất bại khi tiến trình không thể tiếp tục tiến triển và việc khởi động lại có cơ hội khắc phục.
+During serving, readiness can flip from passing to failing if an instance becomes overloaded or loses a mandatory dependency. Once serving capability returns, readiness can flip back to passing and the instance rejoins the traffic pool. Liveness should fail only when a process cannot make progress and a restart has a chance of fixing it.
 
-## 5. Health check trong Docker
+## 5. Health Checks in Docker
 
-Docker hỗ trợ khai báo `HEALTHCHECK` trong Dockerfile hoặc cấu hình khi tạo container. Lệnh health check được chạy định kỳ trong container; mã thoát thành công biểu thị lần kiểm tra đạt, còn mã thoát khác 0 biểu thị thất bại.
+Docker supports declaring `HEALTHCHECK` in a Dockerfile or configuring it at container creation. The health check command runs periodically inside the container; exit code 0 marks the check successful, while a non-zero exit code marks it failed.
 
-Ví dụ Dockerfile:
+Dockerfile example:
 
 ~~~dockerfile
 FROM node:22-alpine
@@ -171,20 +171,20 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=20s --retries=3 \
 CMD ["node", "server.js"]
 ~~~
 
-Trong ví dụ, `healthcheck.js` có thể gửi yêu cầu HTTP đến endpoint kiểm tra nội bộ và thoát với mã 0 khi đạt. Các tham số có ý nghĩa:
+In this example, `healthcheck.js` can send an HTTP request to an internal check endpoint and exit 0 when healthy. Parameter meanings:
 
-- `--interval`: khoảng thời gian giữa các lần kiểm tra định kỳ.
-- `--timeout`: thời gian tối đa chờ một lần kiểm tra.
-- `--start-period`: khoảng khởi động để các lần thất bại ban đầu không bị tính như lỗi thông thường; một lần thành công trong giai đoạn này sẽ kết thúc cách xử lý ưu tiên cho startup.
-- `--retries`: số lần thất bại liên tiếp trước khi trạng thái chuyển thành unhealthy.
+- `--interval`: time between periodic checks.
+- `--timeout`: maximum wait for one check.
+- `--start-period`: startup window during which initial failures are not counted as normal failures; a single success during this window ends startup grace handling.
+- `--retries`: consecutive failures before transitioning to `unhealthy`.
 
-Lệnh kiểm tra cần có trong image và không nên phụ thuộc vào công cụ không được cài đặt. Với image tối giản, có thể dùng runtime hoặc chương trình nhỏ sẵn có thay vì giả định rằng `curl` luôn tồn tại.
+The check command must exist in the image and avoid relying on uninstalled tools. In minimal images, use the language runtime or a small bundled binary rather than assuming `curl` is installed.
 
-Docker health status giúp người vận hành quan sát tình trạng kiểm tra. Nó không tự loại container khỏi mọi load balancer, không tự ngăn client gửi traffic và cũng không tự restart container chỉ vì health status là unhealthy. Cần tích hợp với hệ thống triển khai hoặc cân bằng tải nếu muốn dùng tín hiệu này để điều phối traffic hay phục hồi.
+Docker health status helps operators observe check outcomes. It does not automatically remove the container from every load balancer, block clients from sending traffic, or restart the container simply because status is `unhealthy`. Integrate with your deployment system or load balancer if you want this signal to drive traffic routing or recovery.
 
-### 5.1. Health check và thứ tự khởi động trong Docker Compose
+### 5.1. Health Checks and Startup Ordering in Docker Compose
 
-Docker Compose có thể dùng trạng thái health của một dịch vụ làm điều kiện khởi động dịch vụ phụ thuộc. Ví dụ:
+Docker Compose can use one service's health status as a startup condition for dependent services. Example:
 
 ~~~yaml
 services:
@@ -210,19 +210,19 @@ services:
       - "8080:8080"
 ~~~
 
-Compose chờ health check của database thành công trước khi khởi động dịch vụ API theo điều kiện `service_healthy`. Điều này giải quyết một phần vấn đề thứ tự khởi động, nhưng ứng dụng vẫn nên tự xử lý việc kết nối lại khi database mất kết nối sau đó. Điều kiện khởi động ban đầu không phải cơ chế readiness liên tục cho mọi client.
+Compose waits for the database health check to pass before starting the API service under `service_healthy`. This partially solves initial startup ordering, though the application must still handle reconnecting if the database drops later. Initial startup conditions do not provide ongoing client readiness.
 
-## 6. Readiness, liveness và startup probe trong Kubernetes
+## 6. Readiness, Liveness, and Startup Probes in Kubernetes
 
-Kubernetes cung cấp ba loại probe chính cho container:
+Kubernetes provides three main probe types for containers:
 
-- `startupProbe`: xác định ứng dụng đã khởi động xong hay chưa.
-- `readinessProbe`: xác định container có sẵn sàng phục vụ hay không.
-- `livenessProbe`: xác định container có cần được khởi động lại hay không.
+- `startupProbe`: determines whether the application has finished starting.
+- `readinessProbe`: determines whether the container is ready to serve requests.
+- `livenessProbe`: determines whether the container needs to be restarted.
 
-Khi readiness probe thất bại, Pod được đánh dấu không Ready và thông thường không được chọn làm endpoint sẵn sàng của Service. Container vẫn có thể tiếp tục chạy. Khi liveness probe thất bại vượt ngưỡng, kubelet khởi động lại container theo cấu hình. Startup probe giúp ứng dụng khởi động chậm có đủ thời gian trước khi liveness và readiness probe bắt đầu có hiệu lực.
+When a readiness probe fails, the Pod is marked not Ready and is normally excluded from Service ready endpoints. The container can keep running. When a liveness probe fails past its threshold, `kubelet` restarts the container per policy. Startup probes give slow-starting apps enough time before liveness and readiness probes take effect.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -266,113 +266,113 @@ spec:
             failureThreshold: 3
 ~~~
 
-Trong ví dụ, startup probe cho phép tối đa khoảng 300 giây kiểm tra thất bại liên tiếp trước khi coi khởi động không thành công (30 lần, mỗi 10 giây, chưa tính thời gian thực thi probe). Sau khi startup probe thành công, readiness và liveness mới được thực hiện. Readiness được kiểm tra thường xuyên hơn để cập nhật khả năng nhận traffic; liveness có ngưỡng riêng để tránh restart chỉ vì một lỗi thoáng qua.
+In this example, the startup probe allows up to roughly 300 seconds of consecutive failures before deeming startup failed (30 attempts every 10 seconds, excluding probe execution time). Once the startup probe succeeds, readiness and liveness probes begin running. Readiness runs more frequently to keep traffic eligibility up to date; liveness uses its own threshold to avoid restarting on transient blips.
 
-Các endpoint trong ví dụ cần có ngữ nghĩa riêng:
+The endpoints in the example should have distinct semantics:
 
-- `/health/startup` trả thành công khi khởi tạo bắt buộc đã hoàn tất.
-- `/health/ready` trả thành công khi instance có thể nhận yêu cầu mới.
-- `/health/live` trả thành công khi tiến trình còn có thể tiếp tục hoạt động.
+- `/health/startup` succeeds when mandatory initialization is complete.
+- `/health/ready` succeeds when the instance can accept new requests.
+- `/health/live` succeeds while the process can continue operating.
 
-Kubernetes cũng hỗ trợ probe bằng TCP socket, lệnh exec và gRPC tùy phiên bản và cấu hình. Nên chọn kiểu probe phù hợp với cách ứng dụng thể hiện khả năng phục vụ. Không nên dùng một endpoint chung cho cả ba mục đích nếu các tiêu chí thành công khác nhau.
+Kubernetes also supports TCP socket, `exec` command, and gRPC probes depending on version and settings. Pick the probe type matching how the application exposes its serving status. Do not reuse one endpoint for all three purposes if success criteria differ.
 
-### 6.1. Readiness của Pod và Service
+### 6.1. Pod Readiness and Services
 
-Trong Kubernetes, readiness probe được cấu hình cho từng container, còn trạng thái Ready được tổng hợp ở cấp Pod cùng các điều kiện liên quan. Service chọn các endpoint phù hợp thông qua EndpointSlice; Pod không Ready thông thường không được dùng làm đích nhận traffic thông thường của Service.
+In Kubernetes, readiness probes are configured per container, while the `Ready` condition is aggregated at the Pod level alongside related conditions. A Service selects eligible endpoints via `EndpointSlice`; Pods that are not `Ready` are normally excluded as ready traffic targets of the Service.
 
-Điều này có nghĩa:
+This implies:
 
-- Container có thể ở trạng thái Running nhưng Pod chưa Ready.
-- Pod có thể đang Running nhưng chưa xuất hiện như một endpoint sẵn sàng của Service.
-- Khi readiness thất bại, Pod có thể vẫn tiếp tục chạy để phục hồi hoặc chờ phụ thuộc.
-- Khi readiness trở lại thành công, Pod có thể được đưa lại vào tập endpoint của Service.
+- A container can be `Running` while the Pod is not `Ready`.
+- A Pod can be `Running` without appearing as a ready endpoint of the Service.
+- When readiness fails, the Pod can keep running to recover or wait for dependencies.
+- When readiness recovers, the Pod can be added back to the Service endpoint set.
 
-Readiness probe không thay thế việc xử lý timeout và retry ở client. Trong lúc một endpoint chuyển trạng thái, vẫn có thể tồn tại yêu cầu đang bay, kết nối đã mở hoặc lưu lượng đi qua một đường mạng khác. Ứng dụng cần hỗ trợ graceful shutdown, drain kết nối và xử lý lỗi ở phía client.
+Readiness probes do not replace client-side timeouts and retries. While an endpoint transitions states, in-flight requests, open connections, or traffic via alternate network paths may still exist. Applications must support graceful shutdown, connection draining, and client-side error handling.
 
-## 7. Thiết kế endpoint health có ý nghĩa
+## 7. Designing Meaningful Health Endpoints
 
-Một endpoint health tốt phải có hợp đồng rõ ràng: kiểm tra điều gì, phụ thuộc vào thành phần nào, thời gian phản hồi tối đa và hành động nào được thực hiện khi kiểm tra thất bại.
+A good health endpoint needs a clear contract: what it checks, which components it depends on, maximum response time, and what action follows failure.
 
-Ví dụ, có thể tách ba hàm kiểm tra:
+For example, three checks can be separated:
 
-| Endpoint | Tiêu chí | Mục đích sử dụng |
+| Endpoint | Criteria | Purpose |
 |---|---|---|
-| `/health/startup` | Cấu hình, schema, cache và tài nguyên bắt buộc đã khởi tạo | Cho phép chuyển sang các probe tiếp theo |
-| `/health/ready` | Instance có thể xử lý yêu cầu quan trọng ngay lúc này | Quyết định nhận hoặc ngừng nhận traffic |
-| `/health/live` | Event loop/worker chính còn tiến triển, không mắc kẹt không thể phục hồi | Phát hiện trường hợp cần restart |
+| `/health/startup` | Config, schemas, caches, and mandatory resources initialized | Allows transitioning to ongoing probes |
+| `/health/ready` | Instance can handle critical requests right now | Governs accepting or pausing traffic |
+| `/health/live` | Main event loop/worker still progressing, not permanently wedged | Detects cases needing a restart |
 
-Các tiêu chí nên được thiết kế cẩn thận:
+Design criteria carefully:
 
-1. **Kiểm tra điều kiện có thể hành động.** Một probe thất bại nên dẫn đến hành động có ích như ngừng gửi traffic, chờ khởi tạo hoặc restart có kiểm soát.
-2. **Giữ endpoint nhanh và ổn định.** Không nên chạy truy vấn nặng, kiểm tra toàn bộ dữ liệu hoặc gọi chuỗi dịch vụ ngoài dài trong mỗi lần probe.
-3. **Phân loại phụ thuộc bắt buộc và tùy chọn.** Nếu một dịch vụ phụ không quan trọng bị lỗi, ứng dụng có thể vẫn ready với chức năng giới hạn.
-4. **Tránh vòng lặp phụ thuộc.** Endpoint health không nên cần chính tài nguyên đang bị kiểm tra theo cách khiến probe tự thất bại vì quá tải.
-5. **Đặt timeout và ngưỡng hợp lý.** Probe quá nhạy có thể tạo flapping; probe quá chậm có thể phát hiện lỗi muộn.
-6. **Bảo vệ endpoint.** Không để endpoint công khai tiết lộ cấu hình, bí mật, địa chỉ nội bộ hoặc chi tiết nhạy cảm về hạ tầng.
+1. **Check actionable conditions.** A failed probe should lead to a useful action such as stopping traffic, waiting for startup, or a controlled restart.
+2. **Keep endpoints fast and stable.** Avoid heavy queries, full data scans, or long external call chains on every probe.
+3. **Classify mandatory vs. optional dependencies.** If an unimportant sidecar/auxiliary service fails, the app may stay ready with limited functionality.
+4. **Avoid dependency loops.** A health endpoint should not depend on the exact overloaded resource in a way that makes the probe fail just from load.
+5. **Set sensible timeouts and thresholds.** Overly sensitive probes cause flapping; overly slow probes delay fault detection.
+6. **Protect endpoints.** Do not let public endpoints leak config, secrets, internal addresses, or sensitive infrastructure details.
 
-### 7.1. Phụ thuộc bị lỗi có nên làm readiness thất bại?
+### 7.1. Should a Failed Dependency Fail Readiness?
 
-Câu trả lời phụ thuộc vào khả năng phục vụ của ứng dụng. Nếu database chính là nguồn dữ liệu bắt buộc cho mọi yêu cầu, không thể truy cập database có thể khiến instance không ready. Nếu một dịch vụ gửi email bị lỗi nhưng API vẫn tạo đơn hàng và lưu trạng thái thành công, có thể giữ instance ready và đưa email vào hàng đợi để xử lý sau.
+The answer depends on the application's serving capability. If the primary database is mandatory for every request, losing database access may make the instance unready. If an email-sending service fails while the API can still create orders and persist state successfully, the instance can stay ready and queue emails for later processing.
 
-Cần cân nhắc tác động của việc đánh dấu không ready trên toàn bộ replica. Nếu mọi replica đều kiểm tra một dịch vụ phụ thuộc chung và cùng chuyển sang not ready khi dịch vụ đó lỗi, toàn bộ ứng dụng có thể bị loại khỏi Service, ngay cả khi một số chức năng vẫn có thể hoạt động. Đôi khi tốt hơn là duy trì readiness cho các chức năng còn phục vụ được, thể hiện trạng thái degraded qua metric và cảnh báo, hoặc tách chức năng thành các dịch vụ độc lập.
+Consider the blast radius of marking all replicas unready. If every replica checks a shared dependency and all turn not ready when it fails, the entire application may be dropped from the Service even when some features could still operate. Sometimes it is better to preserve readiness for remaining features, reflect degraded status via metrics and alerts, or split features into independent services.
 
-Liveness thường không nên phụ thuộc trực tiếp vào database, cache hay API bên ngoài. Nếu một phụ thuộc dùng chung gặp sự cố, restart đồng loạt có thể làm tăng tải khởi động, tạo thêm kết nối và kéo dài thời gian phục hồi. Liveness nên tập trung vào khả năng tiến triển của chính tiến trình.
+Liveness should generally not depend directly on databases, caches, or external APIs. If a shared dependency hiccups, mass simultaneous restarts can amplify startup load, open connection storms, and prolong recovery. Liveness should focus on the progress of the process itself.
 
-## 8. Tránh flapping và phục hồi an toàn
+## 8. Avoiding Flapping and Recovering Safely
 
-**Flapping** xảy ra khi một instance liên tục chuyển giữa ready và not ready, hoặc healthy và unhealthy trong thời gian ngắn. Điều này có thể làm lưu lượng dồn sang các instance còn lại, khiến chúng quá tải và cũng thất bại.
+**Flapping** happens when an instance oscillates rapidly between ready and not ready, or healthy and unhealthy. This can push traffic onto remaining instances, overloading them and causing cascading failures.
 
-Một số biện pháp giảm flapping:
+Measures to reduce flapping:
 
-- Dùng ngưỡng thất bại liên tiếp và khoảng thời gian kiểm tra phù hợp với độ trễ bình thường.
-- Đặt timeout đủ dài để bao phủ biến động hợp lý nhưng không che giấu lỗi kéo dài.
-- Tránh để một lần timeout ngắn lập tức làm readiness thất bại.
-- Dùng hysteresis hoặc thời gian ổn định trước khi chuyển lại sang trạng thái phục vụ, nếu nền tảng hoặc ứng dụng hỗ trợ.
-- Theo dõi số endpoint ready và năng lực dự phòng để tránh đưa quá nhiều instance ra khỏi phục vụ cùng lúc.
-- Phân biệt lỗi tạm thời với lỗi không thể phục hồi.
+- Use consecutive failure thresholds and check intervals matched to normal latency.
+- Set timeouts long enough to absorb reasonable jitter without masking persistent failures.
+- Prevent a single brief timeout from immediately failing readiness.
+- Use hysteresis or stabilization windows before returning to service, if supported by the platform or app.
+- Monitor ready endpoint counts and spare capacity to avoid draining too many instances simultaneously.
+- Distinguish transient errors from unrecoverable failures.
 
-Khi cần dừng container, ứng dụng nên hỗ trợ graceful shutdown:
+When stopping a container, the application should support graceful shutdown:
 
-1. Nhận tín hiệu dừng từ runtime hoặc bộ điều phối.
-2. Chuyển readiness sang không đạt để ngừng nhận yêu cầu mới.
-3. Chờ hoặc từ chối có kiểm soát các yêu cầu mới đang đến trong thời gian drain.
-4. Hoàn tất các yêu cầu đang xử lý trong giới hạn thời gian cho phép.
-5. Đóng kết nối, flush dữ liệu cần thiết và kết thúc tiến trình.
+1. Receive the stop signal from the runtime or orchestrator.
+2. Flip readiness to failing to stop receiving new requests.
+3. Wait out or gracefully reject incoming requests during the drain window.
+4. Finish in-flight requests within the allowed time budget.
+5. Close connections, flush required data, and exit the process.
 
-Readiness và graceful shutdown phối hợp để tránh gửi yêu cầu mới đến instance đang rời hệ thống. Thời gian drain phải phù hợp với thời gian xử lý tối đa, timeout của load balancer và thời gian dừng mà runtime cho phép.
+Readiness and graceful shutdown cooperate to keep new requests off an instance leaving the pool. Drain duration must align with maximum request processing time, load balancer timeouts, and the grace period allowed by the runtime.
 
-## 9. Quan sát và chẩn đoán từ nhiều tín hiệu
+## 9. Observing and Diagnosing from Multiple Signals
 
-Không nên dựa vào một trạng thái duy nhất để kết luận ứng dụng có khỏe mạnh hay không. Cần kết hợp trạng thái container, probe, log, metric và trace.
+Never rely on a single state to conclude whether an application is healthy. Combine container states, probes, logs, metrics, and traces.
 
-| Tín hiệu | Câu hỏi giúp trả lời |
+| Signal | Question it helps answer |
 |---|---|
-| Container state và exit code | Tiến trình chính còn chạy không? Nếu thoát, mã thoát là gì? |
-| Health check/probe result | Lần kiểm tra nào thất bại, endpoint hoặc lệnh nào trả lỗi? |
-| Readiness và số endpoint | Có bao nhiêu instance đang nhận traffic? |
-| Restart count | Container có bị restart liên tục không? |
-| Log ứng dụng | Lỗi khởi tạo, timeout hoặc lỗi nghiệp vụ xuất hiện ở đâu? |
-| Metric latency/error/saturation | Ứng dụng có đang chậm, lỗi nhiều hoặc cạn tài nguyên không? |
-| Distributed trace | Yêu cầu thất bại ở ứng dụng hay ở một dịch vụ phụ thuộc? |
+| Container state and exit code | Is the main process still running? If exited, what was the exit code? |
+| Health check/probe result | Which check failed, and which endpoint or command errored? |
+| Readiness and endpoint count | How many instances are actively receiving traffic? |
+| Restart count | Is the container restarting repeatedly? |
+| Application logs | Where do startup errors, timeouts, or business errors appear? |
+| Latency/error/saturation metrics | Is the app slow, erroring frequently, or exhausting resources? |
+| Distributed traces | Are requests failing inside the app or in a downstream dependency? |
 
-Ví dụ, nếu container Running, liveness thành công nhưng readiness thất bại, hãy kiểm tra endpoint readiness, khởi tạo và phụ thuộc bắt buộc. Nếu readiness thành công nhưng tỷ lệ lỗi nghiệp vụ tăng, probe có thể đang kiểm tra quá hẹp; cần xem log, metric và trace. Nếu liveness thất bại và restart count tăng, hãy kiểm tra deadlock, cạn tài nguyên, lỗi runtime hoặc probe quá nhạy.
+For example, if the container is Running and liveness passes while readiness fails, inspect the readiness endpoint, initialization, and mandatory dependencies. If readiness passes yet business error rates climb, the probe may be too shallow; check logs, metrics, and traces. If liveness fails and restart counts climb, investigate deadlocks, resource exhaustion, runtime bugs, or overly sensitive probes.
 
-Một dashboard vận hành nên thể hiện đồng thời số replica mong muốn, số replica đang chạy, số replica ready, số lần restart, latency, error rate và tình trạng phụ thuộc. Nhờ vậy, người vận hành phân biệt được vấn đề khởi động, vấn đề định tuyến traffic và suy giảm chất lượng ứng dụng.
+An operational dashboard should display desired replicas, running replicas, ready replicas, restart counts, latency, error rate, and dependency status side by side. This lets operators distinguish startup issues, traffic routing issues, and application quality degradation.
 
-## 10. Ví dụ phân tích tình huống
+## 10. Case Study Examples
 
-Giả sử một API có ba replica trong Kubernetes. Sau khi triển khai phiên bản mới, cả ba container đều ở trạng thái Running nhưng người dùng nhận nhiều lỗi 503 trong khoảng một phút đầu.
+Suppose an API runs three replicas in Kubernetes. After deploying a new version, all three containers show `Running`, yet users receive many 503 errors during the first minute.
 
-Điều tra cho thấy ứng dụng cần khoảng 40 giây để nạp dữ liệu cấu hình. Trong thời gian đó, tiến trình HTTP đã mở cổng nhưng endpoint readiness trả 503. Nếu không có readiness probe, Service có thể gửi yêu cầu đến các Pod trong khi ứng dụng chưa hoàn tất khởi tạo. Khi cấu hình readiness đúng, các Pod tiếp tục Running nhưng chưa được đưa vào tập endpoint sẵn sàng; sau khi nạp xong dữ liệu, readiness trả thành công và lưu lượng được chuyển đến chúng.
+Investigation shows the app takes roughly 40 seconds to load configuration data. Meanwhile, the HTTP server already bound its port while the readiness endpoint returns 503. Without a readiness probe, the Service can route requests to Pods before initialization finishes. With a proper readiness probe, Pods stay `Running` without entering the ready endpoint set; once loading finishes, readiness passes and traffic shifts to them.
 
-Một tình huống khác: database dùng chung gặp sự cố trong 30 giây. API vẫn chạy, event loop hoạt động nhưng các yêu cầu cần truy vấn dữ liệu không thể hoàn tất. Readiness có thể chuyển sang không đạt nếu database là phụ thuộc bắt buộc cho toàn bộ API. Liveness vẫn nên thành công để tránh restart cả ba replica. Sau khi database phục hồi, ứng dụng kết nối lại và readiness trở lại đạt. Nếu API còn chức năng độc lập với database, thiết kế có thể chọn phục vụ các chức năng đó trong trạng thái degraded thay vì loại toàn bộ replica.
+Another scenario: a shared database experiences a 30-second outage. The API remains running and its event loop progresses, yet queries cannot complete. Readiness can flip to failing if the database is mandatory for the entire API. Liveness should continue passing to avoid restarting all three replicas. Once the database recovers, the app reconnects and readiness returns to passing. If the API also serves features independent of the database, the design might keep serving those features in a degraded state rather than pulling every replica offline.
 
-Hai tình huống cho thấy tín hiệu cần gắn với hành động cụ thể. Startup phản ánh hoàn tất khởi tạo; readiness điều khiển nhận traffic; liveness phát hiện tiến trình cần restart; health tổng thể giúp đánh giá chất lượng và tác động của sự cố.
+Both cases show that signals must map to concrete actions. Startup reflects completed initialization; readiness controls traffic admission; liveness detects processes needing a restart; overall health evaluates service quality and incident impact.
 
-## Kết luận
+## Conclusion
 
-Container Running chỉ cho biết tiến trình chính chưa kết thúc theo quan sát của runtime. Readiness cho biết instance có nên nhận yêu cầu mới hay không. Health của ứng dụng là đánh giá rộng hơn về khả năng xử lý, độ trễ, lỗi, phụ thuộc, tài nguyên và tính đúng đắn nghiệp vụ.
+A `Running` container only tells you the main process has not exited from the runtime's viewpoint. Readiness indicates whether an instance should receive new requests. Application health is a broader evaluation covering serving capability, latency, errors, dependencies, resources, and business correctness.
 
-Docker HEALTHCHECK cung cấp trạng thái kiểm tra sức khỏe của container, còn Kubernetes tách startup, readiness và liveness probe để phục vụ các hành động khác nhau. Một thiết kế tốt cần định nghĩa rõ tiêu chí từng tín hiệu, chọn phụ thuộc phù hợp, đặt timeout và ngưỡng hợp lý, đồng thời kết hợp log, metric và trace để đánh giá tình trạng thực tế.
+Docker `HEALTHCHECK` reports container check status, whereas Kubernetes separates startup, readiness, and liveness probes to drive different actions. A sound design defines clear criteria per signal, selects dependencies carefully, sets sensible timeouts and thresholds, and pairs probes with logs, metrics, and traces to assess real-world status.
 
-Khi vận hành hệ thống container, hãy luôn xác định trạng thái nào đang được quan sát, tín hiệu đó kiểm tra điều gì và nền tảng sẽ thực hiện hành động gì khi tín hiệu thay đổi. Phân biệt đúng ba khái niệm running, ready và healthy giúp triển khai an toàn hơn, phục hồi có kiểm soát và duy trì chất lượng dịch vụ.
+When operating container systems, always ask which state is being observed, what that signal actually tests, and what action the platform will take when the signal changes. Distinguishing running, ready, and healthy enables safer deployments, controlled recovery, and consistent service quality.

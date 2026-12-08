@@ -1,19 +1,19 @@
-# Kết nối RxJava với Reactive Streams và Reactor
+# Connecting RxJava With Reactive Streams and Reactor
 
-RxJava và Project Reactor đều hỗ trợ lập trình bất đồng bộ bằng các publisher, nhưng chúng có bộ kiểu dữ liệu và cách tổ chức API riêng. Một hệ thống Java có thể dùng RxJava ở một thư viện cũ, dùng Reactor trong Spring WebFlux hoặc cần tích hợp một thành phần phát dữ liệu theo Reactive Streams. Khi kết nối các thư viện này, điều quan trọng là giữ đúng hợp đồng subscription, demand, cancellation và terminal signal.
+RxJava and Project Reactor both support asynchronous programming using publishers, but they have their own type sets and API organization. A Java system may use RxJava in a legacy library, use Reactor in Spring WebFlux, or need to integrate a component that emits data via Reactive Streams. When connecting these libraries, it is essential to preserve subscription, demand, cancellation, and terminal signal contracts.
 
-Điểm nối tự nhiên giữa RxJava và Reactor là chuẩn **Reactive Streams**. Trong RxJava 2 và RxJava 3, `Flowable<T>` triển khai `org.reactivestreams.Publisher<T>`. Reactor `Flux<T>` và `Mono<T>` cũng triển khai hợp đồng Publisher. Vì vậy, có thể chuyển publisher giữa hai thư viện mà không cần chuyển từng phần tử qua callback thủ công. Tuy nhiên, không phải mọi kiểu RxJava đều là Reactive Streams Publisher: `Observable<T>` không hỗ trợ backpressure và cần một chính sách chuyển đổi rõ ràng trước khi đưa vào Reactor.
+The natural bridge between RxJava and Reactor is the **Reactive Streams** specification. In RxJava 2 and RxJava 3, `Flowable<T>` implements `org.reactivestreams.Publisher<T>`. Reactor's `Flux<T>` and `Mono<T>` also implement the Publisher contract. Therefore, publishers can be passed between the two libraries without manually forwarding elements one by one through callbacks. However, not every RxJava type is a Reactive Streams Publisher: `Observable<T>` does not support backpressure and requires an explicit conversion policy before entering Reactor.
 
-## 1. Vai trò của Reactive Streams trong tích hợp
+## 1. The Role of Reactive Streams in Integration
 
-Reactive Streams định nghĩa một hợp đồng nhỏ để các thư viện streaming có thể giao tiếp:
+Reactive Streams defines a small contract so streaming libraries can interoperate:
 
-- `Publisher<T>` phát các phần tử và terminal signal.
-- `Subscriber<T>` nhận subscription, phần tử, lỗi và hoàn tất.
-- `Subscription` cho phép subscriber yêu cầu số phần tử bằng `request(n)` và hủy bằng `cancel()`.
-- `Processor<T, R>` vừa là subscriber của kiểu T vừa là publisher của kiểu R.
+- `Publisher<T>` emits elements and terminal signals.
+- `Subscriber<T>` receives the subscription, elements, errors, and completion.
+- `Subscription` lets the subscriber request elements via `request(n)` and cancel via `cancel()`.
+- `Processor<T, R>` is both a subscriber of type T and a publisher of type R.
 
-Một luồng tín hiệu cơ bản:
+A basic signal flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -29,29 +29,29 @@ sequenceDiagram
     P-->>S: onComplete()
 ~~~
 
-Subscriber không nên nhận nhiều phần tử hơn demand đã yêu cầu. `onError` và `onComplete` là terminal signal: sau một trong hai tín hiệu đó, publisher không được phát thêm `onNext` hoặc terminal signal khác. Cancellation là yêu cầu từ subscriber để dừng việc phát dữ liệu; nó không phải một `onError`.
+The Subscriber must not receive more elements than requested demand. `onError` and `onComplete` are terminal signals: after either signal, the publisher must not emit further `onNext` or terminal signals. Cancellation is a request from the subscriber to stop emitting data; it is not an `onError`.
 
-Khi RxJava và Reactor cùng sử dụng `org.reactivestreams.Publisher`, adapter có thể chuyển tiếp hợp đồng này. Demand và cancellation được truyền qua ranh giới thư viện theo cách triển khai adapter. Việc dùng chung giao diện không có nghĩa mọi semantics riêng của RxJava và Reactor biến mất; scheduler, hot/cold behavior, replay và chính sách lỗi vẫn phụ thuộc publisher gốc và các toán tử đã lắp ráp.
+When both RxJava and Reactor use `org.reactivestreams.Publisher`, adapters can forward this contract. Demand and cancellation propagate across the library boundary according to the adapter implementation. Sharing an interface does not mean all RxJava- and Reactor-specific semantics vanish; schedulers, hot/cold behavior, replay, and error policies still depend on the original publisher and assembled operators.
 
-## 2. Chọn đúng kiểu RxJava
+## 2. Choosing the Right RxJava Type
 
-RxJava có hai nhóm API thường gặp:
+RxJava has two common API groups:
 
-| Kiểu | Cardinality | Backpressure | Reactive Streams Publisher |
+| Type | Cardinality | Backpressure | Reactive Streams Publisher |
 | --- | --- | --- | --- |
-| `Flowable<T>` | 0 đến nhiều phần tử | Có | Có |
-| `Observable<T>` | 0 đến nhiều phần tử | Không | Không |
-| `Single<T>` | Chính xác một kết quả hoặc lỗi | Không áp dụng demand theo stream | Không trực tiếp |
-| `Maybe<T>` | 0 hoặc một kết quả | Không áp dụng demand theo stream | Không trực tiếp |
-| `Completable` | Chỉ complete hoặc error | Không có phần tử | Không trực tiếp |
+| `Flowable<T>` | 0 to many elements | Yes | Yes |
+| `Observable<T>` | 0 to many elements | No | No |
+| `Single<T>` | Exactly one result or error | Stream demand not applicable | Not directly |
+| `Maybe<T>` | 0 or one result | Stream demand not applicable | Not directly |
+| `Completable` | Complete or error only | No elements | Not directly |
 
-`Flowable` là lựa chọn tự nhiên khi cần tích hợp với Reactor qua Reactive Streams. `Observable` phù hợp với các nguồn không dùng backpressure, ví dụ sự kiện UI hoặc callback API, nhưng cần chọn cách điều tiết khi chuyển sang `Flowable`. `Single`, `Maybe` và `Completable` biểu diễn kết quả có cardinality riêng; có thể chuyển qua các adapter `Flowable` hoặc API tương ứng của phiên bản RxJava đang dùng.
+`Flowable` is the natural choice when integrating with Reactor via Reactive Streams. `Observable` fits non-backpressured sources such as UI events or callback APIs, but requires choosing a throttling strategy when converting to `Flowable`. `Single`, `Maybe`, and `Completable` represent results with specific cardinalities; they can be converted via `Flowable` adapters or corresponding APIs of the RxJava version in use.
 
-Các ví dụ trong bài dùng RxJava 3 với package `io.reactivex.rxjava3.*` và Reactor Core. RxJava 2 có package `io.reactivex.*`; không trộn kiểu RxJava 2 và RxJava 3 trong cùng một pipeline nếu không có adapter chuyển đổi rõ ràng.
+Examples in this lesson use RxJava 3 with package `io.reactivex.rxjava3.*` and Reactor Core. RxJava 2 uses package `io.reactivex.*`; do not mix RxJava 2 and RxJava 3 types in the same pipeline without an explicit conversion adapter.
 
-## 3. Đưa RxJava Flowable vào Reactor
+## 3. Bringing an RxJava Flowable Into Reactor
 
-Vì `Flowable<T>` là Reactive Streams Publisher, Reactor có thể nhận trực tiếp bằng `Flux.from(...)` hoặc `Mono.from(...)`.
+Because `Flowable<T>` is a Reactive Streams Publisher, Reactor can consume it directly with `Flux.from(...)` or `Mono.from(...)`.
 
 ~~~java
 import io.reactivex.rxjava3.core.Flowable;
@@ -63,9 +63,9 @@ Flowable<Integer> rxNumbers = Flowable.range(1, 5)
 Flux<Integer> reactorNumbers = Flux.from(rxNumbers);
 ~~~
 
-`Flux.from` tạo một publisher Reactor từ publisher đầu vào. Khi có subscriber, Reactor đăng ký với Flowable và nhận các tín hiệu theo hợp đồng Reactive Streams. Nếu downstream yêu cầu demand, adapter truyền yêu cầu đó về upstream thông qua Subscription.
+`Flux.from` creates a Reactor publisher from the input publisher. When subscribed to, Reactor subscribes to the Flowable and receives signals under the Reactive Streams contract. If downstream requests demand, the adapter forwards that request upstream through the Subscription.
 
-Ví dụ dùng trong một service Reactor:
+Example usage inside a Reactor service:
 
 ~~~java
 Flux<PriceUpdate> prices() {
@@ -77,11 +77,11 @@ Flux<PriceUpdate> prices() {
 }
 ~~~
 
-Service có thể dùng các toán tử Reactor ở phía sau mà không cần chuyển đổi từng phần tử bằng listener. `Flux.from` cũng giữ nguyên đặc tính nguồn: nếu Flowable là cold thì mỗi subscription có thể tạo một lần thực thi mới; nếu Flowable là hot thì subscriber chỉ nhận dữ liệu theo semantics của nguồn hot.
+The service can use Reactor operators downstream without converting elements one by one via listeners. `Flux.from` also preserves source properties: if the Flowable is cold, each subscription can trigger a new execution; if the Flowable is hot, subscribers receive data according to the hot source's semantics.
 
-### Khi nào dùng Mono.from?
+### When to use Mono.from?
 
-`Mono.from(Publisher)` phù hợp khi cần lấy tối đa một phần tử từ publisher. Nếu upstream là Flowable có nhiều phần tử, Mono lấy phần tử đầu tiên rồi hủy subscription upstream. Nếu upstream hoàn tất mà không phát phần tử, Mono hoàn tất rỗng; nếu upstream lỗi trước khi có phần tử, Mono phát lỗi.
+`Mono.from(Publisher)` fits when you need at most one element from a publisher. If upstream is a multi-element Flowable, Mono takes the first element and then cancels the upstream subscription. If upstream completes without emitting an element, Mono completes empty; if upstream errors before emitting an element, Mono emits the error.
 
 ~~~java
 Mono<User> firstUser = Mono.from(
@@ -89,11 +89,11 @@ Mono<User> firstUser = Mono.from(
 );
 ~~~
 
-Đoạn mã chỉ giữ `userA`; các phần tử sau không thuộc kết quả Mono. Đừng dùng `Mono.from` nếu yêu cầu là xác minh publisher phải phát chính xác một phần tử. Khi cần kiểm tra cardinality, hãy dùng toán tử kiểm tra phù hợp hoặc chuyển đổi nguồn theo hợp đồng rõ ràng.
+The snippet keeps only `userA`; subsequent elements are not part of the Mono result. Do not use `Mono.from` if the requirement is to assert that the publisher emits strictly one element. When cardinality needs to be verified, use an appropriate verification operator or convert the source under an explicit contract.
 
-## 4. Đưa Reactor Flux hoặc Mono vào RxJava
+## 4. Bringing a Reactor Flux or Mono Into RxJava
 
-Ở chiều ngược lại, RxJava `Flowable.fromPublisher(...)` nhận bất kỳ Reactive Streams Publisher nào, bao gồm `Flux` và `Mono`.
+In the opposite direction, RxJava's `Flowable.fromPublisher(...)` accepts any Reactive Streams Publisher, including `Flux` and `Mono`.
 
 ~~~java
 import io.reactivex.rxjava3.core.Flowable;
@@ -112,9 +112,9 @@ Flowable<String> rxSingleValue =
     Flowable.fromPublisher(reactorMono);
 ~~~
 
-`Flowable.fromPublisher` đăng ký vào publisher Reactor khi RxJava subscriber đăng ký. Với Flux, các phần tử được chuyển tiếp theo demand. Với Mono, Flowable nhận không quá một phần tử rồi complete, hoặc complete rỗng hay error theo tín hiệu Mono.
+`Flowable.fromPublisher` subscribes to the Reactor publisher when an RxJava subscriber subscribes. With Flux, elements are forwarded according to demand. With Mono, Flowable receives at most one element and then completes, or completes empty or errors according to the Mono's signals.
 
-Có thể đóng gói adapter ở ranh giới module:
+You can encapsulate the adapter at a module boundary:
 
 ~~~java
 Flowable<OrderEvent> rxOrderEvents() {
@@ -122,11 +122,11 @@ Flowable<OrderEvent> rxOrderEvents() {
 }
 ~~~
 
-Giữ kiểu Reactive Streams ở ranh giới giúp phần còn lại của module không phải phụ thuộc trực tiếp vào các kiểu nội bộ của Reactor. Ngược lại, nếu ứng dụng chủ yếu dùng Reactor, hãy chuyển Flowable thành Flux một lần ở adapter và giữ pipeline bên trong thống nhất.
+Keeping Reactive Streams types at the boundary prevents the rest of the module from depending directly on Reactor's internal types. Conversely, if the application mainly uses Reactor, convert Flowable to Flux once at the adapter and keep the internal pipeline uniform.
 
-## 5. Chuyển đổi Observable cần chính sách backpressure
+## 5. Converting Observable Requires a Backpressure Policy
 
-`Observable<T>` không triển khai Reactive Streams Publisher và không có giao thức `request(n)`. Vì vậy, không thể đưa Observable trực tiếp vào `Flux.from` như với Flowable. Cần chuyển nó thành Flowable và chọn `BackpressureStrategy`.
+`Observable<T>` does not implement Reactive Streams Publisher and has no `request(n)` protocol. Therefore, you cannot pass Observable directly into `Flux.from` like Flowable. You must convert it to Flowable and select a `BackpressureStrategy`.
 
 ~~~java
 import io.reactivex.rxjava3.core.BackpressureStrategy;
@@ -142,21 +142,21 @@ Flowable<SensorEvent> flowable =
 Flux<SensorEvent> events = Flux.from(flowable);
 ~~~
 
-Trong ví dụ, `LATEST` giữ giá trị mới nhất khi downstream chưa theo kịp. Điều này có thể phù hợp với telemetry hiển thị trạng thái hiện tại, nhưng có thể bỏ qua các event trung gian. Nếu mọi event đều cần được xử lý hoặc kiểm toán, `LATEST` không phù hợp.
+In the example, `LATEST` keeps the newest value when downstream falls behind. This can fit telemetry displaying current state, but it can skip intermediate events. If every event must be processed or audited, `LATEST` is inappropriate.
 
-Các chính sách thường gặp:
+Common policies:
 
-| BackpressureStrategy | Hành vi | Trường hợp cần cân nhắc |
+| BackpressureStrategy | Behavior | When to consider |
 | --- | --- | --- |
-| `BUFFER` | Đệm các phần tử chờ demand | Chỉ dùng khi lượng dữ liệu có giới hạn hoặc buffer được kiểm soát; có thể tăng bộ nhớ |
-| `LATEST` | Giữ phần tử mới nhất, thay thế giá trị chờ trước đó | Snapshot/trạng thái mà chỉ giá trị mới nhất quan trọng |
-| `DROP` | Bỏ phần tử đến khi downstream chưa sẵn sàng | Dữ liệu có thể mất mà nghiệp vụ vẫn chấp nhận |
-| `ERROR` | Báo lỗi khi không thể phát theo demand | Muốn phát hiện nguồn nhanh hơn consumer và xử lý overflow rõ ràng |
-| `MISSING` | Không áp dụng chiến lược tại điểm chuyển đổi | Khi sẽ tự cấu hình xử lý backpressure ở bước downstream |
+| `BUFFER` | Buffers elements waiting for demand | Use only when data volume is bounded or the buffer is controlled; can grow memory |
+| `LATEST` | Keeps the newest element, replacing any older pending value | Snapshots/state where only the latest value matters |
+| `DROP` | Drops elements arriving while downstream is not ready | Data loss is acceptable to the business |
+| `ERROR` | Signals an error when unable to emit per demand | Want to detect sources faster than consumers and handle overflow explicitly |
+| `MISSING` | Applies no strategy at the conversion point | When configuring backpressure handling yourself downstream |
 
-`BUFFER` không phải giải pháp vô hạn an toàn. Nếu producer liên tục nhanh hơn consumer, hàng đợi có thể tăng đến khi cạn heap. `DROP` và `LATEST` chủ động đánh đổi tính đầy đủ dữ liệu. `ERROR` làm vấn đề quá tải trở nên quan sát được nhưng cần chính sách xử lý lỗi. Chọn chiến lược theo ý nghĩa dữ liệu, tốc độ nguồn và ngân sách bộ nhớ.
+`BUFFER` is not a safe infinite solution. If the producer is persistently faster than the consumer, the queue can grow until heap is exhausted. `DROP` and `LATEST` intentionally trade off data completeness. `ERROR` makes overload observable but requires an error-handling policy. Choose the strategy based on data meaning, source rate, and memory budget.
 
-### Ví dụ phát hiện overflow
+### Example detecting overflow
 
 ~~~java
 Flowable<SensorEvent> checked = observable
@@ -165,11 +165,11 @@ Flowable<SensorEvent> checked = observable
 Flux<SensorEvent> events = Flux.from(checked);
 ~~~
 
-Nếu nguồn phát nhanh hơn khả năng tiêu thụ và không thể tuân thủ demand, downstream có thể nhận lỗi backpressure. Có thể đặt `onErrorResume` để chuyển sang trạng thái lỗi hoặc kích hoạt cảnh báo, nhưng không nên âm thầm bỏ lỗi nếu điều đó làm mất dữ liệu quan trọng.
+If the source emits faster than consumption capacity and cannot honor demand, downstream can receive a backpressure error. You can attach `onErrorResume` to transition to an error state or trigger an alert, but do not silently ignore errors if doing so drops important data.
 
-## 6. Chuyển đổi Single, Maybe và Completable
+## 6. Converting Single, Maybe, and Completable
 
-RxJava `Single<T>` đại diện cho một kết quả hoặc lỗi; `Maybe<T>` đại diện cho không hoặc một kết quả. Chúng có thể chuyển thành publisher một phần tử để dùng trong Reactor:
+RxJava's `Single<T>` represents one result or error; `Maybe<T>` represents zero or one result. They can be converted into single-element publishers for use in Reactor:
 
 ~~~java
 Mono<User> user = Mono.from(
@@ -181,22 +181,22 @@ Mono<Profile> maybeProfile = Mono.from(
 );
 ~~~
 
-Với `Maybe`, `toFlowable()` có thể hoàn tất rỗng nếu không có giá trị. Vì vậy, `Mono.from(maybe.toFlowable())` giữ được semantics không hoặc một phần tử. Với `Single`, thành công luôn phát một giá trị; lỗi được chuyển thành onError.
+With `Maybe`, `toFlowable()` can complete empty if there is no value. Thus, `Mono.from(maybe.toFlowable())` preserves zero-or-one semantics. With `Single`, success always emits one value; errors are forwarded as onError.
 
-`Completable` chỉ biểu diễn hoàn tất hoặc lỗi. Khi cần nối nó vào pipeline Reactor, có thể chuyển qua publisher hoàn tất của RxJava hoặc dùng adapter tương ứng trong phiên bản thư viện. Hãy kiểm tra kiểu generic mà API chuyển đổi trả về và chỉ quan tâm terminal signal, không tạo một giá trị giả nếu nghiệp vụ không cần.
+`Completable` represents only completion or error. When you need to connect it into a Reactor pipeline, you can convert via RxJava's completion publisher or use the corresponding adapter in your library version. Check the generic type returned by the conversion API and observe only the terminal signal rather than fabricating a dummy value if business logic does not need one.
 
-Với `Single`, `Maybe` và `Completable`, cần xác định cách ánh xạ empty, success và error sang Mono. Không giả định tất cả các kiểu đều có thể thay thế cho nhau: Single không có nhánh empty, còn Maybe có thể complete mà không phát giá trị.
+With `Single`, `Maybe`, and `Completable`, define how empty, success, and error map to Mono. Do not assume all types are interchangeable: Single has no empty branch, whereas Maybe can complete without emitting a value.
 
-## 7. Demand và cancellation qua ranh giới thư viện
+## 7. Demand and Cancellation Across Library Boundaries
 
-Một adapter đúng chuẩn Reactive Streams phải chuyển tiếp demand và cancellation:
+A Reactive Streams–compliant adapter must forward both demand and cancellation:
 
-- Reactor subscriber gọi `request(n)`; yêu cầu được truyền tới publisher RxJava.
-- Reactor subscriber hủy; subscription upstream được cancel.
-- RxJava phát `onNext`, `onError` hoặc `onComplete`; Reactor nhận cùng loại tín hiệu.
-- Không publisher nào được phát `null` qua `onNext`.
+- Reactor subscriber calls `request(n)`; the request is forwarded to the RxJava publisher.
+- Reactor subscriber cancels; the upstream subscription is canceled.
+- RxJava emits `onNext`, `onError`, or `onComplete`; Reactor receives the same signal type.
+- Neither publisher may emit `null` via `onNext`.
 
-Ví dụ, một consumer Reactor chỉ yêu cầu hai phần tử đầu:
+For example, a Reactor consumer requests only the first two elements:
 
 ~~~java
 Flux<Integer> values = Flux.from(
@@ -209,24 +209,24 @@ StepVerifier.create(values, 2)
     .verify();
 ~~~
 
-Downstream chỉ yêu cầu hai phần tử rồi hủy. Cancellation cần đi qua adapter đến Flowable để nguồn có cơ hội dừng. Nếu nguồn thực hiện một side effect không thể hủy, ví dụ request đã gửi đến hệ thống bên ngoài, cancellation không tự đảo ngược side effect đó.
+Downstream requests only two elements and then cancels. Cancellation must travel through the adapter to the Flowable so the source has a chance to stop. If the source performs a non-cancellable side effect—such as a request already sent to an external system—cancellation does not automatically undo that side effect.
 
-Khi tích hợp một publisher tự viết hoặc một adapter không chuẩn, cần kiểm tra nó có tôn trọng demand, phát tín hiệu tuần tự và dừng sau cancel hay không. Việc hai thư viện cùng có kiểu Publisher không sửa được lỗi trong implementation của publisher tùy chỉnh.
+When integrating a custom-written publisher or a non-standard adapter, verify that it honors demand, emits signals sequentially, and stops after cancel. Sharing the Publisher type across libraries does not fix bugs inside a custom publisher implementation.
 
-## 8. Scheduler của hai thư viện không tự hợp nhất
+## 8. Schedulers of the Two Libraries Do Not Merge Automatically
 
-RxJava và Reactor đều có scheduler riêng:
+RxJava and Reactor each have their own schedulers:
 
-| Ý định | RxJava | Reactor |
+| Intent | RxJava | Reactor |
 | --- | --- | --- |
-| Điều phối subscription/source | `subscribeOn(...)` | `subscribeOn(...)` |
-| Chuyển nơi chạy tín hiệu downstream | `observeOn(...)` | `publishOn(...)` |
-| Scheduler cho tính toán CPU | `Schedulers.computation()` | `Schedulers.parallel()` |
-| Scheduler cho tác vụ blocking | `Schedulers.io()` hoặc scheduler phù hợp | `Schedulers.boundedElastic()` |
+| Schedule subscription/source | `subscribeOn(...)` | `subscribeOn(...)` |
+| Shift where downstream signals run | `observeOn(...)` | `publishOn(...)` |
+| Scheduler for CPU computation | `Schedulers.computation()` | `Schedulers.parallel()` |
+| Scheduler for blocking tasks | `Schedulers.io()` or suitable scheduler | `Schedulers.boundedElastic()` |
 
-Khi chuyển Flowable sang Flux, các ranh giới scheduler đã đặt trong RxJava vẫn có tác dụng với phần upstream RxJava. Nếu thêm `publishOn` trong Reactor, đó là một lần chuyển scheduler nữa ở phía Reactor. Hai hệ thống scheduler không tự động gộp thành một scheduler chung.
+When converting a Flowable to a Flux, scheduler boundaries already placed in RxJava still apply to the RxJava upstream portion. Adding `publishOn` in Reactor introduces another scheduler switch on the Reactor side. The two scheduler systems do not automatically merge into one shared scheduler.
 
-Ví dụ:
+Example:
 
 ~~~java
 Flowable<Integer> rxSource = Flowable.range(1, 10)
@@ -238,38 +238,38 @@ Flux<Integer> reactorPipeline = Flux.from(rxSource)
     .map(this::enrich);
 ~~~
 
-Ví dụ có hai ranh giới chuyển thread. Chúng có thể cần thiết nếu mỗi thư viện sở hữu một giai đoạn công việc riêng, nhưng cũng có thể tạo thêm context switch và hàng đợi. Khi thiết kế tích hợp, hãy xác định thư viện nào sở hữu từng giai đoạn, tránh đặt `observeOn` và `publishOn` lặp lại chỉ vì thói quen.
+The example has two thread-switching boundaries. They may be necessary if each library owns a separate stage of work, yet they can also add context switches and queues. When designing an integration, decide which library owns each stage and avoid placing redundant `observeOn` and `publishOn` calls out of habit.
 
-`subscribeOn` ở một phía có thể ảnh hưởng thread đăng ký publisher ở phía kia vì subscription đi qua adapter. Tuy nhiên, nếu cả RxJava và Reactor đều đặt subscribeOn, thứ tự operator và thời điểm subscribe sẽ quyết định tác động thực tế. Chỉ đặt ranh giới scheduler tại nơi cần kiểm soát thread; không dùng scheduler để che giấu một API blocking mà chưa xác định rõ.
+`subscribeOn` on one side can affect the subscription thread of the publisher on the other side because subscription crosses the adapter. However, if both RxJava and Reactor set `subscribeOn`, operator order and subscription timing determine the actual effect. Only place scheduler boundaries where thread control is required; do not use schedulers to hide an unidentified blocking API.
 
-## 9. Truyền lỗi qua adapter
+## 9. Propagating Errors Across Adapters
 
-`onError` là terminal signal của Reactive Streams. Nếu RxJava Flowable phát lỗi, Flux nhận lỗi tương ứng; nếu Reactor Flux phát lỗi, Flowable nhận lỗi tương ứng. Có thể xử lý lỗi ở phía thư viện sở hữu logic nghiệp vụ hoặc tại adapter tùy hợp đồng:
+`onError` is a Reactive Streams terminal signal. If an RxJava Flowable emits an error, Flux receives the corresponding error; if a Reactor Flux emits an error, Flowable receives the corresponding error. Errors can be handled on the side owning business logic or at the adapter depending on the contract:
 
 ~~~java
 Flux<Order> orders = Flux.from(legacyOrderClient.findOrders())
     .onErrorMap(
         LegacyClientException.class,
-        error -> new OrderLookupException("Không thể tải đơn hàng", error)
+        error -> new OrderLookupException("Unable to load orders", error)
     );
 ~~~
 
-Ví dụ chuyển lỗi riêng của thư viện cũ sang exception miền nghiệp vụ để phần Reactor không phụ thuộc kiểu lỗi nội bộ. Không nên đổi mọi lỗi thành empty hoặc giá trị mặc định nếu consumer cần phân biệt lỗi hệ thống với không có dữ liệu.
+The example maps a legacy library-specific exception into a business domain exception so the Reactor side does not depend on internal error types. Do not turn every error into empty or a default value if consumers need to distinguish system failures from absent data.
 
-Thứ tự retry và fallback cũng quan trọng. Retry đặt trước adapter hoặc sau adapter đều có thể subscribe lại publisher upstream, nhưng chính sách retry chỉ có ý nghĩa nếu nguồn cho phép thực hiện lại an toàn. Với thao tác có side effect, retry có thể lặp giao dịch hoặc gửi message hai lần; cần idempotency key hoặc cơ chế đối soát.
+Retry and fallback ordering also matters. Retries placed before or after the adapter can both re-subscribe to the upstream publisher, but a retry policy only makes sense if the source is safe to repeat. For operations with side effects, retries can duplicate transactions or send messages twice; an idempotency key or reconciliation mechanism is needed.
 
-Khi cancellation và error xảy ra đồng thời, lỗi đến sau khi downstream đã hủy có thể không còn được chuyển cho subscriber. Một số thư viện có cơ chế báo lỗi không thể giao (undeliverable error) qua global error handler. Cần cấu hình handler ở cấp ứng dụng và ghi nhận lỗi này, thay vì giả định mọi exception luôn đến được `onError` của consumer cuối.
+When cancellation and error happen concurrently, an error arriving after downstream has canceled may no longer be deliverable to the subscriber. Some libraries have mechanisms for reporting undeliverable errors via a global error handler. Configure the handler at the application level and record these errors instead of assuming every exception always reaches the final consumer's `onError`.
 
-## 10. Hot/cold behavior không đổi chỉ vì chuyển thư viện
+## 10. Hot/Cold Behavior Does Not Change Just by Switching Libraries
 
-Adapter không tự biến nguồn hot thành cold hoặc ngược lại:
+An adapter does not turn a hot source into a cold one, or vice versa:
 
-- Một `Flowable.defer(...)` có thể tạo nguồn mới cho mỗi subscription; chuyển nó thành Flux vẫn giữ đặc tính đó.
-- Một Flowable hot có thể phát trước khi Flux subscriber đăng ký; adapter không tự replay dữ liệu đã bỏ lỡ.
-- Một Flux cold chuyển thành Flowable vẫn có thể thực thi lại mỗi lần subscribe.
-- `share`, `publish`, `replay` hoặc `cache` có thể thay đổi lifecycle ở vị trí được áp dụng, nhưng phải chọn rõ chính sách đó.
+- A `Flowable.defer(...)` can create a fresh source per subscription; converting it to Flux preserves that behavior.
+- A hot Flowable may emit before a Flux subscriber subscribes; the adapter does not automatically replay missed data.
+- A cold Flux converted to Flowable can still re-execute on each subscription.
+- `share`, `publish`, `replay`, or `cache` can change the lifecycle where applied, but that policy must be chosen explicitly.
 
-Ví dụ chuyển một Flowable hot:
+Example converting a hot Flowable:
 
 ~~~java
 Flowable<Notification> hotNotifications = notificationBus.events();
@@ -278,11 +278,11 @@ Flux<Notification> notifications =
     Flux.from(hotNotifications);
 ~~~
 
-Nếu `notificationBus` không replay, subscriber Reactor đăng ký muộn chỉ nhận notification phát sau thời điểm tham gia. Nếu cần trạng thái gần nhất hoặc lịch sử, phải yêu cầu nguồn cung cấp replay/snapshot hoặc áp dụng chính sách lưu giữ phù hợp.
+If `notificationBus` does not replay, a late Reactor subscriber receives only notifications emitted after joining. If the newest state or history is needed, ask the source for replay/snapshot support or apply an appropriate retention policy.
 
-## 11. Tích hợp theo ranh giới module
+## 11. Integrating Along Module Boundaries
 
-Trong hệ thống có cả RxJava và Reactor, nên xác định một thư viện làm mô hình chính cho từng module. Ví dụ, một adapter bao quanh SDK RxJava có thể trả `Flux<T>` cho phần còn lại của ứng dụng Reactor:
+In systems using both RxJava and Reactor, designate one library as the primary model for each module. For instance, an adapter wrapping an RxJava SDK can return `Flux<T>` to the rest of a Reactor application:
 
 ~~~java
 final class RxJavaPaymentAdapter {
@@ -298,24 +298,24 @@ final class RxJavaPaymentAdapter {
 }
 ~~~
 
-Đoạn mã giả định `paymentEvents()` trả `Flowable<PaymentEvent>` và `charge()` trả kiểu RxJava `Maybe<PaymentResult>` hoặc một kiểu có `toFlowable()` phù hợp. Nếu `charge()` là Single, kết quả luôn có một giá trị khi thành công; nếu là Maybe, nó có thể hoàn tất rỗng. Adapter cần giữ đúng khác biệt đó.
+The snippet assumes `paymentEvents()` returns `Flowable<PaymentEvent>` and `charge()` returns RxJava `Maybe<PaymentResult>` or a type with an appropriate `toFlowable()`. If `charge()` is a Single, success always yields one value; if it is a Maybe, it can complete empty. The adapter must preserve that distinction.
 
-Ranh giới module nên chịu trách nhiệm:
+A module boundary should be responsible for:
 
-- Chuyển kiểu publisher.
-- Ánh xạ exception nội bộ sang exception của module.
-- Chọn backpressure strategy nếu nguồn là Observable.
-- Quy định scheduler nếu SDK có yêu cầu thread cụ thể.
-- Giữ nguyên semantics empty, cancellation và hot/cold.
-- Định nghĩa test contract cho adapter.
+- Converting publisher types.
+- Mapping internal exceptions to module exceptions.
+- Choosing a backpressure strategy if the source is Observable.
+- Specifying schedulers if the SDK has specific threading requirements.
+- Preserving empty, cancellation, and hot/cold semantics.
+- Defining contract tests for the adapter.
 
-Không nên để kiểu RxJava lan vào mọi tầng của ứng dụng Reactor nếu phần lớn code chỉ cần Mono/Flux. Ngược lại, nếu module hiện tại đã chuẩn hóa RxJava, đừng chuyển qua lại giữa hai thư viện trong từng method mà không có lợi ích cụ thể.
+Do not let RxJava types leak through every layer of a Reactor application when most code only needs Mono/Flux. Conversely, if an existing module is standardized on RxJava, avoid bouncing back and forth between both libraries in every method without concrete benefit.
 
-## 12. Kiểm thử adapter hai chiều
+## 12. Testing Bidirectional Adapters
 
-Kiểm thử nên xác minh cả dữ liệu lẫn hợp đồng subscription. Có thể dùng `StepVerifier` cho publisher Reactor và `TestSubscriber` cho RxJava.
+Tests should verify both data and the subscription contract. You can use `StepVerifier` for Reactor publishers and `TestSubscriber` for RxJava.
 
-### RxJava Flowable sang Reactor Flux
+### RxJava Flowable to Reactor Flux
 
 ~~~java
 Flowable<Integer> rxSource = Flowable.range(1, 3)
@@ -328,9 +328,9 @@ StepVerifier.create(reactorSource)
     .verifyComplete();
 ~~~
 
-Test xác minh các phần tử và thứ tự được chuyển tiếp.
+The test verifies that elements and their order are forwarded.
 
-### Reactor Flux sang RxJava Flowable
+### Reactor Flux to RxJava Flowable
 
 ~~~java
 Flux<Integer> reactorSource = Flux.range(1, 3)
@@ -348,47 +348,47 @@ subscriber.assertValues(11, 12);
 subscriber.cancel();
 ~~~
 
-Subscriber bắt đầu với demand bằng 0, sau đó yêu cầu hai phần tử và hủy. Test này giúp kiểm tra publisher có tôn trọng demand qua adapter. Có thể bổ sung assertion về trạng thái hoàn tất hoặc cancellation tùy nguồn.
+The Subscriber starts with zero demand, then requests two elements and cancels. This test checks whether the publisher honors demand across the adapter. You can add assertions for completion or cancellation state depending on the source.
 
-### Kiểm thử chính sách Observable
+### Testing Observable policies
 
-Với Observable chuyển thành Flowable, hãy test trường hợp producer nhanh hơn consumer và xác minh strategy:
+When converting Observable to Flowable, test scenarios where the producer outpaces the consumer and verify the strategy:
 
-- `ERROR`: consumer nhận lỗi backpressure theo kịch bản overflow.
-- `DROP`: chỉ nhận các phần tử đến khi demand không đủ theo semantics của strategy.
-- `LATEST`: nhận giá trị mới nhất còn lại sau khi downstream sẵn sàng.
-- `BUFFER`: nhận đủ phần tử trong test có lượng dữ liệu hữu hạn, đồng thời kiểm tra giới hạn tải trong bài test áp lực.
+- `ERROR`: consumer receives a backpressure error in the overflow scenario.
+- `DROP`: receives only elements arriving under available demand per strategy semantics.
+- `LATEST`: receives the newest value remaining once downstream is ready.
+- `BUFFER`: receives all elements in finite-data tests, while testing load bounds in stress tests.
 
-Không dùng test đồng bộ với nguồn nhỏ để kết luận `BUFFER` an toàn trong production. Cần test lượng dữ liệu lớn hoặc tốc độ producer/consumer chênh lệch để phát hiện nguy cơ tăng hàng đợi.
+Do not use a small synchronous test to conclude that `BUFFER` is safe in production. Test large data volumes or mismatched producer/consumer speeds to uncover queue-growth risks.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-- **Đưa Observable trực tiếp vào Flux.from:** Observable không phải Reactive Streams Publisher; chuyển qua Flowable và chọn backpressure strategy.
-- **Chọn BUFFER cho nguồn vô hạn:** producer nhanh hơn consumer có thể làm bộ nhớ tăng không giới hạn.
-- **Dùng LATEST cho event cần kiểm toán:** các cập nhật trung gian có thể bị thay thế và mất.
-- **Nhầm Mono.from với kiểm tra đúng một phần tử:** Mono.from lấy phần tử đầu tiên rồi hủy upstream; nó không xác minh nguồn chỉ phát một phần tử.
-- **Cho rằng adapter đổi hot thành cold:** hot/cold behavior thuộc nguồn và operator chia sẻ/replay, không thuộc tên kiểu đích.
-- **Đặt scheduler ở cả hai thư viện mà không có lý do:** observeOn và publishOn có thể tạo nhiều hàng đợi và context switch.
-- **Nuốt lỗi thành empty:** consumer không phân biệt được không có dữ liệu với lỗi nguồn.
-- **Giả định cancel đảo ngược side effect:** request đã gửi hoặc giao dịch đã commit cần idempotency/compensation riêng.
-- **Trộn RxJava 2 và RxJava 3:** package và dependency khác nhau; thống nhất phiên bản hoặc dùng adapter chuyên dụng.
-- **Để kiểu RxJava lan qua toàn ứng dụng Reactor:** adapter ở ranh giới giúp module có hợp đồng nhất quán.
-- **Không kiểm thử demand:** test chỉ xác minh giá trị có thể bỏ sót lỗi backpressure hoặc cancellation.
-- **Bỏ qua undeliverable error:** lỗi đến sau cancellation cần được quan sát ở global error handler phù hợp.
+- **Passing Observable directly into Flux.from:** Observable is not a Reactive Streams Publisher; convert via Flowable and pick a backpressure strategy.
+- **Choosing BUFFER for unbounded sources:** A producer faster than the consumer can grow memory indefinitely.
+- **Using LATEST for events needing auditing:** Intermediate updates can be replaced and lost.
+- **Confusing Mono.from with asserting exactly one element:** Mono.from takes the first element and cancels upstream; it does not verify that the source emits only one element.
+- **Assuming the adapter turns hot into cold:** Hot/cold behavior belongs to the source and sharing/replay operators, not the target type name.
+- **Putting schedulers on both libraries without reason:** observeOn and publishOn can introduce extra queues and context switches.
+- **Swallowing errors into empty:** Consumers cannot distinguish missing data from source failures.
+- **Assuming cancel reverses side effects:** Sent requests or committed transactions require dedicated idempotency/compensation.
+- **Mixing RxJava 2 and RxJava 3:** Packages and dependencies differ; standardize on one version or use a dedicated adapter.
+- **Letting RxJava types spread across a Reactor app:** Boundary adapters keep module contracts consistent.
+- **Not testing demand:** Tests verifying only values can miss backpressure or cancellation bugs.
+- **Ignoring undeliverable errors:** Errors arriving after cancellation must be observed by a suitable global error handler.
 
-## 14. Quy trình chọn cách tích hợp
+## 14. Process for Choosing an Integration Approach
 
-Trước khi nối RxJava với Reactor, hãy xác định:
+Before connecting RxJava with Reactor, determine:
 
-1. Nguồn đang là `Flowable`, `Observable`, `Single`, `Maybe` hay `Completable`?
-2. Nguồn có triển khai Reactive Streams Publisher không?
-3. Nếu là Observable, dữ liệu có được phép buffer, drop, latest hoặc phát lỗi overflow không?
-4. Consumer cần toàn bộ stream, tối đa một phần tử hay một kết quả đơn?
-5. Nguồn là cold hay hot? Subscriber đến muộn cần replay hay snapshot không?
-6. Demand và cancellation có được truyền qua adapter đúng không?
-7. Scheduler nào sở hữu từng giai đoạn? Có ranh giới observeOn/publishOn thừa không?
-8. Lỗi có cần ánh xạ, retry hoặc fallback không? Retry có an toàn với side effect không?
-9. Adapter có giữ đúng semantics empty, error và complete không?
-10. Test có kiểm tra dữ liệu, demand, cancellation, backpressure và lỗi không?
+1. Is the source `Flowable`, `Observable`, `Single`, `Maybe`, or `Completable`?
+2. Does the source implement Reactive Streams Publisher?
+3. If it is Observable, may data be buffered, dropped, replaced with latest, or trigger an overflow error?
+4. Does the consumer need the entire stream, at most one element, or a single result?
+5. Is the source cold or hot? Do late subscribers need replay or a snapshot?
+6. Are demand and cancellation forwarded accurately across the adapter?
+7. Which scheduler owns each stage? Are there redundant observeOn/publishOn boundaries?
+8. Do errors need mapping, retry, or fallback? Is retry safe with side effects?
+9. Does the adapter preserve empty, error, and complete semantics?
+10. Do tests check data, demand, cancellation, backpressure, and errors?
 
-RxJava và Reactor có thể kết hợp tự nhiên khi dùng Reactive Streams làm hợp đồng chung. `Flowable` là cầu nối trực tiếp: dùng `Flux.from(flowable)` để đưa RxJava vào Reactor và `Flowable.fromPublisher(flux)` để đưa Reactor sang RxJava. `Mono.from` phù hợp khi chỉ cần tối đa một phần tử. Với `Observable`, phải chuyển thành Flowable và chọn chiến lược backpressure theo ý nghĩa dữ liệu. Adapter không tự thay đổi hot/cold behavior, scheduler, lỗi hay lifecycle của nguồn. Hãy đặt ranh giới chuyển đổi rõ ràng, giữ một mô hình chính cho mỗi module và kiểm thử demand, cancellation cùng terminal signal để việc tích hợp không làm mất các bảo đảm của Reactive Streams.
+RxJava and Reactor combine naturally when using Reactive Streams as the shared contract. `Flowable` is the direct bridge: use `Flux.from(flowable)` to bring RxJava into Reactor and `Flowable.fromPublisher(flux)` to bring Reactor into RxJava. `Mono.from` fits when at most one element is needed. For `Observable`, convert to Flowable and select a backpressure strategy based on data meaning. Adapters do not automatically alter hot/cold behavior, schedulers, errors, or source lifecycles. Place explicit conversion boundaries, keep one primary model per module, and test demand, cancellation, and terminal signals so integration never weakens Reactive Streams guarantees.

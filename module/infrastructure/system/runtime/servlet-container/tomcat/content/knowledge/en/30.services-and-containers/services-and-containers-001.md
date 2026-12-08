@@ -1,24 +1,24 @@
-# Chạy Tomcat bằng script, dịch vụ hệ điều hành và container
+# Running Tomcat via Scripts, OS Services, and Containers
 
-**Apache Tomcat** có thể được vận hành như một tiến trình Java khởi chạy thủ công, một **dịch vụ hệ điều hành** tự động khởi động cùng máy, hoặc một **container** do Docker/Kubernetes quản lý. Dù cùng sử dụng Catalina, Coyote Connector, Servlet và WAR, ba cách chạy có khác biệt quan trọng về **ai sở hữu tiến trình**, **cách nhận lệnh dừng**, **chỗ lưu cấu hình và log**, **quyền hệ thống** và **điều kiện sẵn sàng phục vụ**.
+**Apache Tomcat** can be operated as a manually launched Java process, an **operating system service** that starts automatically with the machine, or a **container** managed by Docker/Kubernetes. Although all three use Catalina, Coyote Connector, Servlet, and WAR, the three ways of running differ significantly in **who owns the process**, **how stop commands are received**, **where configurations and logs are stored**, **system permissions**, and **service readiness conditions**.
 
-Người mới học thường chạy `startup.sh` thành công trên laptop rồi chuyển y nguyên lệnh đó vào `systemd ExecStart` hoặc Docker `CMD`. Hậu quả có thể là service báo đã thoát dù Tomcat còn sống, container dừng ngay sau khi start, không chuyển được SIGTERM, hoặc process nhận lệnh stop nhưng không có cơ chế shutdown phù hợp. Bài học này giải thích cách lựa chọn mô hình chạy, đưa ra cấu hình thực hành cho Linux, Windows, Docker và Kubernetes, đồng thời thiết lập quy trình kiểm tra, bảo mật và xử lý sự cố.
+Beginners often run `startup.sh` successfully on a laptop and then copy that exact command into `systemd ExecStart` or Docker `CMD`. The consequences can be that the service reports having exited even though Tomcat is still alive, the container stops immediately after starting, SIGTERM cannot be forwarded, or the process receives a stop command without an appropriate shutdown mechanism. This lesson explains how to choose a run model, provides practical configurations for Linux, Windows, Docker, and Kubernetes, and establishes verification, security, and troubleshooting procedures.
 
-Phạm vi là **Tomcat standalone được chạy theo các hình thức vận hành khác nhau**, không phải cách nhúng `org.apache.catalina.startup.Tomcat` vào một ứng dụng Java tự quản lý lifecycle. Ví dụ dùng Tomcat 11 và Java 21 để minh họa; Tomcat 11 yêu cầu Java 17 trở lên. Các đường dẫn, tên dịch vụ và image tag là ví dụ cần thay bằng giá trị thực tế của môi trường.
+The scope is **standalone Tomcat run under different operational forms**, not embedding `org.apache.catalina.startup.Tomcat` into a Java application that manages its own lifecycle. Examples use Tomcat 11 and Java 21 for illustration; Tomcat 11 requires Java 17 or higher. Paths, service names, and image tags are examples that must be replaced with actual values from your environment.
 
-## 1. Chọn mô hình triển khai trước khi cấu hình
+## 1. Choose a Deployment Model Before Configuring
 
-### 1.1. Ba mô hình phổ biến
+### 1.1. Three Common Models
 
-| Mô hình | Ai theo dõi tiến trình? | Lệnh khởi động điển hình | Điểm mạnh | Lưu ý |
+| Model | Who monitors the process? | Typical startup command | Strengths | Notes |
 |---|---|---|---|---|
-| Script thủ công | Người vận hành/shell hoặc script tự viết | `catalina.sh run` / `startup.sh` | Dễ học, kiểm tra cấu hình, debug | Không tự bảo đảm restart, boot startup hay lifecycle |
-| Dịch vụ OS | systemd (Linux), Windows Service Control Manager + Procrun | systemd `ExecStart` hoặc `service.bat install` | Autostart, restart policy, journal/events, quản lý quyền | Phải cấu hình foreground, account và stop semantics đúng |
-| Container | Docker/Compose, Kubernetes/kubelet | Image `CMD ["catalina.sh","run"]` | Immutable deployment, isolation, orchestration | Cần hiểu PID 1, cgroup, probes, volumes, signals và rollout |
+| Manual script | Operator/shell or custom script | `catalina.sh run` / `startup.sh` | Easy to learn, inspect configs, debug | Does not automatically guarantee restart, boot startup, or lifecycle |
+| OS service | systemd (Linux), Windows Service Control Manager + Procrun | systemd `ExecStart` or `service.bat install` | Autostart, restart policy, journal/events, permission management | Must configure foreground mode, account, and stop semantics correctly |
+| Container | Docker/Compose, Kubernetes/kubelet | Image `CMD ["catalina.sh","run"]` | Immutable deployment, isolation, orchestration | Requires understanding PID 1, cgroup, probes, volumes, signals, and rollout |
 
-Không có mô hình nào tự động “nhanh hơn” cho mọi workload. Quyết định phụ thuộc môi trường tổ chức, mức độ tự động hóa, số lượng instance, phân tách cấu hình, security policy, nhu cầu scale và công cụ vận hành hiện có.
+No single model is automatically "faster" for every workload. The decision depends on the organization's environment, level of automation, number of instances, configuration separation, security policy, scaling needs, and existing operational tools.
 
-### 1.2. Một JVM, nhiều tầng lifecycle
+### 1.2. One JVM, Multiple Lifecycle Layers
 
 ~~~mermaid
 flowchart TD
@@ -35,41 +35,41 @@ flowchart TD
     T --> J
 ~~~
 
-Mục tiêu vận hành là giữ **một người sở hữu tiến trình (process supervisor)**, tránh để hai công cụ cùng quản lý start/stop theo cách mâu thuẫn.
+The operational goal is to maintain **a single process supervisor**, avoiding having two tools manage start/stop in conflicting ways.
 
-### 1.3. Những điều phải thống nhất
+### 1.3. Things to Agree Upon
 
-Trước khi triển khai, trả lời các câu hỏi:
+Before deploying, answer these questions:
 
-1. Tomcat và JDK phiên bản nào? WAR có dùng Jakarta API đúng thế hệ không?
-2. Cấu hình đặt ở đâu? Ai sở hữu `CATALINA_BASE`?
-3. Port HTTP bind ở địa chỉ nào? Có reverse proxy/TLS termination không?
-4. Lệnh start giữ process ở foreground hay tự fork sang background?
-5. Dừng bằng shutdown command, service control hay Unix signal?
-6. Ai giữ logs và xoay chúng? Có log tập trung không?
-7. User/group nào chạy Tomcat? Có cần privileged port không?
-8. Có health/readiness checks và shutdown deadline không?
-9. Khi process chết bất thường, ai restart và áp dụng backoff?
-10. Cách thay WAR/config và rollback có gây gián đoạn không?
+1. Which Tomcat and JDK versions? Does the WAR use the right generation of Jakarta API?
+2. Where are configurations placed? Who owns `CATALINA_BASE`?
+3. Which address does the HTTP port bind to? Is there a reverse proxy/TLS termination?
+4. Does the start command keep the process in the foreground or fork to the background?
+5. Is stopping done via shutdown command, service control, or Unix signal?
+6. Who keeps and rotates logs? Is there centralized logging?
+7. Which user/group runs Tomcat? Are privileged ports needed?
+8. Are health/readiness checks and a shutdown deadline in place?
+9. When the process dies abnormally, who restarts it and applies backoff?
+10. Will replacing the WAR/config and rolling back cause disruption?
 
-**Chạy được một URL** chưa đủ chứng minh cấu hình vận hành production đúng.
+**Being able to serve a URL** is not enough to prove a production operational configuration is correct.
 
-## 2. Các thư mục và biến môi trường cốt lõi
+## 2. Core Directories and Environment Variables
 
-### 2.1. CATALINA_HOME và CATALINA_BASE
+### 2.1. CATALINA_HOME and CATALINA_BASE
 
-`CATALINA_HOME` là thư mục cài đặt **Tomcat binary distribution**: startup scripts, thư viện runtime và các file phân phối.
+`CATALINA_HOME` is the **Tomcat binary distribution** installation directory: startup scripts, runtime libraries, and distribution files.
 
-`CATALINA_BASE` là thư mục cấu hình và dữ liệu của **một Tomcat instance**. Nếu không đặt riêng, nó thường mặc định trùng `CATALINA_HOME`. Tách hai thư mục giúp giữ binary gần như immutable và cho phép nhiều instance dùng chung một bản distribution với config/log/app riêng.
+`CATALINA_BASE` is the configuration and data directory for **a single Tomcat instance**. If not set separately, it typically defaults to `CATALINA_HOME`. Separating the two directories keeps the binary nearly immutable and allows multiple instances to share one distribution with separate configs/logs/apps.
 
 ~~~text
 /opt/tomcat/apache-tomcat-11/    <- CATALINA_HOME
     bin/
     lib/
-    conf/                        <- template/config mặc định
+    conf/                        <- default templates/configs
 
 /srv/tomcat/orders/              <- CATALINA_BASE
-    bin/setenv.sh                 <- override theo instance (nếu dùng)
+    bin/setenv.sh                 <- per-instance override (if used)
     conf/server.xml
     conf/web.xml
     conf/logging.properties
@@ -79,22 +79,22 @@ Trước khi triển khai, trả lời các câu hỏi:
     temp/
 ~~~
 
-Thư mục ở trên là layout minh họa, không phải đường dẫn bắt buộc. Tomcat cần các config files cần thiết trong `CATALINA_BASE/conf`; **không giả định mọi config thiếu sẽ fallback sang HOME/conf**. Ví dụ tối thiểu phải có `server.xml` và `web.xml` phù hợp.
+The directories above are an illustrative layout, not mandatory paths. Tomcat requires the necessary config files in `CATALINA_BASE/conf`; **do not assume every missing config will fall back to HOME/conf**. At minimum, appropriate `server.xml` and `web.xml` must be present.
 
-### 2.2. Vai trò các directory trong BASE
+### 2.2. Roles of Directories in BASE
 
-| Thư mục | Vai trò | Lưu ý |
+| Directory | Role | Notes |
 |---|---|---|
-| `conf` | `server.xml`, `web.xml`, `context.xml`, JULI config | Quản lý bằng version control/deployment, bảo vệ khỏi ghi tùy ý |
-| `webapps` | WAR và exploded webapps nếu deployment mode này được bật | Không copy ngẫu nhiên WAR production trong lúc có traffic |
-| `logs` | JULI và access logs; có thể có stdout/stderr nếu redirected | Retention, rotation, free disk, quyền truy cập |
-| `work` | JSP compilation và cache/work theo Context | Có thể cần writable; không coi là dữ liệu bền vững |
-| `temp` | Temporary files của JVM/Tomcat | Có thể chứa dữ liệu nhạy cảm, cần cleanup/quota |
-| `bin` | `setenv.sh/bat` và một số overrides của instance | Script chỉ dùng khi chạy theo Tomcat scripts |
+| `conf` | `server.xml`, `web.xml`, `context.xml`, JULI config | Manage via version control/deployment; protect against arbitrary writes |
+| `webapps` | WARs and exploded webapps if this deployment mode is enabled | Do not randomly copy production WARs while serving traffic |
+| `logs` | JULI and access logs; may include stdout/stderr if redirected | Retention, rotation, free disk, access permissions |
+| `work` | JSP compilation and per-Context cache/work | May need to be writable; do not treat as durable data |
+| `temp` | Temporary files of JVM/Tomcat | May contain sensitive data; needs cleanup/quota |
+| `bin` | `setenv.sh/bat` and some instance overrides | Scripts are only used when running via Tomcat scripts |
 
 ### 2.3. JAVA_HOME/JRE_HOME
 
-Các biến này được **startup scripts** dùng để tìm Java runtime. Với JDK hiện đại có thể đặt:
+These variables are used by **startup scripts** to locate the Java runtime. With a modern JDK, you can set:
 
 ~~~bash
 export JAVA_HOME=/opt/jdk-21
@@ -102,25 +102,25 @@ export CATALINA_HOME=/opt/tomcat/apache-tomcat-11
 export CATALINA_BASE=/srv/tomcat/orders
 ~~~
 
-Tomcat 11 yêu cầu JDK/JRE tương thích Java 17 trở lên. Khi có cả `JRE_HOME` và `JAVA_HOME`, Tomcat scripts có quy tắc chọn `JRE_HOME`; vì vậy không để biến cũ trỏ sang Java không tương thích.
+Tomcat 11 requires a Java 17 or higher compatible JDK/JRE. When both `JRE_HOME` and `JAVA_HOME` are set, Tomcat scripts have rules that prefer `JRE_HOME`; therefore, do not leave old variables pointing to an incompatible Java.
 
-Nếu chạy bằng Windows Service/Procrun, JVM thường do **cấu hình service wrapper** chọn, không phải `setenv.bat`.
+If running as a Windows Service/Procrun, the JVM is usually selected by the **service wrapper configuration**, not `setenv.bat`.
 
-### 2.4. JAVA_OPTS và CATALINA_OPTS
+### 2.4. JAVA_OPTS and CATALINA_OPTS
 
-| Biến | Khi nào dùng? | Gợi ý |
+| Variable | When to use? | Recommendation |
 |---|---|---|
-| `CATALINA_OPTS` | Khi chạy JVM Tomcat với `start/run/debug` qua scripts | Heap, GC logging, Tomcat-specific JVM options |
-| `JAVA_OPTS` | Những option dùng chung cho các lệnh Java của scripts, kể cả stop/version | Chỉ đặt flags thực sự cần cho mọi lệnh |
-| `CATALINA_PID` | PID file cho `catalina.sh start` trên Unix | Hỗ trợ phát hiện duplicate startup và stop fallback; không phải readiness |
-| `CATALINA_TMPDIR` | Thư mục tạm của JVM khi chạy Tomcat | Bảo vệ quyền và disk usage |
-| `JPDA_*` | Remote debugging khi dùng chế độ JPDA | Không expose debug port ra Internet |
+| `CATALINA_OPTS` | When running the Tomcat JVM with `start/run/debug` via scripts | Heap, GC logging, Tomcat-specific JVM options |
+| `JAVA_OPTS` | Options shared across Java commands in scripts, including stop/version | Only set flags truly needed for all commands |
+| `CATALINA_PID` | PID file for `catalina.sh start` on Unix | Assists in detecting duplicate startup and stop fallback; not readiness |
+| `CATALINA_TMPDIR` | JVM temporary directory when running Tomcat | Protect permissions and disk usage |
+| `JPDA_*` | Remote debugging when using JPDA mode | Do not expose the debug port to the Internet |
 
-Theo `RUNNING.txt` của Tomcat, **đừng đặt heap options trong `JAVA_OPTS`** vì lệnh stop riêng không cần khởi tạo JVM với heap lớn; dùng `CATALINA_OPTS`. Tên/semantics các biến có thể thay đổi theo launch mechanism; phải đọc effective process flags.
+According to Tomcat's `RUNNING.txt`, **do not put heap options in `JAVA_OPTS`** because a separate stop command does not need to initialize a JVM with a large heap; use `CATALINA_OPTS`. Variable names/semantics may vary by launch mechanism; always check effective process flags.
 
-### 2.5. setenv.sh và setenv.bat
+### 2.5. setenv.sh and setenv.bat
 
-Một file `$CATALINA_BASE/bin/setenv.sh`:
+A `$CATALINA_BASE/bin/setenv.sh` file:
 
 ~~~sh
 #!/bin/sh
@@ -128,7 +128,7 @@ export JAVA_HOME=/opt/jdk-21
 export CATALINA_OPTS="-Xms512m -Xmx1536m -Dfile.encoding=UTF-8"
 ~~~
 
-Trên Windows khi chạy bằng batch:
+On Windows when running via batch:
 
 ~~~bat
 @echo off
@@ -136,30 +136,30 @@ set "JAVA_HOME=C:\Java\jdk-21"
 set "CATALINA_OPTS=-Xms512m -Xmx1536m"
 ~~~
 
-Tomcat scripts ưu tiên `setenv` ở `CATALINA_BASE/bin` rồi `CATALINA_HOME/bin`. Hai biến `CATALINA_HOME` và `CATALINA_BASE` **không được xác định trong setenv để chọn chính file setenv**, vì scripts cần biết BASE/HOME trước khi đọc nó.
+Tomcat scripts prioritize `setenv` in `CATALINA_BASE/bin` then `CATALINA_HOME/bin`. `CATALINA_HOME` and `CATALINA_BASE` **must not be defined inside setenv to select that setenv file itself**, because the scripts need to know BASE/HOME before reading it.
 
-Nếu service manager, custom launcher hoặc OCI image không gọi Tomcat startup scripts, không giả định `setenv.sh`/`setenv.bat` sẽ có tác dụng. Xác minh `jcmd <PID> VM.command_line` và `VM.flags` trong môi trường được phép.
+If a service manager, custom launcher, or OCI image does not invoke Tomcat startup scripts, do not assume `setenv.sh`/`setenv.bat` will take effect. Verify `jcmd <PID> VM.command_line` and `VM.flags` in permitted environments.
 
-## 3. Chạy thủ công với Linux/macOS scripts
+## 3. Running Manually with Linux/macOS Scripts
 
-### 3.1. Kiểm tra phiên bản và cấu hình
+### 3.1. Checking Version and Configuration
 
-Trong bản binary distribution hợp lệ:
+In a valid binary distribution:
 
 ~~~bash
 "$CATALINA_HOME/bin/catalina.sh" version
 "$CATALINA_HOME/bin/catalina.sh" configtest
 ~~~
 
-`version` hiển thị thông tin phiên bản. `configtest` giúp phát hiện một số lỗi cấu hình Tomcat **trước khi chạy thực tế**, nhưng **không phải** phép kiểm tra rằng Connector mở được port hay mọi WAR, database và dependency đều sẵn sàng.
+`version` displays version information. `configtest` helps detect certain Tomcat configuration errors **before actually running**, but it is **not** a check that the Connector can bind the port or that all WARs, databases, and dependencies are ready.
 
-Muốn kiểm tra version Java:
+To check the Java version:
 
 ~~~bash
 "$JAVA_HOME/bin/java" -version
 ~~~
 
-Đừng chạy cấu hình với Java mặc định trong `PATH` nếu nó khác Java mà service thực dùng.
+Do not test configurations with the default Java in `PATH` if it differs from the Java the actual service uses.
 
 ### 3.2. catalina.sh run
 
@@ -167,65 +167,65 @@ Muốn kiểm tra version Java:
 "$CATALINA_HOME/bin/catalina.sh" run
 ~~~
 
-`run` giữ Tomcat **ở foreground**. Ở Unix, script hiện hành dùng `exec` để thay shell bằng JVM tương ứng trong nhánh `run`. Vì vậy signal và mã thoát gắn với tiến trình Java dễ được supervisor theo dõi hơn.
+`run` keeps Tomcat **in the foreground**. On Unix, current scripts use `exec` to replace the shell with the corresponding JVM in the `run` branch. Thus signals and exit codes are attached to the Java process and are easier for a supervisor to track.
 
-Phù hợp:
+Suitable for:
 
-- Phát triển và xem log trực tiếp trên console.
-- systemd với `Type=simple` hoặc `Type=exec` theo môi trường.
-- Docker/OCI container chính với process Java foreground.
-- Debug khi startup/port binding lỗi.
+- Development and viewing logs directly on the console.
+- systemd with `Type=simple` or `Type=exec` depending on the environment.
+- Primary Docker/OCI container with a foreground Java process.
+- Debugging when startup/port binding fails.
 
-Không cần giữ một shell wrapper không chuyển signals nếu không có lý do.
+There is no need to keep a shell wrapper that does not forward signals unless there is a specific reason.
 
-### 3.3. catalina.sh start và startup.sh
+### 3.3. catalina.sh start and startup.sh
 
 ~~~bash
 "$CATALINA_HOME/bin/startup.sh"
-# hoặc
+# or
 "$CATALINA_HOME/bin/catalina.sh" start
 ~~~
 
-`start` chạy Tomcat ở **background/forked mode** theo cơ chế của script. Script gọi có thể trả về **trước khi Tomcat sẵn sàng phục vụ HTTP**. Vì vậy exit code 0 của `startup.sh` không chứng minh Context/WAR đã start thành công.
+`start` runs Tomcat in **background/forked mode** per the script's mechanism. The calling script may return **before Tomcat is ready to serve HTTP**. Therefore, an exit code of 0 from `startup.sh` does not prove that Contexts/WARs have started successfully.
 
-Không dùng trực tiếp `startup.sh` trong Docker `CMD` rồi để container runtime giám sát shell ngắn ngủi: khi process chính kết thúc, container có thể dừng dù JVM được fork sang background.
+Do not use `startup.sh` directly in Docker `CMD` and leave the container runtime monitoring a short-lived shell: when the main process finishes, the container may stop even though the JVM was forked to the background.
 
-### 3.4. catalina.sh stop và shutdown.sh
+### 3.4. catalina.sh stop and shutdown.sh
 
 ~~~bash
 "$CATALINA_HOME/bin/shutdown.sh"
-# hoặc
+# or
 "$CATALINA_HOME/bin/catalina.sh" stop
 ~~~
 
-Stop script thường tương tác với cơ chế Catalina stop và các tùy chọn process/PID theo cấu hình hiện tại. Nếu shutdown TCP port đã bị tắt (`Server port=-1`), lệnh stop qua shutdown socket có thể không thành công; phiên bản Unix script hiện đại có **fallback gửi signal** nếu có `CATALINA_PID` hợp lệ.
+The stop script normally interacts with Catalina's stop mechanism and process/PID options according to the current configuration. If the shutdown TCP port is disabled (`Server port=-1`), stopping via the shutdown socket may not succeed; modern Unix scripts have a **signal-sending fallback** if a valid `CATALINA_PID` exists.
 
-Vì vậy đừng khẳng định `shutdown.sh` luôn hoạt động khi không có shutdown listener hoặc PID. Trong mô hình systemd/container foreground, **supervisor SIGTERM** và JVM shutdown hook là phương thức stop phổ biến hơn.
+Therefore, do not assume `shutdown.sh` always works when there is no shutdown listener or PID. In a foreground systemd/container model, **supervisor SIGTERM** and JVM shutdown hooks are more common stop methods.
 
 ### 3.5. CATALINA_PID
 
-Ví dụ:
+Example:
 
 ~~~sh
 export CATALINA_PID=/run/tomcat/orders.pid
 "$CATALINA_HOME/bin/catalina.sh" start
 ~~~
 
-Chỉ dùng khi directory PID file tồn tại và **service account có quyền ghi**. PID file hỗ trợ theo dõi process và stop fallback khi dùng forked `start`; nó **không thay thế** quản lý process thực hoặc kiểm tra readiness.
+Only use when the PID file directory exists and **the service account has write permission**. The PID file assists process tracking and stop fallback when using forked `start`; it **does not replace** real process management or readiness checks.
 
-PID file cũ có thể còn sau crash; không xóa bừa khi chưa xác minh PID có thuộc Tomcat instance đang chạy không. Khi supervisor đã quản lý main PID trực tiếp qua `run`, thường không cần thêm PID file.
+A stale PID file may remain after a crash; do not blindly delete it without verifying whether the PID belongs to a running Tomcat instance. When a supervisor already manages the main PID directly via `run`, an extra PID file is usually unnecessary.
 
-### 3.6. So sánh các lệnh
+### 3.6. Comparing Commands
 
-| Lệnh | Có tự fork? | Thường dùng ở đâu? | Điều cần đo sau lệnh |
+| Command | Forks automatically? | Where is it commonly used? | What to measure after running |
 |---|---|---|---|
-| `catalina.sh version` | Không chạy server | Preflight | Tomcat/JDK version |
-| `catalina.sh configtest` | Không chạy server lâu dài | CI/preflight | Cú pháp/config warnings |
-| `catalina.sh run` | Không, foreground | systemd/container/console | Process, logs, HTTP readiness |
-| `startup.sh` / `catalina.sh start` | Có, background | Shell thủ công/truyền thống | PID, port bind, Servlet readiness |
-| `shutdown.sh` / `catalina.sh stop` | Gửi yêu cầu dừng | Forked mode/truyền thống | Process thật sự exit, no sockets left |
+| `catalina.sh version` | Does not run server | Preflight | Tomcat/JDK version |
+| `catalina.sh configtest` | Does not run server long-term | CI/preflight | Syntax/config warnings |
+| `catalina.sh run` | No, foreground | systemd/container/console | Process, logs, HTTP readiness |
+| `startup.sh` / `catalina.sh start` | Yes, background | Manual shell/traditional | PID, port bind, Servlet readiness |
+| `shutdown.sh` / `catalina.sh stop` | Sends stop request | Forked mode/traditional | Process actually exits, no sockets left |
 
-### 3.7. Khi phải chạy nhiều instances
+### 3.7. When Running Multiple Instances
 
 ~~~text
 CATALINA_HOME=/opt/tomcat/apache-tomcat-11
@@ -237,57 +237,57 @@ Instance B: CATALINA_BASE=/srv/tomcat/catalog
   HTTP 8082, shutdown disabled, logs/catalog
 ~~~
 
-Mỗi instance cần port/instance configuration riêng và không được cùng ghi một `work`, `temp`, `logs` hoặc `PID file`. Không chia sẻ mutable webapps một cách tùy tiện giữa hai Tomcat processes.
+Each instance needs its own ports/instance configuration and must not write to the same `work`, `temp`, `logs`, or `PID file`. Do not arbitrarily share mutable webapps between two Tomcat processes.
 
-## 4. Xác minh start đúng thay vì tin exit code
+## 4. Verify Proper Startup Instead of Trusting Exit Codes
 
-### 4.1. Các lớp xác minh
+### 4.1. Verification Layers
 
-Sau khi khởi động:
+After starting:
 
-1. Process JVM thực sự còn sống?
-2. Tomcat version/JDK flags đúng mong muốn?
-3. Connector đã bind địa chỉ/port đúng?
-4. Context/WAR đã deploy thành công?
-5. HTTP endpoint thực sự phản hồi?
-6. Dependency chính như DB/cache/broker có sẵn sàng?
-7. Có lỗi ở logs hoặc thread/resource saturation không?
+1. Is the JVM process actually alive?
+2. Are Tomcat version/JDK flags as expected?
+3. Has the Connector bound the right address/port?
+4. Has the Context/WAR deployed successfully?
+5. Is the HTTP endpoint actually responding?
+6. Are key dependencies like DB/cache/broker ready?
+7. Are there errors in logs or thread/resource saturation?
 
-Lệnh sau hữu ích trong lab với port đã được cấu hình:
+The following command is useful in a lab with the port already configured:
 
 ~~~bash
 curl --fail --silent --show-error \
   http://127.0.0.1:8080/shop/health
 ~~~
 
-`/shop/health` chỉ hoạt động **nếu WAR và endpoint đó tồn tại**. Không mặc định `GET /` phải trả 200; đặc biệt trong Docker Official Tomcat Image, các example webapps có thể không được triển khai mặc định.
+`/shop/health` only works **if that WAR and endpoint exist**. Do not assume `GET /` must return 200; especially in the Docker Official Tomcat Image, example webapps may not be deployed by default.
 
-### 4.2. Phân biệt liveness và readiness
+### 4.2. Distinguishing Liveness and Readiness
 
-- **Liveness**: process/Servlet container còn phản hồi hay đã bị kẹt lâu?
-- **Readiness**: instance có thể nhận request nghiệp vụ mới một cách an toàn chưa?
-- **Startup**: các bước khởi tạo ban đầu đã hoàn tất chưa?
+- **Liveness**: is the process/Servlet container still responding or has it been stuck for a long time?
+- **Readiness**: can the instance safely receive new business requests yet?
+- **Startup**: have initial initialization steps completed?
 
-Một HTTP port mở không chứng minh JDBC pool đã kết nối thành công. Trong service manager `Type=simple`, trạng thái `active` có thể xuất hiện trước khi WAR sẵn sàng. Production cần **application-level readiness** và một thủ tục phát hiện lỗi deploy.
+An open HTTP port does not prove the JDBC pool has connected successfully. In a `Type=simple` service manager, the `active` state can appear before the WAR is ready. Production needs **application-level readiness** and a procedure to detect deployment failures.
 
-### 4.3. Theo dõi process và HTTP port
+### 4.3. Monitoring Process and HTTP Port
 
 ~~~bash
 ps -eo pid,user,cmd | grep '[o]rg.apache.catalina.startup.Bootstrap'
 ss -ltnp
 ~~~
 
-Đây là lệnh quan sát Linux, tùy quyền có thể không thấy đủ PID/socket owner. Dùng `jcmd <PID> VM.command_line` hoặc `VM.flags` nếu có JDK tools và attach được phép, nhưng thông tin JVM arguments có thể chứa bí mật, cần bảo vệ output.
+These are Linux observation commands; depending on permissions, you may not see all PIDs/socket owners. Use `jcmd <PID> VM.command_line` or `VM.flags` if JDK tools are available and attach is permitted, though JVM arguments may contain secrets so protect the output.
 
-### 4.4. Configtest khác smoke test
+### 4.4. Configtest Differs from Smoke Test
 
-`configtest` có thể phát hiện lỗi XML/config nhất định mà không mở socket thật hoặc kết nối dependency như production. Một kiểm tra đủ nên gồm **cú pháp + startup thực + HTTP smoke/readiness + log/errors**. Không dùng configtest làm điều kiện duy nhất để rollout.
+`configtest` can detect certain XML/config errors without opening real sockets or connecting to dependencies like production. An adequate check should include **syntax + actual startup + HTTP smoke/readiness + logs/errors**. Do not use configtest as the sole gate for rollout.
 
-## 5. Dừng Tomcat an toàn và không mở cổng shutdown không cần thiết
+## 5. Stopping Tomcat Safely Without Opening Unnecessary Shutdown Ports
 
-### 5.1. Server shutdown port khác HTTP Connector port
+### 5.1. Server Shutdown Port Differs from HTTP Connector Port
 
-Trong `server.xml`:
+In `server.xml`:
 
 ~~~xml
 <Server port="-1">
@@ -298,17 +298,17 @@ Trong `server.xml`:
 </Server>
 ~~~
 
-Đây là **trích đoạn sơ đồ**, không phải `server.xml` hoàn chỉnh có thể copy nguyên. `Server port=-1` tắt **shutdown TCP listener**, còn `Connector port=8080` vẫn phục vụ HTTP.
+This is an **illustrative snippet**, not a complete `server.xml` you can copy as-is. `Server port=-1` disables the **shutdown TCP listener**, while `Connector port=8080` still serves HTTP.
 
-Không nhầm hai port và không public shutdown listener ra Internet. Nếu dùng shutdown TCP port truyền thống, nó không phải một API quản trị có authentication/TLS đủ mạnh; ranh giới trust phải được đánh giá nghiêm ngặt.
+Do not confuse the two ports and do not expose the shutdown listener publicly to the Internet. If using the traditional shutdown TCP port, it is not an administrative API with strong authentication/TLS; trust boundaries must be strictly evaluated.
 
-### 5.2. Dừng bằng signal trong service/container
+### 5.2. Stopping via Signal in Services/Containers
 
-Khi Tomcat chạy foreground qua `catalina.sh run`, một process supervisor có thể gửi SIGTERM đến JVM (Unix). Cơ chế Catalina/JVM shutdown hook thực hiện teardown phù hợp nếu JVM có cơ hội orderly shutdown.
+When Tomcat runs in the foreground via `catalina.sh run`, a process supervisor can send SIGTERM to the JVM (Unix). Catalina/JVM shutdown hooks perform appropriate teardown if the JVM has an opportunity for an orderly shutdown.
 
-Không trông chờ shutdown hook khi SIGKILL, kernel OOM kill hoặc hardware failure. Do đó các công việc quan trọng cần transaction, idempotency và recovery/replay, không dựa vào shutdown hook để ghi kết quả nghiệp vụ cuối cùng.
+Do not rely on shutdown hooks during SIGKILL, kernel OOM kill, or hardware failure. Therefore, critical tasks need transactions, idempotency, and recovery/replay rather than relying on a shutdown hook to write final business results.
 
-### 5.3. Graceful shutdown là quá trình nhiều bước
+### 5.3. Graceful Shutdown Is a Multi-Step Process
 
 ~~~mermaid
 flowchart TD
@@ -322,36 +322,36 @@ flowchart TD
     F --> H[Close JVM/process]
 ~~~
 
-Tomcat stop không tự giải quyết mọi Servlet async task, WebSocket message, external transaction và app-created executor. Cần thiết kế cleanup của ứng dụng ở `ServletContextListener` hoặc framework lifecycle và giữ dependency cần thiết sống đến khi work drain.
+Stopping Tomcat does not automatically resolve every Servlet async task, WebSocket message, external transaction, and app-created executor. Application cleanup must be designed in `ServletContextListener` or framework lifecycle hooks, keeping required dependencies alive until work drains.
 
-### 5.4. Điều gì phải ghi khi stop?
+### 5.4. What Must Be Logged When Stopping?
 
-- Lý do stop: deploy, admin action, SIGTERM, failed health, resource pressure.
-- Thời điểm chuyển readiness false.
-- Số in-flight requests/WebSocket sessions.
-- Thời gian drain và số requests bị timeout/hủy.
-- Kết quả stop/cleanup của Context, DB pool, broker, threads.
-- Tiến trình exit status/restart events.
+- Reason for stop: deploy, admin action, SIGTERM, failed health, resource pressure.
+- Timestamp when readiness flipped to false.
+- Number of in-flight requests/WebSocket sessions.
+- Drain duration and number of requests timed out/cancelled.
+- Stop/cleanup outcomes of Context, DB pool, broker, threads.
+- Process exit status/restart events.
 
-Không dùng `kill -9` như cách dừng thường nhật; đó là biện pháp cuối cùng khi hết deadline và đã hiểu hậu quả.
+Do not use `kill -9` as a routine stop method; it is a last resort when the deadline has expired and consequences are understood.
 
-## 6. Dịch vụ Linux: systemd và lý do chọn foreground
+## 6. Linux Services: systemd and Why to Choose Foreground
 
-### 6.1. Đặt systemd quản lý JVM thật
+### 6.1. Have systemd Manage the Real JVM
 
-Trong systemd, `Type=simple` kỳ vọng process chạy từ `ExecStart` **tiếp tục tồn tại** cho đến khi service dừng. Vì vậy nên dùng:
+In systemd, `Type=simple` expects the process run by `ExecStart` to **stay running** until the service stops. Therefore, use:
 
 ~~~text
 ExecStart=/opt/tomcat/current/bin/catalina.sh run
 ~~~
 
-Không dùng `ExecStart=.../startup.sh` với `Type=simple` vì script fork JVM rồi thoát nhanh. systemd có thể tưởng main service process đã kết thúc, xử lý service state/restart/signal sai.
+Do not use `ExecStart=.../startup.sh` with `Type=simple` because the script forks the JVM and exits quickly. systemd may think the main service process has ended and mishandle service state/restarts/signals.
 
-Có thể dùng `Type=forking` khi chủ đích cần legacy daemon model và PID file, nhưng nó phức tạp hơn, dễ sai PID và khó đo trạng thái; ưu tiên foreground nếu kiến trúc cho phép.
+`Type=forking` can be used when a legacy daemon model and PID file are intentionally needed, but it is more complex, prone to PID mismatch, and harder to measure state; prefer foreground if architecture permits.
 
-### 6.2. systemd unit ví dụ
+### 6.2. Example systemd Unit
 
-File ví dụ `/etc/systemd/system/tomcat-orders.service`:
+Example file `/etc/systemd/system/tomcat-orders.service`:
 
 ~~~ini
 [Unit]
@@ -373,7 +373,7 @@ RestartSec=5s
 TimeoutStopSec=45s
 KillSignal=SIGTERM
 
-# Hardening bổ sung cần test với các writable dirs.
+# Additional hardening must be tested with writable dirs.
 NoNewPrivileges=true
 PrivateTmp=true
 
@@ -381,17 +381,17 @@ PrivateTmp=true
 WantedBy=multi-user.target
 ~~~
 
-Đây là **đơn vị mẫu**. Các đường dẫn/binary Java/permissions cần thay theo installation thực tế. Nếu Tomcat ghi temp vào `CATALINA_BASE/temp`, `PrivateTmp=true` thay đổi `/tmp` của service nhưng không tự cấp quyền vào BASE. Với hardening `ProtectSystem=strict` hoặc `ReadWritePaths` phải cấu hình đủ `logs/temp/work`, nếu không startup có thể lỗi.
+This is a **sample unit**. Paths, Java binary, and permissions must be adapted to the actual installation. If Tomcat writes temp files to `CATALINA_BASE/temp`, `PrivateTmp=true` changes `/tmp` for the service but does not grant permissions into BASE. With hardening like `ProtectSystem=strict` or `ReadWritePaths`, you must configure `logs/temp/work` properly, otherwise startup may fail.
 
-### 6.3. Không nhất thiết đặt ExecStop
+### 6.3. ExecStop Is Not Strictly Required
 
-Với `Type=simple` và `catalina.sh run`, systemd có thể gửi SIGTERM đến main JVM khi stop; JVM/Catalina shutdown handling thực hiện teardown. **Không bắt buộc thêm `ExecStop=.../shutdown.sh`**, nhất là khi shutdown port bị vô hiệu và PID file không được quản lý.
+With `Type=simple` and `catalina.sh run`, systemd can send SIGTERM to the main JVM on stop; JVM/Catalina shutdown handling performs teardown. **It is not mandatory to add `ExecStop=.../shutdown.sh`**, especially when the shutdown port is disabled and no PID file is managed.
 
-Nếu doanh nghiệp buộc dùng `ExecStop`, cần kiểm tra cách script phát shutdown signal, process lifecycle và deadline; một ExecStop trả về trước khi JVM hoàn tất có thể tạo race với systemd termination. Không copy `ExecStop` từ các bài hướng dẫn cũ mà không test.
+If an organization mandates `ExecStop`, check how the script issues the shutdown signal, process lifecycle, and deadline; an ExecStop that returns before the JVM finishes can race with systemd termination. Do not copy `ExecStop` from old tutorials without testing.
 
-### 6.4. Cài unit và điều khiển
+### 6.4. Installing and Controlling the Unit
 
-Các lệnh dành cho môi trường đã được cấp quyền quản trị:
+Commands for an environment with administrative privileges granted:
 
 ~~~bash
 sudo systemctl daemon-reload
@@ -403,112 +403,112 @@ sudo systemctl restart tomcat-orders.service
 sudo systemctl stop tomcat-orders.service
 ~~~
 
-Những lệnh này **thao tác service thực**; trong bài học chỉ là ví dụ, không chạy trên production khi chưa có kế hoạch change/rollback và người được phép thực hiện.
+These commands **operate on a real service**; in this lesson they are examples only—do not run them on production without a change/rollback plan and authorized personnel.
 
-### 6.5. systemctl active không có nghĩa WAR ready
+### 6.5. systemctl active Does Not Mean WAR Ready
 
-`Type=simple` xem process start là thành công sớm; không đợi tất cả Servlet/Context/backend khởi tạo xong. `systemctl is-active` có ích nhưng không thay application readiness.
+`Type=simple` considers starting the process an early success; it does not wait for all Servlets/Contexts/backends to initialize. `systemctl is-active` is useful but does not replace application readiness.
 
-Dùng thêm một HTTP check ở endpoint thực và theo dõi startup logs, cùng exit/restart loop:
+Add an HTTP check against a real endpoint and monitor startup logs as well as exit/restart loops:
 
 ~~~bash
 systemctl show tomcat-orders.service \
   -p MainPID -p ExecMainStatus -p SubState
 ~~~
 
-### 6.6. Restart policy và giới hạn vòng lặp
+### 6.6. Restart Policy and Loop Limits
 
-`Restart=on-failure` có ích khi JVM crash hoặc exit lỗi, nhưng không nên biến lỗi cấu hình cố định thành vòng restart dày gây quá tải. Thiết lập `RestartSec`, start-rate limits và alert cho repeated failures.
+`Restart=on-failure` is useful when the JVM crashes or exits with an error, but should not turn a permanent config error into a tight restart loop causing overload. Configure `RestartSec`, start-rate limits, and alerts for repeated failures.
 
-Một service bị stop chủ động bằng `systemctl stop` thông thường không bị `Restart=on-failure` kéo lên như trường hợp crash; kiểm tra policy trên phiên bản systemd đang chạy.
+A service intentionally stopped via `systemctl stop` is normally not restarted by `Restart=on-failure` like a crash; verify the policy on your running systemd version.
 
-### 6.7. TimeoutStopSec, signal và cleanup
+### 6.7. TimeoutStopSec, Signals, and Cleanup
 
-`TimeoutStopSec` là thời hạn systemd cho service stop theo cấu hình; nếu hết, service manager có thể áp dụng SIGKILL theo policy. Shutdown của Tomcat/app phải đo và hoàn thành trước mốc này, có margin cho GC, DB I/O, rolling connections.
+`TimeoutStopSec` is the systemd deadline for stopping the service as configured; if exceeded, the service manager may apply SIGKILL per policy. Tomcat/app shutdown must be measured and finish before this mark, leaving margin for GC, DB I/O, and rolling connections.
 
-Chọn thứ tự tắt có dependency awareness: không đóng DB pool trong một shutdown hook chạy song song trước khi Tomcat Servlet requests hoàn tất.
+Choose a dependency-aware shutdown order: do not close the DB pool in a parallel shutdown hook before Tomcat Servlet requests finish.
 
-## 7. Dịch vụ Windows: Service Control Manager và Procrun
+## 7. Windows Services: Service Control Manager and Procrun
 
-### 7.1. Batch script và Windows Service khác nhau
+### 7.1. Batch Scripts and Windows Services Differ
 
-Trên Windows, Tomcat có:
+On Windows, Tomcat includes:
 
-- `startup.bat` / `catalina.bat start`: chạy bằng batch/console.
-- `shutdown.bat` / `catalina.bat stop`: yêu cầu stop theo cơ chế script.
-- `service.bat`: hỗ trợ cài/gỡ Windows Service.
-- `tomcat11.exe`: service executable dựa trên Apache Commons Daemon/Procrun.
-- `tomcat11w.exe`: GUI cấu hình/giám sát service.
+- `startup.bat` / `catalina.bat start`: runs via batch/console.
+- `shutdown.bat` / `catalina.bat stop`: requests stop via script mechanism.
+- `service.bat`: assists in installing/uninstalling a Windows Service.
+- `tomcat11.exe`: service executable based on Apache Commons Daemon/Procrun.
+- `tomcat11w.exe`: GUI for configuring/monitoring the service.
 
-**Windows Service không thực thi `setenv.bat` theo cách batch scripts chạy Tomcat.** Nhiều biến/tùy chọn Java được quản lý trong Service/Procrun settings hoặc Windows Registry của service. Vì vậy một `CATALINA_OPTS` mới trong setenv.bat có thể không ảnh hưởng Windows Service đang chạy.
+**A Windows Service does not execute `setenv.bat` the way batch scripts run Tomcat.** Many Java variables/options are managed in Service/Procrun settings or the service's Windows Registry entries. Therefore, a new `CATALINA_OPTS` in `setenv.bat` may not affect a running Windows Service.
 
-### 7.2. Cài và điều khiển dịch vụ
+### 7.2. Installing and Controlling the Service
 
-Trong Command Prompt **Run as administrator**, tại thư mục `bin` của bản Windows distribution phù hợp:
+In a Command Prompt **Run as administrator**, inside the `bin` directory of the appropriate Windows distribution:
 
 ~~~bat
 service.bat install
-rem Tên mặc định ví dụ Tomcat11
+rem Default name e.g. Tomcat11
 
 sc query Tomcat11
 net start Tomcat11
 net stop Tomcat11
 ~~~
 
-Lệnh cài có thể đặt service name tùy chọn:
+The install command can specify a custom service name:
 
 ~~~bat
 service.bat install OrdersTomcat
 sc query OrdersTomcat
 ~~~
 
-Các quyền, tên binary và đường dẫn cài thực tế có thể khác theo Tomcat distribution/installer. Không cài/gỡ Windows service của người khác chỉ để làm bài thực hành.
+Actual permissions, binary names, and install paths may differ depending on the Tomcat distribution/installer. Do not install/uninstall someone else's Windows service just to practice.
 
-### 7.3. Cấu hình bằng Procrun GUI
+### 7.3. Configuring via Procrun GUI
 
-Dùng `tomcat11w.exe` (hoặc executable được rename theo service name) để chỉnh:
+Use `tomcat11w.exe` (or the executable renamed to the service name) to adjust:
 
-- JVM/JDK path và Java options.
-- Initial/maximum heap (Procrun `JvmMs`/`JvmMx` tính theo MiB khi cấu hình ở chế độ phù hợp).
-- Service account và quyền truy cập files.
+- JVM/JDK path and Java options.
+- Initial/maximum heap (Procrun `JvmMs`/`JvmMx` are in MiB when configured in the appropriate mode).
+- Service account and file access permissions.
 - Startup mode (manual/automatic).
-- Logging/output locations và startup behavior.
+- Logging/output locations and startup behavior.
 
-Ví dụ CLI cho service executable:
+CLI examples for the service executable:
 
 ~~~bat
 tomcat11w.exe //ES//Tomcat11
 tomcat11.exe //PS//Tomcat11
 ~~~
 
-`//ES` mở GUI edit service configuration; `//PS` in lệnh cấu hình tái tạo service ở dạng được hỗ trợ, giúp kiểm tra trạng thái. Không đăng public output nếu chứa paths/credentials hay service secrets.
+`//ES` opens the GUI to edit service configuration; `//PS` prints the command to recreate the service in a supported format, useful for inspecting state. Do not post output publicly if it contains paths/credentials or service secrets.
 
-### 7.4. Stop/restart và quyền
+### 7.4. Stop/Restart and Permissions
 
-Windows Service Control Manager gửi service control operations tới wrapper. Procrun thực hiện stop theo chế độ JVM/Java service đã cấu hình. Nó **không đồng nghĩa** Unix SIGTERM hay lệnh `catalina.bat stop`.
+Windows Service Control Manager sends service control operations to the wrapper. Procrun executes stop according to the configured JVM/Java service mode. It is **not synonymous** with Unix SIGTERM or `catalina.bat stop`.
 
-Chọn service account **ít đặc quyền**, cấp quyền đọc binary/conf, quyền ghi cho `logs/work/temp` và nơi app upload nếu cần. Với network resources/UNC paths, kiểm tra account credentials và permissions, đừng mặc định LocalSystem có đúng access như user interactive.
+Choose a **least-privilege** service account, grant read access to binaries/conf, and write access to `logs/work/temp` and app upload locations if needed. For network resources/UNC paths, check account credentials and permissions; do not assume LocalSystem has the same access as an interactive user.
 
-### 7.5. Khi chạy được bằng bat nhưng service không chạy
+### 7.5. When Batch Works but the Service Fails
 
-Kiểm tra:
+Check:
 
-1. Service executable dùng JVM/JDK nào?
-2. Service startup account có quyền đọc keystore, config và WAR?
-3. `CATALINA_BASE`/working directory khác terminal hay không?
-4. Java options chỉnh trong setenv.bat có thực sự được wrapper đọc không?
-5. Procrun stdout/stderr logs và Windows Event Viewer báo gì?
-6. 8080/8443 đang bị process khác chiếm không?
-7. Service phụ thuộc network share/DB có sẵn lúc Windows boot chưa?
+1. Which JVM/JDK does the service executable use?
+2. Does the service startup account have permission to read the keystore, config, and WAR?
+3. Does `CATALINA_BASE`/working directory differ from the terminal?
+4. Are Java options edited in `setenv.bat` actually read by the wrapper?
+5. What do Procrun stdout/stderr logs and Windows Event Viewer report?
+6. Are ports 8080/8443 occupied by another process?
+7. Are network shares/DBs the service depends on available at Windows boot time?
 
-Không quy kết toàn bộ lỗi cho Tomcat khi khác biệt là service account hoặc runtime environment.
-## 8. Docker: đóng gói Tomcat và WAR thành image
+Do not blame all errors on Tomcat when the difference is the service account or runtime environment.
+## 8. Docker: Packaging Tomcat and WAR into an Image
 
-### 8.1. Image khác container
+### 8.1. Images Differ from Containers
 
-**Image** là artifact có version, chứa filesystem layers, Tomcat/JDK và ứng dụng. **Container** là instance được tạo từ image với runtime settings: network, volumes, environment variables, CPU/memory limits và process.
+An **Image** is a versioned artifact containing filesystem layers, Tomcat/JDK, and the application. A **Container** is an instance created from an image with runtime settings: network, volumes, environment variables, CPU/memory limits, and processes.
 
-Một Tomcat image nên có nội dung xác định để triển khai đồng nhất:
+A Tomcat image should have deterministic content for consistent deployment:
 
 ~~~text
 Image:
@@ -520,36 +520,36 @@ Container runtime:
   writable dirs, volumes, health, signals
 ~~~
 
-Không nên sửa file WAR trực tiếp bên trong container đang chạy rồi coi đó là một deploy có thể tái lập. Khi cần thay ứng dụng, build image mới, ghi version/digest và tạo container mới.
+Do not edit WAR files directly inside a running container and treat that as a reproducible deployment. When updating the application, build a new image, record the version/digest, and create a new container.
 
 ### 8.2. Docker Official Tomcat Image
 
-Docker Official Image `tomcat` được duy trì theo hệ thống Docker Official Images. Nó sử dụng command mặc định dạng:
+The Docker Official Image `tomcat` is maintained under the Docker Official Images system. It uses a default command like:
 
 ~~~dockerfile
 CMD ["catalina.sh", "run"]
 ~~~
 
-Và thường đặt:
+And typically sets:
 
 ~~~text
 CATALINA_HOME=/usr/local/tomcat
 CATALINA_BASE=/usr/local/tomcat
-HTTP Connector port=8080 (theo default config)
+HTTP Connector port=8080 (per default config)
 ~~~
 
-Tài liệu official image lưu ý các **upstream example webapps không được bật sẵn**; thư mục `webapps.dist` có thể giữ các ứng dụng mẫu, còn `webapps` đang dùng có thể rỗng.
+The official image documentation notes that **upstream example webapps are not enabled by default**; the `webapps.dist` directory may hold sample apps while the active `webapps` directory may be empty.
 
-Do đó `GET /` trả 404 trên image vừa tải **không đồng nghĩa Tomcat chưa start**. Đừng copy `webapps.dist` vào production chỉ để “sửa lỗi 404” vì có thể vô tình triển khai Manager, examples hoặc default webapps không cần thiết.
+Therefore, `GET /` returning 404 on a freshly pulled image **does not mean Tomcat failed to start**. Do not copy `webapps.dist` into production just to "fix the 404" because you might accidentally deploy Manager, examples, or unnecessary default webapps.
 
-### 8.3. Dockerfile triển khai WAR
+### 8.3. Dockerfile for Deploying a WAR
 
-Một Dockerfile minh họa:
+An illustrative Dockerfile:
 
 ~~~dockerfile
 FROM tomcat:11.0-jdk21-temurin
 
-# WAR phải được build và kiểm thử trước ở CI.
+# The WAR must be built and tested beforehand in CI.
 COPY target/shop.war /usr/local/tomcat/webapps/shop.war
 
 EXPOSE 8080
@@ -557,25 +557,25 @@ EXPOSE 8080
 CMD ["catalina.sh", "run"]
 ~~~
 
-Với `shop.war`, context path mặc định thường là `/shop`. Nếu muốn ứng dụng ở root context, đặt tên `ROOT.war` trong `webapps`; không thêm `/shop` vào URL khi dùng ROOT.
+With `shop.war`, the default context path is usually `/shop`. If you want the app at the root context, name it `ROOT.war` in `webapps`; do not include `/shop` in the URL when using ROOT.
 
-Ví dụ image tag `11.0-jdk21-temurin` có thể trỏ tới bản patch mới trong cùng dòng. Với production, **pin image bằng digest hoặc tag immutable theo policy** và chủ động cập nhật bản vá bảo mật, tránh phụ thuộc `latest` tự thay đổi.
+An example image tag like `11.0-jdk21-temurin` may point to new patch versions in the same stream. For production, **pin images by digest or immutable tag per policy** and proactively apply security patches rather than relying on a shifting `latest` tag.
 
-### 8.4. Không bắt buộc khai báo CMD trùng base image
+### 8.4. Repeating the Base Image CMD Is Optional
 
-Vì official image đã có command chạy Tomcat foreground, dòng `CMD` trùng trong Dockerfile chủ yếu để người học dễ nhìn. Đừng đổi thành:
+Because the official image already has a command running Tomcat in the foreground, repeating `CMD` in the Dockerfile is mainly for learner visibility. Do not change it to:
 
 ~~~dockerfile
 CMD ["startup.sh"]
 ~~~
 
-`startup.sh` chạy nền rồi script thoát; khi container PID 1 kết thúc, runtime có thể coi container đã dừng.
+`startup.sh` runs in the background and exits; when container PID 1 finishes, the runtime may consider the container stopped.
 
-### 8.5. Port EXPOSE và port publish
+### 8.5. EXPOSE Port vs. Port Publishing
 
-`EXPOSE 8080` chỉ là metadata về cổng ứng dụng trong image; nó **không tự xuất bản cổng trên host**.
+`EXPOSE 8080` is only metadata about the application port in the image; it **does not automatically publish the port on the host**.
 
-Chạy một image đã build trong lab:
+Running a built image in a lab:
 
 ~~~bash
 docker run --rm --name tomcat-shop \
@@ -583,29 +583,29 @@ docker run --rm --name tomcat-shop \
   registry.example.test/demo/tomcat-shop:1.0.0
 ~~~
 
-Image address chỉ là placeholder. Port mapping `127.0.0.1:8080:8080` giới hạn truy cập trên loopback của Docker host trong cấu hình thông thường. Nếu muốn truy cập từ ingress/proxy, cần kiến trúc network cụ thể thay vì tự public 8080 ra mọi interface.
+The image address is a placeholder only. Port mapping `127.0.0.1:8080:8080` restricts access to the Docker host loopback in typical configurations. If access from an ingress/proxy is desired, use a proper network architecture instead of exposing 8080 on all interfaces.
 
-### 8.6. Container network bind address
+### 8.6. Container Network Bind Address
 
-Bên trong container, Connector cần bind địa chỉ **phù hợp container network interface**. Nếu cấu hình Connector chỉ listen `127.0.0.1:8080` **bên trong container**, Docker port publishing hoặc Kubernetes Service có thể không kết nối được tới Pod IP.
+Inside the container, the Connector must bind to an address **appropriate for the container network interface**. If the Connector is configured to listen only on `127.0.0.1:8080` **inside the container**, Docker port publishing or a Kubernetes Service may fail to connect to the Pod IP.
 
-Cấu hình mặc định thường lắng nghe trên interface thích hợp, nhưng phải kiểm tra `server.xml` và `ss -ltn` khi gặp `Connection refused`. Dùng firewall/ingress policy để giới hạn truy cập, không giải quyết tất cả bằng cách bind loopback sai topology.
+Default configurations usually listen on the appropriate interface, but check `server.xml` and `ss -ltn` when encountering `Connection refused`. Use firewall/ingress policies to restrict access rather than breaking topology by binding loopback.
 
-## 9. Process PID 1 và tín hiệu trong container
+## 9. PID 1 Process and Signals in Containers
 
-### 9.1. Vì sao PID 1 quan trọng?
+### 9.1. Why Does PID 1 Matter?
 
-Container runtime theo dõi tiến trình chính. Khi stop, nó gửi tín hiệu dừng tới container main process và đợi một thời hạn trước khi cưỡng bức kill.
+The container runtime monitors the main process. On stop, it sends a stop signal to the container main process and waits for a grace period before force killing.
 
-Nếu PID 1 là một shell wrapper không chuyển SIGTERM, JVM Tomcat có thể không nhận được tín hiệu shutdown theo mong muốn.
+If PID 1 is a shell wrapper that does not forward SIGTERM, the Tomcat JVM may not receive the shutdown signal as intended.
 
 ~~~text
-Nên dùng:
+Recommended:
 Container PID 1: java (catalina.sh run exec)
        |
        +--> Catalina / webapps
 
-Dễ sai:
+Error-prone:
 Container PID 1: /bin/sh wrapper
        |
        +--> java Tomcat (child)
@@ -613,21 +613,21 @@ Container PID 1: /bin/sh wrapper
    SIGTERM -> shell does not forward reliably
 ~~~
 
-### 9.2. Shell form và exec form
+### 9.2. Shell Form vs. Exec Form
 
-Ví dụ một wrapper đúng:
+Example of a proper wrapper:
 
 ~~~sh
 #!/bin/sh
 set -e
 
-# Kiểm tra config/chạy chuẩn bị ngắn nếu cần.
+# Check config/run brief prep if needed.
 exec /usr/local/tomcat/bin/catalina.sh run
 ~~~
 
-Dùng `exec` thay process shell bằng command tiếp theo. Trong bản Unix script của Tomcat, nhánh `run` cũng dùng `exec` vào Java process, giúp JVM nhận signal trực tiếp trong mô hình thông thường.
+Using `exec` replaces the shell process with the next command. In Tomcat's Unix script, the `run` branch also uses `exec` into the Java process, allowing the JVM to receive signals directly in standard setups.
 
-Ví dụ dễ sai:
+Error-prone example:
 
 ~~~sh
 #!/bin/sh
@@ -636,53 +636,53 @@ echo "started"
 exit 0
 ~~~
 
-Shell kết thúc trong khi JVM có thể chạy nền; container runtime có thể dừng container ngay khi process chính thoát.
+The shell exits while the JVM may run in the background; the container runtime may stop the container immediately when the main process exits.
 
-### 9.3. Docker stop và grace period
+### 9.3. Docker Stop and Grace Period
 
 ~~~bash
 docker stop --time 45 tomcat-shop
 ~~~
 
-Ví dụ này yêu cầu Docker chờ tối đa 45 giây trước khi cưỡng bức kết thúc theo policy runtime. Tomcat/app phải có graceful shutdown path phù hợp.
+This example asks Docker to wait up to 45 seconds before forcing termination per runtime policy. Tomcat/the app must have a proper graceful shutdown path.
 
-**Đây không phải lệnh cần chạy trong bài viết của worker**; người học chỉ thực hiện trong lab được phép.
+**This is not a command to run blindly in production**; learners should only execute it in authorized labs.
 
-### 9.4. Không phụ thuộc tuyệt đối vào shutdown hook
+### 9.4. Do Not Depend Absolutely on Shutdown Hooks
 
-Khi JVM nhận SIGTERM, shutdown hooks thông thường có cơ hội chạy, nhưng không được bảo đảm với SIGKILL, OOMKilled, một số crash hoặc timeout vượt grace period.
+When the JVM receives SIGTERM, shutdown hooks normally get a chance to run, but they are not guaranteed on SIGKILL, OOMKilled, certain crashes, or timeouts exceeding the grace period.
 
-Với application tasks quan trọng, cần timeout, idempotent writes, durable queues và phục hồi sau crash. Không coi graceful shutdown là giải pháp duy nhất cho event delivery.
+For critical application tasks, use timeouts, idempotent writes, durable queues, and crash recovery. Do not treat graceful shutdown as the sole mechanism for event delivery.
 
-### 9.5. PID file trong container
+### 9.5. PID Files in Containers
 
-Thường **không cần `CATALINA_PID`** khi Tomcat JVM chạy foreground và container runtime trực tiếp theo dõi main process. PID file chủ yếu hữu ích với legacy forked script model.
+`CATALINA_PID` is usually **unnecessary** when the Tomcat JVM runs in the foreground and the container runtime directly monitors the main process. A PID file is mainly useful with the legacy forked script model.
 
-Nếu dùng thêm một init process như `tini` để reap child processes và forward signals, phải kiểm tra command chain và chính sách signal/exit code. Không tự cài supervisor trong container chỉ vì có script `startup.sh`.
+If adding an init process like `tini` to reap child processes and forward signals, verify the command chain and signal/exit code policies. Do not install a supervisor inside a container merely because you are using `startup.sh`.
 
-## 10. Container filesystem, logs, environment và secrets
+## 10. Container Filesystem, Logs, Environment, and Secrets
 
-### 10.1. Image immutable và dữ liệu cần ghi
+### 10.1. Immutable Image vs. Writable Data
 
-Tomcat có thể cần ghi:
+Tomcat may need to write to:
 
 - `logs`: JULI/access logs.
-- `work`: JSP compiled classes và work files.
-- `temp`: file tạm.
-- `webapps`: WAR unpacking nếu bật auto-deploy/unpackWARs.
-- Đường dẫn upload/cache do app tự định nghĩa.
+- `work`: JSP compiled classes and work files.
+- `temp`: temporary files.
+- `webapps`: WAR unpacking if auto-deploy/unpackWARs is enabled.
+- App-defined upload/cache paths.
 
-Một container chạy với `readOnlyRootFilesystem: true` **không tự nhiên tương thích** nếu những thư mục trên vẫn cần ghi vào image filesystem. Cần cấu hình writable volumes/temp mounts và quyền tương ứng, hoặc thay deployment model để giảm write path.
+A container running with `readOnlyRootFilesystem: true` **is not naturally compatible** if these directories still need to write to the image filesystem. You must configure writable volumes/temp mounts and appropriate permissions, or change the deployment model to reduce write paths.
 
-### 10.2. Ví dụ mount tránh ghi trực tiếp vào image
+### 10.2. Example Mounts to Avoid Writing Directly to the Image
 
-Một cách nghĩ cho môi trường có persistent storage policy:
+One approach for environments with persistent storage policies:
 
 ~~~text
 Immutable:
   /usr/local/tomcat/bin
   /usr/local/tomcat/lib
-  /usr/local/tomcat/conf      (được mount hoặc bake-in immutable)
+  /usr/local/tomcat/conf      (mounted or baked-in immutable)
 
 Writable:
   /usr/local/tomcat/logs
@@ -691,26 +691,26 @@ Writable:
   application-specific uploads
 ~~~
 
-Đừng mount một empty directory lên toàn bộ `/usr/local/tomcat` vì nó sẽ **che nội dung Tomcat binary**. Mount đè riêng `conf` cũng có thể làm thiếu `server.xml` hoặc `web.xml`; cần cung cấp bộ config đầy đủ, không chỉ một file tùy ý.
+Do not mount an empty directory over all of `/usr/local/tomcat` because it will **shadow the Tomcat binaries**. Mounting over `conf` alone can also cause `server.xml` or `web.xml` to go missing; supply the complete config set, not just one arbitrary file.
 
-### 10.3. JULI, access log và stdout khác nhau
+### 10.3. JULI, Access Logs, and Stdout Differ
 
-Có ít nhất ba lớp log:
+There are at least three log layers:
 
-| Log | Nguồn | Cách thường thu trong container |
+| Log | Source | Typical collection method in containers |
 |---|---|---|
-| Stdout/stderr | Java process và ConsoleHandler | `docker logs` / `kubectl logs` |
-| Tomcat JULI file | `conf/logging.properties` handlers | File collector hoặc chuyển sang stdout theo policy |
-| AccessLogValve | HTTP request metadata, latency/status | File path trong BASE/logs hoặc exporter/collector |
-| Application log | Logback/Log4j/SLF4J hoặc JUL | Theo framework config, tránh duplicate logs |
+| Stdout/stderr | Java process and ConsoleHandler | `docker logs` / `kubectl logs` |
+| Tomcat JULI files | `conf/logging.properties` handlers | File collector or redirected to stdout per policy |
+| AccessLogValve | HTTP request metadata, latency/status | File path in BASE/logs or exporter/collector |
+| Application log | Logback/Log4j/SLF4J or JUL | Per framework config; avoid duplicate logs |
 
-`docker logs` **không tự đọc mọi file** trong `CATALINA_BASE/logs`. Một process có thể đang hoạt động nhưng access log file nằm trong container và không được collector thu thập.
+`docker logs` **does not automatically read every file** in `CATALINA_BASE/logs`. A process can be running while access log files sit inside the container uncollected.
 
-Production nên thống nhất schema, rotation, retention và một đường thu tập trung; tránh vừa ghi lớn ra disk vừa echo lại nhiều lần tạo duplicate log lines.
+Production should standardize schema, rotation, retention, and a centralized collection path; avoid both writing heavily to disk and echoing multiple times causing duplicate log lines.
 
-### 10.4. Environment variables không phải secret store
+### 10.4. Environment Variables Are Not a Secret Store
 
-Có thể truyền JVM options bằng env:
+JVM options can be passed via env:
 
 ~~~bash
 docker run --rm \
@@ -719,37 +719,37 @@ docker run --rm \
   registry.example.test/demo/tomcat-shop:1.0.0
 ~~~
 
-Đây là ví dụ thông số memory, không chứa bí mật. **Không nhét database passwords, JWT signing keys hoặc private keys** thẳng vào Dockerfile `ENV` hay image layers. Environment cũng có thể bị lộ qua process inspection, crash diagnostics hoặc container metadata.
+This is a memory parameter example containing no secrets. **Do not put database passwords, JWT signing keys, or private keys** directly into Dockerfile `ENV` or image layers. Environment variables can also be exposed via process inspection, crash diagnostics, or container metadata.
 
-Dùng secret management, mounts với permissions chặt và ứng dụng đọc từ file/secret provider theo chính sách tổ chức.
+Use secret management, tightly permissioned mounts, and have the app read from files/secret providers per organizational policy.
 
-### 10.5. JVM heap và cgroup memory limit
+### 10.5. JVM Heap and Cgroup Memory Limit
 
-Một container `--memory 2g` không có nghĩa nên đặt `-Xmx2g`. JVM còn dùng Metaspace, thread stacks, Code Cache, direct buffers, GC metadata, page cache/tmpfs.
+A `--memory 2g` container does not mean you should set `-Xmx2g`. The JVM also uses Metaspace, thread stacks, Code Cache, direct buffers, GC metadata, and page cache/tmpfs.
 
-Ví dụ `-Xmx1024m` trong limit 2 GiB chỉ là candidate để thử; phải đo memory current/peak, RSS, GC latency, 5xx và headroom trong steady/burst/soak load.
+An example `-Xmx1024m` in a 2 GiB limit is only a starting candidate; you must measure current/peak memory, RSS, GC latency, 5xx, and headroom under steady/burst/soak load.
 
-`-XX:MaxRAMPercentage` có thể dùng khi HotSpot hiểu giới hạn container, nhưng phải xác minh effective `MaxHeapSize` và native memory budget; không tin tỷ lệ phần trăm theo mặc định.
+`-XX:MaxRAMPercentage` can be used when HotSpot understands container limits, but verify effective `MaxHeapSize` and native memory budget; do not blindly trust default percentages.
 
-### 10.6. Non-root user và image hardening
+### 10.6. Non-Root User and Image Hardening
 
-Bản image khởi đầu có thể chạy với quyền cao hơn mong muốn tùy cách build. Trong production nên:
+A base image may start with higher privileges than desired depending on how it was built. In production, you should:
 
-- Chọn image có nguồn tin cậy, được scan và vá định kỳ.
-- Chạy service account/non-root khi có thể.
-- Cấp quyền write tối thiểu cho `logs/temp/work` và app storage.
-- Không cài debugger/package manager không cần thiết trong runtime image.
-- Giảm Linux capabilities, bật seccomp/AppArmor/SELinux theo platform.
-- Không mount Docker socket vào Tomcat application container.
-- Không đặt private keystore trong image public.
+- Choose trusted images that are scanned and patched regularly.
+- Run as a service account/non-root whenever possible.
+- Grant minimal write permissions for `logs/temp/work` and app storage.
+- Omit unnecessary debuggers/package managers from runtime images.
+- Drop Linux capabilities and enable seccomp/AppArmor/SELinux per platform.
+- Never mount the Docker socket into a Tomcat application container.
+- Never place private keystores in public images.
 
-Chuyển sang non-root cần kiểm tra ownership của WAR, unpack directories, logs/temp và bind port (dùng 8080 hoặc proxy trước 80/443 để tránh privileged binding).
+Switching to non-root requires checking ownership of the WAR, unpack directories, logs/temp, and bind port (use 8080 or a proxy in front of 80/443 to avoid privileged binding).
 
-## 11. Docker Compose và nhiều thành phần
+## 11. Docker Compose and Multiple Components
 
-### 11.1. Compose example
+### 11.1. Compose Example
 
-Một cấu hình tối giản cho lab (image giả định đã chứa WAR):
+A minimal lab configuration (assuming the image already contains the WAR):
 
 ~~~yaml
 services:
@@ -763,9 +763,9 @@ services:
     mem_limit: 2g
 ~~~
 
-Compose schema/engine support của `mem_limit` cần đối chiếu môi trường chạy. Không coi YAML mẫu này là production deployment có đầy đủ security, secrets, healthcheck, logging hay database.
+Compose schema/engine support for `mem_limit` should be checked against your runtime environment. Do not treat this sample YAML as a production deployment with full security, secrets, healthchecks, logging, or database.
 
-### 11.2. Một số lệnh quan sát
+### 11.2. Observation Commands
 
 ~~~bash
 docker compose up -d
@@ -774,21 +774,21 @@ docker compose logs --tail=100 tomcat
 docker compose stop
 ~~~
 
-Khi người học chạy trên lab được phép, luôn kiểm tra HTTP readiness sau `up -d`. Trạng thái container `running` chỉ chứng minh main process còn sống, không chứng minh WAR/DB đã sẵn sàng.
+When practicing in an authorized lab, always verify HTTP readiness after `up -d`. Container status `running` only proves the main process is alive, not that the WAR/DB is ready.
 
-### 11.3. Không dùng depends_on làm readiness bảo đảm
+### 11.3. Do Not Use depends_on as a Readiness Guarantee
 
-Compose `depends_on` kiểm soát thứ tự/điều kiện nhất định tùy cú pháp hỗ trợ, nhưng việc DB container bắt đầu chạy không có nghĩa DB đã nhận kết nối, schema/migrations đã xong. Dùng healthchecks với điều kiện phù hợp, retry/backoff có giới hạn và ứng dụng readiness đúng.
+Compose `depends_on` controls certain startup ordering/conditions depending on syntax support, but a DB container starting does not mean the DB accepts connections or schema/migrations are finished. Use healthchecks with appropriate conditions, bounded retry/backoff, and proper application readiness.
 
-### 11.4. Khi nào giữ persistent volume?
+### 11.4. When to Keep a Persistent Volume?
 
-Tomcat image chứa WAR/config nên có thể thay thế container mà không cần giữ filesystem cũ. Chỉ mount persistent storage cho dữ liệu thực sự cần tồn tại: application uploads, durable event store hoặc chính sách log bắt buộc.
+A Tomcat image contains the WAR/config so containers can be replaced without keeping old filesystems. Only mount persistent storage for data that truly needs to persist: application uploads, durable event stores, or mandatory log policies.
 
-**Không dùng directory `work` làm dữ liệu lâu dài.** Cache/JSP compilation có thể tái tạo khi deployment mới start.
+**Do not use the `work` directory as durable storage.** Caches/JSP compilation can be regenerated when a new deployment starts.
 
-## 12. Kubernetes: từ image đến Deployment/Service
+## 12. Kubernetes: From Image to Deployment/Service
 
-### 12.1. Khái niệm các lớp
+### 12.1. Layer Concepts
 
 ~~~mermaid
 flowchart TD
@@ -803,15 +803,15 @@ flowchart TD
     P2 --> V
 ~~~
 
-Mỗi Tomcat Pod có JVM, Connector và Context riêng. `Service` của Kubernetes phân phối truy cập tới các endpoints đủ điều kiện; nó không biến hai JVM thành một shared heap/session store. Với HTTP sessions cần sticky routing hoặc session store/replication có thiết kế rõ.
+Each Tomcat Pod has its own JVM, Connector, and Context. A Kubernetes `Service` distributes access to eligible endpoints; it does not merge two JVMs into a shared heap/session store. For HTTP sessions, use sticky routing or a properly designed session store/replication.
 
-### 12.2. Deployment có probes và limits
+### 12.2. Deployment with Probes and Limits
 
-Ví dụ ứng dụng `shop.war` cung cấp ba endpoint riêng:
+Example application `shop.war` providing three distinct endpoints:
 
-- `/shop/health/startup`: báo hoàn tất khởi tạo ban đầu.
-- `/shop/health/live`: báo runtime còn sống.
-- `/shop/health/ready`: báo khả năng xử lý traffic nghiệp vụ.
+- `/shop/health/startup`: reports completion of initial startup.
+- `/shop/health/live`: reports that the runtime is alive.
+- `/shop/health/ready`: reports capability to handle business traffic.
 
 ~~~yaml
 apiVersion: apps/v1
@@ -865,9 +865,9 @@ spec:
             timeoutSeconds: 2
 ~~~
 
-Đây là **mẫu hướng dẫn**: image và endpoints giả định, chưa cấu hình config/secrets, NetworkPolicy, securityContext, storage hay rollout strategy. Nếu endpoints thực không tồn tại, probes có thể fail, khiến Pod không Ready hoặc bị restart. Không dùng `/manager/html` để làm health check.
+This is an **instructional template**: image and endpoints are assumed, and config/secrets, NetworkPolicy, securityContext, storage, and rollout strategy are not yet configured. If the actual endpoints do not exist, probes will fail, keeping Pods unready or causing restarts. Do not use `/manager/html` as a health check.
 
-### 12.3. Service nội bộ
+### 12.3. Internal Service
 
 ~~~yaml
 apiVersion: v1
@@ -884,26 +884,26 @@ spec:
   type: ClusterIP
 ~~~
 
-Service này cho truy cập trong cluster qua port 80 và chuyển tới port 8080 của Pod. Nó không tự cấp TLS certificate hay public endpoint; Ingress/Gateway/TLS configuration là trách nhiệm của hạ tầng khác.
+This Service provides in-cluster access on port 80 and forwards to Pod port 8080. It does not provision TLS certificates or a public endpoint; Ingress/Gateway/TLS configuration is the responsibility of other infrastructure layers.
 
-### 12.4. Khi nào Pods có thể nhận traffic?
+### 12.4. When Can Pods Receive Traffic?
 
-- Container process chạy **không đồng nghĩa** readiness true.
-- Startup probe (nếu có) trì hoãn hoạt động của liveness/readiness probes cho đến khi startup thành công.
-- Readiness 2xx/3xx được kubelet đánh giá là thành công theo probe semantics HTTP; endpoint nghiệp vụ nên chủ động trả 503 khi chưa sẵn sàng.
-- Khi readiness false, Pod thường bị loại khỏi Service endpoints ready, nhưng propagation và existing connections vẫn cần xem xét.
+- A running container process **does not mean** readiness is true.
+- Startup probe (if present) delays liveness/readiness probes until startup succeeds.
+- Readiness 2xx/3xx is evaluated as success by kubelet per HTTP probe semantics; business endpoints should actively return 503 when not ready.
+- When readiness is false, the Pod is normally removed from ready Service endpoints, though propagation and existing connections still need consideration.
 
-Không gộp liveness với một slow dependency check: nếu database tạm chậm làm liveness fail, Kubernetes có thể restart hàng loạt Tomcat Pods và khiến sự cố lan rộng.
+Do not tie liveness to a slow dependency check: if a temporary database slowdown causes liveness to fail, Kubernetes may restart Tomcat Pods en masse and amplify the outage.
 
-## 13. Kubernetes: SIGTERM, preStop và rolling rollout
+## 13. Kubernetes: SIGTERM, preStop, and Rolling Rollouts
 
-### 13.1. Pod termination có thời hạn
+### 13.1. Time-Bounded Pod Termination
 
-Khi Pod bị xóa/rollout, Kubernetes bắt đầu termination grace countdown; có thể gọi `preStop` nếu được cấu hình rồi gửi termination signal tới main process. Mặc định grace period thường 30 giây nếu không override, nhưng production phải đặt dựa trên drain time thật.
+When a Pod is deleted/rolled out, Kubernetes starts the termination grace countdown; it may invoke `preStop` if configured and then send a termination signal to the main process. The default grace period is typically 30 seconds if not overridden, but production must set it based on real drain time.
 
-**preStop tiêu tốn cùng quỹ thời gian grace period**; nếu preStop chờ 40 giây trong khi grace chỉ 30 giây, JVM có thể chưa kịp nhận SIGTERM/cleanup đầy đủ trước khi bị kill.
+**preStop consumes the same grace period budget**; if preStop waits 40 seconds while grace is only 30 seconds, the JVM may not receive SIGTERM/complete cleanup before being killed.
 
-### 13.2. Trình tự lý tưởng
+### 13.2. Ideal Sequence
 
 ~~~text
 Pod marked Terminating
@@ -927,33 +927,33 @@ Pod marked Terminating
        Process exit before grace expires
 ~~~
 
-Thời điểm readiness/routing cập nhật và thời điểm preStop/signal không phải một chuỗi đồng bộ tuyệt đối trên mọi cluster. Ngay khi Pod đang Terminating, một vài requests có thể vẫn đến do endpoint propagation hoặc connection reuse.
+The timing of readiness/routing updates versus preStop/signal is not a strictly synchronous sequence across all clusters. Right while a Pod is Terminating, some requests may still arrive due to endpoint propagation or connection reuse.
 
-### 13.3. Không dùng sleep preStop như giải pháp duy nhất
+### 13.3. Do Not Use preStop Sleep as the Sole Solution
 
-Một preStop `sleep` có thể trì hoãn việc gửi SIGTERM để đợi ingress cập nhật, nhưng chỉ là một phần của chính sách. Phải đo đúng traffic drain và startup/readiness behavior, không đặt sleep dài theo cảm tính.
+A preStop `sleep` can delay sending SIGTERM to wait for ingress updates, but it is only part of the policy. Measure actual traffic drain and startup/readiness behavior rather than guessing a long sleep.
 
-Nếu dùng preStop để gọi một HTTP control API, API đó cần xác thực, chỉ bind nội bộ và không là điểm tấn công. Đừng tạo endpoint `/shutdown` public để Kubernetes gọi cho tiện.
+If using preStop to call an HTTP control API, that API must be authenticated, bound internally only, and not an attack vector. Do not create a public `/shutdown` endpoint for Kubernetes to call conveniently.
 
-### 13.4. Application cleanup quan trọng hơn lệnh stop
+### 13.4. Application Cleanup Matters More Than the Stop Command
 
-Một Servlet có thể đang ghi DB, background executor còn task, WebSocket/SSE còn connection sống lâu. Tomcat stop không bảo đảm application-level message ACK hoặc durable checkpoint.
+A Servlet may be writing to DB, a background executor may have tasks, and WebSockets/SSE may hold long-lived connections. Stopping Tomcat does not guarantee application-level message ACKs or durable checkpoints.
 
-Thiết kế shutdown gồm:
+Shutdown design includes:
 
-1. Chuyển readiness false/quiescing.
-2. Ngừng nhận công việc mới hoặc fail fast.
-3. Drain request/task có deadline.
-4. Đóng long-lived connections theo policy.
-5. Dừng Servlet Context/Connector và app-owned resources.
-6. Thoát process trước khi grace period hết.
+1. Switching readiness to false/quiescing.
+2. Stopping acceptance of new work or failing fast.
+3. Draining requests/tasks with a deadline.
+4. Closing long-lived connections per policy.
+5. Stopping Servlet Context/Connector and app-owned resources.
+6. Exiting the process before the grace period expires.
 
-### 13.5. Rolling update và health
+### 13.5. Rolling Updates and Health
 
-Đảm bảo `replicas`, `maxSurge`, `maxUnavailable`, readiness probes và PodDisruptionBudget nếu cần phù hợp năng lực hệ thống. Một rolling update nhanh nhưng app startup chậm có thể khiến traffic tập trung vào ít Pods đang Ready, gây tăng latency/503.
+Ensure `replicas`, `maxSurge`, `maxUnavailable`, readiness probes, and PodDisruptionBudget (if needed) fit system capacity. A fast rolling update with slow app startup can concentrate traffic onto too few Ready Pods, increasing latency/503s.
 
-Không gọi `kubectl rollout status` là bằng chứng toàn bộ business transaction đã ổn nếu không có canary metrics và post-deploy smoke check.
-### 13.6. Lệnh quan sát không thay đổi cấu hình
+Do not treat `kubectl rollout status` as proof that all business transactions are healthy without canary metrics and post-deploy smoke checks.
+### 13.6. Read-Only Observation Commands
 
 ~~~bash
 kubectl get deployment shop-tomcat
@@ -963,11 +963,11 @@ kubectl logs <pod-name> -c tomcat --tail=100
 kubectl get endpointslice -l kubernetes.io/service-name=shop-tomcat
 ~~~
 
-`<pod-name>` phải thay bằng Pod thật. Các lệnh trên dành cho namespace/context có quyền; nếu resource không ở namespace mặc định, thêm `-n <namespace>`.
+`<pod-name>` must be replaced with an actual Pod. These commands require permissions in the namespace/context; if resources are not in the default namespace, add `-n <namespace>`.
 
-### 13.7. Lệnh thay đổi deployment
+### 13.7. Commands That Modify Deployment
 
-Trong lab đã được phép, ví dụ:
+In an authorized lab, for example:
 
 ~~~bash
 kubectl rollout restart deployment/shop-tomcat
@@ -975,13 +975,13 @@ kubectl rollout status deployment/shop-tomcat
 kubectl rollout undo deployment/shop-tomcat
 ~~~
 
-**Không chạy lệnh rollout/restart/undo trên production ngoài change process.** Rollback chỉ có ý nghĩa nếu ReplicaSet/revision trước còn được lưu và ứng dụng/schema tương thích; database migration đôi khi không rollback bằng cách thay image.
+**Do not run rollout/restart/undo commands in production outside the change process.** Rollback only makes sense if prior ReplicaSets/revisions are retained and the app/schema are compatible; database migrations sometimes cannot be rolled back by swapping images.
 
-## 14. Reverse proxy, TLS và thông tin request sau khi chuyển mô hình
+## 14. Reverse Proxy, TLS, and Request Info After Switching Models
 
-### 14.1. Không nhầm public port và Tomcat Connector port
+### 14.1. Do Not Confuse Public Port and Tomcat Connector Port
 
-Một kiến trúc phổ biến:
+A common architecture:
 
 ~~~text
 Client HTTPS :443
@@ -993,15 +993,15 @@ Reverse proxy / Ingress Gateway (TLS termination)
 HTTP :8080 -> Tomcat Connector -> Servlet / WAR
 ~~~
 
-Tomcat có thể chỉ bind port 8080 trong host/container, trong khi client dùng HTTPS ở 443. Port ở Docker `-p` hoặc Kubernetes Service là network mapping, **không tự bật TLS** trong Tomcat.
+Tomcat may bind only port 8080 inside the host/container while clients use HTTPS on 443. Docker `-p` or a Kubernetes Service port is network mapping; it **does not enable TLS** inside Tomcat.
 
-Nếu muốn Tomcat tự terminate TLS, cần Connector HTTPS với certificate/private key/SSLHostConfig phù hợp và quản lý vòng đời certificate. Không chỉ đổi Service port 443 là có HTTPS.
+If you want Tomcat to terminate TLS itself, configure an HTTPS Connector with the appropriate certificate/private key/SSLHostConfig and manage certificate lifecycles. Changing a Service port to 443 alone does not provide HTTPS.
 
-### 14.2. RemoteIpValve và forwarded headers
+### 14.2. RemoteIpValve and Forwarded Headers
 
-Khi proxy đứng trước Tomcat, `request.getRemoteAddr()` và access log `%a` có thể nhìn thấy địa chỉ proxy, không phải client. `RemoteIpValve` có thể xử lý `X-Forwarded-For` và `X-Forwarded-Proto` khi các proxy được tin cậy đúng.
+When a proxy sits in front of Tomcat, `request.getRemoteAddr()` and access log `%a` may see the proxy's address rather than the client's. `RemoteIpValve` can process `X-Forwarded-For` and `X-Forwarded-Proto` when proxies are properly trusted.
 
-Ví dụ **chỉ minh họa cấu trúc**:
+Example **illustrating structure only**:
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.RemoteIpValve"
@@ -1011,11 +1011,11 @@ Ví dụ **chỉ minh họa cấu trúc**:
        requestAttributesEnabled="true" />
 ~~~
 
-Phải thay CIDR bằng đúng proxy của bạn; không cho phép mọi địa chỉ client được xem là trusted proxy. Ingress đầu tiên cần xóa/ghi đè forwarded headers không tin cậy, backend Connector phải được bảo vệ khỏi truy cập trực tiếp ngoài policy.
+Replace the CIDR with your actual proxy; do not allow arbitrary client addresses to be treated as trusted proxies. The edge ingress must strip/overwrite untrusted forwarded headers, and the backend Connector must be protected from direct access outside policy.
 
-### 14.3. AccessLogValve cần lựa chọn đúng attribute
+### 14.3. AccessLogValve Needs Proper Attribute Selection
 
-Nếu dùng `RemoteIpValve`, `AccessLogValve.requestAttributesEnabled` mặc định không bật trên nhiều bản Tomcat; cần bật khi muốn access log sử dụng các values đã được RemoteIpValve đặt:
+If using `RemoteIpValve`, `AccessLogValve.requestAttributesEnabled` is not enabled by default on many Tomcat versions; enable it when you want access logs to use the values set by RemoteIpValve:
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.AccessLogValve"
@@ -1026,103 +1026,103 @@ Nếu dùng `RemoteIpValve`, `AccessLogValve.requestAttributesEnabled` mặc đ�
        pattern="%a %{peer}a %m %U %s %{ms}T" />
 ~~~
 
-`%a` là remote client address theo ngữ cảnh log và `%{peer}a` có thể giúp thấy TCP peer. Không dùng raw `X-Forwarded-For` để quyết định authentication hoặc tenant routing.
+`%a` is the remote client address in log context and `%{peer}a` can show the TCP peer. Do not use raw `X-Forwarded-For` to make authentication or tenant routing decisions.
 
-### 14.4. Hostname, scheme và redirect
+### 14.4. Hostname, Scheme, and Redirects
 
-Một redirect sai từ `https://api.example.test` về `http://tomcat:8080` thường cho thấy proxy metadata hoặc Tomcat Connector config chưa đúng. Kiểm tra `Host` header, HTTPS scheme, `proxyName`/`proxyPort` khi sử dụng, RemoteIpValve và ứng dụng tạo absolute URL.
+A broken redirect from `https://api.example.test` to `http://tomcat:8080` usually indicates proxy metadata or Tomcat Connector config is mismatched. Check the `Host` header, HTTPS scheme, `proxyName`/`proxyPort` if used, RemoteIpValve, and how the app constructs absolute URLs.
 
-Đừng đặt `scheme=https`/`secure=true` vô điều kiện nếu một Connector còn phục vụ request không tin cậy trực tiếp bằng HTTP: điều đó có thể khiến ứng dụng suy sai thuộc tính bảo mật.
+Do not set `scheme=https`/`secure=true` unconditionally if a Connector still serves untrusted direct HTTP requests: that can cause the app to misinfer security properties.
 
-### 14.5. Session và sticky routing
+### 14.5. Sessions and Sticky Routing
 
-Khi chuyển từ một Tomcat service trên VM sang nhiều Pods/containers, memory sessions không tự được chia sẻ. Nếu client request sau được phân phối tới Pod khác, session không còn ở đó.
+When moving from a single Tomcat service on a VM to multiple Pods/containers, in-memory sessions are not automatically shared. If a client's subsequent request is routed to a different Pod, the session is not there.
 
-Các lựa chọn:
+Options:
 
-- Sticky session ở ingress/load balancer.
-- Session replication của Tomcat (khi thật sự cần và hiểu chi phí).
-- External session store hoặc stateless token-based app architecture.
-- Giữ một instance nếu phù hợp tải và availability constraints.
+- Sticky sessions at the ingress/load balancer.
+- Tomcat session replication (when truly needed and overhead is understood).
+- External session store or stateless token-based app architecture.
+- Keeping a single instance if load and availability constraints allow.
 
-Không dùng rolling deployment như bằng chứng session sẽ không mất; cần test theo workload có login/cart/session.
+Do not treat a rolling deployment pass as proof that sessions won't be lost; test with login/cart/session workloads.
 
-## 15. Bảo mật các mô hình vận hành
+## 15. Security Across Operational Models
 
-### 15.1. Account ít đặc quyền
+### 15.1. Least-Privilege Accounts
 
-| Mô hình | Cần kiểm tra |
+| Model | What to check |
 |---|---|
-| Script | Ai chạy shell? Có vô tình chạy Tomcat bằng root/Administrator không? |
+| Script | Who runs the shell? Is Tomcat accidentally run as root/Administrator? |
 | systemd | `User=`, `Group=`, capabilities, writable paths, service sandbox |
 | Windows Service | Service account, file permissions, network share rights, registry |
 | Docker | Container user, dropped capabilities, seccomp, rootfs permissions |
 | Kubernetes | `runAsNonRoot`, `allowPrivilegeEscalation`, volumes, RBAC, NetworkPolicy |
 
-Chạy Tomcat trực tiếp bằng root/Administrator để bind cổng 80/443 không phải lựa chọn mặc định an toàn; thường dùng reverse proxy hoặc cơ chế capabilities được quản trị nếu cần.
+Running Tomcat directly as root/Administrator to bind ports 80/443 is not a safe default; typically use a reverse proxy or governed capability mechanisms if needed.
 
-### 15.2. File permission rõ ràng
+### 15.2. Clear File Permissions
 
-Tomcat runtime account cần:
+The Tomcat runtime account needs to:
 
-- Đọc binary và `conf`.
-- Đọc WAR/JAR và keystores được cấp phép.
-- Ghi vào `logs`, `work`, `temp` và application storage thực sự cần.
-- Không có quyền sửa binary/JAR của Tomcat sau khi service start nếu có thể.
-- Không đọc secrets của service khác.
+- Read binaries and `conf`.
+- Read WARs/JARs and authorized keystores.
+- Write to `logs`, `work`, `temp`, and genuinely needed application storage.
+- Have no permission to modify Tomcat binaries/JARs after service start if possible.
+- Not read secrets belonging to other services.
 
-Nếu dùng immutable config/secret mounts, quyền đọc và file mode phải phù hợp UID/GID của process. Đừng sửa bằng cách `chmod -R 777` toàn bộ Tomcat directory.
+When using immutable config/secret mounts, read permissions and file modes must match the process UID/GID. Do not fix issues with `chmod -R 777` across the entire Tomcat directory.
 
-### 15.3. Tránh deploy Manager và example apps không cần thiết
+### 15.3. Avoid Deploying Manager and Unnecessary Example Apps
 
-Các ứng dụng quản trị hoặc ví dụ không nên được xuất bản công khai. Với Docker Official Image, ví dụ webapps không bật mặc định là một lớp giảm attack surface.
+Administrative or example apps should not be published publicly. In the Docker Official Image, example webapps being disabled by default is an attack-surface reduction layer.
 
-Nếu tổ chức cần Manager, cấu hình authentication/roles, network allowlist, TLS và audit đúng; không dùng `manager-gui`/`manager-script` một cách rộng rãi chỉ vì deploy WAR dễ hơn.
+If an organization needs Manager, configure authentication/roles, network allowlists, TLS, and proper auditing; do not broadly enable `manager-gui`/`manager-script` just for easier WAR deployment.
 
-### 15.4. Secrets và TLS keys
+### 15.4. Secrets and TLS Keys
 
-Đừng đưa password, JWT secret, database URI có credential hoặc private key vào Dockerfile `ENV`/`ARG`, image layers, log startup hoặc version control.
+Do not put passwords, JWT secrets, database URIs with credentials, or private keys into Dockerfile `ENV`/`ARG`, image layers, startup logs, or version control.
 
-Dùng secret manager hoặc secret file mounts có permissions phù hợp; đối với Windows, dùng service account và storage bảo mật; đối với systemd, xem cơ chế credentials và environment exposure. Không xuất JVM process arguments có secrets ra dashboard public.
+Use a secret manager or secret file mounts with proper permissions; on Windows, use service accounts and secure storage; on systemd, review credentials mechanisms and environment exposure. Do not expose JVM process arguments containing secrets on public dashboards.
 
-### 15.5. Debug/JMX ports
+### 15.5. Debug/JMX Ports
 
-Các port debug như JDWP hoặc JMX remote có quyền can thiệp sâu JVM. Không bind `JPDA_ADDRESS=0.0.0.0:8000` hay bật remote JMX không bảo mật trên production.
+Debug ports such as JDWP or remote JMX allow deep JVM intervention. Never bind `JPDA_ADDRESS=0.0.0.0:8000` or enable unsecured remote JMX in production.
 
-Nếu cần debug production incident, dùng cơ chế truy cập tạm có xác thực/SSH tunnel, firewall, recording và change authorization; tốt hơn ưu tiên JFR/metrics/logging ít xâm nhập trước.
+If debugging a production incident is required, use temporary authenticated access/SSH tunnels, firewalls, recording, and change authorization; prefer less intrusive JFR/metrics/logging first.
 
-### 15.6. Chống drift cấu hình và image
+### 15.6. Preventing Configuration and Image Drift
 
-Khác biệt một dòng `server.xml` hoặc một JAR trong `lib` có thể ảnh hưởng classloader, TLS, Connectors và Servlet behavior. Để giảm drift:
+A one-line difference in `server.xml` or a JAR in `lib` can affect classloaders, TLS, Connectors, and Servlet behavior. To reduce drift:
 
-- Pin Tomcat/JDK image/distro version và build WAR.
-- Ghi SHA256 artifact/image digest.
-- Lưu cấu hình dưới source control/release artifacts.
-- Không chỉnh tay container đang chạy rồi bỏ quên.
-- Có SBOM, vulnerability scanning và lịch vá.
-- Bảo đảm rollback có thể khôi phục config, không chỉ WAR.
+- Pin Tomcat/JDK image/distro versions and WAR builds.
+- Record SHA256 artifact/image digests.
+- Store configurations under source control/release artifacts.
+- Do not hand-edit running containers and leave them undocumented.
+- Maintain SBOMs, vulnerability scanning, and patching schedules.
+- Ensure rollbacks can restore configs, not just WARs.
 
-## 16. Cấu hình, deployment và upgrade theo mô hình
+## 16. Configuration, Deployment, and Upgrades by Model
 
-### 16.1. Script/service truyền thống
+### 16.1. Traditional Scripts/Services
 
-Một quy trình upgrade an toàn:
+A safe upgrade procedure:
 
-1. Kiểm tra Tomcat/JDK release notes, compatibility và CVEs.
-2. Build/test WAR, chạy integration tests trong môi trường tương đương.
-3. Sao lưu **config, secrets references và app data** có kiểm soát.
-4. Dừng instance theo service manager/stop procedure.
-5. Thay binary distribution ở `CATALINA_HOME` hoặc chuyển symlink versioned.
-6. Giữ `CATALINA_BASE` theo phiên bản config đã review/migrate.
-7. Chạy `configtest`, start instance, health/readiness + smoke.
-8. Quan sát logs, error rates, p95/p99, sessions.
-9. Rollback binary/config/WAR theo phương án tương thích nếu lỗi.
+1. Review Tomcat/JDK release notes, compatibility, and CVEs.
+2. Build/test the WAR and run integration tests in an equivalent environment.
+3. Back up **configs, secret references, and app data** in a controlled manner.
+4. Stop the instance via the service manager/stop procedure.
+5. Replace the binary distribution in `CATALINA_HOME` or switch a versioned symlink.
+6. Keep `CATALINA_BASE` on reviewed/migrated configuration versions.
+7. Run `configtest`, start the instance, and run health/readiness + smoke tests.
+8. Observe logs, error rates, p95/p99, and sessions.
+9. Roll back compatible binaries/configs/WARs if errors occur.
 
-Không ghi đè toàn bộ `CATALINA_HOME` đang chạy khi chưa kiểm soát process và rollback. Nếu nhiều Tomcat instances dùng chung HOME, nâng HOME có thể ảnh hưởng tất cả khi restart.
+Do not overwrite a live `CATALINA_HOME` without controlling processes and rollback. If multiple Tomcat instances share HOME, upgrading HOME affects all of them on restart.
 
-### 16.2. Container immutable image
+### 16.2. Container Immutable Images
 
-Với container:
+For containers:
 
 ~~~text
 source + build pipeline
@@ -1135,36 +1135,36 @@ source + build pipeline
     -> rollout / rollback
 ~~~
 
-Không dùng `docker exec` để sửa WAR rồi tuyên bố release thành công: thay đổi đó không tồn tại trong image revision và có thể mất khi container recreate.
+Do not use `docker exec` to patch a WAR and declare a release successful: that change does not exist in the image revision and will be lost on container recreation.
 
-### 16.3. Cấu hình bake-in hay mount?
+### 16.3. Bake-In vs. Mounted Configuration?
 
-| Chiến lược | Ưu điểm | Rủi ro |
+| Strategy | Pros | Risks |
 |---|---|---|
-| Bake `server.xml`/WAR vào image | Cùng artifact có thể tái lập, immutable | Cần build/release mới khi config đổi |
-| Mount ConfigMap/config file | Tách config môi trường | Mismatch config–image, mount đè thư mục |
-| Environment variables | Dễ đặt non-secret runtime options | Không tự biến thành Tomcat XML settings, dễ lộ secrets |
-| External secret mount/provider | Quản lý secret lifecycle | Permissions, rotation và integration complexity |
+| Bake `server.xml`/WAR into image | Identical reproducible artifact, immutable | Requires new build/release when config changes |
+| Mount ConfigMap/config file | Separates environment config | Config–image mismatch, directory shadowing |
+| Environment variables | Easy to set non-secret runtime options | Does not automatically map to Tomcat XML settings; leaks secrets easily |
+| External secret mount/provider | Manages secret lifecycle | Permissions, rotation, and integration complexity |
 
-Tomcat không tự đọc một env `TOMCAT_PORT=8081` rồi đổi Connector port nếu không có template/process cấu hình thực hiện điều đó. Đừng giả định mọi environment variable đặt trên Pod đều được ứng dụng xử lý.
+Tomcat does not automatically read an env var like `TOMCAT_PORT=8081` and change the Connector port unless a template/process performs that substitution. Do not assume every environment variable set on a Pod is handled by the application.
 
-### 16.4. Cấu hình cần restart hay có thể reload?
+### 16.4. Restart Required vs. Reloadable Configuration?
 
-Nhiều cấu hình `server.xml`, Connector, SSL và JVM flags được đọc lúc startup hoặc chỉ hỗ trợ thay qua cơ chế runtime cụ thể. Việc sửa ConfigMap/file trên disk **không bảo đảm JVM áp dụng ngay**.
+Many `server.xml`, Connector, SSL, and JVM flag settings are read at startup or only support changes via specific runtime mechanisms. Editing a ConfigMap/file on disk **does not guarantee the JVM applies it immediately**.
 
-Với production, cách an toàn thường là deploy/restart có kiểm soát rồi xác minh effective config, thay vì trông chờ Tomcat tự nhận mọi file update. Một số Context/WAR reload có thể khác với restart Server, nhưng có rủi ro classloader leak, session loss và request interruption.
+In production, the safe approach is usually a controlled deploy/restart followed by verifying effective config, rather than expecting Tomcat to pick up every file update automatically. Context/WAR reloads differ from Server restarts and carry risks of classloader leaks, session loss, and request interruption.
 
-### 16.5. Tách database migration khỏi image rollback
+### 16.5. Decouple Database Migrations from Image Rollback
 
-Nếu release mới đã thay đổi schema theo hướng không tương thích, việc rollback image Tomcat về bản cũ không tự rollback DB. Nên thiết kế expand-contract migrations hoặc cơ chế tương thích đôi trong thời gian rollout.
+If a new release alters the schema incompatibly, rolling back the Tomcat image to an older version does not automatically roll back the DB. Design expand-contract migrations or dual-compatibility mechanisms during rollout.
 
-## 17. Observability cho mọi mô hình
+## 17. Observability Across All Models
 
-### 17.1. Những chỉ số cần thu
+### 17.1. Metrics to Collect
 
-| Lớp | Chỉ số |
+| Layer | Metrics |
 |---|---|
-| HTTP | RPS, latency p50/p95/p99, 4xx/5xx, request/response size |
+| HTTP | RPS, p50/p95/p99 latency, 4xx/5xx, request/response size |
 | Tomcat Connector | Connection count, busy threads, accept errors, timeouts |
 | Servlet/app | Route-specific latency, active sessions, async tasks, exceptions |
 | JVM | Heap, GC pauses, thread count, classloading, CPU |
@@ -1173,9 +1173,9 @@ Nếu release mới đã thay đổi schema theo hướng không tương thích,
 | Proxy/LB | Backend health, 502/504, upstream time, TLS |
 | Container orchestration | Ready replicas, rollout state, probe failures, Pod events |
 
-Chỉ số có thể lấy từ AccessLogValve, JMX, OpenTelemetry/Micrometer, systemd Journal, Windows Event Viewer, Docker logs, Kubernetes events và cloud monitoring.
+Metrics can be gathered from AccessLogValve, JMX, OpenTelemetry/Micrometer, systemd Journal, Windows Event Viewer, Docker logs, Kubernetes events, and cloud monitoring.
 
-### 17.2. Bật access log đúng ngữ nghĩa
+### 17.2. Enable Access Logs with Correct Semantics
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.AccessLogValve"
@@ -1185,30 +1185,30 @@ Chỉ số có thể lấy từ AccessLogValve, JMX, OpenTelemetry/Micrometer, s
        pattern="%t &quot;%m %U %H&quot; %s %{ms}T" />
 ~~~
 
-`%s` là HTTP status, `%U` là path, `%{ms}T` là processing duration milliseconds; `%D` nếu dùng là microseconds. Đừng trộn đơn vị trong dashboard.
+`%s` is HTTP status, `%U` is path, `%{ms}T` is processing duration in milliseconds; `%D` if used is microseconds. Do not mix units in dashboards.
 
-Không log `Authorization`/`Cookie` hoặc `%q` query string nếu có nguy cơ token/PII. Một log collector cho cả systemd/container cần thống nhất schema và retention.
+Do not log `Authorization`/`Cookie` or `%q` query strings if there is a risk of tokens/PII. A log collector covering both systemd and containers should standardize schema and retention.
 
-### 17.3. Systemd journald và Tomcat file logs
+### 17.3. systemd journald and Tomcat File Logs
 
-`journalctl -u tomcat-orders.service` thường có stdout/stderr của JVM foreground, nhưng file JULI/AccessLogValve trong `CATALINA_BASE/logs` vẫn cần cơ chế thu riêng nếu muốn thấy ở log platform.
+`journalctl -u tomcat-orders.service` normally captures stdout/stderr of the foreground JVM, while JULI/AccessLogValve files in `CATALINA_BASE/logs` still require a separate collection mechanism to appear in a log platform.
 
-Tương tự `docker logs`/`kubectl logs` không tự hiển thị mọi file trong `logs`. Khi incident, kiểm tra **cả console và file outputs**, không kết luận không có lỗi chỉ vì container logs trống.
+Similarly, `docker logs`/`kubectl logs` do not automatically display every file in `logs`. During an incident, check **both console and file outputs** rather than concluding there are no errors just because container logs are empty.
 
-### 17.4. Restart counts và trạng thái khác nhau
+### 17.4. Restart Counts and Different States
 
-- systemd `active`: process được supervisor coi đang hoạt động.
-- Windows Service `RUNNING`: service wrapper báo trạng thái chạy.
-- Docker `running`: main process vẫn tồn tại.
-- Kubernetes Pod `Running`: lifecycle phase, không phải tất cả readiness probes đều đạt.
-- Kubernetes Pod `Ready`: điều kiện readiness theo kiểm tra đã cấu hình.
-- Application business healthy: phải xác minh bằng tín hiệu ứng dụng thực.
+- systemd `active`: process is considered running by the supervisor.
+- Windows Service `RUNNING`: service wrapper reports running state.
+- Docker `running`: main process still exists.
+- Kubernetes Pod `Running`: lifecycle phase, not all readiness probes passing.
+- Kubernetes Pod `Ready`: readiness condition per configured checks.
+- Application business healthy: must be verified via real application signals.
 
-Không đồng nhất các nhãn này và không phát alert chỉ từ một nguồn duy nhất.
+Do not conflate these labels and do not trigger alerts from a single source alone.
 
-### 17.5. Gắn instance identity
+### 17.5. Attach Instance Identity
 
-Một hệ nhiều replicas cần labels cho:
+A multi-replica system needs labels for:
 
 ~~~text
 service.name
@@ -1221,66 +1221,66 @@ route template
 HTTP status
 ~~~
 
-Đừng dùng raw URL path chứa user ID hay request ID làm metric label có cardinality rất cao. Request ID hữu ích để tìm log/trace của từng request, nhưng không phù hợp để nhóm time-series metrics theo từng giá trị.
+Do not use raw URL paths containing user IDs or request IDs as high-cardinality metric labels. Request IDs are useful for searching logs/traces of individual requests, but unsuitable for grouping time-series metrics per value.
 
-## 18. So sánh thực tế theo use case
+## 18. Practical Comparison by Use Case
 
-### 18.1. Kịch bản A: lab học Servlet/JSP
+### 18.1. Scenario A: Lab for Learning Servlet/JSP
 
-Chọn script foreground:
+Choose foreground script:
 
 ~~~bash
 "$CATALINA_HOME/bin/catalina.sh" run
 ~~~
 
-Ưu điểm: thấy startup exceptions trực tiếp, dễ Ctrl+C, không cần cấu hình service manager. Dùng test WAR và port riêng, không đăng nhập Manager bằng tài khoản production.
+Advantages: see startup exceptions directly, easy Ctrl+C, no service manager setup required. Use test WARs and dedicated ports; do not log into Manager with production accounts.
 
-### 18.2. Kịch bản B: một Tomcat trên VM Linux
+### 18.2. Scenario B: Single Tomcat on a Linux VM
 
-Chọn systemd `Type=simple`, `catalina.sh run`, service user ít quyền, `CATALINA_BASE` riêng, journal + file collector, health checks và backup config.
+Choose systemd `Type=simple`, `catalina.sh run`, a least-privilege service user, a separate `CATALINA_BASE`, journal + file collector, health checks, and config backups.
 
-Nếu tổ chức đã có tooling systemd, không nhất thiết cần container chỉ để nhận auto-restart. Điều quan trọng là test signal/permissions/shutdown.
+If the organization already has systemd tooling, containers are not strictly needed just for auto-restart. What matters is testing signals/permissions/shutdown.
 
-### 18.3. Kịch bản C: Windows Server doanh nghiệp
+### 18.3. Scenario C: Enterprise Windows Server
 
-Chọn Windows Service/Procrun có service account, startup mode, Java options/heap theo wrapper, Event Viewer/Procrun logs và quy trình stop/restart theo SCM. Không copy cấu hình `setenv.bat` của chạy console rồi giả định service dùng.
+Choose Windows Service/Procrun with a service account, startup mode, Java options/heap via the wrapper, Event Viewer/Procrun logs, and SCM stop/restart procedures. Do not copy console `setenv.bat` settings assuming the service uses them.
 
-### 18.4. Kịch bản D: nhiều microservices trên Kubernetes
+### 18.4. Scenario D: Multiple Microservices on Kubernetes
 
-Chọn OCI image có WAR immutable, JVM foreground, resource requests/limits, probes độc lập, SIGTERM drain, NetworkPolicy, rolling strategy, centralized logs/metrics và session design phù hợp.
+Choose OCI images with immutable WARs, foreground JVM, resource requests/limits, independent probes, SIGTERM drain, NetworkPolicy, rolling strategy, centralized logs/metrics, and an appropriate session design.
 
-Kubernetes không tự đảm bảo HA nếu chỉ có một replica, liveness probe sai hoặc app không có graceful shutdown.
+Kubernetes does not guarantee HA on its own if there is only one replica, a bad liveness probe, or the app lacks graceful shutdown.
 
-### 18.5. Bảng quyết định rút gọn
+### 18.5. Compact Decision Matrix
 
-| Nhu cầu | Script | Service OS | Container/K8s |
+| Need | Script | OS Service | Container/K8s |
 |---|---|---|---|
-| Học/Debug trên laptop | Phù hợp nhất | Thường quá nặng | Hữu ích khi muốn tái lập môi trường |
-| Tự start sau reboot | Cần cơ chế ngoài | Có | Có nếu Docker restart policy/K8s |
-| Tự restart sau crash | Không mặc định | Có policy | Có policy |
-| Nhiều replicas/rolling | Tự viết | Tự điều phối | Orchestrator hỗ trợ |
-| Quản lý UID/quyền | OS account | Service account | Container UID, cgroups, policies |
-| Quản lý cấu hình | Files/environment | BASE/registry/environment | Image + ConfigMap/Secrets |
-| Quan sát | Manual/tooling | Journal/Event Viewer | Container/Pod/cluster telemetry |
-| Độ phức tạp nền tảng | Thấp | Trung bình | Cao hơn, cần vận hành cluster |
+| Learning/Debugging on laptop | Best fit | Usually too heavy | Useful for reproducible environments |
+| Auto-start after reboot | Needs external mechanism | Yes | Yes with Docker restart policy/K8s |
+| Auto-restart after crash | Not by default | Yes, via policy | Yes, via policy |
+| Multi-replica/rolling | Manual scripting | External orchestration | Supported by orchestrator |
+| UID/permission management | OS account | Service account | Container UID, cgroups, policies |
+| Configuration management | Files/environment | BASE/registry/environment | Image + ConfigMap/Secrets |
+| Observability | Manual/tooling | Journal/Event Viewer | Container/Pod/cluster telemetry |
+| Platform complexity | Low | Medium | Higher, requires cluster operations |
 
-Không biến bảng này thành xếp hạng tuyệt đối: một triển khai systemd được vận hành tốt có thể phù hợp hơn Kubernetes cấu hình thiếu kiểm soát, và ngược lại.
+Do not turn this table into an absolute ranking: a well-operated systemd deployment can be more suitable than an uncontrolled Kubernetes setup, and vice versa.
 
-## 19. Quy trình release và rollback theo cùng nguyên tắc
+## 19. Release and Rollback Procedures Under the Same Principles
 
-### 19.1. Chuẩn hóa version đầu vào
+### 19.1. Standardize Release Inputs
 
-Mỗi lần phát hành cần gắn:
+Every release should attach:
 
-- Artifact WAR hash/build.
-- Tomcat và JDK version.
-- Config revision và JVM flags.
-- Cấu hình TLS/proxy và trusted forwarded headers.
+- WAR artifact hash/build.
+- Tomcat and JDK versions.
+- Config revision and JVM flags.
+- TLS/proxy config and trusted forwarded headers.
 - Deployment timestamp, operator/change ID.
-- Kết quả smoke/readiness tests.
-- Kế hoạch rollback và DB compatibility.
+- Smoke/readiness test results.
+- Rollback plan and DB compatibility.
 
-### 19.2. Các bước release
+### 19.2. Release Steps
 
 ~~~mermaid
 flowchart TD
@@ -1295,59 +1295,59 @@ flowchart TD
     H --> I
 ~~~
 
-### 19.3. Các tín hiệu rollback
+### 19.3. Rollback Signals
 
-- Readiness không đạt hoặc rollout deadline hết.
-- HTTP 5xx/502/504 tăng vượt guardrail.
-- p95/p99 latency hoặc throughput regression.
-- CrashLoopBackOff, repeated systemd restart, Windows service start failures.
-- GC/native memory hoặc cgroup OOM pressure tăng.
-- Session/login behavior sai hoặc database compatibility lỗi.
+- Readiness fails or rollout deadline expires.
+- HTTP 5xx/502/504 rises above guardrails.
+- p95/p99 latency or throughput regression.
+- CrashLoopBackOff, repeated systemd restarts, or Windows service start failures.
+- Increasing GC/native memory or cgroup OOM pressure.
+- Broken session/login behavior or database compatibility errors.
 - Security/TLS/proxy routing regression.
 
-Đừng rollback chỉ bằng cách thay binary khi schema/data đã thay không tương thích; cần kế hoạch dữ liệu đi kèm.
+Do not roll back solely by swapping binaries when schema/data changed incompatibly; include a data plan.
 
-### 19.4. Tránh hai chủ thể cùng restart
+### 19.4. Avoid Two Entities Restarting Simultaneously
 
-Một instance được quản lý bởi systemd không nên đồng thời có một cron job tự `startup.sh` tạo JVM khác. Trong container, không chạy một daemon khác để “giữ Tomcat sống” nếu Kubernetes/Docker đã theo dõi PID1. Sử dụng một process supervisor chính, tăng cường bằng health/alert và rollout controller rõ ràng.
-## 20. Troubleshooting theo dấu hiệu
+An instance managed by systemd must not simultaneously have a cron job running `startup.sh` and spawning another JVM. In containers, do not run a separate daemon to "keep Tomcat alive" if Kubernetes/Docker already monitors PID 1. Use one primary process supervisor reinforced by clear health/alerts and rollout controllers.
+## 20. Troubleshooting by Symptom
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh |
+| Symptom | Common cause | How to verify |
 |---|---|---|
-| `startup.sh` trả 0 nhưng không có HTTP | JVM fork rồi chết, WAR init lỗi | Process, logs, HTTP readiness |
-| `catalina.sh run` ổn nhưng systemd fail | User/env/working directory khác | `journalctl`, unit, quyền files |
-| systemd service inactive ngay sau start | Dùng `startup.sh` với `Type=simple` | Dùng `catalina.sh run` foreground |
-| systemd restart loop | Lỗi config cố định hoặc JVM crash | Logs, exit code, restart policy |
-| Stop mà Java vẫn sống | Wrapper giữ signal/child còn chạy | MainPID, cgroup, shutdown hook |
-| Stop treo đến SIGKILL | Background threads, DB call, streaming | Thread dumps, drain/timeout |
-| JVM chạy sai JDK | JAVA_HOME/JRE_HOME hoặc wrapper config khác | Effective Java version/VM flags |
-| Đổi `CATALINA_OPTS` nhưng không áp dụng | Windows Service/custom launcher | Procrun/entrypoint và VM.command_line |
-| Windows batch chạy, service fail | Account/JDK path/file permissions | Procrun logs và Event Viewer |
-| `setenv.bat` không ảnh hưởng service | Service dùng Procrun, không dùng batch | Chỉnh Java options qua service config |
-| `shutdown.sh` không dừng | Shutdown port -1, thiếu signal/PID path | Stop strategy và process owner |
-| PID file cũ chặn start | Forked JVM crash hoặc stale file | Xác minh PID trước khi dọn |
-| `Address already in use` | Hai instances cùng port | Socket owner/Connector configs |
-| Một instance ghi nhầm logs của instance khác | CATALINA_BASE trùng | BASE/work/logs/PID paths |
-| Docker `/` trả 404 | Official image không có ROOT webapp | WAR, context path, `webapps` |
-| Container dừng tức thì | Dùng `startup.sh` làm PID1 | Chuyển `catalina.sh run` |
-| Docker logs trống dù HTTP có traffic | Access log/JULI ghi file | BASE/logs và collector |
-| Published port nhưng không connect | Connector bind loopback trong container | Bind Pod/container interface |
-| Chạy non-root bị lỗi | Temp/work/logs/unpack permissions | UID/GID, volume ownership |
-| Pod `Running` nhưng not Ready | Probe path/app dependencies | `describe`, logs, probe events |
-| Pod restart khi startup lâu | Liveness probe quá sớm | Startup probe/initial thresholds |
-| `OOMKilled` | Heap+native vượt cgroup limit | memory events, GC, cgroup usage |
-| Probe 404 | Sai context path/ROOT.war | Route thực và probe definition |
-| K8s Service không có ready endpoints | Selector sai hoặc pods not ready | Service, labels, EndpointSlice |
-| TLS redirect loop | Forwarded protocol/host không đúng | Ingress, RemoteIpValve, redirect |
-| Log IP toàn proxy | Thiếu proxy trust/log attrs | RemoteIpValve + AccessLogValve |
-| Session mất khi rollout | In-memory sessions không chia sẻ | Sticky session/external store |
-| ConfigMap thay nhưng app không đổi | Server/Connector config cần restart | Effective runtime config, rollout |
-| Rollout healthy nhưng 5xx tăng | Readiness không phản ánh nghiệp vụ | HTTP route metrics, canary traces |
-| Container image thay nhưng Pod vẫn cũ | Image tag mutable/cache/digest | ImageID, digest, revision |
-| Log/volume đầy | JULI/access log/work/temp tăng | Storage, retention, collector |
-| Manager hoặc JDWP vô tình public | Routing/port bind quá rộng | Network policy/firewall/roles |
+| `startup.sh` returns 0 but no HTTP | JVM forked then died, WAR init failed | Process, logs, HTTP readiness |
+| `catalina.sh run` works but systemd fails | Different user/env/working directory | `journalctl`, unit, file permissions |
+| systemd service inactive right after start | Using `startup.sh` with `Type=simple` | Switch to foreground `catalina.sh run` |
+| systemd restart loop | Persistent config error or JVM crash | Logs, exit code, restart policy |
+| Stopped but Java still alive | Wrapper swallowed signal or child still running | MainPID, cgroup, shutdown hook |
+| Stop hangs until SIGKILL | Background threads, DB calls, streaming | Thread dumps, drain/timeout |
+| JVM runs wrong JDK | Different JAVA_HOME/JRE_HOME or wrapper config | Effective Java version/VM flags |
+| Changed `CATALINA_OPTS` but didn't apply | Windows Service/custom launcher | Procrun/entrypoint and VM.command_line |
+| Windows batch works, service fails | Account/JDK path/file permissions | Procrun logs and Event Viewer |
+| `setenv.bat` doesn't affect service | Service uses Procrun, not batch | Edit Java options via service config |
+| `shutdown.sh` doesn't stop | Shutdown port -1, missing signal/PID path | Stop strategy and process owner |
+| Stale PID file blocks start | Forked JVM crashed or stale file | Verify PID before cleanup |
+| `Address already in use` | Two instances on the same port | Socket owner/Connector configs |
+| One instance writes to another's logs | Duplicate CATALINA_BASE | BASE/work/logs/PID paths |
+| Docker `/` returns 404 | Official image has no ROOT webapp | WAR, context path, `webapps` |
+| Container stops immediately | Using `startup.sh` as PID 1 | Switch to `catalina.sh run` |
+| Docker logs empty despite HTTP traffic | Access log/JULI writing to files | BASE/logs and collector |
+| Published port cannot connect | Connector bound to loopback in container | Bind Pod/container interface |
+| Non-root run fails | Temp/work/logs/unpack permissions | UID/GID, volume ownership |
+| Pod `Running` but not Ready | Probe path/app dependencies | `describe`, logs, probe events |
+| Pod restarts during slow startup | Liveness probe fires too early | Startup probe/initial thresholds |
+| `OOMKilled` | Heap+native exceeds cgroup limit | memory events, GC, cgroup usage |
+| Probe 404 | Wrong context path/ROOT.war | Actual route and probe definition |
+| K8s Service has no ready endpoints | Wrong selector or pods not ready | Service, labels, EndpointSlice |
+| TLS redirect loop | Incorrect forwarded protocol/host | Ingress, RemoteIpValve, redirects |
+| Logs show only proxy IP | Missing proxy trust/log attrs | RemoteIpValve + AccessLogValve |
+| Sessions lost on rollout | In-memory sessions not shared | Sticky session/external store |
+| ConfigMap changed but app unchanged | Server/Connector config needs restart | Effective runtime config, rollout |
+| Rollout healthy but 5xx increases | Readiness doesn't reflect business health | HTTP route metrics, canary traces |
+| Container image updated but Pod still old | Mutable image tag/cache/digest | ImageID, digest, revision |
+| Log/volume full | JULI/access log/work/temp growth | Storage, retention, collector |
+| Manager or JDWP accidentally public | Overly broad routing/port bind | Network policy/firewall/roles |
 
-### 20.1. Sơ đồ chẩn đoán lỗi start
+### 20.1. Startup Failure Diagnostic Flowchart
 
 ~~~mermaid
 flowchart TD
@@ -1362,19 +1362,19 @@ flowchart TD
     H -->|Yes| J[Check proxy, firewall and routing]
 ~~~
 
-Đừng giả định mọi `404` đều là lỗi startup: một Tomcat không có ROOT Context hoàn toàn có thể trả 404 trong khi Connector hoạt động bình thường.
+Do not assume every `404` is a startup failure: a Tomcat without a ROOT Context can legitimately return 404 while the Connector is functioning normally.
 
-### 20.2. Khi dừng không sạch
+### 20.2. When Stopping Uncleanly
 
-Một stop không sạch có thể khiến HTTP requests bị reset, transaction có trạng thái chưa rõ, WebSocket clients cần reconnect, background job mất in-memory state và service phải recovery sau restart. Cần **idempotency, deadlines, durable state và retry/replay policy** bên cạnh việc gọi shutdown lifecycle.
+An unclean stop can reset HTTP requests, leave transactions in an uncertain state, force WebSocket clients to reconnect, lose background job in-memory state, and require service recovery after restart. Use **idempotency, deadlines, durable state, and retry/replay policies** alongside shutdown lifecycle hooks.
 
-## 21. Bài thực hành A — Script trên Unix
+## 21. Lab Exercise A — Scripts on Unix
 
-### 21.1. Mục tiêu
+### 21.1. Objective
 
-Trên một máy lab có Tomcat 11/JDK tương thích, chạy Tomcat một lần ở foreground, một lần background, quan sát khác biệt và dừng đúng. Dùng WAR test có endpoint `GET /shop/health`.
+On a lab machine with Tomcat 11/compatible JDK, run Tomcat once in the foreground and once in the background, observe the differences, and stop properly. Use a test WAR with endpoint `GET /shop/health`.
 
-### 21.2. Thao tác
+### 21.2. Steps
 
 ~~~bash
 export JAVA_HOME=/opt/jdk-21
@@ -1386,198 +1386,197 @@ export CATALINA_BASE=/srv/tomcat/lab
 "$CATALINA_HOME/bin/catalina.sh" run
 ~~~
 
-Các thư mục giả định đã được tạo, `CATALINA_BASE/conf` đầy đủ và user có quyền ghi. Trong terminal khác:
+Assume the directories are already created, `CATALINA_BASE/conf` is complete, and the user has write permissions. In another terminal:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/shop/health
 ~~~
 
-Sau đó dừng foreground bằng Ctrl+C, xem Catalina/JULI logs và socket.
+Then stop foreground mode with Ctrl+C, and inspect Catalina/JULI logs and sockets.
 
-Thử `catalina.sh start` trong một phiên riêng, kiểm tra script trả quyền điều khiển **trước readiness**, dùng stop strategy phù hợp với `Server port` và `CATALINA_PID` của lab.
+Try `catalina.sh start` in a separate session, verify the script returns control **before readiness**, and use a stop strategy matching the lab's `Server port` and `CATALINA_PID`.
 
-**Tiêu chí đạt:** hiểu vì sao `run` phù hợp với supervisor/container, `start` dùng forked model, và biết xác minh process + HTTP endpoint chứ không chỉ exit code.
+**Pass criteria:** understand why `run` fits supervisors/containers, `start` uses a forked model, and know how to verify the process + HTTP endpoint rather than just the exit code.
 
-## 22. Bài thực hành B — Dịch vụ hệ điều hành
+## 22. Lab Exercise B — OS Services
 
 ### 22.1. Linux systemd
 
-1. Tạo service account ít đặc quyền.
-2. Chuẩn bị `CATALINA_HOME` và `CATALINA_BASE` riêng.
-3. Dùng unit mẫu `Type=simple`/`catalina.sh run`.
-4. Chỉ cấp quyền ghi logs/work/temp và app storage cần thiết.
-5. Chạy `systemctl daemon-reload` và start trong lab được phép.
-6. Đọc `systemctl status` và `journalctl`.
-7. Kiểm tra HTTP readiness, không chỉ `active`.
-8. Gửi `systemctl stop`, ghi thời gian và kết quả cleanup.
-9. Kiểm tra port không còn listen, process không mồ côi.
-10. Thử config lỗi trong lab, sửa rồi xác nhận restart policy không tạo crash loop vô hạn.
+1. Create a least-privilege service account.
+2. Prepare separate `CATALINA_HOME` and `CATALINA_BASE`.
+3. Use the sample `Type=simple`/`catalina.sh run` unit.
+4. Grant write permissions only to logs/work/temp and needed app storage.
+5. Run `systemctl daemon-reload` and start in an authorized lab.
+6. Read `systemctl status` and `journalctl`.
+7. Check HTTP readiness, not just `active`.
+8. Send `systemctl stop`, recording duration and cleanup results.
+9. Verify the port is no longer listening and no orphan processes remain.
+10. Test an intentional config error in the lab, fix it, and confirm the restart policy does not cause an infinite crash loop.
 
 ### 22.2. Windows Service
 
-1. Cài Tomcat/JDK hợp lệ trong máy lab.
-2. Dùng Command Prompt quản trị chạy `service.bat install`.
-3. Mở `tomcat11w.exe //ES//Tomcat11`.
-4. Kiểm tra Java path, heap flags và service account.
-5. Start/stop qua Windows Service Manager hoặc `net start/stop`.
-6. Xem Procrun logs và Event Viewer khi service startup fail.
-7. Thử sửa `setenv.bat`, xác minh service không tự nhận tùy chọn đó.
-8. Cập nhật cấu hình bằng Procrun GUI/CLI đúng cách, restart và đọc effective flags.
-9. Kiểm tra keystore/WAR permissions theo service account.
-10. Gỡ demo service khi không còn cần và đã bảo đảm không ảnh hưởng service khác.
+1. Install a valid Tomcat/JDK in a lab machine.
+2. Use an administrative Command Prompt to run `service.bat install`.
+3. Open `tomcat11w.exe //ES//Tomcat11`.
+4. Check Java path, heap flags, and service account.
+5. Start/stop via Windows Service Manager or `net start/stop`.
+6. Check Procrun logs and Event Viewer when service startup fails.
+7. Try editing `setenv.bat` and verify the service does not automatically pick up that option.
+8. Update config via Procrun GUI/CLI properly, restart, and read effective flags.
+9. Verify keystore/WAR permissions under the service account.
+10. Remove the demo service when no longer needed after ensuring no other service is affected.
 
-**Tiêu chí đạt:** phân biệt script với Windows SCM/Procrun, hiểu cách Java options và permissions được áp dụng.
+**Pass criteria:** distinguish scripts from Windows SCM/Procrun, and understand how Java options and permissions are applied.
 
-## 23. Bài thực hành C — Docker và Kubernetes
+## 23. Lab Exercise C — Docker and Kubernetes
 
 ### 23.1. Docker
 
-1. Build WAR test rồi build image Tomcat + WAR theo Dockerfile.
-2. Kiểm tra base image tag và dependency versions.
-3. Đặt `CMD ["catalina.sh","run"]` hoặc dùng default CMD phù hợp.
-4. Chạy container với port mapping loopback.
-5. Dùng `docker ps`/`docker logs` và HTTP smoke kiểm tra.
-6. Dùng `docker inspect` xem image, runtime settings và exit state.
-7. Dừng bằng `docker stop --time 45 ...` trong lab.
-8. So với container lỗi chạy `startup.sh` để hiểu PID1.
-9. Tạo container mới từ cùng image và xác minh kết quả.
-10. Kiểm tra logs/work/temp và quyền ghi khi chạy non-root.
+1. Build the test WAR, then build the Tomcat + WAR image per the Dockerfile.
+2. Verify base image tag and dependency versions.
+3. Set `CMD ["catalina.sh","run"]` or use the matching default CMD.
+4. Run the container with loopback port mapping.
+5. Use `docker ps`/`docker logs` and HTTP smoke checks.
+6. Use `docker inspect` to examine image, runtime settings, and exit state.
+7. Stop with `docker stop --time 45 ...` in the lab.
+8. Compare with a broken container running `startup.sh` to understand PID 1.
+9. Create a new container from the same image and verify the result.
+10. Check logs/work/temp and write permissions when running non-root.
 
 ### 23.2. Kubernetes
 
-1. Push image phiên bản/digest đã kiểm thử lên registry lab.
-2. Khai báo Deployment 2 replicas và Service có labels khớp.
-3. Cấu hình startup/readiness/liveness probes cho endpoint thực.
-4. Đặt CPU/memory requests/limits có cơ sở.
-5. Theo dõi Pods, EndpointSlice và HTTP requests qua Service.
-6. Tạo một request chậm có giới hạn để thử graceful drain.
-7. Rollout restart trong môi trường được phép.
-8. Xem Pod events, SIGTERM logs, request failures và readiness transitions.
-9. Cố ý tạo một release readiness fail trong staging, quan sát rollout failure và rollback.
-10. Kiểm tra session continuity nếu ứng dụng có HttpSession.
+1. Push the tested versioned/digest image to the lab registry.
+2. Declare a 2-replica Deployment and a Service with matching labels.
+3. Configure startup/readiness/liveness probes for real endpoints.
+4. Set justified CPU/memory requests/limits.
+5. Monitor Pods, EndpointSlice, and HTTP requests through the Service.
+6. Create a bounded slow request to test graceful drain.
+7. Perform a rollout restart in an authorized environment.
+8. Inspect Pod events, SIGTERM logs, request failures, and readiness transitions.
+9. Intentionally create a readiness-failing release in staging, observe rollout failure, and roll back.
+10. Check session continuity if the application uses HttpSession.
 
-**Tiêu chí đạt:** hiểu rõ `Running` khác `Ready`, preStop dùng cùng grace budget và tại sao session/local filesystem không tự chia sẻ giữa replicas.
+**Pass criteria:** clearly understand `Running` vs. `Ready`, that preStop shares the same grace budget, and why sessions/local filesystems are not automatically shared across replicas.
 
-### 23.3. Bảng kết quả cần ghi
+### 23.3. Results Table to Record
 
-| Thuộc tính | Script | systemd/Windows | Container/K8s |
+| Attribute | Script | systemd/Windows | Container/K8s |
 |---|---|---|---|
 | Main PID/process | ... | ... | ... |
 | Effective JVM version/options | ... | ... | ... |
 | HTTP bind address/port | ... | ... | ... |
-| Ứng dụng/context path | ... | ... | ... |
+| App/context path | ... | ... | ... |
 | Readiness URL/status | ... | ... | ... |
 | stdout/file log locations | ... | ... | ... |
 | Stop signal/control | ... | ... | ... |
 | Stop duration | ... | ... | ... |
 | Process exit/restart behavior | ... | ... | ... |
-| Tài nguyên và account | ... | ... | ... |
+| Resources and account | ... | ... | ... |
 
-Không bịa số liệu. Chạy thử trong lab, điền quan sát thật và ghi thời gian, Tomcat/JDK versions để so được giữa các mô hình.
+Do not fabricate numbers. Run the tests in a lab, fill in real observations, and record timings and Tomcat/JDK versions to compare across models.
 
-## 24. Runbook vận hành
+## 24. Operational Runbook
 
-### 24.1. Trước khi start
+### 24.1. Before Starting
 
-1. Xác nhận artifact WAR/image hash, Tomcat/JDK/config revision.
-2. Xác định process owner/supervisor và service account/UID.
-3. Kiểm tra `CATALINA_HOME`/`CATALINA_BASE`, volume permissions, free disk.
-4. Kiểm tra HTTP Connector address/port và reverse proxy/TLS.
-5. Xác minh secret mounts, Java flags và memory/cgroup budget.
-6. Chốt readiness endpoint, dependencies và shutdown deadline.
-7. Có quy trình rollback trước khi thay live configuration.
+1. Confirm WAR/image artifact hash, Tomcat/JDK/config revision.
+2. Identify process owner/supervisor and service account/UID.
+3. Check `CATALINA_HOME`/`CATALINA_BASE`, volume permissions, and free disk.
+4. Verify HTTP Connector address/port and reverse proxy/TLS.
+5. Verify secret mounts, Java flags, and memory/cgroup budget.
+6. Confirm readiness endpoint, dependencies, and shutdown deadline.
+7. Have a rollback procedure ready before changing live configuration.
 
-### 24.2. Sau khi start
+### 24.2. After Starting
 
-1. Kiểm tra JVM process thực còn sống và main PID đúng.
-2. Đọc startup logs, kiểm tra không có Context/Connector failure.
-3. Kiểm tra port bind và HTTP smoke request đúng context.
-4. Kiểm tra readiness nghiệp vụ và dependency status.
-5. Xem JVM heap/GC, threads, access logs, HTTP errors.
-6. Xác minh forwarded client IP, scheme và redirect behavior sau proxy.
-7. Gắn deployment/version vào telemetry.
+1. Verify the real JVM process is alive and main PID is correct.
+2. Read startup logs and ensure no Context/Connector failures occurred.
+3. Check port bind and HTTP smoke request on the right context.
+4. Verify business readiness and dependency status.
+5. Inspect JVM heap/GC, threads, access logs, and HTTP errors.
+6. Verify forwarded client IP, scheme, and redirect behavior behind the proxy.
+7. Tag deployment/version into telemetry.
 
-### 24.3. Khi stop hoặc rollout
+### 24.3. During Stop or Rollout
 
-1. Nhận lệnh stop từ đúng supervisor.
-2. Chuyển readiness false, ngừng request/job intake.
-3. Đợi in-flight requests/background tasks trong deadline.
-4. Đóng long-lived connections và app resources theo policy.
-5. Để Catalina/JVM shutdown handler hoàn tất trong grace period.
-6. Xác minh main PID exit, socket release, cleanup errors.
-7. Theo dõi 502/503/504, session behavior và new release.
-8. Rollback nếu metrics/safety guardrails không đạt.
+1. Receive stop command from the proper supervisor.
+2. Flip readiness to false and stop request/job intake.
+3. Wait for in-flight requests/background tasks within deadline.
+4. Close long-lived connections and app resources per policy.
+5. Let Catalina/JVM shutdown handlers finish within grace period.
+6. Verify main PID exit, socket release, and cleanup errors.
+7. Monitor 502/503/504, session behavior, and the new release.
+8. Roll back if metrics/safety guardrails fail.
 
-## 25. Checklist production
+## 25. Production Checklist
 
-### Process và cấu hình
+### Process and Configuration
 
-1. Chọn đúng script/service/container và có **một supervisor chính**.
-2. Không dùng `startup.sh` làm foreground command của container.
-3. `Type=simple` dùng `catalina.sh run` hoặc launcher foreground phù hợp.
-4. Tách hoặc ghi nhận `CATALINA_HOME`/`CATALINA_BASE`.
-5. Có JDK/Tomcat/WAR/config version rõ và tái lập được.
-6. Windows Service cấu hình Java options qua Procrun.
-7. Không coi PID file hoặc service `active` là readiness.
-8. Không mở Server shutdown TCP port khi không cần.
-9. Signal dừng phải tới main JVM thực sự.
-10. Không để hai cron/supervisors cùng khởi động một instance.
-11. Có restart policy/backoff và cảnh báo crash loop.
-12. Có termination grace và drain deadline phù hợp.
+1. Choose the right script/service/container model with **one primary supervisor**.
+2. Do not use `startup.sh` as a container foreground command.
+3. `Type=simple` uses `catalina.sh run` or an appropriate foreground launcher.
+4. Separate or record `CATALINA_HOME`/`CATALINA_BASE`.
+5. Maintain clear, reproducible JDK/Tomcat/WAR/config versions.
+6. Configure Windows Service Java options through Procrun.
+7. Do not treat PID files or service `active` status as readiness.
+8. Do not open the Server shutdown TCP port unnecessarily.
+9. Stop signals must reach the actual main JVM.
+10. Do not allow two crons/supervisors to start the same instance simultaneously.
+11. Configure restart policy/backoff and crash loop alerts.
+12. Set appropriate termination grace and drain deadlines.
 
-### Tài nguyên và bảo mật
+### Resources and Security
 
-13. Chạy dưới service account hoặc UID ít đặc quyền.
-14. Chỉ cho writable dirs cần thiết, không `chmod 777` toàn bộ BASE.
-15. Không public Manager/examples/debug/JMX ports không bảo mật.
-16. Secrets nằm ngoài image/code/log và có access controls.
-17. Có heap/native/cgroup memory budget và CPU limits phù hợp.
-18. Có policy giữ/log rotation cho stdout, JULI/access logs.
-19. Hạn chế ingress/firewall và xác thực trusted proxy headers.
-20. Có image scanning/patching và artifact provenance.
-21. Read-only filesystem được kiểm thử với work/temp/log volumes.
-22. Có kế hoạch session persistence/sticky routing khi nhiều replicas.
+13. Run under a least-privilege service account or UID.
+14. Only grant write access to necessary dirs; never `chmod 777` all of BASE.
+15. Do not expose Manager/examples/debug/JMX ports publicly without protection.
+16. Keep secrets outside images/code/logs with proper access controls.
+17. Budget heap/native/cgroup memory and set appropriate CPU limits.
+18. Enforce log retention/rotation policies for stdout, JULI, and access logs.
+19. Restrict ingress/firewalls and validate trusted proxy headers.
+20. Maintain image scanning/patching and artifact provenance.
+21. Test read-only filesystems with work/temp/log volumes.
+22. Plan session persistence/sticky routing when running multiple replicas.
 
-### Chất lượng triển khai và quan sát
+### Deployment Quality and Observability
 
-23. Có startup/readiness/liveness checks theo ứng dụng.
-24. Probe URL đúng Context path, không mặc định root phải 200.
-25. Có HTTP p95/p99, 5xx, JVM/GC/threads và restart metrics.
-26. Có kiểm tra access log file nếu console log không đủ.
-27. Có test SIGTERM, stop timeout, slow requests và background tasks.
-28. Có test rolling deployment nhiều Pods/instances.
-29. Có rollback xét cả WAR/config và DB compatibility.
-30. Có runbook sự cố config/port/TLS/memory và alert owner.
-31. Có kiểm tra ứng dụng hoạt động đúng sau upgrade JVM/Tomcat.
-32. Có cách tái tạo triển khai từ artifact đã lưu, không phụ thuộc sửa tay trong container.
+23. Configure application-specific startup/readiness/liveness checks.
+24. Probe URLs match the Context path; do not assume root returns 200.
+25. Monitor HTTP p95/p99, 5xx, JVM/GC/threads, and restart metrics.
+26. Check access log files if console logs are insufficient.
+27. Test SIGTERM, stop timeouts, slow requests, and background tasks.
+28. Test rolling deployments across multiple Pods/instances.
+29. Plan rollbacks considering both WAR/config and DB compatibility.
+30. Maintain incident runbooks for config/port/TLS/memory and clear alert owners.
+31. Verify application behavior after JVM/Tomcat upgrades.
+32. Maintain the ability to recreate deployments from saved artifacts without relying on manual container edits.
 
-## 26. Tổng kết
+## 26. Summary
 
-**Chạy Tomcat bằng script, dịch vụ hệ điều hành và container** là ba cách gắn cùng một Apache Tomcat servlet container vào **một cơ chế quản lý tiến trình khác nhau**. Với shell, `catalina.sh start` chạy nền còn `catalina.sh run` giữ JVM foreground. Với systemd, foreground phù hợp `Type=simple`; với Windows Service, JVM được Procrun quản lý, và `setenv.bat` của batch launcher không phải nơi định nghĩa runtime flags cho service.
+**Running Tomcat via scripts, OS services, and containers** represents three ways of attaching the same Apache Tomcat servlet container to **different process management mechanisms**. With shells, `catalina.sh start` runs in the background while `catalina.sh run` keeps the JVM in the foreground. With systemd, foreground matches `Type=simple`; with Windows Service, the JVM is managed by Procrun, and the batch launcher's `setenv.bat` is not where runtime flags for the service are defined.
 
-Trong Docker/Kubernetes, image phải chứa WAR/config có version, container process cần nhận SIGTERM đúng, và probes phải kiểm tra **đúng endpoint ứng dụng**, không nhầm container `Running` với business readiness. Docker Official Tomcat Image có thể không chứa ROOT webapp mặc định; HTTP 404 ở `/` vì thế không đủ chứng minh lỗi khởi động. Các Pods còn cần cgroup headroom, safe writable paths, sessions/volumes được thiết kế và rolling termination có deadline.
+In Docker/Kubernetes, images must contain versioned WARs/configs, container processes must receive SIGTERM properly, and probes must check the **right application endpoints**, without confusing container `Running` with business readiness. The Docker Official Tomcat Image may omit a default ROOT webapp; HTTP 404 at `/` is therefore not proof of startup failure. Pods also need cgroup headroom, safe writable paths, designed session/volume handling, and time-bounded rolling termination.
 
-Dù triển khai kiểu nào, một vận hành production tin cậy cần **quyền tối thiểu, cùng một owner của JVM, lifecycle start/stop đúng, health/readiness đáng tin, quan sát từ HTTP tới JVM, secrets an toàn, cấu hình có version và rollback thực hiện được**. Đây là nền tảng cho vận hành Tomcat nhất quán từ môi trường phát triển, VM doanh nghiệp tới cluster container.
+Regardless of deployment style, reliable production operation requires **least privilege, a single JVM owner, proper start/stop lifecycles, trustworthy health/readiness, end-to-end observability from HTTP to JVM, secure secrets, versioned configs, and executable rollbacks**. This forms the foundation for consistent Tomcat operations from development environments and enterprise VMs to container clusters.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Tomcat 11 — RUNNING.txt](https://tomcat.apache.org/tomcat-11.0-doc/RUNNING.txt): `catalina.sh`/`catalina.bat`, `startup`/`shutdown`, `CATALINA_HOME`, `CATALINA_BASE`, `CATALINA_OPTS`, PID file.
-- [Apache Tomcat 11 — Introduction](https://tomcat.apache.org/tomcat-11.0-doc/introduction.html): directory layout, BASE/HOME và config requirements.
+- [Apache Tomcat 11 — Introduction](https://tomcat.apache.org/tomcat-11.0-doc/introduction.html): directory layout, BASE/HOME, and config requirements.
 - [Apache Tomcat 11 — Windows Service How-To](https://tomcat.apache.org/tomcat-11.0-doc/windows-service-howto.html): Service Control Manager, Procrun, `service.bat`, `tomcat11w.exe`.
-- [Apache Tomcat 11 — Setup](https://tomcat.apache.org/tomcat-11.0-doc/setup.html): Unix service và Apache Commons Daemon/`jsvc`.
+- [Apache Tomcat 11 — Setup](https://tomcat.apache.org/tomcat-11.0-doc/setup.html): Unix service and Apache Commons Daemon/`jsvc`.
 - [Apache Tomcat 11 — HTTP Connector Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html): Connector ports, addresses, timeouts.
 - [Apache Tomcat 11 — Server Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/server.html): shutdown TCP listener.
-- [Apache Tomcat 11 — Valve Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/valve.html): AccessLogValve và RemoteIpValve.
-- [Apache Tomcat 11 — Security How-To](https://tomcat.apache.org/tomcat-11.0-doc/security-howto.html): quản trị, webapps, quyền và các biện pháp hardening.
-- [Docker Official Image — Tomcat](https://hub.docker.com/_/tomcat): foreground command, directory layout và `webapps.dist`.
-- [Docker Library Tomcat README](https://github.com/docker-library/docs/blob/master/tomcat/README.md): default image behavior và triển khai WAR.
+- [Apache Tomcat 11 — Valve Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/valve.html): AccessLogValve and RemoteIpValve.
+- [Apache Tomcat 11 — Security How-To](https://tomcat.apache.org/tomcat-11.0-doc/security-howto.html): administration, webapps, permissions, and hardening measures.
+- [Docker Official Image — Tomcat](https://hub.docker.com/_/tomcat): foreground command, directory layout, and `webapps.dist`.
+- [Docker Library Tomcat README](https://github.com/docker-library/docs/blob/master/tomcat/README.md): default image behavior and WAR deployment.
 - [Docker — Dockerfile Reference](https://docs.docker.com/reference/dockerfile/): CMD, ENTRYPOINT, COPY, EXPOSE.
-- [Docker — docker container stop](https://docs.docker.com/reference/cli/docker/container/stop/): signal và stop timeout.
+- [Docker — docker container stop](https://docs.docker.com/reference/cli/docker/container/stop/): signal and stop timeout.
 - [systemd.service Manual](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html): Type, Restart, main process, stop.
 - [systemd.exec Manual](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html): service user, capabilities, sandbox.
-- [Kubernetes — Manage Resources](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): resource requests/limits và cgroups.
+- [Kubernetes — Manage Resources](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): resource requests/limits and cgroups.
 - [Kubernetes — Liveness/Readiness/Startup Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/): probes.
-- [Kubernetes — Pod Termination](https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/): SIGTERM, preStop và grace period.
+- [Kubernetes — Pod Termination](https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/): SIGTERM, preStop, and grace period.
 - [Kubernetes — Container Lifecycle Hooks](https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/): preStop semantics.
 - [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): rollout/revision/rollback.
-

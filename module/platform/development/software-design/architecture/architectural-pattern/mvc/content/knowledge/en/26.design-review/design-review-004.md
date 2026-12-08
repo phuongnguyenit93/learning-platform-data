@@ -1,47 +1,47 @@
-# Kiểm tra trạng thái, vòng đời và an toàn đồng thời
+# Reviewing State, Lifecycle, and Concurrency Safety
 
-Một thiết kế MVC có thể phân chia Model, View và Controller khá rõ nhưng vẫn phát sinh lỗi khi nhiều request cùng chạy, người dùng mở một biểu mẫu quá lâu hoặc một tác vụ nền tiếp tục xử lý sau khi trình duyệt đã rời trang. Những lỗi này thường không nằm ở sơ đồ lớp mà nằm ở cách ứng dụng sở hữu trạng thái, quản lý vòng đời đối tượng và đồng bộ các thay đổi.
+An MVC design can separate Model, View, and Controller fairly cleanly and still suffer bugs when multiple requests execute concurrently, a user leaves a form open for a long time, or a background task keeps running after the browser leaves the page. Such bugs usually live not in the class diagram, but in how the application owns state, manages object lifecycles, and synchronizes changes.
 
-Khi review một chức năng MVC, cần trả lời bốn câu hỏi: **trạng thái thuộc về ai, tồn tại trong bao lâu, ai được phép thay đổi và điều gì xảy ra khi nhiều tác nhân cùng thay đổi nó?** Một trạng thái nghiệp vụ có thể sống nhiều năm trong database; một form object chỉ cần tồn tại trong một request; session có thể kéo dài qua nhiều request; Controller Spring mặc định là singleton được nhiều thread dùng chung. Đối xử với tất cả các loại trạng thái như nhau sẽ dẫn đến dữ liệu rò rỉ giữa người dùng, lost update, race condition và lỗi khó tái hiện.
+When reviewing an MVC feature, answer four questions: **who owns the state, how long does it live, who is permitted to change it, and what happens when multiple actors modify it at once?** Business state can live for years in a database; a form object only needs to live for one request; a session can span multiple requests; a Spring Controller is a singleton shared across threads by default. Treating all kinds of state alike leads to cross-user data leaks, lost updates, race conditions, and hard-to-reproduce defects.
 
-Bài học này cung cấp cách review trạng thái và vòng đời trong ứng dụng MVC web, tập trung vào Spring MVC, Java và persistence phổ biến. Các nguyên tắc cũng áp dụng cho framework MVC khác: xác định chủ sở hữu trạng thái, giới hạn vòng đời, bảo vệ invariant và chọn cơ chế đồng thời phù hợp với nghiệp vụ.
+This lesson provides an approach to reviewing state and lifecycles in web MVC applications, focusing on Spring MVC, Java, and common persistence patterns. The principles apply to other MVC frameworks as well: identify state ownership, bound lifecycles, protect invariants, and pick concurrency mechanisms matching the domain.
 
-## Bốn trục cần kiểm tra
+## Four axes to review
 
-| Trục review | Câu hỏi chính | Rủi ro nếu không rõ |
+| Review axis | Key question | Risk if unclear |
 |---|---|---|
-| Quyền sở hữu trạng thái | Ai là nguồn sự thật và ai được sửa? | Nhiều bản sao mâu thuẫn, client tự quyết định dữ liệu tin cậy |
-| Vòng đời | Trạng thái tồn tại theo request, session, process hay lâu dài? | Rò rỉ dữ liệu, giữ object quá lâu, dùng object sau khi hết hiệu lực |
-| Chuyển trạng thái | Hành động nào hợp lệ và điều kiện nào phải đúng? | Trạng thái bất khả thi, setter bỏ qua quy tắc miền |
-| Đồng thời | Nếu hai request cùng đọc/sửa thì kết quả phải ra sao? | Lost update, xử lý trùng, ghi đè hoặc side effect lặp |
+| State ownership | Who is the source of truth and who can modify it? | Conflicting copies, client deciding trusted data |
+| Lifecycle | Does state live per request, session, process, or long-term? | Data leakage, retaining objects too long, using expired objects |
+| State transitions | Which actions are valid and which conditions must hold? | Impossible states, setters bypassing domain rules |
+| Concurrency | If two requests read/write concurrently, what must happen? | Lost updates, duplicate processing, overwrites, or repeated side effects |
 
-Không thể review concurrency chỉ bằng cách tìm `synchronized`. Nhiều race condition xảy ra ở database, qua nhiều instance ứng dụng hoặc giữa các request HTTP độc lập. Tương tự, dùng transaction không tự bảo vệ mọi trạng thái trong bộ nhớ hoặc các dịch vụ bên ngoài.
+Concurrency cannot be reviewed simply by searching for `synchronized`. Many race conditions happen in the database, across multiple application instances, or between independent HTTP requests. Likewise, wrapping code in a transaction does not automatically protect in-memory state or external services.
 
-## Lập bản đồ các loại trạng thái
+## Mapping state categories
 
-Trước khi đọc code, hãy phân loại dữ liệu của chức năng. Một màn hình quản lý sách có thể sử dụng các loại trạng thái sau:
+Before reading code, classify the feature's data. A book management screen may involve these kinds of state:
 
-| Loại trạng thái | Ví dụ | Chủ sở hữu phù hợp | Vòng đời thường gặp |
+| State category | Example | Appropriate owner | Typical lifecycle |
 |---|---|---|---|
-| Trạng thái nghiệp vụ bền vững | Tiêu đề, ISBN, trạng thái xuất bản, phiên bản sách | Domain Model và database | Qua nhiều request và lần khởi động |
-| Trạng thái request | `BookForm`, `BindingResult`, `Model` | Web adapter/Spring MVC | Một lần xử lý request |
-| Trạng thái session | Ngữ cảnh đăng nhập, bước workflow nhiều trang có chủ đích | Security/session workflow | Nhiều request trong một phiên |
-| Flash state | Thông báo “Đã lưu sách” sau redirect | Flash scope | Thường chỉ request kế tiếp |
-| Trạng thái giao diện phía client | Modal mở, tab đang chọn, input chưa lưu | Browser/component | Theo vòng đời trang hoặc component |
-| Trạng thái dẫn xuất/cache | Danh sách sách gần đây, kết quả tìm kiếm đã cache | Cache/query layer | Theo TTL hoặc chính sách invalidation |
-| Trạng thái thực thi | Trace context, deadline, cancellation, transaction | Runtime/framework | Theo request, transaction hoặc tác vụ |
+| Persistent business state | Title, ISBN, publication status, book version | Domain Model and database | Across multiple requests and restarts |
+| Request state | `BookForm`, `BindingResult`, `Model` | Web adapter/Spring MVC | Single request execution |
+| Session state | Login context, intentional multi-page wizard step | Security/session workflow | Multiple requests within a session |
+| Flash state | "Book saved" notice after redirect | Flash scope | Typically only the next request |
+| Client-side UI state | Open modal, active tab, unsaved input | Browser/component | Page or component lifecycle |
+| Derived/cached state | Recent books list, cached search results | Cache/query layer | By TTL or invalidation policy |
+| Execution state | Trace context, deadline, cancellation, transaction | Runtime/framework | Per request, transaction, or task |
 
-Một giá trị có thể được sao chép qua nhiều lớp, nhưng cần chỉ ra đâu là nguồn sự thật. Ví dụ, browser có thể hiển thị trạng thái `AVAILABLE` của sách, nhưng database/domain là nguồn sự thật. Khi người dùng nhấn “Ngừng lưu hành”, server phải đọc trạng thái hiện tại và kiểm tra chuyển trạng thái; không tin giá trị hidden field hoặc JavaScript state.
+A value can be copied across multiple layers, but you must identify the source of truth. For instance, the browser may display a book's `AVAILABLE` status, while the database/domain is the source of truth. When the user clicks "Withdraw," the server must read current state and validate the transition; never trust hidden field values or JavaScript state.
 
-### Không nhầm dữ liệu đầu vào với trạng thái đã được xác nhận
+### Do not confuse input data with confirmed state
 
-`BookForm` là dữ liệu người dùng đề xuất. Nó chưa phải một `Book` hợp lệ. Form có thể chứa ISBN chưa chuẩn hóa, category ID không tồn tại hoặc dữ liệu đã cũ. Chỉ sau khi server xác thực, áp dụng quy tắc và lưu thành công, ứng dụng mới có thể coi thay đổi là trạng thái nghiệp vụ đã được chấp nhận.
+`BookForm` is user-proposed data. It is not yet a valid `Book`. The form may contain an unnormalized ISBN, a nonexistent category ID, or stale data. Only after the server validates, applies rules, and persists successfully can the application treat the change as accepted business state.
 
-Không dùng một object duy nhất vừa làm request DTO, JPA entity, domain aggregate và View Model. Các vòng đời và quyền sửa khác nhau khiến việc tái sử dụng object đó dễ tạo mass assignment hoặc làm lộ trạng thái nội bộ.
+Do not use a single object simultaneously as request DTO, JPA entity, domain aggregate, and View Model. Differing lifecycles and write permissions make reusing one object prone to mass assignment or leaking internal state.
 
-## Kiểm tra vòng đời request trong Spring MVC
+## Inspecting request lifecycle in Spring MVC
 
-Một request đồng bộ đi qua các thành phần chính như sau:
+A synchronous request traverses the main components as follows:
 
 ```mermaid
 sequenceDiagram
@@ -55,26 +55,26 @@ sequenceDiagram
     participant View as View Renderer
 
     Browser->>Filter: HTTP request
-    Filter->>DS: Request đã qua filter chain
-    DS->>Controller: Tạo/bind tham số và gọi handler
-    Controller->>Service: Command hoặc Query
-    Service->>Repo: Đọc/ghi dữ liệu
+    Filter->>DS: Request passes filter chain
+    DS->>Controller: Create/bind params and invoke handler
+    Controller->>Service: Command or Query
+    Service->>Repo: Read/write data
     Repo->>DB: SQL / ORM
-    DB-->>Repo: Kết quả
+    DB-->>Repo: Result
     Repo-->>Service: Entity / Projection
     Service-->>Controller: Result / DTO
-    Controller-->>DS: View name hoặc response body
-    DS->>View: Render nếu là server-side View
+    Controller-->>DS: View name or response body
+    DS->>View: Render if server-side View
     View-->>Browser: HTTP response
 ```
 
-Các đối tượng như `Model`, `BindingResult`, request attribute và form object thường gắn với một request. Spring tạo chúng trong quá trình xử lý request; chúng không phải nơi lưu trạng thái nghiệp vụ lâu dài. Sau khi response kết thúc, không nên giữ tham chiếu đến request, response hoặc form object trong singleton service để dùng ở request sau.
+Objects such as `Model`, `BindingResult`, request attributes, and form objects belong to a single request. Spring creates them during request processing; they are not meant for storing long-lived business state. After the response finishes, do not retain references to the request, response, or form object inside a singleton service for use in later requests.
 
-### Controller mặc định là singleton
+### Controllers are singletons by default
 
-Spring bean mặc định có scope singleton trong ApplicationContext. Một `@Controller` thường được tạo một lần và xử lý nhiều request đồng thời trên các thread khác nhau. Vì vậy, Controller nên giữ dependency bất biến như service, mapper hoặc query handler; không nên giữ dữ liệu riêng của người dùng trong field có thể thay đổi.
+Spring beans default to singleton scope in the ApplicationContext. A `@Controller` is typically created once and handles multiple concurrent requests on different threads. Therefore, Controllers should hold immutable dependencies such as services, mappers, or query handlers; they must not hold user-specific data in mutable fields.
 
-Thiết kế nguy hiểm:
+Dangerous design:
 
 ```java
 @Controller
@@ -85,15 +85,15 @@ public class BookController {
     @PostMapping("/books")
     public String create(@ModelAttribute BookForm form) {
         currentForm = form;
-        // Request của người khác có thể ghi đè field trong lúc xử lý.
+        // Another user's request can overwrite the field mid-processing.
         return "books/form";
     }
 }
 ```
 
-Hai request đồng thời có thể ghi đè `currentForm` hoặc `currentUserId` của nhau. Dữ liệu của người này có thể xuất hiện trong xử lý của người khác. Đây là lỗi vừa về concurrency vừa có thể trở thành rò rỉ thông tin.
+Two concurrent requests can overwrite each other's `currentForm` or `currentUserId`. One user's data can leak into another's execution. This is both a concurrency bug and a potential information disclosure vulnerability.
 
-Thiết kế an toàn hơn:
+Safer design:
 
 ```java
 @Controller
@@ -120,13 +120,13 @@ public class BookController {
 }
 ```
 
-`form`, `errors` và `principal` là dữ liệu của lời gọi hiện tại; dependency được giữ trong field là các collaborator dùng chung có hợp đồng an toàn đồng thời. Bản thân `CreateBookUseCase` và các dependency của nó cũng phải được review về thread safety.
+`form`, `errors`, and `principal` belong to the current invocation; dependencies stored in fields are shared collaborators with thread-safe contracts. `CreateBookUseCase` itself and its dependencies must also be reviewed for thread safety.
 
-Đoạn Controller này chỉ minh họa việc không lưu dữ liệu request trong field. Trong một form thực tế, nhánh validation lỗi vẫn phải nạp lại danh sách thể loại hoặc dữ liệu tham chiếu mà View cần trước khi trả template.
+This Controller snippet only illustrates avoiding request data in fields. In a real form, the validation-error branch still needs to reload category lists or reference data needed by the View before returning the template.
 
-### Singleton service cũng cần stateless
+### Singleton services must also be stateless
 
-Service Spring thường cũng là singleton. Không lưu actor hiện tại, entity đang xử lý, request DTO hoặc kết quả tạm vào field của service. Dùng biến cục bộ và truyền dữ liệu qua tham số.
+Spring services are also singletons by default. Do not store the current actor, active entity, request DTO, or temporary results in service fields. Use local variables and pass data through parameters.
 
 ```java
 @Service
@@ -138,46 +138,46 @@ public class CreateBookService {
     }
 
     public BookId handle(CreateBookCommand command) {
-        // Biến cục bộ thuộc lời gọi hiện tại.
+        // Local variable scoped to the current invocation.
         Book book = Book.create(command.title(), command.isbn());
         return books.save(book).id();
     }
 }
 ```
 
-Một service stateless vẫn có thể dùng cache hoặc collaborator có trạng thái nếu chúng được thiết kế thread-safe và có chính sách nhất quán rõ. “Không có field mutable” là quy tắc dễ review, nhưng không phải điều kiện duy nhất của thread safety.
+A stateless service can still use caches or stateful collaborators if they are designed thread-safely with clear consistency policies. "No mutable fields" is an easy review rule, though not the sole condition of thread safety.
 
-## Review bean scope và session state
+## Reviewing bean scopes and session state
 
-Spring cung cấp các scope như singleton, prototype, request và session trong ứng dụng web. Scope thay đổi vòng đời object, nhưng không tự bảo đảm object an toàn đồng thời hoặc dữ liệu hợp lệ.
+Spring provides scopes such as singleton, prototype, request, and session in web applications. Scopes alter object lifetimes, but do not automatically guarantee thread safety or valid data.
 
-| Scope | Vòng đời | Dùng phù hợp | Cần cảnh giác |
+| Scope | Lifecycle | Appropriate use | Caution |
 |---|---|---|---|
-| Singleton | Một instance trong ApplicationContext | Controller stateless, service, repository, mapper bất biến | Không giữ trạng thái riêng request/người dùng trong field |
-| Prototype | Instance mới mỗi lần container resolve bean | Object cần khởi tạo riêng có lifecycle được quản lý rõ | Inject trực tiếp vào singleton thường chỉ nhận một instance lúc tạo singleton; lifecycle sau đó do caller quản lý |
-| Request | Một instance cho mỗi HTTP request | Context/holder chỉ có ý nghĩa trong request | Không chuyển object này sang background task sau khi request kết thúc |
-| Session | Một instance cho mỗi HTTP session | Wizard nhiều bước hoặc state UI ngắn hạn có chủ đích | Session có thể sống lâu, chiếm bộ nhớ và nhận nhiều request đồng thời |
-| Application | Gắn với ServletContext | Dữ liệu ứng dụng dùng chung có vòng đời rõ | Tương tự singleton, mutable state cần đồng bộ và thường không phù hợp lưu domain state |
+| Singleton | One instance in ApplicationContext | Stateless Controllers, services, repositories, immutable mappers | Do not store per-request/per-user state in fields |
+| Prototype | New instance each time the container resolves the bean | Objects needing per-creation initialization with clear lifecycle | Injecting directly into a singleton yields only one instance at singleton creation; caller manages subsequent lifecycle |
+| Request | One instance per HTTP request | Contexts/holders meaningful only within a request | Do not pass this object to background tasks after the request ends |
+| Session | One instance per HTTP session | Multi-step wizards or intentional short-lived UI state | Sessions can live long, consume memory, and receive concurrent requests |
+| Application | Bound to ServletContext | Shared app-wide data with clear lifecycle | Like singletons, mutable state requires synchronization and rarely fits domain state |
 
-### Dùng `@SessionAttributes` có chủ đích
+### Using `@SessionAttributes` intentionally
 
-`@SessionAttributes` có thể giữ một số model attribute qua nhiều request trong một workflow của Controller, chẳng hạn wizard tạo bản ghi nhiều bước. Khi hoàn tất hoặc hủy, cần gọi `SessionStatus.setComplete()` để kết thúc workflow và xóa các attribute được quản lý.
+`@SessionAttributes` can preserve certain model attributes across requests within a Controller workflow, such as a multi-step record creation wizard. When finished or canceled, call `SessionStatus.setComplete()` to end the workflow and clear managed attributes.
 
-Không dùng `@SessionAttributes` như một cách lưu mọi form để “đỡ phải query lại”. Người dùng có thể mở nhiều tab, gửi song song hoặc quay lại một bước cũ. Session attribute có thể bị ghi đè hoặc trở nên stale. Chỉ giữ lượng dữ liệu nhỏ, không nhạy cảm và có vòng đời được xác định.
+Do not use `@SessionAttributes` to cache every form "to avoid querying again." Users can open multiple tabs, submit in parallel, or navigate back to an earlier step. Session attributes can get overwritten or become stale. Keep only small, non-sensitive data with a well-defined lifecycle.
 
-### Session không phải vùng dữ liệu an toàn đồng thời
+### Sessions are not concurrency-safe storage
 
-Một session có thể nhận nhiều request gần như cùng lúc: hai tab gửi form, request AJAX chạy song song hoặc người dùng bấm nút hai lần. Nếu session chứa một mutable `ArrayList` hoặc object workflow không thread-safe, hai request có thể cập nhật đồng thời.
+A session can receive multiple requests almost simultaneously: two tabs submitting forms, parallel AJAX calls, or a user double-clicking a button. If the session holds a mutable `ArrayList` or a non-thread-safe workflow object, two requests can mutate it concurrently.
 
-Đừng giả định servlet container luôn tuần tự hóa mọi request cùng session theo cách bảo vệ logic ứng dụng. Nếu cần cập nhật state trong session, hãy dùng dữ liệu bất biến/copy-on-write hoặc đồng bộ đúng phạm vi; tốt hơn nữa, giữ state nghiệp vụ trong database và dùng session cho danh tính/ngữ cảnh tối thiểu.
+Do not assume the servlet container serializes all same-session requests in a way that protects application logic. If session state must be updated, use immutable/copy-on-write structures or scope-appropriate synchronization; better yet, store business state in the database and keep only minimal identity/context in the session.
 
-### Flash attribute và request attribute
+### Flash attributes vs. request attributes
 
-Flash attribute phù hợp với thông báo ngắn sau redirect, ví dụ “Đã lưu sách”. Nó không phù hợp để lưu một aggregate lớn hoặc dữ liệu nhạy cảm qua nhiều bước. Request attribute chỉ có ý nghĩa trong request hiện tại. Đừng nhầm hai loại này với session workflow hoặc trạng thái database.
+Flash attributes fit short notices after a redirect, such as "Book saved." They are unsuitable for storing large aggregates or sensitive data across steps. Request attributes are meaningful only within the current request. Do not confuse these two with session workflows or database state.
 
-## Mô hình hóa trạng thái và chuyển trạng thái hợp lệ
+## Modeling state and valid transitions
 
-Review trạng thái cần kiểm tra không chỉ field hiện tại mà cả những chuyển đổi được phép. Ví dụ, sách trong thư viện có thể có các trạng thái `DRAFT`, `AVAILABLE`, `WITHDRAWN` và `ARCHIVED`.
+State review must examine not only current fields, but also allowed transitions. For example, a library book might have states `DRAFT`, `AVAILABLE`, `WITHDRAWN`, and `ARCHIVED`.
 
 ```mermaid
 stateDiagram-v2
@@ -191,7 +191,7 @@ stateDiagram-v2
     ARCHIVED --> [*]
 ```
 
-Không phải mọi cặp trạng thái đều có thể chuyển đổi. Ví dụ, sách đã `ARCHIVED` không được quay lại `DRAFT` nếu nghiệp vụ không hỗ trợ. Những chuyển đổi này nên được biểu diễn bằng method có ý nghĩa trong Domain Model thay vì Controller gán chuỗi trạng thái.
+Not every pair of states can transition. For instance, an `ARCHIVED` book cannot return to `DRAFT` if the business does not support it. Transitions should be expressed as meaningful methods on the Domain Model rather than Controllers assigning state strings.
 
 ```java
 public class Book {
@@ -213,57 +213,57 @@ public class Book {
 }
 ```
 
-Ví dụ rút gọn; trong ứng dụng thực tế có thể cần kiểm tra actor, lý do, thời điểm, policy và phát domain event. Domain method bảo vệ invariant bất kể lời gọi đến từ web, desktop, batch job hay message consumer.
+This is a condensed example; real applications may need to check the actor, reason, timestamp, policy, and emit domain events. Domain methods enforce invariants regardless of whether the call comes from web, desktop, batch job, or message consumer.
 
-### Dấu hiệu state model yếu
+### Signs of a weak state model
 
-- trạng thái được lưu bằng chuỗi tùy ý thay vì enum/value object;
-- có public setter cho mọi trạng thái;
-- Controller tự gán `status = "PUBLISHED"`;
-- nhiều boolean chồng lấn như `published`, `withdrawn`, `archived` tạo tổ hợp bất khả thi;
-- không xác định được hành động nào được phép ở từng trạng thái;
-- việc thay đổi một field cần cập nhật nhiều field khác nhưng không có một method bảo vệ invariant.
+- State stored as arbitrary strings instead of enums/value objects;
+- Public setters for every state;
+- Controller manually assigning `status = "PUBLISHED"`;
+- Multiple overlapping booleans like `published`, `withdrawn`, `archived` creating impossible combinations;
+- Unclear which actions are allowed in each state;
+- Changing one field requires updating several others without a single method protecting the invariant.
 
-Nếu các trạng thái loại trừ lẫn nhau, một enum thường rõ hơn nhiều boolean. Nếu có workflow phức tạp, cân nhắc state machine hoặc transition service có bảng chuyển đổi được kiểm thử.
+When states are mutually exclusive, an enum is usually clearer than multiple booleans. For complex workflows, consider a state machine or transition service with a tested transition table.
 
-## Tách trạng thái bền vững khỏi trạng thái trình bày
+## Separating persistent state from presentation state
 
-Một màn hình chi tiết sách có thể hiển thị:
+A book detail screen might display:
 
-- dữ liệu bền vững: tiêu đề, ISBN, trạng thái, tác giả;
-- trạng thái trình bày: tab đang mở, panel đang thu gọn;
-- trạng thái request: thông báo lỗi hoặc form chỉnh sửa;
-- trạng thái dẫn xuất: người dùng hiện tại có thể thấy nút “Ngừng lưu hành” hay không.
+- Persistent data: title, ISBN, status, author;
+- Presentation state: active tab, collapsed panel;
+- Request state: validation error message or edit form;
+- Derived state: whether the current user sees a "Withdraw" button.
 
-Không lưu tab đang mở vào database nếu nó chỉ là lựa chọn giao diện. Không lưu `canWithdraw=true` như một sự thật nghiệp vụ vì quyền có thể thay đổi. Có thể tính cờ này khi tạo View Model để hiển thị nút, nhưng use case vẫn phải xác minh quyền tại thời điểm command được thực hiện.
+Do not persist the active tab in the database if it is strictly a UI choice. Do not store `canWithdraw=true` as a business fact because permissions can change. This flag can be computed when building the View Model to show/hide buttons, while the use case must still verify permissions when the command executes.
 
-| Câu hỏi | Nơi lưu/kiểm tra phù hợp |
+| Question | Appropriate storage/check location |
 |---|---|
-| Sách hiện có trạng thái nào? | Database/Domain Model |
-| Người dùng đang mở tab nào? | Browser state hoặc URL nếu cần chia sẻ |
-| Request hiện tại có lỗi ISBN không? | `BindingResult`/request model |
-| Người dùng có được phép rút sách không? | Authorization policy ở server; View Model chỉ phản ánh để trình bày |
-| Có thông báo sau khi redirect không? | Flash attribute |
-| Dữ liệu danh sách có thể cache bao lâu? | Query/cache policy có TTL và invalidation |
+| What status is the book currently in? | Database/Domain Model |
+| Which tab does the user have open? | Browser state or URL if shareable |
+| Does the current request have an ISBN error? | `BindingResult`/request model |
+| Is the user allowed to withdraw the book? | Server-side authorization policy; View Model only reflects it for display |
+| Is there a notice after redirecting? | Flash attribute |
+| How long can list data be cached? | Query/cache policy with TTL and invalidation |
 
-## Phân tích các race condition phổ biến
+## Analyzing common race conditions
 
-Race condition xảy ra khi kết quả phụ thuộc vào thứ tự hoặc thời điểm các thao tác xen kẽ. Trong MVC web, mỗi request có thể chạy trên thread riêng; nhiều instance ứng dụng còn có thể xử lý cùng một bản ghi.
+Race conditions occur when outcomes depend on the order or timing of interleaved operations. In web MVC, each request may run on its own thread; multiple application instances can also modify the same record simultaneously.
 
-### Lost update: hai người sửa cùng một cuốn sách
+### Lost update: two librarians edit the same book
 
-Giả sử hai thủ thư cùng mở sách có tiêu đề “Lập trình Java”, phiên bản `version=4`.
+Suppose two librarians open a book titled "Java Programming" at `version=4`.
 
-1. Người A tải phiên bản 4 và sửa tiêu đề thành “Java thực hành”.
-2. Người B cũng tải phiên bản 4 và sửa tác giả.
-3. A lưu trước, database cập nhật thành version 5.
-4. B lưu sau dựa trên dữ liệu cũ và vô tình ghi đè thay đổi của A nếu không có kiểm soát phiên bản.
+1. User A loads version 4 and edits the title to "Practical Java."
+2. User B also loads version 4 and edits the author.
+3. A saves first; the database increments version to 5.
+4. B saves later using stale data and silently overwrites A's change if there is no version check.
 
-Đây là lost update. Người dùng B có thể không biết rằng một người khác vừa cập nhật sách.
+This is a lost update. User B may have no idea someone else just updated the book.
 
-### Optimistic locking với `@Version`
+### Optimistic locking with `@Version`
 
-Với JPA, có thể dùng version field:
+With JPA, a version field can be used:
 
 ```java
 @Entity
@@ -279,11 +279,11 @@ public class BookEntity {
 }
 ```
 
-Khi cập nhật, ORM kiểm tra version hiện tại. Nếu version trong database đã thay đổi kể từ lúc entity được đọc, thao tác cập nhật thất bại với optimistic locking exception. Version thường được tăng khi flush/commit; vì vậy exception có thể xuất hiện cuối transaction, không nhất thiết ngay ở dòng gọi `save()`.
+On update, the ORM checks the current version. If the version in the database has changed since the entity was read, the update fails with an optimistic locking exception. Versions are usually incremented at flush/commit; thus exceptions can surface at transaction end, not necessarily on the `save()` line.
 
-Controller có thể nhận version của form để phát hiện biểu mẫu cũ, nhưng không được tin version đó như quyền truy cập. Application service tải bản ghi và so sánh `expectedVersion` với version hiện tại trước khi áp dụng thay đổi; sau đó `@Version`/database vẫn phải kiểm tra nguyên tử để bảo vệ khoảng thời gian giữa lần đọc và lần ghi.
+The Controller can accept the form's version to detect stale forms, but must never trust that version as authorization. The application service loads the record and compares `expectedVersion` with the current version before applying changes; afterward, `@Version`/database must still perform an atomic check to protect the window between read and write.
 
-Ví dụ command:
+Example command:
 
 ```java
 public record UpdateBookCommand(
@@ -295,81 +295,81 @@ public record UpdateBookCommand(
 }
 ```
 
-Nếu dùng JPA managed entity, chỉ kiểm tra `expectedVersion` trong Java rồi cập nhật mà không bảo đảm version predicate ở database có thể vẫn có race giữa bước kiểm tra và ghi. Hãy dùng `@Version`, update có điều kiện `where version = ?` hoặc cơ chế nguyên tử tương đương.
+With JPA managed entities, checking `expectedVersion` only in Java before updating without a database version predicate still leaves a race window between check and write. Use `@Version`, a conditional update `where version = ?`, or an equivalent atomic mechanism.
 
-Khi xung đột, ứng dụng thường trả trang conflict hoặc HTTP 409, giải thích dữ liệu đã được người khác thay đổi và yêu cầu tải lại/so sánh. Không tự động ghi đè lần nữa nếu chưa có quy tắc merge an toàn.
+On conflict, applications typically return a conflict page or HTTP 409, explaining that the record was modified by someone else and asking to reload/compare. Do not automatically overwrite again without safe merge rules.
 
 ### Pessimistic locking
 
-Pessimistic lock có thể phù hợp khi xung đột rất thường xuyên, vùng dữ liệu cần tuần tự hóa hoặc thao tác ngắn cần bảo đảm độc quyền. Ví dụ JPA có thể dùng `LockModeType.PESSIMISTIC_WRITE` trong repository query.
+Pessimistic locks fit when conflicts are very frequent, data regions require serialization, or short operations require exclusivity. For example, JPA can use `LockModeType.PESSIMISTIC_WRITE` in a repository query.
 
-Nhược điểm gồm lock contention, deadlock và giảm throughput. Luôn giữ transaction ngắn, lấy lock theo thứ tự nhất quán và xử lý timeout/deadlock. Không giữ row lock trong lúc chờ người dùng nhập form hoặc gọi dịch vụ mạng.
+Drawbacks include lock contention, deadlocks, and reduced throughput. Always keep transactions short, acquire locks in a consistent order, and handle timeouts/deadlocks. Never hold row locks while waiting for a user to fill out a form or calling a network service.
 
-### Chọn optimistic hay pessimistic?
+### Choosing optimistic or pessimistic?
 
-| Tình huống | Cơ chế thường phù hợp | Lý do |
+| Situation | Usually suitable mechanism | Reason |
 |---|---|---|
-| Nhiều người đọc, ít khi cùng sửa | Optimistic locking | Chi phí thấp khi xung đột hiếm |
-| Nhiều người cùng cập nhật một bản ghi trong thời gian ngắn | Đánh giá pessimistic lock hoặc thiết kế lại luồng | Có thể cần tuần tự hóa để giảm retry |
-| Đảm bảo ISBN duy nhất | Unique constraint/index | Database bảo vệ invariant nguyên tử |
-| Trừ tồn kho/giữ chỗ có cạnh tranh cao | Atomic update, lock hoặc reservation workflow | Cần tránh số lượng âm và oversell |
-| Cập nhật nhiều hệ thống bên ngoài | Saga/outbox/idempotency | Database transaction không bao trùm dịch vụ ngoài |
+| Many readers, rare concurrent edits | Optimistic locking | Low overhead when conflicts are rare |
+| Many users updating one record in short bursts | Evaluate pessimistic lock or redesign flow | Serialization may reduce retry churn |
+| Guaranteeing unique ISBN | Unique constraint/index | Database enforces invariant atomically |
+| High-contention stock deduction/reservation | Atomic update, lock, or reservation workflow | Must prevent negative counts and overselling |
+| Updating multiple external systems | Saga/outbox/idempotency | Database transactions do not span external services |
 
-Không chọn lock chỉ vì “an toàn hơn”. Hãy dựa trên tần suất xung đột, mức hậu quả, thời gian giữ tài nguyên và khả năng retry.
+Do not pick a lock just because it feels "safer." Base the choice on conflict frequency, severity of consequences, resource hold duration, and retry feasibility.
 
-## Bảo vệ invariant bằng database constraint
+## Protecting invariants with database constraints
 
-Kiểm tra trước khi ghi trong Java không đủ để bảo đảm tính duy nhất hoặc giới hạn số lượng khi nhiều transaction chạy đồng thời.
+Checking before writing in Java is insufficient to guarantee uniqueness or quantity bounds when multiple transactions run concurrently.
 
-Ví dụ ISBN:
+ISBN example:
 
 ```sql
 CREATE UNIQUE INDEX uq_book_isbn_normalized
     ON books (isbn_normalized);
 ```
 
-Ứng dụng có thể gọi `existsByIsbn()` để phản hồi sớm, nhưng unique index là lớp bảo vệ cuối cùng trước hai request đồng thời. Khi constraint bị vi phạm, adapter cần nhận diện đúng constraint và ánh xạ thành lỗi nghiệp vụ như `DuplicateIsbnException`; không chuyển mọi lỗi integrity thành lỗi ISBN.
+The application can call `existsByIsbn()` for early feedback, but the unique index is the final safeguard against concurrent requests. When a constraint is violated, the adapter should recognize the specific constraint and map it to a business error such as `DuplicateIsbnException`; do not turn every integrity error into an ISBN error.
 
-Với tồn kho, cách đọc số lượng rồi trừ trong Java có thể gây oversell nếu hai request cùng đọc số lượng 1. Có thể dùng câu lệnh atomic như `UPDATE inventory SET quantity = quantity - 1 WHERE id = ? AND quantity > 0` và kiểm tra số hàng bị cập nhật, hoặc dùng lock/transaction phù hợp.
+For stock, reading quantity and subtracting in Java can cause overselling if two requests both read quantity 1. Use an atomic statement like `UPDATE inventory SET quantity = quantity - 1 WHERE id = ? AND quantity > 0` and check the affected row count, or use an appropriate lock/transaction.
 
-### Invariant cần có lớp bảo vệ nào?
+### Which protection layers do invariants need?
 
-| Invariant | Bảo vệ trong ứng dụng | Bảo vệ ở database |
+| Invariant | Application protection | Database protection |
 |---|---|---|
-| ISBN duy nhất | Chuẩn hóa và kiểm tra trước khi lưu | Unique index trên giá trị chuẩn hóa |
-| Tiêu đề không rỗng | Domain/Bean Validation theo hợp đồng | `NOT NULL`/CHECK nếu schema yêu cầu |
-| Số lượng không âm | Domain method và use case | CHECK constraint hoặc atomic update |
-| Quan hệ category hợp lệ | Use case kiểm tra category đang hoạt động | Foreign key; trạng thái active cần policy/query phù hợp |
-| Cập nhật không ghi đè | Kiểm tra version trong use case | Optimistic version predicate hoặc locking |
-| Tenant isolation | Authorization policy và query scope | Có thể bổ sung RLS/composite key theo nền tảng |
+| Unique ISBN | Normalize and check before saving | Unique index on normalized value |
+| Non-empty title | Domain/Bean Validation per contract | `NOT NULL`/CHECK if schema requires |
+| Non-negative quantity | Domain method and use case | CHECK constraint or atomic update |
+| Valid category relation | Use case checks active category | Foreign key; active status needs appropriate policy/query |
+| Non-overwriting updates | Check version in use case | Optimistic version predicate or locking |
+| Tenant isolation | Authorization policy and query scope | Optional RLS/composite keys depending on platform |
 
-Database constraint không thay thế quy tắc nghiệp vụ, và quy tắc nghiệp vụ cũng không thay thế bảo vệ nguyên tử ở database. Hai lớp có vai trò bổ sung.
+Database constraints do not replace business rules, and business rules do not replace atomic database protection. The two layers complement each other.
 
-## Chống gửi lặp và xử lý idempotent
+## Preventing duplicate submissions and idempotent handling
 
-Người dùng có thể nhấn nút hai lần, browser retry sau timeout hoặc proxy gửi lại request. Post/Redirect/Get giảm việc refresh trang kết quả gửi lại POST, nhưng không bảo đảm một thao tác chỉ chạy một lần. Hai POST có thể đến server trước khi redirect xảy ra.
+Users can double-click buttons, browsers can retry after timeouts, or proxies can resend requests. Post/Redirect/Get reduces POST resends from refreshing the result page, but does not guarantee an operation executes only once. Two POSTs can reach the server before the redirect occurs.
 
-Với thao tác tạo có thể lặp, hãy quyết định semantics:
+For repeatable create operations, decide the semantics:
 
-- cùng một request gửi lại có nên trả kết quả cũ không;
-- hay request thứ hai phải bị từ chối vì tài nguyên đã tồn tại;
-- hoặc hành động có thể lặp an toàn vì nó là phép đặt trạng thái cuối cùng.
+- Should resending the same request return the prior result;
+- Or should the second request be rejected because the resource already exists;
+- Or is the action safely repeatable because it sets a final target state?
 
-Một idempotency key có thể nhận diện một ý định gửi duy nhất. Server lưu key cùng trạng thái/kết quả trong phạm vi user và use case; request lặp với cùng key trả kết quả đã ghi nhận. Key cần có unique constraint để nhiều instance không xử lý cùng lúc như hai ý định khác nhau.
+An idempotency key can identify a single submission intent. The server stores the key along with state/result scoped to user and use case; duplicate requests with the same key return the recorded outcome. Keys need a unique constraint so multiple instances do not process them concurrently as distinct intents.
 
-Không dùng một UUID client gửi lên mà không ràng buộc user, endpoint, payload và thời gian lưu. Cần xác định cách xử lý khi cùng key nhưng payload khác nhau, thời gian hết hạn, request đang chạy và kết quả lỗi.
+Do not accept a client-sent UUID without binding it to user, endpoint, payload, and retention period. Define how to handle the same key with a different payload, expiration, in-flight requests, and error outcomes.
 
-### Idempotency không giống CSRF
+### Idempotency is not CSRF
 
-CSRF bảo vệ request dùng credential tự động như cookie khỏi bị website khác kích hoạt ngoài ý muốn. Idempotency xử lý việc cùng một ý định nghiệp vụ được gửi lặp. Một form có CSRF token vẫn có thể bị người dùng nhấn hai lần; một request có idempotency key vẫn cần authorization và CSRF phù hợp.
+CSRF protects requests using automatic credentials such as cookies from being triggered unexpectedly by other sites. Idempotency handles repeated delivery of the same business intent. A form with a CSRF token can still be double-clicked by a user; a request with an idempotency key still requires proper authorization and CSRF protection.
 
-## Tác vụ bất đồng bộ và vòng đời sau request
+## Asynchronous tasks and post-request lifecycles
 
-Một request có thể xếp công việc vào queue rồi trả `202 Accepted`; worker tiếp tục xử lý sau khi request kết thúc. Không được giữ `HttpServletRequest`, `HttpServletResponse`, `BindingResult`, JPA entity đang managed hoặc request-scoped bean để dùng tùy tiện trong background thread.
+A request may enqueue work and return `202 Accepted`; a worker continues processing after the HTTP request ends. Never retain `HttpServletRequest`, `HttpServletResponse`, `BindingResult`, managed JPA entities, or request-scoped beans for arbitrary use in background threads.
 
-Hãy tạo command bất biến chứa dữ liệu tối thiểu cần thiết, ví dụ `GenerateBookReportCommand(reportId, actorId, tenantId)`. Worker mở transaction riêng, tải dữ liệu mới nhất, kiểm tra trạng thái và thực thi công việc. Context như trace ID có thể được truyền qua metadata theo cơ chế propagation; không giữ security context mutable trong field toàn cục.
+Create an immutable command containing minimal required data, e.g., `GenerateBookReportCommand(reportId, actorId, tenantId)`. The worker opens its own transaction, loads fresh data, checks state, and executes the job. Context such as trace IDs can be propagated via metadata propagation mechanisms; do not store mutable security contexts in global fields.
 
-### Vòng đời tác vụ
+### Task lifecycle
 
 ```mermaid
 stateDiagram-v2
@@ -377,9 +377,9 @@ stateDiagram-v2
     ACCEPTED --> QUEUED
     QUEUED --> RUNNING
     RUNNING --> SUCCEEDED
-    RUNNING --> RETRY_WAIT: lỗi tạm thời
+    RUNNING --> RETRY_WAIT: transient error
     RETRY_WAIT --> QUEUED
-    RUNNING --> FAILED: lỗi không thể thử lại
+    RUNNING --> FAILED: non-retryable error
     QUEUED --> CANCELLED
     ACCEPTED --> CANCELLED
     SUCCEEDED --> [*]
@@ -387,143 +387,143 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
-Trạng thái job phải được lưu ở nơi worker và API status cùng đọc được nếu cần hiển thị tiến độ qua nhiều instance. Cập nhật trạng thái nên có điều kiện để hai worker không cùng nhận một job. Queue acknowledgement, retry và job handler cần idempotent vì message có thể được giao lại.
+Job state must be stored where both workers and status APIs can read it if progress is shown across multiple instances. Status updates should be conditional so two workers do not claim the same job. Queue acknowledgements, retries, and job handlers must be idempotent because messages can be redelivered.
 
-### Không giữ transaction database trong lúc gọi dịch vụ ngoài
+### Do not hold database transactions during external service calls
 
-Nếu use case lưu sách rồi gửi email hoặc gọi dịch vụ xuất bản, không nên mặc định giữ transaction database mở trong toàn bộ thời gian mạng. Một thiết kế phổ biến là transactional outbox:
+If a use case saves a book and then sends an email or calls a publishing service, avoid holding a database transaction open across network latency by default. A common design is the transactional outbox:
 
-1. Trong một transaction, lưu thay đổi nghiệp vụ và một outbox event.
-2. Worker đọc outbox và gửi event đến broker/provider.
-3. Ghi nhận trạng thái gửi, retry có giới hạn và idempotency.
+1. In one transaction, persist the business changes and an outbox event.
+2. A worker reads the outbox and sends the event to the broker/provider.
+3. Track delivery status, bounded retries, and idempotency.
 
-Outbox giúp không mất event giữa lúc database commit và lúc publish, nhưng không tạo exactly-once cho hệ thống ngoài. Consumer vẫn cần xử lý message lặp an toàn.
+Outbox prevents losing events between database commit and publishing, but does not provide exactly-once delivery to external systems. Consumers still need to handle duplicate messages safely.
 
-## Review cache và dữ liệu dẫn xuất
+## Reviewing caches and derived data
 
-Cache là một bản sao có thể stale. Khi review cache, cần biết:
+A cache is a copy that can go stale. When reviewing caches, know:
 
-- key có bao gồm tenant/user/locale hoặc quyền ảnh hưởng kết quả không;
-- dữ liệu được cache bao lâu;
-- thao tác ghi nào invalidates key;
-- nhiều instance có chia sẻ cache không;
-- dữ liệu nhạy cảm có bị cache chung không;
-- stale data có thể gây sai quyết định nghiệp vụ hay chỉ làm giao diện chậm cập nhật.
+- Does the key include tenant/user/locale or permissions affecting results?
+- How long is data cached?
+- Which write operations invalidate keys?
+- Do multiple instances share the cache?
+- Is sensitive data cached in a shared space?
+- Can stale data cause wrong business decisions or only slightly delayed UI updates?
 
-Không cache kết quả đã phân quyền theo user trong key chỉ có `bookId`. Hai người có quyền khác nhau có thể nhận cùng response. Với dữ liệu nhạy cảm, cần chính sách cache private/no-store phù hợp. Cache UI không phải nguồn sự thật để quyết định command.
+Never cache user-authorized results under a key containing only `bookId`. Two users with different permissions could receive the same response. For sensitive data, apply appropriate private/no-store cache headers. UI caches are not the source of truth for command decisions.
 
-### Cache invalidation sau ghi
+### Cache invalidation after writes
 
-Sau khi đổi trạng thái sách, cần cập nhật hoặc xóa cache chi tiết và danh sách liên quan. Nếu không thể invalidation đồng bộ trên mọi instance, chấp nhận một khoảng stale có kiểm soát và không dùng dữ liệu cache đó để quyết định invariant quan trọng. Những quyết định như “còn tồn kho không?” phải dựa trên thao tác nguyên tử hoặc dữ liệu có consistency phù hợp.
+After changing book status, related detail and list caches may need eviction or refresh. If synchronous invalidation across all instances is not possible, accept a bounded staleness window and do not use cached data to enforce critical invariants. Decisions like "is stock available?" must rely on atomic operations or data with appropriate consistency.
 
-## Transaction và vòng đời persistence context
+## Transactions and persistence context lifecycles
 
-JPA persistence context thường gắn với transaction hoặc EntityManager scope. Entity managed có thể được dirty-check và flush ở thời điểm phù hợp. Khi transaction kết thúc, entity detached; truy cập lazy relationship sau đó có thể gây `LazyInitializationException` nếu không còn persistence context.
+A JPA persistence context is typically bound to a transaction or EntityManager scope. Managed entities are dirty-checked and flushed at appropriate points. Once the transaction ends, entities become detached; accessing lazy relationships afterward can throw `LazyInitializationException` when no persistence context remains.
 
-Review cần hỏi:
+Reviews should ask:
 
-- transaction bắt đầu ở ranh giới use case nào;
-- transaction có kéo dài qua render View hoặc HTTP call không;
-- lazy relationship có bị truy cập từ template sau transaction không;
-- entity có bị chia sẻ qua thread không;
-- exception xảy ra ở flush/commit có được ánh xạ đúng không;
-- optimistic lock/constraint có thể thất bại tại commit không.
+- At which use case boundary does the transaction begin?
+- Does the transaction span View rendering or HTTP calls?
+- Are lazy relationships accessed from templates post-transaction?
+- Are entities shared across threads?
+- Are exceptions raised at flush/commit mapped properly?
+- Can optimistic locks/constraints fail at commit time?
 
-Không dùng Open Session in View để che giấu mọi truy vấn phát sinh trong template. Nếu dự án bật OSIV, hãy kiểm soát query trong View và cân nhắc tắt để buộc dữ liệu trình bày được chuẩn bị trong application/query layer. Quyết định cần dựa trên hành vi thực tế của ứng dụng và cách quản lý transaction.
+Do not use Open Session in View to mask arbitrary queries triggered inside templates. If a project enables OSIV, audit View queries and consider disabling it to force presentation data to be prepared in the application/query layer. Decisions must reflect actual application behavior and transaction management.
 
-## Context theo request và thread
+## Request-scoped and thread-bound context
 
-Spring Security thường lưu `SecurityContext` theo cơ chế gắn với thread trong quá trình xử lý đồng bộ và filter chain sẽ dọn context theo lifecycle. Với tác vụ bất đồng bộ hoặc executor tự tạo, không giả định context tự truyền sang thread khác. Dùng cơ chế context propagation được framework hỗ trợ hoặc truyền actor/context tường minh trong command.
+Spring Security typically stores `SecurityContext` in a thread-bound mechanism during synchronous processing, and the filter chain clears it per lifecycle. For async tasks or custom executors, never assume context propagates automatically to other threads. Use framework-supported context propagation or pass actor/context explicitly in commands.
 
-Tương tự, MDC logging context và trace context có thể cần propagation. Nếu thread pool tái sử dụng thread mà context không được dọn, log của request sau có thể mang trace/user context của request trước. Không tự lưu user hiện tại trong `ThreadLocal` mà thiếu cơ chế cleanup.
+Similarly, MDC logging context and trace context may require propagation. If a thread pool reuses a thread without clearing context, logs from a subsequent request may carry the previous request's trace/user context. Never store the current user in a `ThreadLocal` without guaranteed cleanup.
 
-Đối với async Spring MVC (`Callable`, `DeferredResult`, `WebAsyncTask`), vòng đời HTTP request có thể gồm nhiều dispatch. Không đo hoặc cập nhật trạng thái như thể handler đồng bộ đã hoàn tất ngay khi method trả về. Tác vụ nền cần cơ chế cancellation, timeout và error handling riêng.
+For async Spring MVC (`Callable`, `DeferredResult`, `WebAsyncTask`), the HTTP request lifecycle can involve multiple dispatches. Do not measure or update state as though a synchronous handler finished the moment the method returns. Background tasks need dedicated cancellation, timeout, and error handling.
 
-## Thiết kế test cho trạng thái và concurrency
+## Designing tests for state and concurrency
 
-Unit test thông thường kiểm tra một luồng tuần tự. Nó không đủ để chứng minh không có lost update hoặc race condition. Cần chọn test theo invariant và cơ chế đồng thời.
+Standard unit tests check a sequential execution path. They are insufficient to prove the absence of lost updates or race conditions. Choose tests based on invariants and concurrency mechanisms.
 
-| Loại test | Mục tiêu | Ví dụ |
+| Test type | Target | Example |
 |---|---|---|
-| Domain unit test | Chuyển trạng thái hợp lệ/không hợp lệ | Không thể publish sách đã archived |
-| Service unit test | Điều phối và authorization | Actor không có quyền không thể withdraw sách |
-| Controller test | Binding, form state và HTTP response | Form lỗi giữ giá trị và trả đúng field error |
-| Repository integration test | Version, unique constraint, transaction | Hai insert cùng ISBN chỉ một lần thành công |
-| Concurrent integration test | Race condition thực tế qua nhiều transaction | Hai update cùng version: một thành công, một conflict |
-| Async/job test | Retry, duplicate delivery và cancellation | Cùng message được giao hai lần không tạo side effect trùng |
-| Cache test | Key scope và invalidation | Tenant A không đọc cache của tenant B |
+| Domain unit test | Valid/invalid state transitions | Cannot publish an archived book |
+| Service unit test | Orchestration and authorization | Unauthorized actor cannot withdraw a book |
+| Controller test | Binding, form state, and HTTP response | Invalid form retains values and returns field errors |
+| Repository integration test | Version, unique constraint, transaction | Two inserts with same ISBN allow only one to succeed |
+| Concurrent integration test | Real race conditions across transactions | Two updates on same version: one succeeds, one conflicts |
+| Async/job test | Retries, duplicate delivery, cancellation | Same message delivered twice causes no duplicate side effects |
+| Cache test | Key scope and invalidation | Tenant A cannot read Tenant B's cache |
 
-### Kiểm thử optimistic locking
+### Testing optimistic locking
 
-Một integration test có thể mở hai transaction độc lập:
+An integration test can open two independent transactions:
 
-1. Transaction A tải sách ở version 4.
-2. Transaction B tải cùng sách ở version 4.
-3. A sửa và commit, database tăng version lên 5.
-4. B sửa và cố commit với version 4.
-5. Xác minh B nhận optimistic locking conflict.
+1. Transaction A loads the book at version 4.
+2. Transaction B loads the same book at version 4.
+3. A modifies and commits; database increments version to 5.
+4. B modifies and attempts to commit at version 4.
+5. Verify B receives an optimistic locking conflict.
 
-Test phải dùng transaction/persistence context độc lập cho hai luồng và database hỗ trợ semantics đang triển khai. Nếu test chạy trong một transaction test duy nhất, nó có thể không tái hiện đúng race condition.
+Tests must use independent transactions/persistence contexts for the two flows and a database supporting the implemented semantics. If the test runs inside a single overarching test transaction, it may fail to reproduce the race condition accurately.
 
-### Kiểm thử unique constraint đồng thời
+### Testing concurrent unique constraints
 
-Dùng hai thread hoặc hai transaction cùng chèn một ISBN chuẩn hóa. Xác minh chỉ một bản ghi tồn tại và lỗi của transaction còn lại được ánh xạ đúng. Dùng barrier/latch để điều khiển thời điểm cả hai transaction đã qua bước kiểm tra trước khi insert; tránh test dựa vào `sleep()` ngẫu nhiên.
+Use two threads or two transactions concurrently inserting a normalized ISBN. Verify only one record exists and the other transaction's failure is mapped properly. Use a barrier/latch to synchronize both transactions past the pre-insert check; avoid tests relying on random `sleep()` calls.
 
-### Kiểm thử singleton không rò state
+### Testing singletons for state leaks
 
-Với Controller/service singleton, có thể chạy nhiều request đồng thời với dữ liệu khác nhau và xác minh response không trộn user/form. Tuy nhiên, test không thể chứng minh mọi interleaving; cách phòng ngừa chính là không lưu mutable request state trong field dùng chung.
+For singleton Controllers/services, you can run concurrent requests with distinct payloads and verify responses never mix users/forms. However, tests cannot exhaustively prove every interleaving; the primary defense is not storing mutable request state in shared fields.
 
-### Kiểm thử state transition
+### Testing state transitions
 
-Viết bảng test cho mọi cặp trạng thái và hành động. Ví dụ:
+Write a transition table test covering every pair of state and action. Example:
 
-| Trạng thái hiện tại | Hành động | Kết quả mong đợi |
+| Current state | Action | Expected outcome |
 |---|---|---|
 | `DRAFT` | publish | `AVAILABLE` |
-| `DRAFT` | withdraw | Bị từ chối |
+| `DRAFT` | withdraw | Rejected |
 | `AVAILABLE` | withdraw | `WITHDRAWN` |
-| `WITHDRAWN` | restore | `AVAILABLE` nếu policy cho phép |
-| `ARCHIVED` | publish | Bị từ chối |
+| `WITHDRAWN` | restore | `AVAILABLE` if policy permits |
+| `ARCHIVED` | publish | Rejected |
 
-Test nên kiểm tra cả trạng thái sau thao tác thất bại để bảo đảm object không bị thay đổi một phần.
+Tests should also assert state after a failed operation to ensure objects are not partially mutated.
 
-## Quy trình design review theo từng bước
+## Step-by-step design review workflow
 
-Khi review một chức năng MVC, hãy đi theo trình tự này:
+When reviewing an MVC feature, follow this sequence:
 
-1. **Liệt kê trạng thái:** ghi lại field, DTO, session attribute, cache, entity và job state có liên quan.
-2. **Xác định nguồn sự thật:** chỉ ra nơi dữ liệu được xác nhận và lưu bền vững.
-3. **Gán chủ sở hữu:** Controller/request, session, Domain Model, database, browser hay worker.
-4. **Xác định vòng đời:** request, transaction, session, application process hay lâu dài.
-5. **Kiểm tra chuyển trạng thái:** liệt kê hành động hợp lệ, điều kiện và trạng thái đích.
-6. **Tìm shared mutable state:** singleton field, static field, session object, cache value và `ThreadLocal`.
-7. **Liệt kê interleaving:** hai request cùng sửa, retry, duplicate submit, job chạy lại hoặc cache stale.
-8. **Chọn cơ chế bảo vệ:** immutable data, transaction, optimistic/pessimistic lock, unique constraint, atomic update hoặc idempotency.
-9. **Kiểm tra async lifecycle:** context propagation, cancellation, timeout, retry và transaction riêng.
-10. **Thiết kế test:** domain transition, concurrent transaction, security scope, duplicate delivery và regression HTTP.
-11. **Đánh giá khả năng quan sát:** log/metric/trace có thể chỉ ra conflict, retry, timeout và stale state không?
-12. **Ghi nhận quyết định:** nêu trade-off, failure mode và hành vi người dùng khi xung đột xảy ra.
+1. **List all state:** document relevant fields, DTOs, session attributes, caches, entities, and job states.
+2. **Identify the source of truth:** pinpoint where data is validated and durably stored.
+3. **Assign ownership:** Controller/request, session, Domain Model, database, browser, or worker.
+4. **Define lifecycles:** request, transaction, session, application process, or long-lived.
+5. **Check state transitions:** enumerate valid actions, preconditions, and target states.
+6. **Find shared mutable state:** singleton fields, static fields, session objects, cache values, and `ThreadLocal`.
+7. **Enumerate interleavings:** two concurrent edits, retries, duplicate submits, job reruns, or stale caches.
+8. **Choose protection mechanisms:** immutable data, transactions, optimistic/pessimistic locks, unique constraints, atomic updates, or idempotency.
+9. **Check async lifecycles:** context propagation, cancellation, timeouts, retries, and separate transactions.
+10. **Design tests:** domain transitions, concurrent transactions, security scope, duplicate delivery, and HTTP regressions.
+11. **Evaluate observability:** can logs/metrics/traces reveal conflicts, retries, timeouts, and stale state?
+12. **Document decisions:** note trade-offs, failure modes, and user behavior when conflicts happen.
 
-## Tình huống review mẫu: hai thủ thư cùng sửa sách
+## Sample review scenario: two librarians editing a book
 
-Một màn hình cho phép thủ thư thay tiêu đề và tác giả. Bản review có thể ghi nhận:
+A screen lets librarians change title and author. Review notes might record:
 
-| Hạng mục | Phát hiện | Đề xuất |
+| Item | Finding | Recommendation |
 |---|---|---|
-| Form state | Form có `bookId`, title, author và version | Giữ form theo request; không lưu trong field Controller |
-| Nguồn sự thật | Bản ghi sách trong database | Tải lại sách trong use case trước khi cập nhật |
-| Lifecycle | Người dùng có thể giữ form mở nhiều phút | Không giữ transaction/row lock trong lúc nhập |
-| Chuyển trạng thái | Chỉ sửa metadata khi sách chưa archived | Domain method/policy xác minh trạng thái hiện tại |
-| Đồng thời | Hai người có thể sửa cùng version | Dùng `@Version` và xử lý conflict |
-| HTTP response | Form cũ không còn cập nhật được | Render thông báo conflict, cho phép tải lại/so sánh |
-| Test | Chưa có test hai transaction | Bổ sung concurrent integration test |
+| Form state | Form has `bookId`, title, author, and version | Keep form per-request; do not store in Controller fields |
+| Source of truth | Book record in database | Reload book in use case before updating |
+| Lifecycle | Users may keep form open for minutes | Do not hold transactions/row locks during input |
+| State transition | Only edit metadata when book is not archived | Domain method/policy verifies current state |
+| Concurrency | Two users can edit the same version | Use `@Version` and handle conflicts |
+| HTTP response | Stale form can no longer update | Render conflict notice, allow reload/compare |
+| Tests | Missing two-transaction test | Add concurrent integration test |
 
-Luồng cập nhật mong muốn:
+Desired update flow:
 
 ```mermaid
 sequenceDiagram
-    actor A as Thủ thư A
-    actor B as Thủ thư B
+    actor A as Librarian A
+    actor B as Librarian B
     participant API as MVC Controller
     participant Service as UpdateBookUseCase
     participant DB as Database
@@ -546,78 +546,78 @@ sequenceDiagram
     API-->>B: HTTP 409 or conflict form
 ```
 
-Điểm quan trọng là ứng dụng không âm thầm ghi đè dữ liệu của A bằng form cũ của B. Người dùng B được thông báo và có thể tải lại, xem khác biệt hoặc áp dụng lại thay đổi trên version mới.
+The key is that the application never silently overwrites A's data with B's stale form. User B is notified and can reload, review differences, or reapply changes against the new version.
 
-## Những dấu hiệu cảnh báo trong code review
+## Warning signs in code review
 
-- Controller hoặc service singleton có field mutable chứa form, user, entity hoặc kết quả request.
-- Static collection giữ trạng thái nghiệp vụ trong bộ nhớ của một instance ứng dụng.
-- Session chứa mutable object lớn hoặc entity JPA.
-- Public setter cho trạng thái miền cho phép tạo tổ hợp bất khả thi.
-- Controller tự gán status hoặc tự kiểm tra invariant.
-- Update không có version, lock hoặc quy tắc xử lý lost update dù nhiều người có thể sửa cùng bản ghi.
-- Chỉ kiểm tra uniqueness trong Java mà không có constraint ở database.
-- Dùng `synchronized` trong một instance để bảo vệ dữ liệu được nhiều instance cùng ghi vào database.
-- Giữ transaction/lock trong lúc người dùng nhập form hoặc trong lúc gọi API bên ngoài.
-- POST không có chính sách duplicate submit/idempotency dù side effect không thể lặp an toàn.
-- Worker dùng request/session object sau khi request kết thúc.
-- ThreadLocal/security/MDC context không được propagate hoặc cleanup.
-- Cache key không bao gồm tenant/user khi response phụ thuộc quyền.
-- Template truy cập lazy relationship và làm phát sinh query ngoài dự kiến.
-- Test concurrency chỉ dùng một transaction hoặc dựa vào `sleep()`.
+- Singleton Controller or service has mutable fields holding forms, users, entities, or request results.
+- Static collections hold business state in the memory of a single application instance.
+- Session holds large mutable objects or JPA entities.
+- Public setters for domain state allow impossible combinations.
+- Controller assigns status directly or enforces invariants itself.
+- Updates lack version, lock, or lost-update rules even though multiple users can edit the same record.
+- Uniqueness checked only in Java with no database constraint.
+- Using `synchronized` inside one instance to guard data concurrently written to a database by multiple instances.
+- Holding transactions/locks while waiting on user form input or external API calls.
+- POST lacks duplicate-submission/idempotency policies despite unsafe-to-repeat side effects.
+- Workers retain request/session objects after the request ends.
+- ThreadLocal/security/MDC context lacks propagation or cleanup.
+- Cache keys omit tenant/user when responses depend on permissions.
+- Templates access lazy relationships causing unexpected queries.
+- Concurrency tests use a single transaction or rely on `sleep()`.
 
-Một dấu hiệu đơn lẻ chưa luôn chứng minh có lỗi, nhưng cần yêu cầu tác giả giải thích ownership, lifecycle và consistency guarantee. Review nên ghi rõ tình huống gây lỗi và hậu quả, không chỉ yêu cầu thêm `synchronized` hoặc thêm một annotation.
+A single sign does not always prove a defect, but warrants asking the author to explain ownership, lifecycle, and consistency guarantees. Reviews should describe the failure scenario and consequence rather than simply asking to add `synchronized` or an annotation.
 
-## Checklist nghiệm thu thiết kế
+## Design acceptance checklist
 
-### Trạng thái và vòng đời
+### State and lifecycle
 
-- [ ] Mỗi trạng thái có chủ sở hữu và nguồn sự thật được xác định.
-- [ ] Request DTO, View Model, Domain Entity và persistence entity không bị dùng lẫn vai trò tùy tiện.
-- [ ] Controller/service singleton không giữ mutable state theo request hoặc user.
-- [ ] Session state có lý do tồn tại, kích thước và thời điểm kết thúc rõ.
-- [ ] Flash attribute chỉ dùng cho dữ liệu ngắn hạn sau redirect.
-- [ ] Worker không giữ request-scoped object sau khi request kết thúc.
+- [ ] Every piece of state has an identified owner and source of truth.
+- [ ] Request DTOs, View Models, Domain Entities, and persistence entities are not arbitrarily conflated.
+- [ ] Singleton Controllers/services hold no mutable per-request or per-user state.
+- [ ] Session state has a clear rationale, size bound, and expiration point.
+- [ ] Flash attributes are used only for short-lived post-redirect data.
+- [ ] Workers do not retain request-scoped objects after requests finish.
 
-### Quy tắc và chuyển trạng thái
+### Rules and state transitions
 
-- [ ] Các trạng thái hợp lệ được liệt kê rõ.
-- [ ] Mỗi hành động có điều kiện và trạng thái đích.
-- [ ] Domain Model bảo vệ invariant thay vì để Controller gán field tùy ý.
-- [ ] Hành động thất bại không để object ở trạng thái thay đổi một phần.
-- [ ] Authorization được kiểm tra ở server tại thời điểm command.
+- [ ] Valid states are explicitly enumerated.
+- [ ] Each action defines preconditions and target states.
+- [ ] The Domain Model enforces invariants instead of letting Controllers assign arbitrary fields.
+- [ ] Failed actions do not leave objects in partially mutated states.
+- [ ] Authorization is verified on the server at command execution time.
 
-### Đồng thời và persistence
+### Concurrency and persistence
 
-- [ ] Có phân tích lost update và duplicate submit.
-- [ ] Optimistic/pessimistic locking hoặc atomic update được chọn theo đặc tính xung đột.
-- [ ] Invariant như uniqueness được bảo vệ bằng database constraint khi cần.
-- [ ] Transaction có ranh giới ngắn và gắn với use case.
-- [ ] Không giữ lock/transaction trong lúc chờ người dùng hoặc dịch vụ mạng.
-- [ ] Lỗi commit/constraint/optimistic lock được ánh xạ đúng.
+- [ ] Lost updates and duplicate submissions have been analyzed.
+- [ ] Optimistic/pessimistic locking or atomic updates are chosen according to conflict patterns.
+- [ ] Invariants such as uniqueness are backed by database constraints where needed.
+- [ ] Transactions have short boundaries tied to use cases.
+- [ ] Locks/transactions are never held while waiting on users or network services.
+- [ ] Commit/constraint/optimistic-lock errors are properly mapped.
 
-### Async, cache và kiểm thử
+### Async, caching, and testing
 
-- [ ] Command gửi background là dữ liệu bất biến và tối thiểu.
-- [ ] Context propagation và cleanup được xác định.
-- [ ] Job retry/duplicate delivery có xử lý idempotent.
-- [ ] Cache key và invalidation không làm rò dữ liệu giữa user/tenant.
-- [ ] Có test state transition và test transaction/concurrency thực tế.
-- [ ] Có test bảo mật, duplicate request và async lifecycle nếu luồng sử dụng chúng.
+- [ ] Commands dispatched to the background are immutable and minimal.
+- [ ] Context propagation and cleanup are defined.
+- [ ] Job retries/duplicate deliveries are handled idempotently.
+- [ ] Cache keys and invalidation prevent cross-user/cross-tenant leaks.
+- [ ] State transition tests and realistic transaction/concurrency tests exist.
+- [ ] Security, duplicate-request, and async-lifecycle tests exist where flows use them.
 
-## Câu hỏi tự đánh giá
+## Self-assessment questions
 
-1. Vì sao Controller Spring singleton không nên lưu `BookForm` trong field?
-2. Request scope, session scope và flash attribute khác nhau ở vòng đời nào?
-3. Vì sao một session có thể nhận các request đồng thời?
-4. Làm thế nào phân biệt trạng thái nghiệp vụ với trạng thái giao diện?
-5. Vì sao nên mô hình hóa chuyển trạng thái bằng method miền thay vì public setter?
-6. Lost update xảy ra thế nào khi hai người cùng sửa một bản ghi?
-7. `@Version` bảo vệ cập nhật ra sao và lỗi có thể xuất hiện ở thời điểm nào?
-8. Khi nào pessimistic locking phù hợp hơn optimistic locking?
-9. Vì sao kiểm tra ISBN trước khi insert không thay thế unique constraint?
-10. PRG, CSRF và idempotency giải quyết những vấn đề khác nhau nào?
-11. Vì sao không nên giữ request/session object trong background worker?
-12. Cần test gì để chứng minh hai transaction cùng cập nhật một version được xử lý đúng?
+1. Why should a Spring singleton Controller not store `BookForm` in a field?
+2. How do request scope, session scope, and flash attributes differ in lifecycle?
+3. Why can a single session receive concurrent requests?
+4. How do you distinguish business state from UI state?
+5. Why should state transitions be modeled with domain methods instead of public setters?
+6. How does a lost update happen when two users edit the same record?
+7. How does `@Version` protect updates and at what point can the error occur?
+8. When is pessimistic locking more suitable than optimistic locking?
+9. Why does checking ISBN before inserting not replace a unique constraint?
+10. Which distinct problems do PRG, CSRF, and idempotency solve?
+11. Why should request/session objects not be held by background workers?
+12. What test is needed to prove two concurrent transactions updating the same version are handled properly?
 
-Một thiết kế MVC tốt phải giữ trạng thái đúng nơi và đúng thời gian. Controller cùng service singleton cần stateless hoặc dùng collaborator thread-safe; request và form state không được sống lâu hơn mục đích của chúng; Domain Model phải bảo vệ chuyển trạng thái; database cần cơ chế nguyên tử cho invariant và cập nhật đồng thời; tác vụ nền cần lifecycle, context và idempotency riêng. Khi review được các ranh giới này, ứng dụng sẽ tránh được lỗi rò dữ liệu giữa request, lost update và side effect lặp, đồng thời có hành vi rõ ràng khi nhiều người cùng thao tác.
+A sound MVC design must keep state in the right place for the right duration. Singleton Controllers and services must stay stateless or use thread-safe collaborators; request and form state must not outlive their purpose; the Domain Model must protect state transitions; the database needs atomic mechanisms for invariants and concurrent updates; and background tasks need dedicated lifecycles, contexts, and idempotency. When these boundaries are properly reviewed, the application avoids cross-request data leaks, lost updates, and duplicate side effects, while maintaining clear behavior under concurrent interaction.

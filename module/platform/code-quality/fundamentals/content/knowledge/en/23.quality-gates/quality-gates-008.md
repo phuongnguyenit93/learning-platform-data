@@ -1,80 +1,80 @@
-# Phân biệt kiểm tra thất bại với công cụ không chạy được
+# Distinguishing Failed Checks from Tools That Could Not Run
 
-Một pull request thay đổi cách tính phí giao hàng. CI hiển thị dấu đỏ ở bước kiểm thử. Log cho thấy test đã chạy và assertion tại ngưỡng 500.000 VND thất bại. Đây là **bằng chứng hành vi của mã không đáp ứng kỳ vọng kiểm thử**. Ở một pull request khác, cùng bước CI báo đỏ nhưng Gradle không tải được plugin vì máy chủ kho phụ thuộc không phản hồi. Đây là **vấn đề thực thi công cụ hoặc môi trường**; chưa có bằng chứng để kết luận mã nguồn sai.
+A pull request changes shipping fee calculation logic. CI displays a red mark at the test step. Logs show tests ran and the assertion at the 500,000 VND threshold failed. This is **evidence that the code's behavior fails to meet test expectations**. In another pull request, the same CI step turns red because Gradle failed to download a plugin as the dependency repository server timed out. That is a **tool execution or environment failure**; no evidence yet proves the source code is wrong.
 
-Hai tình huống cùng làm pipeline đỏ nhưng cần cách xử lý khác nhau. Nếu coi mọi lỗi CI là lỗi code, nhóm có thể sửa mã không liên quan. Nếu coi mọi lỗi là sự cố hạ tầng, nhóm có thể bỏ qua bug thật. Nếu một bước không chạy được mà vẫn hiển thị như đã đạt, cổng chất lượng tạo cảm giác an toàn giả.
+Both situations turn the pipeline red, yet require different responses. Treating every CI failure as a code bug leads teams to edit unrelated code. Treating every failure as infrastructure trouble risks ignoring real bugs. Allowing a step that could not run to display as passed creates a false sense of security.
 
-Trong chương **Cổng chất lượng** của module **CODE_QUALITY_FUNDAMENTALS**, bài học này giúp phân biệt **kiểm tra đã chạy và phát hiện vi phạm** với **kiểm tra không thể hoàn tất**, rồi xác định cách một quality gate nên phản hồi. Mục tiêu là giữ mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi** bằng bằng chứng rõ ràng, đồng thời giúp nhóm xử lý đúng người và đúng nguyên nhân.
+In the **Quality Gates** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, this lesson helps distinguish **checks that ran and found violations** from **checks unable to complete**, and defines how a quality gate should respond. The goal is keeping source code **reliable, understandable, and changeable** via clear evidence while routing issues to the right owners and causes.
 
-## 1. Dấu đỏ không nói hết nguyên nhân
+## 1. A Red Mark Does Not Tell the Whole Cause
 
-Một bước CI có thể kết thúc không thành công vì nhiều lý do:
+A CI step can end unsuccessfully for many reasons:
 
-- Test đã chạy và một assertion thất bại.
-- Checkstyle đã phân tích mã và phát hiện vi phạm quy ước.
-- Bộ phân tích tĩnh hoàn tất nhưng tìm thấy vấn đề bị cấu hình chặn.
-- Compiler tìm thấy lỗi cú pháp hoặc kiểu.
-- Công cụ không khởi động được vì JDK, cấu hình hoặc plugin không hợp lệ.
-- Runner CI mất kết nối tới dependency repository, database hoặc dịch vụ scanner.
-- Job hết thời gian trước khi có kết quả.
-- Job bị hủy, bị bỏ qua hoặc không được lập lịch.
-- Công cụ chạy nhưng không tìm thấy test nào trong phạm vi dự kiến.
-- Báo cáo bị thiếu, hỏng hoặc không được thu thập.
+- Tests ran and an assertion failed.
+- Checkstyle analyzed code and found a convention violation.
+- Static analysis completed and found issues configured to block.
+- Compiler found syntax or type errors.
+- Tool failed to start due to invalid JDK, configuration, or plugin.
+- CI runner lost connectivity to the dependency repository, database, or scanner service.
+- Job timed out before producing a report.
+- Job was cancelled, skipped, or never scheduled.
+- Tool ran yet found zero tests in the expected scope.
+- Report is missing, corrupted, or not collected.
 
-Những trường hợp này **không tương đương về ý nghĩa**. Cần biết bước kiểm tra đã thực hiện được công việc của nó chưa, kết quả là gì và dữ liệu nào chứng minh kết quả ấy.
+These situations **do not carry the same meaning**. You need to know whether the check step performed its work, what it found, and what data backs that conclusion.
 
-### 1.1. Tách trạng thái thực thi khỏi kết quả kiểm tra
+### 1.1. Separate Execution Status from Check Outcome
 
-Có hai câu hỏi riêng:
+There are two separate questions:
 
-1. **Thực thi:** công cụ có khởi chạy, xử lý đúng phạm vi và tạo ra kết quả hợp lệ không?
-2. **Kết quả:** nếu thực thi hoàn tất, nó có phát hiện vi phạm theo chính sách không?
+1. **Execution:** did the tool launch, process the right scope, and generate a valid result?
+2. **Outcome:** if execution completed, did it detect policy violations?
 
-| Tình huống | Thực thi | Kết quả | Cách diễn giải |
+| Situation | Execution | Outcome | Interpretation |
 | --- | --- | --- | --- |
-| Tất cả test chạy và assertion đều đạt | Hoàn tất | PASS | Có bằng chứng test đã chạy đạt |
-| Test chạy, một assertion thất bại | Hoàn tất | FAIL | Hành vi được test không đáp ứng kỳ vọng |
-| Checkstyle quét đủ tệp, phát hiện rule vi phạm | Hoàn tất | FAIL | Có vi phạm trong phạm vi đã quét |
-| Scanner không kết nối được dịch vụ | Không hoàn tất | ERROR | Chưa có kết luận về mã từ lần scan này |
-| Gradle không tải được plugin | Không hoàn tất | ERROR | Build không thể thực hiện bước kiểm tra |
-| Job timeout trước khi tạo report | Không hoàn tất hoặc chưa rõ | TIMED_OUT / INCONCLUSIVE | Cần điều tra, chưa thể coi là đạt |
-| Job bị skip theo điều kiện | Không chạy | SKIPPED | Không có bằng chứng từ bước đó |
-| Job bị hủy giữa chừng | Dừng giữa chừng | CANCELLED | Không có kết quả hoàn chỉnh |
-| Không tìm thấy test trong module bắt buộc | Công cụ có thể đã chạy | INCONCLUSIVE hoặc FAIL theo policy | Cần kiểm tra discovery, không mặc định PASS |
+| All tests run and assertions pass | Complete | PASS | Evidence that executed tests passed |
+| Tests run, one assertion fails | Complete | FAIL | Tested behavior failed to meet expectation |
+| Checkstyle scans required files, finds rule violation | Complete | FAIL | Violation exists within scanned scope |
+| Scanner fails to connect to service | Incomplete | ERROR | No conclusion about code from this scan |
+| Gradle fails to download plugin | Incomplete | ERROR | Build could not execute the check step |
+| Job times out before producing report | Incomplete or unclear | TIMED_OUT / INCONCLUSIVE | Needs investigation; cannot be treated as passing |
+| Job skipped conditionally | Did not run | SKIPPED | No evidence produced by this step |
+| Job cancelled mid-run | Stopped mid-run | CANCELLED | No complete result |
+| Zero tests found in mandatory module | Tool may have run | INCONCLUSIVE or FAIL per policy | Inspect test discovery; never default to PASS |
 
-Một hệ thống CI có thể chỉ hiển thị `success` hoặc `failure` ở cấp job. Khi đó nhóm cần đọc task output, test report, scan report, trạng thái từng bước và log thực thi để phân loại chính xác hơn.
+A CI system might only show `success` or `failure` at the job level. Teams then need to inspect task output, test reports, scan reports, step statuses, and execution logs to classify accurately.
 
-### 1.2. Không có phát hiện khác với không có báo cáo
+### 1.2. Zero Findings Differs from Missing Report
 
-Hai tình huống sau khác nhau:
+These two cases are distinct:
 
-- **Không có phát hiện:** công cụ đã chạy thành công trên đúng phạm vi, hoàn tất phân tích và báo không có vi phạm.
-- **Không có báo cáo:** công cụ có thể chưa chạy, không quét được tệp, bị timeout hoặc không tải được kết quả.
+- **Zero findings:** the tool ran successfully over the right scope, finished analysis, and reported zero violations.
+- **Missing report:** the tool may not have run, failed to scan files, timed out, or failed to upload results.
 
-Chỉ trường hợp đầu mới là bằng chứng “không phát hiện” trong phạm vi đã kiểm tra. Trường hợp thứ hai là **thiếu bằng chứng**.
+Only the first is evidence of "zero findings" within the checked scope. The second is **missing evidence**.
 
-Ví dụ, dependency scanner trả danh sách rỗng có thể vì đã quét thành công và không tìm thấy lỗ hổng theo cơ sở dữ liệu/rule hiện tại; hoặc vì scanner không truy cập được nguồn advisory nên không tạo report. Cần xác nhận trạng thái hoàn tất và phạm vi scan trước khi diễn giải danh sách rỗng.
+For example, a dependency scanner returning an empty list might have scanned cleanly and found zero vulnerabilities against current databases/rules; or it might have failed to reach the advisory source and produced no report. Confirm completion status and scan scope before interpreting an empty list.
 
-## 2. Từ điển trạng thái cho từng bước kiểm tra
+## 2. Status Vocabulary for Each Check Step
 
-Một quality gate rõ ràng cần quy ước trạng thái thống nhất. Các nhãn dưới đây là **mô hình khái niệm**; tên thực tế tùy nền tảng CI và công cụ.
+A clear quality gate requires a consistent status convention. The labels below form a **conceptual model**; exact names vary by CI platform and tool.
 
-| Trạng thái | Ý nghĩa | Có thể coi là bằng chứng đạt? |
+| Status | Meaning | Counts as Passing Evidence? |
 | --- | --- | --- |
-| **NOT_STARTED** | Chưa đến lượt chạy | Không |
-| **RUNNING** | Đang thực thi | Chưa |
-| **PASSED** | Đã chạy hoàn tất, kết quả thỏa rule | Có, trong phạm vi và phiên bản đã ghi |
-| **FAILED** | Đã chạy hoàn tất, phát hiện vi phạm hoặc test không đạt | Không |
-| **ERROR** | Công cụ không thể thực hiện hoặc tạo kết quả hợp lệ | Không |
-| **TIMED_OUT** | Vượt thời gian quy định trước khi hoàn tất | Không; cần điều tra |
-| **SKIPPED** | Bị bỏ qua theo điều kiện hoặc cấu hình | Không |
-| **CANCELLED** | Bị hủy trước khi có kết quả hoàn chỉnh | Không |
-| **INCONCLUSIVE** | Có chạy nhưng thiếu bằng chứng để kết luận, ví dụ không tìm thấy test bắt buộc | Không |
-| **WAIVED** | Có ngoại lệ được phê duyệt theo chính sách | Chỉ được chấp nhận trong phạm vi waiver hợp lệ |
+| **NOT_STARTED** | Has not started yet | No |
+| **RUNNING** | Currently executing | Not yet |
+| **PASSED** | Finished running, results satisfy rules | Yes, within recorded scope and versions |
+| **FAILED** | Finished running, found violations or test failures | No |
+| **ERROR** | Tool could not execute or produce a valid result | No |
+| **TIMED_OUT** | Exceeded allowed duration before completion | No; requires investigation |
+| **SKIPPED** | Bypassed per conditions or configuration | No |
+| **CANCELLED** | Aborted before producing complete results | No |
+| **INCONCLUSIVE** | Ran yet lacked evidence to conclude, e.g., zero mandatory tests discovered | No |
+| **WAIVED** | Policy-approved exception exists | Accepted only within valid waiver scope |
 
-### 2.1. Tại sao cần ERROR riêng với FAILED?
+### 2.1. Why Keep ERROR Separate from FAILED?
 
-Giả sử một bộ test trả kết quả:
+Suppose a test suite outputs:
 
 ```text
 Tests run: 125
@@ -84,9 +84,9 @@ Skipped: 1
 BUILD FAILED
 ```
 
-Đây là một lần chạy có bằng chứng về **hai test thất bại**. Người phát triển cần đọc tên test, assertion, dữ liệu và stack trace để xác định hành vi sai.
+This is a run with evidence of **two failing tests**. Developers need the test names, assertions, inputs, and stack traces to identify wrong behavior.
 
-Một log khác:
+Another log:
 
 ```text
 Could not resolve plugin dependency.
@@ -95,76 +95,76 @@ Task :test was not started.
 BUILD FAILED
 ```
 
-Ở đây task test **chưa chạy**. Không có cơ sở nói 125 test thất bại hoặc mã không đúng. Build vẫn thất bại ở cấp pipeline, nhưng nguyên nhân thuộc bước phân giải dependency hoặc môi trường.
+Here, `:test` **never started**. There is no basis to claim 125 tests failed or code is wrong. The build still failed at the pipeline level, yet the root cause lies in dependency resolution or the environment.
 
-Nếu gộp cả hai thành một nhãn “test failed”, thống kê lỗi code sẽ sai và người nhận việc cũng có thể là sai nhóm.
+Collapsing both into a single "test failed" label corrupts code-defect metrics and can route the problem to the wrong team.
 
-### 2.2. Trạng thái của bước và trạng thái của quality gate khác nhau
+### 2.2. Step Status vs. Quality Gate Status
 
-Một bước kiểm tra có trạng thái riêng. Cổng chất lượng là **chính sách quyết định một thay đổi có đủ bằng chứng để đi tiếp hay không**.
+A check step has its own status. A quality gate is the **policy deciding whether a change has sufficient evidence to proceed**.
 
-Ví dụ:
+For example:
 
-| Kiểm tra | Trạng thái | Có bắt buộc? |
+| Check | Status | Mandatory? |
 | --- | --- | --- |
-| Formatter check | PASSED | Có |
-| Unit tests | PASSED | Có |
-| Static analysis | FAILED | Có |
-| Database integration | ERROR | Có |
-| Performance smoke test | SKIPPED | Không áp dụng cho PR này theo policy |
+| Formatter check | PASSED | Yes |
+| Unit tests | PASSED | Yes |
+| Static analysis | FAILED | Yes |
+| Database integration | ERROR | Yes |
+| Performance smoke test | SKIPPED | Not applicable for this PR per policy |
 
-Cổng có thể báo **BLOCKED** vì static analysis phát hiện vi phạm, đồng thời báo **INCOMPLETE** vì integration test không chạy được. Việc sửa vi phạm tĩnh không tự giải quyết lỗi môi trường DB. Cả hai vấn đề phải được ghi nhận riêng.
+The gate can report **BLOCKED** because static analysis found violations, while also reporting **INCOMPLETE** because integration tests could not run. Fixing the static violation will not fix the DB environment error. Both issues must be tracked separately.
 
-## 3. Quyết định quality gate: PASS, BLOCKED hay chưa đủ bằng chứng?
+## 3. Quality Gate Decision: PASS, BLOCKED, or Insufficient Evidence?
 
-Một cổng chất lượng không chỉ là phép đếm dấu xanh. Nó là **chính sách quyết định một thay đổi có đủ bằng chứng để đi tiếp hay không**.
+A quality gate is not just counting green checkmarks. It is **the policy deciding whether a change has enough evidence to move forward**.
 
-Có thể dùng ba kết quả tổng hợp:
+Three summary outcomes can be used:
 
-- **PASS:** tất cả bước bắt buộc đã chạy hoàn tất và đạt; các waiver (nếu có) hợp lệ.
-- **BLOCKED:** có ít nhất một bước bắt buộc đã chạy và xác nhận vi phạm theo chính sách.
-- **INCOMPLETE / ERROR:** có bước bắt buộc không chạy, bị hủy, timeout hoặc không tạo được bằng chứng đáng tin; chưa thể quyết định đạt.
+- **PASS:** all mandatory steps completed and passed; any waivers are valid.
+- **BLOCKED:** at least one mandatory step ran and confirmed a policy violation.
+- **INCOMPLETE / ERROR:** a mandatory step did not run, was cancelled, timed out, or failed to yield reliable evidence; cannot conclude pass yet.
 
-Tên trạng thái có thể khác nhau. Điều quan trọng là không hiển thị PASS khi một kiểm tra bắt buộc chưa có kết quả.
+Exact status names may vary. What matters is never displaying PASS when a mandatory check lacks results.
 
-### 3.1. Bảng quyết định tổng hợp
+### 3.1. Aggregated Decision Table
 
-| Các bước bắt buộc | Kết quả gate phù hợp | Lý do |
+| Mandatory Steps | Appropriate Gate Outcome | Rationale |
 | --- | --- | --- |
-| Tất cả PASSED | PASS | Có đủ bằng chứng theo chính sách |
-| Ít nhất một FAILED, không có bước chưa chạy | BLOCKED | Đã xác nhận vi phạm |
-| Một FAILED và một ERROR | BLOCKED kèm INCOMPLETE | Có vi phạm thật và còn thiếu một bằng chứng khác |
-| Không FAILED nhưng có ERROR | INCOMPLETE / ERROR | Không được suy ra đạt từ các bước còn lại |
-| Không FAILED nhưng có TIMED_OUT | INCOMPLETE / ERROR | Chưa biết kiểm tra có hoàn tất không |
-| Một bước bắt buộc SKIPPED | INCOMPLETE / ERROR | Không có bằng chứng cho yêu cầu bắt buộc |
-| Một bước không bắt buộc SKIPPED theo policy | Có thể PASS | Việc bỏ qua đã được cho phép rõ ràng |
-| Một bước được WAIVED hợp lệ | Có thể PASS_WITH_WAIVER hoặc PASS có chú thích | Ngoại lệ có phạm vi, người duyệt và hạn hiệu lực |
-| Không tìm thấy test bắt buộc | INCOMPLETE hoặc BLOCKED tùy policy | Có thể do discovery sai hoặc thiếu test |
+| All PASSED | PASS | Sufficient evidence per policy |
+| At least one FAILED, none unexecuted | BLOCKED | Violation confirmed |
+| One FAILED and one ERROR | BLOCKED with INCOMPLETE | Real violation plus missing additional evidence |
+| Zero FAILED, yet one ERROR | INCOMPLETE / ERROR | Cannot infer pass from remaining steps |
+| Zero FAILED, yet one TIMED_OUT | INCOMPLETE / ERROR | Unknown whether check would have passed |
+| One mandatory step SKIPPED | INCOMPLETE / ERROR | Missing evidence for mandatory requirement |
+| One optional step SKIPPED per policy | Can PASS | Skipping explicitly allowed |
+| One step validly WAIVED | PASS_WITH_WAIVER or annotated PASS | Exception has scope, approver, and expiration |
+| Zero mandatory tests discovered | INCOMPLETE or BLOCKED per policy | Possible misconfigured discovery or missing tests |
 
-### 3.2. Vì sao kiểm tra quan trọng thường cần fail-closed?
+### 3.2. Why Do Critical Checks Usually Need Fail-Closed?
 
-Nếu bước scan bảo mật bắt buộc không thể chạy, một lựa chọn an toàn là **không cho gate báo PASS** cho tới khi có bằng chứng thay thế hoặc waiver hợp lệ. Đây là cách tiếp cận *fail-closed*: thiếu khả năng xác minh không được diễn giải như an toàn.
+If a mandatory security scan fails to run, a safe choice is **preventing the gate from reporting PASS** until replacement evidence or a valid waiver exists. This is *fail-closed*: inability to verify must not be interpreted as safe.
 
-Tuy nhiên, fail-closed **không có nghĩa gán lỗi code cho người phát triển**. Gate có thể giữ trạng thái INCOMPLETE, giao việc khôi phục cho chủ sở hữu hạ tầng CI hoặc dịch vụ scanner, và giữ PR chờ bằng chứng.
+However, fail-closed **does not mean blaming the developer's code**. The gate can stay INCOMPLETE, assign recovery to the CI infrastructure or scanner owner, and hold the PR awaiting evidence.
 
-Với bước ít rủi ro hơn, nhóm có thể cho phép bỏ qua tạm thời trong phạm vi cụ thể. Quyết định đó cần nêu:
+For lower-risk steps, teams may permit temporary skipping within defined scope. That decision should state:
 
-- Bước nào được miễn và vì sao.
-- Phạm vi PR/module/branch nào.
-- Người có thẩm quyền chấp thuận.
-- Thời hạn hết hiệu lực.
-- Bằng chứng thay thế hoặc kế hoạch khôi phục.
-- Rủi ro được chấp nhận.
+- Which step is exempted and why.
+- Which PR/module/branch scope.
+- Authorized approver.
+- Expiration deadline.
+- Replacement evidence or recovery plan.
+- Accepted risk.
 
-Không nên dùng một thiết lập `continue-on-error` chung cho mọi bước rồi coi pipeline xanh là gate đạt.
+Never slap a blanket `continue-on-error` across every step and treat a green pipeline as a passed gate.
 
-## 4. Ví dụ 1: phân biệt test thất bại với test không chạy trong Gradle
+## 4. Example 1: Distinguishing Failed Tests from Unexecuted Tests in Gradle
 
-Giả sử dự án Java dùng Gradle Wrapper và JUnit 5.
+Suppose a Java project uses Gradle Wrapper and JUnit 5.
 
-### 4.1. Trường hợp test đã chạy và assertion thất bại
+### 4.1. Tests Ran and an Assertion Failed
 
-Log giả định:
+Hypothetical log:
 
 ```text
 > Task :test
@@ -180,19 +180,19 @@ Tests run: 48, Failures: 1, Errors: 0, Skipped: 0
 BUILD FAILED
 ```
 
-Đây là **FAILED** vì test đã thực thi và cho kết quả khác kỳ vọng. Hướng điều tra:
+This is **FAILED** because the test executed and produced an unexpected value. Investigation steps:
 
-1. Đọc hợp đồng: đúng ngưỡng có được miễn phí không?
-2. Xem test oracle được xây dựng từ đặc tả nào.
-3. Kiểm tra giá trị đầu vào thực tế, đơn vị và cách tính sau voucher.
-4. Tái hiện trên cùng phiên bản JDK, dependency và dữ liệu.
-5. Sửa mã hoặc cập nhật đặc tả/test nếu nguồn kỳ vọng đã thay đổi.
+1. Read the contract: is the exact threshold free?
+2. Check which specification the test oracle derives from.
+3. Inspect actual input values, units, and calculation after vouchers.
+4. Reproduce on the same JDK, dependencies, and data.
+5. Fix code or update spec/tests if the expectation source changed.
 
-Không nên xóa test chỉ để build xanh. Nếu test oracle sai, phải có căn cứ độc lập để sửa kỳ vọng.
+Never delete tests merely to turn a build green. If the test oracle is wrong, obtain an independent basis before changing expectations.
 
-### 4.2. Trường hợp Gradle không khởi chạy test
+### 4.2. Gradle Failed to Start Tests
 
-Log giả định:
+Hypothetical log:
 
 ```text
 FAILURE: Build failed with an exception.
@@ -206,43 +206,43 @@ BUILD FAILED
 Task :test was not executed.
 ```
 
-Đây là **ERROR/INCOMPLETE**, không phải bằng chứng unit test thất bại. Cần xem:
+This is **ERROR/INCOMPLETE**, not evidence of unit test failures. Inspect:
 
-- Kết nối CI tới repository và DNS/proxy.
-- Credential, token hoặc quyền truy cập.
-- Dependency cache và trạng thái mirror.
-- Plugin/version có tồn tại và tương thích không.
-- Job có chạy đúng môi trường và JDK được yêu cầu không.
+- CI connectivity to the repository and DNS/proxy.
+- Credentials, tokens, or access permissions.
+- Dependency caches and mirror health.
+- Whether the plugin/version exists and is compatible.
+- Whether the job runs in the expected environment and JDK.
 
-Nếu lỗi chỉ xảy ra trên runner CI nhưng máy phát triển chạy được, vẫn không nên mặc định “CI sai”. Phải so sánh cấu hình và dependency lock/version. Mục tiêu là xác định vì sao **môi trường kiểm tra không tái hiện được**.
+If the error occurs only on CI runners while local works, do not assume "CI is wrong." Compare configurations and dependency locks/versions. The goal is finding why **the check environment is non-reproducible**.
 
-### 4.3. Một số lệnh chẩn đoán hữu ích
+### 4.3. Useful Diagnostic Commands
 
-Các lệnh sau là ví dụ Gradle; chỉ dùng khi dự án có cấu hình tương ứng:
+The following commands are Gradle examples; use only when configured in your project:
 
 ```bash
-# Chạy test và hiển thị log chi tiết hơn
+# Run tests with more detailed logging
 ./gradlew test --info
 
-# Chạy một lớp test cụ thể
+# Run a specific test class
 ./gradlew test --tests "com.example.shipping.ShippingFeePolicyTest"
 
-# Chạy lại task test sau khi xác minh nguyên nhân transient
+# Re-run the test task after verifying a transient cause
 ./gradlew test --rerun-tasks
 
-# Kiểm tra các task được build khai báo
+# Inspect declared build tasks
 ./gradlew tasks --all
 ```
 
-Trên Windows có thể dùng `gradlew.bat`. `--rerun-tasks` yêu cầu Gradle thực hiện lại task thay vì dựa vào trạng thái up-to-date; nó **không tự sửa lỗi** và không nên dùng lặp lại vô hạn để che một test không ổn định.
+On Windows, use `gradlew.bat`. `--rerun-tasks` forces Gradle to re-execute tasks instead of relying on up-to-date checks; it **does not fix bugs on its own** and must not be looped endlessly to mask an unstable test.
 
-Lệnh `--info` giúp có thêm chi tiết, nhưng log có thể chứa đường dẫn nội bộ hoặc thông tin nhạy cảm tùy plugin. Trước khi chia sẻ ra ngoài, cần loại bỏ token, password và dữ liệu bí mật.
+`--info` surfaces extra details, though logs may expose internal paths or sensitive data depending on plugins. Scrub tokens, passwords, and confidential data before sharing externally.
 
-## 5. Ví dụ 2: Checkstyle tìm thấy vi phạm hay không thể chạy?
+## 5. Example 2: Did Checkstyle Find a Violation or Fail to Run?
 
-Hai trường hợp có vẻ giống nhau nếu chỉ nhìn dấu đỏ ở job style.
+Both cases can look identical if you only glance at a red style job.
 
-### 5.1. Checkstyle chạy và báo vi phạm
+### 5.1. Checkstyle Ran and Reported a Violation
 
 ```text
 [ant:checkstyle] [WARN] ShippingQuotePolicy.java:24:
@@ -251,9 +251,9 @@ Checkstyle violations found: 1
 BUILD FAILED
 ```
 
-Nếu rule đang được áp dụng là bắt buộc, đây là **FAILED**: công cụ đã quét và phát hiện tên không tuân quy ước. Có thể đổi tên, hoặc review xem rule có ngoại lệ được phép không.
+If the active rule is mandatory, this is **FAILED**: the tool scanned and detected a naming violation. Either rename or review whether a policy-approved exception applies.
 
-### 5.2. Checkstyle không đọc được cấu hình
+### 5.2. Checkstyle Failed to Read Configuration
 
 ```text
 Could not load configuration:
@@ -263,27 +263,27 @@ Task :checkstyleMain FAILED
 No source files were analyzed.
 ```
 
-Đây là **ERROR**, vì không có phân tích mã hợp lệ. Không thể nói “0 vi phạm”. Cần kiểm tra:
+This is **ERROR**, because no valid code analysis occurred. You cannot claim "0 violations." Check:
 
-- Tệp cấu hình có được commit và nằm đúng đường dẫn?
-- Build đang chạy ở đúng working directory?
-- Cấu hình được tham chiếu theo đường dẫn tương đối hay tuyệt đối?
-- Phiên bản plugin có tương thích với cấu hình?
-- Tệp có quyền đọc và encoding phù hợp không?
+- Was the config file committed at the right path?
+- Is the build running from the expected working directory?
+- Is the config referenced via relative or absolute path?
+- Is the plugin version compatible with the config?
+- Does the file have read permissions and valid encoding?
 
-### 5.3. Không tìm thấy file có thể là PASS hay INCONCLUSIVE?
+### 5.3. Can Zero Files Found Be PASS or INCONCLUSIVE?
 
-Điều này phụ thuộc phạm vi dự kiến:
+It depends on expected scope:
 
-- Nếu module được phép không có mã Java và policy cho phép, scan hoàn tất với **0 tệp trong phạm vi hợp lệ** có thể là PASS kèm số lượng tệp bằng 0.
-- Nếu module bắt buộc phải có mã Java mà glob sai nên công cụ không quét tệp nào, kết quả phải là INCONCLUSIVE/ERROR hoặc FAIL theo policy.
-- Nếu một thư mục bị loại trừ có chủ ý, cần ghi rõ phạm vi loại trừ và lý do.
+- If a module is permitted to have no Java code and policy allows it, a completed scan of **0 valid-scope files** can be PASS with count 0.
+- If a module must contain Java code yet a broken glob causes zero scanned files, the result must be INCONCLUSIVE/ERROR or FAIL per policy.
+- If a directory is excluded intentionally, record the exact exclusion scope and rationale.
 
-**Phạm vi quét là một phần của bằng chứng.** “Không có vi phạm” chỉ có ý nghĩa khi nhóm biết công cụ đã xem những gì.
+**Scan scope is part of the evidence.** "Zero violations" is meaningful only when the team knows what the tool actually inspected.
 
-## 6. Ví dụ 3: scanner không tìm thấy lỗ hổng hay không truy cập được nguồn dữ liệu?
+## 6. Example 3: Did the Scanner Find Zero Vulnerabilities or Fail to Reach Its Data Source?
 
-Một dependency scanner có thể hoàn tất thành công và báo:
+A dependency scanner can complete successfully and report:
 
 ```text
 Dependencies scanned: 86
@@ -291,9 +291,9 @@ Confirmed findings above configured severity: 0
 Scan status: completed
 ```
 
-Đây là bằng chứng không tìm thấy phát hiện vượt ngưỡng **theo phiên bản scanner, rule, advisory database và dependency scope đã dùng**. Nó không chứng minh không có lỗ hổng nào tồn tại.
+This is evidence of zero findings above the threshold **under the scanner version, rules, advisory database, and dependency scope used**. It does not prove zero vulnerabilities exist anywhere.
 
-Một log khác:
+Another log:
 
 ```text
 Failed to update vulnerability database.
@@ -301,117 +301,117 @@ Authentication to advisory service failed.
 Scan aborted before dependency analysis.
 ```
 
-Đây là **ERROR**. Danh sách phát hiện rỗng nếu có không thể được coi là “0 lỗ hổng”, bởi scan chưa hoàn tất.
+This is **ERROR**. An empty findings list, if present, cannot be read as "0 vulnerabilities," because the scan never finished.
 
-Người review gate nên xem ít nhất:
+Gate reviewers should inspect at least:
 
-- Scan có kết thúc với trạng thái hoàn tất không?
-- Có bao nhiêu dependency được phân tích?
-- Có dependency nào bị bỏ qua hoặc không phân giải được?
-- Database/rule version và thời điểm cập nhật?
-- Mức severity nào đang chặn gate?
-- Có exception/waiver nào, phạm vi và hạn hiệu lực?
-- Báo cáo có gắn với đúng commit và artifact chuẩn bị phát hành không?
+- Did the scan finish with completed status?
+- How many dependencies were analyzed?
+- Were any dependencies skipped or unresolved?
+- What are the database/rule versions and last-updated timestamp?
+- Which severity level blocks the gate?
+- Are there any exceptions/waivers, with scope and expiration?
+- Does the report match the exact commit and artifact queued for release?
 
-## 7. Timeout: kiểm tra chậm hay môi trường bị treo?
+## 7. Timeouts: Slow Check or Hung Environment?
 
-Timeout là trường hợp dễ phân loại nhầm. Một test chạy 15 phút thay vì 2 phút có thể do:
+Timeouts are easy to misclassify. A test taking 15 minutes instead of 2 minutes may stem from:
 
-- Một vòng lặp hoặc truy vấn gây suy giảm hiệu năng sau thay đổi.
-- Test chờ deadlock hoặc race.
-- Database thử đang quá tải.
-- Runner CI bị thiếu CPU/RAM.
-- Dịch vụ phụ thuộc không phản hồi.
-- Timeout cấu hình thấp hơn thời gian hợp lệ của bộ test.
+- A loop or query causing performance regression after the change.
+- Test waiting on a deadlock or race condition.
+- Overloaded test database.
+- CI runner starved of CPU/RAM.
+- Unresponsive dependent service.
+- Configured timeout lower than valid suite runtime.
 
-Không nên tự động gán mọi timeout thành lỗi hạ tầng, cũng không nên gán mọi timeout thành lỗi code.
+Do not automatically label every timeout an infrastructure error, nor automatically blame application code.
 
-### 7.1. Dùng bằng chứng để phân biệt
+### 7.1. Use Evidence to Distinguish
 
-| Dấu hiệu | Giả thuyết cần kiểm tra | Bằng chứng tiếp theo |
+| Symptom | Hypothesis to Test | Next Evidence |
 | --- | --- | --- |
-| Timeout xuất hiện sau thay đổi truy vấn, lặp lại ở runner ổn định | Có thể là regression hiệu năng | So execution plan, số dòng, profiling và baseline |
-| Nhiều job không liên quan cùng timeout trên một runner | Có thể là vấn đề runner | CPU, RAM, disk, network và lịch sử runner |
-| Test chờ một latch không bao giờ được giải phóng | Có thể là lỗi đồng thời hoặc setup test | Thread dump, timeout của latch, đường cleanup |
-| Test chờ database không sẵn sàng | Có thể là dependency/fixture | Health check, log container, thời điểm khởi động |
-| Chỉ một lần timeout, các lần sau đạt | Có thể là nhiễu transient hoặc race hiếm | Giữ log lần lỗi, lặp có kiểm soát, không xóa dấu vết |
-| Timeout chỉ xảy ra với dữ liệu lớn | Có thể là vấn đề độ phức tạp/tài nguyên | So workload, kích thước payload và profiling |
+| Timeout appears after query change, repeats on stable runners | Possible performance regression | Compare execution plans, row counts, profiling, and baseline |
+| Multiple unrelated jobs time out on one runner | Possible runner issue | CPU, RAM, disk, network, and runner history |
+| Test waits on a latch never released | Possible concurrency bug or test setup error | Thread dump, latch timeouts, cleanup paths |
+| Test waits on unready database | Possible dependency/fixture issue | Health checks, container logs, startup timing |
+| Single timeout, subsequent runs pass | Possible transient noise or rare race | Preserve failure logs, controlled repetition, do not erase traces |
+| Timeout occurs only on large data | Possible complexity/resource issue | Compare workloads, payload sizes, and profiling |
 
-### 7.2. Không tăng timeout để che triệu chứng
+### 7.2. Do Not Raise Timeouts to Hide Symptoms
 
-Nếu một test trước đây chạy 3 giây, nay mất 90 giây, nâng timeout từ 60 lên 180 giây có thể làm pipeline xanh nhưng che regression. Cần xác định **mốc thời gian mong đợi** và workload. Tăng timeout có thể hợp lý nếu môi trường mới chậm hơn có căn cứ, nhưng phải ghi lý do và xem guardrail hiệu năng liên quan.
+If a test previously took 3 seconds and now takes 90 seconds, raising the timeout from 60 to 180 seconds might turn the pipeline green while masking a regression. Establish **expected runtime bounds** and workloads. Raising timeouts can be valid if a new environment is demonstrably slower, yet document the reason and watch related performance guardrails.
 
-### 7.3. Test flaky và retry
+### 7.3. Flaky Tests and Retries
 
-Một test lúc xanh lúc đỏ có thể do race, dữ liệu chia sẻ, đồng hồ thật hoặc dependency không ổn định. Chạy lại một lần giúp thu thập bằng chứng, nhưng **lần chạy lại xanh không xóa kết quả thất bại ban đầu**.
+A test flipping green and red can stem from races, shared data, wall-clock dependencies, or unstable dependencies. Re-running once helps gather evidence, yet **a green retry never erases the initial failure**.
 
-Chính sách tốt cần:
+Good policy requires:
 
-- Giữ report và log của lần chạy đầu.
-- Ghi rõ số lần retry và kết quả từng lần.
-- Phân loại test flaky và giao chủ sở hữu khắc phục.
-- Đặt thời hạn xử lý test bị quarantine.
-- Không cho phép retry vô hạn để biến mọi job thành xanh.
-- Với test quan trọng, quy định kết quả không ổn định vẫn làm gate INCOMPLETE/BLOCKED cho tới khi có đánh giá.
+- Preserving reports and logs from the first run.
+- Recording retry counts and each attempt's result.
+- Triaging flaky tests and assigning remediation owners.
+- Setting deadlines on quarantined tests.
+- Disallowing unlimited retries to turn every job green.
+- For critical tests, keeping unstable results as INCOMPLETE/BLOCKED until reviewed.
 
-## 8. Chẩn đoán lỗi theo cây quyết định
+## 8. Diagnosing Failures via a Decision Tree
 
-Khi một bước gate báo đỏ, có thể đi theo trình tự:
+When a gate step turns red, follow a structured path:
 
 ```mermaid
 flowchart TD
-    A["Check báo không thành công"] --> B{"Công cụ có khởi chạy?"}
-    B -- "Không" --> C["ERROR: kiểm tra cấu hình, dependency, runner, quyền"]
-    B -- "Có" --> D{"Đã xử lý hết phạm vi và tạo report hợp lệ?"}
-    D -- "Không" --> E["INCOMPLETE: timeout, hủy, thiếu report, thiếu test"]
-    D -- "Có" --> F{"Có phát hiện hoặc assertion thất bại?"}
-    F -- "Có" --> G["FAILED: xác định rule/test và hành vi vi phạm"]
-    F -- "Không" --> H["PASSED: xác nhận scope và cấu hình"]
-    C --> I["Khôi phục môi trường rồi chạy lại"]
+    A["Check reports non-success"] --> B{"Did the tool start?"}
+    B -- "No" --> C["ERROR: check config, dependencies, runner, permissions"]
+    B -- "Yes" --> D{"Did it process full scope and produce a valid report?"}
+    D -- "No" --> E["INCOMPLETE: timeout, cancelled, missing report, missing tests"]
+    D -- "Yes" --> F{"Any finding or assertion failure?"}
+    F -- "Yes" --> G["FAILED: identify violated rule/test and behavior"]
+    F -- "No" --> H["PASSED: verify scope and configuration"]
+    C --> I["Restore environment and re-run"]
     E --> I
-    G --> J["Sửa code hoặc xác minh test oracle/policy"]
-    I --> K["Lưu bằng chứng của lần chạy mới"]
+    G --> J["Fix code or verify test oracle/policy"]
+    I --> K["Preserve evidence from new run"]
     J --> K
 ```
 
-Cây này giúp tránh bước nhảy từ **“job đỏ”** sang **“code sai”**. Tuy nhiên, nếu công cụ không chạy vì cấu hình trong chính PR vừa sửa, trách nhiệm có thể thuộc thay đổi code/build configuration. Phân loại ERROR nói về **loại kết quả kiểm tra**, không tự động miễn trách nhiệm cho thay đổi.
+This tree prevents jumping straight from **"red job"** to **"broken code."** However, if the tool failed to start because of a build configuration edit in the PR itself, responsibility can still lie with the PR. Classifying as ERROR describes the **type of check result**, without automatically absolving the change.
 
-## 9. Chẩn đoán bằng chứng: log, report, exit code và phạm vi
+## 9. Diagnosing Evidence: Logs, Reports, Exit Codes, and Scope
 
-Một exit code khác 0 chỉ cho biết lệnh kết thúc theo cách công cụ xem là không thành công. Nguyên nhân cụ thể phụ thuộc công cụ và cấu hình.
+A non-zero exit code only means the command ended in a way the tool deems unsuccessful. Exact causes depend on the tool and config.
 
-| Bằng chứng | Có thể cho biết | Không nên suy diễn |
+| Evidence | What It Can Show | What Not to Infer |
 | --- | --- | --- |
-| Exit code `1` từ Gradle | Một hoặc nhiều task/build thất bại | Chắc chắn unit test assertion sai |
-| Test XML report có `<failure>` | Test cụ thể có assertion failure | Toàn bộ code có bug ngoài test đó |
-| Test XML report có `<error>` | Test có lỗi thực thi, fixture hoặc exception không xử lý | Chắc chắn assertion mong đợi sai |
-| Checkstyle report có vi phạm và file/dòng | Rule đã phát hiện vi phạm | Toàn bộ module có chất lượng thấp |
-| Không có report | Có thể chưa chạy, bị ngắt hoặc không xuất report | Không có phát hiện |
-| Scanner report hoàn tất, scope rõ | Kết quả scan theo rule/database đã dùng | Không có lỗ hổng nào trong hệ thống |
-| Log `Task was skipped` | Task không chạy theo điều kiện | Task đạt |
-| Log `No tests found` | Discovery không tìm thấy test | Bộ test đã đạt |
+| Gradle exit code `1` | One or more tasks/builds failed | That a unit test assertion definitely failed |
+| Test XML report has `<failure>` | Specific test had an assertion failure | That the rest of the code is buggy outside that test |
+| Test XML report has `<error>` | Test had an execution error, fixture error, or unhandled exception | That the expected assertion is definitely wrong |
+| Checkstyle report lists violations and file/line | Rules detected violations | That the whole module has poor quality |
+| Missing report | May not have run, aborted, or failed to emit report | Zero findings |
+| Completed scanner report, clear scope | Scan results under used rules/database | That zero vulnerabilities exist in the system |
+| Log `Task was skipped` | Task did not run per condition | Task passed |
+| Log `No tests found` | Discovery found zero tests | Test suite passed |
 
-### 9.1. Mỗi check nên có “hợp đồng thực thi”
+### 9.1. Every Check Should Have an "Execution Contract"
 
-Để tránh mơ hồ, mô tả một check nên ghi:
+To avoid ambiguity, a check definition should state:
 
-- **Mục đích:** rủi ro hoặc quy tắc được kiểm tra.
-- **Lệnh/cấu hình:** task, plugin, phiên bản, rule set.
-- **Phạm vi:** module, tệp, test suite, dependency hoặc môi trường.
-- **Điều kiện hoàn tất:** thế nào là đã chạy đủ và report hợp lệ.
-- **Điều kiện PASS/FAIL:** finding nào chặn gate, finding nào chỉ cảnh báo.
-- **Điều kiện ERROR:** thiếu credential, dependency, runner hoặc report.
-- **Timeout và retry:** giới hạn, số lần, cách giữ kết quả ban đầu.
-- **Chủ sở hữu:** nhóm xử lý lỗi code và nhóm xử lý hạ tầng.
-- **Ngoại lệ:** ai phê duyệt, phạm vi, hạn sử dụng và bằng chứng thay thế.
+- **Purpose:** risk or rule verified.
+- **Command/config:** task, plugin, version, ruleset.
+- **Scope:** modules, files, test suites, dependencies, or environment.
+- **Completion criteria:** what counts as full execution and a valid report.
+- **PASS/FAIL criteria:** which findings block the gate vs. warn.
+- **ERROR criteria:** missing credentials, dependencies, runners, or reports.
+- **Timeouts and retries:** bounds, attempt limits, and preserving initial outcomes.
+- **Owners:** team handling code failures vs. infrastructure failures.
+- **Exceptions:** approver, scope, expiration, and replacement evidence.
 
-Một check có hợp đồng thực thi rõ giúp người phát triển biết **cần sửa mã, sửa cấu hình hay khôi phục môi trường**.
+A check with a clear execution contract tells developers **whether to fix code, fix configuration, or restore the environment**.
 
-## 10. Ví dụ Java: biểu diễn kết quả kiểm tra và quyết định gate
+## 10. Java Example: Representing Check Outcomes and Gate Decisions
 
-Để tránh gộp mọi trạng thái thành một Boolean, có thể biểu diễn trạng thái của từng bước bằng enum. Đây là **mô hình học tập**, không phải API của Gradle hay một nền tảng CI cụ thể.
+To avoid collapsing all states into a single boolean, represent each step's status with an enum. This is a **learning model**, not an API from Gradle or any specific CI platform.
 
-Tệp `CheckResult.java`:
+File `CheckResult.java`:
 
 ```java
 package com.example.qualitygate;
@@ -447,7 +447,7 @@ public record CheckResult(
 }
 ```
 
-Một quyết định tổng hợp đơn giản:
+A simple aggregated decision:
 
 ```java
 package com.example.qualitygate;
@@ -480,7 +480,7 @@ public final class QualityGate {
             switch (check.status()) {
                 case FAILED -> hasRequiredFailure = true;
                 case PASSED, WAIVED -> {
-                    // WAIVED chỉ được tạo sau quy trình phê duyệt hợp lệ.
+                    // WAIVED may only be created after a valid approval workflow.
                 }
                 case NOT_STARTED, RUNNING, ERROR, TIMED_OUT,
                      SKIPPED, CANCELLED, INCONCLUSIVE ->
@@ -499,18 +499,18 @@ public final class QualityGate {
 }
 ```
 
-Mô hình này cố ý giữ một số quy tắc:
+This model intentionally enforces a few rules:
 
-- Check không bắt buộc không ảnh hưởng quyết định tổng hợp.
-- Một check bắt buộc FAILED làm gate BLOCKED.
-- Không có failure nhưng check bắt buộc chưa có bằng chứng hoàn chỉnh làm gate INCOMPLETE.
-- Chỉ PASSED hoặc WAIVED mới được coi là hoàn tất theo mô hình này.
+- Optional checks do not alter the aggregated decision.
+- A mandatory check with `FAILED` turns the gate `BLOCKED`.
+- With zero failures yet an incomplete mandatory check, the gate becomes `INCOMPLETE`.
+- Only `PASSED` or `WAIVED` count as satisfied in this model.
 
-**Giới hạn quan trọng:** mã minh họa chưa xác thực waiver, người phê duyệt, hạn hiệu lực, trạng thái WAIVED có được dùng cho check cụ thể không, hay một check có được phép optional không. Hệ thống thật phải kiểm tra các điều kiện đó ở lớp chính sách trước khi tạo kết quả WAIVED. Không nên để bất kỳ job nào tự đổi trạng thái thành WAIVED chỉ bằng cách thêm một nhãn.
+**Important limitation:** this sample code does not validate waivers, approvers, expirations, whether `WAIVED` is permitted for a given check, or whether a check is allowed to be optional. Real systems must enforce those rules in a policy layer before creating a `WAIVED` result. Never allow arbitrary jobs to flip themselves to `WAIVED` merely by adding a tag.
 
-### 10.1. Kiểm thử quy tắc gate
+### 10.1. Testing Gate Rules
 
-Tệp `QualityGateTest.java` dùng JUnit 5:
+File `QualityGateTest.java` using JUnit 5:
 
 ```java
 package com.example.qualitygate;
@@ -582,168 +582,168 @@ class QualityGateTest {
 }
 ```
 
-Test cuối chỉ xác nhận quyết định tổng hợp là BLOCKED; một báo cáo chi tiết tốt vẫn phải giữ cả **finding đã xác nhận** và **check bị lỗi thực thi** để không làm mất nguyên nhân thứ hai. Có thể bổ sung một cấu trúc kết quả giàu thông tin hơn để hiển thị nhiều trạng thái đồng thời, thay vì chỉ trả một enum.
+The last test only confirms the aggregate decision is `BLOCKED`; a good detailed report must still retain both **confirmed findings** and **execution errors** so the second cause is not lost. You can extend the return structure to surface multiple concurrent states instead of returning only a single enum.
 
-## 11. Waiver và bỏ qua kiểm tra có kiểm soát
+## 11. Waivers and Controlled Check Exemptions
 
-Có lúc một check không thể chạy ngay: dịch vụ scanner bảo trì, runner mất khả năng kết nối hoặc test môi trường chưa được dựng. Với rủi ro thấp, nhóm có thể cần cơ chế ngoại lệ tạm thời. Với rủi ro cao, việc thiếu bằng chứng có thể buộc PR chờ.
+Sometimes a check cannot run immediately: a scanner service is under maintenance, runners lose connectivity, or a test environment is not ready. For low risks, teams may need a temporary exception mechanism. For high risks, missing evidence may force the PR to wait.
 
-**Waiver không phải cách biến lỗi thành PASS.** Nó là một quyết định có trách nhiệm chấp nhận rủi ro còn lại trong phạm vi cụ thể.
+**A waiver is not a way to turn an error into PASS.** It is an accountable decision accepting residual risk within a defined scope.
 
-Một bản ghi waiver nên có:
+A waiver record should contain:
 
-| Trường | Ví dụ minh họa |
+| Field | Illustrative Example |
 | --- | --- |
-| Check được miễn | `dependency-scan` |
-| Lý do | Dịch vụ advisory đang bảo trì, scan chưa thể hoàn tất |
-| Phạm vi | Một PR/commit hoặc branch cụ thể |
-| Người phê duyệt | Người có quyền theo chính sách bảo mật |
-| Hạn hiệu lực | Một mốc ngày/giờ rõ ràng |
-| Bằng chứng thay thế | Report scan gần nhất, lockfile và review thay đổi dependency |
-| Việc cần làm tiếp | Chạy lại scan khi dịch vụ khôi phục |
-| Điều kiện thu hồi | Phát hiện dependency mới hoặc waiver hết hạn |
+| Exempted check | `dependency-scan` |
+| Rationale | Advisory service under maintenance; scan cannot complete |
+| Scope | A specific PR/commit or branch |
+| Approver | Person authorized under security policy |
+| Expiration | Explicit date/time milestone |
+| Replacement evidence | Most recent scan report, lockfile, and manual dependency diff review |
+| Follow-up action | Re-run scan once service recovers |
+| Revocation trigger | New dependency detected or waiver expires |
 
-Waiver phải **hẹp và có thời hạn**. Không nên dùng một ngoại lệ vô thời hạn cho toàn repository chỉ vì một runner gặp sự cố trong một buổi.
+Waivers must be **narrow and time-bound**. Never grant an indefinite repository-wide exception just because a runner failed for one afternoon.
 
-### 11.1. Không phải mọi bước SKIPPED đều là waiver
+### 11.1. Not Every SKIPPED Step Is a Waiver
 
-Có ba tình huống khác nhau:
+Three distinct cases exist:
 
-- **Không áp dụng theo policy:** ví dụ load test chuyên sâu chỉ chạy trước phát hành, không bắt buộc ở PR thường.
-- **Bị bỏ qua ngoài dự kiến:** điều kiện job sai, tag không khớp hoặc pipeline cấu hình thiếu.
-- **Được miễn có phê duyệt:** có waiver với người chịu trách nhiệm và hạn hiệu lực.
+- **Not applicable per policy:** e.g., deep load tests run only pre-release, not mandatory on ordinary PRs.
+- **Unexpectedly skipped:** broken job conditions, mismatched tags, or misconfigured pipeline.
+- **Approved waiver:** backed by a waiver with an accountable owner and expiration.
 
-Chỉ tình huống đầu là bỏ qua bình thường. Tình huống thứ hai là lỗi pipeline hoặc INCOMPLETE. Tình huống thứ ba là quyết định chấp nhận rủi ro có thể kiểm tra lại.
+Only the first is a normal skip. The second is a pipeline bug or INCOMPLETE. The third is an auditable risk-acceptance decision.
 
-## 12. Phân công xử lý theo loại lỗi
+## 12. Routing Remediation by Failure Category
 
-Khi gate phân loại đúng, việc giao xử lý cũng chính xác hơn.
+When the gate classifies properly, assigning work becomes accurate too.
 
-| Loại kết quả | Chủ sở hữu thường phù hợp | Hành động |
+| Outcome Type | Typically Appropriate Owner | Action |
 | --- | --- | --- |
-| Test assertion thất bại do hành vi code | Nhóm phát triển tính năng | Kiểm tra hợp đồng, sửa code/test và thêm regression |
-| Checkstyle/formatter phát hiện vi phạm | Tác giả PR hoặc nhóm duy trì quy ước | Sửa style hoặc xin ngoại lệ đúng policy |
-| Static analyzer finding đã xác nhận | Chủ sở hữu mã và reviewer chuyên môn | Đánh giá severity, sửa hoặc waiver |
-| Compiler lỗi do source | Nhóm phát triển | Sửa kiểu, API hoặc cú pháp |
-| Plugin/dependency repository không truy cập được | Nhóm build/CI hoặc hạ tầng | Khôi phục repository, cache, credential và runner |
-| Scanner không truy cập advisory service | Nhóm bảo mật/hạ tầng công cụ | Khôi phục nguồn dữ liệu, chạy lại scan |
-| Database integration không khởi động | Nhóm CI/test infrastructure cùng nhóm sở hữu DB test | Kiểm tra container, migration, credential và health |
-| Timeout có dấu hiệu regression | Nhóm phát triển + người phụ trách hiệu năng | Profiling, so baseline, xác định tải và môi trường |
-| Test flaky | Chủ sở hữu test và nhóm liên quan | Tìm race/timing, cô lập dữ liệu, sửa đồng bộ |
-| Không có report hoặc test discovery rỗng | Chủ sở hữu build/test configuration | Kiểm tra glob, task wiring và điều kiện bắt buộc |
+| Test assertion failure on code behavior | Feature development team | Check contract, fix code/test, add regression |
+| Checkstyle/formatter violation | PR author or convention maintainers | Fix style or request policy-compliant exception |
+| Confirmed static analyzer finding | Code owner and specialist reviewer | Assess severity, fix, or waive |
+| Compiler error in source | Development team | Fix types, APIs, or syntax |
+| Plugin/dependency repository unreachable | Build/CI or infrastructure team | Restore repository, cache, credentials, and runners |
+| Scanner cannot reach advisory service | Security/tool infrastructure team | Restore data source, re-run scan |
+| Database integration fails to start | CI/test-infra team plus test DB owners | Check containers, migrations, credentials, and health |
+| Timeout showing regression signs | Development team + performance owner | Profile, compare baseline, verify load and environment |
+| Flaky test | Test owner and related team | Find race/timing, isolate data, fix synchronization |
+| Missing report or empty test discovery | Build/test configuration owners | Check globs, task wiring, and mandatory conditions |
 
-Bảng này nói về **chủ sở hữu thường phù hợp**, không phải quy định rằng chỉ một nhóm được phép điều tra. Một lỗi DB integration có thể do migration trong PR; nhóm CI và nhóm tính năng cần phối hợp dựa trên log và thay đổi thực tế.
+This table indicates **typically appropriate owners**, not a rule restricting who may investigate. A DB integration failure might stem from a PR migration; CI and feature teams must coordinate based on logs and actual changes.
 
-## 13. Một quy trình xử lý khi quality gate báo đỏ
+## 13. Workflow When a Quality Gate Turns Red
 
-### Bước 1 — Giữ nguyên bằng chứng của lần chạy đầu
+### Step 1 — Preserve First-Run Evidence
 
-Lưu log, test report, scan report, commit SHA, phiên bản JDK, Gradle/plugin và cấu hình. Không xóa dấu vết bằng cách chạy lại ngay rồi chỉ giữ lần xanh.
+Save logs, test reports, scan reports, commit SHA, JDK version, Gradle/plugin versions, and configuration. Never erase traces by re-running immediately and keeping only the green run.
 
-### Bước 2 — Xác định bước đã thực thi đến đâu
+### Step 2 — Determine How Far Execution Got
 
-Hỏi: tool đã khởi chạy chưa? Đã quét đúng phạm vi chưa? Có test nào thực sự chạy không? Có report hợp lệ không? Job timeout hay bị cancel?
+Ask: did the tool start? Did it scan the right scope? Did any tests actually run? Is there a valid report? Did the job time out or get cancelled?
 
-### Bước 3 — Phân loại FAILED, ERROR, INCOMPLETE
+### Step 3 — Classify FAILED, ERROR, INCOMPLETE
 
-Nếu có finding/test failure, đọc bằng chứng của nó. Nếu tool không chạy, xác định cấu hình, runner, dependency, quyền và dịch vụ ngoài. Nếu trạng thái chưa rõ, giữ INCOMPLETE cho tới khi đủ thông tin.
+If findings/test failures exist, read their evidence. If the tool failed to run, inspect configuration, runners, dependencies, permissions, and external services. If status remains unclear, keep it INCOMPLETE until enough information exists.
 
-### Bước 4 — Giao đúng chủ sở hữu
+### Step 4 — Assign to the Right Owner
 
-Không yêu cầu tác giả đổi logic chỉ để chữa lỗi repository timeout. Cũng không giao cho hạ tầng sửa assertion sai ở một ca nghiệp vụ. Nếu cả hai cùng tồn tại, mở hai việc có liên kết.
+Do not ask an author to change business logic to cure a repository timeout. Nor assign infrastructure engineers to fix a business assertion bug. If both coexist, open two linked issues.
 
-### Bước 5 — Khôi phục và chạy lại có kiểm soát
+### Step 5 — Recover and Re-Run Under Control
 
-Sau khi sửa môi trường, chạy lại **cùng commit và cùng cấu hình** nếu có thể so sánh. Nếu đã đổi mã, ghi rõ commit mới. Với test flaky, giữ kết quả ban đầu và số lần retry.
+After fixing the environment, re-run the **exact same commit and configuration** for comparability. If code changed, record the new SHA. For flaky tests, keep the initial result and retry count.
 
-### Bước 6 — Xác minh báo cáo hoàn chỉnh
+### Step 6 — Verify Complete Reporting
 
-Đảm bảo check bắt buộc đã hoàn tất, report đúng commit, đúng phạm vi và đúng phiên bản. Không coi việc job không còn đỏ là đủ nếu test đã bị skip hoặc bị tắt.
+Ensure mandatory checks completed and reports match the exact commit, scope, and versions. Never treat a non-red job as sufficient if tests were skipped or disabled.
 
-### Bước 7 — Đóng vấn đề theo bằng chứng
+### Step 7 — Close Based on Evidence
 
-Ghi rõ đã sửa code, sửa cấu hình, khôi phục môi trường hay chấp thuận waiver. Nếu sự cố có khả năng tái diễn, bổ sung health check, cảnh báo hoặc kiểm thử pipeline.
+Record whether code was fixed, config updated, environment restored, or a waiver approved. If likely to recur, add health checks, alerts, or pipeline tests.
 
-## 14. Những chỉ số giúp đánh giá độ tin cậy của quality gate
+## 14. Metrics to Evaluate Quality Gate Reliability
 
-Chính **hệ thống kiểm tra** cũng cần được theo dõi. Một gate thường đỏ vì runner lỗi sẽ làm nhóm mất niềm tin và tìm cách bỏ qua. Một gate luôn xanh vì các bước quan trọng bị skip cũng nguy hiểm.
+The **checking system itself** needs monitoring. A gate frequently red from broken runners erodes trust and invites bypasses. A gate always green because critical checks get skipped is equally dangerous.
 
-| Chỉ số vận hành gate | Câu hỏi cần trả lời | Cẩn trọng khi diễn giải |
+| Gate Operational Metric | Question to Answer | Caution When Interpreting |
 | --- | --- | --- |
-| Tỷ lệ check hoàn tất | Bao nhiêu lần chạy có kết quả hợp lệ? | Tách theo check và môi trường |
-| Tỷ lệ ERROR/TIMED_OUT | Tool hoặc hạ tầng thường không chạy được đến đâu? | Không tính chúng như lỗi code |
-| Tỷ lệ FAILED đã xác nhận | Có bao nhiêu lần phát hiện vi phạm/test thất bại? | Tách severity, loại rule và số PR |
-| Tỷ lệ flaky test | Test có kết quả không ổn định thế nào? | Giữ lần chạy đầu và lần retry |
-| Thời gian phản hồi gate | Người phát triển chờ bao lâu? | Phân biệt thời gian xếp hàng và thời gian chạy |
-| Tỷ lệ waiver | Có bao nhiêu ngoại lệ được dùng? | Nhiều waiver có thể cho thấy rule hoặc hạ tầng có vấn đề |
-| Tỷ lệ không tìm thấy test | Có task nào chạy mà không thực thi test dự kiến? | Kiểm tra test discovery và scope |
-| Tỷ lệ report thiếu/hỏng | Kết quả có truy vết được không? | Không suy ra không có finding |
+| Check completion rate | How many runs yield valid results? | Segment by check and environment |
+| ERROR/TIMED_OUT rate | How often do tools or infra fail to run? | Do not count these as code defects |
+| Confirmed FAILED rate | How often are violations/test failures caught? | Segment by severity, rule type, and PR count |
+| Flaky test rate | How unstable are test outcomes? | Preserve first run and retry runs |
+| Gate feedback time | How long do developers wait? | Separate queue time from execution time |
+| Waiver rate | How many exceptions are used? | High waivers may signal bad rules or infra |
+| Zero-tests-found rate | Do tasks run without executing expected tests? | Inspect test discovery and scope |
+| Missing/corrupt report rate | Are results traceable? | Never infer zero findings |
 
-Không nên tối ưu gate bằng cách **giảm tỷ lệ đỏ** đơn thuần. Nếu giảm đỏ bằng cách tắt scanner, tăng retry vô hạn hoặc bỏ test, độ tin cậy thực tế giảm.
+Never optimize a gate merely by **lowering the red rate**. Lowering reds by disabling scanners, raising retries indefinitely, or dropping tests reduces real reliability.
 
-### 14.1. Cải thiện độ tin cậy của chính pipeline
+### 14.1. Improving Pipeline Reliability
 
-- Pin phiên bản JDK, build tool và plugin theo chính sách dự án.
-- Cache dependency có kiểm soát, không để cache hỏng làm kết quả mơ hồ.
-- Health check dịch vụ DB, broker, scanner trước bước kiểm tra tương ứng.
-- Tạo report ngay cả khi test thất bại và lưu artifact theo commit.
-- Đặt timeout hợp lý theo baseline; ghi rõ lý do khi thay đổi.
-- Phân biệt job không áp dụng với job bị skip do cấu hình lỗi.
-- Có chủ sở hữu và SLA khôi phục cho các dịch vụ CI quan trọng.
-- Kiểm thử cấu hình pipeline khi thay đổi task, glob hoặc điều kiện chạy.
+- Pin JDK, build tool, and plugin versions per project policy.
+- Cache dependencies carefully; avoid corrupt caches making results ambiguous.
+- Health-check DB, broker, and scanner services before running dependent checks.
+- Generate reports even when tests fail and retain artifacts per commit.
+- Set sensible timeouts from baselines; document rationale when changing them.
+- Distinguish non-applicable jobs from jobs skipped by broken config.
+- Assign owners and recovery SLAs for critical CI services.
+- Test pipeline configurations when changing tasks, globs, or run conditions.
 
-## 15. Những ngộ nhận thường gặp
+## 15. Common Misconceptions
 
-| Ngộ nhận | Vì sao không đúng | Cách xử lý phù hợp |
+| Misconception | Why Incorrect | Appropriate Handling |
 | --- | --- | --- |
-| “CI đỏ nghĩa là code sai.” | Job có thể chưa chạy được | Kiểm tra execution state và report |
-| “Không có report nghĩa là không có finding.” | Tool có thể chưa hoàn tất hoặc không xuất report | Phân loại ERROR/INCOMPLETE |
-| “Exit code 1 luôn là test fail.” | Build tool có thể thất bại ở bước resolve/configure/compile | Đọc task và test report cụ thể |
-| “Scanner trả danh sách rỗng nghĩa là an toàn.” | Scan có thể bị abort hoặc scope rỗng | Xác nhận completed, scope và database |
-| “Retry xanh thì bỏ qua lần đỏ.” | Có thể che flaky/race hoặc lỗi transient | Giữ cả hai kết quả, điều tra nguyên nhân |
-| “Tăng timeout luôn giải quyết vấn đề.” | Có thể che regression hoặc deadlock | So baseline, thread dump, tài nguyên và workload |
-| “SKIPPED cũng gần như PASSED.” | Không có bằng chứng được tạo | Chỉ chấp nhận nếu policy nói rõ không áp dụng |
-| “Có continue-on-error thì vẫn có quality gate.” | Lỗi có thể bị nuốt mà không phân loại | Tổng hợp trạng thái và điều kiện chặn rõ |
-| “Waiver là cách làm xanh pipeline.” | Waiver chấp nhận rủi ro còn lại, không chứng minh đạt | Ghi người duyệt, phạm vi và hạn hiệu lực |
-| “Mọi lỗi môi trường không liên quan tới PR.” | PR có thể làm sai cấu hình build hoặc dependency | Xem thay đổi và nguyên nhân gốc |
-| “Không tìm thấy test là không có test fail.” | Test discovery có thể bị cấu hình sai | Xác nhận số test chạy theo phạm vi mong đợi |
-| “Một gate xanh chứng minh sản phẩm an toàn.” | Gate chỉ bao phủ rule, dữ liệu và môi trường đã định nghĩa | Nêu phạm vi và giới hạn bằng chứng |
+| "Red CI means the code is buggy." | Job may have failed to run | Inspect execution state and reports |
+| "No report means zero findings." | Tool may not have finished or emitted reports | Classify as ERROR/INCOMPLETE |
+| "Exit code 1 is always a test failure." | Build tool can fail during resolve/configure/compile | Read specific task and test reports |
+| "Empty scanner list means safe." | Scan may have aborted or had empty scope | Verify completed status, scope, and database |
+| "Green retry cancels prior red." | May mask flakes/races or transient bugs | Keep both results, investigate root cause |
+| "Raising timeouts always fixes it." | May mask regressions or deadlocks | Compare baselines, thread dumps, resources, workloads |
+| "SKIPPED is basically PASSED." | Zero evidence produced | Accept only if policy explicitly deems inapplicable |
+| "Using continue-on-error still gives a quality gate." | Errors can be swallowed unclassified | Aggregate statuses and clear blocking rules |
+| "Waivers turn the pipeline green." | Waivers accept residual risk, not prove compliance | Record approver, scope, and expiration |
+| "All environment errors are unrelated to PRs." | PR may have broken build config or dependencies | Inspect changes and root cause |
+| "Zero tests found means zero failed tests." | Test discovery may be misconfigured | Verify executed test count matches expected scope |
+| "A green gate proves the product is safe." | Gates only cover defined rules, data, and environments | State scope and evidence limits |
 
-## 16. Bài tập vận dụng
+## 16. Practice Exercise
 
-Một pull request thay đổi module thanh toán Java. Kết quả CI giả định:
+A pull request modifies a Java payment module. Hypothetical CI results:
 
-| Job | Kết quả hiển thị | Chi tiết |
+| Job | Displayed Result | Details |
 | --- | --- | --- |
-| Formatter | PASSED | 42 tệp được kiểm tra |
-| Unit test | FAILED | 86 test chạy, 1 assertion fail ở ca hoàn tiền đúng hạn |
-| Checkstyle | ERROR | Không đọc được `checkstyle.xml`, 0 tệp được phân tích |
-| Database integration | TIMED_OUT | Database container chưa healthy sau thời gian chờ |
-| Dependency scan | PASSED | 74 dependency được scan, không có finding trên ngưỡng chặn |
-| E2E | SKIPPED | Điều kiện job chỉ chạy trên branch phát hành |
+| Formatter | PASSED | 42 files checked |
+| Unit test | FAILED | 86 tests run, 1 assertion failed on timely refund case |
+| Checkstyle | ERROR | Could not read `checkstyle.xml`, 0 files analyzed |
+| Database integration | TIMED_OUT | Database container not healthy within timeout |
+| Dependency scan | PASSED | 74 dependencies scanned, zero findings above blocking threshold |
+| E2E | SKIPPED | Job condition runs only on release branches |
 
-Hãy thực hiện:
+Complete the following:
 
-1. **Phân loại từng job:** đâu là bằng chứng code/test thất bại, đâu là công cụ không chạy được, đâu là không áp dụng theo policy và đâu cần điều tra thêm?
-2. **Đánh giá gate:** PR có thể PASS không? Nêu các kết quả tổng hợp cần hiển thị, kể cả khi có nhiều loại trạng thái cùng tồn tại.
-3. **Xử lý unit test:** cần đọc những thông tin nào để biết assertion fail là bug hay test oracle đã lỗi thời?
-4. **Xử lý Checkstyle:** liệt kê nguyên nhân cấu hình có thể khiến tệp không đọc được và cách xác minh phạm vi quét sau khi sửa.
-5. **Xử lý database timeout:** cần kiểm tra health check, log container, migration, credential và runner thế nào để phân biệt lỗi hạ tầng với regression do PR?
-6. **Đánh giá dependency scan:** vì sao kết quả PASSED vẫn chỉ có ý nghĩa trong phạm vi 74 dependency và rule hiện tại?
-7. **Quyết định về E2E:** SKIPPED có hợp lệ cho loại branch này không? Nếu đây là nhánh bắt buộc E2E thì gate cần phản hồi thế nào?
-8. **Viết báo cáo ngắn:** phân công ai xử lý từng vấn đề và nêu bằng chứng cần có trước khi gate được coi là hoàn tất.
+1. **Classify each job:** which represent code/test failure evidence, which are tools failing to run, which are non-applicable per policy, and which need further investigation?
+2. **Evaluate the gate:** can the PR PASS? List the summary statuses to display even when multiple status types coexist.
+3. **Handle unit test:** which details must you read to tell whether the assertion failure is a bug or an outdated test oracle?
+4. **Handle Checkstyle:** list configuration causes that could make the file unreadable and how to verify scan scope after fixing.
+5. **Handle database timeout:** how do you inspect health checks, container logs, migrations, credentials, and runners to distinguish infrastructure errors from a PR-caused regression?
+6. **Evaluate dependency scan:** why is `PASSED` only meaningful within the scope of those 74 dependencies and current rules?
+7. **Decide on E2E:** is `SKIPPED` valid for this branch type? If this were a branch requiring E2E, how should the gate respond?
+8. **Write a short report:** assign who handles each issue and state what evidence is needed before the gate counts as complete.
 
-**Hướng tự đối chiếu:** unit test đã chạy và có assertion fail nên là FAILED; Checkstyle không phân tích được tệp nên là ERROR; database hết thời gian chờ nên là TIMED_OUT; E2E chỉ được chấp nhận SKIPPED nếu policy nói rõ branch này không yêu cầu chạy. Dependency scan có bằng chứng hoàn tất nhưng chỉ bao phủ 74 dependency và ngưỡng đã cấu hình. Gate không thể PASS khi một check bắt buộc chưa có bằng chứng. Việc sửa assertion không tự giải quyết Checkstyle và DB; các vấn đề phải được theo dõi riêng.
+**Self-check guide:** unit tests ran and failed an assertion, so FAILED; Checkstyle analyzed zero files, so ERROR; database timed out, so TIMED_OUT; E2E is validly SKIPPED only if policy explicitly excludes this branch. Dependency scan completed yet covers only those 74 dependencies and configured thresholds. The gate cannot PASS while any mandatory check lacks evidence. Fixing the assertion does not resolve Checkstyle or the DB; issues must be tracked separately.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **FAILED** nghĩa là kiểm tra đã chạy và phát hiện vi phạm; **ERROR** nghĩa là công cụ không thể hoàn tất việc kiểm tra.
-- **TIMED_OUT, SKIPPED, CANCELLED và INCONCLUSIVE** không phải PASS; phải hiểu lý do và phạm vi.
-- **Không có finding** chỉ có ý nghĩa khi công cụ hoàn tất trên đúng phạm vi và tạo report hợp lệ.
-- **Quality gate tổng hợp các check bắt buộc**; thiếu bằng chứng quan trọng thì không được tuyên bố đạt.
-- **Fail-closed không đồng nghĩa đổ lỗi cho code:** gate có thể INCOMPLETE trong khi hạ tầng chịu trách nhiệm khôi phục.
-- **Waiver phải có người duyệt, phạm vi, lý do và hạn hiệu lực**; không biến ngoại lệ thành đường bỏ qua lâu dài.
-- **Giữ log và report của lần chạy đầu**, đặc biệt với timeout và flaky test; retry chỉ là bước chẩn đoán.
-- **Theo dõi độ tin cậy của pipeline** để chính hệ thống kiểm tra cũng đáng tin cậy.
+- **FAILED** means the check ran and detected violations; **ERROR** means the tool could not complete verification.
+- **TIMED_OUT, SKIPPED, CANCELLED, and INCONCLUSIVE** are not PASS; understand the reason and scope.
+- **Zero findings** is meaningful only when the tool completed over the right scope and emitted a valid report.
+- **Quality gates aggregate mandatory checks**; missing critical evidence precludes declaring pass.
+- **Fail-closed does not mean blaming code:** a gate can be INCOMPLETE while infrastructure owns recovery.
+- **Waivers require an approver, scope, rationale, and expiration**; never turn exceptions into permanent bypasses.
+- **Preserve first-run logs and reports**, especially for timeouts and flaky tests; retries are only diagnostic steps.
+- **Monitor pipeline reliability** so the checking system itself remains trustworthy.
 
-Một cổng chất lượng hữu ích không chỉ trả lời “xanh hay đỏ”. Nó phải cho biết **điều gì đã được kiểm tra, kết quả nào đã được xác nhận, bước nào chưa thể chạy và ai cần xử lý tiếp**. Khi phân biệt đúng kiểm tra thất bại với công cụ không chạy được, nhóm vừa tránh sửa mã sai chỗ vừa không bỏ qua những rủi ro chưa có bằng chứng.
+A useful quality gate answers more than "green or red." It tells you **what was verified, which results are confirmed, which steps could not run, and who needs to act next**. Separating failed checks from tools that could not run prevents fixing the wrong code while preventing unverified risks from slipping through.

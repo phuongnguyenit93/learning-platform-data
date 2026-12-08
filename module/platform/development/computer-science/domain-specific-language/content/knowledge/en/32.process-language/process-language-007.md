@@ -1,10 +1,10 @@
 # Timeout
 
-## 1. Timeout trong DSL quy trình là gì?
+## 1. What is a timeout in a process DSL?
 
-Timeout là giới hạn thời gian cho phép một hoạt động hoặc toàn bộ quy trình tiếp tục thực thi trước khi hệ thống kết thúc, hủy hoặc chuyển trạng thái xử lý. Trong DSL quy trình, timeout giúp bảo đảm một workflow không chờ vô hạn khi service bên ngoài không phản hồi, worker bị treo, queue bị nghẽn hoặc một bước không thể hoàn thành.
+A timeout is the time limit an activity or an entire process is allowed to continue executing before the system terminates, cancels, or transitions processing states. In a process DSL, timeouts ensure a workflow does not wait indefinitely when an external service stops responding, a worker hangs, a queue backs up, or a step cannot finish.
 
-Ví dụ:
+Example:
 
 ~~~text
 workflow approveOrder {
@@ -22,52 +22,52 @@ workflow approveOrder {
 }
 ~~~
 
-Ở đây workflow có thời gian tối đa 10 phút, còn mỗi bước có giới hạn riêng. Nếu bước validate mất hơn 5 giây, engine phải áp dụng chính sách timeout của bước đó. Nếu workflow chạm deadline tổng, các bước chưa hoàn thành cũng phải được xử lý theo quy tắc đã định nghĩa.
+Here the workflow has a maximum duration of 10 minutes, while each step has its own limit. If `validate` takes longer than 5 seconds, the engine must apply that step's timeout policy. If the workflow hits its overall deadline, unfinished steps must also be handled according to defined rules.
 
-Timeout là một phần của semantics thực thi, không chỉ là một tham số cấu hình kỹ thuật. Nó ảnh hưởng tới trạng thái workflow, retry, cancellation, compensation, thông báo lỗi và tính nhất quán của dữ liệu.
+Timeout is part of execution semantics, not just a technical configuration knob. It affects workflow state, retries, cancellation, compensation, error reporting, and data consistency.
 
-## 2. Vì sao workflow cần timeout?
+## 2. Why do workflows need timeouts?
 
-Workflow thường điều phối nhiều hoạt động có thời gian hoàn thành khác nhau:
+Workflows typically coordinate activities with varying completion times:
 
-- Gọi API hoặc microservice.
-- Đọc hoặc ghi database.
-- Chờ message từ queue.
-- Chờ người dùng phê duyệt.
-- Chạy tác vụ nền hoặc batch job.
-- Chờ một event từ hệ thống bên ngoài.
-- Thực hiện bước tính toán hoặc xử lý file.
+- Calling APIs or microservices.
+- Reading from or writing to databases.
+- Waiting for messages from queues.
+- Waiting for human approvals.
+- Running background tasks or batch jobs.
+- Waiting for an event from an external system.
+- Performing computation or file-processing steps.
 
-Nếu không có timeout, một bước có thể chờ mãi. Điều đó có thể giữ worker, connection, lock hoặc tài nguyên khác; làm workflow không bao giờ kết thúc; và khiến các bước phía sau không được thực hiện.
+Without a timeout, a step can wait forever. That can hold workers, connections, locks, or other resources; prevent the workflow from ever ending; and block downstream steps from running.
 
-Timeout giúp:
+Timeouts help:
 
-1. Giới hạn thời gian chiếm dụng tài nguyên.
-2. Ngăn workflow bị mắc kẹt vô thời hạn.
-3. Tạo giới hạn rõ cho trải nghiệm người dùng và SLA.
-4. Phát hiện service chậm hoặc không khả dụng.
-5. Cho phép retry hoặc chuyển sang nhánh xử lý lỗi.
-6. Bảo vệ hệ thống khỏi hàng đợi tác vụ tồn đọng.
-7. Giúp lập kế hoạch deadline cho các bước phụ thuộc.
-8. Cung cấp tín hiệu quan sát và cảnh báo vận hành.
+1. Bound resource occupation time.
+2. Prevent workflows from getting stuck indefinitely.
+3. Establish clear bounds for user experience and SLAs.
+4. Detect slow or unavailable services.
+5. Enable retries or routing to error-handling branches.
+6. Protect the system from backlogged task queues.
+7. Aid deadline planning for dependent steps.
+8. Provide signals for observability and operational alerting.
 
-Timeout không bảo đảm một hoạt động đã dừng ở hệ thống bên ngoài. Nó chỉ cho biết caller không còn chờ kết quả sau một thời điểm. Nếu request đã tới service đích, service đó vẫn có thể tiếp tục xử lý trừ khi có cơ chế cancellation hoặc idempotency riêng.
+A timeout does not guarantee an activity stopped in an external system. It only indicates the caller stopped waiting for a result after a point in time. If the request already reached the target service, that service may continue processing unless a separate cancellation or idempotency mechanism exists.
 
-## 3. Timeout, deadline và duration
+## 3. Timeout, deadline, and duration
 
-Ba khái niệm cần được phân biệt:
+Three concepts must be distinguished:
 
-- **Timeout:** khoảng thời gian tối đa một hoạt động được phép chờ hoặc chạy.
-- **Deadline:** thời điểm tuyệt đối mà hoạt động phải hoàn thành hoặc bị coi là hết hạn.
-- **Duration:** khoảng thời gian được đo hoặc cấu hình, ví dụ 5 giây.
+- **Timeout:** maximum duration an activity is permitted to wait or run.
+- **Deadline:** absolute point in time by which the activity must finish or be considered expired.
+- **Duration:** a measured or configured time span, such as 5 seconds.
 
-Ví dụ, một workflow bắt đầu lúc 09:00 và có timeout 10 phút thì deadline là 09:10. Nếu bước thứ hai bắt đầu lúc 09:08, nó chỉ còn khoảng 2 phút theo deadline workflow, kể cả khi timeout riêng của bước là 5 phút.
+For example, if a workflow starts at 09:00 with a 10-minute timeout, its deadline is 09:10. If the second step starts at 09:08, it only has about 2 minutes remaining under the workflow deadline, even if the step's own timeout is 5 minutes.
 
-Deadline thường phù hợp hơn khi nhiều bước nối tiếp nhau vì nó giới hạn tổng thời gian của cả chuỗi. Nếu mỗi bước chỉ có timeout riêng và mỗi lần retry lại được cấp lại toàn bộ thời gian, tổng thời gian workflow có thể vượt xa dự kiến.
+Deadlines are usually preferable when multiple sequential steps run back-to-back because they bound total duration across the entire chain. If each step only had a relative timeout and each retry received a fresh full timeout, total workflow time could far exceed expectations.
 
 ### 3.1. Relative timeout
 
-Relative timeout được tính từ thời điểm một hoạt động bắt đầu:
+A relative timeout is measured from when an activity begins:
 
 ~~~text
 step callPayment {
@@ -75,11 +75,11 @@ step callPayment {
 }
 ~~~
 
-Mỗi lần bước bắt đầu, engine tạo mốc hết hạn mới theo chính sách của bước. Nếu bước được retry, cần xác định timeout được cấp lại cho từng attempt hay được tính trong một budget tổng.
+Each time the step starts, the engine computes a new expiration according to the step's policy. If the step is retried, it must be specified whether the timeout resets per attempt or draws from a total budget.
 
 ### 3.2. Absolute deadline
 
-Absolute deadline là thời điểm cụ thể:
+An absolute deadline is a specific point in time:
 
 ~~~text
 workflow processClaim {
@@ -87,43 +87,43 @@ workflow processClaim {
 }
 ~~~
 
-Deadline có thể đến từ yêu cầu nghiệp vụ, chẳng hạn hồ sơ phải được xử lý trước ngày hết hạn. Engine cần kiểm tra giá trị deadline hợp lệ và xác định timezone nếu deadline được biểu diễn bằng thời gian lịch.
+Deadlines can come from business requirements, such as a claim needing processing before its expiration date. The engine must validate the deadline value and identify the timezone if the deadline is expressed in calendar time.
 
-### 3.3. Monotonic clock và wall clock
+### 3.3. Monotonic clock and wall clock
 
-Đo elapsed time nên dùng monotonic clock vì đồng hồ hệ thống có thể được đồng bộ hoặc điều chỉnh. Wall clock phù hợp để biểu diễn thời điểm lịch và deadline được lưu bền vững. Engine có thể chuyển deadline wall-clock thành thời lượng còn lại bằng monotonic clock trong lúc process đang chạy.
+Measuring elapsed time should use a monotonic clock because the system wall clock can be synchronized or adjusted. Wall clocks suit representing calendar timestamps and durably persisted deadlines. The engine can convert a wall-clock deadline into remaining duration using a monotonic clock while the process is actively running.
 
-Không nên dùng phép trừ hai timestamp wall-clock làm cơ chế duy nhất để đo timeout trong một tác vụ dài nếu hệ thống có thể thay đổi giờ.
+Do not rely solely on subtracting two wall-clock timestamps to measure timeouts in long-running tasks if the system clock can jump.
 
-## 4. Các phạm vi timeout
+## 4. Timeout scopes
 
-Một workflow có thể có nhiều lớp timeout:
+A workflow can have multiple layers of timeouts:
 
-| Phạm vi | Áp dụng cho | Ví dụ |
+| Scope | Applies to | Example |
 |---|---|---|
-| Workflow timeout | Toàn bộ instance workflow | Quy trình xử lý đơn tối đa 10 phút |
-| Stage timeout | Một nhóm bước hoặc phase | Giai đoạn xác minh tối đa 2 phút |
-| Step timeout | Một bước logic | Validate đơn hàng tối đa 5 giây |
-| Task timeout | Một task hoặc worker execution | Tác vụ tính phí tối đa 30 giây |
-| Attempt timeout | Một lần thực hiện trước retry | Mỗi lần gọi API tối đa 3 giây |
-| Queue timeout | Thời gian chờ được worker nhận | Không chờ queue quá 1 phút |
-| Connection timeout | Thời gian thiết lập kết nối | Mở kết nối tới service tối đa 2 giây |
-| Read/write timeout | Thời gian chờ thao tác I/O | Đọc response tối đa 5 giây |
-| Human task timeout | Thời gian chờ người dùng phản hồi | Chờ phê duyệt tối đa 2 ngày |
+| Workflow timeout | Entire workflow instance | Order fulfillment max 10 minutes |
+| Stage timeout | A group of steps or phase | Verification stage max 2 minutes |
+| Step timeout | A logical step | Validate order max 5 seconds |
+| Task timeout | A task or worker execution | Charge fee task max 30 seconds |
+| Attempt timeout | One execution attempt before retry | Each API call max 3 seconds |
+| Queue timeout | Time waiting to be picked up by a worker | Wait in queue max 1 minute |
+| Connection timeout | Time to establish a connection | Open connection to service max 2 seconds |
+| Read/write timeout | Time waiting on I/O operations | Read response max 5 seconds |
+| Human task timeout | Time waiting for user response | Wait for approval max 2 days |
 
-Các phạm vi này không thay thế lẫn nhau. Một HTTP request có thể có connection timeout và read timeout, trong khi step gọi HTTP đó có một timeout tổng và workflow có deadline lớn hơn.
+These scopes do not replace one another. An HTTP request can have a connection timeout and read timeout, while the step calling that HTTP endpoint has an overall step timeout and the workflow has a larger deadline.
 
-## 5. Kế thừa và ghi đè timeout
+## 5. Timeout inheritance and overriding
 
-DSL cần định nghĩa timeout được kế thừa từ scope cha như thế nào. Một mô hình phổ biến:
+A DSL must define how timeouts are inherited from parent scopes. A common model:
 
-1. Workflow đặt deadline hoặc timeout tổng.
-2. Stage có thể đặt giới hạn nhỏ hơn cho nhóm bước.
-3. Step có thể đặt timeout riêng.
-4. Connector có timeout kỹ thuật cho connection và I/O.
-5. Effective deadline của một hoạt động là giới hạn sớm nhất trong các deadline đang áp dụng.
+1. Workflow sets the overall deadline or timeout.
+2. Stages can set smaller limits for a group of steps.
+3. Steps can set their own timeouts.
+4. Connectors have technical timeouts for connections and I/O.
+5. The effective deadline of an activity is the earliest of all applicable deadlines.
 
-Ví dụ:
+Example:
 
 ~~~text
 workflow onboarding {
@@ -140,9 +140,9 @@ workflow onboarding {
 }
 ~~~
 
-Nếu bước verifyDocument bắt đầu sau 2 phút 50 giây kể từ khi stage bắt đầu, nó chỉ còn 10 giây theo deadline stage, dù timeout riêng của bước là 20 giây.
+If `verifyDocument` starts 2 minutes 50 seconds after the stage began, it only has 10 seconds left under the stage deadline, even though its own step timeout is 20 seconds.
 
-Một công thức khái niệm:
+A conceptual formula:
 
 ~~~text
 effectiveDeadline =
@@ -154,28 +154,28 @@ effectiveDeadline =
     )
 ~~~
 
-Engine phải định nghĩa rõ timeout tương đối được chuyển thành deadline tại thời điểm nào. Không nên để mỗi connector tự tính lại timeout độc lập rồi vô tình vượt deadline tổng.
+The engine must clearly specify when relative timeouts are converted to deadlines. Do not let each connector independently compute timeouts and accidentally exceed the overall deadline.
 
-### 5.1. Có cho phép tăng timeout ở scope con không?
+### 5.1. Can a child scope increase timeout?
 
-Thông thường, scope con không nên kéo dài deadline của scope cha. Nếu workflow còn 10 giây, một step không thể tự cấp thêm 1 phút mà vẫn bảo đảm workflow timeout. Có thể cho phép cấu hình timeout riêng lớn hơn deadline cha, nhưng effective deadline vẫn là deadline cha.
+Normally, a child scope should not extend a parent scope's deadline. If a workflow has 10 seconds remaining, a step cannot grant itself an extra minute while still honoring the workflow timeout. Configuration of a larger step timeout may be permitted, yet the effective deadline remains capped by the parent deadline.
 
-### 5.2. Giá trị mặc định
+### 5.2. Default values
 
-Nếu không khai báo timeout, engine cần có policy mặc định:
+If no timeout is declared, the engine needs a default policy:
 
-- Dùng default theo loại connector.
-- Dùng default theo workflow runtime.
-- Yêu cầu khai báo với thao tác có nguy cơ chờ lâu.
-- Dùng deadline của workflow nếu đã có.
+- Use a default per connector type.
+- Use a default per workflow runtime.
+- Require explicit declaration for operations at risk of long waits.
+- Inherit the workflow deadline if present.
 
-Giá trị mặc định nên được tài liệu hóa và có thể quan sát. Timeout ngầm định quá lớn có thể che giấu lỗi; timeout quá nhỏ có thể gây thất bại giả khi hệ thống tải cao.
+Defaults should be documented and observable. Implicit timeouts that are too large can mask bugs; timeouts that are too small can cause spurious failures under high load.
 
-## 6. Đơn vị và cú pháp thời lượng
+## 6. Duration units and syntax
 
-DSL nên dùng đơn vị rõ ràng để tránh nhầm giữa mili giây, giây và phút.
+A DSL should use explicit units to avoid confusion between milliseconds, seconds, and minutes.
 
-Ví dụ:
+Example:
 
 ~~~text
 timeout 500 milliseconds
@@ -184,27 +184,27 @@ timeout 2 minutes
 timeout 1 hour
 ~~~
 
-Có thể hỗ trợ dạng rút gọn như 500ms, 5s, 2m hoặc 1h nếu grammar quy định rõ. Nên tránh số không có đơn vị vì 500 có thể được hiểu là milliseconds hoặc seconds tùy implementation.
+Shorthand forms like `500ms`, `5s`, `2m`, or `1h` can be supported if the grammar specifies them clearly. Avoid unitless numbers because `500` could be interpreted as milliseconds or seconds depending on the implementation.
 
-### 6.1. Kiểm tra giá trị
+### 6.1. Value validation
 
-Các giá trị thường cần bị từ chối:
+Values that typically must be rejected:
 
-- Duration âm.
-- Duration không hợp lệ hoặc tràn số.
-- Giá trị bằng 0 nếu runtime không định nghĩa rõ zero-timeout.
-- Giá trị vượt giới hạn nền tảng.
-- Deadline không thể chuyển đổi do timezone hoặc định dạng sai.
+- Negative durations.
+- Invalid or overflowing durations.
+- Zero values if the runtime does not define zero-timeout semantics clearly.
+- Values exceeding platform limits.
+- Unparseable deadlines due to invalid timezone or format.
 
-Zero-timeout có thể có nghĩa là hết hạn ngay, không chờ, hoặc dùng default trong một số API. DSL nên chọn một semantics duy nhất và không để zero mang nghĩa mơ hồ.
+Zero-timeout could mean expire immediately, do not wait, or use default in some APIs. The DSL must pick a single unambiguous meaning.
 
 ### 6.2. Precision
 
-Nếu engine chỉ hỗ trợ độ chính xác milliseconds, khai báo microseconds cần được làm tròn hoặc từ chối theo quy tắc công bố. Việc làm tròn nên tránh vô tình kéo dài giới hạn vượt deadline.
+If the engine only supports millisecond precision, declarations in microseconds must be rounded or rejected per published rules. Rounding should avoid inadvertently extending limits past deadlines.
 
-## 7. Timeout của workflow và trạng thái instance
+## 7. Workflow timeout and instance state
 
-Khi workflow chạm deadline, engine cần chuyển instance sang trạng thái đã định nghĩa. Các trạng thái có thể gồm:
+When a workflow hits its deadline, the engine needs to transition the instance to a defined state. Possible states include:
 
 - Running.
 - Waiting.
@@ -216,9 +216,9 @@ Khi workflow chạm deadline, engine cần chuyển instance sang trạng thái 
 - Compensated.
 - Completed.
 
-Không phải workflow nào cũng cần mọi trạng thái. Quan trọng là phân biệt timeout với lỗi nghiệp vụ, cancellation do người dùng và lỗi hệ thống.
+Not every workflow needs every state. What matters is distinguishing timeouts from business errors, user cancellations, and system errors.
 
-Ví dụ:
+Example:
 
 ~~~text
 workflow payment {
@@ -232,11 +232,11 @@ workflow payment {
 }
 ~~~
 
-Một workflow timeout không nhất thiết có nghĩa mọi side effect đã được đảo ngược. Nếu bước charge card đã hoàn tất ở payment provider nhưng response bị trễ, engine có thể không biết giao dịch đã thành công hay chưa. Cần cơ chế tra cứu trạng thái, idempotency hoặc compensation.
+A workflow timeout does not automatically mean all side effects were reversed. If a card-charging step completed at the payment provider while the response was delayed, the engine may not know whether the transaction succeeded. Status lookup, idempotency, or compensation mechanisms are needed.
 
-## 8. Timeout của step và task
+## 8. Step and task timeouts
 
-Step timeout giới hạn một đơn vị logic trong workflow. Step có thể gọi một function, gửi message, thực thi query hoặc chờ một kết quả.
+A step timeout limits a logical unit inside a workflow. A step may invoke a function, send a message, run a query, or wait for a result.
 
 ~~~text
 step reserveInventory {
@@ -245,35 +245,35 @@ step reserveInventory {
 }
 ~~~
 
-Nếu step không hoàn tất trong 4 giây, engine chuyển nó sang nhánh timeout hoặc trạng thái lỗi theo cấu hình.
+If the step does not finish within 4 seconds, the engine routes it to a timeout branch or error state per configuration.
 
-Task timeout có thể được áp dụng ở worker khi một task được giao cho process hoặc máy khác. Engine cần theo dõi thời gian từ lúc task được nhận hoặc bắt đầu, và phân biệt thời gian chờ queue với thời gian xử lý.
+Task timeouts can apply on workers when a task is dispatched to another process or machine. The engine must track elapsed time from when the task was picked up or started, and distinguish queue wait time from execution time.
 
-Nếu chỉ tính thời gian xử lý sau khi worker nhận task, một task có thể chờ queue rất lâu mà không bị timeout. Vì vậy, queue timeout và execution timeout thường cần được cấu hình riêng.
+If time is measured only after a worker picks up the task, a task could sit in a queue for a long time without timing out. Therefore, queue timeout and execution timeout usually need separate configuration.
 
-## 9. Connection, request và I/O timeout
+## 9. Connection, request, and I/O timeouts
 
-Một bước gọi service thường bao gồm nhiều giai đoạn:
+A service call step typically comprises multiple phases:
 
-1. Chờ connection pool cấp connection.
-2. Thiết lập kết nối mạng.
-3. Gửi request.
-4. Chờ response headers.
-5. Đọc response body.
-6. Parse và xử lý kết quả.
+1. Waiting for a connection from the connection pool.
+2. Establishing the network connection.
+3. Sending the request.
+4. Waiting for response headers.
+5. Reading the response body.
+6. Parsing and processing the result.
 
-Mỗi giai đoạn có thể có giới hạn riêng:
+Each phase can have its own limit:
 
-| Timeout | Ý nghĩa |
+| Timeout | Meaning |
 |---|---|
-| Pool acquisition timeout | Chờ connection khả dụng |
-| Connect timeout | Thiết lập kết nối |
-| TLS handshake timeout | Hoàn tất bắt tay bảo mật |
-| Request/write timeout | Gửi request |
-| Response/read timeout | Chờ hoặc đọc response |
-| Overall request timeout | Tổng thời gian cho request |
+| Pool acquisition timeout | Waiting for an available connection |
+| Connect timeout | Establishing the connection |
+| TLS handshake timeout | Completing security handshake |
+| Request/write timeout | Sending the request |
+| Response/read timeout | Waiting for or reading the response |
+| Overall request timeout | Total time for the request |
 
-Ví dụ:
+Example:
 
 ~~~text
 connector paymentApi {
@@ -283,17 +283,17 @@ connector paymentApi {
 }
 ~~~
 
-Request timeout tổng nên không nhỏ hơn các giai đoạn một cách vô lý. Nếu connection timeout là 2 giây, read timeout 5 giây và tổng request timeout 4 giây, deadline tổng có thể kết thúc trước khi read timeout có ý nghĩa.
+The overall request timeout should not be unreasonably smaller than individual phases. If connect timeout is 2 seconds, read timeout is 5 seconds, and total request timeout is 4 seconds, the overall deadline can expire before read timeout becomes meaningful.
 
-## 10. Queue timeout và thời gian chờ worker
+## 10. Queue timeout and worker wait time
 
-Trong hệ thống bất đồng bộ, task có thể được tạo và đưa vào queue trước khi worker xử lý. Cần phân biệt:
+In asynchronous systems, tasks can be created and placed into a queue before a worker processes them. Distinguish between:
 
-- Queue wait time: thời gian task chờ worker.
-- Execution time: thời gian worker thực hiện.
-- End-to-end time: từ lúc workflow phát sinh task tới khi nhận kết quả.
+- Queue wait time: time the task waits for a worker.
+- Execution time: time the worker spends executing.
+- End-to-end time: from when the workflow creates the task until a result arrives.
 
-Ví dụ:
+Example:
 
 ~~~text
 step generateReport {
@@ -303,15 +303,15 @@ step generateReport {
 }
 ~~~
 
-Nếu không có worker nhận task trong 1 phút, bước có thể thất bại do queue timeout. Nếu worker nhận task nhưng xử lý quá 5 phút, đó là execution timeout.
+If no worker picks up the task within 1 minute, the step can fail with a queue timeout. If a worker picks up the task but executes for over 5 minutes, that is an execution timeout.
 
-Queue timeout giúp phát hiện thiếu capacity hoặc worker không hoạt động. Nó cũng giúp tránh task cũ được thực thi sau khi workflow đã hết hạn.
+Queue timeouts help detect insufficient capacity or dead workers. They also prevent stale tasks from running after the workflow has already expired.
 
-Khi worker nhận task, cần kiểm tra deadline còn hiệu lực trước khi bắt đầu side effect. Message cũ có thể vẫn còn trong queue sau khi workflow đã bị timeout.
+When a worker picks up a task, it must check whether the deadline is still valid before performing side effects. Stale messages may remain in queues after a workflow timed out.
 
-## 11. Human task và event timeout
+## 11. Human task and event timeouts
 
-Workflow có thể chờ người dùng hoặc một event bên ngoài trong thời gian dài:
+Workflows can wait a long time for users or external events:
 
 ~~~text
 step waitForApproval {
@@ -320,15 +320,15 @@ step waitForApproval {
 }
 ~~~
 
-Khi hết hạn, engine có thể:
+On expiration, the engine can:
 
-- Chuyển sang nhánh escalation.
-- Gửi nhắc nhở trước khi timeout.
-- Đóng yêu cầu phê duyệt.
-- Đánh dấu workflow expired.
-- Chuyển công việc cho người khác.
+- Route to an escalation branch.
+- Send reminders prior to timeout.
+- Close the approval request.
+- Mark the workflow expired.
+- Reassign the work to someone else.
 
-Ví dụ:
+Example:
 
 ~~~text
 step managerApproval {
@@ -342,22 +342,22 @@ step managerApproval {
 }
 ~~~
 
-Human task timeout thường là deadline nghiệp vụ, không phải timeout network. Nó có thể cần lịch làm việc, ngày nghỉ, timezone và business calendar. Ví dụ 2 ngày làm việc khác với 48 giờ liên tục.
+Human task timeouts are usually business deadlines, not network timeouts. They may require working schedules, holidays, timezones, and business calendars. For instance, 2 business days differs from 48 continuous hours.
 
-DSL nên phân biệt elapsed duration với business duration:
+A DSL should distinguish elapsed durations from business durations:
 
 ~~~text
 timeout 48 hours
 timeout 2 business days
 ~~~
 
-Business calendar cần xác định timezone, ngày nghỉ và khung giờ làm việc. Nếu không, kết quả có thể khác giữa môi trường.
+Business calendars need explicit timezones, holidays, and working hours. Otherwise, outcomes can differ across environments.
 
 ## 12. Timeout propagation
 
-Khi một workflow gọi service A, rồi service A gọi service B, deadline cần được truyền xuống để toàn bộ chuỗi không vượt quá giới hạn tổng.
+When a workflow calls service A, and service A calls service B, the deadline needs to propagate downward so the entire chain does not exceed the overall limit.
 
-Ví dụ:
+Example:
 
 ~~~text
 workflow checkout {
@@ -369,9 +369,9 @@ workflow checkout {
 }
 ~~~
 
-Nếu paymentService còn 3 giây trước deadline, request tiếp theo tới bank gateway không nên được cấp lại 10 giây. Nó chỉ nên nhận phần thời gian còn lại hoặc một giới hạn nhỏ hơn.
+If `paymentService` has 3 seconds remaining before its deadline, the next call to the bank gateway must not receive a fresh 10 seconds. It should receive only the remaining time or a smaller limit.
 
-Một mô hình:
+One model:
 
 ~~~text
 remaining = deadline - monotonicNow()
@@ -382,37 +382,37 @@ childTimeout = min(
 )
 ~~~
 
-Deadline có thể được truyền qua RPC metadata hoặc request context. Nếu chuyển qua hệ thống khác, cần định dạng và cơ chế xác thực phù hợp để caller không thể tùy ý kéo dài thời gian bằng cách sửa deadline.
+Deadlines can be propagated via RPC metadata or request contexts. When crossing system boundaries, proper formats and authentication mechanisms are needed so callers cannot arbitrarily extend deadlines by tampering with values.
 
-### 12.1. Budget theo chuỗi gọi
+### 12.1. Call-chain budget
 
-Giả sử workflow có deadline 8 giây:
+Suppose a workflow has an 8-second deadline:
 
-| Hoạt động | Thời gian dự kiến |
+| Activity | Expected duration |
 |---|---:|
-| Validate order | 1 giây |
-| Authorize payment | 3 giây |
-| Reserve inventory | 2 giây |
-| Persist result | 1 giây |
-| Dự phòng | 1 giây |
+| Validate order | 1 second |
+| Authorize payment | 3 seconds |
+| Reserve inventory | 2 seconds |
+| Persist result | 1 second |
+| Buffer | 1 second |
 
-Nếu validate mất 2 giây, các bước sau chỉ còn tổng cộng 6 giây. Deadline propagation giúp các service nhận biết budget thực tế thay vì dùng timeout mặc định độc lập.
+If validation takes 2 seconds, subsequent steps have only 6 seconds total remaining. Deadline propagation informs downstream services of the actual remaining budget instead of relying on independent default timeouts.
 
-### 12.2. Không đặt timeout của child lớn hơn budget còn lại
+### 12.2. Do not set child timeouts larger than remaining budget
 
-Một child có thể được cấu hình timeout 30 giây nhưng parent chỉ còn 4 giây. Effective timeout phải bị giới hạn bởi parent deadline. Nếu không, workflow có thể báo timeout trong khi child vẫn tiếp tục chạy và tạo side effect sau khi parent đã kết thúc.
+A child may be configured with a 30-second timeout while the parent only has 4 seconds left. The effective timeout must be capped by the parent deadline. Otherwise, the workflow can report a timeout while the child keeps running and creates side effects after the parent terminated.
 
-## 13. Cancellation khi timeout
+## 13. Cancellation on timeout
 
-Khi timeout xảy ra, engine thường cần yêu cầu hủy hoạt động đang chạy. Cancellation có thể là:
+When a timeout occurs, the engine typically needs to request cancellation of running activities. Cancellation can be:
 
-- Cooperative cancellation: task kiểm tra cancellation token và tự dừng.
-- Interrupt: runtime gửi interrupt hoặc tín hiệu tới worker.
-- Transport cancellation: đóng request hoặc hủy RPC.
-- Process termination: kết thúc process bị treo nếu có cơ chế cô lập.
-- Logical cancellation: đánh dấu kết quả không còn được chấp nhận dù hoạt động bên ngoài có thể vẫn chạy.
+- Cooperative cancellation: the task checks a cancellation token and stops cleanly.
+- Interrupt: the runtime sends an interrupt or signal to the worker.
+- Transport cancellation: closing the request or canceling the RPC.
+- Process termination: terminating a hung process if isolation is supported.
+- Logical cancellation: marking the outcome unacceptable even though external work may still be running.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~text
 token = cancellationToken()
@@ -425,20 +425,20 @@ when deadline reached:
     mark task timed out
 ~~~
 
-### 13.1. Cancellation không đồng nghĩa rollback
+### 13.1. Cancellation does not equate to rollback
 
-Hủy một request không tự động hoàn tác side effect đã xảy ra. Nếu payment provider đã ghi nhận giao dịch, đóng kết nối không làm giao dịch biến mất.
+Canceling a request does not automatically undo side effects that already happened. If a payment provider already recorded a transaction, closing the connection does not erase it.
 
-Workflow cần biết hoạt động nào:
+Workflows must distinguish which activities:
 
-- Có thể hủy an toàn.
-- Có thể dừng nhưng cần cleanup.
-- Không thể hủy sau khi đã commit.
-- Cần compensation hoặc reconciliation.
+- Can be canceled safely.
+- Can stop but require cleanup.
+- Cannot be canceled once committed.
+- Require compensation or reconciliation.
 
 ### 13.2. Grace period
 
-Một số task cần thời gian ngắn để giải phóng tài nguyên sau cancellation. Engine có thể cho grace period:
+Some tasks need a brief window to release resources upon cancellation. The engine can provide a grace period:
 
 ~~~text
 on timeout {
@@ -448,13 +448,13 @@ on timeout {
 }
 ~~~
 
-Grace period phải có giới hạn. Nếu chờ cleanup vô hạn, timeout lại không còn bảo vệ được workflow.
+The grace period must be bounded. Waiting indefinitely for cleanup undermines the workflow's timeout protection.
 
-## 14. Timeout và retry
+## 14. Timeout and retry
 
-Timeout thường kích hoạt retry, nhưng không phải mọi timeout đều có thể retry an toàn.
+Timeouts often trigger retries, yet not every timeout can be retried safely.
 
-Ví dụ:
+Example:
 
 ~~~text
 step callInventory {
@@ -468,21 +468,21 @@ step callInventory {
 }
 ~~~
 
-Trước khi retry, engine cần xác định:
+Before retrying, the engine must check:
 
-- Timeout có phải lỗi tạm thời không?
-- Request trước có thể đã thành công nhưng response bị mất không?
-- Thao tác có idempotent không?
-- Còn đủ thời gian trong workflow deadline không?
-- Có retry budget và giới hạn tải không?
+- Is the timeout a transient error?
+- Could the previous request have succeeded with a lost response?
+- Is the operation idempotent?
+- Is there enough time left within the workflow deadline?
+- Are retry budgets and load limits respected?
 
-### 14.1. Attempt timeout và overall retry budget
+### 14.1. Attempt timeout and overall retry budget
 
-Giả sử mỗi attempt tối đa 3 giây, có 3 lần thử và backoff 1 giây rồi 2 giây. Tổng thời gian có thể lên tới 12 giây hoặc hơn nếu tính scheduling overhead.
+Suppose each attempt can take up to 3 seconds, with 3 attempts and backoffs of 1 second and 2 seconds. Total time can reach 12 seconds or more including scheduling overhead.
 
-Nếu workflow chỉ còn 5 giây, engine không nên bắt đầu một attempt mà không thể hoàn thành trong budget còn lại.
+If the workflow only has 5 seconds remaining, the engine should not start an attempt that cannot finish within the remaining budget.
 
-Một mô hình:
+A model:
 
 ~~~text
 retryPolicy:
@@ -492,49 +492,49 @@ retryPolicy:
   backoff: exponential
 ~~~
 
-maxElapsedTime giới hạn tổng thời gian của cả chuỗi retry. Nó cần được kết hợp với deadline của parent.
+`maxElapsedTime` caps total time across the retry sequence. It must be combined with the parent deadline.
 
-### 14.2. Backoff và jitter
+### 14.2. Backoff and jitter
 
-Exponential backoff tăng khoảng chờ sau mỗi lần thất bại. Jitter thêm biến thiên ngẫu nhiên để nhiều worker không đồng loạt retry cùng lúc.
+Exponential backoff increases wait intervals after each failure. Jitter adds randomness so workers do not retry simultaneously.
 
-Ví dụ:
+Example:
 
 ~~~text
 delay(attempt) =
     random(0, min(maxDelay, baseDelay * 2^attempt))
 ~~~
 
-Jitter giúp giảm retry storm khi một service vừa phục hồi. Tổng thời gian backoff vẫn phải nằm trong retry budget.
+Jitter dampens retry storms when a service recovers. Total backoff time must still fit inside the retry budget.
 
-### 14.3. Phân loại lỗi
+### 14.3. Error classification
 
-Không nên retry mọi timeout hoặc mọi exception:
+Do not retry every timeout or every exception:
 
-- Connect timeout có thể retry nếu service chưa nhận request.
-- Read timeout có thể không rõ request đã được xử lý hay chưa.
-- Validation error thường không retry.
-- Authorization denied không nên retry liên tục.
-- Rate limit có thể retry theo thời gian server yêu cầu.
-- Deadline exceeded của workflow thường không còn budget để retry.
+- Connect timeouts may be retried if the service never received the request.
+- Read timeouts leave it unclear whether the request was processed.
+- Validation errors are generally not retried.
+- Authorization denied should not be retried continuously.
+- Rate limits can be retried per server-requested intervals.
+- Workflow deadline exceeded typically leaves no budget for retries.
 
-Error classification nên được định nghĩa trong connector hoặc activity contract.
+Error classification should be defined in connector or activity contracts.
 
-## 15. Idempotency và side effect
+## 15. Idempotency and side effects
 
-Một timeout xảy ra sau khi request được gửi nhưng trước khi response nhận về tạo ra trạng thái không chắc chắn. Caller không biết thao tác đã thành công hay chưa.
+A timeout occurring after a request was sent but before a response returned creates an uncertain state. The caller does not know whether the operation succeeded.
 
-Ví dụ:
+Example:
 
-1. Workflow gửi yêu cầu charge payment.
-2. Payment service xử lý và ghi nhận charge.
-3. Response bị trễ hoặc mất.
-4. Workflow timeout.
-5. Workflow retry và gửi charge lần nữa.
+1. The workflow sends a payment charge request.
+2. The payment service processes and records the charge.
+3. The response is delayed or lost.
+4. The workflow times out.
+5. The workflow retries and sends the charge again.
 
-Nếu không có idempotency, khách hàng có thể bị charge hai lần.
+Without idempotency, the customer could be charged twice.
 
-Có thể dùng idempotency key:
+An idempotency key can be used:
 
 ~~~text
 call payment.charge(
@@ -544,15 +544,15 @@ call payment.charge(
 )
 ~~~
 
-Service đích lưu kết quả theo key và trả lại kết quả cũ nếu cùng thao tác được gửi lại. Key phải ổn định giữa các retry của cùng một logical operation nhưng khác nhau giữa hai operation độc lập.
+The target service stores the outcome keyed by that ID and returns the prior result if the same operation is resent. The key must remain stable across retries of the same logical operation, while differing across two independent operations.
 
-Idempotency không thay thế timeout; nó làm cho retry sau timeout an toàn hơn.
+Idempotency does not replace timeouts; it makes retrying after timeouts safe.
 
-## 16. Compensation và saga
+## 16. Compensation and sagas
 
-Workflow dài có thể gồm nhiều bước đã tạo side effect. Nếu bước sau timeout, engine có thể cần compensation để đưa hệ thống về trạng thái nghiệp vụ chấp nhận được.
+Long workflows may contain multiple steps that created side effects. If a later step times out, the engine may need compensation to return the system to an acceptable business state.
 
-Ví dụ:
+Example:
 
 ~~~text
 workflow placeOrder {
@@ -573,21 +573,21 @@ workflow placeOrder {
 }
 ~~~
 
-Nếu chargePayment timeout, engine cần biết payment có thực sự được charge hay không trước khi gọi refund. Có thể tra cứu trạng thái bằng idempotency key hoặc transaction reference.
+If `chargePayment` times out, the engine needs to know whether payment was actually charged before calling refund. Status can be queried via the idempotency key or transaction reference.
 
-Compensation không phải rollback database tự động. Nó là hành động nghiệp vụ ngược hoặc bù trừ, có thể thất bại và cần retry riêng.
+Compensation is not automatic database rollback. It is an inverse or offsetting business action that can fail and require its own retries.
 
-Timeout policy nên xác định:
+Timeout policy should specify:
 
-- Có chạy compensation không?
-- Thứ tự compensation là gì?
-- Compensation có deadline riêng không?
-- Nếu compensation timeout thì trạng thái workflow là gì?
-- Có cần chuyển sang manual recovery không?
+- Should compensation run?
+- What is the compensation order?
+- Does compensation have its own deadline?
+- If compensation times out, what is the workflow state?
+- Should it escalate to manual recovery?
 
-## 17. Timeout trong parallel và branch
+## 17. Timeouts in parallel execution and branches
 
-Workflow có thể chạy nhiều nhánh song song:
+A workflow can run multiple branches in parallel:
 
 ~~~text
 parallel {
@@ -604,20 +604,20 @@ parallel {
 timeout 8 seconds
 ~~~
 
-Engine cần xác định cách xử lý khi một nhánh timeout:
+The engine needs to define what happens when a branch times out:
 
-- Fail-fast: hủy các nhánh còn lại.
-- Wait-all: chờ nhánh khác hoàn tất trong deadline.
-- Continue-on-error: ghi nhận lỗi của nhánh và tiếp tục.
-- Quorum: tiếp tục khi đủ số nhánh thành công.
+- Fail-fast: cancel remaining branches.
+- Wait-all: wait for other branches to complete within the deadline.
+- Continue-on-error: record the branch failure and proceed.
+- Quorum: proceed once enough branches succeed.
 
-### 17.1. Timeout của parallel group
+### 17.1. Parallel group timeout
 
-Parallel group có deadline riêng hoặc dùng deadline workflow. Nếu một nhánh chậm, các nhánh khác có thể đã hoàn tất. Khi group timeout, không nên giả định mọi nhánh đều ở cùng trạng thái.
+A parallel group has its own deadline or uses the workflow deadline. If one branch is slow, others may have finished. When the group times out, never assume all branches are in the same state.
 
-### 17.2. Race và first-completed
+### 17.2. Race and first-completed
 
-Một workflow có thể chờ nhánh đầu tiên hoàn thành:
+A workflow can wait for the first branch to complete:
 
 ~~~text
 race {
@@ -631,11 +631,11 @@ race {
 timeout 5 seconds
 ~~~
 
-Khi một nhánh thắng, engine có thể hủy nhánh còn lại. Nhưng nhánh thua có thể đã tạo side effect; cần cancellation và idempotency phù hợp.
+When one branch wins, the engine can cancel the remaining branch. Yet the losing branch may have already produced side effects; proper cancellation and idempotency are needed.
 
-## 18. Timeout trong loop và polling
+## 18. Timeouts in loops and polling
 
-Workflow có thể lặp cho tới khi điều kiện đạt:
+A workflow can loop until a condition is met:
 
 ~~~text
 repeat until payment.status == SETTLED {
@@ -645,23 +645,23 @@ repeat until payment.status == SETTLED {
 }
 ~~~
 
-Loop cần có giới hạn thời gian hoặc số lần lặp để tránh chạy vô hạn. Có thể kết hợp:
+Loops need time or iteration limits to avoid running forever. You can combine:
 
 - Overall loop timeout.
 - Maximum iterations.
 - Poll interval.
 - Per-poll request timeout.
-- Backoff khi lỗi tạm thời.
+- Backoff on transient errors.
 
-Nếu poll interval dài hơn thời gian còn lại, engine nên kết thúc theo deadline thay vì chờ thêm một chu kỳ không thể hoàn tất.
+If the poll interval exceeds the remaining time, the engine should terminate on the deadline rather than sleeping through a cycle that cannot finish.
 
-Polling dày có thể gây tải lớn. Event-driven wait hoặc subscription có thể hiệu quả hơn khi hệ thống hỗ trợ.
+Tight polling can generate heavy load. Event-driven waits or subscriptions are often more efficient when supported.
 
-## 19. Timeout và event/message correlation
+## 19. Timeout and event/message correlation
 
-Khi workflow chờ message, cần correlation ID để xác định message thuộc instance nào. Timeout của wait state phải được phối hợp với việc nhận message trễ.
+When a workflow waits for messages, correlation IDs identify which instance a message belongs to. Wait-state timeouts must coordinate with late-arriving messages.
 
-Ví dụ:
+Example:
 
 ~~~text
 step waitForShipment {
@@ -671,48 +671,48 @@ step waitForShipment {
 }
 ~~~
 
-Nếu event đến sau deadline, engine cần quy định:
+If an event arrives after the deadline, the engine must specify:
 
-- Bỏ qua event.
-- Đưa vào dead-letter hoặc late-event queue.
-- Ghi nhận nhưng không mở lại workflow.
-- Chuyển sang quy trình xử lý muộn.
+- Ignore the event.
+- Route to a dead-letter or late-event queue.
+- Record it without reopening the workflow.
+- Route to late-arrival handling.
 
-Message đến trễ không nên tự động làm sống lại workflow đã kết thúc nếu không có semantics reopen rõ ràng.
+Late messages must not automatically revive a finished workflow unless explicit reopen semantics exist.
 
 ### 19.1. Timer persistence
 
-Workflow engine bền vững cần lưu timer hoặc deadline để tiếp tục sau khi process restart. Không nên chỉ dùng timer trong bộ nhớ mà không có state durable nếu workflow có thể tồn tại lâu.
+Durable workflow engines need to persist timers or deadlines so they resume after process restarts. Do not keep timers strictly in memory without durable state if workflows can be long-lived.
 
-Khi khôi phục, engine tính thời gian còn lại từ deadline đã lưu. Cần xử lý clock skew và downtime theo chính sách đã định nghĩa.
+Upon recovery, the engine computes remaining time from the persisted deadline. Clock skew and downtime must be handled per defined policy.
 
-## 20. Timeout và transaction
+## 20. Timeouts and transactions
 
-Timeout trong transaction cần đặc biệt cẩn thận:
+Timeouts within transactions demand special care:
 
-- Transaction timeout giới hạn thời gian transaction giữ lock hoặc tài nguyên.
-- Statement timeout giới hạn một câu lệnh.
-- Connection timeout giới hạn việc lấy hoặc mở kết nối.
-- Workflow timeout giới hạn toàn bộ quy trình.
+- Transaction timeout limits how long a transaction holds locks or resources.
+- Statement timeout limits a single statement.
+- Connection timeout limits acquiring or opening a connection.
+- Workflow timeout limits the overall process.
 
-Nếu một statement timeout, database có thể rollback statement hoặc transaction tùy engine và isolation mode. Workflow cần biết trạng thái commit có chắc chắn hay không.
+If a statement times out, the database may roll back the statement or the whole transaction depending on the engine and isolation mode. The workflow needs to know whether commit status is certain.
 
-Một response timeout khi commit có thể tạo trạng thái không xác định: database có thể đã commit nhưng client chưa nhận được ACK. Cần transaction ID, idempotency hoặc trạng thái có thể tra cứu.
+A response timeout during commit creates an uncertain state: the database may have committed while the client missed the ACK. Transaction IDs, idempotency, or queryable state are needed.
 
-Không nên giữ một database transaction mở trong lúc workflow chờ người dùng nhiều giờ hoặc nhiều ngày. Với quy trình dài, dùng transaction ngắn theo từng bước và saga/compensation nếu cần.
+Never hold a database transaction open while a workflow waits on a human for hours or days. For long processes, use short per-step transactions and sagas/compensation where needed.
 
-## 21. Timeout và circuit breaker
+## 21. Timeout and circuit breaker
 
-Timeout giới hạn thời gian chờ của một request. Circuit breaker theo dõi tỷ lệ lỗi hoặc độ trễ và tạm ngăn request mới tới service đang gặp sự cố.
+Timeouts cap how long a single request waits. Circuit breakers monitor error rates or latency and temporarily block new requests to failing services.
 
-Hai cơ chế bổ trợ nhau:
+The two mechanisms complement each other:
 
-- Timeout ngăn một request chờ quá lâu.
-- Circuit breaker giảm request gửi tới dependency đang lỗi.
-- Retry xử lý lỗi tạm thời trong budget.
-- Bulkhead giới hạn số request đồng thời để lỗi không lan rộng.
+- Timeouts prevent a request from waiting too long.
+- Circuit breakers reduce requests sent to failing dependencies.
+- Retries handle transient errors within budget.
+- Bulkheads cap concurrent requests so failures do not cascade.
 
-Ví dụ:
+Example:
 
 ~~~text
 connector customerService {
@@ -727,64 +727,64 @@ connector customerService {
 }
 ~~~
 
-Các giá trị là minh họa. Cấu hình cần dựa trên latency thực tế, capacity và SLA của dependency. Retry quá nhiều trong khi circuit breaker đang mở có thể làm tăng tải và log noise.
+Values are illustrative. Configuration must rely on actual latencies, capacity, and dependency SLAs. Retrying heavily while a circuit breaker is open increases load and log noise.
 
-## 22. Timeout và SLA/SLO
+## 22. Timeout and SLA/SLO
 
-Timeout có thể được chọn dựa trên yêu cầu dịch vụ:
+Timeouts can be chosen based on service requirements:
 
-- SLA: cam kết dịch vụ với người dùng hoặc khách hàng.
-- SLO: mục tiêu độ tin cậy hoặc latency nội bộ.
-- SLI: chỉ số đo thực tế như tỷ lệ hoàn tất trong thời gian mục tiêu.
+- SLA: service commitment to users or customers.
+- SLO: internal reliability or latency target.
+- SLI: actual measured indicator, such as completion rate within target time.
 
-Ví dụ, nếu SLO yêu cầu 99% workflow hoàn thành trong 30 giây, deadline workflow có thể được đặt cao hơn hoặc bằng budget phù hợp sau khi phân bổ thời gian cho từng dependency.
+For example, if an SLO requires 99% of workflows to finish within 30 seconds, the workflow deadline can be set at or above an appropriate budget after allocating time across dependencies.
 
-Không nên chọn timeout chỉ dựa trên một giá trị tùy ý. Cần xem latency percentile, tải cao điểm, thời gian queue, retry và thời gian xử lý ở các bước phía sau.
+Never pick timeouts arbitrarily. Consider latency percentiles, peak loads, queue times, retries, and downstream processing times.
 
-### 22.1. Timeout quá ngắn
+### 22.1. Too-short timeouts
 
-Timeout quá ngắn gây lỗi giả khi hệ thống có tải cao, mạng dao động hoặc dependency có tail latency. Nó có thể làm tăng retry, khiến service càng quá tải.
+Too-short timeouts cause spurious failures under high load, network jitter, or dependency tail latency. This increases retries, overloading the service further.
 
-### 22.2. Timeout quá dài
+### 22.2. Too-long timeouts
 
-Timeout quá dài giữ tài nguyên lâu, làm chậm phát hiện lỗi và tích lũy tác vụ chờ. Nó cũng có thể khiến người dùng chờ lâu hơn SLA.
+Too-long timeouts hold resources longer, delay failure detection, and accumulate waiting tasks. They can also make users wait past SLAs.
 
 ### 22.3. Tail latency
 
-Average latency không đủ để chọn timeout. Cần xem percentile như p95 hoặc p99, phân bố theo endpoint và điều kiện tải. Timeout nên cân bằng xác suất hoàn thành hợp lệ với giới hạn thời gian của workflow.
+Average latency is insufficient for choosing timeouts. Examine percentiles like p95 or p99, per-endpoint distributions, and load conditions. Timeouts should balance valid completion probability against workflow time limits.
 
-## 23. Observability cho timeout
+## 23. Observability for timeouts
 
-Timeout cần được quan sát như một loại kết quả riêng, không gộp chung với mọi lỗi.
+Timeouts must be observed as a distinct outcome category rather than lumped together with generic errors.
 
-Các metric hữu ích:
+Useful metrics:
 
-- Timeout count theo workflow, step và connector.
+- Timeout count per workflow, step, and connector.
 - Timeout rate.
 - Execution duration.
 - Queue wait duration.
-- Remaining deadline khi bắt đầu step.
-- Retry count và retry delay.
+- Remaining deadline when a step starts.
+- Retry count and retry delay.
 - Cancellation success rate.
 - Late completion count.
 - Compensation duration.
 - Workflow age.
 
-Log hoặc trace nên chứa:
+Logs or traces should contain:
 
 - Workflow instance ID.
-- Step ID và attempt number.
+- Step ID and attempt number.
 - Configured timeout.
 - Effective deadline.
 - Elapsed time.
 - Remaining budget.
-- Timeout source hoặc scope.
+- Timeout source or scope.
 - Cancellation outcome.
-- Correlation ID của request bên ngoài.
+- External request correlation ID.
 
-### 23.1. Phân biệt timeout ở các lớp
+### 23.1. Distinguishing timeouts across layers
 
-Thông báo "timeout" chung chung không đủ để chẩn đoán. Cần phân biệt:
+A generic "timeout" message is insufficient for diagnosis. Distinguish:
 
 - Queue timeout.
 - Connection timeout.
@@ -794,15 +794,15 @@ Thông báo "timeout" chung chung không đủ để chẩn đoán. Cần phân 
 - Workflow deadline exceeded.
 - Human task expired.
 
-Phân loại chính xác giúp xác định lỗi nằm ở capacity của worker, network, service đích hay cấu hình workflow.
+Accurate classification pinpoints whether the bottleneck lies in worker capacity, network, target service, or workflow configuration.
 
-### 23.2. Trace span
+### 23.2. Trace spans
 
-Mỗi step hoặc external call có thể tạo span riêng. Khi workflow timeout, trace giúp biết thời gian đã tiêu ở đâu và bước nào còn hoạt động. Span nên ghi deadline và attempt number dưới dạng metadata, nhưng tránh đưa dữ liệu nhạy cảm vào trace.
+Each step or external call can produce its own span. When a workflow times out, traces show where time was spent and which steps were still active. Spans should record deadlines and attempt numbers as metadata, while avoiding placing sensitive data in traces.
 
-## 24. Error handling khi timeout
+## 24. Error handling on timeout
 
-DSL nên cho phép định nghĩa nhánh xử lý timeout riêng:
+A DSL should allow defining dedicated timeout-handling branches:
 
 ~~~text
 step fetchCustomer {
@@ -817,70 +817,70 @@ step fetchCustomer {
 }
 ~~~
 
-Một policy timeout có thể chọn:
+A timeout policy can choose to:
 
-- Retry trong budget.
-- Fallback sang cache hoặc service dự phòng.
-- Chuyển sang manual review.
-- Phát event và tiếp tục nhánh khác.
-- Hủy workflow.
-- Bắt đầu compensation.
-- Đánh dấu trạng thái cần reconciliation.
+- Retry within budget.
+- Fall back to a cache or backup service.
+- Route to manual review.
+- Emit an event and continue another branch.
+- Cancel the workflow.
+- Start compensation.
+- Flag a state needing reconciliation.
 
-Timeout nên có error code riêng để nhánh catch có thể phân biệt với validation failure hoặc authorization failure.
+Timeouts should have distinct error codes so catch branches can distinguish them from validation or authorization failures.
 
 ### 24.1. Fallback
 
-Fallback chỉ an toàn khi dữ liệu thay thế đáp ứng yêu cầu nghiệp vụ. Ví dụ dùng cache có thể phù hợp cho dữ liệu tham khảo ít thay đổi nhưng không phù hợp cho số dư tài khoản cần chính xác tức thời.
+Fallbacks are safe only when substitute data meets business requirements. For instance, using a cache suits rarely changing reference data, not account balances requiring real-time accuracy.
 
-DSL hoặc connector nên cho phép đánh dấu fallback có stale data và thời điểm cập nhật cuối.
+DSLs or connectors should allow tagging fallback responses with stale-data flags and last-updated timestamps.
 
 ### 24.2. Manual recovery
 
-Một số timeout tạo ra trạng thái không xác định. Workflow có thể chuyển sang manual recovery queue thay vì tự retry vô hạn. Operator cần thấy request ID, trạng thái bên ngoài và các bước đã hoàn tất.
+Some timeouts produce uncertain states. Workflows can transition to a manual recovery queue rather than retrying forever. Operators need to see request IDs, external statuses, and completed steps.
 
-## 25. Semantics khi timeout xảy ra đồng thời với completion
+## 25. Semantics when timeout and completion happen concurrently
 
-Một race phổ biến: kết quả hoàn tất gần như cùng lúc với deadline. Engine cần quy tắc xác định trạng thái cuối.
+A common race occurs when a completion result arrives at almost the same instant as the deadline. The engine needs deterministic rules for the final state.
 
-Ví dụ:
+Examples:
 
-- Completion được ghi nhận trước deadline: Completed.
-- Deadline được xử lý trước completion: TimedOut, kết quả đến sau được xem là late.
-- Hai event có timestamp gần nhau: dùng thứ tự commit hoặc sequence number do engine quản lý.
+- Completion recorded before deadline: Completed.
+- Deadline processed before completion: TimedOut; the subsequent result is treated as late.
+- Events with close timestamps: use commit order or engine-managed sequence numbers.
 
-Không nên chỉ dựa vào thứ tự callback đến thread vì nó có thể khác giữa các lần chạy.
+Never rely solely on the order callbacks arrive on threads, as that varies across runs.
 
-Với workflow bền vững, state transition cần atomic hoặc dùng optimistic concurrency/version để chỉ một transition thắng. Kết quả đến muộn cần được ghi nhận và xử lý riêng, không ghi đè trạng thái terminal một cách tùy tiện.
+In durable workflows, state transitions must be atomic or use optimistic concurrency/versioning so only one transition wins. Late results must be logged and handled separately without arbitrarily overwriting terminal states.
 
-## 26. Timeout và workflow bền vững
+## 26. Timeouts and durable workflows
 
-Workflow có thể tồn tại lâu hơn process đang chạy. Engine cần lưu:
+Workflows can outlive the running process. The engine needs to persist:
 
 - Workflow deadline.
 - Step deadline.
-- Attempt start và attempt deadline.
-- Retry state và next retry time.
-- Timer registration.
+- Attempt start and attempt deadline.
+- Retry state and next retry timestamp.
+- Timer registrations.
 - Cancellation state.
-- Kết quả hoặc trạng thái chưa xác định của side effect.
+- Outcomes or uncertain statuses of side effects.
 
-Khi process restart, engine khôi phục timer và tiếp tục tính thời gian còn lại. Nếu deadline đã qua trong thời gian downtime, workflow cần được chuyển sang timeout handling khi phục hồi.
+Upon process restart, the engine restores timers and resumes tracking remaining time. If a deadline passed during downtime, the workflow must transition into timeout handling upon recovery.
 
-Timer scheduler nên có tính durable và xử lý duplicate delivery. Nếu cùng một timeout event được phát nhiều lần, state transition phải idempotent để workflow không chạy compensation hai lần.
+Timer schedulers should be durable and tolerate duplicate deliveries. If the same timeout event fires twice, state transitions must be idempotent so workflows do not run compensation twice.
 
-## 27. Cấu hình timeout theo môi trường
+## 27. Timeout configuration across environments
 
-Development, test, staging và production có thể có latency khác nhau. Tuy nhiên, nếu thay đổi timeout theo môi trường, semantics nghiệp vụ không nên bị thay đổi ngoài ý muốn.
+Development, test, staging, and production can have different latencies. However, adjusting timeouts per environment must not unintentionally alter business semantics.
 
-Có thể tách:
+Separate:
 
-- Workflow deadline mang ý nghĩa nghiệp vụ.
-- Connector timeout mang ý nghĩa kỹ thuật.
-- Test clock hoặc fake scheduler chỉ dùng trong test.
-- Operational override có giới hạn và được audit.
+- Business-meaningful workflow deadlines.
+- Technically meaningful connector timeouts.
+- Test clocks or fake schedulers used strictly in tests.
+- Bounded and audited operational overrides.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 workflow:
@@ -893,112 +893,112 @@ connectors:
     requestTimeout: 5s
 ~~~
 
-Không nên để production override kéo dài deadline vô hạn hoặc vô hiệu hóa timeout mà không có kiểm soát. Thay đổi cấu hình cần version và được ghi nhận.
+Never allow production overrides to extend deadlines infinitely or disable timeouts without controls. Configuration changes need versioning and auditing.
 
-## 28. Kiểm thử timeout
+## 28. Testing timeouts
 
-Timeout test cần xác nhận cả thời gian lẫn trạng thái workflow.
+Timeout tests must verify both timing and workflow state.
 
-### 28.1. Unit test với fake clock
+### 28.1. Unit tests with a fake clock
 
-Không nên bắt test phải chờ thật nhiều giây. Dùng fake clock hoặc virtual time để tiến thời gian và xác nhận timer kích hoạt đúng.
+Do not force tests to wait many real seconds. Use a fake clock or virtual time to advance time and confirm timers fire properly.
 
-### 28.2. Step timeout test
+### 28.2. Step timeout tests
 
-Giả lập task không hoàn tất trước deadline. Kiểm tra step chuyển trạng thái, cancellation được gửi và nhánh timeout chạy đúng.
+Simulate a task that does not finish before its deadline. Verify the step transitions states, cancellation is dispatched, and the timeout branch executes correctly.
 
-### 28.3. Workflow deadline test
+### 28.3. Workflow deadline tests
 
-Tạo nhiều bước có thời gian khác nhau. Xác nhận tổng thời gian không vượt deadline và child step không được gia hạn parent.
+Compose multiple steps with varying durations. Verify total time does not exceed the deadline and child steps cannot extend the parent deadline.
 
-### 28.4. Retry budget test
+### 28.4. Retry budget tests
 
-Giả lập nhiều lần timeout và backoff. Xác nhận maxAttempts, maxElapsedTime và overall deadline đều được tôn trọng.
+Simulate repeated timeouts and backoffs. Verify `maxAttempts`, `maxElapsedTime`, and overall deadlines are all respected.
 
-### 28.5. Late completion test
+### 28.5. Late completion tests
 
-Cho task hoàn tất sau khi workflow đã timeout. Xác nhận kết quả không ghi đè trạng thái terminal và được xử lý theo late-result policy.
+Have a task complete after the workflow has timed out. Verify the result does not overwrite terminal state and is handled by the late-result policy.
 
-### 28.6. Cancellation test
+### 28.6. Cancellation tests
 
-Xác nhận task cooperative dừng, resource được giải phóng và grace period có giới hạn. Với external request, kiểm tra hệ thống không giả định cancellation đã rollback side effect.
+Verify cooperative tasks stop, resources are freed, and grace periods are bounded. For external requests, verify the system does not assume cancellation rolled back side effects.
 
-### 28.7. Idempotency test
+### 28.7. Idempotency tests
 
-Gửi lại request với cùng idempotency key sau timeout. Xác nhận side effect không bị thực hiện hai lần.
+Resend requests with the same idempotency key after a timeout. Verify side effects are not executed twice.
 
-### 28.8. Persistence/restart test
+### 28.8. Persistence/restart tests
 
-Lưu workflow đang chờ, restart engine và xác nhận deadline được khôi phục đúng, kể cả khi deadline đã qua trong downtime.
+Persist a waiting workflow, restart the engine, and confirm deadlines are restored accurately, including when the deadline expired during downtime.
 
-### 28.9. Load test
+### 28.9. Load tests
 
-Tăng tải để quan sát timeout rate, queue delay, retry storm và tài nguyên. Kiểm tra hệ thống không tự khuếch đại sự cố khi dependency chậm.
+Increase load to observe timeout rates, queue delays, retry storms, and resource usage. Verify the system does not amplify incidents when dependencies slow down.
 
-## 29. Những lỗi thiết kế thường gặp
+## 29. Common design mistakes
 
-### Chỉ đặt timeout ở HTTP client
+### Putting timeouts only on HTTP clients
 
-Workflow có thể chờ queue hoặc các bước khác vô hạn. Đặt deadline ở nhiều lớp và có workflow-level budget.
+Workflows can still wait indefinitely in queues or other steps. Enforce deadlines at multiple layers with a workflow-level budget.
 
-### Mỗi retry được cấp lại toàn bộ timeout
+### Granting every retry a fresh full timeout
 
-Tổng thời gian có thể vượt xa giới hạn. Dùng maxElapsedTime và truyền deadline còn lại.
+Total elapsed time can far exceed limits. Use `maxElapsedTime` and propagate remaining deadlines.
 
-### Timeout nhưng không hủy task
+### Timing out without canceling tasks
 
-Workflow kết thúc nhưng worker tiếp tục chạy và tạo side effect. Gửi cancellation, giới hạn grace period và xử lý late result.
+The workflow terminates while workers keep running and creating side effects. Dispatch cancellation, bound grace periods, and handle late results.
 
-### Giả định timeout đồng nghĩa request thất bại
+### Assuming timeout means the request failed
 
-Service có thể đã hoàn tất nhưng response bị mất. Dùng idempotency key và trạng thái có thể tra cứu.
+The service may have completed while the response was lost. Use idempotency keys and queryable statuses.
 
-### Retry thao tác không idempotent
+### Retrying non-idempotent operations
 
-Có thể charge, gửi email hoặc tạo record nhiều lần. Phân loại lỗi và thiết kế idempotency/compensation.
+May charge, email, or create records multiple times. Classify errors and design idempotency/compensation.
 
-### Không phân biệt queue wait và execution
+### Not distinguishing queue wait from execution
 
-Không biết chậm do thiếu worker hay do task xử lý lâu. Đo và cấu hình hai loại timeout riêng.
+Cannot tell whether slowness stems from too few workers or slow task execution. Measure and configure both timeouts separately.
 
-### Timeout child vượt deadline parent
+### Child timeout exceeding parent deadline
 
-Child tiếp tục chạy sau khi workflow đã hết hạn. Dùng effective deadline là giới hạn sớm nhất.
+Children keep running after the workflow expires. Compute the effective deadline as the earliest limit.
 
-### Timer chỉ tồn tại trong bộ nhớ
+### Keeping timers only in memory
 
-Restart làm mất timeout của workflow dài hạn. Lưu deadline và timer state bền vững.
+Restarts lose timeouts for long-running workflows. Persist deadlines and timer states durably.
 
-### Không xử lý completion đến muộn
+### Not handling late completions
 
-Kết quả cũ ghi đè trạng thái timeout hoặc kích hoạt side effect lặp. Dùng state version và late-result policy.
+Stale results overwrite timeout states or trigger duplicate side effects. Use state versions and late-result policies.
 
-### Dùng timeout quá ngắn hoặc quá dài
+### Choosing too-short or too-long timeouts
 
-Timeout ngắn gây retry storm; timeout dài giữ tài nguyên và che giấu lỗi. Chọn dựa trên latency percentile, SLA và budget tổng.
+Short timeouts cause retry storms; long timeouts hold resources and mask errors. Choose based on latency percentiles, SLAs, and total budgets.
 
-## 30. Quy trình thiết kế timeout cho DSL quy trình
+## 30. Process for designing timeouts in a process DSL
 
-Khi thiết kế timeout semantics, có thể thực hiện theo trình tự:
+When designing timeout semantics, follow these steps:
 
-1. **Xác định giới hạn nghiệp vụ.** Workflow phải hoàn thành trong bao lâu?
-2. **Phân rã budget.** Chia thời gian cho queue, từng step, dependency và dự phòng.
-3. **Định nghĩa scope.** Workflow, stage, step, task, attempt, connector và human task.
-4. **Chọn clock semantics.** Relative duration, absolute deadline, monotonic clock và business calendar.
-5. **Định nghĩa kế thừa.** Effective deadline và quy tắc ghi đè.
-6. **Thiết kế cancellation.** Cooperative cancellation, transport cancellation và grace period.
-7. **Thiết kế retry.** Attempt timeout, max elapsed time, backoff, jitter và retryable errors.
-8. **Bảo vệ side effect.** Idempotency, status lookup và compensation.
-9. **Xử lý parallel và event.** Branch timeout, late event, timer persistence và race với completion.
-10. **Tích hợp observability.** Metric, log, trace và error code riêng.
-11. **Kiểm thử thời gian.** Fake clock, restart, late completion, load và retry storm.
-12. **Tài liệu hóa mặc định.** Timeout default, giới hạn tối đa và hành vi khi không khai báo.
+1. **Define business bounds.** How long should the workflow take to complete?
+2. **Decompose the budget.** Allocate time across queues, steps, dependencies, and buffers.
+3. **Define scopes.** Workflow, stage, step, task, attempt, connector, and human task.
+4. **Choose clock semantics.** Relative durations, absolute deadlines, monotonic clocks, and business calendars.
+5. **Define inheritance.** Effective deadlines and override rules.
+6. **Design cancellation.** Cooperative cancellation, transport cancellation, and grace periods.
+7. **Design retries.** Attempt timeouts, max elapsed time, backoff, jitter, and retryable errors.
+8. **Protect side effects.** Idempotency, status lookups, and compensation.
+9. **Handle parallel execution and events.** Branch timeouts, late events, timer persistence, and completion races.
+10. **Integrate observability.** Metrics, logs, traces, and distinct error codes.
+11. **Test timing behavior.** Fake clocks, restarts, late completions, load, and retry storms.
+12. **Document defaults.** Default timeouts, maximum limits, and behavior when undeclared.
 
-Timeout policy nên được xem là một phần của hợp đồng activity/connector. Người viết workflow cần biết thời gian tối đa, khả năng cancellation, tính idempotent và cách xử lý lỗi của mỗi hoạt động.
+Timeout policies should be treated as part of activity/connector contracts. Workflow authors need to know maximum durations, cancellation capabilities, idempotency properties, and error handling for each activity.
 
-## 31. Ví dụ end-to-end: xử lý đơn hàng có deadline
+## 31. End-to-end example: order processing with deadlines
 
-Giả sử quy trình xác nhận đơn hàng cần hoàn thành trong 20 giây. Nó gồm kiểm tra đơn, giữ hàng, thanh toán và xác nhận:
+Suppose an order confirmation process must finish within 20 seconds. It includes order validation, inventory reservation, payment charging, and confirmation:
 
 ~~~text
 workflow checkout {
@@ -1045,23 +1045,23 @@ workflow checkout {
 }
 ~~~
 
-Khi chạy:
+At runtime:
 
-1. Engine tạo workflow deadline tại thời điểm bắt đầu.
-2. Mỗi step nhận effective deadline không vượt quá deadline workflow.
-3. Inventory retry dùng cùng idempotency key và không vượt maxElapsedTime.
-4. Nếu payment timeout, engine tra cứu trạng thái trước khi quyết định retry hoặc compensation.
-5. Nếu workflow hết deadline, engine gửi cancellation cho các task còn chạy.
-6. Side effect đã commit được xử lý bằng compensation hoặc manual recovery.
-7. Timer và state transition được lưu bền vững để restart không làm mất deadline.
-8. Trace ghi lại thời gian queue, từng attempt, remaining budget và nguyên nhân timeout.
+1. The engine creates a workflow deadline at start time.
+2. Each step receives an effective deadline never exceeding the workflow deadline.
+3. Inventory retries reuse the same idempotency key and respect `maxElapsedTime`.
+4. If payment times out, the engine queries status before deciding between retry or compensation.
+5. If the workflow deadline expires, the engine dispatches cancellation to running tasks.
+6. Already-committed side effects are handled by compensation or manual recovery.
+7. Timers and state transitions are durably persisted so restarts do not lose deadlines.
+8. Traces capture queue time, each attempt, remaining budget, and timeout causes.
 
-Ví dụ này cho thấy timeout không chỉ là số giây đặt cạnh một step. Nó cần phối hợp với deadline tổng, retry, idempotency, cancellation, compensation và khả năng khôi phục.
+This example shows timeout is not merely a number of seconds placed next to a step. It must coordinate with overall deadlines, retries, idempotency, cancellation, compensation, and recoverability.
 
-## 32. Kết luận
+## 32. Conclusion
 
-Timeout trong DSL quy trình giới hạn thời gian chờ và thực thi của workflow, stage, step, task, attempt, connector hoặc human task. Thiết kế đúng cần phân biệt timeout tương đối với deadline, thời gian chờ queue với thời gian xử lý, và lỗi timeout với trạng thái không xác định của side effect.
+Timeouts in process DSLs bound waiting and execution times for workflows, stages, steps, tasks, attempts, connectors, or human tasks. Proper design distinguishes relative timeouts from deadlines, queue wait time from execution time, and timeout errors from uncertain side-effect states.
 
-Một workflow engine nên truyền deadline xuống các bước con, giới hạn retry theo budget tổng, hỗ trợ cancellation, xử lý kết quả đến muộn và lưu timer bền vững. Với hoạt động có side effect, idempotency và compensation giúp xử lý an toàn khi response bị mất hoặc tác vụ kết thúc không rõ kết quả.
+A workflow engine should propagate deadlines down to child steps, bound retries within an overall budget, support cancellation, handle late results, and persist timers durably. For side-effecting activities, idempotency and compensation enable safe handling when responses are lost or tasks end ambiguously.
 
-Timeout nên được chọn từ SLA/SLO, latency thực tế và ngân sách thời gian của cả quy trình. Khi có error code, metric, trace và kiểm thử bằng fake clock, timeout trở thành một cơ chế vận hành có thể dự đoán thay vì một giới hạn thời gian tùy ý.
+Timeouts should be derived from SLAs/SLOs, real latency profiles, and overall process time budgets. With dedicated error codes, metrics, traces, and fake-clock testing, timeouts become a predictable operational mechanism rather than arbitrary time caps.

@@ -1,264 +1,264 @@
-# Cộng tác với khách hàng so với đàm phán hợp đồng
+# Customer Collaboration over Contract Negotiation
 
-## 1. Giá trị Agile này nói điều gì?
+## 1. What Does This Agile Value Say?
 
-Một trong bốn giá trị của Tuyên ngôn Agile là:
+One of the four values of the Agile Manifesto is:
 
-> **Customer collaboration over contract negotiation** — **Cộng tác với khách hàng hơn là đàm phán hợp đồng**.
+> **Customer collaboration over contract negotiation**.
 
-Từ **“hơn là”** diễn đạt sự **ưu tiên khi cần lựa chọn**, không phải mệnh lệnh xóa bỏ vế phía sau. Tuyên ngôn Agile khẳng định các yếu tố ở bên phải vẫn có giá trị, nhưng những yếu tố ở bên trái được coi trọng hơn. Vì vậy, **đàm phán và thực hiện hợp đồng vẫn cần thiết**, còn **cộng tác liên tục** giúp các bên cùng hiểu vấn đề, kiểm tra giải pháp và điều chỉnh quyết định để tạo ra giá trị thực tế.
+The word **"over"** expresses a **priority when choosing**, not an order to abolish the second half. The Agile Manifesto affirms that the items on the right still have value, yet values the items on the left more. Therefore, **negotiating and executing contracts remain necessary**, while **ongoing collaboration** helps parties understand the problem together, validate solutions, and adjust decisions to create real value.
 
-Trong phát triển phần mềm, hợp đồng thường xác định trách nhiệm, quyền lợi, phạm vi, chi phí, thời hạn, bảo mật, quyền sở hữu, mức chất lượng và cách xử lý thay đổi. Tuy nhiên, không hợp đồng nào tự động bảo đảm nhóm đã hiểu đầy đủ nhu cầu người dùng ngay từ đầu. Sản phẩm có thể đáp ứng nguyên văn một bộ yêu cầu đã ký mà vẫn không giải quyết tốt công việc người dùng cần làm.
+In software development, contracts typically define responsibilities, rights, scope, cost, timelines, security, ownership, quality levels, and change-handling procedures. However, no contract automatically guarantees the team fully understands user needs from the start. A product can fulfill a signed set of requirements to the letter and still fail to help users do their job well.
 
-**Thông điệp cốt lõi:** Hãy duy trì một quan hệ làm việc trong đó khách hàng và nhóm phát triển cùng trao đổi, quan sát sản phẩm thực tế và đưa ra quyết định khi có thông tin mới, trong phạm vi những cam kết và thẩm quyền đã thống nhất.
+**Core message:** Maintain a working relationship in which the customer and development team communicate, observe real software, and make decisions as new information emerges, within agreed commitments and decision authority.
 
-Giá trị này gắn với mục tiêu rộng hơn của Agile: **thích ứng thông qua phản hồi sớm, giao phần mềm có giá trị theo từng phần tăng dần và cải tiến liên tục**. Nó cũng là cơ sở để các thực hành như user story, product backlog, Sprint Review trong Scrum hoặc các vòng phản hồi của Kanban và XP phát huy tác dụng.
+This value ties into the broader goal of Agile: **adapting through early feedback, delivering valuable software incrementally, and continuous improvement**. It is also the basis for practices such as user stories, product backlogs, Sprint Reviews in Scrum, or the feedback loops of Kanban and XP to work effectively.
 
-## 2. “Khách hàng” là ai và “cộng tác” là gì?
+## 2. Who Is the "Customer" and What Is "Collaboration"?
 
-Trong dự án phần mềm, “khách hàng” không nhất thiết chỉ là người ký hợp đồng:
+In a software project, the "customer" is not necessarily only the person who signs the contract:
 
-| Vai trò | Góc nhìn, đóng góp chính | Điều cần lưu ý |
+| Role | Perspective and Primary Contribution | What to Keep in Mind |
 | --- | --- | --- |
-| **Bên mua / người tài trợ** | Ngân sách, mục tiêu đầu tư, ràng buộc thương mại | Có thể không trực tiếp dùng sản phẩm hằng ngày |
-| **Người dùng cuối** | Công việc thực tế, khó khăn, hành vi sử dụng | Phản hồi cần được quan sát và kiểm chứng, không coi một ý kiến đơn lẻ là đại diện cho tất cả |
-| **Đại diện nghiệp vụ / chuyên gia lĩnh vực** | Quy tắc vận hành, trường hợp ngoại lệ, điều kiện chấp nhận | Cần làm rõ quyền quyết định so với quyền góp ý |
-| **Product Owner (trong Scrum)** | Tối đa hóa giá trị sản phẩm, chịu trách nhiệm quản lý hiệu quả Product Backlog | Là người chịu trách nhiệm quyết định về backlog, không phải mặc định là người ký lại hợp đồng |
-| **Nhóm phát triển** | Tính khả thi, chất lượng, ước lượng, phương án kỹ thuật | Cần chủ động hỏi và phản biện có căn cứ, không chỉ nhận lệnh |
+| **Buyer / Sponsor** | Budget, investment goals, commercial constraints | May not use the product daily |
+| **End user** | Real workflow, pain points, usage behavior | Feedback must be observed and verified; do not treat one person's view as representative of all |
+| **Business representative / Domain expert** | Operational rules, edge cases, acceptance conditions | Clarify decision authority versus advisory input |
+| **Product Owner (in Scrum)** | Maximizing product value, accountable for effective Product Backlog management | Accountable for backlog decisions, not by default authorized to re-sign contracts |
+| **Development team** | Feasibility, quality, estimation, technical options | Must proactively ask questions and offer evidence-based critique, not merely take orders |
 
-Các vai trò có thể do cùng một người hoặc nhiều người đảm nhận. Quan trọng là xác định **ai cung cấp thông tin, ai ưu tiên công việc, ai chấp nhận kết quả và ai có quyền thay đổi cam kết thương mại**. Nhầm lẫn các quyền này dễ gây hứa hẹn vượt thẩm quyền.
+Roles may be held by one person or several people. What matters is clarifying **who supplies information, who prioritizes work, who accepts outcomes, and who has authority to change commercial commitments**. Confusing these authorities easily leads to promises made beyond one's mandate.
 
-**Cộng tác** là hoạt động hai chiều, có trách nhiệm chung với mục tiêu sản phẩm:
+**Collaboration** is a two-way activity with shared responsibility for the product goal:
 
-- **Cùng làm rõ vấn đề:** người dùng đang gặp khó khăn gì, và vì sao điều đó đáng giải quyết?
-- **Cùng đánh giá phương án:** một bản mẫu, một user story hay một phần sản phẩm đang chạy đã đáp ứng nhu cầu chưa?
-- **Cùng xử lý thông tin mới:** phản hồi hoặc thay đổi môi trường kinh doanh ảnh hưởng gì đến thứ tự ưu tiên?
-- **Cùng thống nhất đánh đổi:** thời gian, phạm vi, chi phí, rủi ro và chất lượng tác động đến quyết định ra sao?
-- **Cùng kiểm tra kết quả:** liệu phần mềm thực sự cải thiện công việc của người dùng hay mới chỉ hoàn thành một danh sách đầu việc?
+- **Clarifying the problem together:** what difficulty are users facing, and why is it worth solving?
+- **Evaluating options together:** does a prototype, user story, or running slice of software meet the need?
+- **Handling new information together:** how does feedback or a shift in the business environment affect priorities?
+- **Agreeing on trade-offs together:** how do time, scope, cost, risk, and quality shape decisions?
+- **Verifying outcomes together:** does the software truly improve users' work, or has it only checked off a task list?
 
-Cộng tác không có nghĩa là khách hàng có thể yêu cầu bất cứ thay đổi nào mà không cần xem xét tác động. Nó cũng không có nghĩa là nhóm phát triển phải chấp nhận mọi ý tưởng. Hai bên cần trao đổi minh bạch, dùng bằng chứng và ra quyết định đúng thẩm quyền.
+Collaboration does not mean the customer can demand any change without considering impact. Nor does it mean the development team must accept every idea. Both sides must communicate transparently, rely on evidence, and make decisions within proper authority.
 
-## 3. Cách nhìn chỉ dựa vào hợp đồng khác gì với cách cộng tác?
+## 3. How Does a Contract-Only Mindset Differ from Collaboration?
 
-Giả sử một doanh nghiệp thuê nhóm phát triển hệ thống đặt lịch dịch vụ. Hợp đồng ban đầu mô tả màn hình chọn ngày, chọn giờ và gửi email xác nhận. Sau khi thử phiên bản đầu tiên, người dùng thường đặt nhầm giờ vì nhiều khung giờ đã hết chỗ nhưng vẫn xuất hiện trong danh sách.
+Suppose a company hires a team to build a service booking system. The initial contract describes screens for choosing a date, picking a time, and sending a confirmation email. After trying the first version, users frequently pick wrong times because many slots are already full yet still appear in the list.
 
-**Nếu chỉ bám vào văn bản ban đầu**, một cuộc trao đổi có thể diễn ra như sau:
+**If relying strictly on the initial text**, a conversation might go like this:
 
-> **Khách hàng:** “Người dùng chọn nhầm giờ rất nhiều. Có thể chỉ hiển thị giờ còn chỗ không?”  
-> **Nhóm phát triển:** “Tài liệu đã ký không ghi rõ điều này. Chúng tôi đã làm đủ ba màn hình, muốn thay đổi phải mở yêu cầu phát sinh.”  
-> **Kết quả:** Hai bên tranh luận về câu chữ trước khi cùng xem xét liệu sản phẩm đã giúp đặt lịch thành công hay chưa.
+> **Customer:** "Users keep picking unavailable times. Can we show only available slots?"  
+> **Development team:** "The signed document didn't specify this. We built all three screens; changing it requires a change request."  
+> **Result:** Both sides argue over wording before examining whether the product actually helps book appointments successfully.
 
-**Nếu ưu tiên cộng tác**, nhóm vẫn ghi nhận yêu cầu thay đổi khi cần, nhưng cuộc trao đổi bắt đầu từ vấn đề:
+**If prioritizing collaboration**, the team still logs change requests when needed, yet the conversation starts from the problem:
 
-> **Khách hàng:** “Người dùng đang chọn nhầm giờ. Tỷ lệ đặt lịch thành công thấp.”  
-> **Nhóm phát triển:** “Hãy cùng xem dữ liệu và thử quy tắc chỉ hiển thị giờ thực sự còn chỗ. Việc này có thể thay phần sắp xếp danh sách đã lên kế hoạch. Chúng ta đánh giá tác động đến lịch giao và thỏa thuận thay đổi theo hợp đồng trước khi cam kết nhé.”  
-> **Kết quả mong đợi:** Hai bên cùng chọn một hướng giải quyết khả thi, ghi nhận quyết định, cập nhật ưu tiên và kiểm tra lại với người dùng.
+> **Customer:** "Users are picking wrong times. Successful booking rates are low."  
+> **Development team:** "Let's review the data together and test a rule showing only truly available slots. This could replace the list-sorting work currently planned. Let's assess the impact on the delivery schedule and agree on the change under the contract before committing."  
+> **Expected result:** Both sides pick a feasible direction, record the decision, update priorities, and re-verify with users.
 
-Điểm khác biệt **không nằm ở việc có lập biên bản hoặc yêu cầu thay đổi hay không**. Nó nằm ở cách hai bên tiếp cận bất đồng: cùng tìm kết quả sản phẩm có giá trị trước, rồi xử lý các hệ quả thương mại và quy trình cần thiết.
+The difference **does not lie in whether minutes or change requests are written**. It lies in how both sides approach disagreement: seeking a valuable product outcome first, then handling the necessary commercial and procedural implications.
 
-### Bảng so sánh
+### Comparison Table
 
-| Khía cạnh | Chỉ tập trung vào đàm phán và tuân thủ câu chữ | Ưu tiên cộng tác với khách hàng |
+| Dimension | Focusing Only on Negotiation and Literal Text | Prioritizing Customer Collaboration |
 | --- | --- | --- |
-| Mục tiêu trao đổi | Chứng minh bên nào đã làm đúng những điều được ghi | Làm rõ mục tiêu chung, nhu cầu hiện tại và kết quả có ích |
-| Xử lý thông tin mới | Xem mọi khác biệt với tài liệu ban đầu như trở ngại | Xem phản hồi là dữ liệu để đánh giá và điều chỉnh hợp lý |
-| Tiến độ | Đo chủ yếu bằng hạng mục đã ghi trong phạm vi | Kết hợp tiến độ với giá trị sử dụng, chất lượng và khả năng hoàn tất |
-| Vai trò khách hàng | Chủ yếu cung cấp yêu cầu ban đầu rồi nghiệm thu cuối | Thường xuyên tham gia phản hồi, ưu tiên và xác nhận kỳ vọng |
-| Quản lý thay đổi | Dễ chuyển thành tranh cãi về trách nhiệm | Đánh giá tác động, quyền quyết định và ghi nhận thỏa thuận rõ ràng |
-| Rủi ro | Có thể bàn giao đúng tài liệu nhưng sai nhu cầu thực tế | Có thể mất kiểm soát phạm vi nếu không có nguyên tắc và ranh giới minh bạch |
+| Goal of discussion | Prove which side followed what was written | Clarify shared goals, current needs, and useful outcomes |
+| Handling new info | Treat any deviation from initial docs as an obstacle | Treat feedback as data to evaluate and adjust sensibly |
+| Progress | Measured mainly by items listed in scope | Combines progress with usability value, quality, and completion |
+| Customer's role | Mainly provides initial requirements and signs off at the end | Regularly participates in feedback, prioritization, and validating expectations |
+| Change management | Easily turns into blame over accountability | Evaluates impact, decision authority, and records clear agreements |
+| Risk | May deliver exactly per docs while missing real needs | May lose scope control without transparent principles and boundaries |
 
-Hai cột mô tả những **khuynh hướng hành vi**, không phải phân loại tuyệt đối các tổ chức hay loại hợp đồng. Một dự án có hợp đồng chặt chẽ vẫn có thể cộng tác rất tốt.
+The two columns describe **behavioral tendencies**, not rigid classifications of organizations or contract types. A project with a strict contract can still collaborate very well.
 
-## 4. Vì sao phản hồi sớm có giá trị hơn việc cố dự đoán mọi yêu cầu?
+## 4. Why Is Early Feedback More Valuable Than Trying to Predict Every Requirement?
 
-Yêu cầu phần mềm chứa nhiều giả định: người dùng sẽ thao tác ra sao, quy trình có ngoại lệ nào, dữ liệu thực tế có phù hợp không, và mục tiêu kinh doanh có thay đổi không. Một tài liệu được chuẩn bị kỹ vẫn không loại bỏ hoàn toàn sự không chắc chắn.
+Software requirements contain many assumptions: how users will interact, what workflow exceptions exist, whether real data fits, and whether business goals will shift. Even a carefully prepared document cannot completely eliminate uncertainty.
 
-Một chu kỳ cộng tác ngắn có thể đi theo trình tự:
+A short collaboration cycle can follow this sequence:
 
 ~~~mermaid
 flowchart TD
-    A["Thống nhất vấn đề và mục tiêu cần cải thiện"]
-    B["Chọn lát cắt giá trị nhỏ trong backlog"]
-    C["Xây dựng, tích hợp và kiểm thử"]
-    D["Cùng xem sản phẩm thực tế và dữ liệu sử dụng"]
-    E["Đánh giá phản hồi, tác động và mức ưu tiên"]
-    F["Cập nhật quyết định và kế hoạch"]
+    A["Agree on problem and goal to improve"]
+    B["Select a small valuable slice from backlog"]
+    C["Build, integrate, and test"]
+    D["Review real product and usage data together"]
+    E["Evaluate feedback, impact, and priority"]
+    F["Update decisions and plan"]
     A --> B --> C --> D --> E --> F --> B
 ~~~
 
-Ví dụ, nhóm muốn rút ngắn thời gian đặt lịch. Thay vì thiết kế toàn bộ hệ thống và chờ nghiệm thu cuối dự án, nhóm giao sớm luồng **xem giờ còn trống → chọn giờ → xác nhận**. Khách hàng và người dùng thử luồng này, phát hiện trường hợp trùng lịch, điều chỉnh quy tắc kiểm tra rồi tiếp tục phát triển khả năng hủy lịch. Mỗi lần giao một phần có thể dùng được là một cơ hội nhận phản hồi và giảm rủi ro đầu tư sai hướng.
+For instance, a team wants to shorten booking time. Rather than designing the entire system and waiting for final acceptance, the team delivers the flow **view open slots → pick a time → confirm** early. The customer and users try this flow, discover double-booking edge cases, adjust validation rules, and then build cancellation capabilities. Every delivery of a usable part is an opportunity to gather feedback and reduce the risk of investing in the wrong direction.
 
-Sự cộng tác tạo giá trị khi **phản hồi dẫn tới quyết định cụ thể**: giữ nguyên hướng đi vì bằng chứng ủng hộ, sửa giải pháp hiện có, đổi thứ tự ưu tiên hoặc dừng một ý tưởng chưa đủ giá trị. Chỉ tổ chức nhiều cuộc họp mà không thay đổi quyết định hay hiểu biết không phải dấu hiệu thành công.
+Collaboration creates value when **feedback leads to concrete decisions**: staying the course because evidence supports it, revising the current solution, re-ordering priorities, or stopping an idea that lacks sufficient value. Holding many meetings without changing decisions or understanding is not a sign of success.
 
-## 5. Biến cộng tác thành hoạt động cụ thể
+## 5. Turning Collaboration into Concrete Activities
 
-### 5.1. Thống nhất mục tiêu và kết quả cần đo
+### 5.1. Align on Goals and Measurable Outcomes
 
-Trước khi tranh luận về “phải làm màn hình nào”, hãy làm rõ **vấn đề và kết quả**:
+Before debating "which screen to build," clarify **the problem and outcome**:
 
-| Câu hỏi | Ví dụ cho hệ thống đặt lịch |
+| Question | Example for the Booking System |
 | --- | --- |
-| Ai cần được hỗ trợ? | Người muốn đặt lịch trên điện thoại |
-| Họ đang gặp trở ngại gì? | Thường chọn giờ đã hết chỗ, phải làm lại |
-| Kết quả có ích là gì? | Người dùng nhìn thấy khung giờ hợp lệ và đặt lịch thành công |
-| Làm sao quan sát được? | Tỷ lệ đặt lịch thành công, tỷ lệ chọn giờ không khả dụng, phản hồi khi thử tác vụ |
-| Ràng buộc quan trọng? | Không đặt trùng suất; bảo vệ dữ liệu cá nhân; đáp ứng giờ vận hành |
+| Who needs support? | People trying to book appointments on mobile |
+| What obstacle are they facing? | Frequently selecting already-full times and having to retry |
+| What is a useful outcome? | Users see valid slots and book successfully |
+| How can it be observed? | Booking success rate, unavailable-slot selection rate, task-testing feedback |
+| Key constraints? | No double-booking; protect personal data; meet operating hours |
 
-Chỉ tiêu phải phù hợp với bối cảnh và được thống nhất về cách đo. Một nhóm có thể dùng mục tiêu thử nghiệm, chẳng hạn giảm số lần người dùng chọn phải giờ hết chỗ, nhưng không nên tự đặt một con số phần trăm rồi coi đó là cam kết được khách hàng phê duyệt.
+Metrics must fit the context and have agreed measurement definitions. A team might use an exploratory target, such as reducing how often users pick full slots, without inventing a percentage target and treating it as a customer-approved commitment.
 
-### 5.2. Dùng user story để mở đầu cuộc trò chuyện
+### 5.2. Use User Stories to Open the Conversation
 
-Một user story ngắn giúp thảo luận về nhu cầu:
+A brief user story frames the discussion about the need:
 
-> **Là** người đặt lịch, **tôi muốn** chỉ nhìn thấy những khung giờ thực sự còn chỗ, **để** không mất công chọn một giờ không thể xác nhận.
+> **As** a person booking an appointment, **I want** to see only time slots that actually have openings, **so that** I don't waste effort selecting a time that cannot be confirmed.
 
-Đây là điểm bắt đầu cho trao đổi, không thay thế toàn bộ việc làm rõ yêu cầu. Nhóm và đại diện khách hàng cùng bàn các tình huống:
+This is the starting point for conversation, not a replacement for full requirement clarification. The team and customer representatives discuss scenarios together:
 
-- Khi hai người cùng đặt khung giờ cuối cùng, hệ thống xử lý thế nào?
-- Khung giờ có thể tạm giữ trong khi khách hàng điền thông tin không?
-- Nếu đặt lịch thất bại, hệ thống báo lỗi và gợi ý gì?
-- Quy tắc “còn chỗ” được xác định ở thời điểm xem hay thời điểm xác nhận?
+- When two people book the last remaining slot simultaneously, how does the system respond?
+- Can a slot be temporarily held while the customer fills out details?
+- If booking fails, what error message and next step does the system show?
+- Is "available" determined at view time or confirmation time?
 
-Sau trao đổi, nhóm viết **tiêu chí chấp nhận** có thể kiểm thử. Ví dụ:
+After discussion, the team writes testable **acceptance criteria**. For example:
 
 ~~~gherkin
-Tính năng: Đặt khung giờ còn chỗ
-  Tình huống: Khung giờ đã được người khác đặt trước khi xác nhận
-    Cho trước một người đang xem khung giờ 09:00
-    Và một người khác vừa đặt thành công suất cuối cùng lúc 09:00
-    Khi người thứ nhất xác nhận đặt khung giờ 09:00
-    Thì hệ thống không tạo lịch đặt trùng
-    Và thông báo khung giờ không còn khả dụng
-    Và đề xuất tải lại danh sách giờ còn chỗ
+Feature: Book an available time slot
+  Scenario: Slot is booked by someone else before confirmation
+    Given one user is viewing the 09:00 slot
+    And another user has just successfully booked the last capacity at 09:00
+    When the first user confirms booking the 09:00 slot
+    Then the system does not create a duplicate booking
+    And notifies that the time slot is no longer available
+    And suggests reloading the list of available slots
 ~~~
 
-Ví dụ này chỉ minh họa cách làm rõ hành vi mong muốn. Chi tiết triển khai, xử lý tranh chấp dữ liệu và quy tắc nghiệp vụ phải được nhóm kiểm chứng theo hệ thống thực tế.
+This example only illustrates how to clarify desired behavior. Implementation details, data contention handling, and business rules must be verified by the team against the actual system.
 
-### 5.3. Tạo nhịp trao đổi dựa trên phần mềm đang chạy
+### 5.3. Establish a Communication Cadence Around Running Software
 
-Một nhịp cộng tác có thể gồm:
+A collaboration cadence can include:
 
-1. **Trước khi thực hiện:** làm rõ mục tiêu, mức ưu tiên, tiêu chí chấp nhận và người quyết định.
-2. **Trong khi thực hiện:** đặt câu hỏi nghiệp vụ ngay khi phát hiện tình huống chưa rõ; tránh suy đoán âm thầm trong nhiều tuần.
-3. **Khi có phần hoàn chỉnh:** cùng xem cách phần mềm chạy với dữ liệu hoặc kịch bản đại diện, thu thập nhận xét và bằng chứng.
-4. **Sau phản hồi:** đưa các thay đổi vào backlog, đánh giá tác động và thống nhất quyết định tiếp theo.
-5. **Sau khi đưa vào sử dụng:** quan sát hành vi thực tế, sự cố, kết quả vận hành; tiếp tục điều chỉnh.
+1. **Before execution:** clarify goals, priorities, acceptance criteria, and decision-makers.
+2. **During execution:** ask business questions immediately when an unclear case arises; avoid guessing silently for weeks.
+3. **When a slice is complete:** review how the software runs with representative data or scenarios, collecting remarks and evidence.
+4. **After feedback:** place changes into the backlog, assess impact, and agree on the next decision.
+5. **After release into use:** observe actual behavior, incidents, and operational results; continue adjusting.
 
-Không cần mời khách hàng tham dự mọi cuộc họp kỹ thuật. Cần bảo đảm đúng người có thông tin và quyền quyết định tham gia **đúng thời điểm**, đồng thời có kênh hỏi đáp khi nhóm bị chặn bởi câu hỏi nghiệp vụ.
+Customers do not need to attend every technical meeting. Ensure the right people with information and decision authority join **at the right moments**, alongside a Q&A channel when the team is blocked by business questions.
 
-### 5.4. Ghi nhận quyết định, không để thỏa thuận chỉ tồn tại trong cuộc họp
+### 5.4. Record Decisions So Agreements Do Not Exist Only in Meetings
 
-Sau một cuộc trao đổi ảnh hưởng đến phạm vi hoặc hành vi sản phẩm, một ghi nhận ngắn nên trả lời được: đã chọn phương án nào, vì sao, ai đồng ý, ảnh hưởng đến ưu tiên hoặc cam kết nào, khi nào xem lại. Có thể gắn thông tin vào user story, backlog item, biên bản hoặc quy trình thay đổi đã thỏa thuận.
+After a discussion affecting product scope or behavior, a brief note should answer: which option was chosen, why, who agreed, which priorities or commitments are affected, and when to review it. This can be attached to the user story, backlog item, meeting notes, or agreed change process.
 
-Điều này đặc biệt hữu ích khi khách hàng có nhiều phòng ban, nhóm triển khai phân tán hoặc yêu cầu tuân thủ phải có dấu vết quyết định.
+This is especially useful when the customer spans multiple departments, implementation teams are distributed, or compliance requires a decision trail.
 
-## 6. Cộng tác thế nào khi vẫn có hợp đồng, ngân sách và thời hạn?
+## 6. How to Collaborate When Contracts, Budgets, and Deadlines Still Apply
 
-**Hợp đồng là khung hợp tác, không phải vật cản mặc định đối với Agile.** Mô hình thương mại và cách kiểm soát thay đổi có thể rất khác nhau giữa dự án. Các ví dụ sau giúp xác định kiểu trao đổi cần thiết; không phải chỉ dẫn pháp lý hay khuyến nghị dùng một mẫu hợp đồng cụ thể.
+**A contract is a framework for cooperation, not a default barrier to Agile.** Commercial models and change control vary widely across projects. The examples below help identify the types of dialogue needed; they are not legal advice or recommendations for a specific contract template.
 
-| Tình huống cam kết | Điều có thể cần cố định | Không gian để cộng tác và thích ứng |
+| Commitment Situation | What May Need to Stay Fixed | Room for Collaboration and Adaptation |
 | --- | --- | --- |
-| Giá trọn gói, phạm vi xác định rõ | Giá, mốc giao, tiêu chí nghiệm thu và quy trình thay đổi | Làm rõ tiêu chí, thường xuyên kiểm tra kết quả; đổi phạm vi thông qua thỏa thuận hợp lệ |
-| Ngân sách và thời hạn có giới hạn, phạm vi được ưu tiên lại | Ngân sách tối đa, mốc thời gian, mức chất lượng bắt buộc | Sắp xếp backlog theo giá trị; trao đổi việc đưa vào hoặc hoãn chức năng |
-| Trả theo thời gian và nguồn lực | Đơn giá, mức chi, cơ chế phê duyệt, báo cáo | Cùng quyết định đầu việc tiếp theo dựa trên kết quả mỗi đợt |
-| Dự án có quy định hoặc điều kiện an toàn nghiêm ngặt | Bảo mật, quyền truy cập, lưu vết, tiêu chuẩn nghiệm thu | Thử nghiệm trong phạm vi cho phép, cùng kiểm chứng bằng chứng tuân thủ |
+| Fixed price, well-defined scope | Price, milestones, acceptance criteria, and change process | Clarify criteria, inspect outcomes regularly; adjust scope via valid formal agreement |
+| Limited budget and deadline, reprioritizable scope | Maximum budget, timeline, mandatory quality level | Order backlog by value; discuss adding or deferring features |
+| Time and materials | Unit rates, spend caps, approval mechanisms, reporting | Decide next items together based on each cycle's results |
+| Projects with strict regulatory or safety rules | Security, access control, audit trails, acceptance standards | Experiment within permitted bounds; verify compliance evidence together |
 
-Ngay cả khi thay đổi được chấp nhận về mặt sản phẩm, nó vẫn có thể yêu cầu phê duyệt theo hợp đồng hoặc quy định của tổ chức. **Product Owner quyết định thứ tự ưu tiên Product Backlog trong Scrum; quyền sửa hợp đồng có thể thuộc một cá nhân hoặc bộ phận khác.** Không nên giả định một lời đồng ý trong Sprint Review tự động thay thế điều kiện phê duyệt thương mại.
+Even when a change is accepted from a product standpoint, it may still require approval under the contract or organizational policy. **The Product Owner decides Product Backlog order in Scrum; authority to amend a contract may belong to a different person or department.** One should never assume a verbal agreement during a Sprint Review automatically replaces commercial approval conditions.
 
-### Quy trình xử lý yêu cầu thay đổi mang tính cộng tác
+### Collaborative Change-Request Workflow
 
-Giả sử khách hàng muốn thêm tính năng nhắn tin nhắc lịch, trong khi kế hoạch hiện tại chỉ có email xác nhận:
+Suppose a customer wants to add SMS appointment reminders, whereas the current plan only includes confirmation emails:
 
-1. **Hiểu giá trị:** Khách hàng muốn giảm tỷ lệ bỏ hẹn hay chỉ đang đề xuất một công nghệ cụ thể?
-2. **Đề xuất lựa chọn:** Có thể cải thiện nội dung email trước, thử thông báo trong ứng dụng, hay cần tích hợp dịch vụ nhắn tin?
-3. **Đánh giá tác động:** So sánh thời gian, chi phí, bảo mật dữ liệu, vận hành, rủi ro nhà cung cấp và phần việc phải lùi lại.
-4. **Ra quyết định đúng thẩm quyền:** Thống nhất mức ưu tiên sản phẩm; nếu làm thay đổi cam kết, thực hiện phê duyệt hoặc phụ lục theo thỏa thuận có hiệu lực.
-5. **Cập nhật và kiểm chứng:** Chỉnh backlog, tiêu chí chấp nhận và kế hoạch; thực hiện, đo kết quả khi có phiên bản dùng được.
+1. **Understand the value:** Does the customer want to reduce no-show rates, or are they merely proposing a specific technology?
+2. **Propose options:** Can we improve email content first, test in-app notifications, or do we need to integrate an SMS provider?
+3. **Assess impact:** Compare time, cost, data privacy, operations, vendor risk, and what work must be deferred.
+4. **Decide with proper authority:** Agree on product priority; if it alters commitments, execute the approval or addendum per the active agreement.
+5. **Update and verify:** Adjust the backlog, acceptance criteria, and plan; implement and measure results once a usable version exists.
 
-Quy trình này giúp hai bên nói về **mục đích và đánh đổi** thay vì chỉ tranh cãi “trong hay ngoài phạm vi”. Nhưng nếu không có đồng thuận hoặc phê duyệt cần thiết, nhóm không tự ý triển khai thay đổi có thể gây phát sinh chi phí hoặc vi phạm cam kết.
+This workflow lets both sides talk about **purpose and trade-offs** rather than just arguing "in scope or out of scope." Yet without mutual agreement or required approvals, the team must not unilaterally implement changes that could incur extra cost or breach commitments.
 
-### Những ranh giới không nên bỏ qua
+### Boundaries That Must Not Be Crossed
 
-- **Chất lượng và an toàn:** Phản hồi từ khách hàng không phải lý do bỏ qua kiểm thử thiết yếu, bảo mật hoặc kiểm soát truy cập.
-- **Minh bạch chi phí:** Tránh để việc thêm từng yêu cầu nhỏ dần dần biến thành cam kết vượt ngân sách mà không ai nhận ra.
-- **Quyền quyết định:** Phân biệt người góp ý, người ưu tiên, người nghiệm thu và người phê duyệt thay đổi hợp đồng.
-- **Tính truy vết:** Các thay đổi liên quan dữ liệu, kiểm toán hoặc yêu cầu pháp lý cần được ghi nhận theo quy trình phù hợp.
-- **Giữ quan hệ chuyên nghiệp:** Phản biện một đề xuất bằng bằng chứng, không dùng “Agile” để buộc bên kia chấp nhận rủi ro vô điều kiện.
+- **Quality and safety:** Customer feedback is never a reason to skip essential testing, security, or access control.
+- **Cost transparency:** Avoid letting small incremental requests silently accumulate into an over-budget commitment nobody noticed.
+- **Decision authority:** Distinguish advisors, prioritizers, acceptors, and contract-change approvers.
+- **Traceability:** Changes affecting data, audits, or legal requirements must be logged through appropriate processes.
+- **Professional relationship:** Critique proposals using evidence; do not invoke "Agile" to force the other side to accept unconditional risk.
 
-## 7. Cộng tác với khách hàng trong Scrum, Kanban và XP
+## 7. Customer Collaboration in Scrum, Kanban, and XP
 
-Giá trị Agile là định hướng xuyên suốt, còn Scrum, Kanban và Extreme Programming (XP) cung cấp các cách thực hành khác nhau.
+Agile values provide overarching direction, while Scrum, Kanban, and Extreme Programming (XP) offer distinct practices.
 
-### Scrum: kiểm tra kết quả và điều chỉnh với các bên liên quan
+### Scrum: Inspecting Outcomes and Adapting with Stakeholders
 
-Trong Scrum, **Product Owner** chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý hiệu quả Product Backlog. **Sprint Review** tạo cơ hội cho Scrum Team và các bên liên quan kiểm tra kết quả Sprint, cùng bàn điều gì đã thay đổi trong môi trường và bước tiếp theo phù hợp. Buổi Review có thể dẫn đến điều chỉnh Product Backlog.
+In Scrum, the **Product Owner** is accountable for maximizing product value and managing the Product Backlog effectively. The **Sprint Review** gives the Scrum Team and stakeholders an opportunity to inspect Sprint outcomes, discuss what changed in the environment, and determine appropriate next steps. The Review may lead to adjusting the Product Backlog.
 
-Sprint Review vì vậy không nên bị biến thành một buổi trình diễn hình thức, nơi khách hàng chỉ xem slide và ký xác nhận. Cần có sản phẩm hoặc kết quả thực tế để trao đổi, các câu hỏi về giá trị và những quyết định có thể hành động. **Definition of Done** thể hiện chuẩn chất lượng để công việc trở thành Increment; nó không đồng nghĩa với mọi thủ tục nghiệm thu thương mại.
+Therefore, the Sprint Review should not be turned into a formal presentation where the customer only views slides and signs off. There must be actual product or results to discuss, questions about value, and actionable decisions. The **Definition of Done** represents the quality standard for work to become an Increment; it does not equate to every commercial acceptance formality.
 
-### Kanban: nhận phản hồi và điều chỉnh luồng công việc liên tục
+### Kanban: Gathering Feedback and Continuously Tuning Workflow
 
-Các nhóm áp dụng Kanban thường trực quan hóa công việc, giới hạn công việc đang thực hiện (WIP), theo dõi luồng và điều chỉnh chính sách làm việc. Có thể tổ chức các buổi bổ sung công việc (*replenishment*) để trao đổi mức ưu tiên, hoặc các cuộc xem lại dịch vụ/sản phẩm để đánh giá phản hồi và năng lực giao hàng.
+Teams applying Kanban typically visualize work, limit work in progress (WIP), track flow, and adjust working policies. They can hold *replenishment* sessions to discuss priorities, or service/product reviews to evaluate feedback and delivery capability.
 
-Khách hàng có thể tham gia những điểm quyết định phù hợp; nhóm không nhất thiết chờ một Sprint kết thúc mới làm rõ nhu cầu hoặc bàn giao phần đã hoàn thành.
+Customers can join appropriate decision points; the team does not necessarily wait until a Sprint ends to clarify needs or deliver finished pieces.
 
-### XP: khách hàng tham gia thường xuyên và có tiêu chí kiểm thử rõ
+### XP: Frequent Customer Involvement and Clear Test Criteria
 
-XP nhấn mạnh phản hồi nhanh và các thực hành kỹ thuật như kiểm thử tự động, tích hợp liên tục, phát hành nhỏ và thiết kế có thể điều chỉnh. Việc có đại diện khách hàng dễ tiếp cận giúp nhóm hỏi rõ các quy tắc nghiệp vụ và cùng xác định ví dụ kiểm thử chấp nhận.
+XP emphasizes fast feedback and engineering practices such as automated testing, continuous integration, small releases, and adaptable design. Having an accessible customer representative helps the team clarify business rules and define acceptance test examples together.
 
-Tuy vậy, **khách hàng tham gia thường xuyên** không có nghĩa là một người phải trực trực tuyến 24/7. Nhóm cần cơ chế phản hồi đủ nhanh và đường chuyển tiếp quyết định rõ ràng.
+However, **frequent customer involvement** does not mean one person must be online 24/7. The team needs sufficiently fast feedback mechanisms and clear escalation paths for decisions.
 
-## 8. Đo chất lượng cộng tác bằng tác động
+## 8. Measuring Collaboration Quality by Impact
 
-Tần suất họp hoặc số tin nhắn không cho biết cộng tác có hiệu quả hay không. Có thể theo dõi:
+Meeting frequency or message counts do not tell whether collaboration is effective. Instead, teams can track:
 
-| Khía cạnh | Tín hiệu quan sát | Câu hỏi khi phân tích |
+| Dimension | Observable Signals | Questions for Analysis |
 | --- | --- | --- |
-| Hiểu đúng nhu cầu | Số tình huống nghiệp vụ lớn được phát hiện sớm; mức rõ ràng của tiêu chí chấp nhận | Có ít bất ngờ quan trọng ở cuối đợt phát triển hơn không? |
-| Chất lượng phản hồi | Thời gian từ khi có câu hỏi đến khi có quyết định; các giả thuyết được kiểm chứng | Phản hồi có đến kịp lúc để thay đổi quyết định? |
-| Giá trị sử dụng | Tỷ lệ hoàn tất tác vụ, tỷ lệ sử dụng tính năng, mức giảm lỗi trong hành trình người dùng | Người dùng có đạt kết quả tốt hơn sau phần đã giao? |
-| Dòng giao hàng | Cycle time, lead time, công việc bị chặn, tần suất giao phần dùng được | Việc chờ làm rõ yêu cầu có cản trở dòng công việc? |
-| Kiểm soát cam kết | Quyết định thay đổi được ghi nhận, tác động đến phạm vi/ngân sách được công khai | Hai bên còn cùng hiểu về ưu tiên và giới hạn không? |
+| Understanding needs accurately | Major business edge cases uncovered early; clarity of acceptance criteria | Are there fewer major surprises late in development? |
+| Feedback quality | Time from question to decision; hypotheses validated | Does feedback arrive in time to change decisions? |
+| Usage value | Task completion rate, feature adoption, reduction in user-journey errors | Do users achieve better outcomes after delivery? |
+| Delivery flow | Cycle time, lead time, blocked items, frequency of delivering usable parts | Is waiting for requirement clarification impeding workflow? |
+| Commitment control | Change decisions recorded; scope/budget impacts made transparent | Do both sides share the same view of priorities and limits? |
 
-Khi đọc số liệu, phải xét ngữ cảnh. “Ít yêu cầu thay đổi” chưa chắc là tốt nếu khách hàng không phản hồi vì không được tiếp cận sản phẩm; “nhiều thay đổi” cũng chưa chắc là xấu nếu đó là việc học có kiểm soát giúp tránh xây dựng sai.
+Numbers must be read in context. "Few change requests" is not necessarily good if the customer gives no feedback due to lack of product access; "many changes" is not necessarily bad if it reflects controlled learning that avoids building the wrong thing.
 
-## 9. Những hiểu lầm thường gặp
+## 9. Common Misconceptions
 
-**Hiểu lầm 1: “Agile không cần hợp đồng.”** Sai. Hợp đồng, thỏa thuận và tiêu chí nghiệm thu vẫn quan trọng để bảo vệ lợi ích, xác định trách nhiệm và giải quyết tranh chấp. Giá trị Agile chỉ yêu cầu không để việc tranh luận về câu chữ lấn át mục tiêu cùng tạo ra sản phẩm phù hợp.
+**Misconception 1: "Agile needs no contracts."** False. Contracts, agreements, and acceptance criteria remain vital to protect interests, define responsibilities, and resolve disputes. Agile values simply require not letting arguments over wording overshadow the shared goal of creating a fit-for-purpose product.
 
-**Hiểu lầm 2: “Khách hàng nói gì nhóm cũng phải làm.”** Sai. Nhóm phải cùng kiểm tra giá trị và tính khả thi; các bên thương lượng ưu tiên và đánh đổi dựa trên dữ liệu, mục tiêu chung và ràng buộc.
+**Misconception 2: "The team must build whatever the customer asks."** False. The team must evaluate value and feasibility together; both sides negotiate priorities and trade-offs based on data, shared goals, and constraints.
 
-**Hiểu lầm 3: “Cứ có họp Sprint Review là đã cộng tác.”** Sai. Chỉ có cộng tác khi phản hồi được hiểu, ảnh hưởng đến quyết định và được ghi nhận. Một buổi trình chiếu không có trao đổi thực chất thường mang lại ít thông tin.
+**Misconception 3: "Holding a Sprint Review means we are collaborating."** False. Collaboration happens only when feedback is understood, influences decisions, and is recorded. A slide presentation without substantive discussion rarely yields much insight.
 
-**Hiểu lầm 4: “Chỉ cần hỏi người ký hợp đồng.”** Chưa đủ. Người mua, người dùng và người vận hành có thể có nhu cầu khác nhau. Cần tìm đúng nguồn thông tin và xác định người có thẩm quyền chốt từng loại quyết định.
+**Misconception 4: "We only need to ask the contract signer."** Insufficient. Buyers, users, and operators may have different needs. You need the right information sources and clear authority for each decision type.
 
-**Hiểu lầm 5: “Đã đồng ý miệng trong cuộc họp thì có thể đổi phạm vi ngay.”** Không nhất thiết. Thay đổi backlog và thay đổi điều khoản thương mại là hai việc có thể cần các cấp phê duyệt khác nhau.
+**Misconception 5: "A verbal agreement in a meeting changes scope immediately."** Not necessarily. Changing the backlog and changing commercial terms are two actions that may require different approval levels.
 
-**Hiểu lầm 6: “Đã có feedback thì luôn phải làm theo.”** Không. Phản hồi là thông tin để cân nhắc; nhóm cần xét mức độ đại diện, chi phí, rủi ro và mục tiêu sản phẩm. Đôi khi quyết định đúng là không thay đổi.
+**Misconception 6: "Once feedback arrives, we must always act on it."** No. Feedback is input for consideration; the team must weigh representativeness, cost, risk, and product goals. Sometimes the right decision is not to change.
 
-## 10. Tình huống thực hành
+## 10. Practical Scenario
 
-Một nhóm phát triển nền tảng học trực tuyến theo hợp đồng có ngân sách và ngày bàn giao cố định. Backlog đã được xếp ưu tiên gồm: tìm khóa học, đăng ký học, thanh toán và tạo danh sách yêu thích.
+A team is developing an online learning platform under a contract with a fixed budget and delivery date. The prioritized backlog contains: course search, course enrollment, payment, and creating a favorites list.
 
-Sau khi dùng thử chức năng tìm khóa học, học viên phản ánh rằng không biết khóa nào phù hợp trình độ. Đại diện khách hàng muốn nhóm bổ sung bộ lọc theo trình độ ngay ở đợt kế tiếp. Nhóm dự kiến nếu làm bộ lọc thì phải lùi chức năng yêu thích; chưa có dữ liệu về chi phí và mức ảnh hưởng đến tiêu chí nghiệm thu của hợp đồng.
+After trying course search, learners report not knowing which courses match their skill level. The customer representative wants the team to add a skill-level filter in the very next cycle. The team estimates that building the filter would delay the favorites feature; there is not yet data on cost or impact on contractual acceptance criteria.
 
-**Yêu cầu:** Bạn là thành viên nhóm phát triển. Hãy đề xuất cách làm theo giá trị “Cộng tác với khách hàng hơn là đàm phán hợp đồng”.
+**Prompt:** You are a member of the development team. Propose an approach following the value "Customer collaboration over contract negotiation."
 
-Gợi ý các bước xử lý:
+Suggested steps:
 
-1. **Cùng hiểu vấn đề:** Quan sát học viên chọn khóa; làm rõ họ cần lọc theo trình độ, gợi ý khóa học hay thông tin mô tả rõ hơn.
-2. **Thử giải pháp nhỏ:** Dùng bản mẫu hoặc một lát cắt chức năng để kiểm tra giả thuyết “lọc theo trình độ giúp học viên chọn đúng khóa”.
-3. **Làm rõ đánh đổi:** Ước lượng chi phí, độ phức tạp và tác động khi hoãn chức năng yêu thích; kiểm tra các cam kết của hợp đồng.
-4. **Ra quyết định minh bạch:** Cùng người chịu trách nhiệm backlog chọn phương án; xin phê duyệt thương mại nếu điều khoản yêu cầu thay đổi.
-5. **Giao và học tiếp:** Cập nhật user story, tiêu chí chấp nhận, kế hoạch; kiểm chứng liệu người học tìm khóa phù hợp tốt hơn.
+1. **Understand the problem together:** Observe learners choosing courses; clarify whether they need a skill-level filter, course recommendations, or clearer course descriptions.
+2. **Test a small solution:** Use a prototype or thin slice to test the hypothesis "filtering by level helps learners pick the right course."
+3. **Clarify trade-offs:** Estimate cost, complexity, and impact of deferring the favorites feature; check contractual commitments.
+4. **Make transparent decisions:** Choose an option with the backlog owner; seek commercial approval if contractual terms require modification.
+5. **Deliver and keep learning:** Update user stories, acceptance criteria, and plans; verify whether learners find suitable courses better.
 
-**Thảo luận thêm:** Nếu khách hàng muốn có cả bộ lọc mới lẫn toàn bộ tính năng cũ mà không đổi thời hạn hoặc chi phí, nhóm nên làm gì? Một câu trả lời phù hợp là **trình bày các phương án và hệ quả có thể kiểm chứng**, nêu rõ ràng buộc chất lượng, rồi cùng người có thẩm quyền thống nhất phạm vi, ngân sách hoặc lịch giao. Nhóm không nên âm thầm bỏ kiểm thử, tự cam kết làm thêm ngoài thỏa thuận hoặc từ chối trao đổi chỉ vì “hợp đồng không ghi”.
+**Further discussion:** If the customer wants both the new filter and all old features without changing the deadline or budget, what should the team do? An appropriate response is to **present options and verifiable consequences**, state quality constraints clearly, and align with authorized decision-makers on scope, budget, or delivery schedule. The team should not silently drop tests, commit to unagreed overtime, or refuse discussion just because "it is not in the contract."
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-- **Cộng tác với khách hàng** giúp hai bên khám phá nhu cầu, xem phần mềm hoạt động và cùng điều chỉnh quyết định khi xuất hiện thông tin mới.
-- **Đàm phán hợp đồng** vẫn có giá trị để làm rõ trách nhiệm và cam kết; Agile ưu tiên quan hệ cộng tác thay vì chỉ đối chiếu từng câu chữ.
-- **Phản hồi sớm** có ý nghĩa khi đi kèm quyết định: làm rõ user story, thay đổi ưu tiên backlog, cải thiện sản phẩm hoặc dừng giả định không còn phù hợp.
-- **Quyền quyết định và giới hạn phải minh bạch**: phản hồi sản phẩm, chấp nhận tính năng và phê duyệt sửa hợp đồng có thể thuộc các vai trò khác nhau.
-- **Thước đo tốt nhất** là sản phẩm có giúp người dùng đạt kết quả tốt hơn trong những giới hạn đã thống nhất hay không.
+- **Customer collaboration** helps both sides discover needs, review working software, and adjust decisions together as new information appears.
+- **Contract negotiation** still holds value for clarifying responsibilities and commitments; Agile prioritizes collaborative partnership over strictly policing wording.
+- **Early feedback** matters when tied to decisions: refining user stories, reprioritizing the backlog, improving the product, or retiring invalid assumptions.
+- **Decision authority and boundaries must be transparent**: giving product feedback, accepting features, and approving contract amendments may belong to different roles.
+- **The best measure** is whether the product helps users achieve better outcomes within agreed boundaries.
 
-Khi gặp bất đồng, hãy bắt đầu bằng câu hỏi: **“Chúng ta đang cùng cố giải quyết vấn đề nào, có bằng chứng gì, và phương án nào tạo ra giá trị tốt nhất trong những ràng buộc hiện có?”** Câu hỏi đó đưa tinh thần Agile từ một khẩu hiệu thành một cách hợp tác có thể thực hành.
+When disagreements arise, begin with the question: **"What problem are we trying to solve together, what evidence do we have, and which option creates the best value within current constraints?"** That question turns the Agile mindset from a slogan into an actionable way of working together.

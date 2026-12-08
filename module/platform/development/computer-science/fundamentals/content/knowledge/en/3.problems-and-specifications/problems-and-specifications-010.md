@@ -1,207 +1,207 @@
-# Tiêu chí chấp nhận và cách nhận biết một bài toán đã được giải
+# Acceptance Criteria and Recognizing When a Problem Is Solved
 
-> **Chương:** Bài toán và đặc tả  
-> **Phạm vi:** Từ một nhu cầu thực tế đến các điều kiện có thể kiểm chứng để kết luận lời giải, chương trình hoặc hệ thống đã đáp ứng yêu cầu trong phạm vi xác định.
+> **Chapter:** Problems and Specifications  
+> **Scope:** From a real-world need to verifiable conditions for concluding that a solution, program, or system meets requirements within a defined scope.
 
-Giả sử bạn được giao xây chức năng **mượn sách trực tuyến**. Chương trình đã có nút “Mượn”, nhấn nút thì hiện thông báo “Thành công”. Như vậy bài toán đã được giải chưa?
+Suppose you are assigned to build an **online book-borrowing** feature. The program already has a "Borrow" button, and clicking it shows "Success." Has the problem been solved?
 
-Chưa đủ thông tin để kết luận. Nếu thư viện đã hết sách, hệ thống có được ghi nhận thêm lượt mượn không? Nếu hai người bấm cùng lúc khi chỉ còn một cuốn, ai được mượn? Nếu mạng mất kết nối sau khi máy chủ đã ghi nhận lượt mượn, việc bấm lại có làm trừ số sách hai lần không? Khi dữ liệu chứa mã sách `000127`, chương trình có giữ nguyên các số không ở đầu mã không?
+There is not enough information to conclude. If the library is out of copies, should the system still record another loan? If two people click simultaneously when only one copy remains, who gets to borrow it? If the network drops after the server records the loan, does clicking again deduct copies twice? When data holds book code `000127`, does the program preserve the leading zeros?
 
-Những câu hỏi này cho thấy **“chương trình chạy được”**, **“thuật toán cho kết quả đúng”** và **“bài toán được giải theo yêu cầu”** là các nhận định khác nhau. Muốn biết khi nào có thể chấp nhận một lời giải, trước hết cần xác định **đúng theo tiêu chuẩn nào, trong điều kiện nào và dựa trên bằng chứng gì**.
+These questions show that **"the program runs"**, **"the algorithm returns the right answer"**, and **"the problem is solved per requirements"** are distinct judgments. Before deciding whether a solution can be accepted, we must first know **right by which standard, under what conditions, and based on what evidence**.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt mô tả nhu cầu, phát biểu bài toán, đặc tả, tiêu chí chấp nhận và trường hợp kiểm thử.
-2. Viết tiêu chí chấp nhận rõ nghĩa, quan sát được, có thể đo hoặc kiểm chứng.
-3. Dùng tiền điều kiện, hậu điều kiện và bất biến để mô tả tính đúng đắn của thuật toán.
-4. Phân loại bằng chứng: kiểm thử, lập luận, đo hiệu năng, kiểm tra tích hợp và xác nhận với người sử dụng.
-5. Xử lý trường hợp biên, dữ liệu sai, lỗi hệ thống, đồng thời và những tình huống chưa được đặc tả.
-6. Đưa ra quyết định chấp nhận hoặc chưa chấp nhận một lời giải kèm giới hạn của kết luận.
+1. Distinguish need descriptions, problem statements, specifications, acceptance criteria, and test cases.
+2. Write acceptance criteria that are unambiguous, observable, and measurable or verifiable.
+3. Use preconditions, postconditions, and invariants to describe algorithmic correctness.
+4. Classify evidence: testing, reasoning, performance measurement, integration checks, and user sign-off.
+5. Handle edge cases, invalid data, system errors, concurrency, and unspecified situations.
+6. Decide whether to accept or defer acceptance of a solution along with the limits of that conclusion.
 
-## 2. “Giải được bài toán” có nghĩa là gì?
+## 2. What Does "Solving a Problem" Mean?
 
-Một bài toán kỹ thuật luôn xuất phát từ **mục tiêu** và các **ràng buộc**. Không thể đánh giá câu trả lời nếu chưa biết câu hỏi chính xác.
+An engineering problem always stems from a **goal** and **constraints**. You cannot judge an answer without knowing the exact question.
 
-Ví dụ, “tìm sách nhanh” có thể mang nhiều nghĩa:
+For example, "find books fast" can mean several things:
 
-- Tìm **đúng một cuốn theo mã định danh** trong danh mục nội bộ.
-- Tìm tất cả cuốn có từ khóa xuất hiện trong tên hoặc tên tác giả.
-- Tìm sách có nội dung **tương tự** câu hỏi người đọc nhập.
-- Trả kết quả trong giới hạn thời gian nhất định khi có nhiều người cùng dùng.
+- Find **exactly one book by identifier** in an internal catalog.
+- Find all books where keywords appear in the title or author name.
+- Find books whose content is **similar** to a reader's query.
+- Return results within a time limit when many users access concurrently.
 
-Các nhiệm vụ này cần kiểu dữ liệu, thuật toán và cách đánh giá khác nhau. Nếu người giao việc mong đợi tìm theo tên gần đúng mà chương trình chỉ tra mã tuyệt đối, chương trình vẫn có thể đúng về mặt thực thi nhưng không giải quyết đúng nhu cầu.
+These tasks demand different data types, algorithms, and evaluation methods. If the requester expects fuzzy title matching while the program only matches exact codes, the program may execute accurately yet still fail the real need.
 
-### 2.1. Năm tầng câu hỏi cần được trả lời
+### 2.1. Five Layers of Questions to Answer
 
-| Tầng | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Nhu cầu** | Người dùng muốn đạt điều gì? | Biết cuốn sách mình tìm còn có thể mượn không. |
-| **Phát biểu bài toán** | Đầu vào, đầu ra và phạm vi là gì? | Nhập một mã sách; trả bản ghi khớp hoặc trạng thái không tìm thấy. |
-| **Đặc tả** | Kết quả nào được xem là đúng? | So sánh mã chính xác; mã gồm sáu chữ số; không đổi dữ liệu nguồn. |
-| **Tiêu chí chấp nhận** | Quan sát hoặc đo điều gì để quyết định đạt/chưa đạt? | Mã `000127` trả đúng sách; mã không tồn tại báo không tìm thấy; p95 đáp ứng trong ngưỡng đã thỏa thuận. |
-| **Bằng chứng** | Kết quả kiểm chứng nào chứng minh đã đáp ứng tiêu chí? | Báo cáo kiểm thử, phép đo tải, phân tích tính đúng đắn và xác nhận nghiệm thu. |
+| **Need** | What does the user want to achieve? | Know whether the book they want is still available to borrow. |
+| **Problem statement** | What are inputs, outputs, and scope? | Enter a book code; return matching record or not-found status. |
+| **Specification** | Which result counts as right? | Exact code match; six-digit code; do not alter source data. |
+| **Acceptance criteria** | What do we observe or measure to decide pass/fail? | Code `000127` returns right book; absent code reports not found; p95 meets agreed threshold. |
+| **Evidence** | Which verification results prove criteria are met? | Test reports, load measurements, correctness analysis, and acceptance sign-off. |
 
-Một câu “đã xong” có ý nghĩa khi chỉ rõ **phạm vi đã kiểm tra, tiêu chí áp dụng và bằng chứng**. Không có một tiêu chí chung duy nhất cho mọi bài toán khoa học máy tính.
+Saying "done" is meaningful only when stating **tested scope, applied criteria, and evidence**. No single universal criterion fits every computer science problem.
 
-### 2.2. Tính đúng, tính phù hợp và tính khả thi
+### 2.2. Correctness, Fitness for Purpose, and Feasibility
 
-Ba câu hỏi cần phân biệt:
+Distinguish three questions:
 
-1. **Tính đúng đắn (*correctness*):** Với những đầu vào thuộc phạm vi đặc tả, kết quả có thỏa các điều kiện yêu cầu không?
-2. **Tính phù hợp (*fitness for purpose*):** Đặc tả và kết quả có thực sự giải quyết nhu cầu của người dùng trong bối cảnh sử dụng không?
-3. **Tính khả thi (*feasibility*):** Lời giải có chạy với thời gian, bộ nhớ, chi phí, độ tin cậy và giới hạn công nghệ được chấp nhận không?
+1. **Correctness:** For inputs within specification scope, do outputs satisfy required conditions?
+2. **Fitness for purpose:** Do the specification and outputs genuinely address user needs in the usage context?
+3. **Feasibility:** Does the solution run within acceptable time, memory, cost, reliability, and technology limits?
 
-Thuật toán tìm tuyến tính có thể **đúng** cho một danh sách một triệu cuốn sách, nhưng nếu hệ thống phải xử lý hàng nghìn yêu cầu mỗi giây thì cách hiện thực chưa chắc **đủ nhanh**. Ngược lại, một hệ thống trả kết quả rất nhanh nhưng tìm sai mã sách vẫn chưa giải đúng bài toán.
+Linear search can be **correct** on a one-million-book list, yet if the system handles thousands of requests per second, that implementation may not be **fast enough**. Conversely, a system returning results very fast yet matching wrong book codes still hasn't solved the problem rightly.
 
-## 3. Viết đặc tả trước khi viết giải pháp
+## 3. Writing Specifications Before Writing Solutions
 
-Một cách diễn đạt có hệ thống là mô tả bài toán bằng:
+A systematic way to express a problem is:
 
 \[
 P=(I,O,A,C,Q,E)
 \]
 
-Trong đó:
+Where:
 
-- \(I\) — **Input:** dữ liệu và sự kiện đầu vào.
-- \(O\) — **Output:** kết quả, mã lỗi, dữ liệu được tạo hoặc trạng thái sau xử lý.
-- \(A\) — **Assumptions:** giả định mà lời giải được phép dựa vào.
-- \(C\) — **Constraints:** quy tắc và ràng buộc bắt buộc.
-- \(Q\) — **Quality:** tiêu chí chất lượng như tốc độ, độ tin cậy, tính bảo mật.
-- \(E\) — **Environment:** môi trường thực thi, các hệ thống liên quan và điều kiện kiểm tra.
+- \(I\) — **Input:** input data and events.
+- \(O\) — **Output:** results, error codes, created data, or post-processing state.
+- \(A\) — **Assumptions:** assumptions the solution is allowed to rely on.
+- \(C\) — **Constraints:** mandatory rules and restrictions.
+- \(Q\) — **Quality:** quality criteria like speed, reliability, security.
+- \(E\) — **Environment:** execution environment, connected systems, and test conditions.
 
-Đây là **khung tư duy** để không bỏ sót thông tin, không phải một ký pháp bắt buộc cho mọi dự án.
+This is a **thinking framework** to avoid missing information, not a rigid mandatory notation for every project.
 
-### 3.1. Ví dụ: tra cứu sách theo mã
+### 3.1. Example: Looking Up Books by Code
 
-Thay cho yêu cầu mơ hồ “viết chức năng tìm sách”, ta xây đặc tả:
+Instead of the vague "write a book lookup feature", build a specification:
 
-| Thành phần | Nội dung được làm rõ |
+| Component | Clarified content |
 | --- | --- |
-| Đầu vào | Chuỗi `ma_sach`; ví dụ `"000127"`. |
-| Miền hợp lệ | Đúng sáu chữ số ASCII từ `0` đến `9`; các số 0 ở đầu được giữ nguyên. |
-| Dữ liệu nguồn | Danh sách bản ghi; mỗi mã sách là duy nhất trong phạm vi danh mục. |
-| Kết quả thành công | Trả đúng bản ghi có mã bằng đầu vào. |
-| Kết quả không tìm thấy | Trả một kết quả phân biệt được với lỗi nhập liệu và lỗi hệ thống. |
-| Lỗi nhập liệu | Mã không đúng định dạng được báo lỗi; không tự ý đoán sang mã khác. |
-| Tác dụng phụ | Thao tác tra cứu không thay đổi bản ghi hay số bản sách. |
-| Giới hạn | Chức năng tìm **chính xác theo mã**; chưa hỗ trợ tìm gần đúng hay tìm theo tên. |
+| Input | String `ma_sach`; e.g., `"000127"`. |
+| Validity domain | Exactly six ASCII digits `0`–`9`; leading zeros preserved. |
+| Source data | List of records; each book code is unique within the catalog. |
+| Success output | Return the exact record whose code matches input. |
+| Not-found output | Return a result distinguishable from input errors and system failures. |
+| Input error | Malformed code reports an error; do not silently guess another code. |
+| Side effects | Lookup operation does not alter records or book copy counts. |
+| Scope limit | Searches **strictly by exact code**; no fuzzy or title search yet. |
 
-Theo đặc tả này, mã `"000127"` là một **chuỗi định danh**, không phải số nguyên 127. Nếu biến đầu vào thành số nguyên, phép chuyển đổi có thể làm mất các số 0 đầu và vi phạm yêu cầu.
+Under this specification, `"000127"` is an **identifier string**, not integer 127. Converting input to an integer would strip leading zeros and violate the requirement.
 
-### 3.2. Nêu rõ phạm vi và giả định
+### 3.2. Stating Scope and Assumptions Explicitly
 
-Một đặc tả đầy đủ không nhất thiết phải bao quát mọi tình huống trên đời. Nhưng những điều **ngoài phạm vi** cần được công bố rõ, chẳng hạn:
+A complete specification need not cover every situation on earth. However, items **out of scope** must be stated clearly, for instance:
 
-- Chức năng tìm sách có cần hỗ trợ tên có dấu và không dấu không?
-- Danh mục có cho phép hai bản ghi có cùng mã không?
-- Một mã hợp lệ nhưng chưa có trong danh mục phải trả `404`, danh sách rỗng hay một kết quả `None`?
-- Nguồn dữ liệu có thể thay đổi trong lúc tìm không?
-- Lỗi kết nối cơ sở dữ liệu có được xem như “không tìm thấy” không?
+- Does book lookup need to support accented and unaccented titles?
+- Does the catalog permit two records sharing a code?
+- Should a valid code absent from the catalog return `404`, an empty list, or `None`?
+- Can source data change during lookup?
+- Is a database connection error treated as "not found"?
 
-Không nên dùng giá trị “không tìm thấy” cho mọi trường hợp lỗi. **Không có bản ghi phù hợp** khác với **không thể kết luận vì truy vấn thất bại**.
+Never return "not found" for every failure case. **No matching record exists** differs from **unable to conclude because the query failed**.
 
-## 4. Tiêu chí chấp nhận là gì?
+## 4. What Are Acceptance Criteria?
 
-**Tiêu chí chấp nhận** (*acceptance criteria*) là các điều kiện có thể kiểm tra để xác định một yêu cầu, chức năng hay sản phẩm có đáp ứng mong đợi đã thống nhất hay chưa.
+**Acceptance criteria** are testable conditions determining whether a requirement, feature, or product satisfies agreed expectations.
 
-Một tiêu chí hữu ích cần làm rõ:
+A useful criterion clarifies:
 
-- **Đối tượng:** đang kiểm tra chức năng hoặc chất lượng nào?
-- **Điều kiện đầu:** dữ liệu, trạng thái và môi trường nào đang được giả định?
-- **Tác động:** hành động, yêu cầu hoặc sự kiện nào được áp dụng?
-- **Kết quả mong đợi:** điều gì phải quan sát được, và điều gì không được xảy ra?
-- **Cách kiểm chứng:** thử nghiệm, phép đo, bằng chứng hoặc phương pháp đối chiếu nào cho phép ra quyết định?
+- **Target:** which feature or quality is under check?
+- **Initial condition:** which data, state, and environment are assumed?
+- **Action:** which action, request, or event is applied?
+- **Expected outcome:** what must be observed, and what must not happen?
+- **Verification method:** which test, measurement, evidence, or baseline decides pass/fail?
 
-Các tiêu chí nên **rõ nghĩa, có thể kiểm tra, đủ chi tiết và truy vết được** về yêu cầu gốc. Một câu có thể chứa nhiều quy tắc liên quan, nhưng nếu không thể biết tiêu chí đã đạt hay chưa, cần tách hoặc viết lại.
+Criteria should be **unambiguous, testable, adequately detailed, and traceable** back to original requirements. One sentence may involve related rules, yet if you cannot tell whether it passed, split or rewrite it.
 
-### 4.1. Từ câu mơ hồ đến tiêu chí kiểm tra được
+### 4.1. From Vague Sentences to Testable Criteria
 
-| Yêu cầu mơ hồ | Vấn đề | Tiêu chí rõ hơn |
+| Vague requirement | Issue | Clearer criterion |
 | --- | --- | --- |
-| “Tìm sách chính xác.” | Không biết chính xác theo trường nào. | Khi tra mã `"000127"`, trả đúng bản ghi có `ma_sach == "000127"`, không trả bản ghi mang mã khác. |
-| “Xử lý mã nhập sai.” | Không rõ sai là gì và phản hồi ra sao. | Chuỗi không gồm đúng sáu chữ số ASCII bị từ chối với mã lỗi `INVALID_BOOK_CODE`; không thực hiện truy vấn mượn. |
-| “Chạy thật nhanh.” | Không có ngưỡng hoặc điều kiện đo. | Trong kịch bản tải và môi trường được thống nhất, p95 thời gian phản hồi nhỏ hơn hoặc bằng 300 ms. |
-| “Không bị lỗi khi nhiều người dùng.” | Không định nghĩa tình huống tranh chấp. | Khi còn một bản và có hai yêu cầu mượn hợp lệ đồng thời cho cùng đầu sách, nhiều nhất một yêu cầu thành công; tồn kho không âm. |
-| “Bảo mật dữ liệu.” | Không rõ quyền nào, dữ liệu nào. | Người dùng A không thể xem lịch sử mượn riêng của B qua giao diện hoặc API nếu không có quyền tương ứng. |
+| "Find books accurately." | Unclear which field must match. | Looking up `"000127"` returns the record with `ma_sach == "000127"`, never a record with a different code. |
+| "Handle invalid codes." | Unclear what is invalid and how to respond. | Strings not consisting of six ASCII digits are rejected with error code `INVALID_BOOK_CODE`; no borrow query runs. |
+| "Run really fast." | No threshold or measurement condition. | Under the agreed load scenario and environment, 95th percentile response time is at most 300 ms. |
+| "Error-free with many users." | Contention scenarios undefined. | With one copy left and two valid concurrent borrow requests for that title, at most one succeeds; inventory stays non-negative. |
+| "Keep data secure." | Unclear which permissions and data. | User A cannot view B's private borrowing history via UI or API without corresponding authorization. |
 
-Ngưỡng 300 ms trong ví dụ chỉ là **một lựa chọn minh họa**. Trong dự án thật, ngưỡng phải được thống nhất theo nhu cầu, chi phí và môi trường sử dụng; không thể mặc nhiên áp dụng cho mọi hệ thống.
+The 300 ms threshold here is **one illustrative choice**. In real projects, thresholds must match needs, cost, and usage environment; they cannot be blindly applied to every system.
 
-### 4.2. Định dạng Given–When–Then
+### 4.2. Given–When–Then Format
 
-Với quy tắc nghiệp vụ, có thể diễn đạt tiêu chí bằng cấu trúc:
+For business rules, criteria can follow:
 
-> **Given** — trạng thái/điều kiện ban đầu; **When** — hành động xảy ra; **Then** — kết quả quan sát được.
+> **Given** — initial state/conditions; **When** — action occurs; **Then** — observable outcome.
 
-Ví dụ:
+Example:
 
 ```gherkin
-Feature: Tra cứu sách theo mã
+Feature: Look up book by code
 
-  Scenario: Tìm thấy đúng mã
-    Given danh mục có sách mã "000127" với tiêu đề "Nhập môn thuật toán"
-    When người dùng tra cứu mã "000127"
-    Then hệ thống trả bản ghi có mã "000127"
-    And không thay đổi thông tin tồn kho
+  Scenario: Exact code found
+    Given catalog contains book code "000127" titled "Introduction to Algorithms"
+    When user looks up code "000127"
+    Then system returns record with code "000127"
+    And does not change inventory counts
 
-  Scenario: Mã hợp lệ nhưng không tồn tại
-    Given danh mục không có sách mã "999999"
-    When người dùng tra cứu mã "999999"
-    Then hệ thống trả kết quả "không tìm thấy"
+  Scenario: Valid code not present
+    Given catalog lacks book code "999999"
+    When user looks up code "999999"
+    Then system returns "not found" result
 
-  Scenario: Mã không hợp lệ
-    When người dùng tra cứu mã "ABC127"
-    Then hệ thống trả lỗi định dạng mã
-    And không xem đây là trường hợp "không tìm thấy"
+  Scenario: Invalid code
+    When user looks up code "ABC127"
+    Then system returns code-format error
+    And does not treat this as "not found"
 ```
 
-Given–When–Then thuận tiện khi giao tiếp với người sử dụng và chuyển thành kiểm thử. Nhưng **viết được kịch bản không đồng nghĩa kịch bản đã được chạy**, cũng không bảo đảm mọi trường hợp đã được liệt kê.
+Given–When–Then helps communicate with users and translate into tests. Yet **writing a scenario does not mean it has run**, nor does it guarantee all cases were listed.
 
-### 4.3. Tiêu chí chấp nhận khác kiểm thử và Definition of Done
+### 4.3. Acceptance Criteria vs. Tests and Definition of Done
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Đặc tả** | Mô tả hành vi/thuộc tính hệ thống cần thỏa. | Mã sách dài sáu chữ số, tra cứu không làm thay đổi dữ liệu. |
-| **Tiêu chí chấp nhận** | Đặt điều kiện ra quyết định đạt/chưa đạt. | Mã không hợp lệ được báo lỗi; mã đúng trả bản ghi khớp. |
-| **Ca kiểm thử** (*test case*) | Đưa dữ liệu, bước thực hiện và kết quả mong đợi cụ thể để kiểm tra một hoặc nhiều tiêu chí. | Nhập `"000127"`, đối chiếu mã và tiêu đề trong kết quả. |
-| **Bằng chứng kiểm thử** | Cho biết quá trình kiểm tra thực sự đã cho kết quả gì. | Kết quả chạy, nhật ký, dữ liệu đối chiếu, bản ghi lỗi. |
-| **Definition of Done** | Quy ước chung về mức hoàn thành công việc của nhóm, có thể bao gồm yêu cầu chất lượng và quy trình. | Đã kiểm thử, được xem xét mã, tài liệu phù hợp và đủ điều kiện bàn giao. |
+| **Specification** | Describes behavior/properties the system must satisfy. | Book code is six digits; lookup mutates no data. |
+| **Acceptance criteria** | Sets conditions for pass/fail decisions. | Invalid code reports error; valid code returns matching record. |
+| **Test case** | Supplies concrete data, steps, and expected output to check one or more criteria. | Input `"000127"`, verify code and title in output. |
+| **Test evidence** | Shows what verification actually produced. | Run results, logs, comparison data, failure records. |
+| **Definition of Done** | Shared team convention on work completion, potentially including quality and process steps. | Tested, code reviewed, documented, ready for handoff. |
 
-Một tính năng có thể **đáp ứng vài tiêu chí chức năng** nhưng chưa đạt Definition of Done do thiếu kiểm thử bảo mật hoặc tài liệu vận hành. Ngược lại, đã viết mã, xem xét và chạy bộ kiểm thử chung cũng chưa đủ chứng minh tiêu chí nghiệp vụ đã đạt.
+A feature might **meet several functional criteria** yet miss Definition of Done due to missing security checks or ops docs. Conversely, having written code, reviewed it, and run generic test suites does not prove business criteria are met.
 
-## 5. Dùng logic để mô tả “đúng”
+## 5. Using Logic to Describe "Correct"
 
-Khoa học máy tính không chỉ mô tả kết quả bằng ví dụ. Ta có thể viết điều kiện chính xác cho cả lớp đầu vào.
+Computer science does not describe results only through examples. We can write precise conditions for an entire input class.
 
-### 5.1. Tiền điều kiện, hậu điều kiện và bất biến
+### 5.1. Preconditions, Postconditions, and Invariants
 
-Xét hàm tìm sách:
+Consider the book-lookup function:
 
-- **Tiền điều kiện (*precondition*):** đầu vào là mã sách hợp lệ; danh mục có mã duy nhất; cấu trúc bản ghi đúng định dạng.
-- **Hậu điều kiện (*postcondition*):** nếu tìm thấy, kết quả có mã bằng mã cần tìm; nếu không tìm thấy, không tồn tại bản ghi nào có mã đó trong danh mục.
-- **Bất biến (*invariant*):** danh mục không thay đổi vì phép tìm kiếm; trong vòng lặp tìm tuyến tính, những bản ghi đã kiểm tra trước đó đều không có mã khớp nếu thuật toán chưa trả kết quả.
+- **Precondition:** input is a valid book code; catalog has unique codes; record structures are well-formed.
+- **Postcondition:** if found, the result's code matches the target code; if not found, no record with that code exists in the catalog.
+- **Invariant:** the catalog does not change due to lookup; inside a linear-search loop, previously inspected records all lack matching codes if the algorithm has not yet returned.
 
-Viết tổng quát, với một lời giải \(f\), đầu vào \(x\) và kết quả \(y=f(x)\):
+Written generally, for a solver \(f\), input \(x\), and output \(y=f(x)\):
 
 \[
-\operatorname{Pre}(x)\ \land\ \text{lời giải kết thúc}
+\operatorname{Pre}(x)\ \land\ \text{solver terminates}
 \ \Longrightarrow\ \operatorname{Post}(x,y).
 \]
 
-**Tính đúng đắn bộ phận** (*partial correctness*) bảo đảm hậu điều kiện nếu chương trình kết thúc. **Tính đúng đắn toàn phần** (*total correctness*) cần thêm bằng chứng rằng chương trình kết thúc đối với mọi đầu vào thuộc phạm vi đã nêu. Hai mức này khác nhau: một vòng lặp có thể không bao giờ trả kết quả nên chưa hoàn thành bài toán, dù nó không bao giờ trả kết quả sai.
+**Partial correctness** guarantees the postcondition if the program terminates. **Total correctness** adds proof that the program terminates for all inputs in the stated scope. These two levels differ: a loop might never return and thus fail to finish the problem, even though it never returns a wrong answer.
 
-### 5.2. Ví dụ sắp xếp: chỉ “tăng dần” là chưa đủ
+### 5.2. Sorting Example: "Ascending" Alone Is Insufficient
 
-Đặc tả yếu: “Đưa ra một dãy đã sắp xếp tăng dần”.
+Weak spec: "Output an ascending sorted sequence."
 
-Với đầu vào `[5, 2, 2]`, chương trình trả `[2, 5]`. Dãy kết quả tăng dần, nhưng **đánh mất một phần tử**. Đặc tả cần hai điều kiện:
+On input `[5, 2, 2]`, the program returns `[2, 5]`. The output is ascending, yet **dropped an element**. The spec needs two conditions:
 
-1. **Có thứ tự:** với mọi chỉ số hợp lệ \(i\), \(b_i \le b_{i+1}\).
-2. **Giữ nguyên đa tập phần tử:** với mọi giá trị \(v\), số lần xuất hiện của \(v\) trong \(a\) và \(b\) là như nhau.
+1. **Ordered:** for all valid indices \(i\), \(b_i \le b_{i+1}\).
+2. **Multiset preservation:** for every value \(v\), the count of \(v\) in \(a\) and \(b\) is identical.
 
-Diễn đạt:
+Expressed as:
 
 \[
 \begin{aligned}
@@ -210,35 +210,35 @@ Diễn đạt:
 \end{aligned}
 \]
 
-Điều kiện thứ hai kéo theo độ dài không đổi và không có phần tử nào bị thêm, mất hoặc thay sai. Khi dữ liệu là bản ghi có cùng khóa sắp xếp, nếu cần giữ thứ tự tương đối của các bản ghi cùng khóa thì còn phải thêm yêu cầu **sắp xếp ổn định** (*stable sorting*).
+The second condition implies length stays unchanged and no element is added, dropped, or altered. When records share sort keys and relative order of equal-key records must remain, also require **stable sorting**.
 
-Trong phạm vi sắp xếp các số với quan hệ so sánh đã xác định, hai điều kiện trên mô tả kết quả mong muốn. Đặc tả có thể bổ sung **không sửa đầu vào**, giới hạn bộ nhớ hoặc yêu cầu về độ phức tạp nếu ứng dụng cần.
+Within sorting numbers under a defined comparison relation, these two conditions describe the desired output. Specifications can add **do not mutate input**, memory limits, or complexity targets if needed.
 
-### 5.3. Phân biệt điều kiện cần và đủ
+### 5.3. Distinguishing Necessary and Sufficient Conditions
 
-“Đầu ra tăng dần” là điều kiện **cần** nhưng **chưa đủ** để khẳng định thuật toán sắp xếp đúng. Tương tự:
+"Ascending output" is a **necessary** but **not sufficient** condition to claim a sorting algorithm works. Likewise:
 
-- Chức năng mượn trả `201 Created` chưa đủ nếu tồn kho đã âm.
-- Dịch vụ phản hồi trong 50 ms chưa đủ nếu dữ liệu trả về của người khác.
-- Kiểm thử đã chạy qua mọi dòng lệnh chưa đủ chứng minh mọi đầu vào hợp lệ đều được xử lý đúng.
+- Borrowing returning `201 Created` is insufficient if inventory went negative.
+- Service responding in 50 ms is insufficient if it returns someone else's data.
+- Tests executing every line of code are insufficient to prove every valid input works properly.
 
-Khi xây tiêu chí, hãy thử hỏi: **Có kết quả sai nào vẫn thỏa câu mô tả hiện tại không?** Nếu có, đặc tả còn thiếu ràng buộc.
+When writing criteria, ask: **Could any wrong output still satisfy the current description?** If yes, the specification lacks constraints.
 
-## 6. Từ tiêu chí đến “bộ phán định” kết quả
+## 6. From Criteria to a "Test Oracle"
 
-**Bộ phán định** (*test oracle*) là cơ chế xác định kết quả thực tế có đúng hay không theo yêu cầu đã định. Bộ phán định có thể là:
+A **test oracle** is the mechanism determining whether actual outcomes are right per defined requirements. An oracle can be:
 
-- Giá trị mong đợi được tính độc lập.
-- Điều kiện logic hoặc bất biến được kiểm tra.
-- Mô hình tham chiếu đơn giản, đáng tin cậy.
-- So sánh với dữ liệu hoặc dịch vụ đã được xác nhận.
-- Nhận xét của chuyên gia hay người sử dụng theo tiêu chuẩn đã thống nhất.
+- Expected values computed independently.
+- Logical conditions or invariants checked programmatically.
+- A simple, trusted reference model.
+- Comparison against verified data or services.
+- Expert or user judgment under agreed standards.
 
-Không phải lúc nào cũng có một “đáp án mẫu” đơn giản. Ví dụ, bài toán đề xuất sách có thể có nhiều gợi ý hợp lý; khi ấy cần tiêu chí về tập dữ liệu đánh giá, chất lượng xếp hạng, mức hài lòng hoặc tác động nghiệp vụ, thay vì so khớp từng kết quả với một danh sách duy nhất.
+A simple "reference answer" is not always available. For instance, book recommendations can have many reasonable suggestions; you then need criteria on evaluation datasets, ranking quality, satisfaction, or business impact rather than matching one fixed list.
 
-### 6.1. Ví dụ bằng Python: thuật toán tra cứu và bộ kiểm tra
+### 6.1. Python Example: Lookup Algorithm and Checker
 
-Trong mô hình dưới đây, mã sách có đúng sáu chữ số ASCII; mỗi mã xuất hiện tối đa một lần. Hàm xử lý dữ liệu **trong bộ nhớ**, chưa gồm API, cơ sở dữ liệu hay mạng.
+In this model, book codes are exactly six ASCII digits; each code appears at most once. The function operates **in memory**, without API, database, or network.
 
 ```python
 from dataclasses import dataclass
@@ -271,54 +271,54 @@ def tim_theo_ma(danh_muc: list[Sach], ma: str) -> Sach | None:
 
 
 danh_muc = [
-    Sach("000127", "Nhập môn thuật toán", 2),
-    Sach("000128", "Cơ sở dữ liệu", 0),
+    Sach("000127", "Introduction to Algorithms", 2),
+    Sach("000128", "Databases", 0),
 ]
 
-# Tiêu chí: khớp chính xác, giữ số 0 đầu.
+# Criterion: exact match, preserve leading zeros.
 ket_qua = tim_theo_ma(danh_muc, "000127")
 assert ket_qua is not None
 assert ket_qua.ma == "000127"
-assert ket_qua.tieu_de == "Nhập môn thuật toán"
+assert ket_qua.tieu_de == "Introduction to Algorithms"
 
-# Tiêu chí: mã hợp lệ nhưng không tồn tại.
+# Criterion: valid code absent from catalog.
 assert tim_theo_ma(danh_muc, "999999") is None
 
-# Tiêu chí: không làm thay đổi dữ liệu nguồn.
+# Criterion: source data remains unchanged.
 assert danh_muc[0].so_ban_con == 2
 
-# Tiêu chí: lỗi định dạng không bị đánh đồng với "không tìm thấy".
+# Criterion: format error is not equated with "not found".
 try:
     tim_theo_ma(danh_muc, "ABC127")
-    raise AssertionError("Đã chấp nhận mã không hợp lệ")
+    raise AssertionError("Accepted an invalid code")
 except ValueError as exc:
     assert str(exc) == "INVALID_BOOK_CODE"
 ```
 
-Đoạn mã là **minh họa cách viết tiêu chí thành phép kiểm tra**, không phải kết quả kiểm thử đã được xác nhận chạy trên môi trường triển khai. Nó cũng chưa bao phủ toàn bộ dữ liệu, trường hợp trùng mã hoặc yêu cầu về tốc độ.
+This snippet **illustrates turning criteria into checks**, not verified test results run in a deployment environment. It also does not cover full datasets, duplicate codes, or speed requirements.
 
-Hàm tìm tuyến tính trên danh mục \(n\) cuốn có độ phức tạp thời gian trường hợp xấu nhất \(O(n)\), bộ nhớ phụ trợ \(O(1)\) nếu không tính danh mục đầu vào. Nhận định này dựa trên mô hình truy cập danh sách trong bộ nhớ. Khi chuyển sang cơ sở dữ liệu, chi phí phụ thuộc thêm vào chỉ mục, truy xuất lưu trữ, bộ nhớ đệm và các yếu tố hệ thống.
+Linear search over a catalog of \(n\) books has worst-case time complexity \(O(n)\) and auxiliary memory \(O(1)\) excluding the input catalog. This assumes an in-memory list access model. Moving to a database makes cost depend additionally on indexes, storage I/O, caches, and system factors.
 
-### 6.2. Kiểm thử đúng quy tắc, không chỉ đúng vài ví dụ
+### 6.2. Testing Rules, Not Just a Few Examples
 
-Một vài ca kiểm thử trên ví dụ đã biết có thể bỏ sót lỗi. Hãy phân chia đầu vào thành các **lớp tương đương**:
+Testing only a few familiar examples can miss bugs. Partition inputs into **equivalence classes**:
 
-| Lớp | Ví dụ | Kết quả cần kiểm tra |
+| Class | Example | Outcome to check |
 | --- | --- | --- |
-| Mã hợp lệ, có trong danh mục | `"000127"` | Đúng bản ghi khớp, không đổi dữ liệu. |
-| Mã hợp lệ, không có | `"999999"` | Trạng thái “không tìm thấy”. |
-| Ngắn hơn sáu ký tự | `"00127"` | Từ chối định dạng. |
-| Dài hơn sáu ký tự | `"0000127"` | Từ chối định dạng. |
-| Có chữ cái | `"ABC127"` | Từ chối định dạng. |
-| Có ký tự khoảng trắng | `"000127 "` | Từ chối hoặc xử lý theo quy tắc chuẩn hóa được đặc tả; ví dụ này chọn từ chối. |
-| Dùng chữ số Unicode ngoài ASCII | `"０００１２７"` | Từ chối theo hợp đồng “sáu chữ số ASCII”. |
-| Danh mục rỗng | `[]` | “Không tìm thấy” với mã hợp lệ. |
+| Valid code, in catalog | `"000127"` | Exact matching record, data unchanged. |
+| Valid code, absent | `"999999"` | "Not found" status. |
+| Shorter than six chars | `"00127"` | Format rejection. |
+| Longer than six chars | `"0000127"` | Format rejection. |
+| Contains letters | `"ABC127"` | Format rejection. |
+| Contains whitespace | `"000127 "` | Reject or handle per specified normalization rule; this example rejects. |
+| Non-ASCII Unicode digits | `"０００１２７"` | Reject under "six ASCII digits" contract. |
+| Empty catalog | `[]` | "Not found" for valid codes. |
 
-**Phân tích biên** (*boundary-value analysis*) kiểm tra điểm sát ranh giới, chẳng hạn độ dài 5–6–7 ký tự hoặc tồn kho 0–1. Những lỗi tại biên thường bị bỏ sót khi chỉ kiểm tra trường hợp thông thường.
+**Boundary-value analysis** tests right at boundaries, such as lengths 5–6–7 or stock 0–1. Boundary bugs often slip past tests focused only on typical cases.
 
-### 6.3. Kiểm thử thuộc tính và kiểm thử biến hình
+### 6.3. Property-Based and Metamorphic Testing
 
-Với bài toán sắp xếp, có thể kiểm tra những thuộc tính áp dụng cho nhiều đầu vào:
+For sorting, we can check properties across many inputs:
 
 ```python
 from collections import Counter
@@ -340,101 +340,101 @@ assert not dap_ung_dac_ta_sap_xep(
 )
 ```
 
-Trong **kiểm thử dựa trên thuộc tính** (*property-based testing*), công cụ có thể sinh nhiều danh sách đầu vào và kiểm tra các thuộc tính này. Trong **kiểm thử biến hình** (*metamorphic testing*), ta kiểm tra quan hệ giữa các lần thực thi, ví dụ: hoán vị đầu vào không được làm thay đổi đa tập phần tử của kết quả sắp xếp; sắp xếp lại một dãy đã sắp xếp phải cho cùng dãy nếu thứ tự so sánh xác định.
+In **property-based testing**, tools generate many input lists and verify these properties. In **metamorphic testing**, we verify relationships across executions—for example, permuting input must not alter the sorted output's multiset; re-sorting an already sorted sequence must yield the same sequence if the comparison order is deterministic.
 
-Những kỹ thuật này bổ sung kiểm thử ví dụ cụ thể. Chúng không thay thế đặc tả về trường hợp nào được phép đưa vào thuật toán, khả năng dừng hay yêu cầu phi chức năng.
+These techniques complement concrete example tests. They do not replace specifications on allowed inputs, termination, or non-functional requirements.
 
-## 7. Một bộ tiêu chí chấp nhận đầy đủ cho chức năng mượn sách
+## 7. A Complete Set of Acceptance Criteria for Book Borrowing
 
-Ta mở rộng ví dụ tra cứu thành nghiệp vụ **đặt mượn một bản sách** để thấy vì sao chỉ kiểm tra giá trị trả về chưa đủ.
+Let us expand lookup into **borrowing a book copy** to see why checking only return values falls short.
 
-### 7.1. Phạm vi và giả định của tình huống
+### 7.1. Scope and Assumptions of the Scenario
 
-Giả sử trong một hệ thống minh họa:
+Suppose in an illustrative system:
 
-- Sách được nhận diện bằng mã sáu chữ số ASCII; `"000127"` là một mã hợp lệ.
-- Người dùng phải đăng nhập và đáp ứng chính sách mượn.
-- Một đầu sách có biến `available_copies` biểu thị số bản còn có thể mượn, luôn không âm.
-- Một yêu cầu mượn thành công giảm `available_copies` đi 1 và tạo một phiếu mượn.
-- Mỗi yêu cầu gửi kèm một mã định danh thao tác, giúp nhận ra yêu cầu được gửi lại.
-- API minh họa dùng `POST /loans`; mã phản hồi trong bảng bên dưới là **hợp đồng đề xuất cho bài toán này**, không phải quy chuẩn duy nhất cho mọi ứng dụng.
+- Books are identified by six ASCII digits; `"000127"` is valid.
+- Users must be logged in and satisfy borrowing policy.
+- A book title tracks `available_copies` remaining to borrow, always non-negative.
+- A successful borrow decrements `available_copies` by 1 and creates a loan record.
+- Each request includes an operation identifier so retries are recognized.
+- The illustrative API uses `POST /loans`; response codes below are a **proposed contract for this problem**, not a universal standard for every app.
 
-### 7.2. Ma trận tiêu chí
+### 7.2. Criteria Matrix
 
-| ID | Tiêu chí chấp nhận | Cách chứng minh |
+| ID | Acceptance criterion | How to prove |
 | --- | --- | --- |
-| **AC-01** | Mã sách hợp lệ được tra cứu chính xác; không đổi mã `"000127"` thành `"127"`. | Kiểm thử mã có số 0 đầu và nhiều bản ghi gần giống. |
-| **AC-02** | Mã sai định dạng trả lỗi yêu cầu không hợp lệ; mã hợp lệ không có trong danh mục trả kết quả không tìm thấy. | Kiểm thử hai nhóm đầu vào với phản hồi khác nhau. |
-| **AC-03** | Khi người mượn hợp lệ và tồn kho còn ít nhất một bản, mượn thành công tạo **đúng một** phiếu, giảm tồn kho **đúng một** bản. | Kiểm tra phản hồi, phiếu được lưu và giá trị tồn kho trước/sau. |
-| **AC-04** | Khi tồn kho bằng 0, yêu cầu mượn bị từ chối; không tạo phiếu thành công và không giảm tồn kho. | Kiểm thử ranh giới 0 và 1. |
-| **AC-05** | Khi chỉ còn một bản và hai yêu cầu mượn hợp lệ đồng thời, **nhiều nhất một** yêu cầu được chấp nhận và tồn kho không âm. | Kiểm thử tích hợp đồng thời, đối chiếu trạng thái lưu trữ. |
-| **AC-06** | Gửi lại cùng thao tác với cùng khóa yêu cầu không tạo thêm phiếu và không trừ tồn kho thêm lần nữa. | Thử lại sau khi phản hồi bị mất; kiểm tra giao dịch và kết quả lưu. |
-| **AC-07** | Người dùng chưa xác thực hoặc thiếu quyền không thể tạo phiếu mượn hay đọc dữ liệu cá nhân ngoài quyền của mình. | Kiểm thử quyền qua API và kiểm tra dữ liệu không bị thay đổi khi từ chối. |
-| **AC-08** | Nếu cập nhật tồn kho thành công nhưng ghi phiếu lỗi, hệ thống không để lại trạng thái nghiệp vụ nửa chừng. | Mô phỏng lỗi trong giao dịch, đối chiếu dữ liệu sau phục hồi. |
-| **AC-09** | Với tải, môi trường và dữ liệu chuẩn đã thống nhất, thời gian phản hồi và tỷ lệ lỗi nằm trong ngưỡng. | Báo cáo đo tải có phương pháp, số mẫu và điều kiện rõ ràng. |
-| **AC-10** | Mọi thao tác thành công có lịch sử tối thiểu phục vụ đối soát mà không lộ dữ liệu nhạy cảm cho người không có quyền. | Kiểm tra bản ghi sự kiện và chính sách truy cập lịch sử. |
+| **AC-01** | Valid book codes look up accurately; `"000127"` is never turned into `"127"`. | Test leading-zero codes and similar-looking records. |
+| **AC-02** | Malformed code returns invalid-request error; valid absent code returns not-found. | Test both input classes for distinct responses. |
+| **AC-03** | When borrower is eligible and stock has at least one copy, borrowing creates **exactly one** loan and decrements stock by **exactly one**. | Check response, persisted loan, and before/after stock values. |
+| **AC-04** | When stock is 0, borrow request is rejected; no loan created and stock unchanged. | Test 0 and 1 boundary. |
+| **AC-05** | With one copy left and two valid concurrent borrow requests, **at most one** succeeds and stock stays non-negative. | Concurrent integration tests, verify storage state. |
+| **AC-06** | Resending the same operation with the same request key creates no extra loan and deducts stock no further. | Retry after lost response; inspect transaction and saved outcome. |
+| **AC-07** | Unauthenticated or unauthorized users cannot create loans or read private data outside their permissions. | API permission tests and verify data unchanged on rejection. |
+| **AC-08** | If stock update succeeds yet loan creation fails, no half-finished business state remains. | Inject faults mid-transaction, inspect post-recovery data. |
+| **AC-09** | Under agreed load, environment, and baseline data, latency and error rate stay within thresholds. | Load-test report with clear methodology, sample size, and conditions. |
+| **AC-10** | Every successful operation records minimal audit history without exposing sensitive data to unauthorized users. | Inspect event records and audit-read permissions. |
 
-Tập này là **ví dụ có giới hạn**, chưa phải đặc tả hoàn chỉnh cho một thư viện thật: còn có thời hạn mượn, số sách tối đa mỗi người, sách đặt trước, hủy/gia hạn/trả, luật phí, quyền của thủ thư, khả năng truy cập giao diện và quy định về dữ liệu cá nhân. Trong dự án, người phụ trách nghiệp vụ phải xác nhận những yêu cầu nào thuộc phạm vi phiên bản được nghiệm thu.
+This set is a **bounded example**, not a complete spec for a real library: loan duration, max books per user, holds/reservations, cancel/renew/return, late fees, librarian permissions, UI accessibility, and personal-data rules also exist. In a project, business owners must confirm which requirements belong in the release under acceptance.
 
-### 7.3. Định nghĩa rõ giao thức quan sát
+### 7.3. Defining the Observable Protocol Clearly
 
-Giả sử hệ thống thỏa thuận trả:
+Suppose the system agrees to return:
 
-| Tình huống | Phản hồi API minh họa |
+| Situation | Illustrative API response |
 | --- | --- |
-| Mượn thành công | `201 Created` cùng `loan_id` và trạng thái phiếu. |
-| Mã sách sai định dạng | `400 Bad Request` cùng mã lỗi `INVALID_BOOK_CODE`. |
-| Người dùng chưa đăng nhập | `401 Unauthorized` theo chính sách xác thực của API. |
-| Mã sách hợp lệ nhưng không tồn tại | `404 Not Found`. |
-| Đã hết sách hoặc xung đột trạng thái | `409 Conflict` và lý do đã xác định. |
-| Hệ thống tạm thời lỗi | Thông báo lỗi hệ thống riêng, có thể thử lại an toàn theo hợp đồng. |
+| Borrow succeeded | `201 Created` with `loan_id` and loan status. |
+| Malformed book code | `400 Bad Request` with error code `INVALID_BOOK_CODE`. |
+| User not logged in | `401 Unauthorized` per API auth policy. |
+| Valid code does not exist | `404 Not Found`. |
+| Out of stock or state conflict | `409 Conflict` with defined reason. |
+| Transient system failure | Dedicated system-error response, safe to retry per contract. |
 
-**Chấp nhận phải dựa trên hợp đồng thực sự đã thống nhất.** Không nên gán cứng `404` hay `409` là đáp án đúng cho mọi API; điều quan trọng là phân biệt trường hợp và đảm bảo kết quả nhất quán từ đầu đến cuối.
+**Acceptance must match the actual agreed contract.** Never hardcode `404` or `409` as universal answers for every API; what matters is distinguishing cases and maintaining end-to-end consistency.
 
-### 7.4. Cần nêu cả trạng thái trước và sau
+### 7.4. State Both Before-State and After-State
 
-Tiêu chí AC-03 có thể diễn đạt dưới dạng hợp đồng:
+Criterion AC-03 can be written as a contract:
 
 ```text
 PRE:
     user.authorized = true
     books["000127"].available_copies = 2
-    không có phiếu nào cho operation_id = "op-42"
+    no loan exists for operation_id = "op-42"
 
 WHEN:
-    nhận yêu cầu mượn ("000127", operation_id="op-42")
+    receive borrow request ("000127", operation_id="op-42")
 
-POST (thành công):
-    có đúng 1 phiếu ứng với operation_id = "op-42"
-    phiếu thuộc người yêu cầu và sách "000127"
+POST (success):
+    exactly 1 loan corresponds to operation_id = "op-42"
+    loan belongs to requester and book "000127"
     books["000127"].available_copies = 1
-    các sách khác không bị thay đổi
+    other books remain unchanged
 ```
 
-Nếu chỉ kiểm tra máy chủ trả `201` mà không kiểm tra phiếu và tồn kho, tiêu chí vẫn có thể bị vi phạm. Đối với thao tác **thay đổi trạng thái**, phải quan sát tác động lên dữ liệu có thẩm quyền.
+Checking only that the server returns `201` without verifying loans and stock can still miss violations. For **state-mutating** operations, observe effects on authoritative data.
 
-## 8. Khi tính đúng đắn gặp hệ điều hành, mạng và cơ sở dữ liệu
+## 8. When Correctness Meets Operating Systems, Networks, and Databases
 
-Một lời giải có thể đáp ứng bộ kiểm thử của hàm thuần nhưng thất bại khi chạy trong hệ thống. Đây là lý do yêu cầu chấp nhận phải xem xét **đường đi thực tế**.
+A solution can pass unit tests on a pure function yet fail in production. That is why acceptance requirements must consider the **real execution path**.
 
 ```mermaid
 flowchart TD
-    A["Người dùng gửi yêu cầu"] --> B["API xác thực và kiểm tra dữ liệu"]
-    B --> C["Kiểm tra quyền và trạng thái"]
-    C --> D["Giao dịch cập nhật tồn kho và phiếu"]
-    D --> E{"Giao dịch thành công?"}
-    E -->|Có| F["Lưu kết quả thao tác"]
-    F --> G["Trả phản hồi thành công"]
-    E -->|Không| H["Trả lỗi rõ nghĩa hoặc cho phép thử lại an toàn"]
+    A["User sends request"] --> B["API authenticates and validates input"]
+    B --> C["Check permissions and status"]
+    C --> D["Transaction updates stock and creates loan"]
+    D --> E{"Transaction succeeded?"}
+    E -->|Yes| F["Save operation outcome"]
+    F --> G["Return success response"]
+    E -->|No| H["Return meaningful error or allow safe retry"]
 ```
 
-Sơ đồ trên mô tả **luồng logic**. Nếu lưu kết quả thao tác để chống lặp, việc ghi mã thao tác, phiếu và tồn kho phải được phối hợp để không có khoảng trống khiến cùng thao tác được xử lý hai lần.
+This diagram shows the **logical flow**. When saving operation outcomes for deduplication, recording the operation ID, loan, and stock must coordinate with no gap allowing the same operation to execute twice.
 
-### 8.1. Giao dịch và tính nguyên tử
+### 8.1. Transactions and Atomicity
 
-Giả sử tồn kho còn một bản. Hai yêu cầu đồng thời đều đọc giá trị 1, sau đó mỗi yêu cầu tạo một phiếu. Nếu hệ thống không phối hợp việc đọc và cập nhật, có thể có **hai phiếu thành công cho một bản sách**.
+Suppose stock has one copy left. Two concurrent requests both read value 1, then each creates a loan. Without coordinating reads and writes, **two successful loans for one book copy** can occur.
 
-Một thao tác cập nhật có điều kiện trong hệ quản trị cơ sở dữ liệu quan hệ:
+A conditional update in a relational DBMS:
 
 ```sql
 UPDATE books
@@ -443,359 +443,359 @@ WHERE book_id = '000127'
   AND available_copies > 0;
 ```
 
-Ứng dụng phải kiểm tra **số hàng được cập nhật**, đồng thời đặt thao tác giảm tồn kho và tạo phiếu vào **một giao dịch phù hợp** nếu chúng ở cùng cơ sở dữ liệu. Nếu tạo phiếu thất bại, cần hoàn tác các thay đổi chưa được xác nhận theo quy tắc giao dịch. Với nhiều dịch vụ hoặc nhiều cơ sở dữ liệu, bảo đảm nhất quán cần thiết kế riêng; không thể giả định một câu SQL đơn lẻ bảo vệ toàn bộ quy trình phân tán.
+The application must check the **affected row count**, while placing stock decrement and loan creation inside **one suitable transaction** if in the same database. If loan creation fails, roll back uncommitted changes per transaction rules. Across multiple services or databases, consistency needs dedicated design; a single SQL statement cannot protect an entire distributed workflow.
 
-Tiêu chí chấp nhận cần bao gồm **trạng thái cuối cùng của toàn bộ nghiệp vụ**, chứ không chỉ một thao tác cơ sở dữ liệu chạy thành công.
+Acceptance criteria must cover the **final state of the entire business operation**, not merely that one DB call succeeded.
 
-### 8.2. Sự kiện trùng và mất phản hồi trên mạng
+### 8.2. Duplicate Events and Lost Network Responses
 
-Khi máy chủ đã tạo phiếu nhưng phản hồi bị mất trên mạng, người dùng có thể tưởng thao tác thất bại và gửi lại. Không thể suy ra “gửi một lần” đồng nghĩa “máy chủ xử lý một lần”.
+When the server has created a loan yet the response is lost on the network, users may assume failure and resend. "Sent once" does not imply "processed once by the server."
 
-Một chính sách chấp nhận minh họa:
+An illustrative acceptance policy:
 
-- Cùng `operation_id`, cùng người dùng và cùng nội dung yêu cầu phải đưa về **cùng một kết quả nghiệp vụ**; không tạo thêm phiếu.
-- Cùng `operation_id` nhưng nội dung khác phải bị từ chối theo hợp đồng để tránh dùng lại mã sai.
-- Trả về kết quả đã lưu khi yêu cầu gốc được xử lý thành công nhưng phản hồi bị thất lạc.
-- Việc lưu mã thao tác phải nhất quán với giao dịch tạo phiếu; chỉ kiểm tra mã ở bộ nhớ của từng máy chủ là chưa đủ khi có nhiều máy chủ.
+- Same `operation_id`, same user, and same request payload must yield **the same business outcome**; create no extra loan.
+- Same `operation_id` with different payload must be rejected per contract to prevent key misuse.
+- Return the stored outcome when the original request succeeded yet the response was dropped.
+- Saving the operation ID must stay consistent with the loan-creation transaction; checking IDs only in one server's memory fails under multiple servers.
 
-Đây là một cách thiết kế **tính lũy đẳng** (*idempotency*). Khả năng thử lại mà không tạo tác dụng phụ ngoài ý muốn là tiêu chí thiết yếu với nhiều API ghi dữ liệu.
+This is a design for **idempotency**. Retrying safely without unintended side effects is an essential criterion for many write APIs.
 
-### 8.3. Hệ điều hành và tài nguyên thực thi
+### 8.3. Operating Systems and Execution Resources
 
-Một chương trình có thể đúng về logic nhưng hết RAM, bị thiếu quyền đọc tệp, chờ khóa tài nguyên quá lâu hoặc bị hệ điều hành kết thúc khi vượt giới hạn. Do đó có thể cần tiêu chí chấp nhận về:
+A program can be logically right yet run out of RAM, lack file-read permissions, block too long on locks, or be killed by the OS upon exceeding limits. Thus acceptance criteria may be needed for:
 
-- Dung lượng bộ nhớ lớn nhất trong kịch bản dữ liệu đã nêu.
-- Cách xử lý lỗi cấp phát, truy cập tệp, mất nguồn hoặc khởi động lại.
-- Khả năng khôi phục trạng thái sau khi tiến trình bị dừng.
-- Độ ổn định khi nhiều luồng/tiến trình cùng xử lý.
+- Peak memory footprint under the specified data scenario.
+- Handling allocation failures, file-access errors, power loss, or restarts.
+- Recovering state after a process terminates.
+- Stability when multiple threads/processes execute concurrently.
 
-Một phép kiểm thử chạy trên một máy phát triển không thể tự động xác nhận tính ổn định trên hạ tầng triển khai khác.
+A test passing on a developer laptop cannot automatically confirm stability on a different deployment infrastructure.
 
-### 8.4. Bảo mật và quyền riêng tư là phần của tính đúng
+### 8.4. Security and Privacy Are Part of Correctness
 
-Nếu tra cứu trả đúng lịch sử mượn của **người khác**, chương trình có thể cho đáp án khớp trong cơ sở dữ liệu nhưng vẫn vi phạm đặc tả quyền truy cập. Vì vậy tiêu chí cần gắn với **ai đang yêu cầu, có quyền gì và dữ liệu được phép xem là gì**.
+If a lookup returns **someone else's** borrowing history, the program might match database records yet violate access-control specifications. Criteria must tie to **who requests, what permissions they hold, and which data may be viewed**.
 
-Ví dụ: với người dùng A không có quyền xem lịch sử B, yêu cầu truy xuất lịch sử B phải bị từ chối và không được tiết lộ thông tin qua nội dung phản hồi, nhật ký thông thường hoặc lỗi chi tiết. Để kiểm chứng cần thử nhiều mức quyền, bao gồm đường truy cập trực tiếp qua API.
+For instance, if user A lacks permission to view B's history, requesting B's history must be denied without leaking details in responses, standard logs, or error payloads. Verify across multiple permission levels, including direct API calls.
 
-## 9. Tiêu chí phi chức năng phải có phương pháp đo
+## 9. Non-Functional Criteria Must Have Measurement Methods
 
-Câu “hệ thống phải nhanh, ổn định, an toàn” không đủ để nghiệm thu. Các thuộc tính này cần cách đo, phạm vi và người xác nhận.
+"The system must be fast, stable, secure" is insufficient for acceptance. These attributes need measurement methods, scope, and sign-off owners.
 
-### 9.1. Thời gian phản hồi và khả năng xử lý tải
+### 9.1. Response Time and Load Capacity
 
-Một tiêu chí đo tải **minh họa** có thể viết:
+An **illustrative** load criterion could read:
 
-> Trong môi trường nghiệm thu đã định cấu hình, với danh mục 100.000 đầu sách, dữ liệu được chuẩn bị thống nhất, tải 100 yêu cầu/giây trong 30 phút sau giai đoạn khởi động, p95 thời gian phản hồi của yêu cầu tra cứu thành công không vượt 300 ms và tỷ lệ lỗi phía máy chủ không vượt 0,5%.
+> In the configured acceptance environment, with a catalog of 100,000 titles, uniformly prepared data, and 100 requests/second for 30 minutes after warm-up, p95 response time of successful lookups does not exceed 300 ms and server error rate does not exceed 0.5%.
 
-Các con số là **giả định để học cách viết tiêu chí**, không phải mức chuẩn bắt buộc.
+The numbers are **hypothetical examples for learning criterion phrasing**, not mandatory benchmarks.
 
-Cần làm rõ thêm:
+Clarify further:
 
-1. Bắt đầu và dừng đo lúc nào, có tính giai đoạn khởi động (*warm-up*) không?
-2. Dữ liệu và tập yêu cầu có đại diện cho cách dùng thực tế không?
-3. Thời gian đo từ phía máy khách hay từ bên trong máy chủ? Có gồm độ trễ mạng không?
-4. Có tính thời gian của các yêu cầu thất bại và quá hạn không?
-5. Hệ thống có giới hạn tổng số yêu cầu đồng thời và tần suất tạo kết nối không?
-6. Kết quả được so sánh với ngưỡng nào, ở môi trường nào và do ai chấp nhận?
+1. When does measurement start and stop; is **warm-up** excluded?
+2. Do test data and request mix represent real usage?
+3. Is time measured at the client or inside the server? Does it include network latency?
+4. Are failed and timed-out requests included in latency?
+5. Are total concurrent requests and connection creation rates bounded?
+6. Which threshold is compared against, in what environment, and who approves?
 
-**p95** nghĩa là ít nhất khoảng 95% số phép đo có giá trị **không vượt ngưỡng phân vị thứ 95**, tùy phương pháp tính phân vị. Không nên báo duy nhất thời gian trung bình rồi kết luận đạt tiêu chí p95. Một vài yêu cầu rất chậm có thể bị che khuất bởi giá trị trung bình.
+**p95** means roughly at least 95% of measurements **do not exceed the 95th percentile threshold**, depending on percentile calculation method. Never report only mean latency and claim p95 passed. A few very slow requests are easily masked by averages.
 
-**Thông lượng** (ví dụ yêu cầu/giây) và **độ trễ** (ví dụ mili giây/yêu cầu) là hai đại lượng khác nhau. Hệ thống xử lý được nhiều yêu cầu mỗi giây vẫn có thể khiến một số người dùng chờ lâu; cần xem cả phân bố độ trễ và tỷ lệ lỗi.
+**Throughput** (e.g., requests/second) and **latency** (e.g., ms/request) are distinct metrics. A system handling many requests per second can still keep some users waiting long; inspect both latency distribution and error rate.
 
-### 9.2. Độ phức tạp thuật toán không thay thế phép đo thực tế
+### 9.2. Algorithm Complexity Does Not Replace Real Measurement
 
-Big O mô tả tốc độ tăng chi phí theo kích thước đầu vào trong một mô hình tính toán:
+Big O describes cost growth with input size inside a computation model:
 
-| Phương pháp | Giả định | Chi phí tìm kiếm |
+| Method | Assumption | Lookup cost |
 | --- | --- | --- |
-| Quét danh sách | Danh sách thông thường chưa được tổ chức để tra cứu theo khóa. | \(O(n)\) trường hợp xấu nhất. |
-| Tìm nhị phân | Mảng đã sắp theo khóa và truy cập phần tử giữa hiệu quả. | \(O(\log n)\) trường hợp xấu nhất. |
-| Bảng băm | Phân phối băm và triển khai phù hợp. | \(O(1)\) trung bình; trường hợp xấu nhất có thể \(O(n)\). |
+| List scan | Ordinary list unindexed for key lookup. | \(O(n)\) worst case. |
+| Binary search | Array sorted by key with efficient midpoint access. | \(O(\log n)\) worst case. |
+| Hash table | Suitable hash distribution and implementation. | \(O(1)\) average; worst case can be \(O(n)\). |
 
-Nếu chương trình tìm tuyến tính chỉ làm việc với vài chục phần tử, thời gian thực tế có thể hoàn toàn đạt. Nếu cơ sở dữ liệu dùng chỉ mục nhưng truy vấn phải qua mạng chậm, tổng thời gian đáp ứng vẫn có thể vượt ngưỡng. Tiêu chí chấp nhận nên chỉ định **hiệu năng quan sát được**; phân tích độ phức tạp giúp giải thích và dự đoán hiệu năng khi quy mô thay đổi.
+If linear search handles only a few dozen elements, real latency may completely pass. If a database uses an index yet queries cross a slow network, total response time can still miss the threshold. Acceptance criteria should specify **observable performance**; complexity analysis helps explain and predict scaling behavior.
 
-### 9.3. Độ tin cậy và tính sẵn sàng
+### 9.3. Reliability and Availability
 
-Ví dụ, một thỏa thuận vận hành có thể nêu **tính sẵn sàng đạt ít nhất 99,9% trong một tháng lịch**, với cách xác định thời gian ngừng dịch vụ, bảo trì, phạm vi và nguồn số liệu rõ ràng.
+For example, an operational agreement might specify **availability of at least 99.9% in a calendar month**, with clear definitions for downtime, maintenance, scope, and data sources.
 
-Không thể kiểm chứng một mục tiêu dài hạn chỉ bằng bài kiểm thử kéo dài vài phút. Cần phân biệt:
+You cannot verify a long-term target with a few-minute test. Distinguish:
 
-- **Tiêu chí chấp nhận trước phát hành:** thử khôi phục, mô phỏng mất kết nối, kiểm tra giám sát và cảnh báo.
-- **Chỉ tiêu vận hành sau phát hành:** theo dõi tính sẵn sàng, tỷ lệ lỗi, thời gian phục hồi trong giai đoạn đủ dài.
+- **Pre-release acceptance criteria:** recovery tests, simulated network drops, monitoring and alerting checks.
+- **Post-release operational metrics:** tracking availability, error rates, and recovery times over sufficient duration.
 
-Cả hai đều có vai trò riêng trong việc đánh giá một giải pháp, nhưng cần báo đúng **đã kiểm tra được gì** và **điều gì còn chờ số liệu vận hành**.
+Both play distinct roles in evaluating a solution, yet report accurately **what has been verified** and **what awaits operational data**.
 
-## 10. Chọn cách kiểm chứng cho từng loại tiêu chí
+## 10. Choosing Verification Methods for Each Criterion Type
 
-Không có một loại kiểm thử nào đủ cho tất cả yêu cầu.
+No single test type suffices for all requirements.
 
-| Loại bằng chứng | Phù hợp để kiểm tra | Giới hạn cần hiểu |
+| Evidence type | Good for verifying | Limits to understand |
 | --- | --- | --- |
-| **Kiểm thử đơn vị** | Logic của hàm, guard, điều kiện biên, xử lý lỗi. | Không xác nhận được toàn bộ mạng, cơ sở dữ liệu hoặc nhiều máy chủ. |
-| **Kiểm thử tích hợp** | Sự phối hợp giữa các thành phần, giao dịch, API và lưu trữ. | Cần môi trường và dữ liệu gần điều kiện sử dụng để suy luận rộng hơn. |
-| **Kiểm thử đầu cuối** | Quy trình từ thao tác người dùng đến kết quả cuối cùng. | Thường chậm, phụ thuộc môi trường và không bao phủ mọi hoán vị dữ liệu. |
-| **Kiểm thử tải** | Độ trễ, thông lượng, lỗi và tài nguyên dưới tải được định nghĩa. | Chỉ nói về điều kiện đo; không tự bảo đảm hành vi ở mọi quy mô. |
-| **Kiểm thử bảo mật** | Quyền truy cập, ranh giới tin cậy, khả năng lạm dụng đã nhận diện. | Không chứng minh hoàn toàn không tồn tại lỗ hổng. |
-| **Lập luận/kiểm chứng hình thức** | Chứng minh một tính chất logic từ các giả định và mô hình. | Giá trị phụ thuộc tính đúng của mô hình và sự tương ứng với triển khai. |
-| **Nghiệm thu người dùng** | Sự phù hợp với công việc, cách hiểu, luồng thao tác thực tế. | Nhận xét cần được gắn với mục tiêu và tiêu chí cụ thể. |
-| **Giám sát vận hành** | Hành vi và độ ổn định sau phát hành. | Cần đủ thời gian, dữ liệu và cơ chế cảnh báo tin cậy. |
+| **Unit tests** | Function logic, guards, boundaries, error handling. | Cannot verify full network, database, or multi-server setups. |
+| **Integration tests** | Component coordination, transactions, APIs, and storage. | Needs environment and data close to usage to generalize broadly. |
+| **End-to-end tests** | Workflows from user action to final result. | Often slow, environment-sensitive, and doesn't cover all data permutations. |
+| **Load tests** | Latency, throughput, errors, resources under defined load. | Speaks only to tested conditions; doesn't guarantee all scales. |
+| **Security tests** | Permissions, trust boundaries, identified abuse vectors. | Never proves total absence of vulnerabilities. |
+| **Reasoning / formal verification** | Proving logical properties from assumptions and models. | Value depends on model accuracy and alignment with code. |
+| **User acceptance** | Fit with real workflow, understanding, and operations. | Feedback must tie back to concrete goals and criteria. |
+| **Operational monitoring** | Behavior and stability post-release. | Needs time, data, and reliable alerting. |
 
-### 10.1. Verification và validation
+### 10.1. Verification and Validation
 
-Hai thuật ngữ thường gặp:
+Two common terms:
 
-- **Verification — xác minh:** giải pháp có đáp ứng **đặc tả đã nêu** không? Ví dụ: hàm luôn giữ tồn kho không âm khi xử lý tuần tự.
-- **Validation — xác nhận phù hợp:** đặc tả và giải pháp có đáp ứng **nhu cầu thực của người dùng** không? Ví dụ: người đọc có cần giữ chỗ khi hết sách, thay vì chỉ nhận lỗi “Hết sách”?
+- **Verification:** does the solution meet the **stated specification**? E.g., the function always keeps stock non-negative sequentially.
+- **Validation:** do the specification and solution meet **real user needs**? E.g., do readers need a hold queue when out of stock instead of just an "Out of stock" error?
 
-Có thể xác minh thành công một đặc tả sai mục tiêu. Vì vậy tiêu chí chấp nhận cần được đối chiếu với cả **mục tiêu nghiệp vụ** lẫn **tính đúng của cách thực hiện**.
+You can successfully verify a specification aimed at the wrong goal. Acceptance criteria should therefore be cross-checked against both **business goals** and **implementation correctness**.
 
-### 10.2. Kiểm thử không chứng minh hết mọi khả năng
+### 10.2. Testing Does Not Prove All Possibilities
 
-Một bộ kiểm thử dù lớn đến đâu chỉ quan sát hữu hạn tình huống. Với không gian đầu vào rất lớn, vẫn có thể tồn tại trường hợp chưa được thử.
+Even a huge test suite observes only finitely many cases. With vast input spaces, untested cases still remain.
 
-Để tăng độ tin cậy, có thể kết hợp:
+To increase confidence, combine:
 
-1. Chọn lớp đầu vào có ý nghĩa, trường hợp biên và đầu vào bất thường.
-2. Bao phủ các nhánh quyết định, phép chuyển trạng thái và lỗi.
-3. Kiểm tra thuộc tính và bất biến trên nhiều dữ liệu được sinh ra.
-4. Lập luận về thuật toán và xác định giả định dùng trong chứng minh.
-5. Kiểm tra đồng thời, lỗi một phần và khả năng phục hồi của hệ thống.
-6. Thử nghiệm với người dùng trong đúng bối cảnh sử dụng.
+1. Meaningful input classes, boundary cases, and anomalous inputs.
+2. Covering decision branches, state transitions, and errors.
+3. Checking properties and invariants across generated inputs.
+4. Reasoning about algorithms and stating assumptions used in proofs.
+5. Testing concurrency, partial failures, and system recovery.
+6. Testing with users in real usage contexts.
 
-“Đạt 100% bao phủ dòng mã” là một chỉ số về phạm vi mã đã được chạy, **không phải bằng chứng mọi hành vi đều đúng**. Đặc biệt, kiểm thử có thể thiếu câu lệnh xác nhận kết quả, hoặc kiểm thử chỉ quan sát đường đi thuận lợi.
+"Achieving 100% line coverage" measures code executed, **not proof that all behavior is right**. In particular, tests can lack assertions or inspect only happy paths.
 
-## 11. Xây ma trận truy vết từ yêu cầu đến bằng chứng
+## 11. Building a Traceability Matrix from Requirements to Evidence
 
-Một tiêu chí được coi là có thể nghiệm thu khi người kiểm tra biết **cần chạy thử gì, nhìn kết quả ở đâu và đánh giá bằng quy tắc nào**.
+A criterion is ready for acceptance when testers know **what to run, where to inspect outcomes, and which rule determines pass/fail**.
 
-Ví dụ ma trận cho hệ thống mượn sách:
+Example matrix for the book-borrowing system:
 
-| Yêu cầu | Tiêu chí | Phương pháp | Bằng chứng kỳ vọng |
+| Requirement | Criteria | Method | Expected evidence |
 | --- | --- | --- | --- |
-| Tìm đúng sách | AC-01, AC-02 | Kiểm thử đơn vị và tích hợp API. | Kết quả cho mã có số 0 đầu, không tồn tại và sai định dạng. |
-| Mượn không vượt kho | AC-03, AC-04, AC-05 | Kiểm thử giao dịch và đồng thời. | Trạng thái trước/sau, số phiếu, số bản còn; không âm. |
-| Thử lại an toàn | AC-06 | Gửi lại cùng thao tác, gây lỗi mất phản hồi. | Không tăng số phiếu hoặc giảm thêm tồn kho. |
-| Đúng quyền người dùng | AC-07 | Kiểm thử xác thực và phân quyền. | Yêu cầu thiếu quyền bị từ chối; không lộ dữ liệu. |
-| Không ghi trạng thái nửa chừng | AC-08 | Chèn lỗi tại các bước giao dịch. | Trạng thái nghiệp vụ được hoàn tác hoặc phục hồi đúng. |
-| Đáp ứng tải | AC-09 | Đo tải với tập dữ liệu và môi trường cố định. | Báo cáo p95, thông lượng, tỷ lệ lỗi, điều kiện đo. |
-| Có thể đối soát | AC-10 | Kiểm tra lịch sử và phân quyền đọc lịch sử. | Sự kiện đủ thông tin truy vết, không truy cập trái phép. |
+| Find exact book | AC-01, AC-02 | Unit and API integration tests. | Results for leading-zero, absent, and malformed codes. |
+| Borrow within stock | AC-03, AC-04, AC-05 | Transaction and concurrency tests. | Pre/post state, loan count, remaining copies; non-negative. |
+| Safe retries | AC-06 | Resend same operation, simulate lost response. | No extra loans or further stock deduction. |
+| Proper user permissions | AC-07 | Auth and authorization tests. | Unauthorized requests rejected; no data leaked. |
+| No half-committed state | AC-08 | Inject faults across transaction steps. | Business state rolled back or recovered cleanly. |
+| Handle load | AC-09 | Load test with fixed dataset and environment. | Report p95, throughput, error rate, measurement conditions. |
+| Auditable | AC-10 | Inspect audit logs and log-read permissions. | Events hold traceable info, no unauthorized access. |
 
-Lợi ích của ma trận:
+Benefits of the matrix:
 
-- Không bỏ sót tiêu chí khi có nhiều người tham gia.
-- Phát hiện tiêu chí chưa có cách kiểm chứng.
-- Khi yêu cầu thay đổi, biết phép kiểm thử nào phải cập nhật.
-- Truy nguyên nguyên nhân khi một tiêu chí bị đánh giá không đạt.
+- No criteria missed when multiple contributors collaborate.
+- Spots criteria lacking verification methods.
+- When requirements change, reveals which tests must be updated.
+- Traces root causes when a criterion fails.
 
-Trong dự án thực, bằng chứng có thể liên kết tới mã phiên bản, cấu hình môi trường, dữ liệu đầu vào, kết quả kiểm thử và thời điểm thực hiện. Điều này giúp kết luận **có thể lặp lại và kiểm tra độc lập**.
+In real projects, evidence can link to version IDs, environment configs, input datasets, test runs, and timestamps—making conclusions **reproducible and independently auditable**.
 
-## 12. Quy trình ra quyết định chấp nhận một lời giải
+## 12. Decision Workflow for Accepting a Solution
 
-Một quy trình thực dụng gồm sáu bước:
+A practical six-step process:
 
-### Bước 1 — Chốt bài toán và phạm vi
+### Step 1 — Lock Problem and Scope
 
-Xác nhận người sử dụng, đầu vào, đầu ra, điều kiện hợp lệ, trường hợp ngoài phạm vi và môi trường dự kiến. Nếu các bên hiểu khác nhau về mục tiêu, hãy giải quyết trước khi thiết kế bộ kiểm thử.
+Confirm users, inputs, outputs, validity conditions, out-of-scope items, and target environment. If stakeholders disagree on goals, resolve before designing tests.
 
-### Bước 2 — Chuyển yêu cầu thành tiêu chí
+### Step 2 — Turn Requirements into Criteria
 
-Mỗi tiêu chí cần chỉ rõ hành vi hoặc thuộc tính quan sát được. Kiểm tra các tình huống thất bại, ranh giới, quyền truy cập và tác dụng phụ. Viết mức chất lượng bằng **ngưỡng và cách đo**, không dùng tính từ mơ hồ.
+Each criterion must specify observable behavior or attributes. Check failure scenarios, boundaries, permissions, and side effects. Express quality levels via **thresholds and measurement methods**, not vague adjectives.
 
-### Bước 3 — Tổ chức phương pháp chứng minh
+### Step 3 — Organize Verification Methods
 
-Gán một hoặc nhiều loại bằng chứng phù hợp cho từng tiêu chí. Ví dụ, tính đúng của phép sắp xếp có thể dùng bất biến và kiểm thử thuộc tính; độ trễ API cần phép đo; tính nhất quán khi đồng thời cần kiểm thử tích hợp với giao dịch thích hợp.
+Assign one or more suitable evidence types per criterion. For instance, sorting correctness can use invariants and property tests; API latency needs measurements; concurrent consistency needs integration tests with proper transactions.
 
-### Bước 4 — Chuẩn bị dữ liệu và môi trường
+### Step 4 — Prepare Data and Environment
 
-Ghi lại phiên bản chương trình, cấu hình, dữ liệu kiểm thử, trạng thái ban đầu, phụ thuộc mạng/cơ sở dữ liệu, quyền truy cập và ngưỡng đánh giá. Điều kiện đo thay đổi có thể khiến kết quả không so sánh được.
+Record program version, config, test data, initial state, network/DB dependencies, permissions, and pass thresholds. Changing measurement conditions can render results incomparable.
 
-### Bước 5 — Thu thập kết quả, điều tra sai lệch
+### Step 5 — Collect Results and Investigate Deviations
 
-Không nên sửa kỳ vọng sau khi thấy kết quả kém chỉ để biến kiểm thử thành “đạt”. Nếu phát hiện yêu cầu gốc chưa phù hợp, hãy trao đổi với bên có thẩm quyền và **cập nhật đặc tả/tiêu chí có lịch sử thay đổi**, sau đó chạy lại các phép kiểm tra liên quan.
+Never lower expectations after seeing poor results just to turn a test into "pass." If an original requirement turns out unsuitable, consult authorized owners, **update specs/criteria with change history**, and rerun related checks.
 
-### Bước 6 — Ghi quyết định và giới hạn
+### Step 6 — Record Decision and Limitations
 
-Quyết định cần trả lời:
+The decision should answer:
 
-- Tiêu chí nào đạt và bằng chứng nào hỗ trợ?
-- Tiêu chí nào chưa đạt, chưa kiểm tra hoặc đang thiếu dữ liệu?
-- Có rủi ro còn tồn tại và điều kiện nào phải đáp ứng trước khi đưa vào sử dụng?
-- Ai xác nhận bộ tiêu chí giải đúng nhu cầu?
+- Which criteria passed and with what supporting evidence?
+- Which criteria failed, were untested, or lack data?
+- What residual risks remain and what conditions must hold before rollout?
+- Who confirms the criteria set solves the right need?
 
-Một bài toán được **chấp nhận theo phạm vi đã thống nhất** khi các tiêu chí bắt buộc được đáp ứng bằng bằng chứng phù hợp và những ngoại lệ, nếu có, đã được quyết định bởi người có thẩm quyền. Không nên biến kết luận ấy thành lời hứa rằng hệ thống sẽ không bao giờ có lỗi trong bất kỳ hoàn cảnh nào.
+A problem is **accepted within the agreed scope** when mandatory criteria are met with proper evidence and any exceptions are decided by authorized owners. Never turn that conclusion into a promise that the system will never fail under any circumstance.
 
-### Ví dụ báo cáo nghiệm thu có thể kiểm tra
+### Example Verifiable Acceptance Report
 
 ```text
-Chức năng: Mượn sách theo mã
-Phạm vi: Đặt mượn một bản sách qua API đã xác thực
-Phiên bản kiểm tra: <mã phiên bản>
-Môi trường: <cấu hình kiểm thử>
-Ngày kiểm tra: <ngày thực hiện>
+Feature: Book borrowing by code
+Scope: Borrow one book copy via authenticated API
+Tested version: <version-id>
+Environment: <test-configuration>
+Test date: <execution-date>
 
-AC-01: PASS — kết quả kiểm thử tra cứu chính xác theo mã
-AC-02: PASS — phân biệt lỗi định dạng và không tìm thấy
-AC-03: PASS — tạo một phiếu, giảm một bản
-AC-04: PASS — từ chối khi hết sách
-AC-05: PENDING — chưa có bằng chứng kiểm thử đồng thời
-AC-06: PENDING — chưa thử mất phản hồi và gửi lặp
-AC-07: PASS — kiểm thử quyền theo phạm vi đã xác định
-AC-08: PENDING — chưa kiểm tra lỗi giữa giao dịch
-AC-09: PENDING — chưa đo tải theo môi trường chuẩn
-AC-10: PASS — kiểm tra lịch sử và quyền đọc
+AC-01: PASS — exact lookup by code verified
+AC-02: PASS — format errors distinguished from not-found
+AC-03: PASS — created one loan, decremented one copy
+AC-04: PASS — rejected when out of stock
+AC-05: PENDING — no concurrency test evidence yet
+AC-06: PENDING — lost response and retry not yet tested
+AC-07: PASS — permission tests within defined scope
+AC-08: PENDING — mid-transaction fault not yet tested
+AC-09: PENDING — load not yet measured in standard environment
+AC-10: PASS — audit history and read permissions verified
 
-Kết luận: CHƯA ĐỦ ĐIỀU KIỆN NGHIỆM THU
-Lý do: AC-05, AC-06, AC-08, AC-09 chưa có bằng chứng.
+Conclusion: NOT YET READY FOR ACCEPTANCE
+Reason: AC-05, AC-06, AC-08, AC-09 lack evidence.
 ```
 
-Đây là **mẫu minh họa cách báo cáo**, không phải báo cáo về một hệ thống đã được chạy kiểm thử. Việc dùng trạng thái `PENDING` quan trọng: “chưa kiểm tra” không được đánh đồng với “đạt”, nhưng cũng không phải bằng chứng chức năng đã sai.
+This is an **illustrative reporting template**, not a report on an already tested system. Using `PENDING` is vital: "not yet tested" must never be equated with "passed", nor does it automatically prove the feature is broken.
 
-## 13. Những trường hợp khó khi xác định đã giải xong
+## 13. Tricky Cases When Determining "Solved"
 
-### 13.1. Có nhiều đáp án đúng
+### 13.1. Multiple Valid Answers Exist
 
-Một bài toán tìm đường đi có thể có nhiều tuyến cùng độ dài ngắn nhất. Nếu đặc tả chỉ cần *một đường ngắn nhất hợp lệ*, kiểm thử không nên mặc định phải trả đúng từng đỉnh của một tuyến đã chọn trước. Có thể dùng bộ phán định kiểm tra:
+A pathfinding problem may have several routes of equal shortest length. If the specification asks only for *a valid shortest path*, tests should not hardcode vertices of one pre-chosen route. Use a test oracle checking:
 
-- Tuyến nối đúng điểm đầu và cuối.
-- Mỗi cặp điểm liên tiếp có cạnh hợp lệ.
-- Tổng trọng số đúng theo dữ liệu đồ thị.
-- Độ dài bằng độ dài tối ưu được xác định bằng một phương pháp tham chiếu độc lập trong tập kiểm thử.
+- Route connects start and end properly.
+- Every consecutive pair has a valid edge.
+- Total weight matches graph data.
+- Length equals the optimal length found by an independent reference method on the test set.
 
-Đây là lý do phải đặc tả **tính chất của đáp án**, không chỉ một ví dụ đầu ra.
+This is why we specify **properties of the answer**, not just one example output.
 
-### 13.2. Kết quả xấp xỉ hoặc ngẫu nhiên
+### 13.2. Approximate or Randomized Results
 
-Một thuật toán tối ưu hóa có thể trả lời giải gần tối ưu; một mô hình học máy có thể tạo kết quả có xác suất. Khi đó tiêu chí có thể yêu cầu:
+An optimization algorithm may return near-optimal answers; a machine learning model may yield probabilistic outputs. Criteria then may require:
 
-- Độ chính xác hoặc mức sai số trong một tập dữ liệu đánh giá xác định.
-- Giới hạn chi phí tính toán.
-- Điều kiện thống kê và phương pháp đánh giá được công bố.
-- Giám sát chất lượng khi phân phối dữ liệu thực tế thay đổi.
+- Accuracy or error bounds on a defined evaluation dataset.
+- Computational cost limits.
+- Published statistical conditions and evaluation methods.
+- Quality monitoring when real-world data distributions shift.
 
-Nếu kết quả biến thiên giữa các lần chạy, không nên chỉ dùng một lần thử may mắn để kết luận đạt. Mức tin cậy phải tương xứng với rủi ro của ứng dụng.
+If outcomes vary across runs, do not rely on a single lucky run to conclude pass. Confidence levels must match application risk.
 
-### 13.3. Kết quả đúng hôm nay có thể sai ngày mai
+### 13.3. Today's Right Answer Can Be Wrong Tomorrow
 
-Một chương trình tính quy tắc phí, lịch mượn hoặc phân quyền có thể đúng với quy định hiện tại nhưng không còn phù hợp khi chính sách thay đổi. Tiêu chí chấp nhận cần có **phiên bản** hoặc dấu mốc áp dụng nếu quy định và dữ liệu có tính thời gian.
+A program computing fee rules, borrowing schedules, or permissions may match current rules yet fail when policy changes. Acceptance criteria need **versioning** or effective dates when rules and data are time-dependent.
 
-Thay đổi yêu cầu không nhất thiết chứng tỏ lời giải cũ sai theo đặc tả cũ; nó có thể cho thấy **bài toán hiện tại đã khác**. Khi ấy cần đặc tả lại, cập nhật các ca kiểm thử liên quan và đánh giá hồi quy.
+Changed requirements do not automatically mean the old solution failed the old spec; they may mean **the current problem has changed**. Re-specify, update related tests, and evaluate regressions.
 
-### 13.4. Có bài toán không tồn tại thuật toán giải tổng quát
+### 13.4. Some Problems Have No General Algorithm
 
-Khoa học máy tính còn đặt câu hỏi về **khả năng tính toán** và **độ phức tạp**. Có những bài toán tổng quát không thể được giải bằng một thuật toán luôn kết thúc và luôn đúng cho mọi đầu vào, điển hình là bài toán dừng. Có những bài toán giải được về lý thuyết nhưng chi phí tính toán quá lớn ở quy mô thực tế.
+Computer science also studies **computability** and **complexity**. Certain general problems cannot be solved by any algorithm that always halts and always answers rightly for every input—famously the halting problem. Others are theoretically solvable yet prohibitively expensive at real scale.
 
-Khi không thể đáp ứng yêu cầu tuyệt đối, việc “giải bài toán” có thể chuyển thành việc thống nhất **phạm vi thu hẹp**, điều kiện đủ, thuật toán xấp xỉ, mức sai số hoặc ngân sách tài nguyên. Nhưng phải nêu rõ **bảo đảm nào đã thay đổi**; không được gọi một heuristic là lời giải chính xác nếu chưa có chứng minh phù hợp.
+When absolute goals cannot be met, "solving the problem" may shift to agreeing on a **narrowed scope**, sufficient conditions, approximation algorithms, error bounds, or resource budgets. Always state **which guarantees changed**; never call a heuristic an exact solution without valid proof.
 
-## 14. Những lỗi phổ biến khi viết và đánh giá tiêu chí
+## 14. Common Mistakes When Writing and Evaluating Criteria
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Viết “nhanh”, “dễ dùng”, “ổn định” nhưng không có thước đo. | Không có cơ sở thống nhất đạt/chưa đạt. | Nêu điều kiện đo, ngưỡng, cách quan sát và người xác nhận. |
-| Chỉ kiểm thử đường thành công. | Bỏ sót lỗi dữ liệu, hết tài nguyên, quyền và yêu cầu trùng. | Bao phủ lỗi, biên, điều kiện sai và trạng thái bất thường. |
-| Đồng nhất “không tìm thấy” với “truy vấn lỗi”. | Che khuất sự cố, người dùng nhận thông tin sai. | Đặc tả các loại kết quả và lỗi riêng biệt. |
-| Chỉ quan sát phản hồi, không kiểm tra dữ liệu sau cập nhật. | Trả thành công nhưng dữ liệu sai hoặc thiếu. | Kiểm tra hậu điều kiện và bất biến ở nguồn dữ liệu có thẩm quyền. |
-| Kiểm tra thuật toán trong bộ nhớ rồi kết luận cả hệ thống đã đúng. | Bỏ qua mạng, giao dịch, đồng thời, quyền và cấu hình. | Bổ sung kiểm thử tích hợp, đầu cuối và vận hành đúng phạm vi. |
-| Kiểm thử qua giao diện rồi bỏ qua API. | Hệ thống có thể bị gọi trực tiếp với thao tác trái phép. | Kiểm tra quy tắc tại tầng có thẩm quyền. |
-| Chọn đầu vào kiểm thử quá giống nhau. | Bỏ sót trường hợp biên và lớp lỗi khác. | Phân lớp tương đương, kiểm tra biên và sinh dữ liệu. |
-| Đổi ngưỡng sau khi nhìn kết quả mà không có quyết định yêu cầu. | Mất ý nghĩa nghiệm thu và khả năng truy vết. | Quản lý phiên bản tiêu chí, lý do thay đổi, phê duyệt và kiểm thử lại. |
-| Xem “đã qua 100% ca kiểm thử” là bằng chứng tuyệt đối. | Tạo sự tự tin sai nếu bộ kiểm thử thiếu hoặc sai oracle. | Đánh giá cả chất lượng tiêu chí, phạm vi và giả định. |
+| Writing "fast", "easy to use", "stable" without metrics. | No basis to agree on pass/fail. | Specify measurement conditions, thresholds, observations, and approver. |
+| Testing only the success path. | Misses data errors, resource exhaustion, permissions, duplicates. | Cover errors, boundaries, invalid inputs, and abnormal states. |
+| Equating "not found" with "query error". | Masks incidents; users receive wrong info. | Specify distinct result and error types. |
+| Checking only the response, ignoring stored data after update. | Returns success while data is wrong or missing. | Check postconditions and invariants in authoritative storage. |
+| Testing an algorithm in memory and concluding the whole system works. | Ignores network, transactions, concurrency, permissions, config. | Add integration, end-to-end, and operational checks in scope. |
+| Testing only through the UI and skipping the API. | System can be called directly with unauthorized actions. | Enforce rules at the authoritative layer. |
+| Choosing overly similar test inputs. | Misses boundary cases and other error classes. | Partition classes, test boundaries, and generate varied data. |
+| Adjusting thresholds after seeing results without requirement approval. | Breaks acceptance meaning and traceability. | Version criteria, log change reasons, approve, and re-test. |
+| Treating "100% test pass" as absolute proof. | False confidence if tests are incomplete or have bad oracles. | Review criteria quality, scope, and assumptions too. |
 
-## 15. Bài thực hành: tự xác định điều kiện “đã giải”
+## 15. Practice Exercises: Defining "Solved" Yourself
 
-### Bài A — Đặc tả thuật toán tìm số lớn nhất
+### Exercise A — Specifying Maximum-Element Algorithm
 
-Yêu cầu ban đầu: “Viết hàm trả về số lớn nhất trong danh sách số nguyên”.
+Initial requirement: "Write a function returning the largest number in an integer list."
 
-Hãy trả lời:
+Answer:
 
-1. Nếu danh sách rỗng thì phải trả gì? Có cần yêu cầu tiền điều kiện “danh sách không rỗng” không?
-2. Hậu điều kiện nào diễn tả chính xác giá trị lớn nhất, ngoài việc “kết quả là một số trong danh sách”?
-3. Hãy viết ít nhất năm trường hợp kiểm thử, gồm số âm, số trùng, một phần tử và vị trí lớn nhất ở cuối.
-4. Có thể chứng minh thuật toán quét một lần bằng bất biến vòng lặp nào?
-5. Nếu đầu vào có hàng triệu phần tử, độ phức tạp thời gian và bộ nhớ phụ trợ mong đợi là gì?
+1. What should be returned if the list is empty? Is a "non-empty list" precondition needed?
+2. Which postcondition accurately characterizes the maximum, beyond "the result is a number in the list"?
+3. Write at least five test cases, including negative numbers, duplicates, single element, and maximum at the end.
+4. Which loop invariant proves a single-pass scan algorithm?
+5. If inputs contain millions of elements, what time and auxiliary space complexities are expected?
 
-*Gợi ý:* Với danh sách không rỗng \(a\), kết quả \(m\) phải **thuộc danh sách** và thỏa \(\forall x\in a: x\le m\). Hai điều kiện kết hợp đủ để đặc tả giá trị lớn nhất. Một thuật toán quét một lần đúng có thời gian \(O(n)\) và có thể dùng \(O(1)\) bộ nhớ phụ trợ.
+*Hint:* For a non-empty list \(a\), output \(m\) must **belong to the list** and satisfy \(\forall x\in a: x\le m\). Together these two conditions specify the maximum. A right single-pass scan runs in \(O(n)\) time and can use \(O(1)\) auxiliary memory.
 
-### Bài B — Viết tiêu chí cho máy bán vé
+### Exercise B — Writing Criteria for a Ticket Vending Machine
 
-Một máy bán vé cần nhận thanh toán, xuất vé và trả lỗi rõ ràng nếu thanh toán thất bại. Hãy viết tiêu chí chấp nhận cho:
+A ticket machine takes payment, issues a ticket, and returns clear errors if payment fails. Write acceptance criteria for:
 
-1. Thanh toán thành công và xuất đúng một vé.
-2. Thanh toán bị từ chối.
-3. Khách bấm thanh toán hai lần.
-4. Mạng mất kết nối sau khi bên thanh toán đã ghi nhận.
-5. Hai người cùng cố giữ ghế cuối cùng.
-6. Thời gian phản hồi trong tải cao.
+1. Payment succeeds and exactly one ticket is issued.
+2. Payment is declined.
+3. Customer clicks pay twice.
+4. Network drops after payment provider confirmed charge.
+5. Two people try to reserve the last seat at once.
+6. Response time under high load.
 
-*Gợi ý:* Phân biệt trạng thái **đã thu tiền** và **đã xuất vé**; với thao tác gồm nhiều thành phần, cần quy trình xử lý khi chỉ một phần thành công. Mọi mệnh đề “đúng một lần” cần được xác định ở mức **hiệu ứng nghiệp vụ**, không mặc định mạng chỉ giao thông điệp một lần.
+*Hint:* Separate **payment collected** from **ticket issued**; for multi-component actions, specify handling when only one part succeeds. Any "exactly once" claim must be defined at the **business-effect** level rather than assuming the network delivers messages only once.
 
-### Bài C — Phân loại và sửa tiêu chí mơ hồ
+### Exercise C — Classifying and Fixing Vague Criteria
 
-Xét các câu:
+Examine these statements:
 
-1. “Dữ liệu luôn chính xác.”
-2. “Chương trình phải hỗ trợ nhiều người dùng.”
-3. “Chỉ những người có quyền mới xem được thông tin.”
-4. “Sắp xếp danh sách theo thứ tự tăng dần.”
+1. "Data is always accurate."
+2. "The program must support many users."
+3. "Only authorized people may view the information."
+4. "Sort the list in ascending order."
 
-Hãy chỉ ra **thông tin còn thiếu** ở từng câu, viết lại một phiên bản có thể kiểm chứng, đồng thời nêu cách thu thập bằng chứng. Ví dụ, câu 4 cần xác định **khóa sắp xếp, quan hệ so sánh, bảo toàn phần tử và yêu cầu ổn định** nếu nghiệp vụ cần.
+Identify **missing information** in each sentence, rewrite a verifiable version, and state how to collect evidence. For instance, sentence 4 needs **sort key, comparison relation, element preservation, and stability** if business rules demand it.
 
-### Bài D — Tự đánh giá một lời giải đã viết
+### Exercise D — Self-Evaluating a Solution You Wrote
 
-Chọn một chức năng bạn đã xây dựng, dù nhỏ như kiểm tra mật khẩu hoặc tính điểm trung bình:
+Pick a feature you built, even a small one like password validation or GPA calculation:
 
-1. Viết một câu nêu mục tiêu người dùng.
-2. Ghi rõ đầu vào, đầu ra, giả định, giới hạn và môi trường.
-3. Lập ít nhất năm tiêu chí chấp nhận, trong đó có một tiêu chí biên và một tiêu chí lỗi.
-4. Gắn mỗi tiêu chí với loại bằng chứng phù hợp.
-5. Viết một báo cáo: `PASS`, `FAIL` hoặc `PENDING` cho từng tiêu chí, kèm giới hạn của kết luận.
+1. Write one sentence stating the user goal.
+2. Record inputs, outputs, assumptions, limits, and environment.
+3. List at least five acceptance criteria, including one boundary and one error criterion.
+4. Pair each criterion with its suitable evidence type.
+5. Write a report: `PASS`, `FAIL`, or `PENDING` for each criterion, with limits of the conclusion.
 
-## 16. Mẫu ngắn có thể áp dụng cho bài toán mới
+## 16. Reusable Short Template for New Problems
 
 ```text
-TÊN BÀI TOÁN:
-MỤC TIÊU NGƯỜI DÙNG:
-PHẠM VI / NGOÀI PHẠM VI:
+PROBLEM NAME:
+USER GOAL:
+IN SCOPE / OUT OF SCOPE:
 
-ĐẦU VÀO:
-ĐẦU RA:
-GIẢ ĐỊNH:
-RÀNG BUỘC / BẤT BIẾN:
-MÔI TRƯỜNG THỰC THI:
+INPUTS:
+OUTPUTS:
+ASSUMPTIONS:
+CONSTRAINTS / INVARIANTS:
+EXECUTION ENVIRONMENT:
 
 AC-01:
   Given: ...
   When: ...
   Then: ...
-  Kiểm chứng bằng: ...
+  Verified by: ...
 
 AC-02:
   Given: ...
   When: ...
   Then: ...
-  Kiểm chứng bằng: ...
+  Verified by: ...
 
-TIÊU CHÍ CHẤT LƯỢNG:
-  Đại lượng đo: ...
-  Ngưỡng chấp nhận: ...
-  Điều kiện đo: ...
+QUALITY CRITERIA:
+  Metric: ...
+  Pass threshold: ...
+  Measurement conditions: ...
 
-KẾT QUẢ:
+RESULTS:
   AC-01: PASS / FAIL / PENDING
   AC-02: PASS / FAIL / PENDING
-  Bằng chứng: ...
-  Giới hạn kiểm tra: ...
-  Quyết định nghiệm thu: ...
+  Evidence: ...
+  Verification limits: ...
+  Acceptance decision: ...
 ```
 
-Mẫu này giúp chuyển từ “tôi nghĩ đã làm xong” sang “những người liên quan có thể cùng kiểm tra và đi tới một quyết định có căn cứ”.
+This template helps shift from "I think I'm done" to "stakeholders can inspect together and reach a well-founded decision."
 
-## 17. Tổng kết
+## 17. Summary
 
-**Tiêu chí chấp nhận** nối bài toán thực tế với bằng chứng kỹ thuật. Một lời giải đáng tin cậy cần làm được ba việc liên tiếp:
+**Acceptance criteria** connect real-world problems to technical evidence. A trustworthy solution must perform three tasks in sequence:
 
-1. **Đặc tả đúng mục tiêu:** xác định rõ đầu vào, đầu ra, giả định, ràng buộc, chất lượng và môi trường.
-2. **Đặt điều kiện kiểm chứng:** dùng hành vi quan sát được, tiền/hậu điều kiện, bất biến, trường hợp biên và thước đo phù hợp.
-3. **Thu thập bằng chứng và ra quyết định trong phạm vi:** kết hợp kiểm thử, lập luận, đo lường và xác nhận với người sử dụng; công bố những điều chưa được kiểm tra.
+1. **Specify the right goal:** define inputs, outputs, assumptions, constraints, quality, and environment.
+2. **Set verifiable conditions:** use observable behavior, pre/postconditions, invariants, boundary cases, and proper metrics.
+3. **Gather evidence and decide within scope:** combine testing, reasoning, measurement, and user sign-off; disclose what has not been tested.
 
-Ba câu hỏi nên luôn đặt ra trước khi nói một bài toán đã được giải là: **“Đúng theo đặc tả nào?”**, **“Bằng chứng nào cho thấy đã đúng?”** và **“Kết luận này còn đúng trong những điều kiện nào?”**. Chúng giúp người học chuyển từ tư duy “viết mã chạy được” sang tư duy thiết kế và đánh giá một giải pháp khoa học máy tính có trách nhiệm.
+Three questions should always be asked before claiming a problem is solved: **"Right according to which specification?"**, **"What evidence shows it is right?"**, and **"Under which conditions does this conclusion still hold?"** They guide learners from "writing code that runs" to designing and evaluating computer science solutions responsibly.

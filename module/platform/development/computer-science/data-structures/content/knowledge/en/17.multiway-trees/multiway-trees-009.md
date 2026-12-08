@@ -1,38 +1,38 @@
-# Khóa phân cách, sao chép khóa và liên kết giữa các lá
+# Separator Keys, Key Copy-Up, and Leaf Links
 
-## 1. Vì sao cây nhiều nhánh cần khóa phân cách?
+## 1. Why Do Multiway Trees Need Separator Keys?
 
-Một **cây tìm kiếm nhị phân** chỉ có tối đa hai nhánh con tại mỗi nút. Khi dữ liệu nằm trên đĩa hoặc trong các trang bộ nhớ có kích thước lớn, đi qua quá nhiều mức cây làm tăng số lần đọc trang. **Cây nhiều nhánh**, đặc biệt là **B-tree** và **B+ tree**, giảm chiều cao bằng cách cho mỗi nút có nhiều khóa và nhiều con.
+A **binary search tree** has at most two child branches per node. When data resides on disk or in large memory pages, traversing too many tree levels increases the number of page reads. **Multiway trees**, especially **B-trees** and **B+ trees**, reduce height by giving each node many keys and many children.
 
-Trong các cây này, khóa ở nút trong thường làm nhiệm vụ **phân chia miền giá trị** để quyết định phải đi xuống nhánh nào. Ở B+ tree, dữ liệu hoặc con trỏ tới bản ghi thường nằm ở các **lá**, còn nút trong giữ các **khóa phân cách (separator keys)** để định tuyến. Các lá còn có thể nối với nhau thành một danh sách có thứ tự, giúp truy vấn theo khoảng hiệu quả.
+In these trees, keys in internal nodes typically act to **partition value domains** in order to decide which branch to descend into. In a B+ tree, data or pointers to records usually live in the **leaves**, while internal nodes hold **separator keys** for routing. Leaves can also be connected into an ordered list, making range queries efficient.
 
-Ba ý tưởng cần phân biệt:
+Three ideas to distinguish:
 
-1. **Khóa phân cách:** giá trị ở nút trong dùng để chia miền khóa giữa các cây con.
-2. **Sao chép khóa (copy-up):** khi tách lá B+ tree, một khóa được đưa lên nút cha làm separator nhưng **vẫn còn ở lá**.
-3. **Liên kết lá (leaf links):** con trỏ next/prev nối các lá theo thứ tự khóa để quét tuần tự qua nhiều trang lá.
+1. **Separator keys:** values in internal nodes used to divide key domains among subtrees.
+2. **Copy-up:** when splitting a B+ tree leaf, a key is pushed to the parent as a separator while **remaining in the leaf**.
+3. **Leaf links:** next/prev pointers connecting leaves in key order for sequential scanning across multiple leaf pages.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, người học xây nền tảng qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài thuộc chương **Cây nhiều nhánh** này tập trung vào cách nút trong định tuyến, cách separator được duy trì qua split và cách liên kết lá hỗ trợ range query.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, learners build foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; the focus is on invariants, operations, and time/space complexity for selecting appropriate structures. This lesson in the **Multiway Trees** chapter focuses on how internal nodes route, how separators are maintained across splits, and how leaf links support range queries.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của separator trong B-tree/B+ tree.
-- Phân biệt quy ước separator **min-right** và **max-left**.
-- Phân biệt copy-up trong B+ tree với việc đưa median lên trong B-tree.
-- Mô tả cách split lá cập nhật separator và liên kết next/prev.
-- Giải thích vì sao tìm kiếm theo khoảng bắt đầu ở một lá rồi đi qua các lá kế tiếp.
-- Nhận diện các bất biến cần giữ khi chèn, xóa, mượn và gộp trang.
-- Phân tích chi phí tìm kiếm điểm, quét khoảng và bộ nhớ.
+- Explain the role of separators in B-trees/B+ trees.
+- Distinguish the **min-right** and **max-left** separator conventions.
+- Distinguish copy-up in a B+ tree from promoting a median in a B-tree.
+- Describe how leaf splits update separators and next/prev links.
+- Explain why range search starts at one leaf and walks across subsequent leaves.
+- Identify invariants to preserve across insertion, deletion, borrowing, and page merging.
+- Analyze point-lookup, range-scan, and memory costs.
 
-## 2. Cấu trúc nhiều nhánh: một nút có nhiều khóa và nhiều con
+## 2. Multiway Structure: A Node with Many Keys and Many Children
 
-Trong một nút tìm kiếm nhiều nhánh, các khóa được lưu theo thứ tự tăng:
+In a multiway search node, keys are stored in ascending order:
 
 \[
 k_1<k_2<\cdots<k_r.
 \]
 
-Các khóa này chia không gian thành tối đa r+1 miền, tương ứng với các cây con:
+These keys divide the space into up to r+1 domains, corresponding to subtrees:
 
 ~~~text
                   [ k1 | k2 | k3 ]
@@ -40,32 +40,32 @@ Các khóa này chia không gian thành tối đa r+1 miền, tương ứng vớ
                C0     C1   C2      C3
 ~~~
 
-Với quy ước separator min-right ở mục 3, các miền khóa là:
+Under the min-right separator convention in Section 3, the key domains are:
 
-| Cây con | Miền khóa |
+| Subtree | Key domain |
 | --- | --- |
 | C0 | \(key<k_1\) |
 | C1 | \(k_1\le key<k_2\) |
 | C2 | \(k_2\le key<k_3\) |
 | C3 | \(key\ge k_3\) |
 
-Khi tra cứu một khóa x, ta so sánh x với các separator để chọn **đúng một con**. Sau đó lặp lại ở nút con cho đến khi tới lá.
+When looking up a key x, we compare x against separators to pick **exactly one child**. Then we repeat at the child node until reaching a leaf.
 
-### 2.1. Fanout và số separator
+### 2.1. Fanout and Number of Separators
 
-Nếu một nút có tối đa **m con**, nó cần tối đa **m−1 separator** để chia các miền:
+If a node has at most **m children**, it needs at most **m−1 separators** to divide the domains:
 
 \[
 \boxed{\#children=\#separators+1}
 \]
 
-Đây là bất biến cơ bản của nút trong có đủ các miền con. Nút có thể chưa đầy, nhưng nếu có r separator thì phải có r+1 con.
+This is the fundamental invariant of an internal node having complete child domains. A node may be non-full, yet if it has r separators it must have r+1 children.
 
-**Fanout** là số con tối đa của một nút trong. Fanout lớn làm cây thấp hơn, nhưng mỗi nút phải chứa và tìm trong nhiều separator hơn. Trong hệ thống lưu trữ, kích thước trang, kích thước khóa và con trỏ ảnh hưởng trực tiếp fanout thực tế.
+**Fanout** is the maximum number of children of an internal node. Large fanout makes the tree shallower, though each node must store and search more separators. In storage systems, page size, key size, and pointer size directly dictate actual fanout.
 
-### 2.2. Ví dụ một nút định tuyến
+### 2.2. Example of a Routing Node
 
-Giả sử nút trong có separator [20, 35, 60]:
+Suppose an internal node has separators [20, 35, 60]:
 
 ~~~text
                  [20 | 35 | 60]
@@ -73,32 +73,32 @@ Giả sử nút trong có separator [20, 35, 60]:
               C0    C1   C2     C3
 ~~~
 
-Với min-right:
+With min-right:
 
-- Khóa 12 đi C0.
-- Khóa 20 đi C1.
-- Khóa 34 đi C1.
-- Khóa 35 đi C2.
-- Khóa 59 đi C2.
-- Khóa 60 đi C3.
+- Key 12 goes to C0.
+- Key 20 goes to C1.
+- Key 34 goes to C1.
+- Key 35 goes to C2.
+- Key 59 goes to C2.
+- Key 60 goes to C3.
 
-**Quy tắc bằng separator:** khi x bằng separator, đi sang **cây con bên phải** của separator đó. Điều này tương ứng với miền \([k_i,k_{i+1})\).
+**Equal-to-separator rule:** when x equals a separator, follow the **right subtree** of that separator. This corresponds to the half-open domain \([k_i,k_{i+1})\).
 
-## 3. Hai quy ước separator thường gặp
+## 3. Two Common Separator Conventions
 
-Không phải mọi cài đặt B-tree/B+ tree dùng cùng một quy ước. Cần đọc hợp đồng của cấu trúc trước khi viết tìm kiếm, split hoặc xóa.
+Not all B-tree/B+ tree implementations use the same convention. Read the structure's contract before writing search, split, or delete logic.
 
-### 3.1. Min-right: separator là khóa nhỏ nhất của cây con bên phải
+### 3.1. Min-right: Separator Is the Smallest Key of the Right Subtree
 
-Đây là quy ước được dùng xuyên suốt các ví dụ và mã trong bài.
+This is the convention used throughout the examples and code in this lesson.
 
-Với các con C0, C1, ..., Cr và separator s1, ..., sr:
+Given children C0, C1, ..., Cr and separators s1, ..., sr:
 
 \[
 s_i=\min(C_i),\qquad i=1,\ldots,r.
 \]
 
-Các miền:
+The domains:
 
 \[
 C_0:\ x<s_1
@@ -112,81 +112,81 @@ C_i:\ s_i\le x<s_{i+1}
 C_r:\ x\ge s_r.
 \]
 
-Vì khóa bằng separator thuộc miền bên phải, tìm chỉ số con thường dùng **upper_bound** hoặc hàm **bisect_right**.
+Because keys equal to a separator belong to the right domain, finding the child index usually uses **upper_bound** or **bisect_right**.
 
-### 3.2. Max-left: separator là khóa lớn nhất của cây con bên trái
+### 3.2. Max-left: Separator Is the Largest Key of the Left Subtree
 
-Một cài đặt khác lưu:
+Another implementation stores:
 
 \[
 s_i=\max(C_{i-1}).
 \]
 
-Khi đó miền có dạng:
+Then domains take the form:
 
 - C0: \(x\le s_1\).
 - Ci: \(s_i<x\le s_{i+1}\).
 - Cr: \(x>s_r\).
 
-Khóa bằng separator được định tuyến về **cây con bên trái**. Khi cài đặt tìm kiếm, cần dùng quy tắc lower/upper bound tương ứng.
+Keys equal to a separator route to the **left subtree**. When implementing search, use the corresponding lower/upper bound rule.
 
-### 3.3. Không trộn hai quy ước
+### 3.3. Do Not Mix the Two Conventions
 
-| Việc cần làm | Min-right | Max-left |
+| Task | Min-right | Max-left |
 | --- | --- | --- |
-| Giá trị separator | Min của con phải | Max của con trái |
-| Khóa bằng separator | Đi phải | Đi trái |
-| Cập nhật separator khi min con phải đổi | Có thể phải cập nhật | Không trực tiếp theo định nghĩa này |
-| Cập nhật separator khi max con trái đổi | Không trực tiếp theo định nghĩa này | Có thể phải cập nhật |
+| Separator value | Min of right child | Max of left child |
+| Key equal to separator | Go right | Go left |
+| Updating separator when right-child min changes | May need update | Not directly per this definition |
+| Updating separator when left-child max changes | Not directly per this definition | May need update |
 
-Nếu phần tìm kiếm dùng min-right nhưng phần split lại ghi max-left, khóa đúng tại ranh giới có thể đi nhầm cây con. Hậu quả thường khó nhận ra nếu chỉ thử khóa nằm giữa các separator.
+If search uses min-right while split writes max-left, keys right on the boundary can route to the wrong subtree. The bug often goes unnoticed if you only test keys strictly between separators.
 
-## 4. Separator không nhất thiết là bản ghi dữ liệu
+## 4. A Separator Is Not Necessarily a Data Record
 
-Trong B+ tree, cần phân biệt **giá trị dùng để định tuyến** với **bản ghi thực**.
+In a B+ tree, distinguish **routing values** from **actual records**.
 
-- **Lá:** giữ khóa dữ liệu và giá trị hoặc con trỏ tới record.
-- **Nút trong:** giữ separator và con trỏ tới các nút con.
+- **Leaves:** hold data keys and values or pointers to records.
+- **Internal nodes:** hold separators and pointers to child nodes.
 
-Một separator có thể là **bản sao của khóa trong lá** hoặc là **giá trị ranh giới** được suy ra từ cây con, tùy cài đặt. Nó không nhất thiết mang payload của bản ghi.
+A separator can be a **copy of a key in a leaf** or a **boundary value** derived from a subtree, depending on implementation. It does not need to carry the record payload.
 
 ~~~text
-Nút trong:
+Internal node:
             [20 | 35]
             /   |   \
           P0   P1   P2
 
-Lá:
+Leaves:
 P0: [5, 10, 15]
 P1: [20, 25, 30]
 P2: [35, 40, 45]
 ~~~
 
-Theo min-right, separator 20 là khóa nhỏ nhất của P1; separator 35 là khóa nhỏ nhất của P2. Các khóa 20 và 35 vẫn tồn tại ở lá, vì lá giữ dữ liệu.
+Under min-right, separator 20 is the smallest key of P1; separator 35 is the smallest key of P2. Keys 20 and 35 still exist at the leaves, because leaves hold the data.
 
-**Điểm cần nhớ:** một giá trị khóa có thể xuất hiện ở nút trong với vai trò separator và ở lá với vai trò khóa dữ liệu. Hai lần xuất hiện có vai trò khác nhau, không phải hai bản ghi dữ liệu độc lập.
+**Point to remember:** a key value can appear in an internal node as a separator and in a leaf as a data key. The two appearances play different roles, not two independent data records.
 
-## 5. Copy-up trong B+ tree: sao chép separator lên cha
+## 5. Copy-Up in a B+ Tree: Copying a Separator to the Parent
 
-Khi một lá vượt sức chứa, B+ tree tách lá thành hai lá. Với quy ước min-right, **khóa đầu tiên của lá phải mới** được sao chép lên nút cha làm separator.
+When a leaf exceeds capacity, a B+ tree splits the leaf into two leaves. Under the min-right convention, the **first key of the new right leaf** is copied up to the parent node as a separator.
 
-### 5.1. Ví dụ trước khi split
+### 5.1. Example Before Split
 
-Giả sử một lá chứa:
+Suppose a leaf contains:
 
 ~~~text
 Leaf L:
 [5, 10, 15, 20, 25, 30]
 ~~~
 
-Với sức chứa minh họa là **5 khóa**, khi thêm khóa thứ sáu lá phải tách. Sau khi phân chia:
+With an illustrative capacity of **5 keys**, adding a sixth key forces the leaf to split. After partitioning:
 
 ~~~text
-Leaf trái L:  [5, 10, 15]
-Leaf phải R:  [20, 25, 30]
+Left leaf L:   [5, 10, 15]
+Right leaf R:  [20, 25, 30]
 ~~~
 
-Khóa nhỏ nhất ở lá phải là 20. Ta **copy 20 lên cha**:
+The smallest key in the right leaf is 20. We **copy 20 up to the parent**:
 
 ~~~text
                  [20]
@@ -194,64 +194,64 @@ Khóa nhỏ nhất ở lá phải là 20. Ta **copy 20 lên cha**:
      L: [5,10,15]    R: [20,25,30]
 ~~~
 
-Khóa 20 có hai vai trò:
+Key 20 has two roles:
 
-- Ở nút cha: separator để chọn L hay R.
-- Ở lá R: khóa dữ liệu thực, gắn với record hoặc payload.
+- In the parent node: separator to choose between L and R.
+- In leaf R: actual data key, paired with its record or payload.
 
-Đây là **copy-up**, không phải move-up khỏi lá.
+This is **copy-up**, not moving out of the leaf.
 
-### 5.2. Vì sao khóa vẫn phải ở lá?
+### 5.2. Why Must the Key Stay in the Leaf?
 
-Nếu bỏ 20 khỏi lá R sau khi đưa lên cha, B+ tree có thể mất bản ghi dữ liệu 20, vì nút trong chỉ dùng để định tuyến. Với cấu trúc B+ tree thông dụng, **tất cả khóa dữ liệu nằm ở lá**; do đó separator sao chép lên cha phải giữ nguyên khóa dữ liệu ở lá.
+If 20 were removed from leaf R after promoting it to the parent, the B+ tree could lose data record 20, since internal nodes serve only for routing. In the standard B+ tree structure, **all data keys reside at the leaves**; therefore separators copied up to the parent must remain in the leaf as data keys.
 
-### 5.3. Thêm separator và con trỏ con
+### 5.3. Adding a Separator and Child Pointer
 
-Giả sử trước đó cha đang có các con P0, P1 và separator [40]. Một lá P0 tách thành L và R:
+Suppose the parent previously had children P0, P1 and separator [40]. Leaf P0 splits into L and R:
 
 ~~~text
-Trước:
+Before:
               [40]
              /    \
            P0      P1
 
-Sau khi P0 split:
+After P0 splits:
               [20 | 40]
              /    |    \
             L     R     P1
 ~~~
 
-Cha phải nhận thêm:
+The parent must receive:
 
-- Một separator mới 20.
-- Một con trỏ tới lá phải R.
+- A new separator 20.
+- A pointer to right leaf R.
 
-Số con tăng 1, số separator tăng 1, nên quan hệ **children = separators + 1** vẫn đúng.
+Child count increases by 1, separator count increases by 1, so **children = separators + 1** remains true.
 
-## 6. Copy-up khác với promote median trong B-tree
+## 6. Copy-Up Differs from Promoting the Median in a B-tree
 
-Thuật ngữ “đưa khóa lên cha” dễ gây nhầm vì B-tree và B+ tree có cách lưu bản ghi khác nhau.
+The phrase "pushing a key up to the parent" easily causes confusion because B-trees and B+ trees store records differently.
 
-### 6.1. B+ tree: khóa dữ liệu vẫn nằm ở lá
+### 6.1. B+ Tree: Data Keys Remain at the Leaves
 
-Trong ví dụ split lá:
+In the leaf split example:
 
 ~~~text
-Lá trái: [5, 10, 15]
-Lá phải: [20, 25, 30]
+Left leaf:  [5, 10, 15]
+Right leaf: [20, 25, 30]
 
-Cha nhận separator: 20
-Lá phải vẫn giữ khóa dữ liệu: 20
+Parent receives separator: 20
+Right leaf still keeps data key: 20
 ~~~
 
-Separator là **bản sao** để định tuyến. Bản ghi 20 vẫn ở lá.
+The separator is a **copy** for routing. Record 20 stays at the leaf.
 
-### 6.2. B-tree: median được move-up
+### 6.2. B-tree: Median Is Moved Up
 
-Trong B-tree, khóa và bản ghi có thể nằm cả ở nút trong lẫn lá. Khi một nút đầy được tách, khóa median thường được **đưa lên cha và loại khỏi hai nút con**:
+In a B-tree, keys and records can live in both internal nodes and leaves. When a full node splits, the median key is usually **promoted to the parent and removed from both child nodes**:
 
 ~~~text
-Nút đầy:
+Full node:
 [10 | 20 | 30 | 40 | 50]
 
 Promote median:
@@ -260,26 +260,26 @@ Promote median:
        [10 | 20]  [40 | 50]
 ~~~
 
-Ở ví dụ B-tree này, khóa 30 được chuyển lên nút cha; nó không còn nằm trong nút con trái hoặc phải. Bản ghi tương ứng có thể nằm ngay ở nút cha.
+In this B-tree example, key 30 is moved into the parent node; it no longer exists in either the left or right child node. Its corresponding record can reside right inside the parent node.
 
-### 6.3. So sánh
+### 6.3. Comparison
 
-| Đặc điểm | B-tree | B+ tree |
+| Feature | B-tree | B+ tree |
 | --- | --- | --- |
-| Bản ghi dữ liệu | Có thể ở nút trong và lá | Thường tập trung ở lá |
-| Separator trong nút trong | Có thể là khóa dữ liệu được promote | Thường là bản sao/fence key để định tuyến |
-| Split lá | Tùy biến thể; không có quy tắc chung copy-up của B+ tree | Thường copy separator lên cha và giữ khóa ở lá |
-| Quét tuần tự theo khóa | Có thể cần traversal qua cây | Leaf links hỗ trợ quét lá liên tiếp |
+| Data records | Can reside in internal nodes and leaves | Usually concentrated at leaves |
+| Separator in internal node | Can be a promoted data key | Usually a copy/fence key for routing |
+| Leaf split | Variant-dependent; no universal B+ copy-up rule | Usually copies separator to parent and keeps key at leaf |
+| Ordered sequential scan | May require tree traversal | Leaf links support scanning consecutive leaves |
 
-**Không áp dụng quy tắc copy-up của B+ tree cho mọi B-tree.** Khi học hoặc triển khai, cần xác định loại cây và quy tắc separator cụ thể.
+**Do not apply the B+ tree copy-up rule to every B-tree.** When studying or implementing, clarify the exact tree type and separator rules.
 
-## 7. Split nút trong của B+ tree
+## 7. Splitting an Internal Node in a B+ Tree
 
-Khi một nút trong vượt sức chứa, bản thân nút trong cũng phải split. Với min-right, separator giữa được **đưa lên cha** để chia hai nhóm con.
+When an internal node exceeds capacity, the internal node itself must split. Under min-right, the middle separator is **pushed up to the parent** to separate the two child groups.
 
-### 7.1. Ví dụ split nút trong
+### 7.1. Example of Internal Node Split
 
-Giả sử nút trong có bốn separator và năm con:
+Suppose an internal node has four separators and five children:
 
 ~~~text
               [20 | 40 | 60 | 80]
@@ -287,60 +287,60 @@ Giả sử nút trong có bốn separator và năm con:
             P0   P1   P2   P3    P4
 ~~~
 
-Tách quanh separator 60:
+Split around separator 60:
 
 ~~~text
-Nút trái:  [20 | 40]  với các con P0, P1, P2
-Nút phải:  [80]      với các con P3, P4
+Left node:   [20 | 40]  with children P0, P1, P2
+Right node:  [80]       with children P3, P4
 
-Separator 60 được đưa lên cha.
+Separator 60 is promoted to the parent.
 ~~~
 
-Khác với split lá, separator 60 **được loại khỏi nút trong vừa tách** để làm ranh giới giữa hai nút mới. Nếu 60 là khóa dữ liệu trong B+ tree, bản ghi 60 vẫn được lưu ở một lá bên dưới; nút trong chỉ giữ bản sao định tuyến.
+Unlike a leaf split, separator 60 **is removed from the split internal nodes** to serve as the boundary between the two new nodes. If 60 is a data key in the B+ tree, record 60 still resides in a leaf below; internal nodes only keep routing copies.
 
-### 7.2. Vì sao không copy separator theo cách giống split lá?
+### 7.2. Why Not Copy the Separator the Same Way as a Leaf Split?
 
-Nút trong đã lưu separator để chia **các miền con**. Khi tách nút trong, separator giữa trở thành ranh giới ở cấp cha; giữ nó đồng thời trong cả hai nút con có thể tạo một miền trùng lặp hoặc sai quan hệ giữa số con và separator.
+Internal nodes already store separators to divide **child domains**. When splitting an internal node, the middle separator becomes the boundary at the parent level; keeping it in either child node as well would create a duplicated domain or break the relationship between child count and separator count.
 
-Vì vậy:
+Therefore:
 
-- **Split lá:** copy khóa min-right lên cha, khóa dữ liệu vẫn ở lá.
-- **Split nút trong:** promote separator giữa lên cha, loại separator đó khỏi hai nút trong mới; các con được chia theo ranh giới.
+- **Leaf split:** copy the min-right key up to parent; data key stays at leaf.
+- **Internal node split:** promote middle separator up to parent, remove that separator from the two new internal nodes; children divide along the boundary.
 
-Chi tiết chỉ số median và số khóa ở mỗi bên phụ thuộc **fanout tối đa, mức lấp tối thiểu và quy ước split** của cài đặt.
+Exact median index and key counts per side depend on the implementation's **maximum fanout, minimum fill, and split convention**.
 
-## 8. Root split và tăng chiều cao
+## 8. Root Split and Height Increase
 
-Nếu nút bị split là **gốc**, không có cha cũ để nhận separator. Ta tạo một gốc mới:
+If the node being split is the **root**, there is no existing parent to receive the separator. We allocate a new root:
 
 ~~~text
-Trước:
+Before:
            Leaf root
        [5, 10, 15, 20, 25, 30]
 
-Sau:
-                 [20]       <- root mới
+After:
+                 [20]       <- new root
                 /    \
       [5, 10, 15]    [20, 25, 30]
 ~~~
 
-Chiều cao cây tăng thêm một mức. Trong B+ tree, các lá vẫn ở cùng độ sâu; hai lá mới trở thành con của root mới.
+Tree height increases by one level. In a B+ tree, all leaves remain at the same depth; the two new leaves become children of the new root.
 
-Nếu nút trong ở root bị split, root mới cũng chứa separator được promote và hai nút trong mới làm con. Root mới có thể chỉ có hai con dù fanout tối đa lớn hơn.
+If an internal node at the root splits, the new root likewise holds the promoted separator and the two new internal nodes as children. The new root may have just two children even if maximum fanout is much higher.
 
-### 8.1. Vì sao root là trường hợp đặc biệt?
+### 8.1. Why Is the Root a Special Case?
 
-- Nút không phải root luôn có một cha để nhận separator và con trỏ mới.
-- Root không có cha; phải cấp phát root mới.
-- Root mới cần cập nhật metadata của cây, ví dụ page ID, root pointer hoặc metadata lưu trữ.
-- Nếu cấu trúc được ghi trên đĩa, việc công bố root mới cần nhất quán với transaction/recovery.
+- Non-root nodes always have a parent to receive a new separator and pointer.
+- The root has no parent; a new root must be allocated.
+- The new root requires updating tree metadata, such as page ID, root pointer, or storage metadata.
+- If stored on disk, publishing the new root must remain consistent with transactions/recovery.
 
-## 9. Liên kết giữa các lá (leaf links)
+## 9. Links Between Leaves (Leaf Links)
 
-B+ tree thường nối các lá theo thứ tự khóa. Mỗi lá có thể lưu:
+B+ trees usually connect leaves in key order. Each leaf may store:
 
-- **next:** lá kế tiếp có miền khóa lớn hơn.
-- **prev:** lá trước đó có miền khóa nhỏ hơn (nếu dùng danh sách liên kết đôi).
+- **next:** the next leaf covering larger keys.
+- **prev:** the previous leaf covering smaller keys (if doubly linked).
 
 ~~~text
 Root:
@@ -352,42 +352,42 @@ Leaf chain:
 P0 [5, 10, 15] <-> P1 [20, 25, 30] <-> P2 [35, 40, 45]
 ~~~
 
-Leaf links không thay thế con trỏ con trong cây. Chúng là **một lớp liên kết bổ sung** để đi ngang giữa các lá mà không phải quay lại root rồi tìm lại từ đầu.
+Leaf links do not replace child pointers in the tree. They are an **additional linking layer** for stepping laterally across leaves without returning to the root and searching from the top.
 
-### 9.1. Liên kết đơn hay đôi?
+### 9.1. Singly Linked or Doubly Linked?
 
-- Danh sách **đơn** chỉ cần next, tiết kiệm một con trỏ/trang.
-- Danh sách **đôi** có cả next và prev, hỗ trợ quét ngược và di chuyển hai chiều.
+- A **singly** linked list needs only next, saving one pointer per page.
+- A **doubly** linked list has both next and prev, supporting backward scans and bidirectional traversal.
 
-Nếu dùng liên kết đôi, phải giữ bất biến:
+If doubly linked, maintain the invariant:
 
 \[
 L.next=R\Longleftrightarrow R.prev=L.
 \]
 
-Với liên kết đơn, không có prev để kiểm tra chiều ngược; thao tác đi ngược cần một đường khác hoặc tìm lại từ root.
+With a singly linked list, there is no prev to verify in reverse; moving backward requires a different path or re-searching from root.
 
-### 9.2. Bất biến thứ tự lá
+### 9.2. Leaf Ordering Invariant
 
-Với chuỗi lá L0, L1, ..., Lq:
+For the leaf sequence L0, L1, ..., Lq:
 
-- Mọi khóa trong Li nhỏ hơn mọi khóa trong Li+1, theo quy tắc khóa duy nhất hoặc composite key đã chọn.
+- Every key in Li is smaller than every key in Li+1, per the chosen unique-key or composite-key rule.
 - Li.next = L(i+1).
-- Nếu liên kết đôi, L(i+1).prev = Li.
-- Lá đầu tiên có prev=None; lá cuối cùng có next=None.
-- Mỗi lá trong cây xuất hiện **đúng một lần** trong leaf chain.
+- If doubly linked, L(i+1).prev = Li.
+- First leaf has prev=None; last leaf has next=None.
+- Every leaf in the tree appears **exactly once** in the leaf chain.
 
-Leaf links phải phản ánh cùng thứ tự với phép duyệt cây theo thứ tự tăng. Nếu cây được split hoặc merge mà quên sửa liên kết lá, tìm kiếm điểm có thể vẫn đúng nhưng range scan có thể bỏ sót hoặc trả trùng dữ liệu.
+Leaf links must reflect the exact same ordering as an ascending tree traversal. If the tree splits or merges without updating leaf links, point lookups may still succeed while range scans skip or duplicate data.
 
-## 10. Truy vấn theo khoảng: tìm một lần, quét nhiều lá
+## 10. Range Queries: Search Once, Scan Multiple Leaves
 
-Giả sử cần lấy tất cả khóa trong đoạn đóng \([18,38]\). Cách làm trong B+ tree:
+Suppose we need all keys in the closed interval \([18,38]\). Procedure in a B+ tree:
 
-1. Dùng root và các separator để tìm **lá có thể chứa khóa 18**.
-2. Trong lá đó, tìm vị trí đầu tiên có khóa ≥ 18.
-3. Đọc tuần tự các khóa còn lại trong lá.
-4. Khi hết lá, đi theo **next** sang lá kế tiếp.
-5. Dừng khi gặp khóa > 38 hoặc hết chuỗi lá.
+1. Use the root and separators to find the **leaf that can contain key 18**.
+2. In that leaf, find the first position with key ≥ 18.
+3. Read remaining keys sequentially within that leaf.
+4. Upon reaching the end of the leaf, follow **next** to the subsequent leaf.
+5. Stop when hitting a key > 38 or reaching the end of the leaf chain.
 
 ~~~text
 Root:
@@ -397,197 +397,197 @@ Root:
 
 Leaf chain:
 P0 [5, 10, 15] -> P1 [20, 25, 30] -> P2 [35, 40, 45]
-      bắt đầu tìm 18
-      (bỏ 5,10,15)
-                   trả 20,25,30
-                                        trả 35, dừng trước 40
+      start searching 18
+      (skip 5,10,15)
+                   emit 20,25,30
+                                        emit 35, stop before 40
 ~~~
 
-Kết quả là **20, 25, 30, 35**. Ta không cần quay lại root cho từng khóa; chỉ cần một lần định vị ban đầu và tiếp tục qua các lá.
+The result is **20, 25, 30, 35**. We do not need to return to the root for every key; one initial lookup followed by leaf-chain scanning suffices.
 
-### 10.1. Range scan có điều kiện biên
+### 10.1. Range Scan with Boundary Conditions
 
-Với khoảng \([low,high]\), truy vấn lấy cả hai biên:
+For a closed interval \([low,high]\), the query includes both endpoints:
 
 \[
 low\le key\le high.
 \]
 
-Với khoảng nửa mở \([low,high)\):
+For a half-open interval \([low,high)\):
 
 \[
 low\le key<high.
 \]
 
-Điều kiện dừng phải khớp với hợp đồng truy vấn. Nếu dùng điều kiện **key >= high** làm điều kiện dừng cho khoảng nửa mở, khóa đúng bằng high không được trả về.
+The stopping condition must match the query contract. Using **key >= high** to stop for a closed interval would wrongly omit keys equal to high (and conversely for half-open).
 
-### 10.2. Độ phức tạp
+### 10.2. Complexity
 
-Gọi:
+Let:
 
-- f: fanout trung bình của nút trong.
-- N: số khóa trong cây.
-- P: số trang lá phải đọc để trả kết quả.
-- K: số bản ghi thực sự trả về.
+- f: average fanout of internal nodes.
+- N: number of keys in the tree.
+- P: number of leaf pages read to return results.
+- K: number of records actually returned.
 
-Chiều cao cây B+ tree có thứ tự tăng theo log cơ số f:
+B+ tree height grows logarithmically in base f:
 
 \[
 O(\log_f N).
 \]
 
-Một range scan có chi phí gần:
+A range scan costs roughly:
 
 \[
 \boxed{O(\log_f N+P+K)}
 \]
 
-trong mô hình có tính cả việc xử lý từng bản ghi; nếu mỗi trang lá chứa B khóa và dữ liệu được quét theo khối, số lần đọc trang gần \(O(\log_f N+P)\), còn chi phí xuất K bản ghi là O(K).
+in a model accounting for per-record processing; if each leaf page holds B keys and data is scanned in blocks, page reads are roughly \(O(\log_f N+P)\), while emitting K records costs O(K).
 
-**Lưu ý:** Đây là phân tích theo fanout/trang và số bản ghi trả về; thời gian thực tế còn phụ thuộc cache, kích thước trang, I/O và độ phân mảnh.
+**Note:** This analysis is in terms of fanout/pages and returned record counts; actual wall-clock time also depends on caching, page size, I/O, and fragmentation.
 
-## 11. Tìm kiếm điểm và tìm kiếm khoảng khác nhau thế nào?
+## 11. How Do Point Lookups and Range Queries Differ?
 
-| Truy vấn | Cách đi | Vai trò leaf links |
+| Query | Path | Role of leaf links |
 | --- | --- | --- |
-| Tìm một khóa k | Root → một con mỗi mức → một lá → tìm trong lá | Thường không cần |
-| Tìm mọi khóa ≥ k | Root định vị lá đầu → tìm vị trí trong lá → đi next | Cần |
-| Tìm khoảng [a,b] | Định vị lá chứa a → quét tới b | Cần |
-| Quét toàn bộ chỉ mục tăng dần | Tìm lá trái nhất → theo next tới cuối | Là đường đi chính |
-| Quét ngược | Định vị lá cuối → theo prev | Cần liên kết đôi hoặc cơ chế khác |
+| Lookup single key k | Root → one child per level → one leaf → search inside leaf | Usually not needed |
+| Find all keys ≥ k | Root locates first leaf → find position in leaf → follow next | Needed |
+| Range [a,b] | Locate leaf for a → scan until b | Needed |
+| Full ascending index scan | Find leftmost leaf → follow next to end | Primary path |
+| Backward scan | Locate ending leaf → follow prev | Needs doubly linked list or other mechanism |
 
-Nếu không có leaf links, vẫn có thể duyệt cây theo inorder hoặc dùng stack để quay lại cha và tìm lá kế tiếp. Nhưng việc phải quay qua các nút trong làm range scan phức tạp hơn và thường tốn nhiều thao tác định tuyến hơn.
+Without leaf links, one can still traverse the tree inorder or use a stack to backtrack to parents and locate the next leaf. However, climbing through internal nodes complicates range scans and usually requires extra routing operations.
 
-### 11.1. Vì sao không tìm lại root cho từng lá?
+### 11.1. Why Not Re-Search from Root for Every Leaf?
 
-Giả sử một khoảng chạm 100 trang lá. Nếu mỗi lần muốn sang trang tiếp theo đều quay về root rồi định tuyến lại, ta lặp chi phí \(O(\log_f N)\) tới 100 lần. Với leaf links, ta chỉ trả chi phí định vị ban đầu rồi đi qua các trang kế tiếp bằng liên kết.
+Suppose a range touches 100 leaf pages. If moving to each subsequent page returned to the root and re-routed downward, we would pay \(O(\log_f N)\) 100 times. With leaf links, we pay the initial lookup cost once and walk across subsequent pages via links.
 
-### 11.2. Khi lá có nhiều khóa
+### 11.2. When Leaves Hold Many Keys
 
-Trong một lá, khóa thường được lưu theo thứ tự. Ta có thể dùng binary search để tìm vị trí bắt đầu, sau đó quét tuyến tính từ vị trí đó tới cuối lá. Khi sang lá kế tiếp, tiếp tục từ đầu lá.
+Inside a leaf, keys are usually stored in order. We can use binary search to locate the starting position, then scan linearly from there to the end of the leaf. Moving to the next leaf resumes from the start of that leaf.
 
-Với sức chứa B khóa/lá, tìm vị trí trong lá tốn O(log B) phép so sánh nếu dùng binary search; quét K khóa tốn O(K) phép xử lý.
+With leaf capacity B keys, finding the starting position inside the leaf takes O(log B) comparisons with binary search; scanning K keys takes O(K) processing.
 
-## 12. Cập nhật separator khi khóa nhỏ nhất thay đổi
+## 12. Updating Separators When the Smallest Key Changes
 
-Với min-right, separator của một cạnh tới cây con phải phải bằng **khóa nhỏ nhất của cây con ấy**:
+Under min-right, the separator of an edge to a right subtree must equal the **smallest key of that subtree**:
 
 \[
 s_i=\min(C_i).
 \]
 
-Nếu xóa khóa nhỏ nhất khỏi một lá và lá vẫn còn khóa khác, separator ở cha có thể phải thay bằng khóa nhỏ nhất mới.
+If we delete the smallest key from a leaf and the leaf still holds other keys, the parent separator may need to be replaced with the new smallest key.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước:
+Before:
                [20]
               /    \
       L: [5,10,15]  R: [20,25,30]
 
-Xóa 20 khỏi R:
+Delete 20 from R:
                [25]
               /    \
       L: [5,10,15]  R: [25,30]
 ~~~
 
-Separator đổi từ 20 thành 25; bản ghi 20 bị xóa khỏi lá. Nếu quên cập nhật separator, một truy vấn tìm 20 có thể đi sang cây con phải dù khóa không còn ở đó, hoặc truy vấn 25 có thể bị định tuyến sai tùy điều kiện biên.
+The separator changes from 20 to 25; record 20 is deleted from the leaf. Forgetting to update the separator can send a lookup for 20 into the right subtree even though it is no longer there, or misroute a lookup for 25 depending on boundary rules.
 
-### 12.1. Nếu khóa nhỏ nhất của cây con đầu tiên thay đổi
+### 12.1. What If the Smallest Key of the First Subtree Changes?
 
-Con đầu tiên C0 không có separator đứng trước nó trong nút cha. Nếu min(C0) thay đổi, nút cha có thể không cần thay separator cục bộ. Tuy nhiên, nếu C0 cũng là con đầu tiên của cha nó, thay đổi có thể tiếp tục lan lên. Ta đi lên tới **tổ tiên gần nhất mà cây con nằm ở vị trí khác 0**; separator tương ứng tại tổ tiên đó cần phản ánh min mới.
+The first child C0 has no separator preceding it in its parent node. If min(C0) changes, the immediate parent might not need a local separator update. However, if C0's parent is itself the first child of its grandparent, the change can propagate upward. We walk up to the **nearest ancestor where the subtree sits at a non-zero child index**; the corresponding separator at that ancestor must reflect the new minimum.
 
-### 12.2. Không phải mọi cập nhật khóa đều thay separator
+### 12.2. Not Every Key Update Changes a Separator
 
-Nếu xóa một khóa không phải nhỏ nhất của cây con phải, separator min-right vẫn giữ nguyên. Chỉ khi **giá trị biên được lưu** thay đổi, ta mới cần cập nhật separator liên quan.
+Deleting a key that is not the minimum of a right subtree leaves the min-right separator unchanged. Only when a **stored boundary value** changes must the associated separator be updated.
 
-## 13. Split lá phải cập nhật leaf links như thế nào?
+## 13. How Must Leaf Splits Update Leaf Links?
 
-Giả sử trước split, L có lá kế tiếp là N:
+Suppose before splitting, L's next leaf is N:
 
 ~~~text
-Trước:
+Before:
 P <-> L <-> N
 ~~~
 
-L tách thành L (nửa trái) và R (nửa phải). Chuỗi đúng sau split:
+L splits into L (left half) and R (right half). The correct chain after splitting:
 
 ~~~text
-Sau:
+After:
 P <-> L <-> R <-> N
 ~~~
 
-Với danh sách liên kết đôi:
+With a doubly linked list:
 
 - L.next = R.
 - R.prev = L.
 - R.next = N.
-- Nếu N tồn tại, N.prev = R.
-- Nếu L.prev tồn tại, liên kết ngược từ P tới L vẫn đúng.
-- L giữ prev cũ; R nhận next cũ của L.
+- If N exists, N.prev = R.
+- If L.prev exists, the backward link from P to L stays intact.
+- L retains its old prev; R inherits L's old next.
 
-### 13.1. Trình tự thao tác
+### 13.1. Operation Sequence
 
-1. Lưu tham chiếu tới lá kế tiếp cũ N = L.next.
-2. Tạo lá mới R và phân phối khóa.
-3. Đặt L.next = R, R.prev = L.
-4. Đặt R.next = N.
-5. Nếu N khác rỗng, đặt N.prev = R.
-6. Thêm separator và con trỏ R vào cha; nếu cha tràn, xử lý split đệ quy.
+1. Save reference to the old next leaf N = L.next.
+2. Allocate new leaf R and distribute keys.
+3. Set L.next = R, R.prev = L.
+4. Set R.next = N.
+5. If N is non-empty, set N.prev = R.
+6. Add separator and pointer R to parent; if parent overflows, split recursively.
 
-Khi dùng lưu trữ trên đĩa, các thay đổi liên kết và thay đổi parent/index cần được thực hiện trong một transaction hoặc giao thức cập nhật có thể phục hồi. Nếu chỉ ghi một phần, leaf chain có thể trỏ tới trang chưa được cha định tuyến tới hoặc ngược lại.
+When stored on disk, link changes and parent/index changes must execute inside a transaction or recoverable update protocol. Writing only half of them can leave the leaf chain pointing to a page not yet reachable from the parent, or vice versa.
 
-### 13.2. Split lá đầu hoặc lá cuối
+### 13.2. Splitting the First or Last Leaf
 
-- **Split lá đầu:** không có prev cũ; lá mới nằm sau lá trái và trước next cũ.
-- **Split lá cuối:** next cũ là None; lá mới trở thành lá cuối.
-- **Split lá giữa:** phải nối cả hai chiều với lá trước và lá sau.
+- **Split first leaf:** no old prev; new leaf sits after left leaf and before old next.
+- **Split last leaf:** old next is None; new leaf becomes the last leaf.
+- **Split middle leaf:** must wire both directions to previous and next leaves.
 
-Đừng chỉ kiểm thử split ở giữa; lỗi null pointer thường xuất hiện ở hai đầu chuỗi.
+Do not test splitting only in the middle; null-pointer bugs frequently occur at the two ends of the chain.
 
-## 14. Merge lá và sửa liên kết
+## 14. Merging Leaves and Repairing Links
 
-Khi xóa làm một lá xuống dưới mức lấp tối thiểu, B+ tree có thể **mượn khóa từ lá anh em** hoặc **gộp hai lá** nếu tổng số khóa phù hợp sức chứa.
+When deletion drops a leaf below minimum fill, a B+ tree can **borrow keys from a sibling leaf** or **merge two leaves** if total keys fit within capacity.
 
-Giả sử gộp R vào L, với N là lá sau R:
+Suppose merging R into L, with N as the leaf after R:
 
 ~~~text
-Trước:
+Before:
 P <-> L <-> R <-> N
 
-Sau:
-P <-> L(đã nhận khóa của R) <-> N
+After:
+P <-> L(having absorbed R's keys) <-> N
 ~~~
 
-Với danh sách liên kết đôi:
+With a doubly linked list:
 
-- L nhận các khóa của R theo thứ tự.
+- L absorbs R's keys in order.
 - L.next = R.next.
-- Nếu N tồn tại, N.prev = L.
-- R bị loại khỏi leaf chain và khỏi cây.
-- Separator và con trỏ tới R bị xóa khỏi cha.
+- If N exists, N.prev = L.
+- R is removed from the leaf chain and the tree.
+- Separator and pointer to R are deleted from the parent.
 
-Nếu việc xóa separator khiến nút trong thiếu khóa, xử lý mượn/gộp ở tầng trong và có thể tiếp tục tới root.
+If deleting the separator leaves an internal node short on keys, perform borrow/merge at internal levels, potentially propagating up to root.
 
-### 14.1. Mượn khóa không nhất thiết làm đổi số lá
+### 14.1. Borrowing Keys Does Not Change Leaf Count
 
-Khi mượn khóa từ lá anh em, hai lá vẫn tồn tại; ta di chuyển một khóa từ lá có dư sang lá thiếu và cập nhật separator nếu giá trị biên thay đổi. Leaf links thường giữ nguyên vì thứ tự các trang lá không đổi.
+When borrowing from a sibling leaf, both leaves continue to exist; we move a key from the spare leaf to the underflowing leaf and update the separator if the boundary value changes. Leaf links generally remain intact since leaf page ordering does not change.
 
-### 14.2. Gộp có thể làm giảm chiều cao
+### 14.2. Merging Can Reduce Height
 
-Nếu gộp lan lên root và root chỉ còn một con, root có thể được thay bằng con duy nhất ấy. Chiều cao cây giảm một mức. Khi đó cần cập nhật root pointer và metadata liên quan.
+If merging propagates to the root and the root has only one child left, the root can be replaced by that sole child. Tree height shrinks by one level. Root pointers and related metadata must be updated accordingly.
 
-## 15. Python: mô hình hóa nút trong và chuỗi lá
+## 15. Python: Modeling Internal Nodes and the Leaf Chain
 
-Ví dụ dưới đây minh họa một B+ tree nhỏ với:
+The example below illustrates a small B+ tree with:
 
-- Nút trong lưu separator theo quy ước **min-right**.
-- Lá lưu khóa và giá trị.
-- Mỗi lá có **next** và **prev**.
-- Khóa dữ liệu là số nguyên **duy nhất** để đơn giản hóa điều kiện biên.
+- Internal nodes storing separators under the **min-right** convention.
+- Leaves storing keys and values.
+- Each leaf having **next** and **prev**.
+- Data keys as **unique** integers to simplify boundary conditions.
 
-Mã dùng kiểu hợp nhất với toán tử | trong type annotation, yêu cầu **Python 3.10 trở lên**.
+The code uses union types with the | operator in type annotations, requiring **Python 3.10 or newer**.
 
 ~~~python
 from bisect import bisect_right, bisect_left
@@ -617,14 +617,14 @@ Node = Internal | Leaf
 def find_leaf(root: Node, key: int) -> Leaf:
     node = root
     while isinstance(node, Internal):
-        # Bằng separator thì đi sang con phải.
+        # Equal to separator branches to right child.
         child_index = bisect_right(node.separators, key)
         node = node.children[child_index]
     return node
 
 
 def range_scan(root: Node, low: int, high: int):
-    """Trả các cặp (key, value) trong khoảng đóng [low, high]."""
+    """Return (key, value) pairs in the closed interval [low, high]."""
     if low > high:
         return []
 
@@ -641,7 +641,7 @@ def range_scan(root: Node, low: int, high: int):
     return result
 
 
-# Ba lá có thứ tự.
+# Three ordered leaves.
 l0 = Leaf([5, 10, 15], ["a", "b", "c"])
 l1 = Leaf([20, 25, 30], ["d", "e", "f"])
 l2 = Leaf([35, 40, 45], ["g", "h", "i"])
@@ -662,11 +662,11 @@ assert range_scan(root, 18, 38) == [
 ]
 ~~~
 
-**Giới hạn của ví dụ:** Đây là mô hình tĩnh với một tầng nút trong, không phải thư viện B+ tree hoàn chỉnh. Nó chưa triển khai insert, split, delete, borrow, merge, persistence, transaction hoặc concurrency. Mục tiêu là làm rõ **separator min-right, chọn lá và quét next**.
+**Limitations of the example:** This is a static model with one level of internal nodes, not a full B+ tree library. It does not implement insert, split, delete, borrow, merge, persistence, transactions, or concurrency. The goal is to clarify **min-right separators, leaf selection, and next scanning**.
 
-### 15.1. Kiểm tra chuỗi lá
+### 15.1. Validating the Leaf Chain
 
-Khi có tham chiếu tới lá trái nhất, ta có thể kiểm tra leaf chain:
+Given a reference to the leftmost leaf, we can validate the leaf chain:
 
 ~~~python
 def validate_leaf_chain(first: Leaf):
@@ -679,19 +679,19 @@ def validate_leaf_chain(first: Leaf):
     while leaf is not None:
         identity = id(leaf)
         if identity in seen:
-            raise ValueError("leaf chain có chu trình")
+            raise ValueError("leaf chain has a cycle")
         seen.add(identity)
 
         if leaf.prev is not previous:
-            raise ValueError("liên kết prev/next không khớp")
+            raise ValueError("prev/next links mismatch")
         if len(leaf.keys) != len(leaf.values):
-            raise ValueError("số khóa và giá trị khác nhau")
+            raise ValueError("key and value counts differ")
         if leaf.keys != sorted(leaf.keys):
-            raise ValueError("khóa trong lá chưa được sắp xếp")
+            raise ValueError("keys in leaf are not sorted")
 
         for key in leaf.keys:
             if last_key is not None and key <= last_key:
-                raise ValueError("khóa giữa các lá không tăng nghiêm ngặt")
+                raise ValueError("keys across leaves are not strictly increasing")
             last_key = key
             count += 1
 
@@ -704,52 +704,52 @@ def validate_leaf_chain(first: Leaf):
 assert validate_leaf_chain(l0) == 9
 ~~~
 
-Hàm kiểm tra này giả định khóa duy nhất. Nếu ứng dụng cho phép nhiều bản ghi có cùng khóa logic, cần dùng composite key hoặc điều chỉnh điều kiện tăng nghiêm ngặt thành thứ tự không giảm kèm quy tắc định danh bản ghi.
+This validator assumes unique keys. If an application allows multiple records sharing a logical key, use composite keys or relax strictly increasing order to non-decreasing order with record-identifier rules.
 
-### 15.2. Kiểm tra separator min-right
+### 15.2. Validating Min-Right Separators
 
-Một kiểm tra cơ bản cho nút trong:
+A basic validator for internal nodes:
 
 ~~~python
 def validate_index(root: Node, first_leaf: Leaf):
-    """Kiểm tra min-right, miền khóa, độ sâu lá và leaf chain."""
+    """Check min-right, key domains, leaf depth, and leaf chain."""
     tree_seen = set()
 
     def visit(node, depth):
         identity = id(node)
         if identity in tree_seen:
-            raise ValueError("cây có chu trình hoặc nút được chia sẻ")
+            raise ValueError("tree has a cycle or shared node")
         tree_seen.add(identity)
 
         if isinstance(node, Leaf):
             if not node.keys:
-                raise ValueError("lá rỗng trong chỉ mục không rỗng")
+                raise ValueError("empty leaf in non-empty index")
             if node.keys != sorted(node.keys):
-                raise ValueError("khóa trong lá không tăng")
+                raise ValueError("keys in leaf are not ascending")
             if len(node.keys) != len(node.values):
-                raise ValueError("số khóa và giá trị khác nhau")
+                raise ValueError("key and value counts differ")
             return node.keys[0], node.keys[-1], [node], {depth}
 
         if len(node.children) < 2:
-            raise ValueError("nút trong phải có ít nhất hai con")
+            raise ValueError("internal node must have at least two children")
         if len(node.children) != len(node.separators) + 1:
-            raise ValueError("số con phải bằng số separator + 1")
+            raise ValueError("child count must equal separator count + 1")
         if node.separators != sorted(node.separators):
-            raise ValueError("separator không tăng")
+            raise ValueError("separators are not ascending")
 
         parts = []
         for child in node.children:
             if child.parent is not node:
-                raise ValueError("parent pointer không khớp")
+                raise ValueError("parent pointer mismatch")
             parts.append(visit(child, depth + 1))
 
         for index, separator in enumerate(node.separators):
             left_max = parts[index][1]
             right_min = parts[index + 1][0]
             if left_max >= right_min:
-                raise ValueError("miền khóa hai cây con bị chồng lấn")
+                raise ValueError("key domains of two subtrees overlap")
             if separator != right_min:
-                raise ValueError("separator không bằng min của con phải")
+                raise ValueError("separator does not equal min of right child")
 
         leaves = [
             leaf
@@ -758,17 +758,17 @@ def validate_index(root: Node, first_leaf: Leaf):
         ]
         depths = set().union(*(part[3] for part in parts))
         if len(depths) != 1:
-            raise ValueError("các lá không cùng độ sâu")
+            raise ValueError("leaves do not share the same depth")
         return parts[0][0], parts[-1][1], leaves, depths
 
     if isinstance(root, Leaf):
         if root.parent is not None:
-            raise ValueError("root leaf không được có parent")
+            raise ValueError("leaf root must not have a parent")
         tree_leaves = [root]
         visit(root, 0)
     else:
         if root.parent is not None:
-            raise ValueError("root internal không được có parent")
+            raise ValueError("internal root must not have a parent")
         tree_leaves = visit(root, 0)[2]
 
     chain = []
@@ -777,28 +777,28 @@ def validate_index(root: Node, first_leaf: Leaf):
     previous = None
     while leaf is not None:
         if id(leaf) in seen:
-            raise ValueError("leaf chain có chu trình")
+            raise ValueError("leaf chain has a cycle")
         seen.add(id(leaf))
         if leaf.prev is not previous:
-            raise ValueError("liên kết prev/next không khớp")
+            raise ValueError("prev/next links mismatch")
         chain.append(leaf)
         previous, leaf = leaf, leaf.next
 
     if chain != tree_leaves:
-        raise ValueError("leaf chain khác thứ tự lá trong cây")
+        raise ValueError("leaf chain differs from leaf order in tree")
     return True
 
 
 assert validate_index(root, l0)
 ~~~
 
-Hàm kiểm tra dùng khóa duy nhất và cây con không rỗng. Nó kiểm cả miền khóa hai cây con, separator min-right, parent pointer, độ sâu lá, chu trình leaf link và thứ tự leaf chain so với cây. Một triển khai sản xuất vẫn cần kiểm thêm occupancy, giới hạn sức chứa, root/first_leaf/last_leaf, tính nhất quán khi cập nhật đồng thời và trạng thái trang trên đĩa.
+The validator assumes unique keys and non-empty subtrees. It checks subtree key domains, min-right separators, parent pointers, leaf depth, leaf-link cycles, and leaf-chain order against the tree. A production implementation must also check occupancy, capacity limits, root/first_leaf/last_leaf pointers, concurrency consistency, and on-disk page state.
 
-## 16. Xử lý khóa trùng
+## 16. Handling Duplicate Keys
 
-Các ví dụ đến đây giả định **khóa duy nhất**. Trong chỉ mục thực tế, một khóa có thể gắn với nhiều bản ghi. Ví dụ một chỉ mục theo họ tên có nhiều người cùng tên hoặc chỉ mục theo ngày có nhiều sự kiện cùng ngày.
+Examples so far assumed **unique keys**. In real indexes, one key can correspond to many records. For instance, an index on full names has many people sharing a name, or an index on dates has many events on the same day.
 
-Khi khóa trùng được phép, separator min-right và quy tắc bằng separator cần được xác định cẩn thận. Nếu giá trị 20 xuất hiện ở cả hai lá:
+When duplicate keys are permitted, min-right separators and equality rules must be defined carefully. If value 20 appears in both leaves:
 
 ~~~text
 L: [10, 20]
@@ -807,124 +807,124 @@ R: [20, 20, 30]
 Separator min-right = 20
 ~~~
 
-Nếu tìm 20 luôn đi sang phải, các bản ghi 20 nằm trong L có thể bị bỏ sót khi tìm **tất cả bản ghi bằng 20**.
+If searching for 20 always branches right, the 20 records sitting in L may be missed when querying **all records equal to 20**.
 
-### 16.1. Ba cách xử lý phổ biến
+### 16.1. Three Common Approaches
 
-1. **Composite key:** dùng cặp (user_key, record_id) có thứ tự toàn phần. Ví dụ (20,101), (20,102), (20,103). Separator là min của cặp khóa bên phải; mỗi bản ghi có thứ tự duy nhất.
-2. **Duplicate bucket:** lưu một danh sách các record ID cho cùng một khóa logic ở một entry, để khóa trong cây vẫn duy nhất.
-3. **Search-leftmost:** khi tìm một khóa trùng, định tuyến tới vị trí có thể chứa lần xuất hiện đầu tiên, rồi quét lá kế tiếp cho tới khi khóa lớn hơn giá trị cần tìm.
+1. **Composite key:** use a pair (user_key, record_id) with a total order. E.g., (20,101), (20,102), (20,103). The separator is the min of the right pair; every record has a unique order.
+2. **Duplicate bucket:** store a list of record IDs for the same logical key in one entry, keeping keys inside the tree unique.
+3. **Search-leftmost:** when searching for a duplicate key, route to the position that can hold the first occurrence, then scan subsequent leaves until keys exceed the target value.
 
-### 16.2. Hợp đồng phải rõ
+### 16.2. The Contract Must Be Explicit
 
-Trước khi cài đặt, trả lời:
+Before implementing, answer:
 
-- Một khóa logic có thể có nhiều record không?
-- Cấu trúc lưu từng record riêng hay gom vào một bucket?
-- Separator so sánh theo khóa logic hay composite key?
-- Tìm bằng khóa logic phải trả một record, mọi record hay một iterator?
-- Range scan có thứ tự ổn định giữa các record cùng khóa không?
+- Can one logical key have multiple records?
+- Does the structure store each record individually or group them in a bucket?
+- Do separators compare logical keys or composite keys?
+- Must lookup by logical key return one record, all records, or an iterator?
+- Does range scan guarantee a stable order among records sharing the same key?
 
-**Không dùng điều kiện tăng nghiêm ngặt trong validator nếu dữ liệu hợp lệ cho phép trùng khóa** mà chưa định nghĩa cách sắp xếp/định danh.
+**Do not enforce strictly increasing order in a validator if valid data permits duplicate keys** without defining ordering/identification rules.
 
-## 17. Những lỗi thường gặp
+## 17. Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Trộn min-right và max-left | Khóa biên đi nhầm cây con | Chọn một quy ước và ghi rõ dấu bằng |
-| Copy separator lên cha rồi xóa khóa khỏi lá B+ tree | Mất bản ghi dữ liệu | Copy-up giữ khóa ở lá |
-| Split nút trong nhưng giữ separator giữa ở cả hai nút con | Miền khóa và số con sai | Promote separator giữa, chia con đúng ranh giới |
-| Thêm separator nhưng quên thêm con trỏ | children != separators + 1 | Cập nhật hai mảng đồng bộ |
-| Split lá nhưng không nối leaf links | Range scan bỏ sót trang | Nối L, R và lá kế tiếp cũ |
-| Gộp lá nhưng không sửa prev của lá sau | Quét ngược sai | Cập nhật cả next và prev |
-| Đổi min của cây con nhưng quên separator | Tìm kiếm định tuyến sai | Cập nhật separator min-right trên đường tổ tiên |
-| Quên xử lý root split | Không có gốc định tuyến mới | Tạo root mới và cập nhật root pointer |
-| Giả định khóa luôn duy nhất | Tìm equality bỏ sót bản ghi trùng | Composite key hoặc duplicate bucket |
-| Dùng leaf links thay cho cây con | Tìm kiếm điểm phải quét tuần tự | Dùng root để định vị lá, leaf links để quét |
+| Mixing min-right and max-left | Boundary keys route to wrong subtree | Pick one convention and document equality handling |
+| Copying separator to parent then deleting key from B+ leaf | Loses data record | Copy-up retains key at leaf |
+| Splitting internal node but keeping middle separator in both children | Corrupts key domains and child counts | Promote middle separator, partition children cleanly |
+| Adding separator without adding pointer | children != separators + 1 | Update both arrays in sync |
+| Splitting leaf without rewiring leaf links | Range scans skip pages | Connect L, R, and old next leaf |
+| Merging leaves without fixing prev of subsequent leaf | Backward scans break | Update both next and prev |
+| Changing subtree min without updating separator | Search routes wrongly | Update min-right separator along ancestor path |
+| Forgetting to handle root split | No new routing root exists | Allocate new root and update root pointer |
+| Assuming keys are always unique | Equality lookups miss duplicate records | Composite key or duplicate bucket |
+| Using leaf links instead of subtrees | Point lookups degenerate into linear scans | Use root to locate leaf, leaf links to scan |
 
-## 18. Độ phức tạp và chi phí bộ nhớ
+## 18. Complexity and Space Costs
 
-Gọi N là số khóa, f là fanout trung bình, B là số khóa trung bình mỗi lá, h là chiều cao cây.
+Let N be total keys, f average fanout, B average keys per leaf, and h tree height.
 
-Với cây cân bằng nhiều nhánh:
+For a balanced multiway tree:
 
 \[
 h=O(\log_f N).
 \]
 
-| Thao tác | Chi phí điển hình | Ghi chú |
+| Operation | Typical cost | Notes |
 | --- | --- | --- |
-| Tìm khóa trong cây | O(log_f N + log B) | Định tuyến qua nút trong, tìm trong lá |
-| Chèn một khóa | O(log_f N) trang đường đi, cộng chi phí split | Split có thể lan lên root |
-| Tìm vị trí đầu của range | O(log_f N + log B) | Chỉ định vị một lần |
-| Quét K bản ghi | O(K) xử lý | Có thể chạm khoảng O(K/B) trang lá |
-| Quét khoảng | O(log_f N + P + K) | P trang lá được đọc |
-| Lưu leaf links | O(number of leaves) | Một hoặc hai con trỏ mỗi lá |
-| Lưu separator | O(number of internal separators) | Nút trong cần thêm bộ nhớ cho khóa và con |
+| Key lookup in tree | O(log_f N + log B) | Route through internal nodes, search in leaf |
+| Key insertion | O(log_f N) path pages, plus split cost | Splits may propagate to root |
+| Find start of range | O(log_f N + log B) | Located only once |
+| Scan K records | O(K) processing | Touches roughly O(K/B) leaf pages |
+| Range scan | O(log_f N + P + K) | P leaf pages read |
+| Store leaf links | O(number of leaves) | One or two pointers per leaf |
+| Store separators | O(number of internal separators) | Internal nodes need extra memory for keys and children |
 
-Nếu xét I/O đĩa, mục tiêu của fanout lớn là giảm **số trang nút trong phải đọc**. Leaf links giảm việc quay lại root khi quét dải khóa. Tuy nhiên, fanout lớn làm mỗi nút có nhiều separator hơn; cài đặt có thể dùng binary search trong trang hoặc tìm tuyến tính tùy kích thước và cache.
+In terms of disk I/O, the goal of high fanout is reducing **internal node pages read**. Leaf links eliminate returning to the root when scanning key ranges. However, high fanout means more separators per node; implementations can use binary search or linear scan inside a page depending on size and cache.
 
-## 19. Kiểm thử các tình huống split/merge
+## 19. Testing Split/Merge Scenarios
 
-Một bài kiểm thử B+ tree không nên chỉ kiểm tìm kiếm điểm. Hãy kiểm tra cả cấu trúc cây và chuỗi lá:
+A B+ tree test suite should not test point lookups alone. Test both tree structure and the leaf chain:
 
-1. Split lá đầu tiên: prev của lá trái phải là None.
-2. Split lá cuối: next của lá phải phải là None.
-3. Split lá giữa: lá trước, trái, phải và lá sau có next/prev khớp.
-4. Split nút trong: separator được promote đúng; số con = số separator + 1.
-5. Root split: root pointer trỏ tới root mới và mọi lá ở cùng độ sâu.
-6. Xóa min của cây con phải: separator min-right đổi đúng.
-7. Xóa khóa không phải min: separator không bị đổi sai.
-8. Borrow từ anh em trái/phải: thứ tự khóa và separator vẫn đúng.
-9. Merge lá: leaf chain bỏ đúng lá đã xóa và nối lá kế tiếp.
-10. Merge lan tới root: root một con được co lại theo quy tắc cài đặt.
-11. Range scan qua nhiều lá: không thiếu và không lặp khóa.
-12. Khóa trùng: kết quả tuân theo chính sách duplicate đã công bố.
+1. Split first leaf: prev of left leaf must be None.
+2. Split last leaf: next of right leaf must be None.
+3. Split middle leaf: previous, left, right, and next leaves have matching next/prev.
+4. Split internal node: separator promoted accurately; children = separators + 1.
+5. Root split: root pointer points to new root and all leaves share the same depth.
+6. Delete min of right subtree: min-right separator updates properly.
+7. Delete non-min key: separator is not wrongly altered.
+8. Borrow from left/right sibling: key order and separators remain valid.
+9. Merge leaves: leaf chain drops deleted leaf and links to next leaf.
+10. Merge propagating to root: single-child root shrinks per implementation rules.
+11. Range scan across 3+ leaves: no missing or duplicated keys.
+12. Duplicate keys: results conform to declared duplicate policy.
 
-### 19.1. Kiểm tra chéo hai cách duyệt
+### 19.1. Cross-Checking Both Traversals
 
-Một cách kiểm thử mạnh là lấy danh sách khóa theo inorder từ cấu trúc cây và so sánh với danh sách khóa khi đi theo leaf links:
+A strong test is collecting keys via inorder traversal from the tree structure and comparing them with keys collected by walking leaf links:
 
 \[
 \text{keysByTreeTraversal}=\text{keysByLeafChain}.
 \]
 
-Nếu hai danh sách khác nhau, thường có lỗi ở một trong các nơi:
+If the two lists differ, a bug usually sits in one of these places:
 
-- Separator hoặc con trỏ con sau split/merge.
-- Leaf links next/prev.
-- Một lá bị bỏ khỏi cây hoặc khỏi chuỗi.
-- Khóa bị sao chép sai hoặc mất khỏi lá.
+- Separators or child pointers after split/merge.
+- Next/prev leaf links.
+- A leaf dropped from the tree or from the chain.
+- Keys wrongly copied or lost from a leaf.
 
-## 20. Ứng dụng và lựa chọn thiết kế
+## 20. Applications and Design Choices
 
-### 20.1. Chỉ mục cơ sở dữ liệu
+### 20.1. Database Indexes
 
-B+ tree phù hợp với chỉ mục trên đĩa vì fanout lớn giảm chiều cao và leaf links hỗ trợ range scan. Nút trong chủ yếu điều hướng, còn các lá chứa khóa và record pointer hoặc dữ liệu tùy thiết kế.
+B+ trees fit on-disk indexes because high fanout shrinks height and leaf links support range scans. Internal nodes primarily navigate, while leaves hold keys and record pointers or data depending on design.
 
-### 20.2. Hệ thống tệp
+### 20.2. File Systems
 
-Thư mục lớn có thể cần chỉ mục nhiều nhánh để tìm tên và duyệt các tên theo thứ tự. Leaf links giúp lấy một dải tên kế tiếp sau khi tìm vị trí bắt đầu.
+Large directories may need multiway indexes to look up filenames and iterate names in order. Leaf links make it easy to fetch a range of subsequent names after finding the starting position.
 
-### 20.3. Dữ liệu theo thời gian
+### 20.3. Time-Series Data
 
-Chỉ mục sự kiện theo timestamp thường cần truy vấn các bản ghi trong khoảng thời gian. Cây định vị timestamp đầu, sau đó leaf chain quét các trang chứa sự kiện cho tới timestamp cuối.
+Event indexes ordered by timestamp frequently query records within time intervals. The tree locates the starting timestamp, then the leaf chain scans pages containing events until the ending timestamp.
 
-### 20.4. Khi nào leaf links không đủ?
+### 20.4. When Are Leaf Links Not Enough?
 
-Leaf links chỉ cho phép đi tuần tự giữa các lá theo thứ tự. Chúng không thay thế:
+Leaf links only enable sequential traversal across leaves in order. They do not replace:
 
-- Tìm kiếm điểm qua separator.
-- Cơ chế khóa hoặc đồng bộ khi có cập nhật đồng thời.
-- Snapshot/MVCC để đọc một trạng thái nhất quán.
-- Transaction và recovery khi ghi nhiều trang.
-- Xử lý duplicate key và ranh giới range.
+- Point lookup via separators.
+- Locking or synchronization under concurrent updates.
+- Snapshot/MVCC for reading a consistent state.
+- Transactions and recovery when writing multiple pages.
+- Duplicate-key handling and range boundaries.
 
-## 21. Mini project: mô phỏng chỉ mục B+ tree có range scan
+## 21. Mini Project: Simulating a B+ Tree Index with Range Scan
 
-**Bối cảnh:** Một cửa hàng lưu chỉ mục SKU số nguyên và muốn tìm một SKU nhanh, đồng thời liệt kê mọi SKU trong một khoảng.
+**Context:** A store maintains an integer SKU index and wants to look up a SKU fast while listing all SKUs in an interval.
 
-### 21.1. Mô hình
+### 21.1. Model
 
 ~~~text
 BPlusIndex:
@@ -941,192 +941,191 @@ Internal:
     separators, children, parent
 ~~~
 
-### 21.2. Yêu cầu chức năng
+### 21.2. Functional Requirements
 
-1. **find(key):** định tuyến qua separator và tìm trong lá.
-2. **range(low, high):** định vị lá đầu và quét next.
-3. **insert(key, value):** chèn vào lá, split khi vượt sức chứa, copy separator lên cha.
-4. **delete(key):** xóa khóa, cập nhật separator; borrow/merge nếu thiếu khóa.
-5. **validate():** kiểm thứ tự cây, separator min-right, số con, độ sâu lá và leaf chain.
-6. **scan_all():** đi từ first_leaf qua next tới cuối.
+1. **find(key):** route via separators and search inside leaf.
+2. **range(low, high):** locate starting leaf and scan next.
+3. **insert(key, value):** insert into leaf, split when exceeding capacity, copy separator to parent.
+4. **delete(key):** delete key, update separator; borrow/merge on underflow.
+5. **validate():** check tree ordering, min-right separators, child counts, leaf depth, and leaf chain.
+6. **scan_all():** walk from first_leaf via next to end.
 
-### 21.3. Bất biến
+### 21.3. Invariants
 
-- Khóa trong từng lá tăng theo chính sách duplicate.
-- Separator i bằng min của cây con i+1 theo min-right.
-- Số con bằng số separator + 1 ở nút trong.
-- Các lá ở cùng độ sâu.
-- Leaf chain có cùng thứ tự với inorder của cây.
-- Nếu liên kết đôi, next/prev đối ứng hai chiều.
-- Mỗi khóa dữ liệu xuất hiện đúng số lần theo chính sách duplicate.
+- Keys inside each leaf ascend per the duplicate policy.
+- Separator i equals min of subtree i+1 under min-right.
+- Child count equals separator count + 1 at internal nodes.
+- Leaves sit at the same depth.
+- Leaf chain matches tree inorder traversal.
+- If doubly linked, next/prev are bidirectional reciprocals.
+- Each data key appears the exact number of times specified by the duplicate policy.
 
-### 21.4. Kịch bản
+### 21.4. Scenarios
 
-- Chèn dữ liệu tăng dần để buộc split ở lá phải.
-- Chèn dữ liệu giảm dần để split ở lá trái.
-- Chèn xen kẽ để split lá giữa.
-- Tạo split nút trong và root split.
-- Range scan đi qua 3 lá trở lên.
-- Xóa separator min để kiểm cập nhật min-right.
-- Xóa tới mức phải borrow và merge.
-- Kiểm leaf chain sau mỗi lần cập nhật.
+- Insert ascending keys to force splits on the rightmost leaf.
+- Insert descending keys to split the leftmost leaf.
+- Insert interleaved keys to split middle leaves.
+- Trigger internal-node splits and root splits.
+- Range scan spanning 3 or more leaves.
+- Delete a min separator to test min-right updates.
+- Delete until triggering borrow and merge.
+- Validate the leaf chain after every update.
 
-### 21.5. Tiêu chí hoàn thành
+### 21.5. Completion Criteria
 
-Sau mọi thao tác, kết quả find/range phải khớp với một danh sách tham chiếu đã sắp xếp trong bộ nhớ. Validator phải phát hiện được separator sai, thiếu con, chu trình leaf link, prev/next lệch, lá sai thứ tự hoặc độ sâu lá không đồng đều.
+After all operations, find/range results must match an in-memory sorted reference list. The validator must catch wrong separators, missing children, leaf-link cycles, mismatched prev/next, out-of-order leaves, or uneven leaf depths.
 
-## 22. Bài tập tự luyện và gợi ý
+## 22. Self-Practice Exercises and Hints
 
-### Bài 1 — Vai trò separator
+### Exercise 1 — Role of Separators
 
-Một nút trong có separator [20, 35] và ba con. Theo min-right, khóa 35 đi cây con nào?
+An internal node has separators [20, 35] and three children. Under min-right, which subtree does key 35 enter?
 
-**Gợi ý:** C2, tức cây con bên phải của separator 35.
+**Hint:** C2, i.e., the subtree to the right of separator 35.
 
-### Bài 2 — Min-right và max-left
+### Exercise 2 — Min-Right vs. Max-Left
 
-Với min-right, separator 50 là min của cây con nào? Nếu dùng max-left, khóa bằng 50 được định tuyến về phía nào?
+Under min-right, separator 50 is the min of which subtree? If using max-left, which way does a key equal to 50 route?
 
-**Gợi ý:** Min-right: min của con bên phải; max-left: max của con bên trái và khóa bằng separator đi trái.
+**Hint:** Min-right: min of right child; max-left: max of left child and keys equal to separator branch left.
 
-### Bài 3 — Copy-up ở lá
+### Exercise 3 — Leaf Copy-Up
 
-Một lá [4, 8, 12, 16, 20, 24] split thành [4,8,12] và [16,20,24]. Separator nào được copy lên theo min-right? Khóa đó còn ở đâu?
+A leaf [4, 8, 12, 16, 20, 24] splits into [4,8,12] and [16,20,24]. Which separator is copied up under min-right? Where does that key remain?
 
-**Gợi ý:** 16; nó xuất hiện trong nút cha làm separator và vẫn nằm ở lá phải làm khóa dữ liệu.
+**Hint:** 16; it appears in the parent as a separator and remains in the right leaf as a data key.
 
-### Bài 4 — B-tree promote median
+### Exercise 4 — B-tree Promote Median
 
-Một nút B-tree có [10,20,30,40,50] và median là 30. Sau split, 30 còn trong hai nút con không?
+A B-tree node has [10,20,30,40,50] and median is 30. After splitting, does 30 remain in either child node?
 
-**Gợi ý:** Không; 30 được đưa lên cha. B-tree có thể lưu bản ghi ở nút trong.
+**Hint:** No; 30 is promoted to the parent. B-trees can store records in internal nodes.
 
-### Bài 5 — Số con và separator
+### Exercise 5 — Child and Separator Counts
 
-Một nút trong có 5 separator. Nó phải có bao nhiêu con?
+An internal node has 5 separators. How many children must it have?
 
-**Gợi ý:** 6 con, theo children = separators + 1.
+**Hint:** 6 children, by children = separators + 1.
 
-### Bài 6 — Range scan
+### Exercise 6 — Range Scan
 
-Các lá là [2,4,6], [8,10,12], [14,16,18]. Hãy mô tả cách trả khoảng [5,15].
+Leaves are [2,4,6], [8,10,12], [14,16,18]. Describe how to return the interval [5,15].
 
-**Gợi ý:** Định vị lá đầu có thể chứa 5, bỏ 2,4,6; quét next và trả 8,10,12,14; dừng trước 16.
+**Hint:** Locate the first leaf able to hold 5, skip 2,4,6; follow next and emit 8,10,12,14; stop before 16.
 
-### Bài 7 — Cập nhật separator
+### Exercise 7 — Updating Separators
 
-Separator min-right là 20, lá phải [20,25,30]. Xóa 20 nhưng không làm lá thiếu khóa. Separator mới là gì?
+Min-right separator is 20, right leaf is [20,25,30]. Delete 20 without underflowing the leaf. What is the new separator?
 
-**Gợi ý:** 25, là khóa nhỏ nhất mới của lá phải.
+**Hint:** 25, the new smallest key of the right leaf.
 
-### Bài 8 — Split leaf links
+### Exercise 8 — Splitting Leaf Links
 
-Chuỗi P <-> L <-> N. L split thành L và R. Liệt kê bốn liên kết phải cập nhật.
+Chain P <-> L <-> N. L splits into L and R. List the four links that must be updated.
 
-**Gợi ý:** L.next=R; R.prev=L; R.next=N; nếu N tồn tại thì N.prev=R.
+**Hint:** L.next=R; R.prev=L; R.next=N; if N exists then N.prev=R.
 
-### Bài 9 — Merge leaf links
+### Exercise 9 — Merging Leaf Links
 
-Chuỗi P <-> L <-> R <-> N; gộp R vào L. Liên kết sau merge?
+Chain P <-> L <-> R <-> N; merge R into L. What are the links after merging?
 
-**Gợi ý:** L.next=N; nếu N tồn tại thì N.prev=L; loại R khỏi chuỗi.
+**Hint:** L.next=N; if N exists then N.prev=L; drop R from chain.
 
-### Bài 10 — Root split
+### Exercise 10 — Root Split
 
-Vì sao khi root split phải tạo root mới?
+Why must a new root be allocated when the root splits?
 
-**Gợi ý:** Root không có cha để nhận separator và con trỏ tới hai nút mới.
+**Hint:** The root has no parent to receive the separator and pointer to the two new nodes.
 
-### Bài 11 — Leaf links có thay con trỏ cây?
+### Exercise 11 — Do Leaf Links Replace Tree Pointers?
 
-Nếu đã có next giữa các lá, có thể bỏ toàn bộ children của nút trong không?
+If leaves already have next pointers, can all internal-node child pointers be dropped?
 
-**Gợi ý:** Không. Leaf links chỉ hỗ trợ quét tuần tự; tìm kiếm điểm vẫn cần định tuyến từ root.
+**Hint:** No. Leaf links only support sequential scans; point lookups still require routing from root.
 
-### Bài 12 — Duplicate key
+### Exercise 12 — Duplicate Keys
 
-Hai lá có thể cùng chứa khóa logic 20. Nếu tìm 20 luôn đi sang phải, nguy cơ là gì?
+Two leaves can both hold logical key 20. If searching for 20 always branches right, what is the risk?
 
-**Gợi ý:** Có thể bỏ sót các bản ghi 20 nằm ở lá trái; dùng composite key, bucket hoặc search-leftmost.
+**Hint:** Records with 20 in the left leaf can be missed; use composite keys, buckets, or search-leftmost.
 
-### Bài 13 — Phân tích I/O
+### Exercise 13 — I/O Analysis
 
-Một B+ tree có fanout 100 và khoảng một triệu khóa. Ước lượng số mức định tuyến theo log cơ số 100, bỏ qua hệ số làm tròn.
+A B+ tree has fanout 100 and about one million keys. Estimate the number of routing levels in log base 100, ignoring rounding constants.
 
-**Gợi ý:** \(log_{100}(10^6)=3\), tức cỡ ba mức theo mô hình lý tưởng.
+**Hint:** \(log_{100}(10^6)=3\), roughly three levels under the ideal model.
 
-### Bài 14 — Leaf chain sai
+### Exercise 14 — Broken Leaf Chain
 
-Tìm kiếm điểm vẫn đúng nhưng range scan bỏ mất một lá giữa. Những bất biến nào cần kiểm?
+Point lookups still pass yet range scans skip a middle leaf. Which invariants should be checked?
 
-**Gợi ý:** next/prev, mỗi lá xuất hiện đúng một lần, thứ tự khóa giữa các lá và so sánh leaf chain với inorder.
+**Hint:** next/prev, each leaf appearing once, key order across leaves, and comparing leaf chain with inorder traversal.
 
-### Bài 15 — Min của cây con đầu
+### Exercise 15 — Min of First Subtree
 
-Vì sao thay min(C0) có thể không làm đổi separator ở cha hiện tại nhưng vẫn cần truyền thay đổi lên tổ tiên?
+Why can changing min(C0) leave the immediate parent separator unchanged yet still require propagating up to an ancestor?
 
-**Gợi ý:** C0 không có separator đứng trước trong cha; nhưng nếu cha nằm ở vị trí con đầu tiên của ông nó, min mới có thể ảnh hưởng separator ở tổ tiên cao hơn.
+**Hint:** C0 has no preceding separator in its parent; however, if the parent sits as the first child of its grandparent, the new min can affect a separator higher up.
 
-### Bài 16 — Internal split
+### Exercise 16 — Internal Split
 
-Một nút trong có separator [20,40,60,80] và các con P0..P4. Nếu promote 60, separator và nhóm con ở hai nút mới là gì?
+An internal node has separators [20,40,60,80] and children P0..P4. If 60 is promoted, what are the separators and child groups in the two new nodes?
 
-**Gợi ý:** Trái [20,40] với P0,P1,P2; phải [80] với P3,P4; 60 lên cha.
+**Hint:** Left [20,40] with P0,P1,P2; right [80] with P3,P4; 60 goes to parent.
 
-### Bài 17 — Single hay double leaf links?
+### Exercise 17 — Single vs. Double Leaf Links
 
-Ứng dụng chỉ quét tăng dần, không bao giờ quét ngược. Có thể dùng danh sách lá đơn không? Đánh đổi là gì?
+An application only scans ascending, never backward. Can a singly linked leaf list be used? What is the trade-off?
 
-**Gợi ý:** Có; chỉ cần next, tiết kiệm một liên kết mỗi lá, nhưng không đi ngược trực tiếp.
+**Hint:** Yes; only next is needed, saving one link per leaf, though direct backward traversal is unsupported.
 
-### Bài 18 — Tìm kiếm trong lá
+### Exercise 18 — Searching Inside a Leaf
 
-Một lá chứa B khóa đã sắp. Dùng binary search để tìm vị trí đầu tiên ≥ low tốn bao nhiêu phép so sánh tiệm cận?
+A leaf holds B sorted keys. How many asymptotic comparisons does binary search take to find the first position ≥ low?
 
-**Gợi ý:** O(log B), sau đó quét các khóa phù hợp.
+**Hint:** O(log B), followed by scanning matching keys.
 
-### Bài 19 — B-tree hay B+ tree
+### Exercise 19 — B-tree vs. B+ Tree
 
-Ứng dụng thường trả về một dải khóa liên tiếp và cần quét theo thứ tự. Vì sao B+ tree thường thuận tiện?
+An application frequently returns contiguous key ranges and needs ordered scans. Why is a B+ tree usually convenient?
 
-**Gợi ý:** Bản ghi ở lá và leaf links tạo đường quét tuần tự.
+**Hint:** Records live at leaves and leaf links form a sequential scan path.
 
-### Bài 20 — Xây validator
+### Exercise 20 — Building a Validator
 
-Viết validator kiểm số con = số separator + 1, min-right đúng, leaf links không chu trình, prev/next khớp và mọi lá cùng độ sâu.
+Write a validator checking child count = separator count + 1, valid min-right, acyclic leaf links, matching prev/next, and equal leaf depth.
 
-**Gợi ý:** Duyệt cây để thu các lá theo thứ tự, sau đó duyệt leaf chain từ first_leaf và so identity hai danh sách.
+**Hint:** Traverse the tree to collect leaves in order, then walk the leaf chain from first_leaf and compare the two lists by identity.
 
-## 23. Checklist và tổng kết
+## 23. Checklist and Summary
 
-Trước khi triển khai hoặc debug B+ tree, hãy kiểm:
+Before implementing or debugging a B+ tree, check:
 
-1. **Loại cây:** B-tree hay B+ tree? Bản ghi nằm ở đâu?
-2. **Separator convention:** min-right hay max-left?
-3. **Điều kiện bằng:** khóa bằng separator đi trái hay phải?
-4. **Số con:** có đúng bằng số separator + 1?
-5. **Leaf split:** khóa separator được copy lên nhưng vẫn còn ở lá?
-6. **Internal split:** separator giữa có được promote và loại khỏi hai nút mới?
-7. **Root split:** root pointer có trỏ tới root mới?
-8. **Leaf links:** next/prev có khớp ở đầu, giữa và cuối?
-9. **Range scan:** đã định vị một lần rồi quét qua lá kế tiếp?
-10. **Separator update:** min/max cây con đổi có cập nhật ranh giới?
-11. **Borrow/merge:** có sửa cả cấu trúc cây và leaf chain?
-12. **Duplicate:** khóa trùng được xử lý bằng quy tắc nào?
-13. **Validation:** leaf chain có cùng thứ tự với inorder traversal?
-14. **Độ phức tạp:** đã tách chi phí định vị, đọc trang và xuất bản ghi?
-15. **Lưu trữ:** cập nhật nhiều trang có transaction/recovery phù hợp?
+1. **Tree type:** B-tree or B+ tree? Where do records reside?
+2. **Separator convention:** min-right or max-left?
+3. **Equality condition:** do keys equal to a separator go left or right?
+4. **Child count:** does it equal separator count + 1?
+5. **Leaf split:** is the separator copied up while still remaining in the leaf?
+6. **Internal split:** is the middle separator promoted and removed from the two new nodes?
+7. **Root split:** does the root pointer point to the new root?
+8. **Leaf links:** do next/prev match at the start, middle, and end?
+9. **Range scan:** does it locate once and scan across subsequent leaves?
+10. **Separator update:** when a subtree min/max changes, is the boundary updated?
+11. **Borrow/merge:** does it update both tree structure and leaf chain?
+12. **Duplicates:** what rule handles duplicate keys?
+13. **Validation:** does the leaf chain match inorder traversal order?
+14. **Complexity:** are lookup, page-read, and record-emission costs separated?
+15. **Storage:** do multi-page updates have appropriate transactions/recovery?
 
-### Những điểm cần nhớ
+### Key Points to Remember
 
-- **Separator** chia miền khóa để định tuyến xuống đúng cây con.
-- Với **min-right**, separator là min của con phải; khóa bằng separator đi phải.
-- Khi **split lá B+ tree**, khóa đầu tiên của lá phải được copy lên cha nhưng vẫn nằm ở lá như khóa dữ liệu.
-- Khi **split nút trong**, separator giữa được promote lên cha và bị loại khỏi hai nút trong mới.
-- **B-tree** thường move-up median; không nhầm với copy-up của lá B+ tree.
-- **Leaf links** nối các lá theo thứ tự, hỗ trợ range scan sau một lần tìm lá đầu.
-- Split/merge phải cập nhật đồng bộ separator, child pointers và next/prev.
-- Khóa trùng đòi hỏi hợp đồng riêng; min-right đơn giản nhất khi dùng khóa duy nhất hoặc composite key.
+- **Separators** divide key domains to route down to the right subtree.
+- With **min-right**, a separator is the min of the right child; keys equal to separator go right.
+- When **splitting a B+ tree leaf**, the first key of the right leaf is copied up to parent yet stays in the leaf as a data key.
+- When **splitting an internal node**, the middle separator is promoted to parent and removed from the two new internal nodes.
+- **B-trees** typically move-up the median; do not confuse with B+ tree leaf copy-up.
+- **Leaf links** connect leaves in order, enabling range scans after one initial leaf lookup.
+- Split/merge must update separators, child pointers, and next/prev synchronously.
+- Duplicate keys require an explicit contract; min-right is simplest with unique keys or composite keys.
 
-**Kết luận:** Khóa phân cách xác định đường đi trong cây nhiều nhánh; copy-up giữ bản ghi ở lá trong khi bổ sung bản sao định tuyến ở cha; leaf links cho phép quét liên tục qua các trang lá. Ba cơ chế phối hợp tạo nên ưu thế thực tiễn của B+ tree trong chỉ mục lưu trữ: tìm kiếm điểm đi qua số mức nhỏ, còn truy vấn theo khoảng chỉ cần định vị vị trí bắt đầu một lần rồi quét theo thứ tự. Để cấu trúc luôn đúng, phải giữ nhất quán quy ước separator, quan hệ số con, việc split/merge và chuỗi liên kết lá.
-
+**Conclusion:** Separator keys dictate routing paths in multiway trees; copy-up preserves records at leaves while adding routing copies in parents; leaf links allow continuous scanning across leaf pages. Together, these three mechanisms give B+ trees their practical advantage in storage indexes: point lookups traverse few levels, and range queries locate the starting position once and scan in order. Keeping the structure valid requires consistent separator conventions, child-count relations, split/merge updates, and leaf-link chains.

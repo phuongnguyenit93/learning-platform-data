@@ -1,72 +1,72 @@
-# Phân biệt danh tính nghiệp vụ với khóa kỹ thuật của bản ghi
+# Distinguishing Business Identity from Technical Record Keys
 
-Trong một hệ thống bán hàng, một đơn có thể được nhận diện bằng số đơn `ORD-2026-00125`, bằng một UUID như `8f4a...`, hoặc bằng khóa số `48291` trong bảng dữ liệu. Cả ba giá trị đều có thể trỏ đến cùng một đơn, nhưng chúng được tạo ra để phục vụ những mục đích khác nhau. Số đơn giúp nhân viên và khách hàng trao đổi về giao dịch. UUID có thể là danh tính mà mô hình domain sử dụng. Khóa số có thể chỉ là khóa chính do cơ sở dữ liệu quản lý.
+In a sales system, an order might be identified by an order number `ORD-2026-00125`, by a UUID such as `8f4a...`, or by a numeric key `48291` in a database table. All three values can point to the same order, yet they are created for different purposes. The order number helps staff and customers talk about the transaction. The UUID may be the identity used by the domain model. The numeric key may simply be a primary key managed by the database.
 
-Trong Domain-Driven Design (DDD), **Entity** là đối tượng được nhận diện bằng danh tính và có thể thay đổi trạng thái trong suốt vòng đời. Danh tính giúp phân biệt một Entity với Entity khác ngay cả khi các thuộc tính của chúng giống nhau hoặc thay đổi theo thời gian. Khóa chính của một bản ghi là cơ chế kỹ thuật để lưu trữ và tham chiếu dữ liệu. Hai khái niệm có thể dùng cùng một giá trị, nhưng không vì vậy mà có cùng ý nghĩa.
+In Domain-Driven Design (DDD), an **Entity** is an object identified by its identity and capable of changing state throughout its lifecycle. Identity distinguishes one Entity from another even when their attributes are identical or change over time. A record's primary key is a technical mechanism for storing and referencing data. The two concepts can use the same value, yet that does not give them the same meaning.
 
-Nếu đồng nhất danh tính nghiệp vụ với khóa kỹ thuật, mô hình dễ phụ thuộc vào cấu trúc lưu trữ. Đội phát triển có thể dùng số thứ tự của database làm mã đơn trong mọi API, hoặc xem một số điện thoại là danh tính bất biến của khách hàng. Những lựa chọn này thường gây khó khăn khi đổi database, hợp nhất dữ liệu, tích hợp hệ thống hoặc xử lý thay đổi nghiệp vụ.
+If business identity is equated with a technical key, the model easily becomes dependent on the storage structure. A development team might use a database sequence number as the order code in every API, or treat a phone number as a customer's immutable identity. Such choices often cause difficulties when migrating databases, merging data, integrating systems, or handling business changes.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích danh tính của Entity và vai trò của business identifier.
-- Phân biệt Entity identity, business key và database primary key.
-- Nhận diện natural key, surrogate key và composite key.
-- Chọn cách biểu diễn danh tính trong domain model và persistence model.
-- Xác định quy tắc so sánh Entity và xử lý định danh khi tích hợp nhiều Bounded Context.
+- Explain Entity identity and the role of a business identifier.
+- Distinguish between Entity identity, business key, and database primary key.
+- Recognize natural keys, surrogate keys, and composite keys.
+- Choose how to represent identity in the domain model and persistence model.
+- Define Entity comparison rules and handle identifiers when integrating multiple Bounded Contexts.
 
-## 1. Danh tính của Entity là gì?
+## 1. What Is an Entity's Identity?
 
-Một Entity là đối tượng có danh tính riêng trong một Bounded Context. Danh tính trả lời câu hỏi: **“Đây có phải chính đối tượng mà chúng ta đã nói đến trước đó không?”** Câu trả lời không phụ thuộc hoàn toàn vào tên, địa chỉ, trạng thái hoặc những thuộc tính hiện tại.
+An Entity is an object with its own identity within a Bounded Context. Identity answers the question: **"Is this the exact same object we talked about earlier?"** The answer does not depend solely on name, address, status, or current attributes.
 
-Ví dụ, khách hàng Nguyễn An đổi địa chỉ email và số điện thoại. Hồ sơ khách hàng vẫn là cùng một khách hàng trong hệ thống quản lý khách hàng. Một Order được tạo hôm nay có thể đổi địa chỉ giao hàng hoặc chuyển trạng thái từ `Pending` sang `Confirmed`, nhưng vẫn là chính Order đó.
+For example, customer Nguyen An changes their email address and phone number. The customer profile is still the same customer in the customer management system. An Order created today can change its shipping address or transition from `Pending` to `Confirmed`, yet it remains that exact Order.
 
-Có thể nhận diện Entity qua các đặc điểm:
+An Entity can be recognized by these characteristics:
 
-- Có danh tính để phân biệt với các đối tượng cùng loại.
-- Có vòng đời; trạng thái hoặc thuộc tính có thể thay đổi.
-- Các hành vi và quy tắc nghiệp vụ thường gắn với danh tính đó.
-- Những tham chiếu đến Entity cần tiếp tục chỉ đến cùng đối tượng khi dữ liệu thay đổi.
+- It has an identity to distinguish it from objects of the same type.
+- It has a lifecycle; its state or attributes may change.
+- Business behaviors and rules are often tied to that identity.
+- References to the Entity must continue pointing to the same object as data changes.
 
-Hãy so sánh hai khách hàng có cùng tên và ngày sinh. Họ vẫn có thể là hai người khác nhau. Ngược lại, cùng một khách hàng đổi tên hiển thị sau một thay đổi hợp pháp vẫn là cùng một Entity. Vì thế, không thể dùng toàn bộ thuộc tính mô tả để xác định danh tính.
+Compare two customers with the same name and date of birth. They can still be two different people. Conversely, the same customer changing their display name after a legal change is still the same Entity. Therefore, you cannot use the full set of descriptive attributes to determine identity.
 
-### Danh tính khác trạng thái
+### Identity Differs from State
 
-Danh tính trả lời “đối tượng nào”; trạng thái trả lời “đối tượng đang ở tình trạng nào”.
+Identity answers "which object"; state answers "what condition is the object currently in".
 
-| Khía cạnh | Ví dụ của Order |
+| Aspect | Example for Order |
 |---|---|
-| Danh tính | `OrderId = 8f4a...` |
-| Số định danh nghiệp vụ | `ORD-2026-00125` |
-| Trạng thái hiện tại | `Confirmed` |
-| Thuộc tính có thể thay đổi | Địa chỉ giao hàng, ghi chú, thời điểm cập nhật |
+| Identity | `OrderId = 8f4a...` |
+| Business identifier | `ORD-2026-00125` |
+| Current status | `Confirmed` |
+| Mutable attributes | Shipping address, notes, updated timestamp |
 
-Order chuyển từ `Draft` sang `Placed`, rồi `Confirmed` hoặc `Cancelled`. Những thay đổi này không tạo ra một Order mới. Nếu một khách hủy Order và tạo đơn khác, Order mới cần danh tính mới dù các dòng hàng có thể giống hệt đơn cũ.
+An Order transitions from `Draft` to `Placed`, then `Confirmed` or `Cancelled`. These changes do not create a new Order. If a customer cancels an Order and places another one, the new Order needs a new identity even if its line items are identical to the old order.
 
-## 2. Ba khái niệm cần phân biệt
+## 2. Three Concepts to Distinguish
 
-Trong thiết kế, thường gặp ba loại giá trị định danh:
+In design, three types of identifying values commonly appear:
 
-**Entity identity (danh tính Entity)** là khái niệm domain dùng để phân biệt một Entity xuyên suốt vòng đời của nó trong phạm vi mô hình. Ví dụ, `OrderId` hoặc `CustomerId`.
+**Entity identity** is a domain concept used to distinguish an Entity throughout its lifecycle within the model's scope. For example, `OrderId` or `CustomerId`.
 
-**Business identifier (mã định danh nghiệp vụ)** là mã được nghiệp vụ hoặc người dùng sử dụng để tra cứu, trao đổi, in trên chứng từ hoặc tham chiếu theo quy trình. Ví dụ, `ORD-2026-00125`, mã khách hàng `CUS-0182`, mã hợp đồng `HD-2026-041`.
+**Business identifier** is a code used by the business or users to look up, communicate, print on documents, or reference within workflows. For example, `ORD-2026-00125`, customer code `CUS-0182`, or contract code `HD-2026-041`.
 
-**Database primary key (khóa chính cơ sở dữ liệu)** là cột hoặc tập cột được database dùng để xác định duy nhất một hàng trong bảng. Ví dụ, cột `id BIGINT GENERATED ...` hoặc `id UUID PRIMARY KEY`.
+**Database primary key** is a column or set of columns used by the database to uniquely identify a row in a table. For example, a column `id BIGINT GENERATED ...` or `id UUID PRIMARY KEY`.
 
-Ba giá trị có thể trùng nhau hoặc được ánh xạ với nhau, nhưng không nhất thiết phải như vậy.
+These three values may coincide or be mapped to each other, yet they do not have to be the same.
 
-| Tiêu chí | Entity identity | Business identifier | Database primary key |
+| Criterion | Entity identity | Business identifier | Database primary key |
 |---|---|---|---|
-| Câu hỏi | Đây là Entity nào trong domain? | Người dùng/nghiệp vụ gọi hoặc tra cứu đối tượng bằng gì? | Hàng dữ liệu nào cần được tham chiếu? |
-| Mục đích | Bảo toàn tính liên tục của Entity | Hỗ trợ quy trình, giao tiếp và tra cứu | Đảm bảo định danh hàng trong storage |
-| Người quan tâm | Domain model và các hành vi liên quan | Chuyên gia nghiệp vụ, người dùng, hệ thống tích hợp | Database và persistence layer |
-| Quy tắc | Ổn định trong vòng đời Entity theo mô hình | Có thể có định dạng, phạm vi và chính sách phát hành | Phải duy nhất trong phạm vi ràng buộc của bảng |
-| Ví dụ | `OrderId` | `ORD-2026-00125` | `48291` |
+| Question | Which Entity is this in the domain? | What do users/business call or look up the object by? | Which data row needs to be referenced? |
+| Purpose | Preserve Entity continuity | Support workflows, communication, and lookup | Ensure row identification in storage |
+| Stakeholder | Domain model and related behaviors | Domain experts, users, integrated systems | Database and persistence layer |
+| Rules | Stable across the Entity's lifecycle per the model | May have format, scope, and issuance policies | Must be unique within the table's constraints |
+| Example | `OrderId` | `ORD-2026-00125` | `48291` |
 
-Một hệ thống có thể dùng `OrderId` dạng UUID làm database primary key. Trong trường hợp đó, cùng một giá trị phục vụ hai vai trò. Tuy nhiên, domain vẫn quan tâm đến ý nghĩa `OrderId`, còn database quan tâm đến ràng buộc khóa chính. Nếu sau này database chuyển sang khóa số nội bộ, danh tính domain vẫn có thể được giữ nguyên thông qua ánh xạ.
+A system can use a UUID `OrderId` as the database primary key. In that case, the same value serves two roles. However, the domain still cares about the meaning of `OrderId`, while the database cares about the primary key constraint. If the database later switches to an internal numeric key, the domain identity can still be preserved via mapping.
 
-## 3. Ví dụ: một đơn hàng có thể có nhiều mã
+## 3. Example: One Order Can Have Multiple Codes
 
-Giả sử khách đặt một đơn trên website. Hệ thống tạo các giá trị sau:
+Suppose a customer places an order on a website. The system generates the following values:
 
 ```text
 Entity identity:
@@ -79,9 +79,9 @@ Database primary key:
   orders.id = 48291
 ```
 
-`OrderId` giúp domain model và các thành phần nội bộ tham chiếu đúng Entity. `OrderNumber` được hiển thị trên trang xác nhận đơn, hóa đơn hoặc khi khách liên hệ hỗ trợ. `orders.id` có thể là khóa số do database tạo ra để tham chiếu nhanh trong bảng `orders`.
+`OrderId` helps the domain model and internal components reference the right Entity. `OrderNumber` is displayed on the order confirmation page, invoice, or when the customer contacts support. `orders.id` can be a database-generated numeric key for fast joins and references inside the `orders` table.
 
-Một bảng dữ liệu minh họa:
+An illustrative data table:
 
 ```sql
 CREATE TABLE orders (
@@ -93,85 +93,85 @@ CREATE TABLE orders (
 );
 ```
 
-Trong thiết kế này:
+In this design:
 
-- `id` là khóa chính kỹ thuật của hàng.
-- `order_id` là giá trị danh tính mà domain sử dụng.
-- `order_number` là mã nghiệp vụ có thể xuất hiện trên chứng từ và giao tiếp với khách.
+- `id` is the technical primary key of the row.
+- `order_id` is the identity value used by the domain.
+- `order_number` is the business code that can appear on documents and in customer communication.
 
-Không phải hệ thống nào cũng cần ba cột. Nếu `order_id` chính là khóa chính UUID, có thể không cần `id` riêng. Nếu số đơn được thiết kế làm danh tính ổn định và đáp ứng các yêu cầu về duy nhất, nó có thể được dùng làm khóa domain. Điều quan trọng là quyết định phải xuất phát từ quy tắc domain và yêu cầu lưu trữ, không phải giả định rằng mọi loại mã đều giống nhau.
+Not every system needs three columns. If `order_id` itself is the UUID primary key, a separate `id` may not be needed. If the order number is designed as a stable identity and satisfies uniqueness requirements, it can be used as the domain key. What matters is that the decision comes from domain rules and storage requirements, not from assuming all types of codes are the same.
 
-## 4. Business identifier có nhất thiết là danh tính Entity không?
+## 4. Must a Business Identifier Always Be the Entity Identity?
 
-Không. Một mã nghiệp vụ có thể dùng để tra cứu một Entity mà không phải là danh tính cốt lõi của Entity đó.
+No. A business code can be used to look up an Entity without being that Entity's core identity.
 
-Ví dụ, số đơn `ORD-2026-00125` có thể được in trên chứng từ. Doanh nghiệp có thể thay đổi định dạng số đơn, thêm tiền tố theo chi nhánh hoặc chuyển sang cách cấp số mới. Nếu Order đã có một `OrderId` ổn định, thay đổi cách trình bày `OrderNumber` không cần làm Order trở thành một Entity khác.
+For example, the order number `ORD-2026-00125` may be printed on documents. The business might change the order number format, add a branch prefix, or switch to a new numbering scheme. If the Order already has a stable `OrderId`, changing how `OrderNumber` is formatted does not need to turn the Order into a different Entity.
 
-Business identifier thường có những đặc điểm sau:
+Business identifiers often have the following characteristics:
 
-- Có ý nghĩa đối với người hoặc quy trình nghiệp vụ.
-- Có định dạng dễ đọc hoặc theo quy ước của tổ chức.
-- Có thể duy nhất trong một phạm vi, chẳng hạn theo chi nhánh, năm hoặc loại chứng từ.
-- Có thể được cấp, điều chỉnh, ngừng sử dụng hoặc tái cấu trúc theo chính sách.
-- Có thể không tồn tại ngay khi một Entity mới được tạo, tùy quy trình.
+- Meaningful to people or business processes.
+- Formatted to be human-readable or follow organizational conventions.
+- Potentially unique only within a scope, such as per branch, year, or document type.
+- Subject to issuance, adjustment, deprecation, or restructuring according to policy.
+- Potentially absent right when a new Entity is created, depending on the workflow.
 
-Business identifier có thể ổn định và duy nhất trong suốt vòng đời, nhưng không nên mặc định điều đó. Hãy hỏi chuyên gia nghiệp vụ: mã có được đổi không, có thể tái sử dụng không, phạm vi duy nhất là toàn hệ thống hay chỉ một đơn vị, và khi hợp nhất hai tổ chức thì xử lý trùng mã thế nào?
+A business identifier can be stable and unique throughout a lifecycle, yet you should not assume that by default. Ask domain experts: can the code change, can it be reused, is its uniqueness scope system-wide or just one unit, and when two organizations merge, how are duplicate codes handled?
 
-### Mã hiển thị và danh tính nội bộ
+### Display Codes and Internal Identity
 
-Một số mã được thiết kế để người dùng dễ đọc, ví dụ `INV-HCM-2026-00042`. Mã này có thể chứa thông tin chi nhánh và năm. Nếu doanh nghiệp chuyển chứng từ sang cách đánh số mới, việc giữ mã cũ để tra cứu lịch sử có thể quan trọng. Nhưng cấu trúc đó không nhất thiết là cách tốt nhất để làm primary key.
+Some codes are designed for human readability, such as `INV-HCM-2026-00042`. This code may contain branch and year information. If the business transitions documents to a new numbering scheme, keeping the old code for historical lookup can be important. Yet that structure is not necessarily the best choice for a primary key.
 
-Hãy phân biệt yêu cầu “mã này phải được giữ nguyên trên hóa đơn đã phát hành” với yêu cầu “mã này là danh tính nội bộ của Entity”. Hai yêu cầu có thể cần các chính sách khác nhau.
+Distinguish the requirement "this code must remain unchanged on issued invoices" from the requirement "this code is the internal identity of the Entity". The two requirements may need different policies.
 
-## 5. Natural key và surrogate key
+## 5. Natural Keys and Surrogate Keys
 
-Khi thiết kế dữ liệu, có hai cách phổ biến để tạo khóa.
+When designing data, there are two common ways to create keys.
 
-### Natural key (khóa tự nhiên)
+### Natural Key
 
-Natural key sử dụng một hoặc nhiều thuộc tính vốn có ý nghĩa trong domain để nhận diện bản ghi. Ví dụ:
+A natural key uses one or more attributes that carry inherent meaning in the domain to identify a record. Examples:
 
-- Mã ISBN trong một hệ thống quản lý ấn bản sách.
-- Mã quốc gia theo một tiêu chuẩn được xác định.
-- Mã số hợp đồng nếu quy tắc nghiệp vụ đảm bảo nó duy nhất và ổn định trong phạm vi đã nêu.
+- ISBN code in a book edition management system.
+- Country code according to a defined standard.
+- Contract number if business rules guarantee it is unique and stable within the stated scope.
 
-Natural key có thể rất phù hợp nếu giá trị có ý nghĩa, được quản lý chặt chẽ và không thay đổi trong vòng đời liên quan. Tuy nhiên, nhiều thuộc tính trông có vẻ tự nhiên nhưng không ổn định hoặc không duy nhất.
+A natural key can be a great fit if the value is meaningful, strictly managed, and does not change within the relevant lifecycle. However, many attributes that look natural are neither stable nor unique.
 
-Ví dụ, email có thể thay đổi, số điện thoại có thể được cấp lại cho người khác, tên công ty có thể đổi, địa chỉ có thể thay đổi. Những giá trị này thường là thuộc tính hoặc business identifier có chính sách riêng, không tự động trở thành danh tính Entity phù hợp.
+For example, email can change, phone numbers can be reassigned to someone else, company names can change, and addresses can change. These values are usually attributes or business identifiers with their own policies, and do not automatically become suitable Entity identities.
 
-### Surrogate key (khóa thay thế)
+### Surrogate Key
 
-Surrogate key là giá trị được tạo ra chủ yếu để nhận diện bản ghi, không mang ý nghĩa nghiệp vụ trực tiếp. Ví dụ, một số tăng dần hoặc UUID.
+A surrogate key is a value generated primarily to identify a record, carrying no direct business meaning. For example, an auto-incrementing number or UUID.
 
-Ưu điểm:
+Advantages:
 
-- Không phụ thuộc vào thuộc tính nghiệp vụ có thể thay đổi.
-- Có thể tạo trước khi biết đầy đủ thông tin nghiệp vụ.
-- Dễ tham chiếu từ các bảng và hệ thống liên quan.
-- Hữu ích khi dữ liệu được hợp nhất từ nhiều nguồn có mã tự nhiên trùng nhau.
+- Independent of business attributes that may change.
+- Can be generated before full business information is known.
+- Easy to reference from related tables and systems.
+- Useful when data is merged from multiple sources with colliding natural codes.
 
-Nhược điểm:
+Disadvantages:
 
-- Không giúp người dùng hiểu hoặc tra cứu nghiệp vụ nếu đứng một mình.
-- Vẫn cần quy tắc duy nhất cho business identifier khi nghiệp vụ yêu cầu.
-- Có thể tạo thêm một lớp ánh xạ giữa mã nội bộ và mã nghiệp vụ.
+- Does not help users understand or look up business items on its own.
+- Still requires uniqueness rules for business identifiers when the business demands them.
+- May introduce an extra mapping layer between internal codes and business codes.
 
-### So sánh
+### Comparison
 
-| Tiêu chí | Natural key | Surrogate key |
+| Criterion | Natural key | Surrogate key |
 |---|---|---|
-| Nguồn tạo | Thuộc tính có ý nghĩa trong domain | Giá trị được tạo để định danh |
-| Ý nghĩa nghiệp vụ | Thường có | Thường không |
-| Khả năng thay đổi | Phụ thuộc quy tắc của thuộc tính | Thường ổn định hơn |
-| Kích thước | Có thể dài hoặc gồm nhiều phần | Thường gọn và có định dạng cố định |
-| Tích hợp dữ liệu | Có thể trùng giữa nguồn hoặc phạm vi | Cần chiến lược sinh và ánh xạ ID |
-| Ví dụ | ISBN, mã hợp đồng | `BIGINT`, UUID, ULID |
+| Source | Attribute meaningful in the domain | Value generated for identification |
+| Business meaning | Usually yes | Usually no |
+| Mutability | Depends on the attribute's rules | Usually more stable |
+| Size | Can be long or multi-part | Usually compact and fixed-format |
+| Data integration | Can collide across sources or scopes | Requires ID generation and mapping strategy |
+| Examples | ISBN, contract code | `BIGINT`, UUID, ULID |
 
-Natural key không xấu và surrogate key không tự động tốt hơn trong mọi trường hợp. Hãy chọn dựa trên tính ổn định, quy tắc duy nhất, khả năng hợp nhất và cách nghiệp vụ sử dụng mã.
+Natural keys are not bad, and surrogate keys are not automatically better in every case. Choose based on stability, uniqueness rules, mergeability, and how the business uses the code.
 
-## 6. Composite key và phạm vi duy nhất
+## 6. Composite Keys and Uniqueness Scope
 
-Một định danh có thể gồm nhiều thành phần. Ví dụ, số thứ tự dòng hàng chỉ duy nhất bên trong một Order. Khi đó, cặp `(order_id, line_number)` có thể nhận diện một Order Line trong phạm vi Order.
+An identifier can consist of multiple parts. For example, a line item sequence number is only unique within an Order. In that case, the pair `(order_id, line_number)` can identify an Order Line within the scope of an Order.
 
 ```text
 Order ORD-2026-00125
@@ -182,9 +182,9 @@ Order ORD-2026-00126
   Line 1: SKU-BOOK-01
 ```
 
-`line_number = 1` xuất hiện ở cả hai Order nhưng không gây trùng nếu phạm vi duy nhất là từng Order. Một khóa tổng hợp có thể được biểu diễn là `(orderId, lineNumber)`.
+`line_number = 1` appears in both Orders without causing a conflict if the uniqueness scope is per Order. A composite key can be represented as `(orderId, lineNumber)`.
 
-Ví dụ ràng buộc database:
+Example database constraint:
 
 ```sql
 CREATE TABLE order_lines (
@@ -196,38 +196,38 @@ CREATE TABLE order_lines (
 );
 ```
 
-Composite key hữu ích khi danh tính thực sự phụ thuộc vào một phạm vi cha hoặc nhiều thành phần. Tuy nhiên, nếu các thành phần có thể thay đổi, hoặc cần tham chiếu Order Line từ nhiều nơi, một `OrderLineId` riêng có thể đơn giản hơn. Cũng có thể dùng surrogate primary key và giữ unique constraint trên `(order_id, line_number)`.
+A composite key is useful when identity genuinely depends on a parent scope or multiple components. However, if the components can change, or if an Order Line needs to be referenced from many places, a separate `OrderLineId` may be simpler. It is also possible to use a surrogate primary key and keep a unique constraint on `(order_id, line_number)`.
 
-Điều cần làm rõ là:
+What needs to be clarified is:
 
-- Mã có duy nhất toàn hệ thống hay chỉ trong một context, tenant, chi nhánh hoặc đối tượng cha?
-- Hai bản ghi có thể dùng cùng mã ở hai phạm vi khác nhau không?
-- Khi chuyển bản ghi sang phạm vi khác, danh tính có thay đổi không?
-- Có cần một mã toàn cục để tích hợp không?
+- Is the code unique system-wide, or only within a context, tenant, branch, or parent object?
+- Can two records share the same code in two different scopes?
+- When moving a record to another scope, does its identity change?
+- Is a global code needed for integration?
 
-## 7. Danh tính trong Entity và Value Object
+## 7. Identity in Entities and Value Objects
 
-Entity và Value Object được phân biệt chủ yếu bởi cách xác định sự đồng nhất.
+Entities and Value Objects are distinguished primarily by how sameness is determined.
 
-**Entity** được so sánh dựa trên danh tính. Hai Entity có cùng các thuộc tính hiện tại vẫn có thể là hai đối tượng khác nhau nếu ID khác nhau.
+An **Entity** is compared based on identity. Two Entities with identical current attributes can still be two different objects if their IDs differ.
 
-**Value Object** được so sánh dựa trên giá trị cấu thành. Ví dụ, hai `Money(100000, VND)` có thể được xem là bằng nhau nếu cùng currency và amount theo quy tắc domain. Value Object thường không cần ID riêng.
+A **Value Object** is compared based on its constituent values. For example, two `Money(100000, VND)` instances can be considered equal if they have the same currency and amount per domain rules. Value Objects typically do not need their own ID.
 
-| Ví dụ | Loại mô hình | Cách xác định bằng nhau |
+| Example | Model Type | How Equality Is Determined |
 |---|---|---|
-| `Order` | Entity | Cùng `OrderId` trong Sales Context |
-| `Customer` | Entity | Cùng `CustomerId` trong Customer Context |
-| `Money` | Value Object | Cùng số tiền và currency theo quy tắc so sánh |
-| `Address` | Thường là Value Object | Cùng các thành phần địa chỉ có ý nghĩa |
-| `OrderLine` | Entity hoặc phần tử có identity trong Aggregate tùy domain | Theo ID riêng hoặc identity trong phạm vi Order nếu domain cần phân biệt vòng đời |
+| `Order` | Entity | Same `OrderId` in Sales Context |
+| `Customer` | Entity | Same `CustomerId` in Customer Context |
+| `Money` | Value Object | Same amount and currency per comparison rules |
+| `Address` | Usually Value Object | Same meaningful address components |
+| `OrderLine` | Entity or identified member within Aggregate depending on domain | By own ID or identity within Order scope if domain needs lifecycle distinction |
 
-Một địa chỉ có thể được gắn với Customer nhưng không nhất thiết là Entity. Nếu địa chỉ chỉ là tập giá trị được thay thế khi khách cập nhật hồ sơ, Value Object là phù hợp. Nếu doanh nghiệp quản lý một điểm giao hàng có lịch sử, quyền sở hữu, trạng thái và tham chiếu độc lập, nó có thể cần danh tính riêng. Cần nhìn vào domain thay vì quyết định dựa trên việc dữ liệu có một cột `id`.
+An address can be attached to a Customer without necessarily being an Entity. If an address is merely a set of values replaced when the customer updates their profile, a Value Object is appropriate. If the business manages a delivery point with its own history, ownership, status, and independent references, it may need its own identity. Look at the domain rather than deciding based on whether the data has an `id` column.
 
-## 8. Entity identity phải ổn định qua thay đổi thuộc tính
+## 8. Entity Identity Must Remain Stable Across Attribute Changes
 
-Một nguyên tắc quan trọng là thay đổi thuộc tính mô tả không làm thay đổi danh tính Entity.
+An important principle is that changing descriptive attributes does not change Entity identity.
 
-Ví dụ với Customer:
+Example with Customer:
 
 ```text
 CustomerId: CUS-0182
@@ -236,7 +236,7 @@ Email: an@example.test
 Phone: 0900...
 ```
 
-Sau đó khách đổi email:
+Later, the customer changes their email:
 
 ```text
 CustomerId: CUS-0182
@@ -245,102 +245,102 @@ Email: an.new@example.test
 Phone: 0900...
 ```
 
-Đây vẫn là cùng một Customer vì `CustomerId` không đổi. Nếu dùng email làm identity, hệ thống có thể xem đây là một khách hàng mới hoặc buộc phải cập nhật mọi tham chiếu đến khách hàng khi email thay đổi.
+This is still the same Customer because `CustomerId` did not change. If email were used as the identity, the system might treat this as a new customer or be forced to update every reference to the customer whenever the email changes.
 
-Các thuộc tính thường không nên dùng làm identity nếu chúng có thể thay đổi trong vòng đời:
+Attributes that generally should not be used as identity if they can change during the lifecycle:
 
-- Tên người hoặc tên tổ chức.
-- Email, số điện thoại.
-- Địa chỉ.
-- Trạng thái, hạng thành viên hoặc nhóm phân loại.
-- Giá, mô tả hoặc thuộc tính sản phẩm.
+- Person name or organization name.
+- Email, phone number.
+- Address.
+- Status, membership tier, or classification group.
+- Price, description, or product attributes.
 
-Một thuộc tính có thể được bảo đảm duy nhất tại một thời điểm nhưng vẫn không phải identity ổn định. Ví dụ, email có unique constraint vẫn có thể thay đổi; unique constraint ngăn trùng đồng thời, không chứng minh giá trị đó bất biến suốt vòng đời Entity.
+An attribute can be guaranteed unique at a point in time and still not be a stable identity. For example, an email with a unique constraint can still change; a unique constraint prevents concurrent duplicates, not proves the value is immutable across the Entity's lifecycle.
 
-## 9. Identity trong Bounded Context có phạm vi riêng
+## 9. Identity in a Bounded Context Has Its Own Scope
 
-Danh tính Entity có ý nghĩa trong một mô hình và Bounded Context. Cùng một người hoặc một sản phẩm ngoài đời có thể được các context biểu diễn bằng các Entity và ID khác nhau.
+Entity identity has meaning within a model and Bounded Context. The same real-world person or product can be represented by different Entities and IDs across contexts.
 
-Ví dụ:
+For example:
 
-| Context | Entity | ID | Mục đích |
+| Context | Entity | ID | Purpose |
 |---|---|---|---|
-| Customer | Customer | `CustomerId` | Quản lý quan hệ khách hàng |
-| Sales | BuyerAccount | `BuyerId` | Ghi nhận bên mua và quyền mua |
-| Payment | PayerProfile | `PayerId` | Quản lý hồ sơ thanh toán |
-| Fulfillment | Recipient | `RecipientId` | Xác định người nhận hàng |
+| Customer | Customer | `CustomerId` | Manage customer relationships |
+| Sales | BuyerAccount | `BuyerId` | Record buyer and purchasing rights |
+| Payment | PayerProfile | `PayerId` | Manage payment profiles |
+| Fulfillment | Recipient | `RecipientId` | Identify the recipient of goods |
 
-Trong một giao dịch mua quà, người mua, người trả tiền và người nhận có thể là ba người khác nhau. Không nên ép mọi context dùng chung một `CustomerId` nếu các khái niệm và trách nhiệm khác nhau.
+In a gift purchase transaction, the buyer, the payer, and the recipient may be three different people. You should not force every context to share a single `CustomerId` when concepts and responsibilities differ.
 
-Khi các context cần liên hệ dữ liệu, chúng có thể trao đổi qua các identifier hoặc contract đã thống nhất. Ví dụ Sales gửi `orderId`, `buyerReference` và `recipientDetailsSnapshot` cho Fulfillment. Payment nhận `orderId` cùng thông tin nghĩa vụ thanh toán. Mỗi context chuyển đổi dữ liệu sang mô hình nội bộ của mình.
+When contexts need to correlate data, they can exchange via agreed identifiers or contracts. For instance, Sales sends `orderId`, `buyerReference`, and `recipientDetailsSnapshot` to Fulfillment. Payment receives `orderId` along with payment obligation details. Each context translates the data into its own internal model.
 
-### Không nên giả định ID có ý nghĩa toàn cục
+### Do Not Assume IDs Have Global Meaning
 
-Một `CustomerId` chỉ có thể duy nhất trong một tenant hoặc một hệ thống nguồn. Khi hợp nhất dữ liệu từ nhiều tổ chức, `CUS-001` có thể xuất hiện nhiều lần. Cần xác định namespace hoặc định danh nguồn, ví dụ `(sourceSystem, customerId)`, hay cấp một ID toàn cục mới và lưu mapping.
+A `CustomerId` may only be unique within one tenant or one source system. When merging data from multiple organizations, `CUS-001` might appear multiple times. You need to specify a namespace or source identifier, such as `(sourceSystem, customerId)`, or issue a new global ID and store a mapping.
 
-UUID làm giảm nguy cơ trùng khi sinh phân tán, nhưng không tự giải quyết bài toán nhận diện cùng một người ở hai hệ thống. Hai hệ thống có thể cấp hai UUID khác nhau cho cùng một con người. Việc liên kết danh tính là một quy tắc nghiệp vụ và dữ liệu riêng, không chỉ là chọn định dạng ID.
+UUIDs reduce the risk of collision during distributed generation, yet they do not by themselves solve the problem of recognizing the same person across two systems. Two systems can issue two different UUIDs for the same human being. Identity linking is a separate business and data rule, not just a choice of ID format.
 
-## 10. Chọn cách sinh ID
+## 10. Choosing How to Generate IDs
 
-Có nhiều cách tạo ID cho Entity. Mỗi cách có ưu và nhược điểm.
+There are several ways to generate IDs for an Entity. Each has pros and cons.
 
-### Sequence hoặc số tăng dần
+### Sequences or Auto-Incrementing Numbers
 
-Database hoặc một dịch vụ cấp số tạo giá trị tăng dần như `48291`.
+The database or a numbering service generates incrementing values such as `48291`.
 
-Ưu điểm:
+Advantages:
 
-- Gọn và dễ đọc trong log hoặc công cụ quản trị.
-- Có thể đánh index hiệu quả trong nhiều hệ quản trị dữ liệu.
-- Dễ triển khai khi một database hoặc sequence service chịu trách nhiệm cấp số.
+- Compact and easy to read in logs or admin tools.
+- Can be indexed efficiently in many database management systems.
+- Easy to deploy when a single database or sequence service is responsible for issuing numbers.
 
-Hạn chế:
+Limitations:
 
-- Có thể làm lộ số lượng hoặc thứ tự tạo bản ghi nếu công khai trực tiếp.
-- Khó tạo độc lập ở nhiều node nếu không có cơ chế phân phối.
-- Thường gắn với hạ tầng cấp số.
-- Không nên dùng số tăng dần làm mã nghiệp vụ nếu nghiệp vụ cần quy tắc phát hành riêng.
+- Can expose record counts or creation order if exposed directly.
+- Hard to generate independently across multiple nodes without a distribution mechanism.
+- Often tied to the numbering infrastructure.
+- Should not be used as a business code if the business requires its own issuance rules.
 
 ### UUID
 
-UUID là mã định danh có kích thước cố định, được thiết kế để giảm khả năng trùng khi tạo phân tán. UUID có thể được sinh trong ứng dụng trước khi lưu database.
+A UUID is a fixed-size identifier designed to minimize collisions during distributed generation. UUIDs can be generated in the application before saving to the database.
 
-Ưu điểm:
+Advantages:
 
-- Có thể tạo trước khi persist.
-- Phù hợp với hệ thống nhiều node hoặc cần tạo ID offline.
-- Không phụ thuộc vào sequence trung tâm.
+- Can be generated before persistence.
+- Suitable for multi-node systems or when IDs need to be created offline.
+- Does not depend on a central sequence.
 
-Hạn chế:
+Limitations:
 
-- Dài và khó đọc bằng mắt.
-- Một số phiên bản có đặc tính phân bố index khác nhau; cần chọn theo database và workload.
-- UUID không thay thế business identifier dễ đọc.
+- Long and hard to read by eye.
+- Some versions have different index distribution characteristics; choose based on database and workload.
+- UUID does not replace a human-readable business identifier.
 
-### ULID hoặc định danh có thứ tự thời gian
+### ULID or Time-Ordered Identifiers
 
-ULID và một số định dạng tương tự tạo ID có phần thời gian để thuận tiện sắp xếp gần theo thời điểm tạo. Chúng có thể phù hợp với hệ thống cần sinh phân tán và thứ tự gần đúng.
+ULID and similar formats generate IDs with a timestamp component to make sorting approximately by creation time convenient. They can fit systems that need distributed generation and approximate ordering.
 
-Tuy nhiên, thứ tự mã không phải lúc nào cũng là thứ tự nghiệp vụ. Đồng hồ máy có thể lệch, nhiều sự kiện có thể xảy ra đồng thời và một giao dịch có thể được ghi nhận muộn. Không dùng thứ tự ID để thay thế quy tắc thời gian domain nếu thứ tự có ý nghĩa.
+However, ID order is not always business order. Machine clocks can drift, multiple events can occur simultaneously, and a transaction may be recorded late. Do not use ID ordering to replace domain time rules when ordering carries business meaning.
 
-### ID do domain tạo hay database tạo?
+### Domain-Generated or Database-Generated IDs?
 
-Nếu Entity cần được tham chiếu trước khi lưu, hoặc cần tạo event có ID ngay trong quá trình xử lý, sinh ID ở application/domain boundary có thể thuận tiện. Nếu database cấp khóa kỹ thuật, persistence layer có thể tạo khóa sau khi insert và ánh xạ lại.
+If an Entity needs to be referenced before saving, or needs to create an event containing its ID right during processing, generating the ID at the application/domain boundary can be convenient. If the database issues a technical key, the persistence layer can generate the key upon insert and map it back.
 
-Không có lựa chọn duy nhất đúng cho mọi hệ thống. Hãy xem xét:
+There is no single right choice for every system. Consider:
 
-- Entity cần ID tại thời điểm nào?
-- Có tạo Entity khi chưa kết nối database không?
-- Có nhiều node cùng tạo Entity không?
-- ID có xuất hiện trong event hoặc contract tích hợp không?
-- Có yêu cầu bảo mật hoặc không muốn lộ thứ tự tạo không?
-- Cách sinh ID có làm domain phụ thuộc vào database không?
+- At what point does the Entity need its ID?
+- Are Entities created while disconnected from the database?
+- Do multiple nodes create Entities concurrently?
+- Does the ID appear in events or integration contracts?
+- Are there security requirements or a need not to expose creation order?
+- Does the ID generation approach couple the domain to the database?
 
-## 11. Biểu diễn ID bằng kiểu riêng trong domain model
+## 11. Representing IDs with Dedicated Types in the Domain Model
 
-Trong code, dùng `UUID` hoặc `Long` trực tiếp ở mọi nơi có thể khiến nhầm lẫn giữa các loại ID. Ví dụ, một phương thức nhận hai tham số `UUID` có thể vô tình truyền `customerId` vào vị trí `orderId` mà compiler không phát hiện.
+In code, using `UUID` or `Long` directly everywhere can lead to mixing up ID types. For instance, a method taking two `UUID` parameters might accidentally pass `customerId` into the `orderId` position without the compiler catching it.
 
-Có thể dùng Value Object cho từng loại ID:
+You can use a Value Object for each ID type:
 
 ```java
 import java.util.UUID;
@@ -366,7 +366,7 @@ public record CustomerId(UUID value) {
 }
 ```
 
-Khi đó, chữ ký phương thức diễn đạt rõ hơn:
+Then method signatures express intent more clearly:
 
 ```java
 public Order loadOrder(OrderId orderId) { ... }
@@ -374,9 +374,9 @@ public Order loadOrder(OrderId orderId) { ... }
 public Customer loadCustomer(CustomerId customerId) { ... }
 ```
 
-`OrderId` và `CustomerId` có thể cùng bao một UUID, nhưng là hai kiểu khác nhau. Compiler giúp ngăn việc truyền nhầm loại ID.
+`OrderId` and `CustomerId` may both wrap a UUID, yet they are two distinct types. The compiler helps prevent passing the wrong kind of ID.
 
-Nếu cần business identifier, có thể định nghĩa một kiểu riêng:
+If a business identifier is needed, you can define a dedicated type:
 
 ```java
 public record OrderNumber(String value) {
@@ -388,13 +388,13 @@ public record OrderNumber(String value) {
 }
 ```
 
-Domain model có thể giữ cả `OrderId` và `OrderNumber` nếu cả hai có ý nghĩa. Quy tắc định dạng và phát hành `OrderNumber` nên được đặt ở nơi sở hữu chính sách cấp số, chẳng hạn một domain service hoặc application service phối hợp với một sequence provider. Không nên để mọi nơi tự ghép chuỗi theo cách riêng.
+The domain model can hold both `OrderId` and `OrderNumber` if both are meaningful. Formatting and issuance rules for `OrderNumber` should live where the numbering policy is owned, such as a domain service or an application service coordinating with a sequence provider. Avoid letting every place assemble strings in its own way.
 
-## 12. So sánh Entity theo identity
+## 12. Comparing Entities by Identity
 
-Vì Entity được xác định bằng identity, hai instance đại diện cho cùng một Entity có thể bằng nhau dù các thuộc tính khác nhau.
+Because an Entity is defined by identity, two instances representing the same Entity can be equal even if their attributes differ.
 
-Ví dụ:
+For example:
 
 ```text
 Instance A:
@@ -406,7 +406,7 @@ Instance B:
   Status = Confirmed
 ```
 
-Nếu hai instance là hai lần nạp hoặc hai biểu diễn của cùng Order trong cùng context, chúng có cùng identity dù trạng thái khác nhau. Ngược lại:
+If both instances are two loads or two representations of the same Order in the same context, they share the same identity despite differing states. Conversely:
 
 ```text
 Instance C:
@@ -414,29 +414,29 @@ Instance C:
   Status = Pending
 ```
 
-Instance C là một Order khác dù mọi thuộc tính còn lại giống A.
+Instance C is a different Order even though all remaining attributes match A.
 
-Một quy tắc so sánh thường dùng là cùng loại Entity và cùng ID trong phạm vi identity đã xác định. Tuy nhiên, cần chú ý vòng đời của Entity mới chưa có ID, proxy ORM và các quy tắc equality của ngôn ngữ/framework.
+A common comparison rule is the same Entity type and the same ID within the defined identity scope. However, pay attention to the lifecycle of new Entities without an ID yet, ORM proxies, and language/framework equality rules.
 
-### Entity mới chưa có ID
+### New Entities Without an ID
 
-Nếu ID được database cấp sau khi insert, hai object mới chưa persist có thể cùng `id = null`. Không được xem chúng là cùng một Entity chỉ vì cả hai chưa có ID. Có thể:
+If the ID is assigned by the database on insert, two newly created unpersisted objects may both have `id = null`. They must not be considered the same Entity simply because both lack an ID. You can:
 
-- cấp ID trước khi persist,
-- dùng identity tạm thời trong memory,
-- hoặc định nghĩa equality có xử lý riêng cho transient instance.
+- issue the ID before persistence,
+- use a temporary in-memory identity,
+- or define equality with special handling for transient instances.
 
-Trong DDD, việc cấp ID sớm thường giúp Entity có danh tính ngay từ khi được tạo. Dù vậy, đây là quyết định thiết kế, không phải yêu cầu bắt buộc của mọi persistence framework.
+In DDD, issuing IDs early often ensures an Entity has identity right from creation. Still, this is a design decision, not a strict requirement of every persistence framework.
 
-### Không so sánh Entity bằng toàn bộ thuộc tính
+### Do Not Compare Entities by All Attributes
 
-Nếu `equals()` so sánh mọi field, một Entity có thể trở nên “khác” chỉ vì tên hoặc trạng thái đổi. Điều đó trái với ý nghĩa identity. Với Entity, cần xác định rõ ID nào quyết định equality; với Value Object, so sánh theo giá trị cấu thành.
+If `equals()` compares every field, an Entity could become "different" merely because its name or status changed. That contradicts the meaning of identity. For Entities, clearly define which ID governs equality; for Value Objects, compare by constituent values.
 
-## 13. Persistence model có thể dùng khóa khác domain identity
+## 13. The Persistence Model Can Use a Different Key Than Domain Identity
 
-Domain model và persistence model có mục tiêu khác nhau. Domain model diễn đạt ý nghĩa và hành vi; persistence model tổ chức dữ liệu để lưu và truy vấn. Chúng có thể dùng cùng một ID hoặc ánh xạ giữa các loại ID.
+The domain model and persistence model have different goals. The domain model expresses meaning and behavior; the persistence model organizes data for storage and querying. They can use the same ID or map between ID types.
 
-Ví dụ domain:
+Domain example:
 
 ```java
 public class Order {
@@ -460,42 +460,42 @@ public class Order {
 }
 ```
 
-Persistence record có thể có cấu trúc khác:
+The persistence record may have a different structure:
 
 ```java
 public class OrderRow {
-    private Long id;             // Khóa chính kỹ thuật
+    private Long id;             // Technical primary key
     private UUID orderId;        // Domain identity
-    private String orderNumber;  // Mã nghiệp vụ
+    private String orderNumber;  // Business code
     private String status;
 }
 ```
 
-Repository hoặc mapper chuyển đổi giữa `Order` và `OrderRow`. Domain không cần biết `OrderRow.id` được cấp bằng sequence như thế nào. Nếu dùng JPA, có thể ánh xạ các field này bằng annotation hoặc persistence adapter riêng; không cần đưa annotation persistence vào domain model nếu kiến trúc đang tách hai lớp.
+A repository or mapper converts between `Order` and `OrderRow`. The domain does not need to know how `OrderRow.id` is allocated by a sequence. If using JPA, these fields can be mapped with annotations or a separate persistence adapter; there is no need to place persistence annotations on the domain model if the architecture separates the two layers.
 
-### Khi nào dùng cùng một khóa?
+### When to Use the Same Key?
 
-Có thể dùng domain identity làm primary key khi:
+You can use the domain identity as the primary key when:
 
-- ID được tạo và quản lý phù hợp với vòng đời Entity.
-- Kiểu và kích thước khóa đáp ứng yêu cầu storage.
-- Không cần một khóa nội bộ khác cho persistence hoặc tích hợp.
-- Quyết định không làm domain phụ thuộc không cần thiết vào database.
+- The ID is generated and managed in alignment with the Entity's lifecycle.
+- The key type and size satisfy storage requirements.
+- No other internal key is needed for persistence or integration.
+- The decision does not create unnecessary database coupling in the domain.
 
-Có thể dùng khóa kỹ thuật riêng khi:
+You can use a separate technical key when:
 
-- Database hoặc ORM có lý do cụ thể để dùng surrogate key.
-- Dữ liệu được hợp nhất từ nhiều nguồn với identity khác nhau.
-- Cần giữ business ID hoặc domain ID độc lập với cách lưu trữ.
-- Có yêu cầu di chuyển, đồng bộ hoặc mapping nhiều hệ thống.
+- The database or ORM has concrete reasons to use a surrogate key.
+- Data is merged from multiple sources with different identities.
+- You need to keep the business ID or domain ID independent of the storage mechanism.
+- There are migration, synchronization, or multi-system mapping requirements.
 
-Điều cần tránh là để khóa kỹ thuật rò vào giao diện nghiệp vụ chỉ vì nó tiện lấy từ ORM.
+What to avoid is letting technical keys leak into business interfaces simply because they are convenient to pull from an ORM.
 
-## 14. Identity và Repository
+## 14. Identity and Repositories
 
-Repository cung cấp cách truy xuất Entity theo ngôn ngữ domain. Một repository thường có phương thức nhận ID của Entity thay vì bắt caller hiểu cấu trúc bảng.
+A repository provides a way to retrieve Entities in the language of the domain. A repository typically has methods taking the Entity's ID rather than forcing the caller to understand table structures.
 
-Ví dụ:
+For example:
 
 ```java
 public interface OrderRepository {
@@ -505,43 +505,43 @@ public interface OrderRepository {
 }
 ```
 
-`findById` truy xuất theo danh tính domain. `findByNumber` truy xuất theo mã nghiệp vụ nếu use case cần tra cứu theo số đơn. Cả hai phương thức đều trả về Order, nhưng phục vụ các cách tìm khác nhau.
+`findById` retrieves by domain identity. `findByNumber` retrieves by business code if a use case needs lookup by order number. Both methods return an Order, yet serve different lookup patterns.
 
-Implementation có thể dùng `order_id` hoặc `order_number` để truy vấn. Nếu database có `id` nội bộ riêng, repository/mapper sẽ xử lý việc ánh xạ. Caller không cần biết bảng có cột nào làm primary key.
+The implementation may use `order_id` or `order_number` to query. If the database has a separate internal `id`, the repository/mapper handles the translation. The caller does not need to know which column in the table serves as the primary key.
 
-Không nên đặt tên repository như `findByDatabaseRowId` trong domain interface trừ khi khái niệm đó thực sự thuộc domain. Persistence adapter có thể biết khóa storage; domain API nên nói bằng ngôn ngữ của Entity.
+You should not name a repository method `findByDatabaseRowId` in a domain interface unless that concept genuinely belongs to the domain. The persistence adapter can know about storage keys; the domain API should speak the language of the Entity.
 
-## 15. Business identifier trong API và tích hợp
+## 15. Business Identifiers in APIs and Integration
 
-Khi thiết kế API, cần xác định người gọi đang truyền loại ID nào và phạm vi của nó.
+When designing an API, clarify which type of ID the caller is passing and what its scope is.
 
-Ví dụ:
+For example:
 
 ```http
 GET /orders/ORD-2026-00125
 ```
 
-Endpoint có thể dùng số đơn vì đây là mã mà khách hàng và nhân viên biết. API sẽ tìm Order theo `OrderNumber`.
+This endpoint can use the order number because it is the code customers and staff know. The API will look up the Order by `OrderNumber`.
 
-Một API nội bộ khác có thể dùng UUID:
+Another internal API might use a UUID:
 
 ```http
 GET /internal/orders/7b82b5e0-3e8c-4d1c-9f01-6d2f0d0c6a21
 ```
 
-Hai endpoint có thể trả cùng một tài nguyên. Điều quan trọng là contract phải nêu rõ identifier nào được nhận, phạm vi duy nhất và cách xử lý khi không tìm thấy hoặc mã không hợp lệ.
+Both endpoints may return the same resource. What matters is that the contract explicitly states which identifier is accepted, its uniqueness scope, and how not-found or invalid codes are handled.
 
-### Tránh lộ khóa kỹ thuật một cách vô tình
+### Avoid Accidentally Exposing Technical Keys
 
-Nếu API trả `orders.id = 48291`, client có thể bắt đầu lưu và sử dụng giá trị này như business identifier. Sau này khi chuyển database hoặc đổi chiến lược khóa, việc thay đổi có thể phá vỡ nhiều client.
+If an API returns `orders.id = 48291`, clients might start storing and using this value as a business identifier. Later, when migrating databases or changing the key strategy, changing it could break many clients.
 
-Điều này không có nghĩa mọi API đều phải dùng UUID. Một số hệ thống có thể công khai khóa số một cách có chủ đích. Hãy đánh giá yêu cầu bảo mật, khả năng đoán ID, tính ổn định của contract và nhu cầu tra cứu nghiệp vụ trước khi quyết định.
+This does not mean every API must use UUIDs. Some systems intentionally expose numeric keys. Evaluate security requirements, ID predictability, contract stability, and business lookup needs before deciding.
 
-### Phân biệt ID nội bộ với mã của hệ thống bên ngoài
+### Distinguish Internal IDs from External System Codes
 
-Khi tích hợp đối tác, hệ thống có thể cần lưu `externalOrderId` hoặc `providerReference`. Đây là mã do hệ thống ngoài cấp, không tự động trở thành identity của Order nội bộ.
+When integrating with partners, the system may need to store `externalOrderId` or `providerReference`. These are codes issued by external systems and do not automatically become the internal Order's identity.
 
-Một mapping có thể gồm:
+A mapping might include:
 
 ```text
 OrderId:              7b82...
@@ -550,75 +550,75 @@ PaymentProviderRef:   pay_8JH...
 ShippingProviderRef:  ship_73K...
 ```
 
-Mỗi mã thuộc một namespace và có owner khác nhau. Không nên giả định `providerReference` luôn duy nhất toàn hệ thống nếu nhà cung cấp chỉ đảm bảo duy nhất trong tài khoản merchant hoặc trong một khoảng thời gian.
+Each code belongs to a different namespace and has a different owner. Do not assume `providerReference` is always system-wide unique if the provider only guarantees uniqueness within a merchant account or a time window.
 
-## 16. Những rủi ro khi dùng thuộc tính cá nhân làm identity
+## 16. Risks of Using Personal Attributes as Identity
 
-Email, số điện thoại, số giấy tờ hoặc các thuộc tính cá nhân có thể được dùng để tìm kiếm, xác minh hoặc đối chiếu một người. Nhưng chúng thường có quy tắc về thay đổi, bảo mật, quyền riêng tư và phạm vi sử dụng riêng.
+Email, phone number, government ID number, or personal attributes can be used to search, verify, or match a person. Yet they typically come with their own rules regarding change, security, privacy, and usage scope.
 
-Không nên chọn một thuộc tính nhạy cảm làm khóa công khai chỉ vì nó có vẻ duy nhất. Giá trị đó có thể thay đổi, bị cấp lại, bị lộ hoặc không được phép dùng làm định danh trong một số quy trình. Hãy dùng một ID nội bộ phù hợp và kiểm soát cách lưu, hiển thị, tìm kiếm các thuộc tính cá nhân theo yêu cầu nghiệp vụ và bảo vệ dữ liệu.
+Do not pick a sensitive attribute as a public key merely because it seems unique. That value may change, be reassigned, be leaked, or be prohibited from serving as an identifier in certain workflows. Use an appropriate internal ID and control how personal attributes are stored, displayed, and searched according to business and data protection requirements.
 
-Ví dụ, `CustomerId` có thể là UUID nội bộ; email là thuộc tính có thể thay đổi và có thể có unique constraint theo policy; số giấy tờ được lưu theo quy tắc truy cập riêng. Ba giá trị không nên bị gộp thành một khái niệm identity.
+For example, `CustomerId` can be an internal UUID; email is a mutable attribute that can have a unique constraint per policy; government ID numbers are stored under separate access rules. The three values should not be collapsed into a single identity concept.
 
-## 17. Quy trình lựa chọn định danh cho một Entity
+## 17. Process for Choosing an Identifier for an Entity
 
-Khi mô hình hóa một Entity mới, có thể đi qua các bước sau:
+When modeling a new Entity, you can walk through the following steps:
 
-**Bước 1: Xác định Entity trong ngữ cảnh.** Mô tả đối tượng, vòng đời và trách nhiệm nghiệp vụ của nó. Ví dụ, Order trong Sales là cam kết mua bán được chấp nhận theo chính sách bán hàng.
+**Step 1: Define the Entity in context.** Describe the object, its lifecycle, and its business responsibility. For example, Order in Sales is a purchase commitment accepted under sales policy.
 
-**Bước 2: Hỏi cách nhận diện qua thời gian.** Nếu tên, trạng thái, địa chỉ hoặc giá thay đổi, làm sao biết vẫn là cùng một Entity?
+**Step 2: Ask how it is recognized over time.** If name, status, address, or price changes, how do we know it is still the same Entity?
 
-**Bước 3: Thu thập các mã đang được sử dụng.** Có mã nội bộ, số chứng từ, mã từ hệ thống ngoài hay khóa database nào? Ai cấp và ai sở hữu từng mã?
+**Step 3: Collect codes currently in use.** Are there internal codes, document numbers, external system codes, or database keys? Who issues and owns each code?
 
-**Bước 4: Xác định quy tắc duy nhất và phạm vi.** Mã duy nhất toàn tổ chức, theo tenant, theo năm, theo chi nhánh hay theo Entity cha?
+**Step 4: Determine uniqueness rules and scope.** Is the code unique across the whole organization, per tenant, per year, per branch, or per parent Entity?
 
-**Bước 5: Kiểm tra tính ổn định.** Mã có thể thay đổi, tái sử dụng, cấp lại hoặc bị ảnh hưởng khi hợp nhất dữ liệu không?
+**Step 5: Check stability.** Can the code change, be reused, be reassigned, or be affected when data is merged?
 
-**Bước 6: Chọn domain identity.** Dùng một kiểu ID rõ nghĩa, ổn định và phù hợp với cách tạo Entity. Nếu business identifier đáp ứng đầy đủ yêu cầu, có thể cân nhắc dùng nó làm domain identity; nếu không, tạo ID riêng.
+**Step 6: Choose the domain identity.** Use an ID type that is meaningful, stable, and fits how the Entity is created. If a business identifier meets all requirements, you can consider using it as the domain identity; otherwise, create a separate ID.
 
-**Bước 7: Chọn primary key cho persistence.** Có thể dùng cùng giá trị với domain ID hoặc dùng surrogate key riêng. Giữ unique constraint phù hợp cho các mã nghiệp vụ.
+**Step 7: Choose the primary key for persistence.** You can use the same value as the domain ID or use a separate surrogate key. Keep appropriate unique constraints for business codes.
 
-**Bước 8: Định nghĩa equality và repository.** Entity được so sánh theo identity nào? Repository truy xuất theo domain ID hay cần thêm cách tra cứu bằng business identifier?
+**Step 8: Define equality and repositories.** By which identity is the Entity compared? Does the repository retrieve by domain ID or also need lookup by business identifier?
 
-**Bước 9: Xác định contract tích hợp.** Mã nào được gửi ra ngoài? Namespace và owner của nó là gì? Context nhận cần mapping nào?
+**Step 9: Define integration contracts.** Which codes are sent externally? What are their namespaces and owners? What mapping does the receiving context need?
 
-## 18. Bảng câu hỏi để kiểm tra một lựa chọn ID
+## 18. Checklist of Questions to Evaluate an ID Choice
 
-| Câu hỏi | Điều cần xác nhận |
+| Question | What Needs Confirmation |
 |---|---|
-| Giá trị này có phân biệt được hai Entity cùng loại không? | Quy tắc duy nhất và phạm vi áp dụng |
-| Giá trị có thay đổi trong vòng đời không? | Chính sách thay đổi hoặc giữ ổn định |
-| Ai tạo và quản lý giá trị? | Domain, ứng dụng, database hay hệ thống ngoài |
-| Người dùng nghiệp vụ có cần đọc hoặc trao đổi mã này không? | Có cần business identifier riêng |
-| Mã có thể trùng giữa tenant hoặc nguồn dữ liệu không? | Namespace và chiến lược mapping |
-| Entity cần được tham chiếu trước khi lưu không? | Thời điểm sinh ID |
-| Có cần hợp nhất dữ liệu từ nhiều hệ thống không? | Surrogate/domain ID và bảng ánh xạ |
-| Mã có chứa dữ liệu nhạy cảm hoặc tiết lộ thứ tự không? | Cách công khai và bảo vệ ID |
-| Persistence có cần khóa riêng không? | Mapping domain ID và primary key |
+| Does this value distinguish two Entities of the same type? | Uniqueness rules and applicable scope |
+| Does the value change during the lifecycle? | Change or stability policy |
+| Who generates and manages the value? | Domain, application, database, or external system |
+| Do business users need to read or communicate this code? | Whether a separate business identifier is needed |
+| Can the code collide across tenants or data sources? | Namespace and mapping strategy |
+| Does the Entity need to be referenced before saving? | Timing of ID generation |
+| Does data need to be merged from multiple systems? | Surrogate/domain ID and mapping table |
+| Does the code contain sensitive data or reveal ordering? | Exposure and ID protection approach |
+| Does persistence need a separate key? | Mapping between domain ID and primary key |
 
-Không có một định dạng ID phù hợp với mọi Entity. Một lựa chọn tốt phải trả lời được các câu hỏi này bằng quy tắc rõ ràng.
+No single ID format fits every Entity. A good choice must answer these questions with clear rules.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Mistakes
 
-**Dùng tên làm identity.** Tên có thể trùng hoặc đổi. Hãy dùng một danh tính ổn định và giữ tên như thuộc tính mô tả.
+**Using name as identity.** Names can collide or change. Use a stable identity and keep the name as a descriptive attribute.
 
-**Dùng email hoặc số điện thoại làm identity mà không xét vòng đời.** Những giá trị này có thể đổi hoặc được tái sử dụng. Hãy xác định rõ chúng là identifier tra cứu hay identity thực sự.
+**Using email or phone number as identity without examining the lifecycle.** These values can change or be reused. Clarify whether they are lookup identifiers or true identities.
 
-**Dùng khóa tăng dần của database làm mã nghiệp vụ.** Điều này có thể làm lộ thứ tự tạo và khiến API phụ thuộc vào storage. Chỉ công khai khi đó là quyết định có chủ đích.
+**Using an auto-incrementing database key as a business code.** This can expose creation order and couple APIs to storage. Only expose it when that is an intentional decision.
 
-**Cho rằng UUID tự giải quyết mọi vấn đề identity.** UUID giảm nguy cơ trùng khi tạo phân tán, nhưng không chứng minh hai bản ghi từ hai hệ thống là cùng một người hoặc cùng một sản phẩm.
+**Assuming UUIDs automatically solve all identity problems.** UUIDs reduce collision risk during distributed generation, yet they do not prove two records from two systems represent the same person or product.
 
-**Giả định business identifier luôn duy nhất toàn cục.** Mã có thể chỉ duy nhất theo tenant, chi nhánh, năm hoặc loại chứng từ. Hãy ghi rõ phạm vi.
+**Assuming a business identifier is always globally unique.** Codes may only be unique per tenant, branch, year, or document type. Document the scope explicitly.
 
-**So sánh Entity bằng toàn bộ field.** Một thay đổi trạng thái hoặc địa chỉ không nên biến Entity thành đối tượng khác. Equality cần dựa trên identity theo mô hình.
+**Comparing Entities by all fields.** A change in status or address should not turn an Entity into a different object. Equality must be based on identity per the model.
 
-**Để persistence key rò vào domain interface.** Domain nên dùng `OrderId`; repository adapter chịu trách nhiệm chuyển đổi sang khóa kỹ thuật nếu có.
+**Letting persistence keys leak into domain interfaces.** The domain should use `OrderId`; the repository adapter is responsible for converting to a technical key if one exists.
 
-**Dùng chung ID giữa các Bounded Context mà không có lý do.** Các context có thể có identity riêng cho những khái niệm khác nhau. Hãy trao đổi qua contract và mapping có ý nghĩa.
+**Sharing IDs across Bounded Contexts without reason.** Contexts can have separate identities for distinct concepts. Communicate via meaningful contracts and mappings.
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-Check Exercise
 
-Một nền tảng cho thuê xe quản lý một chiếc xe với các thông tin:
+A car rental platform manages a vehicle with the following information:
 
 ```text
 Database id:  12045
@@ -628,29 +628,29 @@ FleetCode:    HCM-CAR-0082
 ProviderRef:  EXT-VEH-771
 ```
 
-Hãy trả lời:
+Answer the following:
 
-1. Giá trị nào là khóa chính kỹ thuật, giá trị nào là domain identity và giá trị nào là business identifier?
-2. Nếu xe đổi biển số sau khi đăng ký lại, Entity có còn là cùng một xe không? Vì sao?
-3. Nếu xe được chuyển từ chi nhánh HCM sang chi nhánh khác và `FleetCode` thay đổi, identity có nên đổi không?
-4. Nếu hệ thống đối tác cũng có một `VehicleId` dạng UUID, có thể giả định nó trùng với `VehicleId` nội bộ không?
-5. Khi hai công ty hợp nhất dữ liệu và cùng có `FleetCode = CAR-0082`, cần thêm thông tin nào để phân biệt?
-6. Nếu API cho thuê xe nhận `LicensePlate` làm đường dẫn, những rủi ro nào cần xem xét?
+1. Which value is the technical primary key, which is the domain identity, and which are business identifiers?
+2. If the vehicle changes its license plate after re-registration, is the Entity still the same vehicle? Why?
+3. If the vehicle is transferred from the HCM branch to another branch and `FleetCode` changes, should the identity change?
+4. If a partner system also has a UUID `VehicleId`, can we assume it matches our internal `VehicleId`?
+5. When two companies merge data and both have `FleetCode = CAR-0082`, what additional information is needed to distinguish them?
+6. If the car rental API accepts `LicensePlate` in the URL path, what risks need to be considered?
 
-Gợi ý:
+Hints:
 
-| Giá trị | Vai trò có thể có | Lưu ý |
+| Value | Possible Role | Notes |
 |---|---|---|
-| `12045` | Database primary key | Có thể chỉ phục vụ persistence |
-| `9f2c6b8d-...` | Domain identity | Duy trì khi xe đổi biển số hoặc chi nhánh nếu vẫn là cùng Entity |
-| `51A-123.45` | Mã đăng ký/biển số nghiệp vụ | Có thể thay đổi khi đăng ký lại và có quy tắc pháp lý riêng |
-| `HCM-CAR-0082` | Business identifier nội bộ | Phạm vi có thể phụ thuộc chi nhánh hoặc đội xe |
-| `EXT-VEH-771` | Identifier của đối tác | Cần namespace và mapping đến Vehicle nội bộ |
+| `12045` | Database primary key | May serve persistence only |
+| `9f2c6b8d-...` | Domain identity | Maintained when the vehicle changes license plate or branch if it is still the same Entity |
+| `51A-123.45` | Business registration/license plate | Can change upon re-registration and has its own legal rules |
+| `HCM-CAR-0082` | Internal business identifier | Scope may depend on branch or fleet |
+| `EXT-VEH-771` | Partner identifier | Needs namespace and mapping to the internal Vehicle |
 
-Đây là cách phân loại minh họa. Doanh nghiệp cần xác nhận liệu `FleetCode` có phải identity theo quy trình của họ hay chỉ là mã quản lý. Nếu xe được bán và thay thế bằng xe khác có cùng biển số hoặc mã đội xe, đó có thể là hai Entity khác nhau dù một số thuộc tính giống nhau.
+This is an illustrative classification. The business must confirm whether `FleetCode` is an identity in their workflow or merely a management code. If a vehicle is sold and replaced by another vehicle carrying the same license plate or fleet code, those may be two different Entities even though some attributes match.
 
-## Kết luận
+## Conclusion
 
-Danh tính Entity là khái niệm domain giúp nhận diện cùng một đối tượng xuyên suốt vòng đời, ngay cả khi trạng thái và thuộc tính thay đổi. Business identifier giúp con người và quy trình tra cứu, trao đổi về đối tượng. Database primary key giúp database xác định hàng dữ liệu. Ba vai trò có thể dùng chung một giá trị, nhưng cần được phân biệt về ý nghĩa và trách nhiệm.
+Entity identity is a domain concept that identifies the same object throughout its lifecycle, even as state and attributes change. Business identifiers help humans and workflows look up and talk about the object. Database primary keys help the database identify data rows. The three roles can share a value, yet they must be distinguished in meaning and responsibility.
 
-Khi thiết kế, hãy kiểm tra tính duy nhất, phạm vi, độ ổn định, owner và cách sử dụng của từng mã. Chọn domain identity phù hợp với vòng đời Entity, giữ business identifier theo chính sách nghiệp vụ và để persistence layer quyết định cách lưu trữ. Cách phân biệt này giúp mô hình domain ít phụ thuộc vào database, đồng thời hỗ trợ tích hợp và thay đổi hệ thống an toàn hơn.
+When designing, check the uniqueness, scope, stability, owner, and usage of each code. Choose a domain identity that fits the Entity's lifecycle, maintain business identifiers according to business policy, and let the persistence layer decide how to store rows. This separation keeps the domain model less coupled to the database while making system integration and evolution safer.

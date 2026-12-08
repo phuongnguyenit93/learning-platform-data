@@ -1,46 +1,46 @@
-# Tìm đường trên lưới với chướng ngại và luật di chuyển
+# Grid Pathfinding with Obstacles and Movement Rules
 
-Một bản đồ gồm các ô vuông trông có vẻ đơn giản, nhưng bài **tìm đường trên lưới** (*grid pathfinding*) có thể đổi hoàn toàn đáp án khi ta đổi **luật di chuyển**, **giá bước**, **trạng thái tài nguyên** hay **cách xử lý chướng ngại**. Một ô tường có thể bị cấm đi qua, có thể phá đúng k lần, hoặc có thể chỉ chặn trong những thời điểm nhất định. Bước chéo có thể được phép, bị cấm, hoặc chỉ hợp lệ nếu không “cắt góc” qua hai bức tường. Vì vậy, trước khi chọn BFS, Dijkstra hay A*, cần **mô hình hóa chính xác một trạng thái và mọi phép chuyển hợp lệ**.
+A map of square cells looks simple, yet **grid pathfinding** can completely change its answer when you alter **movement rules**, **step prices**, **resource states**, or **obstacle handling**. A wall cell may be impassable, breakable exactly k times, or blocked only at certain times. Diagonal moves may be allowed, forbidden, or valid only when not "cutting a corner" past two walls. Therefore, before picking BFS, Dijkstra, or A*, you must **accurately model a state and every valid transition**.
 
-Bài thuộc nhóm **Tìm kiếm trạng thái**, tập trung vào **Tìm đường trên lưới với chướng ngại và luật di chuyển**. Ta sẽ học cách biến bản đồ thành **đồ thị ngầm**, chứng minh khi nào **BFS** tìm ít bước nhất, phân biệt lưới bốn hướng và tám hướng, kiểm tra **diagonal corner-cutting**, dùng **Dijkstra** khi ô có chi phí khác nhau, dùng **A*** với heuristic tương thích, mở rộng trạng thái khi được phá tối đa k tường, truy vết đường đi và nhận diện “không có đường”. Phần thực hành gồm chương trình **Java 17+ chạy độc lập** với bốn chế độ: BFS bốn hướng, BFS tám hướng có/không cấm cắt góc, Dijkstra theo chi phí ô đích, và BFS có ngân sách vượt tường. Cuối bài có ví dụ chính xác, phân tích độ phức tạp, kiểm thử độc lập và các lỗi phổ biến.
+This lesson belongs to **State-Space Search** and focuses on **Grid Pathfinding with Obstacles and Movement Rules**. We will learn how to turn a map into an **implicit graph**, prove when **BFS** finds the fewest steps, distinguish 4-directional and 8-directional grids, check **diagonal corner-cutting**, use **Dijkstra** when cells have varying costs, use **A\*** with compatible heuristics, augment states when up to k walls may be broken, reconstruct paths, and recognize "no path." The practical section includes a standalone **Java 17+ program** with four modes: 4-directional BFS, 8-directional BFS with/without corner cutting, Dijkstra by destination cell cost, and BFS with a wall-break budget. The lesson concludes with concrete examples, complexity analysis, independent testing, and common mistakes.
 
-**Mục tiêu:** từ mô tả bài toán tự đặt được khóa trạng thái đúng, xác định cạnh chuyển hợp lệ, chọn thuật toán theo loại trọng số, xử lý cạnh góc đúng yêu cầu, dùng mảng visited/dist/parent tương ứng, và giải thích vì sao một đường được trả là **ngắn nhất theo hàm mục tiêu của đề**, không chỉ là một đường bất kỳ.
+**Objectives:** given a problem description, define the exact state key, determine valid transition edges, pick the algorithm matching weight type, handle corners as required, use corresponding visited/dist/parent arrays, and explain why a returned path is **shortest under the problem's objective function**, not merely any path.
 
-## 1. Từ ô vuông sang đồ thị trạng thái
+## 1. From grid cells to a state graph
 
-Cho lưới có R hàng, C cột. Một ô có tọa độ **`(r,c)`**, đánh số **0-based** với `0≤r<R` và `0≤c<C`. Trong bài cơ bản:
+Given a grid with R rows and C columns. A cell has **0-based** coordinates **`(r,c)`** with `0≤r<R` and `0≤c<C`. In the basic setup:
 
-- `S`: ô xuất phát (*start*).
-- `G`: ô đích (*goal*).
-- `.`: ô trống có thể đi.
-- `#`: tường/chướng ngại không thể đi.
-- Các chữ số `1..9`: ô có chi phí **đi vào** bằng số đó trong biến thể địa hình có trọng số.
+- `S`: start cell.
+- `G`: goal cell.
+- `.`: walkable empty cell.
+- `#`: impassable wall/obstacle.
+- Digits `1..9`: cells with **entry cost** equal to that digit in the weighted terrain variant.
 
-Nếu mỗi trạng thái chỉ cần vị trí, đặt **`state=(r,c)`**. Một **cạnh của đồ thị ngầm** từ (r,c) tới (nr,nc) tồn tại khi phép chuyển ấy:
+If each state only needs position, set **`state=(r,c)`**. An **edge of the implicit graph** from (r,c) to (nr,nc) exists when that move:
 
-1. Thuộc **bộ hướng di chuyển** được cho phép.
-2. Không đi ra ngoài lưới.
-3. Có ô đích hợp lệ theo quy tắc tường/tài nguyên.
-4. Thỏa mọi **điều kiện bổ sung**, ví dụ cấm cắt góc, hướng một chiều, khóa/chìa hoặc thời điểm.
+1. Belongs to the **allowed set of movement directions**.
+2. Does not leave the grid.
+3. Has a valid target cell under wall/resource rules.
+4. Satisfies all **additional conditions**, such as no corner cutting, one-way rules, keys/locks, or timing.
 
-**Đồ thị ngầm** nghĩa là không cần xây sẵn danh sách cạnh cho mọi ô: khi xử lý một trạng thái, ta sinh tối đa bốn hoặc tám ô kề theo luật. Điều này tiết kiệm bộ nhớ và làm trực tiếp trên ma trận.
+**Implicit graph** means no upfront edge list is built for all cells: when processing a state, we generate at most four or eight adjacent cells by the rules. This saves memory and operates directly on the matrix.
 
-### Chọn mục tiêu tối ưu trước khi chọn thuật toán
+### Choose the optimization objective before choosing the algorithm
 
-Có nhiều câu hỏi khác nhau:
+Many different questions exist:
 
-- **Ít bước nhất:** mỗi bước hợp lệ có giá **1**, dù đi qua ô nào.
-- **Tổng chi phí nhỏ nhất:** bước vào ô đắt hoặc rẻ tùy trọng số địa hình.
-- **Ít lần phá tường nhất:** chi phí ưu tiên số lần phá, không nhất thiết ít bước.
-- **Ít bước nhất trong giới hạn k lần phá:** tối ưu số bước, nhưng trạng thái cần ghi số lượt phá đã dùng.
-- **Ít thời gian nhất khi có luật quay đầu/đợi đèn:** chi phí phụ thuộc hướng hoặc thời điểm.
-- **Tối ưu đa mục tiêu:** ví dụ ít nguy hiểm nhất, rồi trong các đường ít nguy hiểm chọn ít bước nhất.
+- **Fewest steps:** every valid step costs **1**, regardless of which cell is entered.
+- **Minimum total cost:** entering cells costs more or less depending on terrain weights.
+- **Fewest wall breaks:** cost prioritizes number of breaks, not necessarily fewest steps.
+- **Fewest steps within a budget of k breaks:** optimizes step count, yet state must track breaks used.
+- **Minimum time with turn/traffic-light rules:** cost depends on direction or time.
+- **Multi-objective optimization:** e.g., least danger first, then fewest steps among least-dangerous paths.
 
-Không được mặc định “đường ngắn nhất” luôn là **ít cạnh nhất**. Thuật toán thích hợp phải tối ưu đúng đại lượng đề yêu cầu.
+Never assume "shortest path" always means **fewest edges**. The chosen algorithm must optimize the exact quantity requested.
 
-## 2. Bốn hướng: lưới có bậc tối đa 4
+## 2. Four directions: grids of maximum degree 4
 
-Với di chuyển theo trục, bộ hướng là:
+For axis-aligned movement, the direction set is:
 
 ~~~text
 up:    (-1,  0)
@@ -49,13 +49,13 @@ down:  (+1,  0)
 left:  ( 0, -1)
 ~~~
 
-Từ ô (r,c), một bước thử tới `(r+dr,c+dc)`. Trước khi vào queue, kiểm tra:
+From cell (r,c), a candidate step goes to `(r+dr,c+dc)`. Before enqueuing, check:
 
 **`0≤nr<R ∧ 0≤nc<C ∧ grid[nr][nc]≠'#'`.**
 
-Nếu mỗi bước có chi phí 1, khoảng cách của một đường chính là số bước; **BFS** trả đường ít bước nhất. Không cần kiểm tra “đường chéo cắt góc”, vì không có bước chéo.
+If every step costs 1, path distance is simply step count; **BFS** returns a fewest-step path. No "diagonal corner-cutting" check is needed because diagonal moves do not exist.
 
-Ví dụ lưới mở:
+Open grid example:
 
 ~~~text
 S..
@@ -63,65 +63,65 @@ S..
 ..G
 ~~~
 
-S=(0,0), G=(2,2), cần ít nhất hai bước sang phải và hai bước xuống ⇒ ít nhất **4** bước. BFS tìm được một đường như:
+S=(0,0), G=(2,2), needing at least two steps right and two steps down ⇒ at least **4** steps. BFS finds a path such as:
 
 **`(0,0)→(0,1)→(0,2)→(1,2)→(2,2)`**,
 
-độ dài 4. Có nhiều đường tối ưu khác; thứ tự xét các hướng quyết định **đường cụ thể** được in, không thay đổi khoảng cách tối ưu.
+length 4. Other optimal paths exist; the order of directions decides **which specific path** is printed without changing optimal distance.
 
-### Tại sao BFS đúng?
+### Why is BFS right?
 
-Hàng đợi FIFO duyệt trạng thái theo **số bước không giảm** từ S. Trạng thái ở khoảng cách d chỉ sinh các hàng xóm mới ở khoảng cách d+1. Khi một ô được thăm **lần đầu** trong BFS đơn vị, ta đã tìm được đường ít bước nhất tới ô ấy. Vì vậy đánh dấu visited ngay **khi đưa ô vào queue** là an toàn và ngăn thêm trùng.
+The FIFO queue visits states in **non-decreasing step count** from S. States at distance d only generate new neighbors at distance d+1. When a cell is visited **for the first time** in unit-cost BFS, a fewest-step path to it has already been found. Hence marking visited immediately **upon enqueuing** is safe and prevents duplicate pushes.
 
-Nếu ô đích G được **lấy ra khỏi queue**, dist[G] là số bước nhỏ nhất; có thể kết thúc sớm. Trong BFS đúng với chi phí unit, cũng có thể dừng ngay khi **lần đầu phát hiện** G nếu đã gán dist; chương trình minh họa dùng quy tắc pop để các số đếm expanded dễ theo dõi.
+When goal cell G is **popped from the queue**, dist[G] is the minimum step count; search can stop early. In valid unit-cost BFS, stopping on **first discovery** of G after assigning dist also works; the sample program uses the pop rule so expanded counts are easy to follow.
 
-## 3. Tám hướng: cho phép đi chéo nhưng phải định nghĩa góc
+## 3. Eight directions: diagonals allowed, corners must be defined
 
-Bộ tám hướng gồm bốn hướng thẳng cộng bốn bước chéo:
+The 8-direction set consists of the four cardinal directions plus four diagonals:
 
 ~~~text
 (-1, 0)   (0,+1)   (+1, 0)   (0,-1)
 (-1,+1)   (+1,+1)  (+1,-1)   (-1,-1)
 ~~~
 
-Bước chéo tới `(r+dr,c+dc)` có `|dr|=|dc|=1`.
+A diagonal step to `(r+dr,c+dc)` has `|dr|=|dc|=1`.
 
-**Hai quy tắc khác nhau** cần tách bạch:
+**Two different rules** must be kept separate:
 
-1. **Cho phép cắt góc (corner cutting allowed):** chỉ cần ô đích không phải tường; một bước chéo có thể đi qua “khe góc” của hai ô chặn ở cạnh bên.
-2. **Cấm cắt góc nghiêm ngặt (corner cutting forbidden):** khi đi chéo, **cả hai ô kề theo trục** `(r+dr,c)` và `(r,c+dc)` đều phải đi được. Nếu **một trong hai** là tường, bước chéo ấy không hợp lệ.
+1. **Corner cutting allowed:** only the target cell must not be a wall; a diagonal step can squeeze through the "corner gap" between two side obstacles.
+2. **Corner cutting strictly forbidden:** when moving diagonally, **both axis-adjacent cells** `(r+dr,c)` and `(r,c+dc)` must be open. If **either** is a wall, that diagonal step is invalid.
 
-Cả hai quy tắc đều có thể xuất hiện trong đề bài/game engine; không có quy tắc nào là mặc định phổ quát. Phải đọc nguyên văn luật. Chương trình Java cho phép chọn cả hai để so sánh.
+Both rules appear in problem specs and game engines; neither is universally assumed by default. Read the exact wording of the rules. The Java program lets you toggle both for comparison.
 
-### Ví dụ quyết định: một bước hay không thể đi?
+### Decisive example: one step or unreachable?
 
 ~~~text
 S#
 #G
 ~~~
 
-S=(0,0), G=(1,1), hai ô bên cạnh đều là tường.
+S=(0,0), G=(1,1), both side cells are walls.
 
-- Nếu **cho phép cắt góc**, bước chéo S→G hợp lệ ⇒ khoảng cách **1**.
-- Nếu **cấm cắt góc**, hai ô bên cạnh không đi được ⇒ S hoàn toàn không có lối ra ⇒ **không có đường**.
+- If **corner cutting is allowed**, diagonal S→G is valid ⇒ distance **1**.
+- If **corner cutting is forbidden**, both side cells are blocked ⇒ S has no exit at all ⇒ **no path**.
 
-Đây không phải lỗi BFS: **đồ thị trạng thái đã thay đổi vì quy tắc chuyển khác nhau**.
+This is not a BFS bug: **the state graph changed because the transition rule changed**.
 
-### 4 hướng, 8 hướng và các metric hình học
+### 4 directions, 8 directions, and geometric metrics
 
-Trong **lưới trống** với bước có chi phí 1:
+On an **empty grid** with step cost 1:
 
-- Bốn hướng: khoảng cách **Manhattan** `d₄=|Δr|+|Δc|`.
-- Tám hướng, cho phép chéo giá 1: khoảng cách **Chebyshev** `d₈=max(|Δr|,|Δc|)`.
-- Tám hướng, bước thẳng giá 1 và chéo giá √2: khoảng cách **octile** trên lưới trống là `max(dx,dy)+(√2−1)min(dx,dy)`.
+- 4 directions: **Manhattan** distance `d₄=|Δr|+|Δc|`.
+- 8 directions, diagonal cost 1: **Chebyshev** distance `d₈=max(|Δr|,|Δc|)`.
+- 8 directions, cardinal cost 1 and diagonal cost √2: **octile** distance on an empty grid is `max(dx,dy)+(√2−1)min(dx,dy)`.
 
-**Có tường:** các công thức trong lưới trống thường chỉ còn là **cận dưới** của khoảng cách thật, bởi chướng ngại hạn chế lựa chọn. Khi cấm cắt góc, khoảng cách thực có thể lớn hơn Chebyshev hoặc không đạt được.
+**With walls:** empty-grid formulas generally reduce to **lower bounds** on true distance because obstacles restrict options. When corner cutting is forbidden, true distance can exceed Chebyshev or become unreachable.
 
-**Quan trọng:** nếu bước chéo có giá **√2**, bài là **đường đi có trọng số**: BFS không còn tối ưu tổng chi phí. Cần Dijkstra/A* với trọng số thực sự và heuristic thích hợp. BFS tám hướng trong mã này chủ động quy ước **mọi bước, kể cả chéo, có giá đúng 1**.
+**Important:** if diagonal steps cost **√2**, the problem is **weighted pathfinding**: BFS no longer optimizes total cost. Use Dijkstra/A* with real weights and a suitable heuristic. Eight-directional BFS in this code explicitly defines **every step, including diagonals, to cost exactly 1**.
 
-## 4. Tường và đường vòng: heuristic không phải đáp án
+## 4. Walls and detours: a heuristic is not the answer
 
-Xét:
+Consider:
 
 ~~~text
 S..#G
@@ -129,7 +129,7 @@ S..#G
 .....
 ~~~
 
-Nếu đi bốn hướng, từ S=(0,0) đến G=(0,4), khoảng cách Manhattan bằng 4. Nhưng tường tại cột 3, hàng 0 và 1 buộc đường đi vòng xuống hàng 2:
+Moving in 4 directions from S=(0,0) to G=(0,4), Manhattan distance is 4. Yet walls at column 3 in rows 0 and 1 force a detour down to row 2:
 
 ~~~text
 (0,0) -> (0,1) -> (0,2) -> (1,2)
@@ -137,18 +137,18 @@ Nếu đi bốn hướng, từ S=(0,0) đến G=(0,4), khoảng cách Manhattan 
       -> (1,4) -> (0,4)
 ~~~
 
-Đường này có **8** bước, và BFS xác nhận không có đường ngắn hơn. Manhattan **4 không phải** khoảng cách thực 8; nó là lower bound có thể dùng trong A*.
+This path takes **8** steps, and BFS confirms no shorter path exists. Manhattan **4 is not** the true distance 8; it is a lower bound usable in A*.
 
-Một heuristic như Manhattan có giá trị để **sắp thứ tự ưu tiên**, nhưng không thể thay thế việc kiểm tra chướng ngại và sinh cạnh đi được.
+A heuristic like Manhattan is valuable for **priority ordering**, never a substitute for checking obstacles and generating walkable edges.
 
-## 5. BFS bốn/tám hướng: triển khai chuẩn
+## 5. 4/8-directional BFS: standard implementation
 
-Dữ liệu chính:
+Core data:
 
-- `dist[r][c]`: số bước nhỏ nhất đã tìm tới ô; ban đầu **−1** nghĩa là chưa thăm.
-- `parentR[r][c], parentC[r][c]`: tọa độ ô đi trước trên đường tìm được.
-- Queue FIFO chứa các tọa độ mới được khám phá.
-- Mảng `dirs` chứa bốn hoặc tám độ lệch tọa độ.
+- `dist[r][c]`: fewest steps found to cell; initially **−1** meaning unvisited.
+- `parentR[r][c], parentC[r][c]`: coordinates of the predecessor cell on the discovered path.
+- FIFO queue holding newly discovered coordinates.
+- `dirs` array holding 4 or 8 coordinate offsets.
 
 Pseudocode:
 
@@ -179,226 +179,226 @@ while queue is not empty:
 return unreachable
 ~~~
 
-Khi **không có đường**, queue rỗng mà chưa gặp G. Trả một ký hiệu rõ ràng như **distance = −1** và path rỗng, thay vì trả Manhattan hoặc số bước tạm từ ô gần nhất.
+When **no path exists**, the queue empties without seeing G. Return a clear marker such as **distance = −1** and an empty path, never Manhattan or temporary steps to a nearest cell.
 
-### Tại sao parent đủ để dựng đường?
+### Why is parent enough to reconstruct a path?
 
-Mỗi ô v được đưa vào queue lần đầu bởi một ô u đã có dist. Lưu `parent[v]=u`; nếu v≠S, lặp từ G về parent cho tới S rồi đảo thứ tự. Mỗi bước parent giảm dist đúng 1, nên không tạo chu trình parent và số cạnh trong path bằng dist[G].
+Each cell v is first added to the queue by a cell u that already has a dist. Store `parent[v]=u`; if v≠S, loop from G to parent until S and reverse the order. Each parent step decreases dist by 1, so parent pointers form no cycles and path edge count equals dist[G].
 
-**Chỉ một đường tối ưu** được chọn khi có nhiều cách đi; yêu cầu đếm mọi đường ngắn nhất cần thêm DP/counting trên DAG các lớp BFS, không thể suy số lượng từ một parent duy nhất.
+**Only one optimal path** is chosen when multiple routes exist; counting all shortest paths requires DP/counting over the BFS layer DAG rather than reading a single parent pointer.
 
-## 6. Ô địa hình có chi phí khác nhau: phải dùng Dijkstra
+## 6. Varying terrain cell costs: must use Dijkstra
 
-Trong nhiều game/bản đồ, đi vào ô cát mất 5, đi vào ô bằng phẳng mất 1. Bài toán lúc này tối ưu **tổng chi phí**, không phải số bước. Nếu dùng queue FIFO và visited khi lần đầu gặp ô, BFS có thể giữ một đường có ít bước nhưng **đắt hơn** một đường dài hơn.
+In many games/maps, stepping onto sand costs 5 while flat ground costs 1. The problem now minimizes **total cost**, not step count. Using a FIFO queue and visited-on-first-sight BFS can pick a path with fewer steps that is **more expensive** than a longer route.
 
-Ví dụ:
+Example:
 
 ~~~text
 S91G
 1111
 ~~~
 
-Quy ước:
+Convention:
 
-- `S` có chi phí khởi tạo **0** (không trả tiền để đứng sẵn ở nguồn).
-- Bước **đi vào** ô chữ số 1..9 có chi phí bằng chữ số.
-- Bước đi vào `.` hoặc `G` có chi phí 1.
-- `#` không được đi qua.
-- Chỉ đi **bốn hướng**.
+- `S` has initial cost **0** (no charge for starting at source).
+- Stepping **into** a digit cell 1..9 costs that digit.
+- Stepping into `.` or `G` costs 1.
+- `#` is impassable.
+- Only **4-directional** moves.
 
-Đường theo hàng trên cùng có ba bước:
+The top-row path takes three steps:
 
-`S→9→1→G`, chi phí **9+1+1=11**.
+`S→9→1→G`, cost **9+1+1=11**.
 
-Nhưng đường vòng có năm bước:
+Yet the five-step detour:
 
 **`(0,0)→(1,0)→(1,1)→(1,2)→(0,2)→(0,3)`**,
 
-chi phí **1+1+1+1+1=5**.
+costs **1+1+1+1+1=5**.
 
-Vậy câu trả lời đúng là **min total cost=5**, dù đường tối ưu có **nhiều bước hơn** đường thẳng.
+Hence the right answer is **min total cost=5**, even though the optimal path takes **more steps** than the straight route.
 
-### Dijkstra trên lưới
+### Dijkstra on a grid
 
-Với mọi chi phí cạnh **không âm**, Dijkstra dùng priority queue ưu tiên **`dist` nhỏ nhất**:
+When all edge costs are **non-negative**, Dijkstra uses a priority queue prioritizing **smallest `dist`**:
 
-1. Khởi tạo `dist[S]=0`, ô khác +∞.
-2. Pop ô có chi phí tạm nhỏ nhất, bỏ entry cũ/stale.
-3. Khi ô được pop lần đầu với chi phí tốt nhất, có thể đánh dấu **settled/closed**.
-4. Với mỗi bước hợp lệ tới v, thử `newCost=dist[u]+enterCost(v)`.
-5. Nếu nhỏ hơn dist[v], cập nhật và lưu parent rồi thêm entry mới vào queue.
-6. Dừng khi G được pop ở chi phí tối ưu.
+1. Initialize `dist[S]=0`, others +∞.
+2. Pop cell with smallest tentative cost, skipping stale entries.
+3. When a cell is first popped at its best cost, mark it **settled/closed**.
+4. For each valid step to v, try `newCost=dist[u]+enterCost(v)`.
+5. If smaller than dist[v], update, save parent, and push a new entry onto the queue.
+6. Stop when G is popped at optimal cost.
 
-Bởi các chi phí 1..9 đều dương, Dijkstra bảo đảm đường đầu tiên được chốt tới G là đường tổng chi phí nhỏ nhất. Trên lưới R×C, mỗi ô tối đa bốn hàng xóm ⇒ thời gian `O(RC log(RC))` và bộ nhớ `O(RC)` cho phiên bản priority queue thông thường.
+Because costs 1..9 are all positive, Dijkstra guarantees the first settled path to G has minimum total cost. On an R×C grid, each cell has at most four neighbors ⇒ `O(RC log(RC))` time and `O(RC)` space for a standard priority-queue implementation.
 
-### Khi nào chọn thuật toán khác?
+### When to choose a different algorithm?
 
-- Mọi cạnh giá **1**: BFS đạt `O(V+E)`.
-- Mọi cạnh giá **0 hoặc 1**: **0–1 BFS** dùng deque, đẩy trước cạnh 0 và đẩy cuối cạnh 1, thường đạt `O(V+E)`.
-- Cạnh có giá không âm bất kỳ: **Dijkstra**, hoặc A* nếu có heuristic admissible/consistent và xử lý đúng.
-- Có giá âm: Dijkstra **không** còn được bảo đảm đúng; phải phân tích loại bài, chu trình âm và dùng phương pháp phù hợp.
-- Bài tối ưu nhiều tiêu chí: phải định nghĩa thứ tự ưu tiên và trọng số, có thể dùng state mở rộng hoặc một thuật toán đa mục tiêu.
+- All edges cost **1**: BFS achieves `O(V+E)`.
+- All edges cost **0 or 1**: **0–1 BFS** with a deque, pushing 0-edges to front and 1-edges to back, typically achieves `O(V+E)`.
+- Arbitrary non-negative edge costs: **Dijkstra**, or A* if an admissible/consistent heuristic exists and is handled properly.
+- Negative costs exist: Dijkstra is **no longer** guaranteed right; analyze problem type and negative cycles and choose an appropriate method.
+- Multi-criteria optimization: must define priority order and weights, potentially using augmented states or a multi-objective algorithm.
 
-**Không cộng chiều dài hình học của đường thay cho quy tắc enterCost.** Nếu đề nói trả chi phí rời ô, hoặc phí theo cạnh thay vì ô đến, phải thay công thức cộng đúng.
+**Do not add geometric path length instead of the enterCost rule.** If the spec charges on leaving a cell or charges per edge rather than destination cell, adjust the addition formula accordingly.
 
-## 7. A* trên lưới: tối ưu nếu heuristic hợp lệ
+## 7. A* on a grid: optimal with a valid heuristic
 
-A* lưu:
+A* maintains:
 
-**`g(s)` = chi phí đã biết từ start đến s**,  
-**`h(s)` = cận dưới ước lượng chi phí còn lại tới goal**,  
+**`g(s)` = known cost from start to s**,  
+**`h(s)` = estimated lower bound on remaining cost to goal**,  
 **`f(s)=g(s)+h(s)`**.
 
-Priority queue ưu tiên f nhỏ nhất; giống Dijkstra nhưng tận dụng thông tin đích. Nếu **h=0**, A* trở về Dijkstra trong mô hình thông thường.
+The priority queue prefers smallest f; like Dijkstra, yet exploits goal information. When **h=0**, A* reduces to Dijkstra in standard models.
 
-### Heuristic theo luật chuyển
+### Heuristics by movement rule
 
-| Luật di chuyển | Heuristic cận dưới thường dùng |
+| Movement rule | Common lower-bound heuristic |
 |---|---|
-| Bốn hướng, mỗi bước giá 1 | `Manhattan=|Δr|+|Δc|` |
-| Tám hướng, mọi bước giá 1 | `Chebyshev=max(|Δr|,|Δc|)` |
-| Tám hướng, bước thẳng 1, chéo √2 | `Octile=max(dx,dy)+(√2−1)min(dx,dy)` |
-| Bốn hướng, mỗi bước vào ô có giá ít nhất m≥0 | `m·Manhattan` |
-| Tám hướng có giá ít nhất m cho mỗi bước | `m·Chebyshev` |
-| Có cổng teleport chi phí rất rẻ, luật đặc biệt | Cần chứng minh cận khác; `h=0` luôn an toàn nếu chi phí còn lại không âm |
+| 4 directions, every step costs 1 | `Manhattan=|Δr|+|Δc|` |
+| 8 directions, every step costs 1 | `Chebyshev=max(|Δr|,|Δc|)` |
+| 8 directions, cardinal 1, diagonal √2 | `Octile=max(dx,dy)+(√2−1)min(dx,dy)` |
+| 4 directions, every entered cell costs at least m≥0 | `m·Manhattan` |
+| 8 directions, every step costs at least m | `m·Chebyshev` |
+| Cheap teleports or special rules | Needs separate bound proof; `h=0` is always safe if remaining costs are non-negative |
 
-Các công thức phải được xét lại nếu luật đổi: bước chéo giá 1 khiến Manhattan **đánh giá quá cao** chi phí từ (0,0) tới (1,1) là 2 trong khi chỉ cần 1 bước. Heuristic quá cao không thể dùng làm chứng nhận tối ưu A*.
+Formulas must be re-evaluated if rules change: cost-1 diagonals make Manhattan **overestimate** (0,0) to (1,1) as 2 when only 1 step is needed. An overestimating heuristic cannot serve as an A* optimality certificate.
 
-### Admissible và consistent
+### Admissible and consistent
 
-**Admissible:** `h(s)≤h*(s)`, không bao giờ lớn hơn chi phí tối ưu thật còn lại.
+**Admissible:** `h(s)≤h*(s)`, never exceeding true optimal remaining cost.
 
-**Consistent:** với mỗi phép chuyển u→v có chi phí c, **`h(u)≤c(u,v)+h(v)`**, và `h(goal)=0`.
+**Consistent:** for every transition u→v with cost c, **`h(u)≤c(u,v)+h(v)`**, and `h(goal)=0`.
 
-Heuristic consistent đảm bảo f không giảm dọc theo đường đi; khi một state được pop ở g tốt nhất, có thể **closed** vĩnh viễn. Manhattan trên lưới bốn hướng giá 1 vừa admissible vừa consistent; cấm một số bước vì tường không phá các bất đẳng thức trên cạnh **còn hợp lệ**.
+A consistent heuristic ensures f never decreases along a path; when a state is popped at its best g, it can be permanently **closed**. Manhattan on 4-directional unit-cost grids is both admissible and consistent; blocking some steps with walls cannot break the inequality on edges **remaining valid**.
 
-Nếu heuristic chỉ admissible nhưng **không consistent**, A* dạng graph search cần cho phép **reopen** khi tìm đường mới có g tốt hơn tới một state đã closed. Bản Dijkstra Java trong bài dùng h=0, không có bất cập này.
+If a heuristic is admissible yet **inconsistent**, graph-search A* must allow **reopening** when a new path achieves a better g to a closed state. Java's Dijkstra here uses h=0, avoiding this issue.
 
-### Với được phá k tường, heuristic nào?
+### When breaking up to k walls, which heuristic?
 
-Nếu vẫn chỉ đi bốn hướng, mỗi bước tiêu tốn 1, ngay cả khi có thể vượt tường một số lần thì **Manhattan vẫn là cận dưới**: mọi đường vẫn phải thay đủ tọa độ. Heuristic “khoảng cách BFS trên bản đồ chưa cho phá tường” có thể là **cận trên hoặc vô hạn** so với đường có quyền vượt tường, nên không được dùng làm lower bound nếu chưa chứng minh.
+If moves are still 4-directional and cost 1 each, even with wall-breaking privileges **Manhattan remains a lower bound**: every path must still change coordinates by the full difference. A heuristic of "BFS distance on the grid without wall breaking" can be an **upper bound or infinite** relative to paths allowed to break walls, so never use it as a lower bound without proof.
 
-## 8. Vượt tối đa k tường: phải mở rộng trạng thái
+## 8. Breaking up to k walls: the state must be augmented
 
-Cho phép một người đi qua tối đa k ô tường trong cả hành trình, với chi phí **một lượt tài nguyên** mỗi lần **bước vào ô `#`**. Mọi bước bốn hướng tiêu tốn **1 đơn vị thời gian**, dù vào tường hay ô trống.
+Allow an agent to pass through at most k wall cells over the entire journey, spending **one resource unit** each time it **steps into a `#` cell**. Every 4-directional step consumes **1 time unit**, whether entering a wall or an empty cell.
 
-Một trạng thái chỉ là `(r,c)` không còn đủ: hai đường cùng tới ô (r,c) nhưng đã tiêu tốn số lượt vượt tường khác nhau có **các khả năng đi tiếp khác nhau**.
+A state of `(r,c)` alone is no longer enough: two paths reaching cell (r,c) having spent different numbers of wall breaks have **different future capabilities**.
 
-Ta cần:
+We need:
 
 **`state=(r,c,used)`**,
 
-với `used` là số lượt vượt tường đã tiêu hao, `0≤used≤k`.
+where `used` is the number of wall breaks spent so far, `0≤used≤k`.
 
-Khi từ (r,c,used) sang (nr,nc):
+When stepping from (r,c,used) to (nr,nc):
 
-- Nếu ô kế là `.`, `S`, `G` hoặc ô số: `newUsed=used`.
-- Nếu ô kế là `#`: `newUsed=used+1`.
-- Bỏ bước nếu `newUsed>k`.
-- Chi phí mỗi bước vẫn =1, nên **BFS trên không gian trạng thái mở rộng** tìm ít bước nhất.
+- If next cell is `.`, `S`, `G`, or a digit: `newUsed=used`.
+- If next cell is `#`: `newUsed=used+1`.
+- Skip step if `newUsed>k`.
+- Every step still costs 1, so **BFS on the augmented state space** finds the fewest steps.
 
-### Ví dụ dễ thấy
+### Obvious examples
 
 ~~~text
 S#G
 ~~~
 
-- `k=0`: không thể qua ô tường, kết quả **−1**.
-- `k=1`: đi S→#→G, **2 bước**, đã dùng 1 lượt.
+- `k=0`: cannot cross the wall cell, result **−1**.
+- `k=1`: go S→#→G, **2 steps**, 1 break used.
 
-Với:
+With:
 
 ~~~text
 S##G
 ~~~
 
-- `k=1`: không thể đi xuyên cả hai tường trên lưới một hàng.
-- `k=2`: đường S→#→#→G, **3 bước**, đã dùng 2 lượt.
+- `k=1`: cannot cross both walls on a single-row grid.
+- `k=2`: path S→#→#→G, **3 steps**, 2 breaks used.
 
-### Vì sao visited phải có chiều thứ ba?
+### Why must visited have a third dimension?
 
-Giả sử cùng ô x được tới qua:
+Suppose cell x is reached via:
 
-- `state₁=(x,used=0)` sau 6 bước.
-- `state₂=(x,used=1)` sau 4 bước.
+- `state₁=(x,used=0)` in 6 steps.
+- `state₂=(x,used=1)` in 4 steps.
 
-State₂ tới sớm hơn nhưng có ít tài nguyên hơn. Không thể bỏ state₁ chỉ vì tọa độ x đã thăm: khi về sau có tường cần vượt, state₁ có thể hoàn thành còn state₂ thì không.
+State₂ arrives earlier yet has less resource left. We cannot skip state₁ merely because coordinate x was visited: if a wall needs crossing later, state₁ can complete the trip while state₂ cannot.
 
-Do đó mảng đúng là:
+Thus the right array is:
 
-**`visited[r][c][used]`**, và parent phải lưu **toàn bộ state trước đó**, không chỉ (r,c).
+**`visited[r][c][used]`**, and parent must store the **full previous state**, not just (r,c).
 
-BFS đánh dấu mỗi bộ ba khi enqueue. Không gian tối đa **`R·C·(k+1)` trạng thái**, nên thời gian và bộ nhớ **`O(RC(k+1))`** với bốn hướng. Trên bản đồ lớn, k có thể làm tăng nhu cầu RAM rất mạnh.
+BFS marks each triple on enqueue. Maximum space is **`R·C·(k+1)` states**, giving **`O(RC(k+1))`** time and memory for 4 directions. On large maps, k can sharply increase RAM usage.
 
-### Cắt k về số tường
+### Capping k at the wall count
 
-Nếu có W ô tường và chỉ cần **một đường ngắn nhất**, có thể xét `effectiveK=min(k,W)`. Một đường ngắn nhất theo số bước **không cần lặp lại một tọa độ** (nếu lặp, bỏ chu trình rút ngắn đường), nên không thể bước vào nhiều hơn W ô tường khác nhau trên một đường tối ưu. Việc giảm chiều k như vậy vẫn bảo toàn đáp án.
+If there are W wall cells and only **one shortest path** is needed, one can set `effectiveK=min(k,W)`. A shortest path by step count **never needs to repeat a coordinate** (if it does, removing the cycle shortens the path), so it cannot enter more than W distinct wall cells on an optimal path. Capping k this way preserves the answer.
 
-**Ngữ nghĩa chính xác của mã:** một lượt tài nguyên bị trừ **mỗi lần bước vào ô tường**, không mô hình hóa việc tường bị phá **vĩnh viễn cho mọi lần qua về sau**. Với đường ngắn nhất không chu trình, khác biệt thường không làm đổi đáp án; nhưng nếu đề yêu cầu trạng thái phá tường tồn tại vĩnh viễn để dùng lại hoặc có nhiều tác nhân đi qua, phải mô hình hóa thêm **tập tường đã phá**, không được tự đồng nhất hai bài toán.
+**Exact semantics of the code:** one resource unit is deducted **each time a wall cell is entered**, not modeling a wall becoming **permanently broken for all future passes**. For cycle-free shortest paths, this distinction usually does not alter the answer; yet if a problem specifies permanently demolished walls reusable later or multiple agents passing through, you must model the **set of broken walls**, never equating the two problems.
 
-### Có thể ưu tiên đường ít phá tường hơn trong các đường ít bước không?
+### Can we prefer fewer wall breaks among fewest-step paths?
 
-BFS với queue FIFO bảo đảm **số bước nhỏ nhất**. Nếu yêu cầu phụ “trong số các đường ít bước nhất, phá ít tường nhất”, cần thêm tiêu chí giải hòa hoặc xử lý tối ưu theo cặp **(steps,breaks)**. Không được suy rằng state goal đầu tiên được pop luôn dùng ít lượt phá nhất trong tất cả các đường cùng số bước; nó phụ thuộc thứ tự duyệt.
+FIFO BFS guarantees **minimum step count**. For a secondary objective "among fewest-step paths, break the fewest walls," you must add a tie-breaker or optimize the pair **(steps,breaks)**. Do not assume the first popped goal state always breaks the fewest walls among all equal-step paths; that depends on traversal order.
 
-## 9. Khi state còn phải chứa nhiều thông tin hơn
+## 9. When states must hold even more information
 
-Mở rộng state là nguyên tắc tổng quát, không chỉ dùng cho k tường.
+State augmentation is a general principle, not limited to k walls.
 
-| Luật chuyển | State phù hợp | Lý do không thể chỉ dùng vị trí |
+| Transition rule | Appropriate state | Why position alone fails |
 |---|---|---|
-| Đi theo ô trống cố định | `(r,c)` | Chi phí tương lai chỉ phụ thuộc vị trí |
-| Phá tối đa k tường | `(r,c,used)` | Ngân sách còn lại ảnh hưởng đường sau |
-| Chìa khóa/mở cửa | `(r,c,keyMask)` | Cửa đi qua được hay không phụ thuộc chìa đang có |
-| Phí rẽ trái/rẽ phải | `(r,c,direction)` | Chi phí quay phụ thuộc hướng vừa đến |
-| Bản đồ thay đổi theo chu kỳ p | `(r,c,time mod p)` | Cùng ô nhưng thời điểm khác nhau cho lối khác |
-| Có quyền dịch chuyển một lần | `(r,c,usedTeleport)` | Quyền còn hay hết ảnh hưởng trạng thái sau |
-| Tối đa b lần dùng nhiên liệu | `(r,c,fuel)` | Tài nguyên phụ thuộc lịch sử |
-| Hai nhân vật cùng di chuyển | `(r1,c1,r2,c2,...)` | Luật va chạm/vị trí người thứ hai quan trọng |
+| Walk fixed empty cells | `(r,c)` | Future costs depend only on position |
+| Break at most k walls | `(r,c,used)` | Remaining budget affects later paths |
+| Keys / unlocking doors | `(r,c,keyMask)` | Door passage depends on held keys |
+| Left/right turn penalties | `(r,c,direction)` | Turn cost depends on arrival direction |
+| Map changing with period p | `(r,c,time mod p)` | Same cell at different phases allows different moves |
+| One-time teleport ability | `(r,c,usedTeleport)` | Remaining ability affects future states |
+| At most b fuel uses | `(r,c,fuel)` | Resource depends on history |
+| Two characters moving together | `(r1,c1,r2,c2,...)` | Collision / second agent's position matters |
 
-Một **state hợp lệ** phải chứa đủ thông tin sao cho: **các phép chuyển và chi phí tương lai chỉ phụ thuộc state hiện tại**, không phụ thuộc lịch sử ngoài phần đã mã hóa. Đây là điều kiện thực tế để visited/bestDistance có nghĩa đúng.
+A **valid state** must hold enough information so that **future transitions and costs depend solely on the current state**, not on unencoded history. This is the practical condition for visited/bestDistance to remain meaningful.
 
-### Ví dụ tính phí đổi hướng
+### Example: turn penalties
 
-Nếu tiếp tục cùng hướng tốn 1, nhưng đổi hướng tốn thêm 5, hai đường tới cùng ô nhưng có hướng đến khác nhau có thể cho chi phí tiếp theo khác. Dijkstra chỉ lưu `dist[r][c]` sẽ loại mất một hướng tốt trong tương lai. Phải dùng `dist[r][c][direction]` và khởi tạo hướng “chưa có” tại S hoặc thêm state đặc biệt.
+If continuing straight costs 1 while turning costs an extra 5, two paths arriving at the same cell from different directions have different continuation costs. Dijkstra storing only `dist[r][c]` can discard a better future orientation. Use `dist[r][c][direction]` and initialize an "unset" direction at S or add a special initial state.
 
-### Ví dụ chướng ngại di động
+### Example: moving obstacles
 
-Nếu ô bị chặn tại các thời điểm khác nhau, đi từ (r,c) tới ô kế có thể hợp lệ ở t=2 nhưng không ở t=3. Nếu chu kỳ p, gói state theo `t mod p`; nếu cần **đợi tại chỗ**, thêm một phép chuyển `(r,c,t)→(r,c,t+1)` với chi phí thời gian tương ứng. Tránh mô hình hóa t nguyên mãi nếu có thể chứng minh tính chu kỳ và thu gọn.
+If cells are blocked at varying times, stepping from (r,c) to a neighbor may be valid at t=2 yet invalid at t=3. With period p, wrap state by `t mod p`; if **waiting in place** is allowed, add a wait edge `(r,c,t)→(r,c,t+1)` with its time cost. Avoid modeling unbounded integer t if periodicity can be proven and folded.
 
-## 10. Phân biệt BFS, 0–1 BFS, Dijkstra và A* trong một bảng
+## 10. Distinguishing BFS, 0–1 BFS, Dijkstra, and A* in one table
 
-| Đặc điểm đề bài | Thuật toán thường chọn | Vì sao |
+| Problem characteristic | Typical algorithm | Why |
 |---|---|---|
-| Mọi bước bằng 1, không tài nguyên | **BFS** | Queue theo số bước, O(V+E) |
-| Mọi bước bằng 1, có trạng thái tài nguyên hữu hạn | **BFS trên state mở rộng** | Mọi chuyển vẫn chi phí 1 |
-| Mỗi chuyển giá 0 hoặc 1 | **0–1 BFS** | Deque ưu tiên cạnh giá 0 |
-| Mỗi chuyển có giá không âm | **Dijkstra** | Pop theo chi phí thật nhỏ nhất |
-| Có heuristic admissible và phù hợp | **A\*** | Ưu tiên g+h, có thể mở ít trạng thái hơn |
-| Cần đi tới nhiều đích gần nhất từ nhiều nguồn | **Multi-source BFS/Dijkstra** | Đưa nhiều nguồn vào queue/PQ ban đầu |
-| Có cạnh âm | Phân tích Bellman–Ford/biến thể thích hợp | Dijkstra không bảo đảm đúng |
-| Chỉ hỏi có đường, không cần tối ưu | BFS/DFS | Reachability không nhất thiết cần PQ |
-| Bản đồ/luật thay đổi liên tục | Cần tính lại hoặc dùng thuật toán dynamic/path planning | Tiền xử lý cũ có thể hết hiệu lực |
+| All steps cost 1, no resources | **BFS** | Queue by step count, O(V+E) |
+| All steps cost 1, finite resource state | **BFS on augmented state** | Every transition still costs 1 |
+| Every transition costs 0 or 1 | **0–1 BFS** | Deque prioritizes 0-cost edges |
+| Every transition has non-negative cost | **Dijkstra** | Pops by smallest true cost |
+| Valid admissible heuristic exists | **A\*** | Prioritizes g+h, can expand fewer states |
+| Need nearest targets from multiple sources | **Multi-source BFS/Dijkstra** | Seed multiple sources into initial queue/PQ |
+| Negative edges exist | Analyze Bellman–Ford / suitable variant | Dijkstra no longer guaranteed right |
+| Only asking reachability, no optimization | BFS/DFS | Reachability doesn't require PQ |
+| Map/rules change continuously | Recompute or use dynamic path planning | Prior precomputation may expire |
 
-**Không chọn thuật toán theo “grid” hay “graph” một cách máy móc**: lưới chỉ là cách mã hóa trạng thái. Điều quyết định là **luật chuyển, chi phí và ràng buộc**.
+**Do not choose an algorithm mechanically by "grid" vs. "graph"**: a grid is simply a state encoding. What decides the algorithm is **transition rules, costs, and constraints**.
 
-## 11. Java 17+ hoàn chỉnh: bốn chế độ tìm đường
+## 11. Complete Java 17+: four pathfinding modes
 
-Chương trình minh họa dùng một **bản đồ tĩnh**. Nó kiểm tra:
+The demo uses a **static map**. It checks:
 
-- Lưới không rỗng, **hình chữ nhật**, mọi hàng cùng độ dài.
-- Đúng một `S` và đúng một `G`; hai ký tự đại diện hai ô khác nhau.
-- Chỉ nhận `S`, `G`, `.`, `#` và chữ số `1..9`.
-- Chỉ số tọa độ 0-based.
-- Không đi ra khỏi lưới.
-- Bản đồ được coi là tĩnh; các thuật toán **không chỉnh sửa ô tường**.
-- Trong BFS unit-cost, chữ số là **ô đi được, vẫn giá một bước**.
-- Trong Dijkstra, chi phí bước vào ô số bằng số đó; bước vào `.` hoặc `G` là 1; chi phí bắt đầu tại S là 0.
-- Trong BFS phá tường, **bước vào một ô `#`** tiêu tốn một lượt phá và **một bước thời gian**. Với ngân sách k≥0, chương trình trả ít bước nhất trong mọi đường dùng không quá k lượt.
-- Khi không có đường, `distance/cost=-1` và `path=[]`. Với BFS phá tường, `broken=-1` khi không có lời giải.
+- Non-empty, **rectangular** grid, all rows equal length.
+- Exactly one `S` and one `G`; the two symbols occupy distinct cells.
+- Accepts only `S`, `G`, `.`, `#`, and digits `1..9`.
+- 0-based coordinates.
+- Never steps out of bounds.
+- Map is static; algorithms **never mutate wall cells**.
+- In unit-cost BFS, digits are **walkable cells costing one step**.
+- In Dijkstra, entering a digit cell costs that digit; entering `.` or `G` costs 1; starting cost at S is 0.
+- In wall-break BFS, **stepping into a `#` cell** spends one break and **one unit of time**. Given budget k≥0, returns fewest steps among all paths using at most k breaks.
+- When unreachable, `distance/cost=-1` and `path=[]`. In wall-break BFS, `broken=-1` when no solution exists.
 
-Mỗi kết quả in **expanded**, là số trạng thái thực sự được lấy khỏi queue/PQ và xử lý; nó **không** phải tổng số đỉnh có trong bản đồ, cũng không phải số bước của đường. Con số này phụ thuộc thứ tự hướng và quy tắc tie-break của priority queue.
+Each result prints `expanded`, the number of states actually popped from the queue/PQ and processed; it is **not** total grid vertices nor path length. This number depends on direction order and priority-queue tie-breaking.
 
-### Mã nguồn: `GridPathRulesDemo.java`
+### Source code: `GridPathRulesDemo.java`
 
 ~~~java
 import java.util.ArrayDeque;
@@ -768,14 +768,14 @@ public final class GridPathRulesDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng **JDK 17 trở lên**:
+Compile/run with **JDK 17 or newer**:
 
 ~~~bash
 javac GridPathRulesDemo.java
 java GridPathRulesDemo
 ~~~
 
-**Stdout chính xác** với thứ tự hướng và tie-break như trong mã:
+**Exact stdout** with the direction ordering and tie-breaking in the code:
 
 ~~~text
 Open 4: distance=4, path=[(0,0), (0,1), (0,2), (1,2), (2,2)], expanded=9
@@ -790,233 +790,233 @@ Break K=1: distance=2, broken=1, path=[(0,0), (0,1), (0,2)], expanded=3
 Break K=2: distance=3, broken=2, path=[(0,0), (0,1), (0,2), (0,3)], expanded=5
 ~~~
 
-### Giải thích từng nhóm output
+### Explaining each output group
 
-**Open 4 vs Open 8.** Cùng lưới trống 3×3, đi bốn hướng cần 4 bước; đi tám hướng với giá chéo bằng 1 chỉ cần 2 bước chéo. Trong BFS tám hướng, số `expanded=9` vẫn có thể bằng số ô của cả lưới vì thứ tự khám phá/tie của FIFO, dù đường tối ưu ngắn; không nên đồng nhất “độ dài đường” và “số trạng thái mở rộng”.
+**Open 4 vs Open 8.** On the same 3×3 open grid, 4 directions need 4 steps; 8 directions with diagonal cost 1 need only 2 diagonal steps. In 8-directional BFS, `expanded=9` can still equal the total number of cells due to FIFO exploration order/ties despite the short optimal path; do not equate "path length" with "expanded state count."
 
-**Corner allowed vs Corner forbidden.** Hai cấu hình có cùng S và G nhưng **khác đồ thị chuyển trạng thái**. Với corner cutting allowed, đi chéo thẳng qua góc được một bước. Với quy tắc nghiêm ngặt, cả hai ô cạnh bên là tường nên không thể đi: −1.
+**Corner allowed vs Corner forbidden.** Two setups with identical S and G yet **different state transition graphs**. With corner cutting allowed, stepping diagonally across the corner takes one step. Under the strict rule, both side cells are walls so no move is possible: −1.
 
-**Detour 4.** Tường buộc đi vòng xuống hàng 2, đường in có 8 bước. Manhattan S→G chỉ bằng 4 và không phải đáp án nếu có tường.
+**Detour 4.** Walls force a detour down to row 2, giving an 8-step printed path. Manhattan S→G is only 4 and is not the answer when walls exist.
 
-**Blocked 4.** G bị cách ly bởi tường trong lưới bốn hướng, không có đường; path rỗng, không bịa một đường đi “gần goal”.
+**Blocked 4.** G is walled off in 4-directional movement, unreachable; path is empty rather than inventing a path "close to the goal."
 
-**Terrain Dijkstra.** Đi trực tiếp từ S qua ô giá 9 tạo đường 3 bước nhưng chi phí 11; code tìm đường 5 bước giá 5, tránh ô chi phí cao. Parent từ Dijkstra ghi đường có **tổng chi phí nhỏ nhất**, không nhất thiết ít bước.
+**Terrain Dijkstra.** Stepping straight from S across cost-9 gives a 3-step path costing 11; the code finds a 5-step path costing 5, avoiding the high-cost cell. Dijkstra's parent records the path with **minimum total cost**, not necessarily fewest steps.
 
-**Break K=0/K=1/K=2.** Quyền vượt tường phải nằm trong **state**. Với một tường giữa S và G, k=0 không có đường, k=1 có đường 2 bước tiêu một lượt. Với hai tường liên tiếp ở một hàng, k=2 có đường 3 bước dùng 2 lượt.
+**Break K=0/K=1/K=2.** Wall-breaking privilege must live in the **state**. With one wall between S and G, k=0 finds no path, while k=1 finds a 2-step path using one break. With two consecutive walls in one row, k=2 finds a 3-step path using 2 breaks.
 
-### Vì sao BFS phá tường có thể mở rộng hơn số ô?
+### Why can wall-breaking BFS expand more states than cells?
 
-Một tọa độ (r,c) có thể xuất hiện trong queue nhiều lần với **used khác nhau**. Mỗi bộ ba là một trạng thái hợp lệ riêng. Vì thế ở `Break K=2`, expanded=5 dù bản đồ chỉ có 4 ô: một ô có thể được khám phá với những mức tài nguyên khác nhau trước khi đích được pop. Đây không phải bug visited; nó cho thấy chiều trạng thái bổ sung thật sự tồn tại.
+A coordinate (r,c) can appear in the queue multiple times with **different `used` values**. Each triple is a distinct valid state. Hence in `Break K=2`, expanded=5 even though the map has only 4 cells: a cell can be explored at different resource levels before the goal is popped. This is not a visited bug; it shows the extra state dimension truly exists.
 
-### Vì sao không dùng một tham số “diagonalCost” chung cho tất cả?
+### Why not use one shared `diagonalCost` parameter for everything?
 
-Trong code, hàm `bfs` đã quy ước **mỗi bước giá 1**. Nếu muốn bước chéo giá √2, hoặc mỗi ô có trọng số riêng, phải thay **toàn bộ cơ chế tối ưu** từ BFS sang Dijkstra/A* và định nghĩa lại trọng số của cạnh chuyển. Chỉ cộng thêm một biến diagonalCost rồi vẫn dùng visited-on-first-discovery là không đủ.
+In the code, `bfs` commits to **every step costing 1**. To make diagonals cost √2, or give cells individual weights, you must replace the **entire optimization mechanism** from BFS to Dijkstra/A* and redefine transition edge weights. Simply adding a `diagonalCost` variable while keeping visited-on-first-discovery does not work.
 
-## 12. Chứng minh tính đúng của bốn chế độ
+## 12. Correctness proofs for the four modes
 
-### 12.1. BFS unit-cost
+### 12.1. Unit-cost BFS
 
-BFS duyệt theo số bước tăng dần. Mọi cạnh có giá 1, nên lần đầu phát hiện một trạng thái x ta đã tìm được đường ít bước nhất đến x. Lưu dist và parent tại lần khám phá đầu tiên là an toàn. Khi G được pop, dist[G] tối ưu. Nếu queue rỗng, không còn trạng thái đạt được nào chưa xét, nên G không thể đạt được theo luật đã mô hình hóa.
+BFS traverses in non-decreasing step count. Since every edge costs 1, the first time a state x is discovered we have already found a fewest-step path to x. Saving dist and parent on first discovery is safe. When G is popped, dist[G] is optimal. If the queue empties, no unexplored reachable states remain, so G is unreachable under the modeled rules.
 
-### 12.2. BFS tám hướng và cắt góc
+### 12.2. 8-directional BFS and corner cutting
 
-Quy tắc hợp lệ của mỗi bước được xử lý ngay ở `stepAllowed`. Khi cấm cắt góc, một bước chéo chỉ được thêm vào đồ thị nếu **hai ô theo trục cũng thông được**. Sau khi đã xây đúng tập cạnh, chứng minh BFS đơn vị giống bốn hướng. **Tính đúng phụ thuộc việc mô hình hóa luật**, không phụ thuộc riêng BFS.
+Each step's validity is checked in `stepAllowed`. When corner cutting is forbidden, a diagonal step is included in the graph only if **both orthogonal side cells are also passable**. Once the exact edge set is constructed, the unit-cost BFS proof is identical to 4 directions. **Correctness relies on modeling the rules accurately**, not on BFS alone.
 
-### 12.3. Dijkstra có chi phí vào ô
+### 12.3. Dijkstra with cell-entry costs
 
-Mọi bước vào ô trong phiên bản này có chi phí từ 1..9, nên không âm. Dijkstra luôn pop bản ghi chưa stale có khoảng cách nhỏ nhất. Giả sử một ô u được chốt với chi phí lớn hơn đường tốt hơn nào đó; trên đường tốt hơn, phải có một cạnh chuyển từ ô đã chốt sang ô chưa chốt với chi phí tạm không lớn hơn chi phí thật tốt hơn, mâu thuẫn việc u được pop ở khoảng cách nhỏ nhất. Vì thế khi chốt G, cost tối ưu.
+Every cell entry in this variant costs 1..9, hence non-negative. Dijkstra always pops the smallest non-stale distance entry. Suppose a cell u were settled at a cost higher than some better path; along that better path there must be an edge from a settled cell to an unsettled cell with tentative cost no greater than the better true cost, contradicting u being popped at the smallest distance. Thus when G is settled, cost is optimal.
 
-**Không dùng dist==-1 làm sentinel chung cho Dijkstra** nếu có chi phí lớn; code dùng `Long.MAX_VALUE` đại diện vô cùng và `Math.addExact` để không âm thầm tràn khi cộng.
+**Do not use dist==-1 as a general sentinel for Dijkstra** if large costs exist; the code uses `Long.MAX_VALUE` for infinity and `Math.addExact` to prevent silent overflow on addition.
 
-### 12.4. BFS state mở rộng với tài nguyên tường
+### 12.4. Augmented-state BFS with wall budget
 
-Mỗi phép di chuyển được mã hóa thành cạnh từ **(r,c,used)** sang **(nr,nc,newUsed)** nếu newUsed≤k. Mỗi cạnh có giá 1. Vì luật tài nguyên tương lai hoàn toàn phụ thuộc vào bộ ba, lưới mở rộng là một **đồ thị trạng thái đầy đủ**. BFS tìm đường ít bước nhất trên đồ thị ấy, và đích là **bất kỳ trạng thái (goalR,goalC,used≤k)**. Đích đầu tiên được pop có số bước tối thiểu trên tất cả các giá trị used.
+Each move is encoded as an edge from **(r,c,used)** to **(nr,nc,newUsed)** provided newUsed≤k. Every edge costs 1. Since future resource rules depend solely on the triple, the augmented grid is a **complete state graph**. BFS finds the fewest steps on that graph, where goal states are **any `(goalR,goalC,used≤k)`**. The first goal state popped has the fewest steps across all `used` values.
 
-Điều này giải thích tại sao visited theo chỉ (r,c) là **sai**, và visited theo (r,c,used) là **đúng**.
+This explains why visited by `(r,c)` alone is **wrong**, and visited by `(r,c,used)` is **right**.
 
-## 13. Độ phức tạp theo bản đồ và luật
+## 13. Complexity by map and rules
 
-Đặt **N=R·C** số ô lưới.
+Let **N=R·C** be the number of grid cells.
 
-| Thuật toán/luật | Số trạng thái tối đa | Thời gian | Bộ nhớ |
+| Algorithm / rule | Max states | Time | Space |
 |---|---:|---:|---:|
-| BFS bốn hướng, unit cost | N | **O(N)** | **O(N)** |
-| BFS tám hướng, unit cost | N | **O(N)** | **O(N)** |
-| Dijkstra bốn hướng, nonnegative terrain | N | **O(N log N)** | **O(N)** |
-| A* với PQ, cùng lưới hữu hạn và heuristic đúng | N | Cận đồ thị ngầm thường **O(N log N)** trong mô hình này | **O(N)** |
-| BFS với tối đa k lượt vượt tường | N·(k+1) | **O(N(k+1))** | **O(N(k+1))** |
+| 4-dir BFS, unit cost | N | **O(N)** | **O(N)** |
+| 8-dir BFS, unit cost | N | **O(N)** | **O(N)** |
+| 4-dir Dijkstra, non-negative terrain | N | **O(N log N)** | **O(N)** |
+| PQ A*, same finite grid and valid heuristic | N | Implicit graph bound typically **O(N log N)** in this model | **O(N)** |
+| BFS with up to k wall breaks | N·(k+1) | **O(N(k+1))** | **O(N(k+1))** |
 
-Với lưới bốn hoặc tám hướng, số cạnh `E` là O(N), nên dạng tổng quát BFS O(V+E) trở thành O(N). Tương tự, heap Dijkstra với số mục stale O(E) vẫn có cận O(N log N) trên lưới bậc hữu hạn.
+For 4 or 8 directions, edge count `E` is O(N), so general BFS `O(V+E)` becomes O(N). Similarly, heap Dijkstra with O(E) stale entries keeps an O(N log N) bound on bounded-degree grids.
 
-**Chi phí parent:** mảng trước đó của BFS/Dijkstra O(N), mảng `previous[r][c][used]` của BFS tài nguyên O(N(k+1)). Đầu ra đường đi có thể dài O(N) trong một đường đơn trên lưới cơ bản, nên vẫn phải tính thời gian O(length) để dựng output.
+**Parent cost:** predecessor arrays of BFS/Dijkstra take O(N), and `previous[r][c][used]` for resource BFS takes O(N(k+1)). Path output can have length O(N) on a simple grid path, so building the output still takes O(length) time.
 
-**Với chuỗi thao tác thời gian, hướng và keyMask**: thay V bằng **số trạng thái mở rộng thực**, ví dụ O(RC·2^p) với p chìa khóa nhị phân. Không được vẫn ghi O(RC) sau khi thêm một mask lớn.
+**With time, direction, and keyMask sequences**: replace V with the **actual augmented state count**, e.g., O(RC·2^p) for p binary keys. Never keep writing O(RC) after adding a large bitmask.
 
-### Giới hạn bộ nhớ trên Java
+### Memory limits in Java
 
-Một `boolean[R][C][k+1]` và `Walk[R][C][k+1]` không chỉ dùng một phần tử cho mỗi ô: chúng có **tích ba chiều** phần tử, cộng overhead của các mảng Java. Khi R,C,k lớn, có thể gây `OutOfMemoryError`. Cần ước lượng trước R·C·(k+1) bằng **long** và chọn giới hạn theo bộ nhớ thực tế; khi trạng thái thưa, cân nhắc `HashSet<Long>`/map parent theo trạng thái đạt được hoặc các phương pháp pruning có chứng minh.
+`boolean[R][C][k+1]` and `Walk[R][C][k+1]` do not allocate one slot per cell: they hold the **3D product** of elements plus Java array overhead. When R, C, k are large, `OutOfMemoryError` can occur. Estimate `R·C·(k+1)` using **`long`** first and set realistic memory caps; when states are sparse, consider `HashSet<Long>` or reachable-state parent maps or proven pruning techniques.
 
-**Không gian cần xét của ví dụ chỉ vừa phải**; chương trình minh họa giả định lưới và K phù hợp RAM, ngoài kiểm tra k≥0 và phép cắt K về số ô tường.
+**The example's search space is moderate**; the demo assumes the grid and K fit in RAM, aside from checking k≥0 and capping K at the wall count.
 
-## 14. Những biến thể khó hơn
+## 14. Harder variants
 
-### 14.1. Đếm số đường ngắn nhất
+### 14.1. Counting shortest paths
 
-Nếu mỗi bước có chi phí 1, sau khi BFS tính dist, có thể giữ `ways[state]`:
+When every step costs 1, alongside BFS dist one can maintain `ways[state]`:
 
 - `ways[start]=1`.
-- Nếu lần đầu khám phá v ở dist[u]+1, gán ways[v]=ways[u].
-- Nếu đã biết `dist[v]=dist[u]+1`, cộng `ways[v]+=ways[u]`.
+- When first discovering v at dist[u]+1, set ways[v]=ways[u].
+- If `dist[v]=dist[u]+1` is already known, add `ways[v]+=ways[u]`.
 
-Đếm số đường đi ngắn nhất theo dãy trạng thái; nếu kết quả có thể rất lớn, dùng modulo theo đề hoặc `BigInteger`. **Không cộng số đường vào một ô từ những state có dist khác tầng**, và không dùng mỗi parent đơn lẻ để suy số đường.
+Count shortest paths by state sequence; if counts grow large, apply modulo per spec or use `BigInteger`. **Never add path counts into a cell from states at a different distance layer**, and never infer counts from a single parent pointer.
 
-Với Dijkstra có trọng số **dương**, cũng có thể đếm số đường ngắn nhất theo dist với xử lý đúng thứ tự. Nếu cho cạnh trọng số 0, các cạnh bằng khoảng cách có thể tạo chu trình; việc đếm số đường đi cần định nghĩa rõ **đường đơn** hay **walk**, vì có thể có vô số walk tối ưu khi chu trình 0 tồn tại.
+In Dijkstra with **positive** weights, shortest paths can also be counted in dist order with proper ordering. With cost-0 edges, equal-distance edges can form cycles; counting paths requires defining **simple paths** vs. **walks**, since infinitely many optimal walks exist when cost-0 cycles appear.
 
-### 14.2. Nhiều nguồn hoặc nhiều đích
+### 14.2. Multiple sources or multiple goals
 
-Nếu cùng một loại bước giá 1 và hỏi khoảng cách tới **nguồn gần nhất**, đưa **tất cả nguồn hợp lệ** vào queue ngay từ đầu với dist=0. BFS multi-source cho dist tới nguồn gần nhất với một lần duyệt. Tương tự Dijkstra có thể khởi tạo nhiều nguồn với cost0.
+With unit steps asking for distance to the **nearest source**, enqueue **all valid sources** initially at dist=0. Multi-source BFS computes distances to the nearest source in one traversal. Likewise Dijkstra can initialize multiple sources at cost 0.
 
-Nếu có nhiều đích và cần đến **một đích bất kỳ**, dừng khi pop đích đầu tiên tương ứng theo BFS/Dijkstra. Nếu cần đi qua **tất cả đích**, phải thêm trạng thái đã thăm các đích hoặc mô hình bài toán khác.
+With multiple goals needing **any single goal**, stop when popping the first goal in BFS/Dijkstra. If **all goals** must be visited, augment the state with visited goals or use another problem model.
 
 ### 14.3. Bidirectional BFS
 
-Trên lưới đơn vị có đúng một S và G, có thể BFS từ cả hai phía và gặp nhau để giảm số trạng thái mở rộng thực tế trong một số bản đồ. Nhưng việc phát hiện giao và dừng cần bảo đảm đã tối thiểu hóa **tổng khoảng cách hai phía**, nhất là khi mở rộng các frontier không cân đối. Nếu có trạng thái tài nguyên hoặc luật chuyển **có hướng**, duyệt ngược từ G cần định nghĩa **phép chuyển ngược hợp lệ**, không thể tùy tiện dùng cùng luật đi tiến.
+On a unit-cost grid with one S and G, running BFS from both ends to meet in the middle can cut expanded states on some maps. Intersection detection and stopping must ensure **two-sided total distance** is minimized, especially with unbalanced frontiers. With resource states or **directed** rules, backward search from G must define **valid reverse transitions** rather than reusing forward rules blindly.
 
-### 14.4. Dịch chuyển/portal
+### 14.4. Teleports/portals
 
-Nếu có cổng đưa từ ô u sang ô v với chi phí 1, đó là **một cạnh thêm** của đồ thị. BFS vẫn đúng nếu mọi cạnh (kể cả portal) giá 1; nhưng Manhattan có thể **overestimate** chi phí còn lại và không còn admissible. Với portal giá 0 và ô thường giá 1, xem xét **0–1 BFS**; với portal có giá bất kỳ không âm, dùng Dijkstra hoặc heuristic đã chứng minh.
+If a portal jumps from cell u to cell v at cost 1, it is simply **an extra edge** in the graph. BFS remains right if every edge (including portals) costs 1; yet Manhattan can **overestimate** remaining cost and lose admissibility. With cost-0 portals and cost-1 regular cells, consider **0–1 BFS**; with arbitrary non-negative portal costs, use Dijkstra or a proven heuristic.
 
-### 14.5. Luật theo hướng và đổi hướng
+### 14.5. Orientation and turning rules
 
-Nếu một phép di chuyển chỉ hợp lệ khi đang quay về phía nào, hoặc đổi hướng phải trả phí, trạng thái cần chứa **direction**. Tối ưu phí có thể dùng Dijkstra trên `(r,c,dir)`. Nếu mỗi lệnh “đi tới”, “quay trái”, “quay phải” đều giá 1, BFS trên state mở rộng có thể tối ưu **số lệnh**.
+If a move is valid only when facing a certain direction, or turning costs extra, state must include **direction**. Cost optimization can use Dijkstra on `(r,c,dir)`. If "move forward," "turn left," and "turn right" each cost 1, BFS on the augmented state optimizes **command count**.
 
-### 14.6. Thời điểm và ô chặn động
+### 14.6. Time and dynamic obstacles
 
-Nếu đèn mở mỗi p lượt, một state có thể gồm `(r,c,t mod p)`. Trong một vài bài cần bước **WAIT** (đứng yên đợi 1 đơn vị thời gian), phải thêm đúng một cạnh chuyển chờ. Nếu không bổ sung WAIT, thuật toán có thể báo không đường dù thực tế được phép đợi là đến được.
+If lights open every p turns, a state can include `(r,c,t mod p)`. Some problems need a **WAIT** action (staying in place for 1 time unit), requiring an explicit wait edge. Without WAIT, the algorithm may report no path even though waiting enables crossing.
 
-Với chướng ngại thay đổi tùy ý ngoài tính chu kỳ, tiền xử lý dist/parent từ bản đồ trước có thể hết giá trị; cần cập nhật hoặc tính lại theo yêu cầu.
+With non-periodic obstacle changes, precomputed dist/parent from an old map can expire; update or recompute as required.
 
-### 14.7. Luật phá tường vĩnh viễn
+### 14.7. Permanent wall-breaking rules
 
-Trong phiên bản mẫu, bước vào `#` là dùng một lượt tài nguyên và trạng thái chỉ nhớ **số lượt đã dùng**. Nếu một bức tường khi bị phá **biến thành ô trống vĩnh viễn**, và sau đó ta có thể quay lại qua nó không tốn lượt, trạng thái vật lý phải nhớ **tường nào đã phá**. Với p tường đặc biệt có thể cần `(r,c,mask)`; nếu p lớn, state sẽ tăng mũ. Không thể chỉ dùng used nếu lịch sử đập những tường nào có thể ảnh hưởng bước sau.
+In the sample variant, entering `#` spends a break and state tracks only **number of breaks used**. If breaking a wall **permanently turns it into an empty cell** reusable later for free, physical state must remember **which walls were broken**. With p special walls, `(r,c,mask)` may be needed; if p is large, states grow exponentially. Using `used` alone is invalid when which walls were broken affects later steps.
 
-## 15. Những lỗi thường gặp
+## 15. Common mistakes
 
-1. **Quên phân biệt ít bước với ít chi phí:** BFS không giải đường có ô nặng 9 nếu mục tiêu là tổng cost.
-2. **Áp quy tắc di chuyển không có trong đề:** thêm bước chéo không được phép làm sai đáp án.
-3. **Cho phép đi chéo xuyên góc tường mặc dù đề cấm:** đường ma không hợp lệ.
-4. **Cấm cắt góc theo điều kiện sai:** chính sách nghiêm ngặt yêu cầu **cả hai ô bên cạnh mở**, không phải chỉ một trong hai.
-5. **Kiểm ô bên cạnh trước khi kiểm biên của bước chéo:** có thể truy cập chỉ số ngoài mảng.
-6. **Không kiểm tra ô đích là tường trước khi enqueue:** có đường xuyên chướng ngại.
-7. **Quên kiểm chỉ số âm hoặc ≥R/C:** `ArrayIndexOutOfBoundsException`.
-8. **Nhầm row và column:** chỉ số [r][c], không đảo thành [c][r].
-9. **Coi ký tự chữ số trong bản đồ là không đi được:** phụ thuộc hợp đồng, ở đây chữ số là ô đi được có chi phí vào.
-10. **Dùng visited-on-first-enqueue của BFS cho Dijkstra:** lần khám phá đầu tiên có thể đắt hơn đường tới sau.
-11. **Đánh dấu closed Dijkstra khi mới push vào PQ:** phải chốt khi pop bản ghi cost nhỏ nhất hợp lệ.
-12. **Không bỏ stale entries trong priority queue:** mở lại cùng trạng thái dư thừa và có thể xử lý sai parent.
-13. **Tính chi phí của ô S khi đang đứng sẵn ở start:** theo hợp đồng này start cost 0.
-14. **Quên tính phí vào ô G:** ở đây bước vào G có chi phí 1.
-15. **Nhầm phí rời ô với phí vào ô:** phải theo đúng mô hình đề.
-16. **Dùng Manhattan làm đáp án ngay khi có tường:** Manhattan là lower bound, không phải đường thực.
-17. **Dùng Manhattan cho tám hướng giá1:** có thể overestimate; dùng Chebyshev hoặc h khác được chứng minh.
-18. **Tuyên bố h admissible khi có portal rẻ mà chưa chứng minh:** có thể làm A* sai.
-19. **Dùng closed-only A* với heuristic inconsistent:** cần reopen hoặc heuristic consistent.
-20. **Dừng A* khi vừa nhìn thấy goal ở hàng xóm:** không bảo đảm tối ưu chung.
-21. **Quên tài nguyên còn lại trong state:** cùng ô nhưng used khác nhau có tương lai khác nhau.
-22. **Chỉ lưu parent theo (r,c) cho BFS phá tường:** không dựng đúng chuỗi state.
-23. **Tính lượt phá tường ở ô đang đứng thay vì ô chuẩn bị bước vào:** có thể cộng sai cho start/goal.
-24. **Bắt ép k không lớn hơn số tường theo mô hình không thích hợp:** trong mã, chỉ cắt vì đường tối ưu đơn không lặp; bài có cơ chế khác phải chứng minh lại.
-25. **Gộp luật tường phá vĩnh viễn với ngân sách bước vào tường:** lịch sử trạng thái khác nhau.
-26. **Tính số expanded bằng distance:** hai đại lượng khác nhau.
-27. **Không trả -1 khi không tới goal:** tránh lấy trạng thái “gần goal” rồi gọi là đường tìm được.
-28. **Cho phép hàng bản đồ có độ dài khác nhau:** tọa độ và mảng sẽ lỗi.
-29. **Không kiểm tra đúng một S/G:** tình huống thiếu/nhân đôi đích bị hiểu sai.
-30. **Sử dụng DFS thường rồi kết luận đường tìm được là ngắn nhất:** DFS không bảo đảm ít bước.
-31. **Tràn int/long khi cộng chi phí hoặc tính size mở rộng:** kiểm số học và RAM.
-32. **Quên rằng đổi thứ tự hướng có thể đổi path cụ thể:** nên so tối ưu bằng cost/distance và tính hợp lệ, không luôn cố định một path duy nhất.
-33. **Truy vết parent nhưng không đảo ngược:** đường được in từ G về S.
-34. **Đếm số đường ngắn nhất bằng một parent:** chỉ biết một đường, không phải tổng số.
-35. **Bỏ WAIT trong bài được phép đợi:** đồ thị state bị thiếu cạnh.
-36. **Dùng cùng tập cạnh đi tiến khi tìm từ G trên luật một chiều:** cần đồ thị ngược hợp lệ.
+1. **Confusing fewest steps with lowest cost:** BFS fails on cost-9 cells when minimizing total cost.
+2. **Applying movement rules absent from the spec:** adding forbidden diagonal moves produces wrong answers.
+3. **Allowing diagonal corner cutting when prohibited:** creates illegal ghost paths.
+4. **Checking the wrong corner-cutting condition:** strict rules require **both side cells open**, not just one.
+5. **Checking side cells before bounds on diagonal moves:** risks out-of-bounds array access.
+6. **Failing to check if target cell is a wall before enqueue:** walks through obstacles.
+7. **Forgetting negative or ≥R/C index bounds:** `ArrayIndexOutOfBoundsException`.
+8. **Swapping row and column:** index `[r][c]`, never `[c][r]`.
+9. **Treating digit characters as impassable:** depends on contract; here digits are walkable cells with entry costs.
+10. **Using BFS's visited-on-first-enqueue in Dijkstra:** first discovery can be costlier than a later arrival.
+11. **Marking Dijkstra closed upon PQ push:** must settle only when popping the smallest valid cost.
+12. **Not skipping stale priority-queue entries:** redundantly re-expands states and risks parent corruption.
+13. **Charging S's cost when starting there:** under this contract, starting at S costs 0.
+14. **Forgetting to charge G's entry cost:** here entering G costs 1.
+15. **Confusing exit cost with entry cost:** follow the exact problem model.
+16. **Taking Manhattan as the answer when walls exist:** Manhattan is a lower bound, not true path length.
+17. **Using Manhattan for cost-1 eight-directional grids:** can overestimate; use Chebyshev or another proven h.
+18. **Claiming h is admissible with cheap portals without proof:** breaks A*.
+19. **Using closed-only A* with an inconsistent heuristic:** requires reopen or a consistent heuristic.
+20. **Stopping A* on seeing goal as a neighbor:** loses general optimality.
+21. **Omitting remaining resources from the state:** same cell with different `used` has different futures.
+22. **Storing parent by `(r,c)` only in wall-breaking BFS:** fails to reconstruct the state chain.
+23. **Checking wall-break usage on current cell instead of entered cell:** miscounts at start/goal.
+24. **Capping k at wall count in unsuitable models:** valid here only because simple optimal paths don't repeat cells; other models must re-prove.
+25. **Conflating permanent wall destruction with entry budgets:** state histories differ.
+26. **Equating expanded count with distance:** they are distinct quantities.
+27. **Not returning -1 when unreachable:** never return a "closest cell" path as if it solved the problem.
+28. **Allowing ragged grid row lengths:** breaks coordinate indexing.
+29. **Failing to verify exactly one S and G:** missing or duplicate terminals cause misinterpretation.
+30. **Using plain DFS and calling its path shortest:** DFS does not guarantee fewest steps.
+31. **int/long overflow on cost sums or expanded size:** check arithmetic and RAM.
+32. **Forgetting that changing direction order can alter specific paths:** compare optimality by cost/distance and validity rather than locking one arbitrary path.
+33. **Walking parents without reversing:** prints the path backward from G to S.
+34. **Counting shortest paths with a single parent:** finds one path, not total count.
+35. **Omitting WAIT when waiting is permitted:** misses valid edges in the state graph.
+36. **Reusing forward edges when searching backward from G under one-way rules:** need a valid reversed graph.
 
-## 16. Kiểm thử độc lập và chứng nhận kết quả
+## 16. Independent testing and result certification
 
-Một triển khai có thể in path “trông hợp lý” nhưng vẫn không phải đường tối ưu. Vì vậy nên so với **oracle khác cơ chế** và kiểm từng bước path.
+An implementation can print a "plausible-looking" path that is suboptimal. Compare against a **different-mechanism oracle** and validate every step of the path.
 
-### Oracle cho BFS bốn/tám hướng
+### Oracle for 4/8-directional BFS
 
-Trên lưới nhỏ, dựng các cạnh chuyển hợp lệ đúng luật rồi chạy **Bellman–Ford** hoặc một thuật toán đường đi khác, không dùng cùng queue FIFO. Vì mọi cạnh có giá 1, khoảng cách oracle phải bằng BFS. Với corner policy, kiểm riêng:
+On small grids, build valid transition edges per rules and run **Bellman–Ford** or another shortest-path solver independent of FIFO queues. Since every edge costs 1, oracle distance must equal BFS. For corner policies, test specifically:
 
-- Lưới 2×2 `S#/#G` với cho phép cắt góc ⇒ 1.
-- Cùng bản đồ cấm cắt góc nghiêm ngặt ⇒ −1.
-- Lưới trống 3×3 bốn hướng ⇒ 4; tám hướng giá1 ⇒ 2.
-- Bức tường ép vòng ⇒ kết quả bằng đường vòng thật, không bằng Manhattan.
+- 2×2 grid `S#/#G` with corner cutting allowed ⇒ 1.
+- Same map with strict no-corner-cutting ⇒ −1.
+- Open 3×3 4-dir ⇒ 4; 8-dir cost 1 ⇒ 2.
+- Detour-forcing wall ⇒ matches real detour, not Manhattan.
 
-### Oracle cho Dijkstra địa hình
+### Oracle for terrain Dijkstra
 
-Trên lưới nhỏ có chi phí 1..9, dùng **Bellman–Ford relaxation** để tính khoảng cách thật theo quy tắc “trả phí khi **vào ô**”. So `DijkstraCost==OracleCost` và tính tổng chi phí thực của path theo từng ô đích. Tạo ca mà đường **nhiều bước hơn nhưng rẻ hơn**, như `S91G/1111`.
+On small grids with costs 1..9, use **Bellman–Ford relaxation** to compute true distances under "pay on **cell entry**." Compare `DijkstraCost==OracleCost` and sum true entry costs along the path. Include cases where a **longer-step path is cheaper**, like `S91G/1111`.
 
-### Oracle cho phép vượt k tường
+### Oracle for breaking up to k walls
 
-Dựng đồ thị mở rộng gồm các state `(r,c,used)` có `0≤used≤k`. Dùng một oracle relaxation khác BFS để tính ít bước nhất qua mọi trạng thái goal, rồi so với BFS mở rộng. Tạo riêng:
+Build the augmented graph of states `(r,c,used)` with `0≤used≤k`. Use a non-BFS relaxation oracle to find minimum steps across all goal states, and compare against augmented BFS. Include:
 
-- k=0 với đường không có tường.
-- k=0 khi mọi đường phải đi qua tường ⇒ −1.
-- k=1 cho `S#G` ⇒ 2.
-- k=2 cho `S##G` ⇒ 3.
-- Có nhiều đường đến cùng ô với used khác nhau, để bắt lỗi visited chỉ theo tọa độ.
+- k=0 on wall-free paths.
+- k=0 when every path crosses a wall ⇒ −1.
+- k=1 for `S#G` ⇒ 2.
+- k=2 for `S##G` ⇒ 3.
+- Multiple paths reaching the same cell with different `used` values, catching coordinate-only visited bugs.
 
-### Kiểm tra path như một chứng cứ
+### Path verification as a witness
 
-Với mỗi kết quả có đường:
+For every returned path:
 
-1. Phần tử đầu là `S` và cuối là `G`.
-2. Từng cặp ô liên tiếp phải đúng một trong các hướng cho phép.
-3. Không ô nào ngoài biên.
-4. Nếu không được phá tường, mọi ô trên path đều không phải `#`.
-5. Nếu cấm cắt góc, mọi bước chéo phải có **hai ô cạnh bên mở**.
-6. Với BFS unit, `path.size()−1=distance`.
-7. Với Dijkstra terrain, tổng **phí đi vào từng ô sau S** bằng reported cost.
-8. Với BFS phá tường, số lần bước vào `#` trên path bằng `broken` và không vượt k.
+1. Starts at `S` and ends at `G`.
+2. Every consecutive pair of cells matches an allowed direction.
+3. No cell is out of bounds.
+4. Without wall-breaking, no cell on the path is `#`.
+5. When corner cutting is forbidden, every diagonal step has **both side cells open**.
+6. In unit BFS, `path.size()−1=distance`.
+7. In terrain Dijkstra, sum of **entry costs for every cell after S** equals reported cost.
+8. In wall-breaking BFS, count of `#` entries on the path equals `broken` and does not exceed k.
 
-Nếu một đường có cùng cost tối ưu nhưng khác path oracle, **không nhất thiết sai**. Có thể có nhiều đường tối ưu; đối chiếu **giá trị và hợp lệ của từng bước**.
+If a path has the same optimal cost via a different route than the oracle, **it is not necessarily wrong**. Multiple optimal paths can exist; verify **value and validity of every step**.
 
-## 17. Bài tập mở rộng
+## 17. Extension exercises
 
-**Bài 1 — Rook movement.** Được đi theo một hàng/cột bất kỳ trong **một nước**, miễn tất cả ô trung gian không có tường. Nếu mỗi lần di chuyển rook giá 1, state vẫn (r,c) nhưng **mỗi lượt có thể sinh nhiều ô cùng hàng/cột**, không chỉ bốn ô kề. BFS vẫn có thể đúng; độ phức tạp phụ thuộc cách tối ưu sinh các ô rook có thể đến.
+**Exercise 1 — Rook movement.** Allowed to slide any distance along a row/column in **one move**, provided all intermediate cells have no walls. If each rook move costs 1, state stays `(r,c)` yet **each turn can generate many cells in the same row/column**, not just four neighbors. BFS remains valid; complexity depends on optimizing rook-cell generation.
 
-**Bài 2 — Knight movement.** Quân mã đi theo `(±1,±2)` và `(±2,±1)`, không chịu quy tắc corner-cutting của vua đi chéo. Mỗi bước mã giá1, BFS đúng nếu chỉ cần số nước đi. Không dùng Manhattan trực tiếp làm chi phí thật.
+**Exercise 2 — Knight movement.** A knight moves by `(±1,±2)` and `(±2,±1)`, unaffected by king-style diagonal corner cutting. With each knight move costing 1, BFS is valid for fewest moves. Do not use Manhattan directly as true cost.
 
-**Bài 3 — Maze with key.** Có cửa A chỉ mở khi nhặt chìa a. State cần `(r,c,hasA)`. Hãy chứng minh vì sao visited[r][c] đơn thuần có thể cắt mất nghiệm khi quay lại cùng ô sau khi lấy chìa.
+**Exercise 3 — Maze with key.** Door A opens only after picking up key a. State needs `(r,c,hasA)`. Prove why plain `visited[r][c]` can prune the solution when returning to the same cell after grabbing the key.
 
-**Bài 4 — Tường có giá phá khác nhau.** Nếu bước vào tường A tốn 3, tường B tốn 1 và ô thường tốn 0, mà mục tiêu là **ít tiền phá nhất**, mô hình cạnh có trọng số 0,1,3 và dùng Dijkstra; không phải BFS theo số bước.
+**Exercise 4 — Walls with different breaking costs.** Entering wall A costs 3, wall B costs 1, and normal cells cost 0, aiming for **minimum breaking money**. Model edges with weights 0, 1, 3 and use Dijkstra, not step-count BFS.
 
-**Bài 5 — Đường đi ngắn nhất theo thứ tự ưu tiên.** Trước hết tối thiểu số tường đã phá, rồi mới tối thiểu số bước. Hãy xây một hàm chi phí theo cặp `(broken,steps)` với so sánh từ điển, hoặc chứng minh một phép biến đổi về chi phí một chiều với hằng số đủ lớn theo kích thước state hữu hạn.
+**Exercise 5 — Lexicographic shortest path.** Minimize broken walls first, then minimize steps. Build a cost function on `(breaks,steps)` pairs with lexicographic comparison, or prove a reduction to a 1D cost using a sufficiently large multiplier from finite state bounds.
 
-**Bài 6 — Robot tính phí đổi hướng.** Robot đang quay mặt lên, mỗi lệnh quay trái/phải mất 1, đi thẳng một ô mất 1. State `(r,c,dir)`; BFS theo lệnh sẽ tối thiểu số lệnh, không phải chỉ tối thiểu số ô đã đi.
+**Exercise 6 — Robot with turning cost.** A robot starts facing up; turning left/right costs 1, moving forward one cell costs 1. State `(r,c,dir)`; command-based BFS minimizes commands, not merely visited cells.
 
-**Bài 7 — A* có portal.** Cổng nhảy từ một góc bản đồ sang gần goal với giá 1. Hãy chỉ ra vì sao Manhattan có thể overestimate và xây một heuristic luôn admissible, tối thiểu là h=0.
+**Exercise 7 — A* with portal.** A portal jumps from one corner of the map near the goal for cost 1. Show why Manhattan can overestimate and construct an always-admissible heuristic, at minimum h=0.
 
-## 18. Checklist trước khi nộp
+## 18. Pre-submission checklist
 
-- Đề tối ưu **số bước**, **tổng chi phí**, **số tường phá** hay một thứ tự ưu tiên?
-- Có đánh số row/column thống nhất, kiểm biên cho mọi bước?
-- Đúng tập hướng 4, 8, rook, knight hay hành động riêng?
-- Với bước chéo, đề có **cho phép cắt góc** không? Nếu cấm, đã kiểm **cả hai ô cạnh bên**?
-- Ô tường có phải tuyệt đối không được đi, hay có quyền tiêu tài nguyên?
-- Nếu có terrain, phí đặt ở ô **đến**, ô **đi** hay trên cạnh?
-- Mọi bước giá1 thì dùng BFS; 0/1 dùng deque; không âm dùng Dijkstra/A*?
-- Nếu dùng A*, heuristic có **admissible** và có consistent cho chính luật đi đang triển khai?
-- State đã chứa **usedBreaks, direction, keyMask, time** khi chúng ảnh hưởng tương lai?
-- visited có đúng số chiều theo khóa state, không hợp nhất trạng thái khác nhau?
-- Khi dùng Dijkstra, có lưu best cost, bỏ stale entry và chỉ chốt khi pop?
-- Khi không có đường, có trả một sentinel rõ ràng và path rỗng?
-- Khi có đường, parent có hợp lệ, path có đi từ S tới G theo đúng cạnh hợp lệ?
-- Với k tường, số lượt dùng có không vượt ngân sách? Có tách phá-vào-ô với phá-vĩnh-viễn?
-- Chi phí path có khớp số báo cáo, đặc biệt phí vào goal?
-- Thời gian/bộ nhớ đã tính theo **số state thực**, không chỉ số ô?
-- Có lưu ý nguy cơ RAM khi dùng `R·C·(k+1)` mảng ba chiều?
-- Đã thử ô trống, đường vòng, bức tường bít, góc 2×2, terrain đắt và nhiều mức k?
-- Đã so với một oracle độc lập, không chỉ so các đường do cùng solver trả?
+- Does the problem optimize **step count**, **total cost**, **wall breaks**, or a lexicographic priority?
+- Is row/column indexing consistent and bounds-checked on every move?
+- Does the direction set match 4, 8, rook, knight, or custom actions?
+- For diagonal steps, does the spec **allow corner cutting**? If forbidden, are **both side cells** checked?
+- Are walls strictly impassable, or breakable via a resource?
+- For terrain costs, is cost paid at the **destination**, **source**, or **edge**?
+- Use BFS when all steps cost 1; deque for 0/1; Dijkstra/A* for non-negative costs?
+- For A*, is the heuristic **admissible** and consistent for the exact movement rules implemented?
+- Does the state include **`usedBreaks`, `direction`, `keyMask`, `time`** whenever they affect the future?
+- Does `visited` have the right dimensions for the state key without merging distinct states?
+- For Dijkstra, do you store best cost, skip stale entries, and settle only on pop?
+- When unreachable, do you return a clear sentinel and empty path?
+- When reachable, are parents valid and does the path run from S to G along valid edges?
+- With k walls, does usage stay within budget, distinguishing entry-cost breaks from permanent destruction?
+- Does path cost match reported cost, especially goal entry cost?
+- Are time and memory computed in terms of **actual states**, not merely cell counts?
+- Did you note RAM risk for 3D `R·C·(k+1)` arrays?
+- Did you test open grids, detours, blocked goals, 2×2 corners, expensive terrain, and varying k?
+- Did you compare against an independent oracle rather than checking a solver only against itself?
 
-**Kết luận:** lưới là một cách biểu diễn **đồ thị trạng thái ngầm**; vấn đề quyết định không chỉ là chướng ngại nằm đâu mà là **từ một trạng thái được chuyển sang trạng thái nào, với chi phí bao nhiêu và cần nhớ thông tin gì**. Khi mọi bước cùng giá1, BFS theo luật chuyển đúng tìm ít bước nhất; với phí địa hình không âm, Dijkstra tìm tổng chi phí nhỏ nhất; với heuristic đã chứng minh, A* có thể ưu tiên hiệu quả mà vẫn tối ưu. Khi có ngân sách vượt tường hoặc điều kiện phụ thuộc lịch sử, mở rộng khóa state và mảng visited/parent tương ứng. Một bài pathfinding đáng tin không chỉ đưa ra số nhỏ nhất, mà còn phải chứng minh **đường có thật, mọi bước hợp lệ và giá trị phù hợp đúng luật của đề**.
+**Conclusion:** a grid is a representation of an **implicit state graph**; what matters is not only where obstacles lie, but **which states can be reached from a state, at what cost, and what information must be remembered**. When all steps cost 1, BFS following the exact transition rules finds the fewest steps; with non-negative terrain costs, Dijkstra finds the minimum total cost; with proven heuristics, A* prioritizes effectively while staying optimal. When wall-breaking budgets or history-dependent conditions exist, augment the state key and visited/parent arrays accordingly. A trustworthy pathfinding solution not only outputs the minimum number, it proves **the path exists, every step is valid, and the value matches the exact problem rules**.

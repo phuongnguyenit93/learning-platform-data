@@ -1,124 +1,124 @@
-# Tính đúng đắn so với yêu cầu và hợp đồng
+# Correctness vs. Requirements and Contracts
 
-Một đoạn mã có thể biên dịch thành công, chạy nhanh và được trình bày rất gọn, nhưng vẫn là mã kém chất lượng nếu trả về kết quả sai so với điều người dùng và hệ thống mong đợi. Trong các chiều chất lượng mã nguồn của **CODE_QUALITY_FUNDAMENTALS**, tính đúng đắn (*correctness*) trả lời câu hỏi nền tảng: **Phần mềm có thực hiện đúng hành vi đã được yêu cầu và cam kết hay không?**
+A piece of code can compile successfully, run fast, and be cleanly formatted, yet still be low-quality code if it returns the wrong result compared to what users and the system expect. Among the source code quality dimensions in **CODE_QUALITY_FUNDAMENTALS**, *correctness* answers the foundational question: **Does the software perform the exact behavior that was requested and committed to?**
 
-Tính đúng đắn cần được đánh giá qua những điều có thể quan sát hoặc kiểm chứng: kết quả đầu ra, thay đổi trạng thái, lỗi được trả về, dữ liệu được lưu, thông điệp được gửi và cách hệ thống xử lý các trường hợp biên. Một hàm cho kết quả đúng ở vài dữ liệu mẫu chưa đủ để kết luận hàm đó đúng với toàn bộ miền dữ liệu mà hợp đồng cho phép.
+Correctness must be evaluated through what can be observed or verified: output results, state changes, returned errors, persisted data, emitted messages, and how the system handles edge cases. A function that produces the right result on a few sample inputs is not enough to conclude that it is correct across the entire data domain allowed by the contract.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **yêu cầu**, **hợp đồng** và **mã triển khai** khi đánh giá tính đúng đắn.
-2. Xác định tiền điều kiện, hậu điều kiện, bất biến và hành vi lỗi của một chức năng.
-3. Chuyển phát biểu nghiệp vụ thành các quy tắc có thể kiểm thử, đặc biệt tại các giá trị biên.
-4. Viết và đọc kiểm thử JUnit thể hiện hợp đồng thay vì chỉ lặp lại cách cài đặt.
-5. Nhận ra những tình huống mà mã đúng ở cấp hàm nhưng chưa đúng ở cấp hệ thống, chẳng hạn khi có truy cập đồng thời.
+1. Distinguish between **requirements**, **contracts**, and **implementation code** when evaluating correctness.
+2. Identify the preconditions, postconditions, invariants, and error behavior of a feature.
+3. Translate business statements into testable rules, especially at boundary values.
+4. Write and read JUnit tests that express the contract rather than merely repeating the implementation.
+5. Recognize situations where code is correct at the function level but not yet correct at the system level, such as under concurrent access.
 
-## 1. Tính đúng đắn nghĩa là gì?
+## 1. What Does Correctness Mean?
 
-Một triển khai được xem là đúng **trong một phạm vi đã xác định** nếu hành vi thực tế của nó thỏa mãn những yêu cầu và hợp đồng áp dụng cho phạm vi đó.
+An implementation is considered correct **within a defined scope** if its actual behavior satisfies the requirements and contracts that apply to that scope.
 
-Có thể hình dung mối liên hệ:
-
-~~~text
-Nhu cầu nghiệp vụ / người dùng
-              ↓ làm rõ
-Yêu cầu có thể kiểm chứng
-              ↓ đặc tả
-Hợp đồng (đầu vào, đầu ra, trạng thái, lỗi)
-              ↓ triển khai
-Mã chương trình
-              ↓ kiểm chứng và xác nhận
-Bằng chứng: kiểm thử, review, quan sát hệ thống
-~~~
-
-Những tầng này liên quan chặt chẽ nhưng không đồng nghĩa:
-
-| Khái niệm | Câu hỏi chính | Ví dụ |
-| --- | --- | --- |
-| **Yêu cầu** (*requirement*) | Người dùng hay hệ thống cần điều gì? | Người dùng được rút toàn bộ số dư còn lại trong ví. |
-| **Hợp đồng** (*contract*) | Với điều kiện nào, thành phần phải bảo đảm điều gì? | Nếu số dư là 500.000 đồng và rút 500.000 đồng, số dư mới phải là 0. |
-| **Triển khai** (*implementation*) | Mã hiện thực hóa hợp đồng bằng cách nào? | Kiểm tra số tiền rút rồi tính phép trừ trên kiểu `long`. |
-| **Bằng chứng** (*evidence*) | Dựa vào đâu biết mã tuân thủ hợp đồng? | Test cho trường hợp thông thường, rút hết tiền, số tiền không hợp lệ và rút quá số dư. |
-
-Yêu cầu có thể mô tả quy tắc nghiệp vụ hoặc ràng buộc kỹ thuật. Hợp đồng biến các quy tắc đó thành kỳ vọng rõ ràng tại ranh giới của hàm, lớp, API hay dịch vụ. **Kiểm thử xác nhận mã làm đúng hợp đồng; việc rà soát hợp đồng với người có thẩm quyền giúp tránh triển khai rất đúng một đặc tả vốn đã sai yêu cầu.**
-
-### Đúng với đầu vào nào?
-
-Kết luận “hàm này đúng” luôn cần ngữ cảnh. Ví dụ, một hàm tính số tiền chỉ hỗ trợ **số nguyên không âm tính theo đồng Việt Nam** thì không có nghĩa hàm phải xử lý số thực, chuỗi văn bản hoặc các loại tiền khác. Ngược lại, nếu hợp đồng chấp nhận số dư bằng 0, việc từ chối giá trị đó là lỗi dù lập trình viên chỉ thử với số dư dương.
-
-Vì vậy, khi đánh giá correctness, hãy xác định rõ:
-
-- **Miền đầu vào hợp lệ:** kiểu dữ liệu, phạm vi giá trị, đơn vị đo, giới hạn độ dài, định dạng.
-- **Kết quả và tác động mong đợi:** giá trị trả về, thay đổi dữ liệu, thứ tự sự kiện, tính nhất quán.
-- **Hành vi khi đầu vào không hợp lệ:** từ chối bằng lỗi nào, giữ nguyên trạng thái hay có quy tắc xử lý khác.
-- **Điều kiện môi trường:** dữ liệu lưu trữ, thời điểm, múi giờ, phiên bản API, giao dịch hoặc truy cập đồng thời khi chúng ảnh hưởng đến hành vi.
-
-## 2. Hợp đồng phần mềm gồm những gì?
-
-Trong tư duy *Design by Contract*, ba thành phần cốt lõi là **tiền điều kiện**, **hậu điều kiện** và **bất biến**. Khi thiết kế API thực tế, cũng cần mô tả rõ lỗi và những tác dụng phụ có thể quan sát.
-
-### 2.1. Tiền điều kiện (*precondition*)
-
-Là điều kiện phải đúng khi thao tác bắt đầu để thành phần có thể thực hiện cam kết của nó. Ví dụ: số dư hiện tại không âm; số tiền muốn rút phải lớn hơn 0 và không vượt quá số dư.
-
-Tiền điều kiện thể hiện trách nhiệm ở ranh giới gọi hàm. Một API có thể quy định rằng lời gọi sai tiền điều kiện bị từ chối bằng ngoại lệ cụ thể. Không nên mặc định mọi API đều tự xử lý được mọi đầu vào: **cách phản ứng với đầu vào vi phạm phải được đặc tả**.
-
-### 2.2. Hậu điều kiện (*postcondition*)
-
-Là điều phải đúng sau khi thao tác hoàn tất thành công, với giả định tiền điều kiện đã được đáp ứng. Ví dụ: số dư mới bằng số dư ban đầu trừ số tiền rút; kết quả không âm.
-
-Hậu điều kiện cần mô tả điều có thể kiểm chứng, thay vì mô tả thuật toán. “Trả về số dư mới đúng bằng phép trừ” là một cam kết; “dùng câu lệnh if rồi thực hiện phép trừ” chỉ là chi tiết triển khai.
-
-### 2.3. Bất biến (*invariant*)
-
-Là tính chất cần được duy trì tại những thời điểm quan sát trạng thái hợp lệ của đối tượng hoặc hệ thống. Ví dụ: một ví tiền không cho phép thấu chi thì số dư luôn không âm sau mỗi giao dịch đã hoàn tất.
-
-Bất biến khác hậu điều kiện ở chỗ nó áp dụng xuyên suốt nhiều thao tác, chẳng hạn nạp tiền, rút tiền và hoàn tiền. Trong cơ sở dữ liệu, một ràng buộc như **CHECK (balance >= 0)** có thể hỗ trợ duy trì bất biến ở lớp lưu trữ.
-
-### 2.4. Hành vi lỗi và tác dụng phụ
-
-Hợp đồng tốt còn chỉ rõ điều gì xảy ra khi yêu cầu bị từ chối: loại lỗi, mã HTTP hoặc mã lỗi miền nghiệp vụ, thông điệp hữu ích, có lưu hay gửi sự kiện hay không. Chẳng hạn, nếu rút quá số dư, hệ thống phải từ chối và **không làm thay đổi số dư**.
-
-Các khái niệm trên có thể tóm tắt bằng một cam kết có điều kiện:
-
-> Nếu tiền điều kiện đúng khi bắt đầu, thao tác thành công phải thỏa mãn hậu điều kiện và duy trì các bất biến liên quan; nếu thao tác bị từ chối, hệ thống phải tuân thủ hành vi lỗi đã công bố.
-
-## 3. Từ yêu cầu nghiệp vụ đến hợp đồng kiểm chứng được
-
-Xét yêu cầu ban đầu:
-
-> “Người dùng được rút tiền từ ví miễn là còn đủ số dư.”
-
-Câu này chưa đủ để lập trình chính xác. “Đủ số dư” có bao gồm trường hợp rút hết tiền không? Có cho phép rút 0 đồng không? Đơn vị tính là đồng hay nghìn đồng? Nếu rút quá số dư, API trả lỗi gì? Nếu hai yêu cầu đến cùng lúc thì sao?
-
-Sau khi làm rõ với bên quyết định nghiệp vụ, ta có thể đưa ra **hợp đồng minh họa** cho một phép tính rút tiền:
-
-| Mã | Quy tắc đã làm rõ | Cách kiểm chứng |
-| --- | --- | --- |
-| R1 | Số dư đầu vào là số nguyên không âm, tính bằng VND. | Từ chối số dư âm. |
-| R2 | Số tiền rút là số nguyên dương, tính bằng VND. | Từ chối 0 và số âm. |
-| R3 | Số tiền rút **không vượt quá** số dư hiện tại. | Chấp nhận khi bằng số dư; từ chối khi lớn hơn. |
-| R4 | Với đầu vào hợp lệ, trả về số dư mới = số dư cũ − số tiền rút. | So sánh kết quả với giá trị kỳ vọng. |
-| R5 | Đầu vào không hợp lệ gây ra `IllegalArgumentException`. | Kiểm tra loại ngoại lệ. |
-| R6 | Phép tính thuần không ghi dữ liệu hoặc phát sự kiện. | Không có tác dụng phụ trong hàm tính toán. |
-
-Đây là **quy ước của ví dụ**, không phải quy định mặc định cho mọi ứng dụng ngân hàng hay ví điện tử. Trong hệ thống thực tế, chính sách lỗi, số tiền tối thiểu, phí, hạn mức, thấu chi và quy tắc đồng thời phải được chốt theo nghiệp vụ.
-
-Viết kịch bản theo định dạng *Given / When / Then* giúp các bên cùng đọc được một cách:
+You can visualize the relationship as follows:
 
 ~~~text
-Given ví có 500.000 VND
-When  người dùng yêu cầu rút 500.000 VND
-Then  phép rút được chấp nhận
-And   số dư mới bằng 0 VND
+Business / user need
+              ↓ clarify
+Testable requirements
+              ↓ specify
+Contract (inputs, outputs, state, errors)
+              ↓ implement
+Program code
+              ↓ verify and validate
+Evidence: tests, reviews, system observation
 ~~~
 
-Từ khóa quan trọng là **“không vượt quá”**: tại ranh giới bằng nhau, thao tác hợp lệ. Nếu không làm rõ điểm này, hai lập trình viên có thể chọn hai cách kiểm tra khác nhau.
+These layers are closely related but not synonymous:
 
-## 4. Ví dụ Java: một lỗi nhỏ làm sai hợp đồng
+| Concept | Key question | Example |
+| --- | --- | --- |
+| **Requirement** | What does the user or system need? | A user can withdraw the entire remaining balance in their wallet. |
+| **Contract** | Under what conditions must the component guarantee what? | If the balance is 500,000 VND and 500,000 VND is withdrawn, the new balance must be 0. |
+| **Implementation** | How does the code realize the contract? | Validate the withdrawal amount, then compute the subtraction using `long`. |
+| **Evidence** | How do we know the code complies with the contract? | Tests for the normal case, full withdrawal, invalid amounts, and overdrawing the balance. |
 
-Hãy xem triển khai có vẻ hợp lý sau:
+Requirements may describe business rules or technical constraints. Contracts turn those rules into explicit expectations at the boundary of a function, class, API, or service. **Testing confirms that the code follows the contract; reviewing the contract with an authorized stakeholder helps avoid implementing a specification that was already wrong against the requirements.**
+
+### Correct for Which Inputs?
+
+The conclusion "this function is correct" always requires context. For example, an amount-calculation function that only supports **non-negative integers in Vietnamese dong** does not imply the function must handle floating-point numbers, text strings, or other currencies. Conversely, if the contract accepts a balance of 0, rejecting that value is a bug even if the developer only tested with positive balances.
+
+Therefore, when evaluating correctness, clearly define:
+
+- **Valid input domain:** data types, value ranges, units of measurement, length limits, formats.
+- **Expected outcomes and effects:** return values, data changes, event ordering, consistency.
+- **Behavior on invalid inputs:** which error is used to reject them, whether state remains unchanged, or other handling rules.
+- **Environmental conditions:** stored data, point in time, time zone, API version, transactions, or concurrent access when they affect behavior.
+
+## 2. What Does a Software Contract Contain?
+
+In *Design by Contract* thinking, the three core components are **preconditions**, **postconditions**, and **invariants**. In practical API design, errors and observable side effects also need to be clearly described.
+
+### 2.1. Precondition
+
+This is the condition that must hold when an operation starts so that the component can fulfill its commitment. For example: the current balance is non-negative; the withdrawal amount must be greater than 0 and must not exceed the balance.
+
+Preconditions express responsibility at the call boundary. An API may specify that calls violating preconditions are rejected with a specific exception. You should not assume every API can handle every input automatically: **how it reacts to violating inputs must be specified**.
+
+### 2.2. Postcondition
+
+This is what must hold after the operation completes successfully, assuming preconditions were met. For example: the new balance equals the initial balance minus the withdrawal amount; the result is non-negative.
+
+Postconditions should describe what can be verified, rather than describing the algorithm. "Returns the new balance equal to the subtraction" is a commitment; "uses an if statement and then performs subtraction" is only an implementation detail.
+
+### 2.3. Invariant
+
+This is a property that must be maintained at points where a valid state of an object or system is observed. For example: if a wallet does not allow overdrafts, its balance is always non-negative after every completed transaction.
+
+An invariant differs from a postcondition in that it applies across multiple operations, such as deposits, withdrawals, and refunds. In a database, a constraint like **CHECK (balance >= 0)** can help maintain the invariant at the storage layer.
+
+### 2.4. Error Behavior and Side Effects
+
+A good contract also specifies what happens when a request is rejected: error type, HTTP status code or domain error code, helpful message, and whether anything is persisted or any event is emitted. For instance, if a withdrawal exceeds the balance, the system must reject it and **must not change the balance**.
+
+The concepts above can be summarized as a conditional commitment:
+
+> If preconditions hold at the start, a successful operation must satisfy its postconditions and maintain the relevant invariants; if the operation is rejected, the system must follow its published error behavior.
+
+## 3. From Business Requirements to a Testable Contract
+
+Consider the initial requirement:
+
+> "Users can withdraw money from their wallet as long as they have sufficient balance."
+
+This sentence is not enough to program accurately. Does "sufficient balance" include withdrawing all remaining money? Is withdrawing 0 VND allowed? Is the unit VND or thousands of VND? If the withdrawal exceeds the balance, what error does the API return? What if two requests arrive at the same time?
+
+After clarifying with business decision-makers, we can establish an **illustrative contract** for a withdrawal calculation:
+
+| ID | Clarified rule | How to verify |
+| --- | --- | --- |
+| R1 | Input balance is a non-negative integer, measured in VND. | Reject negative balances. |
+| R2 | Withdrawal amount is a positive integer, measured in VND. | Reject 0 and negative numbers. |
+| R3 | Withdrawal amount **does not exceed** the current balance. | Accept when equal to balance; reject when greater. |
+| R4 | For valid inputs, return new balance = old balance − withdrawal amount. | Compare the result against the expected value. |
+| R5 | Invalid inputs throw `IllegalArgumentException`. | Check the exception type. |
+| R6 | The pure calculation does not write data or emit events. | No side effects inside the calculation function. |
+
+This is an **example convention**, not a default rule for every banking or e-wallet application. In a real system, error policies, minimum amounts, fees, limits, overdrafts, and concurrency rules must be finalized according to business needs.
+
+Writing scenarios in *Given / When / Then* format helps all stakeholders read them the same way:
+
+~~~text
+Given a wallet has 500,000 VND
+When  the user requests to withdraw 500,000 VND
+Then  the withdrawal is accepted
+And   the new balance equals 0 VND
+~~~
+
+The critical phrase is **"does not exceed"**: at the equality boundary, the operation is valid. Without clarifying this point, two developers might choose two different comparison checks.
+
+## 4. Java Example: A Small Bug Breaks the Contract
+
+Look at the following seemingly reasonable implementation:
 
 ~~~java
 public static long afterWithdrawal(long balanceVnd, long amountVnd) {
@@ -129,23 +129,23 @@ public static long afterWithdrawal(long balanceVnd, long amountVnd) {
 }
 ~~~
 
-Hàm này cho kết quả đúng khi rút 200.000 đồng từ số dư 500.000 đồng. Nhưng điều kiện **amountVnd >= balanceVnd** đã vô tình từ chối trường hợp rút đúng toàn bộ số dư. Đó là một lỗi correctness do dùng **>=** thay vì **>**; code vẫn biên dịch và các kiểm thử chỉ dùng dữ liệu thông thường có thể vẫn xanh.
+This function returns the right result when withdrawing 200,000 VND from a 500,000 VND balance. However, the condition **amountVnd >= balanceVnd** accidentally rejects withdrawing the exact full balance. That is a correctness bug caused by using **>=** instead of **>**; the code still compiles, and tests that only use typical inputs may still pass.
 
-Triển khai bám sát hợp đồng đã nêu:
+An implementation that adheres closely to the stated contract:
 
 ~~~java
 public final class WalletRules {
     private WalletRules() {
-        // Utility class: không tạo đối tượng.
+        // Utility class: do not instantiate.
     }
 
     /**
-     * Tính số dư sau khi rút tiền, đơn vị VND.
+     * Computes the balance after a withdrawal, in VND.
      *
-     * @param balanceVnd số dư hiện có, phải >= 0
-     * @param amountVnd số tiền rút, phải > 0 và <= balanceVnd
-     * @return số dư mới, bằng balanceVnd - amountVnd
-     * @throws IllegalArgumentException nếu đầu vào vi phạm hợp đồng
+     * @param balanceVnd current balance, must be >= 0
+     * @param amountVnd withdrawal amount, must be > 0 and <= balanceVnd
+     * @return new balance, equal to balanceVnd - amountVnd
+     * @throws IllegalArgumentException if inputs violate the contract
      */
     public static long afterWithdrawal(long balanceVnd, long amountVnd) {
         if (balanceVnd < 0) {
@@ -162,9 +162,9 @@ public final class WalletRules {
 }
 ~~~
 
-Với kiểu **long**, các giá trị đầu vào đã được giới hạn như trên thì phép trừ không thể tràn số: kết quả nằm trong đoạn từ 0 đến số dư đầu vào. Kiểu số nguyên theo **đơn vị tiền nhỏ nhất được quy định** cũng tránh lỗi biểu diễn số thập phân nhị phân thường gặp khi dùng **double** để tính tiền. Nếu nghiệp vụ hỗ trợ tiền tệ có phần lẻ hoặc nhiều loại tiền, cần đặc tả đơn vị, độ chính xác và quy tắc làm tròn; có thể sử dụng **BigDecimal** phù hợp với hợp đồng đó.
+With the **long** type and input values constrained as above, subtraction cannot overflow: the result lies within the range from 0 to the initial balance. Using an integer type in the **defined smallest currency unit** also avoids the binary floating-point representation errors common when using **double** for monetary calculations. If the business supports fractional currency units or multiple currencies, you must specify the unit, precision, and rounding rules; **BigDecimal** can be used in accordance with that contract.
 
-### Kiểm thử hợp đồng với JUnit 5
+### Testing the Contract with JUnit 5
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -201,30 +201,30 @@ class WalletRulesTest {
 }
 ~~~
 
-Mỗi ca kiểm thử phản ánh một điều trong hợp đồng, không phụ thuộc vào việc hàm được cài bằng bao nhiêu câu lệnh **if**. Nếu sau này đổi cấu trúc mã nhưng giữ nguyên hành vi, bộ kiểm thử vẫn có giá trị. Ngược lại, nếu yêu cầu nghiệp vụ thay đổi, cần cập nhật **hợp đồng và kiểm thử** trước hoặc cùng lúc với triển khai.
+Each test case reflects an item in the contract, independent of how many **if** statements the function uses internally. If the code structure is later refactored while keeping behavior unchanged, the test suite remains valuable. Conversely, if business requirements change, the **contract and tests** must be updated before or alongside the implementation.
 
-### Các trường hợp nên thử thêm
+### Additional Cases Worth Testing
 
-| Đầu vào (số dư, tiền rút) | Kỳ vọng | Lý do |
+| Input (balance, withdrawal) | Expected | Reason |
 | --- | --- | --- |
-| (500.000, 200.000) | 300.000 | Luồng thông thường. |
-| (500.000, 500.000) | 0 | Ranh giới bằng số dư, phải chấp nhận. |
-| (500.000, 500.001) | Ngoại lệ | Vừa vượt ranh giới. |
-| (500.000, 1) | 499.999 | Số tiền dương nhỏ nhất theo đơn vị đã chọn. |
-| (0, 1) | Ngoại lệ | Ví trống không thể rút số tiền dương. |
-| (500.000, 0) | Ngoại lệ | Vi phạm tiền điều kiện số tiền rút dương. |
-| (-1, 1) | Ngoại lệ | Trạng thái đầu vào không hợp lệ. |
-| (Long.MAX_VALUE, Long.MAX_VALUE) | 0 | Trường hợp lớn nhất hợp lệ của kiểu dữ liệu. |
+| (500,000, 200,000) | 300,000 | Normal flow. |
+| (500,000, 500,000) | 0 | Boundary equal to balance, must accept. |
+| (500,000, 500,001) | Exception | Just over the boundary. |
+| (500,000, 1) | 499,999 | Smallest positive amount in the chosen unit. |
+| (0, 1) | Exception | An empty wallet cannot withdraw a positive amount. |
+| (500,000, 0) | Exception | Violates the positive withdrawal amount precondition. |
+| (-1, 1) | Exception | Invalid input state. |
+| (Long.MAX_VALUE, Long.MAX_VALUE) | 0 | Largest valid case for the data type. |
 
-Ngoài ví dụ cụ thể, có thể kiểm tra **tính chất tổng quát**: với mọi số dư hợp lệ **b** và số tiền **a** thỏa mãn **0 < a <= b**, kết quả **r** phải thỏa **r >= 0** và **r + a = b**. Kiểm thử dựa trên tính chất (*property-based testing*) có thể sinh nhiều bộ dữ liệu trong miền này; tuy vậy, nó vẫn phụ thuộc vào việc ta đã xác định đúng tính chất cần bảo đảm.
+Beyond concrete examples, you can check **general properties**: for every valid balance **b** and amount **a** satisfying **0 < a <= b**, the result **r** must satisfy **r >= 0** and **r + a = b**. *Property-based testing* can generate many test datasets in this domain; however, it still depends on having accurately identified the properties to guarantee.
 
-## 5. Đúng ở cấp hàm chưa chắc đúng ở cấp hệ thống
+## 5. Correct at the Function Level Does Not Guarantee Correct at the System Level
 
-Hàm **afterWithdrawal** là một phép tính thuần: nhận hai số rồi trả về một số. Trong một dịch vụ ví điện tử thực, số dư được lưu trong cơ sở dữ liệu và nhiều yêu cầu có thể đến cùng lúc.
+The **afterWithdrawal** function is a pure calculation: it takes two numbers and returns one number. In a real e-wallet service, balances are stored in a database and multiple requests can arrive simultaneously.
 
-Giả sử ví có 100.000 đồng. Hai yêu cầu rút 80.000 đồng cùng đọc số dư 100.000, cùng tính ra 20.000 và cùng chấp nhận giao dịch. **Từng phép tính riêng lẻ tuân thủ hợp đồng đầu vào**, nhưng tổng số tiền được chấp nhận rút là 160.000 đồng. Kết quả toàn hệ thống vi phạm bất biến “không được chi vượt số dư”.
+Suppose a wallet has 100,000 VND. Two withdrawal requests for 80,000 VND both read the 100,000 balance, both compute 20,000, and both approve the transaction. **Each individual calculation obeys the input contract**, yet the total approved withdrawal amount is 160,000 VND. The system-wide outcome violates the invariant "must not spend beyond the balance."
 
-Để đáp ứng hợp đồng ở cấp hệ thống, cần thiết kế cập nhật số dư một cách nguyên tử, chẳng hạn dùng một câu lệnh cập nhật có điều kiện trong giao dịch:
+To satisfy the contract at the system level, balance updates must be designed atomically, for example by using a conditional update statement inside a transaction:
 
 ~~~sql
 UPDATE wallet
@@ -233,93 +233,93 @@ WHERE id = :wallet_id
   AND balance >= :amount;
 ~~~
 
-Ứng dụng phải kiểm tra trước rằng **amount > 0**, kiểm tra số dòng được cập nhật, xử lý trường hợp ví không tồn tại và tuân theo chiến lược giao dịch của hệ thống. Cách tiếp cận này chỉ là **một phần** của giải pháp: việc ghi nhận lịch sử, chuyển tiền ra hệ thống bên ngoài, retry và chống xử lý trùng lặp còn cần hợp đồng riêng.
+The application must first verify that **amount > 0**, check the number of updated rows, handle the case where the wallet does not exist, and follow the system's transaction strategy. This approach is only **part** of the solution: recording history, transferring money to external systems, retries, and deduplication also require their own contracts.
 
-Ví dụ cho thấy “đúng” không chỉ là kết quả một biểu thức toán học. **Phạm vi hợp đồng đến đâu thì phạm vi chứng minh và kiểm thử phải mở rộng đến đó**: hàm, lớp, dịch vụ, cơ sở dữ liệu hay toàn bộ luồng nghiệp vụ.
+This example shows that "correct" is not just the result of a mathematical expression. **Wherever the contract extends, the scope of proof and testing must extend just as far**: function, class, service, database, or the entire business flow.
 
-## 6. Những cách phát hiện và ngăn ngừa sai lệch
+## 6. Ways to Detect and Prevent Deviations
 
-Tính đúng đắn nên được chăm sóc từ lúc hiểu yêu cầu cho tới lúc vận hành. Các kỹ thuật dưới đây cung cấp những loại bằng chứng khác nhau:
+Correctness should be cared for from understanding requirements through operations. The techniques below provide different kinds of evidence:
 
-| Hoạt động | Phát hiện được điều gì? | Hạn chế cần nhớ |
+| Activity | What does it detect? | Limitations to remember |
 | --- | --- | --- |
-| Rà soát yêu cầu và ví dụ chấp nhận | Thuật ngữ mơ hồ, điều kiện thiếu, hiểu sai ngưỡng. | Cần xác nhận từ người sở hữu nghiệp vụ. |
-| Review thiết kế và code | Nhánh logic sai, thiếu kiểm tra, giả định không được ghi rõ. | Người review có thể cùng chia sẻ một hiểu lầm. |
-| Kiểm thử đơn vị | Hàm/lớp vi phạm hợp đồng ở các ca đã chọn. | Không bao trùm tất cả trạng thái và tương tác. |
-| Kiểm thử tích hợp / hợp đồng API | Sai khác giữa các thành phần, kiểu dữ liệu, mã lỗi, dữ liệu lưu. | Không thay thế kiểm thử luồng nghiệp vụ đầy đủ. |
-| Kiểm thử theo tính chất và trường hợp biên | Sai lệch trên nhiều tổ hợp dữ liệu, quy luật bất biến. | Chất lượng phụ thuộc vào thuộc tính được nêu. |
-| Phân tích tĩnh, kiểu dữ liệu, ràng buộc DB | Một số lỗi tiềm ẩn, vi phạm kiểu, trạng thái dữ liệu sai. | Không tự xác định được toàn bộ mục đích nghiệp vụ. |
-| Quan sát sản phẩm khi vận hành | Sai lệch chỉ xuất hiện với dữ liệu và tương tác thực tế. | Phát hiện sau triển khai, không chứng minh hết lỗi. |
+| Requirement and acceptance-example review | Ambiguous terms, missing conditions, misunderstood thresholds. | Requires confirmation from the business owner. |
+| Design and code review | Wrong logic branches, missing checks, undocumented assumptions. | Reviewers may share the same misunderstanding. |
+| Unit testing | Functions/classes violating the contract on selected cases. | Does not cover all states and interactions. |
+| Integration / API contract testing | Mismatches between components, data types, error codes, persisted data. | Does not replace full business-flow testing. |
+| Property-based and boundary testing | Deviations across many data combinations, invariant rules. | Quality depends on the stated properties. |
+| Static analysis, types, DB constraints | Certain latent bugs, type violations, invalid data states. | Cannot automatically determine full business intent. |
+| Production observation | Deviations that only appear with real data and interactions. | Detected post-deployment; does not prove absence of bugs. |
 
-Một thói quen hiệu quả là lập **ma trận truy vết** đơn giản: mỗi yêu cầu có ít nhất một cách kiểm chứng. Ví dụ R3 “cho phép rút đúng bằng số dư” có kiểm thử **allowsWithdrawingTheEntireBalance**; R5 “đầu vào sai gây ngoại lệ” được gắn với các kiểm thử từ chối đầu vào.
+An effective habit is building a simple **traceability matrix**: each requirement has at least one verification method. For example, R3 "allow withdrawing the exact balance" maps to test **allowsWithdrawingTheEntireBalance**; R5 "invalid inputs throw an exception" links to input-rejection tests.
 
-**Độ bao phủ mã (code coverage) cao không đồng nghĩa tính đúng đắn cao.** Một bộ test chạy qua mọi nhánh nhưng mong đợi sai kết quả theo yêu cầu vẫn có thể đạt coverage 100%. Cũng vậy, mã sạch và dễ đọc giúp người khác phát hiện lỗi nhưng không tự bảo đảm hành vi đúng.
+**High code coverage does not equal high correctness.** A test suite that executes every branch while asserting the wrong outcome relative to requirements can still reach 100% coverage. Likewise, clean, readable code helps others spot bugs, but does not by itself guarantee correct behavior.
 
-### Kiểm tra cả đường đi bất thường
+### Test Abnormal Paths Too
 
-Trong hệ thống có trạng thái hoặc tích hợp bên ngoài, cần hỏi thêm:
+In systems with state or external integrations, also ask:
 
-- Nếu dữ liệu không tồn tại, hệ thống trả về điều gì?
-- Nếu thao tác thất bại giữa chừng, có để lại trạng thái dở dang không?
-- Nếu yêu cầu được gửi lại, kết quả có bị nhân đôi không?
-- Nếu hai người thao tác đồng thời, bất biến còn được giữ không?
-- Nếu thời gian, làm tròn, múi giờ hoặc thứ tự sự kiện ảnh hưởng kết quả, quy tắc nào là chuẩn?
+- If data does not exist, what does the system return?
+- If an operation fails midway, does it leave a half-finished state?
+- If a request is retried, is the result duplicated?
+- If two users act concurrently, is the invariant still preserved?
+- If time, rounding, time zones, or event ordering affect the result, which rule is the standard?
 
-Chỉ kiểm thử luồng thành công (*happy path*) thường bỏ lỡ chính các sai lệch này.
+Testing only the *happy path* routinely misses these exact deviations.
 
-## 7. Phân biệt tính đúng đắn với các chiều chất lượng khác
+## 7. Distinguishing Correctness from Other Quality Dimensions
 
-| Chiều chất lượng | Câu hỏi trọng tâm | Quan hệ với correctness |
+| Quality dimension | Central question | Relationship to correctness |
 | --- | --- | --- |
-| **Tính đúng đắn** | Hành vi có thỏa yêu cầu và hợp đồng không? | Trọng tâm của bài này. |
-| **Tính dễ đọc, dễ bảo trì** | Có dễ hiểu, sửa đổi và kiểm tra mã không? | Giúp duy trì tính đúng đắn khi thay đổi, nhưng không thay thế nó. |
-| **Độ tin cậy** (*reliability*) | Hệ thống có tiếp tục đáp ứng kỳ vọng trong thời gian và điều kiện vận hành không? | Có liên hệ chặt với đúng đắn, nhưng nhấn mạnh sự ổn định khi vận hành. |
-| **Khả năng chống chịu lỗi** (*robustness*) | Hệ thống xử lý điều kiện bất thường và lỗi ngoài dự kiến như thế nào? | Bổ sung vào hợp đồng nếu có yêu cầu rõ về hành vi khi lỗi. |
-| **Hiệu năng** (*performance*) | Có đáp ứng yêu cầu về thời gian, tài nguyên, thông lượng không? | Khi giới hạn hiệu năng là yêu cầu bắt buộc, vượt giới hạn cũng là không đạt yêu cầu. |
+| **Correctness** | Does behavior satisfy requirements and contracts? | The focus of this lesson. |
+| **Readability, maintainability** | Is the code easy to understand, modify, and check? | Helps preserve correctness during changes, but does not replace it. |
+| **Reliability** | Does the system continue meeting expectations over time and under operating conditions? | Closely tied to correctness, but emphasizes operational stability. |
+| **Robustness** | How does the system handle abnormal conditions and unexpected errors? | Becomes part of the contract when explicit error behavior is required. |
+| **Performance** | Does it meet requirements for latency, resources, and throughput? | When performance limits are mandatory requirements, exceeding them also fails the requirement. |
 
-Ví dụ, chức năng tính hóa đơn ra số tiền chính xác nhưng mất 30 giây vẫn **đúng về giá trị tính toán**, song có thể **không đạt hợp đồng dịch vụ** nếu thời gian phản hồi tối đa được cam kết là 2 giây. Luôn nói rõ đang đánh giá hợp đồng ở cấp nào.
+For example, an invoice-calculation feature that produces the exact monetary total but takes 30 seconds is still **correct in computed value**, yet may **fail the service contract** if the committed maximum response time is 2 seconds. Always state clearly which level of contract is being evaluated.
 
-## 8. Các lỗi tư duy thường gặp
+## 8. Common Thinking Pitfalls
 
-**“Code chạy được nên đúng.”** Trình biên dịch chủ yếu kiểm tra cú pháp và kiểu; nó không biết doanh nghiệp có cho rút hết số dư hay không.
+**"The code runs, so it's right."** The compiler mainly checks syntax and types; it does not know whether the business allows withdrawing the entire balance.
 
-**“Có test là đủ.”** Test có thể mã hóa cùng hiểu lầm của người viết code. Hãy đối chiếu kỳ vọng của test với yêu cầu đã được xác nhận.
+**"Having tests is enough."** Tests can encode the same misunderstanding as the code author. Cross-check test expectations against confirmed requirements.
 
-**“Trường hợp thông thường đúng thì trường hợp biên cũng đúng.”** Lỗi dùng toán tử **>=** thay cho **>** thường chỉ lộ ra ở đúng ranh giới.
+**"If normal cases pass, boundary cases will pass."** Bugs from using **>=** instead of **>** usually only surface right at the boundary.
 
-**“Hàm thuần đúng thì nghiệp vụ sẽ đúng.”** Cơ sở dữ liệu, quyền truy cập, tính nguyên tử, giao dịch, retry và các hệ thống liên quan có thể làm sai kết quả tổng thể.
+**"If pure functions are right, the business flow will be right."** Databases, access permissions, atomicity, transactions, retries, and integrated systems can still break the overall outcome.
 
-**“Không có lỗi trong log nghĩa là không có lỗi.”** Hệ thống có thể trả về kết quả sai một cách im lặng. Cần có kiểm thử và chỉ số đối soát bám sát bất biến nghiệp vụ.
+**"No errors in the logs means no bugs."** A system can silently return wrong results. You need tests and reconciliation metrics tied directly to business invariants.
 
-## 9. Quy trình thực hành khi phát triển một chức năng
+## 9. Practical Workflow When Developing a Feature
 
-1. **Đọc và xác nhận mục tiêu:** ai sử dụng, kết quả mong muốn là gì, trường hợp nào bị từ chối.
-2. **Làm rõ các khoảng trống:** đơn vị dữ liệu, ngưỡng bao gồm hay loại trừ, giá trị rỗng, trạng thái lỗi, đồng thời, thời gian và làm tròn.
-3. **Viết hợp đồng có thể kiểm chứng:** tiền điều kiện, hậu điều kiện, bất biến, lỗi và tác dụng phụ.
-4. **Chọn các ca đại diện và biên:** giá trị nhỏ nhất, đúng ngưỡng, vừa vượt ngưỡng, dữ liệu sai và tương tác nhiều thành phần.
-5. **Triển khai theo hợp đồng:** dùng kiểu dữ liệu và cơ chế bảo vệ bất biến phù hợp; tránh để quy tắc nghiệp vụ chỉ tồn tại trong giả định của người viết.
-6. **Kiểm chứng ở các mức cần thiết:** unit test, integration test, review và quan sát vận hành; liên kết mỗi kiểm chứng với một yêu cầu.
-7. **Khi yêu cầu đổi, cập nhật cùng nhau:** yêu cầu → hợp đồng → kiểm thử → triển khai → tài liệu/API liên quan.
+1. **Read and confirm the goal:** who uses it, what the desired outcome is, and which cases are rejected.
+2. **Clarify the gaps:** data units, inclusive vs. exclusive thresholds, null/empty values, error states, concurrency, time, and rounding.
+3. **Write a testable contract:** preconditions, postconditions, invariants, errors, and side effects.
+4. **Select representative and boundary cases:** minimum values, exact thresholds, just past thresholds, invalid data, and multi-component interactions.
+5. **Implement according to the contract:** use appropriate data types and invariant-protection mechanisms; avoid leaving business rules only in the author's assumptions.
+6. **Verify at the necessary levels:** unit tests, integration tests, reviews, and operational observation; link each verification to a requirement.
+7. **When requirements change, update together:** requirements → contract → tests → implementation → related docs/APIs.
 
-### Tự kiểm tra
+### Self-Check
 
-**Câu 1.** Một hàm hoàn toàn khớp với đặc tả kỹ thuật, nhưng đặc tả ghi “rút số tiền nhỏ hơn số dư” trong khi nghiệp vụ cho phép rút hết. Hàm có đúng không?
+**Question 1.** A function matches its technical specification completely, but the specification says "withdraw an amount smaller than the balance" while the business allows full withdrawal. Is the function correct?
 
-*Gợi ý trả lời:* Hàm đúng với đặc tả kỹ thuật đang có nhưng **chưa đúng với yêu cầu nghiệp vụ**. Cần sửa và thống nhất lại đặc tả/hợp đồng, sau đó cập nhật test và mã.
+*Suggested answer:* The function is correct against the existing technical specification, but **not yet correct against the business requirement**. The specification/contract must be corrected and aligned first, followed by updating the tests and code.
 
-**Câu 2.** Một phương thức cho phép số tiền rút bằng số dư, nhưng không chống hai giao dịch đồng thời cùng sử dụng số dư cũ. Lỗi thuộc phạm vi nào?
+**Question 2.** A method allows a withdrawal amount equal to the balance, but fails to prevent two concurrent transactions from using the same old balance. Which scope does the bug belong to?
 
-*Gợi ý trả lời:* Đây là sai lệch **tính đúng đắn ở cấp hệ thống/trạng thái đồng thời**. Kiểm thử đơn vị của phép tính thuần không đủ để phát hiện; cần kiểm thử tích hợp và cơ chế cập nhật nguyên tử phù hợp.
+*Suggested answer:* This is a **system-level / concurrent-state correctness** defect. Unit testing the pure calculation alone cannot catch it; integration tests and an appropriate atomic update mechanism are needed.
 
-**Câu 3.** Kiểm thử của hàm rút tiền đạt 100% branch coverage. Có thể kết luận không còn lỗi correctness không?
+**Question 3.** Tests for the withdrawal function achieve 100% branch coverage. Can we conclude there are no remaining correctness bugs?
 
-*Gợi ý trả lời:* Không. Coverage không chứng minh các kỳ vọng đã phản ánh đúng yêu cầu, cũng không bảo đảm mọi dữ liệu, trạng thái và tương tác đều được kiểm tra.
+*Suggested answer:* No. Coverage neither proves that assertions reflect the true requirements nor guarantees that all inputs, states, and interactions have been checked.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Yêu cầu** xác định điều cần đạt; **hợp đồng** làm rõ các điều kiện và cam kết có thể kiểm chứng; **triển khai** phải tuân theo các cam kết đó.
-- Một hợp đồng hữu ích bao gồm **tiền điều kiện, hậu điều kiện, bất biến, hành vi lỗi và tác dụng phụ** khi cần thiết.
-- Trường hợp **biên, đầu vào bất hợp lệ và tương tác đồng thời** thường là nơi những sai lệch quan trọng xuất hiện.
-- Kiểm thử mang lại bằng chứng, nhưng cần bám theo yêu cầu thực sự và được bổ sung bằng review, kiểm thử tích hợp, ràng buộc dữ liệu và quan sát khi vận hành.
+- **Requirements** define what must be achieved; **contracts** clarify verifiable conditions and commitments; the **implementation** must obey those commitments.
+- A useful contract includes **preconditions, postconditions, invariants, error behavior, and side effects** where needed.
+- **Boundary cases, invalid inputs, and concurrent interactions** are commonly where significant deviations appear.
+- Testing provides evidence, but must stay anchored to actual requirements and be complemented by reviews, integration tests, data constraints, and operational observation.
 
-**Nguyên tắc thực hành:** Trước khi hỏi “Đoạn code này hoạt động thế nào?”, hãy hỏi “Với đầu vào và trạng thái nào, hệ thống bắt buộc phải làm gì, và ta kiểm chứng cam kết đó bằng cách nào?”.
+**Rule of practice:** Before asking "How does this code work?", ask "For which inputs and states must the system do what, and how do we verify that commitment?"

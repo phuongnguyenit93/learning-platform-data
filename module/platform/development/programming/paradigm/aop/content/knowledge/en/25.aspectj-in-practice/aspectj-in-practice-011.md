@@ -1,69 +1,69 @@
-# Phân biệt đặc tính riêng của AspectJ với khái niệm AOP tổng quát
+# Distinguishing AspectJ-Specific Features from General AOP Concepts
 
-## 1. Hai tầng kiến thức cần tách bạch
+## 1. Two Layers of Knowledge to Separate
 
-**Aspect-Oriented Programming (AOP)** là tư duy mô-đun hóa những **mối quan tâm cắt ngang** (cross-cutting concerns): một quy tắc như logging, kiểm soát truy cập, tracing, metrics hoặc kiểm tra điều kiện có thể áp dụng tại nhiều vị trí trong chương trình mà không phải lặp lại từng dòng trong mọi phương thức nghiệp vụ.
+**Aspect-Oriented Programming (AOP)** is a paradigm for modularizing **cross-cutting concerns**: a policy such as logging, access control, tracing, metrics, or precondition checking can apply at multiple locations in a program without repeating those lines inside every business method.
 
-**AspectJ** là một công nghệ cụ thể trong hệ sinh thái Java để hiện thực tư duy ấy. Nó có ngôn ngữ pointcut, mô hình join point, cú pháp advice, công cụ biên dịch/weaving, các khai báo thay đổi cấu trúc kiểu và các quy tắc xác định thứ tự advice.
+**AspectJ** is one concrete technology in the Java ecosystem implementing that paradigm. It provides a pointcut language, a join point model, advice syntax, compiler/weaving tools, declarations that modify type structure, and rules for ordering advice.
 
-Hai phát biểu sau rất khác nhau:
+These two statements are very different:
 
-- “AOP cho phép mô tả logic cắt ngang bằng aspect rồi áp dụng tại những join point phù hợp” — **khái niệm tổng quát**.
-- “Một pointcut viết bằng execution(* Account.transfer(..)) và biên dịch cùng tệp .aj bằng ajc” — **mô tả một hiện thực AspectJ**.
+- "AOP allows describing cross-cutting logic in an aspect and applying it at matching join points" — **general concept**.
+- "A pointcut written with `execution(* Account.transfer(..))` and compiled alongside a `.aj` file using `ajc`" — **description of an AspectJ implementation**.
 
-Đừng lấy một cú pháp của AspectJ làm định nghĩa bắt buộc cho mọi hệ AOP. Ngược lại, cũng đừng phủ nhận khả năng có thật của AspectJ chỉ vì một mô hình AOP khác không hỗ trợ khả năng đó.
+Never treat one AspectJ syntax as the mandatory definition for every AOP system. Conversely, never deny real capabilities of AspectJ simply because another AOP model does not support them.
 
-### Mục tiêu
+### Objectives
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Phân biệt aspect, join point, pointcut, advice và weaving ở mức trừu tượng.
-2. Nhận biết các điểm cụ thể mà AspectJ hỗ trợ như method call, method execution, field get/set và cflow.
-3. Hiểu vì sao execution và call có vị trí áp dụng khác nhau.
-4. Phân biệt bản chất before/after/around với cú pháp và semantics của proceed trong AspectJ.
-5. Hiểu compile-time, binary và load-time weaving không phải ba bước bắt buộc của mọi AOP.
-6. Nhận diện inter-type declarations, declare parents, declare error/warning và declare precedence là các năng lực riêng của AspectJ.
-7. Biên dịch một chương trình Java 17 và tệp AspectJ .aj, giải thích chính xác stdout.
-8. Chuyển kiến thức sang một cơ chế AOP khác mà không áp đặt quy tắc của AspectJ lên nó.
+1. Distinguish aspects, join points, pointcuts, advice, and weaving at an abstract level.
+2. Recognize concrete points supported by AspectJ such as method call, method execution, field get/set, and `cflow`.
+3. Understand why `execution` and `call` have different application sites.
+4. Separate the essence of before/after/around from AspectJ's `proceed` syntax and semantics.
+5. Understand that compile-time, binary, and load-time weaving are not three mandatory steps for all AOP.
+6. Identify inter-type declarations, `declare parents`, `declare error`/`warning`, and `declare precedence` as AspectJ-specific capabilities.
+7. Compile a Java 17 program with an AspectJ `.aj` file and explain its exact stdout.
+8. Transfer knowledge to another AOP mechanism without imposing AspectJ's rules upon it.
 
-## 2. Từ vựng AOP tổng quát và hiện thực AspectJ
+## 2. General AOP Vocabulary vs. AspectJ Realization
 
-| Thuật ngữ | Tầng khái niệm AOP | Biểu hiện trong AspectJ |
+| Term | AOP Conceptual Layer | Realization in AspectJ |
 | --- | --- | --- |
-| Concern | Mục tiêu/chính sách xuyên qua nhiều module | Logging, metrics, authorization được mô tả bằng aspect |
-| Aspect | Đơn vị mô-đun hóa concern | Aspect code-style hoặc annotation-style được công cụ AspectJ hỗ trợ |
-| Join point | Điểm chạy mà hệ AOP có thể quan sát/can thiệp | Tập điểm định nghĩa cụ thể: call, execution, get/set và những loại khác |
-| Pointcut | Quy tắc lựa chọn join point | Ngôn ngữ execution(...), call(...), args(...), within(...), cflow(...) |
-| Advice | Logic thực thi khi điểm phù hợp | before, after, after returning, after throwing, around |
-| Continuation | Phần thực thi bên trong có thể được gọi từ around | Từ khóa proceed(...) trong code-style AspectJ |
-| Weaving | Cách kết hợp aspect với chương trình | Công cụ ajc, dệt source/bytecode hoặc dệt khi load class |
-| Context binding | Cách lấy tham số/kết quả/ngoại lệ/ngữ cảnh | args, this, target, thisJoinPoint, returning và throwing binding |
-| Introduction | Bổ sung thành viên/quan hệ kiểu nếu mô hình cho phép | Inter-type declarations và declare parents |
-| Precedence | Thứ tự các advice/aspect khi cùng khớp | Quy tắc precedence của AspectJ và declare precedence |
-| Coverage | Những nơi concern thật sự chạy | Phụ thuộc pointcut, mã được woven và điều kiện runtime |
+| Concern | Cross-module goal/policy | Logging, metrics, authorization described via aspects |
+| Aspect | Unit modularizing a concern | Code-style or annotation-style aspect supported by AspectJ tools |
+| Join point | Execution point observable/interceptable by an AOP system | Specific defined set: `call`, `execution`, `get`/`set`, and others |
+| Pointcut | Rule selecting join points | Language constructs `execution(...)`, `call(...)`, `args(...)`, `within(...)`, `cflow(...)` |
+| Advice | Logic running when a point matches | `before`, `after`, `after returning`, `after throwing`, `around` |
+| Continuation | Inner execution invocable from around | The `proceed(...)` keyword in code-style AspectJ |
+| Weaving | How aspects combine with the program | The `ajc` tool, weaving source/bytecode or weaving at class load time |
+| Context binding | How arguments/results/exceptions/context are obtained | `args`, `this`, `target`, `thisJoinPoint`, `returning`, and `throwing` bindings |
+| Introduction | Adding members/type relationships if the model allows | Inter-type declarations and `declare parents` |
+| Precedence | Order of advice/aspects when matching together | AspectJ precedence rules and `declare precedence` |
+| Coverage | Where a concern actually executes | Depends on pointcut, woven code, and runtime conditions |
 
-Khái niệm AOP không bắt buộc mọi thư viện hỗ trợ tất cả khả năng trong cột phải. Một thư viện chỉ chặn method call vẫn có thể áp dụng ý tưởng tách concern, dù nó không hỗ trợ get/set pointcut hay giới thiệu method mới.
+The AOP concept does not require every library to support everything in the right-hand column. A library intercepting only method calls can still apply concern separation, even if it lacks `get`/`set` pointcuts or introducing new methods.
 
-## 3. Mối quan tâm cắt ngang là khái niệm, không phải cú pháp
+## 3. Cross-Cutting Concerns Are a Concept, Not Syntax
 
-Ví dụ một hệ nghiệp vụ Java:
+Example of a Java business system:
 
 ~~~java
-// Fragment Java minh họa, không phải chương trình độc lập.
+// Illustrative Java fragment, not a standalone program.
 Order placeOrder(Request request);
 PaymentResult charge(Payment payment);
 Inventory reserve(String sku, int quantity);
 ~~~
 
-Cả ba operation đều có thể cần:
+All three operations may need:
 
-- Xác thực và phân quyền.
-- Đo thời gian và ghi metric.
-- Ghi trace/correlation ID.
-- Logging ở điểm bắt đầu, kết thúc và lỗi.
-- Giới hạn số lần retry hoặc quản lý timeout.
+- Authentication and authorization.
+- Timing measurement and metric recording.
+- Trace/correlation ID logging.
+- Logging at entry, exit, and errors.
+- Retry bounds or timeout management.
 
-Nếu mã concern lặp lại trong từng method, chúng có thể làm khó bảo trì. AOP đề xuất mô tả concern ở một nơi và áp dụng theo quy tắc selection.
+If concern code repeats inside every method, maintenance becomes harder. AOP proposes describing a concern in one place and applying it via selection rules.
 
 ~~~text
                    Aspect: logging/tracing
@@ -74,36 +74,36 @@ placeOrder()       charge()     reserve()
         \-------- business -------/
 ~~~
 
-Tư duy này tồn tại độc lập với tệp .aj. Một giải pháp dùng decorator, interceptor, weaving hay code generation có thể cùng phục vụ việc tách concern, nhưng không mặc nhiên có tập join point hoặc semantics giống AspectJ.
+This thinking exists independently of `.aj` files. Solutions using decorators, interceptors, weaving, or code generation can all serve concern separation, yet do not automatically share AspectJ's join point set or semantics.
 
-**Giới hạn của AOP:** không phải logic nào cũng là concern cắt ngang. Tính giá bán, chuyển trạng thái đơn hàng hoặc duy trì bất biến của aggregate thường có vị trí tự nhiên trong domain model. Chuyển những việc đó thành advice chỉ vì công cụ làm được có thể tăng coupling ẩn và khiến luồng điều khiển khó đọc.
+**Boundary of AOP:** not all logic is a cross-cutting concern. Calculating selling prices, transitioning order states, or maintaining aggregate invariants naturally belong in the domain model. Moving those into advice just because a tool allows it can increase hidden coupling and make control flow hard to read.
 
-## 4. Join point: ý tưởng tổng quát, tập điểm do công nghệ quy định
+## 4. Join Points: General Idea, Technology-Defined Set
 
-**Join point** là một vị trí có thể nhận advice trong mô hình đang dùng. AOP tổng quát không quy định cố định “mọi join point đều là method execution” hay “mọi field write đều có thể bị chặn”.
+A **join point** is a location eligible to receive advice in the model being used. General AOP does not mandate that "all join points are method executions" or "every field write can be intercepted."
 
-AspectJ có mô hình join point giàu khả năng, bao gồm:
+AspectJ has a rich join point model, including:
 
-- Method execution: thực thi thân phương thức.
-- Method call: điểm phát sinh lời gọi phương thức.
-- Constructor call/execution và một số điểm khởi tạo.
-- Field get và field set.
-- Static initialization và một số join point liên quan khởi tạo đối tượng.
-- Exception handler và một số điểm thực thi advice.
+- Method execution: executing a method body.
+- Method call: site issuing a method call.
+- Constructor call/execution and certain initialization points.
+- Field `get` and field `set`.
+- Static initialization and certain object-initialization join points.
+- Exception handlers and certain advice-execution points.
 
-Những loại này thuộc **mô hình join point AspectJ**, không phải một danh sách bắt buộc cho tất cả hệ AOP.
+These kinds belong to the **AspectJ join point model**, not a mandatory checklist for all AOP systems.
 
-### 4.1. Method execution khác method call
+### 4.1. Method Execution Differs from Method Call
 
-Hai pattern AspectJ:
+Two AspectJ patterns:
 
 ~~~java
-// Biểu thức pointcut, không phải mã Java độc lập.
+// Pointcut expressions, not standalone Java code.
 execution(* AccountService.transfer(..))
 call(* AccountService.transfer(..))
 ~~~
 
-Execution nhắm tới **việc thực thi thân method transfer**. Call nhắm tới **vị trí phát lời gọi** đến method đó.
+`execution` targets **executing the `transfer` method body**. `call` targets **sites issuing calls** to that method.
 
 ~~~text
 CallerA ------ call site A -------+
@@ -112,38 +112,38 @@ CallerB ------ call site B ------> AccountService.transfer()
                                  ^ method execution join point
 ~~~
 
-Hệ quả quan trọng:
+Important consequences:
 
-1. Execution advice cần phần thân method đích được weaving phù hợp.
-2. Call advice cần những call site liên quan được weaving phù hợp.
-3. Nếu có caller bên ngoài vùng weaving, call advice không nhất thiết quan sát caller đó, dù phần thân method đích đã được woven.
-4. Một lời gọi nội bộ cùng object vẫn có thể kích hoạt execution advice được woven vào method, trong khi cơ chế chỉ intercept lời gọi qua một proxy có thể bỏ qua self-invocation.
-5. Nếu gắn cả call advice và execution advice để đếm operation, có thể đếm hai lần một đường gọi nếu không định nghĩa đơn vị metric rõ.
+1. Execution advice requires the target method body to be woven appropriately.
+2. Call advice requires the relevant call sites to be woven appropriately.
+3. With callers outside the weaving region, call advice will not necessarily observe those callers, even if the target method body is woven.
+4. An internal call on the same object can still trigger execution advice woven into the method, whereas a mechanism intercepting only calls through a delegate proxy may skip self-invocation.
+5. Attaching both call advice and execution advice to count operations can double-count a single call path unless metric units are defined clearly.
 
-Không thể chỉ nhìn tên method và kết luận hai pointcut tương đương. **Vị trí join point, phạm vi weaving, điều kiện động** cùng quyết định hành vi.
+You cannot look solely at method names and conclude two pointcuts are equivalent. **Join point location, weaving scope, and dynamic conditions** together determine behavior.
 
-### 4.2. Field get/set không phổ quát
+### 4.2. Field `get`/`set` Is Not Universal
 
-AspectJ cho phép lựa chọn field access:
+AspectJ allows selecting field accesses:
 
 ~~~java
-// Biểu thức pointcut AspectJ, không biên dịch độc lập bằng javac.
+// AspectJ pointcut expressions, not standalone compilable with javac.
 get(int Account.balance)
 set(int Account.balance)
 ~~~
 
-Một cơ chế AOP chỉ chặn method invocation không nhất thiết quan sát được field read/write. Vì vậy câu nói “AOP luôn chặn được thao tác đọc và ghi field” là sai.
+An AOP mechanism intercepting only method invocations does not necessarily observe field reads/writes. Thus the statement "AOP always intercepts field reads and writes" is false.
 
-Ngay cả khi AspectJ hỗ trợ get/set, một policy bảo mật không nên chỉ dựa vào giả định mọi cách truy cập dữ liệu đều đi qua field pointcut; vẫn phải kiểm tra weaving coverage, reflection và các ranh giới bên ngoài ứng dụng.
+Even where AspectJ supports `get`/`set`, a security policy must not rely solely on assuming all data access goes through field pointcuts; weaving coverage, reflection, and external application boundaries must still be verified.
 
-## 5. Pointcut: điều kiện chọn chung, biểu thức chọn là đặc thù
+## 5. Pointcuts: General Selection Predicate, Technology-Specific Expression
 
-Ở tầng trừu tượng, pointcut là **một vị từ**: join point nào thỏa điều kiện sẽ nhận advice. Điều kiện có thể liên quan method signature, đối tượng, tham số, vị trí mã, annotation hoặc dynamic control flow, tùy cơ chế AOP.
+At the abstract level, a pointcut is **a predicate**: whichever join points satisfy the condition receive advice. Conditions may involve method signatures, objects, arguments, code locations, annotations, or dynamic control flow, depending on the AOP mechanism.
 
-AspectJ dùng một **ngôn ngữ pointcut cụ thể**. Chẳng hạn:
+AspectJ uses a **concrete pointcut language**. For example:
 
 ~~~java
-// Code-style AspectJ trong tệp .aj.
+// Code-style AspectJ in a .aj file.
 pointcut moneyMovement():
     execution(* AccountService.transfer(..));
 
@@ -152,44 +152,44 @@ before(): moneyMovement() {
 }
 ~~~
 
-Ký hiệu execution, dấu ba chấm, phép ghép &&, || và ! theo quy tắc của AspectJ. Không sao chép cú pháp này sang một bộ interceptor khác rồi tin rằng ý nghĩa giữ nguyên.
+The `execution` notation, `..`, and combinators `&&`, `||`, and `!` follow AspectJ rules. Do not copy this syntax to another interceptor engine and expect identical meaning.
 
-### 5.1. Các pointcut designator tiêu biểu
+### 5.1. Representative Pointcut Designators
 
-| Designator | Ý nghĩa minh họa | Đặc tính cần lưu ý |
+| Designator | Illustrative Meaning | Characteristics to Note |
 | --- | --- | --- |
-| execution(signature) | Method/constructor execution | Quan sát ở phía thực thi |
-| call(signature) | Method/constructor call site | Quan sát ở phía caller |
-| get(fieldPattern), set(fieldPattern) | Field read/write | Không phải mọi AOP đều hỗ trợ |
-| within(typePattern) | Vùng mã được khai báo trong type phù hợp | Ràng buộc vị trí lexical |
-| withincode(methodPattern) | Điểm nằm trong mã của method/constructor phù hợp | Khác với dynamic control flow |
-| this, target | Đối tượng gắn với join point | Cần hiểu nghĩa riêng theo loại join point |
-| args | Điều kiện/binding đối số | Liên quan runtime argument và kiểu |
-| cflow, cflowbelow | Dynamic control flow của một pointcut khác | Không phải tính năng bắt buộc của mọi AOP |
-| if | Điều kiện động theo ngữ cảnh | Có chi phí và hạn chế về cách sử dụng |
-| @annotation, @within, @target | Lựa chọn theo annotation | Phụ thuộc target metadata và ranh giới tương ứng |
+| `execution(signature)` | Method/constructor execution | Observes on the executing side |
+| `call(signature)` | Method/constructor call site | Observes on the caller side |
+| `get(fieldPattern)`, `set(fieldPattern)` | Field read/write | Not supported by all AOP systems |
+| `within(typePattern)` | Code region declared inside matching types | Lexical location constraint |
+| `withincode(methodPattern)` | Points inside code of matching method/constructor | Differs from dynamic control flow |
+| `this`, `target` | Objects associated with the join point | Requires knowing per-join-point-kind meaning |
+| `args` | Argument condition/binding | Relates to runtime arguments and types |
+| `cflow`, `cflowbelow` | Dynamic control flow of another pointcut | Not a mandatory feature of all AOP |
+| `if` | Dynamic contextual condition | Carries runtime cost and usage limits |
+| `@annotation`, `@within`, `@target` | Selection by annotation | Depends on target metadata and corresponding boundary |
 
-Các dòng bảng chỉ giới thiệu **nhóm cấu trúc**, không phải mọi tổ hợp đều hợp lệ trong mọi context. Khi dùng thật, tham khảo cú pháp và version AspectJ đang cài, nhất là cách binding tham số và áp dụng annotation.
+Table rows only introduce **construct families**, not all combinations valid in every context. In practice, consult the syntax and AspectJ version installed, especially for argument binding and annotation matching.
 
-### 5.2. Static matching và dynamic matching
+### 5.2. Static Matching vs. Dynamic Matching
 
-Một pointcut có thể được phân tích một phần ở thời điểm weaving: tên kiểu, tên phương thức, chữ ký. Những điều kiện dựa trên đối tượng, đối số hoặc control flow có thể phải kiểm tra khi chạy.
+A pointcut can be partially analyzed at weave time: type names, method names, signatures. Conditions based on runtime objects, arguments, or control flow may require runtime checks.
 
-Điều này ảnh hưởng hiệu năng và phạm vi:
+This affects performance and coverage:
 
-- Điểm được chọn theo signature không có nghĩa mọi lần chạy đều thỏa điều kiện runtime.
-- Dynamic test có thể làm advice không chạy ở một lần cụ thể dù bytecode đã woven.
-- Đo lường overhead nên tách thời gian kiểm tra pointcut với logic trong advice khi phân tích hiệu năng.
-- Khi kiểm thử quyền, cần biết có điểm enforcement chắc chắn cho mọi tình huống nhạy cảm; một điều kiện động sai có thể thành đường bypass.
+- Being selected by signature does not mean every execution satisfies dynamic conditions.
+- Dynamic tests can prevent advice from running on a given call even though bytecode is woven.
+- Performance measurements should separate pointcut check time from advice body work.
+- When testing permissions, verify reliable enforcement for all sensitive scenarios; a buggy dynamic condition can become a bypass path.
 
-## 6. Aspect là module khái niệm; cú pháp aspect của AspectJ là một lựa chọn
+## 6. Aspects Are Conceptual Modules; AspectJ's `aspect` Syntax Is One Choice
 
-Ở mức AOP tổng quát, **aspect** là mô-đun chứa hành vi cắt ngang và các quy tắc áp dụng.
+At the general AOP level, an **aspect** is a module containing cross-cutting behavior and application rules.
 
-AspectJ code-style cho phép tệp .aj và khai báo:
+Code-style AspectJ enables `.aj` files and declarations:
 
 ~~~java
-// Trace.aj: đoạn AspectJ code-style, chưa phải chương trình độc lập.
+// Trace.aj: AspectJ code-style snippet, not a standalone program.
 public aspect Trace {
     before(): execution(void Work.start()) {
         System.out.println("Before start");
@@ -197,26 +197,26 @@ public aspect Trace {
 }
 ~~~
 
-Từ khóa aspect và khai báo before với dấu hai chấm là cú pháp cụ thể, **không phải Java thuần** được javac biên dịch riêng như một class thông thường.
+The `aspect` keyword and `before` declaration with colons are concrete syntax, **not plain Java** compiled separately by `javac` as a regular class.
 
-AspectJ còn có phong cách dùng annotation trong mã Java. Annotation-style vẫn cần cơ chế xử lý/weaving phù hợp; chỉ thêm một annotation lên class không có nghĩa JVM tự hiểu và chèn advice vào bytecode.
+AspectJ also offers an annotation style in Java code. Annotation-style still needs appropriate processing/weaving; merely placing an annotation on a class does not make the JVM understand it and inject advice into bytecode automatically.
 
-Ở mức khái niệm:
+At the conceptual level:
 
-- Concern cần được mô-đun hóa.
-- Điểm áp dụng concern phải được mô tả rõ.
-- Phần thực thi phải có cơ chế nối vào join point.
+- Concerns must be modularized.
+- Points of application must be specified clearly.
+- Execution must have a mechanism connecting into join points.
 
-Ở mức công nghệ: tệp .aj, ajc, những annotation của AspectJ, compiler/runtime jar và cấu hình weaving là những chi tiết **phải học cho AspectJ**.
+At the technology level: `.aj` files, `ajc`, AspectJ annotations, compiler/runtime JARs, and weaving configuration are details **specific to learning AspectJ**.
 
-## 7. Advice: before, after và around ở hai tầng
+## 7. Advice: `before`, `after`, and `around` at Two Levels
 
-Trong AOP tổng quát, advice trả lời câu hỏi **logic cắt ngang chạy khi nào so với join point**. Nhưng mỗi ngôn ngữ AOP có kiểu advice, quy tắc tương tác với exception và cách binding dữ liệu khác nhau.
+In general AOP, advice answers **when cross-cutting logic runs relative to a join point**. Yet each AOP language has different advice kinds, exception interaction rules, and data-binding mechanisms.
 
-AspectJ code-style có:
+Code-style AspectJ provides:
 
 ~~~java
-// Các mảnh advice AspectJ độc lập, không phải một chương trình đầy đủ.
+// Standalone AspectJ advice snippets, not a complete program.
 before(): execution(void Work.open()) {
     System.out.println("Before");
 }
@@ -239,37 +239,37 @@ String around(): execution(String Work.label(String)) {
 }
 ~~~
 
-**Before** chạy trước phần join point tương ứng. Nếu advice itself ném exception, target có thể không được chạy; không được coi before là quan sát không có khả năng ảnh hưởng kết quả.
+**Before** runs prior to the corresponding join point. If the advice itself throws an exception, the target may not run; never treat `before` as purely passive observation incapable of affecting outcomes.
 
-**After kiểu finally** chạy khi join point kết thúc theo đường bình thường hoặc do throw, trong phạm vi advice tương ứng. Nó không đồng nghĩa “nghiệp vụ thành công”.
+**Finally-style after** runs when the join point exits normally or by throwing, within the corresponding advice scope. It does not mean "business logic succeeded."
 
-**After returning** chạy khi join point trả về bình thường và có thể bind return value. Nếu target trả CompletableFuture pending, chỉ biết target đã trả đối tượng future bình thường; chưa biết tác vụ bên trong thành công.
+**After returning** runs when the join point returns normally and can bind the return value. If the target returns a pending `CompletableFuture`, you only know the target returned a future object normally; you do not yet know whether the inner task succeeded.
 
-**After throwing** chạy khi ngoại lệ thoát khỏi join point phù hợp với kiểu binding. Binding IllegalArgumentException không có nghĩa observer nhận mọi throwable.
+**After throwing** runs when an exception exits the join point matching the binding type. Binding `IllegalArgumentException` does not mean the observer catches every throwable.
 
-**Around** có thể thực thi trước và sau phần bên trong, thay đổi kết quả, không tiếp tục phần bên trong hoặc tiếp tục nhiều lần có chủ đích.
+**Around** can execute before and after the inner part, alter results, skip continuing the inner part, or intentionally continue multiple times.
 
-Điểm tổng quát là **mẫu thời điểm thực thi**. Các cú pháp returning(...), throwing(...), kiểu của pointcut và quy tắc kết hợp là đặc thù AspectJ.
+The general concept is **execution-timing patterns**. The syntax `returning(...)`, `throwing(...)`, pointcut types, and composition rules are AspectJ-specific.
 
-### Bảng chọn advice theo mục tiêu
+### Table for Choosing Advice by Goal
 
-| Mục tiêu | Advice/điểm can thiệp thường thích hợp | Lưu ý |
+| Goal | Usually Suitable Advice / Hook | Notes |
 | --- | --- | --- |
-| Ghi trước lúc chạy | Before | Logging lỗi có thể chặn target |
-| Ghi khi kết thúc bất kể outcome | After/finally | Không mặc định log success |
-| Đọc giá trị trả về đồng bộ | After returning | Return future không phải completion future |
-| Ghi exception đồng bộ | After throwing | Throwable binding phải phù hợp |
-| Cache và short-circuit | Around | Có thể bỏ qua phần thực thi bên trong |
-| Retry có điều kiện | Around | Nguy cơ gọi target nhiều lần |
-| Biến đổi argument/return | Around | Là thay đổi hợp đồng nghiệp vụ |
-| Ghi trạng thái tác vụ async | Completion callback/hook của mô hình async | Không đủ chỉ dùng after returning của lời gọi tạo future |
+| Log prior to execution | `before` | Logging failure can block target |
+| Log on exit regardless of outcome | `after` / `finally` | Do not log success unconditionally |
+| Read synchronous return value | `after returning` | Returning a future is not future completion |
+| Record synchronous exceptions | `after throwing` | Throwable binding must match |
+| Cache and short-circuit | `around` | Can skip inner execution |
+| Conditional retry | `around` | Risk of invoking target multiple times |
+| Transform arguments/return | `around` | Alters the business contract |
+| Record async task status | Completion callback/hook of the async model | `after returning` on the future-creating call alone is insufficient |
 
-## 8. Proceed: tính năng điều khiển mạnh nhưng không phổ quát về cú pháp
+## 8. `proceed`: Powerful Control Feature, Not Syntactically Universal
 
-Trong AOP, around advice có thể **ủy quyền phần thực thi tiếp theo** cho chuỗi nội bộ. AspectJ code-style sử dụng proceed.
+In AOP, around advice can **delegate next execution** to the inner chain. Code-style AspectJ uses `proceed`.
 
 ~~~java
-// Mảnh code-style AspectJ, Work.decorate đã tồn tại.
+// Code-style AspectJ snippet; Work.decorate exists.
 String around(String input):
         execution(String Work.decorate(String)) && args(input) {
     System.out.println("around entry");
@@ -279,24 +279,24 @@ String around(String input):
 }
 ~~~
 
-Proceed không nhất thiết gọi trực tiếp target và bỏ qua mọi advice khác. Nó đi tiếp **qua phần chuỗi bên trong** theo thứ tự precedence đã được xác lập.
+`proceed` does not necessarily call the target directly and skip other advice. It continues **through the inner chain** according to established precedence.
 
-### 8.1. Không gọi proceed
+### 8.1. Not Calling `proceed`
 
 ~~~java
-// Mảnh AspectJ minh họa short-circuit.
+// AspectJ snippet illustrating short-circuiting.
 String around(): execution(String Work.decorate(String)) {
     return "CACHE_VALUE";
 }
 ~~~
 
-Nếu advice được chạy mà không gọi proceed, phần phía trong không thực thi theo nhánh đó. Có thể hữu ích với cache hay deny, nhưng không phù hợp cho tracing thuần túy nếu target bắt buộc phải chạy.
+If advice runs without calling `proceed`, the inner part does not execute on that branch. Useful for caching or denial, yet unsuitable for pure tracing if the target must execute.
 
-### 8.2. Gọi proceed nhiều lần
+### 8.2. Calling `proceed` Multiple Times
 
 ~~~java
-// Mảnh AspectJ minh họa retry;
-// TransientFailure là một exception giả định do ứng dụng định nghĩa.
+// AspectJ snippet illustrating retry;
+// TransientFailure is a hypothetical application-defined exception.
 String around(): execution(String Work.decorate(String)) {
     try {
         return proceed();
@@ -306,12 +306,12 @@ String around(): execution(String Work.decorate(String)) {
 }
 ~~~
 
-Một lần proceed có thể gây side effect rồi throw. Proceed lần nữa có thể nhân đôi side effect; policy retry cần số attempt, ngân sách thời gian, idempotency và khả năng phân biệt kết quả không chắc chắn.
+One `proceed` can produce side effects and then throw. Another `proceed` can duplicate side effects; retry policies need attempt counts, time budgets, idempotency, and handling of uncertain outcomes.
 
-### 8.3. Truyền tham số mới
+### 8.3. Passing New Arguments
 
 ~~~java
-// Mảnh AspectJ, thay thế around khác cho cùng Work.decorate.
+// AspectJ snippet replacing another around on the same Work.decorate.
 String around(String input):
         execution(String Work.decorate(String)) && args(input) {
     String normalized = input.trim();
@@ -319,24 +319,24 @@ String around(String input):
 }
 ~~~
 
-Đây là khả năng thay đổi đầu vào. Nó không phải logging best effort và có thể ảnh hưởng xác thực, cache key, chữ ký, nullability hoặc hành vi domain. Cú pháp truyền đối số vào proceed thuộc về AspectJ code-style; một mô hình AOP khác có thể có invocation object, argument array hoặc callback khác.
+This is an input-mutation capability. It is not best-effort logging and can affect authentication, cache keys, signatures, nullability, or domain behavior. Argument-passing syntax to `proceed` belongs to code-style AspectJ; another AOP model may use an invocation object, argument array, or callback.
 
-**Phân biệt nguyên lý và cú pháp:** “around có thể tiếp tục” là ý tưởng rộng; proceed(...) với quy tắc binding chính xác là hiện thực cụ thể.
+**Distinguishing principle from syntax:** "around can continue" is the broad idea; `proceed(...)` with exact binding rules is the concrete realization.
 
-## 9. Weaving: concept chung, giai đoạn và công cụ cụ thể
+## 9. Weaving: General Concept, Stages, and Concrete Tools
 
-Weaving là việc kết hợp định nghĩa aspect với các join point trong chương trình. Trong thực tế AOP có nhiều cơ chế chèn hành vi: compile-time transformation, load-time bytecode instrumentation, runtime interception, proxy hay decorator.
+Weaving is combining aspect definitions with join points in a program. In AOP practice, behavior insertion has many mechanisms: compile-time transformation, load-time bytecode instrumentation, runtime interception, proxies, or decorators.
 
-AspectJ cung cấp những hình thức phổ biến:
+AspectJ provides common forms:
 
-1. **Compile-time weaving:** ajc biên dịch nguồn và aspect rồi tạo bytecode được woven.
-2. **Post-compile/binary weaving:** dệt vào class/jar đã biên dịch.
-3. **Load-time weaving:** dùng cấu hình/agent và class loader thích hợp để dệt khi class được nạp.
+1. **Compile-time weaving:** `ajc` compiles sources and aspects to produce woven bytecode.
+2. **Post-compile/binary weaving:** weaving already-compiled classes/JARs.
+3. **Load-time weaving:** using an agent/config and appropriate class loader to weave as classes load.
 
-Ba mục trên là **lựa chọn của AspectJ**, không phải ba giai đoạn bắt buộc mà mọi ứng dụng AOP phải trải qua.
+These three are **AspectJ options**, not three mandatory stages every AOP application must go through.
 
 ~~~text
-Source Java + AspectJ source
+Java source + AspectJ source
               |
               +--> ajc compile-time weaving
               |
@@ -345,25 +345,25 @@ Class/JAR ----+--> post-compile weaving
 Class loading +--> load-time weaving
               |
               v
-Bytecode thực thi có advice tại join point phù hợp
+Executable bytecode containing advice at matching join points
 ~~~
 
-Một tệp aspect tồn tại ở source tree **không chứng minh** advice đã được weave hay sẽ được kích hoạt. Cần xác nhận compiler/weaver, classpath/module path, cấu hình class loading, class/call site được instrument và pointcut match.
+An aspect file existing in the source tree **does not prove** advice was woven or will trigger. You must verify compiler/weaver, classpath/module path, class-loading configuration, instrumented classes/call sites, and pointcut matching.
 
-### Vì sao tự gọi nội bộ không có một đáp án chung?
+### Why Does Internal Self-Invocation Have No Single Universal Answer?
 
-Với AspectJ execution weaving vào thân method, một self-call phù hợp vẫn có thể chạy advice khi method đó được thực thi. Với một dạng interception chỉ chặn invocation đi qua object đại diện, self-call có thể không đi qua interceptor.
+With AspectJ execution weaving into a method body, a matching self-call can still trigger advice when that method executes. With an interception form intercepting only calls passing through a delegate object, self-calls may bypass the interceptor.
 
-Do đó phát biểu “mọi AOP đều bỏ qua self-invocation” là sai; phát biểu “mọi AOP đều bắt self-invocation” cũng sai. Câu hỏi đúng là **đang chặn loại join point nào và mã nào được instrument**.
+Hence "all AOP ignores self-invocation" is false; "all AOP catches self-invocation" is also false. The right question is **which join point kind is being intercepted and which code is instrumented**.
 
-## 10. Inter-type declarations: điều nổi bật nhưng không phải bản chất bắt buộc của AOP
+## 10. Inter-Type Declarations: Notable Feature, Not Mandatory Essence of AOP
 
-Tách concern bằng advice khác với bổ sung cấu trúc kiểu. AspectJ có **inter-type declaration (ITD)** cho phép đưa một số method/field hoặc quan hệ kiểu vào type được chọn theo những quy tắc của compiler/weaving.
+Separating concerns via advice differs from augmenting type structures. AspectJ has **inter-type declarations (ITDs)** allowing adding methods/fields or type relationships to selected types per compiler/weaving rules.
 
-Ví dụ hai fragment:
+Example of two fragments:
 
 ~~~java
-// Customer.java — Java thuần
+// Customer.java — plain Java
 class Customer {
 }
 ~~~
@@ -377,60 +377,60 @@ public aspect CustomerExtension {
 }
 ~~~
 
-Trong build được weave phù hợp, phương thức displayName có thể được thêm vào Customer theo quy tắc của AspectJ. Điều này không có nghĩa một class Java viết riêng như trên đã tự có method nếu chỉ chạy javac.
+In an appropriately woven build, `displayName` can be added to `Customer` per AspectJ rules. That does not mean a standalone Java class as above acquires the method if compiled with `javac` alone.
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- **Advice:** áp dụng hành vi tại join point trong runtime.
-- **ITD/introduction:** bổ sung thành viên hoặc quan hệ kiểu.
-- **Decorator:** cung cấp một đối tượng bao quanh với interface được thiết kế, không nhất thiết thay type gốc.
-- **Inheritance/composition:** kỹ thuật hướng đối tượng bình thường.
+- **Advice:** applies behavior at runtime join points.
+- **ITD/introduction:** adds members or type relationships.
+- **Decorator:** provides a wrapping object with a designed interface without necessarily changing the original type.
+- **Inheritance/composition:** standard object-oriented techniques.
 
-ITD có thể hữu ích khi muốn cung cấp một khả năng ngang nhiều kiểu, nhưng làm tăng coupling ẩn và khiến người đọc source class khó thấy toàn bộ API thực tế. Cần quản lý đụng tên method, binary compatibility, vòng đời phiên bản và khả năng debug.
+ITDs can help provide capabilities across types, yet increase hidden coupling and make it harder for source readers to see the full real API. Method collisions, binary compatibility, version lifecycles, and debuggability must be managed.
 
-### Declare parents
+### `declare parents`
 
-AspectJ cũng hỗ trợ những khai báo liên quan đến hierarchy, như declare parents, với điều kiện theo hệ kiểu và compiler. Đây là năng lực đặc thù AspectJ; một hệ AOP không có introductions vẫn có thể thực hiện đúng việc quan sát/intercept concern theo mục tiêu của nó.
+AspectJ also supports hierarchy declarations such as `declare parents`, subject to type-system and compiler rules. This is an AspectJ-specific capability; an AOP system without introductions can still cleanly observe/intercept concerns for its goals.
 
-## 11. Declare precedence, declare warning và declare error
+## 11. `declare precedence`, `declare warning`, and `declare error`
 
-Một khía cạnh riêng của AspectJ là nhóm **declare constructs** phục vụ quy tắc cấu trúc/kiến trúc và thứ tự aspect.
+A distinct facet of AspectJ is the **`declare` construct group** for structural/architectural rules and aspect ordering.
 
-Ví dụ fragment minh họa:
+Illustrative fragment example:
 
 ~~~java
-// Cú pháp AspectJ trong .aj, giả sử các aspect đã được định nghĩa.
+// AspectJ syntax in .aj, assuming the aspects are already defined.
 declare precedence: SecurityPolicy, TracingPolicy, *;
 ~~~
 
-Đây là cách biểu diễn một thứ tự aspect mong muốn. Vấn đề **thứ tự bảo mật trước telemetry** là quan tâm thiết kế tổng quát; câu lệnh declare precedence là ngôn ngữ AspectJ.
+This expresses a desired aspect ordering. **Ordering security before telemetry** is a general design concern; the `declare precedence` statement is AspectJ's language syntax.
 
-Một ví dụ khác:
+Another example:
 
 ~~~java
-// Fragment trong AspectJ .aj, không phải Java thuần.
+// Fragment in AspectJ .aj, not plain Java.
 declare warning:
     call(* java.lang.System.exit(..)) :
     "Process termination calls should be reviewed";
 ~~~
 
-Kiểu khai báo này có thể phát cảnh báo từ compiler/weaver cho những join point phù hợp nhằm kiểm tra quy tắc kiến trúc. Khả năng này **không phải** điều kiện để một thư viện được gọi là AOP.
+This declaration can emit warnings from the compiler/weaver for matching join points to check architectural rules. This capability is **not** a prerequisite for a library to count as AOP.
 
-- Declare warning/error giúp phát hiện loại vi phạm có thể mô tả bằng pointcut.
-- Nó không thay thế toàn bộ static analyzer, linter hay kiểm thử bảo mật.
-- Kết quả phụ thuộc những class/call site được phân tích và phiên bản công cụ.
-- Nếu quy tắc về quyền phải được enforce ở runtime, chỉ tạo cảnh báo khi build không tự thay thế điểm chặn bắt buộc.
+- `declare warning`/`error` helps catch violations expressible as pointcuts.
+- It does not replace full static analyzers, linters, or security testing.
+- Results depend on analyzed classes/call sites and tool versions.
+- If a permission rule must be enforced at runtime, emitting a build-time warning does not replace mandatory runtime enforcement.
 
-## 12. Ví dụ Java 17 + AspectJ chạy được để phân biệt hai tầng
+## 12. Runnable Java 17 + AspectJ Example Distinguishing the Two Layers
 
-Chương trình gồm **hai tệp**:
+The program consists of **two files**:
 
-- Demo.java: Java 17 thông thường với các phương thức nghiệp vụ.
-- SampleAspect.aj: tệp code-style của AspectJ dệt advice lên những method phù hợp.
+- `Demo.java`: standard Java 17 with business methods.
+- `SampleAspect.aj`: AspectJ code-style file weaving advice onto matching methods.
 
-Để thứ tự stdout minh bạch, chỉ một dạng around chọn method decorate, còn before/after chọn prepare, after returning chọn amount và after throwing chọn broken.
+To keep stdout order transparent, only one `around` selects `decorate`, while `before`/`after` select `prepare`, `after returning` selects `amount`, and `after throwing` selects `broken`.
 
-### 12.1. Tệp Demo.java
+### 12.1. File `Demo.java`
 
 ~~~java
 import java.util.Locale;
@@ -472,9 +472,9 @@ public class Demo {
 }
 ~~~
 
-Tệp trên **chạy được bằng Java thuần**; nó không có khai báo aspect hay advice trong source.
+The file above **runs as plain Java**; it has no aspect or advice declarations in its source.
 
-### 12.2. Tệp SampleAspect.aj
+### 12.2. File `SampleAspect.aj`
 
 ~~~java
 public aspect SampleAspect {
@@ -505,20 +505,20 @@ public aspect SampleAspect {
 }
 ~~~
 
-Ở đây:
+Here:
 
-1. aspect và cú pháp .aj là ngôn ngữ code-style AspectJ.
-2. execution(...) là pointcut designator của AspectJ.
-3. before/after/around cụ thể hóa các mẫu advice chung.
-4. returning và throwing binding là quy tắc liên kết dữ liệu của AspectJ.
-5. proceed(input) đi tiếp qua phần thực thi bên trong around.
-6. Method Service.decorate không chứa dòng nào về logging; output AROUND đến từ mã được weaving.
+1. `aspect` and `.aj` syntax belong to the AspectJ code-style language.
+2. `execution(...)` is AspectJ's pointcut designator.
+3. `before`/`after`/`around` concretize general advice patterns.
+4. `returning` and `throwing` bindings are AspectJ data-binding rules.
+5. `proceed(input)` continues through execution inside `around`.
+6. Method `Service.decorate` contains no logging lines; `AROUND` output comes from woven code.
 
-### 12.3. Biên dịch và chạy
+### 12.3. Compile and Run
 
-Cần một JDK 17 và trình biên dịch AspectJ ajc phiên bản hỗ trợ Java 17, cùng runtime jar tương ứng. Giả sử ASPECTJ_HOME trỏ vào bộ cài có lib/aspectjrt.jar và lệnh ajc có trong PATH.
+Requires JDK 17 and an AspectJ compiler `ajc` release supporting Java 17, along with the corresponding runtime JAR. Assume `ASPECTJ_HOME` points to an installation containing `lib/aspectjrt.jar` and `ajc` is on `PATH`.
 
-Trên Unix:
+On Unix:
 
 ~~~bash
 mkdir -p out
@@ -526,7 +526,7 @@ ajc -source 17 -target 17 -classpath "$ASPECTJ_HOME/lib/aspectjrt.jar" -d out De
 java -cp "out:$ASPECTJ_HOME/lib/aspectjrt.jar" Demo
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force -Path out | Out-Null
@@ -534,9 +534,9 @@ ajc -source 17 -target 17 -classpath "$env:ASPECTJ_HOME\lib\aspectjrt.jar" -d ou
 java -cp "out;$env:ASPECTJ_HOME\lib\aspectjrt.jar" Demo
 ~~~
 
-Bộ cài khác nhau có thể đặt compiler/runtime jar ở vị trí khác hoặc gọi ajc thông qua một launcher khác. Điều kiện thực chất là bộ công cụ hỗ trợ Java 17 và classpath hợp lệ. Mã .aj không được javac biên dịch trực tiếp; ajc thực hiện compile-time weaving ở ví dụ này.
+Different distributions may place compiler/runtime JARs elsewhere or invoke `ajc` via a different launcher. The essential requirement is a toolset supporting Java 17 and a valid classpath. `.aj` code is not compiled directly by `javac`; `ajc` performs compile-time weaving in this example.
 
-### 12.4. Stdout dự kiến khi weave thành công
+### 12.4. Expected Stdout When Successfully Woven
 
 ~~~text
 BEFORE prepare
@@ -554,18 +554,18 @@ AFTER throwing=invalid
 CALLER error=invalid
 ~~~
 
-Giải thích:
+Explanation:
 
-- prepare: before chạy trước thân method; after kiểu finally chạy sau khi thân method trả bình thường.
-- amount: method in rồi trả 12; after returning nhận 12 trước khi biểu thức println ở caller sử dụng giá trị trả về.
-- decorate: around in khi vào, gọi proceed, method gốc in rồi trả AOP, around in khi thoát và caller nhận AOP.
-- broken: thân method in rồi ném IllegalArgumentException; after throwing nhận lỗi tương thích, rồi caller bắt lỗi.
+- `prepare`: `before` runs prior to the method body; finally-style `after` runs after the method body returns normally.
+- `amount`: method prints and returns 12; `after returning` receives 12 before the caller's `println` expression uses the return value.
+- `decorate`: `around` prints on entry, calls `proceed`, the original method prints and returns `AOP`, `around` prints on exit, and the caller receives `AOP`.
+- `broken`: method body prints and throws `IllegalArgumentException`; `after throwing` receives the compatible error, then the caller catches it.
 
-Dù có một before và một after ở prepare, thứ tự trước/thân/sau vẫn dễ xác định; ví dụ không có nhiều around cạnh tranh trên cùng join point.
+Although `prepare` has both a `before` and an `after`, pre/body/post order stays straightforward; the example has no competing `around` advice on the same join point.
 
-### 12.5. Chạy Java thuần để đối chiếu
+### 12.5. Running Plain Java for Comparison
 
-Biên dịch riêng Demo.java vào một thư mục khác, không dùng aspect:
+Compile `Demo.java` alone into a separate folder without the aspect:
 
 ~~~bash
 mkdir -p plain
@@ -573,7 +573,7 @@ javac -d plain Demo.java
 java -cp plain Demo
 ~~~
 
-Stdout nếu không có cơ chế weaving nào khác:
+Stdout with no other weaving mechanism active:
 
 ~~~text
 TARGET prepare
@@ -585,33 +585,33 @@ TARGET broken
 CALLER error=invalid
 ~~~
 
-So với bản ajc:
+Compared with the `ajc` build:
 
-- Các dòng TARGET/CALLER do Java code tạo ra.
-- Các dòng BEFORE/AFTER/AROUND do aspect tạo ra qua weaving.
-- Không có weaving thì cùng code Java chạy không có advice.
-- AOP là ý tưởng tổ chức concern; **AspectJ cung cấp cơ chế cụ thể biến ý tưởng thành hành vi**.
+- `TARGET`/`CALLER` lines are produced by Java code.
+- `BEFORE`/`AFTER`/`AROUND` lines are produced by the aspect via weaving.
+- Without weaving, the exact same Java code runs with no advice.
+- AOP is the idea of organizing concerns; **AspectJ provides a concrete mechanism turning that idea into runtime behavior**.
 
-## 13. Vì sao ví dụ này không chứng minh mọi tính năng AOP trên thế giới?
+## 13. Why This Example Does Not Prove Every AOP Feature Everywhere
 
-Ví dụ minh họa một tập pointcut và advice cụ thể do AspectJ hỗ trợ. Nó **không chứng minh**:
+The example illustrates a concrete set of pointcuts and advice supported by AspectJ. It **does not prove**:
 
-- Mọi cơ chế AOP đều có join point field access.
-- Mọi cơ chế đều chặn self-invocation giống nhau.
-- Mọi cơ chế dùng compiler ajc hoặc tệp .aj.
-- Mọi hệ đều cho phép sửa hệ thống kiểu bằng ITD.
-- Mọi advice trong mọi công nghệ sẽ sắp theo cùng một quy tắc precedence.
-- Một method trả future là đã hoàn tất tác vụ bên trong.
-- Một aspect có mặt trong source tree luôn được kích hoạt.
+- Every AOP mechanism has field access join points.
+- Every mechanism intercepts self-invocation the same way.
+- Every mechanism uses the `ajc` compiler or `.aj` files.
+- Every system allows altering the type system with ITDs.
+- Every advice in every technology follows identical precedence rules.
+- A method returning a future has finished its inner task.
+- An aspect present in the source tree is always active.
 
-Muốn đánh giá một công nghệ AOP khác, hãy giữ cách đặt câu hỏi theo concern/join point/pointcut/advice/continuation/ordering và xác minh khả năng thực tế của nó.
+To evaluate another AOP technology, keep asking in terms of concern/join point/pointcut/advice/continuation/ordering and verify its actual capabilities.
 
-## 14. Một thí nghiệm phân biệt call với execution
+## 14. An Experiment Distinguishing `call` from `execution`
 
-Khi đã chạy ví dụ chính, hãy thử tạo aspect riêng quan sát một method theo hai điểm:
+Once you have run the main example, try creating a separate aspect observing a method at two points:
 
 ~~~java
-// Hai mảnh pointcut/advice của AspectJ; chưa phải chương trình độc lập.
+// Two AspectJ pointcut/advice fragments; not a standalone program.
 before(): call(String Service.decorate(String)) {
     System.out.println("AT CALL SITE");
 }
@@ -621,14 +621,14 @@ before(): execution(String Service.decorate(String)) {
 }
 ~~~
 
-Trong trường hợp caller chứa call site và thân method đều đã được woven, một lời gọi có thể đi qua cả hai dạng advice. Nhưng số lượng event còn tùy phạm vi instrumentation và số caller. Không kết luận “mọi lời gọi đều in hai dòng” khi chưa xác định đầy đủ build và loader.
+When both the caller containing the call site and the method body are woven, one invocation can pass through both advice forms. Yet event counts depend on instrumentation scope and callers. Do not conclude "every call prints two lines" without fully verifying builds and loaders.
 
-**Đây là cách kiểm chứng một đặc tính của AspectJ:** call-side với execution-side có thể khác nhau. **Đây không phải yêu cầu của mọi hiện thực AOP.**
+**This verifies a characteristic of AspectJ:** call-side and execution-side can differ. **It is not a requirement of every AOP implementation.**
 
-### Self-invocation
+### Self-Invocation
 
 ~~~java
-// Fragment Java, chưa phải ví dụ biên dịch độc lập.
+// Java fragment, not a standalone compilable example.
 class Task {
     void run() {
         sensitive();
@@ -640,11 +640,11 @@ class Task {
 }
 ~~~
 
-Nếu phần thân sensitive được woven với execution pointcut tương ứng, việc gọi từ run trên cùng object vẫn có thể được advice quan sát. Nếu chỉ có proxy-based call interception tại một ranh giới bên ngoài, self-call có thể không đi qua proxy. Không áp một nhận xét từ cơ chế này lên tất cả cơ chế khác.
+If the body of `sensitive` is woven with a matching `execution` pointcut, calling from `run` on the same object can still be observed by advice. With only proxy-based call interception at an outer boundary, self-calls may not cross the proxy. Never generalize an observation from one mechanism onto every other mechanism.
 
-## 15. Độ ưu tiên giữa nhiều aspect là một vấn đề thiết kế thực
+## 15. Priority Between Multiple Aspects Is a Real Design Problem
 
-Giả sử authentication, authorization, retry, transaction và metrics cùng áp dụng một operation.
+Suppose authentication, authorization, retry, transaction, and metrics all apply to one operation.
 
 ~~~text
 Authorization
@@ -656,156 +656,156 @@ Authorization
 <- Authorization
 ~~~
 
-Sơ đồ chỉ là thứ tự giả định phục vụ phân tích:
+The diagram is only a hypothetical ordering for analysis:
 
-- Metrics bên trong retry đo từng attempt.
-- Metrics bên ngoài retry đo toàn operation.
-- Authorization nằm ngoài retry có thể được đánh giá một lần; bên trong retry có thể được đánh giá lại theo mỗi attempt.
-- Một around không gọi proceed có thể khiến advice phía trong không được thực thi.
-- Ghi audit trong after finally có thể phát sinh cả khi target thất bại; thứ tự và failure policy quan trọng.
+- Metrics inside retry measures each attempt.
+- Metrics outside retry measures the whole operation.
+- Authorization outside retry can be evaluated once; inside retry it may re-evaluate per attempt.
+- An `around` skipping `proceed` can prevent inner advice from executing.
+- Recording audit in `after finally` can occur even when the target fails; order and failure policies matter.
 
-**Precedence/ordering là câu hỏi tổng quát.** Declare precedence và quy tắc advice của AspectJ là cách một công nghệ cụ thể giải quyết câu hỏi ấy. Khi correctness phụ thuộc thứ tự, phải kiểm tra/thiết kế thứ tự tường minh thay vì tin rằng thứ tự các file được biên dịch quyết định hành vi.
+**Precedence/ordering is a general question.** AspectJ's `declare precedence` and advice rules are one specific technology's solution to that question. When correctness depends on order, test/design explicit ordering rather than believing file compilation order dictates behavior.
 
-## 16. Lỗi instrumentation và ngoại lệ: nguyên tắc chung cho mọi AOP
+## 16. Instrumentation Errors and Exceptions: General Principles for All AOP
 
-Nếu một before advice ghi log mà logger ném exception, target có thể không chạy. Nếu after finally ghi log lỗi, caller có thể nhìn thấy lỗi logging thay cho return hay exception nghiệp vụ. Around có thể vô tình gọi proceed hai lần hoặc bỏ qua proceed.
+If a `before` advice logs and the logger throws an exception, the target may not run. If `after finally` throws while logging, the caller may see a logging error instead of the business return or exception. `around` can accidentally call `proceed` twice or skip `proceed`.
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ~~~java
-// Fragment AspectJ, giả sử logger và Work.process tồn tại.
+// AspectJ fragment, assuming logger and Work.process exist.
 after(): execution(* Work.process(..)) {
     logger.write("finished");
 }
 ~~~
 
-Nếu logger ném lỗi, hành vi nghiệp vụ có thể bị thay đổi. Cách xử lý tùy **chính sách**:
+If the logger throws, business behavior can change. How to handle it depends on **policy**:
 
-- Telemetry/logging best effort nên cô lập lỗi có thể xử lý.
-- Audit bắt buộc phải được thiết kế ở ranh giới cam kết/bền vững phù hợp, không để một lỗi sau commit biến operation thành thất bại giả.
-- Authorization từ chối sớm là thay đổi control flow có chủ đích, cần kiểm thử.
-- Retry chỉ hợp lệ khi có số attempt/timeout/idempotency.
-- Cancellation của future không bảo đảm task đã dừng; after returning của method không đồng nghĩa success end-to-end.
+- Best-effort telemetry/logging should isolate recoverable errors.
+- Mandatory auditing must be designed at appropriate commit/durability boundaries, never letting a post-commit error turn an operation into a fake failure.
+- Early authorization rejection is an intentional control-flow change requiring tests.
+- Retries are valid only with attempt limits/timeouts/idempotency.
+- Future cancellation does not guarantee the task stopped; method `after returning` does not equate to end-to-end success.
 
-Tất cả đều là các nguyên tắc lập trình đúng đắn vượt quá cú pháp .aj.
+All of these are sound programming principles extending far beyond `.aj` syntax.
 
-## 17. Bất đồng bộ: join point đồng bộ không tự thấy completion
+## 17. Asynchrony: Synchronous Join Points Do Not Automatically See Completion
 
-Giả sử một method Java trả CompletableFuture đang pending:
+Suppose a Java method returns a pending `CompletableFuture`:
 
 ~~~java
-// Fragment Java; pending được cung cấp từ ngữ cảnh xung quanh.
+// Java fragment; pending supplied from surrounding context.
 CompletableFuture<String> loadAsync() {
     return pending;
 }
 ~~~
 
-After returning trên execution của loadAsync chạy lúc method trả đối tượng future. Nó không tự chờ kết quả được tính sau đó. After throwing trên method cũng không tự nhận lỗi xảy ra trong worker lúc khác.
+`after returning` on `loadAsync` execution runs when the method returns the future object. It does not wait for the result computed later. `after throwing` on the method also does not automatically receive errors occurring later on a worker thread.
 
-Để quan sát completion, có thể dùng API của mô hình bất đồng bộ:
+To observe completion, APIs of the asynchronous model can be used:
 
 ~~~java
-// Fragment Java, stage và recordOutcome đã được định nghĩa.
+// Java fragment, stage and recordOutcome already defined.
 CompletionStage<String> monitored = stage.whenComplete(
         (value, failure) -> recordOutcome(value, failure));
 ~~~
 
-Lưu ý:
+Notes:
 
-1. whenComplete tạo dependent stage; callback observer ném lỗi có thể làm dependent stage thất bại khi source thành công.
-2. Completion callback có thể chạy ngay khi gắn nếu source đã hoàn tất hoặc chạy trên luồng làm source hoàn tất.
-3. Context theo ThreadLocal không tự động truyền qua mọi callback/executor.
-4. Timeout của future không chứng minh tác vụ đã bị dừng; side effect có thể tới muộn.
-5. Muốn logging best effort, callback observer phải cô lập lỗi logging theo policy.
+1. `whenComplete` creates a dependent stage; if the observer callback throws, the dependent stage can fail even if the source succeeded.
+2. Completion callbacks may run immediately upon attachment if the source is already complete, or run on whichever thread completes the source.
+3. `ThreadLocal` context does not automatically propagate across all callbacks/executors.
+4. Timing out a future does not prove the underlying task stopped; late side effects may still occur.
+5. For best-effort logging, observer callbacks must isolate logging errors per policy.
 
-AOP có thể giúp gắn concern vào chỗ phù hợp, nhưng **ngữ nghĩa vòng đời async thuộc mô hình thực thi**, không thể suy ra chỉ từ nhãn advice after.
+AOP can help attach concerns at suitable places, yet **async lifecycle semantics belong to the execution model**, not inferred solely from an `after` advice label.
 
-## 18. Checklist chuyển kiến thức sang một hệ AOP khác
+## 18. Checklist for Transferring Knowledge to Another AOP System
 
-Trước khi áp dụng một điều học từ AspectJ cho một công nghệ khác, hãy kiểm tra:
+Before applying a lesson learned from AspectJ to another technology, verify:
 
-1. Concern cần tách là gì? Nó thật sự cross-cutting hay là domain invariant?
-2. Join point được hỗ trợ: method call, method execution, constructor, field, callback hay tập khác?
-3. Pointcut/selection được diễn đạt bằng cú pháp, annotation, interceptor registration hay code generation?
-4. Advice có before, after finally, returning, throwing, around không; semantics riêng là gì?
-5. Cơ chế continuation là proceed, invocation object hay callback?
-6. Có thể short-circuit hoặc gọi phần bên trong nhiều lần không? Hợp đồng return/exception ra sao?
-7. Advice được gắn ở compile-time, load-time hay runtime? Mã nào thực sự được instrument?
-8. Self-invocation, direct call, reflection, overload và class loader mới ảnh hưởng coverage thế nào?
-9. Thứ tự nhiều advice được quyết định ra sao?
-10. Có introductions/ITD hoặc thay đổi cấu trúc type không? Có thật sự cần dùng?
-11. Lỗi do logging/metrics có thể che lỗi nghiệp vụ không?
-12. Method trả future có cần hook completion riêng để quan sát outcome không?
-13. Cần những integration test nào để chứng minh pointcut match và target chạy đúng số lần?
+1. What is the concern to separate? Is it genuinely cross-cutting or a domain invariant?
+2. Which join points are supported: method call, method execution, constructor, field, callback, or another set?
+3. Are pointcuts/selections expressed via syntax, annotations, interceptor registration, or code generation?
+4. Does advice include `before`, `after finally`, `returning`, `throwing`, `around`; what are their exact semantics?
+5. Is the continuation mechanism `proceed`, an invocation object, or a callback?
+6. Can it short-circuit or invoke the inner part multiple times? What are the return/exception contracts?
+7. Is advice attached at compile-time, load-time, or runtime? What code is actually instrumented?
+8. How do self-invocation, direct calls, reflection, overloads, and new class loaders affect coverage?
+9. How is ordering of multiple advice determined?
+10. Are introductions/ITDs or type-structure changes available? Are they truly needed?
+11. Could logging/metrics errors mask business errors?
+12. Do future-returning methods need separate completion hooks to observe outcomes?
+13. Which integration tests prove pointcuts match and targets execute the exact expected number of times?
 
-Chỉ sau khi trả lời những câu hỏi này mới có thể dịch một ví dụ AspectJ sang công nghệ khác mà không sai ngữ nghĩa.
+Only after answering these questions can an AspectJ example be translated to another technology without altering semantics.
 
-## 19. Những ngộ nhận thường gặp
+## 19. Common Misconceptions
 
-**“AOP chính là AspectJ.”** Sai: AspectJ là một hiện thực của tư duy AOP.
+**"AOP is AspectJ."** False: AspectJ is one implementation of the AOP paradigm.
 
-**“Có từ khóa execution là có AOP.”** Sai: đây là cú pháp selection cụ thể của AspectJ, không phải chuẩn chung.
+**"Having the `execution` keyword means you have AOP."** False: that is AspectJ's concrete selection syntax, not a universal standard.
 
-**“Mọi AOP chặn được get/set field.”** Sai: tập join point khác nhau.
+**"All AOP intercepts field `get`/`set`."** False: join point sets differ.
 
-**“AspectJ chỉ quan sát method call.”** Sai: có method execution và nhiều loại khác.
+**"AspectJ only observes method calls."** False: it has method execution and many other kinds.
 
-**“Bất cứ code Java nào cũng tự kích hoạt .aj.”** Sai: cần compile/weaving/runtime phù hợp.
+**"Any Java code automatically activates `.aj` files."** False: appropriate compilation/weaving/runtime is needed.
 
-**“Proceed luôn gọi target đúng một lần.”** Sai: around kiểm soát việc có proceed và số lần gọi; có thể đi qua advice khác.
+**"`proceed` always invokes the target exactly once."** False: `around` controls whether and how many times to `proceed`, and may pass through other advice.
 
-**“AOP bắt buộc compile-time weaving.”** Sai: cả ý tưởng AOP lẫn công nghệ AspectJ đều không bị giới hạn chỉ một thời điểm dệt.
+**"AOP requires compile-time weaving."** False: neither the AOP concept nor AspectJ technology is limited to a single weaving time.
 
-**“Mọi framework AOP đều có inter-type declarations.”** Sai: ITD là khả năng không phổ quát.
+**"Every AOP framework has inter-type declarations."** False: ITDs are not universal.
 
-**“After returning chứng minh tác vụ async đã hoàn tất.”** Sai: chỉ method trả về bình thường.
+**"`after returning` proves an async task completed."** False: only that the method returned normally.
 
-**“Nếu advice không chạy thì chắc vì pointcut sai.”** Chưa đủ: còn có khả năng bytecode/call site không được woven hoặc class loader không dùng đúng artifact.
+**"If advice didn't run, the pointcut must be wrong."** Insufficient: bytecode/call sites might be unwoven or the class loader might load a different artifact.
 
-**“Nếu advice chạy thì contract nghiệp vụ không thể bị đổi.”** Sai: around, lỗi logger, exception transformation và retry đều có thể đổi kết quả.
+**"If advice runs, the business contract cannot be altered."** False: `around`, logger failures, exception transformations, and retries can all alter outcomes.
 
-## 20. Bài tập tự đánh giá
+## 20. Self-Assessment Exercises
 
-**Câu 1.** AOP là tư duy hay một tệp mã nguồn cụ thể?
+**Question 1.** Is AOP a paradigm or a specific source file format?
 
-**Đáp án:** AOP là tư duy/mô hình hóa concern cắt ngang tại join point. Tệp .aj là một cách hiện thực bằng AspectJ.
+**Answer:** AOP is a paradigm/model for modularizing cross-cutting concerns at join points. `.aj` files are one realization using AspectJ.
 
-**Câu 2.** Vì sao call và execution trong AspectJ không nên bị hiểu là cùng một join point?
+**Question 2.** Why should `call` and `execution` in AspectJ not be treated as the same join point?
 
-**Đáp án:** Call quan sát call site; execution quan sát phần thân method được thực thi. Phạm vi weaving và nhiều caller có thể tạo coverage khác nhau.
+**Answer:** `call` observes the call site; `execution` observes the executed method body. Weaving scope and multiple callers can produce different coverage.
 
-**Câu 3.** Nếu một thư viện AOP chỉ hỗ trợ interceptor quanh method, nó có phải “không phải AOP” vì thiếu get/set không?
+**Question 3.** If an AOP library supports only interceptors around methods, is it "not AOP" because it lacks `get`/`set`?
 
-**Đáp án:** Không. Một mô hình có tập join point hẹp hơn vẫn có thể mô-đun hóa concern xuyên suốt.
+**Answer:** No. A model with a narrower join point set can still modularize cross-cutting concerns.
 
-**Câu 4.** Around advice không gọi proceed sẽ có tác dụng gì?
+**Question 4.** What effect does an `around` advice have if it does not call `proceed`?
 
-**Đáp án:** Nó có thể short-circuit phần thực thi bên trong và trả kết quả thay thế. Đó là hành vi cần được chính sách cho phép, nhất là khi target có side effect.
+**Answer:** It can short-circuit the inner execution and return an alternate result. That behavior must be permitted by policy, especially when the target has side effects.
 
-**Câu 5.** Inter-type declaration có phải đặc điểm bắt buộc của mọi AOP không?
+**Question 5.** Are inter-type declarations a mandatory feature of all AOP?
 
-**Đáp án:** Không. Đây là một khả năng mở rộng kiểu mà AspectJ hỗ trợ; không phải mọi hệ AOP có.
+**Answer:** No. This is a type-extension capability supported by AspectJ; not every AOP system has it.
 
-**Câu 6.** Một aspect tồn tại nhưng không có log. Kiểm tra những gì?
+**Question 6.** An aspect exists yet prints no logs. What should be checked?
 
-**Đáp án:** Compiler/weaver có chạy, class/call site đã woven chưa, pointcut có match không, điều kiện runtime có thỏa không, class loader và phiên bản runtime có đúng không.
+**Answer:** Whether the compiler/weaver ran, whether classes/call sites were woven, whether the pointcut matched, whether runtime conditions held, and whether class loaders and runtime versions matched.
 
-**Câu 7.** Vì sao after returning của một method trả CompletableFuture chưa cho biết operation thành công?
+**Question 7.** Why does `after returning` on a method returning `CompletableFuture` not yet indicate the operation succeeded?
 
-**Đáp án:** Future có thể chưa hoàn tất hoặc hoàn tất exceptional ở thời điểm khác; phải quan sát completion channel.
+**Answer:** The future may not be complete yet or may complete exceptionally at another time; the completion channel must be observed.
 
-**Câu 8.** Declare precedence là điều gì?
+**Question 8.** What is `declare precedence`?
 
-**Đáp án:** Một cách của AspectJ để mô tả ưu tiên giữa các aspect. Bài toán thứ tự advice là tổng quát, nhưng cú pháp đó không phổ quát.
+**Answer:** One AspectJ way to specify priority between aspects. Advice ordering is a general problem, yet that specific syntax is not universal.
 
-**Câu 9.** Làm sao minh họa rõ sự khác nhau giữa Java thuần và AspectJ weaving?
+**Question 9.** How do you clearly demonstrate the difference between plain Java and AspectJ weaving?
 
-**Đáp án:** Biên dịch Demo.java bằng javac để quan sát dòng TARGET/CALLER, rồi dệt thêm SampleAspect.aj bằng ajc để quan sát các dòng BEFORE/AFTER/AROUND tương ứng.
+**Answer:** Compile `Demo.java` with `javac` to observe `TARGET`/`CALLER` lines, then weave with `SampleAspect.aj` using `ajc` to observe the corresponding `BEFORE`/`AFTER`/`AROUND` lines.
 
-**Câu 10.** Điều gì nên mang theo khi học một công nghệ AOP khác?
+**Question 10.** What should you carry over when learning another AOP technology?
 
-**Đáp án:** Concern, join point, selection/pointcut, advice semantics, continuation, weaving/interception, precedence, coverage, error/side-effect policy và phương pháp kiểm thử; cú pháp cụ thể phải học lại theo công nghệ đó.
+**Answer:** Concerns, join points, selection/pointcuts, advice semantics, continuation, weaving/interception, precedence, coverage, error/side-effect policies, and testing methodology; exact syntax must be relearned for that technology.
 
-## Kết luận
+## Conclusion
 
-**AOP cung cấp bộ khái niệm để tổ chức logic cắt ngang; AspectJ cung cấp một mô hình và bộ công cụ Java cụ thể để triển khai những khái niệm đó.** Method call/execution, get/set, cflow, tệp .aj, compiler ajc, inter-type declaration và declare constructs là những tính năng quan trọng khi học AspectJ nhưng không thể coi là luật chung của mọi AOP. Điều nên giữ lại khi chuyển công nghệ là tư duy xác định concern, điểm can thiệp, thứ tự thực thi, phạm vi bao phủ, kết quả/ngoại lệ và các kiểm thử xác nhận hành vi thực tế.
+**AOP provides the conceptual toolkit for organizing cross-cutting logic; AspectJ provides one concrete Java model and toolset to implement those concepts.** Method call/execution, `get`/`set`, `cflow`, `.aj` files, the `ajc` compiler, inter-type declarations, and `declare` constructs are vital features when learning AspectJ yet cannot be assumed as universal laws for all AOP. What to carry across technologies is the discipline of identifying concerns, intervention points, execution order, coverage scope, outcomes/exceptions, and tests verifying real behavior.

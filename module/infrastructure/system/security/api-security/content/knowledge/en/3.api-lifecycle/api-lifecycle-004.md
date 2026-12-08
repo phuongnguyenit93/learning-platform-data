@@ -1,12 +1,12 @@
-# Triển khai qua gateway, service mesh và runtime policy
+# Deployment via Gateway, Service Mesh, and Runtime Policy
 
-API Security cần được thực thi ở nhiều lớp trong đường đi của request. API gateway kiểm soát lưu lượng đi vào hệ thống và định tuyến đến dịch vụ phù hợp; service mesh xác thực, bảo vệ và giới hạn giao tiếp giữa các workload; runtime policy áp dụng quy tắc ngay trong ngữ cảnh ứng dụng, nơi hệ thống hiểu người dùng, dữ liệu và trạng thái nghiệp vụ. Ba lớp này bổ sung cho nhau để bảo vệ endpoint, đối tượng dữ liệu và luồng nghiệp vụ trong suốt quá trình triển khai và vận hành API.
+API security must be enforced across multiple layers along the request path. An API gateway controls incoming traffic and routes it to the appropriate service; a service mesh authenticates, protects, and restricts communication between workloads; runtime policies apply rules directly within the application context, where the system understands the user, data, and business state. These three layers complement one another to protect endpoints, data objects, and business flows throughout API deployment and operations.
 
-Không có một lớp nào tự giải quyết toàn bộ bài toán. Gateway có thể xác thực access token và giới hạn tốc độ nhưng thường không biết người dùng có quyền sửa một đơn hàng cụ thể hay không. Service mesh có thể xác nhận service gọi là workload được cấp danh tính và chỉ cho phép một số luồng giao tiếp, nhưng mTLS không chứng minh người dùng cuối có quyền xem dữ liệu. Runtime policy có thể kiểm tra quyền trên từng đối tượng, nhưng vẫn cần các lớp mạng và biên API để giảm lưu lượng độc hại, bảo vệ kết nối và giới hạn tài nguyên.
+No single layer solves the entire problem on its own. A gateway can validate access tokens and enforce rate limits, but it usually does not know whether a user is authorized to modify a specific order. A service mesh can verify that a calling service is a workload with an issued identity and permit only certain communication flows, yet mTLS does not prove an end user has permission to read data. Runtime policies can check permissions per object, yet still rely on network and API-edge layers to reduce malicious traffic, protect connections, and limit resources.
 
-## 1. Ba lớp thực thi trong kiến trúc API
+## 1. Three Enforcement Layers in API Architecture
 
-Một request từ Internet đến dịch vụ thường đi qua gateway, sau đó qua các kết nối service-to-service được service mesh quản lý. Khi đến ứng dụng, runtime policy và logic nghiệp vụ quyết định request có được phép thực hiện trên dữ liệu cụ thể hay không.
+A request from the Internet to a service typically passes through a gateway, then traverses service-to-service connections managed by a service mesh. Upon reaching the application, runtime policies and business logic decide whether the request is permitted to operate on specific data.
 
 ```mermaid
 flowchart LR
@@ -15,47 +15,47 @@ flowchart LR
     M -->|mTLS, workload identity| A[API Service]
     A --> P[Runtime Policy / Authorization]
     P --> D[(Database / Domain Data)]
-    A -->|Response đã lọc| M
+    A -->|Filtered response| M
     M --> G
     G --> C
 ```
 
-| Lớp | Phạm vi chính | Kiểm soát phù hợp | Câu hỏi được trả lời |
+| Layer | Primary scope | Appropriate controls | Question answered |
 | --- | --- | --- | --- |
-| API gateway | Biên hệ thống, north-south traffic | TLS termination, xác thực token, route, quota, rate limit, giới hạn request, WAF và kiểm tra schema cơ bản | Client nào được gọi API này và request có được phép đi vào hệ thống không? |
-| Service mesh | Giao tiếp giữa workload, east-west traffic | Workload identity, mTLS, allowlist service, policy theo namespace/service/method/path, timeout và telemetry | Workload nào đang gọi workload nào, qua kết nối nào và được phép giao tiếp ra sao? |
-| Runtime policy | Endpoint, đối tượng và luồng nghiệp vụ | Quyền chức năng, quyền trên object/field, tenant isolation, trạng thái nghiệp vụ, validation và lọc dữ liệu | Chủ thể này có được thực hiện hành động này trên dữ liệu cụ thể trong ngữ cảnh hiện tại không? |
+| API gateway | System edge, north-south traffic | TLS termination, token validation, routing, quotas, rate limits, request limits, WAF, and basic schema validation | Which client is allowed to call this API and is the request allowed to enter the system? |
+| Service mesh | Workload-to-workload communication, east-west traffic | Workload identity, mTLS, service allowlists, policies by namespace/service/method/path, timeouts, and telemetry | Which workload is calling which workload, over what connection, and how are they allowed to communicate? |
+| Runtime policy | Endpoints, objects, and business flows | Function-level permissions, object/field-level permissions, tenant isolation, business state, validation, and data filtering | Is this principal allowed to perform this action on this specific data in the current context? |
 
-**North-south traffic** là lưu lượng đi từ bên ngoài vào hệ thống hoặc từ hệ thống ra bên ngoài. **East-west traffic** là lưu lượng giữa các dịch vụ bên trong hệ thống. Ranh giới này giúp chọn nơi thực thi chính sách, nhưng không phải hệ thống nào cũng có cùng topology: một gateway có thể chạy trong cluster, và một service mesh có thể quản lý cả ingress gateway lẫn các workload nội bộ.
+**North-south traffic** is traffic entering the system from outside or leaving the system to the outside. **East-west traffic** is traffic between services inside the system. This boundary helps decide where to enforce policies, though not every system shares the same topology: a gateway can run inside a cluster, and a service mesh can manage both ingress gateways and internal workloads.
 
-## 2. API gateway: kiểm soát tại biên API
+## 2. API Gateway: Controls at the API Edge
 
-API gateway là điểm tiếp nhận tập trung cho các client bên ngoài hoặc cho một nhóm API. Gateway thường đảm nhiệm việc kết thúc TLS, chọn route, xác thực credential, áp dụng giới hạn lưu lượng và chuyển request đến backend. Nhờ đó, các quy tắc chung có thể được quản lý nhất quán mà không cần lặp lại toàn bộ ở từng dịch vụ.
+An API gateway is the centralized entry point for external clients or a group of APIs. The gateway typically handles TLS termination, route selection, credential validation, traffic limits, and forwarding requests to backends. Consequently, common rules can be managed consistently without duplicating all of them in every service.
 
-### 2.1. Xác thực và kiểm soát request
+### 2.1. Authentication and Request Control
 
-Với API dùng OAuth 2.0 access token hoặc JWT, gateway có thể xác minh chữ ký bằng khóa tin cậy, issuer, audience, thời hạn và các claim cần thiết. Nếu token không hợp lệ hoặc không dành cho API đang gọi, gateway từ chối request trước khi chuyển tiếp. Gateway cũng có thể kiểm tra scope hoặc quyền ở mức route, ví dụ chỉ cho phép token có scope `orders:read` gọi `GET /api/orders`.
+For APIs using OAuth 2.0 access tokens or JWTs, the gateway can verify signatures with trusted keys, issuer, audience, expiration, and required claims. If a token is invalid or not intended for the target API, the gateway rejects the request before forwarding. The gateway can also check scopes or route-level permissions—for example, allowing only tokens with the `orders:read` scope to call `GET /api/orders`.
 
-Gateway nên áp dụng các giới hạn phù hợp với hợp đồng API:
+The gateway should enforce limits matching the API contract:
 
-- Chỉ công bố route và HTTP method cần thiết; không để lộ route quản trị hoặc endpoint nội bộ ra Internet.
-- Giới hạn kích thước request body, header, file upload, số phần tử batch và thời gian chờ.
-- Rate limit và quota theo API key, client, identity, tenant hoặc route; dùng chính sách riêng cho endpoint có chi phí cao.
-- Kiểm tra content type, schema và định dạng cơ bản khi gateway hỗ trợ; từ chối request sai giao thức hoặc thiếu trường bắt buộc.
-- Áp dụng WAF hoặc quy tắc phát hiện request bất thường khi phù hợp với bề mặt tấn công.
-- Định tuyến đến đúng phiên bản backend, áp dụng TLS đến upstream nếu kiến trúc yêu cầu và không ghi credential vào access log.
+- Expose only necessary routes and HTTP methods; do not expose administrative routes or internal endpoints to the Internet.
+- Limit request body sizes, headers, file uploads, batch item counts, and timeouts.
+- Apply rate limits and quotas per API key, client, identity, tenant, or route; use dedicated policies for high-cost endpoints.
+- Validate content types, schemas, and basic formats when supported by the gateway; reject malformed protocols or missing required fields.
+- Apply WAF or anomaly-detection rules where suited to the attack surface.
+- Route to the right backend version, enforce TLS to upstream if required by the architecture, and avoid writing credentials into access logs.
 
-Các kiểm tra ở gateway giúp chặn request không phù hợp sớm, giảm tải cho backend và tạo một điểm quản lý chính sách chung. Tuy nhiên, schema hợp lệ không đồng nghĩa dữ liệu hợp lệ về nghiệp vụ. Ví dụ `quantity: 3` có thể đúng kiểu số nguyên nhưng vẫn vượt số lượng tồn kho; việc này cần được kiểm tra trong ứng dụng với dữ liệu nghiệp vụ mới nhất.
+Checks at the gateway block unsuitable requests early, reduce backend load, and create a unified policy management point. However, a valid schema does not mean the data is valid in business terms. For example, `quantity: 3` may be a valid integer type yet still exceed available inventory; this must be checked in the application against the latest business data.
 
-### 2.2. Phân quyền tại gateway có giới hạn
+### 2.2. Authorization at the Gateway Has Limits
 
-Gateway có thể kiểm tra quyền chức năng ở mức route hoặc scope, nhưng không nên tự suy diễn quyền trên từng bản ghi nếu nó không có ngữ cảnh và dữ liệu đáng tin cậy. Với request `GET /api/orders/{orderId}`, token có scope `orders:read` chỉ cho biết client được gọi chức năng đọc đơn hàng. Backend vẫn phải kiểm tra đơn hàng có thuộc user hoặc tenant của người gọi hay không.
+A gateway can check function-level permissions at the route or scope level, but it should not infer per-record permissions if it lacks trusted context and data. For `GET /api/orders/{orderId}`, a token with the `orders:read` scope only indicates the client may invoke the order-reading function. The backend must still verify whether the order belongs to the caller's user or tenant.
 
-Nếu gateway chuyển thông tin identity xuống backend qua header, phải loại bỏ header cùng tên do client gửi từ bên ngoài trước khi tự tạo header tin cậy. Không chấp nhận mù quáng `X-User-Id`, `X-Tenant-Id`, `X-Role` hoặc các header tương tự từ Internet. Backend chỉ được tin dữ liệu identity khi đường truyền và nguồn tạo dữ liệu đó được bảo vệ rõ ràng, chẳng hạn gateway xác thực token rồi ký context, hoặc backend tự xác minh token. Trong môi trường nhiều gateway và nhiều service, cần quy định rõ thành phần nào được phép phát hành và xác minh context.
+If the gateway forwards identity information down to the backend via headers, it must strip any identically named headers sent externally by clients before generating trusted headers itself. Never blindly accept `X-User-Id`, `X-Tenant-Id`, `X-Role`, or similar headers from the Internet. Backends must only trust identity data when the transport path and generating source are explicitly protected—such as the gateway validating the token and signing the context, or the backend verifying the token directly. In environments with multiple gateways and services, clearly define which components are allowed to issue and verify context.
 
-### 2.3. Ví dụ cấu hình chính sách gateway
+### 2.3. Example Gateway Policy Configuration
 
-Đoạn YAML dưới đây là cấu hình minh họa theo ý tưởng, không phải schema có thể áp dụng trực tiếp cho mọi sản phẩm gateway. Tên trường và cách khai báo plugin cần được điều chỉnh theo gateway đang sử dụng.
+The YAML snippet below is a conceptual illustration, not a schema directly applicable to every gateway product. Field names and plugin declarations must be adapted to the gateway in use.
 
 ```yaml
 routes:
@@ -74,17 +74,17 @@ routes:
       max_body_bytes: 65536
 ```
 
-Chính sách minh họa thể hiện ba việc độc lập: route chỉ nhận method đã công bố, token phải được xác minh theo issuer/audience và scope yêu cầu, lưu lượng bị giới hạn theo quota. Việc giới hạn cần tính đến NAT, nhiều người dùng chung IP, burst traffic và nhu cầu của từng tenant; rate limit chỉ theo IP có thể khóa nhầm người dùng hợp lệ.
+This illustrative policy shows three independent actions: the route accepts only published methods, the token must be verified for issuer/audience and required scopes, and traffic is capped by quota. Rate limiting must account for NAT, multiple users sharing an IP, burst traffic, and tenant needs; IP-only rate limiting can inadvertently lock out legitimate users.
 
-## 3. Service mesh: bảo vệ giao tiếp giữa các workload
+## 3. Service Mesh: Protecting Workload-to-Workload Communication
 
-Khi hệ thống có nhiều service, chỉ bảo vệ request ở gateway là chưa đủ. Các service có thể gọi nhau qua nhiều hop, và một service bị xâm nhập có thể tìm cách truy cập service hoặc dữ liệu khác. Service mesh cung cấp lớp quản lý giao tiếp giữa workload, thường thông qua proxy đi cùng workload hoặc cơ chế dataplane tương đương.
+When a system has many services, protecting requests solely at the gateway is not enough. Services may call one another across multiple hops, and a compromised service may attempt to access other services or data. A service mesh provides a management layer for workload communication, typically via sidecar proxies alongside workloads or an equivalent dataplane mechanism.
 
-### 3.1. Workload identity và mTLS
+### 3.1. Workload Identity and mTLS
 
-Service mesh có thể cấp hoặc phân phối danh tính workload dựa trên service account, namespace, cluster hoặc hệ thống định danh workload. Với mutual TLS (mTLS), hai đầu kết nối xác thực chứng thư của nhau và mã hóa lưu lượng trên đường truyền. Chính sách mTLS nghiêm ngặt giúp tránh việc workload vô danh hoặc kết nối plaintext đi vào một service đã được bảo vệ.
+A service mesh can issue or distribute workload identities based on service accounts, namespaces, clusters, or a workload identity system. With mutual TLS (mTLS), both ends of a connection authenticate each other's certificates and encrypt traffic in transit. Strict mTLS policies prevent anonymous workloads or plaintext connections from reaching protected services.
 
-Ví dụ với Istio, có thể yêu cầu mTLS cho workload trong namespace:
+For example, with Istio, mTLS can be required for workloads in a namespace:
 
 ```yaml
 apiVersion: security.istio.io/v1
@@ -97,15 +97,15 @@ spec:
     mode: STRICT
 ```
 
-Khi dùng cấu hình này, cần bảo đảm các workload hợp lệ tham gia mesh và có danh tính/chứng thư phù hợp trước khi bật chế độ nghiêm ngặt. Tên API version có thể khác theo phiên bản Istio đang triển khai.
+When using this configuration, ensure legitimate workloads join the mesh and possess valid identities/certificates before enabling strict mode. The API version may vary depending on the deployed Istio version.
 
-mTLS xác nhận danh tính ở cấp workload và bảo vệ kênh giao tiếp. Nó không thay thế xác thực người dùng cuối. Nếu `checkout-service` gọi `orders-service` thay mặt người dùng Alice, chứng thư mTLS chứng minh workload gọi là `checkout-service`; nó không tự chứng minh Alice có quyền xem đơn hàng được yêu cầu.
+mTLS verifies identity at the workload level and protects the communication channel. It does not replace end-user authentication. If `checkout-service` calls `orders-service` on behalf of user Alice, the mTLS certificate proves the calling workload is `checkout-service`; it does not prove Alice is permitted to view the requested order.
 
-### 3.2. Giới hạn giao tiếp service-to-service
+### 3.2. Restricting Service-to-Service Communication
 
-Mesh có thể áp dụng allowlist theo workload identity, namespace, service account, HTTP method hoặc path. Ví dụ, chỉ `checkout` được gọi endpoint nội bộ để tạo đơn; service báo cáo chỉ được đọc dữ liệu đã công bố; workload không có nhiệm vụ gọi Internet không được phép tạo kết nối ra ngoài.
+A mesh can apply allowlists by workload identity, namespace, service account, HTTP method, or path. For example, only `checkout` can call the internal order-creation endpoint; reporting services may only read published data; workloads without a need to call the Internet are prohibited from making outbound connections.
 
-Ví dụ Istio AuthorizationPolicy dưới đây chỉ cho phép workload `checkout` trong namespace `checkout` gọi phương thức `GET` trên các đường dẫn `/internal/orders/` của service được chọn trong namespace `orders`:
+The Istio `AuthorizationPolicy` example below allows only the `checkout` workload in the `checkout` namespace to invoke `GET` on `/internal/orders/*` paths of selected services in the `orders` namespace:
 
 ```yaml
 apiVersion: security.istio.io/v1
@@ -129,39 +129,39 @@ spec:
             paths: ["/internal/orders/*"]
 ```
 
-Đây là policy theo danh tính workload. Nó giới hạn service nào được gọi một nhóm endpoint, nhưng không chứng minh request thuộc về user nào hoặc user đó sở hữu đơn hàng. Service `orders` vẫn phải thực hiện kiểm tra authorization ở runtime. Cần kiểm tra principal thực tế được mesh cấp, selector label, thứ tự và hành vi mặc định của các policy `ALLOW`/`DENY` theo cấu hình Istio đang dùng trước khi áp dụng.
+This is a workload-identity policy. It restricts which services can call a set of endpoints, but it does not prove which user the request belongs to or whether that user owns the order. The `orders` service must still perform runtime authorization checks. Verify actual mesh-issued principals, label selectors, evaluation order, and default behavior of `ALLOW`/`DENY` policies in the deployed Istio version before applying.
 
-### 3.3. Kiểm soát luồng và độ tin cậy vận hành
+### 3.3. Flow Control and Operational Reliability
 
-Service mesh thường cung cấp hoặc tích hợp các cơ chế vận hành như timeout, retry, circuit breaker, giới hạn kết nối, telemetry và kiểm soát egress. Những cơ chế này góp phần giảm tác động của lỗi dây chuyền và hành vi tiêu tốn tài nguyên bất thường.
+Service meshes often provide or integrate operational mechanisms such as timeouts, retries, circuit breakers, connection limits, telemetry, and egress controls. These help mitigate cascading failures and abnormal resource consumption.
 
-- Đặt timeout theo loại request và ngân sách thời gian của toàn bộ luồng; timeout quá dài giữ tài nguyên, timeout quá ngắn làm hỏng thao tác hợp lệ.
-- Chỉ retry thao tác an toàn hoặc có cơ chế idempotency; retry một lệnh tạo thanh toán có thể gây tác dụng phụ lặp lại.
-- Dùng circuit breaker hoặc giới hạn kết nối để tránh một backend lỗi kéo theo toàn bộ hệ thống.
-- Giới hạn egress theo nhu cầu của workload; service không cần truy cập Internet nên bị chặn đường ra không cần thiết.
-- Theo dõi lỗi TLS, lỗi xác thực workload, policy deny, retry, timeout và lưu lượng bất thường giữa các service.
+- Set timeouts per request type and end-to-end time budget; overly long timeouts tie up resources, while overly short timeouts break legitimate operations.
+- Retry only safe or idempotent operations; retrying a payment creation command can cause duplicate side effects.
+- Use circuit breakers or connection limits to keep one failing backend from bringing down the whole system.
+- Restrict egress to workload needs; services that do not need Internet access should have unnecessary outbound paths blocked.
+- Monitor TLS errors, workload authentication failures, policy denials, blocked egress, retries, timeouts, and abnormal inter-service traffic.
 
-Mesh không tự động bảo vệ mọi lưu lượng nếu một workload nằm ngoài mesh, dùng đường kết nối bypass hoặc có cấu hình ngoại lệ. Cần lập danh sách workload tham gia, kiểm soát đường đi thay thế và kiểm tra trạng thái thực tế của dataplane.
+A mesh does not automatically protect all traffic if a workload sits outside the mesh, uses a bypass route, or has configuration exceptions. Inventory participating workloads, control alternative paths, and verify the actual state of the dataplane.
 
-## 4. Runtime policy: quyết định trong ngữ cảnh ứng dụng
+## 4. Runtime Policy: Decisions in the Application Context
 
-Runtime policy được thực thi khi ứng dụng xử lý request. Đây là nơi có thể kết hợp identity người dùng, quyền chức năng, quan hệ sở hữu, tenant, thuộc tính tài nguyên và trạng thái nghiệp vụ để quyết định một hành động cụ thể.
+Runtime policies are enforced when the application processes a request. This is where user identity, functional permissions, ownership relationships, tenants, resource properties, and business state can be combined to decide on a specific action.
 
-Runtime policy có thể được viết trực tiếp trong domain service hoặc tách thành policy engine như Open Policy Agent (OPA), Cedar hay một dịch vụ quyết định quyền nội bộ. Dù chọn cách nào, ứng dụng vẫn phải xác định rõ dữ liệu đầu vào nào đáng tin cậy, policy được gọi ở thời điểm nào và quyết định được áp dụng ra sao.
+Runtime policies can be written directly inside domain services or decoupled into a policy engine such as Open Policy Agent (OPA), Cedar, or an internal authorization decision service. Either way, the application must clearly define which input data is trusted, when the policy is invoked, and how decisions are enforced.
 
-### 4.1. Các thuộc tính cần có trong quyết định
+### 4.1. Attributes Needed in a Decision
 
-Một quyết định authorization thường cần ba nhóm thông tin:
+An authorization decision usually requires three groups of information:
 
-- **Subject (chủ thể):** user ID hoặc workload ID, tenant, role, scope và các thuộc tính đã được xác thực.
-- **Action (hành động):** ví dụ `orders:read`, `orders:change-address`, `payments:refund`.
-- **Resource và context (tài nguyên, ngữ cảnh):** order ID, owner ID, tenant ID, trạng thái đơn hàng, mức độ nhạy cảm, thời điểm và các điều kiện nghiệp vụ liên quan.
+- **Subject:** user ID or workload ID, tenant, roles, scopes, and verified attributes.
+- **Action:** e.g., `orders:read`, `orders:change-address`, `payments:refund`.
+- **Resource and context:** order ID, owner ID, tenant ID, order status, sensitivity level, timestamp, and relevant business conditions.
 
-Ứng dụng phải lấy subject từ principal đã xác thực, lấy thuộc tính resource từ nguồn dữ liệu đáng tin cậy và chuẩn hóa action theo một quy ước thống nhất. Không đưa nguyên trạng `ownerId`, `tenantId` hoặc role do client tự gửi vào input của policy rồi xem đó là sự thật.
+The application must derive the subject from the verified principal, fetch resource attributes from a trusted data source, and standardize actions under a consistent convention. Never pass client-supplied `ownerId`, `tenantId`, or roles straight into policy inputs and treat them as truth.
 
-### 4.2. Ví dụ policy kiểm tra quyền đọc đơn hàng bằng OPA
+### 4.2. Example Order-Read Authorization Policy Using OPA
 
-Policy Rego v1 sau đây chỉ cho phép người dùng đọc đơn hàng nếu họ thuộc cùng tenant và là chủ sở hữu đơn hàng, hoặc có role hỗ trợ với quyền đọc được cấp rõ ràng:
+The following Rego v1 policy allows a user to read an order only if they belong to the same tenant and own the order, or hold a support role with an explicitly granted read permission:
 
 ```rego
 package api.orders
@@ -182,7 +182,7 @@ allow if {
 }
 ```
 
-Ứng dụng có thể gửi input đã được xây dựng từ principal và bản ghi đã tải từ repository:
+The application can send input constructed from the principal and the record loaded from the repository:
 
 ```json
 {
@@ -201,106 +201,106 @@ allow if {
 }
 ```
 
-Với input này, policy cho phép vì người dùng thuộc tenant và sở hữu đơn hàng. Nếu đổi `owner_id` thành `user-99` hoặc đổi tenant của tài nguyên, policy từ chối. Ví dụ minh họa tập trung vào quyền đọc; các hành động sửa, hủy hoặc hoàn tiền cần quy tắc riêng và phải kiểm tra trạng thái nghiệp vụ.
+With this input, the policy allows access because the user belongs to the tenant and owns the order. Changing `owner_id` to `user-99` or changing the resource's tenant causes the policy to deny. This illustrative example focuses on read permission; update, cancel, or refund actions need separate rules and must check business state.
 
-### 4.3. Policy engine không thay thế kiểm soát dữ liệu
+### 4.3. Policy Engines Do Not Replace Data Controls
 
-Policy engine thường trả về quyết định dựa trên input mà ứng dụng cung cấp. Nếu ứng dụng truyền sai tenant hoặc lấy resource từ truy vấn không giới hạn tenant, policy có thể đưa ra quyết định sai dù biểu thức policy đúng. Do đó:
+A policy engine returns decisions based on the input the application provides. If the application passes the wrong tenant or loads resources via a query lacking tenant scoping, the policy can yield the wrong decision even when the policy expression itself is correct. Therefore:
 
-- Tải resource bằng truy vấn có ràng buộc tenant hoặc owner khi phù hợp.
-- Chỉ dùng claims đã được xác minh và thuộc tính resource từ nguồn tin cậy.
-- Mặc định từ chối khi policy không tồn tại, input thiếu hoặc policy engine không thể đưa ra quyết định theo chính sách fail-closed.
-- Xác định rõ hành vi khi policy engine lỗi hoặc timeout; không âm thầm cho phép request nhạy cảm.
-- Không cache quyết định quá lâu nếu quyền, trạng thái resource hoặc membership có thể thay đổi; xác định TTL và cách vô hiệu hóa cache.
-- Chỉ áp dụng decision tại điểm thực thi; không để code gọi policy nhưng bỏ qua kết quả.
+- Load resources using queries constrained by tenant or owner where appropriate.
+- Use only verified claims and resource attributes from trusted sources.
+- Default to deny when a policy is missing, input is incomplete, or the policy engine cannot make a decision under a fail-closed policy.
+- Define explicit behavior when the policy engine errors or times out; never silently allow sensitive requests.
+- Do not cache decisions too long if permissions, resource state, or membership can change; define TTLs and cache invalidation mechanisms.
+- Enforce decisions at the execution point; never let code call the policy engine and ignore the result.
 
-Với dữ liệu nhạy cảm, runtime còn phải lọc trường trong response, giới hạn field có thể cập nhật và thực thi validation nghiệp vụ. Quyết định “được đọc order” không tự động cho phép đọc mọi thuộc tính của order.
+For sensitive data, the runtime must also filter response fields, restrict updatable fields, and enforce business validation. Being allowed to "read an order" does not automatically permit reading every property of that order.
 
-## 5. Truyền identity an toàn qua nhiều lớp
+## 5. Passing Identity Securely Across Multiple Layers
 
-Trong một luồng có gateway, mesh và nhiều service, cần phân biệt **user identity** với **workload identity**:
+In a flow spanning a gateway, mesh, and multiple services, distinguish **user identity** from **workload identity**:
 
-- User identity đại diện cho người hoặc client cuối cùng đã xác thực ở biên API.
-- Workload identity đại diện cho service đang mở kết nối đến service khác.
+- User identity represents the end user or client authenticated at the API edge.
+- Workload identity represents the service opening a connection to another service.
 
-Một request có thể đồng thời mang cả hai. Ví dụ, gateway xác thực Alice; `checkout-service` nhận request và dùng workload identity của chính nó để gọi `orders-service`; request vẫn cần mang ngữ cảnh user Alice đã được xác minh để `orders-service` kiểm tra quyền trên đơn hàng.
+A single request can carry both simultaneously. For example, the gateway authenticates Alice; `checkout-service` receives the request and uses its own workload identity to call `orders-service`; the request still needs to carry Alice's verified user context so `orders-service` can check permissions on the order.
 
-Có một số cách truyền ngữ cảnh user:
+There are several ways to propagate user context:
 
-1. Backend tự xác minh lại access token và kiểm tra audience/scope phù hợp với service đích.
-2. Gateway hoặc service trung gian thực hiện token exchange để cấp token có audience và quyền tối thiểu cho service đích.
-3. Một thành phần tin cậy phát hành context có chữ ký hoặc cơ chế bảo vệ tương đương; service nhận phải xác minh nguồn phát hành, tính toàn vẹn, thời hạn và phạm vi sử dụng.
+1. The backend re-verifies the access token and checks audience/scopes suited to the target service.
+2. The gateway or an intermediary service performs token exchange to mint a token scoped to the target service's audience and least-privilege permissions.
+3. A trusted component issues a signed context or equivalent protective mechanism; the receiving service must verify issuer, integrity, expiration, and usage scope.
 
-Không chuyển tiếp access token gốc đến mọi service theo mặc định. Token nên có audience, scope và thời hạn phù hợp; tránh đưa token vào log, trace hoặc thông báo lỗi. Nếu dùng header nội bộ, phải ngăn client bên ngoài giả mạo header, giới hạn nguồn phát hành và bảo vệ kết nối giữa các hop. mTLS bảo vệ danh tính workload và kênh truyền, nhưng không tự làm cho header user identity trở nên đáng tin cậy.
+Do not forward the original access token to every service by default. Tokens should have appropriate audience, scopes, and lifetimes; avoid placing tokens in logs, traces, or error messages. If internal headers are used, prevent external clients from spoofing them, restrict trusted issuers, and secure inter-hop connections. mTLS protects workload identity and transport channels, but does not inherently make user identity headers trustworthy.
 
-## 6. Đưa chính sách vào vòng đời triển khai
+## 6. Integrating Policies into the Deployment Lifecycle
 
-Chính sách bảo mật cần được quản lý như một phần của thay đổi API và hạ tầng. Một quy trình triển khai có thể chia thành các bước sau:
+Security policies should be managed as part of API and infrastructure changes. A deployment workflow can be broken into the following steps:
 
-1. **Khám phá và phân loại API:** lập inventory route, method, phiên bản, chủ sở hữu, dữ liệu nhạy cảm, client và dependency. Đánh dấu API công khai, API nội bộ và API quản trị.
-2. **Thiết kế chính sách:** xác định identity, scope, quyền object/field, giới hạn lưu lượng, workload được phép giao tiếp, egress và yêu cầu audit. Gắn mỗi policy với threat model và luồng nghiệp vụ cụ thể.
-3. **Định nghĩa policy-as-code:** lưu cấu hình gateway, mesh và runtime policy trong version control; review thay đổi, kiểm tra cú pháp, kiểm thử allow/deny và ghi rõ owner.
-4. **Kiểm thử trong pipeline:** kiểm tra token hợp lệ/không hợp lệ, truy cập chéo tenant, workload không được cấp quyền, request quá lớn, rate limit và lỗi policy engine. Dùng môi trường kiểm thử có dữ liệu đại diện nhưng không chứa bí mật thật.
-5. **Triển khai theo giai đoạn:** thử trên môi trường staging hoặc một nhóm workload/route nhỏ; dùng chế độ dry-run hoặc shadow nếu nền tảng hỗ trợ; so sánh quyết định dự kiến với hành vi thực tế trước khi enforce toàn bộ.
-6. **Quan sát và điều chỉnh:** theo dõi deny, lỗi xác thực, độ trễ policy, timeout, quota và tác động đến người dùng; rollback hoặc sửa policy qua quy trình kiểm soát khi phát hiện chặn nhầm.
-7. **Luân chuyển và thu hồi:** quản lý vòng đời khóa ký token, chứng thư workload, API key và quyền của service; thu hồi identity hoặc route cũ khi client/service ngừng hoạt động.
+1. **API discovery and classification:** inventory routes, methods, versions, owners, sensitive data, clients, and dependencies. Mark public APIs, internal APIs, and administrative APIs.
+2. **Policy design:** define identities, scopes, object/field permissions, traffic limits, allowed workload communications, egress, and audit requirements. Tie each policy to specific threat models and business flows.
+3. **Policy-as-code definition:** store gateway, mesh, and runtime policies in version control; review changes, check syntax, test allow/deny cases, and record owners.
+4. **Pipeline testing:** test valid/invalid tokens, cross-tenant access, unauthorized workloads, oversized requests, rate limits, and policy engine failures. Use test environments with representative data containing no real secrets.
+5. **Phased rollout:** test in staging or a small group of workloads/routes; use dry-run or shadow mode if supported by the platform; compare expected decisions against actual behavior before full enforcement.
+6. **Observation and tuning:** monitor denials, authentication errors, policy latency, timeouts, quotas, and user impact; roll back or fix policies through change control if false positives are detected.
+7. **Rotation and revocation:** manage the lifecycle of token signing keys, workload certificates, API keys, and service permissions; revoke old identities or routes when clients/services retire.
 
-Khi triển khai policy mới, cần tránh mở rộng quyền tạm thời mà không có thời hạn. Nếu phải tạo ngoại lệ để khôi phục dịch vụ, ghi rõ phạm vi, người chịu trách nhiệm, lý do và thời điểm hết hiệu lực.
+When rolling out new policies, avoid temporary broad permission grants without expiration dates. If an exception is needed to restore service, record scope, accountable owner, rationale, and expiration time.
 
-## 7. Kiểm thử theo từng lớp và theo đường đi thực tế
+## 7. Testing by Layer and Along Real Paths
 
-Kiểm thử riêng từng cấu hình là cần thiết, nhưng chưa đủ. Một request phải đi qua đúng gateway, mesh và runtime policy trong môi trường gần với production để phát hiện lỗi do header bị ghi đè, token sai audience, workload chưa tham gia mesh hoặc policy không được thực thi.
+Testing each configuration in isolation is necessary, but not sufficient. A request must traverse the real gateway, mesh, and runtime policies in a production-like environment to uncover bugs caused by overwritten headers, wrong-audience tokens, workloads outside the mesh, or unenforced policies.
 
-| Lớp kiểm thử | Trường hợp cần kiểm tra | Kết quả mong đợi |
-| --- | --- | --- |
-| Gateway | Token thiếu, hết hạn, sai issuer/audience/chữ ký; thiếu scope; route hoặc method không công bố | Từ chối trước khi chuyển đến backend. |
-| Gateway | Request body/header quá lớn, vượt quota hoặc gọi dồn dập | Trả lỗi phù hợp như `413` hoặc `429`; backend không phải xử lý request bị chặn. |
-| Gateway context | Client tự gửi `X-User-Id`, `X-Tenant-Id` hoặc role giả | Header giả bị loại bỏ hoặc không được backend tin cậy. |
-| Service mesh | Workload không có identity hợp lệ, kết nối plaintext khi yêu cầu mTLS, service gọi endpoint ngoài allowlist | Kết nối hoặc request bị từ chối theo policy. |
-| Service mesh | Workload nằm ngoài mesh hoặc tìm đường bypass | Đường đi không được bảo vệ bị phát hiện và xử lý theo kiến trúc. |
-| Runtime | User A đọc object của user B; tenant A truy cập dữ liệu tenant B; user sửa field không được phép | Từ chối; không rò rỉ dữ liệu hoặc thay đổi trạng thái. |
-| Runtime | Policy engine timeout, input thiếu thuộc tính hoặc policy chưa được nạp | Hành vi fail-closed đối với thao tác cần bảo vệ; có log và metric. |
-| End-to-end | Request hợp lệ đi qua đủ ba lớp; token user và workload identity được phân biệt | Request chỉ thành công khi cả ba lớp đều cho phép và nghiệp vụ hợp lệ. |
+| Testing layer | Scenarios to test | Expected outcome |
+|---|---|---|
+| Gateway | Missing, expired, wrong issuer/audience/signature tokens; missing scopes; unpublished routes or methods | Rejected before reaching backend. |
+| Gateway | Oversized request body/headers, quota breaches, or traffic bursts | Returns appropriate errors like `413` or `429`; backend does not process blocked requests. |
+| Gateway context | Client sends forged `X-User-Id`, `X-Tenant-Id`, or roles | Forged headers are stripped or ignored by backend. |
+| Service mesh | Workload lacks valid identity, plaintext connection when mTLS required, service calls endpoint outside allowlist | Connection or request is denied per policy. |
+| Service mesh | Workload sits outside mesh or uses a bypass path | Unprotected path is detected and remediated architecturally. |
+| Runtime | User A reads User B's object; Tenant A accesses Tenant B's data; user modifies forbidden field | Denied; no data leaked or state altered. |
+| Runtime | Policy engine timeout, input missing attributes, or policy not loaded | Fail-closed behavior for protected operations; logs and metrics emitted. |
+| End-to-end | Valid request traverses all three layers; user token and workload identity are distinguished | Request succeeds only when all three layers permit it and business rules hold. |
 
-Nên kiểm tra cả response và side effect trong cơ sở dữ liệu. Một API trả `403` nhưng đã ghi dữ liệu trước khi kiểm tra quyền vẫn là lỗi bảo mật nghiêm trọng. Với thao tác có retry, kiểm tra tính idempotent và tránh tạo side effect lặp lại.
+Verify both responses and database side effects. An API that returns `403` after already writing data before checking permissions is still a critical security flaw. For retried operations, test idempotency and ensure duplicate side effects do not occur.
 
-## 8. Quan sát và xử lý sự cố
+## 8. Observability and Incident Handling
 
-Mỗi lớp nên tạo telemetry đủ để nối các quyết định trong cùng một request. Có thể dùng correlation ID hoặc trace ID xuyên suốt gateway, mesh và ứng dụng. Không dùng token hoặc dữ liệu cá nhân làm trace baggage nếu chưa có cơ chế bảo vệ phù hợp.
+Each layer should produce telemetry sufficient to correlate decisions across a single request. Use correlation IDs or trace IDs spanning the gateway, mesh, and application. Do not place tokens or personal data into trace baggage without appropriate protections.
 
-Các tín hiệu vận hành hữu ích:
+Useful operational signals:
 
-- **Gateway:** tỷ lệ `401`, `403`, `413`, `429`; request theo route/client/tenant; quota bị chạm; lỗi upstream và độ trễ xác thực token.
-- **Service mesh:** lỗi mTLS, workload identity không hợp lệ, policy deny, kết nối egress bị chặn, retry, timeout, circuit breaker và độ trễ giữa các service.
-- **Runtime:** quyết định allow/deny theo action và policy ID; lỗi hoặc timeout của policy engine; truy cập object chéo tenant; validation thất bại; thay đổi dữ liệu nhạy cảm.
+- **Gateway:** rates of `401`, `403`, `413`, `429`; requests by route/client/tenant; reached quotas; upstream errors and token validation latency.
+- **Service mesh:** mTLS errors, invalid workload identities, policy denials, blocked egress connections, retries, timeouts, circuit breakers, and inter-service latency.
+- **Runtime:** allow/deny decisions by action and policy ID; policy engine errors or timeouts; cross-tenant object access attempts; validation failures; sensitive data changes.
 
-Log cần tránh chứa access token, API key, mật khẩu, secret, payload nhạy cảm hoặc toàn bộ dữ liệu cá nhân. Nên ghi policy ID/version, route template, service principal, action, kết quả và correlation ID ở mức đủ điều tra. Quyền truy cập log, thời gian lưu và quy trình xử lý sự cố phải được quản lý như dữ liệu bảo mật.
+Logs should avoid containing access tokens, API keys, passwords, secrets, sensitive payloads, or full personal data. Record policy ID/version, route template, service principal, action, outcome, and correlation ID at a level sufficient for investigation. Log access rights, retention periods, and incident handling procedures must be governed as security data.
 
-Khi tỷ lệ deny tăng đột ngột, cần xác định lớp phát sinh quyết định, phiên bản policy đang chạy và nhóm client/workload bị ảnh hưởng. Phân biệt tấn công, thay đổi client hợp lệ và lỗi cấu hình trước khi nới policy. Nếu rollback, cần quay về phiên bản policy đã biết là an toàn và kiểm tra lại đường đi end-to-end.
+When denial rates spike suddenly, identify the layer generating the decisions, the active policy version, and affected clients/workloads. Distinguish attacks, legitimate client changes, and misconfigurations before relaxing policies. If rolling back, revert to a known-good policy version and re-verify the end-to-end path.
 
-## 9. Lỗi triển khai thường gặp
+## 9. Common Deployment Mistakes
 
-- **Dồn mọi authorization vào gateway:** gateway biết route và token nhưng thường không có trạng thái object mới nhất. Backend cần kiểm tra quyền trên resource và trạng thái nghiệp vụ.
-- **Coi mTLS là quyền người dùng:** mTLS xác thực workload và mã hóa kết nối; nó không chứng minh user cuối được phép đọc hoặc sửa dữ liệu.
-- **Tin header do client gửi:** header identity có thể bị giả mạo nếu gateway không xóa và phát hành lại, hoặc backend không xác minh nguồn tin cậy.
-- **Chỉ bảo vệ traffic từ Internet:** service bị xâm nhập có thể gọi ngang sang service khác nếu east-west traffic không có allowlist và workload identity.
-- **Policy engine lỗi thì cho qua:** fail-open có thể biến sự cố hạ tầng thành quyền truy cập trái phép. Chọn fail-closed cho hành động nhạy cảm và thiết kế phương án sẵn sàng phù hợp.
-- **Retry không giới hạn hoặc không idempotent:** có thể làm tăng tải, lặp giao dịch và tạo side effect nhiều lần.
-- **Triển khai policy trực tiếp không có quan sát:** policy mới có thể chặn nhầm hoặc mở quyền quá rộng; cần kiểm thử, rollout có kiểm soát và telemetry.
-- **Cấu hình lệch giữa các môi trường:** staging và production có thể dùng issuer, trust domain, namespace hoặc policy version khác nhau; cần kiểm tra drift và cấu hình thực tế.
+- **Pushing all authorization into the gateway:** the gateway knows routes and tokens, but rarely holds the latest object state. Backends must check resource permissions and business state.
+- **Treating mTLS as user permission:** mTLS authenticates workloads and encrypts connections; it does not prove the end user is permitted to read or modify data.
+- **Trusting client-supplied headers:** identity headers can be spoofed if the gateway fails to strip and re-issue them, or if the backend does not verify a trusted source.
+- **Protecting only Internet traffic:** a compromised service can move laterally to other services if east-west traffic lacks allowlists and workload identities.
+- **Allowing requests when the policy engine fails:** fail-open behavior can turn an infrastructure hiccup into unauthorized access. Choose fail-closed for sensitive actions and design appropriate availability measures.
+- **Unbounded or non-idempotent retries:** can amplify load, duplicate transactions, and cause repeated side effects.
+- **Deploying policies directly without observability:** new policies can cause false blocks or overly broad permissions; test, roll out gradually, and monitor telemetry.
+- **Configuration drift across environments:** staging and production may differ in issuers, trust domains, namespaces, or policy versions; check for drift and verify actual runtime configuration.
 
-## 10. Checklist trước khi đưa API vào production
+## 10. Pre-Production Checklist
 
-- [ ] Gateway chỉ công bố đúng route/method; xác minh token theo issuer, audience, thời hạn và scope cần thiết.
-- [ ] Đã đặt giới hạn body, upload, timeout, rate limit và quota theo đặc điểm endpoint.
-- [ ] Header identity do client cung cấp bị loại bỏ hoặc xác minh; backend biết rõ nguồn identity đáng tin cậy.
-- [ ] Các service cần bảo vệ có workload identity và mTLS; policy giao tiếp service-to-service theo allowlist.
-- [ ] Đường egress và các workload nằm ngoài mesh được kiểm soát.
-- [ ] Runtime kiểm tra quyền chức năng, object, field, tenant và trạng thái nghiệp vụ trên dữ liệu đáng tin cậy.
-- [ ] Policy engine có hành vi fail-closed phù hợp, timeout, cache và quy trình cập nhật được xác định.
-- [ ] Policy-as-code được review, kiểm thử allow/deny và triển khai theo giai đoạn.
-- [ ] Kiểm thử end-to-end xác nhận request thực sự đi qua gateway, mesh và runtime policy.
-- [ ] Log, trace, metric và cảnh báo có thể nối các quyết định nhưng không làm lộ credential hoặc dữ liệu nhạy cảm.
-- [ ] Có quy trình rollback, thu hồi token/key/chứng thư và xử lý ngoại lệ có thời hạn.
+- [ ] Gateway exposes only intended routes/methods; validates tokens for issuer, audience, expiration, and required scopes.
+- [ ] Body, upload, timeout, rate limits, and quotas are configured per endpoint characteristics.
+- [ ] Client-supplied identity headers are stripped or verified; backends know the exact trusted identity source.
+- [ ] Protected services have workload identities and mTLS; service-to-service policies follow allowlists.
+- [ ] Egress paths and workloads outside the mesh are controlled.
+- [ ] Runtime enforces function, object, field, tenant, and business state checks on trusted data.
+- [ ] Policy engine has appropriate fail-closed behavior, timeouts, caching, and update workflows defined.
+- [ ] Policy-as-code is reviewed, tested for allow/deny, and rolled out in stages.
+- [ ] End-to-end tests confirm requests actually traverse gateway, mesh, and runtime policies.
+- [ ] Logs, traces, metrics, and alerts correlate decisions without leaking credentials or sensitive data.
+- [ ] Rollback procedures, token/key/certificate revocation, and time-bound exception handling exist.
 
-API gateway bảo vệ điểm vào và kiểm soát lưu lượng north-south; service mesh xác thực workload và giới hạn giao tiếp east-west; runtime policy quyết định quyền trên dữ liệu và hành động nghiệp vụ. Khi ba lớp dùng chung mô hình identity rõ ràng, policy có kiểm thử và telemetry xuyên suốt, hệ thống có thể thực thi bảo mật nhất quán từ request đầu tiên đến từng thao tác bên trong service.
+The API gateway protects entry points and controls north-south traffic; the service mesh authenticates workloads and restricts east-west communication; runtime policies decide permissions over data and business actions. When all three layers share a clear identity model, tested policies, and end-to-end telemetry, the system can enforce consistent security from the initial request down to each operation inside a service.

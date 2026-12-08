@@ -1,57 +1,57 @@
-# Dùng Maven Wrapper, chế độ batch và cấu hình không phụ thuộc máy
+# Using Maven Wrapper, Batch Mode, and Machine-Independent Configuration
 
-## 1. Mục tiêu: một lệnh build nhất quán từ IDE đến CI
+## 1. Goal: One Consistent Build Command from IDE to CI
 
-Dự án Java có thể build thành công trên máy người viết nhưng thất bại trên máy đồng nghiệp hoặc CI dù mã nguồn giống nhau. Những nguyên nhân thường gặp: phiên bản Maven khác, JDK chạy Maven khác JDK dự kiến, plugin chưa được ghim phiên bản, local repository có JAR được cài thủ công, proxy/`settings.xml` của người dùng khác nhau, đường dẫn tuyệt đối trong POM, encoding/timezone tùy hệ điều hành hoặc pipeline đang chờ prompt.
+A Java project may build successfully on the author's machine yet fail on a teammate's machine or CI despite having the exact same source code. Common causes include: different Maven versions, the JDK running Maven differing from the expected JDK, unpinned plugin versions, JARs manually installed in a local repository, differing user proxies/`settings.xml`, absolute paths in the POM, OS-dependent encoding/timezone, or a pipeline hanging on an interactive prompt.
 
-Một build **portable** nhằm tạo được **hợp đồng thực thi rõ ràng**: từ một commit cụ thể, người dùng biết cần JDK nào, dùng Maven version nào, lấy dependencies từ đâu, chạy lệnh nào, kiểm tra thành công ra sao. Ba công cụ chính của chủ đề:
+A **portable** build aims to establish an **explicit execution contract**: from a specific commit, anyone knows which JDK is required, which Maven version is used, where dependencies come from, which command to run, and how success is verified. Three core tools for this topic:
 
-1. **Maven Wrapper:** các launcher `mvnw`/`mvnw.cmd` trong repository, tải/chạy **phiên bản Maven được chọn** thay vì phụ thuộc vào Maven trên `PATH`.
-2. **Batch mode và log ổn định:** `-B`/`--batch-mode` giúp chạy không tương tác, `-ntp`/`--no-transfer-progress` giảm log download progress trong CI, cộng exit-code checking.
-3. **Cấu hình gắn với project nhưng không gắn với một máy:** `pom.xml`, `.mvn/maven.config`, `.mvn/jvm.config`, version pinning, Enforcer; settings/credentials/JDK installation cụ thể được cung cấp từ môi trường theo một giao diện đã mô tả.
+1. **Maven Wrapper:** the `mvnw`/`mvnw.cmd` launchers checked into the repository, downloading and running the **selected Maven version** instead of relying on whatever Maven sits on `PATH`.
+2. **Batch mode and stable logs:** `-B`/`--batch-mode` enables non-interactive execution, `-ntp`/`--no-transfer-progress` reduces download progress noise in CI, combined with exit-code checking.
+3. **Project-bound, machine-independent configuration:** `pom.xml`, `.mvn/maven.config`, `.mvn/jvm.config`, version pinning, and Enforcer; environment-specific settings, credentials, and JDK installations are supplied externally via a documented interface.
 
-**Phân biệt quan trọng:** Wrapper ghim **Maven runtime**, không tự cài Java JDK, không tự bảo vệ supply chain, không tự làm mọi JAR reproducible và không tự biến mọi IDE thành dùng Wrapper. Mỗi lớp phải được cấu hình rõ.
+**Important distinction:** the Wrapper pins the **Maven runtime**; it does not automatically install the Java JDK, secure the supply chain, make every JAR reproducible, or force every IDE to use the Wrapper. Each layer must be configured explicitly.
 
-### 1.1. Sơ đồ các đầu vào
+### 1.1. Input Map
 
 ```text
-Code repository (nên commit)
+Code repository (should be committed)
   pom.xml                       build, plugins, Java target
   mvnw, mvnw.cmd                Wrapper launchers
   .mvn/wrapper/maven-wrapper.properties
                                 Maven version/distribution URL
-  .mvn/maven.config             CLI arguments dùng chung
-  .mvn/jvm.config               JVM startup options dùng chung
+  .mvn/maven.config             Shared CLI arguments
+  .mvn/jvm.config               Shared JVM startup options
   src/main, src/test            Java code / tests
 
 Machine or CI environment
-  JDK / JAVA_HOME               công cụ Java thật
-  network/proxy/CA              tải Maven và artifacts
+  JDK / JAVA_HOME               actual Java tooling
+  network/proxy/CA              fetch Maven and artifacts
   settings.xml                  approved mirrors, credentials
   toolchains.xml                local JDK installation paths
-  local .m2 repository          cache và installed artifacts
-  secrets / timeout             theo hạ tầng, không commit
+  local .m2 repository          cache and installed artifacts
+  secrets / timeout             infrastructure-managed, never committed
 ```
 
-Đừng copy một thư mục `~/.m2` của developer làm “cấu hình build”. Local Maven repository có thể chứa cache và artifacts cài thủ công; nó không thay source repository/provenance.
+Do not copy a developer's `~/.m2` directory as "build configuration." A local Maven repository can contain caches and manually installed artifacts; it is not a substitute for source repositories or provenance.
 
-| Yêu cầu | Giải pháp chính | Giới hạn |
+| Requirement | Primary solution | Limitation |
 | --- | --- | --- |
-| Maven version nhất quán | Checked-in Wrapper | Cần bootstrap Maven distribution |
-| Java target rõ ràng | `maven.compiler.release=17` | Không tự provision JDK |
-| Kiểm phiên bản build tools | Maven Enforcer | Chỉ fail nếu sai, không cài tools |
-| CI không tương tác | `-B`, CI timeout | Plugin tùy biến vẫn có thể hỏi stdin |
-| Không spam progress bar | `-ntp` | Không chuyển Maven sang offline |
-| Cấu hình CLI chung | `.mvn/maven.config` | Không đặt secret hoặc bypass-test flags |
-| JVM startup config | `.mvn/jvm.config`, `MAVEN_OPTS` | Heap/OS resources có thể khác nhau |
-| Credential/mirror | CI-provisioned `settings.xml` | Không được commit mật khẩu |
-| Reproducible archives | Plugin versions, `outputTimestamp` | Còn JDK, newline, resources, môi trường |
+| Consistent Maven version | Checked-in Wrapper | Requires bootstrapping the Maven distribution |
+| Clear Java target | `maven.compiler.release=17` | Does not provision the JDK |
+| Verify build tool versions | Maven Enforcer | Only fails if wrong; does not install tools |
+| Non-interactive CI | `-B`, CI timeout | Custom plugins might still read stdin |
+| Avoid progress bar spam | `-ntp` | Does not switch Maven to offline mode |
+| Shared CLI configuration | `.mvn/maven.config` | Never put secrets or test-bypass flags here |
+| JVM startup config | `.mvn/jvm.config`, `MAVEN_OPTS` | Heap/OS resources can still vary |
+| Credentials / mirrors | CI-provisioned `settings.xml` | Must never commit passwords |
+| Reproducible archives | Plugin versions, `outputTimestamp` | Still depends on JDK, newlines, resources, environment |
 
-## 2. Maven Wrapper: cài đặt và dùng đúng
+## 2. Maven Wrapper: Setup and Proper Usage
 
-### 2.1. Wrapper hoạt động thế nào?
+### 2.1. How Does the Wrapper Work?
 
-Maven Wrapper được khởi tạo một lần bởi Wrapper Plugin. Sau đó repository chứa những tệp cơ bản:
+The Maven Wrapper is initialized once by the Wrapper Plugin. Afterwards, the repository contains these core files:
 
 ```text
 mvnw
@@ -59,40 +59,40 @@ mvnw.cmd
 .mvn/wrapper/maven-wrapper.properties
 ```
 
-Khi gọi `./mvnw` hoặc `mvnw.cmd`, scripts xác định Maven distribution được ghi ở `distributionUrl`. Nếu chưa có trong cache Wrapper, nó được tải và unpack theo type/bootstrap; những lần sau thường dùng lại bản đã tải. Maven process mới chạy các goals và resolve build plugins/dependencies.
+When `./mvnw` or `mvnw.cmd` is invoked, the script identifies the Maven distribution specified by `distributionUrl`. If not already present in the Wrapper cache, it is downloaded and unpacked according to the type/bootstrap strategy; subsequent runs normally reuse the cached distribution. The new Maven process then runs goals and resolves build plugins/dependencies.
 
-**Không có Maven cài toàn cục vẫn chạy được một Wrapper đã commit**, nhưng vẫn cần JDK và quyền download hoặc cache Maven distribution. Khi *tạo* Wrapper lần đầu, cách thuận tiện là dùng Maven cài sẵn để chạy `wrapper:wrapper`.
+**A checked-in Wrapper runs even without a global Maven installation**, though you still need a JDK and either download access or a cached Maven distribution. When *generating* the Wrapper for the first time, the convenient approach is running `wrapper:wrapper` with an installed Maven.
 
-### 2.2. Tạo Wrapper phiên bản cụ thể
+### 2.2. Generating a Specific Wrapper Version
 
-Ví dụ khởi tạo một project mới bằng **Maven Wrapper Plugin 3.3.4**, ghim **Apache Maven 3.9.11**:
+Example initializing a new project using **Maven Wrapper Plugin 3.3.4**, pinning **Apache Maven 3.9.11**:
 
 ```bash
 mvn -version
 mvn -N org.apache.maven.plugins:maven-wrapper-plugin:3.3.4:wrapper -Dmaven=3.9.11 -Dtype=only-script
 ```
 
-- `-N`/`--non-recursive` chỉ chạy goal trên root (hữu ích khi reactor có modules).
-- Dùng tọa độ plugin đầy đủ, tránh phụ thuộc plugin-prefix resolution.
-- `-Dmaven=3.9.11` chỉ phiên bản Maven distribution mong muốn.
-- `-Dtype=only-script` chỉ strategy bootstrap; là mặc định của cài đặt Wrapper mới theo tài liệu hiện đại.
-- Đây là **mốc phiên bản đã được Apache phát hành**, không phải khẳng định đây là bản mới nhất mọi thời điểm.
+- `-N`/`--non-recursive` runs the goal only on the root (useful when the reactor has submodules).
+- Uses full plugin coordinates instead of relying on plugin-prefix resolution.
+- `-Dmaven=3.9.11` specifies the desired Maven distribution version.
+- `-Dtype=only-script` selects the bootstrap strategy; this is the default in modern Wrapper setups per current docs.
+- This is a **real Apache-released milestone version**, not a claim that it is the latest version at all times.
 
-Khi repo đã có Wrapper, **không khởi tạo lại vô cớ**: kiểm tra file/version hiện tại và chỉ update bằng pull request đã được review. Wrapper Plugin có thể giữ type cũ khi cập nhật nếu người dùng không chỉ định `-Dtype`.
+When a repo already has a Wrapper, **do not regenerate it arbitrarily**: check the existing files/version and only update via a reviewed pull request. The Wrapper Plugin may preserve the old type during updates if `-Dtype` is omitted.
 
 ### 2.3. Distribution URL
 
-Trong `.mvn/wrapper/maven-wrapper.properties`, dòng chính có thể là:
+In `.mvn/wrapper/maven-wrapper.properties`, the main line may look like:
 
 ```properties
 distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.11/apache-maven-3.9.11-bin.zip
 ```
 
-Đây là một **dòng trích minh họa**, không khẳng định toàn bộ file do plugin sinh chỉ có một dòng. Giữ các fields hợp lệ khác nếu đã được plugin sinh ra. Pin version trong URL để tránh việc một launcher tải Maven khác theo thời gian.
+This is an **illustrative excerpt**, not a claim that the plugin-generated file only contains one line. Keep other valid fields generated by the plugin. Pin the version in the URL so the launcher does not fetch different Maven versions over time.
 
-Với doanh nghiệp, có thể dùng Maven distribution ở **approved repository manager** và cấu hình Wrapper URL/`MVNW_REPOURL` theo hướng dẫn Apache. Không tự chuyển sang một mirror lạ để “chạy nhanh hơn”; Maven distribution là executable tool sẽ chạy trong CI.
+In enterprise environments, you can host the Maven distribution in an **approved repository manager** and configure the Wrapper URL/`MVNW_REPOURL` per Apache guidelines. Never switch to an unvetted mirror just to "go faster"; the Maven distribution is an executable tool that runs in CI.
 
-### 2.4. Chạy trên từng hệ điều hành
+### 2.4. Running on Each Operating System
 
 Linux/macOS:
 
@@ -115,22 +115,22 @@ mvnw.cmd --version
 mvnw.cmd -B -ntp clean verify
 ```
 
-`--version` cần hiển thị Maven 3.9.11 theo properties được chọn. Dòng Java version, vendor, OS và Maven home phụ thuộc máy; đừng sao chép một log giả làm “stdout chính xác cho mọi nền tảng”.
+`--version` should display Maven 3.9.11 per the selected properties. The Java version, vendor, OS, and Maven home lines vary by machine; never copy a fake log as "exact stdout for every platform."
 
-Trên Unix, `mvnw` phải có executable bit trong Git. Nếu báo `Permission denied`, kiểm tra file mode và cách checkout; không sửa quyền cả repository bằng lệnh đệ quy thiếu kiểm soát.
+On Unix, `mvnw` must have the executable bit set in Git. If you encounter `Permission denied`, check the file mode and checkout behavior rather than recursively changing permissions across the entire repository.
 
-### 2.5. Wrapper type: four bootstrap strategies
+### 2.5. Wrapper Types: Four Bootstrap Strategies
 
-| Type | Tệp đi kèm | Cách bootstrap | Ưu/nhược |
+| Type | Included files | Bootstrap mechanism | Pros / cons |
 | --- | --- | --- | --- |
-| `only-script` | `mvnw`, `mvnw.cmd`, properties | curl/wget trên Unix hoặc PowerShell trên Windows tải Maven distribution trực tiếp | Gọn; không cần Wrapper JAR |
-| `script` | Scripts + properties | Scripts tải `maven-wrapper.jar` rồi thực thi bootstrap | Cần thêm bước lấy JAR |
-| `bin` | Scripts + properties + `maven-wrapper.jar` | Bootstrap JAR nằm trong source tree | Tránh tải Wrapper JAR, nhưng commit binary |
-| `source` | Scripts + properties + `MavenWrapperDownloader.java` | Có thể compile downloader source để tải Wrapper JAR | Có mã downloader trong tree, nhiều bước bootstrap |
+| `only-script` | `mvnw`, `mvnw.cmd`, properties | `curl`/`wget` on Unix or PowerShell on Windows downloads the Maven distribution directly | Minimal; no Wrapper JAR required |
+| `script` | Scripts + properties | Scripts download `maven-wrapper.jar` and execute bootstrap | Requires an extra step to fetch the JAR |
+| `bin` | Scripts + properties + `maven-wrapper.jar` | Bootstrap JAR lives in the source tree | Avoids downloading Wrapper JAR, but commits a binary |
+| `source` | Scripts + properties + `MavenWrapperDownloader.java` | Compiles downloader source to fetch Wrapper JAR | Keeps downloader code in tree; more bootstrap steps |
 
-**Không đồng nhất `only-script` với offline mode**: lần đầu vẫn có thể phải tải Maven zip. **Không phải mọi Wrapper đều có `.mvn/wrapper/maven-wrapper.jar`**; vắng JAR là bình thường với `only-script`.
+**Do not equate `only-script` with offline mode**: the first run may still need to download the Maven zip. **Not every Wrapper has `.mvn/wrapper/maven-wrapper.jar`**; the absence of that JAR is normal for `only-script`.
 
-Lệnh lựa chọn kiểu khác (chọn **một**, không chạy nối tiếp để ghi đè cùng project):
+Commands for choosing other types (pick **one**; do not run sequentially to overwrite the same project):
 
 ```bash
 mvn -N org.apache.maven.plugins:maven-wrapper-plugin:3.3.4:wrapper -Dmaven=3.9.11 -Dtype=script
@@ -138,76 +138,76 @@ mvn -N org.apache.maven.plugins:maven-wrapper-plugin:3.3.4:wrapper -Dmaven=3.9.1
 mvn -N org.apache.maven.plugins:maven-wrapper-plugin:3.3.4:wrapper -Dmaven=3.9.11 -Dtype=source
 ```
 
-### 2.6. Pin SHA-256 và bảo vệ bootstrap
+### 2.6. Pinning SHA-256 and Securing Bootstrap
 
-Wrapper hỗ trợ properties:
-- `distributionSha256Sum`: SHA-256 kỳ vọng của Maven distribution.
-- `wrapperSha256Sum`: SHA-256 kỳ vọng của Wrapper JAR khi type sử dụng JAR.
+The Wrapper supports these properties:
+- `distributionSha256Sum`: expected SHA-256 of the Maven distribution.
+- `wrapperSha256Sum`: expected SHA-256 of the Wrapper JAR when using a JAR-based type.
 
-**Chỉ ghi checksum thật đã xác minh từ nguồn tin cậy**; không đưa chuỗi hash giả để “minh họa” trong file có thể copy-run. Khi dùng `only-script`, điều quan trọng là Maven distribution; type này không dùng Wrapper JAR.
+**Only record real checksums verified from a trusted source**; never put a fake hash string as an "illustration" in a file someone might copy and run. When using `only-script`, the key checksum is for the Maven distribution; this type uses no Wrapper JAR.
 
-Quy trình bảo vệ:
-1. Chọn version Maven và bootstrap type được duyệt.
-2. Kiểm tra HTTPS source, checksum/signature qua kênh đáng tin.
-3. Commit các launcher/properties do plugin sinh.
-4. Review mọi thay đổi `mvnw`/`mvnw.cmd`/`.mvn/wrapper/*` như code có thể chạy.
-5. Thử build trên môi trường sạch/cached distribution đã kiểm chứng.
-6. Không bỏ hash/TLS verification khi proxy/download lỗi; sửa certificate, network, repository manager.
+Protection workflow:
+1. Choose an approved Maven version and bootstrap type.
+2. Verify the HTTPS source and checksum/signature through a trusted channel.
+3. Commit the plugin-generated launchers/properties.
+4. Review every change to `mvnw`/`mvnw.cmd`/`.mvn/wrapper/*` as executable code.
+5. Test the build on a clean environment or with a verified cached distribution.
+6. Never disable hash/TLS verification when a proxy/download fails; fix the certificate, network, or repository manager instead.
 
-**Wrapper script chạy trước Maven**; một PR không tin cậy sửa `mvnw` có thể chạy lệnh nguy hiểm trước khi Enforcer/plugin security checks được thực thi. Đừng cấp release secrets cho các PR jobs chưa được tin cậy.
+**Wrapper scripts run before Maven**; an untrusted PR modifying `mvnw` can execute dangerous commands before Enforcer or plugin security checks ever run. Never provide release secrets to untrusted PR jobs.
 
-## 3. Batch mode và log CI
+## 3. Batch Mode and CI Logs
 
 ### 3.1. `-B`/`--batch-mode`
 
-Chế độ batch hướng Maven đến **non-interactive execution**; dùng trong CI hoặc automation:
+Batch mode configures Maven for **non-interactive execution**; use it in CI and automation:
 
 ```bash
 ./mvnw -B clean verify
 ```
 
-Mục đích: không chờ Maven/plugin hỏi tương tác trong các workflow có hỗ trợ batch. Tuy nhiên:
-- `-B` **không đặt CI job timeout**.
-- Không tự cấp username/password, GPG passphrase hoặc SCM credentials.
-- Một custom plugin tự đọc stdin có thể vẫn không tuân thủ.
-- Không tự chạy tests nếu bạn gọi goal khác bỏ qua lifecycle.
-- Không có nghĩa output lúc nào cũng ít log.
+Purpose: prevent Maven/plugins from waiting on interactive prompts in batch-aware workflows. However:
+- `-B` **does not set a CI job timeout**.
+- It does not automatically supply usernames/passwords, GPG passphrases, or SCM credentials.
+- A custom plugin that reads `stdin` directly might still ignore batch mode.
+- It does not run tests if you invoke a goal that bypasses the lifecycle.
+- It does not necessarily mean logs will be short.
 
-Một pipeline đúng chuẩn cung cấp config/credentials trước và **fail rõ** nếu còn cần thông tin không có.
+A proper pipeline provides configs/credentials up front and **fails clearly** if required input is missing.
 
 ### 3.2. `-ntp`/`--no-transfer-progress`
 
-`-ntp` tắt thanh tiến độ khi Maven transfer artifacts, giúp CI logs không bị tràn:
+`-ntp` suppresses progress bars while Maven transfers artifacts, keeping CI logs clean:
 
 ```bash
 ./mvnw -B -ntp clean verify
 ```
 
-`-ntp` **không** tắt download, không chuyển Maven sang offline, không chứng minh dependency source đáng tin. Dùng `-o` nếu cần offline và đã pre-cache Wrapper distribution, Maven plugins, project dependencies.
+`-ntp` **does not** disable downloads, switch Maven to offline mode, or verify dependency source trust. Use `-o` when you want offline mode and have already pre-cached the Wrapper distribution, Maven plugins, and project dependencies.
 
-### 3.3. Các tùy chọn CLI cần hiểu đúng
+### 3.3. CLI Options to Understand Properly
 
-| Option | Tác dụng | Lưu ý |
+| Option | Effect | Note |
 | --- | --- | --- |
-| `-B` | Batch/non-interactive | Khuyến nghị CI |
-| `-ntp` | Ẩn transfer progress | Giữ log gọn |
-| `-V` | In version rồi tiếp tục build | Hữu ích provenance |
-| `-e` | Stack trace khi lỗi | Dùng điều tra |
-| `-X` | Debug logging | Có thể lộ config nhạy cảm, tránh mặc định |
-| `-q` | Quiet log | Có thể làm khó phân tích |
-| `-o` | Offline | Không download Maven distribution hộ Wrapper |
-| `-U` | Refresh missing releases/updated snapshots theo Maven resolver | Không tự fix repository policy |
-| `-T 4` | Parallel reactor | Chỉ khi plugin/tests thread-safe |
-| `-fae` | Fail at end | Chạy modules độc lập còn lại, cuối vẫn báo fail |
-| `-fn` | Fail never | **Không dùng** cho required quality gate |
-| `-DskipTests` | Bỏ chạy tests ở Surefire | **Không dùng** cho release gate |
-| `-Dmaven.test.skip=true` | Có thể bỏ cả test compilation và execution | Không dùng khi yêu cầu kiểm thử |
+| `-B` | Batch/non-interactive | Recommended for CI |
+| `-ntp` | Hides transfer progress | Keeps logs concise |
+| `-V` | Prints version then continues build | Useful for provenance |
+| `-e` | Stack traces on errors | Used for investigation |
+| `-X` | Debug logging | May expose sensitive configs; avoid by default |
+| `-q` | Quiet log | Can hinder troubleshooting |
+| `-o` | Offline | Does not download Maven distribution for the Wrapper |
+| `-U` | Refreshes missing releases/updated snapshots per Maven resolver | Does not fix repository policy |
+| `-T 4` | Parallel reactor | Only if plugins/tests are thread-safe |
+| `-fae` | Fail at end | Runs remaining independent modules, still fails at the end |
+| `-fn` | Fail never | **Do not use** for required quality gates |
+| `-DskipTests` | Skips executing tests in Surefire | **Do not use** for release gates |
+| `-Dmaven.test.skip=true` | May skip both test compilation and execution | Do not use when testing is required |
 
-**`-fae` và `-fn` không giống nhau.** `-fae` hữu ích lấy thêm test results từ modules độc lập, còn `-fn` có thể khiến CI xanh giả.
+**`-fae` and `-fn` are not the same.** `-fae` helps gather more test results across independent modules, while `-fn` can make CI falsely green.
 
-### 3.4. Exit code phải về CI
+### 3.4. Propagating the Exit Code to CI
 
-Shell POSIX:
+POSIX shell:
 
 ```bash
 ./mvnw -B -ntp clean verify
@@ -225,18 +225,18 @@ Write-Output "maven_exit=$code"
 exit $code
 ```
 
-**Chú ý:** trong hai code blocks thật, các dấu `$` ở ví dụ Bash được chuyển thành ký tự `$` khi lưu bài, còn PowerShell `$code` có literal trong chuỗi Markdown. Dùng exit status, không chỉ tìm chữ `BUILD SUCCESS`; `|| true` hoặc `continue-on-error: true` có thể che lỗi. Với script `set -e`, dừng ngay khi Maven fail thay vì tiếp tục release.
+**Note:** in both code blocks above, the `$` signs in the Bash example are written as `$` characters, and PowerShell's `$code` appears literally in the Markdown. Always rely on the exit status rather than grepping for `BUILD SUCCESS`; `|| true` or `continue-on-error: true` can mask failures. In `set -e` scripts, stop immediately on Maven failure rather than continuing to release.
 
-## 4. `.mvn/maven.config`: CLI options của project
+## 4. `.mvn/maven.config`: Project CLI Options
 
-File `.mvn/maven.config` nằm ở project root, chứa Maven CLI arguments thường dùng. **Với Maven 3.9.0+, mỗi CLI argument phải nằm trên một dòng riêng**. Ví dụ hợp lệ:
+The `.mvn/maven.config` file sits at the project root and holds commonly used Maven CLI arguments. **In Maven 3.9.0+, each CLI argument must be on its own line**. Valid example:
 
 ```text
 -ntp
 -Dstyle.color=never
 ```
 
-Nếu muốn batch trong mọi lần chạy:
+If you want batch mode on every run:
 
 ```text
 -B
@@ -244,48 +244,48 @@ Nếu muốn batch trong mọi lần chạy:
 -Dstyle.color=never
 ```
 
-Không viết một dòng:
+Do not write them on one line:
 
 ```text
 -B -ntp
 ```
 
-với Maven 3.9.x; nó có thể bị đọc như một CLI argument thay vì hai options. Apache Maven Configuring Guide nêu mỗi argument một dòng từ 3.9.0; từ 3.9.3 dòng bắt đầu bằng `#` được hiểu là comment trong `maven.config`. Maven 3.8.x trở xuống không hỗ trợ comments tương ứng. Dự án đã pin Maven 3.9.11 nên tránh nhầm cú pháp từ tutorial dành cho phiên bản cũ.
+with Maven 3.9.x; it may be parsed as a single CLI argument instead of two options. The Apache Maven Configuring Guide specifies one argument per line starting in 3.9.0; starting in 3.9.3, lines beginning with `#` are treated as comments in `maven.config`. Maven 3.8.x and earlier do not support those comments correspondingly. This project pins Maven 3.9.11, so avoid mixing syntax from tutorials written for older versions.
 
-**Nên để gì trong file này?**
-- Flags không làm thay release semantics và phù hợp local lẫn CI, ví dụ `-ntp`.
-- Có thể đặt `-B` nếu toàn đội đồng ý non-interactive mặc định.
-- Không đặt `-DskipTests`, `-fn`, deploy goal, release credentials hoặc local absolute directory.
-- Không ép profile riêng người dùng thành mặc định khi nhiều contributor/CI cần dùng chung.
+**What belongs in this file?**
+- Flags that do not alter release semantics and suit both local and CI, e.g., `-ntp`.
+- `-B` may be included if the whole team agrees on non-interactive defaults.
+- Never put `-DskipTests`, `-fn`, `deploy` goals, release credentials, or local absolute directories here.
+- Never force a personal user profile as the default when multiple contributors and CI share the repo.
 
-Trong lab, chọn `-ntp` và `-Dstyle.color=never` cho output gọn, CI vẫn gọi `-B` tường minh.
+In this lab, we keep `-ntp` and `-Dstyle.color=never` for clean output, while CI still passes `-B` explicitly.
 
-### 4.1. `.mvn/jvm.config` khác gì?
+### 4.1. How Does `.mvn/jvm.config` Differ?
 
-`.mvn/jvm.config` chứa **JVM startup options** của process Maven, ví dụ:
+`.mvn/jvm.config` contains **JVM startup options** for the Maven process, for example:
 
 ```text
 -Dfile.encoding=UTF-8
 ```
 
-Với máy đủ bộ nhớ, có thể thêm `-Xmx1024m` nếu workload đòi hỏi, nhưng đây là lựa chọn **tùy resource limits**, không phải default bắt buộc cho mọi laptop/CI container.
+On machines with sufficient memory, you may add `-Xmx1024m` if the workload requires it, though this is a **resource-limit choice**, not a mandatory default for every laptop or CI container.
 
-| Cấu hình | Nơi đúng |
+| Configuration | Right place |
 | --- | --- |
-| Batch, transfer progress | CLI/`maven.config` |
-| JVM heap, JVM system property | `jvm.config`/`MAVEN_OPTS` |
+| Batch, transfer progress | CLI / `maven.config` |
+| JVM heap, JVM system properties | `jvm.config` / `MAVEN_OPTS` |
 | Java source target | `pom.xml` Compiler Plugin |
 | Maven runtime version | Wrapper properties |
 | Maven repository mirror | `settings.xml` |
-| Machine JDK path | `JAVA_HOME`/`toolchains.xml` |
-| Secret token/password | CI secret store, không commit |
+| Machine JDK path | `JAVA_HOME` / `toolchains.xml` |
+| Secret tokens/passwords | CI secret store, never committed |
 
-**Không dùng `.mvn/jvm.config` để đặt Maven goals**. Không dùng `.mvn/maven.config` để đặt `-Xmx` như một Maven CLI flag.
+**Never use `.mvn/jvm.config` to set Maven goals.** Never use `.mvn/maven.config` to pass `-Xmx` as a Maven CLI flag.
 
-### 4.2. `MAVEN_OPTS` và `MAVEN_ARGS`
+### 4.2. `MAVEN_OPTS` and `MAVEN_ARGS`
 
-- `MAVEN_OPTS`: JVM options cho Maven, ví dụ heap/encoding.
-- `MAVEN_ARGS`: từ **Maven 3.9.0**, arguments được thêm trước CLI arguments; có thể chứa `-B -ntp`.
+- `MAVEN_OPTS`: JVM options for Maven, e.g., heap/encoding.
+- `MAVEN_ARGS`: since **Maven 3.9.0**, prepends arguments before CLI arguments; may contain `-B -ntp`.
 
 Linux/macOS:
 
@@ -303,13 +303,13 @@ $env:MAVEN_ARGS = "-B -ntp"
 .\mvnw.cmd clean verify
 ```
 
-Các biến này nằm ở **máy hoặc runner**. Nếu một build chỉ pass vì `MAVEN_ARGS` hoặc `MAVEN_OPTS` được đặt âm thầm trong profile cá nhân, nó chưa portable. Ghi rõ các yêu cầu thiết yếu trong repo/CI config và kiểm tra runtime thực tế. Apache Maven docs cũng nêu precedence của `MAVEN_OPTS` so với `jvm.config` khác giữa Maven 3 và Maven 4; tránh gán cùng option hai nơi.
+These variables live on the **machine or runner**. If a build only passes because `MAVEN_ARGS` or `MAVEN_OPTS` is silently set in a personal shell profile, it is not portable. Document essential requirements in the repo/CI config and verify the actual runtime. Apache Maven docs also note that the precedence between `MAVEN_OPTS` and `jvm.config` differs between Maven 3 and Maven 4; avoid setting the same option in both places.
 
-## 5. Java JDK, Compiler, Enforcer và Toolchains
+## 5. Java JDK, Compiler, Enforcer, and Toolchains
 
-### 5.1. Wrapper không tải JDK
+### 5.1. The Wrapper Does Not Download a JDK
 
-Chạy:
+Run:
 
 ```bash
 java -version
@@ -317,7 +317,7 @@ javac -version
 ./mvnw --version
 ```
 
-hoặc PowerShell:
+or in PowerShell:
 
 ```powershell
 java -version
@@ -325,9 +325,9 @@ javac -version
 .\mvnw.cmd --version
 ```
 
-Kiểm tra **Java version mà Maven process đang dùng**, không chỉ `java` trên shell. IDE có thể chọn Maven runner JDK khác terminal, CI action có thể trỏ đến JDK khác `JAVA_HOME`.
+Check **the Java version used by the Maven process**, not just `java` on the shell. An IDE may select a different Maven runner JDK than the terminal, and a CI action may point to a JDK different from `JAVA_HOME`.
 
-### 5.2. Compile Java 17 API đúng cách
+### 5.2. Compiling Java 17 APIs Properly
 
 POM:
 
@@ -338,11 +338,11 @@ POM:
 </properties>
 ```
 
-Trên JDK hỗ trợ `--release 17`, compiler kiểm Java language level, bytecode target và standard Java APIs tương ứng. Nó không tự tải JDK17. Dùng đúng Compiler Plugin version và test runtime Java17 nếu đó là minimum supported Java.
+On a JDK supporting `--release 17`, the compiler checks Java language level, bytecode target, and standard Java APIs accordingly. It does not download JDK 17. Use the right Compiler Plugin version and test on a Java 17 runtime if that is the minimum supported Java.
 
-### 5.3. Enforcer fail sớm khi Maven/JDK sai
+### 5.3. Enforcer Fails Early When Maven/JDK Is Wrong
 
-Ví dụ Enforcer Plugin:
+Enforcer Plugin example:
 
 ```xml
 <plugin>
@@ -370,16 +370,16 @@ Ví dụ Enforcer Plugin:
 </plugin>
 ```
 
-Đây là **snippet được dùng trong POM lab hoàn chỉnh**, không cần dán hai lần:
-- Maven 3.8.x bị từ chối.
-- Maven 4.x chưa được tự động cho phép nếu chưa kiểm chứng tương thích.
-- Java 11 chạy Maven bị từ chối.
-- Java 21 chạy Maven **được phép**, compiler vẫn target Java17. Muốn giới hạn đúng Java major 17, có thể dùng `[17,18)`.
-- Rule **không cài** phiên bản Maven/JDK phù hợp; nó chỉ kiểm và báo fail.
+This is **the snippet used in the complete lab POM**, so it does not need to be pasted twice:
+- Maven 3.8.x is rejected.
+- Maven 4.x is not automatically allowed without compatibility testing.
+- Java 11 running Maven is rejected.
+- Java 21 running Maven **is allowed**, while the compiler still targets Java 17. To restrict strictly to Java major 17, use `[17,18)`.
+- The rule **does not install** the right Maven/JDK version; it only checks and fails.
 
-### 5.4. Toolchains cho JDK khác JVM chạy Maven
+### 5.4. Toolchains When the Compiler JDK Differs from Maven's JVM
 
-Maven Toolchains Plugin cho project mô tả JDK requirement mà không hard-code JDK path trong POM. Ví dụ **snippet tùy chọn** (không là phần của lab mặc định):
+The Maven Toolchains Plugin lets a project describe JDK requirements without hardcoding JDK paths in the POM. **Optional snippet** (not part of the default lab):
 
 ```xml
 <plugin>
@@ -401,7 +401,7 @@ Maven Toolchains Plugin cho project mô tả JDK requirement mà không hard-cod
 </plugin>
 ```
 
-Machine-local `toolchains.xml` thường nằm ở `~/.m2/toolchains.xml`:
+Machine-local `toolchains.xml` usually resides at `~/.m2/toolchains.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -418,13 +418,13 @@ Machine-local `toolchains.xml` thường nằm ở `~/.m2/toolchains.xml`:
 </toolchains>
 ```
 
-Đường dẫn `/path/to/installed/jdk-17` chỉ là **giá trị minh họa cần thay ở từng máy**, không commit một path cứng vào POM dùng chung. Toolchain-aware plugins có thể dùng JDK này để compile/test/document; không phải plugin nào cũng hỗ trợ. Rule Enforcer `requireJavaVersion` kiểm **JDK chạy Maven**, không tự chuyển sang JDK được toolchain lựa chọn.
+`/path/to/installed/jdk-17` is only an **illustrative placeholder to replace on each machine**; never commit a hardcoded path into a shared POM. Toolchain-aware plugins can use this JDK to compile/test/document; not every plugin supports toolchains. Enforcer's `requireJavaVersion` rule checks the **JDK running Maven**, and does not automatically switch to the toolchain-selected JDK.
 
-## 6. Repositories, settings và secret management
+## 6. Repositories, Settings, and Secret Management
 
-### 6.1. `settings.xml` không nên là một bí mật trong Git
+### 6.1. `settings.xml` Should Not Be a Secret in Git
 
-Settings có thể chứa mirrors, proxy, servers, profiles và local repository path. Từng môi trường cần tạo settings từ template/secret manager hoặc cấu hình ngoài source. Không commit user/password/token, không đưa credentials vào `maven.config`, `distributionUrl` hoặc CI logs.
+Settings can contain mirrors, proxies, servers, profiles, and local repository paths. Each environment should generate settings from a template/secret manager or inject them outside source control. Never commit usernames/passwords/tokens, and never put credentials into `maven.config`, `distributionUrl`, or CI logs.
 
 Sample `ci/settings.example.xml`:
 
@@ -444,50 +444,50 @@ Sample `ci/settings.example.xml`:
 </settings>
 ```
 
-**`example.invalid` cố ý không hoạt động**. Không copy file này làm CI settings thật trước khi thay URL bằng approved repository-manager endpoint. `mirrorOf=*` chuyển repository requests qua mirror, nhưng **không tự phân biệt private vs public GAV**; repository manager phải có routing/security policies để không tải nhầm nguồn.
+**`example.invalid` intentionally does not work.** Never copy this file as live CI settings before replacing the URL with an approved repository-manager endpoint. `mirrorOf=*` routes repository requests through the mirror, yet **does not automatically separate private vs. public GAVs**; the repository manager must enforce routing/security policies to prevent fetching from the wrong source.
 
-Khi CI đã provision settings thật:
+When CI provisions real settings:
 
 ```bash
 ./mvnw -B -ntp -s ci/settings.xml clean verify
 ```
 
-`-s` dùng alternate user settings, không tự gỡ global settings, môi trường, toolchain hoặc credentials của các job khác. Không mặc định rằng build đã không phụ thuộc máy chỉ vì chuyển settings vào một file chứa absolute path.
+`-s` selects alternate user settings; it does not automatically clear global settings, environment variables, toolchains, or credentials from other jobs. Never assume a build is machine-independent simply because settings moved into a file containing an absolute path.
 
-### 6.2. Đừng lưu repository cache vào source
+### 6.2. Do Not Store Repository Caches in Source Control
 
-Local Maven repository `~/.m2/repository` có thể chứa:
-- Artifacts tải từ remote.
-- Artifacts được `mvn install` cục bộ.
-- Metadata/cache theo repository ID.
-- Plugin dependencies và các versions trước.
+The Maven local repository `~/.m2/repository` can hold:
+- Artifacts downloaded from remotes.
+- Artifacts installed locally via `mvn install`.
+- Metadata/caches keyed by repository ID.
+- Plugin dependencies and older versions.
 
-Không nên copy cả `.m2` giữa developer machines hoặc upload làm “dependency source” cho CI. Tổ chức có thể cache Maven artifacts theo repository policy, nhưng cần kiểm soát origin, retention và integrity. Maven Wrapper distribution cache còn là lớp riêng với local artifact repository.
+Do not copy entire `.m2` folders between developer machines or upload them as a "dependency source" for CI. Organizations can cache Maven artifacts per repository policy, provided origin, retention, and integrity are controlled. The Maven Wrapper distribution cache is also a separate layer from the local artifact repository.
 
-### 6.3. Cấu hình phụ thuộc host
+### 6.3. Host-Dependent Configurations
 
-Tránh những thứ như:
-- `<systemPath>C:\Users\Alice\libs\internal.jar</systemPath>` trong project POM.
-- Repository URL trỏ `localhost:8081` mà chỉ developer A chạy.
-- `JAVA_HOME` path của một người được commit.
-- Profile activation phụ thuộc tên user hoặc directory riêng.
-- Tests đọc file `C:\Users\Alice\Desktop\fixture.json`.
-- Plugin version không ghim, tải bản mới theo thời gian.
-- Build pass chỉ do local `install:install-file` đã cài một JAR không tồn tại ở repository.
+Avoid things such as:
+- `<systemPath>C:\Users\Alice\libs\internal.jar</systemPath>` in a project POM.
+- A repository URL pointing to `localhost:8081` that only developer A runs.
+- A single person's committed `JAVA_HOME` path.
+- Profile activation tied to a personal username or local directory.
+- Tests reading `C:\Users\Alice\Desktop\fixture.json`.
+- Unpinned plugin versions downloading newer releases over time.
+- A build passing only because local `install:install-file` installed a JAR missing from the repository.
 
-Thay thế bằng GAV dependency trong approved repository, classpath resources dưới `src/main/resources` hoặc `src/test/resources`, môi trường được provision và đường dẫn tương đối đúng theo project root.
+Replace these with GAV dependencies in an approved repository, classpath resources under `src/main/resources` or `src/test/resources`, provisioned environments, and relative paths anchored to the project root.
 
-## 7. Lab Java 17 hoàn chỉnh
+## 7. Complete Java 17 Lab
 
-**Mục tiêu lab:** từ một repository sạch, Wrapper dùng Maven 3.9.11, Enforcer đảm bảo Maven/JDK, Compiler target Java 17, Surefire chạy 3 tests, app in stdout ổn định. Không có database hoặc endpoint phụ thuộc máy; không gọi `deploy`.
+**Lab objective:** from a clean repository, the Wrapper uses Maven 3.9.11, Enforcer verifies Maven/JDK, Compiler targets Java 17, Surefire runs 3 tests, and the app prints stable stdout. No machine-dependent database or endpoint; no `deploy` call.
 
-Cấu trúc:
+Structure:
 
 ```text
 portable-maven-lab/
 ├── pom.xml
-├── mvnw                             (Wrapper Plugin sinh)
-├── mvnw.cmd                         (Wrapper Plugin sinh)
+├── mvnw                             (generated by Wrapper Plugin)
+├── mvnw.cmd                         (generated by Wrapper Plugin)
 ├── .mvn/
 │   ├── wrapper/maven-wrapper.properties
 │   ├── maven.config
@@ -500,14 +500,14 @@ portable-maven-lab/
         └── GreetingServiceTest.java
 ```
 
-Yêu cầu:
+Requirements:
 - JDK 17+.
-- Maven cài sẵn **chỉ cho người khởi tạo Wrapper lần đầu**, sau đó dùng checked-in `mvnw`.
-- Network/mirror hợp lệ để tải Maven zip, JUnit và plugins nếu chưa cache.
-- Quyền ghi project `target`/Wrapper distro cache.
-- Không cần Docker, Maven Central account hay production credentials.
+- Pre-installed Maven **only for whoever initializes the Wrapper the first time**; afterwards use checked-in `mvnw`.
+- Valid network/mirror to download the Maven zip, JUnit, and plugins if not cached.
+- Write permissions for project `target` and the Wrapper distro cache.
+- No Docker, Maven Central account, or production credentials required.
 
-### 7.1. Tạo thư mục
+### 7.1. Creating Directories
 
 Linux/macOS:
 
@@ -527,9 +527,9 @@ New-Item -ItemType Directory -Force -Path "portable-maven-lab/.mvn" | Out-Null
 Set-Location portable-maven-lab
 ```
 
-Tạo các file sau đúng đường dẫn; lệnh build chạy trong `portable-maven-lab`.
+Create the following files at the exact paths; build commands run inside `portable-maven-lab`.
 
-### 7.2. `pom.xml` đầy đủ
+### 7.2. Complete `pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -604,18 +604,18 @@ Tạo các file sau đúng đường dẫn; lệnh build chạy trong `portable-
 </project>
 ```
 
-Phân tích:
-- `groupId:artifactId:version` là `dev.training.portable:portable-maven-lab:1.0.0`.
-- `maven.compiler.release=17` kiểm compile target.
-- Enforcer kiểm Maven version trong `[3.9.0,4.0.0)` và Java runtime Maven tối thiểu 17.
-- JUnit Jupiter chỉ dùng `test` scope, không là runtime dependency của application.
-- Compiler, Surefire, Jar plugins được ghim.
-- `project.build.outputTimestamp` hỗ trợ deterministic ZIP entry timestamps với plugin có support; không phải cam kết hash giống nhau trên mọi OS.
-- Không có `systemPath`, local hostname, credentials hoặc `distributionManagement`.
+Analysis:
+- `groupId:artifactId:version` is `dev.training.portable:portable-maven-lab:1.0.0`.
+- `maven.compiler.release=17` enforces the compile target.
+- Enforcer enforces Maven version in `[3.9.0,4.0.0)` and Maven Java runtime at least 17.
+- JUnit Jupiter is strictly `test` scope, not an application runtime dependency.
+- Compiler, Surefire, and Jar plugins are pinned.
+- `project.build.outputTimestamp` enables deterministic ZIP entry timestamps on supporting plugins; it does not promise identical hashes across every OS.
+- No `systemPath`, local hostname, credentials, or `distributionManagement`.
 
 ### 7.3. `GreetingService.java`
 
-Tệp `src/main/java/dev/training/portable/GreetingService.java`:
+File `src/main/java/dev/training/portable/GreetingService.java`:
 
 ```java
 package dev.training.portable;
@@ -643,11 +643,11 @@ public final class GreetingService {
 }
 ```
 
-`String.strip` và `String.isBlank` tồn tại trong JDK 17. `Locale.ROOT` tránh phụ thuộc default locale cho normalization của machine-readable tag. Nếu dùng `String.toLowerCase()` mặc định, một số locale có quy tắc khác khiến test/string identifier thay đổi.
+`String.strip` and `String.isBlank` exist in JDK 17. `Locale.ROOT` avoids default-locale sensitivity when normalizing machine-readable tags. Calling `String.toLowerCase()` without a locale can alter string identifiers in certain locales.
 
 ### 7.4. `App.java`
 
-Tệp `src/main/java/dev/training/portable/App.java`:
+File `src/main/java/dev/training/portable/App.java`:
 
 ```java
 package dev.training.portable;
@@ -666,18 +666,18 @@ public final class App {
 }
 ```
 
-**Stdout chính xác của Java app (nội dung hai dòng):**
+**Exact stdout of the Java app (two-line content):**
 
 ```text
 message=Hello, Maven!
 tag=release
 ```
 
-`println` dùng newline của nền tảng (LF trên Unix, CRLF thường trên Windows); nội dung từng dòng được giữ. Không nhầm hai dòng này với toàn bộ Maven build log vốn khác theo Maven/JDK/OS.
+`println` uses the platform newline (LF on Unix, typically CRLF on Windows); the line contents remain identical. Do not confuse these two lines with the full Maven build log, which varies by Maven/JDK/OS.
 
 ### 7.5. `GreetingServiceTest.java`
 
-Tệp `src/test/java/dev/training/portable/GreetingServiceTest.java`:
+File `src/test/java/dev/training/portable/GreetingServiceTest.java`:
 
 ```java
 package dev.training.portable;
@@ -712,40 +712,40 @@ class GreetingServiceTest {
 }
 ```
 
-**Có ba JUnit Jupiter tests**, class name `GreetingServiceTest` khớp Surefire discovery pattern. Test failure phải làm `verify` và CI job fail; không dùng `-DskipTests` trong required check.
+**There are three JUnit Jupiter tests**, and the class name `GreetingServiceTest` matches Surefire's discovery pattern. Test failures must fail `verify` and the CI job; never pass `-DskipTests` in a required check.
 
-### 7.6. Khởi tạo Wrapper trong lab
+### 7.6. Initializing the Wrapper in the Lab
 
-Từ root đã có POM:
+From the root containing the POM:
 
 ```bash
 mvn -N org.apache.maven.plugins:maven-wrapper-plugin:3.3.4:wrapper -Dmaven=3.9.11 -Dtype=only-script
 ```
 
-Plugin tạo launcher scripts/properties. **Không tự viết Shell script giả làm Wrapper.** Sau khởi tạo, kiểm tra `distributionUrl` và commit được review. Maven wrapper plugin và distribution tải từ approved repository như các build tools khác.
+The plugin generates launcher scripts and properties. **Do not hand-write a fake shell script pretending to be a Wrapper.** After initialization, check `distributionUrl` and review the commit. The Maven wrapper plugin and distribution download from approved repositories just like other build tools.
 
 ### 7.7. `.mvn/maven.config`
 
-Tạo file:
+Create the file:
 
 ```text
 -ntp
 -Dstyle.color=never
 ```
 
-Đây là hai **Maven CLI arguments trên hai dòng**, dùng được với Maven 3.9.11. Không bỏ thêm `-DskipTests`. Nếu IDE muốn hiển thị color logs, team có thể chỉ commit `-ntp` và đặt color trong CI, không ảnh hưởng Java code.
+These are two **Maven CLI arguments on two lines**, valid for Maven 3.9.11. Do not add `-DskipTests`. If the IDE wants colored logs, the team can commit only `-ntp` and set color flags in CI without affecting Java code.
 
 ### 7.8. `.mvn/jvm.config`
 
-Tạo file:
+Create the file:
 
 ```text
 -Dfile.encoding=UTF-8
 ```
 
-Không hard-code `-Xmx4096m` cho mọi máy khi chưa có nhu cầu. POM đã có `project.build.sourceEncoding=UTF-8`, vì JVM startup property và source encoding là hai lớp khác nhau.
+Do not hardcode `-Xmx4096m` for every machine unnecessarily. The POM already sets `project.build.sourceEncoding=UTF-8`, as JVM startup properties and source encoding are separate layers.
 
-### 7.9. Chạy và kiểm chứng
+### 7.9. Running and Verifying
 
 Linux/macOS:
 
@@ -763,50 +763,50 @@ Windows PowerShell:
 java -cp "target\classes" dev.training.portable.App
 ```
 
-Nếu build/test thành công:
-- Maven version trong Wrapper là `3.9.11`.
-- Surefire chạy 3 tests, failures/errors = 0.
-- JAR xuất hiện ở `target/portable-maven-lab-1.0.0.jar`.
-- Java application in hai dòng đã nêu.
+If the build and tests succeed:
+- The Maven version in the Wrapper is `3.9.11`.
+- Surefire runs 3 tests, failures/errors = 0.
+- The JAR appears at `target/portable-maven-lab-1.0.0.jar`.
+- The Java application prints the two lines shown earlier.
 
-Surefire summary theo số tests dự kiến:
+Expected Surefire test summary:
 
 ```text
 Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
 ```
 
-Không khẳng định đó là toàn bộ output Maven. **Không dùng `java -jar` nếu chưa cấu hình Main-Class manifest**; lab dùng `java -cp target/classes`.
+Do not claim that represents the entire Maven output. **Do not run `java -jar` unless a `Main-Class` manifest entry is configured**; the lab uses `java -cp target/classes`.
 
-### 7.10. Kiểm thử trường hợp sai version
+### 7.10. Testing Wrong-Version Cases
 
-**Maven khác:** chạy global `mvn` 3.8.x với `validate` sẽ bị Enforcer từ chối, trong khi Wrapper dùng Maven 3.9.11. **JDK 11:** Wrapper vẫn cố bootstrap Maven nhưng Enforcer/compile yêu cầu JDK 17+ nên fail. **JDK 21:** Enforcer `[17,)` pass và Compiler nhắm Java17; nhưng nên có CI test trên JDK17 nếu đó là minimum runtime supported.
+**Different Maven:** running global `mvn` 3.8.x on `validate` will be rejected by Enforcer, whereas the Wrapper uses Maven 3.9.11. **JDK 11:** the Wrapper still tries to bootstrap Maven, yet Enforcer/compilation requires JDK 17+ and fails. **JDK 21:** Enforcer `[17,)` passes and Compiler targets Java 17; however, CI should still test on JDK 17 if that is the minimum supported runtime.
 
-**Offline:** `./mvnw -o verify` chỉ chạy được nếu Wrapper Maven distribution và tất cả dependencies/plugins đã có cache; `-o` không làm launcher tự có zip Maven nếu chưa tải.
+**Offline:** `./mvnw -o verify` only succeeds if the Wrapper Maven distribution and all dependencies/plugins are already cached; `-o` does not supply the Maven zip if the launcher hasn't downloaded it yet.
 
-## 8. Maven từ IDE và multi-module reactor
+## 8. Maven from the IDE and Multi-Module Reactor
 
-### 8.1. IDE có thể dùng Maven khác Wrapper
+### 8.1. The IDE May Use a Maven Other Than the Wrapper
 
-IntelliJ IDEA, Eclipse/m2e, NetBeans và các IDE khác có Maven integration/config riêng. IDE có thể dùng:
-- Bundled Maven (khác version).
-- External Maven ở local path.
-- Maven Wrapper của project nếu IDE hỗ trợ và được chọn.
+IntelliJ IDEA, Eclipse/m2e, NetBeans, and other IDEs have their own Maven integration/configuration. An IDE may use:
+- Bundled Maven (different version).
+- An external Maven at a local path.
+- The project's Maven Wrapper if the IDE supports and selects it.
 
-**Không suy luận IDE đang dùng Wrapper chỉ vì repository chứa `mvnw`.** Kiểm tra Maven home/runtime, JDK dùng để import project, JDK chạy Maven goals và Project SDK. Một IDE có thể import bằng JDK 11 dù terminal `java -version` là 17.
+**Do not assume the IDE uses the Wrapper simply because the repository contains `mvnw`.** Check the Maven home/runtime, the JDK used for project import, the JDK running Maven goals, and the Project SDK. An IDE may import using JDK 11 even when `java -version` in the terminal is 17.
 
-Dùng `./mvnw -B clean verify` làm **baseline chuẩn**. Nếu IDE build khác, so:
-1. Maven version/Wrapper selection.
-2. Maven runner JDK/`JAVA_HOME`.
+Use `./mvnw -B clean verify` as the **reference baseline**. If the IDE build differs, compare:
+1. Maven version / Wrapper selection.
+2. Maven runner JDK / `JAVA_HOME`.
 3. Active Maven profiles.
-4. Effective settings/mirror/proxy.
-5. `.mvn/maven.config` và `.mvn/jvm.config`.
-6. Annotation processor/generated source settings.
+4. Effective settings / mirror / proxy.
+5. `.mvn/maven.config` and `.mvn/jvm.config`.
+6. Annotation processor / generated source settings.
 
-Không đổi project POM để “hợp với laptop người A” khi nguyên nhân thật là IDE runtime lệch.
+Do not change the project POM to "fit person A's laptop" when the real cause is a misconfigured IDE runtime.
 
-### 8.2. Root Wrapper cho multi-module
+### 8.2. Root Wrapper for Multi-Module Projects
 
-Một reactor:
+A reactor:
 
 ```text
 platform/
@@ -818,33 +818,33 @@ platform/
     app/pom.xml
 ```
 
-Đặt **một Wrapper ở root** để cả reactor dùng cùng Maven version. Từ root build all modules:
+Place **a single Wrapper at the root** so the entire reactor uses the same Maven version. Build all modules from the root:
 
 ```bash
 ./mvnw -B -ntp clean verify
 ```
 
-Chọn module app và Maven reactor dependencies:
+Select the `app` module and its Maven reactor dependencies:
 
 ```bash
 ./mvnw -B -ntp -pl :app -am verify
 ```
 
-`-pl` chọn project, `-am` thêm các module mà app phụ thuộc trong reactor. Khi release cả reactor cần full build/QA; đừng báo “all modules passed” khi chỉ chạy subset.
+`-pl` selects the project, and `-am` includes modules that `app` depends on in the reactor. Releasing the full reactor requires a full build/QA; never report "all modules passed" after running only a subset.
 
-## 9. CI pipeline: lệnh ổn định và không lộ secret
+## 9. CI Pipeline: Stable Commands Without Exposing Secrets
 
-Một pipeline nên:
-1. Checkout đúng source commit/tag.
-2. Provision JDK 17+, Java vendor theo policy.
-3. Dùng checked-in Wrapper, kiểm checksum/URL khi bootstrap.
-4. Cấp approved settings/credentials từ CI secret manager.
-5. Gọi `./mvnw -B -ntp clean verify`.
-6. Giữ exit code thật.
-7. Lưu test reports/artifact provenance, không log secrets.
-8. Chỉ publish sau quality gates và approval.
+A pipeline should:
+1. Check out the exact source commit/tag.
+2. Provision JDK 17+, with the Java vendor per policy.
+3. Use the checked-in Wrapper, verifying checksum/URL during bootstrap.
+4. Supply approved settings/credentials from the CI secret manager.
+5. Run `./mvnw -B -ntp clean verify`.
+6. Preserve the actual exit code.
+7. Archive test reports and artifact provenance without logging secrets.
+8. Publish only after quality gates and approvals pass.
 
-### 9.1. POSIX shell CI script
+### 9.1. POSIX Shell CI Script
 
 ```bash
 #!/usr/bin/env sh
@@ -857,7 +857,7 @@ test -f target/portable-maven-lab-1.0.0.jar
 java -cp target/classes dev.training.portable.App
 ```
 
-`set -e` khiến script dừng khi Maven/test check lỗi. `test -f` chỉ xác nhận JAR có mặt; việc tests pass còn do Maven/Surefire exit status và reports.
+`set -e` stops the script if Maven or test checks fail. `test -f` only verifies the JAR file exists; test passage still depends on the Maven/Surefire exit status and reports.
 
 ### 9.2. Windows PowerShell CI
 
@@ -873,11 +873,11 @@ if ($LASTEXITCODE -ne 0) {
 }
 ```
 
-Cẩn thận khi port shell snippets: Windows classpath delimiter thường là dấu `;`, Unix là `:`. Lab dùng một thư mục `target/classes` nên không phải nối dependency runtime paths.
+Take care when porting shell snippets: the Windows classpath delimiter is typically `;`, whereas Unix uses `:`. This lab uses a single `target/classes` directory, so joining dependency runtime paths is unnecessary.
 
-### 9.3. GitHub Actions YAML minh họa
+### 9.3. Illustrative GitHub Actions YAML
 
-Đây chỉ là example CI host, **không đòi hỏi có tài khoản GitHub** để học Maven:
+This is just an example CI host; **no GitHub account is required** to learn Maven:
 
 ```yaml
 name: Maven CI
@@ -905,28 +905,28 @@ jobs:
         run: java -cp target/classes dev.training.portable.App
 ```
 
-Production workflow có thể yêu cầu pin GitHub Actions theo **reviewed commit SHA** thay vì floating tag, khóa quyền token, dùng approved Maven mirror và không cấp release secrets cho PR chưa tin cậy. Cache giúp tốc độ, không tự chứng minh artifact source. Với Windows runner, thay shell command theo PowerShell/`mvnw.cmd`.
+Production workflows may require pinning GitHub Actions to a **reviewed commit SHA** instead of a floating tag, restricting token permissions, using an approved Maven mirror, and withholding release secrets from untrusted PRs. Caching improves speed; it does not verify artifact origin. On Windows runners, adapt the shell commands to PowerShell/`mvnw.cmd`.
 
-## 10. Reproducible builds và những phụ thuộc môi trường khó thấy
+## 10. Reproducible Builds and Subtle Environmental Dependencies
 
-Maven Wrapper chỉ ghim Maven runtime. JAR hash còn có thể phụ thuộc:
+The Maven Wrapper only pins the Maven runtime. A JAR's hash can still depend on:
 - JDK major/vendor/version.
 - Maven plugin versions.
-- Dependency version ranges/SNAPSHOT và repository nguồn.
-- ZIP timestamps, resource timestamps, manifest.
-- Source encoding và line endings.
-- Default locale/timezone.
-- Network resources được fetch động.
-- Source generation/annotation processors.
-- Tên user, directory, OS khi tool ghi metadata.
+- Dependency version ranges/SNAPSHOTs and source repositories.
+- ZIP timestamps, resource timestamps, and manifest entries.
+- Source encoding and line endings.
+- Default locale and timezone.
+- Dynamically fetched network resources.
+- Source generation and annotation processors.
+- Username, directory, or OS when a tool embeds metadata.
 
-POM lab có:
+The lab POM includes:
 
 ```xml
 <project.build.outputTimestamp>2026-11-10T00:00:00Z</project.build.outputTimestamp>
 ```
 
-Tính năng `outputTimestamp` giúp archive plugins tương thích đặt timestamps có thể tái lập. Nó không có nghĩa mọi project builds luôn bit-for-bit identical. Muốn kiểm chứng, build độc lập và so checksums:
+`outputTimestamp` helps supporting archive plugins write reproducible timestamps. It does not guarantee every project build is bit-for-bit identical. To verify, build independently and compare checksums:
 
 Linux/macOS:
 
@@ -940,20 +940,20 @@ Windows PowerShell:
 Get-FileHash -Algorithm SHA256 -Path "target/portable-maven-lab-1.0.0.jar"
 ```
 
-Không đưa một checksum giả vì build bytes thực phụ thuộc nhiều đầu vào. Nếu hashes khác, so JDK, resources, ZIP entries, plugin versions và generated files trước khi kết luận Wrapper lỗi.
+Never invent a fake checksum, as actual build bytes depend on many inputs. If hashes differ, compare JDKs, resources, ZIP entries, plugin versions, and generated files before blaming the Wrapper.
 
-### 10.1. Encoding, locale và timezone
+### 10.1. Encoding, Locale, and Timezone
 
-- Trong POM, khai báo `project.build.sourceEncoding=UTF-8`.
-- Trong code xử lý identifiers, dùng `Locale.ROOT` thay vì default locale khi phù hợp.
-- Với logic thời gian, dùng `Clock` có thể inject vào tests, hoặc `Instant`/UTC.
-- Với generated files, quyết định newline LF/CRLF policy.
-- Tránh test so exact ANSI/color/progress lines trong Maven console logs.
-- Nếu test cần timezone mặc định riêng, cấu hình tường minh trong test JVM; đừng dựa vào timezone máy tác giả.
+- In the POM, declare `project.build.sourceEncoding=UTF-8`.
+- In code handling identifiers, use `Locale.ROOT` instead of the default locale where appropriate.
+- For time logic, inject a `Clock` in tests or use `Instant`/UTC.
+- For generated files, decide on an LF vs. CRLF newline policy.
+- Avoid tests asserting exact ANSI/color/progress lines in Maven console logs.
+- If a test requires a specific default timezone, configure it explicitly in the test JVM rather than relying on the author's machine timezone.
 
-### 10.2. Absolute path và system-scope dependencies
+### 10.2. Absolute Paths and System-Scope Dependencies
 
-Không nên dùng:
+Do not use:
 
 ```xml
 <dependency>
@@ -965,13 +965,13 @@ Không nên dùng:
 </dependency>
 ```
 
-Đây là **anti-pattern**, không phải phần của POM lab. Đường dẫn đó không tồn tại trên Linux runner và không tạo provenance tốt. Thay bằng Maven GAV trong approved repository hoặc build module đó trong reactor. Những path của JDK trong `toolchains.xml` là **machine-local**, hợp lệ nếu mỗi runner tự provision, khác với hard-code path trong shared POM.
+This is an **anti-pattern**, not part of the lab POM. That path does not exist on a Linux runner and lacks proper provenance. Replace it with a Maven GAV in an approved repository or build that module inside the reactor. JDK paths in `toolchains.xml` are **machine-local** and acceptable when each runner provisions its own, unlike hardcoded paths in a shared POM.
 
-### 10.3. Resources và config
+### 10.3. Resources and Config
 
-Không nên đọc file cố định như `C:\Users\Alice\Desktop\config.json` từ Java code. Nếu đó là static resource của app, đưa dưới `src/main/resources` rồi đọc qua `ClassLoader.getResourceAsStream` hoặc `App.class.getResourceAsStream`. Nếu đó là secret, cung cấp qua secret manager/môi trường deployment thay vì commit trong JAR.
+Do not read a fixed path like `C:\Users\Alice\Desktop\config.json` from Java code. If it is a static app resource, place it under `src/main/resources` and read via `ClassLoader.getResourceAsStream` or `App.class.getResourceAsStream`. If it is a secret, supply it via a secret manager or deployment environment rather than bundling it in the JAR.
 
-Không đưa `.m2` của developer vào Git. `.gitignore` mẫu:
+Never commit a developer's `.m2` into Git. Sample `.gitignore`:
 
 ```gitignore
 /target/
@@ -983,66 +983,66 @@ Không đưa `.m2` của developer vào Git. `.gitignore` mẫu:
 .settings/
 ```
 
-**Không ignore toàn bộ `.mvn/`**: nó chứa project-owned Wrapper và config cần được commit/review.
+**Do not ignore all of `.mvn/`**: it holds the project-owned Wrapper and configs that must be committed and reviewed.
 
-## 11. Offline, proxy, Maven Wrapper bootstrap và bảo mật
+## 11. Offline, Proxy, Maven Wrapper Bootstrap, and Security
 
-### 11.1. Offline không có nghĩa không cần chuẩn bị
+### 11.1. Offline Does Not Mean Zero Preparation
 
 ```bash
 ./mvnw -B -ntp -o verify
 ```
 
-`-o` bảo Maven Resolver chỉ dùng artifacts trong local repository. Nhưng launcher Wrapper **chạy trước khi Maven được khởi động**; nếu Maven distribution chưa cache thì vẫn cần nguồn để tải. Cũng phải có các build plugins, JUnit, dependencies trong cache.
+`-o` tells Maven Resolver to use only artifacts in the local repository. However, the Wrapper launcher **runs before Maven starts**; if the Maven distribution is not cached, it still needs a source to download from. Build plugins, JUnit, and dependencies must also already be cached.
 
-Vì vậy không gọi `-o` như một “bản sửa” khi CI vừa bị 401/429/TLS problem. Hãy provision source/credentials/cache hợp lệ.
+Therefore, do not invoke `-o` as a "fix" when CI hits a 401, 429, or TLS error. Provision valid sources, credentials, and caches properly.
 
-### 11.2. Proxy của Wrapper khác proxy của Resolver
+### 11.2. Wrapper Proxy vs. Resolver Proxy
 
-Với `only-script`, bootstrap có thể dùng curl/wget/PowerShell; Maven Resolver sau đó dùng JVM HTTP transport. `settings.xml` proxy có thể ảnh hưởng resolver nhưng không phải lúc nào giải quyết được bootstrap download. Điều tra đúng tầng:
-- Wrapper distribution URL/cache và checksum.
-- Outbound HTTPS/proxy của shell.
+With `only-script`, bootstrap uses `curl`/`wget`/PowerShell; Maven Resolver later uses JVM HTTP transport. `settings.xml` proxy rules apply to the resolver, not necessarily the Wrapper bootstrap download. Diagnose at the right layer:
+- Wrapper distribution URL/cache and checksum.
+- Shell outbound HTTPS/proxy settings.
 - JVM truststore, proxy/server settings.
 - Corporate repository manager/mirror.
-- CA cert chain, DNS, firewall.
+- CA certificate chain, DNS, and firewall.
 
-**Không tắt certificate verification** để “fix” SSL error trong CI. Không nhét password vào distributionUrl được commit.
+**Never disable certificate verification** to "fix" SSL errors in CI. Never embed passwords in a committed `distributionUrl`.
 
-### 11.3. Debug logs và credentials
+### 11.3. Debug Logs and Credentials
 
-`-X` có thể in nhiều cấu hình/URLs/headers. `help:effective-settings` ẩn passwords theo mặc định; **không bật `-DshowPasswords=true` trong log chia sẻ**. Dù ẩn password, log vẫn có thể lộ internal URLs/usernames. Chỉ thu logs chi tiết theo quyền cần thiết, sanitize trước khi chia sẻ.
+`-X` prints extensive configurations, URLs, and headers. `help:effective-settings` hides passwords by default; **never pass `-DshowPasswords=true` in shared logs**. Even with passwords masked, logs can leak internal URLs/usernames. Collect verbose logs only with restricted access and sanitize before sharing.
 
-### 11.4. Dependency source cũng cần được pin/trust
+### 11.4. Dependency Sources Must Also Be Pinned/Trusted
 
-Một build đúng Maven version vẫn có thể tải plugin/dependency từ repository không được duyệt. Dùng mirrors/repository manager với routing policies, pin plugin/dependency versions, kiểm approved artifacts provenance và tránh snapshot/dynamic versions trong releases. Wrapper không tự thay thế kiểm soát này.
+A build with the right Maven version can still pull plugins/dependencies from unapproved repositories. Use mirrors/repository managers with routing policies, pin plugin/dependency versions, verify approved artifact provenance, and avoid snapshot/dynamic versions in releases. The Wrapper does not replace these controls.
 
 ## 12. Troubleshooting
 
-| Triệu chứng | Nguyên nhân hay gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `./mvnw: Permission denied` | `mvnw` mất executable bit | Kiểm file mode và checkout |
-| PowerShell không chạy `./mvnw` | Dùng launcher Unix | `.\mvnw.cmd` |
-| Wrapper không tải Maven | URL/TLS/proxy/credentials/checksum | Xem Wrapper properties và approved network |
-| Maven version khác khi dùng IDE | IDE bundled/external Maven | Chọn Wrapper/Maven runtime đúng |
-| Maven đúng version nhưng Java cũ | Wrapper không tải JDK | Provision JDK17+; xem Maven runtime Java |
-| `release version 17 not supported` | Compiler JDK cũ | JDK17+ hoặc toolchain phù hợp |
-| Enforcer `requireJavaVersion` fail | JVM đang chạy Maven sai | Chỉnh CI/IDE Maven JDK |
-| `-B -ntp` trong `maven.config` bị lỗi | Hai tokens trên một dòng ở Maven 3.9+ | Mỗi option một dòng |
-| JVM báo `Could not find or load main class #` | Dòng comment trong `jvm.config` không được Maven 3 hỗ trợ | Bỏ comments khỏi file |
-| Build pass local, fail CI vì dependency | Cache/local install hoặc settings khác | Dùng approved repo, kiểm sources |
-| CI log tràn progress | Không dùng `-ntp` hoặc bật `-X` | Giảm noise, giữ error details |
-| `BUILD SUCCESS` nhưng không có test | `skipTests` hoặc naming/config sai | Xem Surefire test results |
-| Maven chờ mãi | Network hoặc plugin interactive | `-B`, CI timeout, kiểm plugin/config |
-| Offline fail | Thiếu distro/plugins/dependencies trong cache | Provision cache chính thống |
+| `./mvnw: Permission denied` | `mvnw` lost executable bit | Fix file mode and checkout |
+| PowerShell won't run `./mvnw` | Invoked Unix launcher | Use `.\mvnw.cmd` |
+| Wrapper fails to download Maven | URL/TLS/proxy/credentials/checksum | Check Wrapper properties and approved network |
+| Different Maven version in IDE | IDE bundled/external Maven | Select Wrapper / right Maven runtime |
+| Right Maven version, old Java | Wrapper does not download JDK | Provision JDK 17+; check Maven runtime Java |
+| `release version 17 not supported` | Compiler JDK too old | Use JDK 17+ or matching toolchain |
+| Enforcer `requireJavaVersion` fails | Wrong JVM running Maven | Update CI/IDE Maven JDK |
+| `-B -ntp` in `maven.config` errors | Two tokens on one line in Maven 3.9+ | Put each option on its own line |
+| JVM says `Could not find or load main class #` | Comment line in `jvm.config` unsupported in Maven 3 | Remove comments from the file |
+| Passes locally, fails CI on dependency | Cache/local install or different settings | Use approved repo, check sources |
+| CI log flooded with progress | Missing `-ntp` or `-X` enabled | Reduce noise, keep error details |
+| `BUILD SUCCESS` with no tests | `skipTests` or wrong naming/config | Inspect Surefire test results |
+| Maven hangs indefinitely | Network or interactive plugin | `-B`, CI timeout, inspect plugin/config |
+| Offline mode fails | Missing distro/plugins/dependencies in cache | Provision cache legitimately |
 | 401/403 | Server credentials/permissions | Check server ID/proxy/policy |
-| PKIX certificate error | JVM/proxy CA trust | Cài trusted CA đúng cách |
-| JAR hashes khác | JDK/plugins/timestamps/line endings | Reproducibility analysis |
-| Maven không thấy module | CWD/`-f`/`-pl`/`-N` không đúng | Chạy từ root Wrapper, kiểm reactor |
-| CI exit 0 dù test fail | Shell che exit code/`-fn` | Sửa script/job policy |
+| PKIX certificate error | JVM/proxy CA trust | Install trusted CA properly |
+| JAR hashes differ | JDK/plugins/timestamps/line endings | Reproducibility analysis |
+| Maven misses module | Wrong CWD/`-f`/`-pl`/`-N` | Run Wrapper from root, inspect reactor |
+| CI exits 0 despite test failure | Shell masked exit code / `-fn` | Fix script/job policy |
 
-### 12.1. Chuỗi lệnh điều tra
+### 12.1. Diagnostic Command Sequence
 
-Linux/macOS từ root:
+Linux/macOS from root:
 
 ```bash
 java -version
@@ -1051,129 +1051,129 @@ javac -version
 ./mvnw -B -ntp -e validate
 ```
 
-Bước tiếp theo, khi có quyền: xem `.mvn/maven.config`, `.mvn/jvm.config`, effective settings, CI environment variables và Maven repository manager logs. Tránh xuất nội dung secret/token vào ticket công khai.
+Next, when authorized: inspect `.mvn/maven.config`, `.mvn/jvm.config`, effective settings, CI environment variables, and Maven repository manager logs. Never paste secret/token values into public tickets.
 
-## 13. Bài tập ứng dụng
+## 13. Applied Exercises
 
-**Bài 1.** Một người dùng Maven 3.8, người khác 3.9.11. Lệnh nào nên là baseline?
+**Exercise 1.** One person uses Maven 3.8, another uses 3.9.11. Which command should be the baseline?
 
-**Đáp án:** Checked-in `./mvnw`/`mvnw.cmd`; Maven version trong Wrapper distribution được pin. Enforcer nên kiểm minimum/range.
+**Answer:** Checked-in `./mvnw`/`mvnw.cmd`; the Maven version is pinned in the Wrapper distribution. Enforcer should enforce the minimum/range.
 
-**Bài 2.** Wrapper chạy Maven 3.9.11 nhưng JDK 11, vì sao build Java17 fail?
+**Exercise 2.** The Wrapper runs Maven 3.9.11, yet the JDK is 11—why does a Java 17 build fail?
 
-**Đáp án:** Wrapper không cung cấp JDK; Maven Enforcer và Compiler yêu cầu Java17+. Phải provision JDK hoặc toolchain.
+**Answer:** The Wrapper does not supply a JDK; Maven Enforcer and Compiler require Java 17+. Provision a JDK or toolchain.
 
-**Bài 3.** `-B` và `-ntp` có phải cùng một tùy chọn không?
+**Exercise 3.** Are `-B` and `-ntp` the same option?
 
-**Đáp án:** Không. `-B` là batch/noninteractive, `-ntp` ẩn transfer progress.
+**Answer:** No. `-B` is batch/non-interactive mode; `-ntp` hides transfer progress.
 
-**Bài 4.** `.mvn/maven.config` có dòng `-B -ntp` trên Maven 3.9.x. Tại sao sai?
+**Exercise 4.** `.mvn/maven.config` contains the single line `-B -ntp` on Maven 3.9.x. Why is that wrong?
 
-**Đáp án:** Maven 3.9 đọc một argument mỗi dòng, nên phải tách thành `-B` và `-ntp`.
+**Answer:** Maven 3.9 reads one argument per line, so `-B` and `-ntp` must be split onto separate lines.
 
-**Bài 5.** Maven CLI option và JVM startup option nên đặt ở đâu?
+**Exercise 5.** Where should Maven CLI options vs. JVM startup options be placed?
 
-**Đáp án:** Maven CLI trong `maven.config` hoặc CLI; JVM options như `-Xmx` trong `jvm.config` hoặc `MAVEN_OPTS`.
+**Answer:** Maven CLI options in `maven.config` or CLI args; JVM options like `-Xmx` in `jvm.config` or `MAVEN_OPTS`.
 
-**Bài 6.** `MAVEN_ARGS` hoạt động từ Maven version nào trong Apache docs?
+**Exercise 6.** Since which Maven version does `MAVEN_ARGS` work per Apache docs?
 
-**Đáp án:** Maven 3.9.0 trở đi.
+**Answer:** Maven 3.9.0 and later.
 
-**Bài 7.** Sao không commit local JDK path từ `toolchains.xml` vào shared POM?
+**Exercise 7.** Why shouldn't local JDK paths from `toolchains.xml` be committed to a shared POM?
 
-**Đáp án:** Path cài JDK khác theo môi trường; POM mô tả yêu cầu, runner/local toolchain cung cấp path.
+**Answer:** JDK installation paths vary by environment; the POM declares requirements while the runner/local toolchain supplies paths.
 
-**Bài 8.** Enforcer `requireJavaVersion [17,)` có từ chối Java 21 không?
+**Exercise 8.** Does Enforcer `requireJavaVersion [17,)` reject Java 21?
 
-**Đáp án:** Không. Nó yêu cầu Java tối thiểu 17. Muốn giới hạn major 17, dùng `[17,18)`.
+**Answer:** No. It requires Java at least 17. To restrict to major 17, use `[17,18)`.
 
-**Bài 9.** Lab app in những dòng nào?
+**Exercise 9.** Which lines does the lab app print?
 
-**Đáp án:** `message=Hello, Maven!` và `tag=release`.
+**Answer:** `message=Hello, Maven!` and `tag=release`.
 
-**Bài 10.** Lab có bao nhiêu unit tests?
+**Exercise 10.** How many unit tests are in the lab?
 
-**Đáp án:** 3 tests: trim, blank rejection, locale-independent normalize.
+**Answer:** 3 tests: trim, blank rejection, and locale-independent normalization.
 
-**Bài 11.** Wrapper `only-script` có nghĩa build offline 100% không?
+**Exercise 11.** Does Wrapper `only-script` mean a 100% offline build?
 
-**Đáp án:** Không. Trước lần đầu Maven distribution cần được tải/cache; Maven plugins/dependencies cũng cần sẵn.
+**Answer:** No. On the first run, the Maven distribution needs to be downloaded/cached; Maven plugins and dependencies must also be available.
 
-**Bài 12.** Project đang dùng `scope=system` với JAR dưới home của một người. Sửa thế nào?
+**Exercise 12.** A project uses `scope=system` pointing to a JAR under someone's home directory. How do you fix it?
 
-**Đáp án:** Publish GAV vào approved repository hoặc build module trong reactor, không hard-code path.
+**Answer:** Publish the GAV to an approved repository or build the module in the reactor instead of hardcoding a local path.
 
-**Bài 13.** `mirrorOf=*` đảm bảo không có dependency confusion chưa?
+**Exercise 13.** Does `mirrorOf=*` by itself prevent dependency confusion?
 
-**Đáp án:** Chưa. Repository manager phải có approved upstream/routing policies, nhất là private namespace không fallback sang public.
+**Answer:** No. The repository manager must enforce approved upstreams and routing policies, especially preventing private namespaces from falling back to public repos.
 
-**Bài 14.** Có nên dùng `-fn` trong required release CI không?
+**Exercise 14.** Should `-fn` be used in required release CI?
 
-**Đáp án:** Không. Nó có thể che failures và làm job thành công giả; dùng exit status thật.
+**Answer:** No. It can mask failures and make a job falsely succeed; rely on true exit codes.
 
-**Bài 15.** Wrapper và `outputTimestamp` có bảo đảm JAR giống bit-for-bit trên mọi máy không?
+**Exercise 15.** Do the Wrapper and `outputTimestamp` guarantee bit-for-bit identical JARs on every machine?
 
-**Đáp án:** Không. Còn JDK, plugin, resources, line endings, generated inputs; cần kiểm chứng rebuild độc lập.
+**Answer:** No. JDK, plugins, resources, line endings, and generated inputs also matter; independent rebuild verification is required.
 
-**Bài 16.** Tại sao Wrapper file changes cần code review?
+**Exercise 16.** Why do changes to Wrapper files require code review?
 
-**Đáp án:** Launcher scripts được thực thi trước Maven goals và có thể ảnh hưởng bảo mật CI.
+**Answer:** Launcher scripts execute before Maven goals and can affect CI security.
 
-**Bài 17.** Khi IDE Maven version khác CLI, nên sửa POM theo IDE hay config IDE?
+**Exercise 17.** When the IDE's Maven version differs from the CLI, should you edit the POM to match the IDE or configure the IDE?
 
-**Đáp án:** Đối chiếu IDE Maven runner/JDK/settings với project Wrapper baseline; không biến POM thành config laptop.
+**Answer:** Align the IDE Maven runner/JDK/settings with the project Wrapper baseline; never turn the POM into a laptop-specific config.
 
-**Bài 18.** CI đang dùng cache Maven, có cần source provenance không?
+**Exercise 18.** If CI uses a Maven cache, do we still need source provenance?
 
-**Đáp án:** Có. Cache là tối ưu tốc độ, không xác thực nguồn artifact.
+**Answer:** Yes. Caching optimizes speed; it does not authenticate artifact origin.
 
-**Bài 19.** Tại sao không cho `./mvnw -o` là solution cho proxy bị lỗi?
+**Exercise 19.** Why isn't `./mvnw -o` a valid fix for a broken proxy?
 
-**Đáp án:** Thiếu artifacts/distro trong cache thì offline fail; phải sửa/provision mạng và mirror đúng.
+**Answer:** If artifacts or the Maven distro are missing from the cache, offline mode fails; fix and provision networking and mirrors properly.
 
-**Bài 20.** Tác dụng của `-pl :app -am` với reactor?
+**Exercise 20.** What does `-pl :app -am` do in a reactor?
 
-**Đáp án:** Chọn module app và những modules mà app phụ thuộc trong reactor; không có nghĩa full reactor đã pass.
+**Answer:** Selects the `app` module and the upstream modules `app` depends on within the reactor; it does not prove the full reactor passes.
 
-## 14. Checklist đưa vào dự án thật
+## 14. Production Adoption Checklist
 
-- [ ] Root repo chứa `mvnw`, `mvnw.cmd`, Wrapper properties được commit và review.
-- [ ] Maven version pin rõ, không phụ thuộc Maven trên PATH.
-- [ ] Wrapper distribution source HTTPS được approved, checksum verified khi cần.
-- [ ] Maven Wrapper scripts executable/working trên Linux và Windows theo môi trường cần hỗ trợ.
-- [ ] JDK version được provision trong developer setup và CI.
-- [ ] Enforcer rules kiểm Maven/JDK range thực tế.
-- [ ] Compiler `release` target đúng minimum Java API/runtime.
-- [ ] Plugins/critical dependencies ghim versions.
-- [ ] `.mvn/maven.config` một argument một dòng cho Maven 3.9.x.
-- [ ] `.mvn/jvm.config` chứa JVM flags hợp lệ, không paths riêng người dùng.
-- [ ] Không commit secrets, local `settings.xml` hoặc `toolchains.xml` hard-coded.
-- [ ] CI có approved mirror/repository manager với source controls.
-- [ ] CI dùng `-B`, `-ntp`, timeout và truyền exit code.
-- [ ] Không dùng `-fn` hoặc skip tests trong required gates.
-- [ ] Unit tests và output thực tế được kiểm tra trên JDK minimum supported.
-- [ ] Không có system-scope/absolute file dependencies.
-- [ ] IDE import/sync dùng Maven/JDK phù hợp Wrapper baseline.
-- [ ] Local cache không phải nguồn của artifacts thiếu trên remote.
-- [ ] Timestamp/encoding/locale/timezone được kiểm khi cần reproducibility.
-- [ ] CI artifact logs không chứa secrets, có build provenance.
-- [ ] Bootstrap trên runner sạch/Windows/Linux được thử khi cần.
-- [ ] Release không được phát hành chỉ vì một local build `BUILD SUCCESS`; cần QA/approval.
+- [ ] Repo root contains committed and reviewed `mvnw`, `mvnw.cmd`, and Wrapper properties.
+- [ ] Maven version is explicitly pinned, not relying on Maven on `PATH`.
+- [ ] Wrapper distribution HTTPS source is approved, with checksums verified where needed.
+- [ ] Maven Wrapper scripts are executable/working on Linux and Windows as required.
+- [ ] JDK version is provisioned in developer setups and CI.
+- [ ] Enforcer rules enforce realistic Maven/JDK ranges.
+- [ ] Compiler `release` targets the minimum supported Java API/runtime.
+- [ ] Plugins and critical dependencies have pinned versions.
+- [ ] `.mvn/maven.config` puts one argument per line for Maven 3.9.x.
+- [ ] `.mvn/jvm.config` contains valid JVM flags with no user-specific paths.
+- [ ] No secrets, local `settings.xml`, or hardcoded `toolchains.xml` committed.
+- [ ] CI has an approved mirror/repository manager with source controls.
+- [ ] CI uses `-B`, `-ntp`, timeouts, and preserves exit codes.
+- [ ] No `-fn` or skipped tests in required gates.
+- [ ] Unit tests and actual outputs are verified on the minimum supported JDK.
+- [ ] No system-scope or absolute file dependencies exist.
+- [ ] IDE import/sync uses Maven/JDK matching the Wrapper baseline.
+- [ ] Local caches are never used to mask artifacts missing from remotes.
+- [ ] Timestamps, encoding, locale, and timezone are controlled when reproducibility is needed.
+- [ ] CI artifact logs contain no secrets and include build provenance.
+- [ ] Bootstrapping on clean Windows/Linux runners is tested as needed.
+- [ ] Releases are never published solely on a local `BUILD SUCCESS`; QA and approval are required.
 
-## 15. Tài liệu chính thức
+## 15. Official Documentation
 
-- [Apache Maven Wrapper](https://maven.apache.org/tools/wrapper/): tạo và chạy `mvnw`/`mvnw.cmd`, types, checksums.
+- [Apache Maven Wrapper](https://maven.apache.org/tools/wrapper/): creating and running `mvnw`/`mvnw.cmd`, types, checksums.
 - [Apache Maven Wrapper Plugin — wrapper:wrapper](https://maven.apache.org/tools/wrapper/maven-wrapper-plugin/wrapper-mojo.html): `-Dmaven`, `-Dtype`, distribution URL.
 - [Apache Maven Wrapper Plugin — Usage](https://maven.apache.org/tools/wrapper/maven-wrapper-plugin/usage.html): four distribution strategies.
-- [Maven Wrapper Distribution](https://maven.apache.org/tools/wrapper/maven-wrapper-distribution/): cấu phần các Wrapper types.
-- [Configuring Apache Maven](https://maven.apache.org/configure.html): `MAVEN_OPTS`, `MAVEN_ARGS`, `maven.config`, `jvm.config` và quy tắc phiên bản.
+- [Maven Wrapper Distribution](https://maven.apache.org/tools/wrapper/maven-wrapper-distribution/): components of Wrapper types.
+- [Configuring Apache Maven](https://maven.apache.org/configure.html): `MAVEN_OPTS`, `MAVEN_ARGS`, `maven.config`, `jvm.config`, and version rules.
 - [Maven CLI Options Reference](https://maven.apache.org/ref/3-LATEST/maven-embedder/cli.html): `-B`, `-ntp`, `-o`, `-s`, `-fae`, `-fn`.
 - [Maven Settings Reference](https://maven.apache.org/settings.html): settings, mirrors, servers, profiles.
-- [Using Mirrors for Repositories](https://maven.apache.org/guides/mini/guide-mirror-settings.html): `mirrorOf` và repository manager.
-- [Guide to Using Toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains.html): JDK requirement trong POM và local `toolchains.xml`.
+- [Using Mirrors for Repositories](https://maven.apache.org/guides/mini/guide-mirror-settings.html): `mirrorOf` and repository managers.
+- [Guide to Using Toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains.html): JDK requirements in POM and local `toolchains.xml`.
 - [Maven Enforcer — requireMavenVersion](https://maven.apache.org/enforcer/enforcer-rules/requireMavenVersion.html): Maven version rules.
 - [Maven Enforcer — requireJavaVersion](https://maven.apache.org/enforcer/enforcer-rules/requireJavaVersion.html): JDK runtime rules.
-- [Maven Compiler Plugin — Setting release](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html): target Java APIs/bytecode.
-- [Configuring Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html): `outputTimestamp`, compare builds.
+- [Maven Compiler Plugin — Setting release](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html): targeting Java APIs/bytecode.
+- [Configuring Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html): `outputTimestamp`, comparing builds.
 - [Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): compile/test/verify/install/deploy.
 - [Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): reactor semantics.

@@ -1,12 +1,12 @@
-# Tổ tiên chung thấp nhất (LCA)
+# Lowest Common Ancestor (LCA)
 
-## 1. Khái niệm LCA trên cây có gốc
+## 1. Concept of LCA on a Rooted Tree
 
-Cho một **cây có gốc (rooted tree)** T, một đỉnh a được gọi là **tổ tiên** của đỉnh v nếu a nằm trên đường duy nhất từ gốc đến v. Theo quy ước thường dùng, **mỗi đỉnh là tổ tiên của chính nó**. Một đỉnh v khác gốc có đúng một cha, ký hiệu parent[v].
+Given a **rooted tree** T, a vertex a is called an **ancestor** of vertex v if a lies on the unique path from the root to v. Under the standard convention, **every vertex is an ancestor of itself**. Every non-root vertex v has a unique parent, denoted `parent[v]`.
 
-**Lowest Common Ancestor (LCA)** của hai đỉnh u và v là **tổ tiên chung có độ sâu lớn nhất**, nghĩa là tổ tiên chung nằm gần hai đỉnh nhất về phía dưới cây.
+The **Lowest Common Ancestor (LCA)** of two vertices u and v is the **common ancestor with maximum depth**, i.e., the common ancestor closest to both vertices downward in the tree.
 
-Cây ví dụ với gốc 0:
+Example tree rooted at 0:
 
 ~~~text
               0
@@ -20,7 +20,7 @@ Cây ví dụ với gốc 0:
                    12
 ~~~
 
-Các kết quả:
+Results:
 
 ~~~text
 LCA(8,9)   = 5
@@ -33,20 +33,20 @@ LCA(3,3)   = 3
 LCA(0,12)  = 0
 ~~~
 
-LCA hữu ích để tính khoảng cách giữa hai đỉnh, xử lý truy vấn đường đi, tìm tổ tiên thứ k, chọn đỉnh thứ k trên đường u→v, thực hiện truy vấn đổi gốc và làm nhiều bài thuật toán trên cây.
+LCA is useful for computing distances between two vertices, handling path queries, finding the k-th ancestor, finding the k-th vertex on path u→v, handling rerooting queries, and solving many tree algorithm problems.
 
-**Phạm vi:** định nghĩa ở đây dành cho **cây có gốc**. Trong một đồ thị có hướng nhiều cha, một DAG hoặc một đồ thị có chu trình, không thể mặc định rằng LCA theo parent của một cây DFS là LCA của đồ thị ban đầu. Nếu đầu vào là **rừng nhiều cây**, hai đỉnh ở hai cây khác nhau không có tổ tiên chung thật sự.
+**Scope:** the definition here applies to a **rooted tree**. In a directed graph with multiple parents, a DAG, or a cyclic graph, you cannot assume the LCA under a DFS tree's parents is an LCA of the original graph. If the input is a **forest of multiple trees**, two vertices in different trees have no true common ancestor.
 
-## 2. Parent, depth và ảnh hưởng của gốc
+## 2. Parent, Depth, and Effect of the Root
 
-Để tính LCA, cần xác định một root r và duyệt cây:
+To compute LCA, choose a root r and traverse the tree:
 
-- parent[r]=-1: gốc không có cha.
-- depth[r]=0: độ sâu là **số cạnh** từ root đến đỉnh.
-- Nếu u là cha của v thì parent[v]=u và depth[v]=depth[u]+1.
-- Mỗi đỉnh khác root có duy nhất một cha; đường v,parent[v],parent[parent[v]],... kết thúc tại root.
+- `parent[r]=-1`: the root has no parent.
+- `depth[r]=0`: depth is the **number of edges** from the root to the vertex.
+- If u is the parent of v, then `parent[v]=u` and `depth[v]=depth[u]+1`.
+- Every non-root vertex has a unique parent; the sequence `v,parent[v],parent[parent[v]],...` ends at the root.
 
-Với cây ví dụ:
+For the example tree:
 
 ~~~text
 vertex:   0 1 2 3 4 5 6 7 8 9 10 11 12
@@ -54,13 +54,13 @@ parent:  -1 0 0 0 1 1 2 2 5 5  7  7 11
 depth:    0 1 1 1 2 2 2 2 3 3  3  3  4
 ~~~
 
-**Cây vô hướng chưa chỉ gốc** là một cấu trúc khác với rooted tree. Sau khi chọn gốc, quan hệ parent/ancestor trở nên rõ ràng. Đổi gốc có thể làm LCA thay đổi. Tuy nhiên **đường đơn giữa hai đỉnh** và số cạnh của nó không đổi khi chỉ thay gốc.
+An **unrooted undirected tree** is a different structure from a rooted tree. Once a root is chosen, parent/ancestor relations are well-defined. Changing the root can change the LCA. However, the **simple path between two vertices** and its edge count do not change when only the root changes.
 
-Hai đường root→u và root→v có một đoạn tiền tố chung. Đỉnh cuối cùng của tiền tố chung chính là LCA(u,v). Từ u đi lên LCA rồi từ LCA đi xuống v sẽ tạo đúng đường đơn giữa u và v.
+The two paths `root→u` and `root→v` share a common prefix. The last vertex of that common prefix is precisely `LCA(u,v)`. Going up from u to LCA and then down from LCA to v traces the exact simple path between u and v.
 
-## 3. Thuật toán đơn giản O(h): nâng từng cha
+## 3. Simple O(h) Algorithm: Stepping Up One Parent at a Time
 
-Nếu cây nhỏ hoặc ít truy vấn, chỉ cần parent và depth:
+When the tree is small or queries are few, `parent` and `depth` suffice:
 
 ~~~text
 lcaNaive(u,v):
@@ -77,41 +77,41 @@ lcaNaive(u,v):
     return u
 ~~~
 
-Đầu tiên đưa hai đỉnh về **cùng độ sâu**, sau đó cùng đi từng cha tới khi gặp nhau.
+First bring both vertices to the **same depth**, then step up both parents together until they meet.
 
-Ví dụ LCA(10,12):
+Example `LCA(10,12)`:
 
 ~~~text
 depth[10]=3, depth[12]=4
-Nang 12 len 11 de cung depth=3
-10 va 11 khac nhau
-Nang dong thoi: parent[10]=7, parent[11]=7
-Gap tai 7 => LCA(10,12)=7
+Lift 12 to 11 so both have depth=3
+10 and 11 are different
+Lift simultaneously: parent[10]=7, parent[11]=7
+Meet at 7 => LCA(10,12)=7
 ~~~
 
-Nếu một đỉnh là tổ tiên của đỉnh kia, sau căn chỉnh depth ta đã gặp nhau ngay. Nếu u==v ngay từ đầu, LCA(u,u)=u, không được nhích lên rồi trả cha.
+If one vertex is an ancestor of the other, they meet immediately after depth alignment. If `u==v` at the start, `LCA(u,u)=u`—do not step upward and return the parent.
 
-Thời gian O(h) mỗi truy vấn, h là chiều cao cây. Với cây dạng chuỗi dài n đỉnh, h có thể là n-1, khiến hàng trăm nghìn truy vấn tốn thời gian lớn. **Binary lifting** giải quyết việc này bằng cách nhảy theo lũy thừa 2.
+Time is O(h) per query, where h is the tree height. For an n-vertex path tree, h can be n−1, making hundreds of thousands of queries slow. **Binary lifting** solves this by jumping in powers of 2.
 
-## 4. Binary lifting: bảng nhảy tổ tiên
+## 4. Binary Lifting: Ancestor Jump Table
 
-Đặt:
+Define:
 
 ~~~text
-up[k][v] = to tien cua v cach dung 2^k canh.
+up[k][v] = ancestor of v exactly 2^k edges up.
 ~~~
 
-Nếu tổ tiên ấy không tồn tại, dùng -1.
+If that ancestor does not exist, use `-1`.
 
 ~~~text
-up[0][v] = parent[v]              // 1 canh
-up[1][v] = to tien cach 2 canh
-up[2][v] = to tien cach 4 canh
-up[3][v] = to tien cach 8 canh
+up[0][v] = parent[v]              // 1 edge
+up[1][v] = ancestor 2 edges up
+up[2][v] = ancestor 4 edges up
+up[3][v] = ancestor 8 edges up
 ...
 ~~~
 
-Công thức xây bảng:
+Table recurrence:
 
 ~~~text
 mid = up[k-1][v]
@@ -119,20 +119,20 @@ up[k][v] = -1 if mid == -1
 up[k][v] = up[k-1][mid] otherwise
 ~~~
 
-Vì 2^k = 2^(k-1) + 2^(k-1), nhảy 2^k cạnh chính là **hai lần nhảy 2^(k-1)**. Đây là quy hoạch động trên chiều dài bước nhảy.
+Because `2^k = 2^(k-1) + 2^(k-1)`, jumping `2^k` edges is **two jumps of `2^(k-1)`**. This is dynamic programming over jump length.
 
-Ví dụ đường đi từ đỉnh 12 lên gốc:
+Example path from vertex 12 to the root:
 
 ~~~text
 12 -> 11 -> 7 -> 2 -> 0
 
-up[0][12] = 11   // 1 canh
-up[1][12] = 7    // 2 canh
-up[2][12] = 0    // 4 canh
-up[3][12] = -1   // 8 canh, khong co
+up[0][12] = 11   // 1 edge
+up[1][12] = 7    // 2 edges
+up[2][12] = 0    // 4 edges
+up[3][12] = -1   // 8 edges, none
 ~~~
 
-Chỉ cần **LOG=O(log n)** mức. Có thể tính:
+Only **LOG=O(log n)** levels are needed. Compute:
 
 ~~~text
 LOG=1
@@ -140,21 +140,21 @@ while 2^LOG <= n:
     LOG++
 ~~~
 
-Với n=13, LOG=4. Với n=1, LOG=1. Trong Java dùng **1L << LOG** thay vì 1 << LOG để tránh lỗi tràn int khi n lớn.
+For n=13, LOG=4. For n=1, LOG=1. In Java, use **`1L << LOG`** instead of `1 << LOG` to avoid `int` overflow when n is large.
 
-**Khởi tạo:** up[0] từ BFS/DFS của cây. Sau đó với từng k tăng dần, tính up[k][v] từ up[k-1][v]. Mỗi mức phải được hoàn tất trước khi tính mức cao hơn.
+**Initialization:** `up[0]` comes from BFS/DFS on the tree. Then for increasing k, compute `up[k][v]` from `up[k-1][v]`. Each level must be completed before computing the next higher level.
 
-Bộ nhớ O(n log n); tiền xử lý O(n log n). Bảng này trả lời các truy vấn nhảy và LCA mà không phải đi từng cha.
+Memory is O(n log n); preprocessing is O(n log n). This table answers jump and LCA queries without walking parent links one by one.
 
-## 5. Truy vấn tổ tiên thứ k
+## 5. k-th Ancestor Queries
 
-Số k có biểu diễn nhị phân duy nhất, chẳng hạn:
+Any k has a unique binary representation, for example:
 
 ~~~text
 k=5 = 4+1 = 2^2 + 2^0
 ~~~
 
-Muốn nâng v lên k cạnh, chỉ cần thực hiện các bước up[bit] ứng với bit được bật trong k.
+To lift v by k edges, perform the `up[bit]` jumps corresponding to the set bits of k.
 
 ~~~text
 kthAncestor(v,k):
@@ -167,7 +167,7 @@ kthAncestor(v,k):
     return v
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 kthAncestor(12,0)=12
@@ -178,15 +178,15 @@ kthAncestor(12,4)=0
 kthAncestor(12,5)=-1
 ~~~
 
-**Lưu ý:** k=0 trả chính đỉnh. Với k>depth[v], không có tổ tiên ở độ cao đó; phải trả -1 **trước khi truy cập** bất kỳ up[bit][-1] nào. Với k âm, bài này ném lỗi đầu vào.
+**Note:** k=0 returns the vertex itself. For `k>depth[v]`, no ancestor exists at that height; return `-1` **before accessing** any `up[bit][-1]`. For negative k, this lesson throws an invalid-input exception.
 
-Một truy vấn kthAncestor chạy O(log n), không phải O(k).
+One `kthAncestor` query runs in O(log n), not O(k).
 
-## 6. Hai giai đoạn tìm LCA O(log n)
+## 6. Two Phases to Find LCA in O(log n)
 
-### Giai đoạn 1: cân bằng độ sâu
+### Phase 1: Equalize Depths
 
-Nếu depth[u]<depth[v], đổi chỗ u,v. Nâng đỉnh sâu hơn lên đúng diff=depth[u]-depth[v] cạnh:
+If `depth[u]<depth[v]`, swap u and v. Lift the deeper vertex by `diff=depth[u]-depth[v]` edges:
 
 ~~~text
 u = kthAncestor(u, diff)
@@ -195,11 +195,11 @@ if u == v:
     return u
 ~~~
 
-Nếu gặp nhau sau căn chỉnh, một đỉnh ban đầu là tổ tiên của đỉnh kia.
+If they meet after alignment, one vertex was originally an ancestor of the other.
 
-### Giai đoạn 2: nâng cả hai từ mức lớn xuống mức nhỏ
+### Phase 2: Lift Both Together from Highest Level Down to Lowest
 
-Khi u,v cùng depth nhưng chưa bằng nhau, xét k từ LOG-1 xuống 0:
+When u,v are at the same depth but not equal, iterate k from `LOG-1` down to 0:
 
 ~~~text
 if up[k][u] != up[k][v]:
@@ -207,15 +207,15 @@ if up[k][u] != up[k][v]:
     v = up[k][v]
 ~~~
 
-Chỉ nhảy khi hai tổ tiên ở mức đó **khác nhau**; như vậy cả hai đỉnh vẫn nằm dưới LCA thật. Nếu bằng nhau mà vẫn nhảy, ta có thể nhảy lên tới LCA hoặc cao hơn, mất yêu cầu **thấp nhất**.
+Jump only when their ancestors at that level **differ**; that way both vertices remain below the true LCA. If they are equal and we jumped anyway, we might land on the LCA or higher, losing the **lowest** requirement.
 
-Sau khi xét hết các mức, u và v là hai đỉnh khác nhau có **chung cha gần nhất**, nên:
+After checking all levels, u and v are two distinct vertices sharing the same **immediate parent**, so:
 
 ~~~text
 return up[0][u]
 ~~~
 
-Giả mã tổng hợp:
+Combined pseudocode:
 
 ~~~text
 lca(u,v):
@@ -234,25 +234,25 @@ lca(u,v):
     return up[0][u]
 ~~~
 
-Thời gian O(log n) cho cả giai đoạn căn chỉnh và đồng thời nâng. Với cùng một cây tiền xử lý, chi phí không tăng theo đường đi thực tế giữa u,v.
+Time is O(log n) for both alignment and simultaneous lifting. On the same preprocessed tree, cost does not grow with the actual path length between u and v.
 
-### Mô phỏng LCA(8,12)
+### Trace of `LCA(8,12)`
 
-depth[8]=3, depth[12]=4. Nâng 12 lên 11 để cùng depth=3 với 8. Lúc này xét cặp 11,8.
+`depth[8]=3`, `depth[12]=4`. Lift 12 to 11 so both have `depth=3` with 8. Now consider `(11,8)`.
 
-Ở mức 1, up[1][11]=2 và up[1][8]=1 khác nhau; nâng thành 2 và 1. Ở mức 0, up[0][2]=up[0][1]=0 giống nhau; không nhảy. Trả up[0][2]=0.
+At level 1, `up[1][11]=2` and `up[1][8]=1` differ; lift to 2 and 1. At level 0, `up[0][2]=up[0][1]=0` are equal; do not jump. Return `up[0][2]=0`.
 
 ~~~text
 LCA(8,12)=0
 ~~~
 
-Còn LCA(8,9): hai đỉnh cùng depth và có cha trực tiếp 5. Không mức nhảy nào có hai tổ tiên khác nhau đủ để nâng, nên trả 5.
+For `LCA(8,9)`: both vertices have the same depth and share direct parent 5. No jump level has distinct ancestors to lift, so return 5.
 
-## 7. Bảng kiểm tra trên cây 13 đỉnh
+## 7. Verification Table on the 13-Vertex Tree
 
-Bảng một số đỉnh:
+Table for selected vertices:
 
-| v | depth | up[0] (1 cạnh) | up[1] (2 cạnh) | up[2] (4 cạnh) |
+| v | depth | up[0] (1 edge) | up[1] (2 edges) | up[2] (4 edges) |
 | --- | ---: | ---: | ---: | ---: |
 | 5 | 2 | 1 | 0 | -1 |
 | 7 | 2 | 2 | 0 | -1 |
@@ -262,25 +262,25 @@ Bảng một số đỉnh:
 | 11 | 3 | 7 | 2 | -1 |
 | 12 | 4 | 11 | 7 | 0 |
 
-Thử kiểm các truy vấn:
+Test queries:
 
 ~~~text
-LCA(8,9)   = 5  // cung cha
-LCA(8,4)   = 1  // cung nhanh 1
-LCA(8,10)  = 0  // hai nhanh khac nhau
-LCA(10,12) = 7  // cung nhanh 7
-LCA(12,11) = 11 // 11 la to tien cua 12
-LCA(3,3)   = 3  // cung dinh
+LCA(8,9)   = 5  // same parent
+LCA(8,4)   = 1  // same branch under 1
+LCA(8,10)  = 0  // different branches
+LCA(10,12) = 7  // same branch under 7
+LCA(12,11) = 11 // 11 is an ancestor of 12
+LCA(3,3)   = 3  // same vertex
 LCA(0,12)  = 0  // root
 ~~~
 
-**Giá trị của LCA là id đỉnh**, không phải depth. Nếu cần khoảng cách giữa hai đỉnh, dùng công thức phần tiếp theo.
+**The value of LCA is a vertex ID**, not a depth. To find the distance between two vertices, use the formula in the next section.
 
-Nếu đổi thứ tự duyệt các láng giềng trong BFS, **parent/depth không thay đổi** khi graph thực sự là cây có gốc đã cố định, vì đường từ root tới mỗi đỉnh là duy nhất. Đây là khác biệt so với BFS trên đồ thị có nhiều đường đi.
+If you change the neighbor traversal order in BFS, **`parent/depth` do not change** when the graph is truly a tree with a fixed root, because the path from the root to each vertex is unique. This differs from BFS on general graphs with multiple paths.
 
-## 8. Khoảng cách và đỉnh thứ k trên đường u→v
+## 8. Distance and the k-th Vertex on Path u→v
 
-Gọi p=LCA(u,v). Đường u→v đi lên từ u đến p rồi đi xuống p→v. Đếm theo số **cạnh**:
+Let `p=LCA(u,v)`. Path u→v climbs from u to p and descends p→v. Counting in **edges**:
 
 ~~~text
 distanceEdges(u,v)
@@ -288,7 +288,7 @@ distanceEdges(u,v)
     = depth[u] + depth[v] - 2*depth[p]
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 distance(8,9)   = 3+3-2*2 = 2
@@ -296,13 +296,13 @@ distance(8,12)  = 3+4-2*0 = 7
 distance(10,12) = 3+4-2*2 = 3
 ~~~
 
-Trong Java nên tính biểu thức trung gian bằng long nếu kích thước lớn.
+In Java, compute intermediate expressions in `long` when sizes are large.
 
-### Đỉnh thứ k trên đường đi
+### k-th Vertex on the Path
 
-Dùng **k bắt đầu từ 0**: k=0 là u, k=distanceEdges(u,v) là v.
+Using **0-based k**: `k=0` is u, and `k=distanceEdges(u,v)` is v.
 
-Đặt:
+Set:
 
 ~~~text
 p = LCA(u,v)
@@ -311,20 +311,20 @@ b = depth[v]-depth[p]
 total = a+b
 ~~~
 
-- k<0 hoặc k>total: trả -1.
-- 0≤k≤a: **kthAncestor(u,k)**.
-- a<k≤total: **kthAncestor(v,total-k)**.
+- `k<0` or `k>total`: return `-1`.
+- `0≤k≤a`: **`kthAncestor(u,k)`**.
+- `a<k≤total`: **`kthAncestor(v,total-k)`**.
 
-Ví dụ đường từ 8 tới 12:
+Example path from 8 to 12:
 
 ~~~text
 8 -> 5 -> 1 -> 0 -> 2 -> 7 -> 11 -> 12
 k:   0    1    2    3    4    5    6    7
 ~~~
 
-Do đó kthOnPath(8,12,4)=2, kthOnPath(8,12,7)=12, kthOnPath(8,12,8)=-1.
+Hence `kthOnPath(8,12,4)=2`, `kthOnPath(8,12,7)=12`, `kthOnPath(8,12,8)=-1`.
 
-### Tính chất
+### Properties
 
 ~~~text
 distanceEdges(u,v) = distanceEdges(v,u)
@@ -332,20 +332,20 @@ distanceEdges(u,u) = 0
 distanceEdges(u,v) >= 0
 ~~~
 
-Một đỉnh x nằm trên đường đơn u→v khi và chỉ khi:
+A vertex x lies on the simple path u→v if and only if:
 
 ~~~text
 distanceEdges(u,x)+distanceEdges(x,v)
     = distanceEdges(u,v)
 ~~~
 
-Công thức là một oracle hữu ích khi kiểm kthOnPath.
+This formula serves as a useful oracle when testing `kthOnPath`.
 
-## 9. Truy vấn đổi gốc (rerooted LCA)
+## 9. Rerooted LCA Queries
 
-Nếu bảng up được xây theo gốc cố định r0, vẫn có thể tìm LCA của u,v khi **gốc truy vấn mới là r** mà không xây lại bảng.
+If the `up` table was built for a fixed root `r0`, you can still find the LCA of u,v under a **new query root r** without rebuilding the table.
 
-Tính ba LCA theo gốc **r0**:
+Compute three LCAs under root **`r0`**:
 
 ~~~text
 a = LCA_r0(u,v)
@@ -353,15 +353,15 @@ b = LCA_r0(u,r)
 c = LCA_r0(v,r)
 ~~~
 
-Khi đó:
+Then:
 
 ~~~text
-LCA_r(u,v) = dinh co depth_r0 lon nhat trong {a,b,c}.
+LCA_r(u,v) = the vertex with maximum depth_r0 among {a,b,c}.
 ~~~
 
-Đây là tính chất của **điểm trung vị trên ba đường đơn** nối u,v,r trong cây: điểm chung của ba đường u↔v, v↔r, r↔u chính là LCA(u,v) nếu lấy r làm gốc, đồng thời là ứng viên sâu nhất trong ba LCA tính từ gốc r0.
+This is the **median-node property of the three simple paths** connecting u, v, and r in a tree: the common meeting point of the three paths u↔v, v↔r, and r↔u is precisely LCA(u,v) when rooted at r, and is simultaneously the deepest candidate among the three LCAs computed from root `r0`.
 
-Ví dụ từ cây mẫu:
+Example from the sample tree:
 
 ~~~text
 u=8, v=12, newRoot=7
@@ -370,35 +370,35 @@ LCA_0(8,12)=0
 LCA_0(8,7) =0
 LCA_0(12,7)=7
 
-Chon dinh sau nhat: 7
-=> LCA voi root=7 cua (8,12) la 7
+Pick deepest vertex: 7
+=> LCA of (8,12) with root=7 is 7
 ~~~
 
-Thử đổi root thành 5 khi hỏi (8,10):
+Try changing the root to 5 when querying `(8,10)`:
 
 ~~~text
 LCA_0(8,10)=0
 LCA_0(8,5) =5
 LCA_0(10,5)=0
-=> LCA voi root=5 cua (8,10) la 5
+=> LCA of (8,10) with root=5 is 5
 ~~~
 
-Ba truy vấn O(log n) cộng lựa chọn deepest O(1), nên mỗi rerooted LCA vẫn O(log n).
+Three O(log n) queries plus an O(1) deepest selection keeps each rerooted LCA at O(log n).
 
-**Cẩn thận:** công thức dùng **depth theo gốc tiền xử lý** để so, không cần tính depth theo gốc mới. Số cạnh trên đường u↔v không thay đổi do đổi root.
+**Caution:** the formula compares **depths under the preprocessed root**, without recomputing depths for the new root. The number of edges on path u↔v does not change upon rerooting.
 
-## 10. Cây có trọng số: LCA vẫn như cũ
+## 10. Weighted Trees: LCA Stays the Same
 
-LCA chỉ phụ thuộc **cấu trúc cây và gốc**, không phụ thuộc trọng số các cạnh. Với cây có trọng số, ta lưu thêm prefixWeight[v] là tổng trọng số trên đường từ root tới v.
+LCA depends only on the **tree structure and root**, not on edge weights. For a weighted tree, additionally store `prefixWeight[v]` as the sum of weights on the path from root to v:
 
 ~~~text
 prefixWeight[root] = 0
 
-Khi tham tu cha u toi con v co canh trong so w:
+When visiting from parent u to child v across edge of weight w:
     prefixWeight[v] = prefixWeight[u] + w
 ~~~
 
-Với p=LCA(u,v), tổng trọng số trên **đường đơn duy nhất** giữa u và v:
+With `p=LCA(u,v)`, the sum of weights on the **unique simple path** between u and v is:
 
 ~~~text
 pathWeight(u,v)
@@ -406,7 +406,7 @@ pathWeight(u,v)
       - 2*prefixWeight[p]
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 0 --(3)-- 1 --(-2)-- 2
@@ -424,26 +424,26 @@ pathWeight(2,3)=1+8-2*3=3
             = -2+5
 ~~~
 
-Trọng số âm không làm sai công thức đường đơn. Tuy nhiên nếu bài hỏi **walk có tổng chi phí nhỏ nhất** trên đồ thị vô hướng và cho phép đi qua lại cạnh âm nhiều lần, có thể xuất hiện chi phí -∞. Phải phân biệt **tổng trọng số trên đường đơn duy nhất** với bài toán shortest walk tổng quát.
+Negative weights do not break the simple-path formula. However, if a problem asks for the **minimum-cost walk** on an undirected graph allowing repeated traversal of negative edges, the cost can go to `-∞`. Distinguish **sum of weights on the unique simple path** from the general shortest-walk problem.
 
-Với trọng số có biên rất lớn, prefixWeight và biểu thức tổng có thể tràn long; dùng BigInteger hoặc cơ chế phát hiện overflow khi cần. Mã Java dưới đây tập trung vào **LCA không trọng số**, nhằm minh họa cấu trúc up trước khi mở rộng sang tổng trọng số.
+With very large weight bounds, `prefixWeight` and the sum expression can overflow `long`; use `BigInteger` or overflow detection when needed. The Java code below focuses on **unweighted LCA** to illustrate the `up` structure before extending to weight sums.
 
-## 11. Xác thực cây, rừng và graph không hợp lệ
+## 11. Validating Trees, Forests, and Invalid Graphs
 
-Một đồ thị vô hướng n≥1 là cây khi **liên thông và không có chu trình**, tương đương **n-1 cạnh và không chu trình**.
+An undirected graph with n≥1 is a tree when it is **connected and acyclic**, which is equivalent to **n−1 edges and acyclic**.
 
-Cần kiểm input trước khi dùng binary lifting:
+Validate inputs before applying binary lifting:
 
-1. n≥1, root hợp lệ trong [0,n).
-2. Có đúng n-1 cạnh vô hướng.
-3. Mọi endpoint thuộc [0,n).
-4. Không có self-loop.
-5. Không có chu trình, kể cả do **cạnh song song** tạo vòng hai cạnh trong đa đồ thị.
-6. Có thể dùng DSU: nếu union(u,v) thất bại, cạnh tạo chu trình; khi n-1 cạnh đều union thành công, graph chắc chắn liên thông.
+1. n≥1, valid root in `[0,n)`.
+2. Exactly n−1 undirected edges.
+3. All endpoints in `[0,n)`.
+4. No self-loops.
+5. No cycles, including 2-edge cycles caused by **parallel edges** in a multigraph.
+6. DSU can be used: if `union(u,v)` fails, the edge creates a cycle; when all n−1 edges succeed in unioning, the graph is guaranteed connected.
 
-### Nếu có nhiều cây (forest)
+### When There Are Multiple Trees (Forest)
 
-Với forest, có thể chọn root **riêng từng thành phần** rồi dựng depth/up và componentId cho từng đỉnh. Khi hỏi:
+For a forest, choose a root **separately for each component**, then build `depth/up` and `componentId` for each vertex. When querying:
 
 ~~~text
 if componentId[u] != componentId[v]:
@@ -452,23 +452,23 @@ else:
     return lcaInsideComponent(u,v)
 ~~~
 
-Nếu cố thêm một **siêu gốc** nối tất cả root của forest, các đỉnh ở hai cây khác nhau sẽ có LCA bằng siêu gốc, nhưng siêu gốc không có trong forest ban đầu. Phải chuyển câu trả lời ấy về “không có LCA thật”.
+If you add a **super-root** connecting all roots of the forest, vertices in different trees will have the super-root as their LCA, even though the super-root does not exist in the original forest. You must translate that answer back to “no true LCA.”
 
-### Nếu có chu trình hoặc graph có hướng nhiều cha
+### When There Are Cycles or Multi-Parent Directed Graphs
 
-BFS/DFS có thể tạo một **cây bao phủ**, nhưng LCA trên cây bao phủ ấy không phải lời giải tự nhiên của đồ thị gốc có nhiều đường. Định nghĩa LCA trên một DAG với nhiều cha có thể không duy nhất; nếu bài thật sự cho DAG, phải có định nghĩa riêng thay vì tự dùng bảng parent của cây DFS.
+BFS/DFS can produce a **spanning tree**, but LCA on that spanning tree is not a natural solution for the original graph with multiple paths. On a DAG with multiple parents, LCA may not even be unique; if a problem actually gives a DAG, it requires its own definition rather than reusing a DFS tree's `parent` table.
 
-Mã Java bên dưới **từ chối input không phải một cây**, không âm thầm trả kết quả theo một spanning tree tùy thứ tự duyệt.
+The Java code below **rejects non-tree inputs** rather than silently returning answers from an arbitrary traversal-dependent spanning tree.
 
-## 12. Euler Tour + RMQ và Tarjan offline LCA
+## 12. Euler Tour + RMQ and Tarjan Offline LCA
 
-Binary lifting không phải cách duy nhất.
+Binary lifting is not the only approach.
 
 ### Euler Tour + Range Minimum Query
 
-Chạy DFS trên cây, ghi đỉnh khi đi xuống **và khi trở về cha**, tạo một chuỗi Euler có **2n-1** phần tử. Lưu độ sâu ứng với từng phần tử.
+Run DFS on the tree, recording each vertex on entry **and upon returning to the parent**, creating an Euler sequence of **2n−1** elements. Store the corresponding depth for each element.
 
-Ví dụ:
+Example:
 
 ~~~text
     0
@@ -479,52 +479,52 @@ Euler:  [0,1,0,2,0]
 Depth:  [0,1,0,1,0]
 ~~~
 
-Đặt first[v] là **vị trí xuất hiện đầu tiên** của v trong Euler. Với u,v, LCA là đỉnh có **độ sâu nhỏ nhất** trong đoạn Euler giữa first[u] và first[v]. Đây là truy vấn **RMQ (Range Minimum Query)**.
+Let `first[v]` be the **first occurrence index** of v in Euler. For u,v, the LCA is the vertex with **minimum depth** in the Euler slice between `first[u]` and `first[v]`. This is an **RMQ (Range Minimum Query)**.
 
-Có thể xử lý RMQ bằng:
+RMQ can be solved with:
 
-- **Segment Tree:** tiền xử lý O(n), truy vấn O(log n), bộ nhớ O(n).
-- **Sparse Table:** tiền xử lý O(n log n), truy vấn O(1), bộ nhớ O(n log n).
-- Cấu trúc RMQ chuyên biệt phức tạp hơn có thể đạt O(n) tiền xử lý và O(1) mỗi query.
+- **Segment Tree:** O(n) preprocessing, O(log n) query, O(n) memory.
+- **Sparse Table:** O(n log n) preprocessing, O(1) query, O(n log n) memory.
+- More complex specialized RMQ structures can achieve O(n) preprocessing and O(1) query.
 
-**Không nhầm Euler Tour cho LCA với preorder mỗi đỉnh một lần.** Phải có bước **ghi lại cha khi quay lên**, nếu không tính chất RMQ của đoạn first occurrences không đúng.
+**Do not confuse Euler Tour for LCA with once-per-vertex preorder.** You must **record the parent on every upward return**, otherwise the RMQ property on first occurrences does not hold.
 
-### Tarjan offline LCA
+### Tarjan Offline LCA
 
-Khi biết trước toàn bộ Q truy vấn, thuật toán **Tarjan offline LCA** dùng DFS và DSU:
+When all Q queries are known in advance, **Tarjan's offline LCA** algorithm uses DFS and DSU:
 
-- Khi DFS vào một đỉnh, tạo tập DSU cho nó và lưu ancestor[find(u)]=u.
-- Sau khi xử lý xong một cây con v của u, union(u,v) và đặt ancestor[find(u)]=u.
-- Khi cả hai đầu truy vấn đã được xử lý hoàn toàn theo quy tắc BLACK, dùng ancestor[find(other)] để xác định LCA.
+- When DFS enters a vertex, create its DSU set and record `ancestor[find(u)]=u`.
+- After finishing a child subtree v of u, `union(u,v)` and set `ancestor[find(u)]=u`.
+- Once both endpoints of a query have been fully processed (marked BLACK), `ancestor[find(other)]` gives the LCA.
 
-Tổng thời gian thường O((n+Q) α(n)), với DSU có nén đường đi. Đây là **giải pháp offline**, không giống một API nhận truy vấn bất kỳ sau tiền xử lý rồi trả ngay như binary lifting.
+Total time is typically `O((n+Q) α(n))` with path-compressed DSU. This is an **offline** algorithm, unlike binary lifting which acts as an API answering arbitrary queries immediately after preprocessing.
 
-**Đừng nhầm Tarjan offline LCA với Tarjan SCC** cho đồ thị có hướng; chúng xử lý hai bài toán khác nhau.
+**Do not confuse Tarjan offline LCA with Tarjan SCC** for directed graphs; they solve completely different problems.
 
-### Chọn giải pháp
+### Choosing an Approach
 
-| Phương pháp | Tiền xử lý | Một query | Bộ nhớ |
+| Method | Preprocessing | Per Query | Memory |
 | --- | --- | --- | --- |
-| Đi cha | O(n) | O(h) | O(n) |
+| Parent walk | O(n) | O(h) | O(n) |
 | Binary lifting | O(n log n) | O(log n) | O(n log n) |
-| Euler+Segment Tree | O(n) | O(log n) | O(n) |
-| Euler+Sparse Table | O(n log n) | O(1) | O(n log n) |
-| Tarjan offline | O((n+Q) α(n)) cho cả batch | Không hỗ trợ online độc lập | O(n+Q) |
+| Euler + Segment Tree | O(n) | O(log n) | O(n) |
+| Euler + Sparse Table | O(n log n) | O(1) | O(n log n) |
+| Tarjan offline | O((n+Q) α(n)) for the batch | No independent online queries | O(n+Q) |
 
-Với một cây tĩnh và nhiều truy vấn online, binary lifting thường là lựa chọn dễ cài và dễ mở rộng cho kthAncestor/kthOnPath.
+For a static tree with many online queries, binary lifting is usually easy to implement and extend to `kthAncestor`/`kthOnPath`.
 
-## 13. Java 17 – chương trình binary lifting chạy độc lập
+## 13. Java 17 – Standalone Binary Lifting Program
 
-Chương trình dùng DSU để kiểm tra input thực sự là **một cây vô hướng**, BFS lặp để xác định parent/depth và bảng nhảy, sau đó cung cấp các phương thức:
+The program uses DSU to verify the input is truly **an undirected tree**, iterative BFS to determine `parent/depth` and the jump table, and then exposes:
 
-- lca(u,v)
-- kthAncestor(v,steps)
-- distanceEdges(u,v)
-- kthOnPath(u,v,k), k bắt đầu từ 0
-- lcaWithRoot(u,v,newRoot), không phải dựng lại up
-- depthOf(v)
+- `lca(u,v)`
+- `kthAncestor(v,steps)`
+- `distanceEdges(u,v)`
+- `kthOnPath(u,v,k)`, 0-based k
+- `lcaWithRoot(u,v,newRoot)`, without rebuilding `up`
+- `depthOf(v)`
 
-**Lưu toàn bộ code vào LcaBinaryLiftingDemo.java:**
+**Save the entire code to `LcaBinaryLiftingDemo.java`:**
 
 ~~~java
 import java.util.ArrayDeque;
@@ -836,14 +836,14 @@ public class LcaBinaryLiftingDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac LcaBinaryLiftingDemo.java
 java LcaBinaryLiftingDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 depth = [0, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4]
@@ -875,187 +875,187 @@ negative step: steps must be nonnegative
 invalid vertex: vertex out of range
 ~~~
 
-**Đọc output:** cây 13 đỉnh có 12 cạnh, được xác thực bởi DSU. BFS gốc 0 cho depth đã in. Ancestor 12 k=4 là root, k=5 vượt root nên -1. Path 8→12 có 7 cạnh/8 đỉnh; chỉ số k=4 là đỉnh 2. Hai truy vấn đổi gốc trả đúng LCA dưới root mới mà không thay đổi bảng up. Singleton n=1 vẫn hợp lệ với cây một đỉnh. Self-loop và số cạnh sai bị từ chối.
+**Reading the output:** the 13-vertex tree has 12 edges, validated by DSU. BFS from root 0 yields the printed depths. Ancestor of 12 at k=4 is the root, and k=5 exceeds the root so `-1`. Path 8→12 has 7 edges / 8 vertices; index k=4 is vertex 2. Both reroot queries return the correct LCA under the new root without altering the `up` table. Singleton n=1 is valid for a single-vertex tree. Self-loops and wrong edge counts are rejected.
 
-**Giới hạn API:** n phải dương; đây là bộ giải cho đúng một cây, không phải forest; root và mọi endpoint dùng chỉ số 0..n-1. Không có hỗ trợ cập nhật thêm/bớt cạnh động sau tiền xử lý. Hàm private Dsu chỉ kiểm tra tính hợp lệ của input, không tham gia câu trả lời LCA. BFS lặp tránh StackOverflowError của DFS đệ quy trên cây rất sâu.
+**API limitations:** n must be positive; this solver handles a single tree, not a forest; root and all endpoints use indices `0..n-1`. Dynamic edge additions/removals after preprocessing are not supported. The private `Dsu` only validates input and does not participate in answering LCA. Iterative BFS avoids `StackOverflowError` from recursive DFS on very deep trees.
 
-## 14. Chứng minh tính đúng
+## 14. Proof of Correctness
 
-### Bảng tổ tiên up đúng
+### Ancestor Table `up` Is Correct
 
-Với k=0, up[0][v]=parent[v] đúng theo BFS từ root trên cây. Giả sử up[k-1][v] là tổ tiên cách 2^(k-1) cạnh. Ghép hai bước như vậy cho tổ tiên cách 2^k cạnh, hoặc -1 khi bước trung gian không tồn tại. Theo quy nạp, up đúng mọi k,v.
+For k=0, `up[0][v]=parent[v]` is accurate from BFS rooted at `root`. Assume `up[k-1][v]` is the ancestor `2^(k-1)` edges up. Composing two such steps gives the ancestor `2^k` edges up, or `-1` if the intermediate step does not exist. By induction, `up` is correct for all k,v.
 
-### kthAncestor đúng
+### `kthAncestor` Is Correct
 
-Bất kỳ k≤depth[v] được biểu diễn bằng tổng các lũy thừa 2 có bit bật. Mỗi lần nhảy tương ứng một đoạn đường theo hướng parent, nên ghép các lần nhảy đi đúng k cạnh. Nếu k>depth[v] thì không có tổ tiên ở khoảng cách ấy và trả -1.
+Any `k≤depth[v]` is represented as the sum of powers of 2 at its set bits. Each jump traverses a parent-directed path segment, so composing the jumps climbs exactly k edges. If `k>depth[v]`, no ancestor exists at that distance and `-1` is returned.
 
-### Căn chỉnh depth bảo toàn LCA
+### Depth Alignment Preserves LCA
 
-Giả sử depth[u]≥depth[v]. Nếu p=LCA(u,v), depth[p]≤depth[v]. Nâng u lên depth[u]-depth[v] cạnh không vượt lên trên p, nên LCA của cặp mới vẫn bằng p. Nếu sau căn chỉnh u==v, kết quả chính là tổ tiên chung thấp nhất.
+Assume `depth[u]≥depth[v]`. If `p=LCA(u,v)`, then `depth[p]≤depth[v]`. Lifting u by `depth[u]-depth[v]` edges does not climb above p, so the LCA of the new pair remains p. If `u==v` after alignment, the result is the lowest common ancestor.
 
-### Nâng đồng thời không vượt qua LCA
+### Simultaneous Lifting Does Not Overshoot LCA
 
-Sau khi u,v cùng depth và khác nhau, chúng thuộc hai nhánh khác nhau dưới p. Chỉ khi up[k][u]!=up[k][v] mới nhảy hai đỉnh; điều này giữ chúng ở các nhánh khác nhau phía dưới p. Sau khi xét mọi k giảm dần, không còn bước nhảy 1 cạnh nào giữ hai tổ tiên khác nhau. Khi ấy u,v vẫn khác nhau nhưng có cùng cha p. Trả up[0][u] đúng là LCA.
+Once u,v have the same depth and differ, they lie in distinct branches below p. Only when `up[k][u]!=up[k][v]` do both vertices jump; this keeps them in distinct branches strictly below p. After iterating through all k downward, no 1-edge jump keeps their ancestors distinct. Then u,v are still distinct but share parent p. Returning `up[0][u]` yields the exact LCA.
 
-### Kết thúc
+### Termination
 
-BFS đánh dấu depth ngay khi enqueue, xử lý mỗi đỉnh đúng một lần vì input là cây; up có LOG mức hữu hạn. Query xét tối đa O(LOG) mức, nên thuật toán luôn kết thúc.
+BFS sets `depth` upon enqueuing, processing each vertex once because the input is a tree; `up` has finitely many `LOG` levels. Queries inspect at most `O(LOG)` levels, so the algorithm always terminates.
 
-Độ đúng của LCA không phụ thuộc trọng số vì cấu trúc ancestor không sử dụng trọng số.
+LCA correctness does not depend on weights because ancestor structure does not use edge weights.
 
-## 15. Độ phức tạp thời gian và bộ nhớ
+## 15. Time and Memory Complexity
 
-Đặt n là số đỉnh, q là số truy vấn, h là chiều cao cây.
+Let n be the number of vertices, q the number of queries, and h the tree height.
 
-| Công việc | Thời gian | Bộ nhớ phụ |
+| Operation | Time | Auxiliary Space |
 | --- | --- | --- |
-| Xây adjacency tree | O(n) | O(n) |
-| Kiểm cây bằng DSU | O(n α(n)) khấu hao | O(n) |
-| BFS parent/depth | O(n) | O(n) cho queue và depth |
-| Xây bảng up | O(n log n) | O(n log n) |
-| Một LCA | O(log n) | O(1) thêm |
-| Một kthAncestor | O(log n) | O(1) thêm |
-| Một distanceEdges | O(log n) | O(1) thêm |
-| Một kthOnPath | O(log n) | O(1) thêm |
-| Một lcaWithRoot | O(log n), ba LCA | O(1) thêm |
+| Build tree adjacency list | O(n) | O(n) |
+| Validate tree via DSU | O(n α(n)) amortized | O(n) |
+| BFS for parent/depth | O(n) | O(n) for queue and depth |
+| Build `up` table | O(n log n) | O(n log n) |
+| Single `lca` | O(log n) | O(1) extra |
+| Single `kthAncestor` | O(log n) | O(1) extra |
+| Single `distanceEdges` | O(log n) | O(1) extra |
+| Single `kthOnPath` | O(log n) | O(1) extra |
+| Single `lcaWithRoot` | O(log n), three LCAs | O(1) extra |
 
-Tổng cho q truy vấn LCA sau một lần tiền xử lý là **O(n log n + q log n)** thời gian và **O(n log n)** bộ nhớ. Trong bảng, α(n) là Ackermann nghịch đảo của DSU, tăng rất chậm.
+Total for q LCA queries after one preprocessing pass is **O(n log n + q log n)** time and **O(n log n)** space. In the table, `α(n)` is the inverse Ackermann function of DSU, which grows extremely slowly.
 
-### Ước lượng bộ nhớ
+### Memory Estimates
 
-Bảng up chứa khoảng n×LOG phần tử int.
+The `up` table contains roughly `n×LOG` `int` elements.
 
-- n=100000, LOG≈17: khoảng 1,7 triệu int, **6,8 MB** dữ liệu thô.
-- n=1000000, LOG≈20: khoảng 20 triệu int, **80 MB** dữ liệu thô.
+- n=100000, LOG≈17: about 1.7 million `int`s, **6.8 MB** raw data.
+- n=1000000, LOG≈20: about 20 million `int`s, **80 MB** raw data.
 
-Số trên chưa tính ArrayList<Integer>, boxing, queue, DSU, overhead các mảng JVM. Vì vậy khi n lớn, phải xét giới hạn heap thật sự.
+The figures above exclude `ArrayList<Integer>`, boxing, queue, DSU, and JVM array overheads. For large n, evaluate actual heap limits.
 
-Với ít query, O(h) mỗi query có thể đủ và tiết kiệm bộ nhớ. Với nhiều query cố định cần O(1), Euler Tour + Sparse Table là một lựa chọn khác. Nếu biết toàn bộ query từ trước, có thể cân nhắc Tarjan offline LCA.
+With few queries, O(h) per query may suffice and save memory. With many static queries needing O(1), Euler Tour + Sparse Table is an alternative. If all queries are known upfront, Tarjan offline LCA may be considered.
 
-## 16. Sai sót thường gặp
+## 16. Common Pitfalls
 
-| Sai sót | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Không xác định root | Khái niệm tổ tiên mơ hồ | Chọn gốc theo đề |
-| Coi ancestor không bao gồm chính đỉnh | LCA(u,u) sai | Nêu quy ước rõ |
-| depth(root)=1 nhưng tính theo 0 | Công thức số cạnh bị lệch | Dùng depth(root)=0 nhất quán |
-| parent[root]=root lẫn -1 | Nhảy vượt root trả sai | Một quy ước toàn chương trình |
-| Cấp LOG thiếu một mức | Không nhảy đủ cây sâu | Dựa trên n và dùng 1L shift |
-| up[k][v] khi mid=-1 | Lỗi truy cập index âm | Kiểm mid trước |
-| Nhầm up[v][k] với up[k][v] | Truy tổ tiên sai | Quy định thứ tự chỉ số |
-| Không đưa hai đỉnh về cùng depth | LCA sai | Căn chỉnh trước khi nâng |
-| Quên kiểm u==v sau căn chỉnh | Trả cha hoặc tổ tiên quá cao | Trả ngay u |
-| Nhảy khi up[k][u]==up[k][v] | Có thể vượt qua LCA | Chỉ nhảy khi khác nhau |
-| Không kiểm steps>depth | Truy -1 | Trả -1 trước khi nhảy |
-| Nhầm k-th vertex bắt đầu từ 1 | Sai một vị trí | k=0 là u |
-| Nhầm LCA là độ sâu | Output sai kiểu/ý nghĩa | Trả id đỉnh |
-| Tính distance chỉ bằng chênh lệch depth | Sai khi khác nhánh | Dùng LCA trong công thức |
-| Dùng int cho tổng trung gian lớn | Overflow | Ép long đúng chỗ |
-| Dùng LCA root cũ cho root truy vấn mới | Sai ancestor | Deepest của ba LCA |
-| Dùng LCA trên graph có chu trình | Sai ngữ nghĩa | Xác thực cây trước |
-| Không xử lý forest khác component | Tổ tiên chung giả | Trả UNDEFINED |
-| Euler Tour chỉ ghi preorder | RMQ không đúng | Ghi cả lần quay lên cha |
-| Nhầm Tarjan SCC với Tarjan offline LCA | Sai thuật toán | Phân biệt phạm vi |
+| Root unspecified | Ancestor relation ambiguous | Pick root per problem |
+| Treating ancestor as excluding self | `LCA(u,u)` wrong | State convention explicitly |
+| `depth(root)=1` mixed with 0-based formulas | Edge-count formula off | Use `depth(root)=0` consistently |
+| Mixing `parent[root]=root` and `-1` | Jumping past root fails | One convention throughout |
+| Allocating `LOG` short by one level | Cannot jump full deep tree | Base on n with `1L` shift |
+| Indexing `up[k][v]` when `mid=-1` | Negative index error | Check `mid` first |
+| Swapping `up[v][k]` and `up[k][v]` | Wrong ancestor lookup | Fix index order |
+| Not aligning depths of both vertices | Wrong LCA | Align before simultaneous lift |
+| Forgetting `u==v` check after alignment | Returns parent or too-high ancestor | Return u immediately |
+| Jumping when `up[k][u]==up[k][v]` | May overshoot LCA | Jump only when different |
+| Not checking `steps>depth` | Indexes `-1` | Return `-1` before jumping |
+| Using 1-based k for k-th vertex on path | Off by one position | `k=0` is u |
+| Returning depth instead of vertex ID | Wrong output type/meaning | Return vertex ID |
+| Computing distance as depth difference only | Wrong across branches | Use LCA in formula |
+| Using `int` for large intermediate sums | Overflow | Cast to `long` properly |
+| Using old-root LCA for a new query root | Wrong ancestor | Deepest of three LCAs |
+| Running LCA on a cyclic graph | Wrong semantics | Validate tree first |
+| Not separating forest components | Bogus common ancestor | Return UNDEFINED |
+| Euler Tour recording preorder only | RMQ fails | Record parent on return too |
+| Confusing Tarjan SCC with Tarjan offline LCA | Wrong algorithm | Distinguish scopes |
 
-### Lưu ý về gốc tự trỏ
+### Note on Self-Pointing Root
 
-Một số code cài parent[root]=root và up mọi mức của root cũng là root. Cách này có thể hoạt động nếu tất cả phép toán đồng nhất với quy ước “nhảy vượt root vẫn ở root”. Tuy nhiên bài này sử dụng **-1** cho tổ tiên không tồn tại. Trộn hai quy ước sẽ gây lỗi ở kthAncestor và LCA; hãy cố định một cách xử lý.
+Some implementations set `parent[root]=root` and all `up` levels of the root to `root` itself. That works if every operation consistently adopts “jumping past root stays at root.” However, this lesson uses **`-1`** for nonexistent ancestors. Mixing the two conventions causes bugs in `kthAncestor` and LCA; stick to one convention.
 
-## 17. Kiểm thử theo tính chất và oracle độc lập
+## 17. Property-Based Testing and Independent Oracle
 
-Để tránh phụ thuộc vào cùng một implementation khi test, hãy viết **lcaNaive** đi từng cha làm oracle cho cây nhỏ. So mọi cặp (u,v) với LCA binary lifting.
+To avoid depending on the same implementation when testing, write **`lcaNaive`** stepping up parent links as an oracle for small trees. Compare every pair `(u,v)` against binary lifting LCA.
 
-Các tính chất nên luôn đúng:
+Properties that must always hold:
 
-- **Đối xứng:** LCA(u,v)=LCA(v,u).
-- **Phản xạ:** LCA(u,u)=u.
-- LCA(u,v) phải là tổ tiên của cả u lẫn v.
-- Không có tổ tiên chung nào có depth cao hơn depth[LCA].
-- Nếu u là tổ tiên của v, LCA(u,v)=u.
-- LCA(root,v)=root.
-- depth[LCA(u,v)]≤min(depth[u],depth[v]).
-- distanceEdges(u,v)=distanceEdges(v,u), và distanceEdges(u,u)=0.
-- kthAncestor(v,0)=v.
-- kthAncestor(v,depth[v])=root.
-- kthAncestor(v,depth[v]+1)=-1.
-- kthOnPath(u,v,0)=u.
-- kthOnPath(u,v,distanceEdges(u,v))=v.
-- lcaWithRoot(u,v,r) bằng kết quả của một LCA được **tiền xử lý lại thật sự dưới root r**.
+- **Symmetry:** `LCA(u,v)=LCA(v,u)`.
+- **Reflexivity:** `LCA(u,u)=u`.
+- `LCA(u,v)` must be an ancestor of both u and v.
+- No common ancestor has depth greater than `depth[LCA]`.
+- If u is an ancestor of v, `LCA(u,v)=u`.
+- `LCA(root,v)=root`.
+- `depth[LCA(u,v)]≤min(depth[u],depth[v])`.
+- `distanceEdges(u,v)=distanceEdges(v,u)`, and `distanceEdges(u,u)=0`.
+- `kthAncestor(v,0)=v`.
+- `kthAncestor(v,depth[v])=root`.
+- `kthAncestor(v,depth[v]+1)=-1`.
+- `kthOnPath(u,v,0)=u`.
+- `kthOnPath(u,v,distanceEdges(u,v))=v`.
+- `lcaWithRoot(u,v,r)` equals the LCA computed by **actually preprocessing the tree again under root r**.
 
-### Các cây kiểm thử
+### Test Trees
 
-| Cấu trúc | Kết quả quan trọng |
+| Shape | Key Verification |
 | --- | --- |
-| Cây một đỉnh | LCA(0,0)=0 |
-| Cây hình sao | Hai lá khác nhau có LCA=root |
-| Cây dây xích | LCA(i,j) theo root đầu chuỗi là đỉnh gần root hơn |
-| Cây cân bằng | Có LCA tại nhiều độ sâu |
-| Hai đỉnh ở cùng nhánh | Một đỉnh có thể là ancestor của đỉnh kia |
-| Hai nhánh khác nhau | LCA ở điểm tách nhánh |
-| Một nhánh sâu, một nhánh nông | Kiểm căn chỉnh depth |
-| Đổi root thành lá | LCA có thể đổi |
-| Có self-loop | Không phải tree |
-| n-1 cạnh nhưng có chu trình | Không phải tree |
-| Có đỉnh cô lập trong graph n>1 | Không phải một tree |
-| steps âm hoặc id ngoài miền | Báo lỗi hoặc trả theo hợp đồng |
+| Single-vertex tree | `LCA(0,0)=0` |
+| Star tree | Two distinct leaves have `LCA=root` |
+| Path tree | `LCA(i,j)` with endpoint root is the vertex closer to root |
+| Balanced tree | LCAs appear at multiple depths |
+| Two vertices in same branch | One can be ancestor of the other |
+| Two different branches | LCA is at the branching vertex |
+| One deep branch, one shallow branch | Tests depth alignment |
+| Reroot to a leaf | LCA can change |
+| Self-loop | Not a tree |
+| n−1 edges with a cycle | Not a tree |
+| Isolated vertex with n>1 | Not a single tree |
+| Negative steps or out-of-range ID | Throws error or follows contract |
 
-### Sinh cây ngẫu nhiên
+### Random Tree Generation
 
-Có thể sinh một cây hợp lệ bằng cách với mỗi v từ 1 đến n-1, nối v với một đỉnh ngẫu nhiên thuộc [0,v-1]. Mỗi đỉnh mới chỉ có một cạnh về phần đã dựng, nên kết quả liên thông và không chu trình.
+You can generate a valid tree by connecting each v from 1 to `n-1` to a random vertex in `[0,v-1]`. Each new vertex gets one edge to the already-built part, guaranteeing connectivity and acyclicity.
 
-Sau đó:
+Then:
 
-1. Trộn thứ tự edges, hoán đổi endpoint vì cạnh vô hướng.
-2. Chọn root ngẫu nhiên, dựng up.
-3. So LCA mọi cặp với lcaNaive.
-4. Kiểm kthAncestor bằng vòng lặp parent k lần.
-5. Kiểm kthOnPath bằng cách dựng đường u→LCA→v thật sự trên cây nhỏ.
-6. Chọn root mới r rồi so công thức ba LCA với một oracle có parent/depth theo r.
-7. Thử cây dây xích n lớn để bảo đảm BFS lặp không gây StackOverflowError.
+1. Shuffle edge order and swap endpoints since edges are undirected.
+2. Pick a random root and build `up`.
+3. Compare LCA of all pairs against `lcaNaive`.
+4. Check `kthAncestor` with a k-step parent loop.
+5. Check `kthOnPath` by explicitly building the `u→LCA→v` path on small trees.
+6. Pick a new root r and compare the three-LCA formula against an oracle with `parent/depth` rooted at r.
+7. Test a large-n path tree to ensure iterative BFS avoids `StackOverflowError`.
 
-### Kiểm thử thay nhãn
+### Relabeling Test
 
-Đổi tên các đỉnh qua một hoán vị, đổi endpoints và root theo hoán vị đó. Sau khi map output về nhãn ban đầu, LCA và khoảng cách phải giữ đúng quan hệ cấu trúc, dù id số đã đổi.
+Relabel vertices via a permutation, transforming endpoints and root accordingly. After mapping outputs back to the original labels, LCAs and distances must preserve exact structural relationships even though numeric IDs changed.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-1. Tự dựng parent/depth cho cây 13 đỉnh. Tính LCA(8,9), LCA(8,10), LCA(10,12), LCA(12,11).
-2. Dựng up[0], up[1], up[2] cho mọi đỉnh. Giải thích up[2][12]=0 bằng hai lần nhảy 2 cạnh.
-3. Mô phỏng từng bước LCA(8,12): căn chỉnh depth rồi kiểm các mức k giảm dần.
-4. Chạy lcaNaive và binary lifting trên cây dây xích dài. So chi phí một truy vấn xa.
-5. Viết hàm isAncestor(a,v) dựa trên kthAncestor(v,depth[v]-depth[a]) khi depth[a]≤depth[v].
-6. Viết distanceEdges(u,v) dùng LCA. Kiểm distanceEdges(8,12)=7.
-7. Viết kthOnPath với k bắt đầu từ 0; kiểm k=0,k=L và giá trị ngoài miền.
-8. Đổi gốc cây mẫu thành 7, tự xây parent mới và kiểm LCA(8,12)=7.
-9. Đổi gốc truy vấn thành 5 và tính LCA(8,10) không xây lại up.
-10. Gán trọng số có cả số âm lên cây, tính prefixWeight và pathWeight. Phân biệt đường đơn với shortest walk.
-11. Vẽ Euler Tour (2n-1 phần tử) của một cây nhỏ, tính first[v] và RMQ cho LCA.
-12. Cài forest LCA thêm componentId; khi hai đỉnh thuộc hai cây khác nhau, trả -1.
-13. Dùng DSU kiểm một input n-1 cạnh nhưng có self-loop hoặc cạnh song song.
-14. Cài Tarjan offline LCA cho danh sách query cố định; so với binary lifting.
-15. Sinh nhiều cây ngẫu nhiên nhỏ và so mọi query LCA với oracle đi từng cha.
-16. Với cây dây xích 100000 đỉnh root=0, chứng minh LCA(i,j)=min(i,j).
-17. Cài Sparse Table trên Euler Tour và đo thời gian khi có rất nhiều query cố định.
-18. Với DAG có nhiều cha, cho ví dụ chứng minh LCA của một DFS tree không phản ánh toàn graph.
-19. Ước lượng bộ nhớ up khi n=1000000, LOG=20; đề xuất lựa chọn khác nếu thiếu heap.
-20. Đổi nhãn đỉnh bằng hoán vị rồi ánh xạ LCA về nhãn ban đầu, xác minh kết quả bất biến về cấu trúc.
+1. Build `parent/depth` by hand for the 13-vertex tree. Compute `LCA(8,9)`, `LCA(8,10)`, `LCA(10,12)`, `LCA(12,11)`.
+2. Build `up[0]`, `up[1]`, `up[2]` for all vertices. Explain `up[2][12]=0` as two 2-edge jumps.
+3. Trace `LCA(8,12)` step by step: align depths, then check decreasing k levels.
+4. Run `lcaNaive` and binary lifting on a long path tree. Compare the cost of a distant query.
+5. Write `isAncestor(a,v)` using `kthAncestor(v,depth[v]-depth[a])` when `depth[a]≤depth[v]`.
+6. Write `distanceEdges(u,v)` using LCA. Verify `distanceEdges(8,12)=7`.
+7. Write `kthOnPath` with 0-based k; test k=0, k=L, and out-of-range values.
+8. Reroot the sample tree at 7, construct the new parents by hand, and verify `LCA(8,12)=7`.
+9. Reroot query to 5 and compute `LCA(8,10)` without rebuilding `up`.
+10. Assign both positive and negative edge weights to a tree, and compute `prefixWeight` and `pathWeight`. Distinguish simple paths from shortest walks.
+11. Draw the Euler Tour (2n−1 elements) of a small tree, compute `first[v]`, and use RMQ for LCA.
+12. Implement forest LCA with `componentId`; return `-1` when two vertices belong to different trees.
+13. Use DSU to validate an input with n−1 edges that contains a self-loop or parallel edge.
+14. Implement Tarjan offline LCA for a fixed list of queries; compare with binary lifting.
+15. Generate many small random trees and compare all LCA queries against the step-by-step parent oracle.
+16. On an n=100000 path tree rooted at 0, prove `LCA(i,j)=min(i,j)`.
+17. Implement Sparse Table on Euler Tour and measure query time when many static queries are issued.
+18. For a DAG with multiple parents, give an example proving the LCA of one DFS tree does not reflect the full graph.
+19. Estimate the memory of `up` when n=1000000 and LOG=20; suggest alternatives if heap space is tight.
+20. Relabel vertices with a permutation and map LCAs back to original labels to verify structural invariance.
 
-## 19. Tổng kết và checklist áp dụng
+## 19. Summary and Application Checklist
 
-Khi gặp bài LCA:
+When facing an LCA problem:
 
-- Input có thật là **một cây có gốc** không? Xác thực n, edges, root và chu trình.
-- Có phải **forest** không? Hai đỉnh khác cây không có LCA chung thật sự.
-- Quy ước tổ tiên gồm chính đỉnh? Depth(root)=0 hay 1?
-- Số query nhiều không? Ít query có thể đi cha; nhiều query dùng binary lifting.
-- Bảng up[k][v] có đủ mức và gán -1 khi tổ tiên không tồn tại?
-- Đã căn chỉnh depth trước, rồi nâng đồng thời từ bit lớn xuống bit nhỏ **chỉ khi tổ tiên khác nhau**?
-- Nếu u==v sau căn chỉnh, đã trả ngay u?
-- Khoảng cách có dùng LCA thay vì chỉ lấy chênh lệch độ sâu?
-- K-th vertex trên path có thống nhất k bắt đầu từ 0?
-- Truy vấn đổi root đã dùng deepest của ba LCA theo root tiền xử lý?
-- Có trọng số thì tính tổng đường đơn bằng prefixWeight; kiểm overflow nếu cần.
-- Đã kiểm n=1, self-loop, edge sai, tree dây xích, cây hình sao, queries out-of-range?
-- Đã đối chứng với lcaNaive và các bất biến trên cây nhỏ?
+- Is the input truly **a rooted tree**? Validate n, edges, root, and cycles.
+- Could it be a **forest**? Two vertices in different trees have no true common ancestor.
+- Does the convention treat a vertex as an ancestor of itself? Is `depth(root)=0` or `1`?
+- Are there many queries? Few queries can walk parents; many queries use binary lifting.
+- Does `up[k][v]` have enough levels and store `-1` when an ancestor does not exist?
+- Did you align depths first, then lift simultaneously from highest bit to lowest **only when ancestors differ**?
+- If `u==v` after alignment, did you return u immediately?
+- Does distance use LCA rather than just the depth difference?
+- Is the k-th vertex on a path consistently 0-based?
+- Does a rerooted query take the deepest of the three LCAs under the preprocessed root?
+- For weighted edges, compute simple-path sums via `prefixWeight`; check overflow if needed.
+- Did you test n=1, self-loops, bad edges, path trees, star trees, and out-of-range queries?
+- Did you cross-check against `lcaNaive` and tree invariants on small trees?
 
-**Kết luận:** LCA là **tổ tiên chung sâu nhất của hai đỉnh trong một cây có gốc**. Binary lifting lưu trước tổ tiên theo các bước nhảy 1,2,4,8,... cạnh; sau tiền xử lý **O(n log n)**, mỗi truy vấn LCA hoặc tổ tiên thứ k chạy **O(log n)**. Kết hợp LCA với depth, ta tính được khoảng cách, đỉnh thứ k trên đường đi và truy vấn đổi gốc nhanh chóng. Tính đúng phụ thuộc việc input thật sự là cây và mọi quy ước root/parent/depth được dùng nhất quán.
+**Conclusion:** LCA is the **deepest common ancestor of two vertices in a rooted tree**. Binary lifting precomputes ancestors at distances 1,2,4,8,... edges; after **O(n log n)** preprocessing, each LCA or k-th ancestor query runs in **O(log n)**. Combining LCA with depth lets you compute distances, the k-th vertex on a path, and rerooted queries quickly. Correctness relies on the input truly being a tree and using all root/parent/depth conventions consistently.

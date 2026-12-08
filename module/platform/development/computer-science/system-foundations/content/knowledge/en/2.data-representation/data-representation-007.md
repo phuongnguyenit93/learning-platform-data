@@ -1,33 +1,33 @@
-# Giá trị đặc biệt: số dưới chuẩn, vô cực, NaN và số không có dấu
+# Special Values: Subnormal Numbers, Infinity, NaN, and Signed Zero
 
-Số dấu phẩy động không chỉ biểu diễn các giá trị hữu hạn như 1,25 hoặc -42. IEEE 754 còn định nghĩa những giá trị đặc biệt để mô tả vùng rất gần 0, kết quả vượt miền hữu hạn, phép toán không có kết quả số hợp lệ và dấu của số 0. Các giá trị này gồm **số dưới chuẩn (subnormal)**, **vô cực (infinity)**, **NaN (Not a Number)** và **signed zero (+0, -0)**.
+Floating-point numbers do not only represent finite values like 1.25 or -42. IEEE 754 also defines special values to describe the region very close to 0, results exceeding the finite range, operations without a valid numeric result, and the sign of zero. These values include **subnormal numbers**, **infinity**, **NaN (Not a Number)**, and **signed zero (+0, -0)**.
 
-Những giá trị đặc biệt không phải dữ liệu hỏng. Chúng là một phần của mô hình số học floating-point. Một số dưới chuẩn giúp biểu diễn các giá trị nhỏ hơn số chuẩn hóa nhỏ nhất; infinity biểu diễn kết quả vượt miền hữu hạn hoặc một số phép chia cho zero; NaN đánh dấu kết quả không xác định theo số học thực; signed zero giữ lại thông tin dấu có thể ảnh hưởng một số phép toán.
+These special values are not corrupted data. They are an integral part of the floating-point arithmetic model. Subnormal numbers help represent values smaller than the smallest normal number; infinity represents results exceeding the finite range or certain divisions by zero; NaN marks undefined results in real arithmetic; signed zero preserves sign information that can affect certain operations.
 
-Trong module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, bài học này đi sâu vào ý nghĩa bit pattern, hành vi số học và cách xử lý các giá trị đặc biệt trong chương trình. Ta sẽ phân biệt underflow với zero, hiểu NaN trong so sánh và truyền lan, xử lý infinity an toàn, quan sát signed zero và thiết kế API/serialization không làm mất thông tin.
+In the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, this lesson delves into bit pattern meanings, arithmetic behavior, and handling special values in programs. We will distinguish underflow from zero, understand NaN in comparisons and propagation, handle infinity safely, observe signed zero, and design APIs/serialization that do not lose information.
 
-## 1. Các mẫu bit đặc biệt trong IEEE 754
+## 1. Special Bit Patterns in IEEE 754
 
-Một số IEEE 754 binary32 có 32 bit: 1 bit dấu, 8 bit exponent và 23 bit fraction. Binary64 có 64 bit: 1 bit dấu, 11 bit exponent và 52 bit fraction. Exponent field không chỉ mã hóa số mũ của số chuẩn hóa; các giá trị biên của nó còn dành cho zero, subnormal, infinity và NaN.
+An IEEE 754 binary32 number has 32 bits: 1 sign bit, 8 exponent bits, and 23 fraction bits. Binary64 has 64 bits: 1 sign bit, 11 exponent bits, and 52 fraction bits. The exponent field does not only encode the exponent of normal numbers; its boundary values are reserved for zero, subnormals, infinity, and NaN.
 
-Với binary32:
+For binary32:
 
-| Exponent field | Fraction field | Ý nghĩa |
+| Exponent field | Fraction field | Meaning |
 |---|---|---|
-| Toàn bit 0 | Toàn bit 0 | +0 hoặc -0 tùy sign bit |
-| Toàn bit 0 | Khác 0 | Số subnormal |
-| Từ 1 đến 254 | Bất kỳ | Số normal |
-| Toàn bit 1 | Toàn bit 0 | +infinity hoặc -infinity |
-| Toàn bit 1 | Khác 0 | NaN |
+| All 0 bits | All 0 bits | +0 or -0 depending on sign bit |
+| All 0 bits | Nonzero | Subnormal number |
+| 1 through 254 | Any | Normal number |
+| All 1 bits | All 0 bits | +infinity or -infinity |
+| All 1 bits | Nonzero | NaN |
 
-Với binary64, cách phân loại giống hệt nhưng exponent field toàn bit 1 là 2047; các exponent từ 1 đến 2046 dành cho số normal.
+For binary64, the classification is identical except the all-1s exponent field is 2047; exponents from 1 through 2046 are for normal numbers.
 
 ~~~text
 Binary32
 +---+----------+-----------------------+
 | s | exponent | fraction              |
 +---+----------+-----------------------+
- 1 bit   8 bit        23 bit
+ 1 bit   8 bits       23 bits
 
 Special encodings:
 E = 0, F = 0       -> signed zero
@@ -37,63 +37,63 @@ E = 255, F = 0     -> signed infinity
 E = 255, F != 0    -> NaN
 ~~~
 
-Bit pattern được giải mã theo quy tắc của định dạng. Byte order trong RAM là vấn đề endian riêng: cùng một giá trị IEEE 754 có thể nằm trong bộ nhớ theo thứ tự byte khác nhau trên các nền tảng khác nhau.
+Bit patterns are decoded according to format rules. Byte order in RAM is a separate endianness concern: the same IEEE 754 value may reside in memory in different byte orders across different platforms.
 
-## 2. Số dưới chuẩn (subnormal) giải quyết vấn đề gì?
+## 2. What Problem Do Subnormal Numbers Solve?
 
-Với số normal, significand có bit 1 ngầm định ở trước dấu phẩy nhị phân. Điều này tạo độ chính xác tương đối gần như cố định trong một khoảng exponent. Nhưng khi kết quả tiến đến 0, exponent không thể giảm vô hạn. Nếu chỉ có normal numbers, giá trị sẽ nhảy từ số normal nhỏ nhất xuống thẳng zero, tạo một khoảng trống lớn gần 0.
+For normal numbers, the significand has an implicit leading 1 bit before the binary point. This yields nearly constant relative precision within a given exponent interval. However, as results approach 0, the exponent cannot decrease indefinitely. If only normal numbers existed, values would jump directly from the smallest normal number down to zero, leaving a large gap near 0.
 
-IEEE 754 dùng **subnormal numbers** để lấp dần khoảng trống đó. Với subnormal, exponent field bằng 0 và bit 1 ngầm định không còn tồn tại; significand bắt đầu bằng 0. Nhờ vậy có thể biểu diễn các giá trị nhỏ hơn số normal dương nhỏ nhất.
+IEEE 754 uses **subnormal numbers** to gradually fill that gap. For subnormals, the exponent field is 0 and the implicit leading 1 bit no longer exists; the significand begins with 0. This allows representing values smaller than the smallest positive normal number.
 
-Subnormal còn được gọi là denormal trong một số tài liệu cũ. Thuật ngữ hiện đại của IEEE 754 là subnormal.
+Subnormals are also called denormals in older documentation. The modern IEEE 754 term is subnormal.
 
-## 3. Công thức và miền giá trị subnormal
+## 3. Subnormal Formula and Value Range
 
-Với định dạng binary có \(p\) bit precision và exponent bias \(b\), khi exponent field bằng 0 và fraction khác 0, giá trị là:
+For a binary format with \(p\) bits of precision and exponent bias \(b\), when the exponent field is 0 and the fraction is nonzero, the value is:
 
 \[
 x=(-1)^s \times (0.F)_2 \times 2^{1-b}
 \]
 
-Trong đó \(F\) là fraction field được xem như một phân số nhị phân. Với binary32, có 23 bit fraction và bias 127:
+where \(F\) is the fraction field treated as a binary fraction. For binary32, with 23 fraction bits and bias 127:
 
 \[
 x=(-1)^s \times F \times 2^{-149}
 \]
 
-Với binary64, có 52 bit fraction và bias 1023:
+For binary64, with 52 fraction bits and bias 1023:
 
 \[
 x=(-1)^s \times F \times 2^{-1074}
 \]
 
-Ở hai công thức rút gọn trên, F được hiểu là giá trị nguyên không dấu của trường fraction.
+In the two simplified formulas above, F is interpreted as the unsigned integer value of the fraction field.
 
-| Đại lượng dương | Binary32 | Binary64 |
+| Positive quantity | Binary32 | Binary64 |
 |---|---:|---:|
-| Số normal nhỏ nhất | \(2^{-126}\) | \(2^{-1022}\) |
-| Số subnormal lớn nhất | \((1-2^{-23})2^{-126}\) | \((1-2^{-52})2^{-1022}\) |
-| Số subnormal nhỏ nhất | \(2^{-149}\) | \(2^{-1074}\) |
-| Khoảng cách giữa các subnormal kề nhau | \(2^{-149}\) | \(2^{-1074}\) |
+| Smallest normal number | \(2^{-126}\) | \(2^{-1022}\) |
+| Largest subnormal number | \((1-2^{-23})2^{-126}\) | \((1-2^{-52})2^{-1022}\) |
+| Smallest subnormal number | \(2^{-149}\) | \(2^{-1074}\) |
+| Spacing between adjacent subnormals | \(2^{-149}\) | \(2^{-1074}\) |
 
-Subnormal dương lớn nhất nằm ngay dưới số normal dương nhỏ nhất. Hiệu giữa hai giá trị đó đúng bằng một bước subnormal. Vì thế, vùng gần 0 có các bước cách đều nhau về trị tuyệt đối.
+The largest positive subnormal lies immediately below the smallest positive normal number. The difference between those two values is exactly one subnormal step. Consequently, the region near 0 has uniformly spaced steps in absolute magnitude.
 
-### Ví dụ bit pattern binary32
+### Binary32 Bit Pattern Examples
 
-Với binary32:
+For binary32:
 
-- Số normal dương nhỏ nhất có exponent field bằng 1 và fraction bằng 0.
-- Số subnormal dương lớn nhất có exponent field bằng 0 và fraction toàn bit 1.
-- Số subnormal dương nhỏ nhất có exponent field bằng 0 và fraction chỉ có bit thấp nhất bằng 1.
-- Zero có cả exponent và fraction bằng 0.
+- The smallest positive normal number has exponent field 1 and fraction 0.
+- The largest positive subnormal number has exponent field 0 and an all-1s fraction.
+- The smallest positive subnormal number has exponent field 0 and only the lowest fraction bit set to 1.
+- Zero has both exponent and fraction equal to 0.
 
-Điều này cho thấy subnormal tạo một dải giá trị giữa zero và số normal nhỏ nhất, thay vì buộc mọi giá trị nhỏ hơn ngưỡng normal phải trở thành zero ngay lập tức.
+This shows that subnormals create a band of values between zero and the smallest normal number, instead of forcing every value below the normal threshold to become zero immediately.
 
-## 4. Gradual underflow: giảm dần độ lớn trước khi về zero
+## 4. Gradual Underflow: Decreasing Magnitude Gradually Before Zero
 
-**Gradual underflow** là cơ chế cho phép kết quả nhỏ dần từ vùng normal sang vùng subnormal rồi mới về zero. Nó giúp một số thuật toán giữ được thông tin về các giá trị rất nhỏ, đặc biệt khi thực hiện phép trừ hoặc xử lý tín hiệu gần 0.
+**Gradual underflow** is the mechanism allowing results to shrink smoothly from the normal region into the subnormal region before reaching zero. It helps some algorithms retain information about very small values, especially during subtractions or signal processing near 0.
 
-Hình dung các giá trị dương gần 0 theo thứ tự:
+Visualizing positive values near 0 in order:
 
 ~~~text
 0
@@ -106,73 +106,73 @@ Hình dung các giá trị dương gần 0 theo thứ tự:
  |
  +-- min normal
  |
- +-- normal values tăng dần
+ +-- increasing normal values
 ~~~
 
-Khoảng cách giữa các subnormal là hằng số rất nhỏ. Khi chuyển từ subnormal lớn nhất sang normal nhỏ nhất, bước nhảy vẫn bằng một ULP ở vùng subnormal, nên dãy giá trị biểu diễn được liên tục theo khoảng cách.
+The spacing between subnormals is a very small constant. Moving from the largest subnormal to the smallest normal still steps by one ULP of the subnormal region, so the sequence of representable values is uniformly spaced across the boundary.
 
-### Underflow không đồng nghĩa với zero
+### Underflow Does Not Mean Zero
 
-Một phép toán có thể tạo:
+An operation can produce:
 
-- Một kết quả subnormal khác 0.
-- Zero vì kết quả chính xác quá nhỏ và bị làm tròn về 0.
-- Một kết quả subnormal chính xác.
+- A nonzero subnormal result.
+- Zero because the exact result was too small and rounded to 0.
+- An exact subnormal result.
 
-Theo IEEE 754, underflow exception gắn với kết quả quá nhỏ và không chính xác theo quy tắc chuẩn; một kết quả subnormal chính xác không nhất thiết đặt cờ underflow. Cờ underflow có thể được xác định theo cách phát hiện tininess trước hoặc sau rounding, tùy quy tắc triển khai được chuẩn cho phép.
+Under IEEE 754, the underflow exception is tied to results that are tiny and inexact per the standard's rules; an exact subnormal result does not necessarily raise the underflow flag. The underflow flag can be determined using tininess detection before or after rounding, depending on the implementation option permitted by the standard.
 
-Do đó, chỉ nhìn thấy một số rất nhỏ hoặc subnormal không đủ để kết luận phép toán đã phát sinh underflow exception.
+Therefore, merely observing a very small or subnormal number is not sufficient to conclude that an operation raised the underflow exception.
 
-## 5. Vì sao subnormal có thể ảnh hưởng hiệu năng?
+## 5. Why Can Subnormals Affect Performance?
 
-Subnormal làm tăng khả năng biểu diễn gần 0, nhưng việc xử lý chúng có thể phức tạp hơn so với số normal. Trên một số vi kiến trúc cũ hoặc một số đường xử lý, phép toán với subnormal có thể chậm hơn. CPU hiện đại có thể xử lý phần lớn trường hợp bằng phần cứng, nhưng chi phí vẫn phụ thuộc loại phép toán, vector unit và cấu hình.
+Subnormals expand representability near 0, but handling them can be more complex than normal numbers. On some older microarchitectures or specific execution pipelines, operations on subnormals can be slower. Modern CPUs can handle most cases in hardware, though cost still depends on operation type, vector unit, and configuration.
 
-Một số nền tảng có chế độ:
+Some platforms offer modes:
 
-- **FTZ (Flush To Zero):** kết quả subnormal được chuyển thành signed zero trong một số phép toán.
-- **DAZ (Denormals Are Zero):** đầu vào subnormal được xem như zero trong một số phép toán.
+- **FTZ (Flush To Zero):** subnormal results are converted to signed zero in certain operations.
+- **DAZ (Denormals Are Zero):** subnormal inputs are treated as zero in certain operations.
 
-FTZ và DAZ có thể tăng tốc một số workload số học, nhưng thay đổi kết quả và tính liên tục gần 0. Chúng không phải hành vi mặc định đồng nhất của mọi chương trình hoặc CPU. Không nên bật chúng nếu thuật toán phụ thuộc vào gradual underflow mà chưa đánh giá sai số.
+FTZ and DAZ can speed up certain numerical workloads, but they alter results and continuity near 0. They are not uniform default behaviors across all programs or CPUs. Do not enable them if an algorithm relies on gradual underflow without evaluating the error impact.
 
-### Khi nào cần quan tâm?
+### When Should You Care?
 
-- Mô phỏng vật lý, thuật toán số và xử lý tín hiệu có thể tạo giá trị cực nhỏ.
-- Hệ thống audio có thể gặp subnormal trong các mẫu tín hiệu suy giảm dần về 0.
-- Workload SIMD/vector có thể có chế độ xử lý subnormal riêng.
-- Benchmark có thể thay đổi đáng kể nếu dữ liệu thường xuyên nằm trong vùng subnormal.
+- Physics simulations, numerical algorithms, and signal processing can generate tiny values.
+- Audio systems can encounter subnormals in decaying signal samples approaching 0.
+- SIMD/vector workloads may have separate subnormal handling modes.
+- Benchmarks can change significantly if data frequently lands in the subnormal region.
 
-Nếu hiệu năng bất thường ở vùng gần 0, hãy đo với dữ liệu đại diện, kiểm tra rounding/flush mode và so sánh độ chính xác trước khi thay đổi chế độ phần cứng.
+If performance degrades unexpectedly near 0, benchmark with representative data, inspect rounding/flush modes, and compare accuracy before changing hardware modes.
 
-## 6. Số không có dấu (signed zero)
+## 6. Signed Zero
 
-IEEE 754 có hai mẫu zero:
+IEEE 754 has two zero patterns:
 
-- **+0:** sign bit bằng 0, exponent và fraction bằng 0.
-- **-0:** sign bit bằng 1, exponent và fraction bằng 0.
+- **+0:** sign bit 0, exponent and fraction equal to 0.
+- **-0:** sign bit 1, exponent and fraction equal to 0.
 
-Hai zero có cùng giá trị số học trong các phép so sánh thông thường:
+Both zeros have the same numeric value in ordinary comparisons:
 
 \[
 +0 = -0
 \]
 
-Vì vậy, biểu thức so sánh +0.0 với -0.0 trả về true trong các ngôn ngữ có semantics IEEE thông dụng. Tuy nhiên, bit pattern của chúng khác nhau và dấu có thể ảnh hưởng một số phép toán.
+Therefore, comparing +0.0 with -0.0 returns true in languages following standard IEEE semantics. However, their bit patterns differ and the sign can affect certain operations.
 
-### Dấu zero được tạo ra như thế nào?
+### How Is Zero's Sign Produced?
 
-Signed zero có thể xuất hiện từ:
+Signed zero can arise from:
 
-- Literal âm zero, ví dụ -0.0.
-- Underflow khi kết quả âm rất nhỏ được làm tròn về zero.
-- Phép nhân hoặc chia có kết quả bằng zero với dấu được xác định theo dấu các toán hạng.
-- Các phép toán làm tròn hướng có thể chọn signed zero tương ứng.
-- Hàm toán học giữ dấu của đầu vào hoặc giới hạn một phía.
+- A negative zero literal, e.g., -0.0.
+- Underflow when a tiny negative result rounds to zero.
+- Multiplication or division yielding zero with sign determined by the operand signs.
+- Directed rounding operations selecting the corresponding signed zero.
+- Math functions preserving input sign or one-sided limits.
 
-Giữ lại dấu giúp biểu diễn thông tin về hướng tiếp cận zero từ phía dương hay phía âm trong một số bài toán.
+Retaining the sign preserves information about whether zero was approached from the positive or negative side in certain problems.
 
-## 7. Signed zero và phép chia
+## 7. Signed Zero and Division
 
-Một khác biệt dễ quan sát nhất là phép lấy nghịch đảo:
+One of the most observable differences is taking the reciprocal:
 
 \[
 \frac{1}{+0}=+\infty
@@ -182,15 +182,15 @@ Một khác biệt dễ quan sát nhất là phép lấy nghịch đảo:
 \frac{1}{-0}=-\infty
 \]
 
-Trong chế độ IEEE mặc định không trap, phép chia này tạo infinity có dấu và đặt cờ divide-by-zero. Hai zero so sánh bằng nhau, nhưng kết quả nghịch đảo của chúng khác nhau.
+In default non-trapping IEEE mode, this division produces signed infinity and sets the divide-by-zero flag. Both zeros compare equal, yet their reciprocals differ.
 
-Điều này có ý nghĩa với các hàm toán học và thuật toán sử dụng giới hạn một phía. Ví dụ, hàm lượng giác hoặc hàm phức có thể dùng dấu zero để xác định phía mà một điểm trên nhánh cắt được tiếp cận.
+This matters for mathematical functions and algorithms using one-sided limits. For example, trigonometric or complex functions can use zero's sign to determine which side of a branch cut a point approaches from.
 
-### Signed zero trong phép nhân và chia
+### Signed Zero in Multiplication and Division
 
-Với phép nhân hoặc chia có toán hạng hữu hạn, dấu kết quả thường được xác định theo XOR dấu của các toán hạng. Ví dụ:
+For multiplication or division with finite operands, the result sign is typically determined by XORing the signs of the operands. Examples:
 
-| Phép toán | Kết quả |
+| Operation | Result |
 |---|---|
 | \((-0)\times 2\) | \(-0\) |
 | \((-0)\times(-2)\) | \(+0\) |
@@ -198,142 +198,142 @@ Với phép nhân hoặc chia có toán hạng hữu hạn, dấu kết quả th
 | \((-0)/(-2)\) | \(+0\) |
 | \(0/(-2)\) | \(-0\) |
 
-Các quy tắc này hữu ích khi cần giữ dấu của một kết quả suy giảm về 0. Khi có infinity, NaN hoặc ngoại lệ, cần áp dụng quy tắc IEEE cho đúng phép toán thay vì chỉ suy luận từ dấu đơn giản.
+These rules are useful when preserving the sign of a result decaying toward 0. When infinity, NaN, or exceptions are involved, apply the IEEE rule for the specific operation rather than simple sign-only reasoning.
 
-## 8. Khi nào dấu của zero quan trọng?
+## 8. When Does Zero's Sign Matter?
 
-Trong nhiều ứng dụng, +0 và -0 có thể được xem như nhau. Nhưng xóa dấu một cách tùy tiện có thể làm thay đổi hành vi:
+In many applications, +0 and -0 can be treated identically. However, stripping the sign arbitrarily can change behavior:
 
-- Nghịch đảo zero tạo infinity có dấu khác nhau.
-- atan2() có thể dùng dấu của zero để phân biệt góc ở hai phía trục.
-- Hàm toán học phức có thể dùng signed zero để chọn nhánh của kết quả.
-- Phép làm tròn và underflow có thể giữ hướng của kết quả.
-- Debug hoặc serialization ở mức bit cần phân biệt hai mẫu zero.
+- Taking the reciprocal of zero yields infinities of opposite signs.
+- atan2() can use zero's sign to distinguish angles on either side of an axis.
+- Complex math functions can use signed zero to select the result branch.
+- Rounding and underflow can preserve the direction of a result.
+- Bit-level debugging or serialization needs to distinguish the two zero patterns.
 
-Không nên dùng phép so sánh với 0.0 để kiểm tra dấu. Trong C/C++, có thể dùng signbit(x); trong các ngôn ngữ khác có API tương đương.
+Do not use comparison against 0.0 to check the sign. In C/C++, use signbit(x); other languages provide equivalent APIs.
 
-### So sánh và thứ tự
+### Comparison and Ordering
 
-Các phép so sánh số thông thường xem +0 và -0 là bằng nhau. Nếu cần thứ tự phân biệt chúng, phải dùng API so sánh theo total order hoặc so sánh bit pattern theo một quy tắc được định nghĩa rõ. Không nên tự giả định thứ tự bit là thứ tự số học.
+Ordinary numeric comparisons treat +0 and -0 as equal. If you need an ordering that distinguishes them, use a total-order comparison API or compare bit patterns under a clearly defined rule. Never assume raw bit order matches numerical order.
 
-## 9. Vô cực dương và vô cực âm
+## 9. Positive Infinity and Negative Infinity
 
-IEEE 754 biểu diễn hai giá trị infinity:
+IEEE 754 represents two infinity values:
 
-- \(+\infty\): sign bit 0, exponent toàn bit 1, fraction bằng 0.
-- \(-\infty\): sign bit 1, exponent toàn bit 1, fraction bằng 0.
+- \(+\infty\): sign bit 0, exponent all 1s, fraction 0.
+- \(-\infty\): sign bit 1, exponent all 1s, fraction 0.
 
-Infinity không phải một số hữu hạn cực lớn. Nó là giá trị đặc biệt nằm ngoài miền finite values và tuân theo các quy tắc số học riêng.
+Infinity is not simply a huge finite number. It is a special value outside the finite value range and follows its own arithmetic rules.
 
-Infinity thường xuất hiện khi:
+Infinity typically occurs when:
 
-- Một phép toán hữu hạn overflow theo rounding mode.
-- Một số hữu hạn khác 0 chia cho signed zero trong chế độ mặc định.
-- Chương trình nhận infinity từ input, thư viện hoặc dữ liệu tính toán trước đó.
+- A finite operation overflows according to the rounding mode.
+- A nonzero finite number is divided by signed zero in default mode.
+- The program receives infinity from input, a library, or earlier computed data.
 
-Không phải mọi kết quả rất lớn đều là infinity. Nếu kết quả vẫn nằm trong miền hữu hạn, nó được biểu diễn bằng một số normal hoặc có thể đã bị làm tròn.
+Not every very large result is infinity. If the result still fits within the finite range, it is represented as a normal number or may have been rounded.
 
-## 10. Các phép toán thường gặp với infinity
+## 10. Common Operations with Infinity
 
-Bảng dưới đây mô tả một số quy tắc số học IEEE 754 thường gặp trong chế độ mặc định:
+The table below describes common IEEE 754 arithmetic rules in default mode:
 
-| Phép toán | Kết quả |
+| Operation | Result |
 |---|---|
-| \(+\infty +\) số hữu hạn | \(+\infty\) |
-| \(-\infty +\) số hữu hạn | \(-\infty\) |
+| \(+\infty +\) finite number | \(+\infty\) |
+| \(-\infty +\) finite number | \(-\infty\) |
 | \(+\infty + -\infty\) | NaN, invalid operation |
-| \(+\infty \times\) số hữu hạn dương khác 0 | \(+\infty\) |
-| \(+\infty \times\) số hữu hạn âm | \(-\infty\) |
+| \(+\infty \times\) positive nonzero finite | \(+\infty\) |
+| \(+\infty \times\) negative finite | \(-\infty\) |
 | \(\infty \times 0\) | NaN, invalid operation |
 | \(\infty / \infty\) | NaN, invalid operation |
-| Số hữu hạn khác 0 chia cho infinity | Signed zero |
-| Infinity chia cho số hữu hạn khác 0 | Infinity có dấu phù hợp |
+| Nonzero finite divided by infinity | Signed zero |
+| Infinity divided by nonzero finite | Infinity with appropriate sign |
 | \(+\infty - +\infty\) | NaN, invalid operation |
 
-Các biểu thức có dấu âm cần xét dấu của từng toán hạng. Ví dụ, \(-\infty \times -2 = +\infty\), còn \(-\infty \times 0\) vẫn là invalid và tạo NaN.
+Expressions with negative signs require checking each operand's sign. For example, \(-\infty \times -2 = +\infty\), whereas \(-\infty \times 0\) remains invalid and produces NaN.
 
-### Infinity trong so sánh
+### Infinity in Comparisons
 
-Với các số không phải NaN:
+For non-NaN numbers:
 
-- \(+\infty\) lớn hơn mọi số hữu hạn.
-- \(-\infty\) nhỏ hơn mọi số hữu hạn.
-- \(+\infty = +\infty\) và \(-\infty = -\infty\).
+- \(+\infty\) is greater than every finite number.
+- \(-\infty\) is less than every finite number.
+- \(+\infty = +\infty\) and \(-\infty = -\infty\).
 - \(+\infty > -\infty\).
 
-Infinity hữu ích để biểu diễn giới hạn hoặc trạng thái chưa bị chặn, nhưng nó có thể lan truyền qua nhiều phép tính và làm kết quả cuối cùng mất ý nghĩa nếu không được kiểm tra.
+Infinity is useful for representing bounds or unbounded states, yet it can propagate across many computations and render the final result meaningless if left unchecked.
 
-## 11. Overflow và infinity không phải cùng một khái niệm
+## 11. Overflow and Infinity Are Not the Same Concept
 
-**Overflow** là ngoại lệ xảy ra khi kết quả chính xác có độ lớn vượt miền finite của định dạng. **Infinity** là một giá trị có thể được trả về khi xử lý overflow theo rounding mode phù hợp.
+**Overflow** is the exception occurring when an exact result exceeds the format's finite range in magnitude. **Infinity** is one value that may be returned when handling overflow under an appropriate rounding mode.
 
-Trong round-to-nearest, overflow thường tạo infinity có dấu và đặt cờ overflow cùng inexact. Với rounding hướng về 0, kết quả có thể là số hữu hạn lớn nhất cùng dấu thay vì infinity. Với rounding hướng dương hoặc âm, kết quả phụ thuộc dấu và hướng làm tròn.
+In round-to-nearest, overflow usually produces signed infinity and sets the overflow and inexact flags. With rounding toward 0, the result can be the largest finite number of the same sign instead of infinity. With directed rounding toward positive or negative infinity, the result depends on sign and rounding direction.
 
-Vì vậy, không nên kết luận chỉ thấy infinity là chắc chắn có overflow. Infinity cũng có thể được tạo bởi phép chia cho zero hoặc được đọc từ input. Muốn biết overflow có xảy ra trong đoạn tính toán, cần kiểm tra cờ ngoại lệ hoặc kiểm tra các bước trung gian.
+Therefore, do not conclude that seeing infinity definitely means overflow occurred. Infinity can also be produced by division by zero or read from input. To know whether overflow occurred in a computation, inspect the exception flags or check intermediate steps.
 
-## 12. NaN là gì?
+## 12. What Is NaN?
 
-**NaN (Not a Number)** là giá trị đặc biệt biểu diễn kết quả không phải một số thực hợp lệ theo phép toán đang thực hiện. NaN có thể xuất hiện từ:
+**NaN (Not a Number)** is a special value representing a result that is not a valid real number for the operation performed. NaN can arise from:
 
 - \(0/0\).
 - \(\infty-\infty\).
 - \(0\times\infty\).
 - \(\infty/\infty\).
-- Căn bậc hai của số âm trong miền số thực.
-- Một số phép toán toán học không xác định khác.
-- Input hoặc dữ liệu đã chứa NaN.
+- Square root of a negative number in the real domain.
+- Other undefined mathematical operations.
+- Input or data already containing NaN.
 
-NaN không phải zero, infinity hay một số hữu hạn lớn. Nó có semantics riêng cho phép toán và so sánh.
+NaN is not zero, infinity, or a huge finite number. It has distinct semantics for arithmetic and comparisons.
 
-## 13. Quiet NaN và signaling NaN
+## 13. Quiet NaN and Signaling NaN
 
-IEEE 754 phân biệt hai nhóm NaN chính:
+IEEE 754 distinguishes two main NaN categories:
 
-- **Quiet NaN (qNaN):** NaN yên lặng; thường lan truyền qua phép toán mà không tạo invalid exception chỉ vì nó là toán hạng.
-- **Signaling NaN (sNaN):** NaN báo hiệu; khi được dùng trong phép toán số học, nó thường gây invalid operation và được chuyển thành qNaN trong kết quả.
+- **Quiet NaN (qNaN):** silent NaN; typically propagates through operations without raising an invalid exception merely by being an operand.
+- **Signaling NaN (sNaN):** signaling NaN; when used in an arithmetic operation, it typically triggers an invalid operation exception and converts to a qNaN in the result.
 
-Trong các binary interchange formats phổ biến, fraction field khác 0 để biểu diễn NaN. Một bit trong fraction được dùng để phân biệt quiet và signaling theo quy ước của định dạng; quy ước bit cụ thể có thể gắn với kiến trúc/format và cần được kiểm tra khi thao tác trực tiếp với bit pattern.
+In common binary interchange formats, a nonzero fraction field encodes NaN. One bit in the fraction distinguishes quiet vs. signaling according to format convention; exact bit conventions may be tied to architecture/format and must be checked when manipulating raw bit patterns.
 
-### NaN payload
+### NaN Payload
 
-Các bit fraction còn lại có thể mang **payload** để lưu thông tin chẩn đoán hoặc nguồn tạo NaN. Payload không phải chuỗi thông điệp chuẩn hóa dùng chung giữa mọi ngôn ngữ và thư viện.
+The remaining fraction bits can carry a **payload** to store diagnostic info or NaN origin. Payloads are not standardized diagnostic message strings shared across all languages and libraries.
 
-Không nên dựa vào việc payload luôn được giữ nguyên qua phép toán:
+Do not rely on payloads always being preserved across operations:
 
-- Phép toán có thể chọn một trong nhiều NaN đầu vào.
-- Một số phép toán có thể tạo NaN mới với payload do implementation quyết định.
-- Chuyển đổi giữa binary32 và binary64 có thể thay đổi cách lưu payload.
-- Serialization thập phân thông thường thường không bảo toàn payload.
+- An operation may pick one of multiple input NaNs.
+- Some operations may generate a new NaN with an implementation-defined payload.
+- Converting between binary32 and binary64 can alter how payloads are stored.
+- Standard decimal serialization usually does not preserve payloads.
 
-Nếu payload quan trọng với hệ thống chẩn đoán, cần quy định format và API riêng, kiểm thử trên từng nền tảng và không giả định mọi phép toán đều truyền payload theo cùng cách.
+If payloads matter for diagnostics, define a dedicated format and API, test across platforms, and do not assume all operations propagate payloads identically.
 
-## 14. Quy tắc so sánh với NaN
+## 14. Comparison Rules with NaN
 
-NaN có tính chất đặc biệt: nó không bằng chính nó theo các phép so sánh floating-point thông thường.
+NaN has a special property: it does not equal itself under ordinary floating-point comparisons.
 
 \[
-NaN = NaN \quad \text{là false}
+NaN = NaN \quad \text{is false}
 \]
 
 \[
-NaN \ne NaN \quad \text{là true}
+NaN \ne NaN \quad \text{is true}
 \]
 
-Các phép so sánh thứ tự thông thường với NaN đều unordered:
+All ordinary ordering comparisons with NaN are unordered:
 
-- NaN < x là false.
-- NaN > x là false.
-- NaN <= x là false.
-- NaN >= x là false.
-- NaN == x là false, kể cả khi x cũng là NaN.
+- NaN < x is false.
+- NaN > x is false.
+- NaN <= x is false.
+- NaN >= x is false.
+- NaN == x is false, even when x is also NaN.
 
-Với qNaN, các phép so sánh thông thường cho kết quả unordered như trên. Nếu toán hạng là sNaN, phép so sánh có thể đồng thời phát invalid exception theo phép so sánh và implementation đang dùng.
+With qNaN, ordinary comparisons yield unordered results as above. If an operand is sNaN, the comparison may also raise an invalid exception depending on the comparison operation and implementation.
 
-Đây là lý do kiểm tra x == x đôi khi được dùng để phát hiện NaN trong các ngữ cảnh cũ, nhưng cách rõ ràng và an toàn hơn là dùng isnan(x) hoặc API tương đương.
+This is why checking x == x was sometimes used to detect NaN in legacy contexts, though the clearer and safer approach is using isnan(x) or an equivalent API.
 
-### NaN làm thay đổi điều kiện chương trình
+### NaN Alters Program Conditionals
 
-Xét điều kiện:
+Consider the conditional:
 
 ~~~c
 if (measurement > threshold) {
@@ -341,29 +341,29 @@ if (measurement > threshold) {
 }
 ~~~
 
-Nếu measurement là NaN, phép so sánh trả false. Chương trình có thể bỏ qua cảnh báo dù dữ liệu đo đã không hợp lệ. Vì vậy, trước khi dùng giá trị trong logic điều khiển, cần kiểm tra NaN và finite range theo hợp đồng dữ liệu.
+If measurement is NaN, the comparison returns false. The program may skip the alarm even though the sensor data is already invalid. Therefore, before using values in control logic, check for NaN and finite range per the data contract.
 
-## 15. Total ordering và sắp xếp dữ liệu có NaN
+## 15. Total Ordering and Sorting Data Containing NaN
 
-Các phép so sánh <, > và == không tạo thứ tự toàn phần khi có NaN. Điều này ảnh hưởng đến sort, min/max, cây tìm kiếm và cấu trúc dữ liệu yêu cầu comparator có quan hệ thứ tự nhất quán.
+The operators <, >, and == do not form a total order when NaN is present. This affects sorting, min/max, search trees, and data structures requiring a comparator with consistent ordering relations.
 
-IEEE 754 định nghĩa phép totalOrder để sắp thứ tự các giá trị floating-point, bao gồm signed zero và NaN. Đây là thứ tự được quy định cho mục đích cần so sánh toàn phần; nó không giống hoàn toàn phép so sánh số học thông thường.
+IEEE 754 defines totalOrder to order all floating-point values, including signed zero and NaN. This is an ordering defined for purposes needing total comparison; it is not identical to ordinary arithmetic comparisons.
 
-Khi thiết kế API sort:
+When designing a sorting API:
 
-1. Quy định NaN đứng trước hay sau các số hữu hạn.
-2. Quy định các NaN có được xem là tương đương hay phân biệt theo sign/payload.
-3. Quy định +0 và -0 có cùng khóa hay có thứ tự riêng.
-4. Đảm bảo comparator nhất quán và có tính bắc cầu theo hợp đồng của thư viện.
-5. Không dùng trực tiếp toán tử < làm comparator nếu dữ liệu có thể chứa NaN mà chưa xác định chính sách.
+1. Specify whether NaNs sort before or after finite numbers.
+2. Specify whether NaNs are treated as equivalent or distinguished by sign/payload.
+3. Specify whether +0 and -0 share the same sort key or have a distinct order.
+4. Ensure the comparator is consistent and transitive per the library's contract.
+5. Never use the raw < operator directly as a comparator if data may contain NaN without a defined policy.
 
-Một số ngôn ngữ cung cấp hàm compare riêng cho floating-point để tạo thứ tự phù hợp với API. Cần đọc đúng semantics của ngôn ngữ và thư viện đang dùng.
+Some languages provide dedicated floating-point comparison functions to establish an API-safe ordering. Read the exact semantics of the language and library in use.
 
-## 16. NaN propagation: NaN lan truyền qua phép toán
+## 16. NaN Propagation: NaN Propagates Through Operations
 
-Trong nhiều phép toán số học, nếu một toán hạng là qNaN thì kết quả thường là NaN. Cơ chế này giúp lỗi hoặc trạng thái không xác định không âm thầm biến thành một số hữu hạn có vẻ hợp lệ.
+In many arithmetic operations, if an operand is qNaN, the result is typically NaN. This mechanism prevents errors or undefined states from silently turning into seemingly valid finite numbers.
 
-Ví dụ:
+Examples:
 
 \[
 NaN + 1 = NaN
@@ -377,56 +377,56 @@ NaN \times 2 = NaN
 \sqrt{NaN}=NaN
 \]
 
-Nếu một phép toán nhận sNaN, nó thường phát invalid exception và tạo qNaN. Tuy nhiên, khi có nhiều NaN đầu vào, việc chọn payload nào để truyền ra có thể phụ thuộc implementation.
+If an operation receives an sNaN, it usually raises an invalid exception and produces a qNaN. However, when multiple input NaNs are present, which payload gets propagated can be implementation-dependent.
 
-### Không phải mọi hàm min/max đều xử lý NaN giống nhau
+### Not All Min/Max Functions Handle NaN the Same Way
 
-API min/max có thể có semantics khác nhau:
+Min/max APIs can have differing semantics:
 
-- Một số hàm lan truyền NaN nếu bất kỳ toán hạng nào là NaN.
-- C fmin() và fmax() được định nghĩa để trả về toán hạng số nếu chỉ một đối số là NaN; nếu cả hai là NaN thì kết quả là NaN.
-- Các API khác có thể bỏ qua NaN, chọn NaN đầu tiên hoặc dùng total ordering.
+- Some functions propagate NaN if either operand is NaN.
+- C's fmin() and fmax() are defined to return the numeric operand if only one argument is NaN; if both are NaN, the result is NaN.
+- Other APIs may ignore NaN, pick the first NaN, or use total ordering.
 
-Do đó, không nên thay thế một hàm min/max bằng hàm khác chỉ dựa trên tên gọi. Cần kiểm tra hành vi NaN trong tài liệu API.
+Consequently, do not substitute one min/max function for another based solely on name. Check NaN behavior in the API documentation.
 
-## 17. Các ngoại lệ và cờ trạng thái liên quan
+## 17. Related Exceptions and Status Flags
 
-IEEE 754 định nghĩa năm nhóm ngoại lệ số học:
+IEEE 754 defines five arithmetic exception categories:
 
-| Ngoại lệ | Ví dụ | Kết quả thường gặp trong chế độ mặc định |
+| Exception | Example | Common result in default mode |
 |---|---|---|
-| Invalid operation | \(0/0\), \(\infty-\infty\), \(0\times\infty\) | NaN và cờ invalid |
-| Division by zero | Số hữu hạn khác 0 chia cho signed zero | Infinity có dấu và cờ divide-by-zero |
-| Overflow | Kết quả vượt miền finite | Infinity hoặc giá trị cực đại tùy rounding mode; cờ overflow và thường cả inexact |
-| Underflow | Kết quả rất nhỏ và không chính xác | Subnormal hoặc zero; cờ underflow theo quy tắc chuẩn |
-| Inexact | Kết quả chính xác không biểu diễn được | Kết quả làm tròn và cờ inexact |
+| Invalid operation | \(0/0\), \(\infty-\infty\), \(0\times\infty\) | NaN and invalid flag |
+| Division by zero | Nonzero finite divided by signed zero | Signed infinity and divide-by-zero flag |
+| Overflow | Result exceeds finite range | Infinity or max value depending on rounding mode; overflow and usually inexact flags |
+| Underflow | Very small and inexact result | Subnormal or zero; underflow flag per standard rules |
+| Inexact | Exact result not representable | Rounded result and inexact flag |
 
-Trong chế độ mặc định, ngoại lệ thường không dừng chương trình. CPU/runtime trả về giá trị đặc biệt hoặc giá trị đã làm tròn và đặt cờ trạng thái. Một số môi trường cho phép bật trap để chuyển điều khiển khi ngoại lệ xảy ra.
+In default mode, exceptions usually do not halt the program. The CPU/runtime returns a special or rounded value and sets status flags. Some environments allow enabling traps to transfer control when an exception occurs.
 
-### Sticky flags
+### Sticky Flags
 
-Các cờ ngoại lệ thường là sticky: một khi được đặt, chúng giữ trạng thái cho đến khi được xóa tường minh hoặc trạng thái floating-point được khôi phục. Vì vậy, khi đo một đoạn mã:
+Exception flags are typically sticky: once set, they remain set until explicitly cleared or until the floating-point state is restored. Therefore, when measuring a code section:
 
-1. Lưu trạng thái floating-point nếu cần khôi phục.
-2. Xóa các cờ muốn theo dõi.
-3. Chạy đoạn mã.
-4. Đọc cờ.
-5. Khôi phục trạng thái nếu hợp đồng chương trình yêu cầu.
+1. Save floating-point state if restoration is needed.
+2. Clear the flags to be monitored.
+3. Run the code section.
+4. Read the flags.
+5. Restore state if required by program contract.
 
-Nếu không xóa cờ trước khi đo, một ngoại lệ xảy ra trước đó có thể làm kết quả kiểm tra bị hiểu nhầm là do đoạn mã mới.
+Failing to clear flags beforehand can cause an earlier exception to be misattributed to the newly tested code.
 
-## 18. Kiểm tra giá trị đặc biệt trong C
+## 18. Checking Special Values in C
 
-C cung cấp các macro trong math.h để phân loại giá trị:
+C provides macros in math.h to classify values:
 
-- isfinite(x): true nếu x là số hữu hạn.
-- isinf(x): true nếu x là infinity.
-- isnan(x): true nếu x là NaN.
-- isnormal(x): true nếu x là số normal.
-- fpclassify(x): phân loại thành FP_NAN, FP_INFINITE, FP_ZERO, FP_SUBNORMAL hoặc FP_NORMAL.
-- signbit(x): kiểm tra bit dấu, kể cả với zero và NaN.
+- isfinite(x): true if x is a finite number.
+- isinf(x): true if x is infinity.
+- isnan(x): true if x is NaN.
+- isnormal(x): true if x is a normal number.
+- fpclassify(x): classifies into FP_NAN, FP_INFINITE, FP_ZERO, FP_SUBNORMAL, or FP_NORMAL.
+- signbit(x): inspects the sign bit, including for zero and NaN.
 
-Ví dụ:
+Example:
 
 ~~~c
 #include <math.h>
@@ -465,11 +465,11 @@ int main(void) {
 }
 ~~~
 
-Các macro INFINITY và NAN được cung cấp bởi math.h trong môi trường C hỗ trợ. Để tạo một subnormal dương nhỏ nhất theo cách không hard-code bit pattern, có thể dùng nextafter(0.0, 1.0) với kiểu double; kết quả phụ thuộc định dạng floating-point của implementation.
+The macros INFINITY and NAN are provided by math.h in supporting C environments. To generate a smallest positive subnormal without hardcoding bit patterns, you can use nextafter(0.0, 1.0) on double; the result depends on the implementation's floating-point format.
 
-## 19. Quan sát signed zero và subnormal trong C
+## 19. Observing Signed Zero and Subnormals in C
 
-Ví dụ sau minh họa cách phân biệt hai zero và tạo giá trị dương kế tiếp sau zero:
+The following example illustrates distinguishing the two zeros and generating the next positive value after zero:
 
 ~~~c
 #include <math.h>
@@ -491,11 +491,11 @@ int main(void) {
 }
 ~~~
 
-Trên implementation binary64 thông dụng, smallest_positive là số subnormal dương nhỏ nhất. Compiler flags như fast-math có thể cho phép giả định không có NaN, infinity hoặc signed zero; khi cần kiểm tra các semantics này, hãy biên dịch với tùy chọn tuân thủ floating-point phù hợp và tránh tối ưu hóa làm mất giả định IEEE.
+On common binary64 implementations, smallest_positive is the smallest positive subnormal number. Compiler flags such as fast-math may enable assumptions that NaN, infinity, or signed zero do not occur; when testing these semantics, compile with appropriate floating-point conformance flags and avoid optimizations that strip IEEE assumptions.
 
-## 20. Đọc cờ ngoại lệ bằng fenv
+## 20. Reading Exception Flags with fenv
 
-C cung cấp fenv.h để thao tác với floating-point environment. Ví dụ:
+C provides fenv.h to interact with the floating-point environment. Example:
 
 ~~~c
 #include <fenv.h>
@@ -518,23 +518,23 @@ int main(void) {
 }
 ~~~
 
-Đây là ví dụ minh họa; việc compiler tôn trọng floating-point environment phụ thuộc ngôn ngữ, compiler flags và implementation. Từ khóa volatile trong ví dụ giúp hạn chế việc loại bỏ phép tính trong một số trường hợp, nhưng không thay thế cấu hình compiler để hỗ trợ dynamic rounding/exception semantics.
+This is an illustrative example; whether the compiler honors the floating-point environment depends on the language, compiler flags, and implementation. The volatile keyword helps prevent optimizing away the computation in some cases, but does not replace compiler configuration for dynamic rounding/exception semantics.
 
-Không nên bật trap cho mọi ngoại lệ trong ứng dụng lớn mà chưa thiết kế đường xử lý. Trap có thể làm chương trình dừng ở những phép toán hợp lệ theo chế độ mặc định, ví dụ phép chia hữu hạn cho zero được dự kiến tạo infinity.
+Do not enable traps for all exceptions in a large application without designing a handler path. Traps can halt the program on operations that are valid in default mode, such as finite division by zero intended to produce infinity.
 
-## 21. Hành vi trong các ngôn ngữ lập trình
+## 21. Behavior Across Programming Languages
 
-Các ngôn ngữ thường dùng cùng ý tưởng IEEE 754 nhưng API và semantics ở lớp ngôn ngữ có thể khác nhau.
+Languages generally follow the same IEEE 754 ideas, though language-level APIs and semantics can vary.
 
-| Ngôn ngữ | Biểu diễn thường gặp | API kiểm tra |
+| Language | Common representation | Inspection API |
 |---|---|---|
-| C | float/double thường là binary32/binary64 trên nền tảng phổ biến; cần xác minh implementation | isfinite, isinf, isnan, signbit, fpclassify |
-| C++ | float/double thường theo định dạng IEEE binary; hỗ trợ các hàm phân loại từ cmath | std::isfinite, std::isinf, std::isnan, std::signbit, std::fpclassify |
-| Java | float và double theo binary32/binary64 | Float.isNaN, Double.isNaN, isInfinite, isFinite |
-| JavaScript | Number dùng binary64 cho số thông thường | Number.isNaN, Number.isFinite, Object.is |
-| Python | float thường là C double/binary64 trên nền tảng phổ biến | math.isnan, math.isinf, math.isfinite, math.copysign |
+| C | float/double typically binary32/binary64 on common platforms; verify implementation | isfinite, isinf, isnan, signbit, fpclassify |
+| C++ | float/double typically IEEE binary formats; supports cmath classification functions | std::isfinite, std::isinf, std::isnan, std::signbit, std::fpclassify |
+| Java | float and double follow binary32/binary64 | Float.isNaN, Double.isNaN, isInfinite, isFinite |
+| JavaScript | Number uses binary64 for regular numbers | Number.isNaN, Number.isFinite, Object.is |
+| Python | float typically C double/binary64 on common platforms | math.isnan, math.isinf, math.isfinite, math.copysign |
 
-### JavaScript: NaN và signed zero
+### JavaScript: NaN and Signed Zero
 
 ~~~javascript
 Number.isNaN(NaN);          // true
@@ -546,9 +546,9 @@ Object.is(0, -0);           // false
 1 / -0;                     // -Infinity
 ~~~
 
-Number.isNaN() không ép kiểu trước khi kiểm tra, trong khi hàm toàn cục isNaN() có thể chuyển đổi đối số. Object.is() phân biệt +0 và -0, đồng thời xem hai NaN là cùng giá trị theo semantics của API này.
+Number.isNaN() does not coerce its argument before checking, whereas the global isNaN() function may convert the argument. Object.is() distinguishes +0 and -0 while treating two NaNs as the same value under that API's semantics.
 
-### Python: kiểm tra và serialization
+### Python: Inspection and Serialization
 
 ~~~python
 import math
@@ -564,50 +564,50 @@ print(math.copysign(1.0, -0.0))
 json.dumps({"value": float("nan")}, allow_nan=False)
 ~~~
 
-allow_nan=False yêu cầu thư viện JSON chuẩn của Python từ chối NaN và infinity thay vì ghi ra token mở rộng. Đây là cách hữu ích khi cần tạo JSON tuân thủ chuẩn.
+allow_nan=False instructs Python's standard JSON library to reject NaN and infinity instead of emitting non-standard tokens. This is useful when strict standards-compliant JSON is required.
 
-## 22. Serialization: NaN và infinity trong JSON
+## 22. Serialization: NaN and Infinity in JSON
 
-Chuẩn JSON định nghĩa number bằng cú pháp số thập phân và **không cho phép** các token NaN, Infinity hoặc -Infinity. Tuy nhiên, một số thư viện có chế độ mở rộng cho phép ghi hoặc đọc các token này.
+The JSON specification defines numbers with decimal syntax and **does not permit** NaN, Infinity, or -Infinity tokens. However, some libraries have extension modes allowing these tokens to be written or parsed.
 
-Điều đó tạo rủi ro tương thích:
+This creates compatibility risks:
 
-- Một hệ thống có thể ghi NaN nhưng parser JSON nghiêm ngặt ở hệ thống khác từ chối tài liệu.
-- Một serializer có thể chuyển NaN hoặc infinity thành null, làm mất phân biệt giữa giá trị không hợp lệ và trường không có dữ liệu.
-- Một API có thể trả string "Infinity" trong khi client kỳ vọng JSON number.
-- Signed zero có thể được in thành -0 hoặc 0 tùy serializer và parser; không phải mọi pipeline đều giữ bit pattern.
+- One system may emit NaN, only for a strict JSON parser on another system to reject the document.
+- A serializer may turn NaN or infinity into null, losing the distinction between an invalid value and a missing field.
+- An API may return the string "Infinity" while the client expects a JSON number.
+- Signed zero may be serialized as -0 or 0 depending on serializer and parser; not every pipeline preserves the bit pattern.
 
-### Thiết kế hợp đồng dữ liệu
+### Designing the Data Contract
 
-Nếu API cần truyền giá trị đặc biệt, hãy chọn một quy tắc rõ ràng:
+If an API must transmit special values, pick an explicit rule:
 
-1. **Từ chối:** chỉ chấp nhận finite numbers; trả lỗi validation nếu gặp NaN/infinity.
-2. **Biểu diễn bằng tag:** dùng object có trường loại và giá trị, ví dụ {"kind":"nan"} hoặc {"kind":"infinity","sign":-1}.
-3. **Dùng chuỗi có schema:** quy định chính xác các chuỗi cho NaN/infinity và cách parse.
-4. **Dùng binary format:** chọn định dạng có semantics floating-point rõ ràng và quy định byte order/độ rộng.
+1. **Reject:** accept only finite numbers; return a validation error if NaN/infinity appears.
+2. **Tag-based representation:** use an object with type and value fields, e.g., {"kind":"nan"} or {"kind":"infinity","sign":-1}.
+3. **Schema-defined strings:** specify exact strings for NaN/infinity and how to parse them.
+4. **Binary format:** select a format with explicit floating-point semantics and defined byte order/width.
 
-Nếu cần bảo toàn signed zero hoặc NaN payload, không nên dựa vào JSON number. Hãy dùng định dạng nhị phân hoặc biểu diễn bit pattern được quy định rõ.
+If signed zero or NaN payloads must be preserved, do not rely on JSON numbers. Use a binary format or an explicitly specified bit-pattern representation.
 
-## 23. Xử lý giá trị đặc biệt ở ranh giới hệ thống
+## 23. Handling Special Values at System Boundaries
 
-Giá trị đặc biệt thường xuất hiện khi dữ liệu đi qua nhiều thành phần: cảm biến, thư viện tính toán, hàng đợi, API, cơ sở dữ liệu và dashboard. Mỗi thành phần có thể có quy tắc riêng.
+Special values frequently appear as data flows through multiple components: sensors, computation libraries, queues, APIs, databases, and dashboards. Each component may have its own rules.
 
-Một quy trình kiểm soát tốt:
+A solid control workflow:
 
-- Xác định miền đầu vào hợp lệ của từng API.
-- Kiểm tra isfinite() khi nghiệp vụ chỉ cho phép số hữu hạn.
-- Phân biệt NaN với trường thiếu, timeout hoặc dữ liệu không có.
-- Phân biệt infinity với overflow và với giá trị giới hạn do nghiệp vụ quy định.
-- Quy định có giữ signed zero hay chuẩn hóa mọi zero thành +0.
-- Ghi rõ rounding mode và cách xử lý underflow nếu độ chính xác gần 0 quan trọng.
-- Xác định hành vi min/max, sort, equality và serialization với NaN.
-- Ghi log trạng thái đặc biệt cùng nguồn phát sinh, nhưng tránh làm mất thông tin cần thiết để điều tra.
+- Define valid input ranges for each API.
+- Check isfinite() when business logic only allows finite numbers.
+- Distinguish NaN from missing fields, timeouts, or unavailable data.
+- Distinguish infinity from overflow and from domain-defined cap values.
+- Specify whether signed zero is preserved or normalized to +0.
+- Document rounding modes and underflow handling if precision near 0 matters.
+- Define min/max, sorting, equality, and serialization behavior for NaN.
+- Log special states alongside their origin, avoiding loss of diagnostic context.
 
-Không nên âm thầm đổi mọi NaN thành 0. Cách làm này có thể biến dữ liệu lỗi thành một giá trị hợp lệ về mặt cú pháp và gây sai lệch kết quả tổng hợp.
+Never silently convert every NaN to 0. Doing so can turn erroneous data into a syntactically valid value and skew aggregate results.
 
-## 24. Ví dụ: kiểm tra dữ liệu trước khi tính trung bình
+## 24. Example: Validating Data Before Computing a Mean
 
-Giả sử một dịch vụ nhận mảng số đo. Nếu mảng có NaN hoặc infinity, phép tính trung bình có thể trả NaN hoặc infinity và làm hỏng kết quả downstream. Có thể kiểm tra đầu vào trước khi tính:
+Suppose a service receives an array of measurements. If the array contains NaN or infinity, computing the mean could return NaN or infinity and corrupt downstream results. You can validate input before computing:
 
 ~~~c
 #include <math.h>
@@ -635,44 +635,44 @@ bool finite_mean(const double *values, size_t count, double *out) {
 }
 ~~~
 
-Ví dụ này chọn chính sách từ chối mọi giá trị không hữu hạn. Với dữ liệu có miền giá trị rất lớn hoặc số phần tử rất nhiều, tổng tuần tự vẫn có thể overflow hoặc tích lũy sai số; cần dùng thuật toán scaling/compensated summation phù hợp. Chính sách kiểm tra đầu vào không thay thế phân tích độ ổn định số học.
+This example adopts a policy of rejecting all non-finite values. For data with very large value ranges or huge element counts, sequential summation can still overflow or accumulate error; use appropriate scaling or compensated summation algorithms. Input validation policies do not replace numerical stability analysis.
 
-## 25. Những lỗi thường gặp khi làm việc với giá trị đặc biệt
+## 25. Common Pitfalls When Working with Special Values
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| Subnormal là zero | Subnormal là số khác 0, nhỏ hơn normal dương nhỏ nhất |
-| Mọi subnormal đều có nghĩa phép toán đã phát sinh underflow exception | Underflow còn phụ thuộc tính không chính xác và quy tắc phát hiện tininess |
-| Underflow luôn tạo zero | Kết quả có thể là subnormal khác 0 |
-| FTZ/DAZ không ảnh hưởng kết quả | Chúng có thể thay subnormal bằng zero và làm đổi hành vi gần 0 |
-| +0 và -0 luôn giống hệt nhau | Chúng so sánh bằng nhau nhưng có bit dấu và hành vi nghịch đảo khác nhau |
-| Infinity chỉ xuất hiện do overflow | Phép chia hữu hạn khác 0 cho signed zero cũng có thể tạo infinity |
-| Infinity là số hữu hạn cực lớn | Infinity là giá trị đặc biệt ngoài miền finite |
-| NaN bằng chính nó | So sánh NaN == NaN trả false |
-| So sánh < luôn đủ để sort float | NaN làm quan hệ thứ tự thông thường không còn toàn phần |
-| Mọi hàm min/max xử lý NaN giống nhau | Semantics phụ thuộc API; C fmin/fmax bỏ qua một NaN nếu đối số kia là số |
-| JSON luôn hỗ trợ NaN và Infinity | JSON chuẩn không cho phép các token này |
-| Có thể đổi NaN thành 0 mà không ảnh hưởng nghiệp vụ | Việc đó làm mất trạng thái lỗi/không xác định và có thể tạo kết quả sai |
+| Subnormal means zero | Subnormals are nonzero numbers smaller than the smallest positive normal |
+| Every subnormal means the operation raised the underflow exception | Underflow also depends on inexactness and tininess detection rules |
+| Underflow always produces zero | The result can be a nonzero subnormal |
+| FTZ/DAZ do not affect results | They can replace subnormals with zero and alter behavior near 0 |
+| +0 and -0 are always identical | They compare equal, yet have different sign bits and reciprocal behavior |
+| Infinity only comes from overflow | Dividing a nonzero finite number by signed zero can also produce infinity |
+| Infinity is a huge finite number | Infinity is a special value outside the finite range |
+| NaN equals itself | The comparison NaN == NaN returns false |
+| Comparing with < is always enough to sort floats | NaN breaks total ordering under ordinary comparisons |
+| All min/max functions handle NaN identically | Semantics depend on the API; C fmin/fmax ignore one NaN if the other argument is a number |
+| JSON always supports NaN and Infinity | Standard JSON forbids these tokens |
+| NaN can be converted to 0 without affecting business logic | That erases error/undefined state and can produce wrong results |
 
-## 26. Checklist xử lý subnormal, infinity, NaN và signed zero
+## 26. Checklist for Handling Subnormals, Infinity, NaN, and Signed Zero
 
-- [ ] Dữ liệu đầu vào có thể chứa NaN, infinity hoặc subnormal không?
-- [ ] API chỉ cho phép finite numbers hay cho phép giá trị đặc biệt?
-- [ ] Có cần phân biệt +0 và -0 không?
-- [ ] Underflow có thể ảnh hưởng kết quả hoặc tính ổn định của thuật toán không?
-- [ ] CPU/runtime có chế độ FTZ hoặc DAZ không?
-- [ ] Có cần giữ NaN payload cho mục đích chẩn đoán không?
-- [ ] Phép so sánh và sort đã định nghĩa vị trí của NaN chưa?
-- [ ] Hàm min/max đang dùng lan truyền hay bỏ qua NaN?
-- [ ] Cờ ngoại lệ đã được xóa trước khi đo và kiểm tra sau đoạn tính chưa?
-- [ ] Serialization có tuân thủ chuẩn đích và giữ đủ thông tin cần thiết không?
-- [ ] Dashboard/log có phân biệt dữ liệu thiếu, NaN, infinity và zero không?
-- [ ] Kiểm thử có bao gồm biên normal/subnormal, signed zero và các phép toán tạo NaN/infinity không?
+- [ ] Can input data contain NaN, infinity, or subnormals?
+- [ ] Does the API accept only finite numbers or allow special values?
+- [ ] Is it necessary to distinguish +0 and -0?
+- [ ] Can underflow affect results or algorithm stability?
+- [ ] Does the CPU/runtime enable FTZ or DAZ mode?
+- [ ] Must NaN payloads be preserved for diagnostics?
+- [ ] Have comparisons and sorting defined NaN placement?
+- [ ] Do min/max functions propagate or ignore NaN?
+- [ ] Are exception flags cleared before measurement and checked afterward?
+- [ ] Does serialization conform to the target standard and preserve required info?
+- [ ] Do dashboards/logs distinguish missing data, NaN, infinity, and zero?
+- [ ] Do tests cover normal/subnormal boundaries, signed zero, and NaN/infinity-producing operations?
 
-## 27. Kết nối với CPU, MMU và độ tin cậy dữ liệu
+## 27. Connection to CPU, MMU, and Data Reliability
 
-Các giá trị đặc biệt được mã hóa ngay trong bit pattern của binary floating-point. FPU/SIMD unit của CPU thực hiện phép toán và áp dụng rounding/exception rules; trạng thái floating-point lưu các cờ ngoại lệ; compiler có thể tối ưu biểu thức dựa trên giả định về NaN, infinity và signed zero. Runtime và thư viện cung cấp API để phân loại, so sánh, chuyển đổi và serialization.
+Special values are encoded directly within binary floating-point bit patterns. The CPU's FPU/SIMD units execute operations and apply rounding/exception rules; floating-point status holds exception flags; compilers may optimize expressions based on assumptions regarding NaN, infinity, and signed zero. Runtimes and libraries supply APIs for classification, comparison, conversion, and serialization.
 
-Subnormal mở rộng miền biểu diễn gần 0 bằng gradual underflow. Signed zero giữ lại dấu ở giới hạn 0. Infinity biểu diễn một số kết quả vượt miền finite hoặc phép chia đặc biệt. NaN truyền trạng thái không phải số qua các phép toán và làm thay đổi semantics của so sánh. Khi dữ liệu đi qua API hoặc hệ thống phân tán, các quy tắc này cần được quy định rõ để không biến lỗi số học thành dữ liệu có vẻ hợp lệ.
+Subnormals extend representability near 0 via gradual underflow. Signed zero preserves sign at the zero limit. Infinity represents certain results beyond the finite range or special divisions. NaN propagates non-numeric state across operations and changes comparison semantics. When data crosses APIs or distributed systems, these rules must be explicitly specified so numerical errors are never disguised as seemingly valid data.
 
-Thiết kế đáng tin cậy cần xem các giá trị đặc biệt là trạng thái có ý nghĩa: **phân loại đúng, kiểm tra tại ranh giới, chọn chính sách xử lý, giữ thông tin cần thiết và kiểm thử các trường hợp biên**. Nhờ đó, chương trình có thể xử lý các kết quả số học bất thường một cách dự đoán được thay vì để chúng âm thầm lan truyền vào quyết định nghiệp vụ.
+Reliable design treats special values as meaningful states: **classify accurately, check at boundaries, choose a handling policy, preserve necessary information, and test edge cases**. This enables programs to handle anomalous arithmetic outcomes predictably instead of letting them silently propagate into business decisions.

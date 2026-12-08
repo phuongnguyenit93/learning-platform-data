@@ -1,43 +1,43 @@
 # Client-side trust
 
-Client-side trust là cách xác định dữ liệu, trạng thái và hành động nào trong trình duyệt có thể được tin cậy, ở mức độ nào và trong phạm vi nào. Một ứng dụng web chạy trên thiết bị do người dùng kiểm soát: người dùng có thể mở DevTools, sửa JavaScript, thay đổi DOM, gọi API trực tiếp, phát lại request hoặc chỉnh dữ liệu trong storage. Extension, script bên thứ ba và nội dung từ website cũng có thể tác động đến trang.
+Client-side trust is how we determine which data, state, and actions inside a browser can be trusted, to what degree, and within what scope. A web application runs on a device controlled by the user: users can open DevTools, modify JavaScript, alter the DOM, call APIs directly, replay requests, or edit storage data. Extensions, third-party scripts, and website content can also affect the page.
 
-Vì vậy, mọi dữ liệu đến từ browser phải được xem là đầu vào không tin cậy khi server dùng nó để quyết định quyền truy cập hoặc thay đổi dữ liệu. Giao diện có thể ẩn nút, kiểm tra form và hiển thị trạng thái để hỗ trợ trải nghiệm; quyết định bảo mật cuối cùng phải được xác minh ở thành phần server có thẩm quyền.
+Therefore, all data arriving from the browser must be treated as untrusted input when the server uses it to make access control decisions or modify data. The UI can hide buttons, validate forms, and display status to improve user experience; final security decisions must be verified by an authoritative server component.
 
-Trong module bảo mật trình duyệt, chủ đề này liên kết trực tiếp với origin, Same-Origin Policy, CORS, cookie, XSS, CSRF, CSP, Trusted Types, service worker và extension. Hiểu đúng ranh giới tin cậy giúp tránh hai lỗi phổ biến: tin rằng code phía client không thể bị sửa, hoặc cho rằng cùng origin đồng nghĩa mọi dữ liệu từ trang đều đáng tin.
+In the browser security module, this topic connects directly with origins, the Same-Origin Policy, CORS, cookies, XSS, CSRF, CSP, Trusted Types, service workers, and extensions. Understanding trust boundaries helps avoid two common mistakes: believing client-side code cannot be tampered with, or assuming same-origin means all data from the page is trustworthy.
 
-## Mô hình tin cậy của ứng dụng web
+## Trust model of a web application
 
-Một ứng dụng web thường có nhiều vùng với quyền và trách nhiệm khác nhau:
+A web application typically spans multiple zones with different privileges and responsibilities:
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng và thiết bị] --> B[Browser]
-    E[Extension / script bên thứ ba] --> B
+    U[User and device] --> B[Browser]
+    E[Extensions / third-party scripts] --> B
     B -->|HTTPS request| S[Application server]
-    S --> A[Authentication và authorization]
-    A --> D[(Database / dịch vụ nội bộ)]
-    B -->|HTML, CSS, JavaScript| UI[DOM và giao diện]
-    UI -->|Dữ liệu và thao tác| B
+    S --> A[Authentication and authorization]
+    A --> D[(Database / internal services)]
+    B -->|HTML, CSS, JavaScript| UI[DOM and UI]
+    UI -->|Data and actions| B
 ~~~
 
-- **Người dùng và thiết bị:** người dùng kiểm soát thiết bị, browser profile, DevTools và các extension được cài. Thiết bị có thể bị malware hoặc phần mềm quản trị can thiệp.
-- **Browser:** thực thi Same-Origin Policy, CORS, CSP, cookie rules và các cơ chế sandbox theo thiết kế. Browser tạo ranh giới hữu ích, nhưng không biến mọi dữ liệu trong page thành dữ liệu đáng tin.
-- **JavaScript và DOM của ứng dụng:** code frontend có thể kiểm tra đầu vào và trạng thái để hỗ trợ UI. Người dùng có thể sửa code, gọi hàm khác hoặc bỏ qua các kiểm tra đó.
-- **Extension và script bên thứ ba:** có thể có quyền khác với page, hoặc được tải vào trang theo cấu hình. Cần xem chúng là thành phần có rủi ro riêng.
-- **Server:** xác thực danh tính, kiểm tra quyền, xác thực dữ liệu và quyết định thao tác có được phép hay không.
-- **Database và dịch vụ nội bộ:** chỉ nhận các thao tác đã qua kiểm tra ở lớp server; không nên phụ thuộc vào một cờ do browser gửi lên.
+- **User and device:** users control their device, browser profile, DevTools, and installed extensions. Devices may also be affected by malware or endpoint management software.
+- **Browser:** enforces Same-Origin Policy, CORS, CSP, cookie rules, and sandboxing mechanisms by design. Browsers establish useful boundaries, yet do not turn page data into trusted data.
+- **Application JavaScript and DOM:** frontend code can validate inputs and state to assist the UI. Users can modify code, call other functions, or bypass those checks.
+- **Extensions and third-party scripts:** may carry different privileges from the page, or be loaded into the page per configuration. Treat them as components with distinct risks.
+- **Server:** authenticates identity, verifies permissions, validates data, and decides whether operations are allowed.
+- **Database and internal services:** receive only operations already validated at the server layer; never depend on flags sent up by the browser.
 
-Mô hình này không có nghĩa browser hoàn toàn không đáng tin trong mọi khía cạnh. Browser thực thi các chính sách bảo mật của nó, nhưng ứng dụng không thể giả định người dùng không thay đổi được trạng thái phía client. Hãy xác định chính xác ranh giới: điều gì do browser đảm bảo, điều gì do server phải xác minh và điều gì chỉ là tiện ích giao diện.
+This model does not mean browsers are wholly untrusted in every aspect. Browsers enforce their security policies, yet applications cannot assume users cannot alter client-side state. Define boundaries precisely: what the browser guarantees, what the server must verify, and what is merely UI convenience.
 
-## Nguyên tắc: client có thể yêu cầu, server quyết định
+## Principle: the client can request, the server decides
 
-Client có thể gửi yêu cầu như “xem hóa đơn”, “cập nhật hồ sơ”, “tạo giao dịch” hoặc “xóa tài khoản”. Server phải tự xác định người gọi là ai, có quyền thực hiện hành động đó trên tài nguyên cụ thể hay không và dữ liệu có hợp lệ không.
+Clients can send requests such as "view invoice", "update profile", "create transaction", or "delete account". The server must independently establish who the caller is, whether they have permission to perform that action on the specific resource, and whether the data is valid.
 
-Ví dụ không an toàn: frontend gửi `isAdmin` và server tin vào giá trị đó.
+Insecure example: the frontend sends `isAdmin` and the server trusts that value.
 
 ~~~javascript
-// Không an toàn: client tự khai báo quyền của mình.
+// Insecure: the client self-declares its own privileges.
 await fetch('/api/users/123/delete', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
@@ -45,9 +45,9 @@ await fetch('/api/users/123/delete', {
 });
 ~~~
 
-Người dùng có thể sửa request thành `isAdmin: true`, gọi API bằng curl hoặc gửi request từ một script khác. Server không được dùng trường này để cấp quyền.
+Users can alter the request to `isAdmin: true`, invoke the API with curl, or send requests from another script. The server must never use this field to grant privileges.
 
-Thiết kế đúng là server lấy danh tính từ credential đã xác minh, tải quyền từ nguồn có thẩm quyền và kiểm tra quyền trên tài nguyên:
+Proper design derives identity from verified credentials, loads permissions from an authoritative source, and verifies permissions against the resource:
 
 ~~~javascript
 app.delete('/api/users/:userId', requireAuthenticatedUser, async (req, res) => {
@@ -67,146 +67,146 @@ app.delete('/api/users/:userId', requireAuthenticatedUser, async (req, res) => {
 });
 ~~~
 
-`requireAuthenticatedUser`, `users` và `authorization` là các thành phần giả định của ứng dụng. Điểm quan trọng là route tự xác minh danh tính và quyền trên đối tượng đích trước khi thay đổi dữ liệu. Không dùng ID do client gửi để suy ra người dùng được phép truy cập; ID chỉ xác định tài nguyên cần kiểm tra.
+`requireAuthenticatedUser`, `users`, and `authorization` are hypothetical application components. The key point is that the route itself verifies identity and permissions on the target object before mutating data. Never use a client-supplied ID to infer user access permission; IDs only identify the resource to check.
 
-Mọi API nhạy cảm cần có authorization ở server, kể cả khi nút tương ứng chỉ hiển thị cho quản trị viên. Ẩn nút giúp giao diện dễ dùng hơn, nhưng không ngăn người dùng tự gọi endpoint.
+Every sensitive API requires server-side authorization, even if the corresponding button is shown only to administrators. Hiding buttons makes the UI cleaner, yet never stops users from calling the endpoint directly.
 
-## Những gì client có thể và không thể chứng minh
+## What the client can and cannot prove
 
-| Thành phần phía client | Có thể dùng cho | Không được dùng làm bằng chứng duy nhất cho |
+| Client-side component | Suitable for | Must not be used as sole proof for |
 |---|---|---|
-| Ẩn/hiện nút theo role | Điều chỉnh giao diện | Quyền truy cập API hoặc tài nguyên |
-| Form validation | Phản hồi nhanh cho người dùng | Dữ liệu hợp lệ hoặc an toàn ở server |
-| `localStorage` / `sessionStorage` | Lưu tùy chọn và trạng thái không nhạy cảm | Role, giá, quyền sở hữu, token dài hạn hoặc trạng thái đã được phê duyệt |
-| JavaScript route guard | Điều hướng và UX | Kiểm soát truy cập thực tế |
-| JWT decode ở browser | Đọc claim để hiển thị giao diện | Chữ ký hợp lệ, token chưa hết hạn hoặc quyền đã được server xác nhận |
-| CORS | Giới hạn JavaScript ở origin khác đọc response | Xác thực, phân quyền hoặc ngăn mọi request cross-site |
-| CSP | Giảm một số đường tải/thực thi nội dung | Thay thế encode đầu ra hoặc kiểm tra quyền server-side |
-| HTTPS | Bảo vệ dữ liệu trên đường truyền và xác thực server theo TLS | Chứng minh client hoặc thiết bị không bị xâm nhập |
+| Show/hide buttons by role | Adjusting UI display | API or resource access permission |
+| Form validation | Fast feedback for users | Valid or safe data on the server |
+| `localStorage` / `sessionStorage` | Storing preferences and non-sensitive state | Roles, prices, ownership, long-lived tokens, or approved status |
+| JavaScript route guards | Navigation and UX | Actual access control |
+| Browser JWT decoding | Reading claims for UI display | Valid signature, unexpired token, or server-confirmed permissions |
+| CORS | Restricting cross-origin JavaScript from reading responses | Authentication, authorization, or blocking all cross-site requests |
+| CSP | Reducing certain content load/execution paths | Replacing output encoding or server-side permission checks |
+| HTTPS | Protecting data in transit and authenticating server via TLS | Proving the client or device is uncompromised |
 
-Các biện pháp client vẫn có giá trị. Chúng giảm lỗi vô ý, cải thiện UX, hạn chế một số payload và giảm bề mặt tấn công. Điều cần tránh là nâng một kiểm tra tiện ích thành ranh giới bảo mật.
+Client-side measures remain valuable. They reduce accidental errors, improve UX, curb certain payloads, and shrink attack surfaces. What must be avoided is promoting a convenience check into a security boundary.
 
-## Origin, Same-Origin Policy và ranh giới của page
+## Origin, Same-Origin Policy, and page boundaries
 
-Origin được xác định bởi bộ ba scheme, host và port. Hai URL chỉ cùng origin khi cả ba thành phần khớp. Ví dụ, `https://app.example.com` và `https://api.example.com` khác origin dù có thể cùng site; `http://app.example.com` và `https://app.example.com` cũng khác origin.
+An origin is defined by the tuple of scheme, host, and port. Two URLs share the same origin only when all three components match. For instance, `https://app.example.com` and `https://api.example.com` have different origins even though they may share a site; `http://app.example.com` and `https://app.example.com` also have different origins.
 
-Same-Origin Policy giới hạn cách một document hoặc script tương tác với tài nguyên ở origin khác. CORS cho phép server khai báo một số origin được đọc response cross-origin. Các cơ chế này bảo vệ ranh giới giữa website, nhưng không xác nhận dữ liệu do chính page tạo ra là an toàn.
+The Same-Origin Policy restricts how a document or script interacts with resources on another origin. CORS lets a server declare certain origins allowed to read cross-origin responses. These mechanisms protect boundaries between websites, yet do not certify that data generated by the page itself is safe.
 
-Ví dụ, một ứng dụng có thể đọc giá trị `displayName` từ DOM. Giá trị đó có thể đến từ dữ liệu người dùng, một script bên thứ ba hoặc một extension. Việc page và API cùng origin không chứng minh giá trị đã được validate. Server vẫn phải kiểm tra dữ liệu theo schema và ngữ cảnh sử dụng.
+For example, an application might read `displayName` from the DOM. That value could originate from user input, a third-party script, or an extension. The page and API sharing an origin does not prove the value was validated. The server must still validate data against schema and usage context.
 
-### CORS không phải authorization
+### CORS is not authorization
 
-Giả sử API trả `Access-Control-Allow-Origin: https://app.example.com`. Điều đó cho phép JavaScript từ origin được chỉ định đọc response theo chính sách CORS. Nó không có nghĩa request chỉ có thể được gửi từ origin đó, cũng không có nghĩa người dùng đã được xác thực hoặc có quyền với tài nguyên.
+Suppose an API returns `Access-Control-Allow-Origin: https://app.example.com`. That permits JavaScript from the specified origin to read responses per CORS policy. It does not mean requests can originate only from that origin, nor does it mean the user is authenticated or authorized for the resource.
 
-Server phải kiểm tra credential, quyền và dữ liệu trên mọi request. Đặc biệt, CORS không thay thế CSRF protection đối với endpoint dùng cookie tự động đính kèm. Một request cross-site có thể tạo side effect ngay cả khi JavaScript của trang tấn công không đọc được response.
+The server must verify credentials, permissions, and data on every request. In particular, CORS does not replace CSRF protection for endpoints using auto-attached cookies. A cross-site request can still produce side effects even when the attacking page's JavaScript cannot read the response.
 
-## Dữ liệu từ client là dữ liệu không tin cậy
+## Data from the client is untrusted data
 
-Các nguồn dữ liệu phía client cần được xem xét gồm:
+Client-side data sources to inspect include:
 
-- Query string, path parameter, fragment và URL do người dùng điều khiển.
-- Form field, contenteditable, file metadata và dữ liệu clipboard.
-- DOM attribute, text node, dataset và giá trị do script khác thêm vào.
-- `postMessage`, extension messaging, BroadcastChannel và event payload.
-- `localStorage`, `sessionStorage`, IndexedDB, Cache Storage và service worker cache.
-- Response từ API, kể cả API cùng origin, nếu dữ liệu ban đầu do người dùng hoặc hệ thống bên ngoài cung cấp.
-- Dữ liệu từ analytics, tag manager, widget, CDN và script bên thứ ba.
+- Query strings, path parameters, fragments, and user-controlled URLs.
+- Form fields, contenteditable elements, file metadata, and clipboard data.
+- DOM attributes, text nodes, datasets, and values inserted by other scripts.
+- `postMessage`, extension messaging, BroadcastChannel, and event payloads.
+- `localStorage`, `sessionStorage`, IndexedDB, Cache Storage, and service worker caches.
+- API responses, including same-origin APIs, if original data was supplied by users or external systems.
+- Data from analytics, tag managers, widgets, CDNs, and third-party scripts.
 
-Server cần kiểm tra kiểu, độ dài, miền giá trị, quan hệ giữa các trường và quyền trên đối tượng. Frontend cũng nên validate để phản hồi sớm, nhưng server phải lặp lại kiểm tra vì client có thể bị bỏ qua.
+The server must validate type, length, value range, inter-field relationships, and object permissions. The frontend should also validate for early feedback, yet the server must repeat checks because the client can be bypassed.
 
-Không phải mọi dữ liệu đều cần loại bỏ ký tự đặc biệt. Validation xác định dữ liệu có hợp lệ với nghiệp vụ không; encoding xử lý dữ liệu an toàn trong ngữ cảnh đầu ra; sanitization chỉ phù hợp khi sản phẩm cần chấp nhận một tập HTML hoặc markup có giới hạn. Trộn lẫn ba nhiệm vụ này dễ tạo lỗ hổng.
+Not all data needs special characters stripped. Validation determines whether data conforms to business rules; encoding handles data safely in output contexts; sanitization is appropriate only when the product needs to accept a constrained subset of HTML or markup. Conflating these three tasks easily introduces vulnerabilities.
 
-## DOM và client-side trust
+## DOM and client-side trust
 
-JavaScript có thể sửa DOM theo nhiều cách. Các sink nguy hiểm như `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`, `new Function` và script URL có thể biến dữ liệu không tin cậy thành HTML hoặc mã thực thi.
+JavaScript can modify the DOM in many ways. Dangerous sinks such as `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`, `new Function`, and script URLs can turn untrusted data into HTML or executable code.
 
-Nếu chỉ hiển thị văn bản, dùng API văn bản:
+When rendering plain text, use text APIs:
 
 ~~~javascript
 const output = document.querySelector('#message');
 output.textContent = userSuppliedMessage;
 ~~~
 
-Không đưa dữ liệu không tin cậy vào HTML bằng nối chuỗi:
+Do not insert untrusted data into HTML via string concatenation:
 
 ~~~javascript
-// Không an toàn nếu userSuppliedMessage có markup hoặc thuộc tính sự kiện.
+// Insecure if userSuppliedMessage contains markup or event attributes.
 output.innerHTML = `<p>${userSuppliedMessage}</p>`;
 ~~~
 
-Nếu cần hiển thị rich text, dùng sanitizer được duy trì, cấu hình allowlist rõ ràng và kiểm thử theo ngữ cảnh. CSP và Trusted Types có thể bổ sung lớp bảo vệ: CSP giới hạn nguồn script và hành vi thực thi; Trusted Types giúp kiểm soát một số DOM sink. Cả hai không thay thế việc xử lý dữ liệu đúng ngay tại source và sink.
+If rich text must be displayed, use a maintained sanitizer with an explicit allowlist configuration and test it in context. CSP and Trusted Types can add defense layers: CSP restricts script sources and execution behaviors; Trusted Types helps govern certain DOM sinks. Neither replaces handling data properly right at sources and sinks.
 
-### Script bên thứ ba và extension
+### Third-party scripts and extensions
 
-Script bên thứ ba chạy trong page thường có quyền JavaScript của page và có thể đọc DOM mà page cho phép. Nếu script được cấp quyền hoặc tải động từ nguồn rộng, một thay đổi ở nhà cung cấp có thể tác động đến ứng dụng. Hãy giới hạn script, kiểm tra nhà cung cấp, dùng Subresource Integrity khi phù hợp và tránh cấp quyền không cần thiết.
+Third-party scripts running in a page typically inherit the page's JavaScript privileges and can read the DOM accessible to the page. If scripts are granted broad permissions or loaded dynamically from broad sources, a vendor change can impact the application. Restrict scripts, vet vendors, use Subresource Integrity when appropriate, and avoid granting unnecessary privileges.
 
-Extension có thể có quyền riêng thông qua manifest và API browser. Một content script trong isolated world không chia sẻ biến JavaScript với page, nhưng vẫn thao tác trên DOM chung. Dữ liệu DOM mà extension đọc vẫn có thể do page kiểm soát. Không gửi dữ liệu nhạy cảm vào DOM với giả định chỉ extension đáng tin mới đọc được.
+Extensions can hold their own permissions through manifests and browser APIs. A content script in an isolated world does not share JavaScript variables with the page, yet still operates on the shared DOM. DOM data read by an extension can still be controlled by the page. Never put sensitive data into the DOM assuming only trusted extensions can read it.
 
-## Storage phía client không phải kho tin cậy
+## Client-side storage is not a trusted store
 
-`localStorage`, `sessionStorage`, IndexedDB và Cache Storage được lưu trên thiết bị người dùng. Chúng có thể bị sửa qua DevTools, đọc bởi script cùng origin khi có quyền, xóa bởi người dùng hoặc bị tác động bởi extension và malware.
+`localStorage`, `sessionStorage`, IndexedDB, and Cache Storage reside on the user's device. They can be edited via DevTools, read by same-origin scripts with access, cleared by the user, or tampered with by extensions and malware.
 
-Không lưu các giá trị dùng để cấp quyền như:
+Never store values used to grant privileges such as:
 
-- `isAdmin`, `isPaid`, `canDelete` hoặc role do client tự đặt.
-- Giá sản phẩm, số dư, hạn mức, trạng thái thanh toán hoặc trạng thái phê duyệt làm căn cứ quyết định ở server.
-- Secret dài hạn, private key hoặc mật khẩu ở dạng có thể đọc được.
-- Session identifier hoặc refresh token dài hạn trong storage JavaScript nếu có kiến trúc an toàn hơn.
+- `isAdmin`, `isPaid`, `canDelete`, or client-assigned roles.
+- Product prices, balances, limits, payment statuses, or approval statuses used for server decisions.
+- Long-lived secrets, private keys, or passwords in readable form.
+- Session identifiers or long-lived refresh tokens in JavaScript storage when safer architectures exist.
 
-Có thể lưu tùy chọn giao diện, theme, bộ lọc, trạng thái onboarding hoặc cache dữ liệu không nhạy cảm. Khi đọc lại, ứng dụng vẫn phải xử lý dữ liệu có thể bị sửa hoặc hỏng; không đưa thẳng nội dung storage vào HTML.
+You may store UI preferences, themes, filters, onboarding state, or non-sensitive data caches. When reading them back, the application must still handle tampered or corrupted data; never inject storage contents straight into HTML.
 
-### Ví dụ về role trong storage
+### Role in storage example
 
 ~~~javascript
-// Chỉ dùng để hiển thị UI; không phải kiểm soát quyền.
+// Used only for UI display; not access control.
 const displayRole = localStorage.getItem('displayRole');
 adminMenu.hidden = displayRole !== 'admin';
 ~~~
 
-Ngay cả khi người dùng sửa `displayRole` thành `admin`, API quản trị phải tiếp tục trả `403` nếu danh tính đã xác thực không có quyền. Frontend nên lấy role hiển thị từ response đã xác thực để đồng bộ giao diện, nhưng server vẫn kiểm tra quyền cho từng hành động và tài nguyên.
+Even if a user edits `displayRole` to `admin`, admin APIs must continue returning `403` when the authenticated identity lacks permission. The frontend should derive display roles from authenticated responses to keep UI consistent, while the server still checks permissions for every action and resource.
 
-## Token, cookie và session
+## Tokens, cookies, and sessions
 
-Ứng dụng thường dùng cookie phiên hoặc token để gắn request với danh tính. Việc lưu và gửi credential cần cân bằng giữa khả năng chống XSS, CSRF, khả năng thu hồi và trải nghiệm.
+Applications typically use session cookies or tokens to bind requests to identities. Storing and transmitting credentials requires balancing XSS resistance, CSRF protection, revocation capability, and user experience.
 
-### Cookie phiên
+### Session cookies
 
-Cookie phiên thường nên có các thuộc tính phù hợp:
+Session cookies should generally carry appropriate attributes:
 
 ~~~http
 Set-Cookie: __Host-session=opaque-id; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-`Secure` yêu cầu gửi cookie qua kết nối bảo mật; `HttpOnly` ngăn JavaScript đọc cookie qua `document.cookie`; `SameSite` giới hạn một số ngữ cảnh gửi cookie cross-site. Prefix `__Host-` yêu cầu cookie Secure, Path `/` và không có Domain trong browser hỗ trợ quy tắc này.
+`Secure` requires sending the cookie over secure connections; `HttpOnly` prevents JavaScript from reading the cookie via `document.cookie`; `SameSite` restricts certain cross-site cookie-sending contexts. The `__Host-` prefix requires Secure, Path `/`, and no Domain in browsers supporting this rule.
 
-Cookie `HttpOnly` giảm khả năng lấy trực tiếp session cookie qua JavaScript, nhưng XSS vẫn có thể thực hiện hành động trong phiên người dùng bằng cách gửi request từ page. Vì vậy, vẫn cần phòng XSS, CSRF protection, kiểm tra quyền và xác minh thao tác nhạy cảm.
+`HttpOnly` cookies reduce direct theft of session cookies via JavaScript, yet XSS can still perform actions within the user's session by sending requests from the page. Therefore, XSS prevention, CSRF protection, permission checks, and verification of sensitive actions remain necessary.
 
-### Token phía client
+### Client-side tokens
 
-Không dùng việc decode JWT ở browser làm bằng chứng token hợp lệ. Decode chỉ đọc payload; server hoặc resource server phải xác minh chữ ký, issuer, audience, thời hạn, thuật toán và các claim cần thiết theo cấu hình tin cậy. Không tin role hoặc permission chỉ vì chúng xuất hiện trong một JWT do client tự gửi nếu token chưa được xác minh.
+Never treat browser-side JWT decoding as proof of a valid token. Decoding only reads the payload; the server or resource server must verify signature, issuer, audience, expiration, algorithm, and required claims against trusted configuration. Never trust roles or permissions merely because they appear in a client-supplied JWT if the token has not been verified.
 
-Nếu dùng access token, giới hạn thời gian sống và scope, bảo vệ kênh truyền, tránh ghi token vào log hoặc URL và có kế hoạch thu hồi/rotation. Với ứng dụng web, mô hình Backend for Frontend (BFF) có thể giữ access/refresh token ở server và dùng cookie phiên được bảo vệ để giảm việc JavaScript trực tiếp nắm token. BFF vẫn cần CSRF protection và authorization ở server.
+When using access tokens, restrict lifetimes and scopes, protect transport channels, avoid logging tokens or placing them in URLs, and maintain revocation/rotation plans. For web applications, the Backend for Frontend (BFF) pattern can hold access/refresh tokens server-side and use protected session cookies to keep tokens out of JavaScript. BFFs still require CSRF protection and server-side authorization.
 
-## CSRF và request do browser tự gửi
+## CSRF and browser-initiated requests
 
-Browser có thể tự đính kèm cookie phù hợp vào request. Vì vậy, một website khác có thể tìm cách khiến browser gửi request đến ứng dụng đang đăng nhập. Đây là nền tảng của CSRF.
+Browsers can automatically attach matching cookies to requests. Consequently, another website can attempt to make the browser send requests to an authenticated application. This is the foundation of CSRF.
 
-Các lớp phòng vệ có thể gồm:
+Defense layers may include:
 
-- Cookie `SameSite` được chọn phù hợp với luồng ứng dụng.
-- CSRF token gắn với session hoặc một cơ chế xác thực request tương đương.
-- Kiểm tra `Origin` và, khi cần, `Referer` ở server cho thao tác thay đổi trạng thái.
-- Fetch Metadata như `Sec-Fetch-Site` để bổ sung tín hiệu về ngữ cảnh request.
-- Không dùng GET cho thao tác thay đổi dữ liệu.
-- Xác minh lại người dùng hoặc yêu cầu xác nhận bổ sung với hành động có tác động cao.
+- `SameSite` cookies selected appropriately for application flows.
+- Session-bound CSRF tokens or an equivalent request verification mechanism.
+- Server-side `Origin` and, when needed, `Referer` checks for state-changing operations.
+- Fetch Metadata such as `Sec-Fetch-Site` as supplemental context signals.
+- Never using GET for data-modifying operations.
+- Re-authenticating the user or requiring additional confirmation for high-impact actions.
 
-Không dựa vào CORS như biện pháp CSRF duy nhất. Request có thể được gửi dù response không được JavaScript của trang khác đọc. Server cần kiểm tra token, ngữ cảnh và quyền trước khi thay đổi dữ liệu.
+Do not rely on CORS as the sole CSRF defense. Requests can be sent even when another page's JavaScript cannot read the response. The server must check tokens, context, and permissions before modifying data.
 
-## `postMessage` và giao tiếp giữa các origin
+## `postMessage` and cross-origin communication
 
-`window.postMessage` cho phép các browsing context trao đổi dữ liệu. Vì message có thể đến từ một frame hoặc cửa sổ khác, bên nhận phải kiểm tra origin, source và schema trước khi xử lý.
+`window.postMessage` enables browsing contexts to exchange data. Because messages can come from another frame or window, the receiver must verify origin, source, and schema before processing.
 
-Ví dụ gửi message có đích cụ thể:
+Example sending a message with a concrete target:
 
 ~~~javascript
 const partnerWindow = document.querySelector('#partner-frame').contentWindow;
@@ -216,7 +216,7 @@ partnerWindow.postMessage(
 );
 ~~~
 
-Ví dụ nhận message:
+Example receiving a message:
 
 ~~~javascript
 window.addEventListener('message', (event) => {
@@ -233,48 +233,48 @@ window.addEventListener('message', (event) => {
 });
 ~~~
 
-Origin phải được so sánh chính xác, không dùng `endsWith('example.com')` hoặc kiểm tra chuỗi con. Schema cần giới hạn độ dài và miền giá trị; dữ liệu hợp lệ về cấu trúc vẫn có thể là nội dung độc hại. Nếu message kích hoạt hành động nhạy cảm, server vẫn phải xác thực và phân quyền khi nhận request tương ứng.
+Origin must be compared exactly; never use `endsWith('example.com')` or substring checks. Schemas must bound length and value ranges; structurally valid data can still carry malicious content. If a message triggers a sensitive action, the server must still authenticate and authorize the corresponding request when received.
 
-Không dùng `'*'` làm `targetOrigin` khi gửi dữ liệu nhạy cảm. Với sandboxed iframe có opaque origin, cách xác minh có thể khác; thiết kế cần dựa trên cấu hình sandbox và giao thức được hỗ trợ, không bỏ qua kiểm tra chỉ để message chạy được.
+Never use `'*'` as `targetOrigin` when sending sensitive data. For sandboxed iframes with opaque origins, verification approaches differ; design around the supported sandbox config and protocol rather than bypassing checks just to make messages pass.
 
-## API và quyền ở server
+## APIs and server-side permissions
 
-Một API an toàn không dựa vào trạng thái giao diện. Mỗi request cần trải qua các bước:
+A secure API never relies on UI state. Every request should pass through these steps:
 
-1. Xác thực credential và xác định danh tính.
-2. Kiểm tra session, token, issuer/audience/expiry hoặc trạng thái đăng nhập tương ứng.
-3. Xác thực input theo schema, kiểu, độ dài và miền giá trị.
-4. Tải tài nguyên từ nguồn dữ liệu có thẩm quyền.
-5. Kiểm tra quyền trên đúng hành động và đúng tài nguyên.
-6. Thực hiện thao tác theo nguyên tắc tối thiểu và nhất quán.
-7. Ghi audit event phù hợp, không ghi secret hoặc dữ liệu thừa.
+1. Authenticate credentials and establish identity.
+2. Verify session, token, issuer/audience/expiry, or corresponding login state.
+3. Validate inputs against schema, type, length, and value range.
+4. Load the resource from an authoritative data source.
+5. Check permissions on the exact action and exact resource.
+6. Execute the operation consistently under least privilege.
+7. Record appropriate audit events without logging secrets or excess data.
 
-Ví dụ, request `POST /api/orders/123/refund` không được phép chỉ vì frontend hiển thị nút Refund. Server cần kiểm tra người dùng có quyền hoàn tiền cho đơn hàng `123`, trạng thái đơn có cho phép hoàn hay không, số tiền và currency có hợp lệ không, thao tác đã được xử lý trước đó chưa và có cần xác nhận bổ sung không.
+For instance, `POST /api/orders/123/refund` must not be allowed merely because the frontend shows a Refund button. The server must verify the user has permission to refund order `123`, whether the order's state permits refunding, whether the amount and currency are valid, whether the action was already processed, and whether extra confirmation is required.
 
-Đây cũng là cách phòng chống IDOR/BOLA: không chỉ kiểm tra người dùng đã đăng nhập, mà phải xác minh họ có quyền trên object được chỉ định. Không tin `ownerId` hoặc `tenantId` do client gửi; lấy quan hệ sở hữu từ dữ liệu server hoặc so sánh với danh tính đã xác thực.
+This also prevents IDOR/BOLA: do not merely check that the user is logged in, verify they have permission on the specified object. Never trust `ownerId` or `tenantId` sent by the client; retrieve ownership from server data or compare against authenticated identity.
 
-## Kiểm thử ranh giới tin cậy phía client
+## Testing client-side trust boundaries
 
-Kiểm thử cần chứng minh việc sửa client không vượt qua được kiểm soát server và dữ liệu không tin cậy không trở thành mã thực thi.
+Testing must demonstrate that client tampering cannot bypass server controls and untrusted data never becomes executable code.
 
-| Phép thử | Thao tác | Kết quả mong đợi |
+| Test | Action | Expected result |
 |---|---|---|
-| Sửa role trên storage | Đổi `displayRole` hoặc `isAdmin` trong DevTools | UI có thể thay đổi; API nhạy cảm vẫn từ chối nếu server không cấp quyền |
-| Gọi API trực tiếp | Gửi request bằng curl hoặc DevTools bỏ qua UI | Server xác thực và phân quyền như request bình thường |
-| Thay object ID | Đổi ID tài nguyên sang object của người dùng khác | Server trả kết quả không tiết lộ dữ liệu và không cho phép thao tác trái quyền |
-| Sửa giá/số tiền | Thay amount, price hoặc discount trong request | Server tính lại từ dữ liệu có thẩm quyền và kiểm tra nghiệp vụ |
-| Sửa form | Bỏ qua validation JavaScript, gửi trường sai kiểu hoặc vượt giới hạn | Server từ chối dữ liệu không hợp lệ |
-| DOM injection | Đưa markup vô hại vào fixture và kiểm tra sink | Nội dung được hiển thị như text hoặc được sanitizer xử lý; không thực thi script |
-| Message giả | Gửi `postMessage` từ origin khác hoặc sai schema | Handler bỏ qua hoặc từ chối message |
-| CSRF | Tạo request cross-site trong môi trường test | Server từ chối thao tác thay đổi trạng thái khi thiếu CSRF protection hợp lệ |
-| CORS | Thử đọc response từ origin không được phép | Browser không cho JavaScript đọc; server vẫn kiểm tra quyền và side effect |
-| Storage bị xóa | Xóa local storage/cache hoặc mở profile mới | Ứng dụng khôi phục trạng thái từ server hoặc yêu cầu xác thực lại an toàn |
+| Edit role in storage | Change `displayRole` or `isAdmin` in DevTools | UI may change; sensitive APIs still reject if server has not granted permission |
+| Direct API call | Send request with curl or DevTools bypassing UI | Server authenticates and authorizes just like normal requests |
+| Swap object ID | Change resource ID to another user's object | Server returns non-disclosing result and blocks unauthorized operation |
+| Alter price/amount | Modify amount, price, or discount in request | Server recalculates from authoritative data and enforces business rules |
+| Tamper form | Bypass JavaScript validation, send wrong types or out-of-range fields | Server rejects invalid data |
+| DOM injection | Supply benign markup to fixtures and inspect sinks | Content rendered as text or handled by sanitizer; no script execution |
+| Spoofed message | Send `postMessage` from another origin or invalid schema | Handler ignores or rejects message |
+| CSRF | Craft cross-site request in test environment | Server rejects state-changing action lacking valid CSRF protection |
+| CORS | Attempt to read response from disallowed origin | Browser denies JavaScript read; server still enforces permissions and side effects |
+| Cleared storage | Clear local storage/cache or open fresh profile | App recovers state safely from server or prompts re-authentication |
 
-Kiểm thử trên môi trường được phép, dùng tài khoản và dữ liệu giả. Không thử sửa dữ liệu hoặc gọi API trên tài khoản người khác nếu không có phạm vi kiểm thử được phê duyệt.
+Test in authorized environments using synthetic accounts and data. Never attempt to tamper with data or call APIs on other users' accounts without approved testing scope.
 
-### Ví dụ kiểm thử authorization bằng Playwright
+### Playwright authorization testing example
 
-Ví dụ dưới đây giả định có một người dùng thường đăng nhập và API quản trị được bảo vệ ở server:
+The example below assumes a standard logged-in user and an admin API protected on the server:
 
 ~~~javascript
 import { test, expect } from '@playwright/test';
@@ -292,62 +292,62 @@ test('client-side role changes do not grant server privileges', async ({ page })
 });
 ~~~
 
-`loginAsStandardUser` là helper test của ứng dụng. Trong hệ thống thực, dùng fixture và tài khoản test có quyền thường; API phải xác định session tương ứng và trả `403` khi user không có quyền. Test này chứng minh server authorization không phụ thuộc vào role lưu trong local storage. Cần có test riêng cho người có quyền hợp lệ để xác nhận chức năng được phép vẫn hoạt động.
+`loginAsStandardUser` is an application test helper. In real systems, use test fixtures and standard-privilege test accounts; the API must identify the corresponding session and return `403` when the user lacks permission. This test proves server authorization does not depend on roles stored in local storage. Separate tests for authorized users are needed to confirm permitted functionality still works.
 
-## Thiết kế kiến trúc giảm niềm tin vào client
+## Architectural patterns that minimize trust in the client
 
-Một số mẫu kiến trúc giúp giữ quyết định nhạy cảm ở server:
+Several architectural patterns keep sensitive decisions on the server:
 
-- **Backend for Frontend (BFF):** browser giao tiếp với backend cùng origin; BFF quản lý token phía server và áp dụng authorization trước khi gọi dịch vụ nội bộ.
-- **Session cookie bảo vệ:** dùng cookie Secure, HttpOnly, SameSite phù hợp; thêm CSRF protection cho request thay đổi trạng thái.
-- **Server-side rendering có kiểm soát:** server chỉ đưa dữ liệu mà người dùng đã được phép xem vào HTML; không coi dữ liệu đã render là bí mật trước XSS hoặc extension.
-- **API authorization theo object:** kiểm tra quyền trên từng tài nguyên và hành động, không chỉ dựa vào role tổng quát.
-- **Allowlist hành động:** client gửi ý định nghiệp vụ có cấu trúc; server ánh xạ đến các thao tác được phép thay vì nhận tên hàm, URL hoặc câu lệnh tùy ý.
-- **Audit và rate limit:** ghi nhận thao tác nhạy cảm, phát hiện lạm dụng và giới hạn request theo danh tính/tài nguyên.
+- **Backend for Frontend (BFF):** browser talks to a same-origin backend; BFF manages tokens server-side and enforces authorization before calling internal services.
+- **Protected session cookies:** use Secure, HttpOnly, and appropriate SameSite cookies; add CSRF protection for state-changing requests.
+- **Controlled server-side rendering:** server injects only data the user is authorized to view into HTML; never treat rendered data as secret from XSS or extensions.
+- **Object-level API authorization:** verify permissions per resource and action, not just broad roles.
+- **Action allowlists:** client sends structured business intent; server maps to permitted operations rather than accepting arbitrary function names, URLs, or commands.
+- **Auditing and rate limiting:** log sensitive actions, detect abuse, and throttle requests per identity/resource.
 
-Không có kiến trúc nào loại bỏ hoàn toàn rủi ro client. XSS có thể thực hiện hành động trong phiên người dùng; extension có thể quan sát page; thiết bị có thể bị malware. Vì vậy, với hành động quan trọng cần xác minh lại, hạn chế thời gian sống credential, thông báo hoạt động bất thường và có khả năng thu hồi session.
+No architecture eliminates client risks completely. XSS can act within the user's session; extensions can observe pages; devices can carry malware. Therefore, require re-authentication for critical actions, shorten credential lifetimes, alert on unusual activity, and maintain session revocation capability.
 
-## Các hiểu lầm thường gặp
+## Common misconceptions
 
-| Hiểu lầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| Người dùng không thể sửa JavaScript production | Người dùng có thể sửa runtime, DOM, request và storage bằng công cụ phù hợp |
-| Ẩn nút quản trị là đủ | API phải kiểm tra quyền ở server cho từng hành động |
-| Dữ liệu trong localStorage là của ứng dụng | Dữ liệu nằm trên thiết bị và có thể bị người dùng hoặc script cùng origin sửa |
-| CORS bảo vệ API khỏi mọi website khác | CORS chủ yếu kiểm soát việc đọc response bằng JavaScript; request và side effect cần bảo vệ riêng |
-| JWT decode thành công nghĩa là token hợp lệ | Decode không xác minh chữ ký, issuer, audience, expiry hoặc quyền |
-| HttpOnly loại bỏ XSS impact | XSS vẫn có thể thực hiện hành động trong phiên dù không đọc được cookie bằng JavaScript |
-| Cùng origin nghĩa là dữ liệu đáng tin | Dữ liệu từ DOM, storage, API hoặc người dùng vẫn có thể không tin cậy |
-| CSP thay thế output encoding | CSP là lớp phòng vệ bổ sung; encoding/sanitization theo ngữ cảnh vẫn cần thiết |
-| Client validation ngăn request sai | Người dùng có thể bỏ qua JavaScript; server phải validate lại |
+| Users cannot edit production JavaScript | Users can alter runtime, DOM, requests, and storage with standard tools |
+| Hiding admin buttons is enough | APIs must verify permissions on the server for every action |
+| Data in localStorage belongs to the app | Data lives on the user's device and can be modified by users or same-origin scripts |
+| CORS protects APIs from all other websites | CORS mainly governs JavaScript response reads; requests and side effects need separate defenses |
+| Successful JWT decode means valid token | Decoding does not verify signature, issuer, audience, expiry, or permissions |
+| HttpOnly eliminates XSS impact | XSS can still perform actions inside the session even without reading cookies via JavaScript |
+| Same-origin means trustworthy data | Data from DOM, storage, APIs, or users can still be untrusted |
+| CSP replaces output encoding | CSP is a supplemental defense layer; contextual encoding/sanitization remains essential |
+| Client validation blocks bad requests | Users can bypass JavaScript; the server must revalidate |
 
-## Checklist thiết kế client-side trust
+## Client-side trust design checklist
 
-- [ ] Đã lập bản đồ dữ liệu đi vào browser từ URL, DOM, storage, API, message và script bên thứ ba.
-- [ ] Không dùng trạng thái hoặc role phía client làm căn cứ authorization.
-- [ ] Mọi API nhạy cảm xác thực danh tính và phân quyền ở server.
-- [ ] Server kiểm tra quyền trên object cụ thể để chống IDOR/BOLA.
-- [ ] Server validate schema, miền giá trị và ràng buộc nghiệp vụ cho mọi request.
-- [ ] Giá trị không tin cậy được encode theo ngữ cảnh hoặc sanitizer phù hợp trước khi render.
-- [ ] Hạn chế DOM sink nguy hiểm; CSP và Trusted Types được dùng như lớp bổ sung.
-- [ ] Storage phía client không chứa secret dài hạn hoặc dữ liệu dùng để cấp quyền.
-- [ ] Cookie có `Secure`, `HttpOnly`, `SameSite` và phạm vi phù hợp.
-- [ ] Token được xác minh ở server; không dựa vào decode ở browser.
-- [ ] CSRF protection được áp dụng cho request dùng cookie và thay đổi trạng thái.
-- [ ] `postMessage` kiểm tra chính xác origin, source và schema; không dùng wildcard cho dữ liệu nhạy cảm.
-- [ ] CORS được cấu hình theo origin cần thiết và không được coi là authorization.
-- [ ] Extension, script bên thứ ba và service worker được đánh giá theo quyền và ranh giới riêng.
-- [ ] Test bao gồm sửa storage/role, gọi API trực tiếp, đổi object ID, DOM injection và request cross-site.
-- [ ] Có audit, rate limit, session revocation và xác minh bổ sung cho thao tác rủi ro cao.
+- [ ] Mapped data entering the browser from URLs, DOM, storage, APIs, messages, and third-party scripts.
+- [ ] Client-side state or roles are never used as authorization grounds.
+- [ ] All sensitive APIs enforce authentication and authorization on the server.
+- [ ] Server checks permissions on specific objects to prevent IDOR/BOLA.
+- [ ] Server validates schema, value ranges, and business constraints on every request.
+- [ ] Untrusted values are contextually encoded or sanitized properly before rendering.
+- [ ] Dangerous DOM sinks minimized; CSP and Trusted Types used as supplemental layers.
+- [ ] Client storage holds no long-lived secrets or privilege-granting data.
+- [ ] Cookies have `Secure`, `HttpOnly`, `SameSite`, and appropriate scope.
+- [ ] Tokens are verified server-side; never rely on browser-side decoding.
+- [ ] CSRF protection applied to cookie-based state-changing requests.
+- [ ] `postMessage` validates exact origin, source, and schema; no wildcards for sensitive data.
+- [ ] CORS configured for required origins only and never treated as authorization.
+- [ ] Extensions, third-party scripts, and service workers evaluated for distinct privileges and boundaries.
+- [ ] Tests cover storage/role tampering, direct API calls, object ID swapping, DOM injection, and cross-site requests.
+- [ ] Auditing, rate limiting, session revocation, and extra verification implemented for high-risk actions.
 
-## Câu hỏi tự kiểm tra
+## Self-check questions
 
-1. Vì sao server phải kiểm tra quyền dù frontend đã ẩn nút quản trị?
-2. CORS khác authorization và CSRF protection ở điểm nào?
-3. Những loại dữ liệu nào trong browser cần được xem là đầu vào không tin cậy?
-4. Vì sao cookie HttpOnly vẫn không loại bỏ tác động của XSS?
-5. Vì sao decode JWT ở browser không chứng minh token hợp lệ?
-6. Khi nhận `postMessage`, cần kiểm tra những thuộc tính nào trước khi xử lý?
-7. Một test có thể chứng minh authorization thực sự nằm ở server bằng cách nào?
+1. Why must the server check permissions even when the frontend hides the admin button?
+2. How does CORS differ from authorization and CSRF protection?
+3. Which types of data in the browser must be treated as untrusted input?
+4. Why do HttpOnly cookies still not eliminate the impact of XSS?
+5. Why does decoding a JWT in the browser not prove the token is valid?
+6. When receiving `postMessage`, which properties must be checked before processing?
+7. How can a test prove that authorization truly lives on the server?
 
-Client-side trust là việc đặt đúng kỳ vọng vào browser và code frontend. Hãy dùng client để hỗ trợ trải nghiệm, kiểm tra dữ liệu sớm và giảm bề mặt tấn công; giữ xác thực, phân quyền và quyết định nghiệp vụ ở server. Khi thiết kế theo ranh giới này, việc người dùng sửa JavaScript, storage hoặc request không thể tự tạo ra quyền mà server chưa cấp.
+Client-side trust is about setting accurate expectations for the browser and frontend code. Use the client to assist user experience, perform early data checks, and reduce attack surfaces; keep authentication, authorization, and business decisions on the server. When designed around this boundary, tampering with JavaScript, storage, or requests cannot grant privileges the server never issued.

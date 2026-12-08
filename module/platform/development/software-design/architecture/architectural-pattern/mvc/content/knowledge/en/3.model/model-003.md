@@ -1,35 +1,35 @@
-# Đối tượng nghiệp vụ, đối tượng giá trị và quy tắc bất biến
+# Entities, Value Objects, and Invariants
 
-## 1. Model cần biểu diễn điều gì?
+## 1. What Does the Model Need to Represent?
 
-Trong MVC, **Model** biểu diễn trạng thái và các khái niệm của miền nghiệp vụ mà ứng dụng đang giải quyết. Với một hệ thống quản lý thư viện, miền nghiệp vụ có thể gồm Sách, Độc giả, Phiếu mượn, ISBN, Tiền phạt và các quy tắc như một phiếu mượn không thể chứa cùng một cuốn sách hai lần.
+In MVC, the **Model** represents the state and concepts of the business domain that the application is solving. For a library management system, the domain may include Book, Member, Loan, ISBN, Fine, and rules such as a loan cannot contain the same book twice.
 
-Model không chỉ là tập hợp các lớp có trường dữ liệu để lưu xuống cơ sở dữ liệu. Một mô hình nghiệp vụ hữu ích còn thể hiện:
+The Model is not just a collection of classes with data fields to save to a database. A useful business model also expresses:
 
-- Những đối tượng nào có danh tính và vòng đời riêng.
-- Những giá trị nào chỉ có ý nghĩa thông qua dữ liệu cấu thành chúng.
-- Những trạng thái nào được xem là hợp lệ.
-- Những hành động nào được phép làm thay đổi trạng thái.
-- Những điều kiện nào phải luôn đúng trong suốt vòng đời của đối tượng.
+- Which objects have their own identity and lifecycle.
+- Which values only have meaning through the data that constitutes them.
+- Which states are considered valid.
+- Which actions are allowed to change state.
+- Which conditions must always hold true throughout the object's lifecycle.
 
-Ba khái niệm **đối tượng nghiệp vụ (Entity)**, **đối tượng giá trị (Value Object)** và **quy tắc bất biến (Invariant)** giúp mô hình hóa những điều đó. Chúng thường xuất hiện trong Domain Model và có thể được sử dụng bên trong phần Model của một ứng dụng MVC.
+The three concepts of **Entity**, **Value Object**, and **Invariant** help model these aspects. They commonly appear in a Domain Model and can be used inside the Model portion of an MVC application.
 
-## 2. Đối tượng nghiệp vụ (Entity)
+## 2. Entity
 
-Entity là đối tượng được nhận diện bằng **danh tính (identity)** xuyên suốt vòng đời của nó. Các thuộc tính của Entity có thể thay đổi, nhưng đối tượng vẫn được xem là cùng một đối tượng nghiệp vụ nếu danh tính của nó không đổi.
+An Entity is an object identified by its **identity** throughout its lifecycle. An Entity's attributes may change, yet the object is still considered the same business object as long as its identity does not change.
 
-Ví dụ, một cuốn sách trong hệ thống thư viện có mã định danh `bookId`. Tiêu đề của sách có thể được sửa, tình trạng lưu thông có thể thay đổi, nhưng đó vẫn là cuốn sách có cùng `bookId`. Hai bản ghi có tiêu đề và ISBN giống nhau chưa chắc là cùng một Entity nếu chúng có danh tính khác nhau trong miền nghiệp vụ.
+For example, a book in a library system has an identifier `bookId`. The book's title may be edited and its circulation status may change, yet it remains the book with the same `bookId`. Two records with the same title and ISBN are not necessarily the same Entity if they have different identities in the business domain.
 
-### Đặc điểm của Entity
+### Characteristics of an Entity
 
-- **Có danh tính ổn định:** thường có mã định danh do miền nghiệp vụ hoặc hệ thống cấp.
-- **Có vòng đời:** được tạo, thay đổi trạng thái và có thể bị ngừng sử dụng hoặc xóa theo quy tắc nghiệp vụ.
-- **Có hành vi:** trạng thái nên được thay đổi thông qua các hành động có ý nghĩa, thay vì cho phép mọi nơi tùy ý ghi vào mọi thuộc tính.
-- **So sánh theo danh tính:** hai Entity được xem là cùng một đối tượng khi định danh của chúng tương ứng theo quy tắc của miền, dù các thuộc tính khác nhau.
+- **Has a stable identity:** usually has an identifier assigned by the business domain or the system.
+- **Has a lifecycle:** is created, changes state, and may be retired or deleted according to business rules.
+- **Has behavior:** state should be changed through meaningful actions rather than letting any caller arbitrarily write to any attribute.
+- **Compared by identity:** two Entities are considered the same object when their identifiers match according to domain rules, even if their attributes differ.
 
-Ví dụ: sách `B-1024` được đổi tiêu đề từ “Lập trình Java” thành “Java thực hành”. Việc đổi tiêu đề không tạo ra một cuốn sách mới. Ngược lại, hai cuốn sách khác nhau có thể cùng tiêu đề nhưng vẫn là hai Entity riêng.
+Example: book `B-1024` has its title changed from "Java Programming" to "Practical Java". Changing the title does not create a new book. Conversely, two different books may share the same title yet remain two separate Entities.
 
-### Ví dụ Entity bằng Java
+### Java Entity Example
 
 ~~~java
 import java.util.Objects;
@@ -79,25 +79,25 @@ public final class Book {
 }
 ~~~
 
-Trong ví dụ, `id` là danh tính của Entity. Phương thức `rename` là lối vào có chủ đích để đổi tiêu đề và kiểm tra điều kiện tiêu đề không được rỗng. `equals` và `hashCode` sử dụng định danh vì ví dụ giả định UUID đã được cấp ngay khi tạo đối tượng.
+In this example, `id` is the Entity's identity. The `rename` method is an intentional entry point to change the title and checks that the title is not blank. `equals` and `hashCode` use the identifier because the example assumes a UUID is assigned as soon as the object is created.
 
-Trong ứng dụng dùng ORM, chiến lược định danh và cách viết `equals`/`hashCode` cần phù hợp với vòng đời persistence. Một số hệ thống chỉ cấp ID khi lưu lần đầu; khi đó việc dùng ID chưa được cấp trong hash collection có thể gây lỗi. Không nên sao chép nguyên xi ví dụ này mà bỏ qua quy tắc identity của framework và miền nghiệp vụ.
+In an application using an ORM, the identity strategy and `equals`/`hashCode` implementation must align with the persistence lifecycle. Some systems only assign IDs when saving for the first time; in that case, using an unassigned ID in hash-based collections can cause bugs. Do not copy this example verbatim while ignoring the identity rules of your framework and business domain.
 
-## 3. Đối tượng giá trị (Value Object)
+## 3. Value Object
 
-Value Object là đối tượng được nhận diện bằng **giá trị của các thuộc tính**, không có danh tính riêng trong miền nghiệp vụ. Hai Value Object có cùng giá trị theo quy tắc so sánh của kiểu đó được xem là tương đương, dù chúng được tạo ở hai thời điểm hoặc hai vị trí khác nhau.
+A Value Object is an object identified by the **values of its attributes**, with no separate identity in the business domain. Two Value Objects with the same values according to that type's equality rules are considered equivalent, even if created at different times or locations.
 
-Ví dụ, ISBN `978-0-13-235088-4` và ISBN `9780132350884` có thể biểu diễn cùng một giá trị nếu quy tắc của hệ thống chuẩn hóa dấu gạch nối và khoảng trắng. Điều quan trọng là giá trị ISBN, không phải lần tạo ra đối tượng ISBN.
+For example, ISBN `978-0-13-235088-4` and ISBN `9780132350884` can represent the same value if system rules normalize hyphens and whitespace. What matters is the ISBN value, not which instance of the ISBN object was created.
 
-### Đặc điểm của Value Object
+### Characteristics of a Value Object
 
-- **Không có identity riêng:** không cần mã định danh để phân biệt từng lần xuất hiện.
-- **So sánh theo giá trị:** phép bằng nhau dựa trên toàn bộ thành phần có ý nghĩa của giá trị.
-- **Nên bất biến (immutable):** sau khi tạo, giá trị không bị thay đổi tại chỗ. Muốn có giá trị khác thì tạo Value Object mới.
-- **Tự bảo vệ tính hợp lệ:** constructor hoặc factory kiểm tra và chuẩn hóa dữ liệu trước khi cho phép tạo đối tượng.
-- **Có thể kết hợp nhiều thuộc tính:** ví dụ Money gồm số tiền và đơn vị tiền tệ; chỉ so sánh số tiền mà bỏ qua currency sẽ sai.
+- **No separate identity:** does not need an identifier to distinguish individual occurrences.
+- **Compared by value:** equality is based on all meaningful components of the value.
+- **Should be immutable:** once created, its value is not mutated in place. To obtain a different value, create a new Value Object.
+- **Self-validating:** constructors or factories validate and normalize data before allowing object creation.
+- **Can combine multiple attributes:** for example, `Money` comprises an amount and a currency; comparing only the amount while ignoring currency would be wrong.
 
-### Ví dụ Value Object bằng Java
+### Java Value Object Example
 
 ~~~java
 import java.util.Objects;
@@ -116,89 +116,89 @@ public record Isbn(String value) {
 }
 ~~~
 
-Java `record` tự sinh các phương thức so sánh theo giá trị của thành phần `value`. Constructor chuẩn hóa ISBN trước khi lưu, vì vậy hai chuỗi có cách viết khác nhau nhưng cùng dạng chuẩn sẽ tạo ra các Value Object tương đương. Ví dụ này kiểm tra cấu trúc cơ bản; hệ thống nghiệp vụ cần kiểm tra thêm checksum ISBN-10/ISBN-13 nếu tính hợp lệ đầy đủ của mã là yêu cầu.
+A Java `record` automatically generates value-based comparison methods for the `value` component. The constructor normalizes the ISBN before storing it, so two strings written differently that share the same normalized form produce equivalent Value Objects. This example checks basic structure; a production system should also verify ISBN-10/ISBN-13 checksums if full code validity is required.
 
-Value Object nhiều thuộc tính cũng phải đưa mọi thành phần có ý nghĩa vào phép so sánh. Chẳng hạn, `Money(100, VND)` không tương đương `Money(100, USD)`. Hai khoản tiền chỉ có cùng con số nhưng khác đơn vị tiền tệ không thể được cộng hoặc so sánh như cùng một giá trị.
+Multi-attribute Value Objects must also include every meaningful component in comparison. For instance, `Money(100, VND)` is not equivalent to `Money(100, USD)`. Two monetary amounts with the same number but different currencies cannot be added or compared as the same value.
 
-## 4. Phân biệt Entity và Value Object
+## 4. Distinguishing Entities and Value Objects
 
-| Tiêu chí | Entity | Value Object |
+| Criterion | Entity | Value Object |
 |---|---|---|
-| Cách nhận diện | Danh tính ổn định | Giá trị của các thuộc tính |
-| So sánh bằng nhau | Theo identity của miền | Theo giá trị |
-| Thay đổi trạng thái | Có thể thay đổi qua hành vi | Nên bất biến; thay đổi bằng cách tạo giá trị mới |
-| Vòng đời | Có vòng đời riêng | Thường phụ thuộc vào Entity hoặc thao tác sử dụng nó |
-| Ví dụ | Sách, Độc giả, Phiếu mượn | ISBN, Địa chỉ, Khoảng thời gian, Money |
+| Identification | Stable identity | Values of its attributes |
+| Equality comparison | By domain identity | By value |
+| State mutation | Can change via behavior | Should be immutable; changed by creating a new value |
+| Lifecycle | Has its own lifecycle | Often depends on an Entity or operation using it |
+| Examples | Book, Member, Loan | ISBN, Address, Date range, Money |
 
-Không thể quyết định Entity hay Value Object chỉ dựa vào tên gọi hoặc việc một lớp có được lưu trong bảng cơ sở dữ liệu hay không. Câu hỏi cần đặt ra là: miền nghiệp vụ có cần phân biệt từng cá thể qua thời gian không? Nếu có, khái niệm đó thường cần identity. Nếu chỉ quan tâm đến giá trị mà nó biểu diễn, Value Object thường phù hợp hơn.
+You cannot decide between Entity and Value Object solely from a class name or whether a class is stored in a database table. The question to ask is: does the business domain need to distinguish individual instances over time? If yes, that concept usually needs an identity. If only the value it represents matters, a Value Object is usually a better fit.
 
-Ví dụ, địa chỉ giao hàng thường là Value Object vì hệ thống quan tâm đến các thành phần địa chỉ. Nhưng nếu doanh nghiệp quản lý một địa điểm giao nhận như một thực thể có mã riêng, lịch sử hoạt động và trạng thái, địa điểm đó có thể là Entity. Cùng một khái niệm ngoài đời có thể được mô hình hóa khác nhau tùy mục tiêu và quy tắc của hệ thống.
+For example, a shipping address is typically a Value Object because the system cares about the address components. But if a business manages a pickup location as an entity with its own code, operating history, and status, that location may be an Entity. The same real-world concept can be modeled differently depending on the goals and rules of the system.
 
-## 5. Quy tắc bất biến (Invariant)
+## 5. Invariants
 
-Invariant là điều kiện phải luôn đúng đối với một đối tượng hoặc một phạm vi nghiệp vụ trong mọi trạng thái hợp lệ. Mọi thao tác làm thay đổi trạng thái phải giữ invariant đúng sau khi hoàn tất.
+An invariant is a condition that must always hold true for an object or a business scope in every valid state. Every operation that changes state must preserve the invariant after completion.
 
-Ví dụ trong hệ thống thư viện:
+Examples in a library system:
 
-- Tiêu đề sách không được để trống.
-- ISBN của một cuốn sách phải có định dạng hợp lệ.
-- Số lượng bản sao khả dụng không được âm.
-- Một phiếu mượn không thể được đánh dấu đã trả nếu chưa từng được mượn.
-- Một khoản tiền phải gắn với đơn vị tiền tệ.
+- A book title must not be blank.
+- A book's ISBN must have a valid format.
+- The number of available copies must not be negative.
+- A loan cannot be marked as returned if it was never borrowed.
+- A monetary amount must be paired with a currency.
 
-Invariant là cam kết của mô hình nghiệp vụ. Nó khác với một thông báo lỗi trên biểu mẫu: thông báo có thể thay đổi theo giao diện và ngôn ngữ, còn invariant phải được giữ đúng dù thao tác đến từ trang web, API, tác vụ nền hay một đoạn mã nội bộ.
+An invariant is a commitment of the business model. It differs from a form error message: a message can vary by UI and language, whereas an invariant must remain true whether the operation comes from a web page, an API, a background job, or internal code.
 
-### Invariant ở các phạm vi khác nhau
+### Invariants at Different Scopes
 
-**Invariant của một đối tượng** có thể được kiểm tra ngay bên trong Entity hoặc Value Object. Ví dụ, tiêu đề sách không rỗng và ISBN có cấu trúc hợp lệ. Constructor, factory và các phương thức thay đổi trạng thái là nơi phù hợp để bảo vệ các điều kiện này.
+**Single-object invariants** can be checked directly inside an Entity or Value Object. For example, a non-blank book title and a structurally valid ISBN. Constructors, factories, and state-mutating methods are appropriate places to enforce these conditions.
 
-**Invariant của một nhóm đối tượng liên quan** có thể cần được bảo vệ tại một ranh giới nhất quán (thường được mô hình hóa bằng Aggregate trong Domain-Driven Design). Ví dụ, một phiếu mượn quản lý các dòng mượn và không cho phép cùng một cuốn sách xuất hiện hai lần trong phiếu đó. Aggregate Root điều phối thay đổi để các điều kiện trong phạm vi được giữ đúng.
+**Invariants across a group of related objects** may need to be protected at a consistency boundary (often modeled as an Aggregate in Domain-Driven Design). For example, a loan manages loan lines and forbids the same book from appearing twice in that loan. The Aggregate Root coordinates changes so that conditions within the boundary hold true.
 
-**Quy tắc phụ thuộc dữ liệu hoặc nhiều giao dịch** thường cần Service, Repository và ràng buộc cơ sở dữ liệu phối hợp. Ví dụ, ISBN phải duy nhất trong toàn bộ danh mục. Một lần kiểm tra `existsByIsbn` trước khi insert có thể cải thiện thông báo nghiệp vụ, nhưng hai request đồng thời vẫn có thể vượt qua bước kiểm tra. Unique constraint ở cơ sở dữ liệu là lớp bảo vệ cuối cùng để bảo đảm tính duy nhất.
+**Rules depending on existing data or multiple transactions** often require Services, Repositories, and database constraints to collaborate. For example, an ISBN must be unique across the entire catalog. Checking `existsByIsbn` before inserting can improve business error messages, but two concurrent requests can still pass that check. A unique constraint in the database is the final line of defense to guarantee uniqueness.
 
-Không nên đặt mọi quy tắc vào một Entity duy nhất. Hãy đặt invariant tại nơi có đủ thông tin và có thể bảo vệ nó một cách nhất quán; với quy tắc liên quan nhiều đối tượng hoặc nhiều giao dịch, cần một ranh giới nghiệp vụ và cơ chế lưu trữ phù hợp.
+Do not place every rule inside a single Entity. Place each invariant where sufficient information exists and where it can be enforced consistently; for rules spanning multiple objects or transactions, use an appropriate business boundary and storage mechanism.
 
-## 6. Kết hợp Entity, Value Object và Invariant trong Model
+## 6. Combining Entities, Value Objects, and Invariants in the Model
 
-Xét chức năng tạo sách mới. Người dùng nhập tiêu đề và ISBN. Hệ thống cần đảm bảo tiêu đề có nội dung, ISBN hợp lệ và ISBN chưa được sử dụng.
+Consider creating a new book. The user enters a title and ISBN. The system must ensure the title has content, the ISBN is valid, and the ISBN is not already in use.
 
-Luồng trách nhiệm có thể được tổ chức như sau:
+The flow of responsibilities can be organized as follows:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant C as BookController
     participant S as BookService
     participant E as Book Entity
     participant V as Isbn Value Object
     participant R as BookRepository
     U->>C: POST /books
-    C->>C: Bind và kiểm tra form
+    C->>C: Bind and validate form
     C->>S: createBook(title, isbnText)
-    S->>V: Tạo Isbn từ chuỗi
-    V-->>S: Isbn hợp lệ hoặc lỗi
-    S->>R: Kiểm tra ISBN đã tồn tại
-    R-->>S: Kết quả kiểm tra
-    S->>E: Tạo Book với ID và Isbn
-    E-->>S: Book hợp lệ
-    S->>R: Lưu Book
-    R-->>S: Kết quả lưu
-    S-->>C: Kết quả use case
-    C-->>U: Redirect hoặc lỗi biểu mẫu
+    S->>V: Create Isbn from string
+    V-->>S: Valid Isbn or error
+    S->>R: Check if ISBN already exists
+    R-->>S: Check result
+    S->>E: Create Book with ID and Isbn
+    E-->>S: Valid Book
+    S->>R: Save Book
+    R-->>S: Save result
+    S-->>C: Use case result
+    C-->>U: Redirect or form error
 ~~~
 
-Trong luồng này, mỗi thành phần có một trách nhiệm:
+In this flow, each component has a distinct responsibility:
 
-1. **Controller** tiếp nhận HTTP request, binding dữ liệu và chọn response.
-2. **Form/Request DTO** mô tả dữ liệu đầu vào của giao diện; nó có thể kiểm tra các lỗi định dạng cơ bản để phản hồi thân thiện.
-3. **Value Object `Isbn`** chuẩn hóa và bảo vệ định dạng ISBN ở cấp miền.
-4. **Entity `Book`** giữ identity và các invariant của một cuốn sách, chẳng hạn tiêu đề không rỗng.
-5. **BookService** điều phối use case và các quy tắc cần phối hợp với kho dữ liệu.
-6. **BookRepository** lưu và truy vấn Entity; cơ sở dữ liệu áp dụng unique constraint cho ISBN.
+1. **Controller** receives the HTTP request, binds data, and selects the response.
+2. **Form/Request DTO** describes the UI input data; it can validate basic formatting errors for user-friendly feedback.
+3. **Value Object `Isbn`** normalizes and protects ISBN format at the domain level.
+4. **Entity `Book`** holds the identity and invariants of a book, such as a non-blank title.
+5. **BookService** coordinates the use case and rules requiring coordination with the data store.
+6. **BookRepository** stores and queries the Entity; the database enforces a unique constraint on ISBN.
 
-Đây là một cách phân chia trách nhiệm có thể dùng trong ứng dụng MVC; không phải mọi dự án đều cần một lớp riêng cho từng bước. Quy mô và độ phức tạp của miền nghiệp vụ quyết định mức độ tách lớp.
+This is one way to divide responsibilities in an MVC application; not every project needs a separate class for each step. The scale and complexity of the business domain determine the degree of separation.
 
-### Ví dụ service điều phối
+### Coordinating Service Example
 
 ~~~java
 public class BookService {
@@ -221,75 +221,75 @@ public class BookService {
 }
 ~~~
 
-Đoạn mã minh họa vai trò điều phối, giả định `BookRepository` và `DuplicateIsbnException` đã được định nghĩa. Trong triển khai thực tế, thao tác kiểm tra trùng và lưu cần nằm trong transaction thích hợp, đồng thời cơ sở dữ liệu phải có unique constraint. Service cần chuyển lỗi vi phạm constraint thành lỗi nghiệp vụ phù hợp để Controller trả phản hồi có thể hiểu được.
+This snippet illustrates the coordination role, assuming `BookRepository` and `DuplicateIsbnException` are already defined. In a real implementation, the duplicate check and save must run within an appropriate transaction, and the database must have a unique constraint. The Service needs to translate constraint violation errors into an appropriate business error so the Controller can return an understandable response.
 
-## 7. Invariant khác gì validation của biểu mẫu?
+## 7. How Do Invariants Differ from Form Validation?
 
-Validation ở tầng giao diện và invariant của Model có liên quan nhưng không thay thế nhau.
+UI-layer validation and Model invariants are related, yet neither replaces the other.
 
-| Khía cạnh | Validation đầu vào | Invariant của Model |
+| Aspect | Input Validation | Model Invariant |
 |---|---|---|
-| Mục đích | Giúp người dùng gửi dữ liệu đúng định dạng và nhận lỗi dễ hiểu | Bảo đảm trạng thái nghiệp vụ luôn hợp lệ |
-| Vị trí thường gặp | Form, Request DTO, Controller binding | Entity, Value Object, Aggregate hoặc Service theo phạm vi quy tắc |
-| Nguồn dữ liệu | Dữ liệu đến từ một request cụ thể | Mọi nguồn có thể làm thay đổi miền nghiệp vụ |
-| Có thể bỏ qua không? | Có thể có luồng khác không đi qua form đó | Không được bỏ qua khi tạo hoặc thay đổi trạng thái thuộc phạm vi bảo vệ |
+| Purpose | Helps users submit properly formatted data and receive understandable errors | Ensures business state is always valid |
+| Common location | Form, Request DTO, Controller binding | Entity, Value Object, Aggregate, or Service depending on rule scope |
+| Data source | Data coming from a specific request | Any source capable of changing the business domain |
+| Can it be bypassed? | Other flows may exist that do not go through that form | Must never be bypassed when creating or mutating state within its protected scope |
 
-Ví dụ, form tạo sách có thể khai báo `@NotBlank` cho trường tiêu đề để hiển thị lỗi ngay trên trang. Nhưng `Book` vẫn phải từ chối tiêu đề rỗng, bởi sách có thể được tạo qua API hoặc tác vụ nhập dữ liệu không dùng form này.
+For example, a book creation form may declare `@NotBlank` on the title field to show an immediate error on the page. Yet `Book` must still reject a blank title, because a book might be created via an API or a data import job that does not use this form.
 
-Ngược lại, không phải mọi quy tắc đều nên lặp lại ở Entity. Quy tắc như chuỗi tìm kiếm tối đa 100 ký tự có thể chỉ là giới hạn giao diện hoặc API. Chỉ đưa nó thành invariant miền khi nghiệp vụ thực sự yêu cầu mọi giá trị được lưu phải tuân thủ giới hạn đó.
+Conversely, not every rule should be repeated in the Entity. A rule such as a search query having a maximum length of 100 characters may be strictly a UI or API limit. Promote it to a domain invariant only if the business truly requires every persisted value to obey that limit.
 
-## 8. Phân biệt Domain Model với DTO và Persistence Model
+## 8. Distinguishing the Domain Model from DTOs and Persistence Models
 
-Trong ứng dụng MVC, từ “Model” thường được dùng cho nhiều loại đối tượng khác nhau. Nếu không phân biệt, mã nguồn dễ biến Entity thành túi dữ liệu được chia sẻ giữa Controller, View và cơ sở dữ liệu.
+In MVC applications, the word "Model" is often used for several different kinds of objects. Without distinguishing them, code easily turns Entities into data bags shared across Controllers, Views, and the database.
 
-| Loại đối tượng | Vai trò | Ví dụ |
+| Object Kind | Role | Example |
 |---|---|---|
-| Domain Entity | Biểu diễn khái niệm có identity và hành vi nghiệp vụ | `Book` |
-| Value Object | Biểu diễn một giá trị có quy tắc và phép so sánh theo giá trị | `Isbn`, `Money` |
-| Form/Request DTO | Mang dữ liệu người dùng gửi lên | `CreateBookForm` |
-| View Model/Response DTO | Mang dữ liệu đã chọn để trình bày hoặc trả về client | `BookDetailView` |
-| Persistence Model | Phục vụ ánh xạ và lưu trữ theo cấu trúc dữ liệu | JPA entity hoặc document lưu trữ |
+| Domain Entity | Represents a concept with identity and business behavior | `Book` |
+| Value Object | Represents a value with rules and value-based equality | `Isbn`, `Money` |
+| Form/Request DTO | Carries data submitted by the user | `CreateBookForm` |
+| View Model/Response DTO | Carries selected data for presentation or return to the client | `BookDetailView` |
+| Persistence Model | Serves mapping and storage according to data schema | JPA entity or storage document |
 
-Những loại đối tượng này có thể trùng nhau trong ứng dụng nhỏ, nhưng chúng có mục tiêu khác nhau. Domain Entity bảo vệ quy tắc nghiệp vụ; Request DTO phản ánh hợp đồng đầu vào; View Model phản ánh dữ liệu cần trình bày; Persistence Model phản ánh cách lưu trữ. Khi các yêu cầu thay đổi độc lập, tách chúng ra giúp giảm phụ thuộc và tránh đưa dữ liệu nội bộ hoặc trường nhạy cảm lên View.
+These kinds of objects may overlap in small applications, yet they serve different goals. The Domain Entity protects business rules; the Request DTO reflects the input contract; the View Model reflects data needed for presentation; the Persistence Model reflects how data is stored. When requirements evolve independently, separating them reduces coupling and prevents exposing internal data or sensitive fields to the View.
 
-Ví dụ, `CreateBookForm` có thể chứa `title` và `isbn` dưới dạng chuỗi. Service chuyển chúng thành `Book` và `Isbn`. Khi hiển thị trang chi tiết, Controller có thể chuyển Entity thành `BookDetailView` chỉ gồm `id`, `title` và `isbn`. View không cần biết cách Entity được lưu trong cơ sở dữ liệu.
+For instance, `CreateBookForm` may contain `title` and `isbn` as strings. The Service converts them into `Book` and `Isbn`. When rendering the detail page, the Controller can convert the Entity into `BookDetailView` containing only `id`, `title`, and `isbn`. The View does not need to know how the Entity is stored in the database.
 
-## 9. Kiểm thử Entity, Value Object và Invariant
+## 9. Testing Entities, Value Objects, and Invariants
 
-Ranh giới rõ ràng giúp kiểm thử Model mà không cần khởi động toàn bộ ứng dụng web.
+Clear boundaries make it possible to test the Model without booting the entire web application.
 
-**Kiểm thử Value Object:** xác minh chuẩn hóa, giá trị hợp lệ, giá trị không hợp lệ và phép so sánh theo giá trị. Ví dụ hai ISBN có dấu gạch nối và không có dấu gạch nối phải tương đương sau chuẩn hóa.
+**Testing Value Objects:** verify normalization, valid values, invalid values, and value-based equality. For example, two ISBNs with and without hyphens must be equivalent after normalization.
 
-**Kiểm thử Entity:** xác minh identity không đổi khi thuộc tính thay đổi, hành vi cập nhật đúng, và thao tác vi phạm invariant bị từ chối. Ví dụ đổi tiêu đề hợp lệ thành công, nhưng đổi thành chuỗi trắng phải phát sinh lỗi.
+**Testing Entities:** verify that identity remains unchanged when attributes change, update behaviors work properly, and operations violating invariants are rejected. For instance, renaming to a valid title succeeds, while renaming to whitespace throws an error.
 
-**Kiểm thử Service hoặc Aggregate:** xác minh quy tắc cần phối hợp nhiều đối tượng hoặc kho dữ liệu, như không tạo sách với ISBN đã tồn tại hoặc không thêm trùng một cuốn sách vào phiếu mượn.
+**Testing Services or Aggregates:** verify rules requiring coordination across multiple objects or data stores, such as not creating a book with an existing ISBN or not adding the same book twice to a loan.
 
-**Kiểm thử tích hợp với cơ sở dữ liệu:** xác minh unique constraint và transaction thực sự bảo vệ dữ liệu khi có xung đột. Unit test kiểm tra lời gọi repository không đủ để chứng minh cơ sở dữ liệu ngăn được hai request đồng thời tạo cùng ISBN.
+**Database integration testing:** verify that unique constraints and transactions actually protect data under contention. Unit tests checking repository calls are not enough to prove the database prevents two concurrent requests from creating the same ISBN.
 
-Một số ca kiểm thử tiêu biểu:
+Representative test cases:
 
-| Thành phần | Tình huống | Kết quả mong đợi |
+| Component | Scenario | Expected Result |
 |---|---|---|
-| `Isbn` | Chuỗi ISBN hợp lệ có dấu gạch nối | Chuẩn hóa thành dạng thống nhất |
-| `Isbn` | Chuỗi rỗng hoặc sai cấu trúc | Từ chối tạo Value Object |
-| `Book` | Tạo sách với tiêu đề hợp lệ | Tạo Entity có identity |
-| `Book` | Đổi tiêu đề thành chuỗi trắng | Không cho trạng thái không hợp lệ |
-| `Book` | Đổi tiêu đề nhưng giữ nguyên ID | Vẫn là cùng Entity |
-| `BookService` | ISBN đã tồn tại | Trả lỗi nghiệp vụ phù hợp |
-| Database | Hai giao dịch đồng thời lưu cùng ISBN | Unique constraint chỉ cho phép một giá trị duy nhất |
+| `Isbn` | Valid ISBN string with hyphens | Normalized to a consistent form |
+| `Isbn` | Empty string or invalid structure | Rejects creation of Value Object |
+| `Book` | Create book with valid title | Creates Entity with identity |
+| `Book` | Rename title to whitespace | Prevents invalid state |
+| `Book` | Rename title while keeping same ID | Still the same Entity |
+| `BookService` | ISBN already exists | Returns appropriate business error |
+| Database | Two concurrent transactions save same ISBN | Unique constraint permits only one unique entry |
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-- **Dùng mọi lớp dữ liệu làm Entity.** Một đối tượng chỉ chứa giá trị như ISBN hoặc Money thường phù hợp với Value Object hơn nếu không có identity riêng.
-- **So sánh Entity bằng tất cả thuộc tính.** Nếu tiêu đề hoặc trạng thái thay đổi, phép bằng nhau theo toàn bộ thuộc tính có thể khiến một Entity bị xem nhầm là đối tượng khác.
-- **Để Value Object có thể thay đổi tùy ý.** Thay đổi giá trị tại chỗ làm đối tượng khác đang tham chiếu đến nó bị ảnh hưởng khó đoán. Hãy tạo giá trị mới.
-- **Chỉ kiểm tra dữ liệu ở Controller.** Các luồng khác có thể bỏ qua Controller; invariant cần được bảo vệ ở Model hoặc ranh giới nghiệp vụ thích hợp.
-- **Đặt mọi quy tắc trong constructor.** Constructor phù hợp với invariant của đối tượng, nhưng quy tắc cần truy vấn nhiều Entity hoặc phối hợp giao dịch thường thuộc Service, Aggregate hay cơ sở dữ liệu.
-- **Nhầm invariant với constraint của giao diện.** Chỉ những điều kiện thuộc tính đúng đắn của miền mới cần được bảo vệ như invariant nghiệp vụ.
-- **Cho View truy cập trực tiếp Entity và mọi trường dữ liệu.** Điều này tạo phụ thuộc vào mô hình lưu trữ và có thể làm lộ dữ liệu không cần thiết; hãy cân nhắc View Model hoặc DTO.
+- **Making every data class an Entity.** An object holding only a value such as ISBN or Money usually fits a Value Object better if it has no separate identity.
+- **Comparing Entities by all attributes.** If the title or status changes, equality across all attributes can cause one Entity to be mistaken for a different object.
+- **Leaving Value Objects arbitrarily mutable.** Mutating a value in place unpredictably affects other objects referencing it. Create a new value instead.
+- **Validating data only in the Controller.** Other flows can bypass the Controller; invariants must be enforced in the Model or appropriate business boundary.
+- **Putting all rules in the constructor.** Constructors suit single-object invariants, but rules requiring queries across multiple Entities or transaction coordination usually belong to a Service, Aggregate, or the database.
+- **Confusing invariants with UI constraints.** Only conditions essential to domain correctness need to be enforced as business invariants.
+- **Giving the View direct access to Entities and all data fields.** This creates coupling to the storage model and can expose unnecessary data; consider a View Model or DTO.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Entity giúp Model biểu diễn những đối tượng có identity và vòng đời riêng. Value Object biểu diễn các giá trị được nhận diện bằng nội dung của chúng và thường nên bất biến. Invariant xác định những điều kiện phải luôn đúng để trạng thái nghiệp vụ hợp lệ.
+Entities enable the Model to represent objects with their own identity and lifecycle. Value Objects represent values identified by their content and should generally be immutable. Invariants define conditions that must always hold true for business state to be valid.
 
-Khi thiết kế Model trong MVC, hãy xác định đối tượng nào cần identity, giá trị nào nên là Value Object, và mỗi invariant thuộc phạm vi một đối tượng, một nhóm đối tượng hay toàn bộ dữ liệu cần được bảo vệ ở đâu. Đặt quy tắc tại đúng ranh giới giúp ứng dụng giữ dữ liệu nhất quán dù request đến từ biểu mẫu web, API hay tác vụ nền.
+When designing the Model in MVC, determine which objects require identity, which values should be Value Objects, and where each invariant—whether scoped to one object, a group of objects, or the entire dataset—should be protected. Placing rules at the right boundary helps the application keep data consistent regardless of whether requests arrive from a web form, an API, or a background job.

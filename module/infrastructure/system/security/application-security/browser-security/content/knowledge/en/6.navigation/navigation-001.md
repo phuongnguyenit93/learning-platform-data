@@ -1,132 +1,132 @@
-# Top-level navigation: điều hướng trang cấp cao nhất và ranh giới bảo mật trình duyệt
+# Top-Level Navigation: Top-Level Page Navigation and Browser Security Boundaries
 
-> **Chương:** Navigation  
-> **Học phần:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — tìm hiểu ranh giới giữa trình duyệt, origin, cookie và ứng dụng web; thực hành phân biệt Same-Origin Policy (SOP), CORS, cách ly tài liệu và các biện pháp phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types và security headers.
+> **Chapter:** Navigation  
+> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — learn the boundaries between the browser, origin, cookies, and web applications; practice distinguishing Same-Origin Policy (SOP), CORS, document isolation, and defenses against XSS, CSRF, and clickjacking using CSP, Trusted Types, and security headers.
 
-Khi người dùng nhấp vào liên kết để mở trang thanh toán, nhập URL vào thanh địa chỉ, đăng nhập thông qua nhà cung cấp định danh hoặc gửi một biểu mẫu làm chuyển cả tab sang trang kết quả, trình duyệt thực hiện **top-level navigation** (điều hướng cấp cao nhất). Hoạt động này có thể chuyển tài liệu đang hiển thị sang một origin hoàn toàn khác.
+When a user clicks a link to open a payment page, types a URL into the address bar, signs in through an identity provider, or submits a form that navigates the entire tab to a results page, the browser performs **top-level navigation**. This operation can transition the currently displayed document to a completely different origin.
 
-Đối với bảo mật web, điều quan trọng là hiểu: **việc trình duyệt cho phép điều hướng tới một trang khác không đồng nghĩa với việc script của trang cũ được đọc nội dung trang mới**. Các quy tắc về quyền truy cập DOM, cookie, CSRF, CORS, iframe sandbox, popup và cách ly cửa sổ được áp dụng ở những bước khác nhau.
+For web security, it is critical to understand that **the browser allowing navigation to another page does not mean the old page's scripts can read the new page's content**. Rules governing DOM access, cookies, CSRF, CORS, iframe sandboxing, popups, and window isolation are enforced at different stages.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt top-level navigation với điều hướng iframe, request `fetch`/XHR và thay đổi URL trong SPA.
-2. Mô tả vòng đời của một navigation request, bao gồm redirect, lựa chọn cookie, các header ngữ cảnh và tạo/khôi phục tài liệu đích.
-3. Giải thích vì sao điều hướng cross-origin thường thực hiện được dù không có CORS, nhưng script ở origin cũ vẫn chịu SOP.
-4. Dự đoán sự khác nhau của cookie `SameSite=Lax` và `SameSite=Strict` với điều hướng GET, gửi form POST, iframe và `fetch`.
-5. Thiết kế luồng điều hướng an toàn trước CSRF, open redirect, reverse tabnabbing, clickjacking và điều hướng ngoài ý muốn từ iframe.
-6. Dùng DevTools và một bài thực hành hai site trên localhost để kiểm chứng những hành vi này.
+1. Distinguish top-level navigation from iframe navigation, `fetch`/XHR requests, and URL changes in an SPA.
+2. Describe the lifecycle of a navigation request, including redirects, cookie selection, contextual headers, and creating/restoring the target document.
+3. Explain why cross-origin navigation generally succeeds without CORS, while scripts on the old origin remain constrained by SOP.
+4. Predict the behavior differences of `SameSite=Lax` and `SameSite=Strict` cookies across GET navigation, POST form submissions, iframes, and `fetch`.
+5. Design navigation flows resilient against CSRF, open redirects, reverse tabnabbing, clickjacking, and unintended navigation from iframes.
+6. Use DevTools and a two-site localhost lab to verify these behaviors.
 
-## 1. Top-level navigation là gì?
+## 1. What Is Top-Level Navigation?
 
-### 1.1 Top-level và nested navigable
+### 1.1 Top-Level and Nested Navigable
 
-Một **top-level navigable** là vùng điều hướng cấp cao nhất của một tab hoặc cửa sổ; bên trong nó có thể chứa nhiều **nested navigable** như iframe. Thuật ngữ *top-level browsing context* vẫn thường gặp trong tài liệu cũ.
+A **top-level navigable** is the top-level navigation region of a tab or window; inside it, there can be multiple **nested navigables** such as iframes. The term *top-level browsing context* is still commonly seen in older documentation.
 
 ~~~text
-Tab trình duyệt (top-level navigable)
+Browser tab (top-level navigable)
 └── Document: https://app.example.com
     ├── iframe A: https://pay.example.net
     └── iframe B: https://help.example.com
 ~~~
 
-**Top-level navigation** thay đổi tài liệu ở cấp tab/cửa sổ, chẳng hạn khi tab chuyển từ `https://app.example.com` sang `https://pay.example.net`. **Iframe navigation** chỉ đổi tài liệu trong iframe, không nhất thiết thay đổi tài liệu của tab.
+**Top-level navigation** changes the document at the tab/window level, such as when the tab transitions from `https://app.example.com` to `https://pay.example.net`. **Iframe navigation** only changes the document inside the iframe and does not necessarily change the tab's document.
 
-Điều hướng là khái niệm về **tài liệu và lịch sử phiên (session history)**; không phải mọi thay đổi URL đều tạo network request mới. Trình duyệt có thể phục hồi trang từ **back/forward cache (bfcache)**, dùng HTTP cache, service worker, hoặc thực hiện *same-document navigation*.
+Navigation is a concept tied to **documents and session history**; not every URL change generates a new network request. The browser may restore a page from the **back/forward cache (bfcache)**, use the HTTP cache, use a service worker, or perform a *same-document navigation*.
 
-### 1.2 Những cách thường khởi tạo top-level navigation
+### 1.2 Common Ways Top-Level Navigation Is Initiated
 
-| Tác nhân | Ví dụ | Kết quả thường gặp |
+| Initiator | Example | Typical Outcome |
 |---|---|---|
-| Người dùng | Nhập URL vào thanh địa chỉ | Tab đi tới tài liệu tại URL đích |
-| Liên kết HTML | `<a href="https://example.net">` | Điều hướng tab hiện tại nếu không chọn target khác |
-| JavaScript của top-level document | `location.assign(url)` | Thực hiện điều hướng tới tài liệu/địa chỉ mới |
-| JavaScript | `location.replace(url)` | Điều hướng và thay entry lịch sử hiện tại, có một số ngoại lệ theo thuật toán navigation |
-| Biểu mẫu HTML | `<form action="/checkout" method="POST">` | Gửi form; response có thể trở thành tài liệu mới |
-| Máy chủ | HTTP `302`, `303`, `307` hoặc `308` | Trình duyệt đi tiếp theo `Location` nếu hợp lệ |
-| Mở cửa sổ | `window.open(url)` hoặc link `target="_blank"` | Tạo một top-level navigable mới, tùy chính sách popup/noopener |
-| Lịch sử trình duyệt | Back, Forward, Reload | Đi tới entry lịch sử; có thể không có network request mới |
+| User | Typing a URL into the address bar | The tab navigates to the document at the target URL |
+| HTML link | `<a href="https://example.net">` | Navigates the current tab unless another target is chosen |
+| Top-level document JavaScript | `location.assign(url)` | Performs navigation to the new document/address |
+| JavaScript | `location.replace(url)` | Navigates and replaces the current history entry, with certain exceptions per the navigation algorithm |
+| HTML form | `<form action="/checkout" method="POST">` | Submits the form; the response can become the new document |
+| Server | HTTP `302`, `303`, `307`, or `308` | The browser follows `Location` if valid |
+| Opening a window | `window.open(url)` or a `target="_blank"` link | Creates a new top-level navigable, subject to popup/noopener policies |
+| Browser history | Back, Forward, Reload | Navigates to a history entry; may not issue a new network request |
 
-Ví dụ điều hướng bằng liên kết:
+Example of link-based navigation:
 
 ~~~html
 <a href="https://accounts.example.net/login">
-  Đăng nhập qua nhà cung cấp khác
+  Sign in with another provider
 </a>
 ~~~
 
-Việc liên kết cross-origin được phép hoạt động **không yêu cầu** máy chủ đích trả header CORS cho trang nguồn. Một số giới hạn khác vẫn có thể áp dụng, chẳng hạn sandbox của iframe, chính sách popup, scheme bị cấm, cơ chế duyệt hoặc chặn trang nguy hiểm.
+Allowing cross-origin links to work **does not require** the target server to return CORS headers for the source page. Other restrictions may still apply, such as iframe sandboxing, popup policies, forbidden schemes, or browser mechanisms blocking dangerous pages.
 
-### 1.3 Phân biệt với `fetch`, iframe và SPA
+### 1.3 Distinguishing from `fetch`, Iframes, and SPAs
 
 ~~~mermaid
 flowchart TD
-    A["Trang tại app.example.com"] --> B{"Thao tác nào?"}
-    B --> C["Nhấp link / location.assign"]
+    A["Page at app.example.com"] --> B{"Which operation?"}
+    B --> C["Click link / location.assign"]
     B --> D["fetch / XHR"]
     B --> E["iframe.src = URL"]
     B --> F["history.pushState"]
-    C --> G["Có thể thay tài liệu top-level"]
-    D --> H["Dữ liệu trả về cho JavaScript<br/>không thay trang tự động"]
-    E --> I["Chỉ điều hướng iframe"]
-    F --> J["Thay URL / history trong<br/>tài liệu hiện tại; không tự fetch"]
+    C --> G["Can replace the top-level document"]
+    D --> H["Data returned to JavaScript<br/>does not replace the page automatically"]
+    E --> I["Navigates only the iframe"]
+    F --> J["Changes URL / history in<br/>the current document; does not auto-fetch"]
 ~~~
 
-- **Top-level navigation:** trình duyệt điều hướng vùng cấp cao nhất. Khi navigation tạo tài liệu mới, tài liệu đó nhận môi trường thực thi của nó và origin tương ứng.
-- **Fetch/XHR:** trang hiện tại lấy tài nguyên bằng JavaScript; response cross-origin thường phải qua CORS mới được JavaScript đọc.
-- **Iframe navigation:** tải/đổi tài liệu trong frame; SOP và sandbox quyết định quyền tương tác với parent.
-- **SPA client-side routing:** `history.pushState`, `replaceState` hoặc đổi hash có thể thay URL/history mà không tạo tài liệu mới. `pushState` chỉ được dùng URL cùng origin và không tự tải tài nguyên.
+- **Top-level navigation:** the browser navigates the top-level region. When navigation creates a new document, that document receives its own execution environment and corresponding origin.
+- **Fetch/XHR:** the current page retrieves resources via JavaScript; cross-origin responses generally must pass CORS for JavaScript to read them.
+- **Iframe navigation:** loads/replaces a document inside a frame; SOP and sandbox determine interaction permissions with the parent.
+- **SPA client-side routing:** `history.pushState`, `replaceState`, or hash changes can alter the URL/history without creating a new document. `pushState` may only use same-origin URLs and does not automatically fetch resources.
 
-Ví dụ:
+Example:
 
 ~~~js
-// Điều hướng toàn trang: tài liệu hiện tại có thể bị thay.
+// Full-page navigation: the current document can be replaced.
 window.location.assign('https://accounts.example.net/login');
 
-// Request dữ liệu: không tự thay tài liệu đang hiển thị.
+// Data request: does not automatically replace the displayed document.
 const response = await fetch('https://api.example.net/profile');
 
-// Đổi URL trong SPA (chỉ URL cùng origin).
+// URL change in an SPA (same-origin URLs only).
 history.pushState({ screen: 'orders' }, '', '/orders');
 ~~~
 
-## 2. Vòng đời của một top-level navigation
+## 2. Lifecycle of a Top-Level Navigation
 
-Giả sử người dùng ở `https://shop.example.com/cart` nhấn nút thanh toán và điều hướng tới `https://checkout.example.net/start`.
+Suppose a user at `https://shop.example.com/cart` clicks a checkout button and navigates to `https://checkout.example.net/start`.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant O as Tài liệu nguồn
-    participant B as Trình duyệt
-    participant S as Máy chủ đích
-    U->>O: Nhấp liên kết thanh toán
-    O->>B: Yêu cầu điều hướng URL
-    Note over B: Kiểm tra target, sandbox, CSP liên quan<br/>và ngữ cảnh kích hoạt của người dùng
-    Note over B: Chọn credentials/cookie, referrer<br/>và Fetch Metadata
+    participant U as User
+    participant O as Source Document
+    participant B as Browser
+    participant S as Target Server
+    U->>O: Click checkout link
+    O->>B: Request URL navigation
+    Note over B: Check target, sandbox, relevant CSP<br/>and user activation context
+    Note over B: Select credentials/cookies, referrer<br/>and Fetch Metadata
     B->>S: Navigation request GET /start
-    alt Máy chủ redirect
+    alt Server redirects
         S-->>B: 302/303/307/308 + Location
-        B->>S: Request theo URL/method sau redirect
+        B->>S: Request to post-redirect URL/method
     end
     S-->>B: HTML + response headers
-    Note over B: Áp dụng kiểm tra navigation<br/>và chính sách tài liệu đích
-    B-->>U: Hiển thị tài liệu đích trong tab
+    Note over B: Apply navigation checks<br/>and target document policies
+    B-->>U: Display target document in tab
 ~~~
 
-### Bước 1: Xác định đích điều hướng và quyền khởi tạo
+### Step 1: Determine the Navigation Target and Initiation Permissions
 
-Trình duyệt xác định URL, loại điều hướng, target (`_self`, `_top`, `_blank`...), ngữ cảnh tài liệu khởi tạo, quyền popup, sandbox và mức độ **user activation**.
+The browser determines the URL, navigation type, target (`_self`, `_top`, `_blank`, etc.), initiating document context, popup permissions, sandbox state, and level of **user activation**.
 
-- Một trang top-level thông thường có thể điều hướng chính nó sang URL khác.
-- Một iframe khác origin không mặc nhiên được phép buộc tab cha điều hướng trong mọi trường hợp. Trình duyệt áp dụng hạn chế điều hướng cấp cao nhất và, nếu iframe có sandbox, các cờ quyền tương ứng.
-- `target="_blank"` hoặc `window.open` có thể bị giới hạn khi không có hành động người dùng; popup cũng có thể bị trình duyệt chặn.
-- Navigation do script khởi tạo và navigation do nhấp chuột có thể có dấu hiệu user activation khác nhau trong request.
+- A normal top-level page can navigate itself to another URL.
+- A cross-origin iframe is not unconditionally allowed to force its parent tab to navigate in all cases. The browser enforces top-level navigation restrictions and, if the iframe is sandboxed, the corresponding permission flags.
+- `target="_blank"` or `window.open` may be restricted without user action; popups can also be blocked by the browser.
+- Script-initiated navigation and click-initiated navigation may carry different user activation signals in the request.
 
-### Bước 2: Chuẩn bị navigation request
+### Step 2: Prepare the Navigation Request
 
-Với điều hướng tài liệu cấp cao nhất, request thường có:
+For top-level document navigation, the request typically includes:
 
 ~~~http
 GET /start HTTP/1.1
@@ -139,19 +139,19 @@ Sec-Fetch-User: ?1
 Referer: https://shop.example.com/
 ~~~
 
-Đây là **ví dụ minh họa**, không phải bộ header bắt buộc. Trình duyệt, cấu hình quyền riêng tư, loại điều hướng và redirect quyết định header thực tế. `Sec-Fetch-User: ?1` thường xuất hiện khi điều hướng có user activation và có thể vắng mặt khi không có. `Sec-Fetch-Site` có thể là `same-origin`, `same-site`, `cross-site` hoặc `none` tùy ngữ cảnh.
+This is an **illustrative example**, not a mandatory set of headers. The browser, privacy settings, navigation type, and redirects determine the actual headers sent. `Sec-Fetch-User: ?1` typically appears when navigation has user activation and may be absent when it does not. `Sec-Fetch-Site` can be `same-origin`, `same-site`, `cross-site`, or `none` depending on context.
 
-**Fetch Metadata** giúp máy chủ hiểu request xuất phát từ đâu và nhằm mục đích gì, nhưng không phải chứng cứ về danh tính người dùng: HTTP client ngoài trình duyệt có thể tự tạo header. Server vẫn cần xác thực và phân quyền thực sự.
+**Fetch Metadata** helps the server understand where a request originated and its intended purpose, but it is not proof of user identity: non-browser HTTP clients can forge headers. The server must still perform proper authentication and authorization.
 
-**Origin** header có thể xuất hiện ở form POST và một số kiểu navigation; **không giả định mọi GET navigation đều gửi `Origin`**. Giá trị header `Referer` phụ thuộc `Referrer-Policy` và có thể vắng mặt hoặc bị rút gọn.
+The **Origin** header may appear on POST forms and certain navigation types; **do not assume every GET navigation sends `Origin`**. The `Referer` header value depends on `Referrer-Policy` and may be absent or truncated.
 
-### Bước 3: Trình duyệt quyết định cookie được gửi
+### Step 3: Browser Decides Which Cookies Are Sent
 
-Trình duyệt đánh giá cookie phù hợp với host/domain, path, `Secure`, `SameSite`, thời hạn, chính sách chặn cookie và ngữ cảnh request. **Top-level navigation** đặc biệt quan trọng đối với một số ngoại lệ SameSite của cookie, sẽ phân tích kỹ ở phần 4.
+The browser evaluates cookies based on host/domain, path, `Secure`, `SameSite`, expiration, cookie-blocking policies, and request context. **Top-level navigation** is especially important for certain SameSite cookie exceptions, analyzed in detail in Section 4.
 
-### Bước 4: Xử lý HTTP redirect
+### Step 4: Handle HTTP Redirects
 
-Máy chủ có thể phản hồi:
+The server may respond with:
 
 ~~~http
 HTTP/1.1 303 See Other
@@ -159,122 +159,122 @@ Location: /checkout/result
 Cache-Control: no-store
 ~~~
 
-Trình duyệt thường tiếp tục điều hướng tới đích mới. Mỗi bước redirect có thể đổi host, scheme hoặc method và khiến cookie/phạm vi bảo mật phải được xem xét lại; đừng suy đoán request cuối luôn cùng origin với request đầu.
+The browser typically continues navigating to the new destination. Each redirect hop can change the host, scheme, or method and require re-evaluating cookies and security scope; never assume the final request always shares the same origin as the initial request.
 
-| Status | Điểm cần nhớ khi redirect |
+| Status | Key Points When Redirecting |
 |---|---|
-| `301 Moved Permanently`, `302 Found` | Với một số luồng POST, user agent có thể chuyển request tiếp theo sang GET; không dựa vào mã này để bảo toàn method |
-| `303 See Other` | Phổ biến sau POST: điều hướng theo `Location` bằng GET (trừ một số ngữ nghĩa như HEAD) |
-| `307 Temporary Redirect` | Giữ nguyên phương thức và body khi redirect theo quy tắc HTTP |
-| `308 Permanent Redirect` | Giữ nguyên phương thức và body khi redirect theo quy tắc HTTP |
+| `301 Moved Permanently`, `302 Found` | For certain POST flows, the user agent may switch the subsequent request to GET; do not rely on these codes to preserve the method |
+| `303 See Other` | Common after POST: navigates to `Location` using GET (except semantics like HEAD) |
+| `307 Temporary Redirect` | Preserves the method and body when redirecting per HTTP rules |
+| `308 Permanent Redirect` | Preserves the method and body when redirecting per HTTP rules |
 
-**Post/Redirect/Get (PRG)** dùng POST để xử lý thay đổi và redirect 303 sang trang GET hiển thị kết quả. PRG cải thiện trải nghiệm khi tải lại trang và làm rõ semantics, nhưng **không thay thế CSRF token**.
+**Post/Redirect/Get (PRG)** uses POST to process state changes and returns a 303 redirect to a GET page displaying the result. PRG improves page-reload behavior and clarifies semantics, but **does not replace CSRF tokens**.
 
-### Bước 5: Tài liệu đích được tải, tạo hoặc khôi phục
+### Step 5: Target Document Is Loaded, Created, or Restored
 
-Khi nhận response cho điều hướng tới tài liệu mới, trình duyệt xác định môi trường tài liệu đích, áp dụng response headers và xác định origin theo URL/ngữ cảnh/chính sách sandbox. DOM của tài liệu đích không tự trở thành dữ liệu mà trang nguồn được phép đọc.
+Upon receiving the response for navigation to a new document, the browser determines the target document environment, applies response headers, and establishes the origin according to the URL, context, and sandbox policy. The target document's DOM does not automatically become readable by the source page.
 
-Một số thao tác như chuyển hash trong cùng tài liệu, điều hướng lịch sử được phục hồi từ bfcache hoặc navigation được đáp ứng qua service worker có thể không tạo HTTP request mới. Khi điều tra, hãy nhìn cả **Network** và **Performance/Navigation Timing** trong DevTools thay vì mặc định mọi lần đổi URL đều gọi mạng.
+Certain actions—such as changing the hash within the same document, history navigation restored from bfcache, or navigation served via a service worker—may not generate a new HTTP request. When investigating, inspect both **Network** and **Performance/Navigation Timing** in DevTools instead of assuming every URL change hits the network.
 
-## 3. Top-level navigation, SOP và CORS
+## 3. Top-Level Navigation, SOP, and CORS
 
-### 3.1 Có thể điều hướng cross-origin mà không cần CORS
+### 3.1 Cross-Origin Navigation Works Without CORS
 
-Giả sử trang ở `https://shop.example.com` chứa:
+Suppose a page at `https://shop.example.com` contains:
 
 ~~~html
 <a href="https://reports.example.net/dashboard">
-  Mở báo cáo
+  Open report
 </a>
 ~~~
 
-Người dùng nhấp link; trình duyệt thường có thể tải và hiển thị trang `reports.example.net`. Server đích **không cần** trả `Access-Control-Allow-Origin` để cho phép một navigation thông thường.
+The user clicks the link; the browser can normally load and render `reports.example.net`. The target server **does not need** to return `Access-Control-Allow-Origin` to permit standard navigation.
 
-Ngược lại, đoạn code:
+By contrast, the following code:
 
 ~~~js
 const response = await fetch('https://reports.example.net/dashboard');
 const html = await response.text();
 ~~~
 
-là request do JavaScript muốn đọc response từ origin khác; CORS sẽ áp dụng theo cơ chế Fetch tương ứng. Nếu server không cho phép origin gọi, browser có thể đã gửi request nhưng từ chối cho script đọc response.
+is a JavaScript request attempting to read a response from another origin; CORS applies under the Fetch mechanism. If the server does not allow the calling origin, the browser may still send the request but refuse to let the script read the response.
 
-| Hoạt động | Có cần header CORS để dùng response? | Ai được đọc nội dung? |
+| Operation | Are CORS Headers Needed to Use the Response? | Who Can Read the Content? |
 |---|---|---|
-| Nhấp link cross-origin mở trang trong tab | **Thông thường không** | Tài liệu đích được render và script của chính nó chạy theo policy của nó |
-| Form cross-origin điều hướng tới response | **Thông thường không** | Trang đích trở thành tài liệu được hiển thị; SOP ngăn trang nguồn đọc tùy ý |
-| `fetch` cross-origin ở mode `cors` | **Có**, để script đọc response | JavaScript tại origin gọi khi CORS hợp lệ |
-| Iframe tải một HTML cross-origin | **Không dựa trên CORS thông thường** | Iframe hiển thị nhưng parent không được tùy ý đọc DOM do SOP |
-| `fetch` cross-origin mode `no-cors` | Không mở quyền đọc JSON/HTML | Response thường là `opaque` đối với JavaScript |
+| Clicking a cross-origin link to open a page in a tab | **Usually no** | The target document is rendered and its own scripts run under its own policy |
+| Cross-origin form navigating to a response | **Usually no** | The target page becomes the displayed document; SOP prevents the source page from freely reading it |
+| Cross-origin `fetch` in `cors` mode | **Yes**, for script to read the response | JavaScript on the calling origin when CORS permits |
+| Iframe loading cross-origin HTML | **Does not rely on standard CORS** | The iframe renders, but the parent cannot freely read its DOM due to SOP |
+| Cross-origin `fetch` in `no-cors` mode | Does not grant read access to JSON/HTML | Response is typically `opaque` to JavaScript |
 
-**CORS bảo vệ quyền truy cập response từ script**, chứ không phải cơ chế cấm liên kết/điều hướng giữa mọi website. Đây cũng là lý do không dùng CORS làm biện pháp CSRF duy nhất.
+**CORS protects script access to responses**, not a mechanism to forbid links or navigation between websites. This is also why CORS must not be relied upon as the sole CSRF defense.
 
-### 3.2 SOP bảo vệ DOM khi tài liệu thay đổi origin
+### 3.2 SOP Protects the DOM When the Document Origin Changes
 
-Nếu trang A mở trang B khác origin trong một cửa sổ:
+If page A opens cross-origin page B in a window:
 
 ~~~js
 const popup = window.open('https://accounts.example.net/login', '_blank');
 ~~~
 
-khi popup đã hiển thị tài liệu khác origin, script của A không được tùy ý đọc `popup.document.body`. Tùy chính sách mở cửa sổ, A có thể chỉ còn các quyền hạn chế như gửi message hoặc yêu cầu điều hướng; **COOP** có thể tách quan hệ opener mạnh hơn.
+once the popup displays a cross-origin document, A's scripts cannot freely read `popup.document.body`. Depending on window-opening policies, A may only retain limited capabilities such as sending messages or requesting navigation; **COOP** can sever the opener relationship more strictly.
 
-Nếu A tự điều hướng chính tab của nó sang B, script của tài liệu cũ không còn là script của tài liệu mới. Script của B được chạy với origin B và chỉ có quyền theo chính sách của B.
+If A navigates its own tab to B, the old document's scripts are no longer the scripts of the new document. B's scripts run with origin B and only have privileges according to B's policies.
 
-SOP không ngăn người dùng **nhìn thấy** trang B, cũng không cho A quyền đọc DOM B chỉ vì chính A khởi tạo navigation.
+SOP does not prevent the user from **seeing** page B, nor does it grant A permission to read B's DOM merely because A initiated the navigation.
 
-### 3.3 Same-origin, same-site và cross-site khác nhau
+### 3.3 How Same-Origin, Same-Site, and Cross-Site Differ
 
-Từ `https://app.example.com`:
+From `https://app.example.com`:
 
-| Đích | So với URL nguồn | Ý nghĩa |
+| Target | Relation to Source URL | Meaning |
 |---|---|---|
-| `https://app.example.com/orders` | Same-origin và same-site | Không đổi bộ ba origin |
-| `https://api.example.com` | Cross-origin, thường same-site | Khác subdomain; vẫn cùng scheme + registrable domain |
-| `https://app.example.com:8443` | Cross-origin, same-site | Khác port; site thường bỏ qua port |
-| `http://app.example.com` | Cross-origin và cross-site theo **schemeful same-site** | HTTPS và HTTP thuộc site khác nhau |
-| `https://accounts.example.net` | Cross-origin, cross-site | Khác registrable domain |
+| `https://app.example.com/orders` | Same-origin and same-site | Origin tuple is unchanged |
+| `https://api.example.com` | Cross-origin, usually same-site | Different subdomain; same scheme + registrable domain |
+| `https://app.example.com:8443` | Cross-origin, same-site | Different port; site normally ignores port |
+| `http://app.example.com` | Cross-origin and cross-site under **schemeful same-site** | HTTPS and HTTP belong to different sites |
+| `https://accounts.example.net` | Cross-origin, cross-site | Different registrable domain |
 
-**SOP/CORS xét origin**; **SameSite của cookie xét site** cùng các ngữ cảnh liên quan. Vì thế một navigation có thể khác origin nhưng vẫn same-site.
+**SOP/CORS evaluate origin**; **cookie `SameSite` evaluates site** along with related contexts. Therefore, a navigation can be cross-origin yet still same-site.
 
-## 4. Cookie SameSite trong top-level navigation
+## 4. `SameSite` Cookies in Top-Level Navigation
 
-### 4.1 Vì sao top-level navigation đặc biệt với `SameSite=Lax`?
+### 4.1 Why Is Top-Level Navigation Special for `SameSite=Lax`?
 
-Một session cookie ví dụ:
+An example session cookie:
 
 ~~~http
 Set-Cookie: __Host-session=RANDOM_SESSION; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-- `Secure` yêu cầu truyền cookie theo ngữ cảnh an toàn được hỗ trợ.
-- `HttpOnly` ngăn JavaScript đọc cookie trực tiếp bằng `document.cookie`, nhưng không tự chặn việc browser gửi cookie hợp lệ.
-- Prefix `__Host-` yêu cầu `Secure`, `Path=/` và không có `Domain`, giới hạn phạm vi cookie.
-- `SameSite=Lax` vẫn cho phép gửi cookie trong nhiều trường hợp **top-level cross-site navigation dùng phương thức an toàn**, điển hình GET; khác với form POST cross-site.
-- `SameSite=Strict` thường không gửi cookie trong cross-site navigation, kể cả GET.
-- `SameSite=None; Secure` cho phép cookie trong nhiều ngữ cảnh cross-site khi chính sách browser/third-party cookie cho phép.
+- `Secure` requires transmitting the cookie over supported secure contexts.
+- `HttpOnly` prevents JavaScript from reading the cookie directly via `document.cookie`, but does not by itself stop the browser from sending valid cookies.
+- The `__Host-` prefix requires `Secure`, `Path=/`, and no `Domain`, restricting cookie scope.
+- `SameSite=Lax` still allows sending the cookie in many **top-level cross-site navigations using a safe method**, typically GET; this differs from cross-site POST forms.
+- `SameSite=Strict` generally does not send cookies on cross-site navigations, including GET.
+- `SameSite=None; Secure` permits cookies in many cross-site contexts when browser/third-party cookie policies allow.
 
-Top-level navigation có ngoại lệ Lax như trên; **iframe và fetch cross-site không tự được hưởng ngoại lệ chỉ vì chúng cũng có thể tạo GET request**.
+Top-level navigation receives this Lax exception; **cross-site iframes and `fetch` do not automatically receive this exception merely because they can also issue GET requests**.
 
-### 4.2 Dự đoán cookie theo tình huống
+### 4.2 Predicting Cookie Behavior by Scenario
 
-Giả sử người dùng có cookie `session` dành cho `https://bank.example`, cookie đã được tạo trước đó và browser không có hạn chế bổ sung:
+Suppose a user already has a `session` cookie for `https://bank.example`, created beforehand, with no additional browser restrictions:
 
-| Request đến bank.example | `SameSite=Strict` | `SameSite=Lax` | `SameSite=None; Secure` |
+| Request to bank.example | `SameSite=Strict` | `SameSite=Lax` | `SameSite=None; Secure` |
 |---|---|---|---|
-| Người dùng ở site khác nhấp link mở bank.example bằng top-level GET | Thường không gửi | **Thường gửi** | Có thể gửi |
-| Trang khác gửi form POST top-level đến bank.example | Không gửi | **Không gửi** theo quy tắc Lax tường minh | Có thể gửi |
-| Trang khác nhúng iframe GET từ bank.example | Không gửi | Không gửi | Có thể gửi, tùy chính sách cookie bên thứ ba |
-| Script từ site khác `fetch` GET đến bank.example | Không gửi | Không gửi | Chỉ có thể gửi khi `credentials` và chính sách cookie cho phép |
-| Một trang cùng site gửi request đến bank.example | Có thể gửi | Có thể gửi | Có thể gửi, nếu Domain/Path/Secure và các điều kiện khác phù hợp |
+| User on another site clicks a link opening bank.example via top-level GET | Usually not sent | **Usually sent** | May be sent |
+| Another page submits a top-level POST form to bank.example | Not sent | **Not sent** under explicit Lax rules | May be sent |
+| Another page embeds an iframe GET from bank.example | Not sent | Not sent | May be sent, depending on third-party cookie policy |
+| Script from another site issues `fetch` GET to bank.example | Not sent | Not sent | Only sent if `credentials` and cookie policy allow |
+| A same-site page sends a request to bank.example | May be sent | May be sent | May be sent, if Domain/Path/Secure and other conditions match |
 
-Các ô “có thể gửi” **không hứa chắc cookie sẽ đi**. Cần xét `Domain`/host-only, `Path`, trạng thái đăng nhập, chính sách tracking protection, cookie partitioning, HTTPS, quyền gửi credentials và các trường hợp đặc biệt.
+Cells saying “may be sent” **do not guarantee the cookie will be transmitted**. You must consider `Domain`/host-only, `Path`, login state, tracking protection policies, cookie partitioning, HTTPS, credentials permissions, and edge cases.
 
-**Lưu ý:** Một số trình duyệt từng có cơ chế tương thích cho cookie **không khai báo SameSite** trong khoảng thời gian ngắn sau khi tạo. Đừng phụ thuộc hành vi mặc định đó. Với phòng vệ CSRF, đặt `SameSite` **tường minh** và kiểm tra trên các browser mục tiêu.
+**Note:** Some browsers previously had compatibility heuristics for cookies **without a declared `SameSite`** during a short window after creation. Do not depend on that default behavior. For CSRF defense, set `SameSite` **explicitly** and test on target browsers.
 
-### 4.3 Top-level GET là rủi ro nếu GET làm thay đổi trạng thái
+### 4.3 Top-Level GET Is Risky If GET Changes State
 
-Giả sử ứng dụng sử dụng GET để thực hiện hành động:
+Suppose an application uses GET to perform an action:
 
 ~~~http
 GET /transfer?to=attacker&amount=1000 HTTP/1.1
@@ -282,106 +282,106 @@ Host: bank.example
 Cookie: session=...
 ~~~
 
-Nếu URL này được mở bằng top-level cross-site navigation, cookie `SameSite=Lax` có thể vẫn đi theo. Khi đó hành động có thể bị kích hoạt dù kẻ tấn công không đọc được response.
+If this URL is opened via top-level cross-site navigation, a `SameSite=Lax` cookie may still be included. The action can then be triggered even though the attacker cannot read the response.
 
-**Quy tắc thiết kế:** GET/HEAD và các phương thức an toàn phải không gây thay đổi trạng thái nghiệp vụ theo ý nghĩa ứng dụng. Dùng POST/PATCH/DELETE cho thao tác thay đổi dữ liệu, yêu cầu **CSRF token/biện pháp tương đương** khi xác thực dựa trên cookie, kiểm tra `Origin`/`Referer` có chính sách fallback phù hợp và xét `Sec-Fetch-Site` như lớp bổ trợ.
+**Design rule:** GET/HEAD and safe methods must not cause application-meaningful business state changes. Use POST/PATCH/DELETE for data-mutating operations, require a **CSRF token or equivalent protection** for cookie-based authentication, check `Origin`/`Referer` with an appropriate fallback policy, and consider `Sec-Fetch-Site` as a defense-in-depth layer.
 
-CORS không cứu được endpoint GET thay đổi trạng thái: browser có thể gửi navigation request mà không cần cấp quyền đọc cho JavaScript ở trang nguồn.
+CORS cannot save a state-changing GET endpoint: the browser can send the navigation request without granting read access to JavaScript on the source page.
 
-### 4.4 Phân biệt điều hướng và gửi dữ liệu qua form
+### 4.4 Distinguishing Navigation from Form Submission
 
 ~~~html
-<!-- Người dùng điều hướng bằng GET -->
-<a href="https://bank.example/account">Xem tài khoản</a>
+<!-- User navigates using GET -->
+<a href="https://bank.example/account">View account</a>
 
-<!-- Form POST có thể tạo cross-site navigation mà không cần CORS -->
+<!-- A POST form can trigger a cross-site navigation without CORS -->
 <form method="POST" action="https://bank.example/transfer">
   <input name="amount" value="1000">
-  <button>Gửi</button>
+  <button>Send</button>
 </form>
 ~~~
 
-Việc form POST không được đính kèm một cookie Lax trong ngữ cảnh cross-site **không đủ để đảm bảo an toàn cho mọi ứng dụng**. Có thể tồn tại cookie khác `SameSite=None`, luồng same-site qua subdomain bị kiểm soát kém, endpoint không cần cookie, hoặc lỗi logic. Phòng vệ CSRF vẫn phải được thực hiện tại server theo mô hình xác thực thực tế.
+The fact that a POST form does not attach a Lax cookie in a cross-site context **is not sufficient to guarantee safety for every application**. There may be other `SameSite=None` cookies, same-site flows via poorly controlled subdomains, endpoints that do not require cookies, or logic bugs. CSRF protection must still be enforced on the server according to the actual authentication model.
 
-## 5. Iframe có được điều hướng trang cấp cao nhất không?
+## 5. Can an Iframe Navigate the Top-Level Page?
 
-### 5.1 `target="_top"` là yêu cầu, không phải quyền tự động
+### 5.1 `target="_top"` Is a Request, Not an Automatic Privilege
 
-HTML có thể yêu cầu mở link hoặc form ở top-level:
+HTML can request opening a link or form at the top level:
 
 ~~~html
 <a href="https://accounts.example.net/login" target="_top">
-  Mở đăng nhập trên toàn tab
+  Open login in full tab
 </a>
 ~~~
 
-Từ iframe, kết quả còn phụ thuộc quyền điều hướng của browsing context, sandbox, các quy tắc liên quan user activation và browser. **Một iframe khác origin không được phép tùy tiện chiếm tab cha trong mọi ngữ cảnh**.
+From inside an iframe, the outcome also depends on the browsing context's navigation permissions, sandboxing, user activation rules, and the browser. **A cross-origin iframe is not allowed to arbitrarily hijack the parent tab in every context**.
 
-Iframe sandbox có các cờ liên quan:
+Relevant iframe sandbox flags include:
 
-| Sandbox flag | Khả năng liên quan đến top-level navigation |
+| Sandbox Flag | Capability Related to Top-Level Navigation |
 |---|---|
-| Không có `allow-top-navigation` và `allow-top-navigation-by-user-activation` | Mặc định bị sandbox hạn chế điều hướng top-level |
-| `allow-top-navigation-by-user-activation` | Có thể cho phép điều hướng top-level khi có **transient user activation** phù hợp |
-| `allow-top-navigation` | Bỏ hạn chế sandbox tương ứng ngay cả khi không có user activation; cần cân nhắc rủi ro |
-| `allow-popups` | Cho phép mở popup theo các điều kiện khác; không đồng nghĩa được điều hướng top-level cha |
-| `allow-popups-to-escape-sandbox` | Popup mới có thể không kế thừa sandbox; phải đánh giá riêng nếu dùng |
-| `allow-same-origin` | Liên quan effective origin của iframe, **không phải cờ cho phép top navigation** |
+| Neither `allow-top-navigation` nor `allow-top-navigation-by-user-activation` | Top-level navigation is restricted by default under the sandbox |
+| `allow-top-navigation-by-user-activation` | May allow top-level navigation when appropriate **transient user activation** is present |
+| `allow-top-navigation` | Removes the corresponding sandbox restriction even without user activation; evaluate the risk carefully |
+| `allow-popups` | Allows opening popups subject to other conditions; does not mean permission to navigate the parent top-level |
+| `allow-popups-to-escape-sandbox` | Newly opened popups may not inherit the sandbox; must be evaluated separately if used |
+| `allow-same-origin` | Relates to the iframe's effective origin, **not a flag permitting top navigation** |
 
-Ví dụ một iframe nội dung đối tác có thể cần cho phép người dùng nhấp để đi đến luồng xác thực chính thức:
+For example, a partner content iframe might need to allow users to click through to an official authentication flow:
 
 ~~~html
 <iframe
-  title="Widget đối tác"
+  title="Partner widget"
   src="https://partner.example.net/widget"
   sandbox="allow-scripts allow-forms allow-top-navigation-by-user-activation">
 </iframe>
 ~~~
 
-Cấu hình này chỉ là ví dụ về quyền tối thiểu theo nhu cầu; không mặc nhiên thêm `allow-top-navigation` hoặc `allow-same-origin` cho nội dung không đáng tin. Việc dùng iframe còn chịu CSP `frame-src` của trang cha và `frame-ancestors` của trang con.
+This configuration is only an example of least privilege based on need; do not blindly add `allow-top-navigation` or `allow-same-origin` for untrusted content. Iframe usage is also governed by the parent's CSP `frame-src` and the child's `frame-ancestors`.
 
-### 5.2 Clickjacking và top-level navigation là hai hướng khác nhau
+### 5.2 Clickjacking and Top-Level Navigation Are Two Different Directions
 
-**Clickjacking** thường liên quan đến việc trang độc hại nhúng một trang thật trong iframe rồi lừa người dùng thao tác trên giao diện bị che phủ.
+**Clickjacking** typically involves a malicious page embedding a legitimate page inside an iframe and tricking the user into interacting with an overlaid interface.
 
-Để **chặn trang của mình bị nhúng**, máy chủ có thể trả:
+To **prevent your page from being embedded**, the server can return:
 
 ~~~http
 Content-Security-Policy: frame-ancestors 'none'
 X-Frame-Options: DENY
 ~~~
 
-Các header này **chặn việc bị nhúng** khi chính sách được thực thi; chúng **không nhằm chặn người dùng mở trang đó trực tiếp bằng top-level navigation**.
+These headers **block framing** when enforced; they **are not meant to stop users from opening that page directly via top-level navigation**.
 
-Phân biệt:
+Distinguish:
 
-- `frame-ancestors`: ai được nhúng **trang hiện tại**.
-- `frame-src`: **trang hiện tại** được tải iframe từ nguồn nào.
-- Thuộc tính iframe `sandbox`: tài liệu **được nhúng** có quyền gì.
-- `form-action` của CSP: giới hạn endpoint mà **trang hiện tại** được gửi form tới; có thể tác động tới navigation do form.
-- CORS: quyền đọc response cross-origin qua API dành cho script; không phải chính sách nhúng hoặc điều hướng nói chung.
+- `frame-ancestors`: who is allowed to embed **the current page**.
+- `frame-src`: which sources **the current page** may load in iframes.
+- The iframe `sandbox` attribute: what capabilities the **embedded document** has.
+- CSP `form-action`: restricts endpoints to which **the current page** may submit forms; can affect form-based navigation.
+- CORS: permission for scripts to read cross-origin responses via APIs; not a general framing or navigation policy.
 
-## 6. Popup, `window.opener`, reverse tabnabbing và COOP
+## 6. Popups, `window.opener`, Reverse Tabnabbing, and COOP
 
-### 6.1 Nguy cơ reverse tabnabbing
+### 6.1 Risk of Reverse Tabnabbing
 
-Một trang mở trang bên ngoài vào tab mới có thể tạo quan hệ **opener**. Dù SOP ngăn trang đích đọc DOM của opener khác origin, một số quyền tương tác bị giới hạn nhưng vẫn nguy hiểm có thể còn tồn tại, chẳng hạn thử chuyển địa chỉ trang đã mở.
+A page opening an external page in a new tab can establish an **opener** relationship. Although SOP stops the target page from reading a cross-origin opener's DOM, limited yet dangerous interaction capabilities may remain, such as attempting to redirect the opening page.
 
-Ví dụ link an toàn, rõ ý định:
+Example of a safe, explicit-intent link:
 
 ~~~html
 <a href="https://external.example.net"
    target="_blank"
    rel="noopener noreferrer">
-  Xem tài liệu bên ngoài
+  View external documentation
 </a>
 ~~~
 
-- `noopener`: tránh cấp quan hệ `window.opener` cho tab mới trong bối cảnh hỗ trợ.
-- `noreferrer`: không gửi thông tin referrer và thường cũng mang hiệu ứng noopener.
-- Browser hiện đại thường ngầm áp dụng hành vi noopener cho nhiều link `target="_blank"`; khai báo rõ giúp biểu đạt chủ đích và tương thích.
+- `noopener`: avoids granting a `window.opener` reference to the new tab in supporting contexts.
+- `noreferrer`: omits referrer information and usually implies `noopener` as well.
+- Modern browsers often implicitly apply `noopener` behavior for many `target="_blank"` links; declaring it explicitly communicates intent and improves compatibility.
 
-Với JavaScript:
+With JavaScript:
 
 ~~~js
 window.open(
@@ -391,31 +391,31 @@ window.open(
 );
 ~~~
 
-Việc cửa sổ được mở hay bị chặn vẫn tùy user activation, popup policies và browser.
+Whether the window opens or is blocked still depends on user activation, popup policies, and the browser.
 
 ### 6.2 Cross-Origin-Opener-Policy (COOP)
 
-**COOP** là response header giúp kiểm soát quan hệ giữa các top-level documents khi điều hướng hoặc mở cửa sổ, có thể tách browsing context group để giảm liên kết không mong muốn giữa các origin.
+**COOP** is a response header that controls relationships between top-level documents during navigation or window opening, allowing browsing context groups to be isolated to reduce unintended cross-origin coupling.
 
-Ví dụ trang nhạy cảm có thể gửi:
+For example, a sensitive page might send:
 
 ~~~http
 Cross-Origin-Opener-Policy: same-origin
 ~~~
 
-Điều này có thể khiến các trang khác origin không duy trì quan hệ opener trực tiếp theo cách thông thường. Nó cũng có thể ảnh hưởng những luồng đăng nhập popup hoặc thanh toán bên thứ ba vốn cần trao đổi với cửa sổ mở chúng.
+This can prevent cross-origin pages from maintaining a direct opener relationship in the usual way. It can also impact third-party popup login or payment flows that need to communicate with their opener window.
 
-Các chính sách như `same-origin-allow-popups` cần được đánh giá theo nhu cầu ứng dụng và hành vi tích hợp thực tế; không nên nới chính sách tùy tiện. **COOP không thay thế SOP, CORS, xác thực hoặc CSRF**.
+Policies like `same-origin-allow-popups` must be evaluated against application requirements and real integration behavior; do not relax policies arbitrarily. **COOP does not replace SOP, CORS, authentication, or CSRF protections**.
 
-### 6.3 `postMessage` cho giao tiếp giữa các cửa sổ
+### 6.3 `postMessage` for Cross-Window Communication
 
-Nếu ứng dụng thật sự cần gửi một thông điệp qua popup khác origin, dùng `postMessage` với origin đích được xác định:
+If the application genuinely needs to send a message to a cross-origin popup, use `postMessage` with an explicit target origin:
 
 ~~~js
 const popup = window.open('https://login.example.net', '_blank');
 
 if (popup) {
-  // Chỉ là ví dụ cách gửi thông điệp; thực tế nên đợi handshake phù hợp.
+  // Example only; in practice, wait for an appropriate handshake.
   popup.postMessage(
     { type: 'request-ready', version: 1 },
     'https://login.example.net'
@@ -423,40 +423,40 @@ if (popup) {
 }
 ~~~
 
-Ở phía nhận cần kiểm tra **`event.origin`, `event.source`, cấu trúc `event.data` và quyền nghiệp vụ**. Thực tế phải tính đến việc popup đã tải xong chưa, nó có điều hướng sang trang khác không, và COOP có làm mất quan hệ opener hay không. Không dùng `targetOrigin: "*"` cho bí mật; không thực thi trực tiếp HTML/mã từ message.
+On the receiving side, verify **`event.origin`, `event.source`, the structure of `event.data`, and business authorization**. In practice, account for whether the popup has finished loading, whether it has navigated elsewhere, and whether COOP severed the opener relationship. Never use `targetOrigin: "*"` for secrets; never directly execute HTML or code from messages.
 
-## 7. Redirect, OAuth và một số rủi ro điều hướng
+## 7. Redirects, OAuth, and Navigation Risks
 
-### 7.1 Open redirect
+### 7.1 Open Redirect
 
-Endpoint dạng sau đáng lo nếu nhận URL đích tùy ý:
+An endpoint like the following is concerning if it accepts an arbitrary destination URL:
 
 ~~~http
 GET /redirect?next=https://attacker.example/phishing HTTP/1.1
 Host: app.example.com
 ~~~
 
-Nếu server phản hồi:
+If the server responds:
 
 ~~~http
 HTTP/1.1 302 Found
 Location: https://attacker.example/phishing
 ~~~
 
-một liên kết bắt đầu bằng domain của ứng dụng có thể đưa người dùng sang trang lừa đảo. Open redirect còn có thể làm hỏng các giả định về redirect URI hoặc luồng đăng nhập nếu bị đưa vào vùng tin cậy.
+a link beginning with the application's domain can send the user to a phishing page. Open redirects can also break redirect URI assumptions or login flows if placed within a trusted boundary.
 
-Phòng vệ:
+Defenses:
 
-1. Với redirect **nội bộ**, ưu tiên ánh xạ mã đích hoặc đường dẫn nội bộ được kiểm soát.
-2. Nếu cần redirect **ra ngoài**, xác thực URL bằng parser và allowlist chính xác cho scheme/host/origin; xử lý cả URL tương đối, dạng `//other.example`, userinfo, encoding và chuẩn hóa URL.
-3. Không dùng phép so chuỗi `startsWith('https://trusted.example')`: các giá trị như `https://trusted.example.attacker.test` có thể vượt qua kiểm tra ngây thơ.
-4. Với OAuth/OIDC, kiểm soát `redirect_uri` theo quy tắc provider, dùng `state` và các biện pháp như PKCE khi áp dụng; không xem việc bắt đầu tại domain tin cậy là bằng chứng redirect cuối cũng đáng tin.
+1. For **internal** redirects, prefer mapping destination codes or controlled internal paths.
+2. If **external** redirects are needed, validate the URL with a standard parser and an exact allowlist for scheme/host/origin; handle relative URLs, `//other.example`, userinfo, encoding, and URL normalization.
+3. Do not use string matching like `startsWith('https://trusted.example')`: values like `https://trusted.example.attacker.test` can bypass naive checks.
+4. For OAuth/OIDC, enforce `redirect_uri` strictly per provider rules, using `state` and protections such as PKCE where applicable; do not treat starting at a trusted domain as proof that the final redirect is trustworthy.
 
-### 7.2 Redirect từ HTTP sang HTTPS
+### 7.2 HTTP-to-HTTPS Redirects
 
-Điều hướng ban đầu tới HTTP có thể để lộ request trên đường truyền trước khi nhận redirect HTTPS. **HSTS** giúp browser đã biết chính sách chuyển sang HTTPS trước khi gửi request HTTP tương ứng; preload list có thể hỗ trợ ngay từ lần đầu ở các browser có dữ liệu đó.
+Initial navigation to HTTP can expose the request on the wire before receiving an HTTPS redirect. **HSTS** instructs browsers that already know the policy to upgrade matching HTTP requests to HTTPS beforehand; the preload list can assist even on the first visit in browsers containing that data.
 
-Ví dụ response HTTPS:
+Example HTTPS response:
 
 ~~~http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
@@ -464,19 +464,19 @@ Referrer-Policy: strict-origin-when-cross-origin
 X-Content-Type-Options: nosniff
 ~~~
 
-`includeSubDomains` chỉ nên dùng khi toàn bộ subdomain trong phạm vi đều có thể phục vụ HTTPS phù hợp. HSTS không bảo vệ khi bản thân ứng dụng có XSS hoặc lỗi phân quyền.
+`includeSubDomains` should only be used when every subdomain in scope can properly serve HTTPS. HSTS does not protect if the application itself has XSS or broken authorization.
 
-### 7.3 Tham số nhạy cảm trong URL
+### 7.3 Sensitive Parameters in URLs
 
-Khi điều hướng, URL có thể xuất hiện trong history, logs, analytics và một số dạng referrer theo chính sách. **Không đặt session token, mật khẩu hay bí mật lâu dài trong query parameter**.
+During navigation, URLs can appear in history, logs, analytics, and certain referrer forms depending on policy. **Do not place session tokens, passwords, or long-lived secrets in query parameters**.
 
-Trong các luồng xác thực, sử dụng cơ chế được tiêu chuẩn hóa, `state` chống ghép sai phiên/CSRF của authorization flow, PKCE khi phù hợp và chính sách referrer. Thực hiện đổi mã/tạo phiên ở thành phần đáng tin và tránh ghi log dữ liệu nhạy cảm.
+In authentication flows, use standardized mechanisms, `state` to prevent session mix-ups/CSRF in authorization flows, PKCE where appropriate, and proper referrer policies. Perform code exchange and session creation in trusted components and avoid logging sensitive data.
 
-## 8. Server đọc được gì từ navigation request?
+## 8. What Can the Server Read from a Navigation Request?
 
 ### 8.1 Fetch Metadata
 
-Một top-level navigation có thể có:
+A top-level navigation may include:
 
 ~~~http
 GET /checkout HTTP/1.1
@@ -487,39 +487,39 @@ Sec-Fetch-Site: cross-site
 Sec-Fetch-User: ?1
 ~~~
 
-Máy chủ có thể dùng Fetch Metadata để hỗ trợ từ chối một số request bất thường, chẳng hạn endpoint chỉ dành cho API nội bộ lại nhận cross-site `no-cors` request. Tuy vậy:
+The server can use Fetch Metadata to help reject anomalous requests, such as an internal-only API endpoint receiving a cross-site `no-cors` request. However:
 
-- `navigate` không chứng minh request do người dùng thực sự muốn thực hiện thao tác nhạy cảm.
-- `Sec-Fetch-User: ?1` biểu thị user activation trong ngữ cảnh hỗ trợ, **không phải xác thực hay token CSRF**.
-- Các header này có thể vắng ở client cũ hoặc client không phải browser.
-- Một số điều hướng cross-site là hợp lệ, ví dụ login callback, link tới trang công khai và luồng thanh toán.
-- Quy tắc chặn phải xét endpoint, method, mục đích và các ngoại lệ hợp lệ, không nên từ chối toàn bộ navigation từ site khác.
+- `navigate` does not prove the user genuinely intended to perform a sensitive action.
+- `Sec-Fetch-User: ?1` indicates user activation in supporting contexts, **not authentication or a CSRF token**.
+- These headers may be absent in older clients or non-browser clients.
+- Some cross-site navigations are legitimate, such as login callbacks, links to public pages, and payment flows.
+- Blocking rules must consider the endpoint, method, purpose, and valid exceptions rather than rejecting all cross-site navigations.
 
-### 8.2 Header `Origin` và `Referer`
+### 8.2 `Origin` and `Referer` Headers
 
-Với request gây thay đổi trạng thái, có thể kiểm tra `Origin`, hoặc `Referer` khi cần, để bổ trợ CSRF. Một số request navigation GET không mang `Origin`. `Referer` có thể chỉ còn origin, bị ẩn hoặc thiếu hoàn toàn do chính sách riêng tư.
+For state-changing requests, `Origin`—or `Referer` when needed—can be checked to supplement CSRF defenses. Some GET navigation requests do not carry `Origin`. `Referer` may be reduced to origin-only, hidden, or missing entirely due to privacy policies.
 
-Thiết kế server nên xác định rõ:
+Server design should clearly define:
 
-- Endpoint nào chấp nhận request cross-site và vì sao.
-- Cách xử lý header thiếu hoặc bị ghi `null`.
-- Cách đối chiếu origin với allowlist chuẩn hóa và URL đích.
-- Các biện pháp chống CSRF, xác thực, phân quyền không phụ thuộc duy nhất vào các header do client gửi.
+- Which endpoints accept cross-site requests and why.
+- How missing headers or `"null"` origins are handled.
+- How origins are matched against a canonical allowlist and target URL.
+- CSRF defenses, authentication, and authorization that do not rely solely on client-sent headers.
 
-## 9. Thực hành: navigation khác CORS và SameSite như thế nào?
+## 9. Lab: How Navigation Differs from CORS and `SameSite`
 
-Mục tiêu: quan sát **top-level GET**, **top-level POST** và **fetch cross-origin** trong DevTools; đồng thời so sánh cookie `SameSite=Lax`.
+Goal: observe **top-level GET**, **top-level POST**, and **cross-origin `fetch`** in DevTools; while also comparing `SameSite=Lax` cookies.
 
-Thí nghiệm dùng **hai hostname khác nhau**, không chỉ hai cổng:
+The experiment uses **two distinct hostnames**, not just two ports:
 
-- Trang A: `http://localhost:3000`.
-- Trang B: `http://127.0.0.1:4000`.
+- Site A: `http://localhost:3000`.
+- Site B: `http://127.0.0.1:4000`.
 
-Hai địa chỉ này **cross-origin** (khác hostname và port) và được xem là **cross-site** trong cách xác định site thông thường. Hai cổng `localhost:3000` và `localhost:4000` sẽ chỉ khác origin, thường vẫn cùng site, nên không thích hợp để minh họa ngoại lệ cookie Lax cho cross-site top-level navigation.
+These two addresses are **cross-origin** (different hostname and port) and are treated as **cross-site** under standard site determination rules. Two ports like `localhost:3000` and `localhost:4000` would only differ in origin while usually remaining same-site, making them unsuitable for demonstrating the Lax cookie exception for cross-site top-level navigation.
 
-### 9.1 Lưu `top-level-navigation-lab.mjs`
+### 9.1 Save `top-level-navigation-lab.mjs`
 
-Chỉ cần Node.js, không cài package. Chạy trong môi trường thử nghiệm do bạn kiểm soát.
+Only Node.js is required, with no external packages. Run in a test environment you control.
 
 ~~~js
 import { createServer } from 'node:http';
@@ -528,15 +528,15 @@ const a = 'http://localhost:3000';
 const b = 'http://127.0.0.1:4000';
 
 const pageA = [
-  '<!doctype html><html lang="vi"><meta charset="utf-8">',
-  '<title>Navigation lab: trang A</title>',
-  '<h1>Trang A: localhost:3000</h1>',
-  '<p>Trước tiên ghé trang B /setup để tạo cookie.</p>',
-  '<p><a href="' + b + '/setup">1. Thiết lập cookie ở B</a></p>',
-  '<p><a href="' + b + '/echo">2. Top-level GET tới B</a></p>',
+  '<!doctype html><html lang="en"><meta charset="utf-8">',
+  '<title>Navigation lab: site A</title>',
+  '<h1>Site A: localhost:3000</h1>',
+  '<p>First visit site B /setup to create the cookie.</p>',
+  '<p><a href="' + b + '/setup">1. Set cookie on B</a></p>',
+  '<p><a href="' + b + '/echo">2. Top-level GET to B</a></p>',
   '<form method="POST" action="' + b + '/echo">',
-  '<button>3. Top-level POST tới B</button></form>',
-  '<button id="fetch">4. fetch GET tới B</button>',
+  '<button>3. Top-level POST to B</button></form>',
+  '<button id="fetch">4. fetch GET to B</button>',
   '<pre id="output"></pre>',
   '<script>',
   'document.getElementById("fetch").onclick = async () => {',
@@ -547,7 +547,7 @@ const pageA = [
   '      await response.text();',
   '  } catch (error) {',
   '    document.getElementById("output").textContent =',
-  '      "Fetch bị chặn đọc response: " + error;',
+  '      "Fetch blocked from reading response: " + error;',
   '  }',
   '};',
   '</script></html>'
@@ -571,8 +571,8 @@ createServer((req, res) => {
       'Set-Cookie': 'demo_session=test; Path=/; HttpOnly; SameSite=Lax'
     });
     return res.end(
-      '<meta charset="utf-8"><h1>Đã tạo SameSite=Lax cookie</h1>' +
-      '<a href="' + a + '">Quay lại trang A</a>'
+      '<meta charset="utf-8"><h1>Created SameSite=Lax cookie</h1>' +
+      '<a href="' + a + '">Back to site A</a>'
     );
   }
 
@@ -594,128 +594,128 @@ createServer((req, res) => {
     fetchMode: req.headers['sec-fetch-mode'] || '(absent)'
   });
 
-  // Cố ý KHÔNG trả Access-Control-Allow-Origin để quan sát CORS.
+  // Intentionally DO NOT return Access-Control-Allow-Origin to observe CORS.
   res.writeHead(200, {
     'Content-Type': 'text/html; charset=utf-8'
   });
   res.end(
-    '<meta charset="utf-8"><h1>Trang B</h1>' +
+    '<meta charset="utf-8"><h1>Site B</h1>' +
     '<p>Method: ' + req.method + '</p>' +
-    '<p>Cookie demo_session được gửi: ' + hasCookie + '</p>' +
-    '<p><a href="' + a + '">Quay lại A</a></p>'
+    '<p>Cookie demo_session sent: ' + hasCookie + '</p>' +
+    '<p><a href="' + a + '">Back to A</a></p>'
   );
 }).listen(4000, '127.0.0.1', () => {
   console.log('B: ' + b);
 });
 ~~~
 
-Demo đặt `SameSite=Lax` **tường minh**, `HttpOnly` và không dùng `Secure` để phục vụ môi trường HTTP cục bộ. Đây chỉ là cookie thử nghiệm; **session cookie production phải dùng HTTPS và thuộc tính `Secure`**, cùng các phòng vệ phù hợp.
+The demo sets `SameSite=Lax` **explicitly**, `HttpOnly`, and omits `Secure` to work over local HTTP. This is only a test cookie; **production session cookies must use HTTPS and the `Secure` attribute**, along with appropriate defenses.
 
-### 9.2 Chạy và quan sát
+### 9.2 Run and Observe
 
-1. Trong thư mục chứa file, chạy `node top-level-navigation-lab.mjs`.
-2. Mở `http://127.0.0.1:4000/setup`; trang B thiết lập cookie và có link quay về A.
-3. Nhấp link quay về `http://localhost:3000`. Mở DevTools, chọn **Network**, bật **Preserve log**.
-4. Nhấp **Top-level GET tới B**, quan sát request `/echo` cùng cookie; dùng link quay về A.
-5. Nhấp **Top-level POST tới B**, quan sát request POST và cookie; dùng link quay về A.
-6. Nhấn nút **fetch GET tới B**, quan sát Console, Network và thông báo CORS. Nếu có những request khác do browser tạo, lọc theo `/echo` và method.
+1. In the directory containing the file, run `node top-level-navigation-lab.mjs`.
+2. Open `http://127.0.0.1:4000/setup`; site B sets the cookie and provides a link back to A.
+3. Click the link back to `http://localhost:3000`. Open DevTools, select **Network**, and enable **Preserve log**.
+4. Click **Top-level GET to B**, inspect the `/echo` request and cookies; use the link to return to A.
+5. Click **Top-level POST to B**, inspect the POST request and cookies; use the link to return to A.
+6. Click the **fetch GET to B** button, observe Console, Network, and the CORS message. If other browser-generated requests appear, filter by `/echo` and method.
 
-**Kết quả dự kiến trong browser hỗ trợ các chính sách thông thường:**
+**Expected results in browsers supporting standard policies:**
 
-| Hành động từ A | Request đến B | Cookie `demo_session` | Trang A có đọc response bằng JS? |
+| Action from A | Request to B | `demo_session` Cookie | Can Site A Read the Response via JS? |
 |---|---|---|---|
-| Nhấp link top-level GET | GET `/echo`, mode navigation | Thường **có** do ngoại lệ Lax cho top-level cross-site GET | Không theo cách đọc DOM cross-origin; tab đã điều hướng sang B |
-| Gửi form top-level POST | POST `/echo`, mode navigation | Thường **không** gửi cookie Lax | Không; browser hiển thị response như tài liệu của B |
-| `fetch` GET với `credentials: "omit"` | GET `/echo`, mode `cors` | Không, vì đã chọn `omit` | **Không**; B không trả header cho CORS |
+| Click top-level GET link | GET `/echo`, navigation mode | Usually **yes** due to Lax exception for top-level cross-site GET | Not via cross-origin DOM reading; the tab navigated to B |
+| Submit top-level POST form | POST `/echo`, navigation mode | Usually **does not** send Lax cookie | No; the browser displays the response as B's document |
+| `fetch` GET with `credentials: "omit"` | GET `/echo`, `cors` mode | No, because `omit` was chosen | **No**; B does not return CORS headers |
 
-Tại terminal của Node.js, xem `origin`, `fetchSite`, `fetchMode` của từng request. Một GET navigation bình thường có thể **không có header Origin**; form POST thường có. Fetch cross-origin có thể đã đến server và được trả HTTP 200, nhưng script vẫn báo lỗi vì **không được đọc response theo CORS**.
+In the Node.js terminal, inspect `origin`, `fetchSite`, and `fetchMode` for each request. A normal GET navigation may **lack an Origin header**; a POST form typically includes one. The cross-origin `fetch` may have reached the server and received HTTP 200, yet the script still errors because **it is not allowed to read the response under CORS**.
 
-Để giảm thay đổi hành vi do cache, có thể bật **Disable cache** trong DevTools khi thử nghiệm; một số khác biệt vẫn tùy phiên bản và chính sách riêng tư của browser.
+To reduce cache-induced variations, you can enable **Disable cache** in DevTools during testing; some differences still depend on browser version and privacy settings.
 
-### 9.3 Biến thể cần suy luận
+### 9.3 Variants to Reason About
 
-- Đổi cookie thử nghiệm thành `SameSite=Strict`. Dự đoán cookie với top-level GET từ A sang B.
-- Đổi hai địa chỉ thành `localhost:3000` và `localhost:4000`. Dự đoán vì sao cùng site ảnh hưởng kết quả SameSite, dù CORS vẫn thấy cross-origin do khác port.
-- Nếu thêm header `Access-Control-Allow-Origin: http://localhost:3000` vào response của B, điều gì thay đổi với `fetch` khi `credentials: "omit"`? Việc đó có thay đổi điều hướng link/form không?
-- Thử thêm vào trang A một form POST có field ẩn. Giải thích vì sao CORS không phải biện pháp chống CSRF cho form.
-- Thử mở B trong tab mới với `target="_blank" rel="noopener"` và kiểm tra `window.opener` ở trang B.
-- Khi thử header `Content-Security-Policy: frame-ancestors 'none'` trên B, top-level navigation trực tiếp có bị cấm không? Sau đó thử nhúng B trong iframe A để so sánh.
+- Change the test cookie to `SameSite=Strict`. Predict cookie behavior for top-level GET from A to B.
+- Change the two addresses to `localhost:3000` and `localhost:4000`. Predict why being same-site affects `SameSite` outcomes even though CORS still sees them as cross-origin due to different ports.
+- If you add `Access-Control-Allow-Origin: http://localhost:3000` to B's response, what changes for `fetch` with `credentials: "omit"`? Does that change link/form navigation?
+- Try adding a POST form with a hidden field to site A. Explain why CORS is not a CSRF defense for forms.
+- Try opening B in a new tab with `target="_blank" rel="noopener"` and check `window.opener` on site B.
+- When testing `Content-Security-Policy: frame-ancestors 'none'` on B, is direct top-level navigation blocked? Then try embedding B inside an iframe on A to compare.
 
-Thực hành chỉ sử dụng máy chủ và dữ liệu demo của mình; không thử thao tác thay đổi trạng thái trên hệ thống của người khác.
+Practice only against your own demo servers and data; do not test state-changing operations on other people's systems.
 
-## 10. Chẩn đoán các tình huống thực tế
+## 10. Troubleshooting Real-World Scenarios
 
-| Triệu chứng | Nên kiểm tra | Hướng giải quyết |
+| Symptom | What to Check | Resolution |
 |---|---|---|
-| Link cross-origin mở được nhưng `fetch` báo CORS | Loại thao tác, `Access-Control-Allow-Origin` và credentials mode | Cấu hình CORS đúng ở API nếu cần đọc response; giữ phân quyền ở server |
-| Request top-level GET có cookie Lax nhưng POST không có | Site của trang nguồn/đích, `SameSite`, method, target navigation | Thiết kế authentication/CSRF phù hợp, không giả định hai request có cookie như nhau |
-| Iframe không thể chuyển tab cha | `sandbox`, top navigation flags, user activation | Chỉ thêm `allow-top-navigation-by-user-activation` nếu nghiệp vụ cần |
-| Trang tải trực tiếp được nhưng iframe bị chặn | `frame-ancestors`, `X-Frame-Options`, sandbox | Xác định chính sách nhúng phù hợp; không tắt phòng vệ clickjacking tùy tiện |
-| Popup đăng nhập mở nhưng mất liên kết với opener | `noopener`, COOP, popup policy, cross-origin restrictions | Thiết kế callback/handshake đúng và kiểm thử luồng SSO |
-| Redirect POST thành GET bất ngờ | Status `301/302/303/307/308` | Dùng mã redirect đúng ý nghĩa; cân nhắc PRG với 303 |
-| Người dùng bị chuyển sang trang lạ qua URL thuộc domain mình | Open redirect, tham số `next`/`returnUrl` | Kiểm tra URL đích bằng parser và allowlist |
-| Cookie không gửi sau cross-site navigation | SameSite, Secure, host/path, expiration, privacy settings | Đối chiếu từng điều kiện cookie; tránh tự động nới sang `SameSite=None` |
-| Đổi URL mà Network không có document request | SPA routing, same-document navigation, cache, bfcache, service worker | Xác định dạng navigation và xem Performance/History |
-| Endpoint nhạy cảm bị gọi qua link/form cross-site | GET có tác dụng phụ, thiếu CSRF token, header Origin/Fetch Metadata | Sửa ngữ nghĩa endpoint, xác minh CSRF và yêu cầu quyền server |
+| Cross-origin link opens, but `fetch` reports CORS | Operation type, `Access-Control-Allow-Origin`, and credentials mode | Configure CORS properly on the API if response reading is needed; keep server-side authorization |
+| Top-level GET has Lax cookie, but POST does not | Source/target site, `SameSite`, method, navigation target | Design authentication/CSRF properly; do not assume both requests carry identical cookies |
+| Iframe cannot navigate parent tab | `sandbox`, top navigation flags, user activation | Only add `allow-top-navigation-by-user-activation` if business logic requires it |
+| Page loads directly, but iframe is blocked | `frame-ancestors`, `X-Frame-Options`, sandbox | Define an intentional framing policy; do not disable clickjacking defenses arbitrarily |
+| Login popup opens, but loses link to opener | `noopener`, COOP, popup policy, cross-origin restrictions | Design proper callback/handshake mechanisms and test SSO flows |
+| POST unexpectedly redirects into GET | Status `301/302/303/307/308` | Use the semantically correct redirect code; consider PRG with 303 |
+| Users are sent to an external site via a URL on your domain | Open redirect, `next`/`returnUrl` parameters | Validate destination URLs using a parser and allowlist |
+| Cookie not sent after cross-site navigation | SameSite, Secure, host/path, expiration, privacy settings | Verify each cookie condition; avoid blindly loosening to `SameSite=None` |
+| URL changes without a document request in Network | SPA routing, same-document navigation, cache, bfcache, service worker | Identify the navigation type and inspect Performance/History |
+| Sensitive endpoint invoked via cross-site link/form | State-changing GET, missing CSRF token, Origin/Fetch Metadata headers | Fix endpoint semantics, verify CSRF, and enforce server permissions |
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** Người dùng ở `https://news.example` nhấp liên kết đến `https://bank.example`. Bank không bật CORS. Browser có được hiển thị trang bank không?
+**Question 1.** A user at `https://news.example` clicks a link to `https://bank.example`. Bank has not enabled CORS. Can the browser display the bank page?
 
-**Đáp án:** Thường có. Top-level navigation không cần CORS để render trang. SOP vẫn ngăn script ở origin cũ đọc DOM bank theo cross-origin.
+**Answer:** Usually yes. Top-level navigation does not require CORS to render a page. SOP still prevents scripts on the old origin from reading the bank's DOM cross-origin.
 
-**Câu 2.** Một cookie session của bank có `SameSite=Lax`. Vì sao top-level GET từ site khác có thể gửi cookie nhưng cross-site form POST thường không?
+**Question 2.** A bank session cookie has `SameSite=Lax`. Why might a top-level GET from another site send the cookie while a cross-site POST form usually does not?
 
-**Đáp án:** Cookie Lax có ngoại lệ cho một số **top-level navigation dùng phương thức an toàn**, ví dụ GET. POST không thuộc nhóm phương thức an toàn và không được hưởng ngoại lệ Lax tường minh.
+**Answer:** Lax cookies have an exception for certain **top-level navigations using safe methods**, such as GET. POST is not a safe method and does not receive the explicit Lax exception.
 
-**Câu 3.** Có thể dùng CORS để ngăn hoàn toàn CSRF qua form HTML không?
+**Question 3.** Can CORS be used to completely prevent CSRF via HTML forms?
 
-**Đáp án:** Không. Form cross-origin vẫn có thể được trình duyệt gửi để điều hướng mà không cần quyền đọc response bằng JavaScript. Cần CSRF token/biện pháp tương đương, kiểm tra origin khi phù hợp, cookie SameSite và phân quyền ở server.
+**Answer:** No. A cross-origin form can still be submitted by the browser to navigate without requiring JavaScript permission to read the response. CSRF tokens/equivalent defenses, origin checks where appropriate, SameSite cookies, and server-side authorization are required.
 
-**Câu 4.** Trang có header `Content-Security-Policy: frame-ancestors 'none'`. Người dùng có thể mở URL trực tiếp trong tab không?
+**Question 4.** A page sends `Content-Security-Policy: frame-ancestors 'none'`. Can a user still open the URL directly in a tab?
 
-**Đáp án:** Thường có. `frame-ancestors` chặn ngữ cảnh nhúng, không phải một chính sách cấm top-level navigation trực tiếp.
+**Answer:** Usually yes. `frame-ancestors` blocks framing contexts, not a policy prohibiting direct top-level navigation.
 
-**Câu 5.** Một iframe sandbox thiếu `allow-top-navigation` và `allow-top-navigation-by-user-activation` có thể chắc chắn đổi `window.top.location` không?
+**Question 5.** Can a sandboxed iframe lacking `allow-top-navigation` and `allow-top-navigation-by-user-activation` reliably change `window.top.location`?
 
-**Đáp án:** Không. Sandbox đặt giới hạn top-level navigation. Nếu luồng yêu cầu điều hướng bằng hành động người dùng, cân nhắc `allow-top-navigation-by-user-activation` cùng những điều kiện browser khác.
+**Answer:** No. The sandbox restricts top-level navigation. If the flow requires user-initiated navigation, consider `allow-top-navigation-by-user-activation` along with other browser conditions.
 
-**Câu 6.** Sau POST, server muốn hiển thị trang kết quả bằng GET để tránh gửi lại biểu mẫu khi reload. Redirect nào phù hợp?
+**Question 6.** After a POST, the server wants to show a result page via GET to avoid form resubmission on reload. Which redirect is appropriate?
 
-**Đáp án:** Mẫu Post/Redirect/Get thường dùng HTTP **303 See Other** để chuyển sang GET của trang kết quả. Vẫn phải bảo vệ POST trước CSRF và kiểm tra quyền.
+**Answer:** The Post/Redirect/Get pattern typically uses HTTP **303 See Other** to transition to a GET for the result page. The POST must still be protected against CSRF and authorized.
 
-**Câu 7.** Browser mở tab mới có quan hệ `window.opener` với trang ban đầu. Vì sao cần chú ý khi mở site ngoài?
+**Question 7.** A browser opens a new tab that retains a `window.opener` relationship with the original page. Why does this matter when opening external sites?
 
-**Đáp án:** Trang ngoài có thể giữ một số quyền tác động tới cửa sổ mở nó dù không đọc được DOM cross-origin. Dùng `noopener`/`noreferrer` phù hợp; COOP có thể bổ sung cách ly theo chính sách của từng trang.
+**Answer:** The external page may retain limited capabilities affecting its opener window even though it cannot read cross-origin DOM. Use `noopener`/`noreferrer` appropriately; COOP can add isolation per each page's policy.
 
-**Câu 8.** Script gọi `history.pushState({}, '', '/orders')`. Có phải browser thực hiện top-level network request đến `/orders` không?
+**Question 8.** A script calls `history.pushState({}, '', '/orders')`. Does the browser make a top-level network request to `/orders`?
 
-**Đáp án:** Không tự động. `pushState` thay URL và history trong tài liệu hiện tại theo các ràng buộc cùng origin; ứng dụng có thể chủ động dùng fetch để tải dữ liệu, nhưng đó là thao tác khác.
+**Answer:** Not automatically. `pushState` updates the URL and history within the current document under same-origin constraints; the application may explicitly use `fetch` to load data, which is a separate operation.
 
-**Câu 9.** Header `Sec-Fetch-User: ?1` có thể thay thế xác thực và CSRF token không?
+**Question 9.** Can the `Sec-Fetch-User: ?1` header replace authentication and CSRF tokens?
 
-**Đáp án:** Không. Nó cung cấp tín hiệu user activation cho những navigation phù hợp, không chứng minh danh tính hay tính hợp lệ của thao tác. Phải kết hợp xác thực, phân quyền và phòng vệ CSRF tại server.
+**Answer:** No. It provides a user-activation signal for eligible navigations, not proof of identity or operation validity. It must be combined with server-side authentication, authorization, and CSRF defenses.
 
-**Câu 10.** Trang A và API B ở hai cổng khác nhau trên cùng hostname HTTPS. Chúng có thể cross-origin nhưng same-site không?
+**Question 10.** Page A and API B are on different ports of the same HTTPS hostname. Can they be cross-origin yet same-site?
 
-**Đáp án:** Có. Port thuộc tuple origin nhưng thường không quyết định site; do đó CORS và SameSite có thể cho kết quả khác nhau.
+**Answer:** Yes. Port is part of the origin tuple but typically does not determine site; therefore CORS and SameSite can yield different results.
 
-## 12. Checklist thiết kế điều hướng an toàn
+## 12. Secure Navigation Design Checklist
 
-Trước khi triển khai navigation trong ứng dụng web, nên kiểm tra:
+Before deploying navigation flows in a web application, verify:
 
-1. **Nguồn điều hướng và đích:** URL đích có do người dùng kiểm soát không? Có nguy cơ open redirect hoặc chuyển người dùng sang site lừa đảo không?
-2. **Loại request:** Đây là link/form navigation, fetch/XHR, iframe hay SPA route? Kết quả CORS/SOP và việc thay tài liệu rất khác nhau.
-3. **Cookie và phiên:** So sánh origin lẫn site; đánh giá method, SameSite, Secure, HttpOnly, third-party cookie và partitioning nếu liên quan.
-4. **Thao tác thay đổi trạng thái:** Không làm bằng GET; kiểm tra CSRF, Origin/Referer khi phù hợp, Fetch Metadata, authentication và authorization.
-5. **Iframe:** Hạn chế sandbox; chỉ cấp top navigation theo nhu cầu, dùng `frame-ancestors`/`X-Frame-Options` bảo vệ trang khỏi bị nhúng trái phép.
-6. **Popup/opener:** Dùng `noopener` cho link ngoài; kiểm tra COOP và giao tiếp an toàn nếu cần mở cửa sổ đăng nhập.
-7. **Redirect và dữ liệu nhạy cảm:** Kiểm tra `Location`, status, tham số URL, HSTS/HTTPS và Referrer-Policy.
-8. **Thử nghiệm:** Dùng Network + Preserve log, Console và các trường Cookie/Headers/Initiator trong DevTools để biết request có được gửi, cookie nào đi kèm, response có được đọc và tài liệu nào cuối cùng được hiển thị.
+1. **Navigation source and target:** Is the target URL user-controlled? Is there risk of open redirect or sending users to a phishing site?
+2. **Request type:** Is it a link/form navigation, fetch/XHR, iframe, or SPA route? CORS/SOP outcomes and document replacement differ significantly.
+3. **Cookies and sessions:** Compare both origin and site; evaluate method, SameSite, Secure, HttpOnly, third-party cookies, and partitioning if applicable.
+4. **State-changing operations:** Never perform them via GET; enforce CSRF checks, Origin/Referer where appropriate, Fetch Metadata, authentication, and authorization.
+5. **Iframes:** Restrict sandboxing; grant top navigation only when needed, and use `frame-ancestors`/`X-Frame-Options` to protect pages from unauthorized framing.
+6. **Popups/opener:** Use `noopener` for external links; review COOP and secure communication if login popups are required.
+7. **Redirects and sensitive data:** Check `Location`, status codes, URL parameters, HSTS/HTTPS, and Referrer-Policy.
+8. **Testing:** Use Network + Preserve log, Console, and Cookie/Headers/Initiator fields in DevTools to verify whether a request was sent, which cookies were attached, whether the response was readable, and which document was ultimately rendered.
 
-**Ghi nhớ:** Top-level navigation là hoạt động thay tài liệu ở cấp tab/cửa sổ. Trình duyệt có thể điều hướng cross-origin mà không cần CORS, còn JavaScript vẫn chịu SOP khi muốn đọc dữ liệu giữa các origin. Để bảo vệ ứng dụng, cần nhìn riêng **quyền điều hướng**, **cookie/CSRF**, **quyền đọc response**, **quyền nhúng** và **quan hệ opener**.
+**Key takeaway:** Top-level navigation replaces the document at the tab/window level. The browser can navigate cross-origin without CORS, while JavaScript remains subject to SOP when trying to read data across origins. To protect applications, evaluate **navigation permissions**, **cookies/CSRF**, **response read permissions**, **framing permissions**, and **opener relationships** separately.
 
-## Tài liệu tham khảo
+## References
 
 - [WHATWG HTML — Navigation](https://html.spec.whatwg.org/multipage/browsing-the-web.html)
 - [MDN — Same-origin policy](https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy)
@@ -724,4 +724,3 @@ Trước khi triển khai navigation trong ứng dụng web, nên kiểm tra:
 - [MDN — iframe sandbox](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe)
 - [MDN — Cross-Origin-Opener-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Opener-Policy)
 - [MDN — Fetch Metadata request headers](https://developer.mozilla.org/en-US/docs/Glossary/Fetch_metadata_request_header)
-

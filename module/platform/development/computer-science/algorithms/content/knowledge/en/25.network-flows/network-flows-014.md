@@ -1,42 +1,42 @@
-# Kiểm tra tính khả thi, giá trị luồng và chi phí kết quả
+# Auditing Feasibility, Flow Value, and Solution Cost
 
-Trong **luồng mạng** (*network flow*), một thuật toán có thể in ra một con số rất thuyết phục nhưng vẫn sai nếu luồng trả về **vượt sức chứa cạnh, không bảo toàn tại đỉnh trung gian, tính nhầm giá trị do có cạnh đi vào nguồn**, hoặc **bỏ sót chi phí của các cạnh đã mang luồng**. Ngay cả khi mọi ràng buộc đều thỏa, ta chỉ chứng minh được **luồng khả thi**, chưa chắc đó là **luồng cực đại** (*maximum flow*) hay **luồng có chi phí nhỏ nhất** (*minimum-cost flow*).
+In **network flow**, an algorithm can print a very convincing number and still be wrong if the returned flow **exceeds an edge capacity, fails conservation at an intermediate vertex, miscomputes the flow value due to edges entering the source**, or **omits the cost of flow-carrying edges**. Even when all constraints hold, we have only proven a **feasible flow**, not necessarily a **maximum flow** or a **minimum-cost flow**.
 
-Bài học **“Kiểm tra tính khả thi, giá trị luồng và chi phí kết quả”** xây dựng một quy trình kiểm chứng **tách biệt khỏi thuật toán tạo luồng**, áp dụng cho mạng có hướng với sức chứa, **cận dưới tùy chọn** và chi phí trên mỗi đơn vị luồng. Ba câu hỏi cần được phân biệt:
+The lesson **“Auditing Feasibility, Flow Value, and Solution Cost”** builds a verification procedure **independent of the flow-finding algorithm**, applicable to directed networks with capacities, **optional lower bounds**, and per-unit flow costs. Three questions must be distinguished:
 
-1. **Luồng khả thi không?** Mỗi cạnh thỏa cận dưới–trên; mọi đỉnh trung gian bảo toàn luồng; nguồn và đích có giá trị ròng phù hợp.
-2. **Giá trị luồng và tổng chi phí bằng bao nhiêu?** Giá trị tính bằng **luồng ròng qua nguồn/đích**, tổng chi phí tính trên **tất cả cạnh gốc**, không phải trên cạnh dư.
-3. **Có chứng chỉ tối ưu không?** Không có đường tăng s→t trong **mạng dư** thì giá trị luồng cực đại; không có **chu trình âm trong mạng dư toàn cục** thì chi phí nhỏ nhất **trong số các luồng cùng giá trị**.
+1. **Is the flow feasible?** Every edge satisfies its lower–upper bounds; all intermediate vertices conserve flow; source and sink have consistent net balances.
+2. **What are the flow value and total cost?** The value equals the **net flow across the source/sink**, and total cost is summed over **all original edges**, not residual edges.
+3. **Is there an optimality certificate?** No `s→t` augmenting path in the **residual network** certifies maximum flow value; no **negative cycle anywhere in the global residual network** certifies minimum cost **among flows of the same value**.
 
-Nội dung gồm định nghĩa, công thức, ví dụ đúng–sai, kiểm tra mạng có cận dưới, điều kiện max-flow/min-cut, chứng chỉ min-cost bằng chu trình âm, khác biệt giữa **max flow** và **min-cost max-flow**, quy tắc số học không tràn, một chương trình **Java 17+ chạy độc lập**, kiểm thử đối chiếu với liệt kê hết trường hợp nhỏ, lỗi phổ biến và bài tập có đáp án.
+The content covers definitions, formulas, valid–invalid examples, auditing networks with lower bounds, max-flow/min-cut conditions, min-cost certificates via negative cycles, differences between **max flow** and **min-cost max-flow**, overflow-safe arithmetic rules, a **standalone Java 17+ program**, cross-checks against exhaustive enumeration on small instances, common pitfalls, and exercises with answers.
 
-**Giới hạn rõ ràng:** Chương trình Java minh họa là **bộ kiểm toán luồng** (*flow auditor*), không phải thuật toán tìm luồng tối ưu cho mạng lớn. Nó nhận **luồng ứng viên** từ một thuật toán bất kỳ, kiểm tra tính đúng và kiểm chứng tối ưu bằng mạng dư. Phần liệt kê brute force chỉ là oracle cho mạng rất nhỏ.
+**Clear scope limitation:** The sample Java program is a **flow auditor**, not a solver for finding optimal flows on large networks. It takes a **candidate flow** produced by any algorithm, checks feasibility, and verifies optimality using the residual network. The brute-force enumerator serves only as an oracle for tiny networks.
 
-## 1. Mô hình mạng, ký hiệu và giả thiết
+## 1. Network Model, Notation, and Assumptions
 
-Cho mạng có hướng `G=(V,E)` với:
+Given a directed network `G=(V,E)` with:
 
-- `n=|V|` đỉnh đánh số 0..n−1;
-- nguồn `s` và đích `t`, `s≠t`;
-- mỗi **cạnh gốc có chỉ số riêng** `e=(u,v)`, sức chứa dưới `l_e` và trên `u_e`, `0≤l_e≤u_e`;
-- chi phí đơn vị `c_e`, có thể **âm, bằng 0 hoặc dương**;
-- luồng nguyên trên cạnh `f_e`.
+- `n=|V|` vertices numbered 0..n−1;
+- source `s` and sink `t`, `s≠t`;
+- each **individually indexed original edge** `e=(u,v)`, lower capacity `l_e` and upper capacity `u_e`, `0≤l_e≤u_e`;
+- unit cost `c_e`, which may be **negative, 0, or positive**;
+- integer flow `f_e` on the edge.
 
-Trong phạm vi bài này, giá trị luồng ròng từ nguồn tới đích cần **không âm**: `F≥0`. Tổng chi phí có thể âm.
+Within the scope of this lesson, the net flow value from source to sink must be **nonnegative**: `F≥0`. Total cost may be negative.
 
-**Điểm dễ nhầm:** Ký hiệu `u_e` là **sức chứa trên của cạnh**, còn ký hiệu u trong (u,v) là **đỉnh xuất phát**; chúng không phải cùng một loại đại lượng.
+**Common point of confusion:** Notation `u_e` denotes an edge's **upper capacity**, whereas u in (u,v) denotes the **tail vertex**; they are completely different quantities.
 
-Một cạnh có thể là:
+An edge may be:
 
-- Cạnh thường từ u sang v, u≠v.
-- **Cạnh song song**: nhiều cạnh gốc cùng hai đầu u,v; **phải lưu riêng mỗi cạnh** nếu có sức chứa/chi phí khác nhau.
-- **Khuyên u→u** (*self-loop*): luồng qua khuyên vừa vào vừa ra cùng đỉnh, nên không đổi cân bằng ròng; nhưng vẫn có thể **đóng góp chi phí** và tạo chu trình dư âm.
+- A regular edge from u to v, u≠v.
+- **Parallel edges**: multiple original edges sharing endpoints u,v; **each must be stored separately** if they differ in capacity or cost.
+- **Self-loop u→u**: flow on a self-loop both enters and leaves the same vertex, so it does not alter net vertex balance; however, it can still **contribute cost** and form a negative residual cycle.
 
-Đây là mô hình **có cận dưới**; max flow truyền thống là trường hợp `l_e=0` cho mọi cạnh.
+This is a **lower-bounded** model; traditional max flow is the special case where `l_e=0` for every edge.
 
-### 1.1. Luồng là một vectơ gắn với cạnh gốc
+### 1.1. Flow as a Vector Indexed by Original Edges
 
-Giả sử danh sách cạnh:
+Suppose the edge list is:
 
 ```text
 e0: 0 -> 1, cap [0,3], cost 2
@@ -44,205 +44,205 @@ e1: 0 -> 2, cap [0,2], cost 4
 e2: 1 -> 2, cap [0,2], cost -1
 ```
 
-Vectơ `f=[2,1,1]` nghĩa là:
+The vector `f=[2,1,1]` means:
 
-- Cạnh **e0** mang luồng 2;
-- Cạnh **e1** mang luồng 1;
-- Cạnh **e2** mang luồng 1.
+- Edge **e0** carries flow 2;
+- Edge **e1** carries flow 1;
+- Edge **e2** carries flow 1.
 
-Nếu hai cạnh có cùng u,v, không được chỉ dùng map `(u,v)→flow` khiến chúng ghi đè nhau. Mỗi cạnh gốc là một phần tử riêng trong mảng; thứ tự của `f` phải trùng thứ tự `edges`.
+If two edges share endpoints u,v, you must not use a map `(u,v)→flow` where one overwrites the other. Each original edge is a separate array entry; the ordering of `f` must match `edges`.
 
-### 1.2. Ba tầng kiểm chứng
+### 1.2. Three Layers of Verification
 
-| Tầng | Cần chứng minh | Kết quả nếu đạt |
+| Layer | What must be proven | Result if passed |
 | --- | --- | --- |
-| **Khả thi (feasibility)** | Cận cạnh, bảo toàn và nguồn–đích | `f` là một luồng hợp lệ |
-| **Giá trị & chi phí** | Luồng ròng và tổng `f_e c_e` | Hai đại lượng `F,C` tính đúng |
-| **Tối ưu (optimality)** | Không còn cải thiện theo tiêu chí đã nêu | Chứng chỉ max-flow, min-cost cùng F, hoặc cả hai |
+| **Feasibility** | Edge bounds, conservation, and source–sink | `f` is a valid flow |
+| **Value & cost** | Net flow and sum `f_e c_e` | Accurate `F,C` values |
+| **Optimality** | No remaining improvement under stated objective | Certificate for max-flow, min-cost at F, or both |
 
-**Luồng tối thiểu chi phí cùng F** và **luồng cực đại** là hai câu hỏi khác nhau. Một luồng có thể đạt cả hai, một trong hai, hoặc không đạt cái nào.
+**Minimum cost at value F** and **maximum flow** are two separate questions. A flow may achieve both, one of the two, or neither.
 
-## 2. Kiểm tra sức chứa: từng cạnh phải thỏa cận
+## 2. Checking Capacities: Every Edge Must Satisfy Its Bounds
 
-Với mỗi cạnh e:
+For each edge e:
 
 ```text
 lower[e] <= flow[e] <= upper[e]
 ```
 
-Nếu không có cận dưới trong đề, đặt `lower[e]=0`, nghĩa là `0≤flow[e]≤capacity[e]`.
+If the problem specifies no lower bounds, set `lower[e]=0`, i.e., `0≤flow[e]≤capacity[e]`.
 
-Ví dụ:
+Example:
 
 ```text
 Edge e0: lower=1, upper=3
 
-flow[e0]=1  -> hợp lệ
-flow[e0]=2  -> hợp lệ
-flow[e0]=3  -> hợp lệ
-flow[e0]=0  -> SAI, thấp hơn lower
-flow[e0]=4  -> SAI, vượt upper
+flow[e0]=1  -> valid
+flow[e0]=2  -> valid
+flow[e0]=3  -> valid
+flow[e0]=0  -> INVALID, below lower
+flow[e0]=4  -> INVALID, above upper
 ```
 
-### 2.1. Kiểm tra đúng thứ tự
+### 2.1. Checking in the Proper Order
 
-Khi kiểm toán, trước tiên cần xác thực cấu trúc đầu vào:
+When auditing, validate the input structure first:
 
-- `n≥2`, `s,t` thuộc [0,n−1], `s≠t`;
-- mỗi cạnh có hai đầu hợp lệ;
-- `lower≥0` và `upper≥lower`;
-- mảng luồng có **đúng số phần tử bằng số cạnh gốc**.
+- `n≥2`, `s,t` in [0,n−1], `s≠t`;
+- each edge has valid endpoints;
+- `lower≥0` and `upper≥lower`;
+- the flow array has **length strictly equal to the number of original edges**.
 
-Sau đó duyệt từng cạnh và kiểm tra `lower≤flow≤upper`. Nếu không thỏa, **dừng kiểm toán**: các phép tính F/C tiếp theo không đủ ý nghĩa để chứng minh một luồng khả thi.
+Next, iterate through every edge and check `lower≤flow≤upper`. If any edge fails, **stop auditing**: computing F/C beyond that point cannot establish a feasible flow.
 
-**Không được gộp cận của các cạnh song song rồi chỉ kiểm tra tổng.** Ví dụ e0 cap1 và e1 cap5 cùng nối 0→1, ứng viên `f0=2,f1=0` có tổng2≤6 nhưng **vượt cap riêng của e0**.
+**Never merge bounds of parallel edges and check only their sum.** For instance, if e0 has cap 1 and e1 has cap 5 both connecting 0→1, candidate `f0=2,f1=0` has sum 2≤6 yet **violates e0's individual capacity**.
 
-### 2.2. Vì sao không chỉ kiểm tra capacity?
+### 2.2. Why Is Checking Capacities Alone Not Enough?
 
-Giả sử thuật toán cho:
+Suppose an algorithm outputs:
 
 ```text
 0 -> 1: flow=3, upper=3
 1 -> 2: flow=1, upper=3
 ```
 
-Mỗi cạnh đều không vượt cap. Nhưng đỉnh trung gian 1 nhận **3** đơn vị và chỉ chuyển đi **1** đơn vị: **không bảo toàn luồng**, nên kết quả vẫn sai. Phải kiểm tra điều kiện tiếp theo.
+Every edge respects its upper bound. Yet intermediate vertex 1 receives **3** units and forwards only **1** unit: **flow conservation fails**, so the result is still invalid. We must check conservation next.
 
-## 3. Kiểm tra bảo toàn luồng tại các đỉnh
+## 3. Checking Flow Conservation at Vertices
 
-Đặt cân bằng ròng tại v:
+Define the net balance at vertex v:
 
 ```text
 balance[v] =
-    SUM_{e đi RA từ v} flow[e]
-  - SUM_{e đi VÀO v} flow[e]
+    SUM_{e leaving v} flow[e]
+  - SUM_{e entering v} flow[e]
 ```
 
-Theo quy ước này, **out−in**:
+Under this **out−in** convention:
 
-- Với mọi đỉnh **trung gian** v≠s,t:
+- For every **intermediate vertex** v≠s,t:
 
   ```text
   balance[v] = 0
   ```
 
-- Với nguồn s:
+- For source s:
 
   ```text
   balance[s] = F
   ```
 
-- Với đích t:
+- For sink t:
 
   ```text
   balance[t] = -F
   ```
 
-Với F≥0 theo giả thiết bài này.
+With F≥0 under this lesson's convention.
 
-### 3.1. Tính balance bằng một lượt duyệt cạnh
+### 3.1. Computing Balances in a Single Pass Over Edges
 
-Khởi tạo `balance[v]=0` cho mọi v. Với mỗi cạnh e=(u,v) mang `f_e`:
+Initialize `balance[v]=0` for all v. For each edge e=(u,v) carrying `f_e`:
 
 ```text
 balance[u] += f_e
 balance[v] -= f_e
 ```
 
-Nếu u=v (self-loop), hai phép cập nhật trên **cùng một đỉnh** sẽ triệt tiêu: đúng vì self-loop không tạo ra hoặc tiêu thụ luồng ròng.
+If u=v (a self-loop), the two updates hit the **same vertex** and cancel out: correct, since a self-loop neither produces nor consumes net flow.
 
-Với đồ thị n đỉnh, m cạnh, việc tính balance mất **O(n+m)** thời gian.
+For an n-vertex, m-edge graph, computing balances takes **O(n+m)** time.
 
-**Cảnh báo tràn số:** Dù `f_e` vừa kiểu long, tổng nhiều cạnh đi ra một đỉnh có thể vượt long. Mã Java dùng **BigInteger** cho balance để không mất tính đúng ở mạng có nhiều cạnh lớn.
+**Overflow warning:** Even if each `f_e` fits in `long`, summing many incident edges at one vertex can exceed `long`. The Java code uses **BigInteger** for balances so correctness is preserved on networks with many large edges.
 
-### 3.2. Tổng balance luôn bằng 0
+### 3.2. Total Sum of Balances Always Equals 0
 
-Mỗi cạnh thêm `+f_e` vào đầu ra và `−f_e` vào đầu vào, nên:
+Each edge adds `+f_e` to its tail and `−f_e` to its head, so:
 
 ```text
-SUM_{v thuộc V} balance[v] = 0
+SUM_{v in V} balance[v] = 0
 ```
 
-Đây là bất biến hữu ích để đối chiếu. Nếu mọi đỉnh trung gian có balance=0, thì:
+This is a useful sanity invariant. If all intermediate vertices have balance=0, then:
 
 ```text
 balance[s] + balance[t] = 0
 ```
 
-Tuy nhiên, trong bộ kiểm toán thực tế vẫn nên kiểm tra **riêng** cả nguồn và đích, để thông báo lỗi rõ ràng và tránh nhầm dấu.
+Nevertheless, a practical auditor should still check both source and sink **explicitly** to emit clear diagnostics and catch sign mistakes.
 
-### 3.3. Cạnh đi vào nguồn và cạnh đi ra đích không bị cấm
+### 3.3. Incoming Edges at the Source and Outgoing Edges at the Sink Are Allowed
 
-Nhiều bài minh họa nguồn chỉ có cạnh đi ra, đích chỉ có cạnh đi vào, nhưng mô hình luồng tổng quát **không bắt buộc** như vậy.
+Many textbook illustrations show only outgoing edges at the source and incoming edges at the sink, but the general flow model **does not require** this.
 
-Ví dụ:
+Example:
 
 ```text
-0 = nguồn, 2 = đích
+0 = source, 2 = sink
 
 e0: 0 -> 2, flow=5
 e1: 2 -> 0, flow=2
 ```
 
-Giá trị ròng là:
+The net flow value is:
 
 ```text
 F = out(0) - in(0) = 5 - 2 = 3
 
-Kiểm tra từ đích:
+Check from sink:
 in(2) - out(2) = 5 - 2 = 3
 ```
 
-Nếu chỉ cộng các cạnh **đi ra nguồn** thì báo F=5, **sai**. Tương tự, chỉ cộng cạnh đi vào đích mà không trừ cạnh đi ra đích sẽ sai.
+Summing only edges **leaving the source** reports F=5, which is **wrong**. Likewise, summing only edges entering the sink without subtracting outgoing edges from the sink is wrong.
 
-## 4. Giá trị luồng F và chi phí C
+## 4. Flow Value F and Cost C
 
-Sau khi kiểm tra hợp lệ:
+Once validity is confirmed:
 
-### 4.1. Giá trị luồng
-
-```text
-F = SUM_{e ra khỏi s} f_e
-  - SUM_{e đi vào s} f_e
-
-  = SUM_{e đi vào t} f_e
-  - SUM_{e ra khỏi t} f_e
-```
-
-Đây là **giá trị luồng ròng**. Trong mô hình ở đây, nếu F âm thì ứng viên không thuộc lớp s→t flow không âm mà bài quy định; có thể cần đổi vai trò s,t hoặc dùng mô hình khác nếu đề cho phép giá trị âm.
-
-### 4.2. Tổng chi phí
-
-Mỗi cạnh gốc e có chi phí `c_e` cho một đơn vị luồng. Khi mang `f_e` đơn vị, đóng góp là `f_e c_e`. Tổng:
+### 4.1. Flow Value
 
 ```text
-C(f) = SUM_{e thuộc E_gốc} f_e * c_e
+F = SUM_{e leaving s} f_e
+  - SUM_{e entering s} f_e
+
+  = SUM_{e entering t} f_e
+  - SUM_{e leaving t} f_e
 ```
 
-Cần lưu ý:
+This is the **net flow value**. In this lesson's model, if F is negative, the candidate falls outside the nonnegative `s→t` flow class specified; one may need to swap s and t or use a different model if negative values are permitted.
 
-- Chi phí có thể **âm** nếu cạnh có cost âm và mang luồng dương.
-- Cạnh có **flow=0** không đóng góp chi phí.
-- Cạnh **có cận dưới** có thể bắt buộc mang luồng; phần luồng tối thiểu ấy **vẫn đóng góp chi phí**.
-- Một cạnh **self-loop** mang luồng vẫn phải tính `f_e c_e`.
-- Cạnh **dư** (*residual reverse edge*) **không phải cạnh gốc mới**, nên không được cộng một lần nữa vào tổng chi phí cuối.
-- Để tránh tràn `flow×cost` và cộng nhiều tích lớn, dùng `BigInteger` khi cần tính **chính xác tuyệt đối**.
+### 4.2. Total Cost
 
-### 4.3. Bài toán có nhiều tiêu chí
+Each original edge e has unit cost `c_e`. Carrying `f_e` units contributes `f_e c_e`. Total cost:
 
-Ba mục tiêu thường gặp:
+```text
+C(f) = SUM_{e in E_original} f_e * c_e
+```
 
-1. **Max flow:** Tối đa hóa `F`; chi phí không nằm trong tiêu chí tối ưu.
-2. **Min-cost flow of required value K:** Ràng buộc `F=K`, sau đó tối thiểu hóa `C(f)`.
-3. **Min-cost max-flow:** Trước hết tối đa hóa `F`, rồi trong số các luồng có F lớn nhất, tối thiểu hóa `C(f)`.
+Keep in mind:
 
-**Không đồng nhất** ba mục tiêu. Ví dụ một luồng F=4,C=14 có thể là min-cost trong số các luồng giá trị 4, nhưng vẫn chưa phải max-flow nếu mạng cho phép F=6. Ngược lại F=6,C=32 có thể cực đại, nhưng cần chứng chỉ min-cost ở F=6 trước khi kết luận là min-cost max-flow.
+- Cost can be **negative** when an edge has negative cost and positive flow.
+- Edges with **flow=0** contribute nothing to cost.
+- Edges **with lower bounds** may be forced to carry flow; that mandatory minimum flow **still contributes cost**.
+- A **self-loop** carrying flow must still be included in `f_e c_e`.
+- **Residual reverse edges** are **not new original edges**, so they must not be added a second time to the final cost.
+- To prevent overflow in `flow×cost` and when summing large products, use `BigInteger` when **exact arithmetic** is required.
 
-## 5. Ví dụ mạng cơ bản: luồng hợp lệ nhưng chi phí khác nhau
+### 4.3. Multi-Criteria Objectives
 
-Cho mạng 4 đỉnh s=0,t=3 với sáu cạnh có **cận dưới bằng 0**:
+Three common objectives:
 
-| id | Cạnh | lower | upper | cost |
+1. **Max flow:** Maximize `F`; cost is not part of the optimization criterion.
+2. **Min-cost flow of required value K:** Constrain `F=K`, then minimize `C(f)`.
+3. **Min-cost max-flow:** First maximize `F`, then among flows of maximum F, minimize `C(f)`.
+
+**Do not conflate** these three goals. For instance, a flow F=4,C=14 may be minimum-cost among value-4 flows yet fail to be a max-flow if the network allows F=6. Conversely, F=6,C=32 may be maximum, yet still requires a min-cost certificate at F=6 before being declared min-cost max-flow.
+
+## 5. Basic Network Example: Valid Flows with Different Costs
+
+Given a 4-vertex network s=0,t=3 with six edges having **lower bounds equal to 0**:
+
+| id | Edge | lower | upper | cost |
 | --- | --- | ---: | ---: | ---: |
 | e0 | 0→1 | 0 | 3 | 2 |
 | e1 | 0→2 | 0 | 2 | 4 |
@@ -251,7 +251,7 @@ Cho mạng 4 đỉnh s=0,t=3 với sáu cạnh có **cận dưới bằng 0**:
 | e4 | 2→3 | 0 | 3 | 1 |
 | e5 | 0→3 | 0 | 1 | 10 |
 
-Sơ đồ hướng và chi phí:
+Directions and costs diagram:
 
 ```text
        (2, cap 3)       (3, cap 2)
@@ -264,25 +264,25 @@ Sơ đồ hướng và chi phí:
   +-------------------------------------> 3
               (10, cap 1)
 
-Mỗi nhãn = (cost/đơn vị, upper capacity)
+Each label = (cost/unit, upper capacity)
 ```
 
-### 5.1. Luồng A: hợp lệ, F=4, C=20
+### 5.1. Flow A: Valid, F=4, C=20
 
 ```text
 f_A = [2, 2, 0, 2, 2, 0]
 ```
 
-Kiểm tra bảo toàn:
+Check conservation:
 
 ```text
-0: ra 2+2 = 4                => balance[0]=+4
-1: vào 2, ra 0+2=2           => balance[1]=0
-2: vào 2+0=2, ra 2           => balance[2]=0
-3: vào 2+2+0=4               => balance[3]=-4
+0: out 2+2 = 4               => balance[0]=+4
+1: in 2, out 0+2=2           => balance[1]=0
+2: in 2+0=2, out 2           => balance[2]=0
+3: in 2+2+0=4                => balance[3]=-4
 ```
 
-Chi phí:
+Cost:
 
 ```text
 C_A = 2*2 + 2*4 + 0*(-1)
@@ -291,24 +291,24 @@ C_A = 2*2 + 2*4 + 0*(-1)
     = 20
 ```
 
-Không có cạnh nào vượt cap. Vậy **A là luồng khả thi** với F=4,C=20. Nhưng chưa thể khẳng định A tối ưu.
+No edge exceeds its capacity. Thus **A is a feasible flow** with F=4,C=20. However, we cannot yet assert A is optimal.
 
-### 5.2. Luồng B: cùng F=4 nhưng chi phí thấp hơn, C=14
+### 5.2. Flow B: Same F=4 with Lower Cost, C=14
 
 ```text
 f_B = [3, 1, 2, 1, 3, 0]
 ```
 
-Kiểm tra:
+Check:
 
 ```text
-0: ra 3+1=4                  => +4
-1: vào 3, ra 2+1=3           =>  0
-2: vào 1+2=3, ra 3           =>  0
-3: vào 1+3+0=4               => -4
+0: out 3+1=4                 => +4
+1: in 3, out 2+1=3           =>  0
+2: in 1+2=3, out 3           =>  0
+3: in 1+3+0=4                => -4
 ```
 
-Chi phí:
+Cost:
 
 ```text
 C_B = 3*2 + 1*4 + 2*(-1)
@@ -317,24 +317,24 @@ C_B = 3*2 + 1*4 + 2*(-1)
     = 14
 ```
 
-Vì A và B cùng giá trị F=4 nhưng `14<20`, A **chắc chắn không phải min-cost flow giá trị 4**. B có thực sự min-cost không? Cần một chứng chỉ không còn chu trình dư âm hoặc đối chiếu với lời giải đầy đủ; phần sau sẽ kiểm tra.
+Because A and B share value F=4 yet `14<20`, A is **definitely not a min-cost flow of value 4**. Is B truly min-cost? We need a certificate confirming no negative residual cycle remains, or a full-enumeration check; we test this next.
 
-### 5.3. Luồng C: F=6, C=32
+### 5.3. Flow C: F=6, C=32
 
 ```text
 f_C = [3, 2, 1, 2, 3, 1]
 ```
 
-Kiểm tra:
+Check:
 
 ```text
-0: ra 3+2+1=6                => +6
-1: vào 3, ra 1+2=3           =>  0
-2: vào 2+1=3, ra 3           =>  0
-3: vào 2+3+1=6               => -6
+0: out 3+2+1=6               => +6
+1: in 3, out 1+2=3           =>  0
+2: in 2+1=3, out 3           =>  0
+3: in 2+3+1=6                => -6
 ```
 
-Chi phí:
+Cost:
 
 ```text
 C_C = 3*2 + 2*4 + 1*(-1)
@@ -343,15 +343,15 @@ C_C = 3*2 + 2*4 + 1*(-1)
     = 32
 ```
 
-Mọi cạnh ra khỏi nguồn 0 đã đạt upper: e0=3,e1=2,e5=1. Vì vậy không thể tăng giá trị luồng lên quá 6; C đạt F=6 nên **là max flow**.
+Every edge leaving source 0 has hit its upper bound: e0=3,e1=2,e5=1. Hence flow value cannot exceed 6; C achieves F=6 and **is a max flow**.
 
-Tuy nhiên, chỉ nhìn thấy nguồn hết capacity vẫn chưa chứng minh **min-cost ở F=6**. Trong ví dụ nhỏ này, các sức chứa làm luồng F=6 được xác định duy nhất, nhưng với mạng lớn có nhiều đường lựa chọn cần kiểm tra **chu trình dư âm**.
+However, seeing the source run out of capacity still does not prove **min-cost at F=6**. In this tiny example, the capacities uniquely determine the F=6 flow, yet in larger networks with alternative routes we must check for **negative residual cycles**.
 
-### 5.4. Đối chiếu liệt kê hết trên mạng nhỏ
+### 5.4. Cross-Checking Exhaustive Enumeration on the Small Network
 
-Nếu liệt kê tất cả vectơ luồng nguyên theo cận cạnh, rồi lọc điều kiện cân bằng:
+Enumerating all integer flow vectors within edge bounds, then filtering by vertex conservation:
 
-| Giá trị F | Chi phí nhỏ nhất ở F |
+| Value F | Minimum cost at F |
 | ---: | ---: |
 | 0 | 0 |
 | 1 | 2 |
@@ -361,59 +361,59 @@ Nếu liệt kê tất cả vectơ luồng nguyên theo cận cạnh, rồi lọ
 | 5 | 22 |
 | 6 | 32 |
 
-Do đó:
+Therefore:
 
 - `F_max=6`.
-- Min-cost flow yêu cầu F=4 có `C_min=14`.
-- Min-cost max-flow có cặp `(F,C)=(6,32)`.
+- Min-cost flow requiring F=4 has `C_min=14`.
+- Min-cost max-flow has pair `(F,C)=(6,32)`.
 
-**Liệt kê chỉ hợp lý cho mẫu nhỏ.** Không dùng brute force để thay thế thuật toán luồng ở dữ liệu lớn; số vectơ có thể là tích `∏(upper−lower+1)`, tăng theo cấp số nhân của số cạnh.
+**Enumeration is only reasonable for tiny samples.** Never use brute force as a substitute for flow algorithms on large data; the number of vectors can be `∏(upper−lower+1)`, growing exponentially with the number of edges.
 
-## 6. Kiểm chứng luồng cực đại bằng mạng dư
+## 6. Auditing Maximum Flow via the Residual Network
 
-Cho một luồng **đã khả thi** f, mỗi cạnh gốc e=(u,v) với cận [l,u] tạo ra tối đa hai cung dư:
+Given an **already feasible** flow f, each original edge e=(u,v) with bounds [l,u] yields up to two residual arcs:
 
-- **Dư thuận u→v** nếu `f_e<u_e`, sức chứa dư `u_e−f_e`.
-- **Dư ngược v→u** nếu `f_e>l_e`, sức chứa dư `f_e−l_e`.
+- **Forward residual u→v** if `f_e<u_e`, with residual capacity `u_e−f_e`.
+- **Reverse residual v→u** if `f_e>l_e`, with residual capacity `f_e−l_e`.
 
-Đây là điều chỉnh chính xác cho **cận dưới**. Trong mạng không cận dưới, dư ngược là `f_e`; nhưng nếu lower>0, không thể hoàn trả luồng xuống dưới lower.
-
-```text
-Cạnh gốc u -> v, lower=1, upper=5, flow=3:
-
-Dư thuận u -> v: cap=5-3=2
-Dư ngược v -> u: cap=3-1=2
-```
-
-### 6.1. Vì sao có cung dư ngược?
-
-Một cung dư ngược **không nhất thiết là cạnh thật** trong đồ thị gốc. Nó biểu diễn quyền **giảm lượng luồng đã gán trên cạnh gốc**, ví dụ điều chỉnh luồng từ 3 về 2 mà không vi phạm lower=1.
-
-Cung dư ngược rất quan trọng vì một lời giải sơ bộ có thể đi theo đường chưa tốt; thuật toán có thể **hủy một phần lựa chọn cũ** để chuyển dòng qua đường tốt hơn.
-
-Nếu có hai cạnh gốc ngược chiều nhau, cung ngược dư của cạnh thứ nhất và cung thuận gốc của cạnh thứ hai là **hai hành động khác nhau**, dù cùng hướng trong mạng dư. Cần giữ thông tin cạnh gốc khi cập nhật luồng.
-
-### 6.2. Đường tăng s→t và định lý max-flow
-
-Một **đường tăng** (*augmenting path*) là một đường s→t trong mạng dư chỉ dùng cung có capacity dư dương. Nếu tồn tại đường như vậy, có thể tăng luồng theo đường thêm một lượng:
+This is the exact adjustment for **lower bounds**. Without lower bounds, reverse residual capacity is `f_e`; when lower>0, flow cannot be pushed back below lower.
 
 ```text
-delta = MIN(residualCapacity trên đường)
+Original edge u -> v, lower=1, upper=5, flow=3:
+
+Forward residual u -> v: cap=5-3=2
+Reverse residual v -> u: cap=3-1=2
 ```
 
-Trong mô hình nguyên, `delta≥1`. Kết quả vẫn thỏa cận và bảo toàn, với giá trị F tăng delta.
+### 6.1. Why Do Reverse Residual Arcs Exist?
 
-Nếu **không còn đường tăng** s→t từ một luồng đã khả thi, thì luồng ấy có **giá trị cực đại**. Đây là một cách kiểm chứng độc lập với việc thuật toán nào sinh ra f.
+A reverse residual arc **does not have to correspond to a physical edge** in the original graph. It represents the right to **reduce previously assigned flow on the original edge**, e.g., dialing flow back from 3 to 2 without violating lower=1.
 
-**Phải kiểm tra tính khả thi trước.** Một vectơ vi phạm bảo toàn nhưng tình cờ không còn đường s→t trong mạng dư **không phải chứng chỉ max-flow**.
+Reverse residual arcs are essential because an early routing choice may take a suboptimal path; an algorithm can **undo part of an old assignment** to redirect flow onto better paths.
 
-### 6.3. Chứng chỉ min-cut bằng tập S
+If two opposing original edges exist, the reverse residual arc of the first edge and the forward residual arc of the second edge are **two distinct operations**, even though they point in the same direction in the residual network. You must track the original edge identity when updating flow.
 
-Chạy BFS/DFS từ s trong mạng dư, thu tập S gồm các đỉnh có thể tới được. Nếu t∉S, cặp (S,T=V∖S) là một lát cắt xác nhận luồng cực đại.
+### 6.2. Augmenting Path s→t and the Max-Flow Theorem
 
-Với mạng **không có cận dưới**, sức chứa lát cắt là tổng upper của các cạnh **từ S sang T**.
+An **augmenting path** is an s→t path in the residual network using only arcs with positive residual capacity. If such a path exists, flow can be increased along it by:
 
-Với mạng **có cận dưới**, cận trên đúng cho giá trị luồng là:
+```text
+delta = MIN(residualCapacity along path)
+```
+
+In the integer model, `delta≥1`. The result still satisfies bounds and conservation, increasing value F by delta.
+
+If **no s→t augmenting path remains** starting from an already feasible flow, then that flow has **maximum value**. This verification is completely independent of whichever algorithm produced f.
+
+**Feasibility must be checked first.** A vector that violates conservation yet happens to leave no s→t path in its residual graph **is not a max-flow certificate**.
+
+### 6.3. Min-Cut Certificate Using Set S
+
+Run BFS/DFS from s in the residual network to collect the reachable set S. If t∉S, the pair (S,T=V∖S) forms a cut certifying maximum flow.
+
+For networks **without lower bounds**, cut capacity is the sum of upper bounds of edges **from S to T**.
+
+For networks **with lower bounds**, the exact upper bound on flow value is:
 
 ```text
 F <= CUT_BOUND(S,T)
@@ -423,83 +423,83 @@ CUT_BOUND(S,T) =
   - SUM_{e: from in T, to in S} lower[e]
 ```
 
-Lý do: tổng luồng ròng qua lát cắt bằng F; cạnh S→T tối đa bằng upper, cạnh T→S tối thiểu bằng lower, nên hiệu bị chặn như công thức.
+Reason: net flow across the cut equals F; edges from S→T carry at most upper, and edges from T→S carry at least lower, bounding their difference by this expression.
 
-Nếu `t∉S` và các cung dư từ S sang T đều không còn capacity thuận, các cung gốc S→T đã ở upper và các cung gốc T→S đã ở lower. Vì vậy:
+When `t∉S` and no residual arcs cross from S to T with positive capacity, original S→T edges are all at upper and original T→S edges are all at lower. Thus:
 
 ```text
 F = CUT_BOUND(S,T)
 ```
 
-Đó là chứng chỉ tối ưu trực tiếp. **Không được quên phần trừ lower của cạnh T→S** khi bài cho cận dưới.
+This is a direct optimality certificate. **Do not forget to subtract lower bounds of T→S edges** when the problem has lower bounds.
 
-### 6.4. Khi t vẫn tới được trong mạng dư
+### 6.4. When t Is Still Reachable in the Residual Network
 
-Nếu BFS từ s chạm t, f **chưa phải max-flow**. Khi đó tập S theo BFS chứa cả t nên nó **không phải một lát cắt s–t**. Không nên in cut bound của S như một chứng chỉ max-flow; mã trả `cut=NA` trong trường hợp này.
+If BFS from s reaches t, f is **not yet a max-flow**. In that case the BFS reachable set S contains t, so it is **not an s–t cut**. Do not print S's cut bound as a max-flow certificate; the code returns `cut=NA` here.
 
-### 6.5. Giới hạn kiểm tra “không còn đường tăng”
+### 6.5. Limitation of the “No Augmenting Path” Check
 
-Điều kiện không còn đường tăng là chứng chỉ **giá trị luồng cực đại**, không xét mục tiêu chi phí. Một luồng cực đại vẫn có thể chứa những vòng tuần hoàn đắt đỏ không cần thiết và bị cải thiện chi phí mà không thay đổi F.
+The absence of augmenting paths certifies **maximum flow value** only, ignoring cost criteria. A maximum flow can still harbor unnecessary expensive cycles whose cost can be reduced without changing F.
 
-## 7. Kiểm tra tối ưu chi phí với giá trị F cố định
+## 7. Auditing Cost Optimality for Fixed Flow Value F
 
-Cho luồng khả thi f với F cố định, ngoài capacity dư, mỗi cung dư còn có **chi phí điều chỉnh**:
+Given a feasible flow f with fixed F, besides residual capacity, each residual arc has an **adjustment cost**:
 
-- Dư thuận u→v có chi phí `+c_e`: tăng luồng trên cạnh gốc thêm một đơn vị làm tổng cost tăng c_e.
-- Dư ngược v→u có chi phí `−c_e`: giảm luồng cạnh gốc một đơn vị làm tổng cost **giảm** c_e.
+- Forward residual u→v has cost `+c_e`: increasing original edge flow by 1 unit changes total cost by +c_e.
+- Reverse residual v→u has cost `−c_e`: decreasing original edge flow by 1 unit changes total cost by −c_e.
 
-Ví dụ cạnh gốc u→v có cost=7:
+Example original edge u→v with cost=7:
 
 ```text
-Tăng f_e thêm 1: cost tăng +7
-Giảm f_e đi 1:  cost thay đổi -7
+Increase f_e by 1: cost changes by +7
+Decrease f_e by 1: cost changes by -7
 ```
 
-Nếu cost gốc là −3, giảm luồng trên cạnh ấy làm tổng cost **tăng +3**. Đây là dấu đảo cần thiết; cung dư ngược không đơn giản mang cùng chi phí với cạnh thuận.
+If original cost is −3, decreasing flow on that edge makes total cost **increase by +3**. This sign reversal is mandatory; a reverse residual arc does not simply carry the same cost as its forward edge.
 
-### 7.1. Chu trình âm trong mạng dư
+### 7.1. Negative Cycles in the Residual Network
 
-Nếu mạng dư có một **chu trình có tổng chi phí âm**, ta có thể tăng luồng theo chu trình ấy một lượng delta dương (tối đa bằng capacity dư nhỏ nhất trên chu trình).
+If the residual network contains a **cycle of negative total cost**, we can push a positive amount delta (up to the minimum residual capacity on the cycle) around it.
 
-Do mỗi đỉnh trên chu trình nhận và gửi cùng delta, các cân bằng đỉnh **không đổi**. Vì vậy:
+Since every vertex on the cycle receives and sends out the same delta, vertex balances **remain unchanged**. Therefore:
 
 ```text
 F_new = F_old
 
 C_new = C_old + delta * cost(cycle)
-      < C_old  (vì cost(cycle) < 0)
+      < C_old  (since cost(cycle) < 0)
 ```
 
-Luồng vẫn khả thi, giá trị F giữ nguyên, nhưng chi phí giảm. Do đó luồng ban đầu **chưa tối ưu chi phí** ở giá trị F ấy.
+The flow remains feasible, F stays identical, yet cost strictly decreases. Hence the original flow was **not cost-optimal** for that value F.
 
-Ngược lại, nếu **không có chu trình âm** trong toàn bộ mạng dư, luồng khả thi f có **chi phí tối thiểu trong số các luồng cùng F**. Vì hiệu giữa hai luồng khả thi cùng F là một tuần hoàn có thể phân rã thành những chu trình trong mạng dư; nếu có một luồng khác rẻ hơn, ít nhất một chu trình trong phân rã phải âm, trái với giả thiết.
+Conversely, if there are **no negative cycles** anywhere in the residual network, feasible flow f has **minimum cost among all flows of value F**. Because the difference between any two feasible flows of the same value F is a circulation decomposable into cycles in the residual network; if a cheaper flow existed, at least one cycle in that decomposition would have to be negative, contradicting our check.
 
-Đây là **điều kiện cần và đủ** cho min-cost flow với giá trị F cố định trong mô hình sức chứa hữu hạn, chi phí tuyến tính, nguyên.
+This is a **necessary and sufficient condition** for min-cost flow at fixed value F in the finite-capacity, linear-cost, integer model.
 
-### 7.2. Phải kiểm tra chu trình âm ở mọi thành phần dư
+### 7.2. Negative Cycles Must Be Checked Across All Residual Components
 
-Một lỗi rất thường gặp là chỉ chạy Bellman–Ford từ **nguồn s**. Nhưng một chu trình âm có thể nằm trong một thành phần mạng dư **không tới được từ s**, vẫn có thể bổ sung tuần hoàn rẻ hơn mà không đổi F.
+A very common mistake is running Bellman–Ford only from **source s**. Yet a negative cycle can sit inside a residual component **unreachable from s**, where a cheaper circulation could still be added without changing F.
 
-Muốn phát hiện chu trình âm **ở bất cứ đâu**, có thể:
+To detect negative cycles **anywhere**, you can:
 
-- Tạo **siêu nguồn giả** nối tới mọi đỉnh bằng cung chi phí 0; hoặc
-- Khởi tạo `distance[v]=0` cho **mọi v**, tương đương siêu nguồn giả, rồi thực hiện Bellman–Ford qua **mọi cung dư**.
+- Create an **implicit super-source** connected to every vertex with `0`-cost arcs; or
+- Initialize `distance[v]=0` for **all v**, equivalent to that super-source, then run Bellman–Ford over **all residual arcs**.
 
-Nếu còn cập nhật ở lượt thứ n, tồn tại chu trình âm. Nếu một lượt hoàn toàn không thay đổi, kết thúc sớm và không có chu trình âm.
+If any distance updates occur on the n-th pass, a negative cycle exists. If a full pass makes zero updates, terminate early with no negative cycles present.
 
-Trong mã Java, dùng **BigInteger** cho các giá trị Bellman–Ford của chứng chỉ, để không tràn khi cộng các chi phí rất lớn hoặc đổi dấu `Long.MIN_VALUE`.
+In the Java code, we use **BigInteger** for Bellman–Ford distances in the certificate check to avoid overflow when adding huge costs or negating `Long.MIN_VALUE`.
 
-### 7.3. Ví dụ max-flow nhưng chưa min-cost
+### 7.3. Example: Max-Flow That Is Not Min-Cost
 
-Xét s=0,t=2:
+Consider s=0,t=2:
 
-| id | Cạnh | lower | upper | cost |
+| id | Edge | lower | upper | cost |
 | --- | --- | ---: | ---: | ---: |
 | e0 | 0→2 | 0 | 1 | 5 |
 | e1 | 0→1 | 0 | 1 | 0 |
 | e2 | 1→0 | 0 | 1 | −3 |
 
-Luồng:
+Flow:
 
 ```text
 f = [1,0,0]
@@ -507,32 +507,32 @@ F = 1
 C = 1*5 = 5
 ```
 
-Cạnh duy nhất vào t là e0, cap1, nên **F=1 đã cực đại**.
+The only edge entering t is e0 with cap 1, so **F=1 is already maximum**.
 
-Nhưng trong mạng dư còn hai cung thuận:
+Yet in the residual network two forward arcs remain:
 
 ```text
 0 -> 1, cost 0
 1 -> 0, cost -3
 ```
 
-Chúng tạo chu trình chi phí `0+(−3)=−3`. Đẩy một đơn vị quanh chu trình, ta được:
+They form a cycle of cost `0+(−3)=−3`. Pushing one unit around this cycle yields:
 
 ```text
 f' = [1,1,1]
-F' = 1  (không đổi)
+F' = 1  (unchanged)
 C' = 5+0-3 = 2
 ```
 
-Vậy f **max-flow nhưng không min-cost max-flow**. Sau khi vòng âm bị bão hòa, f' không còn chu trình dư âm và đạt min-cost tại F=1.
+Thus f is **max-flow but not min-cost max-flow**. Once the negative cycle is saturated, f' has no remaining negative residual cycles and achieves min-cost at F=1.
 
-**Thông điệp:** Từ “max flow” **không** suy ra “min cost”; cần hai chứng chỉ độc lập.
+**Takeaway:** “Max flow” does **not** imply “min cost”; two independent certificates are required.
 
-## 8. Giải thích chứng chỉ min-cost bằng potential
+## 8. Interpreting the Min-Cost Certificate via Potentials
 
-Định lý không chu trình âm có thể diễn đạt thêm bằng **thế năng đỉnh** (*vertex potentials*).
+The no-negative-cycle theorem can also be expressed via **vertex potentials**.
 
-Nếu mạng dư không có chu trình âm, tồn tại các thế năng `π[v]` sao cho với mọi cung dư u→v có chi phí c:
+If the residual network contains no negative cycles, there exist potentials `π[v]` such that for every residual arc u→v with cost c:
 
 ```text
 reducedCost(u,v) =
@@ -540,7 +540,7 @@ reducedCost(u,v) =
     >= 0
 ```
 
-Có thể tìm π từ khoảng cách Bellman–Ford chạy với siêu nguồn giả chi phí 0 đến mọi đỉnh. Tính chất đường ngắn nhất là:
+We can obtain π from Bellman–Ford distances run from an implicit `0`-cost super-source to all vertices. The shortest-path property states:
 
 ```text
 π[v] <= π[u] + c(u,v)
@@ -548,40 +548,40 @@ Có thể tìm π từ khoảng cách Bellman–Ford chạy với siêu nguồn 
 => c(u,v) + π[u] - π[v] >= 0
 ```
 
-Vì tổng chênh lệch thế năng trên một chu trình là 0, một chu trình âm không thể tồn tại nếu mọi reduced cost đều không âm.
+Since potential differences sum to 0 around any cycle, no negative cycle can exist if every reduced cost is nonnegative.
 
-Đây là liên hệ giữa **chứng chỉ chu trình dư** và các thuật toán **min-cost flow dùng potentials / reduced costs**, giúp hiểu tại sao có thể kiểm chứng lời giải bằng điều kiện đối ngẫu thay vì chạy lại toàn bộ thuật toán sinh luồng.
+This connects the **residual-cycle certificate** to **min-cost flow algorithms using potentials / reduced costs**, explaining how solutions can be verified via dual feasibility conditions rather than re-running the entire flow-generation algorithm.
 
-**Không tự dùng potential của Dijkstra trên mạng có cạnh âm khi chưa xử lý:** Cạnh giảm chi phí trong mạng dư có thể âm. Một cài đặt min-cost max-flow dùng Dijkstra với potentials cần điều kiện khởi tạo và cập nhật thế năng đúng; bài này dùng Bellman–Ford cho kiểm chứng nên không cần giả định mọi residual cost không âm.
+**Do not naively apply Dijkstra potentials directly to unadjusted negative residual edges:** Residual cost reductions can be negative. A min-cost max-flow implementation using Dijkstra with potentials needs proper initialization and potential updates; this lesson uses Bellman–Ford for auditing, so it does not require assuming residual costs are nonnegative.
 
-## 9. Kiểm tra luồng với cận dưới
+## 9. Auditing Flows with Lower Bounds
 
-Nhiều đề cho mỗi cạnh một khoảng:
+Many problems specify an interval for each edge:
 
 ```text
 lower[e] <= flow[e] <= upper[e]
 ```
 
-Một luồng thỏa mỗi cận cạnh **chưa chắc thỏa cân bằng**, và đôi khi **không tồn tại** luồng nào thỏa tất cả cận dưới.
+A vector satisfying each edge bound **does not necessarily satisfy conservation**, and sometimes **no flow exists** that satisfies all lower bounds simultaneously.
 
-### 9.1. Ví dụ cận dưới ảnh hưởng min-cut
+### 9.1. Example: Lower Bounds Affect Min-Cut
 
-Cho n=3, s=0,t=2:
+Given n=3, s=0,t=2:
 
-| id | Cạnh | lower | upper | cost |
+| id | Edge | lower | upper | cost |
 | --- | --- | ---: | ---: | ---: |
 | e0 | 0→1 | 1 | 3 | 1 |
 | e1 | 1→2 | 0 | 3 | 2 |
 | e2 | 2→1 | 1 | 1 | 0 |
 | e3 | 0→2 | 0 | 2 | 4 |
 
-Ứng viên:
+Candidate:
 
 ```text
 f = [2,3,1,2]
 ```
 
-Cân bằng:
+Balances:
 
 ```text
 balance[0] = +2 +2 = +4
@@ -593,20 +593,20 @@ C = 2*1 + 3*2 + 1*0 + 2*4
   = 2+6+0+8 = 16
 ```
 
-Trong mạng dư:
+In the residual network:
 
-- 0→1 còn capacity 1 nên từ s tới được đỉnh 1.
-- 1→2 đã bão hòa e1, nên không đi tiếp tới 2.
-- e2 gốc 2→1 đang ở **lower=1**, nên cung dư ngược 1→2 của e2 có capacity `f−lower=0`.
-- 0→2 đã bão hòa e3.
+- 0→1 has remaining capacity 1, so vertex 1 is reachable from s.
+- 1→2 is saturated on e1, so we cannot cross to 2.
+- Original edge e2 (2→1) sits at **lower=1**, so e2's reverse residual arc 1→2 has capacity `f−lower=0`.
+- 0→2 is saturated on e3.
 
-Vì thế tập tới được từ s là:
+Hence the set reachable from s is:
 
 ```text
 S={0,1}, T={2}
 ```
 
-Cận trên lát cắt:
+Cut upper bound:
 
 ```text
 SUM upper(S->T) = upper(e1)+upper(e3)
@@ -618,24 +618,24 @@ SUM lower(T->S) = lower(e2)
 CUT_BOUND = 5-1 = 4
 ```
 
-Ứng viên đạt F=4 bằng cut bound, nên **max-flow**. Nếu bỏ phép trừ lower của e2, ta báo cut=5 và tưởng còn tăng được một đơn vị, **sai**.
+The candidate achieves F=4 matching the cut bound, so it is **max-flow**. Omitting the subtraction of e2's lower bound would give cut=5 and falsely suggest another unit could be pushed.
 
-### 9.2. Luồng sai do thấp hơn lower
+### 9.2. Invalid Flow Below Lower Bound
 
-Với cùng mạng, `f=[0,0,0,0]` vi phạm lower của e0 và e2; dù cân bằng mọi đỉnh bằng 0, đó **không phải** một luồng khả thi vì không tuân thủ cận dưới.
+On the same network, `f=[0,0,0,0]` violates the lower bounds of e0 and e2; even though all vertex balances equal 0, it is **not** a feasible flow because it breaks lower bounds.
 
-### 9.3. Tính khả thi của **bài toán** khác tính khả thi của **ứng viên**
+### 9.3. Instance Feasibility Differs from Candidate Feasibility
 
-Có hai câu hỏi:
+There are two separate questions:
 
-- **Audit(candidate):** Vectơ f cụ thể có thỏa ràng buộc không?
-- **Feasible(instance):** Có **bất kỳ** vectơ f nào thỏa ràng buộc hay không?
+- **Audit(candidate):** Does a specific vector f satisfy the constraints?
+- **Feasible(instance):** Does **any** vector f exist that satisfies the constraints?
 
-Kiểm tra một ứng viên không đạt **không chứng minh** bài toán không có luồng khả thi. Để quyết định sự tồn tại với lower bounds, có thể chuyển về **circulation with demands**.
+Failing to validate one candidate **does not prove** the instance has no feasible flow. To decide existence under lower bounds, reduce the problem to **circulation with demands**.
 
-### 9.4. Kỹ thuật chuyển cận dưới về circulation
+### 9.4. Technique for Reducing Lower Bounds to Circulation
 
-Đặt:
+Set:
 
 ```text
 f_e = lower[e] + x_e
@@ -643,105 +643,105 @@ f_e = lower[e] + x_e
 0 <= x_e <= upper[e] - lower[e]
 ```
 
-Với mỗi đỉnh v, tính:
+For each vertex v, compute:
 
 ```text
 b[v] =
-    SUM_{e đi VÀO v} lower[e]
-  - SUM_{e đi RA v} lower[e]
+    SUM_{e entering v} lower[e]
+  - SUM_{e leaving v} lower[e]
 ```
 
-Muốn bảo toàn sau khi đặt cận dưới, phần luồng bổ sung x phải có:
+To restore conservation after locking in lower bounds, the residual flow portion x must satisfy:
 
 ```text
-SUM_{x đi RA v} x
-- SUM_{x đi VÀO v} x
+SUM_{x leaving v} x
+- SUM_{x entering v} x
 = b[v]
 ```
 
-Xây mạng phụ:
+Construct the auxiliary network:
 
-1. Mỗi cạnh gốc e thay bằng cạnh có capacity `upper[e]−lower[e]`.
-2. Thêm siêu nguồn SS, siêu đích TT.
-3. Nếu `b[v]>0`, thêm `SS→v` capacity b[v].
-4. Nếu `b[v]<0`, thêm `v→TT` capacity −b[v].
-5. Chạy max flow SS→TT. Nếu **tất cả các cạnh rời SS đều bão hòa**, tìm được circulation thỏa các cận dưới.
+1. Replace each original edge e with an edge of capacity `upper[e]−lower[e]`.
+2. Add super-source SS and super-sink TT.
+3. If `b[v]>0`, add edge `SS→v` of capacity b[v].
+4. If `b[v]<0`, add edge `v→TT` of capacity −b[v].
+5. Run max flow SS→TT. If **all edges leaving SS are saturated**, a circulation satisfying all lower bounds exists.
 
-Nếu cần **luồng s→t có giá trị đúng K**, thêm cạnh phụ `t→s` với **cận dưới = cận trên = K** trước khi thực hiện phép chuyển. Đối với giá trị F không cố định nhưng yêu cầu F≥0, có thể thêm `t→s` với lower0 và upper đủ lớn được **chứng minh** làm cận trên cho F, rồi tìm circulation.
+If an **`s→t` flow of exact value K** is needed, add an auxiliary edge `t→s` with **lower = upper = K** before performing the transformation. For unspecified F constrained only by F≥0, add `t→s` with lower 0 and upper large enough to be a **proven** upper bound on F, then test circulation.
 
-**Cẩn thận:** Bài toán nguồn–đích có thêm cạnh t→s chỉ là một cách khép kín thành circulation **để kiểm tra sự tồn tại**. Cạnh phụ ấy **không phải cạnh gốc** để tính chi phí kết quả; nếu bài yêu cầu min cost còn cần xử lý chi phí cận dưới và thuật toán tối ưu tương ứng.
+**Careful:** Adding edge t→s simply turns the source–sink problem into a closed circulation **to test existence**. That auxiliary edge is **not an original edge** when computing solution cost; if min cost is required, you must also handle the base cost of lower bounds and use an appropriate optimization algorithm.
 
-### 9.5. Khôi phục chi phí khi loại lower
+### 9.5. Recovering Cost When Eliminating Lower Bounds
 
-Với `f_e=l_e+x_e`, chi phí gốc:
+With `f_e=l_e+x_e`, original cost is:
 
 ```text
 C(f) = SUM_e (l_e + x_e) * c_e
      = SUM_e l_e*c_e + SUM_e x_e*c_e
 ```
 
-Vế đầu là **chi phí nền bắt buộc** do lower. Nếu thuật toán chạy trên capacity dư chỉ trả `Σx_e c_e` mà quên `Σl_e c_e`, tổng chi phí báo cáo sai.
+The first term is the **mandatory base cost** imposed by lower bounds. If an algorithm running on residual capacities returns only `Σx_e c_e` and forgets `Σl_e c_e`, the reported total cost will be wrong.
 
-## 10. Cạnh song song, khuyên, cung ngược và chu trình
+## 10. Parallel Edges, Self-Loops, Reverse Arcs, and Cycles
 
-### 10.1. Cạnh song song
+### 10.1. Parallel Edges
 
-Hai cạnh 0→1:
+Two edges 0→1:
 
 ```text
 e0: upper=2, cost=8
 e1: upper=3, cost=1
 ```
 
-Nếu muốn gửi 3 đơn vị, phân bổ sang e1 rẻ hơn có thể cho C=3; phân bổ e0=2,e1=1 cho C=17. Chỉ lưu một giá trị capacity/cost cho cặp (0,1) sẽ đánh mất các phương án và phá bài toán min-cost.
+To send 3 units, routing via cheaper e1 gives C=3; splitting e0=2,e1=1 gives C=17. Storing only a single capacity/cost entry for pair (0,1) discards options and breaks min-cost flow.
 
-Mỗi cạnh song song gốc vẫn có **một cặp cung dư riêng**. Khi tìm chu trình dư, hai cung cùng hướng có chi phí khác nhau phải được giữ phân biệt để xét đúng lợi ích điều chỉnh.
+Each original parallel edge retains **its own residual arc pair**. When searching for residual cycles, parallel arcs in the same direction with different costs must stay distinct to accurately capture cost-saving adjustments.
 
-### 10.2. Hai cạnh gốc ngược hướng
+### 10.2. Two Opposing Original Edges
 
-Nếu đồng thời có e0: u→v và e1: v→u, một cung dư v→u của e0 **khác** cung gốc v→u của e1:
+If both e0: u→v and e1: v→u exist simultaneously, e0's reverse residual arc v→u **differs** from e1's forward arc v→u:
 
-- Giảm e0 một đơn vị làm chi phí thay đổi **−cost(e0)**.
-- Tăng e1 một đơn vị làm chi phí thay đổi **+cost(e1)**.
+- Decreasing e0 by one unit changes cost by **−cost(e0)**.
+- Increasing e1 by one unit changes cost by **+cost(e1)**.
 
-Hai hành động có thể kết hợp thành một chu trình điều chỉnh. Không được “hợp nhất” theo hai đầu đỉnh rồi áp một chi phí tùy ý.
+These two actions can combine into a cost-reducing cycle. You must never “merge” them by vertex pair and assign an arbitrary cost.
 
-### 10.3. Khuyên có chi phí âm
+### 10.3. Negative-Cost Self-Loops
 
-Xét s=0,t=1, cạnh gốc 0→1 mang F=1, và một khuyên 0→0 có upper1,cost−5. Luồng trên khuyên không đổi F nhưng đẩy một đơn vị lên khuyên làm **giảm chi phí 5**. Một max-flow hợp lệ với f_khuyên=0 **chưa chắc min-cost** nếu còn cung dư khuyên âm.
+Consider s=0,t=1, an original edge 0→1 carrying F=1, and a self-loop 0→0 with upper 1, cost −5. Flow on the self-loop leaves F unchanged, yet pushing 1 unit around the self-loop **reduces cost by 5**. A valid max-flow with `f_selfloop=0` is **not min-cost** if a negative self-loop residual arc remains available.
 
-Kiểm tra chu trình âm **toàn cục** phát hiện cả chu trình một đỉnh (self-loop), không chỉ các chu trình độ dài ít nhất 2.
+A **global** negative-cycle check detects single-vertex cycles (self-loops) as well, not just cycles of length 2 or greater.
 
-### 10.4. Chi phí bằng 0
+### 10.4. Zero-Cost Cycles
 
-Một chu trình dư có tổng cost0 không chứng minh f chưa min-cost; đẩy quanh nó không đổi chi phí. Có thể có **nhiều luồng cùng giá trị, cùng chi phí tối ưu**. Không yêu cầu nghiệm tối ưu phải duy nhất.
+A residual cycle with total cost 0 does not mean f fails min-cost; pushing flow around it leaves cost unchanged. **Multiple optimal flows sharing the same value and cost** can exist. Uniqueness of the optimal solution is not required.
 
-## 11. Số học an toàn khi kiểm toán
+## 11. Safe Arithmetic During Auditing
 
-Sức chứa và lượng luồng thường có kiểu số nguyên. Nếu chỉ dùng int/long, có ba nơi dễ tràn:
+Capacities and flow amounts are typically integers. Using only `int`/`long` creates pitfalls in several places:
 
-1. Cộng rất nhiều cạnh tại một đỉnh để tính balance.
-2. Nhân `flow[e]×cost[e]` để tính chi phí trên cạnh.
-3. Cộng nhiều tích để tính tổng cost, hoặc tính cận lát cắt gồm nhiều upper/lower.
-4. Đổi dấu chi phí trong cung dư ngược, đặc biệt `−Long.MIN_VALUE` không biểu diễn được bằng long.
-5. Cộng nhiều residual cost khi tìm chu trình âm.
+1. Summing many incident edges at one vertex to compute balance.
+2. Multiplying `flow[e]×cost[e]` to compute edge cost.
+3. Summing many products for total cost, or summing many upper/lower bounds for cut bounds.
+4. Negating costs on reverse residual arcs, notably `−Long.MIN_VALUE` which cannot be represented as `long`.
+5. Accumulating many residual costs when detecting negative cycles.
 
-Trong Java, phép cộng/nhân số nguyên primitive thông thường có thể wraparound mà không ném ngoại lệ.
+In Java, primitive integer addition/multiplication wraps around silently without throwing exceptions.
 
-**Chính sách mã mẫu:**
+**Sample code policy:**
 
-- `lower,upper,flow,cost` của **mỗi cạnh** dùng long; cận và flow đều không âm.
-- `balance[v]` dùng **BigInteger** vì có thể là tổng nhiều long.
-- `F` và `C` dùng **BigInteger**; mỗi tích `flow×cost` được nhân trong BigInteger trước khi cộng.
-- Chi phí cung dư ngược được tính bằng `BigInteger.valueOf(cost).negate()`, an toàn cả khi cost=Long.MIN_VALUE.
-- Bellman–Ford trên mạng dư dùng BigInteger cho khoảng cách để tránh tràn.
-- Sức chứa dư `upper−flow` và `flow−lower` vẫn vừa long khi các cận đều thỏa và không âm.
+- `lower,upper,flow,cost` on **each edge** use `long`; bounds and flows are nonnegative.
+- `balance[v]` uses **BigInteger** since it can sum many `long`s.
+- `F` and `C` use **BigInteger**; each product `flow×cost` is multiplied in `BigInteger` before adding.
+- Reverse residual arc cost is computed via `BigInteger.valueOf(cost).negate()`, safe even when `cost=Long.MIN_VALUE`.
+- Bellman–Ford on the residual network uses `BigInteger` for distances to prevent overflow.
+- Residual capacities `upper−flow` and `flow−lower` still fit in `long` when bounds hold and are nonnegative.
 
-**Không dùng sentinel INF hữu hạn cho phép cộng cost.** Trong Bellman–Ford phát hiện chu trình âm toàn cục, có thể khởi tạo mọi dist=BigInteger.ZERO vì tương đương có một siêu nguồn nối cost0 tới mọi đỉnh; không cần vô cực.
+**Never use a finite sentinel INF for cost addition.** In Bellman–Ford for global negative-cycle detection, initialize all `dist=BigInteger.ZERO`, corresponding to a `0`-cost super-source connected to all vertices; no infinity sentinel is needed.
 
-### 11.1. Ví dụ cost vượt long nhưng vẫn chính xác
+### 11.1. Example: Cost Exceeds long Yet Remains Exact
 
-Một cạnh 0→1 có:
+An edge 0→1 has:
 
 ```text
 lower=0
@@ -750,77 +750,77 @@ cost=Long.MIN_VALUE
 flow=2
 ```
 
-Tổng chi phí toán học:
+Exact mathematical total cost:
 
 ```text
 C = 2 * (-9223372036854775808)
   = -18446744073709551616
 ```
 
-Giá trị này không vừa long, nhưng **BigInteger biểu diễn chính xác**. Bộ kiểm toán không được báo số dương do overflow hay nhầm đây là một mã lỗi.
+This value overflows `long`, yet **BigInteger represents it accurately**. The auditor must not wrap to a positive number or mistake it for an error code.
 
-## 12. Quy trình kiểm toán kết quả sau khi chạy thuật toán
+## 12. Post-Algorithm Result Auditing Procedure
 
-Dù thuật toán sinh luồng là Ford–Fulkerson, Edmonds–Karp, Dinic, push–relabel, min-cost max-flow bằng potentials hay một mô hình quy hoạch tuyến tính, nên kiểm tra hậu nghiệm:
+Regardless of whether a flow was produced by Ford–Fulkerson, Edmonds–Karp, Dinic, push–relabel, min-cost max-flow with potentials, or a linear programming solver, perform post-hoc verification:
 
-**Bước 1. Kiểm tra dữ liệu gốc.** Xác thực đỉnh, cạnh, cận dưới–trên, cost, s/t và độ dài vectơ f.
+**Step 1. Validate raw input data.** Check vertex count, edges, lower–upper bounds, costs, s/t, and vector f length.
 
-**Bước 2. Kiểm tra capacity từng cạnh.** `lower[e]≤f[e]≤upper[e]`. Không gộp cạnh song song.
+**Step 2. Check per-edge capacities.** `lower[e]≤f[e]≤upper[e]`. Do not collapse parallel edges.
 
-**Bước 3. Kiểm tra conservation.** Tính `balance[v]` bằng out−in. Mọi đỉnh trừ s,t phải bằng0; balance[s]=−balance[t]≥0.
+**Step 3. Check conservation.** Compute `balance[v]` as out−in. Every vertex except s,t must be 0; `balance[s]=−balance[t]≥0`.
 
-**Bước 4. Tính F,C từ cạnh gốc.** `F=balance[s]`; `C=Σ f_e c_e`, kể cả cận dưới và self-loop.
+**Step 4. Compute F,C from original edges.** `F=balance[s]`; `C=Σ f_e c_e`, including mandatory lower-bound flow and self-loops.
 
-**Bước 5. Nếu đề hỏi MAX FLOW:** Dựng mạng dư bằng `upper−flow` và `flow−lower`; BFS từ s. Nếu t không tới được, in tập S và lát cắt chứng chỉ `F=CUT_BOUND(S,V∖S)`.
+**Step 5. If MAX FLOW is required:** Build residual graph with `upper−flow` and `flow−lower`; BFS from s. If t is unreachable, report set S and cut certificate `F=CUT_BOUND(S,V∖S)`.
 
-**Bước 6. Nếu đề hỏi MIN COST Ở F CỤ THỂ:** Dựng mạng dư có chi phí ±cost; kiểm tra **không có chu trình âm ở bất cứ đâu** bằng Bellman–Ford toàn cục/potentials. Không dùng riêng BFS from s để chứng minh min-cost.
+**Step 6. If MIN COST AT SPECIFIC F is required:** Build residual graph with ±cost; verify **no negative cycle anywhere** via global Bellman–Ford / potentials. Do not rely solely on BFS from s to certify min-cost.
 
-**Bước 7. Nếu đề hỏi MIN-COST MAX-FLOW:** Phải có cả bước 5 **và** bước 6; một chứng chỉ đơn lẻ chưa đủ.
+**Step 7. If MIN-COST MAX-FLOW is required:** Both Step 5 **and** Step 6 must pass; a single certificate is insufficient.
 
-**Bước 8. Đối chiếu test nhỏ.** Với m và capacity nhỏ, liệt kê mọi vectơ luồng nguyên trong cận; tính F,C; so max F và min C theo từng F với các chứng chỉ của bộ kiểm toán.
+**Step 8. Small-test cross-check.** For small m and small capacities, enumerate all integer flow vectors within bounds; compute F,C; match max F and min C per F against the auditor's certificates.
 
-**Bước 9. Lưu dấu vết lỗi.** Báo rõ cạnh nào sai bounds, đỉnh nào sai conservation, hoặc phát hiện đường tăng/chu trình âm; không chỉ in “Wrong Answer” khi có thông tin chẩn đoán cụ thể.
+**Step 9. Preserve failure diagnostics.** Explicitly report which edge broke bounds, which vertex broke conservation, or whether an augmenting path / negative cycle was found; never emit a generic “Wrong Answer” when specific diagnostics are available.
 
-### Bảng phân biệt các kết luận
+### Conclusion Matrix
 
-| Kết quả kiểm tra | Kết luận hợp lệ |
+| Audit outcome | Valid conclusion |
 | --- | --- |
-| Bounds sai | Không phải luồng khả thi |
-| Bounds đúng nhưng conservation sai | Không phải luồng khả thi |
-| Khả thi, t tới được trong mạng dư | Chưa cực đại giá trị |
-| Khả thi, t không tới được trong mạng dư | **Cực đại giá trị F** |
-| Khả thi, còn chu trình dư âm | Chưa tối thiểu chi phí **ở F hiện tại** |
-| Khả thi, không có chu trình dư âm | **Chi phí tối thiểu ở F hiện tại** |
-| Max-flow và min-cost cùng F | **Min-cost max-flow** |
-| Feasible, F=K và min-cost cùng F | **Min-cost flow với yêu cầu đúng K** |
+| Bounds violated | Not a feasible flow |
+| Bounds valid, conservation violated | Not a feasible flow |
+| Feasible, t reachable in residual | Flow value is not yet maximum |
+| Feasible, t unreachable in residual | **Maximum flow value F** |
+| Feasible, negative residual cycle exists | Cost is not minimum **at current F** |
+| Feasible, no negative residual cycle | **Minimum cost at current F** |
+| Max-flow and min-cost at same F | **Min-cost max-flow** |
+| Feasible, F=K and min-cost at same F | **Min-cost flow for exact requirement K** |
 
-## 13. Chương trình Java 17+: kiểm tra luồng và chứng chỉ
+## 13. Java 17+ Program: Flow Auditing and Certificates
 
-Chương trình **FlowResultAuditDemo.java** gồm:
+The program **FlowResultAuditDemo.java** includes:
 
-- `audit(n,s,t,edges,flow)`: kiểm tra cận cạnh và conservation; tính chính xác F,C bằng BigInteger.
-- `maxCertificate(...)`: trên **luồng đã khả thi**, xây mạng dư, tìm tập S reachable từ s và cận lát cắt có trừ lower của cạnh T→S; kết luận maximum khi t không reachable.
-- `minCostCertificate(...)`: trên **luồng đã khả thi**, dùng Bellman–Ford từ siêu nguồn ngầm để tìm chu trình âm trong **toàn bộ mạng dư**, kể cả self-loop và thành phần tách rời.
-- `bruteSmall(...)`: liệt kê mọi vectơ luồng nguyên cho **mạng nhỏ** để đối chiếu chi phí tối thiểu của một F và giá trị max F.
-- `randomizedCrossCheck()`: 150 mạng nhỏ với cạnh song song/khuyên, lower/upper và cost âm/dương, so kết quả chứng chỉ với liệt kê hết.
+- `audit(n,s,t,edges,flow)`: verifies edge bounds and conservation; computes exact F,C using `BigInteger`.
+- `maxCertificate(...)`: on a **feasible flow**, builds residual edges, finds reachable set S from s and the cut bound subtracting T→S lower bounds; certifies maximality when t is unreachable.
+- `minCostCertificate(...)`: on a **feasible flow**, uses Bellman–Ford from an implicit super-source to find negative cycles across the **entire residual network**, including self-loops and disconnected components.
+- `bruteSmall(...)`: enumerates all integer flow vectors for **small networks** to verify minimum cost at a given F and maximum F.
+- `randomizedCrossCheck()`: 150 small graphs with parallel edges, self-loops, lower/upper bounds, and negative/positive costs, matching certificate verdicts against full enumeration.
 
-**Đây là bộ kiểm toán, không tự tạo nghiệm cho mạng lớn.** Cần truyền một vectơ flow ứng viên, ví dụ do Dinic hoặc thuật toán min-cost trả về. Với luồng không khả thi, chương trình chỉ báo lỗi bounds/conservation và **không phát chứng chỉ tối ưu**.
+**This is an auditor, not a solver for large graphs.** You pass in a candidate flow vector, such as one returned by Dinic or a min-cost algorithm. On infeasible flows, the program reports bounds/conservation failures and **does not issue optimality certificates**.
 
-### 13.1. Hợp đồng dữ liệu
+### 13.1. Data Contract
 
-- Đỉnh đánh số từ 0, n≥2, s/t hợp lệ và khác nhau.
-- Cạnh cho phép self-loop và parallel edges; mỗi cạnh có id là vị trí trong List.
-- `0≤lower≤upper≤Long.MAX_VALUE`. Flow ứng viên lưu long và phải thuộc [lower,upper].
-- Cost mỗi đơn vị lưu long có thể âm. F,C và cost dư được tính BigInteger.
-- Chi phí tuyến tính trên mỗi đơn vị, không có fixed charge, không có điều kiện phi tuyến hoặc luồng nhiều loại hàng hóa.
-- Không bắt buộc `flow[s→t]` toàn bộ đi theo một đường: có thể có nhiều đường phân nhánh và các circulation.
-- Thời gian audit O(n+m), maxCertificate O(n+m); minCostCertificate dùng Bellman–Ford **O(nm)** theo số cung dư tối đa 2m; bộ nhớ O(n+m), trừ bộ đếm tùy số bit BigInteger.
-- BruteSmall có độ phức tạp gần tích `∏_e(upper[e]−lower[e]+1)`; chỉ dùng với miền nhỏ, giới hạn tối đa số tổ hợp trong code.
-- Nếu không có luồng khả thi nào, bruteSmall trả `feasible=false` và không có max F.
+- Vertices indexed from 0, n≥2, s/t valid and distinct.
+- Self-loops and parallel edges permitted; each edge is identified by its index in the List.
+- `0≤lower≤upper≤Long.MAX_VALUE`. Candidate flow uses `long` and must lie in `[lower,upper]`.
+- Per-unit cost uses `long` and may be negative. F,C and residual costs are computed with `BigInteger`.
+- Linear per-unit costs; no fixed charges, nonlinear constraints, or multi-commodity flows.
+- Flow `s→t` is not forced onto a single path: branching paths and circulations are permitted.
+- Time complexity: `audit` O(n+m), `maxCertificate` O(n+m); `minCostCertificate` uses Bellman–Ford **O(nm)** over at most 2m residual arcs; space O(n+m), apart from BigInteger bit-width overhead.
+- `BruteSmall` complexity scales roughly as `∏_e(upper[e]−lower[e]+1)`; intended for small domains, capped by a limit in code.
+- If no feasible flow exists at all, `bruteSmall` returns `feasible=false` with no max F.
 
-### 13.2. Toàn bộ chương trình
+### 13.2. Full Program
 
-Lưu tệp **`FlowResultAuditDemo.java`**:
+Save file as **`FlowResultAuditDemo.java`**:
 
 ```java
 import java.math.BigInteger;
@@ -860,7 +860,7 @@ public class FlowResultAuditDemo {
             BigInteger minCostAtTarget,
             BigInteger minCostAtMax) {}
 
-    // Cau truc input: khong tu sua mang flow/edge.
+    // Input structure: never mutate flow or edge lists.
     static void validate(
             int n, int source, int sink,
             List<Edge> edges) {
@@ -897,7 +897,7 @@ public class FlowResultAuditDemo {
         }
     }
 
-    // Feasibility truoc, F/C sau.
+    // Feasibility first, F/C second.
     static Audit audit(
             int n, int source, int sink,
             List<Edge> edges, long[] flow) {
@@ -967,10 +967,10 @@ public class FlowResultAuditDemo {
         return new Audit(true, "", value, cost);
     }
 
-    // Cung du THUAN: u->v neu flow<upper,
-    // cost = +cost cua canh goc.
-    // Cung du NGUOC: v->u neu flow>lower,
-    // cost = -cost cua canh goc.
+    // FORWARD residual arc: u->v if flow < upper,
+    // cost = +cost of original edge.
+    // REVERSE residual arc: v->u if flow > lower,
+    // cost = -cost of original edge.
     static List<Residual> residualArcs(
             List<Edge> edges, long[] flow) {
         List<Residual> arcs = new ArrayList<>();
@@ -1033,7 +1033,7 @@ public class FlowResultAuditDemo {
         }
 
         if (seen[sink]) {
-            // Chua la s-t cut vi sink thuoc S.
+            // Not an s-t cut because sink is in S.
             return new MaxProof(false, side, null);
         }
 
@@ -1056,9 +1056,9 @@ public class FlowResultAuditDemo {
         return new MaxProof(true, side, cut);
     }
 
-    // Bellman-Ford voi sieu nguon ngam:
-    // dist[v]=0 cho MOI v de bat chu trinh am
-    // o bat ky thanh phan du nao.
+    // Bellman-Ford with implicit super-source:
+    // dist[v]=0 for ALL v to catch negative cycles
+    // in any residual component.
     static MinProof minCostCertificate(
             int n, int source, int sink,
             List<Edge> edges, long[] flow) {
@@ -1126,8 +1126,8 @@ public class FlowResultAuditDemo {
                         ? "NA" : max.cutBound()));
     }
 
-    // Oracle cham: duyet tat ca vector flow
-    // nam trong [lower,upper], CHI cho test nho.
+    // Slow oracle: enumerates all flow vectors
+    // within [lower,upper], ONLY for small tests.
     static List<long[]> enumerateAll(
             List<Edge> edges, long limit) {
         BigInteger product = BigInteger.ONE;
@@ -1161,8 +1161,8 @@ public class FlowResultAuditDemo {
         }
 
         Edge e = edges.get(index);
-        // Break TRUOC x++ khi x==upper, de khong
-        // tran long neu upper=Long.MAX_VALUE.
+        // Break BEFORE x++ when x==upper, avoiding
+        // long overflow if upper=Long.MAX_VALUE.
         for (long x = e.lower(); ; x++) {
             candidate[index] = x;
             enumerateAt(
@@ -1224,9 +1224,9 @@ public class FlowResultAuditDemo {
                 + ", minCostAtMax=" + b.minCostAtMax());
     }
 
-    // Voi moi mang flow KHA THI duoc liet ke:
-    // - khong co duong tang iff F bang brute maxF
-    // - khong co chu trinh am iff C bang brute minC(F)
+    // For every enumerated FEASIBLE flow:
+    // - no augmenting path iff F equals brute maxF
+    // - no negative cycle iff C equals brute minC(F)
     static void randomizedCrossCheck() {
         Random rng = new Random(20261110L);
 
@@ -1265,7 +1265,7 @@ public class FlowResultAuditDemo {
             }
 
             if (best.isEmpty()) {
-                continue; // Instance khong co luong kha thi.
+                continue; // Instance has no feasible flow.
             }
 
             BigInteger maximumValue = best.lastKey();
@@ -1388,14 +1388,14 @@ public class FlowResultAuditDemo {
 }
 ```
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or newer**:
 
 ```bash
 javac FlowResultAuditDemo.java
 java FlowResultAuditDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Expensive F4: VALID F=4 C=20, maximum=false, minAtF=false, sourceSide=[0, 1, 2, 3], cut=NA
@@ -1417,29 +1417,29 @@ Bad source: source and sink must differ
 Random exhaustive: PASS (150 graphs)
 ```
 
-### 13.3. Giải thích các dòng output
+### 13.3. Explaining the Output Lines
 
-**Expensive F4:** Tất cả ràng buộc thỏa; giá trị4 và cost20 tính đúng. Nhưng còn đường tăng tới t, nên không max. Còn chu trình âm trong mạng dư giúp giảm chi phí cùng F, nên không min-cost.
+**Expensive F4:** All constraints satisfied; value 4 and cost 20 are computed properly. Yet an augmenting path to t still exists, so it is not maximum. A negative cycle in the residual network also lowers cost at the same F, so it is not min-cost.
 
-**Cheap F4:** Cùng F=4 nhưng cost14; không còn chu trình dư âm nên **min-cost tại F=4**. Chưa max vì có thể tăng từ F=4 tới F=6.
+**Cheap F4:** Same F=4 with cost 14; no negative residual cycle remains, so it is **min-cost at F=4**. Not yet maximum since F can increase from 4 to 6.
 
-**Max F6:** Tất cả đường ra khỏi nguồn bão hòa, BFS residual không tới đích. Cut từ S={0} có bound6, bằng F6. Mạng dư không có chu trình âm nên luồng **min-cost trong các luồng F=6**.
+**Max F6:** All paths leaving the source are saturated, and residual BFS cannot reach the sink. Cut from S={0} has bound 6, matching F=6. The residual network has no negative cycles, so the flow is **min-cost among F=6 flows**.
 
-**Invalid capacity:** Cạnh e0 chỉ có upper3 nhưng mang4, lỗi ngay từ bounds. Không phát chứng chỉ dù một số phép tính khác có thể vẫn ra số.
+**Invalid capacity:** Edge e0 has upper=3 yet carries 4, failing immediately at bounds. No optimality certificates are issued even though other calculations might still yield numbers.
 
-**Invalid balance:** Mọi cạnh đều nằm trong cận nhưng đỉnh1 nhận2 và chỉ gửi1, nên lỗi bảo toàn. Đây là lỗi hoàn toàn khác lỗi cap.
+**Invalid balance:** Every edge lies within its bounds, yet vertex 1 receives 2 and sends out only 1, violating conservation. This is a completely distinct error from capacity violation.
 
-**Lower-bound max:** F4,C16 là luồng hợp lệ. S={0,1}, cut bound bằng 3+2−1=4; phép trừ lower của cạnh 2→1 là thiết yếu.
+**Lower-bound max:** F=4, C=16 is a valid flow. S={0,1}, cut bound equals 3+2−1=4; subtracting edge 2→1's lower bound is essential.
 
-**Below lower:** Cạnh e0 có lower1 nhưng flow0, nên ứng viên sai; không suy ra **cả mạng** vô nghiệm.
+**Below lower:** Edge e0 has lower=1 yet flow=0, so the candidate fails; this does not imply **the entire network** has no feasible flow.
 
-**Cycle not cancelled:** F1 là cực đại vì cạnh duy nhất tới t có cap1, nhưng C5 chưa tối ưu: chu trình dư 0→1→0 có cost−3. Sau đẩy chu trình, **Cycle cancelled** vẫn F1 nhưng C2 và là min-cost.
+**Cycle not cancelled:** F=1 is maximum because the only edge entering t has cap 1, yet C=5 is suboptimal: residual cycle 0→1→0 has cost −3. After pushing around the cycle, **Cycle cancelled** keeps F=1 while reducing C to 2 and achieving min-cost.
 
-**Extreme cost:** Cạnh có cost=Long.MIN_VALUE, mang hai đơn vị. BigInteger trả đúng `−18446744073709551616`, vượt miền long mà không tràn.
+**Extreme cost:** Edge has `cost=Long.MIN_VALUE`, carrying two units. `BigInteger` accurately returns `−18446744073709551616`, exceeding `long` range without overflow.
 
-**Brute base/lower/cycle:** Liệt kê hết với capacity nhỏ xác nhận maxF và minCost tại F tương ứng, độc lập với chứng chỉ dựa trên mạng dư.
+**Brute base/lower/cycle:** Full enumeration with small capacities independently confirms maxF and minCost at corresponding F without relying on residual-network certificates.
 
-**Random exhaustive:** 150 đồ thị nhỏ ngẫu nhiên, trong đó có thể có khuyên, cạnh song song, cận dưới và cost âm. Với mỗi luồng khả thi được liệt kê, chương trình so:
+**Random exhaustive:** 150 small random graphs potentially containing self-loops, parallel edges, lower bounds, and negative costs. For each enumerated feasible flow, the program compares:
 
 ```text
 maxCertificate.maximum == (F == bruteMaxF)
@@ -1448,250 +1448,250 @@ minCostCertificate.minimum ==
     (C == bruteMinimumCostAtThisF)
 ```
 
-Nếu có bất kỳ sai khác, chương trình ném AssertionError chứ không in PASS. Đây là một kiểm thử mạnh cho **logic chứng chỉ**, không chỉ kiểm tra vài output mẫu.
+On any discrepancy, the program throws `AssertionError` instead of printing PASS. This rigorously tests the **certificate logic itself**, rather than just a few hand-crafted outputs.
 
-### 13.4. Vì sao mã không tính direct max-flow bằng Dinic?
+### 13.4. Why Does the Code Not Compute Direct Max-Flow with Dinic?
 
-Mục tiêu của bài là **kiểm tra kết quả**, không phải triển khai thêm một solver khác. Bộ kiểm toán chỉ cần:
+The goal of this lesson is **auditing results**, not implementing yet another solver. The auditor needs only:
 
-- Một luồng ứng viên đã được sinh bởi thuật toán bên ngoài.
-- Điều kiện feasibility từ cạnh gốc.
-- Đồ thị residual để kiểm tra còn đường tăng hay không.
-- Chi phí residual để kiểm tra còn chu trình âm hay không.
+- A candidate flow produced externally by any algorithm.
+- Feasibility checks directly on original edges.
+- Residual graph structure to check if an augmenting path exists.
+- Residual costs to check if a negative cycle exists.
 
-Việc **không sinh nghiệm mới** làm bộ kiểm toán có thể được dùng như một lớp test độc lập cho nhiều lời giải Dinic, Edmonds–Karp, Push–Relabel, min-cost-flow hoặc bộ giải tối ưu khác, miễn output có cùng quy ước.
+**Not generating new solutions** allows the auditor to serve as an independent verification layer for Dinic, Edmonds–Karp, Push–Relabel, min-cost flow, or linear optimization solvers, as long as outputs follow the same representation.
 
-Nếu cần tự tìm một luồng tối ưu trên mạng lớn, hãy dùng thuật toán phù hợp **rồi đưa vectơ f thu được vào hàm audit**; không chạy `bruteSmall` trên input lớn.
+To find an optimal flow on large networks, run an appropriate solver **then feed the resulting vector f into the audit functions**; never run `bruteSmall` on large inputs.
 
-## 14. Độ phức tạp và giới hạn triển khai
+## 14. Complexity and Implementation Limits
 
-Gọi n là số đỉnh, m là số cạnh gốc. Mạng dư có tối đa 2m cung.
+Let n be the number of vertices and m be the number of original edges. The residual network has at most 2m arcs.
 
-| Thao tác | Thời gian | Bộ nhớ phụ |
+| Operation | Time | Auxiliary space |
 | --- | --- | --- |
-| Kiểm tra cấu trúc, bounds, conservation và tính F,C | O(n+m) phép toán BigInteger | O(n) balances |
-| Xây residual arcs | O(m) | O(m) |
-| BFS tìm đường tăng và tập S | O(n+m) | O(n+m) |
-| Tính cut bound | O(m) | O(1) ngoài kết quả |
-| Bellman–Ford toàn cục tìm chu trình âm | O(nm) | O(n+m) |
-| Liệt kê mọi luồng trong cận | Gần `∏(upper−lower+1)` vectơ, mỗi vectơ audit O(n+m) | Có thể rất lớn, chỉ dùng cho test nhỏ |
-
-**Độ phức tạp BigInteger:** Các con số O(...) là theo **số thao tác số học**, mỗi phép cộng/so sánh/nhân BigInteger có chi phí phụ thuộc độ dài bit. Trong mạng có cost rất lớn hoặc rất nhiều cạnh, cần tính cả chi phí xử lý số lớn; mã cố ý ưu tiên **tính đúng và chứng chỉ kiểm toán** hơn tối ưu hằng số.
+| Validate structure, bounds, conservation, and compute F,C | O(n+m) BigInteger ops | O(n) balances |
+| Build residual arcs | O(m) | O(m) |
+| BFS for augmenting path and set S | O(n+m) | O(n+m) |
+| Compute cut bound | O(m) | O(1) beyond output |
+| Global Bellman–Ford for negative cycles | O(nm) | O(n+m) |
+| Enumerate all flows within bounds | Roughly `∏(upper−lower+1)` vectors, O(n+m) audit each | Can be huge, small tests only |
+
+**BigInteger complexity:** The O(...) counts represent **arithmetic operation counts**; each BigInteger addition, comparison, or multiplication scales with bit width. On networks with massive costs or edge counts, arbitrary-precision cost must be factored in; the code intentionally prioritizes **exact correctness and auditability** over constant-factor micro-optimizations.
 
-**BruteSmall không áp dụng cho capacity lớn.** Chương trình giới hạn tích số lựa chọn để tránh một vòng lặp không kết thúc trong thực tế; đây là công cụ kiểm thử, không phải thuật toán giải tối ưu đa thức.
+**BruteSmall does not apply to large capacities.** The program enforces a cap on the product of edge choice counts to prevent practically endless loops; this is strictly a test oracle, not a polynomial-time solver.
 
-### 14.1. Chứng chỉ có cần cắt hết mọi cạnh không?
+### 14.1. Does the Certificate Cut Have to Cut Every Edge?
 
-Để chứng minh max-flow, chỉ cần một s–t cut có capacity bound bằng F. Không bắt buộc đó là lát cắt duy nhất, cũng không bắt buộc S={s}. Tập reachable từ s trong residual là lựa chọn tiện lợi và tự nhiên vì cung dư từ S sang T không còn capacity.
+To prove max-flow, any single s–t cut whose capacity bound equals F suffices. It does not need to be unique, nor must S={s}. The residual reachable set from s is natural and convenient because residual edges from S to T have zero capacity left.
 
-### 14.2. Một lời giải cost tối ưu có nhất thiết duy nhất không?
+### 14.2. Must an Optimal-Cost Solution Be Unique?
 
-Không. Nếu residual có chu trình tổng cost0, có thể điều chỉnh luồng quanh chu trình ấy mà giữ cả F và C. Vì vậy hai vectơ flow khác nhau nhưng cùng F,C vẫn có thể đều tối ưu.
+No. If the residual network contains a `0`-cost cycle, flow can be shifted around that cycle while keeping both F and C fixed. Hence two distinct flow vectors sharing the same F,C can both be optimal.
 
-### 14.3. Nếu capacity/cost là số thực
+### 14.3. What If Capacities or Costs Are Real Numbers?
 
-Các chứng chỉ toán học vẫn có phiên bản cho dữ liệu thực trong những giả thiết thích hợp, nhưng code dùng **long/BigInteger** để đạt kết quả **chính xác** cho luồng nguyên. Nếu dùng double, sai số khi kiểm tra `balance==0`, so sánh cap hoặc xác định chu trình âm có thể gây kết luận sai. Khi input là số tiền decimal, cân nhắc nhân tỉ lệ sang số nguyên, BigDecimal hoặc rational và định nghĩa tolerance phù hợp. **Không** dùng EPS tùy tiện trong comparator của cấu trúc dữ liệu.
+Mathematical certificates have continuous counterparts under suitable assumptions, but this code uses **`long`/`BigInteger`** for **exact** results on integer flows. Using `double` can cause rounding errors in checking `balance==0`, comparing capacities, or classifying negative cycles, yielding wrong verdicts. When input values are decimal currency amounts, consider scaling to integers, using `BigDecimal` or rationals, and defining well-justified tolerances. **Never** place arbitrary EPS tolerances inside data structure comparators.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-1. **Chỉ kiểm tra total flow mà không kiểm tra từng cạnh.** Tổng có vẻ hợp lý nhưng một cạnh có thể vượt cap.
-2. **Chỉ kiểm tra upper mà quên lower.** Luồng dưới cận dưới không hợp lệ.
-3. **Gộp các cạnh song song thành một cạnh rồi kiểm tra tổng cap.** Một cạnh riêng có thể đang vi phạm.
-4. **Không kiểm tra conservation ở mọi đỉnh trung gian.** Luồng có thể “biến mất” hoặc “tự sinh ra” tại đỉnh.
-5. **Tính value bằng tổng cạnh ra khỏi nguồn mà không trừ cạnh đi vào.** Sai nếu có circulation hoặc cung quay về s.
-6. **Tính value bằng tổng cạnh vào đích mà không trừ cạnh đi ra.** Sai nếu t có cạnh ra.
-7. **Đổi nhầm dấu balance thành in−out nhưng dùng công thức out−in.** Nguồn/đích sẽ đảo dấu.
-8. **Cho rằng mọi cạnh từ s đều phải có flow dương.** Luồng hợp lệ có thể không dùng một số cạnh.
-9. **Cho rằng mỗi luồng phải đi theo một đường đơn duy nhất.** Flow có thể chia nhánh và chứa các tuần hoàn.
-10. **Coi một candidate lỗi là bằng chứng instance vô nghiệm.** Có thể tồn tại candidate khác hợp lệ.
-11. **Chỉ đếm số cạnh mang luồng thay vì tổng lượng luồng.** Một cạnh flow5 là năm đơn vị, không phải một.
-12. **Quên nhân cost với flow.** Chi phí của cạnh là `f_e*c_e`.
-13. **Đếm thêm chi phí của cung dư ngược vào output cuối.** Reverse residual chỉ là quyền điều chỉnh flow của cạnh gốc.
-14. **Quên chi phí nền của lower bounds.** Khi dùng `f=l+x`, cần cộng cả `Σl*c`.
-15. **Dùng long nhân flow*cost dù tích có thể tràn.** Chuyển lên BigInteger trước nhân.
-16. **Tính balance bằng int khi nhiều cạnh lớn.** Tổng có thể vượt int/long.
-17. **Coi chi phí âm là input sai.** Min-cost flow có thể có chi phí đơn vị âm, nhưng phải xử lý đúng chu trình âm.
-18. **Từ max-flow suy ra min-cost max-flow.** Max chứng minh F, không chứng minh C.
-19. **Từ min-cost cùng F suy ra F cực đại.** Có thể tăng F nữa.
-20. **Dùng dư ngược bằng flow thay vì flow−lower.** Có thể làm flow mới thấp hơn lower.
-21. **Dùng dư thuận bằng upper thay vì upper−flow.** Có thể tăng quá cap.
-22. **Không dựng cung dư ngược.** Không thể sửa những lựa chọn luồng cũ.
-23. **Nhầm cung dư ngược với cạnh gốc có hướng ngược.** Chúng là hai cách thay đổi luồng khác nhau.
-24. **Quên đảo dấu cost ở cung dư ngược.** Tính sai chi phí khi hủy luồng.
-25. **Xem còn đường tăng s→t là chứng chỉ đã cực đại.** Ngược lại: còn đường tăng nghĩa là **chưa** cực đại.
-26. **Tính min-cut như tổng upper một chiều khi có lower của cạnh T→S.** Cần trừ `Σ lower(T→S)`.
-27. **In cut bound khi t vẫn ở tập reachable S.** S đó chưa phải một s–t cut.
-28. **Dùng min-cut trước khi chứng minh f khả thi.** Một cut không hợp thức hóa các conservation sai.
-29. **Chỉ tìm chu trình âm reachable từ s.** Chu trình âm ở nơi khác cũng có thể cải thiện fixed-F cost.
-30. **Tưởng không còn đường tăng là không còn chu trình âm.** Hai điều kiện khác nhau.
-31. **Nhầm chu trình cost0 với chu trình âm.** Cycle cost0 tạo nghiệm khác cùng chi phí, không chứng minh chưa tối ưu.
-32. **Xóa self-loop khỏi phép tính cost.** Self-loop mang flow vẫn làm thay đổi tổng cost.
-33. **Bỏ qua self-loop âm khi kiểm tra min-cost.** Nó là chu trình dư một đỉnh.
-34. **Dùng `-Long.MIN_VALUE` trong long.** Giá trị toán học không biểu diễn được; dùng BigInteger.negate.
-35. **Sử dụng `Long.MAX_VALUE` làm INF để kiểm toán cost tổng quát.** Cost có thể bằng hoặc vượt nó; BigInteger và trạng thái riêng tốt hơn.
-36. **Làm tròn chi phí thực rồi tuyên bố chứng chỉ exact.** Sai số có thể đổi dấu chu trình gần 0.
-37. **Cho rằng mọi bài min-cost đều phải maximize F.** Có bài yêu cầu đúng K đơn vị, không phải max.
-38. **Nhầm min-cost tại F với min-cost khi F không bị ràng buộc.** Nếu không bắt buộc gửi hàng, f=0 có thể là lựa chọn, nhưng cost âm có thể khiến một circulation khác tốt hơn.
-39. **Quên giới hạn các cạnh sau khi biến đổi lower bounds.** Capacity mới là upper−lower.
-40. **Thêm t→s trong circulation reduction rồi tính nó như cạnh gốc.** Cạnh phụ chỉ dùng để xét khả thi.
-41. **Nhập b[v] sai dấu trong chuyển đổi lower.** Với b=inLower−outLower, phải thêm SS→v nếu b>0.
-42. **Không bão hòa tất cả cạnh từ SS nhưng vẫn báo feasible.** Điều kiện circulation reduction chưa thỏa.
-43. **Nhầm capacity còn lại với luồng đã gửi.** Residual capacity không phải f của cạnh gốc.
-44. **Không lưu ID cạnh khi có parallel edges.** Không thể kiểm toán từng cạnh.
-45. **Bỏ cận F≥0 trong mô hình s→t đang dùng.** Một tuần hoàn có thể tạo giá trị ròng âm nếu cho phép mà không điều chỉnh mục tiêu.
-46. **Kết luận “không có âm cycle” từ một BFS hoặc Dijkstra không xử lý cạnh âm.** Cần phép kiểm tra negative cycle toàn cục đúng.
-47. **Chỉ kiểm thử mạng không cost âm và không lower.** Các trường hợp này không phát hiện nhiều lỗi quan trọng.
-48. **Dùng brute force cho mạng lớn.** Số gán có thể tăng theo cấp số nhân.
-49. **Không thử luồng bằng 0, capacity0, self-loop và các cạnh song song.** Đây là những ca phát hiện lỗi mảng và cập nhật residual.
-50. **Không tách kiểm toán khỏi thuật toán sinh luồng.** Dùng lại chính logic lỗi của solver để tự kiểm tra có thể bỏ lọt lỗi; chứng chỉ độc lập đáng tin hơn.
+1. **Checking only total flow without checking every individual edge.** The total might look plausible while one edge violates capacity.
+2. **Checking only upper bounds and ignoring lower bounds.** Flows below lower bounds are invalid.
+3. **Collapsing parallel edges into one and checking only combined capacity.** One individual edge can still be over capacity.
+4. **Skipping conservation checks at intermediate vertices.** Flow can “vanish” or “materialize” mid-graph.
+5. **Computing value as sum of outgoing edges from source without subtracting incoming edges.** Fails when circulations or arcs returning to s exist.
+6. **Computing value as sum of incoming edges to sink without subtracting outgoing edges.** Fails when t has outgoing edges.
+7. **Swapping balance sign to in−out while using out−in formulas.** Reverses signs at source and sink.
+8. **Assuming every edge out of s must carry positive flow.** Valid flows may leave some edges unused.
+9. **Assuming all flow must follow a single simple path.** Flow can branch across paths and include circulations.
+10. **Treating one invalid candidate as proof that the instance has no solution.** Another valid candidate may exist.
+11. **Counting edges carrying flow instead of summing flow amounts.** Flow 5 on one edge contributes five units, not one.
+12. **Forgetting to multiply cost by flow.** An edge's cost is `f_e*c_e`.
+13. **Adding costs of reverse residual arcs to final output.** Reverse residuals merely represent adjusting original edge flows.
+14. **Forgetting the base cost of lower bounds.** When substituting `f=l+x`, you must include `Σl*c`.
+15. **Multiplying `flow*cost` using `long` when the product can overflow.** Promote to BigInteger before multiplying.
+16. **Computing vertex balances with `int` across many large edges.** Sums can overflow both `int` and `long`.
+17. **Treating negative costs as invalid input.** Min-cost flow permits negative unit costs, provided negative cycles are properly handled.
+18. **Inferring min-cost max-flow from max-flow alone.** Maximality certifies F, not C.
+19. **Inferring F is maximum from min-cost at F.** F might still be increasable.
+20. **Using `flow` instead of `flow−lower` for reverse residual capacity.** Can push flow below lower bounds.
+21. **Using `upper` instead of `upper−flow` for forward residual capacity.** Can exceed capacity.
+22. **Omitting reverse residual arcs.** Prevents revising earlier flow choices.
+23. **Confusing a reverse residual arc with an opposing original edge.** They represent distinct flow adjustments.
+24. **Forgetting to negate cost on reverse residual arcs.** Miscomputes cost deltas when undoing flow.
+25. **Mistaking an existing s→t augmenting path for a max-flow certificate.** Quite the opposite: an augmenting path means **not** maximum.
+26. **Computing min-cut as one-way upper sum when T→S edges have lower bounds.** Must subtract `Σ lower(T→S)`.
+27. **Reporting cut bound when t lies inside reachable set S.** That S is not an s–t cut.
+28. **Applying min-cut before proving f is feasible.** A cut never validates broken conservation.
+29. **Searching for negative cycles only reachable from s.** Negative cycles elsewhere can still lower fixed-F cost.
+30. **Assuming no augmenting paths implies no negative cycles.** These are independent conditions.
+31. **Confusing a `0`-cost cycle with a negative cycle.** A `0`-cost cycle produces an equally optimal flow, not suboptimality.
+32. **Excluding self-loops from cost calculations.** Flow on self-loops still changes total cost.
+33. **Ignoring negative self-loops when checking min-cost.** A negative self-loop is a single-vertex negative residual cycle.
+34. **Writing `-Long.MIN_VALUE` in `long`.** Unrepresentable mathematically; use `BigInteger.negate`.
+35. **Using `Long.MAX_VALUE` as INF for general cost auditing.** Real costs can equal or exceed it; BigInteger and null/boolean state are better.
+36. **Rounding floating-point costs then claiming exact certificates.** Precision drift can flip the sign of near-zero cycles.
+37. **Assuming every min-cost problem maximizes F.** Some require exact K units rather than maximum flow.
+38. **Confusing min-cost at fixed F with unconstrained min-cost.** If sending flow is optional, f=0 is allowed, though negative costs can make circulations cheaper still.
+39. **Forgetting adjusted capacities after lower-bound elimination.** New upper capacity is `upper−lower`.
+40. **Adding t→s in circulation reduction and treating it as an original edge.** The auxiliary edge exists only to check feasibility.
+41. **Getting the sign of `b[v]` wrong in lower-bound reduction.** With `b=inLower−outLower`, add `SS→v` when `b>0`.
+42. **Reporting feasible when not all edges out of SS are saturated.** The circulation reduction condition failed.
+43. **Confusing remaining residual capacity with sent flow.** Residual capacity is not the original edge's f.
+44. **Dropping edge IDs when parallel edges exist.** Prevents per-edge auditing.
+45. **Omitting the `F≥0` bound in this s→t model.** Circulations could produce negative net flow if allowed without changing the objective.
+46. **Concluding “no negative cycle” from BFS or Dijkstra without handling negative edges.** Proper global negative-cycle detection is required.
+47. **Testing only graphs without negative costs or lower bounds.** Many crucial bugs stay hidden on trivial tests.
+48. **Running brute force on large graphs.** Assignments grow exponentially.
+49. **Skipping `0`-flow, `0`-capacity, self-loop, and parallel-edge cases.** These trigger array indexing and residual update bugs.
+50. **Failing to decouple auditing from the flow solver.** Reusing the solver's own buggy logic hides errors; independent certificates are far more trustworthy.
 
-## 16. Bài tập có đáp án
+## 16. Exercises with Answers
 
-**Bài 1.** Nêu hai ràng buộc cơ bản để một vectơ f là luồng khả thi khi không có lower bounds.
+**Exercise 1.** State the two fundamental constraints for a vector f to be a feasible flow without lower bounds.
 
-**Đáp án:** Mỗi cạnh `0≤f_e≤capacity_e`; mọi đỉnh trung gian có tổng flow vào bằng tổng flow ra. Nguồn/đích phải có flow ròng đối nhau và F≥0 theo mô hình này.
+**Answer:** Each edge satisfies `0≤f_e≤capacity_e`; every intermediate vertex has incoming flow equal to outgoing flow. Source/sink must have opposite net flows with F≥0 under this model.
 
-**Bài 2.** Một cạnh có lower=2, upper=5, f=1. Hợp lệ không?
+**Exercise 2.** An edge has lower=2, upper=5, f=1. Is it valid?
 
-**Đáp án:** Không, vì 1<2. Kiểm tra conservation không thể sửa lỗi vi phạm cận này.
+**Answer:** No, because 1<2. Passing conservation cannot repair a bound violation.
 
-**Bài 3.** Mạng có cạnh 0→1 flow5 và 1→0 flow2, với s=0,t=1. Giá trị F bằng bao nhiêu?
+**Exercise 3.** A network has edge 0→1 flow 5 and 1→0 flow 2, with s=0,t=1. What is flow value F?
 
-**Đáp án:** `F=5−2=3`, không phải 5.
+**Answer:** `F=5−2=3`, not 5.
 
-**Bài 4.** Ở một đỉnh trung gian v, tổng vào là 7, tổng ra là 5. Có phải luồng khả thi không?
+**Exercise 4.** At intermediate vertex v, incoming sum is 7 and outgoing sum is 5. Is the flow feasible?
 
-**Đáp án:** Không, vì balance[v]=5−7=−2, vi phạm bảo toàn.
+**Answer:** No, because `balance[v]=5−7=−2`, violating conservation.
 
-**Bài 5.** Chi phí một cạnh cost=−3, f=4 là bao nhiêu?
+**Exercise 5.** What is the cost of an edge with cost=−3 and f=4?
 
-**Đáp án:** `4×(−3)=−12`. Cost âm được phép trong mô hình min-cost.
+**Answer:** `4×(−3)=−12`. Negative costs are permitted in the min-cost model.
 
-**Bài 6.** Với vectơ f_A=[2,2,0,2,2,0] của mạng sáu cạnh, F và C là gì?
+**Exercise 6.** For vector `f_A=[2,2,0,2,2,0]` on the six-edge network, what are F and C?
 
-**Đáp án:** `F=4,C=20`. Mọi cạnh thỏa cận và các đỉnh trung gian cân bằng, nhưng chưa tối ưu.
+**Answer:** `F=4,C=20`. All edges obey bounds and intermediate vertices balance, though it is not yet optimal.
 
-**Bài 7.** Vì sao f_B=[3,1,2,1,3,0] rẻ hơn f_A?
+**Exercise 7.** Why is `f_B=[3,1,2,1,3,0]` cheaper than `f_A`?
 
-**Đáp án:** Cùng F=4, f_B có cost14 thay vì20; nó dùng cạnh 1→2 có cost−1 và phân bổ luồng tốt hơn theo capacity các cạnh khác.
+**Answer:** At the same F=4, `f_B` costs 14 instead of 20; it utilizes edge 1→2 of cost −1 and distributes flow better across edge capacities.
 
-**Bài 8.** Giá trị max F trên mạng sáu cạnh là bao nhiêu?
+**Exercise 8.** What is the maximum F on the six-edge network?
 
-**Đáp án:** `F_max=6`, do tổng capacity các cạnh rời nguồn0 là 3+2+1=6 và có luồng hợp lệ đạt bằng6.
+**Answer:** `F_max=6`, since total capacity leaving source 0 is 3+2+1=6 and a valid flow achieves 6.
 
-**Bài 9.** Nếu một luồng đã khả thi mà vẫn tồn tại đường s→t trong residual network, nó có max-flow không?
+**Exercise 9.** If a feasible flow still admits an s→t path in the residual network, is it a max-flow?
 
-**Đáp án:** Không. Có thể tăng một lượng dương theo đường dư đó, nên F chưa cực đại.
+**Answer:** No. A positive amount can be augmented along that residual path, so F is not yet maximum.
 
-**Bài 10.** Công thức capacity dư thuận và ngược cho cạnh lower l, upper u, flow f?
+**Exercise 10.** What are the forward and reverse residual capacity formulas for an edge with lower l, upper u, flow f?
 
-**Đáp án:** Dư thuận `u−f`; dư ngược `f−l`. Chỉ thêm cung nếu capacity tương ứng >0.
+**Answer:** Forward residual `u−f`; reverse residual `f−l`. Add the arc only if its corresponding capacity is >0.
 
-**Bài 11.** Cho cạnh u→v cost7, nếu giảm flow 1 bằng cung dư ngược v→u thì cost thay đổi thế nào?
+**Exercise 11.** Given edge u→v with cost 7, if flow is reduced by 1 using reverse residual arc v→u, how does total cost change?
 
-**Đáp án:** Tổng cost giảm7; residual cost của cung ngược là −7.
+**Answer:** Total cost decreases by 7; the reverse arc's residual cost is −7.
 
-**Bài 12.** Một chu trình dư có cost−4 và residual capacity nhỏ nhất3. Đẩy δ=2 quanh chu trình làm F,C đổi thế nào?
+**Exercise 12.** A residual cycle has cost −4 and minimum residual capacity 3. Pushing δ=2 around the cycle changes F and C how?
 
-**Đáp án:** F giữ nguyên, C giảm `2×4=8`.
+**Answer:** F stays unchanged; C decreases by `2×4=8`.
 
-**Bài 13.** Tại sao không có chu trình dư âm là chứng chỉ min-cost khi cố định F?
+**Exercise 13.** Why does having no negative residual cycles certify min-cost for fixed F?
 
-**Đáp án:** Hiệu giữa hai luồng khả thi cùng F là tuần hoàn trong residual; nếu tồn tại nghiệm rẻ hơn, tuần hoàn cải thiện phải chứa chu trình có cost âm. Không có chu trình âm thì không có cải thiện.
+**Answer:** The difference between any two feasible flows of the same value F is a circulation in the residual network; if a cheaper solution existed, the improving circulation would contain a negative-cost cycle. Without negative cycles, no cost improvement exists.
 
-**Bài 14.** Có thể chỉ tìm chu trình âm từ nguồn s không?
+**Exercise 14.** Can we search for negative cycles only from source s?
 
-**Đáp án:** Không. Một chu trình âm ở thành phần khác cũng có thể thêm circulation giảm cost mà không đổi F; cần phát hiện toàn cục.
+**Answer:** No. A negative cycle in another component can still add a cost-reducing circulation without changing F; global detection is required.
 
-**Bài 15.** Khi dùng Bellman–Ford để tìm chu trình âm mọi nơi, khởi tạo dist[v] ra sao?
+**Exercise 15.** When using Bellman–Ford to find negative cycles everywhere, how is `dist[v]` initialized?
 
-**Đáp án:** Đặt dist[v]=0 cho tất cả v, tương đương có một siêu nguồn cost0 tới mọi đỉnh. Nếu còn relax ở lượt thứ n thì có chu trình âm.
+**Answer:** Set `dist[v]=0` for all v, equivalent to adding a `0`-cost super-source to all vertices. Any relaxation on the n-th pass indicates a negative cycle.
 
-**Bài 16.** Một luồng đã max F nhưng vẫn có chu trình dư âm. Nó có phải min-cost max-flow không?
+**Exercise 16.** A flow already achieves max F yet still has a negative residual cycle. Is it a min-cost max-flow?
 
-**Đáp án:** Không. Nó có giá trị F cực đại nhưng còn có thể giảm C mà giữ F không đổi.
+**Answer:** No. It achieves maximum F, yet C can still be lowered while keeping F unchanged.
 
-**Bài 17.** Với mạng nhỏ gồm 0→2 cap1,cost5; 0→1 cap1,cost0; 1→0 cap1,cost−3, f=[1,0,0], chứng minh chưa min-cost.
+**Exercise 17.** Given small network 0→2 cap 1,cost 5; 0→1 cap 1,cost 0; 1→0 cap 1,cost −3, and `f=[1,0,0]`, prove it is not min-cost.
 
-**Đáp án:** Chu trình 0→1→0 có cost−3 và dư capacity1. Thêm một đơn vị ở hai cạnh tạo f'=[1,1,1], F vẫn1 nhưng C từ5 xuống2.
+**Answer:** Cycle 0→1→0 has cost −3 and residual capacity 1. Adding one unit on those two edges gives `f'=[1,1,1]`, keeping F=1 while dropping C from 5 to 2.
 
-**Bài 18.** Viết công thức min-cut khi có lower bounds.
+**Exercise 18.** Write the min-cut formula when lower bounds exist.
 
-**Đáp án:** `cutBound(S,T)=Σupper(S→T)−Σlower(T→S)`. Luồng ròng F không thể vượt cận này.
+**Answer:** `cutBound(S,T)=Σupper(S→T)−Σlower(T→S)`. Net flow F cannot exceed this bound.
 
-**Bài 19.** Trong ví dụ lower bounds, S={0,1}, T={2}, upper(S→T)=5 và lower(T→S)=1. Cận cut là?
+**Exercise 19.** In the lower-bounds example, S={0,1}, T={2}, upper(S→T)=5 and lower(T→S)=1. What is the cut bound?
 
-**Đáp án:** `5−1=4`; ứng viên đạt F4 nên cực đại.
+**Answer:** `5−1=4`; the candidate reaches F=4 and is therefore maximum.
 
-**Bài 20.** f=[0,0,0,0] trên mạng có lower e0=1 và e2=1 có khả thi không?
+**Exercise 20.** Is `f=[0,0,0,0]` feasible on a network where lower bounds are e0=1 and e2=1?
 
-**Đáp án:** Không. Dù mọi balance=0, luồng vi phạm cận dưới của hai cạnh.
+**Answer:** No. Although all vertex balances equal 0, the flow violates both edges' lower bounds.
 
-**Bài 21.** Khi đặt f=l+x, capacity của x và chi phí tổng sau biến đổi là gì?
+**Exercise 21.** Setting `f=l+x`, what are the capacity of x and the total cost after substitution?
 
-**Đáp án:** `0≤x≤upper−lower`; tổng cost `Σlower*c + Σx*c`.
+**Answer:** `0≤x≤upper−lower`; total cost is `Σlower*c + Σx*c`.
 
-**Bài 22.** Với b[v]=sumInLower−sumOutLower, trường hợp nào thêm cạnh SS→v?
+**Exercise 22.** Given `b[v]=sumInLower−sumOutLower`, when do we add edge SS→v?
 
-**Đáp án:** Khi `b[v]>0`, thêm SS→v capacity b[v]; khi b[v]<0 thêm v→TT capacity −b[v].
+**Answer:** When `b[v]>0`, add SS→v of capacity b[v]; when `b[v]<0`, add v→TT of capacity −b[v].
 
-**Bài 23.** Muốn kiểm tra có tồn tại luồng s→t đúng K bằng circulation reduction, cần thêm cạnh phụ nào?
+**Exercise 23.** To test whether an s→t flow of exact value K exists via circulation reduction, which auxiliary edge must be added?
 
-**Đáp án:** Thêm cạnh t→s có lower=upper=K, rồi chuyển lower bounds thành demands và kiểm tra bão hòa cạnh từ SS. Không tính cạnh phụ vào chi phí luồng gốc.
+**Answer:** Add edge t→s with lower=upper=K, then convert lower bounds to demands and check saturation of edges out of SS. Do not count the auxiliary edge in original flow cost.
 
-**Bài 24.** Nếu có hai cạnh song song cùng từ u sang v nhưng capacity và cost khác nhau, có thể chỉ lưu một số f(u,v) không?
+**Exercise 24.** If two parallel edges go from u to v with distinct capacities and costs, can we store only one aggregate number `f(u,v)`?
 
-**Đáp án:** Không nếu cần kiểm tra từng cạnh/cost chính xác. Phải có một flow theo **mỗi id cạnh gốc**.
+**Answer:** No, if per-edge bounds and exact costs must be verified. Flow must be stored per **original edge id**.
 
-**Bài 25.** Một self-loop có cost âm và chưa bão hòa có thể làm hỏng kết luận min-cost không?
+**Exercise 25.** Can an unsaturated self-loop with negative cost invalidate a min-cost verdict?
 
-**Đáp án:** Có. Nó là chu trình dư âm độ dài1, đẩy circulation qua self-loop giảm C mà không đổi F.
+**Answer:** Yes. It is a length-1 negative residual cycle; pushing circulation through the self-loop reduces C without altering F.
 
-**Bài 26.** Nếu một residual cycle có cost0, luồng hiện tại có chắc chưa tối ưu không?
+**Exercise 26.** If a residual cycle has cost 0, does that imply the current flow is suboptimal?
 
-**Đáp án:** Không. Đẩy theo cycle cost0 không làm giảm C; có thể có nhiều nghiệm tối ưu bằng nhau.
+**Answer:** No. Pushing around a `0`-cost cycle does not lower C; multiple equally optimal solutions may exist.
 
-**Bài 27.** Luồng cực đại và chi phí nhỏ nhất tại giá trị K khác nhau ở điểm nào?
+**Exercise 27.** How do maximum flow and minimum cost at fixed value K differ?
 
-**Đáp án:** Max-flow tối đa F; min-cost fixed-K yêu cầu F=K và tối thiểu C. Có thể có min-cost ở K<F_max, không phải max-flow.
+**Answer:** Max-flow maximizes F; min-cost fixed-K enforces `F=K` and minimizes C. A min-cost flow for `K<F_max` is not a max-flow.
 
-**Bài 28.** Khi nào một luồng được gọi là min-cost max-flow?
+**Exercise 28.** When is a flow called a min-cost max-flow?
 
-**Đáp án:** Nó khả thi, đạt **giá trị F lớn nhất**, và trong các luồng có giá trị ấy có **tổng chi phí C nhỏ nhất**; cần cả chứng chỉ không đường tăng và không chu trình dư âm.
+**Answer:** It is feasible, attains the **largest possible value F**, and among flows of that value has the **minimum total cost C**; both a no-augmenting-path certificate and a no-negative-residual-cycle certificate are required.
 
-**Bài 29.** Vì sao `Long.MIN_VALUE` có thể gây lỗi khi dựng residual cost ngược?
+**Exercise 29.** Why can `Long.MIN_VALUE` cause bugs when constructing reverse residual costs?
 
-**Đáp án:** Giá trị `−Long.MIN_VALUE` không biểu diễn được bằng long, nên tính nguyên thủy có thể tràn; BigInteger.negate xử lý đúng.
+**Answer:** The value `−Long.MIN_VALUE` does not fit in `long`, so primitive negation overflows; `BigInteger.negate` handles it cleanly.
 
-**Bài 30.** BruteSmall trả nghiệm cho toàn bộ mạng thực tế không?
+**Exercise 30.** Does `bruteSmall` scale to real-world large networks?
 
-**Đáp án:** Không. Nó liệt kê gần `∏(upper−lower+1)` vectơ luồng, chỉ dùng làm oracle khi mỗi upper−lower nhỏ và số cạnh ít.
+**Answer:** No. It enumerates roughly `∏(upper−lower+1)` flow vectors and serves strictly as a small-graph oracle when `upper−lower` and edge counts are small.
 
-## 17. Mẫu checklist cuối bài
+## 17. End-of-Lesson Checklist
 
-Trước khi chấp nhận output của một lời giải luồng mạng, kiểm tra:
+Before accepting the output of a network-flow solver, verify:
 
-- [ ] Có đúng n đỉnh, s≠t, endpoints hợp lệ và flow ứng với đúng các cạnh gốc.
-- [ ] Mọi cạnh thỏa `lower≤flow≤upper`, không đánh mất cạnh song song.
-- [ ] Mọi đỉnh trung gian có `Σout−Σin=0`.
-- [ ] Nguồn có balance=F≥0 và đích có balance=−F.
-- [ ] Tổng cost là `Σ(flow[e]×cost[e])`, bao gồm lower bắt buộc và self-loop.
-- [ ] Chọn kiểu số đủ miền cho balance, F, total cost và residual cost.
-- [ ] Nếu mục tiêu là max-flow: chứng minh t không reachable từ s trong residual.
-- [ ] Nếu có lower bounds: cut bound dùng `Σupper(S→T)−Σlower(T→S)`.
-- [ ] Nếu mục tiêu là min-cost ở F: không còn chu trình âm ở **bất cứ thành phần** nào của residual.
-- [ ] Nếu mục tiêu là min-cost max-flow: có cả hai chứng chỉ.
-- [ ] Với test nhỏ: so kết quả với liệt kê hết hoặc một oracle độc lập.
-- [ ] Không coi một ứng viên không khả thi là bằng chứng bài toán không tồn tại nghiệm.
+- [ ] Correct vertex count n, `s≠t`, valid endpoints, and flow length matching original edges.
+- [ ] Every edge satisfies `lower≤flow≤upper`, preserving all parallel edges separately.
+- [ ] Every intermediate vertex has `Σout−Σin=0`.
+- [ ] Source has `balance=F≥0` and sink has `balance=−F`.
+- [ ] Total cost equals `Σ(flow[e]×cost[e])`, including mandatory lower-bound flow and self-loops.
+- [ ] Overflow-safe numeric types chosen for balances, F, total cost, and residual costs.
+- [ ] If objective is max-flow: prove t is unreachable from s in the residual network.
+- [ ] If lower bounds exist: cut bound computes `Σupper(S→T)−Σlower(T→S)`.
+- [ ] If objective is min-cost at F: no negative cycle exists in **any component** of the residual network.
+- [ ] If objective is min-cost max-flow: both certificates pass.
+- [ ] For small tests: cross-check results against exhaustive enumeration or an independent oracle.
+- [ ] Never treat a single infeasible candidate as proof that no solution exists for the instance.
 
-## Kết luận
+## Conclusion
 
-**Kiểm tra tính khả thi, giá trị luồng và chi phí kết quả** là ba việc phải làm **theo đúng thứ tự** và tách biệt với việc tìm một lời giải:
+**Auditing feasibility, flow value, and solution cost** consists of three distinct checks executed **in strict order** and decoupled from solution generation:
 
-1. **Khả thi:** `lower≤f≤upper` cho từng cạnh, bảo toàn ở tất cả đỉnh trung gian, cân bằng nguồn–đích.
-2. **Đại lượng:** `F=out(s)−in(s)=in(t)−out(t)`, `C=Σ_e f_e c_e` trên **các cạnh gốc**, tính bằng kiểu số không tràn.
-3. **Tối ưu:** Không có đường tăng trong mạng dư để chứng minh **F cực đại**; không có chu trình âm trong toàn bộ mạng dư để chứng minh **C nhỏ nhất ở F cố định**. Một lời giải min-cost max-flow cần **cả hai**.
+1. **Feasibility:** `lower≤f≤upper` on every edge, conservation at all intermediate vertices, and source–sink consistency.
+2. **Quantities:** `F=out(s)−in(s)=in(t)−out(t)`, `C=Σ_e f_e c_e` over **original edges**, computed with overflow-safe arithmetic.
+3. **Optimality:** No augmenting path in the residual network proves **maximum F**; no negative cycle anywhere in the residual network proves **minimum C for fixed F**. A min-cost max-flow solution requires **both**.
 
-Cận dưới thay đổi capacity dư ngược thành `f−lower` và công thức lát cắt thành `Σupper(S→T)−Σlower(T→S)`. Cạnh song song, self-loop, circulation và chi phí âm đều hợp lệ theo mô hình, nên cần được kiểm tra đúng chứ không loại bỏ tùy tiện.
+Lower bounds modify reverse residual capacity to `f−lower` and the cut bound formula to `Σupper(S→T)−Σlower(T→S)`. Parallel edges, self-loops, circulations, and negative costs are all legitimate parts of the model and must be audited accurately rather than arbitrarily disallowed.
 
-Khi lập trình Java, một bộ **auditor độc lập**, dùng **BigInteger** cho tổng luồng/chi phí và đối chiếu test nhỏ với brute force là cách hiệu quả để phát hiện các lỗi tính toán mà một kết quả số cuối cùng khó bộc lộ.
+In Java, an independent **auditor** using **`BigInteger`** for aggregate flows/costs together with small-graph brute-force cross-checks provides a reliable way to catch calculation bugs that a single final number would easily mask.

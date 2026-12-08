@@ -1,378 +1,378 @@
-# Secret, token, key và certificate khác nhau thế nào
+# How Do Secrets, Tokens, Keys, and Certificates Differ?
 
-Trong module `SECURITY_API_SECURITY`, quản lý credential là một phần của thiết kế bảo mật API. Một API có thể dùng access token để xác thực request, API key để nhận diện integration, cryptographic key để ký hoặc mã hóa dữ liệu, và certificate để xác minh public key thuộc về một máy chủ hay workload nào. Những khái niệm này liên quan với nhau nhưng không đồng nghĩa. Nhầm lẫn chúng dễ dẫn tới việc lưu sai cách, cấp quyền quá rộng, xoay vòng sai thứ cần xoay hoặc tin một certificate như thể nó tự cấp quyền nghiệp vụ.
+In the `SECURITY_API_SECURITY` module, credential management is part of API security design. An API may use an access token to authenticate requests, an API key to identify an integration, a cryptographic key to sign or encrypt data, and a certificate to verify which server or workload a public key belongs to. These concepts are related, but they are not synonymous. Confusing them easily leads to storing them improperly, granting overly broad permissions, rotating the wrong artifact, or trusting a certificate as if it automatically grants business permissions.
 
-Điểm cần phân biệt trước tiên là **secret mô tả mức độ nhạy cảm của dữ liệu**, còn **token, key và certificate mô tả loại vật thể hoặc cơ chế bảo mật cụ thể**. Một access token có thể là secret vì ai nắm token bearer có thể sử dụng quyền được cấp. Private key là secret vì người khác có thể giả mạo chữ ký hoặc giải mã dữ liệu nếu lấy được nó. Certificate X.509 thường chứa public key và metadata công khai; nó không phải private key và thường không cần giữ bí mật, dù việc phát hành, thu hồi và bảo vệ tính toàn vẹn của certificate vẫn rất quan trọng.
+The first distinction to make is that **a secret describes the sensitivity level of data**, whereas **a token, key, and certificate describe a specific type of artifact or security mechanism**. An access token can be a secret because anyone holding a bearer token can use the permissions it grants. A private key is a secret because others could forge signatures or decrypt data if they obtain it. An X.509 certificate typically contains a public key and public metadata; it is not a private key and generally does not need to be kept secret, although issuing, revoking, and protecting the integrity of certificates remain very important.
 
-## 1. Nhìn nhanh: bốn khái niệm khác nhau ở đâu?
+## 1. Quick Overview: Where Do the Four Concepts Differ?
 
-| Khái niệm | Bản chất | Dùng để làm gì? | Có phải giữ bí mật? | Ví dụ |
+| Concept | Nature | What is it used for? | Must it be kept secret? | Examples |
 |---|---|---|---|---|
-| **Secret** | Phân loại dữ liệu nhạy cảm mà người không được phép biết không nên đọc hoặc sử dụng | Bảo vệ credential, key material và giá trị nhạy cảm | Có | Password, API key, client secret, access token, private key |
-| **Token** | Một giá trị đại diện cho quyền, phiên hoặc thông tin xác thực; semantics phụ thuộc loại token | Chứng minh quyền truy cập hoặc truyền claims giữa các thành phần | Thường có, đặc biệt bearer token | OAuth access token, refresh token, OIDC ID token, opaque session token |
-| **Key** | Vật liệu mật mã được thuật toán sử dụng | Mã hóa/giải mã, ký/xác minh chữ ký, MAC, dẫn xuất key | Tùy loại; private/symmetric key phải giữ bí mật | AES key, HMAC key, RSA private key, EC private key |
-| **Certificate** | Tài liệu có chữ ký số ràng buộc public key với identity/attributes | Cho bên khác kiểm tra public key và identity theo trust chain | Thường không; certificate công khai, private key tương ứng phải bí mật | X.509 server certificate, client certificate cho mTLS |
+| **Secret** | Classification of sensitive data that unauthorized parties should not read or use | Protecting credentials, key material, and sensitive values | Yes | Passwords, API keys, client secrets, access tokens, private keys |
+| **Token** | A value representing permissions, a session, or authentication information; semantics depend on token type | Proving access rights or passing claims between components | Usually yes, especially bearer tokens | OAuth access tokens, refresh tokens, OIDC ID tokens, opaque session tokens |
+| **Key** | Cryptographic material used by algorithms | Encryption/decryption, signing/signature verification, MAC, key derivation | Depends on type; private/symmetric keys must be kept secret | AES keys, HMAC keys, RSA private keys, EC private keys |
+| **Certificate** | Digitally signed document binding a public key to an identity/attributes | Allowing other parties to verify a public key and identity along a trust chain | Usually no; the certificate is public, while the corresponding private key must remain secret | X.509 server certificates, client certificates for mTLS |
 
-Các khái niệm có thể giao nhau. API key thường là một credential và cũng là secret. Access token thường phải được bảo vệ như secret. Private key là key material đồng thời là secret. Certificate thường không phải secret, nhưng certificate không đáng tin nếu không xác minh chữ ký, chain, thời hạn và tên identity.
+These concepts can overlap. An API key is usually a credential and also a secret. An access token usually must be protected as a secret. A private key is key material and at the same time a secret. A certificate is usually not a secret, but a certificate is not trustworthy without verifying its signature, chain, validity period, and identity name.
 
 ```mermaid
 flowchart TD
-    S[Secret: dữ liệu cần bảo vệ] --> T[Token: credential/claims]
-    S --> K[Private hoặc symmetric key]
-    C[Certificate X.509] --> P[Chứa public key và identity metadata]
-    P --> V[Verify chữ ký, trust chain, validity và SAN]
+    S[Secret: data that must be protected] --> T[Token: credential/claims]
+    S --> K[Private or symmetric key]
+    C[X.509 Certificate] --> P[Contains public key and identity metadata]
+    P --> V[Verify signature, trust chain, validity, and SAN]
     T --> A[Authentication / delegated access]
-    K --> X[Encrypt, decrypt, sign hoặc MAC]
-    V --> M[Tin cậy public key cho đúng identity]
+    K --> X[Encrypt, decrypt, sign, or MAC]
+    V --> M[Trust public key for the right identity]
 ```
 
-Sơ đồ chỉ thể hiện vai trò. Certificate không chứa private key; token không nhất thiết được mã hóa; và một key không tự quyết định người dùng có được phép thực hiện một operation hay không.
+The diagram only illustrates roles. A certificate does not contain a private key; a token is not necessarily encrypted; and a key does not by itself decide whether a user is allowed to perform an operation.
 
-## 2. Secret là cách phân loại dữ liệu, không phải một thuật toán
+## 2. A Secret Is a Data Classification, Not an Algorithm
 
-Secret là bất kỳ giá trị nào cần hạn chế người hoặc workload được đọc, sao chép hay sử dụng. Secret có thể là password, API key, OAuth client secret, bearer token, private key, HMAC key, database credential hoặc webhook signing secret.
+A secret is any value that must be restricted in terms of which users or workloads can read, copy, or use it. Secrets can be passwords, API keys, OAuth client secrets, bearer tokens, private keys, HMAC keys, database credentials, or webhook signing secrets.
 
-Một giá trị được xem là secret vì hậu quả khi bị lộ, không phải vì tên biến có chữ `secret`. Ví dụ, `PAYMENT_API_KEY` và `JWT_SIGNING_PRIVATE_KEY` đều là secret; một biến cấu hình `PAYMENT_TIMEOUT_SECONDS=5` thường không phải secret. Ngược lại, một URL chứa signed query token có thể là secret dù biến đó chỉ được đặt tên `callbackUrl`.
+A value is considered a secret because of the consequences if it is exposed, not because the variable name contains the word `secret`. For example, `PAYMENT_API_KEY` and `JWT_SIGNING_PRIVATE_KEY` are both secrets; a configuration variable `PAYMENT_TIMEOUT_SECONDS=5` is usually not a secret. Conversely, a URL containing a signed query token can be a secret even if the variable is simply named `callbackUrl`.
 
-### 2.1. Secret khác configuration thông thường
+### 2.1. Secrets Differ from Regular Configuration
 
-Configuration mô tả cách ứng dụng hoạt động: endpoint, timeout, feature flag, giới hạn batch hoặc tên queue. Secret cấp quyền hoặc cho phép thực hiện một thao tác nhạy cảm: kết nối database, gọi provider, ký token hoặc giải mã dữ liệu.
+Configuration describes how the application behaves: endpoints, timeouts, feature flags, batch limits, or queue names. A secret grants permissions or enables performing a sensitive operation: connecting to a database, calling a provider, signing tokens, or decrypting data.
 
-Một số configuration có thể nhạy cảm tùy môi trường. Ví dụ hostname nội bộ, topology hoặc tenant mapping có thể cần hạn chế truy cập, nhưng không nhất thiết có cùng mức bảo vệ như password hoặc private key. Hãy phân loại theo tác động khi lộ và áp dụng quyền truy cập, retention phù hợp.
+Some configuration can be sensitive depending on the environment. For example, internal hostnames, topology, or tenant mappings may require access restrictions, but they do not necessarily require the same protection level as passwords or private keys. Classify them based on the impact of exposure and apply appropriate access controls and retention.
 
-### 2.2. Những thứ thường là secret
+### 2.2. Things That Are Typically Secrets
 
-- Password, passphrase và recovery code.
-- API key, OAuth client secret và credential của service account.
-- Access token, refresh token, session cookie và webhook bearer token.
-- Symmetric encryption key, HMAC key và private key của cặp bất đối xứng.
-- Database password, cloud credential, signing secret và certificate private key.
-- URL có signed query parameter, reset token hoặc one-time capability.
+- Passwords, passphrases, and recovery codes.
+- API keys, OAuth client secrets, and service account credentials.
+- Access tokens, refresh tokens, session cookies, and webhook bearer tokens.
+- Symmetric encryption keys, HMAC keys, and private keys of asymmetric key pairs.
+- Database passwords, cloud credentials, signing secrets, and certificate private keys.
+- URLs with signed query parameters, reset tokens, or one-time capabilities.
 
-Không phải mọi token đều có cùng quyền. Access token có scope hẹp và thời hạn ngắn khác refresh token có khả năng cấp access token mới. Tuy vậy, cả hai đều phải được bảo vệ theo khả năng mà người nắm giữ có thể thực hiện.
+Not all tokens carry the same permissions. An access token with a narrow scope and short lifetime differs from a refresh token capable of issuing new access tokens. Nevertheless, both must be protected according to the actions a holder can perform.
 
-### 2.3. Nguyên tắc xử lý secret
+### 2.3. Principles for Handling Secrets
 
-1. Chỉ tạo secret khi một trust relationship hoặc thao tác mật mã cần nó.
-2. Dùng secret manager hoặc KMS/HSM phù hợp thay vì commit vào source code.
-3. Cấp quyền đọc/use cho đúng workload và môi trường.
-4. Tránh đưa secret vào log, trace, URL, exception hoặc error response.
-5. Dùng secret ngắn hạn hoặc dynamic credential khi hệ thống hỗ trợ.
-6. Có owner, expiry/rotation policy, cách revoke và quy trình xử lý khi lộ.
-7. Xóa hoặc vô hiệu hóa secret cũ sau khi migration hoàn tất.
+1. Only create a secret when a trust relationship or cryptographic operation requires it.
+2. Use an appropriate secret manager or KMS/HSM instead of committing to source code.
+3. Grant read/use permissions to the exact workload and environment.
+4. Avoid putting secrets into logs, traces, URLs, exceptions, or error responses.
+5. Use short-lived secrets or dynamic credentials when the system supports them.
+6. Maintain an owner, expiry/rotation policy, revocation mechanism, and exposure response procedure.
+7. Delete or disable old secrets after migration is complete.
 
-Secret manager bảo vệ việc lưu trữ và phân phối; nó không tự đảm bảo ứng dụng dùng secret đúng cách. Nếu ứng dụng log secret sau khi đọc từ vault, rủi ro rò rỉ vẫn còn.
+A secret manager protects storage and distribution; it does not automatically ensure the application uses secrets properly. If an application logs a secret after reading it from a vault, the leakage risk remains.
 
-## 3. Token: giá trị đại diện cho quyền hoặc thông tin xác thực
+## 3. Token: A Value Representing Permissions or Authentication Information
 
-Token là một chuỗi hoặc cấu trúc dữ liệu được một bên phát hành để bên khác sử dụng theo một contract. Tùy loại, token có thể đại diện cho quyền truy cập, phiên đăng nhập, danh tính đã xác thực, quyền làm mới phiên hoặc một lần xác nhận giao dịch.
+A token is a string or data structure issued by one party for another party to use under a contract. Depending on its type, a token can represent access rights, a login session, an authenticated identity, permission to refresh a session, or a single transaction confirmation.
 
-Không nên gọi mọi token là “JWT”. JWT là một định dạng token phổ biến; nhiều access token là opaque string, còn một số JWT không phải access token.
+Do not call every token a "JWT". JWT is a common token format; many access tokens are opaque strings, while some JWTs are not access tokens.
 
-### 3.1. Access token
+### 3.1. Access Token
 
-OAuth 2.0 access token được client gửi tới resource server để truy cập tài nguyên trong phạm vi đã cấp. Token có thể opaque hoặc JWT. Resource server cần xác minh token theo cách phù hợp với định dạng và authorization server.
+An OAuth 2.0 access token is sent by a client to a resource server to access resources within the granted scope. The token can be opaque or a JWT. The resource server must verify the token in a manner appropriate to its format and authorization server.
 
-Với JWT access token, thường cần kiểm tra:
+For a JWT access token, checks typically include:
 
-- Chữ ký theo issuer/key và thuật toán được cho phép.
-- `iss` (issuer) đúng authorization server tin cậy.
-- `aud` (audience) bao gồm resource server đang nhận token.
-- `exp`, `nbf` và thời gian hợp lệ theo clock-skew policy.
-- `scope`, `roles` hoặc claims được ánh xạ thành quyền theo contract.
-- Loại token và token profile phù hợp với API; không nhầm ID token với access token.
+- Signature against the issuer/key and allowed algorithms.
+- `iss` (issuer) matching the trusted authorization server.
+- `aud` (audience) including the resource server receiving the token.
+- `exp`, `nbf`, and validity times per clock-skew policy.
+- `scope`, `roles`, or claims mapped to permissions per contract.
+- Token type and token profile appropriate for the API; do not confuse an ID token with an access token.
 
-Chữ ký hợp lệ chỉ chứng minh token được ký bởi key tương ứng và nội dung không bị sửa. Nó không tự chứng minh token dành cho API hiện tại, chưa hết hạn hoặc principal được phép truy cập object cụ thể.
+A valid signature only proves the token was signed by the corresponding key and its contents have not been modified. It does not by itself prove the token is intended for the current API, has not expired, or that the principal is allowed to access a specific object.
 
-### 3.2. Refresh token
+### 3.2. Refresh Token
 
-Refresh token được dùng với authorization server để xin access token mới. Nó thường sống lâu hơn access token và có khả năng duy trì quyền truy cập sau nhiều lần cấp token. Vì vậy, refresh token thường cần bảo vệ chặt hơn access token thông thường.
+A refresh token is used with an authorization server to request a new access token. It usually lives longer than an access token and can maintain access across multiple token issuances. Therefore, refresh tokens generally require stricter protection than regular access tokens.
 
-Các biện pháp thường dùng gồm:
+Common safeguards include:
 
-- Lưu ở nơi phù hợp với loại client; browser phải cân nhắc XSS, cookie và CSRF.
-- Rotation: mỗi lần sử dụng phát hành refresh token mới và vô hiệu hóa token cũ theo policy.
-- Reuse detection: phát hiện refresh token cũ bị dùng lại và thu hồi token family/session liên quan.
-- Gắn token với client/session/device context theo khả năng của authorization server.
-- Có cơ chế revoke khi user logout, đổi credential hoặc phát hiện compromise.
+- Storing in a location appropriate for the client type; browsers must consider XSS, cookies, and CSRF.
+- Rotation: issuing a new refresh token on each use and invalidating the old token per policy.
+- Reuse detection: detecting reuse of an old refresh token and revoking the related token family/session.
+- Binding the token to client/session/device context according to the authorization server's capabilities.
+- Providing a revocation mechanism upon user logout, credential change, or detected compromise.
 
-Không đưa refresh token vào JavaScript log, analytics, URL hoặc local diagnostic report. Không dùng refresh token để gọi resource API nếu contract không cho phép.
+Do not put refresh tokens into JavaScript logs, analytics, URLs, or local diagnostic reports. Do not use a refresh token to call resource APIs if the contract does not permit it.
 
-### 3.3. ID token
+### 3.3. ID Token
 
-OIDC ID token cung cấp thông tin xác thực về người dùng cho client relying party. Nó thường chứa subject và claims về authentication/session. ID token không mặc định là access token cho API.
+An OIDC ID token provides authentication information about the user to the relying party client. It typically contains the subject and claims about authentication/session. An ID token is not by default an access token for an API.
 
-Một API không nên chấp nhận ID token chỉ vì nó là JWT có chữ ký hợp lệ. Kiểm tra token type, audience và semantics. Nếu resource server cần access token, yêu cầu đúng access token được phát hành cho API đó.
+An API should not accept an ID token merely because it is a JWT with a valid signature. Check the token type, audience, and semantics. If a resource server needs an access token, require the proper access token issued for that API.
 
-### 3.4. Opaque token và JWT
+### 3.4. Opaque Token and JWT
 
-| Đặc điểm | Opaque token | JWT |
+| Characteristic | Opaque Token | JWT |
 |---|---|---|
-| Nội dung | Chuỗi không có cấu trúc công khai cho client | Claims được encode trong các phần của token |
-| Kiểm tra | Thường cần introspection hoặc tra cứu server-side | Có thể verify chữ ký cục bộ nếu profile cho phép |
-| Thu hồi | Có thể vô hiệu hóa tập trung theo trạng thái server | Khó thu hồi tức thời nếu verifier chỉ kiểm tra chữ ký và expiry |
-| Rò rỉ dữ liệu | Giá trị token vẫn là credential | Payload thường chỉ Base64URL-encode, không được mã hóa mặc định |
-| Phù hợp | Khi cần kiểm soát trạng thái/revocation tập trung | Khi cần xác minh phân tán và claims có thời hạn |
+| Content | A string with no public structure for the client | Claims encoded within the parts of the token |
+| Verification | Usually requires introspection or server-side lookup | Signature can be verified locally if the profile allows |
+| Revocation | Can be invalidated centrally based on server state | Difficult to revoke immediately if verifiers only check signature and expiry |
+| Data exposure | The token value is still a credential | Payload is usually only Base64URL-encoded, not encrypted by default |
+| Best suited for | When centralized state/revocation control is needed | When distributed verification and time-bounded claims are needed |
 
-JWT ký bằng JWS không đồng nghĩa JWT được mã hóa. Payload thường có thể đọc được bởi bất kỳ ai có token. Không đặt password, private data hoặc secret vào claims với giả định chữ ký sẽ che nội dung.
+A JWT signed with JWS does not mean the JWT is encrypted. The payload can usually be read by anyone holding the token. Do not place passwords, private data, or secrets into claims assuming the signature hides the contents.
 
-### 3.5. Bearer token và sender-constrained token
+### 3.5. Bearer Token and Sender-Constrained Token
 
-Bearer token trao quyền cho bất kỳ bên nào nắm giữ token và gửi nó đúng cách. Nếu token bị lộ qua log, browser storage, proxy hoặc malware, attacker có thể replay token cho đến khi token hết hạn hoặc bị revoke.
+A bearer token grants authority to any party holding the token and sending it properly. If the token is exposed via logs, browser storage, proxies, or malware, an attacker can replay the token until it expires or is revoked.
 
-Sender-constrained token ràng buộc việc sử dụng token với bằng chứng sở hữu một key hoặc kênh cụ thể, ví dụ mTLS-bound access token hoặc DPoP trong hệ sinh thái hỗ trợ. Điều này giảm giá trị của token bị đánh cắp riêng lẻ, nhưng không loại bỏ yêu cầu bảo vệ token, private key và authorization.
+A sender-constrained token binds token usage to proof of possession of a specific key or channel, such as mTLS-bound access tokens or DPoP in supporting ecosystems. This reduces the value of a token stolen in isolation, though it does not eliminate the requirement to protect the token, private key, and authorization.
 
-### 3.6. Token không phải authorization hoàn chỉnh
+### 3.6. A Token Is Not Complete Authorization
 
-Token có thể chứa scope `orders:read`, nhưng API vẫn phải kiểm tra user có được đọc order cụ thể không, order có thuộc tenant được phép không và response field nào được trả. Không suy ra object permission từ việc token hợp lệ hoặc scope rộng.
+A token may contain the scope `orders:read`, yet the API must still verify whether the user is allowed to read the specific order, whether the order belongs to an authorized tenant, and which response fields may be returned. Do not infer object-level permissions from a valid token or a broad scope.
 
-## 4. API key: credential cho integration hoặc client
+## 4. API Key: Credential for an Integration or Client
 
-API key thường là một giá trị do hệ thống cấp để nhận diện một application, integration hoặc consumer khi gọi API. Trong nhiều sản phẩm, API key cũng là một bearer credential: ai lấy được key có thể sử dụng quyền gắn với key đó.
+An API key is typically a value issued by a system to identify an application, integration, or consumer when calling an API. In many products, an API key is also a bearer credential: anyone who obtains the key can use the permissions attached to that key.
 
-API key không nhất thiết là cryptographic key theo nghĩa AES/RSA/EC. Nó thường là một chuỗi ngẫu nhiên được hệ thống tra cứu hoặc kiểm tra để nhận diện client và áp dụng quota/scope.
+An API key is not necessarily a cryptographic key in the AES/RSA/EC sense. It is usually a random string that the system looks up or checks to identify the client and apply quotas/scopes.
 
-### 4.1. API key xác định client, không tự xác định người dùng cuối
+### 4.1. An API Key Identifies the Client, Not Automatically the End User
 
-Một key có thể đại diện cho một integration của đối tác hoặc một service nội bộ. Nó không chứng minh user cuối cùng đang thực hiện request là ai. Nếu API cần biết cả application và user, dùng client authentication kết hợp user delegation/token hoặc cơ chế tương ứng.
+A key may represent a partner integration or an internal service. It does not prove which end user is making the request. If an API needs to know both the application and the user, use client authentication combined with user delegation/tokens or an equivalent mechanism.
 
-Không cấp quyền admin chỉ vì request có API key hợp lệ. Key cần được gắn với scope, resource, environment, quota và owner cụ thể; API vẫn cần object-level authorization khi thao tác trên dữ liệu người dùng/tenant.
+Do not grant admin privileges just because a request carries a valid API key. A key must be bound to a specific scope, resource, environment, quota, and owner; the API still needs object-level authorization when operating on user/tenant data.
 
-### 4.2. Đặc điểm của API key an toàn
+### 4.2. Characteristics of a Secure API Key
 
-- Được sinh ngẫu nhiên với entropy đủ lớn.
-- Có prefix không nhạy cảm để nhận diện loại key hoặc môi trường, nếu cần.
-- Phần secret không thể suy đoán và chỉ hiển thị đầy đủ lúc tạo nếu thiết kế hỗ trợ.
-- Có owner, purpose, created-at, last-used-at, expiry và trạng thái.
-- Có scope/permission hẹp, quota và giới hạn network/client nếu phù hợp.
-- Có thể revoke độc lập mà không ảnh hưởng credential khác.
-- Được lưu an toàn và không xuất hiện trong log hoặc URL.
+- Randomly generated with sufficient entropy.
+- Has a non-sensitive prefix to identify key type or environment, if needed.
+- The secret portion is unpredictable and shown in full only at creation time if the design supports it.
+- Has an owner, purpose, created-at, last-used-at, expiry, and status.
+- Has narrow scope/permissions, quotas, and network/client restrictions where appropriate.
+- Can be revoked independently without affecting other credentials.
+- Stored securely and never appears in logs or URLs.
 
-### 4.3. Lưu API key phía server
+### 4.3. Storing API Keys Server-Side
 
-Nếu server chỉ cần so sánh key do client gửi, có thể lưu hash của key thay vì plaintext, tùy thiết kế và khả năng xác minh. Vì API key thường được sinh ngẫu nhiên có entropy cao, hash bằng thuật toán phù hợp có thể hỗ trợ kiểm tra mà không giữ bản gốc. Cần dùng cách so sánh chống timing leak phù hợp và quản lý pepper/key nếu kiến trúc yêu cầu.
+If the server only needs to compare a key sent by the client, it can store a hash of the key instead of plaintext, depending on the design and verification capabilities. Because API keys are typically randomly generated with high entropy, hashing with an appropriate algorithm can support verification without keeping the original value. Use an appropriate timing-leak-resistant comparison and manage a pepper/key if the architecture requires it.
 
-Nếu cần dùng key để ký request hoặc derive material, không dùng cùng một chuỗi theo cách không rõ mục đích. Tách credential nhận diện khỏi cryptographic key và quản lý key theo lifecycle mật mã.
+If a key is needed to sign requests or derive material, do not use the same string ambiguously. Separate identification credentials from cryptographic keys and manage keys according to a cryptographic lifecycle.
 
-### 4.4. Hạn chế API key dài hạn
+### 4.4. Limitations of Long-Lived API Keys
 
-API key tĩnh thường khó thu hồi theo user session và có thể bị nhúng vào mobile app, JavaScript bundle hoặc repository. Bất kỳ key nào phân phối tới client không thể giữ bí mật tuyệt đối trước người kiểm soát client đó.
+Static API keys are often hard to revoke per user session and can end up embedded in mobile apps, JavaScript bundles, or repositories. Any key distributed to a client cannot be kept strictly secret from whoever controls that client.
 
-Với browser/mobile public client, ưu tiên authorization code flow với PKCE hoặc cơ chế token phù hợp thay vì nhúng một API key có quyền rộng. Với server-to-server, dùng workload identity, OAuth client credentials, mTLS hoặc key ngắn hạn khi khả thi.
+For browser/mobile public clients, prefer the authorization code flow with PKCE or an appropriate token mechanism rather than embedding a broadly privileged API key. For server-to-server, use workload identity, OAuth client credentials, mTLS, or short-lived keys when feasible.
 
-### 4.5. Rotation và revoke API key
+### 4.5. Rotating and Revoking API Keys
 
-Cho phép overlap ngắn giữa key cũ và key mới để integration chuyển đổi. Ghi nhận key ID/prefix, không log secret. Sau khi xác minh traffic đã chuyển, revoke key cũ. Có cảnh báo nếu key cũ tiếp tục được sử dụng gần hoặc sau thời hạn sunset.
+Allow a short overlap between the old key and the new key so integrations can transition. Record the key ID/prefix, never log the secret. After verifying traffic has shifted, revoke the old key. Set up alerts if the old key continues to be used near or past the sunset deadline.
 
-Không chỉ đổi key trong secret manager mà quên revoke bản cũ ở API gateway/provider. Rotation chỉ hoàn tất khi mọi nơi chấp nhận key cũ đã ngừng xác thực nó.
+Do not just change the key in the secret manager and forget to revoke the old version at the API gateway/provider. Rotation is only complete when every place accepting the old key stops authenticating it.
 
-## 5. Cryptographic key: vật liệu cho thuật toán mật mã
+## 5. Cryptographic Key: Material for Cryptographic Algorithms
 
-Cryptographic key là giá trị được thuật toán sử dụng để mã hóa, giải mã, tạo chữ ký, xác minh MAC hoặc dẫn xuất key khác. Key có loại, độ dài, algorithm, purpose, owner và lifecycle. Một chuỗi ngẫu nhiên không tự trở thành key an toàn nếu được tạo, lưu hoặc dùng sai cách.
+A cryptographic key is a value used by an algorithm to encrypt, decrypt, create signatures, verify MACs, or derive other keys. A key has a type, length, algorithm, purpose, owner, and lifecycle. A random string does not automatically become a secure key if generated, stored, or used improperly.
 
-### 5.1. Symmetric key
+### 5.1. Symmetric Key
 
-Symmetric cryptography dùng cùng một key bí mật cho phép mã hóa và giải mã, hoặc tạo/xác minh MAC tùy thuật toán. Ví dụ AES-GCM dùng key đối xứng để mã hóa và xác thực dữ liệu; HMAC dùng shared secret để tạo và kiểm tra message authentication code.
+Symmetric cryptography uses the same secret key for encryption and decryption, or MAC creation/verification depending on the algorithm. For example, AES-GCM uses a symmetric key to encrypt and authenticate data; HMAC uses a shared secret to generate and verify a message authentication code.
 
-Vì các bên cùng cần giữ một key bí mật, việc phân phối và rotation cần được quản lý cẩn thận. Không dùng một key duy nhất cho nhiều mục đích không liên quan nếu không có thiết kế key derivation và domain separation rõ ràng.
+Because all parties must hold the same secret key, distribution and rotation must be managed carefully. Do not reuse a single key across multiple unrelated purposes without explicit key derivation and domain separation design.
 
-### 5.2. Asymmetric key pair
+### 5.2. Asymmetric Key Pair
 
-Asymmetric cryptography dùng một cặp public key và private key có quan hệ toán học:
+Asymmetric cryptography uses a mathematically related pair of a public key and a private key:
 
-- **Private key** được giữ bởi chủ thể; dùng để ký hoặc giải mã tùy thuật toán.
-- **Public key** có thể phân phối cho bên khác; dùng để xác minh chữ ký hoặc mã hóa cho chủ thể.
+- **Private key** is held by the subject; used to sign or decrypt depending on the algorithm.
+- **Public key** can be distributed to other parties; used to verify signatures or encrypt for the subject.
 
-Ví dụ RSA hoặc elliptic-curve algorithms. Public key không cần giữ bí mật, nhưng cần xác minh rằng nó thực sự thuộc về identity mong đợi. Certificate là một cách phổ biến để ràng buộc public key với identity.
+Examples include RSA or elliptic-curve algorithms. The public key does not need to be kept secret, but it must be verified as genuinely belonging to the expected identity. A certificate is a common way to bind a public key to an identity.
 
-### 5.3. Signing key và encryption key có mục đích khác nhau
+### 5.3. Signing Keys and Encryption Keys Serve Different Purposes
 
-Key dùng để ký token hoặc webhook xác nhận nguồn gốc/tính toàn vẹn; key dùng để mã hóa bảo vệ tính bí mật. Không mặc định dùng cùng một key cho cả hai mục đích.
+Keys used to sign tokens or webhooks confirm origin/integrity; keys used for encryption protect confidentiality. Do not by default use the same key for both purposes.
 
-| Purpose | Ví dụ | Tính chất cần bảo vệ |
+| Purpose | Example | Property to Protect |
 |---|---|---|
-| Data encryption | AES-GCM | Bí mật và integrity/authenticity của ciphertext |
-| Message authentication | HMAC-SHA-256 | Tính toàn vẹn và nguồn gốc trong nhóm cùng giữ key |
-| Digital signature | EdDSA, ECDSA, RSA-PSS | Private key ký; public key xác minh |
-| Key wrapping | KEK trong KMS | Bảo vệ DEK hoặc key material khác |
-| TLS handshake | Private key của certificate | Chứng minh sở hữu key tương ứng với certificate |
+| Data encryption | AES-GCM | Confidentiality and integrity/authenticity of ciphertext |
+| Message authentication | HMAC-SHA-256 | Integrity and origin within the group sharing the key |
+| Digital signature | EdDSA, ECDSA, RSA-PSS | Private key signs; public key verifies |
+| Key wrapping | KEK in KMS | Protecting DEKs or other key material |
+| TLS handshake | Certificate's private key | Proving possession of the key corresponding to the certificate |
 
-Không dùng encryption để thay authorization. Một ciphertext giải mã được không có nghĩa caller có quyền xem dữ liệu đó; key access cần được kiểm soát riêng và API vẫn cần authorization theo user/resource.
+Do not use encryption as a substitute for authorization. A decryptable ciphertext does not mean the caller has permission to view that data; key access must be controlled separately and the API still requires authorization by user/resource.
 
-### 5.4. Key Encryption Key và Data Encryption Key
+### 5.4. Key Encryption Key and Data Encryption Key
 
-Trong envelope encryption, dữ liệu được mã hóa bằng Data Encryption Key (DEK); DEK sau đó được bảo vệ (wrap) bằng Key Encryption Key (KEK) hoặc key do KMS quản lý. Ứng dụng có thể lưu ciphertext và wrapped DEK mà không phải lưu plaintext DEK lâu dài.
+In envelope encryption, data is encrypted with a Data Encryption Key (DEK); the DEK is then protected (wrapped) with a Key Encryption Key (KEK) or a KMS-managed key. Applications can store ciphertext and the wrapped DEK without storing plaintext DEKs long-term.
 
-KEK thường được quản lý trong KMS/HSM với quyền rất hẹp; DEK có thể được tạo theo object, record hoặc data set tùy threat model. Cần định nghĩa cách rotation KEK, rewrap DEK, backup và khôi phục. Đổi KEK không nhất thiết phải giải mã và mã hóa lại toàn bộ dữ liệu nếu hệ thống hỗ trợ rewrap an toàn.
+KEKs are typically managed in a KMS/HSM with very narrow permissions; DEKs can be generated per object, record, or dataset depending on the threat model. Define how to rotate KEKs, rewrap DEKs, back up, and recover. Rotating a KEK does not necessarily require decrypting and re-encrypting all data if the system supports safe rewrapping.
 
-### 5.5. Không tự thiết kế thuật toán hoặc key format
+### 5.5. Do Not Roll Your Own Algorithms or Key Formats
 
-Dùng thư viện và thuật toán hiện đại được duy trì. Không tự nghĩ ra encryption, tự cắt key thành chuỗi, hoặc tái sử dụng nonce/IV theo cách vi phạm yêu cầu thuật toán. Key length, nonce generation, algorithm parameters và serialization phải theo tài liệu chuẩn của thư viện.
+Use maintained, modern libraries and algorithms. Do not invent encryption schemes, truncate keys into strings, or reuse nonces/IVs in ways that violate algorithm requirements. Key length, nonce generation, algorithm parameters, and serialization must follow standard library documentation.
 
-## 6. Certificate: ràng buộc public key với identity
+## 6. Certificate: Binding a Public Key to an Identity
 
-Certificate số, thường theo chuẩn X.509, là một cấu trúc được CA (Certificate Authority) hoặc một trust anchor ký để ràng buộc public key với subject/identity và các thuộc tính. Certificate thường có thể công khai; phần bí mật cần bảo vệ là private key tương ứng.
+A digital certificate, usually following the X.509 standard, is a structure signed by a CA (Certificate Authority) or a trust anchor to bind a public key to a subject/identity and attributes. A certificate can generally be public; the secret part that must be protected is the corresponding private key.
 
-### 6.1. Certificate thường chứa gì?
+### 6.1. What Does a Certificate Typically Contain?
 
-Một X.509 certificate có thể bao gồm:
+An X.509 certificate can include:
 
-- Subject và Subject Alternative Name (SAN) xác định hostname, URI hoặc identity theo profile.
-- Issuer là CA phát hành.
-- Public key và thuật toán liên quan.
+- Subject and Subject Alternative Name (SAN) identifying hostname, URI, or identity per profile.
+- Issuer, which is the issuing CA.
+- Public key and associated algorithm.
 - Serial number.
-- Not Before/Not After (thời hạn hiệu lực).
-- Key Usage và Extended Key Usage (EKU).
-- Basic Constraints, policy extension và các extension khác.
-- Chữ ký số của issuer trên certificate.
+- Not Before/Not After (validity period).
+- Key Usage and Extended Key Usage (EKU).
+- Basic Constraints, policy extensions, and other extensions.
+- Digital signature of the issuer over the certificate.
 
-Certificate không chứa private key. Việc có certificate trong tay không chứng minh caller đang sở hữu private key; TLS handshake hoặc cơ chế proof-of-possession phải chứng minh điều đó.
+A certificate does not contain a private key. Possessing a certificate does not prove the caller holds the private key; a TLS handshake or proof-of-possession mechanism must prove that.
 
-### 6.2. Trust chain
+### 6.2. Trust Chain
 
-Khi kiểm tra certificate, client xây dựng chain từ certificate leaf qua intermediate CA tới trust anchor đã được cấu hình. Chữ ký và chain hợp lệ chỉ là một phần của xác minh. Client còn cần kiểm tra:
+When verifying a certificate, the client builds a chain from the leaf certificate through intermediate CAs to a configured trust anchor. A valid signature and chain are only part of verification. The client also needs to check:
 
-- Certificate còn trong thời hạn hiệu lực.
-- Hostname/URI/SAN khớp với server hoặc identity mong đợi.
-- Key Usage/EKU phù hợp với mục đích (serverAuth, clientAuth hoặc profile khác).
-- Trust anchor đúng và không bị thay bằng CA không tin cậy.
-- Revocation status theo chính sách và khả năng của hệ thống (OCSP/CRL hoặc cơ chế tương ứng).
-- Thuật toán, key size và signature algorithm đáp ứng policy hiện hành.
+- The certificate is within its validity period.
+- Hostname/URI/SAN matches the expected server or identity.
+- Key Usage/EKU matches the intended purpose (serverAuth, clientAuth, or another profile).
+- The trust anchor is correct and has not been replaced with an untrusted CA.
+- Revocation status per system policy and capability (OCSP/CRL or equivalent mechanism).
+- Algorithms, key sizes, and signature algorithms meet current policy.
 
-Không tắt hostname verification hoặc trust validation chỉ để xử lý lỗi certificate ở môi trường production. Không chấp nhận mọi certificate tự ký mà không pin/trust một identity cụ thể.
+Do not disable hostname verification or trust validation merely to work around certificate errors in production. Do not accept arbitrary self-signed certificates without pinning/trusting a specific identity.
 
-### 6.3. TLS server certificate
+### 6.3. TLS Server Certificate
 
-Trong HTTPS, server gửi certificate để client xác minh public key và identity của server. Client xác minh chain và hostname/SAN rồi thực hiện TLS handshake để thiết lập kênh bảo mật. Private key của server được giữ ở server, KMS/HSM hoặc thiết bị bảo vệ phù hợp.
+In HTTPS, the server sends its certificate so the client can verify the server's public key and identity. The client verifies the chain and hostname/SAN, then performs the TLS handshake to establish an encrypted channel. The server's private key is kept on the server, in a KMS/HSM, or on an appropriate protective device.
 
-Certificate không tự mã hóa request body và không cấp quyền gọi endpoint. TLS cung cấp kênh bảo mật và xác minh server identity theo trust model; API vẫn cần authentication và authorization.
+A certificate does not by itself encrypt request bodies or grant permission to call endpoints. TLS provides a secure channel and verifies server identity under the trust model; the API still needs authentication and authorization.
 
-### 6.4. Client certificate và mutual TLS
+### 6.4. Client Certificate and Mutual TLS
 
-Trong mTLS, cả client và server đều xác minh certificate của phía còn lại. Client certificate có thể đại diện cho workload/service identity. Server xác minh chain, EKU, SAN hoặc identity mapping rồi quyết định workload nào đang kết nối.
+In mTLS, both client and server verify each other's certificates. A client certificate can represent a workload/service identity. The server verifies the chain, EKU, SAN, or identity mapping and determines which workload is connecting.
 
-mTLS giúp xác thực ở lớp kết nối, nhưng không tự quyết định service đó được gọi operation nào hoặc truy cập tenant/resource nào. Cần ánh xạ identity certificate sang principal và permission; không cấp quyền admin chỉ vì certificate được CA nội bộ ký.
+mTLS authenticates at the connection layer, but it does not automatically decide which operations that service may invoke or which tenants/resources it may access. Map the certificate identity to a principal and permissions; do not grant admin permissions simply because a certificate was signed by an internal CA.
 
-### 6.5. Certificate và private key có lifecycle khác nhau
+### 6.5. Certificates and Private Keys Have Different Lifecycles
 
-Certificate có thời hạn và có thể renew/reissue; private key có thể được giữ lại hoặc thay mới tùy policy. Với hệ thống nhạy cảm, key rotation cùng certificate renewal thường được thực hiện theo kế hoạch. Khi private key bị compromise, chỉ gia hạn certificate với cùng key là không đủ; cần tạo key pair mới, cấp certificate mới, thu hồi certificate cũ và kiểm tra nơi key cũ được dùng.
+A certificate has an expiration and can be renewed/reissued; the private key may be retained or replaced depending on policy. For sensitive systems, key rotation along with certificate renewal is usually performed on a schedule. When a private key is compromised, simply renewing the certificate with the same key is insufficient; you must generate a new key pair, issue a new certificate, revoke the old certificate, and check where the old key was used.
 
-## 7. Phân biệt các cặp dễ nhầm
+## 7. Distinguishing Easily Confused Pairs
 
-### 7.1. API key và cryptographic key
+### 7.1. API Key and Cryptographic Key
 
-API key thường là credential để nhận diện client hoặc project trong API platform. Cryptographic key là vật liệu cho thuật toán mã hóa/ký/MAC. Một API key có thể được lưu bằng hash hoặc tra cứu như một credential; không vì tên có chữ “key” mà có thể đưa nó vào AES hoặc dùng làm signing key.
+An API key is usually a credential to identify a client or project in an API platform. A cryptographic key is material for encryption/signing/MAC algorithms. An API key can be stored hashed or looked up as a credential; having the word "key" in its name does not mean it can be passed into AES or used as a signing key.
 
-Nếu một integration cần ký request, cấp signing key riêng với format, algorithm, key ID, rotation và verification policy rõ ràng. Không tái sử dụng API key làm HMAC key trừ khi contract đã thiết kế rõ mục đích đó và có entropy/derivation phù hợp.
+If an integration needs to sign requests, issue a separate signing key with a clear format, algorithm, key ID, rotation, and verification policy. Do not reuse an API key as an HMAC key unless the contract explicitly designs for that purpose with proper entropy/derivation.
 
-### 7.2. Certificate và public key
+### 7.2. Certificate and Public Key
 
-Public key là thành phần mật mã. Certificate là tài liệu có chữ ký ràng buộc public key với identity và thuộc tính. Có thể phân phối public key trực tiếp, nhưng khi đó cần một cơ chế tin cậy khác để xác minh nguồn gốc key. Certificate cung cấp trust chain dựa trên CA.
+A public key is a cryptographic component. A certificate is a signed document binding a public key to an identity and attributes. A public key can be distributed directly, but doing so requires another trust mechanism to verify key origin. A certificate provides a CA-based trust chain.
 
-### 7.3. Certificate và private key
+### 7.3. Certificate and Private Key
 
-Certificate thường được chia sẻ; private key tương ứng phải được bảo vệ. Đặt file `.pem` hoặc `.p12` trong cùng một thư mục không có nghĩa cả hai có cùng mức nhạy cảm. File PKCS#12 có thể chứa private key được bảo vệ bằng password; cả file và password đều cần kiểm soát. Không commit keystore chứa private key vào repository.
+Certificates are typically shared; the corresponding private key must be protected. Placing `.pem` or `.p12` files in the same directory does not mean both share the same sensitivity level. A PKCS#12 file can contain a password-protected private key; both the file and the password require control. Do not commit keystores containing private keys into repositories.
 
-### 7.4. JWT và encryption
+### 7.4. JWT and Encryption
 
-JWT có thể được ký bằng JWS hoặc mã hóa bằng JWE. Một JWT ký thông thường có payload Base64URL-encoded, không phải ciphertext. Không coi claims là bí mật. Nếu dùng JWE, vẫn cần kiểm tra issuer, audience, expiry và authorization; mã hóa chỉ bảo vệ nội dung token theo key/trust model.
+A JWT can be signed using JWS or encrypted using JWE. A standard signed JWT has a Base64URL-encoded payload, not ciphertext. Do not treat claims as secret. If using JWE, still verify issuer, audience, expiry, and authorization; encryption only protects token contents according to the key/trust model.
 
-### 7.5. Secret manager và KMS/HSM
+### 7.5. Secret Manager and KMS/HSM
 
-Secret manager tập trung lưu, phân phối, kiểm soát truy cập và rotation secret/credential. KMS quản lý cryptographic key và thực hiện hoặc điều phối thao tác mật mã; HSM là phần cứng bảo vệ key material và có thể thực hiện crypto operation trong ranh giới bảo vệ. Sản phẩm có thể tích hợp các vai trò này, nhưng không nên giả định mọi secret manager đều là HSM hoặc mọi KMS đều lưu mọi loại credential ứng dụng.
+A secret manager centralizes storing, distributing, access-controlling, and rotating secrets/credentials. A KMS manages cryptographic keys and performs or orchestrates cryptographic operations; an HSM is hardware that protects key material and can execute crypto operations inside a protected boundary. Products may combine these roles, but do not assume every secret manager is an HSM or that every KMS stores every kind of application credential.
 
-## 8. Dùng loại nào trong từng tình huống API?
+## 8. Which One to Use in Each API Scenario?
 
-| Tình huống | Cơ chế phù hợp | Điều cần kiểm tra thêm |
+| Scenario | Appropriate Mechanism | Additional Checks Needed |
 |---|---|---|
-| User đăng nhập và gọi API | OAuth/OIDC access token hoặc session phù hợp | Issuer, audience, expiry, scope, object/tenant authorization |
-| Client xin access token | OAuth client authentication phù hợp, có thể dùng private_key_jwt hoặc mTLS | Client identity, audience, scope, credential lifecycle |
-| Server-to-server gọi API | Workload identity, OAuth client credentials, mTLS hoặc token ngắn hạn | Service principal và permission theo operation |
-| Public browser/mobile app | Authorization Code + PKCE hoặc flow phù hợp | Không nhúng secret dài hạn vào bundle/app |
-| Integration đơn giản với provider | API key có scope/quota và rotation | Owner, storage, restriction, revoke, không log key |
-| Ký webhook | HMAC secret hoặc asymmetric signing key theo contract | Timestamp, replay protection, signature verification, rotation |
-| Mã hóa dữ liệu lưu trữ | Symmetric key qua KMS/envelope encryption | Nonce, integrity, key access, rotation và backup |
-| HTTPS cho server | X.509 server certificate + private key | Chain, SAN, expiry, EKU, private-key protection |
-| Service mesh mTLS | Workload/client certificate và private key | Identity mapping, trust domain, authorization policy |
-| Ký access token/JWT | Signing private key hoặc HMAC key theo issuer design | Algorithm allowlist, key ID, rotation, verifier trust |
+| User logs in and calls API | Appropriate OAuth/OIDC access token or session | Issuer, audience, expiry, scope, object/tenant authorization |
+| Client requests an access token | Appropriate OAuth client authentication, possibly `private_key_jwt` or mTLS | Client identity, audience, scope, credential lifecycle |
+| Server-to-server API call | Workload identity, OAuth client credentials, mTLS, or short-lived token | Service principal and per-operation permissions |
+| Public browser/mobile app | Authorization Code + PKCE or appropriate flow | Never embed long-lived secrets in bundle/app |
+| Simple provider integration | Scoped/quotaed API key with rotation | Owner, storage, restrictions, revocation, no key logging |
+| Webhook signing | HMAC secret or asymmetric signing key per contract | Timestamp, replay protection, signature verification, rotation |
+| Data-at-rest encryption | Symmetric key via KMS/envelope encryption | Nonce, integrity, key access, rotation, and backup |
+| HTTPS for server | X.509 server certificate + private key | Chain, SAN, expiry, EKU, private-key protection |
+| Service mesh mTLS | Workload/client certificate and private key | Identity mapping, trust domain, authorization policy |
+| Signing access tokens/JWTs | Signing private key or HMAC key per issuer design | Algorithm allowlist, key ID, rotation, verifier trust |
 
-Không có một credential dùng tốt cho mọi tình huống. Chọn theo câu hỏi cần giải quyết: nhận diện client, đại diện quyền user, chứng minh workload identity, ký dữ liệu hay mã hóa dữ liệu.
+No single credential fits every scenario. Choose based on the problem being solved: identifying a client, representing user permissions, proving workload identity, signing data, or encrypting data.
 
-## 9. Lifecycle của secret, token, key và certificate
+## 9. Lifecycle of Secrets, Tokens, Keys, and Certificates
 
-Quản lý credential không kết thúc khi tạo xong. Mỗi loại cần owner, mục đích, thời hạn, cách phân phối, rotation, revoke và xóa.
+Credential management does not end upon creation. Each type needs an owner, purpose, expiration, distribution method, rotation, revocation, and destruction.
 
-### 9.1. Inventory và ownership
+### 9.1. Inventory and Ownership
 
-Lập inventory cho từng credential/key/certificate:
+Maintain an inventory for each credential/key/certificate:
 
-| Thuộc tính | Câu hỏi |
+| Attribute | Question |
 |---|---|
-| Identifier | Secret/key/certificate ID là gì? Không ghi giá trị secret |
+| Identifier | What is the secret/key/certificate ID? Never record the secret value |
 | Type | API key, OAuth secret, signing key, TLS certificate...? |
-| Purpose | Dùng để gọi provider, ký token hay mã hóa dữ liệu? |
-| Owner | Team/service nào chịu trách nhiệm? |
-| Consumer | Workload nào được phép dùng? |
-| Environment | Dev, staging, production hay tenant-specific? |
-| Scope | Operation, audience, tenant hoặc resource nào? |
-| Created/expiry | Tạo lúc nào, hết hạn khi nào? |
-| Rotation | Chu kỳ và quy trình thay thế? |
-| Revocation | Thu hồi ở hệ thống nào và kiểm tra hiệu lực ra sao? |
-| Dependency | Service, job, certificate chain hoặc dữ liệu nào phụ thuộc? |
+| Purpose | Used to call a provider, sign tokens, or encrypt data? |
+| Owner | Which team/service is responsible? |
+| Consumer | Which workloads are allowed to use it? |
+| Environment | Dev, staging, production, or tenant-specific? |
+| Scope | Which operations, audiences, tenants, or resources? |
+| Created/expiry | When was it created, and when does it expire? |
+| Rotation | Cadence and replacement procedure? |
+| Revocation | In which systems is it revoked and how is validity checked? |
+| Dependency | Which services, jobs, certificate chains, or data depend on it? |
 
-Không ghi plaintext secret vào inventory hoặc ticket. Dùng secret ID, key version, certificate serial number hoặc fingerprint phù hợp.
+Do not write plaintext secrets into inventories or tickets. Use secret IDs, key versions, certificate serial numbers, or appropriate fingerprints.
 
 ### 9.2. Generation
 
-Tạo credential bằng random generator/crypto library hoặc dịch vụ chuyên dụng. Không dùng password con người làm encryption key trực tiếp; nếu cần derive key từ password, dùng password-based KDF với salt và parameters được thiết kế phù hợp. Không dùng UUID hoặc timestamp làm cryptographic key.
+Generate credentials using random generators/crypto libraries or dedicated services. Do not use human passwords directly as encryption keys; if deriving a key from a password is required, use a password-based KDF with properly designed salt and parameters. Do not use UUIDs or timestamps as cryptographic keys.
 
-Đối với key pair, dùng thuật toán và kích thước key được policy hiện hành cho phép. Đối với certificate, tạo CSR và để CA tin cậy phát hành; không tự ký certificate production rồi yêu cầu mọi client tắt kiểm tra.
+For key pairs, use algorithms and key sizes permitted by current policy. For certificates, generate a CSR and have a trusted CA issue them; do not self-sign production certificates and ask every client to disable verification.
 
-### 9.3. Storage và distribution
+### 9.3. Storage and Distribution
 
-- Dùng secret manager/KMS/HSM hoặc cơ chế nền tảng có access control, audit và rotation.
-- Cấp quyền theo workload identity, không dùng một master credential cho mọi service.
-- Tách môi trường và tenant; không chia sẻ production key với dev/test.
-- Hạn chế export private key nếu có thể thực hiện crypto operation bên trong KMS/HSM.
-- Không lưu secret trong source, Docker image, artifact, log, issue hoặc chat.
-- Nếu dùng environment variable, hiểu rằng giá trị có thể xuất hiện trong process inspection, crash dump hoặc diagnostic; ưu tiên secret injection/volume/API của nền tảng khi phù hợp.
+- Use a secret manager/KMS/HSM or platform mechanism with access control, auditing, and rotation.
+- Grant permissions by workload identity; do not use a single master credential for every service.
+- Separate environments and tenants; do not share production keys with dev/test.
+- Restrict exporting private keys if crypto operations can run inside a KMS/HSM.
+- Never store secrets in source, Docker images, artifacts, logs, issues, or chat.
+- If using environment variables, understand that values may appear in process inspection, crash dumps, or diagnostics; prefer platform secret injection/volumes/APIs when appropriate.
 
-### 9.4. Use và least privilege
+### 9.4. Use and Least Privilege
 
-Ứng dụng chỉ nên đọc secret cần cho operation. Không cấp quyền list/read toàn bộ secret store cho một service nếu nó chỉ cần một API key. Dùng permission tách biệt giữa `read secret`, `use key`, `rotate key`, `issue certificate` và `revoke credential` khi nền tảng hỗ trợ.
+Applications should only read secrets needed for their operations. Do not grant list/read access to the entire secret store to a service that only needs one API key. Use separate permissions for `read secret`, `use key`, `rotate key`, `issue certificate`, and `revoke credential` when supported by the platform.
 
-Không đưa secret vào exception, metric, trace baggage hoặc debug endpoint. Không để admin endpoint trả toàn bộ environment variables hoặc secret configuration.
+Do not put secrets into exceptions, metrics, trace baggage, or debug endpoints. Do not let admin endpoints return all environment variables or secret configuration.
 
 ### 9.5. Rotation
 
-Rotation thay credential/key bằng phiên bản mới và chuyển consumer sang phiên bản đó. Quy trình nên có:
+Rotation replaces a credential/key with a new version and transitions consumers to that version. The procedure should include:
 
-1. Tạo phiên bản mới và lưu trong secret manager/KMS.
-2. Cấu hình verifier/consumer chấp nhận phiên bản mới; với signing key, publish public key/JWKS hoặc certificate chain trước khi signer chuyển đổi.
-3. Chuyển producer/client/workload sang key mới.
-4. Theo dõi usage và lỗi xác thực/decrypt.
-5. Ngừng chấp nhận key cũ sau thời gian overlap được xác định.
-6. Revoke/destroy key cũ theo policy và kiểm tra backup/dependency.
+1. Creating a new version and storing it in the secret manager/KMS.
+2. Configuring verifiers/consumers to accept the new version; for signing keys, publishing the public key/JWKS or certificate chain before the signer switches.
+3. Switching producers/clients/workloads to the new key.
+4. Monitoring usage and authentication/decryption errors.
+5. Stopping acceptance of the old key after a defined overlap period.
+6. Revoking/destroying the old key per policy and checking backups/dependencies.
 
-Không rotate một chiều mà chưa xác minh consumer đã nhận key mới. Với encryption key, cần giữ khả năng giải mã dữ liệu cũ trong giai đoạn migration; với signing key, verifier có thể cần giữ public key cũ để xác minh token đã phát hành trước đó đến khi chúng hết hạn.
+Do not rotate unilaterally without verifying consumers have received the new key. For encryption keys, retain the ability to decrypt older data during the migration window; for signing keys, verifiers may need to keep the old public key to verify previously issued tokens until they expire.
 
-### 9.6. Revocation và compromise
+### 9.6. Revocation and Compromise
 
-Khi credential bị lộ, ưu tiên vô hiệu hóa khả năng sử dụng và điều tra phạm vi. Revoke token/session/API key tại issuer/gateway/provider; rotate private/symmetric key; thu hồi certificate qua cơ chế CA/OCSP/CRL hoặc policy trust; kiểm tra service nào vẫn dùng bản cũ.
+When a credential is exposed, prioritize disabling its usage and investigating scope. Revoke tokens/sessions/API keys at the issuer/gateway/provider; rotate private/symmetric keys; revoke certificates via CA/OCSP/CRL or trust policy; check which services still use the old version.
 
-Đổi file ở một nơi không có nghĩa credential cũ đã mất hiệu lực ở mọi nơi. Cần kiểm tra cache, replica, backup, deployment secret, CI/CD variable, mobile app và third-party provider.
+Changing a file in one place does not mean the old credential is invalidated everywhere. Check caches, replicas, backups, deployment secrets, CI/CD variables, mobile apps, and third-party providers.
 
-### 9.7. Destruction và retention
+### 9.7. Destruction and Retention
 
-Khi key hết vòng đời, xóa hoặc vô hiệu hóa theo chính sách, bao gồm bản sao và backup theo khả năng. Với key mã hóa dữ liệu, destruction có thể làm dữ liệu không thể khôi phục; cần retention, legal hold, backup và recovery plan rõ trước khi xóa. Với certificate, lưu metadata/fingerprint và audit cần thiết ngay cả khi private key đã bị hủy.
+When a key reaches end-of-life, delete or disable it per policy, including copies and backups where feasible. For data-encryption keys, destruction can render data unrecoverable; establish clear retention, legal hold, backup, and recovery plans before deletion. For certificates, retain necessary metadata/fingerprints and audit records even after the private key is destroyed.
 
-## 10. Lưu trữ secret an toàn trong ứng dụng Java/Spring
+## 10. Storing Secrets Safely in Java/Spring Applications
 
-Không hardcode secret vào source hoặc cấu hình được commit. Ứng dụng nên nhận secret từ runtime secret provider và chỉ sử dụng trong component cần thiết.
+Do not hardcode secrets in source or committed configuration. Applications should receive secrets from a runtime secret provider and use them only in the required components.
 
-### 10.1. Ví dụ cấu hình bằng placeholder
+### 10.1. Placeholder Configuration Example
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 payments:
@@ -381,13 +381,13 @@ payments:
     api-key: ${PAYMENTS_API_KEY}
 ```
 
-`PAYMENTS_API_KEY` cần được inject từ secret manager hoặc runtime environment được bảo vệ. File cấu hình chỉ chứa tên placeholder; không commit giá trị thật. Với hệ thống lớn, có thể dùng Spring Cloud Vault, Kubernetes Secrets được mã hóa/CSI driver hoặc integration KMS/secret manager theo nền tảng.
+`PAYMENTS_API_KEY` must be injected from a secret manager or protected runtime environment. The configuration file only contains placeholder names; never commit real values. For larger systems, you can use Spring Cloud Vault, encrypted Kubernetes Secrets/CSI drivers, or platform-specific KMS/secret manager integrations.
 
-Không giả định environment variable tự động an toàn. Kiểm soát quyền đọc process/container, tránh in environment khi startup, không đưa secret vào crash report và bảo vệ deployment manifest/CI variable.
+Do not assume environment variables are automatically safe. Control process/container read permissions, avoid printing the environment on startup, keep secrets out of crash reports, and protect deployment manifests/CI variables.
 
-### 10.2. Không log header credential
+### 10.2. Do Not Log Credential Headers
 
-Ví dụ client gửi API key:
+Example client sending an API key:
 
 ```java
 HttpRequest request = HttpRequest.newBuilder(providerUri)
@@ -397,134 +397,134 @@ HttpRequest request = HttpRequest.newBuilder(providerUri)
     .build();
 ```
 
-HTTP client instrumentation, wire logging và exception handler phải được cấu hình để không ghi `X-API-Key`. Không bật debug logging toàn bộ request headers ở production. Nếu cần trace downstream, chỉ ghi provider name, operation, status category, duration và request ID opaque.
+HTTP client instrumentation, wire logging, and exception handlers must be configured not to log `X-API-Key`. Do not enable debug logging of all request headers in production. If downstream tracing is needed, log only provider name, operation, status category, duration, and an opaque request ID.
 
-### 10.3. Tách config binding khỏi việc in object
+### 10.3. Separate Config Binding from Object Printing
 
-`@ConfigurationProperties` giúp bind cấu hình có cấu trúc, nhưng không nên để `toString()` của properties object in secret. Dùng class không tự sinh `toString()` chứa field nhạy cảm, hoặc override/toString exclude credential. Tránh đưa properties object vào exception hoặc actuator diagnostic response.
+`@ConfigurationProperties` helps bind structured configuration, but you should not let the properties object's `toString()` print secrets. Use a class that does not auto-generate `toString()` containing sensitive fields, or override `toString` to exclude credentials. Avoid putting properties objects into exceptions or actuator diagnostic responses.
 
-### 10.4. Không tự quản lý private key bằng string nếu KMS có thể dùng
+### 10.4. Do Not Manage Private Keys as Strings When KMS Can Be Used
 
-Với signing/encryption key, ưu tiên KMS/HSM API để thực hiện operation mà ứng dụng không cần export private key. Nếu phải tải key vào process, bảo vệ memory, file permission, backup, dump và quyền truy cập runtime; hạn chế thời gian key tồn tại trong memory và không serialize object chứa key.
+For signing/encryption keys, prefer KMS/HSM APIs to perform operations without the application exporting the private key. If a key must be loaded into the process, protect memory, file permissions, backups, dumps, and runtime access; minimize how long the key remains in memory and do not serialize objects containing the key.
 
-## 11. Ví dụ: cùng một API request có thể dùng nhiều cơ chế
+## 11. Example: A Single API Request Can Use Multiple Mechanisms
 
-Giả sử một service nhận request cập nhật đơn hàng:
+Suppose a service receives an order update request:
 
-1. User đăng nhập qua OIDC và client nhận access token.
-2. API gateway/resource server xác minh access token: issuer, audience, expiry và scope.
-3. API kiểm tra user có quyền cập nhật order cụ thể và order thuộc tenant được phép.
-4. Order Service gọi Payment Service bằng workload identity hoặc mTLS.
-5. Payment Service xác minh service identity và permission cho operation `payment:authorize`.
-6. Payment Service dùng provider API key được lưu trong secret manager để gọi cổng thanh toán.
-7. Webhook provider trả về được xác minh bằng HMAC secret hoặc asymmetric public key theo contract.
-8. TLS certificate/private key bảo vệ identity và kênh HTTPS giữa các bên.
-9. Signing key của authorization server dùng để ký access token; resource server xác minh bằng public key/JWKS.
+1. The user logs in via OIDC and the client receives an access token.
+2. The API gateway/resource server verifies the access token: issuer, audience, expiry, and scope.
+3. The API checks whether the user is authorized to update the specific order and whether the order belongs to an allowed tenant.
+4. Order Service calls Payment Service using workload identity or mTLS.
+5. Payment Service verifies service identity and permission for the `payment:authorize` operation.
+6. Payment Service uses a provider API key stored in a secret manager to call the payment gateway.
+7. Returned provider webhooks are verified using an HMAC secret or asymmetric public key per contract.
+8. TLS certificates/private keys protect identity and the HTTPS channel between parties.
+9. The authorization server's signing key signs the access token; the resource server verifies it using the public key/JWKS.
 
-Mỗi credential giải quyết một ranh giới khác nhau. Không dùng provider API key để đại diện cho user cuối, không dùng TLS certificate để cấp quyền đọc order, và không dùng correlation ID làm token.
+Each credential addresses a different boundary. Do not use a provider API key to represent an end user, do not use a TLS certificate to grant order-read permissions, and do not use a correlation ID as a token.
 
-## 12. Kiểm thử và vận hành
+## 12. Testing and Operations
 
-Credential cần được kiểm thử theo lifecycle và failure mode, không chỉ kiểm tra ứng dụng khởi động thành công.
+Credentials must be tested for lifecycle and failure modes, not just verifying that the application starts successfully.
 
-### 12.1. Kiểm thử storage và access control
+### 12.1. Testing Storage and Access Control
 
-- Source repository và build artifact không chứa secret thật.
-- Workload A không thể đọc secret chỉ dành cho workload B.
-- Developer/test environment không đọc được production secret nếu không có grant riêng.
-- Secret manager audit log ghi nhận access, rotation và revoke.
-- Không có secret trong application log, gateway log, trace, exception hoặc actuator output.
-- Private key không được export nếu policy yêu cầu non-exportable.
+- Source repositories and build artifacts contain no real secrets.
+- Workload A cannot read secrets meant only for workload B.
+- Developer/test environments cannot read production secrets without an explicit grant.
+- Secret manager audit logs record access, rotation, and revocation.
+- No secrets appear in application logs, gateway logs, traces, exceptions, or actuator output.
+- Private keys cannot be exported if policy requires non-exportable keys.
 
-### 12.2. Kiểm thử token
+### 12.2. Testing Tokens
 
-- Token hết hạn, sai issuer hoặc sai audience bị từ chối.
-- ID token không được chấp nhận thay access token nếu contract không cho phép.
-- Scope thiếu hoặc sai resource bị từ chối.
-- Refresh token rotation/reuse detection hoạt động theo policy.
-- Token bị revoke không tiếp tục được chấp nhận ngoài cửa sổ đã định nghĩa.
-- JWT payload không chứa secret hoặc dữ liệu cần giữ bí mật khi dùng JWS.
+- Expired, wrong-issuer, or wrong-audience tokens are rejected.
+- ID tokens are not accepted in place of access tokens unless permitted by contract.
+- Missing scope or wrong resource is rejected.
+- Refresh token rotation/reuse detection operates according to policy.
+- Revoked tokens are no longer accepted beyond the defined window.
+- JWT payloads do not contain secrets or confidential data when using JWS.
 
-### 12.3. Kiểm thử API key
+### 12.3. Testing API Keys
 
-- Key sai, bị revoke hoặc hết hạn bị từ chối.
-- Key chỉ gọi được scope/operation đã cấp.
-- Quota và restriction theo key/client hoạt động.
-- Key mới và cũ overlap đúng thời hạn rotation.
-- Key cũ bị từ chối sau khi revoke.
-- Header/query/body không bị log chứa key.
+- Invalid, revoked, or expired keys are rejected.
+- Keys can only call granted scopes/operations.
+- Per-key/client quotas and restrictions function properly.
+- New and old keys overlap for the exact rotation window.
+- Old keys are rejected after revocation.
+- Headers/query/body containing keys are not logged.
 
-### 12.4. Kiểm thử cryptographic key
+### 12.4. Testing Cryptographic Keys
 
-- Key purpose và algorithm được kiểm tra; không chấp nhận algorithm downgrade.
-- Key rotation không làm mất khả năng giải mã dữ liệu cũ trong migration window.
-- Signing key mới được verifier nhận trước khi signer dùng nó.
-- Key cũ bị ngừng ký sau cutover và chỉ được giữ để verify/decrypt khi cần.
-- Nonce/IV và authentication tag được xử lý theo yêu cầu thuật toán.
-- Backup/recovery và destruction được thử nghiệm.
+- Key purpose and algorithm are checked; algorithm downgrades are rejected.
+- Key rotation does not lose the ability to decrypt older data during the migration window.
+- New signing keys are recognized by verifiers before the signer starts using them.
+- Old keys stop signing after cutover and are retained only for verify/decrypt when needed.
+- Nonces/IVs and authentication tags are handled according to algorithm requirements.
+- Backup/recovery and destruction are tested.
 
-### 12.5. Kiểm thử certificate và mTLS
+### 12.5. Testing Certificates and mTLS
 
-- Certificate chain không tin cậy bị từ chối.
-- Hostname/SAN mismatch bị từ chối.
-- Certificate hết hạn hoặc chưa có hiệu lực bị từ chối.
-- EKU/Key Usage sai mục đích bị từ chối.
-- Client certificate không được ánh xạ tới workload identity được cấp quyền bị từ chối.
-- Certificate renewal/rotation không gây downtime ngoài dự kiến.
-- Private key không nằm trong repository, image hoặc log.
+- Untrusted certificate chains are rejected.
+- Hostname/SAN mismatches are rejected.
+- Expired or not-yet-valid certificates are rejected.
+- Wrong-purpose EKU/Key Usage is rejected.
+- Client certificates not mapped to an authorized workload identity are rejected.
+- Certificate renewal/rotation causes no unexpected downtime.
+- Private keys are not stored in repositories, images, or logs.
 
-### 12.6. Ma trận so sánh kiểm thử
+### 12.6. Testing Comparison Matrix
 
-| Vật thể | Trường hợp lỗi | Kết quả mong đợi |
+| Artifact | Failure Case | Expected Outcome |
 |---|---|---|
-| Secret | Workload không có quyền đọc | Secret manager từ chối và ghi audit |
-| Access token | Sai audience hoặc hết hạn | Resource server từ chối |
-| Refresh token | Dùng lại token đã rotate | Phát hiện reuse và áp dụng revoke policy |
-| API key | Key bị revoke | API gateway/service từ chối |
-| Symmetric key | Key version không còn được phép encrypt | Không tạo ciphertext mới bằng key cũ |
-| Signing key | Signature không hợp lệ | Token/webhook bị từ chối |
-| Certificate | SAN/chain/expiry không hợp lệ | TLS/mTLS handshake bị từ chối |
-| Private key | File permission/identity sai | Workload không thể truy cập hoặc dùng key |
+| Secret | Workload lacks read permission | Secret manager denies and writes audit |
+| Access token | Wrong audience or expired | Resource server rejects |
+| Refresh token | Reusing an already-rotated token | Reuse detected and revocation policy applied |
+| API key | Revoked key | API gateway/service rejects |
+| Symmetric key | Key version no longer allowed for encryption | No new ciphertext created using old key |
+| Signing key | Invalid signature | Token/webhook rejected |
+| Certificate | Invalid SAN/chain/expiry | TLS/mTLS handshake rejected |
+| Private key | Incorrect file permission/identity | Workload cannot access or use key |
 
-## 13. Lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Gọi mọi credential là API key | Không rõ semantics và cách xác minh | Phân loại theo purpose và protocol |
-| Dùng API key làm encryption/signing key | Sai mục đích, thiếu key lifecycle | Cấp cryptographic key riêng |
-| Dùng ID token để gọi resource API | Nhầm token profile và audience | Dùng access token đúng resource server |
-| Nghĩ JWT đã được mã hóa | Claims có thể đọc được | Không đặt secret trong JWS payload; dùng JWE khi thực sự cần |
-| Tin token chỉ vì chữ ký đúng | Sai issuer/audience/expiry/scope vẫn có thể lọt | Validate đầy đủ profile và authorization |
-| Lưu bearer token trong log | Token bị replay | Redaction, revoke và rotation khi lộ |
-| Nhúng API key trong frontend/mobile | Key có thể bị trích xuất | Public-client flow và token ngắn hạn |
-| Certificate bị coi là private key | Không hiểu đúng trust model | Bảo vệ private key; xác minh certificate chain/identity |
-| Chấp nhận mọi certificate nội bộ | Workload giả mạo có thể được tin | Trust domain, SAN mapping và authorization |
-| Dùng một key cho nhiều mục đích | Tăng blast radius khi compromise | Key separation và domain separation |
-| Rotation nhưng không revoke bản cũ | Credential cũ tiếp tục hoạt động | Verify usage và revoke ở mọi verifier/provider |
-| Commit secret vào repository | Secret tồn tại trong history/artifact | Secret manager, scan và rotate credential đã lộ |
-| Nghĩ KMS thay authorization API | Key operation có thể bị lạm dụng | IAM cho key use và API authorization độc lập |
+| Calling every credential an API key | Unclear semantics and verification method | Classify by purpose and protocol |
+| Using an API key as an encryption/signing key | Wrong purpose, lacks key lifecycle | Provision a separate cryptographic key |
+| Using an ID token to call resource APIs | Confuses token profile and audience | Use an access token for the specific resource server |
+| Assuming JWTs are encrypted | Claims can be read | Never put secrets in JWS payloads; use JWE when truly needed |
+| Trusting a token solely because the signature is valid | Wrong issuer/audience/expiry/scope can slip through | Validate full profile and authorization |
+| Logging bearer tokens | Tokens can be replayed | Redaction, revocation, and rotation upon exposure |
+| Embedding API keys in frontend/mobile | Keys can be extracted | Public-client flows and short-lived tokens |
+| Treating certificates as private keys | Misunderstands trust model | Protect private keys; verify certificate chain/identity |
+| Accepting all internal certificates | Spoofed workloads may be trusted | Trust domain, SAN mapping, and authorization |
+| Using one key for multiple purposes | Increases blast radius on compromise | Key separation and domain separation |
+| Rotating without revoking the old version | Old credentials keep working | Verify usage and revoke at every verifier/provider |
+| Committing secrets to repositories | Secrets persist in history/artifacts | Secret manager, scanning, and rotating exposed credentials |
+| Thinking KMS replaces API authorization | Key operations can be abused | Separate IAM for key usage and API authorization |
 
-## 14. Checklist review trước khi phát hành
+## 14. Pre-Release Review Checklist
 
-- [ ] Mỗi credential được phân loại rõ: secret, token, API key, cryptographic key hay certificate.
-- [ ] Purpose, owner, consumer, environment, scope và expiry được ghi nhận.
-- [ ] Secret không nằm trong source code, image, artifact, log, URL hoặc ticket.
-- [ ] Secret manager/KMS/HSM có access control, audit và rotation policy.
-- [ ] Workload chỉ đọc/use credential cần thiết theo least privilege.
-- [ ] Access token được kiểm tra issuer, audience, expiry, token type và scope.
-- [ ] Refresh token có rotation/reuse detection/revocation phù hợp.
-- [ ] ID token không bị nhầm với access token.
-- [ ] API key đại diện đúng client/integration, có scope/quota/owner và revoke độc lập.
-- [ ] API key không bị nhầm với cryptographic key.
-- [ ] Signing, encryption và MAC key có purpose riêng và algorithm được cho phép.
-- [ ] Private/symmetric key được bảo vệ; public key/certificate được xác minh nguồn gốc.
-- [ ] JWT ký không bị coi là JWT mã hóa; claims không chứa secret.
-- [ ] Certificate chain, SAN, expiry, EKU, revocation và trust anchor được kiểm tra.
-- [ ] mTLS identity được ánh xạ tới principal và authorization policy.
-- [ ] Rotation có overlap, cutover, kiểm tra consumer và revoke key cũ.
-- [ ] Incident runbook có bước revoke/rotate và rà soát mọi bản sao credential.
-- [ ] Có test cho sai audience, token reuse, API key revoke, key rotation và certificate failure.
+- [ ] Every credential is clearly classified: secret, token, API key, cryptographic key, or certificate.
+- [ ] Purpose, owner, consumer, environment, scope, and expiry are documented.
+- [ ] Secrets are absent from source code, images, artifacts, logs, URLs, and tickets.
+- [ ] Secret manager/KMS/HSM has access control, auditing, and rotation policies.
+- [ ] Workloads only read/use needed credentials under least privilege.
+- [ ] Access tokens are verified for issuer, audience, expiry, token type, and scope.
+- [ ] Refresh tokens have appropriate rotation/reuse detection/revocation.
+- [ ] ID tokens are not confused with access tokens.
+- [ ] API keys represent the right client/integration, have scope/quota/owner, and revoke independently.
+- [ ] API keys are not confused with cryptographic keys.
+- [ ] Signing, encryption, and MAC keys have dedicated purposes and allowed algorithms.
+- [ ] Private/symmetric keys are protected; public keys/certificates have verified origin.
+- [ ] Signed JWTs are not treated as encrypted JWTs; claims contain no secrets.
+- [ ] Certificate chain, SAN, expiry, EKU, revocation, and trust anchors are verified.
+- [ ] mTLS identities are mapped to principals and authorization policies.
+- [ ] Rotation includes overlap, cutover, consumer checks, and revocation of old keys.
+- [ ] Incident runbooks include revocation/rotation and review of all credential copies.
+- [ ] Tests cover wrong audience, token reuse, API key revocation, key rotation, and certificate failures.
 
-## Kết luận
+## Conclusion
 
-Secret là phân loại dữ liệu cần bảo vệ; token là giá trị đại diện cho quyền hoặc phiên; API key thường nhận diện integration; cryptographic key là vật liệu để mã hóa, ký hoặc xác thực thông điệp; certificate ràng buộc public key với identity qua chữ ký của CA. Hãy chọn đúng cơ chế cho từng trust boundary, kiểm tra token/certificate theo đầy đủ semantics, tách key theo purpose và quản lý lifecycle từ tạo đến revoke. Với API, credential hợp lệ chỉ mở đầu cho quyết định bảo mật: authentication xác minh principal, còn authorization vẫn phải kiểm tra action, object, tenant và field trên từng request.
+A secret is a classification of data requiring protection; a token is a value representing permissions or a session; an API key typically identifies an integration; a cryptographic key is material for encrypting, signing, or authenticating messages; a certificate binds a public key to an identity via a CA signature. Choose the right mechanism for each trust boundary, validate tokens/certificates with full semantics, separate keys by purpose, and manage the lifecycle from creation to revocation. For APIs, a valid credential is only the beginning of a security decision: authentication verifies the principal, while authorization must still enforce action, object, tenant, and field checks on every request.

@@ -1,183 +1,183 @@
-# Workflow timeout — Giới hạn thời gian của quy trình nghiệp vụ
+# Workflow timeout — Time limits of business workflows
 
-## 1. Timeout là một phần của quy tắc nghiệp vụ
+## 1. Timeout is part of business rules
 
-**Workflow timeout** xác định một quy trình, một bước hoặc một quyền thực hiện hành động còn hiệu lực đến khi nào, và hệ thống phải làm gì khi giới hạn đó bị vượt qua. Đây là điều kiện được backend kiểm soát, không chỉ là đồng hồ đếm ngược trên giao diện.
+**Workflow timeout** defines how long a workflow, a step, or an authority to perform an action remains valid, and what the system must do when that limit is exceeded. This is a backend-enforced condition, not merely a countdown timer on the UI.
 
-Trong chương **Workflow Security** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, timeout giúp ngăn việc lợi dụng phê duyệt cũ, giữ giá hoặc tài nguyên quá lâu, tiếp tục quy trình đã hết hạn và gửi lại yêu cầu để tạo thêm tác dụng nghiệp vụ. Nó phải phối hợp với business invariants, state machine, quyền theo đối tượng, transaction và idempotency.
+In the **Workflow Security** chapter of the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module, timeouts help prevent exploiting stale approvals, holding prices or resources for too long, continuing expired workflows, and resending requests to create additional business effects. It must work in concert with business invariants, state machines, object-level authorization, transactions, and idempotency.
 
-Ví dụ xuyên suốt là đề nghị mua hàng chờ phê duyệt:
+The running example is a purchase requisition awaiting approval:
 
-- Một lượt workflow chỉ được phê duyệt trong tối đa 30 phút kể từ lúc gửi duyệt.
-- Bước phê duyệt hiện tại có thể có thời hạn ngắn hơn thời hạn toàn workflow.
-- Người phê duyệt phải có quyền trên đúng đề nghị, đúng tenant và không được tự phê duyệt đề nghị của mình.
-- Giá, tổng tiền và phiên bản tài liệu được duyệt phải do server xác định.
-- Hết hạn thì không được phê duyệt mới; nếu có giữ tài nguyên, hệ thống phải thu hồi theo chính sách.
-- Muốn thực hiện lại sau khi hết hạn phải tạo lượt workflow mới và kiểm tra lại các điều kiện, thay vì hồi sinh lượt cũ bằng cách sửa timestamp.
+- A workflow run may only be approved within at most 30 minutes from submission for approval.
+- The current approval step may have a shorter deadline than the overall workflow limit.
+- The approver must have permission on the exact requisition and exact tenant, and must not self-approve their own requisition.
+- Price, total amount, and approved document version must be determined by the server.
+- Once expired, no new approval is allowed; if resources are held, the system must reclaim them per policy.
+- To execute again after expiration, a new workflow run must be created and conditions re-checked, rather than reviving the old run by editing timestamps.
 
-Một lỗ hổng thường gặp là backend chỉ kiểm tra `state == PENDING_APPROVAL`. Job dọn dẹp chạy mỗi phút, nên một workflow đã quá hạn nhưng chưa được job đổi sang `EXPIRED` vẫn được duyệt. Khi đó lịch chạy job đã vô tình trở thành ranh giới bảo mật.
+A common vulnerability occurs when the backend only checks `state == PENDING_APPROVAL`. A cleanup job runs every minute, so an overdue workflow that the job has not yet transitioned to `EXPIRED` still gets approved. The job schedule then accidentally becomes the security boundary.
 
-Mục tiêu của bài là thiết kế deadline có nguồn tin cậy, đặt kiểm tra thời gian đúng điểm ra quyết định, xử lý cuộc đua giữa phê duyệt và hết hạn, đồng thời không đánh đồng timeout với việc hoàn tác tác dụng đã xảy ra.
+The goal of this lesson is to design deadlines with a trusted source, place time checks at the exact decision point, handle races between approval and expiration, and avoid conflating timeout with undoing effects that already occurred.
 
-## 2. Phân biệt các loại timeout
+## 2. Distinguish timeout types
 
-| Loại giới hạn | Câu hỏi nó trả lời | Không tự bảo đảm điều gì? |
+| Limit type | Question it answers | What does it not guarantee by itself? |
 | --- | --- | --- |
-| HTTP/request timeout | Một bên chờ phản hồi bao lâu? | Server đã dừng xử lý hoặc transaction đã rollback |
-| Session timeout | Phiên đăng nhập còn hiệu lực không? | Workflow hoặc quyền phê duyệt cụ thể còn hiệu lực |
-| Credential/challenge timeout | Link, mã xác nhận hoặc bằng chứng ủy quyền còn dùng được không? | Đối tượng vẫn ở đúng bước và chưa bị thay đổi |
-| Step timeout | Một bước được chờ hoặc xử lý trong bao lâu? | Toàn quy trình chưa vượt giới hạn tổng |
-| Absolute workflow timeout | Một lượt workflow tồn tại tối đa bao lâu? | Tài nguyên bên ngoài đã được thu hồi ngay lập tức |
-| Inactivity timeout | Đã quá lâu không có hoạt động được chính sách công nhận chưa? | Người dùng không thể giữ sống mãi nếu mọi request đều làm mới hạn |
-| Worker lease/heartbeat timeout | Worker có còn quyền thực thi hoặc còn báo tiến độ không? | Worker cũ đã chết và không thể tiếp tục ghi dữ liệu |
-| TTL của dữ liệu lưu trữ | Bản ghi được giữ hoặc đủ điều kiện bị xóa đến bao giờ? | Hành động nghiệp vụ sẽ bị chặn đúng thời điểm deadline |
+| HTTP/request timeout | How long does one party wait for a response? | That the server stopped processing or the transaction rolled back |
+| Session timeout | Is the login session still valid? | That the workflow or specific approval authority is still valid |
+| Credential/challenge timeout | Can the link, confirmation code, or authorization evidence still be used? | That the object is still at the right step and unchanged |
+| Step timeout | How long can a step wait or execute? | That the overall workflow has not exceeded the total limit |
+| Absolute workflow timeout | What is the maximum lifetime of a workflow run? | That external resources have already been reclaimed immediately |
+| Inactivity timeout | Has too much time passed without policy-recognized activity? | That users cannot keep it alive forever if every request refreshes the limit |
+| Worker lease/heartbeat timeout | Does the worker still hold execution rights or report progress? | That the old worker died and can no longer write data |
+| Storage TTL | How long is a record retained or eligible for deletion? | That business actions will be blocked at the exact deadline |
 
-Ví dụ, client timeout sau 5 giây trong khi backend đã phê duyệt và commit. Client không được suy ra đơn chưa duyệt rồi tạo yêu cầu mới với key khác. Ngược lại, một phiên đăng nhập kéo dài nhiều giờ không được làm thời hạn phê duyệt 30 phút tự kéo dài theo.
+For example, a client times out after 5 seconds while the backend already approved and committed. The client must not infer the request is unapproved and create a new request with another key. Conversely, a multi-hour login session must not automatically extend a 30-minute approval window.
 
-Giới hạn thời gian của bằng chứng ủy quyền là một lớp bảo vệ hữu ích. OWASP khuyến nghị cửa sổ ủy quyền có giới hạn và kiểm tra quyền thực hiện gắn với bước thực thi giao dịch. Tuy nhiên, thời hạn cụ thể phải phù hợp nghiệp vụ, không có một con số đúng cho mọi workflow. [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+Time-limiting authorization evidence is a useful defense layer. OWASP recommends bounded authorization windows and enforcing execution permission bound to the transaction execution step. However, specific durations must fit the business domain; there is no single right number for every workflow. [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-## 3. Định nghĩa deadline trước khi viết code
+## 3. Define deadlines before writing code
 
-### 3.1. Chọn mốc bắt đầu và giới hạn áp dụng
+### 3.1. Choosing start milestones and applicable limits
 
-Với một workflow có nhiều giới hạn, deadline hiệu lực cho một hành động có thể là:
+For a workflow with multiple limits, the effective deadline for an action can be:
 
 ```text
 effective_deadline = min(
     workflow_expires_at,
     step_expires_at,
-    authorization_expires_at nếu hành động cần bằng chứng ủy quyền
+    authorization_expires_at if the action requires authorization evidence
 )
 ```
 
-Không phải mọi hành động đều có cùng deadline. Ví dụ link xác nhận có thể hết hạn trước workflow; người dùng được xin link mới nếu policy cho phép, nhưng việc cấp link không được tự gia hạn workflow.
+Not every action has the same deadline. For example, a confirmation link may expire before the workflow; the user may request a new link if policy permits, but issuing the link must not automatically extend the workflow.
 
-Cần xác định rõ:
+Clarify:
 
-1. Đồng hồ toàn workflow bắt đầu khi tạo nháp hay khi gửi duyệt?
-2. Đồng hồ bước bắt đầu khi vào bước, khi phân công hay khi người duyệt mở màn hình?
-3. Retry, đăng nhập lại và heartbeat có được thay đổi deadline không?
-4. Timeout chỉ chặn một action, kết thúc một bước hay kết thúc cả lượt workflow?
-5. Có được gia hạn không, ai được gia hạn và có giới hạn tổng hay không?
-6. Sau timeout cần thu hồi những tài nguyên hoặc bằng chứng ủy quyền nào?
+1. Does the overall workflow clock start at draft creation or at submission for approval?
+2. Does the step clock start upon entering the step, upon assignment, or when the approver opens the screen?
+3. May retries, re-logins, and heartbeats alter the deadline?
+4. Does timeout block only one action, end one step, or end the entire workflow run?
+5. Are extensions allowed, who may extend, and is there a total cap?
+6. After timeout, which resources or authorization evidence must be revoked?
 
-Trong ví dụ của bài, toàn workflow bắt đầu lúc gửi duyệt. Backend lưu deadline tuyệt đối tại lúc đó. Mở trang, kiểm tra trạng thái và gửi lại request không làm mới deadline.
+In this lesson's example, the overall workflow starts at submission for approval. The backend persists the absolute deadline at that moment. Opening the page, checking status, and resending requests do not refresh the deadline.
 
-### 3.2. Quy ước chính xác tại thời điểm biên
+### 3.2. Exact convention at boundary timestamps
 
-Dùng khoảng hiệu lực nửa mở:
+Use a half-open validity interval:
 
 ```text
-Được chấp nhận về mặt thời gian khi: decision_at < effective_deadline
-Đã hết hạn khi:                     decision_at >= effective_deadline
+Accepted with respect to time when: decision_at < effective_deadline
+Already expired when:               decision_at >= effective_deadline
 ```
 
-Ví dụ deadline là `2026-11-22T03:30:00Z`:
+For example, if the deadline is `2026-11-22T03:30:00Z`:
 
-| Thời điểm quyết định | Kết quả kiểm tra thời gian |
+| Decision time | Time check result |
 | --- | --- |
-| `03:29:59.999999Z` | Chưa hết hạn, nếu độ chính xác lưu trữ biểu diễn được mốc này |
-| `03:30:00.000000Z` | Đã hết hạn |
-| `03:30:00.000001Z` | Đã hết hạn |
+| `03:29:59.999999Z` | Not yet expired, if storage precision represents this timestamp |
+| `03:30:00.000000Z` | Already expired |
+| `03:30:00.000001Z` | Already expired |
 
-Thống nhất độ chính xác của timestamp giữa Java, driver và database. Tránh một bên làm tròn theo giây, bên khác so sánh theo microsecond rồi cho kết quả khác nhau tại biên.
+Align timestamp precision across Java, driver, and database. Avoid one side rounding to seconds while another compares at microsecond precision and yields different results at the boundary.
 
-### 3.3. “Trước hạn” được đo ở đâu?
+### 3.3. Where is "before deadline" measured?
 
-Các chính sách sau khác nhau:
+The following policies differ:
 
-- Request đến API trước hạn.
-- Server giành được quyền xử lý và quyết định hành động trước hạn.
-- Transaction phải commit trước hạn.
-- Một tác dụng bên ngoài phải hoàn tất trước hạn.
+- Request arrives at the API before the deadline.
+- The server acquires processing rights and decides the action before the deadline.
+- The transaction must commit before the deadline.
+- An external effect must complete before the deadline.
 
-Bài này chọn chính sách thứ hai: **server lấy thời điểm quyết định từ database sau khi đã khóa dữ liệu cần thiết, kiểm tra quyền và các điều kiện nghiệp vụ, ngay trước khi ghi chuyển trạng thái**. Thời điểm đó được lưu cùng kết quả. Nếu transaction rollback thì không có phê duyệt thành công.
+This lesson chooses the second policy: **the server fetches the decision timestamp from the database after locking the required data, checking permissions, and checking business conditions, immediately before writing the state transition**. That timestamp is stored alongside the outcome. If the transaction rolls back, no successful approval exists.
 
-Một request vào hàng đợi trước hạn nhưng chỉ giành được khóa sau hạn sẽ bị từ chối. Client tự gửi `requested_at` trước hạn không làm thay đổi kết quả.
+A request entering a queue before the deadline that only acquires the lock after the deadline will be rejected. A client self-sending `requested_at` before the deadline does not alter the outcome.
 
-Transaction có thể commit sau deadline dù quyết định hợp lệ được đưa ra trước deadline. Điều này phù hợp chính sách đã chọn. Nếu nghiệp vụ yêu cầu commit hoặc tác dụng bên ngoài hoàn tất trước hạn, phải thiết kế cơ chế đáp ứng yêu cầu đó; một phép kiểm tra thời gian trước `COMMIT` không tự chứng minh thời điểm commit thực tế.
+A transaction may commit after the deadline even if a valid decision was made before the deadline. This aligns with the chosen policy. If the domain requires commit or external effect completion before the deadline, a mechanism meeting that requirement must be designed; a time check before `COMMIT` does not itself prove the actual commit time.
 
-## 4. Mô hình trạng thái và các invariant
+## 4. State model and invariants
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING_APPROVAL: SUBMIT
-    PENDING_APPROVAL --> APPROVED: APPROVE trước deadline
-    PENDING_APPROVAL --> EXPIRED: deadline đã tới
-    PENDING_APPROVAL --> CANCELLED: CANCEL hợp lệ
+    PENDING_APPROVAL --> APPROVED: APPROVE before deadline
+    PENDING_APPROVAL --> EXPIRED: deadline reached
+    PENDING_APPROVAL --> CANCELLED: Valid CANCEL
     APPROVED --> [*]
     EXPIRED --> [*]
     CANCELLED --> [*]
 ```
 
-Đây là mô hình một bước được đơn giản hóa. `EXPIRED`, `APPROVED` và `CANCELLED` là trạng thái kết thúc của lượt workflow này. Quy trình xử lý tiếp theo có thể được mô hình hóa riêng.
+This is a simplified single-step model. `EXPIRED`, `APPROVED`, and `CANCELLED` are terminal states of this workflow run. Downstream processing workflows can be modeled separately.
 
-Những invariant chính:
+Main invariants:
 
 ```text
-APPROVE được commit
-    => nguồn là PENDING_APPROVAL
-    AND có quyền trên đúng đối tượng
-    AND dữ liệu được duyệt đúng phiên bản
+Committed APPROVE
+    => source is PENDING_APPROVAL
+    AND authorized on the exact object
+    AND approved data is the exact revision
     AND decision_at < effective_deadline.
 
-PENDING_APPROVAL và đã đến deadline
-    => không chấp nhận APPROVE mới,
-       dù state lưu trong database chưa kịp đổi thành EXPIRED.
+PENDING_APPROVAL and deadline reached
+    => do not accept new APPROVE,
+       even if the stored database state has not yet updated to EXPIRED.
 
 EXPIRED
-    => không quay lại PENDING_APPROVAL trong cùng lượt bằng thao tác thông thường.
+    => does not return to PENDING_APPROVAL in the same run via normal operations.
 
-Retry cùng một thao tác đã hoàn tất
-    => không tạo thêm chuyển trạng thái hoặc tác dụng phụ.
+Retry of the same completed operation
+    => does not create additional state transitions or side effects.
 ```
 
-### 4.1. Hết hiệu lực logic và cập nhật trạng thái là hai việc
+### 4.1. Logical expiration and state update are two separate things
 
-Ở thời điểm deadline, điều kiện thời gian làm workflow mất khả năng được phê duyệt ngay về mặt logic. Job có thể đổi state thành `EXPIRED` muộn hơn vài giây. Hệ thống vẫn an toàn nếu mọi đường chấp nhận hành động đều kiểm tra deadline hiện có thẩm quyền.
+At the deadline, the time condition logically strips the workflow of its eligibility for approval immediately. A job may flip the state to `EXPIRED` a few seconds later. The system stays safe if every action-accepting path checks the authoritative current deadline.
 
-Có thể nhìn thiết kế theo hai yêu cầu:
+The design can be viewed through two requirements:
 
-- **An toàn:** không hành động mới nào được chấp nhận sau hạn theo chính sách đã định nghĩa.
-- **Tiến triển:** workflow quá hạn cuối cùng được ghi nhận hết hạn, thu hồi tài nguyên và gửi thông báo cần thiết.
+- **Safety:** no new action is accepted after the deadline under defined policy.
+- **Liveness:** overdue workflows are eventually recorded as expired, resources reclaimed, and necessary notifications sent.
 
-Deadline guard ở đường thực thi bảo vệ yêu cầu đầu. Scheduler, xử lý khi có truy cập và cơ chế phục hồi bảo vệ yêu cầu sau. Chỉ có một trong hai là chưa đủ.
+The deadline guard on the execution path protects the first requirement. Schedulers, on-access handling, and recovery mechanisms protect the second. Having only one of the two is insufficient.
 
-### 4.2. Không xóa bản ghi ngay để biểu diễn timeout
+### 4.2. Do not immediately delete records to represent timeout
 
-Nếu xóa workflow ngay khi hết hạn, callback đến muộn có thể bị hiểu là một yêu cầu mới hoặc không còn dữ liệu để đối soát. Giữ trạng thái kết thúc trong khoảng thời gian phù hợp với retry, điều tra và nghĩa vụ lưu trữ. Chính sách hết hiệu lực nghiệp vụ và chính sách xóa dữ liệu phải được thiết kế riêng.
+If workflows are deleted immediately upon expiration, late callbacks may be misinterpreted as new requests or lack data for reconciliation. Retain terminal states for a duration matching retry, investigation, and retention obligations. Business expiration policy and data deletion policy must be designed separately.
 
-## 5. Những cách lạm dụng timeout thường gặp
+## 5. Common ways timeouts are abused
 
-| Cách lạm dụng | Thiết kế yếu | Hướng phòng vệ |
+| Abuse method | Weak design | Defensive direction |
 | --- | --- | --- |
-| Tắt JavaScript hoặc sửa đồng hồ máy | Chỉ có đồng hồ đếm ngược ở frontend | Server kiểm tra deadline bằng nguồn thời gian tin cậy |
-| Gửi `expires_at` xa hơn trong body | Mass assignment vào entity workflow | Deadline là trường do server quản lý |
-| Mở trang hoặc gọi API liên tục | Mọi request đều làm mới inactivity timeout | Chỉ hoạt động có ý nghĩa được làm mới; vẫn có giới hạn tuyệt đối |
-| Gửi trước hạn rồi cố làm request chờ khóa | Kiểm tra ở đầu request bằng timestamp cũ | Kiểm tra tại điểm quyết định sau khi lấy khóa |
-| Chờ job dọn dẹp chậm rồi gọi phê duyệt | Chỉ kiểm tra state đã đổi sang `EXPIRED` chưa | Kiểm tra deadline ở mọi đường chuyển trạng thái được bảo vệ |
-| Dùng link cũ sau khi gửi duyệt lại | Token chỉ gắn với ID đơn | Gắn token với lượt workflow, action và phiên bản/ngữ cảnh phù hợp |
-| Gửi callback cũ sau khi worker khác tiếp quản | Không kiểm tra attempt hoặc quyền ghi hiện tại | Xác minh nguồn callback và dùng attempt/fencing token |
-| Timeout rồi gửi lại để trừ tiền hoặc giữ tài nguyên lần nữa | Retry không có idempotency | Lưu kết quả thao tác và khử trùng ở từng nơi tạo tác dụng phụ |
-| Tạo nhiều workflow để chiếm giữ tài nguyên | Chỉ giới hạn thời gian từng workflow | Giới hạn số lượng, quota và ngân sách tài nguyên theo chủ thể/tenant |
+| Disabling JavaScript or altering local machine clock | Countdown timer only on frontend | Server enforces deadline using a trusted time source |
+| Sending a later `expires_at` in body | Mass assignment into workflow entity | Deadline is a server-managed field |
+| Opening page or calling API continuously | Every request refreshes inactivity timeout | Only meaningful activities refresh; still enforce an absolute cap |
+| Sending before deadline then stalling request for locks | Checking at start of request with stale timestamp | Check at decision point after acquiring locks |
+| Waiting for slow cleanup job then calling approve | Only checking whether state flipped to `EXPIRED` | Check deadline on every protected state-transition path |
+| Using old link after resubmitting for approval | Token bound only to order ID | Bind token to workflow run, action, and relevant version/context |
+| Sending old callback after another worker took over | Not checking attempt or current write authority | Verify callback source and use attempt/fencing token |
+| Timing out then resending to charge or hold resources again | Retry without idempotency | Persist operation result and deduplicate at every side-effect boundary |
+| Creating many workflows to hoard resources | Limiting time per workflow only | Enforce count limits, quotas, and resource budgets per actor/tenant |
 
-Một timeout ngắn làm giảm cửa sổ lạm dụng nhưng không thay thế phân quyền. Người không có quyền không được phê duyệt chỉ vì gửi trước deadline. Tương tự, một link có chữ ký còn hạn không tự chứng minh đơn chưa bị hủy hoặc chưa được duyệt.
+A short timeout shrinks the abuse window but does not replace authorization. Unauthorized actors must not approve just because they submit before the deadline. Likewise, an unexpired signed link does not itself prove the order has not been cancelled or already approved.
 
-## 6. Nguồn thời gian và mô hình dữ liệu
+## 6. Time source and data model
 
-### 6.1. Dùng một nguồn có thẩm quyền cho quyết định
+### 6.1. Use one authoritative source for decisions
 
-Trong mô hình một database quan hệ, có thể chọn đồng hồ database làm nguồn so sánh deadline. Các node ứng dụng cùng sử dụng nguồn này khi quyết định trên dữ liệu do database quản lý.
+In a single relational database model, the database clock can be chosen as the deadline comparison source. Application nodes all use this source when deciding on database-managed data.
 
-Không lấy thời gian quyết định từ client, payload webhook hoặc đồng hồ đếm ngược trên trình duyệt. Timestamp do bên ngoài ký có thể là dữ kiện cần xác minh, nhưng việc có dùng nó để quyết định sự kiện xảy ra trước hạn hay không là một chính sách riêng.
+Do not take decision time from the client, webhook payload, or browser countdown timer. An externally signed timestamp may be a fact to verify, but whether it determines an event occurred before the deadline is a separate policy.
 
-Trong PostgreSQL, `CURRENT_TIMESTAMP` và `now()` phản ánh thời điểm bắt đầu transaction. Nếu transaction bắt đầu trước hạn rồi chờ khóa đến sau hạn, giá trị đó vẫn có thể nằm trước deadline. `clock_timestamp()` phản ánh thời gian tại lúc gọi; trong thiết kế này, gọi nó sau khi đã giành được khóa cần thiết. [Tài liệu PostgreSQL về thời gian hiện tại](https://www.postgresql.org/docs/current/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT).
+In PostgreSQL, `CURRENT_TIMESTAMP` and `now()` reflect transaction start time. If a transaction starts before the deadline and waits on locks until after the deadline, that value can still lie before the deadline. `clock_timestamp()` reflects the time when called; in this design, call it after acquiring necessary locks. [PostgreSQL documentation on current date/time](https://www.postgresql.org/docs/current/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT).
 
-Một nguồn thời gian chung không tự loại bỏ việc đồng hồ bị điều chỉnh hoặc chuyển primary sang máy lệch giờ. Cần đồng bộ, giám sát độ lệch và có chính sách xử lý bất thường. Với cửa sổ thời gian rất nhạy cảm, phải xác định mức sai số chấp nhận được. Không tự thêm “grace period” ở từng service, vì nó làm deadline thực tế khác chính sách.
+A single shared time source does not eliminate clock adjustments or primary failover to a host with clock skew. Synchronize clocks, monitor drift, and define anomaly handling policies. For highly sensitive time windows, specify acceptable clock skew bounds. Do not silently add a "grace period" in individual services, as it makes effective deadlines diverge from policy.
 
-Đồng hồ đơn điệu trong một tiến trình hữu ích để đo khoảng thời gian xử lý cục bộ. Nó không thay thế trực tiếp timestamp tuyệt đối cần lưu bền vững và so sánh qua restart hoặc qua nhiều máy.
+A monotonic clock inside a process is useful for measuring local processing durations. It does not directly replace absolute timestamps that must be persisted and compared across restarts or across machines.
 
-### 6.2. Schema minh họa
+### 6.2. Illustrative schema
 
 ```sql
 CREATE TABLE approval_workflow (
@@ -218,32 +218,32 @@ CREATE TABLE approval_workflow (
 );
 ```
 
-Mỗi `id` đại diện một lượt workflow. Lượt mới có ID mới, ngay cả khi cùng `document_id`. `document_version` gắn quyết định với dữ liệu đề nghị cụ thể; chỉnh sửa giá hoặc dữ liệu quan trọng phải làm lượt phê duyệt cũ không còn sử dụng được theo policy.
+Each `id` represents one workflow run. A new run gets a new ID, even for the same `document_id`. `document_version` binds the decision to specific requisition data; editing prices or critical data must render old approval runs unusable per policy.
 
-Schema trên minh họa trường hợp không có thêm challenge. Nếu hành động cần challenge hết hạn sớm hơn, deadline hiệu lực còn phải xét challenge ở đường thực thi. Không để `NULL` vô tình có nghĩa “vô thời hạn” khi nghiệp vụ bắt buộc có deadline.
+The schema above illustrates the case without an extra challenge. If an action requires an earlier-expiring challenge, the effective deadline must also account for the challenge on the execution path. Do not let `NULL` accidentally mean "no expiration" when business rules mandate a deadline.
 
-Các constraint hỗ trợ bảo vệ hình dạng dữ liệu và quan hệ giữa thời điểm đã lưu với deadline. Chúng không chứng minh `decision_at` do nguồn tin cậy sinh ra, không thay thế kiểm tra quyền và không ngăn tài khoản database có quyền quá rộng giả mạo dữ liệu. Backend phải kiểm soát trường nào client được phép gửi.
+Constraints help protect data shape and relationships between stored timestamps and deadlines. They do not prove `decision_at` came from a trusted source, do not replace authorization checks, and do not stop an overly privileged database account from forging data. The backend must control which fields clients are permitted to send.
 
-## 7. Phê duyệt và hết hạn phải tranh chấp cùng dữ liệu
+## 7. Approval and expiration must contend on the same data
 
-### 7.1. Khóa rồi mới kiểm tra thời gian
+### 7.1. Lock first, then check time
 
-Một cách triển khai dễ lý giải là transaction ngắn có khóa hàng:
+An easy-to-reason-about implementation is a short transaction with row locking:
 
-1. Đọc workflow theo cả tenant và ID bằng `SELECT ... FOR UPDATE`.
-2. Xác minh quyền hiện tại trên đối tượng.
-3. Xử lý idempotency để nhận biết thao tác đã hoàn tất.
-4. Với thao tác mới, kiểm tra state, version và dữ liệu nghiệp vụ; lấy các khóa bổ sung cần cho invariant.
-5. Lấy thời gian quyết định từ database sau các bước có thể phải chờ khóa.
-6. Nếu đã hết hạn, ghi chuyển sang `EXPIRED`; nếu còn hạn, ghi `APPROVED`.
-7. Lưu audit, ý định tác dụng phụ và kết quả idempotency trong cùng transaction.
-8. Sau khi transaction hoàn tất, ánh xạ kết quả thành phản hồi API.
+1. Read the workflow by both tenant and ID using `SELECT ... FOR UPDATE`.
+2. Verify current object-level permissions.
+3. Handle idempotency to recognize already-completed operations.
+4. For a new operation, check state, version, and business data; acquire additional locks needed for invariants.
+5. Fetch decision time from the database after steps that may wait for locks.
+6. If expired, write transition to `EXPIRED`; if still valid, write `APPROVED`.
+7. Save audit, side-effect intent, and idempotency result in the same transaction.
+8. After the transaction commits, map the result to the API response.
 
-Khóa không được giữ trong khi chờ người dùng xác nhận trên giao diện hoặc chờ một dịch vụ mạng phản hồi. Nếu có nhiều tài nguyên cần khóa, các đường phê duyệt, hết hạn và hủy phải tuân theo thứ tự khóa thống nhất.
+Locks must not be held while waiting for user confirmation on the UI or waiting for a network service response. If multiple resources require locking, approval, expiration, and cancellation paths must follow a consistent lock order.
 
-### 7.2. Khung Java minh họa
+### 7.2. Illustrative Java skeleton
 
-Đoạn sau dùng `TransactionTemplate` của Spring. Các repository, policy và kiểu kết quả là hợp đồng minh họa, chưa phải chương trình hoàn chỉnh có thể chép chạy ngay.
+The snippet below uses Spring's `TransactionTemplate`. Repositories, policies, and result types are illustrative contracts, not a complete program ready to copy and run directly.
 
 ```java
 public ApprovalOutcome approve(ApproveCommand cmd, TrustedActor actor) {
@@ -251,7 +251,7 @@ public ApprovalOutcome approve(ApproveCommand cmd, TrustedActor actor) {
         ApprovalWorkflow wf = workflows.lockByTenant(
             actor.tenantId(), cmd.workflowId());
 
-        // Kiểm tra quyền trên đối tượng, không gộp điều kiện state vào đây.
+        // Object-level permission check; do not fold state conditions in here.
         access.requireApprovalScope(actor, wf);
 
         IdempotencyClaim claim = idempotency.claim(
@@ -270,11 +270,11 @@ public ApprovalOutcome approve(ApproveCommand cmd, TrustedActor actor) {
             throw new InvalidWorkflowStateException();
         }
 
-        // Dùng dữ liệu server; khóa hoặc kiểm tra version tài liệu khi cần.
+        // Use server data; lock or check document version as needed.
         approvalRules.requireAllowed(actor, wf);
 
-        // SELECT clock_timestamp() trên cùng database/transaction.
-        // Lấy sau các bước có thể chờ khóa, ngay trước quyết định ghi.
+        // SELECT clock_timestamp() on the same database/transaction.
+        // Fetch after lock-waiting steps, right before deciding the write.
         Instant decisionAt = databaseClock.currentInstant();
 
         ApprovalOutcome outcome;
@@ -301,20 +301,20 @@ public ApprovalOutcome approve(ApproveCommand cmd, TrustedActor actor) {
 }
 ```
 
-Những hợp đồng bắt buộc để hiểu đúng ví dụ:
+Mandatory contracts to understand the example accurately:
 
-- `TrustedActor` đến từ xác thực đã kiểm chứng. Truy vấn và kiểm tra quyền phải giới hạn đúng tenant, đúng workflow và đúng tài liệu liên quan.
-- `approvalRules` kiểm tra người tạo khác người duyệt, quyền/hạn mức và version dữ liệu có liên quan. Nếu dữ liệu đó nằm ngoài hàng workflow, khóa hàng workflow đơn lẻ không tự bảo vệ nó.
-- `IdempotencyClaim` được lưu bền vững, có unique constraint theo phạm vi phù hợp và kiểm tra fingerprint. Cùng key nhưng khác nội dung nghiệp vụ phải bị từ chối. Nếu lệnh có thêm trường có ý nghĩa, fingerprint phải bao gồm chúng.
-- `databaseClock` lấy thời gian từ database; không dùng `Instant.now()` của node ứng dụng trong bản triển khai đang chọn database làm nguồn có thẩm quyền.
-- `expireLocked` kiểm tra và cập nhật workflow đang khóa sang `EXPIRED`, tăng version, ghi audit và ghi outbox thu hồi tài nguyên nếu cần. Nó trả kết quả đã hết hạn thay vì ném exception làm rollback chính thay đổi hết hạn đó.
-- Mọi repository trong callback cùng tham gia một transaction. Lỗi ghi state, audit, outbox hoặc kết quả idempotency phải rollback toàn bộ; không nuốt exception làm transaction commit dở dang.
+- `TrustedActor` comes from verified authentication. Queries and permission checks must scope to the exact tenant, workflow, and related documents.
+- `approvalRules` checks creator differs from approver, permissions/limits, and relevant data versions. If that data lies outside the workflow row, locking the workflow row alone does not protect it.
+- `IdempotencyClaim` is durably persisted, has a unique constraint on the proper scope, and verifies the fingerprint. Same key with different business content must be rejected. If the command adds other meaningful fields, the fingerprint must include them.
+- `databaseClock` fetches time from the database; do not use the application node's `Instant.now()` in an implementation choosing the database as the authoritative source.
+- `expireLocked` checks and updates the locked workflow to `EXPIRED`, increments version, writes audit, and writes resource-reclamation outbox if needed. It returns an expired outcome rather than throwing an exception that would roll back that very expiration update.
+- All repositories inside the callback participate in the same transaction. Failures writing state, audit, outbox, or idempotency result must roll back everything; do not swallow exceptions causing partial commits.
 
-Phản hồi hết hạn là kết quả nghiệp vụ. Nếu controller cần trả mã HTTP biểu thị không thể tiếp tục, nó thực hiện việc đó sau khi transaction đã commit kết quả hết hạn. Mã trạng thái HTTP cụ thể phải thống nhất với hợp đồng API và không làm lộ workflow mà người gọi không có quyền biết.
+Returning an expired response is a business outcome. If the controller needs to return an HTTP code indicating inability to continue, it does so after the transaction has committed the expired outcome. The specific HTTP status code must align with the API contract and not disclose workflows the caller is unauthorized to know about.
 
-### 7.3. Điều kiện cập nhật ở database
+### 7.3. Conditional update in the database
 
-SQL phê duyệt có thể có dạng:
+Approval SQL may look like:
 
 ```sql
 UPDATE approval_workflow
@@ -329,7 +329,7 @@ WHERE tenant_id = :tenant_id
   AND :decision_at < LEAST(workflow_expires_at, step_expires_at);
 ```
 
-SQL hết hạn tương ứng:
+Corresponding expiration SQL:
 
 ```sql
 UPDATE approval_workflow
@@ -343,32 +343,32 @@ WHERE tenant_id = :tenant_id
   AND :decision_at >= LEAST(workflow_expires_at, step_expires_at);
 ```
 
-`:decision_at` là giá trị do backend lấy từ database trong khi giữ khóa, không phải tham số được client tùy ý chọn. Phải kiểm tra số hàng thay đổi. Mốc thời gian được dùng nhất quán cho quyết định và audit; không tạo hai kết quả trái nhau bằng hai phép đọc đồng hồ tách rời cho cùng một lần quyết định.
+`:decision_at` is a value fetched by the backend from the database while holding the lock, not a parameter freely chosen by the client. The affected row count must be checked. The timestamp is used consistently for both decision and audit; do not produce two conflicting results via two separate clock reads for the same decision.
 
-Hai câu SQL này được trình bày trong giao thức khóa đã mô tả. Không tách bước đọc deadline hoặc lấy thời gian ra khỏi transaction rồi giả định điều kiện SQL sẽ tự sửa mọi lỗi tranh chấp còn lại.
+These two SQL statements are presented within the locking protocol described above. Do not pull reading the deadline or fetching time outside the transaction and assume the SQL condition alone will fix all remaining race bugs.
 
-### 7.4. Cuộc đua tại deadline
+### 7.4. Race at the deadline
 
-Giả sử deadline là `03:30:00Z`:
+Suppose the deadline is `03:30:00Z`:
 
-| Diễn biến | Kết quả theo chính sách của bài |
+| Sequence of events | Outcome under this lesson's policy |
 | --- | --- |
-| Lệnh phê duyệt giữ khóa và quyết định lúc `03:29:59.9Z` | Có thể duyệt; job hết hạn đọc sau thấy `APPROVED` và không ghi đè |
-| Request đến lúc `03:29:59Z` nhưng lấy khóa lúc `03:30:01Z` | Không được duyệt; thời gian quyết định đã qua hạn |
-| Job hết hạn giữ khóa và ghi `EXPIRED` trước | Request phê duyệt đọc trạng thái kết thúc và bị từ chối |
-| Lệnh phê duyệt đã kiểm tra nhưng transaction rollback | Không có phê duyệt có hiệu lực; lần xử lý sau phải đọc lại state và thời gian |
+| Approval command holds lock and decides at `03:29:59.9Z` | May approve; expiration job reading later sees `APPROVED` and does not overwrite |
+| Request arrives at `03:29:59Z` but acquires lock at `03:30:01Z` | Cannot approve; decision time is past the deadline |
+| Expiration job holds lock and writes `EXPIRED` first | Approval request reads terminal state and is rejected |
+| Approval command checked conditions but transaction rolled back | No valid approval exists; subsequent handling must re-read state and time |
 
-Hạn chế thời gian transaction và lock timeout giúp vận hành ổn định, nhưng lock timeout không thay thế deadline nghiệp vụ. Nếu không lấy được khóa, trả kết quả lỗi hoặc yêu cầu retry phù hợp; không chuyển sang nhánh phê duyệt bỏ kiểm tra khóa.
+Limiting transaction duration and lock timeout aids operational stability, but lock timeout does not replace the business deadline. If acquiring the lock fails, return an error result or appropriate retry prompt; do not fall back to an approval branch skipping the lock check.
 
-## 8. Job hết hạn: bảo đảm thu hồi mà không quyết định thay backend
+## 8. Expiration jobs: ensuring reclamation without deciding on behalf of the backend
 
-Có thể kết hợp ba cơ chế:
+Three mechanisms can be combined:
 
-- **Kiểm tra trên đường ghi:** mọi action được bảo vệ đều kiểm tra deadline.
-- **Xử lý khi có truy cập:** một thao tác hợp lệ có thể ghi nhận workflow đã hết hạn trong transaction của nó.
-- **Job nền hoặc delayed message:** chủ động hoàn tất các workflow không còn ai truy cập.
+- **Check on the write path:** every protected action verifies the deadline.
+- **On-access handling:** a valid operation may record the workflow as expired within its transaction.
+- **Background job or delayed message:** proactively finalize workflows that no one accesses anymore.
 
-Job nền có thể lấy một batch ứng viên bằng PostgreSQL:
+A background job can fetch a candidate batch in PostgreSQL:
 
 ```sql
 SELECT tenant_id, id
@@ -380,58 +380,58 @@ LIMIT :batch_size
 FOR UPDATE SKIP LOCKED;
 ```
 
-Sau khi giữ khóa, worker lấy thời gian mới và kiểm tra lại điều kiện trước khi chuyển từng workflow sang `EXPIRED`. Các thay đổi trạng thái, audit và outbox được commit cùng transaction. Batch phải đủ nhỏ để không giữ khóa quá lâu; ứng viên đang khóa sẽ được xử lý ở lượt khác.
+After holding the lock, the worker fetches fresh time and re-checks conditions before transitioning each workflow to `EXPIRED`. State changes, audit, and outbox commit in the same transaction. Batch size must be small enough not to hold locks for long; locked candidates will be handled on another pass.
 
-Có thể tạo index phục vụ tập workflow đang chờ trên biểu thức deadline hiệu lực, phù hợp workload thực tế. Query lấy batch không thay thế việc giám sát bản ghi bị kẹt hoặc liên tục bị bỏ qua vì khóa.
+An index on the effective deadline expression for pending workflows can be created to match actual workload. The batch query does not replace monitoring for stuck records or records repeatedly skipped due to locks.
 
-Delayed message chỉ nên mang thông tin định danh và deadline/version mà nó quan sát khi lập lịch. Khi message đến, worker phải đọc lại deadline hiện tại. Message có thể tới sớm, tới trễ, trùng hoặc mang deadline cũ sau một lần gia hạn hợp lệ. Nó không có quyền ép workflow hết hạn chỉ vì timestamp trong payload đã tới.
+A delayed message should carry only identifiers and the deadline/version observed when scheduled. When the message arrives, the worker must re-read the current deadline. Messages can arrive early, late, duplicated, or carrying a stale deadline after a valid extension. They have no authority to force workflow expiration simply because the payload timestamp has passed.
 
-Nếu scheduler ngừng 10 phút, deadline guard vẫn phải ngăn phê duyệt quá hạn. Tuy nhiên, tài nguyên có thể chưa được thu hồi trong khoảng đó; đây là vấn đề khả dụng và chiếm dụng tài nguyên cần cảnh báo, không phải lý do để mở lại quyền phê duyệt.
+If the scheduler stops for 10 minutes, deadline guards must still block overdue approvals. However, resources may not be reclaimed during that gap; that is an availability and resource-hoarding issue needing alerting, not a reason to reopen approval rights.
 
-## 9. Retry, callback đến muộn và tác dụng bên ngoài
+## 9. Retries, late callbacks, and external side effects
 
-### 9.1. Retry sau deadline không nhất thiết là thao tác mới
+### 9.1. Retry after deadline is not necessarily a new operation
 
-Workflow được duyệt hợp lệ lúc `03:29:59Z`, nhưng response bị mất. Client retry cùng key lúc `03:30:05Z`. Nếu kết quả đã commit và người gọi còn đủ quyền đọc kết quả theo policy, backend trả lại kết quả cũ, không duyệt thêm lần nữa và không gia hạn workflow.
+A workflow is validly approved at `03:29:59Z`, but the response is lost. The client retries with the same key at `03:30:05Z`. If the outcome committed and the caller still has permission to read it per policy, the backend returns the old result without approving a second time or extending the workflow.
 
-Do đó, nhánh nhận diện thao tác đã hoàn tất đứng trước điều kiện thời gian áp dụng cho **thao tác mới**. Đây không phải bỏ qua timeout; hệ thống đang trả bằng chứng cho hành động đã xảy ra hợp lệ.
+Therefore, the branch recognizing already-completed operations precedes time conditions applied to **new operations**. This is not bypassing timeout; the system is returning evidence of an action that already validly occurred.
 
-Phải ràng buộc kết quả idempotency với tenant, chủ thể, action và nội dung lệnh. Không trả kết quả của người khác chỉ vì biết một key. Cũng không dùng hạn lưu key quá ngắn đến mức retry hợp lệ dễ bị hiểu thành thao tác mới. State machine và version vẫn phải bảo vệ hệ thống khi key đã hết hạn lưu.
+Idempotency results must be bound to tenant, actor, action, and command content. Do not return someone else's result just for knowing a key. Nor should key retention be set so short that valid retries are easily mistaken for new operations. State machines and versions must still protect the system once keys expire from retention.
 
-Nếu backend không biết transaction đã commit hay chưa, giữ nguyên key khi tra cứu/retry. HTTP timeout tự nó không chứng minh nghiệp vụ thất bại.
+If the backend does not know whether the transaction committed, keep the same key when querying/retrying. An HTTP timeout alone does not prove business failure.
 
-### 9.2. Callback cũ không được hồi sinh workflow
+### 9.2. Old callbacks must not resurrect workflows
 
-Callback cần được xác minh nguồn gửi và ràng buộc ít nhất với đúng workflow/lượt xử lý, action và đối tượng liên quan. Chữ ký hợp lệ không có nghĩa callback còn đúng với state hiện tại.
+Callbacks must verify the sender source and bind at least to the right workflow/run, action, and related object. A valid signature does not mean the callback still matches current state.
 
-Ví dụ một bước được giao lại cho worker khác. Callback của attempt cũ phải bị từ chối hoặc ghi nhận là đến muộn theo policy. Nếu hệ thống tái sử dụng cùng ID workflow cho nhiều attempt, cần có `step_attempt_id` hoặc generation tăng đơn điệu và kiểm tra nó tại nơi cập nhật. Không chỉ dựa vào chuỗi `PENDING` xuất hiện trở lại để kết luận callback còn hợp lệ.
+For example, suppose a step is reassigned to another worker. Callbacks from the old attempt must be rejected or recorded as late per policy. If the system reuses the same workflow ID across multiple attempts, a monotonically increasing `step_attempt_id` or generation is needed and checked at the update site. Do not rely solely on the string `PENDING` reappearing to conclude a callback is still valid.
 
-Nếu callback chỉ xác nhận việc đã xảy ra tại một hệ thống khác, phân biệt:
+If a callback merely confirms an event that already happened at another system, distinguish:
 
-- **Cấp quyền thực hiện hành động mới sau hạn:** mặc định không cho phép trong mô hình của bài.
-- **Ghi nhận sự thật bên ngoài đã xảy ra:** phải lưu và đối soát, không được bỏ đi chỉ vì workflow nội bộ đã hết hạn.
+- **Granting authority for a new post-deadline action:** disallowed by default in this lesson's model.
+- **Recording an external fact that already occurred:** must be persisted and reconciled, never discarded just because the internal workflow expired.
 
-Khi chấp nhận timestamp bên ngoài để xác định sự thật xảy ra trước deadline, cần chính sách rõ về nguồn ký, sai số, chống replay, liên kết giao dịch và trạng thái thực tế. Không dùng thời gian do trình duyệt tự khai làm căn cứ.
+When accepting an external timestamp to determine an event occurred before the deadline, define clear rules on signing source, skew bounds, anti-replay, transaction linkage, and actual state. Do not use browser-claimed time as grounds.
 
-### 9.3. Timeout không tự hủy tác dụng đã xảy ra
+### 9.3. Timeout does not automatically cancel effects that already occurred
 
-Một lời gọi sang dịch vụ ngoài bị timeout có thể đã tạo tác dụng ở bên nhận. Đóng kết nối hoặc đánh dấu workflow `EXPIRED` không hoàn tác việc đó.
+A call to an external service that times out may have created an effect at the recipient. Closing the connection or marking the workflow `EXPIRED` does not undo it.
 
-Nếu timeout cần giải phóng giữ hàng hoặc giữ hạn mức:
+If timeout needs to release held inventory or held limits:
 
-1. Ghi nhận hết hạn và ý định thu hồi bền vững cùng transaction.
-2. Gửi lệnh thu hồi qua cơ chế có retry; mỗi lệnh gắn với một `reservation_id` cụ thể.
-3. Nơi quản lý tài nguyên thực hiện thu hồi idempotent, có điều kiện trên trạng thái giữ hiện tại.
-4. Chỉ tăng lại số lượng khả dụng một lần. Không cộng tài nguyên trở lại vô điều kiện ở mỗi lần message được giao.
-5. Theo dõi trường hợp chưa thu hồi được và đối soát với hệ thống có thẩm quyền.
+1. Record expiration and reclamation intent durably in the same transaction.
+2. Send the release command through a mechanism with retries; each command binds to a specific `reservation_id`.
+3. The resource manager executes release idempotently, conditioned on current hold state.
+4. Increment available quantity back only once. Do not add resources back unconditionally on every message delivery.
+5. Track cases not yet released and reconcile with the authoritative system.
 
-Nếu tài nguyên đã được tiêu thụ bởi một hành động hợp lệ, không xử lý thu hồi như thể nó vẫn đang được giữ. Có thể cần bước bù trừ hoặc xử lý ngoại lệ riêng. `EXPIRED` cho biết quyền tiếp tục workflow đã hết; trạng thái thu hồi có thể cần được theo dõi riêng như `RELEASE_PENDING` và `RELEASED`.
+If the resource was already consumed by a valid action, do not treat release as if it were still held. Compensation or dedicated exception handling may be needed. `EXPIRED` indicates workflow continuation authority ended; release state may need separate tracking such as `RELEASE_PENDING` and `RELEASED`.
 
-## 10. Inactivity timeout, heartbeat và gia hạn
+## 10. Inactivity timeout, heartbeat, and extension
 
-### 10.1. Không để giữ sống workflow vô thời hạn
+### 10.1. Do not allow keeping workflows alive indefinitely
 
-Nếu có inactivity timeout, giới hạn mới thường phải chịu trần tuyệt đối:
+If an inactivity timeout exists, the new limit usually must respect an absolute ceiling:
 
 ```text
 new_step_deadline = min(
@@ -440,101 +440,101 @@ new_step_deadline = min(
 )
 ```
 
-`qualifying activity` phải được định nghĩa bằng hành động có ý nghĩa và được xác thực. Một request đọc trạng thái, tải ảnh hoặc ping tự động không mặc nhiên chứng minh người dùng đang tiến hành nghiệp vụ. Giới hạn tần suất làm mới để tránh ghi database không cần thiết.
+`qualifying activity` must be defined as a meaningful, authenticated action. A status read request, image load, or automatic ping does not inherently prove the user is progressing the business workflow. Throttle refresh frequency to avoid unnecessary database writes.
 
-Không tính lại `workflow_expires_at = now + 30 phút` ở mỗi request. Cách đó biến giới hạn tuyệt đối thành cửa sổ trượt có thể được kéo dài mãi.
+Do not recompute `workflow_expires_at = now + 30 minutes` on every request. That turns an absolute limit into a sliding window that can be stretched forever.
 
-### 10.2. Heartbeat chỉ chứng minh tiến độ theo hợp đồng đã định nghĩa
+### 10.2. Heartbeats only prove progress under a defined contract
 
-Heartbeat có thể gia hạn quyền giữ một tác vụ hoặc báo worker còn sống, nhưng không được tự nới thời hạn nghiệp vụ tổng. Một ví dụ là AWS Step Functions: heartbeat làm mới đồng hồ heartbeat, còn timeout tối đa của task vẫn áp dụng bất kể số lần heartbeat. [AWS: SendTaskHeartbeat](https://docs.aws.amazon.com/step-functions/latest/apireference/API_SendTaskHeartbeat.html).
+A heartbeat can extend a task lease or signal that a worker is alive, but must not silently extend the overall business deadline. One example is AWS Step Functions: a heartbeat resets the heartbeat clock, while the task's maximum timeout still applies regardless of heartbeat count. [AWS: SendTaskHeartbeat](https://docs.aws.amazon.com/step-functions/latest/apireference/API_SendTaskHeartbeat.html).
 
-Worker mất lease có thể vẫn đang chạy do network partition hoặc bị tạm dừng rồi tiếp tục. Nếu worker mới đã tiếp quản, dùng fencing token/generation tăng đơn điệu và bắt nơi nhận ghi dữ liệu kiểm tra quyền ghi hiện tại. Một giá trị token trong log mà nơi ghi không xác minh không ngăn được worker cũ gây tác dụng.
+A worker losing its lease may still be running due to a network partition or pausing and resuming. If a new worker took over, use monotonically increasing fencing tokens/generations and require the write target to check current write authority. A token printed in logs without the write target verifying it does not stop the old worker from causing effects.
 
-### 10.3. Gia hạn là action nghiệp vụ riêng
+### 10.3. Extension is a separate business action
 
-Gia hạn phải có quyền riêng, lý do, giới hạn số lần và version check. Quyết định gia hạn và quyết định hết hạn phải tranh chấp cùng dữ liệu bằng khóa hoặc cơ chế nguyên tử tương đương.
+Extension must have its own permission, reason, count limit, and version check. Extension decisions and expiration decisions must contend on the same data via locks or an equivalent atomic mechanism.
 
-Trong chính sách ví dụ:
+In the example policy:
 
-- Chỉ gia hạn bước khi workflow vẫn còn hiệu lực.
-- Deadline bước mới không vượt deadline tuyệt đối của lượt workflow.
-- Workflow đã `EXPIRED` không được hồi sinh; tạo lượt mới với ID mới nếu được phép.
-- Ghi audit deadline cũ/mới, actor, lý do, policy version và thời điểm quyết định.
-- Cập nhật hoặc vô hiệu hóa challenge cũ theo version/attempt; cấp challenge mới không tự mở rộng quyền của challenge cũ.
+- Only extend a step while the workflow is still valid.
+- The new step deadline must not exceed the workflow run's absolute deadline.
+- An `EXPIRED` workflow cannot be resurrected; create a new run with a new ID if allowed.
+- Audit old/new deadlines, actor, reason, policy version, and decision time.
+- Update or invalidate old challenges by version/attempt; issuing a new challenge does not expand an old challenge's authority.
 
-Nếu nghiệp vụ cho phép ngoại lệ với giới hạn tổng, mô hình hóa và phê duyệt ngoại lệ đó rõ ràng. Không để một endpoint cập nhật thông tin chung có thể sửa deadline như thuộc tính thông thường.
+If business rules permit exceptions to the total limit, model and approve that exception explicitly. Do not let a general profile-update endpoint edit deadlines like ordinary attributes.
 
-## 11. Quan sát và điều tra timeout
+## 11. Observing and investigating timeouts
 
-Audit của một quyết định timeout nên đủ để phân biệt deadline thực tế với thời điểm worker xử lý:
+Audit logs for a timeout decision should suffice to distinguish the actual deadline from when a worker processed it:
 
 ```text
 workflow_id, tenant_id, document_id, workflow_version
-action và trạng thái trước/sau
+action and before/after state
 effective_deadline, decision_at, policy_version
-actor hoặc service thực hiện
-request/command ID và idempotency reference khi cần
+executing actor or service
+request/command ID and idempotency reference when applicable
 reason_code: DEADLINE_EXCEEDED, STALE_ATTEMPT, EXTENSION_DENIED...
 ```
 
-Không ghi nguyên mã xác nhận, access token hoặc callback secret. Đọc audit cũng phải tuân theo quyền trên dữ liệu và tenant. Một sự kiện bị từ chối không được mô tả như thể workflow đã được phê duyệt thành công.
+Do not log raw confirmation codes, access tokens, or callback secrets. Reading audits must also obey data and tenant access controls. A rejected event must not be described as if the workflow were approved successfully.
 
-Những chỉ số vận hành hữu ích:
+Useful operational metrics:
 
-| Chỉ số | Điều cần tìm hiểu |
+| Metric | What to investigate |
 | --- | --- |
-| Tuổi lớn nhất của workflow quá hạn nhưng chưa ghi `EXPIRED` | Scheduler có bị kẹt hoặc backlog quá lớn không? |
-| Số tài nguyên còn giữ sau khi workflow hết hạn | Thu hồi có được retry và đối soát không? |
-| Tỷ lệ request bị từ chối vì deadline | UX có gây chậm trễ, hay có hành vi lạm dụng? |
-| Số callback cũ hoặc trùng theo attempt | Có retry bất thường, chậm hàng đợi hoặc vấn đề tích hợp không? |
-| Thời gian chờ khóa tại điểm quyết định | Tranh chấp có khiến nhiều request mất cửa sổ hợp lệ không? |
-| Số lần gia hạn theo actor/tenant | Có dấu hiệu giữ tài nguyên kéo dài hoặc dùng sai quyền không? |
-| Độ lệch đồng hồ và sự kiện chuyển nguồn thời gian | Quyết định deadline có chịu rủi ro do hạ tầng thời gian không? |
+| Max age of overdue workflows not yet marked `EXPIRED` | Is the scheduler stuck or backlog too large? |
+| Resources still held after workflow expiration | Is reclamation being retried and reconciled? |
+| Request rejection rate due to deadline | Is UX causing delays, or is there abusive behavior? |
+| Stale or duplicate callbacks per attempt | Are there abnormal retries, queue lag, or integration issues? |
+| Lock wait time at decision point | Is contention causing many requests to miss valid windows? |
+| Extension counts per actor/tenant | Are there signs of prolonged resource hoarding or privilege misuse? |
+| Clock skew and time-source failover events | Are deadline decisions exposed to time infrastructure risks? |
 
-Khi đối chiếu audit với state hiện tại, tính đến transaction đang diễn ra và độ trễ gửi event. Không lấy độ trễ job hết hạn làm thời gian mà workflow được phép hành động thêm.
+When reconciling audits with current state, account for in-flight transactions and event delivery lag. Do not treat expiration job lag as extra time during which a workflow is permitted to act.
 
-## 12. Kiểm thử các ranh giới và tình huống tấn công
+## 12. Testing boundaries and attack scenarios
 
-Không cần chờ thật 30 phút để kiểm thử. Tách nguồn thời gian để test logic thuần có thể đặt mốc trước, đúng và sau deadline. Với đường thực thi dùng database clock, cần kiểm thử tích hợp riêng để xác minh khóa, transaction và cách lấy thời gian thật sự tương tác đúng.
+You do not need to wait 30 real minutes to test. Abstract the time source so pure logic tests can set timestamps before, at, and after the deadline. For execution paths using the database clock, separate integration tests are required to verify locks, transactions, and time-fetching truly interact properly.
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Result to observe |
 | --- | --- |
-| Quyết định trước hạn, đúng hạn và sau hạn | Lần lượt có thể chấp nhận, từ chối và từ chối theo quy ước nửa mở |
-| Step deadline sớm hơn workflow deadline | Áp dụng step deadline |
-| Challenge hết hạn sớm hơn hai deadline còn lại | Không chấp nhận bằng chứng đã hết hạn |
-| Sửa đồng hồ client hoặc gửi `expires_at` tùy ý | Không thay đổi thời hạn có thẩm quyền |
-| Tắt job hết hạn | Không phê duyệt quá hạn; khi job phục hồi thì tiếp tục thu hồi |
-| Transaction bắt đầu trước hạn, chờ khóa đến sau hạn | Không dùng transaction timestamp cũ để duyệt |
-| Phê duyệt và job hết hạn chạy đồng thời | Chỉ một kết quả hợp lệ được commit, không ghi đè trạng thái kết thúc |
-| Audit hoặc outbox insert thất bại | State và kết quả idempotency rollback cùng transaction |
-| Nhánh hết hạn trả lỗi API | Chuyển sang `EXPIRED` vẫn được commit nếu đó là thiết kế của nhánh này |
-| Retry cùng key sau khi phê duyệt hợp lệ và qua deadline | Trả kết quả cũ, không thực hiện lại tác dụng |
-| Cùng key nhưng khác workflow hoặc nội dung | Bị từ chối xung đột |
-| Message hết hạn cũ đến sau một lần gia hạn hợp lệ | Đọc lại deadline, không hết hạn theo payload cũ |
-| Callback của attempt trước hoặc của workflow cũ | Không thay đổi lượt hiện tại |
-| Giao trùng lệnh thu hồi tài nguyên | Chỉ thu hồi một lần; không tăng tài nguyên khả dụng nhiều lần |
-| Dùng key hoặc ID workflow của tenant khác | Không lộ kết quả, deadline hoặc dữ liệu đối tượng |
-| Ping liên tục để giữ sống | Không vượt giới hạn tuyệt đối hoặc chính sách hoạt động hợp lệ |
-| Worker cũ ghi sau khi mất lease | Nơi ghi từ chối token/generation không còn quyền |
-| Đồng hồ database bị điều chỉnh bất thường | Cảnh báo và hành vi theo chính sách sai số đã định nghĩa |
+| Decision before, at, and after deadline | Accepted, rejected, and rejected respectively per half-open convention |
+| Step deadline earlier than workflow deadline | Step deadline applies |
+| Challenge expires earlier than the other two deadlines | Expired evidence is not accepted |
+| Alter client clock or send arbitrary `expires_at` | Does not alter authoritative deadline |
+| Disable expiration job | No overdue approvals allowed; when job recovers, reclamation proceeds |
+| Transaction starts before deadline, waits on lock past deadline | Does not use stale transaction start timestamp to approve |
+| Approval and expiration job run concurrently | Only one valid outcome commits, terminal state not overwritten |
+| Audit or outbox insert fails | State and idempotency result roll back with transaction |
+| Expiration branch returns API error | Transition to `EXPIRED` still commits if that is the branch design |
+| Retry with same key after valid approval and past deadline | Returns old result, does not re-execute effects |
+| Same key but different workflow or content | Rejected as conflict |
+| Stale expiration message arrives after valid extension | Re-reads deadline, does not expire based on old payload |
+| Callback from prior attempt or old workflow | Does not mutate current run |
+| Duplicate resource release command delivered | Releases only once; does not increment available resource multiple times |
+| Use key or workflow ID of another tenant | Does not leak outcome, deadline, or object data |
+| Continuous pings to stay alive | Does not exceed absolute limit or valid activity policy |
+| Old worker writes after losing lease | Write target rejects unauthorized token/generation |
+| Database clock adjusted abnormally | Alerts and behaves per defined skew policy |
 
-Để kiểm thử cuộc đua, dùng hai kết nối thật và điều phối việc giữ/nhả khóa quanh deadline, thay vì chỉ gọi hai hàm tuần tự. Đọc kết quả đã commit từ kết nối khác và kiểm tra cả state, version, audit, outbox cùng số lần tác dụng phụ có hiệu lực.
+To test races, use two real connections and coordinate holding/releasing locks around the deadline, rather than merely calling two functions sequentially. Read committed results from another connection and inspect state, version, audit, outbox, and valid side-effect counts.
 
-Các tình huống trên là yêu cầu kiểm thử cho hệ thống triển khai thực tế; khung mã trong bài chưa được chạy như một ứng dụng hoàn chỉnh.
+The scenarios above are testing requirements for real deployed systems; the code skeleton in this lesson has not been run as a complete application.
 
-## 13. Bài tập thiết kế
+## 13. Design exercise
 
-Một hệ thống cho phép giữ hàng 10 phút, xác nhận bằng link có hạn 5 phút và thực hiện tác vụ nền với lease 30 giây. Người dùng có thể xin link mới, còn tác vụ nền có heartbeat.
+A system allows holding inventory for 10 minutes, confirming via a 5-minute link, and executing a background task with a 30-second lease. Users may request a new link, while the background task has heartbeats.
 
-Hãy thiết kế:
+Design:
 
-1. Deadline nào quyết định quyền xác nhận ở từng thời điểm? Link mới có được kéo dài thời hạn giữ hàng không?
-2. State machine nào ngăn xác nhận sau khi giữ hàng hết hạn nhưng job chưa thu hồi?
-3. Những trường nào ràng buộc link với đúng lượt workflow và đúng dữ liệu được xác nhận?
-4. Request đến trước hạn nhưng chờ khóa đến sau hạn được xử lý thế nào theo chính sách bạn chọn?
-5. Khi tác vụ ngoài đã thực hiện nhưng callback đến muộn, làm sao ghi nhận sự thật mà không hồi sinh workflow trái phép?
-6. Làm sao để hai lệnh thu hồi giống nhau chỉ trả lại hàng một lần?
-7. Cần lưu kết quả idempotency và trạng thái kết thúc bao lâu so với cửa sổ retry/callback?
-8. Những kiểm thử nào chứng minh heartbeat và việc xin link mới không tạo workflow tồn tại vô hạn?
+1. Which deadline governs confirmation authority at each point in time? May a new link extend the inventory hold duration?
+2. Which state machine prevents confirmation after inventory hold expires even before the cleanup job reclaims it?
+3. Which fields bind the link to the exact workflow run and exact confirmed data?
+4. How is a request arriving before the deadline but waiting on locks past the deadline handled under your chosen policy?
+5. When an external task executed but the callback arrived late, how do you record the fact without unlawfully resurrecting the workflow?
+6. How do two identical release commands return inventory only once?
+7. How long must idempotency results and terminal states be retained relative to retry/callback windows?
+8. Which tests prove heartbeats and requesting new links cannot create an infinitely lived workflow?
 
-Một thiết kế đầy đủ phải chỉ rõ nguồn thời gian, điểm quyết định, điều kiện cập nhật nguyên tử và cách xử lý tác dụng đã xảy ra. Workflow timeout chỉ bảo vệ được quy tắc nghiệp vụ khi deadline được thực thi trên mọi đường hành động, còn việc kết thúc và thu hồi được vận hành bền vững sau đó.
+A complete design must state clearly the time source, decision point, atomic update conditions, and handling of effects that already occurred. Workflow timeout only protects business rules when deadlines are enforced on every action path, and termination and reclamation operate durably afterward.

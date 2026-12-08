@@ -1,53 +1,53 @@
-# Giám sát, giải thích lỗi và phục hồi chính sách vòng đời
+# Monitoring, Explaining Errors, and Recovering Lifecycle Policies
 
-## 1. Vì sao cần giám sát Index Lifecycle Management?
+## 1. Why monitor Index Lifecycle Management?
 
-Index Lifecycle Management (ILM) tự động thực hiện các thao tác trên index theo policy, ví dụ rollover, chuyển index sang data tier khác, shrink, force merge, tạo searchable snapshot và xóa index hết hạn. ILM giúp vận hành dữ liệu theo tuổi, kích thước và yêu cầu lưu trữ mà không cần người vận hành chạy từng thao tác thủ công.
+Index Lifecycle Management (ILM) automates index operations according to a policy—such as rollover, moving indices across data tiers, shrinking, force merging, creating searchable snapshots, and deleting expired indices. ILM manages data by age, size, and storage requirements without requiring operators to execute every step manually.
 
-Tự động hóa không có nghĩa mọi index luôn tiến triển đúng lịch. Một policy có thể:
+Automation does not guarantee every index always progresses on schedule. A policy may:
 
-- Không được gắn vào index hoặc data stream như dự kiến.
-- Chờ điều kiện rollover hoặc `min_age` chưa thỏa mãn.
-- Dừng ở một bước vì alias, shard allocation, disk watermark hoặc quyền.
-- Chạy policy version cũ do phase definition đã được cache.
-- Đã hoàn thành bước ingest/lifecycle nhưng kết quả chưa giống kỳ vọng do cấu hình index template hoặc policy không đúng.
+- Fail to attach to an index or data stream as expected.
+- Wait on unmet rollover conditions or `min_age`.
+- Stall at a step due to aliases, shard allocation, disk watermarks, or permissions.
+- Execute an older policy version because phase definitions were cached.
+- Complete ingest/lifecycle steps yet yield unexpected results due to misconfigured index templates or policies.
 
-Khi index có vẻ bị kẹt, không nên bắt đầu bằng việc sửa policy hoặc gọi retry ngay. Cần xác định index có được ILM quản lý không, nó đang ở phase/action/step nào, step đó đang chờ điều kiện hay đã rơi vào `ERROR`, và policy definition nào đang thực sự được áp dụng.
+When an index appears stuck, do not start by editing the policy or calling retry immediately. Determine whether the index is managed by ILM, which phase/action/step it is in, whether the step is waiting on conditions or has entered `ERROR`, and which policy definition is actually running.
 
-Bài này tập trung vào giám sát, đọc trạng thái, giải thích lỗi, khôi phục và xác nhận ILM tiếp tục tiến triển.
+This lesson focuses on monitoring, reading state, explaining errors, recovering, and confirming ILM resumes progressing.
 
-Bài thuộc chương **Vòng đời dữ liệu** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`. Module học cách lập chỉ mục, tìm kiếm toàn văn và phân tích document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật và tích hợp Java/Spring Data Elasticsearch.
+This lesson belongs to the **Index Lifecycle** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module. The module teaches document indexing, full-text search, and analysis—from mappings, analyzers, Query DSL, and relevance scoring to aggregations, vector search, shard administration, query optimization, security, and Java/Spring Data Elasticsearch integration.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Kiểm tra trạng thái hoạt động tổng thể của ILM.
-2. Dùng Explain API để xác định policy, phase, action và step của index.
-3. Phân biệt một step đang chờ điều kiện với step lỗi `ERROR`.
-4. Đọc `step_info`, `failed_step` và `phase_execution`.
-5. Xác định lỗi rollover, allocation, disk, permission và policy reference.
-6. Hiểu vì sao thay policy không phải lúc nào cũng thay đổi ngay index đang chạy.
-7. Tính đúng `min_age` sau rollover và trước rollover.
-8. Khắc phục nguyên nhân rồi retry lifecycle step an toàn.
-9. Theo dõi tiến trình phục hồi và xác nhận index đã về trạng thái bình thường.
-10. Xây dựng monitoring, alert và runbook cho ILM.
+1. Check overall operational status of ILM.
+2. Use the Explain API to identify an index's policy, phase, action, and step.
+3. Distinguish a step waiting on conditions from an `ERROR` step.
+4. Read `step_info`, `failed_step`, and `phase_execution`.
+5. Identify rollover, allocation, disk, permission, and policy reference errors.
+6. Understand why policy edits do not always affect running indices immediately.
+7. Calculate `min_age` accurately after and before rollover.
+8. Remediate root causes and safely retry lifecycle steps.
+9. Monitor recovery progress and confirm indices return to healthy state.
+10. Build monitoring, alerting, and runbooks for ILM.
 
-## 2. ILM thực thi policy như thế nào?
+## 2. How does ILM execute policies?
 
-ILM chạy bất đồng bộ. Cluster định kỳ kiểm tra các index được quản lý, đánh giá điều kiện của policy và thực hiện các action theo thứ tự trong phase.
+ILM runs asynchronously. The cluster periodically inspects managed indices, evaluates policy conditions, and executes actions sequentially within each phase.
 
-Các phase thường gặp:
+Common phases:
 
-| Phase | Vai trò điển hình |
+| Phase | Typical role |
 |---|---|
-| `hot` | Index nhận ghi và được truy vấn thường xuyên; có thể rollover |
-| `warm` | Dữ liệu ít thay đổi; có thể migrate, readonly, shrink hoặc force merge |
-| `cold` | Dữ liệu ít truy cập hơn; tối ưu chi phí lưu trữ |
-| `frozen` | Dữ liệu rất ít truy cập; có thể dùng searchable snapshots tùy cấu hình |
-| `delete` | Xóa index khi hết thời hạn lưu giữ |
+| `hot` | Index receives writes and is frequently queried; may roll over |
+| `warm` | Data changes rarely; may migrate, become read-only, shrink, or force merge |
+| `cold` | Data is queried less often; optimizes storage cost |
+| `frozen` | Data is queried very rarely; may use searchable snapshots depending on setup |
+| `delete` | Deletes the index once retention expires |
 
-Không phải policy nào cũng phải bật tất cả phase. Mỗi phase có thể chứa nhiều action và mỗi action được thực hiện qua một chuỗi step nội bộ.
+Not every policy enables every phase. Each phase can contain multiple actions, and each action executes through a sequence of internal steps.
 
 ```text
 Policy
@@ -73,113 +73,113 @@ Phase delete
   +--> delete
 ```
 
-### 2.1. ILM không chạy mọi bước trong một lần polling
+### 2.1. ILM does not execute all steps in a single poll
 
-ILM polling theo chu kỳ. Một số step chờ điều kiện logic hoặc thời gian, ví dụ:
+ILM polls periodically. Some steps wait on logical or time-based conditions, for example:
 
-- `hot/rollover/check-rollover-ready` chờ điều kiện rollover thỏa mãn.
-- `*/complete/complete` có thể chờ tuổi index đạt `min_age` của phase tiếp theo.
+- `hot/rollover/check-rollover-ready` waits for rollover conditions to be met.
+- `*/complete/complete` may wait for index age to reach the next phase's `min_age`.
 
-Một số step khác gọi thao tác bất đồng bộ và chờ thao tác đó hoàn thành, ví dụ migrate shard hoặc force merge. Do đó một index vẫn ở cùng step trong một khoảng thời gian không nhất thiết là lỗi.
+Other steps trigger asynchronous operations and wait for completion, such as shard migration or force merge. Therefore, an index staying on the same step for a period does not necessarily indicate an error.
 
-Mặc định ILM kiểm tra công việc theo chu kỳ khoảng 10 phút. Một thao tác có thể cần nhiều chu kỳ để đi qua hết các bước. Không nên đánh giá lỗi chỉ dựa trên việc trạng thái không thay đổi trong vài giây.
+By default, ILM polls roughly every 10 minutes. An operation can take multiple poll cycles to traverse all steps. Do not diagnose an error solely because state did not change within a few seconds.
 
-### 2.2. Các step chạy tuần tự
+### 2.2. Steps execute sequentially
 
-ILM không bỏ qua action trước chỉ vì một phase sau đã đến thời điểm `min_age`. Nếu index bị kẹt ở migration, nó có thể vượt qua mốc thời gian dự kiến của delete phase nhưng vẫn chưa được xóa. Vì vậy cần theo dõi cả tuổi index và step hiện tại.
+ILM does not skip prior actions merely because a later phase's `min_age` has passed. If an index stalls on migration, it may pass the expected delete phase timestamp without being deleted. Track both index age and current step.
 
-## 3. Kiểm tra sức khỏe ILM ở cấp cluster
+## 3. Checking ILM health at the cluster level
 
-Bắt đầu bằng trạng thái plugin ILM:
+Start with ILM plugin status:
 
 ```http
 GET _ilm/status
 ```
 
-Response có trường `operation_mode`, thường là:
+The response includes `operation_mode`, typically:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| `RUNNING` | ILM đang hoạt động |
-| `STOPPING` | ILM đang dừng |
-| `STOPPED` | ILM đã dừng |
+| `RUNNING` | ILM is active |
+| `STOPPING` | ILM is stopping |
+| `STOPPED` | ILM has stopped |
 
-Nếu ILM đang `STOPPED`, policy không tiếp tục tiến triển. Tìm hiểu vì sao ILM bị dừng và ai đã thực hiện thao tác đó trước khi quyết định start lại.
+If ILM is `STOPPED`, policies stop advancing. Investigate why ILM was stopped and who initiated it before deciding to restart it.
 
-### 3.1. Health report cho ILM
+### 3.1. ILM health report
 
-Trên các phiên bản hỗ trợ Health API:
+On versions supporting the Health API:
 
 ```http
 GET _health_report/ilm
 ```
 
-Health report có thể chỉ ra các index bị stagnate, tức đã ở một action/step lâu hơn ngưỡng được cấu hình. Các setting liên quan gồm:
+The health report flags stagnating indices—indices stuck in an action/step longer than configured thresholds. Related settings include:
 
 - `health.ilm.max_retries_per_step`
 - `health.ilm.max_time_on_action`
 - `health.ilm.max_time_on_step`
 
-Ngưỡng mặc định phụ thuộc phiên bản và cấu hình cluster. Health report hỗ trợ tìm vùng cần can thiệp; Explain API vẫn là nơi xem chi tiết từng index.
+Default thresholds depend on version and cluster configuration. The health report highlights areas needing attention; the Explain API remains the place to inspect per-index details.
 
-### 3.2. Phân biệt ILM với cluster health
+### 3.2. Distinguishing ILM status from cluster health
 
-Cluster `green` không bảo đảm mọi index đã hoàn thành lifecycle đúng lịch. Cluster `yellow` cũng không tự động có nghĩa ILM dừng. Cần xem:
+A `green` cluster does not guarantee every index completed its lifecycle on schedule. A `yellow` cluster also does not automatically mean ILM stopped. Inspect:
 
-- Cluster health và trạng thái shard.
+- Cluster health and shard state.
 - ILM operation mode.
-- Health report ILM.
-- Explain lifecycle state của index cụ thể.
+- ILM health report.
+- Explain lifecycle state for specific indices.
 
-## 4. Dùng Explain API để xem trạng thái index
+## 4. Using the Explain API to inspect index status
 
-API chính để điều tra một index:
+The primary API for investigating an index:
 
 ```http
 GET orders-000042/_ilm/explain
 ```
 
-Có thể thêm `human` để nhận thời gian dễ đọc:
+Add `human` for human-readable timestamps and durations:
 
 ```http
 GET orders-000042/_ilm/explain?human
 ```
 
-Để tìm index đang lỗi trên toàn cluster, kể cả hidden index:
+To find failing indices cluster-wide, including hidden indices:
 
 ```http
 GET _all/_ilm/explain?human=true&expand_wildcards=all&only_errors=true
 ```
 
-Để lọc các index đang được ILM quản lý:
+To filter indices managed by ILM:
 
 ```http
 GET _all/_ilm/explain?human=true&expand_wildcards=all&only_managed=true
 ```
 
-Tham số `only_errors` lọc các index được quản lý nhưng đang ở trạng thái lỗi hoặc đang retry step lỗi. `only_managed` chỉ trả các index có `managed: true`. Kiểm tra hỗ trợ tham số theo phiên bản Elasticsearch đang dùng.
+`only_errors` filters managed indices currently in an error state or retrying a failed step. `only_managed` returns only indices with `managed: true`. Check parameter support for your running Elasticsearch version.
 
-### 4.1. Các trường quan trọng
+### 4.1. Key fields
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `managed` | Index có đang được ILM quản lý không |
-| `unmanaged_reason` | Lý do index không được quản lý, nếu `managed` là false |
-| `policy` | Tên policy đang gắn với index |
-| `lifecycle_date` | Mốc thời gian dùng để tính tuổi lifecycle |
-| `age` | Tuổi lifecycle hiện tại |
-| `phase` | Phase đang chạy |
-| `action` | Action hiện tại |
-| `step` | Step hiện tại |
-| `failed_step` | Step gây lỗi gần nhất khi đang ở trạng thái lỗi |
-| `step_info` | Chi tiết bổ sung về step hoặc lỗi |
-| `is_auto_retryable_error` | Cho biết lỗi thuộc loại có thể tự retry |
-| `failed_step_retry_count` | Số lần retry step thất bại |
-| `phase_execution` | Policy phase definition đã được cache cho index |
+| `managed` | Whether the index is managed by ILM |
+| `unmanaged_reason` | Reason the index is unmanaged, when `managed` is false |
+| `policy` | Name of the policy attached to the index |
+| `lifecycle_date` | Timestamp anchor used to calculate lifecycle age |
+| `age` | Current lifecycle age |
+| `phase` | Active phase |
+| `action` | Current action |
+| `step` | Current step |
+| `failed_step` | Most recent failing step when in error state |
+| `step_info` | Additional details about the step or error |
+| `is_auto_retryable_error` | Indicates whether the error is auto-retryable |
+| `failed_step_retry_count` | Number of times the failing step was retried |
+| `phase_execution` | Cached policy phase definition for this index |
 
-### 4.2. Ví dụ index đang chạy bình thường
+### 4.2. Example of a healthy running index
 
-Response rút gọn:
+Abbreviated response:
 
 ```json
 {
@@ -208,23 +208,23 @@ Response rút gọn:
 }
 ```
 
-Index đang ở warm/migrate/check-migration. Step này có thể đang chờ shard chuyển tới tier phù hợp. Cần xem allocation và thời gian chờ trước khi kết luận là lỗi.
+The index is in `warm/migrate/check-migration`. This step may be waiting for shards to relocate to the matching tier. Inspect allocation and wait duration before concluding it is an error.
 
-### 4.3. Index không được ILM quản lý
+### 4.3. Unmanaged indices
 
-Nếu `managed` là `false`, response có `unmanaged_reason`. Một nguyên nhân phổ biến là index không có `index.lifecycle.name`.
+If `managed` is `false`, the response includes `unmanaged_reason`. A common cause is that the index lacks `index.lifecycle.name`.
 
-Kiểm tra settings:
+Check settings:
 
 ```http
 GET orders-000042/_settings?filter_path=*.settings.index.lifecycle
 ```
 
-Nếu index được kỳ vọng phải do ILM quản lý, kiểm tra policy name, template áp dụng lúc tạo index và việc cấu hình lifecycle setting có thực sự được ghi vào index không.
+If the index should be managed by ILM, verify the policy name, the template applied at index creation, and whether lifecycle settings were actually written to the index.
 
-## 5. Đọc trạng thái ERROR và step_info
+## 5. Reading ERROR state and step_info
 
-Khi ILM gặp lỗi không thể xử lý trong step hiện tại, Explain API có thể trả:
+When ILM hits an error it cannot resolve in the current step, the Explain API may return:
 
 ```json
 {
@@ -260,60 +260,60 @@ Khi ILM gặp lỗi không thể xử lý trong step hiện tại, Explain API c
 }
 ```
 
-Đọc response theo thứ tự:
+Read the response in order:
 
-1. `phase`, `action` cho biết nhóm thao tác đang chạy.
-2. `step: ERROR` xác nhận ILM đã ghi nhận lỗi.
-3. `failed_step` xác định step cần điều tra.
-4. `step_info.type` và `step_info.reason` mô tả nguyên nhân gần nhất.
-5. `phase_execution.phase_definition` cho biết cấu hình thực sự đang được index dùng.
-6. `failed_step_retry_count` cho biết lỗi đã được retry bao nhiêu lần.
+1. `phase` and `action` show which operation group is executing.
+2. `step: ERROR` confirms ILM recorded a failure.
+3. `failed_step` identifies the step to investigate.
+4. `step_info.type` and `step_info.reason` describe the latest cause.
+5. `phase_execution.phase_definition` reveals the exact configuration the index is actually using.
+6. `failed_step_retry_count` shows how many times the error was retried.
 
-Không nên chỉ đọc policy mới nhất rồi kết luận đó là policy đang chạy. So sánh policy hiện tại với `phase_execution` trong Explain API.
+Do not read only the latest policy and assume that is what is running. Compare the current policy against `phase_execution` in the Explain API.
 
-### 5.1. Khi nào step_info không xuất hiện?
+### 5.1. When is step_info absent?
 
-`step_info` chỉ xuất hiện khi Elasticsearch có thêm ngữ cảnh để cung cấp. Với step đang chờ điều kiện, response có thể không chứa error reason. Hãy đọc `phase/action/step` và thời điểm `step_time` để phân biệt chờ bình thường với lỗi.
+`step_info` appears only when Elasticsearch has extra context to provide. For steps waiting on normal conditions, responses may omit error reasons. Check `phase/action/step` and `step_time` to distinguish normal waiting from failures.
 
-### 5.2. Lỗi tự retry và lỗi cần can thiệp
+### 5.2. Auto-retryable errors vs. errors needing intervention
 
-Một số lỗi được đánh dấu `is_auto_retryable_error` và ILM tự thử lại theo polling interval. Lỗi cấu hình hoặc điều kiện cố định có thể tiếp tục thất bại cho đến khi người vận hành sửa nguyên nhân.
+Some errors are flagged `is_auto_retryable_error`, and ILM retries them automatically on each polling interval. Configuration errors or persistent unmet conditions keep failing until an operator fixes the root cause.
 
-`failed_step_retry_count` có thể tồn tại trong lúc retry và tăng lại nếu step tiếp tục lỗi. Khi index phục hồi, các trường trạng thái lỗi tạm thời được loại khỏi response.
+`failed_step_retry_count` may persist during retries and increment if the step fails again. Once the index recovers, transient error fields are removed from the response.
 
-## 6. Quy trình điều tra một index bị kẹt
+## 6. Procedure for investigating a stuck index
 
-Thực hiện theo thứ tự để tránh thay đổi lifecycle state khi chưa hiểu nguyên nhân.
+Follow these steps in order to avoid altering lifecycle state before understanding the cause.
 
-### Bước 1 — Xác nhận ILM đang chạy
+### Step 1 — Confirm ILM is running
 
 ```http
 GET _ilm/status
 GET _health_report/ilm
 ```
 
-Nếu ILM đang dừng, tìm nguyên nhân và lịch sử thay đổi. Nếu ILM đang chạy, tiếp tục kiểm tra index cụ thể.
+If ILM is stopped, find out why and check change history. If ILM is running, inspect the specific index.
 
-### Bước 2 — Lấy Explain state
+### Step 2 — Retrieve Explain state
 
 ```http
 GET orders-000042/_ilm/explain?human
 ```
 
-Ghi lại policy, managed, age, phase, action, step, step_time và phase_execution. Nếu index không được quản lý, điều tra setting hoặc template thay vì retry.
+Note `policy`, `managed`, `age`, `phase`, `action`, `step`, `step_time`, and `phase_execution`. If the index is unmanaged, investigate settings or templates instead of retrying.
 
-### Bước 3 — Phân loại trạng thái
+### Step 3 — Classify the state
 
-| Trạng thái | Cách hiểu | Hành động |
+| State | Interpretation | Action |
 |---|---|---|
-| `managed: false` | Index không do ILM quản lý | Đọc `unmanaged_reason`, kiểm tra policy setting/template |
-| `step: ERROR` | Step đã thất bại | Đọc `failed_step` và `step_info` |
-| `check-rollover-ready` | Có thể đang chờ điều kiện rollover | Kiểm tra size/age/doc count và write alias |
-| `complete/complete` | Có thể đang chờ `min_age` của phase sau | Kiểm tra `age`, `lifecycle_date` và policy |
-| `check-migration` | Có thể đang chờ shard allocation/recovery | Kiểm tra data tier, allocation và cluster capacity |
-| Step khác không đổi lâu | Có thể đang chờ tác vụ bất đồng bộ | Kiểm tra task, shard recovery, logs và thời gian thực thi |
+| `managed: false` | Index is not managed by ILM | Read `unmanaged_reason`, check policy settings/template |
+| `step: ERROR` | Step failed | Read `failed_step` and `step_info` |
+| `check-rollover-ready` | Likely waiting on rollover conditions | Check size/age/doc count and write alias |
+| `complete/complete` | Likely waiting for next phase `min_age` | Check `age`, `lifecycle_date`, and policy |
+| `check-migration` | Likely waiting on shard allocation/recovery | Check data tiers, allocation, and cluster capacity |
+| Other step unchanged for long | Likely waiting on async task | Check tasks, shard recovery, logs, and execution time |
 
-### Bước 4 — Kiểm tra policy thực sự đang chạy
+### Step 4 — Verify the policy actually executing
 
 ```http
 GET _ilm/policy/orders-retention
@@ -321,91 +321,91 @@ GET orders-000042/_settings?filter_path=*.settings.index.lifecycle
 GET orders-000042/_ilm/explain
 ```
 
-So sánh policy hiện tại, index settings và `phase_execution.phase_definition`. Policy hiện tại có thể đã được cập nhật trong khi index vẫn dùng snapshot của phase hiện tại.
+Compare the current policy, index settings, and `phase_execution.phase_definition`. The current policy may have been edited while the index still holds a cached snapshot of its active phase.
 
-### Bước 5 — Tìm nguyên nhân bên dưới
+### Step 5 — Find the underlying cause
 
-Tùy step, kiểm tra:
+Depending on the step, check:
 
-- Rollover: alias, write index, index name, điều kiện rollover.
-- Migrate: tier node, allocation rules, shard recovery, dung lượng.
-- Shrink: số primary shard, shard allocation, index read-only/closed state theo yêu cầu action.
-- Force merge: task đang chạy, disk và IO.
-- Delete: điều kiện phase, snapshot wait và quyền xóa.
-- Mọi action: policy tồn tại, quyền của policy editor, cluster resource và logs.
+- Rollover: alias, write index, index name, rollover conditions.
+- Migrate: tier nodes, allocation rules, shard recovery, disk space.
+- Shrink: primary shard count, shard allocation, read-only/closed state per action requirements.
+- Force merge: running tasks, disk, and I/O.
+- Delete: phase conditions, snapshot wait, and delete permissions.
+- All actions: policy existence, policy editor permissions, cluster resources, and logs.
 
-### Bước 6 — Sửa nguyên nhân
+### Step 6 — Fix the root cause
 
-Sửa policy, alias, template, node capacity, permission hoặc cluster issue tùy theo bằng chứng. Không gọi retry nhiều lần khi nguyên nhân chưa thay đổi.
+Fix the policy, alias, template, node capacity, permissions, or cluster issue based on evidence. Do not call retry repeatedly while nothing has changed.
 
-### Bước 7 — Retry hoặc chờ ILM tự retry
+### Step 7 — Retry or wait for ILM auto-retry
 
-Sau khi khắc phục, chờ polling interval hoặc gọi Retry API cho index đang ở `ERROR`. Sau đó chạy Explain API để xác nhận step đã rời lỗi.
+After remediation, wait for the polling interval or call the Retry API for the index in `ERROR`. Then run the Explain API to verify the step clears the error.
 
-## 7. Retry lifecycle step sau khi sửa lỗi
+## 7. Retrying a lifecycle step after fixing the error
 
-Retry API chạy lại step đã thất bại của index ở trạng thái `ERROR`:
+The Retry API reruns the failed step for an index in `ERROR` state:
 
 ```http
 POST /orders-000042/_ilm/retry
 ```
 
-API trả `acknowledged` khi yêu cầu retry được chấp nhận. Điều đó không đồng nghĩa toàn bộ lifecycle đã hoàn thành. Dùng Explain API để theo dõi step tiếp theo.
+The API returns `acknowledged` when the retry request is accepted. That does not mean the entire lifecycle finished. Use the Explain API to monitor subsequent steps.
 
-### 7.1. Retry tự động
+### 7.1. Automatic retries
 
-ILM tự thử lại các index đang ở trạng thái lỗi theo polling interval. Sau mỗi lần retry:
+ILM automatically retries indices in error state on each polling interval. On each retry:
 
-- `step` được đặt lại về mô tả step đang chạy.
-- `failed_step` được bỏ trong lúc retry.
-- `is_auto_retryable_error` có thể vẫn xuất hiện.
-- `failed_step_retry_count` được giữ lại và tăng nếu lỗi lại xảy ra.
+- `step` resets to the active step description.
+- `failed_step` is cleared while retrying.
+- `is_auto_retryable_error` may still appear.
+- `failed_step_retry_count` is retained and increments if the failure recurs.
 
-Khi index phục hồi, các trường lỗi tạm thời được loại bỏ.
+Once the index recovers, transient error fields are removed.
 
-### 7.2. Khi nào nên gọi Retry API?
+### 7.2. When should you call the Retry API?
 
-- Đã sửa nguyên nhân lỗi.
-- Explain API xác nhận index đang ở `step: ERROR`.
-- Policy definition và index state đã được kiểm tra.
-- Các điều kiện phụ thuộc như alias, allocation hoặc permission đã sẵn sàng.
+- The root cause has been resolved.
+- Explain API confirms the index is at `step: ERROR`.
+- Policy definitions and index state have been verified.
+- Dependencies such as aliases, allocation, or permissions are ready.
 
-Không gọi Retry API để ép index đi qua một step đang chờ điều kiện bình thường. API retry dành cho failed step.
+Never call the Retry API to force an index past a step waiting normally on conditions. Retry is strictly for failed steps.
 
-### 7.3. Xác nhận sau retry
+### 7.3. Verifying after retry
 
-Chạy:
+Run:
 
 ```http
 GET orders-000042/_ilm/explain?human
 ```
 
-Kiểm tra:
+Verify:
 
-- `step` không còn là `ERROR`.
-- `failed_step` không còn xuất hiện sau khi phục hồi hoàn tất.
-- `step_time` được cập nhật.
-- Index tiến tới step/action kế tiếp hoặc hoàn tất phase.
-- Không có lỗi mới trong `step_info`.
+- `step` is no longer `ERROR`.
+- `failed_step` disappears once recovery completes.
+- `step_time` updates.
+- The index advances to the next step/action or completes the phase.
+- No new errors appear in `step_info`.
 
-Nếu index lập tức quay lại `ERROR`, đọc `step_info` mới. Có thể nguyên nhân chưa được xử lý đầy đủ hoặc xuất hiện lỗi tiếp theo.
+If the index immediately returns to `ERROR`, inspect the new `step_info`. The original cause may not be fully resolved or a subsequent failure occurred.
 
-## 8. Cập nhật policy và phase definition đã cache
+## 8. Policy updates and cached phase definitions
 
-ILM cache phase definition vào metadata của index khi index bước vào phase. Cơ chế này bảo vệ index khỏi thay đổi policy khiến nó không thể hoàn thành phase hiện tại.
+ILM caches phase definitions in index metadata upon entering a phase. This protects indices from policy edits that would prevent completing the current phase.
 
-Khi policy được cập nhật:
+When a policy is updated:
 
-- Policy version tăng.
-- Các thay đổi an toàn có thể được cập nhật vào cached phase definition.
-- Thay đổi không an toàn sẽ được áp dụng khi index đi vào phase tiếp theo.
-- Thay đổi `min_age` không được truyền ngược vào phase definition đã cache của index đang ở phase đó.
+- Policy version increments.
+- Safe updates may propagate into cached phase definitions.
+- Unsafe changes take effect when the index enters its next phase.
+- Changes to `min_age` are not propagated backward into cached phase definitions of indices already in that phase.
 
-Ví dụ: policy ban đầu cho phép index vào warm ngay khi rollover. Sau đó bạn sửa `warm.min_age` thành `7d`. Index đã ở warm không tự động quay lại chờ thêm 7 ngày; các index đi vào warm sau khi cập nhật mới áp dụng định nghĩa mới.
+For example, suppose a policy initially lets indices enter warm immediately upon rollover. Later you change `warm.min_age` to `7d`. Indices already in warm do not rewind to wait another 7 days; indices entering warm after the update adopt the new definition.
 
-### 8.1. Cập nhật policy
+### 8.1. Updating a policy
 
-Ví dụ thay điều kiện rollover và retention:
+Example changing rollover and retention conditions:
 
 ```http
 PUT _ilm/policy/orders-retention
@@ -438,61 +438,61 @@ PUT _ilm/policy/orders-retention
 }
 ```
 
-API này thay thế định nghĩa policy hiện tại và tăng version. Trước khi PUT, lưu lại policy đang dùng và đánh giá ảnh hưởng đến mọi index/template liên kết.
+This API replaces the current policy definition and increments the version. Before running `PUT`, save the existing policy and assess impacts on all linked indices and templates.
 
-### 8.2. Không sửa policy hệ thống tùy tiện
+### 8.2. Do not edit system policies arbitrarily
 
-Elasticsearch có thể cung cấp các policy quản lý cho tích hợp logs/metrics. Tránh sửa trực tiếp các policy được quản lý như `logs@lifecycle` hoặc `metrics@lifecycle`. Nếu cần hành vi riêng, tạo policy tùy chỉnh và gắn vào template/index phù hợp.
+Elasticsearch may ship managed policies for logs/metrics integrations. Avoid editing managed policies such as `logs@lifecycle` or `metrics@lifecycle` directly. If custom behavior is needed, create a custom policy and attach it to the right templates/indices.
 
-### 8.3. Khi nào đổi policy của một index?
+### 8.3. When to switch an index's policy?
 
-Nếu một index cần lifecycle khác, có thể chuyển sang policy khác. Index hoàn tất phase hiện tại bằng cached definition của policy cũ rồi dùng policy mới khi bước sang phase kế tiếp. Trước khi chuyển, xác định phase/action đang chạy và kiểm tra các side effect có thể xảy ra.
+If an index needs a different lifecycle, you can switch it to another policy. The index completes its active phase using the cached definition of the old policy, then uses the new policy when entering the next phase. Before switching, check the running phase/action and evaluate potential side effects.
 
-Không xóa policy đang được index tham chiếu trước khi chuyển index hoặc bảo đảm policy đó vẫn tồn tại.
+Never delete a policy still referenced by indices before migrating those indices or confirming the policy stays present.
 
-## 9. Hiểu đúng age và min_age
+## 9. Understanding age and min_age properly
 
-`min_age` là thời gian chờ trước khi index đủ điều kiện vào phase/action tương ứng. Mốc tính age phụ thuộc cách index được tạo và rollover.
+`min_age` is the waiting duration before an index becomes eligible for a given phase/action. The age anchor depends on how the index was created and rolled over.
 
-| Trường hợp | Mốc age thường dùng |
+| Scenario | Typical age anchor |
 |---|---|
-| Index chưa rollover | Thời điểm tạo index |
-| Index đã rollover bằng ILM | Thời điểm rollover |
-| Có `index.lifecycle.origination_date` | Ngày gốc được cấu hình |
-| Dùng `index.lifecycle.parse_origination_date` | Ngày được phân tích từ tên index theo format cấu hình |
+| Index not rolled over | Index creation time |
+| Index rolled over by ILM | Rollover time |
+| `index.lifecycle.origination_date` set | Configured origination date |
+| `index.lifecycle.parse_origination_date` used | Date parsed from index name per configured format |
 
-Ví dụ policy có warm `min_age: 7d`:
+Example policy with warm `min_age: 7d`:
 
-- Nếu index vừa rollover, warm bắt đầu đủ điều kiện sau 7 ngày tính từ rollover time.
-- Nếu index chưa từng rollover, age có thể được tính từ creation date.
-- Nếu dùng origination date, mốc tính tuổi có thể khác creation date và rollover time.
+- If the index rolled over, warm becomes eligible 7 days after rollover time.
+- If the index never rolled over, age may be counted from creation date.
+- If an origination date is used, the age anchor can differ from both creation date and rollover time.
 
-### 9.1. Đọc lifecycle_date và age
+### 9.1. Reading lifecycle_date and age
 
-Explain API trả `lifecycle_date` và `age`. Dùng hai field này để kiểm tra mốc ILM đang tính. Đừng tự tính từ ngày tạo index trong Kibana rồi kết luận ILM sai nếu index đã rollover hoặc có origination date.
+The Explain API returns `lifecycle_date` and `age`. Use both fields to inspect the reference timestamp ILM is calculating from. Do not manually calculate from Kibana's index creation date and assume ILM is broken when the index rolled over or uses an origination date.
 
-### 9.2. Index đứng ở complete/complete
+### 9.2. Indices sitting at complete/complete
 
-`phase: complete`, `action: complete`, `step: complete` có thể là trạng thái chờ phase tiếp theo. Nếu `age` chưa đạt `min_age` của phase tiếp theo, đây có thể là hành vi bình thường.
+`phase: complete`, `action: complete`, `step: complete` can be a waiting state for the next phase. If `age` has not yet reached the next phase's `min_age`, this is normal behavior.
 
-### 9.3. Tác động của rollover
+### 9.3. Impact of rollover
 
-Rollover tạo backing index mới và cập nhật lifecycle age của index cũ theo mốc rollover. Điều này ảnh hưởng thời điểm warm/cold/delete đủ điều kiện. Khi điều tra retention bị trễ, kiểm tra rollover history và `lifecycle_date`, không chỉ `index_creation_date`.
+Rollover creates a new backing index and resets the old index's lifecycle age anchor to rollover time. This shifts when warm/cold/delete become eligible. When investigating delayed retention, inspect rollover history and `lifecycle_date`, not just `index_creation_date`.
 
-### 9.4. Gắn policy vào index đã tồn tại
+### 9.4. Attaching a policy to pre-existing indices
 
-Khi áp dụng policy vào index cũ chưa được ILM quản lý, `min_age` của các phase có thể được so với ngày tạo ban đầu. Một index đã tồn tại lâu có thể đủ tuổi cho nhiều phase ngay khi policy được gắn, dẫn đến nhiều action chạy gần nhau.
+When applying a policy to an older unmanaged index, `min_age` values may be evaluated against the original creation date. A long-lived index may already satisfy `min_age` for multiple phases immediately upon attachment, causing multiple actions to trigger in rapid succession.
 
-Trước khi áp dụng policy cho hàng loạt index cũ:
+Before bulk-applying a policy to existing indices:
 
-- Kiểm tra creation date và `lifecycle_date`.
-- Dùng policy riêng cho nhóm index cũ nếu cần bỏ rollover action.
-- Điều chỉnh `min_age` hoặc `index.lifecycle.origination_date` theo retention requirement.
-- Tránh kích hoạt đồng thời nhiều force merge/shrink nếu cluster không đủ capacity.
+- Check creation dates and `lifecycle_date`.
+- Use a dedicated policy without a rollover action for older indices if needed.
+- Adjust `min_age` or `index.lifecycle.origination_date` to match retention rules.
+- Avoid triggering many concurrent force merges or shrinks if cluster capacity is constrained.
 
-## 10. Điều tra lỗi rollover
+## 10. Investigating rollover failures
 
-Rollover là một nguồn lỗi cấu hình phổ biến khi dùng alias. Kiểm tra:
+Rollover is a common source of misconfiguration when using aliases. Check:
 
 ```http
 GET _cat/aliases/orders-write?v
@@ -500,22 +500,22 @@ GET orders-000042/_settings?filter_path=*.settings.index.lifecycle
 GET orders-000042/_ilm/explain
 ```
 
-Với alias-based rollover, index cần `index.lifecycle.rollover_alias`, alias phải trỏ đúng index và chỉ có một write index.
+For alias-based rollover, the index needs `index.lifecycle.rollover_alias`, the alias must point to the right index, and there must be exactly one write index.
 
-### 10.1. Các lỗi thường gặp
+### 10.1. Common errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Rollover alias không tồn tại | Setting sai hoặc alias chưa bootstrap | Tạo alias và kiểm tra setting |
-| Alias không trỏ tới index hiện tại | Alias gắn nhầm index | Kiểm tra `_cat/aliases` và sửa membership |
-| Nhiều write index | Hơn một index có `is_write_index: true` | Chỉ định đúng một write index |
-| Alias bị khai báo trùng trong template | Cấu hình alias vừa ở setting vừa ở template alias section | Khai báo alias bootstrap đúng một lần |
-| Index name không có hậu tố số | Tên không phù hợp pattern rollover | Dùng tên dạng `orders-000001` |
-| Điều kiện rollover chưa đạt | Chưa đủ `max_age`, `max_primary_shard_size`, `max_docs` hoặc `min_docs` | Kiểm tra điều kiện; chờ hoặc điều chỉnh policy theo nhu cầu |
+| Rollover alias does not exist | Wrong setting or alias not bootstrapped | Create alias and verify setting |
+| Alias does not point to current index | Alias attached to wrong index | Check `_cat/aliases` and fix membership |
+| Multiple write indices | More than one index has `is_write_index: true` | Designate exactly one write index |
+| Duplicate alias declared in template | Alias configured both in settings and template aliases section | Declare bootstrap alias once properly |
+| Index name lacks numeric suffix | Name does not match rollover pattern | Use names like `orders-000001` |
+| Rollover conditions unmet | `max_age`, `max_primary_shard_size`, `max_docs`, or `min_docs` unmet | Verify conditions; wait or tune policy as needed |
 
-### 10.2. Kiểm tra alias bootstrap
+### 10.2. Checking alias bootstrap
 
-Ví dụ index ban đầu:
+Example initial index:
 
 ```http
 PUT orders-000001
@@ -532,17 +532,17 @@ PUT orders-000001
 }
 ```
 
-Nếu alias đã được khai báo trong template, tránh khai báo trùng cùng alias trong template alias section và bootstrap theo cách không nhất quán. Đảm bảo các index tiếp theo được rollover action quản lý.
+If aliases are already declared in the template, avoid inconsistently re-declaring the same alias across both the template aliases section and bootstrap. Ensure subsequent indices remain managed by the rollover action.
 
-### 10.3. Data stream và alias
+### 10.3. Data streams and aliases
 
-Data stream tự quản lý backing index và write target, giúp tránh một số lỗi bootstrap alias. Nếu workload phù hợp với append-only time-series data, cân nhắc data stream. Explain API khi gọi trên data stream trả trạng thái của các backing index.
+Data streams automatically manage backing indices and the write target, avoiding several alias bootstrap errors. If your workload fits append-only time-series data, consider data streams. Calling the Explain API on a data stream returns status for its backing indices.
 
-## 11. Điều tra lỗi migrate và data tier allocation
+## 11. Investigating migrate and data tier allocation failures
 
-Khi ILM chuyển index sang warm/cold/frozen, Elasticsearch phải phân bổ shard vào node phù hợp với tier hoặc allocation rule. Step `check-migration` có thể chờ quá trình allocation và recovery.
+When ILM transitions an index to warm/cold/frozen, Elasticsearch must allocate shards onto nodes matching the tier or allocation rules. The `check-migration` step can wait on allocation and recovery.
 
-Kiểm tra node và role:
+Check nodes and roles:
 
 ```http
 GET _nodes?filter_path=nodes.*.name,nodes.*.roles,nodes.*.attributes
@@ -550,7 +550,7 @@ GET orders-000042/_ilm/explain
 GET _cluster/health/orders-000042?level=shards
 ```
 
-Nếu shard không thể phân bổ, dùng Allocation Explain API:
+If shards cannot allocate, use the Allocation Explain API:
 
 ```http
 POST _cluster/allocation/explain
@@ -561,84 +561,84 @@ POST _cluster/allocation/explain
 }
 ```
 
-API giải thích vì sao shard được hoặc không được phân bổ vào node cụ thể. Đọc `deciders`, tier preference, disk threshold, node role và các constraint của cluster.
+This API explains why a shard was or was not allocated to specific nodes. Inspect `deciders`, tier preferences, disk thresholds, node roles, and cluster constraints.
 
-### 11.1. Nguyên nhân thường gặp
+### 11.1. Common causes
 
-- Cluster chưa có node thuộc tier mà index yêu cầu.
-- Node tier có tồn tại nhưng không đủ disk hoặc shard capacity.
-- Allocation filter hoặc awareness rule loại các node có thể nhận shard.
-- Shard recovery hoặc relocation đang diễn ra.
-- Cluster đang chịu tải cao khiến recovery kéo dài.
+- Cluster lacks nodes in the tier required by the index.
+- Tier nodes exist but lack disk or shard capacity.
+- Allocation filters or awareness rules exclude eligible nodes.
+- Shard recovery or relocation is already in progress.
+- Heavy cluster load is prolonging recovery.
 
-### 11.2. Cách phục hồi
+### 11.2. Recovery steps
 
-1. Xác định tier index đang yêu cầu.
-2. Xem node roles và allocation decisions.
-3. Bổ sung node/capacity phù hợp hoặc điều chỉnh allocation rule theo kiến trúc đã chọn.
-4. Giải quyết disk watermark và shard recovery.
-5. Theo dõi Explain API đến khi migration step hoàn tất.
+1. Identify the tier requested by the index.
+2. Inspect node roles and allocation decisions.
+3. Add matching nodes/capacity or adjust allocation rules per intended architecture.
+4. Resolve disk watermarks and shard recovery issues.
+5. Monitor Explain API until the migration step finishes.
 
-Không sửa allocation setting chỉ để ILM tiến tiếp nếu việc đó làm dữ liệu nằm trên tier sai yêu cầu về hiệu năng, độ bền hoặc chi phí.
+Never alter allocation settings just to push ILM forward if doing so places data on a tier violating performance, durability, or cost requirements.
 
-## 12. Lỗi quyền khi ILM chạy action
+## 12. Permission errors when ILM executes actions
 
-Một điểm dễ bỏ sót: ILM thực hiện các action bằng quyền của user đã sửa policy lần gần nhất. Người dùng gọi Explain API có quyền đọc trạng thái không nhất thiết là user có quyền thực hiện action.
+An easily overlooked detail: ILM executes actions under the permissions of the user who last modified the policy. A user with read access to call Explain API is not necessarily the user whose privileges execute actions.
 
-Nếu policy được cập nhật bởi một user thiếu quyền, ILM có thể báo `security_exception` khi chạy shrink, migrate, delete hoặc action cần privilege khác.
+If a policy was updated by a user lacking privileges, ILM can report `security_exception` when running shrink, migrate, delete, or other privileged actions.
 
-Kiểm tra:
+Check:
 
-- Ai đã tạo hoặc cập nhật policy lần gần nhất?
-- User đó có index privileges cần cho tất cả action trong policy không?
-- Có policy nào bị chỉnh sửa bởi tài khoản tạm thời hoặc tài khoản đã bị thu hồi role không?
-- Action đang tác động lên system index hay index nghiệp vụ?
+- Who created or last updated the policy?
+- Does that user hold the index privileges required by every action in the policy?
+- Was a policy edited by a temporary account or an account whose roles were revoked?
+- Is the action targeting a system index or a business index?
 
-Khắc phục bằng cách cập nhật policy bằng một tài khoản có quyền phù hợp với các action, theo mô hình security của cluster. Không cấp quyền `all` rộng hơn nhu cầu chỉ để làm hết lỗi; xác định privilege tối thiểu cần thiết.
+Fix by updating the policy using an account holding privileges appropriate for all actions under the cluster's security model. Never grant overly broad `all` permissions just to silence errors; determine minimum necessary privileges.
 
-## 13. Lỗi policy không tồn tại và index không được quản lý
+## 13. Missing policy errors and unmanaged indices
 
-Một index có thể tham chiếu policy đã bị xóa hoặc policy name bị gõ sai. Explain API thường cho biết policy reference không tồn tại hoặc index không được quản lý.
+An index may reference a deleted policy or have a typo in the policy name. The Explain API typically reports a missing policy reference or an unmanaged index.
 
-Kiểm tra policy:
+Check the policy:
 
 ```http
 GET _ilm/policy/orders-retention
 ```
 
-Kiểm tra index setting:
+Check index settings:
 
 ```http
 GET orders-000042/_settings?filter_path=*.settings.index.lifecycle
 ```
 
-Các trường hợp cần phân biệt:
+Cases to distinguish:
 
-| Trường hợp | Cách xử lý |
+| Case | Resolution |
 |---|---|
-| Index chưa có `index.lifecycle.name` | Gắn policy theo quy trình áp dụng cho index hiện có |
-| Setting trỏ tới policy sai tên | Sửa reference hoặc tạo policy đúng tên |
-| Policy đã bị xóa nhưng index vẫn tham chiếu | Khôi phục policy tương thích hoặc chuyển index sang policy đã được kiểm tra |
-| Template không gắn policy cho index mới | Sửa index template và kiểm tra thứ tự template |
-| Index đã có policy khác | Xác định rõ có cần chuyển policy hay giữ policy hiện tại |
+| Index lacks `index.lifecycle.name` | Attach policy following procedure for existing indices |
+| Setting points to misspelled policy name | Fix the reference or create the properly named policy |
+| Policy was deleted while index still references it | Restore a compatible policy or switch the index to a tested policy |
+| Template fails to attach policy to new indices | Fix index template and verify template priority order |
+| Index already carries a different policy | Decide explicitly whether to switch policies or keep the current one |
 
-Không xóa và tạo lại index chỉ để khắc phục policy reference khi index chứa dữ liệu cần giữ. Trước khi chuyển policy, kiểm tra phase hiện tại và cached definition.
+Never delete and recreate an index solely to fix a policy reference when the index contains data to retain. Before switching policies, inspect the active phase and cached definition.
 
-## 14. Disk watermark, circuit breaker và tài nguyên cluster
+## 14. Disk watermarks, circuit breakers, and cluster resources
 
-ILM actions có thể thất bại vì cluster thiếu tài nguyên:
+ILM actions can fail due to cluster resource exhaustion:
 
-| Lỗi | Ý nghĩa | Hướng xử lý |
+| Error | Meaning | Resolution |
 |---|---|---|
-| High disk watermark | Node gần hết dung lượng | Tăng dung lượng, giải phóng dữ liệu theo kế hoạch hoặc xử lý rollover/tier capacity |
-| Circuit breaker | Cluster từ chối thao tác vì vượt giới hạn tài nguyên | Giảm áp lực heap/request, điều tra workload |
-| Rejected execution | Thread pool hoặc hàng đợi quá tải | Giảm concurrency, chờ backlog giảm, kiểm tra thread pool |
-| Shard unavailable | Shard cần cho action chưa sẵn sàng | Điều tra cluster health, allocation và recovery |
-| Snapshot wait | Delete action chờ snapshot policy hoàn tất | Kiểm tra SLM policy, snapshot repository và snapshot status |
+| High disk watermark | Node nearly out of disk | Add storage, purge data by plan, or address rollover/tier capacity |
+| Circuit breaker | Cluster rejects operations exceeding resource limits | Reduce heap/request pressure, investigate workload |
+| Rejected execution | Thread pool or queue saturated | Lower concurrency, wait for backlog drain, inspect thread pools |
+| Shard unavailable | Shard needed for action is not ready | Investigate cluster health, allocation, and recovery |
+| Snapshot wait | Delete action waiting on snapshot policy completion | Check SLM policy, snapshot repository, and snapshot status |
 
-ILM không thay thế quản lý dung lượng. Một policy retention hợp lý vẫn có thể không xóa được dữ liệu đúng hạn nếu index bị kẹt ở action trước đó hoặc delete action đang chờ snapshot.
+ILM does not replace capacity management. Even a sound retention policy can fail to delete data on time if indices stall on earlier actions or deletes wait on snapshots.
 
-### 14.1. Kiểm tra cluster và snapshot
+### 14.1. Checking cluster and snapshots
 
 ```http
 GET _cluster/health?pretty
@@ -648,98 +648,98 @@ GET _slm/status
 GET _slm/policy
 ```
 
-Chọn API phù hợp với action đang lỗi. Không cần chạy toàn bộ lệnh nếu Explain API đã chỉ ra nguyên nhân cụ thể.
+Pick the API relevant to the failing action. You do not need to run every command if Explain API already pinpoints the cause.
 
-## 15. Các thao tác can thiệp cần thận trọng
+## 15. Interventions requiring caution
 
-### 15.1. Không dùng move API như nút bỏ qua step
+### 15.1. Do not use the move API as a skip button
 
-Elasticsearch có API move index tới lifecycle step khác. Đây là API nâng cao vì có thể bỏ qua action, phá vỡ giả định của policy hoặc đưa index vào trạng thái không an toàn.
+Elasticsearch offers an API to move an index to a different lifecycle step. This is an advanced API because it can bypass actions, break policy assumptions, or leave indices in unsafe states.
 
-Chỉ cân nhắc sau khi đã đọc Explain API, policy và index metadata, hiểu chính xác current step/next step, có kế hoạch phục hồi và đã đánh giá side effect. Với trường hợp hiếm mà policy change làm index stagnate, ưu tiên quy trình chẩn đoán chính thức trước khi dùng move API.
+Consider it only after reading Explain API, the policy, and index metadata, understanding exact current/next steps, preparing a recovery plan, and evaluating side effects. In rare cases where a policy change causes an index to stagnate, follow official diagnostic procedures before using the move API.
 
-### 15.2. Không remove policy chỉ để xóa trạng thái ERROR
+### 15.2. Do not remove a policy just to clear ERROR state
 
-Remove policy API xóa ILM metadata khỏi index mà không xét index đang ở phase/action nào. Nếu action tạm đóng index để force merge hoặc đang thực hiện thao tác khác, remove policy có thể để index ở trạng thái không mong muốn.
+The remove policy API strips ILM metadata from an index regardless of which phase/action the index is in. If an action temporarily closed the index for force merge or is mid-operation, removing the policy can strand the index in an unwanted state.
 
-Chỉ remove policy khi mục tiêu thực sự là ngừng quản lý index bằng policy đó và đã xác định trạng thái index sau khi gỡ. Không dùng nó thay cho retry hoặc sửa lỗi.
+Remove a policy only when the actual goal is stopping ILM management on that index and you have verified its resulting state. Never use it as a substitute for retrying or fixing errors.
 
-### 15.3. Không stop/start ILM để xử lý lỗi step
+### 15.3. Do not stop/start ILM to fix step errors
 
-Dừng ILM ảnh hưởng tất cả index được quản lý trong cluster. Việc start lại không tự sửa alias, policy, allocation hay permission bị sai. Dùng Explain API và sửa nguyên nhân cụ thể trước; chỉ stop/start khi có lý do vận hành rõ ràng và được kiểm soát.
+Stopping ILM affects every managed index across the cluster. Restarting it does not fix misconfigured aliases, policies, allocations, or permissions. Use Explain API and fix the underlying cause first; stop/start ILM only for explicit, controlled operational reasons.
 
-## 16. Phân biệt Index Lifecycle Management và Data Stream Lifecycle
+## 16. Distinguishing Index Lifecycle Management and Data Stream Lifecycle
 
-Elasticsearch có hai cơ chế lifecycle khác nhau:
+Elasticsearch provides two distinct lifecycle mechanisms:
 
-| Cơ chế | Phạm vi | API giải thích trạng thái |
+| Mechanism | Scope | Status explain API |
 |---|---|---|
-| Index Lifecycle Management (ILM) | Index, backing index của data stream được ILM quản lý | `GET /<index>/_ilm/explain` |
-| Data Stream Lifecycle (DLM) | Retention và lifecycle cấu hình trực tiếp cho data stream | `GET /<data-stream>/_lifecycle/explain` |
+| Index Lifecycle Management (ILM) | Indices and ILM-managed data stream backing indices | `GET /<index>/_ilm/explain` |
+| Data Stream Lifecycle (DLM) | Retention and lifecycle configured directly on data streams | `GET /<data-stream>/_lifecycle/explain` |
 
-Không gọi nhầm API. Nếu data stream dùng Data Stream Lifecycle, `/_ilm/explain` không phải API chính để đọc lifecycle policy của stream. Nếu stream dùng ILM, Explain API trả trạng thái backing indices.
+Do not call the wrong API. If a data stream uses Data Stream Lifecycle, `/_ilm/explain` is not the primary API to read its lifecycle policy. If the stream uses ILM, Explain API returns status for its backing indices.
 
-Ví dụ:
+Example:
 
 ```http
 GET metrics-system.process-default/_ilm/explain
 GET metrics-system.process-default/_lifecycle/explain
 ```
 
-Chọn endpoint theo cơ chế lifecycle thực tế được cấu hình. API Data Stream Lifecycle được hỗ trợ từ Elasticsearch 8.11; khả năng và trường response thay đổi theo phiên bản. Với DLM, kiểm tra thêm `include_defaults` nếu cần xem giá trị mặc định.
+Pick the endpoint matching the actual configured lifecycle mechanism. Data Stream Lifecycle APIs are supported from Elasticsearch 8.11+; capabilities and response fields vary by version. With DLM, also check `include_defaults` when viewing default values.
 
-## 17. Runbook phục hồi ILM theo incident
+## 17. Incident recovery runbook for ILM
 
-Khi nhận alert một index không tiến triển, dùng runbook sau:
+When alerted that an index is not progressing, follow this runbook:
 
 ```text
-1. Kiểm tra _ilm/status.
-2. Kiểm tra _health_report/ilm.
-3. Gọi <index>/_ilm/explain.
-4. Xác định managed, policy, age, phase/action/step.
-5. Nếu step là ERROR: đọc failed_step và step_info.
-6. Đọc phase_execution để biết policy snapshot.
-7. Kiểm tra nguyên nhân theo action:
-   - rollover: alias và điều kiện
-   - migrate: tier và allocation
-   - shrink/forcemerge: shard state và tài nguyên
-   - delete: min_age, snapshot và quyền
-8. Sửa nguyên nhân.
-9. Chờ auto retry hoặc gọi <index>/_ilm/retry.
-10. Gọi Explain API lại và xác nhận step tiến triển.
-11. Theo dõi index đến phase/action mong muốn.
-12. Ghi lại nguyên nhân, thay đổi và thời điểm phục hồi.
+1. Check _ilm/status.
+2. Check _health_report/ilm.
+3. Call <index>/_ilm/explain.
+4. Identify managed, policy, age, phase/action/step.
+5. If step is ERROR: read failed_step and step_info.
+6. Read phase_execution to see the policy snapshot.
+7. Check action-specific root causes:
+   - rollover: alias and conditions
+   - migrate: tier and allocation
+   - shrink/forcemerge: shard state and resources
+   - delete: min_age, snapshots, and permissions
+8. Fix the root cause.
+9. Wait for auto-retry or call <index>/_ilm/retry.
+10. Re-call Explain API and verify step progression.
+11. Monitor the index to its expected phase/action.
+12. Document root cause, remediation, and recovery timestamp.
 ```
 
-### 17.1. Thông tin cần lưu trong incident
+### 17.1. Information to record in incidents
 
-- Index/data stream và policy name.
+- Index/data stream and policy name.
 - Elasticsearch version.
 - `phase`, `action`, `step`, `failed_step`.
-- `step_info.type` và `step_info.reason`.
-- `phase_execution.version` và phase definition.
+- `step_info.type` and `step_info.reason`.
+- `phase_execution.version` and phase definition.
 - `failed_step_retry_count`.
-- Cluster health, allocation và disk tại thời điểm xảy ra lỗi.
-- Người cập nhật policy gần nhất và thay đổi liên quan.
-- Cách khắc phục, thời điểm retry và kết quả sau retry.
+- Cluster health, allocation, and disk state at failure time.
+- Last user who updated the policy and related changes.
+- Remediation steps, retry timestamp, and post-retry outcome.
 
-Không đưa toàn bộ cluster state hoặc payload nhạy cảm vào incident log nếu không cần thiết. Lưu những trường đủ để tái hiện quyết định.
+Do not dump entire cluster states or sensitive payloads into incident logs unnecessarily. Record only fields needed to reproduce decisions.
 
-## 18. Theo dõi lịch sử lifecycle và thiết lập cảnh báo
+## 18. Tracking lifecycle history and configuring alerts
 
-Explain API là ảnh chụp trạng thái hiện tại. Khi cần biết index đã đi qua những step nào, từng gặp lỗi gì và lỗi xuất hiện trong khoảng thời gian nào, dùng ILM history index.
+Explain API provides a point-in-time snapshot. When you need to know which steps an index passed through, past errors, and when errors occurred, use the ILM history index.
 
 ### 18.1. ILM history index
 
-ILM ghi lịch sử action vào các index có pattern `ilm-history-*` khi setting `indices.lifecycle.history_index_enabled` được bật. Setting này mặc định bật trên các cấu hình hỗ trợ.
+ILM records action history into indices matching `ilm-history-*` when `indices.lifecycle.history_index_enabled` is enabled. This setting is enabled by default in supported configurations.
 
-Kiểm tra setting:
+Check the setting:
 
 ```http
 GET _cluster/settings?include_defaults=true&filter_path=*.indices.lifecycle.history_index_enabled,defaults.indices.lifecycle.history_index_enabled
 ```
 
-Trong Kibana, tạo data view theo pattern `ilm-history-*`. Ví dụ trên một số phiên bản có thể thấy pattern `ilm-history-7`. Các field hữu ích để điều tra:
+In Kibana, create a data view matching `ilm-history-*`. On some versions you may see patterns like `ilm-history-7`. Useful fields for investigation:
 
 - `index`
 - `policy`
@@ -749,67 +749,67 @@ Trong Kibana, tạo data view theo pattern `ilm-history-*`. Ví dụ trên một
 - `success`
 - `error_details`
 
-Tên index lịch sử cụ thể và mapping có thể thay đổi theo phiên bản. Không hard-code suffix của history index vào ứng dụng nếu có thể dùng pattern.
+Exact history index names and mappings can vary by version. Do not hard-code history index suffixes in applications when a pattern works.
 
-### 18.2. Dùng history để tìm lỗi đã tự phục hồi
+### 18.2. Using history to find self-recovered errors
 
-Một index có thể hiện không còn `ERROR` vì ILM đã retry thành công. Explain API hiện tại khi đó không còn các field lỗi tạm thời. History index giúp tìm lại lần thực thi trước và xác định:
+An index may no longer report `ERROR` because ILM retried and succeeded. The live Explain API then omits transient error fields. The history index helps trace prior executions and determine:
 
-- Step nào đã thất bại.
-- Lỗi có lặp lại nhiều lần không.
-- Thời gian thực hiện action có tăng bất thường không.
-- Index có thường xuyên chờ migrate hoặc snapshot không.
+- Which step failed.
+- Whether the error recurred repeatedly.
+- Whether action durations spiked abnormally.
+- Whether indices frequently waited on migrations or snapshots.
 
-History index hữu ích cho điều tra sau sự cố và audit. Nếu cần giữ lịch sử lâu hơn, cấu hình retention cho history data phù hợp yêu cầu vận hành và tuân thủ.
+The history index is valuable for post-incident reviews and audits. If longer history retention is needed, configure history data retention to match operational and compliance requirements.
 
-### 18.3. Kết hợp history và cluster logs
+### 18.3. Combining history and cluster logs
 
-ILM history ghi summary có cấu trúc. Elasticsearch cluster logs cung cấp log vận hành chi tiết hơn. Có thể lọc logger `org.elasticsearch.xpack.ilm.IndexLifecycleRunner` để tìm hoạt động ILM theo chu kỳ.
+ILM history logs structured summaries. Elasticsearch cluster logs provide deeper operational detail. Filter logger `org.elasticsearch.xpack.ilm.IndexLifecycleRunner` to inspect periodic ILM activity.
 
-Kết hợp:
+Combine:
 
-1. Health report để phát hiện vấn đề.
-2. Explain API để xem trạng thái hiện tại.
-3. ILM history để xem diễn biến theo thời gian.
-4. Cluster logs để tìm chi tiết thao tác và nguyên nhân.
+1. Health report to spot issues.
+2. Explain API to view current state.
+3. ILM history to inspect timelines.
+4. Cluster logs to trace execution details and causes.
 
-## 19. Monitoring và alert cho production
+## 19. Production monitoring and alerting
 
-Nên có dashboard hoặc alert riêng cho ILM thay vì chỉ theo dõi cluster health chung.
+Maintain dedicated dashboards or alerts for ILM rather than watching overall cluster health alone.
 
-### 19.1. Chỉ số cần theo dõi
+### 19.1. Metrics to track
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Số index `managed: false` ngoài dự kiến | Policy/template chưa được áp dụng |
-| Số index có `step: ERROR` | Lỗi lifecycle cần điều tra |
-| `failed_step_retry_count` | Lỗi lặp lại và retry |
-| `stagnating_indices` | Index ở step lâu hơn ngưỡng |
-| Thời gian ở từng phase/action/step | Phát hiện action chậm |
-| Số rollover thất bại | Lỗi alias/condition/template |
-| Số migration chờ lâu | Vấn đề tier/allocation/capacity |
-| Tuổi index cũ nhất chưa delete | Rủi ro retention không đúng lịch |
-| Số event thất bại trong ILM history | Lỗi đã xảy ra kể cả khi đã phục hồi |
+| Unexpected `managed: false` indices | Policy/template not applied |
+| Indices with `step: ERROR` | Lifecycle error needing investigation |
+| `failed_step_retry_count` | Recurring failures and retries |
+| `stagnating_indices` | Indices stuck in a step beyond thresholds |
+| Time spent per phase/action/step | Detect slow actions |
+| Failed rollovers | Alias/condition/template errors |
+| Long-waiting migrations | Tier/allocation/capacity issues |
+| Oldest undeleted index age | Risk of missed retention schedule |
+| Failed events in ILM history | Errors that occurred even if later recovered |
 
-### 19.2. Alert nên có
+### 19.2. Recommended alerts
 
-- Có index mới chuyển sang `ERROR`.
-- Số `stagnating_indices` tăng hoặc vượt ngưỡng.
-- ILM operation mode không còn `RUNNING` ngoài cửa sổ bảo trì.
-- Rollover không xảy ra trong thời gian dự kiến.
-- Index vượt retention deadline nhưng chưa tới delete phase.
-- ILM history ghi nhận lỗi lặp lại cho cùng policy/action.
-- Migration hoặc snapshot wait kéo dài bất thường.
+- A new index enters `ERROR`.
+- `stagnating_indices` increases or exceeds threshold.
+- ILM operation mode leaves `RUNNING` outside maintenance windows.
+- Rollover fails to occur within expected timeframe.
+- An index exceeds retention deadline without reaching delete phase.
+- ILM history logs repeated errors for the same policy/action.
+- Migration or snapshot wait lasts unusually long.
 
-Alert cần dẫn tới thông tin có thể hành động: index, policy, phase/action/step, failed step, error reason và link tới dashboard/Explain API.
+Alerts should link to actionable details: index, policy, phase/action/step, failed step, error reason, and dashboard/Explain API links.
 
-### 19.3. Đừng cảnh báo chỉ vì một step đang chờ
+### 19.3. Do not alert solely because a step is waiting
 
-`check-rollover-ready` và `complete/complete` có thể là trạng thái chờ bình thường. Cần kết hợp thời gian ở step, tuổi index, điều kiện policy và health report trước khi phát cảnh báo. Cảnh báo quá nhạy sẽ tạo nhiều false positive và khiến người trực bỏ qua lỗi thật.
+`check-rollover-ready` and `complete/complete` can be normal waiting states. Combine time in step, index age, policy conditions, and health reports before firing alerts. Overly sensitive alerts generate false positives and cause on-call fatigue.
 
-## 20. Tích hợp Java API Client
+## 20. Java API Client integration
 
-Java API Client cung cấp các method tương ứng với Explain Lifecycle và Retry API. Ví dụ sau đọc state trước, chỉ gửi retry khi index đang ở `ERROR` và người gọi xác nhận nguyên nhân đã được xử lý:
+The Java API Client provides methods corresponding to Explain Lifecycle and Retry APIs. The following example checks state first and issues a retry only when the index is at `ERROR` and the caller confirms the cause was resolved:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -845,29 +845,29 @@ public class IlmRecoveryService {
 }
 ```
 
-Đây là ví dụ typed client; kiểm tra tên method, response model và package theo phiên bản Elasticsearch Java API Client của dự án. `acknowledged` chỉ xác nhận yêu cầu retry được chấp nhận, không xác nhận lifecycle hoàn tất. Sau đó vẫn phải gọi Explain API để theo dõi.
+This is a typed client example; check method names, response models, and packages against your project's Elasticsearch Java API Client version. `acknowledged` confirms only that the retry request was accepted, not that lifecycle finished. Call the Explain API afterward to monitor progress.
 
-### 20.1. Quyền API
+### 20.1. API permissions
 
-Tài khoản ứng dụng cần privilege phù hợp:
+Application accounts require matching privileges:
 
-- Explain lifecycle cần quyền xem metadata index và quyền quản lý ILM theo API/version.
-- Retry lifecycle cần `manage_ilm` trên index được chỉ định.
-- Đọc policy cần quyền quản lý/đọc ILM tương ứng.
+- Explain lifecycle requires index metadata view and ILM management privileges per API/version.
+- Retry lifecycle requires `manage_ilm` on the target index.
+- Reading policies requires corresponding ILM read/manage privileges.
 
-Không cấp quyền retry cho dashboard chỉ đọc. Tách role giám sát và role vận hành phục hồi để tránh retry ngoài quy trình.
+Do not grant retry permissions to read-only dashboards. Separate monitoring roles from operational recovery roles to prevent out-of-process retries.
 
-## 21. Tổ chức Spring service
+## 21. Organizing Spring services
 
-Trong Spring Boot, tách phần đọc trạng thái, đánh giá nguyên nhân và hành động retry:
+In Spring Boot, separate state monitoring, root-cause classification, and retry execution:
 
-- `IlmStatusMonitor`: đọc ILM status, health report và Explain API.
-- `IlmIncidentClassifier`: phân loại transient step, ERROR và unmanaged index.
-- `IlmPolicyInspector`: đọc policy cùng `phase_execution`.
-- `IlmRecoveryService`: gọi retry sau khi có xác nhận đã sửa nguyên nhân.
-- `IlmHistoryMonitor`: truy vấn lịch sử và tạo alert.
+- `IlmStatusMonitor`: reads ILM status, health report, and Explain API.
+- `IlmIncidentClassifier`: classifies transient steps, `ERROR`, and unmanaged indices.
+- `IlmPolicyInspector`: reads policies along with `phase_execution`.
+- `IlmRecoveryService`: calls retry only after confirming remediation.
+- `IlmHistoryMonitor`: queries history and emits alerts.
 
-Ví dụ service định kỳ phát hiện index lỗi:
+Example scheduled service detecting failing indices:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -899,124 +899,124 @@ public class IlmStatusMonitor {
 }
 ```
 
-Ví dụ cần cấu hình quyền, scheduler và response model theo phiên bản Java API Client. Trong production, cân nhắc phân trang/giới hạn phạm vi index nếu cluster có số lượng index lớn.
+Examples require configuring privileges, schedulers, and response models per your Java API Client version. In production, consider paginating or scoping index patterns if the cluster holds large numbers of indices.
 
-Không gộp monitor với auto-retry. Monitoring phát hiện và cung cấp bằng chứng; recovery service chỉ thực hiện retry sau khi nguyên nhân đã được sửa và có quyết định vận hành rõ ràng.
+Do not combine monitoring with auto-retry. Monitoring detects issues and gathers evidence; recovery services trigger retries only after causes are fixed and explicit operational decisions are made.
 
-## 22. Lỗi thường gặp và cách xử lý
+## 22. Common errors and troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Index không có trong Explain result | Wildcard không bao gồm hidden index hoặc sai tên | Dùng index cụ thể hoặc `expand_wildcards=all` |
-| `managed` là `false` | Chưa có policy hoặc policy setting không được áp dụng | Đọc `unmanaged_reason`, kiểm tra index settings/template |
-| `step` là `check-rollover-ready` lâu | Điều kiện chưa đạt hoặc alias sai | Kiểm tra rollover condition, alias và write index |
-| `step` là `complete/complete` | Chưa đủ `min_age` của phase tiếp theo | Kiểm tra `age`, `lifecycle_date` và cached phase definition |
-| `step` là `ERROR` | Action thất bại | Đọc `failed_step` và `step_info`, sửa nguyên nhân rồi retry |
-| `phase_execution` khác policy mới | Index đang dùng cached phase definition | Xác định thay đổi nào chỉ áp dụng ở phase tiếp theo |
-| `check-migration` kéo dài | Tier node thiếu hoặc shard không allocate được | Dùng Allocation Explain API và kiểm tra capacity |
-| Rollover báo alias không hợp lệ | Alias sai, duplicate hoặc nhiều write index | Sửa bootstrap/template và alias membership |
-| `security_exception` | User sửa policy thiếu privilege cần thiết | Cập nhật policy bằng user có quyền phù hợp |
-| `policy does not exist` | Index tham chiếu policy đã xóa/sai tên | Khôi phục policy hoặc chuyển sang policy hợp lệ |
-| Disk watermark/circuit breaker | Cluster thiếu tài nguyên | Xử lý disk/heap/workload trước retry |
-| Index không bị xóa dù đã quá tuổi | Step trước chưa hoàn thành hoặc delete chờ snapshot | Điều tra step tuần tự, SLM và `min_age` |
-| Retry được acknowledge nhưng index vẫn lỗi | Step thất bại lại hoặc lỗi mới xuất hiện | Gọi Explain API và đọc `step_info` mới |
-| Không thấy lịch sử lỗi cũ | History index bị tắt, bị xóa hoặc retention quá ngắn | Kiểm tra `indices.lifecycle.history_index_enabled` và history retention |
+| Index missing from Explain result | Wildcard excludes hidden indices or wrong name | Use exact index name or `expand_wildcards=all` |
+| `managed` is `false` | Missing policy or policy setting not applied | Read `unmanaged_reason`, inspect index settings/templates |
+| `step` stays `check-rollover-ready` | Conditions unmet or wrong alias | Check rollover conditions, alias, and write index |
+| `step` is `complete/complete` | Next phase `min_age` not yet met | Check `age`, `lifecycle_date`, and cached phase definition |
+| `step` is `ERROR` | Action failed | Read `failed_step` and `step_info`, fix cause, then retry |
+| `phase_execution` differs from new policy | Index uses cached phase definition | Determine which edits apply only on the next phase |
+| `check-migration` drags on | Tier nodes missing or shards cannot allocate | Use Allocation Explain API and check capacity |
+| Rollover reports invalid alias | Wrong alias, duplicates, or multiple write indices | Fix bootstrap/template and alias membership |
+| `security_exception` | Policy editor lacked required privileges | Update policy using an account with proper privileges |
+| `policy does not exist` | Index references deleted or misspelled policy | Restore policy or switch to a valid policy |
+| Disk watermark/circuit breaker | Cluster short on resources | Resolve disk/heap/workload before retrying |
+| Index not deleted despite age | Prior step incomplete or delete awaiting snapshot | Investigate sequential steps, SLM, and `min_age` |
+| Retry acknowledged yet index fails again | Step failed again or new error appeared | Call Explain API and inspect new `step_info` |
+| Missing older error history | History index disabled, deleted, or retention too short | Check `indices.lifecycle.history_index_enabled` and history retention |
 
-## 23. Checklist vận hành ILM
+## 23. ILM operations checklist
 
-**Trạng thái và chẩn đoán**
+**Status and diagnostics**
 
-- ILM operation mode đang `RUNNING`?
-- Health report ILM có stagnating index?
-- Đã kiểm tra `managed`, `unmanaged_reason`, `policy`?
-- Đã đọc phase/action/step và các mốc thời gian?
-- Đã kiểm tra `failed_step`, `step_info` và retry count?
-- Đã đọc `phase_execution` thay vì chỉ nhìn policy mới?
+- Is ILM operation mode `RUNNING`?
+- Does the ILM health report show stagnating indices?
+- Checked `managed`, `unmanaged_reason`, `policy`?
+- Read phase/action/step and timestamps?
+- Inspected `failed_step`, `step_info`, and retry count?
+- Read `phase_execution` instead of checking only the latest policy?
 
-**Policy và lifecycle age**
+**Policy and lifecycle age**
 
-- Policy có tồn tại và gắn đúng index/template?
-- Thay đổi policy có áp dụng ngay hay chỉ ở phase sau?
-- `min_age` được tính từ rollover, creation hay origination date?
-- Rollover alias và write index có đúng?
-- Các action trong phase trước đã hoàn thành?
+- Does the policy exist and attach to the right index/template?
+- Do policy changes apply immediately or only at the next phase?
+- Is `min_age` anchored to rollover, creation, or origination date?
+- Are the rollover alias and write index accurate?
+- Did actions in prior phases finish?
 
-**Cluster và quyền**
+**Cluster and permissions**
 
-- Tier node và shard allocation có đáp ứng?
-- Disk watermark, heap và thread pool có ổn?
-- Snapshot repository/SLM có khỏe nếu delete chờ snapshot?
-- User sửa policy lần cuối có đủ quyền cho mọi action?
+- Do tier nodes and shard allocation meet requirements?
+- Are disk watermarks, heap, and thread pools healthy?
+- Are snapshot repositories/SLM healthy if delete awaits snapshots?
+- Does the last policy editor hold privileges for every action?
 
-**Recovery và monitoring**
+**Recovery and monitoring**
 
-- Nguyên nhân đã được khắc phục trước khi retry?
-- Retry chỉ được gọi khi index ở `ERROR`?
-- Đã xác nhận step tiến triển sau retry?
-- Có alert cho error, stagnation và retention delay?
-- ILM history và cluster logs được giữ đủ lâu để điều tra?
-- Move/remove/stop API có được kiểm soát như thao tác nâng cao?
+- Was the root cause resolved before retrying?
+- Is retry called only when the index is in `ERROR`?
+- Verified step progression after retry?
+- Are alerts configured for errors, stagnation, and retention delays?
+- Are ILM history and cluster logs retained long enough for investigations?
+- Are move/remove/stop APIs gated as advanced operations?
 
-## 24. Bài tập thực hành và câu hỏi tự kiểm tra
+## 24. Hands-on exercises and self-check questions
 
-### Bài tập 1 — Đọc Explain API
+### Exercise 1 — Reading the Explain API
 
-1. Tạo một policy có hot rollover, warm migrate và delete.
-2. Gắn policy vào index lab.
-3. Gọi Explain API và ghi lại managed, policy, phase, action, step, age.
-4. Chờ index đạt điều kiện rollover.
-5. Giải thích vì sao step có thể đứng ở `check-rollover-ready` trước khi điều kiện đạt.
+1. Create a policy with hot rollover, warm migrate, and delete.
+2. Attach the policy to a lab index.
+3. Call the Explain API and record `managed`, `policy`, `phase`, `action`, `step`, and `age`.
+4. Wait for the index to meet rollover conditions.
+5. Explain why the step can stay at `check-rollover-ready` before conditions are met.
 
-### Bài tập 2 — Tạo và khắc phục một lỗi ILM
+### Exercise 2 — Triggering and fixing an ILM error
 
-Tạo một policy shrink có target shard count không hợp lệ cho index lab. Quan sát `step: ERROR`, `failed_step`, `step_info` và `phase_execution`. Sửa policy cho hợp lệ, sau đó chờ auto retry hoặc gọi Retry API. Xác nhận index rời `ERROR`.
+Create a shrink policy with an invalid target shard count for a lab index. Observe `step: ERROR`, `failed_step`, `step_info`, and `phase_execution`. Fix the policy to a valid value, then wait for auto-retry or call the Retry API. Confirm the index leaves `ERROR`.
 
-### Bài tập 3 — Kiểm tra policy cache
+### Exercise 3 — Verifying policy caching
 
-1. Cho index đi vào warm phase.
-2. Cập nhật warm `min_age`.
-3. Đọc policy và `phase_execution`.
-4. So sánh index đang ở warm với index mới đi vào warm sau thay đổi.
-5. Giải thích thay đổi nào được áp dụng ngay và thay đổi nào được áp dụng về sau.
+1. Let an index enter the warm phase.
+2. Update warm `min_age`.
+3. Read the policy and `phase_execution`.
+4. Compare an index already in warm with a new index entering warm after the edit.
+5. Explain which changes apply immediately and which apply later.
 
-### Bài tập 4 — Điều tra rollover alias
+### Exercise 4 — Investigating rollover aliases
 
-Tạo index thiếu `index.lifecycle.rollover_alias`, quan sát lỗi. Bổ sung alias đúng, bảo đảm chỉ một write index và retry. Thử lại với data stream để so sánh quy trình bootstrap.
+Create an index missing `index.lifecycle.rollover_alias` and observe the failure. Add the proper alias, ensure only one write index exists, and retry. Repeat with a data stream to compare bootstrap workflows.
 
-### Bài tập 5 — Điều tra migrate
+### Exercise 5 — Investigating migrate
 
-Tạo allocation rule khiến shard không thể vào tier mong muốn. Dùng Allocation Explain API để tìm decider chặn allocation. Khôi phục node/tier hoặc rule phù hợp và quan sát ILM tiếp tục.
+Create an allocation rule preventing shards from entering the target tier. Use the Allocation Explain API to find the blocking decider. Restore valid nodes/tiers or rules and observe ILM resume.
 
-### Bài tập 6 — Monitoring history
+### Exercise 6 — History monitoring
 
-Tạo data view `ilm-history-*`, hiển thị index, policy, phase, action, step, success và error details. Tạo alert khi xuất hiện event lỗi. So sánh history với Explain API sau khi index đã phục hồi.
+Create an `ilm-history-*` data view displaying index, policy, phase, action, step, success, and error details. Create an alert on error events. Compare history against Explain API after the index recovers.
 
-### Câu hỏi
+### Questions
 
-1. Vì sao `check-rollover-ready` không nhất thiết là lỗi?
-2. Explain API cho biết những gì mà Get Policy API không cho biết?
-3. `step_info` có luôn xuất hiện không?
-4. `failed_step` và `step` khác nhau thế nào khi index ở ERROR?
-5. Khi nào ILM tự retry?
-6. Khi nào cần gọi `POST /<index>/_ilm/retry`?
-7. Vì sao policy update không phải lúc nào cũng áp dụng cho phase hiện tại?
-8. `min_age` được tính từ mốc nào khi index đã rollover?
-9. Làm sao phân biệt ILM với Data Stream Lifecycle?
-10. Vì sao ILM có thể báo security exception dù API caller có quyền retry?
-11. Vì sao không nên dùng move/remove policy như cách chữa lỗi thông thường?
-12. Cần theo dõi những metric nào để phát hiện retention bị trễ?
+1. Why is `check-rollover-ready` not necessarily an error?
+2. What does the Explain API show that the Get Policy API does not?
+3. Does `step_info` always appear?
+4. How do `failed_step` and `step` differ when an index is in `ERROR`?
+5. When does ILM auto-retry?
+6. When should you call `POST /<index>/_ilm/retry`?
+7. Why do policy updates not always apply to the current phase?
+8. From what point is `min_age` calculated when an index has rolled over?
+9. How do you distinguish ILM from Data Stream Lifecycle?
+10. Why can ILM report a security exception even when the API caller has retry privileges?
+11. Why should you avoid using move/remove policy as routine error fixes?
+12. Which metrics should you monitor to detect delayed retention?
 
-## 25. Tài liệu tham khảo chính thức
+## 25. Official references
 
-- [Index Lifecycle Management](https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management): tổng quan ILM và các policy.
-- [Explain lifecycle API](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/explain-lifecycle): đọc lifecycle state và phase execution.
-- [Retry lifecycle policy API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-ilm-retry): retry failed step.
-- [Fix ILM errors](https://www.elastic.co/docs/troubleshoot/elasticsearch/index-lifecycle-management-errors): lỗi rollover, migrate, permission, disk và policy.
-- [Update or switch ILM policy](https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management/policy-updates): policy version và cached phase definition.
-- [ILM phases and actions](https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management/index-lifecycle): phase transitions và action sequence.
-- [ILM settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/index-lifecycle-management-settings): poll interval và history index.
-- [Data Stream Lifecycle explain API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-explain-data-lifecycle): trạng thái Data Stream Lifecycle.
-- [Monitor ILM with the history index](https://www.elastic.co/blog/elasticsearch-index-lifecycle-management-history-index): lịch sử step và alerting.
-- [Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java): tích hợp ILM API trong Java.
+- [Index Lifecycle Management](https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management): ILM overview and policies.
+- [Explain lifecycle API](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/explain-lifecycle): reading lifecycle state and phase execution.
+- [Retry lifecycle policy API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-ilm-retry): retrying failed steps.
+- [Fix ILM errors](https://www.elastic.co/docs/troubleshoot/elasticsearch/index-lifecycle-management-errors): rollover, migrate, permission, disk, and policy errors.
+- [Update or switch ILM policy](https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management/policy-updates): policy versioning and cached phase definitions.
+- [ILM phases and actions](https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management/index-lifecycle): phase transitions and action sequences.
+- [ILM settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/index-lifecycle-management-settings): poll interval and history index.
+- [Data Stream Lifecycle explain API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-explain-data-lifecycle): Data Stream Lifecycle state.
+- [Monitor ILM with the history index](https://www.elastic.co/blog/elasticsearch-index-lifecycle-management-history-index): step history and alerting.
+- [Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java): integrating ILM APIs in Java.
 
-**Ghi nhớ:** Khi index không tiến triển, hãy đọc Explain API để biết policy, age, phase/action/step và phase definition thực sự đang chạy. Phân biệt step chờ điều kiện với `ERROR`; đọc `step_info` và sửa nguyên nhân trước khi retry. Policy phase được cache, nên thay đổi `min_age` hoặc action không phải lúc nào cũng áp dụng ngược cho index đang ở phase đó. Theo dõi health report và ILM history để phát hiện lỗi, xác nhận phục hồi và bảo đảm retention thực hiện đúng kế hoạch.
+**Key takeaway:** When an index fails to progress, inspect the Explain API to see the policy, age, phase/action/step, and actual running phase definition. Distinguish condition-waiting steps from `ERROR`; read `step_info` and fix the root cause before retrying. Policy phases are cached, so changes to `min_age` or actions do not always apply retroactively to indices already in that phase. Monitor health reports and ILM history to catch failures, verify recovery, and ensure retention executes on schedule.

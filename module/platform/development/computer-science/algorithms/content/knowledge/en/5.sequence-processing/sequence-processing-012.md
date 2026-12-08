@@ -1,22 +1,22 @@
-# Trộn các dãy đã có thứ tự
+# Merging Sorted Sequences
 
-> **Chủ đề:** Computer Science Algorithms → Xử lý dãy.  
-> **Mục tiêu:** Hiểu cách trộn hai hay nhiều dãy **đã được sắp xếp**, chứng minh kết quả đúng bằng bất biến, giữ đúng các phần tử trùng và thứ tự ổn định khi cần, chọn cách dùng bộ nhớ phù hợp, và tự cài đặt bằng Java 17+.
+> **Topic:** Computer Science Algorithms → Sequence Processing.  
+> **Objectives:** Understand how to merge two or more **already sorted** sequences, prove correctness via invariants, preserve duplicates and stability when needed, choose an appropriate memory strategy, and implement solutions in Java 17+.
 
-## 1. Bài toán và điều kiện đầu vào
+## 1. Problem and Input Preconditions
 
-Cho hai dãy:
+Given two sequences:
 
-- `A` gồm `m` phần tử, đã sắp xếp **không giảm**;
-- `B` gồm `n` phần tử, cũng đã sắp xếp **không giảm** theo **cùng tiêu chí**.
+- `A` with `m` elements, sorted in **non-decreasing** order;
+- `B` with `n` elements, also sorted in **non-decreasing** order according to the **same criterion**.
 
-Nhiệm vụ là tạo dãy `C` có `m+n` phần tử sao cho:
+The task is to produce a sequence `C` of `m + n` elements such that:
 
-1. `C` được sắp xếp không giảm;
-2. **mỗi phần tử của A và B xuất hiện trong C đúng số lần ban đầu** (*bảo toàn đa tập*, multiset);
-3. nếu yêu cầu **trộn ổn định** (*stable merge*), các phần tử có khóa bằng nhau giữ thứ tự gốc theo quy ước đã xác định.
+1. `C` is sorted in non-decreasing order;
+2. **every element of `A` and `B` appears in `C` with the exact same multiplicity** (*multiset preservation*);
+3. if a **stable merge** is required, elements with equal keys preserve their original order according to the specified convention.
 
-Ví dụ:
+Example:
 
 ```text
 A = [-4, 1, 1, 7]
@@ -25,46 +25,46 @@ B = [-3, 1, 6, 9]
 C = [-4, -3, 1, 1, 1, 6, 7, 9]
 ```
 
-Đây là phép **merge** trên các dãy đã có thứ tự. Nó khác với việc nối hai dãy rồi sắp xếp lại: nhờ khai thác thứ tự đã có, ta đạt thời gian **O(m+n)** thay vì thường cần **O((m+n) log(m+n))** cho sắp xếp so sánh tổng quát.
+This is the **merge** operation on sorted sequences. It differs from concatenating two sequences and sorting from scratch: by exploiting existing order, we achieve **O(m + n)** time instead of the **O((m + n) log(m + n))** typically required by general comparison sorting.
 
-**Tiền điều kiện thiết yếu:** mỗi dãy đầu vào phải được sắp xếp theo cùng quan hệ thứ tự. Nếu một dãy tăng và một dãy giảm, hoặc hai dãy sắp xếp theo hai comparator khác nhau, quy tắc trộn trực tiếp sẽ không bảo đảm đúng.
+**Essential precondition:** each input sequence must be sorted by the same ordering relation. If one sequence is ascending and the other descending, or the two sequences are sorted by incompatible comparators, direct merging will not guarantee correctness.
 
-### 1.1. Hai ý nghĩa của “ổn định”
+### 1.1. Two Aspects of "Stability"
 
-Với mỗi dãy nguồn, khi trộn bằng hai con trỏ tăng dần, thứ tự tương đối của các phần tử trong **cùng dãy** luôn được giữ. Nếu hình dung dữ liệu gốc là phép nối `A` rồi `B`, để giữ ổn định cả **giữa hai dãy** khi các khóa bằng nhau, ta ưu tiên phần tử từ `A` khi hòa:
+Within each source sequence, merging with ascending pointers always preserves the relative order of elements from **the same sequence**. If we view the original data as concatenating `A` followed by `B`, to preserve stability **across the two sequences** as well when keys are equal, we prefer elements from `A` on ties:
 
 ```text
-Nếu A[i] <= B[j] thì lấy A[i]; ngược lại lấy B[j].
+If A[i] <= B[j] then take A[i]; otherwise take B[j].
 ```
 
-Ví dụ các bản ghi có khóa `time`:
+Example with records keyed by `time`:
 
 ```text
 A = [(2,A1), (2,A2), (5,A3)]
 B = [(2,B1), (4,B2)]
 
-Trộn ổn định theo time:
+Stable merge by time:
 [(2,A1), (2,A2), (2,B1), (4,B2), (5,A3)]
 ```
 
-Dùng điều kiện `A[i] < B[j]` sẽ ưu tiên B khi hòa. Kết quả vẫn **được sắp xếp** và **đủ phần tử**, nhưng không ổn định so với quy ước nguồn nối `A` trước `B`. Nếu bài toán có tiêu chí phụ riêng, ví dụ ưu tiên timestamp rồi ID, phải mô tả rõ comparator và quy tắc hòa.
+Using `A[i] < B[j]` instead favors `B` on ties. The result is still **sorted** and **has all elements**, yet it is not stable with respect to the `A`-before-`B` concatenation convention. If a problem has a secondary tie-breaker, such as timestamp then ID, explicitly document the comparator and tie-breaking rule.
 
-## 2. Trộn hai dãy bằng hai con trỏ
+## 2. Merging Two Sequences with Two Pointers
 
-Đặt:
+Let:
 
-- `i`: vị trí phần tử chưa lấy đầu tiên trong `A`;
-- `j`: vị trí phần tử chưa lấy đầu tiên trong `B`;
-- `k`: vị trí tiếp theo để ghi vào `C`.
+- `i`: index of the first untaken element in `A`;
+- `j`: index of the first untaken element in `B`;
+- `k`: next index to write into `C`.
 
-Vì cả hai dãy đã có thứ tự, phần tử nhỏ nhất còn lại trong `A` là `A[i]`, và phần tử nhỏ nhất còn lại trong `B` là `B[j]`. Phần tử nhỏ nhất của **hợp hai phần chưa lấy** phải là một trong hai đầu này. Do đó chỉ cần so sánh hai giá trị, lấy giá trị nhỏ hơn rồi dịch đúng con trỏ tương ứng.
+Since both sequences are already sorted, the smallest remaining element in `A` is `A[i]`, and the smallest remaining element in `B` is `B[j]`. The smallest element of the **union of both remaining parts** must be one of these two heads. Thus we simply compare the two values, take the smaller one, and advance its corresponding pointer.
 
 **Pseudocode:**
 
 ```text
 i = j = k = 0
 while i < m AND j < n:
-    if A[i] <= B[j]:       // Ưu tiên A khi hòa để trộn ổn định
+    if A[i] <= B[j]:       // Favor A on ties for stable merge
         C[k] = A[i]
         i++
     else:
@@ -72,40 +72,40 @@ while i < m AND j < n:
         j++
     k++
 
-while i < m:               // B đã hết
+while i < m:               // B is exhausted
     C[k++] = A[i++]
 
-while j < n:               // A đã hết
+while j < n:               // A is exhausted
     C[k++] = B[j++]
 
 return C
 ```
 
-Ví dụ diễn tiến:
+Step-by-step trace:
 
-| Bước | Đầu A còn lại | Đầu B còn lại | Phần tử chọn | Prefix kết quả |
+| Step | Remaining head of `A` | Remaining head of `B` | Chosen element | Result prefix |
 |---|---:|---:|---|---|
-| 1 | -4 | -3 | -4 từ A | `[-4]` |
-| 2 | 1 | -3 | -3 từ B | `[-4,-3]` |
-| 3 | 1 | 1 | 1 từ A | `[-4,-3,1]` |
-| 4 | 1 | 1 | 1 từ A | `[-4,-3,1,1]` |
-| 5 | 7 | 1 | 1 từ B | `[-4,-3,1,1,1]` |
-| 6 | 7 | 6 | 6 từ B | `[-4,-3,1,1,1,6]` |
-| 7 | 7 | 9 | 7 từ A | `[-4,-3,1,1,1,6,7]` |
-| 8 | A hết | 9 | Chép phần còn lại | `[-4,-3,1,1,1,6,7,9]` |
+| 1 | -4 | -3 | -4 from A | `[-4]` |
+| 2 | 1 | -3 | -3 from B | `[-4,-3]` |
+| 3 | 1 | 1 | 1 from A | `[-4,-3,1]` |
+| 4 | 1 | 1 | 1 from A | `[-4,-3,1,1]` |
+| 5 | 7 | 1 | 1 from B | `[-4,-3,1,1,1]` |
+| 6 | 7 | 6 | 6 from B | `[-4,-3,1,1,1,6]` |
+| 7 | 7 | 9 | 7 from A | `[-4,-3,1,1,1,6,7]` |
+| 8 | A empty | 9 | Copy remainder | `[-4,-3,1,1,1,6,7,9]` |
 
-Điểm then chốt: **không cần tìm min của toàn bộ hai dãy** ở mỗi bước; hai đầu hiện tại đã đủ vì mọi phần tử phía sau không nhỏ hơn đầu tương ứng.
+Key insight: **there is no need to scan for the minimum across both entire sequences** at each step; the two current heads suffice because all trailing elements are no smaller than their respective head.
 
-### 2.1. Ví dụ Java 17: hai mảng số nguyên
+### 2.1. Java 17 Example: Two Integer Arrays
 
-Lưu thành **MergeTwoSortedArrays.java**:
+Save as **MergeTwoSortedArrays.java**:
 
 ```java
 import java.util.Arrays;
 import java.util.Objects;
 
 public class MergeTwoSortedArrays {
-    // Tiền điều kiện: a, b đã sắp xếp không giảm.
+    // Precondition: a, b are sorted in non-decreasing order.
     static int[] merge(int[] a, int[] b) {
         Objects.requireNonNull(a, "a");
         Objects.requireNonNull(b, "b");
@@ -147,7 +147,7 @@ public class MergeTwoSortedArrays {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 MergeTwoSortedArrays.java
@@ -162,41 +162,41 @@ Stdout:
 []
 ```
 
-Hàm **không thay đổi** `a`, `b`. Mảng kết quả được cấp phát đúng `m+n` phần tử. Trường hợp cả hai rỗng, một dãy rỗng, phần tử âm và các phần tử trùng đều được xử lý. Phép kiểm tra tổng độ dài nhằm tránh cộng hai số `int` bị tràn, nhưng trong thực tế còn có thể gặp giới hạn bộ nhớ/độ dài mảng của JVM trước mức đó.
+The method **does not modify** `a` or `b`. The output array is allocated with exact size `m + n`. Both arrays empty, one array empty, negative elements, and duplicate elements are all handled. The length-sum check prevents `int` overflow when adding two `int` lengths, though in practice JVM memory or array-size limits may be hit before that point.
 
-### 2.2. Chứng minh bằng bất biến vòng lặp
+### 2.2. Proof via Loop Invariants
 
-Đặt `C[0..k)` là đoạn kết quả đã ghi. Tại đầu mỗi lần lặp chính, duy trì ba bất biến:
+Let `C[0..k)` be the written result prefix. At the start of each main loop iteration, maintain three invariants:
 
-1. `C[0..k)` chứa **chính xác** các phần tử đã tiêu thụ: `A[0..i)` và `B[0..j)` (tính cả số lần xuất hiện); luôn có `k=i+j`.
-2. `C[0..k)` đã sắp xếp không giảm.
-3. Nếu prefix không rỗng, mọi phần tử chưa lấy trong cả hai dãy đều lớn hơn hoặc bằng phần tử cuối prefix.
+1. `C[0..k)` contains **exactly** the consumed elements: `A[0..i)` and `B[0..j)` (with multiplicities); `k = i + j` always holds.
+2. `C[0..k)` is sorted in non-decreasing order.
+3. If the prefix is non-empty, every unconsumed element in both sequences is greater than or equal to the last element of the prefix.
 
-**Khởi tạo:** `i=j=k=0`. Prefix rỗng, chưa tiêu thụ gì; mọi mệnh đề đúng.
+**Initialization:** `i = j = k = 0`. Prefix is empty, nothing consumed; every clause holds.
 
-**Bảo toàn:** khi cả hai dãy còn phần tử, `A[i]` và `B[j]` là các phần tử nhỏ nhất của hai phần còn lại. Chọn giá trị nhỏ hơn bảo đảm giá trị thêm vào không nhỏ hơn phần tử cuối prefix, đồng thời không bỏ/nhân đôi phần tử. Chỉ một con trỏ nguồn và `k` tăng đúng một lần. Bất biến tiếp tục đúng.
+**Maintenance:** while both sequences have elements left, `A[i]` and `B[j]` are the smallest elements of the two remaining tails. Picking the smaller ensures the appended element is no smaller than the last element of the prefix, without dropping or duplicating any element. Exactly one source pointer and `k` increment by `1`. The invariants continue to hold.
 
-**Kết thúc vòng chính:** ít nhất một dãy đã hết. Dãy còn lại có thứ tự, và các giá trị còn lại đều không nhỏ hơn prefix đã ghi, nên chép toàn bộ đuôi giữ đúng ba tính chất. Khi hoàn tất, `k=m+n`, do đó kết quả vừa có thứ tự vừa chứa đầy đủ đa tập đầu vào.
+**Main loop termination:** at least one sequence is exhausted. The remaining sequence is sorted, and all its remaining values are no smaller than the written prefix, so copying the entire tail preserves all three properties. Upon completion, `k = m + n`, so the result is both sorted and preserves the exact input multiset.
 
-**Tính dừng:** tổng số phần tử chưa lấy `(m-i)+(n-j)` giảm đúng một sau mỗi lần ghi; từ số nguyên không âm nên cuối cùng về `0`. Các vòng chép đuôi cũng tiến con trỏ tới giới hạn hữu hạn.
+**Termination:** the total number of unconsumed elements `(m - i) + (n - j)` decreases by `1` on each write; starting as a non-negative integer, it eventually reaches `0`. The tail-copying loops also advance their pointers to finite bounds.
 
-**Ổn định:** khi hai phần tử có khóa bằng nhau, điều kiện `<=` chọn A trước B; thứ tự từng nguồn không bị đảo vì mọi con trỏ chỉ tiến. Do đó kết quả ổn định so với cách đặt các phần tử A trước B khi hòa.
+**Stability:** when two elements have equal keys, `<=` selects `A` before `B`; relative order within each source is never inverted because pointers only advance. Thus the result is stable under the convention placing `A` elements before `B` on ties.
 
-### 2.3. Độ phức tạp và giới hạn tối ưu
+### 2.3. Complexity and Optimality Limits
 
-- **Thời gian:** `O(m+n)`. Mỗi phần tử được ghi **đúng một lần**, mỗi bước tiến một trong hai con trỏ. Nếu cả hai dãy không rỗng, vòng chính thực hiện tối đa `m+n-1` lần so sánh khóa.
-- **Bộ nhớ phụ:** `O(m+n)` nếu cần cấp phát mảng kết quả độc lập; biến chỉ số ngoài mảng là `O(1)`.
-- **Cận dưới xuất kết quả:** nếu phải **tạo mảng mới đủ m+n phần tử**, riêng việc ghi các phần tử đã cần `Ω(m+n)` thao tác. Vì vậy thời gian `O(m+n)` là tối ưu tiệm cận trong mô hình này.
-- **Nếu đầu ra là luồng/iterator:** có thể phát từng phần tử mà không lưu toàn bộ kết quả, chỉ giữ hai phần tử đầu chưa lấy và trạng thái đọc, đạt **O(1)** bộ nhớ xử lý ngoài bộ đệm I/O.
-- **Nếu cả hai mảng đã có trong RAM:** không thể nói “merge luôn dùng O(1) bộ nhớ” khi đang cấp phát `result` dài `m+n`; phải phân biệt vùng đầu ra và bộ nhớ bổ sung.
+- **Time:** `O(m + n)`. Each element is written **exactly once**, and each step advances one pointer. When both sequences are non-empty, the main loop performs at most `m + n - 1` key comparisons.
+- **Auxiliary space:** `O(m + n)` if allocating an independent output array; index variables outside the array are `O(1)`.
+- **Output lower bound:** if a **new array of size `m + n` must be created**, writing the elements alone requires `Ω(m + n)` operations. Hence `O(m + n)` time is asymptotically optimal in this model.
+- **If output is a stream/iterator:** elements can be emitted one by one without storing the whole output, keeping only the two current unconsumed heads and reader states, achieving **O(1)** working memory excluding I/O buffers.
+- **If both arrays are already in RAM:** never say "merge always uses O(1) space" while allocating a `result` of length `m + n`; distinguish output space from extra working space.
 
-Không dùng `Arrays.sort(concat)` như một bước “merge”; việc sắp xếp lại bỏ qua lợi thế thứ tự có sẵn và thường có chi phí cao hơn. `Arrays.sort` vẫn có ích khi dữ liệu đầu vào **chưa** được sắp xếp — đó là bài toán khác.
+Do not use `Arrays.sort(concat)` as a "merge" step; re-sorting ignores the pre-existing order and usually incurs higher cost. `Arrays.sort` is for when inputs are **unsorted**—a different problem.
 
-## 3. Trộn ổn định các bản ghi có khóa bằng nhau
+## 3. Stable Merging of Records with Equal Keys
 
-Với các số nguyên, hai giá trị `1` trông giống nhau nên khó nhìn thấy lỗi ổn định. Với bản ghi có khóa và nhãn riêng, ta kiểm chứng được thứ tự khi nhiều bản ghi có cùng khóa.
+With plain integers, two `1`s look identical, making stability bugs hard to spot. With records carrying both keys and distinct labels, we can verify ordering when multiple records share the same key.
 
-Lưu thành **StableRecordMerge.java**:
+Save as **StableRecordMerge.java**:
 
 ```java
 import java.util.Arrays;
@@ -209,7 +209,7 @@ public class StableRecordMerge {
         }
     }
 
-    // Hai dãy đã sắp xếp không giảm theo Event.time().
+    // Both arrays are sorted non-decreasingly by Event.time().
     static Event[] merge(Event[] a, Event[] b) {
         Event[] result = new Event[a.length + b.length];
         int i = 0;
@@ -217,7 +217,7 @@ public class StableRecordMerge {
         int k = 0;
 
         while (i < a.length && j < b.length) {
-            // Khi cùng time, Event của a được lấy trước.
+            // On equal time, Event from a is taken first.
             if (a[i].time() <= b[j].time()) {
                 result[k++] = a[i++];
             } else {
@@ -251,7 +251,7 @@ public class StableRecordMerge {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 StableRecordMerge.java
@@ -264,43 +264,43 @@ Stdout:
 [1:A1, 1:B1, 2:A2, 2:A3, 2:B2, 3:B3, 4:A4]
 ```
 
-Ở khóa `2`, hai bản ghi `A2`, `A3` giữ nguyên thứ tự và đều đứng trước `B2`. Nếu đổi `<=` thành `<`, các bản ghi B cùng khóa có thể đi trước bản ghi A tương ứng, khiến kết quả không còn ổn định so với phép nối `A` rồi `B`.
+At key `2`, `A2` and `A3` keep their relative order and both precede `B2`. Changing `<=` to `<` lets `B` records with equal keys appear before corresponding `A` records, breaking stability relative to concatenating `A` then `B`.
 
-**Với kiểu tổng quát:** thay so sánh số nguyên bằng `Comparator<? super T>` có tính nhất quán và thứ tự bắc cầu. Để ổn định, dùng `comparator.compare(a[i], b[j]) <= 0`. Không nên viết `a.time() - b.time() <= 0` cho dữ liệu số nguyên tùy ý vì phép trừ có thể bị tràn, làm đảo thứ tự so sánh.
+**For generic types:** replace integer comparison with a consistent, transitive `Comparator<? super T>`. For stability, use `comparator.compare(a[i], b[j]) <= 0`. Do not write `a.time() - b.time() <= 0` for arbitrary integers because subtraction can overflow and invert the comparison.
 
-Nếu muốn kết quả sắp xếp **giảm dần**, dãy nguồn cũng phải giảm dần, và phép chọn đầu phải chọn phần tử **lớn hơn** (ví dụ `>=` cho các số), hoặc dùng comparator giảm dần xuyên suốt. Đổi mỗi phép so sánh trong hàm mà không đổi tiền điều kiện là sai.
+If **descending** sorted output is desired, both inputs must already be descending, and head selection must choose the **larger** element (e.g., `>=` for numbers), or use a descending comparator consistently throughout. Changing only the comparison inside `merge` without updating the precondition is wrong.
 
-## 4. Trộn ngay trong mảng thứ nhất: đi từ cuối về đầu
+## 4. Merging Into the First Array: Working from Back to Front
 
-Đôi khi mảng `A` đã có sẵn chỗ trống cuối để chứa cả hai dãy. Ví dụ:
+Sometimes array `A` already has trailing empty capacity reserved to hold both sequences. Example:
 
 ```text
-first  = [1, 3, 5, _, _, _]   m = 3, dung lượng 6
+first  = [1, 3, 5, _, _, _]   m = 3, capacity 6
 second = [2, 5, 6]            n = 3
 
-Kết quả cần có ngay trong first:
+Result needed directly inside first:
 [1, 2, 3, 5, 5, 6]
 ```
 
-Nếu trộn từ **đầu mảng thứ nhất** vào chính mảng đó, ta có thể ghi đè phần tử của A chưa đọc. Cách hiệu quả là làm **ngược từ phải sang trái**:
+Merging from the **front of the first array** into itself can overwrite unread elements of `A`. The effective approach works **backward from right to left**:
 
-- `i = m-1`: phần tử hợp lệ cuối cùng của A;
-- `j = n-1`: phần tử cuối của B;
-- `k = m+n-1`: ô đích cuối của A.
+- `i = m - 1`: last valid element of `A`;
+- `j = n - 1`: last element of `B`;
+- `k = m + n - 1`: last destination slot of `A`.
 
-Ở mỗi bước chọn **phần tử lớn hơn** để đặt vào `first[k]`, rồi lùi con trỏ tương ứng. Khi bằng nhau, ưu tiên đặt phần tử của **B** vào ô sau cùng để bảo toàn thứ tự `A` trước `B` trong kết quả cuối cùng.
+At each step pick the **larger element** to place into `first[k]`, then step its pointer backward. On ties, place the element from **`B`** into the later slot to preserve `A`-before-`B` order in the final result.
 
-### 4.1. Ví dụ Java 17: merge vào vùng đệm sẵn có
+### 4.1. Java 17 Example: Merging into Reserved Capacity
 
-Lưu thành **MergeIntoFirst.java**:
+Save as **MergeIntoFirst.java**:
 
 ```java
 import java.util.Arrays;
 import java.util.Objects;
 
 public class MergeIntoFirst {
-    // first có đúng m phần tử hợp lệ đầu và n ô trống cuối.
-    // second có n phần tử, là một mảng độc lập.
+    // first has exactly m valid leading elements and n trailing empty slots.
+    // second has n elements, as an independent array.
     static void mergeIntoFirst(int[] first, int m, int[] second) {
         Objects.requireNonNull(first, "first");
         Objects.requireNonNull(second, "second");
@@ -313,7 +313,7 @@ public class MergeIntoFirst {
         int j = second.length - 1;
         int k = first.length - 1;
 
-        // Nếu second hết, phần còn lại của first đã ở đúng vị trí.
+        // If second is exhausted, remaining elements of first are already in place.
         while (j >= 0) {
             if (i >= 0 && first[i] > second[j]) {
                 first[k--] = first[i--];
@@ -336,7 +336,7 @@ public class MergeIntoFirst {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 MergeIntoFirst.java
@@ -350,41 +350,41 @@ Stdout:
 [-2, 7]
 ```
 
-**Vì sao không ghi đè phần tử chưa đọc?** Trong khi còn phần tử ở B (`j>=0`), chỉ số ghi `k=i+j+1`, nên `k>i`. Mọi phép ghi vào `first[k]` đều nằm sau các phần tử gốc của A chưa xử lý. Nếu B hết, các phần tử A còn lại đã nằm đúng vị trí, nên có thể dừng.
+**Why are unread elements never overwritten?** While elements remain in `B` (`j >= 0`), the write index satisfies `k = i + j + 1`, so `k > i`. Every write into `first[k]` sits strictly after all unprocessed original elements of `A`. Once `B` is exhausted, remaining elements of `A` are already in their final positions, so we can stop.
 
-**Bất biến theo hướng ngược:** đoạn `first[k+1..m+n)` chứa đúng các phần tử **lớn nhất đã chọn** của hai dãy, theo thứ tự không giảm ở phía đích. Phần chưa xử lý còn nằm trong `first[0..i]` và `second[0..j]`. Chọn phần tử lớn hơn của hai đuôi bảo toàn bất biến; khi hai khóa bằng nhau, đặt B sau A duy trì ổn định theo quy ước A trước B.
+**Reverse invariant:** suffix `first[k + 1 .. m + n)` holds the exact **largest selected elements** of the two sequences in non-decreasing order at the destination end. Unprocessed elements remain in `first[0..i]` and `second[0..j]`. Picking the larger of the two tails maintains the invariant; on equal keys, placing `B` after `A` preserves stability under the `A`-before-`B` convention.
 
-**Chi phí:** `O(m+n)` thời gian, **O(1)** bộ nhớ phụ vì dùng chính các ô đích đã cấp sẵn. Hàm **làm thay đổi** `first`. Hai dãy phải được sắp xếp; `second` phải là vùng dữ liệu độc lập với `first` để không bị ghi đè ngoài ý muốn.
+**Cost:** `O(m + n)` time, **O(1)** auxiliary space because it reuses pre-allocated destination slots. The method **mutates** `first`. Both sequences must be sorted; `second` must be an array independent of `first` so it is not unintentionally overwritten.
 
-Các ô dự trữ cuối `first` không cần chứa số `0`; chúng **không phải dữ liệu đầu vào**. Trong ví dụ dùng `0` chỉ vì Java khởi tạo mảng số nguyên mặc định bằng `0`.
+The reserved trailing slots of `first` do not have to contain `0`; they are **not input data**. The example uses `0` only because Java default-initializes integer arrays to `0`.
 
-**Nếu mảng nguồn thứ nhất không có chỗ trống:** không thể dùng nguyên phương pháp này mà không cấp thêm chỗ hoặc dịch chuyển dữ liệu. Các thuật toán trộn tại chỗ hoàn toàn tồn tại nhưng phức tạp hơn; lựa chọn `O(m+n)` thời gian với vùng đệm đầu ra thường đơn giản và đáng tin hơn.
+**If the first source array has no trailing buffer:** this method cannot be used as-is without allocating extra space or shifting data. True zero-buffer in-place merge algorithms exist but are far more complex; `O(m + n)` time with an output buffer is usually simpler and more reliable.
 
-## 5. Trộn k dãy đã sắp xếp
+## 5. Merging `k` Sorted Sequences
 
-Cho `k` dãy, với tổng số phần tử `N`. Hai cách cơ bản:
+Given `k` sequences with `N` total elements, two basic approaches exist:
 
-1. **Trộn lần lượt:** lấy dãy 1 và 2 trộn, rồi trộn kết quả với dãy 3, ... Cách này đơn giản nhưng có thể tốn `O(kN)` thao tác trong trường hợp xấu do các phần tử ở kết quả tích lũy bị sao chép lặp lại.
-2. **Trộn cân bằng hoặc dùng hàng đợi ưu tiên:** tận dụng cấu trúc để giảm số lần một phần tử phải được xét, thường đạt `O(N log k)` cho `k>=2`.
+1. **Sequential pairwise merge:** merge sequences 1 and 2, then merge that result with sequence 3, and so on. Simple, yet can take `O(kN)` operations in the worst case because elements in the accumulated result are copied repeatedly.
+2. **Balanced merge or priority queue:** uses structure to reduce how many times each element is inspected, typically achieving `O(N log k)` for `k >= 2`.
 
-### 5.1. K-way merge với min-heap
+### 5.1. `k`-Way Merge with a Min-Heap
 
-Giữ **nhiều nhất một phần tử đầu chưa lấy của mỗi dãy** trong một min-heap. Mỗi phần tử heap gồm giá trị và chỉ số nguồn.
+Keep **at most one unconsumed head element from each sequence** inside a min-heap. Each heap entry holds a value and its source index.
 
-Quy trình:
+Procedure:
 
-1. Đưa phần tử đầu của mỗi dãy **không rỗng** vào heap.
-2. Lấy phần tử nhỏ nhất khỏi heap và ghi vào kết quả.
-3. Từ cùng dãy nguồn, đưa **phần tử tiếp theo** vào heap nếu còn.
-4. Lặp cho tới khi heap rỗng.
+1. Insert the first element of every **non-empty** sequence into the heap.
+2. Extract the smallest element from the heap and write it to the output.
+3. From that same source sequence, insert its **next element** into the heap if one remains.
+4. Repeat until the heap is empty.
 
-Vì mỗi dãy đã sắp xếp, phần tử nhỏ nhất chưa lấy của một dãy luôn là đầu hiện tại. Min-heap lưu tất cả các đầu đó nên phần tử lấy ra là nhỏ nhất **trên mọi dãy còn lại**.
+Because every sequence is sorted, its smallest unconsumed element is always its current head. The min-heap holds all such heads, so the extracted element is the minimum **across all remaining sequences**.
 
-Để kết quả ổn định so với phép nối `dãy 0`, `dãy 1`, ..., `dãy k-1`, khi **giá trị bằng nhau** dùng chỉ số nguồn nhỏ hơn làm khóa phụ. Trong mỗi nguồn, ta chỉ đưa phần tử kế tiếp vào heap sau khi lấy phần tử trước, nên thứ tự nội bộ được giữ nguyên.
+To make the result stable with respect to concatenating `sequence 0`, `sequence 1`, ..., `sequence k - 1`, break **equal value** ties using the smaller source index as secondary key. Within each source, the next element is inserted only after extracting the previous one, so internal source order is preserved.
 
-### 5.2. Java 17: trộn nhiều dãy bằng heap và Iterator
+### 5.2. Java 17: Merging Multiple Sequences Using a Heap and Iterators
 
-Lưu thành **KWayMergeDemo.java**:
+Save as **KWayMergeDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -397,7 +397,7 @@ public class KWayMergeDemo {
     record Head(int value, int source) {}
 
     static List<Integer> merge(List<List<Integer>> streams) {
-        // Heap ưu tiên giá trị nhỏ hơn, rồi nguồn có chỉ số nhỏ hơn.
+        // Heap prioritizes smaller value, then smaller source index.
         PriorityQueue<Head> heap = new PriorityQueue<>(
             Comparator.comparingInt(Head::value)
                       .thenComparingInt(Head::source)
@@ -439,7 +439,7 @@ public class KWayMergeDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 KWayMergeDemo.java
@@ -452,62 +452,62 @@ Stdout:
 Merged: [1, 1, 2, 3, 4, 6, 9, 10]
 ```
 
-**Giả thiết:** mỗi danh sách nguồn được sắp xếp không giảm, không có phần tử `null`; danh sách nguồn không bị sửa đồng thời trong lúc duyệt. Sử dụng `Iterator` giúp duyệt được cả `ArrayList` lẫn `LinkedList` mà không gọi liên tục `get(i)` trên danh sách liên kết.
+**Assumptions:** every source list is sorted non-decreasingly with no `null` elements; source lists are not concurrently modified during iteration. Using `Iterator` traverses both `ArrayList` and `LinkedList` efficiently without repeated `get(i)` calls on linked lists.
 
-**Tính đúng:** trước mỗi lần lấy heap, heap chứa **chính xác một phần tử đầu chưa tiêu thụ** của mỗi nguồn còn dữ liệu. Min của heap bằng min của toàn bộ dữ liệu chưa lấy, nên thêm nó vào kết quả giữ thứ tự. Sau khi lấy, việc thay bằng đầu tiếp theo của chính nguồn đó tái lập bất biến. Mỗi phần tử nguồn được đưa vào và lấy khỏi heap đúng một lần; khi heap rỗng thì tất cả đã được ghi.
+**Correctness:** before each heap extraction, the heap contains **exactly one unconsumed head element** from each non-exhausted source. The heap minimum equals the minimum across all unconsumed data, so appending it preserves sorted order. Replacing it with the next head from that same source re-establishes the invariant. Every source element is inserted into and removed from the heap once; when the heap empties, all elements have been written.
 
-**Chi phí:** heap có không quá `k` phần tử. Với `k>=2`, mỗi lần `remove`/`add` mất `O(log k)`, tổng thời gian `O(k + N log k)` nếu kể bước khởi tạo và duyệt danh sách nguồn. Bộ nhớ xử lý **O(k)** cho heap và các iterator, ngoài **O(N)** để giữ danh sách kết quả. Với `k=0`, kết quả rỗng; với `k=1`, thuật toán đơn giản duyệt dãy duy nhất trong `O(N)`. Nếu xuất từng phần tử trực tiếp thay vì thêm vào `result`, có thể tránh phần bộ nhớ `O(N)` cho kết quả.
+**Cost:** the heap holds at most `k` elements. For `k >= 2`, each `remove`/`add` takes `O(log k)`, totaling `O(k + N log k)` including initialization and scanning the source list headers. Working memory is **O(k)** for the heap and iterators, excluding **O(N)** to hold the output list. For `k = 0`, the result is empty; for `k = 1`, a simple scan over the single sequence takes `O(N)`. Streaming elements directly to output rather than appending to `result` avoids the `O(N)` output memory.
 
-**Lưu ý với luồng thật:** ví dụ lưu `List<Integer>` trong RAM để dễ chạy. Với dữ liệu đọc từ tệp hoặc API, có thể thay Iterator bằng bộ đọc có đệm và giữ phần tử hiện tại của từng nguồn, rồi ghi lần lượt ra đích. Khi đó chi phí bộ nhớ làm việc phụ thuộc kích thước bộ đệm của `k` nguồn, không cần giữ tất cả `N` phần tử trong RAM.
+**Note on real streams:** the example stores `List<Integer>` in RAM for easy execution. For data read from files or APIs, replace `Iterator` with buffered readers holding each source's current element and write directly to the destination. Working memory then depends on the buffer sizes of the `k` sources rather than holding all `N` elements in RAM.
 
-### 5.3. Trộn k dãy theo chia để trị
+### 5.3. Divide-and-Conquer `k`-Way Merge
 
-Một lựa chọn khác là chia `k` dãy thành hai nhóm, trộn đệ quy mỗi nhóm rồi trộn hai kết quả bằng thuật toán hai con trỏ. Hình dung cây trộn cân bằng:
+Another option splits the `k` sequences into two halves, recursively merges each half, and merges the two results using two pointers. Visualizing a balanced merge tree:
 
 ```text
-Dãy 0 ──┐
+Seq 0 ──┐
         ├─ merge ──┐
-Dãy 1 ──┘          │
-                   ├─ merge ── kết quả
-Dãy 2 ──┐          │
+Seq 1 ──┘          │
+                   ├─ merge ── result
+Seq 2 ──┐          │
         ├─ merge ──┘
-Dãy 3 ──┘
+Seq 3 ──┘
 ```
 
-Ở mỗi tầng cây cân bằng, mỗi phần tử đi qua nhiều nhất một lần trộn. Có `O(log k)` tầng nên thời gian `O(N log k)` với `k>=2`. Cách này hợp với **xử lý theo lô** và dễ tận dụng chiến lược trộn hai dãy đã có. Heap hợp với **luồng nhiều nguồn** vì chỉ cần duy trì phần tử đầu của mỗi nguồn.
+At each level of the balanced tree, each element participates in at most one merge. With `O(log k)` levels, time is `O(N log k)` for `k >= 2`. This suits **batch processing** and easily reuses an existing two-way merge. A heap suits **multi-source streaming** since it only tracks one head per source.
 
-**Không phải lúc nào trộn lần lượt cũng tốn đúng `kN`:** đó là chặn xấu điển hình; khi các dãy có kích thước rất lệch hoặc nhiều dãy rỗng, chi phí thực tế khác. Hãy tính theo tổng số phần tử được đọc/ghi ở từng lượt.
+**Sequential pairwise merging does not always cost exactly `kN`:** that is a typical worst-case bound; when sequence lengths are heavily skewed or many sequences are empty, actual cost differs. Count the total elements read/written per pass.
 
-## 6. Trộn khác gì với hợp, giao và hiệu hai tập đã sắp xếp?
+## 6. How Merging Differs from Union, Intersection, and Difference of Sorted Sets
 
-Hai con trỏ còn phục vụ nhiều bài toán trên dãy có thứ tự, nhưng **ngữ nghĩa đầu ra khác nhau**.
+Two pointers also serve many other sorted-sequence operations, but **output semantics differ**.
 
-| Bài toán | Xử lý khi `A[i] == B[j]` | Có giữ giá trị trùng không? |
+| Problem | Handling when `A[i] == B[j]` | Keeps duplicate values? |
 |---|---|---|
-| **Merge hai dãy** | Chọn một nguồn, rồi nguồn còn lại sẽ được chọn ở bước sau | **Có**, giữ mọi lần xuất hiện |
-| **Hợp hai tập** (*set union*) | Ghi giá trị một lần, bỏ các bản sao của cả hai phía | Không, chỉ một lần mỗi giá trị |
-| **Giao hai tập** (*set intersection*) | Ghi giá trị chung một lần, bỏ các bản sao | Không, chỉ các giá trị chung |
-| **Hiệu tập** `A \ B` | Bỏ giá trị khỏi A nếu cũng xuất hiện trong B | Không, chỉ giữ giá trị có ở A mà không ở B |
-| **Giao hai đa tập** (*multiset intersection*) | Ghi số lần bằng `min(countA,countB)` | Có, nhưng chỉ theo số lần tối thiểu |
+| **Merge two sequences** | Pick one source; the other source will be picked in a later step | **Yes**, keeps every occurrence |
+| **Set union** | Emit the value once, skip duplicates from both sides | No, once per value |
+| **Set intersection** | Emit the common value once, skip duplicates | No, only common values |
+| **Set difference `A \ B`** | Skip value from `A` if it also appears in `B` | No, only values in `A` and not in `B` |
+| **Multiset intersection** | Emit `min(countA, countB)` times | Yes, up to the minimum count |
 
-Ví dụ:
+Example:
 
 ```text
 A = [1, 1, 2, 5, 5]
 B = [1, 3, 5, 5, 7]
 
-Merge (giữ tất cả): [1, 1, 1, 2, 3, 5, 5, 5, 5, 7]
-Hợp tập:            [1, 2, 3, 5, 7]
-Giao tập:           [1, 5]
-Hiệu tập A \ B:     [2]
-Giao đa tập:        [1, 5, 5]
+Merge (keep all):   [1, 1, 1, 2, 3, 5, 5, 5, 5, 7]
+Set union:          [1, 2, 3, 5, 7]
+Set intersection:   [1, 5]
+Set difference A\B: [2]
+Multiset intersect: [1, 5, 5]
 ```
 
-Với các phép tập hợp loại trùng, hai con trỏ phải **bỏ qua toàn bộ đoạn các giá trị bằng nhau** sau khi xử lý mỗi giá trị; chỉ tăng `i` và `j` mỗi bên một lần có thể làm kết quả còn trùng hoặc thiếu. Với merge thuần túy, **không được tự động bỏ phần tử trùng**, vì như thế làm thay đổi dữ liệu.
+For deduplicating set operations, the two pointers must **skip the entire run of equal values** after processing each value; advancing `i` and `j` only once each can leave duplicates or miss items. For pure merging, **never automatically skip duplicates**, as that alters the data.
 
-### 6.1. Mẫu hai con trỏ cho giao hai tập (không lặp)
+### 6.1. Two-Pointer Pattern for Set Intersection (No Duplicates)
 
-Đoạn mã sau là **minh họa** bên trong một phương thức (không phải chương trình Java độc lập):
+The snippet below is an **illustration** inside a method (not a standalone Java program):
 
 ```java
 List<Integer> result = new ArrayList<>();
@@ -527,157 +527,157 @@ while (i < a.length && j < b.length) {
 }
 ```
 
-Giả sử `a`, `b` đều được sắp xếp không giảm. Mỗi con trỏ chỉ tiến, không lùi, nên thời gian vẫn `O(m+n)`. Đoạn này dùng `java.util.List`, `java.util.ArrayList` và hai mảng `int[] a`, `int[] b` đã khai báo ở ngữ cảnh bên ngoài.
+Assume `a` and `b` are sorted non-decreasingly. Each pointer only advances, never retreats, so time remains `O(m + n)`. This snippet uses `java.util.List`, `java.util.ArrayList`, and two arrays `int[] a`, `int[] b` declared in an enclosing scope.
 
-## 7. Liên hệ với merge sort, linked list và dữ liệu lớn
+## 7. Connections to Merge Sort, Linked Lists, and Large Data
 
-### 7.1. Merge sort dựa vào phép trộn
+### 7.1. Merge Sort Relies on Merging
 
-**Merge sort** chia mảng thành hai nửa, sắp xếp đệ quy hai nửa, rồi gọi merge trên **hai đoạn đã sắp xếp**. Nếu bước ghép tốn `O(n)`, truy hồi điển hình là:
+**Merge sort** splits an array into two halves, recursively sorts both halves, and calls merge on **two sorted segments**. With an `O(n)` merge step, the typical recurrence is:
 
 `T(n) = T(floor(n/2)) + T(ceil(n/2)) + O(n)`
 
-suy ra `O(n log n)` thời gian. Mỗi lời gọi con phải trả đúng thứ tự; nếu một nửa còn lộn xộn, merge không thể bảo đảm sắp xếp toàn đoạn.
+which yields `O(n log n)` time. Each recursive call must return proper sorted order; if one half is unsorted, merging cannot guarantee the combined segment is sorted.
 
-Một cách chứng minh merge sort là quy nạp theo độ dài: đoạn rỗng/một phần tử có thứ tự; giả thiết hai nửa đã được sắp xếp đúng; thuật toán merge (đã chứng minh độc lập) tạo đoạn đã sắp xếp, bảo toàn mọi phần tử. Nếu chọn từ nửa trái khi các khóa bằng nhau, merge sort có thể **ổn định** khi tất cả bước trộn tuân thủ quy tắc đó.
+One way to prove merge sort is by induction on length: empty/single-element segments are sorted; assuming both halves are correctly sorted, the merge algorithm (proved independently) produces a sorted segment preserving all elements. Picking from the left half on equal keys makes merge sort **stable** when every merge step follows that rule.
 
-### 7.2. Trộn hai danh sách liên kết đã sắp xếp
+### 7.2. Merging Two Sorted Linked Lists
 
-Với hai singly linked list đã sắp xếp, thuật toán hai con trỏ vẫn đúng. Thay vì mảng kết quả, ta có thể nối lại liên kết của các node, sử dụng một **đầu giả** (*dummy head*) và con trỏ `tail`.
+For two sorted singly linked lists, the two-pointer algorithm still holds. Instead of an output array, we can re-link nodes using a **dummy head** and a `tail` pointer.
 
-- So sánh giá trị của hai node đầu chưa lấy; nối node nhỏ hơn vào `tail.next`.
-- Dịch con trỏ ở danh sách nguồn vừa chọn, rồi dịch `tail`.
-- Khi một danh sách hết, nối nguyên chuỗi còn lại.
+- Compare the values of the two unconsumed head nodes; attach the smaller node to `tail.next`.
+- Advance the pointer in the chosen source list, then advance `tail`.
+- Once one list is exhausted, attach the entire remaining chain.
 
-Cần xác nhận hai danh sách **không giao nhau về danh tính node**, không có chu trình, và cho phép **sửa liên kết**. Khi thỏa điều kiện, thời gian `O(m+n)`, bộ nhớ phụ `O(1)` ngoài các node đã có. Nếu phải giữ nguyên hai danh sách nguồn, cần tạo node kết quả mới hoặc dùng cách bất biến; không thể đồng thời nối lại node nguồn và cam kết nguồn không đổi.
+Verify that the two lists are **disjoint in node identity**, contain no cycles, and allow **mutating links**. Under those conditions, time is `O(m + n)` and auxiliary space is `O(1)` beyond existing nodes. If both source lists must remain unchanged, allocate new result nodes or use immutable nodes; you cannot simultaneously rewire source nodes and promise immutable sources.
 
-**Không dùng `list.get(i)` liên tục trên `LinkedList`:** mỗi lần truy cập theo chỉ số có thể phải đi qua nhiều node. Hai iterator hoặc hai con trỏ node giữ được thời gian tuyến tính.
+**Do not call `list.get(i)` repeatedly on `LinkedList`:** each indexed lookup can traverse many nodes. Two iterators or two node pointers preserve linear time.
 
-### 7.3. Trộn tệp hoặc luồng đã sắp xếp (*external merge*)
+### 7.3. Merging Sorted Files or Streams (*External Merge*)
 
-Khi dữ liệu không vừa trong RAM, ta có thể giữ **bộ đệm đọc** cho mỗi tệp và một **bộ đệm ghi** cho đầu ra. Trộn hai tệp chỉ cần nhìn phần tử đầu đang chờ ở hai nguồn, chọn phần tử nhỏ hơn rồi đọc tiếp ở nguồn tương ứng. Không cần nạp tất cả dữ liệu vào RAM.
+When data does not fit in RAM, keep a **read buffer** per file and a **write buffer** for output. Merging two files only looks at the pending head element from each source, picks the smaller one, and reads the next item from that source. Loading all data into RAM is unnecessary.
 
-Với nhiều tệp, min-heap giữ một bản ghi hiện tại của mỗi tệp. Đây là nền tảng của **external merge sort**, nơi dữ liệu đầu tiên được chia thành các *run* đã sắp xếp, rồi trộn qua một hoặc nhiều lượt.
+With multiple files, a min-heap holds the current record from each file. This forms the basis of **external merge sort**, where data is first split into sorted *runs* and then merged in one or more passes.
 
-Nếu đọc/ghi theo khối gồm `B` phần tử, riêng trộn tuần tự hai tệp có khoảng `O(N/B)` lượt I/O khối trong mô hình lý tưởng, ngoài chi phí mở/đóng tệp và cấp phát bộ đệm. Trộn `k` tệp một lượt cần đủ RAM cho các bộ đệm đầu vào và đầu ra; nếu `k` quá lớn thì phải trộn nhiều lượt. Cũng cần quy định rõ **khóa sắp xếp**, cách xử lý bản ghi trùng và thứ tự nguồn khi yêu cầu ổn định.
+When reading/writing in blocks of `B` elements, sequential two-file merging alone uses roughly `O(N / B)` block I/Os in an ideal model, aside from file open/close and buffer allocation overhead. Merging `k` files in one pass requires enough RAM for all input and output buffers; if `k` is too large, multiple passes are required. Also specify the **sort key**, duplicate handling, and source tie-breaking order when stability is required.
 
-Ứng dụng: gộp log đã sắp theo timestamp, trộn các run của external sort, hợp nhất các stream sự kiện, tạo danh sách đã sắp xếp từ nhiều phân vùng, hay bước `merge` trong truy vấn cơ sở dữ liệu sau khi hai nguồn có khóa phù hợp.
+Applications: combining timestamp-sorted logs, merging external sort runs, unifying event streams, building a sorted list from multiple partitions, or the `merge` join step in database queries when two inputs share sorted keys.
 
-**Phân biệt với “trộn khoảng”:** bài toán *merge overlapping intervals* thường sắp xếp các khoảng theo điểm bắt đầu rồi hợp nhất những khoảng giao nhau. Dù có chữ *merge*, nó có ngữ nghĩa khác bài toán giữ đầy đủ phần tử của các dãy đã sắp xếp.
+**Distinction from "merging intervals":** the *merge overlapping intervals* problem sorts intervals by start point and fuses overlapping intervals together. Despite sharing the word *merge*, its semantics differ from preserving all elements of sorted sequences.
 
-## 8. Các lỗi cài đặt dễ mắc
+## 8. Common Implementation Mistakes
 
-### 8.1. Sai điều kiện dừng hoặc làm mất phần đuôi
+### 8.1. Wrong Stopping Condition or Dropping Tails
 
-Nếu dừng ngay khi một nguồn hết mà **không sao chép phần còn lại** của nguồn kia, đầu ra thiếu dữ liệu. Cần xử lý cả hai vòng chép đuôi. Có thể chỉ có một trong hai vòng thật sự chạy.
+Stopping as soon as one source empties **without copying the remainder** of the other source loses data. Handle both tail-copying loops; typically at most one of them executes.
 
-### 8.2. Tăng sai con trỏ
+### 8.2. Advancing the Wrong Pointer
 
-Sau khi lấy từ `A`, chỉ tăng `i`; sau khi lấy từ `B`, chỉ tăng `j`. `k` luôn tăng đúng một lần khi ghi phần tử. Nhầm tăng cả `i` và `j` sẽ bỏ sót dữ liệu; quên tăng sẽ lặp vô hạn.
+After taking from `A`, increment only `i`; after taking from `B`, increment only `j`. `k` always increments once per element written. Mistakenly advancing both `i` and `j` drops data; forgetting to advance causes an infinite loop.
 
-### 8.3. Không duy trì cùng comparator
+### 8.3. Failing to Maintain the Same Comparator
 
-Hai nguồn phải đã sắp theo **cùng thứ tự** với cách chọn phần tử trong merge. Nếu A tăng, B giảm mà dùng `<=`, bất biến “đầu nguồn là phần tử nhỏ nhất còn lại” không đúng.
+Both sources must be sorted in the **same direction** matching the merge selection rule. If `A` ascends and `B` descends while using `<=`, the invariant "each head is the smallest remaining element" fails.
 
-### 8.4. Bỏ trùng ngoài yêu cầu
+### 8.4. Unintentionally Dropping Duplicates
 
-Merge chuẩn bảo toàn **mọi lần xuất hiện**, không giống phép hợp tập hợp. Nếu đầu vào chứa bốn giá trị `5` tổng cộng, kết quả merge cũng phải chứa bốn giá trị `5`.
+Standard merging preserves **every occurrence**, unlike set union. If the inputs contain four `5`s combined, the merged output must also contain four `5`s.
 
-### 8.5. Mất ổn định khi bằng khóa
+### 8.5. Losing Stability on Equal Keys
 
-Với dữ liệu bản ghi, dùng `<` thay `<=` sẽ thay đổi thứ tự bản ghi từ hai nguồn khi khóa hòa. Nếu nghiệp vụ yêu cầu ổn định, quy ước nguồn ưu tiên phải nhất quán.
+For records, using `<` instead of `<=` alters the relative order of records across sources when keys tie. If stability is required, keep the source-priority convention consistent.
 
-### 8.6. Ghi đè phần tử chưa đọc khi merge tại chỗ
+### 8.6. Overwriting Unread Elements in In-Place Merge
 
-Nếu A chứa `m` phần tử thật và `n` ô dự trữ phía sau, cần trộn **từ cuối**, hoặc dùng bộ đệm đủ lớn. Trộn trực tiếp từ đầu vào cùng mảng có thể phá dữ liệu A đang chờ đọc.
+If `A` holds `m` real elements and `n` reserved trailing slots, merge **from the back**, or use a sufficiently large buffer. Merging from the front directly into the same array overwrites unread elements of `A`.
 
-### 8.7. Nhầm giá trị dự trữ với dữ liệu
+### 8.7. Confusing Reserved Slots with Data
 
-`first = [1,3,5,0,0,0]` với `m=3` nghĩa là chỉ ba phần tử đầu thuộc nguồn A. Ba số `0` cuối là **vùng nhớ trống**, không được tự coi là giá trị thật. Kích thước hợp lệ `m` là một phần của đầu vào.
+`first = [1, 3, 5, 0, 0, 0]` with `m = 3` means only the first three elements belong to `A`. The three trailing `0`s are **free space**, not real data values. The valid size `m` is part of the input.
 
-### 8.8. So sánh bằng phép trừ có nguy cơ tràn
+### 8.8. Comparing via Subtraction and Risking Overflow
 
-Đừng viết `return a - b` khi triển khai comparator cho số nguyên tùy ý. Với giá trị gần `Integer.MIN_VALUE` và `Integer.MAX_VALUE`, phép trừ có thể tràn khiến comparator sai. Dùng `Integer.compare(a,b)` hoặc `Comparator.comparingInt(...)`.
+Never write `return a - b` when implementing a comparator for arbitrary integers. Near `Integer.MIN_VALUE` and `Integer.MAX_VALUE`, subtraction can overflow and flip the comparison. Use `Integer.compare(a, b)` or `Comparator.comparingInt(...)`.
 
-### 8.9. Nhầm độ phức tạp của heap và đầu ra
+### 8.9. Confusing Heap Space with Output Space
 
-K-way merge dùng heap `O(k)` bộ nhớ xử lý, **nhưng** nếu lưu tất cả vào `ArrayList`, vẫn cần thêm `O(N)` bộ nhớ đầu ra. Nếu dữ liệu vào dạng `LinkedList` mà gọi `get(index)` từng phần tử, thời gian có thể bị phá hỏng; dùng iterator hoặc con trỏ node.
+`k`-way merge uses `O(k)` heap working memory, **but** storing everything in an `ArrayList` still requires `O(N)` output space. Calling `get(index)` per element on `LinkedList` inputs destroys linear/log-linear time; use iterators or node pointers.
 
-### 8.10. Giả định dữ liệu đã sắp xếp mà không ghi hợp đồng
+### 8.10. Assuming Sorted Input Without Documenting the Contract
 
-Các phương thức mẫu giả thiết dữ liệu đã sắp xếp; chúng không tự kiểm tra điều này để không thêm lần quét kiểm tra. Ở API công khai, hãy tài liệu hóa tiền điều kiện hoặc xác thực nếu yêu cầu ưu tiên an toàn hơn chi phí.
+Sample methods assume sorted inputs; they skip verifying sortedness to avoid an extra scan. In public APIs, document the precondition or validate it if safety outweighs scan cost.
 
-## 9. Bộ ca kiểm thử có chủ đích
+## 9. Purposeful Test Suite
 
-Các trường hợp sau giúp phát hiện lỗi biên và lỗi ngữ nghĩa:
+The cases below expose boundary and semantic bugs:
 
-| A | B | Kết quả merge mong đợi | Điều cần kiểm tra |
+| `A` | `B` | Expected merge result | What it tests |
 |---|---|---|---|
-| `[]` | `[]` | `[]` | Hai nguồn rỗng |
-| `[]` | `[2,2]` | `[2,2]` | Một nguồn rỗng; giữ trùng |
-| `[1]` | `[]` | `[1]` | Chép đuôi A |
-| `[1,2]` | `[3,4]` | `[1,2,3,4]` | Hai miền tách rời |
-| `[3,4]` | `[1,2]` | `[1,2,3,4]` | Nguồn B nhỏ hơn toàn A |
-| `[-4,-1,8]` | `[-2,0]` | `[-4,-2,-1,0,8]` | Số âm và dương |
-| `[1,1,3]` | `[1,2,3]` | `[1,1,1,2,3,3]` | Bảo toàn số lần trùng |
-| `[5,5]` | `[5,5]` | `[5,5,5,5]` | Tất cả khóa bằng nhau |
-| `[1,7]` | `[2,3,4,5,6]` | `[1,2,3,4,5,6,7]` | Kích thước rất lệch |
+| `[]` | `[]` | `[]` | Both sources empty |
+| `[]` | `[2, 2]` | `[2, 2]` | One source empty; keep duplicates |
+| `[1]` | `[]` | `[1]` | Copying tail of `A` |
+| `[1, 2]` | `[3, 4]` | `[1, 2, 3, 4]` | Disjoint ranges |
+| `[3, 4]` | `[1, 2]` | `[1, 2, 3, 4]` | `B` entirely smaller than `A` |
+| `[-4, -1, 8]` | `[-2, 0]` | `[-4, -2, -1, 0, 8]` | Negative and positive numbers |
+| `[1, 1, 3]` | `[1, 2, 3]` | `[1, 1, 1, 2, 3, 3]` | Preserving duplicate counts |
+| `[5, 5]` | `[5, 5]` | `[5, 5, 5, 5]` | All keys equal |
+| `[1, 7]` | `[2, 3, 4, 5, 6]` | `[1, 2, 3, 4, 5, 6, 7]` | Skewed sizes |
 
-Với bản ghi có nhãn, phải kiểm tra **thứ tự các nhãn** khi khóa bằng nhau, vì kiểm tra mảng số nguyên không phát hiện được sự thiếu ổn định.
+For labeled records, verify **label ordering** on equal keys, because integer-array tests cannot catch instability.
 
-Có thể xây một **oracle để kiểm thử** bằng cách nối hai mảng, sắp xếp bản sao rồi so sánh với output merge. Oracle không phải giải pháp được ưu tiên về độ phức tạp, nhưng hữu ích để tìm lỗi trong thuật toán mới qua dữ liệu nhỏ/ngẫu nhiên. Đồng thời kiểm tra tổng số phần tử và tần suất từng giá trị.
+You can build a **test oracle** by concatenating both arrays, sorting a copy, and comparing with the merge output. The oracle is not optimal in complexity, yet it is great for catching bugs in new implementations across small/random inputs. Also check total element count and frequency of each value.
 
-**Một vài bất biến có thể tự động kiểm tra trên kết quả:**
+**Invariants you can automatically assert on the result:**
 
 - `result.length == a.length + b.length`.
-- Với mọi chỉ số `t>0`, `result[t-1] <= result[t]`.
-- `count(result, x) == count(a,x) + count(b,x)` cho mỗi giá trị `x`.
-- Với bản ghi, danh sách ID của các phần tử từ cùng một nguồn xuất hiện theo đúng thứ tự gốc.
-- Với quy ước A trước B, nếu khóa bằng nhau xuyên nguồn thì bản ghi A phải đứng trước B.
+- For every index `t > 0`, `result[t - 1] <= result[t]`.
+- `count(result, x) == count(a, x) + count(b, x)` for each value `x`.
+- For records, the list of IDs from any single source appears in its original order.
+- Under the `A`-before-`B` convention, when keys tie across sources, `A`'s record precedes `B`'s record.
 
-Các kiểm tra này giúp phát hiện lỗi, còn chứng minh bằng bất biến ở phần 2 cho bảo đảm tổng quát khi tiền điều kiện được thỏa mãn.
+These checks catch implementation bugs, while the invariant proof in Section 2 gives a general guarantee whenever preconditions hold.
 
-## 10. Bài tập vận dụng
+## 10. Practice Exercises
 
-### Bài 1: Trộn giảm dần
+### Exercise 1: Descending Merge
 
-Cho `A=[9,7,1]`, `B=[8,6,1]`, cả hai đã sắp giảm dần. Hãy chỉnh quy tắc so sánh và nêu kết quả.
+Given `A = [9, 7, 1]` and `B = [8, 6, 1]`, both sorted descending, adjust the comparison rule and state the result.
 
-**Đáp án:** chọn phần tử **lớn hơn** từ hai đầu, ưu tiên A khi bằng nhau (`>=`). Kết quả `[9,8,7,6,1,1]`. Nếu dùng `<=` của phiên bản tăng dần, kết quả không đảm bảo sắp giảm.
+**Answer:** pick the **larger** element from the two heads, favoring `A` on ties (`>=`). Result: `[9, 8, 7, 6, 1, 1]`. Using `<=` from the ascending version will not guarantee descending order.
 
-### Bài 2: Kiểm tra ổn định
+### Exercise 2: Stability Check
 
-Cho `A=[(2,A1),(2,A2)]`, `B=[(2,B1)]`. Quy tắc nào tạo kết quả ổn định so với phép nối A rồi B?
+Given `A = [(2, A1), (2, A2)]`, `B = [(2, B1)]`, which rule produces a stable result matching concatenating `A` then `B`?
 
-**Đáp án:** nếu khóa bằng nhau, chọn từ A (`<=` khi so sánh khóa). Kết quả `[(2,A1),(2,A2),(2,B1)]`. Quy tắc chọn B khi hòa không thỏa yêu cầu này.
+**Answer:** on equal keys, pick from `A` (`<=` when comparing keys). Result: `[(2, A1), (2, A2), (2, B1)]`. Picking `B` on ties violates this requirement.
 
-### Bài 3: Mảng đã cấp phát dư
+### Exercise 3: Array with Trailing Buffer
 
-Cho `first=[2,4,9,0,0]`, `m=3`, `second=[1,10]`. Trộn tại chỗ đúng cách cho kết quả gì?
+Given `first = [2, 4, 9, 0, 0]`, `m = 3`, `second = [1, 10]`, what does proper in-place merging produce?
 
-**Đáp án:** `[1,2,4,9,10]`. Dùng ba con trỏ ở cuối để tránh ghi đè các giá trị A chưa đọc.
+**Answer:** `[1, 2, 4, 9, 10]`. Use three backward pointers at the end to avoid overwriting unread values of `A`.
 
-### Bài 4: Nhiều dãy
+### Exercise 4: Many Sequences
 
-Có `k=100` dãy đã sắp xếp với tổng `N=1_000_000` phần tử. Nếu chỉ cần xuất lần lượt, nên cân nhắc gì?
+There are `k = 100` sorted sequences totaling `N = 1,000,000` elements. If you only need to stream them out in order, what should you consider?
 
-**Gợi ý:** min-heap giữ đầu của mỗi nguồn, chi phí xấp xỉ `O(N log k)` và bộ nhớ xử lý `O(k)` cộng các bộ đệm. Không cần giữ cả triệu phần tử ở một mảng kết quả nếu đầu ra có thể ghi trực tiếp.
+**Hint:** a min-heap holding the head of each source costs roughly `O(N log k)` time and `O(k)` working memory plus buffers. There is no need to store all one million elements in a single result array if output can be streamed directly.
 
-### Bài 5: Chỉ lấy các phần tử chung
+### Exercise 5: Common Elements Only
 
-Cho `A=[1,1,2,5,5]`, `B=[1,3,5,5,7]`. Nếu đề yêu cầu **giao của hai tập giá trị phân biệt**, kết quả là gì? Nó khác merge thế nào?
+Given `A = [1, 1, 2, 5, 5]`, `B = [1, 3, 5, 5, 7]`. If a problem asks for the **intersection of the two sets of distinct values**, what is the result? How does it differ from merging?
 
-**Đáp án:** giao tập là `[1,5]`; merge đầy đủ là `[1,1,1,2,3,5,5,5,5,7]`. Bài giao tập dùng hai con trỏ nhưng bỏ lặp và chỉ ghi giá trị xuất hiện ở cả hai.
+**Answer:** set intersection is `[1, 5]`; full merge is `[1, 1, 1, 2, 3, 5, 5, 5, 5, 7]`. Set intersection uses two pointers while skipping duplicates and emitting only values present in both sequences.
 
-## 11. Quy trình chọn biến thể phù hợp
+## 11. Workflow for Choosing the Right Variant
 
-1. **Đầu vào đã thật sự có thứ tự chưa?** Cùng chiều, cùng comparator, cùng cách xử lý `null` và khóa trùng?
-2. **Đề yêu cầu giữ đầy đủ từng bản ghi hay chỉ giữ giá trị phân biệt?** Merge chuẩn giữ **mọi** lần xuất hiện.
-3. **Có yêu cầu ổn định không?** Nếu có, xác định nguồn ưu tiên khi hòa và giữ thứ tự nội bộ nguồn.
-4. **Có bao nhiêu dãy?** Hai dãy → hai con trỏ. Nhiều dãy → heap hoặc merge cân bằng.
-5. **Đầu ra nằm ở đâu?** Mảng mới `O(m+n)` bộ nhớ đầu ra; mảng thứ nhất có vùng đệm → merge ngược `O(1)` bộ nhớ phụ; stream → xuất dần.
-6. **Dạng dữ liệu gì?** Mảng có truy cập chỉ số `O(1)`; linked list/stream hợp với iterator hoặc con trỏ node.
-7. **Giới hạn hệ thống:** kiểm tra độ dài đầu ra, tổng dữ liệu, bộ nhớ JVM, I/O nếu trộn tệp lớn.
-8. **Chứng minh và kiểm thử:** bất biến prefix (hoặc suffix khi merge ngược), tiêu thụ đủ phần tử, xử lý hết đuôi, trường hợp hòa/biên.
+1. **Are inputs genuinely sorted?** Same direction, same comparator, same handling of `null` and duplicate keys?
+2. **Does the problem keep every record or only distinct values?** Standard merge keeps **every** occurrence.
+3. **Is stability required?** If so, specify the tie-breaking source priority and preserve internal source order.
+4. **How many sequences?** Two sequences → two pointers. Many sequences → heap or balanced merge.
+5. **Where does the output go?** New array (`O(m + n)` output space); first array with buffer → reverse merge (`O(1)` auxiliary space); stream → emit incrementally.
+6. **What data representation?** Arrays have `O(1)` indexed access; linked lists/streams suit iterators or node pointers.
+7. **System limits:** check output length, data sums, JVM memory, and I/O if merging large files.
+8. **Proof and tests:** prefix invariant (or suffix invariant for reverse merge), consuming all elements, tail exhaustion, ties, and edge cases.
 
-**Ghi nhớ:** trộn các dãy đã có thứ tự tận dụng một quan sát mạnh: **phần tử nhỏ nhất chưa lấy của mỗi dãy luôn ở đầu phần chưa xử lý**. Hai con trỏ đủ cho hai nguồn; min-heap hoặc cây trộn mở rộng lên nhiều nguồn. Tính đúng đòi hỏi đồng thời **có thứ tự**, **giữ đúng đa tập phần tử** và **ổn định khi được yêu cầu**.
+**Key takeaway:** merging sorted sequences leverages one strong observation: **the smallest unconsumed element of each sequence always sits at the front of its unprocessed part**. Two pointers suffice for two sources; a min-heap or merge tree scales to many sources. Correctness requires simultaneously **sorted order**, **multiset preservation**, and **stability when specified**.

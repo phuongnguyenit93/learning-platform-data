@@ -1,39 +1,39 @@
-# slice, duplicate và bộ nhớ dùng chung
+# slice, duplicate, and Shared Memory
 
-> **Chương:** ByteBuf  
+> **Chapter:** ByteBuf  
 > **Module:** RUNTIME_NETWORK_ENGINE_NETTY  
-> **Trọng tâm:** Tạo các view của ByteBuf không sao chép dữ liệu, phân biệt vùng nhớ chia sẻ với chỉ số đọc/ghi độc lập, và quản lý reference counting khi chuyển quyền sở hữu.
+> **Focus:** Creating `ByteBuf` views without copying data, distinguishing shared memory from independent read/write indices, and managing reference counting when transferring ownership.
 
-Trong Netty, một thông điệp mạng thường đi qua nhiều lớp: transport nhận byte, decoder tách frame, handler đọc field, encoder tạo phản hồi rồi Channel ghi dữ liệu ra socket. Nếu cứ sao chép toàn bộ byte tại mỗi bước, ứng dụng có thể tốn bộ nhớ và CPU. Đó là lý do **ByteBuf** cung cấp các thao tác tạo *view* như **slice()** và **duplicate()**: tạo góc nhìn khác trên cùng dữ liệu, thường không sao chép các byte bên dưới.
+In Netty, a network message often passes through several layers: the transport receives bytes, the decoder splits frames, handlers inspect fields, the encoder builds a reply, and the Channel writes data to the socket. Copying all bytes at every step wastes memory and CPU. That is why **`ByteBuf`** provides *view*-creating operations such as **`slice()`** and **`duplicate()`**: creating another perspective over the same data without copying underlying bytes.
 
-Tuy nhiên, “không sao chép” kéo theo hai ràng buộc lớn. Thứ nhất, **thay đổi nội dung qua một view có thể làm thay đổi nội dung nhìn thấy qua các view khác**. Thứ hai, **view không được quyền tồn tại lâu hơn vùng nhớ mà nó tham chiếu**, trừ khi có quyền sở hữu reference-counted phù hợp. Nhiều lỗi **IllegalReferenceCountException**, memory leak hoặc dữ liệu bị sửa bất ngờ bắt nguồn từ việc nhầm hai điều này.
+However, "no copying" brings two major constraints. First, **mutating content through one view can alter the content visible through other views**. Second, **a view must not outlive the memory region it references**, unless it holds appropriate reference-counted ownership. Many **`IllegalReferenceCountException`** errors, memory leaks, or unexpected data corruptions stem from misunderstanding these two rules.
 
-Bài thuộc module **RUNTIME_NETWORK_ENGINE_NETTY** (client/server bất đồng bộ với EventLoop, Channel, pipeline handler, codec, TCP/UDP). Kỹ năng chọn slice/duplicate/copy còn quyết định cách xử lý **ByteBuf và reference counting**, **backpressure**, **TLS**, làm việc ngoài EventLoop và kiểm thử bằng **EmbeddedChannel**.
+This lesson belongs to module **RUNTIME_NETWORK_ENGINE_NETTY** (asynchronous clients/servers with `EventLoop`, `Channel`, pipeline handlers, codecs, TCP/UDP). Choosing among `slice`/`duplicate`/`copy` also determines how you handle **`ByteBuf` and reference counting**, **backpressure**, **TLS**, off-EventLoop processing, and testing with **`EmbeddedChannel`**.
 
-**Kết quả học tập:**
+**Learning outcomes:**
 
-1. Giải thích cách **readerIndex, writerIndex, capacity** tương tác với dữ liệu dùng chung.
-2. Phân biệt **slice()**, **duplicate()**, **readSlice()**, **copy()** và các biến thể **retained**.
-3. Dự đoán view nào nhìn thấy thay đổi nội dung từ một view khác; chỉ số nào thay đổi độc lập.
-4. Chọn đúng API khi decoder phát frame, khi handler echo, hoặc khi giữ dữ liệu để xử lý bất đồng bộ.
-5. Thiết kế quyền sở hữu rõ ràng để tránh double release, use-after-release và giữ một vùng nhớ lớn quá lâu.
+1. Explain how **`readerIndex`, `writerIndex`, `capacity`** interact with shared data.
+2. Distinguish **`slice()`**, **`duplicate()`**, **`readSlice()`**, **`copy()`**, and **`retained`** variants.
+3. Predict which view observes content mutations from another view, and which indices change independently.
+4. Choose the right API when a decoder emits frames, when a handler echoes, or when retaining data for asynchronous work.
+5. Design clear ownership to prevent double release, use-after-release, and holding a large memory block alive too long.
 
-## 1. Nhắc lại cấu trúc của ByteBuf
+## 1. Recap of ByteBuf Structure
 
-ByteBuf là lớp trừu tượng bộ đệm byte của Netty, có thể sử dụng bộ nhớ heap hoặc direct, pooled hoặc unpooled tùy allocator và triển khai. Khác với chỉ một mảng byte thô, ByteBuf theo dõi **vùng nhớ**, **capacity** và các chỉ số:
+`ByteBuf` is Netty's byte-buffer abstraction, backed by heap or direct memory, pooled or unpooled depending on the allocator and implementation. Unlike a raw byte array, `ByteBuf` tracks **memory storage**, **`capacity`**, and indices:
 
-- **readerIndex**: vị trí bắt đầu đọc tương đối hiện tại.
-- **writerIndex**: vị trí kết thúc phần đã ghi; khi đọc tuần tự không được vượt quá giá trị này.
-- **capacity**: số byte mà buffer hiện có thể chứa theo view; không nhất thiết bằng số byte đã có dữ liệu hợp lệ.
-- **maxCapacity**: giới hạn tăng capacity của buffer theo loại triển khai.
-- **readableBytes() = writerIndex - readerIndex**.
-- **writableBytes() = capacity - writerIndex**.
+- **`readerIndex`**: current relative read start position.
+- **`writerIndex`**: end of the written portion; sequential reads must not exceed this value.
+- **`capacity`**: number of bytes currently addressable through the view; does not necessarily equal the valid data byte count.
+- **`maxCapacity`**: capacity growth limit of the buffer per implementation type.
+- **`readableBytes() = writerIndex - readerIndex`**.
+- **`writableBytes() = capacity - writerIndex`**.
 
 ~~~text
-ByteBuf với capacity = 12
+ByteBuf with capacity = 12
          0       3           8          12
          |-------|-----------|-----------|
-         | đọc   | còn đọc   | chưa ghi   |
+         | read  | readable  | unwritten |
          |-------|-----------|-----------|
                  ^           ^
              readerIndex  writerIndex
@@ -42,27 +42,27 @@ readableBytes = 8 - 3 = 5
 writableBytes = 12 - 8 = 4
 ~~~
 
-Các API liên quan đến chỉ số:
+Index-related APIs:
 
-| API | Đọc/ghi byte tại đâu? | Có thay chỉ số? |
+| API | Where does it read/write? | Changes indices? |
 | --- | --- | --- |
-| **getByte(i)** | Đọc byte ở offset tuyệt đối tương đối với *view hiện tại* | Không |
-| **setByte(i, value)** | Ghi byte ở offset tuyệt đối tương đối với view hiện tại | Không |
-| **readByte()** | Đọc tại readerIndex hiện tại | Tăng readerIndex |
-| **writeByte(value)** | Ghi tại writerIndex hiện tại | Tăng writerIndex |
-| **readerIndex(i)** | Đặt vị trí đọc | Có |
-| **writerIndex(i)** | Đặt vị trí ghi | Có |
+| **`getByte(i)`** | Reads byte at an absolute offset relative to the *current view* | No |
+| **`setByte(i, value)`** | Writes byte at an absolute offset relative to the current view | No |
+| **`readByte()`** | Reads at current `readerIndex` | Advances `readerIndex` |
+| **`writeByte(value)`** | Writes at current `writerIndex` | Advances `writerIndex` |
+| **`readerIndex(i)`** | Sets read position | Yes |
+| **`writerIndex(i)`** | Sets write position | Yes |
 
-**Quan trọng:** “offset tuyệt đối” trong API **getByte(index)** nghĩa là offset trong chính ByteBuf đang dùng, không nhất thiết là địa chỉ byte từ đầu buffer gốc. Đối với slice, index 0 của view có thể tương ứng với index 5 của parent.
+**Important:** "absolute offset" in **`getByte(index)`** means the offset inside the `ByteBuf` currently being used, not necessarily the byte address from the beginning of the root buffer. On a slice, index 0 of the view can correspond to index 5 of the parent.
 
-### Tình huống ví dụ
+### Example Setup
 
 ~~~java
 ByteBuf original = Unpooled.copiedBuffer(
     "ABCDEFGH", StandardCharsets.US_ASCII);
 try {
     // readerIndex = 0; writerIndex = 8; readableBytes = 8.
-    original.readByte(); // Đọc 'A', readerIndex = 1.
+    original.readByte(); // Reads 'A', readerIndex = 1.
     assert original.readerIndex() == 1;
     assert original.writerIndex() == 8;
 } finally {
@@ -70,11 +70,11 @@ try {
 }
 ~~~
 
-**Unpooled.copiedBuffer** cấp phát một ByteBuf sở hữu dữ liệu của nó; sau khi dùng xong, ví dụ release buffer trong finally. Ở phần còn lại, bạn sẽ thấy **view không tự động sở hữu một bản sao** của vùng nhớ đó.
+**`Unpooled.copiedBuffer`** allocates a `ByteBuf` owning its data; when done, the example releases the buffer in `finally`. In the remainder of this lesson, you will see that **a view does not automatically own an independent copy** of that memory.
 
-## 2. slice(): chỉ một phần vùng nhớ, không copy dữ liệu
+## 2. slice(): Just a Portion of Memory, Without Copying Data
 
-**slice(int index, int length)** tạo một ByteBuf mới đại diện cho **một khoảng liên tục của buffer gốc**. Về mặt byte, đó là một *view* trên cùng vùng nhớ, không phải bản sao.
+**`slice(int index, int length)`** creates a new `ByteBuf` representing **a contiguous segment of the original buffer**. In terms of bytes, it is a *view* over the same memory, not a copy.
 
 ~~~text
 Parent bytes:
@@ -87,14 +87,14 @@ Slice index:    0 1 2 3
 Parent index:   2 3 4 5
 ~~~
 
-**Các tính chất:**
+**Properties:**
 
-1. **slice(2, 4)** có capacity bằng **4**, thấy byte gốc ở offset **2..5**.
-2. **readerIndex của slice = 0, writerIndex = 4** với view vừa tạo.
-3. **readerIndex/writerIndex của parent không bị thay đổi** chỉ vì tạo slice.
-4. **slice có chỉ số riêng**; đọc trên slice không kéo readerIndex của parent đi theo.
-5. **Nội dung được chia sẻ**; **slice.setByte(0, 'x')** làm parent nhìn thấy 'x' tại index 2 và ngược lại.
-6. **slice() không gọi retain()** và không tăng reference count cho một owner mới. Nếu parent bị release hoàn toàn, slice thường không còn hợp lệ.
+1. **`slice(2, 4)`** has capacity **4**, viewing parent bytes at offsets **2..5**.
+2. **`readerIndex` of the slice = 0, `writerIndex` = 4** on the newly created view.
+3. **Parent's `readerIndex`/`writerIndex` do not change** merely from creating the slice.
+4. **The slice has its own indices**; reading on the slice does not advance the parent's `readerIndex`.
+5. **Content is shared**; **`slice.setByte(0, 'x')`** makes the parent see `'x'` at index 2 and vice versa.
+6. **`slice()` does not call `retain()`** and does not increment the reference count for a new owner. Once the parent is completely released, the slice generally becomes invalid.
 
 ~~~java
 ByteBuf parent = Unpooled.copiedBuffer(
@@ -112,33 +112,33 @@ try {
     assert part.readerIndex() == 1;
     assert parent.readerIndex() == 0;
 } finally {
-    parent.release(); // part không có ownership retained riêng.
+    parent.release(); // part has no separate retained ownership.
 }
 ~~~
 
-### slice() không tham số
+### Zero-Argument slice()
 
-**buf.slice()** tạo view của **phần còn đọc được**: từ **buf.readerIndex()** với độ dài **buf.readableBytes()**. Nó **không** tự tăng readerIndex của buf và không tăng reference count.
+**`buf.slice()`** creates a view of the **remaining readable portion**: starting at **`buf.readerIndex()`** with length **`buf.readableBytes()`**. It **does not** advance `buf`'s `readerIndex` and does not increment the reference count.
 
 ~~~java
-// parent chứa ABCDEFGH; đã đọc 2 byte nên readerIndex = 2.
+// parent holds ABCDEFGH; 2 bytes read so readerIndex = 2.
 ByteBuf remaining = parent.slice();  // view "CDEFGH".
 assert remaining.readerIndex() == 0;
 assert remaining.readableBytes() == 6;
-assert parent.readerIndex() == 2;    // Không bị thay đổi.
+assert parent.readerIndex() == 2;    // Unchanged.
 ~~~
 
-Trong cả hai dạng slice, **vùng nhớ được dùng chung nhưng index trên view độc lập**. Khi cần giữ view sau callback mà parent có thể bị release, không dùng slice thường theo kiểu “tạo rồi lưu lại”: xem các biến thể retained ở mục 6.
+In both forms of `slice`, **memory is shared while view indices are independent**. When you need to keep a view past a callback where the parent might be released, never use plain `slice` in a "create and store" fashion: see the retained variants in Section 6.
 
-### Slice không phải một buffer tự tăng kích thước theo parent
+### A Slice Does Not Expand Along With Its Parent
 
-Kích thước vùng hiển thị của slice được cố định theo khoảng đã chọn. Một **slice(2,4)** không thể tự truy cập byte index 6 chỉ vì parent có capacity lớn hơn; **slice.getByte(4)** vượt giới hạn view.
+A slice's visible region is fixed to the selected range. A **`slice(2, 4)`** cannot access parent byte index 6 just because the parent has a larger capacity; **`slice.getByte(4)`** exceeds the view's bounds.
 
-Không nên dựa vào việc thay đổi capacity/reallocate parent trong khi các view còn sống. View có thể dựa trên vùng nhớ hoặc cấu trúc buffer cũ; hãy thiết kế vòng đời sao cho vùng nền không bị giải phóng hoặc tái sử dụng trước khi các view hoàn tất.
+Never rely on resizing or reallocating the parent while views remain alive. Views may still reference the old memory or buffer structure; design lifecycles so backing storage is never released or reused before all views complete.
 
-## 3. duplicate(): toàn bộ vùng nhớ, chỉ số riêng
+## 3. duplicate(): The Entire Memory Region, With Independent Indices
 
-**duplicate()** tạo một view trên **toàn bộ vùng có thể truy cập của ByteBuf gốc**, thay vì chỉ một đoạn. Giá trị **readerIndex** và **writerIndex** ban đầu của duplicate tương ứng với parent tại thời điểm tạo view, nhưng **được theo dõi độc lập từ đó**.
+**`duplicate()`** creates a view over **the entire addressable region of the original `ByteBuf`**, rather than just one segment. Initial **`readerIndex`** and **`writerIndex`** of the duplicate match the parent at creation time, yet are **tracked independently thereafter**.
 
 ~~~text
 Parent:    capacity 8, readerIndex 2, writerIndex 8
@@ -146,12 +146,12 @@ Parent:    capacity 8, readerIndex 2, writerIndex 8
                ^           ^
             reader         writer
 
-Duplicate khi tạo:
-           A B C D E F G H   (chung byte và vùng nhớ)
+Duplicate at creation:
+           A B C D E F G H   (shared bytes and memory)
                ^           ^
             reader         writer
 
-Sau duplicate.readByte():
+After duplicate.readByte():
   Duplicate.readerIndex = 3
   Parent.readerIndex    = 2
 ~~~
@@ -167,43 +167,43 @@ try {
     assert dup.readerIndex() == 2;
     assert dup.writerIndex() == 8;
 
-    dup.readByte(); // Đọc 'C'.
+    dup.readByte(); // Reads 'C'.
     assert dup.readerIndex() == 3;
     assert parent.readerIndex() == 2;
 
     dup.setByte(4, (byte) 'x');
     assert parent.getByte(4) == (byte) 'x';
 } finally {
-    parent.release(); // dup() không tự retain.
+    parent.release(); // dup() does not auto-retain.
 }
 ~~~
 
-**duplicate() không gọi retain()** và không làm reference count tăng. Parent và duplicate có **nội dung dùng chung**; đánh dấu reader/writer độc lập không có nghĩa có hai bản copy dữ liệu.
+**`duplicate()` does not call `retain()`** and does not increment the reference count. Parent and duplicate **share content**; separate read/write cursors do not imply two copies of the data.
 
-### Không nhầm duplicate với clone/deep copy
+### Do Not Confuse duplicate with clone/deep copy
 
-Các thao tác này trả về những thứ khác nhau:
+These operations return completely different things:
 
 ~~~text
-duplicate()  = view toàn vùng, chung byte, index riêng, không retain
-copy()       = vùng byte mới, độc lập cả nội dung lẫn reference count
+duplicate()  = full-region view, shared bytes, separate indices, no retain
+copy()       = new byte region, independent both in content and reference count
 ~~~
 
-Nếu muốn một snapshot bất biến về mặt dữ liệu trước khi chuyển tới thread nghiệp vụ khác, **duplicate() không đáp ứng**: thread khác có thể sửa dữ liệu chung. Cân nhắc **copy()**, tạo byte[] độc lập, hoặc bàn giao quyền sở hữu và bảo đảm không bên nào sửa đồng thời.
+If you need a data-immutable snapshot before handing off to another business thread, **`duplicate()` does not qualify**: another thread could mutate the shared data. Consider **`copy()`**, creating an independent `byte[]`, or handing off sole ownership while guaranteeing no concurrent mutation.
 
-## 4. readSlice và readRetainedSlice: vừa tạo view vừa dịch readerIndex
+## 4. readSlice and readRetainedSlice: Create a View While Advancing readerIndex
 
-Tên **readSlice(int length)** dễ bị nhầm với **slice(index, length)**. Cả hai cùng tạo view trên một đoạn byte không copy, nhưng **readSlice** còn **tăng readerIndex của buffer nguồn**.
+The name **`readSlice(int length)`** is easily confused with **`slice(index, length)`**. Both create non-copying views over a slice of bytes, yet **`readSlice`** also **advances the source buffer's `readerIndex`**.
 
 ~~~text
 Input:  A B C D E F G H
         ^               ^
      reader=0        writer=8
 
-readSlice(3) trả view "ABC"
+readSlice(3) returns view "ABC"
         Parent readerIndex = 3
 
-readSlice(2) tiếp theo trả view "DE"
+Next readSlice(2) returns view "DE"
         Parent readerIndex = 5
 ~~~
 
@@ -220,43 +220,43 @@ try {
     assert first.readableBytes() == 3;
     assert second.readableBytes() == 2;
 
-    // Chỉ dùng các view trong khi parent còn sống.
+    // Only use views while parent remains alive.
 } finally {
     parent.release();
 }
 ~~~
 
-**So sánh nhanh:**
+**Quick comparison:**
 
-| Phương thức | Parent readerIndex | View index ban đầu | Reference count |
+| Method | Parent `readerIndex` | Initial view indices | Reference count |
 | --- | --- | --- | --- |
-| **slice(index, length)** | Không đổi | 0..length | Không tăng |
-| **slice()** | Không đổi | 0..readableBytes | Không tăng |
-| **duplicate()** | Không đổi | Sao chép vị trí read/write ban đầu | Không tăng |
-| **readSlice(length)** | Tăng length | 0..length | Không tăng |
-| **readRetainedSlice(length)** | Tăng length | 0..length | Retain cho view |
-| **retainedSlice(index, length)** | Không đổi | 0..length | Retain cho view |
-| **retainedDuplicate()** | Không đổi | Sao chép vị trí read/write ban đầu | Retain cho view |
-| **copy()** | Không đổi | Chỉ số của bản copy độc lập | Cấp phát vùng nhớ mới |
+| **`slice(index, length)`** | Unchanged | `0..length` | Unchanged |
+| **`slice()`** | Unchanged | `0..readableBytes` | Unchanged |
+| **`duplicate()`** | Unchanged | Copies initial read/write positions | Unchanged |
+| **`readSlice(length)`** | Advances by `length` | `0..length` | Unchanged |
+| **`readRetainedSlice(length)`** | Advances by `length` | `0..length` | Retained for view |
+| **`retainedSlice(index, length)`** | Unchanged | `0..length` | Retained for view |
+| **`retainedDuplicate()`** | Unchanged | Copies initial read/write positions | Retained for view |
+| **`copy()`** | Unchanged | Indices of independent copy | Allocates new memory |
 
-Các API **readSlice/readRetainedSlice** chỉ hợp lệ khi **length <= readableBytes()**. Một phương thức get/slice theo index lại xét giới hạn vị trí trong buffer; **đừng coi mọi byte nằm trong capacity đều là thông điệp đã được ghi**. Parser giao thức phải kiểm tra số byte đọc được và độ dài hợp lệ trước khi tạo view.
+The **`readSlice`/`readRetainedSlice`** APIs are only valid when **`length <= readableBytes()`**. By contrast, indexed `get`/`slice` methods check buffer capacity bounds; **never treat every byte within `capacity` as a received message**. Protocol parsers must validate readable byte counts and frame lengths before creating views.
 
-### readBytes(length) khác readSlice(length)
+### readBytes(length) Differs from readSlice(length)
 
-**readBytes(int length)** tạo một **ByteBuf mới chứa bản copy** của các byte đã đọc và dịch readerIndex, còn **readSlice(int length)** dịch readerIndex nhưng trả về view dùng chung vùng nhớ. Cả hai có thể cần giải phóng theo các quy tắc ownership khác nhau:
+**`readBytes(int length)`** creates a **new `ByteBuf` containing a copy** of the read bytes and advances `readerIndex`, whereas **`readSlice(int length)`** advances `readerIndex` but returns a shared-memory view. They require releasing under different ownership rules:
 
-- Buffer do **readBytes** trả về sở hữu vùng nhớ riêng và phải release khi không còn dùng.
-- View do **readSlice** trả về không tự tăng refCnt; đừng release cả parent và view như hai owner độc lập.
-- Nếu cần vừa tiêu thụ byte ở parent vừa chuyển view cho downstream, dùng **readRetainedSlice** hoặc **readSlice(...).retain()** theo đúng ownership.
+- The buffer returned by **`readBytes`** owns its own memory and must be released when no longer needed.
+- The view returned by **`readSlice`** does not increment `refCnt`; never release both parent and view as two independent owners.
+- If you need to both consume bytes from the parent and pass a view downstream, use **`readRetainedSlice`** or **`readSlice(...).retain()`** per proper ownership.
 
-## 5. copy(): tách dữ liệu thật sự khi cần độc lập
+## 5. copy(): Truly Detaching Data When Independence Is Required
 
-**copy()** và **copy(index, length)** trả về một ByteBuf mới với dữ liệu được **sao chép**, không chia sẻ các byte với parent. Việc sửa dữ liệu trên copy không làm thay đổi parent và ngược lại.
+**`copy()`** and **`copy(index, length)`** return a new `ByteBuf` with **copied** data, sharing no bytes with the parent. Modifying bytes on the copy does not alter the parent and vice versa.
 
 ~~~java
 ByteBuf parent = Unpooled.copiedBuffer(
     "ABCDEFGH", StandardCharsets.US_ASCII);
-ByteBuf copied = parent.copy(2, 4); // CDEF, vùng nhớ riêng.
+ByteBuf copied = parent.copy(2, 4); // CDEF, separate memory.
 try {
     copied.setByte(0, (byte) 'x'); // xDEF.
     assert parent.getByte(2) == (byte) 'C';
@@ -269,44 +269,44 @@ try {
 }
 ~~~
 
-**copy()** tốn chi phí phân bổ buffer mới và sao chép byte, nhưng hữu ích khi:
+**`copy()`** incurs allocation and byte-copy overhead, yet is valuable when:
 
-- Dữ liệu sẽ tồn tại lâu hơn vòng đời buffer gốc.
-- Cần đưa dữ liệu sang thread khác trong khi parent vẫn được sửa hoặc tái sử dụng.
-- Muốn giữ chỉ một frame nhỏ từ một vùng nhớ lớn mà không giữ toàn bộ vùng đó còn sống.
-- Cần snapshot trước khi hash, ký số, mã hóa hoặc lưu cache bất biến.
-- Muốn đơn giản hóa quyền sở hữu giữa các subsystem.
+- Data must outlive the original buffer's lifecycle.
+- Data must be handed to another thread while the parent continues to be mutated or reused.
+- You want to retain only a small frame from a large buffer without keeping the entire large allocation alive.
+- You need a snapshot before hashing, signing, encrypting, or storing in an immutable cache.
+- You want to simplify ownership across subsystems.
 
-**copy() không tự biến ByteBuf thành immutable**: người nhận vẫn có thể sửa copy; nó chỉ độc lập về vùng dữ liệu so với parent. Nếu yêu cầu bất biến thực sự, dùng DTO immutable, byte[] không để lộ quyền sửa, hoặc thiết kế rõ đối tượng sở hữu duy nhất.
+**`copy()` does not make a `ByteBuf` immutable**: the recipient can still modify the copy; it is only storage-independent from its parent. If true immutability is required, use an immutable DTO, a `byte[]` without exposing mutation access, or a clear single-owner design.
 
-## 6. Biến thể retained: quyền sống sót sau khi parent được release
+## 6. Retained Variants: Surviving After the Parent Is Released
 
-Các phương thức **slice()**, **duplicate()** và **readSlice()** không tự tăng reference count. Nếu buffer nguồn được release hoàn toàn, view chưa retain có thể trỏ vào vùng nhớ đã bị thu hồi hoặc tái sử dụng.
+The **`slice()`**, **`duplicate()`**, and **`readSlice()`** methods do not increment the reference count. Once the source buffer is completely released, an unretained view may point to reclaimed or reused memory.
 
-Khi cần **chuyển view ra ngoài phạm vi sở hữu ban đầu**, sử dụng một trong các API:
+When you need to **hand off a view outside the original ownership scope**, use one of these APIs:
 
-- **retainedSlice()** hoặc **retainedSlice(index, length)**.
-- **retainedDuplicate()**.
-- **readRetainedSlice(length)**.
-- Hoặc **slice(...).retain()**, **duplicate().retain()** nếu cần, nhưng các biến thể retained là cách biểu đạt rõ ràng hơn và có thể tối ưu số object trung gian.
+- **`retainedSlice()`** or **`retainedSlice(index, length)`**.
+- **`retainedDuplicate()`**.
+- **`readRetainedSlice(length)`**.
+- Or **`slice(...).retain()`**, **`duplicate().retain()`** when needed, though the `retained*` variants are clearer and can optimize intermediate wrapper objects.
 
 ~~~text
-Ban đầu:
-  Parent owns buffer                 refCount đủ cho 1 owner
+Initially:
+  Parent owns buffer                 refCount sufficient for 1 owner
 
-Tạo retainedSlice:
-  Parent + retained view             thêm 1 quyền giữ dữ liệu
+Create retainedSlice:
+  Parent + retained view             adds 1 retention claim on the data
 
-Owner parent kết thúc:
-  Parent.release()                   view vẫn sở hữu dữ liệu hợp lệ
+Parent owner finishes:
+  Parent.release()                   view still holds valid data ownership
 
-Owner view kết thúc:
-  retainedView.release()             quyền giữ cuối được trả
+View owner finishes:
+  retainedView.release()             final retention claim returned
 ~~~
 
-**Lưu ý kỹ thuật:** Cơ chế đếm tham chiếu cụ thể của derived ByteBuf có thể khác giữa pooled và unpooled implementation; một retained derived buffer có thể được triển khai với **reference count riêng** và giữ parent ở bên dưới. Vì vậy không suy diễn từ một con số **view.refCnt()** rằng parent và view là hai vùng nhớ khác nhau. Hợp đồng quan trọng là **retained view có quyền giữ nội dung còn sống cho đến khi chính nó được release**.
+**Technical note:** The concrete reference-counting mechanism for derived `ByteBuf` instances can vary between pooled and unpooled implementations; a retained derived buffer may maintain its **own reference count** while retaining the parent underneath. Therefore, never infer from a raw **`view.refCnt()`** number that parent and view occupy separate memory. The essential contract is that **a retained view keeps the content alive until it is itself released**.
 
-### Ví dụ giữ slice sau khi parent không còn sở hữu buffer
+### Example: Retaining a Slice After the Parent Relinquishes Ownership
 
 ~~~java
 ByteBuf parent = Unpooled.copiedBuffer(
@@ -316,32 +316,33 @@ ByteBuf retained = null;
 try {
     retained = parent.retainedSlice(2, 4); // CDEF.
 } finally {
-    parent.release(); // Trả quyền sở hữu ban đầu.
+    parent.release(); // Return initial ownership.
 }
 
 try {
-    // Vùng byte vẫn hợp lệ vì retained view còn ownership.
+    // Byte region stays valid because retained view still owns a claim.
     assert "CDEF".equals(
         retained.toString(StandardCharsets.US_ASCII));
 } finally {
-    retained.release(); // Trả quyền giữ cuối.
+    retained.release(); // Return final claim.
 }
 ~~~
 
-Ví dụ này minh họa một lượt release đúng owner. Trong ứng dụng có thể có nhiều retained view, queue outbound, decoder và task async, tất cả phải được release hoặc chuyển quyền sở hữu rõ ràng; **không release parent và các view chưa-retain như thể chúng là những bản sao độc lập**.
+This example illustrates releasing properly per owner. Real applications may involve multiple retained views, outbound queues, decoders, and async tasks, all of which must explicitly release or transfer ownership; **never release both a parent and unretained views as if they were independent copies**.
 
-### Một lát cắt nhỏ vẫn có thể giữ cả vùng nhớ lớn
+### A Small Slice Can Still Pin a Large Memory Region
 
-Retained slice dài **32 byte** của một parent dài **10 MiB** không có nghĩa bộ nhớ thực tế tiêu thụ chỉ còn 32 byte. View có thể tiếp tục **giữ toàn bộ vùng backing storage/chunk liên quan** tồn tại cho đến khi reference cuối được giải phóng.
+A **32-byte** retained slice from a **10 MiB** parent does not reduce actual memory consumption to 32 bytes. The view can keep the **entire backing storage/chunk** alive until the final reference is released.
 
-Đó là đánh đổi của “zero-copy”:
+That is the trade-off of "zero-copy":
 
-- Truyền frame nhỏ trong phạm vi pipeline ngắn hạn → **retainedSlice** thường hữu ích.
-- Lưu frame nhỏ vào cache kéo dài nhiều phút, còn parent rất lớn → **copy()** thường hợp lý hơn dù có một lần cấp phát/sao chép.
-- Giữ payload không giới hạn khi client đọc chậm → cả view lẫn copy đều có thể gây áp lực bộ nhớ; phải có **backpressure** và quota.
-## 7. Chương trình Java đầy đủ: quan sát sự khác nhau
+- Passing a small frame briefly along the pipeline → **`retainedSlice`** is usually effective.
+- Caching a small frame for several minutes when the parent is huge → **`copy()`** is usually wiser despite one allocation/copy.
+- Retaining unbounded payloads when a client reads slowly → both views and copies cause memory pressure; **backpressure** and quotas are required.
 
-Ví dụ này dùng các API Netty thuộc nhánh **4.1.x**. Nó tạo parent, slice, duplicate và copy rồi lần lượt thay đổi dữ liệu/chỉ số để chứng minh cái gì được chia sẻ, cái gì không. Chạy với dependency Netty phù hợp như **io.netty:netty-buffer** và các dependency transitives đồng phiên bản.
+## 7. Complete Java Program: Observing the Differences
+
+This example uses the Netty **4.1.x** API. It creates a parent, slice, duplicate, and copy, then mutates data and indices in turn to show what is shared and what is not. Run with a matching Netty dependency such as **`io.netty:netty-buffer`** and aligned transitive dependencies.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -364,7 +365,7 @@ public final class ByteBufViewsDemo {
         try {
             ByteBuf slice = original.slice(2, 4);  // CDEF.
             ByteBuf duplicate = original.duplicate(); // ABCDEFGH.
-            copied = original.copy(2, 4);         // CDEF, độc lập.
+            copied = original.copy(2, 4);         // CDEF, independent.
 
             System.out.println("Original: " +
                 original.toString(StandardCharsets.US_ASCII));
@@ -376,64 +377,64 @@ public final class ByteBufViewsDemo {
                 copied.toString(StandardCharsets.US_ASCII));
 
             check(slice.capacity() == 4,
-                "Slice phải giới hạn vùng nhìn thấy");
+                "Slice must limit visible region");
             check(duplicate.capacity() == original.capacity(),
-                "Duplicate phải nhìn thấy toàn vùng parent");
+                "Duplicate must see entire parent region");
 
-            // Dữ liệu sửa ở slice cũng đổi trong original/duplicate.
+            // Data mutated via slice also changes in original/duplicate.
             slice.setByte(0, (byte) 'x');
             check(original.getByte(2) == (byte) 'x',
-                "Original phải thấy thay đổi từ slice");
+                "Original must observe change from slice");
             check(duplicate.getByte(2) == (byte) 'x',
-                "Duplicate phải thấy thay đổi từ slice");
+                "Duplicate must observe change from slice");
             check(copied.getByte(0) == (byte) 'C',
-                "Copy phải giữ dữ liệu ban đầu");
+                "Copy must keep initial data");
 
-            // Chỉ số đọc là độc lập, không chạy cùng nhau.
+            // Read indices are independent, not linked together.
             slice.readByte();
-            check(slice.readerIndex() == 1, "Slice readerIndex tăng");
+            check(slice.readerIndex() == 1, "Slice readerIndex advances");
             check(original.readerIndex() == 0,
-                "Original readerIndex không đổi");
+                "Original readerIndex unchanged");
 
             duplicate.readerIndex(2);
             check(duplicate.readerIndex() == 2,
-                "Duplicate readerIndex được thay đổi riêng");
+                "Duplicate readerIndex changed independently");
             check(original.readerIndex() == 0,
-                "Original readerIndex vẫn không đổi");
+                "Original readerIndex still unchanged");
 
-            // Ghi qua original phản ánh ngược lại trên slice.
+            // Writing via original reflects back in slice.
             original.setByte(3, (byte) 'y');
             check(slice.getByte(1) == (byte) 'y',
-                "Slice phải thấy thay đổi từ original");
+                "Slice must observe change from original");
             check(copied.getByte(1) == (byte) 'D',
-                "Copy không thấy thay đổi từ original");
+                "Copy does not observe change from original");
 
             System.out.println("All assertions passed.");
         } finally {
             if (copied != null) {
-                copied.release(); // Copy có ownership độc lập.
+                copied.release(); // Copy has independent ownership.
             }
-            original.release(); // Slice và duplicate KHÔNG tự retain.
+            original.release(); // Slice and duplicate did NOT auto-retain.
         }
     }
 }
 ~~~
 
-**Giải thích thao tác cleanup:** Chỉ gọi **release()** đối với **copied** và **original**. Trong ví dụ này, slice và duplicate được dùng **trong khi original còn sống**, và chưa được retain; do đó **không release thêm từng view**. Nếu bạn gọi **slice.release()** rồi vẫn gọi **original.release()**, có thể vô tình trừ reference count hai lần cho cùng backing memory.
+**Cleanup explanation:** Only call **`release()`** on **`copied`** and **`original`**. In this example, `slice` and `duplicate` are used **while `original` is still alive** and were not retained; therefore **do not release each view separately**. Calling **`slice.release()`** and still calling **`original.release()`** could decrement the reference count twice for the same backing memory.
 
-**Phân biệt dữ liệu với cursor:** Sau **slice.readByte()**, giá trị **slice.readerIndex()** tăng từ 0 lên 1, nhưng những byte mà slice có thể thấy vẫn nằm trên cùng backing storage; việc đổi cursor không phải thao tác copy dữ liệu.
+**Distinguishing data from cursors:** After **`slice.readByte()`**, **`slice.readerIndex()`** advances from 0 to 1, yet the bytes visible through `slice` still reside on the same backing storage; moving a cursor never copies data.
 
-## 8. Vì sao decoder thường cần readRetainedSlice?
+## 8. Why Do Decoders Usually Need readRetainedSlice?
 
-**ByteToMessageDecoder** nhận các ByteBuf inbound có thể chứa một phần frame, nhiều frame, hoặc nhiều mảnh đến ở các lần đọc khác nhau. Decoder thường ghép byte vào một **cumulation buffer** và phát một hoặc nhiều message về phía downstream.
+**`ByteToMessageDecoder`** receives inbound `ByteBuf` fragments that may contain part of a frame, multiple frames, or chunks spread across separate reads. The decoder normally combines bytes into a **cumulation buffer** and emits one or more messages downstream.
 
-Khi decoder đã tiêu thụ toàn bộ cumulation, Netty có thể **release buffer nguồn**. Vì vậy nếu phát một **readSlice() không retained** cho handler sau, view có thể mất hiệu lực khi decoder giải phóng parent. Đây là lỗi lifetime rất thường gặp.
+Once the decoder finishes consuming the cumulation buffer, Netty may **release the source buffer**. Thus, emitting an **unretained `readSlice()`** to the next handler can leave that view invalid when the decoder frees the parent. This is a very common lifetime bug.
 
-### Sai: trả view không có ownership
+### Wrong: Returning a View Without Ownership
 
 ~~~java
-// SAI: view phụ thuộc vào lifetime của ByteBuf cumulation.
-// Đây là phần của ByteToMessageDecoder, không phải class đầy đủ.
+// WRONG: view depends on the lifetime of the cumulation ByteBuf.
+// This is part of a ByteToMessageDecoder, not a complete class.
 @Override
 protected void decode(ChannelHandlerContext ctx,
                       ByteBuf in, List<Object> out) {
@@ -441,13 +442,13 @@ protected void decode(ChannelHandlerContext ctx,
         return;
     }
 
-    out.add(in.readSlice(4)); // Không giữ thêm ref count.
+    out.add(in.readSlice(4)); // Does not retain extra ref count.
 }
 ~~~
 
-Khi caller/decoder tiến hành release cumulation, downstream có thể nhận một view đã không còn hợp lệ. Lỗi có thể xuất hiện dưới dạng **IllegalReferenceCountException**, hoặc dữ liệu không còn đáng tin cậy khi vùng nhớ được tái sử dụng.
+When the caller/decoder releases cumulation, downstream may receive an invalid view. Failure may appear as **`IllegalReferenceCountException`**, or silent data corruption when memory is reused.
 
-### Đúng: readRetainedSlice chuyển ownership cho downstream
+### Right: readRetainedSlice Transfers Ownership Downstream
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -461,28 +462,28 @@ public final class Fixed4Decoder extends ByteToMessageDecoder {
     protected void decode(ChannelHandlerContext ctx,
                           ByteBuf in, List<Object> out) {
         if (in.readableBytes() < 4) {
-            return; // Chờ đủ một frame 4 byte.
+            return; // Wait for full 4-byte frame.
         }
 
-        // Dịch readerIndex của in và giữ vùng byte cho downstream.
+        // Advance in's readerIndex and retain region for downstream.
         out.add(in.readRetainedSlice(4));
     }
 }
 ~~~
 
-Ở đây **ByteToMessageDecoder** là owner của cumulation còn phần **ByteBuf frame** được đưa vào out là một retained view dành cho downstream. Các handler tiếp theo phải **consume/release** hoặc **forward** nó đúng hợp đồng.
+Here **`ByteToMessageDecoder`** owns the cumulation buffer while the **`ByteBuf` frame** added to `out` is a retained view for downstream. Subsequent handlers must **consume/release** or **forward** it per contract.
 
-### Đừng tự release cumulation của decoder
+### Do Not Release the Decoder's Cumulation Manually
 
-Bên trong **decode(...)**, ByteToMessageDecoder quản lý đầu vào. Bạn **không tự gọi in.release()** trừ khi đang thực hiện một API/hợp đồng chuyên biệt nói rõ điều đó. Nếu release thủ công, decoder có thể tiếp tục sử dụng vùng nhớ đã hết reference hoặc release thêm lần nữa.
+Inside **`decode(...)`**, `ByteToMessageDecoder` manages the input buffer. You **must not call `in.release()`** unless implementing a specialized API/contract explicitly stating otherwise. Releasing manually can cause the decoder to access freed memory or double-release later.
 
-**Độ dài frame 4 byte ở ví dụ là cố định để minh họa.** Với giao thức length-prefix, phải kiểm tra số byte để đọc header, tính hợp lệ của length, giới hạn kích thước tối đa rồi mới readRetainedSlice(payloadLength). Nếu attacker gửi length rất lớn hoặc không hợp lệ, không được cấp phát hoặc giữ queue vô hạn để chờ.
+**The 4-byte fixed frame length here is for illustration only.** With length-prefixed protocols, verify sufficient bytes for the header, validate length, enforce max size bounds, and only then call `readRetainedSlice(payloadLength)`. If an attacker sends an oversized or invalid length, never allocate or buffer infinitely waiting for it.
 
-## 9. Echo và outbound: retainedDuplicate để bàn giao vùng nhớ
+## 9. Echoing and Outbound: retainedDuplicate to Hand Off Memory
 
-Với **SimpleChannelInboundHandler<ByteBuf>**, mặc định handler **autoRelease** message sau khi **channelRead0** kết thúc. Nếu muốn echo lại cùng nội dung mà không copy byte, không thể chuyển raw msg outbound rồi để handler tự release reference vốn đã được chuyển đi: đường gửi có thể truy cập buffer đã release hoặc xảy ra double release.
+With **`SimpleChannelInboundHandler<ByteBuf>`**, the handler **auto-releases** the message after **`channelRead0`** finishes by default. To echo the same contents back without copying bytes, you cannot pass raw `msg` outbound and let the handler auto-release the exact reference just transferred: the write path could access a freed buffer or double-release.
 
-Sử dụng **retainedDuplicate()** để tạo một view có ownership outbound:
+Use **`retainedDuplicate()`** to create a view with outbound ownership:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -494,10 +495,10 @@ public final class EchoFrameHandler
         extends SimpleChannelInboundHandler<ByteBuf> {
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, ByteBuf frame) {
-        // Outbound có quyền giữ riêng. frame gốc vẫn auto-release.
+        // Outbound gets its own hold. Original frame still auto-releases.
         ByteBuf outbound = frame.retainedDuplicate();
 
-        // Từ đây outbound thuộc đường ghi Netty.
+        // From here outbound belongs to Netty's write path.
         ctx.writeAndFlush(outbound)
            .addListener((ChannelFutureListener) future -> {
                if (!future.isSuccess()) {
@@ -516,24 +517,24 @@ public final class EchoFrameHandler
 }
 ~~~
 
-**Không gọi outbound.release() trong listener trên**: khi message đã được Netty chấp nhận vào outbound pipeline, ownership được bàn giao; Netty và handler tương ứng phải xử lý reference theo contract, kể cả lúc ghi thất bại. Release thêm từ mã caller thường dẫn đến double release. Nếu một custom outbound handler chủ động chặn message, chính handler đó phải release nó và hoàn tất promise bằng failure.
+**Never call `outbound.release()` inside the listener above**: once Netty accepts the message into the outbound pipeline, ownership transfers; Netty and its handlers manage the reference per contract, even on write failure. Releasing again from caller code causes double release. If a custom outbound handler explicitly drops a message, that handler itself must release it and fail the promise.
 
-Dù **retainedDuplicate** không copy byte, nó vẫn dùng chung vùng dữ liệu. Sau khi phát outbound, **không chỉnh sửa frame hoặc vùng backing storage** cho đến khi những owner liên quan hoàn thành. Gửi dữ liệu chưa ổn định có thể khiến peer nhận byte khác với nội dung mong đợi.
+Even though **`retainedDuplicate`** avoids copying bytes, it still shares the data region. After writing outbound, **never modify `frame` or the backing storage** until all involved owners finish. Mutating unstable data can cause the peer to receive corrupted bytes.
 
-### Tại sao duplicate thay vì slice?
+### Why duplicate Instead of slice?
 
-Nếu frame chứa đúng payload cần echo, cả **retainedSlice()** (của readable bytes) và **retainedDuplicate()** có thể phù hợp. Nhưng chúng khác nhau về vùng nhìn thấy và vị trí cursor:
+If `frame` holds exactly the payload to echo, both **`retainedSlice()`** (of readable bytes) and **`retainedDuplicate()`** can work. However, they differ in visible range and cursor positions:
 
-- **retainedDuplicate()** giữ view trên toàn capacity của frame, với readerIndex/writerIndex tương ứng tại thời điểm gọi.
-- **retainedSlice()** tạo view mới của **phần còn đọc được**, bắt đầu readerIndex = 0, writerIndex = readableBytes.
-- **retainedSlice(index,length)** dùng khi chỉ gửi một đoạn byte cụ thể, chẳng hạn payload bỏ header.
-- **copy()** dùng khi muốn tách nội dung khỏi vùng nhớ cha, chấp nhận thêm một lần copy.
+- **`retainedDuplicate()`** keeps a view over the full capacity of `frame`, preserving its `readerIndex`/`writerIndex` at call time.
+- **`retainedSlice()`** creates a new view over the **unread portion**, starting at `readerIndex = 0`, `writerIndex = readableBytes`.
+- **`retainedSlice(index, length)`** is used when sending only a specific byte segment, such as payload without header.
+- **`copy()`** is used when you want to detach content from parent memory, accepting one copy pass.
 
-Để tránh gửi thêm header hoặc byte không thuộc thông điệp, hãy xác định rõ đoạn readable cần gửi; đừng chọn duplicate chỉ vì tên giống “sao chép”.
+To avoid sending unintended headers or non-message bytes, explicitly determine which readable range to transmit; never choose `duplicate` merely because its name sounds like "copy".
 
-## 10. Chương trình Netty TCP đầy đủ dùng retained frame
+## 10. Complete Netty TCP Program Using Retained Frames
 
-Từ **Fixed4Decoder** và **EchoFrameHandler** ở trên, ta xây dựng một TCP echo server với frame cố định **4 byte**. Đây là ví dụ học tập về ownership; một giao thức sản phẩm thường cần framing có length-prefix, timeout, TLS và bảo vệ kích thước.
+Combining **`Fixed4Decoder`** and **`EchoFrameHandler`** above, we build a TCP echo server with fixed **4-byte** frames. This is an educational example of ownership; a production protocol normally requires length-prefixed framing, timeouts, TLS, and size protection.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -562,7 +563,7 @@ public final class RetainedFrameEchoServer {
                     }
                 });
 
-            // Chỉ main chờ Future của bind/close.
+            // Only main awaits bind/close Futures.
             Channel listening = bootstrap.bind("127.0.0.1", 8080)
                                          .sync().channel();
             System.out.println("4-byte echo: 127.0.0.1:8080");
@@ -575,11 +576,11 @@ public final class RetainedFrameEchoServer {
 }
 ~~~
 
-Ba class **Fixed4Decoder**, **EchoFrameHandler** và **RetainedFrameEchoServer** là ba class Java riêng, có thể đặt trong cùng package. Cùng một phiên bản Netty 4.1.x nên được dùng cho **netty-buffer**, **netty-codec**, **netty-transport** và các module liên quan.
+The three classes **`Fixed4Decoder`**, **`EchoFrameHandler`**, and **`RetainedFrameEchoServer`** are three separate Java classes that can live in the same package. Use the same Netty 4.1.x version across **`netty-buffer`**, **`netty-codec`**, **`netty-transport`**, and related modules.
 
-Nếu có netcat, thử kết nối bằng **nc 127.0.0.1 8080**. Gửi đúng 8 byte ASCII như **ABCDEFGH**, server sẽ trả về 8 byte đó dưới dạng **hai frame 4 byte**. Nếu chỉ gửi **ABC**, decoder sẽ giữ dữ liệu để chờ byte thứ tư; đây là hành vi của framing, không phải lỗi mạng.
+If you have netcat, test connecting with **`nc 127.0.0.1 8080`**. Send exactly 8 ASCII bytes like **`ABCDEFGH`** and the server returns those 8 bytes as **two 4-byte frames**. If you only send **`ABC`**, the decoder holds the data awaiting the fourth byte; that is framing behavior, not a network error.
 
-**Luồng ownership:**
+**Ownership flow:**
 
 ~~~mermaid
 sequenceDiagram
@@ -587,30 +588,30 @@ sequenceDiagram
     participant Decoder as Fixed4Decoder
     participant Echo as EchoFrameHandler
     participant Out as Outbound transport
-    Kernel->>Decoder: ByteBuf inbound (có thể phân mảnh)
+    Kernel->>Decoder: Inbound ByteBuf (possibly fragmented)
     Decoder->>Decoder: readRetainedSlice(4)
     Decoder->>Echo: retained frame
-    Note over Decoder: Cumulation có thể được release
+    Note over Decoder: Cumulation may be released
     Echo->>Echo: frame.retainedDuplicate()
     Echo->>Out: ctx.writeAndFlush(outbound)
-    Note over Echo: Auto-release frame gốc
+    Note over Echo: Original frame auto-released
     Out-->>Echo: Write future completion
-    Note over Out: Outbound buffer được release theo contract
+    Note over Out: Outbound buffer released per contract
 ~~~
 
-Những chỗ ownership “đổi tay” mới là điểm quan trọng của zero-copy pipeline; không được nhầm **sự kiện callback** với **thời điểm một vùng nhớ đã an toàn để release**.
+These ownership "handoff" points are the essence of zero-copy pipelines; never confuse **callback completion** with **when a memory region is safe to release**.
 
-## 11. Chuyển view qua thread khác và backpressure
+## 11. Passing Views Across Threads and Backpressure
 
-**EventLoop** của Netty có thể phục vụ nhiều Channel. Nếu handler cần xử lý file/DB blocking hoặc tác vụ CPU nặng, nên offload khỏi EventLoop. Nhưng việc giữ một ByteBuf làm dữ liệu của task khiến bài toán lifetime phức tạp hơn:
+Netty's **`EventLoop`** can serve many Channels. If a handler needs blocking file/DB operations or heavy CPU computation, offload it off the EventLoop. Yet keeping a `ByteBuf` as task input complicates lifetime management:
 
-- Khi handler nhận frame, **SimpleChannelInboundHandler** có thể autoRelease nó ngay sau callback.
-- Nếu worker cần dữ liệu sau callback, phải **retain view** hoặc **copy** trước lúc callback kết thúc.
-- Nếu worker queue bị từ chối, nhánh submit phải **release view đã retain** vì ownership chưa được chuyển.
-- Nếu worker nhận task, **worker phải release** trong finally, kể cả lỗi hoặc hủy.
-- Không truy cập cùng vùng nhớ đồng thời từ nhiều thread với giả định reference count sẽ làm nó thread-safe.
+- When a handler receives a frame, **`SimpleChannelInboundHandler`** may auto-release it right after the callback.
+- If a worker needs the data past the callback, you must **retain a view** or **copy** before the callback ends.
+- If the worker queue rejects the task, the submit branch must **release the retained view** because ownership did not transfer.
+- If the worker accepts the task, **the worker must release** in `finally`, even on failure or cancellation.
+- Never access the same memory concurrently from multiple threads assuming reference counting makes it thread-safe.
 
-### Ví dụ handler xử lý checksum trên pool có giới hạn
+### Handler Example Computing a Checksum on a Bounded Pool
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -622,7 +623,7 @@ import java.util.concurrent.RejectedExecutionException;
 
 public final class OffloadChecksumHandler
         extends SimpleChannelInboundHandler<ByteBuf> {
-    private final Executor workers; // Được server tạo và quản lý vòng đời.
+    private final Executor workers; // Created and lifecycle-managed by server.
 
     public OffloadChecksumHandler(Executor workers) {
         this.workers = workers;
@@ -630,7 +631,7 @@ public final class OffloadChecksumHandler
 
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
-        // Giữ chỉ phần byte đọc được cho task chạy sau callback.
+        // Retain only the readable region for the post-callback task.
         ByteBuf ownedByWorker =
             msg.retainedSlice(msg.readerIndex(), msg.readableBytes());
 
@@ -644,42 +645,43 @@ public final class OffloadChecksumHandler
                     }
                     System.out.println("Checksum = " + checksum);
                 } finally {
-                    ownedByWorker.release(); // Worker trả ownership.
+                    ownedByWorker.release(); // Worker returns ownership.
                 }
             });
         } catch (RejectedExecutionException overloaded) {
-            ownedByWorker.release(); // Chưa submit, worker không sở hữu.
-            ctx.close(); // Chính sách overload đơn giản cho ví dụ.
+            ownedByWorker.release(); // Not submitted; worker does not own it.
+            ctx.close(); // Simple overload policy for example.
         }
-        // msg gốc được SimpleChannelInboundHandler auto-release.
+        // Original msg is auto-released by SimpleChannelInboundHandler.
     }
 }
 ~~~
 
-Đoạn handler trên không tự tạo thread pool, cũng không shutdown executor chia sẻ trong **handlerRemoved**. Server tạo một **ThreadPoolExecutor có queue giới hạn** rồi quản lý nó khi shutdown, sau khi giải quyết các task pending.
+The handler above neither creates its own thread pool nor shuts down the shared executor inside **`handlerRemoved`**. The server creates a **bounded `ThreadPoolExecutor`** and shuts it down properly after draining pending tasks.
 
-**Lưu ý:** Nếu cùng lúc có hàng nghìn request, mỗi view retained có thể giữ backing memory đáng kể. Một pool có queue giới hạn chỉ là điều kiện cần; nên giới hạn số byte in-flight theo Channel, áp dụng timeout, và liên hệ **Channel.isWritable() / channelWritabilityChanged** với tốc độ tạo outbound. Việc chuyển view không ngăn vấn đề memory pressure.
+**Note:** Under thousands of concurrent requests, each retained view can keep substantial backing memory pinned. A bounded-queue pool is only a necessary condition; also cap per-Channel in-flight bytes, enforce timeouts, and tie **`Channel.isWritable()` / `channelWritabilityChanged`** to outbound production rate. Passing views does not solve memory pressure.
 
-### Khi nào nên copy sang byte[]?
+### When Should You Copy to byte[] Instead?
 
-Nếu tác vụ kéo dài, dữ liệu nhỏ nhưng backing storage lớn, hoặc nguồn vẫn bị các thread khác chỉnh sửa, sao chép thường dễ kiểm soát hơn:
+If tasks are long-lived, data is small inside a huge backing buffer, or the source may still be mutated by other threads, copying is usually easier to reason about:
 
 ~~~java
-// Bên trong channelRead0; msg là ByteBuf còn sống trong callback.
+// Inside channelRead0; msg is a ByteBuf alive during the callback.
 byte[] snapshot = new byte[msg.readableBytes()];
 msg.getBytes(msg.readerIndex(), snapshot);
 
-// Worker nhận byte[] độc lập; không cần retain ByteBuf nguồn.
-// Vẫn cần giới hạn queue và số byte[] đang giữ.
+// Worker receives an independent byte[]; no need to retain source ByteBuf.
+// Still need queue limits and total retained byte[] bounds.
 workers.execute(() -> compute(snapshot));
 ~~~
 
-**compute** là logic nghiệp vụ do ứng dụng cung cấp. Dữ liệu byte[] độc lập với lifecycle của ByteBuf, nhưng nếu code tiết lộ mảng cho nhiều thread cùng ghi, vẫn có thể xuất hiện data race; tính độc lập vùng nhớ không thay thế thiết kế bất biến.
-## 12. Kiểm thử bằng JUnit 5 và EmbeddedChannel
+**`compute`** is application business logic. The `byte[]` data is independent of `ByteBuf`'s lifecycle, yet exposing the array to concurrent writes across threads still risks data races; storage independence does not replace immutability design.
 
-Những khác biệt về nội dung, chỉ số và reference count nên được kiểm tra bằng **assertions** chứ không chỉ đọc log. **EmbeddedChannel** giúp thử một pipeline ByteBuf mà không mở cổng mạng thật; các phép thử đơn vị khác có thể dùng trực tiếp **Unpooled**.
+## 12. Testing with JUnit 5 and EmbeddedChannel
 
-### Kiểm tra slice, duplicate và copy
+Differences in content, indices, and reference counts should be verified with **assertions**, not just by reading logs. **`EmbeddedChannel`** lets you test a `ByteBuf` pipeline without opening real ports; standalone unit checks can use **`Unpooled`** directly.
+
+### Testing slice, duplicate, and copy
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -728,7 +730,7 @@ class ByteBufViewTest {
             if (copy != null) {
                 copy.release();
             }
-            parent.release(); // Non-retained slice/duplicate không release.
+            parent.release(); // Non-retained slice/duplicate not released.
         }
     }
 
@@ -758,7 +760,7 @@ class ByteBufViewTest {
             "ABCDEFGH", StandardCharsets.US_ASCII);
         ByteBuf retained = parent.retainedSlice(2, 4);
 
-        // Owner gốc trả quyền sở hữu ngay, nhưng retained view còn sống.
+        // Original owner releases immediately, yet retained view survives.
         parent.release();
         try {
             assertEquals("CDEF",
@@ -770,11 +772,11 @@ class ByteBufViewTest {
 }
 ~~~
 
-Các test trên **không** dựa vào con số refCnt cố định của mọi derived implementation; chúng kiểm tra hành vi hợp đồng, lifetime và ownership. Với view không retained, mọi phép truy cập được thực hiện **trước khi parent.release()**.
+These tests do **not** rely on hardcoded `refCnt` values across all derived implementations; they verify contract behavior, lifetimes, and ownership. For unretained views, all accesses happen **before `parent.release()`**.
 
-### EmbeddedChannel kiểm tra decoder và outbound không copy
+### EmbeddedChannel Testing the Decoder and Zero-Copy Outbound
 
-Sử dụng hai class **Fixed4Decoder** và **EchoFrameHandler** đã trình bày ở mục 8–9:
+Using **`Fixed4Decoder`** and **`EchoFrameHandler`** from Sections 8–9:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -795,13 +797,13 @@ class RetainedFramePipelineTest {
         );
 
         try {
-            // Chưa đủ 4 byte, decoder giữ lại để đợi.
+            // Fewer than 4 bytes, decoder buffers and waits.
             assertFalse(channel.writeInbound(
                 Unpooled.copiedBuffer(
                     "AB", StandardCharsets.US_ASCII)));
             assertNull(channel.readOutbound());
 
-            // Cộng với "AB" thành hai frame: ABCD và EFGH.
+            // Combined with "AB" makes two frames: ABCD and EFGH.
             assertFalse(channel.writeInbound(
                 Unpooled.copiedBuffer(
                     "CDEFGH", StandardCharsets.US_ASCII)));
@@ -823,110 +825,110 @@ class RetainedFramePipelineTest {
 
             assertNull(channel.readOutbound());
         } finally {
-            // Release những thông điệp còn nằm trong queue khi test kết thúc.
+            // Releases any messages still in queues when test finishes.
             channel.finishAndReleaseAll();
         }
     }
 }
 ~~~
 
-**Vì sao hai lần writeInbound trả false?** Đầu vào được decoder gom lại, sau đó mỗi frame được **EchoFrameHandler** tiêu thụ; không có thông điệp nào được để lại trong **inbound queue** của EmbeddedChannel. Kết quả mà test cần khẳng định nằm ở **outbound queue**.
+**Why did both `writeInbound` calls return `false`?** Input was accumulated by the decoder, and then each frame was consumed by **`EchoFrameHandler`**; no messages remained in the EmbeddedChannel's **inbound queue**. The output assertions examine the **outbound queue**.
 
-**Đường reference:**
+**Reference path:**
 
-1. Decoder giữ cumulation từ các lần đọc đến.
-2. **readRetainedSlice(4)** phát một frame còn quyền giữ dữ liệu dù cumulation được Netty xử lý/release.
-3. Echo handler tạo **retainedDuplicate** cho outbound.
-4. SimpleChannelInboundHandler autoRelease frame đầu vào sau callback.
-5. EmbeddedChannel giữ ByteBuf outbound; test nhận quyền sở hữu qua **readOutbound()** và **release()** sau khi assert.
+1. The decoder holds cumulation across incoming reads.
+2. **`readRetainedSlice(4)`** emits a frame holding a data claim even when Netty processes/releases cumulation.
+3. The echo handler creates a **`retainedDuplicate`** for outbound.
+4. `SimpleChannelInboundHandler` auto-releases the inbound frame after the callback.
+5. `EmbeddedChannel` holds the outbound `ByteBuf`; the test receives ownership via **`readOutbound()`** and calls **`release()`** after asserting.
 
-Không gọi **first.release()** nếu trước đó chưa lấy quyền sở hữu first, và không release lại ByteBuf mà bạn đã gửi cho outbound path rồi. Khi dùng test có lỗi chủ đích, **finishAndReleaseAll()** giúp giải phóng message tồn trong queue, nhưng không thay thế việc dọn những reference mà test đã lấy ra.
+Never call **`first.release()`** without having acquired ownership of `first`, and never double-release a `ByteBuf` already sent into the outbound path. In failure tests, **`finishAndReleaseAll()`** releases queued messages, though it does not substitute for releasing references already read out by the test.
 
-### Test lifetime trên socket thật
+### Testing Lifetimes Over Real Sockets
 
-EmbeddedChannel có thể xác nhận logic, nhưng không mô phỏng hoàn toàn các yếu tố I/O thực tế như fragmentation của TCP kernel, sự chậm của peer, direct buffer pooling, TLS handshake hoặc race giữa EventLoop và worker. Với integration test:
+`EmbeddedChannel` verifies logic, yet does not fully simulate real I/O factors like kernel TCP fragmentation, peer slowness, direct buffer pooling, TLS handshakes, or EventLoop-to-worker races. For integration tests:
 
-- Gửi frame qua TCP thật bằng nhiều lần ghi để kiểm tra decoder khi dữ liệu bị chia mảnh.
-- Dùng ByteBuf direct/pooled và chạy tải đủ lâu để phát hiện leak không xuất hiện trong test ngắn.
-- Mô phỏng peer đọc chậm để thấy sự tồn tại của outbound retained buffers và memory pressure.
-- Đóng Channel trong khi worker đang giữ view để xác minh không double release hoặc dùng sau release.
-- Nếu có TLS, bảo đảm handler không chỉnh sửa payload shared sau khi bàn giao cho **SslHandler**/transport.
+- Send frames over real TCP across multiple writes to verify the decoder under fragmented input.
+- Run with direct/pooled `ByteBuf` under sustained load to uncover leaks hidden in short tests.
+- Simulate slow-reading peers to observe outbound retained buffers and memory pressure.
+- Close Channels while workers still hold views to ensure no double-release or use-after-release occurs.
+- When TLS is active, ensure handlers never mutate shared payloads after handing them to **`SslHandler`** / transport.
 
-## 13. Chọn API theo mục đích
+## 13. Choosing the Right API by Goal
 
-| Nhu cầu | API thường phù hợp | Điều phải kiểm soát |
+| Need | Usually appropriate API | What must be controlled |
 | --- | --- | --- |
-| Đọc một subregion ngay trong callback, parent còn sống | **slice(index,length)** | Không giữ view sau parent release |
-| Tạo view phần còn đọc được, không dịch cursor của parent | **slice()** | Vẫn dùng chung vùng nhớ |
-| Tạo cursor độc lập để parse lại toàn bộ buffer | **duplicate()** | Không copy byte; không tự retain |
-| Tiêu thụ N byte từ nguồn, xử lý ngay trong scope hiện tại | **readSlice(N)** | Dịch readerIndex parent, lifetime view ngắn |
-| Decoder tiêu thụ N byte và chuyển frame cho downstream | **readRetainedSlice(N)** | Downstream nhận quyền sở hữu/release |
-| Chuyển một subregion cho outbound hoặc worker async | **retainedSlice(i,N)** | Release ở owner cuối, tránh sửa shared content |
-| Echo toàn bộ vùng readable, cần ownership outbound | **retainedDuplicate()** hoặc **retainedSlice()** | Tách ownership với autoRelease inbound |
-| Lưu một frame nhỏ rất lâu, nguồn là buffer lớn | **copy(index,length)** | Trả chi phí copy và release copy riêng |
-| Muốn phần còn đọc được thành bản copy độc lập | **copy()** | Không chia sẻ backing memory |
-| Đọc N byte và lấy buffer mới độc lập, đồng thời dịch cursor nguồn | **readBytes(N)** | Release buffer mới, phân biệt với readSlice |
-| Truyền dữ liệu qua threads có khả năng ghi đè nội dung | **copy()** hoặc immutable DTO | Đồng bộ và ownership rõ ràng |
-| Tạo nhiều view chỉ để tính checksum đồng bộ | **slice/duplicate không retained** | Không release view, không thoát khỏi scope owner |
-| Cần giữ view lâu hơn callback của SimpleChannelInboundHandler | **retainedSlice/retainedDuplicate** hoặc copy | Nhánh async luôn release / xử lý submit bị từ chối |
+| Read a subregion inside callback while parent stays alive | **`slice(index,length)`** | Do not keep view past parent release |
+| Create a view of remaining readable bytes without advancing parent cursor | **`slice()`** | Still shares memory |
+| Create an independent cursor to re-parse the whole buffer | **`duplicate()`** | Does not copy bytes; does not auto-retain |
+| Consume N bytes from source and process immediately in scope | **`readSlice(N)`** | Advances parent `readerIndex`; short view lifetime |
+| Decoder consumes N bytes and passes frame downstream | **`readRetainedSlice(N)`** | Downstream receives ownership/release duty |
+| Hand off a subregion to outbound or async worker | **`retainedSlice(i,N)`** | Release in final owner; avoid mutating shared content |
+| Echo entire readable region needing outbound ownership | **`retainedDuplicate()`** or **`retainedSlice()`** | Decouple ownership from inbound auto-release |
+| Retain a small frame long-term from a large source buffer | **`copy(index,length)`** | Pay copy cost and release copy separately |
+| Obtain remaining readable bytes as an independent copy | **`copy()`** | No backing memory shared |
+| Read N bytes into a new independent buffer while advancing source cursor | **`readBytes(N)`** | Release new buffer; distinct from `readSlice` |
+| Pass data across threads where contents may be overwritten | **`copy()`** or immutable DTO | Explicit synchronization and ownership |
+| Create multiple views only to compute checksum synchronously | **unretained `slice`/`duplicate`** | Do not release views; never escape owner scope |
+| Keep view past `SimpleChannelInboundHandler` callback | **`retainedSlice`/`retainedDuplicate`** or `copy` | Async branches always release / handle rejected submits |
 
-**Quy tắc chọn nhanh:** Hỏi ba câu: “Có cần **giữ dữ liệu** sau khi parent bị release không?”, “Có cần **độc lập nội dung** với parent không?”, “Có cần **dịch readerIndex của parent** không?”. Ba câu trả lời này thường đủ để chọn nhóm API thích hợp.
+**Quick selection rule:** Ask three questions: "Do I need to **keep the data** after the parent is released?", "Do I need **content independence** from the parent?", and "Do I need to **advance the parent's `readerIndex`**?". Those three answers usually select the exact API group.
 
-## 14. Các lỗi phổ biến và cách chẩn đoán
+## 14. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách sửa |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| **IllegalReferenceCountException** khi downstream dùng frame | Decoder phát readSlice không retained, rồi cumulation được release | Phát **readRetainedSlice** khi cần bàn giao ownership |
-| Buffer gốc bị hỏng nội dung sau khi parser sửa header | Parser dùng slice/duplicate và tưởng có bản copy | Dùng **copy** hoặc không sửa shared content |
-| parent.readerIndex bất ngờ đổi | Code gọi **readSlice** thay vì **slice** | Kiểm tra API và thời điểm dịch readerIndex |
-| Một slice readerIndex thay đổi nhưng parent không đổi | Đây là hành vi đúng của view | Không trông đợi cursor chung |
-| Outbound echo thất bại sau autoRelease | Handler chuyển msg không retain/copy | Dùng **retainedDuplicate** hoặc giải quyết ownership khác |
-| Double release lúc ghi lỗi | Caller release lại ByteBuf đã giao outbound | Xác định lúc chuyển ownership và không release lặp |
-| Direct memory liên tục tăng | Retained view/worker queue không release | Giới hạn queue, release trong finally, leak detection |
-| Giữ 30 byte nhưng memory tăng mạnh | Retained slice giữ backing memory lớn | Dùng copy cho dữ liệu cần sống lâu |
-| Data race, frame thay đổi khi worker đọc | Các view chung vùng byte bị sửa đồng thời | Chuyển quyền sở hữu đơn nhất hoặc snapshot độc lập |
-| Slice ném IndexOutOfBoundsException | index/length vượt capacity của view, hoặc readSlice vượt readableBytes | Validate length và giới hạn protocol trước khi slice |
-| Parser đọc byte không thuộc thông điệp | Slice dựa vào capacity thay vì writerIndex/readableBytes | Validate vùng byte đã ghi và length từ framing |
-| Buffer lỗi sau khi parent tăng/giảm capacity | View dựa trên vùng backing có thể thay đổi/reallocate | Giữ layout ổn định khi view còn được sử dụng |
-| Thread mới không xử lý được frame | Truyền non-retained view rồi callback nguồn autoRelease | Retain/copy trước khi submit; xử lý rejection |
-| Mọi thứ đúng ở EmbeddedChannel nhưng lỗi dưới tải | Pooled/direct memory, EventLoop concurrency, backpressure, TLS | Bổ sung integration/load test và leak metrics |
+| **`IllegalReferenceCountException`** when downstream uses frame | Decoder emitted unretained `readSlice`, then cumulation released | Emit **`readRetainedSlice`** when handing off ownership |
+| Original buffer corrupted after parser patched header | Parser used `slice`/`duplicate` thinking it had a copy | Use **`copy`** or avoid mutating shared content |
+| `parent.readerIndex` changed unexpectedly | Code called **`readSlice`** instead of **`slice`** | Check API and when `readerIndex` advances |
+| Slice's `readerIndex` changed while parent's did not | Expected behavior of a view | Do not expect a shared cursor |
+| Outbound echo fails after auto-release | Handler forwarded `msg` without retaining or copying | Use **`retainedDuplicate`** or handle ownership properly |
+| Double release on write failure | Caller manually released `ByteBuf` already sent outbound | Track ownership handoff and never double-release |
+| Direct memory climbs steadily | Retained views / worker queues not released | Bound queues, release in `finally`, enable leak detection |
+| Holding 30 bytes yet memory spikes sharply | Retained slice pins a large backing allocation | Use `copy` for long-lived small excerpts |
+| Data race, frame mutates while worker reads | Views sharing bytes mutated concurrently | Single-writer ownership or independent snapshot |
+| Slice throws `IndexOutOfBoundsException` | `index`/`length` exceeds view capacity, or `readSlice` exceeds `readableBytes` | Validate lengths and protocol bounds before slicing |
+| Parser reads non-message bytes | Slice used `capacity` instead of `writerIndex`/`readableBytes` | Validate written region and framing length |
+| Buffer fails after parent grows/shrinks capacity | View relies on backing region that relocated/reallocated | Keep layout stable while views remain in use |
+| Worker thread fails on frame | Passed unretained view and source callback auto-released | Retain/copy before submit; handle rejections |
+| Everything passes in `EmbeddedChannel` yet fails under load | Pooled/direct memory, EventLoop concurrency, backpressure, TLS | Add integration/load tests and leak metrics |
 
-### Bật leak detection có kiểm soát
+### Enabling Leak Detection Judiciously
 
-Netty có công cụ phát hiện rò rỉ tài nguyên tham chiếu, đặc biệt hữu ích khi test nhánh exception, cancel hoặc thay pipeline. Có thể chạy test/điều tra với cấu hình JVM:
+Netty includes a reference-counting leak detector, especially helpful when testing exception, cancellation, or pipeline-swap paths. Tests/investigations can run with JVM flag:
 
 ~~~text
 -Dio.netty.leakDetection.level=advanced
 ~~~
 
-Các mức kiểm tra sâu hơn có chi phí, không nên bật chế độ tốn kém nhất vô điều kiện ở môi trường tải cao. API **ByteBuf.touch(hint)** có thể cung cấp gợi ý tại một số điểm bàn giao ownership để hỗ trợ báo cáo leak detector. Một báo cáo leak cần được phân tích theo nơi đã **retain** mà không có release tương ứng, không chỉ theo nơi đối tượng được cấp phát.
+Deeper inspection levels incur overhead; never enable the heaviest level blindly in high-load production environments. The **`ByteBuf.touch(hint)`** API can attach hints at ownership handoffs to aid leak reports. Analyze leak reports by finding where a reference was **retained** without a matching release, not merely where the object was first allocated.
 
-**Lưu ý:** Leak detector hỗ trợ tìm một nhóm lỗi reference counting; nó không thay thế việc xác minh nội dung shared bị sửa đồng thời, parser đọc quá giới hạn hoặc view nhỏ giữ vùng backing lớn lâu hơn dự kiến.
+**Note:** The leak detector helps catch **unreleased** memory; it does not guarantee catching every **access after losing ownership** while `refCnt` is still positive. Ownership is a design invariant enforced by code review and testing, not just a leak message.
 
-## 15. Bài thực hành và câu hỏi tự đánh giá
+## 15. Practice Exercises and Self-Check Questions
 
-1. Với parent chứa **ABCDEFGH**, kết quả của **slice(2,4)** là gì? View có capacity, readerIndex và writerIndex ban đầu bằng bao nhiêu?
-2. Tạo **duplicate()** khi parent.readerIndex = 3. Sau đó gọi **duplicate.readByte()**. Chỉ số của parent có thay đổi không? Nội dung vùng nhớ có được copy không?
-3. Giải thích khác nhau giữa **slice()**, **slice(index,length)** và **readSlice(length)**. API nào dịch readerIndex của nguồn?
-4. Một handler cần giữ 64 byte từ một ByteBuf 8 MiB trong 10 phút. Giữa **retainedSlice** và **copy**, lựa chọn nào có thể tiết kiệm bộ nhớ tổng thể hơn và vì sao?
-5. Một **ByteToMessageDecoder** phát **out.add(in.readSlice(4))**, rồi Netty release cumulation. Bug lifetime có thể xuất hiện ở đâu? Sửa bằng API nào?
-6. Dùng **SimpleChannelInboundHandler<ByteBuf>** để echo mà không sao chép byte. Vì sao **frame.retainedDuplicate()** thường là một đường đi hợp lệ hơn dùng raw frame với autoRelease?
-7. Dựa vào ví dụ ở mục 7, đổi thứ tự gọi **slice.setByte** và **parent.copy**. Kết quả bản copy sẽ thay đổi thế nào? Vì sao?
-8. Nếu hai worker thread dùng chung một retainedSlice và cùng setByte trên vùng nhớ, retain có làm tác vụ thread-safe không?
-9. Nếu worker pool từ chối Runnable sau khi handler đã tạo **retainedSlice**, phía nào phải release view? Điều gì khác khi submit thành công?
-10. Giải thích tại sao không được giải phóng **parent** và **non-retained slice** như hai reference được cấp phát riêng.
-11. Viết JUnit test xác nhận **copy** không bị ảnh hưởng bởi thay đổi ở parent, trong khi slice và duplicate có thể nhìn thấy thay đổi.
-12. Mô phỏng TCP nhận 2 byte rồi 6 byte qua EmbeddedChannel với Fixed4Decoder. Vì sao output là hai frame bốn byte dù input tới bằng hai phần không trùng ranh giới frame?
-13. Với TLS, vì sao tạo view không copy byte ở decoder **không** chứng minh toàn bộ đường truyền đến socket là zero-copy?
-14. Thiết kế một bảng ghi ownership cho pipeline gồm frame decoder, validator, executor nghiệp vụ và outbound encoder: ai sở hữu từng retained view, khi nào release, xử lý lỗi ra sao?
-15. Hãy mô tả cách kiểm tra rò rỉ ByteBuf bằng leak detector, metric bộ nhớ direct và load test khi client đọc phản hồi chậm.
+1. Given a parent holding **`ABCDEFGH`**, what is the result of **`slice(2, 4)`**? What are the view's initial `capacity`, `readerIndex`, and `writerIndex`?
+2. Create **`duplicate()`** when `parent.readerIndex == 3`. Then call **`duplicate.readByte()`**. Does the parent's index change? Is memory copied?
+3. Explain the differences among **`slice()`**, **`slice(index, length)`**, and **`readSlice(length)`**. Which API advances the source's `readerIndex`?
+4. A handler needs to retain 64 bytes from an 8 MiB `ByteBuf` for 10 minutes. Between **`retainedSlice`** and **`copy`**, which can save more total memory and why?
+5. A **`ByteToMessageDecoder`** emits **`out.add(in.readSlice(4))`**, and then Netty releases cumulation. Where can a lifetime bug occur? Which API fixes it?
+6. Using **`SimpleChannelInboundHandler<ByteBuf>`** to echo without copying bytes, why is **`frame.retainedDuplicate()`** usually valid whereas passing raw `frame` under auto-release fails?
+7. Based on Section 7's example, swap the order of **`slice.setByte`** and **`parent.copy`**. How does the copy's content change and why?
+8. If two worker threads share one `retainedSlice` and both call `setByte` on that memory, does retaining make the operation thread-safe?
+9. If a worker pool rejects a `Runnable` after the handler created a **`retainedSlice`**, which side must release the view? How does that differ when submission succeeds?
+10. Explain why you must never release both **`parent`** and a **non-retained slice** as two separately allocated references.
+11. Write a JUnit test verifying **`copy`** is unaffected by mutations to the parent, whereas `slice` and `duplicate` observe them.
+12. Simulate TCP receiving 2 bytes followed by 6 bytes via `EmbeddedChannel` with `Fixed4Decoder`. Why does output contain two 4-byte frames even though input arrived in two chunks misaligned with frame boundaries?
+13. With TLS, why does creating non-copying views in a decoder **not** prove the entire path to the socket is zero-copy?
+14. Design an ownership matrix for a pipeline containing a frame decoder, validator, business executor, and outbound encoder: who owns each retained view, when it is released, and how errors are handled.
+15. Describe how to verify `ByteBuf` leaks using the leak detector, direct memory metrics, and load tests with slow-reading clients.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Netty 4.1 — ByteBuf API](https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html): phương thức slice, duplicate, retained variants, readSlice, readRetainedSlice và copy.
-- [Netty — Reference counted objects](https://netty.io/wiki/reference-counted-objects.html): derived buffers, refCnt, retain/release và quyền sở hữu.
-- [Netty 4.1 — ByteToMessageDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/ByteToMessageDecoder.html): tách frame từ luồng byte và lưu ý ownership của decoder.
+- [Netty 4.1 — ByteBuf API](https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html): `slice`, `duplicate`, retained variants, `readSlice`, `readRetainedSlice`, and `copy` methods.
+- [Netty — Reference counted objects](https://netty.io/wiki/reference-counted-objects.html): derived buffers, `refCnt`, `retain`/`release`, and ownership.
+- [Netty 4.1 — ByteToMessageDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/ByteToMessageDecoder.html): framing byte streams and decoder ownership notes.
 
-Các mẫu trong bài dựa trên API của dòng Netty **4.1.x**; khi đưa vào dự án cụ thể, kiểm tra API và dependency đúng phiên bản đang sử dụng. Chưa coi một demo chạy được là bằng chứng về hiệu năng của hệ thống sản xuất.
+Examples in this lesson target the Netty **4.1.x** API line; when adopting in a real project, verify APIs and dependencies for your exact version. Never treat a passing demo as proof of production performance.
 
-**Ghi nhớ:** **slice()** tạo view của một đoạn, **duplicate()** tạo view toàn vùng, và cả hai **dùng chung byte nhưng có cursor riêng**. **readSlice()** còn dịch readerIndex của nguồn; **copy()** tách vùng nhớ thật sự. Non-retained view không có quyền giữ parent sống độc lập; khi chuyển qua handler, thread hoặc outbound để dùng sau callback, hãy chọn **retainedSlice/retainedDuplicate/readRetainedSlice** hay **copy** theo đúng hợp đồng. Zero-copy hiệu quả chỉ khi **vòng đời reference count, quyền sở hữu, thread safety và backpressure** đều được kiểm soát.
+**Key takeaway:** **`slice()`** creates a view of a segment, **`duplicate()`** creates a full-region view, and both **share bytes while keeping independent cursors**. **`readSlice()`** also advances the source's `readerIndex`; **`copy()`** detaches memory entirely. Non-retained views cannot keep a parent alive independently; when passing across handlers, threads, or outbound beyond the callback, choose **`retainedSlice`/`retainedDuplicate`/`readRetainedSlice`** or **`copy()`** per contract. Zero-copy only works safely when **reference-count lifecycles, ownership, thread safety, and backpressure** are all under control.

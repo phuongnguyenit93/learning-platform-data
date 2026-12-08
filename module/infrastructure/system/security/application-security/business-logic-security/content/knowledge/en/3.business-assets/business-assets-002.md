@@ -1,72 +1,72 @@
-# Tồn kho và tài nguyên khan hiếm trong bảo mật logic nghiệp vụ
+# Inventory and Scarce Resources in Business Logic Security
 
-## 1. Vì sao đây là tài sản cần bảo vệ?
+## 1. Why Are These Assets That Must Be Protected?
 
-**Tồn kho và tài nguyên khan hiếm** là những nguồn lực có số lượng, công suất hoặc thời gian sử dụng hữu hạn mà hệ thống phân phối cho người dùng. Ngoài hàng hóa trong kho, chúng còn gồm ghế ngồi, phòng lưu trú, lịch hẹn, suất tham gia, lượt dùng ưu đãi hoặc hạn mức xử lý của một dịch vụ.
+**Inventory and scarce resources** are resources with finite quantity, capacity, or usage time that a system distributes to users. Beyond physical goods in a warehouse, they include seats, accommodation rooms, appointment slots, participation quotas, promotional redemptions, or the processing capacity of a service.
 
-Một lỗi logic nghiệp vụ có thể làm hệ thống:
+A business logic flaw can cause the system to:
 
-- Cam kết bán nhiều hơn số lượng có thể cung cấp.
-- Giao cùng một ghế hoặc một khoảng thời gian cho nhiều người.
-- Cho phép một bên giữ phần lớn nguồn lực mà không hoàn tất giao dịch.
-- Hoàn trả tài nguyên nhiều lần sau một lần hủy.
-- Để người dùng chiếm hoặc giải phóng phần tài nguyên của người khác.
-- Tiếp tục nhận tiền khi tài nguyên cần cung cấp đã được cấp cho người khác.
+- Commit to selling more than the available supply.
+- Assign the same seat or time slot to multiple people.
+- Allow one party to hold most of the resource without completing transactions.
+- Restore resources multiple times from a single cancellation.
+- Let a user claim or release another user's portion of a resource.
+- Continue accepting payment after the allocated resource has already been given to someone else.
 
-Tác hại không nhất thiết xuất hiện dưới dạng mất dữ liệu hoặc sập server. API vẫn trả lời nhanh nhưng khách hàng hợp lệ không còn mua được hàng vì toàn bộ nguồn hàng đang bị giữ chỗ. Đây là tổn hại đến **khả năng tiếp cận tài nguyên ở cấp nghiệp vụ**.
+The harm does not necessarily appear as data loss or a server crash. The API may still respond quickly while legitimate customers cannot purchase anything because the entire stock is held in reservations. This is damage to **resource availability at the business level**.
 
-OWASP nêu việc mua vét hàng có nhu cầu cao và chiếm các khung giờ đặt chỗ là những ví dụ lạm dụng luồng nghiệp vụ nhạy cảm. Xem [OWASP API6:2023 — Unrestricted Access to Sensitive Business Flows](https://api-security.owasp.org/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/).
+OWASP cites buying out high-demand inventory and hoarding booking slots as examples of abusing sensitive business flows. See [OWASP API6:2023 — Unrestricted Access to Sensitive Business Flows](https://api-security.owasp.org/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/).
 
-Bài học thuộc chương **Business Assets**, module **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**. Mục tiêu là nhận diện tài sản hữu hạn, viết bất biến bảo vệ và liên kết chúng với quyền theo đối tượng, state machine, transaction, idempotency và kiểm thử hành vi lạm dụng.
+This lesson belongs to the **Business Assets** chapter, module **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**. The objective is to identify finite assets, write protective invariants, and connect them with object-level authorization, state machines, transactions, idempotency, and abuse testing.
 
-## 2. Xác định chính xác tài nguyên đang phân phối
+## 2. Identifying the Exact Resource Being Distributed
 
-### 2.1. Không phải tài nguyên nào cũng chỉ cần một bộ đếm
+### 2.1. Not Every Resource Needs Only a Counter
 
-| Loại tài nguyên | Đơn vị khan hiếm | Điều phải bảo vệ |
-|---|---|---|
-| Hàng hóa đồng nhất | Số lượng theo SKU và kho | Tổng giữ chỗ và phân bổ không vượt nguồn hàng được phép dùng |
-| Ghế có định danh | Một ghế trong một sự kiện | Không có hai cam kết hiệu lực trên cùng ghế |
-| Phòng hoặc lịch hẹn | Tài nguyên trong khoảng thời gian | Không có các lượt đặt chồng lấn ngoài công suất |
-| Lượt ưu đãi | Một quyền lợi theo chiến dịch và chủ thể | Không cấp vượt tổng số lượt hoặc giới hạn từng chủ thể |
-| Hạn mức dịch vụ | Số đơn vị theo khách hàng và kỳ | Không tiêu thụ vượt quyền lợi được cấp |
-| Năng lực xử lý | Số tác vụ đang thực thi | Không cho một bên chiếm hết năng lực ngoài chính sách |
+| Resource Type | Scarcity Unit | What Must Be Protected |
+| --- | --- | --- |
+| Homogeneous goods | Quantity per SKU and warehouse | Total holds and allocations do not exceed usable supply |
+| Named seats | One seat in an event | No two active commitments on the same seat |
+| Rooms or appointments | Resource within a time interval | No overlapping bookings beyond capacity |
+| Promotional redemptions | One entitlement per campaign and subject | Do not grant beyond total redemptions or per-subject limit |
+| Service quota | Units per customer and period | Do not consume beyond granted entitlement |
+| Processing capacity | Number of executing tasks | Do not let one party monopolize capacity outside policy |
 
-Với SKU có nhiều sản phẩm tương đương, bộ đếm là mô hình tự nhiên. Với ghế cụ thể, chỉ biết “còn một ghế” chưa chứng minh ghế A12 chưa thuộc về người khác. Với lịch hẹn, hai cuộc hẹn có giờ bắt đầu khác nhau vẫn có thể chồng lấn.
+For a SKU with many interchangeable units, a counter is a natural model. For a specific seat, knowing “one seat remains” does not prove seat A12 does not already belong to someone else. For appointments, two bookings with different start times can still overlap.
 
-### 2.2. Những câu hỏi cần trả lời trước khi thiết kế
+### 2.2. Questions to Answer Before Designing
 
-- Tài nguyên thuộc tổ chức, kho, sự kiện hoặc kỳ hạn nào?
-- Tài nguyên có thể thay thế cho nhau hay có định danh riêng?
-- Khi nào người dùng chỉ bày tỏ ý định, khi nào được giữ chỗ và khi nào có cam kết cung cấp?
-- Thời hạn giữ chỗ là bao lâu, có được gia hạn và trong điều kiện nào?
-- Điều gì giải phóng tài nguyên: hủy, hết hạn, thất bại thanh toán hay quy trình khác?
-- Hệ thống có cho phép bán trước, chờ hàng hoặc overbooking theo chính sách hay không?
-- Có hạn mức theo người mua, tổ chức, chiến dịch hoặc toàn hệ thống không?
+- Which organization, warehouse, event, or period does the resource belong to?
+- Is the resource fungible or individually identifiable?
+- When is a user merely expressing intent, when is a hold placed, and when is supply committed?
+- How long is the reservation TTL, can it be extended, and under what conditions?
+- What releases the resource: cancellation, expiration, payment failure, or another workflow?
+- Does the system permit backorders, waitlists, or policy-based overbooking?
+- Are there limits per buyer, organization, campaign, or the whole system?
 
-Bài học dùng mô hình **không bán vượt tồn và không overbooking**. Nếu doanh nghiệp chủ động cho phép các hình thức đó, phải mô tả riêng hạn mức, nghĩa vụ và cách xử lý thiếu hụt; không thể dùng một bất biến không âm của ví dụ để thay thế chính sách thực tế.
+This lesson uses a **no-overselling and no-overbooking** model. If the business intentionally allows those practices, it must separately specify limits, obligations, and shortage handling; a non-negative invariant from an example cannot replace real policy.
 
-## 3. Mô hình tồn kho: hàng có, giữ chỗ và đã phân bổ
+## 3. Inventory Model: On-Hand, Held, and Allocated
 
-### 3.1. Phân biệt ba lượng
+### 3.1. Distinguishing Three Quantities
 
-Xét một SKU tại một kho thuộc một tổ chức:
+Consider one SKU at one warehouse belonging to one organization:
 
-- **`on_hand`**: số hàng đang có và được chấp nhận là có thể dùng để thực hiện cam kết, bao gồm hàng tự do, đang giữ chỗ và đã phân bổ nhưng chưa xuất.
-- **`held`**: phần đang được giữ tạm thời cho các reservation chưa kết thúc.
-- **`allocated`**: phần đã được phân bổ cho đơn được chấp nhận nhưng chưa xuất kho.
+- **`on_hand`**: stock currently present and accepted as usable to fulfill commitments, including free stock, reserved stock, and allocated-but-unshipped stock.
+- **`held`**: portion temporarily held for open reservations.
+- **`allocated`**: portion already allocated to accepted orders but not yet shipped out of the warehouse.
 
-Số có thể nhận giữ chỗ mới là:
+The quantity available for new reservations is:
 
 ```text
 available = on_hand - held - allocated
 ```
 
-Hàng hỏng, hàng cách ly hoặc hàng chưa qua kiểm tra không được mặc nhiên tính vào `on_hand` trong mô hình này. Hệ thống kho thực tế có thể có nhiều nhóm trạng thái hơn; điều quan trọng là định nghĩa rõ nhóm nào được phép bán.
+Damaged, quarantined, or uninspected stock must not be implicitly included in `on_hand` in this model. Real warehouse systems may have more status groups; what matters is clearly defining which group is eligible for sale.
 
-Không cộng thêm một lần “số đã thanh toán” vào công thức nếu các đơn đó đã được tính trong `allocated`. Các nhóm phải có ranh giới không chồng lấn.
+Do not subtract “paid quantity” a second time in the formula if those orders are already counted in `allocated`. Groups must have non-overlapping boundaries.
 
-### 3.2. Các bất biến cơ bản
+### 3.2. Basic Invariants
 
 ```text
 on_hand >= 0
@@ -74,106 +74,106 @@ held >= 0
 allocated >= 0
 held + allocated <= on_hand
 
-held = tổng số lượng của reservation đang chiếm phần giữ chỗ
-allocated = tổng số lượng phân bổ chưa xuất và chưa được giải phóng
+held = sum of quantities of reservations actively occupying holds
+allocated = sum of allocated quantities not yet shipped and not yet released
 ```
 
-Các đẳng thức tổng hợp cần được hiểu tại một trạng thái dữ liệu nhất quán. Đọc bộ đếm rồi đọc danh sách reservation ở thời điểm khác có thể tạo chênh lệch biểu kiến khi hệ thống đang hoạt động.
+Aggregate equalities must be evaluated at a consistent data snapshot. Reading the counter and then reading the reservation list at a different moment can create apparent discrepancies while the system is active.
 
-Bất biến không chỉ là “tồn kho không âm”. Nếu `held` tăng mà không có reservation để tìm và giải phóng về sau, hàng có thể bị kẹt dù mọi bộ đếm đều không âm.
+Invariants are not merely “inventory is non-negative”. If `held` increases without a corresponding reservation record to look up and release later, stock can become permanently stuck even though all counters remain non-negative.
 
-### 3.3. Ví dụ chuyển lượng
+### 3.3. Quantity Transition Example
 
-| Bước | `on_hand` | `held` | `allocated` | `available` |
-|---|---:|---:|---:|---:|
-| Ban đầu | 10 | 0 | 0 | 10 |
-| Giữ chỗ 3 sản phẩm | 10 | 3 | 0 | 7 |
-| Chấp nhận đơn, chuyển 3 sang phân bổ | 10 | 0 | 3 | 7 |
-| Một khách khác giữ thêm 2 | 10 | 2 | 3 | 5 |
-| Reservation 2 sản phẩm hết hạn và được giải phóng | 10 | 0 | 3 | 7 |
-| Xuất 3 sản phẩm đã phân bổ | 7 | 0 | 0 | 7 |
-| Nhận lại 1 sản phẩm, kiểm tra đạt và nhập lại nguồn bán | 8 | 0 | 0 | 8 |
+| Step | `on_hand` | `held` | `allocated` | `available` |
+| --- | ---: | ---: | ---: | ---: |
+| Initial | 10 | 0 | 0 | 10 |
+| Reserve 3 items | 10 | 3 | 0 | 7 |
+| Accept order, convert 3 to allocated | 10 | 0 | 3 | 7 |
+| Another customer reserves 2 | 10 | 2 | 3 | 5 |
+| 2-item reservation expires and releases | 10 | 0 | 3 | 7 |
+| Ship 3 allocated items | 7 | 0 | 0 | 7 |
+| Receive 1 returned item, passes inspection, restocked | 8 | 0 | 0 | 8 |
 
-Chuyển từ giữ chỗ sang phân bổ không làm giảm khả dụng lần thứ hai. Xuất hàng giảm cả `on_hand` và `allocated`, vì vậy cũng không làm số khả dụng của khách khác thay đổi.
+Converting from held to allocated does not reduce available quantity a second time. Shipping reduces both `on_hand` and `allocated`, so it does not change what is available to other customers.
 
-Hủy đơn đã phân bổ nhưng chưa xuất có thể giảm `allocated` theo chính sách; không tăng `on_hand` vì hàng chưa rời kho. Sau khi đã xuất, hoàn tiền và nhận hàng trả lại là hai nghiệp vụ khác nhau.
+Canceling an allocated-but-unshipped order can decrease `allocated` per policy; it does not increase `on_hand` because the goods never left the warehouse. After shipment, refunding and receiving returned goods are two separate operations.
 
-## 4. Các kiểu lạm dụng cần tính đến
+## 4. Abuse Patterns to Account For
 
-| Hành vi | Quy tắc có nguy cơ bị phá vỡ |
-|---|---|
-| Gửi nhiều yêu cầu đồng thời mua sản phẩm cuối cùng | Phân bổ không vượt nguồn hàng |
-| Dùng số lượng âm hoặc vượt miền giá trị | Không tạo thêm hàng bằng cách thao tác số lượng |
-| Lặp lại yêu cầu hủy hoặc thông điệp hết hạn | Mỗi reservation chỉ giải phóng một lần |
-| Sửa `reservationId`, `warehouseId` hoặc `tenantId` | Chỉ thao tác trong phạm vi được cấp |
-| Tạo nhiều reservation rồi không thanh toán | Không chiếm nguồn lực vượt chính sách |
-| Liên tục gia hạn reservation | Thời hạn giữ chỗ có giới hạn và căn cứ |
-| Gửi thanh toán sau khi reservation đã được cấp lại | Chỉ chấp nhận cam kết có tài nguyên hợp lệ |
-| Gọi API phân bổ trực tiếp, bỏ bước xác nhận cần thiết | Chỉ chuyển trạng thái đúng quy trình |
-| Hủy để tạo tồn rồi gửi lại xác nhận cũ | Reservation kết thúc không được hồi sinh tùy ý |
-| Đặt riêng từng SKU để vượt giới hạn toàn chiến dịch | Hạn mức phải được thực thi đúng phạm vi |
+| Behavior | Rule at Risk of Violation |
+| --- | --- |
+| Sending concurrent requests to buy the last item | Allocations do not exceed supply |
+| Using negative or out-of-range quantities | Do not manufacture stock by manipulating quantity |
+| Repeating cancellation requests or expiration messages | Each reservation is released only once |
+| Modifying `reservationId`, `warehouseId`, or `tenantId` | Operate only within granted scope |
+| Creating many reservations without paying | Do not hoard resources outside policy |
+| Continuously extending reservations | Hold duration has limits and justification |
+| Submitting payment after reservation was reassigned | Only accept commitments backed by valid resources |
+| Calling allocation API directly, skipping confirmation | Only transition states per valid workflow |
+| Canceling to free stock then replaying old confirmation | Terminated reservations must not be arbitrarily revived |
+| Ordering per SKU separately to bypass campaign limits | Limits must be enforced at the right scope |
 
-Người gọi có thể sử dụng tài khoản thật, request hợp lệ về định dạng và lượng truy cập không quá lớn. Chỉ một lần giải phóng trùng cũng có thể tạo ra tồn kho ảo.
+Callers may use real accounts, well-formed requests, and moderate traffic volume. Even a single duplicate release can create phantom inventory.
 
-Cũng có các tình huống vô ý có cùng biểu hiện: người dùng bấm hai lần, client retry sau timeout, hàng đợi gửi lại thông điệp hoặc webhook đến muộn. Cơ chế bảo vệ phải giữ quy tắc trong cả hai trường hợp.
+Unintentional scenarios produce the same symptoms: double-clicking by users, client retries after timeout, queue message redelivery, or late webhooks. Protective mechanisms must preserve the rules in both cases.
 
-## 5. Vòng đời reservation
+## 5. Reservation Lifecycle
 
-### 5.1. Mỗi reservation là một quyền giữ tài nguyên có phạm vi
+### 5.1. Every Reservation Is a Scoped Resource Hold
 
-Một reservation nên có tối thiểu:
+A reservation should contain at minimum:
 
-- ID ổn định, tổ chức và chủ thể được giữ chỗ.
-- Tài nguyên và số lượng được giữ.
-- Nghiệp vụ tạo ra nó, trạng thái và thời hạn.
-- Tham chiếu đơn hoặc allocation khi đã chuyển thành cam kết.
-- Dữ liệu phục vụ xử lý lặp và truy vết.
+- Stable ID, organization, and reserving subject.
+- Resource and held quantity.
+- Creating business operation, status, and expiration time.
+- Order or allocation reference once committed.
+- Data supporting idempotency and traceability.
 
-Không chỉ lưu một khóa cache với TTL rồi quên quan hệ giữa khóa đó và bộ đếm tồn kho.
+Do not merely store a cache key with a TTL and forget the relationship between that key and the inventory counters.
 
-### 5.2. Mô hình trạng thái đơn giản
+### 5.2. Simple State Model
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ACTIVE: Giữ tài nguyên thành công
-    ACTIVE --> COMMITTED: Chuyển giữ chỗ sang phân bổ
-    ACTIVE --> RELEASED: Hủy hợp lệ
-    ACTIVE --> EXPIRED: Hết hạn và giải phóng
+    [*] --> ACTIVE: Resource held successfully
+    ACTIVE --> COMMITTED: Convert hold to allocation
+    ACTIVE --> RELEASED: Valid cancellation
+    ACTIVE --> EXPIRED: Expired and released
     COMMITTED --> [*]
     RELEASED --> [*]
     EXPIRED --> [*]
 ```
 
-`COMMITTED` ở đây nghĩa là đã chuyển phần giữ chỗ thành allocation, không đồng nghĩa đã xuất hàng. Allocation hoặc đơn hàng có vòng đời riêng cho xuất, hủy và xử lý ngoại lệ.
+`COMMITTED` here means the hold has been converted into an allocation, not that the goods have shipped. Orders or allocations have their own lifecycle for shipping, cancellation, and exception handling.
 
-Một reservation chỉ được đi khỏi `ACTIVE` một lần. Các request lặp có thể trả trạng thái hiện tại hoặc kết quả cũ theo hợp đồng API, nhưng không được trừ hoặc cộng tài nguyên lần nữa.
+A reservation may leave `ACTIVE` only once. Repeated requests can return the current state or previous result per the API contract, but must not decrement or increment resources again.
 
-### 5.3. TTL không tự thực hiện nghiệp vụ giải phóng
+### 5.3. TTL Does Not Automatically Execute Business Release
 
-Đến `expires_at` chỉ xác định reservation không còn đủ điều kiện để được xác nhận theo chính sách thời hạn. Cơ sở dữ liệu không tự đồng bộ các bộ đếm chỉ vì thời gian đã trôi qua.
+Reaching `expires_at` only determines that a reservation is no longer eligible to be confirmed under the time-limit policy. The database does not automatically synchronize counters merely because time has passed.
 
-Nếu worker hết hạn chạy chậm, phần giữ chỗ có thể vẫn nằm trong `held` cho đến khi transaction giải phóng hoàn tất. Điều này giảm khả dụng tạm thời nhưng tránh cấp trùng.
+If the expiration worker runs behind, the held portion may remain in `held` until the release transaction completes. This temporarily reduces availability but prevents double allocation.
 
-Nếu muốn tính phần hết hạn là khả dụng ngay khi có request mới, request đó phải tham gia một cơ chế thu hồi và cập nhật nguyên tử. Không được trừ các reservation hết hạn khỏi phép tính hiển thị rồi coi số đó là quyền phân phối mà chưa xử lý trạng thái nguồn.
+If you want expired portions to count as immediately available upon a new request, that request must participate in an atomic reclaim-and-update mechanism. Do not subtract expired reservations in display calculations and treat that number as distributable entitlement without updating the source state.
 
-### 5.4. Xác nhận và hết hạn có thể cạnh tranh
+### 5.4. Confirmation and Expiration Can Contend
 
 ```text
-Luồng A: xác nhận reservation.
-Luồng B: đánh dấu reservation hết hạn và trả tài nguyên.
+Flow A: confirm the reservation.
+Flow B: mark reservation expired and return the resource.
 ```
 
-Cả hai phải tranh cùng quyền chuyển từ `ACTIVE`, bằng khóa hoặc cập nhật trạng thái có điều kiện. Luồng thắng mới được cập nhật bộ đếm tương ứng trong cùng transaction; luồng còn lại đọc lại kết quả và xử lý theo hợp đồng.
+Both must contend for the same transition out of `ACTIVE` via locking or conditional state updates. Only the winning flow updates the corresponding counters within the same transaction; the losing flow re-reads the outcome and handles it per contract.
 
-Thời điểm xét hết hạn phải được định nghĩa rõ: xét khi server nhận request, khi có quyền chuyển trạng thái hay theo một quy tắc khác. Dùng nguồn thời gian tin cậy và kiểm tra ở điểm quyết định tương ứng; không nhận `clientNow` để kéo dài quyền giữ chỗ.
+The expiration evaluation point must be clearly defined: evaluated when the server receives the request, when acquiring the state transition, or under another rule. Use a trusted time source and check at the corresponding decision point; never accept `clientNow` to prolong a hold.
 
-Trong mô hình của bài, hệ thống xét điều kiện thời hạn tại điểm giành quyền chuyển trạng thái. Một request đến sớm nhưng chờ khóa quá lâu có thể không còn đủ điều kiện khi được xử lý.
+In this lesson's model, the system evaluates the deadline at the point of winning the state transition. A request arriving early but waiting too long on a lock may no longer qualify when processed.
 
-## 6. Giữ chỗ nguyên tử ở nguồn dữ liệu có thẩm quyền
+## 6. Atomic Reservations at the Authoritative Data Source
 
-### 6.1. Vì sao đọc rồi ghi có thể sai?
+### 6.1. Why Read-Then-Write Can Fail
 
-Đoạn giả mã sau có khoảng trống cạnh tranh:
+The following pseudocode has a race window:
 
 ```java
 StockSnapshot stock = inventory.load(stockKey);
@@ -184,13 +184,13 @@ if (stock.available() >= quantity) {
 }
 ```
 
-Nếu còn một sản phẩm, hai transaction có thể cùng đọc thấy khả dụng bằng 1 và cùng tạo reservation. Một cách ghi đè còn có thể làm `held` chỉ bằng 1 dù có hai reservation, khiến kiểm tra bộ đếm không phát hiện ngay sai lệch.
+If one item remains, two transactions can both read `available == 1` and both create reservations. Overwriting writes can even leave `held` equal to 1 despite two reservations existing, preventing counter checks from immediately spotting the mismatch.
 
-Bọc đoạn trên trong transaction chưa đủ nếu cách đọc và mức cô lập không ngăn được sự xen kẽ đó. Cần đưa quyết định tranh tài nguyên vào cơ chế nguyên tử phù hợp.
+Wrapping the above in a transaction is insufficient if the read mode and isolation level do not prevent that interleaving. Resource contention decisions must be placed inside an appropriate atomic mechanism.
 
-### 6.2. Ví dụ bảng bộ đếm
+### 6.2. Counter Table Example
 
-Ví dụ sau dùng PostgreSQL và giả định mỗi dòng đại diện duy nhất một SKU tại một kho của một tổ chức:
+The following example uses PostgreSQL and assumes each row uniquely represents one SKU at one warehouse of one organization:
 
 ```sql
 CREATE TABLE inventory (
@@ -210,15 +210,15 @@ CREATE TABLE inventory (
 );
 ```
 
-Điều kiện cuối biểu diễn `held + allocated <= on_hand` mà không cần cộng hai bộ đếm lớn. Các trường số đều `NOT NULL`.
+The last condition expresses `held + allocated <= on_hand` without adding two large counters. Numeric fields are all `NOT NULL`.
 
-Ràng buộc trên chỉ bảo vệ những giá trị cùng dòng. Nó chưa chứng minh bộ đếm bằng tổng các bản ghi reservation và allocation. PostgreSQL cũng nêu rõ giới hạn của `CHECK` khi muốn ràng buộc dữ liệu ở các dòng khác. Xem [PostgreSQL 18: Constraints](https://www.postgresql.org/docs/18/ddl-constraints.html).
+These constraints only protect values within the same row. They do not prove that counters equal the sum of reservation and allocation records. PostgreSQL also notes the limitations of `CHECK` when constraining data across other rows. See [PostgreSQL 18: Constraints](https://www.postgresql.org/docs/18/ddl-constraints.html).
 
-Bảng reservation cần có ID duy nhất, liên kết đến đúng dòng inventory, chủ thể sở hữu, số lượng dương, trạng thái, thời hạn và định danh nghiệp vụ. Các ràng buộc tham chiếu và duy nhất phải phản ánh đúng phạm vi của mô hình.
+The reservation table needs a unique ID, link to the exact inventory row, owning subject, positive quantity, status, expiration, and business identifier. Foreign key and unique constraints must accurately reflect the model's scope.
 
-### 6.3. Cập nhật có điều kiện
+### 6.3. Conditional Update
 
-Có thể giành phần tồn kho bằng câu lệnh:
+Inventory can be claimed using the statement:
 
 ```sql
 UPDATE inventory
@@ -232,61 +232,61 @@ WHERE tenant_id = :tenantId
 RETURNING on_hand, held, allocated;
 ```
 
-Các ký hiệu `:name` là placeholder minh họa của tầng truy cập dữ liệu; cần bind bằng cơ chế của thư viện sử dụng, không nối chuỗi SQL.
+The `:name` tokens are illustrative placeholders for the data access layer; bind them using your library's parameterization mechanism rather than concatenating SQL strings.
 
-Backend phải:
+The backend must:
 
-1. Xác thực chủ thể và kiểm tra quyền trong phạm vi tài nguyên.
-2. Giành quyền xử lý idempotency của request trước khi thay đổi tồn.
-3. Kiểm tra hoặc cập nhật hạn mức tổng của chủ thể nếu có.
-4. Chạy cập nhật trên và yêu cầu đúng một dòng được trả về.
-5. Tạo reservation với số lượng, phạm vi và thời hạn do server chấp nhận.
-6. Lưu kết quả idempotency và sự kiện cần thiết.
-7. Commit các thay đổi cục bộ trong cùng transaction.
+1. Authenticate the subject and verify permissions within the resource scope.
+2. Claim idempotency processing rights for the request before mutating stock.
+3. Check or update the subject's total limit if applicable.
+4. Execute the update above and require exactly one row returned.
+5. Create the reservation with server-accepted quantity, scope, and expiration.
+6. Save the idempotency result and required events.
+7. Commit local changes in the same transaction.
 
-Nếu câu lệnh không trả dòng nào, không được tạo reservation thành công. Điều đó có thể do thiếu khả dụng hoặc không thỏa điều kiện; cách phản hồi phải phù hợp với chính sách quyền và hợp đồng API.
+If the statement returns no rows, a successful reservation must not be created. That may be due to insufficient availability or unmet conditions; the response must align with authorization policy and the API contract.
 
-Nếu bước tạo reservation hoặc lưu hạn mức thất bại, toàn bộ transaction phải rollback. Không được bắt lỗi xung đột, vẫn commit phần tăng `held`, rồi trả một reservation cũ như thể mọi thứ nhất quán.
+If creating the reservation or saving the limit fails, the entire transaction must roll back. Never catch a conflict error, commit the `held` increment anyway, and return an old reservation as if everything were consistent.
 
-Trong PostgreSQL ở mức Read Committed, một `UPDATE` gặp dòng đang được cập nhật có thể chờ và kiểm tra lại điều kiện trên phiên bản mới sau khi bên kia commit. Điều này hỗ trợ mẫu cập nhật có điều kiện trên cùng dòng. Xem [PostgreSQL 18: Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html).
+In PostgreSQL under Read Committed, an `UPDATE` encountering a row being updated by another transaction waits and re-evaluates the condition against the new version after the other commits. This supports the single-row conditional update pattern. See [PostgreSQL 18: Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html).
 
-Cơ chế này không tự bảo vệ mọi quy tắc trên nhiều dòng. Chẳng hạn, hai SKU đều được giữ đúng tồn nhưng tổng số sản phẩm mà một khách giữ vẫn có thể vượt giới hạn nếu bộ đếm khách không được điều phối.
+This mechanism does not automatically protect multi-row rules. For example, two SKUs may each reserve stock properly, yet the total quantity held by one customer could still exceed a limit if the customer counter is not coordinated.
 
-### 6.4. Tăng, chuyển và giải phóng phải cùng một mô hình
+### 6.4. Increments, Transfers, and Releases Must Share One Model
 
-| Nghiệp vụ | Biến đổi bộ đếm |
-|---|---|
-| Tạo reservation số lượng `q` | `held += q` |
-| Reservation bị hủy hoặc hết hạn | `held -= q` |
-| Chuyển reservation thành allocation | `held -= q; allocated += q` |
-| Hủy allocation chưa xuất | `allocated -= q` |
-| Xuất allocation | `allocated -= q; on_hand -= q` |
-| Nhập thêm hàng đạt điều kiện bán | `on_hand += q` |
+| Operation | Counter Mutation |
+| --- | --- |
+| Create reservation of quantity `q` | `held += q` |
+| Reservation canceled or expired | `held -= q` |
+| Convert reservation to allocation | `held -= q; allocated += q` |
+| Cancel unshipped allocation | `allocated -= q` |
+| Ship allocation | `allocated -= q; on_hand -= q` |
+| Restock sellable inventory | `on_hand += q` |
 
-Mỗi biến đổi phải đi cùng chuyển trạng thái hoặc bản ghi nghiệp vụ tương ứng trong cùng transaction cục bộ. Không cho client chọn tùy ý loại điều chỉnh và số lượng rồi áp dụng trực tiếp vào các bộ đếm.
+Every mutation must accompany the corresponding state transition or business record in the same local transaction. Do not let clients arbitrarily choose adjustment types and quantities to apply directly to counters.
 
-Ví dụ worker hết hạn cần:
+For example, an expiration worker must:
 
-- Giành quyền chuyển reservation đang `ACTIVE` và thực sự hết hạn.
-- Lấy số lượng từ reservation đã được bảo vệ, không từ message do client cung cấp.
-- Giảm `held` của đúng tài nguyên và đánh dấu `EXPIRED` trong cùng transaction.
-- Nếu reservation đã kết thúc, không giảm `held` lần nữa.
+- Claim the transition of a reservation that is `ACTIVE` and genuinely expired.
+- Take the quantity from the protected reservation, not from a client-supplied message.
+- Decrement `held` on the exact resource and mark `EXPIRED` in the same transaction.
+- If the reservation is already terminated, do not decrement `held` again.
 
-Nếu một điều chỉnh tồn thực tế sẽ làm `on_hand` thấp hơn lượng đã giữ và phân bổ, mô hình không được âm thầm bỏ qua ràng buộc. Cần chuyển sang quy trình thiếu hụt, kiểm kê và xử lý cam kết theo thẩm quyền.
+If a physical inventory adjustment would drop `on_hand` below held and allocated quantities, the model must not silently ignore the constraint. It must route to a shortage, cycle-count, and authorized commitment-handling workflow.
 
-### 6.5. Nhiều tài nguyên trong một giao dịch
+### 6.5. Multiple Resources in One Transaction
 
-Đơn có nhiều SKU hoặc combo cần quy định rõ: giữ toàn bộ hoặc chấp nhận giữ một phần. Với chính sách giữ toàn bộ, thất bại ở một SKU phải rollback phần giữ của các SKU khác trong transaction phù hợp.
+Orders with multiple SKUs or bundles must specify clearly: all-or-nothing reservation or partial reservation. Under an all-or-nothing policy, failure on one SKU must roll back holds on the other SKUs within the appropriate transaction.
 
-Khi khóa nhiều dòng, cần thứ tự khóa thống nhất để giảm deadlock. Các đường xác nhận, giải phóng, cập nhật hạn mức và điều chỉnh phải tuân theo thiết kế điều phối chung.
+When locking multiple rows, use a consistent lock ordering to reduce deadlocks. Confirmation, release, limit update, and adjustment paths must follow a shared coordination design.
 
-Nếu dùng Serializable hoặc gặp lỗi deadlock, chiến lược retry phải xét toàn bộ transaction và idempotency; không chỉ lặp lại tùy ý câu lệnh cuối cùng. Tài liệu về khóa và deadlock có tại [PostgreSQL 18: Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html).
+If using Serializable or encountering deadlocks, the retry strategy must encompass the entire transaction and idempotency; do not arbitrarily replay only the last statement. Documentation on locks and deadlocks is at [PostgreSQL 18: Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html).
 
-Trong hệ thống nhiều database hoặc nhiều nhà cung cấp, transaction cục bộ không bao trùm mọi tác dụng phụ. Khi đó cần reservation có vòng đời, điều phối và xử lý bù; không giả định có một commit nguyên tử toàn hệ thống.
+In multi-database or multi-provider systems, local transactions do not cover all side effects. You then need stateful reservations, orchestration, and compensation; do not assume a system-wide atomic commit.
 
-## 7. Kiểm tra đầu vào và quyền trong ứng dụng Java
+## 7. Input Validation and Authorization in Java Applications
 
-Một DTO nên thể hiện ý định của người gọi, thay vì cho phép người gọi điều khiển các bộ đếm nội bộ:
+A DTO should express the caller's intent rather than letting the caller control internal counters:
 
 ```java
 import java.util.Objects;
@@ -309,277 +309,277 @@ public record ReserveStockRequest(
 }
 ```
 
-Đây chỉ là kiểm tra cấu trúc tối thiểu, chưa phải một hàm giữ chỗ an toàn. Tầng use case còn phải kiểm tra giới hạn từng reservation, hạn mức tổng, quyền trên kho/SKU, trạng thái bán và khả dụng tại điểm ghi nguyên tử.
+This is only minimal structural validation, not a complete secure reservation function. The use-case layer must still verify per-reservation limits, total quotas, permissions on warehouse/SKU, sellable status, and availability at the atomic write point.
 
-Các trường không nên do client tự quyết gồm:
+Fields that must not be decided by the client include:
 
-- Chủ sở hữu reservation và phạm vi tổ chức được cấp.
-- `held`, `allocated`, `available` hoặc số tồn sau thao tác.
-- Trạng thái `COMMITTED` hoặc bằng chứng đã thanh toán.
-- Thời hạn tối đa và quyền gia hạn.
-- Giá có thẩm quyền hoặc điều kiện ưu đãi nếu cần kiểm tra trước khi phân bổ.
+- Reservation owner and granted organization scope.
+- `held`, `allocated`, `available`, or post-operation stock counts.
+- `COMMITTED` status or proof of payment.
+- Maximum duration and extension eligibility.
+- Authoritative pricing or promotional conditions if required before allocation.
 
-`warehouseId` và `skuId` hợp lệ về kiểu chưa chứng minh người gọi được sử dụng chúng. Với API đọc, hủy, gia hạn và xác nhận reservation, backend cũng phải kiểm tra chủ sở hữu hoặc quyền được ủy quyền trên đúng đối tượng.
+Type-valid `warehouseId` and `skuId` do not prove the caller is authorized to use them. On reservation read, cancel, extend, and confirm APIs, the backend must also check ownership or delegated authority on the exact object.
 
-Người có quyền quản trị không nên mặc nhiên được điều chỉnh mọi tổ chức. Nghiệp vụ sửa tồn, chuyển kho hoặc ghi nhận hàng hỏng cần quyền phù hợp, lý do và dấu vết về thay đổi.
+Administrative users should not implicitly be allowed to adjust any organization. Inventory edits, warehouse transfers, or damaged-goods write-offs require appropriate permissions, reasons, and change audit trails.
 
-## 8. Idempotency: không nhân đôi giữ chỗ hoặc hoàn trả
+## 8. Idempotency: Do Not Duplicate Holds or Releases
 
-### 8.1. Phân biệt ba định danh
+### 8.1. Distinguish Three Identifiers
 
-| Định danh | Vai trò |
-|---|---|
-| `reservationId` | Đối tượng giữ chỗ đã được tạo |
-| `operationId` hoặc khóa idempotency trong phạm vi quy định | Nhận diện cùng một thao tác logic qua các lần retry |
-| `requestId` | Nhận diện từng lần gọi kỹ thuật |
+| Identifier | Role |
+| --- | --- |
+| `reservationId` | The created reservation object |
+| `operationId` or scoped idempotency key | Identifies the same logical operation across retries |
+| `requestId` | Identifies each technical invocation |
 
-Một request tạo reservation có thể thành công nhưng response bị mất. Lần thử lại phải truy xuất hoặc tiếp tục cùng nghiệp vụ, thay vì giữ thêm hàng.
+A reservation creation request may succeed while the response is lost. Retries must retrieve or continue the same business operation rather than holding additional inventory.
 
-Bản ghi idempotency cần gắn khóa với phạm vi như tổ chức, chủ thể, hành động và nội dung đã chuẩn hóa. Hai request đồng thời phải tranh quyền xử lý một cách nguyên tử; cùng khóa nhưng đổi SKU hoặc số lượng phải được phát hiện là xung đột.
+Idempotency records must bind the key to scope such as organization, subject, action, and normalized payload. Concurrent requests must contend atomically for processing rights; same key with a different SKU or quantity must be detected as a conflict.
 
-Lưu kết quả trả về cũng không bỏ qua phân quyền: người khác không được đọc reservation bằng cách dùng lại một khóa đoán được.
+Returning stored responses must not bypass authorization: another user must not be able to read a reservation by reusing a guessable key.
 
-### 8.2. Chống lặp phải bao phủ cả đầu vào lẫn chuyển trạng thái
+### 8.2. Deduplication Must Cover Both Inputs and State Transitions
 
-Idempotency của API tạo reservation không tự ngăn việc hai job cùng giải phóng một reservation. Phía xử lý hủy, hết hạn, xác nhận và xuất kho cũng cần định danh sự kiện hoặc điều kiện trạng thái phù hợp.
+Idempotency on the reservation creation API does not automatically prevent two jobs from releasing the same reservation. Cancellation, expiration, confirmation, and shipment handlers also need appropriate event identifiers or state conditions.
 
-Ngược lại, khóa idempotency mới không biến cùng một allocation thành quyền xuất hàng mới. Các ràng buộc theo đối tượng nghiệp vụ vẫn phải chặn xuất hoặc hoàn trả ngoài chính sách.
+Conversely, a new idempotency key must not turn the same allocation into a new shipment entitlement. Business-object constraints must still block shipments or refunds outside policy.
 
-Sau khi hết thời gian lưu khóa request, các ràng buộc dài hạn như một reservation chỉ chuyển sang allocation một lần vẫn phải còn hiệu lực.
+After temporary request-key retention expires, long-lived constraints—such as a reservation converting to an allocation only once—must remain enforced.
 
-## 9. Thanh toán, hết hạn và sự kiện đến muộn
+## 9. Payment, Expiration, and Late Events
 
-### 9.1. Không giữ khóa database trong suốt cuộc gọi mạng
+### 9.1. Do Not Hold Database Locks Across Network Calls
 
-Một transaction chờ cổng thanh toán có thể giữ khóa tồn kho lâu và cản trở các giao dịch khác. Thiết kế thường cần một reservation bền vững cùng trạng thái đơn, rồi tương tác bên ngoài theo quy trình riêng.
+A transaction waiting on a payment gateway can hold inventory locks for a long time and block other transactions. Designs usually require a durable reservation alongside order status, then interact externally via a separate workflow.
 
-Trước khi gọi thanh toán, cần lưu ý định thực thi và định danh ổn định. Khi nhận kết quả, đối chiếu đúng đơn, reservation, số lượng, số tiền, tiền tệ và loại kết quả mà hệ thống chấp nhận.
+Before calling payment, persist the execution intent and a stable identifier. Upon receiving the outcome, match the exact order, reservation, quantity, amount, currency, and accepted result type.
 
-Số lượng được tính tiền phải khớp với nội dung đơn được chấp thuận. Không để người gọi thanh toán cho một sản phẩm rồi xác nhận allocation cho nhiều sản phẩm hơn.
+The charged quantity must match the approved order contents. Never let a caller pay for one item and confirm allocation for more items.
 
-### 9.2. Quy định rõ giai đoạn đang thanh toán
+### 9.2. Define the Payment-Pending Phase Clearly
 
-Nếu bắt đầu thanh toán khi reservation gần hết hạn, cần một chính sách rõ ràng:
+If payment begins when a reservation is close to expiring, a clear policy is needed:
 
-- Có cho bắt đầu giao dịch mới trong khoảng thời gian đó không?
-- Có gia hạn giữ chỗ cho giai đoạn thanh toán hay không, và tối đa bao lâu?
-- Trạng thái nào vẫn được tính là chiếm tài nguyên?
-- Khi kết quả chưa rõ, ai đối soát và khi nào được cấp lại tài nguyên?
-- Nếu đã thu tiền nhưng không thể cấp tài nguyên, quy trình xử lý bù là gì?
+- Is a new transaction allowed to start within that window?
+- Is the hold extended for the payment phase, and for how long at most?
+- Which statuses still count as occupying the resource?
+- When the outcome is unknown, who reconciles and when can the resource be reassigned?
+- If payment was collected but the resource cannot be provided, what is the compensation workflow?
 
-Nếu thêm trạng thái như `PAYMENT_PENDING` vào reservation, nó vẫn phải được tính vào lượng giữ khi còn quyền chiếm tài nguyên. Không đổi tên trạng thái rồi vô tình loại nó khỏi phép tổng `held`.
+If you add a status like `PAYMENT_PENDING` to a reservation, it must still be included in the held quantity while it holds a claim on the resource. Do not rename the status and accidentally exclude it from the `held` sum.
 
-Không nên cho client tự gia hạn vô hạn bằng cách liên tục báo “đang thanh toán”. Backend cần căn cứ, giới hạn và cơ chế làm rõ kết quả.
+Do not let the client extend indefinitely by repeatedly reporting “payment in progress”. The backend needs justification, limits, and outcome resolution mechanisms.
 
-### 9.3. Ví dụ sự kiện thanh toán đến muộn
-
-```text
-1. Reservation của A hết hạn và được giải phóng hợp lệ.
-2. Phần hàng đó được phân bổ cho B.
-3. Hệ thống nhận thông báo thu tiền thành công cho A.
-```
-
-Không thể hồi sinh reservation cũ rồi lấy hàng đã cam kết cho B. Cần một nhánh ngoại lệ: thử cấp lại bằng một quyết định mới nếu còn tài nguyên và chính sách cho phép, hoặc hủy/hoàn giao dịch theo quy trình.
-
-Một webhook hợp lệ về chữ ký không làm mất hiệu lực bất biến tồn kho. Chữ ký xác minh nguồn thông báo; quyền phân bổ tài nguyên vẫn do state machine và dữ liệu hiện tại quyết định.
-
-## 10. Bảo vệ các tài nguyên khan hiếm khác
-
-### 10.1. Ghế hoặc tài nguyên có định danh riêng
-
-Với ghế A12 của sự kiện E, có thể dùng một dòng trạng thái hiện tại cho cặp `eventId, seatId`. Việc chuyển `FREE` sang `HELD` phải kiểm tra điều kiện ngay ở thao tác ghi.
-
-Lịch sử có thể có nhiều reservation cho cùng ghế qua thời gian, nên đặt unique trên toàn bộ lịch sử theo ghế sẽ ngăn cả các lần đặt hợp lệ về sau. Cần ràng buộc quyền chiếm **hiện tại**, bằng mô hình dòng trạng thái hoặc ràng buộc phù hợp với các trạng thái còn hiệu lực.
-
-Worker giải phóng phải kiểm tra cả ID reservation đang nắm ghế:
+### 9.3. Late Payment Event Example
 
 ```text
-Chỉ giải phóng nếu:
-- ghế đang HELD;
-- currentReservationId khớp reservation mà worker xử lý;
-- reservation đó thực sự được phép kết thúc.
+1. Reservation for A expires and is validly released.
+2. That stock is allocated to B.
+3. The system receives a successful payment notification for A.
 ```
 
-Nếu chỉ kiểm tra “ghế đang HELD”, một thông điệp hết hạn cũ có thể giải phóng ghế vừa được giữ lại bởi người khác. Đây là lý do ID của lần chiếm tài nguyên quan trọng bên cạnh ID của chính tài nguyên.
+You cannot revive the old reservation and take away stock already committed to B. An exception branch is required: attempt a new allocation decision if stock and policy allow, or cancel/refund the transaction per workflow.
 
-### 10.2. Lịch hẹn hoặc tài nguyên theo khoảng thời gian
+A webhook with a valid signature does not override inventory invariants. The signature verifies the notification origin; resource allocation rights remain governed by the state machine and current data.
 
-Với một phòng họp, các lượt 09:00–10:00 và 09:30–10:30 chồng lấn dù giờ bắt đầu khác nhau. `UNIQUE(room_id, start_time)` không bảo vệ đủ quy tắc.
+## 10. Protecting Other Scarce Resources
 
-Cần xác định:
+### 10.1. Seats or Individually Identifiable Resources
 
-- Khoảng thời gian có bao gồm điểm kết thúc hay không.
-- Thời gian đệm trước/sau giữa hai lượt.
-- Múi giờ nghiệp vụ và cách xử lý thời điểm nhập vào.
-- Công suất là một hay nhiều lượt đồng thời.
-- Trạng thái nào còn chiếm lịch.
+For seat A12 of event E, a current-state row can be used for the pair `(eventId, seatId)`. Transitioning `FREE` to `HELD` must check the condition directly at the write operation.
 
-Sau đó mới chọn ràng buộc chống chồng lấn, khóa hoặc mô hình các ô công suất phù hợp. Kiểm tra xung đột bằng một truy vấn rồi insert độc lập vẫn có nguy cơ cạnh tranh.
+History may contain many reservations for the same seat over time, so placing a unique constraint across all historical records per seat would block valid future bookings. You must constrain **current** occupancy via a state-row model or constraints scoped to active states.
 
-### 10.3. Lượt ưu đãi và hạn mức
+A release worker must also check the reservation ID currently holding the seat:
 
-Một chương trình có 1.000 lượt ưu đãi cần bảo vệ cả giới hạn toàn chiến dịch và giới hạn theo chủ thể. Việc cập nhật bộ đếm toàn chiến dịch đúng chưa chặn cùng một người dùng nhận nhiều lượt bằng request song song.
+```text
+Release only if:
+- seat is HELD;
+- currentReservationId matches the reservation the worker is processing;
+- that reservation is genuinely eligible to terminate.
+```
 
-Nếu hạn mức theo ngày hoặc kỳ, khóa dữ liệu cần gắn với kỳ được xác định bởi chính sách. Không để client tự khai kỳ hoặc đồng hồ để chuyển tiêu thụ sang một kỳ có lợi hơn.
+If you only check “seat is HELD”, a stale expiration message can release a seat that was just reserved by someone else. This is why the hold instance ID matters alongside the resource ID itself.
 
-Khi hủy giao dịch, phải có quy định ưu đãi có được trả lại hay không. Hoàn tiền không mặc nhiên làm một quyền lợi đã dùng trở thành chưa dùng.
+### 10.2. Appointments or Time-Interval Resources
 
-### 10.4. Nguồn lực dùng chung giữa nhiều phạm vi
+For a meeting room, slots 09:00–10:00 and 09:30–10:30 overlap despite different start times. `UNIQUE(room_id, start_time)` does not sufficiently enforce the rule.
 
-Nếu hai tổ chức thực sự dùng chung một nguồn hàng, không được tạo hai bộ đếm độc lập đều tuyên bố sở hữu toàn bộ số lượng đó. Cần một cơ chế phân phối chung hoặc chia hạn ngạch mà tổng không vượt nguồn lực toàn cục.
+You must define:
 
-Ngược lại, nếu hàng của mỗi tổ chức tách biệt, khóa dữ liệu phải chứa phạm vi tổ chức để không lấy hàng của bên khác. Mô hình quyền và mô hình nguồn lực cần phản ánh cùng một thực tế.
+- Whether intervals are inclusive or exclusive of endpoints.
+- Pre/post buffer times between consecutive slots.
+- Business time zone and handling of input timestamps.
+- Whether capacity is one or multiple concurrent slots.
+- Which statuses still occupy the schedule.
 
-## 11. Chống chiếm giữ và phân phối ngoài chính sách
+Only then should you select appropriate anti-overlap constraints, locks, or capacity-slot models. Checking conflicts with a query followed by an independent insert still carries race risks.
 
-### 11.1. Đúng số lượng chưa chắc đã chống lạm dụng
+### 10.3. Promotional Redemptions and Quotas
 
-Hệ thống có thể không bán vượt tồn nhưng vẫn cho một tài khoản giữ toàn bộ hàng rồi bỏ đó. Lúc này bất biến số lượng còn đúng, nhưng chính sách tiếp cận tài nguyên bị thất bại.
+A campaign with 1,000 redemptions must protect both the campaign-wide limit and per-subject limits. Updating the campaign-wide counter correctly does not stop the same user from claiming multiple redemptions via parallel requests.
 
-Cần định nghĩa giới hạn theo nghiệp vụ, chẳng hạn:
+If limits are daily or periodic, the data key must bind to the policy-defined period. Never let the client declare the period or clock to shift consumption into a more favorable period.
 
-- Số lượng tối đa trong một reservation.
-- Tổng số lượng đang giữ của một chủ thể trong một chiến dịch.
-- Số reservation đang hoạt động.
-- Tổng thời gian được giữ, số lần và điều kiện gia hạn.
-- Số lượt mua đã hoàn thành trong kỳ.
-- Điều kiện được tham gia đợt phân phối.
+When canceling a transaction, define whether the promotion is returned. A refund does not automatically render a used benefit unused.
 
-Các giới hạn tổng phải được kiểm tra nguyên tử ở đúng phạm vi. Hai request giữ hai SKU khác nhau vẫn có thể cùng vượt giới hạn người mua nếu mỗi request chỉ nhìn một snapshot cũ của tổng.
+### 10.4. Resources Shared Across Multiple Scopes
 
-### 11.2. Rate limit là một phần của cơ chế
+If two organizations genuinely share one inventory pool, do not create two independent counters each claiming full ownership of that total quantity. A shared distribution mechanism or quota split whose sum does not exceed the global pool is required.
 
-Rate limit giảm tốc độ tạo yêu cầu, nhưng không giới hạn trực tiếp lượng tài nguyên đang bị chiếm. Một request giữ 1.000 sản phẩm có thể gây tác hại hơn hàng trăm request xem hàng.
+Conversely, if each organization's inventory is separate, data keys must include the organization scope so stock is not drawn from another party. The authorization model and resource model must reflect the same reality.
 
-Nên phân biệt:
+## 11. Preventing Hoarding and Off-Policy Distribution
 
-| Kiểm soát | Đại lượng được giới hạn |
-|---|---|
-| Rate limit | Số request trong một khoảng thời gian |
-| Hạn mức giữ chỗ | Số lượng hoặc số reservation còn chiếm tài nguyên |
-| TTL và giới hạn gia hạn | Thời gian một quyền giữ được tồn tại |
-| Giới hạn mua | Số lượng đã cam kết hoặc đã mua theo định nghĩa |
-| Hàng đợi phân phối | Trình tự được phép tham gia quyết định cấp tài nguyên |
+### 11.1. Correct Quantity Does Not Guarantee Abuse Prevention
 
-Hàng đợi chỉ có tác dụng nếu backend kiểm tra quyền vào luồng cấp tài nguyên, thay vì chỉ hiển thị một trang chờ. Token hàng đợi cần gắn với phạm vi, chủ thể, thời hạn và quy tắc sử dụng, đồng thời không thay thế kiểm tra tồn tại thời điểm phân bổ.
+A system might never oversell stock yet still let one account reserve all items and abandon them. In that case the quantity invariant still holds, while the resource access policy fails.
 
-IP hoặc thiết bị có thể là tín hiệu hỗ trợ nhưng không đồng nghĩa một người: nhiều khách hợp lệ có thể dùng chung mạng và một người có thể dùng nhiều mạng. Nếu chính sách giới hạn theo người thực, phải xác định bằng chứng danh tính và cách xử lý nhiều tài khoản phù hợp.
+Business limits must be defined, such as:
 
-### 11.3. Gia hạn và hủy cũng là bề mặt lạm dụng
+- Maximum quantity per reservation.
+- Total quantity currently held by a subject in a campaign.
+- Number of active reservations.
+- Total hold duration, number of extensions, and extension conditions.
+- Completed purchases within a period.
+- Eligibility criteria to join a distribution drop.
 
-Cho phép gia hạn không giới hạn có thể khiến TTL mất tác dụng. Cần giới hạn tổng thời gian giữ từ lúc tạo, kiểm tra trạng thái và căn cứ gia hạn, thay vì đặt lại thời hạn mỗi khi client gửi heartbeat.
+Aggregate limits must be checked atomically at the proper scope. Two requests reserving two different SKUs can still jointly exceed a buyer's limit if each request reads only a stale snapshot of the total.
 
-Hủy hàng loạt sát thời điểm phân phối hoặc liên tục giữ rồi nhả cũng có thể tác động đến cơ hội mua và vận hành. Chính sách phát hiện cần quan sát chuỗi hành vi, tỷ lệ hoàn tất và tác động tài nguyên, không chỉ từng request.
+### 11.2. Rate Limiting Is Only Part of the Defense
 
-Các giới hạn phải được mô tả rõ và áp dụng nhất quán trên API chính, API cũ, chức năng quản trị và job. Không để một đường nội bộ trở thành cách bỏ qua hạn mức.
+Rate limiting slows down request creation, but does not directly cap the amount of resources occupied. One request holding 1,000 items can cause more harm than hundreds of browse requests.
 
-## 12. Cache, thông điệp và đối soát
+Distinguish between:
 
-### 12.1. Phân biệt số hiển thị với quyết định cấp tài nguyên
+| Control | Constrained Quantity |
+| --- | --- |
+| Rate limit | Number of requests over a time window |
+| Hold quota | Quantity or number of reservations occupying resources |
+| TTL and extension limit | Duration a hold can remain alive |
+| Purchase limit | Committed or purchased quantity per definition |
+| Distribution queue | Sequence permitted to enter resource allocation decisions |
 
-Nếu database là nguồn phân phối có thẩm quyền, cache hoặc read replica có thể phục vụ thông tin “còn hàng” để hiển thị. Giá trị đó có thể trễ và không phải cam kết giữ chỗ.
+A queue works only if the backend enforces entry into the allocation flow, rather than merely displaying a waiting page. Queue tokens must bind to scope, subject, expiration, and usage rules, and do not replace stock checks at allocation time.
 
-Điểm ghi có thẩm quyền vẫn phải kiểm tra khả dụng nguyên tử. Giao diện cần phản ánh khả năng số lượng thay đổi trước khi đặt thành công.
+IP addresses or devices can serve as supporting signals, not equivalents for a unique person: many legitimate customers share networks, and one person can use multiple networks. If policy limits per real person, define appropriate identity evidence and multi-account handling.
 
-Một hệ thống có thể chọn nguồn phân phối khác database, nhưng khi đó phải thiết kế rõ tính nguyên tử, độ bền, phục hồi sau sự cố và cách đồng bộ. Không thể dùng bộ đếm ở hai nơi như hai nguồn có quyền quyết định độc lập.
+### 11.3. Extensions and Cancellations Are Also Abuse Surfaces
 
-### 12.2. Không coi khóa ứng dụng là bằng chứng duy nhất
+Allowing unlimited extensions renders TTLs ineffective. Bound total hold time from creation, check status, and validate extension grounds instead of resetting the deadline whenever the client sends a heartbeat.
 
-`synchronized` trong một JVM không điều phối các instance khác. Một worker cũ cũng có thể tiếp tục làm việc sau khi lease hoặc khóa phân tán của nó đã hết hạn.
+Mass cancellations right before distribution or repeated hold-and-release cycling can also impact purchase availability and operations. Detection policies must observe behavior sequences, completion rates, and resource impact—not just individual requests.
 
-Nếu chọn cơ chế lease phân tán, nơi ghi cần có cách từ chối thao tác cũ, chẳng hạn kiểm tra phiên bản sở hữu hoặc fencing token theo thiết kế. Việc khóa tự hết TTL không tự dừng được tiến trình cũ.
+Limits must be clearly specified and consistently enforced across primary APIs, legacy APIs, admin functions, and background jobs. Never let an internal path become a bypass around limits.
 
-Trong mô hình reservation, điều kiện trạng thái và định danh lần giữ chỗ tại nguồn dữ liệu là hàng rào quan trọng trước các thao tác đến muộn.
+## 12. Caches, Messaging, and Reconciliation
 
-### 12.3. Thông điệp có thể lặp hoặc sai thứ tự
+### 12.1. Distinguish Displayed Counts from Allocation Decisions
 
-Một sự kiện `ReservationExpired` có thể được giao lại sau khi reservation đã kết thúc. Một sự kiện thanh toán có thể đến sau thông điệp hủy.
+If the database is the authoritative allocation source, caches or read replicas may serve “in stock” information for display. That value may lag and is not a reservation commitment.
 
-Consumer cần kiểm tra định danh sự kiện, phiên bản hoặc trạng thái hiện tại và điều kiện chuyển tiếp. Không thực hiện phép cộng/trừ tồn chỉ dựa trên tên message.
+The authoritative write point must still check availability atomically. The UI should reflect the possibility that quantities change before a successful order.
 
-Outbox giúp liên kết thay đổi dữ liệu cục bộ với ý định phát sự kiện. Nó không tự bảo đảm consumer chỉ nhận một lần; phía nhận vẫn phải xử lý lặp an toàn.
+A system may choose an authoritative allocation source other than a relational database, but then atomicity, durability, crash recovery, and synchronization must be explicitly designed. You cannot use counters in two places as two independent authorities.
 
-### 12.4. Đối soát phát hiện chênh lệch, không thay thế hàng rào nguyên tử
+### 12.2. Do Not Rely Solely on Application-Level Locks
 
-Nên quan sát và đối chiếu:
+`synchronized` inside one JVM does not coordinate other instances. An old worker may also continue running after its distributed lease or lock has expired.
 
-- `held` với tổng reservation còn chiếm hàng.
-- `allocated` với tổng allocation chưa xuất và chưa hủy.
-- Số vật lý được chấp nhận bán với sổ tồn và các nghiệp vụ nhập/xuất.
-- Reservation quá hạn chưa được xử lý và thời gian chờ giải phóng.
-- Khoản thu đã xác nhận nhưng thiếu allocation.
-- Allocation có hiệu lực nhưng chưa có căn cứ chấp thuận cần thiết.
-- Sự kiện lặp, xung đột trạng thái và điều chỉnh thủ công.
+If a distributed lease mechanism is chosen, the write target must have a way to reject stale operations, such as checking ownership version or fencing tokens by design. A lock's TTL expiring does not automatically halt the old process.
 
-Đối soát phải dùng một điểm nhìn nhất quán hoặc cơ chế xét độ trễ. Khi phát hiện lệch, cần xác định nguồn và quy trình sửa; không tự đặt lại bộ đếm từ một truy vấn có thể đang đọc dữ liệu lệch thời điểm.
+In the reservation model, state conditions and hold instance IDs at the data source act as critical barriers against late operations.
 
-Dấu vết nên chứa ID nghiệp vụ, reservation, tài nguyên, chủ thể, số lượng và chuyển trạng thái, với dữ liệu nhạy cảm được giới hạn. Các chỉ số tổng hợp giúp phát hiện chiếm giữ bất thường mà không cần ghi toàn bộ request.
+### 12.3. Messages Can Be Duplicated or Out of Order
 
-## 13. Kiểm thử các bất biến tài nguyên
+A `ReservationExpired` event can be redelivered after the reservation has already ended. A payment event can arrive after a cancellation message.
 
-### 13.1. Ma trận khởi đầu
+Consumers must verify event identifiers, versions or current states, and transition conditions. Do not increment or decrement inventory based solely on a message name.
 
-| Tình huống | Kết quả nghiệp vụ mong đợi |
-|---|---|
-| Giữ đúng lượng khả dụng, trong quyền và hạn mức | Có reservation và bộ đếm tương ứng sau commit |
-| Số lượng 0, âm hoặc vượt giới hạn | Không tạo reservation và không thay bộ đếm |
-| Hai yêu cầu tranh sản phẩm cuối cùng | Chỉ một yêu cầu được giữ thành công |
-| Hai yêu cầu cùng khóa và nội dung | Cùng nghiệp vụ, không giữ thêm lần nữa |
-| Cùng khóa nhưng đổi số lượng hoặc SKU | Bị phát hiện xung đột |
-| Hai khóa mới nhưng vượt tổng hạn mức khách | Hạn mức tổng vẫn được giữ |
-| Tạo reservation thất bại sau khi tăng `held` | Transaction rollback phần tăng |
-| Gửi hủy hai lần | Tài nguyên chỉ được trả một lần |
-| Worker hết hạn xử lý cùng reservation hai lần | Chỉ một lần chuyển trạng thái và giải phóng |
-| Xác nhận cạnh tranh với hết hạn | Chỉ một nhánh thắng, không vừa phân bổ vừa trả hàng |
-| Worker hết hạn chạy chậm | Không cấp trùng; độ trễ khả dụng được theo dõi |
-| Thay ID sang reservation người khác | Không xem hoặc thay đổi ngoài phạm vi quyền |
-| Chuyển giữ chỗ thành allocation | Không giảm `available` thêm một lần |
-| Xuất cùng allocation do sự kiện lặp | Không trừ `on_hand` lần nữa |
-| Ghế được giữ lại, sau đó nhận thông điệp hết hạn cũ | Reservation mới không bị giải phóng |
-| Hai lịch khác giờ bắt đầu nhưng chồng lấn | Bị chặn theo công suất và quy tắc thời gian |
-| Đơn nhiều SKU thiếu một SKU | Thực hiện đúng hợp đồng giữ toàn bộ hoặc giữ một phần |
-| Cache báo còn hàng nhưng nguồn ghi đã hết | Không tạo cam kết vượt khả dụng |
-| Webhook thanh toán đến sau khi hàng đã cấp lại | Đi vào xử lý ngoại lệ, không hồi sinh quyền cũ |
-| Hoàn tiền khi hàng đã xuất | Không tự tăng tồn trước nghiệp vụ nhận lại hợp lệ |
+An outbox links local data changes to event-publishing intent. It does not guarantee at-most-once consumer delivery; the receiving side must still handle duplicates safely.
 
-### 13.2. Quan sát cả trạng thái và sổ lượng
+### 12.4. Reconciliation Detects Discrepancies, Not Replace Atomic Barriers
 
-Không chỉ kiểm tra HTTP status. Sau mỗi kịch bản cần quan sát:
+You should monitor and reconcile:
 
-- Số reservation và allocation có hiệu lực.
-- Giá trị `on_hand`, `held`, `allocated`.
-- Tổng theo từng tài nguyên, chủ thể và phạm vi hạn mức.
-- Trạng thái đơn cùng bằng chứng thanh toán liên quan.
-- Sự kiện được phát và tác dụng ở consumer.
-- Khả năng tìm và giải phóng phần giữ sau restart.
+- `held` against the sum of active reservations occupying stock.
+- `allocated` against the sum of unshipped, uncanceled allocations.
+- Physical sellable stock against inventory ledgers and inbound/outbound operations.
+- Overdue unprocessed reservations and release lag.
+- Confirmed payments lacking allocations.
+- Active allocations lacking required approval evidence.
+- Duplicate events, state conflicts, and manual adjustments.
 
-Kiểm thử đồng thời phải tạo được sự chồng lấn thực sự. Gửi hai request tuần tự không chứng minh cơ chế tranh tài nguyên đúng.
+Reconciliation must use a consistent point-in-time view or lag-aware mechanism. When discrepancies are found, identify the cause and follow a repair procedure; do not blindly reset counters from a query that may be reading skewed data across time.
 
-Unit test phù hợp với quy tắc số lượng và quyền. Integration test trên database tương ứng cần kiểm tra transaction, ràng buộc, khóa và rollback. Kiểm thử luồng với thời gian kiểm soát được và nhà cung cấp giả lập giúp kiểm tra hết hạn, timeout và kết quả đến muộn.
+Audit trails should include business ID, reservation, resource, subject, quantity, and state transitions, keeping sensitive data minimized. Aggregate metrics help spot abnormal hoarding without logging full request payloads.
 
-Một mục tiêu cốt lõi là: sau mọi chuỗi giữ, xác nhận, hủy, hết hạn và retry hợp lệ, không có tài nguyên bị tạo thêm hoặc biến mất ngoài các nghiệp vụ nhập, xuất, điều chỉnh đã được chấp nhận.
+## 13. Testing Resource Invariants
 
-## 14. Đặc tả ngắn cho một tài nguyên mới
+### 13.1. Starter Test Matrix
 
-Trước khi viết service Java, hãy ghi rõ:
+| Scenario | Expected Business Outcome |
+| --- | --- |
+| Reserve within available stock, permissions, and limits | Reservation exists and counters reflect it post-commit |
+| Quantity zero, negative, or above limit | No reservation created and counters unchanged |
+| Two requests contend for the last item | Only one request succeeds in holding |
+| Two requests with same key and payload | Same business operation, no extra hold created |
+| Same key but changed quantity or SKU | Detected as conflict |
+| Two new keys exceeding customer total limit | Total limit still enforced |
+| Reservation creation fails after incrementing `held` | Transaction rolls back the increment |
+| Send cancellation twice | Resource returned only once |
+| Expiration worker processes same reservation twice | Only one state transition and release |
+| Confirmation contends with expiration | Only one branch wins; never both allocate and return stock |
+| Expiration worker runs behind | No double allocation; availability lag monitored |
+| Swap ID to another user's reservation | No unauthorized view or mutation outside permission scope |
+| Convert hold to allocation | Does not reduce `available` a second time |
+| Ship same allocation via duplicate event | Does not decrement `on_hand` again |
+| Seat re-reserved, then stale expiration message arrives | New reservation is not released |
+| Two bookings with different start times overlap | Blocked per capacity and time rules |
+| Multi-SKU order missing one SKU | Honors all-or-nothing or partial hold contract |
+| Cache shows in-stock while write source is empty | No commitment exceeding available supply |
+| Payment webhook arrives after stock reassigned | Routes to exception handling; does not revive old entitlement |
+| Refund after goods shipped | Does not increment inventory prior to valid return receipt |
 
-1. **Đơn vị và phạm vi:** đang phân phối SKU tại kho, một ghế, một khoảng thời gian hay một quyền lợi theo kỳ?
-2. **Nguồn có thẩm quyền:** thành phần nào được quyết định cấp tài nguyên?
-3. **Bất biến:** lượng nào không được vượt, đối tượng nào không được chiếm đồng thời?
-4. **Vòng đời:** khi nào bắt đầu giữ, cam kết, giải phóng và hết hạn?
-5. **Quyền:** ai được tạo, xem, gia hạn, xác nhận hoặc điều chỉnh?
-6. **Cạnh tranh và xử lý lặp:** thao tác nào phải nguyên tử, ID nào giữ ổn định?
-7. **Chính sách chống chiếm giữ:** giới hạn từng lần, tổng lượng, thời gian và chủ thể.
-8. **Ngoại lệ:** xử lý thiếu hụt vật lý, thanh toán đến muộn và sự cố liên hệ thống.
-9. **Bằng chứng kiểm tra:** sổ lượng, trạng thái, sự kiện và chỉ số nào chứng minh quy tắc được giữ?
+### 13.2. Observe Both State and Quantities
 
-Ví dụ, “giữ hàng trong 10 phút” còn thiếu giới hạn tổng, nguồn thời gian, điều kiện xác nhận và cơ chế trả hàng. Một đặc tả có thể bổ sung: “chỉ giữ khi cập nhật nguyên tử thành công; reservation có chủ sở hữu; hết hạn phải được giải phóng một lần; xác nhận và hết hạn tranh cùng chuyển trạng thái; retry không tạo thêm phần giữ”.
+Do not check only HTTP status codes. After each scenario, inspect:
 
-## 15. Tài liệu tham khảo
+- Number of active reservations and allocations.
+- Values of `on_hand`, `held`, and `allocated`.
+- Totals per resource, subject, and limit scope.
+- Order status along with related payment evidence.
+- Emitted events and consumer effects.
+- Ability to locate and release holds after a restart.
 
-- [OWASP API6:2023 — Unrestricted Access to Sensitive Business Flows](https://api-security.owasp.org/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/) — lạm dụng luồng mua hàng và đặt chỗ.
-- [PostgreSQL 18: Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html) — mức cô lập và hành vi cập nhật khi có cạnh tranh.
-- [PostgreSQL 18: Constraints](https://www.postgresql.org/docs/18/ddl-constraints.html) — ràng buộc dữ liệu và giới hạn của kiểm tra trên một dòng.
-- [PostgreSQL 18: Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html) — khóa và deadlock.
+Concurrency tests must create real overlap. Sending two sequential requests does not prove resource-contention logic works.
 
-Mô hình số lượng, trạng thái reservation và SQL trong bài là minh họa. Khi áp dụng, cần điều chỉnh theo chính sách bán hàng, định nghĩa tồn thực tế và hợp đồng tích hợp của hệ thống.
+Unit tests fit quantity and permission rules. Integration tests against the actual database must verify transactions, constraints, locks, and rollbacks. Flow tests with controllable clocks and mocked providers help verify expirations, timeouts, and late outcomes.
+
+A core goal is: after any sequence of valid holds, confirmations, cancellations, expirations, and retries, no resource is created or lost outside accepted inbound, outbound, and adjustment operations.
+
+## 14. Short Specification for a New Resource
+
+Before writing a Java service, document:
+
+1. **Unit and scope:** are we distributing SKUs at a warehouse, a seat, a time interval, or a periodic entitlement?
+2. **Authoritative source:** which component decides resource grants?
+3. **Invariants:** which quantities must not be exceeded, and which objects must not be concurrently occupied?
+4. **Lifecycle:** when do holds start, commit, release, and expire?
+5. **Authorization:** who may create, view, extend, confirm, or adjust?
+6. **Concurrency and retries:** which operations must be atomic, and which IDs stay stable?
+7. **Anti-hoarding policy:** per-operation limits, total quantities, durations, and subjects.
+8. **Exceptions:** handling physical shortages, late payments, and cross-system failures.
+9. **Verification evidence:** which counters, states, events, and metrics prove the rules hold?
+
+For example, “hold stock for 10 minutes” omits total limits, time source, confirmation conditions, and return mechanisms. A specification can add: “hold only when atomic update succeeds; reservation has an owner; expiration must release once; confirmation and expiration contend on the same state transition; retries do not create additional holds”.
+
+## 15. References
+
+- [OWASP API6:2023 — Unrestricted Access to Sensitive Business Flows](https://api-security.owasp.org/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/) — abuse of purchase and booking flows.
+- [PostgreSQL 18: Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html) — isolation levels and update behavior under contention.
+- [PostgreSQL 18: Constraints](https://www.postgresql.org/docs/18/ddl-constraints.html) — data constraints and limitations of single-row checks.
+- [PostgreSQL 18: Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html) — locks and deadlocks.
+
+The quantity models, reservation states, and SQL in this lesson are illustrative. When applying them, adapt to your system's sales policies, physical inventory definitions, and integration contracts.

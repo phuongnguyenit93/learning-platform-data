@@ -1,68 +1,68 @@
-# Phân biệt một lời giải bất kỳ với tất cả lời giải
+# Distinguishing Any Solution from All Solutions
 
-## 1. Vì sao phải phân biệt ngay trong đặc tả?
+## 1. Why Must This Be Distinguished Right in the Specification?
 
-Một bài toán thuật toán có thể có nhiều đáp án hợp lệ. Câu “hãy tìm một lời giải” và câu “hãy tìm tất cả lời giải” tuy dùng cùng điều kiện hợp lệ nhưng yêu cầu **đầu ra, tiêu chí đúng và chiến lược tìm kiếm khác nhau**. Nếu hiểu sai lượng từ “một” và “tất cả”, chương trình có thể trả về một đáp án đúng mà vẫn không đáp ứng đề bài.
+An algorithmic problem may have multiple valid answers. The request "find a solution" and the request "find all solutions," although sharing the same validity conditions, require **different outputs, correctness criteria, and search strategies**. Misinterpreting the quantifiers "one" and "all" can lead a program to return a valid answer that still fails the problem statement.
 
-Ký hiệu:
-- \(x\): dữ liệu đầu vào; \(Y(x)\): miền các ứng viên có thể xem xét.
-- \(Valid(x,y)\): mệnh đề kiểm tra ứng viên \(y\) có thỏa tất cả ràng buộc của đầu vào \(x\) hay không.
-- \(S(x)=\{y\in Y(x)\mid Valid(x,y)\}\): **tập nghiệm** của bài toán.
+Notation:
+- \(x\): input data; \(Y(x)\): domain of candidates that may be considered.
+- \(Valid(x,y)\): predicate checking whether candidate \(y\) satisfies all constraints of input \(x\).
+- \(S(x)=\{y\in Y(x)\mid Valid(x,y)\}\): the **solution set** of the problem.
 
-Hai hợp đồng đầu ra cơ bản là:
+The two fundamental output contracts are:
 
-**Tìm một lời giải bất kỳ:** trả về một \(y\in S(x)\), hoặc thông báo **không tồn tại nghiệm** khi \(S(x)=\varnothing\). “Bất kỳ” nghĩa là không cần chọn nghiệm tốt nhất hoặc nghiệm có thứ tự cụ thể, miễn đúng điều kiện; thuật toán vẫn phải chứng minh được thông báo “không có” nếu không tìm thấy.
+**Find any solution:** return one \(y\in S(x)\), or report **no solution exists** when \(S(x)=\varnothing\). "Any" means there is no need to pick the best solution or one with a specific ordering, as long as it satisfies the condition; the algorithm must still be able to prove a "none exists" report when nothing is found.
 
-**Tìm tất cả lời giải:** trả về toàn bộ \(S(x)\), không chứa ứng viên sai, không thiếu nghiệm và không lặp nghiệm theo quy tắc nhận diện nghiệm đã được đặc tả. Nếu không có nghiệm, đầu ra là một tập/danh sách rỗng.
+**Find all solutions:** return the complete \(S(x)\), containing no invalid candidates, missing no solutions, and containing no duplicates under the specified solution-equivalence rule. If no solution exists, the output is an empty set/list.
 
-Không nên đồng nhất hai yêu cầu này với bài toán **quyết định** (“có nghiệm hay không?”), **đếm nghiệm** (“có bao nhiêu nghiệm?”) hoặc **tối ưu hóa** (“nghiệm có chi phí nhỏ nhất/lợi ích lớn nhất?”). Một nghiệm bất kỳ chưa chắc là nghiệm tối ưu; số lượng nghiệm cũng không thay thế danh sách nghiệm.
+Do not equate these two requirements with **decision** problems ("does a solution exist?"), **counting** problems ("how many solutions exist?"), or **optimization** problems ("which solution has minimum cost / maximum benefit?"). An arbitrary solution is not necessarily optimal; a count of solutions does not replace the list of solutions.
 
-## 2. Sự khác nhau về hợp đồng và điều kiện đúng
+## 2. Differences in Contract and Correctness Conditions
 
-| Tiêu chí | Một lời giải bất kỳ | Tất cả lời giải |
+| Criterion | Any Solution | All Solutions |
 |---|---|---|
-| Đầu ra khi có nghiệm | Một nghiệm hợp lệ | Toàn bộ các nghiệm hợp lệ |
-| Đầu ra khi vô nghiệm | Dấu hiệu rõ ràng: Optional.empty, null theo hợp đồng, hoặc kiểu kết quả riêng | Tập/danh sách rỗng |
-| Tính đúng đắn | Nghiệm trả về phải hợp lệ; thông báo vô nghiệm phải đúng | Mọi nghiệm phải hợp lệ (**soundness**) và mọi nghiệm hợp lệ phải xuất hiện (**completeness**) |
-| Trùng lặp | Không có vấn đề lặp trong một kết quả đơn | Phải làm rõ hai nghiệm thế nào được coi là giống nhau và tránh liệt kê trùng |
-| Dừng sớm | Có thể dừng ngay khi đã tìm được một nghiệm | Thường phải khám phá hết không gian tìm kiếm liên quan, trừ khi có chứng minh đã thu đủ |
-| Dung lượng kết quả | Thường là một cấu trúc kích thước theo một nghiệm | Có thể tăng theo số nghiệm, thậm chí theo hàm mũ |
-| Thứ tự | Không bắt buộc nếu đề bài không quy định | Không bắt buộc nếu đề bài coi kết quả là tập; nếu yêu cầu thứ tự, phải thực hiện đúng |
+| Output when solvable | One valid solution | Every valid solution |
+| Output when unsolvable | Clear signal: Optional.empty, null per contract, or a dedicated result type | Empty set/list |
+| Correctness | Returned solution must be valid; unsolvable report must be accurate | Every solution must be valid (**soundness**) and every valid solution must appear (**completeness**) |
+| Duplicates | No duplication issue in a single result | Must clarify when two solutions count as identical and avoid listing duplicates |
+| Early stopping | Can stop immediately upon finding one solution | Must generally explore the entire relevant search space, unless a proof guarantees all have been collected |
+| Output size | Usually one structure sized for a single solution | Can grow with solution count, even exponentially |
+| Ordering | Not required unless specified | Not required if treated as a set; if ordering is required, it must be enforced |
 
-Một thuật toán “tìm một” chưa hoàn chỉnh nếu chỉ thử vài khả năng rồi trả “không có” khi thất bại. Muốn kết luận vô nghiệm, nó phải duyệt đầy đủ các trường hợp cần thiết hoặc có lập luận loại trừ chắc chắn. Ngược lại, một thuật toán “tìm tất cả” mà trả về ngay khi gặp nghiệm đầu tiên là sai vì **thiếu nghiệm**, dù nghiệm đó hoàn toàn hợp lệ.
+A "find one" algorithm is incomplete if it tries only a few possibilities and returns "none" upon failure. To conclude unsolvability, it must examine all necessary cases or have a sound elimination argument. Conversely, a "find all" algorithm that returns immediately on the first solution is wrong due to **missing solutions**, even though that single solution is completely valid.
 
-## 3. Những điều đặc tả phải nói rõ
+## 3. What the Specification Must State Clearly
 
-1. **Thế nào là một nghiệm?** Xác định cấu trúc đáp án và điều kiện kiểm tra \(Valid\): ví dụ tập chỉ số, đường đi, phép gán biến, hoán vị, lịch xếp việc.
-2. **Miền tìm kiếm và ràng buộc:** Đầu vào hữu hạn hay vô hạn? Phần tử có được dùng lại không? Có ràng buộc về độ dài, giá trị, tổng, tính duy nhất hay không?
-3. **Phân biệt các nghiệm:** Hai đường đi khác thứ tự có được coi là cùng một lời giải không? Hai phần tử có cùng giá trị nhưng khác vị trí có phân biệt không? Nếu đề bài nói “tập con”, \(\{2,3\}\) và \(\{3,2\}\) là cùng một tập.
-4. **Dạng kết quả:** Trả một nghiệm, danh sách mọi nghiệm, bộ đếm, iterator, hay phát từng nghiệm qua callback? Khi không có nghiệm, biểu diễn thế nào?
-5. **Thứ tự và giới hạn:** Có cần sắp xếp từ điển hay tăng dần không? Có giới hạn thời gian/bộ nhớ hoặc chỉ lấy tối đa \(k\) nghiệm không? “Tối đa \(k\) nghiệm” là một yêu cầu riêng, không còn đồng nghĩa “tất cả”.
-6. **Tiêu chí chấp nhận:** Với “một”, kiểm tra nghiệm thuộc \(S(x)\), và nếu báo không có thì \(S(x)\) phải rỗng. Với “tất cả”, so sánh đúng **toàn bộ tập nghiệm** sau khi chuẩn hóa cách biểu diễn và thứ tự nếu thứ tự không quan trọng.
+1. **What counts as one solution?** Define the answer structure and \(Valid\) check: e.g., index set, path, variable assignment, permutation, or schedule.
+2. **Search domain and constraints:** Is the input finite or infinite? May elements be reused? Are there constraints on length, values, sum, or uniqueness?
+3. **Distinguishing solutions:** Are two paths with different orders considered the same solution? Are two elements with the same value at different positions distinct? If the problem says "subset," \(\{2,3\}\) and \(\{3,2\}\) are the same set.
+4. **Result format:** Return one solution, a list of all solutions, a counter, an iterator, or emit each solution via callback? When unsolvable, how is it represented?
+5. **Ordering and limits:** Must output be lexicographically or ascendingly sorted? Are there time/memory limits or a cap of at most \(k\) solutions? "At most \(k\) solutions" is a distinct requirement, no longer synonymous with "all."
+6. **Acceptance criteria:** For "one," verify the solution belongs to \(S(x)\), and if reporting none then \(S(x)\) must be empty. For "all," compare the **entire solution set** accurately after normalizing representation and order if order does not matter.
 
-Nếu \(S(x)\) là vô hạn, việc tạo xong một danh sách hữu hạn “tất cả nghiệm” nói chung là bất khả thi. Khi đó đề bài phải bổ sung miền hữu hạn, giới hạn độ dài, cách mô tả nghiệm bằng quy tắc, hoặc cơ chế sinh nghiệm dần. Không được tự tiện đổi “tất cả” thành “một số nghiệm đầu tiên”.
+If \(S(x)\) is infinite, finishing a finite list of "all solutions" is generally impossible. In that case, the specification must add a finite domain, a length bound, a rule-based description, or a lazy generation mechanism. Never silently turn "all" into "the first few solutions."
 
-## 4. Ví dụ xuyên suốt: tổng tập con (Subset Sum)
+## 4. Running Example: Subset Sum
 
-**Đầu vào:** mảng các số nguyên dương **phân biệt** và mục tiêu \(T\ge 0\).
+**Input:** an array of **distinct** positive integers and a target \(T\ge 0\).
 
-**Một nghiệm:** chọn một số phần tử, mỗi phần tử **tối đa một lần**, sao cho tổng bằng \(T\). Thứ tự chọn không tạo nghiệm mới. Trong ví dụ, ta giữ thứ tự xuất hiện trong mảng để có một cách biểu diễn thống nhất.
+**One solution:** select some elements, each **at most once**, such that their sum equals \(T\). Selection order does not create a new solution. In this example, we preserve array appearance order for a uniform representation.
 
-Với mảng [2, 3, 5, 7] và \(T=10\), tập nghiệm là:
-- [2, 3, 5], vì \(2+3+5=10\).
-- [3, 7], vì \(3+7=10\).
+For array [2, 3, 5, 7] and \(T=10\), the solution set is:
+- [2, 3, 5], because \(2+3+5=10\).
+- [3, 7], because \(3+7=10\).
 
-Vì vậy:
-- Đề bài “tìm **một** tập con” cho phép trả **[2, 3, 5]** *hoặc* **[3, 7]**.
-- Đề bài “tìm **tất cả** tập con” bắt buộc trả đủ **[[2, 3, 5], [3, 7]]**, nếu thứ tự không được chỉ định thì hai nghiệm có thể xuất hiện theo thứ tự khác.
-- Với \(T=1\), không có nghiệm: kết quả tìm một là “không có”; kết quả tìm tất cả là **[]**.
-- Với \(T=0\), **tập con rỗng là một nghiệm hợp lệ**: kết quả tìm một là một tập con **[]**, còn tìm tất cả là **[[]]**. Cần phân biệt rõ **[]** (không có nghiệm nào trong danh sách) với **[[]]** (danh sách có đúng một nghiệm là tập con rỗng).
+Therefore:
+- "Find **a** subset" allows returning **[2, 3, 5]** *or* **[3, 7]**.
+- "Find **all** subsets" requires returning all of **[[2, 3, 5], [3, 7]]**; if order is unspecified, the two solutions may appear in either order.
+- For \(T=1\), there is no solution: find-any returns "none"; find-all returns **[]**.
+- For \(T=0\), **the empty subset is a valid solution**: find-any returns one subset **[]**, whereas find-all returns **[[]]**. Clearly distinguish **[]** (no solutions in the list) from **[[]]** (a list with one solution, which is the empty subset).
 
-Trong bài này, mỗi vị trí chỉ có hai lựa chọn: **chọn** hoặc **bỏ qua**. Hai nhánh này tạo một cây tìm kiếm nhị phân. Ta dùng cùng mô hình trạng thái cho cả hai yêu cầu nhưng khác điều kiện dừng.
+In this problem, each position has only two choices: **include** or **skip**. These two branches form a binary search tree. We use the same state model for both requirements but different stopping conditions.
 
-## 5. Ví dụ Java 17+ chạy độc lập
+## 5. Standalone Java 17+ Example
 
-Lưu mã dưới tên **AnyVsAllSolutions.java**:
+Save the code as **AnyVsAllSolutions.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -75,7 +75,7 @@ public final class AnyVsAllSolutions {
     private AnyVsAllSolutions() {
     }
 
-    // Trả một tập con có tổng bằng target, hoặc Optional.empty().
+    // Returns one subset summing to target, or Optional.empty().
     public static Optional<List<Integer>> findAny(int[] values, int target) {
         validate(values, target);
         List<Integer> path = new ArrayList<>();
@@ -85,7 +85,7 @@ public final class AnyVsAllSolutions {
         return Optional.empty();
     }
 
-    // Trả đầy đủ các tập con có tổng bằng target.
+    // Returns all subsets summing to target.
     public static List<List<Integer>> findAll(int[] values, int target) {
         validate(values, target);
         List<List<Integer>> answers = new ArrayList<>();
@@ -102,13 +102,13 @@ public final class AnyVsAllSolutions {
             return remaining == 0;
         }
 
-        path.add(values[index]); // Nhánh chọn.
+        path.add(values[index]); // Include branch.
         if (searchAny(values, index + 1, remaining - values[index], path)) {
-            return true; // Có nghiệm: giữ path và dừng ngay.
+            return true; // Found: keep path and stop immediately.
         }
-        path.remove(path.size() - 1); // Hoàn tác nếu nhánh chọn thất bại.
+        path.remove(path.size() - 1); // Undo if include branch fails.
 
-        return searchAny(values, index + 1, remaining, path); // Nhánh bỏ.
+        return searchAny(values, index + 1, remaining, path); // Skip branch.
     }
 
     private static void searchAll(
@@ -119,109 +119,109 @@ public final class AnyVsAllSolutions {
         }
         if (index == values.length) {
             if (remaining == 0) {
-                answers.add(List.copyOf(path)); // Chụp bản sao của nghiệm.
+                answers.add(List.copyOf(path)); // Snapshot a copy of the solution.
             }
             return;
         }
 
-        path.add(values[index]); // Nhánh chọn.
+        path.add(values[index]); // Include branch.
         searchAll(values, index + 1, remaining - values[index], path, answers);
-        path.remove(path.size() - 1); // Quay lui.
-        searchAll(values, index + 1, remaining, path, answers); // Nhánh bỏ.
+        path.remove(path.size() - 1); // Backtrack.
+        searchAll(values, index + 1, remaining, path, answers); // Skip branch.
     }
 
     private static void validate(int[] values, int target) {
         if (values == null || target < 0) {
-            throw new IllegalArgumentException("Mảng phải khác null; target >= 0");
+            throw new IllegalArgumentException("Array must be non-null; target >= 0");
         }
         Set<Integer> seen = new HashSet<>();
         for (int value : values) {
             if (value <= 0 || !seen.add(value)) {
                 throw new IllegalArgumentException(
-                        "Các phần tử phải dương và phân biệt");
+                        "Elements must be positive and distinct");
             }
         }
     }
 
     public static void main(String[] args) {
         int[] values = {2, 3, 5, 7};
-        System.out.println("Một nghiệm tổng 10: "
-                + findAny(values, 10).map(Object::toString).orElse("không có"));
-        System.out.println("Mọi nghiệm tổng 10: " + findAll(values, 10));
-        System.out.println("Một nghiệm tổng 1: "
-                + findAny(values, 1).map(Object::toString).orElse("không có"));
-        System.out.println("Mọi nghiệm tổng 1: " + findAll(values, 1));
-        System.out.println("Một nghiệm tổng 0: "
-                + findAny(values, 0).map(Object::toString).orElse("không có"));
-        System.out.println("Mọi nghiệm tổng 0: " + findAll(values, 0));
+        System.out.println("One solution for sum 10: "
+                + findAny(values, 10).map(Object::toString).orElse("none"));
+        System.out.println("All solutions for sum 10: " + findAll(values, 10));
+        System.out.println("One solution for sum 1: "
+                + findAny(values, 1).map(Object::toString).orElse("none"));
+        System.out.println("All solutions for sum 1: " + findAll(values, 1));
+        System.out.println("One solution for sum 0: "
+                + findAny(values, 0).map(Object::toString).orElse("none"));
+        System.out.println("All solutions for sum 0: " + findAll(values, 0));
     }
 }
 ~~~
 
-Biên dịch và chạy từ thư mục chứa tệp:
+Compile and run from the directory containing the file:
 
 ~~~bash
 javac AnyVsAllSolutions.java
 java AnyVsAllSolutions
 ~~~
 
-Kết quả chuẩn của chương trình:
+Standard output of the program:
 
 ~~~text
-Một nghiệm tổng 10: [2, 3, 5]
-Mọi nghiệm tổng 10: [[2, 3, 5], [3, 7]]
-Một nghiệm tổng 1: không có
-Mọi nghiệm tổng 1: []
-Một nghiệm tổng 0: []
-Mọi nghiệm tổng 0: [[]]
+One solution for sum 10: [2, 3, 5]
+All solutions for sum 10: [[2, 3, 5], [3, 7]]
+One solution for sum 1: none
+All solutions for sum 1: []
+One solution for sum 0: []
+All solutions for sum 0: [[]]
 ~~~
 
-**Giải thích cơ chế:** Cả hai thủ tục đệ quy mang trạng thái (index, remaining, path). Trong đó, index là vị trí chưa quyết định tiếp theo, remaining là tổng còn thiếu và path chứa các phần tử đã chọn. Thử nhánh chọn trước nên chương trình tìm nghiệm [2, 3, 5] trước [3, 7]. **searchAny** dùng kiểu trả về boolean để báo đã tìm thấy: khi đúng, lời gọi bên ngoài trả ngay mà không xóa path đang chứa nghiệm. **searchAll** không được dừng ở nghiệm đầu tiên; nó sao chép path vào answers, hoàn tác lựa chọn và tiếp tục nhánh khác. Nếu chỉ thêm trực tiếp đối tượng path (không sao chép), các lần quay lui sau đó sẽ làm thay đổi cả những nghiệm đã lưu.
+**Mechanism explanation:** Both recursive procedures carry state (index, remaining, path), where index is the next undecided position, remaining is the remaining sum needed, and path holds the selected elements. Trying the include branch first causes the program to find [2, 3, 5] before [3, 7]. **searchAny** uses a boolean return value to signal discovery: when true, outer calls return immediately without removing from path holding the solution. **searchAll** must not stop at the first solution; it copies path into answers, undoes the choice, and continues exploring the other branch. Adding the path object directly without copying would cause subsequent backtracking steps to mutate previously stored solutions.
 
-Phép cắt nhánh remaining < 0 ở đây **chỉ đúng vì mọi phần tử đều dương**: các lựa chọn tiếp theo không thể làm tổng giảm. Nếu cho phép số âm hoặc cơ chế dùng lại phần tử, phải xem xét lại miền nghiệm, điều kiện dừng, cách tránh vòng lặp và tính hợp lệ của phép cắt nhánh. Mã minh họa chủ động từ chối số 0, số âm và giá trị lặp để giữ đúng hợp đồng đã nêu.
+Pruning when remaining < 0 here **is valid only because every element is positive**: subsequent choices cannot decrease the sum. If negative numbers or element reuse were allowed, you would have to re-examine the solution domain, termination conditions, cycle avoidance, and pruning validity. The sample code actively rejects 0, negative numbers, and duplicate values to uphold the stated contract.
 
-## 6. Vì sao hai thuật toán đúng?
+## 6. Why Are Both Algorithms Correct?
 
-**Bất biến trạng thái:** Trước mỗi lời gọi tại index = i, path là tập con của i phần tử đầu tiên, mỗi phần tử được chọn tối đa một lần; remaining = target − tổng(path).
+**State invariant:** Before each call at index = i, path is a subset of the first i elements, each chosen at most once; remaining = target − sum(path).
 
-- **Tính hợp lệ:** Chỉ ghi nhận nghiệm khi đã xét đủ phần tử và remaining = 0. Vì bất biến đúng, tổng(path) bằng target. Do mỗi vị trí được xét một lần, không phần tử nào bị chọn hai lần.
-- **Tính đầy đủ của findAll:** Mọi tập con tương ứng duy nhất với một chuỗi chọn/bỏ qua trên n vị trí. searchAll xét cả hai nhánh của mỗi vị trí, trừ các nhánh remaining < 0 vốn chắc chắn không thể thành nghiệm với số dương. Do đó mọi nghiệm đều tới một lá được ghi nhận.
-- **Không lặp:** Với các giá trị đầu vào phân biệt và mỗi vị trí chỉ quyết định một lần, hai chuỗi chọn/bỏ qua khác nhau không tạo ra cùng một tập giá trị.
-- **Đúng của findAny:** Nó chỉ trả một nghiệm khi đi đến lá hợp lệ. Nếu trả Optional.empty(), cả hai nhánh cần thiết đã thất bại, nên không có nghiệm. Việc dừng ngay khi gặp nghiệm đầu tiên phù hợp đúng yêu cầu “một lời giải bất kỳ”.
-- **Kết thúc:** Mỗi lời gọi đệ quy tăng index một đơn vị; độ sâu tối đa là n và không có nhánh vô hạn.
+- **Soundness:** Solutions are recorded only when all elements have been considered and remaining = 0. Because the invariant holds, sum(path) equals target. Since each position is decided once, no element is chosen twice.
+- **Completeness of findAll:** Every subset corresponds uniquely to a binary include/skip sequence over n positions. searchAll explores both branches at each position, except remaining < 0 branches which definitely cannot yield a solution with positive numbers. Hence every solution reaches a recorded leaf.
+- **No duplicates:** With distinct input values and each position decided once, two distinct include/skip sequences cannot produce the same value set.
+- **Correctness of findAny:** It returns a solution only upon reaching a valid leaf. If it returns Optional.empty(), all necessary branches failed, so no solution exists. Stopping immediately at the first solution matches the "any solution" requirement.
+- **Termination:** Each recursive call increments index by 1; maximum depth is n and no infinite branch exists.
 
-Chú ý: Tính đầy đủ là yêu cầu của **tìm tất cả**, nhưng **tìm một** cũng cần duyệt đủ khi kết luận *vô nghiệm*. Hai khái niệm chỉ khác nhau ở thời điểm được phép dừng sau khi đã tìm ra ít nhất một nghiệm.
+Note: Completeness is a requirement of **find all**, yet **find one** must also search thoroughly when concluding *no solution*. The two concepts differ only in when they are allowed to stop after finding at least one solution.
 
-## 7. Chi phí thời gian, bộ nhớ và quy mô đầu ra
+## 7. Time Cost, Memory, and Output Scale
 
-Gọi n là số phần tử, k là số nghiệm được tìm thấy. Cây chọn/bỏ qua có tối đa \(2^n\) lá và \(O(2^n)\) nút.
+Let n be the number of elements and k be the number of solutions found. The include/skip tree has at most \(2^n\) leaves and \(O(2^n)\) nodes.
 
-- **findAny:** Trường hợp tốt có thể dừng sau một nhánh thành công; nhưng trường hợp xấu hoặc vô nghiệm vẫn cần \(O(2^n)\) thời gian. Ngăn xếp đệ quy và path cần \(O(n)\) bộ nhớ phụ, chưa kể bản sao một nghiệm kích thước tối đa n.
-- **findAll:** Thời gian \(O(2^n + k\cdot n)\), gồm duyệt cây và sao chép từng nghiệm; bộ nhớ \(O(n+k\cdot n)\) khi giữ toàn bộ nghiệm trong danh sách. Nếu mỗi phần tử là số dương phân biệt, k vẫn có thể rất lớn. Không thể kỳ vọng luôn có thuật toán chạy nhanh hơn kích thước của chính kết quả phải xuất ra.
-- **Sinh nghiệm tuần tự:** Nếu không cần giữ mọi nghiệm cùng lúc, có thể dùng callback/iterator để phát từng nghiệm rồi giải phóng bộ nhớ lưu kết quả. Điều này giảm bộ nhớ giữ đầu ra nhưng **không làm biến mất chi phí thời gian liệt kê**; mọi nghiệm vẫn phải được sinh ra.
+- **findAny:** Best case may stop after one successful branch; however, worst case or unsolvable cases still require \(O(2^n)\) time. Call stack and path need \(O(n)\) auxiliary space, plus a copy of one solution of size at most n.
+- **findAll:** Time \(O(2^n + k\cdot n)\), covering tree traversal and copying each solution; memory \(O(n+k\cdot n)\) when holding all solutions in a list. Even with distinct positive elements, k can still be very large. You cannot expect an algorithm to always run faster than the size of the output it must produce.
+- **Streaming solution generation:** If holding all solutions simultaneously is unnecessary, a callback/iterator can emit each solution and release result storage. This reduces output memory yet **does not eliminate enumeration time**: every solution must still be generated.
 
-Trong một số lớp bài toán, ràng buộc và thuật toán chuyên dụng giúp cắt nhánh tốt hơn hoặc trả một nghiệm nhanh hơn. Không được vì thế suy ra rằng mọi bài “tìm một” đều dễ; độ phức tạp phụ thuộc bài toán, đầu vào và thuật toán cụ thể. Khi bài toán đòi hỏi “tất cả” mà số nghiệm khổng lồ, cần công khai giới hạn tài nguyên hoặc thống nhất lại giao diện đầu ra; không âm thầm trả một phần và gọi là đầy đủ.
+In certain problem classes, constraints and specialized algorithms allow stronger pruning or finding one solution faster. Do not infer from this that every "find one" problem is easy; complexity depends on the specific problem, input, and algorithm. When a problem demands "all" and the solution count is huge, publish resource limits or agree on an output interface; never silently return a partial list and call it complete.
 
-## 8. Kiểm thử đúng yêu cầu, không phụ thuộc ngẫu nhiên vào thứ tự
+## 8. Testing Against the Exact Requirement Without Accidental Order Dependence
 
-| Đầu vào | Yêu cầu một nghiệm | Yêu cầu mọi nghiệm |
+| Input | Any Solution Requirement | All Solutions Requirement |
 |---|---|---|
-| [2,3,5,7], T=10 | [2,3,5] **hoặc** [3,7] | Đủ hai nghiệm đó, không lặp |
-| [2,3,5,7], T=1 | Không có | [] |
-| [2,3,5,7], T=0 | [] là một nghiệm hợp lệ | [[]] |
-| Mảng rỗng, T=0 | [] là một nghiệm hợp lệ | [[]] |
-| Mảng rỗng, T=5 | Không có | [] |
+| [2,3,5,7], T=10 | [2,3,5] **or** [3,7] | Both solutions, no duplicates |
+| [2,3,5,7], T=1 | None | [] |
+| [2,3,5,7], T=0 | [] is a valid solution | [[]] |
+| Empty array, T=0 | [] is a valid solution | [[]] |
+| Empty array, T=5 | None | [] |
 
-Khi kiểm thử hàm **findAny**, đừng buộc kết quả luôn bằng một đáp án cụ thể nếu hợp đồng cho phép nhiều nghiệm: hãy xác minh tổng, ràng buộc, khả năng không có nghiệm và tính duy nhất của phần tử được chọn. Khi kiểm thử **findAll**, chuẩn hóa nghiệm theo quy tắc tương đương của bài toán rồi so sánh **tập nghiệm kỳ vọng**, không chỉ kiểm tra rằng các nghiệm đã xuất ra đều đúng. Ví dụ chỉ trả [2,3,5] khi T=10 vẫn vượt qua phép thử “mọi kết quả đều hợp lệ” nhưng **thất bại tính đầy đủ**.
+When testing **findAny**, do not force the result to equal one specific answer if the contract permits multiple solutions: verify the sum, constraints, unsolvable handling, and uniqueness of chosen elements. When testing **findAll**, normalize solutions under the problem's equivalence rule and compare the **expected solution set**, rather than merely checking that emitted solutions are valid. For example, returning only [2,3,5] when T=10 passes a "every output is valid" check while **failing completeness**.
 
-## 9. Sai lầm thường gặp và cách sửa
+## 9. Common Mistakes and Fixes
 
-1. **Trả về khi gặp nghiệm đầu tiên trong bài “tất cả”:** Bỏ mất các nghiệm còn lại. Sửa bằng cách ghi nhận rồi quay lui, duyệt tiếp các nhánh còn khả năng tạo nghiệm.
-2. **Nhầm “không có nghiệm” với “nghiệm rỗng”:** Với tổng mục tiêu 0, [] có thể là một nghiệm thật. Dùng biểu diễn phân biệt như Optional.empty() và Optional.of([]), hoặc [] và [[]] cho danh sách mọi nghiệm.
-3. **Đếm các hoán vị thành nghiệm khác nhau:** Nếu lời giải là một tập con, [2,3] và [3,2] không phải hai nghiệm. Chốt quy tắc tương đương và dùng thứ tự chỉ số tăng dần hoặc chuẩn hóa.
-4. **Không sao chép trạng thái khi lưu mọi nghiệm:** Cùng một danh sách path bị sửa bởi quay lui sẽ làm hỏng kết quả. Dùng List.copyOf(path) hoặc new ArrayList<>(path).
-5. **Cắt nhánh bằng giả định không có trong đề:** Kiểm tra remaining < 0 chỉ hợp lệ trong ví dụ số dương. Với dữ liệu khác, phải chứng minh lại điều kiện cắt.
-6. **Nói “không có” sau khi tìm kiếm chưa đủ:** Thất bại của một nhánh, một heuristic hoặc một giới hạn thời gian không chứng minh bài toán vô nghiệm. Nếu phải dừng vì tài nguyên, dùng trạng thái riêng như “chưa xác định/không hoàn tất”.
-7. **Nhầm mọi nghiệm với nghiệm tối ưu hoặc k nghiệm đầu tiên:** Mỗi yêu cầu có hợp đồng riêng, tiêu chí dừng riêng và kiểm thử riêng.
+1. **Returning on the first solution in a "find all" problem:** Drops remaining solutions. Fix by recording and backtracking to continue exploring branches capable of yielding solutions.
+2. **Confusing "no solution" with "empty solution":** With target sum 0, [] can be a genuine solution. Use distinct representations like Optional.empty() vs. Optional.of([]), or [] vs. [[]] for lists of all solutions.
+3. **Counting permutations as distinct solutions:** If a solution is a subset, [2,3] and [3,2] are not two solutions. Lock down equivalence rules and use ascending index order or canonicalization.
+4. **Failing to copy state when saving all solutions:** Sharing the same mutated path list across backtracking corrupts stored results. Use List.copyOf(path) or new ArrayList<>(path).
+5. **Pruning with assumptions absent from the problem:** Checking remaining < 0 is valid only in the positive-number example. For other data, re-prove the pruning condition.
+6. **Saying "none" after insufficient search:** Failure of one branch, one heuristic, or a timeout does not prove unsolvability. If stopping due to resources, use a separate status such as "undetermined/incomplete."
+7. **Confusing all solutions with optimal solutions or first k solutions:** Each requirement has its own contract, stopping condition, and tests.
 
-**Câu hỏi tự kiểm tra:** Với một bài xếp lịch có ba lịch hợp lệ, hàm trả duy nhất lịch đầu tiên có đúng khi đề yêu cầu “một lịch bất kỳ” không? **Có**, nếu lịch đó thỏa mọi ràng buộc. Hàm đó có đúng khi đề yêu cầu “tất cả lịch hợp lệ” không? **Không**, vì còn hai lịch bị bỏ sót. Đây là khác biệt cần chuyển thành điều kiện kiểm chứng cụ thể ngay trong đặc tả trước khi chọn thuật toán.
+**Self-check question:** For a scheduling problem with three valid schedules, is a function returning only the first schedule correct when the problem asks for "any schedule"? **Yes**, provided that schedule satisfies all constraints. Is it correct when the problem asks for "all valid schedules"? **No**, because two schedules are omitted. This is the distinction that must be turned into concrete verification conditions right in the specification before choosing an algorithm.

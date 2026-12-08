@@ -1,85 +1,85 @@
-# Giao tiếp đồng bộ, bất đồng bộ và các phương án kết hợp trong Microservices
+# Synchronous, Asynchronous, and Hybrid Communication in Microservices
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Khi ứng dụng được chia thành các microservice, một nghiệp vụ không còn là một chuỗi hàm trong cùng tiến trình. Order có thể cần dữ liệu từ Catalog, kết quả giữ hàng từ Inventory, xác nhận thanh toán từ Payment và thông báo từ Notification. Mỗi ranh giới làm xuất hiện độ trễ mạng, lỗi truyền thông, thay đổi hợp đồng và câu hỏi về thời điểm hoàn thành.
+When an application is split into microservices, a business operation is no longer a chain of function calls within the same process. Order may need data from Catalog, reservation results from Inventory, payment confirmation from Payment, and notifications from Notification. Every boundary introduces network latency, communication failures, contract changes, and questions about completion timing.
 
-Bài học tập trung vào ba lựa chọn:
+This lesson focuses on three choices:
 
-- **Giao tiếp đồng bộ (synchronous):** Bên gọi chờ phản hồi để quyết định bước tiếp theo trong cùng luồng xử lý.
-- **Giao tiếp bất đồng bộ (asynchronous):** Bên gửi có thể chấp nhận hoặc phát công việc trước; việc xử lý và kết quả diễn ra sau, qua queue, event, callback hay trạng thái lưu trữ.
-- **Phương án kết hợp (hybrid):** Chọn đồng bộ hoặc bất đồng bộ cho từng đoạn nghiệp vụ theo điều kiện thời gian, tính đúng đắn, khả năng chịu lỗi và nhu cầu người dùng.
+- **Synchronous communication:** The caller waits for a response to decide the next step within the same processing flow.
+- **Asynchronous communication:** The sender can accept or dispatch work up front; processing and results happen later via queues, events, callbacks, or stored state.
+- **Hybrid approach:** Choose synchronous or asynchronous communication for each segment of a business flow based on timing constraints, correctness, fault tolerance, and user needs.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **synchronous/asynchronous** với **blocking/non-blocking**, và phân biệt **query**, **command**, **event** với kiểu transport.
-2. Lựa chọn HTTP/REST, gRPC, queue hoặc event bus dựa trên nhu cầu cụ thể thay vì công nghệ phổ biến.
-3. Phân tích ảnh hưởng của mỗi mô hình đến **latency, temporal coupling, availability, backpressure, consistency** và vận hành.
-4. Thiết kế hợp đồng API/event có idempotency, schema, correlation, lỗi và trạng thái rõ ràng.
-5. Sử dụng những mô hình lai phổ biến: **sync acceptance + async processing**, **async events + sync read model**, **saga**, **request–reply qua broker**, và **fan-out song song có phản hồi từng phần**.
-6. Giải thích khi nào timeout, retry, message trùng, event lệch thứ tự hoặc consumer chậm làm sai trạng thái nghiệp vụ.
-7. Vẽ luồng Order–Inventory–Payment, thử các failure path và chứng minh kết quả cuối cùng.
+1. Distinguish **synchronous/asynchronous** from **blocking/non-blocking**, and distinguish **query**, **command**, and **event** from transport types.
+2. Choose HTTP/REST, gRPC, queues, or an event bus based on concrete requirements rather than popular technologies.
+3. Analyze the impact of each model on **latency, temporal coupling, availability, backpressure, consistency**, and operations.
+4. Design API/event contracts with clear idempotency, schemas, correlation, errors, and states.
+5. Apply common hybrid patterns: **sync acceptance + async processing**, **async events + sync read model**, **saga**, **request–reply over a broker**, and **parallel fan-out with partial responses**.
+6. Explain when timeouts, retries, duplicate messages, out-of-order events, or slow consumers corrupt business state.
+7. Diagram the Order–Inventory–Payment flow, test failure paths, and verify final outcomes.
 
-**Nguyên tắc:** “Dùng Kafka” không tự tạo event-driven architecture đúng nghĩa; “dùng REST” cũng không mặc nhiên tạo coupling sai. Kiến trúc được xác định bởi **ngữ nghĩa nghiệp vụ và hợp đồng**, còn transport là phương tiện triển khai.
+**Principle:** “Using Kafka” does not automatically create a true event-driven architecture; “using REST” does not inherently create bad coupling. Architecture is defined by **business semantics and contracts**, while transport is an implementation mechanism.
 
-## 1. Bối cảnh: gọi qua mạng khác gọi hàm nội bộ
+## 1. Context: Network Calls Differ from In-Process Function Calls
 
-Một lời gọi nội bộ có thể kết thúc bằng kết quả hoặc exception trong cùng tiến trình. Khi Order gọi Inventory qua mạng, một timeout có thể xảy ra ở nhiều thời điểm:
+An in-process call can terminate with a return value or an exception within the same process. When Order calls Inventory over the network, a timeout can occur at several points:
 
-- Request chưa được gửi hoặc chưa đến Inventory.
-- Inventory đã nhận request nhưng đang xếp hàng.
-- Inventory đã bắt đầu xử lý.
-- Inventory đã commit reservation nhưng phản hồi bị chậm.
-- Inventory đã gửi response nhưng một proxy hoặc đường mạng làm mất kết quả.
-- Order hết deadline và ngừng chờ, còn Inventory vẫn tiếp tục.
+- The request was never sent or never reached Inventory.
+- Inventory received the request but it is queued.
+- Inventory has started processing.
+- Inventory committed the reservation, but the response was delayed.
+- Inventory sent the response, but a proxy or the network dropped it.
+- Order hit its deadline and stopped waiting, while Inventory kept running.
 
-Do đó **không nhận được response không chứng minh thao tác chưa thực thi**. Đặc điểm này ảnh hưởng cả request–response lẫn messaging. Một lệnh gửi lại hoặc một event giao lại có thể kích hoạt side effect trùng nếu không có idempotency.
+Therefore, **not receiving a response does not prove an operation did not execute**. This property affects both request–response and messaging. A retried command or redelivered event can trigger duplicate side effects without idempotency.
 
-Trước khi chọn cơ chế giao tiếp, cần trả lời:
+Before choosing a communication mechanism, answer:
 
-- Ai là **chủ sở hữu quyết định nghiệp vụ** và dữ liệu nguồn sự thật?
-- Người dùng cần kết quả **ngay trong request hiện tại** hay chỉ cần biết yêu cầu được tiếp nhận?
-- Điều gì được coi là **hoàn thành**, điều gì chỉ là **đang xử lý**?
-- Nếu bên nhận lỗi hoặc phản hồi muộn, bên gửi thực hiện gì?
-- Có thể chấp nhận **eventual consistency** trong bao lâu?
-- Có cần nhiều consumer độc lập nhận cùng một sự kiện?
-- Hệ thống theo dõi và phục hồi operation đang PENDING bằng cách nào?
+- Who is the **owner of the business decision** and the source-of-truth data?
+- Does the user need the result **immediately within the current request**, or only need to know the request was accepted?
+- What counts as **completed**, and what is only **in progress**?
+- If the receiver fails or responds late, what does the sender do?
+- How long can **eventual consistency** be tolerated?
+- Do multiple independent consumers need to receive the same event?
+- How does the system track and recover operations stuck in PENDING?
 
-## 2. Ba trục khái niệm cần tách bạch
+## 2. Three Conceptual Axes to Separate
 
-### 2.1. Synchronous và asynchronous
+### 2.1. Synchronous vs. asynchronous
 
-**Synchronous communication** thể hiện quan hệ thời gian trong một tương tác: bên gọi cần chờ phản hồi để tiếp tục. Ví dụ Order gọi Inventory và đợi kết quả ReserveInventory trước khi trả trạng thái đơn.
+**Synchronous communication** expresses a timing relationship in an interaction: the caller must wait for a response to proceed. For example, Order calls Inventory and waits for the ReserveInventory result before returning order status.
 
-**Asynchronous communication** cho phép bên gửi tiếp tục sau khi đã giao công việc hoặc công bố một sự kiện, còn bên nhận xử lý và báo kết quả sau. Ví dụ Order lưu PENDING, gửi ReserveInventory vào queue, rồi trả orderId để người dùng theo dõi.
+**Asynchronous communication** lets the sender continue after handing off work or publishing an event, while the receiver processes and reports results later. For example, Order persists PENDING, sends ReserveInventory to a queue, and returns an orderId for the user to track.
 
-Một HTTP POST trả **202 Accepted** là request–response đồng bộ ở tầng tiếp nhận, nhưng **nghiệp vụ bên trong** có thể hoàn thành bất đồng bộ. Phải nói rõ tầng đang xét để không nhầm “server đã nhận việc” với “nghiệp vụ thành công”.
+An HTTP POST returning **202 Accepted** is synchronous request–response at the acceptance layer, while the **underlying business work** may complete asynchronously. Be explicit about which layer you are examining so “the server accepted the work” is not confused with “the business operation succeeded”.
 
-### 2.2. Blocking và non-blocking
+### 2.2. Blocking vs. non-blocking
 
-**Blocking** mô tả tài nguyên thực thi bị giữ trong lúc chờ; **non-blocking** mô tả cách sử dụng tài nguyên/I/O không giữ thread chỉ để đợi.
+**Blocking** describes execution resources being held while waiting; **non-blocking** describes resource/I/O usage that does not hold a thread merely to wait.
 
-- REST với reactive/non-blocking HTTP client có thể vẫn là **nghiệp vụ đồng bộ** nếu Order phải nhận kết quả Inventory trước khi trả response.
-- Worker lấy message từ queue có thể dùng **blocking database call**, dù giao tiếp giữa producer và worker là bất đồng bộ.
-- Virtual thread giúp giảm chi phí chờ trong nhiều tình huống, nhưng không loại bỏ temporal coupling giữa service.
+- REST using a reactive/non-blocking HTTP client can still be **business-synchronous** if Order must obtain Inventory’s result before returning a response.
+- A worker pulling messages from a queue may use **blocking database calls**, even though communication between producer and worker is asynchronous.
+- Virtual threads reduce waiting overhead in many scenarios, but they do not eliminate temporal coupling between services.
 
-Không chọn đồng bộ/bất đồng bộ chỉ vì framework hỗ trợ CompletableFuture, reactive streams, coroutine hay virtual thread. Đó là công cụ hiện thực, không phải hợp đồng nghiệp vụ.
+Do not choose synchronous or asynchronous behavior merely because a framework supports CompletableFuture, reactive streams, coroutines, or virtual threads. Those are implementation tools, not business contracts.
 
-### 2.3. Query, command và event
+### 2.3. Query, command, and event
 
-| Kiểu thông điệp | Ý nghĩa | Ví dụ | Trách nhiệm |
+| Message type | Meaning | Example | Responsibility |
 |---|---|---|---|
-| Query | Hỏi dữ liệu hoặc trạng thái | GetAvailability | Owner trả dữ liệu đúng hợp đồng |
-| Command | Yêu cầu bên sở hữu thực hiện hành động | ReserveInventory | Bên nhận quyết định chấp nhận/từ chối |
-| Event | Thông báo sự thật nghiệp vụ đã xảy ra | InventoryReserved | Producer sở hữu sự thật đã công bố |
-| Request–reply | Yêu cầu và nhận kết quả tương quan | GetPrice → PriceResult | Hai bên có reply contract |
-| Notification | Báo thay đổi hoặc kết quả | OrderConfirmed webhook | Có quy tắc gửi, nhận và retry |
+| Query | Ask for data or state | GetAvailability | Owner returns data per contract |
+| Command | Ask the owner to perform an action | ReserveInventory | Receiver decides to accept/reject |
+| Event | Announce a business fact that occurred | InventoryReserved | Producer owns the published fact |
+| Request–reply | Request and receive a correlated result | GetPrice → PriceResult | Both sides share a reply contract |
+| Notification | Notify of a change or outcome | OrderConfirmed webhook | Has send, receive, and retry rules |
 
-**OrderCreated** diễn đạt một sự kiện đã xảy ra. **ReserveInventory** diễn đạt ý định yêu cầu Inventory thực hiện thao tác. Nếu Order công bố OrderCreated rồi ngầm giả định Inventory đã giữ hàng thành công, hệ thống đang thiếu hợp đồng quyết định và trạng thái rõ ràng.
+**OrderCreated** expresses an event that has happened. **ReserveInventory** expresses an intent asking Inventory to perform an operation. If Order publishes OrderCreated and implicitly assumes Inventory succeeded in reserving stock, the system lacks an explicit decision contract and clear state.
 
-## 3. Đồng bộ request–response
+## 3. Synchronous Request–Response
 
-### 3.1. Luồng cơ bản
+### 3.1. Basic flow
 
 ~~~mermaid
 sequenceDiagram
@@ -89,55 +89,55 @@ sequenceDiagram
     U->>O: GET /orders/preview?sku=X
     O->>I: GET /inventory/availability?sku=X
     I-->>O: available=true
-    O-->>U: Preview hiện tại
+    O-->>U: Current preview
 ~~~
 
-Trong ví dụ này, người dùng cần biết tồn kho để hiển thị. Query đồng bộ có thể phù hợp nếu Inventory đáp ứng deadline. Tuy vậy, **kết quả xem trước không phải quyền giữ hàng**; trước khi cam kết bán, Inventory vẫn phải xác nhận invariant theo dữ liệu hiện tại.
+In this example, the user needs stock availability for display. A synchronous query can fit if Inventory meets the deadline. Even so, **a preview result is not a reservation guarantee**; before committing a sale, Inventory must still verify invariants against current data.
 
-### 3.2. Ưu điểm
+### 3.2. Advantages
 
-- Luồng điều khiển rõ: gửi yêu cầu, chờ, nhận kết quả hoặc lỗi.
-- Phù hợp với query và quyết định mà người dùng cần ngay.
-- HTTP/REST và gRPC có công cụ hỗ trợ contract, test, tracing và vận hành phong phú.
-- Dễ biểu diễn lỗi trong cùng request bằng status code, error body, deadline.
-- Giảm số thành phần phải quản lý khi không có nhu cầu queue hay event fan-out.
+- Clear control flow: send request, wait, receive result or error.
+- Fits queries and decisions users need immediately.
+- HTTP/REST and gRPC offer rich tooling for contracts, testing, tracing, and operations.
+- Easy to express errors within the same request via status codes, error bodies, and deadlines.
+- Fewer components to manage when queues or event fan-out are not needed.
 
-### 3.3. Giới hạn
+### 3.3. Limitations
 
-**Temporal coupling:** Bên gọi phụ thuộc việc bên nhận phản hồi vào đúng thời điểm yêu cầu. Nếu Inventory lỗi, yêu cầu của Order có thể lỗi theo.
+**Temporal coupling:** The caller depends on the receiver responding at the exact time of the request. If Inventory fails, Order’s request may fail too.
 
-**Tail latency:** Độ trễ tổng thường chịu ảnh hưởng lớn của dependency chậm nhất hoặc tổng các hop tuần tự. Một dịch vụ p99 chậm có thể kéo toàn bộ user journey chậm.
+**Tail latency:** Total latency is often heavily affected by the slowest dependency or the sum of sequential hops. One slow p99 service can slow down the entire user journey.
 
-**Tài nguyên:** Connection, thread (nếu blocking), connection pool và concurrency slot bị sử dụng trong lúc chờ. Nhiều request đang chờ có thể tạo hiệu ứng dây chuyền.
+**Resources:** Connections, threads (if blocking), connection pools, and concurrency slots are consumed while waiting. Many waiting requests can trigger cascading resource exhaustion.
 
-**Failure propagation:** Timeout và retry không giới hạn có thể biến sự cố một dependency thành bão tải trên nhiều tầng.
+**Failure propagation:** Unbounded timeouts and retries can turn a single dependency outage into a load storm across multiple layers.
 
-**Không có distributed ACID tự động:** Việc gọi Inventory rồi Payment qua HTTP không làm transaction của hai database trở thành một transaction nguyên tử.
+**No automatic distributed ACID:** Calling Inventory then Payment over HTTP does not combine two database transactions into a single atomic transaction.
 
-### 3.4. REST và gRPC
+### 3.4. REST vs. gRPC
 
-**REST/HTTP** thích hợp cho public API, truy vấn tài nguyên, gateway, browser và tích hợp phổ biến. Có thể dùng JSON hay định dạng khác; cần quy định status, pagination, error và caching semantics.
+**REST/HTTP** fits public APIs, resource queries, gateways, browsers, and broad integrations. JSON or other formats can be used; status codes, pagination, error shapes, and caching semantics must be specified.
 
-**gRPC** thích hợp cho nhiều tương tác giữa service, hợp đồng schema rõ, deadline và một số kiểu streaming. Nó cũng đòi chiến lược compatibility, timeout, load balancing và tracing. gRPC không giải quyết bản chất của coupling nếu business flow vẫn gọi quá nhiều service nối tiếp.
+**gRPC** fits internal service-to-service interactions where typed schema contracts, deadlines, and certain streaming patterns add value. It still requires compatibility strategies, timeouts, load balancing, and tracing. gRPC does not remove the essence of coupling if a business flow still calls too many services sequentially.
 
-REST và gRPC đều có blocking/non-blocking clients. Không nên suy luận transport sẽ tự xử lý idempotency, authorization hay lỗi kết quả mơ hồ.
+Both REST and gRPC have blocking and non-blocking clients. Do not assume transport automatically handles idempotency, authorization, or ambiguous outcomes.
 
-### 3.5. Khi nên chọn đồng bộ
+### 3.5. When to choose synchronous
 
-- Kết quả cần thiết để quyết định trong cùng màn hình hoặc request.
-- Tác vụ có duration dự đoán được trong overall deadline.
-- Dependency có SLO và phương án suy giảm hợp lý.
-- Lỗi nghiệp vụ và lỗi kỹ thuật có thể phân biệt.
-- Không cần buffer công việc kéo dài hoặc fan-out đến nhiều consumer.
-- Đã có cơ chế khi server thành công nhưng client timeout.
+- The result is required to decide within the same screen or request.
+- Task duration is predictable within the overall deadline.
+- Dependencies have appropriate SLOs and degradation strategies.
+- Business errors and technical errors can be distinguished.
+- There is no need to buffer long-running work or fan out to multiple consumers.
+- Handling exists for cases where the server succeeds but the client times out.
 
-**Ví dụ phù hợp:** GetProductDetail, GetAvailabilityPreview, ValidateCoupon, lấy tỉ giá hiện tại từ một owner tin cậy. Tùy domain, một command ngắn cũng có thể dùng đồng bộ.
+**Suitable examples:** GetProductDetail, GetAvailabilityPreview, ValidateCoupon, fetching the current exchange rate from a trusted owner. Depending on the domain, a short command can also be synchronous.
 
-## 4. Bất đồng bộ qua queue và event
+## 4. Asynchronous via Queues and Events
 
-### 4.1. Command qua queue
+### 4.1. Commands over a queue
 
-Order ghi PENDING rồi gửi ReserveInventory để consumer xử lý sau:
+Order writes PENDING and dispatches ReserveInventory for a consumer to process later:
 
 ~~~mermaid
 sequenceDiagram
@@ -150,19 +150,19 @@ sequenceDiagram
     O-->>U: 202 + orderId
     O->>B: ReserveInventory
     B->>I: ReserveInventory
-    I->>I: Ghi reservation theo invariant
+    I->>I: Record reservation per invariant
     I->>B: InventoryReserved / InventoryRejected
-    B->>O: Kết quả
-    O->>O: Cập nhật Order
+    B->>O: Result
+    O->>O: Update Order
     U->>O: GET /orders/{id}
-    O-->>U: Trạng thái mới nhất
+    O-->>U: Latest status
 ~~~
 
-Lợi ích chính là Order không bắt buộc đợi Inventory hoàn tất trước khi xác nhận **đã nhận yêu cầu**. Nhưng việc queue nhận message và việc Inventory giữ hàng thành công là hai mốc khác nhau.
+The main benefit is that Order does not have to wait for Inventory to finish before confirming **the request was received**. However, the queue accepting the message and Inventory successfully reserving stock are two distinct milestones.
 
 ### 4.2. Event-driven publish–subscribe
 
-Một sự kiện **OrderConfirmed** được công bố, nhiều consumer có thể phản ứng:
+An **OrderConfirmed** event is published, and multiple consumers can react:
 
 ~~~mermaid
 flowchart LR
@@ -172,65 +172,65 @@ flowchart LR
     B --> L["Loyalty"]
 ~~~
 
-Order không cần biết Notification đang chạy ở đâu. Notification có thể retry gửi email khi SMTP lỗi, Analytics có thể cập nhật báo cáo chậm hơn, Loyalty áp dụng điểm thưởng theo hợp đồng của nó.
+Order does not need to know where Notification is running. Notification can retry sending emails if SMTP fails, Analytics can update reports later, and Loyalty can award points according to its own contract.
 
-Tuy nhiên OrderConfirmed đã được publish **không chứng minh Notification gửi email xong**, cũng không chứng minh Analytics đã cập nhật. Consumer có thể lag, lỗi hoặc nhận trùng.
+However, OrderConfirmed being published **does not prove Notification finished sending the email**, nor does it prove Analytics has updated. Consumers can lag, fail, or receive duplicates.
 
-### 4.3. Ưu điểm
+### 4.3. Advantages
 
-- **Decoupling theo thời gian:** Producer có thể giao việc cho broker/queue bền vững khi consumer chưa sẵn sàng.
-- **Buffer burst:** Queue hấp thụ một phần đỉnh tải trong giới hạn năng lực, retention và dung lượng.
-- **Fan-out:** Thêm consumer độc lập dựa trên contract mà producer không phải gọi từng consumer đồng bộ.
-- **Xử lý dài:** Phù hợp với tạo báo cáo, xử lý hình ảnh, xác nhận thanh toán kéo dài, thông báo.
-- **Read projection:** Consumer có thể xây view phục vụ truy vấn, không cần fan-out mọi lần đọc.
+- **Temporal decoupling:** Producers can hand off work to a durable broker/queue when consumers are not yet available.
+- **Burst buffering:** Queues absorb traffic spikes within capacity, retention, and storage limits.
+- **Fan-out:** Independent consumers can be added via contracts without the producer calling each one synchronously.
+- **Long-running processing:** Fits report generation, image processing, prolonged payment confirmation, and notifications.
+- **Read projections:** Consumers can build query-optimized views instead of fanning out on every read.
 
-### 4.4. Giới hạn
+### 4.4. Limitations
 
-- **Eventual consistency:** Các view khác nhau có thể không cập nhật cùng lúc.
-- **Duplicate/out-of-order messages:** Cần idempotent handler, version, ordering hoặc state transition guard.
-- **Khó theo dõi:** Request ban đầu có thể kết thúc trước khi lỗi xảy ra; cần state machine, correlation ID, logs/traces và cảnh báo.
-- **Broker/queue cũng có sự cố:** Consumer lag, partition, retention, ACL, publish failure và khả năng replay phải được vận hành.
-- **Không có transaction xuyên các bên:** DB commit, broker delivery và tác dụng ở payment provider là những ranh giới độc lập.
-- **Hợp đồng event tồn tại lâu dài:** Đổi nghĩa trường hoặc cấu trúc payload có thể phá consumer cũ.
+- **Eventual consistency:** Different views may not update at the exact same time.
+- **Duplicate/out-of-order messages:** Requires idempotent handlers, versioning, ordering, or state transition guards.
+- **Harder to trace:** The initial request may end before a failure occurs; requires state machines, correlation IDs, logs/traces, and alerts.
+- **Brokers/queues can fail too:** Consumer lag, partitions, retention, ACLs, publish failures, and replay capabilities must be operated.
+- **No cross-party transactions:** DB commits, broker deliveries, and effects at payment providers are independent boundaries.
+- **Long-lived event contracts:** Changing field meanings or payload structures can break older consumers.
 
-### 4.5. Khi nên chọn bất đồng bộ
+### 4.5. When to choose asynchronous
 
-- User chấp nhận PENDING và nhận kết quả sau.
-- Tác vụ có duration biến động, cần xử lý theo batch hoặc hàng đợi.
-- Producer không cần consumer online ngay tại thời điểm gửi.
-- Nhiều consumer cần phản ứng độc lập với cùng sự kiện.
-- Có nhu cầu hấp thụ burst, giới hạn concurrency hoặc chống overload.
-- Dữ liệu có thể nhất quán cuối cùng và có cách đối soát khi chậm.
+- Users accept PENDING and receive results later.
+- Tasks have variable duration and require batch or queued processing.
+- Producers do not need consumers online at the exact time of sending.
+- Multiple consumers need to react independently to the same event.
+- There is a need to buffer bursts, limit concurrency, or prevent overload.
+- Data can be eventually consistent and has reconciliation mechanisms when delayed.
 
-## 5. Bảng so sánh lựa chọn
+## 5. Comparison Table of Choices
 
-| Tiêu chí | Đồng bộ | Bất đồng bộ |
+| Criterion | Synchronous | Asynchronous |
 |---|---|---|
-| Mốc trả kết quả | Trong lời gọi đang chờ | Qua event, callback, status hay message sau đó |
-| Dependency online cùng lúc | Thường cần phản hồi kịp thời | Broker có thể nhận khi consumer offline, tùy mức bền vững |
-| Tác động lên UX | Thích hợp kết quả tức thời | Cần PENDING, progress, polling hoặc notification |
-| Latency nhìn từ client | Gồm thời gian dependency | Acceptance có thể nhanh, completion có thể chậm |
-| Backpressure | Rate limit, concurrency limit, circuit breaker | Queue depth, consumer capacity, lag, admission control |
-| Data consistency | Response không biến nhiều DB thành ACID | Thường cần eventual consistency và state machine |
-| Duplicate requests | Retry timeout có thể tạo side effect trùng | Broker redelivery/retry có thể giao lặp |
-| Quan sát | Trace request thường dễ theo hơn | Cần correlation xuyên message và thời gian |
-| Thay đổi contract | API schema và error semantics | Event schema, consumer compatibility |
-| Failure handling | Timeout, retry, fallback, degradation | Delayed retry, DLQ, replay, reconciliation |
-| Runtime | HTTP/gRPC client, discovery, gateway | Broker, consumer group, retention, outbox |
-| Phù hợp | Query và quyết định tức thời | Workflow dài, fan-out, tác vụ nền |
+| Result delivery timing | Within the waiting call | Later via event, callback, status, or message |
+| Dependencies online together | Usually requires timely response | Broker can accept while consumer is offline, depending on durability |
+| UX impact | Suits immediate results | Needs PENDING, progress, polling, or notifications |
+| Client-perceived latency | Includes dependency duration | Acceptance can be fast; completion may be slower |
+| Backpressure | Rate limits, concurrency limits, circuit breakers | Queue depth, consumer capacity, lag, admission control |
+| Data consistency | A response does not turn multiple DBs into ACID | Usually needs eventual consistency and state machines |
+| Duplicate requests | Timeout retries can create duplicate side effects | Broker redelivery/retries can deliver duplicates |
+| Observability | Request traces are often easier to follow | Needs correlation across messages and time |
+| Contract changes | API schemas and error semantics | Event schemas, consumer compatibility |
+| Failure handling | Timeouts, retries, fallbacks, degradation | Delayed retries, DLQ, replay, reconciliation |
+| Runtime | HTTP/gRPC clients, discovery, gateway | Broker, consumer groups, retention, outbox |
+| Best suited for | Queries and immediate decisions | Long workflows, fan-out, background tasks |
 
-Không có cột nào “đúng hơn” ở mọi trường hợp. Có thể dùng cùng một giao thức trong nhiều kịch bản, nhưng hợp đồng nghiệp vụ và thời hạn quyết định cách áp dụng.
+Neither column is “more right” in every case. The same protocol can be used across many scenarios, but business contracts and deadlines determine how it is applied.
 
-## 6. Phương án kết hợp: nhận yêu cầu đồng bộ, xử lý nền bất đồng bộ
+## 6. Hybrid Pattern: Synchronous Acceptance, Asynchronous Background Processing
 
-Đây là một thiết kế thường gặp trong Microservices:
+This is a common design in Microservices:
 
-1. Client gọi POST.
-2. Order xác thực, kiểm tra điều kiện cục bộ và **lưu bền vững** operation ở trạng thái PENDING.
-3. Order đồng thời ghi outbox/job cùng transaction cục bộ để bảo đảm có thể tiếp tục.
-4. Order trả 202 Accepted, operationId và statusUrl.
-5. Worker/broker phối hợp Inventory, Payment.
-6. Client polling, SSE/WebSocket hoặc nhận notification để biết trạng thái cuối.
+1. Client sends POST.
+2. Order validates, checks local preconditions, and **durably persists** the operation in PENDING state.
+3. Order writes an outbox/job record in the same local transaction so processing is guaranteed to continue.
+4. Order returns 202 Accepted, operationId, and statusUrl.
+5. Workers/brokers coordinate Inventory and Payment.
+6. Client polls, uses SSE/WebSocket, or receives a notification to learn the final state.
 
 ~~~http
 POST /orders
@@ -255,25 +255,25 @@ Content-Type: application/json
 }
 ~~~
 
-**Quan trọng:** 202 Accepted chỉ có nghĩa hệ thống đã nhận công việc theo contract. Không được hiển thị “Đặt hàng thành công” nếu Inventory hoặc Payment còn có thể từ chối.
+**Important:** 202 Accepted only means the system accepted the work under contract. Do not display “Order placed successfully” if Inventory or Payment can still reject it.
 
-Một anti-pattern nghiêm trọng là trả 202 trước khi ghi được dữ liệu/job bền vững, sau đó chạy background task in-memory. Khi process restart, công việc có thể mất dù client đã nhận Accepted.
+A serious anti-pattern is returning 202 before durably writing data/jobs and then running an in-memory background task. When the process restarts, work can be lost even though the client received Accepted.
 
-### Các cách trả tiến độ
+### Ways to report progress
 
-| Cơ chế | Đặc điểm | Rủi ro cần xử lý |
+| Mechanism | Characteristics | Risks to handle |
 |---|---|---|
-| GET polling | Client hỏi trạng thái định kỳ | Tần suất quá cao, thừa request, cần backoff |
-| Server-Sent Events | Server đẩy cập nhật một chiều | Reconnect, last-event-id, trạng thái nguồn |
-| WebSocket | Kênh hai chiều | Kết nối lâu, reconnect, auth, scale |
-| Webhook | Server gửi callback tới server khác | Xác thực/ký, retry, replay và idempotency |
-| Broker event | Consumer nội bộ subscribe | Quyền topic, delivery, lag, DLQ |
+| GET polling | Client checks status periodically | Excessive frequency, wasted requests, needs backoff |
+| Server-Sent Events | Server pushes one-way updates | Reconnect, last-event-id, authoritative state |
+| WebSocket | Bidirectional channel | Long-lived connections, reconnect, auth, scaling |
+| Webhook | Server sends callback to another server | Auth/signatures, retries, replay, and idempotency |
+| Broker event | Internal consumers subscribe | Topic permissions, delivery, lag, DLQ |
 
-Nếu browser dùng SSE hoặc WebSocket để nhận tiến độ, nên có một API đọc lại **trạng thái chuẩn** sau reconnect. Việc bỏ lỡ một update giao diện không được làm mất sự thật nghiệp vụ.
+If a browser uses SSE or WebSocket for progress updates, there should be an API to re-read **authoritative state** after reconnect. Missing a UI update must never lose business truth.
 
-## 7. Phương án kết hợp: cập nhật read model bằng event, đọc đồng bộ
+## 7. Hybrid Pattern: Event-Updated Read Model, Synchronous Reads
 
-Trang “Chi tiết đơn” cần Order, Payment, Catalog. Có thể gọi cả ba service đồng bộ, nhưng mỗi lần mở trang sẽ chịu latency và availability của tất cả. Một read model tổng hợp là phương án khác:
+An “Order Details” page needs Order, Payment, and Catalog. You could call all three services synchronously, but every page load would suffer the latency and availability of all three. An aggregated read model is an alternative:
 
 ~~~mermaid
 flowchart LR
@@ -285,33 +285,33 @@ flowchart LR
     Q --> R
 ~~~
 
-Trong mô hình này, **việc cập nhật view là bất đồng bộ**, còn **lời gọi đọc view là đồng bộ**. Lợi ích:
+In this model, **updating the view is asynchronous**, while **reading the view is synchronous**. Benefits:
 
-- Không phải fan-out đến nhiều service cho mỗi query.
-- View tối ưu theo nhu cầu hiển thị và chỉ mục truy vấn.
-- Producer vẫn sở hữu dữ liệu nguồn sự thật.
-- Giảm temporal coupling trong đường đọc.
+- No fan-out to multiple services on every query.
+- Views are optimized for display needs and query indexes.
+- Producers still own source-of-truth data.
+- Reduces temporal coupling on the read path.
 
-Điều kiện:
+Conditions:
 
-- Phải chấp nhận read model có thể trễ.
-- Phải theo dõi consumer lag và độ mới dữ liệu.
-- Phải xử lý event trùng, event đến muộn/sai thứ tự.
-- Cần cách rebuild read model nếu state bị lỗi.
-- Không dùng projection stale để thực hiện invariant cốt lõi nếu chưa có cơ chế xác thực tại owner.
+- Must tolerate potential read model staleness.
+- Must monitor consumer lag and data freshness.
+- Must handle duplicate, late, and out-of-order events.
+- Needs a way to rebuild the read model if state becomes corrupted.
+- Do not use stale projections to enforce core invariants without verification at the owner.
 
-**CQRS** có thể tách mô hình đọc/ghi, nhưng không bắt buộc dùng event sourcing. **Event sourcing** lưu chuỗi event như nguồn sự thật và là một quyết định sâu hơn về storage, replay và evolution.
+**CQRS** can separate read and write models without requiring event sourcing. **Event sourcing** stores the event stream as the source of truth and is a deeper decision involving storage, replay, and evolution.
 
-## 8. Phương án kết hợp: đồng bộ cho quyết định cục bộ, bất đồng bộ cho workflow
+## 8. Hybrid Pattern: Synchronous for Local Decisions, Asynchronous for Workflows
 
-Trong một nghiệp vụ đặt hàng, mỗi service vẫn cần transaction cục bộ để giữ invariant, trong khi các service phối hợp qua command và event:
+In an ordering flow, each service still needs local transactions to uphold invariants, while services coordinate via commands and events:
 
-- Inventory giữ hàng và bảo đảm quy tắc không vượt số lượng khả dụng.
-- Payment quản lý đúng một logical charge và kết quả giao dịch.
-- Order điều phối quy trình đặt hàng, trạng thái PENDING/CONFIRMED/CANCELLED.
-- Notification gửi email sau khi đơn được xác nhận.
+- Inventory reserves stock and enforces the rule not to exceed available quantity.
+- Payment manages a single logical charge and transaction outcome.
+- Order coordinates the ordering workflow and PENDING/CONFIRMED/CANCELLED states.
+- Notification sends emails after the order is confirmed.
 
-### Saga có điều phối
+### Orchestrated Saga
 
 ~~~mermaid
 stateDiagram-v2
@@ -327,30 +327,30 @@ stateDiagram-v2
     REJECTED --> [*]
 ~~~
 
-Saga không phải một transaction ACID xuyên service. Một bước đã commit phải được xử lý bằng **compensation nghiệp vụ** nếu cần đảo hậu quả. Ví dụ Payment từ chối sau khi Inventory đã giữ hàng thì Order yêu cầu ReleaseInventory. Nếu Release thất bại, phải giữ trạng thái RELEASE_PENDING hoặc tương đương, rồi retry/đối soát; không tuyên bố đã hủy thành công chỉ vì gửi lệnh.
+A Saga is not a cross-service ACID transaction. A committed step must be handled with **business compensation** if its effects need to be undone. For example, if Payment rejects after Inventory reserved stock, Order requests ReleaseInventory. If Release fails, keep RELEASE_PENDING or an equivalent state, then retry/reconcile; do not declare cancellation successful merely for sending the command.
 
-### Choreography và orchestration
+### Choreography vs. orchestration
 
-| Khía cạnh | Choreography | Orchestration |
+| Aspect | Choreography | Orchestration |
 |---|---|---|
-| Cách phối hợp | Consumer phản ứng với event | Coordinator điều hành các bước |
-| Luồng ngắn | Ít thành phần điều phối | Có thể tăng độ phức tạp không cần thiết |
-| Luồng dài, nhiều bù trừ | Dễ thiếu một nơi thấy toàn bộ flow | Có state machine và ownership rõ hơn |
-| Coupling | Producer không cần biết consumer; vẫn có coupling semantic event | Coordinator biết contract và flow |
-| Failure handling | Cần correlating events xuyên nhiều consumer | Cần lưu coordinator state, retry, compensation |
-| Rủi ro | Event chain ngầm, vòng sự kiện | Coordinator trở thành nơi chứa quá nhiều domain logic |
+| Coordination style | Consumers react to events | Coordinator directs steps |
+| Short flows | Fewer coordinating components | Can add unnecessary complexity |
+| Long flows, many compensations | Easy to lack a single place seeing the whole flow | Clearer state machine and ownership |
+| Coupling | Producer need not know consumers; event semantic coupling remains | Coordinator knows contracts and flow |
+| Failure handling | Needs event correlation across consumers | Needs persisted coordinator state, retries, compensation |
+| Risks | Implicit event chains, event cycles | Coordinator accumulates too much domain logic |
 
-Không bắt buộc chọn một trong hai tuyệt đối. Có thể dùng orchestrator cho quy trình đặt hàng, đồng thời dùng choreography cho Analytics/Notification. Trách nhiệm domain vẫn thuộc các owner tương ứng.
+It is not mandatory to pick one exclusively. You can use an orchestrator for the order placement flow while using choreography for Analytics/Notification. Domain responsibilities still belong to their respective owners.
 
-### Đồng bộ một bước, bất đồng bộ bước khác
+### Synchronous for one step, asynchronous for another
 
-Nếu Inventory luôn có thể xác nhận giữ hàng trong deadline ngắn, Order có thể gọi ReserveInventory đồng bộ, rồi xử lý Payment bất đồng bộ. Hoặc ngược lại, một số authorization phải được quyết định ngay trước khi phát event.
+If Inventory can consistently confirm reservations within a short deadline, Order can call ReserveInventory synchronously and process Payment asynchronously. Or conversely, certain authorizations must be decided immediately before publishing an event.
 
-Mô hình đúng phụ thuộc việc **người dùng cần biết gì ngay** và **invariant nào phải thỏa trước khi cam kết kết quả**, không phụ thuộc mong muốn “mọi service đều dùng queue”.
+The right pattern depends on **what the user needs to know immediately** and **which invariants must hold before committing an outcome**, not a desire that “every service use a queue”.
 
-## 9. Phương án kết hợp: request–reply qua message broker
+## 9. Hybrid Pattern: Request–Reply over a Message Broker
 
-Một hệ thống có thể gửi request qua broker và nhận reply trên topic/queue khác, tương quan bằng correlationId:
+A system can send a request over a broker and receive a reply on another topic/queue, correlated by correlationId:
 
 ~~~json
 {
@@ -373,13 +373,13 @@ Reply:
 }
 ~~~
 
-Order cần giữ mapping giữa pending request và correlationId, timeout, xử lý reply lặp hoặc reply đến sau deadline.
+Order must maintain a mapping between pending requests and correlationIds, handle timeouts, and handle duplicate or late replies arriving after the deadline.
 
-**Đặt request–reply trên broker không tự loại bỏ temporal coupling.** Nếu Order vẫn block để chờ reply Risk trong 500 ms thì business flow vẫn cần Risk phản hồi kịp thời. Broker có thể giúp buffering hoặc routing, nhưng thêm queue lag, latency và vận hành. Không nên dùng broker request–reply chỉ để thay thế HTTP theo khẩu hiệu.
+**Putting request–reply on a broker does not automatically remove temporal coupling.** If Order still blocks waiting 500 ms for Risk’s reply, the business flow still requires Risk to respond on time. A broker may help with buffering or routing, yet adds queue lag, latency, and operational overhead. Do not use broker request–reply just to replace HTTP as a slogan.
 
-## 10. Phương án kết hợp: fan-out song song và trả từng phần
+## 10. Hybrid Pattern: Parallel Fan-Out and Partial Responses
 
-Một BFF cần thông tin Catalog, Ratings, Recommendation để xây màn hình sản phẩm:
+A BFF needs Catalog, Ratings, and Recommendations to build a product page:
 
 ~~~mermaid
 flowchart TD
@@ -393,59 +393,59 @@ flowchart TD
     B --> U
 ~~~
 
-Nếu các query độc lập, gọi song song có thể giảm thời gian chờ so với tuần tự. Song song không xóa latency, mà chuyển hạn chế sang **nhánh chậm nhất**, tăng concurrency và đòi quản lý cancel/deadline.
+If the queries are independent, calling them in parallel can reduce wait time compared to sequential calls. Parallelism does not eliminate latency; it shifts the bottleneck to the **slowest branch**, increases concurrency, and requires cancellation/deadline management.
 
-Nếu Catalog là dữ liệu bắt buộc còn Recommendation tùy chọn, BFF có thể trả thông tin Catalog khi Recommendation timeout. Hợp đồng response cần phân biệt **không có recommendation** với **không tải được recommendation**.
+If Catalog is mandatory while Recommendations are optional, the BFF can return Catalog information when Recommendations time out. The response contract must distinguish **no recommendations** from **failed to load recommendations**.
 
-Đặt câu hỏi:
+Questions to ask:
 
-- Nhánh nào bắt buộc, nhánh nào tùy chọn?
-- Overall deadline là bao nhiêu?
-- Nếu client cancel thì các nhánh chưa xong có được dừng?
-- Có thể trả partial response hoặc stream kết quả không?
-- Mỗi nhánh retry bao nhiêu lần và ai sở hữu policy?
-- Khi một nhánh chậm, tài nguyên của các nhánh khác có bị giữ quá lâu không?
+- Which branches are mandatory and which are optional?
+- What is the overall deadline?
+- If the client cancels, are unfinished branches stopped?
+- Can partial responses or streamed results be returned?
+- How many times does each branch retry, and who owns that policy?
+- When one branch is slow, are resources for the other branches held too long?
 
-Hybrid không nhất thiết phải có message broker. Có thể kết hợp sync fan-out, async logging, cache và event projection tùy nhu cầu.
+Hybrid does not have to involve a message broker. You can combine synchronous fan-out, async logging, caching, and event projections as needed.
 
-## 11. Timeout, deadline, retry và cancellation trong mô hình đồng bộ
+## 11. Timeouts, Deadlines, Retries, and Cancellation in Synchronous Models
 
-Với ba service gọi nối tiếp, không nên đặt timeout 2 giây cho mỗi service rồi tin request người dùng luôn hoàn thành trong 2 giây. Cần **overall deadline** và tính phần thời gian còn lại.
+With three services called sequentially, do not configure a 2-second timeout on each service and assume user requests always finish in 2 seconds. You need an **overall deadline** and must compute remaining budget.
 
-Ví dụ minh họa với ngân sách 2.000 ms:
+Illustrative example with a 2,000 ms budget:
 
-| Đoạn xử lý | Budget |
+| Processing segment | Budget |
 |---|---:|
-| Validate và xử lý cục bộ | 150 ms |
+| Validation and local processing | 150 ms |
 | Inventory | 450 ms |
 | Payment | 900 ms |
-| Lưu trạng thái/response | 150 ms |
-| Dự phòng network và queue | 350 ms |
-| **Tổng** | **2.000 ms** |
+| Persist state/response | 150 ms |
+| Network and queue buffer | 350 ms |
+| **Total** | **2,000 ms** |
 
-Đây chỉ là ví dụ định hướng. Giá trị thực tế phải dựa trên SLO, latency p95/p99, tải và điều kiện nghiệp vụ. Khi chuyển sang bước tiếp theo, hệ thống cần trừ elapsed time, không cấp lại toàn bộ budget.
+This is only an illustrative example. Actual numbers must be based on SLOs, p95/p99 latency, load, and business conditions. When moving to the next step, the system must subtract elapsed time rather than resetting the full budget.
 
-**Retry** chỉ có ích với lỗi tạm thời và thao tác có thể lặp an toàn. Cần max attempts, backoff, jitter, retry budget và một tầng chịu trách nhiệm rõ. Nếu client, gateway và service đều retry ba lần, một request có thể nhân thành nhiều attempts ngoài ý định.
+**Retries** only help for transient failures and safely repeatable operations. You need max attempts, backoff, jitter, a retry budget, and one clearly responsible layer. If the client, gateway, and service each retry three times, a single request can multiply into many unintended attempts.
 
-**Idempotency** đặc biệt quan trọng với POST tạo payment hoặc giữ hàng. Cùng logical operation cần dùng cùng idempotency key; server phải kiểm tra uniqueness, payload fingerprint và kết quả đã lưu, không chỉ nhìn header rồi bỏ qua.
+**Idempotency** is especially important for POSTs that create payments or reserve stock. The same logical operation must reuse the same idempotency key; the server must check uniqueness, payload fingerprint, and stored results rather than merely inspecting the header and ignoring it.
 
-**Cancellation** là tín hiệu người gọi không muốn tiếp tục đợi hoặc làm việc. Nó không chứng minh remote service đã dừng hay transaction đã rollback. Hủy một reservation/charge đã commit cần transition hoặc compensation nghiệp vụ có hợp đồng riêng.
+**Cancellation** is a signal that the caller no longer wants to wait or continue. It does not prove the remote service stopped or rolled back its transaction. Canceling a committed reservation or charge requires a state transition or business compensation with its own contract.
 
-## 12. Delivery semantics trong giao tiếp bất đồng bộ
+## 12. Delivery Semantics in Asynchronous Communication
 
-### 12.1. At-most-once, at-least-once và exactly-once
+### 12.1. At-most-once, at-least-once, and exactly-once
 
-**At-most-once:** Message có thể mất, không tự giao lại trong phạm vi cam kết.
+**At-most-once:** Messages can be lost and are not redelivered within the guarantee boundary.
 
-**At-least-once:** Message được nỗ lực giao đủ, có thể được giao lại. Consumer phải chịu được duplicate.
+**At-least-once:** The system attempts full delivery and may redeliver messages. Consumers must tolerate duplicates.
 
-**Exactly-once:** Một số nền tảng có thể cung cấp cơ chế xử lý đúng một lần trong phạm vi transaction hoặc luồng cụ thể. Không tự mở rộng sang side effect tại database ngoài, email provider hay payment gateway.
+**Exactly-once:** Some platforms provide once-only processing mechanisms within a specific transaction or stream boundary. This does not automatically extend to side effects in external databases, email providers, or payment gateways.
 
-Vì vậy cần thiết kế **idempotent business effect**, không chỉ kỳ vọng broker không giao trùng.
+Therefore, design **idempotent business effects** instead of merely hoping the broker never delivers duplicates.
 
-### 12.2. EventId, operationId và idempotency
+### 12.2. EventId, operationId, and idempotency
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -464,54 +464,54 @@ Ví dụ:
 }
 ~~~
 
-- **eventId:** Chống xử lý trùng một event cụ thể.
-- **aggregateId:** Danh tính domain dùng cho phân vùng hoặc tương quan.
-- **aggregateVersion:** Phát hiện event cũ hoặc không theo thứ tự.
-- **correlationId:** Nối các bước của cùng luồng nghiệp vụ.
-- **causationId:** Chỉ ra message hoặc thao tác gây nên event.
-- **operationId/idempotency key:** Giúp ngăn cùng một logical charge/reservation bị thực hiện nhiều lần, kể cả khi dùng nhiều messageId khác nhau.
+- **eventId:** Prevents duplicate processing of a specific event.
+- **aggregateId:** Domain identity used for partitioning or correlation.
+- **aggregateVersion:** Detects stale or out-of-order events.
+- **correlationId:** Connects steps of the same business flow.
+- **causationId:** Identifies the message or operation that caused this event.
+- **operationId/idempotency key:** Prevents the same logical charge or reservation from executing multiple times, even across different messageIds.
 
-Consumer có thể lưu processedEventId trong transaction cập nhật trạng thái. Nếu cùng event được giao lại, trả kết quả đã xử lý hoặc bỏ qua side effect; business operation vẫn phải có guard riêng.
+A consumer can store processedEventId in the same transaction that updates state. If the same event is redelivered, return the processed outcome or skip the side effect; the business operation must still have its own guard.
 
-### 12.3. Thứ tự event
+### 12.3. Event ordering
 
-Giả sử projection nhận:
+Suppose a projection receives:
 
 ~~~text
 OrderConfirmed (version 4)
 OrderCancelled (version 5)
 ~~~
 
-Nếu phiên bản 5 đến trước phiên bản 4, projection không được cập nhật ngược từ CANCELLED thành CONFIRMED chỉ vì xử lý muộn. Có thể dùng aggregateVersion, state transition guard, partition key theo aggregate và cơ chế xử lý sequence gap.
+If version 5 arrives before version 4, the projection must not revert from CANCELLED back to CONFIRMED just because version 4 arrived late. Use aggregateVersion, state transition guards, per-aggregate partition keys, and sequence-gap handling.
 
-Không mặc định broker có total ordering toàn hệ thống. Nhiều nền tảng chỉ bảo đảm thứ tự trong phạm vi partition/key hoặc không bảo đảm thứ tự theo cách ứng dụng đang cần.
+Do not assume a broker provides global total ordering. Many platforms only guarantee ordering within a partition/key or do not guarantee ordering in the way the application requires.
 
-### 12.4. Retry, dead-letter queue và replay
+### 12.4. Retries, dead-letter queues, and replay
 
-Consumer có thể lỗi do database chậm (transient) hoặc payload sai schema (permanent). Retry vô hạn một poison message làm tắc xử lý.
+A consumer can fail due to a slow database (transient) or a malformed payload schema (permanent). Retrying a poison message forever clogs processing.
 
-Cần phân loại lỗi, retry có giới hạn/backoff, đưa message không thể xử lý vào DLQ, cảnh báo owner và có runbook replay sau khi sửa nguyên nhân. Khi replay, vẫn phải idempotent.
+Classify errors, apply bounded retries with backoff, route unprocessable messages to a DLQ, alert the owner, and maintain a replay runbook once the root cause is fixed. Replays must remain idempotent.
 
-**Message vào DLQ không đồng nghĩa business operation đã FAILED cuối.** State owner cần biết tình trạng và đối soát để người dùng không nhìn thấy PENDING vĩnh viễn.
+**Sending a message to a DLQ does not mean the business operation is terminally FAILED.** The state owner must track the situation and reconcile so users do not see PENDING forever.
 
 ### 12.5. Backpressure
 
-Nếu producer phát 12.000 message/giây nhưng consumer xử lý 2.000/giây, backlog tăng thêm 10.000/giây. Queue chỉ **đệm** tải, không tạo capacity vô hạn.
+If a producer emits 12,000 messages/second while consumers process 2,000/second, backlog grows by 10,000/second. A queue only **buffers** load; it does not create infinite capacity.
 
-Cần theo dõi queue depth, oldest message age, consumer lag, processing time, DLQ count, retention, storage và bottleneck tại database/external API. Có thể giới hạn producer, tăng consumer, batching hoặc concurrency limit tùy thực tế.
+Monitor queue depth, oldest message age, consumer lag, processing time, DLQ count, retention, storage, and bottlenecks at databases or external APIs. Throttle producers, scale consumers, batch work, or enforce concurrency limits depending on actual constraints.
 
-## 13. Transactional outbox để tránh mất công việc
+## 13. Transactional Outbox to Prevent Lost Work
 
-Một rủi ro:
+A risk:
 
 ~~~text
-1. Order commit Order(PENDING) vào database.
-2. Order publish ReserveInventory lên broker.
+1. Order commits Order(PENDING) to the database.
+2. Order publishes ReserveInventory to the broker.
 ~~~
 
-Nếu process chết giữa bước 1 và 2, đơn đã lưu nhưng không có command để xử lý tiếp. Nếu publish trước DB commit, event có thể xuất hiện dù business transaction sau đó rollback.
+If the process dies between steps 1 and 2, the order is saved with no command to continue processing. If publishing happens before DB commit, an event can appear even if the business transaction later rolls back.
 
-**Transactional outbox** ghi cùng transaction cục bộ:
+**Transactional outbox** writes in the same local transaction:
 
 ~~~text
 BEGIN TRANSACTION
@@ -520,20 +520,20 @@ BEGIN TRANSACTION
 COMMIT
 
 Relay:
-  đọc các outbox chưa phát
-  publish tới broker
-  ghi nhận trạng thái phát
+  read unpublished outbox rows
+  publish to broker
+  record published status
 ~~~
 
-Nếu relay publish thành công rồi crash trước khi đánh dấu delivered, event có thể được phát lần nữa. Vì vậy consumer vẫn cần idempotency. Outbox cải thiện độ tin cậy giữa business commit và việc công bố, không tạo một distributed ACID transaction toàn hệ thống.
+If the relay publishes successfully and crashes before marking delivered, the event can be published again. Therefore consumers still need idempotency. An outbox improves reliability between business commits and publication, without creating a system-wide distributed ACID transaction.
 
-Relay có thể polling outbox hoặc dùng CDC. CDC là cơ chế chuyển thay đổi đã commit, không thay thế việc định nghĩa event schema, ownership và xử lý trùng.
+The relay can poll the outbox or use CDC. CDC is a mechanism for streaming committed changes; it does not replace defining event schemas, ownership, or duplicate handling.
 
-Một **inbox/processed-message table** ở consumer giúp kết hợp dedup và cập nhật business state trong cùng transaction cục bộ. Với external payment provider, cần thêm idempotency key do provider hỗ trợ và reconciliation.
+An **inbox/processed-message table** on the consumer combines deduplication and business state updates in the same local transaction. With external payment providers, also include provider-supported idempotency keys and reconciliation.
 
-## 14. Contract cho API và event
+## 14. Contracts for APIs and Events
 
-### 14.1. Hợp đồng đồng bộ
+### 14.1. Synchronous contracts
 
 ~~~http
 POST /inventory/reservations
@@ -546,7 +546,7 @@ Content-Type: application/json
 }
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -559,53 +559,53 @@ Content-Type: application/json
 }
 ~~~
 
-Hợp đồng cần xác định:
+The contract must define:
 
-- Request này hoàn thành thao tác thật hay mới tiếp nhận xử lý?
-- Kết quả từ chối nghiệp vụ có mã/trạng thái gì?
-- Khi timeout, có thể truy vấn reservation theo orderId/idempotency key không?
-- Key idempotency có phạm vi và thời hạn thế nào?
-- Có thể rollback hoặc release reservation theo điều kiện nào?
-- Thay đổi schema có tương thích với consumer còn chạy phiên bản cũ không?
+- Does this request actually complete the operation or only accept it for processing?
+- What codes/statuses represent business rejections?
+- On timeout, can the reservation be queried by orderId or idempotency key?
+- What are the scope and lifetime of the idempotency key?
+- Under what conditions can a reservation be rolled back or released?
+- Are schema changes compatible with consumers still running older versions?
 
-### 14.2. Hợp đồng event
+### 14.2. Event contracts
 
-Một event cần chủ sở hữu semantic rõ, thường có eventType, schemaVersion, eventId, aggregateId, occurredAt và payload. Nếu workflow cần ordering/correlation thì bổ sung aggregateVersion, correlationId, causationId.
+An event needs a clear semantic owner and typically includes eventType, schemaVersion, eventId, aggregateId, occurredAt, and payload. If the workflow needs ordering or correlation, add aggregateVersion, correlationId, and causationId.
 
-**Tương thích về cấu trúc không đồng nghĩa tương thích về ý nghĩa.** Nếu InventoryReserved từng có nghĩa “đã giữ hàng”, rồi bị đổi ngầm thành “đã nhận yêu cầu giữ hàng”, consumer cũ có thể xác nhận đơn sai dù JSON schema không đổi.
+**Structural compatibility does not mean semantic compatibility.** If InventoryReserved once meant “stock has been reserved” and was silently changed to mean “reservation request received”, old consumers can wrongly confirm orders even though the JSON schema did not change.
 
-Các nguyên tắc:
+Principles:
 
-- Không tùy tiện đổi nghĩa trường đã công bố.
-- Bổ sung trường theo chính sách backward/forward compatibility.
-- Có giai đoạn deprecate/migration cho breaking changes.
-- Dùng contract test và schema compatibility checks.
-- Consumer phải chịu được message từ producer/consumer khác version trong phạm vi hỗ trợ.
-- Replay event cũ phải được thiết kế theo hợp đồng version và retention.
+- Do not arbitrarily change the meaning of published fields.
+- Add fields following backward/forward compatibility policies.
+- Provide deprecation/migration periods for breaking changes.
+- Use contract tests and schema compatibility checks.
+- Consumers must tolerate messages from producers/consumers on different supported versions.
+- Replaying old events must be designed around version and retention contracts.
 
-## 15. Sở hữu dữ liệu và ngữ nghĩa nghiệp vụ quyết định giao tiếp
+## 15. Data Ownership and Business Semantics Drive Communication
 
-Trong mô hình Order–Inventory–Payment:
+In the Order–Inventory–Payment model:
 
-| Context | Sở hữu | Không nên làm |
+| Context | Owns | Should not do |
 |---|---|---|
-| Order | Vòng đời đơn, state machine, điều phối quy trình | Tự ghi stock hoặc transaction của Payment |
-| Inventory | Tồn kho khả dụng, reservation, release | Cho service khác cập nhật bảng stock trực tiếp |
-| Payment | Payment intent, giao dịch, đối soát, hoàn tiền | Để Order tự sửa bảng payment |
-| Notification | Gửi thông báo, retry và trạng thái gửi | Quyết định OrderConfirmed theo lỗi SMTP |
+| Order | Order lifecycle, state machine, workflow coordination | Directly write stock or Payment transactions |
+| Inventory | Available stock, reservations, releases | Let other services update stock tables directly |
+| Payment | Payment intents, transactions, reconciliation, refunds | Let Order modify payment tables directly |
+| Notification | Sending notifications, retries, and delivery status | Decide OrderConfirmed based on SMTP failures |
 
-Giao tiếp tốt thực hiện qua contract owner công bố. Nếu mọi service đều đọc/ghi một bảng chung, việc dùng event bus không tự tạo business autonomy. Tương tự, mỗi service có container và DB riêng cũng không bảo đảm mô hình nghiệp vụ được phân ranh phù hợp.
+Good communication goes through contracts published by the owner. If all services read and write a shared table, adding an event bus does not create business autonomy. Similarly, giving each service its own container and DB does not guarantee well-bounded business responsibilities.
 
-## 16. Quy trình mẫu hoàn chỉnh Order–Inventory–Payment
+## 16. Complete Sample Workflow: Order–Inventory–Payment
 
-### 16.1. Yêu cầu
+### 16.1. Requirements
 
-- UI nhận được operationId nhanh.
-- Inventory quyết định việc giữ hàng.
-- Payment không thu tiền trùng cùng logical attempt.
-- Nếu Payment bị từ chối sau khi đã giữ hàng, Inventory phải giải phóng reservation.
-- Notification có thể chậm mà không làm OrderConfirmed mất hiệu lực.
-- Người dùng tra cứu trạng thái cuối và các trạng thái chưa rõ.
+- UI receives an operationId quickly.
+- Inventory decides stock reservations.
+- Payment never double-charges the same logical attempt.
+- If Payment is declined after stock was reserved, Inventory must release the reservation.
+- Notification can be delayed without invalidating OrderConfirmed.
+- Users can query terminal and ambiguous statuses.
 
 ### 16.2. Happy path
 
@@ -633,18 +633,18 @@ sequenceDiagram
     O->>O: Commit CONFIRMED + outbox
     O->>B: OrderConfirmed
     B->>N: OrderConfirmed
-    N->>N: Gửi thông báo và retry riêng
+    N->>N: Send notification and retry independently
     U->>O: GET /orders/{id}
     O-->>U: CONFIRMED
 ~~~
 
-**Các đoạn sync:** POST tiếp nhận và GET trạng thái.
+**Sync segments:** POST acceptance and GET status.
 
-**Các đoạn async:** ReserveInventory command, InventoryReserved event, AuthorizePayment command, PaymentAuthorized event, OrderConfirmed event.
+**Async segments:** ReserveInventory command, InventoryReserved event, AuthorizePayment command, PaymentAuthorized event, OrderConfirmed event.
 
-**Các transaction cục bộ:** Từng service cập nhật dữ liệu do chính nó sở hữu; không có distributed transaction toàn bộ flow.
+**Local transactions:** Each service updates only the data it owns; there is no distributed transaction across the entire flow.
 
-### 16.3. Inventory hết hàng
+### 16.3. Inventory out of stock
 
 ~~~text
 PENDING
@@ -653,9 +653,9 @@ PENDING
   -> REJECTED
 ~~~
 
-Order không phát AuthorizePayment khi chưa đáp ứng điều kiện giữ hàng.
+Order does not issue AuthorizePayment when stock reservation preconditions fail.
 
-### 16.4. Payment bị từ chối
+### 16.4. Payment declined
 
 ~~~text
 INVENTORY_RESERVED
@@ -666,50 +666,50 @@ INVENTORY_RESERVED
   -> CANCELLED
 ~~~
 
-Nếu ReleaseInventory lỗi, Order chuyển **COMPENSATION_PENDING** và đối soát. Không kết luận CANCELLED khi compensation chưa hoàn tất theo contract.
+If ReleaseInventory fails, Order transitions to **COMPENSATION_PENDING** and reconciles. Do not conclude CANCELLED before compensation completes per contract.
 
-### 16.5. Payment thành công nhưng response/event bị mất
+### 16.5. Payment succeeds but response/event is lost
 
-Payment có thể đã commit hoặc provider đã charge trong khi Order vẫn thấy PAYMENT_PENDING. Recovery cần dùng cùng operationId/idempotency key, event replay hoặc query Payment theo transaction reference. Không phát charge mới với key khác khi chưa xác định kết quả.
+Payment may have committed or the provider may have charged while Order still sees PAYMENT_PENDING. Recovery requires using the same operationId/idempotency key, event replay, or querying Payment by transaction reference. Do not issue a new charge with a different key before determining the outcome.
 
-### 16.6. Notification thất bại
+### 16.6. Notification fails
 
-Khi Order đã CONFIRMED, lỗi gửi email thường không được biến đơn thành thất bại. Notification sở hữu retry, DLQ, alert và trạng thái gửi; Order vẫn giữ business state đã xác nhận.
+Once Order is CONFIRMED, an email delivery failure should generally not turn the order into a failure. Notification owns retries, DLQ, alerts, and delivery status; Order retains its confirmed business state.
 
-### 16.7. Trạng thái gợi ý
+### 16.7. Suggested states
 
-| State | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| PENDING | Yêu cầu đã được lưu và đang xử lý |
-| INVENTORY_PENDING | Đang đợi kết quả giữ hàng |
-| PAYMENT_PENDING | Đang đợi kết quả Payment |
-| CONFIRMED | Đã đáp ứng điều kiện xác nhận đơn |
-| REJECTED | Điều kiện nghiệp vụ không đáp ứng |
-| COMPENSATION_PENDING | Đang hoàn tác bước đã commit |
-| CANCELLED | Quy trình hủy hợp lệ hoàn thành |
-| REVIEW_REQUIRED | Kết quả không rõ, cần đối soát |
+| PENDING | Request has been persisted and is being processed |
+| INVENTORY_PENDING | Waiting for stock reservation result |
+| PAYMENT_PENDING | Waiting for Payment result |
+| CONFIRMED | Order confirmation conditions have been met |
+| REJECTED | Business preconditions were not met |
+| COMPENSATION_PENDING | Undoing a previously committed step |
+| CANCELLED | Valid cancellation process completed |
+| REVIEW_REQUIRED | Outcome unclear; reconciliation needed |
 
-Tên trạng thái phụ thuộc domain, nhưng không nên che giấu trạng thái trung gian chỉ để UI có hai nhãn SUCCESS/FAILED. Khi kết quả không rõ, hệ thống phải công bố đúng sự thật hiện tại.
+State names depend on the domain, but intermediate states should not be hidden just to show only two UI labels SUCCESS/FAILED. When an outcome is unknown, the system must expose the current truth accurately.
 
-## 17. Một số mẫu code/pseudocode
+## 17. Code/Pseudocode Patterns
 
-### 17.1. Query đồng bộ qua port
+### 17.1. Synchronous query via a port
 
 ~~~java
 public interface InventoryQueryPort {
     Availability getAvailability(String sku, Duration deadline);
 }
 
-// Pseudocode của application service:
+// Application service pseudocode:
 Availability a = inventoryQuery.getAvailability(
         "SKU-8", Duration.ofMillis(300)
 );
 return a.canSell(2) ? Preview.available() : Preview.unavailable();
 ~~~
 
-Các kiểu Availability và Preview là ví dụ domain do ứng dụng tự định nghĩa. Query xem trước không được coi là bằng chứng reservation đã commit.
+The Availability and Preview types are application-defined domain examples. A preview query must not be treated as proof of a committed reservation.
 
-### 17.2. Tiếp nhận async và outbox
+### 17.2. Async acceptance and outbox
 
 ~~~text
 submitOrder(command):
@@ -723,9 +723,9 @@ submitOrder(command):
     return Accepted(order.id, statusUrl)
 ~~~
 
-Bản ghi công việc phải được lưu bền vững **trước** khi trả Accepted.
+The work record must be durably persisted **before** returning Accepted.
 
-### 17.3. Consumer idempotent
+### 17.3. Idempotent consumer
 
 ~~~text
 on PaymentAuthorized(event):
@@ -741,7 +741,7 @@ on PaymentAuthorized(event):
         mark event.id processed
 ~~~
 
-Không cập nhật trạng thái vô điều kiện khi nhận event; cần transition hợp lệ và bảo vệ event trùng/đến muộn.
+Do not unconditionally update state on receiving an event; enforce valid transitions and protect against duplicate/late events.
 
 ### 17.4. GET status
 
@@ -758,178 +758,178 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu dùng WebSocket/SSE để đẩy trạng thái, client vẫn cần cách đồng bộ lại từ GET khi kết nối bị ngắt hoặc bỏ lỡ update.
+Even when using WebSocket/SSE to push status updates, the client still needs a way to resynchronize from GET after a disconnect or missed update.
 
-## 18. Observability: theo dõi cả acceptance và completion
+## 18. Observability: Tracking Both Acceptance and Completion
 
-Trong mô hình sync, một trace request có thể thấy hầu hết đường đi đang chờ. Với async, operation có thể kéo dài qua hàng chục message và process restart. Cần nối **business operation ID** với **technical trace/correlation**.
+In a synchronous model, one request trace captures most of the waiting path. With async, an operation can span dozens of messages and process restarts. Connect **business operation IDs** with **technical traces/correlation**.
 
-- **traceId:** Liên kết span trong distributed tracing; async có thể dùng propagation hoặc span links.
-- **correlationId:** Liên kết các message của cùng luồng nghiệp vụ.
-- **causationId:** Chỉ ra thao tác gây ra message hiện tại.
-- **operationId/orderId:** Định danh ổn định cho người dùng và đối soát.
-- **eventId/messageId:** Nhận diện message phục vụ dedup/tracking.
-- **attempt:** Lần thử thứ mấy để đo retry amplification.
+- **traceId:** Links spans in distributed tracing; async flows can use propagation or span links.
+- **correlationId:** Links messages belonging to the same business flow.
+- **causationId:** Points to the operation that caused the current message.
+- **operationId/orderId:** Stable identifier for users and reconciliation.
+- **eventId/messageId:** Identifies a message for deduplication/tracking.
+- **attempt:** Attempt number to measure retry amplification.
 
-Không dùng orderId/customerId làm label metric cardinality cao; log/trace có kiểm soát là nơi thích hợp hơn. Không log token hoặc dữ liệu nhạy cảm.
+Do not use orderId/customerId as high-cardinality metric labels; controlled logs/traces are the right place. Never log tokens or sensitive data.
 
-### Các chỉ số cần đo
+### Metrics to measure
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 |---|---|
-| API p50/p95/p99 latency | Độ trễ của lời gọi sync |
-| Timeout/error rate | Lỗi mạng, dependency và deadline |
-| In-flight requests/connections | Mức tài nguyên chờ |
-| Retry attempts và retry budget | Có khuếch đại tải khi lỗi không? |
-| Queue depth và oldest message age | Consumer có đang tụt lại không? |
-| Consumer processing duration | Nút thắt của worker |
-| DLQ count và replay count | Công việc không tự phục hồi |
-| Accepted → Completed duration | Thời gian thật của business operation |
-| Stuck operations | Số operation ở trạng thái trung gian quá ngưỡng |
-| Compensation/reconciliation rate | Lỗi quy trình phân tán và hiệu quả phục hồi |
-| End-to-end success rate | Kết quả nghiệp vụ thực tế |
+| API p50/p95/p99 latency | Latency of synchronous calls |
+| Timeout/error rate | Network, dependency, and deadline failures |
+| In-flight requests/connections | Waiting resource pressure |
+| Retry attempts and retry budget | Whether failures are amplifying load |
+| Queue depth and oldest message age | Whether consumers are falling behind |
+| Consumer processing duration | Worker bottlenecks |
+| DLQ count and replay count | Work failing automatic recovery |
+| Accepted → Completed duration | True duration of the business operation |
+| Stuck operations | Operations staying in intermediate states beyond threshold |
+| Compensation/reconciliation rate | Distributed workflow failures and recovery effectiveness |
+| End-to-end success rate | Actual business outcome |
 
-Nếu POST /orders trả 202 trong 50 ms nhưng chỉ 70% đơn hoàn thành trong 5 phút, không thể coi trải nghiệm đã tốt dựa trên API response latency. Cần SLO tách biệt **acceptance** và **business completion**.
+If POST /orders returns 202 in 50 ms but only 70% of orders complete within 5 minutes, the experience cannot be considered good based solely on API response latency. Separate SLOs are needed for **acceptance** and **business completion**.
 
-## 19. Bảo mật trong mô hình giao tiếp
+## 19. Security in Communication Models
 
-**Sync API:** Xác thực caller/service, authorization theo tài nguyên, TLS, rate limit, payload validation, deadline và quyền gọi API nội bộ. Không tin mọi header forwarded chỉ vì request đi qua gateway.
+**Sync API:** Caller/service authentication, resource-level authorization, TLS, rate limiting, payload validation, deadlines, and internal API access controls. Do not trust every forwarded header merely because a request passed through a gateway.
 
-**Async messaging:** Xác định ACL topic/queue, danh tính producer/consumer, giới hạn payload và dữ liệu nhạy cảm, retention/replay policies. Message trong DLQ có thể tồn tại lâu; cần quyền truy cập phù hợp.
+**Async messaging:** Define topic/queue ACLs, producer/consumer identities, payload and sensitive-data limits, and retention/replay policies. Messages in DLQs can persist for a long time and require appropriate access control.
 
-**Webhook:** Xác thực nguồn gửi bằng chữ ký hoặc cơ chế phù hợp; kiểm tra tính mới/chống replay và idempotent consumer. Callback đến từ bên ngoài không nên tự động có quyền thay đổi mọi domain state.
+**Webhook:** Verify sender authenticity via signatures or equivalent mechanisms; enforce freshness/replay protection and idempotent consumers. External callbacks must not automatically hold permission to mutate arbitrary domain state.
 
-**Hybrid status/cancel API:** POST tạo operation, GET trạng thái và lệnh cancel phải kiểm tra cùng phạm vi authorization. Không được cho người dùng A đọc hoặc hủy operation của người dùng B chỉ vì đoán được operationId.
+**Hybrid status/cancel API:** POST creation, GET status, and cancel commands must enforce the same authorization scope. User A must never be able to read or cancel User B’s operation simply by guessing operationId.
 
-## 20. Những anti-pattern cần tránh
+## 20. Anti-Patterns to Avoid
 
-1. **Chuỗi gọi sync quá sâu:** Client → Gateway → Order → Inventory → Pricing → Promotion → Payment. Availability và latency dễ phụ thuộc dây chuyền. Rà soát boundary, read model, song song hoặc async hậu xử lý.
-2. **Publish event rồi chờ mọi consumer:** Event bus chỉ thay transport, temporal coupling vẫn còn nếu producer buộc đợi Notification/Analytics trước khi trả.
-3. **Dùng event thay command không rõ owner:** OrderCreated không tự có nghĩa Inventory phải giữ hàng và Payment phải thu tiền; cần workflow contract.
-4. **Trả 200/201 khi mới enqueue:** Người dùng hiểu nhầm đã hoàn tất. Dùng 202 và trạng thái khi mới Accepted.
-5. **Fire-and-forget trong process:** Trả Accepted rồi chạy thread không lưu job; restart có thể mất việc.
-6. **Retry POST với key mới:** Gây double payment/duplicate reservation khi lần đầu đã commit nhưng response mất.
-7. **Tin broker giao đúng một lần sẽ đảm bảo side effect đúng một lần:** Consumer vẫn cần idempotency ở business boundary.
-8. **Event chứa toàn bộ schema nội bộ:** Consumer phụ thuộc producer implementation và breaking changes trở nên thường xuyên.
-9. **Không theo dõi queue lag/DLQ:** Công việc tồn đọng vô hạn nhưng API vẫn trả 202 nhanh.
-10. **Mọi service đọc/ghi chung database:** Giao tiếp qua broker không có ý nghĩa tự chủ nếu business ownership và data ownership vẫn lẫn lộn.
-11. **Request–reply qua queue nhưng chờ bằng blocking timeout ngắn:** Có broker nhưng không giảm temporal coupling; còn tăng hop và queue lag.
-12. **Một timeout được hiểu là thất bại nghiệp vụ chắc chắn:** Phải đối soát vì side effect có thể đã xảy ra.
-13. **Mọi thay đổi contract buộc release đồng thời:** Cần schema evolution, contract test và versioning.
-14. **Lạm dụng async cho thao tác bắt buộc phản hồi ngay:** Tăng complexity mà không tăng giá trị; cân nhắc query sync.
-15. **Tăng consumer vô hạn để giải quyết backlog:** Nút thắt có thể nằm ở DB hoặc external API; cần backpressure và capacity planning.
+1. **Overly deep sync call chains:** Client → Gateway → Order → Inventory → Pricing → Promotion → Payment. Availability and latency become chained together. Review boundaries, read models, parallelism, or async post-processing.
+2. **Publishing events then waiting for all consumers:** An event bus only changes transport; temporal coupling remains if the producer blocks on Notification/Analytics before responding.
+3. **Using events as ownerless commands:** OrderCreated does not automatically mean Inventory must reserve stock and Payment must charge; explicit workflow contracts are required.
+4. **Returning 200/201 upon merely enqueuing:** Users mistake acceptance for completion. Use 202 and an accepted status.
+5. **In-process fire-and-forget:** Returning Accepted and spawning a thread without persisting a job; restarts can lose work.
+6. **Retrying POST with a new key:** Causes double payments or duplicate reservations when the first attempt committed but the response was lost.
+7. **Believing broker once-only delivery guarantees once-only side effects:** Consumers still need idempotency at the business boundary.
+8. **Putting full internal schemas into events:** Consumers couple to producer internals and breaking changes become frequent.
+9. **Ignoring queue lag/DLQ:** Work piles up indefinitely while the API keeps returning 202 quickly.
+10. **Every service reading/writing a shared database:** Communicating over a broker provides no real autonomy if business and data ownership remain entangled.
+11. **Request–reply over a queue with short blocking timeouts:** Adds broker hops and queue lag without removing temporal coupling.
+12. **Treating a timeout as a definite business failure:** Reconciliation is required because side effects may already have happened.
+13. **Forcing simultaneous releases for every contract change:** Use schema evolution, contract tests, and versioning.
+14. **Overusing async for operations requiring immediate answers:** Adds complexity without value; consider sync queries.
+15. **Scaling consumers infinitely to clear backlog:** The bottleneck may be the DB or an external API; apply backpressure and capacity planning.
 
-## 21. Ma trận chọn mô hình theo use case
+## 21. Pattern Selection Matrix by Use Case
 
-| Use case | Cần biết ngay | Có thể xử lý sau | Phương án phù hợp |
+| Use case | Needed immediately | Can process later | Suitable approach |
 |---|---|---|---|
-| Xem chi tiết sản phẩm | Thông tin hiển thị | Analytics lượt xem | Sync query + async analytics |
-| Xem tồn kho ước lượng | Giá trị hiện tại | Cập nhật projection | Sync query hoặc read model |
-| Áp mã khuyến mãi | Hợp lệ và mức giảm | Thống kê áp mã | Sync decision + async telemetry |
-| Tạo đơn có nhiều bước | Đã nhận orderId | Giữ hàng, thanh toán, thông báo | Sync acceptance + async saga |
-| Thanh toán cần kết quả ngay | Kết quả authorization | Settlement/notification | Sync step nếu SLO đáp ứng + async hậu xử lý |
-| Xuất báo cáo lớn | Đã tạo job | Tạo file, thông báo | Async job + GET status |
-| Gửi email sau đặt hàng | Không cần trong request | Retry gửi email | Async event/queue |
-| Trang tổng hợp đơn hàng | View để hiển thị | Đồng bộ dữ liệu nhiều domain | Async projection + sync query |
-| Quy trình phê duyệt nhiều bước | Trạng thái yêu cầu hiện tại | Các bước phê duyệt | Async workflow + status |
-| BFF lấy nhiều nội dung | Thông tin bắt buộc | Recommendation tùy chọn | Parallel sync + partial fallback |
+| View product details | Display information | View analytics | Sync query + async analytics |
+| View estimated stock | Current estimate | Projection updates | Sync query or read model |
+| Apply promo code | Validity and discount amount | Usage statistics | Sync decision + async telemetry |
+| Create multi-step order | Accepted orderId | Stock reservation, payment, notification | Sync acceptance + async saga |
+| Payment needing immediate result | Authorization result | Settlement/notification | Sync step if SLO permits + async post-processing |
+| Export large report | Job created | File generation, notification | Async job + GET status |
+| Send post-order email | Not needed in request | Email send retries | Async event/queue |
+| Order summary page | Display view | Multi-domain data sync | Async projection + sync query |
+| Multi-step approval workflow | Current request state | Approval stages | Async workflow + status |
+| BFF fetching multiple sections | Mandatory info | Optional recommendations | Parallel sync + partial fallback |
 
-Các lựa chọn là gợi ý; cần xác thực độ trễ, tính nhất quán và điều kiện nghiệp vụ trong từng hệ thống.
+These options are starting recommendations; verify latency, consistency, and business rules in each system.
 
-## 22. Bài thực hành: thiết kế hybrid flow và kiểm chứng lỗi
+## 22. Practice Lab: Designing a Hybrid Flow and Verifying Failures
 
-**Đề bài:** Thiết kế một hệ thống Order–Inventory–Payment–Notification. Inventory có thể phản hồi nhanh trong điều kiện thường, Payment đôi khi chờ xác nhận lâu, Notification có thể lỗi nhiều phút.
+**Prompt:** Design an Order–Inventory–Payment–Notification system. Inventory can respond quickly under normal conditions, Payment sometimes waits a long time for confirmation, and Notification can fail for several minutes.
 
-### Bước 1 — Viết hợp đồng trách nhiệm
+### Step 1 — Write responsibility contracts
 
-Lập bảng:
+Build a table:
 
-- GetAvailabilityPreview: query, owner Inventory;
-- CreateOrder: command, owner Order;
-- ReserveInventory: command, owner Inventory;
-- InventoryReserved/Rejected: event của Inventory;
-- AuthorizePayment: command, owner Payment;
-- PaymentAuthorized/Rejected: event của Payment;
-- OrderConfirmed: event của Order;
-- SendConfirmationEmail: công việc của Notification.
+- GetAvailabilityPreview: query, owned by Inventory;
+- CreateOrder: command, owned by Order;
+- ReserveInventory: command, owned by Inventory;
+- InventoryReserved/Rejected: events from Inventory;
+- AuthorizePayment: command, owned by Payment;
+- PaymentAuthorized/Rejected: events from Payment;
+- OrderConfirmed: event from Order;
+- SendConfirmationEmail: work owned by Notification.
 
-Xác định bước nào người dùng cần biết ngay và bước nào có thể chờ.
+Identify which steps the user needs to know immediately and which can wait.
 
-### Bước 2 — Vẽ ba sơ đồ
+### Step 2 — Draw three diagrams
 
-Vẽ một phiên bản tất cả sync HTTP, một phiên bản async hoàn toàn và một phiên bản hybrid. Nêu temporal coupling, consistency, nơi lưu business state và cách phục hồi cho mỗi phiên bản.
+Draw a fully synchronous HTTP version, a fully asynchronous version, and a hybrid version. State temporal coupling, consistency, where business state is stored, and recovery mechanisms for each.
 
-### Bước 3 — Thiết kế API và event
+### Step 3 — Design APIs and events
 
-Tạo mẫu POST /orders, GET /orders/{id}, ReserveInventory và PaymentAuthorized. Ghi đủ idempotency key, correlationId, eventId, version, trạng thái và error semantics.
+Draft samples for POST /orders, GET /orders/{id}, ReserveInventory, and PaymentAuthorized. Include idempotency keys, correlationId, eventId, versions, statuses, and error semantics.
 
-### Bước 4 — Thiết kế transaction/outbox
+### Step 4 — Design transaction/outbox
 
-Viết pseudocode thể hiện Order(PENDING) và outbox được commit cùng transaction. Giải thích trường hợp relay publish lặp, consumer crash trước ACK, Payment hoàn tất nhưng Order chưa nhận event.
+Write pseudocode showing Order(PENDING) and the outbox committed in the same transaction. Explain duplicate relay publishes, consumer crashes before ACK, and Payment completing while Order has not yet received the event.
 
-### Bước 5 — Tiêm lỗi
+### Step 5 — Fault injection
 
-Mô phỏng:
+Simulate:
 
-1. Inventory trả hết hàng.
-2. Payment commit rồi response/event thất lạc.
-3. Broker không khả dụng.
-4. Consumer nhận duplicate/out-of-order event.
-5. Notification liên tục lỗi SMTP.
-6. Người dùng gửi lại POST sau timeout.
+1. Inventory returning out of stock.
+2. Payment committing and then losing the response/event.
+3. Broker unavailability.
+4. Consumer receiving duplicate/out-of-order events.
+5. Notification encountering continuous SMTP failures.
+6. User resubmitting POST after a timeout.
 
-Mỗi trường hợp phải có trạng thái cuối hợp lệ, không trùng business side effect và tín hiệu quan sát được.
+Each case must yield a valid final state, zero duplicate business side effects, and observable signals.
 
-### Bước 6 — Đo SLO
+### Step 6 — Measure SLOs
 
-Theo dõi acceptance latency, time to complete, consumer lag, DLQ, retry count, compensation pending và số operation cần đối soát. Đề xuất ngưỡng theo nhu cầu thực tế.
+Track acceptance latency, time to complete, consumer lag, DLQ, retry count, pending compensations, and operations needing reconciliation. Propose thresholds aligned with real requirements.
 
-### Bước 7 — Viết ADR
+### Step 7 — Write an ADR
 
-Ghi vì sao chọn sync, async hoặc hybrid cho từng interaction; nêu phương án thay thế, trade-off, rủi ro, cách rollback/replay, lý do dựa trên nghiệp vụ và điều kiện đánh giá lại.
+Document why sync, async, or hybrid was chosen for each interaction; note alternatives, trade-offs, risks, rollback/replay approaches, business rationale, and re-evaluation triggers.
 
-**Sản phẩm thực hành:** Bảng chọn mô hình, hai hoặc ba sequence diagram, API/event contracts, state machine, outbox pseudocode, kết quả tiêm lỗi và một ADR có thể review.
+**Deliverables:** Model selection table, two or three sequence diagrams, API/event contracts, state machine, outbox pseudocode, fault injection results, and a reviewable ADR.
 
-## 23. Câu hỏi ôn tập
+## 23. Review Questions
 
-1. Synchronous communication khác blocking I/O ở điểm nào?
-2. HTTP trả 202 Accepted là đồng bộ hay bất đồng bộ? Trả lời theo hai lớp: request và business workflow.
-3. Khi nào GetAvailabilityPreview nên dùng sync HTTP, và khi nào cần read projection?
-4. Vì sao event OrderCreated không đồng nghĩa Payment đã hoàn tất?
-5. Một broker request–reply có thể vẫn có temporal coupling như thế nào?
-6. Tại sao không nên nối chuỗi 6–7 dependency sync trên đường người dùng chờ?
-7. Nếu Notification chết, nên để OrderConfirmed thất bại không? Phụ thuộc điều kiện nào?
-8. Outbox giải quyết cửa sổ lỗi nào giữa DB commit và publish message?
-9. Vì sao dùng outbox vẫn cần consumer idempotent?
-10. Khi Order POST timeout nhưng Payment đã commit, cần idempotency và reconciliation ra sao?
-11. Có thể dùng event-driven mà vẫn bị semantic coupling như thế nào?
-12. Saga orchestration và choreography khác nhau ở cách sở hữu flow và compensation ra sao?
-13. Khi nào nên dùng polling, SSE, WebSocket hay webhook để trả kết quả async?
-14. Consumer nhận event version 5 rồi version 4, làm sao ngăn trạng thái quay ngược?
-15. Tại sao queue depth thấp không đủ chứng minh completion SLO tốt?
-16. Khi message vào DLQ, ai chịu trách nhiệm trạng thái nghiệp vụ?
-17. Tại sao thay REST bằng broker không tự biến một transaction liên miền thành ACID?
-18. Với BFF fan-out, dữ liệu nào có thể được trả partial khi một dependency timeout?
-19. Làm sao đo lợi ích thật của hybrid so với chỉ đo thời gian POST trả 202?
-20. Bạn sẽ dựa vào các tiêu chí gì để chọn transport cho một use case mới?
+1. How does synchronous communication differ from blocking I/O?
+2. Is HTTP returning 202 Accepted synchronous or asynchronous? Answer across both layers: request and business workflow.
+3. When should GetAvailabilityPreview use synchronous HTTP, and when does it need a read projection?
+4. Why does an OrderCreated event not imply Payment has completed?
+5. How can a broker request–reply flow still exhibit temporal coupling?
+6. Why should you avoid chaining 6–7 synchronous dependencies on the user-waiting path?
+7. If Notification crashes, should OrderConfirmed fail? What conditions determine this?
+8. What failure window between DB commit and message publish does the outbox solve?
+9. Why is an idempotent consumer still required when using an outbox?
+10. When an Order POST times out but Payment already committed, how must idempotency and reconciliation work?
+11. How can an event-driven system still suffer from semantic coupling?
+12. How do saga orchestration and choreography differ in flow ownership and compensation?
+13. When should you use polling, SSE, WebSocket, or webhooks to return async results?
+14. If a consumer receives event version 5 and then version 4, how do you prevent state regression?
+15. Why is low queue depth insufficient to prove a good completion SLO?
+16. When a message lands in a DLQ, who owns the business state?
+17. Why does replacing REST with a broker not turn a cross-domain transaction into ACID?
+18. In BFF fan-out, what data can be returned partially when a dependency times out?
+19. How do you measure the true benefit of hybrid beyond just POST 202 response latency?
+20. What criteria will you use to pick a transport for a new use case?
 
-## 24. Checklist trước khi đưa mô hình giao tiếp vào vận hành
+## 24. Production Readiness Checklist for Communication Models
 
-- [ ] Mỗi tương tác được phân loại query, command hoặc event với owner rõ.
-- [ ] Phân biệt thời điểm **Accepted** và **BusinessCompleted**.
-- [ ] Các bước bắt buộc phản hồi tức thời có deadline và SLO phù hợp.
-- [ ] Quy trình async có operationId, state machine và cách tra cứu tiến độ.
-- [ ] API có error contract, idempotency, timeout/retry policy rõ.
-- [ ] Message có schema/version, eventId, correlationId và metadata cần thiết.
-- [ ] Consumer chịu được duplicate, event đến muộn và out-of-order.
-- [ ] Các ghi business state và công bố event có chiến lược outbox hoặc cơ chế bền vững tương đương.
-- [ ] Retry có giới hạn, backoff, jitter và không khuếch đại tải vô hạn.
-- [ ] Queue có lag/oldest-age metrics, DLQ và replay runbook.
-- [ ] Workflow đa dịch vụ có compensation và reconciliation khi cần.
-- [ ] UI không coi 202 là thành công cuối; timeout không bị coi là thất bại nghiệp vụ chắc chắn.
-- [ ] Có SLO cho acceptance và end-to-end business completion.
-- [ ] Auth/authz được áp dụng trên API, broker, webhook và status endpoints.
-- [ ] Đã thử response mất sau commit, broker outage, duplicate event, consumer restart và compensation failure.
-- [ ] Công cụ được chọn phục vụ yêu cầu nghiệp vụ, latency, consistency, throughput và chi phí vận hành.
+- [ ] Every interaction is classified as a query, command, or event with a clear owner.
+- [ ] **Accepted** and **BusinessCompleted** milestones are clearly separated.
+- [ ] Steps requiring immediate responses have appropriate deadlines and SLOs.
+- [ ] Async workflows have an operationId, state machine, and status lookup mechanism.
+- [ ] APIs define clear error contracts, idempotency, and timeout/retry policies.
+- [ ] Messages include schema/version, eventId, correlationId, and required metadata.
+- [ ] Consumers tolerate duplicates, delayed events, and out-of-order delivery.
+- [ ] State writes and event publication use an outbox or equivalent durability mechanism.
+- [ ] Retries are bounded with backoff and jitter and cannot amplify load indefinitely.
+- [ ] Queues have lag/oldest-age metrics, DLQs, and replay runbooks.
+- [ ] Multi-service workflows define compensation and reconciliation where needed.
+- [ ] UI does not treat 202 as final success; timeouts are not treated as definite business failures.
+- [ ] Separate SLOs exist for acceptance and end-to-end business completion.
+- [ ] Auth/authz are enforced on APIs, brokers, webhooks, and status endpoints.
+- [ ] Tested for lost responses after commit, broker outages, duplicate events, consumer restarts, and compensation failures.
+- [ ] Chosen tools serve business requirements, latency, consistency, throughput, and operational cost.
 
-**Kết luận:** Giao tiếp đồng bộ phù hợp khi cần kết quả đúng hạn để quyết định ngay. Bất đồng bộ phù hợp cho xử lý kéo dài, tích hợp qua sự kiện và hấp thụ tải bằng queue trong giới hạn. Trong hệ thống Microservices thực tế, **mô hình kết hợp** thường cho phép giữ trải nghiệm người dùng tốt mà vẫn tách được các công việc hậu xử lý và quy trình liên miền. Tính đúng đắn phụ thuộc vào contract, state machine, data ownership, idempotency, outbox, quan sát và đối soát xuyên các ranh giới dịch vụ.
+**Conclusion:** Synchronous communication fits when timely results are needed to decide immediately. Asynchronous communication fits long-running processing, event-based integration, and bounded load buffering via queues. In real-world Microservices systems, **hybrid models** often preserve good user experience while decoupling background post-processing and cross-domain workflows. Correctness depends on contracts, state machines, data ownership, idempotency, outboxes, observability, and reconciliation across service boundaries.

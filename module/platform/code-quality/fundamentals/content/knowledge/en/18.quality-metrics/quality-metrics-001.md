@@ -1,217 +1,217 @@
-# Xác định câu hỏi cần trả lời trước khi chọn chỉ số
+# Define the Question Before Choosing the Metric
 
-Trong chương **Chỉ số chất lượng** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta học một bước thường bị bỏ qua trước khi mở dashboard hay đặt mục tiêu “coverage trên 80%”: **xác định chính xác câu hỏi nào cần được trả lời để đưa ra quyết định kỹ thuật tốt hơn**.
+In the **Quality Metrics** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we learn a step that is often skipped before opening a dashboard or setting a target like "coverage above 80%": **defining the exact question that needs to be answered to make better engineering decisions**.
 
-Module **CODE_QUALITY_FUNDAMENTALS** hướng đến việc hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Chỉ số (*metric*) là công cụ quan sát một phần của những thuộc tính ấy. Nó giúp phát hiện xu hướng, đặt câu hỏi, kiểm tra giả thuyết và theo dõi tác động của thay đổi. Nhưng một con số đẹp không tự đồng nghĩa phần mềm tốt: 100% độ bao phủ nhánh vẫn có thể bỏ sót lỗi tại đúng ngưỡng; một phương thức ngắn vẫn có thể rất khó hiểu; thời gian review giảm không bảo đảm review có chất lượng.
+The **CODE_QUALITY_FUNDAMENTALS** module focuses on understanding the properties that determine whether source code is **reliable, understandable, and easy to change**. A *metric* is a tool for observing part of those properties. It helps detect trends, raise questions, test hypotheses, and track the impact of changes. However, a good number does not automatically mean good software: 100% branch coverage can still miss a bug right at a threshold; a short method can still be very hard to understand; a shorter review time does not guarantee a high-quality review.
 
-> **Đừng bắt đầu bằng câu hỏi “chúng ta nên đo chỉ số gì?”. Hãy bắt đầu bằng “điều gì chúng ta cần biết, để ai quyết định việc gì, trong phạm vi và khoảng thời gian nào?”.**
+> **Do not start by asking "what metrics should we measure?". Start with "what do we need to know, so that who can decide what, within what scope and timeframe?".**
 
-Bài này hướng dẫn cách chuyển **mục tiêu chất lượng → câu hỏi cần trả lời → bằng chứng phù hợp → chỉ số có định nghĩa rõ → hành động có thể thực hiện**, cùng các giới hạn khi dùng chỉ số trong phát triển Java.
+This lesson guides you through turning a **quality goal → question to answer → appropriate evidence → well-defined metric → actionable step**, along with the limitations of using metrics in Java development.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **mục tiêu chất lượng**, **câu hỏi cần trả lời**, **chỉ số** và **quyết định dựa trên bằng chứng**.
-2. Viết một câu hỏi đo lường cụ thể về tính đúng đắn, khả năng đọc, khả năng kiểm thử, độ phức tạp hoặc khả năng thay đổi mã.
-3. Chọn một hoặc nhiều chỉ số phù hợp với câu hỏi, thay vì mặc định dùng LOC, coverage hoặc số lượng bug cho mọi vấn đề.
-4. Xác định đơn vị, mẫu số, phạm vi mã, khoảng thời gian, nguồn dữ liệu và điều kiện loại trừ của chỉ số.
-5. Giải thích giới hạn của các chỉ số như coverage, cyclomatic complexity, defect count, lead time và độ trễ vận hành.
-6. Nhận biết rủi ro tối ưu theo chỉ số (*Goodhart's law*), ngụy kết luận từ dữ liệu thiếu, mẫu nhỏ hoặc so sánh không tương đồng.
-7. Kết hợp chỉ số định lượng với review, test và quan sát định tính để ra quyết định an toàn.
-8. Thiết kế một kế hoạch đo lường nhỏ, có khả năng triển khai và kiểm tra lại khi mục tiêu thay đổi.
+1. Distinguish between a **quality goal**, a **question to answer**, a **metric**, and an **evidence-based decision**.
+2. Formulate a concrete measurement question about correctness, readability, testability, complexity, or modifiability of code.
+3. Choose one or more metrics that fit the question, rather than defaulting to LOC, coverage, or bug count for every problem.
+4. Define a metric's unit, denominator, code scope, time window, data source, and exclusion criteria.
+5. Explain the limitations of metrics such as coverage, cyclomatic complexity, defect count, lead time, and operational latency.
+6. Recognize the risk of optimizing for a metric (*Goodhart's law*), as well as false conclusions from incomplete data, small samples, or non-comparable comparisons.
+7. Combine quantitative metrics with code reviews, tests, and qualitative observations to make safe decisions.
+8. Design a small, actionable measurement plan that can be revisited when goals change.
 
-## 2. Vì sao phải xác định câu hỏi trước?
+## 2. Why Define the Question First?
 
-Một nhóm có thể bắt đầu bằng mục tiêu nghe có vẻ hợp lý:
+A team might start with goals that sound reasonable:
 
-- “Coverage phải đạt 90%.”
-- “Mỗi hàm không được quá 30 dòng.”
-- “Số lỗi được báo phải giảm 50%.”
-- “Review mỗi PR trong vòng một giờ.”
+- "Coverage must reach 90%."
+- "Every method must be under 30 lines."
+- "Reported bugs must drop by 50%."
+- "Review every PR within one hour."
 
-Nếu không biết vấn đề cần giải quyết, những ngưỡng ấy dễ biến thành **mục tiêu hình thức**. Nhóm có thể tăng coverage bằng test không kiểm tra kết quả, chia một hàm thành nhiều helper tên mơ hồ, giảm số bug bằng cách không ghi nhận bug hoặc phê duyệt PR quá nhanh để đạt thời gian review.
+Without knowing what problem needs to be solved, those thresholds easily turn into **vanity targets**. A team can raise coverage with tests that do not assert outcomes, split one method into many vaguely named helpers, reduce bug counts by not logging bugs, or approve PRs too quickly just to meet review-time targets.
 
-Một câu hỏi có thể dẫn đến hành động hơn là:
+A more actionable question is:
 
-> “Những thay đổi trong logic tính phí ba tháng gần đây bị lọt lỗi ở điều kiện biên nào, và các test hồi quy hiện đã bảo vệ những điều kiện đó chưa?”
+> "In changes to fee-calculation logic over the past three months, at which boundary conditions did bugs escape, and do current regression tests protect those conditions?"
 
-Câu hỏi này gợi ý nhiều loại bằng chứng: lịch sử sự cố, các điều kiện biên trong đặc tả, test hiện có, branch coverage của đoạn mã liên quan và kết quả review. Một con số coverage tổng repository có thể **không phải câu trả lời phù hợp nhất**.
+This question points to multiple kinds of evidence: incident history, boundary conditions in the specification, existing tests, branch coverage of the relevant code, and review findings. A repository-wide coverage percentage might **not be the most suitable answer**.
 
-### 2.1. Hai cách bắt đầu
+### 2.1. Two Ways to Start
 
-| Bắt đầu từ chỉ số | Bắt đầu từ câu hỏi |
+| Starting from a metric | Starting from a question |
 | --- | --- |
-| “Tăng line coverage lên 90%.” | “Phần logic quan trọng nào chưa được thực thi bởi test tự động?” |
-| “Giảm số dòng mỗi phương thức.” | “Những phương thức nào khiến người mới khó hiểu hành vi hoặc thường bị sửa sai?” |
-| “Giảm số bug mở.” | “Lỗi nghiêm trọng nào vẫn đến tay người dùng, và vì sao không được phát hiện sớm?” |
-| “Tăng số commit mỗi ngày.” | “Các thay đổi cần thiết có được đưa vào sử dụng an toàn, với thời gian chờ và tỷ lệ thất bại chấp nhận được không?” |
-| “Hạ p95 bằng mọi giá.” | “Tác vụ người dùng nào vượt yêu cầu độ trễ, trong mẫu tải nào, và thời gian bị tiêu hao ở đâu?” |
+| "Increase line coverage to 90%." | "Which critical pieces of logic are not yet executed by automated tests?" |
+| "Reduce lines per method." | "Which methods make it hard for newcomers to understand behavior or are frequently mis-edited?" |
+| "Reduce open bug count." | "Which severe bugs are still reaching users, and why were they not caught earlier?" |
+| "Increase commits per day." | "Are needed changes being delivered safely with acceptable wait times and failure rates?" |
+| "Lower p95 at all costs." | "Which user operations exceed latency requirements, under which load patterns, and where is time being spent?" |
 
-Cột bên phải chưa đưa ra chỉ số ngay. Đó là chủ ý: **câu hỏi quyết định cách đo**, còn phép đo cần được lựa chọn theo thuộc tính mà câu hỏi muốn làm rõ.
+The right-hand column does not name a metric immediately. That is intentional: **the question determines how to measure**, and the measurement should be chosen for the property the question aims to clarify.
 
-## 3. Phân biệt mục tiêu, câu hỏi, chỉ số và hành động
+## 3. Distinguishing Goals, Questions, Metrics, and Actions
 
-Một khung suy nghĩ đơn giản tương tự cách tiếp cận *Goal–Question–Metric (GQM)*:
+A simple thinking framework similar to the *Goal–Question–Metric (GQM)* approach:
 
 ~~~text
-Mục tiêu chất lượng
+Quality goal
         |
         v
-Câu hỏi cần có câu trả lời
+Question needing an answer
         |
         v
-Bằng chứng và phép đo phù hợp
+Appropriate evidence and measurement
         |
         v
-Diễn giải trong ngữ cảnh
+Interpretation in context
         |
         v
-Quyết định / hành động
+Decision / action
         |
         v
-Đo lại và xem xét kết quả
+Re-measure and review results
 ~~~
 
-### 3.1. Mục tiêu là điều muốn cải thiện
+### 3.1. A Goal Is What You Want to Improve
 
-Ví dụ: **giảm nguy cơ tính sai số tiền trong hệ thống đặt hàng khi chính sách giá được thay đổi**.
+Example: **reduce the risk of miscalculating amounts in the ordering system when pricing policies change**.
 
-Mục tiêu tốt đủ gần nhu cầu thực: giảm sai lệch, cải thiện khả năng khôi phục, giúp người khác sửa logic an toàn. “Tăng điểm chất lượng lên 95” chưa cho biết vì sao con số ấy có ích.
+A good goal stays close to real needs: reducing discrepancies, improving recoverability, helping others modify logic safely. "Raise the quality score to 95" does not tell you why that number is useful.
 
-### 3.2. Câu hỏi là khoảng trống tri thức cần làm rõ
+### 3.2. A Question Is a Knowledge Gap to Clarify
 
-Ví dụ:
+Examples:
 
-1. Những thay đổi về tính giá thường gây lỗi ở nhóm điều kiện nào?
-2. Bộ test đã kiểm tra đúng ngưỡng, ngay dưới và ngay trên ngưỡng chưa?
-3. Các nhánh xử lý lỗi trong mã vừa sửa có được chạy hay không?
-4. Khi phát hiện sai lệch, mất bao lâu để xác định quy tắc và nơi chịu trách nhiệm?
-5. Quy trình phát hành có làm lỗi tính giá lọt vào production không?
+1. Which groups of conditions most often cause bugs when pricing logic changes?
+2. Does the test suite verify values right at the threshold, just below it, and just above it?
+3. Are error-handling branches in the recently modified code being executed?
+4. When a discrepancy is detected, how long does it take to identify the rule and the responsible place in code?
+5. Is the release process letting pricing bugs slip into production?
 
-Không phải tất cả câu hỏi đều cần một chỉ số phần trăm. Một câu hỏi như “tại sao phép tính phụ thuộc tổng trước chiết khấu?” có thể được trả lời tốt hơn bằng **đặc tả, ADR và review mã**, không phải dashboard.
+Not every question requires a percentage metric. A question like "why does this calculation depend on the pre-discount subtotal?" may be better answered by **specifications, ADRs, and code reviews**, not a dashboard.
 
-### 3.3. Chỉ số là một phép quan sát cụ thể
+### 3.3. A Metric Is a Specific Observation
 
-Ví dụ: **tỷ lệ nhánh được thực thi của mã tính giá đã thay đổi trong PR**, đo bằng công cụ coverage đã chọn.
+Example: **the proportion of executed branches in the modified pricing code of a PR**, measured by the chosen coverage tool.
 
-Chỉ số trả lời câu hỏi rất hẹp: các nhánh được công cụ đếm có được thực thi không? Nó **không trả lời** liệu kết quả tính tiền đúng, assertion có mạnh hoặc nghiệp vụ đã đủ trường hợp biên.
+The metric answers a very narrow question: were the branches counted by the tool executed? It **does not answer** whether the calculated amount is right, whether assertions are strong, or whether all business edge cases are covered.
 
-### 3.4. Hành động là điều sẽ làm khác đi khi có bằng chứng
+### 3.4. An Action Is What Changes Given the Evidence
 
-Ví dụ:
+Examples:
 
-- Nếu một nhánh quan trọng chưa được chạy, thêm test tạo đúng tình huống và assertion có ý nghĩa.
-- Nếu đã có cả hai nhánh nhưng từng lỗi ở đúng ngưỡng, bổ sung test giá trị biên và xem lại oracle.
-- Nếu vấn đề đến từ dữ liệu phiên bản cũ, thêm contract/integration test thay vì chỉ tăng unit coverage.
-- Nếu chưa biết nguyên nhân, điều tra thêm thay vì vội chặn mọi PR bằng một tỷ lệ cố định.
+- If an important branch was never executed, add a test that triggers that scenario with meaningful assertions.
+- If both branches are executed but a bug occurred right at the threshold, add boundary-value tests and review the test oracle.
+- If the issue comes from legacy data versions, add contract/integration tests rather than only increasing unit coverage.
+- If the cause is still unknown, investigate further instead of immediately blocking every PR with a fixed percentage.
 
-**Chỉ số hữu ích khi có mối liên hệ rõ với một quyết định có thể thực hiện.**
+**A metric is useful when it has a clear link to an actionable decision.**
 
-## 4. Một câu hỏi đo lường tốt gồm những gì?
+## 4. What Makes a Good Measurement Question?
 
-Trước khi chọn chỉ số, hãy hoàn thiện câu hỏi theo sáu thành phần.
+Before choosing a metric, complete the question across six components.
 
-| Thành phần | Câu cần trả lời | Ví dụ trong Java |
+| Component | Question to answer | Java example |
 | --- | --- | --- |
-| **Đối tượng** | Đang quan sát phần nào? | Module báo giá, không phải toàn bộ monorepo. |
-| **Thuộc tính** | Muốn biết điều gì về nó? | Khả năng phát hiện hồi quy ở điều kiện biên. |
-| **Bối cảnh** | Với dữ liệu, tải, yêu cầu nào? | Chính sách miễn phí vận chuyển theo hạng khách hàng. |
-| **Khoảng thời gian** | Khi nào, so với giai đoạn nào? | Những PR trong sáu tuần gần đây. |
-| **Người quyết định** | Ai sẽ dùng câu trả lời? | Người review và nhóm sở hữu logic tính phí. |
-| **Hành động** | Có kết quả thì sẽ làm gì? | Bổ sung test, điều chỉnh hợp đồng hoặc ranh giới module. |
+| **Subject** | What part are we observing? | The quotation module, not the entire monorepo. |
+| **Attribute** | What do we want to know about it? | Ability to catch regressions at boundary conditions. |
+| **Context** | Under what data, load, or requirements? | Free-shipping policy by customer tier. |
+| **Timeframe** | When, and compared to what period? | PRs over the past six weeks. |
+| **Decision-maker** | Who will use the answer? | Reviewers and the team owning fee-calculation logic. |
+| **Action** | What will be done with the result? | Add tests, adjust contracts, or refine module boundaries. |
 
-Một câu hỏi cụ thể:
+A concrete question:
 
-> “Trong các PR sửa chính sách vận chuyển của module báo giá trong sáu tuần gần đây, có nhánh điều kiện mới nào chưa được test chạy qua và có tình huống biên nào chưa có assertion, để nhóm quyết định bổ sung test trước khi phát hành?”
+> "In PRs modifying the quotation module's shipping policy over the past six weeks, are there any new conditional branches not yet executed by tests or boundary scenarios lacking assertions, so the team can decide which tests to add before release?"
 
-Câu này chỉ rõ phạm vi, thời điểm, bằng chứng và người có thể hành động. Nó không ép phải dùng một chỉ số duy nhất.
+This question specifies scope, timeframe, evidence, and who can act. It does not force a single metric.
 
-### 4.1. Dùng câu hỏi “nếu biết con số này thì sao?”
+### 4.1. Use the "So What If We Know This Number?" Check
 
-Giả sử nhóm muốn thu thập số lượng phương thức trên mỗi class.
+Suppose a team wants to collect the number of methods per class.
 
-Hỏi tiếp: **“Nếu số đó tăng từ 12 lên 18, chúng ta sẽ quyết định điều gì?”**
+Follow up with: **"If that number rises from 12 to 18, what will we decide?"**
 
-- Nếu không biết, chỉ số có thể chỉ là số liệu trang trí.
-- Nếu định dùng nó để nhận diện class gánh nhiều trách nhiệm, cần bổ sung bằng chứng: thay đổi có thường xuyên chạm những phương thức không liên quan không, class có nhiều lý do thay đổi hay không, có lỗi do trạng thái chung không?
-- Nếu dùng nó để đánh giá năng suất của một lập trình viên, cần xem lại vì số phương thức **không có quan hệ đơn giản** với đóng góp hoặc chất lượng.
+- If nobody knows, the metric may just be decorative data.
+- If it is meant to identify classes carrying too many responsibilities, additional evidence is needed: do changes frequently touch unrelated methods, does the class have multiple reasons to change, or are there bugs caused by shared state?
+- If it is used to evaluate a developer's productivity, reconsider—method count has **no simple relationship** with contribution or quality.
 
-Không cần biến mọi câu hỏi thành quyết định tự động. Một số chỉ số là tín hiệu để **ưu tiên điều tra**, không phải để chấp nhận hay từ chối thay đổi ngay lập tức.
+Not every question needs to turn into an automated gate decision. Some metrics are signals to **prioritize investigation**, not to accept or reject a change on the spot.
 
-## 5. Chọn loại bằng chứng phù hợp với câu hỏi
+## 5. Choosing Evidence That Matches the Question
 
-**Định lượng** giúp quan sát phạm vi, tần suất và xu hướng. **Định tính** giúp hiểu nguyên nhân, ngữ nghĩa và bối cảnh. Kết hợp chúng thường tốt hơn dùng một bên.
+**Quantitative** data helps observe scope, frequency, and trends. **Qualitative** analysis helps explain root causes, semantics, and context. Combining them is usually better than relying on either alone.
 
-| Câu hỏi cần trả lời | Bằng chứng có thể phù hợp | Chỉ dựa vào một con số dễ bỏ sót điều gì? |
+| Question to answer | Potentially suitable evidence | What a single number easily misses |
 | --- | --- | --- |
-| Logic quan trọng đã có test thực thi chưa? | Line/branch coverage theo module hoặc diff, xem test liên quan. | Test có assertion đúng hay không. |
-| Test có phát hiện sai lệch nhỏ trong logic không? | Test hồi quy, mutation testing, review các trường hợp biên. | Mutant tương đương và những yêu cầu chưa được mô hình hóa. |
-| Người bảo trì có hiểu nhanh một chức năng không? | Review theo nhiệm vụ, khảo sát người mới, cognitive complexity như tín hiệu. | Chi phí đi qua nhiều file và ngữ nghĩa nghiệp vụ. |
-| Thay đổi có thường gây lỗi sau khi triển khai không? | Sự cố có liên hệ với thay đổi, tỷ lệ thay đổi phải khôi phục/sửa nóng. | Mức độ khó của thay đổi, sai lệch về cách ghi nhận sự cố. |
-| Nơi nào đang tiêu tốn độ trễ? | Profiling, trace, p95 theo endpoint và mẫu tải. | Thời gian của từng phụ thuộc và khác biệt dữ liệu/tải. |
-| Thay đổi API có an toàn cho client không? | Contract test, phân tích phiên bản client, trường hợp tích hợp. | Những client hoặc đường dùng không được quan sát. |
-| Chính sách bảo mật được thực thi chưa? | Kiểm thử phân quyền, review thiết kế, scan phù hợp, sự cố thực. | Lớp lỗi mà công cụ không kiểm tra được. |
-| Đội đang chậm do chờ review hay chờ môi trường? | Dòng thời gian PR/pipeline, phỏng vấn và phân tích bottleneck. | Chất lượng review và nguyên nhân chậm thật. |
+| Is critical logic executed by tests? | Line/branch coverage by module or diff, reviewing related tests. | Whether tests have accurate assertions. |
+| Do tests detect small faults in logic? | Regression tests, mutation testing, boundary-case reviews. | Equivalent mutants and unmodeled requirements. |
+| Can maintainers quickly understand a feature? | Task-based reviews, onboarding feedback, cognitive complexity as a signal. | Cost of navigating across files and domain semantics. |
+| Do changes frequently cause post-deploy issues? | Change-linked incidents, rollback/hotfix rate. | Change difficulty and reporting inconsistencies. |
+| Where is latency being spent? | Profiling, traces, p95 by endpoint and load pattern. | Individual dependency times and data/load differences. |
+| Is an API change safe for clients? | Contract tests, client version analysis, integration cases. | Unobserved clients or usage paths. |
+| Are security policies enforced? | Authorization tests, design reviews, targeted scans, real incidents. | Classes of bugs that tools cannot check. |
+| Is the team slowed down by reviews or environments? | PR/pipeline timelines, interviews, bottleneck analysis. | Review quality and true causes of delay. |
 
-**Không có một bộ chỉ số chuẩn trả lời mọi câu hỏi về chất lượng.** Cần chọn theo mục đích và mức độ rủi ro cụ thể.
+**There is no universal metric suite that answers every quality question.** Select based on the specific purpose and risk level.
 
-## 6. Phân biệt các nhóm chỉ số thường gặp
+## 6. Distinguishing Common Metric Categories
 
-Các chỉ số dưới đây có thể hỗ trợ **CODE_QUALITY_FUNDAMENTALS**, nhưng ý nghĩa phụ thuộc vào câu hỏi đặt ra.
+The metrics below can support **CODE_QUALITY_FUNDAMENTALS**, but their meaning depends on the question asked.
 
-### 6.1. Chỉ số về cấu trúc mã
+### 6.1. Code Structure Metrics
 
-Ví dụ: số dòng mã (LOC), cyclomatic complexity, cognitive complexity, số phụ thuộc giữa module, mức trùng lặp.
+Examples: lines of code (LOC), cyclomatic complexity, cognitive complexity, inter-module dependencies, duplication rate.
 
-Chúng hữu ích để **chọn nơi cần xem xét kỹ**. Tuy nhiên:
+They are useful for **choosing where to inspect closely**. However:
 
-- Một hàm dài chưa chắc khó hiểu.
-- Một hàm ngắn có thể chứa nhiều điều kiện phức tạp.
-- Tách nhánh sang các helper có thể giảm điểm của hàm gọi nhưng không xóa số quyết định nghiệp vụ.
-- Trùng lặp có thể có chủ đích khi hai khối tương tự nhưng thay đổi độc lập; gộp sai có thể tạo coupling.
+- A long method is not necessarily hard to understand.
+- A short method can hide complex conditions.
+- Extracting branches into helpers may lower the caller's score without removing business decisions.
+- Duplication can be intentional when two similar blocks evolve independently; merging them wrongly creates coupling.
 
-### 6.2. Chỉ số về bằng chứng kiểm thử
+### 6.2. Testing Evidence Metrics
 
-Ví dụ: line coverage, instruction coverage, branch coverage, tỷ lệ test không ổn định, mutation score, tỷ lệ pass theo bộ test.
+Examples: line coverage, instruction coverage, branch coverage, flaky test rate, mutation score, pass rate per test suite.
 
-Chúng giúp trả lời những câu hỏi khác nhau:
+They answer different questions:
 
-- Coverage: **đã thực thi những phần nào?**
-- Mutation score: **test có phát hiện một số thay đổi giả lập trong mã không?**
-- Flaky test rate: **kết quả test có ổn định khi điều kiện đáng lẽ như nhau không?**
+- Coverage: **which parts were executed?**
+- Mutation score: **do tests detect certain simulated code changes?**
+- Flaky test rate: **are test outcomes stable under supposedly identical conditions?**
 
-Không chỉ số nào trong số này tự chứng minh toàn bộ hệ thống đúng.
+None of these metrics alone proves the entire system is correct.
 
-### 6.3. Chỉ số về thay đổi và lỗi
+### 6.3. Change and Defect Metrics
 
-Ví dụ: số sự cố production liên quan đến một lần phát hành, tỷ lệ lần triển khai phải khôi phục, thời gian khôi phục, thời gian từ khi tạo PR tới khi triển khai.
+Examples: production incidents linked to a release, deployment rollback rate, time to recovery, time from PR creation to deployment.
 
-Các chỉ số này gắn với **quy trình thay đổi và kết quả vận hành**, không trực tiếp đo người viết mã giỏi hay kém. Mức rủi ro và sự khác biệt giữa sản phẩm phải được xét khi so sánh.
+These metrics reflect **change processes and operational outcomes**, not directly whether an individual writes good or bad code. Risk profiles and differences across products must be considered when comparing.
 
-### 6.4. Chỉ số hiệu năng và tài nguyên
+### 6.4. Performance and Resource Metrics
 
-Ví dụ: p95 độ trễ, throughput, CPU, heap, GC pauses, số truy vấn database mỗi request, cache hit rate.
+Examples: p95 latency, throughput, CPU, heap, GC pauses, database queries per request, cache hit rate.
 
-Chúng có ích khi mục tiêu liên quan tốc độ, chi phí hoặc khả năng mở rộng. Nhưng cache hit rate cao có thể đi kèm dữ liệu sai; CPU thấp chưa chắc phản hồi nhanh nếu hệ thống đang chờ mạng.
+They are helpful when goals involve speed, cost, or scalability. However, a high cache hit rate can accompany stale or wrong data; low CPU does not guarantee fast responses if the system is waiting on the network.
 
-### 6.5. Chỉ số vận hành và bảo mật
+### 6.5. Operational and Security Metrics
 
-Ví dụ: tỷ lệ lỗi API theo mã/endpoint, thời gian phát hiện–khắc phục sự cố, cảnh báo có hành động thực, tỷ lệ kiểm tra bảo mật quan trọng được thực hiện.
+Examples: API error rate by code/endpoint, time to detect and remediate incidents, actionable alerts, proportion of critical security checks performed.
 
-Số lượng cảnh báo không tự đại diện mức an toàn. Cảnh báo ít có thể do cấu hình lỏng, ít quét hoặc bỏ sót; cảnh báo nhiều có thể là false positive. Cần xét **khả năng phát hiện, mức nghiêm trọng và việc xử lý vấn đề thực**.
+Alert count does not directly represent safety. Few alerts might come from loose rules, limited scanning, or blind spots; many alerts might be false positives. You need to evaluate **detection capability, severity, and remediation of real issues**.
 
-## 7. Ví dụ Java: tại sao phải hỏi đúng câu trước khi xem coverage
+## 7. Java Example: Why Ask the Right Question Before Checking Coverage
 
-Giả sử nhóm sửa quy tắc phí vận chuyển:
+Suppose a team updates the shipping fee rules:
 
-- Khách `STANDARD` miễn phí từ **500.000** đơn vị tiền nhỏ nhất trở lên.
-- Khách `PREMIUM` miễn phí từ **300.000** trở lên.
-- Đơn thấp hơn ngưỡng tương ứng chịu phí **30.000**.
-- Tổng tiền hàng âm là đầu vào sai.
-- Đây là ví dụ giả định cho một phép tính thuần túy; chưa có database, thanh toán hay chính sách thay đổi theo thời gian.
+- `STANDARD` customers get free shipping from **500,000** smallest currency units and up.
+- `PREMIUM` customers get free shipping from **300,000** and up.
+- Orders below the respective threshold pay a **30,000** fee.
+- A negative subtotal is invalid input.
+- This is a hypothetical example of a pure calculation; there is no database, payment processing, or time-varying policy.
 
-### 7.1. Phiên bản có lỗi ở đúng ngưỡng
+### 7.1. A Version With a Bug Right at the Threshold
 
 ~~~java
 import java.util.Objects;
@@ -231,19 +231,19 @@ final class ShippingFeePolicy {
 
         long freeFrom = tier == CustomerTier.PREMIUM ? 300_000 : 500_000;
 
-        // BUG: đúng ngưỡng phải được miễn phí.
+        // BUG: exact threshold must be free.
         return subtotalCents > freeFrom ? 0 : 30_000;
     }
 }
 ~~~
 
-Người viết có thể nói: “Chúng tôi cần chứng minh tất cả nhánh của hàm đều chạy qua.”
+An author might say: "We need to prove that all branches in the method are executed."
 
-Đó là một **câu hỏi về độ bao phủ**, chứ chưa phải câu hỏi đầy đủ về **tính đúng của quy tắc**.
+That is a **coverage question**, not yet a complete question about **rule correctness**.
 
-### 7.2. Test đi qua các nhánh nhưng vẫn để lọt lỗi
+### 7.2. Tests That Execute Every Branch Yet Miss the Bug
 
-Với JUnit 5:
+With JUnit 5:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -274,17 +274,17 @@ class ShippingFeePolicyTest {
 }
 ~~~
 
-Trong mô hình nguồn đơn giản, các test trên đưa điều kiện âm, lựa chọn hạng khách hàng và điều kiện phí qua những kết quả cần thiết để thực thi cả hai hướng. Một báo cáo *branch coverage* có thể rất cao, thậm chí đạt 100% cho những nhánh được công cụ tính trong hàm.
+In this simple source model, these tests drive the negative condition, customer-tier selection, and fee condition through the outcomes needed to execute both directions. A *branch coverage* report can be very high—even 100% for the branches the tool counts in this method.
 
-**Nhưng cả bộ test vẫn đỗ dù hàm sai ở đúng ngưỡng.** Điều này không mâu thuẫn với coverage: chỉ số đo nhánh được thực thi, không đo việc mọi giá trị trong nhánh có trả đúng hay không. Chi tiết phần trăm còn phụ thuộc cách công cụ Java đếm bytecode/nhánh, nên cần đọc đúng định nghĩa của công cụ.
+**Yet the entire test suite passes even though the method is wrong right at the threshold.** This does not contradict coverage: the metric measures whether branches were executed, not whether every value within a branch returns the right result. Exact percentages also depend on how Java tools count bytecode/branches, so you must read the tool's definition accurately.
 
-### 7.3. Đổi câu hỏi, ta chọn bằng chứng khác
+### 7.3. Change the Question, Choose Different Evidence
 
-Câu hỏi tốt hơn:
+A better question:
 
-> “Hàm có thực hiện đúng quy tắc **từ ngưỡng trở lên** cho từng hạng khách hàng không?”
+> "Does the function correctly enforce the **threshold-and-above** rule for each customer tier?"
 
-Khi ấy, test cần kiểm tra giá trị biên:
+Then tests must verify boundary values:
 
 ~~~java
 @Test
@@ -300,454 +300,453 @@ void premiumAtExactThresholdMustBeFree() {
 }
 ~~~
 
-Hai test này **thất bại ở phiên bản có lỗi**, dù tập test cũ đã kiểm tra cả hướng phí bằng 0 và bằng 30.000. Sửa đúng yêu cầu:
+These two tests **fail on the buggy version**, even though the previous suite already exercised both the 0 fee and 30,000 fee paths. Fixing it to match the requirement:
 
 ~~~java
-// Trong ShippingFeePolicy.fee:
+// In ShippingFeePolicy.fee:
 return subtotalCents >= freeFrom ? 0 : 30_000;
 ~~~
 
-Bằng chứng có giá trị ở đây gồm:
+Valuable evidence here includes:
 
-1. Đặc tả nói rõ “từ ngưỡng trở lên”.
-2. Test ở đúng 500.000 và 300.000 phát hiện điều kiện sai.
-3. Test dưới và trên ngưỡng bảo vệ hai hướng.
-4. Coverage giúp kiểm tra những nhánh mới chưa được đi qua, nhưng không thay thế việc chọn giá trị biên.
+1. A specification clearly stating "from the threshold and above".
+2. Tests at exactly 500,000 and 300,000 catching the wrong operator.
+3. Tests below and above the threshold protecting both directions.
+4. Coverage helping spot unexecuted new branches, without replacing boundary-value selection.
 
-### 7.4. Cùng một hàm, những câu hỏi khác nhau
+### 7.4. Same Method, Different Questions
 
-| Câu hỏi | Chỉ số/bằng chứng phù hợp | Điều không thể kết luận từ một chỉ số |
+| Question | Appropriate metric/evidence | What cannot be concluded from one metric |
 | --- | --- | --- |
-| Các hướng rẽ trong `fee` đã được test chạy qua chưa? | Branch coverage của hàm và danh sách test. | Ngưỡng 300.000 hoặc 500.000 đã đúng. |
-| Khi sửa chính sách, có phát sinh lỗi giá trị biên không? | Test biên, review oracle, lịch sử bug liên quan. | Coverage cao chắc chắn ngăn hết lỗi. |
-| Hàm có tốn nhiều CPU ở production không? | Profiling và thời gian xử lý trong bối cảnh tải thực. | Hàm ngắn thì chắc chắn nhanh. |
-| Client nhận đúng phí từ API không? | Contract/integration test, dữ liệu khách hàng và chính sách thực. | Unit test của hàm đủ bảo đảm tích hợp. |
-| Người mới có sửa chính sách này dễ không? | Review theo tác vụ, thời gian tìm nơi sửa, đánh giá đặt tên/hợp đồng. | Ít dòng mã tự động đồng nghĩa dễ thay đổi. |
+| Have the branches in `fee` been executed by tests? | Method branch coverage and test list. | That the 300,000 or 500,000 thresholds are right. |
+| When updating the policy, could boundary bugs appear? | Boundary tests, oracle review, related bug history. | That high coverage prevents all bugs. |
+| Does the method consume heavy CPU in production? | Profiling and execution time under real load. | That a short method is automatically fast. |
+| Do clients receive the right fee from the API? | Contract/integration tests, real customer data and policies. | That unit tests on the method suffice for integration. |
+| Can a newcomer modify this policy easily? | Task-based review, time to locate edit points, naming/contract review. | That fewer lines automatically mean easier changes. |
 
-**Bài học của ví dụ:** câu hỏi quyết định chúng ta cần loại bằng chứng nào. Không có một tỷ lệ coverage duy nhất thay thế được mọi câu hỏi về chất lượng.
+**Takeaway from the example:** the question decides what kind of evidence we need. No single coverage percentage replaces every question about quality.
 
-## 8. Từ câu hỏi đến định nghĩa chỉ số có thể tái lập
+## 8. From Question to a Reproducible Metric Definition
 
-Sau khi chọn chỉ số, bước tiếp theo là mô tả đủ rõ để hai người đo lại có cùng cách hiểu.
+After choosing a metric, the next step is describing it clearly enough that two people measuring independently reach the same interpretation.
 
-Một đặc tả đo lường nên gồm:
+A measurement specification should include:
 
-- **Tên và mục đích:** chỉ số trả lời câu hỏi nào?
-- **Đơn vị:** %, số lần, mili giây, số ngày, lỗi trên một đơn vị khối lượng?
-- **Tử số và mẫu số:** những trường hợp nào được đếm và loại trừ?
-- **Đối tượng và phạm vi:** module, endpoint, dịch vụ, PR hay toàn sản phẩm?
-- **Khoảng thời gian:** mỗi lần build, tuần, tháng, trước/sau phát hành?
-- **Nguồn dữ liệu:** công cụ CI, issue tracker, telemetry, logs, kết quả review?
-- **Điều kiện so sánh:** cấu hình, loại tải, môi trường, phiên bản và phân bố dữ liệu?
-- **Giới hạn:** những gì chỉ số không thể cho biết?
-- **Hành động dự kiến:** khi tăng/giảm/bất thường, nhóm sẽ điều tra hoặc thay đổi gì?
+- **Name and purpose:** which question does the metric answer?
+- **Unit:** %, count, milliseconds, days, defects per unit of volume?
+- **Numerator and denominator:** which cases are counted and which are excluded?
+- **Subject and scope:** module, endpoint, service, PR, or whole product?
+- **Timeframe:** per build, week, month, pre/post release?
+- **Data source:** CI tool, issue tracker, telemetry, logs, review outcomes?
+- **Comparison conditions:** configuration, load type, environment, version, and data distribution?
+- **Limitations:** what can the metric not tell you?
+- **Intended action:** when it rises, falls, or spikes, what will the team investigate or change?
 
-### 8.1. Ví dụ: định nghĩa branch coverage của mã thay đổi
+### 8.1. Example: Defining Branch Coverage of Changed Code
 
-Giả sử mục tiêu là tìm những nhánh nghiệp vụ mới chưa được thực thi:
+Suppose the goal is to find unexecuted new business branches:
 
 ~~~text
-Tên: Branch coverage của mã thay đổi
-Đối tượng: Các nhánh do công cụ tính trong phần mã Java thay đổi của PR
-Tử số: Những nhánh thuộc phạm vi đó đã được test chạy qua
-Mẫu số: Tổng số nhánh thuộc phạm vi đo sau khi áp dụng quy tắc lọc
-Thời điểm: Build CI của commit được review
-Nguồn: Báo cáo từ công cụ coverage đang được cấu hình
-Hành động: Review từng nhánh chưa chạy; bổ sung test có assertion
-           hoặc giải thích vì sao không cần/không thể kích hoạt
-Giới hạn: Không đo oracle, giá trị biên, lỗi tích hợp hay tính đúng đắn tổng quát
+Name: Branch coverage of changed code
+Subject: Branches counted by the tool in Java code modified in the PR
+Numerator: Branches in that scope executed by tests
+Denominator: Total branches in scope after applying filter rules
+Timing: CI build of the commit under review
+Source: Report from the configured coverage tool
+Action: Review each unexecuted branch; add tests with assertions
+        or explain why it is unnecessary/unreachable
+Limitation: Does not measure test oracle quality, boundary values, integration bugs, or overall correctness
 ~~~
 
-Bản định nghĩa này vẫn phải phù hợp với **cách công cụ hỗ trợ diff coverage thật sự**. Không nên tự nhận đã đo một chỉ số nếu pipeline chỉ cung cấp line coverage toàn repository.
+This definition must still match **how the tool actually supports diff coverage**. Do not claim to be measuring diff branch coverage if the pipeline only provides repository-wide line coverage.
 
-### 8.2. Ví dụ: tỷ lệ test không ổn định
+### 8.2. Example: Flaky Test Rate
 
-Định nghĩa có thể là:
+A definition might be:
 
 \[
-\text{Tỷ lệ lần chạy không ổn định} =
-\frac{\text{Số lần test thất bại rồi đỗ lại mà không đổi mã liên quan}}
-{\text{Số lần chạy test thuộc tập quan sát}}
+\text{Flaky run rate} =
+\frac{\text{Number of test runs that fail and then pass without relevant code changes}}
+{\text{Number of test runs in the observed set}}
 \times 100\%
 \]
 
-Công thức này chỉ là **một định nghĩa vận hành minh họa**. Nhóm khác có thể đo theo *test case* chứ không theo lần chạy, hoặc dùng nhiều lượt lặp trong môi trường được kiểm soát.
+This formula is just **one illustrative operational definition**. Another team might measure by *test case* rather than by run, or run multiple repetitions in a controlled environment.
 
-Muốn kết luận test flaky, cần cân nhắc thay đổi môi trường, hạ tầng và dữ liệu test; một lần chạy lại đỗ chưa đủ chứng minh lỗi không phải ở sản phẩm. Nếu không làm rõ cách đếm, “flaky rate 2%” rất dễ bị hiểu sai.
+To conclude a test is flaky, you must consider environment, infrastructure, and test-data changes; a single passing rerun does not prove the fault is not in the product. Without clarifying how counts are collected, "2% flaky rate" is easily misunderstood.
 
-### 8.3. Ví dụ: tỷ lệ thay đổi gây sự cố
+### 8.3. Example: Change Failure Rate
 
-Một phép đo có thể là số lần triển khai trong khoảng thời gian xác định cần rollback, hotfix hoặc khôi phục vì lỗi liên quan, chia cho tổng số lần triển khai thuộc phạm vi ấy.
+One measurement could be the number of deployments in a defined period requiring a rollback, hotfix, or remediation due to a related defect, divided by the total number of deployments in that scope.
 
-Nhưng phải làm rõ:
+But you must clarify:
 
-- “Một lần triển khai” được xác định ở cấp dịch vụ hay toàn hệ thống?
-- Sự cố nào được tính là do thay đổi này?
-- Một sự cố ảnh hưởng nhiều lần triển khai được đếm ra sao?
-- Hotfix theo kế hoạch có được tính không?
-- Có cùng cách ghi nhận giữa các giai đoạn hoặc đội không?
+- Is "one deployment" defined at the service level or whole-system level?
+- Which incidents count as caused by this change?
+- How is an incident affecting multiple deployments counted?
+- Are planned hotfixes included?
+- Is recording consistent across periods or teams?
 
-**Mẫu số và quy tắc phân loại quan trọng không kém tử số.**
+**The denominator and classification rules matter just as much as the numerator.**
 
-## 9. Đo đúng phạm vi trước khi so sánh
+## 9. Normalize Scope Before Comparing
 
-Một số liệu thiếu phạm vi dễ dẫn đến kết luận sai. “Lỗi giảm 30%” có thể chỉ là lượng người dùng giảm, phạm vi báo cáo thu hẹp hoặc cách phân loại đã đổi.
+Metrics without scope easily lead to false conclusions. "Bugs dropped 30%" could just mean fewer users, a narrowed reporting scope, or a changed classification rule.
 
-### 9.1. So sánh cùng đối tượng và cùng điều kiện
+### 9.1. Compare Like With Like Under Equivalent Conditions
 
-Ví dụ, hai module Java có đặc điểm khác nhau:
+For example, two Java modules have different characteristics:
 
-- Module A thực hiện phép tính thuần túy, dễ tạo test nhiều trường hợp.
-- Module B điều phối database và API bên ngoài, có nhiều đường lỗi hạ tầng.
+- Module A performs pure calculations, easy to unit-test with many cases.
+- Module B orchestrates a database and external APIs, with many infrastructure failure paths.
 
-Nếu A có 95% line coverage và B có 75%, không đủ căn cứ kết luận B có chất lượng kém hơn. Cần xác định **câu hỏi, mức rủi ro, phạm vi và loại test** của từng module.
+If A has 95% line coverage and B has 75%, that is not enough to conclude B has lower quality. You need the **question, risk level, scope, and test types** for each module.
 
-Tương tự, so sánh độ trễ p95 trước–sau khi số lượng request, kích thước dữ liệu hoặc tỷ lệ endpoint thay đổi có thể che nguyên nhân.
+Similarly, comparing before-and-after p95 latency when request volume, payload size, or endpoint mix changed can mask the true cause.
 
-### 9.2. Mẫu số khác nhau tạo ấn tượng khác nhau
+### 9.2. Different Denominators Create Different Impressions
 
-Giả sử trong hai tuần minh họa:
+Suppose across two illustrative weeks:
 
-| Tuần | Lỗi được báo | Lượt xử lý | Lỗi trên 10.000 lượt xử lý |
+| Week | Reported defects | Operations processed | Defects per 10,000 operations |
 | --- | ---: | ---: | ---: |
-| A | 20 | 100.000 | 2 |
-| B | 30 | 300.000 | 1 |
+| A | 20 | 100,000 | 2 |
+| B | 30 | 300,000 | 1 |
 
-Số lỗi tuyệt đối tăng từ 20 lên 30, nhưng tỷ lệ trên lượng xử lý giảm từ 2 xuống 1 trên 10.000 lượt. Hai kết luận này **không mâu thuẫn**: chúng trả lời những câu hỏi khác nhau.
+Absolute defects rose from 20 to 30, while the rate per operation dropped from 2 to 1 per 10,000 operations. These two conclusions **do not contradict each other**: they answer different questions.
 
-Dù vậy, “lượt xử lý” có thể không phải mẫu số đúng cho mọi lỗi. Nếu mỗi người dùng có khả năng báo lỗi khác nhau hoặc có thay đổi cách thu thập, còn cần điều tra thêm.
+Even so, "operations processed" might not be the right denominator for every defect. If users vary in how likely they are to report bugs or collection methods changed, further investigation is needed.
 
-### 9.3. Tránh gộp những nhóm không tương đồng
+### 9.3. Avoid Mixing Disparate Groups
 
-Một p95 cho toàn bộ API có thể che việc endpoint thanh toán chậm đi trong khi endpoint đọc danh mục được gọi nhiều hơn và nhanh hơn. Có thể cần phân tách theo endpoint, loại tải, vùng hoặc phiên bản — với điều kiện việc phân tách phù hợp và không tạo dữ liệu nhạy cảm không cần thiết.
+A single p95 across an entire API can hide a slowdown in the checkout endpoint while a faster catalog-read endpoint receives more traffic. You may need to segment by endpoint, load type, region, or version—provided segmentation is appropriate and avoids exposing unnecessary sensitive data.
 
-Khi gộp dữ liệu nhiều nhóm, những thay đổi về tỷ trọng nhóm có thể làm xu hướng tổng khác với xu hướng từng nhóm. Vì vậy, trước khi so sánh, hãy đặt câu hỏi: **“Chúng ta đang đo cùng một tập đối tượng theo thời gian hay không?”**
+When aggregating across groups, shifts in group proportions can make the overall trend differ from every individual group's trend. Before comparing, ask: **"Are we measuring the same set of subjects over time?"**
 
-## 10. Độ biến động, cỡ mẫu và độ tin cậy
+## 10. Variability, Sample Size, and Confidence
 
-Dữ liệu nhỏ có thể khiến phần trăm dao động mạnh.
+Small sample sizes cause percentages to swing sharply.
 
-Giả sử một dịch vụ có 5 lần phát hành trong tháng và 1 lần cần rollback: tỷ lệ tính đơn giản là 20%. Tháng sau có 4 lần phát hành và không rollback: tỷ lệ là 0%. Ta **chưa thể khẳng định quy trình đã cải thiện bền vững** chỉ dựa trên hai mẫu nhỏ ấy.
+Suppose a service has 5 releases in a month and 1 needs a rollback: the simple rate is 20%. Next month it has 4 releases and 0 rollbacks: the rate is 0%. You **cannot claim the process improved sustainably** from just those two small samples.
 
-Khi đọc chỉ số, cần chú ý:
+When reading metrics, pay attention to:
 
-1. **Số lượng quan sát thực tế:** bao nhiêu PR, build, request, sự cố?
-2. **Phân bố dữ liệu:** trung bình có bị vài giá trị cực đoan kéo lệch không?
-3. **Biến động tự nhiên:** chỉ số thường dao động bao nhiêu khi không đổi quy trình?
-4. **Thay đổi nguồn dữ liệu:** có cập nhật công cụ, bộ lọc hoặc định nghĩa không?
-5. **Ảnh hưởng của mùa vụ và tải:** chiến dịch, đợt phát hành lớn, kỳ nghỉ?
-6. **Khoảng thời gian quan sát:** đủ dài để thấy xu hướng nhưng còn liên quan tới quyết định hiện tại không?
+1. **Actual observation count:** how many PRs, builds, requests, or incidents?
+2. **Data distribution:** is the mean skewed by a few extreme values?
+3. **Natural variation:** how much does the metric normally fluctuate when the process does not change?
+4. **Data source changes:** were tools, filters, or definitions updated?
+5. **Seasonality and load effects:** campaigns, major releases, holidays?
+6. **Observation window:** long enough to see trends while still relevant to current decisions?
 
-Không cần biến mọi dashboard thành nghiên cứu thống kê phức tạp. Nhưng việc ghi **mẫu số, thời gian và mức biến động** giúp tránh các kết luận tự tin quá mức.
+You do not need to turn every dashboard into a complex statistical study. But recording **sample size, timeframe, and variability** prevents overconfident conclusions.
 
-### 10.1. Số trung bình và phân vị phục vụ mục tiêu khác nhau
+### 10.1. Averages and Percentiles Serve Different Goals
 
-Khi nghiên cứu độ trễ:
+When studying latency:
 
-- **Trung bình** giúp hình dung chi phí bình quân trong điều kiện mẫu.
-- **p50** mô tả giá trị trung vị.
-- **p95/p99** giúp chú ý tới những yêu cầu chậm ở phần đuôi phân bố.
+- **Mean** gives an idea of average cost under the sampled conditions.
+- **p50** describes the median value.
+- **p95/p99** draws attention to slow requests in the tail of the distribution.
 
-Nếu mục tiêu là người dùng không phải chờ quá lâu trong phần lớn request, p95 có thể phù hợp hơn trung bình. Nhưng p95 cũng cần **đủ quan sát và cách nhóm dữ liệu hợp lý**; từ ít request không thể đưa ra kết luận chắc chắn về phần đuôi.
+If the goal is ensuring users do not wait too long for most requests, p95 may be more suitable than the mean. Yet p95 also requires **enough observations and sensible grouping**; you cannot draw firm tail conclusions from a handful of requests.
 
-### 10.2. Tương quan không tự chỉ ra nguyên nhân
+### 10.2. Correlation Does Not Automatically Indicate Causation
 
-Nếu coverage tăng và số lỗi production giảm trong cùng quý, đó là tín hiệu đáng mừng nhưng chưa chứng minh coverage tăng **gây ra** việc giảm lỗi. Có thể cùng lúc đội đã giảm phạm vi thay đổi, nâng chất lượng review, sửa kiến trúc hoặc lượng người dùng đổi.
+If coverage rises and production defects fall in the same quarter, that is encouraging, but it does not prove higher coverage **caused** the defect drop. Over the same period, the team might have reduced change scope, improved reviews, fixed architecture, or seen user traffic shift.
 
-Muốn quyết định đầu tư tiếp, cần tìm cơ chế hợp lý: những test mới đã bắt được loại lỗi nào, những lỗi nào trước đây lọt qua và liệu thay đổi quy trình thực sự tác động ra sao.
+To decide where to invest next, look for a plausible mechanism: which defect classes did the new tests catch, which defects escaped previously, and how did process changes actually take effect?
 
-## 11. Chỉ số dẫn dắt và chỉ số kết quả
+## 11. Leading and Lagging Indicators
 
-Một số chỉ số mô tả **hành động hoặc điều kiện sớm**, một số khác mô tả **kết quả đã xảy ra**.
+Some metrics describe **early actions or conditions**, while others describe **outcomes that have already occurred**.
 
-| Nhóm | Ví dụ | Hữu ích vì | Giới hạn |
+| Category | Examples | Useful because | Limitation |
 | --- | --- | --- | --- |
-| **Dẫn dắt (leading)** | Nhánh rủi ro có test, kiểm thử bảo vệ bất biến, thời gian chờ review. | Có thể hành động trước khi sự cố xảy ra. | Chưa chắc dự báo kết quả nếu giả định sai. |
-| **Kết quả (lagging)** | Lỗi nghiêm trọng tới người dùng, số lần rollback, thời gian khôi phục. | Gắn với tác động thực tế. | Thường xuất hiện muộn và chịu nhiều yếu tố bên ngoài. |
+| **Leading** | Risky branches covered by tests, invariant checks, review wait time. | Allows action before an incident occurs. | May not predict outcomes if underlying assumptions are wrong. |
+| **Lagging** | Severe defects reaching users, rollback count, recovery time. | Tied to real-world impact. | Often appears late and is influenced by many external factors. |
 
-Không phải lúc nào một chỉ số cũng thuộc cố định một nhóm. Thời gian review có thể là kết quả của một quy trình, đồng thời là dấu hiệu sớm của chậm phát hành.
+A metric does not always belong permanently to one group. Review time can be an outcome of a workflow while also acting as an early warning sign of delivery delays.
 
-**Kết hợp hữu ích:** dùng chỉ số kết quả để biết có đạt mục tiêu không, dùng bằng chứng dẫn dắt để nhận biết **những thực hành cụ thể cần cải thiện**. Không coi leading metric là mục tiêu cuối cùng.
+**A useful combination:** use lagging indicators to see whether goals are met, and leading evidence to identify **concrete practices to improve**. Never treat a leading metric as the final goal.
 
-## 12. Chọn một tập tín hiệu cân bằng thay vì một con số duy nhất
+## 12. Choose a Balanced Set of Signals Instead of One Number
 
-Một câu hỏi lớn về chất lượng thường cần nhiều góc nhìn.
+A major quality question usually needs multiple perspectives.
 
-Ví dụ mục tiêu:
+Example goal:
 
-> “Trong ba tháng tới, thay đổi chính sách giá phải an toàn hơn mà không làm quá trình sửa mã chậm và khó hiểu hơn.”
+> "Over the next three months, pricing policy changes must become safer without making code changes slower or harder to understand."
 
-Có thể chọn ba nhóm bằng chứng:
+You can choose three groups of evidence:
 
-| Góc nhìn | Chỉ số/tín hiệu có thể dùng | Cách diễn giải |
+| Perspective | Potential metrics/signals | How to interpret |
 | --- | --- | --- |
-| **Tính đúng đắn** | Số sai lệch giá nghiêm trọng lọt tới production; test các giá trị biên quan trọng. | Lỗi thực tế có giảm không; các quy tắc có được bảo vệ không? |
-| **Khả năng thay đổi** | Thời gian hoàn thành thay đổi tương đương; số nơi phải sửa cho một quy tắc. | Việc sửa chính sách có dễ hơn hay đang tăng coupling? |
-| **Khả năng kiểm chứng** | Nhánh của mã thay đổi đã được chạy; review oracle; test hồi quy. | Có phát hiện khoảng trống test và kiểm tra kết quả đúng không? |
+| **Correctness** | Severe pricing discrepancies reaching production; tests on key boundaries. | Are real defects dropping; are rules protected? |
+| **Modifiability** | Time to complete comparable changes; number of places edited for one rule. | Is updating a policy easier, or is coupling growing? |
+| **Verifiability** | Branches of modified code executed; oracle reviews; regression tests. | Are test gaps spotted and right results verified? |
 
-Nếu sau thay đổi thời gian giao hàng nhanh hơn nhưng số sai lệch giá tăng, không thể gọi đó là thành công toàn diện. Nếu coverage tăng nhưng mỗi yêu cầu phải sửa ở sáu module, có thể cấu trúc đang khó bảo trì hơn.
+If delivery time speeds up after a change but pricing discrepancies rise, it cannot be called an overall success. If coverage rises but every requirement change touches six modules, the structure may be getting harder to maintain.
 
-### 12.1. Chỉ số đối trọng (*guardrail metric*)
+### 12.1. Guardrail Metrics
 
-Khi tối ưu một mục tiêu, nên theo dõi những điều **không được xấu đi**.
+When optimizing for one goal, track what **must not get worse**.
 
-Ví dụ:
+Examples:
 
-- Tăng throughput → theo dõi tỷ lệ lỗi, độ trễ phần đuôi, bộ nhớ.
-- Giảm thời gian review → theo dõi sự cố sau triển khai và chất lượng kiểm tra rủi ro.
-- Tăng coverage → theo dõi test flaky, chất lượng assertion và thời gian CI.
-- Giảm LOC → theo dõi số helper, mức coupling và thời gian tìm hiểu logic.
+- Increasing throughput → watch error rates, tail latency, and memory.
+- Shortening review time → watch post-deploy incidents and risk-check quality.
+- Raising coverage → watch flaky tests, assertion quality, and CI duration.
+- Reducing LOC → watch helper count, coupling, and time to understand logic.
 
-Guardrail không phải bảo đảm tuyệt đối. Nó giúp nhận diện **tác dụng phụ của việc tối ưu một con số**.
+Guardrails are not absolute guarantees. They help spot **side effects of optimizing a single number**.
 
-## 13. Rủi ro Goodhart: khi chỉ số trở thành mục tiêu hình thức
+## 13. Goodhart's Risk: When a Metric Becomes a Vanity Target
 
-Một ý tưởng thường được tóm tắt là: **khi một phép đo bị biến thành mục tiêu, nó có thể mất khả năng đại diện tốt cho điều ban đầu muốn đo**.
+A widely summarized idea states: **when a measure becomes a target, it can lose its ability to represent what you originally wanted to measure**.
 
-Trong phát triển phần mềm, điều này có thể xuất hiện dưới nhiều dạng:
+In software development, this appears in several ways:
 
-### 13.1. Coverage thành mục tiêu
+### 13.1. Coverage as the Target
 
-Nếu chỉ yêu cầu 90% coverage, nhóm có thể thêm test chỉ gọi phương thức hoặc kiểm tra `assertNotNull` cho kết quả phức tạp. Coverage tăng nhưng lỗi nghiệp vụ vẫn không bị phát hiện.
+If the only demand is 90% coverage, a team might add tests that just invoke methods or check `assertNotNull` on complex objects. Coverage rises while business bugs remain undetected.
 
-**Cách giảm rủi ro:** review những tình huống quan trọng, assertion và oracle; dùng coverage để tìm khoảng trống thực thi, không làm chỉ tiêu duy nhất.
+**How to mitigate:** review important scenarios, assertions, and test oracles; use coverage to spot execution gaps, not as the sole criterion.
 
-### 13.2. Số lượng bug thành mục tiêu
+### 13.2. Bug Count as the Target
 
-Nếu một nhóm bị đánh giá bằng “số bug càng ít càng tốt”, họ có thể phân loại lại vấn đề, trì hoãn ghi nhận hoặc không khuyến khích báo lỗi. Dữ liệu trở nên không đáng tin dù chất lượng thực không cải thiện.
+If a team is judged by "the fewer bugs the better," they may reclassify issues, delay logging, or discourage bug reports. Data becomes unreliable even though actual quality did not improve.
 
-**Cách giảm rủi ro:** khuyến khích ghi nhận trung thực, phân biệt mức nghiêm trọng, theo dõi tác động tới người dùng và nguyên nhân gốc.
+**How to mitigate:** encourage honest reporting, distinguish severities, and track user impact and root causes.
 
-### 13.3. Tốc độ giao hàng thành mục tiêu
+### 13.3. Delivery Speed as the Target
 
-Nếu đo số commit hoặc số PR được đóng, nhóm có thể chia thay đổi nhỏ một cách thiếu ý nghĩa hoặc ưu tiên số lượng hơn kiểm thử. Một nhiệm vụ phức tạp nhưng giá trị lớn có thể trông “kém năng suất”.
+If judged by commit count or closed PRs, a team may split changes into meaningless tiny slices or prioritize volume over testing. Complex, high-value tasks can look "low-productivity."
 
-**Cách giảm rủi ro:** đo khả năng hoàn thành thay đổi có giá trị và an toàn ở mức **quy trình/nhóm**, kết hợp chất lượng, độ ổn định và phản hồi thực tế.
+**How to mitigate:** measure safe, valuable change delivery at the **process/team** level alongside quality, stability, and real user feedback.
 
-### 13.4. Điểm complexity thành mục tiêu
+### 13.4. Complexity Score as the Target
 
-Nếu đặt giới hạn cứng cho mọi hàm, người viết có thể tách các nhánh thành helper rời rạc, làm điểm từng hàm đẹp hơn nhưng buộc người bảo trì mở nhiều file để hiểu một quy tắc.
+If a hard cap is enforced on every method, authors may split branches into fragmented helpers, making individual method scores look cleaner while forcing maintainers to open many files to understand one rule.
 
-**Cách giảm rủi ro:** dùng chỉ số như một tín hiệu review; xem xét trách nhiệm, tính gắn kết và chi phí điều hướng.
+**How to mitigate:** use the metric as a review signal; inspect responsibilities, cohesion, and navigation cost.
 
-**Nguyên tắc:** không tạo động cơ che giấu vấn đề để làm đẹp số. Khi chỉ số đã làm thay đổi hành vi của nhóm, cần **đánh giá lại chính chỉ số ấy**.
+**Principle:** do not create incentives to hide problems just to make numbers look good. When a metric distorts team behavior, **re-evaluate the metric itself**.
 
-## 14. Không dùng chỉ số kỹ thuật để xếp hạng cá nhân một cách máy móc
+## 14. Do Not Use Technical Metrics to Mechanically Rank Individuals
 
-Các phép đo như số commit, số dòng thêm/xóa, số lỗi tìm thấy, số comment review hay thời gian xử lý PR thường bị ảnh hưởng mạnh bởi:
+Measurements like commit count, lines added/deleted, defects found, review comments, or PR turnaround time are heavily influenced by:
 
-- Độ khó và mức rủi ro của nhiệm vụ.
-- Vai trò đang đảm nhiệm: hỗ trợ người khác, review, vận hành, thiết kế.
-- Kiến trúc và tuổi đời của hệ thống.
-- Các phụ thuộc hoặc chờ quyết định bên ngoài.
-- Mức độ ghi nhận và cách chia nhỏ công việc.
+- Task difficulty and risk.
+- Assigned role: mentoring, reviewing, operations, design.
+- System architecture and legacy age.
+- External dependencies or waiting on external decisions.
+- Logging practices and how work is sliced.
 
-Vì vậy, chúng **không phải thước đo khách quan trực tiếp** về năng lực hay đóng góp của một cá nhân. Nếu dùng sai, chúng có thể khuyến khích bỏ việc khó, tăng số lượng hoạt động không cần thiết hoặc che giấu sự cố.
+Therefore, they are **not direct objective measures** of an individual's skill or contribution. Misused, they encourage avoiding hard work, inflating unnecessary activity, or hiding incidents.
 
-Với mục tiêu nâng chất lượng mã, nên ưu tiên phân tích **điều kiện của hệ thống và quy trình**: rào cản nào khiến review chậm, chỗ nào thiếu test, phần nào thay đổi thường làm lỗi, tài liệu nào chưa rõ. Phỏng vấn và trao đổi với người trực tiếp làm việc là bằng chứng quan trọng bên cạnh dữ liệu định lượng.
+When aiming to raise code quality, prioritize analyzing **system and workflow conditions**: what blocks reviews, where tests are missing, which areas repeatedly cause regressions, and which docs are unclear. Interviews and conversations with the people doing the work are vital evidence alongside quantitative data.
 
-## 15. Thiết kế dashboard và quality gate đúng vai trò
+## 15. Designing Dashboards and Quality Gates With the Right Role
 
-Một dashboard nên giúp người xem **trả lời câu hỏi và quyết định hành động**, không chỉ hiển thị nhiều biểu đồ.
+A dashboard should help viewers **answer questions and decide actions**, not simply display lots of charts.
 
-### 15.1. Bắt đầu với một câu hỏi trên mỗi nhóm biểu đồ
+### 15.1. Start Each Chart Group With a Question
 
-Ví dụ dashboard chất lượng cho module tính giá:
+Example quality dashboard for a pricing module:
 
-- Câu hỏi: “Các thay đổi gần đây có làm tăng lỗi tính giá tới người dùng không?”
-- Tín hiệu: sự cố liên quan theo mức nghiêm trọng và phiên bản, có ghi mẫu số/tải khi phù hợp.
-- Diễn giải: chỉ xem xu hướng trong những khoảng thời gian có cách ghi nhận tương đồng.
-- Hành động: điều tra loại thay đổi gây lỗi, cập nhật test/đặc tả hoặc thay đổi ranh giới thiết kế.
+- Question: "Have recent changes increased pricing bugs reaching users?"
+- Signals: related incidents by severity and release, noting denominator/load when relevant.
+- Interpretation: compare trends only across periods with consistent recording practices.
+- Action: investigate defect-prone change types, update tests/specs, or refine design boundaries.
 
-Một biểu đồ chỉ ghi “quality score: 87” mà không có cách tính hoặc ý nghĩa hành động thường ít hữu ích.
+A chart simply showing "quality score: 87" with no calculation method or actionable meaning is rarely useful.
 
-### 15.2. Quality gate nên chặn điều gì?
+### 15.2. What Should a Quality Gate Block?
 
-Một *quality gate* là quy tắc yêu cầu kiểm tra hoặc đạt điều kiện trước khi tiếp tục một bước, chẳng hạn merge hay deploy. Một số điều kiện có thể chặn trực tiếp khi cần: build thất bại, test bắt buộc thất bại, vi phạm quy tắc bảo mật quan trọng đã xác định.
+A *quality gate* is a rule requiring checks or conditions to pass before advancing a step such as merging or deploying. Certain conditions can block directly when warranted: failed builds, failed required tests, or violations of confirmed critical security rules.
 
-Với coverage hoặc complexity, cần cân nhắc ngữ cảnh:
+For coverage or complexity, weigh context:
 
-- Nhánh chưa được test có thuộc hành vi rủi ro cao không?
-- Test có thể tạo tình huống đó bằng cách hợp lý không?
-- Một phần mã được sinh có cần loại trừ theo quy tắc minh bạch không?
-- Có cơ chế ngoại lệ được review và ghi lý do không?
-- Chỉ số có khuyến khích thêm test có ý nghĩa hay chỉ thúc đẩy “bôi xanh”?
+- Is the untested branch part of high-risk behavior?
+- Can tests trigger that scenario cleanly?
+- Does generated code need exclusion under a transparent rule?
+- Is there an exception mechanism that is reviewed and documented?
+- Does the metric encourage meaningful tests, or just "turning lines green"?
 
-Quality gate tốt giúp phát hiện rủi ro và thúc đẩy cải thiện. Nó không nên trở thành cớ **làm yếu test hoặc xóa cảnh báo** để qua ngưỡng.
+A good quality gate surfaces risk and drives improvement. It should not become an excuse to **weaken tests or suppress warnings** just to pass a threshold.
 
-### 15.3. Một bản ghi đo lường ngắn có thể đủ hơn dashboard lớn
+### 15.3. A Short Measurement Log Can Beat a Large Dashboard
 
-Ở giai đoạn đầu, nhóm có thể dùng một bảng nhỏ:
+Early on, a team can use a small table:
 
-| Câu hỏi | Bằng chứng hiện có | Khoảng trống | Hành động tiếp theo |
+| Question | Current evidence | Gap | Next action |
 | --- | --- | --- | --- |
-| Phí vận chuyển đúng tại ngưỡng? | Test 400.000 và 600.000. | Thiếu đúng ngưỡng từng hạng. | Thêm test 300.000, 500.000. |
-| Nhánh mới đã chạy? | Báo cáo branch coverage của PR. | Một đường lỗi chưa chạy. | Tạo ca lỗi phù hợp. |
-| Việc sửa chính sách có bị phân tán? | Review diff của ba PR gần nhất. | Hai nơi lặp điều kiện hạng. | Xem lại nguồn sở hữu quy tắc. |
+| Is shipping fee right at thresholds? | Tests for 400,000 and 600,000. | Missing exact threshold per tier. | Add tests for 300,000 and 500,000. |
+| Were new branches executed? | PR branch coverage report. | One error path unexecuted. | Write appropriate error case. |
+| Are policy edits scattered? | Diff review of last three PRs. | Tier condition duplicated in two places. | Review rule ownership. |
 
-Khi câu hỏi và dữ liệu đủ ổn định, mới có cơ sở để tự động hóa hoặc đưa lên dashboard.
+Only when questions and data are stable enough is there a solid basis for automation or dashboards.
 
-## 16. Quy trình bảy bước để chọn chỉ số trong công việc
+## 16. A Seven-Step Process for Choosing Metrics at Work
 
-**Bước 1 — Nói rõ vấn đề.** Viết một câu về rủi ro, chi phí hoặc trải nghiệm đang muốn cải thiện. Tránh bắt đầu bằng ngưỡng phần trăm.
+**Step 1 — State the problem clearly.** Write one sentence on the risk, cost, or experience you want to improve. Avoid starting with a percentage threshold.
 
-**Bước 2 — Chọn quyết định.** Ai sẽ hành động và họ có những phương án nào? Ví dụ: thêm test, sửa hợp đồng, tách thành phần hay điều chỉnh pipeline.
+**Step 2 — Identify the decision.** Who will act, and what options do they have? For example: add tests, revise contracts, extract a component, or adjust the pipeline.
 
-**Bước 3 — Viết câu hỏi có thể trả lời.** Xác định đối tượng, thuộc tính, khoảng thời gian, bối cảnh và hành động. Nếu chưa hiểu nguyên nhân, cho phép câu hỏi đầu tiên là câu hỏi khám phá.
+**Step 3 — Write an answerable question.** Specify subject, attribute, timeframe, context, and action. If the cause is unknown, allow the first question to be exploratory.
 
-**Bước 4 — Chọn bằng chứng nhỏ nhất đủ hữu ích.** Có thể chỉ cần review vài PR và test ở giá trị biên, không cần xây dashboard mới. Khi có nhu cầu quan sát lặp lại, chọn chỉ số định lượng phù hợp.
+**Step 4 — Pick the smallest useful evidence.** Reviewing a few PRs and adding boundary tests may suffice without building a new dashboard. When repeated observation is needed, choose an appropriate quantitative metric.
 
-**Bước 5 — Định nghĩa phép đo.** Chỉ rõ tử số, mẫu số, đơn vị, công cụ, phạm vi, điều kiện loại trừ và cách phân loại sự kiện.
+**Step 5 — Define the measurement.** Specify numerator, denominator, unit, tool, scope, exclusions, and event classification rules.
 
-**Bước 6 — Kiểm tra giới hạn và tín hiệu đối trọng.** Dữ liệu có đủ đại diện không? Có động cơ làm đẹp số không? Chỉ số nào cảnh báo hậu quả ngoài ý muốn?
+**Step 6 — Check limitations and guardrails.** Is the data representative? Could it incentivize gaming? Which metrics will warn of unintended consequences?
 
-**Bước 7 — Dùng kết quả và xem lại câu hỏi.** Ghi nhận hành động đã làm, kiểm tra tác động và dừng hoặc thay chỉ số khi nó không còn giúp đưa ra quyết định.
+**Step 7 — Use the results and revisit the question.** Record the action taken, verify its effect, and retire or replace the metric once it stops informing decisions.
 
-### 16.1. Mẫu kế hoạch đo lường có thể dùng trong PR hoặc buổi review
+### 16.1. Measurement Plan Template for a PR or Review Session
 
 ~~~text
-MỤC TIÊU
-Giảm nguy cơ hồi quy ở các quy tắc tính phí khi thay đổi chính sách.
+GOAL
+Reduce regression risk in fee-calculation rules when policies change.
 
-CÂU HỎI
-Các nhánh mới và các ngưỡng nghiệp vụ quan trọng đã có test kiểm tra chưa?
+QUESTION
+Are new branches and critical business thresholds covered by tests?
 
-ĐỐI TƯỢNG / THỜI GIAN
-Các thay đổi của module báo giá trong những PR được review ở đợt hiện tại.
+SUBJECT / TIMEFRAME
+Changes in the quotation module across PRs reviewed in the current cycle.
 
-BẰNG CHỨNG
-- Test cho đúng ngưỡng, sát dưới/sát trên và dữ liệu không hợp lệ.
-- Branch coverage của mã bị thay đổi nếu pipeline có hỗ trợ.
-- Review oracle dựa trên yêu cầu đã xác nhận.
+EVIDENCE
+- Tests for exact thresholds, just below/above, and invalid inputs.
+- Branch coverage of changed code if supported by the pipeline.
+- Review of the test oracle against confirmed requirements.
 
-GIỚI HẠN
-Coverage không chứng minh kết quả đúng.
-Test đơn vị không kiểm tra giao dịch hay cấu hình production.
+LIMITATIONS
+Coverage does not prove results are correct.
+Unit tests do not verify transactions or production configuration.
 
-HÀNH ĐỘNG
-Thêm test có assertion cho nhánh/tình huống quan trọng còn thiếu;
-điều tra riêng những thiếu sót thuộc hợp đồng hoặc tích hợp.
+ACTION
+Add tests with assertions for missing important branches/scenarios;
+investigate contract or integration gaps separately.
 
-TÍN HIỆU ĐỐI TRỌNG
-Test flaky, thời gian CI, số lỗi giá sau deploy, chi phí sửa chính sách.
+GUARDRAILS
+Flaky tests, CI duration, post-deploy pricing bugs, cost of editing policy.
 
-KIỂM TRA LẠI
-Sau một chu kỳ thay đổi, xem test mới có bắt được sai lệch có ý nghĩa không.
+REVIEW CHECK
+After one change cycle, check whether the new tests catch meaningful faults.
 ~~~
 
-Đây là **mẫu minh họa**, không phải số đo đã được thực hiện. Mỗi nhóm cần thay bằng dữ liệu thật và điều kiện phù hợp.
+This is an **illustrative template**, not an executed measurement. Each team must substitute real data and suitable conditions.
 
-## 17. Tình huống thực tế: dashboard đẹp nhưng lỗi production vẫn tăng
+## 17. Case Study: A Clean Dashboard While Production Bugs Rise
 
-Một nhóm phát triển Java báo cáo:
+A Java team reports:
 
-- Line coverage của repository tăng từ 78% lên 91%.
-- Trung bình số dòng mỗi phương thức giảm.
-- Số PR merge mỗi tuần tăng.
+- Repository line coverage rose from 78% to 91%.
+- Average lines per method decreased.
+- Weekly merged PRs increased.
 
-Tuy nhiên, trong cùng giai đoạn, người dùng vẫn gặp lỗi tính giá ở các chiến dịch mới, và một số sự cố cần rollback.
+Yet during the same period, users still hit pricing bugs in new campaigns, and several incidents required rollbacks.
 
-### 17.1. Câu hỏi sai có thể đã dẫn đến những việc sai
+### 17.1. The Wrong Question May Have Led to the Wrong Work
 
-Nếu câu hỏi ban đầu là “làm sao tăng điểm coverage và giảm LOC?”, nhóm có thể tối ưu đúng các con số ấy mà chưa đụng đến nguyên nhân của lỗi tính giá.
+If the original question was "how do we raise coverage and lower LOC?", the team may have optimized those exact numbers without touching the cause of pricing bugs.
 
-Các giả thuyết đáng kiểm tra:
+Hypotheses worth checking:
 
-- Test đã chạy qua mã nhưng assertion không kiểm tra ngưỡng đúng.
-- Quy tắc chính sách bị sao chép ở nhiều service và sửa thiếu một nơi.
-- Cấu hình chiến dịch được đọc khác nhau giữa các instance.
-- Test chỉ dùng dữ liệu thông thường, thiếu điều kiện lỗi và tương tác.
-- Quy trình triển khai không kiểm tra các trường hợp tích hợp quan trọng.
+- Tests executed the code, but assertions did not check the exact thresholds.
+- Policy rules were duplicated across services and one place was missed during edits.
+- Campaign configs were read differently across instances.
+- Tests only used happy-path data, missing error conditions and interactions.
+- The deployment pipeline lacked critical integration checks.
 
-Đây là **những khả năng cần điều tra**, không thể kết luận nguyên nhân chỉ từ ba chỉ số đầu.
+These are **possibilities to investigate**, not conclusions drawn solely from the first three metrics.
 
-### 17.2. Viết lại bộ câu hỏi
+### 17.2. Rewrite the Question Set
 
-1. Những lỗi giá nào thực sự tới người dùng, tác động theo mức nghiêm trọng ra sao?
-2. Lỗi xuất phát từ quy tắc sai, cấu hình sai, dữ liệu, tích hợp hay lịch thực thi đồng thời?
-3. Test nào lẽ ra phải phát hiện lỗi đó; vì sao không phát hiện?
-4. Muốn sửa một thay đổi chính sách, cần chỉnh bao nhiêu nguồn quy tắc và hợp đồng?
-5. Sau khi thay đổi quy trình, loại lỗi tương tự có còn tái diễn không?
+1. Which pricing bugs actually reached users, and what was their impact by severity?
+2. Did bugs come from wrong rules, misconfiguration, bad data, integration issues, or concurrency timing?
+3. Which tests should have caught those bugs; why did they miss them?
+4. To update a policy change, how many rule sources and contracts must be modified?
+5. After process changes, do similar bugs recur?
 
-Các câu hỏi dẫn đến **bằng chứng hành động được**: phân tích sự cố, test biên, kiểm thử hợp đồng, xem ownership và lịch sử thay đổi. Coverage và complexity vẫn có giá trị, nhưng là **những mảnh ghép**.
+These questions lead to **actionable evidence**: incident analysis, boundary tests, contract testing, ownership review, and change history. Coverage and complexity still have value, as **pieces of the puzzle**.
 
-### 17.3. Tiêu chí cải thiện hợp lý hơn
+### 17.3. Better Improvement Criteria
 
-Thay vì hứa “mọi chỉ số đều tăng”, nhóm có thể xác định:
+Instead of promising "every metric goes up," the team can specify:
 
-- Những loại lỗi giá nghiêm trọng được tìm và chặn sớm hơn.
-- Các quy tắc quan trọng có ví dụ/test thể hiện rõ hợp đồng.
-- Những thay đổi tương đương dễ tìm nơi sửa và không phải đồng bộ nhiều bản sao.
-- Tốc độ giao hàng không đạt được bằng cách bỏ qua kiểm chứng quan trọng.
+- Severe pricing bug classes are caught and blocked earlier.
+- Critical rules have examples/tests clearly expressing the contract.
+- Equivalent changes are easy to locate without syncing multiple copies.
+- Delivery speed is not achieved by skipping essential verification.
 
-Cần đo lại sau các đợt thay đổi và ghi rõ phạm vi kết luận. Đó là cách chuyển dashboard từ bảng điểm sang công cụ học hỏi.
+Re-measure after change cycles and state the scope of conclusions clearly. That turns a dashboard from a scoreboard into a learning tool.
 
-## 18. Bài tập tự đánh giá
+## 18. Self-Assessment Exercises
 
-### Tình huống A: một ngưỡng coverage
+### Scenario A: A Coverage Threshold
 
-Nhóm muốn đặt quy định “mọi class Java phải có 95% line coverage” vì gần đây hệ thống có lỗi phân quyền.
+A team wants a rule that "every Java class must have 95% line coverage" because the system recently had an authorization bug.
 
-**Câu hỏi:** bạn nên hỏi điều gì trước khi chấp nhận quy định ấy?
+**Question:** What should you ask before accepting that rule?
 
-**Gợi ý:** lỗi phân quyền xuất hiện ở ranh giới nào, test đã kiểm tra vai trò/quyền và trạng thái chưa, line coverage có phát hiện logic bị thiếu không, cần test tích hợp security nào, và ngưỡng mới sẽ ảnh hưởng như thế nào đến cách viết test?
+**Hint:** At which boundary did the authorization bug occur, do tests verify roles/permissions and state, does line coverage detect missing logic, which security integration tests are needed, and how will the new threshold influence how tests are written?
 
-### Tình huống B: review nhanh hơn
+### Scenario B: Faster Reviews
 
-Dashboard cho thấy thời gian trung bình từ mở PR đến merge giảm một nửa.
+The dashboard shows median time from opening a PR to merging was cut in half.
 
-**Câu hỏi:** có thể kết luận mã dễ thay đổi hơn chưa?
+**Question:** Can we conclude the code is easier to change?
 
-**Gợi ý:** chưa. Cần xem loại PR, kích thước và rủi ro, thời gian chờ CI, chất lượng review và sự cố sau merge. Có thể thời gian giảm vì nhóm chia PR tốt hơn, nhưng cũng có thể vì bỏ bớt bước kiểm tra.
+**Hint:** Not yet. Look at PR types, size and risk, CI wait time, review quality, and post-merge incidents. Time may have dropped because the team splits PRs better, or because checks were skipped.
 
-### Tình huống C: phương thức ít dòng hơn
+### Scenario C: Shorter Methods
 
-Một refactor chuyển phương thức 100 dòng thành mười phương thức 10 dòng. Điểm complexity của phương thức đầu giảm.
+A refactor turns a 100-line method into ten 10-line methods. The original method's complexity score drops.
 
-**Câu hỏi:** câu hỏi chất lượng thực sự là gì, và cần thêm bằng chứng gì?
+**Question:** What is the real quality question, and what extra evidence is needed?
 
-**Gợi ý:** người bảo trì có dễ hiểu hành vi hơn, có ít trạng thái ngầm hơn và tìm đúng nơi sửa nhanh hơn không? Review đồ thị lời gọi, trách nhiệm, trạng thái, test hồi quy và các thay đổi tiếp theo; không chỉ xem điểm từng hàm.
+**Hint:** Do maintainers understand behavior more easily, is there less hidden state, and can they find edit points faster? Review the call graph, responsibilities, state, regression tests, and subsequent changes—not just per-method scores.
 
-### Tình huống D: số lỗi tăng
+### Scenario D: Bug Count Rises
 
-Sau một đợt marketing lớn, lỗi được báo tăng từ 10 lên 25 mỗi tuần.
+After a major marketing campaign, reported bugs rise from 10 to 25 per week.
 
-**Câu hỏi:** thiếu thông tin nào trước khi nói chất lượng kém đi?
+**Question:** What information is missing before declaring quality has worsened?
 
-**Gợi ý:** số người dùng, số giao dịch, mức nghiêm trọng, loại lỗi, cách ghi nhận và so sánh trong điều kiện tương đồng. Lỗi tuyệt đối có thể tăng cùng lượng sử dụng trong khi tỷ lệ lỗi giảm.
+**Hint:** User count, transaction volume, severity, bug types, recording practices, and like-for-like comparison. Absolute defects can rise alongside usage even while the defect rate falls.
 
-### Tình huống E: chọn thước đo độ trễ
+### Scenario E: Choosing a Latency Metric
 
-Người dùng phản ánh đôi lúc trang thanh toán mất rất lâu, nhưng độ trễ trung bình vẫn tốt.
+Users report the checkout page occasionally takes a very long time, yet average latency looks good.
 
-**Câu hỏi:** nên đặt lại câu hỏi và phép đo ra sao?
+**Question:** How should the question and measurement be reframed?
 
-**Gợi ý:** tập trung vào trải nghiệm ở phần đuôi phân bố theo endpoint thanh toán, mẫu tải và giai đoạn cụ thể; xem p95/p99, trace, phụ thuộc ngoài và tỷ lệ lỗi. Không cần ưu tiên CPU của một helper Java nếu nghẽn ở database hoặc mạng.
+**Hint:** Focus on tail-distribution experience by checkout endpoint, load pattern, and specific timeframe; inspect p95/p99, traces, external dependencies, and error rates. Do not prioritize optimizing a Java helper's CPU if the bottleneck is in the database or network.
 
-## 19. Checklist trước khi đưa chỉ số vào báo cáo hoặc quality gate
+## 19. Checklist Before Adding a Metric to a Report or Quality Gate
 
-- [ ] Tôi có một **mục tiêu chất lượng** gắn với rủi ro hoặc nhu cầu thực tế.
-- [ ] Tôi có **câu hỏi cụ thể** cần được trả lời trước khi chọn phép đo.
-- [ ] Tôi biết **ai sẽ dùng kết quả và quyết định điều gì**.
-- [ ] Chỉ số được chọn thực sự đo một phần liên quan của câu hỏi đó.
-- [ ] Tử số, mẫu số, đơn vị, phạm vi và khoảng thời gian được định nghĩa rõ.
-- [ ] Nguồn dữ liệu và cấu hình đo có thể được kiểm tra hoặc tái lập.
-- [ ] Các nhóm/dữ liệu được so sánh có đủ tương đồng về bối cảnh.
-- [ ] Tôi không diễn giải coverage, LOC hay complexity thành kết luận “mã đúng” hoặc “mã tốt” tuyệt đối.
-- [ ] Có bằng chứng định tính hoặc kiểm thử bổ sung khi chỉ số không phản ánh ngữ nghĩa.
-- [ ] Tôi đã xem cỡ mẫu, biến động và những thay đổi trong cách thu thập.
-- [ ] Tôi biết những hành vi có thể bị khuyến khích sai khi biến chỉ số thành mục tiêu.
-- [ ] Có chỉ số đối trọng khi tối ưu tốc độ, coverage hoặc quy mô mã.
-- [ ] Quality gate có thể giải thích bằng rủi ro, không chỉ là một phần trăm tùy ý.
-- [ ] Phép đo không bị dùng máy móc để xếp hạng cá nhân hoặc che giấu vấn đề.
-- [ ] Kết quả dẫn tới hành động có thể kiểm chứng và được đánh giá lại.
-- [ ] Khi câu hỏi đã đổi, tôi sẵn sàng bỏ hoặc thay chỉ số không còn hữu ích.
+- [ ] I have a **quality goal** tied to a real risk or need.
+- [ ] I have a **specific question** to answer before choosing a measurement.
+- [ ] I know **who will use the result and what decision it informs**.
+- [ ] The chosen metric actually measures a relevant aspect of that question.
+- [ ] Numerator, denominator, unit, scope, and timeframe are clearly defined.
+- [ ] Data sources and measurement settings can be audited or reproduced.
+- [ ] Compared groups or datasets share enough contextual similarity.
+- [ ] I do not interpret coverage, LOC, or complexity as absolute proof of "correct" or "good" code.
+- [ ] Qualitative evidence or extra tests accompany metrics where metrics miss semantics.
+- [ ] I have checked sample size, variance, and changes in collection methods.
+- [ ] I know what undesirable behaviors could be incentivized if the metric becomes a target.
+- [ ] Guardrail metrics exist when optimizing speed, coverage, or code size.
+- [ ] Quality gates are justified by risk, not just an arbitrary percentage.
+- [ ] Measurements are not used mechanically to rank individuals or hide issues.
+- [ ] Results lead to verifiable actions that are re-evaluated.
+- [ ] When the question changes, I am ready to drop or replace metrics that are no longer useful.
 
-## 20. Kết luận
+## 20. Conclusion
 
-**Chỉ số chất lượng chỉ có giá trị trong mối liên hệ với câu hỏi mà nó được dùng để trả lời.** Một con số có thể chính xác về mặt tính toán mà vẫn ít hữu ích, hoặc gây hiểu sai, nếu thiếu phạm vi, mục đích, mẫu số và giới hạn diễn giải.
+**A quality metric only has value in relation to the question it is used to answer.** A number can be mathematically accurate yet unhelpful—or misleading—without clear scope, purpose, denominator, and interpretation limits.
 
-Trong **CODE_QUALITY_FUNDAMENTALS**, hãy bắt đầu bằng mục tiêu như “giảm hồi quy tính tiền”, “giúp người khác sửa mã an toàn” hoặc “giảm độ trễ của một luồng người dùng cụ thể”. Từ đó xác định **quyết định cần hỗ trợ**, đặt câu hỏi có thể kiểm chứng, chọn bằng chứng phù hợp và xây dựng chỉ số có định nghĩa rõ ràng.
+In **CODE_QUALITY_FUNDAMENTALS**, start with goals like "reduce pricing regressions," "help others modify code safely," or "reduce latency in a specific user flow." From there, identify the **decision to support**, formulate a testable question, select suitable evidence, and build a clearly defined metric.
 
-Coverage, complexity, lỗi production, thời gian thay đổi và độ trễ đều là **những góc nhìn**, không phải sự thật đầy đủ về chất lượng. Khi sử dụng chúng để **tìm vấn đề, kiểm tra giả thuyết và học từ kết quả**, thay vì chỉ tối đa hóa bảng điểm, đội ngũ sẽ có cơ sở tốt hơn để xây dựng mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**.
-
+Coverage, complexity, production defects, change time, and latency are all **perspectives**, not the complete truth about quality. When used to **spot problems, test hypotheses, and learn from results** rather than merely maximizing a scoreboard, teams gain a much stronger foundation for building code that is **reliable, understandable, and easy to change**.

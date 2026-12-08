@@ -1,56 +1,56 @@
-# Kiểm chứng artifact trong môi trường không phụ thuộc IDE
+# Verifying an Artifact in an IDE-Independent Environment
 
-Một ứng dụng Java chạy được khi bấm **Run** trong IntelliJ IDEA, Eclipse hoặc VS Code chưa chắc hoạt động khi chỉ chuyển file JAR sang máy khác. IDE có thể tự thêm thư mục `target/classes`, `target/test-classes`, thư viện trong Maven local repository, generated resources, VM options, environment variables hoặc đường dẫn project vào runtime classpath. Khi triển khai, những yếu tố ấy có thể không có mặt.
+A Java application that runs when you click **Run** in IntelliJ IDEA, Eclipse, or VS Code is not guaranteed to work when only the JAR file is copied to another machine. IDEs can automatically add `target/classes`, `target/test-classes`, libraries from the Maven local repository, generated resources, VM options, environment variables, or project paths to the runtime classpath. Upon deployment, those elements may not exist.
 
-Vì thế, **kiểm chứng artifact trong môi trường không phụ thuộc IDE** nghĩa là kiểm tra **chính bản đã đóng gói**, sử dụng đúng công cụ chạy mà người nhận sản phẩm sẽ dùng, không gọi IDE hay build lại code trong bước smoke test. Với ứng dụng CLI JAR, bài kiểm tra có sức thuyết phục là copy file JAR và các runtime dependencies cần phân phối sang một thư mục tạm sạch, gọi `java -jar`, đối chiếu exit code, stdout, manifest, resource và Java runtime. Không được dựa vào source tree hay dependency cache Maven để “bù” cho artifact thiếu.
+Therefore, **verifying an artifact in an IDE-independent environment** means testing **the exact packaged artifact** using the exact execution tool the recipient will use, without invoking an IDE or rebuilding code during the smoke test. For a CLI JAR application, a convincing check copies the JAR file and distributable runtime dependencies to a clean temporary directory, runs `java -jar`, and verifies exit code, stdout, manifest, resources, and the Java runtime. Never rely on the source tree or Maven dependency cache to “fill in” for missing artifact components.
 
-Bài học tập trung vào **JAR và manifest**, giải thích cách kiểm chứng main class, runtime classpath, resources, phiên bản Java, tính toàn vẹn, cách phân phối thin JAR/fat JAR và kiểm thử smoke trong CI. Có một project Java 17/Maven hoàn chỉnh với **dependency Commons Lang thực tế**, nhờ đó ta chứng minh được khi thiếu JAR trong `lib/` thì JVM độc lập bị lỗi, dù unit test Maven vẫn đạt.
+This lesson focuses on **JAR and manifest**, explaining how to verify the main class, runtime classpath, resources, Java version, integrity, distributing thin JARs/fat JARs, and smoke testing in CI. It provides a complete Java 17/Maven project with a **real Commons Lang dependency**, proving that when a JAR is missing from `lib/`, the standalone JVM fails even when Maven unit tests pass.
 
-## 1. Chạy trong IDE và chạy artifact là hai bài toán khác nhau
+## 1. Running in an IDE and Running an Artifact Are Two Different Problems
 
-Một Java launch do IDE quản lý có thể giống:
+An IDE-managed Java launch might look like:
 
 ```text
 java -cp <project-output>;<maven-local-dependencies> vn.example.artifact.App
 ```
 
-Đây là **mô tả khái niệm trên Windows**, không phải lệnh copy chạy. Trên Unix, dấu ngăn cách classpath thường là `:` thay vì `;`. IDE có thể nạp class từ folder `target/classes` hoặc plugin build outputs mà không cần một JAR hoàn chỉnh.
+This is a **conceptual Windows description**, not a runnable command. On Unix, the classpath separator is normally `:` instead of `;`. IDEs can load classes from `target/classes` or plugin build outputs without requiring a complete JAR.
 
-Khi xuất một executable JAR, người dùng thường chạy:
+When shipping an executable JAR, users typically run:
 
 ```bash
 java -jar artifact-proof-1.0.0.jar
 ```
 
-Lệnh `java -jar` chỉ dựa vào **entry point trong manifest của JAR** và classpath/runtime dependencies hợp lệ của bản phân phối. Nó không hiểu Maven coordinates để tự tải thư viện, và không mặc nhiên biết thư mục nào IDE đã dùng khi build.
+`java -jar` relies strictly on the **entry point in the JAR's manifest** and valid classpath/runtime dependencies in the distribution bundle. It does not understand Maven coordinates to download libraries automatically, nor does it know which folders the IDE used during builds.
 
-| Khía cạnh | Chạy trong IDE | Chạy artifact đóng gói |
+| Aspect | Running in IDE | Running Packaged Artifact |
 | --- | --- | --- |
-| Class chính | Có thể từ `target/classes` | Phải nằm trong JAR/module hoặc runtime package |
-| Third-party JAR | IDE/Maven resolver có thể thêm | Phải có trong runtime distribution hoặc launcher được quản lý |
-| Resource | Có thể từ project/source output | Phải ở classpath JAR hoặc file config ngoài theo contract |
-| Entrypoint | IDE biết Java main class được chọn | `Main-Class` hoặc command launcher phải đúng |
-| Working directory | Thường là project root | Có thể ở bất cứ đâu |
-| Java runtime | JDK của IDE settings | Java/JRE của host/container chạy thật |
-| VM arguments/env | Run Configuration có thể thêm | Phải nằm trong startup contract |
-| Bằng chứng | Đã chạy source trong một cấu hình phát triển | Đã chạy binary phân phối với phụ thuộc được giao |
+| Main classes | May come from `target/classes` | Must reside in the JAR/module or runtime package |
+| Third-party JARs | IDE/Maven resolver may add them | Must exist in the runtime distribution or managed launcher |
+| Resources | May come from project/source output | Must be on JAR classpath or external config files per contract |
+| Entrypoint | IDE knows the selected Java main class | `Main-Class` or launcher command must be accurate |
+| Working directory | Usually project root | Could be anywhere |
+| Java runtime | JDK from IDE settings | Actual host/container Java/JRE |
+| VM arguments/env | Run Configuration may inject them | Must be part of the startup contract |
+| Evidence | Ran source under a dev setup | Ran distributed binary with delivered dependencies |
 
-**Không có ý coi IDE là “sai”**. IDE rất hữu ích cho phát triển và debug. Vấn đề là dùng kết quả IDE Run để **thay thế** một kiểm chứng artifact độc lập.
+**This does not mean IDEs are “wrong”.** IDEs are valuable for development and debugging. The mistake is using an IDE Run result to **replace** an independent artifact verification.
 
-## 2. Định nghĩa artifact cần kiểm chứng
+## 2. Defining the Artifact to Verify
 
-Với Maven, project có GAV `groupId:artifactId:version`; `packaging=jar` tạo JAR trong phase `package` theo lifecycle mặc định. Tuy nhiên artifact cần phân phối có thể là:
+With Maven, a project has GAV `groupId:artifactId:version`; `packaging=jar` produces a JAR in the `package` phase under the default lifecycle. Yet the artifact to distribute could be:
 
-- **Library JAR**: người khác dùng làm dependency; thường không có `main`.
-- **Thin JAR**: chứa classes/resources của project, thư viện runtime nằm ở file ngoài.
-- **Executable thin JAR**: thêm `Main-Class` và có thể thêm `Class-Path` trỏ tới thư viện ngoài.
-- **Uber/fat JAR**: gộp nhiều class và resources, thường do Shade/Assembly Plugin tạo.
-- **Framework executable JAR**: ví dụ Spring Boot có layout/loader riêng, không giống JAR thuần.
-- **WAR**: triển khai vào servlet container hoặc cách chạy riêng của framework, không tự giả định `java -jar`.
+- **Library JAR**: consumed by others as a dependency; typically has no `main`.
+- **Thin JAR**: holds project classes/resources, with runtime libraries in external files.
+- **Executable thin JAR**: adds `Main-Class` and possibly `Class-Path` pointing to external libraries.
+- **Uber/fat JAR**: bundles classes and resources together, usually built by Shade/Assembly Plugin.
+- **Framework executable JAR**: e.g., Spring Boot has its own layout/loader, distinct from a plain JAR.
+- **WAR**: deployed into a servlet container or framework-specific runner; do not assume `java -jar`.
 
-Do đó phải xác định **đơn vị bàn giao thật sự**: một file JAR, cả thư mục có `lib/`, một ZIP/TAR, một container image, hay một artifact Maven thư viện để được consumer resolve.
+Therefore, identify **the true unit of delivery**: a single JAR file, a folder containing `lib/`, a ZIP/TAR archive, a container image, or a Maven library artifact resolved by consumers.
 
-Trong ví dụ chính, artifact là **cả thư mục `dist/`**:
+In our main example, the artifact is **the entire `dist/` directory**:
 
 ```text
 dist/
@@ -59,17 +59,17 @@ dist/
     └── commons-lang3-3.14.0.jar
 ```
 
-Chỉ đưa `artifact-proof-1.0.0.jar` cho người dùng mà không có `lib` sẽ **không đủ** nếu JAR dựa vào thư viện Commons Lang ở runtime.
+Handing only `artifact-proof-1.0.0.jar` to users without `lib` is **insufficient** because the JAR relies on Commons Lang at runtime.
 
-## 3. Manifest trong JAR: Main-Class và Class-Path
+## 3. Manifest Inside a JAR: Main-Class and Class-Path
 
-JAR là định dạng ZIP-based archive. File metadata chuẩn thường ở:
+A JAR is a ZIP-based archive format. Standard metadata normally lives at:
 
 ```text
 META-INF/MANIFEST.MF
 ```
 
-Một manifest executable thin JAR có những dòng liên quan:
+An executable thin JAR manifest contains relevant lines such as:
 
 ```text
 Manifest-Version: 1.0
@@ -77,26 +77,26 @@ Main-Class: vn.example.artifact.App
 Class-Path: lib/commons-lang3-3.14.0.jar
 ```
 
-Đây là **trích đoạn minh họa**, không phải toàn bộ nội dung manifest cố định. Maven Archiver có thể ghi thêm các thuộc tính và xuống dòng dài theo JAR specification.
+This is an **illustrative excerpt**, not the fixed complete manifest content. Maven Archiver may add more attributes and wrap long lines per the JAR specification.
 
-- `Main-Class` là **tên lớp đầy đủ** có public static void main với tham số String[] dùng để khởi chạy bằng `java -jar`.
-- `Class-Path` chứa các URL/path classpath tương đối của những JAR/thư mục bên ngoài, thường cách nhau bằng khoảng trắng theo manifest format.
-- `Manifest-Version` biểu thị phiên bản format manifest.
-- `Implementation-Version`, `Build-Jdk-Spec` hay `Created-By` có thể xuất hiện tùy build/plugin; không nên tự giả định luôn có.
+- `Main-Class` is the **fully qualified class name** containing `public static void main(String[])` used to launch via `java -jar`.
+- `Class-Path` contains relative classpath URLs/paths to external JARs/directories, normally space-separated per manifest format.
+- `Manifest-Version` indicates the manifest format version.
+- `Implementation-Version`, `Build-Jdk-Spec`, or `Created-By` may appear depending on the build/plugin; do not assume they are always present.
 
-**Lưu ý đặc biệt:** `Class-Path: lib/commons-lang3-3.14.0.jar` được resolve **tương đối với vị trí của chính JAR** (với các điều kiện hợp lệ theo JAR spec). Nó **không tự động** trỏ về `~/.m2/repository` hoặc thư mục source project. Khi copy JAR sang thư mục mới, phải giữ `lib` cùng cấp nếu manifest yêu cầu.
+**Special note:** `Class-Path: lib/commons-lang3-3.14.0.jar` resolves **relative to the JAR's own location** (subject to JAR spec conditions). It **never automatically points** to `~/.m2/repository` or the project source folder. When copying the JAR to a new directory, keep `lib` alongside it if the manifest requires it.
 
-### 3.1. java -jar khác java -cp
+### 3.1. java -jar Differs from java -cp
 
-Với `-jar`:
+With `-jar`:
 
 ```bash
 java -jar artifact-proof-1.0.0.jar
 ```
 
-JVM đọc `Main-Class` trong manifest để tìm entry point. Các thiết lập **user classpath** qua `-cp` hoặc biến `CLASSPATH` không còn hoạt động như khi gọi một main class trực tiếp; các `Class-Path` entries hợp lệ trong manifest vẫn có thể mở rộng search path.
+The JVM reads `Main-Class` from the manifest to find the entry point. **User classpath** settings via `-cp` or the `CLASSPATH` variable no longer operate as they do when calling a main class directly; valid `Class-Path` entries in the manifest still extend the search path.
 
-Với classpath tường minh:
+With an explicit classpath:
 
 ```bash
 # Linux/macOS
@@ -108,50 +108,50 @@ java -cp "artifact-proof-1.0.0.jar:lib/*" vn.example.artifact.App
 java.exe -cp "artifact-proof-1.0.0.jar;lib/*" vn.example.artifact.App
 ```
 
-Ở dạng `-cp`, Java cần **main class name tường minh**; `Main-Class` không được dùng để quyết định entry point. Wildcard `lib/*` có thể bổ sung các JAR trực tiếp trong thư mục, nhưng Java không bảo đảm thứ tự mở rộng wildcard. Vì vậy đừng xem wildcard là giải pháp ổn định cho duplicate class/version conflicts.
+In `-cp` mode, Java requires an **explicit main class name**; `Main-Class` is not used to determine the entry point. The `lib/*` wildcard adds JARs directly in that directory, though Java does not guarantee wildcard expansion order. Therefore, do not treat wildcards as a stable solution for duplicate class/version conflicts.
 
-### 3.2. Tại sao một JAR có class App vẫn không chạy được?
+### 3.2. Why Can a JAR Containing App Still Fail to Run?
 
-Một file có `vn/example/artifact/App.class` nhưng thiếu `Main-Class` có thể báo lỗi điển hình:
+A file containing `vn/example/artifact/App.class` yet missing `Main-Class` typically fails with:
 
 ```text
 no main manifest attribute, in artifact-proof-1.0.0.jar
 ```
 
-Khi manifest có Main-Class nhưng thiếu dependent JAR, có thể gặp `NoClassDefFoundError`/`ClassNotFoundException`. Hai lỗi **khác nguyên nhân**: lần đầu sai entry point, lần sau runtime classpath thiếu. Khi chẩn đoán, phải kiểm tra cả archive content và manifest.
+When the manifest has `Main-Class` yet lacks a dependent JAR, `NoClassDefFoundError`/`ClassNotFoundException` occurs. These two errors have **different causes**: the first is a missing entry point, the second a missing runtime classpath item. When diagnosing, check both archive contents and the manifest.
 
-## 4. Checklist ba cấp trước smoke test
+## 4. Three-Tier Pre-Smoke-Test Checklist
 
-**Cấp build-time:**
+**Build-time tier:**
 
-1. Chạy `mvn -B clean verify` từ CLI với Maven/JDK chuẩn.
-2. Kiểm tra exit code, log, số test trong `target/surefire-reports`/`target/failsafe-reports` khi có.
-3. Xác định đúng artifact produced; không dùng JAR cũ từ lần build trước.
-4. Đối chiếu GAV/version/classifier/plugin versions cần phát hành.
+1. Run `mvn -B clean verify` from the CLI with a standard Maven/JDK setup.
+2. Check exit code, logs, and test counts in `target/surefire-reports`/`target/failsafe-reports` if applicable.
+3. Identify the exact produced artifact; do not pick up a stale JAR from a prior build.
+4. Cross-check GAV/version/classifier/plugin versions to be released.
 
-**Cấp archive:**
+**Archive tier:**
 
-1. Dùng `jar tf` xem JAR có class main và resource.
-2. Đọc `META-INF/MANIFEST.MF` xác nhận `Main-Class`.
-3. Xem `Class-Path` có khớp đúng files trong `lib`.
-4. Dùng `javap -verbose` kiểm tra Java class-file major version.
-5. Xem JAR có dung lượng hợp lý, không rỗng/corrupt.
+1. Use `jar tf` to confirm the JAR has main classes and resources.
+2. Read `META-INF/MANIFEST.MF` to confirm `Main-Class`.
+3. Verify `Class-Path` matches the exact files in `lib`.
+4. Use `javap -verbose` to check the Java class-file major version.
+5. Verify the JAR has a reasonable size and is neither empty nor corrupted.
 
-**Cấp runtime:** 
+**Runtime tier:** 
 
-1. Copy đúng distribution bundle sang thư mục không chứa source/Maven artifacts phụ.
-2. Chạy bằng Java runtime đích, không qua IDE/Maven Exec Plugin.
-3. Kiểm tra **exit code và kết quả đầu ra**.
-4. Bật thử nghiệm âm tính, chẳng hạn cố tình thiếu một runtime JAR **trên bản copy tạm**.
-5. Ghi checksum/digest và giữ nguyên binary đã smoke trước deployment.
+1. Copy the exact distribution bundle to a directory free of source code or stray Maven artifacts.
+2. Run with the target Java runtime, not via an IDE or Maven Exec Plugin.
+3. Verify **exit code and output**.
+4. Run a negative test, such as intentionally removing a runtime JAR **on the temporary copy**.
+5. Record checksums/digests and preserve the exact smoke-tested binary prior to deployment.
 
-Một bước `mvn verify` chỉ bao quát các goals đã bind trong project. **Không tự làm toàn bộ các mục trên** nếu chưa có plugin/test cụ thể.
+A `mvn verify` step covers only the goals bound in the project. It **does not automatically perform all the steps above** unless dedicated plugins/tests exist.
 
-## 5. Ví dụ Java 17 hoàn chỉnh: executable thin JAR + lib/
+## 5. Complete Java 17 Example: Executable Thin JAR + lib/
 
-Bài thực hành dùng Maven 3.9.x, Java 17+, Maven JAR Plugin 3.4.2, Maven Dependency Plugin 3.11.0, Apache Commons Lang 3.14.0 và JUnit Jupiter 5.11.0. Sau build, môi trường smoke chỉ cần Java 17+ và thư mục dist đã sao chép, **không cần Maven/IDE hoặc mạng**.
+This exercise uses Maven 3.9.x, Java 17+, Maven JAR Plugin 3.4.2, Maven Dependency Plugin 3.11.0, Apache Commons Lang 3.14.0, and JUnit Jupiter 5.11.0. Once built, the smoke environment needs only Java 17+ and the copied `dist` folder—**no Maven, IDE, or network**.
 
-Cây source:
+Source tree:
 
 ```text
 artifact-proof/
@@ -164,7 +164,7 @@ artifact-proof/
         └── java/vn/example/artifact/AppTest.java
 ```
 
-### 5.1. POM Maven đầy đủ
+### 5.1. Complete Maven POM
 
 File `artifact-proof/pom.xml`:
 
@@ -269,19 +269,19 @@ File `artifact-proof/pom.xml`:
 </project>
 ```
 
-**Phân tích:**
+**Analysis:**
 
-- `packaging=jar` làm Maven bind JAR Plugin vào `package` theo lifecycle thông thường.
-- `maven-resources-plugin` đưa resource từ `src/main/resources` vào `target/classes` để được JAR Plugin đóng gói.
-- Compiler Plugin `release=17` tạo bytecode/API target Java 17.
-- Maven Dependency Plugin goal `copy-dependencies` được bind vào `prepare-package`, trước khi JAR được tạo.
-- `includeScope=runtime` trong Dependency Plugin nghĩa là **include compile + runtime dependencies**, nên Commons Lang được copy, còn JUnit `test` scope không được đưa vào dist.
-- `outputDirectory=target/dist/lib` tạo layout thư viện ngoài JAR; `excludeTransitive=false` cho phép copy các runtime transitive dependencies có mặt trong dependency graph.
-- Maven JAR Plugin ghi file JAR chính vào `target/dist` và tạo `Main-Class` + `Class-Path` để dùng `java -jar`.
+- `packaging=jar` binds JAR Plugin to `package` per the standard lifecycle.
+- `maven-resources-plugin` places resources from `src/main/resources` into `target/classes` for packaging by the JAR Plugin.
+- Compiler Plugin `release=17` targets Java 17 bytecode/APIs.
+- Maven Dependency Plugin `copy-dependencies` is bound to `prepare-package`, prior to JAR creation.
+- `includeScope=runtime` in the Dependency Plugin means **include compile + runtime dependencies**, so Commons Lang is copied while `test`-scoped JUnit is excluded from `dist`.
+- `outputDirectory=target/dist/lib` creates the external library layout; `excludeTransitive=false` copies runtime transitive dependencies present in the dependency graph.
+- Maven JAR Plugin writes the main JAR to `target/dist` and sets `Main-Class` + `Class-Path` for `java -jar`.
 
-**Đây là thin JAR**, không phải fat JAR. Cấu hình manifest không tự nhúng class của Commons Lang vào JAR chính.
+**This is a thin JAR**, not a fat JAR. The manifest configuration does not embed Commons Lang classes into the main JAR.
 
-### 5.2. Java main code hoàn chỉnh
+### 5.2. Complete Java Main Code
 
 File `src/main/java/vn/example/artifact/App.java`:
 
@@ -335,11 +335,11 @@ public final class App {
 }
 ```
 
-Dòng `StringUtils.capitalize` gọi API từ `org.apache.commons:commons-lang3`. Trong IDE và Surefire test classpath, Commons Lang thường đã được Maven resolve. Khi chỉ chạy artifact, JVM cần thư viện runtime đã được phát hành trong `dist/lib`.
+`StringUtils.capitalize` calls an API from `org.apache.commons:commons-lang3`. Inside the IDE and Surefire's test classpath, Commons Lang is already resolved by Maven. When running only the artifact, the JVM needs the runtime library distributed in `dist/lib`.
 
-Hàm `getResourceAsStream("/artifact.properties")` đọc **resource từ classpath**, không đọc `src/main/resources/artifact.properties` từ filesystem. Nhờ vậy đổi working directory không làm mất resource đã đóng gói.
+`getResourceAsStream("/artifact.properties")` reads the **resource from the classpath**, not `src/main/resources/artifact.properties` from the filesystem. Changing the working directory will not break access to the packaged resource.
 
-### 5.3. Resource hoàn chỉnh
+### 5.3. Complete Resource
 
 File `src/main/resources/artifact.properties`:
 
@@ -347,9 +347,9 @@ File `src/main/resources/artifact.properties`:
 mode=portable
 ```
 
-Sau Maven Resources và JAR Plugin, path bên trong archive là `artifact.properties` ở classpath root, không còn prefix `src/main/resources`. Có thể kiểm tra bằng `jar tf`.
+After Maven Resources and JAR Plugin run, the archive path is `artifact.properties` at the classpath root, without the `src/main/resources` prefix. This can be verified via `jar tf`.
 
-### 5.4. JUnit Jupiter unit test
+### 5.4. JUnit Jupiter Unit Test
 
 File `src/test/java/vn/example/artifact/AppTest.java`:
 
@@ -368,11 +368,11 @@ class AppTest {
 }
 ```
 
-Test này giúp xác minh code/resource và build classpath; **nó không thay thế smoke chạy JAR**. Surefire nhận dependency từ project dependency graph, nên có thể pass ngay cả khi packaging `dist/lib` sai.
+This test verifies code/resources and the build classpath; **it does not replace a JAR execution smoke test**. Surefire receives dependencies from the project dependency graph, so it can pass even if `dist/lib` packaging is broken.
 
-### 5.5. Build và output mong đợi
+### 5.5. Build and Expected Output
 
-Từ thư mục `artifact-proof`:
+From `artifact-proof`:
 
 ```bash
 java -version
@@ -380,9 +380,9 @@ mvn --version
 mvn -B clean verify
 ```
 
-Cần JDK 17+ để build và quyền tải Maven plugins/JUnit/Commons Lang lần đầu. Build chạy resources, compile, unit test, stage runtime libs rồi package và verify.
+JDK 17+ is required to build, plus access to download Maven plugins/JUnit/Commons Lang on the first run. The build processes resources, compiles, runs unit tests, stages runtime libs, packages, and verifies.
 
-Output quan trọng:
+Key output:
 
 ```text
 target/dist/
@@ -391,22 +391,22 @@ target/dist/
     └── commons-lang3-3.14.0.jar
 ```
 
-JUnit chỉ ở test scope, nên không phải runtime JAR trong `lib`. Maven có thể tạo thêm các file/thư mục khác trong `target`; cây trên chỉ thể hiện các output chính cần phân phối.
+JUnit is `test`-scoped, so it is not a runtime JAR in `lib`. Maven may create other files/folders in `target`; this tree shows only the primary outputs to distribute.
 
-**Không chạy `java -jar` trước khi chắc chắn đã dùng JAR từ lần build mới**, tránh vô tình kiểm tra artifact cũ trong project.
+**Do not run `java -jar` until you are certain you are testing the JAR from the fresh build**, avoiding accidentally testing a stale artifact.
 
 
-## 6. Kiểm tra nội dung JAR và manifest
+## 6. Inspecting JAR Contents and Manifest
 
-### 6.1. Dùng jar tf để thấy classes và resources
+### 6.1. Using jar tf to Verify Classes and Resources
 
-Từ project root:
+From the project root:
 
 ```bash
 jar tf target/dist/artifact-proof-1.0.0.jar
 ```
 
-Trong stdout cần tìm ít nhất:
+In stdout, find at least:
 
 ```text
 META-INF/MANIFEST.MF
@@ -414,17 +414,17 @@ vn/example/artifact/App.class
 artifact.properties
 ```
 
-Đây là ba entry tiêu biểu, **không phải toàn bộ danh sách**. Nếu `App.class` không tồn tại, tìm lỗi compile/package hoặc build source path. Nếu `artifact.properties` thiếu, xem `src/main/resources` và Maven Resources Plugin.
+These are three representative entries, **not the complete list**. If `App.class` is missing, investigate compile/package errors or build source paths. If `artifact.properties` is missing, inspect `src/main/resources` and the Maven Resources Plugin.
 
-### 6.2. Đọc manifest đúng cách
+### 6.2. Reading the Manifest Properly
 
-Unix có `unzip` có thể dùng:
+Unix systems with `unzip` can run:
 
 ```bash
 unzip -p target/dist/artifact-proof-1.0.0.jar META-INF/MANIFEST.MF
 ```
 
-Nếu không có unzip, dùng `jar xf` từ một thư mục kiểm tra riêng:
+If `unzip` is unavailable, run `jar xf` inside a separate inspection folder:
 
 ```bash
 mkdir -p target/inspect-manifest
@@ -433,18 +433,18 @@ jar xf ../dist/artifact-proof-1.0.0.jar META-INF/MANIFEST.MF
 cat META-INF/MANIFEST.MF
 ```
 
-Sau lệnh `cd`, để quay về project root cần `cd ../..`. Trên Windows có thể dùng `New-Item`, `Push-Location`, `jar xf`, `Get-Content` và `Pop-Location`.
+After `cd`, return to the project root with `cd ../..`. On Windows, use `New-Item`, `Push-Location`, `jar xf`, `Get-Content`, and `Pop-Location`.
 
-Trong manifest cần kiểm tra các thuộc tính:
+In the manifest, verify these attributes:
 
 ```text
 Main-Class: vn.example.artifact.App
 Class-Path: lib/commons-lang3-3.14.0.jar
 ```
 
-**Lưu ý:** chuẩn manifest có line wrapping/continuation cho các dòng dài, nên parser tự động không được giả định toàn bộ `Class-Path` luôn nằm trên một dòng. Dùng Java `java.util.jar.Manifest` khi viết checker thực sự.
+**Note:** the manifest specification enforces line wrapping/continuation for long lines, so automated checkers must never assume the entire `Class-Path` stays on one line. Use Java's `java.util.jar.Manifest` when writing real validators.
 
-### 6.3. Xác minh file lib khớp manifest
+### 6.3. Verifying lib Files Match the Manifest
 
 Linux/macOS:
 
@@ -458,27 +458,27 @@ Windows:
 Get-ChildItem "target\dist\lib"
 ```
 
-Phải thấy `commons-lang3-3.14.0.jar`. **Không đủ nếu chỉ có file cùng artifactId nhưng phiên bản khác**, ví dụ `commons-lang3-3.12.0.jar`, trong khi manifest trỏ tới `3.14.0`.
+You should see `commons-lang3-3.14.0.jar`. **Having a file with the same `artifactId` yet a different version is not enough**—for instance, `commons-lang3-3.12.0.jar` when the manifest points to `3.14.0`.
 
-Đối với nhiều dependencies, đối chiếu manifest `Class-Path`, thư mục lib, và `mvn dependency:tree`. Đừng dựa vào các JAR bất kỳ trong Maven local cache; JVM đang chạy standalone không tự resolve GAV từ cache.
+With multiple dependencies, cross-check manifest `Class-Path`, the `lib` folder, and `mvn dependency:tree`. Never rely on arbitrary JARs sitting in the Maven local cache; a standalone JVM does not resolve GAVs from that cache.
 
-### 6.4. Java 17 class-file compatibility
+### 6.4. Java 17 Class-File Compatibility
 
 ```bash
 javap -verbose -classpath target/dist/artifact-proof-1.0.0.jar vn.example.artifact.App
 ```
 
-Trong output tìm:
+In the output, look for:
 
 ```text
 major version: 61
 ```
 
-Major version 61 tương ứng Java 17. Nếu runtime trên host chỉ là Java 11, JVM có thể báo `UnsupportedClassVersionError`. Chú ý: JAR chính có bytecode Java17 không chứng minh mọi dependency cũng tương thích với Java17; phải kiểm tra các library được phân phối khi có yêu cầu runtime chặt chẽ.
+Major version 61 corresponds to Java 17. If the host runtime is only Java 11, the JVM can fail with `UnsupportedClassVersionError`. Note: the main JAR having Java 17 bytecode does not prove every distributed dependency is also compatible with Java 17; inspect distributed libraries when strict runtime requirements apply.
 
-## 7. Smoke test không phụ thuộc IDE trên Linux/macOS
+## 7. IDE-Independent Smoke Test on Linux/macOS
 
-Bây giờ dùng **chỉ bản phân phối**. Từ project root sau build:
+Now use **only the distribution bundle**. From the project root after building:
 
 ```bash
 scratch="$(mktemp -d)"
@@ -489,26 +489,26 @@ java -version
 java -jar artifact-proof-1.0.0.jar
 ```
 
-**Stdout chính xác của lệnh `java -jar`** trong trường hợp Java17+ và đủ files:
+**Exact stdout of `java -jar`** given Java 17+ and complete files:
 
 ```text
 artifact=Ready;mode=portable
 ```
 
-Lệnh `java -version` in stderr/stdout riêng tùy JVM; kết quả cố định phía trên **chỉ là output chương trình App**.
+`java -version` prints its own stderr/stdout depending on the JVM; the fixed output above **is solely the `App` program's output**.
 
-Giá trị của thử nghiệm:
+Value of this test:
 
-- Thư mục scratch **không chứa source code, test classes, POM hay Maven local repository**.
-- Java launcher phải tìm `Main-Class` trong manifest JAR.
-- Manifest `Class-Path` trỏ tới `lib/commons-lang3-3.14.0.jar` ở scratch.
-- `artifact.properties` được đọc từ JAR, không dựa vào working directory ở project.
-- Nếu runtime library bị thiếu, `StringUtils` không thể tự được IDE thêm vào classpath.
-- JAR được chạy bởi `java` như môi trường sản phẩm, không phải `mvn exec:java` hoặc IDE Run.
+- The scratch directory **contains no source code, test classes, POM, or Maven local repository**.
+- The Java launcher must find `Main-Class` in the JAR's manifest.
+- Manifest `Class-Path` points to `lib/commons-lang3-3.14.0.jar` in scratch.
+- `artifact.properties` is read from the JAR, not relying on the project working directory.
+- If a runtime library is missing, `StringUtils` cannot be silently added to the classpath by an IDE.
+- The JAR is executed directly by `java` as in production, not via `mvn exec:java` or IDE Run.
 
-**Giới hạn:** thư mục scratch vẫn nằm trên cùng hệ điều hành/JDK của máy build. Để kiểm tra một runtime đích khác, copy đúng bundle sang container/JRE/VM thật và chạy cùng smoke command.
+**Limitation:** the scratch folder still sits on the same OS/JDK as the build machine. To verify another target runtime, copy the exact bundle into a real target container/JRE/VM and run the same smoke command.
 
-### 7.1. Script CI với exit code và stdout assertion
+### 7.1. CI Script with Exit Code and Stdout Assertion
 
 ```bash
 #!/usr/bin/env sh
@@ -527,30 +527,30 @@ cp -R target/dist/. "$scratch/"
 )
 ```
 
-Script thất bại nếu Maven build, copy, JVM launch hoặc output assertion thất bại trong điều kiện POSIX shell thông thường. Nó không cần chạy lại Maven ở scratch. CI có thể lưu scratch làm diagnostic artifact, hoặc dọn thư mục tạm **vừa tạo** bằng trap/cleanup có kiểm soát.
+The script fails if the Maven build, copy, JVM launch, or output assertion fails under a standard POSIX shell. It does not need to invoke Maven inside scratch. CI can archive scratch as a diagnostic artifact, or clean up **the temporary folder it just created** via controlled trap/cleanup.
 
-Nếu ứng dụng thật in nhiều log không ổn định, thay phép so sánh toàn bộ output bằng một command `--version`, `--health`, JSON field hoặc endpoint kiểm tra trạng thái ổn định.
+If a real app emits unstable logs, replace full-output comparison with a `--version`, `--health`, JSON field, or stable status-endpoint check.
 
-### 7.2. Bẫy working directory
+### 7.2. Working Directory Trap
 
-Code sau có thể chạy trong IDE nhưng sai ở bản phát hành:
+The following code might work in an IDE yet fail in a release:
 
 ```java
-// CỐ TÌNH SAI nếu file không được phân phối cạnh current directory:
+// INTENTIONALLY WRONG if file is not distributed beside current directory:
 Files.readString(Path.of("src/main/resources/artifact.properties"));
 ```
 
-Khi copy JAR/lib sang thư mục scratch, đường dẫn `src/main/resources` không còn. Cách đúng với resource đóng trong JAR là:
+Once the JAR/`lib` are copied to scratch, `src/main/resources` does not exist. The right approach for resources packaged inside a JAR is:
 
 ```java
 App.class.getResourceAsStream("/artifact.properties");
 ```
 
-Nếu ứng dụng thật **cần file config ngoài JAR**, đó là một contract hợp lệ, nhưng phải ghi rõ `--config /path/to/config` hoặc biến môi trường và đóng gói/bố trí file bên ngoài đúng cách; không phụ thuộc đường dẫn project root do IDE đặt ngầm.
+If a real app **needs an external config file outside the JAR**, that is a valid contract, yet it must specify `--config /path/to/config` or an environment variable and package/place that external file properly; do not depend on a project-root path implicitly set by the IDE.
 
-## 8. Smoke test trên Windows PowerShell
+## 8. Smoke Test on Windows PowerShell
 
-Từ project root:
+From the project root:
 
 ```powershell
 mvn.cmd -B clean verify
@@ -581,22 +581,22 @@ finally {
 }
 ```
 
-Khi chạy đúng, stdout Java:
+When passing, Java stdout:
 
 ```text
 artifact=Ready;mode=portable
 ```
 
-PowerShell 5.1 **không tự coi mọi native process exit code khác 0 là terminating error**, vì vậy cần kiểm tra `$LASTEXITCODE` ngay sau `mvn.cmd` và `java.exe`. `Push-Location` và `finally` trả current directory về project dù smoke fail.
+PowerShell 5.1 **does not treat every non-zero native process exit code as a terminating error**, so check `$LASTEXITCODE` immediately after `mvn.cmd` and `java.exe`. `Push-Location` and `finally` restore the current directory back to the project even if the smoke test fails.
 
-Chỉ xóa scratch khi chắc chắn nó là đường dẫn mới tạo bởi job. Không làm cleanup wildcard trên `$env:TEMP` hay thư mục có dữ liệu khác.
+Only delete scratch when certain it is the path freshly created by the job. Never run wildcard cleanups across `$env:TEMP` or directories containing other data.
 
-## 9. Negative test: thiếu dependency trong bản sao phải bị phát hiện
+## 9. Negative Test: Missing Dependency in a Copy Must Be Caught
 
-Một bài smoke không chỉ cần pass khi gói đúng, mà còn nên fail khi cố tình phá **bản copy**:
+A smoke test should not only pass when packaged properly, it should also fail when **a copy** is intentionally broken:
 
 ```bash
-# Đứng ở project root, Unix/Linux/macOS
+# Run from project root, Unix/Linux/macOS
 broken="$(mktemp -d)"
 cp -R target/dist/. "$broken/"
 
@@ -609,28 +609,28 @@ mv "$broken/lib/commons-lang3-3.14.0.jar" \
 )
 ```
 
-**Kết quả mong đợi:** process Java **thất bại với exit code khác 0**, thường kèm `NoClassDefFoundError` liên quan `org/apache/commons/lang3/StringUtils`, vì main JAR không chứa lớp của Commons Lang và file `lib/commons-lang3-3.14.0.jar` bị đổi tên.
+**Expected result:** the Java process **fails with a non-zero exit code**, typically reporting `NoClassDefFoundError` referencing `org/apache/commons/lang3/StringUtils`, because the main JAR does not contain Commons Lang classes and `lib/commons-lang3-3.14.0.jar` was renamed.
 
-Không cố định nguyên văn stack trace: lỗi class loading có thể diễn đạt khác giữa runtime versions. Nếu chương trình bất ngờ vẫn pass khi đã xóa dependency, điều tra xem JAR đã bị shaded, launcher có classpath ẩn hay code không đi qua API đang kiểm chứng.
+Do not assert verbatim stack traces: class-loading errors can phrase details differently across runtime versions. If the program unexpectedly still passes after removing the dependency, check whether the JAR was shaded, the launcher has a hidden classpath, or the code skipped the API under test.
 
-**Không làm bài negative test trên bản distribution thật sắp deploy**. Chỉ thay đổi bản sao scratch; luôn rebuild/smoke lại artifact đúng sau khi sửa POM.
+**Never perform negative tests on the actual distribution bundle slated for deployment.** Mutate only the scratch copy; always rebuild/re-smoke the clean artifact after modifying the POM.
 
-### 9.1. Bỏ Main-Class là lỗi khác thiếu library
+### 9.1. Omitting Main-Class Is a Different Error from Missing a Library
 
-Nếu JAR không khai `Main-Class`, lỗi phổ biến khi chạy `java -jar` là:
+If the JAR lacks `Main-Class`, a common error on `java -jar` is:
 
 ```text
 no main manifest attribute, in artifact-proof-1.0.0.jar
 ```
 
-Khi đó `App.class` có thể vẫn nằm trong JAR. Sửa ở Maven JAR Plugin `archive/manifest/mainClass` rồi rebuild; không dùng cách mở ZIP sửa manifest thủ công để “vá” artifact deploy, vì không tái lập được từ source.
+Meanwhile `App.class` may still reside inside the JAR. Fix it in the Maven JAR Plugin `archive/manifest/mainClass` and rebuild; do not open the ZIP to hand-patch the manifest for deployment, as that is irreproducible from source.
 
 
-## 10. Thin JAR với lib/ và fat JAR bằng Shade Plugin
+## 10. Thin JAR with lib/ vs. Fat JAR with Shade Plugin
 
-Bài chính dùng **thin JAR + dist/lib** để cho thấy rõ đường dependency. Nếu sản phẩm là command-line app được phân phối bằng một file, có thể dùng Maven Shade Plugin tạo **uber JAR**.
+The main exercise uses **thin JAR + dist/lib** to make the dependency path explicit. If the product is a CLI app distributed as a single file, you can use the Maven Shade Plugin to build an **uber JAR**.
 
-Ví dụ một đoạn plugin **thay thế chiến lược phân phối** (không phải nội dung bắt buộc của POM thực hành):
+Example plugin snippet **replacing the distribution strategy** (not required in the exercise POM):
 
 ```xml
 <plugin>
@@ -658,58 +658,58 @@ Ví dụ một đoạn plugin **thay thế chiến lược phân phối** (khôn
 </plugin>
 ```
 
-Khi phối hợp với JAR Plugin và build lifecycle đúng, Shade Plugin có thể tạo artifact classifier `all`, thường có tên:
+When coordinated properly with the JAR Plugin and build lifecycle, Shade Plugin can produce an artifact with classifier `all`, typically named:
 
 ```text
 artifact-proof-1.0.0-all.jar
 ```
 
-**Kiểm tra đường dẫn thực tế trong log/output** vì POM ví dụ ở mục 5 đã đặt JAR Plugin outputDirectory khác mặc định. Một shaded JAR có thể chỉ cần một file khi runtime không cần files ngoài, nhưng vẫn phải smoke `java -jar` trong thư mục **chỉ có shaded JAR**, không có `lib`.
+**Verify the actual output path in logs/target**, since the example POM in Section 5 changed the JAR Plugin's `outputDirectory` from the default. A shaded JAR can require only one file when no external files are needed at runtime, yet still must be smoke-tested with `java -jar` inside a directory **holding only the shaded JAR**, without `lib`.
 
-Những điểm phải kiểm chứng khi shade:
+Points to verify when shading:
 
-- `Main-Class` chính xác và executable JAR thực sự được tạo.
-- Classes và resources của dependency được merge vào artifact.
-- Các file `META-INF/services/*`, spring metadata hoặc configuration resources có thể cần resource transformers chuyên biệt để tránh bị ghi đè.
-- Tránh duplicate classes, invalid signature files và loại mất license/NOTICE resources.
-- Đối với Spring Boot executable JAR, phải theo packaging/loader của Spring Boot Maven Plugin, không tùy tiện shade làm mất layout nested JAR.
-- Library JAR thường **không cần** shaded vì consumer Maven/Gradle quản lý dependencies của chính họ.
+- Accurate `Main-Class` and executable JAR creation.
+- Dependency classes and resources merged into the artifact.
+- `META-INF/services/*`, Spring metadata, or config resources may need dedicated resource transformers so they are not overwritten.
+- Avoid duplicate classes, invalid signature files, or dropping license/NOTICE resources.
+- For Spring Boot executable JARs, follow Spring Boot Maven Plugin packaging/loader conventions rather than arbitrarily shading and breaking nested JAR layout.
+- Library JARs normally **should not** be shaded because Maven/Gradle consumers manage dependencies themselves.
 
-**Không tuyên bố fat JAR mặc nhiên an toàn hoặc tốt hơn thin JAR**. Chọn theo delivery contract và kiểm chứng đúng binary được deploy.
+**Never claim fat JARs are inherently safer or better than thin JARs.** Choose according to the delivery contract and verify the exact deployed binary.
 
-## 11. Artifact smoke test trong CI/CD
+## 11. Artifact Smoke Testing in CI/CD
 
-Một pipeline chất lượng nên phân chia rõ:
+A quality pipeline should separate responsibilities clearly:
 
 ```text
-BUILD JOB (có Maven/JDK/repository)
+BUILD JOB (has Maven/JDK/repository)
    |
    +-- mvn -B clean verify
-   +-- package artifact
-   +-- tập hợp target/dist/
-   +-- ghi checksums, version, build ID
+   +-- packages artifact
+   +-- assembles target/dist/
+   +-- records checksums, version, build ID
    |
    v
 ARTIFACT STORE (immutable bundle)
    |
    v
-SMOKE JOB (không IDE/Maven)
+SMOKE JOB (no IDE/Maven)
    |
-   +-- tải chính binary từ artifact store
-   +-- copy/unpack vào workspace mới
-   +-- java -version (đúng runtime đích)
+   +-- downloads exact binary from artifact store
+   +-- copies/unpacks into fresh workspace
+   +-- java -version (matches target runtime)
    +-- java -jar artifact-proof-1.0.0.jar
-   +-- kiểm exit code + output/health
+   +-- checks exit code + output/health
    |
    v
-DEPLOY JOB (chỉ sử dụng artifact đã smoke)
+DEPLOY JOB (uses only smoke-tested artifact)
 ```
 
-**Không rebuild binary ở smoke/deploy job.** Nếu build tạo artifact A nhưng deploy job lại `mvn package` tạo B, việc A pass smoke không chứng minh B sẽ hoạt động. Lưu artifact digest để mọi job tham chiếu cùng bytes.
+**Never rebuild the binary in the smoke or deploy job.** If the build job creates artifact A while the deploy job runs `mvn package` to build B, A passing smoke tests does not prove B works. Record artifact digests so all jobs reference identical bytes.
 
-### 11.1. Docker/container như môi trường cách ly
+### 11.1. Docker/Containers as Isolated Environments
 
-Nếu sản phẩm deploy thành container, có thể xây image chỉ chứa Java runtime và bản dist đã tạo. Mẫu Dockerfile **minh họa**, với điều kiện `dist` đã nằm trong Docker build context:
+If the product deploys as a container, build an image holding only the Java runtime and the generated `dist` bundle. **Illustrative** Dockerfile example, assuming `dist` is inside the Docker build context:
 
 ```dockerfile
 FROM eclipse-temurin:17-jre
@@ -718,17 +718,17 @@ COPY dist/ ./
 ENTRYPOINT ["java", "-jar", "artifact-proof-1.0.0.jar"]
 ```
 
-Đây là ví dụ về **cách bố trí runtime**, không khẳng định image tag bất biến hay phù hợp mọi tổ chức. Trong production, pin base image theo digest đã kiểm duyệt, kiểm tra nền tảng/kiến trúc, security patches, quyền người dùng và SBOM.
+This illustrates **runtime layout**, not an endorsement of an unpinned tag or suitability for every organization. In production, pin base images by audited digest, check platform/architecture, security patches, user permissions, and SBOMs.
 
-Một Docker smoke thực sự nên chạy image cuối cùng và kiểm tra exit code/health. Nếu base image không có Maven hoặc source code mà app vẫn hoạt động, điều đó tăng độ tin cậy vào tính độc lập khỏi IDE/build workspace.
+A real Docker smoke test runs the final image and asserts exit code/health. If the base image lacks Maven and source code yet the app still works, that strongly validates independence from the IDE and build workspace.
 
-### 11.2. Shell script được giao cũng cần được test
+### 11.2. Delivered Shell Scripts Must Also Be Tested
 
-Nếu người dùng không khởi chạy bằng `java -jar` mà dùng `bin/start.sh` hoặc `start.cmd`, phải **chạy đúng launcher script** trong môi trường cách ly. Những lỗi về quoting, `chmod +x`, Windows `;` so với Unix `:`, `JAVA_HOME` và working directory có thể không lộ nếu smoke gọi Java trực tiếp bằng một lệnh khác.
+If users launch via `bin/start.sh` or `start.cmd` instead of `java -jar`, **execute the actual launcher script** in an isolated environment. Bugs in quoting, `chmod +x`, Windows `;` vs. Unix `:`, `JAVA_HOME`, and working directory can go undetected if smoke tests invoke Java directly with a different command.
 
-### 11.3. Kiểm tra secrets/config/runtime contracts
+### 11.3. Checking Secrets/Config/Runtime Contracts
 
-IDE Run Configuration thường có những thông tin mà artifact không tự mang theo:
+IDE Run Configurations often provide details the artifact itself does not carry:
 
 ```text
 JAVA_HOME=<runtime-java>
@@ -738,42 +738,42 @@ VM options=-Dfile.encoding=UTF-8
 Working directory=<project-root>
 ```
 
-Các giá trị trên là **minh họa**, không chứa secret thật. Khi chuyển giao artifact, cần tài liệu hóa environment variables, CLI args, config paths, startup directory, ports, TLS certs, log locations và quyền truy cập cần có.
+These values are **illustrative** and hold no real secrets. When handing off an artifact, document required environment variables, CLI args, config paths, startup directory, ports, TLS certs, log locations, and permissions.
 
-Tránh nhúng credentials thật vào POM, JAR hoặc CI logs chỉ để làm smoke pass. Dùng secret store/ephemeral test credentials và data riêng cho staging.
+Avoid embedding real credentials in POMs, JARs, or CI logs just to make smoke tests pass. Use a secret store or ephemeral test credentials and isolated staging data.
 
-## 12. Java version, OS và dependency compatibility
+## 12. Java Version, OS, and Dependency Compatibility
 
-### 12.1. Kiểm tra bytecode đúng Java target
+### 12.1. Checking Bytecode Matches the Java Target
 
-Java 17 class-file major version là **61**. Nhưng app có thể dùng native library phụ thuộc OS/CPU, một dependency được biên dịch trên Java mới, hoặc module options mà container không có.
+Java 17's class-file major version is **61**. Yet an app may rely on OS/CPU-dependent native libraries, a dependency compiled on a newer Java release, or module options absent from the container.
 
 ```bash
 java -version
 javap -verbose -classpath target/dist/artifact-proof-1.0.0.jar vn.example.artifact.App
 ```
 
-Đọc `major version: 61` của lớp chính, rồi kiểm tra runtime Java version thật. Nếu deploy chạy Java 11, có thể thấy `UnsupportedClassVersionError` dù app chạy tốt trên JDK 21 của developer.
+Read `major version: 61` for the main class, then check the actual runtime Java version. Deploying onto Java 11 can trigger `UnsupportedClassVersionError` even if the app runs fine on a developer's JDK 21.
 
-Cấu hình `--release 17` giúp compile theo API Java 17, nhưng **không tự đảm bảo** mọi transitive/runtime dependency cũng hỗ trợ Java 17, mọi native library có build phù hợp hay container có đủ CA certificates/timezone data.
+Configuring `--release 17` compiles against Java 17 APIs, yet **does not automatically ensure** all transitive/runtime dependencies support Java 17, native libraries match the target build, or the container has required CA certificates/timezone data.
 
-### 12.2. Resource và filesystem case sensitivity
+### 12.2. Resource and Filesystem Case Sensitivity
 
-Trên Windows, filesystem thường không phân biệt hoa/thường như Linux. Code nạp `/Artifact.properties` có thể tình cờ chạy trong filesystem development nhưng fail trong JAR/classpath khi resource name thực tế là `artifact.properties`. Luôn kiểm tra **case chính xác** và package path.
+On Windows, the filesystem is normally case-insensitive unlike Linux. Code loading `/Artifact.properties` might pass by accident on a development filesystem yet fail inside a JAR/classpath when the actual entry is `artifact.properties`. Always verify **exact casing** and package paths.
 
-Nếu code sử dụng `Files.readString(Path.of("config.yml"))`, đó là file ngoài JAR theo working directory; phải tài liệu hóa và cấp file ở runtime. Với resource đóng trong JAR, dùng `Class.getResourceAsStream` hoặc `ClassLoader.getResourceAsStream` phù hợp.
+If code calls `Files.readString(Path.of("config.yml"))`, that reads an external file relative to the working directory; document and supply that file at runtime. For resources packaged inside the JAR, use `Class.getResourceAsStream` or `ClassLoader.getResourceAsStream`.
 
-### 12.3. Chỉ nhìn thấy JAR không đủ đảm bảo binary compatibility
+### 12.3. Seeing a JAR Does Not Guarantee Binary Compatibility
 
-Trong trường hợp có nhiều JAR cùng chứa FQCN hoặc method signatures không tương thích, app có thể chạy được main path nhưng fail ở một luồng nghiệp vụ khác với `NoSuchMethodError`/`LinkageError`. Dùng `mvn dependency:tree`, runtime classpath inspection và integration tests trên các đường chạy quan trọng.
+If multiple JARs contain duplicate FQCNs or incompatible method signatures, an app may pass the main smoke path yet fail in another business flow with `NoSuchMethodError`/`LinkageError`. Use `mvn dependency:tree`, runtime classpath inspection, and integration tests covering critical paths.
 
-JAR manifest `Class-Path` **không thay thế dependency conflict resolution**, không tự chọn “highest version” và không có ý nghĩa Maven GAV ở runtime.
+JAR manifest `Class-Path` **does not perform dependency conflict resolution**, does not pick the “highest version”, and has no Maven GAV awareness at runtime.
 
-## 13. Checksums và provenance: smoke đúng binary được deploy
+## 13. Checksums and Provenance: Smoke Testing the Exact Deployed Binary
 
-Với thin JAR, đơn vị sản phẩm là **cả bundle**. Nếu một file trong `lib` bị thay, app có thể lỗi dù JAR chính giữ nguyên.
+For a thin JAR, the product unit is **the whole bundle**. If a single file inside `lib` is swapped, the app can break even though the main JAR is unchanged.
 
-Linux/macOS nếu có `sha256sum`:
+Linux/macOS with `sha256sum`:
 
 ```bash
 sha256sum target/dist/artifact-proof-1.0.0.jar
@@ -787,50 +787,50 @@ Get-FileHash "target\dist\artifact-proof-1.0.0.jar" -Algorithm SHA256
 Get-FileHash "target\dist\lib\commons-lang3-3.14.0.jar" -Algorithm SHA256
 ```
 
-Không có một hash mẫu cố định vì hash phải được tính trên **bytes thực tế của build**. Sau khi upload/copy, so hash bên nhận với hash đã công bố và bảo vệ nguồn công bố hash.
+There is no fixed sample hash because hashes must be computed on **the build's actual bytes**. After uploading/copying, compare the recipient's hash against the published hash and protect the hash publishing channel.
 
-**Checksum không tự chứng minh nguồn phát hành hợp lệ** nếu kẻ tấn công có thể thay cả file và file hash. Với pipeline cần bảo đảm supply chain, bổ sung signed provenance/artifact signatures, immutable storage, access controls và release approvals.
+**Checksums alone do not prove legitimate origin** if an attacker can replace both the file and the checksum file. For pipelines needing supply-chain assurance, add signed provenance/artifact signatures, immutable storage, access controls, and release approvals.
 
-Một bản ghi artifact nên có: Maven/JDK version, Git commit/build ID, dependency/plugin versions, target JRE, hash JAR và runtime JARs, smoke test report, thời điểm và môi trường kiểm chứng.
+An artifact record should capture: Maven/JDK versions, Git commit/build ID, dependency/plugin versions, target JRE, hashes of the main JAR and runtime JARs, smoke test reports, timestamp, and verification environment.
 
-## 14. Những lỗi dễ xảy ra khi thoát khỏi IDE
+## 14. Common Failures After Leaving the IDE
 
-| Triệu chứng | Nguyên nhân điển hình | Cách kiểm tra và sửa |
+| Symptom | Typical Cause | How to Check and Fix |
 | --- | --- | --- |
-| IDE chạy; `java -jar` báo `no main manifest attribute` | Thiếu `Main-Class` | Cấu hình JAR Plugin `archive/manifest/mainClass`; rebuild |
-| `NoClassDefFoundError: org/apache/commons/lang3/StringUtils` | Thiếu runtime dependency trong lib/ hoặc Class-Path sai | Copy đúng JAR; xem manifest, runtime scope |
-| `ClassNotFoundException` | Class loader không tìm được class | Xem JAR entries, manifest, Class-Path, launcher |
-| `Could not find or load main class` | Main class FQCN/`-cp` sai | Xem `jar tf` và package/class name |
-| Resource thiếu khi đổi thư mục | Code đọc `src/main/resources` từ project root | Đọc classpath resource hoặc phát hành config ngoài |
-| `UnsupportedClassVersionError` | JVM deploy thấp hơn bytecode target | Kiểm Java runtime/JDK và `javap` |
-| `java -cp` chạy nhưng `java -jar` lỗi | Manifest entrypoint/Class-Path sai | Kiểm `Main-Class`/`Class-Path` |
-| Unit tests pass nhưng distribution fail | Surefire classpath bù dependency | Smoke bản dist trên thư mục sạch |
-| JAR thay đổi sau upload | Pipeline deploy binary khác hoặc file corrupt | SHA-256, artifact ID, immutable storage |
-| Run trên Windows, lỗi trên Linux | Case/path/permission/native library | Smoke trên OS/container đích |
-| Shaded JAR có `ServiceConfigurationError` | Service descriptors chưa merge đúng | Shade resource transformer và integration test |
-| `java -jar` vẫn lỗi khi truyền `-cp lib/*` | `-jar` không dùng user classpath theo cách dự kiến | Sửa manifest Class-Path hoặc dùng `java -cp ... Main` |
-| Spring Boot JAR không đúng layout | Dùng JAR/Shade Plugin thay Boot repackager | Dùng Boot plugin và smoke executable JAR |
-| Container start nhưng health fail | Thiếu config/env/port/secret/permissions | Xem startup contract và container logs |
-| Log hiển thị BUILD SUCCESS nhưng không test | Goal/test bị skip hoặc không được bind | Kiểm Surefire/Failsafe reports và test counts |
+| Runs in IDE; `java -jar` reports `no main manifest attribute` | Missing `Main-Class` | Configure JAR Plugin `archive/manifest/mainClass`; rebuild |
+| `NoClassDefFoundError: org/apache/commons/lang3/StringUtils` | Missing runtime dependency in `lib/` or wrong `Class-Path` | Copy exact JAR; check manifest and runtime scope |
+| `ClassNotFoundException` | Class loader could not find the class | Inspect JAR entries, manifest, `Class-Path`, launcher |
+| `Could not find or load main class` | Wrong main class FQCN/`-cp` | Inspect `jar tf` and package/class name |
+| Missing resource when changing directories | Code reads `src/main/resources` from project root | Read classpath resources or distribute external config |
+| `UnsupportedClassVersionError` | Deployment JVM older than target bytecode | Check Java runtime/JDK and `javap` |
+| `java -cp` works yet `java -jar` fails | Wrong manifest entrypoint/`Class-Path` | Inspect `Main-Class`/`Class-Path` |
+| Unit tests pass yet distribution fails | Surefire classpath masks missing packaging | Smoke test the `dist` bundle in a clean directory |
+| JAR altered after upload | Pipeline deployed a different binary or file corrupted | Verify SHA-256, artifact ID, immutable storage |
+| Runs on Windows, fails on Linux | Case/path/permission/native library | Smoke test on target OS/container |
+| Shaded JAR throws `ServiceConfigurationError` | Service descriptors not merged properly | Use Shade resource transformer and integration tests |
+| `java -jar` still fails when passing `-cp lib/*` | `-jar` ignores user classpath options | Fix manifest `Class-Path` or use `java -cp ... Main` |
+| Spring Boot JAR has wrong layout | Used JAR/Shade Plugin instead of Boot repackager | Use Boot plugin and smoke test executable JAR |
+| Container starts yet health check fails | Missing config/env/ports/secrets/permissions | Check startup contract and container logs |
+| Log shows `BUILD SUCCESS` yet no tests ran | Goals/tests skipped or unbound | Check Surefire/Failsafe reports and test counts |
 
-**Quy trình xử lý ngắn:** đọc lỗi đầu tiên có ý nghĩa → xác định entrypoint/class/resource/runtime → xem archive/manifest/lib → chạy lại trong scratch → sửa build configuration/source → build/smoke lại. Không xóa cả `~/.m2/repository` theo phản xạ khi JVM standalone bị thiếu class; local Maven cache không phải runtime distribution.
+**Concise troubleshooting flow:** read the first meaningful error → identify entrypoint/class/resource/runtime → inspect archive/manifest/lib → re-run in scratch → fix build configuration/source → rebuild and re-smoke. Never wipe `~/.m2/repository` reflexively when a standalone JVM misses a class; the local Maven cache is not a runtime distribution.
 
-## 15. Khi nào cần ràng buộc smoke vào mvn verify?
+## 15. When Should Smoke Tests Be Bound into mvn verify?
 
-Có hai chiến lược hợp lệ:
+Two valid strategies exist:
 
-**A. CI smoke sau Maven verify:** `mvn clean verify` build/test/đóng gói, sau đó job script hoặc container chạy đúng bundle đã tạo. Đây là cách trong bài vì tách bạch build classpath khỏi runtime.
+**A. CI smoke test after Maven verify:** `mvn clean verify` builds/tests/packages, then a job script or container runs the exact generated bundle. This is the approach used here because it cleanly separates build classpaths from runtime.
 
-**B. Maven Failsafe integration test:** một `*IT` có thể tự copy `target/dist` sang scratch và dùng `ProcessBuilder` gọi `java -jar`; Failsafe goal `integration-test` được bind vào phase integration-test và `verify` đánh giá kết quả. Khi chọn cách này cần kiểm tra:
+**B. Maven Failsafe integration test:** an `*IT` test can copy `target/dist` to scratch and use `ProcessBuilder` to invoke `java -jar`; Failsafe's `integration-test` goal binds to `integration-test`, and `verify` evaluates results. When choosing this approach, verify:
 
-- Test không vô tình thêm Maven test classpath vào child JVM.
-- Có timeout, xử lý stdout/stderr đúng để không deadlock.
-- Process có exit code khác 0 làm test fail.
-- Resource/fixture được cleanup ngay cả khi test fail.
-- `failsafe:verify` có mặt để chốt kết quả sau `post-integration-test`.
-- Integration test chạy **sau package**, không gọi `mvn package` đệ quy từ bên trong.
+- The test does not accidentally pass Maven's test classpath into the child JVM.
+- Timeouts exist and stdout/stderr are drained properly to prevent deadlocks.
+- A non-zero process exit code fails the test.
+- Resources/fixtures are cleaned up even when tests fail.
+- `failsafe:verify` runs to evaluate results after `post-integration-test`.
+- Integration tests run **after `package`**, without recursively calling `mvn package` inside the test.
 
-Ví dụ **phác thảo** ProcessBuilder (chưa phải file Java độc lập):
+**Sketch** of `ProcessBuilder` (not a standalone Java file):
 
 ```java
 Process process = new ProcessBuilder(
@@ -848,56 +848,56 @@ if (!finished) {
     throw new AssertionError("Smoke timed out");
 }
 int exitCode = process.exitValue();
-// Đọc process output đúng cách, rồi assert exitCode == 0 và stdout.
+// Read process output properly, then assert exitCode == 0 and stdout.
 ```
 
-Nếu output dài, phải consume stream trong khi process chạy hoặc redirect sang file, tránh block bởi pipe buffer. Dự án minh họa ở mục 5–9 mới là ví dụ **runnable đầy đủ**; đoạn ProcessBuilder này chỉ chỉ ra cơ chế tích hợp sâu hơn.
+If output can be long, consume the stream while the process runs or redirect to a file to avoid pipe buffer deadlocks. The demo project in Sections 5–9 is the **complete runnable example**; this `ProcessBuilder` snippet merely illustrates deeper integration mechanics.
 
-Không nhất thiết nhồi mọi smoke test vào Maven lifecycle; một CI job dùng binary thật sau build là cách rõ ràng nếu pipeline kiểm soát luồng phát hành.
+You do not need to cram every smoke test into the Maven lifecycle; a CI job testing the real binary after the build is a clean pattern when the pipeline governs release promotion.
 
-## 16. Câu hỏi tự luyện và đáp án
+## 16. Self-Practice Questions and Answers
 
-**Câu 1.** Vì sao nhấn Run trong IntelliJ thành công chưa đủ chứng minh `artifact-proof-1.0.0.jar` chạy được trên production?
+**Q1.** Why isn't a successful Run in IntelliJ sufficient to prove `artifact-proof-1.0.0.jar` works in production?
 
-**Đáp án:** IDE có thể cung cấp classpath, resources, working directory, Java runtime và VM arguments khác bản phân phối. Cần chạy đúng artifact cùng runtime dependencies trong môi trường độc lập.
+**Answer:** The IDE may provide a different classpath, resources, working directory, Java runtime, and VM arguments than the distributed bundle. You must run the exact artifact with its runtime dependencies in an isolated environment.
 
-**Câu 2.** Manifest có `Main-Class` nhưng không có `Class-Path`, trong khi App cần Commons Lang. Lệnh `java -jar` có chắc chạy không?
+**Q2.** Manifest has `Main-Class` yet lacks `Class-Path`, while `App` needs Commons Lang. Will `java -jar` necessarily work?
 
-**Đáp án:** Không. Nếu JAR chính không nhúng Commons Lang và không có runtime launcher/classpath khác hợp lệ, JVM có thể thiếu `StringUtils`. Phải thêm manifest Class-Path và phân phối lib hoặc dùng packaging dạng fat JAR.
+**Answer:** No. Unless the main JAR embeds Commons Lang or another valid runtime launcher/classpath supplies it, the JVM will lack `StringUtils`. Add manifest `Class-Path` and distribute `lib`, or use fat JAR packaging.
 
-**Câu 3.** Tại sao `includeScope=runtime` vẫn copy `commons-lang3` được khai báo không có `scope` trong POM?
+**Q3.** Why does `includeScope=runtime` still copy `commons-lang3`, which has no `<scope>` declared in the POM?
 
-**Đáp án:** Scope mặc định của dependency là compile; runtime scope threshold của Maven Dependency Plugin bao gồm cả compile và runtime dependencies, nhưng không bao gồm test-only.
+**Answer:** A dependency's default scope is `compile`; Maven Dependency Plugin's `runtime` scope threshold includes both `compile` and `runtime` dependencies, while excluding `test`-only ones.
 
-**Câu 4.** `Class-Path: lib/commons-lang3-3.14.0.jar` được resolve theo thư mục nào?
+**Q4.** Relative to which directory does `Class-Path: lib/commons-lang3-3.14.0.jar` resolve?
 
-**Đáp án:** Theo vị trí của JAR chứa manifest, không phải Maven local repository hay project root. Nếu JAR ở `/tmp/smoke/app.jar`, runtime dependency cần có ở `/tmp/smoke/lib/...` theo layout hợp lệ.
+**Answer:** Relative to the location of the JAR containing the manifest, not the Maven local repository or project root. If the JAR is at `/tmp/smoke/app.jar`, the runtime dependency must reside at `/tmp/smoke/lib/...` in a valid layout.
 
-**Câu 5.** Chạy `java -cp "app.jar:lib/*" pkg.Main` có dùng manifest `Main-Class` không?
+**Q5.** Does running `java -cp "app.jar:lib/*" pkg.Main` use manifest `Main-Class`?
 
-**Đáp án:** Không để chọn entrypoint; class `pkg.Main` do người chạy chỉ định. Dùng `java -jar` mới nhờ manifest chọn main class.
+**Answer:** Not to choose the entrypoint; `pkg.Main` is explicitly specified by the caller. Using `java -jar` relies on the manifest to select the main class.
 
-**Câu 6.** Unit test `AppTest` pass và `mvn verify` xanh, nhưng khi copy chỉ JAR sang scratch thì lỗi `NoClassDefFoundError`. Lỗi có thể ở đâu?
+**Q6.** Unit test `AppTest` passes and `mvn verify` is green, yet copying only the JAR to scratch throws `NoClassDefFoundError`. Where could the bug be?
 
-**Đáp án:** Bản distribution thiếu runtime dependency hoặc manifest Class-Path không khớp layout. Surefire test classpath đã che lỗi packaging.
+**Answer:** The distribution lacks runtime dependencies or manifest `Class-Path` mismatches the layout. Surefire's test classpath masked the packaging defect.
 
-**Câu 7.** Khi kiểm chứng một JAR Java 17 trên container Java 11, có thể gặp lỗi gì?
+**Q7.** What error can occur when verifying a Java 17 JAR on a Java 11 container?
 
-**Đáp án:** `UnsupportedClassVersionError`, do class-file major 61 không được Java 11 hỗ trợ. Cần runtime Java 17+ hoặc chỉnh target theo policy và test lại.
+**Answer:** `UnsupportedClassVersionError`, because class-file major version 61 is unsupported by Java 11. You need a Java 17+ runtime or to adjust the build target per policy and retest.
 
-**Câu 8.** Vì sao dùng thư mục scratch thay vì xóa toàn bộ Maven local cache khi muốn chứng minh độc lập IDE?
+**Q8.** Why use a scratch directory instead of wiping the entire Maven local cache to prove IDE independence?
 
-**Đáp án:** Scratch kiểm tra đúng những file được phát hành, không phá cache dùng cho build của các project khác. Java launcher không tự resolve Maven GAV, nên không cần xóa cache.
+**Answer:** Scratch tests the exact files being delivered without destroying the cache used by other builds. The Java launcher does not resolve Maven GAVs anyway, so deleting the cache is unnecessary.
 
-**Câu 9.** Phát hành thin JAR + lib/ cần lưu hash cho những file nào?
+**Q9.** When releasing a thin JAR + `lib/`, which files need hashes recorded?
 
-**Đáp án:** Ít nhất JAR chính và các runtime JARs hoặc một archive bundle có digest; smoke và deploy phải dùng cùng binary/digest.
+**Answer:** At minimum the main JAR and runtime JARs, or a digested archive bundle; smoke testing and deployment must use the exact same binaries/digests.
 
-**Câu 10.** Một Maven library JAR không có main class có nhất thiết phải chạy được bằng `java -jar` không?
+**Q10.** Must a Maven library JAR without a main class be runnable with `java -jar`?
 
-**Đáp án:** Không. Với library, kiểm chứng phù hợp là resolve từ consumer project, compile/link API, integration tests và metadata/dependency integrity. Tiêu chí `java -jar` áp dụng cho executable application artifact.
+**Answer:** No. For a library, appropriate verification is resolution from a consumer project, compiling/linking the API, integration tests, and metadata/dependency integrity. The `java -jar` criterion applies to executable application artifacts.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Apache Maven JAR Plugin — Executable JAR](https://maven.apache.org/plugins/maven-jar-plugin/examples/executable-jar.html)
 - [Apache Maven JAR Plugin — jar:jar Goal](https://maven.apache.org/plugins/maven-jar-plugin/jar-mojo.html)
@@ -908,4 +908,4 @@ Không nhất thiết nhồi mọi smoke test vào Maven lifecycle; một CI job
 - [Apache Maven — Introduction to Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
 - [Oracle Java SE 17 — The java Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html)
 - [Oracle Java SE 17 — ClassLoader API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ClassLoader.html)
-- [Oracle — JAR File Specification](https://docs.oracle.com/javase/17/docs/specs/jar/jar.html)
+- [Oracle — JAR File Specification](https://docs.oracle.com/en/java/javase/17/docs/specs/jar/jar.html)

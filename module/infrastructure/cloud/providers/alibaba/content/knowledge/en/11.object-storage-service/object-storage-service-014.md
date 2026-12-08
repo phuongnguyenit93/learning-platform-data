@@ -1,73 +1,73 @@
-# Access log, inventory và phân tích hoạt động bucket trên Alibaba Cloud OSS
+# Access Logs, Inventory, and Bucket Activity Analytics on Alibaba Cloud OSS
 
-> **Chương:** Object Storage Service  
-> **Mô-đun:** `CLOUD_PROVIDERS_ALIBABA`  
-> **Bối cảnh:** Xây dựng và vận hành ứng dụng Java/Spring Boot trên Alibaba Cloud, kết hợp ECS/SAE/ACK, VPC, OSS, RDS, CDN, phân quyền RAM, giám sát và kiểm soát chi phí. Trọng tâm của bài là **thu thập bằng chứng truy cập object, kiểm kê dữ liệu và phân tích hành vi bucket** mà không đánh đổi bảo mật, quyền riêng tư và khả năng phục hồi.
+> **Chapter:** Object Storage Service  
+> **Module:** `CLOUD_PROVIDERS_ALIBABA`  
+> **Context:** Building and operating Java/Spring Boot applications on Alibaba Cloud combining ECS/SAE/ACK, VPC, OSS, RDS, CDN, RAM authorization, monitoring, and cost control. This lesson focuses on **capturing object access evidence, inventorying stored data, and analyzing bucket activity** without compromising security, privacy, or recoverability.
 
-## 1. Tại sao cần quan sát một OSS bucket?
+## 1. Why Observe an OSS Bucket?
 
-Một ứng dụng `document-service` lưu hóa đơn vào OSS. Sau vài tháng, nhóm vận hành nhận được bốn câu hỏi:
+A `document-service` application stores invoices in OSS. Months later, the operations team faces four questions:
 
-1. Vì sao khách hàng tải hóa đơn từ `/tenants/t-17/invoices/...` bị lỗi `403 AccessDenied`?
-2. Vì sao hóa đơn cũ vẫn chiếm dung lượng dù ứng dụng đã đánh dấu `DELETED` trong RDS?
-3. Bucket nào, prefix nào và nhóm dữ liệu nào khiến hóa đơn lưu trữ tăng nhanh?
-4. Nếu có nghi vấn truy cập trái phép, có thể xác định **ai, lúc nào, từ đâu, thao tác gì và kết quả ra sao** không?
+1. Why are customers downloading invoices from `/tenants/t-17/invoices/...` hitting `403 AccessDenied`?
+2. Why are old invoices still consuming storage even though the app marked them `DELETED` in RDS?
+3. Which buckets, prefixes, and datasets are driving rapid storage bill growth?
+4. If unauthorized access is suspected, can we determine **who, when, from where, which action, and what outcome**?
 
-Không một nguồn dữ liệu riêng lẻ trả lời đủ cả bốn. Thông thường cần kết hợp:
+No single data source answers all four. Usually you must combine:
 
-- **Access log:** ghi nhận các request truy cập OSS theo tính năng logging được bật.
-- **Inventory:** xuất danh sách object cùng thuộc tính tại một thời điểm/lần kiểm kê.
-- **Monitoring/metrics:** theo dõi xu hướng request, độ trễ, lỗi, storage và traffic.
-- **Audit/control-plane events:** điều tra ai đổi policy, public access, encryption hoặc lifecycle.
-- **Application logs và metadata RDS:** biết request thuộc tenant/file nào và nghiệp vụ đã làm gì.
-- **Billing/usage reports:** xác định lượng sử dụng và phí thực tế.
+- **Access logs:** record OSS requests per enabled logging features.
+- **Inventory:** exports an object list with attributes at a specific snapshot/run.
+- **Monitoring/metrics:** track trends in requests, latency, errors, storage, and traffic.
+- **Audit/control-plane events:** trace who edited policies, public access, encryption, or lifecycle.
+- **Application logs and RDS metadata:** map requests to tenants/files and business actions.
+- **Billing/usage reports:** measure actual consumption and spend.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt access log, inventory, metric, audit event và business log.
-2. Thiết kế bucket đích, quyền ghi, lịch thu thập, retention và phân tích log/inventory an toàn.
-3. Truy vết request bằng timestamp, bucket, object key, operation, HTTP status và request ID.
-4. Phân tích log bằng truy vấn minh họa để tìm `403`, `404`, lưu lượng tăng, object hot và requester bất thường.
-5. Sử dụng inventory để kiểm tra object cũ, storage class, versioning, lifecycle và chi phí theo prefix/tenant.
-6. Kết hợp Spring Boot + OSS + RDS + SLS/CloudMonitor để xử lý sự cố và lên kế hoạch tăng trưởng.
-7. Xây dựng bài lab có dữ liệu giả, kiểm thử quyền, cảnh báo và quy trình khôi phục/rollback.
+1. Distinguish access logs, inventory, metrics, audit events, and business logs.
+2. Design destination buckets, write permissions, collection schedules, retention, and safe log/inventory analytics.
+3. Trace requests by timestamp, bucket, object key, operation, HTTP status, and request ID.
+4. Query logs to diagnose `403`s, `404`s, traffic spikes, hot objects, and anomalous requesters.
+5. Use inventory to inspect aged objects, storage classes, versioning, lifecycle, and capacity by prefix/tenant.
+6. Combine Spring Boot + OSS + RDS + SLS/CloudMonitor for incident response and capacity planning.
+7. Run a sandbox lab with synthetic data, permission tests, alerts, and recovery/rollback procedures.
 
-**Phạm vi:** Alibaba Cloud OSS có nhiều khả năng logging, inventory và monitoring với cấu hình, trường dữ liệu, quyền, giới hạn, định dạng output, phí và hỗ trợ theo Region/phiên bản có thể khác nhau. Các ví dụ dưới đây là thiết kế và minh họa; không được xem là cú pháp API hoặc cấu hình Console bất biến. Khi dùng thật cần đối chiếu tài liệu chính thức của từng tính năng.
+**Scope:** Alibaba Cloud OSS offers logging, inventory, and monitoring capabilities whose settings, fields, permissions, limits, output formats, pricing, and regional support vary by Region and version. Examples here are conceptual illustrations—never unchangeable API syntax or Console steps. Always verify against official documentation for each feature in production.
 
-## 2. Năm câu hỏi, năm lớp bằng chứng
+## 2. Five Questions, Five Evidence Layers
 
-| Câu hỏi | Nguồn quan sát chính | Điều nguồn đó không khẳng định |
+| Question | Primary Observation Source | What That Source Does NOT Prove |
 | --- | --- | --- |
-| “Request GET nào tới OSS trả 403?” | OSS server access log hoặc request logging tương ứng | Không tự chứng minh nguyên nhân IAM/policy |
-| “Bucket đang có những object gì?” | OSS inventory và đối chiếu listing khi cần | Không phản ánh tức thời mọi thay đổi sau thời điểm kiểm kê |
-| “Tỷ lệ 4xx/5xx có tăng không?” | CloudMonitor/OSS metrics, SLS analytics nếu cấu hình | Không giải thích chính xác request lỗi nào nếu thiếu log |
-| “Ai sửa bucket policy?” | Audit trail/control-plane event phù hợp | Không thay thế log truy cập từng object |
-| “File nào thuộc tenant A?” | RDS metadata và application authorization | Không chứng minh object thật còn tồn tại trong OSS |
+| "Which GET request to OSS returned 403?" | OSS server access logs or matching request logging | Does not automatically pinpoint IAM/policy root cause |
+| "Which objects exist in the bucket?" | OSS Inventory and live listings when needed | Does not reflect changes after the inventory snapshot |
+| "Is the 4xx/5xx rate rising?" | CloudMonitor/OSS metrics, SLS analytics if configured | Cannot identify exact failing requests without logs |
+| "Who modified the bucket policy?" | Audit trail / control-plane events | Does not replace per-object access logs |
+| "Which files belong to tenant A?" | RDS metadata and application authorization | Does not prove objects still exist physically in OSS |
 
-Một request có thể đi qua nhiều thành phần:
+A request can traverse multiple hops:
 
 ```mermaid
 flowchart LR
-    Client["Browser / mobile"] --> CDN["CDN / reverse proxy\nnếu sử dụng"]
+    Client["Browser / mobile"] --> CDN["CDN / reverse proxy\nif used"]
     CDN --> OSS["Alibaba Cloud OSS\nprivate bucket"]
     Client --> API["Spring Boot API"]
     API --> RDS[("RDS metadata")]
     API --> OSS
-    OSS -. "Access records" .-> LogBucket["Bucket log đích\nđược bảo vệ"]
-    OSS -. "Inventory snapshot" .-> InventoryBucket["Bucket inventory đích"]
+    OSS -. "Access records" .-> LogBucket["Target log bucket\nprotected"]
+    OSS -. "Inventory snapshot" .-> InventoryBucket["Target inventory bucket"]
     OSS -. "Metrics" .-> Monitor["CloudMonitor / observability"]
     API -. "Business/audit logs" .-> SLS["Simple Log Service"]
     LogBucket --> Analytics["Batch analytics / lake / SLS"]
     InventoryBucket --> Analytics
 ```
 
-Sơ đồ thể hiện các luồng **khái niệm**, không khẳng định mỗi nguồn tự động gửi sang mọi thành phần. Chẳng hạn, OSS access logging cần cấu hình; phân tích từ file log có thể cần một pipeline ingest. Nếu CDN trả `HIT` mà không đi tới OSS, **access log của OSS sẽ không có một origin request tương ứng**. Muốn hiểu traffic người dùng cuối, cần kết hợp **CDN access log** với OSS origin log.
+This illustrates **conceptual flows**, not automatic wiring across every component. OSS access logging must be explicitly configured, and querying log files may require an ingestion pipeline. When a CDN serves a `HIT` without contacting OSS, **OSS access logs record no origin request**. Understanding end-user traffic requires pairing **CDN access logs** with OSS origin logs.
 
-## 3. Access log là gì?
+## 3. What Are Access Logs?
 
-**Server access logging** của OSS ghi nhận thông tin về request được xử lý bởi dịch vụ theo phạm vi và điều kiện tính năng. Bản ghi thường có các chiều phục vụ điều tra, như thời điểm, bucket, object/key, operation, địa chỉ client, request ID, mã trạng thái HTTP, dung lượng truyền hoặc thời gian xử lý khi trường đó được cung cấp.
+OSS **Server Access Logging** records details about requests processed by OSS within feature scope and conditions. Records typically carry fields useful for investigation—timestamp, bucket, object/key, operation, client address, request ID, HTTP status code, transferred bytes, or processing latency where supported.
 
-Ví dụ minh họa một dòng log **đã chuẩn hóa bởi pipeline của tổ chức**:
+Illustrative example of a log line **normalized by an internal pipeline**:
 
 ```json
 {
@@ -84,50 +84,50 @@ Ví dụ minh họa một dòng log **đã chuẩn hóa bởi pipeline của t�
 }
 ```
 
-Đây **không phải định dạng raw log chính thức của Alibaba Cloud OSS**. Tên field, cấu trúc, encoding, giá trị operation, IP, kích thước và latency phải lấy theo tài liệu dịch vụ và file thực tế. Địa chỉ `192.0.2.25` và request ID trên là giả lập cho tài liệu, không phải sự kiện có thật.
+This is **not the official Alibaba Cloud OSS raw log format**. Exact field names, structure, encoding, operation strings, IPs, sizes, and latency fields must come from service documentation and real output files. IP `192.0.2.25` and the request ID above are synthetic documentation placeholders.
 
-### 3.1. Dùng access log để điều tra gì?
+### 3.1. What Can Access Logs Investigate?
 
-- Truy vấn `GET`/`HEAD`/`PUT`/`DELETE` hoặc các operation tương ứng của OSS.
-- Request `403`, `404`, `429` hoặc `5xx` bất thường, nếu tính năng log ghi nhận các trường hợp đó.
-- Một object hoặc prefix bị đọc nhiều lần ngoài dự kiến.
-- Nguồn request lạ, thời điểm bất thường, user agent hoặc principal mới xuất hiện.
-- Thay đổi về kích thước response, tốc độ và thời gian xử lý theo trường được ghi.
-- So sánh request từ backend Spring Boot, CDN origin hoặc client dùng URL ký.
-- Truy vết sự cố thông qua **OSS request ID** và thông tin ứng dụng.
+- `GET`/`HEAD`/`PUT`/`DELETE` and corresponding OSS operations.
+- Unusual `403`, `404`, `429`, or `5xx` responses within logging coverage.
+- Objects or prefixes read far more often than expected.
+- Unfamiliar source IPs, odd hours, new user agents, or unexpected principals.
+- Shifts in response size, transfer rates, and recorded latencies.
+- Traffic breakdown across Spring Boot backends, CDN origin fetches, and signed URLs.
+- Correlating incidents via **OSS request IDs** and app telemetry.
 
-**Lưu ý quan trọng:** access log là bằng chứng về những request mà hệ thống logging ghi nhận. Nó không tự khẳng định một operation là độc hại, không chắc mọi request thất bại đều được log theo cùng cách, và không bảo đảm phản ánh tất cả hoạt động CDN/client nếu request không tới OSS.
+**Important caveat:** access logs prove what the logging system recorded. They do not automatically classify an action as malicious, guarantee every failed request logs identically, or capture CDN-cached reads that never hit OSS.
 
-### 3.2. Có thể coi access log là real-time không?
+### 3.2. Are Access Logs Real-Time?
 
-Không nên. Với server access logging dạng **ghi file vào OSS**, việc xuất log thường có độ trễ/batching theo cơ chế sản phẩm. Người quản trị phải kiểm tra lịch xuất, độ trễ thường gặp và chính sách delivery/retry. Nếu muốn phát hiện sự cố ngay trong vài phút, cân nhắc dịch vụ **real-time log query/analytics** tương ứng (nếu hỗ trợ) hoặc metric/cảnh báo khác. Không thiết kế cảnh báo bảo mật yêu cầu tức thời chỉ dựa vào một object log xuất sau.
+Do not assume so. With server access logging that **writes log objects into OSS**, log delivery incurs batching/lag per product mechanics. Operators must check delivery cadence, typical lag, and retry behavior. For minute-level incident detection, look at **real-time log query/analytics** services (where supported) or metrics/alerts. Never build instant security alerting solely on delayed batch log files.
 
-### 3.3. Không suy diễn “không thấy log nghĩa là không ai truy cập”
+### 3.3. Never Infer "No Log Means No Access"
 
-Một bản ghi không xuất hiện có thể vì:
+A missing record can happen because:
 
-- Logging chưa được bật khi request xảy ra.
-- Request đi vào CDN và được trả từ cache, không tới OSS.
-- Pipeline chưa ingest tới thời điểm cần phân tích.
-- Log đang trong cửa sổ trễ hoặc file không được ghi do lỗi quyền/cấu hình.
-- Bộ lọc/truy vấn bỏ sót status, operation, prefix hoặc timezone.
-- Logging chỉ hỗ trợ một tập hoạt động/trường nhất định.
-- Thời hạn retention đã xóa log cũ.
+- Logging wasn't enabled yet when the request occurred.
+- Requests hit a CDN cache and never reached OSS.
+- The analytics pipeline hasn't ingested up to that timestamp yet.
+- Logs are still in the delivery window or blocked by target permissions/config.
+- Queries filtered out a status, operation, prefix, or wrong timezone.
+- Logging covers only a subset of operations or fields.
+- Retention expired older logs.
 
-Với điều tra bảo mật, ghi rõ **khoảng trống quan sát** thay vì khẳng định tuyệt đối “không có truy cập”.
+In security investigations, state **visibility gaps explicitly** rather than claiming absolute proof of "zero access."
 
-## 4. Cấu hình nguồn và đích của access logging
+## 4. Configuring Access Logging Source and Target
 
-Một cấu hình thường có các quyết định:
+Typical configuration decisions:
 
-1. **Source bucket:** bucket chứa object cần quan sát, ví dụ `acme-prod-documents`.
-2. **Target bucket:** nơi nhận file log theo khả năng của dịch vụ, ví dụ `acme-prod-audit-logs`.
-3. **Prefix log:** một namespace để tách nhóm nguồn và giúp quản lý lifecycle.
-4. **Quyền ghi log:** cơ chế service principal/policy mà Alibaba Cloud OSS yêu cầu.
-5. **Quyền đọc log:** chỉ nhóm vận hành/audit được phê duyệt; không tự mở cho runtime ứng dụng.
-6. **Encryption và retention:** bảo vệ file log tương ứng phân loại dữ liệu.
-7. **Pipeline:** đọc các log object mới, chuẩn hóa và đưa vào SLS/data lake hoặc công cụ truy vấn.
-8. **Validation:** tạo request test, chờ theo lịch delivery và xác nhận file log thực tế xuất hiện.
+1. **Source bucket:** bucket holding objects to monitor, e.g., `acme-prod-documents`.
+2. **Target bucket:** destination receiving log files per service rules, e.g., `acme-prod-audit-logs`.
+3. **Log prefix:** namespace isolating sources and aiding lifecycle rules.
+4. **Write permissions:** service principal/policy required by Alibaba Cloud OSS.
+5. **Read permissions:** restricted to ops/audit teams; withhold from app runtime roles.
+6. **Encryption and retention:** protect log objects matching data classification.
+7. **Pipeline:** ingest new log files, normalize, and load into SLS, data lakes, or query engines.
+8. **Validation:** generate test requests, wait through delivery intervals, and verify log files appear.
 
 ```text
 Source bucket:  acme-prod-documents
@@ -137,77 +137,77 @@ Consumers:      security-analytics-role, platform-observer-role
 Retention:      approved logging policy
 ```
 
-Các tên chỉ là ví dụ. Không đưa tên bucket ví dụ vào production; bucket name phải hợp lệ, duy nhất theo quy tắc OSS và được kiểm tra Region. Điều kiện target bucket nằm cùng Region hay giới hạn target/cross-account **phải kiểm tra theo tính năng server access logging đang dùng**. Không thiết kế delivery xuyên Region nếu dịch vụ không hỗ trợ.
+Bucket names are examples only—use globally valid unique OSS names and check Region constraints. Check whether the target bucket **must be in the same Region** and any cross-account constraints in the docs for your logging feature. Never design cross-Region delivery if unsupported.
 
-### 4.1. Tại sao nên dùng log bucket riêng?
+### 4.1. Why Use a Dedicated Log Bucket?
 
-- Tránh trộn hàng triệu object log với dữ liệu nghiệp vụ của khách.
-- Phân quyền đọc log khác quyền đọc file khách hàng; app runtime không nhất thiết được phép đọc access log.
-- Đặt lifecycle/retention/encryption và bảng phân bổ chi phí độc lập.
-- Tránh việc xóa hoặc dọn dữ liệu nghiệp vụ vô tình xóa bằng chứng điều tra.
-- Đơn giản hóa pipeline phân tích với prefix cố định.
+- Keeps millions of log files out of customer business data.
+- Separates log-reading rights from customer-data rights; app runtimes rarely need access-log reads.
+- Enables independent lifecycle, retention, encryption, and cost tracking.
+- Prevents business cleanup jobs from wiping audit evidence.
+- Simplifies analytics pipelines with fixed prefixes.
 
-Nếu nhiều source buckets cùng ghi một target bucket, tách prefix cho mỗi source và environment để tránh nhầm nguồn. **Không tự trỏ output vào chính một prefix nguồn đang được log và phân tích lại vô hạn**; cần đánh giá hành vi hệ thống khi target bucket cũng bật logging, tránh vòng lặp và bùng nổ log.
+If multiple source buckets share one target log bucket, separate prefixes by source and environment. **Never point log output back into a logged prefix that triggers recursive logging**—check behavior carefully if logging is also enabled on the target bucket to avoid infinite log storms.
 
-### 4.2. Nguyên tắc bảo vệ log bucket
+### 4.2. Controls for Protecting Log Buckets
 
-| Kiểm soát | Mục tiêu |
+| Control | Objective |
 | --- | --- |
-| Private access + Block Public Access nếu hỗ trợ | Không để anonymous đọc object log |
-| RAM least privilege | Chỉ writer/reader phù hợp có đúng quyền |
-| Encryption/TLS | Bảo vệ log ở trạng thái lưu và truyền |
-| Retention/lifecycle có phê duyệt | Đủ thời gian điều tra và tránh giữ vô hạn |
-| Versioning/Object Lock nếu phù hợp | Giảm nguy cơ xóa/ghi đè bằng chứng không đúng |
-| Audit thay đổi policy | Biết ai tắt logging, mở quyền hoặc xóa log |
-| Monitoring log delivery | Phát hiện log không được xuất hoặc pipeline ngừng |
-| Tách production khỏi non-production | Tránh developer nhìn thấy log khách hàng thật |
+| Private access + Block Public Access if supported | Prevent anonymous reads of log objects |
+| RAM least privilege | Scope exact writer/reader permissions |
+| Encryption/TLS | Protect logs at rest and in transit |
+| Approved retention/lifecycle | Retain long enough for audits without boundless growth |
+| Versioning / Object Lock if suited | Guard against premature deletion/overwriting of evidence |
+| Policy change auditing | Detect disabling logging, widening permissions, or deleting logs |
+| Delivery monitoring | Catch stalled deliveries or broken ingestion |
+| Separate prod from non-prod | Keep developers out of real customer logs |
 
-Access log có thể chứa IP, object key, thời điểm, principal, Referer, User-Agent và các thông tin nhạy cảm khác tùy định dạng. Vì vậy, bản thân **file log là dữ liệu cần được phân loại và bảo vệ**, không phải “chỉ metadata vô hại”.
+Access logs can capture IPs, object keys, timestamps, principals, Referers, and User-Agents depending on format. Treat **log files themselves as sensitive data**, never "harmless metadata."
 
-### 4.3. Các bước triển khai ở Console/API
+### 4.3. Console/API Rollout Steps
 
-Quy trình chức năng:
+Operational workflow:
 
-1. Kiểm tra quyền owner và Region của source bucket.
-2. Tạo/chọn target bucket log đúng điều kiện sản phẩm.
-3. Cấu hình quyền ghi/delivery theo hướng dẫn OSS chính thức.
-4. Chọn prefix tổ chức file log và bật server access logging.
-5. Lưu cấu hình, kiểm tra audit event của thay đổi.
-6. Phát sinh các request test `PUT/GET/HEAD` từ principal thử nghiệm.
-7. Chờ đủ chu kỳ delivery; xác nhận log files đã xuất.
-8. Kiểm tra parser có đọc được **format thực** và không lẫn dữ liệu giả.
-9. Bật cảnh báo nếu log delivery trễ hoặc gián đoạn theo khả năng giám sát.
-10. Đưa cấu hình vào IaC/automation sau khi đã xác nhận schema API phù hợp.
+1. Confirm owner and Region of the source bucket.
+2. Create or select a compliant target log bucket.
+3. Configure delivery/write permissions per official OSS docs.
+4. Pick a log prefix and enable server access logging.
+5. Save settings and verify the change audit event.
+6. Trigger test `PUT/GET/HEAD` calls from a test principal.
+7. Wait out the documented delivery interval and verify log files appear.
+8. Confirm your parser handles the **real raw format** without silently dropping lines.
+9. Configure alerts if log delivery stalls or lags per monitoring capabilities.
+10. Codify the validated config in IaC/automation.
 
-Không suy rằng thao tác bật logging là hồi tố. Access logging thường không tạo lại lịch sử request trước khi được kích hoạt.
+Enabling logging is never retroactive—it does not reconstruct historical requests from before activation.
 
-## 5. Đọc một access log đúng cách
+## 5. Reading Access Logs Accurately
 
-Một bản ghi cần được diễn giải với ngữ cảnh:
+Interpret every log record in context:
 
-| Chiều thông tin | Câu hỏi | Cảnh báo |
+| Dimension | Question | Caveat |
 | --- | --- | --- |
-| Timestamp | Request xảy ra lúc nào? | Chuẩn hóa UTC/timezone |
-| Operation/method | GET, PUT, DELETE, LIST hay thao tác khác? | Method HTTP không luôn đồng nghĩa một loại operation OSS |
-| Bucket/object key | Resource nào? | Key có thể chứa dữ liệu nhạy cảm; encoding đặc biệt |
-| HTTP status | 2xx, 3xx, 4xx, 5xx? | 403 có nhiều nguyên nhân, 404 không luôn là lỗi ứng dụng |
-| Request ID | Có thể tra cứu sự cố cụ thể? | Cần ID chính xác, không tự tạo ID tương đương |
-| Principal/access identity | Tài khoản/role nào? | Signed URL hoặc proxy có thể làm lớp danh tính bị ẩn |
-| Client IP | Nguồn kết nối ghi nhận là gì? | Có thể là proxy/CDN/NAT, không phải IP thiết bị cuối |
-| Request/response bytes | Bao nhiêu dữ liệu được truyền? | Cần phân biệt object size với network bytes |
-| Latency | Request mất bao lâu? | Phân biệt OSS server latency với tổng latency của client |
+| Timestamp | When did the request occur? | Normalize UTC/timezones |
+| Operation/method | GET, PUT, DELETE, LIST, etc.? | HTTP method doesn't always map 1:1 to a single OSS operation |
+| Bucket/object key | Which resource? | Keys may contain sensitive names or special encoding |
+| HTTP status | 2xx, 3xx, 4xx, 5xx? | 403 has many causes; 404 isn't always an app bug |
+| Request ID | Can we trace the exact failure? | Capture exact ID; never fabricate placeholders |
+| Principal/identity | Which account/role? | Signed URLs or proxies can mask end-user identity |
+| Client IP | Recorded network source? | May be proxy/CDN/NAT IP rather than end-user device |
+| Request/response bytes | How much data transferred? | Distinguish object size from partial/network bytes |
+| Latency | How long did it take? | Distinguish OSS server time from total client latency |
 
-### 5.1. Phân biệt 403 và 404
+### 5.1. Distinguishing 403 from 404
 
-**403 AccessDenied** có thể do RAM role/policy, bucket policy, ACL, object lock/conditions, encryption/KMS hoặc URL ký hết hạn/sai scope. Ngoài ra, với những thiết kế ẩn thông tin đối tượng, response có thể cố tình không lộ object tồn tại hay không. Cần xem cả OSS error code chính thức và request ID khi có.
+**`403 AccessDenied`** can stem from RAM roles/policies, bucket policies, ACLs, Object Lock/conditions, encryption/KMS, or expired/mismatched signed URLs. Furthermore, security designs that hide object existence may return 403 without revealing whether the key exists. Capture both the official OSS error code and Request ID when present.
 
-**404 NotFound/NoSuchKey** thường gợi ý object key/version không tồn tại theo request, nhưng cũng có thể liên quan tới delete marker, cấu hình endpoint/key/URL encoding, dữ liệu chưa copy hoặc việc đồng bộ metadata RDS với OSS bị lệch. Không xóa dữ liệu hoặc cấp quyền `oss:*` chỉ để né lỗi.
+**`404 NotFound`/`NoSuchKey`** usually indicates a missing key/version, yet can also mean a delete marker, wrong endpoint/key/URL encoding, uncopied data, or RDS-OSS metadata drift. Never wipe data or grant `oss:*` just to bypass errors.
 
-### 5.2. Request ID là công cụ nối các hệ thống
+### 5.2. Request ID Connects Systems
 
-Một request tới OSS có thể trả **OSS request ID** trong response/header/SDK exception theo phiên bản API. Nên ghi nhận ID đó khi xử lý sự cố nhưng không log chữ ký, credential hoặc nội dung file.
+OSS requests return an **OSS request ID** in headers/responses/SDK exceptions depending on API version. Log it for troubleshooting without logging signatures, credentials, or file contents.
 
-Ví dụ chuỗi điều tra:
+Example investigation chain:
 
 ```text
 Client request:
@@ -231,24 +231,24 @@ Control-plane audit:
   recent change to RAM role or bucket policy, if any
 ```
 
-Đây là dữ liệu giả lập, không phải log chuẩn. **App trace ID và OSS request ID là hai định danh khác nhau**. Chúng chỉ được nối với nhau nếu ứng dụng chủ động ghi quan hệ hoặc pipeline có thông tin tương ứng.
+This is synthetic data, not a fixed log format. **App trace ID and OSS request ID are separate identifiers**; they link together only if your application or pipeline explicitly records the mapping.
 
-### 5.3. Đồng bộ thời gian
+### 5.3. Time Synchronization
 
-Trong phân tích lỗi, dùng UTC ở data lake/SLS để đối chiếu thời điểm; hiển thị giờ Việt Nam khi cần báo cáo vận hành. Ghi rõ timezone nguồn và định dạng timestamp. Không so sánh chuỗi ngày giờ của server Java với access log đã chuẩn hóa nếu chưa chuyển về cùng timezone; lệch vài giờ có thể khiến điều tra kết luận sai.
+Normalize to UTC inside data lakes/SLS for correlation; convert to Vietnam time (or local timezone) only in ops UIs when needed. Document source timezones and timestamp formats. Never compare raw Java server local timestamps directly against UTC access logs without aligning zones—a multi-hour offset ruins incident timelines.
 
-## 6. OSS Inventory: bản kiểm kê, không phải danh sách request
+## 6. OSS Inventory: Object Snapshot, Not Request Log
 
-**OSS Inventory** là chức năng xuất báo cáo về các object trong một bucket theo lịch/cấu hình được hỗ trợ. Mỗi record có thể mô tả object key, kích thước, last modified, storage class, encryption/metadata, version hoặc các thuộc tính khác theo trường được lựa chọn và tính năng của dịch vụ.
+**OSS Inventory** periodically exports reports listing objects in a bucket per configuration. Records describe key, size, last modified, storage class, encryption/metadata, versions, and other fields supported by the service.
 
-Khác biệt lớn:
+Key distinction:
 
-- **Access log:** request *đã làm gì* với một object.
-- **Inventory:** bucket *có những object nào và thuộc tính gì* tại thời điểm/lần kiểm kê.
+- **Access log:** what requests *did* to objects.
+- **Inventory:** what objects and attributes *existed* in the bucket at snapshot time.
 
-Một object không ai truy cập trong nhiều năm vẫn có thể xuất hiện trong inventory. Một request `GET` thất bại tới key không tồn tại vẫn có thể xuất hiện trong access log (theo phạm vi logging) nhưng không tạo object trong inventory.
+An untouched object from years ago still appears in inventory. A failed `GET` against a nonexistent key appears in access logs (within logging scope) yet produces zero inventory rows.
 
-### 6.1. Ví dụ dữ liệu inventory đã chuẩn hóa
+### 6.1. Normalized Inventory Sample
 
 ```csv
 bucket,key,size_bytes,last_modified_utc,storage_class,version_id
@@ -257,35 +257,35 @@ lab-private-documents,tenants/t-17/exports/tmp-001.csv,5242880,2026-10-02T03:00:
 lab-private-documents,tenants/t-26/invoices/demo-002.pdf,204800,2026-11-03T12:00:00Z,Standard,illustrative-version-3
 ```
 
-Các cột và giá trị trên là **schema mẫu do nhóm tự chuẩn hóa**, không phải file định dạng inventory mặc định được cam kết. Tùy cấu hình, inventory có thể xuất manifest và nhiều file dữ liệu với định dạng/field khác; cần tham khảo đặc tả parser hiện hành và hiểu scope versioned/noncurrent khi bật versioning.
+These columns and values represent a **team-normalized sample schema**, not a guaranteed default OSS inventory file format. Inventory outputs may produce manifests and sharded data files in varying formats/fields; consult current specs and clarify versioned/noncurrent inclusion when versioning is enabled.
 
-### 6.2. Inventory phù hợp giải quyết việc gì?
+### 6.2. What Inventory Excels At
 
-1. Phát hiện file tạm không được dọn.
-2. Đếm object và dung lượng theo tenant/prefix/nhóm dữ liệu.
-3. Tìm object lớn, object lưu lâu không còn trong catalog nghiệp vụ.
-4. Kiểm toán storage class hoặc trạng thái encryption khi field hỗ trợ.
-5. Đối chiếu object thực tế với metadata RDS trước migration/cleanup.
-6. Lập kế hoạch lifecycle, replication/DR và phân bổ chi phí.
-7. Xác minh một đợt copy/migration có độ bao phủ mong muốn sau khi đối chiếu thời điểm.
-8. Kiểm tra noncurrent versions khi chế độ kiểm kê hỗ trợ.
+1. Finding uncleaned temporary files.
+2. Summing object counts and bytes by tenant/prefix/dataset.
+3. Spotting huge files or aged files orphaned from business catalogs.
+4. Auditing storage classes and encryption status where supported.
+5. Reconciling physical OSS objects against RDS metadata before migrations or cleanups.
+6. Planning lifecycles, replication/DR, and cost allocation.
+7. Measuring copy/migration coverage after accounting for snapshot timing.
+8. Inspecting noncurrent versions when supported by inventory scope.
 
-Inventory **không phải query thời gian thực**. Nếu cần xác minh việc vừa upload hoặc xóa một file, dùng API HEAD/GetObject/Version listing theo quyền và khả năng dịch vụ; không đợi inventory mới rồi coi inventory cũ là trạng thái hiện tại.
+Inventory **is not a real-time query**. To verify a recent upload or deletion, call `HEAD`/`GetObject`/version listings with authorized credentials rather than relying on an older inventory snapshot.
 
-## 7. Thiết kế inventory job và nơi lưu output
+## 7. Designing Inventory Jobs and Output Storage
 
-Một inventory job cần quyết định:
+An inventory configuration specifies:
 
-- **Source bucket** cần kiểm kê.
-- **Toàn bucket hay một prefix/đối tượng cụ thể** theo khả năng filter.
-- **Lịch xuất** được OSS hỗ trợ và mục tiêu freshness.
-- **Bao gồm current object hay versioning/noncurrent versions** khi tính năng có.
-- **Danh sách metadata fields** được hỗ trợ.
-- **Định dạng output** và cách parser xử lý manifest/part files.
-- **Destination bucket/prefix** nhận inventory; điều kiện Region, quyền và encryption tương ứng.
-- **Retention** của các lần inventory cũ.
-- **Owner và consumer** của báo cáo; quyền đọc/report chia theo nhóm.
-- **Monitoring** job thất bại hoặc output trễ.
+- **Source bucket** to scan.
+- **Whole bucket or specific prefix/scope** per supported filters.
+- **Export schedule** supported by OSS and target freshness.
+- **Current objects only vs. versioned/noncurrent inclusions** where available.
+- **Supported metadata fields** to include.
+- **Output format** and manifest/part parser logic.
+- **Destination bucket/prefix**, matching Region, permissions, and encryption constraints.
+- **Retention** of historical inventory runs.
+- **Owners and consumers** with scoped read access.
+- **Monitoring** for failed jobs or delayed outputs.
 
 ```mermaid
 flowchart LR
@@ -298,46 +298,46 @@ flowchart LR
     Lake --> DR["Migration / reconciliation"]
 ```
 
-**Destination phải được bảo vệ:** inventory listing có thể bộc lộ toàn bộ object key, cấu trúc tenant và phân loại dữ liệu. Đừng lưu inventory của bucket private vào public asset bucket/CDN origin, hoặc cấp quyền đọc output cho principal không được phê duyệt.
+**Protect the destination:** inventory listings expose every object key, tenant structure, and data layout. Never write a private bucket's inventory into a public asset bucket/CDN origin or leave output readable by unapproved principals.
 
-### 7.1. Mục tiêu freshness và giới hạn của báo cáo
+### 7.1. Freshness Goals and Report Limits
 
-Nếu inventory chạy theo lịch định kỳ, nó thể hiện **một lần quan sát có điều kiện**, không đảm bảo mọi thay đổi diễn ra đồng thời lúc job quét đều nằm ở một snapshot atomic kiểu database transaction. Khi so sánh hai lần kiểm kê, cần nhận biết điều kiện về thời gian, độ trễ và các object được tạo/xóa giữa hai lần.
+Scheduled inventory captures a **conditional observation**, not an atomic database-style transaction snapshot across concurrent writes. When diffing two runs, account for scan timing, lag, and objects created or deleted mid-scan.
 
-Với hoạt động đối chiếu quan trọng, dùng `snapshot_date`, `job_id` hoặc manifest ID làm khóa nguồn. Không gộp tất cả file output của nhiều lần inventory vào một bảng hiện trạng mà không có trường kỳ kiểm kê.
+Key reconciliation tables by `snapshot_date`, `job_id`, or manifest ID. Never merge multiple inventory outputs into one flat current-state table without tracking snapshot periods.
 
-### 7.2. Versioning làm thay đổi số lượng object
+### 7.2. Versioning Alters Object Counts
 
-Bucket bật versioning có thể giữ nhiều version cho cùng key. Khi phân tích:
+Versioned buckets store multiple revisions per key. When analyzing:
 
-- Phân biệt **logical key count** với **physical version/object count**.
-- Xác định current version, noncurrent version và delete markers theo trường/phạm vi inventory hỗ trợ.
-- Dung lượng billable có thể gồm các version cũ chưa được dọn.
-- Xóa key theo API thông thường có thể không xóa mọi version.
-- Chính sách retention/Object Lock có thể cấm xóa version trong thời hạn bảo vệ.
+- Distinguish **logical key counts** from **physical version/object counts**.
+- Identify current versions, noncurrent versions, and delete markers per supported fields.
+- Account for unpruned old versions in billable storage.
+- Remember unversioned key deletes leave older versions intact.
+- Respect retention/Object Lock blocking deletions during protection windows.
 
-Không kết luận “tenant đã được xóa sạch” chỉ vì inventory hiện tại không còn liệt kê current object. Cần xác minh toàn bộ phiên bản và các bản sao/backup/replica theo chính sách.
+Never declare "all tenant data deleted" merely because current objects disappeared from inventory—verify all versions, backups, and replicas per policy.
 
-## 8. Phân biệt monitoring metrics, access log và audit trail
+## 8. Distinguishing Metrics, Access Logs, and Audit Trails
 
-OSS có thể tích hợp với hệ thống giám sát và audit trên Alibaba Cloud. Mỗi nguồn có độ chi tiết, độ trễ và phạm vi riêng.
+OSS integrates with Alibaba Cloud observability and auditing, each source carrying distinct granularity, latency, and scope.
 
-| Nguồn | Câu hỏi hỗ trợ | Độ chi tiết | Không dùng thay |
+| Source | Question Answered | Granularity | Not a Substitute For |
 | --- | --- | --- | --- |
-| OSS server access log | Request object/bucket nào, status gì? | Thường từng request trong phạm vi logging | Control-plane audit toàn tài khoản |
-| OSS inventory | Bucket có key/size/class/version gì? | Từng object/kỳ kiểm kê | Real-time request trace |
-| OSS/CloudMonitor metrics | Có lỗi, latency, requests, traffic tăng không? | Chỉ số tổng hợp theo chiều sẵn có | Log của từng request |
-| ActionTrail/audit events | Ai/cái gì thay đổi tài nguyên và cấu hình? | Sự kiện theo phạm vi tính năng | Không mặc định là access log đầy đủ cho mọi data-plane request |
-| SLS/application logs | Spring Boot gọi API nào, user/tenant nào? | Log nghiệp vụ do app instrument | Không chứng minh object tồn tại nếu không hỏi OSS |
-| Billing reports | Bucket/Region/storage/request/traffic tiêu thụ bao nhiêu? | Dữ liệu sử dụng/chi phí | Phân tích phân quyền từng request |
+| OSS server access logs | Which bucket/object requests ran, with what status? | Per-request within logging scope | Account-wide control-plane audit |
+| OSS inventory | Which keys/sizes/classes/versions exist? | Per-object per scheduled run | Real-time request tracing |
+| OSS/CloudMonitor metrics | Are errors, latency, requests, or traffic spiking? | Aggregated dimensions | Individual request logs |
+| ActionTrail / audit events | Who/what changed resources and configs? | Supported control/data events | Not a default full data-plane access log |
+| SLS / application logs | Which APIs did Spring Boot call for which user/tenant? | App-instrumented business logs | Does not prove OSS object existence without checking OSS |
+| Billing reports | How much storage/requests/traffic was consumed? | Usage and cost totals | Per-request access authorization analysis |
 
-### 8.1. Phạm vi ActionTrail
+### 8.1. ActionTrail Scope
 
-Audit trail giúp điều tra hoạt động quản trị khi sự kiện được dịch vụ hỗ trợ/ghi nhận, chẳng hạn thay đổi bucket policy, lifecycle hoặc logging. Một access log `GetObject` và sự kiện chỉnh policy là hai loại chứng cứ khác nhau. Nếu yêu cầu theo dõi data-plane operation, cần xác nhận **chính xác loại event/API được ActionTrail hỗ trợ và cấu hình bật** thay vì giả định mọi request OSS luôn có trong audit trail.
+Audit trails track administrative actions (when supported/recorded), such as bucket policy, lifecycle, or logging edits. A `GetObject` access log and a policy-edit event are distinct evidence types. To audit data-plane APIs via ActionTrail, verify **which exact events/APIs ActionTrail supports and explicitly enable data events** rather than assuming all OSS requests appear automatically.
 
-### 8.2. Vai trò của SLS
+### 8.2. Role of SLS
 
-**Simple Log Service (SLS)** có thể dùng làm trung tâm tìm kiếm, phân tích và cảnh báo log khi đã cấu hình nguồn/ingest phù hợp. Pipeline ví dụ:
+**Simple Log Service (SLS)** serves as a central search, analytics, and alerting hub once ingestion is configured. Example pipeline:
 
 ```text
 OSS access log objects
@@ -351,49 +351,49 @@ Spring Boot JSON logs
     → correlated dashboard
 ```
 
-Nếu OSS có tích hợp logging thời gian thực với SLS cho loại tài khoản/sản phẩm đang dùng, có thể chọn đường tích hợp chính thức thay vì tự xây pipeline batch. Nhưng **phải kiểm tra hỗ trợ, quyền, field mapping, quota và chi phí**; không gọi một đường tích hợp chưa được cấu hình là “tự động”.
+If OSS supports native real-time logging integration with SLS for your product/account, evaluate that official path over custom batch pipelines—verifying **support, permissions, field mappings, quotas, and costs** rather than assuming it works "out of the box" unconfigured.
 
-## 9. Kiến trúc quan sát cho Spring Boot, OSS và CDN
+## 9. Observability Architecture Across Spring Boot, OSS, and CDN
 
-Một người dùng tải file bằng signed URL có thể bỏ qua backend ở lượt tải thực:
+Users downloading via signed URLs bypass the backend during actual byte transfers:
 
 ```mermaid
 sequenceDiagram
-    actor User as Client của tenant t-17
+    actor User as Tenant t-17 Client
     participant API as Spring Boot
     participant DB as RDS
     participant OSS as OSS private bucket
-    participant CDN as CDN (tùy chọn)
+    participant CDN as CDN (optional)
     participant Logs as Access log destination
-    User->>API: Xin download file f-1001
-    API->>DB: Kiểm tra tenant ownership + grant
-    DB-->>API: Metadata bucket/key
-    API-->>User: Signed URL ngắn hạn
-    alt Client gọi OSS trực tiếp
+    User->>API: Request download file f-1001
+    API->>DB: Verify tenant ownership + grant
+    DB-->>API: Bucket/key metadata
+    API-->>User: Short-lived Signed URL
+    alt Client calls OSS directly
         User->>OSS: GET signed URL
-        OSS-->>User: Object hoặc 4xx
-        OSS-->>Logs: Log request theo delivery
-    else Client đi qua CDN
+        OSS-->>User: Object or 4xx
+        OSS-->>Logs: Log request per delivery schedule
+    else Client routes via CDN
         User->>CDN: GET
         alt Cache HIT
             CDN-->>User: Cached response
         else Cache MISS
             CDN->>OSS: Origin GET
-            OSS-->>CDN: Object hoặc 4xx
+            OSS-->>CDN: Object or 4xx
             CDN-->>User: Response
             OSS-->>Logs: Log origin request
         end
     end
 ```
 
-**Hai điểm rất quan trọng:**
+**Two critical points:**
 
-1. Khi backend phát URL ký nhưng client chưa dùng, ứng dụng có thể có event “đã cấp quyền tải” mà OSS **chưa có GET thực**.
-2. Với CDN HIT, OSS origin access log có thể **không có request**; muốn biết số lượt người dùng tải thật phải dùng CDN logs/analytics cùng semantics phù hợp, và không cộng bừa lượt CDN với lượt origin làm một tổng.
+1. When the backend issues a signed URL the client never clicks, app logs show "download authorized" while OSS sees **zero actual GETs**.
+2. On CDN HITs, OSS origin access logs show **nothing**; measure true end-user downloads via CDN logs/analytics with matching semantics, and never blindly sum CDN hits and origin misses as unique user traffic.
 
-### 9.1. Mô hình dữ liệu correlation
+### 9.1. Correlation Data Model
 
-Một event trong ứng dụng nên có những trường phi nhạy cảm:
+Application events should log non-sensitive context:
 
 ```json
 {
@@ -409,13 +409,13 @@ Một event trong ứng dụng nên có những trường phi nhạy cảm:
 }
 ```
 
-Nếu app tự gọi OSS SDK, log thêm **OSS request ID** mà SDK cung cấp sau request/exception khi có. Nếu chỉ cấp signed URL, không tự điền request ID giả cho GET mà client chưa gửi.
+When the app calls the OSS SDK directly, also log the SDK-returned **OSS request ID** on success or exception. When only issuing signed URLs, never fabricate a request ID for a client GET that hasn't run.
 
-**Không log nguyên signed URL**, query string chứa chữ ký, AccessKey, session token, password RDS hoặc nội dung hóa đơn. Có thể dùng bucket alias thay bucket name thật trong log tổng hợp, còn mapping thực được giữ trong inventory nội bộ có quyền.
+**Never log full signed URLs**, signature query strings, AccessKeys, session tokens, RDS passwords, or invoice payloads. Use bucket aliases in shared logs while keeping real mappings restricted to authorized internal registries.
 
-## 10. Gắn application trace và OSS request ID trong Java
+## 10. Binding App Traces and OSS Request IDs in Java
 
-Ví dụ sau cho thấy cách **log ngữ cảnh nghiệp vụ bằng abstraction** trong Spring Boot mà không phụ thuộc class cụ thể của OSS Java SDK.
+This snippet shows **business-context logging via clean abstractions** in Spring Boot without coupling to a specific OSS Java SDK class.
 
 ```java
 import org.slf4j.Logger;
@@ -474,79 +474,79 @@ public class FileDownloadService {
 }
 ```
 
-`FileMetadataRepository`, `FileAuthorizer`, `OssGateway`, `DownloadResult` và `AuthenticatedPrincipal` là interface/type **do dự án định nghĩa**, chưa phải chương trình có thể biên dịch độc lập. Một adapter dùng Alibaba Cloud OSS Java SDK phiên bản thực tế cần xử lý response, status, request ID, streaming, retry, timeout và đóng resource đúng quy định.
+`FileMetadataRepository`, `FileAuthorizer`, `OssGateway`, `DownloadResult`, and `AuthenticatedPrincipal` are **project-defined interfaces/types**, not a standalone compilable app. A concrete adapter wrapping your OSS Java SDK handles responses, status codes, request IDs, streaming, retries, timeouts, and closing resources properly.
 
-**Không log `file.objectKey()` toàn bộ trong mọi request** nếu object key có dữ liệu cá nhân/nhạy cảm. File ID opaque và tenant ID nội bộ thường phù hợp hơn để định vị; người có quyền vận hành có thể tra bucket/key qua RDS khi điều tra.
+**Avoid logging full `file.objectKey()` on every request** if keys can carry PII or sensitive names. Opaque file IDs and internal tenant IDs suffice for correlation; authorized operators can look up bucket/key via RDS when investigating.
 
-### 10.1. Nếu SDK thực hiện retry?
+### 10.1. What If the SDK Retries?
 
-Một yêu cầu nghiệp vụ Java có thể tạo **nhiều request OSS thực** do retry HTTP/SDK. Vì vậy:
+One Java business call can emit **multiple physical OSS requests** due to HTTP/SDK retries:
 
-- Một `trace_id` có thể tương ứng nhiều OSS request IDs.
-- Metric “client operation count” không nhất thiết bằng số request tính phí OSS.
-- Nếu request PUT đã thành công nhưng client timeout, retry cần idempotency/object key cố định và strategy tránh ghi trùng không mong muốn.
-- Khi phân tích lỗi, kiểm tra cả log ứng dụng, request ID và retry policy, không chỉ status cuối.
+- One `trace_id` can map to multiple OSS request IDs.
+- "Client operation count" does not equal OSS billable request count.
+- If PUT succeeded before client timeout, retries need idempotency, fixed keys, and overwrite safeguards.
+- During debugging, inspect app logs, request IDs, and retry behavior rather than just the final HTTP status.
 
-### 10.2. Bộ nhớ, log và privacy
+### 10.2. Memory, Logs, and Privacy
 
-Với upload/download lớn, dùng streaming thay vì gom body vào memory rồi log. Không đưa nội dung object vào SLS “để debug nhanh”, không log byte arrays và tránh ghi toàn bộ stack trace nếu chứa signed URL/headers nhạy cảm. Phân quyền truy cập log theo nhóm chức năng và áp retention phù hợp.
+For large uploads/downloads, stream bytes instead of buffering in memory or logging payloads. Never dump object bodies into SLS "for quick debugging," never log byte arrays, and scrub stack traces that might expose signed URLs or auth headers. Scope log reads by role and enforce retention.
 
-## 11. Chuẩn hóa dữ liệu log trước khi truy vấn
+## 11. Normalizing Log Data Before Querying
 
-Access log raw có thể có encoding, dấu cách, field tùy phiên bản, timestamp timezone và trường không tồn tại. Cần một **schema chuẩn hóa có kiểm tra chất lượng**.
+Raw access logs vary in encoding, whitespace, version-specific fields, timezones, and missing attributes. Maintain a **validated normalized schema**.
 
-Ví dụ bảng logic:
+Illustrative logical table:
 
-| Trường chuẩn hóa | Kiểu | Mục đích |
+| Normalized Field | Type | Purpose |
 | --- | --- | --- |
-| `event_time_utc` | timestamp | Trục thời gian |
-| `ingest_time_utc` | timestamp | Phát hiện pipeline trễ |
-| `source_bucket` | string | Bucket tạo request |
-| `object_key` | string | Object được truy vấn, bảo vệ quyền truy cập |
-| `operation` | string | Loại operation |
-| `http_status` | integer | Nhóm kết quả 2xx/4xx/5xx |
-| `request_id` | string | Tra cứu một OSS request |
-| `principal_id` | string | Danh tính được ghi nhận (nếu có) |
-| `remote_ip` | string | Nguồn kết nối theo OSS |
-| `response_bytes` | bigint | Đo lưu lượng |
-| `latency_ms` | number | Độ trễ nếu record hỗ trợ |
-| `source_log_object` | string | File gốc để lineage |
-| `parser_version` | string | Truy cứu quy tắc parse |
+| `event_time_utc` | timestamp | Request timeline |
+| `ingest_time_utc` | timestamp | Detect pipeline lag |
+| `source_bucket` | string | Target bucket |
+| `object_key` | string | Accessed object (restrict read access) |
+| `operation` | string | Operation type |
+| `http_status` | integer | 2xx/4xx/5xx outcomes |
+| `request_id` | string | Pinpoints single OSS request |
+| `principal_id` | string | Recorded identity (if present) |
+| `remote_ip` | string | Client IP seen by OSS |
+| `response_bytes` | bigint | Traffic metering |
+| `latency_ms` | number | Latency where recorded |
+| `source_log_object` | string | Source log object for lineage |
+| `parser_version` | string | Tracks parsing rules |
 
-**Dùng hai loại timestamp:** request time cho hoạt động, ingest time cho độ trễ pipeline. Nếu log đến muộn, dashboard theo ingest time có thể hiểu sai tải request đang tăng.
+**Keep both timestamps:** request time for activity, ingest time for pipeline lag. Plotting late-arriving logs by ingest time creates phantom request spikes.
 
-### 11.1. Vệ sinh dữ liệu và kiểm soát lỗi
+### 11.1. Data Hygiene and Error Controls
 
-- Parse theo đặc tả **raw log thực tế**, không split bằng khoảng trắng nếu format có giá trị được escape/quoted.
-- Ghi nhận schema version, parser version và source object.
-- Đặt kiểm tra row count, invalid line count, duplicate count và ingest lag.
-- Không lặng lẽ bỏ tất cả request có key chứa Unicode/encoded slash.
-- Chỉ giảm/ẩn trường nhạy cảm theo chính sách đã phê duyệt, bảo đảm vẫn điều tra được khi cần.
-- Dùng request ID + ngữ cảnh phù hợp để nhận diện bản ghi trùng do ingest lại; không giả định request ID một mình là khóa globally unique trên mọi hệ.
-- Khi parser không nhận dạng định dạng mới, đưa vào dead-letter/quarantine dataset có bảo mật thay vì báo “không còn lỗi 403”.
+- Parse strictly per **real raw log specs**—never split blindly on spaces if fields contain quoted/escaped values.
+- Track schema version, parser version, and source object.
+- Monitor row counts, invalid lines, duplicates, and ingest lag.
+- Never silently drop requests with Unicode or encoded slashes in keys.
+- Mask/redact sensitive fields only per approved privacy policy so investigations remain viable.
+- Deduplicate re-ingested files using request ID + context rather than assuming request ID alone is globally unique across all systems.
+- Route unparseable lines to a secured dead-letter/quarantine dataset rather than silently dropping them and reporting "zero 403s."
 
-### 11.2. Raw zone và analytics zone
+### 11.2. Raw Zone vs. Analytics Zone
 
-Một thiết kế phân tầng:
+Tiered storage layout:
 
 ```text
 raw/oss-access/source=docs/yyyy/mm/dd/...
-    -> log gốc, quyền hẹp, retention riêng
+    -> raw logs, narrow access, dedicated retention
 
 normalized/oss-access/date=YYYY-MM-DD/...
-    -> dữ liệu chuẩn hóa, schema kiểm tra, có phân vùng
+    -> normalized, schema-checked, partitioned data
 
 aggregates/daily-bucket-summary/...
-    -> số GET/PUT/403/404, bytes, latency, tenant breakdown
+    -> GET/PUT/403/404 counts, bytes, latency, tenant breakdown
 ```
 
-Mọi pipeline cần chính sách giữ hoặc xóa dữ liệu raw phù hợp. Không tùy tiện loại raw log trước khi thời hạn điều tra kết thúc; đồng thời không giữ raw log có thông tin cá nhân vô hạn khi không có cơ sở.
+Every tier needs an explicit retention/deletion policy. Never purge raw logs before investigation windows close, yet avoid retaining PII-bearing raw logs indefinitely without justification.
 
-## 12. Truy vấn phân tích request bằng SQL
+## 12. Querying Requests with SQL
 
-Các câu truy vấn dưới đây dùng **schema giả định `oss_access_normalized`** vừa mô tả, có thể chạy sau khi đã ingest vào một engine SQL tương thích. **Không phải OSS API query SQL**, không cam kết chạy nguyên văn trong SLS SQL/MaxCompute/EMR mà không điều chỉnh dialect và schema.
+The queries below target the **hypothetical `oss_access_normalized` table** above once loaded into a compatible SQL engine. **They are not native OSS SQL APIs** and are not guaranteed to run verbatim in SLS SQL, MaxCompute, or EMR without dialect/schema adjustments.
 
-### 12.1. Tỷ lệ HTTP 4xx/5xx theo ngày
+### 12.1. Daily HTTP 4xx/5xx Rates
 
 ```sql
 SELECT
@@ -564,9 +564,9 @@ GROUP BY CAST(event_time_utc AS DATE), source_bucket
 ORDER BY event_date, source_bucket;
 ```
 
-**Diễn giải:** số 4xx/5xx tăng cần điều tra; 404 có thể là client request key không tồn tại, 403 là lỗi quyền hoặc hành vi bất thường. Không cộng tất cả 4xx rồi kết luận OSS không ổn định. Nếu engine trả event timezone khác UTC, điều chỉnh rõ.
+**Interpretation:** rising 4xx/5xx counts warrant triage; 404s may reflect missing client keys, while 403s point to permissions or anomalous probing. Never lump all 4xxs together and blame OSS availability. Adjust explicitly if your engine returns non-UTC timestamps.
 
-### 12.2. Operation và object hot
+### 12.2. Hot Operations and Objects
 
 ```sql
 SELECT
@@ -583,9 +583,9 @@ GROUP BY source_bucket, object_key, operation
 ORDER BY request_count DESC;
 ```
 
-**Giới hạn:** top object trong **origin logs** không nhất thiết là top object được người dùng tải nếu CDN cache HIT phần lớn request. Object key cũng có thể là PII; dashboard chia sẻ rộng nên hiển thị nhóm/prefix hoặc key được pseudonymize.
+**Caveat:** top objects in **origin logs** may not match top end-user downloads if CDN cache HITs absorb most traffic. Object keys may also expose PII—shared dashboards should group by prefix or pseudonymize keys.
 
-### 12.3. Phát hiện nguồn truy cập 403 bất thường
+### 12.3. Spotting Unusual 403 Sources
 
 ```sql
 SELECT
@@ -602,9 +602,9 @@ HAVING COUNT(*) >= 20
 ORDER BY forbidden_requests DESC;
 ```
 
-Ngưỡng `20` chỉ là ví dụ lab. Trong production, cần baseline theo source, thời gian, principal, CDN/NAT và yêu cầu auth. Một IP NAT có thể phục vụ hàng nghìn user hợp lệ. Không chặn IP tự động chỉ vì bảng trên báo số 403 lớn.
+The threshold `20` is strictly a lab example. Production baselines must account for source, time of day, principal, CDN/NAT gateways, and auth behavior. One NAT IP can serve thousands of legitimate users—never auto-block IPs solely from high 403 counts here.
 
-### 12.4. Độ trễ theo operation
+### 12.4. Latency by Operation
 
 ```sql
 SELECT
@@ -618,11 +618,11 @@ WHERE latency_ms IS NOT NULL
 GROUP BY source_bucket, operation;
 ```
 
-Average và max không thay thế p95/p99. Khi engine hỗ trợ, tính phân vị trên dữ liệu phù hợp và nhớ rằng latency của **OSS server** không tương đương thời gian người dùng tải file qua Internet, CDN hoặc Spring Boot.
+Average and max never replace p95/p99. Compute percentiles where your SQL engine supports them, and remember **OSS server latency** differs from total user download time over the Internet, CDN, or Spring Boot.
 
-## 13. Phân tích inventory bằng SQL
+## 13. Analyzing Inventory with SQL
 
-Giả sử pipeline chuẩn hóa inventory thành bảng:
+Assume the pipeline loads normalized inventory into:
 
 ```text
 oss_inventory_normalized(
@@ -638,9 +638,9 @@ oss_inventory_normalized(
 )
 ```
 
-Các field `is_current_version` và `is_delete_marker` chỉ tồn tại trong bảng chuẩn hóa nếu output inventory thực tế có dữ liệu hỗ trợ chúng. Nếu không, để null/không tạo field và đừng đưa ra kết luận về versions.
+Fields like `is_current_version` and `is_delete_marker` belong only if your live inventory output actually provides them; otherwise leave null/omitted and avoid drawing version conclusions.
 
-### 13.1. Tổng dung lượng theo prefix/tenant
+### 13.1. Total Storage by Prefix/Tenant
 
 ```sql
 SELECT
@@ -664,9 +664,9 @@ GROUP BY
 ORDER BY total_bytes DESC;
 ```
 
-Đây chỉ là **ví dụ hai tenant**. Với hệ thống SaaS hàng nghìn tenant, dùng parser key chuẩn hóa và bảng tenant registry trong RDS/data warehouse; không dựng câu CASE thủ công. Với versioned bucket, tổng `size_bytes` sẽ khác nếu inventory gồm nhiều versions; định nghĩa rõ báo cáo tính current versions, all versions hay billable storage theo quy tắc sản phẩm.
+This illustrates **two tenants only**. In a SaaS with thousands of tenants, use a normalized key parser joined against your RDS/warehouse tenant registry rather than hand-written `CASE` statements. On versioned buckets, clarify whether totals reflect current versions, all versions, or billable storage per product rules.
 
-### 13.2. Tìm file tạm cũ
+### 13.2. Locating Aged Temporary Files
 
 ```sql
 SELECT bucket, key, size_bytes, last_modified_utc
@@ -677,11 +677,11 @@ WHERE snapshot_date = DATE '2026-11-28'
 ORDER BY last_modified_utc;
 ```
 
-**Không xóa theo truy vấn này ngay.** Cần kiểm tra retention, ownership, active multipart/processing, legal hold, versioning và event đã xử lý của ứng dụng. Inventory có độ trễ; file có thể đã được sử dụng/di chuyển/xóa sau kỳ kiểm kê. Bắt buộc có bước revalidation trước khi thực hiện deletion.
+**Never delete immediately from this query.** Check retention, ownership, active multipart/processing jobs, legal holds, versioning, and app events. Because inventory lags, a file might have moved, changed, or already expired—always revalidate live before deleting.
 
-### 13.3. Đối chiếu inventory với RDS metadata
+### 13.3. Reconciling Inventory with RDS Metadata
 
-Với hệ thống có `file_records(file_id, tenant_id, bucket, object_key, state)`, có thể dùng data integration để tạo tập join theo snapshot:
+With `file_records(file_id, tenant_id, bucket, object_key, state)`, join snapshots via data integration:
 
 ```sql
 SELECT
@@ -699,11 +699,11 @@ WHERE f.state = 'AVAILABLE'
   AND i.key IS NULL;
 ```
 
-Kết quả là **danh sách cần điều tra**, không tự động kết luận object đã mất. Có thể file mới chưa xuất hiện trong inventory hoặc metadata RDS snapshot và inventory không cùng thời điểm. Bước kế tiếp là gọi OSS HEAD với quyền phù hợp, xem versioning/delete marker, endpoint/Region và trạng thái migration.
+This yields an **investigation list**, not automatic proof of lost objects. A fresh upload may post-date the inventory snapshot, or RDS and inventory timestamps may differ. Next steps: run authorized OSS `HEAD`, check versioning/delete markers, endpoints/Regions, and migration logs.
 
-## 14. Truy vấn inventory và access log cùng nhau
+## 14. Joining Inventory and Access Logs
 
-Khi muốn tìm object chiếm dung lượng lớn nhưng ít được đọc, có thể kết hợp **inventory** với access logs của một khoảng dài:
+To locate large objects that are rarely read, join **inventory** with a multi-day access log window:
 
 ```text
 Inventory (snapshot T):
@@ -712,44 +712,44 @@ Inventory (snapshot T):
 Access logs (window T-30d → T):
   object key, GET count, response bytes
 
-Join theo:
-  bucket + exact object key (+ version nếu cả hai nguồn hỗ trợ)
+Join on:
+  bucket + exact object key (+ version if both sources provide it)
 ```
 
-Mục đích:
+Use cases:
 
-- Gợi ý chuyển storage class sau khi xác nhận lifecycle và SLA truy cập.
-- Tìm object công khai hot để cân nhắc CDN.
-- Xác định multipart/temporary exports cần dọn.
-- Phân tích tần suất truy cập object theo tenant.
+- Recommend storage-class transitions after checking lifecycles and retrieval SLAs.
+- Spot hot public assets suited for CDN offloading.
+- Flag stale multipart/temporary exports for cleanup.
+- Profile object access patterns per tenant.
 
-**Rủi ro diễn giải:**
+**Interpretation risks:**
 
-1. Object không có GET trong OSS log có thể được client tải qua CDN cache HIT.
-2. Access logging chưa bật đủ 30 ngày thì “0 GET” không có giá trị khẳng định.
-3. Một signed URL được cấp nhưng không dùng không tạo GET; event cấp URL thuộc application log.
-4. Inventory là một lần kiểm kê, còn access log kéo dài nhiều ngày; object có thể bị thay version trong thời gian đó.
-5. Truy vấn exact object key phải xử lý encoding và loại operation đúng.
+1. An object with zero OSS GETs may be served heavily via CDN cache HITs.
+2. If logging wasn't active for the full 30 days, "0 GETs" proves nothing.
+3. An issued signed URL never clicked produces zero GETs; issuance lives in app logs.
+4. Inventory captures one instant while access logs span weeks; object versions may have changed meanwhile.
+5. Exact-key joins must normalize URL encoding and operation types accurately.
 
-Dùng nhãn **“không có truy cập OSS quan sát được trong tập log”** thay vì **“không ai từng dùng file này”**.
+Report **"no observed OSS accesses in the captured log set"** rather than **"nobody ever used this file."**
 
-## 15. Theo dõi nhiều tenant và nhiều môi trường
+## 15. Tracking Multiple Tenants and Environments
 
-Khi ứng dụng dùng shared bucket theo prefix `tenants/<id>/...`, bucket-level metrics thường chưa đủ để tách traffic tenant. Cần kết hợp log và metadata nghiệp vụ:
+In shared buckets partitioned by `tenants/<id>/...`, bucket-level metrics alone cannot isolate tenant traffic. Combine logs and business metadata:
 
-| Dữ liệu | Cách tách tenant | Hạn chế |
+| Source | How to Attribute Tenant | Limitation |
 | --- | --- | --- |
-| Inventory | Parse trusted tenant ID trong key và đối chiếu registry | Chỉ hiệu lực nếu naming convention nhất quán |
-| OSS access log | Parse prefix/key, map role/principal và context nếu có | Request tới shared object không luôn gắn tenant đơn trị |
-| Spring Boot logs | Tenant từ authenticated principal, file ID và trace | Direct signed-URL GET có thể không đi qua Spring Boot |
-| CDN logs | Routing/key/path hoặc signed token mapping nếu có thể | CDN HIT không nằm trong OSS origin log |
-| Billing | Bucket/Region/tài khoản, rồi phân bổ theo meter nội bộ | Không phải mọi loại phí đều phân bổ chính xác theo tenant |
+| Inventory | Parse trusted tenant ID in key and join registry | Valid only if naming convention stays strict |
+| OSS access log | Parse prefix/key, map role/principal and context | Requests to shared assets don't map 1:1 to tenants |
+| Spring Boot logs | Tenant from authenticated principal, file ID, and trace | Direct signed-URL GETs bypass Spring Boot |
+| CDN logs | Routing/key/path or signed token mapping if feasible | CDN HITs never reach OSS origin logs |
+| Billing | Bucket/Region/account allocated via internal meters | Not every charge splits cleanly per tenant |
 
-**Tránh sai lầm về tenancy:** không suy tenant chỉ từ query string do client cung cấp. Object key do backend tạo theo tenant đáng tin cậy và metadata RDS mới là nguồn xác định ownership. Với log chứa object key, cần hạn chế người xem vì cấu trúc key có thể tiết lộ khách hàng hoặc nghiệp vụ.
+**Avoid tenancy mistakes:** never attribute tenants from untrusted client query strings. Server-generated keys and RDS metadata define ownership. Restrict viewer access on key-bearing logs since keys can leak customer identities or workflows.
 
-### 15.1. Phân tách prod và non-prod
+### 15.1. Separating Prod and Non-Prod
 
-Production log không nên được ghi vào bucket có developer non-prod được quyền đọc mặc định. Có thể tách:
+Production logs must never land in buckets readable by non-prod developers by default. Separate cleanly:
 
 ```text
 prod-docs-bucket     → prod-audit-bucket / access/prod-docs/
@@ -757,196 +757,196 @@ stg-docs-bucket      → nonprod-log-bucket / access/stg-docs/
 dev-sandbox-bucket   → nonprod-log-bucket / access/dev-sandbox/
 ```
 
-Đây là naming convention logic. Cần kiểm tra yêu cầu target bucket, Region và quyền OSS cụ thể. Giữa nhiều account, dùng chính sách cross-account đã được hỗ trợ và kiểm chứng thay vì cấp quyền admin tổng quát.
+This is a logical naming convention—verify target bucket, Region, and exact OSS permissions. Across accounts, use tested cross-account policies rather than broad admin grants.
 
-### 15.2. Tenant-specific retention cho log
+### 15.2. Tenant-Specific Log Retention
 
-Không tự tạo mỗi tenant một bucket log nếu quota/chi phí không cần thiết. Nhưng nếu hợp đồng yêu cầu retention hoặc quyền truy cập audit khác nhau theo tenant, có thể cân nhắc bucket/prefix riêng hoặc data lake partition với chính sách truy cập và lifecycle phù hợp. Phải chứng minh các policy đó thực sự cách ly log ở tầng storage/analytics, không chỉ bằng filter trên dashboard.
+Avoid creating a log bucket per tenant if quotas/costs don't justify it. However, when contracts demand different audit access or retention per tenant, consider dedicated buckets/prefixes or partitioned data lakes with enforced access and lifecycle controls—proving isolation at storage/analytics layers rather than relying on dashboard UI filters.
 
-## 16. Bảo mật, quyền riêng tư và tuân thủ khi lưu log
+## 16. Security, Privacy, and Compliance When Storing Logs
 
-Access log và inventory vừa hữu ích vừa nhạy cảm:
+Access logs and inventories are both valuable and sensitive:
 
-- IP và thời điểm có thể liên quan đến dữ liệu cá nhân theo quy định áp dụng.
-- Object key có thể chứa email, tên file, mã khách hàng, số hợp đồng hoặc tiền tố tenant.
-- Request URI hoặc query có thể chứa dấu vết URL ký và token; không phát tán bản raw qua dashboard công khai.
-- Access logs phản ánh hành vi của user/principal, do đó có thể cần giới hạn quyền theo mục đích sử dụng.
-- Inventory có thể lộ cấu trúc dữ liệu và lượng file của khách.
+- IPs and timestamps can qualify as personal data under regulations.
+- Object keys can reveal emails, filenames, customer codes, contract numbers, or tenant IDs.
+- Request URIs/queries may hold remnants of signed URLs and tokens; never expose raw logs on public dashboards.
+- Access logs reveal user/principal behavior and should be access-controlled strictly by purpose.
+- Inventories reveal data layouts and customer file volumes.
 
-**Biện pháp thiết kế:**
+**Design safeguards:**
 
-1. Tách raw data và dữ liệu đã ẩn danh/tổng hợp.
-2. Áp dụng RAM least privilege, mã hóa TLS/storage và KMS phù hợp.
-3. Giới hạn export, download và chia sẻ dashboard.
-4. Đặt retention policy dựa trên mục đích kiểm toán, thời hạn bắt buộc và quyền riêng tư.
-5. Ghi audit người sửa log bucket policy, xóa object log hoặc đổi inventory job.
-6. Nếu phải phân tích IP, cân nhắc tổng hợp/giới hạn quyền theo chính sách dữ liệu.
-7. Không log signed URL đầy đủ, secrets hoặc dữ liệu file body ở ứng dụng.
-8. Thử chính sách anonymous access và cross-environment access.
-9. Khi phát hiện bucket log công khai, kích hoạt quy trình bảo mật, khóa quyền lộ và kiểm tra truy cập trước khi chỉ xóa bằng chứng.
-10. Bảo đảm các log/replica/backup đúng yêu cầu lưu trú dữ liệu và phạm vi pháp lý.
+1. Separate raw logs from anonymized/aggregated datasets.
+2. Apply RAM least privilege, TLS/at-rest encryption, and KMS as needed.
+3. Restrict exports, downloads, and dashboard sharing.
+4. Set retention aligned with audit needs, legal mandates, and privacy limits.
+5. Audit who edits log bucket policies, deletes log objects, or changes inventory jobs.
+6. If analyzing IPs, aggregate or restrict access per data policy.
+7. Never log complete signed URLs, secrets, or file bodies in app logs.
+8. Test anonymous access and cross-environment isolation.
+9. If a log bucket is discovered exposed, trigger incident response—lock access and audit exposure before deleting evidence.
+10. Keep logs, replicas, and backups within mandated data residency boundaries.
 
-### 16.1. Chống sửa/xóa bằng chứng
+### 16.1. Preventing Tampering/Deletion of Evidence
 
-Nếu hệ thống cần bằng chứng không thể chỉnh sửa trong thời hạn nhất định, đánh giá **versioning, Object Lock/retention controls và audit** theo khả năng dịch vụ; không mặc định chỉ đặt bucket private là đủ. Với chính sách giữ bắt buộc, cần hiểu điều kiện xóa object, noncurrent versions, delete markers và hiệu lực đối với quản trị viên.
+When audit evidence must remain immutable for a fixed period, evaluate **versioning, Object Lock/retention controls, and auditing** per service capabilities—never assume a private ACL alone suffices. Under mandatory retention, verify deletion rules for objects, noncurrent versions, delete markers, and admins.
 
-Một lifecycle rule dọn log sau N ngày có thể xung đột với yêu cầu pháp lý/điều tra. Thay đổi retention phải được review, có audit, có phương án đối phó khi dữ liệu bị phình to ngoài dự tính.
+A lifecycle rule purging logs after N days can violate legal or investigative holds. Review retention edits with auditing and plan for unexpected log growth.
 
-### 16.2. Tránh vô tình ghi log bí mật
+### 16.2. Avoiding Accidental Secret Logging
 
-Một số hệ thống có query string chứa chữ ký, token hoặc tham số xác thực. **Không tự tuyên bố raw OSS access log chứa hay không chứa mọi tham số** khi chưa kiểm tra format thực tế. Cấu hình pipeline sao cho chỉ người có quyền xem raw, còn dashboards/truy vấn thường ngày dùng trường đã xử lý. Nếu cần giữ raw theo quy định, giới hạn quyền thay vì xóa thông tin điều tra một cách tùy tiện.
+Some apps pass signatures, tokens, or auth flags in query strings. **Never claim raw OSS access logs do or do not capture specific query parameters** without inspecting real output first. Configure pipelines so raw logs stay locked down while daily queries use sanitized fields. Where regulations require keeping raw logs intact, tighten access rather than stripping investigative context blindly.
 
-## 17. Chi phí log, inventory và analytics
+## 17. Cost of Logs, Inventory, and Analytics
 
-Bật tính năng quan sát có thể tạo thêm chi phí:
+Enabling observability creates additional charges:
 
-| Thành phần | Tác động phí cần đo |
+| Component | Cost Drivers to Measure |
 | --- | --- |
-| Object log lưu trong OSS | Storage bytes và số PUT/GET/LIST tương ứng nếu áp dụng |
-| Inventory output | Storage và các tác vụ inventory theo mô hình phí dịch vụ |
-| SLS ingest/index | Ingest volume, lưu trữ, index, query và alert |
-| Data lake/warehouse/compute | Số GB quét, thời gian xử lý batch, phân vùng |
-| Cross-region copy | Traffic/replication và phí đích nếu thiết kế |
-| KMS | Operation requests và sử dụng key theo mô hình dịch vụ |
-| CDN logs | Log pipeline riêng nếu phân tích end-user traffic |
+| OSS log objects | Storage bytes and applicable PUT/GET/LIST calls |
+| Inventory output | Storage and inventory job charges per service pricing |
+| SLS ingest/index | Ingest volume, storage, indexing, queries, and alerts |
+| Data lake/warehouse/compute | Scanned GB, batch compute time, partitioning overhead |
+| Cross-region copies | Transfer/replication and destination charges if configured |
+| KMS | Key usage and cryptographic API calls |
+| CDN logs | Separate log pipeline for end-user traffic |
 | Backup/retention | Versioning, object lock, noncurrent versions |
-| Audit/monitoring | Metrics/logs và công cụ theo gói/Region |
+| Auditing/monitoring | Metrics/logs and tooling per plan/Region |
 
-Cần đọc **bảng giá hiện hành** đúng Alibaba Cloud product/Region và gói. Không khẳng định access logging hoặc inventory hoàn toàn miễn phí vì bản thân việc lưu/đọc/chuyển dữ liệu và phân tích cũng có thể bị tính phí.
+Review **current pricing** for your exact Alibaba Cloud product, Region, and plan. Never claim access logging or inventory is totally free—storing, reading, transferring, and querying outputs all incur potential costs.
 
-### 17.1. Ví dụ ước tính logic
+### 17.1. Logical Estimation Example
 
-Giả sử bucket có 20 triệu request/tháng và một bản ghi chuẩn hóa trung bình khoảng 400 byte:
+Suppose a bucket serves 20 million requests/month and normalized records average 400 bytes:
 
 ```text
 20,000,000 requests × 400 bytes ≈ 8,000,000,000 bytes
-≈ 8 GB (thập phân) dữ liệu event, chưa tính overhead/replica/index
+≈ 8 GB (decimal) of event data, excluding overhead/replicas/indexes
 
-Tổng chi phí quan sát:
-  lưu raw log
-+ ingest/index
-+ truy vấn/dashboard/alert
-+ lưu aggregates
-+ traffic phát sinh
-+ KMS/replication nếu có
+Total observability cost:
+  raw log storage
++ ingest/indexing
++ queries/dashboards/alerts
++ aggregate storage
++ transfer traffic
++ KMS/replication if any
 ```
 
-**400 byte/record chỉ là giả định cho bài tập**, không đại diện kích thước OSS raw log. Kích thước thực thay đổi theo schema, compression, traffic, user agent, request path và overhead dịch vụ. Cần đo sample thật trước khi chốt retention và budget.
+**400 bytes/record is purely an exercise assumption**, not real OSS raw log size. Actual size varies with schema, compression, traffic, User-Agents, paths, and service overhead. Measure real samples before locking budgets and retention.
 
-### 17.2. Cách giảm chi phí mà vẫn giữ khả năng điều tra
+### 17.2. Cutting Costs Without Losing Investigative Power
 
-- Lưu raw logs theo retention được phê duyệt; chuẩn hóa và phân vùng dữ liệu theo ngày/bucket.
-- Dùng aggregate theo giờ/ngày cho dashboard phổ biến thay vì scan raw mọi lần.
-- Giới hạn metric/cardinality của tag như request ID hoặc object key trong CloudMonitor.
-- Đánh giá storage class của log cũ theo yêu cầu truy xuất.
-- Bật sampling **chỉ với nguồn phân tích được phép sampling**, không tự bỏ request bắt buộc cho kiểm toán.
-- Theo dõi inventory job trùng/đầu ra lặp và pipeline ingest lại.
-- Có quota/budget/cảnh báo cho SLS, OSS log bucket và data lake.
+- Retain raw logs per approved windows; normalize and partition by date/bucket.
+- Power common dashboards from hourly/daily aggregates instead of scanning raw logs repeatedly.
+- Cap high-cardinality tags like request ID or object key in CloudMonitor metrics.
+- Move aged logs to colder storage classes aligned with retrieval needs.
+- Enable sampling **only on analytics streams permitting it**—never drop audit-mandated records.
+- Watch for duplicate inventory runs or re-ingested pipelines.
+- Set quotas, budgets, and alerts across SLS, OSS log buckets, and data lakes.
 
-**Không xóa log bảo mật quan trọng chỉ để làm giảm bill** khi chưa xem retention và yêu cầu sự cố.
+**Never delete critical security logs just to trim a bill** without checking retention and incident needs.
 
-## 18. Dashboard và cảnh báo vận hành
+## 18. Operational Dashboards and Alerts
 
-Một dashboard hữu dụng nên tách **business performance**, **access errors**, **data footprint** và **pipeline health**.
+Useful dashboards separate **business performance**, **access errors**, **data footprint**, and **pipeline health**.
 
-### 18.1. Dashboard HTTP/OSS request
+### 18.1. HTTP/OSS Request Dashboard
 
-- Request count theo operation và bucket.
-- 2xx/4xx/5xx rate theo thời gian.
-- Tỷ lệ 403/404, top principal/IP bất thường nếu có.
-- Response bytes, average/p95 latency theo field có sẵn.
-- Số request có retry ở SDK/app.
-- Phân biệt direct OSS requests với CDN origin requests nếu nhận diện được.
+- Request count by operation and bucket.
+- 2xx/4xx/5xx rates over time.
+- 403/404 rates and anomalous top principals/IPs where available.
+- Response bytes and average/p95 latencies per available fields.
+- SDK/app retry counts.
+- Direct OSS requests vs. CDN origin fetches where distinguishable.
 
-### 18.2. Dashboard inventory/capacity
+### 18.2. Inventory/Capacity Dashboard
 
-- Số object và tổng bytes theo bucket, prefix, storage class.
-- Tỷ trọng current/noncurrent versions nếu dữ liệu có.
-- Dung lượng file tạm và object quá hạn retention.
-- Top tenant theo bytes, khi mapping có tin cậy.
-- Sai lệch giữa RDS metadata và inventory.
-- Tỷ lệ object được đánh dấu available nhưng HEAD không tìm thấy trong kiểm tra mẫu.
-- Replication backlog/status nếu dịch vụ có cung cấp.
+- Object counts and total bytes by bucket, prefix, and storage class.
+- Current vs. noncurrent version ratio where available.
+- Footprint of temp files and retention-overdue objects.
+- Top tenants by bytes when mappings are reliable.
+- Discrepancies between RDS metadata and inventory.
+- Rate of `AVAILABLE` records failing spot-check `HEAD`s.
+- Replication backlog/status if supported.
 
-### 18.3. Dashboard pipeline health
+### 18.3. Pipeline Health Dashboard
 
-- Thời gian từ request log tới lúc file/pipeline ingest được.
-- Số object log đích mới theo kỳ vọng.
-- Job inventory cuối cùng hoàn tất lúc nào?
-- Số file output/manifest missing hoặc schema parse errors.
-- Row counts, duplicate rate, invalid parse rate.
-- Dữ liệu mất do lifecycle/sai quyền/region/endpoint.
-- Pipeline retry/DLQ và số ngày chưa có snapshot.
+- Delay from request timestamp to pipeline ingestion.
+- Count of newly delivered log objects versus expectations.
+- Timestamp of last completed inventory run.
+- Missing output/manifest files or schema parse errors.
+- Row counts, duplicate rates, and invalid parse rates.
+- Gaps caused by lifecycle, permissions, wrong Region, or bad endpoints.
+- Pipeline retries/DLQs and days since last snapshot.
 
-### 18.4. Alert có ngưỡng và ngữ cảnh
+### 18.4. Thresholded Alerts with Context
 
-| Alert | Tín hiệu | Điều cần kiểm tra trước khi kết luận |
+| Alert | Signal | Check Before Concluding |
 | --- | --- | --- |
-| Tăng 403 bất thường | Rate 403 vượt baseline | App release, IAM policy change, signed URL expiry |
-| Tăng 5xx OSS | Tỷ lệ 5xx hoặc latency vượt ngưỡng | Status dịch vụ, endpoint/network/client retry |
-| Log delivery trễ | Không có log mới vượt SLA của pipeline | Không nhầm kỳ không có traffic với pipeline lỗi |
-| Inventory job thất bại | Không có manifest/snapshot đúng lịch | Cấu hình job, quyền target, quota, region |
-| Dung lượng tăng quá nhanh | Bytes/object count tăng so với trend | New release, versioning, upload leak, multipart |
-| Retention lệch | Nhiều object quá thời hạn theo inventory | Lifecycle policy, exception/hold, parser |
-| Policy bị thay | Audit event cấu hình nhạy cảm | Có approval/change ticket hay không |
-| Chi phí SLS tăng | Ingest/index/retention vượt budget | Log volume, query scans, index/cardinality |
+| 403 spike | 403 rate above baseline | Recent deploy, IAM edit, expired signed URLs |
+| OSS 5xx spike | 5xx rate or latency over threshold | Service health, endpoint/network/client retries |
+| Delayed log delivery | Missing fresh logs past SLA | Don't confuse zero traffic with broken pipeline |
+| Inventory job failed | Missing manifest/snapshot on schedule | Job config, target permissions, quotas, Region |
+| Rapid capacity growth | Bytes/object count outpacing trend | New release, versioning churn, upload leak, multipart |
+| Retention drift | Aged objects past schedule in inventory | Lifecycle rules, holds/exceptions, parser bugs |
+| Policy altered | Sensitive config audit event | Check for approved change ticket |
+| SLS bill spike | Ingest/index/retention over budget | Log volume, heavy queries, high-cardinality indexes |
 
-Không khóa tài khoản hay xóa object chỉ dựa vào một anomaly đơn lẻ. Thiết kế cảnh báo có triage, người chịu trách nhiệm và runbook xác minh.
+Never lock accounts or delete objects automatically from a single alert anomaly. Route alerts through triage, owners, and verification runbooks.
 
-## 19. Runbook điều tra OSS 403 của ứng dụng Spring Boot
+## 19. Runbook: Investigating an OSS 403 in Spring Boot
 
-**Bối cảnh:** người dùng tenant `t-17` báo tải hóa đơn thất bại.
+**Scenario:** a user in tenant `t-17` reports invoice download failures.
 
-### 19.1. Thu thập bằng chứng phía ứng dụng
+### 19.1. Gather Application-Side Evidence
 
-1. Ghi khoảng thời gian theo UTC, file ID, tenant ID, trace ID, mã HTTP trả cho client.
-2. Kiểm tra authorization: principal có được xem file theo RDS và business ACL không?
-3. Xác định bucket, Region, object key và version mà backend đã sử dụng.
-4. Nếu backend gọi OSS, tìm OSS request ID trong response/exception.
-5. Nếu dùng signed URL, xác minh đã cấp URL đúng method/host/key/hạn và việc client có thực gửi GET hay chưa. Không chép URL ký đầy đủ vào ticket.
-6. Xem deploy mới, rotate credential, sửa RAM role, bucket policy hoặc KMS.
+1. Record UTC time window, file ID, tenant ID, trace ID, and HTTP status returned to client.
+2. Check authorization: does RDS/business ACL allow this principal to view the file?
+3. Identify exact bucket, Region, object key, and version used by the backend.
+4. If the backend called OSS directly, grab the OSS request ID from the response/exception.
+5. For signed URLs, confirm method/host/key/TTL and whether the client actually sent the GET—never paste full signed URLs into tickets.
+6. Check recent deploys, credential rotations, or edits to RAM roles, bucket policies, or KMS.
 
-### 19.2. Đối chiếu chứng cứ OSS
+### 19.2. Cross-Check OSS Evidence
 
-1. Truy vấn access log của **bucket nguồn** trong cửa sổ phù hợp, filter operation/status/request ID.
-2. Nếu log chưa đến, xem delivery lag và pipeline health thay vì kết luận không có truy cập.
-3. Kiểm tra lỗi OSS cụ thể theo request ID với kênh hỗ trợ/chẩn đoán được phép.
-4. Xem ActionTrail/audit events để phát hiện thay đổi policy liên quan.
-5. Xác minh quyền RAM/STS/bucket policy/ACL/KMS cho principal thực tế.
-6. Nếu client đi qua CDN, xác định HIT/MISS và origin request logs có đủ không.
-7. Với object không tìm thấy, dùng HEAD/Version listing trong quyền cho phép và đối chiếu RDS metadata/inventory.
+1. Query **source bucket** access logs in that window, filtering by operation/status/request ID.
+2. If logs haven't arrived, check delivery lag and pipeline health before assuming zero requests.
+3. Inspect exact OSS error details via request ID through authorized diagnostic channels.
+4. Check ActionTrail/audit events for policy edits.
+5. Verify RAM/STS/bucket policy/ACL/KMS permissions for the actual principal.
+6. If behind CDN, check HIT/MISS status and origin request logs.
+7. For missing objects, run authorized `HEAD`/version listings and diff against RDS/inventory.
 
-### 19.3. Sửa và kiểm tra lại
+### 19.3. Fix and Re-Verify
 
-- Sửa đúng permission hoặc object mapping, không cấp wildcard `oss:*`.
-- Thử cùng file từ principal hợp lệ và principal không có quyền để kiểm chứng isolation.
-- Kiểm tra HTTP status, audit logs và request ID sau thay đổi.
-- Nếu sai do upload chưa complete, sửa quy trình verification để không mark `AVAILABLE` quá sớm.
-- Cập nhật runbook, dashboard và test để lỗi không tái xuất hiện.
+- Fix the exact permission or object mapping—never grant `oss:*`.
+- Test the same file with both an authorized principal and an unauthorized principal to verify isolation.
+- Re-check HTTP statuses, audit logs, and request IDs afterward.
+- If caused by incomplete uploads, fix verification so records never mark `AVAILABLE` early.
+- Update runbooks, dashboards, and tests to prevent regression.
 
-**Kết luận sự cố phải có bằng chứng:** request xảy ra lúc nào, ở tầng nào, mã lỗi nào, actor/context nào và thay đổi nào giải quyết được; không viết đơn giản “OSS bị lỗi” khi thực tế signed URL hết hạn.
+**Incident closeouts require evidence:** exact timestamp, failing layer, error code, actor/context, and verified fix—never write "OSS broke" when a signed URL simply expired.
 
-## 20. Lab: bật logging, tạo inventory và phân tích bucket thử nghiệm
+## 20. Lab: Enabling Logging, Inventory, and Analyzing a Test Bucket
 
-**Điều kiện lab:** tài khoản Alibaba Cloud được cấp quyền tạo/configure OSS bucket và logging/inventory theo chính sách, Region hỗ trợ, ngân sách/cảnh báo chi phí và các principal giả. Không dùng bucket production, dữ liệu khách hàng thật hoặc credential nhạy cảm.
+**Prerequisites:** authorized Alibaba Cloud account permitting bucket creation and OSS logging/inventory configuration, supported Region, cost budgets/alerts, and mock principals. Never use production buckets, real customer data, or sensitive credentials.
 
-### 20.1. Thiết lập nguồn và đích
+### 20.1. Set Up Source and Target
 
-Tạo hoặc sử dụng bucket riêng cho:
+Provision or use dedicated buckets for:
 
 ```text
 Source bucket (private):      lab-documents-<unique-suffix>
 Access log destination:       lab-observability-<unique-suffix>
 Inventory output prefix:      inventory/source=lab-documents/
 Access log output prefix:     access/source=lab-documents/
-Application tenant IDs:       t-17, t-26 (giả)
+Application tenant IDs:       t-17, t-26 (synthetic)
 ```
 
-Đặt tên thật hợp lệ theo OSS. Nếu muốn dùng chung target cho hai loại output, kiểm tra khả năng tính năng, Region, quyền writer và prefix isolation. Chỉ cấp quyền đọc cho lab operator; không để target bucket public.
+Use globally valid OSS names. If sharing one target bucket for both outputs, check feature support, Region rules, writer rights, and prefix separation. Grant reads strictly to lab operators; keep targets private.
 
-### 20.2. Tạo dữ liệu giả và các request
+### 20.2. Generate Synthetic Objects and Requests
 
-Upload các object mẫu:
+Upload test objects:
 
 ```text
 tenants/t-17/invoices/demo-001.pdf
@@ -955,162 +955,162 @@ tenants/t-26/invoices/demo-002.pdf
 public-assets/logo-v1.svg
 ```
 
-Các file chỉ chứa dữ liệu giả. Tạo chuỗi thao tác:
+Files contain synthetic data only. Execute a sequence:
 
-1. `PutObject` hợp lệ cho tenant t-17 và t-26.
-2. `GetObject` hợp lệ vài lần.
-3. `HeadObject` cho một key có thật.
-4. Thử một key không tồn tại để quan sát lỗi không tìm thấy.
-5. Dùng principal **cố ý thiếu quyền** để thử một request bị từ chối.
-6. Nếu bật versioning, tạo phiên bản mới của một object lab.
-7. Không phá policy hoặc cấp quyền public chỉ để tạo log.
-8. Ghi thời điểm UTC của các request, source bucket, principal demo và result.
+1. Valid `PutObject` for tenants `t-17` and `t-26`.
+2. Several valid `GetObject` calls.
+3. `HeadObject` on an existing key.
+4. Request a nonexistent key to trigger not-found errors.
+5. Use an **intentionally unauthorized principal** to generate a denied request.
+6. If versioning is on, upload a second revision of a lab object.
+7. Never break security policies or open public access just to produce logs.
+8. Record UTC timestamps, source bucket, demo principal, and outcomes.
 
-Nếu gọi request bằng công cụ như `ossutil` hoặc SDK, cần dùng phiên bản/cú pháp hiện hành và credentials có quyền đúng phạm vi. Không đặt access key trực tiếp trong dòng lệnh đưa vào shell history hay file báo cáo.
+When calling via `ossutil` or SDKs, use current syntax and scoped credentials—never embed access keys directly in commands saved in shell history or reports.
 
-### 20.3. Bật và xác minh access logging
+### 20.3. Enable and Verify Access Logging
 
-1. Bật logging từ source bucket vào target/prefix theo giao diện/API chính thức.
-2. Kiểm tra target writer permissions, Region và encryption.
-3. Chạy lại bộ request sau khi bật logging.
-4. Chờ đủ lịch delivery đã kiểm tra trên dịch vụ.
-5. Xác nhận xuất hiện file log trong target bucket.
-6. Xác định định dạng raw thực tế và viết mapping parser sang schema chuẩn hóa.
-7. Đối chiếu một `403` hoặc `404` với request test và request ID nếu trường có.
-8. Ghi số phút/giờ trễ từ request tới log object (không mặc định realtime).
+1. Enable logging from source bucket to target/prefix via official UI/API.
+2. Verify target writer permissions, Region, and encryption.
+3. Re-run the request sequence after enabling logging.
+4. Wait through the documented delivery schedule.
+5. Confirm log files appear in the target bucket.
+6. Inspect the actual raw format and map a parser into the normalized schema.
+7. Match a `403` or `404` test request back to its request ID where recorded.
+8. Measure delivery lag in minutes/hours (never assume real-time).
 
-### 20.4. Bật inventory
+### 20.4. Enable Inventory
 
-1. Tạo inventory configuration cho source bucket, chọn scope/metadata/output phù hợp.
-2. Chọn lịch hỗ trợ bởi dịch vụ và target prefix được bảo vệ.
-3. Đợi job hoàn tất; kiểm tra manifest/output và quyền đọc.
-4. Parse một snapshot thành bảng normalized.
-5. Đếm objects, tổng bytes, nhóm prefix, storage class và versions khi có.
-6. Sau khi upload thêm object, ghi chú vì sao snapshot cũ không bắt buộc chứa object mới.
-7. Nếu cần kiểm tra current state, dùng OSS HEAD/List với quyền phù hợp.
+1. Create an inventory configuration on the source bucket with appropriate scope, metadata, and output settings.
+2. Pick a supported schedule and protected target prefix.
+3. Wait for completion; inspect the manifest/outputs and read rights.
+4. Parse one snapshot into the normalized table.
+5. Sum object counts, total bytes, prefixes, storage classes, and versions where available.
+6. Upload another object afterward and note why the prior snapshot lacks it.
+7. For live state checks, use authorized OSS `HEAD`/List calls.
 
-### 20.5. Tạo báo cáo và alert
+### 20.5. Build Reports and Alerts
 
-- Top 403/404 operations theo source.
-- Request counts và response bytes theo operation.
-- Object count/bytes theo tenant prefix.
-- Đối chiếu một file trong inventory với record RDS giả.
-- Xem growth của file tạm và danh sách cần review.
-- Thiết kế alert cho log delivery lag và inventory snapshot quá hạn.
-- Ghi budget dự kiến của log target, storage, query/ingest và retention.
+- Top 403/404 operations by source.
+- Request counts and response bytes by operation.
+- Object counts/bytes by tenant prefix.
+- Reconcile one inventory item against a mock RDS record.
+- Check growth of temporary files and items needing review.
+- Design alerts for log delivery lag and overdue inventory snapshots.
+- Estimate expected budget for target storage, queries/ingest, and retention.
 
-### 20.6. Ma trận nghiệm thu
+### 20.6. Acceptance Matrix
 
-| Kiểm thử | Kỳ vọng |
+| Check | Expectation |
 | --- | --- |
-| Source/target đúng | Không ghi log sang bucket production khác hoặc bucket public |
-| Access logging bật | Có file log xuất theo lịch được hỗ trợ |
-| GET/PUT/HEAD test | Có bằng chứng hoạt động phù hợp phạm vi logging |
-| Request 403/404 | Điều tra được nguyên nhân bằng request ID/identity/context khi có |
-| Parser | Đọc định dạng raw đúng, không mất row một cách lặng lẽ |
-| Inventory | Có output theo lịch, manifest và schema đã xác nhận |
-| Prefix t-17/t-26 | Thống kê object không nhầm tenant |
-| Versioning | Phân biệt current/all versions trong báo cáo nếu áp dụng |
-| Auth | Principal t-26 không đọc được dữ liệu t-17 |
-| CDN | Hiểu rằng OSS origin log không chứa toàn bộ edge HIT |
-| Log bucket privacy | Anonymous GET bị chặn, RAM role phù hợp |
-| Monitoring | Alert phân biệt không có traffic với pipeline trễ |
-| Chi phí | Có mô hình đo storage/request/analytics |
-| Cleanup | Dọn resource lab theo policy, không xóa bằng chứng cần giữ |
+| Correct source/target | Never logs into production or public buckets |
+| Access logging enabled | Log files arrive per supported schedule |
+| GET/PUT/HEAD tests | Operations recorded within logging scope |
+| 403/404 requests | Root cause traceable via request ID/identity/context where present |
+| Parser | Reads real raw format without silent row drops |
+| Inventory | Scheduled outputs match manifest and verified schema |
+| `t-17`/`t-26` prefixes | Tenant object stats never cross-contaminate |
+| Versioning | Distinguishes current vs. all versions if applicable |
+| Auth | Principal `t-26` cannot read `t-17` data |
+| CDN | Understands OSS origin logs omit edge HITs |
+| Log bucket privacy | Anonymous GET blocked; proper RAM roles |
+| Monitoring | Alerts separate zero traffic from pipeline lag |
+| Cost | Models storage, requests, and analytics spend |
+| Cleanup | Lab resources cleaned per policy without wiping retained evidence |
 
-## 21. Bảng quyết định: dùng nguồn nào cho mục tiêu nào?
+## 21. Decision Matrix: Which Source for Which Goal?
 
-| Mục tiêu | Nguồn nên ưu tiên | Nguồn bổ sung |
+| Goal | Primary Source | Supporting Sources |
 | --- | --- | --- |
-| Debug một request lỗi OSS | SDK response/exception + OSS request ID | Access log, RAM/bucket policy, ActionTrail |
-| Tìm principal truy cập object | Access log nếu field hỗ trợ | App auth log, STS/role events |
-| Điều tra thay đổi bucket public | Audit/control-plane events | Bucket policy snapshot, access log hậu quả |
-| Phát hiện 5xx tăng đột ngột | CloudMonitor/metrics và realtime log nếu có | Batch access log |
-| Tính tổng dung lượng object theo prefix | Inventory | Billing/storage metrics và live listing |
-| Dò file bỏ quên của tenant | Inventory + RDS metadata | HEAD, lifecycle, version listing |
-| Ước tính chi phí theo tenant | Inventory + request/traffic logs + business metadata | Billing thực tế, CDN logs |
-| Đo lượt tải nội dung qua CDN | CDN access logs/analytics | OSS origin log để đo MISS/origin load |
-| Kiểm tra có copy sang DR chưa | Replication monitoring + object verification | Inventory nguồn/đích và metadata RDS |
-| Xác định object bị xóa khi nào | Access/audit logs theo phạm vi + versioned state | RDS business event log, object metadata |
-| Chứng minh log pipeline còn hoạt động | Output freshness, ingest metrics, parser DLQ | Test synthetic requests, inventory schedule |
+| Debug a failed OSS call | SDK response/exception + OSS request ID | Access logs, RAM/bucket policies, ActionTrail |
+| Identify principal accessing an object | Access logs (if field supported) | App auth logs, STS/role events |
+| Investigate public bucket exposure | Audit/control-plane events | Bucket policy snapshots, resulting access logs |
+| Catch sudden 5xx spikes | CloudMonitor/metrics and real-time logs if available | Batch access logs |
+| Sum capacity by prefix | Inventory | Billing/storage metrics and live listings |
+| Find abandoned tenant files | Inventory + RDS metadata | `HEAD`, lifecycle, version listings |
+| Estimate per-tenant costs | Inventory + request/traffic logs + business metadata | Actual billing, CDN logs |
+| Measure CDN asset downloads | CDN access logs/analytics | OSS origin logs to measure MISS/origin load |
+| Verify DR replication coverage | Replication monitoring + object checks | Source/target inventories and RDS metadata |
+| Determine when an object was deleted | Access/audit logs per scope + versioned state | RDS business logs, object metadata |
+| Prove observability pipeline health | Output freshness, ingest metrics, parser DLQs | Synthetic test requests, inventory schedules |
 
-Chọn đúng nguồn giúp tránh hai lỗi vận hành: **dùng inventory thay cho access log** hoặc **dùng tổng request OSS origin làm số lượt tải cuối cùng khi CDN cache phần lớn traffic**.
+Picking the right source prevents two classic mistakes: **using inventory instead of access logs** or **quoting OSS origin requests as total user downloads when CDN caches most traffic**.
 
-## 22. Checklist production cho OSS observability
+## 22. Production Checklist for OSS Observability
 
-- [ ] Phân loại buckets theo environment, tenant group và Region, có owner rõ ràng.
-- [ ] Quyết định cần access logging, inventory và metric nào cho từng nhóm bucket.
-- [ ] Source/target bucket và prefix đã được kiểm chứng quyền, Region và cấu hình hỗ trợ.
-- [ ] Bucket log/inventory private, encryption và Block Public Access được thiết lập phù hợp.
-- [ ] Có RAM least privilege cho writer/consumer, không mở wildcard cho app runtime.
-- [ ] Log retention, inventory retention và legal requirements được phê duyệt.
-- [ ] Có kiểm tra log delivery lag, inventory job health, parser errors và dữ liệu thiếu.
-- [ ] Raw log và normalized analytics có nguồn gốc, schema và version rõ.
-- [ ] Object key/IP/requester trong logs được bảo vệ theo chính sách dữ liệu.
-- [ ] Không ghi signed URL, AccessKey, token, DB password hoặc file body vào app logs.
-- [ ] Correlation giữa trace ID ứng dụng và OSS request ID đã được thiết kế khi khả thi.
-- [ ] Định nghĩa dashboard 4xx/5xx, request count, latency, bytes, storage growth.
-- [ ] Phân biệt traffic trực tiếp, CDN HIT và CDN origin MISS khi báo cáo.
-- [ ] Inventory có timestamp và phạm vi versioning rõ; không dùng snapshot cũ làm live truth.
-- [ ] Có runbook 403, 404, 5xx, data-missing và suspicious requester.
-- [ ] Có policy để điều tra drift của access logging, bucket policy và audit controls.
-- [ ] Có kế hoạch lifecycle/versioning/restore của bucket chứa log và inventory.
-- [ ] Dùng billing/usage report để hiệu chỉnh ước tính chi phí observability.
-- [ ] Kiểm tra một principal không có quyền **không** đọc được log hoặc inventory private.
-- [ ] Đã thử tình huống pipeline lỗi, log đến muộn và dữ liệu stale.
-- [ ] Không coi việc hoàn thành báo cáo là bằng chứng tuân thủ hoặc security audit toàn diện nếu chưa kiểm chứng các lớp liên quan.
+- [ ] Buckets classified by environment, tenant group, and Region with clear owners.
+- [ ] Access logging, inventory, and metric coverage defined per bucket tier.
+- [ ] Source/target buckets and prefixes verified for permissions, Region, and feature support.
+- [ ] Log/inventory buckets private with encryption and Block Public Access configured.
+- [ ] Least-privilege RAM roles for writers/consumers; no wildcards on app runtimes.
+- [ ] Log retention, inventory retention, and legal requirements formally approved.
+- [ ] Monitoring tracks log delivery lag, inventory job health, parser errors, and missing data.
+- [ ] Raw logs and normalized analytics preserve lineage, schema, and version tracking.
+- [ ] Object keys, IPs, and requesters in logs protected per data privacy policy.
+- [ ] Signed URLs, AccessKeys, tokens, DB passwords, and file bodies excluded from app logs.
+- [ ] Correlation between app trace IDs and OSS request IDs implemented where feasible.
+- [ ] Dashboards track 4xx/5xx, request counts, latency, bytes, and storage growth.
+- [ ] Reporting separates direct traffic, CDN HITs, and CDN origin MISSes.
+- [ ] Inventories carry explicit timestamps and version scopes; stale snapshots never treated as live truth.
+- [ ] Runbooks cover 403, 404, 5xx, missing data, and suspicious requesters.
+- [ ] Drift detection covers access logging, bucket policies, and audit controls.
+- [ ] Lifecycle, versioning, and restore plans cover log and inventory buckets too.
+- [ ] Billing/usage reports reconcile against observability cost estimates.
+- [ ] Tests prove unauthorized principals cannot read private logs or inventories.
+- [ ] Failure drills cover broken pipelines, delayed logs, and stale snapshots.
+- [ ] Reporting completion alone is never treated as a full compliance/security audit without verifying all control layers.
 
-## 23. Câu hỏi tự kiểm tra và bài tập thiết kế
+## 23. Self-Check Questions and Design Exercise
 
-1. Access log và OSS Inventory khác nhau ở những khía cạnh nào?
-2. Vì sao file tồn tại trong inventory nhưng không có GET trong access log chưa chắc là file không được sử dụng?
-3. Vì sao Access log OSS không đếm được tất cả CDN cache HIT?
-4. OSS request ID và Spring Boot trace ID khác nhau ra sao, và cách nối chúng?
-5. Cấu hình logging target bucket phải đáp ứng những yêu cầu bảo mật gì?
-6. Vì sao không nên để application runtime role đọc toàn bộ raw access logs?
-7. Inventory có thể dùng để tìm object quá hạn theo prefix nào? Khi nào phải HEAD/List lại trước khi xóa?
-8. Một object có nhiều version cần được phân tích dung lượng như thế nào?
-9. Số 403 tăng có đủ chứng minh bị tấn công không? Những kiểm tra thêm cần thiết là gì?
-10. ActionTrail giúp điều tra thay đổi bucket policy nhưng không thay thế được log request nào?
-11. Khi dùng signed URL, vì sao event “URL đã được cấp” không chứng minh file đã được tải?
-12. Nếu không thấy access logs trong vài giờ, làm sao phân biệt traffic thấp với delivery pipeline lỗi?
-13. Có những rủi ro riêng tư nào khi object key chứa email hoặc mã hồ sơ cá nhân?
-14. Vì sao tính chi phí observability chỉ bằng GB raw log là chưa đủ?
-15. RDS metadata và OSS inventory có thể khác nhau sau upload/migration vì lý do gì?
-16. Cách đối chiếu inventory hai Region để xác minh replication cần lưu ý độ trễ gì?
-17. Với 2.000 tenant trong shared bucket, làm sao tránh báo cáo cost allocation dựa vào tenant ID do client tự gửi?
-18. Khi nào nên dùng CloudMonitor metric thay vì chờ batch log?
-19. Những phương án bảo vệ tính toàn vẹn của bằng chứng audit là gì?
-20. Làm thế nào kiểm thử access logging và inventory trên lab mà không để lộ dữ liệu thật?
+1. How do access logs and OSS Inventory differ?
+2. Why doesn't "file exists in inventory with zero GETs in access logs" prove the file goes unused?
+3. Why do OSS access logs miss CDN cache HITs?
+4. How do OSS request IDs and Spring Boot trace IDs differ, and how do you correlate them?
+5. What security controls must a logging target bucket enforce?
+6. Why shouldn't application runtime roles read raw access logs?
+7. On which prefixes can inventory help find expired files, and when must you re-run `HEAD`/List before deleting?
+8. How should multi-version object capacity be reported in inventory analyses?
+9. Does a spike in 403s prove an attack? What else must you check?
+10. ActionTrail traces bucket policy changes, yet which request logs can it not replace?
+11. With signed URLs, why doesn't "URL issued" prove a file was downloaded?
+12. When zero access logs arrive for hours, how do you distinguish low traffic from a broken delivery pipeline?
+13. What privacy risks arise when object keys embed emails or personal record IDs?
+14. Why is raw log GB insufficient for budgeting observability costs?
+15. Why can RDS metadata and OSS inventory diverge after uploads or migrations?
+16. What lag caveats apply when comparing inventories across two Regions to verify replication?
+17. With 2,000 tenants in a shared bucket, how do you avoid cost allocations relying on client-sent tenant IDs?
+18. When should you use CloudMonitor metrics instead of waiting for batch logs?
+19. How do you protect the integrity of audit evidence?
+20. How do you test access logging and inventory in a lab without exposing real customer data?
 
-**Bài tập tổng hợp:** Một nền tảng quản lý hóa đơn dùng Spring Boot trên ECS/ALB; RDS giữ `file_id → object_key`; hóa đơn lưu OSS private và ảnh công khai đi qua CDN. Ứng dụng có `dev`, `staging`, `prod`, với nhiều tenant theo prefix. Hãy thiết kế:
+**Capstone Exercise:** An invoice management platform runs Spring Boot on ECS/ALB; RDS maps `file_id → object_key`; invoices reside in private OSS while public images go through CDN. The system spans `dev`, `staging`, `prod`, with prefix-isolated tenants. Design:
 
-1. Source bucket và log/inventory destination bucket theo môi trường/Region.
-2. Quyền RAM/STS và cách bảo vệ raw logs, inventory.
-3. Phương án correlation giữa application trace, OSS request ID và CDN events.
-4. Schema chuẩn hóa và các truy vấn dashboard 403/404, top objects, storage growth.
-5. Cách đối chiếu RDS metadata với OSS inventory theo snapshot date.
-6. Kiểm tra versioning, lifecycle và object quá hạn trước khi dọn.
-7. Cảnh báo delivery lag, parser failure và log budget vượt ngưỡng.
-8. Runbook xử lý trường hợp hóa đơn hiện trong RDS nhưng tải OSS 404.
-9. Giới hạn dữ liệu để không lộ IP/tenant/file name trong dashboard chung.
-10. Biện pháp kiểm chứng hệ thống quan sát **không ghi nhận sai sự thật** về CDN traffic hoặc freshness.
+1. Source buckets and log/inventory target buckets by environment/Region.
+2. RAM/STS permissions and protection for raw logs and inventories.
+3. Correlation across application traces, OSS request IDs, and CDN events.
+4. Normalized schema and dashboard queries for 403/404s, hot objects, and storage growth.
+5. Snapshot-dated reconciliation between RDS metadata and OSS inventory.
+6. Pre-cleanup verification across versioning, lifecycle, and overdue objects.
+7. Alerts for delivery lag, parser failures, and log budget overruns.
+8. Runbook for invoices marked present in RDS yet returning OSS 404.
+9. Data-redaction controls keeping IPs, tenants, and filenames out of shared dashboards.
+10. Validation ensuring observability **never misreports** CDN traffic or data freshness.
 
-**Tiêu chí đạt:** người học phân biệt được request evidence, object snapshot, metric và audit event; triển khai log/inventory với quyền tối thiểu; phân tích đúng nguồn và giới hạn dữ liệu; và tạo được dashboard/runbook có chi phí hợp lý, không làm lộ thông tin khách hàng.
+**Pass criteria:** learners distinguish request evidence, object snapshots, metrics, and audit events; implement logs/inventory with least privilege; interpret sources and caveats accurately; and deliver cost-conscious dashboards/runbooks without leaking customer data.
 
-## 24. Tài liệu chính thức cần đối chiếu khi triển khai thật
+## 24. Official Documentation to Consult in Production
 
-Ưu tiên tài liệu tương ứng **Alibaba Cloud OSS product, Region và phiên bản API/Console**:
+Prioritize documentation matching your exact **Alibaba Cloud OSS product, Region, and API/Console version**:
 
-- **OSS Server Access Logging:** phạm vi request, format/fields, destination bucket, target permissions, log file prefix/delivery latency, mở/tắt logging.
-- **OSS Inventory:** create inventory configuration, schedule, output manifest, supported fields/formats, versioning scope, destination requirements, inventory job status.
-- **OSS Monitoring / CloudMonitor:** request rate, latency, 4xx/5xx, storage/object metrics, granularity, data delay và alert rules.
-- **Alibaba Cloud Simple Log Service:** ingestion/index, dashboards, query dialect, retention, alerting và chi phí.
-- **Alibaba Cloud ActionTrail:** events theo OSS control-plane/data-plane được hỗ trợ, filtering, retention và audit configuration.
-- **OSS RAM Policies / STS / Bucket Policy / Block Public Access:** cách bảo vệ log bucket và inventory output, quyền list/read/write theo prefix.
-- **OSS Versioning / Lifecycle / Object Lock:** phân biệt noncurrent versions/delete markers, retention và xóa dữ liệu phù hợp.
-- **OSS Replication / OSS Inventory / Billing:** dữ liệu lưu tại Region, replication lag, storage class, request usage và cost attribution.
-- **Alibaba Cloud CDN:** access logs và cách phân biệt edge HIT với request tới OSS origin.
-- **Spring Boot / OSS Java SDK:** request IDs, HTTP exceptions, retries, streaming, privacy-safe logging và correlation IDs.
+- **OSS Server Access Logging:** request scope, formats/fields, destination buckets, target permissions, log prefixes/delivery latency, enabling/disabling logging.
+- **OSS Inventory:** creating configurations, schedules, output manifests, supported fields/formats, versioning scopes, target requirements, job status.
+- **OSS Monitoring / CloudMonitor:** request rates, latency, 4xx/5xx, storage/object metrics, granularity, data delays, and alert rules.
+- **Alibaba Cloud Simple Log Service:** ingestion/indexing, dashboards, query dialects, retention, alerting, and pricing.
+- **Alibaba Cloud ActionTrail:** supported OSS control-plane/data-plane events, filtering, retention, and audit setup.
+- **OSS RAM Policies / STS / Bucket Policy / Block Public Access:** securing log buckets and inventory outputs, scoped list/read/write permissions.
+- **OSS Versioning / Lifecycle / Object Lock:** noncurrent versions vs. delete markers, retention, and compliant deletions.
+- **OSS Replication / OSS Inventory / Billing:** regional residency, replication lag, storage classes, request metering, and cost allocation.
+- **Alibaba Cloud CDN:** access logs and distinguishing edge HITs from OSS origin fetches.
+- **Spring Boot / OSS Java SDK:** request IDs, HTTP exceptions, retries, streaming, privacy-safe logging, and correlation IDs.
 
-**Nguyên tắc cuối cùng:** **Access log cho biết các request đã được quan sát; inventory cho biết trạng thái object trong một kỳ kiểm kê; metrics cho biết xu hướng; audit events cho biết thay đổi; application logs cho biết ngữ cảnh nghiệp vụ.** Chỉ khi kết hợp đúng các lớp và hiểu độ trễ/phạm vi của từng nguồn, bạn mới có thể vận hành bucket OSS an toàn, đo được chi phí và điều tra sự cố một cách đáng tin cậy.
+**Final principle:** **Access logs record observed requests; inventory captures object state per snapshot; metrics show trends; audit events track configuration changes; application logs provide business context.** Only by combining layers properly—while respecting each source's lag and scope—can you operate OSS buckets securely, measure costs accurately, and investigate incidents reliably.

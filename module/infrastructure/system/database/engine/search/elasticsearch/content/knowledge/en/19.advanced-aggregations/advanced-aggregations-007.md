@@ -1,58 +1,58 @@
-# Sampler và kiểm soát chi phí phân tích trên dữ liệu lớn
+# Sampler and Controlling Analytics Cost on Large Datasets
 
-Khi một truy vấn khớp hàng triệu document, các aggregation như `terms`, `significant_terms`, histogram hoặc nhiều tầng sub-aggregation có thể phải xử lý một tập dữ liệu rất lớn. Một số bài toán phân tích không cần quét toàn bộ tập kết quả để tìm tín hiệu ban đầu; ví dụ, muốn khám phá những từ khóa nổi bật trong các document phù hợp nhất với truy vấn. **Sampler aggregation** giới hạn phạm vi của các sub-aggregation vào một mẫu gồm những document có điểm relevance cao trên từng shard, nhờ đó giảm lượng dữ liệu phải phân tích.
+When a query matches millions of documents, aggregations like `terms`, `significant_terms`, histograms, or multi-level sub-aggregations may have to process a huge dataset. Some analytical tasks do not need to scan the entire result set to find an initial signal—for instance, discovering notable keywords among the documents most relevant to a query. The **Sampler aggregation** restricts the scope of sub-aggregations to a sample of top-scoring documents per shard, thereby reducing the volume of data analyzed.
 
-Bài học thuộc chương **Aggregation nâng cao** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung giải thích cách dùng `sampler` và `diversified_sampler`, cách điều khiển `shard_size`, cách đọc `doc_count` trong sample, ảnh hưởng của relevance score và shard distribution, cũng như các giới hạn khi dùng mẫu để phân tích dữ liệu lớn. Bài thực hành dùng catalog và nội dung bài viết để so sánh aggregation toàn bộ với aggregation trên mẫu, sau đó áp dụng vào Java API Client và Spring Data Elasticsearch.
+This lesson belongs to the **Advanced Aggregations** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. It explains how to use `sampler` and `diversified_sampler`, how to control `shard_size`, how to read `doc_count` inside a sample, the effects of relevance scoring and shard distribution, and the limitations of sampling when analyzing large datasets. The practice lab uses a catalog and articles dataset to compare full aggregations with sampled aggregations, followed by Java API Client and Spring Data Elasticsearch integration.
 
-Điểm cần nhớ ngay từ đầu: **sampler là mẫu ưu tiên document có score cao, không phải mẫu ngẫu nhiên đại diện cho toàn bộ index**. Nó phù hợp để tập trung phân tích vào nhóm kết quả liên quan nhất; không phù hợp để suy ra tổng số, tỷ lệ hoặc trung bình chính xác của toàn bộ dữ liệu.
+Keep this core point in mind from the start: **sampler takes a top-scoring sample, not a random sample representative of the whole index**. It is designed to focus analysis on the most relevant results; it is not suitable for deriving exact totals, proportions, or averages across the entire dataset.
 
-## 1. Vì sao aggregation trên dữ liệu lớn tốn tài nguyên?
+## 1. Why are aggregations on large datasets resource-intensive?
 
-Aggregation thường chạy trên tập document đã thỏa query. Chi phí tăng theo số document được thu thập, số field cần đọc, số bucket tạo ra và số sub-aggregation phải tính.
+Aggregations typically run over all documents matching the query. Cost scales with the number of documents collected, fields read, buckets created, and sub-aggregations computed.
 
-Ví dụ một dashboard tìm kiếm:
+Example search dashboard:
 
-- Người dùng tìm `elasticsearch`.
-- Query khớp 8 triệu bài viết.
-- Aggregation nhóm theo `tags`, `author`, `category`.
-- Mỗi bucket lại có `avg`, `percentiles` và một `terms` sub-aggregation.
+- A user searches for `elasticsearch`.
+- The query matches 8 million articles.
+- Aggregations group by `tags`, `author`, and `category`.
+- Each bucket also computes `avg`, `percentiles`, and a `terms` sub-aggregation.
 
-Ngay cả khi response chỉ trả 20 bucket, Elasticsearch vẫn có thể phải thu thập và xử lý rất nhiều document để tìm các bucket đó.
+Even if the response only returns 20 buckets, Elasticsearch still has to collect and process a vast number of documents to build those buckets.
 
-| Yếu tố | Vì sao làm tăng chi phí |
-| --- | --- |
-| Tập document lớn | Nhiều document cần được xét trong quá trình aggregation |
-| Field cardinality cao | Có nhiều giá trị khác nhau, dễ tạo nhiều bucket |
-| Nhiều tầng sub-aggregation | Mỗi bucket có thêm công việc tính toán |
-| Script aggregation | Chạy logic bổ sung trên từng document được thu thập |
-| Percentile và metric phức tạp | Cần giữ hoặc tổng hợp trạng thái tính toán |
-| Nhiều shard | Mỗi shard thu thập candidate riêng, coordinating node phải reduce |
-| `size`/`shard_size` lớn | Tăng bucket, candidate, bộ nhớ và dữ liệu truyền giữa shard |
+| Factor | Why it increases cost |
+|---|---|
+| Large document set | Many documents must be examined during aggregation |
+| High field cardinality | Many distinct values easily create many buckets |
+| Deep sub-aggregation nesting | Each bucket incurs additional computation |
+| Scripted aggregations | Extra logic runs per collected document |
+| Percentiles and complex metrics | Require maintaining or merging computation state |
+| Many shards | Each shard collects candidates independently; coordinator must reduce |
+| Large `size`/`shard_size` | Increases buckets, candidates, memory, and inter-shard transfer |
 
-Không phải aggregation nào cũng có cùng độ phức tạp. Một `value_count` trên field có doc values thường nhẹ hơn một cây `terms` nhiều tầng với script. Hãy xác định phần tốn chi phí bằng Profile API, slow log và benchmark trên dữ liệu gần production.
+Not all aggregations have the same complexity. A `value_count` on a field with doc values is usually much lighter than a multi-level `terms` tree with scripts. Identify expensive components using the Profile API, slow logs, and benchmarks on production-like data.
 
-### 1.1. Sampler giới hạn phạm vi của sub-aggregation
+### 1.1. Sampler limits the scope of sub-aggregations
 
-Sampler là một **filtering bucket aggregation**. Nó chọn một số document có score cao từ mỗi shard rồi chỉ chạy các sub-aggregation trên những document được chọn.
+Sampler is a **filtering bucket aggregation**. It picks a number of high-scoring documents from each shard and runs sub-aggregations only over those selected documents.
 
 ~~~mermaid
 flowchart TD
-    A["Top-level query"] --> B["Các shard nhận query"]
-    B --> C["Tính relevance score"]
-    C --> D["Mỗi shard chọn tối đa shard_size document"]
+    A["Top-level query"] --> B["Shards receive query"]
+    B --> C["Compute relevance score"]
+    C --> D["Each shard picks up to shard_size documents"]
     D --> E["Sampler bucket"]
-    E --> F["Sub-aggregation"]
+    E --> F["Sub-aggregations"]
     F --> G["Buckets / metrics / significant terms"]
-    G --> H["Coordinating node reduce"]
+    G --> H["Coordinating node reduces"]
 ~~~
 
-Ví dụ: thay vì phân tích tất cả 8 triệu bài viết khớp, cấu hình `shard_size: 200` trên 8 shard sẽ giới hạn mẫu ở mức tối đa xấp xỉ 1.600 document trước khi chạy sub-aggregation. Con số thực tế có thể thấp hơn nếu shard không có đủ document phù hợp.
+For example, instead of analyzing all 8 million matching articles, configuring `shard_size: 200` across 8 shards bounds the sample to roughly 1,600 documents before sub-aggregations run. The actual count may be lower if some shards do not have enough matching documents.
 
-Đây là giới hạn theo từng shard, **không phải một giới hạn toàn cluster**. Với N shard và `shard_size = S`, số document mẫu tối đa xấp xỉ N × S.
+This is a per-shard limit, **not a cluster-wide limit**. With N shards and `shard_size = S`, the maximum sample size is approximately N × S.
 
-## 2. Sampler aggregation hoạt động như thế nào?
+## 2. How does the sampler aggregation work?
 
-Cấu trúc cơ bản:
+Basic structure:
 
 ~~~json
 {
@@ -74,20 +74,20 @@ Cấu trúc cơ bản:
 }
 ~~~
 
-Các thành phần:
+Components:
 
-- `sample`: tên aggregation do ứng dụng đặt.
-- `sampler`: khai báo loại aggregation lấy mẫu.
-- `shard_size`: số document có score cao nhất được thu thập trên mỗi shard.
-- `aggs`: những aggregation con chạy trên sample.
+- `sample`: application-chosen aggregation name.
+- `sampler`: declares the sampling aggregation type.
+- `shard_size`: number of top-scoring documents collected per shard.
+- `aggs`: child aggregations executed over the sample.
 
-Nếu không khai báo `shard_size`, giá trị mặc định hiện hành là 100. Hãy kiểm tra tài liệu theo phiên bản Elasticsearch đang dùng trước khi phụ thuộc vào giá trị mặc định.
+If `shard_size` is omitted, the current default is 100. Check the documentation for your Elasticsearch version before relying on defaults.
 
-### 2.1. Sampler dựa trên relevance score
+### 2.1. Sampler relies on relevance scores
 
-Sampler chọn document theo score được tạo từ top-level query. Vì vậy, query nên thể hiện đúng mức độ liên quan mà bạn muốn tập trung phân tích.
+Sampler selects documents using the scores produced by the top-level query. Therefore, the query should express the relevance criteria you want the analysis to focus on.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /articles/_search?size=0
@@ -117,32 +117,32 @@ Content-Type: application/json
 }
 ~~~
 
-Query `match` tạo score dựa trên mức độ phù hợp của nội dung với cụm từ tìm kiếm. Sampler ưu tiên những bài viết có score cao, sau đó aggregation `tags` phân tích các tag trong nhóm bài viết đó.
+The `match` query produces scores based on how well content matches the search terms. Sampler prioritizes high-scoring articles, and then the `tags` aggregation analyzes tags within that group of articles.
 
-Nếu top-level query chỉ dùng filter context hoặc tất cả document có score giống nhau, score không phân biệt được mức độ liên quan. Khi đó sampler vẫn giới hạn số document, nhưng mẫu không mang ý nghĩa “những kết quả liên quan nhất” như mong đợi.
+If the top-level query only uses filter context or gives all documents the same score, scores do not distinguish relevance. Sampler still caps the document count, but the sample no longer represents "the most relevant results" as expected.
 
-**Thiết kế query trước, chọn sampler sau.** Sampler không tự biết document nào quan trọng về nghiệp vụ; nó chỉ sử dụng score do query tạo ra.
+**Design the query first, choose the sampler second.** Sampler does not inherently know which documents matter to the business; it only uses the scores produced by the query.
 
-### 2.2. Sampler là mẫu top-score, không phải mẫu random
+### 2.2. Sampler is a top-score sample, not a random sample
 
-Đặc tính này quyết định cách diễn giải kết quả:
+This property governs how results must be interpreted:
 
-| Đặc điểm | Sampler |
-| --- | --- |
-| Cách chọn | Document có score cao trên từng shard |
-| Mục tiêu | Tập trung phân tích nhóm kết quả liên quan nhất |
-| Có đại diện cho toàn index không? | Không được bảo đảm |
-| Có thể dùng để ước lượng tổng số document không? | Không |
-| Có thể dùng để khám phá từ khóa liên quan? | Có, nếu query score phản ánh đúng relevance |
-| Có thể dùng để tính tỷ lệ chính xác toàn bộ? | Không |
+| Property | Sampler |
+|---|---|
+| Selection method | Highest-scoring documents per shard |
+| Goal | Focus analysis on the most relevant results |
+| Representative of entire index? | Not guaranteed |
+| Can estimate total document count? | No |
+| Good for discovering related keywords? | Yes, if query score reflects relevance |
+| Can compute exact overall proportions? | No |
 
-Một từ khóa phổ biến trong toàn index nhưng xuất hiện chủ yếu ở các document có score thấp có thể ít xuất hiện trong sample. Ngược lại, một từ khóa hiếm trong toàn index nhưng tập trung ở những document có score cao có thể nổi bật trong sample.
+A keyword that is common across the entire index but appears mostly in low-scoring documents may barely show up in the sample. Conversely, a rare keyword across the index that concentrates in high-scoring documents may stand out strongly in the sample.
 
-Đó là chủ đích của sampler: thu hẹp phân tích vào phần kết quả có chất lượng relevance cao, không tái tạo phân bố của toàn bộ index.
+That is the deliberate design of sampler: narrow analysis to high-relevance results rather than reproducing the distribution of the whole index.
 
-## 3. Đọc kết quả sampler và doc_count
+## 3. Reading sampler results and doc_count
 
-Response aggregation có thể có dạng:
+An aggregation response may look like:
 
 ~~~json
 {
@@ -168,19 +168,19 @@ Response aggregation có thể có dạng:
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `sample.doc_count`: số document đã được đưa vào sample.
-- `tags.doc_count`: tổng document trong phạm vi aggregation `tags`, theo sample.
-- `buckets[*].doc_count`: số document mẫu chứa giá trị của bucket tương ứng.
+- `sample.doc_count`: number of documents included in the sample.
+- `tags.doc_count`: total documents in the `tags` aggregation scope, within the sample.
+- `buckets[*].doc_count`: number of sampled documents containing the corresponding bucket value.
 
-Nếu `sample.doc_count = 200`, điều đó không có nghĩa toàn index chỉ có 200 document phù hợp. Nó có nghĩa sub-aggregation chỉ được chạy trên 200 document mẫu.
+If `sample.doc_count = 200`, that does not mean the entire index only has 200 matching documents. It means the sub-aggregations ran over 200 sampled documents.
 
-Không nhân `doc_count` với một hệ số để suy ra số lượng toàn index. Sampler không lấy mẫu ngẫu nhiên với xác suất cố định; document được chọn theo relevance score.
+Do not multiply `doc_count` by a scaling factor to infer index-wide counts. Sampler does not sample randomly with fixed probability; documents are picked by relevance score.
 
-### 3.1. Sub-aggregation chỉ thấy sample
+### 3.1. Sub-aggregations only see the sample
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -207,23 +207,23 @@ Ví dụ:
 }
 ~~~
 
-`average_price.value` là giá trung bình trên các document mẫu có field `price`, không phải giá trung bình của toàn bộ document khớp. Bucket `categories` cũng chỉ phản ánh sample.
+`average_price.value` is the average price over the sampled documents that have a `price` field, not the average across all matching documents. The `categories` buckets likewise reflect only the sample.
 
-Ngay cả metric tưởng như đơn giản như `sum`, `avg`, `min`, `max`, `value_count` hoặc `cardinality` cũng không tự động trở thành thống kê toàn bộ khi đặt dưới sampler.
+Even seemingly straightforward metrics such as `sum`, `avg`, `min`, `max`, `value_count`, or `cardinality` do not automatically produce global statistics when nested under `sampler`.
 
-### 3.2. Phân biệt số document mẫu và số bucket
+### 3.2. Distinguishing sampled document count from bucket counts
 
-Một document có thể chứa nhiều giá trị của field dạng array. Vì vậy, tổng `doc_count` của các bucket terms có thể lớn hơn `sample.doc_count` nếu một document xuất hiện trong nhiều bucket.
+A document can contain multiple values in an array field. Therefore, the sum of `doc_count` across `terms` buckets can exceed `sample.doc_count` if a single document appears in multiple buckets.
 
-Ví dụ:
+Example:
 
-| Document mẫu | Tags |
+| Sampled document | Tags |
 | --- | --- |
 | D1 | elasticsearch, search |
 | D2 | elasticsearch, java |
 | D3 | java, spring |
 
-`sample.doc_count = 3`, nhưng bucket count có thể là:
+`sample.doc_count = 3`, while the bucket counts are:
 
 | Tag | doc_count |
 | --- | ---: |
@@ -232,32 +232,32 @@ Ví dụ:
 | java | 2 |
 | spring | 1 |
 
-Tổng bucket count là 6 vì một document có thể đóng góp vào nhiều bucket.
+The total bucket count is 6 because a single document can contribute to multiple buckets.
 
-## 4. Điều chỉnh shard_size để cân bằng chi phí và chất lượng sample
+## 4. Tuning shard_size to balance cost and sample quality
 
-`shard_size` là tham số chính để kiểm soát lượng document mà sampler thu thập ở mỗi shard.
+`shard_size` is the main parameter controlling how many documents the sampler collects on each shard.
 
-| shard_size | Tác động thường gặp |
+| shard_size | Typical impact |
 | ---: | --- |
-| Nhỏ | Ít document được phân tích, chi phí thấp, dễ bỏ sót chủ đề ít phổ biến |
-| Trung bình | Cân bằng giữa độ tập trung và độ đa dạng trong nhóm kết quả liên quan |
-| Lớn | Nhiều document hơn, aggregation tốn tài nguyên hơn và sample có thể bao phủ nhiều tín hiệu hơn |
+| Small | Fewer documents analyzed, lower cost, higher risk of missing less common topics |
+| Medium | Balances focus and diversity among relevant results |
+| Large | More documents, heavier aggregation cost, sample captures broader signals |
 
-Không có một giá trị tối ưu cho mọi index. Cần thử nhiều mức trên query và dữ liệu thực tế.
+There is no single optimal value for all indices. Test several levels on real queries and data.
 
-### 4.1. shard_size không phải size của response
+### 4.1. shard_size is not the response size
 
-Hai tham số có phạm vi khác nhau:
+These parameters operate at different scopes:
 
-| Tham số | Phạm vi |
-| --- | --- |
-| Search `size` | Số hit trả về trong `hits.hits` |
-| Sampler `shard_size` | Số document sample mỗi shard dùng cho sub-aggregation |
-| `terms.size` | Số bucket terms tối đa được trả về |
-| `terms.shard_size` | Số candidate bucket mỗi shard gửi lên coordinating node |
+| Parameter | Scope |
+|---|---|
+| Search `size` | Number of hits returned in `hits.hits` |
+| Sampler `shard_size` | Number of sample documents per shard passed to sub-aggregations |
+| `terms.size` | Maximum number of `terms` buckets returned |
+| `terms.shard_size` | Number of candidate buckets each shard sends to the coordinator |
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -281,58 +281,58 @@ Ví dụ:
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `size: 0` không trả hit cho client.
-- `sampler.shard_size: 300` giới hạn document sample ở mỗi shard.
-- `top_tags.size: 10` trả tối đa 10 bucket cuối cùng.
-- `top_tags.shard_size: 30` điều khiển số candidate terms mỗi shard gửi để reduce.
+- `size: 0` returns no hits to the client.
+- `sampler.shard_size: 300` caps sampled documents per shard.
+- `top_tags.size: 10` returns at most 10 final buckets.
+- `top_tags.shard_size: 30` controls how many candidate terms each shard sends for reduction.
 
-Hai loại `shard_size` này không thay thế nhau: một loại giới hạn document mẫu, loại kia giới hạn candidate bucket.
+These two `shard_size` settings do not replace one another: one bounds sampled documents, the other bounds candidate buckets.
 
-### 4.2. Ước lượng sample size toàn cluster
+### 4.2. Estimating cluster-wide sample size
 
-Giả sử:
+Suppose:
 
-- Index có 6 primary shard được search.
+- The index has 6 primary shards searched.
 - `sampler.shard_size = 250`.
-- Mỗi shard có ít nhất 250 document phù hợp.
+- Each shard has at least 250 matching documents.
 
-Sample tối đa xấp xỉ:
+Maximum sample size is approximately:
 
 \[
 6 \times 250 = 1.500 \text{ documents}
 \]
 
-Nếu chỉ 4 shard có đủ 250 document, còn hai shard có ít hơn, tổng sample sẽ nhỏ hơn 1.500. Sampler hoạt động theo shard, vì vậy số lượng sample không nhất thiết bằng một con số cố định toàn cluster.
+If only 4 shards have 250 matching documents and two shards have fewer, the total sample will be below 1,500. Because sampler runs per shard, the sample size is not necessarily a fixed cluster-wide number.
 
-Khi thay đổi số shard, routing hoặc phân bố document, thành phần sample cũng có thể thay đổi dù `shard_size` giữ nguyên.
+When shard count, routing, or document distribution changes, sample composition can also change even with `shard_size` held constant.
 
-### 4.3. Cách benchmark shard_size
+### 4.3. How to benchmark shard_size
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Chọn một tập query đại diện cho traffic thật.
-2. Chạy aggregation không sampler trên tập dữ liệu nhỏ hoặc môi trường benchmark để có baseline.
-3. Chạy sampler với các mức `shard_size` như 50, 100, 250, 500.
-4. Ghi lại `took`, CPU, heap, số bucket và kết quả khám phá.
-5. Đánh giá xem mức nào đủ tốt cho use case.
-6. Chọn giới hạn mặc định theo endpoint và cho phép điều chỉnh nội bộ có kiểm soát.
+1. Select a query suite representative of real traffic.
+2. Run the aggregation without sampler on a smaller dataset or benchmark environment for a baseline.
+3. Run sampler at `shard_size` levels such as 50, 100, 250, and 500.
+4. Record `took`, CPU, heap, bucket counts, and discovery quality.
+5. Assess which level is sufficient for the use case.
+6. Set a default cap per endpoint and allow controlled internal tuning.
 
-Không chỉ so sánh thời gian. Một sample chạy nhanh nhưng không còn phát hiện được tín hiệu mà sản phẩm cần thì không có ích.
+Do not compare runtime alone. A fast sample that stops detecting the signals the product relies on is not useful.
 
-## 5. Diversified sampler: tránh một giá trị chiếm hết sample
+## 5. Diversified sampler: preventing one value from dominating the sample
 
-Sampler thông thường chọn các document có score cao. Nếu một tác giả, khách hàng hoặc sản phẩm tạo ra rất nhiều document có score cao, sample có thể bị tập trung vào một vài thực thể đó.
+Regular sampler picks high-scoring documents. If one author, customer, or product generates many high-scoring documents, the sample can become dominated by those few entities.
 
-`diversified_sampler` bổ sung cơ chế giới hạn số document được chọn cho mỗi giá trị của một field hoặc script. Mục tiêu là tăng độ đa dạng của sample.
+`diversified_sampler` adds a limit on how many documents are selected per value of a field or script. The goal is to increase sample diversity.
 
-Ví dụ:
+Example:
 
-- Một truy vấn tìm `elasticsearch`.
-- Một tác giả có 500 bài viết liên quan và chiếm hầu hết document top-score.
-- Nếu chỉ dùng sampler, các bài của tác giả đó có thể chiếm phần lớn sample.
-- Nếu dùng diversified sampler theo `author_id`, mỗi tác giả chỉ đóng góp tối đa một số document được cấu hình.
+- A query searches for `elasticsearch`.
+- One author has 500 relevant articles that occupy most top-scoring positions.
+- With plain `sampler`, that author's articles can dominate the sample.
+- With `diversified_sampler` on `author_id`, each author contributes at most a configured number of documents.
 
 ~~~json
 {
@@ -356,57 +356,57 @@ Ví dụ:
 }
 ~~~
 
-`max_docs_per_value: 2` cho phép tối đa hai document cho mỗi giá trị `author_id` trong sample của từng shard.
+`max_docs_per_value: 2` allows at most two documents per `author_id` value in each shard's sample.
 
-Nếu bỏ `max_docs_per_value`, mặc định hiện hành là 1. Hãy kiểm tra tài liệu phiên bản đang dùng để xác nhận default.
+If `max_docs_per_value` is omitted, the current default is 1. Check your version's documentation to confirm the default.
 
-### 5.1. Chọn field đa dạng hóa đúng
+### 5.1. Choosing the right diversification field
 
-Field dùng để đa dạng hóa phải đại diện cho thực thể mà bạn muốn tránh bị lặp quá nhiều.
+The field used for diversification should represent the entity whose repetition you want to curb.
 
-| Mục tiêu | Field có thể dùng |
-| --- | --- |
-| Tránh một tác giả chiếm sample | `author_id` |
-| Tránh một sản phẩm chiếm sample | `product_id` |
-| Tránh một tenant chiếm sample | `tenant_id` |
-| Tránh một nguồn tin chiếm sample | `source_id` |
-| Tránh một nhóm nội dung chiếm sample | `category` |
+| Goal | Suitable field |
+|---|---|
+| Prevent one author from dominating | `author_id` |
+| Prevent one product from dominating | `product_id` |
+| Prevent one tenant from dominating | `tenant_id` |
+| Prevent one news source from dominating | `source_id` |
+| Prevent one content group from dominating | `category` |
 
-Chọn field sai có thể làm sample mất ý nghĩa:
+Choosing the wrong field can make the sample unhelpful:
 
-- Field gần như duy nhất cho mọi document: diversification ít tác dụng.
-- Field chỉ có vài giá trị: sample có thể bị giới hạn quá mạnh vào một số nhóm.
-- Field không ổn định hoặc thiếu nhiều: kết quả đa dạng hóa khó dự đoán.
+- A field that is nearly unique per document: diversification has little effect.
+- A field with only a few values: the sample may be overly constrained to a handful of groups.
+- An unstable or frequently missing field: diversification behavior becomes unpredictable.
 
-Nếu cần đa dạng hóa theo khóa tổng hợp, có thể dùng script tạo giá trị kết hợp, nhưng script làm tăng chi phí và phải được kiểm thử cẩn thận.
+If you need to diversify on a composite key, you can use a script to generate the combined value, but scripts add cost and must be carefully tested.
 
-### 5.2. Diversification chỉ được áp dụng trong từng shard
+### 5.2. Diversification applies only per shard
 
-Đây là giới hạn rất quan trọng. Logic khử trùng lặp của `diversified_sampler` áp dụng **ở cấp shard**, không phải một bộ đếm toàn cluster.
+This is a critical limitation. The deduplication logic of `diversified_sampler` applies **at the shard level**, not via a cluster-wide counter.
 
-Giả sử `author_id = A17` có document trên 4 shard và `max_docs_per_value = 1`. Mỗi shard có thể đóng góp một document của tác giả A17. Vì vậy sample cuối cùng vẫn có thể chứa nhiều hơn một document của cùng tác giả khi reduce kết quả từ các shard.
+Suppose `author_id = A17` has documents on 4 shards and `max_docs_per_value = 1`. Each shard can contribute one document for author A17. Consequently, the final sample can still contain multiple documents from the same author once shard results are reduced.
 
-Không diễn giải `max_docs_per_value` là giới hạn toàn cluster. Nếu yêu cầu đa dạng hóa toàn cục tuyệt đối, cần thiết kế dữ liệu hoặc bước xử lý bổ sung phù hợp.
+Do not interpret `max_docs_per_value` as a cluster-wide limit. If strict global diversification is required, adjust the data design or add an appropriate post-processing step.
 
 ### 5.3. execution_hint
 
-`execution_hint` ảnh hưởng cách quản lý giá trị dùng cho deduplication:
+`execution_hint` affects how deduplication values are tracked:
 
-| Hint | Cách giữ giá trị | Lưu ý |
-| --- | --- | --- |
-| `map` | Giữ trực tiếp field values | Có thể phù hợp khi số lượng value cần theo dõi nhỏ |
-| `global_ordinals` | Giữ ordinal từ Lucene index | Thường là mặc định nếu khả dụng |
-| `bytes_hash` | Giữ hash của field value | Có khả năng collision, có thể tạo false positive khi khử trùng lặp |
+| Hint | How values are stored | Notes |
+|---|---|---|
+| `map` | Stores field values directly | Can fit when the number of tracked values is small |
+| `global_ordinals` | Stores ordinals from the Lucene index | Usually the default when available |
+| `bytes_hash` | Stores hashes of field values | Risk of hash collisions, which can cause false-positive deduplication |
 
-Mỗi lựa chọn giữ tối đa số lượng giá trị liên quan đến `shard_size` trong bộ nhớ. Elasticsearch có thể bỏ qua hint nếu không áp dụng được; không có bảo đảm tương thích ngược cho các hint này giữa mọi phiên bản.
+Each option holds up to a number of values bounded by `shard_size` in memory. Elasticsearch may ignore a hint when inapplicable; backward compatibility of hints across all versions is not guaranteed.
 
-Chỉ đặt `execution_hint` sau khi đo bằng workload thực tế. Không chọn `bytes_hash` chỉ vì nghe có vẻ nhẹ hơn nếu độ chính xác của deduplication quan trọng.
+Only set `execution_hint` after benchmarking with real workloads. Do not choose `bytes_hash` just because it sounds lighter if deduplication accuracy matters.
 
-## 6. Kết hợp sampler với significant_terms
+## 6. Combining sampler with significant_terms
 
-Một use case điển hình của sampler là khám phá những term có ý nghĩa trong nhóm document liên quan đến query.
+A classic use case for `sampler` is discovering meaningful terms among documents relevant to a query.
 
-`significant_terms` tìm những term xuất hiện nổi bật trong foreground set so với background set. Nếu foreground có hàng triệu document, việc giới hạn foreground bằng sampler có thể giúp tập trung phân tích vào các document có score cao.
+`significant_terms` finds terms that appear notably in a foreground set compared to a background set. When the foreground has millions of documents, bounding the foreground with `sampler` focuses analysis on high-scoring documents.
 
 ~~~http
 POST /articles/_search?size=0
@@ -437,18 +437,18 @@ Content-Type: application/json
 }
 ~~~
 
-Cách đọc:
+How to read it:
 
-- Top-level query tạo foreground document phù hợp với `javascript kibana`.
-- Sampler chọn document top-score trên mỗi shard.
-- `significant_terms` tìm tag nổi bật trong sample.
-- Background statistics được dùng để so sánh mức độ phổ biến của term ngoài foreground theo semantics của aggregation.
+- The top-level query defines foreground documents matching `javascript kibana`.
+- `sampler` picks top-scoring documents on each shard.
+- `significant_terms` finds notable tags within the sample.
+- Background statistics are used to compare term prevalence outside the foreground per the aggregation's semantics.
 
-Ví dụ này giúp khám phá tag gắn với nhóm bài viết liên quan nhất. Nó không cho biết tag phổ biến nhất trong toàn bộ index.
+This helps discover tags associated with the most relevant articles. It does not tell you the most popular tags across the whole index.
 
-### 6.1. So sánh có và không có sampler
+### 6.1. Comparing with and without sampler
 
-Không sampler:
+Without sampler:
 
 ~~~json
 {
@@ -463,7 +463,7 @@ Không sampler:
 }
 ~~~
 
-Có sampler:
+With sampler:
 
 ~~~json
 {
@@ -485,31 +485,31 @@ Có sampler:
 }
 ~~~
 
-Hai truy vấn có thể cho các term nổi bật khác nhau vì foreground set khác nhau. Không nên xem sự khác biệt là lỗi; đó là khác biệt về câu hỏi phân tích:
+The two queries can return different notable terms because the foreground sets differ. Do not treat this difference as a bug; it reflects two different analytical questions:
 
-- Không sampler: term nổi bật trong toàn bộ tập document khớp.
-- Có sampler: term nổi bật trong nhóm document top-score được chọn từ từng shard.
+- Without sampler: terms notable across all matching documents.
+- With sampler: terms notable among the top-scoring documents selected from each shard.
 
-### 6.2. Background filter và phạm vi so sánh
+### 6.2. Background filter and comparison scope
 
-`significant_terms` hỗ trợ `background_filter` trong một số use case để thay đổi tập background so sánh. Khi kết hợp với sampler, hãy xác định rõ:
+`significant_terms` supports `background_filter` in some use cases to change the comparison background set. When combining with `sampler`, clarify:
 
-- Foreground là tập document nào sau top-level query và sampler?
-- Background là toàn bộ index hay một tập đã lọc?
-- Term nào cần loại khỏi kết quả vì đã có trong query?
-- Bạn đang tìm từ khóa liên quan hay từ khóa khác biệt bất thường?
+- Which documents form the foreground after the top-level query and sampler?
+- Is the background the entire index or a filtered subset?
+- Which terms should be excluded because they already appear in the query?
+- Are you looking for related keywords or unusually distinct keywords?
 
-Nếu foreground và background không được chọn đúng, kết quả significant term có thể khó diễn giải dù query hợp lệ.
+If foreground and background are poorly chosen, `significant_terms` results can be hard to interpret even when the query is valid.
 
-## 7. Giới hạn khi dùng sampler trong aggregation tree
+## 7. Restrictions on placing sampler in the aggregation tree
 
-Sampler cần relevance score để chọn document. Vì vậy, có một giới hạn quan trọng:
+Sampler needs relevance scores to select documents. Consequently, there is an important restriction:
 
-**Không đặt `sampler` hoặc `diversified_sampler` bên dưới một `terms` aggregation dùng `collect_mode: breadth_first`.**
+**Do not place `sampler` or `diversified_sampler` beneath a `terms` aggregation using `collect_mode: breadth_first`.**
 
-Ở `breadth_first`, Elasticsearch có thể không giữ score theo cách sampler cần. Khi đó query sẽ báo lỗi thay vì chạy aggregation như mong muốn.
+Under `breadth_first`, Elasticsearch may not retain scores in the way `sampler` requires. In that case, the query throws an error instead of running as intended.
 
-Ví dụ cấu trúc cần tránh:
+Structure to avoid:
 
 ~~~json
 {
@@ -531,42 +531,42 @@ Ví dụ cấu trúc cần tránh:
 }
 ~~~
 
-Nếu cần sampler, hãy giữ nó ở cấp phù hợp với query score và cấu trúc aggregation. Thường đặt sampler làm aggregation cấp cao nhất rồi đặt các sub-aggregation cần phân tích bên dưới.
+If you need `sampler`, keep it at a level compatible with query scoring and aggregation structure. Typically, place `sampler` as a top-level aggregation and put the analytical sub-aggregations beneath it.
 
-### 7.1. Hiểu sự khác nhau giữa query scope và global scope
+### 7.1. Query scope vs. global scope
 
-`global` aggregation chuyển phạm vi sang toàn bộ document trong index và bỏ qua top-level query. Vì sampler chọn document dựa trên relevance score của query, không nên dùng global aggregation với kỳ vọng sample vẫn đại diện cho tập kết quả đã lọc ở top level.
+The `global` aggregation switches scope to all documents in the index and ignores the top-level query. Because `sampler` picks documents using query relevance scores, do not place it inside a `global` aggregation expecting the sample to still represent the top-level filtered results.
 
-Nếu mục tiêu là phân tích những document liên quan nhất với query, đặt sampler trong aggregation tree ở query scope như các ví dụ phía trên. Nếu mục tiêu là thống kê toàn bộ index, dùng global aggregation và sub-aggregation phù hợp mà không diễn giải kết quả như một relevance sample. Global aggregation chỉ được đặt ở cấp cao nhất; không thể lồng nó bên trong một bucket aggregation khác.
+If the goal is analyzing documents most relevant to a query, place `sampler` in the aggregation tree within query scope as shown earlier. If the goal is index-wide statistics, use `global` and appropriate sub-aggregations without interpreting the result as a relevance sample. `global` can only appear at the top level; it cannot be nested inside another bucket aggregation.
 
-### 7.2. Một số nguyên tắc bố trí aggregation
+### 7.2. Aggregation placement guidelines
 
-| Cấu trúc | Gợi ý |
-| --- | --- |
-| Top-level query → sampler → terms | Phù hợp để phân tích bucket trong sample top-score |
-| Top-level query → diversified_sampler → significant_terms | Phù hợp khi cần sample top-score đa dạng theo entity |
-| terms (`breadth_first`) → sampler | Không hỗ trợ |
-| Sampler → nhiều sub-aggregation | Hợp lệ về cấu trúc nhưng phải giới hạn số bucket và chi phí từng sub-aggregation |
-| Sampler → metric exact toàn index | Không phù hợp vì metric chỉ chạy trên sample |
+| Structure | Recommendation |
+|---|---|
+| Top-level query → `sampler` → `terms` | Suitable for analyzing buckets within the top-score sample |
+| Top-level query → `diversified_sampler` → `significant_terms` | Suitable when needing an entity-diversified top-score sample |
+| `terms` (`breadth_first`) → `sampler` | Not supported |
+| `sampler` → multiple sub-aggregations | Structurally valid, but bound bucket counts and sub-aggregation costs |
+| `sampler` → exact index-wide metrics | Inappropriate, as metrics only run on the sample |
 
-## 8. Sampler và các cách kiểm soát chi phí khác
+## 8. Sampler and other cost-control mechanisms
 
-Sampler không phải giải pháp duy nhất. Chọn cơ chế theo loại kết quả cần đạt.
+Sampler is not the only tool. Choose the mechanism that matches the required output.
 
-| Cơ chế | Mục tiêu | Tính chất kết quả |
-| --- | --- | --- |
-| Top-level query/filter | Thu hẹp document trước aggregation | Chính xác trên tập document đã lọc |
-| `sampler` | Phân tích nhóm document top-score | Có chủ đích relevance-biased |
-| `diversified_sampler` | Sample top-score nhưng giảm lặp theo field | Có chủ đích relevance-biased và shard-local dedup |
-| `terms` với `shard_size` | Cải thiện candidate bucket giữa shard | Vẫn có thể có count gần đúng tùy cách phân phối |
-| `composite` aggregation | Duyệt bucket theo trang | Phù hợp khi cần đọc hết bucket |
-| Pre-aggregation / Transform | Tạo dữ liệu tổng hợp trước | Tốt cho dashboard lặp lại, phụ thuộc lịch cập nhật |
-| `size: 0` | Không trả hit khi chỉ cần aggregation | Giảm response hit, không tự giảm số document aggregation phải xét |
-| Giới hạn `size`, bucket và sub-aggregation | Hạn chế output và bộ nhớ | Không thay thế lọc tập document đầu vào |
+| Mechanism | Goal | Result characteristics |
+|---|---|---|
+| Top-level query/filter | Narrow documents before aggregating | Exact over the filtered document set |
+| `sampler` | Analyze top-scoring document group | Intentionally relevance-biased |
+| `diversified_sampler` | Top-score sample reducing per-field repetition | Intentionally relevance-biased with shard-local dedup |
+| `terms` with `shard_size` | Improve candidate bucket quality across shards | Counts may still be approximate depending on distribution |
+| `composite` aggregation | Paginate buckets page by page | Suitable when needing to read all buckets |
+| Pre-aggregation / Transform | Build pre-computed summaries | Good for repeated dashboards, depends on refresh schedule |
+| `size: 0` | Omit hits when only aggregations are needed | Reduces hit payload, does not reduce documents scanned by aggregations |
+| Limiting `size`, buckets, and sub-aggregations | Cap output and memory | Does not replace filtering the input document set |
 
-### 8.1. Lọc trước khi lấy mẫu
+### 8.1. Filtering before sampling
 
-Nếu người dùng chỉ cần phân tích sản phẩm đang hoạt động ở một category, hãy đặt filter ở top-level query trước sampler:
+If users only need to analyze active products in one category, place the filters in the top-level query before `sampler`:
 
 ~~~json
 {
@@ -603,78 +603,78 @@ Nếu người dùng chỉ cần phân tích sản phẩm đang hoạt động �
 }
 ~~~
 
-Filter làm giảm candidate set trước sampler và không đóng góp score. `match` tạo relevance score để sampler chọn document top-score trong nhóm đã lọc.
+`filter` narrows the candidate set before `sampler` and does not contribute to scores. `match` produces relevance scores so `sampler` picks top-scoring documents within the filtered group.
 
-### 8.2. Khi cần kết quả chính xác
+### 8.2. When exact results are required
 
-Không dùng sampler cho:
+Do not use `sampler` for:
 
-- Tổng doanh thu cần đối soát.
-- Số đơn hàng chính xác.
-- Tồn kho cần bảo đảm.
-- Tỷ lệ lỗi dùng làm KPI chính thức.
-- Phân phối đầy đủ của mọi bucket.
-- Báo cáo tài chính hoặc tuân thủ.
+- Reconcilable total revenue.
+- Exact order counts.
+- Guaranteed inventory counts.
+- Error rates used as official KPIs.
+- Complete distribution across every bucket.
+- Financial or compliance reporting.
 
-Với những bài toán này:
+For those workloads:
 
-1. Dùng top-level query để xác định chính xác tập dữ liệu.
-2. Chọn aggregation phù hợp.
-3. Giới hạn bucket theo nghiệp vụ.
-4. Dùng composite aggregation nếu cần duyệt hết bucket.
-5. Cân nhắc Transform/materialized summary cho dashboard lặp lại.
-6. Benchmark và theo dõi thời gian, heap, shard và response size.
+1. Use top-level queries to define the exact dataset.
+2. Choose appropriate aggregations.
+3. Bound buckets by business requirements.
+4. Use `composite` aggregation if you need to scan all buckets.
+5. Consider Transforms or materialized summaries for repeated dashboards.
+6. Benchmark and monitor latency, heap, shards, and response size.
 
-### 8.3. Random sampling là bài toán khác
+### 8.3. Random sampling is a different problem
 
-Sampler và random sampling không đồng nghĩa:
+`sampler` and random sampling are not synonymous:
 
-- `sampler`: chọn document có score cao để tập trung vào relevance.
-- Random sampling: chọn document theo xác suất để có mẫu ngẫu nhiên.
+- `sampler`: selects high-scoring documents to focus on relevance.
+- Random sampling: selects documents probabilistically to obtain a random subset.
 
-Elasticsearch hiện có `random_sampler` trong trạng thái Technical Preview ở tài liệu tương ứng; khả năng và chính sách hỗ trợ có thể thay đổi. Không nhầm nó với `sampler`, và không dùng tính năng preview cho workload production nếu chưa đánh giá trạng thái hỗ trợ của phiên bản đang triển khai.
+Elasticsearch includes `random_sampler` in Technical Preview in its documentation; capabilities and support policies may change. Do not confuse it with `sampler`, and do not adopt preview features for production workloads without evaluating the support status of your deployed version.
 
-Ngay cả khi lấy mẫu ngẫu nhiên, metric cũng có thể là ước lượng và cần hiểu cách scale kết quả, đặc biệt với cardinality. Với sampler top-score, không áp dụng hệ số scale ngẫu nhiên để suy ra tổng thể.
+Even with random sampling, metrics remain estimates and require understanding how to scale results—especially for cardinality. With top-score `sampler`, never apply a random scaling factor to infer population totals.
 
-## 9. Kiểm soát chi phí ở tầng aggregation
+## 9. Controlling costs in the aggregation layer
 
-Sampler giúp giới hạn số document mà sub-aggregation xử lý. Tuy nhiên, bản thân aggregation tree vẫn có thể tốn tài nguyên nếu cấu trúc quá rộng.
+Sampler bounds the number of documents processed by sub-aggregations. However, the aggregation tree itself can still consume significant resources if overly wide.
 
-### 9.1. Giới hạn bucket
+### 9.1. Limiting buckets
 
-Với `terms` aggregation:
+For `terms` aggregations:
 
-- Đặt `size` theo số bucket UI thực sự cần.
-- Đặt `shard_size` có chủ đích nếu cần chất lượng candidate tốt hơn.
-- Theo dõi `sum_other_doc_count`.
-- Đọc `doc_count_error_upper_bound` khi được hỗ trợ.
-- Không tăng `size` chỉ để che giấu thiết kế facet không rõ ràng.
+- Set `size` to the number of buckets the UI actually needs.
+- Set `shard_size` deliberately when higher candidate quality is required.
+- Monitor `sum_other_doc_count`.
+- Read `doc_count_error_upper_bound` when supported.
+- Do not raise `size` just to mask an unclear facet design.
 
-Sampler không tự giới hạn số bucket mà sub-aggregation có thể tạo. Ví dụ một sample 500 document nhưng mỗi document chứa hàng nghìn tag khác nhau vẫn có thể tạo cardinality lớn.
+Sampler does not automatically cap how many buckets a sub-aggregation can create. For instance, a 500-document sample where each document has thousands of distinct tags can still produce high cardinality.
 
-### 9.2. Giảm sub-aggregation không cần thiết
+### 9.2. Trimming unnecessary sub-aggregations
 
-Trước khi thêm metric vào mỗi bucket, hãy hỏi:
+Before adding a metric to every bucket, ask:
 
-- Giao diện có thật sự hiển thị metric đó không?
-- Có cần metric cho mọi bucket hay chỉ top bucket?
-- Có thể tính ở bước truy vấn riêng không?
-- Có thể lưu summary trước không?
-- Có thể giảm số bucket hoặc số cấp lồng nhau không?
+- Does the UI actually display that metric?
+- Is the metric needed for all buckets or only top buckets?
+- Can it be computed in a separate query step?
+- Can a summary be pre-stored?
+- Can the number of buckets or nesting depth be reduced?
 
-Ví dụ, `terms` theo `brand` rồi `terms` theo `sku` trong từng brand có thể tạo rất nhiều bucket. Nếu chỉ cần top 10 SKU theo từng brand, giới hạn rõ ràng ở từng cấp.
+For example, `terms` by `brand` followed by `terms` by `sku` inside each brand can generate huge bucket counts. If you only need the top 10 SKUs per brand, apply explicit bounds at each level.
 
-### 9.3. Hạn chế script và field cardinality
+### 9.3. Restricting scripts and field cardinality
 
-- Ưu tiên field có doc values phù hợp thay vì script tính lại mỗi document.
-- Dùng keyword/numeric field cho bucket key.
-- Không dùng text field chưa có keyword sub-field để terms aggregation.
-- Nếu phải dùng script để tạo diversification key, giữ script đơn giản và benchmark.
-- Kiểm tra field missing; document thiếu giá trị có thể không tham gia bucket hoặc dedup như bạn dự kiến.
+- Prefer fields with suitable doc values instead of recomputing via script per document.
+- Use `keyword` or numeric fields for bucket keys.
+- Do not run `terms` aggregations on `text` fields without a `keyword` sub-field.
+- If a script is needed for a diversification key, keep it simple and benchmark it.
+- Check for missing fields; documents lacking values may be excluded from buckets or deduplication differently than expected.
 
-### 9.4. Đo bằng Profile API và slow log
+### 9.4. Measuring with Profile API and slow logs
 
-Profile API giúp xem thời gian thực thi của các thành phần aggregation và query:
+The Profile API shows execution time of query and aggregation components:
 
 ~~~http
 POST /articles/_search
@@ -706,21 +706,21 @@ Content-Type: application/json
 }
 ~~~
 
-Profile có overhead, vì vậy chỉ bật khi chẩn đoán. Kết hợp:
+Profiling has overhead, so enable it only during diagnostics. Combine with:
 
-- Search slow log theo shard.
-- `took` và client elapsed time.
-- CPU, heap, GC và circuit breaker.
-- Search thread pool queue/rejected.
-- Số shard, số document mẫu và số bucket.
+- Shard-level search slow logs.
+- `took` and client-side elapsed time.
+- CPU, heap, GC, and circuit breakers.
+- Search thread pool queue/rejections.
+- Shard count, sampled document count, and bucket count.
 
-Không chỉ so sánh `took`; một aggregation có thể chạy nhanh trong dataset nhỏ nhưng tăng rất mạnh khi cardinality hoặc shard count thay đổi.
+Do not rely only on `took`; an aggregation that is fast on a small dataset can spike dramatically as cardinality or shard count grows.
 
-## 10. Lab: so sánh aggregation đầy đủ và sampler
+## 10. Lab: comparing full aggregation and sampler
 
-Lab sử dụng dữ liệu bài viết có `body`, `tags`, `author_id`, `category` và `published_at`. Mục tiêu là tìm các tag liên quan đến nhóm bài viết khớp query.
+This lab uses article data with `body`, `tags`, `author_id`, `category`, and `published_at`. The goal is to find tags associated with articles matching a query.
 
-### Bước 1. Tạo index và mapping
+### Step 1. Create the index and mapping
 
 ~~~http
 PUT /articles-sampler-lab
@@ -740,7 +740,7 @@ Content-Type: application/json
 }
 ~~~
 
-### Bước 2. Nạp dữ liệu minh họa
+### Step 2. Index sample data
 
 ~~~http
 POST /articles-sampler-lab/_bulk?refresh=wait_for
@@ -760,9 +760,9 @@ Content-Type: application/x-ndjson
 {"title":"Aggregation at scale","body":"Aggregation performance at scale with Elasticsearch","tags":["aggregation","performance","distributed"],"author_id":"author-5","category":"engineering","published_at":"2026-11-06"}
 ~~~
 
-Với dữ liệu nhỏ này, `shard_size` có thể lớn hơn số document thực tế trên mỗi shard. Lab giúp quan sát cấu trúc response và scope; để benchmark hiệu năng hoặc thấy sample loại bớt document, cần dataset lớn hơn và nhiều shard phù hợp.
+With this small dataset, `shard_size` may exceed the actual number of documents per shard. The lab demonstrates response structure and scope; to benchmark performance or see sampling drop documents, you need a larger dataset and appropriate shard counts.
 
-### Bước 3. Chạy significant_terms trên toàn bộ tập query match
+### Step 3. Run significant_terms over all matching documents
 
 ~~~http
 POST /articles-sampler-lab/_search?size=0
@@ -785,9 +785,9 @@ Content-Type: application/json
 }
 ~~~
 
-Ghi lại `tags_full.doc_count`, `bg_count`, từng bucket và score. Đây là baseline trên toàn bộ tập document được query chọn.
+Record `tags_full.doc_count`, `bg_count`, each bucket, and `score`. This is the baseline across all query-matched documents.
 
-### Bước 4. Chạy cùng query với sampler
+### Step 4. Run the same query with sampler
 
 ~~~http
 POST /articles-sampler-lab/_search?size=0
@@ -817,15 +817,15 @@ Content-Type: application/json
 }
 ~~~
 
-Quan sát:
+Observe:
 
-- `relevant_sample.doc_count`: số document được sample.
-- `tags_sample.buckets`: các tag nổi bật trong sample.
-- Kết quả có thể khác `tags_full` vì tập foreground đã thay đổi.
+- `relevant_sample.doc_count`: number of sampled documents.
+- `tags_sample.buckets`: notable tags in the sample.
+- Results may differ from `tags_full` because the foreground set changed.
 
-Với dữ liệu nhỏ và số shard mặc định, `shard_size: 3` không đảm bảo sample toàn cluster đúng bằng 3; mỗi shard có thể đóng góp tối đa ba document.
+With small data and default shard counts, `shard_size: 3` does not guarantee the cluster-wide sample is exactly 3; each shard can contribute up to three documents.
 
-### Bước 5. Thử diversified_sampler
+### Step 5. Try diversified_sampler
 
 ~~~http
 POST /articles-sampler-lab/_search?size=0
@@ -857,19 +857,19 @@ Content-Type: application/json
 }
 ~~~
 
-Kiểm tra sample ưu tiên tối đa một document cho mỗi `author_id` trên từng shard. Nếu cùng tác giả xuất hiện trên nhiều shard, tổng sample vẫn có thể có nhiều document của tác giả đó.
+Verify that the sample allows at most one document per `author_id` on each shard. If the same author appears across multiple shards, the overall sample can still contain multiple documents by that author.
 
-### Bước 6. Thay đổi shard_size
+### Step 6. Vary shard_size
 
-Chạy lại sampler với các giá trị:
+Re-run sampler with values:
 
 - `shard_size: 1`
 - `shard_size: 3`
 - `shard_size: 10`
 
-So sánh `doc_count`, bucket và `took`. Trong dataset nhỏ, thời gian có thể không khác rõ; khi benchmark, hãy tăng dữ liệu đủ lớn và ghi nhận kết quả trên cùng query.
+Compare `doc_count`, buckets, and `took`. On a tiny dataset, timings may look identical; when benchmarking, scale up the dataset sufficiently and record metrics on the same query.
 
-### Bước 7. Thử một query không có relevance phân biệt
+### Step 7. Try a query without differentiating relevance
 
 ~~~http
 POST /articles-sampler-lab/_search?size=0
@@ -896,11 +896,11 @@ Content-Type: application/json
 }
 ~~~
 
-`match_all` tạo cùng một score cơ bản cho các document. Sampler vẫn giới hạn số document được đưa vào sub-aggregation, nhưng sample không ưu tiên một nội dung cụ thể theo relevance. So sánh với query `match` ở các bước trước để thấy vai trò của scoring.
+`match_all` assigns the same baseline score to all documents. Sampler still bounds the number of documents passed to sub-aggregations, but the sample no longer prioritizes specific content by relevance. Compare with the `match` queries from earlier steps to see the role of scoring.
 
-### Bước 8. Thử cấu trúc breadth_first không tương thích
+### Step 8. Test the incompatible breadth_first structure
 
-Trong môi trường lab, thử đặt sampler bên dưới `terms` có `collect_mode: breadth_first`:
+In the lab environment, try placing `sampler` under `terms` with `collect_mode: breadth_first`:
 
 ~~~json
 {
@@ -922,11 +922,11 @@ Trong môi trường lab, thử đặt sampler bên dưới `terms` có `collect
 }
 ~~~
 
-Quan sát lỗi và giải thích vì sao sampler cần score nhưng breadth-first collection không giữ score theo cách sampler yêu cầu. Sau đó chuyển sampler lên aggregation cấp cao nhất.
+Observe the error and explain why `sampler` requires scores whereas breadth-first collection does not retain scores in the required way. Then move `sampler` up to the top-level aggregation.
 
-## 11. Tích hợp Java API Client
+## 11. Java API Client integration
 
-Với Elasticsearch Java API Client, sampler được biểu diễn trong aggregation tree giống cấu trúc REST. Ví dụ khung builder:
+With the Elasticsearch Java API Client, `sampler` is expressed in the aggregation tree just like REST. Builder skeleton:
 
 ~~~java
 Aggregation tagsInSample = Aggregation.of(a -> a
@@ -952,11 +952,11 @@ SearchRequest request = new SearchRequest.Builder()
 SearchResponse<Void> response = client.search(request, Void.class);
 ~~~
 
-Đây là khung builder cho Java API Client hiện đại. Import, tên accessor và overload có thể khác theo phiên bản dependency; hãy kiểm tra compiler và generated client API đang dùng.
+This is a builder skeleton for modern Java API Client versions. Imports, accessor names, and overloads may vary by dependency version; verify against the compiler and generated client API in use.
 
-### 11.1. Diversified sampler trong Java
+### 11.1. Diversified sampler in Java
 
-Aggregation builder có thể cấu hình `field`, `shardSize` và `maxDocsPerValue`:
+The aggregation builder can configure `field`, `shardSize`, and `maxDocsPerValue`:
 
 ~~~java
 Aggregation diverseSample = Aggregation.of(a -> a
@@ -974,13 +974,13 @@ Aggregation diverseSample = Aggregation.of(a -> a
 );
 ~~~
 
-Đây là ví dụ builder minh họa cho các bản Java API Client hiện đại. Đảm bảo field `author_id` có mapping phù hợp, có giá trị trên các document cần lấy mẫu và cardinality phù hợp với mục tiêu đa dạng hóa.
+This builder example illustrates modern Java API Client versions. Ensure `author_id` has an appropriate mapping, has values on documents to be sampled, and has cardinality suited to the diversification goal.
 
 ## 12. Spring Data Elasticsearch
 
-Spring Data Elasticsearch có thể chạy aggregation thông qua `NativeQuery` và `ElasticsearchOperations`. Với sampler và diversified sampler, cách tiếp cận thường là tạo native aggregation tree theo API của phiên bản Spring Data đang dùng.
+Spring Data Elasticsearch can run aggregations through `NativeQuery` and `ElasticsearchOperations`. For `sampler` and `diversified_sampler`, the typical approach is constructing a native aggregation tree using the API of your Spring Data version.
 
-Ví dụ định hướng:
+Guiding example:
 
 ~~~java
 NativeQuery query = NativeQuery.builder()
@@ -996,73 +996,73 @@ SearchHits<Article> result =
     operations.search(query, Article.class);
 ~~~
 
-`samplerAggregation` là aggregation được tạo bằng API aggregation tương ứng của phiên bản Spring Data/Elasticsearch client. Đây là tên biến minh họa, không phải lớp dựng sẵn.
+`samplerAggregation` is an aggregation constructed with the aggregation API matching your Spring Data / Elasticsearch client version. This is an illustrative variable name, not a built-in class.
 
-Nếu abstraction hiện tại không biểu diễn đầy đủ sampler hoặc diversified sampler, có thể dùng Java API Client trực tiếp trong repository adapter. Cần giữ cùng query, mapping và chính sách diễn giải kết quả ở một nơi để tránh một endpoint dùng sample nhưng endpoint khác lại coi đó là số liệu chính xác toàn index.
+If the current abstraction cannot fully express `sampler` or `diversified_sampler`, you can use the Java API Client directly inside a repository adapter. Keep the query, mapping, and result-interpretation policy in one place so one endpoint does not treat sampled numbers as exact index-wide figures.
 
-## 13. Lỗi thường gặp
+## 13. Common mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
-| --- | --- | --- |
-| Coi sampler là random sample | Suy luận sai về tính đại diện | Ghi rõ sampler chọn top-score theo shard |
-| Dùng sampler để tính tổng doanh thu chính xác | Metric chỉ phản ánh sample | Dùng aggregation toàn bộ hoặc summary chính xác |
-| Nghĩ `shard_size` là số sample toàn cluster | Sample thực tế có thể gần shard count × shard_size | Tính theo số shard và đọc `sample.doc_count` |
-| Dùng query không tạo score hữu ích | Sample không tập trung vào nội dung cần phân tích | Dùng query context phản ánh relevance |
-| Tăng `shard_size` mà không benchmark | Chi phí tăng nhưng chất lượng có thể không cải thiện tương xứng | Thử nhiều mức trên workload thật |
-| Dùng diversified sampler nhưng dedup kỳ vọng toàn cluster | Cùng entity có thể xuất hiện từ nhiều shard | Nhớ dedup chỉ áp dụng ở shard-level |
-| Chọn field diversification có cardinality không phù hợp | Sample không đa dạng hoặc bị bóp quá mạnh | Chọn field đại diện cho entity cần cân bằng |
-| Dùng `bytes_hash` mà bỏ qua collision | Có thể deduplicate nhầm | Dùng hint phù hợp và đo sai số chấp nhận được |
-| Đặt sampler dưới `breadth_first` terms | Aggregation báo lỗi do thiếu score | Đặt sampler ở cấp phù hợp |
-| Dùng sampler dưới global scope | Mất ngữ nghĩa relevance sample mong muốn | Thiết kế lại aggregation scope |
-| Chỉ đọc bucket count mà bỏ `sample.doc_count` | Không hiểu mẫu đã được thu hẹp bao nhiêu | Đọc cả bucket cha và bucket con |
-| Cộng bucket count để suy ra số document | Một document có thể thuộc nhiều bucket | Hiểu multi-value field semantics |
-| Dùng sample cho KPI chính thức | Kết quả có bias và có thể thiếu đại diện | Dùng query/aggregation chính xác |
-| Chỉ xem `took` mà không xem heap/bucket | Bỏ sót áp lực tài nguyên | Kết hợp profile, metrics và benchmark |
+| Mistake | Consequence | Fix |
+|---|---|---|
+| Treating `sampler` as a random sample | Wrong conclusions about representativeness | Clearly state sampler picks top-score per shard |
+| Using `sampler` to compute exact total revenue | Metric only reflects the sample | Use full aggregations or exact summaries |
+| Thinking `shard_size` is the cluster-wide sample size | Actual sample can approach shard count × `shard_size` | Account for shard count and read `sample.doc_count` |
+| Using a query without useful scoring | Sample does not focus on target content | Use query context that reflects relevance |
+| Increasing `shard_size` without benchmarking | Cost rises without guaranteed proportional quality gains | Test multiple levels on real workloads |
+| Using `diversified_sampler` expecting cluster-wide dedup | Same entity can appear from multiple shards | Remember dedup is shard-level only |
+| Choosing a diversification field with unsuitable cardinality | Sample is undiversified or overly restricted | Pick a field representing the entity to balance |
+| Using `bytes_hash` ignoring collisions | Can cause false-positive deduplication | Choose an appropriate hint and measure acceptable error |
+| Placing `sampler` under `breadth_first` `terms` | Aggregation fails due to missing scores | Place `sampler` at a compatible level |
+| Placing `sampler` under `global` scope | Loses the desired relevance-sample semantics | Redesign aggregation scope |
+| Reading bucket counts while ignoring `sample.doc_count` | Unclear how much the sample was narrowed | Read both parent and child buckets |
+| Summing bucket counts to infer document count | One document can belong to multiple buckets | Understand multi-value field semantics |
+| Using samples for official KPIs | Biased and potentially unrepresentative results | Use exact queries/aggregations |
+| Looking only at `took` while ignoring heap/buckets | Misses resource pressure | Combine profiling, metrics, and benchmarks |
 
-## 14. Checklist đưa sampler vào production
+## 14. Checklist for deploying sampler to production
 
-Trước khi triển khai:
+Before deploying:
 
-- [ ] Use case cần tập trung vào nhóm kết quả liên quan, không cần thống kê toàn index.
-- [ ] Top-level query tạo relevance score có ý nghĩa.
-- [ ] `shard_size` được benchmark trên số shard và dữ liệu gần production.
-- [ ] Đã xác định sample size thực tế qua `sample.doc_count`.
-- [ ] Người dùng và dashboard biết kết quả là sample, không phải tổng chính xác.
-- [ ] `diversified_sampler` dùng field đại diện cho entity cần cân bằng.
-- [ ] Đã hiểu dedup chỉ áp dụng ở cấp shard.
-- [ ] Không đặt sampler dưới terms `breadth_first`.
-- [ ] Sub-aggregation có giới hạn bucket và số tầng hợp lý.
-- [ ] Đã đánh giá ảnh hưởng của missing values và multi-value fields.
-- [ ] Đã đo `took`, CPU, heap, GC, queue và số bucket.
-- [ ] Có đường truy vấn đầy đủ riêng cho báo cáo cần số liệu chính xác.
-- [ ] Đã kiểm tra hành vi sau khi thay đổi shard count hoặc routing.
+- [ ] Use case targets relevant result exploration, not index-wide statistics.
+- [ ] Top-level query generates meaningful relevance scores.
+- [ ] `shard_size` is benchmarked on production-like shard counts and data.
+- [ ] Actual sample size is checked via `sample.doc_count`.
+- [ ] Users and dashboards know results are sampled, not exact totals.
+- [ ] `diversified_sampler` uses a field representing the entity to balance.
+- [ ] Shard-level-only deduplication behavior is understood.
+- [ ] `sampler` is not placed under `breadth_first` `terms`.
+- [ ] Sub-aggregations have reasonable bucket limits and nesting depth.
+- [ ] Impact of missing values and multi-value fields is evaluated.
+- [ ] `took`, CPU, heap, GC, queues, and bucket counts are measured.
+- [ ] Separate full-query path exists for reports requiring exact numbers.
+- [ ] Behavior is verified after changes to shard count or routing.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-check exercises
 
-1. Sampler aggregation chọn document theo tiêu chí nào? Vì sao nó không phải random sample?
-2. `shard_size` áp dụng ở phạm vi nào? Với 8 shard và `shard_size = 200`, sample tối đa xấp xỉ bao nhiêu document?
-3. `sample.doc_count` khác `terms.buckets[*].doc_count` như thế nào?
-4. Vì sao `avg`, `sum` hoặc `cardinality` đặt dưới sampler không thể mặc định xem là thống kê toàn bộ?
-5. Khi nào nên dùng sampler cùng `significant_terms`?
-6. Một query chỉ có filter và tất cả document có score giống nhau. Sample có ý nghĩa relevance như thế nào?
-7. `diversified_sampler` giải quyết vấn đề gì khi một tác giả có quá nhiều document top-score?
-8. Vì sao `max_docs_per_value` không bảo đảm một giá trị chỉ xuất hiện một lần trên toàn cluster?
-9. Chọn field nào để đa dạng hóa khi phân tích bài viết theo tác giả, sản phẩm theo nhà cung cấp và sự kiện theo tenant?
-10. `execution_hint` có những lựa chọn nào? Rủi ro của `bytes_hash` là gì?
-11. Vì sao sampler không tương thích với terms aggregation dùng `collect_mode: breadth_first`?
-12. Khi cần thống kê doanh thu chính xác theo ngày, nên dùng sampler hay aggregation đầy đủ? Giải thích.
-13. So sánh sampler, diversified_sampler, composite aggregation và pre-aggregation.
-14. Thiết kế một benchmark để chọn `shard_size` cho endpoint khám phá chủ đề của hệ thống bài viết.
+1. By what criterion does `sampler` select documents? Why is it not a random sample?
+2. At what scope does `shard_size` apply? With 8 shards and `shard_size = 200`, approximately how many documents is the maximum sample?
+3. How does `sample.doc_count` differ from `terms.buckets[*].doc_count`?
+4. Why can't `avg`, `sum`, or `cardinality` placed under `sampler` be treated by default as full-dataset statistics?
+5. When should `sampler` be combined with `significant_terms`?
+6. A query contains only filters and every document has the same score. What does the sample mean in terms of relevance?
+7. What problem does `diversified_sampler` solve when one author has too many top-scoring documents?
+8. Why does `max_docs_per_value` not guarantee a value appears only once across the entire cluster?
+9. Which field should you choose to diversify when analyzing articles by author, products by vendor, and events by tenant?
+10. What are the options for `execution_hint`? What is the risk of `bytes_hash`?
+11. Why is `sampler` incompatible with `terms` aggregations using `collect_mode: breadth_first`?
+12. When exact daily revenue statistics are needed, should you use `sampler` or a full aggregation? Explain.
+13. Compare `sampler`, `diversified_sampler`, `composite` aggregation, and pre-aggregation.
+14. Design a benchmark to choose `shard_size` for a topic-discovery endpoint in an article system.
 
-## 16. Tổng kết
+## 16. Summary
 
-`sampler` giới hạn sub-aggregation vào nhóm document có score cao trên từng shard; `diversified_sampler` bổ sung giới hạn số document cho mỗi giá trị field/script để sample bớt tập trung vào một entity. `shard_size` là giới hạn theo shard, mặc định hiện hành của sampler là 100; tổng sample toàn cluster phụ thuộc số shard và số document phù hợp.
+`sampler` restricts sub-aggregations to high-scoring documents on each shard; `diversified_sampler` adds a per-value limit on a field or script so the sample is less dominated by a single entity. `shard_size` is a per-shard cap, with a current default of 100 for `sampler`; total cluster-wide sample size depends on shard count and matching documents.
 
-Kết quả aggregation bên dưới sampler phản ánh **sample đã chọn**, không phải toàn bộ document khớp. Vì sample được chọn theo relevance score chứ không theo xác suất ngẫu nhiên, không được scale bucket count hoặc metric bằng một hệ số để suy ra tổng thể. `diversified_sampler` cũng chỉ deduplicate ở cấp shard; cùng một entity có thể xuất hiện từ nhiều shard.
+Aggregation results beneath `sampler` reflect the **selected sample**, not all matching documents. Because the sample is chosen by relevance score rather than random probability, never scale bucket counts or metrics by a multiplier to infer population totals. `diversified_sampler` also deduplicates only at the shard level; the same entity can still appear from multiple shards.
 
-Hãy dùng sampler cho khám phá và phân tích tập trung vào kết quả liên quan, đặc biệt khi kết hợp `significant_terms`. Với KPI, báo cáo, đối soát hoặc số liệu cần chính xác, dùng aggregation đầy đủ, composite aggregation hoặc dữ liệu tổng hợp được xây dựng trước. Kết hợp query budget, giới hạn bucket, Profile API và benchmark để giữ chi phí phân tích trong mức có thể dự đoán.
+Use `sampler` for exploration and analysis focused on relevant results, especially alongside `significant_terms`. For KPIs, reporting, reconciliation, or figures requiring exactness, use full aggregations, `composite` aggregation, or pre-built summaries. Combine query budgets, bucket limits, the Profile API, and benchmarks to keep analytics costs predictable.
 
-### Tài liệu tham khảo
+### References
 
 - [Elasticsearch – Sampler aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-sampler-aggregation)
 - [Elasticsearch – Diversified sampler aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-diversified-sampler-aggregation)

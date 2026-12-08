@@ -1,33 +1,33 @@
-# Thu thập thread dump, JFR và trạng thái socket để xác minh nguyên nhân
+# Capturing Thread Dumps, JFR, and Socket State to Verify Root Cause
 
-Khi một dịch vụ Netty tăng độ trễ, mất khả năng nhận kết nối hoặc có nhiều request bị treo, cần xác định tầng nào đang giữ tiến trình: luồng Java, mã xử lý trên EventLoop, bộ lập lịch của JVM hay TCP socket trong kernel. Ba nguồn bằng chứng bổ trợ nhau:
+When a Netty service experiences rising latency, stops accepting connections, or leaves requests hanging, you must determine which layer is holding the process back: Java threads, EventLoop processing code, JVM scheduling, or TCP sockets in the kernel. Three complementary sources of evidence work together:
 
-- **Thread dump** chụp stack trace và trạng thái của các luồng tại một thời điểm, giúp nhận diện EventLoop đang chạy mã nào, chờ khóa hay bị chặn.
-- **Java Flight Recorder (JFR)** ghi lại hoạt động theo thời gian, giúp tìm điểm nóng CPU, thời gian chờ, tranh chấp khóa, GC và các sự kiện I/O mà JVM có thể quan sát.
-- **Trạng thái socket** cho biết kernel đang giữ những kết nối nào, hàng đợi TCP có tăng hay không và vòng đời đóng kết nối đang ở trạng thái nào.
+- **Thread dumps** capture stack traces and thread states at a point in time, helping identify which code EventLoops are running, which locks they wait on, or where they block.
+- **Java Flight Recorder (JFR)** records activity over time, revealing CPU hotspots, wait durations, lock contention, GC, and JVM-observable I/O events.
+- **Socket state** shows which connections the kernel maintains, whether TCP queues are backing up, and where connection-closing lifecycles stand.
 
-Không nguồn nào tự nó chứng minh được toàn bộ nguyên nhân. Kết luận đáng tin cậy hình thành khi ba nguồn cùng chỉ về một giả thuyết, trên cùng tiến trình và cùng khoảng thời gian.
+No single source proves the entire root cause on its own. Reliable conclusions emerge when all three sources converge on one hypothesis, for the exact same process and time window.
 
-## 1. Chuẩn bị một lần thu thập có thể đối chiếu
+## 1. Preparing a Correlatable Capture
 
-Trước khi lấy dữ liệu, ghi lại:
+Before collecting data, record:
 
-- Thời điểm bắt đầu và kết thúc sự cố, múi giờ của máy, thời điểm triển khai gần nhất.
-- Tên dịch vụ, node/container, PID JVM, phiên bản JDK, transport Netty đang dùng (NIO, epoll, kqueue hoặc transport khác).
-- Triệu chứng đo được: request rate, p95/p99 latency, timeout, số kết nối, CPU, heap, GC và số lượng channel nếu ứng dụng có metric.
-- Cổng lắng nghe, địa chỉ local/remote liên quan và một request hoặc correlation ID đại diện nếu có.
+- Incident start and end times, host timezone, and most recent deployment timestamp.
+- Service name, node/container, JVM PID, JDK version, and Netty transport in use (NIO, epoll, kqueue, or other).
+- Measured symptoms: request rate, p95/p99 latency, timeouts, connection count, CPU, heap, GC, and channel counts if instrumented.
+- Listening ports, relevant local/remote addresses, and a representative request or correlation ID if available.
 
-Đồng bộ thời gian giữa các node và hệ thống giám sát. Khi không thể đồng bộ, ghi rõ độ lệch đồng hồ để tránh ghép nhầm một stack trace với một đợt tăng socket queue khác thời điểm.
+Synchronize clocks across nodes and monitoring systems. When synchronization is impossible, record clock skew explicitly so you do not correlate a stack trace with a socket queue spike from a different moment.
 
-Xác định đúng PID trong cùng môi trường mà JVM đang chạy. Với container, PID nhìn từ host có thể khác PID bên trong container. Lệnh `jcmd` cần nhắm tới PID mà công cụ attach nhìn thấy trong cùng PID namespace; lệnh `ss` cũng cần chạy trong network namespace chứa socket của tiến trình. Có thể thực hiện lệnh ngay bên trong container hoặc dùng công cụ namespace phù hợp trên host.
+Find the exact PID inside the environment where the JVM runs. With containers, the host-visible PID can differ from the PID inside the container. `jcmd` must target the PID visible within the same PID namespace as the attach tool; `ss` must likewise run inside the network namespace holding the process's sockets. Execute commands inside the container itself or via appropriate namespace tooling on the host.
 
-Thu thập dữ liệu trong một cửa sổ ngắn, đủ bao phủ thời điểm lỗi. Thread dump và JFR có thể chứa tên luồng, đường dẫn, địa chỉ mạng, tên lớp và dữ liệu ứng dụng trong custom event; hãy lưu trữ theo chính sách vận hành và giới hạn người được truy cập.
+Capture data over a brief window covering the failure interval. Thread dumps and JFR recordings may expose thread names, paths, network addresses, class names, and application data inside custom events; store them per operational policy and restrict access accordingly.
 
-## 2. Lấy thread dump để tìm luồng đang giữ công việc
+## 2. Taking Thread Dumps to Find Threads Holding Work
 
-### 2.1. Chụp nhiều snapshot
+### 2.1. Capturing Multiple Snapshots
 
-Ưu tiên `jcmd` vì đây là công cụ chẩn đoán đi kèm JDK và thường cung cấp kết quả rõ ràng:
+Prefer `jcmd`, as it ships with the JDK and usually produces clear output:
 
 ```bash
 jcmd <PID> Thread.print -l > /tmp/netty-threads-1.txt
@@ -37,7 +37,7 @@ sleep 5
 jcmd <PID> Thread.print -l > /tmp/netty-threads-3.txt
 ```
 
-Trên PowerShell, thay đường dẫn và cách ghi file cho phù hợp:
+In PowerShell, adjust paths and redirection appropriately:
 
 ```powershell
 $targetPid = 1234
@@ -48,73 +48,73 @@ Start-Sleep -Seconds 5
 jcmd $targetPid Thread.print -l | Out-File -Encoding utf8 C:\Temp\netty-threads-3.txt
 ```
 
-Thay `1234` bằng PID thực tế. Ba snapshot cách nhau vài giây giúp phân biệt một luồng đang bận liên tục với một luồng chỉ tình cờ xuất hiện ở một stack. Nếu sự cố biến động nhanh, có thể giảm khoảng cách; nếu thao tác dump gây tải đáng kể, tăng khoảng cách và giảm số lần chụp.
+Replace `1234` with the actual PID. Three snapshots spaced a few seconds apart separate a persistently stuck thread from one caught transiently in a stack. If the failure fluctuates rapidly, shorten the interval; if dumping creates noticeable load, widen the interval and take fewer snapshots.
 
-Nếu `jcmd` không khả dụng, có thể dùng:
+If `jcmd` is unavailable, you can run:
 
 ```bash
 jstack -l <PID> > /tmp/netty-jstack.txt
 ```
 
-Trên Linux/Unix, `kill -3 <PID>` gửi tín hiệu yêu cầu JVM in thread dump ra stdout/stderr của tiến trình; tín hiệu này không có nghĩa là kết thúc JVM. Chỉ dùng khi biết log đích và cách thu hồi output. Không dùng `kill -9` để lấy thread dump: nó kết thúc tiến trình mà không tạo snapshot hữu ích.
+On Linux/Unix, `kill -3 <PID>` signals the JVM to print a thread dump to the process's stdout/stderr; this signal does not terminate the JVM. Use it only when you know the log destination and how to retrieve output. Never run `kill -9` to grab a thread dump: it terminates the process without generating useful diagnostics.
 
-Nếu attach thất bại, kiểm tra PID, quyền người dùng, JDK/JRE trong container, khả năng attach của JVM và namespace. Thông thường, người chạy `jcmd` cần cùng người dùng hệ điều hành với tiến trình Java.
+If attaching fails, check PID, user permissions, JDK/JRE tooling inside containers, JVM attach support, and namespaces. Normally, the user running `jcmd` must match the OS user owning the Java process.
 
-### 2.2. Đọc thread dump trong ứng dụng Netty
+### 2.2. Reading Thread Dumps in a Netty Application
 
-Tìm các luồng thuộc EventLoop trước. Tên luồng phụ thuộc `ThreadFactory` của ứng dụng, nhưng stack thường có các lớp hoặc phương thức như:
+Locate EventLoop threads first. Thread names depend on the application's `ThreadFactory`, though stacks typically show classes or methods like:
 
 - `io.netty.channel.nio.NioEventLoop.run`
 - `io.netty.channel.nio.NioEventLoop.processSelectedKeys`
 - `io.netty.util.concurrent.SingleThreadEventExecutor`
-- `io.netty.channel.epoll.EpollEventLoop.run` khi dùng native epoll transport.
+- `io.netty.channel.epoll.EpollEventLoop.run` when using the native epoll transport.
 
-Một EventLoop thường phục vụ nhiều Channel. Nếu một handler chạy lâu hoặc chặn luồng EventLoop, những Channel được gán cho EventLoop đó có thể cùng bị trễ đọc, ghi và xử lý sự kiện. Vì vậy, một request chậm đôi khi biểu hiện thành nhiều kết nối cùng tăng latency.
+One EventLoop normally serves many Channels. If a handler runs long or blocks the EventLoop thread, all Channels assigned to that EventLoop can suffer read, write, and event-handling delays together. Consequently, one slow request can manifest as latency rising across many connections.
 
-Đọc trạng thái luồng cùng stack trace:
+Read thread state together with its stack trace:
 
-| Trạng thái | Cách diễn giải | Điều cần xác minh |
+| State | How to interpret | What to verify |
 |---|---|---|
-| `RUNNABLE` | Luồng đang chạy hoặc đang ở trong lời gọi native có thể chạy | So sánh stack giữa các snapshot và đối chiếu CPU/JFR; `RUNNABLE` không đồng nghĩa chắc chắn đang tiêu thụ CPU |
-| `BLOCKED` | Đang chờ monitor lock của Java | Tìm luồng giữ lock và đoạn mã đồng bộ liên quan |
-| `WAITING` | Đang chờ vô thời hạn, thường qua `wait`, `park` hoặc cơ chế executor | Xác định đây là trạng thái nhàn rỗi bình thường hay chờ một công việc không hoàn tất |
-| `TIMED_WAITING` | Đang chờ có thời hạn, ví dụ `sleep` hoặc timed park | Kiểm tra timeout, lịch tác vụ và cách chờ |
+| `RUNNABLE` | Thread is running or inside a runnable native call | Compare stacks across snapshots and check CPU/JFR; `RUNNABLE` does not automatically mean high CPU usage |
+| `BLOCKED` | Waiting on a Java monitor lock | Find the thread holding the lock and the synchronized code block |
+| `WAITING` | Waiting indefinitely, typically via `wait`, `park`, or executor idle wait | Determine whether this is normal idle waiting or waiting on work that never completes |
+| `TIMED_WAITING` | Waiting with a timeout, e.g. `sleep` or timed park | Inspect timeouts, task schedules, and wait mechanisms |
 
-Một EventLoop nằm trong `Selector.select`, `epollWait` hoặc lời gọi chờ sự kiện tương đương thường là trạng thái nhàn rỗi bình thường. Đừng xem đó là bằng chứng EventLoop bị treo. Ngược lại, nếu cùng một EventLoop liên tục nằm trong JDBC, HTTP client đồng bộ, đọc file, DNS đồng bộ, `Future.get()`, `CompletableFuture.join()`, `Thread.sleep()` hoặc một lock của ứng dụng qua nhiều snapshot, đó là dấu hiệu mạnh của thao tác chặn trên EventLoop.
+An EventLoop sitting in `Selector.select`, `epollWait`, or an equivalent event-polling call is normally idle and healthy. Do not mistake that for a hung EventLoop. Conversely, if the same EventLoop repeatedly appears inside JDBC, a synchronous HTTP client, file reads, synchronous DNS, `Future.get()`, `CompletableFuture.join()`, `Thread.sleep()`, or an application lock across multiple snapshots, that is strong evidence of blocking on the EventLoop.
 
-Đặc biệt chú ý các trường hợp:
+Pay special attention to:
 
-- **Handler tự viết:** stack dừng lâu trong `channelRead`, `channelRead0`, `write`, `flush` hoặc một hàm nghiệp vụ được gọi từ handler.
-- **Chờ Future:** EventLoop gọi `.sync()`, `.await()`, `.get()` hoặc `.join()` và chờ một tác vụ có thể cần chính EventLoop tiến triển.
-- **Khóa dùng chung:** nhiều EventLoop hoặc worker cùng chờ một monitor/lock, trong khi một luồng khác giữ khóa khi thực hiện I/O hoặc xử lý lâu.
-- **Log đồng bộ:** luồng EventLoop đi vào appender hoặc sink ghi log bị chậm.
-- **TLS/codec/serialization:** stack nằm trong giải mã, mã hóa, nén hoặc xử lý TLS với thời gian CPU cao; cần đối chiếu JFR để xác định đây là tính toán tốn CPU hay đang chờ.
+- **Custom handlers:** stacks stuck inside `channelRead`, `channelRead0`, `write`, `flush`, or business methods called from handlers.
+- **Waiting on Futures:** EventLoop calling `.sync()`, `.await()`, `.get()`, or `.join()` on work that may require the same EventLoop to progress.
+- **Shared locks:** multiple EventLoops or workers waiting on one monitor/lock while another thread holds that lock across I/O or long work.
+- **Synchronous logging:** EventLoop thread blocked inside a slow log appender or sink.
+- **TLS/codec/serialization:** stacks inside decoding, encoding, compression, or TLS with high CPU; check JFR to separate CPU-heavy work from waiting.
 
-Một stack đơn lẻ chỉ là ảnh chụp. Hãy so sánh ba snapshot: stack không đổi có thể là chờ hợp lệ, nhưng stack không đổi trong một hàm nghiệp vụ chặn, đồng thời latency và queue tăng, là bằng chứng cần điều tra sâu.
+A single stack is just a snapshot. Compare all three snapshots: an unchanging stack can be normal waiting, yet an unchanging stack inside blocking business code while latency and queues climb is strong evidence requiring deeper investigation.
 
-Nếu CPU của JVM cao, xem CPU theo từng thread trên Linux:
+If JVM CPU is high, inspect per-thread CPU on Linux:
 
 ```bash
 top -H -p <PID>
 ```
 
-Đối chiếu TID của thread với trường `nid` trong thread dump (thường được biểu diễn dạng hex). Việc chuyển đổi TID sang hex chỉ có ý nghĩa khi hai công cụ đang nhìn cùng PID namespace. Trên Windows, có thể dùng Process Explorer hoặc công cụ giám sát thread tương đương để xem luồng tiêu thụ CPU.
+Match the OS thread TID to the `nid` field in the thread dump (usually formatted in hex). Converting TID to hex is valid only when both tools view the exact same PID namespace. On Windows, use Process Explorer or equivalent thread monitors to locate CPU-burning threads.
 
-## 3. Ghi JFR để xác định hoạt động trong cả khoảng thời gian
+## 3. Recording JFR to Inspect Activity Across a Time Window
 
-Thread dump cho biết luồng đang ở đâu tại một vài thời điểm. JFR bổ sung mẫu thực thi và sự kiện có thời lượng, giúp kiểm tra liệu một stack có thực sự nóng, có chờ khóa kéo dài hay có khoảng dừng GC trùng với lúc latency tăng.
+Thread dumps show where threads stood at a few instants. JFR adds execution samples and timed events, checking whether a stack is truly hot, waiting long on locks, or coinciding with GC pauses when latency spikes.
 
-### 3.1. Bắt đầu và kết thúc recording
+### 3.1. Starting and Stopping a Recording
 
-Với JDK có hỗ trợ JFR, bắt đầu một recording có giới hạn thời gian:
+On a JDK supporting JFR, start a time-bounded recording:
 
 ```bash
 jcmd <PID> JFR.start name=netty-triage settings=profile duration=120s filename=/tmp/netty-triage.jfr
 ```
 
-Trên Windows, dùng đường dẫn hợp lệ, ví dụ `C:\Temp\netty-triage.jfr`. Recording sẽ tự kết thúc sau 120 giây. Chọn khoảng thời gian đủ dài để bao phủ sự cố và đủ ngắn để kiểm soát dung lượng, overhead.
+On Windows, supply a valid path such as `C:\Temp\netty-triage.jfr`. The recording automatically stops after 120 seconds. Pick a duration long enough to cover the incident yet short enough to keep file size and overhead bounded.
 
-Nếu cần tự điều khiển thời điểm dump:
+To manually control dump timing:
 
 ```bash
 jcmd <PID> JFR.start name=netty-triage settings=profile
@@ -123,36 +123,36 @@ jcmd <PID> JFR.dump name=netty-triage filename=/tmp/netty-triage.jfr
 jcmd <PID> JFR.stop name=netty-triage
 ```
 
-`JFR.dump` ghi dữ liệu hiện có ra file; `JFR.stop` kết thúc recording. Nếu đã dùng `duration` và `filename`, chờ recording hoàn tất rồi kiểm tra file được tạo. Có thể dùng `jcmd <PID> JFR.check` để xác nhận trạng thái recording.
+`JFR.dump` writes captured data so far to a file; `JFR.stop` ends the recording. If using `duration` and `filename`, wait until completion and inspect the generated file. Run `jcmd <PID> JFR.check` to verify recording status.
 
-### 3.2. Đọc recording
+### 3.2. Reading the Recording
 
-Dùng công cụ `jfr` đi kèm JDK để kiểm tra tổng quan và in các event cần thiết:
+Use the JDK's `jfr` tool for summaries and printing relevant events:
 
 ```bash
 jfr summary /tmp/netty-triage.jfr
 jfr print --events jdk.ExecutionSample,jdk.ThreadPark,jdk.JavaMonitorEnter,jdk.SocketRead,jdk.SocketWrite,jdk.GarbageCollection /tmp/netty-triage.jfr
 ```
 
-Có thể mở file trong Java Mission Control (JMC) để xem biểu đồ theo thời gian, thread timeline, hot methods, lock contention, allocation và GC. Tên event và mức chi tiết phụ thuộc phiên bản JDK, cấu hình recording và runtime.
+You can open the file in Java Mission Control (JMC) to view timelines, thread activity, hot methods, lock contention, allocations, and GC. Exact event names and detail vary by JDK version, recording settings, and runtime.
 
-Tập trung vào các nhóm dữ liệu:
+Focus on these event groups:
 
-- **Execution samples / CPU:** phương thức nào xuất hiện thường xuyên trong các mẫu stack của EventLoop hoặc worker. Một handler, codec hay đoạn serialization xuất hiện dày đặc có thể giải thích CPU cao.
-- **Thread park và monitor enter:** luồng nào chờ lâu, chờ vì điều kiện nào và có trùng với thời điểm request bị chậm không.
-- **Socket read/write:** nếu JDK và đường I/O đang dùng phát sinh các event này, kiểm tra thời lượng, thread và endpoint. Việc không thấy event không chứng minh không có I/O; một số đường native/non-blocking của Netty có thể không được phản ánh đầy đủ bằng các event socket của JFR.
-- **GC và allocation:** pause hoặc allocation rate tăng có trùng với đợt latency tăng không. Kiểm tra cả thời điểm và thời lượng, tránh quy mọi đợt trễ cho GC.
-- **CPU load và exception:** dùng để xác định thời điểm CPU tăng hoặc lỗi lặp lại nếu recording có bật các event tương ứng.
+- **Execution samples / CPU:** which methods recur most frequently in EventLoop or worker stack samples. A handler, codec, or serialization call appearing densely explains high CPU.
+- **Thread park and monitor enter:** which threads wait longest, on what condition/lock, and whether waits align with slow requests.
+- **Socket read/write:** if your JDK and I/O path emit these events, inspect durations, threads, and endpoints. Absence of events does not prove absence of I/O; some Netty native/non-blocking paths may not emit JFR socket events completely.
+- **GC and allocation:** whether pauses or allocation spikes coincide with latency spikes. Check both timestamps and durations rather than blaming GC for every latency spike.
+- **CPU load and exceptions:** useful for pinpointing CPU spikes or recurring errors if those events are enabled in the recording.
 
-Cấu hình `profile` có overhead và mức ghi nhận khác nhau giữa các phiên bản JDK. Khi thu thập trên production, ưu tiên recording ngắn, xác định trước nơi lưu file, dung lượng còn trống và quyền truy cập. Không bật recording vô thời hạn chỉ để chờ sự cố nếu chưa có kế hoạch quản lý dung lượng.
+The `profile` configuration carries varying overhead and event coverage across JDK versions. In production, prefer short recordings and verify target disk paths, free space, and permissions upfront. Never leave recordings running indefinitely waiting for an incident without a disk-management plan.
 
-## 4. Chụp trạng thái socket từ kernel
+## 4. Capturing Kernel Socket State
 
-Thread dump phản ánh trạng thái luồng Java; socket snapshot phản ánh trạng thái TCP mà kernel quan sát. Hai góc nhìn này giúp trả lời liệu ứng dụng không đọc/ghi kịp, kết nối đang chờ bắt tay hay peer đã đóng kết nối.
+Thread dumps reflect Java thread states; socket snapshots reflect kernel TCP states. Combining these two views shows whether the app fails to read/write fast enough, connections stall during handshakes, or peers closed connections.
 
 ### 4.1. Linux
 
-Lấy snapshot tổng quan và theo PID:
+Take an overview and per-PID snapshot:
 
 ```bash
 date -Ins
@@ -168,17 +168,17 @@ ss -tinp
 lsof -nP -p <PID> -i
 ```
 
-- `ss -lntp` hiển thị TCP listener. Với socket đang listen, `Recv-Q` phản ánh số kết nối đang chờ được accept; `Send-Q` thể hiện giới hạn backlog đang áp dụng.
-- `ss -antp` liệt kê socket TCP và thông tin tiến trình khi hệ điều hành cho phép.
-- `ss -tinp` bổ sung thông tin TCP như hàng đợi, RTT, retransmission và thông số truyền tải tùy kernel.
-- `lsof` giúp đối chiếu file descriptor/socket với PID; cần quyền phù hợp.
-- `date -Ins` ghi thời điểm snapshot để ghép với thread dump và JFR.
+- `ss -lntp` lists TCP listeners. For listening sockets, `Recv-Q` shows connections awaiting `accept`; `Send-Q` shows the active backlog cap.
+- `ss -antp` lists TCP sockets along with process info when OS permissions allow.
+- `ss -tinp` adds TCP internals such as queues, RTT, retransmissions, and transfer metrics depending on the kernel.
+- `lsof` correlates file descriptors/sockets to PIDs; requires appropriate permissions.
+- `date -Ins` timestamps the snapshot to align with thread dumps and JFR.
 
-Chụp lại các lệnh quan trọng sau vài giây để biết số lượng và hàng đợi đang tăng, giảm hay ổn định. Một con số đơn lẻ thiếu baseline thường không đủ để kết luận.
+Repeat key commands a few seconds apart to see whether counts and queues are growing, shrinking, or steady. A single isolated snapshot without baseline or trend is rarely conclusive.
 
 ### 4.2. Windows
 
-PowerShell có thể nhóm các TCP connection theo trạng thái và lọc theo PID:
+PowerShell can group TCP connections by state and filter by PID:
 
 ```powershell
 $targetPid = 1234
@@ -194,116 +194,116 @@ Get-NetUDPEndpoint -OwningProcess $targetPid
 netstat -ano -p tcp
 ```
 
-`Get-NetTCPConnection` cho phép xem endpoint và trạng thái TCP; `netstat -ano` hữu ích khi cần đối chiếu nhanh PID với cổng. Chạy terminal với quyền thích hợp nếu hệ điều hành không hiển thị đầy đủ tiến trình hoặc endpoint.
+`Get-NetTCPConnection` inspects endpoints and TCP states; `netstat -ano` helps cross-reference PIDs with ports quickly. Run the terminal with appropriate privileges if the OS hides process or endpoint details.
 
-### 4.3. Diễn giải trạng thái TCP
+### 4.3. Interpreting TCP States
 
-| Trạng thái | Ý nghĩa ở mức TCP | Hướng điều tra |
+| State | TCP-level meaning | Investigation direction |
 |---|---|---|
-| `LISTEN` | Socket đang chờ kết nối mới | Kiểm tra cổng bind, backlog và tốc độ accept |
-| `SYN_RECV` / `SYN_RECEIVED` | Đã nhận SYN và đang chờ hoàn tất bắt tay | So sánh số lượng theo thời gian, backlog, tải accept và các bộ đếm TCP |
-| `SYN_SENT` | Kết nối outbound đang chờ phản hồi bắt tay | Kiểm tra đích, route, firewall, DNS và connect timeout |
-| `ESTABLISHED` | Kết nối đã thiết lập | Đối chiếu với số Channel mong đợi, lưu lượng và hàng đợi; số lượng cao tự nó không chứng minh lỗi |
-| `CLOSE_WAIT` | Peer đã gửi FIN, phía local chưa đóng socket | Kiểm tra đường xử lý `channelInactive`, logic close và nhánh lỗi/timeout |
-| `TIME_WAIT` | Kernel giữ trạng thái sau khi một phía chủ động đóng TCP | Xem tốc độ tạo/đóng kết nối và baseline; nhiều `TIME_WAIT` có thể là hệ quả của connection churn bình thường |
-| `FIN_WAIT*` / `LAST_ACK` | Kết nối đang trong quá trình đóng | Đối chiếu phía chủ động đóng, peer và thời điểm đóng |
+| `LISTEN` | Socket awaiting new connections | Check bind port, backlog, and accept rate |
+| `SYN_RECV` / `SYN_RECEIVED` | Received SYN and awaiting handshake completion | Track counts over time, backlog, accept load, and TCP counters |
+| `SYN_SENT` | Outbound connection awaiting handshake reply | Check destination, routes, firewall, DNS, and connect timeout |
+| `ESTABLISHED` | Connection established | Compare against expected Channel counts, traffic, and queues; high count alone does not prove a bug |
+| `CLOSE_WAIT` | Peer sent FIN, local side has not closed the socket yet | Check `channelInactive` handling, close logic, and error/timeout branches |
+| `TIME_WAIT` | Kernel holds state after one side actively closed TCP | Check connection creation/close rates and baseline; many `TIME_WAIT`s can reflect normal connection churn |
+| `FIN_WAIT*` / `LAST_ACK` | Connection in the process of closing | Check which side initiated close, peer state, and close timing |
 
-`CLOSE_WAIT` tăng liên tục là dấu hiệu đáng chú ý vì phía local chưa hoàn tất đóng socket sau khi peer đóng. Với Netty, kiểm tra các nhánh xử lý đóng Channel, xử lý exception, timeout và việc ứng dụng có giữ reference tới Channel hay không. Một vài socket `CLOSE_WAIT` ngắn hạn có thể xuất hiện bình thường; xu hướng tăng kéo dài mới là bằng chứng mạnh hơn.
+Continuously rising `CLOSE_WAIT` is a notable signal because the local side failed to finish closing the socket after the peer closed. In Netty, inspect Channel close paths, exception handling, timeouts, and whether the application retains Channel references in maps/registries. A few transient `CLOSE_WAIT` sockets can appear normally; a sustained upward trend is stronger evidence.
 
-`TIME_WAIT` thường thuộc trạng thái kernel sau khi file descriptor đã đóng, vì vậy PID có thể không còn được gắn với socket đó trong kết quả `ss -p` hoặc công cụ tương đương. Đừng kết luận đó là leak chỉ từ tổng số `TIME_WAIT`; hãy so sánh tốc độ tạo kết nối, thời gian sống kết nối và mô hình client/server.
+`TIME_WAIT` typically remains kernel-owned state after the file descriptor closes, so a PID may no longer appear attached to those sockets in `ss -p` or equivalent output. Never conclude a socket leak solely from total `TIME_WAIT` count; compare connection churn rate, connection lifetime, and client/server architecture.
 
-`SYN_RECV` tăng cùng hàng đợi accept đầy có thể chỉ ra server không accept kịp hoặc đang chịu áp lực kết nối. Trên Linux, nếu `Recv-Q` của listener tiến sát `Send-Q`, hãy đối chiếu với EventLoop accept, CPU, backlog cấu hình và bộ đếm TCP của kernel.
+Rising `SYN_RECV` alongside a full accept queue can indicate the server cannot accept fast enough or is under connection pressure. On Linux, if a listener's `Recv-Q` approaches `Send-Q`, inspect the accept EventLoop, CPU, configured backlog, and kernel TCP counters.
 
-### 4.4. Đọc hàng đợi gửi/nhận
+### 4.4. Reading Send/Receive Queues
 
-Trong `ss`, `Recv-Q` và `Send-Q` có ý nghĩa theo loại socket và trạng thái:
+In `ss`, `Recv-Q` and `Send-Q` carry different meanings by socket type and state:
 
-- Với socket TCP đang kết nối, hàng đợi nhận lớn kéo dài có thể cho thấy ứng dụng chưa đọc dữ liệu kịp hoặc EventLoop không xử lý read event đủ nhanh.
-- Hàng đợi gửi lớn kéo dài có thể cho thấy kernel chưa gửi hết dữ liệu, peer đọc chậm, mạng bị nghẽn hoặc ứng dụng đang ghi nhanh hơn khả năng tiêu thụ.
-- Với listener, `Recv-Q` là số kết nối đang chờ accept và `Send-Q` là backlog tối đa đang áp dụng.
+- On connected TCP sockets, persistently large `Recv-Q` indicates the application is not reading data fast enough or the EventLoop is not draining read events promptly.
+- Persistently large `Send-Q` indicates the kernel has not drained outbound data, the peer reads slowly, the network is congested, or the app writes faster than the consumer drains.
+- On listening sockets, `Recv-Q` is connections awaiting `accept` and `Send-Q` is the effective maximum backlog.
 
-Liên hệ với cơ chế backpressure của Netty: khi outbound buffer vượt ngưỡng high watermark, Channel có thể trở thành non-writable. Kiểm tra `Channel.isWritable()`, `ChannelOutboundBuffer`, `WriteBufferWaterMark`, số byte pending và việc ứng dụng có tiếp tục enqueue dữ liệu khi peer đọc chậm hay không. Socket queue và Netty outbound buffer là hai tầng khác nhau; cần quan sát cả hai nếu ứng dụng có metric.
+Connect this to Netty's backpressure mechanism: when the outbound buffer crosses the high watermark, the Channel flips non-writable. Check `Channel.isWritable()`, `ChannelOutboundBuffer`, `WriteBufferWaterMark`, pending bytes, and whether the app continues enqueuing writes when peers read slowly. Kernel socket queues and Netty outbound buffers are two distinct layers; monitor both if instrumented.
 
-TCP socket state không áp dụng cho UDP theo cùng cách. Với UDP, dùng `ss -uapn` trên Linux hoặc `Get-NetUDPEndpoint` trên Windows để kiểm tra endpoint, PID và cổng; không diễn giải UDP bằng `TIME_WAIT` hay `ESTABLISHED`.
+TCP socket states do not apply to UDP in the same manner. For UDP, use `ss -uapn` on Linux or `Get-NetUDPEndpoint` on Windows to inspect endpoints, PIDs, and ports; never interpret UDP using `TIME_WAIT` or `ESTABLISHED`.
 
-## 5. Ghép ba nguồn bằng chứng để xác minh giả thuyết
+## 5. Combining All Three Evidence Sources to Verify Hypotheses
 
-Hãy lập một timeline chung theo thời gian, PID, node và endpoint. Ghép stack của EventLoop trong thread dump với execution sample/lock event trong JFR, sau đó kiểm tra socket state và queue ở cùng khoảng thời gian. Ví dụ:
+Build a unified timeline aligned by timestamp, PID, node, and endpoint. Match EventLoop stacks in thread dumps against execution samples/lock events in JFR, then check socket states and queues over the exact same window. For example:
 
-| Dấu hiệu quan sát | Thread dump / JFR | Socket | Giả thuyết cần xác minh |
+| Observed symptom | Thread dump / JFR | Socket | Hypothesis to verify |
 |---|---|---|---|
-| Nhiều request cùng tăng latency | EventLoop lặp lại trong một handler hoặc lời gọi blocking; JFR có sample tại phương thức đó | `ESTABLISHED`, receive queue tăng hoặc read không tiến triển | EventLoop bị chặn hoặc xử lý read quá chậm |
-| CPU JVM tăng cao | JFR tập trung execution sample ở codec, serialization, compression, TLS hoặc vòng lặp nghiệp vụ | Socket có thể vẫn `ESTABLISHED`; queue tăng nếu ứng dụng không theo kịp | Xử lý CPU-bound trên EventLoop/worker |
-| Số `CLOSE_WAIT` tăng theo thời gian | Có thể thấy nhánh close/exception không hoàn tất; JFR không nhất thiết có event đặc biệt | Nhiều `CLOSE_WAIT` tồn tại qua nhiều snapshot | Ứng dụng chưa đóng Channel/socket sau khi peer đóng |
-| Kết nối inbound mới bị timeout | EventLoop accept bận, bị chặn hoặc không được lập lịch kịp | `SYN_RECV` và listener `Recv-Q` tăng | Accept backlog chịu áp lực hoặc server không accept kịp |
-| Kết nối outbound timeout | Stack có thể không bị chặn vì Netty connect bất đồng bộ; xem callback và timeout | `SYN_SENT` tồn tại lâu | Đích không phản hồi, route/firewall lỗi hoặc connect timeout không phù hợp |
-| Ghi dữ liệu chậm | JFR cho thấy thời gian chờ hoặc xử lý write; ứng dụng có thể enqueue nhiều dữ liệu | `Send-Q` lớn, retransmission/RTT tăng; Channel có thể non-writable | Peer đọc chậm, mạng nghẽn hoặc thiếu backpressure |
+| Latency rises across many requests | EventLoop repeatedly inside a handler or blocking call; JFR shows samples in that method | `ESTABLISHED`, `Recv-Q` growing or reads stalled | EventLoop blocked or reading too slowly |
+| JVM CPU spikes | JFR execution samples cluster in codec, serialization, compression, TLS, or business loops | Sockets remain `ESTABLISHED`; queues climb if app falls behind | CPU-bound processing on EventLoop/worker |
+| `CLOSE_WAIT` climbs over time | May show incomplete close/exception paths; JFR may show no special event | Many `CLOSE_WAIT` persisting across snapshots | Application fails to close Channel/socket after peer closes |
+| New inbound connections time out | Accept EventLoop busy, blocked, or starved of scheduling | `SYN_RECV` and listener `Recv-Q` climb | Accept backlog under pressure or server failing to accept promptly |
+| Outbound connections time out | Stacks may look unblocked because Netty connect is async; inspect callbacks and timeouts | `SYN_SENT` persists long | Destination unresponsive, route/firewall bug, or unsuitable connect timeout |
+| Writes slow down | JFR shows write waits or processing; app may enqueue heavily | Large `Send-Q`, rising retransmissions/RTT; Channel may be non-writable | Peer reading slowly, network congestion, or missing backpressure |
 
-### Ví dụ: latency tăng nhưng CPU không cao
+### Example: Latency Spikes While CPU Stays Low
 
-Giả sử p99 tăng đột ngột, CPU JVM vẫn thấp và nhiều Channel cùng chậm. Ba thread dump cho thấy một EventLoop liên tục nằm trong `channelRead0` rồi đi vào một hàm gọi HTTP client đồng bộ. JFR ghi nhận thread đó chờ lâu trong cùng lời gọi; socket snapshot cho thấy các kết nối TCP vẫn `ESTABLISHED`, receive queue của một số socket tăng.
+Suppose p99 spikes abruptly while JVM CPU stays low and many Channels slow down together. Three thread dumps show one EventLoop persistently inside `channelRead0` calling a synchronous HTTP client. JFR records that thread waiting heavily inside that exact call; socket snapshots show TCP connections remaining `ESTABLISHED` with `Recv-Q` climbing on several sockets.
 
-Tập hợp bằng chứng này ủng hộ giả thuyết EventLoop bị chặn bởi I/O đồng bộ. Cần kiểm tra lời gọi HTTP, timeout và vị trí gọi trong handler. Hướng khắc phục thường là chuyển thao tác blocking sang executor chuyên dụng, giữ việc cập nhật Channel trên đúng EventLoop khi cần, và trả kết quả về pipeline bằng cơ chế bất đồng bộ. Sau thay đổi, thu lại cùng ba nguồn dữ liệu để xác minh EventLoop quay lại xử lý sự kiện và queue không còn tăng.
+This evidence set supports the hypothesis that the EventLoop is blocked by synchronous I/O. Inspect the HTTP call, its timeouts, and where it is called inside the handler. Typical remediation is moving the blocking operation to a dedicated executor, dispatching Channel updates back onto the right EventLoop when needed, and returning results asynchronously to the pipeline. After the fix, re-collect all three sources to confirm the EventLoop returns to event processing and queues stop growing.
 
-### Ví dụ: nhiều kết nối CLOSE_WAIT
+### Example: Many CLOSE_WAIT Connections
 
-Nếu `CLOSE_WAIT` tăng qua nhiều snapshot trong khi số Channel ứng dụng không giảm, hãy đối chiếu tuple local/remote với log Channel ID và các sự kiện đóng. Tìm đường code bỏ qua `Channel.close()` khi exception, timeout hoặc client hủy request. Kiểm tra cả custom handler có giữ Channel/reference trong map hay registry sau khi kết nối đã kết thúc. Không đóng cưỡng bức tất cả socket đang hoạt động để làm giảm con số; cần sửa đúng vòng đời Channel và xác nhận bằng snapshot sau sửa.
+If `CLOSE_WAIT` climbs across multiple snapshots while application Channel counts do not drop, match local/remote tuples against Channel ID logs and close events. Locate code paths skipping `Channel.close()` on exceptions, timeouts, or client cancellations. Also check custom handlers storing Channels/references in maps or registries after connections end. Never forcefully kill all live sockets just to lower the number; fix Channel lifecycle handling and confirm via post-fix snapshots.
 
-### Ví dụ: listener có hàng đợi accept tăng
+### Example: Listener Accept Queue Growing
 
-Nếu `Recv-Q` của listener tăng và gần chạm `Send-Q`, kiểm tra EventLoop xử lý accept có bị chiếm bởi handler khác hay không. Với Netty, `ServerBootstrap` có thể cấu hình `SO_BACKLOG`, nhưng tăng backlog chỉ giúp hấp thụ burst trong giới hạn; nó không sửa được EventLoop bị chặn hoặc năng lực xử lý thấp hơn tốc độ kết nối đến. Đối chiếu CPU, thread dump, tốc độ accept và bộ đếm retransmission/overflow trước khi thay đổi cấu hình hệ điều hành.
+If a listener's `Recv-Q` climbs near `Send-Q`, verify whether the EventLoop handling accepts is occupied by other handlers. In Netty, `ServerBootstrap` can configure `SO_BACKLOG`, yet raising backlog only absorbs bounded bursts; it cannot fix a blocked EventLoop or processing capacity below connection arrival rate. Compare CPU, thread dumps, accept rate, and retransmission/overflow counters before tuning OS settings.
 
-## 6. Quy trình thực hiện trong một incident
+## 6. Execution Workflow During an Incident
 
-1. **Chốt phạm vi:** ghi thời gian, node/container, PID, JDK, transport, cổng và metric thể hiện sự cố.
-2. **Chụp thread dump:** lấy ba snapshot cách nhau vài giây; lưu cùng timestamp và không thay đổi cấu hình ứng dụng giữa các lần chụp.
-3. **Ghi JFR:** dùng recording có thời lượng giới hạn bao phủ incident; xác nhận recording đã hoàn tất và file có thể đọc.
-4. **Chụp socket:** lấy listener, toàn bộ TCP state, các state đáng chú ý và hàng đợi; chụp lặp lại để thấy xu hướng.
-5. **Ghép timeline:** đánh dấu thời điểm latency/timeout bắt đầu, EventLoop hoặc worker có stack bất thường, JFR event nổi bật và socket queue/state thay đổi.
-6. **Viết giả thuyết có thể bác bỏ:** ví dụ “EventLoop X bị chặn bởi lời gọi HTTP đồng bộ từ handler Y trong khoảng 10:02–10:04”, kèm bằng chứng và dữ liệu còn thiếu.
-7. **Kiểm chứng sau thay đổi:** thu lại các chỉ số trong điều kiện tải tương đương; xác nhận latency, stack, JFR và socket queue đã thay đổi theo dự đoán.
+1. **Lock down scope:** record timestamp, node/container, PID, JDK, transport, ports, and metrics showing the incident.
+2. **Capture thread dumps:** take three snapshots spaced a few seconds apart; save timestamps and avoid changing app config between captures.
+3. **Record JFR:** run a time-bounded recording covering the incident; verify the recording finishes and the file is readable.
+4. **Capture socket state:** record listeners, overall TCP states, notable states, and queues; repeat captures to establish trends.
+5. **Align the timeline:** mark when latency/timeouts began, which EventLoops or workers show abnormal stacks, prominent JFR events, and socket queue/state shifts.
+6. **Form a falsifiable hypothesis:** e.g. "EventLoop X was blocked by synchronous HTTP calls from handler Y between 10:02 and 10:04," listing supporting evidence and missing data.
+7. **Verify after change:** re-collect metrics under comparable load; confirm latency, stacks, JFR, and socket queues shift as predicted.
 
-Khi có nhiều node, thu thập trên một node bị ảnh hưởng và một node khỏe mạnh làm đối chứng nếu điều kiện cho phép. So sánh cùng loại tải, phiên bản và thời gian; sự khác biệt giữa hai node thường giúp thu hẹp phạm vi nhanh hơn việc chỉ nhìn một snapshot.
+When multiple nodes exist, capture from both an affected node and a healthy node as a control if feasible. Compare matching load, version, and time; differences between nodes often narrow the scope far faster than a single node's snapshots.
 
-## 7. Lỗi thường gặp khi đọc dữ liệu
+## 7. Common Mistakes When Reading Data
 
-- **Kết luận `RUNNABLE` là CPU cao:** trạng thái này cũng có thể xuất hiện khi luồng ở trong native I/O hoặc polling. Hãy đối chiếu CPU theo thread và JFR execution sample.
-- **Xem `Selector.select` là EventLoop bị treo:** đó thường là trạng thái chờ sự kiện bình thường. Tìm stack ứng dụng lặp lại và queue tăng mới có ý nghĩa.
-- **Dùng một thread dump để kết luận deadlock:** lấy nhiều snapshot, xem lock owner và kiểm tra phần deadlock report ở cuối dump nếu có.
-- **Coi mọi `TIME_WAIT` là socket leak:** đây thường là trạng thái TCP hợp lệ sau khi đóng; xem tốc độ connection churn và baseline.
-- **Coi mọi `ESTABLISHED` là kết nối bị rò rỉ:** dịch vụ Netty có thể chủ ý giữ kết nối lâu dài. Cần so với số Channel mong đợi, idle timeout và metric ứng dụng.
-- **Chỉ tăng backlog hoặc timeout:** cấu hình lớn hơn có thể trì hoãn biểu hiện nhưng không giải quyết handler blocking, peer đọc chậm hay thiếu backpressure.
-- **Ghép dữ liệu khác thời điểm hoặc namespace:** thread dump, JFR và socket snapshot phải cùng PID/node và có timestamp rõ ràng.
-- **Đọc JFR như thể mọi I/O đều được ghi:** event có thể phụ thuộc JDK, cấu hình và đường transport; thiếu socket event không loại trừ vấn đề mạng.
-- **Không ghi nhận baseline:** một số lượng socket hoặc thời gian chờ chỉ có ý nghĩa khi so với mức bình thường và xu hướng theo thời gian.
+- **Assuming `RUNNABLE` means high CPU:** this state also appears during native I/O or polling. Correlate with per-thread CPU and JFR execution samples.
+- **Mistaking `Selector.select` for a hung EventLoop:** that is normally healthy idle polling. Look for repeated application stacks combined with growing queues.
+- **Concluding deadlock from a single thread dump:** take multiple snapshots, inspect lock owners, and check deadlock reports at the end of the dump if present.
+- **Treating all `TIME_WAIT` sockets as socket leaks:** that is usually valid post-close TCP state; check connection churn rate and baseline.
+- **Treating all `ESTABLISHED` sockets as leaked connections:** Netty services may intentionally maintain long-lived connections. Compare against expected Channel counts, idle timeouts, and app metrics.
+- **Simply raising backlogs or timeouts:** larger limits delay symptoms without fixing blocking handlers, slow-reading peers, or missing backpressure.
+- **Mixing data from different times or namespaces:** thread dumps, JFR, and socket snapshots must match the exact PID/node and carry clear timestamps.
+- **Assuming JFR records every I/O event:** coverage depends on JDK, settings, and transport path; missing socket events do not rule out network issues.
+- **Omitting baselines:** socket counts or wait times are meaningful only relative to normal baselines and trends over time.
 
-## 8. Mẫu ghi nhận kết quả
+## 8. Result Documentation Template
 
-Có thể dùng mẫu ngắn sau trong ticket incident:
+You can use this brief template in incident tickets:
 
 ```text
 Incident:
 Node/container:
-PID JVM / JDK / Netty transport:
-Khoảng thời gian và múi giờ:
-Triệu chứng và metric:
+JVM PID / JDK / Netty transport:
+Time window and timezone:
+Symptoms and metrics:
 Thread dump:
 - Snapshot 1:
 - Snapshot 2:
 - Snapshot 3:
-- EventLoop/worker đáng chú ý:
+- Notable EventLoops/workers:
 JFR:
 - Recording:
-- Execution samples / lock / park / GC / socket events:
+- Execution samples / locks / parks / GC / socket events:
 Socket:
-- Listener và backlog:
+- Listener and backlog:
 - ESTABLISHED / CLOSE_WAIT / TIME_WAIT / SYN_RECV / SYN_SENT:
-- Recv-Q / Send-Q / retransmission:
-Giả thuyết:
-Bằng chứng ủng hộ:
-Bằng chứng phản bác hoặc còn thiếu:
-Thay đổi kiểm chứng:
-Kết quả sau thay đổi:
+- Recv-Q / Send-Q / retransmissions:
+Hypothesis:
+Supporting evidence:
+Contradicting or missing evidence:
+Verification change:
+Post-change results:
 ```
 
-Một kết luận tốt nêu rõ luồng hoặc endpoint liên quan, khoảng thời gian, bằng chứng từ từng nguồn và phép kiểm chứng tiếp theo. Khi thread dump, JFR và socket state không cùng chỉ về một nguyên nhân, hãy giữ giả thuyết ở trạng thái chưa xác minh và thu thập thêm dữ liệu đúng khoảng thời gian.
+A solid conclusion names the specific threads or endpoints involved, the time window, evidence from each source, and the verification check performed. When thread dumps, JFR, and socket state do not point to the same cause, keep the hypothesis unverified and capture aligned data for the exact window.

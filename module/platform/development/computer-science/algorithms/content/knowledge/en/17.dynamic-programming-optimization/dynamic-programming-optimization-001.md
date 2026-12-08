@@ -1,79 +1,79 @@
-# Loại bỏ trạng thái tương đương và trạng thái bị trội
+# Eliminating Equivalent States and Dominated States
 
-Trong **quy hoạch động (dynamic programming – DP)**, một bài toán có thể sinh rất nhiều trạng thái trung gian. Đôi khi hai lịch sử khác nhau dẫn đến **cùng một thông tin đủ để quyết định phần việc còn lại**; đôi khi một trạng thái tuy khác nhưng **không thể tạo ra kết quả tốt hơn** trạng thái khác. Nếu giữ tất cả, thuật toán có thể lãng phí rất nhiều thời gian và bộ nhớ. Nếu xóa sai, thuật toán sẽ bỏ mất đáp án tối ưu.
+In **dynamic programming (DP)**, a problem can generate a great many intermediate states. Sometimes two different histories lead to **the same information sufficient to decide the remaining work**; sometimes a state, though different, **cannot produce a better result** than another state. If we keep everything, the algorithm can waste a huge amount of time and memory. If we delete wrongly, the algorithm will lose the optimal answer.
 
-Hai kỹ thuật thuộc nhóm **tối ưu quy hoạch động** là:
+Two techniques belonging to the **dynamic programming optimization** group are:
 
-- **Gộp trạng thái tương đương (equivalent states):** giữ một đại diện khi những trạng thái có cùng khả năng mở rộng và cùng kết quả liên quan đến mục tiêu.
-- **Loại trạng thái bị trội (dominance pruning):** bỏ một trạng thái khi có trạng thái khác không tiêu tốn nhiều tài nguyên hơn, có giá trị mục tiêu không kém, và **mọi quyết định tương lai của trạng thái bị bỏ đều có thể được mô phỏng**.
+- **Merging equivalent states:** keeping one representative when states have the same extension capability and the same outcome relative to the objective.
+- **Dominance pruning:** discarding a state when another state consumes no more resources, has an objective value no worse, and **every future decision of the discarded state can be simulated**.
 
-Bài học dùng bài toán **ba lô 0/1 (0/1 knapsack)** để trình bày quan hệ trội và **biên Pareto (Pareto frontier/skyline)**. Sau đó mở rộng sang đường đi với tài nguyên, lập lịch, DP bitmask, bài toán đếm phương án và phục dựng nghiệm. Chương trình Java 17+ cuối bài cài đặt đầy đủ bộ lọc, in trạng thái sau từng lượt, đối chiếu kết quả với DP chuẩn và chạy bộ kiểm thử tái lập.
+This lesson uses the **0/1 knapsack** problem to present the dominance relation and the **Pareto frontier (skyline)**. It then extends to resource-constrained paths, scheduling, bitmask DP, counting solutions, and solution reconstruction. The Java 17+ program at the end of the lesson fully implements the filter, prints the states after each round, cross-checks the results against standard DP, and runs a reproducible test suite.
 
-## 1. Bài toán mô hình: ba lô 0/1
+## 1. Model problem: 0/1 knapsack
 
-Có `n` món đồ. Món `i` có trọng lượng nguyên dương `w[i]`, giá trị không âm `v[i]`. Một món có thể được chọn **không quá một lần**. Ba lô có sức chứa nguyên không âm `C`. Ta cần chọn một tập món sao cho:
+There are `n` items. Item `i` has a positive integer weight `w[i]` and a nonnegative value `v[i]`. An item can be chosen **at most once**. The knapsack has a nonnegative integer capacity `C`. We need to choose a set of items such that:
 
 ~~~text
 sum(weight of chosen items) <= C
 maximize sum(value of chosen items)
 ~~~
 
-Tập rỗng luôn được phép, có trọng lượng 0 và giá trị 0. Bài toán này **khác** bài bắt buộc dùng hết dung lượng, khác ba lô không giới hạn và khác bài đếm mọi tập món hợp lệ.
+The empty set is always allowed, having weight 0 and value 0. This problem is **different** from requiring the entire capacity to be used, different from unbounded knapsack, and different from counting all valid item sets.
 
-Sau khi xét xong `i` món đầu, mỗi phương án từng phần được mô tả bằng:
+After considering the first `i` items, each partial plan is described by:
 
 ~~~text
 (i, usedWeight, totalValue, history)
 ~~~
 
-- `i`: đã xử lý các món có chỉ số từ 0 đến `i-1`. Các món `i..n-1` là lựa chọn còn lại.
-- `usedWeight`: tài nguyên đã dùng, phải không vượt `C`.
-- `totalValue`: giá trị hiện tại.
-- `history`: tập món đã chọn hoặc con trỏ để phục dựng nghiệm. Nếu chỉ hỏi **giá trị tối ưu**, có thể không cần giữ history.
+- `i`: items with indices from 0 to `i-1` have been processed. Items `i..n-1` are the remaining choices.
+- `usedWeight`: resource used, which must not exceed `C`.
+- `totalValue`: current value.
+- `history`: the set of chosen items or a pointer for reconstructing the solution. If only the **optimal value** is asked, keeping history may not be necessary.
 
-Điều kiện **cùng lớp i** là rất quan trọng. Hai trạng thái ở hai lớp khác nhau, dù cùng `usedWeight` và `totalValue`, có thể **khác tập món còn được phép chọn**, nên không được tự động gộp.
+The condition of being in the **same layer i** is very important. Two states in two different layers, even with the same `usedWeight` and `totalValue`, may have **different sets of items still allowed to be chosen**, so they must not be merged automatically.
 
-### Sinh lớp tiếp theo
+### Generating the next layer
 
-Từ mỗi trạng thái ở lớp `i`, có hai lựa chọn đối với món i:
+From each state in layer `i`, there are two choices for item i:
 
-1. **Không chọn:** giữ nguyên trọng lượng và giá trị.
-2. **Chọn:** nếu `usedWeight+w[i] <= C`, tăng trọng lượng thêm `w[i]`, tăng giá trị thêm `v[i]`.
+1. **Skip:** keep the weight and value unchanged.
+2. **Take:** if `usedWeight+w[i] <= C`, increase weight by `w[i]` and increase value by `v[i]`.
 
-Tất cả trạng thái của lớp `i+1` phải được sinh từ **lớp i cũ**. Nếu vừa tạo trạng thái mới rồi dùng ngay nó để chọn lại món i, ta đã biến ba lô 0/1 thành bài toán cho phép dùng món nhiều lần.
+All states of layer `i+1` must be generated from the **old layer i**. If we create a new state and immediately use it to pick item i again, we have turned 0/1 knapsack into a problem that allows using an item multiple times.
 
-## 2. Tương đương theo tương lai, không chỉ theo hình thức
+## 2. Equivalence by future, not merely by appearance
 
-Hai lịch sử tại cùng lớp `i` có thể được xem là **tương đương để tối ưu** khi chúng cho cùng khả năng tiếp tục và cùng đóng góp ban đầu đối với hàm mục tiêu.
+Two histories in the same layer `i` can be considered **equivalent for optimization** when they provide the same continuation possibilities and the same initial contribution to the objective function.
 
-Ví dụ có hai món giống nhau:
+For example, suppose there are two identical items:
 
 ~~~text
 item 0: weight=2, value=5
 item 1: weight=2, value=5
 capacity=2
 
-Chọn item 0, bỏ item 1 -> (i=2, weight=2, value=5)
-Bỏ item 0, chọn item 1 -> (i=2, weight=2, value=5)
+Take item 0, skip item 1 -> (i=2, weight=2, value=5)
+Skip item 0, take item 1 -> (i=2, weight=2, value=5)
 ~~~
 
-Nếu chỉ cần **giá trị tối ưu**, cả hai lịch sử còn cùng những món tương lai, cùng trọng lượng đã dùng và cùng giá trị. Giữ một đại diện là đủ.
+If only the **optimal value** is needed, both histories share the same future items, the same used weight, and the same value. Keeping one representative is enough.
 
-Nhưng nếu yêu cầu **đếm số cách chọn tập món tối ưu**, hai nghiệm `{0}` và `{1}` là **hai tập khác nhau**. Gộp rồi chỉ giữ “1 cách” sẽ sai; trạng thái đếm phải **cộng số cách** của những lịch sử tương ứng. Nếu cần liệt kê tất cả nghiệm, không thể xóa mất lịch sử riêng biệt.
+But if the requirement is to **count the number of ways to choose an optimal set of items**, the two solutions `{0}` and `{1}` are **two different sets**. Merging and keeping only "1 way" would be wrong; the counting state must **sum the counts** of the corresponding histories. If all solutions need to be enumerated, distinct histories cannot be discarded.
 
-| Đầu ra yêu cầu | Gộp hai lịch sử cùng trạng thái |
+| Required output | Merging two histories with the same state |
 | --- | --- |
-| Chỉ giá trị tối ưu | Giữ một đại diện. |
-| Một tập món tối ưu bất kỳ | Giữ một đại diện **kèm đường truy vết đúng**. |
-| Số nghiệm tối ưu | Gộp giá trị nhưng phải **tổng hợp số cách**. |
-| Tất cả nghiệm tối ưu | Không được bỏ các lịch sử cần liệt kê. |
-| Một nghiệm có tie-break đặc biệt | Đại diện phải giữ đúng điều kiện phụ của tie-break. |
+| Optimal value only | Keep one representative. |
+| Any optimal set of items | Keep one representative **along with a valid traceback path**. |
+| Number of optimal solutions | Merge the value, but must **aggregate the number of ways**. |
+| All optimal solutions | Must not discard histories that need to be listed. |
+| A solution with a special tie-break | The representative must preserve the secondary tie-break condition. |
 
-**Memoization** cũng dùng trạng thái đủ thông tin để tránh tính lặp, nhưng tập trung vào **tránh giải lại cùng bài toán con**. Gộp trạng thái và dominance pruning liên quan đến việc **giảm tập các phương án từng phần cần lưu**. Không nên xem hai khái niệm là hoàn toàn đồng nhất.
+**Memoization** also uses states with sufficient information to avoid redundant computation, but focuses on **avoiding solving the same subproblem again**. State merging and dominance pruning concern **reducing the set of partial plans that need to be stored**. The two concepts should not be treated as completely identical.
 
-## 3. Định nghĩa trạng thái bị trội
+## 3. Definition of a dominated state
 
-Ở **cùng lớp i** của bài ba lô 0/1, xét hai trạng thái:
+In the **same layer i** of the 0/1 knapsack problem, consider two states:
 
 ~~~text
 A = (weightA, valueA)
@@ -85,29 +85,29 @@ A dominates B if:
 and at least one inequality is strict.
 ~~~
 
-Nếu cả trọng lượng và giá trị **bằng nhau**, ta gộp hai đại diện tương đương. Nếu A dùng **không nhiều trọng lượng hơn** mà đã thu **không ít giá trị hơn**, B có thể bị loại khi mục tiêu tối đa giá trị dưới ràng buộc trọng lượng **không vượt C**.
+If both weight and value are **equal**, we merge the two equivalent representatives. If A uses **no more weight** while already obtaining **no less value**, B can be discarded when the goal is to maximize value under the constraint that weight **does not exceed C**.
 
-Ví dụ:
+Example:
 
 ~~~text
 A = (2, 5)
 B = (3, 4)
 
 2 <= 3 and 5 >= 4
-=> A trội B; bỏ B là an toàn.
+=> A dominates B; discarding B is safe.
 ~~~
 
-Nhưng `P=(0,0)` và `Q=(2,5)` **không so sánh được**: P ít trọng lượng hơn nhưng ít giá trị hơn. P có thể dành sức chứa để lấy một món nặng và giá trị lớn ở lớp tiếp theo. Vì vậy không được chỉ dựa vào `totalValue` hiện tại để xóa P.
+However, `P=(0,0)` and `Q=(2,5)` are **incomparable**: P has less weight but less value. P can reserve capacity to take a heavy and high-value item in the next layer. Therefore, we must not delete P based solely on current `totalValue`.
 
-### Chứng minh loại B không mất nghiệm tối ưu
+### Proof that discarding B does not lose the optimal solution
 
-Giả sử A trội B và hai trạng thái có **cùng tập món tương lai**. Xét **một tập bất kỳ X** gồm những món còn được phép chọn, sao cho mở rộng B bằng X là hợp lệ:
+Suppose A dominates B and both states have the **same set of future items**. Consider **any set X** of items still allowed to be chosen, such that extending B with X is valid:
 
 ~~~text
 weightB + weight(X) <= C
 ~~~
 
-Vì `weightA <= weightB`, suy ra:
+Since `weightA <= weightB`, it follows that:
 
 ~~~text
 weightA + weight(X)
@@ -115,100 +115,100 @@ weightA + weight(X)
     <= C
 ~~~
 
-Do đó **cùng lựa chọn X cũng hợp lệ khi xuất phát từ A**. Mặt khác, vì `valueA >= valueB`:
+Hence **the same choice X is also valid when starting from A**. On the other hand, since `valueA >= valueB`:
 
 ~~~text
 valueA + value(X) >= valueB + value(X)
 ~~~
 
-Vậy với **mọi cách hoàn thiện từ B**, đều có một cách hoàn thiện từ A **không kém về giá trị**. Xóa B không thể làm mất giá trị tối ưu toàn cục.
+Thus, for **every completion from B**, there is a completion from A **no worse in value**. Deleting B cannot lose the global optimal value.
 
-Chứng minh vừa dùng bốn giả thiết: **cùng tương lai**, tài nguyên nhỏ hơn không gây bất lợi, tài nguyên/điểm số **được cộng theo cùng quy tắc**, và mục tiêu cho phép **dùng không hết sức chứa**. Nếu một trong những giả thiết ấy thay đổi, cần chứng minh lại quan hệ trội.
+The proof above uses four assumptions: **same future**, smaller resource does not cause disadvantage, resources/scores **add by the same rule**, and the objective allows **not using all the capacity**. If one of those assumptions changes, the dominance relation must be re-proven.
 
-## 4. Biên Pareto: tập trạng thái không bị trội
+## 4. Pareto frontier: the set of nondominated states
 
-**Biên Pareto (Pareto frontier)** gồm các trạng thái không bị một trạng thái khác trội. Với trọng lượng cần **nhỏ** và giá trị cần **lớn**, những điểm trên biên thể hiện các đánh đổi chưa thể loại an toàn.
+The **Pareto frontier** consists of states that are not dominated by any other state. With weight desired **small** and value desired **large**, points on the frontier represent trade-offs that cannot yet be safely eliminated.
 
-Cho các trạng thái:
+Given the states:
 
 ~~~text
 (0,0), (2,5), (3,4), (4,7), (5,9), (6,12)
 ~~~
 
-Trạng thái `(3,4)` bị `(2,5)` trội. Các điểm còn lại đều có trọng lượng tăng đi kèm giá trị tăng, nên không thể so sánh trội nhau:
+State `(3,4)` is dominated by `(2,5)`. The remaining points all have increasing weight accompanied by increasing value, so they cannot dominate one another:
 
 ~~~text
 Frontier = (0,0), (2,5), (4,7), (5,9), (6,12)
 ~~~
 
-Không được tự động xóa `(0,0)`: nó có **tài nguyên còn lại nhiều nhất**, dù giá trị hiện tại là 0.
+We must not automatically delete `(0,0)`: it has the **most remaining resource**, even though its current value is 0.
 
-### Cách lọc nhanh khi chỉ có weight và value
+### Fast filtering when there are only weight and value
 
-Bộ lọc Pareto cho hai đại lượng này có thể thực hiện bằng hai pha:
+The Pareto filter for these two quantities can be performed in two phases:
 
-1. **Cùng trọng lượng:** giữ trạng thái có giá trị **cao nhất**; nếu hai trạng thái có cùng trọng lượng và giá trị, giữ một đại diện theo quy tắc phá hòa.
-2. **Trọng lượng tăng dần:** duyệt các trạng thái đã gộp theo `weight` tăng; chỉ giữ điểm có `value` **cao hơn mọi điểm nhẹ hơn đã gặp**.
+1. **Same weight:** keep the state with the **highest** value; if two states have the same weight and value, keep one representative according to a tie-breaking rule.
+2. **Increasing weight:** scan the merged states in increasing `weight` order; keep only points whose `value` is **strictly greater than every lighter point seen so far**.
 
-Tại một trọng lượng đang xét, nếu giá trị `<=bestValueSeen` thì một điểm có trọng lượng **không lớn hơn** đã đạt giá trị **không thấp hơn**; trạng thái hiện tại bị trội. Ngược lại, một điểm đạt kỷ lục giá trị mới **không bị bất kỳ điểm nhẹ hơn nào trội**.
+At a weight being considered, if value `<=bestValueSeen`, then a point with **no greater** weight has already achieved **no lower** value; the current state is dominated. Conversely, a point achieving a new value record is **not dominated by any lighter point**.
 
-Sau lọc, khi trọng lượng tăng, **giá trị tăng nghiêm ngặt**. Điều đó là một bất biến hữu ích để kiểm tra cài đặt.
+After filtering, as weight increases, **value increases strictly**. That is a useful invariant to check an implementation.
 
-## 5. Mô phỏng lớp DP trên ví dụ cụ thể
+## 5. Simulating DP layers on a concrete example
 
-Xét bốn món:
+Consider four items:
 
-| Chỉ số | Trọng lượng | Giá trị |
+| Index | Weight | Value |
 | ---: | ---: | ---: |
 | 0 | 2 | 5 |
 | 1 | 3 | 4 |
 | 2 | 4 | 7 |
 | 3 | 5 | 8 |
 
-Sức chứa `C=7`, mỗi món chọn tối đa một lần.
+Capacity `C=7`, each item chosen at most once.
 
-**Ban đầu:**
+**Initially:**
 
 ~~~text
 S0: [(0,0)]
 ~~~
 
-**Sau món 0 (2,5):**
+**After item 0 (2,5):**
 
 ~~~text
-Ứng viên: (0,0), (2,5)
-S1:       (0,0), (2,5)
-Số trạng thái: 2
+Candidates: (0,0), (2,5)
+S1:         (0,0), (2,5)
+State count: 2
 ~~~
 
-**Sau món 1 (3,4):**
+**After item 1 (3,4):**
 
 ~~~text
-Ứng viên: (0,0), (2,5), (3,4), (5,9)
-Loại:     (3,4), vì bị (2,5) trội
-S2:       (0,0), (2,5), (5,9)
-Số trạng thái: 3
+Candidates: (0,0), (2,5), (3,4), (5,9)
+Pruned:     (3,4), because it is dominated by (2,5)
+S2:         (0,0), (2,5), (5,9)
+State count: 3
 ~~~
 
-**Sau món 2 (4,7):** có thể sinh `(4,7)` từ rỗng và `(6,12)` từ `(2,5)`. Không thể lấy thêm món này từ `(5,9)` vì tổng trọng lượng thành 9 > 7.
+**After item 2 (4,7):** we can generate `(4,7)` from empty and `(6,12)` from `(2,5)`. We cannot also take this item from `(5,9)` because total weight becomes 9 > 7.
 
 ~~~text
 S3: (0,0), (2,5), (4,7), (5,9), (6,12)
-Số trạng thái: 5
+State count: 5
 ~~~
 
-**Sau món 3 (5,8):** trạng thái mới `(5,8)` bị trạng thái `(5,9)` có sẵn trội. Trạng thái `(7,13)` từ `(2,5)` được giữ.
+**After item 3 (5,8):** the new state `(5,8)` is dominated by the existing state `(5,9)`. State `(7,13)` from `(2,5)` is kept.
 
 ~~~text
 S4: (0,0), (2,5), (4,7), (5,9), (6,12), (7,13)
-Số trạng thái: 6
+State count: 6
 ~~~
 
-Kết quả tối ưu là **13**, bằng cách chọn **món 0 và món 3**: trọng lượng `2+5=7`, giá trị `5+8=13`. Số trạng thái còn sống sau từng món là **[2,3,5,6]**, nhưng đó không phải số nghiệm tối ưu hoặc số cách chọn món.
+The optimal result is **13**, by choosing **item 0 and item 3**: weight `2+5=7`, value `5+8=13`. The numbers of surviving states after each item are **[2,3,5,6]**, though that is not the number of optimal solutions or the number of item choices.
 
-Đặc biệt, ở S2 trạng thái `(5,9)` phải được giữ dù nặng hơn `(2,5)`, vì nó **có giá trị lớn hơn**. Chỉ giữ một trạng thái “tốt nhất tạm thời” sẽ làm mất những đánh đổi có thể dẫn đến nghiệm tốt ở tương lai.
+In particular, in S2 the state `(5,9)` must be kept even though it is heavier than `(2,5)`, because it **has a larger value**. Keeping only a single "temporarily best" state would lose trade-offs that can lead to good solutions in the future.
 
-## 6. Giả mã sinh trạng thái và loại trội
+## 6. Pseudocode for state generation and dominance pruning
 
 ~~~text
 ALGORITHM KNAPSACK_FRONTIER_01(weights, values, C)
@@ -217,7 +217,7 @@ ALGORITHM KNAPSACK_FRONTIER_01(weights, values, C)
     frontier <- [(weight=0, value=0)]
 
     FOR i FROM 0 TO n-1 DO
-        candidates <- COPY(frontier)  // Bỏ món i.
+        candidates <- COPY(frontier)  // Skip item i.
 
         FOR EACH state s IN frontier DO
             IF s.weight + weights[i] <= C THEN
@@ -256,21 +256,21 @@ ALGORITHM KNAPSACK_FRONTIER_01(weights, values, C)
 END ALGORITHM
 ~~~
 
-**Bất biến sau mỗi lớp i:** với mọi trạng thái khả thi đã hình thành từ i món, tồn tại trong frontier một trạng thái có trọng lượng **không lớn hơn** và giá trị **không thấp hơn**. Như vậy, mọi phương án tương lai từ trạng thái bị loại có thể được một đại diện giữ lại thay thế mà không giảm điểm số.
+**Invariant after each layer i:** for every feasible state formed from i items, there exists a state in the frontier with weight **no greater** and value **no lower**. Thus, any future plan from a discarded state can be replaced by a retained representative without reducing the score.
 
-**Cơ sở:** lớp 0 có đúng `(0,0)`.
+**Base case:** layer 0 has exactly `(0,0)`.
 
-**Bước quy nạp:** giả sử invariant đúng ở lớp i. Khi xét món i, mỗi trạng thái có hai lựa chọn bỏ/chọn. Nếu trạng thái X đã bị một trạng thái Y trội ở lớp i, bỏ cùng món i hoặc chọn cùng món i từ Y giữ được bất đẳng thức trọng lượng/giá trị và điều kiện sức chứa; vì thế không cần khôi phục X. Tạo đủ ứng viên từ những trạng thái được giữ và lọc dominance ở lớp i+1 tiếp tục bảo toàn tính chất. Khi xử lý hết n món, frontier chắc chắn còn một trạng thái đạt **giá trị tối ưu**.
+**Inductive step:** assume the invariant holds at layer i. When considering item i, each state has two choices: skip/take. If state X was dominated by a state Y in layer i, skipping the same item i or taking the same item i from Y preserves the weight/value inequalities and the capacity condition; hence X never needs to be restored. Generating all candidates from the retained states and applying dominance pruning at layer i+1 continues to preserve the property. Once all n items are processed, the frontier is guaranteed to still contain a state achieving the **optimal value**.
 
-Lập luận này cũng cho thấy **vì sao không được sinh từ một frontier đang thêm trực tiếp**: lớp i+1 sẽ vô tình dùng một món nhiều lần, không còn ứng với phép mở rộng hợp lệ trong chứng minh.
+This argument also shows **why we must not generate from a frontier that is being appended to directly**: layer i+1 would accidentally use an item multiple times, no longer corresponding to a valid extension in the proof.
 
-## 7. Java 17+ chạy được: Pareto frontier và DP tham chiếu
+## 7. Runnable Java 17+: Pareto frontier and reference DP
 
-Chương trình dùng `record State` bất biến lưu trọng lượng, giá trị, con trỏ tới trạng thái trước và chỉ số món vừa chọn. Khi bỏ món, nó giữ lại chính trạng thái cũ. Khi chọn món, nó tạo một node mới chỉ trỏ đến **trạng thái lớp trước**, vì vậy không dùng một món hai lần.
+The program uses an immutable `record State` storing weight, value, a pointer to the previous state, and the index of the item just chosen. When skipping an item, it keeps the old state itself. When taking an item, it creates a new node pointing only to a **state from the previous layer**, so it never uses an item twice.
 
-`TreeMap` giữ trạng thái tốt nhất tại mỗi trọng lượng theo thứ tự trọng lượng tăng. Sau đó bộ lọc chỉ giữ những điểm đạt **kỷ lục mới về giá trị**. `referenceKnapsack` là DP 0/1 thông thường quét dung lượng từ lớn xuống nhỏ. `verifyChosen` kiểm tra đường truy vết có tổng trọng lượng hợp lệ, giá trị đúng và không chọn trùng chỉ số. Bộ kiểm thử dùng seed cố định, tạo 200 đầu vào nhỏ và so sánh kết quả với DP tham chiếu.
+`TreeMap` keeps the best state at each weight in increasing weight order. Then the filter keeps only points achieving **a new record in value**. `referenceKnapsack` is standard 0/1 DP scanning capacity from high to low. `verifyChosen` checks that the traceback path has valid total weight, exact value, and no duplicate item indices. The test suite uses a fixed seed, generates 200 small inputs, and compares the results against the reference DP.
 
-Tạo tệp **`DominancePruningDemo.java`**:
+Create the file **`DominancePruningDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -306,8 +306,8 @@ public class DominancePruningDemo {
     private static List<State> prune(List<State> candidates) {
         TreeMap<Integer, State> bestByWeight = new TreeMap<>();
 
-        // Cùng trọng lượng: giữ giá trị lớn nhất.
-        // Hòa hoàn toàn: giữ đại diện gặp trước.
+        // Same weight: keep the largest value.
+        // Exact tie: keep the representative encountered first.
         for (State s : candidates) {
             State old = bestByWeight.get(s.weight());
             if (old == null || s.value() > old.value()) {
@@ -318,7 +318,7 @@ public class DominancePruningDemo {
         List<State> kept = new ArrayList<>();
         long bestValueSeen = Long.MIN_VALUE;
 
-        // Duyệt trọng lượng tăng và bỏ giá trị không đạt kỷ lục.
+        // Iterate weights ascending and discard non-record values.
         for (Map.Entry<Integer, State> entry :
                 bestByWeight.entrySet()) {
             State s = entry.getValue();
@@ -338,10 +338,10 @@ public class DominancePruningDemo {
         List<Integer> sizes = new ArrayList<>();
 
         for (int item = 0; item < weights.length; item++) {
-            // Sao chép các trạng thái BỎ món hiện tại.
+            // Copy states that SKIP the current item.
             List<State> candidates = new ArrayList<>(frontier);
 
-            // Chỉ duyệt frontier của lớp cũ khi CHỌN món hiện tại.
+            // Only iterate the old layer's frontier when TAKING the current item.
             for (State s : frontier) {
                 if (s.weight() <= capacity - weights[item]) {
                     candidates.add(new State(
@@ -470,14 +470,14 @@ public class DominancePruningDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or higher**:
 
 ~~~bash
 javac DominancePruningDemo.java
 java DominancePruningDemo
 ~~~
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ~~~text
 main=13 items=[0, 3] sizes=[2, 3, 5, 6]
@@ -490,206 +490,206 @@ empty=0 items=[] sizes=[]
 crossCheck=PASS (200 cases)
 ~~~
 
-**Giải thích từng kết quả:**
+**Explanation of each result:**
 
-- `main`: chọn món 0 và 3 được tổng giá trị 13, dùng đúng trọng lượng 7; các kích thước frontier sau bốn lượt là 2, 3, 5, 6.
-- `reference`: DP 0/1 dùng mảng cho cùng kết quả 13.
-- `sameWeight`: hai món trọng lượng 2 có giá trị 3 và 5, sức chứa 2; giữ món chỉ số 1 vì nó có giá trị cao hơn.
-- `equivalent`: hai món giống hệt trọng lượng/giá trị, sức chứa chỉ đủ một món. Hai lịch sử được gộp; cách phá hòa hiện tại chọn món 0.
-- `dominated`: trạng thái `(weight=3,value=4)` bị `(weight=2,value=5)` trội; kết quả giữ món 0.
-- `zeroCapacity`: mọi món nặng hơn 0, frontier luôn chỉ còn trạng thái rỗng.
-- `empty`: không có món, giá trị tối ưu 0, danh sách đã chọn và danh sách kích thước frontier sau mỗi món đều rỗng.
-- `crossCheck`: 200 trường hợp có seed xác định; chương trình chỉ in PASS sau khi tất cả đều khớp DP tham chiếu và đường truy vết không chọn trùng món.
+- `main`: choosing items 0 and 3 yields total value 13, using exact weight 7; the frontier sizes after the four rounds are 2, 3, 5, 6.
+- `reference`: array-based 0/1 DP gives the same result 13.
+- `sameWeight`: two items of weight 2 have values 3 and 5, capacity 2; keeps item index 1 because it has higher value.
+- `equivalent`: two items with identical weight/value, capacity only enough for one item. Two histories are merged; the current tie-breaker picks item 0.
+- `dominated`: state `(weight=3,value=4)` is dominated by `(weight=2,value=5)`; the result keeps item 0.
+- `zeroCapacity`: every item weighs more than 0, so the frontier always contains only the empty state.
+- `empty`: no items, optimal value 0, both the chosen list and the list of frontier sizes after each item are empty.
+- `crossCheck`: 200 cases with a deterministic seed; the program prints PASS only after all match the reference DP and the traceback path selects no duplicate items.
 
-Bộ lọc dùng `TreeMap` theo trọng lượng, không dùng phép trừ số nguyên dễ tràn trong comparator. `Math.addExact` báo tràn `long` thay vì âm thầm thay đổi giá trị tối ưu. Các phương pháp không sửa mảng `weights` hay `values` gốc.
+The filter uses `TreeMap` by weight, avoiding integer subtraction in a comparator that can overflow. `Math.addExact` reports `long` overflow instead of silently altering the optimal value. The methods do not modify the original `weights` or `values` arrays.
 
-## 8. Phân tích thời gian, bộ nhớ và trường hợp xấu
+## 8. Time, memory, and worst-case analysis
 
-Gọi `F_i` là số trạng thái Pareto sau i món, `F_max=max(F_i)`. Tại mỗi lượt, số ứng viên không quá `2F_i`.
+Let `F_i` be the number of Pareto states after i items, and `F_max=max(F_i)`. In each round, the number of candidates is at most `2F_i`.
 
-- Sinh ứng viên từ frontier cũ: **O(F_i)**.
-- Gộp theo trọng lượng bằng `TreeMap`: **O(F_i log(F_i+1))**.
-- Quét loại trạng thái bị trội: **O(F_i)**.
-- Tổng thời gian: **O(sum_i F_i log(F_i+1))**, có chặn trên **O(n·F_max·log(F_max+1))**.
-- Bộ nhớ cho riêng frontier và danh sách ứng viên của một lượt: **O(F_max)**.
+- Generating candidates from the old frontier: **O(F_i)**.
+- Merging by weight using `TreeMap`: **O(F_i log(F_i+1))**.
+- Scanning to remove dominated states: **O(F_i)**.
+- Total time: **O(sum_i F_i log(F_i+1))**, upper-bounded by **O(n·F_max·log(F_max+1))**.
+- Memory for just the frontier and candidate list of one round: **O(F_max)**.
 
-Nếu trọng lượng nguyên và `0≤usedWeight≤C`, sau gộp không thể có hơn **C+1 trọng lượng khác nhau**. Nhưng nếu C rất lớn, điều đó không bảo đảm ít trạng thái.
+If weights are integers and `0≤usedWeight≤C`, after merging there cannot be more than **C+1 distinct weights**. However, if C is very large, that does not guarantee few states.
 
-**Pareto pruning không luôn nhanh.** Chọn n món có trọng lượng và giá trị lần lượt là `1,2,4,...,2^(n-1)`, đặt `C=2^n-1`. Mỗi tập con tạo một tổng trọng lượng khác nhau, và giá trị **bằng chính trọng lượng**. Một trạng thái nhẹ hơn luôn có giá trị thấp hơn, nên **không trạng thái nào trội trạng thái khác**. Có thể tồn tại **2^n trạng thái Pareto**.
+**Pareto pruning is not always fast.** Choose n items with weights and values respectively `1,2,4,...,2^(n-1)`, and set `C=2^n-1`. Each subset produces a distinct total weight, and the value **equals the weight itself**. A lighter state always has a lower value, so **no state dominates another**. There can exist **2^n Pareto states**.
 
-So sánh với DP ba lô theo sức chứa:
+Comparison with capacity-based knapsack DP:
 
-| Phương pháp | Thời gian | Bộ nhớ DP chính | Khi phù hợp |
+| Method | Time | Main DP memory | When suitable |
 | --- | --- | --- | --- |
-| DP mảng một chiều | **O(nC)** | **O(C)** | C đủ nhỏ để cấp mảng và quét mọi dung lượng. |
-| Lưu frontier Pareto | **O(n·F_max·log(F_max+1))** chặn trên | **O(F_max)** nếu chỉ giữ cặp số | C lớn nhưng số trạng thái không bị trội nhỏ. |
-| Vét cạn mọi tập con | **O(2^n)** phương án | Tùy cách duyệt | Làm nghiệm tham chiếu cho n nhỏ. |
+| 1D array DP | **O(nC)** | **O(C)** | C is small enough to allocate the array and scan all capacities. |
+| Storing Pareto frontier | **O(n·F_max·log(F_max+1))** upper bound | **O(F_max)** if keeping only number pairs | C is large while the number of nondominated states is small. |
+| Brute-forcing all subsets | **O(2^n)** plans | Depends on traversal | As a reference solution for small n. |
 
-**Phục dựng có chi phí riêng:** mã Java lưu `previous` cho các node bất biến. Một node bị loại khỏi frontier có thể vẫn được một node còn lại tham chiếu gián tiếp, nên số đối tượng lịch sử tồn tại có thể nhiều hơn frontier hiện thời; chặn trên có thể đạt **O(n·F_max)** đối tượng qua nhiều lượt. Nếu chỉ cần giá trị tối ưu, bỏ các con trỏ lịch sử sẽ tiết kiệm bộ nhớ.
+**Reconstruction has its own cost:** the Java code stores `previous` for immutable nodes. A node pruned from the frontier may still be indirectly referenced by a surviving node, so the number of existing history objects can exceed the current frontier; an upper bound can reach **O(n·F_max)** objects across multiple rounds. If only the optimal value is needed, omitting history pointers saves memory.
 
-Cả DP mảng và frontier này đều xử lý mỗi món một lần, nhưng mức độ hiệu quả phụ thuộc cách biểu diễn tài nguyên và phân phối trạng thái, không có một phương pháp thắng trong mọi trường hợp.
+Both array DP and this frontier process each item once, but efficiency depends on resource representation and state distribution; no single method wins in every case.
 
-## 9. Các tình huống KHÔNG được áp dụng phép trội trên
+## 9. Situations where the above dominance MUST NOT be applied
 
-### 9.1. Bắt buộc dùng đúng trọng lượng C
+### 9.1. Requiring exact weight C
 
-Quan hệ `weightA<=weightB` an toàn khi dùng **không vượt C**. Nếu buộc **dùng đúng C**, nhẹ hơn có thể là bất lợi vì các món còn lại không đủ để lấp phần chênh lệch.
+The relation `weightA<=weightB` is safe when using **at most C**. If forced to **use exactly C**, being lighter can be a disadvantage because the remaining items may not be able to fill the difference.
 
-Phản ví dụ rất cụ thể:
+A very concrete counterexample:
 
 ~~~text
-Capacity phải dùng chính xác: C=6
-Món 0 = (weight=2, value=10)
-Món 1 = (weight=3, value=9)
-Món 2 = (weight=3, value=0), chưa được xét
+Capacity must be used exactly: C=6
+Item 0 = (weight=2, value=10)
+Item 1 = (weight=3, value=9)
+Item 2 = (weight=3, value=0), not yet considered
 ~~~
 
-Sau khi xét hai món đầu, có các trạng thái `(0,0),(2,10),(3,9),(5,19)`. Nếu áp dụng quy tắc của bài **≤C**, trạng thái `(3,9)` sẽ bị `(2,10)` trội và bị xóa.
+After considering the first two items, the states are `(0,0),(2,10),(3,9),(5,19)`. If we apply the rule from the **≤C** problem, state `(3,9)` will be dominated by `(2,10)` and deleted.
 
-Nhưng với yêu cầu **đúng trọng lượng 6**, một cách hợp lệ là chọn **món 1 và món 2**: trọng lượng `3+3=6`, giá trị 9. Nếu xóa `(3,9)`, trạng thái `(2,10)` khi thêm món 2 chỉ có trọng lượng 5; trạng thái `(5,19)` thêm món 2 thì vượt 6; không còn trạng thái nào đủ đúng 6. Phép loại trội đã xóa mất nghiệm khả thi. Do vậy phải **thay quan hệ trội**, không dùng quy tắc của bài `≤C` cho bài `=C`.
+But with the requirement of **exact weight 6**, one valid way is choosing **item 1 and item 2**: weight `3+3=6`, value 9. If `(3,9)` is deleted, state `(2,10)` when adding item 2 only reaches weight 5; state `(5,19)` when adding item 2 exceeds 6; no state remains that hits 6 exactly. Dominance pruning deleted the feasible solution. Therefore we must **change the dominance relation**, not use the `≤C` rule for the `=C` problem.
 
-### 9.2. Đếm tất cả phương án hoặc nghiệm tối ưu
+### 9.2. Counting all plans or optimal solutions
 
-Ở `{(2,5),(2,5)}` với sức chứa 2, chọn chỉ món 0 hoặc chỉ món 1 là **hai tập riêng biệt**. Nếu đề hỏi số tập tối ưu thì đáp án 2, không phải 1. Gộp hai lịch sử đồng trạng thái mà không giữ số cách sẽ sai.
+In `{(2,5),(2,5)}` with capacity 2, choosing only item 0 or only item 1 are **two separate sets**. If the problem asks for the number of optimal sets, the answer is 2, not 1. Merging two identical-state histories without keeping the count of ways will be wrong.
 
-### 9.3. Khác tập quyết định tương lai
+### 9.3. Different future decision sets
 
-Giả sử hai trạng thái có cùng `weight=2` và `value=5`, nhưng một trạng thái **chưa xét** món rất lợi `(weight=1,value=100)`, còn trạng thái kia đã xét và bỏ qua món ấy. Chúng **không tương đương**, vì khả năng mở rộng khác nhau. Tương tự, trong bài chọn đường đi không được thăm lặp đỉnh, trạng thái có thể phải giữ **tập đỉnh đã thăm**, không chỉ chi phí và vị trí.
+Suppose two states have the same `weight=2` and `value=5`, but one state **has not yet considered** a very profitable item `(weight=1,value=100)`, while the other state has already considered and skipped it. They are **not equivalent**, because their extension capabilities differ. Similarly, in a path problem where vertices cannot be revisited, a state may have to retain the **set of visited vertices**, not just cost and position.
 
-### 9.4. Giữ K trạng thái theo heuristic
+### 9.4. Heuristic keeping of K states
 
-Chỉ giữ K trạng thái có giá trị cao nhất hoặc xóa điểm có trọng lượng lớn hơn một ngưỡng tùy ý **không phải** dominance pruning đã chứng minh. Đây có thể là heuristic/beam search và có thể **mất tối ưu**. Nếu chấp nhận xấp xỉ, phải nói rõ bảo đảm, sai số hoặc giới hạn của thuật toán.
+Keeping only the K highest-value states or deleting points with weight above an arbitrary threshold is **not** proven dominance pruning. That may be heuristic/beam search and can **lose optimality**. If approximation is accepted, the algorithm's guarantee, error, or limitation must be stated clearly.
 
-**Branch-and-bound** lại là một kỹ thuật khác: cắt nhánh khi một **cận trên đã được chứng minh** không thể vượt đáp án tốt nhất hiện có. Không gọi mọi cách cắt nhánh là “loại trạng thái bị trội”.
+**Branch-and-bound** is yet another technique: pruning a branch when a **proven upper bound** cannot beat the best known answer. Do not call every pruning method "dominance pruning."
 
-## 10. Ứng dụng ngoài ba lô
+## 10. Applications beyond knapsack
 
-### Đường đi với tài nguyên
+### Resource-constrained paths
 
-Trong bài tìm đường từ nguồn đến đích với giới hạn nhiên liệu, tại **cùng một đỉnh u**, xét nhãn `A=(fuelUsedA,costA)` và `B=(fuelUsedB,costB)`. Nếu cần **tối thiểu chi phí**, và A dùng không nhiều nhiên liệu hơn, chi phí không cao hơn, thì A có thể trội B **nếu** mọi đường tiếp tục từ u đều khả dụng như nhau và tài nguyên/chi phí cộng độc lập. Mọi đường đi tiếp từ B đều có thể áp dụng từ A mà không vượt giới hạn và không đắt hơn.
+In finding a path from source to destination with a fuel limit, at **the same vertex u**, consider labels `A=(fuelUsedA,costA)` and `B=(fuelUsedB,costB)`. If we want to **minimize cost**, and A uses no more fuel and has no higher cost, then A can dominate B **provided** all continuing paths from u are equally available and fuel/cost add independently. Any continuation from B can be applied from A without exceeding the limit and without costing more.
 
-Nếu hai nhãn ở **hai đỉnh khác nhau**, không được gộp chỉ vì giống chi phí và nhiên liệu. Các cạnh đi tiếp có thể khác.
+If two labels are at **two different vertices**, they must not be merged just because their cost and fuel match. Outgoing edges may differ.
 
-### Lập lịch
+### Scheduling
 
-Trong một mô hình có thể chờ, trạng thái `(finishTime,profit)` có thể bị trội bởi trạng thái **kết thúc sớm hơn hoặc bằng** và **lợi ích cao hơn hoặc bằng**, miễn mọi công việc còn lại như nhau và kết thúc sớm không tạo hình phạt. Nếu bài bắt buộc bắt đầu chính xác lúc nào đó, cấm chờ hoặc có chi phí chờ, cần xem xét lại.
+In a model where waiting is allowed, a state `(finishTime,profit)` can be dominated by a state that **finishes earlier or at the same time** and has **higher or equal profit**, provided all remaining jobs are the same and finishing earlier incurs no penalty. If the problem requires starting at an exact time, forbids waiting, or charges waiting costs, it must be re-examined.
 
-### DP bitmask và vị trí
+### Bitmask DP and position
 
-Ở TSP, trạng thái `dp[mask][last]` phụ thuộc vào **tập đã thăm** và **đỉnh hiện tại**. Hai đường đến cùng `mask,last` có thể gộp bằng cách giữ chi phí thấp nhất. Nhưng hai trạng thái có cùng chi phí mà **khác last** không tương đương: giá cạnh đi tới đỉnh kế tiếp có thể khác. Cũng không được tự kết luận mask nhỏ hơn trội mask lớn hơn.
+In TSP, the state `dp[mask][last]` depends on the **visited set** and the **current vertex**. Two paths reaching the same `mask,last` can be merged by keeping the lowest cost. But two states with the same cost and **different last** are not equivalent: edge costs to the next vertex may differ. Nor can one automatically conclude that a smaller mask dominates a larger mask.
 
-### Nhiều tài nguyên
+### Multiple resources
 
-Nếu phải giữ cả **trọng lượng**, **thể tích** và **năng lượng**, một trạng thái chỉ trội trạng thái khác khi không kém về **mọi tiêu chí liên quan** (và cùng quyền lựa chọn tương lai). Quan hệ này là **thứ tự bộ phận**, thường có nhiều điểm không so sánh được. Với từ ba chiều trở lên, cách lọc trọng lượng tăng + running maximum của giá trị **không còn đủ**.
+If **weight**, **volume**, and **energy** must all be tracked, one state dominates another only when it is no worse on **every relevant criterion** (and has the same future choices). This relation is a **partial order**, often having many incomparable points. With three or more dimensions, filtering by increasing weight + running maximum of value is **no longer sufficient**.
 
-## 11. Phục dựng nghiệm và tie-break
+## 11. Solution reconstruction and tie-breaking
 
-Khi chỉ cần số tối ưu, một trạng thái có thể là cặp `(weight,value)`. Nếu cần **một tập món**, phải giữ thông tin nguồn gốc các phép chọn. Trong Java:
+When only the optimal number is needed, a state can be a pair `(weight,value)`. If **an item set** is needed, origin information of the choices must be retained. In Java:
 
 ~~~text
 State(weight, value, previous, pickedItem)
 ~~~
 
-Khi chọn món i, trạng thái mới trỏ về một trạng thái **lớp trước**. Khi bỏ món i, giữ trạng thái cũ. Đi theo chuỗi `previous` từ nghiệm tối ưu sẽ thu các chỉ số món theo thứ tự giảm dần; đảo chuỗi cho thứ tự chọn tăng dần.
+When taking item i, the new state points to a **previous-layer** state. When skipping item i, keep the old state. Following the `previous` chain from the optimal solution yields item indices in decreasing order; reversing the sequence gives the increasing selection order.
 
-Trạng thái cần **bất biến** để một node đã lưu không bị thay lịch sử khi lọc những lớp tiếp theo. Nếu dùng một đối tượng mutable chia sẻ giữa các lớp rồi sửa `previous`, có thể vô tình tạo đường truy vết chọn lại một món hoặc khớp sai giá trị.
+States need to be **immutable** so a saved node does not have its history altered while filtering subsequent layers. If a mutable object is shared across layers and `previous` is modified, a traceback path can accidentally re-select an item or mismatch the value.
 
-Nếu một bài đòi nghiệm **ít món nhất khi đồng giá trị**, hoặc nghiệm **từ điển nhỏ nhất**, phép loại trội phải tính tới tiêu chí phá hòa này. Việc giữ ngẫu nhiên một đại diện vẫn tìm đúng **giá trị tối ưu**, nhưng chưa chắc trả đúng nghiệm theo quy tắc phụ.
+If a problem requires a solution with **fewest items on ties**, or the **lexicographically smallest** solution, dominance pruning must account for this tie-breaking criterion. Keeping an arbitrary representative still finds the correct **optimal value**, but may not return a solution satisfying the secondary rule.
 
-Một trạng thái cùng trọng lượng nhưng giá trị lớn hơn trội trạng thái giá trị thấp hơn đối với **mục tiêu chỉ tối đa tổng giá trị**. Nhưng nếu còn hàm mục tiêu phụ như giảm số món, cần mô hình hóa **thứ tự ưu tiên đa tiêu chí** một cách nhất quán.
+A state with the same weight and strictly larger value dominates one with lower value for the **objective of maximizing total value alone**. But if there is a secondary objective such as minimizing item count, a **multi-criteria priority order** must be modeled consistently.
 
-## 12. Quy trình chứng minh và kiểm thử quy tắc cắt tỉa
+## 12. Workflow for proving and testing pruning rules
 
-Trước khi loại trạng thái ở một bài DP mới, thực hiện:
+Before discarding states in a new DP problem, perform:
 
-1. **Định nghĩa đủ trạng thái:** ghi rõ lớp/tiến độ, vị trí, mask, ngân sách, thời gian và các ràng buộc ảnh hưởng tương lai.
-2. **Định nghĩa quan hệ trội:** với mọi thuộc tính, ghi rõ cần nhỏ hơn hay lớn hơn.
-3. **Chứng minh khả năng mở rộng:** với **mọi** cách hoàn thiện X từ B, chỉ ra một cách hoàn thiện từ A không kém.
-4. **Kiểm tra yêu cầu đầu ra:** giá trị tối ưu, một nghiệm hay đếm/đặc tả tie-break.
-5. **So với lời giải tham chiếu:** dùng DP không cắt tỉa hoặc vét cạn cho bài nhỏ, kể cả các trường hợp biên.
-6. **Theo dõi kích thước frontier:** phát hiện dữ liệu làm số trạng thái tăng rất lớn.
-7. **Tính đủ bộ nhớ:** cả trạng thái đang hoạt động lẫn lịch sử/truy vết còn giữ.
+1. **Define sufficient state:** specify layer/progress, position, mask, budget, time, and constraints affecting the future.
+2. **Define the dominance relation:** for every attribute, specify whether smaller or larger is needed.
+3. **Prove extendability:** for **every** completion X from B, exhibit a completion from A that is no worse.
+4. **Check output requirements:** optimal value, one solution, or counting/tie-break specification.
+5. **Compare against reference solution:** use unpruned DP or brute force on small cases, including edge cases.
+6. **Monitor frontier size:** detect inputs that cause state counts to grow very large.
+7. **Account for full memory:** both active states and retained history/traceback.
 
-Các ca kiểm thử quan trọng:
+Important test cases:
 
-| Ca | Điều cần xác minh |
+| Case | What to verify |
 | --- | --- |
-| Không có món | Đáp án 0, frontier chỉ có trạng thái khởi đầu. |
-| Sức chứa 0 | Không món trọng lượng dương nào được chọn. |
-| Hai món cùng trọng lượng, khác giá trị | Giữ đại diện giá trị cao hơn. |
-| Hai món cùng trọng lượng và giá trị | Có thể gộp cho tối ưu; đếm cách phải giữ multiplicity. |
-| Món nặng hơn nhưng ít giá trị hơn | Loại nếu cùng lớp và cùng tương lai. |
-| Món nhẹ hơn nhưng ít giá trị hơn | Không được tự động loại. |
-| Tất cả giá trị bằng 0 | Trạng thái rỗng đủ cho giá trị tối ưu. |
-| Nhiều điểm Pareto không so sánh được | Không xóa điểm chỉ vì giá trị thấp hơn. |
-| Yêu cầu dùng đúng C | Phải có quan hệ lọc khác; quy tắc `≤C` có thể sai. |
+| No items | Answer 0, frontier has only the initial state. |
+| Capacity 0 | No positive-weight item is chosen. |
+| Two items same weight, different value | Keep the higher-value representative. |
+| Two items same weight and value | Can merge for value optimization; counting ways must keep multiplicity. |
+| Heavier item with lower value | Discard if same layer and same future. |
+| Lighter item with lower value | Must not be automatically discarded. |
+| All values 0 | Empty state suffices for optimal value. |
+| Many incomparable Pareto points | Do not delete points merely because value is lower. |
+| Requiring exact C | Must have a different filter relation; `≤C` rule can be wrong. |
 
-Kiểm thử ngẫu nhiên có seed cố định chỉ hỗ trợ phát hiện lỗi triển khai. **Chứng minh đúng tổng quát** vẫn đến từ lập luận mỗi trạng thái bị bỏ được một đại diện giữ lại mô phỏng không kém trong mọi phần mở rộng.
+Fixed-seed random testing only helps detect implementation bugs. **General correctness proof** still comes from showing that every discarded state is simulated no worse by a retained representative across all extensions.
 
-## 13. Sai lầm phổ biến
+## 13. Common mistakes
 
-1. **So sánh trạng thái ở hai lớp khác nhau** mà không xét tập món còn lại.
-2. **Chỉ dùng điểm số hiện tại** để chọn một trạng thái duy nhất, không giữ các đánh đổi về tài nguyên.
-3. **Nhầm tương đương với bị trội:** cùng trọng lượng nhưng khác giá trị là dominance, không phải hai đại diện có cùng kết quả.
-4. **Gộp trạng thái khi cần đếm cách** nhưng bỏ mất số lượng lịch sử.
-5. **Dùng quy tắc trọng lượng nhẹ hơn cho bài bắt buộc đúng trọng lượng**, làm mất đường hoàn thiện hợp lệ.
-6. **Dùng mảng candidates đang thêm làm nguồn cho cùng món**, khiến một món 0/1 có thể được chọn nhiều lần.
-7. **Quên giới hạn sức chứa** trước khi sinh trạng thái chọn món.
-8. **Không gộp cùng trọng lượng** trước bước quét skyline, giữ nhiều trạng thái thừa.
-9. **Lọc running maximum khi chưa sắp theo trọng lượng**, loại nhầm điểm Pareto.
-10. **Sử dụng sai dấu min/max** cho bài tối đa giá trị hoặc tối thiểu chi phí.
-11. **Tự giả định frontier luôn nhỏ**, quên trường hợp có `2^n` trạng thái nondominated.
-12. **Không tính bộ nhớ con trỏ lịch sử**, dù frontier chỉ lưu ít điểm.
-13. **Không kiểm tra tràn số nguyên**, khiến quan hệ giá trị và thứ tự trội bị sai.
-14. **Gộp nhãn ở hai vị trí khác nhau** trong đường đi có tài nguyên.
-15. **Bỏ qua điều kiện phụ của tie-break**, trả nghiệm có giá trị đúng nhưng không đáp ứng yêu cầu thứ tự.
-16. **Đánh đồng heuristic cắt bớt K nhãn với loại trội an toàn**, rồi tuyên bố tối ưu tuyệt đối.
-17. **Không phân biệt một nghiệm tối ưu với số nghiệm tối ưu**, nhất là khi có món trùng.
-18. **Cho rằng kiểm thử 200 lần thay thế chứng minh**, trong khi kiểm thử chỉ phát hiện một phần lỗi.
+1. **Comparing states in two different layers** without accounting for remaining items.
+2. **Using only current score** to pick a single state, failing to keep resource trade-offs.
+3. **Confusing equivalence with dominance:** same weight but different value is dominance, not two representatives with the same outcome.
+4. **Merging states when counting ways** while losing the number of histories.
+5. **Using the lighter-weight rule for exact-weight problems**, losing valid completions.
+6. **Using the `candidates` array being appended to as the source for the same item**, allowing a 0/1 item to be picked multiple times.
+7. **Forgetting capacity bounds** before generating a take-item state.
+8. **Not merging same-weight states** before the skyline scan, retaining many redundant states.
+9. **Filtering by running maximum before sorting by weight**, mistakenly deleting Pareto points.
+10. **Using the wrong min/max direction** for maximizing value vs minimizing cost.
+11. **Assuming the frontier is always small**, forgetting cases with `2^n` nondominated states.
+12. **Not accounting for history pointer memory**, even when the frontier stores few points.
+13. **Not checking integer overflow**, corrupting value comparisons and dominance order.
+14. **Merging labels at two different positions** in resource-constrained paths.
+15. **Ignoring secondary tie-break conditions**, returning a solution with the right value that violates the ordering requirement.
+16. **Equating heuristic top-K pruning with safe dominance pruning**, then claiming guaranteed optimality.
+17. **Failing to distinguish one optimal solution from the number of optimal solutions**, especially with duplicate items.
+18. **Assuming 200 tests replace a proof**, whereas testing only catches some bugs.
 
-## 14. Bài tập có lời giải
+## 14. Exercises with solutions
 
-**Bài 1.** Ở cùng lớp i, A=(weight 4,value 10), B=(weight 6,value 8). A có trội B trong bài ba lô `weight≤C` không? **Lời giải:** có, vì 4≤6 và 10≥8; mọi tập món còn lại khả thi từ B cũng khả thi từ A và có tổng giá trị không thấp hơn.
+**Exercise 1.** In the same layer i, A=(weight 4,value 10), B=(weight 6,value 8). Does A dominate B in the `weight≤C` knapsack problem? **Solution:** yes, because 4≤6 and 10≥8; any set of remaining items feasible from B is also feasible from A and has no lower total value.
 
-**Bài 2.** A=(0,0), B=(2,5). Có thể xóa A vì B có nhiều giá trị hơn không? **Lời giải:** không; A còn nhiều sức chứa hơn, nên có thể chọn một món rất nặng và giá trị cao ở tương lai.
+**Exercise 2.** A=(0,0), B=(2,5). Can we delete A because B has more value? **Solution:** no; A has more remaining capacity, so it can pick a very heavy and high-value item in the future.
 
-**Bài 3.** Với hai món (2,5) và (3,4), C=7, frontier sau hai lượt là gì? **Lời giải:** `[(0,0),(2,5),(5,9)]`; trạng thái `(3,4)` bị `(2,5)` trội.
+**Exercise 3.** With two items (2,5) and (3,4), C=7, what is the frontier after two rounds? **Solution:** `[(0,0),(2,5),(5,9)]`; state `(3,4)` is dominated by `(2,5)`.
 
-**Bài 4.** Với bốn món (2,5),(3,4),(4,7),(5,8) và C=7, tối ưu là bao nhiêu? **Lời giải:** 13, chọn món 0 và 3; frontier sau bốn món có 6 điểm.
+**Exercise 4.** With four items (2,5),(3,4),(4,7),(5,8) and C=7, what is the optimum? **Solution:** 13, picking items 0 and 3; the frontier after four items has 6 points.
 
-**Bài 5.** Hai món giống nhau (2,5), C=2. Nếu hỏi số tập món tối ưu, đáp án bằng mấy? **Lời giải:** 2 tập, chọn chỉ món 0 hoặc chỉ món 1. Gộp hai lịch sử mà không cộng số cách sẽ sai.
+**Exercise 5.** Two identical items (2,5), C=2. If asked for the number of optimal item sets, what is the answer? **Solution:** 2 sets, choosing only item 0 or only item 1. Merging two histories without adding counts would be wrong.
 
-**Bài 6.** Tại sao cùng trọng lượng nhưng giá trị lớn hơn có thể thay thế trạng thái giá trị nhỏ hơn? **Lời giải:** cả hai còn đúng lượng tài nguyên và tập quyết định tương lai giống nhau; mọi phần mở rộng từ trạng thái kém hơn có thể áp dụng cho trạng thái tốt hơn với tổng giá trị cao hơn.
+**Exercise 6.** Why can a state with the same weight and strictly greater value replace a lower-value state? **Solution:** both have the exact same remaining resource and same set of future decisions; any extension from the worse state can be applied to the better state with higher total value.
 
-**Bài 7.** Vì sao sau khi sắp trọng lượng tăng có thể bỏ giá trị không cao hơn `bestValueSeen`? **Lời giải:** đã có trạng thái nhẹ hơn hoặc bằng mà đạt giá trị không thấp hơn; trạng thái mới bị trội.
+**Exercise 7.** Why, after sorting by increasing weight, can we discard values no greater than `bestValueSeen`? **Solution:** there is already a state with lighter or equal weight achieving no lower value; the new state is dominated.
 
-**Bài 8.** Với n món có trọng lượng=giá trị lần lượt 1,2,4,...,2^(n-1), C=2^n-1, frontier có thể lớn đến bao nhiêu? **Lời giải:** `2^n` điểm, vì mỗi tập con có tổng trọng lượng khác nhau và giá trị cũng bằng tổng trọng lượng; không cặp nào trội nhau.
+**Exercise 8.** With n items having weight=value respectively 1,2,4,...,2^(n-1), C=2^n-1, how large can the frontier become? **Solution:** `2^n` points, because every subset has a distinct total weight and value equal to total weight; no pair dominates another.
 
-**Bài 9.** Với bài buộc đúng C=6, các món (2,10),(3,9),(3,0), có được loại (3,9) vì (2,10) nhẹ hơn không? **Lời giải:** không; chỉ (3,9)+(3,0) tạo đủ trọng lượng 6, còn (2,10) cộng món cuối chỉ thành 5.
+**Exercise 9.** For a problem requiring exact C=6, items (2,10),(3,9),(3,0), can we discard (3,9) because (2,10) is lighter? **Solution:** no; only (3,9)+(3,0) creates exact weight 6, whereas (2,10) plus the last item only reaches 5.
 
-**Bài 10.** Hai nhãn đường đi có cùng nhiên liệu và chi phí, nhưng ở hai đỉnh khác nhau, có thể gộp không? **Lời giải:** không mặc định; các cạnh đi tiếp và đường tới đích có thể khác nhau.
+**Exercise 10.** Two path labels have the same fuel and cost, but are at two different vertices; can they be merged? **Solution:** not by default; outgoing edges and paths to the destination may differ.
 
-**Bài 11.** Chỉ cần giá trị tối ưu thì có cần giữ `previous` không? **Lời giải:** không. Dùng frontier chỉ chứa trọng lượng và giá trị, tránh giữ nhiều node lịch sử.
+**Exercise 11.** If only the optimal value is needed, do we need to keep `previous`? **Solution:** no. Use a frontier holding only weight and value to avoid retaining many history nodes.
 
-**Bài 12.** Một thuật toán giữ 100 trạng thái có giá trị lớn nhất ở mỗi bước mà không xét trọng lượng. Nó có được bảo đảm tìm tối ưu không? **Lời giải:** không; đây là cắt tỉa heuristic, có thể bỏ mất điểm nhẹ hơn và lợi thế về tài nguyên.
+**Exercise 12.** An algorithm keeps the 100 highest-value states at each step regardless of weight. Is it guaranteed to find the optimum? **Solution:** no; this is heuristic pruning and can lose lighter points with resource advantages.
 
-**Bài 13.** Tại sao chỉ sinh nhãn chọn món i từ frontier lớp trước? **Lời giải:** vì trong 0/1 knapsack, mỗi món được chọn tối đa một lần; nếu dùng nhãn vừa sinh trong cùng lượt sẽ có thể chọn món i hai lần.
+**Exercise 13.** Why do we only generate labels taking item i from the previous layer's frontier? **Solution:** because in 0/1 knapsack, each item is chosen at most once; using labels just created in the same round could pick item i twice.
 
-**Bài 14.** Một trạng thái dùng ít tài nguyên hơn nhưng có chi phí cao hơn có trội trạng thái khác trong bài tối thiểu chi phí không? **Lời giải:** chưa chắc; đó là một đánh đổi tài nguyên–chi phí không so sánh được.
+**Exercise 14.** Does a state using less resource but having higher cost dominate another state in a cost-minimization problem? **Solution:** not necessarily; that is an incomparable resource–cost trade-off.
 
-## 15. Checklist khi tối ưu trạng thái DP
+## 15. Checklist when optimizing DP states
 
-1. **Đầu ra là gì?** Giá trị tối ưu, một nghiệm, số nghiệm hay toàn bộ nghiệm?
-2. **Trạng thái đã đủ thông tin về tương lai chưa?** Cùng lớp i, vị trí, tập còn lại và mọi ràng buộc quan trọng?
-3. **Quan hệ trội đúng chiều chưa?** Tài nguyên muốn ít, lợi ích muốn nhiều hoặc chi phí muốn ít.
-4. **Có chứng minh được phép thay thế mọi phần mở rộng không?** Nếu không, đừng xóa trạng thái.
-5. **Ràng buộc dùng ≤C hay phải đúng =C?** Quan hệ trội có thể thay đổi hoàn toàn.
-6. **Có gộp trọng lượng bằng nhau đúng cách không?** Giữ giá trị tốt nhất, hoặc cộng số cách nếu bài cần.
-7. **Có giữ cả những trạng thái đánh đổi không so sánh được không?** Đó chính là nội dung frontier Pareto.
-8. **Có tránh dùng lại một món 0/1 ngay trong cùng lượt không?** Chỉ sinh từ frontier lớp trước.
-9. **Có kiểm soát chi phí O(F log F) và trường hợp F rất lớn không?** Pareto pruning không luôn nhanh hơn DP mảng.
-10. **Có cần phục dựng không?** Nếu có, lưu lịch sử bất biến và tính đủ bộ nhớ.
-11. **Có kiểm thử với DP tham chiếu hoặc vét cạn trên dữ liệu nhỏ chưa?** Chú ý trùng trạng thái, không có món, sức chứa 0.
-12. **Có phân biệt cắt tỉa có chứng minh và heuristic xấp xỉ không?** Không tuyên bố tối ưu tuyệt đối cho quy tắc chưa được chứng minh.
+1. **What is the output?** Optimal value, one solution, count of solutions, or all solutions?
+2. **Does the state hold enough information about the future?** Same layer i, position, remaining set, and all important constraints?
+3. **Is the dominance direction right?** Resource wanted small, profit wanted large or cost wanted small.
+4. **Is replacement proven for all extensions?** If not, do not delete states.
+5. **Is the constraint ≤C or exact =C?** The dominance relation can change completely.
+6. **Are equal weights merged properly?** Keep the best value, or add counts if required by the problem.
+7. **Are incomparable trade-off states retained?** That is the essence of the Pareto frontier.
+8. **Is reusing a 0/1 item in the same round avoided?** Generate only from the previous layer's frontier.
+9. **Are the O(F log F) cost and large-F case controlled?** Pareto pruning is not always faster than array DP.
+10. **Is reconstruction needed?** If yes, store immutable history and account for total memory.
+11. **Tested against reference DP or brute force on small data?** Watch out for duplicate states, zero items, zero capacity.
+12. **Distinguished proven pruning from approximate heuristics?** Never claim guaranteed optimality for unproven rules.
 
-**Ghi nhớ:** một trạng thái bị loại an toàn không phải vì nó “trông yếu”, mà vì **mọi cách hoàn thiện của nó đều có thể được một trạng thái còn lại mô phỏng không kém**. Hai lịch sử chỉ có thể gộp khi chúng **tương đương đối với thông tin tương lai và yêu cầu đầu ra**. Việc chứng minh điều này là cốt lõi của tối ưu quy hoạch động.
+**Remember:** a state is safely discarded not because it "looks weak," but because **every completion of it can be simulated no worse by a surviving state**. Two histories can be merged only when they are **equivalent with respect to future information and output requirements**. Proving this is the core of dynamic programming optimization.

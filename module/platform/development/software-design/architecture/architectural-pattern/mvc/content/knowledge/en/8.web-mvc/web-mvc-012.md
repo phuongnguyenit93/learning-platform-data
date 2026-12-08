@@ -1,89 +1,89 @@
-# Đặc tính không lưu trạng thái của HTTP và ảnh hưởng tới MVC
+# HTTP Statelessness and Its Impact on MVC
 
-HTTP được thiết kế theo mô hình request–response không lưu trạng thái giao thức (stateless): mỗi request phải mang đủ thông tin để máy chủ hiểu và xử lý yêu cầu hiện tại. Máy chủ không cần dựa vào một kết nối đang mở hoặc một request trước đó để diễn giải request tiếp theo. Đặc tính này giúp giao thức đơn giản, dễ mở rộng và phù hợp với hệ thống phân tán.
+HTTP is designed around a protocol-level stateless request–response model: every request must carry enough information for the server to understand and process the current call. The server does not need to rely on an open connection or an earlier request to interpret the next request. This property keeps the protocol simple, scalable, and well-suited to distributed systems.
 
-Tuy nhiên, ứng dụng web thường cần nhớ người dùng đã đăng nhập, giỏ hàng có gì, biểu mẫu nhiều bước đang ở đâu hoặc một thao tác trước đã hoàn tất chưa. Những thông tin đó là **trạng thái ứng dụng**. Ứng dụng có thể lưu chúng trong session, cơ sở dữ liệu, cache hoặc gửi một phần thông tin qua cookie hay token. Vì vậy, HTTP stateless không có nghĩa là ứng dụng MVC không được lưu trạng thái.
+However, web applications often need to remember whether a user is logged in, what is in a shopping cart, which step a multi-step form is on, or whether an earlier operation completed. That information is **application state**. Applications can store it in sessions, databases, caches, or send parts of it via cookies or tokens. Therefore, HTTP statelessness does not mean an MVC application cannot hold state.
 
-Trong MVC trên web, mỗi request thường tạo một lần thực thi Controller độc lập. Controller phải đọc thông tin cần thiết từ request và các nguồn trạng thái được quản lý rõ ràng, gọi Model hoặc dịch vụ ứng dụng, rồi tạo response. Thiết kế tốt cần phân biệt dữ liệu chỉ tồn tại trong một request với trạng thái cần tồn tại qua nhiều request.
+In web MVC, each request typically triggers an independent Controller execution. The Controller must read required data from the request and explicitly managed state sources, invoke the Model or application services, and produce a response. Good design separates data that exists only for a single request from state that must persist across multiple requests.
 
-## 1. HTTP stateless có nghĩa là gì?
+## 1. What Does HTTP Statelessness Mean?
 
-Một request HTTP chứa thông tin cần thiết để máy chủ xử lý yêu cầu, chẳng hạn:
+An HTTP request contains the information needed for the server to process the call, such as:
 
-- Phương thức HTTP như GET, POST, PUT, PATCH hoặc DELETE.
-- Đường dẫn và query parameter xác định tài nguyên hoặc điều kiện truy vấn.
-- Header mô tả kiểu dữ liệu, xác thực, cache và các tùy chọn khác.
-- Body chứa dữ liệu gửi lên, nếu phương thức và hợp đồng endpoint sử dụng body.
-- Cookie hoặc thông tin xác thực nếu ứng dụng cần liên kết request với người dùng hay phiên làm việc.
+- HTTP method such as `GET`, `POST`, `PUT`, `PATCH`, or `DELETE`.
+- Path and query parameters identifying the resource or query conditions.
+- Headers describing data formats, authentication, caching, and other options.
+- Body carrying submitted payload, if the method and endpoint contract use a body.
+- Cookies or authentication credentials if the application needs to associate the request with a user or session.
 
-Máy chủ nhận request, xử lý và trả response. Khi request tiếp theo đến, giao thức không tự mang theo ngữ cảnh thực thi của request trước đó. Nếu ứng dụng cần biết hai request thuộc cùng một người dùng hoặc cùng một phiên, ứng dụng phải dùng một cơ chế nhận diện và lưu trạng thái riêng.
+The server receives the request, processes it, and returns a response. When the next request arrives, the protocol does not automatically carry over the execution context of the previous request. If the application needs to know that two requests belong to the same user or session, it must employ its own identification and state storage mechanism.
 
 ~~~mermaid
 sequenceDiagram
-    participant Browser as Trình duyệt
-    participant Server as Máy chủ MVC
-    participant Store as Kho trạng thái
+    participant Browser as Browser
+    participant Server as MVC Server
+    participant Store as State Store
     Browser->>Server: Request 1: GET /cart
-    Server->>Store: Đọc giỏ hàng theo session/user
-    Store-->>Server: Dữ liệu giỏ hàng
+    Server->>Store: Read cart by session/user
+    Store-->>Server: Cart data
     Server-->>Browser: Response 1: HTML/JSON
-    Note over Browser,Server: Request 2 là một request HTTP mới
+    Note over Browser,Server: Request 2 is a brand-new HTTP request
     Browser->>Server: Request 2: POST /cart/items
-    Server->>Store: Cập nhật giỏ hàng theo session/user
-    Store-->>Server: Kết quả cập nhật
+    Server->>Store: Update cart by session/user
+    Store-->>Server: Update result
     Server-->>Browser: Response 2: redirect/JSON
 ~~~
 
-Request thứ hai không tự biết request thứ nhất đã đọc giỏ hàng. Ứng dụng nhận diện người dùng hoặc phiên qua cookie, token hay dữ liệu xác thực khác, rồi truy xuất trạng thái từ kho phù hợp.
+The second request does not inherently know that the first request read the cart. The application identifies the user or session via a cookie, token, or other credentials, then retrieves state from the appropriate store.
 
-### 1.1. Stateless của giao thức khác với stateless của ứng dụng
+### 1.1. Protocol Statelessness Differs from Application Statelessness
 
-Cần phân biệt ba khái niệm:
+Three concepts must be distinguished:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| **HTTP stateless** | Giao thức không tự duy trì ngữ cảnh nghiệp vụ giữa các request |
-| **Ứng dụng stateless theo request** | Mỗi request có thể được xử lý độc lập, không cần dữ liệu tạm nằm trong bộ nhớ của một instance cụ thể |
-| **Ứng dụng có session** | Ứng dụng liên kết nhiều request bằng một phiên và lưu trạng thái phiên ở một nơi được quản lý |
+| **HTTP statelessness** | The protocol does not automatically retain business context between requests |
+| **Per-request stateless application** | Each request can be handled independently without relying on temporary data stored in a specific instance's memory |
+| **Stateful-session application** | The application links multiple requests via a session and stores session state in a managed store |
 
-Một ứng dụng vẫn có thể dùng HTTP stateless nhưng lưu session phía máy chủ. Session là cơ chế của ứng dụng được xây dựng trên HTTP, thường dựa vào một session identifier trong cookie.
+An application still uses stateless HTTP while storing server-side sessions. A session is an application-level mechanism built on top of HTTP, typically relying on a session identifier inside a cookie.
 
-Ngược lại, một ứng dụng dùng token không có nghĩa là toàn bộ hệ thống không có trạng thái. Dữ liệu nghiệp vụ vẫn được lưu trong cơ sở dữ liệu; token có thể cần tra cứu quyền, kiểm tra thu hồi hoặc truy xuất thông tin người dùng.
+Conversely, an application using tokens does not mean the entire system has no state. Business data still lives in the database; tokens may still require permission lookups, revocation checks, or user detail retrieval.
 
-**Điểm cần nhớ:** HTTP không tự nhớ request trước, nhưng ứng dụng có thể chủ động lưu và khôi phục trạng thái giữa các request.
+**Key point:** HTTP does not automatically remember past requests, yet an application can intentionally persist and restore state between requests.
 
-## 2. Ảnh hưởng của HTTP stateless tới luồng MVC
+## 2. Impact of HTTP Statelessness on the MVC Flow
 
-Trong ứng dụng MVC phía máy chủ, mỗi request thường được định tuyến đến một phương thức Controller. Phương thức đó nhận dữ liệu đầu vào, gọi Model hoặc application service, rồi trả View hoặc response.
+In a server-side MVC application, each request is typically routed to a Controller method. That method receives input data, invokes the Model or application service, and returns a View or response.
 
-Một request không nên phụ thuộc vào việc một phương thức Controller khác đã chạy trước đó trong cùng instance. Các bước cần thiết để xử lý request phải được xác định từ dữ liệu request, danh tính đã xác thực và trạng thái được truy xuất từ nguồn có thẩm quyền.
+One request must never depend on another Controller method having run earlier on the same instance. Everything required to handle a request must be derived from request data, authenticated identity, and state retrieved from authoritative sources.
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request độc lập"] --> B["Controller"]
-    B --> C["Đọc path/query/body/cookie/principal"]
+    A["Independent HTTP request"] --> B["Controller"]
+    B --> C["Read path/query/body/cookie/principal"]
     C --> D["Application Service / Model"]
     D --> E["Database / Session Store / Cache"]
     E --> D
-    D --> F["Kết quả nghiệp vụ"]
+    D --> F["Business result"]
     F --> G["ViewModel / Response DTO"]
     G --> H["HTTP response"]
 ~~~
 
-Điều này ảnh hưởng đến cách thiết kế từng thành phần:
+This shapes how each component is designed:
 
-- **Controller** không giữ dữ liệu request của người dùng trong field của đối tượng dùng chung. Nó đọc đầu vào ở từng lần gọi và chuyển dữ liệu cần thiết đến use case.
-- **Model** và dịch vụ ứng dụng truy xuất trạng thái nghiệp vụ từ nguồn dữ liệu phù hợp, đồng thời bảo vệ quy tắc khi có nhiều request cùng thao tác.
-- **View** hiển thị dữ liệu của response hiện tại. Nếu cần giữ trạng thái giao diện qua lần tải trang, ứng dụng phải quyết định lưu trạng thái đó ở URL, session, client storage hoặc máy chủ.
-- **ViewModel/DTO** mang dữ liệu cho một response hoặc request cụ thể; nó không tự tồn tại sau khi request kết thúc.
+- **Controller** does not hold per-user request data in fields of a shared object. It reads input on each invocation and passes required data into the use case.
+- **Model** and application services retrieve business state from appropriate data sources while protecting rules when concurrent requests operate simultaneously.
+- **View** displays data for the current response. If UI state must persist across page loads, the application must decide whether to store it in the URL, session, client storage, or server.
+- **ViewModel/DTO** carries data for a specific response or request; it does not survive after the request ends.
 
-### 2.1. Vòng đời request không phải vòng đời người dùng
+### 2.1. Request Lifecycle Is Not User Lifecycle
 
-Một người dùng có thể thực hiện nhiều request trong một phiên đăng nhập. Mỗi request có thể đi qua một instance Controller hoặc một máy chủ ứng dụng khác nhau, tùy cách triển khai.
+One user can make many requests during a login session. Each request may hit a different Controller instance or a different application server, depending on deployment.
 
-Vì vậy, không nên xem field của Controller như nơi lưu trạng thái của người dùng. Trong Spring MVC, Controller thường là bean singleton. Nếu lưu **currentUser**, **currentCart** hoặc dữ liệu form vào field có thể thay đổi, nhiều request đồng thời sẽ ghi đè dữ liệu của nhau.
+Therefore, never treat Controller fields as storage for user state. In Spring MVC, Controllers are usually singleton beans. Storing `currentUser`, `currentCart`, or form data in a mutable field allows concurrent requests to overwrite each other's data.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 @Controller
@@ -102,9 +102,9 @@ class TaskController {
 }
 ~~~
 
-Field **currentUserName** được chia sẻ giữa các request vì Controller thường là singleton. Hai người dùng truy cập gần như đồng thời có thể ghi đè giá trị của nhau.
+The `currentUserName` field is shared across requests because Controllers are usually singletons. Two users accessing `/profile` nearly simultaneously can overwrite each other's value.
 
-Cách phù hợp là dùng biến cục bộ hoặc tham số theo request:
+The proper approach is using local variables or per-request parameters:
 
 ~~~java
 @Controller
@@ -121,123 +121,123 @@ class TaskController {
 }
 ~~~
 
-Đối tượng Model trong ví dụ là vùng chứa dữ liệu cho View của request hiện tại. Nó không phải kho lưu trạng thái dài hạn của người dùng.
+The `Model` object in this example is the data container for the View of the current request. It is not a long-term user state store.
 
-## 3. Trạng thái nào thuộc request, session và cơ sở dữ liệu?
+## 3. Which State Belongs in Request, Session, and Database?
 
-Không phải mọi dữ liệu đều cần được lưu lâu dài. Cần chọn nơi lưu theo thời gian sống, phạm vi chia sẻ và yêu cầu nhất quán.
+Not all data needs long-term persistence. Choose the storage location based on lifetime, sharing scope, and consistency requirements.
 
-| Loại trạng thái | Ví dụ | Nơi lưu phù hợp |
+| State Type | Example | Appropriate Storage |
 |---|---|---|
-| Dữ liệu riêng của request | Path variable, query, form đã binding, lỗi validation | Tham số Controller, request attribute, Model của request |
-| Trạng thái phiên người dùng | ID giỏ hàng tạm, tiến trình wizard, thông tin phiên đăng nhập | Server-side session hoặc kho phiên dùng chung |
-| Trạng thái nghiệp vụ lâu dài | Đơn hàng, công việc, hồ sơ, thanh toán | Cơ sở dữ liệu hoặc hệ thống lưu trữ có thẩm quyền |
-| Trạng thái trình bày phía trình duyệt | Tab đang mở, bộ lọc chưa lưu, vị trí cuộn | URL, state của client, session storage hoặc local storage tùy nhu cầu |
-| Dữ liệu tạm có thể tái tạo | Kết quả truy vấn, dữ liệu tham chiếu | Cache có chính sách hết hạn và làm mới |
+| Per-request data | Path variables, query params, bound form, validation errors | Controller parameters, request attributes, request `Model` |
+| User session state | Temporary cart ID, wizard progress, login session info | Server-side session or shared session store |
+| Durable business state | Orders, tasks, profiles, payments | Database or authoritative storage system |
+| Browser presentation state | Active tab, unsaved filter, scroll position | URL, client state, session storage, or local storage as needed |
+| Reconstructible temporary data | Query results, reference data | Cache with expiration and refresh policy |
 
-### 3.1. Request scope
+### 3.1. Request Scope
 
-Request scope phù hợp với dữ liệu chỉ cần trong một lần xử lý HTTP, ví dụ:
+Request scope suits data needed only within a single HTTP execution, such as:
 
-- Thông tin người dùng hiện tại đã xác thực.
-- Dữ liệu form vừa binding.
-- Danh sách lỗi validation.
-- ViewModel dùng để render một trang.
-- Correlation ID phục vụ truy vết request.
+- Authenticated current user info.
+- Just-bound form data.
+- List of validation errors.
+- ViewModel used to render one page.
+- Correlation ID for request tracing.
 
-Khi response hoàn tất, dữ liệu request scope không nên được xem là còn tồn tại cho request kế tiếp.
+Once the response completes, request-scoped data must not be assumed to exist for the next request.
 
-Trong Spring MVC, các tham số phương thức Controller, **BindingResult** và **org.springframework.ui.Model** thường là cách tự nhiên để xử lý dữ liệu của request hiện tại.
+In Spring MVC, Controller method parameters, `BindingResult`, and `org.springframework.ui.Model` are natural ways to handle data for the current request.
 
-### 3.2. Session scope
+### 3.2. Session Scope
 
-Session dùng để liên kết nhiều request của cùng một phiên. Ví dụ, người dùng có thể thêm nhiều sản phẩm vào giỏ hàng rồi chuyển sang trang thanh toán. Ứng dụng cần biết các request đó cùng thao tác trên một giỏ hàng.
+Sessions link multiple requests belonging to the same session. For example, a user may add several items to a cart and then proceed to checkout. The application needs to know those requests operate on the same cart.
 
-Một cách triển khai là lưu một session identifier ở cookie của trình duyệt và lưu dữ liệu phiên ở máy chủ hoặc một kho session dùng chung. Trình duyệt gửi cookie phù hợp theo phạm vi domain/path và chính sách cookie; máy chủ dùng identifier để tìm phiên.
+One implementation stores a session identifier in a browser cookie and stores session data on the server or in a shared session store. The browser sends the cookie on matching domain/path requests per cookie policy; the server uses the identifier to locate the session.
 
-Không nên mặc định lưu toàn bộ đối tượng nghiệp vụ lớn vào session. Có thể chỉ lưu **cartId** hoặc **wizardId** trong session, còn nội dung giỏ hàng hoặc bản nháp được lưu ở database. Cách này giảm kích thước session và dễ chia sẻ trạng thái giữa các instance ứng dụng.
+Avoid storing large business objects in the session by default. You can store only `cartId` or `wizardId` in the session while keeping cart items or drafts in the database. This shrinks session size and makes sharing state across application instances easier.
 
-### 3.3. Trạng thái nghiệp vụ lâu dài
+### 3.3. Durable Business State
 
-Đơn hàng đã tạo, công việc đã hoàn thành hoặc giao dịch thanh toán không nên chỉ tồn tại trong session. Người dùng có thể đăng xuất, session hết hạn hoặc chuyển thiết bị. Dữ liệu cần tồn tại qua những sự kiện đó phải được lưu ở nơi có độ bền phù hợp.
+Created orders, completed tasks, or payment transactions must not live solely in the session. Users can log out, sessions can expire, or users can switch devices. Data that must survive those events must be persisted with appropriate durability.
 
-Session có thể giữ một tham chiếu đến tài nguyên đang thao tác, nhưng cơ sở dữ liệu vẫn là nguồn dữ liệu có thẩm quyền. Mọi thao tác cập nhật phải xác minh người dùng có quyền truy cập tài nguyên đó.
+A session may hold a reference to the active resource, yet the database remains the authoritative data source. Every update operation must verify the user has permission to access that resource.
 
-## 4. Cookie, session và token giải quyết vấn đề gì?
+## 4. What Do Cookies, Sessions, and Tokens Solve?
 
-HTTP stateless không cung cấp sẵn khái niệm người dùng đã đăng nhập. Ứng dụng cần một cơ chế để nhận diện request.
+Stateless HTTP provides no built-in concept of a logged-in user. Applications need a mechanism to identify requests.
 
 ### 4.1. Cookie
 
-Cookie là dữ liệu mà máy chủ yêu cầu trình duyệt lưu và gửi lại trong các request phù hợp. Cookie thường được dùng để mang session identifier hoặc một số tùy chọn phía client.
+A cookie is data the server asks the browser to store and send back on matching requests. Cookies are commonly used to carry a session identifier or certain client-side preferences.
 
-Một cookie session nên chứa mã nhận diện khó đoán, không nên chứa toàn bộ dữ liệu nhạy cảm của phiên. Các thuộc tính quan trọng:
+A session cookie should hold an unpredictable identifier rather than the entire sensitive session payload. Key attributes include:
 
-- **Secure:** chỉ gửi cookie qua kết nối HTTPS.
-- **HttpOnly:** JavaScript phía trang không đọc được cookie qua document.cookie.
-- **SameSite:** kiểm soát một số trường hợp cookie được gửi trong request cross-site; có thể hỗ trợ giảm nguy cơ CSRF.
-- **Path/Domain:** xác định phạm vi request mà cookie được gửi cùng.
-- **Max-Age/Expires:** xác định thời hạn cookie ở phía trình duyệt.
+- **Secure:** transmit cookie only over HTTPS connections.
+- **HttpOnly:** prevents page JavaScript from reading the cookie via `document.cookie`.
+- **SameSite:** controls when cookies are sent on cross-site requests; helps mitigate CSRF risks.
+- **Path/Domain:** defines the scope of requests that include the cookie.
+- **Max-Age/Expires:** defines cookie lifetime in the browser.
 
-Các thuộc tính này cần được cấu hình theo cách triển khai và luồng xác thực. HttpOnly giảm khả năng JavaScript đọc cookie nhưng không tự ngăn XSS; SameSite cũng không thay thế toàn bộ cơ chế chống CSRF.
+These attributes must be configured to match deployment and authentication flows. `HttpOnly` reduces JavaScript access to cookies but does not prevent XSS on its own; `SameSite` also does not replace comprehensive CSRF protection.
 
-### 4.2. Server-side session
+### 4.2. Server-Side Session
 
-Trong mô hình session phía máy chủ:
+In the server-side session model:
 
-1. Người dùng đăng nhập thành công.
-2. Máy chủ tạo session và gửi session identifier qua cookie.
-3. Trình duyệt gửi cookie trong những request tiếp theo thuộc phạm vi.
-4. Máy chủ tra session store để khôi phục ngữ cảnh phiên.
-5. Khi logout hoặc hết hạn, session bị vô hiệu hóa theo chính sách.
+1. The user logs in successfully.
+2. The server creates a session and sends a session identifier via cookie.
+3. The browser sends the cookie in subsequent in-scope requests.
+4. The server queries the session store to restore session context.
+5. On logout or expiration, the session is invalidated per policy.
 
-Session store có thể là bộ nhớ cục bộ, Redis, database hoặc một hệ thống phân tán khác. Nếu ứng dụng chạy nhiều instance, lưu session chỉ trong bộ nhớ của một instance sẽ tạo phụ thuộc vào máy chủ đó. Có thể dùng session store dùng chung hoặc cơ chế affinity có chủ đích, nhưng affinity không thay thế yêu cầu quản lý vòng đời và khả năng phục hồi của session.
+The session store can be local memory, Redis, a database, or another distributed store. If the application runs multiple instances, storing sessions only in one instance's memory creates a dependency on that server. A shared session store or intentional sticky-session affinity can be used, though affinity does not eliminate the need for session lifecycle management and resilience.
 
-### 4.3. Token xác thực
+### 4.3. Authentication Tokens
 
-Một số API dùng token trong header Authorization, ví dụ Bearer token. Token giúp client chứng minh danh tính hoặc quyền truy cập theo cơ chế xác thực đã thỏa thuận.
+Some APIs use tokens in the `Authorization` header, such as Bearer tokens. Tokens allow clients to prove identity or access rights under an agreed authentication scheme.
 
-JWT có thể chứa claim và được xác minh chữ ký mà không cần tra session ở mỗi request. Tuy vậy:
+A JWT can carry claims and have its signature verified without querying a session store on every request. However:
 
-- Token vẫn có thời hạn và cần kiểm tra issuer, audience, signature, expiry và các claim liên quan.
-- Khi quyền người dùng thay đổi, token cũ có thể tiếp tục mang claim cũ cho đến khi hết hạn, trừ khi có cơ chế thu hồi hoặc tra cứu bổ sung.
-- Token bị lộ có thể bị sử dụng cho đến khi hết hiệu lực hoặc bị vô hiệu hóa.
-- Token không thay thế cơ sở dữ liệu nghiệp vụ và kiểm tra quyền trên từng tài nguyên.
+- Tokens still expire and must have issuer, audience, signature, expiry, and relevant claims verified.
+- When user permissions change, an old token may still carry stale claims until it expires unless revocation or supplemental lookups exist.
+- Leaked tokens can be abused until they expire or are invalidated.
+- Tokens do not replace the business database or resource-level permission checks.
 
-Vì vậy, session và token là hai cách quản lý ngữ cảnh xác thực khác nhau; lựa chọn phụ thuộc loại client, yêu cầu thu hồi, bảo mật và kiến trúc triển khai.
+Thus, sessions and tokens are two ways to manage authentication context; the choice depends on client type, revocation needs, security, and deployment architecture.
 
-## 5. MVC xử lý biểu mẫu qua nhiều request
+## 5. How MVC Handles Forms Across Multiple Requests
 
-Một biểu mẫu HTML thường tạo ra ít nhất hai request: GET để hiển thị form và POST để gửi dữ liệu. Hai request độc lập theo HTTP. Controller không thể dựa vào việc biến cục bộ của GET còn tồn tại khi POST đến.
+An HTML form typically involves at least two requests: `GET` to display the form and `POST` to submit data. The two requests are independent under HTTP. A Controller cannot rely on local variables from the `GET` still existing when the `POST` arrives.
 
-Luồng thường gặp:
+Common flow:
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant Controller as Controller
     participant Model as Model / Service
-    User->>Browser: Mở trang tạo công việc
+    User->>Browser: Open create task page
     Browser->>Controller: GET /tasks/new
-    Controller->>Model: Chuẩn bị dữ liệu tham chiếu
-    Model-->>Controller: Dữ liệu cần thiết
+    Controller->>Model: Prepare reference data
+    Model-->>Controller: Required data
     Controller-->>Browser: HTML + form
-    User->>Browser: Nhập tiêu đề và gửi
+    User->>Browser: Enter title and submit
     Browser->>Controller: POST /tasks
-    Controller->>Controller: Binding và validation
-    Controller->>Model: Tạo công việc
-    Model-->>Controller: Kết quả
+    Controller->>Controller: Bind and validate
+    Controller->>Model: Create task
+    Model-->>Controller: Result
     Controller-->>Browser: Redirect
     Browser->>Controller: GET /tasks/{id}
-    Controller-->>Browser: Trang chi tiết
+    Controller-->>Browser: Detail page
 ~~~
 
-### 5.1. Không dùng biến trong Controller để giữ form giữa GET và POST
+### 5.1. Do Not Use Controller Fields to Retain Form State Between GET and POST
 
-Form cần được gửi lại trong POST hoặc được lưu trong session/draft nếu là quy trình nhiều bước. Không nên gán form vào field của Controller sau GET và mong POST sau đó đọc được field đó.
+Forms must be resubmitted in the `POST` or saved in a session/draft if part of a multi-step workflow. Never assign a form to a Controller field after `GET` expecting the later `POST` to read it.
 
-Ví dụ Spring MVC:
+Spring MVC example:
 
 ~~~java
 @PostMapping("/tasks")
@@ -252,68 +252,68 @@ String create(
 
     TaskResult created = taskService.create(form.title());
     redirectAttributes.addFlashAttribute(
-        "notice", "Đã tạo công việc thành công."
+        "notice", "Task created successfully."
     );
 
     return "redirect:/tasks/" + created.id();
 }
 ~~~
 
-Dữ liệu form được binding lại từ request POST. Nếu validation thất bại, Controller trả lại View cùng lỗi của request hiện tại. Nếu thành công, use case tạo tài nguyên và Controller chuyển hướng.
+Form data is bound fresh from the `POST` request. If validation fails, the Controller returns the View along with the current request's errors. On success, the use case creates the resource and the Controller redirects.
 
 ### 5.2. Post–Redirect–Get (PRG)
 
-Post–Redirect–Get là mẫu xử lý phổ biến cho biểu mẫu:
+Post–Redirect–Get is a common pattern for forms:
 
-1. Trình duyệt gửi POST.
-2. Server xử lý và trả redirect.
-3. Trình duyệt gửi GET đến URL đích.
-4. Trang kết quả được hiển thị bằng GET.
+1. Browser sends `POST`.
+2. Server processes and returns redirect.
+3. Browser sends `GET` to target URL.
+4. Result page is displayed via `GET`.
 
-PRG giúp khi người dùng refresh trang kết quả, trình duyệt tải lại GET thay vì hỏi gửi lại POST vừa tạo tài nguyên. Nó cũng tạo URL có thể bookmark hoặc chia sẻ cho trang kết quả.
+PRG ensures that when the user refreshes the result page, the browser reloads `GET` rather than prompting to resubmit the creation `POST`. It also provides a bookmarkable or shareable URL for the result page.
 
-PRG không bảo đảm một thao tác chỉ chạy đúng một lần. Người dùng có thể nhấn nút hai lần, mạng có thể retry hoặc request có thể được gửi lại trước khi redirect được nhận. Với thao tác quan trọng, cần thêm cơ chế idempotency hoặc kiểm soát trùng lặp ở phía server.
+PRG does not guarantee an operation executes only once. Users can double-click, networks can retry, or requests can be re-sent before the redirect arrives. For critical operations, add idempotency or server-side deduplication checks.
 
-### 5.3. Flash attribute và dữ liệu chỉ dùng sau redirect
+### 5.3. Flash Attributes and Data Used Only After Redirect
 
-Sau khi POST thành công, ứng dụng thường muốn hiển thị thông báo ở trang GET tiếp theo. Trong Spring MVC, RedirectAttributes có thể thêm flash attribute. Dữ liệu này được giữ tạm qua redirect rồi loại bỏ sau khi được lấy ở request đích.
+After a successful `POST`, applications often want to show a notice on the subsequent `GET` page. In Spring MVC, `RedirectAttributes` can attach flash attributes. This data is temporarily held across the redirect and removed once consumed by the target request.
 
-Flash attribute phù hợp với thông báo như “Đã lưu thành công” hoặc lỗi nghiệp vụ cần hiển thị một lần. Không nên dùng flash attribute làm kho lưu trạng thái nghiệp vụ lâu dài.
+Flash attributes fit notices like "Saved successfully" or one-time business errors. Never use flash attributes as storage for long-lived business state.
 
-## 6. Quy trình nhiều bước và trạng thái tạm
+## 6. Multi-Step Workflows and Temporary State
 
-Một wizard đăng ký hoặc thanh toán có thể trải qua nhiều request: nhập thông tin, xác nhận, chọn phương thức và hoàn tất. Vì HTTP stateless, ứng dụng phải quyết định cách giữ tiến trình.
+A registration or checkout wizard can span many requests: entering details, confirming, selecting payment, and finalizing. Because HTTP is stateless, the application must decide how to retain progress.
 
-Có một số cách:
+Options include:
 
-- **Lưu draft trong session:** phù hợp với dữ liệu tạm, thời gian sống ngắn và gắn với phiên.
-- **Lưu draft trong database:** phù hợp khi người dùng cần tiếp tục trên thiết bị khác, cần kiểm toán hoặc dữ liệu có giá trị lâu dài.
-- **Đưa trạng thái không nhạy cảm vào URL:** phù hợp với bộ lọc, trang hiện tại hoặc bước có thể chia sẻ/bookmark.
-- **Dùng token tham chiếu có chữ ký hoặc mã định danh ngẫu nhiên:** chỉ khi có thiết kế rõ về xác minh, hết hạn và quyền truy cập.
+- **Saving drafts in session:** suits temporary, short-lived data tied to a session.
+- **Saving drafts in database:** suits workflows users may resume on another device, require auditing, or hold durable value.
+- **Putting non-sensitive state in URLs:** suits filters, current page, or shareable/bookmarkable steps.
+- **Using signed reference tokens or random identifiers:** only with clear design around verification, expiration, and access permissions.
 
-Không nên gửi toàn bộ trạng thái quan trọng qua hidden input rồi tin rằng dữ liệu đó chưa bị sửa. Hidden input vẫn do client kiểm soát. Nếu client gửi **price=100** hoặc **role=ADMIN**, server phải bỏ qua hoặc xác minh theo dữ liệu có thẩm quyền.
+Never send critical state via hidden inputs and trust that the data was not tampered with. Hidden inputs remain under client control. If the client sends `price=100` or `role=ADMIN`, the server must ignore them or verify against authoritative data.
 
-Với Spring MVC, **@SessionAttributes** có thể giữ một số model attribute qua nhiều request trong phạm vi Controller. Khi quy trình hoàn tất, cần gọi **SessionStatus.setComplete()** để kết thúc trạng thái được quản lý. Cần cân nhắc timeout, nhiều tab đồng thời và việc người dùng mở hai wizard cùng lúc; một thuộc tính session đơn lẻ có thể bị hai luồng ghi đè.
+With Spring MVC, `@SessionAttributes` can retain selected model attributes across requests within a Controller's scope. When the workflow finishes, call `SessionStatus.setComplete()` to clear managed state. Account for timeouts, concurrent tabs, and users opening two wizards simultaneously; a single session attribute can be overwritten by two concurrent flows.
 
-## 7. Tính độc lập của request ảnh hưởng đến retry và thao tác lặp
+## 7. Request Independence Affects Retries and Duplicate Operations
 
-Mạng không bảo đảm client luôn nhận được response. Server có thể đã xử lý xong POST nhưng kết nối bị đứt trước khi trình duyệt nhận kết quả. Client không biết chắc thao tác đã thành công hay chưa và có thể gửi lại.
+Networks do not guarantee clients always receive responses. The server may finish processing a `POST` before the connection drops and the browser never sees the result. The client does not know whether the operation succeeded and may retry.
 
-HTTP định nghĩa ngữ nghĩa phương thức để client và server phối hợp:
+HTTP defines method semantics so clients and servers can coordinate:
 
-| Phương thức | Ngữ nghĩa thường gặp | Lưu ý |
+| Method | Common Semantics | Notes |
 |---|---|---|
-| GET | Đọc tài nguyên, được xem là safe | Không nên dùng để thay đổi trạng thái nghiệp vụ |
-| POST | Gửi dữ liệu hoặc yêu cầu xử lý | Không mặc định idempotent; retry có thể tạo thao tác lặp |
-| PUT | Tạo hoặc thay thế biểu diễn tại URI | Được định nghĩa là idempotent theo ngữ nghĩa HTTP |
-| PATCH | Cập nhật một phần tài nguyên | Tính idempotent phụ thuộc cách định nghĩa thao tác |
-| DELETE | Xóa tài nguyên | Được định nghĩa là idempotent theo ngữ nghĩa; response các lần gọi có thể khác nhau |
+| `GET` | Read resource, considered safe | Must not be used to alter business state |
+| `POST` | Submit data or request processing | Not idempotent by default; retries can cause duplicate effects |
+| `PUT` | Create or replace representation at URI | Defined as idempotent in HTTP semantics |
+| `PATCH` | Partially update resource | Idempotency depends on how the operation is defined |
+| `DELETE` | Delete resource | Defined as idempotent in semantics; responses across calls may differ |
 
-Idempotent nghĩa là thực hiện cùng một request nhiều lần có hiệu quả trạng thái cuối tương đương với thực hiện một lần. Điều đó không có nghĩa mọi lần gọi phải trả response giống hệt nhau hoặc không có log/tác dụng phụ kỹ thuật.
+Idempotent means executing the same request multiple times yields the same final state effect as executing it once. It does not mean every call must return an identical response or have zero technical logs/side effects.
 
-### 7.1. Idempotency key cho thao tác tạo quan trọng
+### 7.1. Idempotency Keys for Critical Creation Operations
 
-Với thanh toán hoặc tạo đơn hàng, có thể dùng idempotency key. Client gửi một mã duy nhất cho một ý định thao tác; server lưu kết quả gắn với mã đó và trả lại kết quả cũ nếu cùng key được gửi lại theo quy tắc.
+For payments or order creation, idempotency keys can be used. The client sends a unique key representing one operation intent; the server stores the outcome linked to that key and returns the prior result if the same key arrives again under defined rules.
 
 ~~~http
 POST /api/orders
@@ -321,26 +321,26 @@ Idempotency-Key: 8c1f...unique-operation-key
 Content-Type: application/json
 ~~~
 
-Server cần ràng buộc key với người dùng, endpoint hoặc loại thao tác, lưu trạng thái xử lý và kết quả, đồng thời xử lý trường hợp hai request cùng key đến đồng thời. Chỉ thêm header mà không lưu và kiểm tra ở server thì không tạo ra idempotency.
+The server must scope keys to the user, endpoint, or operation type, persist processing state and outcomes, and handle two concurrent requests arriving with the same key. Adding the header without storing and checking it on the server does not achieve idempotency.
 
-### 7.2. PRG và idempotency giải quyết hai vấn đề khác nhau
+### 7.2. PRG and Idempotency Solve Two Different Problems
 
-PRG giảm việc trình duyệt gửi lại POST khi refresh trang kết quả. Idempotency bảo vệ thao tác trước request trùng lặp do double-click, retry, timeout hoặc client gửi lại. Các thao tác có hậu quả tài chính hoặc tạo dữ liệu quan trọng có thể cần cả hai.
+PRG reduces browser `POST` resubmissions when refreshing a result page. Idempotency protects operations against duplicate requests caused by double-clicks, retries, timeouts, or client replays. Operations with financial consequences or critical creation effects may require both.
 
-## 8. Nhiều request đồng thời và cập nhật mất dữ liệu
+## 8. Concurrent Requests and Lost Updates
 
-HTTP stateless cho phép nhiều request độc lập được xử lý đồng thời. Hai tab trình duyệt hoặc hai người dùng có thể cùng đọc rồi cập nhật một tài nguyên. Nếu không kiểm soát, lần ghi sau có thể ghi đè thay đổi của lần ghi trước.
+Stateless HTTP allows many independent requests to execute concurrently. Two browser tabs or two users can read and then update the same resource simultaneously. Without controls, a later write can overwrite changes from an earlier write.
 
-Ví dụ:
+For example:
 
-1. Request A đọc công việc với version 4.
-2. Request B cũng đọc version 4.
-3. A cập nhật tiêu đề và lưu thành version 5.
-4. B cập nhật trạng thái dựa trên dữ liệu version 4 và ghi đè một phần thay đổi của A.
+1. Request A reads task at version 4.
+2. Request B also reads version 4.
+3. A updates the title and saves as version 5.
+4. B updates the status based on version 4 data and overwrites part of A's change.
 
-Có thể dùng optimistic locking với version hoặc timestamp. Khi cập nhật, server chỉ chấp nhận nếu phiên bản hiện tại vẫn bằng phiên bản mà client đã đọc.
+Optimistic locking with a version number or timestamp can prevent this. On update, the server accepts the write only if the current version still matches the version the client read.
 
-Ví dụ với JPA:
+Example with JPA:
 
 ~~~java
 @Entity
@@ -355,50 +355,50 @@ class Task {
 }
 ~~~
 
-Khi hai transaction cùng cập nhật một phiên bản, một transaction có thể thất bại do optimistic locking. Ứng dụng cần chuyển lỗi đó thành thông báo xung đột hoặc yêu cầu người dùng tải lại dữ liệu. Không nên tự động retry mọi thao tác nếu việc áp dụng lại có thể làm thay đổi ý nghĩa nghiệp vụ.
+When two transactions concurrently update the same version, one transaction fails due to optimistic locking. The application must turn that failure into a conflict notice or prompt the user to reload data. Never blindly auto-retry every operation if reapplying it could change business meaning.
 
-Đối với API, có thể dùng ETag và If-Match để kiểm tra phiên bản biểu diễn. Server chỉ thực hiện cập nhật nếu ETag còn khớp; nếu không, trả lỗi tiền điều kiện hoặc xung đột theo hợp đồng API.
+For APIs, `ETag` and `If-Match` can validate representation versions. The server performs the update only if the `ETag` still matches; otherwise, it returns a precondition or conflict error per API contract.
 
-## 9. Caching và HTTP stateless
+## 9. Caching and HTTP Statelessness
 
-Vì request GET mô tả tài nguyên cần đọc, HTTP có các cơ chế cache ở trình duyệt, proxy và CDN. Cache giúp giảm tải server và tăng tốc response, nhưng phải được cấu hình theo tính công khai và mức độ thay đổi của dữ liệu.
+Because `GET` requests identify resources to read, HTTP supports caching in browsers, proxies, and CDNs. Caching reduces server load and speeds up responses, though it must be configured according to data visibility and volatility.
 
-Một số header thường gặp:
+Common headers:
 
-- **Cache-Control:** quy định response có được cache không, cache ở đâu và trong bao lâu.
-- **ETag:** mã đại diện cho phiên bản biểu diễn; client có thể gửi If-None-Match để hỏi nội dung có thay đổi không.
-- **Last-Modified / If-Modified-Since:** dùng thời điểm sửa đổi để kiểm tra lại tài nguyên.
-- **Vary:** chỉ ra header request nào ảnh hưởng đến cách tạo response, ví dụ Accept-Encoding.
+- **`Cache-Control`:** dictates whether a response may be cached, where, and for how long.
+- **`ETag`:** identifier representing a representation version; clients can send `If-None-Match` to ask if content changed.
+- **`Last-Modified` / `If-Modified-Since`:** uses modification timestamps to revalidate resources.
+- **`Vary`:** specifies which request headers affect response construction, e.g., `Accept-Encoding`.
 
-Dữ liệu công khai, ít thay đổi có thể được cache lâu hơn. Dữ liệu cá nhân hoặc nhạy cảm cần chính sách thận trọng; có thể dùng **Cache-Control: private** hoặc **no-store** tùy yêu cầu. Không được để response chứa dữ liệu của một người dùng được dùng lại cho người khác qua shared cache.
+Public, rarely changing data can be cached longer. Personal or sensitive data requires conservative policies; use `Cache-Control: private` or `no-store` as required. Never allow a response containing one user's data to be served to another user from a shared cache.
 
-Cache cũng là một nguồn trạng thái tạm. Dữ liệu cache có thể hết hạn hoặc bị loại bỏ, nên Model không được coi cache là nguồn dữ liệu có thẩm quyền nếu dữ liệu cần tồn tại lâu dài. Cần có chiến lược invalidation hoặc cập nhật cache khi nghiệp vụ thay đổi.
+Caches are also a source of temporary state. Cached data can expire or be evicted, so the Model must never treat a cache as the authoritative data source for durable data. Have an invalidation or cache refresh strategy when business state changes.
 
-## 10. Bảo mật session và request
+## 10. Session and Request Security
 
-Khi dùng cookie hoặc session để liên kết request, ứng dụng cần bảo vệ cả định danh phiên và thao tác thay đổi trạng thái.
+When using cookies or sessions to link requests, applications must protect both session identifiers and state-changing operations.
 
-### 10.1. Session fixation và vòng đời session
+### 10.1. Session Fixation and Session Lifecycle
 
-Sau khi xác thực thành công, ứng dụng cần thay đổi session identifier hoặc dùng cơ chế bảo vệ session fixation của framework. Khi logout, session phía máy chủ cần được vô hiệu hóa và cookie tương ứng được xử lý theo cấu hình.
+After successful authentication, applications should rotate the session identifier or use the framework's session fixation protection. Upon logout, the server-side session must be invalidated and corresponding cookies handled per configuration.
 
-Session identifier có thể bị đánh cắp qua XSS, thiết bị dùng chung hoặc kênh truyền không an toàn. Vì vậy, cần HTTPS, cookie Secure/HttpOnly/SameSite phù hợp, thời hạn session hợp lý và kiểm soát quyền truy cập.
+Session identifiers can be stolen via XSS, shared devices, or insecure channels. Therefore, enforce HTTPS, proper `Secure`/`HttpOnly`/`SameSite` cookie attributes, reasonable session timeouts, and access checks.
 
-### 10.2. CSRF với xác thực dựa trên cookie
+### 10.2. CSRF with Cookie-Based Authentication
 
-Trình duyệt tự gửi cookie trong những request phù hợp. Điều này tiện cho session login nhưng cũng có nghĩa một trang khác có thể tìm cách khiến trình duyệt gửi request đến ứng dụng đang đăng nhập. Nếu request thay đổi trạng thái không được bảo vệ, có thể phát sinh CSRF.
+Browsers automatically attach cookies on matching requests. This is convenient for session logins, yet it also means another site can attempt to trigger requests from the browser to an authenticated application. If state-changing requests are unprotected, CSRF vulnerabilities can arise.
 
-Các biện pháp thường dùng gồm CSRF token, kiểm tra origin/referer theo chính sách và SameSite cookie. SameSite là một lớp hỗ trợ, không phải lý do để bỏ qua thiết kế CSRF tổng thể. Không dùng GET để thực hiện thao tác thay đổi dữ liệu.
+Standard defenses include CSRF tokens, origin/referer validation per policy, and `SameSite` cookies. `SameSite` is an auxiliary defense, not a reason to skip overall CSRF design. Never use `GET` for state-changing operations.
 
-### 10.3. Không tin dữ liệu lưu ở client
+### 10.3. Never Trust Client-Stored Data
 
-Cookie, query parameter, hidden input, local storage và nội dung request đều có thể bị sửa. Có thể lưu một số dữ liệu trình bày hoặc tham chiếu phía client, nhưng server phải xác minh mọi thông tin quyết định quyền, giá trị giao dịch và trạng thái nghiệp vụ.
+Cookies, query parameters, hidden inputs, local storage, and request payloads can all be altered. Presentation state or references can reside on the client, but the server must verify everything governing permissions, transaction amounts, and business state.
 
-Nếu cần dữ liệu client không thể sửa mà không bị phát hiện, phải dùng chữ ký hoặc cơ chế xác thực toàn vẹn phù hợp; ngay cả khi có chữ ký, server vẫn cần kiểm tra thời hạn và quyền sử dụng.
+If client-held data must be tamper-evident, use signatures or appropriate integrity verification; even with signatures, the server must still check expiration and authorization.
 
-## 11. Mở rộng ứng dụng nhiều instance
+## 11. Scaling Across Multiple Application Instances
 
-HTTP stateless hỗ trợ mô hình nhiều máy chủ vì mỗi request có thể được xử lý bởi bất kỳ instance nào có đủ cấu hình và dữ liệu cần thiết.
+HTTP statelessness supports multi-server scaling because any instance with the right configuration and data access can process any request.
 
 ~~~mermaid
 flowchart TD
@@ -411,74 +411,74 @@ flowchart TD
     D --> S
 ~~~
 
-Nếu session chỉ nằm trong RAM của instance A, request tiếp theo được chuyển đến instance B có thể không tìm thấy phiên. Các cách giải quyết:
+If sessions reside only in instance A's RAM, a follow-up request routed to instance B will miss the session. Solutions include:
 
-- Dùng session store dùng chung hoặc cơ chế session phân tán.
-- Lưu trạng thái nghiệp vụ trong database và chỉ giữ định danh cần thiết trong session.
-- Dùng token phù hợp khi client và server có thể xác minh độc lập, đồng thời chấp nhận các đặc tính thu hồi và cập nhật quyền.
-- Dùng sticky session khi có lý do vận hành rõ ràng, nhưng vẫn phải xử lý restart, failover và timeout.
+- Using a shared session store or distributed session mechanism.
+- Storing business state in the database and keeping only necessary identifiers in the session.
+- Using appropriate tokens when client and server can verify independently, accepting trade-offs around revocation and permission updates.
+- Using sticky sessions when operationally justified, while still handling restarts, failovers, and timeouts.
 
-Không nên hiểu stateless là không cần database, cache hoặc session store. Nó có nghĩa một instance không cần giữ toàn bộ ngữ cảnh request trước trong bộ nhớ cục bộ để xử lý request sau.
+Statelessness does not mean having no database, cache, or session store. It means an instance does not need to keep previous request context in local memory to handle future requests.
 
-## 12. Kiểm thử MVC khi HTTP không lưu trạng thái
+## 12. Testing MVC Under HTTP Statelessness
 
-Kiểm thử nên xác minh mỗi request hoạt động đúng khi được cung cấp đủ đầu vào và ngữ cảnh cần thiết.
+Tests should verify that every request works properly when given sufficient inputs and context.
 
-| Phạm vi | Nội dung cần xác minh |
+| Scope | What to Verify |
 |---|---|
-| Controller | Binding, request parameter, cookie/session, response, redirect và mã trạng thái |
-| Model / Use Case | Quy tắc nghiệp vụ độc lập với thứ tự gọi Controller |
-| Session | Tạo, đọc, hết hạn, logout và xử lý nhiều request trong một phiên |
-| Tích hợp | Request được xử lý ở instance khác vẫn truy xuất đúng trạng thái dùng chung |
-| Bảo mật | CSRF, quyền truy cập tài nguyên, cookie và session fixation |
-| Đồng thời | Hai request cùng cập nhật không âm thầm ghi đè dữ liệu |
-| Cache | Response cá nhân không bị chia sẻ sai; ETag/Cache-Control đúng hợp đồng |
+| Controller | Binding, request parameters, cookies/sessions, responses, redirects, and status codes |
+| Model / Use Case | Business rules independent of Controller call order |
+| Session | Creation, reading, expiration, logout, and multi-request session handling |
+| Integration | Requests handled on another instance still access shared state accurately |
+| Security | CSRF, resource authorization, cookies, and session fixation |
+| Concurrency | Concurrent updates do not silently overwrite data |
+| Caching | Private responses are never shared improperly; `ETag`/`Cache-Control` match contracts |
 
-Một số kịch bản đáng kiểm thử:
+Scenarios worth testing:
 
-- Gửi GET trực tiếp mà không cần gọi một phương thức Controller trước đó.
-- Gửi POST sau khi tải lại trang và xác minh dữ liệu được binding từ request.
-- Refresh sau redirect không tạo thêm tài nguyên.
-- Gửi lại cùng idempotency key không tạo giao dịch thứ hai.
-- Session hết hạn thì ứng dụng yêu cầu xác thực lại hoặc khôi phục quy trình theo chính sách.
-- Hai request cập nhật cùng version tạo ra xung đột được xử lý rõ ràng.
-- Response cá nhân không được cache công khai.
-- Request không có quyền bị từ chối dù client sửa hidden input hoặc gọi endpoint trực tiếp.
+- Sending a `GET` directly without having called a prior Controller method.
+- Submitting a `POST` after reloading a page and verifying data binds from the request.
+- Refreshing after a redirect creates no duplicate resource.
+- Resending the same idempotency key creates no second transaction.
+- Expired sessions prompt re-authentication or restore flow per policy.
+- Two requests updating the same version produce an explicitly handled conflict.
+- Private responses are not publicly cached.
+- Unauthorized requests are rejected even if the client alters hidden inputs or calls endpoints directly.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Cho rằng HTTP stateless nghĩa là không dùng session | Không quản lý được trạng thái đăng nhập hoặc quy trình nhiều bước | Chọn session, database hoặc token theo vòng đời dữ liệu |
-| Lưu dữ liệu người dùng vào field Controller singleton | Request đồng thời có thể ghi đè dữ liệu của nhau | Dùng biến cục bộ, request scope hoặc kho trạng thái phù hợp |
-| Đưa toàn bộ nghiệp vụ vào session | Dữ liệu dễ mất, khó đồng bộ và phình session | Lưu dữ liệu nghiệp vụ trong database; session giữ tham chiếu cần thiết |
-| Tin hidden input hoặc cookie do client gửi | Người dùng có thể sửa quyền, giá hoặc trạng thái | Xác minh phía server và dùng dữ liệu có thẩm quyền |
-| Nghĩ PRG bảo đảm không tạo trùng | Double-click hoặc retry vẫn có thể tạo nhiều bản ghi | Dùng idempotency key hoặc ràng buộc duy nhất phù hợp |
-| Chỉ lưu session trong RAM một instance | Request sang instance khác mất ngữ cảnh | Dùng shared session store hoặc thiết kế stateless phù hợp |
-| Cache response cá nhân như dữ liệu công khai | Rò rỉ dữ liệu giữa người dùng | Thiết lập Cache-Control và Vary đúng cách |
-| Không kiểm soát cập nhật đồng thời | Lost update và trạng thái không nhất quán | Optimistic locking, version hoặc cơ chế đồng bộ thích hợp |
+| Assuming HTTP statelessness forbids sessions | Unable to manage login state or multi-step workflows | Choose sessions, database, or tokens based on data lifetime |
+| Storing user data in singleton Controller fields | Concurrent requests overwrite each other's data | Use local variables, request scope, or appropriate state stores |
+| Putting all business state in session | Data easily lost, hard to sync, session bloats | Persist business data in database; keep needed references in session |
+| Trusting client-sent hidden inputs or cookies | Users can tamper with roles, prices, or state | Verify server-side and rely on authoritative data |
+| Thinking PRG guarantees zero duplicates | Double-clicks or retries can still create multiple records | Use idempotency keys or appropriate unique constraints |
+| Keeping sessions only in single-instance RAM | Requests hitting another instance lose context | Use shared session stores or stateless design |
+| Caching personal responses as public data | Data leaks between users | Configure `Cache-Control` and `Vary` properly |
+| Not controlling concurrent updates | Lost updates and inconsistent state | Optimistic locking, versions, or proper synchronization |
 
-## 14. Quy trình thiết kế một luồng MVC qua nhiều request
+## 14. Process for Designing a Multi-Request MVC Flow
 
-Khi xây dựng chức năng web cần giữ trạng thái, có thể tiến hành theo thứ tự:
+When building a web feature that retains state, proceed in order:
 
-1. Xác định mỗi request cần thông tin gì để xử lý độc lập.
-2. Phân loại dữ liệu theo request, session, client state và trạng thái nghiệp vụ lâu dài.
-3. Chọn nơi lưu cho từng loại dữ liệu dựa trên vòng đời, quyền truy cập và yêu cầu nhất quán.
-4. Xác định cách nhận diện người dùng hoặc phiên: cookie, session hay token.
-5. Thiết kế Controller để binding request, gọi use case và tạo response rõ ràng.
-6. Với form POST, cân nhắc PRG; với thao tác quan trọng, thiết kế idempotency.
-7. Với nhiều request cùng sửa tài nguyên, xác định cách phát hiện xung đột phiên bản.
-8. Đặt chính sách cache theo tính công khai và độ nhạy cảm của response.
-9. Bảo vệ session, CSRF, quyền truy cập và dữ liệu client gửi lên.
-10. Kiểm thử request độc lập, session hết hạn, retry, concurrency và triển khai nhiều instance.
+1. Identify what each request needs in order to execute independently.
+2. Classify data into request state, session state, client state, and durable business state.
+3. Choose storage for each data category based on lifetime, access permissions, and consistency needs.
+4. Define how users or sessions are identified: cookies, sessions, or tokens.
+5. Design Controllers to bind requests, invoke use cases, and produce clear responses.
+6. For `POST` forms, consider PRG; for critical operations, design idempotency.
+7. Where multiple requests modify a resource concurrently, define version conflict detection.
+8. Set caching policies according to response visibility and sensitivity.
+9. Protect sessions, CSRF, access permissions, and client-submitted inputs.
+10. Test independent requests, session expiration, retries, concurrency, and multi-instance deployments.
 
-## 15. Những điểm cần ghi nhớ
+## 15. Key Takeaways
 
-HTTP stateless có nghĩa mỗi request là một đơn vị giao tiếp độc lập ở cấp giao thức. Máy chủ không tự nhớ ngữ cảnh nghiệp vụ của request trước. Ứng dụng MVC vẫn có thể lưu trạng thái bằng session, cookie, token, database hoặc cache, nhưng phải chọn đúng nơi theo vòng đời và yêu cầu nhất quán.
+HTTP statelessness means each request is an independent unit of communication at the protocol level. The server does not automatically remember the business context of prior requests. MVC applications can still maintain state using sessions, cookies, tokens, databases, or caches, provided the right storage is chosen for each lifetime and consistency requirement.
 
-Controller nên xử lý mỗi request từ dữ liệu đầu vào và ngữ cảnh đã xác thực, không giữ trạng thái người dùng trong field dùng chung. Model và dịch vụ ứng dụng lấy trạng thái có thẩm quyền, bảo vệ quy tắc khi có request đồng thời; View hiển thị kết quả của response hiện tại.
+Controllers should process every request from input data and authenticated context without holding user state in shared fields. Models and application services retrieve authoritative state and protect rules under concurrent requests; Views display the result of the current response.
 
-PRG giúp tránh gửi lại POST khi refresh trang kết quả nhưng không thay thế idempotency. Session giúp nối nhiều request nhưng cần quản lý vòng đời và khả năng mở rộng. Cache tăng hiệu năng nhưng phải bảo vệ dữ liệu cá nhân. Cookie và token giúp nhận diện request nhưng không thay thế kiểm tra quyền và validation phía server.
+PRG prevents `POST` resubmissions on result-page refreshes, though it does not replace idempotency. Sessions bridge multiple requests, yet require lifecycle and scalability management. Caching boosts performance, yet must safeguard private data. Cookies and tokens identify requests, yet never replace server-side authorization and validation.
 
-Khi thiết kế MVC trên web, hãy xem mỗi request là một lần xử lý mới, xác định rõ trạng thái nào cần được khôi phục và bảo đảm mọi quyết định nghiệp vụ quan trọng được kiểm tra ở phía máy chủ.
+When designing web MVC, treat every request as a fresh execution, identify explicitly which state must be restored, and ensure all critical business decisions are verified on the server side.

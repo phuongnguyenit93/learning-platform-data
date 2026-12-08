@@ -1,43 +1,43 @@
-# Các trường hợp suy biến: điểm trùng, thẳng hàng, cạnh chồng
+# Degenerate Cases: Duplicate Points, Collinearity, Overlapping Edges
 
-Trong **Hình học tính toán**, nhiều thuật toán đúng trên hình vẽ “bình thường” nhưng sai với **các trường hợp suy biến** (*degenerate configurations*): hai điểm trùng tọa độ, ba điểm thẳng hàng, một đoạn có độ dài bằng 0, hai cạnh nằm trên cùng đường rồi chồng lên nhau, một đa giác có đỉnh/cạnh lặp, hoặc tất cả điểm đầu vào bao lồi nằm trên một đường. Đây là những tình huống phải giải quyết bằng **định nghĩa chính xác**, không phải dùng một câu lệnh “bỏ qua nếu lạ”.
+In **Computational Geometry**, many algorithms work on "normal" drawings yet fail on **degenerate configurations**: two coincident points, three collinear points, a zero-length segment, two segments lying on the same line and overlapping, a polygon with repeated vertices/edges, or all convex-hull input points lying on one line. These situations must be resolved with **exact definitions**, not with a "skip if weird" statement.
 
-Bài học tập trung vào ba nhóm tình huống trong tên bài: **điểm trùng**, **thẳng hàng** và **cạnh chồng**. Các ứng dụng kiểm tra giao đoạn, tính đơn của đa giác và dựng bao lồi được dùng để minh họa cách thiết kế thuật toán không bỏ sót suy biến. Có mã **Java 17+ hoàn chỉnh**, sử dụng `BigInteger` để tính chính xác dấu định hướng cho tọa độ `long`, đồng thời đối chiếu với một bộ kiểm thử độc lập.
+This lesson focuses on the three groups in the title: **duplicate points**, **collinearity**, and **overlapping edges**. Segment intersection classification, polygon simplicity checks, and convex hull construction illustrate how to design algorithms that never mishandle degeneracies. Includes a **complete Java 17+ program** using `BigInteger` for exact orientation signs on `long` coordinates, cross-checked against an independent test suite.
 
-**Quy ước dùng xuyên suốt:**
+**Conventions used throughout:**
 
-- Hệ tọa độ Cartesian, x tăng sang phải, y tăng lên trên.
-- Điểm `P=(x,y)` có tọa độ nguyên kiểu `long`.
-- Đoạn `[A,B]` là **đoạn đóng**, gồm hai đầu mút; `[A,A]` được coi là một **điểm**.
-- Hai điểm **trùng** khi cả x và y bằng nhau; hai bản ghi input khác ID có thể trùng tọa độ.
-- Giao của hai đoạn được phân thành bốn loại: `NONE`, `TOUCH`, `PROPER`, `OVERLAP` theo định nghĩa cụ thể phần 5.
-- Một polygon được nhập dưới dạng danh sách các đỉnh **không lặp lại đỉnh đầu ở cuối**; chương trình tự nối cạnh cuối về đầu.
-- Dấu `cross(A,B,C)` là số học nguyên chính xác, không dùng epsilon để đoán thẳng hàng.
+- Cartesian coordinate system, x increasing right, y increasing up.
+- Point `P=(x,y)` has integer `long` coordinates.
+- Segment `[A,B]` is a **closed segment**, including both endpoints; `[A,A]` is treated as a **point**.
+- Two points are **coincident** when both x and y match; two input records with different IDs may share coordinates.
+- Segment intersection is classified into four kinds: `NONE`, `TOUCH`, `PROPER`, `OVERLAP` as defined in Section 5.
+- A polygon is supplied as a vertex list **without repeating the first vertex at the end**; the program closes the last edge back to the first automatically.
+- The sign of `cross(A,B,C)` uses exact integer arithmetic; no epsilon is used to guess collinearity.
 
-## 1. Những suy biến cần nhận diện
+## 1. Degeneracies to Recognize
 
-| Suy biến | Ví dụ | Hậu quả nếu bỏ qua |
+| Degeneracy | Example | Consequence if ignored |
 | --- | --- | --- |
-| Điểm trùng | `P0=(2,3)`, `P2=(2,3)` | Đếm thừa đỉnh hull, cạnh độ dài 0, nhầm số vị trí phân biệt |
-| Đoạn điểm | `[A,A]` | Chia cho độ dài đoạn bằng 0 |
-| Ba điểm thẳng hàng | `(0,0),(2,0),(4,0)` | Không có tam giác diện tích dương; orientation bằng 0 |
-| Điểm trên đường kéo dài | `A=(0,0),B=(4,0),P=(7,0)` | Cross bằng 0 nhưng P **không thuộc đoạn** |
-| Đoạn chạm | `[0,4]` và `[4,7]` trên cùng trục | Có đúng một điểm chung |
-| Đoạn chồng | `[0,6]` và `[3,9]` trên cùng trục | Giao là một đoạn **dài dương** |
-| Cạnh đi ngược | `(0,0)→(4,0)→(2,0)` | Hai cạnh kề chồng một phần; polygon không đơn |
-| Điểm hull thẳng hàng | Nhiều điểm trên `y=x` | Hull tối giản chỉ còn hai đầu mút |
+| Duplicate points | `P0=(2,3)`, `P2=(2,3)` | Extra hull vertices, zero-length edges, miscounting distinct positions |
+| Point segment | `[A,A]` | Division by zero segment length |
+| Three collinear points | `(0,0),(2,0),(4,0)` | No positive-area triangle; orientation equals 0 |
+| Point on line extension | `A=(0,0),B=(4,0),P=(7,0)` | Cross equals 0, yet P is **not on the segment** |
+| Touching segments | `[0,4]` and `[4,7]` on same axis | Exactly one point in common |
+| Overlapping segments | `[0,6]` and `[3,9]` on same axis | Intersection is a **positive-length** segment |
+| Backtracking edge | `(0,0)→(4,0)→(2,0)` | Two adjacent edges partially overlap; polygon is not simple |
+| Collinear hull points | Many points on `y=x` | Minimal hull shrinks to two endpoints |
 
-**Suy biến không phải lúc nào cũng là lỗi đầu vào.** Với bài giao đoạn đóng, `[A,A]` là một đoạn hợp lệ, dù nó chỉ chứa một điểm. Với bài yêu cầu tam giác không suy biến, ba đỉnh thẳng hàng phải bị từ chối. Với bao lồi của một tập điểm, có thể trả một hoặc hai điểm thay vì ép tạo một đa giác. Vì vậy luôn xác định rõ **ý nghĩa của đầu ra** trước khi xử lý.
+**Degeneracies are not always input errors.** For closed segment intersection, `[A,A]` is a valid segment even though it contains only one point. For a problem requiring non-degenerate triangles, three collinear vertices must be rejected. For a convex hull, returning one or two points is valid rather than forcing a polygon. Always establish **the output semantics** before implementing.
 
-## 2. Điểm trùng: giá trị hình học khác chỉ số
+## 2. Duplicate Points: Geometric Value vs. Record Index
 
-Cho hai điểm A=(ax,ay), B=(bx,by):
+Given two points A=(ax,ay) and B=(bx,by):
 
 ```text
 samePoint(A,B) <=> ax == bx AND ay == by
 ```
 
-Ví dụ ba bản ghi:
+Example with three records:
 
 ```text
 id0 -> (2,3)
@@ -45,20 +45,20 @@ id1 -> (5,7)
 id2 -> (2,3)
 ```
 
-Có **ba bản ghi**, nhưng chỉ **hai tọa độ phân biệt**. Nếu yêu cầu số lượng điểm đầu vào, đếm 3; nếu yêu cầu số điểm khác vị trí, đếm 2. Nếu một tọa độ xuất hiện k lần, nó tạo **k(k−1)/2 cặp bản ghi trùng**.
+There are **three records**, yet only **two distinct coordinates**. If counting input records, the count is 3; if counting distinct locations, the count is 2. If one coordinate appears k times, it forms **k(k−1)/2 duplicate record pairs**.
 
-Không tự loại trùng trong mọi bài:
+Do not deduplicate automatically in every problem:
 
-- **Convex hull của tập vị trí:** Có thể dùng `HashSet<Point>` loại các điểm có cùng tọa độ.
-- **Đếm tần suất, cặp trùng:** Phải giữ số lần xuất hiện hoặc một bảng tần suất.
-- **Danh sách đỉnh đa giác:** Trùng đỉnh có thể tạo cạnh độ dài 0 hoặc tự chạm, cần chính sách hợp lệ/không hợp lệ riêng.
-- **Hai đoạn `[A,A]`:** Không loại chúng đi nếu đề cho phép đoạn suy biến thành điểm.
+- **Convex hull of a position set:** `HashSet<Point>` can safely merge identical coordinates.
+- **Frequency counting or duplicate-pair problems:** keep counts or a frequency table.
+- **Polygon vertex lists:** repeated vertices can create zero-length edges or self-touching, requiring an explicit validity policy.
+- **Two segments `[A,A]`:** do not discard them if point-degenerate segments are allowed.
 
-Trong Java, `record Point(long x,long y)` có `equals` dựa trên hai thành phần. Với tọa độ `double`, hai điểm “rất gần” không mặc nhiên là trùng; dùng epsilon để gộp điểm là chính sách dữ liệu riêng. Quan hệ “khoảng cách ≤ epsilon” có thể **không bắc cầu** (A gần B, B gần C nhưng A không gần C), nên không dùng ngây thơ như `equals` trong Set/Map.
+In Java, `record Point(long x,long y)` defines value-based `equals` on both components. With `double` coordinates, two "very close" points are not automatically equal; using an epsilon to merge points is a domain-specific data policy. The relation "distance ≤ epsilon" is **not transitive** (A close to B, B close to C, yet A not close to C), so never naively use it as `equals` in a Set/Map.
 
-## 3. Thẳng hàng: dấu tích có hướng chính xác
+## 3. Collinearity: Exact Cross-Product Sign
 
-Với ba điểm có thứ tự A, B, C:
+For three ordered points A, B, C:
 
 ```text
 AB = (bx-ax, by-ay)
@@ -69,70 +69,70 @@ cross(A,B,C)
 
 orientation = sign(cross)
 
-cross > 0: rẽ trái / counterclockwise (CCW)
-cross < 0: rẽ phải / clockwise (CW)
-cross = 0: thẳng hàng hoặc trường hợp suy biến
+cross > 0: left turn / counterclockwise (CCW)
+cross < 0: right turn / clockwise (CW)
+cross = 0: collinear or degenerate case
 ```
 
-Nếu A≠B, `cross=0` nghĩa là C nằm trên **đường thẳng vô hạn** qua A và B. Nếu A=B, vector AB bằng 0, nên `cross=0` với **mọi C**; khi đó không có đường thẳng AB có hướng xác định duy nhất. Nếu A=C cũng có một vector bằng 0.
+If A≠B, `cross=0` means C lies on the **infinite line** through A and B. If A=B, vector AB is zero, so `cross=0` for **every C**; no unique directed line AB exists. If A=C, the second vector is zero as well.
 
-### 3.1. Ví dụ
+### 3.1. Example
 
 ```text
 A=(0,0), B=(4,0)
 
 C=(2,3):  cross = 12 >0, CCW
 C=(2,-3): cross = -12<0, CW
-C=(2,0):  cross = 0, nằm trên đoạn AB
-C=(7,0):  cross = 0, nằm ngoài đoạn AB
+C=(2,0):  cross = 0, on segment AB
+C=(7,0):  cross = 0, outside segment AB
 ```
 
-**Cross=0 không đủ để kiểm tra P nằm trong đoạn.** Cần thêm điều kiện tọa độ nằm giữa hai đầu mút.
+**Cross=0 is insufficient to prove P lies on a segment.** Coordinates must also lie between the endpoints.
 
-### 3.2. Diện tích tam giác và những phép chia nguy hiểm
+### 3.2. Triangle Area and Dangerous Divisions
 
-Diện tích có hướng gấp đôi của tam giác ABC là `cross(A,B,C)`. Diện tích hình học là `abs(cross)/2`. Khi cross=0, tam giác có diện tích bằng 0, không có nội thất hai chiều. Các công thức barycentric coordinates, tâm ngoại tiếp hoặc biến đổi tọa độ phải chia cho định thức cần **kiểm tra mẫu số khác 0 trước**.
+Twice the signed area of triangle ABC is `cross(A,B,C)`. Geometric area is `abs(cross)/2`. When cross=0, the triangle has zero area and no 2D interior. Formulas for barycentric coordinates, circumcenters, or coordinate transforms that divide by a determinant must **check for a nonzero denominator first**.
 
-Tọa độ nguyên có thể tạo diện tích `.5`; giữ **hai lần diện tích dưới dạng số nguyên** khi so sánh để tránh làm tròn không cần thiết.
+Integer coordinates can produce `.5` areas; keep **twice the area as an integer** during comparisons to avoid unnecessary rounding.
 
-### 3.3. Nguy cơ tràn số
+### 3.3. Overflow Risks
 
-Đoạn Java:
+Java snippet:
 
 ```java
 long area2 = (bx-ax)*(cy-ay) - (by-ay)*(cx-ax);
 ```
 
-**không an toàn** trên toàn miền `long`. Ngay bước trừ `bx-ax` có thể tràn trước khi nhân. Cả cách viết `BigInteger.valueOf(bx-ax)` cũng sai nếu phép trừ long đã tràn.
+is **unsafe** across the full `long` range. Even `bx-ax` can overflow before multiplying. Writing `BigInteger.valueOf(bx-ax)` is also wrong if `long` subtraction already overflowed.
 
-Đúng là chuyển **từng tọa độ** sang BigInteger trước khi trừ:
+The right approach converts **each coordinate** to `BigInteger` before subtracting:
 
 ```java
 BigInteger dx = BigInteger.valueOf(bx)
         .subtract(BigInteger.valueOf(ax));
 ```
 
-Với Long.MIN_VALUE và Long.MAX_VALUE, hiệu có thể vượt signed 64-bit, tích có thể có 39 chữ số. Mã ở phần 10 dùng BigInteger cho tất cả hiệu và định thức; `signum()` trả -1/0/+1 chính xác.
+For `Long.MIN_VALUE` and `Long.MAX_VALUE`, differences can exceed signed 64-bit integers and products can reach 39 decimal digits. Section 9's code uses `BigInteger` for all differences and determinants; `signum()` returns -1/0/+1 accurately.
 
-Nếu đầu vào là số thực gần thẳng hàng, `double` cũng có thể đổi dấu vì phép trừ hai tích lớn gần bằng nhau. Không thêm epsilon tùy ý cho bài số nguyên chính xác; với dữ liệu thực, nên dùng **robust orientation predicate** theo miền và yêu cầu sai số.
+When floating-point inputs are nearly collinear, `double` can also flip signs due to cancellation between two large products. Do not add arbitrary epsilons for exact integer problems; for real-valued inputs, use **robust orientation predicates** matched to domain bounds and error requirements.
 
-## 4. Đoạn độ dài 0 và điểm thuộc đoạn
+## 4. Zero-Length Segments and Point-on-Segment
 
-Đoạn đóng `[A,A]` là **tập một điểm** `{A}`. Nó không có độ dài dương, nên không áp dụng công thức tham số chia cho độ dài AB hoặc độ dài bình phương AB mà không kiểm tra A≠B.
+Closed segment `[A,A]` is the **singleton point set** `{A}`. It has zero length, so parametric formulas dividing by AB's length or squared length cannot be applied without first checking A≠B.
 
 ```text
-[A,A] giao [C,D]
-    <=> A nằm trên đoạn đóng [C,D]
+[A,A] intersects [C,D]
+    <=> A lies on closed segment [C,D]
 
-[A,A] giao [C,C]
+[A,A] intersects [C,C]
     <=> A == C
 ```
 
-Nếu giao, phần giao là **một điểm**, nên phân loại là `TOUCH`, không phải `PROPER` hay `OVERLAP`.
+If they intersect, the intersection is **one point**, so its kind is `TOUCH`, never `PROPER` or `OVERLAP`.
 
-### 4.1. Kiểm tra thuộc đoạn đúng cả khi A=B
+### 4.1. Point-on-Segment Test Valid Even When A=B
 
-P thuộc `[A,B]` khi và chỉ khi:
+P lies on `[A,B]` if and only if:
 
 ```text
 cross(A,B,P) == 0
@@ -141,44 +141,44 @@ AND min(ax,bx) <= px <= max(ax,bx)
 AND min(ay,by) <= py <= max(ay,by)
 ```
 
-Cross=0 xác nhận P cùng đường với AB nếu A≠B; điều kiện **bounding box** bảo đảm P không nằm trên tia kéo dài. Với A=B, bounding box co thành đúng A, nên P chỉ thuộc đoạn khi P=A.
+Cross=0 confirms P is on line AB whenever A≠B; the **bounding box** check prevents P from lying on an extension ray. When A=B, the bounding box shrinks to A alone, so P belongs to the segment only when P=A.
 
-| Đoạn AB | P | Kết quả |
+| Segment AB | P | Result |
 | --- | --- | --- |
 | (0,0)–(4,0) | (2,0) | true |
-| (0,0)–(4,0) | (7,0) | false dù cross=0 |
+| (0,0)–(4,0) | (7,0) | false even though cross=0 |
 | (0,0)–(4,0) | (2,1) | false |
 | (3,3)–(3,3) | (3,3) | true |
-| (3,3)–(3,3) | (3,4) | false dù cross=0 |
+| (3,3)–(3,3) | (3,4) | false even though cross=0 |
 
-Đừng kiểm tra hộp chỉ theo x mà bỏ y, hoặc ngược lại. Dùng `Math.min/Math.max` trực tiếp trên hai giá trị long để tránh tính hiệu có thể tràn.
+Never check only the x-interval while skipping y, or vice versa. Use `Math.min/Math.max` directly on `long` coordinates to avoid overflow-prone subtractions.
 
-## 5. Phân loại giao đoạn: NONE, TOUCH, PROPER, OVERLAP
+## 5. Classifying Segment Intersection: NONE, TOUCH, PROPER, OVERLAP
 
-Với **hai đoạn đóng** `[A,B]` và `[C,D]`, ta định nghĩa bốn kết quả:
+For **two closed segments** `[A,B]` and `[C,D]`, define four outcomes:
 
-| Loại | Ý nghĩa hình học |
+| Kind | Geometric meaning |
 | --- | --- |
-| `NONE` | Hai đoạn không có điểm chung |
-| `TOUCH` | Phần giao **chính xác một điểm** nhưng không phải giao tại nội điểm của **cả hai đoạn có độ dài dương** |
-| `PROPER` | Hai đoạn có độ dài dương, không cùng đường, cắt nhau tại nội điểm của **cả hai** |
-| `OVERLAP` | Phần giao là một **đoạn có độ dài dương**; phải nằm trên cùng đường |
+| `NONE` | The two segments share no points |
+| `TOUCH` | Intersection is **exactly one point**, not in the interior of **both positive-length segments** |
+| `PROPER` | Both segments have positive length, are non-collinear, and cross in the interior of **both** |
+| `OVERLAP` | Intersection is a **segment of positive length**; both must lie on the same line |
 
-Với quy ước này, hai **đoạn điểm trùng** nhau cho `TOUCH`, không phải `OVERLAP`. Một đoạn điểm nằm giữa đoạn khác cũng là `TOUCH`, vì đoạn điểm không có nội thất một chiều.
+Under this convention, two **coincident point segments** give `TOUCH`, not `OVERLAP`. A point segment lying in the middle of another segment also gives `TOUCH`, since a point segment has no 1D interior.
 
-### 5.1. Trường hợp cùng đường thẳng
+### 5.1. Same-Line Cases
 
-Hai đoạn không suy biến nằm trên cùng một đường có thể:
+Two non-degenerate segments on the same line can relate as:
 
 ```text
-[0,6] và [8,10] -> NONE
-[0,6] và [6,10] -> TOUCH tại một điểm
-[0,6] và [3,9]  -> OVERLAP trên [3,6]
-[0,6] và [1,4]  -> OVERLAP, một đoạn nằm trong đoạn kia
-[0,6] và [0,6]  -> OVERLAP, hai đoạn trùng hoàn toàn
+[0,6] and [8,10] -> NONE
+[0,6] and [6,10] -> TOUCH at one point
+[0,6] and [3,9]  -> OVERLAP on [3,6]
+[0,6] and [1,4]  -> OVERLAP, one inside the other
+[0,6] and [0,6]  -> OVERLAP, completely identical
 ```
 
-Một cách kiểm tra chính xác là so khoảng trên đường bằng **thứ tự từ điển** `(x,y)`:
+An exact check compares intervals along the line in **lexicographical `(x,y)` order**:
 
 ```text
 lo1=minLex(A,B), hi1=maxLex(A,B)
@@ -192,25 +192,25 @@ left=right -> TOUCH
 left<right -> OVERLAP
 ```
 
-**Điều kiện tiên quyết:** Hai đoạn phải **không suy biến** và **đã được xác nhận cùng một đường thẳng**. Khi đó thứ tự từ điển là thứ tự một chiều nhất quán: nếu đường không dọc, x thay đổi đơn điệu; nếu đường dọc, x bằng nhau và y thay đổi đơn điệu. Tuyệt đối không chỉ so “khoảng x chồng nhau” khi chưa xác nhận collinear.
+**Precondition:** Both segments must be **non-degenerate** and **already verified to lie on the same line**. Then lexicographical order provides a consistent 1D ordering: along non-vertical lines x varies monotonically; along vertical lines x is constant and y varies monotonically. Never compare "overlapping x-intervals" before verifying collinearity.
 
-So điểm bằng `Long.compare`, không dùng phép trừ `a.x-b.x` (có thể tràn).
+Compare points with `Long.compare`, not subtraction `a.x-b.x` (which can overflow).
 
-### 5.2. Thứ tự kiểm tra các nhánh
+### 5.2. Branch Evaluation Order
 
-1. Nếu A=B, kiểm tra A có nằm trên `[C,D]`; trả `TOUCH/NONE`.
-2. Nếu C=D, kiểm tra C có nằm trên `[A,B]`; trả `TOUCH/NONE`.
-3. Tính bốn dấu `o1=orient(A,B,C)`, `o2=orient(A,B,D)`, `o3=orient(C,D,A)`, `o4=orient(C,D,B)`.
-4. Nếu **tất cả bằng 0**, hai đoạn có độ dài dương cùng đường; so hai khoảng để trả `NONE/TOUCH/OVERLAP`.
-5. Nếu chưa cùng đường, kiểm tra bất kỳ đầu mút nào có orientation bằng 0 **và thực sự nằm trên đoạn kia**, trả `TOUCH`.
-6. Nếu `o1*o2<0 && o3*o4<0`, trả `PROPER`.
-7. Còn lại `NONE`.
+1. If A=B, check whether A lies on `[C,D]`; return `TOUCH/NONE`.
+2. If C=D, check whether C lies on `[A,B]`; return `TOUCH/NONE`.
+3. Compute four orientation signs `o1=orient(A,B,C)`, `o2=orient(A,B,D)`, `o3=orient(C,D,A)`, `o4=orient(C,D,B)`.
+4. If **all four equal 0**, both positive-length segments lie on the same line; compare intervals to return `NONE/TOUCH/OVERLAP`.
+5. Otherwise, check if any endpoint has orientation 0 **and actually lies on the opposing segment**, returning `TOUCH`.
+6. If `o1*o2<0 && o3*o4<0`, return `PROPER`.
+7. Otherwise return `NONE`.
 
-**Phải kiểm tra đồng tuyến trước khi trả TOUCH chỉ vì một đầu mút nằm trên đoạn.** Hai đoạn chồng dài dương có thể chứa đầu mút của nhau; nếu dừng ngay sẽ phân loại thiếu `OVERLAP`.
+**Check collinearity before returning TOUCH just because an endpoint lies on the other segment.** Positive-length overlapping segments often contain each other's endpoints; stopping early would misclassify `OVERLAP`.
 
-### 5.3. Bảng ví dụ
+### 5.3. Example Table
 
-| Đoạn 1 | Đoạn 2 | Loại |
+| Segment 1 | Segment 2 | Kind |
 | --- | --- | --- |
 | (0,0)–(4,4) | (0,4)–(4,0) | `PROPER` |
 | (0,0)–(4,0) | (4,0)–(4,3) | `TOUCH` |
@@ -221,55 +221,55 @@ So điểm bằng `Long.compare`, không dùng phép trừ `a.x-b.x` (có thể 
 | (0,0)–(0,0) | (0,0)–(0,0) | `TOUCH` |
 | (2,0)–(2,0) | (0,0)–(4,0) | `TOUCH` |
 
-Công thức đơn giản `o1!=o2 && o3!=o4` không đủ cho mọi ca biên, vì dấu 0 có thể xuất hiện khi một điểm nằm trên **đường kéo dài** nhưng ngoài đoạn. Hãy kiểm tra bounding box cùng orientation.
+The naive formula `o1!=o2 && o3!=o4` fails on edge cases because 0 can occur when a point lies on the **extended line** outside the segment. Always combine orientation with bounding-box checks.
 
-## 6. Cạnh chồng trong đa giác khác góc 180 độ
+## 6. Overlapping Polygon Edges vs. 180-Degree Vertices
 
-Đa giác là một **danh sách đỉnh theo thứ tự chu trình**, không phải một tập tọa độ vô thứ tự. Hai cạnh kề có thể cùng đường theo hai cách rất khác nhau:
+A polygon is an **ordered cyclic list of vertices**, not an unordered point set. Two consecutive edges can be collinear in two very different ways:
 
 ```text
 (0,0) -> (2,0) -> (4,0)
 ```
 
-Hai cạnh đi **tiếp một hướng**, chung đúng đầu mút (2,0). Đỉnh giữa có góc 180°, nhưng hai cạnh **không chồng**. Một đa giác đơn có thể chứa đỉnh như vậy.
+Both edges continue **in the same direction**, sharing only endpoint (2,0). The middle vertex has a 180° angle, yet the two edges **do not overlap**. A simple polygon may contain such a vertex.
 
 ```text
 (0,0) -> (4,0) -> (2,0)
 ```
 
-Cạnh thứ hai **đi ngược** trên một phần cạnh thứ nhất, tạo phần chồng từ (2,0) tới (4,0). Đây là cạnh chồng, không phải chỉ “thẳng hàng”, và khiến biên polygon không đơn theo hợp đồng của bài.
+The second edge **backtracks** along part of the first edge, creating an overlap from (2,0) to (4,0). That is an overlapping edge, not merely "collinear", and makes the boundary non-simple under this lesson's contract.
 
-### 6.1. Đỉnh cuối lặp lại đỉnh đầu
+### 6.1. Last Vertex Repeating the First Vertex
 
-Nhiều định dạng có:
+Many formats write:
 
 ```text
 (0,0),(4,0),(4,4),(0,4),(0,0)
 ```
 
-Hàm kiểm tra ở bài yêu cầu danh sách **không lặp đỉnh đầu tại phần tử cuối** vì nó tự đóng chu trình bằng cạnh từ đỉnh cuối về đầu. Nếu giữ phần tử cuối trùng đầu, dữ liệu có một đỉnh lặp và một cạnh độ dài 0, nên hàm trả false. Điều đó **không có nghĩa hình vuông hình học thực sự không đơn**; hãy chuẩn hóa kiểu biểu diễn trước khi gọi.
+The validator here expects a list **without repeating the first vertex at the end** because it automatically adds the closing edge from last to first. Keeping a trailing duplicate introduces a duplicate vertex and a zero-length edge, so the validator returns false. That **does not mean the geometric square isn't simple**; normalize the representation before calling.
 
-### 6.2. Hợp đồng kiểm tra đa giác đơn
+### 6.2. Simple Polygon Validation Contract
 
-Hàm `isSimpleNonzeroPolygon` trong chương trình yêu cầu:
+The `isSimpleNonzeroPolygon` function requires:
 
-- Ít nhất 3 đỉnh, **tất cả đỉnh khác tọa độ**, không có phần tử cuối trùng đầu.
-- Diện tích có hướng gấp đôi khác 0.
-- Mọi cặp **cạnh kề** chỉ giao tại **một đầu mút chung** (`TOUCH`), không `OVERLAP`.
-- Mọi cặp **cạnh không kề** không giao (`NONE`).
+- At least 3 vertices, **all coordinates distinct**, with no trailing duplicate of the first vertex.
+- Nonzero twice signed area.
+- Every pair of **adjacent** edges intersects only at **one shared endpoint** (`TOUCH`), never `OVERLAP`.
+- Every pair of **non-adjacent** edges does not intersect (`NONE`).
 
-Nó **cho phép đỉnh thẳng hàng 180°** nếu các cạnh chỉ chạm tại đỉnh, không chồng. Đây là kiểm tra polygon **đơn, diện tích khác 0**, không phải kiểm tra **lồi nghiêm ngặt**. Độ phức tạp O(n²) vì so từng cặp cạnh; với n rất lớn, có thể dùng kỹ thuật quét đường phức tạp hơn nhưng vẫn phải quy định rõ các ca biên.
+It **allows 180° collinear vertices** as long as adjacent edges only meet at the vertex without overlapping. This checks **simplicity with nonzero area**, not **strict convexity**. Complexity is O(n²) across all edge pairs; for very large n, a sweep-line check can be used, though degeneracies still require explicit rules.
 
-## 7. Bao lồi với điểm trùng hoặc tất cả thẳng hàng
+## 7. Convex Hull with Duplicates or All-Collinear Points
 
-Thuật toán Andrew's monotone chain thường được dùng để xây **convex hull tối giản**:
+Andrew's monotone chain builds a **minimal convex hull**:
 
-1. Loại các tọa độ trùng bằng tập hợp.
-2. Sắp xếp x tăng, nếu bằng x thì y tăng, bằng `Long.compare`.
-3. Dựng lower/upper hull, bỏ điểm giữa nếu `orientation<=0`.
-4. Ghép hai nửa và bỏ đỉnh lặp ở chỗ nối.
+1. Deduplicate coordinates using a set.
+2. Sort by ascending x, breaking ties by ascending y using `Long.compare`.
+3. Build lower/upper hulls, popping middle points when `orientation<=0`.
+4. Concatenate both halves and drop duplicated endpoints at the join.
 
-Chính sách `<=0` **loại các điểm thẳng hàng nằm giữa trên biên hull**. Nếu đề yêu cầu giữ **mọi điểm trên cạnh biên**, cần thay chính sách và kiểm tra riêng trường hợp tất cả điểm thẳng hàng.
+The `<=0` policy **removes intermediate collinear points along hull edges**. If a problem requires keeping **all boundary points**, change the policy and handle the all-collinear case separately.
 
 ```text
 [(0,0),(0,0),(1,1),(2,2),(3,3),(2,2)]
@@ -279,28 +279,28 @@ Chính sách `<=0` **loại các điểm thẳng hàng nằm giữa trên biên 
 [(0,0),(0,0)] -> hull [(0,0)]
 ```
 
-Không mặc định hull phải có ≥3 đỉnh. Tập rỗng cho hull rỗng, một tọa độ phân biệt cho một điểm, mọi điểm cùng đường cho **hai đầu mút cực trị**.
+Never assume a hull always has ≥3 vertices. An empty set yields an empty hull; one distinct coordinate yields one point; all-collinear points yield **the two extreme endpoints**.
 
-## 8. Tạo test riêng cho ca suy biến
+## 8. Crafting Dedicated Tests for Degeneracies
 
-Các điểm ngẫu nhiên độc lập trên một miền rộng **hiếm khi** tình cờ tạo bốn điểm cùng đường và chồng nhau. Muốn kiểm thử có ý nghĩa, hãy tạo **những cấu hình có chủ đích**:
+Independent random points in a wide grid **rarely** land collinearly and overlap by chance. To test thoroughly, construct **targeted configurations**:
 
-| Nhóm test | Mục tiêu |
+| Test group | Target |
 | --- | --- |
-| Hai đoạn điểm trùng/khác | `TOUCH`, `NONE` |
-| Đoạn điểm nằm trên đoạn dài | `TOUCH` |
-| Các đoạn trên cùng một đường với tham số t | `NONE`, `TOUCH`, `OVERLAP` |
-| Hai đoạn qua một tâm theo hai hướng cắt nhau | `PROPER` |
-| Hai đoạn chung một đầu mút | `TOUCH`, đôi khi `OVERLAP` nếu cùng đường ngược hướng |
-| Tọa độ Long.MIN/MAX | Phát hiện overflow |
-| Hull rỗng, một điểm, tất cả thẳng hàng | Chống giả định luôn có đa giác |
-| Polygon lặp đầu-cuối, hình nơ, cạnh đi ngược | Kiểm tra biên không đơn |
+| Coincident / distinct point segments | `TOUCH`, `NONE` |
+| Point segment on a longer segment | `TOUCH` |
+| Parametric segments along the same line | `NONE`, `TOUCH`, `OVERLAP` |
+| Transverse centered crossing pairs | `PROPER` |
+| Pairs sharing one endpoint | `TOUCH`, or `OVERLAP` when collinear and backtracking |
+| Long.MIN/MAX coordinates | Catching overflow |
+| Empty, single-point, all-collinear hulls | Preventing always-polygon assumptions |
+| Closed-loop duplicate, bow-tie, backtracking edges | Verifying non-simple boundary detection |
 
-Một **oracle độc lập** càng hữu ích: chương trình dưới đây dùng cách giải giao hai đường theo **tham số hữu tỉ** để đối chiếu phân loại đoạn không song song, và công thức định thức 3×3 khai triển riêng để kiểm tra giá trị cross.
+An **independent oracle** helps even further: the program below solves non-parallel line intersections using **rational parameters** to cross-check segment classification, and uses an independently expanded 3×3 determinant to verify cross products.
 
-## 9. Chương trình Java 17+ hoàn chỉnh
+## 9. Complete Java 17+ Program
 
-Tên tệp: **DegenerateGeometryDemo.java**. Chương trình xử lý cả đoạn độ dài 0, đoạn trùng/chồng, các đầu mút, hull suy biến và polygon tự cắt/cạnh chồng. Mã còn kiểm tra tính đối xứng của phép giao khi hoán đổi hai đoạn hoặc đảo thứ tự đầu mút.
+Filename: **DegenerateGeometryDemo.java**. Handles zero-length segments, coincident/overlapping segments, endpoints, degenerate hulls, and self-intersecting / edge-overlapping polygons. Also checks segment intersection symmetry under pair swapping and endpoint reversal.
 
 ```java
 import java.math.BigInteger;
@@ -837,16 +837,16 @@ public class DegenerateGeometryDemo {
 }
 ```
 
-## 10. Biên dịch, chạy và kiểm tra kết quả
+## 10. Compiling, Running, and Verifying Output
 
-Lưu mã vào **DegenerateGeometryDemo.java** rồi dùng JDK 17 trở lên:
+Save the code to **DegenerateGeometryDemo.java** and use JDK 17 or higher:
 
 ```bash
 javac DegenerateGeometryDemo.java
 java DegenerateGeometryDemo
 ```
 
-**Stdout chính xác của chương trình:**
+**Exact stdout of the program:**
 
 ```text
 Turn: 1, collinearOutside=false
@@ -872,263 +872,263 @@ Random cross-check: PASS (3000 triples, 7000 segment pairs, 600 hulls)
 Observed classes [NONE, TOUCH, PROPER, OVERLAP]: [2600, 1763, 1427, 1210]
 ```
 
-### 10.1. Diễn giải các dòng output
+### 10.1. Interpreting the Output Lines
 
-**Turn:** Bộ ba (0,0)→(4,0)→(2,3) có dấu +1 (rẽ trái). Điểm (7,0) tuy thẳng hàng nhưng ngoài đoạn, nên `collinearOutside=false`.
+**Turn:** Triple (0,0)→(4,0)→(2,3) has sign +1 (left turn). Point (7,0), though collinear, lies outside the segment, so `collinearOutside=false`.
 
-**Duplicate points:** Hai đoạn điểm cùng tại (0,0) giao đúng một điểm → `TOUCH`.
+**Duplicate points:** Two point segments both at (0,0) share exactly one point → `TOUCH`.
 
-**Point on segment:** Đoạn điểm tại (2,0) thuộc đoạn ngang (0,0)–(4,0) → `TOUCH`.
+**Point on segment:** Point segment at (2,0) lies on horizontal segment (0,0)–(4,0) → `TOUCH`.
 
-**Distinct points:** Hai đoạn điểm khác nhau (0,0) và (4,0) → `NONE`.
+**Distinct points:** Two distinct point segments (0,0) and (4,0) → `NONE`.
 
-**Proper crossing:** Hai đường chéo cắt trong nội điểm của cả hai đoạn → `PROPER`.
+**Proper crossing:** Both diagonals cross in the interior of both segments → `PROPER`.
 
-**Endpoint touch:** Hai đoạn chỉ có chung đầu mút (4,0) → `TOUCH`.
+**Endpoint touch:** Two segments share only endpoint (4,0) → `TOUCH`.
 
-**Collinear overlap:** Giao trên đoạn [(3,0),(6,0)] có độ dài dương → `OVERLAP`.
+**Collinear overlap:** Intersection on segment [(3,0),(6,0)] has positive length → `OVERLAP`.
 
-**Collinear touch:** Hai đoạn ngang chỉ có chung x=3 → `TOUCH`.
+**Collinear touch:** Two horizontal segments share only x=3 → `TOUCH`.
 
-**Collinear disjoint:** Hai đoạn cùng đường nhưng hai khoảng tách rời → `NONE`.
+**Collinear disjoint:** Two segments on the same line have disjoint intervals → `NONE`.
 
-**Parallel disjoint:** Hai đoạn thuộc hai đường y=0 và y=2 → `NONE`.
+**Parallel disjoint:** Two segments lie on y=0 and y=2 → `NONE`.
 
-**All-collinear hull:** Điểm input trùng và thẳng hàng được rút thành hai điểm cực trị (0,0) và (3,3).
+**All-collinear hull:** Duplicate and collinear input points reduce to the two extreme points (0,0) and (3,3).
 
-**Empty hull / Single-point hull:** Kết quả là [] hoặc một điểm, không sinh đa giác giả.
+**Empty hull / Single-point hull:** Result is `[]` or a single point, without fabricating fake polygons.
 
-**Simple square:** Danh sách bốn góc hình vuông là một đa giác đơn có diện tích khác 0.
+**Simple square:** The list of four square corners is a simple polygon with nonzero area.
 
-**Repeated closing vertex accepted=false:** API tự tạo cạnh đóng nên phải bỏ đỉnh cuối trùng đầu trước khi gọi. Đây là **ràng buộc định dạng input**, không phải kết luận rằng hình vuông về mặt hình học không đơn.
+**Repeated closing vertex accepted=false:** The API adds the closing edge automatically, so a trailing duplicate of the first vertex must be removed before calling. This is an **input format constraint**, not a geometric claim that the square is non-simple.
 
-**Bowtie simple=false:** Hình nơ có các cạnh không kề tự cắt, nên không đơn.
+**Bowtie simple=false:** Non-adjacent edges of the bow-tie cross, so it is not simple.
 
-**Overlapping-edge polygon simple=false:** Cạnh đáy đi từ (0,0) đến (4,0) rồi quay về (2,0), nên hai cạnh kề chồng đoạn dài dương.
+**Overlapping-edge polygon simple=false:** The bottom edge runs from (0,0) to (4,0) and backtracks to (2,0), so adjacent edges overlap over positive length.
 
-**Straight boundary vertex simple=true:** Hai cạnh đáy đi liên tiếp qua (0,0)→(2,0)→(4,0), chỉ chung đỉnh giữa, không chồng.
+**Straight boundary vertex simple=true:** Two bottom edges advance consecutively through (0,0)→(2,0)→(4,0), sharing only the midpoint without overlapping.
 
-**Long extremes:** Số cross tính bằng BigInteger vẫn chính xác, có 39 chữ số thập phân; kết quả `sign=1`.
+**Long extremes:** Cross computed in BigInteger stays exact, with 39 decimal digits; `sign=1`.
 
-**Random cross-check:** Với seed 20261110, chương trình kiểm tra 3.000 bộ ba điểm có cả tọa độ cực trị, 7.000 cặp đoạn gồm các nhóm ngẫu nhiên/đồng tuyến/giao chéo/chung đầu mút/đoạn điểm, và 600 bộ điểm hull. Oracle không chỉ dùng lại điều kiện bốn dấu: nó giải hai đường theo **tham số hữu tỉ** để đối chiếu giao không song song, và dùng định thức 3×3 khai triển để đối chiếu cross. Mọi lớp giao đều được gặp ít nhất một lần; nếu có sai lệch, ném `AssertionError`. Với seed cố định, số ca `[NONE,TOUCH,PROPER,OVERLAP]` là `[2600,1763,1427,1210]`, tổng đúng 7.000.
+**Random cross-check:** With seed 20261110, the program tests 3,000 triples including extreme coordinates, 7,000 segment pairs spanning random/collinear/crossing/shared-endpoint/point-segment groups, and 600 hull sets. The oracle does not simply repeat the four-sign check: it solves two lines using **rational parameters** to verify non-parallel crossings, and uses an expanded 3×3 determinant to verify cross. Every intersection class is hit at least once; any discrepancy throws `AssertionError`. With the fixed seed, the counts `[NONE,TOUCH,PROPER,OVERLAP]` are `[2600,1763,1427,1210]`, totaling 7,000.
 
-## 11. Chứng minh tính đúng
+## 11. Proof of Correctness
 
-### 11.1. Điểm thuộc đoạn, kể cả đoạn suy biến
+### 11.1. Point on Segment, Including Degenerate Segments
 
-Nếu P thuộc đoạn đóng [A,B], tồn tại t∈[0,1] sao cho P=A+t(B−A). Vì AP=tAB, cross(AB,AP)=0; tọa độ P cũng nằm trong hộp đầu mút. Ngược lại, khi A≠B, cross=0 buộc AP cùng phương AB; điều kiện hộp trên một trục có AB khác 0 buộc hệ số t nằm trong [0,1]. Khi A=B, hộp chỉ chứa A. Vì vậy hai điều kiện là cần và đủ.
+If P belongs to closed segment `[A,B]`, there exists t∈[0,1] such that P=A+t(B−A). Because AP=tAB, cross(AB,AP)=0; P's coordinates also lie within the endpoint box. Conversely, when A≠B, cross=0 forces AP parallel to AB; the box condition along an axis where AB is nonzero forces t∈[0,1]. When A=B, the box contains only A. Hence both conditions are necessary and sufficient.
 
-### 11.2. Đoạn điểm
+### 11.2. Point Segments
 
-Nếu A=B thì [A,B]={A}. Giao với [C,D] không rỗng khi và chỉ khi `onSegment(C,D,A)` đúng. Khi đó giao chỉ có **một điểm**. Vì thế phân loại `TOUCH` là đúng; nếu không, `NONE`.
+If A=B, then `[A,B]={A}`. Its intersection with `[C,D]` is non-empty if and only if `onSegment(C,D,A)` is true. Then the intersection has **only one point**. Thus classifying as `TOUCH` is exact; otherwise `NONE`.
 
-### 11.3. Giao hai đoạn cùng đường
+### 11.3. Collinear Non-Degenerate Segments
 
-Hai đoạn không suy biến cùng đường tương ứng hai khoảng đóng theo thứ tự từ điển. Giao hai khoảng là rỗng, một điểm hoặc một khoảng có độ dài dương tùy max(lower) so với min(upper). Ba nhánh của thuật toán chính xác là `NONE`, `TOUCH` và `OVERLAP`.
+Two non-degenerate segments on the same line correspond to two closed intervals in lexicographical order. Their intersection is empty, a single point, or a positive-length interval depending on max(lower) vs. min(upper). The three branches match `NONE`, `TOUCH`, and `OVERLAP` exactly.
 
-### 11.4. Giao không đồng tuyến
+### 11.4. Non-Collinear Intersections
 
-Nếu giao tại đầu mút, ít nhất một điểm biên nằm trên đoạn kia và kiểm tra `onSegment` phát hiện, trả `TOUCH`. Nếu giao ở nội điểm hai đoạn, cặp đầu mút của mỗi đoạn nằm hai phía nghiêm ngặt của đường chứa đoạn kia; do đó `o1*o2<0 && o3*o4<0`. Ngược lại, hai cặp dấu đối nhau nghiêm ngặt bảo đảm giao duy nhất bên trong hai đoạn, trả `PROPER`. Nếu cả điều kiện biên và điều kiện nghiêm ngặt sai, chúng không giao. Vì các đoạn điểm và cặp đồng tuyến được xét riêng trước, không có trường hợp bị bỏ sót.
+If they intersect at an endpoint, at least one boundary point lies on the opposing segment and `onSegment` detects it, returning `TOUCH`. If they cross in the interiors of both segments, the endpoints of each segment lie on strictly opposite sides of the other's line; hence `o1*o2<0 && o3*o4<0`. Conversely, two strictly opposite sign pairs guarantee a unique crossing in both interiors, returning `PROPER`. If both boundary and strict conditions fail, they do not intersect. Because point segments and collinear pairs were handled separately first, no case is missed.
 
-### 11.5. Tính đơn của đa giác
+### 11.5. Polygon Simplicity
 
-Trong danh sách đỉnh phân biệt theo chu trình, hai cạnh kề vốn có chung một đầu mút; để không đi trùng biên, chúng chỉ được giao ở đúng một điểm ấy. Hai cạnh không kề phải không giao để tránh tự cắt hay tự chạm. Diện tích khác 0 loại trường hợp chu trình suy biến về hình một chiều. Đó là hợp đồng kiểm tra của hàm `isSimpleNonzeroPolygon`, không phải một kiểm tra tính lồi.
+In a cyclic list of distinct vertices, two adjacent edges share one endpoint; to avoid retracing the boundary, they may intersect only at that exact point. Two non-adjacent edges must not intersect at all to prevent self-crossings or self-touches. Nonzero area rules out cycles collapsing to a 1D figure. That defines the contract of `isSimpleNonzeroPolygon`, not a strict convexity check.
 
-## 12. Phân tích độ phức tạp
+## 12. Complexity Analysis
 
-Với tọa độ kiểu `long` 64-bit cố định, mỗi phép tính BigInteger định hướng có số bit toán hạng bị chặn; phân tích dưới đây tính theo số lượng điểm.
+With fixed 64-bit `long` coordinates, each BigInteger orientation has bounded operand bit lengths; the table below measures complexity in the number of points.
 
-| Tác vụ | Thời gian | Bộ nhớ phụ |
+| Task | Time | Auxiliary Space |
 | --- | --- | --- |
-| So tọa độ, tính hướng quay | O(1) | O(1) |
-| Kiểm tra thuộc đoạn | O(1) | O(1) |
-| Phân loại hai đoạn | O(1) | O(1) |
-| Bao lồi Andrew monotone chain | O(n log n), do sort; stack O(n) | O(n) |
-| Kiểm tra đa giác đơn với k đỉnh | O(k²), so tất cả cặp cạnh | O(k) Set đỉnh |
-| Shoelace trên k đỉnh | O(k) | O(1) biến tổng |
+| Coordinate comparison, orientation | O(1) | O(1) |
+| Point on segment | O(1) | O(1) |
+| Classify two segments | O(1) | O(1) |
+| Andrew's monotone chain hull | O(n log n) due to sort; O(n) stack | O(n) |
+| Simple polygon check on k vertices | O(k²), compares all edge pairs | O(k) vertex Set |
+| Shoelace on k vertices | O(k) | O(1) sum accumulator |
 
-**Không khẳng định BigInteger luôn O(1)** khi tọa độ có độ dài bit không giới hạn: chi phí cộng/trừ/nhân tăng theo số bit. Với `long` đầu vào, kích thước trung gian bị chặn, nên O(1) theo n là phù hợp.
+**Do not claim BigInteger is always O(1)** when coordinates have unbounded bit length: addition/subtraction/multiplication cost grows with bit count. For `long` inputs, intermediate sizes are bounded, so O(1) in n is appropriate.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-1. Coi hai bản ghi khác ID luôn có tọa độ khác nhau.
-2. Loại trùng trước khi đếm số bản ghi hay tần suất.
-3. So tham chiếu thay vì so tọa độ khi cần equality hình học.
-4. Dùng epsilon không bắc cầu làm tiêu chí Set/Map.
-5. Coi A=B vẫn tạo đường thẳng AB có hướng thông thường.
-6. Chỉ dùng cross=0 để kết luận điểm thuộc đoạn.
-7. Chỉ kiểm tra hộp tọa độ mà không kiểm tra cross=0.
-8. Chỉ xét khoảng x mà bỏ khoảng y.
-9. Dùng công thức chia cho độ dài đoạn khi A=B.
-10. Phân loại hai đoạn điểm trùng nhau thành OVERLAP.
-11. Coi một đoạn điểm nằm trên đoạn dài là PROPER.
-12. Coi mọi cặp đoạn cùng đường đều có giao.
-13. Coi mọi giao cùng đường là chồng đoạn dài dương.
-14. Trả TOUCH sớm trước khi kiểm tra OVERLAP đồng tuyến.
-15. So hai khoảng từ điển khi chưa xác nhận hai đoạn cùng đường.
-16. So tọa độ long bằng phép trừ, gây nguy cơ overflow.
-17. Trừ hai long rồi mới bọc BigInteger.
-18. Nhân long rồi mới bọc BigInteger.
-19. Dùng double gần suy biến mà không xét lỗi dấu.
-20. Dùng epsilon tùy ý cho bài tọa độ nguyên chính xác.
-21. Nhầm đỉnh 180° đi tiếp với cạnh đi ngược chồng nhau.
-22. Quên chuẩn hóa polygon có đỉnh cuối trùng đầu theo API.
-23. Không kiểm tra cặp cạnh kề nên bỏ cạnh chồng.
-24. Chỉ nhìn diện tích khác 0 rồi kết luận polygon đơn.
-25. Coi ba đỉnh thẳng hàng là tam giác diện tích dương.
-26. Quên hull rỗng/hull một điểm/hull hai điểm.
-27. Không loại trùng khi cần bao lồi tối giản.
-28. Không xác định giữ hay bỏ các điểm thẳng hàng trên biên hull.
-29. Không bỏ đầu mút lặp khi ghép hai nửa hull.
-30. Dùng `o1!=o2 && o3!=o4` mà bỏ trường hợp orientation=0.
-31. Không xác minh tính đối xứng khi đổi thứ tự hai đoạn.
-32. Không xác minh bất biến khi đảo đầu mút một đoạn.
-33. Chỉ sinh test ngẫu nhiên độc lập, hiếm khi phủ cạnh chồng.
-34. Không thử đoạn trùng hoàn toàn và hai đoạn chạm đúng một điểm.
-35. Không thử tọa độ cực trị signed long.
-36. Cho rằng validator trả false với đỉnh cuối trùng đầu nghĩa là hình vuông hình học không đơn.
-37. Áp thuật toán đoạn đóng cho bài dùng đoạn mở.
-38. Không có oracle độc lập để đối chiếu các nhánh suy biến.
+1. Assuming two records with different IDs always have distinct coordinates.
+2. Deduplicating before counting record totals or frequencies.
+3. Comparing object references instead of coordinates when geometric equality is wanted.
+4. Using a non-transitive epsilon as equality in a Set/Map.
+5. Treating A=B as defining a standard directed line AB.
+6. Using only cross=0 to conclude a point lies on a segment.
+7. Checking only the coordinate box without checking cross=0.
+8. Checking only the x-interval while skipping the y-interval.
+9. Dividing by segment length when A=B.
+10. Classifying two coincident point segments as OVERLAP.
+11. Treating a point segment lying on a long segment as PROPER.
+12. Assuming all collinear segment pairs intersect.
+13. Assuming all collinear intersections are positive-length overlaps.
+14. Returning TOUCH early before checking for collinear OVERLAP.
+15. Comparing lexicographical intervals before verifying both segments lie on the same line.
+16. Comparing `long` coordinates via subtraction, risking overflow.
+17. Subtracting two `long`s before wrapping in BigInteger.
+18. Multiplying `long`s before wrapping in BigInteger.
+19. Using `double` near degeneracies without handling sign errors.
+20. Using an arbitrary epsilon for exact integer problems.
+21. Confusing a continuing 180° vertex with backtracking overlapping edges.
+22. Forgetting to strip a trailing repeated start vertex per the polygon API contract.
+23. Skipping adjacent edge checks and missing backtracking overlaps.
+24. Checking only nonzero area and concluding a polygon is simple.
+25. Treating three collinear vertices as a positive-area triangle.
+26. Forgetting empty, one-point, and two-point hulls.
+27. Not deduplicating when building a minimal convex hull.
+28. Leaving ambiguous whether intermediate collinear hull edge points are kept or dropped.
+29. Forgetting to drop duplicated endpoints when merging lower and upper hulls.
+30. Using `o1!=o2 && o3!=o4` while ignoring orientation=0 cases.
+31. Not verifying symmetry when swapping the two segments.
+32. Not verifying invariance when reversing a segment's endpoints.
+33. Generating only independent random tests that rarely hit collinear overlaps.
+34. Not testing identical segments or single-point touches.
+35. Not testing extreme signed `long` coordinates.
+36. Assuming a validator returning false on a trailing repeated start vertex means a square is geometrically non-simple.
+37. Applying a closed-segment algorithm directly to open-segment problems.
+38. Having no independent oracle to cross-check degenerate branches.
 
-## 14. Bài tập tự luyện có đáp án
+## 14. Practice Exercises with Answers
 
-**Bài 1.** Hai điểm nguyên trùng nhau khi nào?
+**Exercise 1.** When are two integer points coincident?
 
-**Đáp án:** Khi cả x lẫn y tương ứng bằng nhau.
+**Answer:** When both their x and y coordinates match.
 
-**Bài 2.** Ba bản ghi [(2,3),(5,7),(2,3)] có bao nhiêu tọa độ phân biệt?
+**Exercise 2.** How many distinct coordinates exist in the three records [(2,3),(5,7),(2,3)]?
 
-**Đáp án:** 2.
+**Answer:** 2.
 
-**Bài 3.** Một tọa độ xuất hiện k lần tạo bao nhiêu cặp bản ghi trùng?
+**Exercise 3.** How many duplicate record pairs does a coordinate appearing k times form?
 
-**Đáp án:** k(k−1)/2.
+**Answer:** k(k−1)/2.
 
-**Bài 4.** Nếu A=B, cross(A,B,C) bằng mấy?
+**Exercise 4.** If A=B, what is cross(A,B,C)?
 
-**Đáp án:** 0 với mọi C, vì AB là vector không.
+**Answer:** 0 for all C, because AB is the zero vector.
 
-**Bài 5.** Với A=(0,0),B=(4,0),P=(7,0), onSegment?
+**Exercise 5.** With A=(0,0), B=(4,0), P=(7,0), what is `onSegment`?
 
-**Đáp án:** false dù ba điểm thẳng hàng.
+**Answer:** false even though all three points are collinear.
 
-**Bài 6.** Với A=B=(3,4), P=(3,4), onSegment?
+**Exercise 6.** With A=B=(3,4), P=(3,4), what is `onSegment`?
 
-**Đáp án:** true.
+**Answer:** true.
 
-**Bài 7.** Với A=B=(3,4), P=(3,5), onSegment?
+**Exercise 7.** With A=B=(3,4), P=(3,5), what is `onSegment`?
 
-**Đáp án:** false.
+**Answer:** false.
 
-**Bài 8.** Hai đoạn điểm tại cùng (0,0) thuộc loại gì?
+**Exercise 8.** Two point segments both at (0,0) fall into which intersection kind?
 
-**Đáp án:** TOUCH.
+**Answer:** TOUCH.
 
-**Bài 9.** Hai đoạn điểm khác nhau tại (0,0) và (1,1)?
+**Exercise 9.** Two distinct point segments at (0,0) and (1,1)?
 
-**Đáp án:** NONE.
+**Answer:** NONE.
 
-**Bài 10.** Đoạn điểm tại (2,0) và đoạn [(0,0),(4,0)]?
+**Exercise 10.** Point segment at (2,0) and segment [(0,0),(4,0)]?
 
-**Đáp án:** TOUCH.
+**Answer:** TOUCH.
 
-**Bài 11.** Hai đường chéo (0,0)–(4,4) và (0,4)–(4,0)?
+**Exercise 11.** Diagonals (0,0)–(4,4) and (0,4)–(4,0)?
 
-**Đáp án:** PROPER.
+**Answer:** PROPER.
 
-**Bài 12.** [(0,0),(6,0)] và [(3,0),(9,0)]?
+**Exercise 12.** [(0,0),(6,0)] and [(3,0),(9,0)]?
 
-**Đáp án:** OVERLAP trên [(3,0),(6,0)].
+**Answer:** OVERLAP on [(3,0),(6,0)].
 
-**Bài 13.** [(0,0),(3,0)] và [(3,0),(7,0)]?
+**Exercise 13.** [(0,0),(3,0)] and [(3,0),(7,0)]?
 
-**Đáp án:** TOUCH.
+**Answer:** TOUCH.
 
-**Bài 14.** [(0,0),(2,0)] và [(3,0),(7,0)]?
+**Exercise 14.** [(0,0),(2,0)] and [(3,0),(7,0)]?
 
-**Đáp án:** NONE.
+**Answer:** NONE.
 
-**Bài 15.** Hai đoạn không suy biến trùng hoàn toàn?
+**Exercise 15.** Two identical non-degenerate segments?
 
-**Đáp án:** OVERLAP, không phải TOUCH.
+**Answer:** OVERLAP, not TOUCH.
 
-**Bài 16.** Hai đoạn điểm trùng hoàn toàn?
+**Exercise 16.** Two identical point segments?
 
-**Đáp án:** TOUCH vì phần giao không có độ dài dương.
+**Answer:** TOUCH because the intersection does not have positive length.
 
-**Bài 17.** Điều kiện proper crossing khi không đồng tuyến?
+**Exercise 17.** Proper crossing condition when non-collinear?
 
-**Đáp án:** `o1*o2<0 && o3*o4<0`.
+**Answer:** `o1*o2<0 && o3*o4<0`.
 
-**Bài 18.** Vì sao phải xét đồng tuyến trước kiểm tra chạm?
+**Exercise 18.** Why test collinearity before checking endpoint touches?
 
-**Đáp án:** Vì đoạn chồng có thể chứa đầu mút; trả TOUCH quá sớm sẽ bỏ OVERLAP.
+**Answer:** Because overlapping segments can contain endpoints; returning TOUCH too early misses OVERLAP.
 
-**Bài 19.** Khi nào so khoảng theo thứ tự từ điển đủ để xác định giao đoạn?
+**Exercise 19.** When does comparing lexicographical intervals suffice to classify segment intersection?
 
-**Đáp án:** Sau khi đã xác nhận cả hai đoạn không suy biến nằm trên cùng một đường.
+**Answer:** Only after verifying both non-degenerate segments lie on the same line.
 
-**Bài 20.** `(0,0)→(2,0)→(4,0)` có cạnh chồng không?
+**Exercise 20.** Does `(0,0)→(2,0)→(4,0)` have overlapping edges?
 
-**Đáp án:** Không; hai cạnh chỉ chung một đầu mút.
+**Answer:** No; the two edges share only one endpoint.
 
-**Bài 21.** `(0,0)→(4,0)→(2,0)` có cạnh chồng không?
+**Exercise 21.** Does `(0,0)→(4,0)→(2,0)` have overlapping edges?
 
-**Đáp án:** Có; chúng chồng từ (2,0) đến (4,0).
+**Answer:** Yes; they overlap from (2,0) to (4,0).
 
-**Bài 22.** Bao lồi của [(0,0),(0,0),(1,1),(2,2),(3,3)]?
+**Exercise 22.** Convex hull of [(0,0),(0,0),(1,1),(2,2),(3,3)]?
 
-**Đáp án:** Hai đầu mút [(0,0),(3,3)].
+**Answer:** The two endpoints [(0,0),(3,3)].
 
-**Bài 23.** Nếu chỉ một tọa độ phân biệt, hull có bao nhiêu điểm?
+**Exercise 23.** If there is only one distinct coordinate, how many points are in the hull?
 
-**Đáp án:** 1.
+**Answer:** 1.
 
-**Bài 24.** Vì sao `BigInteger.valueOf(bx-ax)` chưa an toàn?
+**Exercise 24.** Why is `BigInteger.valueOf(bx-ax)` unsafe?
 
-**Đáp án:** Hiệu long có thể tràn trước khi chuyển; phải chuyển hai tọa độ riêng rồi trừ bằng BigInteger.
+**Answer:** The `long` subtraction can overflow before conversion; convert each coordinate separately and subtract in BigInteger.
 
-**Bài 25.** Chi phí validator so tất cả cặp cạnh của polygon n đỉnh?
+**Exercise 25.** Cost of the validator comparing all edge pairs of an n-vertex polygon?
 
-**Đáp án:** O(n²).
+**Answer:** O(n²).
 
-**Bài 26.** Một polygon có diện tích khác 0 chắc chắn đơn không?
+**Exercise 26.** Is a polygon with nonzero area guaranteed to be simple?
 
-**Đáp án:** Không; cạnh không kề vẫn có thể cắt nhau hoặc chồng nhau.
+**Answer:** No; non-adjacent edges can still cross or overlap.
 
-**Bài 27.** Đỉnh thẳng hàng 180° có nhất thiết làm polygon không đơn không?
+**Exercise 27.** Does a 180° collinear vertex necessarily make a polygon non-simple?
 
-**Đáp án:** Không, nếu hai cạnh kề chỉ chạm tại đầu mút, không chồng.
+**Answer:** No, if adjacent edges meet only at the endpoint without overlapping.
 
-**Bài 28.** Vì sao cần test cấu hình đồng tuyến có chủ đích?
+**Exercise 28.** Why generate targeted collinear test configurations?
 
-**Đáp án:** Các test random độc lập thường hiếm tạo ra cạnh chồng chính xác; phải dựng riêng các đoạn cùng đường để phủ nhánh.
+**Answer:** Independent random tests rarely trigger exact overlapping edges; same-line cases must be built deliberately to cover those branches.
 
-**Bài 29.** Nếu đề dùng đoạn mở, có tính chạm đầu mút là giao không?
+**Exercise 29.** If a problem specifies open segments, does endpoint touching count as intersecting?
 
-**Đáp án:** Không theo định nghĩa đoạn mở; cần sửa chính sách so với mã đoạn đóng ở bài.
+**Answer:** No under open-segment definitions; the policy must be adjusted relative to closed-segment code.
 
-**Bài 30.** Những kiểm tra đối xứng nào giúp phát hiện lỗi giao đoạn?
+**Exercise 30.** Which symmetry checks help catch segment intersection bugs?
 
-**Đáp án:** Đổi thứ tự hai đoạn và đảo chiều các đầu mút không được thay đổi tập giao hay phân loại.
+**Answer:** Swapping the two segments and reversing endpoints must not change the intersection set or classification.
 
-## 15. Checklist trước khi áp dụng
+## 15. Pre-Application Checklist
 
-- [ ] Xác định điểm trùng theo tọa độ hay theo ID bản ghi.
-- [ ] Chốt quy ước đoạn đóng/mở và xử lý đoạn độ dài 0.
-- [ ] Tính orientation chính xác và không bỏ trường hợp 0.
-- [ ] Phân biệt thẳng hàng với thuộc đoạn bằng bounding box.
-- [ ] Tách đoạn điểm trước khi xử lý giao hai đoạn dài.
-- [ ] Khi cùng đường, phân biệt giao rỗng, một điểm và đoạn dương.
-- [ ] Khi khác đường, kiểm tra chạm biên rồi mới dùng điều kiện proper crossing.
-- [ ] Khi làm polygon, xét cả cạnh kề có thể chồng nhau.
-- [ ] Chuẩn hóa danh sách đỉnh polygon lặp đầu/cuối theo hợp đồng.
-- [ ] Khi làm hull, xử lý 0/1/2 đỉnh và chính sách điểm biên thẳng hàng.
-- [ ] Dùng Long.compare và chuyển tọa độ sang BigInteger trước phép trừ/nhân.
-- [ ] Sinh test suy biến có chủ đích và đối chiếu oracle độc lập.
+- [ ] Decide whether point identity is by coordinates or by record ID.
+- [ ] Fix closed vs. open segment convention and handle zero-length segments.
+- [ ] Compute orientation exactly without dropping the 0 case.
+- [ ] Distinguish collinearity from on-segment membership using the bounding box.
+- [ ] Handle point segments before two positive-length segment checks.
+- [ ] When collinear, distinguish disjoint, single-point touch, and positive-length overlap.
+- [ ] When non-collinear, check boundary touches before strict crossing.
+- [ ] In polygons, check adjacent edges for backtracking overlap.
+- [ ] Normalize trailing duplicate start vertices in polygon vertex lists per contract.
+- [ ] In convex hulls, handle 0/1/2 vertices and collinear edge-point policy.
+- [ ] Use `Long.compare` and convert coordinates to BigInteger before subtracting/multiplying.
+- [ ] Generate intentional degenerate tests and cross-check with an independent oracle.
 
-## Kết luận
+## Conclusion
 
-Điểm trùng, thẳng hàng và cạnh chồng là các cấu hình buộc thuật toán hình học phải **định nghĩa và xử lý có chủ đích**. Tích có hướng bằng 0 không có nghĩa điểm nằm trong đoạn; hai đoạn cùng đường không có nghĩa giao thành một cạnh chồng; và hai cạnh kề thẳng hàng không nhất thiết khiến đa giác không đơn.
+Duplicate points, collinearity, and overlapping edges are configurations that force geometric algorithms to be **explicitly defined and carefully implemented**. Zero cross product does not imply a point lies inside a segment; two collinear segments do not necessarily share an overlapping segment; and collinear adjacent polygon edges do not automatically make a polygon non-simple.
 
-Một cài đặt đáng tin cậy phải xác định rõ **đoạn điểm**, **giao một điểm** và **giao đoạn dương**, đồng thời bảo toàn tính chính xác số học khi tính định hướng. Mã Java 17 trong bài làm rõ các ranh giới ấy bằng các nhánh tường minh và kiểm thử đối chiếu độc lập trên hàng nghìn tình huống.
+A reliable implementation clearly separates **point segments**, **single-point intersections**, and **positive-length overlaps**, while preserving arithmetic precision in orientation predicates. The Java 17 code in this lesson makes each boundary explicit and cross-checks it against independent oracles over thousands of test cases.

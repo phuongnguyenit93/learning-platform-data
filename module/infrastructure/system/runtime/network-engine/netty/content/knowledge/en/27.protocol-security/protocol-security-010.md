@@ -1,90 +1,90 @@
-# Che payload, token và thông tin cá nhân trong log khi dùng Netty
+# Redacting Payloads, Tokens, and Personal Data in Netty Logs
 
-## 1. Vấn đề và mục tiêu
+## 1. Problem and Objective
 
-Trong một server hoặc client bất đồng bộ xây bằng Netty, log giúp tìm lỗi kết nối, theo dõi độ trễ, phát hiện sự cố giải mã và đối chiếu các bước xử lý qua `Channel`, `ChannelPipeline`, `EventLoop`. Nhưng cùng một pipeline có thể xử lý mật khẩu, access token, cookie phiên, thông tin định danh và nội dung nghiệp vụ. Nếu ghi nguyên `ByteBuf`, `HttpRequest`, thông điệp WebSocket hoặc ngoại lệ ra log, dữ liệu nhạy cảm có thể bị sao chép đến stdout, hệ thống tập trung log, APM, bản sao lưu và thiết bị của người trực vận hành.
+In an asynchronous server or client built with Netty, logs help diagnose connection errors, track latency, detect decoding issues, and correlate processing steps across `Channel`, `ChannelPipeline`, and `EventLoop`. Yet the very same pipeline can process passwords, access tokens, session cookies, identity information, and business payloads. Logging raw `ByteBuf`, `HttpRequest`, WebSocket messages, or exceptions can copy sensitive data to stdout, centralized logging systems, APM, backups, and operators' devices.
 
-**Mục tiêu bài học:** xây dựng cách ghi log đủ quan sát sự cố mà hạn chế tối đa thông tin có thể nhận diện người dùng hoặc cho phép chiếm quyền truy cập. Sau bài này, người học có thể:
+**Lesson objective:** establish logging practices that preserve enough diagnostic visibility while minimizing information that can identify users or enable account takeover. After this lesson, learners can:
 
-- Xác định điểm rò rỉ ở các handler, codec, TLS, HTTP và công cụ quan sát.
-- Phân biệt loại bỏ, che một phần và dùng định danh giả; chọn chính sách phù hợp cho từng trường dữ liệu.
-- Thiết kế log theo **danh sách trường cho phép** (allowlist) và giữ nguyên semantics chuyển tiếp, quản lý bộ nhớ của Netty.
-- Dùng `EmbeddedChannel` kiểm tra rằng các giá trị nhạy cảm cố ý cài vào request không xuất hiện trong bản ghi.
-- Đặt biện pháp bảo vệ cả ở nơi tạo log, đường truyền log và hệ thống lưu trữ log.
+- Identify leak points in handlers, codecs, TLS, HTTP, and observability tools.
+- Distinguish complete removal, partial masking, and pseudonymization; choose the right policy per data field.
+- Design **allowlist-based** logs while preserving forwarding semantics and Netty memory management.
+- Use `EmbeddedChannel` to verify that canary secrets intentionally placed in requests never appear in log output.
+- Protect logs at creation time, in transit, and in storage systems.
 
-Phạm vi ví dụ chính là **Netty HTTP/1.1**, nhưng nguyên tắc áp dụng cho TCP tùy biến, UDP, WebSocket, protobuf và các protocol handler khác. Log đã được làm sạch ở tầng HTTP không có nghĩa rằng log ở tầng socket hoặc tầng nghiệp vụ cũng đã an toàn.
+The primary example scope is **Netty HTTP/1.1**, yet the principles apply to custom TCP, UDP, WebSocket, protobuf, and other protocol handlers. Logs sanitized at the HTTP layer do not guarantee that socket-layer or business-layer logs are safe.
 
-## 2. Vì sao TLS không giải quyết việc lộ dữ liệu qua log?
+## 2. Why Does TLS Not Prevent Data Leakage Through Logs?
 
-TLS bảo vệ dữ liệu *trên đường truyền*. Sau khi `SslHandler` giải mã dữ liệu đi vào, các handler kế tiếp có thể nhìn thấy payload ở dạng rõ; khi gửi ra, dữ liệu cũng có thể đi qua handler nghiệp vụ trước khi được mã hóa. Dù kênh mạng dùng TLS 1.3, một lệnh log payload đặt sai vị trí vẫn có thể ghi nội dung rõ ra đĩa.
+TLS protects data *in transit*. Once `SslHandler` decrypts incoming data, subsequent handlers can see plaintext payloads; on outbound, data can also pass through business handlers before encryption. Even if the network uses TLS 1.3, a misplaced payload log statement still writes plaintext to disk.
 
 ~~~text
-Luồng inbound (client -> server):
+Inbound flow (client -> server):
 Socket -> SslHandler -> HttpServerCodec -> SafeAuditHandler -> BusinessHandler
               |                |                  |
-           giải mã TLS     giải mã HTTP       chỉ ghi metadata an toàn
+          decrypts TLS     decodes HTTP     logs only safe metadata
 
-Luồng outbound: các sự kiện outbound thường truyền theo chiều ngược
-qua pipeline; SslHandler mã hóa dữ liệu trước khi gửi xuống socket.
+Outbound flow: outbound events normally travel in reverse
+through the pipeline; SslHandler encrypts data before writing to the socket.
 ~~~
 
-Vị trí của handler quyết định kiểu dữ liệu nó quan sát. Trước `SslHandler` ở đường inbound thường là bản mã TLS; sau `SslHandler` có thể là plaintext. Trước codec có thể là `ByteBuf`; sau codec là `HttpRequest`, `HttpContent` hoặc đối tượng giao thức. Không nên suy ra rằng một handler ghi log là an toàn chỉ vì nó nằm “gần socket” hay vì hệ thống đã bật HTTPS.
+A handler's position determines what data type it observes. Before `SslHandler` on inbound is normally TLS ciphertext; after `SslHandler` can be plaintext. Before a codec may be `ByteBuf`; after the codec are `HttpRequest`, `HttpContent`, or protocol objects. Never infer a log handler is safe just because it sits "near the socket" or because HTTPS is enabled.
 
-**Tình huống điển hình:** một yêu cầu `POST /login` chứa `Authorization: Bearer ...`, cookie, email và mật khẩu trong JSON. Thêm `LoggingHandler` để chẩn đoán lỗi HTTP có thể vô tình ghi cả thông tin xác thực. Thay mức log từ `INFO` sang `DEBUG` hoặc bật ghi hex dump trong sự cố cũng có thể làm thay đổi lượng dữ liệu bị lộ mà người vận hành không nhận ra.
+**Typical scenario:** a `POST /login` request contains `Authorization: Bearer ...`, cookies, email, and password in JSON. Adding `LoggingHandler` to diagnose HTTP errors can accidentally log full credentials. Changing the log level from `INFO` to `DEBUG` or enabling hex dumps during an incident can also expose far more data than operators realize.
 
-## 3. Xác định các nguồn rò rỉ trong Netty
+## 3. Identifying Leak Sources in Netty
 
-| Nguồn | Dữ liệu có thể lộ | Cách kiểm soát |
+| Source | Data That Can Leak | Control |
 | --- | --- | --- |
-| `LoggingHandler`, debug/wire log | ByteBuf/ByteBufHolder, hex dump; chuỗi biểu diễn thông điệp khác | Tránh ghi log giao thức tổng quát trên luồng production chứa bí mật; thay bằng sự kiện cho phép có cấu trúc |
-| `ByteBuf.toString(CharsetUtil.UTF_8)`, `ByteBufUtil.prettyHexDump` | Payload rõ hoặc hex có thể khôi phục | Không chuyển toàn bộ buffer thành chuỗi để log; chỉ ghi loại sự kiện, trạng thái và độ dài nếu được phép |
-| `HttpRequest.uri()`, `QueryStringDecoder`, `HttpHeaders` | Query chứa token, email, mã đặt lại mật khẩu; Authorization, Cookie, Set-Cookie | Chỉ ghi **mẫu route** đã định nghĩa; không log URI, query hoặc bản đồ headers thô |
-| `FullHttpRequest`, `HttpContent`, `WebSocketFrame` | JSON, form, multipart, tin nhắn, file | Chỉ đo thông tin cần thiết (ví dụ loại thông điệp và số byte); không in nội dung |
-| `toString()` của DTO/protobuf/exception | Các field nhạy cảm, thông điệp lỗi có chứa input | Không dựa vào `toString()` để “tự động” khử nhạy cảm; tạo schema log riêng |
-| `Channel.remoteAddress()`, trace/span attributes | IP, địa chỉ thiết bị, định danh, tag có thông tin người dùng | Phân loại theo chính sách dữ liệu; không ghi mặc định khi không cần |
-| Metric, tracing, access log, error reporter | URL đầy đủ, header, body, exception message, baggage | Lọc trước khi chuyển sang OpenTelemetry, APM hoặc hệ thống thu thập tập trung |
+| `LoggingHandler`, debug/wire logs | ByteBuf/ByteBufHolder, hex dumps; string representations of other messages | Avoid generic protocol logging on production flows holding secrets; replace with structured allowlisted events |
+| `ByteBuf.toString(CharsetUtil.UTF_8)`, `ByteBufUtil.prettyHexDump` | Plaintext payloads or recoverable hex | Never stringify entire buffers for logs; log only event type, state, and length if allowed |
+| `HttpRequest.uri()`, `QueryStringDecoder`, `HttpHeaders` | Queries with tokens, emails, password-reset codes; Authorization, Cookie, Set-Cookie | Log only defined **route templates**; never log raw URIs, queries, or header maps |
+| `FullHttpRequest`, `HttpContent`, `WebSocketFrame` | JSON, forms, multipart, messages, files | Measure only needed metadata (e.g., message type and byte count); never print contents |
+| `toString()` on DTOs/protobuf/exceptions | Sensitive fields, error messages embedding input | Never rely on `toString()` to "auto-sanitize"; build dedicated log schemas |
+| `Channel.remoteAddress()`, trace/span attributes | IPs, device addresses, identifiers, tags carrying user data | Classify per data policy; do not log by default when unneeded |
+| Metrics, tracing, access logs, error reporters | Full URLs, headers, bodies, exception messages, baggage | Filter before sending to OpenTelemetry, APM, or centralized collectors |
 
-Với `LoggingHandler`, cấu hình `ByteBufFormat.SIMPLE` có thể giảm nội dung hex dump của **ByteBuf**, nhưng **không phải cơ chế xóa bí mật cho mọi loại thông điệp**. Handler vẫn có thể biểu diễn đối tượng khác bằng `toString()`, trong đó request HTTP có thể chứa headers. Vì vậy, không coi `SIMPLE` hay việc giảm log level là biện pháp bảo đảm chống lộ dữ liệu.
+With `LoggingHandler`, configuring `ByteBufFormat.SIMPLE` reduces hex dump output for **ByteBuf**, yet **is not a secret-redaction mechanism for every message type**. The handler still formats other objects with `toString()`, and HTTP requests may include headers. Therefore, never treat `SIMPLE` or lowering log levels as guaranteed leak prevention.
 
-Các ví dụ **không an toàn**:
+**Unsafe** examples:
 
 ~~~java
-// Mỗi dòng dưới đây đều có thể ghi bí mật ra nơi lưu log.
+// Every line below can write secrets to log storage.
 logger.debug("request={}", request);
 logger.debug("headers={}", request.headers());
 logger.debug("raw_body={}", content.toString(CharsetUtil.UTF_8));
 logger.debug("payload_hex={}", ByteBufUtil.prettyHexDump(content));
 logger.warn("authentication failed, token={}", authorizationHeader);
 
-// Không bật mặc định cho traffic production có dữ liệu nhạy cảm:
+// Never enable by default for production traffic carrying sensitive data:
 pipeline.addLast("wireLog", new LoggingHandler(LogLevel.DEBUG));
 ~~~
 
-Trong trường hợp bất khả kháng phải bật wire log khi điều tra sự cố, cần có phạm vi chẩn đoán cô lập, dữ liệu tổng hợp không chứa thông tin thật, thời hạn tự tắt và kiểm soát đầu ra. Chỉ “che trên dashboard” là quá muộn nếu log thô đã được lưu hoặc chuyển đi.
+In unavoidable cases requiring wire logs during an incident, use an isolated diagnostic scope, synthetic data containing no real secrets, an auto-expiry time limit, and strict output controls. "Masking in the dashboard" is too late once raw logs have already been stored or shipped.
 
-## 4. Chính sách che dữ liệu: quyết định trước khi viết code
+## 4. Redaction Policy: Decide Before Writing Code
 
-**Nguyên tắc mặc định:** không đưa dữ liệu nguồn vào log rồi tìm cách xóa bằng regex; hãy quyết định trước các trường được ghi và tạo bản ghi mới từ những trường đó. Một log có thể phục vụ chẩn đoán bằng loại sự kiện, route, trạng thái, thời gian, cỡ thông điệp và mã lỗi đã chuẩn hóa.
+**Default rule:** do not dump source data into logs and try to scrub it with regexes; decide upfront which fields are permitted and build a fresh record from those fields alone. Logs can support diagnostics using event type, route, status, timing, message size, and normalized error codes.
 
-| Nhóm dữ liệu | Ví dụ | Chính sách mặc định |
+| Data Category | Examples | Default Policy |
 | --- | --- | --- |
-| Bí mật xác thực | Password, OTP, JWT access/refresh token, API key, session cookie, private key | **Loại bỏ hoàn toàn giá trị**; nếu cần có thể log cờ `credential_present=true/false` |
-| Dữ liệu cá nhân trực tiếp | Email, số điện thoại, họ tên, số giấy tờ, địa chỉ | Không log; chỉ có thể dùng biểu diễn rút gọn theo chính sách nghiệp vụ được phê duyệt |
-| Định danh gián tiếp | IP, user ID, device ID, request path chứa ID | Tối thiểu hóa; dùng route template hoặc định danh giả có kiểm soát khi thật sự cần |
-| Nội dung nghiệp vụ | JSON body, chat message, WebSocket payload, form, file | Không log nội dung; cân nhắc loại thông điệp, kích thước, phiên bản schema |
-| Thông tin vận hành | Event name, HTTP method được chuẩn hóa, status code, latency, error code | Cho phép theo schema rõ ràng và giới hạn mức độ chi tiết |
+| Auth secrets | Passwords, OTPs, JWT access/refresh tokens, API keys, session cookies, private keys | **Omit values completely**; if needed, log boolean `credential_present=true/false` |
+| Direct personal data | Emails, phone numbers, full names, ID numbers, addresses | Do not log; only approved truncated/redacted business representations when justified |
+| Indirect identifiers | IPs, user IDs, device IDs, request paths containing IDs | Minimize; use route templates or controlled pseudonyms when genuinely needed |
+| Business content | JSON bodies, chat messages, WebSocket payloads, forms, files | Do not log contents; consider message type, size, schema version |
+| Operational info | Event names, normalized HTTP methods, status codes, latency, error codes | Allowed under clear schema and bounded detail |
 
-Một số điểm dễ nhầm:
+Common misconceptions:
 
-1. **Cắt ngắn** token hoặc chỉ che vài ký tự không đồng nghĩa an toàn. Token có thể vẫn bị nhận diện, tái sử dụng trong vài dạng triển khai hoặc hỗ trợ tấn công tương quan.
-2. **Base64 và hex là mã hóa biểu diễn, không phải che giấu**; người nhận có thể giải mã lại.
-3. **SHA-256 thuần** trên email, số điện thoại hoặc ID ít khả năng đoán có thể bị dò bằng từ điển. Nếu bắt buộc cần một định danh ổn định để tương quan, cân nhắc `HMAC-SHA-256` với khóa bí mật quản lý ngoài mã nguồn, giới hạn mục đích và thời gian sử dụng, phân tách ngữ cảnh đầu vào. HMAC vẫn là dữ liệu có thể liên kết, không đương nhiên trở thành dữ liệu vô danh.
-4. **Regex chỉ là lớp phụ trợ** khi kiểm tra lại log; nó bỏ sót tên trường mới, dữ liệu lồng nhau, URL-encoding, Unicode, multipart và giao thức nhị phân. Hãy dùng schema và allowlist ngay ở nơi phát log.
-5. **Cờ boolean và metadata cũng cần cân nhắc**: việc tồn tại tài khoản, trạng thái xác thực hay thời điểm hoạt động có thể nhạy cảm trong một số sản phẩm. Không đưa những cờ này vào log nếu mục đích vận hành không cần.
+1. **Truncating** a token or masking only a few characters does not make it safe. Tokens may remain identifiable, reusable in some schemes, or assist correlation attacks.
+2. **Base64 and hex are encodings, not redaction**; anyone reading logs can decode them back.
+3. **Plain SHA-256** on emails, phone numbers, or low-entropy IDs can be brute-forced via dictionaries. If a stable correlation ID is strictly needed, consider `HMAC-SHA-256` with a secret key managed outside source code, scoped in purpose and lifetime, with context separation on inputs. HMAC values remain linkable data, not automatically anonymous.
+4. **Regexes are only a secondary safety net** when auditing logs; they miss new field names, nested structures, URL-encoding, Unicode, multipart, and binary protocols. Enforce schemas and allowlists directly at log emission points.
+5. **Booleans and metadata need scrutiny too**: account existence, auth state, or activity timestamps may be sensitive in some products. Omit such flags if operations do not need them.
 
-### Chọn các trường log tối thiểu
+### Choosing Minimal Log Fields
 
-Một mẫu log truy cập có cấu trúc có thể là:
+A structured access log entry might look like:
 
 ~~~json
 {
@@ -98,15 +98,15 @@ Một mẫu log truy cập có cấu trúc có thể là:
 }
 ~~~
 
-`route` là **mẫu route** từ bộ định tuyến, không phải đường dẫn thực tế như `/users/alice@example.com`. `request_id` được sinh hoặc xác thực bằng quy tắc chặt chẽ; không đưa thẳng một header `X-Request-ID` tùy ý do client gửi vào log. `error_code` là mã nội bộ hữu hạn, không phải `exception.getMessage()`. Nếu vẫn chưa biết mẫu route, dùng giá trị cố định `other`.
+`route` is a **route template** from the router, not an actual path like `/users/alice@example.com`. `request_id` is server-generated or strictly validated; never log a raw client-supplied `X-Request-ID` header directly. `error_code` is a finite internal code, not `exception.getMessage()`. If no route template matched yet, use a constant value like `other`.
 
-Không ghi đầy đủ `User-Agent`, `Referer`, `Host`, `Origin` hoặc một header “trông có vẻ không nhạy cảm” chỉ vì tên của nó không nằm trong danh sách bí mật: giá trị từ client có thể tự chứa email, token, chuỗi điều khiển hoặc thông tin nhận dạng.
+Never log full `User-Agent`, `Referer`, `Host`, `Origin`, or "seemingly harmless" headers just because their name is not on a secret list: client-controlled values can carry emails, tokens, control characters, or identifiers.
 
-## 5. Xây dựng handler log an toàn cho HTTP/1.1
+## 5. Building a Safe HTTP/1.1 Logging Handler
 
-Ví dụ dưới đây chỉ ghi ba thuộc tính đã được chuẩn hóa: phương thức, route template và việc có header Authorization hay không. `SafeHttpAuditHandler` không đọc body, không gọi `toString()` trên request, không lưu `ByteBuf` và chuyển tiếp đúng đối tượng gốc cho handler kế tiếp.
+The example below logs only three normalized attributes: method, route template, and whether an Authorization header is present. `SafeHttpAuditHandler` never reads the body, never calls `toString()` on the request, never retains `ByteBuf`s, and forwards the exact original object to the next handler.
 
-**File ví dụ: `SafeHttpAuditHandler.java`** (Java 8+, Netty 4.1 API):
+**Example file: `SafeHttpAuditHandler.java`** (Java 8+, Netty 4.1 API):
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -119,8 +119,8 @@ import java.util.Objects;
 import java.util.function.Consumer;
 
 public final class SafeHttpAuditHandler extends ChannelInboundHandlerAdapter {
-    // Consumer nhận duy nhất dữ liệu log đã được cho phép.
-    // Production: callback phải nhanh, không chặn EventLoop.
+    // Consumer receives only allowlisted log data.
+    // Production: callback must be fast and never block EventLoop.
     private final Consumer<AuditEvent> sink;
 
     public SafeHttpAuditHandler(Consumer<AuditEvent> sink) {
@@ -137,16 +137,16 @@ public final class SafeHttpAuditHandler extends ChannelInboundHandlerAdapter {
                 request.headers().contains(HttpHeaderNames.AUTHORIZATION)
             );
 
-            // Lỗi từ hệ thống quan sát không được làm rơi message mạng.
+            // Observability failures must not drop network messages.
             try {
                 sink.accept(event);
             } catch (RuntimeException logFailure) {
-                // Production: tăng metric audit_sink_failure bằng bộ đếm
-                // không chứa dữ liệu request; không log exception message.
+                // Production: increment audit_sink_failure counter containing
+                // no request data; do not log exception message.
             }
         }
 
-        // Không giữ reference, không release; quyền sở hữu chuyển tiếp.
+        // Do not retain, do not release; ownership passes downstream.
         ctx.fireChannelRead(msg);
     }
 
@@ -155,18 +155,18 @@ public final class SafeHttpAuditHandler extends ChannelInboundHandlerAdapter {
         if (HttpMethod.POST.equals(method)) return "POST";
         if (HttpMethod.PUT.equals(method)) return "PUT";
         if (HttpMethod.DELETE.equals(method)) return "DELETE";
-        return "OTHER"; // Không log tên method tùy ý từ request
+        return "OTHER"; // Do not log arbitrary method strings from requests
     }
 
     private static String routeTemplate(String uri) {
-        // URI chỉ được đọc trong bộ định tuyến; không phát vào log.
+        // URI is read only inside the router; never emitted to logs.
         int q = uri.indexOf('?');
         String path = (q >= 0) ? uri.substring(0, q) : uri;
 
         if ("/login".equals(path)) return "/login";
         if ("/health".equals(path)) return "/health";
         if (path.startsWith("/users/")) return "/users/{id}";
-        return "other"; // Unknown path: không log bản gốc
+        return "other"; // Unknown path: never log raw original
     }
 
     public static final class AuditEvent {
@@ -189,7 +189,7 @@ public final class SafeHttpAuditHandler extends ChannelInboundHandlerAdapter {
 }
 ~~~
 
-Lắp handler **sau `HttpServerCodec`** để nhận các đối tượng HTTP đã giải mã. Ví dụ (các biến `sslCtx`, `logger` và `businessHandler` do ứng dụng cung cấp):
+Install the handler **after `HttpServerCodec`** to receive decoded HTTP objects. Example (`sslCtx`, `logger`, and `businessHandler` provided by the app):
 
 ~~~java
 pipeline.addLast("tls", sslCtx.newHandler(channel.alloc()));
@@ -200,21 +200,21 @@ pipeline.addLast("safeAudit", new SafeHttpAuditHandler(
 pipeline.addLast("business", businessHandler);
 ~~~
 
-Code chủ động dùng định tuyến minh họa cố định để dễ nhìn thấy ranh giới an toàn. Trong sản phẩm thực tế, lấy **route template đã match** từ router của ứng dụng sau khi router xác định tuyến; tuyệt đối không tự in fallback raw path khi match thất bại. Nếu dùng HTTP/2, handler này cần được điều chỉnh cho biểu diễn header/stream của HTTP/2. Với WebSocket hoặc protobuf, ánh xạ message sang các loại sự kiện allowlist tương ứng.
+The code intentionally uses fixed illustrative routing to make the safety boundary clear. In real production apps, read the **matched route template** from the application's router after route resolution; never fall back to printing the raw path when matching fails. With HTTP/2, adapt this handler for HTTP/2 header/stream representations. For WebSocket or protobuf, map messages to corresponding allowlisted event types.
 
-Một số lưu ý khi đưa ví dụ vào hệ thống thực:
+Notes when adapting this example to production:
 
-- `Consumer` phải không chặn `EventLoop`. Tránh ghi file/HTTP đồng bộ trong handler; có thể chuyển sự kiện nhỏ đã làm sạch sang appender bất đồng bộ có hàng đợi giới hạn và metric khi bị drop.
-- Không giữ `HttpRequest`, `ByteBuf` hoặc `ByteBufHolder` trong hàng đợi log. Nếu cần log số byte của payload, chỉ sao chép **con số**, sau khi xem xét giá trị chẩn đoán và yêu cầu riêng tư.
-- `HttpRequest` có thể đi trước nhiều `HttpContent` khi streaming; handler chỉ ghi một sự kiện ở request head. Không dùng `Channel.attr()` như kho request ID duy nhất cho mọi request trên kết nối HTTP keep-alive hoặc có multiplexing: một channel có thể phục vụ nhiều request.
-- Nếu sink lỗi, ví dụ vẫn chuyển tiếp message. Ứng dụng cần có metric riêng cho lỗi hệ thống log; đoạn `catch` không có nghĩa chấp nhận mất log audit bắt buộc mà không cảnh báo. Với audit chịu yêu cầu pháp lý, thiết kế hàng đợi bền vững và chính sách xử lý lỗi tách biệt.
-- Với input do client điều khiển, chỉ đưa vào log các giá trị đã chuẩn hóa hoặc mã hóa/escape theo định dạng log. Chuỗi chứa CR/LF có thể gây *log forging* nếu được chèn trực tiếp vào log dạng dòng.
+- `Consumer` must never block the `EventLoop`. Avoid synchronous file/HTTP writes in handlers; forward small sanitized events to a bounded async appender with drop metrics.
+- Never retain `HttpRequest`, `ByteBuf`, or `ByteBufHolder` inside log queues. If payload byte counts are needed, copy only the **number**, after weighing diagnostic value against privacy requirements.
+- `HttpRequest` may precede multiple `HttpContent` chunks when streaming; the handler emits one event on the request head. Never use `Channel.attr()` as a single request-ID slot across HTTP keep-alive or multiplexed connections: one channel can serve many requests.
+- If the sink fails, the example still forwards the message. Apps need a separate metric for log sink failures; the `catch` block does not imply silently dropping mandatory audit logs without alerts. For legally regulated auditing, design durable queues and separate failure policies.
+- For client-controlled inputs, log only normalized values or values encoded/escaped for the log format. Strings with CR/LF can cause *log forging* if inserted verbatim into line-based logs.
 
-## 6. Kiểm thử chống lộ dữ liệu bằng EmbeddedChannel
+## 6. Testing Against Data Leaks with EmbeddedChannel
 
-Kiểm thử nên cố tình đưa một chuỗi bí mật “canary” vào **nhiều vị trí**: query, header, cookie và body. Sau đó xác nhận hệ thống log của handler không xuất hiện canary hoặc email. Đồng thời xác minh request được chuyển qua pipeline để không đánh đổi khả năng xử lý và an toàn bộ nhớ lấy việc che dữ liệu.
+Tests should deliberately plant a "canary" secret across **multiple locations**: query, headers, cookies, and body. Then verify the handler's logs contain neither the canary nor the email. Also verify the request passes through the pipeline intact so redaction does not break processing or memory safety.
 
-Ví dụ kiểm thử dùng JUnit 5 và `EmbeddedChannel`:
+Example test using JUnit 5 and `EmbeddedChannel`:
 
 ~~~java
 import io.netty.buffer.Unpooled;
@@ -260,7 +260,7 @@ class SafeHttpAuditHandlerTest {
         Object forwarded = channel.readInbound();
         assertSame(request, forwarded);
 
-        // Consumer đã nhận message nên consumer phải release một lần.
+        // Consumer received message so consumer must release once.
         ReferenceCountUtil.release(forwarded);
         channel.finishAndReleaseAll();
 
@@ -275,61 +275,61 @@ class SafeHttpAuditHandlerTest {
 }
 ~~~
 
-Kiểm thử trên chỉ chứng minh **sink được chèn vào handler** không nhận các dữ liệu nhạy cảm trong tình huống này. Khi tích hợp, còn phải kiểm tra cả appender thật, `LoggingHandler` của pipeline, access log, bộ thu OpenTelemetry/APM, exception reporter và log ở reverse proxy. Tăng độ bao phủ bằng request malformed, URL-encoded email/token, body lớn, frame phân mảnh, header trùng lặp, lỗi xác thực, timeout và kết nối bị hủy.
+This test proves only that **the sink injected into the handler** did not receive sensitive data in this scenario. During integration, also check real appenders, pipeline `LoggingHandler`s, access logs, OpenTelemetry/APM collectors, exception reporters, and reverse-proxy logs. Expand coverage with malformed requests, URL-encoded emails/tokens, large bodies, fragmented frames, duplicate headers, auth errors, timeouts, and canceled connections.
 
-Một kiểm tra hồi quy có ích là dùng **giá trị canary riêng cho từng lớp dữ liệu** rồi tìm chúng ở đầu ra log được phép truy cập trong môi trường thử nghiệm. Nếu thấy canary, xác định vị trí phát log để sửa tận gốc; không chỉ thêm bộ lọc hiển thị ở nơi đọc log.
+A useful regression check is planting **distinct canary values per data layer** and searching accessible log outputs in test environments. If a canary appears, locate its emission source and fix it at the root rather than merely adding a display filter where logs are read.
 
-## 7. Thiết kế log và truy vết có kiểm soát
+## 7. Controlled Logging and Tracing Design
 
-### Không bỏ qua các nguồn log phụ
+### Do Not Overlook Secondary Log Sources
 
-Một request thường đi qua nhiều lớp: load balancer → proxy → Netty → auth handler → business handler → tracing exporter → hệ thống lưu log. Cùng một secret có thể xuất hiện ở query, header, exception message, tag, span attribute hoặc log của thư viện bên thứ ba. Chính sách an toàn phải bao phủ mọi điểm xuất dữ liệu, kể cả log khởi tạo kết nối và log lỗi không thuộc handler ví dụ.
+A request typically crosses multiple layers: load balancer → proxy → Netty → auth handler → business handler → tracing exporter → log storage. The same secret can appear in queries, headers, exception messages, tags, span attributes, or third-party library logs. Safety policies must cover every output path, including connection-init logs and error logs outside example handlers.
 
-Chọn **mã sự kiện hữu hạn** như `TLS_HANDSHAKE_FAILED`, `HTTP_BAD_REQUEST`, `AUTH_REJECTED` và **mã nguyên nhân đã kiểm soát** thay vì in ngoại lệ hoặc request gốc. Cần stack trace để chẩn đoán thì chỉ dùng tại nơi đã đánh giá dữ liệu ngoại lệ, giới hạn quyền truy cập và thời gian lưu. `exception.getMessage()` có thể chứa giá trị client hoặc token do thư viện nối vào chuỗi.
+Use **finite event codes** such as `TLS_HANDSHAKE_FAILED`, `HTTP_BAD_REQUEST`, `AUTH_REJECTED` and **controlled reason codes** instead of printing raw exceptions or requests. If stack traces are needed for diagnosis, enable them only where exception data is sanitized, access-restricted, and retention-limited. `exception.getMessage()` may include client values or tokens concatenated by libraries.
 
-Để tương quan, tạo request ID hoặc trace ID độc lập với dữ liệu cá nhân. Không đưa email, access token, số điện thoại hoặc IP thô vào MDC, baggage, tên span hay nhãn metric; các nhãn này thường được hệ thống quan sát tự động thu thập và sao chép. Hạn chế cardinality bằng route template và error code cố định.
+For correlation, generate request IDs or trace IDs independent of personal data. Never place emails, access tokens, phone numbers, or raw IPs into MDC, baggage, span names, or metric labels; observability systems often collect and replicate those fields automatically. Keep cardinality bounded using route templates and fixed error codes.
 
-### Ẩn ở nguồn, bảo vệ trong suốt vòng đời log
+### Redact at the Source, Protect Across the Log Lifecycle
 
-1. **Tại nguồn:** chỉ tạo event từ allowlist; review các vị trí gọi logger, `toString()`, `prettyHexDump` và các handler debug.
-2. **Trong vận chuyển:** TLS cho kênh gửi log, quyền của service account tối thiểu, tránh gửi sang endpoint chẩn đoán không được kiểm soát.
-3. **Khi lưu trữ:** hạn chế người có quyền đọc, áp dụng thời gian lưu, phân vùng môi trường và kiểm soát export/bản sao lưu.
-4. **Khi phát hiện rò rỉ:** tắt điểm phát sinh, xử lý dữ liệu đã lan truyền theo quy trình sự cố; với token còn hiệu lực cần xem xét thu hồi/rotate ngay, không chỉ sửa code.
+1. **At the source:** emit events only from allowlists; audit logger calls, `toString()`, `prettyHexDump`, and debug handlers.
+2. **In transit:** use TLS for log shipping channels, least-privilege service accounts, and avoid shipping to uncontrolled diagnostic endpoints.
+3. **In storage:** restrict read access, enforce retention windows, separate environments, and control exports/backups.
+4. **When leaks are discovered:** disable the emission point, remediate already-propagated log data per incident procedures; for still-valid tokens, revoke/rotate immediately instead of only patching code.
 
-Đừng dùng việc tăng mức log ở production như một lối tắt chẩn đoán. Thử nghiệm tải và thao tác logging phải tính tới chi phí format string, đồng bộ appender, áp lực I/O, hàng đợi bất đồng bộ và áp lực GC; những việc này đặc biệt quan trọng vì `EventLoop` không được phép bị chặn kéo dài.
+Never use raising production log levels as a diagnostic shortcut. Load testing and logging design must account for string-formatting cost, appender synchronization, I/O pressure, async queue limits, and GC pressure—especially critical because the `EventLoop` must never suffer prolonged blocking.
 
-## 8. Tình huống thực hành
+## 8. Practice Scenario
 
-**Bối cảnh:** sau khi triển khai, nhóm vận hành thấy tỷ lệ 401 tăng ở API `POST /login`. Trước đây hệ thống có dòng:
+**Context:** after deployment, operations notices rising 401 rates on `POST /login`. Previously the system had:
 
 ~~~java
 logger.warn("login failed: uri={}, headers={}, body={}",
     request.uri(), request.headers(), body.toString(CharsetUtil.UTF_8));
 ~~~
 
-Dòng này có thể ghi access token trong query/header, session cookie, email và mật khẩu. Cách chỉnh sửa phù hợp là lấy thông tin từ một event đã chuẩn hóa ở lớp auth và route:
+That line could log access tokens in queries/headers, session cookies, emails, and passwords. A proper fix draws info from a normalized event at the auth and routing layers:
 
 ~~~java
 logger.warn("event=auth_rejected route={} reason={} request_id={}",
     "/login", "INVALID_CREDENTIALS", safeServerGeneratedRequestId);
 ~~~
 
-`safeServerGeneratedRequestId` là biến do ứng dụng tạo và quản lý cho **từng request**, không lấy nguyên xi từ input; ví dụ thể hiện mẫu log nên có, không phải đoạn mã đầy đủ để tạo ID. Nếu muốn biết số lỗi theo endpoint, bộ đếm `auth_rejected_total{route="/login",reason="INVALID_CREDENTIALS"}` đủ để cảnh báo mà không cần email hoặc mật khẩu.
+`safeServerGeneratedRequestId` is created and managed by the app for **each request**, never taken verbatim from input; the snippet shows the log pattern rather than complete ID-generation code. To count errors per endpoint, a counter `auth_rejected_total{route="/login",reason="INVALID_CREDENTIALS"}` suffices for alerting without emails or passwords.
 
-**Bài tập mở rộng:**
+**Extension exercises:**
 
-1. Với một server WebSocket, hãy liệt kê các chỗ có thể log `TextWebSocketFrame` hoặc `BinaryWebSocketFrame` và thiết kế schema sự kiện chỉ chứa `message_type`, `payload_size_bucket`, `close_code`.
-2. Với giao thức TCP tùy biến, hãy tìm các điểm chuyển `ByteBuf` thành chuỗi, kiểm tra `ReferenceCountUtil`/`release()` và thay log dump bằng event/size/error code.
-3. Viết thêm một ca `EmbeddedChannel` với query URL-encoded, header `Cookie` trùng lặp và request không trùng route. Kỳ vọng là route `other` hoặc route template đã định nghĩa, tuyệt đối không xuất hiện giá trị đầu vào.
+1. For a WebSocket server, list every place `TextWebSocketFrame` or `BinaryWebSocketFrame` could be logged and design an event schema containing only `message_type`, `payload_size_bucket`, and `close_code`.
+2. For a custom TCP protocol, locate every conversion of `ByteBuf` to strings, audit `ReferenceCountUtil`/`release()`, and replace dump logs with event/size/error code.
+3. Add an `EmbeddedChannel` test with URL-encoded queries, duplicate `Cookie` headers, and an unmatched route. Assert the output shows `other` or the defined route template, never any raw input values.
 
-## 9. Checklist đánh giá
+## 9. Evaluation Checklist
 
-- [ ] Log ở các handler Netty chỉ chứa trường từ schema allowlist; không in request/body/header/URI thô.
-- [ ] Không bật `LoggingHandler` hay hex dump trên traffic thật có payload nhạy cảm; đã kiểm tra cả dạng `SIMPLE` và các object được gọi `toString()`.
-- [ ] Access token, refresh token, cookie, password, OTP, API key và private key không xuất hiện trong bất kỳ sink log nào.
-- [ ] Route, error code, method, trạng thái và trace ID đều được chuẩn hóa; dữ liệu client không đi thẳng vào nhãn metric, MDC hay span attribute.
-- [ ] Handler chuyển tiếp message và quản lý quyền sở hữu `ByteBuf` đúng; logging không chặn `EventLoop`.
-- [ ] Có test canary ở log của handler và kiểm thử tích hợp toàn đường đi log; quyền truy cập và thời gian lưu đã được giới hạn.
-- [ ] Có quy trình dừng phát log sai, thu hồi token lộ và xử lý dữ liệu log đã được sao chép.
+- [ ] Logs in Netty handlers contain only fields from allowlisted schemas; no raw requests/bodies/headers/URIs printed.
+- [ ] No `LoggingHandler` or hex dumps enabled on live traffic with sensitive payloads; checked both `SIMPLE` format and objects calling `toString()`.
+- [ ] Access tokens, refresh tokens, cookies, passwords, OTPs, API keys, and private keys appear in zero log sinks.
+- [ ] Routes, error codes, methods, statuses, and trace IDs are normalized; client inputs never go directly into metric labels, MDC, or span attributes.
+- [ ] Handlers forward messages and manage `ByteBuf` ownership cleanly; logging never blocks the `EventLoop`.
+- [ ] Canary tests exist for handler logs plus integration tests across the full log pipeline; access rights and retention are bounded.
+- [ ] Procedures exist to shut off bad log emitters, revoke leaked tokens, and remediate replicated log data.
 
-**Ghi nhớ:** khả năng quan sát tốt đến từ **sự kiện được thiết kế có chủ đích**. Khi chỉ ghi những gì cần để giải thích hành vi của hệ thống, ta vừa giữ được thông tin vận hành vừa hạn chế nguy cơ rò rỉ dữ liệu qua Netty và các dịch vụ quan sát xung quanh nó.
+**Takeaway:** strong observability comes from **intentionally designed events**. Recording only what is needed to explain system behavior preserves operational visibility while minimizing data leakage across Netty and surrounding observability services.

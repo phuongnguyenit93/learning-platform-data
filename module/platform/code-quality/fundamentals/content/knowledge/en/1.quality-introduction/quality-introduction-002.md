@@ -1,52 +1,52 @@
-# Một đoạn mã chạy đúng đã đủ tốt chưa?
+# Is Code That Runs Correctly Good Enough?
 
-Giả sử bạn viết xong một chức năng, chạy thử vài lần và thấy kết quả đúng. Bạn có thể tự tin rằng công việc đã hoàn tất chưa? **Chưa hẳn.** Chạy đúng là điều kiện quan trọng đầu tiên, nhưng một phần mềm còn phải được đọc hiểu, kiểm thử, sửa lỗi, mở rộng và vận hành trong suốt thời gian tồn tại của nó.
+Suppose you finish writing a feature, run it a few times, and see the right results. Can you be confident the job is done? **Not necessarily.** Running correctly is the essential first condition, yet software must still be read, understood, tested, debugged, extended, and operated throughout its lifetime.
 
-Trong phần nhập môn về **chất lượng mã nguồn (code quality)**, chúng ta sẽ xem vì sao “chạy được” và “đủ tốt để sử dụng, bảo trì” là hai mức đánh giá khác nhau. Mục tiêu không phải biến mọi đoạn mã thành một tác phẩm hoàn hảo, mà là biết nhận diện rủi ro và đầu tư công sức cải thiện đúng chỗ.
+In this introduction to **code quality**, we examine why "it works" and "it is good enough to use and maintain" are two different levels of evaluation. The goal is not to turn every piece of code into a work of perfection, but to recognize risks and invest improvement effort in the right places.
 
-## 1. “Chạy đúng” thực sự có nghĩa là gì?
+## 1. What Does "Running Correctly" Actually Mean?
 
-Một chương trình được xem là **đúng về chức năng** khi hành vi của nó phù hợp với yêu cầu đã xác định, với những đầu vào và điều kiện mà yêu cầu đó bao phủ.
+A program is considered **functionally correct** when its behavior matches defined requirements for the inputs and conditions covered by those requirements.
 
-Ví dụ, một cửa hàng có quy tắc tính phí giao hàng như sau:
+For example, a store has the following shipping fee rule:
 
-- Khách hàng VIP được miễn phí giao hàng.
-- Khách thường có đơn hàng từ **300.000 đồng** trở lên được miễn phí giao hàng.
-- Những đơn hàng hợp lệ còn lại chịu phí **30.000 đồng**.
+- VIP customers get free shipping.
+- Regular customers with orders of **300,000 VND** or more get free shipping.
+- Other valid orders incur a **30,000 VND** fee.
 
-Nếu chương trình cho kết quả `30_000` với đơn hàng thường trị giá `250_000` đồng và `0` với đơn hàng thường trị giá `350_000` đồng, đó là tín hiệu tốt. Tuy nhiên, hai lần thử này chưa chứng minh chương trình đáp ứng **mọi** trường hợp thuộc yêu cầu. Điều gì xảy ra khi đơn hàng đúng `300_000` đồng? Khách VIP mua một món hàng rất rẻ thì sao? Nếu dữ liệu đơn hàng bị âm, hệ thống có chấp nhận không?
+If the program returns `30_000` for a regular order of `250_000` VND and `0` for a regular order of `350_000` VND, that is a good sign. However, those two trials do not prove the program satisfies **every** case in the requirements. What happens when an order is exactly `300_000` VND? What if a VIP customer buys a very cheap item? If the order amount is negative, does the system accept it?
 
-Điều cần phân biệt:
+Distinctions to keep in mind:
 
-| Khái niệm | Câu hỏi cần trả lời |
+| Concept | Question to Answer |
 | --- | --- |
-| **Chạy được** | Chương trình có biên dịch, khởi động và thực thi được không? |
-| **Đúng với ví dụ thử** | Một vài đầu vào đã thử có cho kết quả mong đợi không? |
-| **Đúng theo yêu cầu** | Các trường hợp hợp lệ, điều kiện biên và quy tắc nghiệp vụ có được xử lý đúng không? |
-| **Có chất lượng tốt** | Ngoài tính đúng, mã có đủ dễ hiểu, dễ thay đổi, dễ kiểm chứng và an toàn để sử dụng trong bối cảnh thực tế không? |
+| **Compiles and runs** | Does the program compile, start up, and execute? |
+| **Right on sample inputs** | Do a few tested inputs produce the expected output? |
+| **Correct per requirements** | Are valid cases, boundary conditions, and business rules handled properly? |
+| **Good quality** | Beyond correctness, is the code understandable, changeable, verifiable, and safe enough for real-world use? |
 
-**Một lần chạy thành công không phải là bằng chứng rằng không còn lỗi.** Kiểm thử giúp tăng mức tin cậy, nhưng chỉ kiểm tra được những trường hợp và thuộc tính mà ta đã thiết kế để kiểm tra.
+**A single successful run is not proof that no bugs remain.** Testing increases confidence, but it only checks the cases and properties we designed it to check.
 
-## 2. Vì sao mã chạy đúng vẫn có thể gây vấn đề?
+## 2. Why Can Code That Runs Correctly Still Cause Problems?
 
-Hãy hình dung sau khi chức năng giao hàng được đưa vào sử dụng, cửa hàng đổi ngưỡng miễn phí từ 300.000 lên 350.000 đồng. Một đồng nghiệp cần tìm nơi chứa quy tắc đó, sửa chương trình và đảm bảo không ảnh hưởng đến ưu đãi VIP. Nếu các con số xuất hiện rải rác, tên biến khó hiểu và logic lồng nhau nhiều tầng, việc thay đổi nhỏ có thể trở nên tốn thời gian, dễ sai sót.
+Imagine that after the shipping feature goes live, the store raises the free-shipping threshold from 300,000 to 350,000 VND. A teammate needs to find where that rule lives, update the program, and ensure VIP perks remain unaffected. If literal numbers are scattered around, variable names are cryptic, and logic is deeply nested, a small change can become time-consuming and error-prone.
 
-Những vấn đề phổ biến gồm:
+Common issues include:
 
-1. **Khó đọc:** Người khác không nhận ra ngay đoạn mã đang thực hiện quy tắc nào, phải đọc từng nhánh để đoán ý định.
-2. **Khó thay đổi:** Một quy tắc bị sao chép ở nhiều nơi; sửa sót một chỗ có thể tạo ra kết quả không nhất quán.
-3. **Khó kiểm thử:** Mã phụ thuộc quá nhiều vào cơ sở dữ liệu, thời gian hệ thống hoặc trạng thái toàn cục khiến các ca kiểm thử khó cô lập.
-4. **Dễ lỗi khi gặp dữ liệu bất thường:** Chương trình hoạt động ở đường đi quen thuộc nhưng không xử lý rõ dữ liệu thiếu, sai định dạng, giá trị biên hay lỗi từ dịch vụ khác.
-5. **Khó vận hành:** Khi xảy ra lỗi, thiếu thông tin chẩn đoán hoặc cách xử lý phù hợp khiến thời gian khắc phục kéo dài.
-6. **Có rủi ro bảo mật hoặc hiệu năng:** Chương trình trả kết quả đúng trong thử nghiệm nhỏ nhưng để lộ dữ liệu nhạy cảm, tiêu tốn quá nhiều tài nguyên hoặc quá chậm khi tải tăng.
+1. **Hard to read:** Others cannot immediately tell which rule a piece of code implements and must trace every branch to guess intent.
+2. **Hard to change:** A rule is duplicated in multiple places; missing one spot during an edit can produce inconsistent results.
+3. **Hard to test:** Code depends too heavily on a database, system clock, or global state, making test cases difficult to isolate.
+4. **Fragile on unusual data:** The program works on the happy path but lacks clear handling for missing data, malformed inputs, boundary values, or errors from external services.
+5. **Hard to operate:** When failures occur, lacking diagnostic context or proper handling prolongs recovery time.
+6. **Security or performance risks:** The program returns right answers in small tests yet leaks sensitive data, consumes excessive resources, or slows down under load.
 
-Chi phí lớn nhất của mã kém chất lượng đôi khi **không xuất hiện vào ngày viết mã**. Nó xuất hiện trong những tháng tiếp theo, khi nhóm phải sửa lỗi, bổ sung tính năng và bàn giao cho người mới.
+The biggest cost of poor code quality sometimes **does not show up on the day the code is written**. It shows up in the months that follow, when the team has to fix bugs, add features, and hand work over to new teammates.
 
-## 3. Ví dụ Java: cùng kết quả, khác khả năng bảo trì
+## 3. Java Example: Same Output, Different Maintainability
 
-Xét chức năng tính phí giao hàng theo quy tắc ở mục 1. Trong ví dụ này, giả sử `orderTotalVnd` luôn là số nguyên không âm do tầng tiếp nhận dữ liệu đã kiểm tra. Chúng ta tập trung vào chất lượng cấu trúc mã mà không thay đổi quy tắc nghiệp vụ.
+Consider the shipping fee feature from Section 1. In this example, assume `orderTotalVnd` is always a non-negative integer validated by the input layer. We focus on code structure quality without changing the business rule.
 
-### Phiên bản A: chạy đúng nhưng khó đọc hơn cần thiết
+### Version A: runs correctly, but harder to read than necessary
 
 ```java
 public final class ShippingFeeCalculator {
@@ -66,11 +66,11 @@ public final class ShippingFeeCalculator {
 }
 ```
 
-Với các đầu vào hợp lệ, phương thức trên có thể cho kết quả đúng. Nhưng người đọc phải tự trả lời: `a` là gì, `b` biểu thị điều gì, vì sao dùng `300_000`, và `30_000` có ý nghĩa nào? Các câu lệnh `if` lồng nhau cũng làm việc nhận ra quy tắc miễn phí giao hàng trở nên chậm hơn.
+For valid inputs, the method above returns the right output. Yet readers must figure out on their own: what is `a`, what does `b` represent, why `300_000`, and what does `30_000` mean? Nested `if` statements also slow down recognizing the free-shipping rule.
 
-Đây chưa phải một lỗi chức năng. Đây là **chi phí đọc hiểu và nguy cơ sai sót khi bảo trì**.
+This is not yet a functional bug. This is **comprehension cost and risk of mistakes during maintenance**.
 
-### Phiên bản B: diễn đạt rõ ý định
+### Version B: expresses intent clearly
 
 ```java
 public final class ShippingFeeCalculator {
@@ -90,20 +90,20 @@ public final class ShippingFeeCalculator {
 }
 ```
 
-Các cải thiện có thể quan sát được:
+Observable improvements:
 
-- **Tên biểu thị ý nghĩa:** `orderTotalVnd`, `isVipCustomer` và `calculateFee` mô tả dữ liệu và mục đích xử lý.
-- **Hằng số có tên:** Người bảo trì biết `300_000` là ngưỡng miễn phí và `30_000` là phí tiêu chuẩn. Đơn vị `VND` tránh nhầm lẫn với loại tiền khác.
-- **Điều kiện dễ đọc:** Biến `qualifiesForFreeShipping` diễn đạt trực tiếp quy tắc nghiệp vụ.
-- **Luồng xử lý đơn giản:** Trường hợp miễn phí được trả về ngay, giảm nhánh lồng nhau và trạng thái `result` trung gian.
+- **Names express meaning:** `orderTotalVnd`, `isVipCustomer`, and `calculateFee` describe the data and processing purpose.
+- **Named constants:** Maintainers know `300_000` is the free-shipping threshold and `30_000` is the standard fee. The `VND` unit avoids confusion with other currencies.
+- **Readable condition:** The variable `qualifiesForFreeShipping` directly expresses the business rule.
+- **Simple control flow:** The free-shipping case returns early, reducing nested branches and the intermediate `result` state.
 
-Hai phiên bản là **hai cách triển khai thay thế nhau**, không phải hai lớp cần đặt cùng một dự án. Với hợp đồng đầu vào đã nêu, chúng có cùng kết quả tính phí. Việc thay đổi cách tổ chức mã nhưng vẫn giữ nguyên hành vi quan sát được được gọi là **refactoring (tái cấu trúc mã)**.
+The two versions are **alternative implementations**, not two classes to keep in the same project. Given the stated input contract, they produce the exact same fee. Changing how code is organized while preserving observable behavior is called **refactoring**.
 
-> Refactoring làm cho mã dễ hiểu hoặc dễ bảo trì hơn mà không chủ đích thay đổi chức năng. Nếu thêm quy tắc từ chối đơn hàng âm, tính năng sẽ có hành vi mới; hãy xem đó là thay đổi yêu cầu hoặc sửa lỗi cần kiểm thử riêng, thay vì mặc nhiên coi là refactoring thuần túy.
+> Refactoring makes code easier to understand or maintain without intentionally changing functionality. If you add a rule to reject negative orders, the feature gains new behavior; treat that as a requirement change or bug fix requiring its own tests rather than assuming it is pure refactoring.
 
-### Kiểm thử hành vi trước và sau khi cải thiện
+### Testing Behavior Before and After Improvement
 
-Một bộ kiểm thử nhỏ có thể ghi lại những ví dụ quan trọng của hợp đồng tính phí:
+A small test suite can capture key examples of the fee calculation contract:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -121,71 +121,71 @@ class ShippingFeeCalculatorTest {
 }
 ```
 
-Đoạn kiểm thử trên dùng **JUnit 5** và áp dụng cho phiên bản B. Nếu muốn dùng cùng các ca kiểm thử cho phiên bản A, cần đổi tên phương thức gọi từ `calculateFee` thành `fee`. Các giá trị **ngay dưới, đúng bằng và ngay trên ngưỡng** giúp kiểm tra lỗi thường gặp giữa `>` và `>=`. Trường hợp VIP xác nhận rằng tư cách khách hàng có thể quyết định miễn phí dù tổng tiền chưa đạt ngưỡng.
+The test snippet above uses **JUnit 5** and applies to Version B. To run the same test cases against Version A, the method call must be changed from `calculateFee` to `fee`. Testing values **just below, equal to, and just above the threshold** catches common mistakes between `>` and `>=`. The VIP case confirms that customer tier can grant free shipping even when the subtotal is below the threshold.
 
-Bộ kiểm thử này vẫn chưa thể khẳng định chương trình hoàn toàn đúng: nó chưa kiểm tra đầu vào không hợp lệ hay các quy tắc có thể được bổ sung sau này. Khi yêu cầu nói rõ dữ liệu âm phải bị từ chối, cần bổ sung kiểm tra đầu vào cùng ca kiểm thử tương ứng.
+This test suite still cannot confirm the program is completely bug-free: it does not yet check invalid inputs or rules that may be added later. When requirements specify that negative data must be rejected, input validation and corresponding test cases must be added.
 
-## 4. Các khía cạnh tạo nên chất lượng mã
+## 4. Dimensions That Make Up Code Quality
 
-Không có một chỉ số duy nhất đo trọn vẹn chất lượng mã nguồn. Tùy hệ thống, nhóm phát triển cần cân nhắc nhiều khía cạnh:
+No single metric captures all of code quality. Depending on the system, a team must weigh multiple dimensions:
 
-| Khía cạnh | Dấu hiệu tích cực | Điều cần tránh |
+| Dimension | Positive Signs | Things to Avoid |
 | --- | --- | --- |
-| **Tính đúng (correctness)** | Hành vi phù hợp yêu cầu; trường hợp biên được xem xét | Chỉ thử “đường đi đẹp” rồi kết luận đúng hoàn toàn |
-| **Dễ đọc (readability)** | Tên rõ nghĩa, luồng xử lý mạch lạc, quy tắc dễ tìm | Tên mơ hồ, biểu thức rối, lạm dụng viết tắt |
-| **Dễ bảo trì (maintainability)** | Thay đổi một quy tắc ở ít nơi, phạm vi ảnh hưởng dễ dự đoán | Trùng lặp logic và phụ thuộc chằng chịt |
-| **Dễ kiểm thử (testability)** | Thành phần có đầu vào, đầu ra và phụ thuộc rõ ràng | Phụ thuộc ngầm vào trạng thái toàn cục hoặc môi trường |
-| **Độ tin cậy (reliability)** | Xử lý lỗi hợp lý, giải phóng tài nguyên, phục hồi phù hợp | Giả định mọi kết nối và thao tác luôn thành công |
-| **Bảo mật (security)** | Kiểm tra dữ liệu đầu vào, kiểm soát quyền truy cập, bảo vệ bí mật | Ghép dữ liệu thẳng vào câu lệnh SQL, ghi mật khẩu vào log |
-| **Hiệu năng (performance)** | Đáp ứng mục tiêu về tốc độ và tài nguyên với tải dự kiến | Chỉ tối ưu theo cảm giác hoặc bỏ qua điểm nghẽn đã đo được |
-| **Tính nhất quán (consistency)** | Tuân theo quy ước chung của dự án, dễ phối hợp nhóm | Mỗi file dùng một cách đặt tên hoặc xử lý lỗi khác nhau |
+| **Correctness** | Behavior matches requirements; edge cases are considered | Testing only the "happy path" and concluding complete correctness |
+| **Readability** | Meaningful names, coherent flow, easy-to-find rules | Vague names, convoluted expressions, excessive abbreviations |
+| **Maintainability** | Rules change in few places, predictable impact scope | Duplicated logic and tangled dependencies |
+| **Testability** | Components have clear inputs, outputs, and dependencies | Hidden dependencies on global state or environment |
+| **Reliability** | Sensible error handling, resource cleanup, proper recovery | Assuming every connection and operation always succeeds |
+| **Security** | Input validation, access control, secret protection | Concatenating user input directly into SQL, logging passwords |
+| **Performance** | Meets speed and resource targets under expected load | Optimizing by gut feel or ignoring measured bottlenecks |
+| **Consistency** | Follows shared project conventions, smooth team collaboration | Every file using different naming or error-handling styles |
 
-Các khía cạnh có liên hệ với nhau nhưng **không hoàn toàn đồng nhất**. Mã viết ngắn chưa chắc dễ hiểu; mã có nhiều lớp trừu tượng chưa chắc dễ bảo trì; mã vượt qua toàn bộ bài kiểm thử hiện có cũng chưa chắc an toàn. Cách đánh giá phải gắn với bối cảnh sử dụng và rủi ro thực tế.
+These dimensions are interconnected, yet **not identical**. Concise code is not always easy to understand; code with many abstraction layers is not always easy to maintain; code passing all existing tests is not guaranteed to be secure. Evaluation must be tied to usage context and real risks.
 
-### Chất lượng không đồng nghĩa với viết càng nhiều mã càng tốt
+### Quality Does Not Mean Writing as Much Code as Possible
 
-Trong ví dụ giao hàng, tách mỗi điều kiện thành một lớp, xây dựng nhiều interface và tạo một hệ thống cấu hình phức tạp có thể làm mã **khó theo dõi hơn**, dù trông có vẻ “kiến trúc”. Mức tổ chức hợp lý phải tương xứng với vấn đề đang giải quyết.
+In the shipping example, splitting every condition into its own class, defining multiple interfaces, and building a complex configuration system can make the code **harder to follow**, even if it looks "architectural." The right level of organization should be proportional to the problem being solved.
 
-Một cải thiện đáng làm thường giúp người tiếp theo trả lời nhanh ba câu hỏi: **Mã này làm gì? Vì sao có quy tắc này? Nếu yêu cầu thay đổi thì cần sửa ở đâu?**
+A worthwhile improvement usually helps the next person quickly answer three questions: **What does this code do? Why does this rule exist? If requirements change, where should edits be made?**
 
-## 5. Khi nào có thể nói mã đã “đủ tốt”?
+## 5. When Can We Say Code Is "Good Enough"?
 
-“Đủ tốt” không phải một trạng thái tuyệt đối. Một chương trình học tập chạy với dữ liệu mẫu và một dịch vụ xử lý thanh toán cho hàng nghìn người dùng cần mức kiểm chứng khác nhau. Thời gian, độ phức tạp, mức độ ảnh hưởng khi xảy ra lỗi và khả năng thay đổi yêu cầu đều quyết định mức đầu tư hợp lý.
+"Good enough" is not an absolute state. A study program running on sample data and a payment service serving thousands of users require different levels of verification. Time, complexity, the impact of failure, and likelihood of requirement changes all determine a reasonable level of investment.
 
-Trước khi hoàn tất một chức năng, hãy tự rà soát theo trình tự sau:
+Before considering a feature complete, review it in this order:
 
-1. **Đối chiếu yêu cầu:** Có thể mô tả rõ đầu vào, đầu ra và các quy tắc mà mã phải thực hiện không? Những giả định nào đã được xác nhận?
-2. **Xem trường hợp biên và lỗi:** Đã nghĩ đến giá trị ngay tại ngưỡng, dữ liệu trống, dữ liệu sai và lỗi của các hệ thống phụ thuộc chưa?
-3. **Kiểm tra bằng bằng chứng:** Đã có các ca kiểm thử phù hợp hoặc cách kiểm chứng đáng tin cậy cho những hành vi quan trọng chưa?
-4. **Đọc lại như một người mới:** Tên và cấu trúc có giúp hiểu ý định mà không phải đoán không? Có phần trùng lặp hoặc nhánh phức tạp nào nên đơn giản hóa không?
-5. **Xem xét rủi ro vận hành:** Có dữ liệu nhạy cảm, quyền truy cập, thao tác tốn tài nguyên hoặc lỗi cần xử lý đặc biệt không?
-6. **Cân nhắc phạm vi cải thiện:** Việc đổi cấu trúc có tạo ra lợi ích rõ ràng hơn chi phí và nguy cơ phát sinh lỗi hay không?
+1. **Cross-check requirements:** Can you clearly state the inputs, outputs, and rules the code must enforce? Which assumptions have been confirmed?
+2. **Examine edge cases and failures:** Have you considered exact threshold values, empty data, malformed data, and failures in dependent systems?
+3. **Verify with evidence:** Do you have appropriate test cases or reliable verification methods for key behaviors?
+4. **Reread like a newcomer:** Do names and structure communicate intent without guesswork? Is there duplication or complex branching worth simplifying?
+5. **Assess operational risks:** Are there sensitive data, access permissions, resource-heavy operations, or errors requiring special handling?
+6. **Weigh improvement scope:** Does restructuring yield benefits that clearly outweigh the cost and risk of introducing bugs?
 
-Nếu gặp vấn đề, hãy ưu tiên **tính đúng và rủi ro lớn trước**, sau đó mới cải thiện khả năng đọc và bảo trì phù hợp với phạm vi thay đổi. Đừng dành hàng giờ để tối ưu vài phần nghìn giây khi chưa đo hiệu năng, và cũng đừng để một lỗi bảo mật rõ ràng tồn tại chỉ vì chương trình vẫn chạy đúng ở môi trường thử nghiệm.
+When issues arise, prioritize **correctness and major risks first**, then improve readability and maintainability in proportion to the scope of change. Do not spend hours optimizing a few milliseconds before measuring performance, and do not leave an obvious security flaw untouched just because the program runs fine in a test environment.
 
-### Một tình huống thực tế
+### A Practical Scenario
 
-Giả sử nhóm phát hiện hai vấn đề trong cùng một đợt rà soát:
+Suppose a team finds two issues during the same review:
 
-- **Vấn đề A:** Tên phương thức `processData()` quá chung chung, nhưng đoạn mã chỉ dài năm dòng, có kiểm thử và ít được thay đổi.
-- **Vấn đề B:** Một truy vấn SQL ghép trực tiếp dữ liệu nhập từ người dùng vào chuỗi lệnh, dù kết quả tìm kiếm hiện đang đúng.
+- **Issue A:** A method name `processData()` is too generic, but the snippet is only five lines long, well-tested, and rarely changed.
+- **Issue B:** An SQL query concatenates user input directly into the command string, even though search results currently look right.
 
-Vấn đề B cần được ưu tiên vì có thể gây ra **SQL injection** và tác động đến dữ liệu. Vấn đề A đáng cải thiện khi chạm vào đoạn mã liên quan, nhưng thường có rủi ro thấp hơn. Chất lượng mã vì thế gắn với **khả năng đưa ra quyết định kỹ thuật có cân nhắc**, không chỉ là việc chấm điểm hình thức.
+Issue B must be prioritized because it can cause **SQL injection** and compromise data. Issue A is worth improving when touching the surrounding code, but generally carries lower risk. Code quality is therefore tied to **making deliberate technical decisions**, not just scoring style points.
 
-## 6. Tự kiểm tra hiểu bài
+## 6. Self-Check
 
-**Câu 1.** Phương thức tính phí giao hàng trả kết quả đúng cho hai đơn hàng mẫu. Có thể kết luận chức năng đã đúng theo toàn bộ yêu cầu chưa?
+**Question 1.** A shipping fee method returns right results for two sample orders. Can you conclude the feature satisfies all requirements?
 
-*Gợi ý trả lời:* Chưa. Cần kiểm tra thêm điều kiện VIP, ngưỡng đúng bằng 300.000 đồng, các trường hợp biên và hợp đồng đầu vào.
+*Suggested answer:* No. You still need to verify the VIP condition, the exact 300,000 VND boundary, edge cases, and the input contract.
 
-**Câu 2.** Đổi tên `a` thành `orderTotalVnd` và thay `300_000` bằng hằng số có tên đem lại lợi ích gì nếu kết quả không đổi?
+**Question 2.** If the output does not change, what benefit comes from renaming `a` to `orderTotalVnd` and replacing `300_000` with a named constant?
 
-*Gợi ý trả lời:* Mã thể hiện ý nghĩa nghiệp vụ rõ hơn, giảm thời gian đọc hiểu và giúp người bảo trì nhận diện đúng vị trí cần sửa khi quy tắc thay đổi.
+*Suggested answer:* The code expresses business meaning more clearly, reduces reading time, and helps maintainers locate the exact place to edit when rules change.
 
-**Câu 3.** Nếu một đoạn mã đã dễ đọc nhưng thỉnh thoảng làm lộ thông tin nhạy cảm trong log, có thể xem là chất lượng tốt không?
+**Question 3.** If a piece of code is easy to read yet occasionally leaks sensitive data in logs, can it be considered high quality?
 
-*Gợi ý trả lời:* Không. Dễ đọc chỉ là một khía cạnh; bảo mật và độ tin cậy cũng là những yêu cầu quan trọng.
+*Suggested answer:* No. Readability is only one dimension; security and reliability are also critical requirements.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Chạy đúng là điều kiện cần, nhưng chưa đủ để kết luận mã có chất lượng tốt.** Hãy đánh giá một đoạn mã theo khả năng đáp ứng yêu cầu, xử lý trường hợp biên, được kiểm chứng, được đọc hiểu, thay đổi an toàn và vận hành phù hợp. Mục tiêu của code quality là giúp phần mềm **tiếp tục hoạt động đáng tin cậy khi con người và yêu cầu thay đổi**, với mức đầu tư tương xứng với rủi ro của hệ thống.
+**Running correctly is a necessary condition, not sufficient to conclude code is high quality.** Evaluate code by how well it meets requirements, handles edge cases, is verified, can be understood, changes safely, and operates reliably. The goal of code quality is to keep software **working reliably as people and requirements change**, with effort proportional to system risk.

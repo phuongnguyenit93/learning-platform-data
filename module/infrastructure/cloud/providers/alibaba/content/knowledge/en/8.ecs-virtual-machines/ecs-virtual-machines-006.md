@@ -1,222 +1,222 @@
-# Đăng nhập bằng SSH key và quản trị kết nối an toàn trên Alibaba Cloud ECS
+# Logging In with SSH Keys and Managing Secure Connectivity on Alibaba Cloud ECS
 
-> **Chương:** Máy chủ ảo ECS
+> **Chapter:** ECS Virtual Machines
 >
 > **Module:** `CLOUD_PROVIDERS_ALIBABA`
 >
-> **Bối cảnh học tập:** Xây dựng và vận hành ứng dụng trên Alibaba Cloud, từ tài khoản, phân quyền, VPC, ECS, OSS, cơ sở dữ liệu đến container, serverless và sự kiện; thực hành hạ tầng an toàn, mở rộng được, có giám sát và kiểm soát chi phí.
+> **Learning Context:** Building and operating applications on Alibaba Cloud, from accounts, permissions, VPC, ECS, OSS, and databases to containers, serverless, and events; practicing secure, scalable, monitored, and cost-controlled infrastructure.
 
-Một kỹ sư cần truy cập máy chủ Linux ECS để kiểm tra ứng dụng Spring Boot, đọc nhật ký hệ thống hoặc xử lý sự cố. Cách đơn giản nhất đôi khi là mở TCP/22 ra Internet và nhập mật khẩu `root`, nhưng đó là một điểm rủi ro lớn: máy bị dò quét liên tục, mật khẩu có thể bị lộ, khó quy trách nhiệm cho từng người và dễ làm gián đoạn vận hành khi thay tài khoản.
+An engineer needs access to a Linux ECS server to inspect a Spring Boot application, read system logs, or troubleshoot incidents. Sometimes the simplest approach seems to be opening TCP/22 to the Internet and typing the `root` password, but that creates major risks: the server is constantly scanned, passwords can leak, individual accountability is lost, and operations are disrupted when accounts change.
 
-**SSH key pair** cho phép xác thực bằng mật mã khóa công khai, tránh truyền hoặc lưu mật khẩu đăng nhập của người dùng trên nhiều máy chủ. Tuy nhiên **SSH key không tự biến một kết nối thành an toàn**: cần kiểm soát đường mạng, xác minh danh tính *máy chủ* qua host key, phân quyền user trong Linux, vòng đời khóa, quyền RAM và nhật ký vận hành. Khi không cần mở cổng 22, Alibaba Cloud còn cung cấp **Session Manager/Workbench** để quản trị ECS mà không cần public IP.
+An **SSH key pair** authenticates using public-key cryptography, avoiding transmitting or storing user login passwords across many servers. However, **an SSH key does not automatically make a connection secure**: you still need network controls, verification of the *server's* identity via host keys, Linux user authorization, key lifecycles, RAM permissions, and operational auditing. When port 22 does not need to be opened, Alibaba Cloud also provides **Session Manager/Workbench** to administer ECS without a public IP.
 
-Bài viết tập trung vào **Linux ECS**; Windows có cơ chế đăng nhập mặc định qua RDP và không thể áp dụng trực tiếp thao tác quản lý ECS key pair từ console như Linux. Các ví dụ dùng IP và tên giả định, không phải thông tin xác thực hoạt động.
+This article focuses on **Linux ECS**; Windows uses RDP by default and cannot directly apply console ECS key pair operations like Linux. Examples use hypothetical IPs and names, not live authentication credentials.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **SSH user key pair**, **SSH server host key**, **key passphrase**, **ECS key pair resource**, RAM role và security group.
-2. Tạo hoặc nhập một SSH key pair cho ECS Linux, quản lý private key an toàn và biết khi nào việc gắn key yêu cầu khởi động lại.
-3. Dùng OpenSSH trên Windows/macOS/Linux để đăng nhập đúng user, đúng endpoint và xác minh fingerprint.
-4. Thiết kế kết nối **SSH trực tiếp giới hạn nguồn**, **SSH qua VPN/bastion**, hoặc **Workbench/Session Manager không mở public SSH**.
-5. Cấu hình và kiểm tra `authorized_keys`, quyền file, `sshd_config`, SSH client `config` và `ssh-agent` đúng phạm vi.
-6. Xử lý các lỗi `Permission denied (publickey)`, `Connection timed out`, `Connection refused`, `Host key verification failed` và khóa thất lạc.
-7. Áp dụng nguyên tắc least privilege, quản lý khóa theo vòng đời, MFA, auditing, rollback và kiểm soát chi phí.
+1. Distinguish **SSH user key pair**, **SSH server host key**, **key passphrase**, **ECS key pair resource**, RAM role, and security group.
+2. Create or import an SSH key pair for Linux ECS, safeguard the private key, and know when binding a key requires a restart.
+3. Use OpenSSH on Windows/macOS/Linux to log in with the right user, right endpoint, and verify the fingerprint.
+4. Design connections using **source-restricted direct SSH**, **SSH via VPN/bastion**, or **Workbench/Session Manager without opening public SSH**.
+5. Configure and verify `authorized_keys`, file permissions, `sshd_config`, SSH client `config`, and `ssh-agent` within proper scope.
+6. Troubleshoot `Permission denied (publickey)`, `Connection timed out`, `Connection refused`, `Host key verification failed`, and lost keys.
+7. Apply least privilege, key lifecycle management, MFA, auditing, rollback, and cost control.
 
-## 2. SSH thực sự xác thực những gì?
+## 2. What Does SSH Actually Authenticate?
 
-SSH bảo vệ phiên quản trị bằng mã hóa và xác thực. Có **hai nhóm khóa** độc lập thường bị nhầm:
+SSH protects administrative sessions with encryption and authentication. There are **two independent key groups** that are frequently confused:
 
-| Đối tượng | Khóa nằm ở đâu? | Mục đích | Rủi ro nếu nhầm |
+| Object | Where Is the Key Stored? | Purpose | Risk If Confused |
 |---|---|---|---|
-| **User private key** | Máy cá nhân hoặc thiết bị quản lý khóa an toàn | Chứng minh client được phép đăng nhập | Lộ private key có thể cho người khác đóng giả user |
-| **User public key** | `~/.ssh/authorized_keys` của tài khoản Linux đích, hoặc do ECS quản lý key pair | Server xác minh chữ ký khi user đăng nhập | Xóa nhầm public key có thể làm mất khả năng đăng nhập |
-| **Server host private key** | Trên ECS, thường dưới `/etc/ssh/ssh_host_*_key` | Chứng minh server là đúng máy mà client định kết nối | Nếu bị đánh cắp, máy khác có thể giả danh server |
-| **Server host public key/fingerprint** | ECS phát cho client; fingerprint có thể xem từ nguồn được xác minh | Client xác nhận server, ngăn man-in-the-middle | Bấm đồng ý fingerprint mới một cách mù quáng có thể gặp máy giả |
-| **Passphrase** | Người sở hữu private key biết, hoặc hệ quản lý khóa xử lý | Mã hóa private key tại nơi lưu | Không thay thế MFA và quản lý quyền truy cập |
+| **User private key** | Personal machine or secure key storage device | Proves the client is allowed to log in | Leaking the private key allows someone else to impersonate the user |
+| **User public key** | `~/.ssh/authorized_keys` of target Linux account, or managed by ECS key pair | Server verifies the signature when user logs in | Accidentally deleting the public key can lock out login |
+| **Server host private key** | On ECS, typically under `/etc/ssh/ssh_host_*_key` | Proves the server is the exact machine the client intends to reach | If stolen, another machine can impersonate the server |
+| **Server host public key/fingerprint** | Presented by ECS to client; fingerprint viewable from a verified source | Client verifies the server, preventing man-in-the-middle | Blindly accepting a new fingerprint can connect to a spoofed host |
+| **Passphrase** | Known by private key owner, or handled by key management system | Encrypts the private key at rest | Does not replace MFA or access control |
 
-Luồng đơn giản:
+Simplified flow:
 
 ```mermaid
 sequenceDiagram
-    actor Dev as Kỹ sư dùng OpenSSH
-    participant ECS as SSHD trên Linux ECS
+    actor Dev as Engineer using OpenSSH
+    participant ECS as SSHD on Linux ECS
     participant Auth as authorized_keys
     Dev->>ECS: TCP/22 + SSH handshake
     ECS-->>Dev: Server host public key
-    Dev->>Dev: So sánh fingerprint với nguồn tin cậy
-    Dev->>ECS: Đề xuất user + user public key
-    ECS->>Auth: Kiểm public key được cấp cho user?
-    Auth-->>ECS: Có hoặc không
-    ECS->>Dev: Challenge/dữ liệu cần ký trong SSH protocol
-    Dev->>Dev: Ký bằng user private key cục bộ
-    Dev->>ECS: Chữ ký xác thực
-    ECS-->>Dev: Session được phép hoặc từ chối
+    Dev->>Dev: Compare fingerprint against trusted source
+    Dev->>ECS: Propose user + user public key
+    ECS->>Auth: Check if public key is authorized for user?
+    Auth-->>ECS: Yes or No
+    ECS->>Dev: Challenge/data to sign in SSH protocol
+    Dev->>Dev: Sign using local user private key
+    Dev->>ECS: Verification signature
+    ECS-->>Dev: Session allowed or denied
 ```
 
-Trong quá trình này, **private key của user không cần được copy lên ECS**. Server lưu public key, còn private key ở máy client. Khi sử dụng SSH agent, client có thể nhờ agent thực hiện thao tác ký mà ứng dụng SSH không cần đọc lại passphrase ở mỗi lần kết nối.
+During this process, **the user's private key never needs to be copied onto the ECS**. The server stores the public key, while the private key stays on the client machine. When using an SSH agent, the client asks the agent to perform signing so the SSH binary does not re-prompt for the passphrase on every connection.
 
-**Lưu ý:** `~/.ssh/known_hosts` ở máy client lưu **host key** của máy chủ, không lưu user public key. `authorized_keys` trên ECS lưu **user public key** có quyền đăng nhập, không chứa fingerprint host key để client xác minh.
+**Note:** `~/.ssh/known_hosts` on the client stores server **host keys**, not user public keys. `authorized_keys` on the ECS stores **user public keys** permitted to log in, not host key fingerprints for client verification.
 
-## 3. Ba ranh giới bảo mật trước khi SSH thành công
+## 3. Three Security Boundaries Before SSH Succeeds
 
-Để một phiên SSH hoạt động đúng và an toàn, phải đồng thời xét **mạng**, **danh tính**, và **quyền trong hệ điều hành**:
+For an SSH session to work properly and securely, you must simultaneously evaluate **network**, **identity**, and **in-OS permissions**:
 
-| Kiểm soát | Câu hỏi cần trả lời | Ví dụ |
+| Control | Question to Answer | Examples |
 |---|---|---|
-| **Network reachability** | Máy client có route đến private/public IP ECS và TCP port SSH không? | VPN, EIP, security group, NACL, host firewall |
-| **Server authenticity** | Client có chắc đang nói chuyện với đúng ECS? | Kiểm SHA256 fingerprint của SSH host key |
-| **User authentication** | Server có chấp nhận user public key tương ứng private key? | `authorized_keys`, cấu hình key pair, `PubkeyAuthentication` |
-| **OS authorization** | User sau đăng nhập được làm những gì? | Tài khoản `ecs-user`, `sudo` giới hạn, quyền file |
-| **Cloud authorization** | Ai được đổi key pair, mở security group, mở Session Manager? | RAM policy, MFA, ActionTrail |
-| **Session audit** | Ai kết nối, lúc nào, đã làm gì? | `sshd`/journald, Bastionhost, Session Manager record |
+| **Network reachability** | Does the client have a route to the ECS private/public IP and SSH TCP port? | VPN, EIP, security group, NACL, host firewall |
+| **Server authenticity** | Is the client certain it is talking to the right ECS? | Verify SHA256 fingerprint of the SSH host key |
+| **User authentication** | Does the server accept the user public key matching the private key? | `authorized_keys`, key pair binding, `PubkeyAuthentication` |
+| **OS authorization** | What can the user do after logging in? | `ecs-user` account, restricted `sudo`, file permissions |
+| **Cloud authorization** | Who can change key pairs, open security groups, or start Session Manager? | RAM policy, MFA, ActionTrail |
+| **Session audit** | Who connected, when, and what did they do? | `sshd`/journald, Bastionhost, Session Manager records |
 
-Một RAM user có quyền tạo ECS hoặc liên kết key pair **không tự động** có tài khoản Linux để đăng nhập, và một private SSH key hợp lệ **không tự cấp quyền** chỉnh RAM/VPC/OSS. Đây là hai miền phân quyền khác nhau.
+A RAM user with permissions to create ECS or bind key pairs **does not automatically** get a Linux login account, and a valid private SSH key **does not grant permissions** to modify RAM/VPC/OSS. These are two separate authorization domains.
 
-### 3.1. Tại sao SSH key không thay thế hạn chế TCP/22?
+### 3.1. Why Doesn't an SSH Key Replace Restricting TCP/22?
 
-Nếu security group cấp `0.0.0.0/0:22`, mọi địa chỉ IPv4 trên Internet đều có thể thử bắt tay với SSH daemon. Dù user authentication dùng key, hạ tầng vẫn chịu dò quét, lỗ hổng `sshd` nếu tồn tại và sự cố cấu hình. Do đó ưu tiên **đóng SSH inbound công khai** và dùng Session Manager, VPN hoặc Bastionhost; nếu lab bắt buộc SSH công khai, chỉ allow đúng IP nguồn.
+If a security group allows `0.0.0.0/0:22`, any IPv4 address on the Internet can attempt handshakes with the SSH daemon. Even with key-based user authentication, the host still faces continuous scanning, potential `sshd` vulnerabilities, and misconfiguration risks. Therefore, prefer **closing public SSH inbound** and using Session Manager, VPN, or Bastionhost; if a lab strictly requires public SSH, allow only the exact source IP.
 
-Với IPv6, cần kiểm soát tương tự nguồn `::/0`; chặn IPv4 không có nghĩa đã chặn toàn bộ Internet nếu ECS có IPv6 public.
+For IPv6, restrict `::/0` similarly; blocking IPv4 does not block the entire Internet if the ECS has a public IPv6 address.
 
-## 4. Chọn phương thức kết nối ECS phù hợp
+## 4. Choosing the Right ECS Connection Method
 
-Alibaba Cloud cung cấp nhiều cách truy cập ECS. Tên tính năng và quyền RAM có thể khác theo phiên bản console, nên kiểm tra ở Region/tài khoản cụ thể.
+Alibaba Cloud offers multiple ways to access ECS. Feature names and RAM permissions may vary by console version, so verify in your specific Region/account.
 
-| Phương thức | Cần public IP trên ECS? | Cần inbound TCP/22 trên ECS? | Khi nào dùng |
+| Method | Needs Public IP on ECS? | Needs Inbound TCP/22 on ECS? | When to Use |
 |---|---|---|---|
-| **OpenSSH/Xshell trực tiếp từ Internet** | Có public IP/EIP và mạng cho phép | Có, chỉ từ nguồn được phép | Lab/ngữ cảnh cụ thể có nhu cầu SSH trực tiếp |
-| **OpenSSH qua VPN/Express Connect** | Không | Có từ dải IP quản trị riêng | Đội vận hành đã có kết nối riêng vào VPC |
-| **OpenSSH qua Bastionhost/jump host** | ECS đích không cần public IP | Chỉ từ bastion/nguồn private thích hợp | Nhiều máy, nhiều operator, cần kiểm soát truy cập tập trung |
-| **Workbench bằng SSH** | Có thể không cần | Có từ nguồn Workbench theo kiểu kết nối hỗ trợ | Kết nối nhanh bằng browser, cần kiểm SG và quyền RAM |
-| **Workbench password-free** | Không cần | Không cần nếu dùng Session Manager; phương án dự phòng có thể dùng temporary SSH key | Công việc quản trị không muốn quản lý password/key lâu dài |
-| **Session Manager** | **Không** | **Không** | Lựa chọn ưu tiên khi có Cloud Assistant Agent/permission |
-| **VNC từ ECS console** | Không | Không dựa trên `sshd`/port 22 | Khôi phục khi SSH/config/network hỏng; bảo vệ bằng RAM và MFA |
+| **Direct OpenSSH/Xshell from Internet** | Needs public IP/EIP and routing | Yes, only from authorized sources | Specific labs/contexts requiring direct SSH |
+| **OpenSSH via VPN/Express Connect** | No | Yes, from private admin CIDR | Operations team already has private connectivity into the VPC |
+| **OpenSSH via Bastionhost/jump host** | Target ECS needs no public IP | Only from bastion/appropriate private source | Multiple machines, multiple operators, centralized access control |
+| **Workbench over SSH** | Possibly not | Yes, from Workbench sources per connection mode | Quick browser access; verify SG and RAM permissions |
+| **Workbench password-free** | Not needed | Not needed if using Session Manager; fallback may use temporary SSH key | Admin tasks without managing long-lived passwords/keys |
+| **Session Manager** | **No** | **No** | Preferred choice when Cloud Assistant Agent/permissions are ready |
+| **VNC from ECS console** | No | Does not rely on `sshd`/port 22 | Recovery when SSH/config/network breaks; protect with RAM and MFA |
 
-**Session Manager** là tính năng dựa trên Cloud Assistant và WebSocket Secure, dùng RAM authentication và không cần nhận kết nối inbound 22. ECS cần Agent chạy bình thường và đường outbound tới Cloud Assistant service. Session Manager có thể ghi session khi bật tính năng chuyển/lưu record; không mặc định có đủ lịch sử lệnh chi tiết nếu chưa cấu hình.
+**Session Manager** relies on Cloud Assistant and WebSocket Secure, uses RAM authentication, and requires no inbound port 22. The ECS needs a healthy running Agent and outbound access to the Cloud Assistant service. Session Manager can record sessions when recording delivery is enabled; detailed command history is not guaranteed by default unless configured.
 
-Workbench là công cụ kết nối browser, **không phải một cách xác thực duy nhất**: có phương thức SSH key, password, hoặc password-free; phương thức password-free thường ưu tiên Session Manager, khi không có sẽ dùng temporary key theo khả năng phiên bản.
+Workbench is a browser connection tool, **not a single authentication method**: it supports SSH key, password, and password-free modes; password-free generally prefers Session Manager, falling back to temporary keys depending on version capabilities.
 
-### 4.1. Kiến trúc được khuyến nghị cho ứng dụng Spring Boot
+### 4.1. Recommended Architecture for Spring Boot Applications
 
 ```mermaid
 flowchart TD
-    User["Khách hàng Internet"] --> ALB["Internet-facing ALB :443"]
-    ALB --> API["ECS Spring Boot trong private vSwitch\nChỉ nghe cổng API nội bộ"]
-    Admin["Kỹ sư vận hành + RAM/MFA"] --> SM["ECS Session Manager\nhoặc Bastionhost/VPN"]
+    User["Internet Clients"] --> ALB["Internet-facing ALB :443"]
+    ALB --> API["ECS Spring Boot in private vSwitch\nListening only on internal API port"]
+    Admin["Ops Engineer + RAM/MFA"] --> SM["ECS Session Manager\nor Bastionhost/VPN"]
     SM --> API
     API --> RDS["RDS private endpoint"]
-    API --> OSS["OSS qua internal endpoint + RAM role"]
-    InternetSSH["Internet tùy ý :22"] -.->|"Bị chặn tại SG"| API
+    API --> OSS["OSS via internal endpoint + RAM role"]
+    InternetSSH["Arbitrary Internet :22"] -.->|"Blocked at SG"| API
 ```
 
-Trong kiến trúc này, người dùng Internet chỉ chạm điểm vào ALB, **không SSH trực tiếp** đến ECS ứng dụng. Đường quản trị tách biệt đường phục vụ người dùng. Khi cần xem log Spring Boot, đội vận hành đi qua Session Manager hoặc đường private do tổ chức quản lý.
+In this architecture, Internet clients only reach the ALB entry point and **never SSH directly** into application ECS instances. The management plane is isolated from the user data plane. When inspecting Spring Boot logs, operators go through Session Manager or an organization-managed private path.
 
-## 5. Chuẩn bị khóa: tạo, tải và bảo vệ private key
+## 5. Preparing Keys: Generating, Downloading, and Protecting Private Keys
 
-### 5.1. Khóa do ECS console tạo
+### 5.1. Keys Created by ECS Console
 
-Đối với Linux ECS:
+For Linux ECS:
 
-1. Mở **ECS console → Network & Security → Key Pairs** (hoặc trang **Key Pairs** theo bố cục hiện tại), chọn đúng Region.
-2. Chọn **Create Key Pair → Auto-create** và đặt tên dễ hiểu, ví dụ `lab-ecs-ssh-2026`.
-3. Sau khi tạo, browser tải file private key `lab-ecs-ssh-2026.pem` về máy quản trị.
-4. Chuyển file đến nơi lưu an toàn, đặt quyền chỉ chủ sở hữu đọc; không upload file vào ECS/OSS/Git/chat/ticket.
-5. Ghi tên key pair, Region, người sở hữu, mục đích và thời điểm xoay khóa trong sổ quản lý của tổ chức.
+1. Open **ECS console → Network & Security → Key Pairs** (or the **Key Pairs** page per current layout) and select the right Region.
+2. Click **Create Key Pair → Auto-create** and give a clear name, such as `lab-ecs-ssh-2026`.
+3. Once created, the browser downloads the private key file `lab-ecs-ssh-2026.pem` to the admin machine.
+4. Move the file to a secure location and restrict read permissions to the owner only; never upload it to ECS/OSS/Git/chat/tickets.
+5. Record key pair name, Region, owner, purpose, and rotation date in your organization's key inventory.
 
-Khóa private được cấp khi tạo cặp khóa từ ECS console phải được bảo quản ngay. **Không giả định có thể tải lại private key từ Alibaba Cloud bất kỳ lúc nào.** Nếu mất private key, cần khôi phục bằng key mới/đường quản trị dự phòng, không thể suy ra lại private key từ public key.
+Private keys generated in the ECS console must be secured immediately. **Do not assume you can re-download the private key from Alibaba Cloud at any time.** If lost, recover using a new key or backup management path; you cannot derive the private key from the public key.
 
-Alibaba Cloud auto-created ECS key pair thường là **RSA 2048-bit**. Với máy client/sshd mới, thuật toán khác cũng có thể hỗ trợ theo OpenSSH, nhưng **dịch vụ import key pair của ECS chỉ hỗ trợ các dạng key trong danh sách chính thức**; không mặc định ED25519 có thể import vào ECS console chỉ vì OpenSSH phía client hỗ trợ.
+Alibaba Cloud auto-created ECS key pairs are typically **RSA 2048-bit**. Modern clients/sshd may support other algorithms in OpenSSH, but **ECS key pair import only accepts types on the official supported list**; do not assume ED25519 can always be imported into the ECS console just because client OpenSSH supports it.
 
-### 5.2. Tạo key cục bộ rồi import **public key**
+### 5.2. Creating a Local Key and Importing the **Public Key**
 
-Nếu tổ chức muốn quản lý private key ngay trên máy client hoặc HSM, có thể tự tạo RSA key bằng OpenSSH:
+If the organization prefers keeping private key generation on client machines or HSMs, generate an RSA key locally using OpenSSH:
 
 ```bash
-# Chạy ở máy quản trị, KHÔNG chạy trên ECS đích
+# Run on the admin machine, NOT on the target ECS
 ssh-keygen -t rsa -b 3072 -a 64 \
   -f ~/.ssh/lab-ecs-rsa \
   -C "lab-ecs-admin-2026"
 ```
 
-Nhập **passphrase mạnh** khi `ssh-keygen` yêu cầu. Kết quả:
+Enter a **strong passphrase** when prompted by `ssh-keygen`. Output:
 
-- `~/.ssh/lab-ecs-rsa`: **private key** — không gửi cho server hay đăng lên kho mã nguồn.
-- `~/.ssh/lab-ecs-rsa.pub`: **public key** — có thể import vào ECS console hoặc thêm vào `authorized_keys`.
-- `-a 64`: tăng số vòng KDF cho định dạng private key OpenSSH, khiến thử đoán passphrase tốn tài nguyên hơn.
+- `~/.ssh/lab-ecs-rsa`: **private key** — never send to servers or commit to source repositories.
+- `~/.ssh/lab-ecs-rsa.pub`: **public key** — can be imported into the ECS console or appended to `authorized_keys`.
+- `-a 64`: increases KDF rounds for the OpenSSH private key format, making passphrase brute-forcing more expensive.
 
-Nếu client OpenSSH hoặc quy trình import trong tổ chức không hỗ trợ định dạng này, sử dụng cách tạo key mà Alibaba Cloud tài liệu xác nhận; không làm giảm chất lượng bảo vệ private key một cách vô thức.
+If your OpenSSH client or organization's import flow does not support this format, use a key generation method verified in Alibaba Cloud documentation; never silently weaken private key protection.
 
-Để xem fingerprint của user **public key** (khác host key):
+To view the fingerprint of the user **public key** (distinct from host keys):
 
 ```bash
 ssh-keygen -lf ~/.ssh/lab-ecs-rsa.pub -E sha256
 ```
 
-Kiểm tra nội dung public key (chỉ public key được chia sẻ có kiểm soát):
+Inspect the public key content (only the public key is shared under control):
 
 ```bash
 cat ~/.ssh/lab-ecs-rsa.pub
 ```
 
-Vào trang **Key Pairs → Create Key Pair → Import Existing Public Key**, dán phần public key theo định dạng hỗ trợ; không dán phần bắt đầu bằng `-----BEGIN OPENSSH PRIVATE KEY-----`.
+Go to **Key Pairs → Create Key Pair → Import Existing Public Key** and paste the public key in a supported format; never paste anything beginning with `-----BEGIN OPENSSH PRIVATE KEY-----`.
 
-### 5.3. Tư duy vòng đời khóa
+### 5.3. Key Lifecycle Thinking
 
-Mỗi người vận hành nên có khóa riêng hoặc cơ chế quản trị danh tính tập trung. Không chia sẻ chung một file private key cho cả nhóm. Quy trình nên có:
+Each operator should have an individual key or centralized identity management. Never share one private key file across a team. A lifecycle process should cover:
 
-- **Owner:** ai giữ khóa và được phép dùng cho môi trường nào.
-- **Lifecycle:** tạo → cấp quyền → sử dụng → rà soát → xoay → thu hồi.
-- **Protection:** passphrase, ổ đĩa mã hóa, key store hoặc hardware-backed key phù hợp.
-- **Rotation:** tạo key mới, kiểm tra đăng nhập mới, rồi xóa public key cũ; không làm ngược.
-- **Revocation:** khi nhân viên rời nhóm hoặc key lộ, thu hồi quyền máy chủ, cloud và đường quản trị liên quan.
-- **Backup/recovery:** chỉ dự phòng theo quy định tổ chức; có emergency access độc lập để tránh khóa vĩnh viễn.
+- **Owner:** who holds the key and which environments it covers.
+- **Lifecycle:** create → authorize → use → review → rotate → revoke.
+- **Protection:** passphrase, encrypted disk, key store, or hardware-backed keys where appropriate.
+- **Rotation:** create new key, verify new login works, then remove old public key; never do the reverse.
+- **Revocation:** when staff leave or a key leaks, revoke server access, cloud access, and related admin paths.
+- **Backup/recovery:** back up only per organizational policy; maintain independent emergency access to avoid permanent lockout.
 
-**Không đưa private SSH key vào `user-data`, Docker image, CI/CD environment bình thường hoặc secret store mở rộng quyền truy cập.** Với workload ECS gọi OSS/RDS API, dùng **instance RAM role** và STS thay vì lấy SSH key làm credential gọi dịch vụ.
+**Never place private SSH keys in `user-data`, Docker images, general CI/CD environments, or broadly accessible secret stores.** For ECS workloads calling OSS/RDS APIs, use an **instance RAM role** and STS rather than using SSH keys as service credentials.
 
-## 6. Gắn key pair cho Linux ECS
+## 6. Binding Key Pairs to Linux ECS
 
-### 6.1. Tạo instance mới với key pair
+### 6.1. Creating a New Instance with a Key Pair
 
-1. Chọn Region/VPC/vSwitch, image Linux và Security Group.
-2. Chọn logon method **Key Pair**, key pair đúng Region.
-3. Ưu tiên account `ecs-user` không phải root nếu image/luồng tạo hỗ trợ.
-4. Không mở port 22 cho Internet nếu dùng Session Manager; nếu thực hành SSH trực tiếp, hạn chế source CIDR.
-5. Tạo instance, chờ `Running`/health bình thường, đối chiếu thông tin đăng nhập và private IP/public IP theo phương thức định sử dụng.
+1. Select Region/VPC/vSwitch, Linux image, and Security Group.
+2. Select logon method **Key Pair** and pick the Region-matched key pair.
+3. Prefer the non-root `ecs-user` account if supported by the image/creation flow.
+4. Leave port 22 closed to the Internet if using Session Manager; if practicing direct SSH, restrict source CIDR.
+5. Create the instance, wait for `Running`/healthy status, and record login username and private/public IP per planned access method.
 
-**Key pair resource phải cùng Region với ECS**. Chọn đúng tên key pair, đúng tài khoản/Region trước khi tạo instance. Hành vi gắn key có thể ảnh hưởng password-based SSH authentication, nên cần biết đường quản trị dự phòng.
+**The key pair resource must reside in the same Region as the ECS.** Verify the key pair name, account, and Region before launching. Binding keys can affect password-based SSH authentication, so confirm fallback management access beforehand.
 
-### 6.2. Gắn hoặc thay key trên instance đang tồn tại
+### 6.2. Binding or Replacing a Key on an Existing Instance
 
-Trong **ECS console → Instances**, chọn instance Linux → thao tác **Bind Key Pair** (hoặc Attach/Replace theo giao diện), chọn đúng key.
+In **ECS console → Instances**, select the Linux instance → **Bind Key Pair** (or Attach/Replace per UI), and select the target key.
 
-**Điểm quan trọng:** gắn/thay key pair bằng ECS console/API trên instance đã chạy **yêu cầu restart** để thay đổi có hiệu lực. Restart có thể làm gián đoạn Spring Boot, kết nối database và traffic; cần lịch bảo trì, health check, phương án rollback và chụp snapshot khi phù hợp. Khi instance ở trạng thái `Stopped`, việc start sau gắn key sẽ áp dụng cấu hình mới.
+**Critical point:** binding/replacing a key pair via the ECS console/API on a running instance **requires a restart** to take effect. Restarting interrupts Spring Boot, database connections, and active traffic; schedule maintenance, check health, prepare rollback, and snapshot when appropriate. If the instance is `Stopped`, the new key takes effect upon the next start.
 
-- ECS console quản lý **tối đa một key pair gắn với một instance** theo cơ chế attach/bind.
-- **Gắn key mới sẽ thay thế key pair được gắn trước** theo cơ chế console/API, không mặc định cộng dồn các public key.
-- API `AttachKeyPair` có thể áp dụng nhiều instance và **thành công một phần**; HTTP 200 không đảm bảo mọi instance đã gắn. Kiểm `FailCount`/`Results` và trạng thái từng instance.
-- Theo tài liệu API, thao tác attach có thể **vô hiệu hóa đăng nhập bằng mật khẩu** qua cơ chế ECS quản lý; cần chuẩn bị phương án truy cập an toàn trước khi thực hiện.
+- The ECS console manages **at most one bound key pair per instance** via attach/bind.
+- **Binding a new key replaces the previously bound key pair** via console/API; it does not accumulate multiple public keys by default.
+- The `AttachKeyPair` API can target multiple instances and **partially succeed**; HTTP 200 does not guarantee every instance succeeded. Inspect `FailCount`/`Results` and per-instance status.
+- Per API documentation, attaching a key pair may **disable password login** under ECS-managed settings; ensure safe fallback access first.
 
-Với yêu cầu cấp thêm **nhiều người dùng/khóa** mà không restart, sử dụng phương án thêm public key vào `authorized_keys` của user Linux đích qua đường quản trị đang hoạt động, thay vì lặp thao tác console có nguy cơ thay thế khóa.
+To grant access to **multiple users/keys** without restarting, append public keys to the target Linux user's `authorized_keys` over an active management session rather than repeatedly overwriting keys via console bind.
 
-### 6.3. Gắn public key thủ công cho user riêng
+### 6.3. Manually Adding a Public Key for a Dedicated User
 
-Khi đã có một phiên quản trị hợp lệ qua Session Manager/Workbench hoặc SSH, người quản trị có thể cấp khóa cho account Linux riêng, ví dụ `deploy`. Thao tác trên ECS:
+Once you have a valid admin session via Session Manager/Workbench or SSH, an administrator can provision a key for a separate Linux user, e.g., `deploy`. On the ECS:
 
 ```bash
-# Chạy trên ECS bằng người có quyền quản trị, chỉ trong lab được phép
+# Run on ECS as an authorized admin, only in authorized labs
 sudo useradd -m deploy
 
-# Tạo thư mục .ssh với owner/quyền đúng
+# Create .ssh directory with proper owner and mode
 sudo install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
 
-# Tạo file authorized_keys; giữ ownership đúng
+# Create authorized_keys file; preserve proper ownership
 sudo install -m 600 -o deploy -g deploy /dev/null \
   /home/deploy/.ssh/authorized_keys
 ```
 
-Sau đó mở file bằng trình soạn thảo phù hợp và thêm **một dòng public key** nhận từ người được cấp quyền. Không copy private key lên máy. Kiểm tra:
+Then open the file with an appropriate editor and append the **single public key line** provided by the authorized user. Never copy private keys onto the server. Verify:
 
 ```bash
 sudo chown -R deploy:deploy /home/deploy/.ssh
@@ -226,58 +226,58 @@ sudo ls -ld /home/deploy /home/deploy/.ssh
 sudo ls -l /home/deploy/.ssh/authorized_keys
 ```
 
-Nếu user `deploy` đã tồn tại hoặc `authorized_keys` đã có nội dung, **không chạy thao tác tạo file rỗng `install ... /dev/null` lên file cũ**; phải nối thêm dòng một cách có kiểm soát để không xóa key đang hoạt động. Ví dụ trên chỉ dành cho user lab **mới hoàn toàn**. Tên group mặc định có thể khác nếu image Linux không tự tạo group cùng tên; kiểm lại `id deploy` trước khi dùng `chown`.
+If user `deploy` already exists or `authorized_keys` already has content, **do not run `install ... /dev/null` over the existing file**; append lines carefully so active keys are not wiped. The snippet above is only for a **brand-new** lab user. Default group names may vary if an image does not create a matching group; check `id deploy` before running `chown`.
 
-Đường `/home/deploy` cũng không được có quyền ghi không phù hợp theo yêu cầu kiểm tra của `sshd`. Trước khi xóa public key cũ, hãy mở phiên mới bằng key mới và xác nhận hoạt động.
+The `/home/deploy` directory itself must also not have excessive write permissions per `sshd` StrictModes checks. Before removing an old public key, open a new session with the new key and verify it works.
 
-## 7. Thiết kế đường mạng cho SSH an toàn
+## 7. Designing Network Paths for Secure SSH
 
-### 7.1. Lab kết nối SSH trực tiếp với public IP
+### 7.1. Lab: Direct SSH Connection with Public IP
 
-Để thực hành OpenSSH trực tiếp, ECS Linux có EIP/public IP, có route Internet và SSH daemon lắng nghe cổng 22. Thiết lập Security Group:
+To practice direct OpenSSH, the Linux ECS has an EIP/public IP, Internet routing, and SSH daemon listening on port 22. Security Group settings:
 
-| Trường | Giá trị ví dụ | Giải thích |
+| Field | Example Value | Explanation |
 |---|---|---|
-| Direction | Inbound | Cho phép từ client vào ECS |
-| Action | Allow | Cấp quyền có điều kiện |
-| Protocol | TCP | SSH dùng TCP |
-| Port range | 22/22 | Hoặc cổng SSH thực tế nếu đổi |
-| Source | `198.51.100.24/32` | **Địa chỉ IPv4 công khai của máy quản trị** (giả định tài liệu) |
-| Destination | ECS/ENI trong security group | Chỉ áp dụng instance được gắn SG |
+| Direction | Inbound | Allow traffic from client to ECS |
+| Action | Allow | Conditional permission |
+| Protocol | TCP | SSH uses TCP |
+| Port range | 22/22 | Or custom SSH port if changed |
+| Source | `198.51.100.24/32` | **Admin workstation's public IPv4** (documentation placeholder) |
+| Destination | ECS/ENI in security group | Applies only to instances bound to this SG |
 
-**Không dùng `198.51.100.24/32` nguyên xi** khi cấu hình: nó thuộc dải tài liệu. Hãy xác định IP public thực của máy quản trị qua một phương thức tin cậy rồi nhập `<YOUR_PUBLIC_IP>/32`. Với VPN, source có thể là IP egress của VPN, không phải IP Wi‑Fi trước NAT.
+**Never use `198.51.100.24/32` literally** when configuring: it is a documentation-reserved range. Determine your admin machine's real public IP via a trusted method and enter `<YOUR_PUBLIC_IP>/32`. Behind a VPN, the source is usually the VPN egress IP, not your pre-NAT Wi-Fi IP.
 
-Không dùng inbound `0.0.0.0/0` hoặc `::/0` chỉ để thử cho dễ. Một kết nối chỉ thành công nếu cả Security Group, NACL, network route, public IP và host firewall cho phép.
+Do not use inbound `0.0.0.0/0` or `::/0` just for easy testing. A connection succeeds only when Security Group, NACL, network routing, public IP, and host firewall all permit it.
 
-### 7.2. Production: private ECS, không gắn EIP
+### 7.2. Production: Private ECS Without EIP
 
-Với ứng dụng Spring Boot ở private vSwitch:
+For Spring Boot applications in a private vSwitch:
 
-1. Để ECS ứng dụng **không có public IP/EIP**.
-2. Dùng **Session Manager** nếu Cloud Assistant Agent/permissions phù hợp.
-3. Hoặc dùng **VPN/Express Connect** đưa máy quản trị vào mạng riêng và mở TCP/22 chỉ từ CIDR quản trị.
-4. Hoặc dùng **Bastionhost**/jump host với xác thực riêng, giới hạn SSH đến target ECS chỉ từ bastion SG/IP.
-5. Không cho môi trường development tự động có quyền SSH vào production; tách RAM identity, SG, VPC và đường kiểm toán.
-6. Theo dõi NAT egress và route riêng cho máy chủ khi cần cập nhật package, không gắn EIP chỉ vì cần outbound.
+1. Keep application ECS instances **without public IP/EIP**.
+2. Use **Session Manager** if Cloud Assistant Agent and permissions fit.
+3. Or use **VPN/Express Connect** to place admin workstations on the private network and allow TCP/22 only from admin CIDRs.
+4. Or use a **Bastionhost**/jump host with dedicated authentication, limiting target ECS SSH exclusively to bastion SG/IP.
+5. Never automatically grant development environments SSH access to production; separate RAM identities, SGs, VPCs, and audit trails.
+6. Monitor NAT egress and private routes for package updates; do not attach an EIP solely for outbound traffic.
 
-**Lưu ý Workbench:** khi Workbench dùng SSH, Security Group có thể cần allow nguồn IP của máy chủ Workbench theo mô hình public/private. Dải IP của Workbench có thể thay đổi theo tài liệu và Region; **không tự tạo rule rộng `0.0.0.0/0`**. Nếu dùng Workbench password-free qua Session Manager, yêu cầu inbound SSH không áp dụng, nhưng Cloud Assistant cần outbound kết nối dịch vụ.
+**Workbench note:** when Workbench uses SSH, the Security Group may need to allow Workbench server IP sources per public/private mode. Workbench IP ranges vary by documentation and Region; **never create a broad `0.0.0.0/0` rule**. When using Workbench password-free via Session Manager, inbound SSH is unnecessary, though Cloud Assistant needs outbound connectivity to its service.
 
-## 8. SSH từ máy client: Windows, macOS và Linux
+## 8. SSH from Client Machines: Windows, macOS, and Linux
 
-### 8.1. Kiểm soát file private key
+### 8.1. Securing Private Key Files
 
-Trên Linux/macOS, lưu key tại `~/.ssh/lab-ecs-rsa` và đặt quyền:
+On Linux/macOS, store the key at `~/.ssh/lab-ecs-rsa` and set permissions:
 
 ```bash
 chmod 700 ~/.ssh
 chmod 600 ~/.ssh/lab-ecs-rsa
 ```
 
-Nếu key từ ECS console là file `.pem`, dùng tên thực như `~/.ssh/lab-ecs-ssh-2026.pem`. Trên Windows 10/11, OpenSSH có sẵn trong nhiều bản cài; lưu private key dưới `C:\Users\<username>\.ssh\` và hạn chế ACL NTFS để tài khoản khác không đọc được. Không chạy `chmod` bằng cách giả định nó có tác dụng với ACL NTFS trong PowerShell.
+If using a `.pem` key downloaded from ECS console, use the real filename such as `~/.ssh/lab-ecs-ssh-2026.pem`. On Windows 10/11, OpenSSH is built into most installations; store the private key under `C:\Users\<username>\.ssh\` and restrict NTFS ACLs so other accounts cannot read it. Do not run `chmod` in PowerShell expecting it to enforce Windows NTFS ACLs.
 
-### 8.2. SSH bằng key từ CLI
+### 8.2. SSH with Keys from the CLI
 
-Ví dụ từ Linux/macOS hoặc Windows PowerShell có OpenSSH:
+Example from Linux/macOS or Windows PowerShell with OpenSSH:
 
 ```bash
 ssh -i ~/.ssh/lab-ecs-rsa \
@@ -286,19 +286,19 @@ ssh -i ~/.ssh/lab-ecs-rsa \
   ecs-user@<ECS_PUBLIC_IP>
 ```
 
-- `-i`: private key của user được gắn với ECS/user.
-- `IdentitiesOnly=yes`: tránh client tự thử hàng loạt key từ agent, gây `Too many authentication failures`.
-- `StrictHostKeyChecking=ask`: yêu cầu xác nhận host key mới (không phải tắt kiểm tra).
-- `ecs-user`: chỉ đúng nếu image được tạo với user `ecs-user`; có image mặc định `root` hoặc user riêng. **Ưu tiên non-root**.
-- `<ECS_PUBLIC_IP>`: thay IP thật, chỉ dùng trực tiếp từ Internet nếu instance được cấp public address và SG cho phép.
+- `-i`: user private key associated with the ECS/user.
+- `IdentitiesOnly=yes`: prevents the client from trying every key in the agent, avoiding `Too many authentication failures`.
+- `StrictHostKeyChecking=ask`: prompts to verify new host keys (rather than disabling checks).
+- `ecs-user`: valid only if the image uses `ecs-user`; some images default to `root` or another user. **Prefer non-root.**
+- `<ECS_PUBLIC_IP>`: replace with the real IP, used directly from the Internet only when the instance has a public IP and SG allows it.
 
-Nếu kết nối qua VPN/bastion, thay bằng private IP/hostname và đường kết nối phù hợp. Không dùng public IP giả `203.0.113.10` như địa chỉ dịch vụ đang chạy.
+If connecting via VPN/bastion, substitute the private IP/hostname and appropriate route. Never treat placeholder public IP `203.0.113.10` as a live service address.
 
-Khi kết nối lần đầu, SSH sẽ hiển thị fingerprint của **server host key**. **Chỉ nhập `yes` sau khi đã đối chiếu fingerprint qua nguồn độc lập đáng tin cậy**, chẳng hạn ECS Instance System Logs hoặc kênh console quản trị theo quy trình.
+On first connection, SSH displays the **server host key** fingerprint. **Type `yes` only after verifying the fingerprint via an independent trusted source**, such as ECS Instance System Logs or an approved console channel.
 
-### 8.3. Xác minh host key fingerprint
+### 8.3. Verifying the Host Key Fingerprint
 
-Một ví dụ lời nhắc của OpenSSH:
+Example OpenSSH prompt:
 
 ```text
 The authenticity of host '203.0.113.10' can't be established.
@@ -306,28 +306,28 @@ ED25519 key fingerprint is SHA256:... (example only)
 Are you sure you want to continue connecting (yes/no/[fingerprint])?
 ```
 
-Để xác minh:
+To verify:
 
-1. Mở **ECS console → Instances**, chọn instance đúng Region/ID.
-2. Sử dụng **Obtain Instance System Logs**, tìm khu vực `BEGIN SSH HOST KEY FINGERPRINTS` nếu image ghi thông tin này trong boot logs.
-3. So sánh **đúng thuật toán + SHA256 fingerprint** với dòng SSH client hiển thị.
-4. Nếu hệ thống không ghi log fingerprint, nhờ người vận hành có **kênh truy cập độc lập đã tin cậy** chạy `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256` (hoặc host key algorithm tương ứng).
-5. Nếu không thể xác minh, **không tự đồng ý**; xác định nguồn tin cậy trước.
+1. Open **ECS console → Instances**, select the matching Region/ID.
+2. Open **Obtain Instance System Logs** and find the `BEGIN SSH HOST KEY FINGERPRINTS` section if the image logs it at boot.
+3. Match **both the exact algorithm and SHA256 fingerprint** shown by the SSH client.
+4. If the system does not log fingerprints, ask an operator with an **independent trusted session** to run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256` (or the matching host key algorithm).
+5. If unable to verify, **do not accept blindly**; establish a trusted verification source first.
 
-**Phân biệt:** fingerprint `ssh-keygen -lf ~/.ssh/lab-ecs-rsa.pub` là fingerprint của **user key**; fingerprint từ `/etc/ssh/ssh_host_*.pub` là của **server host key**. Hai giá trị bình thường phải khác nhau.
+**Distinguish:** `ssh-keygen -lf ~/.ssh/lab-ecs-rsa.pub` shows the **user key** fingerprint; `/etc/ssh/ssh_host_*.pub` shows the **server host key** fingerprint. These two values should normally differ.
 
-Khi client báo `WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!`, có thể instance đã rebuild/reimage hoặc IP đã được gán lại, **nhưng cũng có thể gặp MITM**. Không tắt `StrictHostKeyChecking`, không xóa toàn bộ `known_hosts` theo phản xạ. Xác minh thay đổi hợp lệ qua console/log và quản trị viên; chỉ sau đó mới cập nhật riêng entry cũ, ví dụ:
+When the client warns `WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!`, the instance may have been rebuilt/reimaged or an IP reassigned, **but it could also indicate a MITM attack**. Do not disable `StrictHostKeyChecking` or delete the entire `known_hosts` file reflexively. Confirm legitimate changes via console/logs and administrators; only then remove the single stale entry, e.g.:
 
 ```bash
-# Chỉ dùng SAU KHI xác minh host key mới qua kênh tin cậy
+# Run ONLY AFTER verifying the new host key via a trusted channel
 ssh-keygen -R <ECS_PUBLIC_IP>
 ```
 
-Đừng coi `ssh-keyscan` lấy key qua cùng đường mạng chưa kiểm chứng là bằng chứng danh tính độc lập.
+Do not treat `ssh-keyscan` over the same unverified network path as independent identity proof.
 
-### 8.4. SSH client config để giảm nhập nhầm
+### 8.4. SSH Client Config to Prevent Mistakes
 
-Tạo `~/.ssh/config` trên Linux/macOS, hoặc `C:\Users\<username>\.ssh\config` trên Windows:
+Create `~/.ssh/config` on Linux/macOS, or `C:\Users\<username>\.ssh\config` on Windows:
 
 ```sshconfig
 Host lab-ecs
@@ -340,44 +340,44 @@ Host lab-ecs
     ForwardAgent no
 ```
 
-Sau khi thay HostName bằng IP/hostname thực, dùng:
+After replacing `HostName` with the real IP/hostname, connect with:
 
 ```bash
 ssh lab-ecs
 ```
 
-**Không** đặt `StrictHostKeyChecking no` hoặc `UserKnownHostsFile /dev/null` trong config để bỏ qua cảnh báo. `ForwardAgent no` giảm rủi ro sử dụng agent từ máy đích; chỉ bật forwarding nếu có nhu cầu rõ, đã hiểu rằng remote root/user có thể sử dụng agent socket để yêu cầu ký trong thời gian session còn mở.
+**Never** set `StrictHostKeyChecking no` or `UserKnownHostsFile /dev/null` in config to silence warnings. `ForwardAgent no` reduces agent-hijacking risk from the remote host; enable forwarding only with a clear need and full understanding that remote root/users can access the forwarded agent socket to sign requests while the session is open.
 
-### 8.5. ssh-agent và passphrase
+### 8.5. `ssh-agent` and Passphrases
 
-Để tránh nhập passphrase nhiều lần, người dùng có thể dùng SSH agent của hệ điều hành:
+To avoid retyping passphrases repeatedly, use the OS SSH agent:
 
 ```bash
 ssh-add ~/.ssh/lab-ecs-rsa
 ssh-add -l
 ```
 
-Agent giữ khóa đã giải mã trong session được bảo vệ để ký yêu cầu; **không gửi passphrase cho ECS**. Đừng nhầm agent với một cơ chế MFA. Với khóa thuộc production, đặt thời hạn cache hoặc dùng hardware-backed keys khi tương thích.
+The agent caches the unlocked key in a protected local session to fulfill signing requests; **it never sends your passphrase to ECS**. Do not confuse an agent with MFA. For production keys, set cache lifetimes (`-t`) or use hardware-backed keys where compatible.
 
-## 9. Tăng cường cấu hình OpenSSH trên ECS
+## 9. Hardening OpenSSH Configuration on ECS
 
-Chỉ thực hiện khi đã có **phiên quản trị dự phòng** và quyền sửa cấu hình Linux. Tùy Linux distribution, file có thể là `/etc/ssh/sshd_config` hoặc file drop-in tại `/etc/ssh/sshd_config.d/*.conf`; cần biết thứ tự ưu tiên cấu hình thực tế.
+Perform this only when you have a **backup admin session** and Linux edit privileges. Depending on the Linux distribution, configuration resides in `/etc/ssh/sshd_config` or drop-in files under `/etc/ssh/sshd_config.d/*.conf`; know your OS's effective precedence order.
 
-### 9.1. Những tùy chọn cần hiểu
+### 9.1. Options to Understand
 
-| Tùy chọn | Tác dụng | Định hướng |
+| Option | Effect | Guidance |
 |---|---|---|
-| `PubkeyAuthentication yes` | Cho phép user SSH key | Bật cho tài khoản dùng key |
-| `PasswordAuthentication no` | Tắt SSH bằng password | Chỉ sau khi key login và recovery đã xác minh |
-| `PermitRootLogin no` | Không cho SSH trực tiếp bằng root | Dùng non-root + sudo có kiểm soát |
-| `AllowUsers` hoặc `AllowGroups` | Giới hạn user/group được SSH | Áp dụng sau khi kiểm không khóa người cần thiết |
-| `X11Forwarding no` | Không cho X11 forwarding | Nếu không có ứng dụng GUI cần X11 |
-| `AllowTcpForwarding no` | Ngăn SSH TCP port forwarding | Khi workload không yêu cầu forwarding |
-| `AllowAgentForwarding no` | Không cho forward SSH agent tới máy đích | Giảm bề mặt sử dụng agent |
-| `PermitEmptyPasswords no` | Cấm mật khẩu rỗng | Luôn nên duy trì |
-| `ClientAliveInterval` / `ClientAliveCountMax` | Kiểm soát phiên không phản hồi | Tùy mục tiêu vận hành |
+| `PubkeyAuthentication yes` | Enables SSH key auth | Enable for key-based accounts |
+| `PasswordAuthentication no` | Disables password-based SSH | Only after key login and recovery are verified |
+| `PermitRootLogin no` | Blocks direct root SSH logins | Use non-root + controlled `sudo` |
+| `AllowUsers` or `AllowGroups` | Restricts which users/groups may SSH | Apply after confirming required users aren't locked out |
+| `X11Forwarding no` | Disables X11 forwarding | Disable if no GUI apps need X11 |
+| `AllowTcpForwarding no` | Blocks SSH TCP port forwarding | Disable if workloads don't need tunneling |
+| `AllowAgentForwarding no` | Blocks forwarding SSH agents to the host | Reduces agent exposure surface |
+| `PermitEmptyPasswords no` | Forbids empty passwords | Always keep disabled |
+| `ClientAliveInterval` / `ClientAliveCountMax` | Controls idle/unresponsive sessions | Tune per operational policy |
 
-Ví dụ **mẫu định hướng**, không copy máy móc lên instance đang chạy:
+**Illustrative baseline example**—do not copy blindly onto live instances:
 
 ```text
 PubkeyAuthentication yes
@@ -386,76 +386,76 @@ PermitRootLogin no
 PermitEmptyPasswords no
 X11Forwarding no
 AllowAgentForwarding no
-# Chỉ tắt port forwarding nếu không cần tunnel quản trị:
+# Disable port forwarding only if admin tunnels are not required:
 # AllowTcpForwarding no
 ```
 
-Trước khi reload SSH, kiểm toàn bộ cấu hình hiệu lực:
+Before reloading SSH, validate the full effective configuration:
 
 ```bash
-# Kiểm tra cú pháp, không tự ý áp cấu hình mới
+# Syntax check without applying changes
 sudo sshd -t
 
-# Xem những giá trị cấu hình hiệu lực liên quan
+# Inspect effective values for relevant directives
 sudo sshd -T | grep -E '^(pubkeyauthentication|passwordauthentication|permitrootlogin|allowagentforwarding)'
 ```
 
-Sau khi `sshd -t` thành công, kiểm service name và reload một cách có kiểm soát (`sudo systemctl reload sshd` trên một số distro, `sudo systemctl reload ssh` trên distro khác). **Giữ nguyên phiên đang dùng**, mở **phiên thứ hai** với key để xác nhận đăng nhập mới trước khi đóng phiên cũ. Nếu service không khởi động lại được, sử dụng Session Manager/VNC để sửa.
+Once `sshd -t` succeeds, verify the service name and reload in a controlled way (`sudo systemctl reload sshd` on some distros, `sudo systemctl reload ssh` on others). **Keep your current session open**, open a **second session** using the key to verify login works before closing the original session. If the service fails to restart, use Session Manager/VNC to fix it.
 
-Không chuyển `PasswordAuthentication no` trước khi xác nhận ít nhất một key hợp lệ cho user mục tiêu và đường recovery thật sự hoạt động.
+Never set `PasswordAuthentication no` before confirming at least one valid key works for the target user and the recovery path actually functions.
 
-### 9.2. Không dùng root làm tài khoản vận hành thường ngày
+### 9.2. Avoid Using `root` as a Daily Operational Account
 
-Trên Alibaba Cloud, Linux image mặc định có thể dùng `root` hoặc `ecs-user` tùy image/thiết lập lúc tạo. Dùng account cá nhân/role vận hành để hạn chế blast radius. Cấu hình `sudo` chỉ cho command cần thiết; việc có SSH key vào `ecs-user` không nên tự động biến user đó thành root vĩnh viễn.
+On Alibaba Cloud, default Linux images may use `root` or `ecs-user` depending on image and launch settings. Use individual/role-based operational accounts to limit blast radius. Scope `sudo` only to required commands; having an SSH key for `ecs-user` should not automatically turn that user into unrestricted permanent root.
 
-Theo dõi `sudo` và nhật ký đăng nhập; kết nối bằng account dùng chung làm khó quy trách nhiệm, dù mọi người dùng các private key khác nhau nếu không gắn danh tính vào log.
+Audit `sudo` usage and login logs; shared accounts obscure accountability even if individuals use separate private keys unless identities are bound to logs.
 
-## 10. Workbench và Session Manager: không cần SSH inbound công khai
+## 10. Workbench and Session Manager: No Public Inbound SSH Required
 
-### 10.1. Session Manager cho ECS private
+### 10.1. Session Manager for Private ECS
 
-**Session Manager** (Cloud Assistant) kết nối ECS không public IP và không cần mở inbound TCP/22. Client truy cập Session Manager bằng quyền RAM; Cloud Assistant Agent trên ECS chủ động mở WebSocket Secure tới service. Điều kiện:
+**Session Manager** (Cloud Assistant) connects to ECS without a public IP or inbound TCP/22. Clients authorize via RAM permissions; the Cloud Assistant Agent inside ECS initiates an outbound WebSocket Secure connection to the service. Requirements:
 
-1. ECS `Running` và Cloud Assistant Agent đã cài/hoạt động bình thường.
-2. Tính năng Session Manager được bật ở account/Region theo quy định.
-3. RAM identity có `ecs:StartTerminalSession` trên instance được phép; console có thể cần thêm `ecs:DescribeCloudAssistantStatus` và `ecs:DescribeUserBusinessBehavior`.
-4. Security Group outbound/route cho phép Agent kết nối Cloud Assistant service, điển hình TCP/443 tới địa chỉ nội bộ dịch vụ theo Region. Với advanced SG mặc định deny outbound, phải cấp rule thích hợp.
-5. Người vận hành có xác thực RAM/MFA, quota session và policy audit phù hợp.
+1. ECS is `Running` and Cloud Assistant Agent is installed/healthy.
+2. Session Manager is enabled for the account/Region per policy.
+3. The RAM identity has `ecs:StartTerminalSession` on the target instance; console access may also need `ecs:DescribeCloudAssistantStatus` and `ecs:DescribeUserBusinessBehavior`.
+4. Outbound Security Group/routes allow the Agent to reach the Cloud Assistant service, typically TCP/443 to the Region's internal service endpoint. Advanced SGs that deny outbound by default must explicitly add this rule.
+5. Operators satisfy RAM/MFA authentication, session quotas, and audit policies.
 
-Cách dùng: **ECS console → Instances → chọn instance → Connect → Session Manager → Secret-free login** (nhãn có thể khác tùy giao diện).
+Usage: **ECS console → Instances → select instance → Connect → Session Manager → Secret-free login** (exact labels vary by UI).
 
-**Vì sao không cần inbound?** Agent chủ động thiết lập kết nối ra dịch vụ, rồi yêu cầu quản trị được chuyển qua kênh đã xác thực. Tuy nhiên **không phải không cần network**: Agent vẫn cần DNS, đường ra và outbound port tới dịch vụ; một SG chặn mọi outbound có thể làm Session Manager lỗi.
+**Why is no inbound needed?** The Agent establishes the outbound connection to the service, and administrative traffic rides over that authenticated channel. Yet **it still needs networking**: the Agent requires DNS, routing, and outbound port access; an SG blocking all egress will break Session Manager.
 
-Trong Linux, Session Manager thường đăng nhập dưới `ecs-assist-user`, quyền mặc định là user thường. Cần `sudo` theo policy nếu nhiệm vụ đòi hỏi. Không mặc định mọi session sẽ được ghi lại đầy đủ; muốn audit lệnh phải bật **Session Operation Record Delivery** hoặc chức năng tương ứng.
+On Linux, Session Manager typically logs in as `ecs-assist-user` with standard user privileges. Use `sudo` per policy if tasks require it. Sessions are not fully recorded by default; to audit commands, enable **Session Operation Record Delivery** or equivalent logging.
 
-### 10.2. Workbench và temporary key
+### 10.2. Workbench and Temporary Keys
 
-Workbench hỗ trợ browser SSH, password và **password-free login**. Theo hướng dẫn hiện hành, phương án password-free ưu tiên **Session Manager** nếu có, nếu không có thể dùng **temporary SSH key pair**. Đây là cách tránh phân phối file key lâu dài nhưng vẫn cần kiểm điều kiện Agent/network và RAM.
+Workbench supports browser SSH, passwords, and **password-free login**. Per current documentation, password-free prefers **Session Manager** where available, or falls back to a **temporary SSH key pair**. This avoids distributing long-lived key files while still requiring Agent/network/RAM checks.
 
-Workbench SSH thông thường có thể yêu cầu thêm nguồn IP Workbench vào Security Group. Trước khi chấp nhận gợi ý tự động thêm rule, xem **đúng CIDR/port** sẽ được mở; không chấp nhận `0.0.0.0/0` chỉ để thử kết nối.
+Standard Workbench SSH may prompt to add Workbench IP sources to the Security Group. Before accepting automated rule prompts, inspect the **exact CIDR/port** being added; never accept `0.0.0.0/0` just to make a test work.
 
-### 10.3. VNC: phương án khôi phục khi SSH hỏng
+### 10.3. VNC: Recovery Path When SSH Breaks
 
-VNC do ECS console cung cấp có thể truy cập thiết bị ở mức console khi `sshd` không chạy hoặc Security Group chặn TCP/22. Cần RAM permission và quy trình xác thực liên quan. Vì VNC có thể mở ra một đường truy cập quản trị đặc biệt, chỉ cấp quyền cho người hỗ trợ khẩn cấp, ghi log và thu hồi sau sự cố.
+VNC in the ECS console provides console-level access when `sshd` is down or the Security Group blocks TCP/22. It requires RAM permissions and associated authentication steps. Because VNC opens a privileged recovery path, restrict it to emergency responders, log usage, and revoke post-incident.
 
-VNC không tự giải quyết việc người vận hành mất tất cả quyền cloud/RAM. Thiết kế emergency access phải bao gồm RAM/MFA recovery và quyền ECS console thích hợp.
+VNC does not solve losing all cloud/RAM access. Emergency access design must include RAM/MFA recovery and appropriate ECS console permissions.
 
-### 10.4. Bastionhost cho đội vận hành nhiều ECS
+### 10.4. Bastionhost for Multi-ECS Operations Teams
 
-Đối với tổ chức cần kiểm soát truy cập nhiều hệ thống, **Alibaba Cloud Bastionhost** cung cấp điểm vào quản trị tập trung, phân quyền theo user/asset, kiểm soát quyền và audit hoạt động SSH/RDP. Sử dụng Bastionhost khi cần:
+For organizations managing access across many systems, **Alibaba Cloud Bastionhost** provides a centralized admin gateway with per-user/asset permissions, access control, and SSH/RDP session auditing. Use Bastionhost when you need to:
 
-- Quy định ai được kết nối đến từng ECS/nhóm máy.
-- Phân quyền người vận hành thay vì phát cùng private key `root`.
-- Kiểm toán lệnh/session để đáp ứng quy trình nội bộ hoặc yêu cầu tuân thủ.
-- Hạn chế SG của ECS chỉ nhận SSH từ Bastionhost/đường private.
+- Define exactly who can connect to each ECS or server group.
+- Assign individual operator accounts instead of sharing a single `root` private key.
+- Audit commands/sessions for internal governance or compliance requirements.
+- Lock target ECS SGs to accept SSH only from Bastionhost/private paths.
 
-Bastionhost là một dịch vụ riêng với khả năng tính phí và cấu hình network/IAM; **không** bắt buộc cho mọi lab nhỏ. Khi hệ thống ít máy và Session Manager đáp ứng đủ nhu cầu, có thể giảm chi phí/bề mặt public bằng việc không vận hành một jump server.
+Bastionhost is a separate service with its own costs and network/IAM setup; it is **not** mandatory for small labs. For small fleets where Session Manager meets requirements, you can reduce cost and public exposure by avoiding a jump server.
 
-## 11. Phân quyền RAM và hoạt động SSH khác nhau
+## 11. RAM Permissions vs. SSH Operations
 
-**RAM policy** quản lý hành động trên tài nguyên Alibaba Cloud như tạo/gắn key pair, sửa Security Group, mở session; **Linux permissions** quản lý hành vi bên trong ECS. Một kỹ sư chỉ cần điều tra log không nên có quyền xóa ECS, attach disk, mở SG `0.0.0.0/0` hoặc bind key cho mọi máy.
+**RAM policies** govern Alibaba Cloud API actions such as creating/binding key pairs, editing Security Groups, and opening sessions; **Linux permissions** govern behavior inside the ECS. An engineer who only inspects logs should not hold permissions to delete ECS instances, attach disks, open SG `0.0.0.0/0`, or bind keys to every machine.
 
-Ví dụ policy giới hạn **mở Session Manager** đến một ECS đã xác định (các Action Describe có thể cần `Resource: "*"` theo bảng cấp quyền hiện hành):
+Example policy limiting **Session Manager access** to a specific ECS (`Describe` actions may require `Resource: "*"` per current authorization reference):
 
 ```json
 {
@@ -478,279 +478,279 @@ Ví dụ policy giới hạn **mở Session Manager** đến một ECS đã xác
 }
 ```
 
-**Phải thay** Account ID/instance ID giả định và kiểm lại RAM authorization reference cho Region/API hiện tại. Đối với session manager, `ecs:ModifyCloudAssistantSettings` chỉ cấp cho người chịu trách nhiệm bật/tắt tính năng; không thêm vào role vận hành hàng ngày nếu account đã bật.
+**Replace** the placeholder Account ID/instance ID and re-check the RAM authorization reference for your current Region/API. For Session Manager, grant `ecs:ModifyCloudAssistantSettings` only to admins responsible for enabling/disabling the feature; omit it from daily operator roles once enabled.
 
-Rà soát riêng quyền `ecs:AttachKeyPair`/`ecs:DetachKeyPair`, `ecs:AuthorizeSecurityGroup`, `ecs:RebootInstance`, `ecs:InvokeCommand` và `ecs:RunCommand`. Một operator có quyền Cloud Assistant thực thi lệnh có thể thay đổi hệ điều hành mà không cần SSH, nên phải giới hạn thật kỹ.
+Separately review `ecs:AttachKeyPair`/`ecs:DetachKeyPair`, `ecs:AuthorizeSecurityGroup`, `ecs:RebootInstance`, `ecs:InvokeCommand`, and `ecs:RunCommand`. An operator with Cloud Assistant command execution permissions can modify the OS without SSH, so lock those down tightly.
 
-Đừng nhầm **instance RAM role** dùng cấp STS credential cho workload gọi OSS/API với **SSH user key pair** dùng đăng nhập Linux. Đây là hai loại danh tính/quyền khác nhau dù cùng nằm trên ECS.
+Do not confuse an **instance RAM role** (issuing STS credentials to workloads calling OSS/APIs) with an **SSH user key pair** (authenticating Linux logins). These are two distinct identities/permissions even though both attach to ECS.
 
-## 12. Lab thực hành A — SSH key tới ECS Linux có public IP
+## 12. Hands-On Lab A — SSH Key to Linux ECS with Public IP
 
-**Mục tiêu:** tạo/nhập key pair, SSH được từ một máy client, chứng minh kết nối từ nguồn khác bị từ chối và xác minh host key. Chỉ thực hành trên ECS lab do bạn được phép quản lý; không thay SSH/Security Group của production.
+**Objective:** Create/import a key pair, SSH from one client, prove connections from other sources are denied, and verify the host key. Practice only on lab ECS instances you are authorized to manage; never modify production SSH or Security Groups.
 
-### 12.1. Chuẩn bị
+### 12.1. Preparation
 
-- Một Linux ECS hoạt động, có public IP/EIP tạm cho lab; nếu hệ thống không được phép gắn public IP, **bỏ phần A và dùng Lab B**.
-- RAM identity có quyền tạo key pair, gắn key, xem thông tin instance/Security Group nhưng chỉ trong phạm vi lab.
-- OpenSSH client trên máy cá nhân; nếu dùng Windows, mở PowerShell/Windows Terminal.
-- Security Group chỉ mở TCP/22 từ `<YOUR_PUBLIC_IP>/32`.
-- Backup/snapshot hoặc phương án khôi phục khi thao tác trên instance đã chạy.
-- Ghi lại Region, instance ID, username thực, IP public và tên key pair nhưng **không ghi private key/passphrase** vào biên bản.
+- A running Linux ECS with a temporary lab public IP/EIP; if your environment forbids public IPs, **skip Part A and use Lab B**.
+- A RAM identity with permissions to create/bind key pairs and view instances/Security Groups scoped strictly to the lab.
+- OpenSSH client on your workstation; on Windows, use PowerShell/Windows Terminal.
+- Security Group allowing inbound TCP/22 only from `<YOUR_PUBLIC_IP>/32`.
+- Backup/snapshot or recovery plan when modifying an existing instance.
+- Record Region, instance ID, real username, public IP, and key pair name, but **never record private keys or passphrases** in reports.
 
-### 12.2. Thực hiện
+### 12.2. Execution
 
-1. Tạo key pair RSA cục bộ hoặc dùng ECS console tạo `lab-ecs-ssh-2026`. Không lưu khóa private lên server.
-2. Gắn key pair lúc tạo ECS hoặc dùng **Bind Key Pair** với instance Linux đang tồn tại và **restart theo lịch**.
-3. Kiểm tra ECS đã `Running` và health bình thường sau restart.
-4. Trong SG, chỉ allow inbound TCP/22 từ IP công khai của máy client.
-5. Kiểm SHA256 fingerprint của **server host key** qua ECS Instance System Logs hoặc kênh độc lập.
-6. Thực hiện `ssh -i ... ecs-user@<ECS_PUBLIC_IP>` từ máy client (thay đúng username).
-7. Sau đăng nhập, chạy `whoami`, `hostname`, `id` và xác nhận đó là instance mong đợi.
-8. Đăng xuất, thử lại với key sai hoặc nguồn chưa được SG cho phép theo ma trận dưới đây.
-9. Gỡ EIP/rule public không cần thiết sau lab, giữ snapshot hoặc xóa tài nguyên theo chính sách chi phí.
+1. Generate an RSA key pair locally or create `lab-ecs-ssh-2026` in the ECS console. Never store the private key on the server.
+2. Bind the key pair during ECS creation or use **Bind Key Pair** on an existing Linux instance and **restart on schedule**.
+3. Verify the ECS is `Running` and healthy after restart.
+4. In the SG, allow inbound TCP/22 solely from your client workstation's public IP.
+5. Check the **server host key** SHA256 fingerprint via ECS Instance System Logs or an independent channel.
+6. Run `ssh -i ... ecs-user@<ECS_PUBLIC_IP>` from the client (using the real username).
+7. Once logged in, run `whoami`, `hostname`, `id` to confirm you reached the intended instance.
+8. Log out, then test with a wrong key or unauthorized source IP per the matrix below.
+9. Remove unnecessary EIPs/public rules after the lab; keep snapshots or release resources per cost policy.
 
-### 12.3. Kiểm tra quyền
+### 12.3. Permission and Access Checks
 
 ```bash
-# Trên máy client: chặn người dùng khác đọc private key
+# On client: block other users from reading the private key
 chmod 600 ~/.ssh/lab-ecs-rsa
 
-# Xem public key fingerprint (không phải host fingerprint)
+# View user public key fingerprint (not host fingerprint)
 ssh-keygen -lf ~/.ssh/lab-ecs-rsa.pub -E sha256
 
-# Kết nối và in identity OS (thay username/IP thực)
+# Connect and print OS identity (substitute real username/IP)
 ssh -i ~/.ssh/lab-ecs-rsa -o IdentitiesOnly=yes \
   ecs-user@<ECS_PUBLIC_IP> 'whoami; hostname; id'
 ```
 
-Lệnh trên chỉ minh họa; username `ecs-user` phải tồn tại trên image. Không chạy trên máy không được phép đăng nhập.
+These commands are illustrative; `ecs-user` must exist on your image. Do not run against hosts you are not authorized to access.
 
-### 12.4. Ma trận ALLOW/DENY
+### 12.4. ALLOW/DENY Matrix
 
-| ID | Điều kiện | Kết quả mong đợi |
+| ID | Condition | Expected Result |
 |---|---|---|
-| S1 | Key đúng + user đúng + IP nguồn trong SG + host key xác minh | **ALLOW** SSH |
-| S2 | Key sai, user đúng | **DENY** (publickey) |
-| S3 | Key đúng, user không tồn tại | **DENY** |
-| S4 | Key đúng, nguồn IP không nằm trong SG | **DENY/timeout** |
-| S5 | Key đúng, port SSH bị host firewall chặn | **DENY/timeout** |
-| S6 | Server host fingerprint không khớp `known_hosts` | Client **chặn/hiển thị cảnh báo**, cần điều tra |
-| S7 | User có thể đăng nhập nhưng không thuộc sudoers | SSH **ALLOW**, lệnh `sudo` bị từ chối |
-| S8 | Key mới đã gắn nhưng instance chưa restart theo cơ chế console | Chưa mặc định có thể dùng key mới |
-| S9 | Thêm public key thủ công đúng `authorized_keys`/permission | Đăng nhập bằng key mới **ALLOW** sau khi cập nhật đúng |
+| S1 | Valid key + valid user + source IP in SG + verified host key | **ALLOW** SSH |
+| S2 | Wrong key, valid user | **DENY** (`publickey`) |
+| S3 | Valid key, non-existent user | **DENY** |
+| S4 | Valid key, source IP not in SG | **DENY/timeout** |
+| S5 | Valid key, SSH port blocked by host firewall | **DENY/timeout** |
+| S6 | Server host fingerprint mismatches `known_hosts` | Client **blocks/warns**; investigate |
+| S7 | User logs in, not in sudoers | SSH **ALLOW**, `sudo` command denied |
+| S8 | New key bound via console but instance not restarted | New key not guaranteed active yet |
+| S9 | Public key added manually with proper `authorized_keys`/permissions | Login with new key **ALLOW** once properly updated |
 
-**Không thực hiện “kiểm thử DENY” bằng cách vô hiệu hóa quyền duy nhất của người đang quản trị máy production**. Với tình huống S5/S8, chuẩn bị Session Manager/VNC trước khi chỉnh.
+**Never perform a "DENY test" by disabling the sole active admin access on a production server.** For scenarios S5/S8, prepare Session Manager/VNC before making changes.
 
-## 13. Lab thực hành B — Quản trị ECS private bằng Session Manager
+## 13. Hands-On Lab B — Managing Private ECS via Session Manager
 
-**Mục tiêu:** truy cập máy ứng dụng không có EIP và không mở TCP/22 inbound.
+**Objective:** Access an application server with no EIP and no inbound TCP/22 rule.
 
-1. Tạo ECS Linux trong private vSwitch/VPC, không cấp EIP/public IP.
-2. Kiểm Security Group **không có inbound TCP/22 từ Internet**.
-3. Kiểm Cloud Assistant Agent đã cài và hoạt động; với SG outbound hạn chế, cấp đúng kết nối dịch vụ Agent (DNS, TCP/443).
-4. Bật Session Manager theo quyền quản trị của account nếu chưa bật.
-5. Gắn RAM policy `ecs:StartTerminalSession` cho đúng instance và các quyền Describe cần thiết.
-6. Từ **ECS console → Instances → Connect → Session Manager**, chọn password-free.
-7. Sau đăng nhập xác định `whoami`, `hostname`, kiểm tra runtime/log ứng dụng theo quyền của user.
-8. Bật lưu nhật ký session nếu tổ chức yêu cầu; kiểm tra nơi lưu và quyền truy cập nhật ký.
-9. Xác minh từ máy Internet không thể truy cập trực tiếp TCP/22 của ECS vì máy không có public endpoint.
-10. Dọn các kết nối/phiên thử nghiệm và rà soát các quyền RAM đã cấp.
+1. Create a Linux ECS in a private vSwitch/VPC with no EIP/public IP.
+2. Verify the Security Group has **no inbound TCP/22 from the Internet**.
+3. Verify Cloud Assistant Agent is installed and running; for restricted outbound SGs, allow Agent connectivity (DNS, TCP/443).
+4. Enable Session Manager per account admin policies if not yet enabled.
+5. Grant `ecs:StartTerminalSession` for the target instance plus required Describe permissions in RAM.
+6. From **ECS console → Instances → Connect → Session Manager**, choose password-free login.
+7. After logging in, check `whoami`, `hostname`, and inspect app runtime/logs within user permissions.
+8. Enable session logging if required by your organization; verify log storage location and access permissions.
+9. Verify from an Internet machine that direct TCP/22 access to the ECS fails because there is no public endpoint.
+10. Clean up test sessions and review granted RAM permissions.
 
-**Lưu ý:** Session Manager không bắt buộc key pair khi truy cập; mục tiêu lab là học cách **quản trị kết nối an toàn** với phương án hạn chế public SSH. Việc kết nối thành công không chứng minh IAM user có quyền xem mọi dữ liệu trên máy; kiểm tra chính xác OS user và quyền `sudo`.
+**Note:** Session Manager does not require a key pair to connect; the goal of Lab B is learning **secure connection management** by eliminating public SSH. Successful connection does not mean the IAM user can read everything inside the OS; check the actual OS user and `sudo` rules.
 
-### 13.1. Ghi biên bản lab B
+### 13.1. Lab B Record Template
 
 ```text
-Region / Instance ID: [giá trị lab được phép ghi]
-ECS network: private IP, không EIP
-SG inbound TCP/22: không có từ Internet
+Region / Instance ID: [authorized lab value]
+ECS network: private IP, no EIP
+SG inbound TCP/22: none from Internet
 Cloud Assistant Agent: Normal
-RAM StartTerminalSession: Allow instance cụ thể
+RAM StartTerminalSession: Allow specific instance
 Session Manager: connected
-User trên Linux: ecs-assist-user hoặc user theo cấu hình thực tế
-sudo access: theo policy, không mặc định root
-Session logging: bật/tắt theo yêu cầu; nếu bật, nơi lưu và thời gian retention
-Internet direct SSH attempt: không có public route/endpoint
+Linux user: ecs-assist-user or actual configured user
+sudo access: per policy, not root by default
+Session logging: enabled/disabled per policy; if enabled, destination and retention
+Internet direct SSH attempt: no public route/endpoint
 ```
 
-Không lưu token RAM, session URL/WebSocket credentials, mật khẩu, private key hoặc log chứa dữ liệu khách hàng trong biên bản.
+Never store RAM tokens, session URLs/WebSocket credentials, passwords, private keys, or customer-data logs in lab reports.
 
-## 14. Troubleshooting SSH theo tầng
+## 14. Layer-by-Layer SSH Troubleshooting
 
-Luôn bắt đầu với câu hỏi: **kết nối không tới được SSH daemon, hay đã tới nhưng xác thực bị từ chối?** Chẩn đoán sai tầng dễ dẫn tới mở firewall quá rộng hoặc đổi key không cần thiết.
+Always start by asking: **did the connection fail to reach the SSH daemon, or did it reach the daemon and get rejected at authentication?** Diagnosing the wrong layer leads to overly broad firewall rules or unnecessary key changes.
 
-| Triệu chứng | Tầng | Nguyên nhân thường gặp | Kiểm chứng phù hợp |
+| Symptom | Layer | Common Causes | Verification |
 |---|---|---|---|
-| `Connection timed out` | Network | Không có public IP/route, SG/NACL/host firewall chặn, IP client đổi | Kiểm VPC, public/private IP, SG nguồn và TCP port |
-| `Connection refused` | Transport/OS | Port không có service lắng nghe, `sshd` down hoặc port khác | `ss -ltnp`, service status, firewall |
-| `Permission denied (publickey)` | Authentication | Key khác, user sai, chưa bind/restart, `authorized_keys` sai | `ssh -vvv`, key fingerprint, user, server logs |
-| `UNPROTECTED PRIVATE KEY FILE` | Client file permission | Private key cho user khác đọc | `chmod 600` hoặc sửa Windows ACL |
-| `Host key verification failed` | Server identity | Host key đổi, IP dùng lại, MITM, `known_hosts` cũ | **Xác minh host fingerprint ngoài băng**, rồi mới cập nhật |
-| `Too many authentication failures` | Client/agent | Agent tự gửi quá nhiều key | `IdentitiesOnly=yes`, chỉ định `-i` |
-| `No route to host` | Network | Chưa có VPN/route tới private IP hoặc gateway/security chặn | Route hai phía, VPC peering/CEN, kiểm CIDR |
-| SSH thành công nhưng `sudo` bị deny | Authorization | User không được cấp sudo | Kiểm user/groups/sudoers và policy |
-| Workbench timeout | Workbench/SG | Port SSH không mở cho nguồn Workbench hoặc SSH daemon/firewall lỗi | Xem phương thức SSH hay Session Manager thực tế |
-| Session Manager không kết nối | Agent/Cloud/RAM | Agent không Normal, outbound 443/DNS chặn, feature chưa bật, thiếu RAM | Kiểm Cloud Assistant status, RAM permissions, SG egress |
-| Bật key mới nhưng không đăng nhập | ECS binding | Chưa restart; key pair mới thay key cũ | Kiểm trạng thái AttachKeyPair và restart theo kế hoạch |
-| VNC thành công, SSH thất bại | SSH/network | Config sshd, authorized_keys, SG hoặc host firewall | Kiểm file/log trên máy mà không mở công khai |
-| Kết nối ngắt giữa chừng | Network/session | Idle timeout, NAT/VPN, keepalive, bảo trì ECS | Đối chiếu log, đường VPN, cấu hình keepalive |
+| `Connection timed out` | Network | Missing public IP/route, blocked by SG/NACL/host firewall, client IP changed | Check VPC, public/private IP, SG source, and TCP port |
+| `Connection refused` | Transport/OS | Nothing listening on port, `sshd` down, or custom port | `ss -ltnp`, service status, firewall |
+| `Permission denied (publickey)` | Authentication | Wrong key, wrong user, not bound/restarted, broken `authorized_keys` | `ssh -vvv`, key fingerprint, user, server logs |
+| `UNPROTECTED PRIVATE KEY FILE` | Client file permissions | Private key readable by other users | `chmod 600` or fix Windows NTFS ACL |
+| `Host key verification failed` | Server identity | Host key rotated, IP reused, MITM, stale `known_hosts` | **Verify host fingerprint out-of-band** before updating |
+| `Too many authentication failures` | Client/agent | Agent offering too many keys automatically | Set `IdentitiesOnly=yes` and specify `-i` |
+| `No route to host` | Network | Missing VPN/route to private IP or gateway/security block | Bidirectional routes, VPC peering/CEN, check CIDRs |
+| SSH succeeds, `sudo` denied | Authorization | User lacks sudo privileges | Inspect user/groups/sudoers and policy |
+| Workbench timeout | Workbench/SG | SSH port closed to Workbench source IPs or sshd/firewall error | Check whether Workbench SSH or Session Manager is used |
+| Session Manager fails to connect | Agent/Cloud/RAM | Agent not Normal, outbound 443/DNS blocked, feature disabled, missing RAM | Check Cloud Assistant status, RAM permissions, SG egress |
+| Bound new key but cannot log in | ECS binding | Not restarted; new key pair replaced old key | Check `AttachKeyPair` status and schedule restart |
+| VNC works, SSH fails | SSH/network | `sshd` config, `authorized_keys`, SG, or host firewall | Inspect files/logs locally without opening public ports |
+| Connection drops mid-session | Network/session | Idle timeout, NAT/VPN, keepalive, ECS maintenance | Check logs, VPN path, keepalive settings |
 
-### 14.1. Lệnh kiểm tra trên client
+### 14.1. Client Diagnostic Commands
 
 ```bash
-# Hiển thị chi tiết SSH handshake/authentication, KHÔNG in private key
+# Show verbose SSH handshake/authentication without printing the private key
 ssh -vvv -i ~/.ssh/lab-ecs-rsa -o IdentitiesOnly=yes \
   ecs-user@<ECS_PUBLIC_IP>
 
-# Trên Linux/macOS, thử TCP port qua công cụ phù hợp
+# On Linux/macOS, test TCP port reachability with an appropriate tool
 nc -vz -w 3 <ECS_PUBLIC_IP> 22
 
-# Xem fingerprint của user public key
+# View user public key fingerprint
 ssh-keygen -lf ~/.ssh/lab-ecs-rsa.pub -E sha256
 ```
 
-### 14.2. Lệnh kiểm tra trên ECS (qua kênh quản trị hợp lệ)
+### 14.2. ECS Diagnostic Commands (via Authorized Admin Channel)
 
 ```bash
-# Chỉ đọc trạng thái; không sửa cấu hình trên máy đang chạy nếu chưa có kế hoạch
+# Read-only status checks; do not edit live configs without a plan
 sudo systemctl status sshd
 sudo ss -ltnp | grep ':22'
 
-# Nếu distro dùng service name ssh thay vì sshd:
+# If your distro names the service ssh instead of sshd:
 sudo systemctl status ssh
 
-# Kiểm cú pháp SSH daemon
+# Validate SSH daemon syntax
 sudo sshd -t
 
-# Đọc log theo distro / cấu hình journal
+# Read logs per distro / journal configuration
 sudo journalctl -u sshd -n 100 --no-pager
 sudo journalctl -u ssh -n 100 --no-pager
 ```
 
-Một lệnh `systemctl status` báo unit không tồn tại có thể chỉ do khác tên service. Trên Ubuntu hay dùng `ssh`, nhiều hệ RHEL/Alibaba Linux hay dùng `sshd`. Tham khảo log `/var/log/auth.log` hoặc `/var/log/secure` nếu distro dùng file thay vì journald.
+`systemctl status` reporting a missing unit may simply mean a different service name. Ubuntu typically uses `ssh`, while many RHEL/Alibaba Linux systems use `sshd`. Check `/var/log/auth.log` or `/var/log/secure` if the distro writes log files instead of journald.
 
-**Không dùng `chmod -R 777 ~/.ssh`** hay tắt `StrictModes` để “chữa” lỗi key; điều đó làm lộ authorized keys hoặc phá bảo vệ SSH.
+**Never run `chmod -R 777 ~/.ssh`** or disable `StrictModes` to "fix" key errors; that exposes authorized keys and breaks SSH security checks.
 
-## 15. Xoay key, thu hồi quyền và ứng cứu sự cố
+## 15. Key Rotation, Revocation, and Incident Response
 
-### 15.1. Thay private key định kỳ hoặc khi nhân sự thay đổi
+### 15.1. Periodic Key Rotation or Staff Changes
 
-Một lần rotation nên theo thứ tự:
+Follow this rotation order:
 
-1. Chuẩn bị đường quản trị dự phòng (Session Manager/VNC) và snapshot/rollback khi thích hợp.
-2. Tạo **key pair mới** với owner, expiry và passphrase rõ ràng.
-3. Thêm **public key mới** bằng cơ chế thích hợp; nếu bind ECS console cần restart và lưu ý key cũ có thể bị thay thế.
-4. Kiểm chứng login bằng **key mới trong một phiên độc lập**, đồng thời xác minh host fingerprint.
-5. Thu hồi **public key cũ** khỏi mọi `authorized_keys`/ECS binding tương ứng.
-6. Xóa private key cũ khỏi các máy/agent/secret store được phép quản lý, không chỉ xóa một bản trên laptop.
-7. Rà soát access log và ghi lại thay đổi trong hệ thống quản lý.
-8. Thu hồi SG rule/cổng hoặc RAM quyền tạm cấp trong lúc rotation nếu không còn cần.
+1. Prepare a backup management path (Session Manager/VNC) and snapshot/rollback if appropriate.
+2. Generate a **new key pair** with clear owner, expiration, and passphrase.
+3. Add the **new public key** via the appropriate mechanism; console bind requires a restart and replaces the old bound key.
+4. Verify login with the **new key in a separate session**, verifying the host fingerprint too.
+5. Revoke the **old public key** from all relevant `authorized_keys`/ECS bindings.
+6. Remove the old private key from authorized machines/agents/secret stores, not just one copy on a laptop.
+7. Review access logs and record the change in your inventory/change log.
+8. Revoke any temporary SG rules/ports or RAM permissions granted during rotation.
 
-Khi dùng phương án **manual authorized_keys** với nhiều người, xóa đúng dòng key cần thu hồi; **không xóa toàn bộ file** khi còn key hợp lệ khác.
+When managing **manual `authorized_keys`** for multiple users, delete only the exact key line being revoked; **never delete the entire file** while other valid keys remain.
 
-### 15.2. Mất private key nhưng không có dấu hiệu lộ
+### 15.2. Lost Private Key with No Signs of Compromise
 
-Không thể tái tạo private key từ public key. Dùng đường quản trị dự phòng như Session Manager/Workbench password-free, VNC hoặc quyền ECS phù hợp để thêm key mới, kiểm đăng nhập rồi xóa key cũ. Nếu thay key qua console/API, tính tới restart và khả năng password SSH bị ảnh hưởng. Tái tạo ECS có thể là phương án cuối khi hạ tầng immutable và có backup hợp lệ.
+You cannot reconstruct a private key from a public key. Use a fallback management path such as Session Manager/Workbench password-free, VNC, or authorized ECS permissions to install a new key, verify login, and remove the old key. When replacing via console/API, account for restart and potential password-SSH impact. Rebuilding the ECS is a last resort if infrastructure is immutable and valid backups exist.
 
-### 15.3. Nghi ngờ private key bị đánh cắp
+### 15.3. Suspected Private Key Compromise
 
-1. Kích hoạt quy trình ứng phó sự cố, xác định owner, máy chủ và môi trường bị ảnh hưởng.
-2. **Thu hồi public key** đó khỏi `authorized_keys` của mọi user/host tương ứng; nếu quản lý qua console, thay/bỏ binding phù hợp và áp dụng theo yêu cầu restart.
-3. Tạm thu hẹp đường SSH inbound hoặc ngắt quyền truy cập của người dùng/thiết bị bị ảnh hưởng.
-4. Xoay secrets/token mà người xâm nhập có thể đã đọc trên ECS, đặc biệt RAM credential, OSS secrets, DB credentials.
-5. Phân tích `sshd` logs, ActionTrail, Bastionhost/session logs và hoạt động đáng ngờ trên máy.
-6. Kiểm tra persistence: public keys lạ, systemd services, cron, users mới, network egress và thay đổi binary.
-7. Khôi phục từ image/backup tin cậy nếu tính toàn vẹn máy bị nghi ngờ; không chỉ đổi key rồi coi server sạch.
-8. Báo cáo và cải thiện biện pháp phòng ngừa: không dùng shared keys, MFA, Session Manager và quản trị theo quyền tối thiểu.
+1. Trigger incident response; identify the owner, affected servers, and environments.
+2. **Revoke the public key** from `authorized_keys` across all affected users/hosts; if console-managed, replace/detach the binding and apply per restart rules.
+3. Temporarily tighten SSH inbound rules or block access for the affected user/device.
+4. Rotate secrets/tokens the attacker could have read on ECS, especially RAM credentials, OSS secrets, and DB credentials.
+5. Analyze `sshd` logs, ActionTrail, Bastionhost/session logs, and suspicious machine activity.
+6. Check for persistence: unfamiliar public keys, systemd services, cron jobs, new users, outbound connections, and modified binaries.
+7. Rebuild from a trusted image/backup if machine integrity is in doubt; never merely swap keys and declare the server clean.
+8. Report and improve controls: eliminate shared keys, enforce MFA, Session Manager, and least privilege.
 
-**Thu hồi user public key chỉ chặn các lần xác thực SSH mới**; những phiên đã đăng nhập hoặc tiến trình do kẻ tấn công tạo có thể còn hoạt động. Phải đánh giá và kết thúc session, điều tra máy trước khi kết luận sự cố đã được xử lý.
+**Revoking a user public key only blocks new SSH logins**; already-open sessions or attacker-spawned processes may still be running. Assess and terminate active sessions and investigate the host before closing the incident.
 
-## 16. Quan sát, kiểm toán và chi phí
+## 16. Observability, Auditing, and Cost
 
-| Công cụ | Dấu vết có thể quan sát | Giới hạn cần hiểu |
+| Tool | Observable Trail | Limits to Understand |
 |---|---|---|
-| **Linux sshd logs** | User, IP nguồn, thời gian đăng nhập, lý do authentication fail | Không tự ghi đầy đủ lệnh người dùng làm sau đăng nhập |
-| **ActionTrail** | Thao tác API quản trị ECS, SG, key pair, RAM theo cấu hình | Không phải bản ghi từng câu lệnh SSH bên trong OS |
-| **Session Manager records** | Nội dung phiên khi tính năng ghi/giao bản ghi được bật | Cần bật, cấu hình lưu trữ, quyền đọc và retention |
-| **Bastionhost** | Session/command audit và quản lý user–asset theo gói tính năng | Phát sinh cấu hình, quyền và phí dịch vụ riêng |
-| **CloudMonitor / Security Center** | Chỉ số host, báo động hành vi bất thường, baseline/agent phù hợp | Không thay thế log SSH, điều tra sự cố và policy |
-| **VPC Flow Logs** | Metadata lưu lượng ENI (khi được hỗ trợ) | Không ghi nội dung command vì SSH đã mã hóa |
+| **Linux sshd logs** | User, source IP, login time, auth failure reason | Does not automatically record every command run after login |
+| **ActionTrail** | Admin API calls on ECS, SG, key pairs, RAM as configured | Does not capture individual SSH commands inside the OS |
+| **Session Manager records** | Session content when recording/delivery is enabled | Must be enabled, with storage, read permissions, and retention configured |
+| **Bastionhost** | Session/command audit and user–asset authorization per feature tier | Introduces separate configuration, permissions, and service fees |
+| **CloudMonitor / Security Center** | Host metrics, anomalous behavior alerts, baseline/agents where supported | Does not replace SSH logs, forensics, and policies |
+| **VPC Flow Logs** | ENI traffic metadata (when supported) | Does not log command content because SSH is encrypted |
 
-Đề xuất giám sát:
+Recommended monitoring signals:
 
-- Số lần SSH auth thất bại bất thường theo thời gian và IP.
-- Thay đổi key pair binding, `authorized_keys`, SG inbound TCP/22, OS user/sudoer.
-- Đăng nhập ngoài giờ, từ nguồn mới hoặc dưới account `root`.
-- Cloud Assistant/Session Manager kết nối lỗi và máy không còn đường recovery.
-- Tỷ lệ các ECS có EIP và mở inbound SSH công khai, theo tag/prod/dev.
-- Chi phí EIP/public bandwidth, VPN/Express Connect, Bastionhost, lưu trữ log và snapshots.
+- Unusual spikes in failed SSH authentication by time and source IP.
+- Changes to key pair bindings, `authorized_keys`, SG inbound TCP/22, and OS users/sudoers.
+- Off-hours logins, logins from unfamiliar sources, or logins as `root`.
+- Cloud Assistant/Session Manager connectivity failures leaving no recovery path.
+- Proportion of ECS instances with EIPs and public inbound SSH, tracked by prod/dev tags.
+- Costs for EIPs/public bandwidth, VPN/Express Connect, Bastionhost, log storage, and snapshots.
 
-**SSH key authentication tự nó không có phí riêng**, nhưng ECS, EIP, băng thông, VPN, Bastionhost, monitoring và lưu log có thể phát sinh phí. Session Manager là dịch vụ không thu phí sử dụng theo thông tin hiện hành; tính năng giao/lưu bản ghi có thể khiến dịch vụ lưu trữ log phát sinh phí. Kiểm bảng giá và Region chính thức khi lập dự toán.
+**SSH key authentication itself carries no separate fee**, though ECS, EIP, bandwidth, VPN, Bastionhost, monitoring, and log storage may incur charges. Session Manager itself has no usage fee per current information; enabling session record delivery/storage may incur log storage charges. Check official pricing tables and Regions when budgeting.
 
-## 17. Bài tập tổng hợp: vận hành hai môi trường
+## 17. Capstone Exercise: Operating Two Environments
 
-**Tình huống:** nhóm phát triển deploy Spring Boot lên hai ECS ở VPC: một máy thử nghiệm có EIP tạm và một máy production chỉ có IP riêng, sau Internet-facing ALB. Kỹ sư cần đọc log, deploy service và ứng cứu khi SSH bị khóa. Đội bảo mật yêu cầu mỗi người có danh tính riêng và không mở TCP/22 công khai cho production.
+**Scenario:** A development team deploys Spring Boot onto two ECS instances in a VPC: a test server with a temporary EIP and a production server with only a private IP behind an Internet-facing ALB. Engineers need to read logs, deploy services, and recover if SSH is locked out. Security requires individual identities and forbids public TCP/22 on production.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Vẽ hai đường kết nối: **lab client → SSH key → ECS test** và **RAM/MFA → Session Manager → private ECS prod**.
-2. Tạo SSH key RSA tương thích ECS, import **public key**, giữ private key trên máy quản trị với passphrase và file permission đúng.
-3. Gắn key pair ECS test, nêu lúc nào cần restart; kiểm host fingerprint từ nguồn độc lập trước khi SSH lần đầu.
-4. Giới hạn SG lab `22/tcp` từ đúng địa chỉ client; xác nhận inbound từ nguồn khác bị từ chối.
-5. Dùng non-root user và xác minh `sudo` chỉ được cấp theo nhiệm vụ; không chia sẻ private key `root`.
-6. Dùng ECS production không public IP; bật Session Manager với Cloud Assistant Agent/RAM quyền thích hợp.
-7. Kiểm thử một thay đổi `sshd_config` trong lab: chạy `sshd -t` trước reload, duy trì session cũ và mở session mới trước khi đóng.
-8. Xây quy trình rotation: thêm key mới → kiểm login mới → thu hồi key cũ → ghi change/audit.
-9. Mô phỏng lỗi `Host key verification failed`: không xóa `known_hosts` vội, kiểm fingerprint và giải thích khả năng MITM.
-10. Lập bảng lựa chọn đường recovery khi SSH key bị mất hoặc `sshd` ngừng hoạt động.
-11. Đề xuất chính sách RAM và OS audit cho operator chỉ cần đọc log; không cho phép thay SG/key pair ngoài phạm vi.
-12. Ghi biên bản đầy đủ các test, mã lỗi, logs và tài nguyên phát sinh phí; dọn EIP/rule tạm sau lab.
+1. Diagram the two paths: **lab client → SSH key → test ECS** and **RAM/MFA → Session Manager → private prod ECS**.
+2. Generate an ECS-compatible RSA SSH key, import the **public key**, and keep the private key on the admin workstation with proper passphrase and file permissions.
+3. Bind the key pair to the test ECS, state when a restart is required, and verify the host fingerprint from an independent source before the first SSH login.
+4. Restrict the lab SG `22/tcp` to the exact client IP; confirm inbound from another source is denied.
+5. Use a non-root user and verify `sudo` is scoped strictly to required tasks; never share a `root` private key.
+6. Keep the production ECS without a public IP; enable Session Manager with appropriate Cloud Assistant Agent and RAM permissions.
+7. Test an `sshd_config` change in the lab: run `sshd -t` before reloading, keep the existing session open, and verify a second session before closing.
+8. Document a rotation workflow: add new key → test new login → revoke old key → record change/audit.
+9. Simulate `Host key verification failed`: do not immediately wipe `known_hosts`; verify fingerprints and explain the MITM risk.
+10. Build a recovery decision table for lost SSH keys or a stopped `sshd` daemon.
+11. Propose RAM and OS audit policies for an operator who only reads logs, preventing unauthorized SG or key pair changes.
+12. Record complete test logs, error codes, and billable resources; clean up temporary EIPs/rules after the lab.
 
-**Ma trận kết quả tối thiểu:**
+**Minimum Test Result Matrix:**
 
-| Test | Kỳ vọng |
+| Test | Expected |
 |---|---|
-| L1: Key + user đúng, SG chỉ IP client | **ALLOW** |
-| L2: Key sai | **DENY** |
-| L3: Từ nguồn ngoài allowlist | **DENY** |
-| L4: Host fingerprint thay chưa xác minh | Client cảnh báo và dừng |
-| L5: Thay key console nhưng chưa restart | Key mới chưa nhất thiết có hiệu lực |
-| L6: Session Manager vào ECS private, không inbound 22 | **ALLOW** nếu RAM/Agent/outbound đủ |
-| L7: RAM user thiếu `ecs:StartTerminalSession` | **DENY** |
-| L8: SSH login được nhưng `sudo` thiếu quyền | **DENY** riêng cho lệnh sudo |
-| L9: Private key bị lộ, thu hồi public key và kết thúc session | Không thể đăng nhập mới bằng key cũ |
-| L10: Khóa lỗi khiến SSH không vào | Có phương án VNC/Session Manager khôi phục |
+| L1: Valid key + user, SG restricted to client IP | **ALLOW** |
+| L2: Wrong key | **DENY** |
+| L3: Source outside allowlist | **DENY** |
+| L4: Unverified host fingerprint change | Client warns and aborts |
+| L5: Console key replaced without restart | New key not necessarily active yet |
+| L6: Session Manager to private ECS, no inbound 22 | **ALLOW** if RAM/Agent/outbound suffice |
+| L7: RAM user lacks `ecs:StartTerminalSession` | **DENY** |
+| L8: SSH login works, `sudo` lacks permission | **DENY** specifically on `sudo` command |
+| L9: Compromised private key; revoke public key and terminate sessions | No new logins possible with old key |
+| L10: Bad config breaks SSH | VNC/Session Manager recovery path works |
 
-**Tiêu chí đạt:** phân biệt user key với host key; không đưa private key lên ECS; SG không mở SSH cho mọi Internet; hiểu restart khi ECS bind key; xác minh host fingerprint; production có lối quản trị private hoặc session-based; có cách thu hồi và kiểm toán.
+**Pass criteria:** clearly distinguish user keys from host keys; never upload private keys to ECS; never open SSH to the entire Internet in SGs; understand restarts during ECS key binding; verify host fingerprints; establish private or session-based management for production; and support revocation and auditing.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **Một private key có cần upload lên ECS để SSH login không?** Không. ECS chỉ cần user public key; private key ở máy client.
-2. **`known_hosts` và `authorized_keys` chứa cùng một loại khóa?** Không. `known_hosts` lưu host keys, `authorized_keys` lưu public keys của user được phép.
-3. **Gắn key pair mới bằng ECS console vào instance đang chạy có hiệu lực tức thời?** Không; cơ chế quản lý ECS yêu cầu restart/start để áp dụng.
-4. **Có `ecs:StartTerminalSession` thì RAM user tự có root trên Linux?** Không. Quyền RAM và OS user/sudo là hai lớp khác nhau.
-5. **Không cấp public IP cho ECS thì có thể quản trị không?** Có, bằng Session Manager/Workbench password-free hoặc VPN/Bastionhost.
-6. **Tại sao không bỏ `StrictHostKeyChecking`?** Vì sẽ bỏ kiểm tra danh tính máy chủ và tăng rủi ro bị MITM.
-7. **Nếu SSH được nhưng `sudo` bị từ chối, có phải lỗi SG?** Không; đó là OS authorization.
-8. **Khi key của nhân viên bị lộ, chỉ xóa private key ở laptop là đủ?** Không. Cần thu hồi public key trên hosts, xử lý phiên/secret và điều tra.
-9. **Gắn hai key pair qua ECS console để hai nhân viên cùng vào một instance có được không?** Console chỉ gắn tối đa một managed key pair; có thể quản lý nhiều public keys/user thủ công hoặc dùng giải pháp quản trị danh tính phù hợp.
-10. **Thay SSH port 22 sang 2222 có đủ bảo mật?** Không; chủ yếu giảm nhiễu dò quét, vẫn cần SG, key, host verification và OS hardening.
+1. **Does a private key need to be uploaded to ECS for SSH login?** No. ECS only needs the user public key; the private key stays on the client.
+2. **Do `known_hosts` and `authorized_keys` store the same kind of key?** No. `known_hosts` stores server host keys; `authorized_keys` stores permitted user public keys.
+3. **Does binding a new key pair to a running instance in the ECS console take effect immediately?** No; ECS management requires a restart/start to apply it.
+4. **Does having `ecs:StartTerminalSession` give a RAM user root inside Linux?** No. RAM permissions and OS users/sudo are separate layers.
+5. **Can an ECS without a public IP still be managed?** Yes, via Session Manager/Workbench password-free or VPN/Bastionhost.
+6. **Why shouldn't `StrictHostKeyChecking` be disabled?** Doing so skips server identity verification and increases MITM risk.
+7. **If SSH works but `sudo` is denied, is it an SG issue?** No; that is OS authorization.
+8. **If an employee's key is compromised, is deleting the private key from their laptop enough?** No. Revoke the public key on hosts, handle active sessions/secrets, and investigate.
+9. **Can two key pairs be bound via the ECS console so two engineers log into one instance?** The console binds at most one managed key pair; manage multiple public keys/users manually or use a centralized identity solution.
+10. **Is changing SSH port 22 to 2222 sufficient security?** No; it mostly reduces scan noise while still requiring SGs, keys, host verification, and OS hardening.
 
-## 18. Tài liệu chính thức Alibaba Cloud
+## 18. Official Alibaba Cloud Documentation
 
-Các tài liệu sau dùng để đối chiếu thao tác theo Region/console và phiên bản hiện hành; đặc biệt cần xem ngày cập nhật trước khi áp dụng production:
+The following documents serve as references for Region/console and current version specifics; check update dates before applying to production:
 
-1. [ECS — Instance logon credentials and key pairs](https://www.alibabacloud.com/help/en/ecs/user-guide/instance-logon-credential-management): tạo/import, attach/restart, quản lý nhiều key, user Linux và key pair limits.
-2. [ECS — Connect to a Linux instance with OpenSSH or Xshell](https://www.alibabacloud.com/help/en/ecs/user-guide/connect-to-a-linux-instance-by-using-an-ssh-key-pair): OpenSSH client trên Windows/macOS, key file, SG 22, host fingerprint.
-3. [ECS — Choose a connection method](https://www.alibabacloud.com/help/en/ecs/user-guide/connect-to-instance): Workbench, Session Manager, VNC, private vs public connection.
-4. [ECS — Log on using Workbench](https://www.alibabacloud.com/help/en/ecs/user-guide/connect-to-a-linux-instance-by-using-a-password-or-key): password-free, SSH key, network và yêu cầu đăng nhập.
+1. [ECS — Instance logon credentials and key pairs](https://www.alibabacloud.com/help/en/ecs/user-guide/instance-logon-credential-management): creating/importing, attaching/restarting, managing multiple keys, Linux users, and key pair limits.
+2. [ECS — Connect to a Linux instance with OpenSSH or Xshell](https://www.alibabacloud.com/help/en/ecs/user-guide/connect-to-a-linux-instance-by-using-an-ssh-key-pair): OpenSSH clients on Windows/macOS, key files, SG 22, host fingerprints.
+3. [ECS — Choose a connection method](https://www.alibabacloud.com/help/en/ecs/user-guide/connect-to-instance): Workbench, Session Manager, VNC, private vs. public connections.
+4. [ECS — Log on using Workbench](https://www.alibabacloud.com/help/en/ecs/user-guide/connect-to-a-linux-instance-by-using-a-password-or-key): password-free, SSH keys, networking, and login requirements.
 5. [ECS — Session Manager overview](https://www.alibabacloud.com/help/en/ecs/user-guide/connect-to-an-instance-by-using-session-manager-2/): WebSocket Secure, Cloud Assistant Agent, RAM policies, no inbound SSH.
-6. [ECS — Connect with Session Manager console](https://www.alibabacloud.com/help/en/ecs/user-guide/connect-to-an-instance-by-using-session-manager-1): điều kiện Agent/network/RAM và bước thao tác.
-7. [ECS — Configure network permissions for Cloud Assistant Agent](https://www.alibabacloud.com/help/en/ecs/user-guide/configure-network-permissions-for-the-cloud-assistant-agent): egress TCP 443/DNS và endpoint theo Region.
-8. [ECS API — AttachKeyPair](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-attachkeypair): key replacement, password behavior, restart, partial success và error inspection.
-9. [ECS — Troubleshoot SSH connections to Linux instances](https://www.alibabacloud.com/help/en/ecs/troubleshooting-guidelines-when-you-cannot-remotely-log-on-to-a-linux-instance-through-ssh): SG, sshd, permissions, auth logs và host key.
-10. [ECS — Incorrect SSH permissions](https://www.alibabacloud.com/help/en/ecs/failed-to-remotely-connect-to-a-linux-instance-due-to-an-ssh-access-exception): khắc phục ownership/mode sai, recovery cần backup.
-11. [ECS — Operating system security](https://www.alibabacloud.com/help/en/ecs/user-guide/operating-system-security/): secure login, key pair, Session Manager và hardening.
-12. [ECS — Bastionhost for operation auditing](https://www.alibabacloud.com/help/en/ecs/user-guide/use-the-bastion-machine-for-operation-and-maintenance-to-meet-the-requirements-of-equal-protection-2-0): tập trung user–asset, permission và audit.
+6. [ECS — Connect with Session Manager console](https://www.alibabacloud.com/help/en/ecs/user-guide/connect-to-an-instance-by-using-session-manager-1): Agent/network/RAM prerequisites and console steps.
+7. [ECS — Configure network permissions for Cloud Assistant Agent](https://www.alibabacloud.com/help/en/ecs/user-guide/configure-network-permissions-for-the-cloud-assistant-agent): outbound TCP 443/DNS and regional endpoints.
+8. [ECS API — AttachKeyPair](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-attachkeypair): key replacement, password behavior, restarts, partial success, and error inspection.
+9. [ECS — Troubleshoot SSH connections to Linux instances](https://www.alibabacloud.com/help/en/ecs/troubleshooting-guidelines-when-you-cannot-remotely-log-on-to-a-linux-instance-through-ssh): SG, sshd, permissions, auth logs, and host keys.
+10. [ECS — Incorrect SSH permissions](https://www.alibabacloud.com/help/en/ecs/failed-to-remotely-connect-to-a-linux-instance-due-to-an-ssh-access-exception): fixing bad ownership/modes, recovery requiring backups.
+11. [ECS — Operating system security](https://www.alibabacloud.com/help/en/ecs/user-guide/operating-system-security/): secure login, key pairs, Session Manager, and hardening.
+12. [ECS — Bastionhost for operation auditing](https://www.alibabacloud.com/help/en/ecs/user-guide/use-the-bastion-machine-for-operation-and-maintenance-to-meet-the-requirements-of-equal-protection-2-0): centralized user–asset control, permissions, and auditing.
 
-**Ghi nhớ:** một kết nối quản trị an toàn cần **đúng nguồn mạng, đúng server host key, đúng user credential, đúng quyền trong OS và có khả năng kiểm toán/thu hồi**. Với ECS production không cần nhận SSH từ Internet, ưu tiên Session Manager hoặc kết nối private được kiểm soát; chỉ dùng SSH key trực tiếp khi có nhu cầu rõ, có fingerprint verification và vòng đời khóa đủ chặt chẽ.
+**Key takeaway:** secure administrative connectivity requires **authorized network sources, verified server host keys, valid user credentials, least-privilege OS permissions, and audit/revocation capability**. For production ECS instances that do not need SSH from the Internet, prefer Session Manager or controlled private connections; use direct SSH keys only when clearly necessary, backed by fingerprint verification and strict key lifecycle management.

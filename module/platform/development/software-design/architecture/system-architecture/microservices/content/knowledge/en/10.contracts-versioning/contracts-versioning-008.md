@@ -1,25 +1,25 @@
-# Triển khai khi nhiều phiên bản bên gửi và bên nhận cùng tồn tại
+# Deploying When Multiple Sender and Receiver Versions Coexist
 
-> **Nguyên tắc cốt lõi:** Trong hệ thống microservices, tại thời điểm triển khai không thể giả định mọi service, mọi worker, mọi client và mọi bản sao dữ liệu sẽ cùng chuyển sang một phiên bản. Thiết kế hợp đồng (contract) phải cho phép **phiên bản cũ và mới cùng tồn tại trong khoảng chuyển tiếp**. Hãy triển khai thay đổi theo hướng tương thích trước, chuyển từng consumer và producer, quan sát thực tế, rồi mới loại bỏ phần cũ khi có bằng chứng không còn người sử dụng.
+> **Core Principle:** In a microservices system, at deployment time you cannot assume all services, workers, clients, and data copies will switch to one version together. Contract design must allow **old and new versions to coexist during the transition window**. Roll out compatible changes first, migrate consumers and producers step by step, observe reality, and remove old artifacts only with evidence that no users remain.
 
-Bài học nằm trong nhóm **Hợp đồng và phiên bản** của kiến trúc microservices. Trọng tâm là **hành vi chạy đồng thời nhiều phiên bản** khi rolling deployment, canary release, blue/green, thay đổi API, nâng schema event, chuyển dữ liệu hoặc hỗ trợ mobile client chưa cập nhật. Một API có nhãn /v2 không tự làm quá trình chuyển đổi an toàn; điều quyết định là mọi cặp phiên bản có thể gặp nhau trong thực tế được xử lý đúng.
+This lesson belongs to the **Contracts and Versioning** area of microservices architecture. It focuses on **multi-version coexistence behavior** during rolling deployments, canary releases, blue/green rollouts, API changes, event schema upgrades, data migrations, and un-upgraded mobile clients. A `/v2` label on an API does not make migration safe by itself; what matters is properly handling every version pair that can meet in production.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao trong một lần release luôn có thể xuất hiện producer cũ, producer mới, consumer cũ và consumer mới.
-2. Phân biệt **backward compatibility**, **forward compatibility**, **deployment compatibility** và **semantic compatibility**.
-3. Xây ma trận các cặp phiên bản đang tồn tại của bên gửi và bên nhận; xác định phạm vi cần hỗ trợ.
-4. Thiết kế thay đổi API REST/JSON, hợp đồng gRPC/Protobuf và event schema theo hướng thêm trước, di chuyển sau, xóa cuối.
-5. Lập quy trình triển khai **expand → migrate → contract** không cần cập nhật đồng thời tất cả service.
-6. Xử lý message tồn đọng, replay, consumer chậm, version không biết trước, rollback và dữ liệu do phiên bản mới tạo ra.
-7. Kiểm thử hợp đồng và quan sát production để biết khi nào có thể ngừng hỗ trợ phiên bản cũ.
-8. Phân biệt thay đổi field nhìn có vẻ tương thích với thay đổi ý nghĩa nghiệp vụ thực sự phá vỡ contract.
+1. Explain why a release can always involve old producers, new producers, old consumers, and new consumers simultaneously.
+2. Distinguish **backward compatibility**, **forward compatibility**, **deployment compatibility**, and **semantic compatibility**.
+3. Construct a matrix of coexisting sender and receiver version pairs and define the required support scope.
+4. Design REST/JSON API, gRPC/Protobuf contract, and event schema changes using add-first, migrate-second, remove-last.
+5. Build an **expand → migrate → contract** rollout workflow without updating all services simultaneously.
+6. Handle queued backlogs, replays, slow consumers, unknown versions, rollbacks, and data written by new versions.
+7. Run contract tests and monitor production to know when old-version support can be retired.
+8. Distinguish seemingly compatible field edits from semantic shifts that genuinely break contracts.
 
-## 2. Vì sao nhiều phiên bản cùng tồn tại là trạng thái bình thường?
+## 2. Why Is Multi-Version Coexistence the Normal State?
 
-Giả sử Ordering gọi Pricing để lấy báo giá. Pricing đang có ba replica phiên bản 1.8, sẽ được rolling update lên 1.9.
+Suppose Ordering calls Pricing for a quote. Pricing runs three replicas of version `1.8` and is rolling out to `1.9`.
 
 ~~~text
                +--------------------------+
@@ -30,88 +30,88 @@ Giả sử Ordering gọi Pricing để lấy báo giá. Pricing đang có ba re
                           API call
                              |
                        Load Balancer
-                      /       |       \
-                     v        v        v
-                 Pricing  Pricing   Pricing
-                   1.8      1.9       1.8
+                      /      |      \
+                     v       v       v
+                 Pricing  Pricing  Pricing
+                   1.8      1.9      1.8
 ~~~
 
-Trong khoảng cập nhật, Ordering có thể nhận phản hồi từ cả v1.8 và v1.9. Nếu Pricing 1.9 trả kiểu dữ liệu khác hoặc hiểu khác ngữ nghĩa của field, yêu cầu có thể lỗi ngẫu nhiên theo replica.
+During the rollout, Ordering can receive responses from both `v1.8` and `v1.9`. If Pricing `1.9` returns a different data type or alters field semantics, requests can fail intermittently depending on which replica responds.
 
-Tình huống không chỉ xảy ra trong vài phút của rollout:
+This happens far beyond a few minutes of rollout:
 
-- Một số pod có thể chưa cập nhật do tình trạng cluster.
-- Một worker cũ có thể còn xử lý message đang chạy.
-- Client mobile chỉ cập nhật khi người dùng cài phiên bản mới; một số bản có thể tồn tại nhiều tháng.
-- Hệ thống đối tác có lịch phát hành độc lập và đôi khi không thể ép nâng cấp.
-- Queue lưu message do producer đời cũ gửi; consumer đời mới xử lý sau.
-- Một topic event có retention nhiều ngày/tháng có thể được replay bằng consumer mới.
-- Một quy trình dài hạn (đơn hàng, hợp đồng, thanh toán) có thể đi qua nhiều lần deploy.
-- Rollback đưa một service về bản trước, trong khi service khác hoặc dữ liệu đã ở trạng thái mới.
+- Some pods may remain un-updated due to cluster conditions.
+- Old workers may still be draining in-flight messages.
+- Mobile clients update only when users install new releases; old versions can persist for months.
+- Partner systems follow independent release schedules and often cannot be forced to upgrade.
+- Queues hold messages emitted by older producers that newer consumers process later.
+- Event topics with days/months of retention can be replayed by new consumers.
+- Long-running workflows (orders, contracts, payments) can span multiple deployments.
+- Rollbacks revert one service while other services or stored data already reflect newer states.
 
-**Do đó, triển khai nhiều phiên bản không phải trường hợp đặc biệt; nó là điều kiện thiết kế mặc định của hệ phân tán.**
+**Therefore, multi-version deployment is not an edge case; it is the default design condition of distributed systems.**
 
-### 2.1. Producer và consumer là vai trò theo hợp đồng
+### 2.1. Producer and Consumer Are Contract Roles
 
-**Producer** là thành phần tạo dữ liệu/thông điệp hoặc phản hồi. **Consumer** là thành phần đọc và diễn giải dữ liệu đó.
+The **producer** is the party creating data/messages or responses. The **consumer** is the party reading and interpreting that data.
 
-Trong REST request, client là producer của request; server là consumer của request. Khi server trả response, vai trò đổi ngược: server là producer của response, client là consumer.
+In a REST request, the client is the request producer and the server is the request consumer. When the server returns a response, roles flip: the server produces the response and the client consumes it.
 
-Trong event-driven system, service phát event thường là producer và subscriber là consumer. Một service có thể vừa sản xuất một kiểu message vừa tiêu thụ kiểu khác.
+In event-driven systems, the emitting service is the producer and subscribers are consumers. One service can simultaneously produce one message type and consume another.
 
-Hãy nói rõ **loại thông điệp và hướng dữ liệu** trước khi phát biểu rằng một thay đổi “backward compatible”. Cùng một thay đổi có thể an toàn đối với response nhưng không an toàn đối với request.
+Always specify **message type and data direction** before declaring a change "backward compatible." The exact same change can be safe for responses yet unsafe for requests.
 
-## 3. Tương thích thực sự có nhiều chiều
+## 3. Compatibility Has Multiple Dimensions
 
-### 3.1. Backward compatibility
+### 3.1. Backward Compatibility
 
-Một **consumer mới** có thể xử lý dữ liệu được tạo theo phiên bản cũ, trong phạm vi đã thỏa thuận.
+A **new consumer** can process data created by an older version within the agreed scope.
 
-Ví dụ, consumer v2 cần đọc event v1 vẫn còn trong queue hoặc log. Nếu v2 chỉ hiểu một field mới mà v1 chưa từng gửi, v2 có thể thất bại khi replay.
+For instance, consumer v2 must read v1 events still sitting in queues or logs. If v2 expects only a new field that v1 never emitted, v2 can fail during replay.
 
-### 3.2. Forward compatibility
+### 3.2. Forward Compatibility
 
-Một **consumer cũ** vẫn có thể xử lý dữ liệu do producer mới tạo ra, trong phạm vi đã thỏa thuận.
+An **old consumer** can still process data created by a new producer within the agreed scope.
 
-Ví dụ, producer v2 thêm một field tùy chọn vào JSON response, còn client v1 bỏ qua field lạ. Nếu client v1 cấu hình fail với unknown property, thay đổi tưởng như an toàn có thể phá client.
+For instance, producer v2 adds an optional field to a JSON response, and client v1 ignores unknown properties. If client v1 is configured to fail on unknown properties, an apparently safe change breaks the client.
 
-Thuật ngữ backward/forward có cách dùng hơi khác nhau giữa công cụ và nhóm phát triển. Trong một thiết kế thực tế, nên viết **cặp phiên bản nào đọc được thông điệp nào** thay vì chỉ gắn nhãn “backward” hoặc “forward” mà không nêu hướng.
+Backward/forward terms are used slightly differently across tools and teams. In practical designs, write down **which version pair reads which message** rather than labeling something "backward" or "forward" without direction.
 
-### 3.3. Schema compatibility và semantic compatibility
+### 3.3. Schema Compatibility vs. Semantic Compatibility
 
-**Schema compatibility**: bộ phân tích có thể parse dữ liệu theo kiểu, trường, tên và cấu trúc mong đợi.
+**Schema compatibility**: parsers can read data according to expected types, fields, names, and structure.
 
-**Semantic compatibility**: dù parse được, consumer có còn hiểu **đúng ý nghĩa nghiệp vụ** không?
+**Semantic compatibility**: even when parsed, does the consumer still understand the **right business meaning**?
 
-Ví dụ:
+Example:
 
 ~~~json
-// Contract cũ
+// Old contract
 {"orderStatus":"COMPLETED"}
 ~~~
 
-Ở v1, COMPLETED nghĩa “khách đã nhận hàng”. Nếu v2 đổi thành “đã bàn giao cho hãng vận chuyển” nhưng giữ nguyên field và chuỗi COMPLETED, mọi parser đều chạy nhưng consumer có thể gửi thông báo sai, ghi doanh thu sai hoặc cho phép hoàn tiền sai.
+In v1, `COMPLETED` meant "customer received goods." If v2 changes it to "handed over to shipping carrier" while keeping the field and `"COMPLETED"` string, every parser succeeds—yet consumers may send wrong notifications, recognize revenue early, or permit improper refunds.
 
-**Thay đổi ý nghĩa có thể phá hợp đồng nguy hiểm hơn lỗi parse**, vì nó dễ trôi qua test kỹ thuật. Khi thay ý nghĩa, cần versioning hoặc trường/sự kiện mới với ngữ nghĩa được xác định rõ.
+**Meaning changes can break contracts more dangerously than parse errors**, because they slip past technical tests. When semantics change, use versioning or new fields/events with explicit definitions.
 
-### 3.4. Deployment compatibility
+### 3.4. Deployment Compatibility
 
-Một release tương thích triển khai khi các **phiên bản thực sự có thể gặp nhau trong quá trình rollout và rollback** đều hoạt động đúng theo hợp đồng đã công bố.
+A release is deployment-compatible when **all versions that can realistically meet during rollout and rollback** behave properly under published contracts.
 
-Đây là yêu cầu khác với “code mới compile thành công” hoặc “v2 gọi v2 chạy ổn”. Cần tính cả v1 gọi v2 và v2 gọi v1, nếu cả hai cặp có thể xuất hiện trong môi trường thực.
+This differs from "new code compiles" or "v2 calling v2 works." Account for both v1 calling v2 and v2 calling v1 whenever both pairs can occur in live environments.
 
-## 4. Ma trận phiên bản: mô hình kiểm tra đơn giản nhất
+## 4. Version Matrix: The Simplest Verification Model
 
-Giả sử hệ thống chuyển từ Producer P1 sang P2 và Consumer C1 sang C2. Hãy lập ma trận theo dữ liệu cụ thể:
+Suppose the system moves from Producer `P1` to `P2` and Consumer `C1` to `C2`. Build a matrix around concrete data flows:
 
-| Producer \ Consumer | C1 (cũ) | C2 (mới) |
+| Producer \ Consumer | `C1` (old) | `C2` (new) |
 | --- | --- | --- |
-| **P1 (cũ)** | Hành vi hiện tại, thường phải giữ đúng | C2 phải đọc được P1 nếu có consumer mới trước producer hoặc còn message cũ |
-| **P2 (mới)** | C1 phải hiểu được P2 nếu producer mới trước consumer hoặc còn client cũ | Hành vi mới cần kiểm thử |
+| **`P1` (old)** | Current behavior, usually must remain intact | `C2` must read `P1` if consumers deploy first or old messages exist |
+| **`P2` (new)** | `C1` must tolerate `P2` if producers deploy first or old clients remain | New behavior to verify |
 
-Tùy thứ tự rollout và đặc điểm lưu trữ, có thể **không cần** hỗ trợ mọi tổ hợp mãi mãi. Nhưng phải chứng minh cặp nào không thể gặp nhau. Ví dụ topic Kafka lưu event P1 trong bảy ngày thì C2 dù được triển khai sau cùng vẫn có thể gặp message cũ khi replay.
+Depending on rollout sequence and storage traits, you may **not need** to support every cell forever. However, you must prove which pairs cannot meet. For instance, if a Kafka topic retains `P1` events for seven days, `C2`—even if deployed last—can still encounter old messages during replays.
 
-### 4.1. Ví dụ ba service
+### 4.1. Three-Service Example
 
 ~~~text
 Ordering v1 -> Pricing v1 -> Promotion v1
@@ -121,17 +121,17 @@ Ordering v2 -> Pricing v1 -> Promotion v2
 Ordering v2 -> Pricing v2 -> Promotion v2
 ~~~
 
-Nếu tất cả tổ hợp trên có thể xảy ra trong một rolling update, test chỉ kịch bản toàn v2 là chưa đủ. Mỗi cạnh request/response cần có hợp đồng tương thích theo chiều dữ liệu. Khi một tính năng mới buộc Pricing v2 dùng Promotion v2, phải đặt điều kiện kích hoạt tính năng sao cho không đẩy request mới vào bản Promotion v1.
+If all combinations above can occur during a rolling update, testing only the all-v2 scenario is inadequate. Every request/response edge needs a compatibility contract along its data direction. When a new feature forces Pricing v2 to rely on Promotion v2, gate feature activation so new requests never hit Promotion v1.
 
-### 4.2. Phạm vi hỗ trợ không đồng nghĩa vô hạn phiên bản
+### 4.2. Support Scope Does Not Mean Infinite Versions
 
-Doanh nghiệp có thể quy định hỗ trợ rolling compatibility trong hai phiên bản liền kề, hoặc các client có hoạt động trong N tháng. Chính sách này phải dựa trên dữ liệu thực về thời gian rollout, retention, replay, quan hệ đối tác và hành trình người dùng. Không nên tuyên bố “chỉ hỗ trợ N-1” mà bỏ qua mobile client, message tồn đọng hoặc rollback cần N-2.
+An organization may mandate rolling compatibility across two adjacent versions, or for clients active within `N` months. Base that policy on actual rollout durations, retention, replays, partner terms, and user journeys. Never proclaim "we only support `N-1`" while ignoring mobile clients, queued backlogs, or rollbacks needing `N-2`.
 
-Mục tiêu là một **cửa sổ tương thích xác định và có thể đo**, không phải bảo trì mọi field từ quá khứ vĩnh viễn.
+The goal is a **bounded, measurable compatibility window**, not maintaining every historical field forever.
 
-## 5. Quy tắc thay đổi hợp đồng REST/JSON
+## 5. Rules for Changing REST/JSON Contracts
 
-### 5.1. Thêm field tùy chọn thường an toàn hơn đổi field cũ
+### 5.1. Adding Optional Fields Is Usually Safer Than Altering Old Fields
 
 Contract v1:
 
@@ -143,7 +143,7 @@ Contract v1:
 }
 ~~~
 
-Contract v2 thêm trường:
+Contract v2 adds a field:
 
 ~~~json
 {
@@ -154,44 +154,44 @@ Contract v2 thêm trường:
 }
 ~~~
 
-Điều kiện để thay đổi an toàn:
+Conditions for safety:
 
-1. Consumer v1 **cho phép field chưa biết** hoặc có phương án versioning phù hợp.
-2. Field cũ vẫn có cùng ý nghĩa, kiểu và điều kiện xuất hiện.
-3. Consumer v2 có cách xử lý response do producer v1 tạo ra khi currency chưa có.
-4. Nếu currency bắt buộc để ra quyết định, v2 **không được tự đoán** “thiếu thì chắc chắn VND” trừ khi nghiệp vụ đã quy định đúng trong mọi trường hợp.
-5. Test thực tế có cả v1/v2 theo ma trận triển khai.
+1. Consumer v1 **tolerates unknown fields** or an appropriate versioning scheme is used.
+2. Old fields keep identical meaning, type, and presence conditions.
+3. Consumer v2 handles responses from producer v1 where `currency` is absent.
+4. If `currency` is mandatory for a decision, v2 **must not guess** "missing means definitely VND" unless business rules unconditionally guarantee it.
+5. Real tests cover v1/v2 pairs per the deployment matrix.
 
-Thêm trường không phải lúc nào cũng “tương thích tự động”. Parser strict, validation, JSON schema với additionalProperties=false, hash/signature payload hay contract cache có thể khiến client cũ lỗi.
+Adding fields is not "automatically compatible." Strict parsers, validation, JSON schemas with `additionalProperties=false`, payload hashes/signatures, or contract caches can still break old clients.
 
-### 5.2. Các thay đổi dễ phá vỡ
+### 5.2. Easily Breaking Changes
 
-- Xóa hoặc đổi tên field cũ chưa được consumer chuyển.
-- Chuyển kiểu number sang string hoặc object sang array.
-- Đổi đơn vị tiền từ đồng sang xu nhưng giữ nguyên tên field.
-- Đổi timezone, cách hiểu timestamp hoặc quy tắc làm tròn.
-- Đổi trường optional thành required trong request.
-- Thêm một giá trị enum mà consumer cũ xử lý bằng switch không có nhánh unknown.
-- Thay đổi mã lỗi hoặc status code dẫn đến client hiểu sai kết quả.
-- Biến POST idempotent thành thao tác tạo bản ghi trùng khi retry.
-- Đổi thứ tự, phân trang hoặc khóa sort mà consumer đang dựa vào.
-- Đổi meaning: “PAYMENT_DONE” từ “authorized” sang “captured”.
+- Removing or renaming old fields before consumers migrate.
+- Changing `number` to `string` or `object` to `array`.
+- Changing currency units from major to minor while keeping the same field name.
+- Changing timezones, timestamp interpretation, or rounding rules.
+- Changing an optional request field into required.
+- Adding an enum value that old consumers handle via switches lacking an unknown branch.
+- Changing error or status codes so clients misinterpret outcomes.
+- Turning an idempotent `POST` into duplicate-creating behavior on retry.
+- Changing ordering, pagination, or sort keys consumers rely on.
+- Changing meaning: `PAYMENT_DONE` from "authorized" to "captured."
 
-**Tương thích cần kiểm tra ở cả schema và hành vi.**
+**Compatibility must be verified on both schema and behavior.**
 
-### 5.3. Response và request có hướng an toàn khác nhau
+### 5.3. Responses and Requests Have Opposite Safe Directions
 
-Khi **server bổ sung field vào response**, có thể triển khai producer mới trước, miễn consumer cũ chấp nhận field lạ. Consumer mới cần fallback khi gặp response server cũ.
+When **the server adds a field to a response**, you can deploy the new producer first provided old consumers ignore extra fields. New consumers need fallbacks when hitting old servers.
 
-Khi **client bổ sung field vào request**, server phải chấp nhận field đó trước khi client bắt đầu gửi, đặc biệt nếu field mới quyết định nghiệp vụ. Gửi một field mới tới server cũ vốn bỏ qua nó có thể tạo **thành công giả**: HTTP 200 nhưng quy tắc mới chưa được áp dụng.
+When **the client adds a field to a request**, the server must understand that field before clients start sending it, especially if the field drives business rules. Sending a new field to an old server that ignores it can produce **false success**: HTTP `200` returned without applying the new rule.
 
-Ví dụ client muốn checkout với requestedDeliveryWindow. Nếu server v1 bỏ qua field này, client không được mặc định người mua đã được bảo đảm đúng khung giờ. Có thể cần capability/version check, hoặc endpoint version mới với validation rõ.
+For example, a client checks out with `requestedDeliveryWindow`. If server v1 ignores it, the client must not assume the buyer's window is guaranteed. Use capability/version checks or a new endpoint version with clear validation.
 
-### 5.4. Mở rộng thay vì đổi nghĩa một field
+### 5.4. Expand Instead of Redefining a Field
 
-Muốn đổi từ field fullName sang givenName và familyName, đừng xóa fullName ngay.
+To move from `fullName` to `givenName` and `familyName`, do not drop `fullName` right away.
 
-Giai đoạn chuyển tiếp:
+Transition phase:
 
 ~~~json
 {
@@ -202,11 +202,11 @@ Giai đoạn chuyển tiếp:
 }
 ~~~
 
-Giữ fullName cho consumer cũ, bổ sung trường mới có ngữ nghĩa rõ, cập nhật consumer theo lộ trình. Tuy nhiên việc tách tên trong nhiều ngôn ngữ không luôn chính xác; dữ liệu givenName/familyName phải được thu thập hoặc chuyển đổi theo chính sách có thể kiểm chứng, không tự áp quy tắc cắt chuỗi đơn giản cho mọi tên.
+Keep `fullName` for old consumers, add the new fields with clear semantics, and migrate consumers on schedule. Note that splitting names across cultures is not always exact; `givenName`/`familyName` must be collected or converted under verifiable policies rather than applying naive string splitting to every name.
 
-## 6. Một ví dụ Java/Spring Boot về DTO tương thích
+## 6. Java/Spring Boot Example of a Compatible DTO
 
-Consumer v2 có thể cần đọc cả response đời cũ chưa có currency. Tùy chính sách, có thể làm trường mới optional trong tầng tích hợp và chỉ chuyển sang domain khi đủ thông tin.
+Consumer v2 may need to read older responses lacking `currency`. Depending on policy, make the field optional at the integration boundary and validate before entering the domain.
 
 ~~~java
 package example.ordering.infrastructure.pricing;
@@ -214,7 +214,7 @@ package example.ordering.infrastructure.pricing;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.math.BigDecimal;
 
-// DTO ở biên tích hợp, không phải entity của miền Ordering.
+// DTO at the integration boundary, not an Ordering domain entity.
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record PriceResponseDto(
         String quoteId,
@@ -223,7 +223,7 @@ public record PriceResponseDto(
 ) {}
 ~~~
 
-Annotation giúp client bỏ qua field mới chưa biết, nhưng không có nghĩa mọi thay đổi tương lai đều an toàn. Bên trong application, cần kiểm tra:
+This annotation lets clients ignore new unknown fields, yet does not make every future change safe. Inside the application layer, validate explicitly:
 
 ~~~java
 package example.ordering.application;
@@ -236,8 +236,8 @@ public class PriceResponseMapper {
             throw new IllegalArgumentException("Invalid pricing response");
         }
 
-        // Currency bắt buộc trong quyết định đặt hàng:
-        // không đoán một giá trị không được contract bảo đảm.
+        // Currency is required for ordering decisions:
+        // never guess a value not guaranteed by the contract.
         if (dto.currency() == null || dto.currency().isBlank()) {
             throw new UnsupportedOperationException(
                     "Pricing contract lacks required currency");
@@ -254,56 +254,56 @@ record ValidatedQuote(
         String currency) {}
 ~~~
 
-Đoạn code minh họa cách **không âm thầm đoán dữ liệu quan trọng**, không phải chương trình Spring Boot hoàn chỉnh. Nếu producer v1 không cung cấp currency, một đường thích nghi an toàn khác có thể dùng hợp đồng v1 với tiền tệ được xác định bằng context và kiểm chứng; hoặc chỉ kích hoạt tính năng currency mới khi upstream bảo đảm cung cấp.
+This snippet demonstrates **not silently guessing critical data**, rather than a complete Spring Boot app. When producer v1 omits `currency`, another safe adaptation uses contract v1 with verified context-determined currency, or activates the new currency feature only once upstream guarantees providing it.
 
-### 6.1. Strict input, tolerant reader có kiểm soát
+### 6.1. Strict Inputs, Controlled Tolerant Readers
 
-“Bỏ qua unknown fields” có thể phù hợp cho response hoặc event khi field mới thực sự tùy chọn. Nhưng với một **command mang ý nghĩa thay đổi trạng thái**, bỏ qua field mới đôi khi gây lỗi logic nghiêm trọng.
+"Ignore unknown fields" suits responses or events when new fields are genuinely optional. However, for a **state-mutating command**, ignoring a new field can cause severe logic bugs.
 
-Ví dụ CreatePaymentRequest v2 có requires3DS=true. Server v1 bỏ qua requires3DS và xử lý thanh toán như v1 sẽ nguy hiểm. Cần version/capability gate hoặc reject command không hỗ trợ.
+For instance, `CreatePaymentRequest` v2 sends `requires3DS=true`. Server v1 ignoring `requires3DS` and processing like v1 is dangerous. Use version/capability gates or reject unsupported commands.
 
-Một chiến lược hợp lý: **đọc dữ liệu có khả năng mở rộng, nhưng xác thực chặt bất biến và yêu cầu nghiệp vụ**.
+A sound strategy: **read data extensibly, yet strictly enforce invariants and business requirements**.
 
-## 7. Expand – Migrate – Contract: quy trình thay đổi an toàn
+## 7. Expand – Migrate – Contract: Safe Change Workflow
 
-Đây là khuôn mẫu chuyển tiếp khi không thể cập nhật đồng thời mọi service và schema. Nó áp dụng cho API, event, database schema và cách tiêu thụ dữ liệu.
+This is the transition pattern when all services and schemas cannot update simultaneously. It applies to APIs, events, database schemas, and data consumption.
 
-### Giai đoạn A — Expand
+### Phase A — Expand
 
-Bổ sung thứ mới **mà chưa xóa thứ cũ**:
+Add the new form **without removing the old form**:
 
-- Thêm field mới có tính tùy chọn hoặc có default hợp lệ theo nghiệp vụ.
-- Cho server hiểu cả request cũ và mới nếu cần.
-- Cho consumer mới đọc được dữ liệu cũ.
-- Bổ sung cổng API / event schema mới mà vẫn phục vụ các client cũ.
-- Thêm cột database mới kiểu nullable hoặc cấu trúc mới không phá truy vấn cũ.
-- Viết contract tests cho phạm vi phiên bản có thể gặp nhau.
+- Add new fields as optional or with business-valid defaults.
+- Let servers accept both old and new requests if needed.
+- Let new consumers read old data.
+- Add new API endpoints / event schemas while still serving old clients.
+- Add nullable DB columns or new structures that do not break old queries.
+- Write contract tests covering coexisting version pairs.
 
-### Giai đoạn B — Migrate
+### Phase B — Migrate
 
-Chuyển từng consumer/producer sang hợp đồng mới:
+Move consumers/producers incrementally to the new contract:
 
-- Deploy reader đủ khả năng đọc hai dạng trước khi phát message dạng mới.
-- Chuyển luồng đọc/ghi với feature flag, canary và quan sát.
-- Backfill dữ liệu có kiểm soát nếu cần.
-- Đổi consumer sang field mới, nhưng vẫn duy trì fallback theo chính sách.
-- Xác minh lưu lượng thật đã đi qua đường mới và không còn lỗi.
+- Deploy readers capable of both formats before emitting the new format.
+- Shift read/write paths using feature flags, canaries, and monitoring.
+- Run controlled data backfills if needed.
+- Switch consumers to the new field while retaining policy-defined fallbacks.
+- Verify live traffic flows through the new path cleanly without errors.
 
-### Giai đoạn C — Contract
+### Phase C — Contract
 
-Chỉ sau khi đủ bằng chứng:
+Only with sufficient evidence:
 
-- Không còn client/consumer cần field cũ trong cửa sổ hỗ trợ.
-- Không còn message cũ có thể xuất hiện từ queue, retry hoặc replay.
-- Rollback không còn cần chương trình cũ đọc schema đã loại bỏ.
-- Đã có lịch deprecation và thông báo cho các bên tích hợp.
-- Xóa field, endpoint, event alias, cột database hoặc adapter chuyển đổi cũ.
+- No clients/consumers still require the old field within the support window.
+- No old messages can surface from queues, retries, or replays.
+- Rollbacks no longer require old code to read removed structures.
+- Deprecation schedules and notices have been communicated to integrators.
+- Delete old fields, endpoints, event aliases, DB columns, or translation adapters.
 
-**Không xóa trong cùng release vừa bắt đầu phát field mới.** Xóa sớm là nguyên nhân phổ biến khiến rolling deployment thất bại.
+**Never remove in the same release that starts emitting the new field.** Premature deletion is a leading cause of rolling deployment failures.
 
-## 8. Ví dụ từ đầu đến cuối: đổi tổng tiền đặt hàng
+## 8. End-to-End Example: Changing Order Total Amounts
 
-Một API Order v1 trả:
+Order API v1 returns:
 
 ~~~json
 {
@@ -312,11 +312,11 @@ Một API Order v1 trả:
 }
 ~~~
 
-Ở hệ thống cũ, total luôn được hiểu là tiền đồng. Product mới hỗ trợ nhiều currency và cần totalMinorUnits cùng currency.
+In the legacy system, `total` always meant VND. The expanded product supports multiple currencies and needs `totalMinorUnits` plus `currency`.
 
-### 8.1. Cách thay đổi dễ gây lỗi
+### 8.1. Error-Prone Change
 
-Producer v2 chỉ trả:
+Producer v2 immediately returns only:
 
 ~~~json
 {
@@ -326,47 +326,47 @@ Producer v2 chỉ trả:
 }
 ~~~
 
-Consumer v1 vẫn đọc total và có thể lỗi hoặc mặc định 0. Nếu một số replica Ordering còn v1, người dùng thấy lỗi ngẫu nhiên trong rolling deploy. Nếu trả cả hai field mà ngầm đổi nghĩa total sang “đơn vị nhỏ nhất” ở nhiều currency, consumer cũ vẫn có thể tính sai.
+Consumer v1 still reads `total` and crashes or defaults to `0`. While some Ordering replicas remain on v1, users hit intermittent errors during rolling deploys. Even returning both fields while silently redefining `total` to multi-currency minor units causes old consumers to miscalculate.
 
-### 8.2. Expand an toàn
+### 8.2. Safe Expansion
 
-- Giữ total với định nghĩa cũ **chỉ cho trường hợp mà định nghĩa vẫn đúng**.
-- Bổ sung totalMinorUnits và currency, định nghĩa chính xác đơn vị và rounding.
-- Với đơn đa tiền tệ không thể biểu diễn bằng contract v1, dùng contract hoặc capability mới và **không** giả vờ total v1 vẫn có cùng nghĩa.
-- Cung cấp response kiểu cũ cho consumer v1 trong phạm vi hỗ trợ, và response mới cho consumer v2.
-- Tạo contract tests với v1/v2, dữ liệu VND và dữ liệu currency khác.
+- Retain `total` with its old definition **only for cases where that definition remains accurate**.
+- Add `totalMinorUnits` and `currency`, specifying exact units and rounding.
+- For multi-currency orders unrepresentable under v1, use a new contract or capability and **never** pretend v1 `total` retains the same meaning.
+- Serve old-style responses to v1 consumers within support bounds, and new responses to v2 consumers.
+- Write contract tests covering v1/v2, VND payloads, and non-VND payloads.
 
-Nếu sản phẩm cần chuyển sang đa tiền tệ mà hợp đồng v1 chỉ có thể đại diện VND, một phương án là duy trì endpoint /v1 dành cho VND và cung cấp /v2 cho nhiều currency; không ép v1 hiểu một ngữ nghĩa mà nó chưa từng biết.
+If the product moves to multi-currency while contract v1 can only represent VND, one option is keeping `/v1` scoped to VND and launching `/v2` for multi-currency—never forcing v1 to carry semantics it was never built for.
 
-### 8.3. Migrate và contract
+### 8.3. Migrate and Contract
 
-- Chuyển client được phép sang v2 qua rollout/capability.
-- Quan sát tỷ lệ sử dụng endpoint và các lỗi serialization/validation.
-- Thông báo và đặt ngày ngừng hỗ trợ v1, lưu ý client mobile/đối tác không do mình kiểm soát.
-- Sau khi mọi điều kiện hạ tầng, nghiệp vụ, retention và rollback đều đạt, mới ngừng trả total cũ.
+- Transition eligible clients to v2 via rollouts/capabilities.
+- Monitor endpoint usage and serialization/validation errors.
+- Announce and set a v1 end-of-support date, accounting for uncontrollable mobile/partner clients.
+- Stop returning legacy `total` only once infrastructure, business, retention, and rollback criteria are all satisfied.
 
-## 9. Thay đổi database schema khi bản cũ và mới cùng chạy
+## 9. Changing Database Schemas While Old and New App Versions Run Together
 
-Rolling deployment còn tạo vấn đề giữa **hai phiên bản ứng dụng và cùng một database**. Ví dụ đổi users.display_name thành users.preferred_name.
+Rolling deployments also create friction between **two application versions sharing one database**. For example, renaming `users.display_name` to `users.preferred_name`.
 
-Cách làm nguy hiểm:
+Dangerous approach:
 
 ~~~sql
 ALTER TABLE users RENAME COLUMN display_name TO preferred_name;
 ~~~
 
-Nếu v1 đang chạy và vẫn SELECT display_name, ứng dụng v1 bị lỗi ngay. Một migration schema chạy trước rollout không đồng nghĩa tất cả code đã chuyển.
+If v1 is still running and querying `SELECT display_name`, v1 immediately fails. Running a schema migration before rollout does not mean all running code has switched.
 
-### 9.1. Quy trình expand
+### 9.1. Expand Process
 
 ~~~sql
--- Minh họa PostgreSQL; điều kiện DDL thực tế phải phù hợp môi trường.
+-- PostgreSQL illustration; real DDL constraints must suit the environment.
 ALTER TABLE users ADD COLUMN preferred_name TEXT;
 ~~~
 
-Sau khi thêm cột, v1 vẫn đọc display_name. v2 có thể được viết để đọc preferred_name nếu có, nếu chưa có thì dùng display_name theo logic đã quy định. Việc chọn trường chuẩn và cách cập nhật phải được thiết kế dựa trên **một chủ sở hữu dữ liệu**.
+After adding the column, v1 keeps reading `display_name`. v2 can be written to read `preferred_name` if populated, falling back to `display_name` per defined logic. Choosing the canonical column and update rules must follow **one data owner**.
 
-### 9.2. Backfill dữ liệu
+### 9.2. Data Backfill
 
 ~~~sql
 UPDATE users
@@ -374,58 +374,58 @@ SET preferred_name = display_name
 WHERE preferred_name IS NULL;
 ~~~
 
-Đây là ví dụ cú pháp, không phải lệnh vận hành cho bảng lớn. Với production cần chia batch, tránh lock kéo dài, giám sát tốc độ và xác minh dữ liệu. Nếu tên hiển thị có quy tắc mới, backfill không đơn giản là copy cột.
+This illustrates syntax, not an operational command for large tables. In production, batch updates to avoid long locks, throttle rates, and verify rows. If display names follow new rules, backfill is not a simple column copy.
 
-### 9.3. Chuyển quyền ghi và đọc
+### 9.3. Transitioning Writes and Reads
 
-Trong giai đoạn chuyển tiếp có thể cần:
-- Một chủ sở hữu logic chuyển đổi giữa tên cũ và mới.
-- Viết dữ liệu theo contract đã thống nhất, bảo đảm phiên bản cũ vẫn đọc được.
-- Tránh hai ứng dụng cùng ghi hai cột theo logic mâu thuẫn.
-- Chuyển reader sang preferred_name khi dữ liệu đủ đầy.
-- Kiểm tra cách rollback code cũ xử lý bản ghi do code mới tạo.
+During transition you may need:
+- One owner for translation logic between old and new names.
+- Writing per the agreed contract so old versions still read properly.
+- Avoiding two app versions writing conflicting values to both columns.
+- Switching readers to `preferred_name` once backfill is complete.
+- Testing how rolling back old code handles rows created by new code.
 
-**Dual write tạm thời có rủi ro**, nhất là khi hai trường có thể lệch nhau. Nếu cần, phải ghi trong cùng transaction cục bộ nơi thích hợp, có nguồn chuẩn, cơ chế kiểm tra và kế hoạch chấm dứt.
+**Temporary dual writes carry risk**, especially if columns drift. When required, execute them within the same local transaction where appropriate, with a canonical source, verification checks, and a clear end date.
 
-### 9.4. Contract schema
+### 9.4. Contract Schema
 
-Chỉ drop display_name khi không còn bản chương trình có thể dùng cột đó, kể cả trong rollback và tác vụ nền. Dùng bằng chứng inventory phiên bản, telemetry và kết quả backfill, không dựa trên việc “đã deploy v2” một lần.
+Drop `display_name` only when no running code—including rollback targets and background jobs—can touch that column. Rely on version inventory, telemetry, and backfill confirmation, not on having "deployed v2 once."
 
-## 10. REST API versioning: /v1, /v2 và khả năng cùng tồn tại
+## 10. REST API Versioning: `/v1`, `/v2`, and Coexistence
 
-Phiên bản endpoint là công cụ hữu ích khi thay đổi **không thể giữ tương thích trong cùng một hợp đồng**.
+Endpoint versioning helps when changes **cannot stay compatible within a single contract**.
 
 ~~~text
 GET /api/v1/orders/O-42
 GET /api/v2/orders/O-42
 ~~~
 
-Hai endpoint có thể cùng tồn tại và cùng đọc một nguồn dữ liệu nghiệp vụ. Nhưng:
+Both endpoints can coexist and read from the same business data source. However:
 
-- Hợp đồng của v1 vẫn phải giữ ngữ nghĩa đã cam kết.
-- v2 có thể cung cấp mô hình mới và luật mới nếu nghiệp vụ cho phép.
-- Versioning không loại bỏ nhu cầu migration database và quyền sở hữu.
-- Cần chính sách deprecation, analytics theo version, tài liệu lỗi và kiểm thử.
-- Không nên tạo v3 cho mọi lần thêm field tùy chọn, nếu hợp đồng hiện tại có thể tiến hóa tương thích.
+- v1's contract must preserve its committed semantics.
+- v2 can introduce new models and new rules where business permits.
+- Versioning does not remove the need for DB migrations and clear ownership.
+- Maintain deprecation policies, per-version analytics, error docs, and tests.
+- Avoid creating v3 for every optional field addition if the current contract can evolve compatibly.
 
-Có thể version qua URL, header, media type hoặc cơ chế khác. Quan trọng là **rõ ràng, nhất quán trong hệ sinh thái và kiểm tra được đường phục vụ phiên bản cũ**.
+You can version via URL, headers, media types, or other mechanisms. What matters is **clarity, ecosystem consistency, and verifying the legacy serving path**.
 
-### 10.1. Chọn khi nào phải tạo version mới
+### 10.1. Choosing When a New Version Is Required
 
-Tạo version mới khi không thể diễn đạt thay đổi bằng field mới/tùy chọn mà vẫn giữ ý nghĩa cũ, chẳng hạn:
+Create a new version when a change cannot be expressed with optional/new fields while preserving old meaning, such as:
 
-- Thay đổi bản chất tài nguyên hoặc hành vi lệnh.
-- Đổi đơn vị và rule xử lý không thể tương thích.
-- Đổi lỗi/điều kiện thành công làm consumer cũ hành động sai.
-- Thay đổi cấu trúc bắt buộc khiến client cũ không parse được.
+- Altering resource nature or command behavior.
+- Changing units and processing rules incompatibly.
+- Changing errors/success conditions so old consumers act wrongly.
+- Changing required structures so old clients fail parsing.
 
-Nếu chỉ thêm metadata tùy chọn và client cũ chấp nhận unknown fields, có thể giữ version hiện hữu theo chính sách tiến hóa đã thống nhất.
+When merely adding optional metadata and old clients tolerate unknown fields, keep the existing version under agreed evolution rules.
 
-## 11. Hợp đồng sự kiện khi producer và consumer cùng tồn tại nhiều bản
+## 11. Event Contracts When Multiple Producers and Consumers Coexist
 
-Với event streaming, version cũ tồn tại không chỉ vì service chưa deploy, mà còn bởi **message lưu lại trong broker**.
+In event streaming, old versions persist not only due to staggered deploys, but also because **messages remain stored in the broker**.
 
-Ví dụ event v1:
+Example event v1:
 
 ~~~json
 {
@@ -451,11 +451,11 @@ Event v2:
 }
 ~~~
 
-Nếu amount ở cả hai bản đều có **cùng đơn vị và ý nghĩa**, event v2 thêm field có thể tương thích với v1 tùy schema và consumer. Nếu v2 đổi amount từ VND sang minor units của nhiều currency, cần contract mới hoặc chiến lược thích nghi chặt, không chỉ tăng schemaVersion và bỏ qua ý nghĩa.
+If `amount` keeps **the exact same unit and meaning** in both versions, v2 adding fields can remain compatible with v1 depending on schemas and consumers. If v2 switches `amount` from VND to multi-currency minor units, you need a new contract or strict adaptation strategy—never just bump `schemaVersion` and ignore the meaning shift.
 
-### 11.1. Consumer mới phải chịu được event cũ
+### 11.1. New Consumers Must Tolerate Old Events
 
-Nếu consumer v2 chỉ biết schemaVersion=2 và một batch v1 đang nằm trong queue, v2 có thể thất bại ngay khi deploy. Vì vậy thường triển khai consumer nhận cả v1 và v2 **trước** khi producer bắt đầu phát dạng mới.
+If consumer v2 only recognizes `schemaVersion=2` while a batch of v1 sits in the queue, v2 fails on deploy. Therefore, deploy consumers handling both v1 and v2 **before** producers start emitting the new shape.
 
 ~~~text
 Time T0: producer v1 -> broker -> consumer v1
@@ -465,11 +465,11 @@ Time T3: old data expired / migrated / replay policy satisfied
 Time T4: optionally remove v1 parsing
 ~~~
 
-Đây là một trình tự phổ biến, không phải bắt buộc trong mọi topology. Phải kiểm tra đường phiên bản cũ của consumer trong T2 và producer cũ của các replica chưa cập nhật.
+This is a common sequence, not mandatory for every topology. Test old-consumer paths at T2 and un-updated producer replicas emitting v1.
 
-### 11.2. Envelope và nội dung sự kiện
+### 11.2. Event Envelopes and Content
 
-Một event thường có phần metadata:
+An event typically includes metadata:
 
 ~~~json
 {
@@ -487,34 +487,34 @@ Một event thường có phần metadata:
 }
 ~~~
 
-Envelope giúp định tuyến, tracing và lựa chọn parser; nó không tự bảo đảm tương thích. Consumer vẫn cần hiểu rõ semantics, mapping phiên bản, thứ tự, idempotency và lỗi.
+Envelopes aid routing, tracing, and parser selection; they do not automatically ensure compatibility. Consumers still need clear semantics, version mappings, ordering, idempotency, and error handling.
 
-### 11.3. Đừng đổi ý nghĩa event cũ
+### 11.3. Never Change the Meaning of an Old Event
 
-Nếu OrderConfirmed v1 nghĩa “đã đặt thành công và có hàng giữ”, còn v2 nghĩa “chỉ tiếp nhận yêu cầu”, đừng giữ tên event mà thay ý nghĩa ngầm. Có thể dùng OrderAccepted hoặc OrderPlaced cho trạng thái PENDING và chỉ phát OrderConfirmed khi điều kiện cũ thực sự thỏa.
+If `OrderConfirmed` v1 meant "order placed with stock reserved," and v2 means "request received only," do not keep the event name while silently shifting meaning. Use `OrderAccepted` or `OrderPlaced` for `PENDING` states and emit `OrderConfirmed` only when the original conditions hold.
 
-**Business event là một lời khẳng định về sự kiện đã xảy ra**, không phải một DTO có thể đổi nghĩa tùy ý.
+**A business event is an assertion of a fact that occurred**, not a DTO whose meaning can shift arbitrarily.
 
-### 11.4. Schema Registry và compatibility mode
+### 11.4. Schema Registries and Compatibility Modes
 
-Các nền tảng có thể cung cấp schema registry và kiểm tra compatibility. Một số chế độ thường gặp là backward, forward và full, có hoặc không có quy tắc xuyên nhiều phiên bản (transitive). Tên và mức bảo đảm phụ thuộc công cụ, serializer, định dạng schema và cấu hình.
+Platforms may offer schema registries and compatibility checks. Common modes are backward, forward, and full, with or without cross-version (transitive) checks. Exact names and guarantees depend on tooling, serializers, schema formats, and configuration.
 
-Không nên hiểu “schema registry báo compatible” là hệ thống an toàn hoàn toàn: công cụ thường chỉ kiểm tra cấu trúc/schema theo quy tắc đã cấu hình, chứ không hiểu thay đổi giá trị enum, điều kiện business, rounding hay logic thanh toán. Cần contract tests và thử nghiệm message thật ở nhiều phiên bản.
+Never interpret "schema registry says compatible" as total safety: tools typically check structure per configured rules, oblivious to shifted enum values, business conditions, rounding, or payment logic. Run contract tests and test real payloads across versions.
 
-### 11.5. Replay và retention thay đổi thời hạn hỗ trợ
+### 11.5. Replay and Retention Extend Support Windows
 
-Một consumer mới có thể replay event từ sáu tháng trước. Nếu chỉ lưu code parse v2 nhưng log còn v1, replay có thể lỗi. Cần một trong các chiến lược có kiểm soát:
+A new consumer may replay events from six months ago. If only v2 parsing code remains while logs hold v1, replays fail. Use one of these controlled strategies:
 
-- Duy trì parser/adapter đọc v1 theo cửa sổ replay.
-- Chuẩn hóa dữ liệu qua migration/reprocessing có kiểm chứng.
-- Version topic/event type khi thay đổi phá vỡ.
-- Thiết kế snapshot/bootstrap và quy tắc retention phù hợp.
+- Maintain v1 parsers/adapters across the replay window.
+- Normalize records via verified migration/reprocessing.
+- Version topics/event types on breaking changes.
+- Design snapshots/bootstrapping and matching retention rules.
 
-Không xóa hỗ trợ schema cũ chỉ vì dashboard hiện tại ghi “100% producer đã lên v2”.
+Never delete old schema support merely because live dashboards say "100% of producers are on v2."
 
-## 12. Protobuf/gRPC: thêm field mà không phá wire contract
+## 12. Protobuf/gRPC: Adding Fields Without Breaking the Wire Contract
 
-Với gRPC/Protocol Buffers, số field (tag) và wire type là phần quan trọng của hợp đồng. Ví dụ:
+In gRPC/Protocol Buffers, field numbers (tags) and wire types are core parts of the contract. Example:
 
 ~~~proto
 syntax = "proto3";
@@ -527,7 +527,7 @@ message PriceQuote {
 }
 ~~~
 
-Muốn thêm currency:
+Adding `currency`:
 
 ~~~proto
 syntax = "proto3";
@@ -541,17 +541,17 @@ message PriceQuote {
 }
 ~~~
 
-Bổ sung tag 3 thường cho phép consumer cũ bỏ qua unknown field theo cơ chế Protobuf, và consumer mới đọc message cũ với giá trị mặc định của currency. Nhưng **giá trị mặc định string rỗng không phải currency hợp lệ**. Consumer mới cần hiểu lúc nào dữ liệu cũ có thể thiếu và xử lý đúng nghiệp vụ.
+Adding tag `3` normally lets old consumers skip the unknown field under Protobuf mechanics, while new consumers read old messages with a default `currency`. However, **an empty-string default is not a valid currency**. New consumers must recognize when old messages lack it and handle business logic accurately.
 
-### 12.1. Những điều không nên làm
+### 12.1. What Not to Do
 
-- Không đổi tag 2 từ total_minor_units thành một field có ý nghĩa khác.
-- Không dùng lại tag cũ sau khi xóa field.
-- Không giả định mọi thay đổi type đều an toàn trên wire dù compiler có thể chấp nhận.
-- Không thay đổi ý nghĩa enum mà chỉ giữ nguyên số/nhãn.
-- Không coi giá trị mặc định của proto3 là dấu hiệu dữ liệu đã thực sự được gửi nếu contract cần phân biệt presence.
+- Never repurpose tag `2` from `total_minor_units` to a field with a different meaning.
+- Never reuse old tags after removing a field.
+- Never assume every type change is wire-safe just because the compiler accepts it.
+- Never change enum meanings while preserving numbers/labels.
+- Never treat proto3 defaults as proof data was actually sent when presence matters.
 
-Ví dụ bảo lưu tag đã xóa:
+Example reserving removed tags:
 
 ~~~proto
 syntax = "proto3";
@@ -564,181 +564,181 @@ message PriceQuote {
 }
 ~~~
 
-Việc reserved ngăn tái sử dụng identifier bị xóa trong schema mới. Nếu cần phân biệt field có mặt hay không, có thể dùng optional hoặc wrapper/oneof phù hợp với phiên bản Protobuf và semantics. Contract phải chỉ rõ đường chuyển đổi từ dữ liệu cũ.
+`reserved` blocks reusing deleted identifiers in newer schemas. When needing to distinguish presence, use `optional` or wrapper/`oneof` types matching Protobuf version and semantics. Contracts must document conversion paths from old data.
 
-### 12.2. Streaming và rolling update
+### 12.2. Streaming and Rolling Updates
 
-Trong các kết nối gRPC streaming kéo dài, client có thể giữ kết nối tới instance v1 trong khi deployment bắt đầu đưa instance v2 vào phục vụ request mới. Cần chính sách drain, deadline, reconnect, protocol negotiation và xử lý resume/cursor nếu stream có trạng thái. Không tự giả định stream đang mở sẽ chuyển tức thì sang v2.
+In long-lived gRPC streaming connections, clients may stay connected to v1 instances while deployments spin up v2 instances for new requests. Define drain policies, deadlines, reconnects, protocol negotiation, and resume/cursor handling if streams hold state. Never assume open streams flip instantaneously to v2.
 
-## 13. Triển khai thứ tự nào cho an toàn?
+## 13. Which Deployment Order Is Safe?
 
-Không có một thứ tự đúng cho mọi thay đổi, nhưng có quy tắc:
+No single order fits every change, yet there is a guiding rule:
 
-**Đưa khả năng đọc/hiểu mới vào bên nhận trước khi phía gửi bắt đầu phát dữ liệu mà bản nhận cũ không hiểu.** Đồng thời phải bảo đảm khi consumer mới xuất hiện trước, nó vẫn xử lý được dữ liệu cũ.
+**Deploy the new reading/understanding capability to receivers before senders start emitting data old receivers cannot understand.** Simultaneously ensure that when new consumers deploy first, they still handle old data cleanly.
 
-### 13.1. Khi thêm field response tùy chọn
+### 13.1. Adding an Optional Response Field
 
-Một đường triển khai khả thi:
+Viable rollout path:
 
-1. Đảm bảo mọi client cũ chấp nhận field lạ hoặc server có thể trả schema cũ theo contract.
-2. Deploy server mới vẫn trả field cũ và thêm field mới.
-3. Deploy client mới có fallback khi chưa nhận field mới.
-4. Kích hoạt tính năng mới sau khi biết server tương thích đã sẵn sàng.
-5. Quan sát client và loại bỏ field cũ theo lịch đã thỏa thuận.
+1. Ensure old clients accept unknown fields or the server can serve the old schema per contract.
+2. Deploy the new server returning both old and new fields.
+3. Deploy new clients with fallbacks when the new field is missing.
+4. Enable the new feature once compatible servers are confirmed ready.
+5. Monitor clients and remove the old field on the agreed schedule.
 
-### 13.2. Khi thêm field request bắt buộc cho tính năng mới
+### 13.2. Adding a Required Request Field for a New Feature
 
-Một đường triển khai khả thi:
+Viable rollout path:
 
-1. Server mới hiểu field mới, nhưng client cũ vẫn gửi request cũ được.
-2. Deploy server có khả năng xử lý field mới trên mọi instance liên quan.
-3. Chỉ sau đó client mới bật gửi field và sử dụng semantics mới.
-4. Với các server cũ ngoài kiểm soát, dùng capability negotiation hoặc version endpoint rõ.
-5. Không cho một server cũ âm thầm bỏ qua yêu cầu bắt buộc của client mới.
+1. New server understands the new field while still accepting old requests from old clients.
+2. Deploy servers supporting the new field across all relevant instances.
+3. Only then enable clients to send the field and use the new semantics.
+4. For uncontrollable old servers, use capability negotiation or explicit versioned endpoints.
+5. Never let an old server silently ignore a client's mandatory requirement.
 
-### 13.3. Khi đổi event schema
+### 13.3. Changing an Event Schema
 
-Một đường triển khai khả thi:
+Viable rollout path:
 
-1. Deploy consumer mới đọc được event cũ và mới.
-2. Đảm bảo producer cũ vẫn có thể phát v1 trong rolling window.
-3. Deploy producer mới phát phiên bản mới theo contract.
-4. Quan sát lag, parse errors, DLQ và business outcome.
-5. Đợi đủ thời gian retention/replay và trạng thái rollout trước khi xóa parser v1.
+1. Deploy new consumers capable of reading both old and new events.
+2. Ensure old producers can keep emitting v1 during the rolling window.
+3. Deploy new producers emitting the new version per contract.
+4. Monitor lag, parse errors, DLQs, and business outcomes.
+5. Wait for retention/replay windows and rollout status before removing the v1 parser.
 
-### 13.4. Khi đổi database schema
+### 13.4. Changing a Database Schema
 
-Một đường triển khai khả thi:
+Viable rollout path:
 
-1. Expand schema không làm v1 lỗi.
-2. Deploy code đọc/ghi theo chính sách chuyển tiếp.
-3. Backfill/kiểm chứng dữ liệu khi cần.
-4. Đổi đường đọc/ghi mới có kiểm soát.
-5. Xóa schema cũ ở một release sau, khi rollback và các background job cũ không còn cần.
+1. Expand schema without breaking v1.
+2. Deploy code reading/writing under transition policy.
+3. Backfill/verify data as needed.
+4. Switch reads/writes cleanly under control.
+5. Drop old schema artifacts in a later release once rollbacks and legacy background jobs no longer need them.
 
-## 14. Rolling, canary, blue/green: phiên bản vẫn có thể gặp nhau
+## 14. Rolling, Canary, Blue/Green: Versions Can Still Meet
 
-### 14.1. Rolling update
+### 14.1. Rolling Updates
 
-Các instance được thay lần lượt. Trong một khoảng thời gian, load balancer có thể gửi request tới server cũ hoặc mới. Contract phải an toàn cho phiên bản upstream/downstream tương ứng; health check thành công chưa chứng minh semantic compatibility.
+Instances swap one by one. For a window, load balancers route requests to either old or new servers. Contracts must be safe across respective upstream/downstream pairs; passing health checks does not prove semantic compatibility.
 
-### 14.2. Canary release
+### 14.2. Canary Releases
 
-Một tỷ lệ nhỏ traffic đi vào bản mới để đo lỗi và kết quả. Canary chỉ an toàn khi:
+A small slice of traffic hits the new build to measure errors and results. Canaries are safe only when:
 
-- Request mới không ghi dữ liệu khiến bản cũ không thể đọc.
-- Event mới không phá consumer cũ đang chạy.
-- Rollback không làm dữ liệu do bản mới sinh trở nên vô nghĩa với bản cũ.
-- Metrics phân biệt canary và baseline, kể cả business errors.
+- New requests do not write data unreadable by the old build.
+- New events do not crash running old consumers.
+- Rollbacks do not leave new-build data meaningless to the old build.
+- Metrics separate canary from baseline, including business errors.
 
-Canary giúp giảm phạm vi ảnh hưởng, **không chữa được contract phá vỡ**. Dữ liệu v2 đã ghi có thể ảnh hưởng user hoặc consumer không đi qua canary nếu chúng dùng chung database/topic.
+Canaries limit blast radius; **they do not cure broken contracts**. Data written by v2 can affect users or consumers outside the canary if they share databases or topics.
 
-### 14.3. Blue/green deployment
+### 14.3. Blue/Green Deployments
 
-Có hai môi trường đang sẵn sàng. Chuyển traffic từ blue sang green có thể nhanh, nhưng shared database, queue và client cũ vẫn tồn tại. Nếu green ghi schema mà blue không đọc được, rollback sang blue vẫn lỗi.
+Two environments stand ready. Shifting traffic from blue to green is fast, yet shared databases, queues, and old clients still exist. If green writes schemas blue cannot read, rolling back to blue still breaks.
 
-### 14.4. Feature flags và capability
+### 14.4. Feature Flags and Capabilities
 
-Feature flag tách việc triển khai code mới khỏi **kích hoạt hành vi mới**. Có thể deploy producer có khả năng phát event v2 nhưng giữ phát v1 cho đến khi các consumer sẵn sàng.
+Feature flags decouple deploying new code from **activating new behavior**. You can deploy a producer capable of emitting v2 events while keeping v1 emission on until consumers are ready.
 
-Tuy nhiên flag không thay thế migration, có thể tạo nhiều nhánh code khó quản lý và không phải cơ chế bảo mật. Khi bật/tắt cần chính sách giữ trạng thái dữ liệu và khả năng phục hồi. Với hệ thống đối tác, capability negotiation có thể cho phép consumer/client xác nhận rõ server có hỗ trợ chức năng mới thay vì đoán qua số phiên bản.
+However, flags do not replace migrations, can multiply hard-to-manage code branches, and are not security controls. Toggling requires policies preserving data state and recoverability. For partner integrations, capability negotiation lets consumers/clients explicitly verify server feature support instead of guessing from version numbers.
 
-## 15. Rollback phải tính cả data compatibility
+## 15. Rollback Must Account for Data Compatibility
 
-Một rollback code thành công không đảm bảo rollback hệ thống.
+A successful code rollback does not guarantee a system rollback.
 
-Ví dụ:
-- Pricing v2 tạo quote có currency="USD".
-- Pricing v1 chỉ hỗ trợ VND và không biết dữ liệu USD.
-- Hạ code về v1 nhưng database đã chứa quote USD.
+Example:
+- Pricing v2 writes quotes with `currency="USD"`.
+- Pricing v1 supports only VND and does not recognize USD data.
+- Code reverts to v1, yet the database now holds USD quotes.
 
-Dù service có thể khởi động, thao tác đọc/xử lý quote cũ có thể sai. Vì vậy:
+Even if the service boots, reading/processing newer quotes can produce wrong outcomes. Therefore:
 
-1. Xác định **new data written by v2** có thể được v1 đọc hay không.
-2. Cần lớp tương thích hai chiều hoặc giới hạn hành vi mới cho đến khi không cần rollback.
-3. Có phương án roll-forward nếu không thể đảo migration an toàn.
-4. Với migration không đảo ngược, phải có kế hoạch sao lưu/khôi phục hoặc quy trình chuyển tiếp nghiệp vụ cụ thể.
-5. Không dùng rollback tự động cho những thay đổi có side effect mà code cũ không hiểu.
+1. Determine whether **new data written by v2** can be read by v1.
+2. Maintain bidirectional compatibility or restrict new behaviors until rollback is no longer needed.
+3. Prepare roll-forward options when migrations cannot safely reverse.
+4. For irreversible migrations, prepare backups/restores or explicit business compensating workflows.
+5. Never trigger automatic rollbacks for changes producing side effects unknown to old code.
 
-### 15.1. Rollback và event mới
+### 15.1. Rollbacks and New Events
 
-Nếu producer v2 đã phát OrderConfirmed schema v2, đưa consumer về v1 có thể làm consumer đọc event tồn đọng mà nó không hiểu. Khi lên kế hoạch rollback, cần giữ schema/event tương thích trong cửa sổ hoặc có cách vô hiệu hóa phát dữ liệu mới khi hạ phiên bản, với xử lý message đã phát.
+If producer v2 already emitted `OrderConfirmed` schema v2, reverting consumers to v1 can leave them stuck on backlog events they cannot parse. When planning rollbacks, keep schemas/events compatible across the window or disable emitting new shapes on downgrade while handling already-emitted messages.
 
-### 15.2. Rollback không được làm trùng tác vụ
+### 15.2. Rollbacks Must Not Duplicate Actions
 
-Các lệnh PaymentCaptured, ReserveStock hoặc RefundInitiated có thể đã được xử lý bởi phiên bản mới. Rollback không được resend command với id mới và gây thực hiện hai lần. Idempotency, event ID và transaction history phải giữ được qua nhiều phiên bản.
+Commands like `PaymentCaptured`, `ReserveStock`, or `RefundInitiated` may already have been processed by the new version. Rollbacks must not resend commands under new IDs and execute them twice. Idempotency, event IDs, and transaction histories must survive across versions.
 
-## 16. Kiểm thử hợp đồng khi có nhiều phiên bản
+## 16. Contract Testing When Multiple Versions Exist
 
-Unit test của bản v2 với bản v2 là chưa đủ. Cần kiểm thử các cặp phiên bản có thể gặp thực tế.
+Unit testing v2 against v2 is insufficient. Test the version pairs that can actually meet in practice.
 
-### 16.1. Ma trận contract tests
+### 16.1. Contract Test Matrix
 
-| Kịch bản | Producer | Consumer | Điều cần xác nhận |
+| Scenario | Producer | Consumer | What to Confirm |
 | --- | --- | --- | --- |
-| Legacy | P1 | C1 | Chức năng hiện tại không đổi |
-| Old data, new reader | P1 | C2 | Fallback/default có ngữ nghĩa đúng |
-| New data, old reader | P2 | C1 | Unknown field hoặc dual-format không phá |
-| New data, new reader | P2 | C2 | Tính năng mới hoạt động đúng |
-| Rollback | P2 data | C1 after rollback | Đọc/tránh xử lý sai dữ liệu mới |
-| Event replay | P1 event history | C2 | Consumer mới phục hồi dữ liệu cũ |
-| Delayed message | P1 and P2 interleaved | C2 | Version/order/idempotency được xử lý |
+| Legacy | `P1` | `C1` | Existing functionality unchanged |
+| Old data, new reader | `P1` | `C2` | Fallbacks/defaults preserve right semantics |
+| New data, old reader | `P2` | `C1` | Unknown fields or dual-format do not break |
+| New data, new reader | `P2` | `C2` | New features work correctly |
+| Rollback | `P2` data | `C1` after rollback | Reads or safely avoids misprocessing new data |
+| Event replay | `P1` event history | `C2` | New consumer reconstructs historical state |
+| Delayed messages | `P1` and `P2` interleaved | `C2` | Versioning/ordering/idempotency handled |
 
-Không phải mọi tổ hợp có thể xảy ra trong một topology. Hãy ghi rõ **giả định ngăn những cặp còn lại gặp nhau**, thay vì bỏ test vì tin rollout sẽ diễn ra “ngay lập tức”.
+Not all combinations arise in every topology. Explicitly document **assumptions preventing excluded pairs from meeting**, rather than skipping tests assuming rollouts happen "instantly."
 
-### 16.2. Consumer-driven contract testing
+### 16.2. Consumer-Driven Contract Testing
 
-Một consumer có thể mô tả chính xác những field/status/error mà nó thật sự sử dụng; provider xác nhận vẫn đáp ứng những kỳ vọng đó. Các công cụ như Pact hoặc Spring Cloud Contract có thể hỗ trợ workflow contract testing, tùy hệ sinh thái.
+A consumer declares the exact fields/statuses/errors it relies on; the provider verifies it still satisfies those expectations. Tools like Pact or Spring Cloud Contract can support this workflow depending on ecosystem.
 
-Điểm chính không phải chọn một tên công cụ mà là quy trình:
+What matters is the process, not a specific tool name:
 
-- Consumer công bố kỳ vọng trên từng contract phiên bản.
-- Provider chạy kiểm thử chống breaking change trước khi deploy.
-- Pipeline biết consumer nào còn đang chạy thực tế.
-- Không release provider có thay đổi phá consumer chưa được chuyển.
-- Với event, kiểm tra cả producer schema và khả năng đọc message thực của consumer.
+- Consumers publish expectations per contract version.
+- Providers run anti-breaking checks before deploy.
+- Pipelines track which consumers actually run in live environments.
+- Block provider releases that break un-migrated consumers.
+- For events, verify both producer schemas and real consumer message decoding.
 
-### 16.3. Golden payloads và trường hợp có nghĩa nghiệp vụ
+### 16.3. Golden Payloads and Business-Meaningful Cases
 
-Lưu các payload mẫu của phiên bản cũ/mới và kiểm thử kết quả giải mã, hành vi và business validation:
+Store sample payloads of old/new versions and test decoding, behavior, and business validation:
 
-- JSON thiếu field mới.
-- JSON có unknown optional field.
-- JSON có enum value không biết trước.
-- Timestamp khác timezone/precision.
-- Amount lớn, giá trị 0, currency khác.
-- Event trùng ID, đến muộn, out-of-order.
-- Message có schemaVersion cũ nhưng vẫn được replay.
-- Lỗi 404/409/422/503 theo contract.
-- Dữ liệu v2 mà v1 sẽ gặp sau rollback.
+- JSON missing new fields.
+- JSON with unknown optional fields.
+- JSON with unknown enum values.
+- Timestamps with differing timezones/precision.
+- Large amounts, zero values, different currencies.
+- Duplicate IDs, late arrivals, out-of-order events.
+- Replayed messages carrying old `schemaVersion`.
+- Contract errors `404`/`409`/`422`/`503`.
+- v2 data encountered by v1 after rollback.
 
-Schema validator có thể báo pass trong khi ý nghĩa một enum đổi sai. Vì vậy test business semantics là bắt buộc với thay đổi quan trọng.
+Schema validators can report pass even when an enum's meaning shifted wrongly. Testing business semantics is therefore mandatory for critical changes.
 
-## 17. Versioning và idempotency xuyên quá trình triển khai
+## 17. Versioning and Idempotency Across Deployments
 
-Trong các luồng command, retry và deploy cùng lúc có thể khiến một lệnh được xử lý bởi nhiều bản code.
+In command flows, retries coinciding with deploys can send one logical command through multiple code versions.
 
-Ví dụ, client gọi Payment v1, bị timeout, sau đó retry khi load balancer đã chuyển sang Payment v2. Nếu cả hai cùng sử dụng idempotency key ổn định và một nơi kiểm soát kết quả đã xử lý, hệ thống có thể trả về cùng kết quả hoặc trạng thái đã ghi.
+For instance, a client calls Payment v1, hits a timeout, and retries when the load balancer routes to Payment v2. If both share a stable idempotency key and a unified result store, the system returns the same outcome or recorded state.
 
-Nếu v2 thay cách tạo idempotency key, hai bản có thể không nhận diện cùng một ý định giao dịch. Một thay đổi “không phá JSON schema” vẫn phá **tính đúng một lần về mặt nghiệp vụ**.
+If v2 changes how idempotency keys are formed, the two versions fail to recognize the same transaction intent. A change that "never broke the JSON schema" still breaks **business-level exactly-once execution**.
 
-### 17.1. Định nghĩa ID ổn định
+### 17.1. Define Stable IDs
 
-- eventId cần ổn định khi phát lại cùng một event.
-- commandId/requestId cần giữ nguyên khi retry cùng ý định.
-- paymentId/reservationId cần ánh xạ được giữa các phiên bản.
-- Deduplication store cần có quyền sở hữu và thời hạn lưu phù hợp.
-- Versioning không được tạo một ý nghĩa mới cho cùng khóa định danh mà không có migration.
+- `eventId` must remain stable when re-emitting the same event.
+- `commandId`/`requestId` must stay identical when retrying the same intent.
+- `paymentId`/`reservationId` must map consistently across versions.
+- Deduplication stores need clear ownership and retention TTLs.
+- Versioning must never assign a new meaning to the same identifier without migration.
 
-### 17.2. Một lần xử lý về mặt nghiệp vụ không đến từ broker
+### 17.2. Business Exactly-Once Does Not Come from the Broker
 
-Một số broker hỗ trợ cơ chế được gọi là exactly-once trong phạm vi nhất định. Nhưng email, payment gateway, database ngoài transaction của broker hoặc service khác không tự được bao phủ. Consumer vẫn cần idempotency và reconciliation.
+Some brokers offer features termed "exactly-once" within bounded scopes. Yet emails, payment gateways, external databases outside the broker's transaction, or downstream services are not automatically covered. Consumers still need idempotency and reconciliation.
 
-Với một event đang chuyển từ v1 sang v2, có thể xuất hiện **hai biểu diễn của cùng một sự kiện**. Nếu quyết định dual publish, phải có cơ chế để consumer không tính doanh thu hay gửi email hai lần, ví dụ cùng business event ID và logic lọc theo contract được thiết kế cụ thể.
+During an event transition from v1 to v2, **two representations of the same event** may appear. If dual-publishing, include mechanisms preventing consumers from counting revenue or sending emails twice—such as a shared business event ID and deduplication logic designed into the contract.
 
-## 18. Dual publish và dual read: khi cần và khi không
+## 18. Dual Publish and Dual Read: When Needed and When Not
 
-Có lúc để chuyển consumer không thể nâng cấp đồng loạt, producer phải phát hai event type hoặc hai topic.
+Sometimes, to transition consumers unable to upgrade together, producers emit two event types or two topics.
 
 ~~~text
 Order Service
@@ -746,204 +746,204 @@ Order Service
    +-- OrderConfirmedV2 --> new consumers
 ~~~
 
-Cách này có thể hữu ích trong giai đoạn chuyển đổi nhưng làm tăng độ phức tạp:
+This helps during migration yet raises complexity:
 
-- Hai message là hai hình thức của cùng một business fact hay hai event khác nhau?
-- Một consumer có thể subscribe cả hai và đếm trùng không?
-- Nếu publish v1 thành công nhưng v2 thất bại, quy trình đối soát là gì?
-- Có thể duy trì hai schema trong thời gian bao lâu?
-- Khi nào được xóa luồng cũ, và bằng chứng là gì?
+- Are the two messages two forms of one business fact or two separate events?
+- Could a consumer subscribe to both and double-count?
+- If v1 publishes successfully but v2 fails, what is the reconciliation process?
+- How long can both schemas be maintained?
+- When can the old stream be removed, and based on what evidence?
 
-Tốt nhất ưu tiên **thay đổi additive tương thích** trong cùng event type nếu semantics cho phép. Dual publish chỉ nên dùng khi contract thật sự khác hoặc consumer không thể đổi theo một đường chung.
+Prefer **compatible additive changes** within the same event type whenever semantics allow. Reserve dual publishing for genuinely incompatible contracts or consumers unable to follow a single shared path.
 
-**Dual read** cũng cần quy tắc rõ khi có nguồn cũ và mới: nguồn nào có thẩm quyền, nếu hai nơi khác nhau thì ưu tiên và cảnh báo như thế nào, lúc nào ngừng fallback? Không nên tạo hai nguồn sự thật bình đẳng trong thời gian dài.
+**Dual reads** also need strict rules when old and new sources exist: which source is authoritative, how discrepancies are prioritized and alerted, and when fallback ends? Never maintain two equal sources of truth long term.
 
-## 19. Mức độ tương thích theo ý nghĩa nghiệp vụ
+## 19. Business-Semantic Compatibility Levels
 
-Có những thay đổi nhìn rất nhỏ về code nhưng lớn với hành vi.
+Some tiny code edits have massive behavioral consequences.
 
-### 19.1. Enum mới
+### 19.1. New Enums
 
 ~~~json
 {"paymentStatus":"PENDING_REVIEW"}
 ~~~
 
-Consumer cũ chỉ biết PAID/FAILED và một nhánh else mặc định là FAILED. Khi producer mới thêm PENDING_REVIEW, consumer cũ có thể hủy đơn hoặc hoàn tiền sai.
+Old consumers know only `PAID`/`FAILED` and default `else` to `FAILED`. When the new producer emits `PENDING_REVIEW`, old consumers may cancel orders or issue wrong refunds.
 
-Giải pháp: định nghĩa UNKNOWN/UNRECOGNIZED khi phù hợp và **chính sách an toàn**. Với payment status, unknown không có nghĩa failed. Có thể yêu cầu người tiêu thụ dừng quyết định, tra lại nguồn chuẩn hoặc chuyển sang trạng thái chờ.
+Solution: define `UNKNOWN`/`UNRECOGNIZED` where appropriate alongside **safe policies**. For payment status, unknown does not mean failed. Require consumers to pause decisions, query the authoritative source, or enter a waiting state.
 
-### 19.2. Field mới mang điều kiện quan trọng
+### 19.2. New Condition-Bearing Fields
 
-Thêm requiresApproval=true vào response có vẻ additive. Nhưng nếu consumer cũ bỏ qua rồi vẫn hoàn tất tác vụ, hệ thống có thể vi phạm chính sách. Khi field mới làm thay đổi luật quyết định, cần versioning hoặc capability gate phù hợp, không chỉ tin unknown-fields compatibility.
+Adding `requiresApproval=true` to a response looks additive. Yet if an old consumer ignores it and completes the task anyway, policy violations occur. When a new field changes decision rules, use proper versioning or capability gates rather than trusting unknown-field tolerance.
 
-### 19.3. Thay đổi validation
+### 19.3. Validation Changes
 
-Server v2 yêu cầu postalCode bắt buộc với mọi order trong khi client v1 không gửi. Đây là breaking change ở request. Có thể cần giữ đường v1 với quy tắc cũ cho trường hợp hợp lệ, hoặc cung cấp migration/default có ngữ nghĩa chính xác. Không nới validation nếu điều đó vi phạm quy định hoặc tính đúng đắn.
+Server v2 makes `postalCode` required on every order while client v1 omits it. That breaks requests. You may need to keep a v1 path with old rules for valid legacy cases, or supply semantically accurate defaults/migrations. Never weaken validation if doing so breaks compliance or correctness.
 
-### 19.4. Thay đổi default
+### 19.4. Default Changes
 
-V1 hiểu trường omitted là false; v2 hiểu omitted là true. Parser không lỗi, nhưng hành vi thay đổi. Đặt default rõ, test request cũ và chỉ đổi semantics qua contract/version mới nếu cần.
+v1 treats an omitted field as `false`; v2 treats it as `true`. Parsers don't fail, yet behavior flips. State defaults explicitly, test old requests, and shift semantics via new contracts/versions when needed.
 
-### 19.5. Sửa lỗi cũng có thể phá contract
+### 19.5. Bug Fixes Can Also Break Contracts
 
-Đôi khi consumer vô tình phụ thuộc một bug của provider. Sửa bug là đúng nhưng vẫn có thể ảnh hưởng production. Cần phát hiện qua contract tests và thỏa thuận chuyển đổi; tránh hy sinh yêu cầu nghiệp vụ quan trọng chỉ để giữ một bug vô hạn.
+Sometimes consumers inadvertently depend on a provider bug. Fixing the bug is right yet can still disrupt production. Catch this via contract tests and negotiate transitions rather than sacrificing core business integrity to preserve bugs forever.
 
-## 20. Kiểm soát migration bằng dữ liệu production
+## 20. Controlling Migrations with Production Data
 
-Cần quan sát những chỉ số đủ trả lời “còn ai sử dụng bản cũ?”:
+Monitor metrics answering "who still uses the old version?":
 
-| Chỉ số | Ý nghĩa | Hạn chế cần hiểu |
+| Metric | Meaning | Limitation to Understand |
 | --- | --- | --- |
-| Request theo API version | Ai đang gọi /v1, /v2 | Có thể có client không hoạt động trong cửa sổ đo |
-| User agent / client version | Tỷ lệ mobile/SDK cũ | Có thể không chính xác hoặc bị thiếu |
-| Consumer group lag | Message còn tồn và mức chậm xử lý | Lag bằng 0 không chứng minh replay quá khứ không xảy ra |
-| Event schema version | Bản dữ liệu hiện được phát và tiêu thụ | Message cũ còn trong retention hoặc backup |
-| Parse/validation errors | Phiên bản mới có hiểu hợp đồng không | Không đo được mọi lỗi ngữ nghĩa nghiệp vụ |
-| Contract test matrix | Cặp phiên bản dự kiến có tương thích không | Chỉ bao phủ kịch bản đã kiểm thử |
-| Rollback compatibility | Bản cũ có đọc dữ liệu mới không | Có thể cần thử riêng với snapshot production |
-| Deprecated field usage | Consumer còn đọc field cũ không | Không phải lúc nào đo được từ phía server |
-| Feature flag state | Hành vi mới đang bật cho ai | Flag có thể lệch giữa instance/region |
+| Requests by API version | Who calls `/v1`, `/v2` | Some clients may be inactive during the window |
+| User agent / client version | Share of old mobile/SDK builds | Can be inaccurate or omitted |
+| Consumer group lag | Queued backlog and processing delay | Zero lag does not prove past replays won't happen |
+| Event schema version | Versions currently emitted and consumed | Old messages remain in retention or backups |
+| Parse/validation errors | Whether new versions understand contracts | Misses subtle semantic business bugs |
+| Contract test matrix | Whether planned pairs are compatible | Covers only tested scenarios |
+| Rollback compatibility | Whether old code reads new data | May require separate testing against prod snapshots |
+| Deprecated field usage | Whether consumers still read old fields | Not always observable server-side |
+| Feature flag state | Who has new behavior enabled | Flags can drift across instances/regions |
 
-Tránh xóa hợp đồng cũ chỉ vì một biểu đồ “0 requests v1 hôm nay”. Một đối tác có thể chạy batch hàng tháng; một app di động có thể mở lại sau vài tuần; một consumer có thể replay message cũ bất kỳ lúc nào trong retention.
+Never delete old contracts solely because a chart shows "0 v1 requests today." A partner may run monthly batches; mobile users reopen apps weeks later; consumers may replay old messages anytime within retention.
 
-### 20.1. Chốt tiêu chí ngừng hỗ trợ
+### 20.1. Locking Down Retirement Criteria
 
-Một kế hoạch có thể nêu:
+A retirement plan can specify:
 
-- Thời hạn thông báo và hỗ trợ khách hàng/đối tác.
-- Khoảng quan sát đủ dài theo tần suất dùng thực tế.
-- Tất cả consumer quan trọng đã xác nhận chuyển.
-- Broker retention, replay, DLQ và backup đã được xử lý.
-- Không còn rollback target yêu cầu schema cũ.
-- Test dữ liệu và contract cuối cùng thành công.
-- Có khả năng rollback thay đổi **xóa field** hoặc kế hoạch roll-forward an toàn.
+- Notice periods and support commitments for customers/partners.
+- Observation duration long enough to span real usage frequencies.
+- Confirmation from all critical consumers that migration is complete.
+- Broker retention, replays, DLQs, and backups addressed.
+- No remaining rollback target requiring the old schema.
+- Final data and contract tests passing.
+- Ability to roll back the **field deletion** or a safe roll-forward plan.
 
-## 21. Playbook triển khai an toàn cho một thay đổi contract
+## 21. Safe Rollout Playbook for a Contract Change
 
-### Trước release
+### Pre-Release
 
-1. Viết rõ contract cũ, contract mới, ý nghĩa thay đổi.
-2. Xác định producer/consumer, API caller, message subscriber, batch jobs và client ngoại vi.
-3. Vẽ **ma trận phiên bản** các cặp có thể gặp nhau.
-4. Tạo contract tests và dữ liệu mẫu theo các cặp đó.
-5. Xác định cần expand schema/API, capability negotiation hay major version.
-6. Thiết kế cách tắt feature/rollback với dữ liệu đã ghi.
-7. Thống nhất SLO, error budget, chỉ số giám sát và owner.
+1. Document old contract, new contract, and semantic changes.
+2. Identify producers/consumers, API callers, message subscribers, batch jobs, and external clients.
+3. Build a **version matrix** of pairs that can meet.
+4. Create contract tests and sample payloads for those pairs.
+5. Decide whether schema/API expansion, capability negotiation, or major versioning is needed.
+6. Design feature shutoff/rollback accounting for written data.
+7. Align on SLOs, error budgets, monitoring metrics, and owners.
 
-### Trong release
+### During Release
 
-1. Deploy khả năng đọc tương thích khi phù hợp.
-2. Expand dữ liệu/hợp đồng mà không xóa trường cũ.
-3. Rollout producer/server mới qua canary hoặc rolling update.
-4. Kích hoạt tính năng mới khi tất cả dependency cần thiết đã sẵn sàng.
-5. Quan sát error, schema version, latency, consumer lag và business outcome.
-6. Tạm dừng rollout nếu một cặp phiên bản có hành vi sai.
+1. Deploy compatible reading capability where appropriate.
+2. Expand data/contracts without dropping old fields.
+3. Roll out new producers/servers via canary or rolling updates.
+4. Activate new behavior once all required dependencies are ready.
+5. Monitor errors, schema versions, latency, consumer lag, and business outcomes.
+6. Pause rollout immediately if any version pair misbehaves.
 
-### Sau release
+### Post-Release
 
-1. Kiểm tra toàn bộ consumer đã chuyển và queue/event retention phù hợp.
-2. Backfill và reconciliation dữ liệu còn thiếu.
-3. Gửi thông báo deprecation khi có client/đối tác ngoài tổ chức.
-4. Chờ cửa sổ hỗ trợ kết thúc; test khả năng ngừng trường cũ.
-5. Xóa contract cũ ở release riêng và theo dõi tiếp.
+1. Verify all consumers migrated and queue/event retention windows elapsed appropriately.
+2. Backfill and reconcile missing data.
+3. Send deprecation notices when external clients/partners exist.
+4. Wait out the support window; test removing old fields.
+5. Remove old contracts in a separate release and keep monitoring.
 
-Không dùng một lần triển khai lớn gồm đổi schema, đổi API, đổi event và xóa field cũ cùng lúc nếu không có bảo đảm kiểm chứng được rằng các trạng thái trung gian an toàn.
+Never bundle schema changes, API changes, event changes, and old-field deletion into one big deploy unless you have verified proof that every intermediate state is safe.
 
-## 22. Những lỗi kiến trúc thường gặp
+## 22. Common Architectural Mistakes
 
-**“Cả hai service sẽ deploy cùng lúc.”**  
-Trong microservices, deploy thường không nguyên tử. Load balancer, retry, long-lived connection và rollback tạo cửa sổ phiên bản hỗn hợp. Cần khả năng tương thích, không dựa vào đồng hồ chung.
+**"Both services will deploy at the same time."**  
+In microservices, deploys are rarely atomic. Load balancers, retries, long-lived connections, and rollbacks create mixed-version windows. Design for compatibility, not synchronized clocks.
 
-**“Chỉ cần thêm /v2 là xong.”**  
-Version route chỉ là tên. Vẫn cần migration data, logic thích nghi, kiểm thử, rollback và deprecation.
+**"Just add `/v2` and we're done."**  
+A versioned route is just a name. You still need data migration, adapters, tests, rollbacks, and deprecation.
 
-**“JSON thêm field luôn an toàn.”**  
-Strict client, semantics mới hoặc field bắt buộc về nghiệp vụ có thể phá hệ thống.
+**"Adding JSON fields is always safe."**  
+Strict clients, shifted semantics, or business-required fields can break systems.
 
-**“Schema registry báo compatible thì chắc chắn không lỗi.”**  
-Registry không hiểu quy tắc thanh toán, đổi meaning enum hoặc business default.
+**"Schema registry says compatible, so zero bugs are possible."**  
+Registries do not understand payment rules, shifted enum meanings, or business defaults.
 
-**“Triển khai producer trước luôn đúng.”**  
-Nếu consumer cũ không hiểu payload mới, producer trước gây lỗi. Thứ tự phải xét **hướng dữ liệu** và cặp phiên bản thật.
+**"Deploying the producer first is always right."**  
+If old consumers cannot understand new payloads, producer-first breaks them. Order depends on **data direction** and real version pairs.
 
-**“Đã nâng producer xong thì xóa parser event cũ.”**  
-Consumer có thể gặp event cũ trong queue, replay, DLQ hoặc backup.
+**"Producers upgraded, so delete the old event parser."**  
+Consumers can still encounter old events in queues, replays, DLQs, or backups.
 
-**“Rollback code là hoàn tác toàn hệ thống.”**  
-Database và event đã được phiên bản mới ghi có thể không tương thích code cũ.
+**"Rolling back code reverts the entire system."**  
+Databases and events already written by the new version may break the rolled-back code.
 
-**“Unknown status cứ coi là FAILED.”**  
-Với payment, order hoặc fulfillment, trạng thái unknown cần chính sách an toàn; suy luận failed có thể gây tác vụ trùng.
+**"Just treat unknown statuses as `FAILED`."**  
+For payments, orders, or fulfillment, unknown states require safe policies; assuming failure can trigger duplicate actions.
 
-**“Dual publish làm tăng độ tin cậy mà không tốn gì.”**  
-Hai payload cho một business event có thể tạo duplication, drift và chi phí reconciliation.
+**"Dual publishing boosts reliability for free."**  
+Two payloads for one business event create duplication, drift, and reconciliation overhead.
 
-**“Mọi thay đổi phải tăng major version.”**  
-Version mới cho mọi field tùy chọn làm tăng số contract phải quản lý; nên phân biệt thay đổi compatible và incompatible.
+**"Every change must bump the major version."**  
+Creating a new version for every optional field multiplies contract maintenance; distinguish compatible from incompatible changes.
 
-## 23. Tình huống thực hành
+## 23. Practice Scenarios
 
-### Bài 1 — Rolling update REST
+### Exercise 1 — REST Rolling Update
 
-Order Service v1 gọi Pricing. Pricing v2 thêm currency vào JSON response. Consumer v1 dùng parser bỏ qua unknown field; consumer v2 yêu cầu currency. Khi Pricing v1 và v2 cùng chạy, chuyện gì xảy ra?
+Order Service v1 calls Pricing. Pricing v2 adds `currency` to its JSON response. Consumer v1 uses a parser ignoring unknown fields; consumer v2 requires `currency`. While Pricing v1 and v2 run together, what happens?
 
-**Gợi ý lời giải:** Consumer v1 có thể đọc response v2 nếu mọi field cũ giữ semantics; consumer v2 sẽ gặp response v1 thiếu currency. Cần fallback đúng nghiệp vụ, capability check hoặc chờ Pricing v2 triển khai hết trước khi bật tính năng yêu cầu currency. Không đoán currency nếu không có cơ sở.
+**Solution Hint:** Consumer v1 can read v2 responses if old fields keep their semantics; consumer v2 will hit v1 responses lacking `currency`. Provide valid business fallbacks, capability checks, or finish deploying Pricing v2 across all replicas before enabling features requiring `currency`. Never guess currency without basis.
 
-### Bài 2 — Validation mới trên request
+### Exercise 2 — New Request Validation
 
-Client v2 gửi requiresManualReview=true; server v1 bỏ qua field và trả 200. Có an toàn không?
+Client v2 sends `requiresManualReview=true`; server v1 ignores the field and returns `200`. Is this safe?
 
-**Gợi ý lời giải:** Không nếu điều kiện review là bắt buộc. Phải triển khai server hiểu semantics trước hoặc dùng endpoint/capability mới để tránh server cũ silently ignore request quan trọng.
+**Solution Hint:** No, if review is mandatory. Deploy servers understanding the semantics first, or use a new endpoint/capability so old servers cannot silently ignore critical requirements.
 
-### Bài 3 — Message trong queue
+### Exercise 3 — Messages in Queue
 
-OrderConfirmed v1 không có occurredAt. Consumer v2 chỉ parse v2, trong queue còn 5.000 message v1. Có thể deploy consumer v2 ngay không?
+`OrderConfirmed` v1 lacks `occurredAt`. Consumer v2 parses only v2, while 5,000 v1 messages remain in the queue. Can consumer v2 deploy immediately?
 
-**Gợi ý lời giải:** Không nếu consumer không đọc được v1. Cần adapter/fallback, backfill/migration sự kiện có kiểm soát, hoặc tách luồng theo version rồi xử lý backlog. Không xóa parser v1 khi còn dữ liệu v1.
+**Solution Hint:** No, unless it can decode v1. Add adapters/fallbacks, controlled event backfill/migration, or separate versioned streams to drain the backlog. Never delete v1 parsing while v1 data remains.
 
-### Bài 4 — Đổi enum thanh toán
+### Exercise 4 — Payment Enum Change
 
-Producer bổ sung status PENDING_REVIEW; consumer cũ map unknown sang FAILED. Đổi schemaVersion thành 2 có đủ an toàn không?
+Producer adds `PENDING_REVIEW`; old consumers map unknowns to `FAILED`. Is bumping `schemaVersion` to 2 enough for safety?
 
-**Gợi ý lời giải:** Không. Contract semantic bị phá; cần bảo vệ consumer cũ, chọn đường versioned/capability, đổi consumer theo safe handling trước rồi mới phát trạng thái mới.
+**Solution Hint:** No. Contract semantics break; protect old consumers via versioned/capability paths, upgrade consumers to safe handling first, and only then emit the new status.
 
-### Bài 5 — Rename cột database
+### Exercise 5 — Database Column Rename
 
-Một đội dùng migration RENAME COLUMN trong khi một nửa pod vẫn đọc tên cũ. Biểu hiện và hướng giải quyết?
+A team runs a `RENAME COLUMN` migration while half the pods still read the old name. Symptoms and fix?
 
-**Gợi ý lời giải:** Pod cũ lỗi truy vấn. Dùng expand thêm cột mới, chuyển/bổ sung dữ liệu an toàn, deploy code đọc hai dạng, backfill, chuyển reader, rồi drop cột cũ khi không còn pod/job/rollback cần nó.
+**Solution Hint:** Old pods fail queries. Use expand to add the new column, write/sync safely, deploy dual-reading code, backfill, switch readers, and drop the old column only when no pods, jobs, or rollback paths need it.
 
-### Bài 6 — Rollback sau canary
+### Exercise 6 — Rollback After Canary
 
-Pricing v2 phát quote USD vào cùng database. Hạ về v1 chỉ biết VND. Có thể tự động rollback không?
+Pricing v2 writes USD quotes into the shared database. Reverting to v1 supports only VND. Can you roll back automatically?
 
-**Gợi ý lời giải:** Chưa chắc. Cần xem v1 có thể đọc/không xử lý sai quote USD, có adapter tương thích hoặc flag giới hạn ghi data mới trước không. Nếu migration không đảo được thì dùng roll-forward hoặc kế hoạch recovery riêng.
+**Solution Hint:** Not necessarily. Verify whether v1 can safely read or ignore USD quotes, whether compatibility adapters exist, or whether feature flags gated new writes first. If migrations cannot reverse, use roll-forward or dedicated recovery plans.
 
-### Bài 7 — Protobuf field reuse
+### Exercise 7 — Protobuf Field Reuse
 
-Một field Protobuf tag 4 bị xóa; người phát triển tái sử dụng tag 4 cho currency. Hợp đồng có nguy cơ gì?
+Protobuf tag `4` was deleted; a developer reuses tag `4` for `currency`. What risk does the contract face?
 
-**Gợi ý lời giải:** Dữ liệu cũ có tag 4 với ý nghĩa khác có thể bị đọc sai hoặc gây lỗi wire/semantic. Không tái sử dụng tag; đánh dấu reserved field number/name và thêm tag mới.
+**Solution Hint:** Historical payloads holding tag `4` with the old meaning will be misdecoded or cause wire/semantic errors. Never reuse tags; mark old numbers/names `reserved` and assign a new tag.
 
-### Bài 8 — Bản mobile cũ
+### Exercise 8 — Old Mobile Builds
 
-Web client đã lên v2 nhưng ứng dụng mobile cũ vẫn hoạt động hàng tháng. Có thể xóa /v1 sau một tuần không có request từ web không?
+Web clients are on v2, yet legacy mobile apps stay active for months. Can `/v1` be deleted after one week of zero web requests?
 
-**Gợi ý lời giải:** Không thể kết luận từ traffic web. Cần inventory phiên bản mobile, thời gian hỗ trợ, dữ liệu request thực từ các kênh, lịch thông báo và cách xử lý client cũ chưa cập nhật.
+**Solution Hint:** You cannot conclude from web traffic alone. Audit mobile version inventory, support windows, traffic across all channels, notice schedules, and handling for un-updated apps.
 
-### Bài 9 — Cùng một event phát hai lần ở hai schema
+### Exercise 9 — Same Event Emitted Twice in Two Schemas
 
-Trong giai đoạn dual publish, Analytics nhận OrderConfirmedV1 và OrderConfirmedV2 của cùng order nên cộng doanh thu hai lần. Cách ngăn?
+During dual publishing, Analytics receives both `OrderConfirmedV1` and `OrderConfirmedV2` for the same order and doubles revenue. How to prevent?
 
-**Gợi ý lời giải:** Xác định cùng business event ID, subscription và logic dedup/schema migration; nếu dual publish, consumer không được tự coi chúng là hai giao dịch độc lập. Cần đối soát để sửa projection đã tính trùng.
+**Solution Hint:** Use a shared business event ID, subscription governance, and deduplication/schema migration logic; under dual publish, consumers must not treat both as independent transactions. Reconcile projections already double-counted.
 
-### Bài 10 — Định nghĩa “compatible”
+### Exercise 10 — Defining "Compatible"
 
-Một kỹ sư nói “thêm enum value là backward compatible vì JSON parse được”. Bạn cần hỏi gì?
+An engineer says "adding an enum value is backward compatible because JSON parses." What should you ask?
 
-**Gợi ý lời giải:** Consumer cũ xử lý unknown enum thế nào? Có thể ra quyết định sai không? Giá trị mới sẽ xuất hiện trước khi consumer được nâng cấp không? Có contract tests và rollout gate? Compatibility phải bao gồm semantics và hành vi.
+**Solution Hint:** How do old consumers handle unknown enums? Could they make wrong decisions? Will the new value appear before consumers upgrade? Are contract tests and rollout gates in place? Compatibility must include semantics and behavior.
 
-## 24. Mẫu hồ sơ thay đổi hợp đồng
+## 24. Contract Change Record Template
 
 ~~~text
 Contract name: OrderConfirmed
@@ -951,51 +951,51 @@ Current schema/version: v1
 Proposed schema/version: v2
 Producer: Ordering
 Consumers: Notification, Analytics, Fulfillment, Support
-Change: thêm occurredAt và currency
-Semantic change: không / có; mô tả rõ nếu có
+Change: add occurredAt and currency
+Semantic change: no / yes; explain clearly if yes
 Data direction: Ordering -> event consumers
-Compatibility window: [theo retention và lịch triển khai thực tế]
+Compatibility window: [per real retention and rollout schedule]
 Version matrix: P1/C1, P1/C2, P2/C1, P2/C2
 Old message handling: C2 reads v1 with explicit fallback
 Rollout order: C2 capable readers -> P2 -> observe -> deprecate v1
-Feature flags: [đường phát v2, nếu cần]
+Feature flags: [v2 emission path, if needed]
 Rollback condition: [P2 data readable by C1?]
 Tests: schema compatibility, contract tests, replay, canary
 Metrics: event versions, parse errors, lag, DLQ, business outcomes
-Deprecation owner: [nhóm sở hữu hợp đồng]
+Deprecation owner: [contract-owning team]
 Removal criteria: no active consumers + retention/replay/rollback addressed
 ~~~
 
-Mẫu này giúp buộc đội ngũ nêu rõ **cặp phiên bản** và **chứng cứ dừng hỗ trợ**, thay vì thảo luận chung chung “có version rồi”.
+This template forces teams to name **version pairs** and **retirement evidence**, rather than hand-waving "we already have versions."
 
-## 25. Checklist trước khi triển khai nhiều phiên bản
+## 25. Checklist Before Deploying Multiple Versions
 
-- [ ] Đã xác định producer/consumer và chiều dữ liệu cho từng request, response, command, event.
-- [ ] Đã liệt kê những phiên bản có thể đồng thời tồn tại trên pod, worker, mobile, đối tác.
-- [ ] Có ma trận cặp phiên bản và tests tương ứng.
-- [ ] Thay đổi additive có giữ nguyên meaning của field, status và errors cũ không?
-- [ ] Consumer mới có thể đọc dữ liệu từ producer cũ không?
-- [ ] Consumer cũ có thể đọc dữ liệu producer mới trong cửa sổ rollout không?
-- [ ] Field mới có phải chỉ optional về schema hay còn là yêu cầu bắt buộc nghiệp vụ?
-- [ ] Nếu parser bỏ qua unknown field, lệnh có thể thành công sai semantics không?
-- [ ] Có expand–migrate–contract cho API/database/event khi cần?
-- [ ] Có backfill/migration dữ liệu an toàn và một nguồn sự thật rõ?
-- [ ] Đã xét broker retention, queue backlog, DLQ và replay chưa?
-- [ ] Có kế hoạch rollback với dữ liệu mới đã ghi và message mới đã phát chưa?
-- [ ] Idempotency key, eventId và contract identity ổn định qua các phiên bản không?
-- [ ] Có metrics theo contract version và business outcome trong canary/rolling không?
-- [ ] Có lịch deprecation, thông báo client/đối tác và chứng cứ kết thúc hỗ trợ không?
-- [ ] Chỉ xóa field/endpoint/column cũ trong release riêng sau khi đủ bằng chứng?
+- [ ] Identified producer/consumer and data direction for every request, response, command, and event.
+- [ ] Listed versions that can coexist across pods, workers, mobile apps, and partners.
+- [ ] Built a version-pair matrix with matching tests.
+- [ ] Confirmed additive changes preserve old field, status, and error meanings.
+- [ ] Verified new consumers can read data from old producers.
+- [ ] Verified old consumers can handle data from new producers within the rollout window.
+- [ ] Checked whether new fields are merely schema-optional or business-mandatory.
+- [ ] Checked that ignoring unknown fields cannot let commands succeed with wrong semantics.
+- [ ] Applied expand–migrate–contract across APIs/databases/events where needed.
+- [ ] Ensured safe data backfills/migrations and one clear source of truth.
+- [ ] Accounted for broker retention, queue backlogs, DLQs, and replays.
+- [ ] Prepared rollback plans covering newly written data and newly emitted messages.
+- [ ] Verified idempotency keys, `eventId`, and contract identities remain stable across versions.
+- [ ] Added per-version contract and business-outcome metrics for canaries/rolling updates.
+- [ ] Scheduled deprecation, client/partner notices, and retirement evidence criteria.
+- [ ] Planned deleting old fields/endpoints/columns in a separate release once proven safe.
 
-## 26. Ghi nhớ
+## 26. Key Takeaways
 
-1. **Nhiều phiên bản cùng tồn tại là bình thường.** Rolling update, canary, retry, mobile client, worker cũ và message replay làm “deploy đồng thời” không đáng tin cậy.
-2. **Tương thích phải được định nghĩa theo hướng và cặp phiên bản.** Producer mới/consumer cũ và producer cũ/consumer mới có rủi ro khác nhau.
-3. **Schema compatible chưa chắc semantic compatible.** Giữ tên field nhưng đổi ý nghĩa có thể gây lỗi nghiệp vụ nghiêm trọng.
-4. **Expand → Migrate → Contract** cho phép triển khai từng bước, hỗ trợ rollback rồi mới xóa hợp đồng cũ.
-5. **Kiểm tra cả request và response.** Server cũ âm thầm bỏ qua field bắt buộc trong command có thể nguy hiểm hơn trả lỗi parse.
-6. **Event versioning phải xét backlog, retention và replay.** Producer mới hoàn tất rollout không có nghĩa event cũ biến mất.
-7. **Rollback phải đi cùng data compatibility.** Bản code cũ cần đọc được dữ liệu mới hoặc có kế hoạch phục hồi phù hợp.
-8. **Contract tests, canary metrics và theo dõi consumer thực tế** là cơ sở xác nhận có thể ngừng hỗ trợ phiên bản cũ.
-9. **Chọn version mới khi thật sự có thay đổi phá vỡ.** Với thay đổi additive có semantics ổn định, giữ contract tương thích thường giảm chi phí.
-10. **Quyền sở hữu nghiệp vụ và dữ liệu không đổi khi nâng phiên bản.** Tương thích triển khai là công cụ để các context phát hành độc lập mà không làm sai hành vi của nhau.
+1. **Coexisting versions are normal.** Rolling updates, canaries, retries, mobile apps, old workers, and replays make "simultaneous deploys" unreliable.
+2. **Compatibility must be defined by direction and version pairs.** New producer/old consumer and old producer/new consumer carry distinct risks.
+3. **Schema-compatible does not guarantee semantically compatible.** Keeping field names while shifting meaning causes severe business errors.
+4. **Expand → Migrate → Contract** enables incremental rollouts, supports rollbacks, and defers deleting old contracts safely.
+5. **Inspect both requests and responses.** Old servers silently ignoring required command fields can be worse than parse failures.
+6. **Event versioning must consider backlogs, retention, and replays.** Finishing a producer rollout does not erase old events.
+7. **Rollbacks must preserve data compatibility.** Old code must still read new data, or have a matching recovery plan.
+8. **Contract tests, canary metrics, and live consumer tracking** provide the evidence required to retire old versions.
+9. **Introduce new versions when changes truly break.** For additive changes with stable semantics, keeping contracts compatible reduces cost.
+10. **Business and data ownership do not change across version upgrades.** Deployment compatibility exists so contexts can release independently without breaking one another's behavior.

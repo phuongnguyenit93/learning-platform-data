@@ -1,33 +1,33 @@
-# Third-party cookie — cookie bên thứ ba và ranh giới riêng tư
+# Third-party cookie — third-party cookies and privacy boundaries
 
-> **Chương:** Privacy  
-> **Mục tiêu:** Hiểu khi nào cookie được xem là third-party; phân biệt origin với site và top-level site; nắm tác động của SameSite, browser cookie blocking và storage partitioning; hiểu CHIPS/Partitioned cookies và Storage Access API; phân biệt cookie policy với CORS; thiết kế đăng nhập nhúng và tích hợp bên thứ ba có tôn trọng quyền riêng tư; kiểm thử bằng DevTools.
+> **Chapter:** Privacy  
+> **Objective:** Understand when a cookie is considered third-party; distinguish origin from site and top-level site; grasp the impact of `SameSite`, browser cookie blocking, and storage partitioning; understand CHIPS/Partitioned cookies and the Storage Access API; distinguish cookie policy from CORS; design embedded login and privacy-respecting third-party integrations; test using DevTools.
 
-## 1. Third-party cookie là gì?
+## 1. What is a third-party cookie?
 
-Cookie là dữ liệu nhỏ do server gửi qua header `Set-Cookie` và browser lưu để gửi lại trong các request phù hợp. Cookie thường dùng cho session, tùy chọn và một số trạng thái ứng dụng.
+A cookie is a small piece of data sent by a server via the `Set-Cookie` header and stored by the browser to be sent back on matching requests. Cookies are commonly used for sessions, preferences, and certain application state.
 
-Một cookie được gọi là **third-party cookie** khi nó được sử dụng trong một ngữ cảnh bên thứ ba: site tạo hoặc sở hữu cookie khác với top-level site mà người dùng đang truy cập. Ví dụ:
+A cookie is called a **third-party cookie** when it is used in a third-party context: the site creating or owning the cookie differs from the top-level site the user is visiting. Example:
 
-- Người dùng mở trang `https://news.example`.
-- Trang nhúng iframe từ `https://accounts.partner.test`.
-- Iframe gửi request tới `accounts.partner.test` và browser cân nhắc cookie của site đó trong ngữ cảnh được nhúng.
+- A user opens `https://news.example`.
+- The page embeds an iframe from `https://accounts.partner.test`.
+- The iframe sends a request to `accounts.partner.test`, and the browser evaluates that site's cookies within the embedded context.
 
-Trong ví dụ này, `accounts.partner.test` là bên thứ ba so với top-level site `news.example`. Cookie không trở thành third-party chỉ vì nó có thuộc tính `Domain` trỏ tới subdomain; điều quan trọng là ngữ cảnh site của request.
+In this example, `accounts.partner.test` is a third party relative to the top-level site `news.example`. A cookie does not become third-party merely because it has a `Domain` attribute pointing to a subdomain; what matters is the request's site context.
 
-Third-party cookie có thể giúp các dịch vụ nhúng duy trì trạng thái qua nhiều website, nhưng cũng có thể được dùng để theo dõi người dùng giữa các site. Vì vậy, browser áp dụng nhiều cơ chế hạn chế, chặn hoặc phân vùng loại cookie này.
+Third-party cookies can help embedded services maintain state across multiple websites, yet can also be used to track users across sites. Consequently, browsers apply various mechanisms to restrict, block, or partition this type of cookie.
 
-## 2. Phân biệt origin, site và top-level site
+## 2. Distinguishing origin, site, and top-level site
 
-Ba khái niệm này không giống nhau:
+These three concepts are not the same:
 
-| Khái niệm | Thành phần | Dùng trong ngữ cảnh |
+| Concept | Components | Used in context |
 | --- | --- | --- |
-| Origin | Scheme, host, port | SOP, DOM access, CORS, service worker |
-| Site | Scheme và registrable domain theo quy tắc schemeful same-site | SameSite cookie và một số privacy policy |
-| Top-level site | Site của trang cấp cao nhất trong tab/window | Ngữ cảnh nhúng và storage/cookie partitioning |
+| Origin | Scheme, host, port | SOP, DOM access, CORS, service workers |
+| Site | Scheme and registrable domain under schemeful same-site rules | `SameSite` cookies and certain privacy policies |
+| Top-level site | Site of the highest-level page in the tab/window | Embedded contexts and storage/cookie partitioning |
 
-Ví dụ:
+Examples:
 
 | URL | Origin | Site (schemeful) |
 | --- | --- | --- |
@@ -36,181 +36,181 @@ Ví dụ:
 | `http://app.example.com` | `http://app.example.com` | `http://example.com` |
 | `https://partner.test` | `https://partner.test` | `https://partner.test` |
 
-`app.example.com` và `cdn.example.com` khác origin nhưng có thể same-site. `https://example.com` và `http://example.com` là khác schemeful site vì scheme khác.
+`app.example.com` and `cdn.example.com` have different origins yet can be same-site. `https://example.com` and `http://example.com` are different schemeful sites because the scheme differs.
 
-Do đó:
+Therefore:
 
-- Cross-origin không nhất thiết là third-party.
-- Same-site không có nghĩa same-origin.
-- Third-party cookie policy không thể suy ra chỉ từ việc URL có khác host.
-- Cần biết top-level site và site của request/cookie context.
+- Cross-origin is not necessarily third-party.
+- Same-site does not mean same-origin.
+- Third-party cookie policy cannot be deduced solely from whether URLs have different hosts.
+- You must know the top-level site and the site of the request/cookie context.
 
-## 3. First-party và third-party context
+## 3. First-party and third-party contexts
 
-Trong một lần truy cập, browser có thể tải nội dung từ nhiều site:
+During a single visit, the browser may load content from multiple sites:
 
 ```mermaid
 flowchart TD
-  T["Top-level: https://shop.example"] --> D["Document của shop"]
+  T["Top-level: https://shop.example"] --> D["Shop document"]
   D --> F["Iframe: https://login.identity.test"]
-  D --> I["Ảnh / script: https://cdn.vendor.test"]
-  F --> C["Request tới login.identity.test"]
-  I --> R["Request tới cdn.vendor.test"]
-  C --> P["Cookie policy theo top-level site"]
-  R --> P2["Resource policy và cookie context"]
+  D --> I["Image / script: https://cdn.vendor.test"]
+  F --> C["Request to login.identity.test"]
+  I --> R["Request to cdn.vendor.test"]
+  C --> P["Cookie policy per top-level site"]
+  R --> P2["Resource policy and cookie context"]
 ```
 
-Request tới chính top-level site thường là first-party context. Request từ iframe hoặc resource bên thứ ba có thể là third-party context tùy site relationship và browser policy.
+Requests to the top-level site itself are typically first-party context. Requests from an iframe or third-party resource may be third-party context depending on site relationship and browser policy.
 
-Không phải mọi resource cross-origin đều gửi cookie. Script hoặc ảnh có thể được tải theo chế độ request riêng; cookie còn phụ thuộc credentials mode, cookie matching và privacy policy. Hãy kiểm tra từng loại request thay vì giả định tất cả resource từ một host đều có cùng hành vi.
+Not every cross-origin resource sends cookies. Scripts or images may be loaded under separate request modes; cookies also depend on credentials mode, cookie matching, and privacy policies. Inspect each request type rather than assuming all resources from a host behave identically.
 
-## 4. Cookie không tự xác định được là first-party hay third-party
+## 4. A cookie does not determine by itself whether it is first-party or third-party
 
-Cookie lưu trên browser gắn với host/domain và các thuộc tính như Path, Secure, HttpOnly, SameSite, expiry. Việc cookie được gửi hay không còn phụ thuộc ngữ cảnh request.
+Cookies stored in the browser are associated with a host/domain and attributes such as `Path`, `Secure`, `HttpOnly`, `SameSite`, and expiry. Whether a cookie is sent also depends on the request context.
 
-Ví dụ server đặt:
+For example, a server sets:
 
 ```http
 Set-Cookie: session_id=opaque-value; Path=/; Secure; HttpOnly; SameSite=None
 ```
 
-Cookie này có thể được dùng trong ngữ cảnh cross-site theo quy tắc SameSite, nhưng browser vẫn có thể chặn third-party cookie hoặc yêu cầu cơ chế partitioning/access phù hợp.
+This cookie may be used in a cross-site context under `SameSite` rules, yet the browser may still block third-party cookies or require appropriate partitioning/access mechanisms.
 
-Thuộc tính `SameSite` mô tả cách cookie được gửi trong ngữ cảnh same-site/cross-site; nó không tự cấp quyền third-party cookie. Cookie có `SameSite=None` vẫn có thể bị browser chặn bởi tracking protection hoặc cài đặt người dùng.
+The `SameSite` attribute describes how cookies are sent in same-site/cross-site contexts; it does not grant third-party cookie permission on its own. A cookie with `SameSite=None` can still be blocked by browser tracking protection or user settings.
 
-## 5. SameSite và third-party cookie
+## 5. SameSite and third-party cookies
 
-Các giá trị phổ biến:
+Common values:
 
-| Giá trị | Hành vi khái quát |
+| Value | General behavior |
 | --- | --- |
-| `Strict` | Hạn chế cookie trong các ngữ cảnh cross-site |
-| `Lax` | Cho phép một số điều hướng top-level an toàn; hạn chế nhiều request cross-site khác |
-| `None` | Cho phép cookie trong ngữ cảnh cross-site theo SameSite; yêu cầu `Secure` trong browser hiện đại |
+| `Strict` | Restricts cookies in cross-site contexts |
+| `Lax` | Permits certain safe top-level navigations; restricts many other cross-site requests |
+| `None` | Allows cookies in cross-site contexts per `SameSite`; requires `Secure` in modern browsers |
 
-Ví dụ cookie session first-party:
+Example first-party session cookie:
 
 ```http
 Set-Cookie: __Host-session=opaque; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Ví dụ cookie cần hoạt động trong một số ngữ cảnh cross-site:
+Example cookie that needs to work in certain cross-site contexts:
 
 ```http
 Set-Cookie: widget_session=opaque; Path=/; Secure; HttpOnly; SameSite=None
 ```
 
-`SameSite=None; Secure` chỉ nói rằng cookie không bị SameSite loại bỏ vì ngữ cảnh cross-site. Nó không bảo đảm cookie được gửi nếu browser chặn third-party cookies, cookie không khớp domain/path, hết hạn hoặc thuộc partition khác.
+`SameSite=None; Secure` only states that the cookie is not excluded by `SameSite` due to cross-site context. It does not guarantee the cookie will be sent if the browser blocks third-party cookies, if domain/path do not match, if expired, or if it belongs to another partition.
 
-Không dùng `SameSite=None` cho mọi cookie theo mặc định. Với session first-party, `Lax` hoặc `Strict` thường phù hợp hơn tùy luồng điều hướng và yêu cầu sản phẩm.
+Do not use `SameSite=None` for all cookies by default. For first-party sessions, `Lax` or `Strict` is usually more suitable depending on navigation flows and product requirements.
 
-## 6. Third-party cookie bị chặn như thế nào?
+## 6. How are third-party cookies blocked?
 
-Browser và người dùng có thể áp dụng các chính sách khác nhau:
+Browsers and users may enforce different policies:
 
-- Chặn cookie bên thứ ba trong mọi ngữ cảnh.
-- Chặn theo danh sách tracker hoặc hành vi tracking.
-- Cho phép theo cài đặt site/user hoặc ngoại lệ.
-- Phân vùng cookie theo top-level site.
-- Yêu cầu Storage Access API hoặc một flow browser-mediated khác để truy cập trạng thái unpartitioned.
+- Blocking third-party cookies in all contexts.
+- Blocking based on tracker lists or tracking behavior.
+- Allowing based on site/user settings or exceptions.
+- Partitioning cookies by top-level site.
+- Requiring the Storage Access API or another browser-mediated flow to access unpartitioned state.
 
-Hành vi thực tế thay đổi theo browser, phiên bản, chế độ riêng tư, cài đặt người dùng và platform. Không khẳng định mọi browser đều chặn toàn bộ third-party cookie hoặc mọi browser đều cho phép chúng.
+Actual behavior varies by browser, version, privacy mode, user settings, and platform. Do not claim all browsers block all third-party cookies or that all browsers allow them.
 
-Một tích hợp chạy được trên browser này có thể không chạy trên browser khác. Ứng dụng phải thiết kế theo hướng third-party cookie có thể không khả dụng.
+An integration that works on one browser may fail on another. Applications must be designed on the assumption that third-party cookies may be unavailable.
 
-## 7. Vì sao browser hạn chế third-party cookie?
+## 7. Why do browsers restrict third-party cookies?
 
-Cookie bên thứ ba có thể cho phép cùng một dịch vụ nhận diện browser khi người dùng truy cập nhiều website khác nhau. Điều này hỗ trợ một số chức năng như đăng nhập nhúng, quảng cáo hoặc chống gian lận, nhưng cũng có thể tạo hồ sơ hoạt động xuyên site.
+Third-party cookies can enable the same service to recognize a browser across multiple websites. While this supports features such as embedded login, advertising, or fraud prevention, it can also build cross-site activity profiles.
 
-Rủi ro riêng tư:
+Privacy risks:
 
-- Theo dõi hoạt động qua nhiều website.
-- Liên kết hành vi từ các ngữ cảnh không liên quan.
-- Tạo hồ sơ quảng cáo mà người dùng khó nhận biết.
-- Chia sẻ định danh giữa các bên không có quan hệ trực tiếp với người dùng.
-- Kết hợp cookie với IP, fingerprint và metadata khác.
+- Tracking activity across multiple websites.
+- Linking behavior from unrelated contexts.
+- Building advertising profiles users can barely notice.
+- Sharing identifiers across parties with no direct user relationship.
+- Combining cookies with IPs, fingerprints, and other metadata.
 
-Việc chặn hoặc partition cookie làm giảm khả năng dùng cùng một định danh trên mọi top-level site. Tuy vậy, cookie chỉ là một trong nhiều tín hiệu tracking; giảm third-party cookie không tự loại bỏ fingerprinting hoặc tracking qua server-side identifier.
+Blocking or partitioning cookies reduces the ability to use the same identifier across all top-level sites. However, cookies are only one of many tracking signals; reducing third-party cookies does not automatically eliminate fingerprinting or tracking via server-side identifiers.
 
-## 8. Storage partitioning là gì?
+## 8. What is storage partitioning?
 
-**Storage partitioning** là cách browser tách một số trạng thái lưu trữ theo top-level site, thay vì cho mọi ngữ cảnh nhúng của cùng một origin dùng chung một vùng dữ liệu.
+**Storage partitioning** is how browsers separate certain storage state by top-level site, rather than allowing all embedded contexts of the same origin to share one storage area.
 
-Ví dụ cùng một widget tại `https://widget.partner.test` được nhúng trong hai website:
+For example, the same widget at `https://widget.partner.test` is embedded in two websites:
 
 - `https://shop.example`.
 - `https://news.example`.
 
-Trong browser có partitioning phù hợp, widget có thể nhận hai vùng storage riêng:
+In a browser with appropriate partitioning, the widget can receive two separate storage areas:
 
 ```mermaid
 flowchart TD
   W["widget.partner.test"]
   W --> P1["Partition key: shop.example"]
   W --> P2["Partition key: news.example"]
-  P1 --> S1["Storage của widget trong shop"]
-  P2 --> S2["Storage của widget trong news"]
-  S1 -.->|"Không tự chia sẻ"| S2
+  P1 --> S1["Widget storage in shop"]
+  P2 --> S2["Widget storage in news"]
+  S1 -.->|"Not automatically shared"| S2
 ```
 
-Điều này ngăn widget tự động dùng cùng một trạng thái nhúng để theo dõi người dùng giữa hai top-level site trong các storage area đã được partition.
+This prevents the widget from automatically using the same embedded state to track users between the two top-level sites within partitioned storage areas.
 
-Partitioning không biến hai document thành same-origin, không thay SOP và không đảm bảo mọi API đều có cùng partition key. Phạm vi partition phụ thuộc browser và loại storage/API.
+Partitioning does not make two documents same-origin, does not replace SOP, and does not guarantee every API uses the same partition key. Partition scope depends on the browser and the storage/API type.
 
-## 9. Những loại trạng thái có thể bị partition
+## 9. Which types of state can be partitioned?
 
-Browser có thể partition hoặc cô lập nhiều loại trạng thái trong third-party context, ví dụ:
+Browsers can partition or isolate multiple types of state in third-party contexts, for example:
 
-- Cookie bên thứ ba trong cơ chế CHIPS hoặc partitioned cookie.
-- Một số storage API như localStorage, IndexedDB hoặc Cache Storage trong embedded context.
-- Network state/cache và các trạng thái liên quan theo chính sách browser.
-- Service worker hoặc các API lưu trữ khác theo quy tắc partition riêng của browser.
+- Third-party cookies under CHIPS or partitioned cookie mechanisms.
+- Certain storage APIs such as `localStorage`, IndexedDB, or Cache Storage in embedded contexts.
+- Network state/cache and related state per browser policy.
+- Service workers or other storage APIs under the browser's specific partitioning rules.
 
-Không giả định mọi API được partition giống nhau trên mọi browser. Khi xây widget, kiểm tra tài liệu và hành vi của API cụ thể.
+Do not assume every API is partitioned identically across all browsers. When building a widget, verify the documentation and behavior of specific APIs.
 
-Đặc biệt, localStorage trong iframe không nên được xem là kho chia sẻ toàn cục giữa tất cả website nhúng widget đó. Browser có thể cấp storage partition riêng theo top-level site.
+In particular, `localStorage` inside an iframe should not be treated as a global shared store across all websites embedding that widget. The browser may issue separate storage partitions per top-level site.
 
-## 10. CHIPS và Partitioned cookies
+## 10. CHIPS and Partitioned cookies
 
-CHIPS (Cookies Having Independent Partitioned State) cho phép cookie bên thứ ba được phân vùng theo top-level site. Cookie của widget có thể có trạng thái riêng khi widget được nhúng trên các website khác nhau.
+CHIPS (Cookies Having Independent Partitioned State) allows third-party cookies to be partitioned by top-level site. A widget's cookie can hold separate state when embedded on different websites.
 
-Ví dụ:
+Example:
 
 ```http
 Set-Cookie: __Host-widget_session=opaque; Path=/; Secure; HttpOnly; SameSite=None; Partitioned
 ```
 
-Các thuộc tính có ý nghĩa:
+Meaning of the attributes:
 
-- `Secure`: chỉ gửi qua kết nối an toàn.
-- `HttpOnly`: không cho JavaScript đọc cookie qua document.cookie.
-- `SameSite=None`: cho phép cookie trong ngữ cảnh cross-site theo SameSite rules.
-- `Partitioned`: yêu cầu cookie được lưu trong partition tương ứng.
-- Prefix `__Host-`: yêu cầu cookie host-only, Secure và Path=/ theo quy tắc prefix.
+- `Secure`: sent only over secure connections.
+- `HttpOnly`: prevents JavaScript from reading the cookie via `document.cookie`.
+- `SameSite=None`: permits the cookie in cross-site contexts per `SameSite` rules.
+- `Partitioned`: requests the cookie be stored in the corresponding partition.
+- Prefix `__Host-`: requires a host-only, `Secure` cookie with `Path=/` per prefix rules.
 
-Với cookie partitioned, cùng một widget origin có thể có cookie riêng theo top-level site. Cookie được tạo khi widget chạy trong `shop.example` không tự động là cookie dùng chung khi widget chạy trong `news.example`.
+With partitioned cookies, the same widget origin can have separate cookies per top-level site. A cookie created while the widget runs in `shop.example` is not automatically a shared cookie when the widget runs in `news.example`.
 
-CHIPS phù hợp với một số use case nhúng cần trạng thái riêng theo từng site, ví dụ giỏ hàng/phiên widget độc lập hoặc trạng thái bảo mật của một dịch vụ nhúng. Nó không phải cách khôi phục tracking xuyên site bằng một cookie toàn cục.
+CHIPS suits embedded use cases needing per-site isolated state, such as an independent widget cart/session or security state for an embedded service. It is not a way to restore cross-site tracking via a global cookie.
 
-Hỗ trợ và chi tiết triển khai phụ thuộc browser. Hãy feature-test bằng request thực tế và kiểm tra cookie trong DevTools.
+Support and implementation details depend on the browser. Feature-test with real requests and inspect cookies in DevTools.
 
-## 11. Cookie partitioned khác cookie unpartitioned
+## 11. Partitioned cookies vs. unpartitioned cookies
 
-| Đặc điểm | Cookie unpartitioned | Cookie Partitioned |
+| Characteristic | Unpartitioned cookie | Partitioned cookie |
 | --- | --- | --- |
-| Phạm vi trong third-party context | Có thể được chia sẻ giữa các top-level site nếu browser cho phép | Được tách theo partition key/top-level site |
-| Mục đích | Session first-party hoặc tích hợp cũ phụ thuộc third-party state | Trạng thái nhúng riêng theo từng top-level site |
-| Thuộc tính | Theo cookie rules thông thường | Có `Partitioned` và các điều kiện bảo mật liên quan |
-| Tracking xuyên site | Có thể tạo định danh dùng chung | Giảm khả năng dùng chung cookie giữa top-level site |
-| Tương thích | Có thể bị browser chặn | Phụ thuộc hỗ trợ CHIPS/partitioned cookies |
+| Scope in third-party context | Can be shared across top-level sites if browser allows | Separated by partition key/top-level site |
+| Purpose | First-party sessions or legacy integrations relying on third-party state | Embedded state isolated per top-level site |
+| Attributes | Follows standard cookie rules | Includes `Partitioned` and related security conditions |
+| Cross-site tracking | Can create a shared identifier | Reduces cookie sharing across top-level sites |
+| Compatibility | May be blocked by browsers | Depends on CHIPS/partitioned cookie support |
 
-Cookie partitioned không tự động thay thế mọi cookie hiện có. Ứng dụng phải thiết kế session model và backend để hiểu partition context, đồng thời xử lý trường hợp browser không hỗ trợ.
+Partitioned cookies do not automatically replace all existing cookies. Applications must design session models and backends to understand partition context while handling browsers without support.
 
 ## 12. Storage Access API
 
-Một số dịch vụ nhúng có use case cần truy cập trạng thái first-party/unpartitioned của chính chúng, ví dụ đăng nhập đã tồn tại khi người dùng mở widget trong iframe.
+Some embedded services have legitimate use cases requiring access to their own first-party/unpartitioned state, such as an existing login when a user opens a widget in an iframe.
 
-Storage Access API cung cấp cơ chế để embedded document yêu cầu browser cấp quyền truy cập storage không partition trong một số điều kiện:
+The Storage Access API provides a mechanism for an embedded document to request browser permission to access unpartitioned storage under certain conditions:
 
 ```js
 async function requestEmbeddedStorageAccess() {
@@ -236,53 +236,53 @@ async function requestEmbeddedStorageAccess() {
 }
 ```
 
-Browser có thể yêu cầu user activation, tương tác trước đó với site ở top-level, permission prompt hoặc điều kiện khác. API có thể bị từ chối và hỗ trợ không giống nhau giữa browser.
+The browser may require user activation, prior interaction with the site at top level, a permission prompt, or other conditions. The API may be denied, and support varies across browsers.
 
-Hãy gọi API trong một hành động có ý nghĩa của người dùng, ví dụ bấm “Kết nối tài khoản”. Không gọi lặp lại tự động để ép browser cấp quyền.
+Invoke the API during a meaningful user action, such as clicking "Connect account." Do not call it repeatedly in the background to force browser approval.
 
-Storage Access API không phải lối tắt để vượt qua mọi privacy control. Nó là một cơ chế có điều kiện và browser vẫn quyết định có cấp quyền hay không.
+The Storage Access API is not a shortcut to bypass all privacy controls. It is a conditional mechanism, and the browser still decides whether to grant access.
 
-## 13. Thiết kế fallback khi Storage Access bị từ chối
+## 13. Designing fallbacks when Storage Access is denied
 
-Nếu browser không hỗ trợ hoặc người dùng từ chối, ứng dụng cần có luồng thay thế:
+If the browser does not support it or the user declines, the application needs alternative flows:
 
-- Cho người dùng mở dịch vụ ở top-level context để đăng nhập.
-- Dùng redirect/top-level navigation tới identity provider rồi quay lại bằng authorization code.
-- Dùng FedCM nếu use case và browser support phù hợp.
-- Dùng CHIPS nếu widget chỉ cần trạng thái độc lập theo từng top-level site.
-- Cho phép tính năng hoạt động ở chế độ guest nếu phù hợp.
-- Giải thích rõ vì sao widget chưa thể kết nối tài khoản.
+- Let the user open the service in a top-level context to sign in.
+- Use a redirect/top-level navigation to the identity provider and return via an authorization code.
+- Use FedCM if the use case and browser support match.
+- Use CHIPS if the widget only needs independent state per top-level site.
+- Allow the feature to run in guest mode where appropriate.
+- Clearly explain why the widget cannot yet connect the account.
 
-Không làm:
+Do not:
 
-- Hiện prompt liên tục sau khi bị từ chối.
-- Giấu nội dung hoặc ép người dùng tắt privacy protection.
-- Thu thập thêm fingerprint để thay thế cookie bị chặn.
-- Chuyển token nhạy cảm qua query string hoặc postMessage không xác minh.
+- Repeatedly show prompts after denial.
+- Hide content or coerce users into disabling privacy protections.
+- Collect additional fingerprints to replace blocked cookies.
+- Pass sensitive tokens through query strings or unverified `postMessage`.
 
-## 14. Third-party cookie và đăng nhập nhúng
+## 14. Third-party cookies and embedded login
 
-Một mô hình cũ thường là:
+A legacy pattern typically looked like:
 
-1. Website A nhúng iframe từ identity provider B.
-2. Iframe B đọc cookie phiên unpartitioned của B.
-3. Iframe xác định user đã đăng nhập.
-4. Iframe cung cấp trạng thái đăng nhập cho A.
+1. Website A embeds an iframe from identity provider B.
+2. Iframe B reads B's unpartitioned session cookie.
+3. The iframe determines the user is logged in.
+4. The iframe provides the login status to A.
 
-Mô hình này có thể thất bại khi browser chặn third-party cookie hoặc partition storage. Không nên xây kiến trúc đăng nhập mới dựa trên giả định cookie B luôn khả dụng trong iframe A.
+This model can fail when browsers block third-party cookies or partition storage. Do not build new login architectures assuming B's cookies are always available inside A's iframe.
 
-Các hướng thay thế:
+Alternative approaches:
 
-- Top-level redirect tới identity provider, sau đó quay lại qua authorization code.
-- FedCM hoặc cơ chế identity browser-mediated phù hợp.
-- Storage Access API khi use case thật sự cần và browser cho phép.
-- Session first-party tại origin ứng dụng.
+- Top-level redirect to the identity provider, returning via authorization code.
+- FedCM or an appropriate browser-mediated identity mechanism.
+- Storage Access API when the use case genuinely needs it and the browser permits it.
+- First-party sessions on the application origin.
 
-Luồng OAuth/OIDC cần dùng state, nonce, PKCE theo loại client và xác minh issuer/audience/redirect URI ở backend. Không coi việc iframe đọc được cookie là bằng chứng authorization.
+OAuth/OIDC flows must use `state`, `nonce`, PKCE per client type, and backend verification of issuer/audience/redirect URI. Do not treat an iframe's ability to read a cookie as proof of authorization.
 
-## 15. Fetch credentials không vượt qua third-party cookie policy
+## 15. Fetch credentials do not bypass third-party cookie policy
 
-Frontend có thể gọi:
+A frontend might call:
 
 ```js
 const response = await fetch("https://widget.partner.test/api/session", {
@@ -290,18 +290,18 @@ const response = await fetch("https://widget.partner.test/api/session", {
 });
 ```
 
-`credentials: "include"` yêu cầu Fetch cho phép sử dụng credentials trong request cross-origin. Nhưng browser vẫn áp dụng:
+`credentials: "include"` tells Fetch to allow credentials in cross-origin requests. However, the browser still enforces:
 
-- Cookie Domain/Path matching.
-- Secure và expiry.
-- SameSite.
+- Cookie `Domain`/`Path` matching.
+- `Secure` and expiry.
+- `SameSite`.
 - Third-party cookie blocking.
-- Cookie partitioning và top-level site key.
-- Các privacy setting của người dùng/browser.
+- Cookie partitioning and top-level site keys.
+- User/browser privacy settings.
 
-Vì vậy, code dùng include không bảo đảm cookie unpartitioned sẽ được gửi trong iframe.
+Therefore, code using `include` does not guarantee unpartitioned cookies will be sent in an iframe.
 
-Nếu JavaScript cần đọc response cross-origin, server còn phải cấu hình CORS credentialed:
+If JavaScript needs to read the cross-origin response, the server must also configure credentialed CORS:
 
 ```http
 Access-Control-Allow-Origin: https://shop.example
@@ -309,123 +309,123 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-CORS và cookie policy là hai lớp khác nhau. CORS hợp lệ không ép browser gửi cookie bị chặn; cookie được gửi cũng không đồng nghĩa JavaScript được phép đọc response.
+CORS and cookie policy are two separate layers. Valid CORS does not force the browser to send blocked cookies; a sent cookie also does not mean JavaScript is permitted to read the response.
 
-## 16. CORS không thay thế quyền truy cập cookie/storage
+## 16. CORS does not replace cookie/storage access permissions
 
-CORS điều khiển việc JavaScript ở origin này có thể đọc response cross-origin hay không. Nó không cấp quyền đọc:
+CORS controls whether JavaScript at one origin can read a cross-origin response. It does not grant read access to:
 
-- Cookie jar của origin khác.
-- localStorage hoặc IndexedDB của origin khác.
-- DOM của iframe cross-origin.
-- Cache Storage của một origin khác.
+- Another origin's cookie jar.
+- Another origin's `localStorage` or IndexedDB.
+- The DOM of a cross-origin iframe.
+- Another origin's Cache Storage.
 
-Ví dụ:
+Example:
 
 ```js
-// Có thể đọc response nếu server cho phép CORS.
+// Can read the response if the server allows CORS.
 const response = await fetch("https://api.partner.test/public", {
   mode: "cors",
 });
 
-// Không vì CORS mà được đọc localStorage của partner.test.
+// CORS does not grant permission to read partner.test's localStorage.
 ```
 
-Muốn chia sẻ dữ liệu giữa hai origin, dùng API có authentication/authorization hoặc giao thức cross-origin có kiểm tra nguồn, schema và quyền. Không nới CORS để thay thế thiết kế storage.
+To share data between two origins, use authenticated/authorized APIs or a cross-origin protocol with source, schema, and permission validation. Do not loosen CORS to substitute for storage design.
 
-## 17. Third-party cookie và CSRF
+## 17. Third-party cookies and CSRF
 
-Cookie tự động được browser gửi theo request context có thể tạo rủi ro CSRF. Third-party cookie blocking có thể giảm một số request cross-site mang cookie, nhưng không nên coi đó là CSRF defense duy nhất.
+Cookies automatically sent by the browser based on request context can create CSRF risks. Third-party cookie blocking may reduce some cross-site requests carrying cookies, but should not be treated as the sole CSRF defense.
 
-Lý do:
+Reasons:
 
-- Cookie first-party vẫn được gửi trong các request same-site phù hợp.
-- Một số cross-site navigation vẫn có hành vi cookie theo SameSite=Lax.
-- Browser policy khác nhau và có thể thay đổi.
-- Attacker có thể khai thác các endpoint, subdomain hoặc flow khác.
-- Client không phải browser có thể gửi request mà không tuân theo cookie privacy policy của browser.
+- First-party cookies are still sent in matching same-site requests.
+- Certain cross-site navigations still carry cookies under `SameSite=Lax`.
+- Browser policies vary and can change.
+- Attackers can exploit other endpoints, subdomains, or flows.
+- Non-browser clients can send requests without obeying browser cookie privacy policies.
 
-Endpoint thay đổi trạng thái cần:
+State-changing endpoints require:
 
-- CSRF token được xác minh ở server.
-- SameSite phù hợp cho session cookie.
-- Kiểm tra Origin/Referer hoặc Fetch Metadata theo threat model.
-- Không dùng GET để thay đổi trạng thái.
-- Xác thực và authorization từng thao tác.
+- Server-verified CSRF tokens.
+- Appropriate `SameSite` for session cookies.
+- `Origin`/`Referer` or Fetch Metadata checks per threat model.
+- No GET requests for state changes.
+- Authentication and per-action authorization.
 
-Privacy protection và CSRF protection có mục tiêu liên quan nhưng không thay thế nhau.
+Privacy protection and CSRF protection have related goals but do not replace each other.
 
-## 18. Third-party cookie và tracking
+## 18. Third-party cookies and tracking
 
-Cookie bên thứ ba có thể làm một dịch vụ nhận diện cùng browser trên nhiều website. Tuy nhiên, tracking có thể dùng thêm:
+Third-party cookies can allow a service to recognize the same browser across multiple websites. However, tracking can also use:
 
-- IP address và network metadata.
-- Browser/device fingerprint.
-- URL parameters và click identifiers.
+- IP addresses and network metadata.
+- Browser/device fingerprints.
+- URL parameters and click identifiers.
 - Login-based identifiers.
 - Server-side event correlation.
-- Pixel hoặc resource request từ nhiều website.
+- Pixels or resource requests across multiple websites.
 
-Chặn third-party cookie giảm một kênh tracking nhưng không tự bảo đảm ẩn danh. Ứng dụng nên giảm thu thập dữ liệu, giới hạn retention, minh bạch mục đích và không tìm cách né privacy control của browser.
+Blocking third-party cookies reduces one tracking channel but does not guarantee anonymity. Applications should minimize data collection, bound retention, be transparent about purposes, and avoid circumventing browser privacy controls.
 
-Khi tích hợp analytics/advertising:
+When integrating analytics/advertising:
 
-- Chỉ tải script cần thiết.
-- Kiểm soát domain bên thứ ba trong CSP.
-- Không gửi token/session identifier vào URL hoặc analytics event.
-- Giới hạn dữ liệu và thời gian lưu.
-- Tôn trọng consent và privacy settings theo yêu cầu sản phẩm/pháp lý.
-- Đánh giá server-side tracking như một xử lý dữ liệu riêng, không coi nó là cách thay thế vô hại cho cookie.
+- Load only necessary scripts.
+- Constrain third-party domains in CSP.
+- Do not put tokens/session identifiers in URLs or analytics events.
+- Limit collected data and retention durations.
+- Respect consent and privacy settings per product/legal requirements.
+- Evaluate server-side tracking as a distinct data processing activity rather than treating it as a harmless substitute for cookies.
 
-## 19. Cookie prefix và thuộc tính bảo vệ
+## 19. Cookie prefixes and protective attributes
 
-Cookie session first-party có thể dùng prefix `__Host-`:
+First-party session cookies can use the `__Host-` prefix:
 
 ```http
 Set-Cookie: __Host-session=opaque; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-`__Host-` yêu cầu:
+`__Host-` requires:
 
-- Có `Secure`.
-- Có `Path=/`.
-- Không có thuộc tính `Domain`.
+- `Secure`.
+- `Path=/`.
+- No `Domain` attribute.
 
-Điều này giới hạn cookie ở host tạo ra, giảm một số rủi ro cookie domain rộng giữa subdomain.
+This restricts the cookie to the issuing host, reducing certain broad-domain cookie risks across subdomains.
 
-Cookie cho widget cross-site partitioned có thể dùng:
+Cookies for cross-site partitioned widgets can use:
 
 ```http
 Set-Cookie: __Host-widget=opaque; Path=/; Secure; HttpOnly; SameSite=None; Partitioned
 ```
 
-Prefix và thuộc tính cookie cần được browser hỗ trợ. Kiểm tra cookie thực tế trong DevTools; server không nên giả định mọi browser đều chấp nhận cùng một thuộc tính mới.
+Cookie prefixes and attributes require browser support. Verify actual cookies in DevTools; servers should not assume every browser accepts every new attribute.
 
-Không đặt session cookie vào `localStorage` chỉ để né third-party cookie blocking. JavaScript có thể đọc localStorage, làm tăng tác động của XSS và không giải quyết privacy partitioning một cách an toàn.
+Do not place session cookies into `localStorage` just to evade third-party cookie blocking. JavaScript can read `localStorage`, increasing XSS impact without safely solving privacy partitioning.
 
-## 20. Logout và thu hồi trạng thái nhúng
+## 20. Logout and revoking embedded state
 
-Một dịch vụ có thể được đăng nhập ở top-level context và đồng thời xuất hiện trong nhiều iframe. Khi logout, ứng dụng cần xác định:
+A service may be signed in at top-level context while simultaneously appearing in multiple iframes. On logout, the application must determine:
 
-- Session server nào cần thu hồi.
-- Cookie first-party nào cần hết hạn.
-- Cookie partitioned ở những top-level site nào có thể còn tồn tại.
-- Token hoặc state nào đang được giữ trong memory/storage.
-- Các iframe đang mở có cần nhận thông báo logout hay không.
+- Which server sessions need to be revoked.
+- Which first-party cookies need to be expired.
+- Which top-level sites may still hold partitioned cookies.
+- Which tokens or state are held in memory/storage.
+- Whether open iframes need to receive logout notifications.
 
-Xóa cookie trong một partition không nhất thiết xóa cookie ở partition khác. Server-side session revocation là lớp quan trọng để ngăn session cũ tiếp tục được dùng.
+Deleting a cookie in one partition does not necessarily delete cookies in other partitions. Server-side session revocation is a critical layer to prevent stale sessions from continuing to work.
 
-Ví dụ xóa cookie host-only:
+Example of deleting a host-only cookie:
 
 ```http
 Set-Cookie: __Host-widget=; Path=/; Secure; HttpOnly; SameSite=None; Partitioned; Max-Age=0
 ```
 
-Để xóa cookie, các thuộc tính định danh cookie phải phù hợp với cookie đã tạo. Với partitioned cookie, thao tác xóa phải diễn ra trong ngữ cảnh partition phù hợp; không giả định một response ở top-level context có thể xóa mọi partition của cookie.
+To delete a cookie, the identifying attributes must match the cookie as created. For partitioned cookies, the deletion must happen in the matching partition context; do not assume a single top-level response clears all cookie partitions.
 
-## 21. Cấu hình server cho CHIPS và credentialed CORS
+## 21. Server configuration for CHIPS and credentialed CORS
 
-Ví dụ endpoint widget trả cookie partitioned:
+Example widget endpoint returning a partitioned cookie:
 
 ```http
 HTTP/1.1 200 OK
@@ -437,122 +437,122 @@ Cache-Control: private, no-store
 Content-Type: application/json
 ```
 
-Response này minh họa các lớp độc lập:
+This response illustrates independent layers:
 
-- `Set-Cookie` đề nghị browser lưu cookie theo thuộc tính.
-- `Partitioned` yêu cầu trạng thái cookie tách theo partition.
-- CORS cho phép origin được liệt kê đọc response khi credentials mode phù hợp.
-- `Cache-Control` hạn chế lưu response cá nhân hóa.
+- `Set-Cookie` asks the browser to store the cookie with the given attributes.
+- `Partitioned` requests cookie state separation per partition.
+- CORS permits the listed origin to read the response when credentials mode matches.
+- `Cache-Control` restricts caching of personalized responses.
 
-Không phản chiếu Origin tùy tiện. Backend phải kiểm tra allowlist trước khi trả `Access-Control-Allow-Origin`. Nếu widget được nhúng trên nhiều top-level site, response CORS cần xử lý origin theo cấu hình đã kiểm duyệt và cache phải vary đúng.
+Do not reflect `Origin` arbitrarily. The backend must check an allowlist before returning `Access-Control-Allow-Origin`. If the widget is embedded across multiple top-level sites, CORS responses must handle origins via an approved configuration and caches must vary properly.
 
-## 22. Kiểm thử third-party cookie bằng DevTools
+## 22. Testing third-party cookies with DevTools
 
-Thực hành trên staging/lab với hai registrable domain do bạn kiểm soát, ví dụ `https://shop.example.test` và `https://widget.partner.test`. Dùng cookie giả lập, không dùng session thật.
+Practice on staging/lab using two registrable domains you control, e.g. `https://shop.example.test` and `https://widget.partner.test`. Use synthetic cookies, never real sessions.
 
-### Bước 1 — Tạo first-party và embedded context
+### Step 1 — Create first-party and embedded contexts
 
-Mở widget ở top-level tab rồi nhúng cùng widget trong iframe của site còn lại. Ghi nhận top-level site và embedded origin.
+Open the widget in a top-level tab, then embed the same widget inside an iframe on the other site. Note the top-level site and embedded origin.
 
-### Bước 2 — Đặt cookie thử nghiệm
+### Step 2 — Set test cookies
 
-Thử các cookie:
+Test these cookies:
 
 - `SameSite=Lax; Secure`.
 - `SameSite=None; Secure`.
 - `SameSite=None; Secure; Partitioned`.
 
-Mở DevTools → Application/Storage → Cookies. Kiểm tra thuộc tính và trạng thái blocked/partitioned nếu browser hiển thị.
+Open DevTools → Application/Storage → Cookies. Inspect attributes and blocked/partitioned status if displayed by the browser.
 
-### Bước 3 — Quan sát request
+### Step 3 — Observe requests
 
-Mở Network, chọn request tới widget host. Kiểm tra:
+Open Network and select requests to the widget host. Check:
 
-- Request có gửi Cookie header không.
-- Cookie nào bị blocked và lý do browser hiển thị.
-- Response Set-Cookie có được lưu không.
-- Request có thuộc top-level site/partition dự kiến không.
+- Whether the request sends the `Cookie` header.
+- Which cookies are blocked and the reason shown by the browser.
+- Whether the `Set-Cookie` response is stored.
+- Whether the request belongs to the expected top-level site/partition.
 
-### Bước 4 — Bật third-party cookie blocking
+### Step 4 — Enable third-party cookie blocking
 
-Thay đổi browser privacy setting hoặc dùng chế độ test phù hợp. Reload iframe và so sánh với top-level context. Không kết luận chỉ từ một browser.
+Change browser privacy settings or use an appropriate test mode. Reload the iframe and compare with the top-level context. Do not draw conclusions from a single browser.
 
-### Bước 5 — Kiểm tra partitioning
+### Step 5 — Test partitioning
 
-Nhúng widget vào hai top-level site khác nhau. Ghi dữ liệu thử nghiệm trong widget storage và kiểm tra mỗi context có nhận state riêng không. Thử cookie có `Partitioned` nếu browser hỗ trợ.
+Embed the widget in two different top-level sites. Write test data into widget storage and check whether each context receives separate state. Test a cookie with `Partitioned` if the browser supports it.
 
-### Bước 6 — Kiểm tra Storage Access API
+### Step 6 — Test the Storage Access API
 
-Thử `hasStorageAccess()` và `requestStorageAccess()` trong iframe sau một thao tác người dùng phù hợp. Quan sát permission, lỗi và fallback khi browser từ chối.
+Test `hasStorageAccess()` and `requestStorageAccess()` inside the iframe after an appropriate user interaction. Observe permissions, errors, and fallbacks when the browser denies access.
 
-### Bước 7 — Tách CORS khỏi cookie policy
+### Step 7 — Separate CORS from cookie policy
 
-Giữ CORS hợp lệ nhưng chặn third-party cookie; sau đó cho cookie nhưng làm ACAO không hợp lệ. Quan sát hai lỗi khác nhau: cookie không được gửi và JavaScript không được đọc response.
+Keep CORS valid while blocking third-party cookies; then allow cookies while breaking ACAO. Observe the two distinct errors: cookies not sent vs. JavaScript unable to read the response.
 
-## 23. Chẩn đoán lỗi thường gặp
+## 23. Troubleshooting common errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Cookie có ở top-level nhưng mất trong iframe | Third-party cookie bị chặn hoặc partition khác | Kiểm tra browser privacy policy, CHIPS và Storage Access API |
-| `SameSite=None` nhưng cookie vẫn bị chặn | Thiếu Secure, browser chặn third-party hoặc cookie không khớp | Kiểm tra Set-Cookie và blocked reason |
-| Widget có trạng thái khác trên hai website | Storage/cookie partitioning theo top-level site | Thiết kế state độc lập hoặc flow first-party |
-| Fetch include nhưng không có Cookie header | Cookie policy/partitioning loại cookie trước khi gửi | Kiểm tra request context và cookie jar |
-| Cookie gửi được nhưng Fetch báo CORS | Response thiếu ACAO/ACAC hoặc origin không khớp | Sửa CORS allowlist và credentials response |
-| Storage Access API reject | Thiếu user activation, chưa đủ điều kiện hoặc browser không hỗ trợ | Hiển thị fallback top-level login |
-| Đăng nhập nhúng mất sau khi đổi browser | Browser policy hoặc partition behavior khác | Không phụ thuộc unpartitioned third-party cookie |
-| CHIPS cookie không xuất hiện | Browser không hỗ trợ hoặc thuộc tính/cú pháp không hợp lệ | Feature-test và kiểm tra DevTools |
-| Logout ở top-level nhưng iframe còn trạng thái | Partitioned state hoặc server session chưa thu hồi | Thu hồi session server-side và xử lý từng partition |
-| CORS hoạt động nhưng localStorage vẫn không đọc được | CORS không cấp quyền storage cross-origin | Dùng API có authorization hoặc giao thức chia sẻ dữ liệu |
+| Cookie exists at top level but disappears in iframe | Third-party cookie blocked or different partition | Check browser privacy policy, CHIPS, and Storage Access API |
+| `SameSite=None` yet cookie is still blocked | Missing `Secure`, browser blocks third-party, or cookie mismatch | Check `Set-Cookie` and blocked reason |
+| Widget has different state on two websites | Storage/cookie partitioning by top-level site | Design per-site independent state or first-party flow |
+| Fetch `include` yet no `Cookie` header | Cookie policy/partitioning excludes cookie before sending | Check request context and cookie jar |
+| Cookie is sent yet Fetch reports CORS error | Response missing ACAO/ACAC or origin mismatch | Fix CORS allowlist and credentials response |
+| Storage Access API rejects | Missing user activation, unmet conditions, or unsupported browser | Present a top-level login fallback |
+| Embedded login disappears after switching browsers | Differing browser policy or partition behavior | Do not rely on unpartitioned third-party cookies |
+| CHIPS cookie does not appear | Unsupported browser or invalid attributes/syntax | Feature-test and inspect DevTools |
+| Logout at top level yet iframe retains state | Partitioned state or unrevoked server session | Revoke session server-side and handle each partition |
+| CORS works yet `localStorage` remains unreadable | CORS does not grant cross-origin storage access | Use authorized APIs or a data-sharing protocol |
 
-## 24. Những ngộ nhận thường gặp
+## 24. Common misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Cross-origin luôn là third-party.” | Subdomain có thể khác origin nhưng same-site. |
-| “SameSite=None bảo đảm cookie được gửi.” | Browser vẫn có thể chặn third-party cookie hoặc yêu cầu partition/access. |
-| “Fetch include vượt qua cookie blocking.” | Include chỉ cho phép credentials theo Fetch; browser privacy policy vẫn áp dụng. |
-| “CORS bật cookie.” | CORS cho phép đọc response; cookie policy quyết định cookie có được gửi/lưu không. |
-| “Partitioned cookie dùng chung trên mọi website.” | Cookie được tách theo partition key/top-level site. |
-| “Storage Access API luôn cấp quyền nếu được gọi.” | Browser có thể yêu cầu điều kiện/gesture hoặc từ chối. |
-| “Third-party cookie blocking loại bỏ mọi tracking.” | Fingerprinting, login identifier và server-side correlation vẫn có thể tồn tại. |
-| “Cookie Domain rộng làm subdomain same-origin.” | Cookie scope không thay origin tuple hoặc SOP. |
-| “Xóa cookie ở một nơi xóa mọi partition.” | Partitioned state có thể cần xử lý trong từng partition; thu hồi server-side vẫn quan trọng. |
-| “Third-party cookie blocking là CSRF protection.” | Endpoint vẫn cần CSRF token, SameSite và authorization server-side. |
+| "Cross-origin is always third-party." | Subdomains can be cross-origin yet same-site. |
+| "SameSite=None guarantees the cookie is sent." | Browsers may still block third-party cookies or require partitioning/access. |
+| "Fetch include bypasses cookie blocking." | `include` only permits credentials per Fetch; browser privacy policies still apply. |
+| "CORS enables cookies." | CORS permits reading responses; cookie policy decides whether cookies are sent/stored. |
+| "Partitioned cookies are shared across all websites." | Cookies are separated by partition key/top-level site. |
+| "Storage Access API always grants access when called." | Browsers may require conditions/gestures or deny access. |
+| "Third-party cookie blocking eliminates all tracking." | Fingerprinting, login identifiers, and server-side correlation can still exist. |
+| "A broad cookie Domain makes subdomains same-origin." | Cookie scope does not change the origin tuple or SOP. |
+| "Deleting a cookie in one place deletes all partitions." | Partitioned state may need handling per partition; server-side revocation remains critical. |
+| "Third-party cookie blocking is CSRF protection." | Endpoints still need CSRF tokens, `SameSite`, and server-side authorization. |
 
-## 25. Checklist thiết kế tích hợp third-party cookie
+## 25. Third-party cookie integration design checklist
 
-- Xác định top-level site và embedded site cho từng luồng.
-- Phân biệt origin với schemeful site; không dùng thuật ngữ thay thế nhau.
-- Không dựa vào unpartitioned third-party cookie để duy trì đăng nhập xuyên site.
-- Dùng cookie first-party với Secure, HttpOnly và SameSite phù hợp.
-- Chỉ dùng SameSite=None; Secure khi thực sự cần cross-site context.
-- Đánh giá CHIPS/Partitioned cookie nếu widget cần state độc lập theo top-level site.
-- Dùng Storage Access API có điều kiện, sau tương tác người dùng và có fallback.
-- Ưu tiên top-level redirect, authorization code hoặc FedCM cho federated login phù hợp.
-- Tách CORS, cookie policy, SOP và storage access thành các lớp riêng.
-- Không phản chiếu Origin tùy tiện; dùng allowlist và Vary: Origin.
-- Bảo vệ endpoint cookie-authenticated khỏi CSRF.
-- Không chuyển token/session secret qua URL, log hoặc analytics.
-- Giới hạn tracking, dữ liệu thu thập và thời gian lưu.
-- Thu hồi session server-side khi logout; xử lý cookie partitioned theo đúng context.
-- Kiểm thử trên nhiều browser, private mode, third-party blocking và top-level site khác nhau.
+- Identify top-level site and embedded site for each flow.
+- Distinguish origin from schemeful site; do not use the terms interchangeably.
+- Do not rely on unpartitioned third-party cookies to maintain cross-site logins.
+- Use first-party cookies with `Secure`, `HttpOnly`, and appropriate `SameSite`.
+- Use `SameSite=None; Secure` only when a cross-site context is genuinely required.
+- Evaluate CHIPS/Partitioned cookies if the widget needs independent state per top-level site.
+- Use the Storage Access API conditionally, after user interaction, and with a fallback.
+- Prefer top-level redirects, authorization code, or FedCM for appropriate federated logins.
+- Keep CORS, cookie policy, SOP, and storage access as separate layers.
+- Do not reflect `Origin` arbitrarily; use an allowlist and `Vary: Origin`.
+- Protect cookie-authenticated endpoints against CSRF.
+- Do not pass tokens/session secrets through URLs, logs, or analytics.
+- Bound tracking, collected data, and retention durations.
+- Revoke sessions server-side on logout; handle partitioned cookies in the appropriate context.
+- Test across multiple browsers, private modes, third-party blocking, and different top-level sites.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-check questions
 
-1. Third-party cookie được xác định theo ngữ cảnh nào?
-2. Origin, schemeful site và top-level site khác nhau ra sao?
-3. Vì sao hai subdomain có thể cross-origin nhưng same-site?
-4. SameSite=None; Secure cho phép điều gì và không bảo đảm điều gì?
-5. Browser có thể chặn third-party cookie theo những cách nào?
-6. Storage partitioning giúp giới hạn tracking xuyên site ra sao?
-7. CHIPS và thuộc tính Partitioned dùng để làm gì?
-8. Cookie partitioned khác cookie unpartitioned thế nào?
-9. Storage Access API hoạt động trong điều kiện nào?
-10. Vì sao Fetch credentials include không vượt qua third-party cookie blocking?
-11. CORS khác cookie policy và storage access như thế nào?
-12. Vì sao third-party cookie blocking không thay CSRF protection?
-13. Có thể thay đăng nhập nhúng bằng những flow nào?
-14. Khi logout, vì sao cần thu hồi session server-side?
-15. Cần quan sát những gì trong DevTools để xác định cookie bị chặn?
+1. By what context is a third-party cookie determined?
+2. How do origin, schemeful site, and top-level site differ?
+3. Why can two subdomains be cross-origin yet same-site?
+4. What does `SameSite=None; Secure` permit, and what does it not guarantee?
+5. In what ways can browsers block third-party cookies?
+6. How does storage partitioning help limit cross-site tracking?
+7. What are CHIPS and the `Partitioned` attribute used for?
+8. How does a partitioned cookie differ from an unpartitioned cookie?
+9. Under what conditions does the Storage Access API operate?
+10. Why does Fetch `credentials: include` not bypass third-party cookie blocking?
+11. How does CORS differ from cookie policy and storage access?
+12. Why does third-party cookie blocking not replace CSRF protection?
+13. What flows can replace embedded login?
+14. Why is server-side session revocation necessary on logout?
+15. What should be observed in DevTools to determine why a cookie was blocked?
 
-**Ghi nhớ:** Third-party cookie được quyết định theo ngữ cảnh top-level site và site của request, không chỉ theo hostname. SameSite, browser blocking và storage partitioning có thể khiến cookie không được gửi hoặc được tách riêng theo từng top-level site. CHIPS hỗ trợ cookie partitioned cho widget; Storage Access API có thể cấp quyền unpartitioned trong điều kiện browser cho phép. CORS không mở quyền cookie/storage và Fetch include không vượt qua privacy policy. Hãy ưu tiên session first-party, partitioned state khi phù hợp, flow đăng nhập top-level/FedCM và bảo vệ CSRF ở server.
+**Remember:** Third-party cookies are determined by the top-level site context and the request's site, not by hostname alone. `SameSite`, browser blocking, and storage partitioning can prevent cookies from being sent or isolate them per top-level site. CHIPS supports partitioned cookies for widgets; the Storage Access API can grant unpartitioned access under browser-permitted conditions. CORS does not unlock cookies/storage, and Fetch `include` does not bypass privacy policies. Favor first-party sessions, partitioned state where suitable, top-level/FedCM login flows, and server-side CSRF protection.

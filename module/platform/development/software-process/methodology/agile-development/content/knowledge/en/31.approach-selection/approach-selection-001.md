@@ -1,1024 +1,1024 @@
-# Đánh giá mức bất định về nhu cầu và giải pháp
+# Assessing Uncertainty in Demand and Solution
 
-## 1. Trước khi chọn cách phát triển, hãy hỏi điều gì chưa được biết
+## 1. Before Choosing a Development Approach, Ask What Is Still Unknown
 
-Một nền tảng học trực tuyến nhận được yêu cầu: **“Hãy xây hệ thống gợi ý bài học bằng AI để học viên quay lại học nhiều hơn.”** Một nhà quản lý cho rằng cách làm là viết tài liệu yêu cầu đầy đủ rồi giao đội kỹ thuật thực hiện trong ba tháng. Một Developer muốn thử mô hình gợi ý ngay. Product Owner băn khoăn: có thể học viên bỏ dở đơn giản vì **không tìm được bài tiếp theo**, chứ không phải vì thiếu gợi ý thông minh.
+An online learning platform receives a request: **"Let's build an AI lesson recommendation system so learners come back to study more."** A manager assumes the way to proceed is to write a complete requirements document and hand it to the engineering team to implement over three months. A Developer wants to experiment with a recommendation model right away. The Product Owner wonders: learners might be dropping off simply because **they cannot find the next lesson**, rather than lacking smart recommendations.
 
-Ở đây có **hai sự bất định khác nhau**:
+Here there are **two different uncertainties**:
 
-1. **Bất định về nhu cầu:** Học viên có thật sự cần một hệ thống gợi ý không? Vấn đề nào khiến họ bỏ dở? Ai gặp vấn đề, thường xuyên tới đâu, kết quả nào có giá trị?
-2. **Bất định về giải pháp:** Nếu đã hiểu nhu cầu, có thể tạo một giải pháp hoạt động đúng, đủ nhanh, an toàn dữ liệu, tương thích hệ thống và vận hành được không?
+1. **Demand uncertainty:** Do learners actually need a recommendation system? What problem is causing them to drop off? Who experiences the problem, how often, and what outcome is valuable?
+2. **Solution uncertainty:** Once the demand is understood, can we build a solution that works correctly, is fast enough, keeps data safe, is compatible with the system, and is operable?
 
-Nếu chưa biết **mình đang giải quyết đúng vấn đề hay không** mà đầu tư lớn vào công nghệ, nhóm có nguy cơ giao rất tốt **một thứ ít người cần**. Ngược lại, nếu nhu cầu đã được xác nhận nhưng kỹ thuật đồng bộ tiến độ có rủi ro mất dữ liệu, một cuộc phỏng vấn người học bổ sung **không tự giải quyết** vấn đề nhất quán dữ liệu.
+If the team does not yet know **whether it is solving the right problem** and invests heavily in technology, it risks delivering very well **something few people need**. Conversely, if the demand has been confirmed but the progress synchronization mechanism carries a risk of data loss, additional learner interviews **will not by themselves solve** the data consistency problem.
 
-**Đánh giá mức bất định về nhu cầu và giải pháp** là quá trình làm rõ **những giả định chưa được kiểm chứng**, mức độ ảnh hưởng nếu chúng sai, bằng chứng hiện có và **cách học rẻ, nhanh, an toàn nhất** trước khi cam kết giải pháp hoặc cách tổ chức delivery.
+**Assessing uncertainty in demand and solution** is the process of clarifying **unverified assumptions**, the impact if they are wrong, the existing evidence, and **the cheapest, fastest, and safest way to learn** before committing to a solution or a delivery approach.
 
-Trong module **AGILE_DEVELOPMENT**, mục tiêu là dùng các giá trị Agile để học qua phản hồi sớm, giao phần mềm tăng dần và liên tục cải tiến. User story, Product Backlog, Scrum, Kanban, XP, discovery, kiểm thử và các phép đo flow đều có ích, nhưng **không nên chọn thực hành chỉ vì tên framework**.
+In the **AGILE_DEVELOPMENT** module, the goal is to use Agile values to learn through early feedback, deliver software incrementally, and continuously improve. User stories, the Product Backlog, Scrum, Kanban, XP, discovery, testing, and flow metrics are all useful, but **a practice should not be chosen merely because of a framework's name**.
 
-> **Nguyên tắc chính:** Chọn cách tiếp cận theo **loại bất định cần giảm và hậu quả nếu đoán sai**. Không mặc định mọi công việc đều cần Sprint, mọi vấn đề đều cần prototype, hay mọi giải pháp kỹ thuật đều phải thiết kế đầy đủ từ đầu.
+> **Core principle:** Choose the approach based on **the type of uncertainty to reduce and the consequences of guessing wrong**. Do not assume by default that every piece of work needs a Sprint, every problem needs a prototype, or every technical solution must be designed completely up front.
 
-## 2. Phân biệt những khái niệm dễ bị dùng lẫn
+## 2. Distinguishing Commonly Confused Concepts
 
-**Bất định (uncertainty)** là khi thông tin hiện có chưa đủ để dự đoán hoặc quyết định một cách đáng tin trong phạm vi đang xét. Nó không đồng nghĩa với sự thiếu trách nhiệm, cũng không có nghĩa nhóm phải tìm cách xóa mọi điều chưa biết trước khi bắt đầu.
+**Uncertainty** is when available information is insufficient to predict or decide reliably within the scope under consideration. It is not synonymous with irresponsibility, nor does it mean the team must eliminate every unknown before starting.
 
-| Khái niệm | Câu hỏi điển hình | Ví dụ |
+| Concept | Typical Question | Example |
 | --- | --- | --- |
-| **Bất định về nhu cầu** | Người dùng có vấn đề này không; vấn đề quan trọng đến đâu? | Học viên bỏ học vì quên bài tiếp theo hay vì nội dung quá khó? |
-| **Bất định về giải pháp** | Cách làm nào hoạt động, có khả thi và an toàn? | Cache tiến độ có đồng bộ đúng giữa điện thoại và web không? |
-| **Mơ hồ (ambiguity)** | Các bên có hiểu cùng một khái niệm/quy tắc không? | “Đã ghi danh” là PENDING hay ACTIVE? |
-| **Biến động (volatility)** | Nhu cầu, luật, thị trường hoặc hệ thống có thay đổi thường xuyên không? | Chính sách duyệt khóa thay đổi theo chương trình học |
-| **Phức tạp (complexity)** | Có nhiều tương tác khiến hành vi khó dự đoán không? | Identity, Progress, Enrollment và Cache tác động lẫn nhau |
-| **Rủi ro (risk)** | Nếu giả định sai, tác động bất lợi và khả năng xảy ra ra sao? | Mở sai bài là bất tiện; cấp quyền trái phép có thể nghiêm trọng |
-| **Phụ thuộc (dependency)** | Kết quả có cần hành động/quyết định của bên khác không? | Chờ đối tác xác nhận hợp đồng API |
-| **Giới hạn bắt buộc (constraint)** | Điều gì không được vượt, kể cả khi thử nghiệm? | Dữ liệu cá nhân, quyền nội dung, DoD, nghĩa vụ hợp đồng |
+| **Demand uncertainty** | Do users have this problem; how important is the problem? | Do learners drop out because they forget the next lesson or because the content is too difficult? |
+| **Solution uncertainty** | What approach works, is feasible, and is safe? | Does the progress cache sync properly between mobile and web? |
+| **Ambiguity** | Do stakeholders understand a concept/rule the same way? | Does "enrolled" mean PENDING or ACTIVE? |
+| **Volatility** | Do demand, regulations, the market, or the system change frequently? | Course approval policy changes by curriculum |
+| **Complexity** | Are there many interactions making behavior hard to predict? | Identity, Progress, Enrollment, and Cache interact with each other |
+| **Risk** | If an assumption is wrong, what are the adverse impact and likelihood? | Opening the wrong lesson is an inconvenience; granting unauthorized access can be severe |
+| **Dependency** | Does the outcome require action/decisions from another party? | Waiting for a partner to confirm an API contract |
+| **Mandatory constraint** | What must not be crossed, even during an experiment? | Personal data, content permissions, DoD, contractual obligations |
 
-### Một điều chưa biết có thể thuộc nhiều loại
+### One Unknown Can Belong to Multiple Categories
 
-“Liệu học viên PENDING có được xem nội dung thử không?” có thể là **mơ hồ nghiệp vụ** nếu quy tắc chưa được chốt. Nếu quy tắc đã rõ là không được xem, nhưng API chưa chắc chặn đúng, đó là **bất định giải pháp/kỹ thuật**. Nếu tổ chức đang cân nhắc đổi chính sách truy cập, còn có **rủi ro về sản phẩm, quyền dữ liệu và thẩm quyền quyết định**.
+"Can a PENDING learner view trial content?" can be **business ambiguity** if the rule has not been finalized. If the rule is already clear that they must not view it, but the API is not yet guaranteed to block it properly, that is **solution/technical uncertainty**. If the organization is considering changing the access policy, there are also **risks regarding product, data permissions, and decision authority**.
 
-### Rủi ro và bất định cần được xử lý khác nhau
+### Risk and Uncertainty Must Be Handled Differently
 
-Một giả thuyết chưa chắc đúng nhưng **dễ đảo ngược, tác động nhỏ** có thể được thử sớm. Một thay đổi rất ít bất định về kỹ thuật nhưng có thể **làm lộ dữ liệu** vẫn cần kiểm soát chặt. Không được dùng câu “chúng ta đã biết cách code” để kết luận release là an toàn.
+An uncertain hypothesis that is **easily reversible with low impact** can be tested early. A change with very low technical uncertainty that could **expose data** still requires strict controls. Never use "we already know how to code this" to conclude that a release is safe.
 
-### Đừng coi bất định là nhược điểm của nhóm
+### Do Not Treat Uncertainty as a Team Weakness
 
-Việc nói **“chúng tôi chưa biết học viên có thực sự muốn tính năng này”** là thông tin có giá trị. Một nhóm giả vờ biết để bảo vệ kế hoạch có thể khiến tổ chức đầu tư sai nhiều tháng. Mục tiêu là biến điều chưa biết thành **câu hỏi có thể kiểm chứng**.
+Saying **"we do not yet know whether learners actually want this feature"** is valuable information. A team that pretends to know in order to protect a plan can cause the organization to invest in the wrong direction for months. The goal is to turn unknowns into **testable questions**.
 
-## 3. Hai trục đánh giá: nhu cầu và giải pháp
+## 3. Two Assessment Axes: Demand and Solution
 
-Để chọn hướng đi, có thể dùng **ma trận hai trục**:
+To choose a direction, you can use a **two-axis matrix**:
 
-- **Trục nhu cầu:** mức tin cậy về người dùng, vấn đề, giá trị, bối cảnh và điều kiện chấp nhận.
-- **Trục giải pháp:** mức tin cậy về cách thực hiện, khả thi kỹ thuật, tích hợp, dữ liệu, an toàn, vận hành và khả năng mở rộng.
+- **Demand axis:** level of confidence about users, the problem, value, context, and acceptance conditions.
+- **Solution axis:** level of confidence about how to implement it, technical feasibility, integration, data, safety, operations, and scalability.
 
-Đây là **công cụ tư duy định tính**, không phải một tiêu chuẩn chính thức chấm điểm Agile. “Cao” và “thấp” luôn phải được giải thích theo bằng chứng và phạm vi.
+This is a **qualitative thinking tool**, not an official Agile scoring standard. "High" and "low" must always be explained in terms of evidence and scope.
 
-| Bất định nhu cầu | Bất định giải pháp | Tình huống điển hình | Việc nên học trước |
+| Demand Uncertainty | Solution Uncertainty | Typical Situation | What to Learn First |
 | --- | --- | --- | --- |
-| **Thấp** | **Thấp** | Sửa lỗi hiển thị đã tái hiện, cách sửa đã biết và có test | Giao lát nhỏ, kiểm tra hồi quy và hiệu quả; tránh thủ tục thừa |
-| **Cao** | **Thấp** | Có thể làm nút gợi ý nhanh nhưng chưa biết người học có cần | Quan sát người dùng, thử ý tưởng/luồng, đo hành vi |
-| **Thấp** | **Cao** | Cần đồng bộ tiến độ đã rõ, nhưng nhất quán đa thiết bị khó | Spike kỹ thuật, test tích hợp, prototype kỹ thuật, giảm rủi ro kiến trúc |
-| **Cao** | **Cao** | Gợi ý AI cá nhân hóa chưa xác nhận nhu cầu, dữ liệu và kỹ thuật đều khó | Thử giả định giá trị nhỏ nhất, kiểm tra khả thi và bảo mật song song có giới hạn |
+| **Low** | **Low** | Fixing a reproduced display bug with a known fix and existing tests | Deliver a small slice, check regression and effectiveness; avoid unnecessary ceremony |
+| **High** | **Low** | Easy to build a quick suggestion button, but unknown whether learners need it | Observe users, test ideas/flows, measure behavior |
+| **Low** | **High** | Need for progress sync is clear, but cross-device consistency is hard | Technical spike, integration tests, technical prototype, reduce architectural risk |
+| **High** | **High** | Personalized AI recommendations with unconfirmed demand, hard data and technical challenges | Test the smallest value assumption, check feasibility and security in parallel with limits |
 
-### Sơ đồ đường đi của quyết định
+### Decision Pathway Diagram
 
 ~~~mermaid
 flowchart TD
-    A["Một cơ hội / yêu cầu / vấn đề"] --> B["Nhu cầu đã được hiểu và có bằng chứng?"]
-    B -->|"Chưa"| C["Discovery: quan sát, phỏng vấn, prototype và đo nhu cầu"]
-    B -->|"Đủ cho quyết định hiện tại"| D["Giải pháp có bằng chứng khả thi, an toàn?"]
+    A["An opportunity / request / problem"] --> B["Is the demand understood with evidence?"]
+    B -->|"Not yet"| C["Discovery: observe, interview, prototype, and measure demand"]
+    B -->|"Sufficient for current decision"| D["Does the solution have evidence of feasibility and safety?"]
     C --> D
-    D -->|"Chưa"| E["Spike, POC, integration/security test, kiểm chứng phụ thuộc"]
-    D -->|"Đủ cho lát đầu"| F["Delivery: lát giá trị nhỏ đạt DoD"]
+    D -->|"Not yet"| E["Spike, POC, integration/security tests, verify dependencies"]
+    D -->|"Sufficient for first slice"| F["Delivery: small value slice meeting DoD"]
     E --> F
-    F --> G["Dùng thực tế, xem outcome và guardrails"]
-    G --> H{"Giả thuyết còn phù hợp?"}
-    H -->|"Có"| I["Mở rộng/tiếp tục theo dữ liệu"]
-    H -->|"Không"| J["Điều chỉnh, thu hẹp hoặc dừng"]
+    F --> G["Use in practice, watch outcomes and guardrails"]
+    G --> H{"Does the hypothesis still hold?"}
+    H -->|"Yes"| I["Expand/continue based on data"]
+    H -->|"No"| J["Adjust, narrow, or stop"]
     I --> B
     J --> B
 ~~~
 
-Sơ đồ **không yêu cầu đi tuần tự qua tất cả ô**. Discovery và delivery có thể diễn ra song song với nhịp phù hợp. Đối với bảo mật hoặc mất dữ liệu đang gây hại, nhóm phải **ứng phó ngay**, không chờ một vòng thử nghiệm sản phẩm.
+The diagram **does not require moving sequentially through every box**. Discovery and delivery can happen in parallel at an appropriate cadence. For active security or data-loss issues causing harm, the team must **respond immediately**, without waiting for a product experiment cycle.
 
-## 4. Bất định về nhu cầu: không chỉ hỏi “người dùng có thích không?”
+## 4. Demand Uncertainty: Do Not Only Ask "Do Users Like It?"
 
-Nhu cầu không phải một phiếu bình chọn tính năng. Cần xem **người dùng là ai, họ muốn đạt kết quả gì, vấn đề xảy ra trong ngữ cảnh nào và giá trị của việc giải quyết**.
+Demand is not a feature poll. You need to look at **who the users are, what outcome they want to achieve, in what context the problem occurs, and the value of solving it**.
 
-### Sáu nhóm câu hỏi về nhu cầu
+### Six Groups of Questions About Demand
 
-1. **Đúng người dùng?** Người học mới, người học quay lại, giảng viên, quản trị viên hay nhân viên hỗ trợ?
-2. **Đúng vấn đề?** Họ khó tìm bài, không có thời gian, thiếu động lực hay không có quyền truy cập?
-3. **Tần suất và mức tác động?** Vấn đề xảy ra một lần hay lặp lại, gây bỏ học hay chỉ bất tiện nhẹ?
-4. **Hành vi hiện tại?** Người dùng xử lý bằng cách nào, có workaround nào và chi phí của workaround?
-5. **Giá trị của thay đổi?** Kết quả nào cải thiện, ai trả chi phí, có rủi ro khiến người dùng khác chịu thiệt?
-6. **Quy tắc và điều kiện chấp nhận?** Thế nào là “tiếp tục học thành công”, ai có quyền và trường hợp nào không được phép?
+1. **Right users?** New learners, returning learners, instructors, administrators, or support staff?
+2. **Right problem?** Do they struggle to find lessons, lack time, lack motivation, or lack access permissions?
+3. **Frequency and impact?** Does the problem happen once or repeatedly; does it cause drop-off or only minor inconvenience?
+4. **Current behavior?** How do users handle it today, what workarounds exist, and what is the cost of those workarounds?
+5. **Value of the change?** What outcome improves, who bears the cost, and is there a risk of disadvantaging other users?
+6. **Rules and acceptance conditions?** What counts as "successfully continuing study," who has permission, and what cases must not be allowed?
 
-### “Khách hàng yêu cầu” chưa chắc là “người dùng cần”
+### "Requested by a Stakeholder" Does Not Necessarily Mean "Needed by Users"
 
-Một stakeholder có thể yêu cầu dashboard với 20 biểu đồ vì họ thiếu khả năng phát hiện học viên có nguy cơ bỏ học. Nhu cầu thật có thể là **một cảnh báo đáng tin và hành động hỗ trợ đúng lúc**. Nếu chỉ hỏi “cần những biểu đồ nào?” sẽ dễ khóa giải pháp quá sớm.
+A stakeholder might request a dashboard with 20 charts because they lack the ability to spot at-risk learners. The real need might be **a reliable alert and timely support action**. Asking only "which charts do you want?" easily locks in the solution too early.
 
-### Desirability, viability, usability và ethics
+### Desirability, Usability, Viability, and Ethics
 
-Bất định nhu cầu có thể bao gồm:
+Demand uncertainty can include:
 
-- **Desirability:** người dùng có muốn kết quả này không?
-- **Usability:** họ có hiểu và dùng được giải pháp theo ngữ cảnh thực tế không?
-- **Viability:** kết quả có phù hợp mô hình hoạt động, kinh tế, chính sách sản phẩm và mục tiêu tổ chức không?
-- **Tác động và công bằng:** tính năng có bỏ qua hoặc gây bất lợi cho nhóm người học nào không?
+- **Desirability:** do users want this outcome?
+- **Usability:** can they understand and use the solution in their real context?
+- **Viability:** does the outcome fit the operating model, economics, product policy, and organizational goals?
+- **Impact and fairness:** does the feature overlook or disadvantage any group of learners?
 
-Một giải pháp nhiều người thấy hấp dẫn có thể **không phù hợp kinh tế**, hoặc tạo tác động không mong muốn lên quyền riêng tư. Vì vậy, **“người dùng thích” không đủ để cam kết phát hành**.
+A solution many people find attractive may **not be economically viable**, or may create unintended impacts on privacy. Therefore, **"users like it" is not enough to commit to a release**.
 
-### Nhu cầu có thể đã rõ ở phạm vi nhỏ nhưng chưa rõ ở phạm vi lớn
+### Demand May Be Clear in a Narrow Scope but Unclear at Broader Scope
 
-Nền tảng có thể biết chắc học viên của **khóa tuyến tính** muốn mở bài chưa hoàn thành, nhưng chưa biết tính năng ấy có phù hợp **khóa tự chọn, học ngoại tuyến hoặc lớp theo lịch trực tiếp** không. Đừng tuyên bố nhu cầu đã được xác nhận cho toàn bộ sản phẩm chỉ từ một phân khúc.
+The platform may know for sure that learners in **linear courses** want to open uncompleted lessons, while not knowing whether that feature fits **elective courses, offline learning, or scheduled live classes**. Do not declare demand validated for the entire product based on a single segment.
 
-## 5. Bất định về giải pháp: khả thi không chỉ nghĩa là “viết được mã”
+## 5. Solution Uncertainty: Feasible Does Not Just Mean "Can Write the Code"
 
-Sau khi nhu cầu được hiểu, nhóm cần đánh giá khả năng hiện thực hóa kết quả trong **ràng buộc kỹ thuật và vận hành**.
+Once demand is understood, the team needs to evaluate the ability to realize the outcome within **technical and operational constraints**.
 
-| Khía cạnh | Câu hỏi | Ví dụ kiểm chứng |
+| Aspect | Question | Verification Example |
 | --- | --- | --- |
-| **Thuật toán/logic** | Quy tắc có thể thực hiện chính xác ở trường hợp biên? | Unit test chọn bài tiếp theo khi bài đã hoàn tất |
-| **Hệ thống tích hợp** | Các dịch vụ có trao đổi đúng hợp đồng? | Contract test giữa Learning và Identity |
-| **Dữ liệu** | Dữ liệu có đủ, đúng, cập nhật và nhất quán? | Ghi tiến độ trên mobile, đọc trên web |
-| **Concurrency** | Hai yêu cầu đồng thời có tạo trạng thái sai? | Integration test hai request ghi danh |
-| **Bảo mật và quyền** | Người không đủ quyền có thể truy cập đường API trực tiếp? | API/security integration test |
-| **Hiệu năng/khả dụng** | Luồng đáp ứng được tải và mục tiêu đã chốt? | Load/latency check theo cohort, giám sát |
-| **Vận hành** | Có cách phát hiện, rollback, phục hồi và hỗ trợ? | Canary, feature flag, runbook, restore drill |
-| **Tính tương thích** | Client hiện tại có bị phá khi thay hợp đồng/schema? | Consumer contract tests, migration plan |
-| **Kỹ năng/phụ thuộc** | Nhóm có năng lực, quyền và môi trường để triển khai? | Spike kỹ thuật, trao đổi bên liên quan |
-| **Chi phí** | Hạ tầng, license, vận hành có nằm trong hạn mức? | Ước lượng cost với giả định, test tải nhỏ |
+| **Algorithm/logic** | Can the rules be implemented accurately for edge cases? | Unit tests for selecting the next lesson when a lesson is completed |
+| **Integrated systems** | Do services exchange data according to the contract? | Contract tests between Learning and Identity |
+| **Data** | Is data complete, accurate, up-to-date, and consistent? | Write progress on mobile, read on web |
+| **Concurrency** | Can two simultaneous requests create an invalid state? | Integration test with two concurrent enrollment requests |
+| **Security and permissions** | Can an unauthorized user access the API route directly? | API/security integration tests |
+| **Performance/availability** | Does the flow meet load and agreed targets? | Cohort load/latency checks, monitoring |
+| **Operations** | Are there ways to detect, roll back, recover, and support? | Canary, feature flag, runbook, restore drill |
+| **Compatibility** | Will existing clients break when contracts/schemas change? | Consumer contract tests, migration plan |
+| **Skills/dependencies** | Does the team have the capability, permissions, and environment to deploy? | Technical spike, stakeholder alignment |
+| **Cost** | Are infrastructure, licensing, and operations within limits? | Cost estimates with assumptions, small load test |
 
-### Bằng chứng yếu: “đã từng làm dự án tương tự”
+### Weak Evidence: "We Have Done a Similar Project Before"
 
-Kinh nghiệm giúp hình thành giả thuyết nhưng không đủ để bảo đảm API ngoài, dữ liệu legacy hoặc tải thực tế của hệ thống mới. Khi hậu quả sai lớn, nên **chứng minh một khả năng nhỏ** trong điều kiện gần với rủi ro cần giải quyết.
+Experience helps form hypotheses, but it is not enough to guarantee external APIs, legacy data, or real load on a new system. When the consequences of being wrong are high, **prove a small capability** under conditions close to the risk being addressed.
 
-### Bằng chứng mạnh hơn: kiểm tra đúng chỗ có thể hỏng
+### Stronger Evidence: Test Exactly Where It Could Break
 
-Nếu lo lắng hai thiết bị đọc tiến độ không nhất quán, một prototype giao diện đẹp không giảm được bất định chính. Một integration test ghi ở thiết bị A rồi đọc ở phiên B, kiểm tra hợp đồng nhất quán và tình huống conflict sẽ có giá trị hơn.
+If you are worried that two devices will read inconsistent progress, a polished UI prototype does not reduce the core uncertainty. An integration test that writes on device A and reads in session B, verifying the consistency contract and conflict scenarios, will be far more valuable.
 
-### Công nghệ mới có thể làm tăng cả hai trục bất định
+### New Technology Can Increase Both Axes of Uncertainty
 
-Gợi ý AI có thể chưa được người học mong muốn, đồng thời đặt câu hỏi về dữ liệu huấn luyện, chất lượng gợi ý, chi phí, sai lệch và quyền riêng tư. Việc “thư viện chạy được bản demo” chỉ chứng minh **một phần feasibility**, không chứng minh sản phẩm có giá trị hoặc có thể triển khai an toàn.
+AI recommendations might not even be desired by learners, while also raising questions about training data, recommendation quality, cost, bias, and privacy. "The library ran a demo" only proves **partial feasibility**, not that the product has value or can be deployed safely.
 
-## 6. Mơ hồ yêu cầu và bất định nhu cầu không hoàn toàn giống nhau
+## 6. Requirements Ambiguity and Demand Uncertainty Are Not Identical
 
-Đôi khi không cần nghiên cứu thị trường; chỉ cần **người có thẩm quyền xác nhận một quy tắc**.
+Sometimes you do not need market research; you simply need **someone with authority to confirm a rule**.
 
-Ví dụ:
+Example:
 
-> “Học viên đã ghi danh thì được vào bài.”
+> "Enrolled learners can enter the lesson."
 
-Đây là câu chưa đủ rõ: một số khóa ghi danh là **ACTIVE ngay**, số khác cần xét duyệt và ở trạng thái **PENDING**. Nếu hợp đồng nghiệp vụ đã tồn tại, vấn đề là **làm rõ và chia sẻ đúng quy tắc**, không phải tiến hành một thử nghiệm A/B để xem có nên bỏ phân quyền hay không.
+This statement is not clear enough: some courses enroll as **ACTIVE immediately**, while others require review and stay in **PENDING** status. If the business contract already exists, the problem is **clarifying and sharing the right rule**, not running an A/B test to see whether authorization checks should be removed.
 
-### Bốn cách giảm mơ hồ
+### Four Ways to Reduce Ambiguity
 
-- Viết các ví dụ chấp nhận (acceptance examples) cho **trường hợp chính, trường hợp từ chối và biên**.
-- Dùng **Three Amigos/ATDD**: nghiệp vụ, Developers và góc nhìn kiểm thử cùng xác nhận.
-- Dùng **decision table/state machine** cho quyền và trạng thái.
-- Ghi **người có quyền chốt, quyết định và điều kiện thay đổi**.
+- Write acceptance examples for **main, rejection, and boundary cases**.
+- Use **Three Amigos/ATDD**: business, Developers, and a testing perspective confirm together.
+- Use a **decision table/state machine** for permissions and states.
+- Record **who holds decision authority, the decision itself, and conditions for change**.
 
-### Bảng quyết định minh họa
+### Illustrative Decision Table
 
-| Trạng thái ghi danh | Khóa cần duyệt? | Có quyền mở nội dung hạn chế? | Điều cần giải thích ở UI |
+| Enrollment Status | Course Requires Approval? | Permitted to Open Restricted Content? | What UI Should Explain |
 | --- | --- | --- | --- |
-| Chưa ghi danh | Có hoặc không | Không, trừ nội dung công khai theo chính sách | Chưa ghi danh |
-| PENDING | Có | Không | Đang chờ duyệt |
-| ACTIVE | Có hoặc không | Có, nếu đáp ứng các điều kiện khác | Đang học/đã ghi danh |
-| REJECTED | Có | Không | Yêu cầu bị từ chối |
-| EXPIRED | Theo chính sách | Không nếu quyền đã hết hiệu lực | Cần gia hạn hoặc liên hệ hỗ trợ |
+| Not enrolled | Yes or no | No, except public content per policy | Not enrolled |
+| PENDING | Yes | No | Pending approval |
+| ACTIVE | Yes or no | Yes, if other conditions are met | Studying / enrolled |
+| REJECTED | Yes | No | Request rejected |
+| EXPIRED | Per policy | No if access has expired | Renewal required or contact support |
 
-**Bảng chỉ là mô hình học tập**. Mỗi tổ chức cần xác nhận quy tắc thực; không được dùng ví dụ để tự đổi hợp đồng quyền truy cập.
+**This table is only a learning model.** Each organization must confirm its actual rules; never use an example to alter an access-permission contract on your own.
 
-### Phân biệt “không biết quy tắc” với “quy tắc có thể thay đổi”
+### Distinguish "Not Knowing the Rule" from "The Rule Might Change"
 
-Nếu quy tắc đã được ban hành nhưng tài liệu thiếu, hãy sửa **nguồn sự thật và luồng làm rõ**. Nếu tổ chức đang cân nhắc thay chính sách, nhu cầu và tính khả thi của thay đổi phải được đánh giá cùng người có thẩm quyền, rủi ro và dữ liệu.
+If a rule has already been issued but documentation is missing, fix the **source of truth and clarification flow**. If the organization is considering changing the policy, the demand and feasibility of the change must be assessed with the authorized decision-makers, risks, and data.
 
-## 7. Những loại bằng chứng giúp đánh giá bất định nhu cầu
+## 7. Types of Evidence That Help Assess Demand Uncertainty
 
-Không một nguồn dữ liệu nào phản ánh hoàn hảo nhu cầu. Phỏng vấn có thể giàu ngữ cảnh nhưng mẫu nhỏ; analytics có số lượng lớn hơn nhưng không tự giải thích **vì sao** người dùng hành động như vậy.
+No single data source reflects demand perfectly. Interviews can be rich in context but small in sample size; analytics have larger volume but do not by themselves explain **why** users act that way.
 
-| Nguồn | Học được điều gì? | Hạn chế cần nhớ |
+| Source | What Can Be Learned? | Limitations to Remember |
 | --- | --- | --- |
-| **Phỏng vấn theo tình huống thật** | Động cơ, workaround và bối cảnh | Người tham gia nhớ sai hoặc nói điều họ nghĩ mình nên làm |
-| **Quan sát thực hiện nhiệm vụ** | Người dùng gặp khó ở bước nào | Kịch bản thử có thể khác thói quen thực |
-| **Support tickets** | Những trường hợp gây bức xúc rõ | Chỉ gồm người chủ động báo và cách phân loại của hỗ trợ |
-| **Product analytics** | Tần suất, tỷ lệ hoàn thành và đoạn rơi khỏi hành trình | Cần định nghĩa event, mẫu số, cohort và bảo vệ dữ liệu |
-| **Khảo sát** | Tín hiệu ưu tiên và cảm nhận trên mẫu rộng hơn | Câu hỏi dẫn dắt, thiên lệch tự chọn, tỷ lệ phản hồi |
-| **Usability test** | Người dùng có hiểu một prototype hay không | Prototype chưa chứng minh nhu cầu dài hạn hoặc hành vi thật |
-| **Thử nghiệm cohort/pilot** | Hành vi quan sát khi tính năng có thể dùng | Cần guardrails, chọn mẫu và thời gian thích hợp |
-| **Bằng chứng thị trường/đối thủ** | Những cách giải quyết khác đang tồn tại | Đối thủ làm chưa chắc người dùng của mình cần |
+| **Contextual interviews on real situations** | Motivations, workarounds, and context | Participants misremember or say what they think they should do |
+| **Task observation** | Where users struggle step by step | Test scenarios may differ from real habits |
+| **Support tickets** | Cases causing clear frustration | Only includes people who proactively report and reflects support categorization |
+| **Product analytics** | Frequency, completion rates, and drop-off points in journeys | Requires clear event definitions, denominators, cohorts, and data protection |
+| **Surveys** | Priority signals and perceptions across a broader sample | Leading questions, self-selection bias, response rate |
+| **Usability tests** | Whether users understand a prototype | A prototype does not prove long-term demand or real-world behavior |
+| **Cohort/pilot experiments** | Observed behavior when a feature is usable | Needs guardrails, proper sampling, and suitable duration |
+| **Market/competitor evidence** | Other existing ways to solve the problem | What competitors do is not necessarily what your users need |
 
-### Phỏng vấn tốt hỏi về quá khứ cụ thể
+### Good Interviews Ask About Specific Past Events
 
-Thay vì **“Nếu có AI gợi ý, bạn có dùng không?”**, hãy thử:
+Instead of **"If there were AI recommendations, would you use them?"**, try:
 
-- “Lần gần nhất bạn quay lại học sau vài ngày, bạn làm gì trước?”
-- “Bạn có nhớ đã học đến đâu không, và đã tìm bài tiếp theo bằng cách nào?”
-- “Điều gì làm bạn mất nhiều thời gian nhất?”
-- “Bạn đã dùng cách nào để ghi nhớ hoặc lưu vị trí học?”
-- “Bạn quyết định dừng hay tiếp tục học vì lý do gì?”
+- "The last time you came back to study after a few days away, what did you do first?"
+- "Did you remember where you left off, and how did you find the next lesson?"
+- "What took up most of your time?"
+- "What method did you use to remember or save your study position?"
+- "Why did you decide to stop or continue studying?"
 
-Những câu hỏi này **không tự loại bỏ bias**, nhưng thường ít thúc đẩy người dùng đồng ý với một ý tưởng đã được giới thiệu hơn.
+These questions **do not automatically eliminate bias**, but they are much less likely to nudge users into agreeing with an idea that was just pitched to them.
 
-### Đếm lượt click khác đếm người dùng
+### Counting Clicks Is Different from Counting Users
 
-Một học viên có thể nhấn “Tiếp tục học” năm lần vì ứng dụng không phản hồi. Nếu chỉ đếm số click, có thể tưởng tính năng được yêu thích. Hãy chọn **đơn vị phù hợp**: yêu cầu hợp lệ, học viên duy nhất, lần quay lại học hoặc hành trình hoàn thành.
+A learner might click "Continue Learning" five times because the app is unresponsive. If you only count clicks, you might think the feature is loved. Choose the **right unit**: valid requests, unique learners, study-return sessions, or completed journeys.
 
-### Không sử dụng dữ liệu cá nhân ngoài phạm vi cho phép
+### Do Not Use Personal Data Beyond Permitted Scope
 
-Thử nghiệm nhu cầu cần tuân thủ chính sách quyền riêng tư, có cơ sở xử lý dữ liệu phù hợp, hạn chế lưu dữ liệu thô và bảo vệ người dùng dễ bị ảnh hưởng. Không sao chép toàn bộ lịch sử học viên lên máy cá nhân chỉ để làm discovery.
+Demand testing must comply with privacy policies, have a proper legal/data-processing basis, minimize storing raw data, and protect vulnerable users. Never copy the entire learner history onto a personal laptop just for discovery.
 
-## 8. Những cách giảm bất định giải pháp mà chưa cần xây toàn bộ sản phẩm
+## 8. Ways to Reduce Solution Uncertainty Without Building the Whole Product
 
-Nếu một giả định kỹ thuật chưa được chứng minh, nhóm có thể chọn **bằng chứng nhỏ hơn một tính năng production hoàn chỉnh**.
+If a technical assumption is unproven, the team can choose **evidence smaller than a complete production feature**.
 
-### Phân biệt prototype, spike, proof of concept và Increment
+### Distinguishing Prototype, Spike, Proof of Concept, and Increment
 
-| Hình thức | Câu hỏi chính | Đầu ra và giới hạn |
+| Form | Main Question | Output and Limits |
 | --- | --- | --- |
-| **Prototype trải nghiệm** | Người dùng có hiểu luồng, từ ngữ, tương tác không? | Mô hình giấy/Figma/UI mô phỏng; thường không chứng minh kỹ thuật vận hành |
-| **Technical spike** | Chưa biết điều gì và cần học cách nào? | Kết quả điều tra/thử kỹ thuật có giới hạn thời gian; không mặc định là mã production |
-| **Proof of concept (POC)** | Một khả năng kỹ thuật cụ thể có thể hoạt động không? | Chứng minh feasibility một phần, có thể bỏ qua production hardening |
-| **Vertical slice** | Các thành phần có phối hợp tạo kết quả nhỏ đúng end-to-end không? | Một lát tích hợp từ UI/API/data với chất lượng phù hợp |
-| **Experiment/pilot** | Người dùng hoặc hệ thống có hành vi mong đợi trong phạm vi kiểm soát? | Bằng chứng từ cohort/điều kiện thật, đi kèm guardrails |
-| **Increment đạt DoD** | Phần sản phẩm đã đạt chuẩn chất lượng chung và sử dụng được? | Phần sản phẩm được xác minh, không phải demo tùy tiện |
+| **Experience prototype** | Do users understand the flow, wording, and interactions? | Paper/Figma/simulated UI model; usually does not prove operational engineering |
+| **Technical spike** | What is unknown and how should we learn it? | Timeboxed technical investigation/test results; not production code by default |
+| **Proof of concept (POC)** | Can a specific technical capability work? | Proves partial feasibility; may omit production hardening |
+| **Vertical slice** | Do components collaborate to produce a small, correct end-to-end result? | An integrated slice across UI/API/data with appropriate quality |
+| **Experiment/pilot** | Do users or the system behave as expected within a controlled scope? | Evidence from a real cohort/conditions, accompanied by guardrails |
+| **Increment meeting DoD** | Does the product piece meet the shared quality standard and is it usable? | A verified part of the product, not an ad-hoc demo |
 
-### Spike cần câu hỏi và điểm dừng
+### A Spike Needs a Question and a Stop Point
 
-Spike tốt:
+Good spike:
 
-> “Trong tối đa hai ngày làm việc, kiểm tra liệu cơ chế versioned progress có thể ngăn trả dữ liệu cũ khi hai thiết bị cập nhật gần nhau; kết luận bằng test, trade-off, các rủi ro còn lại và khuyến nghị”.
+> "Within at most two working days, check whether a versioned progress mechanism can prevent returning stale data when two devices update close together; conclude with tests, trade-offs, remaining risks, and a recommendation."
 
-Spike yếu:
+Weak spike:
 
-> “Nghiên cứu công nghệ đồng bộ đến khi nào thấy ổn”.
+> "Research sync technology until it looks okay."
 
-Một spike không nhất thiết tạo mã có thể merge. Nếu đem mã thử nghiệm vào sản phẩm thật, nó **phải được đánh giá, hoàn thiện và đáp ứng DoD/quy định kỹ thuật thích hợp**. Không được gọi kết quả thử kỹ thuật là Increment đã sẵn sàng sử dụng chỉ vì demo chạy.
+A spike does not necessarily produce mergeable code. If experimental code is brought into the real product, it **must be reviewed, finished, and meet the appropriate DoD/engineering standards**. Never call technical test results a ready-to-use Increment just because a demo ran.
 
-### Prototype có thể xác nhận usability nhưng chưa xác nhận adoption
+### A Prototype Can Confirm Usability but Not Yet Adoption
 
-Trong usability test, học viên mở đúng bài qua một nút rõ ràng. Điều đó giúp giảm bất định **“người dùng có hiểu UI không?”**. Nó chưa chứng minh người học sẽ quay lại thường xuyên hơn trong đời thực, hoặc giải pháp có thể đồng bộ tốt khi có hàng nghìn thiết bị.
+In a usability test, learners open the right lesson through a clear button. That reduces the uncertainty **"do users understand the UI?"** It does not yet prove that learners will return more often in real life, or that the solution will sync reliably across thousands of devices.
 
-### Thiết kế phép thử để có khả năng thất bại
+### Design Tests So They Can Fail
 
-Một thử nghiệm chỉ ghi **“demo thành công”** khi dữ liệu dễ và người thực hiện đã biết hết thao tác có thể không giảm bất định. Hãy đặt trước **điều kiện thất bại hoặc ranh giới chấp nhận**, chẳng hạn hai request đồng thời vẫn chỉ tạo một enrollment ACTIVE.
+A test that only logs **"demo succeeded"** with easy data and operators who already know every click may not reduce uncertainty. Set **failure conditions or acceptance boundaries** up front, such as two concurrent requests still creating only one ACTIVE enrollment.
 
-## 9. Đánh giá độ mạnh của bằng chứng và độ tin cậy của kết luận
+## 9. Assessing Strength of Evidence and Confidence in Conclusions
 
-Không phải một bình luận trên chat, một buổi phỏng vấn và một phép thử tích hợp có cùng ý nghĩa. Cần đánh giá **bằng chứng có trả lời đúng câu hỏi không**.
+A chat comment, an interview, and an integration test do not carry the same meaning. You must assess **whether the evidence answers the right question**.
 
-### Một thang thảo luận định tính
+### A Qualitative Discussion Scale
 
-| Mức bằng chứng minh họa | Ví dụ | Điều có thể kết luận thận trọng |
+| Illustrative Evidence Level | Example | What Can Be Cautiously Concluded |
 | --- | --- | --- |
-| **Giả định chưa kiểm tra** | “Có lẽ ai cũng muốn gợi ý AI” | Chỉ đủ để tạo câu hỏi khám phá |
-| **Ý kiến và kinh nghiệm** | Hai stakeholder nghĩ học viên cần AI | Có giả thuyết; chưa biết hành vi người học |
-| **Quan sát sơ bộ** | Một số học viên kể chuyện tìm bài cũ khó | Có dấu hiệu vấn đề; chưa biết mức độ phổ biến |
-| **Kiểm chứng có mục tiêu** | Usability test cho nhiều trường hợp và dữ liệu hành vi rõ | Giảm bất định về tác vụ/luồng đã thử |
-| **Pilot có guardrails** | Cohort mục tiêu dùng tính năng thật, thấy outcome và lỗi | Bằng chứng mạnh hơn trong phạm vi pilot |
-| **Quan sát lặp lại ở bối cảnh phù hợp** | Hành vi và chất lượng ổn qua nhiều đợt/cohort | Tăng tin cậy, nhưng không bảo đảm mọi bối cảnh tương lai |
+| **Untested assumption** | "Everyone probably wants AI recommendations" | Only enough to formulate a discovery question |
+| **Opinions and experience** | Two stakeholders think learners need AI | Provides a hypothesis; learner behavior is unknown |
+| **Preliminary observations** | Several learners report trouble finding old lessons | Signs of a problem; prevalence is unknown |
+| **Targeted verification** | Usability tests across multiple cases with clear behavioral data | Reduces uncertainty for the tested task/flow |
+| **Pilot with guardrails** | Target cohort uses real feature; outcomes and errors observed | Stronger evidence within the pilot scope |
+| **Repeated observation in relevant contexts** | Behavior and quality remain stable across multiple waves/cohorts | Increases confidence, but does not guarantee every future context |
 
-Đây **không phải thang đo khoa học cố định**; giá trị phụ thuộc **độ phù hợp**. Một test API nghiêm ngặt là bằng chứng mạnh về phân quyền, nhưng yếu về việc học viên có muốn AI gợi ý không.
+This is **not a fixed scientific scale**; its value depends on **relevance**. A rigorous API test is strong evidence for authorization, but weak evidence for whether learners want AI recommendations.
 
-### Chất lượng bằng chứng cần kiểm tra
+### Evidence Quality Checks
 
-- **Đúng đối tượng?** Mẫu gồm học viên thực tế hay chủ yếu nhân viên nội bộ?
-- **Đúng bối cảnh?** Thử trên khóa tuyến tính có đại diện khóa tự chọn?
-- **Đúng hành vi?** Người dùng nói thích hay thật sự hoàn thành nhiệm vụ?
-- **Đúng môi trường?** POC chạy local hay trong điều kiện tải và dữ liệu tương tự production?
-- **Đúng mẫu số?** Có biết ai đủ điều kiện nhưng không sử dụng?
-- **Đủ thời gian?** Một tuần đầu có khác mùa khai giảng?
-- **Có bằng chứng trái chiều?** Những trường hợp thất bại được ghi như thế nào?
+- **Right target group?** Did the sample consist of real learners or mostly internal staff?
+- **Right context?** Does testing on linear courses represent elective courses?
+- **Right behavior?** Did users say they liked it or actually complete the task?
+- **Right environment?** Did the POC run locally or under load and data conditions similar to production?
+- **Right denominator?** Do we know who was eligible but did not use it?
+- **Enough time?** Is the first week different from term start?
+- **Is there disconfirming evidence?** How were failure cases recorded?
 
-### “Chưa có bằng chứng thất bại” không bằng “đã chứng minh thành công”
+### "No Evidence of Failure" Does Not Equal "Proven Success"
 
-Nếu pilot có 10 học viên và không ai gặp lỗi, không thể tuyên bố hệ thống đã loại trừ mọi lỗi hiếm. Nếu một POC chạy với vài bản ghi, không thể suy ra hiệu năng khi có hàng trăm nghìn dữ liệu hoặc khi mạng gián đoạn.
+If a pilot has 10 learners and nobody hits a bug, you cannot claim the system has eliminated all rare bugs. If a POC runs with a few records, you cannot extrapolate performance to hundreds of thousands of records or intermittent networks.
 
-## 10. Chọn mức thẩm định theo tác động và khả năng đảo ngược
+## 10. Choosing Validation Depth Based on Impact and Reversibility
 
-**Cao/thấp về bất định** chưa đủ. Cần cân nhắc **mức ảnh hưởng nếu giả định sai**, khả năng phục hồi, chi phí thay đổi và nghĩa vụ bắt buộc.
+**High/low uncertainty** is not enough. You must weigh **the impact if the assumption is wrong**, recoverability, cost of change, and mandatory obligations.
 
-| Tình huống | Bất định | Tác động nếu sai | Lựa chọn thận trọng |
+| Situation | Uncertainty | Impact if Wrong | Prudent Choice |
 | --- | --- | --- | --- |
-| Đổi nhãn nút “Tiếp tục học” cho cohort nhỏ | Nhu cầu/usability còn chưa rõ | Thấp nếu dễ đảo ngược, không ảnh hưởng quyền | Prototype hoặc pilot có kiểm soát |
-| Đồng bộ tiến độ hai thiết bị | Kỹ thuật trung bình/cao | Có thể ghi lùi/mất tiến độ | Integration tests, chiến lược dữ liệu và rollback |
-| AI gợi ý dựa trên lịch sử cá nhân | Nhu cầu và giải pháp đều có thể cao | Quyền riêng tư, chất lượng gợi ý, chi phí | Xác nhận vấn đề, dữ liệu và thẩm quyền trước khi mở rộng |
-| Thay chính sách PENDING thành có quyền học | Có thể rõ về code nhưng mơ hồ về thẩm quyền | Truy cập trái quyền nội dung | Không tự thử; xác nhận chính sách nghiệp vụ/bảo mật |
-| Refactor phương thức private đã có test | Nhu cầu thấp, kỹ thuật thấp | Thấp nếu có hồi quy thích hợp | Làm theo kỹ thuật thông thường; không cần workshop lớn |
-| Di chuyển dữ liệu lịch sử khó đảo ngược | Kỹ thuật có thể cao | Mất dữ liệu và vi phạm cam kết | Migration plan, backup/restore, kiểm tra theo quy trình |
+| Change "Continue Learning" button label for a small cohort | Demand/usability still unclear | Low if easily reversible and permissions unaffected | Prototype or controlled pilot |
+| Sync progress across two devices | Medium/high technical uncertainty | Could overwrite/lose progress | Integration tests, data strategy, and rollback |
+| AI recommendations based on personal history | Both demand and solution may be high | Privacy, recommendation quality, cost | Confirm problem, data, and authority before scaling |
+| Change PENDING policy to grant study access | May be clear in code but ambiguous in authority | Unauthorized content access | Do not test on your own; confirm business/security policy |
+| Refactor a private method with existing tests | Low demand, low technical uncertainty | Low with proper regression tests | Proceed with normal engineering; no large workshop needed |
+| Hard-to-reverse historical data migration | Technical uncertainty may be high | Data loss and commitment breach | Migration plan, backup/restore, procedural verification |
 
-### Phân biệt quyết định dễ đảo ngược và khó đảo ngược
+### Distinguish Easily Reversible from Hard-to-Reverse Decisions
 
-Một thử nghiệm giao diện có feature flag và khả năng dừng ngay thường dễ đảo ngược hơn xóa dữ liệu cũ. **Quyết định càng khó đảo ngược, càng cần bằng chứng và cơ chế bảo vệ tương xứng trước khi thực hiện**.
+A UI experiment behind a feature flag with an immediate kill switch is usually easier to reverse than deleting historical data. **The harder a decision is to reverse, the stronger the evidence and safeguards needed before acting.**
 
-### Guardrails không phải biến để tối ưu
+### Guardrails Are Not Variables to Optimize
 
-Không được thử giảm kiểm tra quyền ở một nhóm học viên để xem conversion tăng. Có thể thử trải nghiệm khác nhau **trong phạm vi an toàn và được phép**, nhưng quyền truy cập, bảo vệ dữ liệu và Definition of Done không phải thứ đem đánh đổi vì KPI tăng trưởng.
+Never test relaxing permission checks on a group of learners to see if conversion rises. You may test different experiences **within safe and permitted boundaries**, but access permissions, data protection, and the Definition of Done are not things to trade off for growth KPIs.
 
-### Escalation khi vượt quyền quyết định
+### Escalation When Exceeding Decision Authority
 
-Developers có thể tự chọn cách tổ chức mã và test. Product Owner có accountability về giá trị và Product Backlog. Quy tắc pháp lý/dữ liệu hoặc ngoại lệ an toàn cần **người có thẩm quyền tương ứng**. Không một ma trận 2×2 nào tự cấp thêm quyền cho nhóm.
+Developers can choose how to organize code and tests. The Product Owner is accountable for value and the Product Backlog. Legal/data rules or safety exceptions require **the corresponding decision authority**. No 2×2 matrix grants extra authority to a team.
 
-## 11. Cách đặt câu hỏi thành giả thuyết có thể bác bỏ
+## 11. Turning Questions into Falsifiable Hypotheses
 
-Để giảm bất định, nhóm nên diễn đạt **điều mình tin, kết quả dự kiến, cách kiểm tra và điều gì khiến mình đổi quyết định**.
+To reduce uncertainty, the team should state **what it believes, the expected outcome, how to test it, and what would make it change its decision**.
 
-### Mẫu giả thuyết nhu cầu
+### Demand Hypothesis Template
 
 ~~~text
-Chúng tôi tin rằng:
-  <nhóm người dùng> gặp <vấn đề> trong <ngữ cảnh>.
+We believe that:
+  <user group> faces <problem> in <context>.
 
-Nếu cung cấp:
-  <lát giải pháp hoặc thay đổi trải nghiệm>,
+If we provide:
+  <solution slice or experience change>,
 
-thì:
-  <hành vi/outcome có thể quan sát> sẽ thay đổi.
+then:
+  <observable behavior/outcome> will change.
 
-Bằng chứng hiện có:
-  <quan sát thực, số lượng, thời gian, giới hạn>.
+Current evidence:
+  <real observations, counts, timeframe, limits>.
 
-Phép thử nhỏ nhất an toàn:
-  <prototype/quan sát/pilot>.
+Smallest safe test:
+  <prototype/observation/pilot>.
 
-Chúng tôi sẽ xem lại nếu:
-  <kết quả trái kỳ vọng, tác dụng phụ hoặc giới hạn mẫu>.
+We will reconsider if:
+  <unexpected outcome, side effect, or sample limitation>.
 ~~~
 
-**Ví dụ:** “Học viên khóa tuyến tính đã hoàn tất ít nhất một bài thường mất thời gian tìm bài tiếp theo sau khi quay lại; nút ‘Tiếp tục học’ có thể giúp họ mở đúng bài trong ít bước hơn”.
+**Example:** "Learners in linear courses who have completed at least one lesson often spend time finding the next lesson when returning; a 'Continue Learning' button can help them open the right lesson in fewer steps."
 
-Đây là giả thuyết có thể kiểm chứng bằng quan sát hành trình, usability test và dữ liệu sử dụng theo cohort. Nó không mặc định AI là giải pháp.
+This hypothesis can be tested through journey observation, usability testing, and cohort usage data. It does not assume AI is the solution.
 
-### Mẫu giả thuyết giải pháp
+### Solution Hypothesis Template
 
 ~~~text
-Rủi ro kỹ thuật:
-  <cơ chế có thể sai hoặc giới hạn chưa rõ>.
+Technical risk:
+  <mechanism that may fail or unknown limit>.
 
-Giải pháp ứng viên:
-  <thiết kế/thuật toán/cơ chế>.
+Candidate solution:
+  <design/algorithm/mechanism>.
 
-Chứng cứ cần có:
-  <test/POC/benchmark/contract và điều kiện dữ liệu>.
+Evidence needed:
+  <tests/POC/benchmark/contract and data conditions>.
 
-Điều kiện an toàn:
-  <bất biến, DoD, dữ liệu, thẩm quyền, phục hồi>.
+Safety conditions:
+  <invariants, DoD, data, authority, recovery>.
 
-Điểm dừng:
-  <kết quả không đạt sẽ khiến chọn phương án khác>.
+Stop point:
+  <unmet outcome that triggers choosing another option>.
 ~~~
 
-**Ví dụ:** “Phiên bản tiến độ có thể giúp ngăn đọc cache cũ. Một bài test tích hợp ghi trên mobile rồi đọc trên web phải mở đúng bài theo hợp đồng nhất quán; nếu phát hiện ghi lùi hoặc đọc sai, chưa được rollout”.
+**Example:** "Progress versioning can prevent reading stale cache. An integration test writing on mobile and reading on web must open the right lesson according to the consistency contract; if regression writes or wrong reads are detected, do not roll out."
 
-### Phải phân biệt điều đang đo
+### Distinguish What Is Being Measured
 
-Một thử nghiệm có thể **không bác bỏ giả thuyết** vì chưa có đủ mẫu, không phải vì giả thuyết chắc chắn đúng. Nên ghi các trạng thái **được hỗ trợ trong phạm vi**, **bị phản bác**, hoặc **chưa kết luận**, thay vì ép mọi thử nghiệm thành “thành công/thất bại”.
+An experiment may **fail to falsify a hypothesis** because the sample size is too small, not because the hypothesis is definitely true. Record statuses as **supported within scope**, **refuted**, or **inconclusive**, instead of forcing every experiment into "success/failure."
 
-## 12. Đánh giá nhanh bằng bảng giả định – bằng chứng – hành động
+## 12. Quick Assessment Using an Assumption – Evidence – Action Table
 
-Để giảm tranh luận cảm tính, mỗi giả định quan trọng có thể được đặt vào một bảng:
+To reduce opinion-based debates, each key assumption can be placed in a table:
 
-| Giả định | Trục bất định | Bằng chứng hiện có | Tác động nếu sai | Phép thử phù hợp |
+| Assumption | Uncertainty Axis | Current Evidence | Impact if Wrong | Appropriate Test |
 | --- | --- | --- | --- | --- |
-| Học viên muốn nút mở bài tiếp theo | Nhu cầu | Phản hồi hỗ trợ từ một số học viên | Trung bình | Quan sát hành trình, prototype nhỏ |
-| Học viên muốn AI gợi ý khóa mới | Nhu cầu | Ý tưởng của stakeholder, chưa có hành vi | Trung bình/cao vì chi phí và dữ liệu | Phỏng vấn/kiểm tra giá trị trước khi xây mô hình |
-| API trả đúng bài từ tiến độ hiện có | Giải pháp | Unit tests cho quy tắc tuyến tính | Trung bình | Vertical slice + integration tests |
-| Cache đồng bộ đa thiết bị | Giải pháp | Chưa có test đa phiên | Cao vì dữ liệu tiến độ | Spike và kiểm thử nhất quán dữ liệu |
-| PENDING được cấp quyền học | Nghiệp vụ/tuân thủ | Mâu thuẫn với chính sách hiện hành | Cao | Người có thẩm quyền làm rõ; test từ chối quyền |
-| Model AI có thể dùng dữ liệu học viên đúng chính sách | Giải pháp/quản trị | Chưa có thẩm định sử dụng dữ liệu | Cao | Thẩm định phạm vi dữ liệu, privacy/security review |
+| Learners want a button to open the next lesson | Demand | Support feedback from several learners | Medium | Journey observation, small prototype |
+| Learners want AI to recommend new courses | Demand | Stakeholder idea, no behavioral evidence | Medium/high due to cost and data | Interviews/value check before building a model |
+| API returns the right lesson from current progress | Solution | Unit tests for linear rules | Medium | Vertical slice + integration tests |
+| Cache syncs across devices | Solution | No multi-session tests yet | High due to progress data | Spike and data consistency testing |
+| PENDING is granted study access | Business/compliance | Conflicts with current policy | High | Authorized owner clarification; access-denial tests |
+| AI model can use learner data per policy | Solution/governance | Data usage not yet reviewed | High | Data scope assessment, privacy/security review |
 
-### Bảng ưu tiên không phải bảng bình chọn công nghệ
+### A Priority Table Is Not a Tech Voting Sheet
 
-Hãy ưu tiên **giả định có khả năng làm lựa chọn sai tốn kém hoặc nguy hiểm**, không phải tính năng nghe hấp dẫn nhất. Ví dụ rủi ro cấp sai quyền có thể cần xử lý ngay dù tần suất phản hồi khách hàng thấp.
+Prioritize **assumptions where a wrong choice is costly or dangerous**, not the feature that sounds most exciting. For example, an authorization-leak risk may require immediate handling even if customer feedback frequency is low.
 
-### Số hóa mức độ tự tin nên rất cẩn trọng
+### Be Very Careful When Quantifying Confidence
 
-Nhóm có thể dùng thang định tính **Thấp – Trung bình – Cao** hoặc một thang 0–3 để thảo luận. Nhưng **“confidence = 87%”** không có ý nghĩa nếu không có cách ước lượng hoặc dữ liệu phù hợp. Nếu dùng điểm, cần công bố **định nghĩa từng mức và bằng chứng**; không nhầm điểm đánh giá nội bộ với xác suất thống kê.
+Teams may use a qualitative scale **Low – Medium – High** or a 0–3 scale for discussion. However, **"confidence = 87%"** means nothing without a proper estimation method or data. If scores are used, publish **the definition of each level and its evidence**; do not confuse internal rating scores with statistical probability.
 
-## 13. Ma trận mức bất định và cách chọn bước tiếp theo
+## 13. Uncertainty Matrix and Choosing Next Steps
 
-### Ô 1: Nhu cầu rõ, giải pháp rõ
+### Quadrant 1: Clear Demand, Clear Solution
 
-**Ví dụ:** sửa một lỗi căn chỉnh nút đã tái hiện, yêu cầu và cách kiểm thử đều rõ.
+**Example:** fixing a reproduced button alignment bug where both requirements and testing approach are clear.
 
-Ưu tiên:
+Priorities:
 
-- Giao thay đổi nhỏ, tích hợp và kiểm thử hồi quy theo rủi ro.
-- Dùng board/workflow đủ minh bạch, không thêm nhiều lớp discovery không cần thiết.
-- Xác nhận sửa đúng triệu chứng trong môi trường phù hợp.
-- Theo dõi một số guardrail và ảnh hưởng nếu sửa chạm luồng quan trọng.
+- Deliver a small change, integrate, and run risk-based regression tests.
+- Use a sufficiently transparent board/workflow without adding unnecessary layers of discovery.
+- Verify the symptom is fixed in an appropriate environment.
+- Monitor a few guardrails and side effects if the fix touches a critical flow.
 
-**Sai lầm:** ép tạo prototype, tổ chức workshop giả thuyết nhiều tuần chỉ để sửa một lỗi đã hiểu rõ.
+**Mistake:** forcing prototypes and multi-week hypothesis workshops just to fix an already well-understood bug.
 
-### Ô 2: Nhu cầu chưa rõ, giải pháp có vẻ đơn giản
+### Quadrant 2: Unclear Demand, Solution Looks Simple
 
-**Ví dụ:** thêm nút “Học ngay” ở nhiều vị trí giao diện rất dễ code, nhưng chưa biết vì sao học viên rời trang.
+**Example:** adding a "Learn Now" button in many UI locations is very easy to code, but it is unknown why learners leave the page.
 
-Ưu tiên:
+Priorities:
 
-- Phỏng vấn theo hành vi, quan sát luồng và kiểm tra phân khúc người học.
-- Dùng prototype hoặc thử nghiệm giới hạn để làm rõ usefulness và usability.
-- Đặt một giả thuyết outcome thay vì “phải có nút mới”.
-- Không đầu tư mở rộng khi chưa có tín hiệu giá trị phù hợp.
+- Behavioral interviews, flow observation, and learner segment checks.
+- Use prototypes or limited tests to clarify usefulness and usability.
+- Frame an outcome hypothesis instead of "we must add a new button."
+- Do not invest in scaling without appropriate value signals.
 
-**Sai lầm:** vì “chỉ mất hai ngày code” nên triển khai đại trà mà không quan sát chi phí chú ý, trải nghiệm hoặc hậu quả.
+**Mistake:** deploying broadly because "it only takes two days to code" without observing attention cost, user experience, or consequences.
 
-### Ô 3: Nhu cầu rõ, giải pháp chưa chắc
+### Quadrant 3: Clear Demand, Uncertain Solution
 
-**Ví dụ:** đồng bộ tiến độ hai thiết bị là điều đã được xác nhận, nhưng cách nhất quán dữ liệu khi offline và xung đột vẫn chưa rõ.
+**Example:** syncing progress across two devices is confirmed as needed, but how to keep data consistent when offline and during conflicts is still unclear.
 
-Ưu tiên:
+Priorities:
 
-- Làm rõ bất biến và điều kiện chất lượng: không ghi lùi, không cấp sai quyền.
-- Thử POC kỹ thuật/spike có câu hỏi cụ thể và thời hạn.
-- Dùng contract, integration, concurrency và recovery tests.
-- Chia lát kỹ thuật có thể chứng minh rủi ro, không gọi POC thành Increment Done.
+- Clarify invariants and quality conditions: no backward progress overwrites, no unauthorized access.
+- Run a technical POC/spike with a specific question and timebox.
+- Use contract, integration, concurrency, and recovery tests.
+- Carve technical slices that prove out the risk, without calling a POC a Done Increment.
 
-**Sai lầm:** phỏng vấn thêm rất nhiều người để giải quyết một giới hạn transaction đã biết.
+**Mistake:** interviewing dozens more users to solve a known transaction limitation.
 
-### Ô 4: Nhu cầu và giải pháp đều chưa chắc
+### Quadrant 4: Both Demand and Solution Are Uncertain
 
-**Ví dụ:** gợi ý học tập cá nhân hóa bằng AI từ dữ liệu lịch sử, chưa rõ nhu cầu, chất lượng mô hình, chi phí và chính sách dữ liệu.
+**Example:** personalized AI learning recommendations from historical data, with unclear demand, model quality, cost, and data policy.
 
-Ưu tiên:
+Priorities:
 
-- Giảm rủi ro lớn nhất trước: xác nhận có vấn đề thực tế và đánh giá việc dùng dữ liệu có hợp lệ.
-- Dùng prototype trải nghiệm **không xử lý dữ liệu nhạy cảm thật** nếu có thể.
-- Chọn một feasibility spike hẹp để kiểm tra khả năng cơ bản.
-- Quy định rõ điều kiện **dừng đầu tư** khi giá trị hoặc an toàn không được xác nhận.
-- Chỉ tăng phạm vi khi bằng chứng đủ dùng cho quyết định tiếp theo.
+- Reduce the biggest risk first: verify a real problem exists and assess whether the data use is permissible.
+- Use experience prototypes **without processing real sensitive data** if possible.
+- Pick a narrow feasibility spike to check basic capability.
+- Define clear **stop-investment conditions** if value or safety is not confirmed.
+- Only expand scope when evidence is sufficient for the next decision.
 
-**Sai lầm:** ký hợp đồng nền tảng lớn và thiết kế cả kiến trúc khi chưa biết học viên có cần kết quả ấy hay không.
+**Mistake:** signing a large platform contract and designing the full architecture before knowing whether learners even need that outcome.
 
-### Mức bất định có thể thay đổi sau một ngày
+### Uncertainty Levels Can Change in a Single Day
 
-Một test tích hợp mới có thể làm lộ thêm rủi ro; một cuộc phỏng vấn tốt có thể bác bỏ giả thuyết về người dùng. Ma trận là **ảnh chụp tại thời điểm quyết định**, cần được cập nhật theo bằng chứng, không phải nhãn vĩnh viễn của team.
+A new integration test can uncover additional risk; a good interview can refute a user hypothesis. The matrix is a **snapshot at decision time** that must be updated with evidence, not a permanent label for the team.
 
-## 14. Workshop đánh giá trong một buổi: từ ý tưởng tới quyết định thử
+## 14. A Single-Session Assessment Workshop: From Idea to Test Decision
 
-Không cần bắt đầu bằng chương trình khảo sát nhiều tháng. Với một cơ hội sản phẩm cụ thể, có thể làm một **workshop ngắn 60–90 phút**.
+You do not need to start with a multi-month survey program. For a concrete product opportunity, you can run a **short 60–90 minute workshop**.
 
-### Chuẩn bị
+### Preparation
 
-- Chọn **một quyết định thực** cần đưa ra: ví dụ có nên xây AI gợi ý bài học trong quý này?
-- Mời đúng góc nhìn: Product Owner, Developers, tester, người nghiệp vụ, bảo mật/dữ liệu nếu liên quan, hỗ trợ hoặc đại diện người dùng.
-- Mang vài nguồn hiện có: phản hồi, ví dụ hành trình, bug, quy tắc quyền, số liệu sử dụng.
-- Nói rõ **không đánh giá năng lực cá nhân**, không ép mọi người tỏ ra chắc chắn.
+- Choose **one real decision** to make: for example, should we build AI lesson recommendations this quarter?
+- Invite the right perspectives: Product Owner, Developers, tester, business representative, security/data if relevant, support or user representative.
+- Bring a few existing sources: feedback, journey examples, bugs, permission rules, usage data.
+- State clearly that **this is not evaluating individual competence**, and do not pressure anyone to sound certain.
 
-### Sáu bước điều phối
+### Six Facilitation Steps
 
-1. **Viết kết quả người dùng cần đạt:** không bắt đầu từ tên công nghệ.
-2. **Liệt kê giả định:** về người dùng, giá trị, kỹ thuật, dữ liệu, vận hành và quyền quyết định.
-3. **Đánh dấu đã biết/chưa biết:** ghi bằng chứng, nguồn và phạm vi; phân biệt facts với opinions.
-4. **Ước lượng tác động nếu sai:** quyền, mất dữ liệu, chi phí, làm lại và khả năng đảo ngược.
-5. **Chọn tối đa vài câu hỏi cần trả lời trước:** không tạo backlog 100 nghiên cứu.
-6. **Giao phép thử và mốc xem lại:** owner, kết quả dự kiến, guardrail, người chốt quyết định.
+1. **Write the user outcome to achieve:** do not start with a technology name.
+2. **List assumptions:** about users, value, engineering, data, operations, and decision authority.
+3. **Mark known/unknown:** record evidence, sources, and scope; separate facts from opinions.
+4. **Estimate impact if wrong:** permissions, data loss, cost, rework, and reversibility.
+5. **Select at most a few questions to answer first:** do not create a backlog of 100 research tasks.
+6. **Assign tests and review checkpoints:** owner, expected outcome, guardrails, decision-maker.
 
-### Bảng đầu ra
+### Output Table
 
-| Câu hỏi | Tình trạng | Việc tiếp theo | Người cùng tham gia |
+| Question | Status | Next Step | Collaborators |
 | --- | --- | --- | --- |
-| Học viên có thực sự khó tìm bài tiếp theo? | Có tín hiệu hỗ trợ, chưa đo phạm vi | Quan sát vài hành trình và phân tích event | PO, UX, hỗ trợ |
-| Nút tiếp tục học đơn giản có giúp? | Giải pháp ứng viên | Usability prototype cho khóa tuyến tính | UX, Developers, tester |
-| Có đồng bộ được hai thiết bị an toàn? | Rủi ro kỹ thuật cao | Integration spike và test không ghi lùi | Developers, vận hành |
-| Dữ liệu dùng cho AI có đúng mục đích? | Chưa được thẩm định | Làm rõ với người có thẩm quyền | PO, privacy/security |
-| Khi nào được bật rollout? | Phụ thuộc release policy | Xác định cohort, DoD và guardrails | Developers, vận hành, PO |
+| Do learners actually struggle to find the next lesson? | Support signals exist, scope unmeasured | Observe several journeys and analyze events | PO, UX, support |
+| Does a simple Continue Learning button help? | Candidate solution | Usability prototype for linear courses | UX, Developers, tester |
+| Can two devices sync safely? | High technical risk | Integration spike and no-rollback-overwrite tests | Developers, operations |
+| Is the data used for AI aligned with permitted purpose? | Not yet reviewed | Clarify with authorized owner | PO, privacy/security |
+| When can rollout be enabled? | Depends on release policy | Define cohort, DoD, and guardrails | Developers, operations, PO |
 
-**Đầu ra tốt nhất của buổi đánh giá** có thể là quyết định **“chưa xây AI; thử lát tiếp tục học đơn giản trước”**. Đó không phải thất bại nếu nó tránh đầu tư lớn vào điều chưa biết.
+**The best output of an assessment session** may be the decision **"do not build AI yet; test a simple Continue Learning slice first."** That is not a failure if it avoids heavy investment in an unknown.
 
-## 15. Một ví dụ xuyên suốt: “Tiếp tục học” từ nhu cầu tới giải pháp
+## 15. End-to-End Example: "Continue Learning" from Demand to Solution
 
-### 15.1. Bối cảnh sản phẩm
+### 15.1. Product Context
 
-Nền tảng phục vụ khóa tuyến tính ba bài. Học viên có thể học trên điện thoại và mở lại trang web. Nhóm nhận phản hồi:
+The platform serves a three-lesson linear course. Learners can study on mobile and reopen on the web. The team receives feedback:
 
-> “Em học xong bài đầu trên điện thoại rồi hôm sau mở máy tính không biết bấm vào đâu để học tiếp.”
+> "I finished the first lesson on my phone, and the next day on my computer I didn't know where to click to continue."
 
-Có ít nhất ba giả định:
+There are at least three assumptions:
 
-- **Giả định N1 (nhu cầu):** nhiều học viên mất thời gian tìm bài chưa hoàn thành khi quay lại.
-- **Giả định N2 (giải pháp trải nghiệm):** một nút “Tiếp tục học” rõ ràng giúp họ mở đúng bài với ít thao tác hơn.
-- **Giả định S1 (giải pháp kỹ thuật):** hệ thống có thể xác định tiến độ mới nhất giữa các thiết bị mà không làm sai quyền.
+- **Assumption N1 (demand):** many learners spend time finding their uncompleted lesson when returning.
+- **Assumption N2 (experience solution):** a clear "Continue Learning" button helps them open the right lesson in fewer steps.
+- **Assumption S1 (technical solution):** the system can determine the latest progress across devices without breaking permissions.
 
-### 15.2. Không vội biến phản hồi thành một epic lớn
+### 15.2. Do Not Rush to Turn Feedback into a Large Epic
 
-Một nhóm có thể đề xuất **AI phân tích lịch sử học, đồng bộ offline, hệ thống nhắc học, dashboard tiến độ**. Nhưng nếu giả thuyết N1 chưa được xác nhận, một nghiên cứu sản phẩm nhỏ có thể hữu ích hơn việc ước lượng toàn bộ epic.
+A team might propose **AI learning-history analysis, offline sync, reminder system, progress dashboard**. Yet if hypothesis N1 is not confirmed, a small product investigation can be far more useful than estimating the entire epic.
 
-### 15.3. Kế hoạch học theo thứ tự rủi ro
+### 15.3. Risk-Ordered Learning Plan
 
-| Giai đoạn | Câu hỏi cần giảm bất định | Phép kiểm tra | Điều kiện xem lại |
+| Stage | Uncertainty Question to Reduce | Verification Check | Review Condition |
 | --- | --- | --- | --- |
-| **Discovery nhu cầu** | Người học gặp khó khăn gì khi quay lại? | Phỏng vấn gần hành vi, support, analytics | Có bằng chứng tình huống và phân khúc |
-| **Prototype UI** | Họ có tìm và hiểu nút không? | Usability test trong luồng khóa tuyến tính | Quan sát thành công/thất bại, không chỉ ý kiến |
-| **Vertical slice** | Logic quyền và tiến độ có đúng? | Unit + API/security + integration tests | Đạt DoD/guardrails |
-| **Pilot** | Học viên thật có mở đúng bài dễ hơn? | Cohort có phép đo và đường dừng | Outcome và tác dụng phụ |
-| **Mở rộng** | Bằng chứng có phù hợp thiết bị/khóa khác? | Theo dõi từng nhóm và hợp đồng | Quyết định mở rộng có căn cứ |
+| **Demand discovery** | What difficulties do learners face when returning? | Behavior-focused interviews, support, analytics | Evidence by scenario and segment |
+| **UI prototype** | Do they find and understand the button? | Usability test in the linear course flow | Observe success/failure, not just opinions |
+| **Vertical slice** | Are permission and progress logic accurate? | Unit + API/security + integration tests | Meets DoD/guardrails |
+| **Pilot** | Do real learners open the right lesson more easily? | Cohort with metrics and stop path | Outcomes and side effects |
+| **Expansion** | Does evidence hold for other devices/courses? | Monitor by segment and contract | Evidence-based expansion decision |
 
-### 15.4. Acceptance criteria làm rõ hành vi đã chốt
+### 15.4. Acceptance Criteria Clarifying Agreed Behavior
 
 ~~~gherkin
-Feature: Tiếp tục học đúng quyền và đúng tiến độ
+Feature: Continue learning with proper permissions and progress
 
-  Scenario: Học viên đủ điều kiện mở bài tiếp theo
-    Given học viên có đăng ký ACTIVE cho khóa tuyến tính
-    And khóa có ba bài học theo thứ tự
-    And học viên đã hoàn tất bài thứ nhất
-    When học viên chọn "Tiếp tục học"
-    Then hệ thống mở bài thứ hai
+  Scenario: Eligible learner opens the next lesson
+    Given a learner has an ACTIVE enrollment for a linear course
+    And the course has three sequential lessons
+    And the learner has completed the first lesson
+    When the learner selects "Continue Learning"
+    Then the system opens the second lesson
 
-  Scenario: Học viên đã hoàn thành khóa
-    Given học viên có quyền và đã hoàn thành cả ba bài
-    When học viên mở trang khóa
-    Then hệ thống hiển thị trạng thái hoàn thành
-    And không điều hướng đến bài thứ tư
+  Scenario: Learner has completed the course
+    Given an authorized learner has completed all three lessons
+    When the learner opens the course page
+    Then the system displays the completed status
+    And does not navigate to a fourth lesson
 
-  Scenario: Người chưa được duyệt không được mở bài hạn chế
-    Given học viên chỉ có yêu cầu ghi danh PENDING
-    When học viên gọi API trực tiếp để mở bài hạn chế
-    Then hệ thống từ chối cấp nội dung
+  Scenario: Unapproved user cannot open restricted lessons
+    Given a learner only has a PENDING enrollment request
+    When the learner calls the API directly to open a restricted lesson
+    Then the system denies access to the content
 
-  Scenario: Tiến độ đã cập nhật trên thiết bị khác
-    Given học viên đủ điều kiện đã hoàn tất bài thứ hai trên thiết bị A
-    And hệ thống đã xác nhận tiến độ mới theo hợp đồng đồng bộ
-    When học viên chọn "Tiếp tục học" từ thiết bị B
-    Then hệ thống mở bài thứ ba
+  Scenario: Progress updated on another device
+    Given an eligible learner has completed the second lesson on device A
+    And the system has confirmed the new progress per the sync contract
+    When the learner selects "Continue Learning" from device B
+    Then the system opens the third lesson
 ~~~
 
-**Lưu ý:** Ví dụ đồng bộ phải được nghiệp vụ và Developers xác nhận rõ **khi nào tiến độ được coi là đã đồng bộ**. Nếu sản phẩm cho phép offline và eventual consistency, không nên viết tiêu chí “luôn tức thì” nếu không phù hợp hợp đồng thực.
+**Note:** Sync examples must be clearly confirmed by business and Developers regarding **when progress is considered synced**. If the product allows offline mode and eventual consistency, do not write "always instantaneous" criteria if that does not match the actual contract.
 
-### 15.5. Ranh giới giữa uncertainty và DoD
+### 15.5. Boundary Between Uncertainty and DoD
 
-Không biết nút màu nào dễ thấy hơn là bất định có thể thử nghiệm. Nhưng khi cung cấp một Increment có thể dùng, **DoD, quyền học, dữ liệu và kiểm thử bắt buộc phải được đáp ứng**. Không được giữ thiếu sót an toàn dưới nhãn “thử nghiệm Agile”.
+Not knowing which button color is easier to spot is an uncertainty open to experimentation. However, when delivering a usable Increment, **DoD, study permissions, data integrity, and testing must all be satisfied**. Never leave safety gaps under the label "Agile experiment."
 
-## 16. Case study bốn cơ hội: chọn những cách tiếp cận khác nhau
+## 16. Case Study of Four Opportunities: Choosing Different Approaches
 
-Một doanh nghiệp có cùng một nhóm sản phẩm nhưng bốn loại việc:
+An organization has the same product team handling four types of work:
 
-| Cơ hội | Nhu cầu | Giải pháp | Tác động nếu sai | Đề xuất bước đầu |
+| Opportunity | Demand | Solution | Impact if Wrong | Initial Step Proposal |
 | --- | --- | --- | --- | --- |
-| **A. Sửa nhãn sai của trạng thái ghi danh** | Rõ: PENDING phải hiển thị chờ duyệt | Rõ: sửa mapping, có test | Trung bình, có thể làm người học hiểu sai | Thực hiện và kiểm thử hồi quy nhanh |
-| **B. Nút nhắc học hàng ngày** | Chưa rõ: một số người không muốn bị làm phiền | Kỹ thuật tương đối rõ | Có thể tăng phiền nhiễu, gây opt-out | Discovery/kiểm tra quyền chọn thông báo, pilot |
-| **C. Đồng bộ tiến độ hai thiết bị** | Rõ trong nhóm học viên nhiều thiết bị | Chưa rõ do cache và conflict | Có thể sai/mất tiến độ | Spike kỹ thuật + vertical slice, integration tests |
-| **D. AI gợi ý lộ trình cá nhân** | Chưa rõ người dùng cần gì | Chưa rõ chất lượng, dữ liệu, chi phí | Cao về riêng tư, uy tín và đầu tư | Xác nhận nhu cầu, thẩm định dữ liệu, POC hẹp nếu hợp lệ |
+| **A. Fix wrong label on enrollment status** | Clear: PENDING must display pending approval | Clear: fix mapping, with tests | Medium, can mislead learners | Implement and run quick regression tests |
+| **B. Daily study reminder button** | Unclear: some people do not want to be disturbed | Technically fairly clear | May increase annoyance, causing opt-outs | Discovery/check notification opt-in rules, pilot |
+| **C. Cross-device progress sync** | Clear for multi-device learner segment | Unclear due to cache and conflicts | Could corrupt/lose progress | Technical spike + vertical slice, integration tests |
+| **D. AI personalized path recommendations** | Unclear what users need | Unclear quality, data, cost | High for privacy, trust, and investment | Confirm demand, review data rules, narrow POC if valid |
 
-### Cơ hội A: không cần Agile theatre
+### Opportunity A: No Need for Agile Theatre
 
-Lỗi PENDING có reproduction rõ, quy tắc đã được xác nhận và cách sửa được hiểu. Nhóm nên xử lý trong luồng thích hợp, chạy test liên quan, review/CI và kiểm tra kết quả. Bắt buộc tạo một chuỗi họp discovery nhiều tuần không cải thiện giá trị.
+The PENDING bug has a clear reproduction, confirmed rule, and understood fix. The team should handle it in the appropriate flow, run relevant tests, review/CI, and check the outcome. Forcing a multi-week discovery meeting series adds no value.
 
-### Cơ hội B: hỏi đúng đối tượng
+### Opportunity B: Ask the Right Audience
 
-Nếu chỉ phỏng vấn những người học tích cực, nhóm có thể kết luận **mọi người muốn nhận thêm thông báo**. Nhưng người dễ bị phiền hoặc đã tắt thông báo không xuất hiện trong mẫu. Cần xem nhóm người học, kênh thông báo, quyền lựa chọn và guardrail về trải nghiệm/riêng tư.
+If you only interview active learners, the team may conclude **everyone wants more notifications**. Yet people easily annoyed or who already disabled notifications do not show up in that sample. You must look at learner segments, notification channels, opt-in preferences, and experience/privacy guardrails.
 
-### Cơ hội C: học kỹ thuật trước khi scale
+### Opportunity C: Learn Engineering Before Scaling
 
-Không giải quyết cache conflict bằng một bài khảo sát hài lòng. Hãy xác định **bất biến dữ liệu**, test luồng đa phiên, lỗi mạng và chiến lược khôi phục. Có thể giao lát đầu chỉ hỗ trợ khi đã online và đồng bộ xác nhận, thay vì hứa hỗ trợ offline toàn diện ngay.
+You cannot solve cache conflicts with a satisfaction survey. Define **data invariants**, test multi-session flows, network errors, and recovery strategies. You can deliver a first slice that only supports online sync with confirmation, instead of promising full offline support immediately.
 
-### Cơ hội D: hai hướng học độc lập nhưng liên quan
+### Opportunity D: Two Independent but Related Learning Tracks
 
-Trong khi Product Owner kiểm chứng người học có vấn đề lộ trình thật, Developers có thể đánh giá **khả năng giải quyết một phần phi nhạy cảm** bằng dữ liệu giả lập. Nhưng cần người có thẩm quyền xác nhận việc xử lý dữ liệu nếu muốn tiếp tục. Nếu nhu cầu không đủ giá trị, một POC kỹ thuật rất thành công vẫn không phải lý do để xây sản phẩm.
+While the Product Owner validates whether learners have a real pathfinding problem, Developers can evaluate **the ability to solve a non-sensitive part** using synthetic data. Still, authorized approval is needed for data processing if continuing. If demand lacks sufficient value, a very successful technical POC is still no reason to build the product.
 
-## 17. Chọn Scrum, Kanban, XP, Lean và discovery theo vấn đề
+## 17. Choosing Scrum, Kanban, XP, Lean, and Discovery by Problem
 
-Ma trận bất định gợi ý **loại học hỏi cần thiết**; nó **không tự quyết định** đội phải dùng framework nào. Hình thức tổ chức còn phụ thuộc loại việc, năng lực giao phần mềm, nhịp nhu cầu và ràng buộc.
+The uncertainty matrix suggests **what kind of learning is needed**; it **does not automatically dictate** which framework the team must use. The organizing structure also depends on work type, software delivery capability, demand cadence, and constraints.
 
-| Tình huống nổi bật | Thực hành/cách tiếp cận có thể hữu ích | Điều nó không tự giải quyết |
+| Prominent Situation | Potentially Useful Practice/Approach | What It Does Not Solve on Its Own |
 | --- | --- | --- |
-| Sản phẩm phức tạp, chưa biết giải pháp mang giá trị nào, cần nhịp kiểm tra thường xuyên | **Scrum**: Product Goal, Sprint Goal, Increment, Review và Retrospective | Không tự cung cấp nghiên cứu người dùng, CI hay test kỹ thuật |
-| Yêu cầu đến liên tục, nhiều luồng ưu tiên, hàng đợi và blocker | **Kanban**: trực quan hóa, WIP limits, work item age, cycle time, SLE | Không tự xác nhận đúng nhu cầu hoặc thiết kế an toàn |
-| Thay đổi kỹ thuật nhiều rủi ro, test chậm, integration muộn | **XP**: TDD, CI, refactoring, pairing, small releases | Không tự làm rõ Product Goal hoặc phân quyền dữ liệu |
-| Nhiều bước bàn giao, tối ưu cục bộ, thời gian chờ cao | **Lean/VSM**: nhìn dòng giá trị, giảm batch và làm lại | Không thay thế ranh giới chất lượng hoặc quyền quyết định |
-| Chưa biết người dùng cần gì hay giá trị có thật | **Product discovery**: phỏng vấn, quan sát, prototype, pilot | Không tạo Increment đạt DoD chỉ bằng slide và khảo sát |
-| Chưa biết hệ thống làm được hay không | **Spike/POC, kiến trúc tiến hóa, test tích hợp** | Không chứng minh người dùng cần kết quả |
-| Hợp đồng/tuân thủ bắt buộc, rủi ro khó đảo ngược | **Risk-based governance** kết hợp Agile | Không cho phép bỏ phê duyệt hoặc tiêu chuẩn bắt buộc |
+| Complex product, value-bearing solution unknown, regular inspection cadence needed | **Scrum**: Product Goal, Sprint Goal, Increment, Review, and Retrospective | Does not automatically provide user research, CI, or technical tests |
+| Continuous incoming requests, multiple priority streams, queues, and blockers | **Kanban**: visualization, WIP limits, work item age, cycle time, SLE | Does not automatically confirm right demand or safe design |
+| High-risk technical changes, slow tests, late integration | **XP**: TDD, CI, refactoring, pairing, small releases | Does not automatically clarify Product Goal or data permissions |
+| Many handoffs, local optimization, high wait times | **Lean/VSM**: look at value stream, reduce batch size and rework | Does not replace quality boundaries or decision authority |
+| Unknown what users need or whether value is real | **Product discovery**: interviews, observation, prototypes, pilots | Does not create a DoD-compliant Increment from slides and surveys alone |
+| Unknown whether the system can do it | **Spike/POC, evolutionary architecture, integration tests** | Does not prove users need the outcome |
+| Mandatory contracts/compliance, hard-to-reverse risks | **Risk-based governance** combined with Agile | Does not allow skipping mandatory approvals or standards |
 
-### Scrum không chỉ dành cho nhu cầu bất định
+### Scrum Is Not Only for Uncertain Demand
 
-Scrum hữu ích để giải quyết **những vấn đề phức tạp cần empiricism**. Tuy nhiên, có những dòng việc vận hành phản hồi theo từng request không nhất thiết hưởng lợi từ Sprint cố định. Nhóm có thể dùng Kanban hoặc kết hợp thực hành flow với Scrum tùy bối cảnh và tuân thủ các nguyên tắc khi công bố là Scrum.
+Scrum is useful for solving **complex problems requiring empiricism**. However, operational workstreams responding request-by-request do not necessarily benefit from fixed Sprints. Teams can use Kanban or combine flow practices with Scrum depending on context, while adhering to Scrum rules when claiming to use Scrum.
 
-### Scrum có commitments, không chỉ là nhịp họp
+### Scrum Has Commitments, Not Just a Meeting Cadence
 
-Trong Scrum, **Product Goal gắn với Product Backlog; Sprint Goal gắn với Sprint Backlog; Definition of Done gắn với Increment**. Những cam kết này giúp phân biệt **cần giao kết quả gì**, **tại sao Sprint có giá trị** và **khi nào Increment thực sự hoàn tất**.
+In Scrum, **Product Goal attaches to Product Backlog; Sprint Goal attaches to Sprint Backlog; Definition of Done attaches to Increment**. These commitments distinguish **what outcome to deliver**, **why the Sprint is valuable**, and **when the Increment is truly complete**.
 
-### Kanban giúp nhìn cả chuyện đang chờ
+### Kanban Helps Expose What Is Waiting
 
-Nếu hàng đợi Review/Test lớn, team có thể thử chính sách **hoàn tất trước khi bắt đầu thêm**, WIP limit và xem Work Item Age. Dữ liệu flow không thay thế việc tìm nguyên nhân về yêu cầu; nếu story liên tục phải hỏi lại nghiệp vụ, cần **refinement/acceptance examples** chứ không chỉ đổi số WIP.
+If the Review/Test queue is large, a team can try a policy of **finishing before starting more**, WIP limits, and watching Work Item Age. Flow metrics do not replace finding root causes in requirements; if stories constantly require re-asking business rules, you need **refinement/acceptance examples**, not just changing WIP numbers.
 
-### XP giảm bất định kỹ thuật bằng feedback ngắn
+### XP Reduces Technical Uncertainty Through Short Feedback
 
-TDD và CI không dự đoán được toàn bộ production, nhưng giúp biến những quy tắc đã hiểu thành **bằng chứng chạy được**. Pairing và refactoring có thể giảm rủi ro kiến thức tập trung. Các thực hành phải được đánh giá cùng chất lượng test và khả năng duy trì, không bằng số lượng test hay commit.
+TDD and CI cannot predict everything in production, but they turn understood rules into **executable evidence**. Pairing and refactoring reduce concentrated-knowledge risk. Practices must be evaluated alongside test quality and maintainability, not by count of tests or commits.
 
-## 18. Độ dài vòng học hỏi và khả năng giao Increment
+## 18. Learning Loop Length and Ability to Deliver an Increment
 
-**Iterative** nghĩa là học và điều chỉnh qua nhiều vòng. **Incremental** nghĩa là thêm những phần sản phẩm có ích và đã tích hợp. Hai đặc điểm có thể kết hợp, nhưng không đồng nghĩa.
+**Iterative** means learning and adjusting over multiple cycles. **Incremental** means adding useful, integrated parts of the product. The two characteristics can combine, but they are not synonymous.
 
-### Khi bất định nhu cầu cao
+### When Demand Uncertainty Is High
 
-Ưu tiên vòng học hỏi đủ ngắn để kiểm tra **những giả định lớn** trước khi xây nhiều thứ. Một prototype có thể thay đổi qua vài vòng; một Increment thật cung cấp khả năng dùng được, cho phép quan sát hành vi có giá trị hơn trong một số câu hỏi.
+Prioritize learning loops short enough to test **major assumptions** before building too much. A prototype can change across several iterations; a real Increment provides usable capability, enabling more valuable behavioral observation for certain questions.
 
-### Khi bất định giải pháp cao
+### When Solution Uncertainty Is High
 
-Ưu tiên khám phá các rủi ro kỹ thuật **sớm trong lát nhỏ**: đồng bộ, quyền, migration, concurrency hoặc hiệu năng. Dùng spike nếu cần nhưng **đừng tích lũy cả Sprint chỉ có tài liệu POC mà gọi là nhiều Increment đã Done**.
+Prioritize exploring technical risks **early in small slices**: synchronization, permissions, migrations, concurrency, or performance. Use spikes if needed, but **do not accumulate an entire Sprint of only POC documents and call them Done Increments**.
 
-### Khi cả hai đều thấp
+### When Both Are Low
 
-Giảm batch size và giao thay đổi an toàn. Không nhất thiết phải tạo thêm các chu kỳ nghiên cứu không sinh thông tin mới.
+Reduce batch size and deliver changes safely. There is no need to invent extra research cycles that generate no new information.
 
-### Nhịp Sprint cố định không phải độ dài tối ưu của mọi thí nghiệm
+### A Fixed Sprint Cadence Is Not the Optimal Length for Every Experiment
 
-Một phỏng vấn có thể diễn ra trong ngày, một phép thử tích hợp có thể cần vài giờ, còn quan sát retention cần nhiều tuần. Các hoạt động học hỏi **có nhịp riêng**, nhưng chúng cần được phối hợp trong kế hoạch sản phẩm và chính sách team để tránh WIP vô hạn.
+An interview can happen within a day, an integration test can take a few hours, while observing retention may take weeks. Learning activities **have their own cadences**, yet they need coordination within product planning and team policies to avoid unbounded WIP.
 
-### Không đem DoD ra trao đổi
+### Do Not Trade Away DoD
 
-Nếu một lát chưa đáp ứng DoD, nó chưa phải Increment Done. Có thể **giữ thử nghiệm kỹ thuật trong môi trường an toàn** nhưng không tự xem mã prototype chưa được bảo vệ là sản phẩm sẵn sàng giao cho người dùng.
+If a slice does not meet DoD, it is not a Done Increment. You may **keep a technical experiment in a safe environment**, but never treat unprotected prototype code as product ready for users.
 
-## 19. Lập kế hoạch theo mức hiểu biết: rolling-wave và quyết định có điều kiện
+## 19. Planning by Level of Understanding: Rolling-Wave and Conditional Decisions
 
-Khi độ bất định cao, một kế hoạch chi tiết đến từng task cho sáu tháng dễ trở thành **giả định được viết rất đẹp**. Có thể lập kế hoạch theo nhiều mức:
+When uncertainty is high, a task-level plan for six months easily becomes **beautifully written assumptions**. You can plan at multiple levels:
 
-- **Xa:** mục tiêu và ràng buộc chiến lược, các giả định lớn cần giảm.
-- **Trung hạn:** những lát cơ hội, kỹ thuật và rủi ro có khả năng thử.
-- **Gần:** những công việc đủ rõ để làm, tiêu chí chấp nhận, điều kiện chất lượng và phản hồi.
+- **Far-term:** strategic goals and constraints, major assumptions to reduce.
+- **Mid-term:** candidate opportunity, technical, and risk slices to test.
+- **Near-term:** work clear enough to execute, acceptance criteria, quality conditions, and feedback.
 
-### Ví dụ cho “Tiếp tục học”
+### Example for "Continue Learning"
 
-| Thời điểm quyết định | Phạm vi có thể chốt | Phần chưa nên khóa cứng |
+| Decision Point | Scope That Can Be Locked | What Should Not Be Locked Rigidly Yet |
 | --- | --- | --- |
-| **Bắt đầu** | Vấn đề học viên khó tiếp tục, guardrail quyền và dữ liệu | Toàn bộ giải pháp gợi ý AI |
-| **Sau discovery** | Khóa tuyến tính là phân khúc ưu tiên, nút rõ ràng có tín hiệu sử dụng | Offline sync mọi thiết bị |
-| **Sau spike kỹ thuật** | Lát đồng bộ nào có thể đáp ứng hợp đồng dữ liệu | Kiến trúc toàn diện cho mọi client tương lai |
-| **Sau pilot** | Có nên mở rộng cohort hoặc sửa UX | Cam kết outcome tuyệt đối cho mọi nhóm |
+| **Start** | Learner problem continuing study, permission and data guardrails | Entire AI recommendation solution |
+| **After discovery** | Linear courses as priority segment, clear button shows usage signal | Offline sync for all devices |
+| **After technical spike** | Which sync slice can meet the data contract | Comprehensive architecture for all future clients |
+| **After pilot** | Whether to expand cohort or adjust UX | Absolute outcome guarantees for all segments |
 
-### Forecast không phải lời hứa chắc chắn
+### Forecasts Are Not Certain Promises
 
-Khi biết loại việc và có phân phối lead/cycle time tương đối ổn, nhóm có thể đưa **dự báo có điều kiện**. Nhưng PBI chứa rủi ro AI, tích hợp legacy hoặc dữ liệu mới không thể được dự báo như một bug giao diện đã biết.
+When work types are known and lead/cycle time distributions are relatively stable, a team can give **conditional forecasts**. However, a PBI carrying AI risk, legacy integration, or new data cannot be forecast like a known UI bug.
 
-**Độ bất định càng lớn, càng cần minh bạch phạm vi, giả thuyết và khả năng đổi quyết định**, thay vì tăng độ chính xác giả tạo của ngày giao.
+**The higher the uncertainty, the more transparent you must be about scope, assumptions, and ability to change decisions**, rather than fabricating false precision on delivery dates.
 
-### Cost of delay và chi phí học hỏi
+### Cost of Delay and Cost of Learning
 
-Một thử nghiệm có thể đáng làm sớm vì nếu đoán sai, tổ chức mất nhiều tháng đầu tư; một phép thử khác có thể quá tốn kém so với tác động của quyết định. Hãy hỏi:
+One experiment may be worth doing early because guessing wrong costs months of investment; another test may be too expensive relative to the decision's impact. Ask:
 
-1. Nếu chờ thêm một vòng học, người dùng/tổ chức mất giá trị gì?
-2. Nếu xây ngay mà giả định sai, chi phí sửa hoặc bỏ là bao nhiêu?
-3. Phép thử nhỏ có thể giảm đáng kể rủi ro hay chỉ tạo thêm tài liệu?
-4. Có giới hạn an toàn hoặc thời hạn bắt buộc nào khiến không thể trì hoãn?
+1. If we wait another learning loop, what value do users/the organization lose?
+2. If we build now and the assumption is wrong, what is the cost to fix or discard?
+3. Can a small test significantly reduce risk or will it just create more paperwork?
+4. Are there safety limits or mandatory deadlines that prevent delay?
 
-Không cần đưa ra một **con số cost of delay chính xác** nếu thiếu dữ liệu; một so sánh có điều kiện và minh bạch giả định vẫn hữu ích.
+You do not need an **exact cost-of-delay dollar figure** when data is lacking; a conditional comparison with transparent assumptions is still helpful.
 
-## 20. Vai trò, quyền quyết định và giới hạn khi học dưới bất định
+## 20. Roles, Decision Rights, and Boundaries When Learning Under Uncertainty
 
-Không phải nhóm càng được tự chủ thì càng được phép tự đổi chính sách. Cần làm rõ **ai chịu trách nhiệm về giá trị, ai quyết kỹ thuật và ai chấp thuận rủi ro**.
+More team autonomy does not mean permission to alter policies unilaterally. Make clear **who is accountable for value, who decides technical matters, and who accepts risk**.
 
-### Trong Scrum
+### In Scrum
 
-- **Product Owner** có accountability tối đa hóa giá trị sản phẩm và quản lý Product Backlog hiệu quả; làm rõ mục tiêu và cân nhắc bằng chứng discovery.
-- **Developers** chịu trách nhiệm tạo Increment đạt DoD và tự quản cách thực hiện trong Sprint; nêu rủi ro kỹ thuật và đề xuất cách giảm bất định.
-- **Scrum Master** hỗ trợ việc sử dụng Scrum và hiệu quả của Scrum Team, giúp các bên tháo trở ngại và tăng minh bạch.
-- **Stakeholders/người dùng** cung cấp phản hồi, điều kiện nghiệp vụ và bối cảnh; họ không mặc định có quyền điều khiển trực tiếp mọi task trong Sprint.
+- The **Product Owner** is accountable for maximizing product value and effective Product Backlog management; clarifying goals and weighing discovery evidence.
+- **Developers** are accountable for creating an Increment that meets DoD and self-managing how to accomplish work within the Sprint; raising technical risks and proposing ways to reduce uncertainty.
+- The **Scrum Master** supports Scrum adoption and Scrum Team effectiveness, helping parties remove impediments and increase transparency.
+- **Stakeholders/users** provide feedback, business constraints, and context; they do not by default have authority to direct every task inside a Sprint.
 
-### Ma trận quyền quyết định minh họa
+### Illustrative Decision-Rights Matrix
 
-| Quyết định | Người chủ động | Điều cần phối hợp |
+| Decision | Primary Driver | What Must Be Coordinated |
 | --- | --- | --- |
-| Câu hỏi sản phẩm cần kiểm chứng tiếp | Product Owner với Scrum Team và stakeholder | Nhu cầu, giá trị, rủi ro và Product Goal |
-| Cách chia lát, test và thiết kế nội bộ | Developers | DoD, hợp đồng, quyền học và phụ thuộc |
-| Đổi chính sách PENDING/ACTIVE | Người có thẩm quyền nghiệp vụ/sản phẩm | Bảo mật, API, tác động tới người dùng |
-| Dùng dữ liệu học viên cho mục đích mới | Người có thẩm quyền dữ liệu/privacy theo chính sách | Product Owner, Developers, nghĩa vụ áp dụng |
-| Bật hoặc dừng pilot production | Người được trao quyền release/incident | Cohort, guardrails, Product Owner, vận hành |
-| Thay đổi API liên nhóm | Developers các bên và người có quyền quản lý hợp đồng | Tương thích, contract tests, kế hoạch chuyển tiếp |
+| Next product question to verify | Product Owner with Scrum Team and stakeholders | Demand, value, risk, and Product Goal |
+| How to slice, test, and design internally | Developers | DoD, contracts, study permissions, and dependencies |
+| Changing PENDING/ACTIVE policy | Business/product authority | Security, API, user impact |
+| Using learner data for a new purpose | Data/privacy authority per policy | Product Owner, Developers, applicable obligations |
+| Enabling or stopping a production pilot | Authorized release/incident owner | Cohort, guardrails, Product Owner, operations |
+| Cross-team API changes | Developers on both sides and contract owners | Compatibility, contract tests, transition plan |
 
-Ma trận cần **được điều chỉnh theo tổ chức**, không phải quy chuẩn pháp lý. Một “thử nghiệm” vẫn cần đáp ứng các ràng buộc quyền truy cập và bảo vệ dữ liệu hiện hành.
+The matrix must **be tailored to the organization**, not treated as a legal standard. An "experiment" must still satisfy active access-control and data-protection constraints.
 
-### Khi thiếu bằng chứng nhưng quyết định vẫn phải được đưa ra
+### When Evidence Is Lacking but a Decision Must Still Be Made
 
-Nếu mốc khai giảng đã tới, Product Owner và các bên liên quan có thể chọn **lát an toàn có bằng chứng tốt nhất**, ghi rõ phạm vi chưa phục vụ và kế hoạch tiếp tục học. Không nên tuyên bố đã loại bỏ mọi bất định hoặc hạ DoD để giữ một ngày hứa chưa có cơ sở.
+If term start arrives, the Product Owner and stakeholders can choose **the safest slice with the best evidence**, clearly documenting unserved scope and the plan to keep learning. Never claim all uncertainty is gone or lower DoD just to hit an unsubstantiated date.
 
-## 21. Đo lường sự giảm bất định và hiệu quả của lựa chọn
+## 21. Measuring Uncertainty Reduction and Approach Effectiveness
 
-Chọn đúng cách học không có nghĩa luôn làm nhiều nghiên cứu. Cần xem **quyết định có tốt lên, người dùng có nhận giá trị và hệ thống có an toàn hơn** không.
+Choosing the right way to learn does not mean always doing lots of research. Check whether **decisions improve, users receive value, and the system becomes safer**.
 
-### Ba nhóm thước đo
+### Three Groups of Metrics
 
-| Nhóm | Ví dụ | Bẫy cần tránh |
+| Group | Examples | Traps to Avoid |
 | --- | --- | --- |
-| **Learning/decision** | Số giả định quan trọng được kiểm chứng, quyết định thay đổi vì dữ liệu, thời gian từ câu hỏi tới bằng chứng | Đếm số thí nghiệm hoặc báo cáo như mục tiêu tự thân |
-| **Value/outcome** | Tỷ lệ học viên đủ điều kiện mở đúng bài, thời gian hoàn thành tác vụ, phản hồi thực tế | Chỉ đếm lượt click và xem là giá trị |
-| **Flow/quality** | Lead time theo ranh giới, work item age, escaped defects, sự cố quyền và dữ liệu | Giảm lead time bằng cách đẩy lỗi sang production |
+| **Learning/decision** | Number of key assumptions tested, decisions changed due to data, time from question to evidence | Counting experiments or reports as an end in itself |
+| **Value/outcome** | Rate of eligible learners opening the right lesson, task completion time, real feedback | Counting clicks alone and treating them as value |
+| **Flow/quality** | Lead time by boundary, work item age, escaped defects, permission and data incidents | Reducing lead time by pushing bugs into production |
 
-### Ví dụ định nghĩa outcome
+### Outcome Definition Example
 
 ~~~text
-Tỷ lệ học viên tiếp tục học đúng bài
-  = Số học viên đủ điều kiện quay lại và mở đúng bài tiếp theo
-    / Số học viên đủ điều kiện quay lại trong cửa sổ đo
+Correct-lesson continuation rate
+  = Number of eligible learners returning and opening the right next lesson
+    / Number of eligible learners returning within the measurement window
     × 100%
 ~~~
 
-Giả sử trước thử có **80/200 = 40%** học viên đủ điều kiện mở đúng bài trong một khoảng quan sát, sau thử có **99/180 = 55%** trong khoảng đo tiếp theo. Chênh lệch quan sát là **15 điểm phần trăm**; mức tăng tương đối là **(55 − 40)/40 = 37,5%**.
+Suppose before the test **80/200 = 40%** of eligible learners opened the right lesson in one observation window, and after the test **99/180 = 55%** did so in the next measurement window. The observed difference is **15 percentage points**; the relative increase is **(55 − 40)/40 = 37.5%**.
 
-Đây là **số minh họa**, không chứng minh thay đổi UI gây ra toàn bộ mức tăng. Hai tập có thể khác mức độ hoạt động, nội dung khóa, mùa học, cách chọn mẫu hoặc những thay đổi khác đồng thời.
+These are **illustrative numbers** and do not prove the UI change caused the entire increase. The two groups may differ in activity level, course content, academic season, sampling, or concurrent changes.
 
-### Đo giảm bất định kỹ thuật bằng khả năng phát hiện lỗi
+### Measuring Technical Uncertainty Reduction by Ability to Detect Faults
 
-Nếu spike về cache đã tạo được một integration test thất bại khi đọc tiến độ cũ và thành công với cơ chế đồng bộ mới, đó là bằng chứng cụ thể về rủi ro đã hiểu hơn. Nhưng vẫn cần kiểm tra **production guardrails, tình huống tải và khôi phục**, không tuyên bố “đã giải quyết mọi trường hợp”.
+If a cache spike produces an integration test that fails when reading stale progress and passes with the new sync mechanism, that is concrete evidence of a better-understood risk. Still, you must check **production guardrails, load scenarios, and recovery**, rather than claiming "all cases are solved."
 
-### Thước đo không thay thế quyết định
+### Metrics Do Not Replace Decisions
 
-Một dashboard có thể thể hiện throughput tăng, nhưng một lỗi cấp quyền nghiêm trọng vẫn đủ lý do dừng rollout. **Không cho phép chỉ số trung bình che mất rủi ro không thể đánh đổi**.
+A dashboard may show rising throughput, yet a single severe authorization bug is still sufficient reason to halt a rollout. **Never allow average metrics to mask non-negotiable risks.**
 
-## 22. Ví dụ phân tích dữ liệu: hai lựa chọn đầu tư có điểm mù khác nhau
+## 22. Data Analysis Example: Two Investment Options with Different Blind Spots
 
-Giả sử Product Owner cân nhắc:
+Suppose the Product Owner weighs:
 
-- **Phương án A:** nút “Tiếp tục học” cho khóa tuyến tính.
-- **Phương án B:** gợi ý AI cá nhân hóa tất cả khóa.
+- **Option A:** "Continue Learning" button for linear courses.
+- **Option B:** Personalized AI recommendations across all courses.
 
-Một bảng ghi **giả định và dữ liệu minh họa**:
+A table recording **illustrative assumptions and data**:
 
-| Tiêu chí | Phương án A | Phương án B |
+| Criterion | Option A | Option B |
 | --- | --- | --- |
-| Nguồn nhu cầu | Phản hồi lặp về tìm bài tiếp theo; đã quan sát vài hành trình | Chủ yếu là đề xuất từ stakeholder |
-| Phạm vi người học | Khóa tuyến tính có tiến độ rõ | Nhiều loại khóa, dữ liệu không đồng nhất |
-| Bất định nhu cầu | Trung bình, còn cần xác nhận tần suất | Cao, chưa biết ai thật sự cần |
-| Bất định giải pháp | Trung bình: quyền và đồng bộ cần test | Cao: mô hình, chất lượng, dữ liệu, chi phí |
-| Rủi ro | Có thể mở sai bài hoặc sai quyền nếu thiết kế kém | Có thêm riêng tư, sai lệch gợi ý và chi phí |
-| Phép thử hữu ích đầu tiên | Usability test + vertical slice có API tests | Kiểm chứng vấn đề + xem chính sách dữ liệu; sau đó POC hẹp nếu phù hợp |
-| Quyết định có thể đưa ra ngay | Có thể thử lát khóa tuyến tính trong guardrails | Chưa đủ bằng chứng cam kết hệ thống toàn diện |
+| Demand source | Repeated feedback on finding next lesson; several journeys observed | Mostly a stakeholder proposal |
+| Learner scope | Linear courses with clear progress | Multiple course types, heterogeneous data |
+| Demand uncertainty | Medium, frequency still needs confirmation | High, unknown who truly needs it |
+| Solution uncertainty | Medium: permissions and sync need tests | High: model, quality, data, cost |
+| Risks | Could open wrong lesson or wrong permission if poorly designed | Adds privacy, recommendation bias, and cost |
+| Useful first test | Usability test + vertical slice with API tests | Validate problem + check data policy; then narrow POC if suitable |
+| Decision actionable now | Can test linear-course slice within guardrails | Insufficient evidence to commit to full system |
 
-### Không tính ROI giả từ hai bảng điểm
+### Do Not Fabricate Fake ROI from Two Tables
 
-Có thể định tính rằng A dễ học sớm và rủi ro hơn B về phạm vi, nhưng **không được tự chế ROI = 217%** nếu không có dữ liệu về chi phí, doanh thu, mức ảnh hưởng hoặc phương án đối chứng phù hợp.
+You can qualitatively conclude that A is easier to learn from early and lower risk in scope than B, but **never invent ROI = 217%** without cost, revenue, impact data, or an appropriate comparison baseline.
 
-### Câu hỏi làm thay đổi thứ tự
+### Questions That Change Priority
 
-Nếu phát hiện tất cả học viên chỉ gặp khó do lỗi tiến độ hiện tại, ưu tiên đầu tiên có thể là **sửa dữ liệu và quyền**, không phải xây nút mới. Nếu có nghĩa vụ hỗ trợ tiếp cận cho một nhóm người học, rủi ro và ưu tiên cũng có thể thay đổi dù thị phần nhỏ. Bảng đánh giá cần **có khả năng cập nhật khi xuất hiện thông tin mới**.
+If you discover all learners only struggle because of an existing progress bug, the first priority may be **fixing data and permissions**, not building a new button. If there is an obligation to support accessibility for a learner group, risk and priority can also shift despite small market share. The assessment table must **stay updatable when new information arrives**.
 
-## 23. Các tình huống khiến việc chọn cách tiếp cận dễ sai
+## 23. Situations Where Approach Selection Easily Goes Wrong
 
-### 23.1. “Khách hàng đã viết yêu cầu 100 trang, tức nhu cầu đã rõ”
+### 23.1. "The customer wrote a 100-page spec, so demand is clear"
 
-Tài liệu dài có thể vẫn bỏ sót bối cảnh người dùng hoặc mâu thuẫn giữa những quy tắc. Cần kiểm tra **tính nhất quán, quyền xác nhận và ví dụ chấp nhận**, không suy ra mức tin cậy từ số trang.
+Long documents can still miss user context or contain conflicting rules. Check **consistency, confirmation authority, and acceptance examples**, rather than inferring confidence from page count.
 
-### 23.2. “Chỉ cần chạy khảo sát để xác nhận giải pháp”
+### 23.2. "Just run a survey to validate the solution"
 
-Nếu khảo sát đặt câu “Bạn có muốn hệ thống AI tuyệt vời giúp học hiệu quả hơn không?”, kết quả bị dẫn dắt. Nên kiểm tra **hành vi gần đây, tác vụ thực và những phương án thay thế**, không chỉ số người bấm “Có”.
+If a survey asks "Would you like a great AI system that helps you learn more effectively?", results are leading. Check **recent behavior, real tasks, and alternatives**, not just how many click "Yes."
 
-### 23.3. “Đội giỏi nên mọi giải pháp đều chắc”
+### 23.3. "The team is strong, so every solution is certain"
 
-Một Developer giỏi vẫn có thể thiếu thông tin về API bên ngoài, dữ liệu cũ, luật hoặc tải thực tế. Sự tự tin cần đi kèm **bằng chứng đúng bối cảnh**.
+Even a strong Developer can lack information about external APIs, legacy data, regulations, or real load. Confidence must be paired with **context-appropriate evidence**.
 
-### 23.4. “Spike xong thì đã Done”
+### 23.4. "Spike finished means Done"
 
-Spike có thể xác nhận một lựa chọn kỹ thuật, nhưng **không tạo Increment sử dụng được** nếu mã chưa được tích hợp và đạt DoD. Cần làm rõ output của nghiên cứu và trạng thái sản phẩm.
+A spike can confirm a technical option, but **does not create a usable Increment** if code is not integrated and meeting DoD. Clarify research output versus product state.
 
-### 23.5. “Pilot tốt thì rollout toàn bộ”
+### 23.5. "A good pilot means full rollout"
 
-Một cohort nhỏ, người dùng tích cực hoặc được hỗ trợ đặc biệt có thể không đại diện. Cần xem **tính tương đồng, giới hạn tải, khả năng khôi phục và tác động tới nhóm khác** trước khi mở rộng.
+A small cohort, active users, or specially supported users may not be representative. Check **similarity, load limits, recoverability, and impact on other segments** before expanding.
 
-### 23.6. “Nhu cầu chưa rõ nên có thể trì hoãn sửa lỗi bảo mật”
+### 23.6. "Demand is unclear so security bug fixes can wait"
 
-Sai. Nếu quyền truy cập trái phép hoặc dữ liệu bị ảnh hưởng, cần áp dụng quy trình bảo mật/incident ngay. Không thể viện cớ discovery chưa đủ để bỏ nghĩa vụ bảo vệ hiện tại.
+Wrong. If unauthorized access or affected data exists, apply the security/incident process immediately. Never use insufficient discovery as an excuse to neglect current protection duties.
 
-### 23.7. “Nếu không biết, cứ build nhiều rồi xem”
+### 23.7. "If we don't know, just build a lot and see"
 
-Giao sớm Increment có giá trị giúp học, nhưng **xây toàn bộ kiến trúc để thử một giả thuyết nhỏ** là sự đầu tư không tương xứng. Chọn lát đủ nhỏ để thu tín hiệu với guardrails thích hợp.
+Delivering a valuable Increment early aids learning, but **building an entire architecture to test a small hypothesis** is disproportionate investment. Pick a slice small enough to get a signal with proper guardrails.
 
-### 23.8. “Muốn Agile thì bỏ mọi bước phê duyệt”
+### 23.8. "To be Agile, remove all approval steps"
 
-Một số kiểm soát về dữ liệu, hợp đồng và an toàn là bắt buộc. Cần phân biệt phê duyệt có giá trị với chờ không cần thiết; có thể **đưa kiểm tra vào pipeline hoặc trao quyền theo rủi ro** chứ không xóa hết.
+Certain data, contract, and safety controls are mandatory. Distinguish valuable approvals from unnecessary waiting; you can **move checks into the pipeline or delegate by risk** rather than deleting everything.
 
-## 24. Chống lại những phản mẫu khi đánh giá bất định
+## 24. Guarding Against Anti-Patterns in Uncertainty Assessment
 
-| Phản mẫu | Hậu quả | Cách cải thiện |
+| Anti-Pattern | Consequence | Improvement |
 | --- | --- | --- |
-| **Đồng nhất nhu cầu với danh sách tính năng** | Tối ưu giải pháp sớm, bỏ vấn đề thật | Hỏi người dùng cần đạt outcome nào |
-| **Chỉ đánh giá bất định kỹ thuật** | Xây giải pháp tốt cho nhu cầu không tồn tại | Discovery và đo hành vi trước đầu tư lớn |
-| **Chỉ hỏi người dùng, bỏ rủi ro kỹ thuật** | Hứa tính năng khó tích hợp hoặc không an toàn | Feasibility spike, test/CI và guardrails |
-| **Coi câu trả lời của một stakeholder là bằng chứng thị trường** | Thiên lệch theo người có quyền lực | Triangulate với người dùng, dữ liệu và hành trình |
-| **Thang confidence có số thập phân tùy tiện** | Tạo vẻ chính xác giả | Định nghĩa mức và công bố nguồn bằng chứng |
-| **Không phân biệt mơ hồ với nhu cầu mới** | Tốn discovery cho việc chỉ cần chốt quy tắc | Làm rõ owner nghiệp vụ và acceptance examples |
-| **Prototype đẹp được xem như đã chứng minh nhu cầu** | Nhầm usability với demand/adoption | Quan sát hành vi, pilot theo cohort |
-| **POC local được xem như production ready** | Bỏ tích hợp, an toàn, vận hành | DoD, integration/performance tests và rollout |
-| **Spike không thời hạn** | Nghiên cứu kéo dài, không ra quyết định | Timebox, câu hỏi cụ thể, tiêu chí dừng |
-| **Thử nghiệm không thể thất bại** | Kết luận luôn “thành công” | Nêu trước điều bác bỏ và ngưỡng an toàn |
-| **Bỏ trường hợp âm của quyền** | Giao đúng happy path nhưng lộ dữ liệu | API/security tests cho PENDING và người trái quyền |
-| **Đổi baseline sau khi có kết quả** | Số liệu không còn đáng tin | Chốt định nghĩa mốc, cohort, cửa sổ trước |
-| **Chỉ đếm click hoặc số tính năng** | Không đo giá trị người dùng | Metric hành trình có mẫu số phù hợp |
-| **Đếm mọi defect như nhau** | Một lỗi quyền nghiêm trọng bị che bởi lỗi nhẹ | Xem severity, phạm vi, phát hiện và phục hồi |
-| **Xem mọi team cần một framework** | Thêm nghi thức không hợp loại việc | Chọn Scrum/Kanban/XP/Lean theo vấn đề |
-| **Bắt đầu nhiều thử nghiệm cùng lúc** | Tăng WIP, khó biết điều gì tác dụng | Ưu tiên giả định lớn, thử ít và có owner |
-| **Tối ưu velocity để chứng minh lựa chọn đúng** | Khuyến khích tăng điểm story và bỏ quality | Dùng outcome, flow, chất lượng và learning |
-| **Coi pilot nhỏ là bằng chứng nhân quả chắc chắn** | Quyết định mở rộng quá sớm | Kiểm tra mẫu, yếu tố gây nhiễu và tính đại diện |
-| **Dùng dữ liệu người dùng thiếu bảo vệ** | Tạo rủi ro quyền riêng tư mới | Tối thiểu hóa dữ liệu và thẩm định thẩm quyền |
-| **Không có điểm dừng khi giả thuyết sai** | Tiếp tục đầu tư để bảo vệ kế hoạch cũ | Quyết định tiếp tục/đổi/dừng theo bằng chứng |
-| **Không ghi ai có quyền chốt** | Feedback và rủi ro bị treo | Decision log, owner và đường escalation |
-| **Đòi chắc chắn tuyệt đối trước khi hành động** | Trì hoãn cả thay đổi nhỏ an toàn | Chọn phép thử theo tác động và tính đảo ngược |
+| **Equating demand with a feature list** | Locks in solution early, misses real problem | Ask what outcome users need to achieve |
+| **Assessing only technical uncertainty** | Builds a great solution for a nonexistent need | Discovery and behavioral checks before major investment |
+| **Only asking users, ignoring technical risk** | Promises features hard to integrate or unsafe | Feasibility spikes, tests/CI, and guardrails |
+| **Treating one stakeholder's answer as market proof** | Biased toward whoever holds authority | Triangulate with users, data, and journeys |
+| **Confidence scales with arbitrary decimals** | Creates false precision | Define levels and publish evidence sources |
+| **Not distinguishing ambiguity from new demand** | Wastes discovery on rules that just need finalizing | Clarify business owner and acceptance examples |
+| **Treating a pretty prototype as proven demand** | Confuses usability with demand/adoption | Behavioral observation, cohort pilot |
+| **Treating a local POC as production ready** | Skips integration, safety, operations | DoD, integration/performance tests, and rollout |
+| **Unbounded spikes** | Prolonged research with no decision | Timebox, specific question, stop criteria |
+| **Unfalsifiable experiments** | Always concludes "success" | State falsification criteria and safety thresholds up front |
+| **Omitting negative permission cases** | Ships happy path while leaking data | API/security tests for PENDING and unauthorized actors |
+| **Changing baseline after seeing results** | Metrics become untrustworthy | Lock milestone, cohort, and window definitions beforehand |
+| **Counting only clicks or feature count** | Fails to measure user value | Journey metrics with proper denominators |
+| **Treating all defects alike** | A severe permission bug is masked by minor bugs | Track severity, scope, detection, and recovery |
+| **Assuming every team needs the same framework** | Adds ceremony misaligned with work type | Choose Scrum/Kanban/XP/Lean based on the problem |
+| **Starting many experiments at once** | Increases WIP, hard to tell what worked | Prioritize big assumptions, run few tests with owners |
+| **Optimizing velocity to prove the choice right** | Encourages story-point inflation and cutting quality | Use outcomes, flow, quality, and learning |
+| **Treating a small pilot as certain causal proof** | Scales prematurely | Check sample, confounders, and representativeness |
+| **Using under-protected user data** | Creates new privacy risks | Minimize data and verify authority |
+| **Having no stop point when hypothesis fails** | Continues investing to defend an old plan | Continue/pivot/stop decisions based on evidence |
+| **Not recording who has final decision authority** | Feedback and risks stall | Decision log, owner, and escalation path |
+| **Demanding absolute certainty before acting** | Delays even small safe changes | Choose tests based on impact and reversibility |
 
-## 25. Bài thực hành: chọn cách xử lý cho bốn yêu cầu của nền tảng học
+## 25. Practice Exercise: Choosing Handling Approaches for Four Learning Platform Requests
 
-### 25.1. Đề bài
+### 25.1. Prompt
 
-Scrum Team đang lập kế hoạch cải thiện hành trình học. Product Owner nhận bốn yêu cầu:
+A Scrum Team is planning improvements to the learning journey. The Product Owner receives four requests:
 
-1. **A – Sửa lỗi:** giao diện hiển thị “Đã ghi danh” dù đăng ký của học viên đang PENDING. Chính sách đã xác nhận rằng PENDING chưa có quyền truy cập.
-2. **B – Nhắc học:** một stakeholder muốn gửi thông báo hằng ngày cho tất cả học viên. Chưa có dữ liệu về lý do họ bỏ dở, và một số học viên tắt thông báo.
-3. **C – Đồng bộ tiến độ:** nhiều học viên học cả trên web và mobile; luồng đa thiết bị là nhu cầu đã được xác nhận trong phân khúc này, nhưng cache có nguy cơ trả dữ liệu cũ.
-4. **D – AI gợi ý:** một nhóm đề xuất xây hệ thống gợi ý lộ trình dựa trên lịch sử cá nhân; chưa xác nhận nhu cầu, mục đích sử dụng dữ liệu và chất lượng mô hình.
+1. **A – Bug fix:** the UI shows "Enrolled" even though the learner's enrollment is PENDING. Policy has already confirmed PENDING has no access rights.
+2. **B – Study reminder:** a stakeholder wants to send daily notifications to all learners. There is no data yet on why they drop off, and some learners turn off notifications.
+3. **C – Progress sync:** many learners study on both web and mobile; cross-device flow is a confirmed demand in this segment, but caching risks returning stale data.
+4. **D – AI recommendations:** a group proposes building a personalized learning-path recommender using personal history; demand, data-use purpose, and model quality are unconfirmed.
 
-Tổ chức muốn giao kết quả sớm nhưng phải tuân thủ **DoD, quy tắc quyền học, giới hạn dữ liệu và khả năng dừng rollout**.
+The organization wants early results while complying with **DoD, study-permission rules, data limits, and rollout stop capability**.
 
-Thông tin bổ sung về một luồng thử “Tiếp tục học”:
+Additional data from a "Continue Learning" trial flow:
 
 ~~~text
-Trong giai đoạn trước thử:
-  200 học viên đủ điều kiện quay lại
-  80 học viên mở đúng bài tiếp theo
+In the pre-trial period:
+  200 eligible returning learners
+  80 learners opened the right next lesson
 
-Trong giai đoạn sau thử:
-  180 học viên đủ điều kiện quay lại
-  99 học viên mở đúng bài tiếp theo
+In the post-trial period:
+  180 eligible returning learners
+  99 learners opened the right next lesson
 
-Trong nhóm 14 story kỹ thuật gần đây:
-  8 story phải hỏi lại quy tắc nghiệp vụ sau khi bắt đầu
+In 14 recent engineering stories:
+  8 stories had to re-ask business rules after starting
 
-Một PBI hiện tại:
-  Nhu cầu đã được PO xác nhận
-  Unit test chọn bài tiếp theo đều xanh
-  Integration test đa thiết bị chưa có
-  Quyền mở bài trực tiếp cần được xác minh ở API
+A current PBI:
+  Demand confirmed by PO
+  Unit tests for selecting next lesson are all green
+  Cross-device integration tests do not exist yet
+  Direct lesson-opening permissions need API verification
 ~~~
 
-### 25.2. Nhiệm vụ
+### 25.2. Tasks
 
-1. Đặt bốn yêu cầu A–D vào **ma trận bất định nhu cầu/giải pháp** và giải thích ngắn.
-2. Nêu loại bằng chứng cần tìm đầu tiên cho B và D; vì sao không bắt đầu bằng phát triển toàn diện?
-3. Viết **một giả thuyết nhu cầu** và **một giả thuyết giải pháp** cho C hoặc “Tiếp tục học”.
-4. Đề xuất một **technical spike** có phạm vi và điểm dừng rõ.
-5. Viết ít nhất **ba acceptance examples**, gồm một trường hợp từ chối quyền.
-6. Tính tỷ lệ mở đúng bài trước/sau, chênh lệch điểm phần trăm và tăng tương đối; nêu giới hạn kết luận.
-7. Tính tỷ lệ story bị chặn do mơ hồ nghiệp vụ trong mẫu 14 hạng mục.
-8. Nêu những **guardrails không thể đem thử** chỉ để tăng outcome.
-9. Chọn Scrum, Kanban, XP hoặc kết hợp cho C, kèm lý do dựa trên vấn đề thực.
-10. Nêu quyền quyết định của Product Owner, Developers, người có thẩm quyền dữ liệu/bảo mật và vận hành.
-11. Nếu pilot tăng outcome nhưng xuất hiện một sự cố cấp quyền trái phép, nhóm phải quyết định gì?
-12. Viết một kế hoạch **một chu kỳ học hỏi**: owner, câu hỏi, phép thử, bằng chứng, mốc review và tiêu chí giữ/đổi/dừng.
+1. Place requests A–D into the **demand/solution uncertainty matrix** and briefly explain.
+2. State what evidence to gather first for B and D; why not start with full development?
+3. Write **one demand hypothesis** and **one solution hypothesis** for C or "Continue Learning."
+4. Propose a **technical spike** with clear scope and stop point.
+5. Write at least **three acceptance examples**, including one permission-denial case.
+6. Calculate pre/post correct-lesson opening rates, percentage-point difference, and relative increase; state conclusion limits.
+7. Calculate the percentage of stories blocked by business ambiguity in the 14-item sample.
+8. List **guardrails that must not be experimented away** merely to increase outcomes.
+9. Choose Scrum, Kanban, XP, or a combination for C, with reasoning grounded in the real problem.
+10. State decision rights of the Product Owner, Developers, data/security authority, and operations.
+11. If the pilot raises outcomes but an unauthorized-access incident occurs, what must the team decide?
+12. Write a **one-learning-cycle plan**: owner, question, test, evidence, review checkpoint, and keep/change/stop criteria.
 
-### 25.3. Đáp án tham khảo – phân loại bốn yêu cầu
+### 25.3. Reference Answer – Classifying the Four Requests
 
-| Yêu cầu | Bất định nhu cầu | Bất định giải pháp | Đề xuất |
+| Request | Demand Uncertainty | Solution Uncertainty | Proposal |
 | --- | --- | --- | --- |
-| **A** | Thấp: quy tắc và lỗi đã rõ | Thấp nếu sửa mapping và test phù hợp | Sửa lỗi, xác minh UI và API không cấp sai quyền; không cần discovery lớn |
-| **B** | Cao: chưa biết thông báo có giúp hay làm phiền | Tương đối thấp về gửi notification, nhưng phụ thuộc quyền chọn/opt-out | Discovery, quan sát hành vi, cân nhắc pilot có kiểm soát |
-| **C** | Thấp trong phân khúc đã xác nhận | Cao vì cache/consistency đa thiết bị | Timeboxed spike, integration tests, vertical slice có guardrails |
-| **D** | Cao: nhu cầu chưa rõ | Cao: mô hình, dữ liệu, chi phí và vận hành | Xác minh vấn đề, thẩm định dữ liệu, POC hẹp nếu có cơ sở |
+| **A** | Low: rule and bug are already clear | Low if fixing mapping and adding proper tests | Fix bug, verify UI and API do not grant wrong permissions; no large discovery needed |
+| **B** | High: unknown whether notifications help or annoy | Fairly low to send notifications, but depends on opt-in/opt-out rules | Discovery, observe behavior, consider controlled pilot |
+| **C** | Low within the confirmed segment | High due to cross-device cache/consistency | Timeboxed spike, integration tests, vertical slice with guardrails |
+| **D** | High: demand unclear | High: model, data, cost, and operations | Validate problem, review data permissions, narrow POC if warranted |
 
-**Lưu ý:** Mức “thấp/cao” phụ thuộc những giả định của đề. Nếu kiểm tra thực tế cho thấy quy tắc A chưa được xác nhận hoặc C chỉ là ý kiến của một stakeholder, phải **điều chỉnh phân loại**, không giữ bảng vì muốn có đáp án cố định.
+**Note:** "Low/high" levels depend on the prompt's assumptions. If real checks show A's rule was not confirmed or C was only one stakeholder's opinion, **adjust the classification** rather than keeping the table just to match a fixed answer key.
 
-### 25.4. Đáp án tham khảo – giả thuyết
+### 25.4. Reference Answer – Hypotheses
 
-**Nhu cầu:**
+**Demand:**
 
-> “Với học viên đủ điều kiện quay lại khóa tuyến tính, việc không biết bài tiếp theo khiến họ mất nhiều thao tác; một lối tắt rõ ràng có thể tăng tỷ lệ mở đúng bài trong một phiên quay lại”.
+> "For eligible learners returning to a linear course, not knowing the next lesson causes extra steps; a clear shortcut can increase the rate of opening the right lesson within a return session."
 
-**Giải pháp:**
+**Solution:**
 
-> “Nếu dịch vụ tiến độ sử dụng cơ chế xác nhận phiên bản dữ liệu theo hợp đồng, sau khi mobile cập nhật và hệ thống xác nhận hoàn tất đồng bộ, web có thể mở đúng bài mà không ghi lùi tiến độ”.
+> "If the progress service uses a data-version confirmation mechanism per contract, once mobile updates and the system confirms sync completion, web can open the right lesson without overwriting progress backward."
 
-Hai giả thuyết **trả lời hai câu hỏi khác nhau**, nên cần hai loại bằng chứng: hành vi người học và kiểm thử tích hợp dữ liệu.
+The two hypotheses **answer two different questions**, so they require two types of evidence: learner behavior and data-integration testing.
 
-### 25.5. Đáp án tham khảo – spike và acceptance examples
+### 25.5. Reference Answer – Spike and Acceptance Examples
 
-**Spike mẫu:**
+**Sample spike:**
 
 ~~~text
-Câu hỏi: Cache có thể trả tiến độ cũ sau cập nhật từ thiết bị khác?
-Phạm vi: Khóa tuyến tính, hai phiên online, một service tiến độ
-Timebox: Hai ngày làm việc (ví dụ, do team thống nhất)
-Bằng chứng: Tập test ghi ở A/đọc ở B và điều kiện xung đột
-Điều kiện đạt: Không mở sai bài sau mốc đồng bộ đã cam kết,
-               không ghi lùi tiến độ, không cấp quyền sai
-Kết quả: Đề xuất giải pháp, trade-off, rủi ro còn lại
-Không bao gồm: Xây toàn bộ offline sync hoặc cam kết production-ready
+Question: Can the cache return stale progress after an update from another device?
+Scope: Linear course, two online sessions, one progress service
+Timebox: Two working days (example, agreed by team)
+Evidence: Test suite writing on A / reading on B and conflict conditions
+Pass criteria: Does not open wrong lesson after committed sync point,
+               does not overwrite progress backward, does not grant wrong permissions
+Output: Proposed solution, trade-offs, remaining risks
+Out of scope: Building full offline sync or committing to production-ready
 ~~~
 
-**Ví dụ acceptance criteria:**
+**Acceptance criteria examples:**
 
 ~~~gherkin
-Feature: Tiếp tục học an toàn
+Feature: Safely continue learning
 
-  Scenario: Học viên ACTIVE mở bài tiếp theo
-    Given học viên ACTIVE của khóa tuyến tính ba bài
-    And học viên đã hoàn thành bài một
-    When học viên yêu cầu tiếp tục học
-    Then hệ thống mở bài hai
+  Scenario: ACTIVE learner opens next lesson
+    Given an ACTIVE learner in a three-lesson linear course
+    And the learner has completed lesson one
+    When the learner requests to continue learning
+    Then the system opens lesson two
 
-  Scenario: Đã hoàn tất khóa
-    Given học viên ACTIVE và đã hoàn thành cả ba bài
-    When học viên mở trang khóa
-    Then hệ thống hiển thị trạng thái hoàn thành
-    And không điều hướng đến bài không tồn tại
+  Scenario: Course already completed
+    Given an ACTIVE learner who has completed all three lessons
+    When the learner opens the course page
+    Then the system shows the completed status
+    And does not navigate to a nonexistent lesson
 
-  Scenario: Người chưa được duyệt thử gọi API
-    Given học viên chỉ có đăng ký PENDING
-    When học viên gọi API để mở nội dung hạn chế
-    Then hệ thống từ chối cấp nội dung
+  Scenario: Unapproved user attempts direct API call
+    Given a learner with only a PENDING enrollment
+    When the learner calls the API to open restricted content
+    Then the system denies access to the content
 ~~~
 
-Các câu Gherkin chỉ là **mẫu để cùng nghiệp vụ xác nhận**, không thay việc thực thi test ở tầng phù hợp và tuân thủ DoD.
+The Gherkin statements are only **examples to confirm together with the business**, not a substitute for executing tests at the appropriate layer and meeting DoD.
 
-### 25.6. Đáp án tham khảo – phép tính và giới hạn
+### 25.6. Reference Answer – Calculations and Limits
 
 ~~~text
-Trước thử = 80 / 200 × 100% = 40%
-Sau thử   = 99 / 180 × 100% = 55%
-Thay đổi  = 55% - 40% = 15 điểm phần trăm
-Tăng tương đối = 15 / 40 × 100% = 37,5%
+Before trial = 80 / 200 × 100% = 40%
+After trial  = 99 / 180 × 100% = 55%
+Change       = 55% - 40% = 15 percentage points
+Relative increase = 15 / 40 × 100% = 37.5%
 
-Story phải làm rõ quy tắc sau khi bắt đầu:
-  8 / 14 × 100% ≈ 57,1% của mẫu đã quan sát
+Stories needing rule clarification after starting:
+  8 / 14 × 100% ≈ 57.1% of the observed sample
 ~~~
 
-**Diễn giải:** tỷ lệ trong hai giai đoạn khác nhau, có thể do giải pháp, do người học, nội dung, mùa học, các thay đổi khác hoặc cách chọn mẫu. Không tự tuyên bố **“tính năng chắc chắn làm tăng retention 37,5%”**; phép tính nói về **tỷ lệ mở đúng bài trong cửa sổ đã đo**, không trực tiếp đo retention dài hạn.
+**Interpretation:** rates across two periods differ due to the solution, learners, content, study season, other changes, or sampling. Do not declare **"the feature definitely increased retention by 37.5%"**; the calculation concerns **the right-lesson opening rate in the measured window**, not directly long-term retention.
 
-### 25.7. Đáp án tham khảo – framework và guardrails
+### 25.7. Reference Answer – Framework and Guardrails
 
-Với C, **XP practices** như TDD/CI/contract và integration tests giúp giảm bất định kỹ thuật; **Kanban** giúp nhìn blocked time/WIP trong luồng làm việc; nếu nhóm đang dùng Scrum, họ có thể đặt lát phù hợp vào Sprint Goal và kiểm tra Increment trong Sprint Review. **Không cần đổi toàn bộ framework** chỉ vì một kỹ thuật đang khó.
+For C, **XP practices** such as TDD/CI/contract and integration tests help reduce technical uncertainty; **Kanban** exposes blocked time/WIP in the workflow; if the team uses Scrum, it can place an appropriate slice into the Sprint Goal and inspect the Increment in Sprint Review. **There is no need to change the entire framework** just because one technical area is hard.
 
-Guardrails: không truy cập trái quyền, không ghi lùi/mất tiến độ, không dùng dữ liệu ngoài phạm vi cho phép, Increment phải đạt DoD, có cách phát hiện và dừng rollout khi cần.
+Guardrails: no unauthorized access, no backward overwrites/progress loss, no use of data beyond permitted scope, Increment must meet DoD, and capability to detect and stop rollout when needed.
 
-**Quyền quyết định:** Product Owner quyết định thứ tự Product Backlog và giá trị; Developers chọn cách thực thi và kiểm thử trong ranh giới; người có thẩm quyền dữ liệu/bảo mật xem những thay đổi ảnh hưởng quyền và mục đích dữ liệu; vận hành thực hiện quyền release/incident theo chính sách. Không một vai trò đơn lẻ có thể tự bỏ nghĩa vụ bắt buộc.
+**Decision rights:** The Product Owner decides Product Backlog order and value; Developers choose implementation and testing within boundaries; data/security authorities review changes affecting permissions and data purpose; operations executes release/incident authority per policy. No single role may unilaterally waive mandatory obligations.
 
-**Nếu có sự cố quyền:** phải ứng phó ngay, giới hạn rollout, bảo vệ người dùng, xác minh tác động và sửa theo quy trình. Outcome tăng **không bù đắp** việc cấp quyền trái phép.
+**If a permission incident occurs:** respond immediately, restrict rollout, protect users, verify impact, and remediate per process. Improved outcomes **do not compensate** for granting unauthorized access.
 
-### 25.8. Một kế hoạch học hỏi mẫu
+### 25.8. A Sample Learning Plan
 
-| Thành phần | Nội dung |
+| Element | Content |
 | --- | --- |
-| **Câu hỏi** | Học viên có cần cách mở bài nhanh hơn, và dữ liệu tiến độ có đủ an toàn? |
-| **Owner** | Product Owner theo dõi nhu cầu; Developer đầu mối giải pháp; tester/vận hành phối hợp |
-| **Phép thử nhu cầu** | Quan sát hành trình và prototype cho khóa tuyến tính |
-| **Phép thử kỹ thuật** | Integration test đa phiên và API authorization test |
-| **Bằng chứng cần có** | Hành vi hoàn thành tác vụ, test thất bại khi tái tạo bug, logs an toàn |
-| **Guardrail** | DoD, đúng quyền, không ghi lùi tiến độ, dữ liệu tối thiểu |
-| **Mốc xem lại** | Khi có đủ các kết quả thử đã thống nhất, không kéo dài nghiên cứu vô hạn |
-| **Giữ/đổi/dừng** | Giữ nếu giá trị và an toàn được hỗ trợ trong phạm vi; đổi nếu còn khó sử dụng; dừng rollout nếu guardrail vi phạm |
+| **Question** | Do learners need a faster way to open lessons, and is progress data safe enough? |
+| **Owner** | Product Owner tracks demand; lead Developer for solution; tester/operations collaborate |
+| **Demand test** | Journey observation and prototype for linear courses |
+| **Technical test** | Multi-session integration tests and API authorization tests |
+| **Required evidence** | Task completion behavior, failing tests reproducing the bug, safe logs |
+| **Guardrails** | DoD, proper permissions, no backward progress overwrite, minimal data |
+| **Review point** | Once agreed test results are available, without extending research indefinitely |
+| **Keep/change/stop** | Keep if value and safety are supported within scope; change if still hard to use; stop rollout if guardrails are violated |
 
-Một đáp án tốt **không nhất thiết chọn một framework duy nhất**. Nó chứng minh được **vì sao lựa chọn phù hợp với điều chưa biết và cách nhóm sẽ biết mình đã học được điều gì**.
+A good answer **does not have to pick a single framework**. It demonstrates **why the choice fits what is unknown and how the team will know what it has learned**.
 
-## 26. Mẫu ghi nhận bất định trước khi cam kết giải pháp
+## 26. Template for Recording Uncertainty Before Committing to a Solution
 
-Có thể dùng mẫu ngắn dưới đây trong refinement, discovery, workshop chọn hướng tiếp cận hoặc decision record.
+The short template below can be used during refinement, discovery, approach-selection workshops, or in a decision record.
 
 ~~~text
-TÊN CƠ HỘI / PBI:
-Người dùng, bối cảnh và Product Goal liên quan:
-Kết quả mong muốn (outcome), không chỉ solution:
+OPPORTUNITY / PBI NAME:
+Users, context, and related Product Goal:
+Desired outcome, not just solution:
 
-A. BẤT ĐỊNH NHU CẦU
-  - Giả định về người dùng/vấn đề:
-  - Điều đã quan sát, nguồn và phạm vi:
-  - Quy tắc nghiệp vụ còn mơ hồ:
-  - Phản ví dụ và nhóm chưa được khảo sát:
+A. DEMAND UNCERTAINTY
+  - Assumptions about users/problem:
+  - What was observed, source, and scope:
+  - Business rules still ambiguous:
+  - Counter-examples and unexamined segments:
 
-B. BẤT ĐỊNH GIẢI PHÁP
-  - Giả định feasibility, integration, dữ liệu, hiệu năng:
-  - Bất biến quyền/chất lượng phải giữ:
-  - Phụ thuộc và giới hạn tổ chức:
-  - Điều đã chứng minh bằng test/POC:
+B. SOLUTION UNCERTAINTY
+  - Feasibility, integration, data, performance assumptions:
+  - Permission/quality invariants to preserve:
+  - Organizational dependencies and constraints:
+  - What is proven by test/POC:
 
-C. QUYẾT ĐỊNH THEO RỦI RO
-  - Mức bất định tương đối mỗi trục và bằng chứng:
-  - Hậu quả nếu sai, khả năng đảo ngược:
-  - Quyền quyết định/ai cần tham vấn:
-  - Có rủi ro phải xử lý ngay không?
+C. RISK-BASED DECISION
+  - Relative uncertainty per axis and evidence:
+  - Consequences if wrong, reversibility:
+  - Decision rights / who must be consulted:
+  - Any risk requiring immediate handling?
 
-D. KẾ HOẠCH HỌC NHỎ NHẤT PHÙ HỢP
-  - Câu hỏi cần trả lời trước khi cam kết tiếp:
-  - Prototype / phỏng vấn / spike / vertical slice / pilot:
-  - Owner, thời hạn, nguồn dữ liệu:
-  - Điều kiện đạt/chưa kết luận/bác bỏ:
-  - Guardrails và cách dừng/khôi phục:
+D. SMALLEST APPROPRIATE LEARNING PLAN
+  - Question to answer before committing further:
+  - Prototype / interview / spike / vertical slice / pilot:
+  - Owner, deadline, data source:
+  - Supported / inconclusive / refuted criteria:
+  - Guardrails and stop/recovery mechanism:
 
-E. HỌC VÀ CẬP NHẬT
-  - Kết quả, giới hạn, dữ liệu trái chiều:
-  - Giả định nào đã được củng cố hoặc bị bác bỏ?
-  - Quyết định tiếp tục, thu hẹp, điều chỉnh hoặc dừng:
-  - Product Backlog / thử nghiệm / DoD cần cập nhật:
+E. LEARN AND UPDATE
+  - Results, limitations, disconfirming data:
+  - Which assumptions were strengthened or refuted?
+  - Decision to continue, narrow, adjust, or stop:
+  - Product Backlog / tests / DoD updates needed:
 ~~~
 
-### Dùng mẫu này ở mức phù hợp
+### Using This Template Proportionately
 
-Một bug căn lề nhỏ **không cần điền vài trang biểu mẫu**. Một tính năng mới dùng dữ liệu cá nhân hoặc một thay đổi khó đảo ngược cần ghi rõ hơn. Mẫu giúp **có dấu vết quyết định**, không nên trở thành lớp phê duyệt mới cho mọi việc.
+A small alignment bug **does not require filling out pages of forms**. A new feature using personal data or a hard-to-reverse change needs clearer documentation. The template helps **leave a decision trail**, and should not become a new approval layer for everything.
 
-## 27. Checklist đánh giá bất định nhu cầu và giải pháp
+## 27. Checklist for Assessing Demand and Solution Uncertainty
 
-- [ ] Đã mô tả **người dùng, vấn đề, kết quả mong muốn** trước khi khóa giải pháp?
-- [ ] Có phân biệt **nhu cầu chưa được chứng minh** với **giải pháp kỹ thuật chưa khả thi**?
-- [ ] Đã nhận diện mơ hồ nghiệp vụ, biến động và phụ thuộc **khác** với hai trục bất định?
-- [ ] Mỗi giả định quan trọng có **bằng chứng, nguồn, phạm vi và điều chưa biết**?
-- [ ] Có hỏi người dùng về **hành vi/tình huống thật**, không chỉ hỏi họ có thích một tính năng?
-- [ ] Số liệu nhu cầu có **mẫu số, cohort và cửa sổ đo** phù hợp?
-- [ ] Đã xét nhóm người dùng không xuất hiện trong mẫu hoặc có nhu cầu tiếp cận khác?
-- [ ] Giải pháp đã được xem theo **API, dữ liệu, concurrency, bảo mật, hiệu năng, vận hành, chi phí** khi liên quan?
-- [ ] Những thay đổi khó đảo ngược có **cơ chế xác minh và phục hồi** tương xứng?
-- [ ] Các guardrails **DoD, phân quyền, dữ liệu và nghĩa vụ bắt buộc** không bị đưa ra thử như tùy chọn?
-- [ ] Đã xác định **ai có quyền quyết định** và khi nào cần tham vấn/escalation?
-- [ ] Nếu nhu cầu cao bất định, đã cân nhắc **discovery/prototype/pilot** phù hợp?
-- [ ] Nếu giải pháp cao bất định, đã cân nhắc **spike/POC/integration tests** có câu hỏi rõ?
-- [ ] Spike/POC có **timebox, điểm dừng và kết quả nghiên cứu** tách với Increment Done?
-- [ ] Phép thử có thể **bác bỏ giả thuyết**, không chỉ tìm bằng chứng ủng hộ?
-- [ ] Không xem prototype đẹp, test local xanh hoặc pilot nhỏ là **bằng chứng tuyệt đối**?
-- [ ] Đã đặt bất định cạnh **tác động nếu sai và khả năng đảo ngược**?
-- [ ] Khi nhu cầu/giải pháp rõ, đã tránh tạo thêm nghi thức discovery không cần thiết?
-- [ ] Khi cả hai trục cao, đã giảm **giả định lớn nhất** trước khi cam kết đầu tư rộng?
-- [ ] Product Backlog và user stories được điều chỉnh theo **bằng chứng mới**, không bảo vệ kế hoạch cũ bằng mọi giá?
-- [ ] Scrum, Kanban, XP, Lean và discovery được chọn theo **vấn đề thực tế**, không theo nhãn phong trào?
-- [ ] Increment giao cho người dùng **đạt DoD**, không được đồng nhất với demo nghiên cứu?
-- [ ] Có theo dõi **learning, outcome, flow và chất lượng**, không chỉ số tính năng/velocity?
-- [ ] Khi metric cải thiện nhưng guardrail xấu, đã có cơ chế **dừng và ứng phó ngay**?
-- [ ] Sau mỗi phép thử, nhóm ghi rõ **được hỗ trợ, bị phản bác hoặc chưa kết luận**, rồi quyết định bước tiếp?
-- [ ] Việc giao Increment tăng dần vẫn tạo **phản hồi sớm, có ích và an toàn**?
+- [ ] Have **users, the problem, and desired outcome** been described before locking in a solution?
+- [ ] Have you separated **unproven demand** from **technically unfeasible solution**?
+- [ ] Have business ambiguity, volatility, and dependencies been identified **separately** from the two uncertainty axes?
+- [ ] Does every major assumption have **evidence, source, scope, and what remains unknown**?
+- [ ] Were users asked about **real past behaviors/situations**, not merely whether they like a feature?
+- [ ] Do demand metrics have appropriate **denominators, cohorts, and measurement windows**?
+- [ ] Were user groups absent from the sample or with different accessibility needs considered?
+- [ ] Was the solution reviewed across **API, data, concurrency, security, performance, operations, and cost** where relevant?
+- [ ] Do hard-to-reverse changes have proportionate **verification and recovery mechanisms**?
+- [ ] Are **DoD, authorization, data, and mandatory obligations** kept out of optional experimentation?
+- [ ] Is it clear **who holds decision rights** and when consultation/escalation is required?
+- [ ] If demand uncertainty is high, were appropriate **discovery/prototype/pilot** options considered?
+- [ ] If solution uncertainty is high, were **spike/POC/integration tests** with clear questions considered?
+- [ ] Do spikes/POCs have a **timebox, stop point, and research output** separate from a Done Increment?
+- [ ] Can the test **refute the hypothesis**, not only look for confirming evidence?
+- [ ] Are pretty prototypes, green local tests, or small pilots not treated as **absolute proof**?
+- [ ] Was uncertainty weighed alongside **impact if wrong and reversibility**?
+- [ ] When demand and solution are both clear, did you avoid adding unnecessary discovery ceremony?
+- [ ] When both axes are high, was the **biggest assumption** reduced before committing broad investment?
+- [ ] Are the Product Backlog and user stories adjusted with **new evidence**, rather than defending an old plan at all costs?
+- [ ] Were Scrum, Kanban, XP, Lean, and discovery selected based on **real problems**, not buzzword labels?
+- [ ] Does every Increment delivered to users **meet DoD**, rather than equating a research demo with production readiness?
+- [ ] Are **learning, outcome, flow, and quality** tracked, not just feature count or velocity?
+- [ ] When metrics improve while guardrails worsen, is there a mechanism to **stop and respond immediately**?
+- [ ] After each test, does the team clearly record **supported, refuted, or inconclusive**, then decide the next step?
+- [ ] Does incremental Increment delivery still yield **early, useful, and safe feedback**?
 
-**Ghi nhớ:** **Bất định nhu cầu hỏi liệu ta có đang giải quyết đúng vấn đề; bất định giải pháp hỏi liệu ta có thể giải quyết nó đúng cách, khả thi và an toàn.** Hãy xem hai trục này cùng mức ảnh hưởng, tính đảo ngược, quy tắc nghiệp vụ và bằng chứng hiện có. Khi nhu cầu chưa rõ, ưu tiên học từ người dùng; khi kỹ thuật chưa rõ, ưu tiên bằng chứng khả thi và kiểm thử; khi cả hai rõ, giao Increment nhỏ đạt DoD thay vì thêm thủ tục. Scrum, Kanban, XP, Lean và discovery chỉ thật sự có giá trị khi giúp đội **chọn điều cần học tiếp, nhận phản hồi sớm, thích ứng và giao sản phẩm tăng dần đáng tin cậy**.
+**Remember:** **Demand uncertainty asks whether we are solving the right problem; solution uncertainty asks whether we can solve it properly, feasibly, and safely.** Weigh both axes alongside impact, reversibility, business rules, and available evidence. When demand is unclear, prioritize learning from users; when engineering is unclear, prioritize feasibility evidence and tests; when both are clear, deliver small DoD-compliant Increments instead of adding extra procedure. Scrum, Kanban, XP, Lean, and discovery are only truly valuable when they help a team **choose what to learn next, get early feedback, adapt, and deliver reliable incremental product value**.

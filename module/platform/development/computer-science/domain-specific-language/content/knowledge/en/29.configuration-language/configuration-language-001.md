@@ -1,10 +1,10 @@
-# Khai báo cấu hình
+# Configuration Declarations
 
-Trong nhiều hệ thống phần mềm, hành vi của ứng dụng không chỉ được quyết định bởi mã nguồn. Nó còn phụ thuộc vào môi trường chạy, tài nguyên được cấp, kết nối dịch vụ, chính sách bảo mật, quy tắc nghiệp vụ và các tham số vận hành. **DSL cấu hình (Configuration Domain-Specific Language)** cung cấp một ngôn ngữ chuyên biệt để mô tả những thông tin đó theo cấu trúc rõ ràng.
+In many software systems, application behavior is not determined solely by source code. It also depends on the runtime environment, provisioned resources, service connections, security policies, business rules, and operational parameters. A **Configuration Domain-Specific Language (Configuration DSL)** provides a specialized language to describe that information in a clear structure.
 
-Một phần quan trọng của DSL cấu hình là **khai báo cấu hình (configuration declaration)**: cách người viết khai báo một đối tượng, thuộc tính, tài nguyên, thành phần hoặc quy tắc cùng các giá trị và quan hệ của chúng. Khai báo giúp mô tả trạng thái mong muốn của hệ thống để công cụ có thể phân tích, kiểm tra, hợp nhất, triển khai hoặc chuyển thành định dạng mà nền tảng đích hiểu được.
+An important part of a configuration DSL is the **configuration declaration**: how an author declares an object, attribute, resource, component, or rule along with its values and relationships. Declarations help describe the desired state of the system so tools can analyze, validate, merge, deploy, or transform it into a format the target platform understands.
 
-Ví dụ, một DSL hạ tầng có thể mô tả dịch vụ:
+For example, an infrastructure DSL might describe a service:
 
 ~~~text
 service "orders-api" {
@@ -20,32 +20,32 @@ service "orders-api" {
 }
 ~~~
 
-Khai báo này mô tả một service có tên, image, số replica, tài nguyên và network tham chiếu. Người viết tập trung vào trạng thái mong muốn. Công cụ DSL có thể kiểm tra kiểu, xác nhận network tồn tại, áp dụng mặc định, rồi sinh manifest cho nền tảng triển khai.
+This declaration describes a service with a name, image, replica count, resources, and a referenced network. The author focuses on the desired state. The DSL tooling can type-check, verify that the network exists, apply defaults, and then generate manifests for the deployment platform.
 
-Khai báo cấu hình không chỉ là cú pháp gán giá trị. Một thiết kế tốt cần xác định tên nào hợp lệ, giá trị thuộc kiểu gì, thuộc tính nào bắt buộc, khối nào có thể lồng nhau, phạm vi của tham chiếu, cách xử lý giá trị mặc định và thứ tự ưu tiên khi có nhiều nguồn cấu hình.
+Configuration declarations are not merely syntax for assigning values. A good design needs to specify which names are valid, what types values belong to, which attributes are required, which blocks can be nested, the scope of references, how default values are handled, and the precedence order when multiple configuration sources exist.
 
-## 1. Khai báo cấu hình là gì?
+## 1. What Is a Configuration Declaration?
 
-**Configuration declaration** là một cấu trúc trong DSL dùng để mô tả một thành phần cấu hình và các đặc tính của nó. Thành phần đó có thể là:
+A **configuration declaration** is a construct in a DSL used to describe a configuration component and its characteristics. That component may be:
 
-- Một ứng dụng hoặc service.
-- Một database, network, queue hoặc storage.
-- Một environment như development, staging hoặc production.
-- Một rule hoặc policy.
-- Một workflow hoặc task.
-- Một schema, module hoặc package.
-- Một nhóm tham số cho một thành phần khác.
+- An application or service.
+- A database, network, queue, or storage.
+- An environment such as development, staging, or production.
+- A rule or policy.
+- A workflow or task.
+- A schema, module, or package.
+- A group of parameters for another component.
 
-Một khai báo thường có các phần:
+A declaration typically has the following parts:
 
-1. Loại đối tượng hoặc từ khóa mở đầu.
-2. Tên định danh nếu đối tượng cần được tham chiếu.
-3. Thuộc tính và giá trị.
-4. Các block con mô tả cấu trúc lồng nhau.
-5. Tham chiếu tới những đối tượng khác.
-6. Metadata hoặc annotation nếu DSL hỗ trợ.
+1. An object kind or opening keyword.
+2. An identifier name if the object needs to be referenced.
+3. Attributes and values.
+4. Child blocks describing nested structure.
+5. References to other objects.
+6. Metadata or annotations if the DSL supports them.
 
-Ví dụ:
+For example:
 
 ~~~text
 database "orders" {
@@ -55,38 +55,38 @@ database "orders" {
 }
 ~~~
 
-Ở đây, database là loại đối tượng, orders là tên, engine và version là thuộc tính, còn storage.ordersData là tham chiếu tới một khai báo khác.
+Here, `database` is the object kind, `orders` is the name, `engine` and `version` are attributes, and `storage.ordersData` is a reference to another declaration.
 
-### 1.1. Khai báo và gán giá trị
+### 1.1. Declaration vs. Value Assignment
 
-Trong nhiều DSL, cú pháp thuộc tính có dạng:
+In many DSLs, attribute syntax has the form:
 
 ~~~text
 replicas = 3
 ~~~
 
-Nhìn giống phép gán trong ngôn ngữ lập trình, nhưng ý nghĩa thường là khai báo giá trị cấu hình trong một mô hình khai báo. Nó không nhất thiết là một câu lệnh thay đổi biến tại thời điểm thực thi.
+It looks like an assignment statement in a programming language, but its meaning is usually declaring a configuration value in a declarative model. It is not necessarily a statement that mutates a variable at execution time.
 
-Sự khác biệt này quan trọng:
+This distinction is important:
 
-- Phép gán trong ngôn ngữ mệnh lệnh có thể thay đổi trạng thái theo thứ tự chạy.
-- Thuộc tính cấu hình mô tả giá trị mong muốn của một trường trong đối tượng.
-- Công cụ có thể đọc toàn bộ khai báo, kiểm tra và quyết định cách áp dụng chúng.
+- An assignment in an imperative language can mutate state according to execution order.
+- A configuration attribute describes the desired value of a field in an object.
+- Tooling can read all declarations, validate them, and decide how to apply them.
 
-### 1.2. Khai báo và định nghĩa
+### 1.2. Declaration vs. Definition
 
-Một số DSL phân biệt declaration với definition:
+Some DSLs distinguish a declaration from a definition:
 
-- Declaration giới thiệu tên và loại thành phần.
-- Definition cung cấp nội dung hoặc cấu hình đầy đủ.
+- A declaration introduces the name and kind of a component.
+- A definition provides the full body or configuration.
 
-Một DSL nhỏ có thể dùng cùng một cấu trúc cho cả hai. Nếu có tham chiếu trước khai báo, module hoặc khai báo từng phần, cần quy định rõ cách ghép declaration và definition.
+A small DSL may use the same construct for both. If forward references, modules, or partial declarations exist, it is necessary to clearly specify how declarations and definitions are combined.
 
-## 2. Tư duy khai báo và tư duy mệnh lệnh
+## 2. Declarative Thinking vs. Imperative Thinking
 
-DSL cấu hình thường mang tính **declarative**: người viết mô tả hệ thống cần đạt trạng thái nào, còn công cụ quyết định cách tạo hoặc cập nhật trạng thái đó.
+Configuration DSLs are typically **declarative**: the author describes what state the system needs to reach, while the tooling decides how to create or update that state.
 
-Ví dụ khai báo:
+Declarative example:
 
 ~~~text
 service "catalog" {
@@ -94,32 +94,32 @@ service "catalog" {
 }
 ~~~
 
-Ví dụ mệnh lệnh:
+Imperative example:
 
 ~~~text
 createService("catalog")
 setReplicaCount("catalog", 4)
 ~~~
 
-Hai cách có thể dẫn tới kết quả tương tự, nhưng mô hình xử lý khác nhau. Với khai báo, engine có thể so sánh trạng thái mong muốn với trạng thái hiện tại rồi tạo kế hoạch thay đổi. Với lệnh mệnh lệnh, thứ tự thực hiện các câu lệnh thường quyết định trực tiếp hành vi.
+Both approaches can lead to similar outcomes, but the processing model differs. With declarations, the engine can compare the desired state against the current state and generate a change plan. With imperative commands, the execution order of statements usually dictates behavior directly.
 
-### 2.1. Desired state
+### 2.1. Desired State
 
-Khai báo cấu hình thường mô tả **desired state**. Ví dụ, replicas = 4 có nghĩa service nên có bốn bản chạy. Nếu hiện tại chỉ có ba, hệ thống điều phối có thể tạo thêm một bản.
+Configuration declarations typically describe **desired state**. For example, `replicas = 4` means the service should have four running instances. If only three currently exist, the orchestration system can create one more.
 
-Desired state có thể được dùng theo nhiều cách:
+Desired state can be used in many ways:
 
-- Sinh cấu hình cho hệ thống đích.
-- Tạo kế hoạch thay đổi.
-- So sánh cấu hình mong muốn với cấu hình hiện tại.
-- Phát hiện drift.
-- Đồng bộ trạng thái theo chu kỳ.
+- Generating configuration for a target system.
+- Creating a change plan.
+- Comparing desired configuration with current configuration.
+- Detecting drift.
+- Periodically synchronizing state.
 
-### 2.2. Idempotent application
+### 2.2. Idempotent Application
 
-Nếu engine áp dụng cùng một khai báo nhiều lần mà không tạo thêm tài nguyên trùng lặp ngoài ý muốn, thao tác có tính idempotent theo hợp đồng của engine.
+If the engine applies the same declaration multiple times without creating unintended duplicate resources, the operation is idempotent according to the engine's contract.
 
-Khai báo:
+The declaration:
 
 ~~~text
 queue "orders" {
@@ -127,21 +127,21 @@ queue "orders" {
 }
 ~~~
 
-Không nên được hiểu là cứ mỗi lần chạy lại sẽ tạo thêm một queue mới tên khác. Engine thường xác định tài nguyên theo identity và cập nhật trạng thái nếu cần.
+Should not be interpreted as creating another new queue with a different name on every run. The engine typically identifies resources by identity and updates state if needed.
 
-### 2.3. Khi nào cần câu lệnh mệnh lệnh?
+### 2.3. When Are Imperative Statements Needed?
 
-Một DSL cấu hình vẫn có thể chứa expression, function hoặc action. Tuy nhiên, cần xác định ranh giới giữa:
+A configuration DSL may still contain expressions, functions, or actions. However, it is necessary to define the boundary between:
 
-- Mô tả trạng thái.
-- Tính toán giá trị cấu hình.
-- Thực thi side effect.
+- Describing state.
+- Computing configuration values.
+- Executing side effects.
 
-Giữ khai báo cấu hình ít side effect giúp việc phân tích, review và tái lập kết quả dễ hơn.
+Keeping configuration declarations low in side effects makes analysis, review, and result reproducibility easier.
 
-## 3. Cấu trúc cơ bản của một khai báo
+## 3. Basic Structure of a Declaration
 
-Một DSL có thể chọn cú pháp gần JSON, YAML, HCL hoặc thiết kế riêng. Ví dụ:
+A DSL may choose syntax close to JSON, YAML, HCL, or a custom design. For example:
 
 ~~~text
 service "payment-api" {
@@ -151,20 +151,20 @@ service "payment-api" {
 }
 ~~~
 
-Các thành phần:
+Components:
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 |---|---|---|
-| Keyword | service | Xác định loại khai báo |
-| Identifier | payment-api | Định danh đối tượng |
-| Block | { ... } | Nhóm nội dung thuộc đối tượng |
-| Attribute | replicas | Tên trường cấu hình |
-| Expression | 2 | Giá trị hoặc biểu thức |
-| Reference | network.backend | Liên kết tới đối tượng khác |
+| Keyword | service | Identifies the declaration kind |
+| Identifier | payment-api | Identifies the object |
+| Block | { ... } | Groups content belonging to the object |
+| Attribute | replicas | Configuration field name |
+| Expression | 2 | Value or expression |
+| Reference | network.backend | Link to another object |
 
-### 3.1. Keyword khai báo
+### 3.1. Declaration Keywords
 
-Keyword cho biết loại đối tượng đang được định nghĩa. Ví dụ:
+Keywords indicate what kind of object is being defined. For example:
 
 ~~~text
 service "api" { ... }
@@ -173,20 +173,20 @@ network "private" { ... }
 environment "production" { ... }
 ~~~
 
-DSL cần xác định keyword nào được phép ở cấp module, cấp environment hoặc bên trong một block cụ thể.
+The DSL needs to specify which keywords are allowed at the module level, environment level, or inside a specific block.
 
-### 3.2. Tên định danh
+### 3.2. Identifier Names
 
-Tên thường dùng để tham chiếu tới khai báo từ nơi khác. Một DSL cần quy định:
+Names are often used to reference a declaration from elsewhere. A DSL needs to specify:
 
-- Ký tự hợp lệ.
-- Phân biệt chữ hoa và chữ thường hay không.
-- Có cho phép dấu gạch ngang không.
-- Tên có duy nhất trong module hay trong toàn project.
-- Có cho phép namespace.
-- Có cho phép tên trùng ở scope khác.
+- Valid characters.
+- Whether names are case-sensitive or case-insensitive.
+- Whether hyphens are allowed.
+- Whether names are unique within a module or across the entire project.
+- Whether namespaces are allowed.
+- Whether duplicate names are allowed in different scopes.
 
-Ví dụ:
+For example:
 
 ~~~text
 network "backend" { ... }
@@ -195,11 +195,11 @@ service "orders" {
 }
 ~~~
 
-Tên backend được dùng như identity của resource trong phạm vi thích hợp.
+The name `backend` is used as the resource's identity within the appropriate scope.
 
-### 3.3. Thuộc tính
+### 3.3. Attributes
 
-Attribute mô tả một trường đơn hoặc một giá trị có cấu trúc:
+An attribute describes a single field or a structured value:
 
 ~~~text
 replicas = 3
@@ -207,11 +207,11 @@ enabled = true
 region = "ap-southeast-1"
 ~~~
 
-Checker cần biết thuộc tính có được phép trong loại đối tượng hiện tại, kiểu dữ liệu nào được chấp nhận và giá trị có thỏa constraint không.
+The checker needs to know whether the attribute is allowed in the current object kind, which data type is accepted, and whether the value satisfies constraints.
 
-### 3.4. Block lồng nhau
+### 3.4. Nested Blocks
 
-Block nhóm những thuộc tính cùng thuộc một khái niệm:
+Blocks group attributes that belong to the same concept:
 
 ~~~text
 service "api" {
@@ -227,71 +227,71 @@ service "api" {
 }
 ~~~
 
-Block lồng nhau giúp mô hình phản ánh cấu trúc miền, nhưng cần giới hạn loại block, độ sâu và số lần xuất hiện nếu schema yêu cầu.
+Nested blocks help the model reflect the domain structure, though block types, nesting depth, and occurrence counts must be constrained if the schema requires it.
 
-## 4. Các kiểu dữ liệu trong khai báo cấu hình
+## 4. Data Types in Configuration Declarations
 
-Giá trị cấu hình không chỉ là chuỗi. DSL nên có hệ kiểu rõ ràng để kiểm tra và chuyển đổi chính xác.
+Configuration values are not just strings. A DSL should have a clear type system for accurate validation and conversion.
 
-Các kiểu phổ biến:
+Common types:
 
-| Kiểu | Ví dụ | Ý nghĩa |
+| Type | Example | Meaning |
 |---|---|---|
-| Boolean | true | Bật/tắt |
-| Integer | 3 | Số nguyên |
-| Decimal | 0.75 | Số thập phân |
-| String | "production" | Văn bản |
-| Duration | 30s, 5m | Khoảng thời gian |
-| Size | 512Mi, 2Gi | Dung lượng |
-| List | ["a", "b"] | Danh sách |
-| Map | { key = "value" } | Ánh xạ khóa-giá trị |
-| Object | Block có field | Đối tượng cấu trúc |
-| Enum | "read-only" | Một giá trị trong tập hữu hạn |
-| Reference | network.backend | Tham chiếu tới khai báo khác |
-| Optional | null hoặc absent | Giá trị có thể không tồn tại |
+| Boolean | true | On/off toggle |
+| Integer | 3 | Whole number |
+| Decimal | 0.75 | Decimal number |
+| String | "production" | Text |
+| Duration | 30s, 5m | Time duration |
+| Size | 512Mi, 2Gi | Storage/memory capacity |
+| List | ["a", "b"] | List |
+| Map | { key = "value" } | Key-value mapping |
+| Object | Block with fields | Structured object |
+| Enum | "read-only" | A value from a finite set |
+| Reference | network.backend | Reference to another declaration |
+| Optional | null or absent | Value that may not exist |
 
 ### 4.1. Boolean
 
-Boolean phù hợp với các tùy chọn bật/tắt:
+Booleans are suitable for on/off options:
 
 ~~~text
 enabled = true
 public = false
 ~~~
 
-DSL cần quyết định có chấp nhận các dạng như yes/no hoặc 1/0 hay không. Hạn chế nhiều cách viết cho cùng một giá trị giúp cấu hình nhất quán.
+The DSL needs to decide whether forms like `yes`/`no` or `1`/`0` are accepted. Limiting multiple ways to write the same value keeps configuration consistent.
 
-### 4.2. Số nguyên và số thập phân
+### 4.2. Integers and Decimals
 
-Số nguyên thường dùng cho số lượng, giới hạn hoặc cổng:
+Integers are commonly used for counts, limits, or ports:
 
 ~~~text
 replicas = 3
 port = 8080
 ~~~
 
-Số thập phân dùng cho tỷ lệ hoặc trọng số:
+Decimals are used for ratios or weights:
 
 ~~~text
 trafficWeight = 0.25
 ~~~
 
-Checker cần xác định range, overflow và cách làm tròn. Với tiền tệ hoặc giá trị cần độ chính xác thập phân, không nên mặc định dùng floating-point nhị phân.
+The checker needs to define ranges, overflow behavior, and rounding rules. For currency or values requiring decimal precision, binary floating-point should not be the default.
 
-### 4.3. String và escaping
+### 4.3. Strings and Escaping
 
-Chuỗi có thể chứa dấu nháy, newline hoặc ký tự đặc biệt:
+Strings may contain quotes, newlines, or special characters:
 
 ~~~text
 description = "Public API for order management"
 message = "Line one\nLine two"
 ~~~
 
-Grammar cần định nghĩa escape sequence và encoding. Khi sinh cấu hình cho target, emitter phải encode lại literal theo quy tắc của định dạng đích.
+The grammar must define escape sequences and encoding. When generating configuration for a target, the emitter must re-encode literals according to the target format's rules.
 
-### 4.4. Duration và size
+### 4.4. Duration and Size
 
-Đơn vị tường minh giúp tránh nhầm lẫn:
+Explicit units help prevent confusion:
 
 ~~~text
 timeout = 30s
@@ -300,11 +300,11 @@ memory = 512Mi
 disk = 20Gi
 ~~~
 
-Checker có thể xác nhận đơn vị được hỗ trợ, giá trị không âm và giới hạn hợp lý. Nếu cho phép số không có đơn vị, cần định nghĩa đơn vị mặc định rõ ràng.
+The checker can verify supported units, non-negative values, and reasonable bounds. If unitless numbers are allowed, a clear default unit must be defined.
 
-### 4.5. List và map
+### 4.5. Lists and Maps
 
-List dùng khi thứ tự có ý nghĩa hoặc cần nhiều giá trị:
+Lists are used when order matters or multiple values are needed:
 
 ~~~text
 allowedOrigins = [
@@ -313,7 +313,7 @@ allowedOrigins = [
 ]
 ~~~
 
-Map dùng khi cần ánh xạ:
+Maps are used when key-value mappings are needed:
 
 ~~~text
 labels = {
@@ -322,21 +322,21 @@ labels = {
 }
 ~~~
 
-DSL cần xác định map có bảo toàn thứ tự không, key có duy nhất không và cách xử lý key trùng.
+The DSL needs to specify whether maps preserve order, whether keys are unique, and how duplicate keys are handled.
 
 ### 4.6. Enum
 
-Enum giới hạn giá trị hợp lệ:
+Enums restrict valid values:
 
 ~~~text
 access = "read-only"
 ~~~
 
-Nếu chỉ chấp nhận read-only, read-write và admin, checker có thể báo lỗi khi gặp giá trị khác. Enum giảm lỗi chính tả và làm tài liệu hóa rõ hơn.
+If only `read-only`, `read-write`, and `admin` are accepted, the checker can report an error when encountering another value. Enums reduce typos and make documentation clearer.
 
 ### 4.7. Reference
 
-Reference liên kết một khai báo với một đối tượng khác:
+A reference links one declaration to another object:
 
 ~~~text
 network "backend" { ... }
@@ -346,13 +346,13 @@ service "api" {
 }
 ~~~
 
-Reference có kiểu riêng và cần được resolve. Không nên coi mọi chuỗi có cùng nội dung là tương đương với reference đã kiểm tra.
+References have their own type and must be resolved. Any string with the same text should not be treated as equivalent to a validated reference.
 
-## 5. Schema của khai báo
+## 5. Declaration Schemas
 
-**Schema** mô tả hình dạng và quy tắc hợp lệ của một loại khai báo. Nó định nghĩa thuộc tính, kiểu, block con, tính bắt buộc, giá trị mặc định và constraint.
+A **schema** describes the shape and validity rules of a declaration kind. It defines attributes, types, child blocks, requiredness, default values, and constraints.
 
-Ví dụ schema khái niệm:
+Conceptual schema example:
 
 ~~~yaml
 type: Service
@@ -380,11 +380,11 @@ blocks:
         type: MemorySize
 ~~~
 
-Schema giúp parser hoặc checker hiểu nội dung nào hợp lệ trong từng context.
+Schemas help the parser or checker understand what content is valid in each context.
 
-### 5.1. Attribute được phép
+### 5.1. Allowed Attributes
 
-Nếu khai báo service chứa thuộc tính unknown:
+If a `service` declaration contains an unknown attribute:
 
 ~~~text
 service "api" {
@@ -392,11 +392,11 @@ service "api" {
 }
 ~~~
 
-Checker có thể phát hiện repilcas không tồn tại và gợi ý replicas nếu khoảng cách tên đủ gần.
+The checker can detect that `repilcas` does not exist and suggest `replicas` if the name edit distance is close enough.
 
-### 5.2. Required attribute
+### 5.2. Required Attributes
 
-Một số field bắt buộc phải có:
+Some fields are mandatory:
 
 ~~~text
 service "api" {
@@ -404,18 +404,18 @@ service "api" {
 }
 ~~~
 
-Nếu image là required, checker báo thiếu image. Cần phân biệt field bị thiếu với field có giá trị null; hai trường hợp có thể có semantics khác nhau.
+If `image` is required, the checker reports a missing `image`. A missing field must be distinguished from a field with a `null` value; the two cases may have different semantics.
 
-### 5.3. Block cardinality
+### 5.3. Block Cardinality
 
-Schema có thể quy định block:
+A schema can specify that a block is:
 
-- Không bắt buộc.
-- Bắt buộc đúng một lần.
-- Có thể xuất hiện nhiều lần.
-- Có số lần tối thiểu hoặc tối đa.
+- Optional.
+- Required exactly once.
+- Allowed to appear multiple times.
+- Subject to a minimum or maximum occurrence count.
 
-Ví dụ:
+For example:
 
 ~~~text
 service "api" {
@@ -431,11 +431,11 @@ service "api" {
 }
 ~~~
 
-Nếu schema cho phép nhiều port block, đây là cấu trúc hợp lệ. Nếu chỉ cho một block, checker cần báo duplicate block.
+If the schema allows multiple `port` blocks, this structure is valid. If only one block is permitted, the checker must report a duplicate block.
 
-### 5.4. Schema có điều kiện
+### 5.4. Conditional Schemas
 
-Một thuộc tính có thể bắt buộc khi một tùy chọn khác được bật:
+An attribute may become required when another option is enabled:
 
 ~~~text
 service "api" {
@@ -444,13 +444,13 @@ service "api" {
 }
 ~~~
 
-Khi tls = true, certificate có thể là required. Khi tls = false, trường đó có thể không được phép hoặc không cần thiết. Đây là constraint liên thuộc tính, thường cần domain validation.
+When `tls = true`, `certificate` may be required. When `tls = false`, that field may be disallowed or unnecessary. This is a cross-attribute constraint, typically requiring domain validation.
 
-## 6. Giá trị mặc định
+## 6. Default Values
 
-Giá trị mặc định (default) được dùng khi người viết không khai báo một thuộc tính tùy chọn. Nó giúp cấu hình ngắn hơn và cung cấp hành vi nhất quán.
+Default values are used when an author does not declare an optional attribute. They make configurations shorter and provide consistent behavior.
 
-Ví dụ:
+For example:
 
 ~~~text
 service "api" {
@@ -458,7 +458,7 @@ service "api" {
 }
 ~~~
 
-Nếu schema quy định replicas mặc định là 1 và public mặc định là false, mô hình sau khi áp dụng default tương đương:
+If the schema specifies `replicas` defaults to `1` and `public` defaults to `false`, the model after applying defaults is equivalent to:
 
 ~~~text
 service "api" {
@@ -468,60 +468,60 @@ service "api" {
 }
 ~~~
 
-### 6.1. Default trong schema và default theo môi trường
+### 6.1. Schema Defaults vs. Environment Defaults
 
-Có thể có nhiều nguồn mặc định:
+There may be multiple sources of defaults:
 
-- Default của ngôn ngữ hoặc schema.
-- Default của module.
-- Default của environment.
-- Default do ứng dụng chủ cung cấp.
+- Language or schema defaults.
+- Module defaults.
+- Environment defaults.
+- Defaults provided by the host application.
 
-Phải quy định thứ tự ưu tiên và thời điểm áp dụng. Không nên để người dùng phải đoán giá trị cuối cùng được lấy từ đâu.
+Precedence order and evaluation timing must be specified. Users should never have to guess where the final value came from.
 
-### 6.2. Default tĩnh và default tính toán
+### 6.2. Static Defaults vs. Computed Defaults
 
-Default tĩnh:
+Static default:
 
 ~~~text
 replicas = 1
 ~~~
 
-Default tính toán có thể phụ thuộc môi trường:
+Computed defaults may depend on the environment:
 
 ~~~text
 region = environment.defaultRegion
 ~~~
 
-Default động cần quy định context và thời điểm đánh giá. Nếu giá trị thay đổi theo môi trường hoặc thời gian, kết quả cấu hình có thể không tái lập nếu không ghi lại context.
+Dynamic defaults must specify their context and evaluation time. If a value changes with environment or time, configuration results may not be reproducible unless the context is recorded.
 
-### 6.3. Không nhầm absent với null
+### 6.3. Do Not Confuse Absent with Null
 
-Absent nghĩa là người viết không cung cấp field. Null là một giá trị được khai báo tường minh nếu DSL hỗ trợ null.
+`Absent` means the author did not supply the field. `Null` is an explicitly declared value if the DSL supports `null`.
 
-Ví dụ:
+For example:
 
 ~~~text
 description = null
 ~~~
 
-Có thể có nghĩa xóa description hoặc đặt description thành rỗng, trong khi bỏ hẳn dòng description có thể làm dùng default. Schema cần định nghĩa khác biệt này.
+This might mean clearing `description` or setting it to empty, whereas omitting the `description` line altogether might apply a default. The schema must define this distinction.
 
-### 6.4. Materialize default
+### 6.4. Materializing Defaults
 
-Một số engine chỉ áp dụng default trong semantic model, không ghi ngược vào source. Một số công cụ có lệnh render để hiển thị cấu hình sau khi áp dụng default. Giữ source nguyên bản giúp phân biệt giá trị người dùng khai báo với giá trị được suy ra.
+Some engines only apply defaults in the semantic model without writing them back to source. Some tools provide a render command to display configuration after defaults are applied. Keeping the original source intact helps distinguish user-declared values from inferred values.
 
-## 7. Khai báo bắt buộc, tùy chọn và giá trị rỗng
+## 7. Required, Optional, and Empty Declarations
 
-Một field có thể có các trạng thái:
+A field can have the following states:
 
-- Được khai báo với giá trị hợp lệ.
-- Không được khai báo.
-- Được khai báo null.
-- Được khai báo nhưng biểu thức không thể đánh giá.
-- Được kế thừa từ nguồn cấu hình khác.
+- Declared with a valid value.
+- Undeclared (absent).
+- Declared as `null`.
+- Declared, but the expression cannot be evaluated.
+- Inherited from another configuration source.
 
-Ví dụ:
+For example:
 
 ~~~text
 service "api" {
@@ -529,44 +529,44 @@ service "api" {
 }
 ~~~
 
-Checker cần phân biệt các trạng thái này khi áp dụng required/default và merge.
+The checker needs to distinguish these states when applying requiredness, defaults, and merges.
 
-### 7.1. Optional field
+### 7.1. Optional Fields
 
-Optional field có thể bỏ qua. Nếu không có default, semantic model có thể giữ trạng thái absent.
+An optional field may be omitted. If there is no default, the semantic model may preserve the absent state.
 
-### 7.2. Required field
+### 7.2. Required Fields
 
-Required field phải có giá trị hợp lệ sau khi áp dụng các nguồn được phép. Nếu default hợp lệ được schema cung cấp, field có thể không cần xuất hiện trong source nhưng vẫn có giá trị trong cấu hình hiệu lực.
+A required field must have a valid value after applying allowed sources. If a valid default is provided by the schema, the field may not need to appear in source while still having a value in the effective configuration.
 
-### 7.3. Nullable field
+### 7.3. Nullable Fields
 
-Nullable field cho phép giá trị null. Nullable không đồng nghĩa với optional: một field có thể bắt buộc xuất hiện nhưng giá trị được phép là null.
+A nullable field permits the `null` value. Nullable is not synonymous with optional: a field can be required to appear while allowing `null` as its value.
 
-### 7.4. Empty collection
+### 7.4. Empty Collections
 
-Danh sách rỗng và field absent có thể khác nhau:
+An empty list and an absent field can differ:
 
 ~~~text
 allowedOrigins = []
 ~~~
 
-Có thể có nghĩa không cho phép origin nào. Bỏ field có thể dùng default, chẳng hạn danh sách origin mặc định. Checker và merge engine cần giữ được sự khác biệt.
+This may mean no origins are allowed. Omitting the field may apply a default, such as a default list of origins. The checker and merge engine must preserve this distinction.
 
-## 8. Phạm vi và namespace của khai báo
+## 8. Scope and Namespaces of Declarations
 
-Một DSL cần quy định nơi tên khai báo có hiệu lực và cách tham chiếu chúng.
+A DSL needs to define where declared names are visible and how they are referenced.
 
-Các phạm vi phổ biến:
+Common scopes:
 
-- Toàn bộ project.
-- Module hoặc package.
+- Entire project.
+- Module or package.
 - Environment.
-- Một block cha.
-- Một document.
-- Một local expression hoặc template.
+- A parent block.
+- A document.
+- A local expression or template.
 
-Ví dụ:
+For example:
 
 ~~~text
 module commerce {
@@ -578,42 +578,42 @@ module commerce {
 }
 ~~~
 
-network.backend có thể được resolve trong module commerce.
+`network.backend` can be resolved within the `commerce` module.
 
-### 8.1. Namespace
+### 8.1. Namespaces
 
-Namespace giúp tránh trùng tên:
+Namespaces help avoid name collisions:
 
 ~~~text
 network "backend" { ... }
 network "monitoring.backend" { ... }
 ~~~
 
-Hoặc dùng tên đầy đủ:
+Or using fully qualified names:
 
 ~~~text
 network = commerce.network.backend
 ~~~
 
-DSL cần xác định separator, alias và cách xử lý tên mơ hồ.
+The DSL needs to define separators, aliases, and how ambiguous names are handled.
 
-### 8.2. Scope lồng nhau
+### 8.2. Nested Scopes
 
-Block con có thể kế thừa scope cha. Ví dụ một service trong environment production có thể nhìn thấy region mặc định của environment. Tuy nhiên, cần xác định rõ thuộc tính nào được kế thừa và thuộc tính nào phải tham chiếu tường minh.
+Child blocks may inherit parent scope. For example, a service in the `production` environment might see the environment's default region. However, it must be clearly specified which attributes are inherited and which must be referenced explicitly.
 
 ### 8.3. Shadowing
 
-Nếu scope con khai báo cùng tên với scope cha, DSL cần quyết định có cho phép shadowing không. Shadowing có thể tiện nhưng cũng gây nhầm lẫn khi giá trị cấu hình được kế thừa ngầm.
+If a child scope declares the same name as a parent scope, the DSL must decide whether shadowing is permitted. Shadowing can be convenient, but it can also cause confusion when configuration values are implicitly inherited.
 
 ### 8.4. Visibility
 
-Module có thể export một số khai báo và giữ những khai báo khác private. Checker cần kiểm tra quyền truy cập khi resolve reference, không chỉ kiểm tra tên có tồn tại.
+A module may export certain declarations and keep others private. The checker must verify access permissions when resolving references, not just whether the name exists.
 
-## 9. Tham chiếu giữa các khai báo
+## 9. References Between Declarations
 
-Các khai báo cấu hình hiếm khi hoàn toàn độc lập. Service có thể tham chiếu network, database, secret, storage hoặc policy.
+Configuration declarations are rarely completely independent. A service may reference a network, database, secret, storage, or policy.
 
-Ví dụ:
+For example:
 
 ~~~text
 secret "dbPassword" {
@@ -630,17 +630,17 @@ service "orders-api" {
 }
 ~~~
 
-Reference tạo quan hệ giữa các đối tượng. Checker có thể xác nhận:
+References establish relationships between objects. The checker can verify:
 
-- Đích tham chiếu tồn tại.
-- Đích thuộc loại phù hợp.
-- Đích có thể truy cập từ scope hiện tại.
-- Version hoặc schema tương thích.
-- Không có dependency cycle bị cấm.
+- The reference target exists.
+- The target is of a compatible type.
+- The target is accessible from the current scope.
+- Versions or schemas are compatible.
+- No prohibited dependency cycles exist.
 
-### 9.1. Forward reference
+### 9.1. Forward References
 
-Một khai báo có thể tham chiếu tới đối tượng xuất hiện sau trong file:
+A declaration may reference an object that appears later in the file:
 
 ~~~text
 service "api" {
@@ -652,31 +652,31 @@ network "backend" {
 }
 ~~~
 
-Nếu DSL cho phép forward reference, parser chỉ tạo reference node và semantic analysis resolve sau khi thu thập declarations. Nếu DSL yêu cầu khai báo trước, checker cần báo tham chiếu xuất hiện quá sớm.
+If the DSL allows forward references, the parser only creates a reference node, and semantic analysis resolves it after collecting declarations. If the DSL requires declare-before-use, the checker must report that the reference appears too early.
 
-### 9.2. Dependency graph
+### 9.2. Dependency Graphs
 
-Các reference có thể tạo đồ thị phụ thuộc. Engine có thể dùng đồ thị để:
+References can form a dependency graph. The engine can use this graph to:
 
-- Xác định thứ tự tạo tài nguyên.
-- Phát hiện cycle.
-- Xác định thành phần cần cập nhật khi một khai báo đổi.
-- Xây dựng kế hoạch triển khai.
+- Determine resource creation order.
+- Detect cycles.
+- Identify components that need updating when a declaration changes.
+- Build deployment plans.
 
-### 9.3. Reference và literal string
+### 9.3. References vs. String Literals
 
-Hai giá trị sau có thể khác semantics:
+The following two values may have different semantics:
 
 ~~~text
 network = network.backend
 networkName = "backend"
 ~~~
 
-Giá trị đầu là reference có thể resolve và kiểm tra kiểu. Giá trị thứ hai chỉ là chuỗi; engine không nên tự coi nó là reference nếu DSL không định nghĩa quy tắc chuyển đổi.
+The first value is a reference that can be resolved and type-checked. The second is just a string; the engine should not automatically treat it as a reference unless the DSL defines a conversion rule.
 
-## 10. Biểu thức trong giá trị cấu hình
+## 10. Expressions in Configuration Values
 
-DSL có thể cho phép biểu thức để tính giá trị:
+A DSL may allow expressions to compute values:
 
 ~~~text
 replicas = baseReplicas + 2
@@ -684,52 +684,52 @@ memory = 256Mi * 2
 region = environment.region
 ~~~
 
-Cho phép expression giúp tái sử dụng và tránh lặp. Tuy nhiên, cần xác định:
+Allowing expressions enables reuse and avoids repetition. However, it is necessary to determine:
 
-- Những toán tử nào được phép.
-- Có function call không.
-- Biểu thức có được phép tạo side effect không.
-- Giá trị được tính ở compile-time hay runtime.
-- Có thể tham chiếu biến môi trường hoặc secret không.
-- Cách xử lý lỗi đánh giá.
+- Which operators are allowed.
+- Whether function calls are supported.
+- Whether expressions are allowed to produce side effects.
+- Whether values are computed at compile time or runtime.
+- Whether environment variables or secrets can be referenced.
+- How evaluation errors are handled.
 
-### 10.1. Constant expression
+### 10.1. Constant Expressions
 
-Biểu thức chỉ dùng literal và hằng có thể được tính tĩnh:
+Expressions using only literals and constants can be evaluated statically:
 
 ~~~text
 workerCount = 2 * 4
 ~~~
 
-Checker có thể suy ra 8 và kiểm tra range ngay.
+The checker can infer `8` and check range constraints immediately.
 
-### 10.2. Expression phụ thuộc environment
+### 10.2. Environment-Dependent Expressions
 
 ~~~text
 region = environment.defaultRegion
 ~~~
 
-Giá trị chỉ được biết khi chọn environment. Checker có thể kiểm tra type và reference tĩnh, sau đó evaluate trong context cụ thể.
+The value is only known when an environment is selected. The checker can statically verify types and references, then evaluate within the specific context.
 
-### 10.3. Pure expression
+### 10.3. Pure Expressions
 
-Một lựa chọn thiết kế an toàn là chỉ cho phép biểu thức thuần trong khai báo. Pure expression không thay đổi trạng thái bên ngoài và cùng input cho cùng output. Điều này giúp checker, formatter, preview và plan engine đánh giá cấu hình mà không gây side effect.
+A safe design choice is to allow only pure expressions in declarations. Pure expressions do not mutate external state and produce the same output for the same input. This allows checkers, formatters, previews, and plan engines to evaluate configurations without side effects.
 
-### 10.4. Giới hạn expression
+### 10.4. Expression Restrictions
 
-Nếu DSL cho phép gọi function tùy ý, việc kiểm tra cấu hình có thể vô tình chạy mã. Cần giới hạn function có thể gọi, timeout, memory và quyền truy cập. Không nên coi file cấu hình là dữ liệu vô hại chỉ vì nó có đuôi config hoặc dsl.
+If the DSL allows arbitrary function calls, validating configuration could inadvertently execute code. Allowed functions, timeouts, memory limits, and access permissions must be restricted. A configuration file should never be assumed harmless just because it has a `.config` or `.dsl` extension.
 
-## 11. Thứ tự khai báo và thứ tự xử lý
+## 11. Declaration Order and Processing Order
 
-Khai báo có thể xuất hiện theo thứ tự bất kỳ nếu quan hệ được resolve toàn cục. Nhưng thứ tự trong source vẫn có thể ảnh hưởng:
+Declarations may appear in any order if relationships are resolved globally. However, source order may still affect:
 
-- Cách merge thuộc tính lặp.
-- Thứ tự xử lý list.
-- Thứ tự khai báo block.
-- Độ ưu tiên override.
-- Thứ tự sinh output.
+- How repeated attributes are merged.
+- List processing order.
+- Block declaration order.
+- Override precedence.
+- Output generation order.
 
-Ví dụ:
+For example:
 
 ~~~text
 firewall "web" {
@@ -738,11 +738,11 @@ firewall "web" {
 }
 ~~~
 
-Nếu firewall rule được áp dụng theo thứ tự, việc đổi hai dòng có thể đổi semantics. Nếu DSL coi rules là tập không thứ tự, thứ tự source không được ảnh hưởng kết quả.
+If firewall rules are applied sequentially, swapping those two lines changes semantics. If the DSL treats rules as an unordered set, source order must not affect the outcome.
 
-### 11.1. Attribute trùng
+### 11.1. Duplicate Attributes
 
-Ví dụ:
+For example:
 
 ~~~text
 service "api" {
@@ -751,17 +751,17 @@ service "api" {
 }
 ~~~
 
-DSL cần quyết định:
+The DSL needs to decide whether to:
 
-- Báo duplicate attribute.
-- Cho phép giá trị cuối ghi đè.
-- Hợp nhất theo một quy tắc cụ thể.
+- Report a duplicate attribute error.
+- Allow the last value to override.
+- Merge according to a specific rule.
 
-Với cấu hình quan trọng, báo lỗi duplicate thường dễ hiểu hơn vì tránh việc thứ tự vô tình quyết định giá trị.
+For critical configurations, reporting a duplicate error is usually clearer because it prevents order from accidentally determining the value.
 
-### 11.2. Block lặp
+### 11.2. Repeated Blocks
 
-Nhiều block cùng loại có thể là danh sách hợp lệ:
+Multiple blocks of the same kind may form a valid list:
 
 ~~~text
 service "api" {
@@ -776,27 +776,27 @@ service "api" {
 }
 ~~~
 
-Schema cần xác định block lặp được phép hay không và cách định danh từng phần tử.
+The schema must specify whether repeated blocks are permitted and how each element is identified.
 
-### 11.3. Dependency order
+### 11.3. Dependency Order
 
-Thứ tự tạo resource có thể khác thứ tự source. Nếu database phụ thuộc network, engine có thể tạo network trước dù khai báo database nằm trước trong file. Dependency graph là cơ sở tốt hơn cho scheduling.
+Resource creation order may differ from source order. If a database depends on a network, the engine can create the network first even if the database declaration appears earlier in the file. A dependency graph is a better basis for scheduling.
 
-## 12. Hợp nhất và ghi đè cấu hình
+## 12. Merging and Overriding Configuration
 
-Trong thực tế, cấu hình có thể đến từ nhiều nguồn:
+In practice, configuration can come from many sources:
 
-- Giá trị mặc định của schema.
-- File cấu hình gốc.
-- File theo environment.
-- File local của developer.
+- Schema defaults.
+- Base configuration files.
+- Environment-specific files.
+- Developer local files.
 - Environment variables.
-- Tham số dòng lệnh.
-- Cấu hình do ứng dụng chủ truyền vào.
+- Command-line arguments.
+- Configuration passed by the host application.
 
-Engine cần quy tắc precedence và merge rõ ràng.
+The engine needs clear precedence and merge rules.
 
-Ví dụ:
+For example:
 
 ~~~text
 base configuration:
@@ -808,7 +808,7 @@ production override:
     logLevel = "warn"
 ~~~
 
-Kết quả hiệu lực:
+Effective result:
 
 ~~~text
 replicas = 5
@@ -817,7 +817,7 @@ logLevel = "warn"
 
 ### 12.1. Precedence
 
-Một thứ tự minh họa:
+An illustrative order:
 
 1. Schema defaults.
 2. Base project configuration.
@@ -826,11 +826,11 @@ Một thứ tự minh họa:
 5. Environment variables.
 6. Explicit CLI arguments.
 
-Thứ tự thật phụ thuộc sản phẩm. Cần công bố rõ nguồn nào có ưu tiên cao hơn và có cho phép nguồn cấp thấp ghi đè nguồn policy bắt buộc hay không.
+The actual order depends on the product. It must be clearly documented which sources have higher priority and whether lower-priority sources are allowed to override mandatory policy sources.
 
-### 12.2. Merge object
+### 12.2. Merging Objects
 
-Khi hai nguồn cùng khai báo object, engine có thể merge từng field:
+When two sources declare the same object, the engine can merge field by field:
 
 ~~~text
 base:
@@ -843,37 +843,37 @@ override:
         memory = "512Mi"
 ~~~
 
-Kết quả có thể giữ cpu = 250m và đổi memory thành 512Mi. Đây là deep merge theo field.
+The result can retain `cpu = "250m"` and update `memory` to `"512Mi"`. This is a field-level deep merge.
 
-### 12.3. Merge list
+### 12.3. Merging Lists
 
-List có nhiều chính sách:
+Lists have several possible policies:
 
-- Replace toàn bộ list.
-- Append phần tử.
-- Merge theo key của phần tử.
-- Union và loại trùng.
+- Replace the entire list.
+- Append elements.
+- Merge by element key.
+- Union and deduplicate.
 
-Ví dụ, override allowedOrigins có thể thay toàn bộ danh sách hoặc thêm một origin. Không có một quy tắc đúng cho mọi kiểu list; schema nên định nghĩa merge strategy theo thuộc tính.
+For example, overriding `allowedOrigins` might replace the entire list or add one origin. There is no single right rule for every list type; the schema should define the merge strategy per attribute.
 
-### 12.4. Xóa giá trị kế thừa
+### 12.4. Removing Inherited Values
 
-Một override có thể cần xóa field được khai báo ở base. Có thể dùng null, tombstone hoặc cú pháp unset. Phải phân biệt xóa giá trị, đặt null và bỏ field để dùng default.
+An override may need to remove a field declared in the base. This can use `null`, tombstones, or `unset` syntax. Removing a value, setting `null`, and omitting a field to use the default must all be distinguished.
 
-### 12.5. Provenance của giá trị
+### 12.5. Value Provenance
 
-Khi cấu hình cuối cùng được hợp nhất, công cụ có thể lưu nguồn của từng giá trị: default, file nào, dòng nào hoặc environment variable nào. Provenance giúp giải thích vì sao giá trị hiệu lực khác với source đang xem.
+When the final configuration is merged, tooling can record the source of each value: default, which file, which line, or which environment variable. Provenance helps explain why the effective value differs from the source currently being viewed.
 
-## 13. Environment và profile
+## 13. Environments and Profiles
 
-Một ứng dụng có thể chạy trong nhiều môi trường với cùng cấu trúc nhưng khác tham số:
+An application can run across multiple environments with the same structure but different parameters:
 
-- development.
-- test.
-- staging.
-- production.
+- `development`.
+- `test`.
+- `staging`.
+- `production`.
 
-DSL có thể định nghĩa profile:
+A DSL can define profiles:
 
 ~~~text
 environment "development" {
@@ -887,9 +887,9 @@ environment "production" {
 }
 ~~~
 
-### 13.1. Base và override
+### 13.1. Base and Override
 
-Để tránh lặp, có thể khai báo base:
+To avoid repetition, a base can be declared:
 
 ~~~text
 service "api" {
@@ -906,57 +906,57 @@ service "api" {
 }
 ~~~
 
-Engine chọn profile tương ứng rồi áp dụng merge rules.
+The engine selects the corresponding profile and then applies merge rules.
 
-### 13.2. Profile không nên làm mơ hồ identity
+### 13.2. Profiles Should Not Obscure Identity
 
-Một service vẫn nên có identity ổn định giữa các profile. Profile thay đổi thuộc tính cấu hình, trừ khi DSL định nghĩa rõ việc tạo hoặc bỏ resource.
+A service should maintain a stable identity across profiles. Profiles modify configuration attributes unless the DSL explicitly defines resource creation or omission.
 
-### 13.3. Kiểm tra mọi profile
+### 13.3. Validate All Profiles
 
-CI có thể kiểm tra tất cả profile, không chỉ profile đang được deploy. Điều này giúp phát hiện cấu hình production bị lỗi dù developer thường chạy development.
+CI can validate all profiles, not just the one currently being deployed. This helps catch broken production configuration early even though developers usually run development locally.
 
-### 13.4. Profile kế thừa
+### 13.4. Profile Inheritance
 
-Profile có thể kế thừa profile cha. Cần phát hiện vòng lặp kế thừa và quy định field nào được merge, field nào phải override tường minh.
+A profile may inherit from a parent profile. Inheritance cycles must be detected, and it must be specified which fields are merged and which must be explicitly overridden.
 
-## 14. Environment variables và tham số bên ngoài
+## 14. Environment Variables and External Parameters
 
-Một DSL có thể đọc environment variable để đưa cấu hình từ môi trường triển khai vào:
+A DSL can read environment variables to bring configuration from the deployment environment into the model:
 
 ~~~text
 port = env("PORT", default = 8080)
 region = env("REGION")
 ~~~
 
-### 14.1. Chuyển đổi kiểu
+### 14.1. Type Conversion
 
-Environment variable thường là string. Checker hoặc runtime cần chuyển đổi theo kiểu mong đợi:
+Environment variables are typically strings. The checker or runtime must convert them according to the expected type:
 
-- "8080" thành Integer.
-- "true" thành Boolean theo quy tắc parsing đã định.
-- "30s" thành Duration.
-- "512Mi" thành MemorySize.
+- `"8080"` to Integer.
+- `"true"` to Boolean according to defined parsing rules.
+- `"30s"` to Duration.
+- `"512Mi"` to MemorySize.
 
-Nếu chuyển đổi thất bại, diagnostics cần chỉ ra tên biến và kiểu mong đợi, không nhất thiết in giá trị nhạy cảm.
+If conversion fails, diagnostics must indicate the variable name and expected type, without necessarily printing sensitive values.
 
-### 14.2. Required environment variable
+### 14.2. Required Environment Variables
 
-Nếu biến REGION bắt buộc mà không tồn tại, cấu hình không thể hoàn tất. Checker có thể xác nhận tên biến được khai báo, nhưng chỉ runtime hoặc môi trường CI mới biết biến có thực sự được cung cấp.
+If `REGION` is required and does not exist, configuration cannot complete. The checker can verify that the variable name is declared, though only the runtime or CI environment knows whether the variable is actually provided.
 
-### 14.3. Tính tái lập
+### 14.3. Reproducibility
 
-Nếu cấu hình phụ thuộc environment variables, cần ghi lại tên biến và giá trị đã resolve trong metadata an toàn hoặc deployment record khi cần tái hiện. Không ghi secret vào log.
+If configuration depends on environment variables, variable names and resolved values should be recorded in secure metadata or deployment records when reproducibility is needed. Never log secrets.
 
-### 14.4. Tránh truy cập môi trường tùy tiện
+### 14.4. Avoid Arbitrary Environment Access
 
-Cho phép mọi expression đọc mọi environment variable có thể khiến cấu hình phụ thuộc máy đang chạy. Có thể yêu cầu khai báo danh sách biến được phép để tăng tính minh bạch và khả năng kiểm tra.
+Allowing any expression to read any environment variable can make configuration dependent on the host machine. Declaring an explicit list of allowed variables can improve transparency and testability.
 
-## 15. Secret và dữ liệu nhạy cảm
+## 15. Secrets and Sensitive Data
 
-Secret như password, token và private key không nên được ghi trực tiếp vào file cấu hình được commit.
+Secrets such as passwords, tokens, and private keys should not be written directly into committed configuration files.
 
-Ví dụ không nên:
+Bad example:
 
 ~~~text
 database "orders" {
@@ -965,7 +965,7 @@ database "orders" {
 }
 ~~~
 
-Thay vào đó, DSL có thể tham chiếu secret provider:
+Instead, the DSL can reference a secret provider:
 
 ~~~text
 database "orders" {
@@ -974,41 +974,41 @@ database "orders" {
 }
 ~~~
 
-### 15.1. Secret reference
+### 15.1. Secret References
 
-Secret reference chỉ lưu định danh hoặc đường dẫn tới secret. Giá trị thật được resolve trong môi trường có quyền phù hợp.
+A secret reference only stores an identifier or path to the secret. The actual value is resolved in an environment with appropriate permissions.
 
-### 15.2. Không in secret khi render
+### 15.2. Do Not Print Secrets When Rendering
 
-Lệnh hiển thị cấu hình hiệu lực cần redaction:
+Commands that display effective configuration must apply redaction:
 
 ~~~text
 database.password = ********
 ~~~
 
-### 15.3. Kiểm tra quyền
+### 15.3. Permission Checks
 
-Checker có thể xác nhận secret reference hợp lệ theo schema hoặc policy. Runtime/secret manager vẫn phải xác thực quyền truy cập thật.
+The checker can verify that a secret reference is valid against the schema or policy. The runtime/secret manager must still enforce actual access permissions.
 
 ### 15.4. Rotation
 
-Nếu secret được rotate, resource có thể cần reload hoặc restart. DSL nên phân biệt secret được resolve khi khởi tạo với secret được đọc động mỗi lần sử dụng.
+If a secret is rotated, resources may need to reload or restart. The DSL should distinguish secrets resolved at startup from secrets read dynamically on each use.
 
-## 16. Validation của khai báo cấu hình
+## 16. Validating Configuration Declarations
 
-Validation xác nhận khai báo tuân thủ schema và quy tắc miền.
+Validation confirms that declarations comply with the schema and domain rules.
 
-Các lớp kiểm tra:
+Validation layers:
 
-1. Syntax validation: cấu trúc source hợp lệ.
-2. Schema validation: field, block và kiểu hợp lệ.
-3. Reference validation: tên và resource tham chiếu tồn tại.
-4. Constraint validation: range, pattern và cardinality.
-5. Cross-field validation: các thuộc tính tương thích với nhau.
-6. Domain validation: quy tắc nghiệp vụ.
-7. Environment validation: resource và capability có sẵn trong môi trường đích.
+1. Syntax validation: valid source structure.
+2. Schema validation: valid fields, blocks, and types.
+3. Reference validation: referenced names and resources exist.
+4. Constraint validation: ranges, patterns, and cardinality.
+5. Cross-field validation: attributes are mutually compatible.
+6. Domain validation: business rules.
+7. Environment validation: resources and capabilities are available in the target environment.
 
-Ví dụ:
+For example:
 
 ~~~text
 service "api" {
@@ -1019,39 +1019,39 @@ service "api" {
 }
 ~~~
 
-Checker có thể phát hiện:
+The checker can detect:
 
-- replicas phải lớn hơn 0.
-- Service public phải bật authentication.
-- Port nằm ngoài khoảng cho phép.
+- `replicas` must be greater than 0.
+- A public service must enable authentication.
+- `port` is outside the allowed range.
 
-### 16.1. Validation tĩnh và validation phụ thuộc môi trường
+### 16.1. Static Validation vs. Environment-Dependent Validation
 
-Một số lỗi có thể phát hiện từ source:
+Some errors can be detected from source:
 
-- Sai kiểu.
-- Thiếu field bắt buộc.
-- Enum không hợp lệ.
-- Dependency cycle.
+- Type mismatches.
+- Missing required fields.
+- Invalid enums.
+- Dependency cycles.
 
-Một số lỗi cần môi trường:
+Some errors require the environment:
 
-- Network có tồn tại trong cloud account không.
-- Image có thể pull được không.
-- Secret có được cấp quyền không.
-- Quota thực tế còn đủ không.
+- Does the network exist in the cloud account?
+- Can the image be pulled?
+- Is access to the secret granted?
+- Is actual quota sufficient?
 
-Checker nên phân biệt invalid, valid và unknown/incomplete thay vì coi mọi thứ không kiểm tra được là hợp lệ.
+The checker should distinguish `invalid`, `valid`, and `unknown`/`incomplete` rather than treating anything unverifiable as valid.
 
-### 16.2. Validation không nên tạo side effect
+### 16.2. Validation Should Not Produce Side Effects
 
-Lệnh check hoặc plan nên tránh tạo resource thật. Nếu cần gọi API để xác thực metadata, phải nêu rõ đây là truy vấn và cần giới hạn quyền. Tách validation khỏi apply giúp người dùng review an toàn hơn.
+Check or plan commands should avoid creating real resources. If an API call is needed to verify metadata, it must be clearly documented as a query and restricted in permissions. Separating validation from apply helps users review safely.
 
-## 17. Khai báo và kế thừa cấu hình
+## 17. Declarations and Configuration Inheritance
 
-Kế thừa cho phép một khai báo dùng lại cấu hình từ một mẫu hoặc đối tượng cha.
+Inheritance allows a declaration to reuse configuration from a template or parent object.
 
-Ví dụ:
+For example:
 
 ~~~text
 template "small-service" {
@@ -1067,9 +1067,9 @@ service "catalog" extends template.small-service {
 }
 ~~~
 
-### 17.1. Kế thừa và composition
+### 17.1. Inheritance and Composition
 
-Kế thừa thường mô tả một khai báo dựa trên một khai báo khác. Composition ghép nhiều cấu phần:
+Inheritance typically describes one declaration based on another declaration. Composition combines multiple components:
 
 ~~~text
 service "catalog" {
@@ -1079,11 +1079,11 @@ service "catalog" {
 }
 ~~~
 
-Composition có thể linh hoạt hơn nhưng cần quy tắc xử lý conflict khi hai cấu phần cùng khai báo một field.
+Composition can be more flexible, but it requires conflict resolution rules when two components declare the same field.
 
-### 17.2. Conflict resolution
+### 17.2. Conflict Resolution
 
-Nếu template và service cùng đặt replicas, DSL cần quy định giá trị nào thắng. Có thể yêu cầu override tường minh:
+If both a template and a service set `replicas`, the DSL must specify which value wins. Explicit override syntax can be required:
 
 ~~~text
 service "catalog" extends template.small-service {
@@ -1091,19 +1091,19 @@ service "catalog" extends template.small-service {
 }
 ~~~
 
-### 17.3. Inheritance cycle
+### 17.3. Inheritance Cycles
 
-Checker cần phát hiện template A kế thừa B, B kế thừa A. Kế thừa vòng lặp khiến cấu hình không thể được mở rộng theo thứ tự xác định.
+The checker must detect when template A inherits B and B inherits A. Cyclic inheritance prevents configuration from being expanded in a deterministic order.
 
-### 17.4. Kế thừa có kiểm soát
+### 17.4. Controlled Inheritance
 
-Không phải mọi thuộc tính đều nên override. Một số field như security policy hoặc owner có thể bị khóa theo policy tổ chức. Schema có thể đánh dấu final, immutable hoặc restricted.
+Not all attributes should be overridable. Fields such as security policies or owners may be locked by organizational policy. Schemas can mark fields as `final`, `immutable`, or `restricted`.
 
-## 18. Module và tái sử dụng cấu hình
+## 18. Modules and Configuration Reuse
 
-Module gom các khai báo liên quan thành một đơn vị có thể import hoặc version.
+Modules group related declarations into an importable or versionable unit.
 
-Ví dụ:
+For example:
 
 ~~~text
 module shared.networking {
@@ -1121,17 +1121,17 @@ module application.orders {
 }
 ~~~
 
-Module giúp:
+Modules help:
 
-- Chia cấu hình theo trách nhiệm.
-- Tái sử dụng resource.
-- Quản lý namespace.
-- Kiểm soát dependency.
-- Phát hành template hoặc module dùng chung.
+- Partition configuration by responsibility.
+- Reuse resources.
+- Manage namespaces.
+- Control dependencies.
+- Publish shared templates or modules.
 
-### 18.1. Module input và output
+### 18.1. Module Inputs and Outputs
 
-Module có thể nhận input:
+A module can accept inputs:
 
 ~~~text
 module "service" {
@@ -1146,15 +1146,15 @@ module "service" {
 }
 ~~~
 
-Module có thể export output hoặc reference để module khác sử dụng. Cần xác định kiểu, default, required và visibility của input/output.
+A module can export outputs or references for use by other modules. Types, defaults, requiredness, and visibility of inputs/outputs must be defined.
 
-### 18.2. Version module
+### 18.2. Module Versioning
 
-Nếu module được phân phối qua registry, project nên pin version hoặc dùng lockfile. Thay đổi module có thể làm cấu hình hiệu lực đổi dù file source của ứng dụng không thay đổi.
+If modules are distributed via a registry, projects should pin versions or use a lockfile. Module changes can alter effective configuration even if the application's own source files have not changed.
 
-## 19. Biến và tham số trong cấu hình
+## 19. Variables and Parameters in Configuration
 
-Để tránh lặp giá trị, DSL có thể cho phép khai báo biến:
+To avoid repeating values, a DSL may allow variable declarations:
 
 ~~~text
 let defaultPort = 8080
@@ -1165,28 +1165,28 @@ service serviceName {
 }
 ~~~
 
-Biến cấu hình khác với attribute của resource:
+Configuration variables differ from resource attributes:
 
-- Variable cung cấp giá trị có thể tái sử dụng trong phạm vi.
-- Attribute gắn giá trị vào một field của đối tượng.
-- Input module là tham số do caller truyền vào.
-- Output module là giá trị được export từ module.
+- Variables provide reusable values within a scope.
+- Attributes bind values to fields of an object.
+- Module inputs are parameters passed by a caller.
+- Module outputs are values exported from a module.
 
-### 19.1. Kiểu và scope
+### 19.1. Types and Scope
 
-Biến nên có kiểu suy luận hoặc kiểu khai báo rõ. Scope cần được xác định để tránh tên toàn cục làm cấu hình khó hiểu.
+Variables should have inferred or explicitly declared types. Scope must be defined to avoid global names making configurations hard to understand.
 
-### 19.2. Immutable configuration value
+### 19.2. Immutable Configuration Values
 
-Biến cấu hình thường nên bất biến trong một lần evaluate. Điều này giúp cùng một biểu thức luôn dùng cùng giá trị và tránh phụ thuộc vào thứ tự thực thi.
+Configuration variables should generally be immutable within a single evaluation. This ensures the same expression always uses the same value and avoids dependence on execution order.
 
-### 19.3. Biến và secret
+### 19.3. Variables and Secrets
 
-Không nên coi biến là cơ chế bảo vệ secret. Nếu biến giữ secret, metadata và output của checker/renderer cần đánh dấu sensitive để không in giá trị.
+Variables should not be treated as a secret protection mechanism. If a variable holds a secret, checker/renderer metadata and outputs must mark it sensitive so its value is not printed.
 
-## 20. Annotation và metadata
+## 20. Annotations and Metadata
 
-Khai báo có thể chứa metadata phục vụ tài liệu hóa, owner, version hoặc công cụ khác:
+Declarations can contain metadata for documentation, ownership, versioning, or external tooling:
 
 ~~~text
 @owner("team-commerce")
@@ -1196,31 +1196,31 @@ service "orders-api" {
 }
 ~~~
 
-Annotation có thể dùng cho:
+Annotations can be used for:
 
 - Ownership.
 - Documentation.
 - Deprecation.
 - Versioning.
-- Policy.
+- Policies.
 - Code generation.
-- Tooling và dashboard.
+- Tooling and dashboards.
 
-### 20.1. Annotation không thay thế schema
+### 20.1. Annotations Do Not Replace Schemas
 
-Annotation bổ sung thông tin cho khai báo, nhưng không nên là cách duy nhất để xác định kiểu và tính hợp lệ của field. Schema vẫn cần định nghĩa cấu trúc cốt lõi.
+Annotations enrich declarations, but they should not be the sole mechanism for defining field types and validity. Schemas must still define the core structure.
 
-### 20.2. Annotation có phạm vi
+### 20.2. Scoped Annotations
 
-Một annotation có thể áp dụng cho module, resource, attribute hoặc block. DSL cần xác định vị trí hợp lệ và liệu annotation có được kế thừa hay không.
+An annotation may apply to a module, resource, attribute, or block. The DSL needs to specify valid placement and whether annotations are inherited.
 
-### 20.3. Annotation không được hiểu bởi tool
+### 20.3. Unrecognized Annotations
 
-Nếu compiler hoặc checker không biết annotation, cần quy tắc rõ: từ chối, bỏ qua có warning hay giữ nguyên để tool khác xử lý. Bỏ qua âm thầm có thể làm mất policy quan trọng.
+If the compiler or checker does not recognize an annotation, clear rules are needed: reject it, ignore with a warning, or preserve it for another tool to process. Silently ignoring unrecognized annotations can drop important policies.
 
-## 21. Comment và documentation
+## 21. Comments and Documentation
 
-Comment giúp giải thích lý do của cấu hình:
+Comments explain the rationale behind a configuration:
 
 ~~~text
 # Keep two replicas during the regional migration.
@@ -1229,15 +1229,15 @@ service "orders-api" {
 }
 ~~~
 
-Một số DSL hỗ trợ documentation block hoặc metadata có cấu trúc. Công cụ có thể trích xuất nội dung này vào tài liệu hoặc catalog.
+Some DSLs support documentation blocks or structured metadata. Tools can extract this content into documentation or catalogs.
 
-Comment thường không ảnh hưởng semantics. Tuy nhiên, directive comment như suppression hoặc formatter instruction có thể ảnh hưởng hành vi tooling và cần được parse theo quy tắc riêng.
+Comments generally do not affect semantics. However, directive comments such as suppressions or formatter instructions can influence tooling behavior and must be parsed according to explicit rules.
 
-## 22. Render và biểu diễn cấu hình hiệu lực
+## 22. Rendering and Representing Effective Configuration
 
-Source cấu hình có thể chứa default, variable, reference, profile và override. **Rendered configuration** là mô hình sau khi resolve các yếu tố đó trong một context cụ thể.
+Configuration source may contain defaults, variables, references, profiles, and overrides. **Rendered configuration** is the model after resolving those elements within a specific context.
 
-Ví dụ source:
+Example source:
 
 ~~~text
 let baseReplicas = 2
@@ -1247,7 +1247,7 @@ service "api" {
 }
 ~~~
 
-Sau evaluation:
+After evaluation:
 
 ~~~json
 {
@@ -1256,42 +1256,42 @@ Sau evaluation:
 }
 ~~~
 
-### 22.1. Render theo environment
+### 22.1. Rendering by Environment
 
-Cùng source có thể tạo output khác nhau theo profile:
+The same source can produce different output depending on the profile:
 
 ~~~text
 render --environment development
 render --environment production
 ~~~
 
-### 22.2. Render và provenance
+### 22.2. Rendering and Provenance
 
-Output hữu ích có thể chỉ ra:
+Useful output can indicate:
 
-| Field | Giá trị hiệu lực | Nguồn |
+| Field | Effective Value | Source |
 |---|---|---|
 | replicas | 4 | production.dsl:12 |
 | logLevel | warn | environment default |
 | memory | 512Mi | service schema default |
 
-Provenance giúp debug precedence và hiểu tại sao giá trị cuối cùng khác source gốc.
+Provenance helps debug precedence and understand why the final value differs from the original source.
 
 ### 22.3. Redaction
 
-Rendered configuration không nên tiết lộ secret. Có thể hiển thị reference, trạng thái đã resolve hoặc giá trị đã che.
+Rendered configuration must not expose secrets. It can display the reference, resolved status, or masked values.
 
-### 22.4. Render không đồng nghĩa apply
+### 22.4. Render Is Not Apply
 
-Render chỉ tính hoặc serialize cấu hình. Apply có thể tạo hoặc cập nhật resource thật. Tách hai thao tác giúp review trước khi có side effect.
+Render only computes or serializes configuration. Apply creates or updates real resources. Separating the two operations enables review before any side effects occur.
 
-## 23. Diff, plan và drift detection
+## 23. Diff, Plan, and Drift Detection
 
-Khi có desired configuration và trạng thái hiện tại, engine có thể so sánh chúng.
+Given a desired configuration and the current state, the engine can compare them.
 
 ### 23.1. Diff
 
-Diff cho biết field nào thay đổi:
+Diff shows which fields changed:
 
 ~~~text
 service.orders-api:
@@ -1301,7 +1301,7 @@ service.orders-api:
 
 ### 23.2. Plan
 
-Plan có thể phân loại hành động:
+Plan can classify actions:
 
 - Create resource.
 - Update field.
@@ -1309,25 +1309,25 @@ Plan có thể phân loại hành động:
 - Delete resource.
 - No change.
 
-Plan giúp người dùng review tác động trước khi apply.
+Plan helps users review impact before applying.
 
 ### 23.3. Drift
 
-Drift là khác biệt giữa trạng thái mong muốn và trạng thái thực tế do thay đổi bên ngoài hoặc thao tác thủ công.
+Drift is the difference between desired state and actual state caused by external changes or manual actions.
 
-Checker hoặc plan engine có thể báo drift nhưng cần phân biệt:
+A checker or plan engine can report drift, but it must distinguish:
 
-- Source không hợp lệ.
-- Cấu hình hiệu lực hợp lệ nhưng khác trạng thái hiện tại.
-- Không đủ quyền hoặc dữ liệu để quan sát trạng thái.
+- Invalid source.
+- Valid effective configuration that differs from current state.
+- Insufficient permissions or data to observe state.
 
-Drift detection thường cần kết nối môi trường và có thể chỉ đọc. Nó không nên tự sửa trạng thái nếu người dùng chưa yêu cầu apply hoặc reconciliation.
+Drift detection typically requires environment access and can be read-only. It should not mutate state automatically unless the user requests apply or reconciliation.
 
-## 24. Sinh cấu hình cho nền tảng đích
+## 24. Generating Configuration for Target Platforms
 
-DSL cấu hình thường là lớp trừu tượng trên một hoặc nhiều định dạng đích.
+Configuration DSLs are often an abstraction layer over one or more target formats.
 
-Ví dụ source:
+Example source:
 
 ~~~text
 service "web" {
@@ -1337,7 +1337,7 @@ service "web" {
 }
 ~~~
 
-Công cụ có thể sinh JSON/YAML hoặc manifest nền tảng. Pipeline:
+Tooling can generate JSON/YAML or platform manifests. Pipeline:
 
 ~~~mermaid
 flowchart TD
@@ -1350,95 +1350,95 @@ flowchart TD
     G --> H[Target configuration]
 ~~~
 
-### 24.1. Target model
+### 24.1. Target Model
 
-Không nên sinh chuỗi YAML trực tiếp từ token nếu DSL có schema và reference. Một mô hình typed trung gian giúp xác nhận giá trị trước khi serialize.
+Raw YAML strings should not be emitted directly from tokens if the DSL has schemas and references. An intermediate typed model helps validate values before serialization.
 
 ### 24.2. Serializer
 
-Serializer cần:
+The serializer needs to:
 
-- Encode string đúng định dạng.
-- Giữ kiểu số và boolean.
-- Xử lý null và absent theo semantics.
-- Sắp xếp output ổn định nếu cần.
-- Không làm mất dữ liệu hoặc precision.
-- Xử lý escaping và Unicode.
+- Encode strings in the proper format.
+- Preserve numeric and boolean types.
+- Handle `null` and `absent` according to semantics.
+- Sort output deterministically if needed.
+- Avoid data or precision loss.
+- Handle escaping and Unicode.
 
-### 24.3. Nhiều target
+### 24.3. Multiple Targets
 
-Một DSL có thể sinh Kubernetes manifest, Terraform-like model hoặc cấu hình ứng dụng riêng. Mỗi backend cần công bố capability và giới hạn. Không phải mọi khái niệm DSL đều có biểu diễn tương đương ở mọi nền tảng.
+A DSL may generate Kubernetes manifests, a Terraform-like model, or application-specific configs. Each backend must publish its capabilities and limitations. Not every DSL concept has an equivalent representation on every platform.
 
-## 25. Versioning của schema và cấu hình
+## 25. Schema and Configuration Versioning
 
-Schema và ngôn ngữ cấu hình thay đổi theo thời gian. Một field có thể được thêm, đổi kiểu, deprecated hoặc bị loại bỏ.
+Schemas and configuration languages evolve over time. A field may be added, change type, be deprecated, or be removed.
 
-Ví dụ:
+For example:
 
 ~~~text
 configurationVersion = 2
 ~~~
 
-### 25.1. Schema version
+### 25.1. Schema Version
 
-Version schema cho biết cách diễn giải field và constraint. Checker cần chọn đúng schema dựa trên manifest hoặc declaration version.
+Schema version indicates how fields and constraints are interpreted. The checker must select the right schema based on the manifest or declaration version.
 
-### 25.2. Deprecated field
+### 25.2. Deprecated Fields
 
-Khi field cũ còn được hỗ trợ nhưng không nên dùng nữa, checker có thể tạo warning và gợi ý field thay thế.
+When an old field is still supported but discouraged, the checker can emit a warning and suggest a replacement field.
 
 ### 25.3. Migration
 
-Migration tool có thể chuyển cấu hình cũ sang cấu trúc mới. Cần giữ semantics, đặc biệt khi default hoặc merge behavior thay đổi.
+Migration tools can convert older configurations to newer structures. Semantics must be preserved, especially when defaults or merge behavior change.
 
-### 25.4. Forward compatibility
+### 25.4. Forward Compatibility
 
-Khi gặp field chưa biết, DSL có thể:
+When encountering an unknown field, a DSL can:
 
-- Báo lỗi nghiêm ngặt.
-- Cho phép extension namespace.
-- Giữ metadata cho tool khác.
+- Report a strict error.
+- Allow extension namespaces.
+- Preserve metadata for other tools.
 
-Không nên bỏ qua field lạ nếu nó có thể ảnh hưởng bảo mật hoặc hành vi triển khai.
+Unknown fields should not be silently ignored if they could affect security or deployment behavior.
 
-## 26. Bảo mật trong khai báo cấu hình
+## 26. Security in Configuration Declarations
 
-File cấu hình có thể dẫn tới việc tạo resource, cấp quyền hoặc thực thi hành động. Vì vậy, khai báo cần được kiểm tra như đầu vào có ảnh hưởng tới hệ thống.
+Configuration files can result in resource creation, permission grants, or action execution. Therefore, declarations must be validated as untrusted inputs capable of affecting the system.
 
-Các nguyên tắc:
+Principles:
 
-- Không hardcode secret.
-- Giới hạn capability và quyền.
-- Xác thực URI, path và resource reference.
-- Dùng allowlist cho image, package hoặc endpoint khi cần.
-- Không thực thi expression tùy ý trong lúc chỉ kiểm tra.
-- Phân biệt render, plan và apply.
-- Ghi audit cho thay đổi có tác động.
-- Redact dữ liệu nhạy cảm trong diagnostics và log.
+- Do not hardcode secrets.
+- Restrict capabilities and permissions.
+- Validate URIs, paths, and resource references.
+- Use allowlists for images, packages, or endpoints when necessary.
+- Do not execute arbitrary expressions during check-only runs.
+- Separate render, plan, and apply.
+- Audit impactful changes.
+- Redact sensitive data in diagnostics and logs.
 
-### 26.1. Cấu hình có thể thực thi mã
+### 26.1. Executable Configuration
 
-Một DSL có function call hoặc plugin có thể tạo side effect. Checker cần xác định lệnh nào thuần và lệnh nào có thể truy cập môi trường. Lệnh validate không nên vô tình chạy hành động tạo hoặc xóa resource.
+A DSL with function calls or plugins can produce side effects. The checker must distinguish pure commands from those that can access the environment. A `validate` command must never inadvertently run actions that create or delete resources.
 
-### 26.2. Path traversal
+### 26.2. Path Traversal
 
-Nếu cấu hình tham chiếu file:
+If configuration references files:
 
 ~~~text
 template = file("../../secrets/private.key")
 ~~~
 
-Engine cần kiểm tra path sau khi canonicalize, symlink và workspace boundary. Chỉ kiểm tra chuỗi có chứa hai dấu chấm liên tiếp là chưa đủ.
+The engine must check paths after canonicalization, symlinks, and workspace boundaries. Simply checking whether the string contains two consecutive dots is insufficient.
 
-### 26.3. Supply chain
+### 26.3. Supply Chain
 
-Nếu khai báo package hoặc module từ registry, cần pin version, kiểm tra checksum hoặc chữ ký theo policy và ghi lại dependency đã resolve.
+If declaring packages or modules from a registry, pin versions, verify checksums or signatures per policy, and record resolved dependencies.
 
-## 27. Diagnostics cho khai báo cấu hình
+## 27. Diagnostics for Configuration Declarations
 
-Một checker cần chỉ ra lỗi bằng ngôn ngữ gần với mô hình cấu hình.
+A checker needs to report errors in terms close to the configuration model.
 
-Ví dụ unknown attribute:
+Unknown attribute example:
 
 ~~~text
 service "api" {
@@ -1454,21 +1454,21 @@ error CFG101: Unknown attribute 'repilcas' in Service.
 Did you mean 'replicas'?
 ~~~
 
-Ví dụ missing required field:
+Missing required field example:
 
 ~~~text
 services/api.dsl:1:1
 error CFG110: Required attribute 'image' is missing.
 ~~~
 
-Ví dụ invalid reference:
+Invalid reference example:
 
 ~~~text
 services/api.dsl:4:15
 error CFG203: Network 'backend' was not found in module 'application'.
 ~~~
 
-Ví dụ deprecated field:
+Deprecated field example:
 
 ~~~text
 services/api.dsl:7:5
@@ -1476,120 +1476,120 @@ warning CFG310: Attribute 'legacyPort' is deprecated.
 Use 'port' instead.
 ~~~
 
-Diagnostics nên có:
+Diagnostics should include:
 
-- Rule ID ổn định.
+- Stable rule ID.
 - Severity.
 - Source range.
-- Loại khai báo và tên đối tượng liên quan.
-- Giá trị hiện tại nếu an toàn để hiển thị.
-- Gợi ý sửa khi có căn cứ.
-- Related location cho declaration hoặc schema liên quan.
+- Declaration kind and related object name.
+- Current value if safe to display.
+- Fix suggestions when well-founded.
+- Related locations for relevant declarations or schemas.
 
-## 28. Kiểm thử khai báo cấu hình
+## 28. Testing Configuration Declarations
 
-Khai báo cấu hình cần được kiểm thử ở nhiều lớp.
+Configuration declarations should be tested at multiple levels.
 
-### 28.1. Parser tests
+### 28.1. Parser Tests
 
-- Khai báo đơn giản.
-- Block lồng nhau.
+- Simple declarations.
+- Nested blocks.
 - String escaping.
-- List và map.
+- Lists and maps.
 - Reference syntax.
-- Comment và annotation.
+- Comments and annotations.
 
-### 28.2. Schema tests
+### 28.2. Schema Tests
 
-- Field hợp lệ.
-- Field không tồn tại.
-- Field bắt buộc bị thiếu.
-- Sai kiểu.
-- Giá trị ngoài range.
-- Block xuất hiện quá số lần.
+- Valid fields.
+- Non-existent fields.
+- Missing required fields.
+- Type mismatches.
+- Out-of-range values.
+- Blocks exceeding occurrence limits.
 
-### 28.3. Resolution tests
+### 28.3. Resolution Tests
 
-- Reference hợp lệ.
-- Reference không tồn tại.
-- Reference sai loại.
-- Namespace mơ hồ.
-- Forward reference theo chính sách.
-- Dependency cycle.
+- Valid references.
+- Non-existent references.
+- Wrong-type references.
+- Ambiguous namespaces.
+- Forward references per policy.
+- Dependency cycles.
 
-### 28.4. Default và merge tests
+### 28.4. Default and Merge Tests
 
-- Default được áp dụng đúng.
-- Explicit value ghi đè default.
-- Absent khác null.
-- Deep merge object.
-- List replace/append/merge theo schema.
-- Precedence giữa base, profile và environment.
+- Defaults applied properly.
+- Explicit values override defaults.
+- Absent vs. null distinction.
+- Deep object merge.
+- List replace/append/merge per schema.
+- Precedence across base, profile, and environment.
 
-### 28.5. Environment tests
+### 28.5. Environment Tests
 
-- Profile hợp lệ.
-- Thiếu environment variable bắt buộc.
-- Chuyển kiểu thất bại.
-- Secret được redact.
-- Cấu hình có thể tái lập với cùng context.
+- Valid profiles.
+- Missing required environment variables.
+- Type conversion failures.
+- Secret redaction.
+- Configuration reproducibility under the same context.
 
-### 28.6. Serialization tests
+### 28.6. Serialization Tests
 
-- Output parse được bởi target.
-- Unicode và escaping đúng.
-- Kiểu dữ liệu không bị đổi.
-- Output ổn định.
-- Không rò rỉ secret.
+- Output parseable by target.
+- Correct Unicode and escaping.
+- Data types preserved.
+- Deterministic output.
+- No secret leakage.
 
-### 28.7. Integration tests
+### 28.7. Integration Tests
 
-Chạy toàn bộ pipeline từ DSL source qua validation, render và target parser. Test cũng cần xác nhận lệnh check/render không tạo side effect ngoài hợp đồng.
+Run the entire pipeline from DSL source through validation, rendering, and target parsing. Tests must also confirm that check/render commands produce no out-of-contract side effects.
 
-## 29. Những lỗi thiết kế thường gặp
+## 29. Common Design Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Mitigation |
 |---|---|---|
-| Coi attribute là biến runtime | Người dùng hiểu sai tính declarative | Định nghĩa rõ semantics của declaration |
-| Không có schema | Không biết field, type và required rule | Xây schema cho từng loại khai báo |
-| Dùng string cho mọi giá trị | Khó kiểm tra và chuyển đổi | Dùng type system có đơn vị và reference |
-| Không phân biệt absent với null | Default và merge cho kết quả bất ngờ | Định nghĩa presence semantics |
-| Không công bố precedence | Giá trị hiệu lực khó giải thích | Định nghĩa thứ tự nguồn và provenance |
-| Merge list không nhất quán | Override có thể thêm hoặc xóa ngoài ý muốn | Chọn merge strategy theo field |
-| Cho phép duplicate attribute mơ hồ | Kết quả phụ thuộc thứ tự | Báo lỗi hoặc quy định override tường minh |
-| Reference chỉ là string | Bỏ qua type và existence checking | Dùng reference node có kiểu |
-| Không kiểm tra dependency cycle | Engine không xác định được thứ tự xử lý | Xây graph và phát hiện cycle |
-| Default động không kiểm soát | Cấu hình khó tái lập | Ghi rõ context và thời điểm evaluate |
-| Đọc secret vào output | Lộ thông tin nhạy cảm | Redaction và secret reference |
-| Trộn validation với apply | Kiểm tra có thể tạo side effect | Tách check, render, plan và apply |
-| Bỏ qua schema version | Cùng source có thể được hiểu khác | Pin schema và migration |
-| Không lưu provenance | Khó giải thích giá trị hiệu lực | Gắn nguồn vào từng field |
+| Treating attributes as runtime variables | Users misunderstand declarative nature | Clearly define declaration semantics |
+| Missing schema | Unclear fields, types, and required rules | Build a schema for each declaration kind |
+| Using strings for all values | Hard to validate and convert | Use a type system with units and references |
+| Confusing absent with null | Defaults and merges yield unexpected results | Define explicit presence semantics |
+| Undocumented precedence | Effective values hard to explain | Define source ordering and provenance |
+| Inconsistent list merging | Overrides may unintentionally add or delete | Choose merge strategy per field |
+| Allowing ambiguous duplicate attributes | Result depends on order | Report errors or require explicit overrides |
+| References as plain strings | Bypasses type and existence checking | Use typed reference nodes |
+| No dependency cycle checks | Engine cannot determine processing order | Build graphs and detect cycles |
+| Uncontrolled dynamic defaults | Configurations hard to reproduce | Record context and evaluation time |
+| Leaking secrets to output | Sensitive data exposure | Redaction and secret references |
+| Mixing validation with apply | Checks may produce side effects | Separate check, render, plan, and apply |
+| Ignoring schema versions | Same source interpreted differently | Pin schemas and provide migrations |
+| Not storing provenance | Hard to explain effective values | Attach source metadata to each field |
 
-## 30. Quy trình thiết kế một DSL khai báo cấu hình
+## 30. Process for Designing a Configuration Declaration DSL
 
-Khi xây dựng DSL cấu hình, có thể đi theo các bước:
+When building a configuration DSL, you can follow these steps:
 
-1. **Xác định domain model:** những loại resource, environment, rule và module nào cần mô tả?
-2. **Thiết kế declaration form:** keyword, identifier, attribute, block và reference.
-3. **Định nghĩa type system:** Boolean, số, string, duration, size, collection, enum và domain type.
-4. **Xây schema:** required, optional, default, cardinality, range và cross-field constraints.
-5. **Định nghĩa scope và namespace:** nơi khai báo có hiệu lực và cách resolve reference.
-6. **Chọn expression model:** literal-only, pure expression hoặc khả năng tính toán có kiểm soát.
-7. **Định nghĩa duplicate và ordering:** attribute trùng, block lặp và thứ tự xử lý.
-8. **Thiết kế merge/precedence:** base, profile, environment, variables và CLI overrides.
-9. **Quản lý sensitive data:** secret reference, redaction và capability.
-10. **Xây semantic model:** giữ type, binding, default, provenance và dependency.
-11. **Thiết kế validation:** syntax, schema, reference, domain, policy và environment.
-12. **Xây renderer/backend:** chuyển mô hình đã kiểm tra sang target format.
-13. **Thiết kế tooling:** formatter, checker, plan, diff và Language Server.
-14. **Quản lý version:** schema, module, dependency và migration.
-15. **Kiểm thử:** parser, semantic, merge, environment, serialization và side-effect boundary.
+1. **Define the domain model:** what resources, environments, rules, and modules need to be described?
+2. **Design declaration forms:** keywords, identifiers, attributes, blocks, and references.
+3. **Define the type system:** booleans, numbers, strings, durations, sizes, collections, enums, and domain types.
+4. **Build schemas:** required, optional, defaults, cardinality, ranges, and cross-field constraints.
+5. **Define scopes and namespaces:** where declarations take effect and how references resolve.
+6. **Choose an expression model:** literal-only, pure expressions, or controlled computation.
+7. **Define duplicates and ordering:** duplicate attributes, repeated blocks, and processing order.
+8. **Design merge/precedence:** base, profiles, environments, variables, and CLI overrides.
+9. **Manage sensitive data:** secret references, redaction, and capabilities.
+10. **Build the semantic model:** preserve types, bindings, defaults, provenance, and dependencies.
+11. **Design validation:** syntax, schema, reference, domain, policy, and environment checks.
+12. **Build renderers/backends:** translate the validated model to target formats.
+13. **Design tooling:** formatter, checker, plan, diff, and Language Server.
+14. **Manage versioning:** schemas, modules, dependencies, and migrations.
+15. **Test:** parser, semantics, merges, environments, serialization, and side-effect boundaries.
 
-Mỗi loại khai báo nên có tài liệu mô tả mục đích, field, kiểu, default, reference, ví dụ hợp lệ và diagnostics thường gặp. Điều này giúp người viết DSL hiểu hợp đồng cấu hình mà không cần đọc implementation của compiler.
+Each declaration kind should have documentation describing its purpose, fields, types, defaults, references, valid examples, and common diagnostics. This helps DSL authors understand the configuration contract without reading compiler implementation code.
 
-## 31. Ví dụ tổng hợp: khai báo một ứng dụng nhiều môi trường
+## 31. Comprehensive Example: Declaring a Multi-Environment Application
 
-Xét cấu hình:
+Consider the configuration:
 
 ~~~text
 module commerce {
@@ -1626,22 +1626,22 @@ module commerce {
 }
 ~~~
 
-Một engine có thể xử lý:
+An engine can process this as follows:
 
-1. Parse module, network, database, service và profile.
-2. Thu thập declarations và tạo scope.
-3. Resolve appImage, secret reference, network và database.
-4. Kiểm tra kiểu của replicas, port, cpu, memory và storage.
-5. Áp dụng default từ schema.
-6. Áp dụng profile production theo merge rules.
-7. Kiểm tra policy như secret reference, network range và replica limits.
-8. Tạo dependency graph.
-9. Render cấu hình hiệu lực cho target.
-10. Tạo plan hoặc diff nếu có trạng thái hiện tại.
+1. Parse module, network, database, service, and profile.
+2. Collect declarations and establish scopes.
+3. Resolve `appImage`, secret reference, `network`, and `database`.
+4. Check types of `replicas`, `port`, `cpu`, `memory`, and `storage`.
+5. Apply defaults from the schema.
+6. Apply the `production` profile according to merge rules.
+7. Check policies such as secret references, network ranges, and replica limits.
+8. Build the dependency graph.
+9. Render effective configuration for the target.
+10. Generate a plan or diff if current state exists.
 
-### 31.1. Cấu hình hiệu lực
+### 31.1. Effective Configuration
 
-Khi chọn profile production, service có thể có:
+When selecting the `production` profile, the service can have:
 
 ~~~text
 image = "registry.example/commerce:4.2"
@@ -1651,35 +1651,35 @@ resources.cpu = "500m"
 resources.memory = "1Gi"
 ~~~
 
-Giá trị replicas và memory đến từ profile; các field còn lại đến từ khai báo gốc hoặc default. Provenance giúp công cụ giải thích nguồn của từng giá trị.
+The values for `replicas` and `memory` come from the profile; the remaining fields come from the base declarations or defaults. Provenance helps tools explain the origin of each value.
 
-### 31.2. Dependency order
+### 31.2. Dependency Order
 
-Engine có thể xác định database và network cần sẵn sàng trước service. Thứ tự này được suy ra từ reference, không nhất thiết theo thứ tự source.
+The engine can determine that the database and network must be ready before the service. This order is inferred from references, not necessarily from source order.
 
-### 31.3. Kiểm tra trước khi apply
+### 31.3. Pre-Apply Checks
 
-Checker có thể xác nhận cấu hình tĩnh. Plan engine có thể truy vấn môi trường để xác định image, quota và resource availability. Apply mới thực hiện thay đổi thật theo quyền đã cấp.
+The checker can validate static configuration. The plan engine can query the environment to verify images, quotas, and resource availability. Only apply executes actual changes according to granted permissions.
 
-## 32. Tiêu chí của khai báo cấu hình tốt
+## 32. Criteria for Good Configuration Declarations
 
-Một DSL cấu hình tốt làm cho trạng thái mong muốn dễ đọc, dễ kiểm tra và dễ tái lập. Mỗi khai báo có identity, schema, kiểu dữ liệu, phạm vi và quy tắc tham chiếu rõ. Các nguồn default và override có thứ tự xác định; công cụ có thể giải thích giá trị hiệu lực và truy vết về source ban đầu.
+A good configuration DSL makes desired state easy to read, verify, and reproduce. Every declaration has clear identity, schema, data types, scope, and reference rules. Default and override sources have deterministic ordering; tools can explain effective values and trace them back to the original source.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- Loại khai báo và thuộc tính được phép được định nghĩa ở đâu?
-- Field nào required, optional, nullable hoặc có default?
-- Giá trị dùng kiểu cụ thể hay chỉ là string?
-- Block lồng nhau có cardinality và scope nào?
-- Reference được resolve và kiểm tra kiểu ra sao?
-- Expression có thuần và có thể đánh giá tĩnh không?
-- Duplicate attribute và thứ tự khai báo được xử lý thế nào?
-- Các nguồn cấu hình được merge theo precedence nào?
-- Profile và environment có thể override những field nào?
-- Secret được tham chiếu, resolve và redact ra sao?
-- Checker phân biệt lỗi tĩnh với điều kiện phụ thuộc môi trường thế nào?
-- Render, plan và apply có ranh giới side effect rõ không?
-- Schema và module version được quản lý thế nào?
-- Có thể truy vết provenance của giá trị cuối cùng không?
+- Where are declaration kinds and allowed attributes defined?
+- Which fields are required, optional, nullable, or defaulted?
+- Do values use specific types or just strings?
+- What cardinality and scope do nested blocks have?
+- How are references resolved and type-checked?
+- Are expressions pure and statically evaluable?
+- How are duplicate attributes and declaration order handled?
+- By what precedence are configuration sources merged?
+- Which fields can profiles and environments override?
+- How are secrets referenced, resolved, and redacted?
+- How does the checker distinguish static errors from environment-dependent conditions?
+- Do render, plan, and apply have clear side-effect boundaries?
+- How are schema and module versions managed?
+- Can provenance of the final values be traced?
 
-Khai báo cấu hình là nền tảng để DSL mô tả hệ thống bằng một mô hình có cấu trúc thay vì các chuỗi tham số rời rạc. Khi cú pháp, schema, kiểu, scope, reference, default, merge và validation được đặc tả rõ, công cụ có thể chuyển khai báo thành cấu hình hiệu lực đáng tin cậy, giải thích được và phù hợp với nhiều môi trường triển khai.
+Configuration declarations form the foundation for a DSL to describe systems using a structured model rather than loose parameter strings. When syntax, schemas, types, scopes, references, defaults, merges, and validation are clearly specified, tools can turn declarations into reliable, explainable effective configurations suited for multiple deployment environments.

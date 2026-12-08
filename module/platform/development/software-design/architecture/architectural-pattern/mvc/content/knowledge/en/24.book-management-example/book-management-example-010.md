@@ -1,41 +1,41 @@
-# Kiểm thử và truy vết một ca sử dụng hoàn chỉnh
+# Testing and Tracing a Complete Use Case
 
-Một ứng dụng quản lý sách có thể có nhiều chức năng: tra cứu danh mục, quản lý bản sao, đăng ký độc giả, mượn sách, gia hạn và trả sách. Để kiểm tra kiến trúc MVC một cách có ý nghĩa, nên chọn một ca sử dụng đi qua đầy đủ các ranh giới thay vì chỉ kiểm tra một Controller action riêng lẻ.
+A book management application can include many features: catalog lookup, copy management, reader registration, borrowing, renewals, and returns. To test an MVC architecture meaningfully, choose a use case that crosses every boundary instead of testing a single Controller action in isolation.
 
-Bài này dùng ca **độc giả mượn một bản sao sách**. Người dùng mở trang sách, chọn bản sao đang có sẵn và gửi biểu mẫu. Ứng dụng xác minh danh tính, kiểm tra tình trạng độc giả, giới hạn số sách đang mượn, khóa bản sao để tránh hai người mượn cùng lúc, tạo phiếu mượn trong transaction và chuyển người dùng đến trang xác nhận.
+This lesson uses the **reader borrowing a book copy** use case. A user opens the book page, selects an available copy, and submits the form. The application verifies identity, checks member eligibility, enforces borrowing limits, locks the copy to prevent two people from borrowing it simultaneously, creates a loan in a transaction, and redirects the user to a confirmation page.
 
-Qua một luồng cụ thể, ta sẽ theo dõi request từ View đến Controller, Application Service, Domain Model và Repository; xác định dữ liệu nào được phép đi qua từng tầng; rồi xây dựng unit test, MVC test, integration test, security test và concurrency test. Phần cuối trình bày cách ghi log, correlation ID và trace để điều tra lỗi khi hệ thống chạy thật.
+Through a concrete flow, we will trace the request from View to Controller, Application Service, Domain Model, and Repository; identify which data is allowed across each layer; and build unit tests, MVC tests, integration tests, security tests, and concurrency tests. The final part explains logging, correlation IDs, and traces for investigating issues in production.
 
-Các tên lớp và đoạn mã Spring MVC/JPA dưới đây là một thiết kế minh họa. Có thể thay framework hoặc ORM, nhưng trách nhiệm và các bất biến cần kiểm tra vẫn giữ nguyên.
+Class names and Spring MVC/JPA snippets below represent an illustrative design. Frameworks or ORMs can be swapped, while responsibilities and invariants to verify remain the same.
 
-## 1. Xác định ca sử dụng và quy tắc nghiệp vụ
+## 1. Defining the Use Case and Business Rules
 
-Một đầu sách có thể có nhiều bản sao vật lý. Độc giả mượn một bản sao cụ thể, không mượn một hàng danh mục trừu tượng.
+One book title can have multiple physical copies. A reader borrows a specific copy, not an abstract catalog row.
 
-Ví dụ:
+Example:
 
-- Đầu sách: *Thiết kế phần mềm hướng đối tượng*.
-- Bản sao: COPY-1042.
-- Độc giả: MEMBER-208.
-- Thời hạn mượn: 14 ngày.
-- Giới hạn đang mượn: 5 bản sao.
+- Book title: *Object-Oriented Software Design*.
+- Copy: COPY-1042.
+- Reader: MEMBER-208.
+- Loan period: 14 days.
+- Active loan limit: 5 copies.
 
-Trước khi viết Controller hoặc test, cần xác định các quy tắc:
+Before writing Controllers or tests, define the rules:
 
-1. Độc giả phải tồn tại và đang hoạt động.
-2. Độc giả không được vượt quá giới hạn số bản sao đang mượn.
-3. Bản sao phải thuộc đầu sách được yêu cầu và đang ở trạng thái AVAILABLE.
-4. Một bản sao không thể được cấp cho hai phiếu mượn đang hiệu lực.
-5. Khi mượn thành công, trạng thái bản sao chuyển sang ON_LOAN và một phiếu mượn ACTIVE được tạo.
-6. Nếu một bước ghi thất bại, thay đổi liên quan phải rollback cùng transaction.
-7. Danh tính độc giả lấy từ phiên đăng nhập đã xác thực, không lấy từ dữ liệu form.
-8. Khi hai request tranh cùng một bản sao, chỉ một request được phép thành công.
+1. The reader must exist and be active.
+2. The reader must not exceed the maximum active loan limit.
+3. The copy must belong to the requested book title and be in AVAILABLE state.
+4. One copy cannot be assigned to two active loans.
+5. On successful borrow, the copy transitions to ON_LOAN and an ACTIVE loan is created.
+6. If any write step fails, related changes must roll back in the same transaction.
+7. Reader identity is taken from the authenticated login session, not from form data.
+8. When two requests compete for the same copy, at most one is permitted to succeed.
 
-Các quy tắc này là tiêu chí chấp nhận của ca sử dụng. Test nên kiểm tra kết quả nghiệp vụ và trạng thái lưu trữ, không chỉ kiểm tra Controller trả về một chuỗi view name.
+These rules serve as the use case's acceptance criteria. Tests should assert business outcomes and persisted state, not just that a Controller returned a view-name string.
 
-### 1.1. Trạng thái của bản sao và phiếu mượn
+### 1.1. Copy and Loan States
 
-Có thể mô hình hóa trạng thái bản sao:
+Copy status can be modeled as:
 
 ~~~java
 public enum CopyStatus {
@@ -46,7 +46,7 @@ public enum CopyStatus {
 }
 ~~~
 
-Phiếu mượn có vòng đời riêng:
+Loans have their own lifecycle:
 
 ~~~java
 public enum LoanStatus {
@@ -56,11 +56,11 @@ public enum LoanStatus {
 }
 ~~~
 
-Không nên dùng một cờ boolean chung như isBorrowed cho mọi trạng thái. Một bản sao đang bảo trì hoặc đã mất cũng không thể được mượn, nhưng lý do và cách xử lý khác nhau.
+Do not use a generic boolean flag such as isBorrowed for all states. A copy under maintenance or lost also cannot be borrowed, yet the reasons and handling differ.
 
-### 1.2. Bất biến của Domain Model
+### 1.2. Domain Model Invariants
 
-Domain Model bảo vệ chuyển trạng thái hợp lệ:
+The Domain Model enforces valid state transitions:
 
 ~~~java
 @Entity
@@ -108,9 +108,9 @@ public class BookCopy {
 }
 ~~~
 
-BookCopy.borrow() không biết HTTP status, Controller hoặc template. Nó chỉ bảo đảm bản sao chỉ chuyển từ AVAILABLE sang ON_LOAN.
+BookCopy.borrow() knows nothing about HTTP statuses, Controllers, or templates. It solely guarantees that a copy transitions only from AVAILABLE to ON_LOAN.
 
-Độc giả cũng có thể bảo vệ trạng thái:
+The reader entity can also protect its state:
 
 ~~~java
 @Entity
@@ -143,9 +143,9 @@ public class LibraryMember {
 }
 ~~~
 
-Số phiếu đang mượn được truy vấn từ repository, còn chính sách giới hạn được kiểm tra bằng phương thức domain. Nếu hệ thống lưu bộ đếm đang mượn trên Member để tối ưu, bộ đếm đó phải được cập nhật nguyên tử và kiểm thử nhất quán với các phiếu mượn.
+Active loan count is queried from the repository, while the limit policy is enforced via a domain method. If the system stores an active-loan counter on Member for optimization, that counter must be updated atomically and tested consistently against loan records.
 
-Phiếu mượn giữ thông tin của một lần giao dịch:
+A loan holds the details of a borrowing transaction:
 
 ~~~java
 @Entity
@@ -203,22 +203,22 @@ public class Loan {
 }
 ~~~
 
-Trong dự án thực tế, cách tính ngày đến hạn nên nằm trong một policy/service có thể kiểm thử riêng và cần xác định rõ timezone, ngày nghỉ hoặc lịch thư viện. Ví dụ dùng UTC để tránh phụ thuộc timezone mặc định của máy chủ.
+In a real project, due-date calculation should live in a separately testable policy/service and explicitly account for time zones, holidays, or library schedules. This example uses UTC to avoid depending on the server's default time zone.
 
-## 2. Xác định hợp đồng dữ liệu ở từng ranh giới
+## 2. Defining Data Contracts at Each Boundary
 
-Không đưa toàn bộ BookCopy hoặc LibraryMember entity vào form. Người dùng chỉ cần chọn bản sao. Member ID được lấy từ principal.
+Do not place the entire BookCopy or LibraryMember entity into the form. The user only needs to select a copy. Member ID is obtained from the principal.
 
 Form Model:
 
 ~~~java
 public record BorrowBookForm(
-    @NotNull(message = "Hãy chọn bản sao sách")
+    @NotNull(message = "Please select a book copy")
     UUID copyId
 ) {}
 ~~~
 
-Command của application:
+Application Command:
 
 ~~~java
 public record BorrowBookCommand(
@@ -228,7 +228,7 @@ public record BorrowBookCommand(
 ) {}
 ~~~
 
-Kết quả use case:
+Use case Result:
 
 ~~~java
 public record BorrowBookResult(
@@ -237,7 +237,7 @@ public record BorrowBookResult(
 ) {}
 ~~~
 
-Presentation Model cho trang chọn bản sao:
+Presentation Model for the copy selection page:
 
 ~~~java
 public record CopyOption(
@@ -256,7 +256,7 @@ public record BorrowBookPageModel(
 }
 ~~~
 
-Response cho trang xác nhận có thể dùng một model khác:
+The confirmation page response can use a separate model:
 
 ~~~java
 public record LoanReceiptViewModel(
@@ -268,24 +268,24 @@ public record LoanReceiptViewModel(
 ) {}
 ~~~
 
-| Hợp đồng | Ai tạo | Ai sử dụng | Dữ liệu điển hình |
+| Contract | Created By | Used By | Typical Data |
 |---|---|---|---|
-| BorrowBookForm | Binding của MVC | Controller | copyId |
-| BorrowBookCommand | Controller | Application Service | bookId, copyId, memberId từ principal |
-| Domain Model | Application/Domain | Quy tắc nghiệp vụ | trạng thái bản sao, độc giả, phiếu mượn |
+| BorrowBookForm | MVC binding | Controller | copyId |
+| BorrowBookCommand | Controller | Application Service | bookId, copyId, memberId from principal |
+| Domain Model | Application/Domain | Business rules | copy state, reader, loan |
 | BorrowBookResult | Application Service | Controller | loanId, dueDate |
-| BorrowBookPageModel | Query/Presentation Factory | View | tiêu đề sách, bản sao có thể chọn |
-| LoanReceiptViewModel | Query/Presentation Factory | View | thông tin biên nhận đã định dạng |
+| BorrowBookPageModel | Query/Presentation Factory | View | book title, selectable copies |
+| LoanReceiptViewModel | Query/Presentation Factory | View | formatted receipt details |
 
-Tách hợp đồng giúp giới hạn trường được ghi, tránh lộ dữ liệu nội bộ và cho phép thay đổi giao diện mà không phải thay cấu trúc entity.
+Separating contracts restricts writable fields, avoids leaking internal data, and allows UI changes without altering entity structure.
 
-## 3. Truy vết request qua kiến trúc MVC
+## 3. Tracing the Request Through MVC Architecture
 
-Luồng thành công:
+Successful flow:
 
 ~~~mermaid
 sequenceDiagram
-    actor Reader as Độc giả
+    actor Reader as Reader
     participant View as Thymeleaf View
     participant C as BorrowBookController
     participant A as BorrowBookService
@@ -293,46 +293,46 @@ sequenceDiagram
     participant R as Repositories
     participant DB as Database
 
-    Reader->>View: Mở trang mượn sách
+    Reader->>View: Open borrow book page
     View->>C: GET /books/{bookId}/borrow
-    C->>R: Tải sách và bản sao AVAILABLE
+    C->>R: Load book and AVAILABLE copies
     R->>DB: SELECT
-    DB-->>R: Dữ liệu sách
+    DB-->>R: Book data
     R-->>C: Query result
     C-->>View: Form Model + Page Model
 
-    Reader->>View: Chọn bản sao và gửi form
+    Reader->>View: Select copy and submit form
     View->>C: POST /books/{bookId}/borrow
-    C->>C: Bind + validate + lấy principal
+    C->>C: Bind + validate + get principal
     C->>A: BorrowBookCommand
     A->>R: Lock Member
     R->>DB: SELECT FOR UPDATE
-    A->>R: Đếm phiếu mượn ACTIVE
+    A->>R: Count ACTIVE loans
     A->>R: Lock BookCopy
     R->>DB: SELECT FOR UPDATE
-    A->>M: Kiểm tra và chuyển trạng thái
-    M-->>A: Hợp lệ
-    A->>R: Lưu Loan
+    A->>M: Validate and transition state
+    M-->>A: Valid
+    A->>R: Save Loan
     A->>DB: UPDATE + INSERT
     DB-->>A: Commit
     A-->>C: BorrowBookResult
     C-->>View: Redirect /loans/{loanId}
-    View-->>Reader: Biên nhận mượn sách
+    View-->>Reader: Loan receipt
 ~~~
 
-Luồng này có ba ranh giới cần quan sát:
+This flow has three observable boundaries:
 
-- HTTP/presentation: request có được bind đúng và người dùng có được phép truy cập không?
-- Application/domain: use case có kiểm tra đủ điều kiện và áp dụng quy tắc đúng không?
-- Persistence/transaction: thay đổi bản sao và phiếu mượn có cùng commit hoặc rollback không?
+- HTTP/presentation: is the request bound accurately and is the user authorized?
+- Application/domain: does the use case verify all preconditions and apply rules properly?
+- Persistence/transaction: do the copy update and loan creation commit or roll back together?
 
-Một test chỉ gọi borrowBookService.handle(...) không xác minh routing, CSRF, binding hoặc nội dung response. Ngược lại, test chỉ kiểm tra HTTP 302 không chứng minh database đã lưu đúng phiếu mượn.
+A test that only invokes `borrowBookService.handle(...)` does not verify routing, CSRF, binding, or response content. Conversely, a test checking only HTTP 302 does not prove the database actually persisted the loan.
 
-## 4. Repository và khóa dữ liệu đồng thời
+## 4. Repositories and Concurrent Data Locking
 
-Nếu chỉ đọc trạng thái AVAILABLE rồi mới cập nhật, hai request có thể cùng nhìn thấy bản sao còn trống và cùng tạo phiếu mượn. Đây là race condition.
+If you merely read AVAILABLE status and then update, two requests can both observe an available copy and both create loans. This is a race condition.
 
-Một cách triển khai là khóa pessimistic trong transaction. Ví dụ Spring Data JPA:
+One implementation option is pessimistic locking inside a transaction. Spring Data JPA example:
 
 ~~~java
 public interface BookCopyRepository
@@ -350,7 +350,7 @@ public interface BookCopyRepository
 }
 ~~~
 
-Repository của Member cũng khóa bản ghi:
+The Member repository also locks the record:
 
 ~~~java
 public interface MemberRepository
@@ -368,7 +368,7 @@ public interface MemberRepository
 }
 ~~~
 
-Đếm các phiếu đang hiệu lực:
+Counting active loans:
 
 ~~~java
 public interface LoanRepository extends JpaRepository<Loan, UUID> {
@@ -379,15 +379,15 @@ public interface LoanRepository extends JpaRepository<Loan, UUID> {
 }
 ~~~
 
-Khóa Member trước khi đếm giúp tuần tự hóa các yêu cầu mượn đồng thời của cùng một độc giả, với điều kiện mọi luồng mượn đều tuân thủ cùng cơ chế khóa. Ví dụ này giả định isolation READ_COMMITTED: sau khi transaction thứ hai chờ khóa Member, câu lệnh đếm tiếp theo nhìn thấy phiếu mượn đã commit của transaction thứ nhất. Nếu dùng isolation có snapshot ổn định như REPEATABLE_READ, cần kiểm tra semantics của database; có thể phải xử lý serialization failure hoặc cập nhật một bộ đếm giới hạn theo cách nguyên tử. Khóa BookCopy bảo đảm hai độc giả không cùng nhận một bản sao.
+Locking Member before counting serializes concurrent borrow requests from the same reader, provided all borrow flows obey the same locking protocol. This example assumes READ_COMMITTED isolation: after the second transaction waits on the Member lock, its subsequent count query observes the first transaction's committed loan. If using snapshot-stable isolation such as REPEATABLE_READ, verify database semantics; you may need to handle serialization failures or update a limit counter atomically. Locking BookCopy ensures two readers cannot obtain the same copy.
 
-Mọi use case có nhiều khóa nên tuân thủ thứ tự lấy khóa thống nhất, ví dụ Member trước rồi BookCopy, để giảm nguy cơ deadlock. Cần xác minh hành vi trên hệ quản trị database thực tế; không suy luận từ mock hoặc embedded database.
+Every use case acquiring multiple locks should follow a consistent lock ordering—for example, Member before BookCopy—to reduce deadlock risk. Verify behavior on the actual database engine; do not extrapolate from mocks or embedded databases.
 
-Một lựa chọn khác là optimistic locking với @Version. Khi có xung đột version, một transaction thất bại và ứng dụng có thể trả thông báo “Bản sao vừa được người khác mượn”. Với nghiệp vụ này, cần chọn cơ chế dựa trên mức tranh chấp và khả năng retry.
+Another option is optimistic locking with `@Version`. On version conflict, one transaction fails and the application can return a message such as "This copy was just borrowed by someone else." For this workflow, choose the mechanism based on contention levels and retry feasibility.
 
-## 5. Application Service điều phối transaction
+## 5. Application Service Coordinating the Transaction
 
-Use case mở transaction, khóa các bản ghi cần thiết, kiểm tra chính sách và lưu thay đổi:
+The use case opens a transaction, locks required records, verifies policies, and persists changes:
 
 ~~~java
 @Service
@@ -456,23 +456,23 @@ public class BorrowBookService {
 }
 ~~~
 
-Điểm cần chú ý:
+Points to note:
 
-- Member được tải bằng khóa ghi trước khi đếm phiếu mượn.
-- Copy được tải bằng khóa ghi trước khi kiểm tra và chuyển trạng thái.
-- Copy phải thuộc đúng Book ID trong URL.
-- copy.borrow() tự bảo vệ trạng thái AVAILABLE.
-- Loan được tạo trong cùng transaction với việc cập nhật Copy.
-- Clock được inject để test thời gian xác định.
-- Application Service không biết template, HTTP redirect hoặc thông báo HTML.
+- Member is loaded with a write lock before counting loans.
+- Copy is loaded with a write lock before checking and transitioning state.
+- Copy must belong to the Book ID from the URL.
+- `copy.borrow()` protects the AVAILABLE state itself.
+- Loan is created in the same transaction as updating Copy.
+- Clock is injected for deterministic time testing.
+- Application Service knows nothing about templates, HTTP redirects, or HTML messages.
 
-Nếu lưu Loan thất bại sau khi Copy đã chuyển trạng thái trong bộ nhớ, transaction phải rollback thay đổi Copy. Điều này cần được kiểm tra bằng integration test với transaction/database thật.
+If saving Loan fails after Copy already changed state in memory, the transaction must roll back the Copy change. This must be verified via integration tests with a real transaction/database.
 
-Lưu ý: các phương thức repository trong ví dụ là interface Spring Data JPA; query lock và transaction cần chạy trong transaction đang hoạt động. Exception nghiệp vụ được minh họa là unchecked exception để mặc định Spring rollback. Nếu dùng checked exception, cần cấu hình rollback rule phù hợp.
+Note: repository methods in the example are Spring Data JPA interfaces; lock queries and transactions must execute inside an active transaction. Business exceptions are illustrated as unchecked exceptions so Spring rolls back by default. If using checked exceptions, configure rollback rules accordingly.
 
-## 6. Controller nhận form, lấy danh tính và điều hướng
+## 6. Controller Receiving Form, Extracting Identity, and Routing
 
-Controller chỉ xử lý HTTP và ánh xạ hợp đồng:
+The Controller handles only HTTP and contract mapping:
 
 ~~~java
 @Controller
@@ -534,7 +534,7 @@ public class BorrowBookController {
 
             redirect.addFlashAttribute(
                 "notice",
-                "Mượn sách thành công."
+                "Book borrowed successfully."
             );
 
             return "redirect:/loans/" + result.loanId();
@@ -545,7 +545,7 @@ public class BorrowBookController {
             );
             model.addAttribute(
                 "businessError",
-                "Bản sao vừa được mượn hoặc không còn khả dụng."
+                "This copy was just borrowed or is no longer available."
             );
             return "books/borrow";
         }
@@ -553,15 +553,15 @@ public class BorrowBookController {
 }
 ~~~
 
-Ví dụ rút gọn chỉ minh họa một lỗi nghiệp vụ thường gặp. Ứng dụng thực tế nên ánh xạ từng mã lỗi nghiệp vụ đã biết thành thông điệp an toàn, hoặc dùng ControllerAdvice/presenter chung. Không bắt mọi RuntimeException rồi biến thành thông báo “không thể mượn”, vì lỗi lập trình hoặc lỗi hạ tầng cần được ghi nhận và xử lý như lỗi hệ thống.
+The condensed example illustrates one common business error. Real applications should map each known business error code to a safe message, or use a shared ControllerAdvice/presenter. Do not catch every RuntimeException and turn it into an "unable to borrow" message, as programming or infrastructure errors must be logged and handled as system failures.
 
-Danh tính lấy từ LibraryPrincipal. Không thêm memberId vào form để người dùng tự chọn. Nếu thư viện cho phép nhân viên mượn hộ độc giả, đó là một use case khác với quyền riêng, cần command và authorization policy thể hiện rõ người thực hiện và người nhận sách.
+Identity is obtained from LibraryPrincipal. Do not add memberId to the form for users to choose themselves. If the library allows staff to borrow on behalf of a reader, that is a separate use case with its own permissions, requiring a command and authorization policy that distinguish the actor and the recipient.
 
-Cấu hình Spring Security phải yêu cầu đăng nhập cho các route mượn sách và xem phiếu mượn. Controller sử dụng principal đã được xác thực; nó không thay thế authentication filter hoặc authorization policy. Nếu principal không tồn tại, request cần bị chặn trước khi action chạy.
+Spring Security configuration must require login for borrow and loan-viewing routes. The Controller uses the authenticated principal; it does not replace authentication filters or authorization policies. If no principal exists, the request must be blocked before the action runs.
 
-## 7. View hiển thị form và dữ liệu trang
+## 7. View Rendering the Form and Page Data
 
-Page Factory tạo các lựa chọn đang khả dụng:
+The Page Factory constructs currently available options:
 
 ~~~java
 @Component
@@ -596,12 +596,12 @@ public class BorrowBookPageFactory {
 }
 ~~~
 
-Query service phải giới hạn dữ liệu theo quyền và trả các bản sao có thể chọn tại thời điểm tải trang. Danh sách này chỉ giúp giao diện thuận tiện; nó có thể cũ khi người dùng submit. Application Service vẫn kiểm tra lại trạng thái dưới khóa database.
+The query service must scope data by permission and return copies selectable at page load time. This list is purely a UI convenience; it may become stale by the time the user submits. The Application Service still re-checks state under a database lock.
 
 Thymeleaf View:
 
 ~~~html
-<h1 th:text="'Mượn: ' + ${page.bookTitle}">Mượn sách</h1>
+<h1 th:text="'Borrow: ' + ${page.bookTitle}">Borrow Book</h1>
 
 <p th:if="${businessError}"
    th:text="${businessError}"
@@ -610,10 +610,10 @@ Thymeleaf View:
 <form th:action="@{/books/{id}/borrow(id=${page.bookId})}"
       th:object="${form}"
       method="post">
-    <label for="copyId">Chọn bản sao</label>
+    <label for="copyId">Select copy</label>
 
     <select id="copyId" th:field="*{copyId}">
-        <option value="">Chọn một bản sao</option>
+        <option value="">Select a copy</option>
         <option th:each="copy : ${page.availableCopies}"
                 th:value="${copy.id}"
                 th:text="${copy.label}">
@@ -625,16 +625,16 @@ Thymeleaf View:
 
     <button type="submit"
             th:disabled="${#lists.isEmpty(page.availableCopies)}">
-        Xác nhận mượn
+        Confirm Borrow
     </button>
 </form>
 ~~~
 
-Khi dùng tích hợp Thymeleaf–Spring Security, token CSRF thường được thêm tự động vào form POST. Nếu ứng dụng tùy chỉnh cấu hình, cần xác minh token vẫn được gửi. Nội dung người dùng nhập phải được render bằng cơ chế escaping mặc định, không đánh dấu nội dung không tin cậy là HTML an toàn.
+When using Thymeleaf–Spring Security integration, CSRF tokens are typically added automatically to POST forms. If the application customizes configuration, verify that the token is still sent. User-supplied content must be rendered with default escaping; never mark untrusted content as safe HTML.
 
-## 8. Trang biên nhận là một truy vấn riêng
+## 8. The Receipt Page Is a Separate Query
 
-Sau khi mượn thành công, Controller redirect đến GET /loans/{loanId}. Trang biên nhận tải dữ liệu đã commit và tạo ViewModel:
+After a successful borrow, the Controller redirects to `GET /loans/{loanId}`. The receipt page loads committed data and creates a ViewModel:
 
 ~~~java
 public record LoanReceiptViewModel(
@@ -648,30 +648,30 @@ public record LoanReceiptViewModel(
 ) {}
 ~~~
 
-Không dùng nguyên BorrowBookResult làm biên nhận nếu trang cần thêm tên sách, bản sao và độc giả. Result chỉ cần trả dữ liệu tối thiểu để Controller điều hướng hoặc tiếp tục use case.
+Do not reuse BorrowBookResult directly as the receipt if the page also needs the book title, copy label, and reader name. The Result only needs to return minimal data for the Controller to route or continue the use case.
 
-Query service phải xác minh người đang đăng nhập có quyền xem phiếu mượn đó. Biết loanId không đồng nghĩa có quyền truy cập.
+The query service must verify that the logged-in user has permission to view that loan. Knowing a loanId does not imply permission to access it.
 
-## 9. Xác định test theo từng ranh giới
+## 9. Defining Tests by Boundary
 
-Một ca sử dụng hoàn chỉnh cần nhiều lớp test với mục tiêu khác nhau:
+A complete use case needs multiple test layers with distinct goals:
 
-| Loại test | Thành phần thật | Điều cần chứng minh |
+| Test Type | Real Components | What to Prove |
 |---|---|---|
-| Domain unit test | Domain Model | Bất biến và chuyển trạng thái |
-| Application unit test | Service + mock port | Thứ tự điều phối, chính sách và nhánh lỗi |
-| MVC slice test | Spring MVC + Controller | Binding, validation, principal, redirect và View |
-| Repository integration test | ORM + database | Query, mapping, lock và constraint |
-| Application integration test | Service + transaction + database | Commit, rollback và tính nguyên tử |
-| MVC end-to-end integration | HTTP pipeline + database | Request thực sự tạo đúng phiếu mượn |
-| Concurrency test | Database thật + nhiều transaction | Không cấp cùng một bản sao hai lần |
-| Security test | Security filter + use case | Không giả danh hoặc truy cập phiếu mượn của người khác |
+| Domain unit test | Domain Model | Invariants and state transitions |
+| Application unit test | Service + mock ports | Orchestration order, policies, and error branches |
+| MVC slice test | Spring MVC + Controller | Binding, validation, principal, redirect, and View |
+| Repository integration test | ORM + database | Queries, mapping, locks, and constraints |
+| Application integration test | Service + transaction + database | Commit, rollback, and atomicity |
+| MVC end-to-end integration | HTTP pipeline + database | Request actually persists the right loan |
+| Concurrency test | Real database + multiple transactions | Never assigns the same copy twice |
+| Security test | Security filter + use case | Cannot impersonate or access another user's loans |
 
-Không cần lặp lại mọi assertion trong tất cả loại test. Mỗi test nên bảo vệ một ranh giới cụ thể và có tên thể hiện hành vi.
+There is no need to repeat every assertion across all test types. Each test should guard a specific boundary and be named after the behavior it verifies.
 
-## 10. Unit test cho Domain Model
+## 10. Unit Tests for the Domain Model
 
-Domain test không cần Spring context hoặc database.
+Domain tests do not need a Spring context or database.
 
 ~~~java
 class BookCopyTest {
@@ -702,9 +702,9 @@ class BookCopyTest {
 }
 ~~~
 
-Các fixture như availableCopy() nên tạo object ở trạng thái xác định mà không phụ thuộc vào database. Nếu entity chỉ có constructor/factory private, có thể cung cấp factory domain phù hợp hoặc dùng fixture builder trong test.
+Fixtures like `availableCopy()` should create objects in deterministic states without touching a database. If entities have private constructors/factories, provide suitable domain factories or use test fixture builders.
 
-Kiểm tra Member:
+Testing Member:
 
 ~~~java
 class LibraryMemberTest {
@@ -734,20 +734,20 @@ class LibraryMemberTest {
 }
 ~~~
 
-Các test này xác minh quy tắc domain độc lập với Controller. Chúng không chứng minh khóa database hoặc transaction; phần đó cần integration test.
+These tests verify domain rules independently of the Controller. They do not prove database locking or transactions; that requires integration tests.
 
-## 11. Unit test cho Application Service
+## 11. Unit Tests for the Application Service
 
-Application unit test dùng mock để kiểm tra orchestration:
+Application unit tests use mocks to verify orchestration:
 
-- Tải Member bằng phương thức khóa.
-- Đếm phiếu mượn ACTIVE.
-- Tải Copy bằng phương thức khóa.
-- Kiểm tra Book ID và trạng thái.
-- Lưu Loan khi hợp lệ.
-- Không lưu Loan khi có điều kiện thất bại.
+- Load Member using the locking method.
+- Count ACTIVE loans.
+- Load Copy using the locking method.
+- Check Book ID and status.
+- Save Loan when valid.
+- Do not save Loan when any precondition fails.
 
-Ví dụ thành công:
+Success example:
 
 ~~~java
 @Test
@@ -771,7 +771,7 @@ void createsLoanForEligibleMemberAndAvailableCopy() {
 }
 ~~~
 
-Ví dụ vượt giới hạn:
+Limit-exceeded example:
 
 ~~~java
 @Test
@@ -794,11 +794,11 @@ void doesNotLoadOrSaveCopyWhenMemberReachedLimit() {
 }
 ~~~
 
-Mock xác minh luồng điều phối, không chứng minh PESSIMISTIC_WRITE thực sự khóa hàng hoặc transaction rollback. Không dùng application unit test thay thế repository/database integration test.
+Mocks verify orchestration flow; they do not prove `PESSIMISTIC_WRITE` actually locks rows or transactions roll back. Do not use application unit tests as a substitute for repository/database integration tests.
 
-## 12. MVC test cho binding, principal và response
+## 12. MVC Tests for Binding, Principal, and Response
 
-Với Spring Boot, @WebMvcTest có thể kiểm tra Controller và MVC infrastructure mà không khởi tạo toàn bộ database:
+With Spring Boot, `@WebMvcTest` can test the Controller and MVC infrastructure without starting the entire database:
 
 ~~~java
 @WebMvcTest(BorrowBookController.class)
@@ -836,11 +836,11 @@ class BorrowBookControllerTest {
 }
 ~~~
 
-Tên annotation mock bean tùy phiên bản Spring Boot; dự án cũ có thể dùng @MockBean. Test cần cấu hình principal test tương thích với @AuthenticationPrincipal LibraryPrincipal.
+The mock bean annotation name depends on the Spring Boot version; older projects may use `@MockBean`. Tests must configure a test principal compatible with `@AuthenticationPrincipal LibraryPrincipal`.
 
-Trong ví dụ, authenticationFor(...) là helper tạo Authentication có principal đúng kiểu LibraryPrincipal; điều này giúp @AuthenticationPrincipal nhận đúng object thay vì một UserDetails test không tương thích.
+In the example, `authenticationFor(...)` is a helper building an `Authentication` whose principal has the exact `LibraryPrincipal` type; this ensures `@AuthenticationPrincipal` receives the right object instead of an incompatible test `UserDetails`.
 
-Kiểm tra thành công và danh tính:
+Testing success and identity:
 
 ~~~java
 @Test
@@ -871,13 +871,13 @@ void usesAuthenticatedMemberIdInsteadOfFormValue() throws Exception {
 }
 ~~~
 
-Điểm quan trọng là command nhận memberId từ principal. Nếu client gửi thêm tham số memberId, Controller không được dùng nó để thay danh tính đã xác thực.
+The key point is that the command receives `memberId` from the principal. Even if a client sends an extra `memberId` parameter, the Controller must never use it to override the authenticated identity.
 
-Với test security, cần gửi request không có CSRF token và xác minh POST bị từ chối khi CSRF protection được bật. Cũng cần test người chưa đăng nhập bị chuyển đến trang đăng nhập hoặc nhận 401/403 theo hợp đồng ứng dụng.
+For security testing, send a request without a CSRF token and verify the POST is rejected when CSRF protection is enabled. Also test that unauthenticated users are redirected to the login page or receive 401/403 per the application contract.
 
-## 13. Integration test cho transaction và database
+## 13. Integration Tests for Transactions and Database
 
-Repository integration test nên dùng cùng loại database với production khi hành vi query, constraint hoặc lock có ý nghĩa. Testcontainers có thể khởi chạy PostgreSQL cho suite:
+Repository integration tests should use the same database type as production when query behavior, constraints, or locking matter. Testcontainers can spin up PostgreSQL for the suite:
 
 ~~~java
 @Testcontainers
@@ -887,16 +887,16 @@ class BorrowBookIntegrationTest {
     static PostgreSQLContainer<?> postgres =
         new PostgreSQLContainer<>("postgres:16-alpine");
 
-    // Datasource được cấu hình trỏ đến container
-    // qua @ServiceConnection hoặc DynamicPropertySource.
+    // Datasource is configured to point to the container
+    // via @ServiceConnection or DynamicPropertySource.
 }
 ~~~
 
-Cấu hình đầy đủ phụ thuộc phiên bản Spring Boot và Testcontainers. Migration Flyway/Liquibase nên chạy trong test để xác minh schema thật thay vì chỉ để Hibernate tự tạo schema.
+Full configuration depends on Spring Boot and Testcontainers versions. Flyway/Liquibase migrations should run during tests to verify the real schema rather than relying solely on Hibernate auto-DDL.
 
-### 13.1. Kiểm tra kết quả sau commit
+### 13.1. Verifying Results After Commit
 
-Nếu muốn xác minh application service tự commit transaction, test không nên có transaction bao ngoài:
+If you want to verify that the application service commits transactions itself, the test must not have an outer wrapping transaction:
 
 ~~~java
 @SpringBootTest
@@ -935,43 +935,43 @@ class BorrowBookCommitTest {
 }
 ~~~
 
-Ví dụ giả định seedAvailableCopyAndActiveMember() tạo dữ liệu đã commit trước lời gọi service. Vì service được gọi qua Spring proxy và không có transaction test bao ngoài, transaction của use case kết thúc trước khi test đọc lại.
+The example assumes `seedAvailableCopyAndActiveMember()` creates committed data prior to the service call. Because the service is called through a Spring proxy with no outer test transaction, the use case's transaction completes before the test reads back the data.
 
-Nếu test method gắn @Transactional, service có thể tham gia transaction test với propagation REQUIRED; khi đó phương thức trả về chưa chứng minh transaction đã commit. Cần hiểu rõ transaction boundary trước khi kết luận.
+If the test method is annotated with `@Transactional`, the service may join the test's transaction via `REQUIRED` propagation; in that case, the method returning does not prove the transaction committed. Understand transaction boundaries clearly before drawing conclusions.
 
-### 13.2. Kiểm tra rollback
+### 13.2. Verifying Rollback
 
-Tạo tình huống để thao tác ghi Loan thất bại sau khi Copy đã được chuyển trạng thái, chẳng hạn dùng constraint thật hoặc một persistence adapter test gây lỗi. Sau khi exception thoát khỏi service, đọc lại bằng transaction mới:
+Create a scenario where writing Loan fails after Copy has already transitioned state—for example, using a real constraint or a test persistence adapter that throws. After the exception escapes the service, read back in a new transaction:
 
-- Không có Loan mới.
-- Copy vẫn AVAILABLE.
-- Các dữ liệu liên quan không bị ghi một phần.
+- No new Loan exists.
+- Copy remains AVAILABLE.
+- Related data has not been partially written.
 
-Không chỉ assert exception được ném. Phải xác minh trạng thái database sau rollback. Nếu dùng checked exception, test cần xác minh cấu hình rollbackFor tương ứng.
+Do not merely assert that an exception was thrown. Verify the database state after rollback. If using checked exceptions, tests must verify the corresponding `rollbackFor` configuration.
 
-### 13.3. Kiểm tra migration và constraint
+### 13.3. Verifying Migrations and Constraints
 
-Test schema nên xác minh:
-- Foreign key từ Loan đến Member và BookCopy.
-- Unique constraint hoặc cơ chế bảo đảm không có hai loan ACTIVE cho cùng một copy, nếu database schema được thiết kế theo cách đó.
-- Index cho truy vấn các loan ACTIVE theo member.
-- Enum/status mapping đúng với schema.
-- Migration chạy từ database rỗng và từ phiên bản schema trước.
+Schema tests should verify:
+- Foreign keys from Loan to Member and BookCopy.
+- Unique constraint or mechanism ensuring two ACTIVE loans cannot exist for the same copy, if the database schema is designed that way.
+- Indexes for querying ACTIVE loans by member.
+- Enum/status mappings match the schema.
+- Migrations run cleanly from an empty database and from previous schema versions.
 
-Nếu dùng partial unique index để giới hạn một ACTIVE loan trên mỗi copy, cú pháp và tính năng phụ thuộc database. Hãy test trên đúng engine production.
+If using a partial unique index to restrict one ACTIVE loan per copy, syntax and features are database-dependent. Test against the actual production engine.
 
-## 14. Concurrency test: hai độc giả tranh một bản sao
+## 14. Concurrency Test: Two Readers Competing for One Copy
 
-Đây là test đặc biệt quan trọng vì unit test tuần tự không thể phát hiện race condition. Tạo hai Member đang hoạt động, một BookCopy AVAILABLE và gửi hai lệnh mượn gần như đồng thời.
+This test is especially important because sequential unit tests cannot detect race conditions. Create two active Members, one AVAILABLE BookCopy, and submit two borrow commands nearly simultaneously.
 
-Kịch bản:
-1. Hai thread chờ cùng một latch.
-2. Khi latch mở, mỗi thread gọi use case trong transaction riêng với một member khác nhau nhưng cùng copyId.
-3. Một transaction khóa copy trước và tạo Loan.
-4. Transaction còn lại chờ khóa; sau khi transaction đầu commit, nó đọc trạng thái mới và nhận BookCopyUnavailableException.
-5. Truy vấn lại database và xác minh chỉ có một loan ACTIVE cho copy.
+Scenario:
+1. Two threads wait on the same latch.
+2. When the latch opens, each thread calls the use case in its own transaction with a different member but the same copyId.
+3. One transaction locks the copy first and creates the Loan.
+4. The other transaction waits for the lock; after the first commits, it reads the new state and receives `BookCopyUnavailableException`.
+5. Re-query the database and verify only one ACTIVE loan exists for the copy.
 
-Pseudocode cho phần điều phối:
+Coordination pseudocode:
 
 ~~~java
 ExecutorService pool = Executors.newFixedThreadPool(2);
@@ -1004,9 +1004,9 @@ BorrowOutcome a = first.get();
 BorrowOutcome b = second.get();
 ~~~
 
-Đây là khung minh họa; test thực tế cần try/finally để đóng ExecutorService, giới hạn timeout cho mọi await/get và cleanup nếu một thread thất bại.
+This is an illustrative skeleton; real tests need `try`/`finally` to shut down the `ExecutorService`, timeouts on every `await`/`get`, and cleanup if a thread fails.
 
-Assertion cuối:
+Final assertions:
 
 ~~~java
 assertThat(List.of(a, b))
@@ -1020,13 +1020,13 @@ assertThat(copyRepository.findById(copyId).orElseThrow().status())
     .isEqualTo(CopyStatus.ON_LOAN);
 ~~~
 
-Chạy test này trên database tương thích production. Không dùng Thread.sleep để đoán thời điểm thread; latch/barrier và timeout giúp test ổn định hơn. Nếu database dùng isolation mạnh hơn READ_COMMITTED, có thể phát sinh serialization failure; ứng dụng cần định nghĩa retry hoặc kết quả xung đột phù hợp.
+Run this test against a production-compatible database. Do not use `Thread.sleep` to guess thread timing; latches/barriers and timeouts make tests more reliable. If the database uses an isolation level stricter than READ_COMMITTED, serialization failures can occur; the application must define appropriate retries or conflict outcomes.
 
-Cần thêm concurrency test cho cùng một Member mượn hai bản sao khác nhau cùng lúc nếu giới hạn số sách là bất biến quan trọng. Khóa BookCopy không giải quyết trường hợp này; khóa Member và truy vấn số loan sau khi lấy khóa mới là phần bảo vệ giới hạn của độc giả.
+Also add a concurrency test for the same Member borrowing two different copies simultaneously if the book limit is a critical invariant. Locking BookCopy does not solve that case; locking Member and querying loan count after acquiring the lock is what protects the reader's limit.
 
-## 15. Kiểm thử toàn luồng qua HTTP
+## 15. End-to-End Testing Through HTTP
 
-Một MVC integration test có thể gửi request qua MockMvc và kiểm tra database sau khi request hoàn tất:
+An MVC integration test can send requests via MockMvc and inspect the database after the request completes:
 
 ~~~java
 @SpringBootTest
@@ -1070,39 +1070,39 @@ class BorrowBookHttpIntegrationTest {
 }
 ~~~
 
-Nếu test dùng MockMvc, request được xử lý trong pipeline Spring test nhưng không nhất thiết có transaction bao ngoài giống một lời gọi service trực tiếp. Để chứng minh commit, tránh đặt @Transactional trên test method và đọc dữ liệu sau response bằng transaction độc lập.
+When using MockMvc, the request runs through the Spring test pipeline without necessarily having an outer transaction like a direct service call. To prove commit behavior, avoid placing `@Transactional` on the test method and read data back after the response in an independent transaction.
 
-Test HTTP nên xác minh thêm:
-- Không có CSRF token thì POST bị từ chối.
-- Không đăng nhập thì không thể mượn.
-- Member không hoạt động nhận lỗi phù hợp.
-- Member đã đạt giới hạn không tạo Loan.
-- Copy không thuộc Book ID trong URL bị từ chối.
-- Copy không còn AVAILABLE được hiển thị lỗi nghiệp vụ.
-- Người dùng không xem được biên nhận của member khác.
+HTTP tests should also verify:
+- Missing CSRF token causes POST rejection.
+- Unauthenticated users cannot borrow.
+- Inactive members receive an appropriate error.
+- Members at their limit do not create a Loan.
+- A copy not belonging to the Book ID in the URL is rejected.
+- A copy no longer AVAILABLE displays a business error.
+- Users cannot view another member's receipt.
 
-## 16. Kiểm thử lỗi theo hợp đồng
+## 16. Testing Errors Against Contracts
 
-Mỗi lỗi nên có một kết quả quan sát được ở đúng tầng:
+Each error should produce an observable result at the right layer:
 
-| Tình huống | Tầng phát hiện | Kết quả HTTP/UI gợi ý | Bất biến cần xác minh |
+| Scenario | Detection Layer | Suggested HTTP/UI Result | Invariant to Verify |
 |---|---|---|---|
-| copyId thiếu hoặc sai định dạng | Binding/validation | Render lại form với lỗi trường | Use case chưa được gọi |
-| Member không tồn tại | Application | 404 hoặc thông báo tài khoản không hợp lệ | Không tạo Loan |
-| Member bị khóa | Domain/Application | 403 hoặc trang giải thích | Không đổi trạng thái Copy |
-| Đạt giới hạn mượn | Domain/Application | Thông báo giới hạn | Không tạo Loan |
-| Copy không thuộc Book | Application | 404/400 theo chính sách | Không ghi dữ liệu |
-| Copy đã được mượn | Domain/persistence | Thông báo không còn khả dụng | Tối đa một Loan ACTIVE |
-| Database không khả dụng | Infrastructure | 5xx an toàn | Không hiển thị chi tiết SQL |
-| Deadlock/serialization failure | Database/transaction | Retry có giới hạn hoặc lỗi tạm thời | Không commit dữ liệu một phần |
+| copyId missing or malformed | Binding/validation | Re-render form with field error | Use case not called |
+| Member does not exist | Application | 404 or invalid account notice | No Loan created |
+| Member locked | Domain/Application | 403 or explanation page | Copy state unchanged |
+| Borrowing limit reached | Domain/Application | Limit notice | No Loan created |
+| Copy does not belong to Book | Application | 404/400 per policy | No data written |
+| Copy already borrowed | Domain/persistence | Unavailable notice | At most one ACTIVE Loan |
+| Database unavailable | Infrastructure | Safe 5xx | No SQL details exposed |
+| Deadlock/serialization failure | Database/transaction | Bounded retry or temporary error | No partial data committed |
 
-Không nên dùng một status code duy nhất cho mọi tình huống. Ví dụ 404 có thể được chọn để tránh tiết lộ sự tồn tại của tài nguyên ngoài quyền; 409 phù hợp với xung đột trạng thái; 422 có thể dùng cho input hợp lệ về cú pháp nhưng không thỏa quy tắc theo hợp đồng API. Với HTML, có thể render trang lỗi thay vì trả JSON.
+Do not use a single status code for every scenario. For instance, 404 may be chosen to avoid revealing the existence of out-of-scope resources; 409 fits state conflicts; and 422 can be used for syntactically valid inputs that violate rules per API contract. For HTML, render an error page instead of returning JSON.
 
-## 17. Truy vết khi chạy thật
+## 17. Tracing in Production
 
-Test cho biết hệ thống hoạt động trong kịch bản được kiểm soát. Observability giúp điều tra một request cụ thể trong production.
+Tests show that the system works in controlled scenarios. Observability helps investigate a specific request in production.
 
-Một trace hữu ích cho ca mượn sách có thể gồm các span:
+A useful trace for the borrow-book use case can include these spans:
 
 ~~~mermaid
 flowchart TD
@@ -1117,20 +1117,20 @@ flowchart TD
     I --> J["HTTP 302 /loans/{loanId}"]
 ~~~
 
-Các thuộc tính có thể gắn vào trace/log:
-- requestId hoặc traceId.
+Attributes to attach to traces/logs:
+- requestId or traceId.
 - useCase = BorrowBook.
-- bookId và copyId.
-- memberId nội bộ nếu chính sách logging cho phép.
-- loanId khi tạo thành công.
-- outcome hoặc errorCode.
-- duration và transaction result.
+- bookId and copyId.
+- internal memberId if logging policy permits.
+- loanId upon successful creation.
+- outcome or errorCode.
+- duration and transaction result.
 
-Không ghi mật khẩu, session cookie, access token, CSRF token hoặc toàn bộ dữ liệu form. Nếu memberId có thể liên kết dữ liệu cá nhân, áp dụng chính sách hạn chế truy cập log, thời gian lưu và masking phù hợp.
+Do not log passwords, session cookies, access tokens, CSRF tokens, or full form payloads. If memberId can be linked to personal data, apply appropriate log access restrictions, retention policies, and masking.
 
-### 17.1. Structured logging
+### 17.1. Structured Logging
 
-Ví dụ log hoàn tất use case:
+Example use case completion log:
 
 ~~~java
 log.info(
@@ -1142,111 +1142,111 @@ log.info(
 );
 ~~~
 
-Lỗi nghiệp vụ dự kiến có thể ghi ở mức phù hợp với outcome, kèm mã lỗi ổn định. Không nhất thiết ghi stack trace cho mọi lần độc giả chọn một bản sao vừa được người khác mượn; đó là xung đột nghiệp vụ có thể dự kiến.
+Expected business errors can be logged at a level matching the outcome, along with a stable error code. There is no need to log a stack trace every time a reader selects a copy that was just borrowed by someone else; that is an expected business conflict.
 
-Lỗi database, timeout hoặc lỗi không dự kiến cần log exception nội bộ cùng trace ID để điều tra. Response gửi người dùng chỉ chứa thông báo an toàn.
+Database errors, timeouts, or unexpected failures require logging the internal exception with the trace ID for investigation. Responses sent to users contain only safe messages.
 
-Chỉ ghi sự kiện thành công sau khi transaction đã commit. Có thể ghi ở caller sau khi phương thức service được proxy trả về, hoặc dùng transaction synchronization/after-commit event. Nếu log “completed” ngay bên trong phương thức transactional trước commit, log có thể báo thành công dù commit sau đó thất bại.
+Only log success events after the transaction commits. Log at the caller after the proxied service method returns, or use transaction synchronization/after-commit events. Logging "completed" inside the transactional method before commit risks reporting success even if commit later fails.
 
-### 17.2. Correlation ID và distributed tracing
+### 17.2. Correlation IDs and Distributed Tracing
 
-Correlation ID cho phép nối log của một request qua Controller, Application Service và adapter. Nếu ứng dụng dùng OpenTelemetry hoặc tracing tương đương, mỗi bước có thể là một span con trong trace của HTTP request.
+Correlation IDs connect logs of a single request across the Controller, Application Service, and adapters. If the application uses OpenTelemetry or equivalent tracing, each step can be a child span within the HTTP request's trace.
 
-Khi request gọi một hệ thống ngoài, trace context có thể được truyền tiếp để nối các dịch vụ. Không tự tạo một trace ID mới ở mỗi tầng; hãy giữ trace context của request và bổ sung span cho thao tác cần đo.
+When a request calls an external system, propagate the trace context to link services. Do not generate a fresh trace ID at every layer; preserve the request's trace context and add spans for measured operations.
 
-### 17.3. Metrics có ích
+### 17.3. Useful Metrics
 
-Một số metrics phù hợp:
-- library_borrow_attempts_total theo outcome.
+Relevant metrics include:
+- library_borrow_attempts_total by outcome.
 - library_borrow_duration_seconds.
 - library_borrow_lock_wait_seconds.
-- Số phiếu mượn ACTIVE.
-- Số lỗi deadlock/serialization retry.
-- Số lần bản sao không khả dụng khi submit.
+- Count of ACTIVE loans.
+- Count of deadlock/serialization retries.
+- Count of unavailable-copy submissions.
 
-Không đưa memberId, loanId hoặc copyId làm metric label vì cardinality tăng không giới hạn. Dùng label có tập giá trị nhỏ như outcome, errorCode hoặc loại thao tác; ID cụ thể thuộc log/trace có kiểm soát.
+Do not put memberId, loanId, or copyId into metric labels because cardinality grows unboundedly. Use small-cardinality labels such as outcome, errorCode, or operation type; specific IDs belong in controlled logs/traces.
 
-## 18. Ma trận kiểm thử tối thiểu cho ca mượn sách
+## 18. Minimum Test Matrix for the Borrow-Book Use Case
 
-| Nhóm | Trường hợp | Assertion chính |
+| Group | Case | Key Assertion |
 |---|---|---|
-| Domain | AVAILABLE → ON_LOAN | Trạng thái đổi đúng |
-| Domain | ON_LOAN → borrow lần nữa | Ném lỗi |
-| Domain | Member inactive | Không cho mượn |
-| Domain | Member đạt limit | Không cho mượn |
-| Application | Mượn hợp lệ | Tạo đúng Loan |
-| Application | Copy thuộc Book khác | Không lưu Loan |
-| MVC | Thiếu copyId | Render lỗi, không gọi use case |
-| MVC | Request hợp lệ | Command dùng memberId từ principal |
-| Security | Không đăng nhập | Bị từ chối |
-| Security | Thiếu CSRF token | POST bị từ chối |
-| Integration | Thành công | Loan commit và Copy ON_LOAN |
-| Integration | Lỗi khi lưu Loan | Copy rollback về AVAILABLE |
-| Concurrency | Hai Member cùng copy | Chỉ một Loan ACTIVE |
-| Concurrency | Một Member mượn hai copy đồng thời | Không vượt giới hạn |
-| Observability | Thành công/thất bại | Trace và errorCode có thể đối chiếu |
+| Domain | AVAILABLE -> ON_LOAN | State transitions accurately |
+| Domain | ON_LOAN -> borrow again | Throws exception |
+| Domain | Inactive member | Disallows borrowing |
+| Domain | Member at limit | Disallows borrowing |
+| Application | Valid borrow | Creates expected Loan |
+| Application | Copy belongs to another Book | Does not save Loan |
+| MVC | Missing copyId | Renders error, use case not called |
+| MVC | Valid request | Command uses memberId from principal |
+| Security | Unauthenticated | Rejected |
+| Security | Missing CSRF token | POST rejected |
+| Integration | Success | Loan committed and Copy ON_LOAN |
+| Integration | Failure saving Loan | Copy rolls back to AVAILABLE |
+| Concurrency | Two Members same copy | Only one ACTIVE Loan |
+| Concurrency | One Member borrows two copies concurrently | Does not exceed limit |
+| Observability | Success/failure | Trace and errorCode can be correlated |
 
-Không nhất thiết chạy mọi concurrency test ở mọi lần build nếu chúng tốn thời gian. Có thể đặt suite database concurrency riêng nhưng phải chạy thường xuyên trong pipeline phù hợp và trước khi phát hành thay đổi transaction/locking.
+It is not necessary to run every concurrency test on every local build if they are slow. Place them in a dedicated database concurrency suite, but run them regularly in the appropriate pipeline and before releasing transaction/locking changes.
 
-## 19. Chuẩn bị dữ liệu test và giữ test độc lập
+## 19. Preparing Test Data and Keeping Tests Independent
 
-Fixture cần thể hiện rõ điều kiện đầu vào:
-- Member ACTIVE, chưa đạt limit.
-- Member INACTIVE.
-- Member đã có đúng số Loan ACTIVE bằng limit.
-- Book có nhiều Copy với các trạng thái khác nhau.
-- Copy AVAILABLE, ON_LOAN, MAINTENANCE.
-- Loan ACTIVE và RETURNED.
+Fixtures should clearly express preconditions:
+- ACTIVE Member below limit.
+- INACTIVE Member.
+- Member with ACTIVE Loans equal to limit.
+- Book with multiple Copies in various states.
+- AVAILABLE, ON_LOAN, and MAINTENANCE Copies.
+- ACTIVE and RETURNED Loans.
 
-Mỗi test nên tạo dữ liệu riêng và không dựa vào thứ tự chạy. Tránh hard-code ID tự tăng hoặc dùng chung entity mutable giữa test method.
+Each test should create its own data and not rely on execution order. Avoid hard-coding auto-increment IDs or sharing mutable entities across test methods.
 
-Có thể chọn:
-- Rollback transaction cho repository test đơn giản.
-- Xóa dữ liệu theo test ID cho test cần commit thật.
-- Database/schema riêng cho suite chạy song song.
-- Testcontainers để có database engine gần production.
+Options include:
+- Transaction rollback for simple repository tests.
+- Deleting data by test ID for tests requiring real commits.
+- Separate databases/schemas for parallel test suites.
+- Testcontainers for a database engine close to production.
 
-Khi cần xác minh transaction commit/rollback, không dùng transaction bao ngoài test làm mọi thay đổi tự rollback rồi kết luận service đã commit. Khi cần xác minh migration, để Flyway/Liquibase tạo schema thay vì chỉ dùng Hibernate create-drop.
+When verifying transaction commit/rollback, do not wrap the test in an outer transaction that auto-rolls everything back and conclude the service committed. When verifying migrations, let Flyway/Liquibase create the schema instead of relying solely on Hibernate create-drop.
 
-## 20. Những lỗi thiết kế và kiểm thử thường gặp
+## 20. Common Design and Testing Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Test chỉ assert redirect | Không biết Loan có được lưu hay không | Đọc lại database sau request |
-| Chỉ mock repository | Không kiểm tra SQL, lock hoặc constraint | Bổ sung database integration test |
-| Đọc AVAILABLE rồi save không khóa | Hai request có thể cùng mượn một copy | Pessimistic/optimistic locking và constraint |
-| Lấy memberId từ form | Có thể mượn dưới danh tính người khác | Lấy từ principal |
-| Chỉ ẩn copy đã mượn ở View | Form cũ vẫn có thể gửi copyId đó | Kiểm tra lại trong use case dưới transaction |
-| Dùng @Transactional trên test commit | Transaction test che khuất commit của service | Gọi service không có transaction bao ngoài |
-| Assert exception nhưng không đọc dữ liệu | Không biết rollback có hoàn chỉnh không | Kiểm tra state trong transaction mới |
-| Dùng sleep cho concurrency | Test không ổn định | Latch/barrier và timeout |
-| Ghi toàn bộ request vào log | Có nguy cơ lộ dữ liệu nhạy cảm | Structured logging có chọn lọc |
-| Dùng ID làm metric label | Cardinality tăng không kiểm soát | Đưa ID vào trace/log, metric dùng label hữu hạn |
+| Test asserts redirect only | Unknown whether Loan was actually persisted | Read database back after request |
+| Mocking repository only | Fails to verify SQL, locks, or constraints | Add database integration tests |
+| Reading AVAILABLE then saving without locking | Two requests can borrow the same copy | Pessimistic/optimistic locking and constraints |
+| Taking memberId from form | Allows borrowing under another user's identity | Obtain from principal |
+| Hiding borrowed copies only in View | Stale forms can still submit that copyId | Re-check inside use case under transaction |
+| Putting `@Transactional` on commit tests | Test transaction hides service commit | Call service with no outer transaction |
+| Asserting exception without reading data | Unknown whether rollback was complete | Check state in a new transaction |
+| Using sleep for concurrency | Flaky tests | Latches/barriers and timeouts |
+| Logging full requests | Risks leaking sensitive data | Selective structured logging |
+| Using IDs as metric labels | Unbounded cardinality growth | Keep IDs in traces/logs; use bounded metric labels |
 
-## 21. Quy trình truy vết một ca sử dụng mới
+## 21. Process for Tracing a New Use Case
 
-Khi triển khai một chức năng khác như gia hạn hoặc trả sách, có thể lặp lại quy trình:
+When implementing another feature such as loan renewal or return, repeat this process:
 
-1. Viết các quy tắc nghiệp vụ và bất biến trước khi thiết kế endpoint.
-2. Xác định aggregate/entity và trạng thái được phép chuyển.
-3. Thiết kế Form/Input DTO, Command, Result và Presentation Model.
-4. Vẽ request flow từ route đến response.
-5. Đặt transaction tại application use case.
-6. Xác định dữ liệu nào cần khóa hoặc version để bảo vệ concurrency.
-7. Viết domain unit test cho chuyển trạng thái.
-8. Viết application test cho orchestration và nhánh lỗi.
-9. Viết MVC test cho binding, principal, CSRF và response.
-10. Viết integration test cho commit, rollback, query và migration.
-11. Viết concurrency test cho bất biến dễ bị tranh chấp.
-12. Bổ sung trace/log/metrics với correlation ID và dữ liệu tối thiểu.
-13. Đọc trace và database state để đối chiếu một request thành công lẫn thất bại.
+1. Write business rules and invariants before designing endpoints.
+2. Identify aggregates/entities and allowed state transitions.
+3. Design Form/Input DTO, Command, Result, and Presentation Model.
+4. Trace the request flow from route to response.
+5. Place transactions at the application use case.
+6. Identify which data needs locking or versioning to protect concurrency.
+7. Write domain unit tests for state transitions.
+8. Write application tests for orchestration and error branches.
+9. Write MVC tests for binding, principal, CSRF, and responses.
+10. Write integration tests for commit, rollback, queries, and migrations.
+11. Write concurrency tests for contested invariants.
+12. Add traces/logs/metrics with correlation IDs and minimal data.
+13. Inspect traces and database state to cross-check both successful and failed requests.
 
-Mỗi ca sử dụng có thể có độ phức tạp khác nhau. Một trang tìm sách chỉ đọc có thể không cần khóa ghi; mượn, trả hoặc gia hạn cần kiểm tra trạng thái, transaction và cạnh tranh dữ liệu.
+Each use case varies in complexity. A read-only book search page may need no write locks; borrowing, returning, or renewing requires verifying state, transactions, and data contention.
 
-## 22. Những điểm cần ghi nhớ
+## 22. Key Takeaways
 
-Kiểm thử một ca sử dụng MVC hoàn chỉnh phải theo dõi cả dữ liệu đi qua các tầng và trạng thái cuối cùng trong database. Với ca mượn sách, Controller nhận Form Model và lấy memberId từ principal; Application Service điều phối transaction; Domain Model bảo vệ trạng thái bản sao và điều kiện độc giả; Repository thực thi truy vấn và khóa dữ liệu; View nhận Page Model hoặc biên nhận riêng.
+Testing a complete MVC use case requires following both the data passing through layers and the final state in the database. In the borrow-book case, the Controller receives the Form Model and extracts `memberId` from the principal; the Application Service orchestrates the transaction; the Domain Model protects copy state and reader eligibility; the Repository executes queries and locks data; and the View receives a Page Model or separate receipt.
 
-Unit test xác minh quy tắc và orchestration. MVC test xác minh binding, validation, principal, CSRF và response. Integration test xác minh SQL, commit, rollback và migration. Concurrency test xác minh hai request không thể cấp cùng một bản sao hoặc làm độc giả vượt giới hạn. Không loại test nào thay thế hoàn toàn các loại còn lại.
+Unit tests verify rules and orchestration. MVC tests verify binding, validation, principal handling, CSRF, and responses. Integration tests verify SQL, commit, rollback, and migrations. Concurrency tests verify that two requests cannot assign the same copy or let a reader exceed their limit. No single test type completely replaces the others.
 
-Khi chạy production, correlation ID, structured log, trace và metrics giúp nối một request với use case, transaction và kết quả. Chỉ ghi dữ liệu cần thiết, không ghi bí mật hoặc nội dung form nhạy cảm. Kết hợp test theo ranh giới với truy vết có cấu trúc giúp nhóm phát hiện lỗi ở đúng tầng và giải thích được vì sao một ca sử dụng thành công, thất bại hoặc bị từ chối.
+In production, correlation IDs, structured logs, traces, and metrics connect a request to its use case, transaction, and outcome. Log only necessary data, never secrets or sensitive form contents. Combining boundary-specific testing with structured tracing helps teams pinpoint faults in the right layer and explain why any use case succeeded, failed, or was rejected.

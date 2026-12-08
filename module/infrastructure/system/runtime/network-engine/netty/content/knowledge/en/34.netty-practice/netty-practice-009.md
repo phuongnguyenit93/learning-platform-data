@@ -1,71 +1,71 @@
-# Thêm heartbeat, reconnect và xử lý yêu cầu đang chờ
+# Adding Heartbeats, Reconnect, and Pending Request Handling
 
-Trong một ứng dụng Netty, việc gọi `connect()` thành công chỉ xác nhận rằng kết nối TCP đã được thiết lập tại một thời điểm. Sau đó, mạng có thể mất gói, thiết bị chuyển mạng, máy chủ khởi động lại hoặc một kết nối TCP rơi vào trạng thái nửa mở (half-open). Ở phía ứng dụng, những tình huống này thường biểu hiện thành request không có response, ghi dữ liệu thất bại hoặc kết nối vẫn có vẻ tồn tại dù đầu bên kia đã không còn xử lý được.
+In a Netty application, a successful `connect()` call only confirms that a TCP connection was established at a single moment. Afterward, the network can drop packets, devices can switch networks, the server can restart, or a TCP connection can enter a half-open state. At the application layer, these situations typically manifest as requests without responses, write failures, or a connection that still appears open even though the other side can no longer process traffic.
 
-Bài học này xây dựng ba phần phối hợp với nhau:
+This lesson builds three cooperating parts:
 
-- **Heartbeat** trao đổi Ping/Pong ở tầng ứng dụng để xác nhận peer còn phản hồi.
-- **Reconnect** khôi phục kết nối theo lịch có backoff và jitter, tránh tạo một đợt kết nối dồn dập khi máy chủ gặp sự cố.
-- **Pending requests** lưu lời hứa kết quả theo request ID, đặt timeout và kết thúc đúng cách khi nhận response, ghi thất bại hoặc mất kết nối.
+- **Heartbeat** exchanging application-layer Ping/Pong messages to verify the peer is still responsive.
+- **Reconnect** restoring connections on a schedule with backoff and jitter, avoiding a connection storm when the server encounters issues.
+- **Pending requests** storing result futures by request ID, setting timeouts, and completing properly upon receiving responses, write failures, or disconnects.
 
-Các ví dụ dùng Netty 4.x và Java. `Ping`, `Pong`, `RequestFrame`, `ResponseFrame`, `MessageDecoder` và `MessageEncoder` là các kiểu thông điệp cùng codec của giao thức ứng dụng; phần đóng khung và mã hóa payload cần được triển khai phù hợp với giao thức thực tế.
+The examples use Netty 4.x and Java. `Ping`, `Pong`, `RequestFrame`, `ResponseFrame`, `MessageDecoder`, and `MessageEncoder` represent application protocol message types and codecs; framing and payload serialization must be implemented to fit the actual protocol.
 
-## 1. Xác định trạng thái cần quản lý
+## 1. Identifying State to Manage
 
-TCP cung cấp một luồng byte tin cậy trong phạm vi kết nối, nhưng không tự xác nhận rằng tiến trình ở đầu bên kia vẫn đang xử lý nghiệp vụ. Một số trường hợp cần phân biệt:
+TCP provides a reliable byte stream within a connection's lifetime, but does not by itself verify that the process on the other end is still executing business logic. Several cases must be distinguished:
 
-| Tình huống | Dấu hiệu có thể quan sát | Cách xử lý |
+| Situation | Observable Signal | How to Handle |
 |---|---|---|
-| Peer vẫn hoạt động nhưng ít gửi dữ liệu | Không có inbound message trong một khoảng thời gian | Gửi Ping và chờ Pong |
-| Đường mạng bị đứt hoặc peer dừng đột ngột | Không có Pong, reader idle hoặc write thất bại | Đóng channel và bắt đầu reconnect |
-| Máy chủ đang khởi động lại | Kết nối bị đóng hoặc connect thất bại | Retry có backoff và jitter |
-| Request đã gửi nhưng response bị mất | Future của request chưa hoàn tất | Timeout và hoàn tất future bằng lỗi |
-| Response đến sau timeout | Request ID không còn trong pending map | Bỏ qua hoặc ghi log response quá hạn |
-| Client mất kết nối khi còn request đang chờ | Nhiều future chưa hoàn tất | Kết thúc tất cả pending request của channel cũ |
+| Peer is alive but sends little data | No inbound message for an interval | Send Ping and wait for Pong |
+| Network link severed or peer crashed | No Pong, reader idle, or write failure | Close channel and initiate reconnect |
+| Server is restarting | Connection closed or connect fails | Retry with backoff and jitter |
+| Request sent but response lost | Request future remains incomplete | Time out and complete future with an error |
+| Response arrives after timeout | Request ID no longer in pending map | Ignore or log expired response |
+| Client disconnects with pending requests | Multiple futures remain incomplete | Fail all pending requests on the old channel |
 
-Một client có thể mô hình hóa vòng đời kết nối bằng các trạng thái sau:
+A client can model connection lifecycle using the following states:
 
-~~~mermaid
+```mermaid
 stateDiagram-v2
     [*] --> DISCONNECTED
     DISCONNECTED --> CONNECTING: start / retry
-    CONNECTING --> CONNECTED: TCP connect thành công
-    CONNECTING --> DISCONNECTED: connect thất bại
+    CONNECTING --> CONNECTED: TCP connect succeeds
+    CONNECTING --> DISCONNECTED: connect fails
     CONNECTED --> DISCONNECTED: channelInactive / heartbeat timeout
     CONNECTED --> STOPPED: stop
     DISCONNECTED --> STOPPED: stop
     STOPPED --> [*]
-~~~
+```
 
-Các chuyển trạng thái cần được bảo vệ để nhiều sự kiện đồng thời không khởi tạo nhiều kết nối. Trong Netty, callback của một channel thường chạy trên EventLoop của channel đó. Có thể tận dụng đặc tính này cho trạng thái riêng của channel; những trạng thái được chia sẻ giữa nhiều EventLoop cần dùng cơ chế đồng bộ như `AtomicBoolean`, `AtomicInteger` hoặc `volatile`.
+State transitions must be guarded so concurrent events do not initiate multiple connections. In Netty, callbacks for a channel normally run on that channel's EventLoop. You can leverage this property for per-channel state; state shared across multiple EventLoops must use synchronization mechanisms such as `AtomicBoolean`, `AtomicInteger`, or `volatile`.
 
-## 2. Thiết kế heartbeat ở tầng ứng dụng
+## 2. Designing Application-Layer Heartbeats
 
-### TCP keepalive và application heartbeat
+### TCP Keepalive vs Application Heartbeat
 
-`ChannelOption.SO_KEEPALIVE` bật TCP keepalive của hệ điều hành. Cơ chế này hữu ích để phát hiện một số kết nối chết, nhưng chu kỳ và cách phát hiện phụ thuộc cấu hình hệ điều hành. Nó thường không phù hợp để làm tín hiệu liveness nhanh cho nghiệp vụ.
+`ChannelOption.SO_KEEPALIVE` enables OS-level TCP keepalive. This mechanism is useful for detecting certain dead connections, but intervals and detection behavior depend on OS settings. It is usually unsuitable as a fast business-level liveness signal.
 
-Application heartbeat dùng thông điệp của giao thức, ví dụ:
+Application heartbeats use protocol messages, for example:
 
-- Client gửi `Ping(sequence)`.
-- Server nhận Ping và trả `Pong(sequence)`.
-- Client chỉ xem Pong có cùng sequence là phản hồi cho Ping đang chờ.
-- Nếu quá thời hạn mà chưa nhận được Pong tương ứng, client đóng channel. `channelInactive` sẽ kích hoạt luồng reconnect.
+- Client sends `Ping(sequence)`.
+- Server receives Ping and returns `Pong(sequence)`.
+- Client only treats a Pong with the matching sequence as the reply to the pending Ping.
+- If the deadline expires without receiving the matching Pong, the client closes the channel. `channelInactive` triggers the reconnect flow.
 
-Sequence giúp phân biệt Pong hiện tại với Pong cũ đến muộn. Nếu giao thức đã có message ID hoặc correlation ID, có thể tái sử dụng định dạng đó.
+The sequence distinguishes a current Pong from a stale, late-arriving Pong. If the protocol already has a message ID or correlation ID, that format can be reused.
 
-Heartbeat phải được mã hóa và giải mã như các message khác. Hai bên cần thống nhất loại message, cách biểu diễn sequence, giới hạn kích thước frame và cách xử lý message không hợp lệ. Không nên dùng một chuỗi ký tự tùy ý nếu giao thức đang dùng frame nhị phân có type rõ ràng.
+Heartbeats must be encoded and decoded like any other message. Both sides must agree on message types, sequence representation, frame size limits, and handling of invalid messages. Do not use arbitrary text strings if the protocol uses typed binary frames.
 
-### Cấu hình pipeline với IdleStateHandler
+### Configuring the Pipeline with IdleStateHandler
 
-`IdleStateHandler` phát ra `IdleStateEvent` khi channel không có hoạt động đọc hoặc ghi trong khoảng thời gian đã cấu hình. Ví dụ dưới đây gửi Ping khi không ghi dữ liệu trong 15 giây và đóng channel nếu không nhận dữ liệu trong 45 giây:
+`IdleStateHandler` emits an `IdleStateEvent` when a channel has no read or write activity for a configured duration. The example below sends a Ping after 15 seconds without writes and closes the channel if no data arrives for 45 seconds:
 
-~~~java
+```java
 ChannelPipeline pipeline = channel.pipeline();
 pipeline.addLast("idle", new IdleStateHandler(
-        45,  // reader idle: không nhận dữ liệu trong 45 giây
-        15,  // writer idle: không ghi dữ liệu trong 15 giây
-        0,   // không dùng all-idle
+        45,  // reader idle: no data received for 45 seconds
+        15,  // writer idle: no data written for 15 seconds
+        0,   // all-idle disabled
         TimeUnit.SECONDS
 ));
 pipeline.addLast("frameDecoder",
@@ -74,22 +74,22 @@ pipeline.addLast("messageDecoder", new MessageDecoder());
 pipeline.addLast("messageEncoder", new MessageEncoder());
 pipeline.addLast("heartbeat", new HeartbeatHandler(10));
 pipeline.addLast("responses", new ResponseHandler(pendingRequests));
-~~~
+```
 
-Thứ tự pipeline có ý nghĩa ở cả hai chiều. Inbound event đi từ đầu pipeline đến cuối pipeline: idle handler, decoder, heartbeat handler rồi response handler. Outbound write đi ngược chiều; khi `HeartbeatHandler` gọi `ctx.writeAndFlush(...)`, Netty tìm encoder ở phía trước handler đó.
+Pipeline ordering matters in both directions. Inbound events travel from head to tail: idle handler, decoders, heartbeat handler, then response handler. Outbound writes travel in reverse; when `HeartbeatHandler` calls `ctx.writeAndFlush(...)`, Netty looks for encoders positioned ahead of that handler.
 
-Các con số 15, 45 và 10 giây chỉ là giá trị minh họa. Hãy chọn chúng dựa trên độ trễ mạng, tần suất message bình thường, thời gian xử lý tối đa và yêu cầu phát hiện sự cố. Reader idle chỉ phù hợp nếu giao thức đảm bảo peer sẽ gửi một message nào đó trong khoảng thời gian này, chẳng hạn Pong. Nếu server có thể im lặng hợp lệ lâu hơn, hãy dựa vào deadline của Pong thay vì đóng kết nối chỉ vì reader idle.
+The numbers 15, 45, and 10 seconds are purely illustrative. Choose them based on network latency, normal message frequency, maximum processing time, and failure detection requirements. Reader idle is only suitable if the protocol guarantees the peer sends some message within that window, such as Pong. If a server can legitimately stay silent longer, rely on the Pong deadline instead of closing the connection solely on reader idle.
 
 ### HeartbeatHandler
 
-Handler dưới đây chỉ cho phép một Ping chưa được xác nhận tại một thời điểm. Nó phản hồi Ping do peer gửi, nhận Pong đúng sequence, và đóng channel nếu Pong không đến đúng hạn.
+The handler below permits only one unacknowledged Ping at a time. It replies to Pings sent by the peer, accepts Pongs matching the sequence, and closes the channel if Pong does not arrive by the deadline.
 
-~~~java
+```java
 public final class HeartbeatHandler extends ChannelDuplexHandler {
     private final long pongTimeoutSeconds;
 
-    // Handler này được tạo riêng cho mỗi channel; các field được truy cập
-    // trên EventLoop của channel.
+    // This handler is created per channel; fields are accessed
+    // on the channel's EventLoop.
     private long nextSequence;
     private long outstandingSequence = -1L;
     private ScheduledFuture<?> pongTimeout;
@@ -122,7 +122,7 @@ public final class HeartbeatHandler extends ChannelDuplexHandler {
     }
 
     private void sendPing(ChannelHandlerContext ctx) {
-        // Ping trước đó chưa được xác nhận. Deadline của nó sẽ đóng channel.
+        // Previous Ping has not been acknowledged yet. Its deadline will close the channel.
         if (outstandingSequence != -1L) {
             return;
         }
@@ -158,7 +158,7 @@ public final class HeartbeatHandler extends ChannelDuplexHandler {
                 outstandingSequence = -1L;
                 cancelPongTimeout();
             }
-            // Pong cũ hoặc không khớp không được chuyển thành response nghiệp vụ.
+            // Stale or mismatched Pongs must not pass through as business responses.
             return;
         }
 
@@ -185,35 +185,35 @@ public final class HeartbeatHandler extends ChannelDuplexHandler {
         }
     }
 }
-~~~
+```
 
-`ctx.executor().schedule(...)` lên lịch trên EventLoop, do đó callback timeout và các callback inbound của handler được tuần tự hóa trên cùng EventLoop. Không cần tạo một thread riêng cho mỗi heartbeat. Khi channel đóng hoặc handler bị gỡ, timeout phải được hủy để tránh giữ tham chiếu không cần thiết.
+`ctx.executor().schedule(...)` schedules onto the EventLoop, so the timeout callback and the handler's inbound callbacks are serialized on the same EventLoop. There is no need to spawn a separate thread per heartbeat. When the channel closes or the handler is removed, the timeout must be cancelled to avoid holding unnecessary references.
 
-Trong ví dụ, Ping/Pong là object thông điệp không giữ `ByteBuf`. Nếu giao thức của bạn dùng `ByteBuf` hoặc message có reference counting, hãy bảo đảm quyền sở hữu và gọi `release()` đúng lúc. Có thể dùng `SimpleChannelInboundHandler` cho handler tiêu thụ message để Netty tự giải phóng message được nhận theo hợp đồng của lớp đó.
+In the example, Ping/Pong are message objects that do not retain `ByteBuf`. If your protocol uses `ByteBuf` or reference-counted messages, enforce ownership and call `release()` on time. You can use `SimpleChannelInboundHandler` for consuming handlers so Netty automatically releases received messages per that class's contract.
 
-## 3. Tự động kết nối lại có kiểm soát
+## 3. Controlled Automatic Reconnect
 
-### Vì sao cần backoff và jitter
+### Why Backoff and Jitter Are Needed
 
-Nếu hàng nghìn client cùng mất kết nối và tất cả retry sau đúng một giây, máy chủ vừa khởi động lại có thể nhận một đợt kết nối lớn cùng lúc. Đây là hiện tượng retry storm.
+If thousands of clients lose connectivity simultaneously and all retry after exactly one second, a newly restarted server can be hit by a massive wave of simultaneous connections. This is a retry storm.
 
-Exponential backoff tăng thời gian chờ sau mỗi lần thất bại, ví dụ 1, 2, 4, 8 giây, rồi giới hạn ở 30 giây. Jitter thêm độ ngẫu nhiên để các client không retry đồng bộ.
+Exponential backoff increases the wait time after each failure, e.g., 1, 2, 4, 8 seconds, capped at 30 seconds. Jitter adds randomness so clients do not retry in lockstep.
 
-| Lần thử | Backoff cơ sở | Ví dụ khoảng chờ có jitter |
+| Attempt | Base Backoff | Example Wait Interval with Jitter |
 |---:|---:|---:|
-| 1 | 1 giây | 0,5–1 giây |
-| 2 | 2 giây | 1–2 giây |
-| 3 | 4 giây | 2–4 giây |
-| 4 | 8 giây | 4–8 giây |
-| Các lần sau | Tối đa 30 giây | 15–30 giây |
+| 1 | 1 second | 0.5–1 second |
+| 2 | 2 seconds | 1–2 seconds |
+| 3 | 4 seconds | 2–4 seconds |
+| 4 | 8 seconds | 4–8 seconds |
+| Subsequent | Max 30 seconds | 15–30 seconds |
 
-Khi kết nối ổn định đủ lâu, reset bộ đếm retry. Không reset ngay khi TCP connect thành công vì kết nối có thể liên tục mở rồi đóng trong vài mili giây.
+Once the connection remains stable long enough, reset the retry counter. Do not reset immediately upon TCP connect success because a connection can repeatedly open and close within a few milliseconds.
 
 ### ReconnectController
 
-Một controller có thể dùng chung giữa các channel nếu được đánh dấu `@ChannelHandler.Sharable` và mọi trạng thái dùng chung đều thread-safe. Ví dụ sau tạo `Bootstrap` một lần, tạo lại pipeline cho mỗi channel và dùng chính controller để nhận `channelActive`/`channelInactive`.
+A controller can be shared across channels if annotated with `@ChannelHandler.Sharable` and all shared state is thread-safe. The example below creates `Bootstrap` once, builds a fresh pipeline per channel, and uses the controller itself to receive `channelActive`/`channelInactive`.
 
-~~~java
+```java
 @ChannelHandler.Sharable
 public final class ReconnectController extends ChannelInboundHandlerAdapter {
     private static final long INITIAL_DELAY_MS = 1_000L;
@@ -295,7 +295,7 @@ public final class ReconnectController extends ChannelInboundHandlerAdapter {
             if (!future.isSuccess()) {
                 scheduleReconnect();
             }
-            // Khi thành công, channelActive() sẽ cập nhật channel hiện tại.
+            // On success, channelActive() updates the current channel.
         });
     }
 
@@ -356,32 +356,32 @@ public final class ReconnectController extends ChannelInboundHandlerAdapter {
         if (current != null) {
             current.close();
         }
-        // Chủ sở hữu EventLoopGroup sẽ gọi shutdownGracefully() khi ứng dụng dừng.
+        // The owner of EventLoopGroup calls shutdownGracefully() when the application stops.
     }
 }
-~~~
+```
 
-Controller cần được tạo một lần cho một client logic. Vì controller được thêm vào pipeline của nhiều channel nên `@ChannelHandler.Sharable` là bắt buộc; các field dùng chung đã được bảo vệ bằng atomic hoặc `volatile`. Những handler như `HeartbeatHandler` và `ResponseHandler` được tạo mới cho từng channel vì chúng giữ trạng thái riêng của kết nối.
+The controller should be instantiated once per logical client. Because the controller is added to multiple channels' pipelines, `@ChannelHandler.Sharable` is mandatory; shared fields are protected using atomics or `volatile`. Handlers like `HeartbeatHandler` and `ResponseHandler` are instantiated fresh per channel because they hold connection-specific state.
 
-Các điểm cần chú ý:
+Points to note:
 
-- `connecting` ngăn nhiều lệnh connect chạy đồng thời.
-- `retryScheduled` bảo đảm chỉ có một lần retry được lên lịch.
-- `channelInactive` là điểm nhận biết channel hiện tại đã đóng, kể cả khi đóng do heartbeat timeout.
-- Khi `stop()` đặt `running=false`, các callback đến muộn không được tạo kết nối mới.
-- `EventLoopGroup` thường có vòng đời cấp ứng dụng. Chỉ gọi `shutdownGracefully()` tại nơi thực sự sở hữu group, sau khi client và các channel đã dừng.
+- `connecting` prevents multiple concurrent connect calls.
+- `retryScheduled` ensures only one retry is scheduled at a time.
+- `channelInactive` detects that the current channel has closed, including closes caused by heartbeat timeout.
+- Once `stop()` sets `running=false`, late callbacks must not open a new connection.
+- `EventLoopGroup` typically has an application-level lifecycle. Only call `shutdownGracefully()` where the group is truly owned, after the client and its channels have stopped.
 
-Nếu sử dụng TLS, hãy thêm `SslHandler` vào pipeline trước decoder/encoder của giao thức ứng dụng. Chỉ đánh dấu kết nối sẵn sàng gửi request sau khi TLS handshake thành công; TCP connect thành công chưa có nghĩa là phiên TLS đã sẵn sàng.
+If using TLS, add `SslHandler` to the pipeline before the application protocol decoder/encoder. Only mark the connection ready to send requests after the TLS handshake succeeds; TCP connect succeeding does not mean the TLS session is ready.
 
-## 4. Quản lý request đang chờ bằng request ID
+## 4. Managing Pending Requests with Request IDs
 
-### Tương quan request và response
+### Correlating Requests and Responses
 
-Khi nhiều request được gửi đồng thời trên cùng một channel, không thể dựa vào thứ tự hoàn tất để ghép response. Mỗi request cần có một ID duy nhất và response phải trả lại ID đó.
+When multiple requests are sent concurrently on the same channel, completion order cannot be relied upon to match responses. Each request needs a unique ID and the response must carry back that ID.
 
-~~~mermaid
+```mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant Client as Netty client
     participant Server as Netty server
     App->>Client: request(id=42)
@@ -390,15 +390,15 @@ sequenceDiagram
     Server-->>Client: ResponseFrame(42)
     Client->>Client: remove pending[42]
     Client-->>App: complete Promise
-~~~
+```
 
-Pending map có thể là `ConcurrentHashMap<Long, Pending>`. Mỗi entry giữ `CompletableFuture` và timeout task. Entry phải được xóa trong mọi đường kết thúc: response đến, timeout, write thất bại hoặc channel đóng.
+The pending map can be a `ConcurrentHashMap<Long, Pending>`. Each entry holds a `CompletableFuture` and a timeout task. Entries must be removed along every termination path: response arrival, timeout, write failure, or channel close.
 
-### PendingRequests có giới hạn
+### Bounded PendingRequests
 
-Ví dụ sau giới hạn số request đồng thời bằng `Semaphore`. Khi channel không active, không writable hoặc đã đủ pending request, lời gọi bị từ chối ngay để áp dụng backpressure ở tầng ứng dụng.
+The example below bounds concurrent requests using a `Semaphore`. When the channel is inactive, unwritable, or pending requests are full, the call is rejected immediately to apply application-layer backpressure.
 
-~~~java
+```java
 public final class PendingRequests {
     private final ConcurrentMap<Long, Pending> pending =
             new ConcurrentHashMap<>();
@@ -425,11 +425,11 @@ public final class PendingRequests {
         }
         if (!channel.isWritable()) {
             return failedFuture(new RejectedExecutionException(
-                    "Channel đang vượt ngưỡng write buffer"));
+                    "Channel is exceeding write buffer thresholds"));
         }
         if (!capacity.tryAcquire()) {
             return failedFuture(new RejectedExecutionException(
-                    "Đã đạt giới hạn pending request"));
+                    "Pending request limit reached"));
         }
 
         long requestId = nextId.incrementAndGet();
@@ -439,9 +439,9 @@ public final class PendingRequests {
         byte[] body = Arrays.copyOf(payload, payload.length);
         try {
             channel.eventLoop().execute(() -> {
-                // EventLoop tuần tự hóa việc đặt deadline và ghi request.
-                // Nếu channel đã đóng hoặc entry đã bị failAll() loại bỏ,
-                // không gửi request từ một thao tác đã hết hiệu lực.
+                // EventLoop serializes deadline scheduling and request writing.
+                // If the channel already closed or failAll() removed the entry,
+                // do not send a request from an invalidated operation.
                 if (pending.get(requestId) != entry) {
                     return;
                 }
@@ -451,7 +451,7 @@ public final class PendingRequests {
                 }
                 if (!channel.isWritable()) {
                     fail(requestId, entry, new RejectedExecutionException(
-                            "Channel không còn writable"));
+                            "Channel is no longer writable"));
                     return;
                 }
 
@@ -479,7 +479,7 @@ public final class PendingRequests {
     public void complete(ResponseFrame response) {
         Pending entry = pending.remove(response.requestId());
         if (entry == null) {
-            // Response có thể đến sau timeout hoặc sau khi channel đã đóng.
+            // Response may arrive after timeout or after channel close.
             return;
         }
 
@@ -493,7 +493,7 @@ public final class PendingRequests {
     }
 
     private void fail(long requestId, Pending entry, Throwable cause) {
-        // Chỉ thread thắng thao tác remove mới được release capacity và complete.
+        // Only the thread winning remove may release capacity and complete.
         if (pending.remove(requestId, entry)) {
             entry.cancelTimeout();
             capacity.release();
@@ -520,11 +520,11 @@ public final class PendingRequests {
         }
     }
 }
-~~~
+```
 
-`ResponseHandler` chuyển response đã giải mã cho pending map và kết thúc các request còn lại khi channel đóng:
+`ResponseHandler` forwards decoded responses to the pending map and fails remaining requests when the channel closes:
 
-~~~java
+```java
 public final class ResponseHandler
         extends SimpleChannelInboundHandler<ResponseFrame> {
     private final PendingRequests pendingRequests;
@@ -546,83 +546,83 @@ public final class ResponseHandler
         ctx.fireChannelInactive();
     }
 }
-~~~
+```
 
-`SimpleChannelInboundHandler<ResponseFrame>` chỉ tiêu thụ response đúng kiểu; các inbound message khác được chuyển tiếp theo cơ chế của Netty. Nếu `ResponseFrame` chứa dữ liệu reference-counted, handler này cũng giúp giải phóng message sau khi `channelRead0` kết thúc. Hãy xác định rõ ownership nếu response được chuyển cho code khác giữ lại lâu hơn callback.
+`SimpleChannelInboundHandler<ResponseFrame>` only consumes responses of the matching type; other inbound messages are forwarded per Netty's mechanism. If `ResponseFrame` contains reference-counted data, this handler also helps release the message after `channelRead0` completes. Clearly define ownership if the response is passed to other code to keep beyond the callback.
 
-Một số nguyên tắc quan trọng:
+Several important principles:
 
-1. Đăng ký pending entry trước khi gửi request để response đến nhanh vẫn tìm thấy entry.
-2. Mọi đường kết thúc phải xóa entry và hủy timeout. `remove(key, value)` bảo đảm chỉ một đường đua thắng và chỉ giải phóng semaphore một lần.
-3. Khi channel đóng, fail toàn bộ request gắn với channel đó. Không để future treo vô hạn.
-4. Response không còn request ID tương ứng là response quá hạn, trùng lặp hoặc không hợp lệ; ghi log/metric phù hợp rồi bỏ qua.
-5. Giới hạn số pending request và kích thước payload. Một semaphore chỉ giới hạn số lượng; nếu payload có kích thước rất khác nhau, cần thêm giới hạn tổng byte.
+1. Register the pending entry before sending the request so fast responses still find the entry.
+2. Every exit path must remove the entry and cancel the timeout. `remove(key, value)` guarantees only one racing path wins and releases the semaphore once.
+3. When the channel closes, fail all requests tied to that channel. Do not leave futures hanging indefinitely.
+4. A response with no matching request ID is expired, duplicate, or invalid; record appropriate logs/metrics and ignore it.
+5. Limit both pending request counts and payload sizes. A semaphore only bounds count; if payloads vary widely in size, add a total byte limit as well.
 
-## 5. Kết hợp reconnect với pending request
+## 5. Combining Reconnect with Pending Requests
 
-Khi channel cũ đóng, controller sẽ lên lịch kết nối mới. `ResponseHandler.channelInactive()` đồng thời kết thúc các request đang chờ trên channel cũ bằng `ClosedChannelException`. Khi kết nối mới hoạt động, ứng dụng có thể gửi request mới qua channel mới.
+When the old channel closes, the controller schedules a new connection. `ResponseHandler.channelInactive()` simultaneously fails pending requests on the old channel with `ClosedChannelException`. Once the new connection is active, the application can send new requests over the new channel.
 
-Không nên tự động gửi lại mọi request chưa nhận response. Nếu client đã gửi request đến server, server có thể đã thực hiện nghiệp vụ nhưng response bị mất trên đường về. Gửi lại một thao tác tạo đơn hàng hoặc trừ tiền có thể thực hiện nghiệp vụ hai lần.
+Do not automatically resend every request that did not receive a response. If the client sent the request to the server, the server may have already executed the business logic while the response was lost in transit. Resending an order-creation or debit operation can execute the business logic twice.
 
-Có ba chính sách thường gặp:
+Three common policies:
 
-| Chính sách | Cách hoạt động | Phù hợp khi |
+| Policy | How It Works | Suitable When |
 |---|---|---|
-| Fail fast | Đóng channel thì hoàn tất request bằng lỗi; caller quyết định thử lại | Mặc định an toàn, nghiệp vụ tự quyết định |
-| Retry request idempotent | Gửi lại request có idempotency key ổn định; server lưu kết quả theo key | Server hỗ trợ deduplication |
-| Queue có giới hạn | Giữ request mới trong hàng đợi bounded khi mất kết nối; gửi khi channel sẵn sàng | Có thể chấp nhận chờ và có deadline rõ ràng |
+| Fail fast | On channel close, complete requests with error; caller decides whether to retry | Safe default; business logic decides |
+| Retry idempotent requests | Resend request with a stable idempotency key; server caches results by key | Server supports deduplication |
+| Bounded queue | Hold new requests in a bounded queue while disconnected; send when channel is ready | Waiting is acceptable and an explicit deadline exists |
 
-Nếu cần retry qua reconnect, hãy dùng idempotency key ở cấp nghiệp vụ và yêu cầu server lưu dấu đã xử lý trong một khoảng thời gian đủ dài. Request ID chỉ dùng để ghép response trong một luồng giao tiếp; nó không tự tạo ra bảo đảm exactly-once.
+If retrying across reconnects is needed, use a business-level idempotency key and require the server to retain processing records for a sufficient window. Request ID only pairs responses within one communication stream; it does not by itself provide exactly-once guarantees.
 
-Với queue, cần giới hạn cả số phần tử, tổng dung lượng byte và thời gian sống của request. Khi client dừng, queue đầy hoặc deadline hết hạn, phải hoàn tất future tương ứng bằng lỗi và giải phóng payload. Không đưa request vào một queue vô hạn để che giấu tình trạng server chậm.
+With queues, bound item count, total byte capacity, and request lifetime. When the client stops, the queue fills, or a deadline expires, complete the corresponding future with an error and release the payload. Do not push requests into an unbounded queue to hide a slow server.
 
-## 6. Backpressure và giới hạn tài nguyên
+## 6. Backpressure and Resource Limits
 
-Heartbeat và reconnect giữ kết nối sống, nhưng không ngăn client gửi nhiều dữ liệu hơn khả năng xử lý của peer. Cần phối hợp backpressure ở cả tầng Netty và tầng ứng dụng.
+Heartbeats and reconnect keep connections alive, but do not stop the client from sending more data than the peer can handle. Backpressure must be coordinated at both the Netty layer and the application layer.
 
-- Cấu hình `WriteBufferWaterMark(low, high)` để xác định ngưỡng buffer ghi. Khi lượng dữ liệu outbound vượt high watermark, `channel.isWritable()` chuyển thành `false`; khi giảm xuống dưới low watermark, channel có thể writable trở lại.
-- Khi channel không writable, tạm dừng producer hoặc từ chối request mới theo chính sách đã định. Nếu xếp hàng, dùng queue có giới hạn.
-- Giới hạn số pending request bằng semaphore hoặc bộ đếm nguyên tử; giới hạn thêm kích thước frame và payload.
-- Theo dõi `channelWritabilityChanged` để tiếp tục drain queue khi channel writable trở lại.
-- Không block EventLoop bằng `Future.get()`, `CompletableFuture.join()`, I/O đồng bộ, `Thread.sleep()` hoặc xử lý CPU nặng. Chuyển công việc blocking sang executor chuyên dụng và quay lại EventLoop khi cần ghi response.
+- Configure `WriteBufferWaterMark(low, high)` to set write buffer thresholds. When outbound queued data exceeds the high watermark, `channel.isWritable()` becomes `false`; when it falls below the low watermark, the channel can become writable again.
+- When the channel is not writable, pause the producer or reject new requests according to policy. If queuing, use a bounded queue.
+- Limit pending requests using a semaphore or atomic counter; additionally bound frame and payload sizes.
+- Observe `channelWritabilityChanged` to resume draining queues when the channel becomes writable again.
+- Do not block the EventLoop with `Future.get()`, `CompletableFuture.join()`, synchronous I/O, `Thread.sleep()`, or heavy CPU processing. Offload blocking work to a dedicated executor and return to the EventLoop when writing responses.
 
-Ví dụ handler quan sát thay đổi khả năng ghi:
+Example handler observing writability changes:
 
-~~~java
+```java
 @Override
 public void channelWritabilityChanged(ChannelHandlerContext ctx)
         throws Exception {
     if (!ctx.channel().isWritable()) {
-        // Tạm dừng producer hoặc ngừng drain hàng đợi.
+        // Pause producer or stop draining the queue.
     } else {
-        // Có thể tiếp tục gửi các phần tử đang chờ trong bounded queue.
+        // Resume sending items waiting in the bounded queue.
     }
     ctx.fireChannelWritabilityChanged();
 }
-~~~
+```
 
-Không nên dùng `isWritable()` như một khóa đồng bộ tuyệt đối. Trạng thái có thể thay đổi ngay sau khi kiểm tra. Write future vẫn phải được theo dõi để xử lý lỗi, và hàng đợi ứng dụng vẫn phải có giới hạn độc lập.
+Do not use `isWritable()` as an absolute synchronization lock. State can change immediately after checking. Write futures must still be monitored for errors, and application queues must still carry independent limits.
 
-## 7. Kiểm thử các đường thành công và lỗi
+## 7. Testing Success and Failure Paths
 
-`EmbeddedChannel` hữu ích để kiểm thử handler mà không cần mở socket thật. Có thể kiểm tra các hành vi sau:
+`EmbeddedChannel` is useful for testing handlers without opening real sockets. The following behaviors can be tested:
 
-| Thành phần | Kiểm thử | Kết quả mong đợi |
+| Component | Test | Expected Result |
 |---|---|---|
-| Heartbeat | Gửi inbound `Ping(7)` | Outbound có `Pong(7)` |
-| Heartbeat | Gửi `Pong` có sequence đang chờ | Deadline bị hủy, channel tiếp tục hoạt động |
-| Heartbeat | Phát `WRITER_IDLE` | Handler gửi Ping |
-| Heartbeat | Không có Pong đến hạn | Channel đóng |
-| Pending requests | Gửi `ResponseFrame` đúng ID | Future tương ứng hoàn tất thành công |
-| Pending requests | Timeout xảy ra trước response | Future hoàn tất bằng `TimeoutException`; entry bị xóa |
-| Pending requests | Gửi response sau timeout | Không hoàn tất lại future, không giữ entry |
-| Pending requests | Channel inactive | Tất cả future còn lại kết thúc bằng lỗi |
-| Reconnect | Connect thất bại liên tiếp | Chỉ có một retry được lên lịch; delay tăng và bị giới hạn |
-| Reconnect | Gọi `stop()` khi đang chờ retry | Retry bị hủy hoặc callback đến muộn không tạo kết nối |
+| Heartbeat | Send inbound `Ping(7)` | Outbound has `Pong(7)` |
+| Heartbeat | Send `Pong` with pending sequence | Deadline cancelled, channel stays active |
+| Heartbeat | Trigger `WRITER_IDLE` | Handler sends Ping |
+| Heartbeat | No Pong before deadline | Channel closes |
+| Pending requests | Send `ResponseFrame` with matching ID | Corresponding future completes successfully |
+| Pending requests | Timeout fires before response | Future completes with `TimeoutException`; entry removed |
+| Pending requests | Send response after timeout | Future not completed again, entry not retained |
+| Pending requests | Channel inactive | All remaining futures fail with error |
+| Reconnect | Consecutive connect failures | Only one retry scheduled; delay grows and stays capped |
+| Reconnect | Call `stop()` while waiting for retry | Retry cancelled or late callback opens no connection |
 
-Ví dụ kiểm tra Ping/Pong bằng `EmbeddedChannel`:
+Example testing Ping/Pong with `EmbeddedChannel`:
 
-~~~java
+```java
 EmbeddedChannel channel = new EmbeddedChannel(new HeartbeatHandler(10));
 
 channel.writeInbound(new Ping(7));
@@ -631,32 +631,32 @@ Pong pong = channel.readOutbound();
 assertEquals(7L, pong.sequence());
 
 channel.finishAndReleaseAll();
-~~~
+```
 
-Đối với timeout và retry, nên tiêm một abstraction cho clock/scheduler hoặc dùng khả năng chạy scheduled task của `EmbeddedChannel` để kiểm thử thời gian có kiểm soát. Tránh viết test phụ thuộc vào `Thread.sleep()` dài vì dễ chậm và không ổn định trên CI.
+For timeouts and retries, inject a clock/scheduler abstraction or use `EmbeddedChannel`'s scheduled-task execution capability for deterministic time testing. Avoid writing tests relying on long `Thread.sleep()` calls because they are slow and flaky on CI.
 
-Ngoài unit test, nên có integration test với một Netty server cục bộ để mô phỏng server đóng socket, không trả Pong, trả response trễ và khởi động lại sau một khoảng thời gian. Kiểm tra rằng client chỉ có một kết nối hoạt động, pending map trở về rỗng sau mỗi đường lỗi và reconnect không chạy sau khi client đã dừng.
+Beyond unit tests, add integration tests with a local Netty server to simulate the server closing sockets, withholding Pongs, returning late responses, and restarting after a pause. Verify that the client maintains at most one active connection, the pending map returns to empty after every error path, and reconnect does not run after the client has stopped.
 
-## 8. Quan sát vận hành
+## 8. Operational Observability
 
-Ghi log có cấu trúc và metric cho các sự kiện sau:
+Emit structured logs and metrics for the following events:
 
-- Số lần connect thành công/thất bại, số lần reconnect và thời gian chờ retry.
-- Thời điểm gửi Ping, nhận Pong, Pong timeout và độ trễ Ping/Pong.
-- Số channel đang hoạt động, số channel đang reconnect và thời gian kết nối liên tục.
-- Số pending request hiện tại, request timeout, write failure, response không khớp ID và request bị từ chối do đạt giới hạn.
-- Trạng thái writable, số byte outbound nếu ứng dụng có theo dõi và số phần tử trong queue.
+- Connect successes/failures, reconnect counts, and retry wait durations.
+- Ping send timestamps, Pong receipts, Pong timeouts, and Ping/Pong latency.
+- Active channels, reconnecting channels, and continuous connection uptime.
+- Current pending request count, request timeouts, write failures, unmatched ID responses, and requests rejected due to limits.
+- Writable state, outbound byte counts if tracked by the app, and queue item counts.
 
-Không ghi payload nhạy cảm hoặc toàn bộ nội dung request chỉ để chẩn đoán kết nối. Dùng connection ID, request ID đã được kiểm soát, loại message và thời điểm để liên kết log giữa client và server.
+Do not log sensitive payloads or entire request bodies merely for connection diagnostics. Use connection IDs, sanitized request IDs, message types, and timestamps to correlate logs between client and server.
 
-## 9. Quy trình triển khai
+## 9. Implementation Workflow
 
-1. Xác định format Ping/Pong và request ID trong protocol; bảo đảm decoder/encoder xử lý được các message này.
-2. Thêm `IdleStateHandler` và `HeartbeatHandler`; kiểm thử Ping/Pong, reader idle và Pong timeout.
-3. Thêm `ReconnectController` với một `Bootstrap`, một lần connect tại một thời điểm, backoff, jitter và cơ chế stop.
-4. Thêm pending map, timeout cho từng request, giới hạn đồng thời và xử lý response theo request ID.
-5. Khi channel inactive, fail pending request của channel cũ; chỉ retry nghiệp vụ khi có idempotency key và chính sách rõ ràng.
-6. Thêm write buffer watermark, giới hạn payload/queue và metric để quan sát backpressure.
-7. Kiểm thử cả trường hợp server đóng kết nối, mất Pong, response trễ, connect thất bại và client shutdown.
+1. Define Ping/Pong and request ID format in the protocol; ensure decoder/encoder handle these messages.
+2. Add `IdleStateHandler` and `HeartbeatHandler`; test Ping/Pong, reader idle, and Pong timeout.
+3. Add `ReconnectController` with a single `Bootstrap`, one connect at a time, backoff, jitter, and a stop mechanism.
+4. Add pending map, per-request timeouts, concurrency limits, and response matching by request ID.
+5. On channel inactive, fail pending requests of the old channel; only retry business operations when an idempotency key and clear policy exist.
+6. Add write buffer watermarks, payload/queue limits, and metrics to observe backpressure.
+7. Test server disconnects, missing Pongs, late responses, connect failures, and client shutdown.
 
-Một triển khai tốt phải bảo đảm mỗi request chỉ hoàn tất một lần, mỗi channel có tối đa một luồng reconnect đang hoạt động, mọi timeout đều được hủy khi không còn cần thiết và EventLoop luôn có thể tiếp tục xử lý I/O. Đây là những điều kiện giúp heartbeat, reconnect và pending request phối hợp ổn định trong một client Netty chạy lâu dài.
+A solid implementation ensures each request completes only once, each channel has at most one active reconnect loop, every timeout is cancelled when no longer needed, and the EventLoop can always continue processing I/O. These are the conditions enabling heartbeats, reconnect, and pending requests to cooperate reliably in a long-lived Netty client.

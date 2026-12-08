@@ -1,183 +1,183 @@
-# Thực hiện tái cấu trúc nhỏ có bằng chứng trước và sau
+# Performing a Small Refactoring With Before-and-After Evidence
 
-> **Chương:** Thực hành  
-> **Học phần:** CODE_QUALITY_FUNDAMENTALS — hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Practice  
+> **Module:** CODE_QUALITY_FUNDAMENTALS — understanding the attributes that make source code reliable, understandable, and changeable.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài thực hành, bạn có thể:
+After completing this practice lesson, you can:
 
-1. Chọn một phạm vi tái cấu trúc nhỏ dựa trên vấn đề có thể quan sát và mục tiêu rõ ràng.
-2. Phân biệt refactor bảo toàn hành vi với sửa lỗi hoặc thay đổi nghiệp vụ.
-3. Ghi nhận hành vi hiện tại bằng characterization test trước khi thay đổi cấu trúc.
-4. Thu thập bằng chứng nền trước refactor: test, kết quả đầu ra, phạm vi phụ thuộc và những chỉ số liên quan.
-5. Thực hiện một phép biến đổi nhỏ, có thể review và hoàn tác độc lập.
-6. Chạy lại cùng bộ kiểm tra sau refactor và so sánh kết quả theo cùng điều kiện.
-7. Dùng bằng chứng hành vi và cấu trúc để đánh giá thành công, không chỉ dựa vào số dòng code hoặc cảm giác “trông sạch hơn”.
-8. Xử lý test thất bại, phát hiện thay đổi hành vi ngoài ý muốn và quyết định tiếp tục, sửa hoặc rollback.
-9. Trình bày kết quả trước/sau để đồng đội có thể xác minh và tiếp tục bảo trì.
+1. Select a small refactoring scope based on observable pain and a clear objective.
+2. Distinguish behavior-preserving refactoring from bug fixes and business changes.
+3. Capture current behavior with characterization tests before changing structure.
+4. Gather pre-refactor baseline evidence: tests, outputs, dependency scope, and relevant metrics.
+5. Perform one small transformation that can be reviewed and reverted independently.
+6. Re-run the exact same checks afterward and compare outcomes under matching conditions.
+7. Evaluate success using behavioral and structural evidence rather than line counts or "looks cleaner" impressions.
+8. Handle test failures, detect unintended behavioral changes, and decide whether to proceed, fix, or roll back.
+9. Present before-and-after results so teammates can verify and maintain the change.
 
-## 1. Refactor nhỏ là thay đổi cấu trúc có mục tiêu
+## 1. Small Refactoring Is Targeted Structural Change
 
-Tái cấu trúc (refactoring) là thay đổi cách tổ chức bên trong của mã để làm nó dễ hiểu, kiểm thử hoặc thay đổi hơn, trong khi giữ nguyên hành vi bên ngoài đã được xác định.
+Refactoring means changing the internal organization of code to make it easier to understand, test, or modify while preserving its defined external behavior.
 
-Một refactor nhỏ thường có các đặc điểm:
+A small refactoring typically has these traits:
 
-- **Phạm vi hẹp:** một hàm, một chính sách, một dependency hoặc một ranh giới module.
-- **Mục tiêu cụ thể:** loại bỏ một bản sao tri thức, đặt tên rõ trách nhiệm hoặc tạo điểm tách để kiểm thử.
-- **Có đường kiểm chứng:** biết test nào phải giữ nguyên và bằng chứng nào sẽ thay đổi.
-- **Dễ review:** diff tập trung, không trộn hàng loạt format, đổi tên và sửa nghiệp vụ.
-- **Có thể hoàn tác:** nếu phát hiện hồi quy, có thể quay lại thay đổi vừa thực hiện mà không phải phục hồi một đợt viết lại lớn.
+- **Narrow scope:** one function, one policy, one dependency, or one module boundary.
+- **Concrete goal:** remove duplicated business knowledge, name a responsibility clearly, or create a seam for testing.
+- **Clear verification path:** knowing which tests must stay unchanged and which evidence will shift.
+- **Easy to review:** a focused diff that avoids mixing mass formatting, renames, and business-rule changes.
+- **Reversible:** if a regression surfaces, you can revert that single step without undoing a huge rewrite.
 
-Ví dụ, đưa một quy tắc giảm giá đang bị lặp ở báo giá và checkout về một policy có tên là refactor nhỏ nếu cả hai nơi thật sự phải tuân thủ cùng hợp đồng. Viết lại toàn bộ module bán hàng, đổi API, thay schema và điều chỉnh chính sách giá cùng lúc không còn là một bước nhỏ có thể dễ dàng đánh giá.
+For instance, consolidating a duplicated discount rule shared by quoting and checkout into a single named policy is a small refactoring—provided both places genuinely share the same contract. Rewriting the entire sales module, changing APIs, altering schemas, and tweaking pricing rules simultaneously is no longer a small, easily evaluated step.
 
-### Refactor khác sửa lỗi ở điểm nào?
+### How Refactoring Differs From Bug Fixing
 
-| Loại thay đổi | Điều thay đổi | Ví dụ |
+| Change Type | What Changes | Example |
 | --- | --- | --- |
-| **Refactor bảo toàn hành vi** | Cấu trúc nội bộ | Trích xuất quy tắc VIP giống nhau vào một policy |
-| **Sửa lỗi (bug fix)** | Kết quả sai được thay bằng kết quả đúng theo đặc tả | Sửa điều kiện ngưỡng đang bỏ sót đơn hợp lệ |
-| **Thay đổi nghiệp vụ** | Hợp đồng hoặc quy tắc sản phẩm | Đổi mức giảm VIP từ 10% thành 12% |
-| **Thay đổi tương thích** | API, schema, dữ liệu hoặc hành vi consumer | Đổi tên trường JSON công khai |
+| **Behavior-preserving refactoring** | Internal structure | Extracting an identical VIP rule into a shared policy |
+| **Bug fix** | Wrong output replaced with spec-compliant output | Fixing a threshold check that missed eligible orders |
+| **Business change** | Product contract or rules | Raising the VIP discount from 10% to 12% |
+| **Compatibility change** | API, schema, data, or consumer behavior | Renaming a public JSON field |
 
-Một PR có thể cần nhiều loại thay đổi, nhưng phải nói rõ loại nào đang diễn ra và kiểm thử tương ứng. Nếu hai implementation hiện cho kết quả khác nhau, hợp nhất chúng có thể đồng thời sửa lỗi. Hãy xác nhận đặc tả và ghi nhận phần sửa hành vi; đừng gọi toàn bộ việc đó là refactor bảo toàn hành vi.
+A single PR may occasionally require multiple change types, yet you must state which is happening and test each accordingly. If two implementations currently give different results, unifying them may also fix a bug. Confirm the spec and document the behavior fix explicitly; never label the whole effort a behavior-preserving refactor.
 
-## 2. Bài thực hành: loại bỏ một bản sao của chính sách giá VIP
+## 2. Practice Exercise: Removing Duplication of a VIP Pricing Policy
 
-Ta dùng một ví dụ Java nhỏ. Một hệ thống có hai luồng:
+Let us use a small Java example. A system has two flows:
 
-- QuoteService tính số tiền hiển thị trong báo giá.
-- CheckoutService tính số tiền trước khi tạo giao dịch thanh toán.
+- `QuoteService` calculates the amount displayed in a quote.
+- `CheckoutService` calculates the amount due before creating a payment transaction.
 
-Chính sách được xác nhận cho bài thực hành:
+Confirmed policy for this exercise:
 
-1. subtotalVnd là số nguyên VND không âm.
-2. Khách VIP được giảm 10% khi tổng tiền **từ 1.000.000 VND trở lên**.
-3. Tiền giảm là subtotalVnd chia 10 bằng phép chia nguyên, tức làm tròn xuống số VND giảm.
-4. Khách không phải VIP không nhận giảm giá này.
-5. Với cùng subtotal và trạng thái VIP, báo giá và checkout phải trả cùng số tiền theo chính sách này.
-6. Phần ví dụ chưa bao gồm thuế, phí vận chuyển, voucher hoặc side effect thanh toán.
+1. `subtotalVnd` is a non-negative integer in VND.
+2. VIP customers receive a 10% discount when the subtotal is **1,000,000 VND or more**.
+3. The discount is `subtotalVnd` divided by 10 via integer division, rounding down the discounted VND.
+4. Non-VIP customers receive no discount under this policy.
+5. Given the same subtotal and VIP status, quoting and checkout must return the same amount under this policy.
+6. This example excludes tax, shipping fees, vouchers, and payment side effects.
 
-Đây là hợp đồng giả định dùng để luyện tập. Trong một hệ thống thật, cần xác nhận quy tắc với chủ sở hữu nghiệp vụ trước khi dùng làm kỳ vọng kiểm thử.
+This is a hypothetical contract for practice. In a real system, confirm the rules with the business owner before turning them into test expectations.
 
-### Vấn đề quan sát được
+### Observed Problem
 
-Hai service cùng chứa ngưỡng, điều kiện và công thức giảm giá. Khi chính sách đổi, người phát triển phải tìm và sửa hai nơi. Nếu một nơi bị bỏ sót, khách có thể thấy một giá trong báo giá nhưng bị tính số tiền khác ở checkout.
+Both services duplicate the threshold, condition, and discount formula. Whenever the policy changes, a developer must locate and edit both places. Missing one causes customers to see one price in the quote and get charged another at checkout.
 
-Mục tiêu refactor là **một nơi sở hữu chính sách VIP**, trong khi hai use case vẫn là hai service riêng.
+The refactoring goal is **a single owner for the VIP pricing policy**, while keeping both use cases as separate services.
 
-## 3. Bước 1 — xác định phạm vi và điều không được thay đổi
+## 3. Step 1 — Define Scope and What Must Not Change
 
-Trước khi sửa code, hãy viết mục tiêu trong một hoặc hai câu:
+Before touching code, state the goal in one or two sentences:
 
-> “Đưa quy tắc tính số tiền sau giảm VIP dùng chung cho báo giá và checkout vào một policy có tên. Giữ nguyên kết quả với mọi đầu vào hợp lệ và giữ nguyên hành vi từ chối subtotal âm.”
+> "Consolidate the VIP discount calculation shared by quoting and checkout into a single named policy. Preserve outputs for all valid inputs and keep rejecting negative subtotals."
 
-Sau đó ghi rõ phạm vi:
+Then write explicit scope boundaries:
 
-**Trong phạm vi**
+**In Scope**
 
-- Quy tắc ngưỡng VIP.
-- Công thức và quy tắc làm tròn.
-- Hai caller báo giá và checkout.
-- Test chứng minh cả policy và caller sử dụng policy.
+- The VIP threshold rule.
+- Formula and rounding logic.
+- Both callers: quoting and checkout.
+- Tests proving both the policy and callers use that policy.
 
-**Ngoài phạm vi**
+**Out of Scope**
 
-- Đổi mức giảm hoặc ngưỡng nghiệp vụ.
-- Thêm currency khác VND.
-- Thay mô hình thuế, phí hoặc voucher.
-- Viết lại checkout hoặc payment gateway.
-- Đổi public API không liên quan.
+- Changing discount rate or business threshold.
+- Adding currencies beyond VND.
+- Changing tax, shipping, or voucher models.
+- Rewriting checkout or payment gateways.
+- Modifying unrelated public APIs.
 
-### Các bất biến cần giữ
+### Invariants to Preserve
 
-| Đầu vào | Kết quả mong đợi |
+| Input | Expected Output |
 | --- | ---: |
-| VIP, 999.999 VND | 999.999 VND |
-| VIP, 1.000.000 VND | 900.000 VND |
-| VIP, 1.000.005 VND | 900.005 VND |
-| Không VIP, 1.200.000 VND | 1.200.000 VND |
-| Subtotal âm | Ném IllegalArgumentException |
+| VIP, 999,999 VND | 999,999 VND |
+| VIP, 1,000,000 VND | 900,000 VND |
+| VIP, 1,000,005 VND | 900,005 VND |
+| Non-VIP, 1,200,000 VND | 1,200,000 VND |
+| Negative subtotal | Throws `IllegalArgumentException` |
 
-Bảng này là oracle độc lập từ hợp đồng. Nó giúp phát hiện trường hợp cả hai implementation cùng sai nhưng vẫn cho kết quả giống nhau.
+This table is an independent oracle from the contract. It catches cases where both implementations share the same bug while agreeing with each other.
 
-## 4. Bước 2 — đọc caller và phụ thuộc trước khi sửa
+## 4. Step 2 — Inspect Callers and Dependencies Before Editing
 
-Không chỉ xem hai method có cùng vài dòng hay không. Hãy xác minh:
+Do not stop at seeing two methods with similar lines. Verify:
 
-- Cả báo giá và checkout có thực sự dùng cùng chính sách VIP không?
-- Giá trị truyền vào là subtotal trước giảm hay một số tiền đã điều chỉnh?
-- Đơn vị có phải VND nguyên ở cả hai nơi không?
-- Quy tắc làm tròn có giống nhau không?
-- Hai luồng có khác điều kiện về trạng thái, thời điểm hoặc quyền không?
-- Có caller nào khác dùng một trong hai method không?
-- Phương thức có side effect hoặc transaction nào cần giữ ở service không?
+- Do quoting and checkout truly follow the same VIP policy?
+- Is the passed subtotal pre-discount or already adjusted?
+- Are units whole VND in both flows?
+- Are rounding rules identical?
+- Do the two flows differ in status, timing, or permission rules?
+- Are there any other callers of either method?
+- Do the methods hold side effects or transactions that must stay inside the service?
 
-Nếu báo giá dùng policy hiện tại còn hóa đơn đã chốt phải giữ giá lịch sử, hai nơi có thể trông giống nhau nhưng không cùng lý do thay đổi. Đừng gộp chúng chỉ vì công thức hiện tại giống nhau.
+If quoting uses current policy while finalized invoices must retain historical pricing, both places may look identical today while having different reasons to change. Never merge them merely because today's formula matches.
 
-### Lập bản đồ phụ thuộc ngắn
+### Brief Dependency Map
 
 ~~~text
 QuoteController
     -> QuoteService
-        -> quy tắc VIP (bản sao A)
+        -> VIP rule (copy A)
 
 CheckoutController
     -> CheckoutService
-        -> quy tắc VIP (bản sao B)
+        -> VIP rule (copy B)
         -> PaymentGateway
 ~~~
 
-Ta chỉ muốn thay vị trí sở hữu quy tắc VIP. Controller, payment gateway và ranh giới transaction không cần đổi trong bước này.
+We only want to relocate ownership of the VIP rule. Controllers, payment gateways, and transaction boundaries need not change in this step.
 
-## 5. Bước 3 — ghi nhận bằng chứng nền trước refactor
+## 5. Step 3 — Record Pre-Refactor Baseline Evidence
 
-Bằng chứng trước refactor trả lời câu hỏi: **trước khi thay đổi, hệ thống đang hoạt động như thế nào và ta đã kiểm tra những gì?**
+Pre-refactor evidence answers: **how did the system behave before the change, and what did we verify?**
 
-Hãy lưu thông tin đủ để so sánh sau này:
+Record enough details to compare later:
 
-| Bằng chứng | Ghi nhận trước refactor | Mục đích |
+| Evidence | Pre-Refactor Record | Purpose |
 | --- | --- | --- |
-| Commit hoặc revision | Mã revision đang làm việc | Biết chính xác phiên bản nền |
-| Test liên quan | Bộ test và kết quả chạy | Biết trạng thái ban đầu |
-| Kết quả ở các đầu vào biên | Giá trị kỳ vọng và thực tế | Bảo vệ hợp đồng |
-| Số nơi sở hữu quy tắc | Hai method định nghĩa cùng chính sách | Đo thay đổi cấu trúc |
-| Caller | Báo giá và checkout | Đảm bảo không bỏ sót luồng |
-| Build/static checks | Kết quả trước thay đổi | Phân biệt lỗi có sẵn với lỗi mới |
-| Performance | Chỉ ghi nếu hiệu năng thuộc mục tiêu | Tránh tuyên bố cải thiện không có số đo |
+| Commit or revision | Working base revision ID | Pinpoints exact starting state |
+| Relevant tests | Test suite and run results | Establishes initial status |
+| Boundary input outputs | Expected versus actual values | Protects the contract |
+| Policy ownership count | Two methods defining the same rule | Measures structural change |
+| Callers | Quoting and checkout | Ensures no flow is missed |
+| Build/static checks | Pre-change check output | Separates pre-existing issues from new ones |
+| Performance | Record only if speed is a goal | Prevents unmeasured performance claims |
 
-Không cần thu thập mọi metric của hệ thống cho một refactor nhỏ. Chỉ ghi bằng chứng liên quan tới mục tiêu và rủi ro của thay đổi.
+You do not need every system metric for a small refactor. Record evidence tied directly to the goal and risks of the change.
 
-### Chạy test nền
+### Running Baseline Tests
 
-Dùng lệnh mà dự án thực sự hỗ trợ và cùng cấu hình sẽ dùng sau refactor. Ví dụ minh họa:
+Run the commands supported by the project with the exact configuration you will re-run afterward. Illustrative example:
 
 ~~~bash
 ./gradlew test --tests "*Pricing*"
 ~~~
 
-Hoặc với Maven:
+Or with Maven:
 
 ~~~bash
 mvn -Dtest=PricingTest test
 ~~~
 
-Tên task và pattern test cần điều chỉnh theo dự án. Không chạy cả hai lệnh nếu repository chỉ dùng một build tool.
+Adjust task names and test patterns to fit the project. Do not run both commands if the repository uses only one build tool.
 
-Nếu test nền thất bại:
+If baseline tests fail:
 
-1. Xác định lỗi có sẵn, lỗi môi trường hay lỗi do thay đổi chưa được lưu.
-2. Chạy lại trong cùng điều kiện nếu kết quả có dấu hiệu không ổn định.
-3. Ghi nhận test và nguyên nhân đã biết.
-4. Không sửa kỳ vọng test chỉ để tạo trạng thái xanh trước khi hiểu hành vi.
+1. Identify whether the failure is pre-existing, environmental, or from unsaved edits.
+2. Re-run under identical conditions if flakiness is suspected.
+3. Document failing tests and known causes.
+4. Never adjust test assertions just to get a green baseline before understanding the behavior.
 
-Một baseline đỏ không phải lý do để bỏ qua test. Nó là thông tin cần giải quyết hoặc ghi rõ trước khi tiếp tục.
+A red baseline is not an excuse to skip tests—it is a fact to resolve or document before proceeding.
 
-## 6. Bước 4 — thêm characterization test trước khi trích xuất
+## 6. Step 4 — Add Characterization Tests Before Extracting
 
-Nếu chưa có test đủ rõ, hãy thêm test mô tả hành vi hiện tại. Với ví dụ này, ta cần xác nhận hai luồng cùng trả kết quả theo chính sách đã thống nhất.
+If clear tests are missing, add tests documenting current behavior. Here, confirm both flows follow the agreed policy.
 
-### Code trước refactor
+### Code Before Refactoring
 
 ~~~java
 final class QuoteService {
@@ -215,7 +215,7 @@ final class CheckoutService {
 }
 ~~~
 
-Hai method đang giữ cùng một quyết định ở hai nơi. Test có thể dùng các giá trị kỳ vọng cụ thể:
+Both methods hold the same decision in two places. Tests can check concrete expected values:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -255,41 +255,41 @@ class PricingCharacterizationTest {
 }
 ~~~
 
-Test này có hai vai trò:
+This test suite plays two roles:
 
-- Xác nhận kết quả cụ thể theo hợp đồng.
-- Xác nhận cả hai đường đi đều tuân thủ kết quả đó.
+- Verifies specific outcomes against the contract.
+- Verifies both execution paths obey those outcomes.
 
-Không chỉ so sánh báo giá với checkout. Nếu cả hai cùng trả sai 910.000 VND ở ngưỡng, một assertion chỉ so sánh hai kết quả vẫn xanh. Giá trị kỳ vọng độc lập mới giúp phát hiện sai lệch đó.
+Do not merely assert that quote equals checkout. If both wrongly return 910,000 VND at the threshold, a pure equality check still passes. Independent expected values catch that discrepancy.
 
-### Nếu characterization test phát hiện khác biệt
+### If Characterization Tests Expose a Difference
 
-Giả sử checkout trả 1.000.000 VND ở đúng ngưỡng trong khi quote trả 900.000 VND. Dừng việc gộp code và xác minh đặc tả:
+Suppose checkout returns 1,000,000 VND at the threshold while quote returns 900,000 VND. Pause consolidation and verify the spec:
 
-- Khác biệt là defect?
-- Có chương trình hoặc trạng thái riêng?
-- Một bên đang nhận subtotal khác?
-- Quy tắc đã thay đổi nhưng một caller chưa cập nhật?
+- Is the difference a defect?
+- Is there a separate promotion or state involved?
+- Does one caller pass a different subtotal?
+- Did the rule change without updating one caller?
 
-Nếu đặc tả xác nhận đây là bug, hãy ghi nhận phần sửa lỗi riêng và kiểm tra phạm vi ảnh hưởng. Sau khi thống nhất kết quả mong muốn, mới thực hiện refactor hoặc tách hai thay đổi để review rõ hơn.
+If the spec confirms a bug, record the bug fix explicitly and inspect its blast radius. Only after agreeing on the right behavior should you refactor, or split the two changes for clearer review.
 
-## 7. Bước 5 — chọn một phép biến đổi nhỏ
+## 7. Step 5 — Choose One Small Transformation
 
-Với trường hợp này, phép biến đổi là **Extract Class/Policy**:
+Here the transformation is **Extract Class / Policy**:
 
-1. Tạo VipPricingPolicy.
-2. Chuyển ngưỡng và công thức vào policy.
-3. Để QuoteService và CheckoutService nhận policy qua constructor.
-4. Không chuyển logic payment, controller hoặc dữ liệu lịch sử vào policy.
-5. Xóa hai bản sao sau khi các caller đã dùng policy chung.
+1. Create `VipPricingPolicy`.
+2. Move the threshold and formula into the policy.
+3. Have `QuoteService` and `CheckoutService` accept the policy via constructor.
+4. Keep payment logic, controllers, and historical data out of the policy.
+5. Delete both duplicates once callers delegate to the shared policy.
 
-Một policy có tên nghiệp vụ rõ hơn CommonUtils hoặc DiscountHelper, vì nó cho biết ai sở hữu quyết định và quyết định đó là gì.
+A domain-named policy is far clearer than `CommonUtils` or `DiscountHelper` because it reveals who owns the decision and what that decision is.
 
-Không cần thêm framework dependency injection mới cho bài tập. Có thể nối dependency bằng constructor ở composition root của ứng dụng.
+There is no need to add a new dependency-injection framework for this exercise. Wire dependencies via constructors in the application's composition root.
 
-## 8. Bước 6 — thực hiện refactor
+## 8. Step 6 — Apply the Refactoring
 
-### Code sau refactor: một nguồn sở hữu chính sách
+### Code After Refactoring: One Policy Owner
 
 ~~~java
 final class VipPricingPolicy {
@@ -310,7 +310,7 @@ final class VipPricingPolicy {
 }
 ~~~
 
-### Hai caller vẫn giữ trách nhiệm riêng
+### Both Callers Retain Separate Responsibilities
 
 ~~~java
 import java.util.Objects;
@@ -344,7 +344,7 @@ final class CheckoutService {
 }
 ~~~
 
-### Nối dependency tại nơi khởi tạo
+### Wiring Dependencies at Initialization
 
 ~~~java
 VipPricingPolicy vipPricing = new VipPricingPolicy();
@@ -353,22 +353,22 @@ QuoteService quoteService = new QuoteService(vipPricing);
 CheckoutService checkoutService = new CheckoutService(vipPricing);
 ~~~
 
-Trong ứng dụng thực tế, composition root hoặc DI container đảm nhiệm việc tạo và nối dependency. Hai service vẫn có thể có transaction, quyền, I/O và hợp đồng riêng; policy chỉ sở hữu quy tắc tính VIP.
+In a real application, the composition root or DI container creates and wires dependencies. Both services retain their own transactions, authorization, I/O, and contracts; the policy owns only the VIP calculation rule.
 
-### Vì sao đây là một bước nhỏ?
+### Why Is This a Small Step?
 
-- Chỉ có một chính sách được chuyển.
-- Hai caller vẫn giữ API và mục đích của chúng.
-- Không thay đổi công thức hoặc ngưỡng.
-- Không thêm side effect.
-- Có thể kiểm tra bằng test đã viết trước đó.
-- Nếu có hồi quy, diff tập trung giúp tìm nguyên nhân và rollback.
+- Only one policy moved.
+- Both callers kept their APIs and purpose.
+- Neither formula nor threshold changed.
+- No side effects were added.
+- Existing pre-written tests validate it immediately.
+- If a regression occurs, the focused diff makes root cause and rollback straightforward.
 
-## 9. Bước 7 — chạy lại cùng bằng chứng sau refactor
+## 9. Step 7 — Re-Run the Same Evidence After Refactoring
 
-Chạy lại **cùng bộ test, cùng môi trường và cùng cấu hình** đã dùng ở baseline. Nếu trước đó chạy test riêng cho pricing, sau refactor cũng chạy lại test đó; sau đó chạy thêm test liên quan rộng hơn nếu phạm vi dependency yêu cầu.
+Re-run **the exact same test suite, environment, and configuration** used for the baseline. If you ran pricing tests before, re-run them afterward, then expand to broader caller/dependency tests if warranted.
 
-Test cho policy sau refactor:
+Policy tests after refactoring:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -403,7 +403,7 @@ class VipPricingPolicyTest {
 }
 ~~~
 
-Và test hai caller cùng dùng policy:
+And tests verifying both callers use the policy:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -424,138 +424,138 @@ class PricingCallersTest {
 }
 ~~~
 
-Test policy bảo vệ quy tắc; test caller bảo vệ wiring. Nếu chỉ test policy, một service có thể vô tình giữ implementation cũ. Nếu chỉ test caller bằng cách so sánh hai kết quả, hai bên có thể cùng sai. Cần cả kỳ vọng độc lập và kiểm tra đường gọi phù hợp.
+Policy tests protect the rule; caller tests protect wiring. Testing only the policy lets a service accidentally retain its old duplicate code. Testing only whether callers match lets both fail together. You need both independent expectations and call-path verification.
 
-## 10. Bước 8 — so sánh bằng chứng trước và sau
+## 10. Step 8 — Compare Before-and-After Evidence
 
-Một báo cáo trước/sau nên nói rõ **điều gì giữ nguyên và điều gì đã thay đổi**.
+A before-and-after report must state **what remained constant and what changed**.
 
-| Bằng chứng | Trước refactor | Sau refactor | Diễn giải |
+| Evidence | Before Refactor | After Refactor | Interpretation |
 | --- | --- | --- | --- |
-| Kết quả dưới ngưỡng | 999.999 VND | 999.999 VND | Giữ hành vi |
-| Kết quả tại ngưỡng | 900.000 VND | 900.000 VND | Giữ điều kiện biên |
-| Kết quả với subtotal 1.000.005 | 900.005 VND | 900.005 VND | Giữ quy tắc chia nguyên |
-| Khách không VIP | Không giảm | Không giảm | Giữ hành vi |
-| Subtotal âm | Ném exception | Ném exception | Giữ validation |
-| Nơi định nghĩa policy | Hai method | Một policy | Cấu trúc được đơn giản hóa |
-| Caller nghiệp vụ | Quote và checkout | Quote và checkout | Ranh giới use case được giữ |
-| Test | Characterization test | Policy + caller tests | Bằng chứng được phân lớp |
+| Below threshold | 999,999 VND | 999,999 VND | Behavior preserved |
+| At threshold | 900,000 VND | 900,000 VND | Boundary preserved |
+| Subtotal 1,000,005 | 900,005 VND | 900,005 VND | Integer-division rule preserved |
+| Non-VIP | No discount | No discount | Behavior preserved |
+| Negative subtotal | Throws exception | Throws exception | Validation preserved |
+| Where policy is defined | Two methods | One policy | Structure simplified |
+| Business callers | Quote and checkout | Quote and checkout | Use-case boundaries preserved |
+| Tests | Characterization tests | Policy + caller tests | Evidence cleanly layered |
 
-Các kết quả trong bảng là **expected values của bài thực hành**, không phải output của một lần chạy build thực tế. Khi áp dụng vào repository, hãy điền kết quả thật từ test runner và revision đang làm.
+Values in this table are **expected results for the practice exercise**, not output from an actual build run. When applying this to a real repository, plug in actual test-runner output and revision IDs.
 
-### Báo cáo trước/sau tối thiểu
+### Minimal Before-and-After Report
 
 ~~~text
-Mục tiêu:
-  Đưa chính sách VIP dùng chung về một nơi sở hữu.
+Goal:
+  Consolidate shared VIP pricing policy under one owner.
 
-Phạm vi:
-  QuoteService, CheckoutService, VipPricingPolicy và test liên quan.
+Scope:
+  QuoteService, CheckoutService, VipPricingPolicy, and related tests.
 
-Bằng chứng trước:
-  - 2 định nghĩa cùng ngưỡng và công thức.
-  - Characterization tests: [kết quả chạy thực tế].
-  - Build/static checks: [kết quả thực tế].
+Before Evidence:
+  - 2 definitions duplicating threshold and formula.
+  - Characterization tests: [actual run result].
+  - Build/static checks: [actual result].
 
-Thay đổi:
-  - Thêm VipPricingPolicy.
-  - Hai service nhận policy qua constructor.
-  - Xóa hai bản sao logic tính VIP.
+Changes:
+  - Added VipPricingPolicy.
+  - Both services receive policy via constructor.
+  - Deleted both duplicate VIP calculations.
 
-Bằng chứng sau:
-  - Cùng test baseline: [kết quả chạy thực tế].
-  - Policy tests: [kết quả thực tế].
-  - Caller tests: [kết quả thực tế].
-  - Diff/checks: [kết quả thực tế].
+After Evidence:
+  - Same baseline tests: [actual run result].
+  - Policy tests: [actual run result].
+  - Caller tests: [actual run result].
+  - Diff/checks: [actual result].
 
-Kết luận:
-  - Hành vi: giữ nguyên theo các trường hợp đã kiểm tra.
-  - Cấu trúc: một nơi sở hữu policy thay cho hai bản sao.
-  - Giới hạn: chưa đo hiệu năng vì không phải mục tiêu.
+Conclusion:
+  - Behavior: preserved across tested cases.
+  - Structure: single policy owner replacing two copies.
+  - Limits: performance unmeasured because speed was not a goal.
 ~~~
 
-Không ghi “tất cả test đều pass” nếu chỉ chạy một nhóm test. Nêu đúng phạm vi kiểm tra và những gì chưa được xác minh.
+Never write "all tests pass" if only a subset ran. State the exact verification scope and what remains unverified.
 
-## 11. Bằng chứng nào phù hợp với loại mục tiêu?
+## 11. Which Evidence Fits Which Goal?
 
-Không có một con số duy nhất chứng minh refactor tốt. Chọn bằng chứng theo mục tiêu:
+No single number proves a refactoring succeeded. Match evidence to the objective:
 
-| Mục tiêu refactor | Bằng chứng trước/sau phù hợp |
+| Refactoring Goal | Appropriate Before/After Evidence |
 | --- | --- |
-| Loại logic nghiệp vụ nhân bản | Số nơi sở hữu chính sách, test từng caller, kết quả theo hợp đồng |
-| Tách dependency để dễ test | Có thể kiểm soát dependency bằng fake, test không cần dịch vụ ngoài |
-| Làm rõ tên và trách nhiệm | Reviewer có thể xác định nơi sửa policy và trách nhiệm mỗi lớp |
-| Giảm coupling | Số dependency/caller bị ảnh hưởng khi thay đổi, ranh giới module |
-| Cải thiện hiệu năng | Benchmark cùng workload, dữ liệu, cấu hình và môi trường |
-| Giảm lỗi lặp lại | Regression test, incident theo failure mode và thời gian theo dõi |
-| Rút ngắn CI | Thời gian p50/p95 qua đủ lần chạy, tỷ lệ flaky và mức kiểm tra giữ lại |
+| Remove duplicated business logic | Count of rule owners, per-caller tests, contract-aligned outputs |
+| Isolate dependencies for testability | Controllable via fakes, tests run without external services |
+| Clarify naming and responsibilities | Reviewers can locate where to change policy and explain each class's job |
+| Reduce coupling | Fewer affected dependencies/callers per change, cleaner module boundaries |
+| Improve performance | Benchmarks under identical workload, data, config, and environment |
+| Reduce recurring defects | Regression tests, failure-mode incidents, post-change observation window |
+| Speed up CI | p50/p95 durations across sufficient runs, flake rate, and preserved check depth |
 
-### Không dùng số dòng làm bằng chứng duy nhất
+### Never Use Line Count as Sole Evidence
 
-Sau refactor, số dòng có thể tăng vì thêm tên, validation hoặc test. Điều đó không có nghĩa refactor thất bại. Ngược lại, giảm 50 dòng không chứng minh trách nhiệm đã rõ hơn.
+Line counts can rise after refactoring due to better naming, validation, or tests. That does not mean refactoring failed. Conversely, deleting 50 lines does not prove responsibilities became clearer.
 
-Câu hỏi hữu ích hơn:
+Better questions:
 
-- Một chính sách có bao nhiêu nơi được phép định nghĩa?
-- Người phát triển biết phải sửa ở đâu không?
-- Caller có còn giữ trách nhiệm đúng không?
-- Test có bắt được sai khác quan trọng không?
-- Phạm vi ảnh hưởng của thay đổi tiếp theo có nhỏ và dễ dự đoán hơn không?
+- How many places are allowed to define a single policy?
+- Do developers know exactly where to edit it?
+- Do callers retain proper responsibilities?
+- Do tests catch critical deviations?
+- Is the blast radius of future edits smaller and more predictable?
 
-## 12. Nếu test thất bại sau refactor
+## 12. If Tests Fail After Refactoring
 
-Không vội sửa expected value để test xanh. Hãy phân loại nguyên nhân:
+Do not rush to change expected values to force green tests. Classify the failure:
 
-1. **Hồi quy do refactor:** code mới thay đổi hành vi dù không chủ định.
-2. **Test chưa mô tả đúng hợp đồng:** baseline test ghi nhận defect hoặc kỳ vọng sai.
-3. **Thiếu test caller/wiring:** policy đúng nhưng một service vẫn dùng đường cũ hoặc được nối sai.
-4. **Vấn đề môi trường:** test phụ thuộc timezone, database, dữ liệu dùng chung hoặc thứ tự chạy.
-5. **Thay đổi khác bị trộn:** một chỉnh sửa ngoài phạm vi làm test thay đổi.
+1. **Refactoring regression:** new structure accidentally altered behavior.
+2. **Test did not reflect the contract:** baseline test encoded an old bug or wrong expectation.
+3. **Missing caller/wiring test:** policy is right yet one service still calls old code or is miswired.
+4. **Environment issue:** test depends on timezone, DB, shared state, or execution order.
+5. **Unrelated edit crept in:** an out-of-scope change altered behavior.
 
-### Quy trình điều tra
+### Investigation Workflow
 
-- Xác định test đầu tiên thất bại và đầu vào gây lỗi.
-- So sánh kết quả thực tế với hợp đồng đã xác nhận.
-- Kiểm tra diff nhỏ nhất liên quan tới thất bại.
-- Nếu là hồi quy, sửa implementation hoặc hoàn tác bước vừa thực hiện.
-- Nếu là defect cũ, tách việc sửa hành vi và cập nhật test với lý do rõ.
-- Chạy lại cùng test và kiểm tra caller liên quan.
+- Identify the first failing test and triggering input.
+- Compare actual output against the confirmed contract.
+- Inspect the smallest diff related to the failure.
+- If it is a regression, fix the implementation or revert the step.
+- If it is a legacy defect, separate the behavior fix and update the test with an explicit rationale.
+- Re-run the exact test and check affected callers.
 
-Một test thất bại là bằng chứng cần giải thích, không phải trở ngại cần làm biến mất.
+A failing test is evidence demanding explanation, not an annoyance to silence.
 
-## 13. Khi mã cũ chưa có test đủ tin cậy
+## 13. When Legacy Code Lacks Reliable Tests
 
-Không phải lúc nào cũng có thể viết characterization test ngay. Có thể code phụ thuộc database, thời gian thật hoặc singleton toàn cục.
+You cannot always write characterization tests right away. Legacy code may couple tightly to databases, system clocks, or global singletons.
 
-Trong trường hợp đó:
+In that case:
 
-1. Chọn một luồng có thể quan sát qua API, log hoặc kết quả lưu trữ.
-2. Tạo fixture dữ liệu nhỏ và có thể tái lập.
-3. Ghi nhận đầu vào, trạng thái môi trường và đầu ra.
-4. Nếu cần, thêm một seam nhỏ như Clock, repository hoặc gateway adapter.
-5. Viết test ở ranh giới gần nhất có thể kiểm chứng.
-6. Không mở rộng refactor sang vùng chưa có đường kiểm chứng.
+1. Pick an observable flow via API, logs, or persisted output.
+2. Build a small, reproducible data fixture.
+3. Record inputs, environment state, and outputs.
+4. Where needed, introduce one small seam such as `Clock`, repository, or gateway adapter.
+5. Write tests at the closest verifiable boundary.
+6. Do not expand refactoring into areas lacking verification paths.
 
-Ví dụ, nếu không thể test CheckoutService độc lập vì nó tự tạo gateway, có thể trước hết truyền PaymentGateway qua constructor và dùng fake trong test. Nhưng nếu đang refactor policy giá, đừng đồng thời viết lại toàn bộ payment flow trừ khi đó là điều kiện cần để bảo vệ hành vi.
+For example, if `CheckoutService` cannot be tested in isolation because it instantiates its own gateway, inject `PaymentGateway` via constructor first and pass a fake in tests. Yet while refactoring pricing policy, do not simultaneously rewrite the whole payment flow unless required to protect behavior.
 
-### Khi chưa thể chứng minh hành vi
+### When Behavior Cannot Be Proven Yet
 
-Hãy thu hẹp thay đổi hoặc bổ sung quan sát trước. Có thể trì hoãn refactor nếu không có cách đáng tin để phát hiện hồi quy. Việc ghi rõ “chưa có test cho đường timeout” hữu ích hơn tuyên bố an toàn không có bằng chứng.
+Narrow the change or add observability first. Deferring a refactor is valid when no reliable way exists to catch regressions. Stating "no tests exist yet for the timeout path" beats claiming safety without proof.
 
-## 14. Kiểm tra diff và phạm vi thay đổi
+## 14. Inspecting the Diff and Change Scope
 
-Sau khi test chạy, đọc lại diff như một reviewer độc lập:
+After tests pass, review your own diff like an independent reviewer:
 
-- Chỉ file và trách nhiệm liên quan có thay đổi?
-- Có thay đổi format toàn file không cần thiết?
-- Có public API hoặc schema bị đổi ngoài ý định?
-- Có logic nghiệp vụ bị chuyển hoặc sửa công thức?
-- Có dependency mới không cần thiết?
-- Có test nào bị xóa hoặc giảm độ bao phủ hợp đồng?
-- Có comment, TODO hoặc constructor cũ khiến hai đường triển khai tiếp tục tồn tại?
-- Có mã không còn được dùng sau khi chuyển caller?
+- Did only relevant files and responsibilities change?
+- Are there unnecessary whole-file formatting diffs?
+- Did any public API or schema change unintentionally?
+- Did business formulas or branching logic shift?
+- Were unnecessary new dependencies added?
+- Were any tests deleted or weakened in contract coverage?
+- Do leftover comments, TODOs, or old constructors leave two parallel implementations alive?
+- Is any dead code left behind after migrating callers?
 
-Một số kiểm tra thường hữu ích, tùy dự án:
+Useful inspection commands depending on project setup:
 
 ~~~bash
 git diff --check
@@ -563,164 +563,164 @@ git diff --stat
 git diff
 ~~~
 
-Lệnh git diff --check giúp phát hiện một số lỗi whitespace; nó không chứng minh logic đúng. Lệnh git diff --stat chỉ mô tả phạm vi file/dòng. Review nội dung diff vẫn cần thiết.
+`git diff --check` catches certain whitespace mistakes; it does not prove logic is right. `git diff --stat` summarizes touched files and line counts. Reading the actual diff remains essential.
 
-## 15. Khi nào cần rollback thay vì tiếp tục vá?
+## 15. When to Roll Back Instead of Patching Forward
 
-Rollback bước refactor vừa làm khi:
+Roll back the refactoring step when:
 
-- Hành vi quan trọng thay đổi mà chưa hiểu nguyên nhân.
-- Diff đã lan sang nhiều phần và không còn kiểm soát được phạm vi.
-- Test nền không thể tái lập và chưa có bằng chứng thay thế.
-- Ranh giới mới tạo coupling hoặc side effect ngoài dự kiến.
-- Có nguy cơ dữ liệu/API bị phá mà chưa có phương án migration.
-- Thời gian còn lại không đủ để kiểm chứng an toàn.
+- Critical behavior changed and the cause is unclear.
+- The diff sprawled across many parts beyond scope control.
+- Baseline tests cannot reproduce reliably and no alternative evidence exists.
+- The new boundary created unexpected coupling or side effects.
+- Data or APIs risk breaking without a migration plan.
+- Remaining time is insufficient for safe verification.
 
-Rollback không phải thất bại cá nhân. Nó là một công cụ kiểm soát rủi ro. Sau khi quay lại trạng thái an toàn, ghi nhận điều còn thiếu: test, đặc tả, fixture, seam hoặc người sở hữu quyết định.
+Rolling back is not personal failure; it is a risk-control tool. Once back in a safe state, record what was missing: tests, specifications, fixtures, seams, or decision owners.
 
-Với thay đổi đã được triển khai production, rollback cần theo quy trình phát hành và dữ liệu; không mặc định revert code là đủ nếu đã có migration hoặc side effect không thể đảo ngược.
+For changes already deployed to production, rollbacks must follow release and data procedures; never assume `git revert` suffices if irreversible migrations or side effects already ran.
 
-## 16. Những lỗi thực hành thường gặp
+## 16. Common Practice Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Bắt đầu bằng việc đổi tên/format hàng loạt | Diff lớn, khó thấy thay đổi thật | Chỉ sửa phần cần cho mục tiêu |
-| Không có baseline | Không biết lỗi đã tồn tại hay do refactor | Chạy test và ghi nhận revision trước |
-| Chỉ so sánh hai caller với nhau | Cả hai có thể cùng sai | Dùng expected values độc lập từ đặc tả |
-| Gộp policy khác nhau | Thay đổi một nghiệp vụ ảnh hưởng nghiệp vụ khác | Kiểm tra lý do thay đổi và ownership |
-| Sửa expected test sau khi fail mà không điều tra | Che giấu hồi quy | Xác nhận hợp đồng và nguyên nhân |
-| Trộn refactor với đổi nghiệp vụ | Không biết test đang bảo vệ thay đổi nào | Tách commit/PR hoặc mô tả từng phần |
-| Chỉ chạy unit test | Bỏ sót wiring, SQL, API hoặc transaction | Chạy integration/contract test ở ranh giới bị tác động |
-| Đo performance dù không có giả thuyết | Tốn công và dễ kết luận sai | Chỉ benchmark khi hiệu năng là mục tiêu |
-| Xóa test cũ vì test mới đã có | Có thể mất kiểm tra caller hoặc regression | So sánh hợp đồng được bảo vệ trước khi xóa |
-| Giữ đường khởi tạo cũ vô thời hạn | Caller tiếp tục bỏ qua seam mới | Chuyển caller và có kế hoạch loại bỏ |
+| Starting with mass renames/formatting | Huge diffs hiding real changes | Touch only what the goal requires |
+| Skipping a baseline | Cannot tell old defects from refactor regressions | Run tests and record base revision beforehand |
+| Comparing callers only to each other | Both may share the same bug | Use independent expected values from the spec |
+| Merging genuinely distinct policies | Editing one domain rule breaks another | Verify reasons to change and ownership |
+| Editing failing expected values without investigating | Masks regressions | Verify contract and root cause |
+| Mixing refactoring with business changes | Unclear which change tests protect | Separate commits/PRs or document each clearly |
+| Running only unit tests | Misses wiring, SQL, API, or transactions | Run integration/contract tests at affected boundaries |
+| Measuring performance with no hypothesis | Wastes time and invites false claims | Benchmark only when speed is an explicit goal |
+| Deleting old tests once new ones exist | Risks losing caller or regression checks | Compare covered contracts before deleting |
+| Leaving legacy construction paths open indefinitely | Callers keep bypassing the new seam | Migrate callers and plan removal |
 
-## 17. Viết báo cáo refactor để người khác xác minh
+## 17. Writing a Refactor Report Others Can Verify
 
-Một báo cáo ngắn nên có:
+A concise report covers:
 
-- **Vấn đề:** điều gì đang gây chi phí hoặc rủi ro?
-- **Mục tiêu:** cấu trúc nào sẽ thay đổi?
-- **Hành vi cần giữ:** những trường hợp và hợp đồng nào?
-- **Thay đổi:** phép biến đổi đã thực hiện.
-- **Bằng chứng trước/sau:** test, output, checks và phạm vi.
-- **Giới hạn:** phần nào chưa kiểm tra hoặc chưa đo.
-- **Rủi ro còn lại:** điều gì cần follow-up?
+- **Problem:** what cost or risk existed?
+- **Goal:** which structural change was intended?
+- **Behavior to preserve:** which cases and contracts?
+- **Changes:** the exact transformation performed.
+- **Before/after evidence:** tests, outputs, checks, and scope.
+- **Limitations:** what was not tested or measured.
+- **Remaining risks:** any required follow-ups.
 
-### Ví dụ báo cáo
+### Example Report
 
-> “Hai service báo giá và checkout cùng định nghĩa chính sách VIP. Tôi đã thêm VipPricingPolicy, chuyển cả hai caller sang constructor injection và xóa hai bản sao. Các trường hợp dưới ngưỡng, đúng ngưỡng, làm tròn, không VIP và subtotal âm giữ nguyên theo test đặc tả. Test policy và test caller đều chạy đạt trong môi trường dự án. Chưa đo hiệu năng vì refactor không nhằm tối ưu tốc độ. Phí giao và voucher vẫn là các chính sách riêng.”
+> "Both quoting and checkout services duplicated the VIP pricing rule. I introduced `VipPricingPolicy`, switched both callers to constructor injection, and removed the two copies. Below-threshold, exact-threshold, rounding, non-VIP, and negative-subtotal behaviors remain unchanged per specification tests. Both policy and caller tests pass in the project environment. Performance was not measured because speed was not a goal. Shipping fees and vouchers remain separate policies."
 
-Báo cáo nêu thay đổi và bằng chứng, không tuyên bố “chất lượng tăng 50%” khi không có cách đo hợp lý.
+The report states changes and evidence rather than claiming "code quality jumped 50%" without a valid metric.
 
-## 18. Bài tập mở rộng: chọn một refactor nhỏ trong code của bạn
+## 18. Extension Exercise: Pick One Small Refactor in Your Own Code
 
-Chọn một vấn đề có thể mô tả bằng một câu:
+Choose an issue describable in one sentence:
 
-- Một điều kiện nghiệp vụ bị lặp ở hai nơi.
-- Một method vừa đọc thời gian vừa tính kết quả.
-- Một service tự tạo HTTP client hoặc repository.
-- Một hàm có tên không phản ánh đơn vị hoặc ý nghĩa đầu ra.
-- Một lớp có hai trách nhiệm thường xuyên thay đổi độc lập.
-- Một test không ổn định vì phụ thuộc trạng thái toàn cục.
+- A business rule duplicated in two places.
+- A method mixing clock reads with calculation.
+- A service instantiating its own HTTP client or repository.
+- A function name failing to convey units or output meaning.
+- A class holding two responsibilities that change independently.
+- A flaky test tied to global state.
 
-### Thực hiện theo phiếu công việc
+### Follow This Worksheet
 
 ~~~text
-VẤN ĐỀ
-  Vị trí:
-  Dấu hiệu quan sát được:
-  Chi phí hoặc rủi ro:
+PROBLEM
+  Location:
+  Observable symptom:
+  Cost or risk:
 
-MỤC TIÊU
-  Một thay đổi cấu trúc cụ thể:
-  Những gì nằm ngoài phạm vi:
+GOAL
+  One concrete structural change:
+  Out of scope:
 
-HÀNH VI CẦN GIỮ
-  Đầu vào:
-  Kết quả mong đợi:
-  Trường hợp biên:
-  Lỗi/hợp đồng:
+BEHAVIOR TO PRESERVE
+  Inputs:
+  Expected outputs:
+  Boundary cases:
+  Errors / contract:
 
-BẰNG CHỨNG TRƯỚC
+BEFORE EVIDENCE
   Revision:
-  Test đã chạy:
-  Kết quả:
-  Kiểm tra bổ sung:
+  Tests run:
+  Results:
+  Additional checks:
 
-PHÉP BIẾN ĐỔI
-  Bước 1:
-  Bước 2:
-  Bước 3:
+TRANSFORMATION
+  Step 1:
+  Step 2:
+  Step 3:
 
-BẰNG CHỨNG SAU
-  Cùng test baseline:
-  Test mới:
-  Diff/check:
-  Kết quả hành vi:
-  Thay đổi cấu trúc:
+AFTER EVIDENCE
+  Same baseline tests:
+  New tests:
+  Diff / checks:
+  Behavioral outcome:
+  Structural change:
 
-GIỚI HẠN
-  Chưa kiểm tra:
-  Rủi ro còn lại:
-  Người cần xem:
+LIMITATIONS
+  Not tested:
+  Remaining risks:
+  Who needs to review:
 ~~~
 
-Không cần chọn vấn đề lớn nhất. Chọn vấn đề có giá trị, có thể kiểm tra và có đường hoàn tác rõ ràng.
+Do not pick the biggest problem. Pick one that is valuable, testable, and cleanly reversible.
 
-## 19. Checklist trước khi kết thúc một refactor nhỏ
+## 19. Checklist Before Finishing a Small Refactor
 
-### Trước khi sửa
+### Before Editing
 
-- [ ] Tôi mô tả được vấn đề bằng một quan sát cụ thể.
-- [ ] Mục tiêu refactor nằm trong phạm vi nhỏ và rõ.
-- [ ] Tôi phân biệt refactor với bug fix và thay đổi nghiệp vụ.
-- [ ] Tôi đã đọc caller, dependency và ownership liên quan.
-- [ ] Hợp đồng và các trường hợp biên đã được xác nhận.
-- [ ] Tôi đã chạy và ghi nhận baseline phù hợp.
+- [ ] I described the problem with a concrete observation.
+- [ ] The refactoring goal has a small, clear scope.
+- [ ] I separated refactoring from bug fixes and business changes.
+- [ ] I inspected relevant callers, dependencies, and ownership.
+- [ ] Contracts and boundary cases are confirmed.
+- [ ] I ran and recorded an appropriate baseline.
 
-### Trong khi sửa
+### While Editing
 
-- [ ] Mỗi bước chỉ thực hiện một phép biến đổi có thể giải thích.
-- [ ] Không trộn format hoặc đổi tên hàng loạt không liên quan.
-- [ ] Các caller vẫn giữ trách nhiệm đúng.
-- [ ] Test bảo vệ hành vi độc lập, không chỉ so sánh hai implementation.
-- [ ] Nếu phát hiện defect, tôi ghi nhận và xử lý có chủ đích.
+- [ ] Each step applies one explainable transformation.
+- [ ] No unrelated formatting or mass renames are mixed in.
+- [ ] Callers retain proper responsibilities.
+- [ ] Tests verify behavior independently rather than just comparing two implementations.
+- [ ] Any discovered defects are documented and handled deliberately.
 
-### Sau khi sửa
+### After Editing
 
-- [ ] Tôi chạy lại cùng test baseline trong điều kiện tương đương.
-- [ ] Test mới kiểm tra mục tiêu cấu trúc hoặc ranh giới cần bảo vệ.
-- [ ] Tôi xem diff và kiểm tra phạm vi file thay đổi.
-- [ ] Tôi so sánh bằng chứng trước/sau theo đúng mục tiêu.
-- [ ] Tôi không tuyên bố cải thiện hiệu năng nếu chưa đo.
-- [ ] Tôi ghi rõ giới hạn và rủi ro chưa được kiểm tra.
-- [ ] Tôi có thể rollback bước vừa làm nếu cần.
-- [ ] Người review có thể hiểu lý do và xác minh kết quả.
+- [ ] I re-ran the exact same baseline tests under matching conditions.
+- [ ] New tests verify structural goals or protected boundaries.
+- [ ] I inspected the diff and verified touched files stay in scope.
+- [ ] I compared before-and-after evidence aligned with the goal.
+- [ ] I made no unmeasured performance claims.
+- [ ] I documented untested areas and remaining risks.
+- [ ] I can roll back this step cleanly if needed.
+- [ ] Reviewers can understand the rationale and verify the outcome.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Refactor bảo toàn hành vi khác sửa lỗi ở điểm nào?
-2. Vì sao cần giới hạn phạm vi trước khi bắt đầu?
-3. Baseline trước refactor nên gồm những bằng chứng gì?
-4. Characterization test giúp gì khi tài liệu nghiệp vụ chưa đầy đủ?
-5. Vì sao test chỉ so sánh báo giá với checkout có thể bỏ sót lỗi?
-6. Một oracle độc lập trong test là gì?
-7. Khi phát hiện hai caller có kết quả khác nhau, cần làm gì trước khi hợp nhất?
-8. Vì sao nên đọc caller và dependency trước khi trích xuất policy?
-9. Bước nào trong ví dụ tạo một nguồn sở hữu chính sách VIP?
-10. Vì sao hai service vẫn nên giữ trách nhiệm riêng sau khi dùng chung policy?
-11. Cần test policy và test caller để bảo vệ hai loại rủi ro nào?
-12. Vì sao phải chạy lại cùng bộ test sau refactor?
-13. Những điều kiện nào khiến việc so sánh trước/sau không công bằng?
-14. Khi nào cần benchmark và khi nào không?
-15. Số dòng giảm có chứng minh khả năng bảo trì tốt hơn không?
-16. Nếu test fail sau refactor, vì sao không nên sửa expected value ngay?
-17. Khi nào nên rollback thay vì tiếp tục vá?
-18. Nếu chưa có test, có thể tạo bằng chứng trước refactor bằng cách nào?
-19. Báo cáo refactor cần nêu những giới hạn nào?
-20. Hãy chọn một thay đổi nhỏ trong hệ thống bạn biết và viết phiếu bằng chứng trước/sau.
+1. How does behavior-preserving refactoring differ from bug fixing?
+2. Why bound scope before starting?
+3. What evidence belongs in a pre-refactor baseline?
+4. How do characterization tests help when business docs are incomplete?
+5. Why can tests that only compare quote against checkout miss bugs?
+6. What is an independent test oracle?
+7. When two callers produce different outputs, what must happen before merging them?
+8. Why inspect callers and dependencies before extracting a policy?
+9. Which step in the example established a single owner for the VIP policy?
+10. Why should both services keep separate responsibilities after sharing a policy?
+11. Which two distinct risks do policy tests and caller tests protect against?
+12. Why re-run the exact same test suite after refactoring?
+13. Which conditions make before-and-after comparisons unfair?
+14. When should you benchmark and when should you skip it?
+15. Does a drop in line count prove better maintainability?
+16. If a test fails after refactoring, why shouldn't you update expected values right away?
+17. When should you roll back rather than keep patching forward?
+18. If no tests exist yet, how can you establish pre-refactor evidence?
+19. Which limitations must a refactor report disclose?
+20. Pick one small change in a system you know and fill out the before-and-after evidence worksheet.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Một refactor nhỏ có chất lượng bắt đầu bằng vấn đề quan sát được, bảo vệ hành vi bằng bằng chứng trước thay đổi, thực hiện một phép biến đổi hẹp rồi kiểm tra lại trong điều kiện tương đương.** Hãy xác nhận hợp đồng, đọc caller, viết characterization test, lưu baseline, thay đổi từng bước và so sánh kết quả sau đó. Khi test thất bại, điều tra nguyên nhân thay vì làm xanh bằng cách sửa kỳ vọng tùy tiện. Báo cáo cả điều đã chứng minh lẫn giới hạn còn lại. Mục tiêu là làm cấu trúc dễ hiểu và dễ thay đổi hơn trong khi giữ mã **đáng tin cậy, dễ hiểu và dễ thay đổi**.
+**A high-quality small refactor begins with an observable problem, protects behavior with pre-change evidence, applies one narrow transformation, and re-verifies under matching conditions.** Confirm contracts, read callers, write characterization tests, record a baseline, change incrementally, and compare afterward. When tests fail, investigate root causes rather than forcing green passes by editing expectations arbitrarily. Report both what was proven and what limits remain. The goal is making structure easier to understand and modify while keeping code **reliable, understandable, and changeable**.

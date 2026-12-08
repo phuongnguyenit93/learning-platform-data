@@ -1,22 +1,22 @@
-# Cấu trúc endpoint, HTTP method, query parameter và JSON body
+# Endpoint Structure, HTTP Methods, Query Parameters, and JSON Bodies
 
-## 1. REST API là cửa vào Elasticsearch
+## 1. REST API as the Gateway to Elasticsearch
 
-Elasticsearch cung cấp **HTTP REST API** để ứng dụng tạo index, ghi document, đọc dữ liệu, tìm kiếm, aggregation và thực hiện một số tác vụ quản trị. Một lệnh gọi API gồm: **HTTP method**, **endpoint (URL/path)**, **query parameter** nếu cần, **request headers** và **request body** nếu endpoint chấp nhận. Phản hồi trả về **HTTP status**, **headers** và thường là một **JSON response body**.
+Elasticsearch provides an **HTTP REST API** for applications to create indices, write documents, read data, search, aggregate, and perform certain administrative tasks. An API call consists of: an **HTTP method**, an **endpoint (URL/path)**, **query parameters** if needed, **request headers**, and a **request body** if the endpoint accepts one. The response returns an **HTTP status**, **headers**, and usually a **JSON response body**.
 
-Trong module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, việc nắm chắc cú pháp API là nền tảng để thực hành lập chỉ mục, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, bảo mật, sao lưu và kết nối từ Java hoặc Spring Data Elasticsearch. Bài này tập trung vào **cách thiết kế, gửi và đọc một HTTP request Elasticsearch**, chưa đi sâu vào tối ưu từng loại truy vấn.
+In the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, mastering API syntax is the foundation for practicing indexing, mapping, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard administration, security, backups, and connecting from Java or Spring Data Elasticsearch. This lesson focuses on **how to design, send, and read an Elasticsearch HTTP request**, without yet going deep into optimizing each type of query.
 
-Mục tiêu sau bài học:
+Objectives after this lesson:
 
-- Phân biệt phần **đường dẫn API** với **query string** và **JSON body**.
-- Chọn đúng GET, HEAD, PUT, POST, DELETE cho các thao tác phổ biến.
-- Hiểu những endpoint có tham số đường dẫn như tên index, ID document và những endpoint có tên bắt đầu bằng dấu gạch dưới.
-- Đọc được các JSON body của thao tác indexing, update, search và hiểu điểm khác biệt của NDJSON trong Bulk API.
-- Nhận diện mã trạng thái HTTP và dữ liệu phản hồi để xử lý lỗi đúng trong chương trình Java.
+- Distinguish the **API path** from the **query string** and **JSON body**.
+- Choose the right GET, HEAD, PUT, POST, or DELETE method for common operations.
+- Understand endpoints with path parameters such as index names and document IDs, as well as endpoints starting with an underscore.
+- Read the JSON bodies for indexing, update, and search operations, and understand how NDJSON differs in the Bulk API.
+- Recognize HTTP status codes and response data to handle errors properly in Java programs.
 
-## 2. Giải phẫu một HTTP request
+## 2. Anatomy of an HTTP Request
 
-Xét lệnh tìm kiếm:
+Consider a search command:
 
 ~~~http
 POST /products/_search?pretty=true HTTP/1.1
@@ -35,87 +35,87 @@ Accept: application/json
 }
 ~~~
 
-Đọc các thành phần từ ngoài vào trong:
+Reading the components from the outside in:
 
-| Thành phần | Ví dụ | Chức năng |
+| Component | Example | Function |
 |---|---|---|
-| Scheme | https | Giao thức kết nối; dùng HTTPS để bảo vệ dữ liệu và thông tin xác thực |
-| Host/port | es.example.com:443 | Địa chỉ endpoint Elasticsearch; cổng tùy cách triển khai |
-| HTTP method | POST | Xác định thao tác trên tài nguyên hoặc API |
-| Endpoint path | /products/_search | Tìm kiếm trong index *products* |
-| Query parameter | pretty=true | Yêu cầu định dạng JSON phản hồi dễ đọc hơn |
-| Header | Authorization: ApiKey … | Xác thực request; quyền của key quyết định hành động được phép |
-| Header | Content-Type: application/json | Báo kiểu dữ liệu được gửi trong body |
-| JSON body | query, size | Mô tả logic tìm kiếm và số kết quả mong muốn |
+| Scheme | https | Connection protocol; use HTTPS to protect data and credentials |
+| Host/port | es.example.com:443 | Elasticsearch endpoint address; port depends on deployment |
+| HTTP method | POST | Specifies the operation on a resource or API |
+| Endpoint path | /products/_search | Searches within the *products* index |
+| Query parameter | pretty=true | Requests more readable JSON response formatting |
+| Header | Authorization: ApiKey … | Authenticates the request; the key's permissions determine allowed actions |
+| Header | Content-Type: application/json | Indicates the data type sent in the body |
+| JSON body | query, size | Describes the search logic and desired number of results |
 
-Với môi trường tự quản lý, Elasticsearch thường có cổng HTTP mặc định **9200** khi chưa được đặt sau reverse proxy hoặc load balancer. Với dịch vụ được quản lý, hãy dùng chính xác **endpoint HTTPS do dịch vụ cấp**; không giả định luôn cần ghi cổng 9200. Ví dụ xuyên suốt bài sử dụng biến môi trường **ES_URL** chứa URL cơ sở, không có dấu gạch chéo cuối.
+In self-managed environments, Elasticsearch typically uses the default HTTP port **9200** when not placed behind a reverse proxy or load balancer. For managed services, use the exact **HTTPS endpoint provided by the service**; do not assume port 9200 always needs to be specified. Examples throughout this lesson use the **ES_URL** environment variable containing the base URL without a trailing slash.
 
-Dạng tổng quát:
+General form:
 
 ~~~text
 METHOD {scheme}://{host}:{port}/{resource-path}?param1=value1&param2=value2
 Headers
 
-Request body (nếu có)
+Request body (if any)
 ~~~
 
-Không phải request nào cũng có đủ các thành phần. Chẳng hạn GET để đọc document thường không cần body, trong khi PUT để tạo index thường có JSON body mô tả cấu hình.
+Not every request has all components. For example, a GET to read a document usually needs no body, whereas a PUT to create an index typically has a JSON body describing configuration.
 
-### 2.1. Endpoint path và path parameter
+### 2.1. Endpoint Path and Path Parameters
 
-Một số endpoint điển hình:
+Some typical endpoints:
 
-| Endpoint | Tác vụ chính | Ví dụ |
+| Endpoint | Main task | Example |
 |---|---|---|
-| / | Thông tin kết nối và phiên bản cluster | GET / |
-| /_cluster/health | Kiểm tra trạng thái cluster | GET /_cluster/health |
-| /_cat/indices | Danh sách index dạng dễ đọc cho người vận hành | GET /_cat/indices?v |
-| /{index} | Tạo, xem hoặc xóa index tùy HTTP method | PUT /products |
-| /{index}/_mapping | Xem hoặc cập nhật mapping theo API được hỗ trợ | GET /products/_mapping |
-| /{index}/_doc/{id} | Ghi, đọc, kiểm tra tồn tại hoặc xóa một document | GET /products/_doc/101 |
-| /{index}/_doc | Tạo document với ID do Elasticsearch sinh | POST /products/_doc |
-| /{index}/_update/{id} | Cập nhật từng phần của document | POST /products/_update/101 |
-| /{index}/_search | Truy vấn document | POST /products/_search |
-| /_search | Tìm kiếm theo phạm vi mặc định của API và quyền truy cập | POST /_search |
-| /_bulk | Thực hiện nhiều tác vụ ghi trong một request | POST /_bulk |
+| / | Connection info and cluster version | GET / |
+| /_cluster/health | Check cluster health | GET /_cluster/health |
+| /_cat/indices | Human-readable list of indices for operators | GET /_cat/indices?v |
+| /{index} | Create, view, or delete an index depending on the HTTP method | PUT /products |
+| /{index}/_mapping | View or update mappings per supported API | GET /products/_mapping |
+| /{index}/_doc/{id} | Write, read, check existence, or delete a document | GET /products/_doc/101 |
+| /{index}/_doc | Create a document with an Elasticsearch-generated ID | POST /products/_doc |
+| /{index}/_update/{id} | Partially update a document | POST /products/_update/101 |
+| /{index}/_search | Query documents | POST /products/_search |
+| /_search | Search within the API's default scope and access permissions | POST /_search |
+| /_bulk | Perform multiple write operations in one request | POST /_bulk |
 
-**Path parameter** là phần nằm trong đường dẫn được thay bằng giá trị thực: **{index}** là tên index hoặc alias phù hợp với endpoint; **{id}** là ID document. Ví dụ:
+A **path parameter** is a segment in the path replaced by an actual value: **{index}** is an index name or alias appropriate for the endpoint; **{id}** is a document ID. For example:
 
 ~~~text
 /products/_doc/101
   |        |   |
   |        |   +-- document ID = 101
-  |        +------ thao tác _doc
+  |        +------ _doc operation
   +--------------- index = products
 ~~~
 
-Các phần bắt đầu bằng dấu **_** như **_search**, **_mapping**, **_doc** thường biểu thị API hoặc tài nguyên đặc biệt của Elasticsearch. Tên index do ứng dụng đặt phải tuân thủ quy tắc đặt tên của Elasticsearch; thông thường dùng chữ thường và tên mang ý nghĩa nghiệp vụ, ví dụ *products*, *orders-v1*, *application-logs*.
+Segments starting with **_** such as **_search**, **_mapping**, and **_doc** usually denote special Elasticsearch APIs or resources. Application-chosen index names must follow Elasticsearch naming rules; lowercase and business-meaningful names are typically used, such as *products*, *orders-v1*, *application-logs*.
 
-Khi đưa tên index hoặc ID động vào path, cần **URL-encode** đúng những ký tự đặc biệt. Không nối trực tiếp dữ liệu nhập không kiểm soát của người dùng vào URL hay cho người dùng tùy ý chỉ định index quản trị.
+When inserting dynamic index names or IDs into a path, properly **URL-encode** special characters. Do not concatenate unvalidated user input directly into URLs or allow users to arbitrarily specify administrative indices.
 
-### 2.2. Endpoint của document và endpoint của search khác nhau
+### 2.2. Document Endpoints and Search Endpoints Are Different
 
-- **/{index}/_doc/{id}** nhắm tới **một document có ID xác định**. Đây không phải tìm kiếm theo nội dung.
-- **/{index}/_search** nhắm tới **một tập document** và thường nhận Query DSL trong JSON body. API này có thể lọc, xếp hạng, phân trang và tính aggregation.
-- **/{index}/_mapping** thao tác với **cấu trúc index**, không có ý nghĩa trả về các document khớp truy vấn.
+- **/{index}/_doc/{id}** targets **a single document with a specific ID**. This is not a content-based search.
+- **/{index}/_search** targets **a set of documents** and usually accepts Query DSL in the JSON body. This API can filter, rank, paginate, and compute aggregations.
+- **/{index}/_mapping** operates on the **index structure**; it is not meant to return documents matching a query.
 
-Một lỗi phổ biến là gửi JSON Query DSL đến đường dẫn đọc document, hoặc gửi JSON document đến đường dẫn search. Elasticsearch không thể suy ra ý định nếu path/method sai.
+A common mistake is sending JSON Query DSL to a document retrieval path, or sending a JSON document to a search path. Elasticsearch cannot infer intent if the path/method is wrong.
 
-## 3. Ý nghĩa của các HTTP method
+## 3. Meaning of HTTP Methods
 
-| Method | Dùng khi nào trong Elasticsearch | Ví dụ |
+| Method | When used in Elasticsearch | Example |
 |---|---|---|
-| GET | Đọc tài nguyên hoặc lấy thông tin; một số API tìm kiếm cũng chấp nhận GET | GET /products/_doc/101 |
-| HEAD | Kiểm tra sự tồn tại/khả dụng bằng HTTP status, không lấy response body | HEAD /products |
-| PUT | Đặt nội dung tài nguyên tại định danh đã chỉ định, ví dụ tạo index hoặc ghi document có ID | PUT /products/_doc/101 |
-| POST | Gọi tác vụ như tìm kiếm, update, bulk hoặc tạo document tự sinh ID | POST /products/_search |
-| DELETE | Xóa index hoặc document theo đúng endpoint và quyền | DELETE /products/_doc/101 |
+| GET | Read a resource or retrieve info; some search APIs also accept GET | GET /products/_doc/101 |
+| HEAD | Check existence/availability via HTTP status without a response body | HEAD /products |
+| PUT | Place resource content at a specified identifier, e.g., create an index or write a document with an ID | PUT /products/_doc/101 |
+| POST | Invoke operations such as search, update, bulk, or creating a document with an auto-generated ID | POST /products/_search |
+| DELETE | Delete an index or document according to the endpoint and permissions | DELETE /products/_doc/101 |
 
-Elasticsearch **không dùng HTTP PATCH làm giao diện chuẩn để cập nhật từng phần document**. Thay vào đó dùng **POST /{index}/_update/{id}** với JSON body chứa trường *doc* hoặc kịch bản cập nhật được API hỗ trợ.
+Elasticsearch **does not use HTTP PATCH as a standard interface for partial document updates**. Instead, use **POST /{index}/_update/{id}** with a JSON body containing a *doc* field or an API-supported update script.
 
-### 3.1. PUT và POST không thể hoán đổi tùy ý
+### 3.1. PUT and POST Are Not Arbitrarily Interchangeable
 
-Để ghi document với ID do ứng dụng quyết định:
+To write a document with an application-decided ID:
 
 ~~~http
 PUT /products/_doc/101
@@ -127,7 +127,7 @@ Content-Type: application/json
 }
 ~~~
 
-Để Elasticsearch sinh ID:
+To have Elasticsearch generate an ID:
 
 ~~~http
 POST /products/_doc
@@ -139,7 +139,7 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu **PUT /products/_doc/101** được gọi lại với document mới, Elasticsearch thực hiện thao tác index vào cùng ID, tạo phiên bản nội dung mới (thay thế nội dung document đang lưu). Đây không phải cập nhật riêng một trường. Với cập nhật từng phần:
+If **PUT /products/_doc/101** is called again with a new document, Elasticsearch performs an index operation on the same ID, creating a new version of the content (replacing the stored document content). This is not a single-field update. For partial updates:
 
 ~~~http
 POST /products/_update/101
@@ -152,55 +152,55 @@ Content-Type: application/json
 }
 ~~~
 
-Trường *doc* chỉ chứa những giá trị cần cập nhật; các trường khác của document được giữ lại theo ngữ nghĩa Update API. Update API có thể trả lỗi nếu document chưa tồn tại và request không chỉ định cách upsert phù hợp.
+The *doc* field contains only the values to update; other fields of the document are preserved according to Update API semantics. The Update API may return an error if the document does not exist and the request does not specify an appropriate upsert behavior.
 
-Về mặt **idempotency**, PUT cùng ID và cùng nội dung nhằm tạo cùng một trạng thái document, nhưng gọi lại vẫn có thể tạo lần ghi/phiên bản mới. POST tạo document với ID tự sinh thường không idempotent: gọi hai lần có thể tạo hai document. Vì vậy retry phải xét endpoint và hậu quả nhân bản dữ liệu, không suy từ tên method đơn thuần.
+Regarding **idempotency**, PUT with the same ID and same content aims to produce the same document state, though calling it again can still create a new write/version. POST creating a document with an auto-generated ID is generally not idempotent: calling it twice can create two documents. Therefore, retries must consider the endpoint and data duplication consequences rather than inferring solely from the method name.
 
-### 3.2. DELETE cần đúng phạm vi
+### 3.2. DELETE Requires the Right Scope
 
-Hai request sau có tác động rất khác nhau:
+The following two requests have very different impacts:
 
 ~~~http
 DELETE /products/_doc/101
 ~~~
 
-Xóa một document có ID 101.
+Deletes a single document with ID 101.
 
 ~~~http
 DELETE /products
 ~~~
 
-Xóa **cả index products** cùng dữ liệu của index đó. Tài khoản ứng dụng nên được cấp quyền giới hạn để tránh xóa nhầm index, đặc biệt khi xây dựng endpoint quản trị hoặc automation.
+Deletes **the entire products index** along with its data. Application accounts should be granted restricted permissions to avoid accidentally deleting indices, especially when building administrative endpoints or automation.
 
-## 4. Query parameter: tùy chọn trên URL
+## 4. Query Parameters: Options on the URL
 
-Query parameter nằm sau dấu **?**, nhiều cặp tham số được nối bằng **&**. Các giá trị phải URL-encode khi chứa khoảng trắng hay ký tự đặc biệt. Parameter tác động đến hành vi của **chính request đó**, không phải tất cả request sau này.
+Query parameters appear after **?**, with multiple key-value pairs joined by **&**. Values must be URL-encoded when containing spaces or special characters. Parameters affect the behavior of **that specific request**, not all subsequent requests.
 
 ~~~text
 PUT /products/_doc/101?refresh=wait_for&pretty=true
                              |                |
-                             |                +-- JSON phản hồi dễ đọc
-                             +------------------- đợi khả năng tìm kiếm sau ghi
+                             |                +-- readable JSON response
+                             +------------------- wait for searchability after write
 ~~~
 
-Một số parameter hữu ích:
+Some useful parameters:
 
-| Parameter | Ví dụ | Ý nghĩa / lưu ý |
+| Parameter | Example | Meaning / note |
 |---|---|---|
-| pretty | ?pretty=true | Định dạng JSON dễ đọc khi debug; làm response lớn hơn |
-| human | ?human=true | Biểu diễn một số đại lượng ở dạng dễ đọc khi API hỗ trợ |
-| filter_path | ?filter_path=took,hits.hits._source | Chỉ trả những phần nhất định của response; đây là lọc phản hồi, **không phải cơ chế phân quyền** |
-| refresh | ?refresh=wait_for | Với API ghi hỗ trợ tham số này, đợi refresh khiến thay đổi có thể được tìm kiếm |
-| routing | ?routing=customer-42 | Chỉ định giá trị routing trong mô hình có custom routing; phải thống nhất khi ghi và truy vấn |
-| if_seq_no, if_primary_term | ?if_seq_no=7&if_primary_term=2 | Điều kiện optimistic concurrency cho những API hỗ trợ |
-| q | ?q=name:bluetooth | Cú pháp tìm kiếm nhanh dạng query string trên Search API; hạn chế với truy vấn nghiệp vụ phức tạp |
-| from, size | ?from=0&size=10 | Một cách yêu cầu phân trang trên Search API; thông thường đặt trong JSON body để dễ quản lý cùng Query DSL |
+| pretty | ?pretty=true | Formats JSON for easier reading during debugging; increases response size |
+| human | ?human=true | Represents certain metrics in human-readable form when supported by the API |
+| filter_path | ?filter_path=took,hits.hits._source | Returns only specific parts of the response; this is response filtering, **not an authorization mechanism** |
+| refresh | ?refresh=wait_for | For write APIs supporting this parameter, waits for a refresh so changes become searchable |
+| routing | ?routing=customer-42 | Specifies the routing value in custom routing models; must be consistent across writes and queries |
+| if_seq_no, if_primary_term | ?if_seq_no=7&if_primary_term=2 | Optimistic concurrency conditions for supported APIs |
+| q | ?q=name:bluetooth | Quick query-string search syntax on the Search API; limited for complex business queries |
+| from, size | ?from=0&size=10 | One way to request pagination on the Search API; usually placed in the JSON body for easier management alongside Query DSL |
 
-**Lưu ý phạm vi:** không phải parameter nào cũng áp dụng cho mọi endpoint. Ví dụ *refresh* là tùy chọn của một số request ghi, không phải một tham số chung cho GET đọc document. Tra cứu chữ ký API cụ thể khi dùng một parameter ít phổ biến.
+**Scope note:** not every parameter applies to every endpoint. For example, *refresh* is an option on certain write requests, not a general parameter for a GET document read. Consult the specific API signature when using a less common parameter.
 
-### 4.1. Query parameter và JSON body khác nhau thế nào?
+### 4.1. How Do Query Parameters and the JSON Body Differ?
 
-Xét hai request:
+Consider two parts of this request:
 
 ~~~http
 POST /products/_search?pretty=true
@@ -214,34 +214,34 @@ Content-Type: application/json
 }
 ~~~
 
-- **pretty=true** quy định cách Elasticsearch **trình bày phản hồi**.
-- **query** và **size** trong JSON body mô tả **dữ liệu cần tìm** và số kết quả.
-- **brand** và **Acme** là thành phần của truy vấn nghiệp vụ, không phải query parameter HTTP.
+- **pretty=true** governs how Elasticsearch **formats the response**.
+- **query** and **size** in the JSON body describe the **data to find** and number of results.
+- **brand** and **Acme** are part of the business query, not HTTP query parameters.
 
-Một số API cho phép biểu đạt cùng một tùy chọn ở URL hoặc body. Hãy chọn **một nơi nhất quán**, tránh gửi hai giá trị mâu thuẫn và tự suy đoán độ ưu tiên giữa chúng.
+Some APIs allow expressing the same option in either the URL or the body. Choose **one consistent place**, avoiding sending two conflicting values and guessing precedence between them.
 
-### 4.2. refresh và tính gần thời gian thực
+### 4.2. `refresh` and Near Real-Time Behavior
 
-Elasticsearch có cơ chế **near real-time search**. Document vừa ghi thành công không nhất thiết xuất hiện tức thời trong kết quả search, do refresh của index xảy ra theo cơ chế riêng.
+Elasticsearch uses a **near real-time search** mechanism. A successfully written document does not necessarily appear instantaneously in search results because index refreshes occur on their own schedule.
 
-- **Không truyền refresh**: dùng hành vi refresh thông thường, phù hợp phần lớn pipeline ghi.
-- **refresh=wait_for**: chờ một lần refresh khiến thay đổi đủ điều kiện nhìn thấy khi search; hữu ích cho bài thực hành hoặc yêu cầu đọc ngay sau ghi có kiểm soát.
-- **refresh=true**: yêu cầu refresh ngay những shard liên quan, có thể làm giảm hiệu năng khi lạm dụng.
+- **Omitting refresh**: uses normal refresh behavior, suitable for most write pipelines.
+- **refresh=wait_for**: waits for a refresh that makes changes eligible to be visible in search; useful for labs or controlled read-after-write requirements.
+- **refresh=true**: forces an immediate refresh of the relevant shards, which can degrade performance if overused.
 
-Vì vậy không nên mặc định thêm **refresh=true** vào mỗi lệnh ghi production chỉ để tránh độ trễ nhìn thấy dữ liệu. Phải cân bằng throughput, latency và yêu cầu nghiệp vụ.
+Therefore, do not add **refresh=true** by default to every production write just to avoid visibility latency. Balance throughput, latency, and business requirements.
 
-## 5. JSON request body: nội dung gửi lên server
+## 5. JSON Request Body: Content Sent to the Server
 
-JSON body mô tả dữ liệu hoặc lệnh cho API. Khi gửi JSON, đặt header:
+The JSON body describes data or instructions for the API. When sending JSON, set the headers:
 
 ~~~http
 Content-Type: application/json
 Accept: application/json
 ~~~
 
-JSON có các kiểu cơ bản **object**, **array**, **string**, **number**, **boolean** và **null**. Trường trong JSON có thể là cấu hình Elasticsearch (ví dụ *mappings*, *query*) hoặc trường nghiệp vụ (*name*, *price*).
+JSON has basic types: **object**, **array**, **string**, **number**, **boolean**, and **null**. Fields in JSON can be Elasticsearch configuration (such as *mappings*, *query*) or business fields (*name*, *price*).
 
-### 5.1. Body tạo index: cấu hình và mapping
+### 5.1. Index Creation Body: Configuration and Mapping
 
 ~~~http
 PUT /products
@@ -260,9 +260,9 @@ Content-Type: application/json
 }
 ~~~
 
-Ở đây *mappings.properties* khai báo field và kiểu dữ liệu cho **document trong index**. Ví dụ *name* kiểu text để tìm toàn văn, *brand* kiểu keyword để lọc/aggregation chính xác, *price* kiểu long để lưu số tiền nguyên, *created_at* kiểu date. Không nên dùng kiểu *text* rồi kỳ vọng phân nhóm chính xác như *keyword* mà không thiết kế phù hợp.
+Here, *mappings.properties* declares fields and data types for **documents in the index**. For example, *name* is of type `text` for full-text search, *brand* is of type `keyword` for exact filtering/aggregations, *price* is of type `long` for integer currency amounts, and *created_at* is of type `date`. Do not use type *text* and expect exact grouping like *keyword* without proper design.
 
-### 5.2. Body indexing: document nghiệp vụ
+### 5.2. Indexing Body: Business Document
 
 ~~~http
 PUT /products/_doc/101
@@ -277,9 +277,9 @@ Content-Type: application/json
 }
 ~~~
 
-Toàn bộ body là **nội dung document**. Các field không cần đặt trong đối tượng *doc* khi dùng Index API. Elasticsearch tự gắn metadata như *_index*, *_id*, *_version* trong phản hồi; không cần nhét các metadata này vào JSON nghiệp vụ.
+The entire body is the **document content**. Fields do not need to be wrapped inside a *doc* object when using the Index API. Elasticsearch automatically attaches metadata such as *_index*, *_id*, and *_version* in the response; do not stuff these metadata fields into your business JSON.
 
-### 5.3. Body search: Query DSL và điều khiển kết quả
+### 5.3. Search Body: Query DSL and Result Control
 
 ~~~http
 POST /products/_search
@@ -310,25 +310,25 @@ Content-Type: application/json
 }
 ~~~
 
-Phân biệt các nhóm trường:
+Distinguish the field groups:
 
-| Trường JSON | Vai trò |
+| JSON field | Role |
 |---|---|
-| query | Chọn document phù hợp với truy vấn |
-| bool.must | Các điều kiện có ý nghĩa truy vấn, thường tham gia tính relevance score |
-| bool.filter | Điều kiện lọc không đóng góp điểm relevance; phù hợp với boolean, keyword, range |
-| match | Tìm kiếm toàn văn có phân tích nội dung tùy mapping/analyzer |
-| term | So khớp giá trị theo term; thích hợp với keyword, boolean và các trường chính xác |
-| from, size | Lấy một trang kết quả; nên xem giới hạn phân trang sâu trước khi triển khai |
-| _source | Quy định trường nguồn trả về trong kết quả; không phải quy tắc bảo mật |
-| sort | Sắp xếp kết quả; khi sắp theo price, thứ tự không còn thuần theo score |
-| aggs | Tính aggregation trên tập document của truy vấn |
+| query | Selects documents matching the query |
+| bool.must | Query clauses that generally participate in relevance score calculation |
+| bool.filter | Filter conditions that do not contribute to relevance score; suitable for boolean, keyword, and range |
+| match | Full-text search that analyzes content depending on mapping/analyzer |
+| term | Matches exact term values; suitable for keyword, boolean, and exact fields |
+| from, size | Retrieves a page of results; check deep pagination limits before implementing |
+| _source | Specifies which source fields to return in results; not a security rule |
+| sort | Sorts results; when sorting by price, order is no longer purely by score |
+| aggs | Computes aggregations over the query's document set |
 
-Một JSON body hợp lệ không đồng nghĩa truy vấn hợp lệ về **ngữ nghĩa**. Ví dụ trường *brand* kiểu *text* có thể không được dùng cho *terms aggregation* theo cách mong muốn; cần kiểm tra mapping. Với full-text tiếng Việt, lựa chọn analyzer ảnh hưởng trực tiếp đến token và điểm relevance, là nội dung học sâu ở các bài khác.
+A syntactically valid JSON body does not imply a **semantically** valid query. For instance, a *brand* field of type *text* may not work for *terms aggregation* as desired; verify the mapping. For Vietnamese full-text search, analyzer choice directly affects tokens and relevance scores, which is covered in depth in other lessons.
 
-### 5.4. Các lỗi cú pháp JSON thường gặp
+### 5.4. Common JSON Syntax Errors
 
-**Sai:** dấu phẩy cuối phần tử, nháy đơn thay cho nháy kép hoặc ghi boolean dưới dạng string:
+**Wrong:** trailing comma after an element, single quotes instead of double quotes, or writing a boolean as a string:
 
 ~~~json
 {
@@ -337,7 +337,7 @@ Một JSON body hợp lệ không đồng nghĩa truy vấn hợp lệ về **ng
 }
 ~~~
 
-**Đúng:**
+**Right:**
 
 ~~~json
 {
@@ -346,11 +346,11 @@ Một JSON body hợp lệ không đồng nghĩa truy vấn hợp lệ về **ng
 }
 ~~~
 
-Trong JSON tiêu chuẩn, tên field và string phải dùng dấu nháy kép. JSON không chấp nhận comment và dấu phẩy thừa. Kiểu dữ liệu của trường phải phù hợp mapping; string **"true"** có thể được một số đường xử lý chuyển kiểu nhưng không nên dựa vào chuyển đổi ngầm.
+In standard JSON, field names and strings must use double quotes. JSON does not allow comments or trailing commas. Field data types must match the mapping; the string **"true"** may be coerced by some processing paths, but you should not rely on implicit conversion.
 
-### 5.5. Một ngoại lệ quan trọng: Bulk API dùng NDJSON
+### 5.5. An Important Exception: The Bulk API Uses NDJSON
 
-**Bulk API** nhận nhiều thao tác trong một request, nhưng body dùng **NDJSON** (mỗi dòng là một JSON object), không phải một JSON object lớn hay JSON array.
+The **Bulk API** accepts multiple operations in a single request, but its body uses **NDJSON** (each line is a JSON object), not one large JSON object or a JSON array.
 
 ~~~http
 POST /_bulk
@@ -362,22 +362,22 @@ Content-Type: application/x-ndjson
 {"name":"Chuot khong day","brand":"Acme","price":350000,"available":true}
 ~~~
 
-Mỗi dòng action *index* có dòng document ngay sau đó. Body **phải kết thúc bằng ký tự xuống dòng**; giữ nguyên newline khi gửi, chẳng hạn dùng **curl --data-binary**. Một số action khác, như *delete*, không có dòng document theo sau. Bulk API thường trả HTTP 200 khi request tổng thể được xử lý nhưng từng item vẫn có thể thất bại; cần đọc trường **errors** và từng phần tử **items** của response.
+Each *index* action line has a document line immediately following it. The body **must end with a newline character**; preserve newlines when sending, for example by using **curl --data-binary**. Some other actions, such as *delete*, do not have a following document line. The Bulk API typically returns HTTP 200 when the overall request is processed, even though individual items can still fail; you must inspect the **errors** field and each element in **items** in the response.
 
-## 6. Thực hành đầy đủ bằng curl
+## 6. Full Hands-On Practice with `curl`
 
-Ví dụ dưới đây dùng cú pháp **Bash và curl**; người dùng PowerShell có thể điều chỉnh cách đặt biến môi trường, dấu nháy và lệnh curl theo shell đang dùng. Thực hiện trên môi trường thử nghiệm hoặc index không chứa dữ liệu quan trọng.
+The examples below use **Bash and curl** syntax; PowerShell users can adjust environment variable assignment, quoting, and curl commands for their shell. Perform these on a test environment or an index without important data.
 
-Chuẩn bị **endpoint HTTPS** và **API key** được cấp quyền thao tác trên index lab:
+Prepare an **HTTPS endpoint** and an **API key** authorized to operate on the lab index:
 
 ~~~bash
 export ES_URL="https://your-es-endpoint.example.com"
 export ES_API_KEY="your-api-key"
 ~~~
 
-Không đưa giá trị thật của API key vào tài liệu, commit Git, log hoặc trao đổi công khai. Các lệnh dùng tùy chọn **--show-error** để dễ nhận lỗi kết nối và **-i** nếu cần quan sát HTTP status/headers.
+Do not put real API key values into documentation, Git commits, logs, or public discussions. The commands use **--show-error** to make connection errors visible and **-i** if you need to inspect HTTP status/headers.
 
-### Bước 1: xác minh endpoint
+### Step 1: Verify the Endpoint
 
 ~~~bash
 curl -i --silent --show-error \
@@ -386,9 +386,9 @@ curl -i --silent --show-error \
   --header "Accept: application/json"
 ~~~
 
-Với tài khoản có quyền phù hợp, endpoint thông tin cơ bản có thể trả metadata về Elasticsearch và phiên bản. Khả năng truy cập cụ thể phụ thuộc chính sách bảo mật và loại dịch vụ; không dùng việc endpoint gốc bị hạn chế để kết luận API tìm kiếm không hoạt động.
+With an appropriately authorized account, the basic info endpoint can return metadata about Elasticsearch and its version. Specific accessibility depends on security policies and service type; do not conclude that search APIs are broken just because the root endpoint is restricted.
 
-### Bước 2: tạo index và mapping
+### Step 2: Create an Index and Mapping
 
 ~~~bash
 curl -i --silent --show-error \
@@ -407,9 +407,9 @@ curl -i --silent --show-error \
   }'
 ~~~
 
-Kết quả thành công thường bao gồm **acknowledged: true**. Nếu index đã tồn tại, Elasticsearch có thể trả lỗi thay vì ghi đè mapping; đổi tên index lab hoặc xóa bằng một thao tác chủ động, có kiểm tra dữ liệu.
+A successful result typically includes **acknowledged: true**. If the index already exists, Elasticsearch may return an error instead of overwriting the mapping; rename the lab index or delete it in a deliberate operation after checking the data.
 
-### Bước 3: ghi hai document với ID rõ ràng
+### Step 3: Write Two Documents with Explicit IDs
 
 ~~~bash
 curl -i --silent --show-error \
@@ -435,9 +435,9 @@ curl -i --silent --show-error \
   }'
 ~~~
 
-Nếu ID mới, response thường có HTTP **201 Created** và *result: created*; nếu ghi đè ID đã tồn tại, response thường có HTTP **200 OK** và *result: updated*. Đọc thêm *_index*, *_id*, *_version*, *_seq_no* và *_primary_term* để biết document và thông tin phục vụ điều kiện ghi an toàn.
+If the ID is new, the response usually has HTTP **201 Created** and *result: created*; if overwriting an existing ID, the response usually has HTTP **200 OK** and *result: updated*. Also inspect *_index*, *_id*, *_version*, *_seq_no*, and *_primary_term* to identify the document and metadata for safe conditional writes.
 
-### Bước 4: đọc đúng document theo ID
+### Step 4: Read a Document Exactly by ID
 
 ~~~bash
 curl -i --silent --show-error \
@@ -445,7 +445,7 @@ curl -i --silent --show-error \
   --header "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Ví dụ cấu trúc response (giá trị metadata chỉ minh họa):
+Example response structure (metadata values are illustrative only):
 
 ~~~json
 {
@@ -464,13 +464,13 @@ Ví dụ cấu trúc response (giá trị metadata chỉ minh họa):
 }
 ~~~
 
-- **_source** chứa dữ liệu nghiệp vụ đã lưu.
-- **found** xác nhận document có được tìm thấy hay không.
-- **_seq_no** và **_primary_term** là metadata cần quan tâm khi dùng optimistic concurrency; không nên tự đoán các giá trị này trong request cập nhật.
+- **_source** contains the stored business data.
+- **found** confirms whether the document was found.
+- **_seq_no** and **_primary_term** are metadata used for optimistic concurrency; do not guess these values in update requests.
 
-Nếu chỉ cần biết index tồn tại, có thể dùng **HEAD /lab_rest_api_products** và đọc mã HTTP; HEAD không trả body.
+If you only need to know whether an index exists, you can use **HEAD /lab_rest_api_products** and check the HTTP status code; HEAD returns no body.
 
-### Bước 5: tìm kiếm bằng POST + JSON body
+### Step 5: Search Using POST + JSON Body
 
 ~~~bash
 curl -i --silent --show-error \
@@ -500,7 +500,7 @@ curl -i --silent --show-error \
   }'
 ~~~
 
-Với hai document trong lab, dự kiến có hai hit và aggregation đếm theo từng brand; thứ tự hit theo **price tăng dần** (Wave trước Acme). Một response tìm kiếm thường có cấu trúc:
+With the two documents in the lab, two hits and an aggregation counting by brand are expected; hit order is by **ascending price** (Wave before Acme). A search response typically has this structure:
 
 ~~~json
 {
@@ -550,9 +550,9 @@ Với hai document trong lab, dự kiến có hai hit và aggregation đếm the
 }
 ~~~
 
-Đây là **minh họa đã lược bớt một số metadata**; thời gian *took*, tổng số shard, thứ tự bucket khi bằng số lượng, ID và các trường phụ thuộc phiên bản/môi trường có thể khác. Không viết chương trình phụ thuộc vào giá trị số cụ thể của ví dụ.
+This is an **illustration with some metadata omitted**; *took* duration, total shard count, bucket order on ties, IDs, and version/environment-dependent fields may differ. Do not write programs that depend on specific numeric values from examples.
 
-### Bước 6: cập nhật một phần và đọc lại
+### Step 6: Partially Update and Read Back
 
 ~~~bash
 curl -i --silent --show-error \
@@ -570,9 +570,9 @@ curl -i --silent --show-error \
   --header "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Kiểm tra *price* thay thành **1190000**, trong khi *name*, *brand* và *available* vẫn còn. Điều này thể hiện sự khác biệt giữa **Update API với doc** và **Index API** ghi toàn bộ JSON document.
+Verify that *price* changed to **1190000**, while *name*, *brand*, and *available* remain intact. This demonstrates the difference between the **Update API with `doc`** and the **Index API**, which writes the entire JSON document.
 
-### Bước 7: kiểm tra một URL với filter_path
+### Step 7: Test a URL with `filter_path`
 
 ~~~bash
 curl -i --silent --show-error \
@@ -585,9 +585,9 @@ curl -i --silent --show-error \
   }'
 ~~~
 
-Response ngắn hơn do **filter_path** chỉ chọn một số field trả về. Query vẫn được thực thi như bình thường. Không dùng filter_path để ngăn lộ dữ liệu: hệ thống vẫn cần phân quyền đọc index/field theo chính sách phù hợp và giới hạn dữ liệu ứng dụng được phép truy cập.
+The response is shorter because **filter_path** selects only certain returned fields. The query is still executed normally. Do not use `filter_path` to prevent data exposure: the system still needs index/field read permissions configured according to policy, restricting the data the application is allowed to access.
 
-### Bước 8: dọn dữ liệu lab
+### Step 8: Clean Up Lab Data
 
 ~~~bash
 curl -i --silent --show-error \
@@ -595,27 +595,27 @@ curl -i --silent --show-error \
   --header "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Chỉ chạy lệnh này nếu **lab_rest_api_products** thực sự là index thử nghiệm do bạn tạo và không còn cần dữ liệu. DELETE tại cấp index xóa cả index, không chỉ hai document.
+Only run this command if **lab_rest_api_products** is truly a test index you created and you no longer need its data. DELETE at the index level deletes the entire index, not just the two documents.
 
-## 7. Đọc HTTP response và phân loại lỗi
+## 7. Reading HTTP Responses and Classifying Errors
 
-Trong một ứng dụng thực tế, không nên chỉ kiểm tra JSON body mà bỏ qua **HTTP status**. Những mã thông dụng:
+In a real application, you must not inspect only the JSON body while ignoring the **HTTP status**. Common codes:
 
-| HTTP status | Diễn giải thường gặp | Cách xử lý phù hợp |
+| HTTP status | Common interpretation | Appropriate handling |
 |---|---|---|
-| 200 OK | API thành công, ví dụ search hoặc update | Parse JSON; vẫn kiểm tra thông tin lỗi từng phần nếu API có |
-| 201 Created | Tạo document mới thành công | Lưu ID/metadata cần thiết |
-| 400 Bad Request | JSON, Query DSL, mapping hoặc tham số không hợp lệ | Đọc *error.type*, *error.reason*; sửa request |
-| 401 Unauthorized | Thiếu hoặc sai xác thực | Kiểm tra API key/credential, HTTPS |
-| 403 Forbidden | Xác thực được nhưng không đủ quyền | Kiểm tra role, privilege, network/security policy |
-| 404 Not Found | Index/document/endpoint không tồn tại theo ngữ cảnh | Phân biệt document không có với sai path |
-| 409 Conflict | Xung đột điều kiện ghi, ID/phiên bản hoặc cập nhật cạnh tranh | Đọc nguyên nhân, nạp lại trạng thái rồi quyết định retry |
-| 429 Too Many Requests | Quá tải hoặc bị giới hạn request/tài nguyên | Retry có backoff và giới hạn, giảm tốc độ gửi |
-| 500/503 | Lỗi server hoặc dịch vụ chưa sẵn sàng | Ghi log có ngữ cảnh, điều tra, retry thận trọng nếu an toàn |
+| 200 OK | API succeeded, e.g., search or update | Parse JSON; still check partial error info if the API provides it |
+| 201 Created | New document created successfully | Store required ID/metadata |
+| 400 Bad Request | Invalid JSON, Query DSL, mapping, or parameter | Read *error.type* and *error.reason*; fix the request |
+| 401 Unauthorized | Missing or invalid authentication | Check API key/credentials and HTTPS |
+| 403 Forbidden | Authenticated but insufficient permissions | Check roles, privileges, and network/security policy |
+| 404 Not Found | Index/document/endpoint does not exist in context | Distinguish missing document from wrong path |
+| 409 Conflict | Write condition, ID/version, or concurrent update conflict | Read cause, reload state, then decide on retry |
+| 429 Too Many Requests | Overloaded or request/resource rate limited | Retry with bounded backoff; reduce sending rate |
+| 500/503 | Server error or service unavailable | Log with context, investigate, retry cautiously if safe |
 
-**Không phải mọi phản hồi 404 đều là lỗi giống nhau**. Chẳng hạn **GET /products/_doc/missing** có thể trả dữ liệu chỉ ra *found: false*, trong khi **POST /wrong-index/_search** có thể trả một JSON *error* cho index không tồn tại.
+**Not all 404 responses represent the same error**. For example, **GET /products/_doc/missing** may return data indicating *found: false*, whereas **POST /wrong-index/_search** may return a JSON *error* for a non-existent index.
 
-Ví dụ cấu trúc lỗi:
+Example error structure:
 
 ~~~json
 {
@@ -627,17 +627,17 @@ Ví dụ cấu trúc lỗi:
 }
 ~~~
 
-Thực tế *error* có thể chứa nhiều trường khác như *root_cause*, *caused_by* hoặc chi tiết môi trường. Code client nên dùng **status + loại lỗi + thông tin request có kiểm soát** để phân loại; không viết logic so khớp chính xác chuỗi tiếng Anh của *reason*.
+In practice, *error* can contain additional fields such as *root_cause*, *caused_by*, or environment details. Client code should use **status + error type + controlled request metadata** to classify errors; do not write logic matching exact English *reason* strings.
 
-Lưu ý ba trường hợp dễ bỏ sót:
+Note three easily overlooked cases:
 
-1. **Search thành công với HTTP 200** nhưng cần xem *timed_out* và *_shards.failed* để phát hiện timeout hoặc lỗi từng shard nếu API cho phép kết quả từng phần.
-2. **Bulk trả HTTP 200** nhưng *errors: true* có nghĩa **một hoặc nhiều item thất bại**; phải xét từng item.
-3. **Retry thao tác ghi** có thể tạo tác dụng phụ nếu request không idempotent. Nên có chiến lược ID, xác nhận kết quả và backoff phù hợp khi gặp timeout/429.
+1. **Search succeeds with HTTP 200** yet you still need to check *timed_out* and *_shards.failed* to detect timeouts or shard-level errors if the API allows partial results.
+2. **Bulk returns HTTP 200** yet *errors: true* means **one or more items failed**; every item must be inspected.
+3. **Retrying write operations** can cause side effects if the request is not idempotent. Use an ID strategy, result verification, and appropriate backoff on timeouts/429s.
 
-## 8. Từ curl đến Java/Spring Data Elasticsearch
+## 8. From `curl` to Java / Spring Data Elasticsearch
 
-Bất kỳ client nào cũng phải gửi đúng **HTTP method + endpoint + headers + body**. Một ví dụ Java 17 dùng HTTP Client chuẩn giúp nhìn rõ các thành phần đó:
+Any client must send the right **HTTP method + endpoint + headers + body**. A Java 17 example using the standard HTTP Client makes those components explicit:
 
 ~~~java
 import java.net.URI;
@@ -687,51 +687,51 @@ public class ElasticsearchRestDemo {
             System.out.println(response.body());
         } else {
             System.err.println("Elasticsearch status=" + status);
-            // Parse mã lỗi và log thông tin an toàn trong ứng dụng thực.
+            // Parse error code and log safe information in a real application.
         }
     }
 }
 ~~~
 
-Khi triển khai thực tế, nên sử dụng **Elasticsearch Java API Client** hoặc cơ chế tích hợp phù hợp của **Spring Data Elasticsearch** để được hỗ trợ serialize request, parse response, mapping kiểu dữ liệu và quản lý kết nối. Tuy nhiên những thư viện này vẫn gọi Elasticsearch API về mặt ngữ nghĩa: các lỗi path, mapping, quyền và truy vấn sai vẫn cần được xử lý.
+In production implementations, use the **Elasticsearch Java API Client** or appropriate **Spring Data Elasticsearch** integrations for request serialization, response parsing, data-type mapping, and connection management. However, these libraries still invoke Elasticsearch APIs semantically: path, mapping, permission, and invalid query errors still need to be handled.
 
-Ví dụ trên minh họa cú pháp thô để học; code sản xuất nên quản lý client dùng lại, timeout kết nối, retry/backoff, phân loại response và parse JSON bằng thư viện phù hợp. Phiên bản Spring Data Elasticsearch và Java client cần tương thích với Elasticsearch đang kết nối.
+The example above illustrates raw syntax for learning; production code should manage reusable clients, connection timeouts, retry/backoff, response classification, and JSON parsing via an appropriate library. Spring Data Elasticsearch and Java client versions must be compatible with the Elasticsearch instance being connected to.
 
-## 9. An toàn và các nguyên tắc triển khai
+## 9. Safety and Implementation Principles
 
-- **Luôn ưu tiên HTTPS**, lưu API key trong secret manager hoặc cấu hình môi trường an toàn; giới hạn quyền theo index và hành động.
-- Không gửi secret, token, dữ liệu cá nhân hoặc câu truy vấn chứa dữ liệu nhạy cảm lên URL nếu URL có thể bị lưu trong proxy/access log. Body cũng có thể bị ghi lại nếu cấu hình logging sai.
-- Tránh cho frontend trình duyệt gọi trực tiếp Elasticsearch với quyền ghi/xóa; đặt API ứng dụng làm lớp kiểm soát xác thực, đầu vào, giới hạn truy vấn và tốc độ.
-- Khi truy vấn động, kiểm tra tên index được phép, *size* tối đa, loại filter, field sort, pagination và tài nguyên aggregation để giảm nguy cơ truy vấn quá tốn kém.
-- Dùng **GET/HEAD** cho thao tác đọc đơn giản; dùng **POST với JSON body** cho truy vấn phức tạp để tránh vấn đề hỗ trợ GET có body giữa các HTTP client/proxy.
-- Không dùng **pretty=true** như mặc định trong luồng dữ liệu lớn; hạn chế payload bằng cách lựa chọn trường phù hợp.
-- Đặt timeout và xử lý tình huống mất kết nối; tránh retry vô hạn, đặc biệt với POST tạo document tự sinh ID.
-- Đọc **status** và **body**. Nếu Elasticsearch trả lỗi về mapping/Query DSL, đừng sửa bằng cách chỉ tăng timeout.
+- **Always prefer HTTPS**, store API keys in a secret manager or secure environment configuration, and restrict permissions by index and action.
+- Do not put secrets, tokens, personal data, or queries containing sensitive data in URLs if URLs may be stored in proxy/access logs. Bodies can also be logged if logging is misconfigured.
+- Avoid letting browser frontends call Elasticsearch directly with write/delete permissions; place an application API as a control layer for authentication, input validation, query limits, and rate limiting.
+- For dynamic queries, validate allowed index names, maximum *size*, filter types, sort fields, pagination, and aggregation resources to reduce the risk of overly expensive queries.
+- Use **GET/HEAD** for simple reads; use **POST with a JSON body** for complex queries to avoid GET-with-body support issues across HTTP clients/proxies.
+- Do not enable **pretty=true** by default in high-volume data flows; limit payloads by selecting only necessary fields.
+- Set timeouts and handle connection failures; avoid infinite retries, especially with POST creating auto-generated IDs.
+- Read both **status** and **body**. If Elasticsearch returns a mapping/Query DSL error, do not try to fix it merely by increasing timeouts.
 
-## 10. Những hiểu lầm cần tránh
+## 10. Misconceptions to Avoid
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| GET luôn chỉ đọc một document | GET còn dùng cho cluster, mapping và một số API search |
-| POST chỉ dùng để tạo document | POST còn dùng cho search, partial update, bulk và nhiều API thao tác |
-| Chỉ cần URL đúng là request hợp lệ | Method, quyền, header, query parameter và JSON body đều phải phù hợp |
-| Mọi parameter đều truyền được cho mọi endpoint | Mỗi API định nghĩa riêng những parameter được hỗ trợ |
-| JSON body của search giống JSON body của document | Search dùng Query DSL và tùy chọn kết quả; indexing dùng dữ liệu document |
-| Elasticsearch hỗ trợ PATCH như REST API CRUD thông thường | Partial update thường dùng POST /{index}/_update/{id} |
-| Ghi xong là search nhìn thấy ngay lập tức | Khả năng tìm thấy document chịu tác động của refresh |
-| HTTP 200 nghĩa là mọi thao tác con đều thành công | Bulk có thể lỗi từng item; search có thể có thông tin lỗi từng phần |
-| filter_path ẩn trường nên bảo mật hơn | filter_path chỉ lọc response, không thay thế phân quyền |
-| Endpoint chạy được qua curl thì client Java luôn chạy được | Vẫn cần cấu hình URL, TLS, xác thực, JSON serialization, timeout và tương thích API |
+| GET always reads only a single document | GET is also used for cluster, mapping, and some search APIs |
+| POST is only used to create documents | POST is also used for search, partial updates, bulk, and many action APIs |
+| Having the right URL makes the request valid | Method, permissions, headers, query parameters, and JSON body must all be appropriate |
+| Every parameter can be passed to every endpoint | Each API defines its own supported parameters |
+| A search JSON body is like a document JSON body | Search uses Query DSL and result options; indexing uses document data |
+| Elasticsearch supports PATCH like typical CRUD REST APIs | Partial updates usually use POST /{index}/_update/{id} |
+| Once written, search sees it immediately | Document searchability is governed by refresh |
+| HTTP 200 means every sub-operation succeeded | Bulk can fail per item; search can contain partial error info |
+| `filter_path` hides fields so it improves security | `filter_path` only filters the response; it does not replace authorization |
+| If an endpoint works via `curl`, the Java client will always work | You still need proper URL, TLS, authentication, JSON serialization, timeouts, and API compatibility |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-1. Với URL **/catalog/_doc/abc123?refresh=wait_for**, hãy xác định path parameter, API endpoint và query parameter; vì sao request này thích hợp với PUT hơn là POST tạo ID tự động?
-2. Một ứng dụng cần tìm sản phẩm chứa “bluetooth”, lọc *available=true*, trả về 10 kết quả và đếm theo *brand*. Hãy xác định HTTP method, endpoint, header bắt buộc và cấu trúc JSON body.
-3. Vì sao dùng **POST /catalog/_search** với JSON body thường dễ duy trì hơn một query string dài khi nghiệp vụ có nhiều điều kiện lọc và aggregation?
-4. Khi nhận HTTP 200 từ **POST /_bulk**, bạn cần kiểm tra thêm những trường nào để biết thực sự tất cả document đã ghi thành công?
-5. Ghi **PUT /catalog/_doc/12** thành công nhưng ngay sau đó tìm kiếm không thấy document. Cơ chế nào có thể giải thích hiện tượng này? Nêu cách kiểm chứng trong môi trường lab.
-6. Phân biệt **DELETE /catalog/_doc/12** và **DELETE /catalog**. Bạn sẽ giới hạn quyền API key ra sao để giảm rủi ro?
-7. Một request trả HTTP 409 khi sử dụng **if_seq_no** và **if_primary_term**. Điều đó cho biết điều gì về trạng thái document kể từ lần đọc trước?
-8. Viết một ví dụ Java/Spring gửi request có **Content-Type: application/json** đến **/{index}/_search**, xử lý ít nhất các trường hợp 2xx, 400, 401/403 và 429.
+1. Given the URL **/catalog/_doc/abc123?refresh=wait_for**, identify the path parameters, API endpoint, and query parameter; why is this request better suited for PUT than POST with auto-generated IDs?
+2. An application needs to search for products containing “bluetooth”, filter *available=true*, return 10 results, and count by *brand*. Determine the HTTP method, endpoint, required headers, and JSON body structure.
+3. Why is using **POST /catalog/_search** with a JSON body generally easier to maintain than a long query string when business logic involves many filters and aggregations?
+4. When receiving HTTP 200 from **POST /_bulk**, which additional fields must you check to verify that all documents were actually written successfully?
+5. A **PUT /catalog/_doc/12** write succeeds, yet an immediate search fails to find the document. What mechanism explains this behavior? Describe how to verify it in a lab environment.
+6. Distinguish **DELETE /catalog/_doc/12** from **DELETE /catalog**. How would you restrict API key permissions to reduce risk?
+7. A request returns HTTP 409 when using **if_seq_no** and **if_primary_term**. What does that tell you about the state of the document since it was last read?
+8. Write a Java/Spring example that sends a request with **Content-Type: application/json** to **/{index}/_search**, handling at least 2xx, 400, 401/403, and 429 responses.
 
-**Ghi nhớ:** đường dẫn chọn tài nguyên hoặc API, HTTP method xác định hành động, query parameter điều chỉnh request, JSON body mang document hoặc logic truy vấn, còn HTTP status và response body cho biết kết quả thực tế. Hiểu rạch ròi năm thành phần này giúp đọc tài liệu Elasticsearch, thử API bằng curl và tích hợp Java/Spring Data Elasticsearch một cách có kiểm soát.
+**Key takeaway:** the path selects the resource or API, the HTTP method determines the action, query parameters adjust the request, the JSON body carries the document or query logic, and the HTTP status and response body report the actual outcome. Understanding these five parts clearly helps you read Elasticsearch documentation, test APIs with `curl`, and integrate Java/Spring Data Elasticsearch in a controlled manner.

@@ -1,220 +1,220 @@
-# Phân mảnh, allocator và active defragmentation trong Redis
+# Memory Fragmentation, Allocators, and Active Defragmentation in Redis
 
-> **Chương:** Bộ nhớ và thu hồi  
-> **Dịch vụ:** `DATABASE_ENGINE_KEY_VALUE_REDIS`  
-> **Chủ đề:** Phân mảnh bộ nhớ, allocator (đặc biệt jemalloc), phân tích `used_memory` và RSS, `INFO memory`, `MEMORY STATS`, active defragmentation, `MEMORY PURGE`, cấu hình ngưỡng/CPU và những đánh đổi độ trễ.  
-> **Bối cảnh:** Redis là hệ thống khóa–giá trị trong bộ nhớ cho String, Hash, Set, Sorted Set, Streams, TTL và cache, có persistence, replication, clustering và Java client. Khi ứng dụng thêm/xóa/sửa key liên tục, bộ nhớ Redis **đang sử dụng theo thống kê** có thể giảm nhưng **RAM hệ điều hành nhìn thấy** vẫn cao.
+> **Chapter:** Memory Management and Eviction  
+> **Service:** `DATABASE_ENGINE_KEY_VALUE_REDIS`  
+> **Topic:** Memory fragmentation, allocators (especially jemalloc), `used_memory` vs. RSS analysis, `INFO memory`, `MEMORY STATS`, active defragmentation, `MEMORY PURGE`, threshold/CPU configuration, and latency trade-offs.  
+> **Context:** Redis is an in-memory key–value system for Strings, Hashes, Sets, Sorted Sets, Streams, TTL, and caches, with persistence, replication, clustering, and Java clients. When applications continuously add/delete/update keys, Redis's **statistically reported used memory** can drop while **OS-visible RAM** stays high.
 
-Một dịch vụ Java dùng Redis để lưu cache sản phẩm. Trong giờ cao điểm, Redis cấp phát khoảng 8 GiB cho nhiều key và Hash. Đến nửa đêm, ứng dụng xóa hoặc để hết hạn phần lớn key; `used_memory` giảm về 3 GiB, nhưng công cụ giám sát vẫn báo tiến trình Redis giữ gần 7 GiB RAM (RSS). Đã có “memory leak” hay chưa? Có cần gọi `FLUSHALL`, tăng `maxmemory`, restart Redis hay bật active defragmentation?
+A Java service uses Redis to cache products. During peak hours, Redis allocates around 8 GiB across many keys and Hashes. At midnight, the application deletes or lets most keys expire; `used_memory` drops to 3 GiB, yet monitoring tools still report the Redis process holding nearly 7 GiB of RAM (RSS). Is there a "memory leak"? Should you call `FLUSHALL`, raise `maxmemory`, restart Redis, or enable active defragmentation?
 
-**Chưa thể kết luận.** Redis cấp phát thông qua **memory allocator**. Khi key được xóa, Redis trả vùng nhớ cho allocator; allocator có thể **giữ lại** các trang để tái sử dụng, vì trên trang ấy vẫn có những object sống hoặc việc trả trang cho OS chưa thuận lợi. Đây có thể là **phân mảnh bộ nhớ**, **bộ nhớ rảnh trong allocator chưa được purge**, hoặc **overhead khác** chứ không nhất thiết là leak.
+**Not yet possible to conclude.** Redis allocates through a **memory allocator**. When keys are deleted, Redis returns regions to the allocator; the allocator may **retain** pages for reuse because live objects still sit on those pages or returning pages to the OS is not yet favorable. This can be **memory fragmentation**, **unpurged free memory inside the allocator**, or **other overhead**, rather than necessarily a leak.
 
-Để xử lý đúng, cần trả lời lần lượt:
+To handle this properly, answer sequentially:
 
-1. Redis thực sự đang giữ bao nhiêu dữ liệu/overhead theo `used_memory`?
-2. Bao nhiêu **trang active** vượt trên lượng allocator đang cấp cho đối tượng?
-3. Bao nhiêu trang allocator còn resident nhưng có thể trả cho OS?
-4. Bao nhiêu RSS thuộc về stack, mã chương trình, thư viện, buffers hoặc thành phần không thuộc allocator?
-5. Có đang xảy ra RDB/AOF fork, copy-on-write, replication backlog, client buffers hay memory pressure ở container?
-6. Nếu thật sự **external fragmentation**, Redis build có hỗ trợ **active defragmentation** không; bật nó có cải thiện RAM mà không làm p99 latency xấu hơn không?
+1. How much data/overhead is Redis actually holding per `used_memory`?
+2. How many **active pages** exceed what the allocator currently grants to objects?
+3. How many allocator pages remain resident yet could be returned to the OS?
+4. How much RSS belongs to stack, program code, libraries, buffers, or non-allocator components?
+5. Are RDB/AOF forks, copy-on-write, replication backlog, client buffers, or container memory pressure occurring?
+6. If it truly is **external fragmentation**, does the Redis build support **active defragmentation**; will enabling it improve RAM without hurting p99 latency?
 
-Bài này đào sâu cách quan sát và quyết định, không mặc định mọi tỷ lệ RSS/used_memory cao đều cần “dồn bộ nhớ”.
+This lesson dives into how to observe and decide, without assuming every high RSS/`used_memory` ratio needs "memory compaction".
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt dữ liệu logic, allocation, resident memory và giới hạn RAM hệ điều hành.
-2. Giải thích **internal** và **external fragmentation** trong Redis allocator.
-3. Nêu tác dụng của jemalloc, size classes, arenas, pages và allocator caches ở mức vận hành.
-4. Đọc `used_memory`, `used_memory_rss`, `used_memory_peak`, `mem_allocator` và `maxmemory`.
-5. Diễn giải `allocator_allocated`, `allocator_active`, `allocator_resident` cùng ba nhóm ratio/bytes.
-6. Biết vì sao `mem_fragmentation_ratio` **không** là thước đo trực tiếp duy nhất của phân mảnh allocator.
-7. Sử dụng `MEMORY STATS`, `MEMORY DOCTOR`, `MEMORY USAGE` và `MEMORY MALLOC-STATS` phù hợp.
-8. Phân biệt **active defragmentation** với `MEMORY PURGE` và cơ chế eviction.
-9. Kiểm tra Redis build hỗ trợ active defrag và hiểu các cấu hình ngưỡng/CPU của nó.
-10. Thiết kế rollout bật/tắt `activedefrag` có quan sát và ngưỡng rollback.
-11. Hiểu liên hệ giữa xóa key, TTL, lazy freeing, RDB/AOF fork và copy-on-write.
-12. Dự toán headroom cho container, Linux host và Redis Cluster/replicas.
-13. Dùng Java Jedis đọc memory metrics và phân loại thay vì phản ứng theo một ratio.
-14. Thực hiện lab an toàn, không dùng lệnh phá dữ liệu production để tạo phân mảnh.
-15. Viết checklist giám sát, sự cố và kiểm tra trước khi tối ưu.
+1. Distinguish logical data, allocations, resident memory, and OS RAM limits.
+2. Explain **internal** and **external fragmentation** in Redis's allocator.
+3. State the roles of jemalloc, size classes, arenas, pages, and allocator caches at an operational level.
+4. Read `used_memory`, `used_memory_rss`, `used_memory_peak`, `mem_allocator`, and `maxmemory`.
+5. Interpret `allocator_allocated`, `allocator_active`, and `allocator_resident` along with the three ratio/byte groups.
+6. Know why `mem_fragmentation_ratio` is **not** the sole direct measure of allocator fragmentation.
+7. Use `MEMORY STATS`, `MEMORY DOCTOR`, `MEMORY USAGE`, and `MEMORY MALLOC-STATS` appropriately.
+8. Distinguish **active defragmentation** from `MEMORY PURGE` and eviction.
+9. Verify whether a Redis build supports active defrag and understand its threshold/CPU configs.
+10. Design a rollout to toggle `activedefrag` with observability and rollback thresholds.
+11. Understand relationships among key deletion, TTL, lazy freeing, RDB/AOF forks, and copy-on-write.
+12. Estimate headroom for containers, Linux hosts, and Redis Cluster/replicas.
+13. Use Java Jedis to read memory metrics and classify rather than reacting to a single ratio.
+14. Run safe labs without using production-destructive commands to induce fragmentation.
+15. Write checklists for monitoring, incidents, and pre-optimization checks.
 
-## 2. Bức tranh tổng thể: dữ liệu, allocator, RSS và giới hạn máy
+## 2. The Big Picture: Data, Allocator, RSS, and Machine Limits
 
-Redis quản lý nhiều lớp bộ nhớ:
+Redis manages multiple layers of memory:
 
 ```mermaid
 flowchart TB
-    A["Ứng dụng: key, value, TTL, client buffers"] --> B["Redis objects và cấu trúc dữ liệu"]
+    A["Application: keys, values, TTL, client buffers"] --> B["Redis objects and data structures"]
     B --> C["Allocator allocations: allocated bytes"]
     C --> D["Allocator active pages"]
     D --> E["Allocator resident pages"]
-    E --> F["Process RSS nhìn từ hệ điều hành"]
-    F --> G["RAM host/container và headroom"]
+    E --> F["Process RSS seen by the OS"]
+    F --> G["Host/container RAM and headroom"]
     H["RDB/AOF fork, COW, system buffers, code/stack"] --> G
 ```
 
-Các đại lượng không cùng ý nghĩa:
+These quantities do not mean the same thing:
 
-| Lớp | Câu hỏi | Ví dụ metric |
+| Layer | Question | Example metrics |
 | --- | --- | --- |
-| Payload/keyspace | Có bao nhiêu key và cấu trúc dữ liệu? | `DBSIZE`, `INFO keyspace` |
-| Redis allocator demand | Redis đang cấp phát bao nhiêu byte? | `used_memory`, `allocator_allocated` |
-| Allocator active pages | Allocator giữ bao nhiêu trang active cho allocations hiện có? | `allocator_active` |
-| Allocator resident pages | Bao nhiêu bộ nhớ allocator còn resident? | `allocator_resident` |
-| Toàn Redis process resident | OS đang thấy tiến trình Redis dùng bao nhiêu RAM resident? | `used_memory_rss` |
-| Giới hạn logic Redis | Ngưỡng eviction/OOM trên memory accounting của Redis | `maxmemory`, `maxmemory_policy` |
-| Giới hạn thực tế | RAM/cgroup limit mà OS áp dụng | Host/container memory metrics |
+| Payload/keyspace | How many keys and data structures exist? | `DBSIZE`, `INFO keyspace` |
+| Redis allocator demand | How many bytes is Redis allocating? | `used_memory`, `allocator_allocated` |
+| Allocator active pages | How many active pages does the allocator keep for current allocations? | `allocator_active` |
+| Allocator resident pages | How much allocator memory remains resident? | `allocator_resident` |
+| Whole Redis process resident | How much resident RAM does the OS see the Redis process using? | `used_memory_rss` |
+| Redis logical limit | Eviction/OOM threshold on Redis memory accounting | `maxmemory`, `maxmemory_policy` |
+| Physical limit | RAM/cgroup limit enforced by the OS | Host/container memory metrics |
 
-**Quan trọng:** `maxmemory` không phải một hard cap cho **RSS của toàn tiến trình/cả host**, nhất là khi có phân mảnh, client/replication buffers hoặc RDB/AOF child process. Cần đặt `maxmemory` **thấp hơn đáng kể** memory limit thực tế theo workload và các loại overhead được quan sát.
+**Important:** `maxmemory` is not a hard cap on **RSS of the entire process/host**, especially with fragmentation, client/replication buffers, or RDB/AOF child processes. Set `maxmemory` **significantly below** the physical memory limit based on workload and observed overheads.
 
-### 2.1. Vì sao memory không giảm ngay sau DEL?
+### 2.1. Why Does Memory Not Drop Right After DEL?
 
-Giả sử một trang allocator chứa nhiều object A, B, C. Redis xóa B, nhưng A/C vẫn sống. Allocator có thể tái sử dụng vùng B cho lần cấp phát sau, song **không thể trả nguyên trang** về OS chỉ vì B đã biến mất.
+Suppose an allocator page contains objects A, B, C, and D. Redis deletes B, while A/C/D remain alive. The allocator can reuse B's slot for future allocations, yet **cannot return the whole page** to the OS just because B vanished.
 
 ```text
-Trang RAM trước xóa:
+RAM page before delete:
 +--------------------------+
 |  A  |  B  |   C   |  D   |
 +--------------------------+
 
-Trang RAM sau xóa B:
+RAM page after deleting B:
 +--------------------------+
 |  A  |free |   C   |  D   |
 +--------------------------+
 
-=> Redis không dùng B nữa; allocator có chỗ tái sử dụng.
-=> Trang vẫn chứa A/C/D, nên RSS có thể không giảm.
+=> Redis no longer uses B; allocator has space to reuse.
+=> Page still holds A/C/D, so RSS may not drop.
 ```
 
-Đó là hành vi quản lý bộ nhớ bình thường, không tự chứng minh leak.
+This is normal memory management behavior, not proof of a leak by itself.
 
-## 3. Phân mảnh bộ nhớ là gì?
+## 3. What Is Memory Fragmentation?
 
-Phân mảnh xảy ra khi cấu trúc cấp phát khiến dung lượng thực tế cần dùng vượt dung lượng ứng dụng có thể khai thác hiệu quả.
+Fragmentation happens when allocation layouts cause physical memory needed to exceed the memory the application can actively utilize.
 
-### 3.1. Internal fragmentation: lãng phí bên trong block
+### 3.1. Internal Fragmentation: Waste Inside a Block
 
-Allocator thường nhóm kích thước allocation vào các **size classes**. Một object cần 70 bytes có thể được đặt vào block lớn hơn một chút tùy allocator và alignment; phần chênh là **internal fragmentation**.
+Allocators typically group allocation sizes into **size classes**. An object needing 70 bytes may be placed into a slightly larger block depending on the allocator and alignment; the difference is **internal fragmentation**.
 
-Ví dụ:
+Example:
 
 ```text
-Object cần 70 B
-Allocator cấp block 80 B
-Lãng phí bên trong block = 10 B (minh họa)
+Object needs 70 B
+Allocator grants 80 B block
+Waste inside block = 10 B (illustrative)
 ```
 
-Đây chỉ là ví dụ giải thích, **không khẳng định jemalloc luôn cấp 80 B cho yêu cầu 70 B**. Size classes khác theo bản build/architecture. Thống kê `allocator_allocated` có thể đã bao hàm lãng phí nội bộ ở mức allocator; không lấy tỷ lệ RSS/used_memory để tách chính xác mỗi block.
+This is purely explanatory, **not a claim that jemalloc always allocates 80 B for a 70 B request**. Size classes vary by build/architecture. `allocator_allocated` may already incorporate internal waste at the allocator level; do not take the RSS/`used_memory` ratio to isolate per-block internals.
 
-### 3.2. External fragmentation: khoảng trống giữa các allocations đang sống
+### 3.2. External Fragmentation: Gaps Between Live Allocations
 
-Khi các key có kích thước khác nhau bị xóa/sửa liên tục, các trang active còn nhiều vùng rỗng xen kẽ với object chưa xóa. Các vùng rỗng có thể không ghép thành trang có thể trả OS.
+When keys of varying sizes are deleted/modified continuously, active pages accumulate free holes interspersed with live objects. Those holes may not coalesce into full pages returnable to the OS.
 
 ```text
 Page 1: [LIVE] [free] [LIVE] [free]
 Page 2: [free] [LIVE] [free] [LIVE]
 Page 3: [LIVE] [free] [LIVE] [free]
 
-Tổng free bytes có thể khá lớn,
-nhưng không có toàn trang dễ trả OS.
+Total free bytes can be quite large,
+yet no whole page is easily returnable to the OS.
 ```
 
-**`allocator_frag_ratio` và `allocator_frag_bytes`** là chỉ số gần hơn với **external fragmentation** so với `mem_fragmentation_ratio` tổng quát.
+**`allocator_frag_ratio` and `allocator_frag_bytes`** measure **external fragmentation** much more closely than the broad `mem_fragmentation_ratio`.
 
-### 3.3. Churn làm tăng rủi ro phân mảnh
+### 3.3. Churn Increases Fragmentation Risk
 
-Các workload dễ tạo churn:
+Workloads prone to churn:
 
-- Tạo và xóa nhiều key nhỏ trong cùng phút.
-- Giá trị String thường xuyên thay đổi kích thước.
-- Hash/Set/Sorted Set được thêm và xóa phần tử với kích thước không đều.
-- Streams có retention/trimming liên tục.
-- Session TTL ngắn, có hàng loạt expire và recreate.
-- Cache LRU/LFU có nhiều evictions.
-- Keys thay đổi giữa compact encoding và cấu trúc lớn.
-- Traffic tăng đột biến rồi giảm mạnh sau peak.
+- Creating and deleting many small keys within the same minute.
+- String values frequently changing size.
+- Hashes/Sets/Sorted Sets having uneven-sized elements added and deleted.
+- Streams with continuous retention/trimming.
+- Short-TTL sessions with waves of expiration and recreation.
+- LRU/LFU caches with heavy evictions.
+- Keys switching between compact encodings and large structures.
+- Traffic spiking sharply and then dropping steeply after peak.
 
-**Không phải** mọi churn đều tạo phân mảnh nghiêm trọng; allocator thường tái sử dụng chunk hiệu quả, và đặc tính workload thực tế mới quyết định.
+**Not** all churn creates severe fragmentation; allocators often reuse chunks efficiently, and actual workload characteristics determine the outcome.
 
-## 4. Allocator: jemalloc, libc malloc và môi trường triển khai
+## 4. Allocators: jemalloc, libc malloc, and Deployment Environments
 
-Redis cấp phát bộ nhớ thông qua một allocator như **jemalloc**, **libc malloc** hoặc allocator khác được chọn khi build.
+Redis allocates memory through an allocator such as **jemalloc**, **libc malloc**, or another allocator chosen at build time.
 
-`jemalloc` được Redis dùng phổ biến trên Linux do khả năng quản lý các nhóm allocation và thống kê chi tiết. Redis còn có tính năng **active defragmentation** tận dụng các API/khả năng đặc thù của **jemalloc được build cùng Redis**.
+`jemalloc` is commonly used by Redis on Linux for its allocation management and detailed statistics. Redis also features **active defragmentation** leveraging APIs/capabilities specific to **jemalloc bundled/built with Redis**.
 
-Lệnh quan sát:
+Observation command:
 
 ```redis
 INFO memory
 ```
 
-Tìm trường:
+Look for the field:
 
 ```text
 mem_allocator:jemalloc-...
 ```
 
-Giá trị cụ thể phụ thuộc binary, version và môi trường. Không khẳng định “mọi Redis Linux đều có jemalloc” — bản Redis build riêng hoặc một server Redis-compatible có thể khác.
+Exact values depend on binary, version, and environment. Do not assert "every Linux Redis uses jemalloc" — custom builds or Redis-compatible servers may differ.
 
-### 4.1. Vì sao allocator thường không trả toàn bộ RAM?
+### 4.1. Why Does the Allocator Usually Not Return All RAM?
 
-Allocator muốn tái sử dụng nhanh những block vừa giải phóng; trả trang về OS có chi phí và không phải trang nào cũng có thể trả khi còn object sống.
+Allocators want to quickly reuse recently freed blocks; returning pages to the OS has overhead, and not every page can be returned while live objects remain.
 
-Điều này tạo ba hiện tượng khác nhau:
-1. **Có free chunks nằm trong active pages:** external fragmentation.
-2. **Có pages allocator giữ resident nhưng chưa active:** memory có thể được purge/returned.
-3. **Có RSS ngoài allocator:** code, libraries, stack, các thành phần tiến trình.
+This produces three distinct phenomena:
+1. **Free chunks inside active pages:** external fragmentation.
+2. **Pages kept resident by the allocator yet inactive:** memory that can potentially be purged/returned.
+3. **RSS outside the allocator:** code, libraries, stacks, and process components.
 
-Mỗi hiện tượng cần chẩn đoán và biện pháp khác nhau.
+Each requires different diagnostics and remedies.
 
-### 4.2. jemalloc có phải bản sửa của Redis không?
+### 4.2. Is jemalloc a Redis-Patched Version?
 
-Với Redis Open Source tự build, cơ chế active defrag yêu cầu bản Redis được biên dịch với **jemalloc được Redis hỗ trợ cho defragmentation** (theo tài liệu cấu hình Redis). Có `mem_allocator:jemalloc...` là tín hiệu hữu ích nhưng vẫn nên xác minh lệnh config trên đúng binary; không mặc định mọi phiên bản jemalloc/binary đều tương thích.
+For self-built Redis Open Source, active defrag requires Redis to be compiled with a **jemalloc supported by Redis for defragmentation** (per Redis config docs). Seeing `mem_allocator:jemalloc...` is a useful hint, yet still verify config commands on the exact binary; do not assume every jemalloc/binary build is compatible.
 
-### 4.3. Allocator không thay database semantics
+### 4.3. The Allocator Does Not Alter Database Semantics
 
-Active defrag chỉ sắp xếp/cấp phát lại vùng nhớ để giảm lãng phí; về contract, nó **không đổi key/value, TTL, kiểu dữ liệu hoặc nội dung Streams**. Nếu ứng dụng dùng script/module native tự giữ con trỏ vào cấu trúc nội bộ Redis sai cách, module phải tuân thủ API/ABI của Redis, không được dựa vào địa chỉ object bất biến.
+Active defrag only relocates/reallocates memory regions to cut waste; by contract, it **does not change keys/values, TTLs, data types, or Stream contents**. If native scripts/modules hold raw pointers into Redis internal structures improperly, modules must follow Redis API/ABI rules and never rely on immutable object addresses.
 
-## 5. INFO memory: các trường cần đọc trước khi quyết định
+## 5. INFO memory: Fields to Read Before Deciding
 
 ```redis
 INFO memory
 ```
 
-Một tập trường thường hữu ích:
+Commonly useful fields:
 
-| Trường | Ý nghĩa | Lỗi diễn giải hay gặp |
+| Field | Meaning | Common misinterpretation |
 | --- | --- | --- |
-| `used_memory` | Bytes Redis đã cấp phát qua allocator | Không phải RAM thật OS cần |
-| `used_memory_human` | Dạng dễ đọc của `used_memory` | Làm tròn, không dùng cho phép tính chính xác |
-| `used_memory_rss` | Resident set size của Redis process theo OS | Không chỉ là fragmentation |
-| `used_memory_peak` | Đỉnh allocated memory của process | Không phải chính xác RSS peak của container |
-| `used_memory_overhead` | Overhead quản lý dữ liệu/cấu trúc Redis | Không phải mọi RSS overhead |
-| `used_memory_dataset` | Phần dataset theo cách Redis tính | Không phải disk size RDB |
-| `maxmemory` | Giới hạn memory accounting cho eviction/OOM | Không phải cgroup memory limit |
-| `maxmemory_policy` | Chính sách chọn key evict hoặc noeviction | Không giảm allocator fragmentation trực tiếp |
-| `mem_allocator` | Allocator được build cùng Redis | Không chứng minh active defrag đã bật |
-| `mem_fragmentation_ratio` | `used_memory_rss / used_memory` | Không phải true external-fragmentation ratio |
-| `mem_fragmentation_bytes` | Chênh `used_memory_rss − used_memory` | Chứa overhead ngoài allocator |
-| `allocator_allocated` | Allocator bytes đã cấp phát | Có thể gần `used_memory` |
-| `allocator_active` | Các trang active của allocator | Có thể > allocated do external frag |
-| `allocator_resident` | Các trang allocator vẫn resident | Có thể > active do trang chưa purge |
-| `allocator_frag_ratio` | `active / allocated` | Đo external fragmentation gần hơn |
-| `allocator_frag_bytes` | `active − allocated` | Cần xem lượng tuyệt đối |
-| `allocator_rss_ratio` | `resident / active` | Thường phản ánh các trang có thể được trả OS |
-| `allocator_rss_bytes` | `resident − active` | Không nhất thiết toàn bộ purge được ngay |
-| `rss_overhead_ratio` | `process RSS / allocator resident` | Không nhất thiết do allocator |
-| `rss_overhead_bytes` | `process RSS − allocator resident` | Mã chương trình, stack, libraries... |
-| `active_defrag_running` | Mức CPU effort active defrag đang cố dùng | Không tự bằng measured CPU% thực |
-| `mem_not_counted_for_evict` | Một số bộ nhớ buffer không được tính vào eviction | Không thể bỏ khỏi RAM sizing |
+| `used_memory` | Bytes allocated by Redis via the allocator | Not the real RAM needed by the OS |
+| `used_memory_human` | Human-readable form of `used_memory` | Rounded; do not use for exact calculations |
+| `used_memory_rss` | Resident set size of the Redis process per OS | Not purely fragmentation |
+| `used_memory_peak` | Peak allocated memory of the process | Not necessarily exact container RSS peak |
+| `used_memory_overhead` | Redis data/structure management overhead | Not all RSS overhead |
+| `used_memory_dataset` | Dataset share as calculated by Redis | Not RDB disk size |
+| `maxmemory` | Memory accounting limit for eviction/OOM | Not cgroup memory limit |
+| `maxmemory_policy` | Eviction policy or `noeviction` | Does not reduce allocator fragmentation directly |
+| `mem_allocator` | Allocator built with Redis | Does not prove active defrag is enabled |
+| `mem_fragmentation_ratio` | `used_memory_rss / used_memory` | Not a true external-fragmentation ratio |
+| `mem_fragmentation_bytes` | Difference `used_memory_rss − used_memory` | Includes non-allocator overhead |
+| `allocator_allocated` | Bytes allocated by the allocator | Usually close to `used_memory` |
+| `allocator_active` | Allocator's active pages | Can exceed `allocated` due to external frag |
+| `allocator_resident` | Allocator pages still resident | Can exceed `active` due to unpurged pages |
+| `allocator_frag_ratio` | `active / allocated` | Closer measure of external fragmentation |
+| `allocator_frag_bytes` | `active − allocated` | Must inspect absolute amount |
+| `allocator_rss_ratio` | `resident / active` | Often reflects pages returnable to the OS |
+| `allocator_rss_bytes` | `resident − active` | Not necessarily all purgeable immediately |
+| `rss_overhead_ratio` | `process RSS / allocator resident` | Not necessarily caused by the allocator |
+| `rss_overhead_bytes` | `process RSS − allocator resident` | Program code, stacks, libraries... |
+| `active_defrag_running` | CPU effort level active defrag is attempting | Does not automatically equal actual process CPU% |
+| `mem_not_counted_for_evict` | Certain buffer memory excluded from eviction | Cannot be omitted from RAM sizing |
 
-**Phiên bản Redis/allocator/managed edition có thể thiếu một số field.** Parser giám sát cần chịu được field không tồn tại, ghi rõ thiếu dữ liệu thay vì thay bằng 0 và kết luận sai.
+**Some Redis versions/allocators/managed editions may omit certain fields.** Monitoring parsers must tolerate missing fields and explicitly record missing data instead of defaulting to 0 and drawing false conclusions.
 
-## 6. Tách RSS thành ba khoảng chênh lệch
+## 6. Splitting RSS into Three Gaps
 
-Ba tầng allocator hữu ích:
+Three useful allocator tiers:
 
 ```text
 allocator_allocated
@@ -232,7 +232,7 @@ allocator_resident
 used_memory_rss
 ```
 
-Trong những trường hợp thông thường có các quan hệ gần đúng:
+In typical cases, approximate relationships hold:
 
 ```text
 allocator_frag_ratio = allocator_active / allocator_allocated
@@ -248,95 +248,95 @@ mem_fragmentation_ratio = used_memory_rss / used_memory
 mem_fragmentation_bytes = used_memory_rss - used_memory
 ```
 
-Vì `allocator_allocated` thường gần `used_memory`, tổng ba loại chênh lệch (frag, allocator RSS, RSS overhead) thường **giải thích phần lớn** sự khác biệt RSS/used_memory. Không ép bằng nhau tuyệt đối trên mọi allocator, version, thời điểm lấy mẫu hoặc trường hợp swap/OS accounting khác thường.
+Because `allocator_allocated` is usually close to `used_memory`, the sum of the three gaps (frag, allocator RSS, RSS overhead) typically **accounts for most** of the RSS/`used_memory` difference. Do not force exact equality across every allocator, version, sampling instant, or unusual swap/OS accounting case.
 
-### 6.1. “Allocator frag” và “Allocator RSS” khác nhau
+### 6.1. "Allocator frag" vs. "Allocator RSS"
 
-- `allocator_frag_bytes`: khoảng chênh giữa trang **active** và allocation **còn dùng**. Đây là mục tiêu chính của active defrag.
-- `allocator_rss_bytes`: khoảng chênh giữa trang **resident** và trang **active**. Đây là nơi việc purge trả trang cho OS có thể hữu ích.
-- `rss_overhead_bytes`: vùng resident của **tiến trình** mà allocator stats không bao gồm.
+- `allocator_frag_bytes`: gap between **active** pages and **in-use** allocations. This is the primary target of active defrag.
+- `allocator_rss_bytes`: gap between **resident** pages and **active** pages. This is where purging pages back to the OS can help.
+- `rss_overhead_bytes`: **process** resident regions not covered by allocator stats.
 
-Nếu vấn đề chủ yếu là `allocator_rss_bytes`, chỉ bật active defrag có thể không nhắm đúng nguyên nhân. Nếu vấn đề chủ yếu là `rss_overhead_bytes`, càng không nên gọi đó là external fragmentation của jemalloc.
+If the issue is mainly `allocator_rss_bytes`, enabling active defrag alone may miss the target. If the issue is mainly `rss_overhead_bytes`, definitely do not call it jemalloc external fragmentation.
 
-## 7. Ví dụ số: cùng RSS cao nhưng nguyên nhân khác nhau
+## 7. Numerical Examples: Same High RSS, Different Causes
 
-Các giá trị dưới đây **minh họa**, không phải phép đo từ một Redis instance thật.
+Values below are **illustrative**, not measurements from a real Redis instance.
 
-### 7.1. Trường hợp A: external fragmentation nổi bật
+### 7.1. Case A: Prominent External Fragmentation
 
-| Metric | Giá trị |
+| Metric | Value |
 | --- | ---: |
-| `used_memory` | 4,0 GiB |
-| `allocator_allocated` | 4,0 GiB |
-| `allocator_active` | 5,4 GiB |
-| `allocator_resident` | 5,6 GiB |
-| `used_memory_rss` | 5,8 GiB |
+| `used_memory` | 4.0 GiB |
+| `allocator_allocated` | 4.0 GiB |
+| `allocator_active` | 5.4 GiB |
+| `allocator_resident` | 5.6 GiB |
+| `used_memory_rss` | 5.8 GiB |
 
-Suy ra:
-- `allocator_frag_ratio = 5,4 / 4,0 = 1,35`, dư **1,4 GiB** ở active pages.
-- `allocator_rss_ratio = 5,6 / 5,4 ≈ 1,037`, retained pages ngoài active không lớn.
-- `mem_fragmentation_ratio = 5,8 / 4,0 = 1,45`.
+Inferred:
+- `allocator_frag_ratio = 5.4 / 4.0 = 1.35`, **1.4 GiB** excess in active pages.
+- `allocator_rss_ratio = 5.6 / 5.4 ≈ 1.037`, retained pages outside active are small.
+- `mem_fragmentation_ratio = 5.8 / 4.0 = 1.45`.
 
-Ở đây **active defragmentation có thể đáng thử** nếu build hỗ trợ và chi phí CPU/p99 cho phép. Không có nghĩa “bật là reclaim chắc chắn 1,4 GiB”, vì cấu trúc allocation và workload còn tiếp diễn.
+Here **active defragmentation may be worth trying** if the build supports it and CPU/p99 budgets allow. That does not mean "enabling it guarantees reclaiming 1.4 GiB", because allocation layouts and workload continue evolving.
 
-### 7.2. Trường hợp B: pages chưa được trả OS
+### 7.2. Case B: Pages Not Yet Returned to OS
 
-| Metric | Giá trị |
+| Metric | Value |
 | --- | ---: |
-| `used_memory` | 4,0 GiB |
-| `allocator_allocated` | 4,0 GiB |
-| `allocator_active` | 4,2 GiB |
-| `allocator_resident` | 6,1 GiB |
-| `used_memory_rss` | 6,3 GiB |
+| `used_memory` | 4.0 GiB |
+| `allocator_allocated` | 4.0 GiB |
+| `allocator_active` | 4.2 GiB |
+| `allocator_resident` | 6.1 GiB |
+| `used_memory_rss` | 6.3 GiB |
 
-Tỷ lệ:
-- `allocator_frag_ratio = 4,2 / 4,0 = 1,05`: external fragmentation thấp.
-- `allocator_rss_ratio = 6,1 / 4,2 ≈ 1,45`: retained allocator RSS đáng kể.
-- `mem_fragmentation_ratio = 6,3 / 4,0 = 1,575`: trông rất cao.
+Ratios:
+- `allocator_frag_ratio = 4.2 / 4.0 = 1.05`: external fragmentation is low.
+- `allocator_rss_ratio = 6.1 / 4.2 ≈ 1.45`: retained allocator RSS is substantial.
+- `mem_fragmentation_ratio = 6.3 / 4.0 = 1.575`: looks very high.
 
-Đây **không phải lý do tốt để bật active defrag ngay**; cần xem jemalloc purge/background reclaim, peak history, khả năng tái sử dụng memory và `MEMORY PURGE` trong lab/cửa sổ bảo trì phù hợp.
+This is **not a good reason to immediately turn on active defrag**; examine jemalloc purge/background reclaim, peak history, memory reuse potential, and `MEMORY PURGE` in a lab/appropriate maintenance window.
 
-### 7.3. Trường hợp C: dataset rất nhỏ
+### 7.3. Case C: Very Small Dataset
 
-Redis dùng 8 MiB, RSS 25 MiB, nên `mem_fragmentation_ratio≈3,125`. Chênh chỉ 17 MiB có thể chủ yếu từ process startup, code, stacks hoặc libraries. Đánh dấu “fragmentation khẩn cấp” chỉ vì ratio >3 sẽ tạo false alert.
+Redis uses 8 MiB, RSS is 25 MiB, so `mem_fragmentation_ratio≈3.125`. The gap of just 17 MiB can come mainly from process startup, code, stacks, or libraries. Flagging "critical fragmentation" just because ratio > 3 creates false alerts.
 
-### 7.4. Bài học từ ba ví dụ
+### 7.4. Lesson from the Three Examples
 
-**Xem cả bytes và ratio**, cùng kích thước nền, peak và xu hướng qua nhiều mẫu. Không đặt một ngưỡng cứng `mem_fragmentation_ratio > 1.5` cho mọi Redis.
+**Look at both bytes and ratios**, together with baseline size, peak, and trends across samples. Never set a rigid threshold like `mem_fragmentation_ratio > 1.5` for all Redis instances.
 
-## 8. MEMORY STATS: phân tích cấu trúc theo tầng
+## 8. MEMORY STATS: Analyzing Structure by Tier
 
 ```redis
 MEMORY STATS
 ```
 
-Lệnh trả nhiều thông tin (trong RESP2 thường là danh sách tên–giá trị, trong RESP3 có thể là map) như:
+The command returns extensive details (in RESP2 usually a name–value list, in RESP3 possibly a map) such as:
 
-- `peak.allocated`: đỉnh allocation của Redis.
-- `total.allocated`: bytes hiện tại.
-- `startup.allocated`: overhead ban đầu.
-- `overhead.total`: overhead quản lý/keyspace/buffers.
-- `dataset.bytes` và `dataset.percentage`.
-- `keys.count` và `keys.bytes-per-key`.
+- `peak.allocated`: Redis's peak allocation.
+- `total.allocated`: current bytes.
+- `startup.allocated`: initial overhead.
+- `overhead.total`: management/keyspace/buffer overhead.
+- `dataset.bytes` and `dataset.percentage`.
+- `keys.count` and `keys.bytes-per-key`.
 - `allocator.allocated` / `allocator.active` / `allocator.resident`.
-- `allocator-fragmentation.ratio` và `allocator-fragmentation.bytes`.
+- `allocator-fragmentation.ratio` and `allocator-fragmentation.bytes`.
 - `allocator-rss.ratio` / `allocator-rss.bytes`.
 - `rss-overhead.ratio` / `rss-overhead.bytes`.
 - `fragmentation` / `fragmentation.bytes`.
 
-Đây là một ảnh đo chi tiết hơn `INFO memory`, không phải bảng cho biết chính xác “key nào tạo bao nhiêu external fragmentation”.
+This is a finer-grained snapshot than `INFO memory`, not a table telling you "which key caused how much external fragmentation".
 
-### 8.1. Không so các field khác tên như thể cùng nghĩa
+### 8.1. Do Not Compare Differently Named Fields as Identical
 
-Ví dụ:
-- `dataset.bytes` không bằng `used_memory_rss`.
-- `keys.bytes-per-key` là trung bình theo dataset, không phải mỗi String nhỏ tiêu tốn đúng bấy nhiêu.
-- `allocator-fragmentation.bytes` không bằng `fragmentation.bytes`.
-- `peak.allocated` không bằng RSS peak toàn host.
+For example:
+- `dataset.bytes` does not equal `used_memory_rss`.
+- `keys.bytes-per-key` is a dataset average, not what every small String costs.
+- `allocator-fragmentation.bytes` does not equal `fragmentation.bytes`.
+- `peak.allocated` does not equal host-wide RSS peak.
 
-Nếu một metric thiếu trên phiên bản hiện hành, tránh thay bằng phép suy đoán không căn cứ.
+If a metric is absent on your current version, avoid substituting baseless guesses.
 
-## 9. MEMORY USAGE, DOCTOR, MALLOC-STATS: chọn đúng công cụ
+## 9. MEMORY USAGE, DOCTOR, MALLOC-STATS: Picking the Right Tool
 
 ```redis
 MEMORY USAGE lab:memory:008:product
@@ -345,74 +345,74 @@ MEMORY DOCTOR
 MEMORY MALLOC-STATS
 ```
 
-| Lệnh | Câu hỏi trả lời | Chi phí/lưu ý |
+| Command | Question answered | Cost/notes |
 | --- | --- | --- |
-| `MEMORY USAGE key` | Key/value cùng overhead cấp phát dùng bao nhiêu bytes? | Với aggregate dùng sampling; không là RSS của key |
-| `MEMORY USAGE key SAMPLES 0` | Ước tính toàn bộ nested elements | Có thể đắt trên Hash/Set/ZSet rất lớn |
-| `MEMORY STATS` | Redis allocation/overhead/allocator fragments toàn instance | Tập field tùy version |
-| `MEMORY DOCTOR` | Heuristic report về vấn đề memory | Không thay dữ liệu đo hoặc diagnosis |
-| `MEMORY MALLOC-STATS` | Thống kê allocator chi tiết (jemalloc build) | Output dài, có thể tốn thời gian, hạn chế production |
-| `MEMORY PURGE` | Yêu cầu allocator trả các pages rảnh về OS | Có thể chậm; không là defrag các object sống |
+| `MEMORY USAGE key` | How many bytes do key/value and allocation overhead use? | Uses sampling on aggregates; not per-key RSS |
+| `MEMORY USAGE key SAMPLES 0` | Estimate all nested elements | Can be expensive on very large Hashes/Sets/ZSets |
+| `MEMORY STATS` | Instance-wide Redis allocation/overhead/allocator fragments | Field set varies by version |
+| `MEMORY DOCTOR` | Heuristic report on memory issues | Does not replace measurements or diagnosis |
+| `MEMORY MALLOC-STATS` | Detailed allocator statistics (jemalloc build) | Long output, can be slow, restricted in production |
+| `MEMORY PURGE` | Requests allocator to return free pages to OS | Can be slow; does not defrag live objects |
 
-### 9.1. MEMORY USAGE không định vị được “key gây phân mảnh”
+### 9.1. MEMORY USAGE Cannot Pinpoint "Keys Causing Fragmentation"
 
-`MEMORY USAGE` báo lượng memory key cần theo Redis allocations, gồm overhead, không báo “vị trí các trang RAM được chia sẻ với key khác”. Xóa key lớn chưa chắc trả tương ứng số byte về OS ngay.
+`MEMORY USAGE` reports memory needed by the key per Redis allocations, including overhead, not "where RAM pages are shared with other keys". Deleting a large key does not guarantee returning that many bytes to the OS immediately.
 
-Lệnh có option `SAMPLES`: mặc định sample 5 nested values đối với aggregate; `SAMPLES 0` duyệt mọi phần tử để ước tính đầy đủ. **Không chạy `SAMPLES 0` trên cấu trúc hàng triệu phần tử giữa giờ cao điểm** chỉ để tìm một vài byte chênh lệch.
+The command accepts `SAMPLES`: defaults to sampling 5 nested values for aggregates; `SAMPLES 0` traverses all elements for a full estimate. **Do not run `SAMPLES 0` on multi-million-element structures during peak hours** just to find a few bytes of discrepancy.
 
-### 9.2. MEMORY DOCTOR là gợi ý
+### 9.2. MEMORY DOCTOR Is a Hint
 
-`MEMORY DOCTOR` đưa ra chẩn đoán heuristics. Nó có thể thông báo ratio bất thường, peak allocator hoặc gợi ý xử lý. Vẫn cần kiểm tra `INFO`, OS memory, COW, container limits và workload để xác định nguyên nhân gốc.
+`MEMORY DOCTOR` outputs heuristic diagnostics. It can warn about abnormal ratios, allocator peaks, or suggest actions. You still must check `INFO`, OS memory, COW, container limits, and workload to confirm root cause.
 
-### 9.3. Managed Redis có thể giới hạn lệnh
+### 9.3. Managed Redis May Restrict Commands
 
-Redis Cloud/Software có chính sách compatibility riêng; không giả định `MEMORY STATS`, `MEMORY DOCTOR`, `MEMORY PURGE` hoặc `CONFIG SET activedefrag` đều được cho phép như Redis Open Source tự quản lý. Hãy dùng metrics/control plane và hướng dẫn từ nhà cung cấp nếu command bị hạn chế.
+Redis Cloud/Software have their own compatibility policies; do not assume `MEMORY STATS`, `MEMORY DOCTOR`, `MEMORY PURGE`, or `CONFIG SET activedefrag` are all allowed like self-managed Redis Open Source. Use provider metrics/control planes and guidance when commands are restricted.
 
-## 10. Active defragmentation là gì?
+## 10. What Is Active Defragmentation?
 
-Redis hỗ trợ **active defragmentation** (online defrag) từ Redis Open Source 4.0 trong build hỗ trợ jemalloc đặc thù. Đây là cơ chế để Redis **di chuyển một số allocations còn sống sang vị trí hợp lý hơn**, nhờ vậy các trang cũ có thể trở nên rỗng, sau đó allocator có thể thu hồi/tái sử dụng chúng hiệu quả hơn.
+Redis supports **active defragmentation** (online defrag) starting in Redis Open Source 4.0 on builds with compatible jemalloc support. It is a mechanism allowing Redis to **move certain live allocations to better locations**, letting old pages become empty so the allocator can reclaim/reuse them more effectively.
 
 ```text
-Trước active defrag:
+Before active defrag:
 Page A: [LIVE1][free  ][LIVE2][free  ]
 Page B: [free ][LIVE3][free ][LIVE4]
 
-Trong quá trình:
-Redis kiểm tra allocations, có thể chuyển những object phù hợp
-sang các vùng giúp trang cũ dần ít bị giữ lại.
+During process:
+Redis inspects allocations and may relocate eligible objects
+into regions that gradually free old pages from retention.
 
-Sau khi đủ điều kiện:
-Page A: [free ][free ][free ][free ] -> có thể được allocator trả OS
+Once eligible:
+Page A: [free ][free ][free ][free ] -> allocator can return to OS
 Page B: [LIVE1][LIVE2][LIVE3][LIVE4]
 ```
 
-Sơ đồ mang tính khái niệm; thuật toán thực tế phụ thuộc jemalloc API, size class, trang/bins và cấu trúc dữ liệu Redis. Không có đảm bảo sắp xếp mọi key vào một trang hoàn hảo.
+This diagram is conceptual; the real algorithm depends on jemalloc APIs, size classes, pages/bins, and Redis data structures. There is no guarantee every key packs into a single ideal page.
 
-### 10.1. “Active” không đồng nghĩa background worker không tốn CPU
+### 10.1. "Active" Does Not Mean Zero-CPU Background Worker
 
-Redis thực hiện công việc defrag **tăng dần, có giới hạn effort**, trong logic của server. Công việc này tiêu CPU và có thể cạnh tranh với xử lý lệnh, khiến p95/p99 latency tăng nếu quá tích cực. Nó không phải một thao tác hoàn toàn miễn phí hoặc một garbage collector Java riêng biệt.
+Redis performs defrag work **incrementally with bounded effort** within server logic. This work uses CPU and can compete with command processing, raising p95/p99 latency if too aggressive. It is not a completely free operation or a separate Java garbage collector.
 
-### 10.2. Defrag bảo toàn logic dữ liệu, nhưng có chi phí tạm thời
+### 10.2. Defrag Preserves Data Logic, Yet Has Temporary Cost
 
-Mục tiêu là **giữ nguyên giá trị dữ liệu** khi thay vị trí cấp phát. Trong lúc move/reallocate vẫn có overhead CPU, thao tác memory và tác động lên cache hierarchy/COW. Tỷ lệ tiết kiệm RAM không cố định và có thể thay đổi khi workload tiếp tục churn.
+The goal is **preserving data values** while relocating allocations. During moves/reallocations there is still CPU overhead, memory operations, and impacts on cache hierarchy/COW. RAM savings are not fixed and can shift as workload churn continues.
 
-### 10.3. Không tự động chạy khi có bất kỳ free byte nào
+### 10.3. Does Not Automatically Run on Every Free Byte
 
-Active defrag dùng **ngưỡng lãng phí tính theo bytes và tỷ lệ**, cùng ngân sách CPU. Một instance RAM nhỏ hoặc fragmentation không đáng kể có thể không được kích hoạt dù config `activedefrag yes`.
+Active defrag uses **waste thresholds in both bytes and percentage**, plus a CPU budget. A small-RAM instance or negligible fragmentation may never trigger it even with `activedefrag yes`.
 
-## 11. Điều kiện bật active defragmentation
+## 11. Prerequisites for Enabling Active Defragmentation
 
-Trước khi cân nhắc bật, xác nhận:
+Before considering enabling it, verify:
 
-1. Redis build là **Redis Open Source** hoặc sản phẩm được tài liệu hóa có hỗ trợ feature.
-2. Allocator phù hợp, thường là jemalloc được Redis build hỗ trợ.
-3. Version/config có `activedefrag` và các tham số đi kèm.
-4. `allocator_frag_bytes` và `allocator_frag_ratio` cho thấy external fragmentation thực sự đáng kể.
-5. CPU p99/latency ngân sách đủ để dành effort cho defrag.
-6. Memory headroom đủ cho các tác vụ background, replication, RDB/AOF.
-7. Có rollback nếu p99 tăng, cpu saturation hoặc memory không cải thiện.
+1. The Redis build is **Redis Open Source** or a documented product supporting the feature.
+2. Compatible allocator, usually jemalloc supported by the Redis build.
+3. Version/config provides `activedefrag` and accompanying parameters.
+4. `allocator_frag_bytes` and `allocator_frag_ratio` show genuinely significant external fragmentation.
+5. CPU and p99/latency budgets can spare effort for defrag.
+6. Memory headroom is sufficient for background tasks, replication, and RDB/AOF.
+7. A rollback plan exists if p99 climbs, CPU saturates, or memory fails to improve.
 
-Kiểm tra **read-only**:
+**Read-only** checks:
 
 ```redis
 INFO server
@@ -421,22 +421,22 @@ CONFIG GET activedefrag
 CONFIG GET active-defrag-*
 ```
 
-`CONFIG GET active-defrag-*` là dạng pattern cho Redis Open Source khi ACL cho phép. Nếu phiên bản/edition không liệt kê một option, không đoán nó đã mặc định theo một tài liệu của bản khác.
+`CONFIG GET active-defrag-*` is the pattern for Redis Open Source when ACL allows. If a version/edition omits an option, do not guess its default from another version's docs.
 
-### 11.1. Khi Redis không hỗ trợ jemalloc cần thiết
+### 11.1. When Redis Lacks Required jemalloc Support
 
-Nếu chạy lệnh `CONFIG SET activedefrag yes` trên binary không hỗ trợ, Redis có thể trả lỗi rằng active defragmentation yêu cầu Redis được biên dịch với bản **jemalloc** phù hợp. Đừng cố sửa bằng flag OS tùy tiện; lựa chọn là dùng build được hỗ trợ hoặc tối ưu workload/capacity và quy trình thay node.
+Running `CONFIG SET activedefrag yes` on an unsupported binary may return an error stating active defragmentation requires Redis compiled with a compatible **jemalloc**. Do not try to force it via arbitrary OS flags; options are using a supported build or optimizing workload/capacity and node replacement procedures.
 
-### 11.2. Default thay đổi theo bản phân phối
+### 11.2. Defaults Vary by Distribution
 
-Trong file `redis.conf` chính thức của một số dòng Redis OSS, ví dụ config `activedefrag no` được chú thích là **disabled by default**. Nhưng với Redis Software/Cloud, bản build và các bản Redis khác, không nên tuyên bố một giá trị mặc định chung. **Luôn đọc config đang chạy** và lịch thay đổi của sản phẩm.
+In official `redis.conf` files of some Redis OSS lines, `activedefrag no` is commented as **disabled by default**. However, across Redis Software/Cloud, custom builds, and different releases, never assert one universal default. **Always read the running config** and product release notes.
 
-## 12. Cấu hình điều khiển active defrag
+## 12. Directives Controlling Active Defrag
 
-Ví dụ các directive trong Redis Open Source hỗ trợ:
+Example directives in supported Redis Open Source:
 
 ```conf
-# Chỉ minh họa — KHÔNG thay config production theo các con số này
+# Illustrative only — DO NOT apply these numbers to production config
 activedefrag no
 active-defrag-ignore-bytes 100mb
 active-defrag-threshold-lower 10
@@ -446,116 +446,116 @@ active-defrag-cycle-max 25
 active-defrag-max-scan-fields 1000
 ```
 
-| Tham số | Ý nghĩa | Đánh đổi |
+| Parameter | Meaning | Trade-off |
 | --- | --- | --- |
-| `activedefrag` | Cho phép/tắt active defragmentation | Tăng CPU khi thực hiện; có thể giảm external frag |
-| `active-defrag-ignore-bytes` | Lượng fragmentation lãng phí tối thiểu trước khi bắt đầu | Tránh chạy vì vài MiB không đáng kể |
-| `active-defrag-threshold-lower` | Ngưỡng % external frag bắt đầu effort | Quá thấp có thể tăng hoạt động không cần |
-| `active-defrag-threshold-upper` | Mốc % external frag dùng effort tối đa | Nên lớn hơn lower |
-| `active-defrag-cycle-min` | Mức CPU effort tối thiểu khi bắt đầu | Ảnh hưởng p99 ngay cả khi frag vừa chạm ngưỡng |
-| `active-defrag-cycle-max` | Mức CPU effort tối đa khi fragmentation cao | Quá cao có thể làm tăng latency |
-| `active-defrag-max-scan-fields` | Giới hạn số phần tử cấu trúc lớn xử lý trong một lần scan | Điều hòa pause/tiến độ defrag |
+| `activedefrag` | Enable/disable active defragmentation | Raises CPU while running; can reduce external frag |
+| `active-defrag-ignore-bytes` | Minimum wasted fragmentation before starting | Avoids running for a few negligible MiB |
+| `active-defrag-threshold-lower` | External frag % threshold to start effort | Too low can trigger unnecessary activity |
+| `active-defrag-threshold-upper` | External frag % mark using maximum effort | Should exceed lower |
+| `active-defrag-cycle-min` | Minimum CPU effort when starting | Affects p99 even right at threshold |
+| `active-defrag-cycle-max` | Maximum CPU effort when fragmentation is high | Too high can increase latency |
+| `active-defrag-max-scan-fields` | Max large-structure elements processed per scan | Smooths defrag pauses/progress |
 
-Các giá trị trên là **ví dụ thường thấy trong redis.conf**, không khẳng định default trên mọi version/managed deployment. `active-defrag-threshold-lower 10` nghĩa **10%**, không phải ratio 10 lần. `active-defrag-ignore-bytes 100mb` nghĩa khoảng 100 MB bộ nhớ phân mảnh bị lãng phí, không phải “Redis chỉ hoạt động khi total RAM >100 MB”.
+These values are **common examples from `redis.conf`**, not guaranteed defaults across every version/managed deployment. `active-defrag-threshold-lower 10` means **10%**, not a 10x ratio. `active-defrag-ignore-bytes 100mb` means roughly 100 MB of wasted fragmented memory, not "Redis only runs when total RAM > 100 MB".
 
-### 12.1. Điều kiện khởi động gồm tỷ lệ và lượng tuyệt đối
+### 12.1. Trigger Condition Combines Ratio and Absolute Bytes
 
-Một trường hợp minh họa:
-- `allocator_frag_ratio` khoảng `1.20` → external fragmentation tương đương ~20%.
-- `allocator_frag_bytes` chỉ 8 MiB.
+Illustrative case:
+- `allocator_frag_ratio` around `1.20` → external fragmentation ~20%.
+- `allocator_frag_bytes` only 8 MiB.
 - `active-defrag-ignore-bytes=100mb`.
 
-Dù tỷ lệ > lower=10%, lãng phí chỉ 8 MiB không đạt ngưỡng bytes; defrag có thể **không chạy**. Đây là hành vi có chủ đích để tránh CPU overhead khi lợi ích quá nhỏ.
+Even though ratio > lower=10%, waste of 8 MiB misses the byte threshold; defrag may **not run**. This is intentional to avoid CPU overhead when the payoff is tiny.
 
-### 12.2. Mức effort tăng theo fragmentation
+### 12.2. Effort Scales with Fragmentation
 
-Khi fragmentation nằm gần `threshold-lower`, Redis dùng effort gần `cycle-min`. Khi tăng về `threshold-upper`, effort có thể nâng tới `cycle-max`. Đó là **CPU budget/effort mục tiêu** cho hoạt động trong Redis, **không phải giới hạn tổng CPU của container** và không bảo đảm đường thẳng đơn giản với bytes được giải phóng.
+When fragmentation sits near `threshold-lower`, Redis uses effort near `cycle-min`. As it climbs toward `threshold-upper`, effort can ramp up to `cycle-max`. This is a **target CPU budget/effort** for Redis internals, **not a cap on total container CPU** and not a guaranteed linear relationship with freed bytes.
 
-### 12.3. Không tinh chỉnh đồng thời tất cả thông số
+### 12.3. Do Not Tune All Parameters at Once
 
-Nếu kết quả p99 xấu đi sau khi bật:
-1. Xem `active_defrag_running` và CPU host.
-2. Xem fragmentation có thật sự giảm không.
-3. Hạ effort hoặc tắt lại `activedefrag` theo rollback.
-4. Chỉ chỉnh một biến chính mỗi giai đoạn để có dữ liệu nhân quả.
-5. Tái đánh giá trong giờ peak và giờ ít tải.
+If p99 degrades after enabling:
+1. Check `active_defrag_running` and host CPU.
+2. Check whether fragmentation actually decreased.
+3. Lower effort or disable `activedefrag` per rollback.
+4. Change only one main variable per phase to isolate cause and effect.
+5. Re-evaluate during peak and off-peak hours.
 
-## 13. INFO stats và active_defrag_running đo cái gì?
+## 13. What Do INFO stats and active_defrag_running Measure?
 
-Theo Redis `INFO`, một số field liên quan:
+Per Redis `INFO`, related fields include:
 
 ```redis
 INFO memory
 INFO stats
 ```
 
-| Field | Cách đọc | Lưu ý |
+| Field | How to read | Note |
 | --- | --- | --- |
-| `active_defrag_running` | Mức phần trăm effort CPU mà Redis định dùng cho active defrag, 0 khi không active | Không bằng chính xác process CPU |
-| `active_defrag_hits` | Các lần reallocation value do active defrag thực hiện | Có thể phụ thuộc version |
-| `active_defrag_misses` | Các lần reallocation bị bỏ qua/không thành công | Không tự là lỗi dữ liệu |
-| `active_defrag_key_hits` | Số key đã được defrag | Không phải số key toàn DB |
-| `active_defrag_key_misses` | Số key bị bỏ qua trong xử lý | Không suy ra “mất key” |
-| `total_active_defrag_time` | Thời gian lũy kế ở điều kiện kích hoạt fragmentation | Tùy Redis version |
-| `current_active_defrag_time` | Thời gian kể từ lần fragmentation vượt ngưỡng gần nhất | Không là thời gian còn lại |
-| `allocator_frag_bytes` | External frag bytes | Metric mục tiêu để xem hiệu quả |
-| `used_memory_rss` | Process resident bytes | Đích cuối, có độ trễ khi OS reclaim |
+| `active_defrag_running` | CPU effort percentage Redis is targeting for active defrag, 0 when inactive | Not equal to exact process CPU |
+| `active_defrag_hits` | Value reallocations performed by active defrag | May depend on version |
+| `active_defrag_misses` | Reallocations skipped/unsuccessful | Not automatically a data error |
+| `active_defrag_key_hits` | Keys defragmented | Not total keys in DB |
+| `active_defrag_key_misses` | Keys skipped during processing | Does not mean "lost keys" |
+| `total_active_defrag_time` | Cumulative time spent under triggered fragmentation conditions | Redis version dependent |
+| `current_active_defrag_time` | Time elapsed since fragmentation last crossed threshold | Not remaining time |
+| `allocator_frag_bytes` | External frag bytes | Target metric for checking effectiveness |
+| `used_memory_rss` | Process resident bytes | Final target, lags behind OS reclaim |
 
-Không lấy `active_defrag_hits tăng` làm bằng chứng duy nhất rằng defrag hiệu quả; phải xem **RSS/allocator bytes, CPU, p99, eviction rate** trước và sau.
+Do not use `active_defrag_hits` rising as sole proof defrag is effective; inspect **RSS/allocator bytes, CPU, p99, and eviction rate** before and after.
 
-### 13.1. Defrag không phải hoạt động trong mọi thời điểm
+### 13.1. Defrag Does Not Run Continuously at All Times
 
-`activedefrag=yes` nhưng `active_defrag_running=0` có thể hoàn toàn bình thường: fragmentation chưa đủ ngưỡng, không có đối tượng cần di chuyển hoặc feature không active tại thời điểm lấy mẫu.
+`activedefrag=yes` with `active_defrag_running=0` can be completely normal: fragmentation hasn't reached thresholds, no relocatable objects need moving, or the feature was idle at sampling time.
 
-### 13.2. Memory giảm chậm không đồng nghĩa lỗi
+### 13.2. Slow Memory Reduction Does Not Mean a Bug
 
-Ngay cả khi `allocator_frag_bytes` giảm, `used_memory_rss` có thể không giảm lập tức do allocator resident pages chưa purge, system accounting hoặc áp lực task khác. Hãy theo dõi xu hướng nhiều phút/giờ và các tầng metric.
+Even when `allocator_frag_bytes` drops, `used_memory_rss` may not drop right away due to unpurged allocator resident pages, system accounting, or other task pressure. Track trends over minutes/hours across metric layers.
 
-## 14. MEMORY PURGE: trả trang rảnh, không dồn object sống
+## 14. MEMORY PURGE: Returning Free Pages, Not Compacting Live Objects
 
 ```redis
 MEMORY PURGE
 ```
 
-Redis mô tả lệnh này là **yêu cầu allocator cố trả những dirty pages có thể reclaim**. Nó được triển khai hữu ích khi dùng **jemalloc**; với allocator khác có thể là **no-op trả OK**.
+Redis describes this command as **asking the allocator to try to return reclaimable dirty pages**. It is usefully implemented when using **jemalloc**; on other allocators it can be a **no-op returning OK**.
 
-### 14.1. Khác nhau giữa PURGE và active defrag
+### 14.1. Differences Between PURGE and Active Defrag
 
-| Vấn đề | Active defrag | `MEMORY PURGE` |
+| Aspect | Active defrag | `MEMORY PURGE` |
 | --- | --- | --- |
-| Mục tiêu | Dồn các allocations còn sống để giảm **external frag** | Trả trang đã rảnh trong allocator về OS |
-| Target metric gần nhất | `allocator_frag_bytes` | `allocator_rss_bytes` / process RSS |
-| Điều kiện | Redis build hỗ trợ jemalloc defrag | jemalloc purge implementation |
-| Tính chất | Có thể chạy tăng dần theo ngưỡng | Lệnh chủ động, có thể tốn thời gian |
-| Gây biến đổi key? | Không đổi logic dữ liệu | Không |
-| Bảo đảm RSS giảm N bytes? | Không | Không |
-| Thay eviction? | Không | Không |
+| Goal | Compact live allocations to reduce **external frag** | Return already-free pages in the allocator to the OS |
+| Closest target metric | `allocator_frag_bytes` | `allocator_rss_bytes` / process RSS |
+| Requirement | Redis build supporting jemalloc defrag | jemalloc purge implementation |
+| Nature | Can run incrementally by threshold | Explicit command, can take time |
+| Mutates keys? | Does not change data logic | No |
+| Guarantees RSS drops by N bytes? | No | No |
+| Replaces eviction? | No | No |
 
-### 14.2. Vì sao PURGE trả OK mà RSS không thay đổi?
+### 14.2. Why Can PURGE Return OK While RSS Does Not Change?
 
-- Không có trang rảnh đủ điều kiện reclaim.
-- Trang vẫn chứa các objects đang sống.
-- Allocator thực hiện no-op vì build khác jemalloc.
-- OS/allocator reclaim theo lịch riêng hoặc metric có độ trễ.
-- Phần RSS cao nằm ngoài allocator và không phải đối tượng purge.
+- No free pages eligible for reclaim exist.
+- Pages still contain live objects.
+- Allocator executes a no-op because build is not jemalloc.
+- OS/allocator reclaims on its own schedule or metrics lag.
+- High RSS sits outside the allocator and is not purgeable.
 
-`MEMORY PURGE` **không thể lấy lại RAM của key đang dùng**, không sửa leak application/Redis module và không thay memory sizing.
+`MEMORY PURGE` **cannot reclaim RAM from keys in use**, does not fix application/Redis module leaks, and does not replace memory sizing.
 
-### 14.3. Không gọi PURGE từ request path
+### 14.3. Do Not Call PURGE from Request Paths
 
-Time complexity phụ thuộc lượng memory allocator, có thể chậm; đây là **lệnh quản trị**. Không gọi từ mỗi HTTP request, cron mỗi vài giây hoặc mọi khi `mem_fragmentation_ratio > 1.2`.
+Time complexity scales with allocator memory and can be slow; this is an **administrative command**. Never call it from HTTP requests, cron jobs every few seconds, or whenever `mem_fragmentation_ratio > 1.2`.
 
-Nếu phải dùng trên Redis OSS tự quản lý, làm trong **lab/staging hoặc cửa sổ vận hành được phê duyệt**, đo thời gian lệnh và p99, và có rollback chiến lược nếu độ trễ tăng.
+If required on self-managed Redis OSS, run it in **lab/staging or an approved maintenance window**, measure command duration and p99, and keep a rollback strategy if latency spikes.
 
-## 15. maxmemory và eviction khác hẳn phân mảnh
+## 15. maxmemory and Eviction Are Completely Different from Fragmentation
 
-Redis cho phép cấu hình:
-- `maxmemory`: ngưỡng logic dùng cho admission/eviction/OOM.
-- `maxmemory-policy`: chọn key evict (như `allkeys-lru`, `allkeys-lfu`, `volatile-ttl`) hoặc `noeviction`.
+Redis allows configuring:
+- `maxmemory`: logical threshold used for admission/eviction/OOM.
+- `maxmemory-policy`: picks keys to evict (such as `allkeys-lru`, `allkeys-lfu`, `volatile-ttl`) or `noeviction`.
 
-**Eviction loại dữ liệu khỏi keyspace** để Redis có thể tiếp tục cấp phát cho write trong giới hạn. **Active defrag thay cách sắp xếp vùng nhớ của những object còn sống**. Hai mục tiêu khác nhau.
+**Eviction removes data from the keyspace** so Redis can keep allocating for writes within limits. **Active defrag changes memory placement of surviving objects**. The two goals are different.
 
-### 15.1. Ví dụ “used_memory thấp nhưng host OOM”
+### 15.1. Example: "Low used_memory Yet Host OOM"
 
 ```text
 maxmemory = 6 GiB
@@ -564,24 +564,24 @@ used_memory_rss = 7.5 GiB
 container limit = 7 GiB
 ```
 
-Redis có thể **chưa đạt maxmemory**, nhưng container đã thiếu RAM và có nguy cơ OOMKill do RSS/cgroup accounting. Bật `allkeys-lru` chưa chắc giải quyết ngay vì:
-- Eviction kích hoạt theo memory accounting phù hợp, không theo RSS toàn tiến trình.
-- Xóa key có thể tạo free chunks chứ chưa trả trang cho OS.
-- RDB/AOF fork, buffers và OS overhead vẫn tồn tại.
+Redis may **not have hit `maxmemory`**, yet the container is out of RAM and risks OOMKill under RSS/cgroup accounting. Enabling `allkeys-lru` won't necessarily fix it immediately because:
+- Eviction triggers per applicable memory accounting, not total process RSS.
+- Deleting keys can leave free chunks without returning pages to the OS.
+- RDB/AOF forks, buffers, and OS overhead still remain.
 
-Giải pháp cần xác định tầng memory, tăng headroom, giới hạn workload và theo dõi allocator/OS.
+Fixing it requires identifying the memory layer, adding headroom, bounding workload, and monitoring allocator/OS.
 
 ### 15.2. mem_not_counted_for_evict
 
-Redis có `mem_not_counted_for_evict` cho các vùng bộ nhớ như buffer replication/AOF không được tính khi quyết định eviction, tránh một số vòng lặp tự khuếch đại. **Không coi vùng này là không tiêu tốn RAM thực.**
+Redis reports `mem_not_counted_for_evict` for areas like replication/AOF buffers excluded from eviction decisions, avoiding self-amplifying loops. **Never treat this region as costing zero physical RAM.**
 
-### 15.3. Vì sao tăng maxmemory không chữa phân mảnh?
+### 15.3. Why Raising maxmemory Does Not Fix Fragmentation
 
-Tăng `maxmemory` cho phép Redis lưu **nhiều allocation logic hơn**, nhưng không làm các trang allocator đang phân mảnh tự gộp lại. Khi RSS đã sát RAM thật, tăng maxmemory có thể đẩy tiến trình đến OOMKill.
+Raising `maxmemory` lets Redis hold **more logical allocations**, yet does not coalesce fragmented allocator pages. When RSS is already near physical RAM, raising `maxmemory` can push the process into OOMKill.
 
-## 16. DEL, UNLINK, TTL và lazy freeing
+## 16. DEL, UNLINK, TTL, and Lazy Freeing
 
-`DEL` xóa key và trả allocation cho Redis/allocator, trong đó một số cấu trúc lớn có thể làm main thread tốn thời gian giải phóng. `UNLINK` tách key khỏi keyspace nhanh và để phần lớn reclaim memory xảy ra **bất đồng bộ**.
+`DEL` deletes keys and returns allocations to Redis/the allocator, where large structures can keep the main thread busy freeing memory. `UNLINK` detaches keys from the keyspace fast and lets most memory reclamation happen **asynchronously**.
 
 ```redis
 DEL lab:memory:008:small
@@ -589,48 +589,48 @@ UNLINK lab:memory:008:large
 INFO memory
 ```
 
-### 16.1. UNLINK không làm RSS giảm ngay
+### 16.1. UNLINK Does Not Lower RSS Immediately
 
-Có hai độ trễ:
-1. **Lazy free:** object chưa được worker thread giải phóng hoàn tất.
-2. **Allocator/OS:** dù memory logic đã free, trang resident chưa được trả OS.
+There are two delays:
+1. **Lazy free:** the worker thread has not finished freeing the object yet.
+2. **Allocator/OS:** even after logical memory is freed, resident pages are not returned to the OS yet.
 
-Có thể theo dõi:
+You can monitor:
 
 ```redis
 INFO memory
 INFO stats
 ```
 
-Các field `lazyfree_pending_objects` và `lazyfreed_objects` giúp quan sát lazyfree. Khi pending lớn, đừng vội kết luận Redis “không nhả RAM” nếu asynchronous cleanup chưa xong.
+Fields `lazyfree_pending_objects` and `lazyfreed_objects` help observe lazyfree. When pending is high, do not jump to conclude Redis "is not releasing RAM" while asynchronous cleanup is still running.
 
-### 16.2. TTL expiration và eviction cũng tạo churn
+### 16.2. TTL Expiration and Eviction Also Create Churn
 
-Khi nhiều key TTL ngắn hết hạn cùng lúc, Redis có thể giải phóng hàng loạt allocations với kích thước khác nhau. Điều này có thể tạo ra sự phân mảnh ngoài, đặc biệt khi key sống xen key đã xóa.
+When many short-TTL keys expire simultaneously, Redis can free batches of differently sized allocations. That can generate external fragmentation, especially when live keys sit interleaved with deleted keys.
 
-Dàn đều TTL có thể giúp workload ổn định hơn trong một số thiết kế cache, nhưng không nên đổi TTL của session/auth chỉ để giảm fragmentation nếu làm sai semantics nghiệp vụ.
+Spreading TTLs out can smooth workloads in some cache designs, though do not alter session/auth TTLs solely to reduce fragmentation if doing so breaks business semantics.
 
-### 16.3. Không xóa dữ liệu thật để “tạo chỗ”
+### 16.3. Do Not Delete Real Data to "Make Space"
 
-Không dùng `FLUSHDB`, `FLUSHALL` hoặc xóa ồ ạt keys trên production chỉ để làm giảm ratio. Nó phá dữ liệu và có thể tạo thêm churn, trong khi RSS vẫn không giảm ngay.
+Never run `FLUSHDB`, `FLUSHALL`, or mass-delete keys in production just to lower a ratio. It destroys data and can create even more churn while RSS still fails to drop right away.
 
-## 17. Data types và encoding ảnh hưởng allocation pattern
+## 17. Data Types and Encodings Affect Allocation Patterns
 
-Redis tối ưu bộ nhớ bằng nhiều encoding/representation. Ví dụ:
-- String nhỏ, số nguyên và String lớn có allocation khác.
-- Hash nhỏ có thể dùng encoding compact; Hash lớn chuyển sang hash table.
-- Set, Sorted Set, List và Streams có cấu trúc nội bộ với node/field metadata.
-- Redis Streams với nhiều entries/trim có churn khác cache String thông thường.
+Redis optimizes memory through multiple encodings/representations. For example:
+- Small Strings, integers, and large Strings allocate differently.
+- Small Hashes can use compact encodings; large Hashes switch to hash tables.
+- Sets, Sorted Sets, Lists, and Streams have internal structures with node/field metadata.
+- Redis Streams with many entries/trims exhibit different churn than simple String caches.
 
-Khi dữ liệu nhỏ được lưu thành nhiều keys riêng, overhead dictionary và key metadata có thể cao hơn lưu một số field trong Hash phù hợp. Tuy nhiên, không gom tất cả vào một Hash khổng lồ chỉ để giảm overhead:
-- Hash quá lớn ảnh hưởng chi phí cập nhật và vận hành.
-- TTL theo key không trực tiếp tương đương TTL từng field ở mọi version.
-- Một hot key có thể trở thành bottleneck.
-- Migration encoding có thể làm tăng memory/CPU tạm thời.
+When small data is stored as many individual keys, dictionary and key metadata overhead can exceed storing fields inside an appropriate Hash. However, do not cram everything into one giant Hash just to cut overhead:
+- Overly large Hashes degrade update costs and operations.
+- Key-level TTL does not directly equate to per-field TTL across all versions.
+- One hot key can become a bottleneck.
+- Encoding migration can temporarily spike memory/CPU.
 
-### 17.1. MEMORY USAGE đo key, OBJECT ENCODING đo representation
+### 17.1. MEMORY USAGE Measures Keys, OBJECT ENCODING Measures Representation
 
-Trong **lab**:
+In a **lab**:
 
 ```redis
 SET lab:memory:008:counter 12345
@@ -640,40 +640,40 @@ MEMORY USAGE lab:memory:008:profile
 OBJECT ENCODING lab:memory:008:profile
 ```
 
-Giá trị bytes/encoding khác theo Redis version/build/architecture và config thresholds. Không cứng hóa số đo của một máy thành tiêu chuẩn cho mọi server.
+Byte counts/encodings vary by Redis version/build/architecture and config thresholds. Never hardcode one machine's measurements as a standard across all servers.
 
-### 17.2. Chia nhỏ hay gộp key là quyết định nghiệp vụ
+### 17.2. Splitting vs. Grouping Keys Is a Business Decision
 
-Tối ưu key design có thể giảm `used_memory` và overhead, nhưng **không nhất thiết giảm trực tiếp `allocator_frag_ratio`**. Đánh giá đồng thời update patterns, TTL, lệnh atomic cần thiết, Redis Cluster hash slots và Java access patterns.
+Optimizing key design can shrink `used_memory` and overhead, yet **does not necessarily lower `allocator_frag_ratio` directly**. Evaluate update patterns, TTLs, required atomic commands, Redis Cluster hash slots, and Java access patterns together.
 
-## 18. RDB/AOF fork, copy-on-write và memory fragmentation
+## 18. RDB/AOF Fork, Copy-on-Write, and Memory Fragmentation
 
-Redis persistence `BGSAVE` và `BGREWRITEAOF` thường liên quan tạo child process bằng `fork()`. Sau fork, parent và child có thể chia sẻ memory pages cho tới khi có write; **copy-on-write (COW)** giữ phiên bản trang cũ cho child.
+Redis persistence `BGSAVE` and `BGREWRITEAOF` typically involve spawning a child process via `fork()`. After fork, parent and child can share memory pages until writes occur; **copy-on-write (COW)** preserves the old page version for the child.
 
 ```text
-Trước fork:
+Before fork:
 Parent -> Page A
 
-Sau fork:
+After fork:
 Parent ---+
-          +--> Page A (chung)
+          +--> Page A (shared)
 Child  ---+
 
-Parent sửa dữ liệu trên Page A:
+Parent modifies data on Page A:
 Parent ------> Page A' (COW)
-Child  ------> Page A  (để ghi snapshot/rewrite)
+Child  ------> Page A  (for writing snapshot/rewrite)
 ```
 
-### 18.1. Fragmentation và COW là hai loại overhead khác nhau
+### 18.1. Fragmentation and COW Are Two Different Overheads
 
-- **External fragmentation:** lãng phí trong allocator active pages.
-- **COW:** trang memory bị sao chép do parent write khi child đang dùng ảnh cũ.
-- **RSS parent vs RSS child:** hai process có thể cùng map trang vật lý, vì vậy **không cộng ngây thơ hai RSS** làm RAM thật; dùng host/cgroup metrics, PSS/USS nếu cần.
-- **Container memory:** cần headroom cho child, buffers và memory pressure.
+- **External fragmentation:** waste inside allocator active pages.
+- **COW:** memory pages copied due to parent writes while child uses the old image.
+- **Parent RSS vs. Child RSS:** both processes can map the same physical pages, so **never naively sum both RSS values** as real RAM; use host/cgroup metrics, PSS/USS if needed.
+- **Container memory:** needs headroom for child, buffers, and memory pressure.
 
-COW không phải “memory leak”. Active defrag có thể tạo thêm memory writes/reallocations và tương tác với fork; chính sách phiên bản Redis có thể điều tiết hoạt động này khi child đang chạy. Không mặc định “cứ bật activedefrag là BGSAVE chắc chắn chạy đồng thời bình thường và không tốn thêm RAM”.
+COW is not a "memory leak". Active defrag can generate extra memory writes/reallocations and interact with forks; Redis version policies may throttle defrag activity while a child is running. Do not assume "enabling `activedefrag` guarantees `BGSAVE` runs concurrently as normal without extra RAM".
 
-### 18.2. Metric cần kết hợp
+### 18.2. Metrics to Combine
 
 ```redis
 INFO memory
@@ -681,77 +681,77 @@ INFO persistence
 INFO stats
 ```
 
-Theo dõi:
+Monitor:
 - `rdb_bgsave_in_progress`, `aof_rewrite_in_progress`.
-- `rdb_last_cow_size`, `aof_last_cow_size` khi version hỗ trợ.
-- `latest_fork_usec` (thời gian fork).
-- Peak RSS của Redis/container và OOM events.
-- `allocator_frag_bytes`, `allocator_rss_bytes` trước/sau fork.
-- p99 latency khi child process đang hoạt động.
+- `rdb_last_cow_size`, `aof_last_cow_size` when supported by version.
+- `latest_fork_usec` (fork duration).
+- Redis/container peak RSS and OOM events.
+- `allocator_frag_bytes`, `allocator_rss_bytes` before/after fork.
+- p99 latency while the child process is active.
 
-### 18.3. Transparent Huge Pages và swapping
+### 18.3. Transparent Huge Pages and Swapping
 
-Theo hướng dẫn vận hành Redis Linux, Transparent Huge Pages (THP) có thể tăng độ trễ/COW sau fork. Swapping cũng tạo latency spikes. Khi thấy RSS cao hoặc p99 xấu, kiểm tra OS-level THP, page faults/swap I/O và memory pressure trước khi chỉ đổ lỗi allocator.
+Per Redis Linux operational guides, Transparent Huge Pages (THP) can worsen latency/COW after fork. Swapping also causes latency spikes. When seeing high RSS or poor p99, check OS-level THP, page faults/swap I/O, and memory pressure before blaming only the allocator.
 
-**Không tự chạy lệnh chỉnh kernel sysctl/THP trên production** từ bài học; thay đổi hạ tầng phải được SRE kiểm chứng trên đúng OS/container.
+**Do not execute kernel sysctl/THP changes on production** based solely on this lesson; infrastructure changes must be validated by SREs on the exact OS/container.
 
-## 19. Container và Kubernetes: maxmemory không phải cgroup limit
+## 19. Containers and Kubernetes: maxmemory Is Not the cgroup Limit
 
-Trong Kubernetes, giả sử container memory limit là 8 GiB còn Redis `maxmemory=7.8 GiB`. Đây thường là cấu hình **thiếu headroom** nếu Redis còn:
+In Kubernetes, suppose the container memory limit is 8 GiB while Redis `maxmemory=7.8 GiB`. This config usually **lacks headroom** if Redis also has:
 - allocator fragmentation/retained pages,
 - server code/stack,
-- replication backlog và client output buffers,
+- replication backlog and client output buffers,
 - AOF/RDB child/COW,
-- transient operations và module memory.
+- transient operations and module memory.
 
-Nếu cgroup đạt giới hạn, container có thể bị **OOMKilled** dù Redis chưa trả `OOM command not allowed` cho client.
+If the cgroup hits its limit, the container can be **OOMKilled** even if Redis has not returned `OOM command not allowed` to clients.
 
-### 19.1. Bộ chỉ số nên giám sát
+### 19.1. Recommended Metric Stack to Monitor
 
-| Tầng | Chỉ số |
+| Layer | Metrics |
 | --- | --- |
 | Redis logical | `used_memory`, `maxmemory`, `used_memory_peak` |
 | Allocator | `allocator_frag_bytes`, `allocator_rss_bytes` |
-| Process | `used_memory_rss`, CPU và page faults |
+| Process | `used_memory_rss`, CPU, and page faults |
 | Pod/container | Memory working set/usage, OOMKilled, limits/requests |
 | Host | Free RAM, swap, page cache, THP/fork events |
 | Persistence | COW bytes, child process duration |
 | Application | Redis command latency, connection errors, cache hit/eviction |
 
-### 19.2. Không đặt ngưỡng bằng một phần trăm cố định
+### 19.2. Do Not Set Thresholds by a Fixed Percentage
 
-Mức headroom hợp lý phụ thuộc dataset, write churn, RDB/AOF strategy, replicas, client count, cgroup và overhead. Một chiến lược an toàn hơn là **đo peak thực tế** trong load test/chaos drill và đặt `maxmemory` sao cho host/container vẫn còn chỗ cho phần RSS khác và COW.
+Reasonable headroom depends on dataset, write churn, RDB/AOF strategy, replicas, client count, cgroup, and overhead. A safer strategy is to **measure real peaks** during load tests/chaos drills and set `maxmemory` so the host/container still has space for other RSS and COW.
 
-### 19.3. Khi node còn ổn nhưng pod bị OOMKilled
+### 19.3. When the Node Looks Fine Yet the Pod Gets OOMKilled
 
-Host có thể còn RAM trống, nhưng container đã chạm **cgroup limit riêng**. Đọc metrics cgroup và sự kiện Pod, không chỉ `free -m` của host. Redis active defrag không thể giải quyết mọi nguyên nhân container OOM khi workload/lệnh đang tăng quá nhanh.
+The host may still have free RAM while the container hits **its own cgroup limit**. Read cgroup metrics and Pod events, not just host `free -m`. Redis active defrag cannot fix all container OOM causes when workload/commands spike too quickly.
 
-## 20. Replication và Redis Cluster: quản lý memory theo node
+## 20. Replication and Redis Cluster: Managing Memory Per Node
 
-Trong Redis Cluster, mỗi primary/replica là một Redis process có:
-- dataset của shard,
-- allocator riêng,
-- RSS/fragmentation riêng,
-- memory limit và eviction policy riêng,
-- client/replication buffers riêng.
+In Redis Cluster, each primary/replica is a Redis process with its own:
+- shard dataset,
+- allocator,
+- RSS/fragmentation,
+- memory limit and eviction policy,
+- client/replication buffers.
 
-Không cộng `mem_fragmentation_ratio` của các node rồi chia số node để đo tỷ lệ fragmentation của cluster. Nếu cần bức tranh tổng, dùng **bytes có trọng số**, xem từng shard và đặc biệt các node nóng.
+Do not sum `mem_fragmentation_ratio` across nodes and divide by node count to measure cluster fragmentation. For an overall picture, use **byte-weighted** totals, inspect each shard, and watch hot nodes especially.
 
-### 20.1. Replica cũng có thể phân mảnh
+### 20.1. Replicas Can Fragment Too
 
-Replica áp dụng write stream, xóa key và cấp phát allocations; do đó nó có fragmentation và allocator resident overhead riêng. Một primary `allocator_frag_ratio=1.03` không bảo đảm replica cùng shard cũng 1.03.
+Replicas apply write streams, delete keys, and allocate memory; thus they develop their own fragmentation and allocator resident overhead. A primary with `allocator_frag_ratio=1.03` does not guarantee its replica is also 1.03.
 
-### 20.2. Resharding làm memory thay đổi không đều
+### 20.2. Resharding Changes Memory Unevenly
 
-Khi chuyển slot, source/destination có giai đoạn cùng phát sinh memory overhead cho migration, buffers và key movement. Sau khi slot rời source, `used_memory` có thể giảm nhưng RSS không giảm ngay. Không kết luận “resharding thất bại” chỉ vì source RSS vẫn cao trong vài phút.
+During slot migration, source and destination temporarily both incur memory overhead for migration, buffers, and key movement. After slots leave the source, `used_memory` may drop while RSS does not drop right away. Do not conclude "resharding failed" just because source RSS stays high for a few minutes.
 
-### 20.3. Failover và thay role
+### 20.3. Failover and Role Changes
 
-Sau promotion, node trước đây là replica trở thành primary, workload read/write thay đổi. Nhiều kết nối/TTL/eviction patterns cũng thay đổi, nên fragmentation theo node có thể khác. Cần alert theo **role và node identity**, không dựa vào một địa chỉ cứng.
+After promotion, a former replica becomes primary and its read/write workload shifts. Connections/TTL/eviction patterns also change, so per-node fragmentation can shift. Alert by **role and node identity**, not a single hardcoded address.
 
-## 21. Java Jedis: thu thập số liệu mà không can thiệp Redis
+## 21. Java Jedis: Collecting Metrics Without Interfering with Redis
 
-Một service Java có thể đọc `INFO memory` và `INFO stats` từ Redis. Ví dụ dùng `JedisPool` và API phổ biến của Jedis:
+A Java service can read `INFO memory` and `INFO stats` from Redis. Example using `JedisPool` and standard Jedis APIs:
 
 ```java
 import java.util.HashMap;
@@ -802,9 +802,9 @@ public final class RedisMemoryProbe {
 }
 ```
 
-Đoạn code chỉ **đọc INFO**, không chạy `CONFIG SET` hoặc `MEMORY PURGE`. Tùy Jedis version, client có thể có API RedisClient/RedisClusterClient khác; kiểm tra dependency khi triển khai thật.
+This code only **reads INFO**, without calling `CONFIG SET` or `MEMORY PURGE`. Depending on Jedis version, clients may have different `RedisClient`/`RedisClusterClient` APIs; verify dependencies in real deployments.
 
-### 21.1. Tính ratio đúng trong Java
+### 21.1. Computing Ratios Properly in Java
 
 ```java
 var m = probe.getMemoryInfo();
@@ -830,21 +830,21 @@ System.out.printf(
 );
 ```
 
-**Lưu ý:** đây là đoạn code phân tích **một mẫu INFO tại một thời điểm**, không phải bộ giám sát hoàn chỉnh. Metric chụp liên tục trong lúc Redis cấp phát/xóa có thể thay đổi, nên cần time series và ngưỡng ổn định.
+**Note:** this snippet analyzes **a single INFO snapshot at one point in time**, not a full monitoring system. Metrics captured while Redis is actively allocating/freeing can fluctuate, so use time series and stable thresholds.
 
-### 21.2. Với Redis Cluster
+### 21.2. For Redis Cluster
 
-Đối với Cluster, mỗi node có memory metrics riêng. Không gọi một `INFO memory` trên một seed node và coi đó là toàn bộ cluster. Thu thập bằng các kết nối tới từng node được phép hoặc hệ thống metrics đã hỗ trợ cluster-aware scraping.
+In Cluster, each node has separate memory metrics. Do not call `INFO memory` once on a seed node and treat it as the whole cluster. Collect via connections to each authorized node or a cluster-aware scraping system.
 
-### 21.3. Không tự động “chữa” bằng CONFIG SET từ HTTP API
+### 21.3. Never Auto-"Fix" with CONFIG SET from an HTTP API
 
-Một HTTP API không nên quyết định `CONFIG SET activedefrag yes` khi một mẫu metric vượt ngưỡng. Tác vụ này cần quyền quản trị, thử nghiệm hiệu năng và change control. Tách account chỉ-đọc cho observability khỏi account có quyền thay đổi cấu hình Redis.
+An HTTP API must not decide to run `CONFIG SET activedefrag yes` whenever one metric sample crosses a threshold. That requires administrative privileges, performance testing, and change control. Separate read-only observability accounts from accounts permitted to modify Redis config.
 
-## 22. Bài thực hành an toàn — chỉ quan sát memory
+## 22. Safe Hands-On Practice — Observing Memory Only
 
-**Điều kiện:** Redis Open Source **dành riêng cho lab** hoặc endpoint mà bạn được cấp quyền quan sát. Nếu dùng managed Redis, lệnh `MEMORY STATS`/`CONFIG GET` có thể bị hạn chế; chỉ sử dụng số liệu được sản phẩm cho phép.
+**Condition:** Redis Open Source **dedicated to lab use** or an endpoint where you hold observation permission. On managed Redis, `MEMORY STATS`/`CONFIG GET` may be restricted; use only metrics permitted by the product.
 
-### 22.1. Lấy baseline
+### 22.1. Capture Baseline
 
 ```redis
 PING
@@ -854,14 +854,14 @@ INFO stats
 MEMORY STATS
 ```
 
-Ghi:
+Record:
 - `mem_allocator`, Redis version.
 - `used_memory`, `used_memory_rss`, `used_memory_peak`.
 - `allocator_allocated`, `allocator_active`, `allocator_resident`.
 - `allocator_frag_bytes`, `allocator_rss_bytes`, `rss_overhead_bytes`.
-- `active_defrag_running` và `active_defrag_hits` nếu có.
+- `active_defrag_running` and `active_defrag_hits` if present.
 
-### 22.2. Xem cấu hình nhưng không thay đổi
+### 22.2. View Configuration Without Modifying
 
 ```redis
 CONFIG GET maxmemory
@@ -870,9 +870,9 @@ CONFIG GET activedefrag
 CONFIG GET active-defrag-*
 ```
 
-Nếu trả `NOPERM`, ghi nhận hạn chế quyền và dừng bước này. Không yêu cầu quyền admin rộng chỉ để làm lab.
+If `NOPERM` is returned, note the permission restriction and stop this step. Do not request broad admin permissions just for lab exercises.
 
-### 22.3. Tạo vài key nhỏ trong namespace lab
+### 22.3. Create Several Small Keys in a Lab Namespace
 
 ```redis
 SET lab:memory:008:product:1 keyboard
@@ -883,7 +883,7 @@ ZADD lab:memory:008:scores 10 user1 20 user2
 EXPIRE lab:memory:008:product:1 600
 ```
 
-Đo theo key:
+Measure per key:
 
 ```redis
 MEMORY USAGE lab:memory:008:product:1
@@ -892,9 +892,9 @@ OBJECT ENCODING lab:memory:008:profile:1
 MEMORY STATS
 ```
 
-So sánh bytes từng kiểu dữ liệu và tổng memory toàn server. **Không kỳ vọng năm key tạo fragmentation đủ lớn cho active defrag chạy**; chúng chỉ chứng minh cách đọc metric và hiểu allocator overhead.
+Compare bytes per data type and total server memory. **Do not expect five keys to create enough fragmentation to trigger active defrag**; they merely demonstrate reading metrics and understanding allocator overhead.
 
-### 22.4. Xóa đúng key lab bằng UNLINK
+### 22.4. Delete Only Lab Keys with UNLINK
 
 ```redis
 UNLINK lab:memory:008:product:1
@@ -904,30 +904,30 @@ UNLINK lab:memory:008:tags
 UNLINK lab:memory:008:scores
 ```
 
-Quan sát:
+Observe:
 
 ```redis
 INFO memory
 INFO stats
 ```
 
-Đặt câu hỏi:
-- `used_memory` có giảm không?
-- `used_memory_rss` có giảm ngay không?
-- `allocator_frag_bytes` có khác không?
-- Có `lazyfree_pending_objects` không?
+Ask:
+- Did `used_memory` drop?
+- Did `used_memory_rss` drop immediately?
+- Did `allocator_frag_bytes` change?
+- Is there any `lazyfree_pending_objects`?
 
-**Lưu ý:** khác biệt vài KiB/MiB ở Redis process nhỏ có thể bị noise và startup overhead chi phối; không lấy một lần đọc để kết luận defrag.
+**Note:** differences of a few KiB/MiB on a small Redis process can be dominated by noise and startup overhead; do not draw defrag conclusions from a single reading.
 
-## 23. Bài thực hành mở rộng — phân tích churn trên máy cô lập
+## 23. Extended Practice — Analyzing Churn on an Isolated Machine
 
-Để thấy fragmentation rõ cần workload đủ lớn, churn lặp và phân bố allocation đa dạng. Tuy nhiên **không cần tự tạo hàng triệu key** hoặc tăng Redis lab gần OOM để học.
+Observing clear fragmentation requires a sufficiently large workload, repeated churn, and varied allocation distributions. However, **there is no need to create millions of keys** or push a lab Redis near OOM just to learn.
 
-Một mô phỏng giới hạn trong **Redis lab hoàn toàn cô lập** có thể dùng một shell Bash:
+A bounded simulation on a **completely isolated lab Redis** can use a Bash loop:
 
 ```bash
-# Chỉ trên Redis LAB local, KHÔNG chạy trên production/shared instance.
-# Giới hạn 200 keys nhỏ, không ép Redis dùng nhiều RAM.
+# ONLY on a local LAB Redis; DO NOT run on production/shared instances.
+# Limited to 200 small keys, without forcing high RAM usage.
 for i in $(seq 1 200); do
   redis-cli -h 127.0.0.1 -p 6379 SET \
     "lab:memory:008:churn:$i" "payload-$i" >/dev/null
@@ -935,7 +935,7 @@ done
 
 redis-cli -h 127.0.0.1 -p 6379 INFO memory
 
-# Xóa một nửa key để tạo churn nhỏ, không bảo đảm thấy fragmentation.
+# Delete half the keys to create minor churn; fragmentation is not guaranteed to appear.
 for i in $(seq 1 2 199); do
   redis-cli -h 127.0.0.1 -p 6379 UNLINK \
     "lab:memory:008:churn:$i" >/dev/null
@@ -943,41 +943,41 @@ done
 
 redis-cli -h 127.0.0.1 -p 6379 INFO memory
 
-# Dọn nửa còn lại.
+# Clean up the remaining half.
 for i in $(seq 2 2 200); do
   redis-cli -h 127.0.0.1 -p 6379 UNLINK \
     "lab:memory:008:churn:$i" >/dev/null
 done
 ```
 
-### 23.1. Vì sao lab nhỏ có thể không thay đổi RSS?
+### 23.1. Why Might a Small Lab Not Change RSS?
 
-- Redis process có startup memory cố định.
-- Allocator tái sử dụng blocks nhỏ rất hiệu quả.
-- Dữ liệu có thể vừa đủ nằm trong một vài trang.
-- `active-defrag-ignore-bytes` thường yêu cầu lượng lãng phí lớn hơn rất nhiều.
-- Metric RSS theo OS có độ phân giải/overhead cố định.
+- The Redis process has fixed startup memory.
+- The allocator reuses small blocks very efficiently.
+- Data may fit comfortably inside a handful of pages.
+- `active-defrag-ignore-bytes` usually requires much larger waste.
+- OS RSS metrics have fixed granularity/overhead.
 
-Kết quả “không thấy thay đổi đáng kể” là **hợp lệ**. Đừng vô hạn tăng key count hoặc vô tình chạy ở production chỉ để tạo ra một đồ thị đẹp.
+Seeing "no significant change" is a **valid** outcome. Do not endlessly crank up key counts or accidentally run in production just to produce a pretty graph.
 
-### 23.2. Nếu cần benchmark thực sự
+### 23.2. If a Real Benchmark Is Needed
 
-Dùng staging với dataset đại diện, giới hạn RAM/cgroup, monitoring, load test có deadline và rollback. Đo churn nhiều giờ, không ép lab vài trăm key phản ánh allocator behavior của một service hàng chục GiB.
+Use staging with a representative dataset, RAM/cgroup limits, monitoring, deadline-bounded load tests, and rollback. Measure churn over hours; do not expect a few-hundred-key lab to mirror the allocator behavior of a tens-of-GiB service.
 
-## 24. Bật thử active defrag trên staging — runbook có kiểm soát
+## 24. Testing Active Defrag on Staging — Controlled Runbook
 
-Đây là **quy trình vận hành tham khảo**, không phải lệnh cần chạy trong bài lab cơ bản.
+This is a **reference operational procedure**, not commands required for the basic lab.
 
-### 24.1. Kiểm tra trước thay đổi
+### 24.1. Pre-Change Verification
 
-- Đã xác minh external fragmentation **bằng cả `allocator_frag_bytes` và `allocator_frag_ratio`**.
-- Đã xác minh Redis Open Source build hỗ trợ jemalloc defrag.
-- Có baseline ít nhất vài chu kỳ workload, gồm peak/off-peak.
-- Có SLO p95/p99, CPU, RSS/heap, evictions và memory headroom.
-- Có snapshot/backup và HA/failover strategy phù hợp.
-- Có phê duyệt thay đổi và rollback.
+- Confirmed external fragmentation **via both `allocator_frag_bytes` and `allocator_frag_ratio`**.
+- Verified the Redis Open Source build supports jemalloc defrag.
+- Captured baselines over at least several workload cycles, including peak/off-peak.
+- Established p95/p99 SLOs, CPU, RSS/heap, evictions, and memory headroom.
+- Confirmed appropriate snapshots/backups and HA/failover strategy.
+- Secured change approval and rollback plan.
 
-### 24.2. Thay đổi mẫu — chỉ trên staging được phép
+### 24.2. Sample Change — Only on Authorized Staging
 
 ```redis
 CONFIG GET activedefrag
@@ -985,294 +985,294 @@ CONFIG GET active-defrag-*
 CONFIG SET activedefrag yes
 ```
 
-Nếu không hỗ trợ, Redis có thể trả lỗi về jemalloc; **dừng lại**, không đổi binary/allocator ngay giữa production.
+If unsupported, Redis may return a jemalloc error; **stop**—never swap binaries/allocators on the fly in production.
 
-Sau khi bật, theo dõi:
+After enabling, monitor:
 
 ```redis
 INFO memory
 INFO stats
 ```
 
-Các tham số `active-defrag-cycle-min`/`max` có thể tinh chỉnh **chỉ sau khi đo**, và thay đổi runtime có thể không tồn tại sau restart nếu cấu hình deployment chưa cập nhật.
+Parameters `active-defrag-cycle-min`/`max` can be tuned **only after measuring**, and runtime changes may not survive restarts unless deployment configuration is updated too.
 
-### 24.3. Điều kiện rollback
+### 24.3. Rollback Conditions
 
-Tắt lại trên staging/production theo change control nếu:
-- p99 Redis/API tăng vượt ngân sách.
-- CPU saturation hoặc timeout tăng.
-- Fragmentation bytes không giảm đáng kể sau workload đủ dài.
-- COW/RDB/AOF overhead tăng không chấp nhận.
-- Replica lag, client errors hoặc Cluster health xấu đi.
+Disable again on staging/production per change control if:
+- Redis/API p99 exceeds budget.
+- CPU saturation or timeouts rise.
+- Fragmentation bytes fail to drop meaningfully after a sufficient workload duration.
+- COW/RDB/AOF overhead rises unacceptably.
+- Replica lag, client errors, or Cluster health deteriorate.
 
-Ví dụ rollback:
+Rollback example:
 
 ```redis
 CONFIG SET activedefrag no
 ```
 
-Chỉ có ý nghĩa nếu trước đó thay đổi trên instance được phép và có log cấu hình ban đầu. Nếu thay đổi có cả tham số cycle/threshold, rollback cần khôi phục **toàn bộ giá trị trước đó** từ change record.
+Only valid if changed on an authorized instance with initial config logged. If cycle/threshold parameters were also changed, rollback must restore **all prior values** from the change record.
 
-## 25. Thu thập time series và đánh giá bằng số liệu
+## 25. Collecting Time Series and Evaluating with Metrics
 
-Một thí nghiệm có thể có ba giai đoạn:
+An experiment can have three phases:
 
-| Giai đoạn | Cấu hình | Bằng chứng cần thu |
+| Phase | Configuration | Evidence to collect |
 | --- | --- | --- |
-| A — baseline | `activedefrag no` | Phân bố `allocator_frag_bytes`, RSS và p99 theo churn |
-| B — controlled rollout | `activedefrag yes`, effort mặc định | Tốc độ giảm fragmentation, CPU, p99, RDB COW |
-| C — tuning/rollback | Điều chỉnh một tham số hoặc tắt | So sánh dưới workload tương đương |
+| A — baseline | `activedefrag no` | Distribution of `allocator_frag_bytes`, RSS, and p99 under churn |
+| B — controlled rollout | `activedefrag yes`, default effort | Fragmentation reduction rate, CPU, p99, RDB COW |
+| C — tuning/rollback | Adjust one parameter or disable | Compare under equivalent workload |
 
-### 25.1. Các KPI tránh tối ưu sai
+### 25.1. KPIs to Avoid Mis-Optimization
 
-1. **Allocator frag bytes/ratio**: external frag có cải thiện thực?
-2. **Allocator resident / RSS**: RAM OS có được trả lại hay chỉ tái sử dụng?
-3. **Latency p95/p99/p999**: chất lượng phục vụ request có bị ảnh hưởng?
-4. **CPU system/user** và event loop latency.
-5. **Evictions/OOM/failed writes**: có giảm rủi ro capacity thật?
-6. **Replica lag**, `latest_fork_usec` và COW khi BGSAVE.
-7. **Cache hit rate** và request throughput: không làm hệ thống chậm chỉ để đạt RSS đẹp.
+1. **Allocator frag bytes/ratio**: did external frag truly improve?
+2. **Allocator resident / RSS**: was OS RAM returned or only reused?
+3. **Latency p95/p99/p999**: was request serving quality affected?
+4. **CPU system/user** and event loop latency.
+5. **Evictions/OOM/failed writes**: was real capacity risk reduced?
+6. **Replica lag**, `latest_fork_usec`, and COW during BGSAVE.
+7. **Cache hit rate** and request throughput: do not slow down the system just for a prettier RSS chart.
 
-### 25.2. Đừng so các giai đoạn có tải khác nhau
+### 25.2. Do Not Compare Phases with Different Loads
 
-Nếu giai đoạn A là giờ cao điểm, B là đêm ít traffic, RSS/latency giảm có thể do workload chứ không do active defrag. Dùng canary/paired comparison khi có thể, chạy đủ thời lượng và ghi nhận key count, average object size, write churn.
+If phase A ran during peak hours and phase B ran at night with light traffic, lower RSS/latency may come from workload rather than active defrag. Use canary/paired comparisons where possible, run long enough, and record key count, average object size, and write churn.
 
-### 25.3. Cảnh báo không dùng một ratio đơn lẻ
+### 25.3. Alerts Should Not Rely on a Single Ratio
 
-Ví dụ cảnh báo phối hợp (minh họa):
-- `allocator_frag_bytes > 512 MiB` **và** `allocator_frag_ratio > 1.25` trong 20 phút.
-- Redis/container memory headroom giảm mạnh.
-- API p99/cpu đang vượt SLO.
+Example combined alert (illustrative):
+- `allocator_frag_bytes > 512 MiB` **and** `allocator_frag_ratio > 1.25` for 20 minutes.
+- Redis/container memory headroom drops sharply.
+- API p99/CPU breaching SLO.
 
-Các ngưỡng **512 MiB, 1.25, 20 phút chỉ là giả định thiết kế**, không phải quy định Redis. Phải căn cứ dữ liệu thực, kích thước instance, page size, churn và error budgets.
+Thresholds **512 MiB, 1.25, and 20 minutes are hypothetical design examples**, not Redis rules. Base thresholds on real data, instance size, page size, churn, and error budgets.
 
-## 26. Sơ đồ chẩn đoán: chọn đúng biện pháp
+## 26. Diagnostic Flowchart: Choosing the Right Action
 
 ```mermaid
 flowchart TD
-    A["OS RSS cao hoặc OOM risk"] --> B["Đọc INFO memory + MEMORY STATS"]
-    B --> C{"used_memory tăng cùng key/data?"}
-    C -->|Có| D["Kiểm tra key design, buffers, TTL, maxmemory/policy"]
-    C -->|Không| E{"allocator_frag_bytes lớn?"}
-    E -->|Có| F["Xác minh jemalloc defrag support"]
-    F --> G["Thử activedefrag trên staging; đo CPU/p99/RSS"]
-    E -->|Không| H{"allocator_rss_bytes lớn?"}
-    H -->|Có| I["Xem allocator purge/peak; MEMORY PURGE có kiểm soát"]
-    H -->|Không| J["Xem rss_overhead, host/cgroup, fork/COW, swap"]
-    D --> K["Theo dõi sau thay đổi và kiểm tra RPO/SLO"]
+    A["High OS RSS or OOM risk"] --> B["Read INFO memory + MEMORY STATS"]
+    B --> C{"used_memory growing with keys/data?"}
+    C -->|Yes| D["Check key design, buffers, TTL, maxmemory/policy"]
+    C -->|No| E{"allocator_frag_bytes large?"}
+    E -->|Yes| F["Verify jemalloc defrag support"]
+    F --> G["Test activedefrag on staging; measure CPU/p99/RSS"]
+    E -->|No| H{"allocator_rss_bytes large?"}
+    H -->|Yes| I["Check allocator purge/peak; controlled MEMORY PURGE"]
+    H -->|No| J["Check rss_overhead, host/cgroup, fork/COW, swap"]
+    D --> K["Monitor post-change and verify RPO/SLO"]
     G --> K
     I --> K
     J --> K
 ```
 
-### 26.1. Bước 0: xác minh process/node
+### 26.1. Step 0: Verify Process/Node
 
-Trong Redis Cluster, một node source sau resharding có RSS cao nhưng các node đích đã nhận key. Đọc `INFO memory` trên **node có vấn đề**, không trên proxy hoặc một seed ngẫu nhiên.
+In Redis Cluster, a source node after resharding may have high RSS while target nodes already received the keys. Read `INFO memory` on **the affected node**, not on a proxy or random seed.
 
-### 26.2. Nếu used_memory và RSS đều tăng
+### 26.2. If Both used_memory and RSS Increase
 
-Rất có thể có tăng dữ liệu/buffers thật hoặc memory leak; cần:
-- Key count và `MEMORY USAGE` theo mẫu key.
+Likely real data/buffer growth or a memory leak; check:
+- Key count and sampled `MEMORY USAGE`.
 - Client buffers, replicas, AOF/replication backlog.
-- Module allocations hoặc dataset.
-- TTL/eviction policy, app rate và data retention.
+- Module allocations or dataset.
+- TTL/eviction policy, app rate, and data retention.
 
-**Active defrag không xóa dữ liệu hợp lệ**; nếu data demand thật tăng, nó không thay capacity planning.
+**Active defrag does not delete valid data**; if real data demand is growing, it does not replace capacity planning.
 
-### 26.3. Nếu allocator active ≫ allocated
+### 26.3. If allocator_active ≫ allocated
 
-External frag là ứng viên chính, đủ điều kiện để thảo luận active defrag.
+External frag is the prime suspect, qualifying for evaluating active defrag.
 
-### 26.4. Nếu allocator resident ≫ active
+### 26.4. If allocator_resident ≫ active
 
-Bộ nhớ rảnh còn ở allocator có thể trả/reuse; xem purge/background jemalloc behavior và peak. Bật defrag không nhất thiết tăng tốc trả trang.
+Free memory remains in the allocator available for return/reuse; check purge/background jemalloc behavior and peaks. Enabling defrag will not necessarily speed up page return.
 
-### 26.5. Nếu RSS ≫ allocator resident
+### 26.5. If RSS ≫ allocator_resident
 
-Đừng kết luận jemalloc frag. Xem process overhead, OS maps, stack/libraries, các vùng không thông qua Redis allocator, child/COW hoặc bug/module và container accounting.
+Do not conclude jemalloc frag. Inspect process overhead, OS mappings, stacks/libraries, regions bypassing the Redis allocator, child/COW, or module bugs and container accounting.
 
-## 27. Các tình huống sự cố thực tế
+## 27. Real-World Incident Scenarios
 
-### 27.1. Sau chiến dịch sale, RSS không giảm
+### 27.1. After a Sale Campaign, RSS Does Not Drop
 
-- Trong sale: Redis allocated 12 GiB.
-- Sau sale: Redis allocated giảm còn 5 GiB.
-- RSS vẫn khoảng 10 GiB.
-- `allocator_frag_ratio` chỉ 1.05, `allocator_rss_ratio` 1.7.
+- During sale: Redis allocated 12 GiB.
+- After sale: Redis allocated dropped to 5 GiB.
+- RSS stayed around 10 GiB.
+- `allocator_frag_ratio` is only 1.05, `allocator_rss_ratio` is 1.7.
 
-Nhận định: phân mảnh active **không lớn**; retained allocator pages sau peak đáng xem hơn. Không restart production ngay. Cần đo khả năng tái sử dụng memory, cân nhắc purge có kiểm soát hoặc thay đổi chu kỳ capacity.
+Assessment: active fragmentation is **small**; retained allocator pages after peak are the better explanation. Do not restart production right away. Measure memory reuse potential, consider controlled purge, or adjust capacity cycles.
 
-### 27.2. RSS cao với allocator_frag_ratio 1.45
+### 27.2. High RSS with allocator_frag_ratio 1.45
 
 - `allocator_allocated` 8 GiB.
 - `allocator_active` 11.6 GiB.
 - `allocator_resident` 12 GiB.
-- Read/write chậm vào giờ peak.
+- Slow reads/writes during peak hours.
 
-Nhận định: external frag đáng kể; active defrag có thể là phương án thử. Nhưng vì p99 đang cao, cần **thử canary/staging với effort thấp** trước khi bật lớn trên tất cả shard.
+Assessment: substantial external frag; active defrag may be worth testing. Yet because p99 is already elevated, **test canary/staging with low effort** before enabling widely across all shards.
 
-### 27.3. OOMKill ngay khi BGSAVE
+### 27.3. OOMKill Right During BGSAVE
 
 - `used_memory=7 GiB`, `used_memory_rss=8.5 GiB`.
 - Container limit 9 GiB.
-- BGSAVE fork tạo COW và memory spike.
-- Pod bị OOMKilled.
+- BGSAVE fork triggers COW and memory spike.
+- Pod gets OOMKilled.
 
-Nhận định: không đủ headroom cho persistence/fragmentation/churn. Chỉ bật defrag sau sự cố chưa chắc chữa nguyên nhân; cần đo peak COW, memory limit, workload và cấu hình persistence.
+Assessment: insufficient headroom for persistence/fragmentation/churn. Turning on defrag alone after the incident is unlikely to cure the root cause; measure peak COW, memory limit, workload, and persistence configuration.
 
-### 27.4. MEMORY PURGE OK nhưng RSS vẫn cao
+### 27.4. MEMORY PURGE Returns OK Yet RSS Stays High
 
-Nếu `allocator_frag_bytes` cao và `allocator_rss_bytes` thấp, các trang đang **active** và chứa object còn sống; PURGE không thể chuyển object để giải phóng trang. Active defrag mới là khả năng phù hợp hơn nếu build hỗ trợ.
+If `allocator_frag_bytes` is high and `allocator_rss_bytes` is low, pages are **active** and hold live objects; PURGE cannot relocate objects to empty pages. Active defrag is the more fitting candidate if supported by the build.
 
-### 27.5. Redis có ratio 2.8 nhưng chỉ sử dụng 5 MiB
+### 27.5. Redis Has Ratio 2.8 Yet Only Uses 5 MiB
 
-RSS 14 MiB với startup overhead 9 MiB có thể hoàn toàn bình thường. Không nâng cảnh báo P1 trên một Redis test process nhỏ chỉ vì ratio lớn; cần ngưỡng bytes và impact thực.
+RSS of 14 MiB with 9 MiB startup overhead can be completely normal. Never escalate a P1 alert on a tiny test Redis process just because the ratio looks large; use byte thresholds and real impact.
 
-## 28. Những nhầm lẫn thường gặp
+## 28. Common Pitfalls
 
-| Nhầm lẫn | Hậu quả | Cách hiểu đúng |
+| Pitfall | Consequence | Accurate understanding |
 | --- | --- | --- |
-| `mem_fragmentation_ratio > 1.5` nghĩa chắc chắn fragmentation | False positive khi peak/overhead | Xem allocator_frag + RSS layers |
-| RSS lớn hơn used_memory là leak | Restart/xóa dữ liệu vô ích | Allocator giữ pages để reuse |
-| `allocator_frag_ratio` là cùng metric với `allocator_rss_ratio` | Tuning sai mục tiêu | Active pages vs resident pages |
-| `maxmemory` là hard cap của RSS | Container OOMKilled | Cần headroom |
-| Tăng maxmemory chữa fragmentation | Tăng RAM risk | Giảm frag/retained pages hoặc scale |
-| `MEMORY PURGE` dồn mọi object sống | Không giải quyết external frag | PURGE chỉ pages reclaimable |
-| `MEMORY PURGE OK` nghĩa RAM chắc giảm | Sai reporting | Có thể NOOP/không có page |
-| `activedefrag yes` là background miễn phí | p99 xấu đi | Có CPU effort và latency tradeoff |
-| Bật defrag dù bytes lãng phí rất nhỏ | Overhead > lợi ích | Ngưỡng bytes + ratio |
-| `active_defrag_running=0` nghĩa feature hỏng | Alert sai | Có thể chưa đạt ngưỡng |
-| Xóa key thì RSS giảm ngay | Kết luận Redis lỗi | Xem lazyfree + allocator reuse |
-| Dùng `UNLINK` xong đọc RSS ngay | Đo chưa ổn định | Đợi pending free và lấy time series |
-| Chạy `MEMORY USAGE ... SAMPLES 0` trên Hash cực lớn | Chậm main thread | Sampling có kiểm soát |
-| Bật defrag trên build libc malloc | Command lỗi | Xác minh jemalloc support |
-| So RSS parent+child sau fork như hai bản RAM độc lập | Overestimate RAM | Kiểm tra cgroup/PSS/COW |
-| Tất cả node Cluster có frag giống nhau | Bỏ sót hot shard | Đo từng node |
-| Dùng một giá trị p99 trước/sau khi tải khác nhau | Kết luận sai hiệu năng | Benchmark workload tương đương |
-| Redis Cloud luôn cho CONFIG SET | Lỗi quyền/unsupported | Dùng provider control plane |
-| FLUSHALL để “giảm fragmentation” | Mất dữ liệu | Không xóa dữ liệu thật để xử lý |
-| Tăng số replica là chữa frag primary | Vẫn mất RAM | Replica tạo memory riêng |
-| THP/swap chỉ là vấn đề allocator | Bỏ sót OS root cause | Kiểm tra kernel/host metrics |
+| `mem_fragmentation_ratio > 1.5` definitely means fragmentation | False positive on peaks/overhead | Inspect `allocator_frag` + RSS layers |
+| RSS larger than `used_memory` is a leak | Pointless restarts/deletions | Allocator keeps pages for reuse |
+| `allocator_frag_ratio` is the same metric as `allocator_rss_ratio` | Wrong tuning target | Active pages vs. resident pages |
+| `maxmemory` is a hard RSS cap | Container OOMKilled | Headroom is required |
+| Raising `maxmemory` cures fragmentation | Increases RAM risk | Reduce frag/retained pages or scale |
+| `MEMORY PURGE` compacts all live objects | Fails to resolve external frag | PURGE only affects reclaimable pages |
+| `MEMORY PURGE OK` means RAM definitely dropped | Wrong reporting | May be NOOP/no freeable pages |
+| `activedefrag yes` is a free background task | p99 degrades | Carries CPU effort and latency trade-offs |
+| Enabling defrag when wasted bytes are tiny | Overhead > benefit | Requires both byte and ratio thresholds |
+| `active_defrag_running=0` means the feature is broken | False alert | Thresholds may simply not be met |
+| Deleting keys drops RSS immediately | Blames Redis for bugs | Look at lazyfree + allocator reuse |
+| Running `UNLINK` and reading RSS right away | Unstable measurement | Wait for pending free and inspect time series |
+| Running `MEMORY USAGE ... SAMPLES 0` on giant Hashes | Slows main thread | Use controlled sampling |
+| Enabling defrag on a `libc malloc` build | Command errors | Verify jemalloc support |
+| Summing parent+child RSS after fork as independent RAM | Overestimates RAM | Check cgroup/PSS/COW |
+| All Cluster nodes share the same fragmentation | Misses hot shards | Measure per node |
+| Comparing one p99 before/after under different loads | False performance conclusions | Benchmark equivalent workloads |
+| Redis Cloud always permits `CONFIG SET` | Permission/unsupported errors | Use provider control plane |
+| `FLUSHALL` to "reduce fragmentation" | Data loss | Never delete real data to treat frag |
+| Adding replicas fixes primary fragmentation | Still wastes RAM | Replicas allocate their own memory |
+| THP/swap are purely allocator problems | Misses OS root cause | Inspect kernel/host metrics |
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-**Câu 1.** Vì sao `used_memory` giảm sau `DEL` nhưng `used_memory_rss` vẫn có thể cao?
+**Question 1.** Why can `used_memory` drop after `DEL` while `used_memory_rss` remains high?
 
-**Câu 2.** Internal fragmentation khác external fragmentation như thế nào?
+**Question 2.** How does internal fragmentation differ from external fragmentation?
 
-**Câu 3.** `allocator_allocated`, `allocator_active` và `allocator_resident` lần lượt đo gì?
+**Question 3.** What do `allocator_allocated`, `allocator_active`, and `allocator_resident` measure respectively?
 
-**Câu 4.** Nếu `allocator_frag_ratio=1.30` nhưng `allocator_rss_ratio=1.02`, vấn đề chính có thể là gì?
+**Question 4.** If `allocator_frag_ratio=1.30` while `allocator_rss_ratio=1.02`, what is likely the main issue?
 
-**Câu 5.** Nếu `allocator_frag_ratio=1.03` nhưng `allocator_rss_ratio=1.50`, bật active defrag có phải lựa chọn đầu tiên tốt nhất không?
+**Question 5.** If `allocator_frag_ratio=1.03` while `allocator_rss_ratio=1.50`, is enabling active defrag the best first choice?
 
-**Câu 6.** `mem_fragmentation_ratio=2.0` trên Redis chỉ dùng 10 MiB có đáng báo động ngay không?
+**Question 6.** Is `mem_fragmentation_ratio=2.0` on a Redis using just 10 MiB immediately alarming?
 
-**Câu 7.** `MEMORY USAGE key` có đo đúng RAM physical RSS riêng của key không?
+**Question 7.** Does `MEMORY USAGE key` measure a key's exact private physical RSS?
 
-**Câu 8.** `SAMPLES 0` có thể gây điều gì với Hash rất lớn?
+**Question 8.** What can `SAMPLES 0` cause on a very large Hash?
 
-**Câu 9.** `MEMORY PURGE` làm gì? Nó có chuyển các objects còn sống sang trang khác không?
+**Question 9.** What does `MEMORY PURGE` do? Does it move live objects onto other pages?
 
-**Câu 10.** Vì sao `MEMORY PURGE` trả OK nhưng RSS không đổi?
+**Question 10.** Why can `MEMORY PURGE` return OK while RSS does not change?
 
-**Câu 11.** Active defragmentation cần allocator/build như thế nào?
+**Question 11.** What kind of allocator/build does active defragmentation require?
 
-**Câu 12.** `active-defrag-ignore-bytes` và `active-defrag-threshold-lower` giải quyết hai điều kiện nào?
+**Question 12.** Which two conditions do `active-defrag-ignore-bytes` and `active-defrag-threshold-lower` address?
 
-**Câu 13.** `active-defrag-cycle-max` có nghĩa Redis luôn dùng chính xác N% tổng CPU container không?
+**Question 13.** Does `active-defrag-cycle-max` mean Redis always uses strictly N% of total container CPU?
 
-**Câu 14.** Vì sao `active_defrag_running=0` dù `activedefrag=yes` vẫn có thể bình thường?
+**Question 14.** Why can `active_defrag_running=0` even when `activedefrag=yes` be normal?
 
-**Câu 15.** Eviction và active defrag khác nhau ở mục tiêu và dữ liệu bị ảnh hưởng như thế nào?
+**Question 15.** How do eviction and active defrag differ in goals and affected data?
 
-**Câu 16.** Redis `maxmemory=7.8GiB` trong container giới hạn 8GiB có an toàn không? Vì sao?
+**Question 16.** Is Redis `maxmemory=7.8GiB` inside an 8GiB-limited container safe? Why?
 
-**Câu 17.** Vì sao RDB/AOF fork có thể làm cgroup memory tăng dù `used_memory` không đổi nhiều?
+**Question 17.** Why can an RDB/AOF fork raise cgroup memory even when `used_memory` barely changes?
 
-**Câu 18.** `UNLINK` có làm tất cả memory được trả OS đồng bộ ngay lúc lệnh trả không?
+**Question 18.** Does `UNLINK` synchronously return all memory to the OS the instant the command returns?
 
-**Câu 19.** Khi Cluster resharding, tại sao source shard RSS có thể không giảm ngay sau khi key rời đi?
+**Question 19.** During Cluster resharding, why might source shard RSS not drop right after keys leave?
 
-**Câu 20.** Tại sao không dùng `FLUSHALL`/restart production như cách xử lý fragmentation mặc định?
+**Question 20.** Why should `FLUSHALL`/restarting production not be the default fragmentation fix?
 
-**Câu 21.** Vì sao Redis Cloud/Software có thể không hỗ trợ một số lệnh `MEMORY`/`CONFIG SET`?
+**Question 21.** Why might Redis Cloud/Software not support certain `MEMORY`/`CONFIG SET` commands?
 
-**Câu 22.** Khi chọn bật active defrag, tối thiểu cần theo dõi ba metric/chỉ số nào ngoài frag ratio?
+**Question 22.** When choosing to enable active defrag, name at least three metrics/indicators besides frag ratio to monitor.
 
-**Câu 23.** Nếu RSS cao nhưng `rss_overhead_bytes` lớn còn `allocator_frag_bytes` thấp, điều tra ở đâu?
+**Question 23.** If RSS is high with large `rss_overhead_bytes` yet low `allocator_frag_bytes`, where should you investigate?
 
-**Câu 24.** Tại sao tăng số lượng key trong lab lên hàng triệu chỉ để thấy fragmentation là không cần thiết?
+**Question 24.** Why is creating millions of keys in a lab unnecessary just to observe fragmentation?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. Redis trả allocations cho allocator, allocator có thể giữ trang để reuse hoặc không thể trả vì còn objects sống.
-2. Internal là lãng phí trong block cấp phát; external là khoảng trống giữa allocations trong trang active.
-3. Bytes cấp phát; active pages; pages allocator còn resident.
-4. External fragmentation trong active pages là ứng viên chính.
-5. Không nhất thiết; retained pages cao, xem purge/allocator lifecycle.
-6. Không; kiểm tra bytes tuyệt đối, startup overhead và impact.
-7. Không; đo Redis allocation ước tính cho key/value và overhead, không phải RSS riêng.
-8. Duyệt nhiều phần tử, tăng độ trễ.
-9. Thử trả trang allocator rảnh về OS; không compact objects sống.
-10. Không có trang reclaimable, no-op hoặc RSS khác allocator.
-11. Redis build có jemalloc phù hợp với active defrag.
-12. Ngưỡng bytes lãng phí tối thiểu và ngưỡng tỷ lệ external frag.
-13. Không; đây là effort của defrag, không hard cap toàn CPU.
-14. Chưa vượt ngưỡng hoặc không có công việc hữu ích.
-15. Eviction loại key/dữ liệu; defrag di chuyển allocations sống mà không đổi dữ liệu logic.
-16. Thường thiếu headroom cho RSS, allocator overhead, buffers và COW.
-17. Copy-on-write, child process và allocations phụ.
-18. Không; lazyfree bất đồng bộ rồi allocator/OS reclaim riêng.
-19. Allocator giữ trang và reuse, migration buffers và overhead có thể còn.
-20. Phá dữ liệu/downtime, không bảo đảm sửa gốc và không phù hợp RPO.
-21. Managed product có ACL/control plane/implementation và compatibility khác.
+1. Redis returns allocations to the allocator, which may retain pages for reuse or cannot return them while live objects remain.
+2. Internal is waste inside allocated blocks; external is gaps between live allocations within active pages.
+3. Allocated bytes; active pages; pages the allocator still keeps resident.
+4. External fragmentation inside active pages is the primary candidate.
+5. Not necessarily; retained pages are high—examine purge/allocator lifecycle.
+6. No; check absolute bytes, startup overhead, and actual impact.
+7. No; it measures estimated Redis allocations for key/value and overhead, not isolated RSS.
+8. Traverses many elements, increasing latency.
+9. Attempts to return free allocator pages to the OS; does not compact live objects.
+10. No reclaimable pages, no-op, or RSS sits outside the allocator.
+11. A Redis build with jemalloc supporting active defrag.
+12. Minimum wasted byte threshold and external frag percentage threshold.
+13. No; it is defrag's effort setting, not a hard cap across total CPU.
+14. Thresholds not exceeded or no useful defrag work needed.
+15. Eviction removes keys/data; defrag relocates live allocations without changing logical data.
+16. Usually lacks headroom for RSS, allocator overhead, buffers, and COW.
+17. Copy-on-write, child process, and auxiliary allocations.
+18. No; lazyfree runs asynchronously, followed separately by allocator/OS reclamation.
+19. Allocator keeps pages for reuse, and migration buffers and overhead may remain.
+20. Destroys data/causes downtime, does not guarantee fixing root cause, and violates RPO.
+21. Managed products have different ACLs/control planes/implementations and compatibility rules.
 22. `allocator_frag_bytes`, process RSS, CPU, p99, COW, latency/errors.
-23. Process/OS overhead, thread stacks/libraries, COW/host/container và module.
-24. Rủi ro memory/CPU/production; lab nhỏ đủ học cách đọc metric, benchmark lớn cần staging.
+23. Process/OS overhead, thread stacks/libraries, COW/host/container, and modules.
+24. Memory/CPU/production risks; small labs suffice for reading metrics, while large benchmarks belong on staging.
 
-## 30. Checklist trước khi tối ưu production
+## 30. Pre-Optimization Checklist for Production
 
-| Hạng mục | Điều kiện cần có | Bằng chứng |
+| Item | Required condition | Evidence |
 | --- | --- | --- |
-| Đúng node | Node Redis/Cluster shard có RSS cao được xác định | Node ID và `INFO memory` |
-| Allocator | Xác nhận jemalloc và build hỗ trợ defrag | `mem_allocator`, bản build |
-| Baseline | Có dữ liệu nhiều chu kỳ peak/off-peak | Time series metrics |
-| Phân loại nguyên nhân | Tách frag, retained pages, RSS overhead | `MEMORY STATS` |
-| Quy mô | Đã xem ratio **và** bytes | `allocator_frag_bytes` |
-| Headroom | RSS/cgroup còn dư cho buffers và COW | Host/container metrics |
-| Policy | `maxmemory`/eviction không bị nhầm với RSS cap | Config review |
-| Persistence | BGSAVE/BGREWRITEAOF/COW đã được tính | `INFO persistence` |
-| Performance | p95/p99/CPU baseline và rollback threshold | Load test |
-| Feature support | `activedefrag`/jemalloc tương thích Redis version | Staging config test |
-| Tuning | Chỉ thay đổi một tham số mỗi lần | Change record |
-| Observability | Có `active_defrag_running`, hits, frag bytes | Dashboard |
-| Memory purge | Nếu cần, chỉ làm có kiểm soát, không request path | Change approval |
-| Cluster | Đã đo từng primary/replica, kể cả hot shard | Per-node reports |
-| Data security | ACL giới hạn lệnh admin, không log key nhạy cảm | Security review |
-| Container | cgroup OOMKill và peak RSS được giám sát | Kubernetes metrics |
-| Recovery | Không dựa vào restart để “chữa tạm” và bỏ qua RPO | Backup/restore drill |
-| Rollback | Có thể tắt defrag/quay lại config cũ | Tested plan |
-| Nghiệm thu | RSS hoặc allocator frag giảm mà SLO vẫn đạt | Before/after report |
+| Right node | Redis node/Cluster shard with high RSS identified | Node ID and `INFO memory` |
+| Allocator | Confirmed jemalloc and build supporting defrag | `mem_allocator`, build info |
+| Baseline | Data across multiple peak/off-peak cycles | Time-series metrics |
+| Root cause split | Separated frag, retained pages, RSS overhead | `MEMORY STATS` |
+| Scale | Inspected both ratio **and** bytes | `allocator_frag_bytes` |
+| Headroom | RSS/cgroup has margin for buffers and COW | Host/container metrics |
+| Policy | `maxmemory`/eviction not confused with RSS cap | Config review |
+| Persistence | BGSAVE/BGREWRITEAOF/COW accounted for | `INFO persistence` |
+| Performance | p95/p99/CPU baseline and rollback thresholds | Load test |
+| Feature support | `activedefrag`/jemalloc compatible with Redis version | Staging config test |
+| Tuning | Change only one parameter at a time | Change record |
+| Observability | Tracking `active_defrag_running`, hits, frag bytes | Dashboard |
+| Memory purge | If needed, run controlled only, never on request path | Change approval |
+| Cluster | Measured each primary/replica, including hot shards | Per-node reports |
+| Data security | ACL restricts admin commands, no sensitive keys logged | Security review |
+| Container | cgroup OOMKill and peak RSS monitored | Kubernetes metrics |
+| Recovery | Not relying on restarts as a "quick fix" ignoring RPO | Backup/restore drill |
+| Rollback | Able to disable defrag/revert to old config | Tested plan |
+| Acceptance | RSS or allocator frag dropped while SLOs still pass | Before/after report |
 
-## Tài liệu tham khảo
+## References
 
-- [Redis INFO — các trường used_memory, RSS, allocator fragmentation, active defrag](https://redis.io/docs/latest/commands/info/)
-- [Redis MEMORY STATS — chi tiết allocator và cấu trúc dataset](https://redis.io/docs/latest/commands/memory-stats/)
-- [Redis MEMORY USAGE — ước tính bytes cho một key và SAMPLES](https://redis.io/docs/latest/commands/memory-usage/)
-- [Redis MEMORY DOCTOR — chẩn đoán heuristic](https://redis.io/docs/latest/commands/memory-doctor/)
-- [Redis MEMORY MALLOC-STATS — thông tin allocator](https://redis.io/docs/latest/commands/memory-malloc-stats/)
-- [Redis MEMORY PURGE — nhờ jemalloc trả trang rảnh](https://redis.io/docs/latest/commands/memory-purge/)
-- [Redis memory optimization — allocation, fragmentation và peak RSS](https://redis.io/docs/latest/management/optimization/memory-optimization/)
-- [Redis key eviction — maxmemory, eviction policies và memory budget](https://redis.io/docs/latest/develop/reference/eviction/)
-- [Redis CONFIG GET — đọc cấu hình đang chạy](https://redis.io/docs/latest/commands/config-get/)
-- [Redis CONFIG SET — thay đổi runtime có kiểm soát](https://redis.io/docs/latest/commands/config-set/)
-- [Redis latency diagnosis — fork, THP, swap và CPU latency](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/)
-- [Redis persistence — RDB/AOF, fork và copy-on-write](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
-- [Redis UNLINK — bất đồng bộ giải phóng key](https://redis.io/docs/latest/commands/unlink/)
-- [Redis OBJECT ENCODING — representation của key](https://redis.io/docs/latest/commands/object-encoding/)
-- [Redis Cluster specification — sharding và replication](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
-- [Redis Jedis — client Java và quản lý connection](https://redis.io/docs/latest/develop/clients/jedis/)
-- [Redis configuration reference — active defragmentation và jemalloc](https://github.com/redis/redis/blob/unstable/redis.conf)
+- [Redis INFO — used_memory, RSS, allocator fragmentation, active defrag fields](https://redis.io/docs/latest/commands/info/)
+- [Redis MEMORY STATS — allocator details and dataset breakdown](https://redis.io/docs/latest/commands/memory-stats/)
+- [Redis MEMORY USAGE — estimating bytes per key and SAMPLES](https://redis.io/docs/latest/commands/memory-usage/)
+- [Redis MEMORY DOCTOR — heuristic diagnostics](https://redis.io/docs/latest/commands/memory-doctor/)
+- [Redis MEMORY MALLOC-STATS — allocator statistics](https://redis.io/docs/latest/commands/memory-malloc-stats/)
+- [Redis MEMORY PURGE — asking jemalloc to return free pages](https://redis.io/docs/latest/commands/memory-purge/)
+- [Redis memory optimization — allocation, fragmentation, and peak RSS](https://redis.io/docs/latest/management/optimization/memory-optimization/)
+- [Redis key eviction — maxmemory, eviction policies, and memory budget](https://redis.io/docs/latest/develop/reference/eviction/)
+- [Redis CONFIG GET — reading active configuration](https://redis.io/docs/latest/commands/config-get/)
+- [Redis CONFIG SET — controlled runtime changes](https://redis.io/docs/latest/commands/config-set/)
+- [Redis latency diagnosis — fork, THP, swap, and CPU latency](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/)
+- [Redis persistence — RDB/AOF, fork, and copy-on-write](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
+- [Redis UNLINK — asynchronous key freeing](https://redis.io/docs/latest/commands/unlink/)
+- [Redis OBJECT ENCODING — key representations](https://redis.io/docs/latest/commands/object-encoding/)
+- [Redis Cluster specification — sharding and replication](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
+- [Redis Jedis — Java client and connection management](https://redis.io/docs/latest/develop/clients/jedis/)
+- [Redis configuration reference — active defragmentation and jemalloc](https://github.com/redis/redis/blob/unstable/redis.conf)
 
-**Ghi nhớ:** `used_memory`, `allocator_active`, `allocator_resident` và `used_memory_rss` mô tả **những tầng RAM khác nhau**. `mem_fragmentation_ratio` cao chưa đủ để kết luận external fragmentation; phải xem `allocator_frag_ratio`/`allocator_frag_bytes`, `allocator_rss_bytes`, RSS overhead, peak memory và container/host metrics. **Active defragmentation** tận dụng jemalloc để di chuyển allocations sống và giảm external fragmentation, nhưng tiêu CPU và có thể ảnh hưởng độ trễ. `MEMORY PURGE` chỉ đề nghị trả trang allocator rảnh, còn **eviction/xóa key** thay đổi dữ liệu nhưng không buộc OS thu hồi RAM ngay. Giải pháp tốt phải **chẩn đoán đúng tầng, đánh giá bằng bytes và ratio, tính memory headroom/COW, đo p99, thử staging có rollback và quản lý theo từng Redis node**.
+**Remember:** `used_memory`, `allocator_active`, `allocator_resident`, and `used_memory_rss` describe **different RAM layers**. High `mem_fragmentation_ratio` alone is insufficient to conclude external fragmentation; inspect `allocator_frag_ratio`/`allocator_frag_bytes`, `allocator_rss_bytes`, RSS overhead, peak memory, and container/host metrics. **Active defragmentation** leverages jemalloc to relocate live allocations and reduce external fragmentation, yet consumes CPU and can affect latency. `MEMORY PURGE` only asks to return free allocator pages, while **eviction/key deletion** alters data without forcing the OS to reclaim RAM right away. A sound solution **diagnoses the right layer, evaluates with both bytes and ratios, budgets memory headroom/COW, measures p99, tests on staging with rollback, and manages per Redis node**.

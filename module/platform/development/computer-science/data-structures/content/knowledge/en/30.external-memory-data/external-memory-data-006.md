@@ -1,310 +1,310 @@
-# Cấu trúc LSM-tree: bộ đệm trong RAM và các tệp có thứ tự
+# The LSM-Tree Structure: In-RAM Buffers and Sorted Files
 
-Trong chương **Dữ liệu ngoài bộ nhớ** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**, ta tìm hiểu cách tổ chức dữ liệu khi toàn bộ tập dữ liệu không thể nằm trong RAM. Module xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời rèn cách phân tích bất biến, thao tác và độ phức tạp thời gian, bộ nhớ để chọn cấu trúc phù hợp với từng bài toán.
+In the **External-Memory Data** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, we study how to organize data when the entire dataset cannot fit in RAM. The module builds foundations in arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; it also develops skills in analyzing invariants, operations, and time and space complexity to choose structures suited to each problem.
 
-**LSM-tree** (*Log-Structured Merge-tree*) là một cấu trúc dữ liệu được thiết kế cho khối lượng ghi lớn. Thay vì cập nhật một vị trí tùy ý trên đĩa sau mỗi lần thay đổi, LSM-tree gom các thay đổi trong RAM, ghi chúng thành những tệp đã sắp xếp theo từng đợt, rồi hợp nhất các tệp ở nền. Cách làm này biến nhiều thao tác ghi ngẫu nhiên thành các lần ghi tuần tự lớn, phù hợp với thiết bị lưu trữ ngoài bộ nhớ.
+An **LSM-tree** (*Log-Structured Merge-tree*) is a data structure designed for heavy write workloads. Instead of updating an arbitrary location on disk after each change, an LSM-tree batches changes in RAM, flushes them out as sorted files in batches, and merges those files in the background. This approach turns many small random writes into large sequential writes suited to external storage devices.
 
-## 1. Bài toán: dữ liệu lớn hơn RAM
+## 1. The Problem: Data Larger Than RAM
 
-Giả sử một dịch vụ lưu hàng trăm triệu cặp khóa–giá trị, chẳng hạn mã đơn hàng và trạng thái đơn hàng. Mỗi lần cập nhật, chương trình cần tìm khóa, thay giá trị cũ bằng giá trị mới và bảo đảm dữ liệu không mất sau khi máy bị tắt đột ngột.
+Suppose a service stores hundreds of millions of key-value pairs, such as order IDs and order statuses. On each update, the program needs to locate the key, replace the old value with the new value, and ensure data is not lost if the machine shuts down unexpectedly.
 
-Nếu toàn bộ dữ liệu nằm trong RAM, một cây tìm kiếm cân bằng hoặc bảng băm có thể xử lý tra cứu và cập nhật nhanh. Nhưng khi dữ liệu lớn hơn RAM, cấu trúc phải nằm trên SSD hoặc ổ đĩa. Khi đó, chi phí truy cập một khối dữ liệu từ thiết bị lưu trữ thường lớn hơn nhiều so với phép so sánh hoặc phép tính trong CPU.
+If all data fits in RAM, a balanced search tree or hash table can handle lookups and updates quickly. But when data is larger than RAM, the structure must reside on SSD or disk. At that point, the cost of accessing a data block from storage is typically much larger than CPU comparisons or computations.
 
-Một cách tổ chức dữ liệu trên đĩa có thể tối ưu cho việc đọc một trang rồi sửa tại chỗ. Tuy nhiên, cập nhật rải rác có thể tạo ra nhiều lần ghi nhỏ ở các vị trí khác nhau. LSM-tree chọn một chiến lược khác:
+One on-disk layout may optimize for reading a page and modifying it in place. However, scattered updates can generate many small writes at different locations. An LSM-tree chooses another strategy:
 
-1. Nhận thay đổi vào một cấu trúc có thứ tự trong RAM.
-2. Ghi nhật ký thay đổi theo kiểu nối thêm (append) để có thể khôi phục sau sự cố.
-3. Khi bộ đệm đầy, sắp xếp và ghi một tệp dữ liệu bất biến.
-4. Hợp nhất các tệp đã sắp xếp theo từng đợt để giới hạn số nơi cần kiểm tra khi đọc.
+1. Accept changes into an ordered structure in RAM.
+2. Append change records to a log so recovery is possible after a crash.
+3. When the buffer fills up, sort and write an immutable data file.
+4. Merge sorted files in batches to bound the number of places to check during reads.
 
-Trong mô hình bộ nhớ ngoài, ta quan tâm đến số lần đọc hoặc ghi một khối dữ liệu giữa RAM và thiết bị lưu trữ. LSM-tree cố gắng tận dụng truy cập tuần tự và xử lý theo lô để giảm chi phí I/O ngẫu nhiên. Đổi lại, một bản ghi có thể được ghi xuống đĩa nhiều lần trong các giai đoạn hợp nhất.
+In the external-memory model, we care about the number of data block reads or writes between RAM and storage devices. An LSM-tree aims to leverage sequential access and batching to reduce random I/O cost. In exchange, a record may be written to disk multiple times across merge stages.
 
-## 2. Các thành phần chính
+## 2. Main Components
 
-Một LSM-tree thường gồm một số thành phần phối hợp với nhau. Tên gọi và cách triển khai cụ thể có thể khác giữa các hệ thống, nhưng vai trò cơ bản tương tự.
+An LSM-tree typically consists of several cooperating components. Exact names and implementation details vary across systems, yet their core roles are similar.
 
-### 2.1. Memtable: vùng dữ liệu đang thay đổi trong RAM
+### 2.1. Memtable: Mutable Data Region in RAM
 
-**Memtable** là cấu trúc dữ liệu trong bộ nhớ dùng để nhận các thao tác ghi mới nhất. Nó thường được triển khai bằng skip list hoặc cây tìm kiếm cân bằng. Điểm quan trọng là memtable duy trì thứ tự theo khóa để có thể tạo ra một luồng bản ghi đã sắp xếp khi cần ghi xuống đĩa.
+The **Memtable** is an in-memory data structure used to accept the latest writes. It is commonly implemented using a skip list or balanced search tree. The key point is that the memtable maintains key order so it can emit a sorted stream of records when flushed to disk.
 
-Ví dụ, sau các thao tác ghi khóa theo thứ tự **m**, **a**, **t**, memtable có thể lưu và duyệt chúng theo thứ tự **a**, **m**, **t**. Việc sắp xếp này giúp bước tạo tệp trên đĩa ghi dữ liệu tuần tự.
+For example, after writes for keys in the order **m**, **a**, **t**, the memtable can store and iterate them in order **a**, **m**, **t**. This ordering lets the flush step write data sequentially on disk.
 
-Một số hệ thống có thể dùng nhiều memtable: một memtable đang nhận ghi và một hoặc nhiều memtable đã đóng băng, đang chờ ghi thành tệp. Memtable đã đóng băng không nhận cập nhật mới, vì vậy tiến trình flush có thể duyệt nó ổn định.
+Some systems use multiple memtables: one active memtable accepting writes and one or more frozen memtables waiting to be written out as files. Frozen memtables do not accept new updates, so the flush process can iterate them safely.
 
-### 2.2. WAL: nhật ký ghi tuần tự
+### 2.2. WAL: Sequential Write-Ahead Log
 
-**WAL** (*Write-Ahead Log*) là nhật ký chỉ ghi nối tiếp. Trước khi xác nhận một thao tác ghi là bền vững, hệ thống thường ghi mô tả thao tác vào WAL. Khi khởi động lại sau sự cố, hệ thống đọc nhật ký và phát lại những thao tác chưa được phản ánh đầy đủ vào các tệp dữ liệu.
+The **WAL** (*Write-Ahead Log*) is an append-only log. Before acknowledging a write as durable, the system typically writes a description of the operation to the WAL. When restarting after a crash, the system reads the log and replays operations not yet fully reflected in the data files.
 
-Một luồng ghi điển hình là:
+A typical write flow is:
 
-1. Ghi bản ghi thay đổi vào WAL.
-2. Cập nhật memtable trong RAM.
-3. Xác nhận cho ứng dụng theo chính sách độ bền của hệ thống.
+1. Write the change record to the WAL.
+2. Update the memtable in RAM.
+3. Acknowledge to the application according to the system's durability policy.
 
-Chính sách xác nhận có thể yêu cầu đồng bộ WAL xuống thiết bị lưu trữ trước khi trả lời, hoặc gom nhiều bản ghi rồi đồng bộ theo lô. Lựa chọn này ảnh hưởng đến độ trễ và mức độ bảo vệ dữ liệu khi mất điện. Vì vậy, không nên giả định mọi LSM-tree đều đồng bộ đĩa theo cùng một cách.
+The acknowledgment policy may require syncing the WAL to storage before replying, or batching multiple records and syncing periodically. This choice affects latency and protection against power loss. Therefore, do not assume all LSM-trees sync to disk the same way.
 
-WAL và memtable giải quyết hai việc khác nhau: WAL hỗ trợ khôi phục, còn memtable phục vụ tra cứu và cập nhật nhanh trong RAM.
+The WAL and memtable solve two different problems: the WAL supports crash recovery, while the memtable serves fast lookups and updates in RAM.
 
-### 2.3. SSTable: tệp bảng đã sắp xếp
+### 2.3. SSTable: Sorted String Table File
 
-Khi memtable đạt ngưỡng kích thước, hệ thống chuyển nó thành một **SSTable** (*Sorted String Table*). SSTable là tệp dữ liệu bất biến, chứa các bản ghi được sắp xếp theo khóa. Sau khi tạo xong, hệ thống không sửa trực tiếp một bản ghi bên trong tệp đó; một thay đổi mới được ghi vào memtable và về sau xuất hiện trong SSTable mới.
+When a memtable reaches its size threshold, the system flushes it into an **SSTable** (*Sorted String Table*). An SSTable is an immutable data file containing records sorted by key. Once created, the system does not directly edit a record inside that file; a new change is written to the memtable and later appears in a new SSTable.
 
-Một SSTable thường có:
+An SSTable typically contains:
 
-- Các khối dữ liệu chứa cặp khóa–giá trị đã sắp xếp.
-- Chỉ mục khối để định vị gần đúng nơi chứa một khóa.
-- Thông tin khóa nhỏ nhất và lớn nhất của tệp.
-- Có thể có Bloom filter để kiểm tra nhanh khả năng một khóa tồn tại.
-- Metadata phục vụ kiểm tra tính toàn vẹn và quản lý tệp.
+- Data blocks containing sorted key-value pairs.
+- A block index to roughly locate where a key resides.
+- Minimum and maximum key bounds of the file.
+- Optionally a Bloom filter to quickly test whether a key may exist.
+- Metadata for integrity verification and file management.
 
-Vì các khóa đã có thứ tự, hệ thống có thể tìm một khóa bằng chỉ mục rồi đọc một số ít khối liên quan. Khi quét một khoảng khóa, nó cũng có thể đọc tuần tự các khối trong khoảng đó.
+Because keys are already ordered, the system can locate a key via the index and read a small number of relevant blocks. When scanning a key range, it can also read blocks in that range sequentially.
 
-### 2.4. Các mức lưu trữ (levels)
+### 2.4. Storage Levels
 
-Các SSTable thường được tổ chức thành nhiều mức, thường ký hiệu L0, L1, L2, ... Mỗi mức có quy tắc dung lượng và quy tắc chồng lấn khóa riêng.
+SSTables are typically organized into multiple levels, commonly labeled L0, L1, L2, ... Each level has its own capacity rules and key-overlap rules.
 
-- **L0** thường nhận các SSTable mới được flush từ memtable. Những tệp trong L0 có thể có vùng khóa chồng lấn nhau.
-- **L1 trở xuống** trong cách tổ chức leveled thường được sắp xếp sao cho phạm vi khóa của các tệp trong cùng một mức không chồng lấn. Một khóa vì thế thường chỉ cần kiểm tra tối đa một tệp ứng viên ở mỗi mức.
-- Các mức thấp hơn thường có tổng dung lượng mục tiêu lớn hơn mức phía trên theo một hệ số tăng trưởng.
+- **L0** usually receives new SSTables flushed from memtables. Files in L0 may have overlapping key ranges.
+- **L1 and below** in leveled organization are usually arranged so that key ranges of files within the same level do not overlap. Thus, a key usually needs to check at most one candidate file per level.
+- Lower levels typically have larger target total capacities than the level above by a growth factor.
 
-Một LSM-tree không nhất thiết phải dùng đúng một sơ đồ levels. Một số hệ thống dùng cách tổ chức theo tầng có nhiều tệp chồng lấn ở cùng mức. Dù chọn sơ đồ nào, mục tiêu chung là cân bằng chi phí ghi, đọc và dung lượng phụ trội.
+An LSM-tree does not strictly have to use a single level scheme. Some systems use a tiered organization with multiple overlapping files at the same level. Regardless of the scheme chosen, the shared goal is balancing write cost, read cost, and space overhead.
 
-## 3. Những bất biến cần giữ
+## 3. Invariants to Maintain
 
-Để đọc đúng dữ liệu trong khi các tiến trình flush và compaction chạy nền, LSM-tree phải duy trì một số bất biến.
+To read data accurately while background flush and compaction run, an LSM-tree must maintain several invariants.
 
-1. **Thứ tự trong từng SSTable:** các bản ghi trong một tệp được sắp theo khóa theo quy tắc so sánh nhất quán.
-2. **Tệp đã tạo là bất biến:** một SSTable đã công bố không bị sửa tại chỗ. Thay đổi mới tạo ra bản ghi mới ở memtable và các tệp tương lai.
-3. **Thứ tự phiên bản:** nếu một khóa được ghi nhiều lần, hệ thống cần biết phiên bản nào mới hơn. Thường mỗi thao tác được gắn sequence number hoặc timestamp có thứ tự xác định.
-4. **Tính nhất quán của manifest:** metadata quản lý các SSTable đang có hiệu lực phải được cập nhật theo cách có thể khôi phục. Một tệp tạm chưa được công bố không được xem như dữ liệu chính thức.
-5. **Xóa phải có dấu vết:** khi xóa khóa đã tồn tại trong tệp cũ, hệ thống cần ghi tombstone để che giá trị cũ cho đến khi compaction có thể loại bỏ an toàn cả dấu xóa lẫn những phiên bản cũ liên quan.
+1. **Order within each SSTable:** records within a file are sorted by key under a consistent comparison rule.
+2. **Created files are immutable:** a published SSTable is not modified in place. New changes create new records in the memtable and future files.
+3. **Version ordering:** if a key is written multiple times, the system must know which version is newer. Each operation is typically tagged with a sequence number or monotonically ordered timestamp.
+4. **Manifest consistency:** metadata tracking active SSTables must be updated in a crash-recoverable manner. An unpublished temporary file must not be treated as official data.
+5. **Deletions leave a trace:** when deleting a key that already exists in an older file, the system must write a tombstone to shadow the old value until compaction can safely remove both the deletion marker and the related older versions.
 
-Bất biến về phiên bản đặc biệt quan trọng. Một khóa có thể đồng thời xuất hiện trong memtable, L0 và các mức thấp hơn. Khi đọc, hệ thống phải trả về phiên bản mới nhất còn hiệu lực, không phải bản ghi đầu tiên tìm thấy.
+The versioning invariant is especially important. A key can simultaneously appear in the memtable, L0, and lower levels. On a read, the system must return the latest valid version, not simply the first record it finds.
 
-## 4. Đường đi của một thao tác ghi
+## 4. Path of a Write Operation
 
-Xét thao tác cập nhật khóa **order-42** thành trạng thái **shipped**.
+Consider updating the key **order-42** to status **shipped**.
 
-### Bước 1: ghi WAL
+### Step 1: Write to WAL
 
-Hệ thống nối một bản ghi mô tả thay đổi vào cuối WAL. Ghi nối tiếp thường thuận lợi cho thiết bị lưu trữ hơn việc tìm và sửa một vị trí rải rác.
+The system appends a record describing the change to the end of the WAL. Appending is usually friendlier to storage devices than seeking and modifying a scattered location.
 
-### Bước 2: cập nhật memtable
+### Step 2: Update the Memtable
 
-Memtable thêm hoặc thay phiên bản hiện tại của khóa. Nếu memtable là skip list hoặc cây cân bằng, việc tìm vị trí và cập nhật thường có chi phí O(log M), trong đó M là số bản ghi đang có trong memtable. Cấu trúc cụ thể quyết định hệ số và đặc tính hiệu năng.
+The memtable inserts or replaces the current version of the key. If the memtable is a skip list or balanced tree, finding the position and updating typically costs O(log M), where M is the number of records currently in the memtable. Specific data structures determine constant factors and performance traits.
 
-### Bước 3: đóng băng memtable đầy
+### Step 3: Freeze a Full Memtable
 
-Khi vượt ngưỡng, memtable hiện tại được chuyển sang trạng thái chỉ đọc. Một memtable mới được tạo để tiếp tục nhận ghi. Tiến trình nền duyệt memtable đã đóng băng theo thứ tự khóa và tạo SSTable mới.
+Upon exceeding the threshold, the current memtable is switched to read-only. A new memtable is created to continue accepting writes. A background process iterates the frozen memtable in key order and creates a new SSTable.
 
-### Bước 4: flush thành SSTable
+### Step 4: Flush to an SSTable
 
-Các bản ghi được ghi thành luồng đã sắp xếp. Tệp mới thường xuất hiện ở L0. Khi tệp và metadata liên quan đã được ghi nhận an toàn, WAL chứa các thao tác đã được bao phủ có thể được thu hồi theo quy tắc quản lý nhật ký của hệ thống.
+Records are written as a sorted stream. The new file usually appears in L0. Once the file and related metadata are durably recorded, the WAL segments covering those flushed operations can be reclaimed according to the system's log-management rules.
 
-### Bước 5: compaction
+### Step 5: Compaction
 
-Một tiến trình nền chọn một số SSTable, đọc chúng theo thứ tự khóa, hợp nhất các luồng đã sắp xếp và ghi ra SSTable mới ở mức phù hợp. Sau khi tệp đầu ra được công bố an toàn, các tệp đầu vào cũ mới được loại khỏi manifest và thu hồi.
+A background process selects a set of SSTables, reads them in key order, merges the sorted streams, and writes out new SSTables at the target level. Only after the output files are safely published are the old input files removed from the manifest and reclaimed.
 
-Luồng này có thể tóm tắt như sau:
-
-~~~text
-Ứng dụng
-   |
-   v
-WAL (ghi nối tiếp) ---> Khôi phục sau sự cố
-   |
-   v
-Memtable trong RAM
-   |
-   | đạt ngưỡng
-   v
-Memtable đóng băng
-   |
-   | flush theo thứ tự khóa
-   v
-SSTable mới ở L0
-   |
-   | compaction nền
-   v
-SSTable ở các mức thấp hơn
-~~~
-
-Điểm đáng chú ý: một lần cập nhật không cần tìm và ghi đè bản ghi cũ trên đĩa ngay lập tức. Bản ghi mới được thêm vào luồng dữ liệu mới; việc dọn các phiên bản cũ được thực hiện sau.
-
-## 5. Đường đi của một thao tác đọc
-
-Giả sử ứng dụng cần đọc khóa **order-42**. Giá trị mới nhất có thể nằm ở nhiều nơi, vì vậy hệ thống tìm theo thứ tự ưu tiên phiên bản mới.
-
-Một quy trình đọc điển hình:
-
-1. Kiểm tra memtable đang hoạt động.
-2. Kiểm tra các memtable đã đóng băng nhưng chưa flush.
-3. Kiểm tra các SSTable ở L0 theo thứ tự có khả năng chứa phiên bản mới nhất.
-4. Kiểm tra các mức thấp hơn theo quy tắc tổ chức của chúng.
-5. So sánh sequence number hoặc metadata phiên bản của các kết quả tìm được, rồi chọn phiên bản mới nhất còn hiệu lực.
-
-Trong mỗi SSTable, hệ thống có thể dùng Bloom filter để bỏ qua tệp chắc chắn không chứa khóa. Nếu filter cho biết khóa có thể tồn tại, chỉ mục khối giúp định vị vùng dữ liệu cần đọc. Bloom filter có thể trả lời dương tính giả, nghĩa là báo “có thể có” dù khóa không tồn tại; nó không được phép báo âm tính giả nếu được xây dựng và sử dụng đúng.
-
-Nếu phiên bản mới nhất là tombstone, kết quả đọc là khóa đã bị xóa. Hệ thống không được trả lại giá trị cũ chỉ vì tìm thấy nó trong một SSTable khác.
-
-### Đọc một khoảng khóa
-
-Với truy vấn như “đọc mọi khóa từ **order-100** đến **order-199**”, mỗi nguồn dữ liệu liên quan cung cấp một luồng đã sắp xếp. Hệ thống có thể mở các luồng đó rồi hợp nhất theo thứ tự khóa, tương tự thao tác merge trong merge sort. Nếu cùng một khóa xuất hiện ở nhiều luồng, chỉ phiên bản mới nhất được phát ra; tombstone sẽ loại khóa khỏi kết quả.
-
-Chi phí của quét khoảng phụ thuộc số khối phải đọc, số luồng cần hợp nhất và số bản ghi kết quả. Vì vậy, LSM-tree hỗ trợ truy vấn theo khoảng nhờ thứ tự khóa, dù một truy vấn có thể phải kết hợp dữ liệu từ nhiều SSTable.
-
-## 6. Compaction: hợp nhất các tệp đã sắp xếp
-
-**Compaction** là quá trình chọn các SSTable đầu vào, hợp nhất chúng theo thứ tự khóa và ghi ra các SSTable đầu ra mới. Do mỗi đầu vào đã được sắp xếp, quá trình hợp nhất có thể dùng kỹ thuật tương tự merge của merge sort.
-
-Ví dụ, giả sử hai tệp có nội dung:
+This flow can be summarized as follows:
 
 ~~~text
-Tệp A: (a, 1), (c, 3), (f, 6)
-Tệp B: (b, 2), (c, 30), (e, 5)
+Application
+   |
+   v
+WAL (append-only) ---> Crash recovery
+   |
+   v
+Memtable in RAM
+   |
+   | reaches threshold
+   v
+Frozen Memtable
+   |
+   | flush in key order
+   v
+New SSTable in L0
+   |
+   | background compaction
+   v
+SSTables in lower levels
 ~~~
 
-Khi hợp nhất, hệ thống tạo luồng theo thứ tự khóa:
+Key insight: an update does not have to locate and overwrite the old record on disk immediately. The new record is added to a new data stream; cleaning up old versions happens later.
+
+## 5. Path of a Read Operation
+
+Suppose the application needs to read key **order-42**. The latest value may reside in several places, so the system searches in priority order from newest to oldest.
+
+A typical read sequence:
+
+1. Check the active memtable.
+2. Check frozen memtables not yet flushed.
+3. Check L0 SSTables in an order likely to hold newer versions.
+4. Check lower levels according to their organizational rules.
+5. Compare sequence numbers or version metadata of found entries, and return the latest valid version.
+
+For each SSTable, the system may use a Bloom filter to skip files guaranteed not to contain the key. If the filter indicates the key might exist, the block index helps locate the data region to read. A Bloom filter can return false positives, meaning it says "possibly present" even if the key does not exist; it must not return false negatives if built and queried properly.
+
+If the newest version is a tombstone, the read result is that the key has been deleted. The system must not fall back and return an older value just because it found one in another SSTable.
+
+### Reading a Key Range
+
+For a query like "read all keys from **order-100** to **order-199**", each relevant data source provides a sorted stream. The system can open those streams and merge them in key order, similar to the merge step in merge sort. If the same key appears in multiple streams, only the newest version is emitted; a tombstone excludes the key from results.
+
+The cost of a range scan depends on the number of blocks read, the number of streams merged, and the number of returned records. Thus, LSM-trees support range queries thanks to key ordering, even though a query may need to combine data from multiple SSTables.
+
+## 6. Compaction: Merging Sorted Files
+
+**Compaction** is the process of selecting input SSTables, merging them in key order, and writing out new output SSTables. Because each input is already sorted, merging can use a technique similar to merge sort's merge step.
+
+For example, suppose two files contain:
+
+~~~text
+File A: (a, 1), (c, 3), (f, 6)
+File B: (b, 2), (c, 30), (e, 5)
+~~~
+
+When merged, the system produces a sorted key stream:
 
 ~~~text
 (a, 1), (b, 2), (c, 30), (e, 5), (f, 6)
 ~~~
 
-Nếu phiên bản ở B mới hơn phiên bản ở A, bản ghi (c, 3) cũ bị loại khỏi đầu ra. Ví dụ này giả định không có snapshot cũ cần đọc phiên bản trước đó; hệ thống thực tế phải giữ lại các phiên bản còn cần thiết cho snapshot, giao dịch hoặc chính sách lưu lịch sử.
+If the version in B is newer than the version in A, the old `(c, 3)` record is dropped from the output. This example assumes no old snapshot needs to read the earlier version; real systems must retain versions still needed by snapshots, transactions, or history retention policies.
 
-Compaction cũng xử lý tombstone. Một tombstone chỉ có thể bị loại bỏ khi hệ thống bảo đảm không còn bản ghi cũ nào có thể xuất hiện trong một lần đọc hợp lệ. Nếu loại tombstone quá sớm, giá trị cũ ở tệp khác có thể “sống lại”.
+Compaction also handles tombstones. A tombstone can only be dropped when the system guarantees no older record can remain visible to a valid read. Removing a tombstone too early can cause an old value in another file to "resurrect."
 
-### Hai chiến lược thường gặp
+### Two Common Strategies
 
-| Chiến lược | Cách tổ chức | Đặc điểm |
+| Strategy | Organization | Characteristics |
 |---|---|---|
-| Tiered (theo tầng tệp) | Gom nhiều tệp có kích thước tương đương rồi hợp nhất thành một tệp lớn hơn | Giảm số lần ghi lại dữ liệu trong một số cấu hình, nhưng có thể phải kiểm tra nhiều tệp khi đọc |
-| Leveled (theo mức) | Giữ các mức có dung lượng mục tiêu tăng dần; compaction đẩy dữ liệu sang mức kế tiếp và xử lý vùng khóa chồng lấn | Thường giảm số tệp ứng viên khi đọc, nhưng có thể ghi lại dữ liệu nhiều lần hơn |
+| Tiered | Group several similarly sized files and merge them into a larger file | Reduces data rewrites in some configurations, yet may have to check many files during reads |
+| Leveled | Maintain levels with increasing target capacities; compaction pushes data to the next level and resolves overlapping key ranges | Usually reduces candidate files during reads, yet may rewrite data more times |
 
-Không có chiến lược nào tốt nhất cho mọi workload. Cấu hình thực tế phải cân nhắc tỷ lệ đọc/ghi, kích thước dữ liệu, độ trễ cho phép, dung lượng đĩa và khả năng chạy compaction nền.
+No single strategy is best for every workload. Practical configurations must balance read/write ratios, data size, allowable latency, disk space, and capacity to run background compaction.
 
-## 7. Phân tích thời gian, I/O và bộ nhớ
+## 7. Time, I/O, and Memory Analysis
 
-Để tránh nhầm lẫn, cần tách chi phí CPU trong RAM khỏi chi phí I/O giữa RAM và đĩa. Gọi:
+To avoid confusion, separate CPU cost in RAM from I/O cost between RAM and disk. Let:
 
-- N là tổng số bản ghi đang lưu.
-- M là số bản ghi tối đa hoặc gần đúng trong một memtable.
-- S là số bản ghi hoặc lượng dữ liệu của các tệp được compaction trong một đợt.
-- B là số bản ghi trung bình trong một khối I/O.
-- K là số bản ghi được trả về trong một truy vấn khoảng.
+- N be total number of stored records.
+- M be maximum or approximate number of records in a memtable.
+- S be number of records or data size in files compacted in one batch.
+- B be average number of records in an I/O block.
+- K be number of records returned in a range query.
 
-| Thao tác | Chi phí trong RAM / CPU | Chi phí I/O điển hình |
+| Operation | In-RAM / CPU cost | Typical I/O cost |
 |---|---|---|
-| Thêm hoặc cập nhật trong memtable dạng cây/skip list | Thường O(log M) | Ghi nối tiếp WAL; có thể được gom theo lô |
-| Flush memtable | Duyệt và tạo luồng có thứ tự, thường O(M) nếu memtable đã có thứ tự | Ghi tuần tự lượng dữ liệu tương ứng với memtable |
-| Tìm khóa trong một SSTable | Tìm chỉ mục và kiểm tra khối; thường phụ thuộc logarit vào số khối | Đọc một hoặc vài khối nếu đã định vị tốt và không có cache |
-| Đọc khóa qua nhiều mức | Kiểm tra các nguồn ứng viên và so sánh phiên bản | Có thể phát sinh nhiều lần đọc khối, tùy số mức và filter/cache |
-| Quét khoảng khóa | Hợp nhất các luồng đã sắp xếp; thường cần xử lý các bản ghi đã đọc | Đọc các khối thuộc khoảng truy vấn từ những tệp liên quan |
-| Compaction | Hợp nhất các luồng đã sắp xếp, thường O(S) với số bản ghi đầu vào | Đọc đầu vào và ghi đầu ra theo lô; dữ liệu có thể được ghi lại nhiều lần trong vòng đời |
+| Insert or update in tree/skip-list memtable | Usually O(log M) | Append to WAL; may be batched |
+| Memtable flush | Iterate and emit sorted stream, usually O(M) if memtable is ordered | Sequential write of data corresponding to the memtable |
+| Lookup key in one SSTable | Search index and inspect block; usually logarithmic in block count | Read one or a few blocks if well-indexed and uncached |
+| Lookup key across levels | Check candidate sources and compare versions | May incur multiple block reads depending on level count and filters/caches |
+| Key range scan | Merge sorted streams; usually processes read records | Read blocks covering the query range from relevant files |
+| Compaction | Merge sorted streams, usually O(S) in input records | Batch read inputs and batch write outputs; data may be rewritten multiple times over its lifetime |
 
-Các con số trong bảng là mô hình điển hình, không phải cam kết cho mọi triển khai. Cache, cấu trúc chỉ mục, kích thước khối, số mức và chiến lược compaction đều ảnh hưởng đến chi phí thực tế.
+Numbers in the table represent a typical model, not guarantees for every implementation. Caches, index structure, block size, level count, and compaction strategy all affect actual cost.
 
-### Write amplification
+### Write Amplification
 
-**Write amplification** là tỷ lệ giữa lượng dữ liệu thực sự ghi xuống thiết bị lưu trữ và lượng dữ liệu ứng dụng yêu cầu ghi. Một bản ghi có thể được ghi vào WAL, được flush thành SSTable, rồi được đọc và ghi lại qua nhiều đợt compaction. Do đó, tổng byte ghi xuống đĩa có thể lớn hơn nhiều byte ứng dụng gửi vào.
+**Write amplification** is the ratio between the amount of data actually written to storage and the amount of data the application requested to write. A record may be written to the WAL, flushed into an SSTable, and then read and rewritten across multiple compaction cycles. Therefore, total bytes written to disk can be much larger than bytes sent by the application.
 
-### Read amplification
+### Read Amplification
 
-**Read amplification** mô tả lượng dữ liệu hoặc số tệp/khối phải kiểm tra để trả lời một truy vấn. Nếu một khóa có thể tồn tại trong nhiều SSTable, hệ thống có thể phải kiểm tra nhiều nguồn. Bloom filter, chỉ mục, cache và compaction giúp giảm chi phí này.
+**Read amplification** describes the amount of data or number of files/blocks that must be examined to answer a query. If a key might exist in multiple SSTables, the system may need to inspect multiple sources. Bloom filters, indexes, caches, and compaction help reduce this cost.
 
-### Space amplification
+### Space Amplification
 
-**Space amplification** là lượng dung lượng vật lý cần dùng so với lượng dữ liệu logic hiện tại. Nhiều phiên bản của cùng khóa, tombstone và các tệp đầu vào/đầu ra cùng tồn tại tạm thời trong lúc compaction có thể làm tăng dung lượng. Sau khi compaction hoàn tất và tệp cũ được thu hồi, phần dung lượng dư có thể giảm.
+**Space amplification** is the physical storage capacity used compared to the current logical data size. Multiple versions of the same key, tombstones, and input/output files coexisting temporarily during compaction can inflate storage usage. After compaction finishes and old files are reclaimed, excess space usage drops.
 
-### Bộ nhớ RAM
+### RAM Usage
 
-Bộ nhớ RAM thường dành cho:
+RAM is typically allocated for:
 
-- Memtable đang ghi và các memtable chờ flush.
-- Bộ đệm khối và cache.
-- Chỉ mục hoặc metadata của SSTable.
-- Bloom filter.
-- Cấu trúc điều phối compaction và các tác vụ nền.
+- Active memtable and memtables waiting to flush.
+- Block buffers and caches.
+- SSTable indexes or metadata.
+- Bloom filters.
+- Compaction coordination structures and background tasks.
 
-Vì vậy, LSM-tree không loại bỏ nhu cầu RAM. Nó giới hạn lượng dữ liệu đang thay đổi trong RAM và dùng đĩa để chứa phần dữ liệu lớn hơn.
+Thus, an LSM-tree does not eliminate the need for RAM. It bounds the active mutable data in RAM and uses disk to hold the larger dataset.
 
-## 8. Vì sao Bloom filter và chỉ mục lại hữu ích?
+## 8. Why Are Bloom Filters and Indexes Helpful?
 
-Nếu một lần đọc phải mở mọi SSTable để tìm khóa, số lần I/O có thể tăng nhanh khi số tệp lớn. Hai cấu trúc phụ trợ thường giúp giảm việc đó.
+If every read had to open every SSTable to search for a key, I/O counts would grow rapidly as file count increases. Two auxiliary structures commonly reduce this work.
 
-**Bloom filter** là cấu trúc xác suất dùng bitvector và nhiều hàm băm. Khi kiểm tra khóa:
+A **Bloom filter** is a probabilistic structure using a bit vector and multiple hash functions. When checking a key:
 
-- Nếu filter trả lời “chắc chắn không có”, hệ thống có thể bỏ qua SSTable đó.
-- Nếu filter trả lời “có thể có”, hệ thống tiếp tục kiểm tra chỉ mục và dữ liệu.
-- Dương tính giả có thể xảy ra; âm tính giả không được phép xảy ra nếu filter được tạo và truy vấn đúng.
+- If the filter answers "definitely not present," the system can skip that SSTable.
+- If the filter answers "possibly present," the system proceeds to check the index and data.
+- False positives can occur; false negatives cannot occur if the filter is constructed and queried properly.
 
-Bloom filter phù hợp để loại nhanh những tệp không chứa khóa, nhưng không thay thế dữ liệu gốc và cũng không trả về giá trị.
+Bloom filters excel at quickly ruling out files that do not contain a key, though they do not replace source data and cannot return values.
 
-**Chỉ mục khối** lưu các mốc khóa hoặc vị trí của những khối dữ liệu. Thay vì quét toàn bộ SSTable, hệ thống tìm khối có thể chứa khóa rồi đọc khối đó. Một số triển khai dùng chỉ mục thưa: chỉ lưu mốc sau mỗi nhóm bản ghi, nhờ vậy tiết kiệm RAM và chấp nhận quét một đoạn ngắn bên trong khối.
+A **block index** stores boundary keys or positions of data blocks. Instead of scanning an entire SSTable, the system finds the block that may contain the key and reads that block. Some implementations use a sparse index: storing a marker only once per group of records, saving RAM while accepting a short scan inside the block.
 
-Hai cấu trúc này minh họa cách kết hợp nhiều cấu trúc dữ liệu: bitvector và hàm băm cho Bloom filter, mảng hoặc cây cho chỉ mục, cùng các khối dữ liệu đã sắp xếp cho SSTable.
+These two structures illustrate combining multiple data structures: bit vectors and hash functions for Bloom filters, arrays or trees for indexes, and sorted data blocks for SSTables.
 
-## 9. Ví dụ vòng đời của một khóa
+## 9. Lifecycle Example of a Key
 
-Giả sử ban đầu khóa **user-7** có giá trị **basic**.
+Suppose initially key **user-7** has value **basic**.
 
-1. Ứng dụng ghi **user-7 = basic**. WAL nhận thao tác và memtable giữ phiên bản mới.
-2. Memtable đầy và được flush. Một SSTable ở L0 chứa **user-7 = basic**.
-3. Ứng dụng cập nhật **user-7 = premium**. Bản ghi mới vào WAL và memtable; SSTable cũ vẫn giữ **basic**.
-4. Khi đọc **user-7**, hệ thống thấy phiên bản **premium** trong memtable và trả về phiên bản này vì nó mới hơn.
-5. Memtable tiếp theo được flush thành một SSTable khác. Lúc này hai SSTable có thể cùng chứa **user-7**.
-6. Compaction hợp nhất các tệp. Nếu không có snapshot cần phiên bản cũ, đầu ra chỉ cần giữ **premium**; tệp cũ sau đó được thu hồi.
+1. Application writes **user-7 = basic**. WAL records the operation and the memtable holds the new version.
+2. The memtable fills up and flushes. An L0 SSTable contains **user-7 = basic**.
+3. Application updates **user-7 = premium**. The new record goes into the WAL and memtable; the old SSTable still holds **basic**.
+4. When reading **user-7**, the system finds version **premium** in the memtable and returns it because it is newer.
+5. The next memtable flushes into another SSTable. Two SSTables now both contain **user-7**.
+6. Compaction merges the files. If no snapshot needs the old version, output only keeps **premium**; the old files are later reclaimed.
 
-Nếu bước 3 là thao tác xóa, memtable ghi một tombstone. Khi đọc, tombstone che giá trị **basic** trong SSTable cũ. Compaction chỉ xóa hẳn tombstone sau khi an toàn để kết luận không còn bản ghi cũ nào cần bị che.
+If step 3 is a delete operation, the memtable writes a tombstone. On reads, the tombstone shadows the **basic** value in the older SSTable. Compaction permanently drops the tombstone only when it is safe to conclude no older record remains to be shadowed.
 
-Ví dụ cho thấy LSM-tree chấp nhận nhiều phiên bản cùng tồn tại trong một khoảng thời gian. Quy tắc phiên bản và quy trình compaction phối hợp để ứng dụng vẫn quan sát được trạng thái logic nhất quán.
+The example shows that an LSM-tree tolerates multiple versions coexisting for a period of time. Versioning rules and compaction work together so applications always observe a consistent logical state.
 
-## 10. Khi nào nên chọn LSM-tree?
+## 10. When to Choose an LSM-Tree?
 
-LSM-tree thường phù hợp khi:
+An LSM-tree is often suitable when:
 
-- Ứng dụng có tốc độ ghi cao và có thể gom ghi thành lô.
-- Dữ liệu lớn hơn RAM và được lưu trên SSD hoặc thiết bị lưu trữ ngoài bộ nhớ.
-- Truy vấn chủ yếu tra cứu khóa hoặc quét theo khoảng khóa có thứ tự.
-- Ứng dụng chấp nhận tiến trình compaction nền và có thể dành tài nguyên I/O cho nó.
-- Hệ thống có thể điều chỉnh trade-off giữa write amplification, read amplification và space amplification.
+- The application has a high write rate and can batch writes.
+- Data is larger than RAM and stored on SSDs or external storage.
+- Queries are primarily key lookups or ordered key-range scans.
+- The application tolerates background compaction and can dedicate I/O resources to it.
+- The system can tune trade-offs among write amplification, read amplification, and space amplification.
 
-LSM-tree có thể kém phù hợp khi độ trễ đọc phải rất ổn định trong mọi thời điểm, compaction cạnh tranh I/O với workload chính, hoặc dữ liệu liên tục thay đổi theo cách đòi hỏi cập nhật tại chỗ. Cần đo workload thực tế thay vì chỉ dựa vào tên cấu trúc.
+An LSM-tree may be less suitable when read latency must remain highly stable at all times, compaction competes for I/O with the primary workload, or data continuously mutates in ways demanding in-place updates. Measure real workloads rather than relying solely on the structure's name.
 
-### So sánh khái quát với B-tree
+### High-Level Comparison with B-Trees
 
-| Tiêu chí | LSM-tree | B-tree/B+ tree trên đĩa |
+| Criterion | LSM-tree | On-disk B-tree / B+-tree |
 |---|---|---|
-| Ghi | Ghi vào WAL và memtable, sau đó flush/compaction theo lô | Có thể cập nhật trang chứa khóa và các trang liên quan |
-| Đọc khóa | Có thể kiểm tra nhiều nguồn hoặc mức | Đi theo đường từ gốc đến lá |
-| Quét khoảng | Hợp nhất các luồng đã sắp xếp | Duyệt tuần tự các lá liên kết hoặc các trang kế tiếp |
-| Chi phí nền | Compaction có thể ghi lại dữ liệu | Cân bằng cây và ghi trang khi cập nhật |
-| Điểm mạnh thường gặp | Workload ghi nhiều, ghi tuần tự theo lô | Đọc và cập nhật trang có cấu trúc, độ trễ truy vấn dễ dự đoán hơn trong nhiều thiết kế |
+| Writes | Written to WAL and memtable, then flushed/compacted in batches | Can update the page holding the key and related pages |
+| Key reads | May check multiple sources or levels | Follows path from root to leaf |
+| Range scans | Merges sorted streams | Sequentially traverses linked leaves or adjacent pages |
+| Background cost | Compaction can rewrite data | Tree balancing and page writes on updates |
+| Common strengths | Write-heavy workloads, batched sequential writes | Structured page reads and updates, more predictable query latency in many designs |
 
-Bảng này là so sánh định hướng. B-tree cũng có biến thể tối ưu ghi, còn LSM-tree có nhiều chiến lược compaction khác nhau. Quyết định cuối cùng phụ thuộc vào workload, phần cứng và yêu cầu độ trễ.
+This table is a directional comparison. B-trees also have write-optimized variants, and LSM-trees have many compaction strategies. Final decisions depend on workload, hardware, and latency requirements.
 
-## 11. Các lỗi thiết kế và cách suy luận
+## 11. Design Bugs and How to Reason About Them
 
-Khi triển khai hoặc sử dụng một LSM-tree, cần chú ý một số lỗi dễ gây sai dữ liệu hoặc hiệu năng kém:
+When implementing or operating an LSM-tree, watch out for bugs that can corrupt data or degrade performance:
 
-- **Đọc phiên bản cũ:** tìm thấy khóa trong SSTable đầu tiên rồi trả về ngay mà không xét phiên bản mới hơn ở nguồn khác.
-- **Xử lý tombstone sai:** loại bỏ dấu xóa trước khi các bản ghi cũ liên quan đã được hợp nhất an toàn.
-- **Công bố tệp không an toàn:** xóa tệp đầu vào trước khi tệp đầu ra và metadata mới được ghi nhận bền vững.
-- **Để compaction tụt lại quá xa:** số tệp và lượng dữ liệu chồng lấn tăng, khiến đọc tốn nhiều I/O hơn.
-- **Chọn memtable không có thứ tự:** nếu memtable không hỗ trợ duyệt theo khóa, bước flush phải trả thêm chi phí sắp xếp.
-- **Chỉ đo độ trễ ghi ở RAM:** thao tác ghi có thể nhanh lúc đầu nhưng tạo ra lượng compaction lớn về sau; cần đo cả độ trễ nền và tổng lượng byte ghi.
+- **Reading stale versions:** finding a key in the first SSTable and returning immediately without checking newer versions in other sources.
+- **Mishandling tombstones:** dropping a deletion marker before all related older records have been safely merged.
+- **Unsafe file publication:** deleting input files before output files and updated metadata are durably recorded.
+- **Letting compaction fall too far behind:** file counts and key overlap grow, forcing reads to perform far more I/O.
+- **Choosing an unordered memtable:** if the memtable does not support key-ordered traversal, flushing incurs extra sorting cost.
+- **Measuring only RAM write latency:** writes may look fast initially while accumulating heavy compaction later; measure background latency and total bytes written too.
 
-Một cách phân tích tốt là lần theo một khóa qua toàn bộ vòng đời: WAL, memtable, SSTable, lần đọc, compaction và thu hồi tệp. Với mỗi bước, hãy hỏi bất biến nào bảo vệ dữ liệu, dữ liệu có thể tồn tại ở bao nhiêu nơi, và thao tác đó tiêu tốn RAM hay I/O.
+A good analysis practice is tracing a key across its entire lifecycle: WAL, memtable, SSTable, reads, compaction, and file reclamation. At each step, ask which invariant protects data, how many places the data may exist, and whether the step consumes RAM or I/O.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. Vì sao LSM-tree ghi thay đổi vào memtable rồi flush thành SSTable thay vì sửa trực tiếp một bản ghi trên đĩa?
-2. WAL và memtable có vai trò khác nhau như thế nào?
-3. Vì sao SSTable cần được sắp xếp theo khóa?
-4. Một khóa xuất hiện ở memtable và ba SSTable với các sequence number khác nhau. Hệ thống phải chọn phiên bản nào?
-5. Tombstone ngăn giá trị cũ xuất hiện trở lại như thế nào?
-6. Compaction có thể làm tăng write amplification và space amplification trong giai đoạn chạy ra sao?
-7. Bloom filter trả lời “có thể có” thì hệ thống cần làm gì tiếp theo?
-8. Với workload ghi nhiều và đọc khóa ngẫu nhiên, bạn sẽ theo dõi những chỉ số nào để đánh giá cấu hình LSM-tree?
+1. Why does an LSM-tree record changes in a memtable and flush to SSTables instead of modifying a record directly on disk?
+2. How do the roles of the WAL and memtable differ?
+3. Why must SSTables be sorted by key?
+4. A key appears in the memtable and three SSTables with different sequence numbers. Which version must the system pick?
+5. How do tombstones prevent old values from reappearing?
+6. How can compaction increase write amplification and space amplification while running?
+7. When a Bloom filter returns "possibly present," what must the system do next?
+8. For a write-heavy workload with random key reads, which metrics would you monitor to evaluate an LSM-tree configuration?
 
-Khi trả lời, hãy phân biệt chi phí CPU trong RAM với số lần I/O, đồng thời nêu rõ vai trò của thứ tự khóa, phiên bản và compaction. Đó là các yếu tố cốt lõi để hiểu vì sao LSM-tree có thể xử lý dữ liệu lớn với lượng ghi cao.
+When answering, separate in-RAM CPU cost from I/O counts, and clearly explain the roles of key ordering, versioning, and compaction. These are the core ideas behind how LSM-trees handle large datasets under high write volume.

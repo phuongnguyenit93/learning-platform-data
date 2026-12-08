@@ -1,14 +1,14 @@
-# Lập bản đồ quy trình build thủ công của một ứng dụng Java nhỏ
+# Mapping the Manual Build Process of a Small Java Application
 
-Build tool như Gradle hoặc Maven tự động hóa nhiều bước: tìm mã nguồn, gọi compiler, xử lý resource, biên dịch test, chạy test, đóng gói JAR và quản lý dependency. Để hiểu build tool đang làm gì, một bài thực hành hữu ích là tự thực hiện các bước đó bằng JDK và command line, sau đó ghi lại đầu vào, công cụ, đầu ra và mối quan hệ giữa từng bước.
+Build tools like Gradle or Maven automate many steps: locating source code, invoking the compiler, processing resources, compiling tests, running tests, packaging JARs, and managing dependencies. To understand what a build tool is doing, a useful exercise is to perform those steps manually using the JDK and command line, then record the inputs, tools, outputs, and relationships between each step.
 
-Bài học này xây dựng một ứng dụng Java CLI nhỏ không dùng thư viện bên ngoài. Ta sẽ đi từ source code đến class file, copy resource, compile và chạy một test đơn giản, tạo executable JAR, kiểm tra nội dung archive và chạy ứng dụng. Ví dụ dùng Java 17 trở lên để có thể chỉ định release 17 bằng javac.
+This lesson builds a small Java CLI application without external libraries. We will go from source code to class files, copy resources, compile and run a simple test, create an executable JAR, inspect the archive contents, and run the application. The example uses Java 17 or later so that release 17 can be specified with `javac`.
 
-Mục tiêu không phải tạo một quy trình thay thế Gradle/Maven cho dự án lớn. Mục tiêu là hiểu rõ những công việc mà build tool tự động thực hiện, biết output nào được tạo ở đâu, và có thể chẩn đoán lỗi khi một bước không hoạt động.
+The goal is not to create a process that replaces Gradle/Maven for large projects. The goal is to clearly understand the tasks that a build tool performs automatically, know which outputs are created where, and be able to diagnose errors when a step fails.
 
-## 1. Bản đồ tổng thể của một lần build thủ công
+## 1. Overall Map of a Manual Build
 
-Một ứng dụng Java nhỏ có thể đi qua các bước:
+A small Java application can go through the following steps:
 
 ~~~text
 Source files (.java)         Resource files (.properties)
@@ -38,34 +38,34 @@ Run with java -jar
 Application output
 ~~~
 
-Mỗi bước nhận đầu vào cụ thể và tạo đầu ra có thể quan sát:
+Each step takes specific inputs and produces observable outputs:
 
-| Bước | Đầu vào | Công cụ | Đầu ra |
+| Step | Inputs | Tool | Outputs |
 |---|---|---|---|
-| Chuẩn bị | JDK, source tree, resource, cấu hình release | Shell và JDK | Thư mục output |
-| Biên dịch main | Các file .java | javac | .class trong thư mục classes |
-| Xử lý resource | .properties hoặc file tĩnh | cp/Copy-Item | Resource trong class output |
-| Biên dịch test | Test source và main class output | javac | Test class trong test-classes |
-| Chạy test | Main classes, resources và test classes | java | Kết quả pass/fail |
-| Đóng gói | Main classes và resources | jar | Executable JAR |
-| Kiểm tra | JAR đã tạo | jar, unzip hoặc công cụ archive | Danh sách entry và manifest |
-| Chạy ứng dụng | JAR và Java runtime | java -jar | Hành vi ứng dụng |
+| Prepare | JDK, source tree, resources, release configuration | Shell and JDK | Output directories |
+| Compile main | `.java` files | javac | `.class` files in the classes directory |
+| Process resources | `.properties` or static files | cp/Copy-Item | Resources in class output |
+| Compile tests | Test sources and main class output | javac | Test classes in test-classes |
+| Run tests | Main classes, resources, and test classes | java | Pass/fail result |
+| Package | Main classes and resources | jar | Executable JAR |
+| Inspect | Created JAR | jar, unzip, or archive tool | Entry list and manifest |
+| Run application | JAR and Java runtime | java -jar | Application behavior |
 
-Build tool thường mô hình hóa các bước này thành task có input/output và dependency. Khi chạy task cuối, nó lập thứ tự thực hiện, kiểm tra output cũ, chỉ chạy phần cần thiết và báo lỗi tại bước thất bại.
+Build tools typically model these steps as tasks with inputs/outputs and dependencies. When running the final task, it determines the execution order, checks stale outputs, runs only the necessary parts, and reports errors at the failing step.
 
-## 2. Chuẩn bị JDK và môi trường
+## 2. Preparing the JDK and Environment
 
-### 2.1. Phân biệt JDK với runtime
+### 2.1. Distinguishing the JDK from the Runtime
 
-Để biên dịch thủ công, cần JDK vì JDK cung cấp các công cụ:
+To compile manually, a JDK is required because the JDK provides the following tools:
 
-- javac: biên dịch Java source thành bytecode.
-- java: chạy chương trình Java.
-- jar: tạo và kiểm tra JAR archive.
-- javadoc: sinh tài liệu API nếu cần.
-- jshell: thử nhanh các biểu thức Java trong môi trường tương tác.
+- javac: compiles Java source into bytecode.
+- java: runs Java programs.
+- jar: creates and inspects JAR archives.
+- javadoc: generates API documentation if needed.
+- jshell: quickly tests Java expressions in an interactive environment.
 
-Kiểm tra phiên bản:
+Check the versions:
 
 ~~~bash
 java -version
@@ -73,9 +73,9 @@ javac -version
 jar --version
 ~~~
 
-JDK dùng để chạy javac cần hỗ trợ tùy chọn release mà ta chọn. Ví dụ, để dùng --release 17, hãy dùng compiler JDK 17 trở lên.
+The JDK used to run `javac` must support the chosen release option. For example, to use `--release 17`, use a JDK 17 or later compiler.
 
-Trên Windows PowerShell, có thể chạy cùng các lệnh trên. Nếu muốn biết executable nào được shell tìm thấy:
+On Windows PowerShell, you can run the same commands above. To see which executable the shell finds:
 
 ~~~powershell
 Get-Command java
@@ -83,7 +83,7 @@ Get-Command javac
 $env:JAVA_HOME
 ~~~
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 command -v java
@@ -91,30 +91,30 @@ command -v javac
 echo "$JAVA_HOME"
 ~~~
 
-Kết quả giúp phát hiện trường hợp java và javac đến từ hai JDK khác nhau hoặc JAVA_HOME chưa được cấu hình.
+The output helps detect cases where `java` and `javac` come from two different JDKs or `JAVA_HOME` is not configured.
 
-### 2.2. Xác định Java release mục tiêu
+### 2.2. Determining the Target Java Release
 
-Trong ví dụ, ta chọn Java 17. Tùy chọn javac --release 17 yêu cầu compiler kiểm tra cú pháp, bytecode và API Java SE theo release 17.
+In the example, we choose Java 17. The `javac --release 17` option instructs the compiler to check syntax, bytecode, and Java SE APIs against release 17.
 
-Nếu ứng dụng cần chạy trên Java 17, tất cả dependency bên ngoài cũng phải tương thích với Java 17. Ví dụ này không có dependency ngoài nên việc kiểm soát đơn giản hơn.
+If the application needs to run on Java 17, all external dependencies must also be compatible with Java 17. This example has no external dependencies, making control simpler.
 
-### 2.3. Ghi lại điều kiện build
+### 2.3. Recording Build Conditions
 
-Trước khi chạy, ghi lại:
+Before running, record:
 
-- JDK vendor và version.
-- Hệ điều hành và kiến trúc.
-- Java release mục tiêu.
+- JDK vendor and version.
+- Operating system and architecture.
+- Target Java release.
 - Working directory.
-- Source revision nếu project nằm trong Git.
-- Các biến môi trường có ảnh hưởng đến chương trình.
+- Source revision if the project is in Git.
+- Environment variables that affect the program.
 
-Điều này hữu ích khi so sánh kết quả giữa máy cá nhân và CI. Một lệnh javac giống nhau nhưng chạy trên compiler hoặc source tree khác vẫn có thể tạo output khác.
+This is useful when comparing results between a personal machine and CI. The same `javac` command running on a different compiler or source tree can still produce different output.
 
-## 3. Tạo cấu trúc source project
+## 3. Creating the Project Source Structure
 
-Tạo một thư mục project tên manual-notes với cấu trúc:
+Create a project directory named `manual-notes` with the structure:
 
 ~~~text
 manual-notes/
@@ -140,18 +140,18 @@ manual-notes/
     └── manual/
 ~~~
 
-Các thư mục có ý nghĩa:
+The directories mean:
 
-- src/main/java: source code chính của ứng dụng.
-- src/main/resources: resource được đóng gói cùng ứng dụng.
-- src/test/java: source test.
-- build/manual/classes: nơi lưu class file và resource của ứng dụng.
-- build/manual/test-classes: nơi lưu class file của test.
-- build/manual: nơi chứa JAR và các output thủ công.
+- src/main/java: main application source code.
+- src/main/resources: resources packaged with the application.
+- src/test/java: test sources.
+- build/manual/classes: location storing application class files and resources.
+- build/manual/test-classes: location storing test class files.
+- build/manual: location containing the JAR and manual outputs.
 
-Cấu trúc này giống quy ước source layout phổ biến của Gradle/Maven, dù ở bài thực hành ta chưa dùng build tool.
+This structure matches the common source layout convention of Gradle/Maven, even though in this exercise we are not using a build tool yet.
 
-### 3.1. Tạo thư mục
+### 3.1. Creating Directories
 
 Linux/macOS:
 
@@ -173,11 +173,11 @@ New-Item -ItemType Directory -Force -Path build/manual/classes
 New-Item -ItemType Directory -Force -Path build/manual/test-classes
 ~~~
 
-Các lệnh tạo thư mục có thể chạy lại mà không làm hỏng source hiện có. Trong một quy trình thực tế, task build tool sẽ tự tạo output directory khi cần.
+The directory creation commands can be re-run without damaging existing sources. In an actual workflow, build tool tasks automatically create output directories when needed.
 
-## 4. Viết source code chính
+## 4. Writing the Main Source Code
 
-Ứng dụng sẽ đọc tên ứng dụng từ resource, tạo một note từ tham số command line và in nội dung đã định dạng.
+The application will read the application name from a resource, create a note from command-line arguments, and print the formatted content.
 
 ### 4.1. Note.java
 
@@ -190,9 +190,9 @@ public record Note(String title, String body) {
 }
 ~~~
 
-Note là một Java record, chứa hai thành phần title và body. Record phù hợp cho kiểu dữ liệu đơn giản cần constructor, accessor và các method cơ bản do compiler sinh ra.
+`Note` is a Java record containing two components: `title` and `body`. Records are suitable for simple data types that need compiler-generated constructors, accessors, and basic methods.
 
-Vì record có từ Java 16, project cần compiler và runtime phù hợp. Ta chọn release 17 để có một mục tiêu rõ ràng.
+Since records have been available since Java 16, the project needs a compatible compiler and runtime. We choose release 17 to have a clear target.
 
 ### 4.2. NoteFormatter.java
 
@@ -211,7 +211,7 @@ public final class NoteFormatter {
 }
 ~~~
 
-Lớp này nhận tên ứng dụng và Note, sau đó trả về một dòng đã định dạng. Nó không phụ thuộc framework hoặc thư viện bên ngoài.
+This class takes the application name and a `Note`, then returns a formatted line. It does not depend on external frameworks or libraries.
 
 ### 4.3. AppConfig.java
 
@@ -246,7 +246,7 @@ public final class AppConfig {
 }
 ~~~
 
-Lớp này tìm resource app.properties từ classpath. Dấu slash đầu tên resource có nghĩa tìm từ root của classpath. Khi chạy ứng dụng, file resource phải được copy vào class output hoặc nằm trong một JAR trên classpath.
+This class locates the `app.properties` resource from the classpath. The leading slash in the resource name means searching from the root of the classpath. When running the application, the resource file must be copied to the class output or reside inside a JAR on the classpath.
 
 ### 4.4. Main.java
 
@@ -280,7 +280,7 @@ public final class Main {
 }
 ~~~
 
-Main là entry point của ứng dụng. JVM gọi method main khi khởi chạy lớp này. Chương trình đọc resource, tạo object và in kết quả.
+`Main` is the entry point of the application. The JVM invokes the `main` method when launching this class. The program reads the resource, creates the object, and prints the result.
 
 ### 4.5. app.properties
 
@@ -290,13 +290,13 @@ File src/main/resources/app.properties:
 app.name=Notes CLI
 ~~~
 
-Đây là resource, không phải Java source. javac không tự copy file này vào output directory. Ta phải thực hiện bước copy riêng hoặc để build tool quản lý resource processing.
+This is a resource, not Java source. `javac` does not automatically copy this file into the output directory. We must perform a separate copy step or let a build tool manage resource processing.
 
-## 5. Biên dịch Java source bằng javac
+## 5. Compiling Java Source with javac
 
-### 5.1. Biên dịch tất cả source trong một lần gọi
+### 5.1. Compiling All Sources in a Single Invocation
 
-Đứng tại thư mục gốc manual-notes.
+Stand at the `manual-notes` root directory.
 
 Linux/macOS:
 
@@ -315,20 +315,20 @@ Windows PowerShell:
 javac --release 17 -encoding UTF-8 -d build/manual/classes src/main/java/com/example/notes/Note.java src/main/java/com/example/notes/NoteFormatter.java src/main/java/com/example/notes/AppConfig.java src/main/java/com/example/notes/Main.java
 ~~~
 
-Ý nghĩa các tùy chọn:
+Meaning of the options:
 
-| Tùy chọn | Tác dụng |
+| Option | Effect |
 |---|---|
-| --release 17 | Compile theo Java 17 language/API/bytecode target |
-| -encoding UTF-8 | Đọc source bằng UTF-8 |
-| -d build/manual/classes | Ghi class file vào output directory |
-| Các đường dẫn .java | Những source file cần biên dịch |
+| --release 17 | Compile targeting Java 17 language/API/bytecode |
+| -encoding UTF-8 | Read sources using UTF-8 |
+| -d build/manual/classes | Write class files into the output directory |
+| .java paths | The source files to compile |
 
-javac có thể biên dịch nhiều source file trong cùng một invocation và tự liên kết các kiểu được khai báo trong những file đó. Vì vậy, không cần tự biên dịch Note trước rồi mới compile Main nếu đưa tất cả source vào cùng command.
+`javac` can compile multiple source files in a single invocation and automatically link types declared in those files. Therefore, there is no need to manually compile `Note` first and then compile `Main` if all sources are passed in the same command.
 
-### 5.2. Kiểm tra output
+### 5.2. Inspecting the Output
 
-Sau khi compile thành công, thư mục classes có cấu trúc tương tự:
+After successful compilation, the `classes` directory has a structure similar to:
 
 ~~~text
 build/manual/classes/
@@ -341,7 +341,7 @@ build/manual/classes/
             └── NoteFormatter.class
 ~~~
 
-Dùng lệnh liệt kê:
+Use the listing command:
 
 ~~~bash
 find build/manual/classes -type f
@@ -353,30 +353,30 @@ PowerShell:
 Get-ChildItem build/manual/classes -Recurse -File
 ~~~
 
-Class file chứa bytecode JVM, không phải source code Java. Có thể xem bytecode bằng javap:
+Class files contain JVM bytecode, not Java source code. You can inspect bytecode with `javap`:
 
 ~~~bash
 javap -classpath build/manual/classes -c com.example.notes.Main
 ~~~
 
-javap giúp quan sát bytecode và xác nhận class đã được tạo. Nó không chạy ứng dụng.
+`javap` helps observe bytecode and confirm that classes were created. It does not run the application.
 
-### 5.3. Nếu compiler báo lỗi
+### 5.3. If the Compiler Reports Errors
 
-Một số lỗi thường gặp:
+Some common errors:
 
-- javac không được nhận diện: JDK chưa có trên PATH hoặc JAVA_HOME/PATH sai.
-- invalid source release: JDK compiler không hỗ trợ release được yêu cầu.
-- package does not exist: source import một package không có trên compile classpath/module path.
-- cannot find symbol: class, method hoặc field không tồn tại/không được nhìn thấy.
-- file not found: đường dẫn source không đúng so với working directory.
-- class public phải có tên file tương ứng: tên file và public top-level class không khớp.
+- javac is not recognized: JDK is not on PATH or JAVA_HOME/PATH is incorrect.
+- invalid source release: JDK compiler does not support the requested release.
+- package does not exist: source imports a package missing from the compile classpath/module path.
+- cannot find symbol: class, method, or field does not exist or is not visible.
+- file not found: source path is incorrect relative to the working directory.
+- class public should be declared in a file named...: filename and public top-level class do not match.
 
-Đọc lỗi đầu tiên và xác định file/line trước khi thay đổi nhiều cấu hình. Một lỗi source có thể kéo theo nhiều lỗi cannot find symbol khác.
+Read the first error and identify the file/line before changing multiple configurations. One source error can cascade into many other `cannot find symbol` errors.
 
-## 6. Xử lý resource bằng cách copy vào class output
+## 6. Processing Resources by Copying to Class Output
 
-javac chỉ biên dịch source Java. Resource cần được đưa vào classpath riêng.
+`javac` only compiles Java sources. Resources must be placed onto the classpath separately.
 
 Linux/macOS:
 
@@ -390,7 +390,7 @@ Windows PowerShell:
 Copy-Item -Path src/main/resources/* -Destination build/manual/classes -Recurse -Force
 ~~~
 
-Sau khi copy, output sẽ có:
+After copying, the output will contain:
 
 ~~~text
 build/manual/classes/
@@ -404,40 +404,40 @@ build/manual/classes/
             └── NoteFormatter.class
 ~~~
 
-Vì app.properties nằm ở root classpath, lời gọi getResourceAsStream("/app.properties") có thể tìm thấy nó.
+Because `app.properties` is at the classpath root, the call `getResourceAsStream("/app.properties")` can find it.
 
-### 6.1. Vì sao cần bước resource riêng?
+### 6.1. Why Is a Separate Resource Step Needed?
 
-Trong build tool, resource processing thường là task riêng:
+In build tools, resource processing is typically a separate task:
 
-- Gradle có processResources.
-- Maven có resources plugin và phase resources.
+- Gradle has `processResources`.
+- Maven has the resources plugin and `resources` phase.
 
-Các task này copy resource từ source directory sang output directory, có thể hỗ trợ filtering, encoding và exclude/include. Khi build thủ công, ta thực hiện copy trực tiếp nên phải tự bảo đảm đúng vị trí và nội dung.
+These tasks copy resources from the source directory to the output directory, and can support filtering, encoding, and exclude/include rules. When building manually, we perform the copy directly, so we must ensure the correct location and content ourselves.
 
-### 6.2. Chạy thử từ class output
+### 6.2. Testing Execution from Class Output
 
 ~~~bash
 java -cp build/manual/classes com.example.notes.Main "Build map" "Classes and resources are ready."
 ~~~
 
-Trên Windows PowerShell, classpath chỉ có một thư mục nên command tương tự:
+On Windows PowerShell, the classpath has only one directory, so the command is similar:
 
 ~~~powershell
 java -cp build/manual/classes com.example.notes.Main "Build map" "Classes and resources are ready."
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 Notes CLI | Build map: Classes and resources are ready.
 ~~~
 
-Nếu báo Resource app.properties was not found, kiểm tra file đã copy vào build/manual/classes/app.properties chưa và command có dùng đúng classpath root không.
+If it reports `Resource app.properties was not found`, check whether the file was copied to `build/manual/classes/app.properties` and whether the command uses the right classpath root.
 
-## 7. Biên dịch và chạy test thủ công
+## 7. Compiling and Running Tests Manually
 
-Build tool thường có source set riêng cho test, classpath test và test runner. Để hiểu ranh giới đó, ta tạo một test Java nhỏ không dùng JUnit.
+Build tools typically have a separate source set for tests, a test classpath, and a test runner. To understand that boundary, we create a small Java test without using JUnit.
 
 ### 7.1. NoteFormatterTest.java
 
@@ -466,11 +466,11 @@ public final class NoteFormatterTest {
 }
 ~~~
 
-Đây là test harness đơn giản: nếu kết quả sai, chương trình ném AssertionError và process kết thúc khác 0. Nếu đúng, nó in PASS. Nó không phải JUnit test và không có khả năng discovery/reporting như test framework.
+This is a simple test harness: if the result is wrong, the program throws `AssertionError` and the process exits with a non-zero code. If correct, it prints `PASS`. It is not a JUnit test and lacks the discovery/reporting capabilities of a test framework.
 
-### 7.2. Compile test source
+### 7.2. Compiling Test Sources
 
-Test source cần thấy class chính đã compile. Vì vậy, thêm main classes vào compile classpath.
+Test sources need to see the compiled main classes. Therefore, add the main classes to the compile classpath.
 
 Linux/macOS:
 
@@ -487,7 +487,7 @@ Windows PowerShell:
 javac --release 17 -encoding UTF-8 -classpath build/manual/classes -d build/manual/test-classes src/test/java/com/example/notes/NoteFormatterTest.java
 ~~~
 
-Sau khi compile, test class nằm trong:
+After compiling, the test class is located in:
 
 ~~~text
 build/manual/test-classes/
@@ -497,64 +497,64 @@ build/manual/test-classes/
             └── NoteFormatterTest.class
 ~~~
 
-### 7.3. Chạy test
+### 7.3. Running the Test
 
-Linux/macOS dùng dấu hai chấm để phân cách các entry classpath:
+Linux/macOS uses a colon to separate classpath entries:
 
 ~~~bash
 java -ea -classpath build/manual/classes:build/manual/test-classes com.example.notes.NoteFormatterTest
 ~~~
 
-Windows dùng dấu chấm phẩy:
+Windows uses a semicolon:
 
 ~~~powershell
 java -ea -classpath "build/manual/classes;build/manual/test-classes" com.example.notes.NoteFormatterTest
 ~~~
 
-Tùy chọn -ea bật Java assertions. Test ví dụ dùng AssertionError trực tiếp nên vẫn phát hiện lỗi dù không bật -ea; tuy nhiên, giữ -ea hữu ích khi test có dùng từ khóa assert.
+The `-ea` option enables Java assertions. The example test uses `AssertionError` directly so it still detects errors even without `-ea`; however, keeping `-ea` is useful when tests use the `assert` keyword.
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 NoteFormatterTest: PASS
 ~~~
 
-### 7.4. Test classpath khác main classpath
+### 7.4. Test Classpath Differs from Main Classpath
 
-Test thường cần:
+Tests typically need:
 
-- Main output để sử dụng class của ứng dụng.
-- Test output để JVM tìm test class.
-- Resource cần thiết để test.
-- Test framework và test dependency nếu có.
+- Main output to use application classes.
+- Test output so the JVM can find test classes.
+- Resources needed for testing.
+- Test frameworks and test dependencies if any.
 
-Trong ví dụ, resource đã nằm trong main classes nên test classpath có thể đọc được nó. Khi dùng JUnit, cần thêm JUnit API vào compile classpath và JUnit engine vào runtime classpath phù hợp. Build tool sẽ quản lý các configuration này thay cho việc tự nối từng JAR.
+In the example, resources are already in main classes so the test classpath can read them. When using JUnit, you need to add the JUnit API to the compile classpath and the JUnit engine to the appropriate runtime classpath. Build tools manage these configurations instead of manually concatenating each JAR.
 
-## 8. Tạo executable JAR bằng jar
+## 8. Creating an Executable JAR with jar
 
-Sau khi compile main source và copy resource, ta có thể đóng gói toàn bộ nội dung trong class output thành một JAR.
+After compiling main sources and copying resources, we can package all contents of the class output into a JAR.
 
 ~~~bash
 jar --create --file build/manual/notes-app.jar --main-class com.example.notes.Main -C build/manual/classes .
 ~~~
 
-Trên PowerShell, có thể dùng cùng command trên một dòng.
+On PowerShell, you can use the same command on one line.
 
-Ý nghĩa:
+Meaning:
 
-- --create yêu cầu tạo archive.
-- --file chỉ định file JAR đầu ra.
-- --main-class ghi tên lớp có method main vào manifest.
-- -C chuyển vào thư mục classes trước khi thêm nội dung.
-- Dấu chấm thêm toàn bộ nội dung trong thư mục hiện tại vào archive.
+- `--create` requests creating an archive.
+- `--file` specifies the output JAR file.
+- `--main-class` writes the class name containing the `main` method into the manifest.
+- `-C` changes into the `classes` directory before adding contents.
+- The dot `.` adds all contents in the current directory to the archive.
 
-JAR được tạo tại build/manual/notes-app.jar.
+The JAR is created at `build/manual/notes-app.jar`.
 
-### 8.1. Manifest và Main-Class
+### 8.1. Manifest and Main-Class
 
-Một JAR có thể chứa file META-INF/MANIFEST.MF. Với lệnh trên, jar ghi thông tin Main-Class để Java launcher biết lớp cần gọi khi chạy java -jar.
+A JAR can contain a `META-INF/MANIFEST.MF` file. With the command above, `jar` writes `Main-Class` information so the Java launcher knows which class to invoke when running `java -jar`.
 
-Manifest có dạng khái quát:
+The manifest has the general form:
 
 ~~~text
 Manifest-Version: 1.0
@@ -563,17 +563,17 @@ Main-Class: com.example.notes.Main
 
 ~~~
 
-Tên main class phải là tên đầy đủ gồm package. Nếu sai tên hoặc class không có method main đúng chữ ký, lệnh java -jar sẽ thất bại.
+The main class name must be the fully qualified name including the package. If the name is wrong or the class does not have a `main` method with the right signature, `java -jar` will fail.
 
-### 8.2. Kiểm tra nội dung JAR
+### 8.2. Inspecting JAR Contents
 
-Liệt kê entries:
+List entries:
 
 ~~~bash
 jar --list --file build/manual/notes-app.jar
 ~~~
 
-Kết quả cần có:
+The output should contain:
 
 ~~~text
 META-INF/
@@ -585,9 +585,9 @@ com/example/notes/Note.class
 com/example/notes/NoteFormatter.class
 ~~~
 
-Tên entry dùng dấu slash kể cả trên Windows vì JAR/ZIP có quy ước đường dẫn riêng. Không mong đợi source .java hoặc test class xuất hiện trong application JAR nếu ta chỉ đóng gói main classes.
+Entry names use forward slashes even on Windows because JAR/ZIP has its own path convention. You should not expect `.java` sources or test classes to appear in the application JAR if you only package main classes.
 
-Có thể giải nén manifest vào một thư mục kiểm tra riêng:
+You can extract the manifest into a separate inspection directory:
 
 Linux/macOS:
 
@@ -609,58 +609,58 @@ Get-Content META-INF/MANIFEST.MF
 Pop-Location
 ~~~
 
-Thư mục inspect tách biệt giúp không ghi đè file trong source tree.
+A separate `inspect` directory prevents overwriting files in the source tree.
 
-## 9. Chạy ứng dụng từ executable JAR
+## 9. Running the Application from the Executable JAR
 
-Chạy:
+Run:
 
 ~~~bash
 java -jar build/manual/notes-app.jar "Release checklist" "Manual packaging is complete."
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 Notes CLI | Release checklist: Manual packaging is complete.
 ~~~
 
-Lệnh này cho Java launcher biết JAR nào cần chạy. Launcher đọc Main-Class từ manifest, nạp class và resource trong JAR rồi gọi main.
+This command tells the Java launcher which JAR to run. The launcher reads `Main-Class` from the manifest, loads classes and resources inside the JAR, and invokes `main`.
 
-### 9.1. Phân biệt -cp và -jar
+### 9.1. Distinguishing -cp and -jar
 
-Chạy class trực tiếp:
+Running a class directly:
 
 ~~~bash
 java -cp build/manual/classes com.example.notes.Main
 ~~~
 
-Chạy JAR:
+Running a JAR:
 
 ~~~bash
 java -jar build/manual/notes-app.jar
 ~~~
 
-Hai cách có mục tiêu khác nhau:
+The two approaches have different purposes:
 
-- -cp chỉ định classpath do người chạy cung cấp và tên lớp main.
-- -jar yêu cầu launcher dùng JAR được chỉ định và Main-Class trong manifest.
+- `-cp` specifies a caller-provided classpath and the main class name.
+- `-jar` instructs the launcher to use the specified JAR and `Main-Class` in the manifest.
 
-Khi dùng -jar, các tùy chọn classpath bên ngoài không được dùng như cách của -cp. Nếu ứng dụng cần dependency ngoài, phải đóng gói hoặc khai báo dependency runtime theo cơ chế phù hợp.
+When using `-jar`, external classpath options are not used the way `-cp` uses them. If the application needs external dependencies, they must be packaged or runtime dependencies must be declared via an appropriate mechanism.
 
-### 9.2. Working directory ảnh hưởng file tương đối
+### 9.2. Working Directory Affects Relative Files
 
-Resource classpath trong ví dụ không phụ thuộc working directory vì nó được nạp từ JAR. Nhưng nếu ứng dụng đọc file như ./config/app.yml hoặc ghi output vào ./data, đường dẫn tương đối được tính từ working directory của process.
+The classpath resource in the example does not depend on the working directory because it is loaded from the JAR. However, if the application reads files like `./config/app.yml` or writes output to `./data`, relative paths are resolved from the process's working directory.
 
-Vì vậy, deployment cần xác định working directory hoặc dùng đường dẫn cấu hình rõ ràng. Không nhầm resource bên trong JAR với file cấu hình bên ngoài JAR.
+Therefore, deployment needs to define the working directory or use explicit configuration paths. Do not confuse resources inside the JAR with configuration files outside the JAR.
 
-## 10. Nếu ứng dụng có dependency bên ngoài
+## 10. If the Application Has External Dependencies
 
-Ví dụ hiện tại chỉ dùng Java standard library nên compile classpath không cần JAR ngoài. Trong ứng dụng thực tế, dependency ngoài phải có mặt ở cả compile và runtime theo cách source sử dụng.
+The current example uses only the Java standard library, so the compile classpath needs no external JARs. In real-world applications, external dependencies must be present at both compile and runtime according to how the sources use them.
 
-Giả sử source import một class từ lib/formatter.jar.
+Suppose the source imports a class from `lib/formatter.jar`.
 
-### 10.1. Compile với dependency
+### 10.1. Compiling with a Dependency
 
 Linux/macOS:
 
@@ -674,9 +674,9 @@ Windows PowerShell:
 javac --release 17 -classpath "lib/formatter.jar" -d build/manual/classes src/main/java/com/example/notes/*.java
 ~~~
 
-Khi có nhiều dependency, classpath có thể chứa nhiều JAR. Linux/macOS dùng dấu hai chấm; Windows dùng dấu chấm phẩy.
+When there are multiple dependencies, the classpath can contain multiple JARs. Linux/macOS uses a colon; Windows uses a semicolon.
 
-### 10.2. Chạy với dependency
+### 10.2. Running with a Dependency
 
 Linux/macOS:
 
@@ -690,13 +690,13 @@ Windows PowerShell:
 java -classpath "build/manual/classes;lib/*" com.example.notes.Main
 ~~~
 
-Classpath wildcard lib/* cho phép launcher nạp các JAR trong thư mục lib theo quy tắc classpath của Java.
+The classpath wildcard `lib/*` allows the launcher to load JARs in the `lib` directory according to Java's classpath rules.
 
-### 10.3. Thin JAR không tự chứa dependency
+### 10.3. Thin JARs Are Not Self-Contained for Dependencies
 
-Nếu chỉ đóng gói build/manual/classes, JAR ứng dụng không tự chứa formatter.jar. Khi chạy, dependency phải được cung cấp bên ngoài.
+If you only package `build/manual/classes`, the application JAR does not contain `formatter.jar`. When running, dependencies must be provided externally.
 
-Một distribution có thể có cấu trúc:
+A distribution might have the structure:
 
 ~~~text
 notes-distribution/
@@ -705,7 +705,7 @@ notes-distribution/
     └── formatter.jar
 ~~~
 
-Nếu dùng manifest Class-Path, các đường dẫn được ghi tương đối với vị trí JAR và được phân tách bằng khoảng trắng. Ví dụ:
+If using manifest `Class-Path`, paths are written relative to the JAR location and separated by spaces. For example:
 
 ~~~text
 Manifest-Version: 1.0
@@ -714,37 +714,37 @@ Class-Path: lib/formatter.jar
 
 ~~~
 
-Không dùng ký tự wildcard lib/* trong manifest Class-Path theo cách của command-line classpath. Liệt kê từng JAR cần thiết hoặc dùng một application distribution/plugin đóng gói dependency.
+Do not use the `lib/*` wildcard character in manifest `Class-Path` the way command-line classpath does. List each required JAR or use an application distribution/plugin that packages dependencies.
 
-### 10.4. Vì sao không nên tự gộp mọi JAR một cách tùy tiện?
+### 10.4. Why Should You Not Arbitrarily Merge All JARs?
 
-Fat/uber JAR có thể thuận tiện khi triển khai một file, nhưng việc gộp archive cần xử lý đúng:
+A fat/uber JAR can be convenient for single-file deployment, but merging archives must properly handle:
 
-- File cùng tên trong nhiều dependency.
-- META-INF/services và Java ServiceLoader.
-- Manifest của dependency.
+- Files with the same name across multiple dependencies.
+- `META-INF/services` and Java ServiceLoader.
+- Dependency manifests.
 - Signature metadata.
-- License/notice.
-- Resource cần merge hoặc giữ nguyên.
-- Module descriptors và package sealing nếu có.
+- License/notice files.
+- Resources that need merging or preserving.
+- Module descriptors and package sealing if present.
 
-Build tool/plugin chuyên dụng thường xử lý các quy tắc này tốt hơn việc giải nén mọi JAR rồi copy đè file. Với ứng dụng nhỏ, application distribution chứa JAR và thư mục lib thường dễ hiểu và ít biến đổi hơn.
+Dedicated build tools/plugins usually handle these rules better than extracting every JAR and overwriting files. For small applications, an application distribution containing the JAR and a `lib` directory is often easier to understand and less prone to mutation.
 
-## 11. Lập bản đồ từng input và output
+## 11. Mapping Every Input and Output
 
-Đến đây, quy trình có thể được ghi thành một bản đồ chi tiết:
+At this point, the process can be documented as a detailed map:
 
-| Input | Bước xử lý | Output | Dùng ở bước sau |
+| Input | Processing Step | Output | Used in Next Step |
 |---|---|---|---|
-| Note.java, NoteFormatter.java, AppConfig.java, Main.java | javac | .class trong classes | Run/test/package |
-| app.properties | Copy resource | app.properties trong classes | Runtime classpath/JAR |
-| Main classes + resource | javac test source | Test class trong test-classes | Test execution |
-| classes + test-classes | java | Exit code và test output | Quyết định tiếp tục package |
-| classes + resource | jar | notes-app.jar | Inspect/run |
-| notes-app.jar | jar --list, manifest inspection | Entry list/manifest | Xác nhận package |
+| Note.java, NoteFormatter.java, AppConfig.java, Main.java | javac | .class in classes | Run/test/package |
+| app.properties | Copy resources | app.properties in classes | Runtime classpath/JAR |
+| Main classes + resources | javac test sources | Test classes in test-classes | Test execution |
+| classes + test-classes | java | Exit code and test output | Decision to continue packaging |
+| classes + resources | jar | notes-app.jar | Inspect/run |
+| notes-app.jar | jar --list, manifest inspection | Entry list/manifest | Package confirmation |
 | notes-app.jar + JDK runtime | java -jar | Application output | Smoke check |
 
-Một build tool thường ghi nhận quan hệ phụ thuộc giữa task:
+A build tool typically records dependency relationships between tasks:
 
 ~~~text
 compileJava ----+
@@ -754,37 +754,37 @@ processResources+----> classes output ----+----> jar
                 +----> compileTestJava ---+----> test
 ~~~
 
-Sơ đồ trên thể hiện luồng khái quát. Trong Gradle/Maven thực tế, task/phase và dependency graph chi tiết hơn. Test thường cần compile main output và resource trước khi chạy.
+The diagram above shows the conceptual flow. In actual Gradle/Maven builds, tasks/phases and dependency graphs are more detailed. Tests typically require compiled main output and resources before running.
 
-### 11.1. Source input và generated input
+### 11.1. Source Input and Generated Input
 
-Trong ví dụ, mọi Java source được viết thủ công. Dự án thật có thể thêm generated source từ:
+In the example, all Java sources are written manually. Real projects may add generated sources from:
 
 - Annotation processors.
 - OpenAPI/Protobuf/schema generators.
-- Code generation plugin.
-- Parser/compiler generator.
-- Task tạo version/build metadata.
+- Code generation plugins.
+- Parser/compiler generators.
+- Tasks that generate version/build metadata.
 
-Generated source cũng cần được đưa vào compile task đúng thời điểm. Nếu compile chạy trước khi generator tạo file, compiler có thể báo cannot find symbol.
+Generated sources also need to be fed into the compile task at the right time. If compile runs before the generator creates the files, the compiler may report `cannot find symbol`.
 
-### 11.2. Output cần được phân biệt
+### 11.2. Outputs Need to Be Distinguished
 
-Các loại output không giống nhau:
+Different output types are not the same:
 
-- Class output: thư mục chứa .class.
-- Resource output: file cấu hình/tài nguyên đã copy.
-- Test output: test class và report.
+- Class output: directory containing `.class` files.
+- Resource output: copied configuration/resource files.
+- Test output: test classes and reports.
 - Archive output: JAR/WAR/ZIP.
-- Runtime output: log, file được ứng dụng tạo, dữ liệu hoặc kết quả xử lý.
+- Runtime output: logs, application-generated files, data, or processing results.
 
-Không nên đặt runtime data vào thư mục classes rồi vô tình đóng gói nó vào JAR. Output của build và dữ liệu ứng dụng lúc chạy cần có vị trí riêng.
+Do not place runtime data into the `classes` directory and accidentally package it into the JAR. Build outputs and runtime application data need separate locations.
 
-## 12. Clean build và incremental build thủ công
+## 12. Manual Clean Builds and Incremental Builds
 
-### 12.1. Clean output
+### 12.1. Cleaning Outputs
 
-Một clean build bắt đầu bằng việc xóa output cũ rồi chạy lại các bước:
+A clean build starts by deleting old outputs and re-running the steps:
 
 Linux/macOS:
 
@@ -802,165 +802,165 @@ New-Item -ItemType Directory -Force -Path build/manual/classes
 New-Item -ItemType Directory -Force -Path build/manual/test-classes
 ~~~
 
-Chỉ xóa output directory được xác định cho bài thực hành. Không xóa source hoặc cache toàn cục.
+Only delete the output directory designated for the exercise. Do not delete sources or global caches.
 
-### 12.2. Vì sao build thủ công chưa có incremental checking?
+### 12.2. Why Does a Manual Build Lack Incremental Checking?
 
-Nếu gọi javac với tất cả source mỗi lần, compiler sẽ xử lý lại các source được truyền vào. Ta chưa xây dựng cơ chế theo dõi input/output để biết file nào thay đổi và chỉ compile phần cần thiết.
+If `javac` is invoked with all sources every time, the compiler reprocesses all passed sources. We have not built an input/output tracking mechanism to know which files changed and only compile what is necessary.
 
-Build tool bổ sung:
+Build tools add:
 
-- Input tracking: source, resource, compiler option và dependency.
-- Output tracking: class/resource/archive được tạo.
-- Up-to-date checking: bỏ qua task khi input/output không thay đổi.
-- Incremental compilation: chỉ xử lý phần source bị ảnh hưởng khi có thể.
-- Build cache: tái sử dụng output task từ cache khi input tương ứng.
-- Task dependency graph: sắp xếp công việc theo quan hệ cần thiết.
+- Input tracking: sources, resources, compiler options, and dependencies.
+- Output tracking: generated classes/resources/archives.
+- Up-to-date checking: skipping tasks when inputs/outputs have not changed.
+- Incremental compilation: processing only affected sources when possible.
+- Build cache: reusing task outputs from cache for matching inputs.
+- Task dependency graph: ordering work according to necessary relationships.
 
-Nếu thay NoteFormatter.java, build tool có thể nhận biết compileJava cần chạy lại và test phụ thuộc vào output mới. Với command line thủ công, người thực hiện phải tự quyết định compile lại những file nào hoặc đơn giản compile lại toàn bộ source.
+If `NoteFormatter.java` changes, a build tool can recognize that `compileJava` needs to re-run and tests depend on the new output. With manual commands, the operator must decide which files to recompile or simply recompile all sources.
 
-### 12.3. Tại sao cần clean build khi chẩn đoán?
+### 12.3. Why Is a Clean Build Needed for Diagnosis?
 
-Output cũ có thể che giấu lỗi. Ví dụ, source đã xóa một class nhưng file .class cũ vẫn còn trong build/manual/classes; ứng dụng có thể chạy nhờ class cũ dù source hiện tại không còn tạo ra nó.
+Stale outputs can hide errors. For example, a class might be deleted from source, yet the old `.class` file remains in `build/manual/classes`; the application might run thanks to the old class even though current sources no longer produce it.
 
-Clean build giúp xác nhận toàn bộ output có thể được tạo từ source và đầu vào hiện tại. Nó đặc biệt hữu ích khi nghi ngờ stale class, resource cũ hoặc generated output không được cập nhật.
+A clean build helps confirm that all outputs can be produced from current sources and inputs. It is especially useful when suspecting stale classes, old resources, or un-updated generated outputs.
 
-## 13. Kiểm tra và chẩn đoán từng bước
+## 13. Step-by-Step Checking and Diagnosis
 
-Khi ứng dụng không build hoặc không chạy, hãy xác định bước đầu tiên bị lỗi.
+When an application fails to build or run, identify the first failing step.
 
-### 13.1. Không tìm thấy javac
+### 13.1. javac Not Found
 
-Dấu hiệu: shell báo javac không được nhận diện.
+Symptom: the shell reports `javac` is not recognized.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 java -version
 javac -version
 ~~~
 
-Nếu java có nhưng javac không có, có thể chỉ runtime được cài hoặc PATH đang trỏ đến một môi trường không có JDK compiler. Cài JDK và cấu hình PATH/JAVA_HOME phù hợp.
+If `java` exists but `javac` does not, only a runtime might be installed or `PATH` is pointing to an environment without a JDK compiler. Install a JDK and configure `PATH`/`JAVA_HOME` appropriately.
 
-### 13.2. Compile báo cannot find symbol
+### 13.2. Compile Reports cannot find symbol
 
-Kiểm tra:
+Check:
 
-- Source file có được đưa vào javac command không?
-- Package declaration và thư mục source có khớp không?
-- Class được tham chiếu có nằm trong source list hoặc classpath không?
-- Dependency version có chứa class/method cần dùng không?
-- Generated source đã được tạo chưa?
+- Was the source file passed to the `javac` command?
+- Do the package declaration and source directory match?
+- Is the referenced class in the source list or on the classpath?
+- Does the dependency version contain the needed class/method?
+- Have generated sources been generated yet?
 
-Không nên giải quyết lỗi bằng cách copy một JAR bất kỳ vào thư mục output. Hãy xác định artifact cung cấp symbol và đưa nó vào compile classpath đúng cách.
+Do not resolve the error by copying an arbitrary JAR into the output directory. Identify the artifact providing the symbol and add it to the compile classpath properly.
 
-### 13.3. Chạy class báo ClassNotFoundException
+### 13.3. Running a Class Reports ClassNotFoundException
 
-Nếu compile thành công nhưng chạy bằng class name thất bại, kiểm tra classpath root. Ví dụ, nếu file nằm ở:
+If compilation succeeds but running by class name fails, check the classpath root. For example, if the file is at:
 
 ~~~text
 build/manual/classes/com/example/notes/Main.class
 ~~~
 
-Classpath root phải là:
+The classpath root must be:
 
 ~~~text
 build/manual/classes
 ~~~
 
-Không đặt classpath ở thư mục package com/example/notes nếu đang gọi tên đầy đủ com.example.notes.Main.
+Do not set the classpath to the package directory `com/example/notes` when invoking the fully qualified name `com.example.notes.Main`.
 
-### 13.4. Resource không tìm thấy
+### 13.4. Resource Not Found
 
-Nếu chương trình báo app.properties không có, kiểm tra:
+If the program reports `app.properties` is missing, check:
 
-- File nằm trong src/main/resources chưa?
-- Bước copy resource đã chạy chưa?
-- File đã nằm tại root classpath chưa?
-- JAR có entry app.properties không?
-- Tên resource có phân biệt chữ hoa/chữ thường đúng không?
+- Is the file in `src/main/resources`?
+- Did the resource copy step run?
+- Is the file at the classpath root?
+- Does the JAR have an `app.properties` entry?
+- Is the resource name's case sensitivity exact?
 
-Một resource được đặt nhầm dưới META-INF hoặc thư mục package sẽ cần tên resource tương ứng khi gọi getResourceAsStream.
+A resource placed mistakenly under `META-INF` or a package directory will require the corresponding path when calling `getResourceAsStream`.
 
-### 13.5. JAR không có main manifest attribute
+### 13.5. JAR Has No Main Manifest Attribute
 
-Lỗi này thường có nghĩa manifest không chứa Main-Class. Tạo lại JAR bằng --main-class hoặc manifest file có thuộc tính Main-Class đúng.
+This error usually means the manifest does not contain `Main-Class`. Recreate the JAR using `--main-class` or a manifest file with the correct `Main-Class` attribute.
 
-### 13.6. NoClassDefFoundError khi chạy
+### 13.6. NoClassDefFoundError at Runtime
 
-Ứng dụng có thể compile thành công nhưng thiếu dependency runtime. Compile classpath và runtime classpath là hai tập hợp có thể khác nhau. Kiểm tra dependency JAR đã được đóng gói hay được đặt trong thư mục lib và khai báo đúng chưa.
+The application may compile successfully yet lack a runtime dependency. Compile classpath and runtime classpath are two sets that can differ. Check whether dependency JARs were packaged or placed in the `lib` directory and declared properly.
 
 ### 13.7. UnsupportedClassVersionError
 
-Runtime JVM quá cũ so với bytecode class file. Kiểm tra:
+The runtime JVM is too old for the class file bytecode. Check:
 
 ~~~bash
 java -version
 javap -verbose -classpath build/manual/classes com.example.notes.Main
 ~~~
 
-Tìm major version trong javap output và đối chiếu với Java runtime mục tiêu. Nếu cần hỗ trợ Java cũ hơn, compile bằng JDK phù hợp với --release và bảo đảm dependency cũng tương thích.
+Find the major version in the `javap` output and compare it against the target Java runtime. If older Java versions must be supported, compile using a suitable JDK with `--release` and ensure dependencies are also compatible.
 
-## 14. So sánh quy trình thủ công với Gradle và Maven
+## 14. Comparing the Manual Process with Gradle and Maven
 
-| Công việc | Thủ công | Gradle thường dùng | Maven thường dùng |
+| Task | Manual | Typical Gradle | Typical Maven |
 |---|---|---|---|
-| Compile main source | javac | compileJava | compiler:compile trong compile phase |
-| Copy resource | cp/Copy-Item | processResources | resources:resources |
-| Compile test | javac với main output trên classpath | compileTestJava | testCompile |
-| Chạy test | java gọi test harness | test | surefire:test trong test phase |
-| Đóng gói JAR | jar | jar | jar:jar trong package phase |
-| Tạo executable distribution | Tự chuẩn bị manifest/classpath/script | application plugin tasks | assembly/other packaging plugin tùy cấu hình |
-| Dependency resolution | Tự tải và nối classpath | Dependency configurations/resolution | Dependencies/scopes/resolution |
-| Clean | Xóa output directory | clean | clean |
-| Publish library | Tự copy artifact và metadata | maven-publish | deploy lifecycle/plugin |
-| Triển khai application | Tự copy/run trên môi trường đích | Không tự động chỉ vì build | Không tự động chỉ vì Maven deploy |
+| Compile main sources | javac | compileJava | compiler:compile in compile phase |
+| Copy resources | cp/Copy-Item | processResources | resources:resources |
+| Compile tests | javac with main output on classpath | compileTestJava | testCompile |
+| Run tests | java invoking test harness | test | surefire:test in test phase |
+| Package JAR | jar | jar | jar:jar in package phase |
+| Create executable distribution | Manually prepare manifest/classpath/scripts | application plugin tasks | assembly/other packaging plugin depending on configuration |
+| Dependency resolution | Manually download and concatenate classpath | Dependency configurations/resolution | Dependencies/scopes/resolution |
+| Clean | Delete output directory | clean | clean |
+| Publish library | Manually copy artifact and metadata | maven-publish | deploy lifecycle/plugin |
+| Deploy application | Manually copy/run on target environment | Not automatic just from build | Not automatic just from Maven deploy |
 
-Bảng này mô tả ánh xạ khái niệm. Task/goal chính xác phụ thuộc plugin và cấu hình project. Gradle/Maven còn thực hiện dependency resolution, task ordering, cache, test reports, variant/metadata và nhiều bước khác.
+This table describes conceptual mappings. Exact tasks/goals depend on plugins and project configuration. Gradle/Maven also perform dependency resolution, task ordering, caching, test reports, variants/metadata, and many other steps.
 
-### 14.1. Build tool không thay thế javac và jar
+### 14.1. Build Tools Do Not Replace javac and jar
 
-Gradle/Maven thường gọi compiler và archiver tương ứng hoặc API/tooling tích hợp để thực hiện công việc. Build tool bổ sung cách khai báo và điều phối công việc, không thay đổi bản chất output: compiler vẫn tạo class file và archive vẫn chứa class/resource/metadata.
+Gradle/Maven typically invoke the corresponding compiler and archiver or integrated APIs/tooling to perform the work. Build tools add declarative configuration and work orchestration; they do not change the nature of outputs: the compiler still produces class files and archives still contain classes/resources/metadata.
 
-### 14.2. Build tool giúp giảm thao tác dễ sai
+### 14.2. Build Tools Reduce Error-Prone Manual Steps
 
-Trong ví dụ thủ công, người thực hiện phải nhớ:
+In the manual example, the operator had to remember:
 
-- Tất cả source cần compile.
-- Compiler release và encoding.
-- Nơi lưu class file.
-- Resource cần copy.
-- Compile classpath của test.
+- All sources to compile.
+- Compiler release and encoding.
+- Where to store class files.
+- Resources to copy.
+- Test compile classpath.
 - Runtime classpath.
-- Main-Class của JAR.
-- Dependency ngoài nếu có.
-- Thứ tự các bước.
+- JAR `Main-Class`.
+- External dependencies if any.
+- Order of steps.
 
-Build tool lưu các quy tắc này trong build script/POM để mọi người dùng cùng một mô hình. Khi project lớn hơn, việc thực hiện bằng tay sẽ khó lặp lại và khó kiểm tra hơn.
+Build tools store these rules in build scripts/POMs so everyone uses the same model. As projects grow, performing these manually becomes hard to repeat and verify.
 
-## 15. Bản đồ quy trình dưới dạng bảng công việc
+## 15. Process Map as a Task Table
 
-Có thể lập một build map cho ứng dụng nhỏ như sau:
+A build map for a small application can be constructed as follows:
 
-| ID | Công việc | Input | Output | Điều kiện để chạy | Cách xác nhận |
+| ID | Task | Inputs | Outputs | Preconditions to Run | How to Verify |
 |---|---|---|---|---|---|
-| B1 | Kiểm tra JDK | PATH, JAVA_HOME, JDK | Compiler/runtime khả dụng | JDK cài đúng | java/javac --version |
-| B2 | Tạo output directory | Project layout | classes, test-classes | Thư mục build có quyền ghi | Liệt kê directory |
-| B3 | Compile main | Main source, release, encoding | Main .class | B1, B2 thành công | javac exit code, class files |
-| B4 | Copy resources | Resource source | Resource output | B2 thành công | File tồn tại ở classpath root |
-| B5 | Compile tests | Test source, main classes | Test .class | B3 thành công | Test class file tồn tại |
-| B6 | Run tests | Main/test classes, resource | Pass/fail | B4, B5 thành công | Exit code và test output |
-| B7 | Package | Main classes và resource | Application JAR | B3, B4 thành công; B6 pass theo policy | JAR tồn tại |
-| B8 | Inspect archive | Application JAR | Entry list/manifest | B7 thành công | jar --list và Main-Class |
-| B9 | Smoke run | JAR, runtime, arguments | Application output | B8 đúng | Exit code và output |
+| B1 | Check JDK | PATH, JAVA_HOME, JDK | Compiler/runtime available | JDK installed properly | java/javac --version |
+| B2 | Create output directories | Project layout | classes, test-classes | Build directory writable | List directory |
+| B3 | Compile main | Main sources, release, encoding | Main .class files | B1, B2 succeed | javac exit code, class files |
+| B4 | Copy resources | Resource sources | Resource output | B2 succeeds | File exists at classpath root |
+| B5 | Compile tests | Test sources, main classes | Test .class files | B3 succeeds | Test class file exists |
+| B6 | Run tests | Main/test classes, resources | Pass/fail | B4, B5 succeed | Exit code and test output |
+| B7 | Package | Main classes and resources | Application JAR | B3, B4 succeed; B6 passes per policy | JAR exists |
+| B8 | Inspect archive | Application JAR | Entry list/manifest | B7 succeeds | jar --list and Main-Class |
+| B9 | Smoke run | JAR, runtime, arguments | Application output | B8 is valid | Exit code and output |
 
-Thứ tự này thể hiện dependencies của công việc. Ví dụ, compile test phụ thuộc main classes; package cần main classes và resources; smoke run cần JAR đã đóng gói.
+This order shows task dependencies. For example, compiling tests depends on main classes; packaging requires main classes and resources; smoke running requires the packaged JAR.
 
-## 16. Tự động hóa nhẹ bằng script
+## 16. Lightweight Automation with a Script
 
-Sau khi hiểu từng lệnh, có thể gom chúng thành script để tránh gõ lại. Đây vẫn là build thủ công ở mức đơn giản: script chỉ điều phối các lệnh JDK, không có dependency resolution hay incremental engine như build tool.
+Once each command is understood, they can be grouped into a script to avoid retyping. This is still a manual build at a simple level: the script merely orchestrates JDK commands, without dependency resolution or an incremental engine like a build tool.
 
-Ví dụ shell script build-manual.sh:
+Example shell script `build-manual.sh`:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -999,22 +999,22 @@ jar --create \
 java -jar "$OUT/notes-app.jar" "Build script" "The manual pipeline completed."
 ~~~
 
-Script dừng ngay khi một lệnh thất bại nhờ set -e. Các biến CLASSES và TEST_CLASSES giúp giảm lặp đường dẫn. Script cần quyền thực thi:
+The script stops immediately when a command fails thanks to `set -e`. The `CLASSES` and `TEST_CLASSES` variables reduce path repetition. The script needs execute permissions:
 
 ~~~bash
 chmod +x build-manual.sh
 ./build-manual.sh
 ~~~
 
-Đối với Windows, có thể tạo file build-manual.ps1 với các lệnh New-Item, Remove-Item, Copy-Item, javac, java và jar tương ứng. Classpath test cần dùng dấu chấm phẩy.
+For Windows, you can create a `build-manual.ps1` file with the corresponding `New-Item`, `Remove-Item`, `Copy-Item`, `javac`, `java`, and `jar` commands. The test classpath needs to use a semicolon.
 
-Không nên coi script ngắn này là build system hoàn chỉnh. Khi có hàng trăm source file, nhiều dependency, nhiều module, annotation processor, test framework, packaging variants và CI cache, Gradle/Maven cung cấp mô hình phù hợp hơn.
+Do not treat this short script as a complete build system. When there are hundreds of source files, many dependencies, multiple modules, annotation processors, test frameworks, packaging variants, and CI caching, Gradle/Maven provide a more suitable model.
 
-## 17. Các yếu tố làm quy trình thủ công khó mở rộng
+## 17. Factors That Make Manual Processes Hard to Scale
 
-### 17.1. Nhiều source file
+### 17.1. Many Source Files
 
-Gõ từng đường dẫn source dễ bỏ sót file. Có thể dùng javac argument file. Ví dụ nội dung build/manual/sources.txt:
+Typing each source path makes it easy to miss files. You can use a `javac` argument file. Example content of `build/manual/sources.txt`:
 
 ~~~text
 --release
@@ -1029,129 +1029,129 @@ src/main/java/com/example/notes/AppConfig.java
 src/main/java/com/example/notes/Main.java
 ~~~
 
-Sau đó chạy:
+Then run:
 
 ~~~bash
 javac @build/manual/sources.txt
 ~~~
 
-Argument file giúp quản lý danh sách dài và tránh giới hạn command line. Đường dẫn trong file phải được viết theo cú pháp javac argument file; nếu có khoảng trắng, cần quote đúng.
+Argument files help manage long lists and avoid command-line length limits. Paths in the file must follow `javac` argument file syntax; if there are spaces, proper quoting is required.
 
-### 17.2. Nhiều dependency
+### 17.2. Many Dependencies
 
-Tự tải JAR và nối classpath gây khó khăn:
+Manually downloading JARs and concatenating classpaths causes difficulties:
 
-- Phải biết dependency trực tiếp và bắc cầu.
-- Phải chọn version tương thích.
-- Phải tránh duplicate class và xung đột version.
-- Phải kiểm tra checksum/nguồn artifact.
-- Phải phân biệt compile, runtime, test và processor path.
+- Having to know direct and transitive dependencies.
+- Having to choose compatible versions.
+- Having to avoid duplicate classes and version conflicts.
+- Having to verify checksums/artifact origins.
+- Having to distinguish compile, runtime, test, and processor paths.
 
-Build tool quản lý graph và metadata từ repository để giải quyết các việc này.
+Build tools manage graphs and metadata from repositories to solve these issues.
 
-### 17.3. Nhiều module
+### 17.3. Multiple Modules
 
-Nếu module persistence phụ thuộc module domain, phải compile domain trước và đưa output vào classpath của persistence. Nếu application phụ thuộc cả hai, phải compile chúng trước application.
+If a `persistence` module depends on a `domain` module, `domain` must be compiled first and its output placed on the classpath of `persistence`. If `application` depends on both, both must be compiled before `application`.
 
-Task graph của build tool mô hình hóa quan hệ này và thực thi đúng thứ tự. Nếu làm thủ công, người thực hiện phải duy trì danh sách module và dependency order.
+A build tool's task graph models these relationships and executes them in the proper order. If done manually, the operator must maintain the module list and dependency order.
 
-### 17.4. Incremental compilation và cache
+### 17.4. Incremental Compilation and Caching
 
-Script trên xóa output và compile lại toàn bộ source. Với project lớn, điều này tốn thời gian. Build tool có thể theo dõi input/output, incremental compilation, up-to-date checks và build cache để giảm công việc lặp lại.
+The script above deletes outputs and recompiles all sources. For large projects, this is time-consuming. Build tools can track inputs/outputs, incremental compilation, up-to-date checks, and build caches to reduce repeated work.
 
-### 17.5. Cross-platform differences
+### 17.5. Cross-Platform Differences
 
-Classpath separator, shell quoting, file permissions, path separator, line endings và cách copy resource khác nhau giữa Windows và Unix. Script thủ công cần xử lý các khác biệt này. Build tool giúp chuẩn hóa nhiều phần nhưng vẫn có thể phụ thuộc OS/architecture nếu project dùng native library hoặc task riêng.
+Classpath separators, shell quoting, file permissions, path separators, line endings, and resource copying methods differ between Windows and Unix. Manual scripts must handle these differences. Build tools standardize many parts, though builds may still depend on OS/architecture if the project uses native libraries or custom tasks.
 
-## 18. Bài thực hành: tự vẽ build map
+## 18. Exercise: Draw Your Own Build Map
 
-Sau khi chạy các lệnh, hãy tự điền bảng sau cho project của mình:
+After running the commands, fill out the following table for your project:
 
-| Câu hỏi | Ghi nhận |
+| Question | Recorded Note |
 |---|---|
-| JDK nào chạy compiler? | |
-| Java release mục tiêu là bao nhiêu? | |
-| Main source nằm ở đâu? | |
-| Resource source nằm ở đâu? | |
-| Main class output nằm ở đâu? | |
-| Resource output nằm ở đâu? | |
-| Test source cần classpath nào? | |
-| Test output nằm ở đâu? | |
-| JAR được tạo từ thư mục nào? | |
-| Main-Class trong manifest là gì? | |
-| Runtime dependency được cung cấp từ đâu? | |
-| Command nào chạy ứng dụng? | |
-| Output nào cần xóa khi clean? | |
-| Bước nào cần chạy lại khi chỉ sửa một resource? | |
+| Which JDK runs the compiler? | |
+| What is the target Java release? | |
+| Where are main sources located? | |
+| Where are resource sources located? | |
+| Where is main class output located? | |
+| Where is resource output located? | |
+| What classpath do test sources need? | |
+| Where is test output located? | |
+| From which directory is the JAR created? | |
+| What is `Main-Class` in the manifest? | |
+| Where are runtime dependencies provided from? | |
+| Which command runs the application? | |
+| Which outputs need to be deleted on clean? | |
+| Which steps need to re-run when only a resource is modified? | |
 
-Bảng này là bản đồ vận hành của build. Khi có lỗi, có thể xác định lỗi xảy ra ở bước nào và output nào cần kiểm tra.
+This table is the operational map of the build. When an error occurs, you can identify which step failed and which outputs to inspect.
 
-## 19. Bài tập mở rộng
+## 19. Extended Exercises
 
-### Bài 1: Thay đổi source
+### Exercise 1: Modify Source
 
-Thay nội dung NoteFormatter để đổi định dạng output. Chỉ compile lại main source, copy resource nếu cần, rồi chạy test. Ghi lại những file .class nào thay đổi.
+Change `NoteFormatter` to alter the output format. Only recompile main sources, copy resources if needed, then run tests. Record which `.class` files changed.
 
-### Bài 2: Thay đổi resource
+### Exercise 2: Modify Resource
 
-Đổi app.name trong app.properties nhưng không thay Java source. Copy lại resource và chạy ứng dụng. Quan sát vì sao không cần gọi javac khi chỉ thay resource.
+Change `app.name` in `app.properties` without altering Java sources. Copy resources again and run the application. Observe why invoking `javac` is unnecessary when only a resource changes.
 
-### Bài 3: Tạo lỗi resource
+### Exercise 3: Introduce a Resource Error
 
-Đổi tên app.properties hoặc bỏ bước copy resource. Chạy ứng dụng và ghi thông báo lỗi. Sau đó khôi phục file và xác định bước build đã bị bỏ sót.
+Rename `app.properties` or skip the resource copy step. Run the application and record the error message. Then restore the file and identify which build step was missed.
 
-### Bài 4: Tạo lỗi manifest
+### Exercise 4: Introduce a Manifest Error
 
-Tạo JAR mà không chỉ định Main-Class. Chạy bằng java -jar, ghi lỗi và sửa manifest. So sánh cách chạy class trực tiếp bằng -cp với chạy archive bằng -jar.
+Create the JAR without specifying `Main-Class`. Run with `java -jar`, record the error, and fix the manifest. Compare running a class directly with `-cp` versus running an archive with `-jar`.
 
-### Bài 5: Tách test output
+### Exercise 5: Separate Test Output
 
-Thử chạy test mà bỏ test-classes khỏi classpath. Quan sát ClassNotFoundException. Sau đó thêm test-classes và chạy lại.
+Try running the test with `test-classes` omitted from the classpath. Observe `ClassNotFoundException`. Then add `test-classes` and run again.
 
-### Bài 6: Thêm dependency
+### Exercise 6: Add a Dependency
 
-Thêm một thư viện ngoài vào source, tải JAR từ repository tin cậy, compile với JAR trên classpath và chạy với cùng dependency. Ghi lại vì sao dependency cần có ở cả compile và runtime nếu source trực tiếp dùng nó.
+Add an external library to the sources, download the JAR from a trusted repository, compile with the JAR on the classpath, and run with the same dependency. Record why the dependency must exist at both compile and runtime if the sources directly use it.
 
-### Bài 7: Kiểm tra release target
+### Exercise 7: Check Release Target
 
-Thử compile với --release 17 và chạy trên Java 17. Sau đó compile bằng JDK mới hơn với release 17, xác nhận artifact vẫn chạy trên Java 17. Không dùng API chỉ có ở JDK mới hơn.
+Try compiling with `--release 17` and running on Java 17. Then compile with a newer JDK using release 17, confirming the artifact still runs on Java 17. Do not use APIs only present in the newer JDK.
 
-### Bài 8: Tạo clean build
+### Exercise 8: Perform a Clean Build
 
-Xóa build/manual, chạy lại toàn bộ quy trình và so sánh output. Xác nhận không có class/resource cũ nào làm ứng dụng chạy sai.
+Delete `build/manual`, re-run the entire process, and compare outputs. Confirm no stale class/resource causes the application to behave incorrectly.
 
-## 20. Khi nào nên chuyển từ build thủ công sang build tool?
+## 20. When to Transition from Manual Builds to Build Tools?
 
-Build thủ công phù hợp để học compiler, classpath, resource và archive; cũng hữu ích cho một thử nghiệm nhỏ. Khi dự án có nhiều dependency, module, test framework hoặc yêu cầu CI, việc tự quản lý command sẽ trở nên mong manh.
+Manual builds are suitable for learning the compiler, classpath, resources, and archives; they are also useful for small experiments. When a project has many dependencies, modules, test frameworks, or CI requirements, managing commands manually becomes fragile.
 
-Nên dùng Gradle hoặc Maven khi cần:
+Use Gradle or Maven when you need:
 
-- Dependency resolution từ repository và quản lý version.
-- Compile/test/package theo lifecycle/task graph.
-- Nhiều source set, module và variant.
-- Annotation processor và generated source.
-- Resource filtering và packaging phức tạp.
-- Incremental build, cache và parallel execution.
-- Plugin cho quality, test, publishing và reporting.
-- Tích hợp CI và Wrapper để build nhất quán.
-- Publish metadata cho consumer.
-- Tạo application distribution hoặc container pipeline.
+- Dependency resolution from repositories and version management.
+- Compiling/testing/packaging via a lifecycle/task graph.
+- Multiple source sets, modules, and variants.
+- Annotation processors and generated sources.
+- Resource filtering and complex packaging.
+- Incremental builds, caching, and parallel execution.
+- Plugins for quality, testing, publishing, and reporting.
+- CI integration and Wrapper for consistent builds.
+- Publishing metadata for consumers.
+- Creating application distributions or container pipelines.
 
-Build tool không làm mất các bước đã học. Nó mô tả các bước đó bằng cấu hình có thể chia sẻ và tự động thực thi theo dependency graph.
+Build tools do not eliminate the steps learned here. They describe those steps via shareable configuration and execute them automatically according to the dependency graph.
 
-## 21. Nguyên tắc duy trì bản đồ build
+## 21. Principles for Maintaining a Build Map
 
-- Mỗi bước phải có input và output xác định.
-- Compile source và copy resource là hai công việc khác nhau.
-- Test cần main output, test output và dependency phù hợp.
-- JAR là archive; executable JAR cần Main-Class.
-- Dependency compile và runtime phải được cung cấp đúng classpath.
-- Không đưa test class hoặc runtime data vào application artifact nếu không có chủ đích.
-- Clean chỉ xóa output được xác định, không xóa source hoặc cache dùng chung.
-- Ghi rõ JDK/compiler và release target.
-- Kiểm tra archive và manifest trước khi triển khai.
-- Tách build artifact khỏi việc chạy ứng dụng trong môi trường đích.
-- Khi có lỗi, xác định bước đầu tiên thất bại và kiểm tra input/output của bước đó.
-- Chuyển sang Gradle/Maven khi dependency graph và quy trình vượt quá khả năng quản lý bằng script thủ công.
+- Every step must have defined inputs and outputs.
+- Compiling sources and copying resources are two distinct tasks.
+- Tests need main output, test output, and appropriate dependencies.
+- A JAR is an archive; an executable JAR needs `Main-Class`.
+- Compile and runtime dependencies must be supplied on the appropriate classpath.
+- Do not include test classes or runtime data in application artifacts unintentionally.
+- Clean only deletes designated outputs, not sources or shared caches.
+- Explicitly document the JDK/compiler and release target.
+- Inspect the archive and manifest before deployment.
+- Separate building the artifact from running the application in the target environment.
+- When errors occur, identify the first failing step and inspect its inputs/outputs.
+- Transition to Gradle/Maven when the dependency graph and workflow exceed what manual scripts can manage.
 
-Sau bài thực hành, ta có thể đọc một build script Gradle hoặc Maven và nhận ra nó đang tự động hóa những thao tác nào: compile, resource processing, test, packaging, dependency resolution và execution. Bản đồ thủ công giúp giải thích vì sao một task cần chạy trước task khác, classpath được tạo từ đâu và artifact cuối cùng chứa những gì.
+After this exercise, we can read a Gradle or Maven build script and recognize what operations it automates: compilation, resource processing, testing, packaging, dependency resolution, and execution. The manual map helps explain why one task must run before another, where classpaths come from, and what the final artifact contains.

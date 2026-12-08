@@ -1,71 +1,71 @@
-# Idempotent consumer và xử lý thông điệp trùng trên Alibaba Cloud
+# Idempotent Consumers and Handling Duplicate Messages on Alibaba Cloud
 
-## 1. Bối cảnh, mục tiêu và phạm vi
+## 1. Context, Objectives, and Scope
 
-Trong chương **Nhắn tin và xử lý sự kiện** của module **CLOUD_PROVIDERS_ALIBABA**, một ứng dụng Spring Boot có thể phát sự kiện từ RDS/PolarDB/OceanBase, chuyển qua **ApsaraMQ for RocketMQ, ApsaraMQ for Kafka, Simple Message Queue (trước đây là MNS), EventBridge** và kích hoạt consumer chạy trên **ACK/ECS/Function Compute**. Các hàng đợi này giúp tách dịch vụ, giảm độ trễ đồng bộ và chịu lỗi tạm thời. Đổi lại, **cùng một sự kiện có thể đến nhiều lần**.
+In the **Messaging and Event Processing** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, a Spring Boot application can emit events from RDS/PolarDB/OceanBase through **ApsaraMQ for RocketMQ, ApsaraMQ for Kafka, Simple Message Queue (formerly MNS), or EventBridge** to trigger consumers running on **ACK, ECS, or Function Compute**. These queues decouple services, cut synchronous latency, and absorb transient faults—at the cost that **the same event can arrive multiple times**.
 
-Giả sử thanh toán cho đơn ORD-1001 được xác nhận một lần, nhưng thông điệp PaymentCaptured được chuyển hai lần. Nếu consumer cứ nhận sự kiện rồi cộng điểm thưởng 100, người mua có thể nhận **200 điểm**. Nếu consumer gửi email liên tục, khách sẽ nhận thông báo trùng. Nếu consumer tạo ledger entry hoặc gọi PSP hoàn tiền lần nữa, sai sót còn nghiêm trọng hơn.
+Suppose payment for order `ORD-1001` is confirmed once, yet the `PaymentCaptured` event is delivered twice. If a consumer blindly adds 100 loyalty points per delivery, the buyer earns **200 points**. If it sends emails repeatedly, the customer receives duplicate messages. If it writes extra ledger entries or triggers a PSP refund twice, damage is far worse.
 
-**Idempotent consumer** là consumer được thiết kế để việc xử lý lại một sự kiện **không tạo thêm tác động nghiệp vụ ngoài mong muốn**. Điều này phải được kiểm chứng ngay cả khi:
-- ACK bị mất sau khi database đã commit.
-- Consumer bị kill/restart/rebalance giữa chừng.
-- Broker gửi lại theo retry policy.
-- Producer gửi lại do timeout hoặc phát cùng business event hai lần.
-- Người vận hành replay từ DLQ/offset cũ.
-- Hai consumer instances xử lý cùng khóa đồng thời.
+An **idempotent consumer** is designed so reprocessing an event **causes zero unintended additional business side effects**, verified even when:
+- An ACK is lost after the database commits.
+- A consumer is killed, restarts, or rebalances mid-flight.
+- The broker redelivers per retry policy.
+- A producer retries after a timeout or emits the same business event twice.
+- An operator replays from a DLQ or rewinds offsets.
+- Two consumer instances process the same key concurrently.
 
-Sau bài học, bạn có thể:
-1. Phân biệt **at-most-once, at-least-once, exactly-once** và ranh giới bảo đảm của từng dịch vụ.
-2. Chọn **event identity/idempotency key** theo business semantics; phân biệt với broker Message ID, Kafka offset và MNS ReceiptHandle.
-3. Thiết kế **dedup ledger / inbox table** có unique constraint, và đặt nó **cùng DB transaction** với cập nhật nghiệp vụ.
-4. Thực hiện đúng thứ tự **receive → validate → commit business+dedup → ACK**.
-5. Tránh race condition **SELECT trước rồi INSERT**, xử lý concurrent consumers và unknown commit outcome.
-6. Kết hợp **transactional outbox, inbox, optimistic concurrency/version** khi consumer phát sự kiện tiếp.
-7. Xử lý external side effects như email, SMS, thanh toán, webhook bằng idempotency và state machine.
-8. Cấu hình retry/visibility/offset/DLQ theo RocketMQ, Kafka, SMQ/MNS, EventBridge và Function Compute.
-9. Thiết kế các test fault injection, replay, metrics và runbook.
-10. Đánh giá trade-off về lưu idempotency keys, TTL, chi phí và quyền truy cập.
+After completing this lesson, you will be able to:
+1. Distinguish **at-most-once, at-least-once, and exactly-once** alongside each service's guarantee boundary.
+2. Select **event identity / idempotency keys** from business semantics, distinct from broker Message IDs, Kafka offsets, and MNS `ReceiptHandle`s.
+3. Design a **dedup ledger / inbox table** with unique constraints sharing **one DB transaction** with business mutations.
+4. Execute the proper sequence: **receive → validate → commit business+dedup → ACK**.
+5. Eliminate **SELECT-then-INSERT** race conditions and handle concurrent workers and ambiguous commit outcomes.
+6. Combine **transactional outboxes, inboxes, and optimistic concurrency/versioning** when consumers emit downstream events.
+7. Protect external side effects (email, SMS, payments, webhooks) using idempotency and state machines.
+8. Configure retries, visibility timeouts, offsets, and DLQs across RocketMQ, Kafka, SMQ/MNS, EventBridge, and Function Compute.
+9. Design fault-injection tests, replay verification, metrics, and runbooks.
+10. Evaluate storage, TTL, cost, and access-control trade-offs for idempotency key persistence.
 
-**Phạm vi phiên bản:** Nội dung đối chiếu tài liệu Alibaba Cloud đến **29/11/2026**. RocketMQ **4.x và 5.x** có SDK, message types và retry semantics khác nhau; Kafka client configs, MNS queue options, EventBridge stream/rule và Function Compute invocation mode cũng không đồng nhất. Các thông số ví dụ là **giả định cho sandbox**, không phải SLA/hạn mức áp dụng cho mọi region/edition.
+**Version scope:** Documentation references reflect Alibaba Cloud docs through **2026-11-29**. RocketMQ **4.x and 5.x** differ in SDKs, message types, and retry semantics; Kafka client configs, MNS queue options, EventBridge streams/rules, and Function Compute invocation modes likewise vary. Numerical examples are **hypothetical sandbox assumptions**, not universal SLAs or limits across every region and edition.
 
-## 2. Idempotency là tính chất của tác động, không phải số lần chạy hàm
+## 2. Idempotency Is a Property of Side Effects, Not Function Invocation Count
 
-Một mô hình toán học cho một phép xử lý T trên trạng thái S:
+Mathematically, applying handler `T` to state `S`:
 
 \[
 T(T(S, m), m)=T(S, m)
 \]
 
-Nghĩa là xử lý lại **cùng thông điệp m** không làm trạng thái cuối khác với xử lý một lần, trong phạm vi business invariant đã định nghĩa.
+Reprocessing **the same message `m`** yields the exact same final state as processing it once within the defined business invariant.
 
-Ví dụ:
-- **Tương đối dễ idempotent:** SET order.status = 'PAID' nếu đã PAID đúng payment_id; UPSERT resource bằng ID duy nhất và version được kiểm soát.
-- **Không idempotent mặc định:** balance = balance + 100; INSERT một ledger entry với ID mới ngẫu nhiên; gửi email/SMS mỗi lần callback.
-- **Nguy hiểm hơn tưởng tượng:** “Nếu chưa PAID thì cập nhật và gửi email” không atomic giữa DB và email provider.
+Examples:
+- **Naturally easier to make idempotent:** `SET order.status = 'PAID'` guarded by matching `payment_id`; `UPSERT` by unique ID and monotonic version.
+- **Not idempotent by default:** `balance = balance + 100`; `INSERT` a ledger row with a freshly generated random ID; sending an email/SMS on every callback.
+- **More dangerous than it looks:** "if not already PAID, update DB and send email" is not atomic between the database and the email provider.
 
-### 2.1. Ba tầng idempotency
+### 2.1. Three Layers of Idempotency
 
-| Tầng | Ý nghĩa | Ví dụ |
-| --- | --- | --- |
-| **Transport** | Có thể phát/giao lại cùng record | Broker retries, Kafka replay, MNS visibility |
-| **Application processing** | Consumer phân biệt đã xử lý và chưa xử lý | Unique key trong processed_events |
-| **Business side effect** | Một hành động nghiệp vụ chỉ xảy ra khi hợp lệ | Một lần cộng điểm theo payment_id, một lần hoàn tiền theo refund_id |
+| Layer | Meaning | Example |
+|---|---|---|
+| **Transport** | Same record may be redelivered | Broker retries, Kafka replay, MNS visibility |
+| **Application processing** | Consumer distinguishes processed vs. unseen events | Unique key in `processed_events` |
+| **Business side effect** | Operation executes only once per valid business intent | One loyalty award per `payment_id`, one refund per `refund_id` |
 
-Một key trong Redis có thể giảm duplicate work, nhưng nếu mất key hoặc DB/Redis cập nhật không atomic thì không đủ chứng minh **business exactly-once effect**.
+A Redis key can shed duplicate work, yet if Redis evicts keys or updates diverge from RDS transactions, it cannot prove **effectively-once business effects**.
 
-### 2.2. Idempotent không đồng nghĩa bỏ qua mọi event có cùng orderId
+### 2.2. Idempotency Never Means Skipping All Events with the Same `orderId`
 
-Một order có thể phát:
-- OrderCreated
-- PaymentCaptured
-- ItemPacked
-- Shipped
-- Delivered
-- Refunded
+A single order may emit:
+- `OrderCreated`
+- `PaymentCaptured`
+- `ItemPacked`
+- `Shipped`
+- `Delivered`
+- `Refunded`
 
-Nếu dùng **orderId duy nhất** làm dedup key cho *mọi* sự kiện, bạn sẽ vô tình bỏ qua những chuyển trạng thái hợp lệ. Cần phân biệt **event ID** (mỗi sự kiện duy nhất), **entity ID** (orderId) và **operation ID** (paymentId/refundId).
+Using **`orderId` alone** as the dedup key for *all* events drops valid lifecycle transitions! Distinguish **event ID** (each discrete event), **entity ID** (`orderId`), and **operation ID** (`paymentId`/`refundId`).
 
-## 3. Nguồn gốc thông điệp trùng trong hệ thống phân tán
+## 3. Sources of Duplicate Messages in Distributed Systems
 
 ~~~mermaid
 sequenceDiagram
@@ -76,86 +76,86 @@ sequenceDiagram
     P->>B: Publish PaymentCaptured(eventId=e-01)
     B-->>P: ACK publish
     B->>C: Deliver e-01
-    C->>DB: Commit điểm thưởng + processed(e-01)
+    C->>DB: Commit loyalty points + processed(e-01)
     DB-->>C: COMMIT OK
-    C--xB: ACK consumption bị mất
+    C--xB: Consumption ACK lost
     B->>C: Redeliver e-01
-    C->>DB: Đọc/ghi dedup ledger, phát hiện đã xử lý
-    C-->>B: ACK duplicate an toàn
+    C->>DB: Check/write dedup ledger; detect already processed
+    C-->>B: ACK duplicate safely
 ~~~
 
-**Một event được broker giao hai lần không chứng minh producer có bug.** Một lần xử lý có thể thành công ở DB nhưng ACK chưa đến broker.
+**Two deliveries from the broker do not prove a producer bug.** Processing can commit cleanly in the database while the return ACK drops in flight.
 
-### 3.1. Những cửa sổ lỗi phổ biến
+### 3.1. Common Duplicate Failure Windows
 
-| Điểm lỗi | Kết quả | Khả năng giao lại |
-| --- | --- | --- |
-| Publish timeout nhưng broker đã lưu | Producer retry, tạo hai messages | Có |
-| Consumer nhận rồi crash trước xử lý | Không có effect, broker có thể retry | Có |
-| Consumer cập nhật DB rồi crash trước ACK | Effect đã commit, broker retry | Có |
-| ACK được gửi nhưng network mất | Broker không nhận ACK | Có |
-| Kafka rebalance trước offset commit | Partition được consumer khác đọc từ offset cũ | Có |
-| SMQ visibility timeout hết khi worker còn chạy | Worker khác nhận cùng message | Có, thậm chí đồng thời |
-| EventBridge target trả lỗi/timeout | Event retry theo policy | Có |
-| Function Compute async invocation lỗi | Function được gọi lại theo mode/policy | Có |
-| Operator reset offsets/replay DLQ | Messages cũ được đọc lại | Có |
-| Producer lặp business operation nhưng đổi eventId | Hai events khác ID cho một nghiệp vụ | Dedup theo eventId không đủ |
+| Failure point | Outcome | Redelivery possible? |
+|---|---|---|
+| Publish times out after broker stored record | Producer retries, creating two broker messages | Yes |
+| Consumer receives then crashes pre-processing | Zero DB effect; broker retries | Yes |
+| Consumer commits DB then crashes before ACK | Effect committed; broker retries | Yes |
+| ACK sent, dropped on network | Broker never learns of completion | Yes |
+| Kafka rebalance before offset commit | Next consumer reads partition from earlier offset | Yes |
+| SMQ visibility timeout expires mid-job | Second worker receives same message concurrently | Yes, even in parallel |
+| EventBridge target errors / times out | Retried per rule/stream policy | Yes |
+| Function Compute async invocation fails | Function re-invoked per mode/policy | Yes |
+| Operator resets offsets / replays DLQ | Older records redelivered | Yes |
+| Producer repeats operation under a new `eventId` | Two distinct IDs carry one business operation | Event-ID dedup alone insufficient |
 
-### 3.2. Có hai kiểu “trùng” cần phân biệt
+### 3.2. Distinguish Two Classes of Duplicates
 
-**Transport duplicate:** Cùng event ID/broker message được giao lại; dedup ledger theo event identity thường xử lý được.
+**Transport duplicates:** The same `eventId`/broker message is delivered repeatedly; event-identity inbox tables catch these cleanly.
 
-**Business duplicate:** Hai thông điệp mang **eventId khác nhau** nhưng cùng **payment capture/refund/business intent** do upstream retry sai. Muốn ngăn cần **business uniqueness** như payment_id, refund_id, order_transition_id, idempotency key tại API; không chỉ đọc eventId.
+**Business duplicates:** Two messages carry **different `eventId`s** for the same **payment capture, refund, or business intent** due to flawed upstream retries. Blocking these requires **business uniqueness** (`payment_id`, `refund_id`, `order_transition_id`, API idempotency keys)—never just checking `eventId`.
 
-### 3.3. Không thể chọn “chỉ ACK trước” để loại bỏ duplicate
+### 3.3. Never "ACK Upfront" to Avoid Duplicates
 
-Nếu ACK trước khi business transaction commit, tiến trình có thể crash sau ACK và **mất tác động nghiệp vụ**. Hệ thống không tự biết phải làm lại. Cần ưu tiên **at-least-once + idempotent effect**, thay vì đổi lấy “không trùng” bằng mất thông điệp.
+ACKing before committing business transactions risks crashing mid-work and **permanently losing business state**. Prefer **at-least-once delivery + idempotent side effects** over trading data loss for duplicate avoidance.
 
-## 4. Delivery semantics và ranh giới exactly-once
+## 4. Delivery Semantics and Exactly-Once Boundaries
 
-| Semantics | Mô tả khái quát | Rủi ro | Cách dùng |
-| --- | --- | --- | --- |
-| **At-most-once** | Có thể giao một lần hoặc không giao | Có thể mất khi crash | Telemetry không trọng yếu |
-| **At-least-once** | Retry cho đến khi thành công trong điều kiện và giới hạn hệ thống | Có thể giao nhiều lần | Phổ biến với business queues; cần idempotent consumer |
-| **Exactly-once trong một phạm vi cụ thể** | Một transaction/logical effect chỉ xảy ra một lần trong ranh giới broker/processor hỗ trợ | Không bao phủ tự động DB/API bên ngoài | Dùng với cấu hình và invariant rõ |
-| **Exactly-once business effect** | Không tạo hai entries/charges/points cho cùng business operation | Phải thiết kế ở app/database/side-effect provider | Mục tiêu của bài |
+| Semantics | Summary | Risk | Usage |
+|---|---|---|---|
+| **At-most-once** | Delivers zero or one time | Crashes drop data | Low-value telemetry |
+| **At-least-once** | Retries until confirmed within system limits | Can deliver repeatedly | Standard for business queues + idempotent consumers |
+| **Scoped exactly-once** | Execution occurs once inside supported broker/processor boundaries | Never covers external DBs/APIs automatically | Use with explicit invariants and configs |
+| **Effectively-once business effect** | Zero duplicate entries/charges/points per business operation | Must be engineered in app/DB/provider layers | Goal of this lesson |
 
-ApsaraMQ for RocketMQ công khai nói **không bảo đảm không có thông điệp trùng** và sử dụng at-least-once; Kafka consumer cũng có thể nhận lại khi offset chưa được commit. Một số cơ chế Kafka transactions hoặc Flink exactly-once kiểm soát **Kafka→Kafka/stream state** trong phạm vi của chúng, **không tự làm email, PostgreSQL, RDS hoặc HTTP payment API idempotent**.
+ApsaraMQ for RocketMQ explicitly documents **at-least-once delivery without guaranteeing zero duplicates**; Kafka consumers likewise redeliver after uncommitted crashes. Kafka transactions or Flink exactly-once checkpoints govern **Kafka-to-Kafka / stream state**, **never automatically making external emails, PostgreSQL, RDS, or payment HTTP APIs idempotent**.
 
-### 4.1. “Exactly-once delivery” khác “exactly-once side effect”
+### 4.1. "Exactly-Once Delivery" ≠ "Exactly-Once Side Effect"
 
-Mong muốn thực tế:
+Practical goal:
 
 \[
 \#(\text{business effect for operation }k)\leq1
 \]
 
-Với operations bắt buộc hoàn thành, ta còn cần **liveness** (nếu không có lỗi vĩnh viễn thì cuối cùng effect xảy ra) và recovery/runbook. Dấu **≤1** bảo vệ khỏi duplicate, không tự bảo đảm message không bị mất hoặc bị đưa vào DLQ.
+Critical operations also require **liveness** (absent permanent errors, the effect eventually applies) plus recovery runbooks. Checking `<= 1` stops duplicates without proving messages cannot drop into DLQs or get stuck.
 
-### 4.2. Các cam kết phụ thuộc phạm vi
+### 4.2. Scope-Bound Guarantees
 
-- Kafka idempotent producer giảm trùng khi producer retry theo broker protocol, nhưng **không** xử lý consumer ghi RDS hai lần.
-- RocketMQ transactional messages phối hợp publish và local transaction ở phía **producer**, nhưng consumer vẫn phải xử lý retries.
-- Function Compute asynchronous TaskID giúp ngăn **duplicate task submission** cho cùng task identity trong mode hỗ trợ, không thay DB unique/business idempotency ở mọi downstream side effect.
-- Ordered/FIFO messages giải quyết thứ tự **trong group/partition** được hỗ trợ, không loại bỏ redelivery.
+- Kafka idempotent producers curb broker-protocol duplicates from producer retries, yet **never** prevent consumers from double-writing RDS.
+- RocketMQ transactional messages align **producer** publishing with local TXs, yet consumers still face retries and redeliveries.
+- Function Compute async `TaskID` blocks **duplicate task submissions** within supported Task Mode, not external DB/API effects.
+- Ordered/FIFO streams govern delivery **ordering** per group/partition, never eliminating redelivery.
 
-## 5. Alibaba Cloud: dịch vụ nào có thể phát lại?
+## 5. Which Alibaba Cloud Services Can Redeliver?
 
-| Dịch vụ | Cơ chế giao/ACK | Tình huống trùng | Điểm cấu hình cần quan tâm |
-| --- | --- | --- | --- |
-| **ApsaraMQ for RocketMQ 5.x** | Consumer success/failure hoặc ACK theo Push/Simple Consumer | Retry lỗi, timeout, ACK mất, send retry | Message key, consumer group, retry policy, DLQ, message group |
-| **ApsaraMQ for Kafka** | Partition offset commit theo consumer group | Crash/rebalance trước commit, producer retry, offset reset | enable.auto.commit, commitSync, max.poll.interval.ms, group |
-| **Simple Message Queue (SMQ/MNS)** | Receive → invisible → DeleteMessage(ReceiptHandle) | Visibility hết, crash trước delete, delete fail | VisibilityTimeout, ChangeMessageVisibility, receive count, DLQ |
-| **EventBridge** | Event delivery tới target qua retry/DLQ | Target timeout/failure, event re-drive | Event source+id, rule/stream retry, DLQ |
-| **Function Compute** | Sync/async/task invocation | Retry async errors, repeated trigger, submission retry | Invocation type, retries, TaskID, destinations |
-| **DTS/CDC trigger** | Chuyển thay đổi theo connector semantics | Replay sau checkpoint/reconnect | Source log position, PK, event sequence |
-| **MNS→FC / MQ→FC** | Hai lớp trigger và invocation | Cả nguồn và Function Compute có retry | End-to-end idempotency ở function + sink |
+| Service | Delivery / ACK model | Duplicate triggers | Config settings to inspect |
+|---|---|---|---|
+| **ApsaraMQ for RocketMQ 5.x** | `ConsumeResult` / `ack` via Push or SimpleConsumer | Processing failures, timeouts, lost ACKs, send retries | Message key, consumer group, retry policy, DLQ, `MessageGroup` |
+| **ApsaraMQ for Kafka** | Per-partition group offset commits | Pre-commit crash/rebalance, producer retries, offset resets | `enable.auto.commit`, `commitSync`, `max.poll.interval.ms`, `group.id` |
+| **Simple Message Queue (SMQ/MNS)** | Receive → invisible → `DeleteMessage(ReceiptHandle)` | Visibility expiry, pre-delete crash, delete errors | `VisibilityTimeout`, `ChangeMessageVisibility`, receive count, DLQ |
+| **EventBridge** | Rule/stream delivery to targets | Target timeouts/errors, redrives | Source+ID, rule/stream retry policy, DLQ |
+| **Function Compute** | Sync / async / Task Mode invocations | Async retries, repeated triggers, submission retries | Invocation mode, retries, `TaskID`, destinations |
+| **DTS / CDC triggers** | Change stream per connector | Checkpoints / reconnect replays | Log positions, primary keys, sequence numbers |
+| **MNS → FC / MQ → FC** | Two chained delivery/invocation layers | Both trigger source and FC retry independently | End-to-end idempotency in function + sink |
 
-Không áp một retry limit chung cho tất cả các dịch vụ. Ví dụ RocketMQ 4.x và 5.x có khác biệt ở behavior ordered/concurrent consumers; EventBridge **event stream** có policy riêng so với từng loại **event rule target**.
+Never assume identical retry caps across products. RocketMQ 4.x and 5.x differ across ordered/concurrent modes; EventBridge **event streams** follow different retry policies than individual **event rule targets**.
 
-## 6. Thiết kế message envelope ngay từ producer
+## 6. Design the Message Envelope at the Producer
 
-Idempotency phải bắt đầu từ **định danh nghiệp vụ ổn định**. Một event contract nên có:
+Idempotency starts with **stable business identifiers**. Example contract:
 
 ~~~json
 {
@@ -178,23 +178,23 @@ Idempotency phải bắt đầu từ **định danh nghiệp vụ ổn định**
 }
 ~~~
 
-Đây là **contract minh họa**, không phải schema bắt buộc của RocketMQ/MNS/Kafka. Không đặt thông tin thẻ, mật khẩu, token thanh toán hoặc PII nhạy cảm vào event nếu consumer không cần.
+This is an **illustrative contract**, not a mandatory RocketMQ/MNS/Kafka schema. Omit raw card data, passwords, payment tokens, and unneeded PII.
 
-### 6.1. Ý nghĩa các trường
+### 6.1. Field Semantics
 
-- **eventId:** định danh duy nhất, ổn định khi phát lại *cùng sự kiện*; không sinh UUID mới trên retry cùng intent.
-- **eventType:** loại sự kiện; định nghĩa phạm vi business effect.
-- **source:** nơi phát sự kiện; tránh xung đột event ID giữa nhiều producers.
-- **tenantId:** ranh giới đa khách hàng, xác thực/ủy quyền riêng.
-- **aggregateId:** tài nguyên nghiệp vụ chính, không đồng nghĩa eventId.
-- **aggregateVersion:** xử lý replay sai thứ tự và update monotonic.
-- **correlationId:** tracing xuyên service, **không phải dedup key** mặc định.
-- **occurredAt:** event time; không dùng trực tiếp làm key vì timestamp có thể trùng.
-- **data:** tối thiểu đủ để consumer thực hiện, với schema version và validation.
+- **`eventId`:** unique identifier preserved verbatim across retries of the *same event*; never generate fresh UUIDs per retry.
+- **`eventType`:** classifies event meaning and business effect scope.
+- **`source`:** emitting service, avoiding `eventId` collisions across producers.
+- **`tenantId`:** multi-tenant isolation boundary for auth/authz.
+- **`aggregateId`:** primary entity identifier, distinct from `eventId`.
+- **`aggregateVersion`:** guards against out-of-order replays and enables monotonic updates.
+- **`correlationId`:** distributed trace ID—**not a dedup key**.
+- **`occurredAt`:** business timestamp—never a dedup key due to timestamp ties.
+- **`data`:** minimal payload needed by consumers, typed and validated by `eventVersion`.
 
-### 6.2. CloudEvents của EventBridge
+### 6.2. CloudEvents in EventBridge
 
-EventBridge sử dụng CloudEvents; tài liệu quy định **tổ hợp source + id** phải duy nhất cho từng event khác nhau. Consumer có thể dùng hai trường này để phân biệt transport duplicates. Nếu hai business events hợp lệ từ cùng nguồn mà lỡ dùng chung id, consumer có thể loại nhầm dữ liệu.
+EventBridge uses CloudEvents, requiring **`source + id`** to uniquely identify distinct events so consumers can catch transport duplicates. Sharing the same `id` across two valid business events from one `source` causes false drops:
 
 ~~~json
 {
@@ -210,110 +210,110 @@ EventBridge sử dụng CloudEvents; tài liệu quy định **tổ hợp source
 }
 ~~~
 
-Nếu EventBridge nhận sự kiện từ Alibaba Cloud services có id được cấp sẵn, hãy xác minh **id ổn định qua cùng đường retry và transformation**; không tự ghép id từ thời gian nhận tại consumer.
+When EventBridge ingests Alibaba Cloud service events carrying pre-assigned `id`s, confirm **`id` stays unchanged across retries and transformations**; never mint `id` from consumer arrival time.
 
-## 7. Chọn idempotency key đúng theo consumer
+## 7. Selecting Consumer-Scoped Idempotency Keys
 
-Một cách thiết kế tổng quát:
+General composite key design:
 
 \[
 K=(\text{consumer namespace},\text{event source},\text{event ID})
 \]
 
-Ví dụ:
-- Consumer namespace = **loyalty-points-v2**.
-- Event source = **payments-service**.
-- Event ID = **evt-pay-90001-captured-v1**.
+Example:
+- Consumer namespace = **`loyalty-points-v2`**.
+- Event source = **`payments-service`**.
+- Event ID = **`evt-pay-90001-captured-v1`**.
 
-**Vì sao cần consumer namespace?** Hai microservices khác nhau (email và loyalty) đều cần xử lý cùng PaymentCaptured event. Nếu cùng dùng một bảng dedup với khóa chỉ eventId, email consumer có thể bị “cướp quyền” bởi loyalty consumer và bỏ qua event hợp lệ.
+**Why include consumer namespace?** Distinct microservices (e.g., email vs. loyalty) must *both* process `PaymentCaptured`. Sharing one dedup table keyed solely on `eventId` lets loyalty block email from running!
 
-### 7.1. Những khóa thường bị dùng sai
+### 7.1. Frequently Misused Keys
 
-| Khóa | Có dùng làm dedup không? | Vì sao |
-| --- | --- | --- |
-| Broker-generated Message ID | Chỉ khi broker/documentation bảo đảm ổn định qua đường retry cụ thể | Producer resend có thể tạo message khác ID cho cùng nghiệp vụ |
-| Kafka (topic, partition, offset) | Có thể chống xử lý lại cùng **record** trong một group/pipeline | Không chống hai records khác offset cho cùng payment |
-| MNS ReceiptHandle | **Không** | ReceiptHandle mới được cấp cho mỗi lần nhận; có thể hết hạn |
-| Correlation ID | Thường không | Một checkout có nhiều events |
-| orderId | Không cho tất cả event types | Một order có nhiều trạng thái hợp lệ |
-| paymentId + operationType | Rất hữu ích cho business invariant tương ứng | Đảm bảo một PaymentCaptured hoặc RefundIssued theo scope đúng |
-| eventId + source + consumer | Hợp lý cho transport replay | Phải có business uniqueness bổ sung nếu producer phát lại với eventId mới |
-| Payload hash | Không đủ khi đứng một mình | Hai sự kiện hợp lệ có payload giống nhau; có thể lộ thông tin qua hash |
-| Timestamp | **Không** | Không duy nhất, phụ thuộc clock và granularity |
+| Candidate key | Suitable for dedup? | Reason |
+|---|---|---|
+| Broker-generated Message ID | Only when docs guarantee stability over that exact retry path | Producer resends mint new broker Message IDs for the same business fact |
+| Kafka `(topic, partition, offset)` | Blocks reprocessing the same **record** in one group/pipeline | Fails when two offsets carry duplicate business retries |
+| MNS `ReceiptHandle` | **No** | Mints a fresh handle on every receive and expires |
+| `Correlation ID` | Usually no | Multiple distinct events share one checkout flow |
+| `orderId` | Not across all event types | One order undergoes multiple valid state transitions |
+| `paymentId + operationType` | Highly effective for matching invariants | Enforces one `PaymentCaptured` or `RefundIssued` in scope |
+| `eventId + source + consumer` | Solid for transport replays | Pair with business uniqueness in case producers mint duplicate `eventId`s |
+| Payload hash | Insufficient alone | Legitimate separate events can match hashes; risk of PII inference |
+| Timestamp | **No** | Collides easily; vulnerable to clock drift and precision bounds |
 
-### 7.2. Tách khóa event và khóa nghiệp vụ
+### 7.2. Separate Event Keys from Business Keys
 
-Ví dụ customer có thể thanh toán order hai lần nếu payment đầu hoàn/tái thanh toán, nhưng một **paymentId cụ thể** chỉ được cộng điểm một lần.
+A customer might legitimately pay an order twice if the first payment refunded, yet one **specific `paymentId`** may award loyalty points only once:
 
-- **Event dedup key:** (loyalty-consumer, payment-service, event-0001).
-- **Business uniqueness:** (tenant_id, payment_id, reward_type).
+- **Event dedup key:** `(loyalty-consumer, payment-service, event-0001)`.
+- **Business uniqueness:** `(tenant_id, payment_id, reward_type)`.
 
-Ngay cả khi upstream phát **event-0002** cho cùng payment_id, unique business key vẫn ngăn cộng hai lần.
+Even if upstream emits **`event-0002`** referencing the same `payment_id`, the business unique constraint blocks double awards.
 
-### 7.3. Scope của event ID phải được đặc tả
+### 7.3. Explicitly Specify `eventId` Scope
 
-Một migration có thể tái dùng eventId ở topic cũ và mới; một service redeploy có thể vô tình reset counter. Hãy ghi rõ:
-- ID được phát bởi hệ thống nào?
-- Unique trong account/tenant/topic/source hay toàn tổ chức?
-- Có được tái sử dụng sau retention không?
-- Khi schema/eventType đổi, cùng business fact có giữ ID không?
-- Khi replay qua DLQ, có giữ event ID gốc không?
+Migrations can collide IDs between old and new topics; service restarts can reset naive sequence counters. Document explicitly:
+- Which system assigns `eventId`?
+- Is it unique per account, tenant, topic, source, or globally?
+- Can IDs recycle after retention expires?
+- When schema/`eventType` changes, does the same business fact reuse or bump the ID?
+- Does DLQ replay preserve the original `eventId`?
 
-Nếu không có hợp đồng định danh, dedup table đúng SQL vẫn có thể lọc sai.
+Without clear identity contracts, even perfect SQL dedup tables filter inaccurately.
 
-## 8. ACK/commit phải xảy ra sau khi business database commit
+## 8. ACKs and Commits Must Follow Business Database Commits
 
-Cơ chế khuyến nghị cho DB mutation có thể tham gia cùng transaction:
+Recommended pattern when DB mutations participate in one local transaction:
 
 ~~~mermaid
 flowchart TD
-    RECEIVE["Nhận message m"] --> VALID["Parse, authenticate, validate schema"]
+    RECEIVE["Receive message m"] --> VALID["Parse, authenticate, validate schema"]
     VALID --> TX["BEGIN DB transaction"]
     TX --> CLAIM["INSERT processed_events unique key"]
-    CLAIM --> UNIQUE{"Đã có key?"}
-    UNIQUE -->|Có| ROLLOP["Không áp dụng business effect lần nữa"]
-    UNIQUE -->|Chưa| ACT["Business INSERT/UPDATE + outbox cùng transaction"]
+    CLAIM --> UNIQUE{"Key exists?"}
+    UNIQUE -->|Yes| ROLLOP["Skip re-applying business effect"]
+    UNIQUE -->|No| ACT["Business INSERT/UPDATE + outbox in same TX"]
     ACT --> COMMIT["COMMIT DB transaction"]
     ROLLOP --> COMMIT
     COMMIT --> ACK["ACK broker / DeleteMessage / commit offset"]
-    COMMIT -. "Lỗi commit/DB" .-> FAIL["Không ACK; cho broker retry"]
-    ACK --> END["Hoàn thành"]
+    COMMIT -. "Commit/DB failure" .-> FAIL["Withhold ACK; let broker retry"]
+    ACK --> END["Done"]
 ~~~
 
-**Thứ tự chuẩn:** **nhận → validate → transaction chứa dedup+business effects → commit → ACK**.
+**Canonical order:** **receive → validate → transaction (dedup + business effects) → commit → ACK**.
 
-### 8.1. Failure windows
+### 8.1. Failure Windows
 
-| Điểm crash | DB có effect? | Broker đã ACK? | Kết quả mong muốn |
-| --- | --- | --- | --- |
-| Trước BEGIN | Không | Không | Retry thực hiện lần đầu |
-| Sau insert dedup nhưng trước business update, chưa COMMIT | Không (rollback cả transaction) | Không | Retry thực hiện đúng |
-| Sau business update nhưng trước COMMIT | Không sau rollback transaction | Không | Retry thực hiện đúng |
-| Ngay sau COMMIT, trước ACK | Có đúng một lần | Không | Retry bị unique key chặn; ACK |
-| ACK bị broker mất | Có đúng một lần | Chưa ghi nhận | Retry bị dedup chặn; ACK |
-| Duplicate tới hai workers cùng lúc | Một transaction thắng unique insert | Chưa chắc | Worker thua không nhân đôi effect |
-| DB COMMIT outcome chưa biết vì network timeout | Có thể có, có thể không | Không | Retry và kiểm tra business key/ledger |
-| Consumer ACK trước COMMIT rồi crash | Không | Có | **Mất effect**, lỗi thiết kế |
+| Crash point | DB effect committed? | Broker ACKed? | Desired outcome |
+|---|---|---|---|
+| Before `BEGIN` | No | No | Retry executes cleanly on first run |
+| After dedup insert, pre-update, uncommitted | No (TX rolls back) | No | Retry executes cleanly |
+| After business update, before `COMMIT` | No (TX rolls back) | No | Retry executes cleanly |
+| Right after `COMMIT`, before ACK | Applied once | No | Retry caught by unique key, then ACKed |
+| ACK dropped on network | Applied once | Unrecorded | Retry caught by dedupe, then ACKed |
+| Concurrent duplicate hits 2 workers | One TX wins unique insert | Uncertain | Losing worker skips side effect |
+| `COMMIT` outcome uncertain due to timeout | Maybe applied | No | Retry checks business key/ledger |
+| Consumer ACKs before `COMMIT` then crashes | No | Yes | **Lost side effect** (design bug) |
 
-Điều kiện tiên quyết: **dedup record và business mutation ở cùng database/transaction manager** hoặc có cơ chế atomic khác đã được chứng minh. Nếu dedup ở Redis và business update ở RDS độc lập, bảng trên không còn đảm bảo.
+Prerequisite: **dedup row and business mutation must share the same database / transaction manager** (or proven atomic boundary). Splitting dedup in Redis from updates in RDS voids these guarantees.
 
-### 8.2. Vì sao không ACK trước?
+### 8.2. Why Never ACK First?
 
 ~~~text
 receive event
-ACK broker       <-- message bị loại khỏi luồng retry
-update balance   <-- crash / timeout
+ACK broker       <-- removes message from broker retry path
+update balance   <-- crashes / times out
 ~~~
 
-Với cách này, một lần giao có thể biến thành **mất cập nhật**. Idempotent consumer không được xây bằng cách đánh đổi đúng một lần tác động sang at-most-once processing.
+ACKing upfront converts transient errors into **silent lost updates**. Never build "idempotency" by downgrading at-least-once delivery to at-most-once loss.
 
-### 8.3. “Không ACK” cũng cần giới hạn
+### 8.3. Bounding "Withhold ACK" Retries
 
-Khi DB lỗi, broker retry theo giới hạn; nếu lỗi vĩnh viễn (schema không hợp lệ, entity không tồn tại, permission sai), retry vô hạn gây **poison message**. Cần phân loại lỗi, backoff và DLQ/recovery, không trả success giả để làm topic “sạch”.
+When transient DB faults occur, brokers retry within limits; for permanent errors (broken schema, missing entity, denied ACL), withholding ACKs forever creates **poison messages**. Classify permanent vs. transient faults, apply backoff, and route to DLQ/quarantine rather than returning fake ACKs just to clear queues.
 
-## 9. Race condition: SELECT rồi INSERT không đủ
+## 9. Race Condition: `SELECT` Before `INSERT` Fails Under Concurrency
 
-Mã sai thường thấy:
+Common flawed code:
 
 ~~~text
 if NOT EXISTS (select event_id from processed_events):
@@ -322,7 +322,7 @@ if NOT EXISTS (select event_id from processed_events):
 ack()
 ~~~
 
-Hai workers chạy đồng thời:
+With two concurrent workers:
 
 ~~~mermaid
 sequenceDiagram
@@ -337,23 +337,23 @@ sequenceDiagram
     B->>DB: INSERT processed_events (duplicate?)
 ~~~
 
-Dù bảng ledger có UNIQUE, nếu business UPDATE đã commit ở transaction khác hoặc lỗi bị nuốt, **điểm vẫn tăng hai lần**. “Đầu tiên kiểm tra rồi mới xử lý” không bảo vệ khỏi race nếu không có atomic claim/constraint.
+Even with a `UNIQUE` index on the ledger, if `UPDATE` commits in a separate transaction or errors get swallowed, **points add twice**. "Check then act" breaks under concurrency without atomic claiming constraints.
 
-### 9.1. Điều kiện cần
+### 9.1. Necessary Conditions
 
-- Unique constraint trên **consumer namespace + event source + event ID**.
-- Claim và business effect trong **một transaction**.
-- Duplicate conflict được xử lý **mà không thực hiện business effect**.
-- Sau commit, ACK bình thường cho duplicate.
-- Cách xử lý event ID trùng nhưng payload khác: log cảnh báo, quarantine hoặc từ chối theo policy; không âm thầm coi như replay hợp lệ.
+- Unique constraint covering **consumer namespace + event source + `eventId`**.
+- Claim and business mutation execute in **one database transaction**.
+- Duplicate conflicts skip **all business mutations**.
+- Once committed cleanly, ACK duplicates normally.
+- If duplicate `eventId` carries altered payload semantics, log alerts, quarantine, or reject per policy—never silently treat tampering or producer bugs as valid replays.
 
-### 9.2. Không dùng read-before-write làm trọng tài
+### 9.2. Never Treat Read-Before-Write as Authoritative
 
-Có thể read trước để tối ưu thống kê nhưng **quyết định cuối cùng vẫn do unique constraint/DB transaction quyết định**. Một khóa Redis SETNX độc lập cũng chỉ phù hợp optimization nếu bạn chấp nhận mất/nhân đôi effect khi Redis/DB transaction phân kỳ.
+Pre-reads can optimize telemetry, yet **final arbitration belongs to the unique constraint and DB transaction**. Standalone Redis `SETNX` locks act solely as optimizations when loss/duplication from Redis/DB divergence is unacceptable.
 
-## 10. Bảng processed_events / inbox ledger trong RDS PostgreSQL
+## 10. `processed_events` / Inbox Ledger in RDS PostgreSQL
 
-Ví dụ sử dụng **RDS PostgreSQL sandbox** để minh họa atomic transaction. Nếu dùng MySQL, cú pháp upsert/constraint khác; không sao chép nguyên SQL sang MySQL hoặc Hologres.
+Sandbox **RDS PostgreSQL** example showing atomic transactions (MySQL upsert/constraint syntax differs—never copy PostgreSQL `ON CONFLICT` verbatim to MySQL or Hologres):
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -387,12 +387,12 @@ CREATE TABLE loyalty_awards (
 );
 ~~~
 
-**Lưu ý:** Những bảng trên **không chứa PII/credential**. Hệ thống production có thể cần partitioning, data isolation, audit, retention, migration và quy tắc khóa chính khác. Tránh lưu raw event payload trong processed_events nếu không cần.
+**Note:** tables above **exclude PII and credentials**. Production systems may require partitioning, tenant isolation, auditing, retention, and custom primary keys; omit raw event bodies from `processed_events` unless needed.
 
-### 10.1. Atomic insert với ON CONFLICT DO NOTHING
+### 10.1. Atomic Claim with `ON CONFLICT DO NOTHING`
 
 ~~~sql
--- Chạy trong transaction nghiệp vụ tại RDS PostgreSQL.
+-- Execute inside the business transaction on RDS PostgreSQL.
 INSERT INTO processed_events (
     consumer_name, event_source, event_id, event_type
 ) VALUES (
@@ -404,12 +404,12 @@ DO NOTHING
 RETURNING event_id;
 ~~~
 
-- Trả **1 row**: transaction này claim event thành công.
-- Trả **0 rows**: đã có cùng key; consumer không làm thêm effect và ACK sau khi chắc chắn transaction đã hoàn tất.
-- Concurrent insert cùng key sẽ được DB unique index/locking điều phối; không thể cả hai thắng.
-- **Không commit riêng INSERT processed_events rồi xử lý business ở transaction khác.**
+- **1 row returned:** this transaction won the claim.
+- **0 rows returned:** key already claimed; skip business effects and ACK after transaction completes cleanly.
+- Concurrent inserts on the same key serialize at the DB unique index—both cannot win.
+- **Never commit `INSERT processed_events` separately ahead of the business mutation transaction.**
 
-### 10.2. Atomic business uniqueness để chống business duplicate
+### 10.2. Atomic Business Uniqueness Blocking Business Duplicates
 
 ~~~sql
 INSERT INTO loyalty_awards (
@@ -422,29 +422,29 @@ DO NOTHING
 RETURNING payment_id;
 ~~~
 
-Dù **hai event IDs khác nhau** cho cùng payment, khóa business chỉ cho một award cùng scope. Consumer nên xác định liệu duplicate business operation là hợp lệ hay upstream bug; nếu ID giống nhưng amount khác, phải **raise conflict** chứ không lặng lẽ ghi “success”.
+Even if **two different `eventId`s** target the same payment, the business unique constraint caps awards at one. Distinguish legitimate duplicate notifications from upstream contract bugs (e.g., matching ID with altered amount must **raise a conflict**, not return quiet success).
 
-### 10.3. Tại sao processed_events phải cùng database?
+### 10.3. Why `processed_events` Must Share the Business Database
 
-Nếu RDS giữ orders nhưng processed_events nằm ở Redis:
-1. Redis SETNX(key) thành công.
-2. RDS update fail.
-3. Broker retry, Redis key vẫn tồn tại.
-4. Consumer bỏ qua và ACK → **mất effect**.
+If `orders` sits in RDS while `processed_events` sits in Redis:
+1. Redis `SETNX(key)` succeeds.
+2. RDS update fails.
+3. Broker retries; Redis still holds the key.
+4. Consumer skips work and ACKs → **lost effect**.
 
-Đổi thứ tự:
-1. RDS update thành công.
-2. Redis write fail.
-3. Broker retry.
-4. RDS update lần nữa → **double effect**.
+Reversing the order:
+1. RDS update succeeds.
+2. Redis write fails.
+3. Broker retries.
+4. RDS updates a second time → **double effect**.
 
-Do đó, khi nghiệp vụ thực hiện trong RDS, dedup ledger cần tham gia **cùng local DB transaction** hoặc một mô hình khác có bằng chứng atomicity tương đương.
+Whenever authoritative mutations live in RDS, keep the dedup ledger in the **same local DB transaction** or use an explicitly proven atomic design.
 
-## 11. Spring Boot consumer: transaction + dedup + business write
+## 11. Spring Boot Consumer: Transaction + Deduplication + Business Write
 
-Ví dụ Java sau mô tả **service-level atomic processing**. Broker adapter (RocketMQ/Kafka/MNS) chỉ ACK **sau khi phương thức transaction trả về thành công và Spring đã commit**.
+Java sample demonstrating **service-level atomic execution**. Broker adapters (RocketMQ/Kafka/MNS) ACK **only after the `@Transactional` method commits cleanly**.
 
-### 11.1. DTO và kết quả
+### 11.1. DTO and Result Enum
 
 ~~~java
 public record PaymentCapturedEvent(
@@ -463,7 +463,7 @@ public enum ProcessingResult {
 }
 ~~~
 
-### 11.2. Service dùng JdbcTemplate và PostgreSQL
+### 11.2. Service Using `JdbcTemplate` and PostgreSQL
 
 ~~~java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -481,7 +481,7 @@ public class PaymentLoyaltyConsumerService {
 
     @Transactional
     public ProcessingResult process(PaymentCapturedEvent event) {
-        // Validate schema/authorization/amount trước khi bắt đầu transaction.
+        // Validate schema, authorization, and amount before mutating state.
         if (!"payment.captured".equals(event.eventType())
                 || event.amountMinor() <= 0) {
             throw new IllegalArgumentException("Invalid payment event");
@@ -502,8 +502,8 @@ public class PaymentLoyaltyConsumerService {
             return ProcessingResult.DUPLICATE;
         }
 
-        // Cùng RDS PostgreSQL transaction. DB uniqueness chống
-        // cả hai event IDs khác nhau cho một business payment.
+        // Same RDS PostgreSQL transaction. DB uniqueness prevents
+        // distinct event IDs from double-awarding one business payment.
         List<String> awards = jdbc.query(
             """
             INSERT INTO loyalty_awards
@@ -516,8 +516,8 @@ public class PaymentLoyaltyConsumerService {
             event.tenantId(), event.paymentId()
         );
 
-        // Có thể thêm INSERT outbox ở đây trong cùng transaction.
-        // Không gửi email/SMS hoặc gọi PSP đồng bộ ở đây.
+        // Additional outbox INSERTs can share this exact transaction.
+        // Never send emails/SMS or call PSPs synchronously inside here.
         return awards.isEmpty()
             ? ProcessingResult.ALREADY_AWARDED
             : ProcessingResult.APPLIED;
@@ -525,41 +525,41 @@ public class PaymentLoyaltyConsumerService {
 }
 ~~~
 
-**Điều kiện triển khai:** Service cần transaction manager thực sự cho **cùng DataSource**, gọi qua Spring proxy (không self-invocation bypass), đúng PostgreSQL dialect và unique keys. Đoạn code tập trung vào idempotency, chưa kiểm tra amount/currency với canonical payment record hoặc tenant authorization. Trong production phải kiểm tra business state và payload contract **trước khi tạo award**.
+**Deployment notes:** requires a real `TransactionManager` bound to the **same `DataSource`**, called via Spring AOP proxy (no self-invocation bypass), matching PostgreSQL syntax and unique constraints. This snippet illustrates idempotency; production code must also validate canonical payment amounts/currencies and tenant authorization **prior to issuing awards**.
 
-### 11.3. Broker adapter gọi service rồi ACK
+### 11.3. Broker Adapter Calling the Service Before ACKing
 
 ~~~java
-// PSEUDOCODE ADAPTER: ký hiệu ACK/RETRY tượng trưng.
-// Phải map sang SDK/version thực tế (RocketMQ, Kafka, MNS hoặc EventBridge).
+// ADAPTER PSEUDOCODE: illustrative ACK/RETRY methods.
+// Map to actual SDK/version APIs (RocketMQ, Kafka, MNS, or EventBridge).
 void onMessage(BrokerMessage raw) {
     try {
         PaymentCapturedEvent event = validateAndParse(raw);
         ProcessingResult result = service.process(event);
-        // Hàm @Transactional trả về sau khi COMMIT thành công.
-        // APPLIED và DUPLICATE đều là kết quả ACK an toàn.
+        // @Transactional method returned after successful DB COMMIT.
+        // Both APPLIED and DUPLICATE are safe to ACK.
         raw.ack();
     } catch (TransientInfrastructureException ex) {
-        raw.retryLater(); // Không ACK; policy broker sẽ thử lại.
+        raw.retryLater(); // Withhold ACK; broker policy handles retry.
     } catch (Exception ex) {
-        raw.failForRetryOrDlq(); // Đừng ACK lỗi vĩnh viễn không giám sát.
+        raw.failForRetryOrDlq(); // Never blindly ACK unmonitored permanent failures.
     }
 }
 ~~~
 
-Trong ứng dụng thật, với **Kafka**, ACK nghĩa commit offsets theo partition; với **SMQ/MNS**, ACK là DeleteMessage dùng ReceiptHandle còn hiệu lực; với **RocketMQ 5.x PushConsumer**, đó là **trả ConsumeResult.SUCCESS** sau commit. Không dùng một interface giả này như API thật.
+In real apps: in **Kafka**, ACK means committing partition offsets; in **SMQ/MNS**, ACK is `DeleteMessage` with a valid `ReceiptHandle`; in **RocketMQ 5.x `PushConsumer`**, ACK means returning **`ConsumeResult.SUCCESS`** post-commit. Never treat this pseudocode interface as a real SDK API.
 
-### 11.4. Chuyện gì xảy ra nếu COMMIT thành công nhưng JDBC trả timeout?
+### 11.4. What If `COMMIT` Succeeds While JDBC Returns a Timeout?
 
-Có thể DB đã commit nhưng network đứt ngay trước khi ứng dụng nhận kết quả. Exception khiến broker retry; transaction mới gặp unique processed_events và bỏ effect. **Đây chính là tình huống idempotency ledger giải quyết.**
+The DB may have committed right before network connectivity dropped returning the response. On exception, the broker retries; the retry hits `processed_events`'s unique index and skips the duplicate effect cleanly—**exactly what the idempotency ledger solves**.
 
-Tuy nhiên nếu event ID bị tái sử dụng sai cho payload khác, unique ledger sẽ che lỗi nguồn; nên có cơ chế phát hiện **same key/different semantic content** bằng business cross-check hoặc fingerprint được kiểm soát.
+Note that if upstream mistakenly reuses an `eventId` for a different payload, the unique ledger suppresses the new data silently—so add **same-key / conflicting-payload detection** via fingerprints or authoritative cross-checks.
 
-## 12. Transaction boundaries và những giả định sai
+## 12. Transaction Boundaries and Dangerous Assumptions
 
-### 12.1. Tách transaction là lỗi nghiêm trọng
+### 12.1. Splitting Transactions Breaks Guarantees
 
-Sai:
+Broken:
 
 ~~~text
 BEGIN;
@@ -568,12 +568,12 @@ COMMIT;
 
 BEGIN;
 UPDATE points = points + 100;
-COMMIT; -- crash trước update
+COMMIT; -- crashes before update
 ~~~
 
-Sau khi ledger đã commit, message retry sẽ bị coi là duplicate và **không bao giờ cộng điểm**. Phải gộp cả hai trong cùng transaction hoặc dùng state machine/inbox với recovery rõ.
+Once the inbox commits alone, retries treat the message as already processed and **never add the points**. Always bundle both inside one transaction or build explicit recovery state machines.
 
-### 12.2. Dùng @Transactional nhưng gửi email bên trong không tạo atomicity
+### 12.2. `@Transactional` Plus Email Sending Is Not Atomic
 
 ~~~text
 BEGIN RDS transaction
@@ -582,30 +582,30 @@ sendEmail() -> email provider sends successfully
 ROLLBACK RDS because DB error
 ~~~
 
-Email đã gửi không thể rollback cùng RDS. Có thể mất/nhân đôi email nếu callback lỗi. Dùng **outbox và một notification consumer idempotent** thay vì HTTP call không thể hoàn tác trong transaction.
+Sent emails cannot roll back alongside RDS, causing duplicate or orphaned notifications. Emit via a **transactional outbox to an idempotent notification consumer** instead of calling unrecoverable HTTP endpoints mid-transaction.
 
-### 12.3. Khi có nhiều databases?
+### 12.3. What About Writing to Multiple Databases?
 
-Nếu consumer ghi đồng thời RDS và OceanBase/Hologres/OSS, **không thể chứng minh all-or-nothing** chỉ bằng @Transactional trên một DataSource. Chọn một primary transactional state, ghi outbox trong cùng DB, để downstream cập nhật theo at-least-once + inbox và reconciliation/saga. Đặc biệt Hologres analytical DML không có rollback giống PostgreSQL OLTP; không dùng làm primary dedup transaction giả.
+If a consumer updates RDS alongside OceanBase, Hologres, or OSS, **single-`DataSource` `@Transactional` never provides all-or-nothing atomicity**. Pick one primary transactional DB, persist an outbox there, and drive downstream sinks via at-least-once delivery + inboxes/Sagas. Notably, Hologres analytical DML lacks PostgreSQL OLTP transaction rollback semantics—never misuse it as a primary dedup transaction store.
 
-### 12.4. Lời hứa “đã xử lý” phải có nghĩa cụ thể
+### 12.4. Define What "Processed" Actually Promises
 
-Nếu consumer chỉ đưa một job vào queue nội bộ, rồi ACK message gốc, “đã xử lý” có thể nghĩa là **đã lưu việc cần làm một cách bền vững** chứ chưa có final business effect. Cần đảm bảo job nội bộ/outbox **được ghi bền vững trước ACK**, có retry và observability tới kết quả cuối.
+If a consumer merely pushes work onto an ephemeral in-memory queue and ACKs the broker immediately, process crashes lose the job. Any handoff ahead of ACKing must be **durably persisted** (outbox/inbox/state store) with retry and end-to-end observability.
 
-## 13. Transactional outbox và consumer inbox
+## 13. Transactional Outbox Paired with Consumer Inbox
 
-Consumer cần chống **nhận lặp**, nhưng producer cũng cần bảo đảm **DB commit và event phát ra không bị tách rời**. Mô hình **transactional outbox** tạo bản ghi nghiệp vụ cùng bản ghi sẽ publish trong một local database transaction.
+Consumers guard against **duplicate deliveries**, while producers ensure **DB commits and published events stay coupled**. **Transactional outbox** writes the business record and outgoing event together in one local DB transaction.
 
 ~~~mermaid
 flowchart LR
-    API["API tạo đơn"] --> DB["RDS: orders + outbox, 1 TX"]
+    API["Order API"] --> DB["RDS: orders + outbox, 1 TX"]
     DB --> RELAY["Relay / CDC"]
     RELAY --> MQ["RocketMQ / Kafka / SMQ"]
     MQ --> CON["Idempotent consumer"]
     CON --> INBOX["RDS consumer: inbox + effect, 1 TX"]
 ~~~
 
-### 13.1. SQL outbox minh họa
+### 13.1. Illustrative Outbox SQL
 
 ~~~sql
 -- RDS PostgreSQL sandbox.
@@ -622,32 +622,32 @@ BEGIN;
 UPDATE orders
 SET status='PAID', updated_at=now()
 WHERE order_id='order-1001' AND status='PENDING';
--- Business service phải kiểm tra affected rows = 1 trước khi phát event.
+-- Business service MUST verify affected rows = 1 before emitting event.
 INSERT INTO outbox_events(outbox_id, aggregate_id, event_type, payload)
 VALUES ('evt-order-1001-paid-v2', 'order-1001', 'order.paid',
         '{"orderId":"order-1001"}'::jsonb);
 COMMIT;
 ~~~
 
-**Đoạn SQL chỉ minh họa transaction boundary**: production phải kiểm tra UPDATE đúng một row, xác minh source/payment/tenant/amount và rollback nếu business condition không đạt.
+This SQL demonstrates **transaction boundaries only**: production code must verify `affected_rows == 1`, validate tenant/amount/payment authority, and roll back if business preconditions fail.
 
-### 13.2. Outbox relay vẫn có thể gửi trùng
+### 13.2. Outbox Relays Still Emit Duplicates
 
-Nếu relay publish thành công nhưng crash trước khi cập nhật published_at, nó sẽ publish lại cùng outbox record. Vì vậy:
-- Dùng outbox_id **ổn định** làm eventId.
-- Consumer phải giữ inbox/processed_events để chặn double effect.
-- published_at chỉ xác nhận publish, **không** chứng minh loyalty/email/search đã xử lý.
-- Mỗi downstream consumer có own namespace và trạng thái theo dõi.
+If a relay gets a broker ACK yet crashes prior to setting `published_at`, it republishes that outbox row on recovery. Therefore:
+- Keep **`outbox_id` deterministic** as the `eventId`.
+- Consumers keep **`processed_events` inboxes** to drop duplicate deliveries.
+- `published_at` confirms publish ACK, **not** that loyalty, email, or search succeeded.
+- Each downstream consumer tracks its own namespace and status.
 
-### 13.3. Transactional messages của RocketMQ là lựa chọn khác
+### 13.3. RocketMQ Transactional Messages as an Alternative
 
-RocketMQ 5.x có **transactional messages**: gửi half-message chưa visible, thực thi local transaction, quyết định commit/rollback và có checker khi kết quả không rõ. Cơ chế hỗ trợ consistency giữa **producer local transaction và message availability**, nhưng downstream consumer vẫn cần idempotency/retries. Dùng topic MessageType=Transaction, SDK/checker và timeout đúng theo docs 5.x; không nhầm đây là XA bao trùm mọi DB/HTTP API.
+RocketMQ 5.x supports **transactional messages**: publishing an invisible half-message, executing a local transaction, and committing/rolling back with a checkback handler for uncertain results. This bridges **producer local TX and message availability**, yet downstream consumers still need idempotency and retries. Match `MessageType=Transaction`, SDK checkers, and timeouts to 5.x docs—never confuse it with cross-service XA spanning every DB and HTTP API.
 
-## 14. Business idempotency: state machine và version
+## 14. Business Idempotency: State Machines and Versioning
 
-Inbox theo eventId chặn cùng event được xử lý lặp. Nhưng producer có thể phát hai eventIds khác nhau cho cùng **payment/refund business intent**. Cần business unique key và state machine.
+Event-ID inboxes block repeats of the *same* event, yet upstream bugs can emit two *different* `eventId`s for the same **payment/refund intent**. Pair inboxes with business unique keys and conditional state machines.
 
-### 14.1. Chuyển trạng thái có điều kiện
+### 14.1. Conditional State Transitions
 
 ~~~sql
 UPDATE orders
@@ -658,31 +658,31 @@ WHERE order_id='order-1001'
 RETURNING order_id;
 ~~~
 
-Khi trả 0 rows:
-- Order chưa có: event đến trước entity, có thể retry.
-- Đã PAID với cùng paymentId: duplicate action, có thể ACK an toàn.
-- PAID với paymentId khác: conflict nghiêm trọng.
-- CANCELLED/REFUNDED: business state violation hoặc out-of-order event.
+Handling 0 returned rows:
+- Order missing: event arrived before order entity—retry within bounds.
+- Already `PAID` with identical `paymentId`: idempotent duplicate—ACK safely.
+- Already `PAID` with a different `paymentId`: severe business conflict—alert/quarantine.
+- `CANCELLED` / `REFUNDED`: state violation or out-of-order event.
 
-Không coi mọi zero-row update là đã xử lý hợp lệ.
+Never blindly treat every zero-row update as "safe duplicate."
 
-### 14.2. Version fencing
+### 14.2. Version Fencing
 
 ~~~sql
--- PSEUDOCODE SQL, bảng order_projection có cột version.
+-- SQL PSEUDOCODE assuming order_projection carries a version column.
 UPDATE order_projection
 SET status=:incoming_status, version=:incoming_version
 WHERE order_id=:order_id
   AND version < :incoming_version;
 ~~~
 
-Nếu version 8 đã ghi, event version 7 không làm lùi status. Còn phải xử lý insert-if-absent, version gaps và same-version payload conflict. **Idempotency** và **ordering** là hai vấn đề riêng biệt: OrderShipped v3 và OrderDelivered v4 có IDs khác nhau nên đều qua inbox, nhưng có thể đến ngược thứ tự.
+Once version 8 writes, a late version 7 never overwrites downward. Also handle insert-if-absent races, version gaps, and conflicting same-version payloads. **Idempotency** and **ordering** solve distinct axes: `OrderShipped(v3)` and `OrderDelivered(v4)` carry unique IDs so both pass the inbox, yet can still arrive out of order.
 
-### 14.3. Hot documents / rows
+### 14.3. Hot Rows / Documents
 
-Mỗi event unique vẫn có thể cùng ghi một hot balance row, tạo lock contention. Thêm workers/shards không loại bỏ tranh chấp trên cùng entity; cần thiết kế queueing/partitioning/batching đúng business semantics.
+Even deduplicated unique events hitting one hot account balance row serialize on DB row locks. Adding worker pods will not cure row lock contention; rethink sharding, batching, or queue aggregation per domain invariants.
 
-## 15. Nhiều consumer groups, namespace và multi-region
+## 15. Multiple Consumer Groups, Namespaces, and Multi-Region
 
 ~~~mermaid
 flowchart TD
@@ -694,73 +694,73 @@ flowchart TD
     S --> SD["search_inbox + index updates"]
 ~~~
 
-Một event **phải được xử lý bởi cả ba consumers**; đó không phải duplicate trên toàn hệ thống. Dùng:
-- **consumer_name=loyalty-v2** giống nhau cho mọi replicas cùng business effect.
-- Không dùng pod name/instance name làm dedup namespace.
-- Consumer logic mới cần rebuild read model có thể dùng namespace riêng, không gửi payment/email lại.
-- Business key có thể thêm tenantId theo scope thật, với tenant identity được xác thực.
+One event **must be handled by all three consumer groups**—cross-service processing is fan-out, not duplication. Follow:
+- Assign a stable **`consumer_name=loyalty-v2`** shared across all replicas of the same logical consumer.
+- Never use dynamic Pod names or hostnames as dedup namespaces.
+- Give projection rebuilders (`v2`) a distinct namespace so rebuilds never re-trigger external payments or emails.
+- Include verified `tenantId` inside business unique keys matching multi-tenant rules.
 
-**Multi-region:** Nếu hai regions ghi vào hai DB độc lập, unique inbox local không bảo đảm uniqueness toàn hệ thống. Active-active cần global authority/fencing/replication consistency hoặc reconciliation rõ. Không tuyên bố exactly-once toàn cầu chỉ với local unique key.
+**Multi-Region:** Two Regions writing to separate local DBs lose global uniqueness via local inboxes alone. Active-active systems require global authority/fencing, replication consistency, or explicit reconciliation—never claim global exactly-once from local unique indexes alone.
 
-## 16. Side effects ngoài DB: email, SMS, PSP và webhook
+## 16. External Side Effects: Email, SMS, PSPs, and Webhooks
 
-### 16.1. Email/SMS qua notification outbox
+### 16.1. Email/SMS via Notification Outbox
 
-1. PaymentCaptured consumer ghi inbox và notification_job unique (tenant,order,notificationType).
-2. Commit rồi ACK broker.
-3. Worker gửi notification với provider idempotency key nếu API hỗ trợ.
-4. Lưu provider reference và trạng thái SENDING/DELIVERED/UNKNOWN/FAILED.
-5. Khi timeout, tra cứu trạng thái trước khi retry.
-6. Giới hạn retry, log metadata, bảo vệ PII.
+1. `PaymentCaptured` consumer writes inbox + unique `notification_job(tenant, order, notificationType)`.
+2. Commits DB then ACKs broker.
+3. Notification worker calls provider with a provider **idempotency key** if supported.
+4. Stores provider reference ID and status `SENDING → DELIVERED / UNKNOWN / FAILED`.
+5. On timeout, queries provider delivery status before retrying.
+6. Caps retries, logs metadata, and masks PII.
 
-Nếu provider không hỗ trợ idempotency hoặc lookup, **không thể bảo đảm tuyệt đối chỉ một email được gửi** khi kết quả request bị mất.
+When external providers lack idempotency keys or status lookups, **strictly-once email delivery cannot be mathematically guaranteed** across lost HTTP responses.
 
-### 16.2. Thanh toán/hoàn tiền
+### 16.2. Payments and Refunds
 
-Một refund request phải có refundId ổn định và unique business key. Gửi **cùng idempotency key** sang PSP ở mọi retry theo hợp đồng provider. Timeout không chứng minh charge/refund chưa xảy ra. Reconcile provider statements và ledger; không tạo refundId mới, không retry permanent business errors. DB transaction không thể rollback một chuyển khoản ở hệ thống ngoài.
+Each refund must preserve one deterministic `refundId` and business unique key. Send **the exact same idempotency key** to the PSP across retries per provider specs; HTTP timeouts never prove a charge or refund did not happen. Reconcile PSP settlements against internal ledgers—never invent a fresh `refundId` or retry permanent rejections, and remember local DB rollbacks never undo completed external transfers.
 
-### 16.3. HTTP webhook
+### 16.3. HTTP Webhooks
 
-Consumer xác thực source/signature, validate event và durable inbox, rồi trả HTTP success **sau commit**. Khi database transient failure, trả lỗi để sender retry. Không trả 2xx rồi giữ công việc duy nhất trong memory, bởi process crash sẽ làm mất tác động. Invalid/malicious payload cần quarantine/alert theo policy.
+Verify caller signatures/authenticity, validate schemas, persist inbox + effects in DB, and return HTTP 2xx **strictly after commit**. Return 5xx on transient DB failures so senders retry cleanly; never return 2xx while holding work solely in RAM. Quarantine/alert on malformed or unauthorized requests.
 
-## 17. ApsaraMQ for RocketMQ 5.x: retry và ACK
+## 17. ApsaraMQ for RocketMQ 5.x: Retries and ACKs
 
-RocketMQ cung cấp **at-least-once delivery**. Consumer bị lỗi/timeout hoặc broker không nhận ACK có thể dẫn tới redelivery. Producer send timeout cũng có thể khiến producer retry và tạo thêm một broker message mới cho cùng nghiệp vụ.
+RocketMQ guarantees **at-least-once delivery**. Consumer crashes/timeouts or lost ACKs drive redeliveries; producer publish timeouts can also emit a second broker message for the same business operation.
 
-### 17.1. Consumer modes
+### 17.1. Consumer Modes
 
-| Mode | Cách ACK | Cần nhớ |
-| --- | --- | --- |
-| PushConsumer 5.x | Listener trả ConsumeResult.SUCCESS/FAILURE | SUCCESS **sau DB commit** |
-| SimpleConsumer 5.x | Receive và ACK rõ ràng | Quản lý invisibility/receive attempts |
-| Ordered/FIFO | MessageGroup và ordered consume | Retry có thể block group, vẫn có duplicates |
-| RocketMQ 4.x SDK | API/TCP/HTTP khác | Không copy 5.x listener vào 4.x |
+| Mode | ACK mechanism | Key reminders |
+|---|---|---|
+| `PushConsumer` 5.x | Listener returns `ConsumeResult.SUCCESS`/`FAILURE` | Return `SUCCESS` strictly **after DB commit** |
+| `SimpleConsumer` 5.x | Explicit `receive` and `ack` | Manage `InvisibleDuration` and receive counts |
+| Ordered / FIFO | `MessageGroup` + ordered consumption | Retries stall the group; duplicates still occur |
+| RocketMQ 4.x SDK | Different APIs/TCP/HTTP | Never copy 5.x listeners straight into 4.x |
 
-### 17.2. Callback minh họa
+### 17.2. Illustrative Callback
 
 ~~~java
-// PSEUDOCODE theo SDK RocketMQ 5.x, chưa có builder/import.
+// PSEUDOCODE for RocketMQ 5.x SDK; omits builders and imports.
 ConsumeResult consume(MessageView message) {
     try {
         Event event = validateAndParse(message);
         service.processInTransaction(event);
-        return ConsumeResult.SUCCESS; // Commit DB đã hoàn thành.
+        return ConsumeResult.SUCCESS; // DB already committed.
     } catch (Exception ex) {
         recordFailureMetadataOnly(message, ex);
-        return ConsumeResult.FAILURE; // Broker retry theo policy.
+        return ConsumeResult.FAILURE; // Broker retries per group policy.
     }
 }
 ~~~
 
-Phân loại permanent/transient errors, cấu hình DLQ và giám sát. Theo docs 06/2026, retry không thứ tự dùng stepwise backoff (10 s, 30 s, 1 phút...), FIFO có behavior riêng; mặc định và max retry tùy SDK/group/SKU, một số tham số 5.x mặc định 16 và tối đa 1.000. **Retries không phải flow control.**
+Separate permanent from transient errors, configure DLQs, and monitor closely. Per June 2026 docs, unordered retries use step-backoff (10 s, 30 s, 1 min...), whereas FIFO uses fixed intervals; default and maximum retry caps depend on SDK/group/SKU (several 5.x configs default to 16 with a 1,000 cap). **Retries are never flow control.**
 
-### 17.3. Producer send retries
+### 17.3. Producer Send Retries
 
-Nếu SDK không nhận publish ACK, broker **có thể đã lưu**. Retry tạo bản ghi mới với broker Message ID khác; hãy giữ **eventId/business key ổn định** và để consumer inbox xử lý. Không suy từ timeout rằng broker chắc chắn không nhận.
+When the SDK misses a publish ACK, the broker **may already have persisted the message**. Retrying creates a new broker Message ID; keeping a **stable `eventId`/business key** lets the consumer inbox handle it cleanly. Never treat a send timeout as proof the broker discarded the event.
 
-## 18. Simple Message Queue (MNS/SMQ): visibility và ReceiptHandle
+## 18. Simple Message Queue (MNS/SMQ): Visibility and `ReceiptHandle`
 
-Trong SMQ (trước đây MNS), ReceiveMessage làm message tạm invisible. Nếu quá visibility timeout mà chưa DeleteMessage, message có thể đến worker khác. Mỗi lần receive cấp một **ReceiptHandle** mới; handle cũ có thể hết hạn.
+In SMQ (formerly MNS), `ReceiveMessage` temporarily turns messages invisible. Failing to call `DeleteMessage` before the **visibility timeout** expires lets another worker receive the message. Each receive issues a fresh **`ReceiptHandle`**, invalidating expired older handles.
 
 ~~~mermaid
 sequenceDiagram
@@ -770,7 +770,7 @@ sequenceDiagram
     participant DB as RDS
     Q->>A: Receive m + H1
     A->>DB: Commit inbox + effect
-    Note over A,Q: H1 hết visibility
+    Note over A,Q: H1 visibility expires
     Q->>B: Redeliver m + H2
     B->>DB: Duplicate key -> no effect
     B->>Q: DeleteMessage(H2)
@@ -778,7 +778,7 @@ sequenceDiagram
     Q-->>A: H1 expired
 ~~~
 
-### 18.1. Đúng thứ tự
+### 18.1. Correct Sequence
 
 ~~~text
 Receive -> validate -> BEGIN RDS
@@ -787,71 +787,71 @@ Receive -> validate -> BEGIN RDS
   -> DeleteMessage(current ReceiptHandle)
 ~~~
 
-ReceiptHandle **không phải idempotency key**. Nếu DeleteMessage fail sau commit, message redeliver và unique inbox chặn double effect. Không lặp delete vô hạn với expired handle.
+`ReceiptHandle` **is never an idempotency key**. If `DeleteMessage` fails post-commit, redeliveries hit the unique inbox harmlessly. Do not spin delete calls infinitely on expired handles.
 
-### 18.2. Chọn timeout
+### 18.2. Choosing Visibility Timeouts
 
-Tài liệu SMQ 03/2026 nêu default visibility timeout 30 giây. Đặt timeout dựa trên p99 processing+ACK margin, hoặc gọi **ChangeMessageVisibility** trước khi hết hạn. Timeout quá ngắn gây concurrent redelivery; quá dài làm recovery chậm. Không coi visibility như distributed lock tuyệt đối.
+March 2026 SMQ docs list a 30-second default visibility timeout. Size it above p99 processing + ACK latency, or renew via **`ChangeMessageVisibility`** before expiry. Too short triggers concurrent duplicate processing; too long delays crash recovery. Never equate visibility with an exclusive distributed lock.
 
-### 18.3. DLQ và retention
+### 18.3. DLQs and Retention
 
-SMQ hỗ trợ DLQ khi receive count vượt policy; retention **không tự reset** khi message chuyển DLQ theo docs 06/2026. Kiểm tra quyền, encryption, thời hạn và giữ business eventId ổn định khi redrive.
+SMQ routes to DLQs once receive counts exceed thresholds; per June 2026 docs, **retention does not reset** upon moving to a DLQ. Audit access controls, encryption, TTLs, and retain stable business `eventId`s when redriving.
 
-## 19. ApsaraMQ for Kafka: offsets và rebalance
+## 19. ApsaraMQ for Kafka: Offsets and Rebalances
 
-Kafka consumer group lưu committed offsets theo partition. Crash/rebalance trước offset commit khiến record cũ được xử lý lại.
+Kafka consumer groups store committed offsets per partition. Crashing or rebalancing before offset commit triggers reprocessing from the last committed checkpoint.
 
-### 19.1. Auto commit và manual commit
+### 19.1. Auto-Commit vs. Manual Commit
 
-| Kiểu | Lợi điểm | Rủi ro |
-| --- | --- | --- |
-| enable.auto.commit=true | Dễ dùng | Offset có thể vượt DB progress, hoặc chưa commit khi crash |
-| enable.auto.commit=false | App chọn thời điểm | Commit sai vẫn mất hoặc lặp |
-| Kafka transactions / EOS | Mạnh trong phạm vi Kafka-to-Kafka theo hỗ trợ | Không tự atomic với RDS |
-| RDS inbox + commitSync sau DB commit | Chặn business double effect | Transport vẫn replay |
+| Mode | Advantage | Risk |
+|---|---|---|
+| `enable.auto.commit=true` | Low boilerplate | Offsets race ahead of DB commits or lag behind on crash |
+| `enable.auto.commit=false` | App controls commit timing | Wrong placement still loses or duplicates events |
+| Kafka transactions / EOS | Strong within supported Kafka-to-Kafka boundaries | Never atomic with external RDS |
+| RDS inbox + `commitSync` post-DB commit | Stops duplicate business effects | Transport still replays on crashes |
 
-### 19.2. Cấu hình lab
+### 19.2. Lab Configuration
 
 ~~~properties
-# Sandbox consumer: auth, TLS, hosts/group lấy từ ApsaraMQ Console.
+# Sandbox consumer: retrieve auth, TLS, hosts, and group from ApsaraMQ Console.
 enable.auto.commit=false
 auto.offset.reset=earliest
 max.poll.records=100
 ~~~
 
-**earliest chỉ dành cho lab/replay có kiểm soát**; production phải cân nhắc latest/earliest/none và dữ liệu khi offset hết retention.
+**Use `earliest` strictly for labs and controlled replays**; production must evaluate `latest`/`earliest`/`none` and expired-offset behavior carefully.
 
-### 19.3. Consumer loop minh họa
+### 19.3. Illustrative Consumer Loop
 
 ~~~java
-// PSEUDOCODE; xử lý tuần tự và không commit offset của record lỗi.
+// PSEUDOCODE; processes sequentially and avoids committing past failed records.
 while (running) {
     ConsumerRecords<String, byte[]> records = consumer.poll(timeout);
     for (ConsumerRecord<String, byte[]> r : records) {
         Event event = parse(r.value());
-        service.processInTransaction(event); // Commit RDS trước.
+        service.processInTransaction(event); // Commit RDS first.
     }
-    consumer.commitSync(); // Chỉ offsets xử lý xong liên tục.
+    consumer.commitSync(); // Strictly contiguous completed offsets only.
 }
 ~~~
 
-Trong thực tế, quản lý per-partition contiguous completed offsets và partition revocation khi rebalance; không dùng KafkaConsumer từ nhiều threads tùy ý.
+Production consumers must track contiguous completed offsets per partition, handle partition revocations during rebalances, and never share one `KafkaConsumer` across multiple threads.
 
-### 19.4. Cửa sổ lỗi
+### 19.4. Failure Window
 
-Đọc offset 15 → RDS commit → crash trước commit offset 16 → consumer mới đọc lại 15 → inbox duplicate → commit offset 16. **Exactly-once business effect trong RDS scope, at-least-once transport**.
+Poll offset 15 → RDS commits → crash before committing offset 16 → new consumer polls 15 again → inbox catches duplicate → commits offset 16. That yields **effectively-once RDS business effects atop at-least-once transport**.
 
-### 19.5. Reset offset
+### 19.5. Resetting Offsets
 
-Theo ApsaraMQ for Kafka docs 03/2026, cần dừng consumers của group trước khi reset offset qua Console để tránh group sống ghi đè vị trí. Đánh giá replay volume, inbox retention, cost, lag và business invariants; không reset production group để thử không có phê duyệt.
+Per March 2026 ApsaraMQ for Kafka docs, **stop every consumer in the group** before resetting offsets in the Console so live consumers do not overwrite the reset. Assess replay volume, inbox retention, costs, lag, and invariants—never test offset resets on live production groups without approval.
 
-## 20. EventBridge: CloudEvents, retries và DLQ
+## 20. EventBridge: CloudEvents, Retries, and DLQs
 
-EventBridge định tuyến events qua rules/streams tới các targets. Khi target không tiếp nhận hoặc xử lý lỗi, retry policy có thể **giao lại cùng event**.
+EventBridge routes events across rules and event streams to targets. Target failures or timeouts trigger retries that **deliver the same event repeatedly**.
 
-### 20.1. Dùng cặp source + id
+### 20.1. Relying on `source + id`
 
-Theo tài liệu EventBridge CloudEvents, **source + id** phải duy nhất cho mỗi event khác nhau. Ví dụ:
+Per EventBridge CloudEvents docs, **`source + id`** must uniquely distinguish events:
 
 ~~~json
 {
@@ -867,276 +867,276 @@ Theo tài liệu EventBridge CloudEvents, **source + id** phải duy nhất cho 
 }
 ~~~
 
-Consumer key có thể dùng (consumer_name, source, id). Nếu EventBridge transformation/cross-service forwarding thay định danh, cần một **businessEventId** ổn định riêng để dedup end-to-end; không tự đoán ID được giữ qua mọi hình thức routing.
+Consumers can key inboxes by `(consumer_name, source, id)`. Whenever EventBridge transforms or cross-service hops alter envelope identifiers, propagate an invariant **`businessEventId`** inside `data` instead of assuming transport IDs survive every route.
 
-### 20.2. Retry policy và fault tolerance
+### 20.2. Retry Policies and Fault Tolerance
 
-Theo tài liệu EventBridge **event streams** 03/2026:
-- Backoff retry mặc định có thể thử lại **3 lần**, cách nhau ngẫu nhiên 10–20 giây.
-- Exponential-decay policy có thể thử nhiều lần (tài liệu nêu tối đa 176 attempts trong khoảng một ngày).
-- **Fault tolerance allowed:** sau khi hết retries, gửi DLQ nếu có hoặc có thể discard; stream tiếp tục.
-- **Fault tolerance prohibited:** stream có thể block cho tới khi khắc phục lỗi.
+Per March 2026 EventBridge **event streams** docs:
+- Default backoff retry may retry **3 times** spaced randomly 10–20 seconds apart.
+- Exponential-decay retry policies retry extensively (up to 176 attempts over roughly one day per docs).
+- **Fault tolerance allowed:** after exhausting retries, pushes to DLQ if set or discards, letting the stream continue.
+- **Fault tolerance prohibited:** pauses the stream until errors resolve.
 
-**Không lấy những thông số này áp dụng cho mọi EventBridge rule targets hoặc integration mode**; config/version/region cần xác minh.
+**Never extrapolate these stream defaults to every EventBridge rule target or integration mode**—check exact edition, region, and target settings.
 
-### 20.3. HTTP targets
+### 20.3. HTTP Targets
 
-- Xác thực EventBridge/sender, validate schema/event identity.
-- Commit inbox và business effect trước HTTP success.
-- Với transient database failure, trả lỗi để retry.
-- Với permanent invalid event, quarantine/alert theo policy; tránh retry storm và discard không audit.
-- Ghi result metadata và source+id; không đưa PII/secrets vào log.
+- Authenticate EventBridge/caller requests and validate schemas/identities.
+- Commit inbox and business mutations prior to returning HTTP 2xx.
+- Return 5xx on transient DB outages to invite safe retries.
+- Quarantine/alert permanent invalid events rather than spawning retry storms or un-audited drops.
+- Log outcomes alongside `source + id` without printing PII/secrets.
 
-### 20.4. DLQ bảo vệ khả năng phục hồi
+### 20.4. DLQs Protect Recoverability
 
-Nếu business không chấp nhận mất event, bật DLQ theo policy và alarm khi có message. Không chỉ cấu hình 3 retries rồi cho phép discard. Khi redrive, giữ eventId và audit kết quả. Xem giới hạn retention/cost/encryption của target DLQ.
+For zero-loss requirements, attach DLQs and alarms rather than letting 3-retry rules discard failed deliveries silently. Preserve `eventId` and audit records during redrives, checking DLQ retention, encryption, and cost limits.
 
-## 21. Function Compute: async retries và TaskID
+## 21. Function Compute: Async Retries and `TaskID`
 
-Một luồng **EventBridge/SMQ/MQ → Function Compute (FC) → RDS** có thể có hơn một tầng retry, gồm source trigger, async invocation và application DB.
+An **EventBridge/SMQ/MQ → Function Compute (FC) → RDS** chain stacks multiple retry layers across source triggers, async invocations, and DB retries.
 
-### 21.1. Phân biệt sync, async và async task
+### 21.1. Sync vs. Async vs. Async Task Mode
 
-Theo Function Compute docs 2026:
-- **Synchronous invocation:** không tự động retry theo async mechanism; caller có thể retry.
-- **Asynchronous invocation:** tự retry một số lỗi theo cấu hình, tài liệu nêu mặc định **3 retries** cho handled/unhandled invocation errors; lỗi quota/infra có xử lý khác.
-- **Asynchronous Task Mode:** theo dõi queued/running/succeeded/failed và dùng **TaskID** chống duplicate task submission trong mode hỗ trợ.
+Per 2026 Function Compute docs:
+- **Synchronous invocation:** no automatic FC async retries; callers retry directly.
+- **Asynchronous invocation:** retries handled/unhandled errors automatically (docs cite **3 retries** default; infra/quota failures handle separately).
+- **Asynchronous Task Mode:** tracks `queued`/`running`/`succeeded`/`failed` and deduplicates **task submissions sharing a `TaskID`** where supported.
 
-### 21.2. TaskID không thay consumer inbox
+### 21.2. `TaskID` Does Not Replace Consumer Inboxes
 
-Khi client timeout trong lúc submit async task, gửi lại **cùng TaskID** giúp tránh hai lần tạo task trong cơ chế hỗ trợ. Nhưng khi function:
-1. Chạy và commit RDS.
-2. Crash trước khi báo succeeded.
-3. Được trigger/retry lại theo mode.
+If a caller times out submitting an async task, retrying with the **same `TaskID`** stops duplicate task creation. Yet if the running function:
+1. Executes and commits RDS.
+2. Crashes before reporting completion.
+3. Re-runs via retry policy.
 
-Business effect vẫn cần DB unique key/idempotency. FC TaskID là **submission/task tracking boundary**, không bảo đảm arbitrary downstream HTTP/PSP exactly once.
+the business mutation still requires a DB unique key/inbox. **`TaskID` bounds submission/orchestration**, never downstream DB or PSP idempotency.
 
-### 21.3. Handler minh họa
+### 21.3. Illustrative Handler
 
 ~~~python
-# PSEUDOCODE, không có SDK/DB secrets/trigger metadata cụ thể.
+# PSEUDOCODE; omits SDK setup, DB secrets, and trigger metadata.
 def handler(event, context):
     message = verify_and_parse(event)
     result = service.process_in_transaction(message)
-    # Trả success khi transaction DB đã COMMIT,
-    # hoặc durable inbox/outbox đã được ghi thành công.
+    # Return success strictly AFTER the DB transaction commits
+    # or durable inbox/outbox state is saved.
     return {"result": result}
 ~~~
 
-Trong function thật, tối ưu cold start/connection pooling, timeout/visibility của trigger, IAM least privilege và circuit breaker cho downstream.
+Real functions also optimize cold starts, DB connection pooling, trigger visibility timeouts, least-privilege RAM roles, and downstream circuit breakers.
 
-### 21.4. Retry amplification
+### 21.4. Retry Amplification
 
-Nếu SMQ redeliver 3 lần, FC async layer retry 3 lần và HTTP client retry PSP 3 lần, số attempts có thể **lớn hơn dự tính**. Không lấy tích 3×3×3 làm số chắc chắn, vì mỗi lớp có deadline/triggers khác nhau; điều quan trọng là **ngân sách retry tổng**, idempotency key chung và telemetry theo trace.
+When SMQ retries 3×, FC async retries 3×, and HTTP clients retry PSPs 3×, total attempts **multiply unpredictably**. Never rely blindly on naive `3×3×3` math—manage **cumulative retry budgets**, shared idempotency keys, and correlated distributed tracing.
 
-## 22. Ordered delivery không đồng nghĩa chống trùng
+## 22. Ordered Delivery Does Not Eliminate Duplicates
 
-Một order có events CREATED(v1), PAID(v2), PACKED(v3), SHIPPED(v4). Nếu v2 được redeliver sau v4:
-- Inbox key có thể bỏ qua duplicate v2.
-- Nếu upstream gắn eventId mới, version gating ngăn ghi lùi.
-- Nếu bắt buộc thực hiện *mọi* transition, cần ordered consumer/holdback khi thiếu prior version.
+An order emits `CREATED(v1)`, `PAID(v2)`, `PACKED(v3)`, `SHIPPED(v4)`. If `v2` redelivers *after* `v4`:
+- Inbox `eventId` keys drop exact redeliveries of `v2`.
+- If upstream emitted a fresh `eventId`, version guards reject downward transitions.
+- If every sequential transition must run in order, use ordered consumers with gap holdbacks when predecessors are absent.
 
-### 22.1. RocketMQ FIFO MessageGroup
+### 22.1. RocketMQ FIFO `MessageGroup`
 
-Theo tài liệu 5.x:
-- Sử dụng cùng **MessageGroup** cho events cần serial order, ví dụ orderId.
-- Producer phải bảo đảm serial sending hoặc thứ tự do broker nhận có thể khác business order.
-- Consumer phải follow receive/process/ACK theo ordered semantics; async fan-out có thể phá thứ tự.
-- Retry một message có thể **chặn messages sau trong cùng group**.
-- Group quá lớn như “all-orders” làm nghẽn throughput; nên chọn granularity entity/orderId hợp lý.
+Per 5.x docs:
+- Assign one **`MessageGroup`** (such as `orderId`) for events needing serial order.
+- Producers must send serially so broker arrival matches business sequence.
+- Consumers must process and ACK serially; async fan-out pools ruin ordering.
+- A failing message **blocks subsequent messages in the same group**.
+- Overly coarse groups like `"all-orders"` create throughput bottlenecks—scope at `orderId`/entity level.
 
-### 22.2. Kafka partition ordering
+### 22.2. Kafka Partition Ordering
 
-Kafka giữ thứ tự **trong partition**; nếu events cùng orderId được gửi với cùng key/partitioner, chúng thường vào một partition. Tuy nhiên:
-- Producer concurrency và retries cần cấu hình để bảo vệ intended ordering.
-- Consumer side parallel tasks có thể hoàn thành ngược thứ tự.
-- Không có global order giữa partitions.
-- Thay partition count/partitioning scheme có thể ảnh hưởng key placement.
+Kafka orders records strictly **within each partition**; matching keys/partitioners land an order's records in one partition. Caveats:
+- Producer concurrency and retries must preserve order.
+- Consumer parallel worker pools scramble completion order.
+- Cross-partition global ordering never exists.
+- Resizing partitions re-hashes future keys across partitions.
 
-### 22.3. At-least-once + FIFO vẫn cần inbox
+### 22.3. At-Least-Once + FIFO Still Demands an Inbox
 
-Ordered message có thể bị giao lại khi ACK lost hoặc process crash. Idempotency key và business state machine vẫn là yêu cầu, không được loại bỏ chỉ vì topic ghi FIFO.
+Lost ACKs or restarts still redeliver ordered/FIFO messages—never omit idempotency ledgers or state machines merely because a topic is FIFO.
 
-## 23. Retry: phân loại lỗi và backoff
+## 23. Retries: Error Classification and Backoff
 
-| Loại | Ví dụ | Ứng xử |
-| --- | --- | --- |
-| Transient DB/network | Connection timeout, leader election | Retry/backoff, không ACK |
-| Temporary throttle | 429/503 có Retry-After | Retry có giới hạn + provider key |
-| Serialization/deadlock | Transaction conflict | Retry **toàn transaction**, không retry một câu giữa transaction đã rollback |
-| Entity chưa xuất hiện | Event đến sớm | Retry/buffer có deadline |
-| Invalid schema | Malformed JSON, missing eventId | Quarantine/DLQ, không retry vô hạn |
-| Untrusted event | Auth/signature fail | Reject/alert |
-| Permanent business conflict | Currency/amount sai, transition bất hợp lệ | Manual review/DLQ |
-| Unknown COMMIT outcome | Timeout sau DB write | Retry với same key, đọc authority |
-| Duplicate event | Inbox key đã tồn tại, semantics khớp | ACK, không thêm effect |
-| Same ID/different payload | Event contract violation | Alert/quarantine, không silent skip |
+| Failure type | Example | Reaction |
+|---|---|---|
+| Transient DB / network | Connection timeout, primary failover | Backoff retry; withhold ACK |
+| Temporary throttling | 429 / 503 with `Retry-After` | Bounded retry + provider idempotency key |
+| Serialization / deadlock | Transaction conflict | Retry **entire transaction**, never a mid-TX statement after rollback |
+| Missing parent entity | Child event arrived early | Bounded defer/retry with deadline |
+| Invalid schema | Broken JSON, missing `eventId` | Quarantine/DLQ; never retry infinitely |
+| Untrusted event | Bad auth/signature | Reject and alert |
+| Permanent business conflict | Wrong currency/amount, illegal transition | Manual review / DLQ |
+| Uncertain `COMMIT` outcome | Timeout right after DB commit | Retry with identical key and verify authority |
+| Duplicate event | Inbox key exists with matching semantics | ACK safely with zero extra side effects |
+| Same ID, different payload | Producer contract bug | Alert and quarantine; never skip quietly |
 
-### 23.1. Exponential backoff và jitter
+### 23.1. Exponential Backoff and Jitter
 
-Một công thức lập retry trong ứng dụng:
+Application retry formula:
 
 \[
 d_n = \min(d_{\max},d_0\cdot2^n)+J_n
 \]
 
-Với n là lần retry, d_0 là base delay, J_n là jitter được kiểm soát. Ví dụ d_0=1 giây, d_max=30 giây: các base delays 1,2,4,8,...,30 giây. Đây là **mẫu ứng dụng**, không nhất thiết trùng lịch retry cố định của RocketMQ/EventBridge.
+With retry count `n`, base delay `d_0`, and bounded jitter `J_n` (e.g., `d_0=1s`, `d_max=30s` yields delays `1, 2, 4, 8, ..., 30s`). This illustrates **application retry pacing**, distinct from RocketMQ or EventBridge built-in retry schedules.
 
-### 23.2. Deadline và retry budget
+### 23.2. Deadlines and Retry Budgets
 
-- Tổng thời gian được phép trước khi DLQ.
-- Số retries ở broker và ở application.
-- QPS tối đa vào DB/PSP.
-- Timeout của SDK và visibility leases.
-- Chính sách khi down toàn bộ downstream.
-- Ai được quyền redrive và trong thời hạn nào.
+Define upfront:
+- Maximum elapsed time before DLQ routing.
+- Broker vs. application retry caps.
+- Max allowed QPS hitting DBs and PSPs.
+- SDK timeouts and SMQ/SimpleConsumer visibility leases.
+- Circuit-breaking policy during full downstream outages.
+- Authorization and expiry windows for manual redrives.
 
-Không đặt retry vô hạn cho poison messages và không dùng message retry như một cơ chế rate limiting. Khi downstream chết, dùng backpressure/circuit breaker để tránh retry storm.
+Never retry poison messages infinitely, nor treat retries as rate limiting. During downstream outages, trip circuit breakers and apply backpressure to prevent retry storms.
 
-### 23.3. ACK/skip với permanent errors
+### 23.3. ACKing/Skipping Permanent Failures
 
-Đừng trả success để “xóa lỗi” nếu event thực sự chưa được xử lý mà business không cho mất. Nếu policy là skip invalid event, phải có **durable quarantine record/DLQ/audit**, business owner chấp thuận và metrics để biết bị bỏ qua bao nhiêu.
+Never return success to "silence errors" when business policy forbids silent drops. Whenever policy skips permanently invalid events, persist an audited **durable quarantine/DLQ record** approved by business owners with visible skip metrics.
 
-## 24. Dead-letter queue (DLQ) và redrive an toàn
+## 24. Dead-Letter Queues (DLQs) and Safe Redrives
 
-DLQ giữ events không xử lý được sau retries, phục vụ diagnosis và recovery.
+DLQs isolate messages exhausting retries for diagnosis and repair.
 
 ~~~mermaid
 flowchart TD
     F["Retry exhausted"] --> D["DLQ"]
     D --> ALERT["Alarm, ticket, owner"]
-    ALERT --> ROOT["Phân loại schema / config / business / dependency"]
-    ROOT --> FIX["Sửa lỗi và test sandbox"]
-    FIX --> GATE{"Duyệt redrive?"}
-    GATE -->|Không| HOLD["Quarantine, không phát lại"]
-    GATE -->|Có| REPLAY["Redrive với ID gốc + throttle"]
-    REPLAY --> VERIFY["Kiểm tra inbox/business effect/metrics"]
-    VERIFY --> CLOSE["Đóng incident và cleanup"]
+    ALERT --> ROOT["Classify schema / config / business / dependency"]
+    ROOT --> FIX["Fix root cause and sandbox test"]
+    FIX --> GATE{"Approve redrive?"}
+    GATE -->|No| HOLD["Quarantine, do not redrive"]
+    GATE -->|Yes| REPLAY["Redrive with original ID + throttle"]
+    REPLAY --> VERIFY["Verify inbox / business effects / metrics"]
+    VERIFY --> CLOSE["Close incident and cleanup"]
 ~~~
 
-### 24.1. Phân biệt ba kết quả khi replay
+### 24.1. Three Possible Redrive Outcomes
 
-- **Effect chưa từng commit:** redrive áp dụng lần đầu.
-- **Effect đã commit, ACK từng fail:** redrive gặp duplicate inbox và ACK.
-- **Event sai schema:** sau khi sửa, cần xác định có giữ original eventId hay tạo correction event mới theo contract. Không sửa semantic payload cùng ID một cách tùy ý.
+- **Uncommitted previously:** redrive applies the effect for the first time.
+- **Committed previously, ACK dropped:** redrive catches the duplicate in the inbox and ACKs cleanly.
+- **Invalid schema:** once fixed, verify per contract whether to keep the original `eventId` or issue a new correction event—never silently mutate semantic payloads under an identical ID.
 
-### 24.2. MNS và EventBridge specifics
+### 24.2. MNS and EventBridge Nuances
 
-- SMQ/MNS dead-letter khi receive count vượt threshold, **retention không reset** khi chuyển DLQ theo docs 06/2026.
-- EventBridge event stream fault tolerance allowed có thể discard khi không có DLQ; không chấp nhận điều này nếu yêu cầu business không mất sự kiện.
-- RocketMQ DLQ/retry cần xem consumer group/message type theo 5.x, không nhầm với **Message Integration** DLQ có policy riêng.
+- SMQ/MNS dead-letters when receive counts exceed policy; **retention does NOT reset** on DLQ entry per June 2026 docs.
+- EventBridge event streams with fault tolerance allowed can discard events if no DLQ is set—unacceptable for zero-loss workflows.
+- RocketMQ DLQ/retry semantics follow 5.x consumer groups and message types—never confuse them with **Message Integration** task DLQs.
 
-### 24.3. Replay checklist
+### 24.3. Replay Checklist
 
-1. Kiểm kê message count, age, DLQ retention và payload security.
-2. Xác minh idempotency ledger/business key retention đủ bao phủ.
-3. Đo DB, PSP và broker quotas.
-4. Test một sample sandbox, đo expected effects vs duplicates.
-5. Duyệt plan, rate limit và rollback/stop conditions.
-6. Replay theo batch có monitoring.
-7. Đối chiếu source of truth và business totals.
-8. Audit thao tác và đóng ticket.
+1. Inventory message count, age, DLQ retention, and payload sensitivity.
+2. Confirm idempotency ledgers and business keys cover the replay age.
+3. Verify DB, PSP, and broker quota headroom.
+4. Test a small batch in a sandbox verifying expected effects vs. skipped duplicates.
+5. Approve runbook, rate limits, and abort triggers.
+6. Replay in throttled batches with live monitoring.
+7. Reconcile authoritative source totals against destination state.
+8. Record audit evidence and close the ticket.
 
-Không reset Kafka offsets hoặc redrive DLQ production để thử nghiệm tùy tiện.
+Never reset Kafka offsets or redrive production DLQs merely to run ad-hoc experiments.
 
-## 25. Dùng Tair/Redis dedup cache: nhanh nhưng chưa chắc đúng
+## 25. Using Tair/Redis Dedup Caches: Fast, Yet Not Always Correct
 
-Một cache key theo eventId có thể giảm DB reads và duplicate work, nhưng **SETNX của Tair/Redis và UPDATE của RDS không thuộc cùng transaction**.
+A Redis key per `eventId` cuts DB lookups, yet **Tair/Redis `SETNX` and RDS `UPDATE` never share an ACID transaction**.
 
-### 25.1. Cửa sổ gây mất effect
+### 25.1. Lost-Effect Failure Window
 
 ~~~text
 Redis SETNX(id)=success
-RDS update thất bại
-Broker retry
-Redis key tồn tại => consumer skip và ACK
-=> Mất business effect
+RDS update fails
+Broker retries
+Redis key exists => consumer skips and ACKs
+=> Lost business effect
 ~~~
 
-Nếu làm RDS update trước, Redis SETNX sau, crash giữa hai bước có thể làm duplicate RDS effect khi retry.
+Reordering (RDS first, Redis second) creates the inverse window: crashes between them cause double RDS effects on retry.
 
-### 25.2. Vai trò hợp lý của cache
+### 25.2. Proper Role for Caches
 
-- **RDS unique inbox** là authority cho business-critical effects.
-- Cache có thể hỗ trợ metrics, rate limiting và lọc duplicates *sau khi đã có trạng thái durable*, nhưng phải tránh ACK false positive.
-- Khi cache miss/expire vẫn kiểm tra RDS.
-- TTL cache không được ngầm xác định correctness retention.
-- Nếu toàn bộ business effect nằm trong **một Redis atomic operation** và durability phù hợp, có thể dùng script/atomics theo điều kiện sản phẩm; không suy ra atomic với external DB/API.
+- Keep **RDS unique inboxes** authoritative for critical business mutations.
+- Use caches strictly for telemetry, rate limiting, or fast duplicate pre-filtering *after* durable persistence—never trusting volatile cache hits alone to drop uncommitted work.
+- Always fall back to RDS on cache misses or expirations.
+- Never govern correctness retention by cache TTLs.
+- Only rely on Redis atomicity (e.g., Lua scripts) when 100% of the business state itself lives durably in Redis under matching persistence/HA policies—never across external RDS/APIs.
 
-## 26. Retention của idempotency keys và replay horizon
+## 26. Idempotency Key Retention and the Replay Horizon
 
-Một câu hỏi thực tế: **giữ processed_events trong bao lâu?**
+A common operational question: **how long should we retain `processed_events`?**
 
-Nếu xóa inbox key quá sớm, một message cũ được replay có thể **lặp lại effect**. Thời gian cần xét:
+Pruning inbox keys too early lets late replays **re-execute effects**. Factor in:
 - Broker/topic retention.
-- Maximum delivery delay và retry lifetime.
-- DLQ retention và thời gian manual redrive.
-- Kafka offset reset historical range.
-- Backup/restore và cross-region catch-up.
-- Business regulatory/audit horizon.
-- Thời hạn provider webhook có thể resend.
+- Maximum scheduled delay and retry lifetimes.
+- DLQ retention and manual redrive lead times.
+- Kafka historical offset reset bounds.
+- Backups, restores, and cross-region DR catch-up.
+- Compliance/audit mandates.
+- Maximum external webhook resend windows.
 
-### 26.1. Một bất đẳng thức thiết kế
+### 26.1. Fundamental Sizing Inequality
 
 \[
 TTL_{\text{inbox}} \ge
 H_{\text{longest allowed replay}}
 \]
 
-Trong nhiều hệ thống, **H** lớn hơn tổng broker retention nếu operator có thể đọc lại từ archive/OSS. Nếu cho phép backfill nhiều năm, TTL vài ngày có thể không đủ. Với ledger/payment, **business unique constraint lâu dài** thường an toàn hơn chỉ dựa vào một inbox TTL ngắn.
+Whenever operators can replay from long-term OSS archives, `H` far exceeds broker retention—rendering a 3-day TTL dangerously short. For financial ledgers and payments, **long-lived business unique constraints** beat time-bounded inbox pruning.
 
-### 26.2. Không xóa theo ngày mà bỏ qua business keys
+### 26.2. Never Blindly Drop Dated Partitions Skipping Business Keys
 
-Nếu processed_events được partition theo ngày:
-- Có thể drop partitions cũ để giảm storage.
-- Nhưng chỉ khi không còn replay gây effect của events đó.
-- Với business invariant, giữ bảng loyalty_awards/payment_operations unique lâu dài hoặc theo compliance.
-- Khi retention thay đổi, phải cập nhật runbook replay/offset reset.
-- Đừng xóa keys trước khi một nhóm consumer mới được phép rebuild lịch sử.
+If partitioning `processed_events` by day:
+- Drop old partitions only once replays of those dates are forbidden or structurally guarded.
+- Retain business unique tables like `loyalty_awards` or `payment_operations` long-term per compliance.
+- Sync any retention change into offset-reset and archive-replay runbooks.
+- Never prune keys ahead of a planned consumer projection rebuild.
 
-### 26.3. Payload fingerprint và contract violation
+### 26.3. Payload Fingerprints and Contract Violations
 
-Một bản ghi key trùng nhưng payload khác không đơn giản là duplicate. Có thể lưu metadata/fingerprint **được kiểm soát** hoặc đối chiếu business record tại authority DB, tránh lưu raw PII. Fingerprint không thay chữ ký nguồn; nếu dùng hash trên payload chứa secret/PII có domain nhỏ, cần đánh giá leakage/dictionary risk.
+Same `eventId` carrying different payload contents indicates a contract violation rather than an idempotent replay. Store controlled **SHA-256 payload fingerprints** or cross-check canonical DB state without storing raw PII. Remember fingerprints never replace sender authentication, and hashing low-entropy secrets/PII risks dictionary inference.
 
-### 26.4. Dung lượng và chi phí
+### 26.4. Storage Sizing and Cost
 
-Giả sử 50 triệu **unique events/ngày**, giữ inbox 30 ngày:
+At **50 million unique events/day** retained for **30 days**:
 
 \[
-Rows_{\text{inbox}}=50.000.000\times30
-=1.500.000.000\ \text{rows}
+Rows_{\text{inbox}}=50{,}000{,}000\times30
+=1{,}500{,}000{,}000\ \text{rows}
 \]
 
-Đây là bài toán lớn về index/storage, writes, vacuum/compaction và backup. Các con số là giả định; cần benchmark. Giải pháp có thể:
-- Tách ledger theo logical consumer.
-- Partition theo processed_at.
-- Dùng business key compact, không lưu full payload.
-- Chọn retention theo replay horizon.
-- Batch cleanup theo maintenance windows.
-- Cân nhắc bloom filter/cache như optimization, **không thay authority** khi effect phải đúng.
+This drives massive index size, write IOPS, vacuum/compaction load, and backup costs (benchmark actual schemas). Mitigate by:
+- Splitting ledgers per logical consumer.
+- Range-partitioning by `processed_at`.
+- Keeping business keys compact with zero raw payloads.
+- Sizing TTL tightly to replay horizons.
+- Scheduling batch prunes during quiet maintenance windows.
+- Pairing bloom filters/caches strictly as read optimizations *in front of* authoritative constraints.
 
-## 27. Observability: đo duplicate và hiệu quả dedup
+## 27. Observability: Measuring Duplicates and Dedup Effectiveness
 
-### 27.1. Các metrics tối thiểu
+### 27.1. Minimal Metric Set
 
-| Metric | Ý nghĩa | Alert khi |
-| --- | --- | --- |
-| messages_received_total | Tổng deliveries, kể cả retries | Tăng bất thường |
-| unique_events_applied_total | Events thực sự tạo effect | Giảm so với expected business count |
-| duplicate_detected_total | Inbox conflicts hoặc dedup hits | Tỷ lệ tăng nhanh |
-| business_conflict_total | Cùng intent nhưng state/payload không khớp | Bất kỳ trong payment-sensitive path |
-| processing_error_total | Transient/permanent theo cause | Error budget vượt |
-| db_transaction_latency | p50/p95/p99 của atomic claim+effect | p99 tăng |
-| ack_failure_total | ACK/Delete/offset commit errors | Bùng nổ |
-| retry_attempt_total | Số lần xử lý lại | Retry storm |
-| DLQ_depth và oldest_age | Events chưa xử lý được | Oldest vượt incident threshold |
-| consumer_lag | Kafka/RocketMQ backlog | Lag vượt freshness SLO |
-| MNS visibility_expired_total | Redelivery do timeout | Quá nhiều |
-| inbox_storage_bytes | Ledger/index size | Dung lượng/cost cao |
-| outbox_unpublished_oldest_age | Producer event chưa phát | Chậm eventual consistency |
-| external_effect_unknown_total | PSP/email status không rõ | Cần manual reconciliation |
+| Metric | Meaning | Alert trigger |
+|---|---|---|
+| `messages_received_total` | Total deliveries including retries | Unexpected surge |
+| `unique_events_applied_total` | Events creating real mutations | Drops below expected business volume |
+| `duplicate_detected_total` | Inbox conflicts / dedup hits | Sharp ratio spike |
+| `business_conflict_total` | Same intent with mismatched payload/state | Any nonzero hit on payment flows |
+| `processing_error_total` | Transient/permanent error rates | Error budget exceeded |
+| `db_transaction_latency` | p50/p95/p99 of atomic claim + effect | Tail p99 climbing |
+| `ack_failure_total` | ACK / Delete / offset commit failures | Sustained errors |
+| `retry_attempt_total` | Retry volume | Retry storm |
+| `DLQ_depth` and `oldest_age` | Untriaged dead-letter backlog | Oldest age breaches SLA |
+| `consumer_lag` | Kafka/RocketMQ backlog | Exceeds freshness SLO |
+| `MNS visibility_expired_total` | Timeout-triggered redeliveries | Abnormal spike |
+| `inbox_storage_bytes` | Ledger table + index growth | Exceeding storage/budget |
+| `outbox_unpublished_oldest_age` | Stalled producer outbox items | Delayed eventual consistency |
+| `external_effect_unknown_total` | Ambiguous PSP/email calls | Requires manual reconciliation |
 
-Một công thức theo window:
+Window formula:
 
 \[
 DuplicateRate =
@@ -1144,88 +1144,88 @@ DuplicateRate =
 {\text{messages\_received}}\times100\%
 \]
 
-Không dùng duplicate rate một mình làm KPI thành công: có thể nó thấp vì **consumer ACK trước DB commit và làm mất events**. Cần theo dõi **business completeness** và reconciliation với nguồn.
+Never judge health by a low duplicate rate alone—it might look low simply because **premature ACKs are silently dropping messages**. Always pair with **business completeness** and source reconciliation.
 
-### 27.2. Logs/traces không chứa payload nhạy cảm
+### 27.2. Logs and Traces Free of Sensitive Payloads
 
-Nên log:
-- eventId/source/type/consumerName.
-- orderId/paymentId đã được xử lý theo chính sách logging.
-- broker messageId, partition/offset hoặc receive attempt metadata.
-- outcome APPLIED/DUPLICATE/CONFLICT/RETRY/DLQ.
-- DB transaction time và ack duration.
-- correlationId/traceId cho OpenTelemetry/CloudMonitor/SLS.
+Log safely:
+- `eventId`, source, `eventType`, and `consumerName`.
+- Policy-approved `orderId`/`paymentId` references.
+- Broker `messageId`, partition/offset, or delivery attempt counts.
+- Outcome: `APPLIED` / `DUPLICATE` / `CONFLICT` / `RETRY` / `DLQ`.
+- DB transaction duration and ACK latency.
+- `correlationId`/`traceId` for OpenTelemetry, CloudMonitor, and SLS.
 
-Không log password, Authorization headers, token thanh toán, full customer payload. Tránh logging raw MNS receipt handles nếu không cần.
+Never log passwords, `Authorization` headers, payment tokens, raw customer payloads, or unnecessary raw MNS receipt handles.
 
-### 27.3. SLO ví dụ
+### 27.3. Sample SLOs
 
-Một đội đặt mục tiêu giả định:
-- 99,9% hợp lệ được apply hoặc vào DLQ có audit trong 5 phút.
-- Duplicate **business effects** = 0 trên các keys được quản lý.
-- p95 business processing dưới 300 ms.
-- DLQ oldest age dưới 30 phút đối với priority events.
-- Outbox unpublished age dưới 1 phút.
+Hypothetical team targets:
+- 99.9% of valid events apply or land in audited DLQ within 5 minutes.
+- **0** duplicate business effects across managed keys.
+- p95 business transaction duration < 300 ms.
+- Priority DLQ oldest age < 30 minutes.
+- Outbox oldest unpublished age < 1 minute.
 
-Các mục tiêu là **ví dụ nghiệp vụ**, không phải SLA mặc định của RocketMQ/Kafka/FC.
+These are **illustrative business targets**, not Alibaba Cloud SLAs.
 
-## 28. Ma trận kiểm thử fault injection cho idempotency
+## 28. Fault-Injection Test Matrix for Idempotency
 
-Không đủ test “gửi hai message liên tiếp và thấy một row”. Cần kiểm tra các **cửa sổ lỗi** và concurrent consumers.
+"Sending two messages back to back and seeing one DB row" is insufficient. Exercise every **failure window** and concurrent worker race:
 
-| ID | Tình huống | Kết quả mong muốn |
-| --- | --- | --- |
-| T01 | Một event hợp lệ | Một effect, một inbox key, ACK |
-| T02 | Gửi lại cùng eventId | Không tạo effect mới, ACK duplicate |
-| T03 | Hai workers claim cùng eventId | Một transaction thắng unique key |
-| T04 | Crash sau claim trước business update | Rollback transaction, retry áp dụng đúng |
-| T05 | Crash sau business update trước COMMIT | Cả inbox và effect rollback |
-| T06 | Crash sau COMMIT trước ACK | Redelivery không nhân đôi effect |
-| T07 | ACK lỗi hoặc mất trên mạng | Broker retry nhưng business chỉ một effect |
-| T08 | Producer resend, broker ID mới nhưng eventId cũ | Inbox vẫn chặn |
-| T09 | EventId mới, paymentId cũ | Business unique constraint chặn |
-| T10 | Same eventId, amount khác | Detect contract conflict; không silent skip |
-| T11 | Event version 7 đến sau version 8 | Projection không bị lùi |
-| T12 | DB transient timeout | Không ACK trước commit; retry bounded |
-| T13 | Message JSON hỏng | DLQ/quarantine, không retry vô tận |
-| T14 | DLQ redrive sau sửa code | Áp dụng chỉ effect chưa hoàn tất |
-| T15 | Kafka rebalance trước offset commit | Không mất business effect |
-| T16 | SMQ visibility hết giữa xử lý | Worker thứ hai không double effect |
-| T17 | FC async task được submit lại | TaskID và DB business key xử lý đúng phạm vi |
-| T18 | Inbox key hết hạn rồi replay | Business constraint/replay horizon bảo vệ |
-| T19 | Consumer v2 xây projection từ replay | Không gửi email/charge lại |
-| T20 | Hai tenants có eventId giống nhau | Scope đúng, không cross-tenant data leak |
+| ID | Scenario | Expected outcome |
+|---|---|---|
+| T01 | Single valid event | One effect, one inbox key, ACK |
+| T02 | Resend same `eventId` | Zero new effects, ACK duplicate |
+| T03 | Two workers claim same `eventId` concurrently | Only one TX wins unique key |
+| T04 | Crash after claim before business update | TX rolls back; retry applies once |
+| T05 | Crash after business update before `COMMIT` | Both inbox and effect roll back |
+| T06 | Crash right after `COMMIT` before ACK | Redelivery produces zero second effects |
+| T07 | ACK fails or drops on network | Broker retries; business effect remains single |
+| T08 | Producer resends with new broker ID, same `eventId` | Inbox blocks duplicate |
+| T09 | Fresh `eventId`, prior `paymentId` | Business unique constraint blocks duplicate |
+| T10 | Identical `eventId`, altered amount | Flags contract conflict; never silently skips |
+| T11 | Version 7 arrives after version 8 | Projection never rolls backward |
+| T12 | Transient DB timeout | Withholds ACK; bounded retry succeeds |
+| T13 | Corrupted JSON message | Routes to DLQ/quarantine without endless retries |
+| T14 | DLQ redrive after bug fix | Applies solely unapplied events |
+| T15 | Kafka rebalance before offset commit | Zero lost business effects |
+| T16 | SMQ visibility expires mid-execution | Second worker produces zero double effects |
+| T17 | FC async task resubmitted | `TaskID` and DB keys stay scoped cleanly |
+| T18 | Replay after inbox TTL expiry | Long-term business constraints block double effects |
+| T19 | Consumer v2 rebuilds projection from replay | Emits zero duplicate emails/charges |
+| T20 | Two tenants collide on `eventId` | Tenant-scoped keys prevent cross-tenant collisions/leaks |
 
-### 28.1. Fault hooks chỉ dành cho test
+### 28.1. Test-Only Fault Hooks
 
-Có thể mô phỏng:
-- Crash trước BEGIN, giữa DB transaction, sau COMMIT nhưng trước ACK.
-- Delay ACK lâu hơn SMQ visibility timeout.
-- Kafka test rebalance trong sandbox.
-- PSP mock chấp nhận request nhưng trả timeout.
-- Producer resend với event ID ổn định.
-- DLQ redrive theo batch nhỏ.
+Safe simulations:
+- Simulated crashes before `BEGIN`, mid-TX, or post-`COMMIT` pre-ACK.
+- Artificial processing stalls past SMQ visibility timeout.
+- Sandbox Kafka consumer rebalances.
+- Mock PSP accepting charges yet timing out HTTP responses.
+- Producer retries preserving `eventId`.
+- Small-batch DLQ redrives.
 
-**Không kill production database, reset production offsets hoặc gọi PSP thật** chỉ để kiểm tra. Dùng test broker/RDS/mock trong sandbox đã duyệt.
+**Never kill live production DBs, reset production offsets, or hit live PSPs** for testing—run strictly against isolated sandbox mocks.
 
-### 28.2. Assert business invariants
+### 28.2. Verify Business Invariants Directly
 
-Không chỉ đọc logs. Phải xác minh:
-- Đúng **một** loyalty award cho mỗi payment/reward type.
-- Điểm tăng đúng 100 thay vì 200.
-- Inbox key và business effect cùng commit hoặc cùng rollback.
-- Event ACK sau commit.
-- Duplicate conflict có metadata/alert khi payload sai.
-- Provider mock chỉ nhận một logical refund theo idempotency key.
-- Không bỏ sót event do commit offset/ACK sai.
+Do not rely solely on log inspection. Assert in the database:
+- Exactly **one** loyalty award per payment/reward type.
+- Point balance increased by `100`, not `200`.
+- Inbox keys and business rows share identical commit/rollback fate.
+- ACKs execute strictly post-commit.
+- Payload mismatches on shared keys trigger conflict alerts.
+- Mock PSP receives one logical refund per idempotency key.
+- Zero events dropped from flawed ACK/offset ordering.
 
-## 29. Bài thực hành A: unique inbox trên RDS PostgreSQL
+## 29. Lab A: Unique Inbox on RDS PostgreSQL
 
-**Môi trường:** RDS PostgreSQL sandbox hoặc một PostgreSQL test instance được cho phép. Chạy với hai SQL sessions độc lập; tuyệt đối không dùng database production.
+**Environment:** authorized RDS PostgreSQL sandbox or test PostgreSQL using two separate SQL sessions—never production.
 
-### 29.1. Chuẩn bị
+### 29.1. Setup
 
-Tạo **processed_events** và **loyalty_awards** theo mục 10. Sử dụng event giả **evt-pay-demo-1** và payment giả **payment-demo-1**.
+Create `processed_events` and `loyalty_awards` per Section 10 using synthetic `evt-pay-demo-1` and `payment-demo-1`.
 
 ### 29.2. Session A
 
@@ -1245,7 +1245,7 @@ VALUES
 ON CONFLICT (tenant_id, payment_id, reward_type)
 DO NOTHING RETURNING payment_id;
 
--- Giữ transaction chưa COMMIT để thử session B.
+-- Hold transaction uncommitted to test concurrent Session B.
 ~~~
 
 ### 29.3. Session B
@@ -1260,12 +1260,12 @@ ON CONFLICT (consumer_name, event_source, event_id)
 DO NOTHING RETURNING event_id;
 ~~~
 
-Trong PostgreSQL, B có thể chờ kết quả transaction A vì unique conflict chưa commit:
-- Nếu A COMMIT, B thường nhận **0 rows**, không được tạo award lần nữa.
-- Nếu A ROLLBACK, B có thể claim thành công và thực hiện award **trong cùng transaction B**.
-- Không chạy business mutation ở B khi kết quả claim là duplicate.
+In PostgreSQL, Session B blocks waiting on Session A's uncommitted unique index lock:
+- If Session A **COMMIT**s, Session B receives **0 rows** and skips awarding.
+- If Session A **ROLLBACK**s, Session B wins the claim and executes the award **inside Transaction B**.
+- Never mutate business state in Session B when the claim returns duplicate.
 
-### 29.4. Kiểm tra kết quả
+### 29.4. Verification Queries
 
 ~~~sql
 SELECT COUNT(*) AS inbox_count
@@ -1282,11 +1282,11 @@ WHERE tenant_id='lab-tenant'
   AND reward_type='capture_bonus';
 ~~~
 
-Sau một commit hợp lệ: **inbox_count=1, awards=1, points=100**. Tiếp tục gửi một eventId khác cho paymentId cũ: inbox có thể có thêm entry nhưng business award vẫn duy nhất.
+After a valid commit: **`inbox_count=1`, `awards=1`, `points=100`**. Inserting another `eventId` pointing to the same `paymentId` adds an inbox row while keeping the business award unique at 1.
 
-## 30. Bài thực hành B: ApsaraMQ for RocketMQ 5.x
+## 30. Lab B: ApsaraMQ for RocketMQ 5.x
 
-**Môi trường:** RocketMQ 5.x topic và consumer group **sandbox**, Spring Boot app trên ECS/ACK hoặc máy dev có quyền kết nối, RDS PostgreSQL test. Không dùng topic production.
+**Environment:** **sandbox** RocketMQ 5.x topic/group, Spring Boot on ECS/ACK (or authorized dev box), test RDS PostgreSQL—never production topics.
 
 ~~~mermaid
 flowchart LR
@@ -1297,95 +1297,95 @@ flowchart LR
     B --> DB
 ~~~
 
-### 30.1. Các bước
+### 30.1. Steps
 
-1. Tạo topic Normal và consumer group lab-loyalty theo Console/SDK 5.x.
-2. Lấy private endpoint và credentials từ môi trường được cấp quyền; không hard-code.
-3. Producer phát event với eventId và paymentId ổn định.
-4. Hai consumers gọi service @Transactional ở mục 11 rồi trả ConsumeResult.SUCCESS sau commit.
-5. Publish cùng eventId nhiều lần.
-6. Bật test hook crash sau DB COMMIT trước broker ACK.
-7. Quan sát broker retry, duplicateDetected và DB rows.
-8. Publish event ID mới nhưng paymentId cũ; kiểm tra business uniqueness.
-9. Publish malformed event **giả** để kiểm tra DLQ/rules.
-10. Ghi metrics, cleanup resources theo ngân sách.
+1. Create a Normal topic and consumer group `lab-loyalty` per Console / 5.x SDK.
+2. Fetch private endpoints and credentials from an authorized secret/env store; never hard-code.
+3. Producer emits events with stable `eventId` and `paymentId`.
+4. Two consumers execute Section 11's `@Transactional` handler returning `ConsumeResult.SUCCESS` post-commit.
+5. Replay the same `eventId` multiple times.
+6. Enable a test hook simulating a crash after DB `COMMIT` before broker ACK.
+7. Inspect broker retries, `duplicateDetected` metrics, and DB rows.
+8. Publish a fresh `eventId` reusing the prior `paymentId` to test business uniqueness.
+9. Publish a **synthetic** malformed event to verify DLQ routing/rules.
+10. Capture metrics and clean up lab resources within budget.
 
-### 30.2. Mẫu báo cáo
+### 30.2. Report Template
 
 | Test | Deliveries | New inbox keys | Awards | Result |
-| --- | ---: | ---: | ---: | --- |
+|---|---:|---:|---:|---|
 | Normal | ... | ... | ... | ... |
-| Same eventId replay | ... | ... | ... | ... |
-| Crash after COMMIT | ... | ... | ... | ... |
-| New eventId/same payment | ... | ... | ... | ... |
+| Same `eventId` replay | ... | ... | ... | ... |
+| Crash after `COMMIT` | ... | ... | ... | ... |
+| New `eventId` / same payment | ... | ... | ... | ... |
 | Malformed | ... | ... | ... | ... |
 
-Không tự điền số đo khi chưa chạy.
+Never fabricate measurements before running tests.
 
-## 31. Bài thực hành C: SMQ visibility và Kafka offsets
+## 31. Lab C: SMQ Visibility and Kafka Offsets
 
-### 31.1. SMQ/MNS visibility
+### 31.1. SMQ/MNS Visibility
 
-1. Tạo test queue với visibility timeout ngắn có kiểm soát.
-2. Gửi eventId=lab-event-01.
-3. Worker A ReceiveMessage, commit inbox+effect, cố ý chưa DeleteMessage.
-4. Khi visibility hết, Worker B nhận cùng body với ReceiptHandle mới.
-5. Worker B gặp duplicate inbox, không thực hiện thêm effect.
-6. Worker B DeleteMessage bằng handle hiện tại.
-7. Worker A thử handle cũ trong test và ghi nhận expired behavior.
-8. Lặp lại với ChangeMessageVisibility để thấy ảnh hưởng.
-9. Cấu hình DLQ trong sandbox, thử receive count có giới hạn.
+1. Provision a test queue with a short controlled visibility timeout.
+2. Send `eventId=lab-event-01`.
+3. Worker A calls `ReceiveMessage`, commits inbox + effect, and intentionally skips `DeleteMessage`.
+4. Once visibility expires, Worker B receives the same body under a fresh `ReceiptHandle`.
+5. Worker B hits duplicate inbox and applies zero extra effects.
+6. Worker B calls `DeleteMessage` with its active handle.
+7. Worker A attempts deleting with its stale handle and observes expiration behavior.
+8. Repeat using `ChangeMessageVisibility` to observe lease extension.
+9. Wire a sandbox DLQ and exercise bounded receive counts.
 
-### 31.2. Kafka offset
+### 31.2. Kafka Offsets
 
-1. Tạo topic/group sandbox.
-2. Consumer đặt enable.auto.commit=false.
-3. Producer phát một event tại offset giả định N.
-4. Consumer DB COMMIT nhưng crash trước commit offset N+1.
-5. Consumer mới trong cùng group nhận lại record.
-6. Inbox chặn duplicate business effect.
-7. Commit offset mới sau khi duplicate được xác minh.
-8. Thử reset offset **chỉ sau khi dừng tất cả consumers** trong sandbox.
-9. Đo lag, số lần giao và trạng thái DB.
+1. Provision a sandbox topic/group.
+2. Configure `enable.auto.commit=false`.
+3. Producer writes an event at offset `N`.
+4. Consumer commits DB yet crashes before committing offset `N+1`.
+5. Replacement consumer in the same group reads `N` again.
+6. Inbox blocks duplicate business mutations.
+7. Commit offset `N+1` after verifying clean duplicate skip.
+8. Practice resetting offsets **only after stopping all consumers** in the sandbox.
+9. Measure lag, delivery counts, and DB state.
 
-### 31.3. Câu hỏi
+### 31.3. Reflection Questions
 
-- Vì sao SMQ ReceiptHandle không ổn định qua redelivery?
-- Vì sao Kafka offset không phải paymentId?
-- Nếu commit offset trước DB, rủi ro gì?
-- Khi hai workers claim cùng event, DB unique constraint giúp thế nào?
-- Nếu producer phát hai event IDs cho cùng paymentId, business unique key xử lý ra sao?
+- Why is an SMQ `ReceiptHandle` unstable across redeliveries?
+- Why isn't a Kafka offset a replacement for `paymentId`?
+- What risk arises if offsets commit prior to DB commits?
+- How does a DB unique constraint serialize two competing workers claiming the same event?
+- When producers emit two `eventId`s for one `paymentId`, how do business unique keys stop duplicates?
 
-## 32. Bài thực hành D: EventBridge và Function Compute
+## 32. Lab D: EventBridge and Function Compute
 
-1. Tạo sandbox EventBridge event rule/stream phù hợp edition.
-2. Tạo FC function nhận CloudEvents và ghi inbox trong RDS sandbox.
-3. Gửi cùng cặp source+id nhiều lần qua luồng test.
-4. Giả lập lỗi trước DB commit, quan sát retries.
-5. Giả lập lỗi sau commit, function nhận lại nhưng không double effect.
-6. Nếu dùng async Task Mode, submit hai lần **cùng TaskID** theo hướng dẫn và ghi kết quả.
-7. Gửi một eventId khác cùng business paymentId và kiểm tra DB unique.
-8. Cấu hình DLQ/failure destination, kiểm tra retention và quyền.
-9. Cấm function test gọi PSP/email production; dùng mock endpoints.
-10. Dọn resources và báo số messages processed/duplicate/conflict.
+1. Create a sandbox EventBridge rule/stream matching your edition.
+2. Create an FC function receiving CloudEvents and writing inboxes in sandbox RDS.
+3. Inject identical `source + id` pairs repeatedly through the test flow.
+4. Simulate pre-commit failures and watch retries.
+5. Simulate post-commit failures confirming retries cause zero double effects.
+6. If testing Async Task Mode, submit **the same `TaskID`** twice per docs and observe deduplication.
+7. Send a second `eventId` sharing the same `paymentId` to test DB uniqueness.
+8. Configure a DLQ/failure destination and audit permissions and retention.
+9. Block test functions from calling live PSPs/emails—route strictly to mock endpoints.
+10. Clean up resources and report processed, duplicate, and conflict counts.
 
-**TaskID chống duplicate task submissions trong phạm vi mode hỗ trợ**, không thay idempotent downstream database effects.
+**`TaskID` blocks duplicate task submissions inside supported Task Mode**—never replacing downstream DB idempotency.
 
-## 33. Case study: đơn hàng, thanh toán, điểm và email
+## 33. Case Study: Orders, Payments, Loyalty Points, and Emails
 
-### 33.1. Giả định
+### 33.1. Assumptions
 
-Một hệ thống thương mại điện tử có:
-- Payment service trên ACK, RDS làm source of truth.
-- RocketMQ truyền PaymentCaptured.
-- Loyalty service cộng điểm.
-- Email service gửi biên nhận.
-- Search consumer cập nhật order projection.
-- EventBridge/FC tích hợp các workflow phụ.
+An e-commerce system uses:
+- Payment service on ACK with RDS as source of truth.
+- RocketMQ distributing `PaymentCaptured`.
+- Loyalty service awarding points.
+- Email service sending receipts.
+- Search consumer maintaining order projections.
+- EventBridge/FC wiring auxiliary workflows.
 
-Yêu cầu: **một payment chỉ có một loyalty award**, không lặp refund, không mất event khi retry, có DLQ và audit được.
+Requirements: **one payment yields strictly one loyalty award**, zero duplicate refunds, zero lost events across retries, DLQs, and full auditability.
 
-### 33.2. Kiến trúc
+### 33.2. Architecture
 
 ~~~mermaid
 flowchart TD
@@ -1403,91 +1403,91 @@ flowchart TD
     MQ --> DLQ["Dead-letter recovery"]
 ~~~
 
-### 33.3. Các quyết định
+### 33.3. Key Decisions
 
-- Producer outbox_id là eventId ổn định, không đổi khi relay retry.
-- Loyalty inbox unique trên consumer+source+eventId.
-- Business awards unique trên tenant+paymentId+rewardType.
-- Notification inbox tạo job trước ACK; provider dùng idempotency key khi hỗ trợ.
-- Search consumer xử lý aggregateVersion monotonic.
-- DLQ có owner, retention, quyền, alerts và redrive runbook.
-- Business reconciliation so payment source với awards/notifications/projections.
+- Producer `outbox_id` acts as immutable `eventId` across relay retries.
+- Loyalty inbox enforces uniqueness on `(consumer, source, eventId)`.
+- Business awards enforce uniqueness on `(tenant, paymentId, rewardType)`.
+- Notification inbox commits jobs pre-ACK; email calls use provider idempotency keys where available.
+- Search projections enforce monotonic `aggregateVersion`.
+- DLQs have owners, retention, tight ACLs, alerts, and redrive runbooks.
+- Reconciliation sweeps cross-check source payments against awards, notifications, and search documents.
 
-### 33.4. Các tình huống phải giải thích
+### 33.4. Scenarios to Explain
 
-| Tình huống | Xử lý |
-| --- | --- |
-| Same eventId được giao lại | Inbox chặn |
-| EventId khác, paymentId giống | Business unique chặn award |
-| Same eventId, amount khác | Schema/contract conflict, quarantine |
-| Payment khác thật nhưng chung orderId | Business state cho phép hoặc từ chối theo payment logic |
-| ACK mất sau commit | Retry được chặn mà không mất dữ liệu |
-| Email provider timeout | Kiểm tra provider idempotency/lookup, không gửi lại mù |
+| Scenario | Handling |
+|---|---|
+| Identical `eventId` redelivered | Caught by inbox |
+| Different `eventId`, same `paymentId` | Caught by business unique constraint on awards |
+| Identical `eventId`, altered amount | Schema/contract conflict quarantined |
+| Legitimate separate payment on same `orderId` | Allowed or rejected per payment business state machine |
+| ACK dropped post-commit | Retried delivery blocked harmlessly without data loss |
+| Email provider times out | Check provider idempotency/lookup before resending blindly |
 
-## 34. Bảo mật và cách ly môi trường Alibaba Cloud
+## 34. Security and Environment Isolation on Alibaba Cloud
 
-- RAM policy cho producer/consumer chỉ được publish/subscribe đúng topic/queue/consumer group.
-- Dùng VPC private endpoints, Security Group và TLS/SASL theo sản phẩm, không mở public broker/DB tùy tiện.
-- Credentials trong Secret Manager/Kubernetes Secret, không commit AccessKey vào source.
-- Không đưa card token, mật khẩu, JWT hoặc PII không cần thiết vào event.
-- Quản lý DLQ, outbox/inbox backups và SLS logs như dữ liệu có thể nhạy cảm.
-- Chỉ dùng sandbox MQ/RDS/FC/PSP mock cho load/failure tests.
-- Đặt retry/deadline để tránh tác động chi phí hoặc flood PSP trong sự cố.
-- Nếu webhook đến từ Internet, xác minh signature/timestamp/source và rate-limit replay giả.
-- Không coi eventId/payload hash là bằng chứng authentication.
-- Multi-tenant cần kiểm tra tenant authorization và dedup key scope.
+- Restrict RAM/ACL policies so producers/consumers access solely authorized topics, queues, and groups.
+- Use VPC private endpoints, Security Groups, and TLS/SASL—never expose brokers or DBs publicly for convenience.
+- Store secrets in KMS Secrets Manager or Kubernetes Secrets, never AccessKeys in source code.
+- Exclude card tokens, passwords, JWTs, and unnecessary PII from event envelopes.
+- Protect DLQs, outbox/inbox backups, and SLS logs as sensitive stores.
+- Restrict load and fault tests strictly to sandbox MQ/RDS/FC/mock PSPs.
+- Cap retries and deadlines to prevent runaway spend or flooding PSPs during incidents.
+- Authenticate Internet webhooks via signatures/timestamps/sources and rate-limit forged replays.
+- Never treat `eventId` or payload hashes as authentication proof.
+- Enforce multi-tenant authorization and tenant-scoped dedup keys.
 
-## 35. Troubleshooting và ngộ nhận
+## 35. Troubleshooting and Common Misconceptions
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách kiểm tra |
-| --- | --- | --- |
-| Điểm tăng hai lần | Race, business key thiếu | Unique constraint, transaction |
-| Inbox có key nhưng effect thiếu | Claim commit trước business | Transaction boundaries |
-| ACK rồi business fail | ACK trước COMMIT | Sửa ACK ordering |
-| Event trùng sau restart | DB commit trước ACK/offset | Expected redelivery, inbox |
-| Kafka rebalance lặp | max.poll.interval và client churn | Consumer group logs |
-| MNS DeleteMessage expired | ReceiptHandle cũ | Visibility/current handle |
-| RocketMQ FIFO bị block | Một message đang retry | MessageGroup/retry status |
-| EventBridge target nhận lặp | Target timeout/retry | source+id + inbox |
-| FC thực thi lặp side effect | Chỉ dùng TaskID | Business key/DB transaction |
-| Same ID khác amount | Producer contract lỗi | Alert + quarantine |
-| DLQ redrive tạo trùng | Inbox TTL quá ngắn | Replay horizon/business uniqueness |
-| Redis SETNX có key nhưng DB thiếu effect | Redis/DB không atomic | Dùng DB authority |
-| Email gửi trùng | Provider timeout, thiếu key | Lookup/reconcile |
-| Consumer v2 bị skip | Chung namespace không đúng | Tách scope/namespace có chủ đích |
-| Order status bị lùi | Event đến sai thứ tự | Version/CAS/FIFO |
-| Retry storm | Không có budget/backpressure | Limit retries/circuit breaker |
+| Symptom | Common cause | Check |
+|---|---|---|
+| Points added twice | Race condition or missing business unique key | Unique constraints and transaction boundaries |
+| Inbox holds key yet business effect missing | Claim committed separately ahead of mutation | Merge into one transaction |
+| Broker ACKed while DB failed | ACK executed ahead of `COMMIT` | Move ACK strictly after `COMMIT` |
+| Repeats after restart | Crashed after DB commit before ACK/offset | Expected redelivery caught by inbox |
+| Frequent Kafka rebalances | Exceeded `max.poll.interval.ms` or Pod churn | Consumer group logs |
+| MNS `DeleteMessage` expired | Stale `ReceiptHandle` | Visibility timeout / active handle tracking |
+| RocketMQ FIFO stalled | Single message retrying in group | `MessageGroup` / retry status |
+| EventBridge targets see duplicates | Target timeouts/retries | `source + id` + consumer inbox |
+| FC executes duplicate side effects | Relied solely on `TaskID` | Add DB business keys / transactions |
+| Identical ID, altered amount | Producer contract bug | Alert + quarantine |
+| DLQ redrive triggers duplicates | Inbox TTL too short | Expand retention / business unique constraints |
+| Redis `SETNX` present, DB missing effect | Non-atomic Redis/DB split | Make DB authoritative |
+| Duplicate emails sent | Provider timeout without idempotency key | Provider lookup / reconciliation |
+| Consumer v2 skips events | Shared namespace with v1 | Isolate consumer namespaces intentionally |
+| Order status regresses backward | Out-of-order arrivals | Version fencing / CAS / FIFO |
+| Retry storm | Missing retry budget / backpressure | Bound retries + circuit breakers |
 
-**Ngộ nhận nguy hiểm:** FIFO không loại trừ duplicates; Kafka EOS không tự bảo đảm đúng một lần ghi RDS; MNS ReceiptHandle không phải eventId; SELECT-before-INSERT không atomic; @Transactional không rollback email/PSP; ACK sớm có thể làm mất effect; cache TTL ngắn không thay business unique constraint; DLQ trống không chứng minh không có message bị discard.
+**Dangerous myths:** FIFO never eliminates duplicates; Kafka EOS never spans RDS automatically; MNS `ReceiptHandle` is not an `eventId`; `SELECT`-before-`INSERT` is racy; `@Transactional` never rolls back emails/PSPs; early ACKs drop data; short cache TTLs cannot substitute for DB unique keys; an empty DLQ does not guarantee zero discarded messages.
 
-## 36. Checklist production
+## 36. Production Checklist
 
-- [ ] Event envelope có eventId, source, type, business key, version/timestamp.
-- [ ] Producer retry giữ eventId ổn định cho cùng logical event.
-- [ ] Có outbox/transactional publish mechanism khi yêu cầu độ tin cậy.
-- [ ] Inbox unique theo logical consumer namespace + source + event ID.
-- [ ] Dedup claim và business effect ở cùng transactional DB.
-- [ ] Có business unique key cho payment/refund/award.
-- [ ] ACK hoặc commit offset **chỉ sau COMMIT**.
-- [ ] Duplicate được ACK an toàn và được phân biệt với payload conflict.
-- [ ] Có version/state machine xử lý out-of-order.
-- [ ] Kafka offsets được commit theo contiguous processed records mỗi partition.
-- [ ] MNS dùng current ReceiptHandle, visibility timeout/gia hạn phù hợp.
-- [ ] RocketMQ 4.x/5.x SDK và retry/DLQ config đúng version.
-- [ ] EventBridge source+id và fault tolerance/DLQ config rõ.
-- [ ] FC async/task retries không thay consumer DB idempotency.
-- [ ] External PSP/email có provider idempotency hoặc reconciliation.
-- [ ] Có retry budget, deadline, jitter, circuit breaker và DLQ runbook.
-- [ ] Inbox/business-key retention bao phủ replay horizon.
-- [ ] Có metrics duplicate, applied, errors, DLQ, lag, ACK failures.
-- [ ] Đã test crash after COMMIT, concurrent duplicates, Kafka rebalance, MNS visibility.
-- [ ] Đã tách môi trường test/prod, dùng RAM least privilege/VPC/TLS/secrets.
-- [ ] Không log PII/secrets trong event/DLQ/trace.
-- [ ] Có reconciliation nguồn và on-call escalation.
+- [ ] Event envelopes carry `eventId`, `source`, `type`, business keys, and version/timestamp.
+- [ ] Producer retries preserve identical `eventId`s per logical event.
+- [ ] Reliable producers use outboxes or transactional publishing matching business contracts.
+- [ ] Inboxes enforce uniqueness across logical consumer namespace + `source` + `eventId`.
+- [ ] Dedup claim and business mutations share one transactional DB.
+- [ ] Business unique constraints protect payments, refunds, and awards.
+- [ ] ACKs and offset commits happen **strictly after `COMMIT`**.
+- [ ] Duplicates ACK safely while same-key payload conflicts trigger alerts.
+- [ ] Version guards / state machines handle out-of-order deliveries.
+- [ ] Kafka offsets commit strictly to contiguous processed records per partition.
+- [ ] MNS handles track active `ReceiptHandle`s with proper visibility timeouts/extensions.
+- [ ] RocketMQ 4.x/5.x SDKs and retry/DLQ policies match the actual broker version.
+- [ ] EventBridge `source + id`, retry tolerances, and DLQs are configured explicitly.
+- [ ] FC async/Task Mode retries still pair with consumer DB idempotency.
+- [ ] External PSPs and email APIs enforce provider idempotency or reconciliation.
+- [ ] Retry budgets, deadlines, jitter, circuit breakers, and DLQ runbooks exist.
+- [ ] Inbox/business-key retention spans full replay horizons.
+- [ ] Metrics cover duplicates, applied counts, errors, DLQs, lag, and ACK failures.
+- [ ] Tested crashes after `COMMIT`, concurrent duplicates, Kafka rebalances, and MNS visibility timeouts.
+- [ ] Test and prod isolated behind least-privilege RAM/VPC/TLS/secrets.
+- [ ] Zero PII or secrets logged in event keys, DLQs, or traces.
+- [ ] Source reconciliation and on-call escalation paths verified.
 
-## 37. Tài liệu chính thức Alibaba Cloud
+## 37. Official Alibaba Cloud Documentation
 
-Tham khảo các trang cập nhật trong năm **2026**. Giới hạn/retry policies theo service, version, edition và region; không thay kiểm chứng trong Console.
+References checked against **2026** docs; exact limits and retry rules vary by service, version, edition, and region—verify in your live Console.
 
 1. [RocketMQ 4.x: Duplicate delivery and at-least-once](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-4-x-series/getting-started/can-apsaramq-for-rocketmq-ensure-that-no-duplicate-messages-are-sent-to-consumers).
 2. [RocketMQ 5.x: Consumption retries](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumption-retries).
@@ -1510,6 +1510,6 @@ Tham khảo các trang cập nhật trong năm **2026**. Giới hạn/retry poli
 19. [Function Compute: Asynchronous Task Mode](https://www.alibabacloud.com/help/en/functioncompute/asynchronous-task).
 20. [Function Compute: Async invocation](https://www.alibabacloud.com/help/en/functioncompute/fc-asynchronous-invocation).
 
-**Ghi chú phiên bản:** Những con số retry thuộc từng mode cụ thể. Không dùng EventBridge event stream defaults cho mọi rule/target, hoặc RocketMQ 4.x settings cho 5.x. SQL/JDBC/Spring Boot và broker adapters trong bài minh họa logic, cần kiểm thử cùng SDK/engine thật.
+**Version note:** retry numbers belong to their respective execution modes—never map EventBridge event stream defaults across every rule/target or apply RocketMQ 4.x flags to 5.x. SQL, JDBC, Spring Boot, and broker adapters illustrate core semantics and must be verified against target SDKs and engines.
 
-**Kết luận:** **Thông điệp trùng là tình huống bình thường trong hệ thống at-least-once.** Một idempotent consumer đáng tin cậy cần **eventId và business key ổn định**, **unique inbox cùng transaction với business effect**, **ACK sau COMMIT**, kết hợp producer outbox, version/state guards, retry/DLQ và kiểm soát external effects. RocketMQ, Kafka, MNS/SMQ, EventBridge và Function Compute có cơ chế retry khác nhau nhưng **không tự bảo đảm exactly-once business effects** trên RDS/PSP/email. Chỉ khi kiểm thử được concurrent duplicates, crash windows, ACK loss, offset replay và reconciliation, ứng dụng mới có thể hoạt động đúng trong điều kiện lỗi thực tế.
+**Conclusion:** **Duplicates are normal behavior in at-least-once systems.** Dependable idempotent consumers require **stable `eventId`s and business keys**, **unique inboxes inside the same DB transaction as business mutations**, and **post-commit ACKs**, paired with producer outboxes, version/state guards, DLQs, and external reconciliation. RocketMQ, Kafka, MNS/SMQ, EventBridge, and Function Compute each expose distinct retry models, yet **none automatically enforce exactly-once business effects** on RDS, PSPs, or emails. Only after testing concurrent duplicates, crash boundaries, lost ACKs, offset replays, and reconciliation can an application withstand real-world failures safely.

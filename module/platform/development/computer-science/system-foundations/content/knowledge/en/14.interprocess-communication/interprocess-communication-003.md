@@ -1,168 +1,168 @@
-# Socket cục bộ và trao đổi thông tin giữa các tiến trình cùng máy
+# Local Sockets and Interprocess Communication on the Same Machine
 
-Một máy tính có thể chạy nhiều tiến trình cần phối hợp với nhau. Ví dụ, giao diện đồ họa gửi yêu cầu đến dịch vụ nền, máy chủ web trao đổi với tiến trình cơ sở dữ liệu, hoặc một công cụ dòng lệnh điều khiển daemon đang chạy trong nền. Các tiến trình này có thể nằm trên cùng máy nhưng có không gian địa chỉ riêng, vì vậy chúng cần một cơ chế giao tiếp liên tiến trình (*inter-process communication – IPC*).
+A single computer can run many processes that need to coordinate with one another. For example, a graphical interface sends requests to a background service, a web server communicates with a database process, or a command-line tool controls a daemon running in the background. These processes may reside on the same machine yet have separate address spaces, so they require an interprocess communication (*IPC*) mechanism.
 
-**Socket cục bộ** (*local socket*) là một điểm cuối giao tiếp cho phép các tiến trình trên cùng máy trao đổi dữ liệu theo mô hình socket. Trên hệ thống Unix, **Unix domain socket** thường dùng họ địa chỉ AF_UNIX (còn được gọi là AF_LOCAL). Một lựa chọn khác là dùng socket IP qua giao diện loopback, chẳng hạn 127.0.0.1 hoặc ::1. Cả hai đều cho phép giao tiếp trong cùng máy, nhưng khác nhau về cách định danh, ngữ nghĩa và cơ chế kiểm soát truy cập.
+A **local socket** is a communication endpoint that enables processes on the same machine to exchange data using the socket model. On Unix systems, a **Unix domain socket** typically uses the `AF_UNIX` address family (also known as `AF_LOCAL`). Another option is using IP sockets over the loopback interface, such as `127.0.0.1` or `::1`. Both enable communication on the same machine, but they differ in addressing, semantics, and access control mechanisms.
 
-Bài học này giải thích cách socket cục bộ hoạt động, vòng đời client-server, các kiểu socket, cách đóng khung thông điệp, quyền truy cập và những tình huống nên dùng Unix domain socket hay loopback TCP.
+This lesson explains how local sockets work, the client–server lifecycle, socket types, message framing, access permissions, and when to choose Unix domain sockets versus loopback TCP.
 
-## 1. Socket là gì?
+## 1. What Is a Socket?
 
-**Socket** là một điểm cuối giao tiếp do hệ điều hành cung cấp. Chương trình dùng socket để gửi và nhận dữ liệu mà không cần tự quản lý toàn bộ chi tiết truyền thông ở mức thiết bị hoặc giao thức.
+A **socket** is a communication endpoint provided by the operating system. Programs use sockets to send and receive data without manually managing all device-level or low-level protocol transport details.
 
-Một socket thường được tạo với ba lựa chọn chính:
+A socket is typically created with three main choices:
 
-- **Address family:** loại không gian địa chỉ, chẳng hạn AF_UNIX cho Unix domain socket hoặc AF_INET/AF_INET6 cho IPv4/IPv6.
-- **Socket type:** cách tổ chức luồng dữ liệu, chẳng hạn SOCK_STREAM hoặc SOCK_DGRAM.
-- **Protocol:** giao thức cụ thể nếu cần chỉ định; nhiều trường hợp hệ điều hành chọn mặc định phù hợp với họ địa chỉ và kiểu socket.
+- **Address family:** the type of address space, such as `AF_UNIX` for Unix domain sockets or `AF_INET`/`AF_INET6` for IPv4/IPv6.
+- **Socket type:** how the data stream is organized, such as `SOCK_STREAM` or `SOCK_DGRAM`.
+- **Protocol:** a specific protocol if needed; in many cases, the operating system selects an appropriate default based on the address family and socket type.
 
-Socket có thể được dùng để giao tiếp giữa hai tiến trình trên cùng máy hoặc giữa các máy qua mạng. Khi chỉ trao đổi trong cùng máy, Unix domain socket và IP loopback là hai cách phổ biến.
+Sockets can be used to communicate between two processes on the same machine or between machines over a network. When exchanging data only within the same machine, Unix domain sockets and IP loopback are two common approaches.
 
-### IPC bằng socket khác chia sẻ bộ nhớ như thế nào?
+### How Does Socket IPC Differ from Shared Memory?
 
-Socket trao đổi dữ liệu qua giao diện gửi/nhận của kernel. Tiến trình gửi dữ liệu vào socket; kernel quản lý hàng đợi và chuyển dữ liệu đến socket phía nhận. Với shared memory, các tiến trình cùng ánh xạ một vùng nhớ và đọc/ghi trực tiếp vào vùng đó, nên cần cơ chế đồng bộ riêng.
+Sockets exchange data through the kernel's send/receive interface. A process writes data into a socket; the kernel manages queues and delivers the data to the receiving socket. With shared memory, processes map a common memory region and read/write directly in it, thus requiring separate synchronization mechanisms.
 
-| Tiêu chí | Socket cục bộ | Bộ nhớ chia sẻ |
+| Criterion | Local Socket | Shared Memory |
 |---|---|---|
-| Cách trao đổi | Gửi và nhận dữ liệu qua kernel | Đọc/ghi cùng vùng nhớ |
-| Ranh giới tiến trình | Mỗi tiến trình dùng socket riêng | Cùng ánh xạ vùng nhớ được chia sẻ |
-| Đồng bộ | Có thể dựa vào thứ tự thông điệp và giao thức | Thường cần mutex, semaphore hoặc primitive đồng bộ |
-| Tổ chức dữ liệu | Phù hợp với giao thức thông điệp hoặc luồng byte | Phù hợp với cấu trúc dữ liệu chia sẻ và trao đổi dung lượng lớn |
-| Phạm vi | Cùng máy hoặc qua mạng tùy họ địa chỉ | Thường dùng cho tiến trình trên cùng máy |
+| Exchange method | Send and receive data via the kernel | Read/write the same memory region |
+| Process boundary | Each process uses its own socket | Jointly maps the shared memory region |
+| Synchronization | Can rely on message ordering and protocol | Typically requires mutexes, semaphores, or synchronization primitives |
+| Data organization | Suited for message protocols or byte streams | Suited for shared data structures and high-volume transfers |
+| Scope | Same machine or across a network depending on address family | Typically used for processes on the same machine |
 
-Socket thường giúp phân tách trách nhiệm rõ ràng giữa client và server. Shared memory có thể giảm chi phí sao chép trong một số tình huống, nhưng việc đồng bộ và quản lý vòng đời vùng nhớ phức tạp hơn.
+Sockets often help maintain a clear separation of responsibilities between client and server. Shared memory can reduce copying overhead in some scenarios, but synchronization and memory-region lifecycle management are more complex.
 
-## 2. Unix domain socket (AF_UNIX)
+## 2. Unix Domain Sockets (AF_UNIX)
 
-**Unix domain socket** là socket dùng địa chỉ thuộc không gian tên cục bộ của hệ điều hành thay vì địa chỉ IP và cổng TCP/UDP. Trên Linux và các hệ thống Unix phổ biến, ứng dụng tạo socket với AF_UNIX rồi gắn nó vào một địa chỉ, thường là một đường dẫn trong hệ thống tệp.
+A **Unix domain socket** is a socket that uses addresses belonging to the operating system's local namespace rather than IP addresses and TCP/UDP ports. On Linux and common Unix systems, an application creates a socket with `AF_UNIX` and binds it to an address, typically a path in the filesystem.
 
-Ví dụ địa chỉ:
+Example address:
 
     /run/my-service/control.sock
 
-Client biết đường dẫn socket và kết nối đến đó. Kernel tìm socket đang lắng nghe tại địa chỉ này và thiết lập kênh giao tiếp theo kiểu socket đã chọn.
+The client knows the socket path and connects to it. The kernel locates the listening socket at that address and establishes a communication channel according to the selected socket type.
 
-### Đặc điểm của Unix domain socket
+### Characteristics of Unix Domain Sockets
 
-- Không cần địa chỉ IP, cổng TCP hoặc cấu hình định tuyến IP.
-- Hai đầu giao tiếp nằm trên cùng hệ điều hành kernel.
-- Có thể dùng quyền của hệ thống tệp để giới hạn ai được kết nối đến socket dạng pathname.
-- Hỗ trợ các kiểu giao tiếp như stream, datagram và trên một số nền tảng là sequenced-packet.
-- Trên các hệ thống hỗ trợ, có thể truyền thêm thông tin về tiến trình ngang hàng hoặc gửi file descriptor qua socket.
+- No IP address, TCP port, or IP routing configuration is required.
+- Both endpoints reside on the same operating system kernel.
+- Filesystem permissions can be used to restrict who may connect to a pathname socket.
+- Supports communication types such as stream, datagram, and on some platforms sequenced-packet.
+- On supported systems, peer process credentials or open file descriptors can be passed over the socket.
 
-Unix domain socket thường phù hợp cho dịch vụ cục bộ như daemon, bộ quản lý container, dịch vụ hệ thống, cơ sở dữ liệu hoặc tiến trình phụ trợ. Ví dụ, một công cụ quản trị có thể kết nối đến socket của daemon để gửi lệnh và nhận kết quả.
+Unix domain sockets are commonly suited for local services such as daemons, container managers, system services, databases, or helper processes. For example, an administration tool can connect to a daemon's socket to send commands and receive results.
 
-### Socket pathname và abstract namespace trên Linux
+### Pathname Sockets and the Abstract Namespace on Linux
 
-Có hai dạng địa chỉ thường gặp trên Linux:
+There are two common address forms on Linux:
 
-- **Pathname socket:** địa chỉ là một đường dẫn trong hệ thống tệp, ví dụ /run/app.sock. Khi bind, hệ thống tạo một mục socket trong thư mục tương ứng. Quyền thư mục và quyền của mục socket có thể được dùng để kiểm soát truy cập.
-- **Abstract namespace:** địa chỉ bắt đầu bằng byte NUL trong cấu trúc sockaddr_un. Địa chỉ này không tương ứng với một mục tệp thông thường và được kernel quản lý trong namespace trừu tượng.
+- **Pathname socket:** the address is a filesystem path, for example `/run/app.sock`. When binding, the system creates a socket entry in the corresponding directory. Directory permissions and socket entry permissions can be used to control access.
+- **Abstract namespace:** the address begins with a `NUL` byte in the `sockaddr_un` structure. This address does not correspond to a regular filesystem entry and is managed by the kernel in an abstract namespace.
 
-Abstract namespace là đặc điểm của Linux, không phải quy ước portable của mọi hệ thống Unix. Khi cần chạy trên nhiều nền tảng, pathname socket thường dễ hiểu và tương thích hơn, nhưng phải quản lý quyền và dọn dẹp đường dẫn đúng cách.
+The abstract namespace is a Linux feature, not a portable convention across all Unix systems. When cross-platform portability is needed, pathname sockets are generally easier to understand and more compatible, though permissions and path cleanup must be managed properly.
 
-Mục pathname socket không phải tệp dữ liệu thông thường. Xóa mục đó trong khi server vẫn đang chạy có thể khiến client mới không còn tìm thấy địa chỉ, dù socket đang mở ở tiến trình server. Vì vậy, chỉ xóa đường dẫn socket cũ khi đã xác nhận server trước đó không còn hoạt động.
+A pathname socket entry is not an ordinary data file. Deleting that entry while the server is still running can prevent new clients from finding the address, even though the socket remains open in the server process. Therefore, only delete an old socket path after confirming that the previous server is no longer running.
 
-## 3. Socket IP trên loopback
+## 3. IP Sockets on Loopback
 
-Một cách khác để hai tiến trình cùng máy giao tiếp là dùng TCP hoặc UDP qua giao diện **loopback**. Loopback là giao diện mạng logic để máy gửi lưu lượng đến chính nó.
+Another way for two processes on the same machine to communicate is using TCP or UDP over the **loopback** interface. Loopback is a logical network interface allowing a machine to send traffic to itself.
 
-Các địa chỉ loopback phổ biến:
+Common loopback addresses:
 
-- IPv4: 127.0.0.1, thường được dùng với tên localhost.
-- IPv6: ::1.
+- IPv4: `127.0.0.1`, commonly used with the hostname `localhost`.
+- IPv6: `::1`.
 
-Ví dụ, server lắng nghe TCP tại 127.0.0.1:9000 và client kết nối đến cùng địa chỉ, cổng đó. Lưu lượng được xử lý trong ngăn xếp mạng của máy, không cần đi qua card mạng vật lý.
+For example, a server listens on TCP at `127.0.0.1:9000`, and a client connects to that same address and port. Traffic is handled inside the machine's network stack without passing through a physical network card.
 
-### Loopback khác Unix domain socket
+### How Loopback Differs from Unix Domain Sockets
 
-| Tiêu chí | Unix domain socket | TCP trên loopback |
+| Criterion | Unix Domain Socket | TCP on Loopback |
 |---|---|---|
-| Địa chỉ | Đường dẫn socket hoặc namespace cục bộ | Địa chỉ IP và cổng |
-| Họ địa chỉ | AF_UNIX | AF_INET hoặc AF_INET6 |
-| Giao thức | Ngữ nghĩa socket cục bộ | TCP với kết nối và luồng byte |
-| Phạm vi | Cùng kernel/hệ điều hành | Có thể giới hạn trong máy bằng địa chỉ loopback |
-| Quyền truy cập | Có thể dựa vào quyền pathname và thông tin peer tùy nền tảng | Thường dựa vào xác thực ứng dụng, firewall và cấu hình bind |
-| Khả năng chuyển sang máy khác | Cần đổi cơ chế hoặc dùng giao thức khác | Có thể chuyển sang địa chỉ mạng khác với thay đổi cấu hình |
+| Address | Socket path or local namespace | IP address and port |
+| Address family | `AF_UNIX` | `AF_INET` or `AF_INET6` |
+| Protocol | Local socket semantics | TCP with connections and byte streams |
+| Scope | Same kernel/operating system | Can be restricted to the machine via loopback addresses |
+| Access control | Can rely on pathname permissions and platform-specific peer credentials | Typically relies on application authentication, firewalls, and bind configuration |
+| Portability to another machine | Requires changing mechanisms or using another protocol | Can move to another network address with configuration changes |
 
-Unix domain socket thường có ít lớp giao thức hơn cho giao tiếp cục bộ và có thể cung cấp cơ chế nhận diện peer ở cấp hệ điều hành. TCP loopback có lợi thế dùng cùng giao thức và công cụ với giao tiếp mạng thật, nên thuận tiện khi dịch vụ cần hỗ trợ cả truy cập cục bộ lẫn từ xa.
+Unix domain sockets typically involve fewer protocol layers for local communication and can provide OS-level peer identification. Loopback TCP has the advantage of using the same protocol and tooling as real network communication, making it convenient when a service must support both local and remote access.
 
-Không nên giả định chỉ vì server bind vào localhost thì mọi truy cập đều an toàn. Các tiến trình khác trên cùng máy vẫn có thể kết nối đến cổng đó nếu không có cơ chế xác thực hoặc kiểm soát bổ sung.
+Do not assume that merely binding a server to `localhost` makes all access secure. Other processes on the same machine can still connect to that port unless additional authentication or access controls are enforced.
 
-## 4. Các kiểu socket: stream, datagram và sequenced-packet
+## 4. Socket Types: Stream, Datagram, and Sequenced-Packet
 
-Họ địa chỉ và kiểu socket là hai lựa chọn khác nhau. AF_UNIX có thể kết hợp với một số kiểu socket; AF_INET cũng có thể dùng stream hoặc datagram.
+Address family and socket type are two distinct choices. `AF_UNIX` can be combined with several socket types; `AF_INET` can also use stream or datagram.
 
 ### SOCK_STREAM
 
-SOCK_STREAM cung cấp luồng byte có kết nối. Với Unix domain socket, kiểu này thường được dùng cho giao tiếp client-server liên tục; với AF_INET, TCP là ví dụ quen thuộc.
+`SOCK_STREAM` provides a connection-oriented byte stream. With Unix domain sockets, this type is commonly used for continuous client–server communication; with `AF_INET`, TCP is the familiar example.
 
-Đặc điểm:
+Characteristics:
 
-- Hai đầu thường thiết lập kết nối trước khi trao đổi dữ liệu.
-- Dữ liệu được nhận theo thứ tự gửi trong phạm vi kết nối.
-- Một lần send không tương ứng bắt buộc với một lần recv.
-- Ứng dụng phải tự xác định ranh giới thông điệp.
-- Có cơ chế phát hiện đóng kết nối và xử lý lỗi truyền thông theo ngữ nghĩa của nền tảng.
+- Both endpoints typically establish a connection before exchanging data.
+- Data is received in the order sent within the connection.
+- One `send` does not necessarily correspond to one `recv`.
+- The application must define message boundaries itself.
+- Provides connection-close detection and communication error handling according to platform semantics.
 
-Ví dụ, client gửi hai thông điệp ngắn liên tiếp. Server có thể nhận cả hai trong một lần recv hoặc nhận mỗi thông điệp qua nhiều lần recv. Vì vậy, chương trình không được giả định mỗi lần recv trả về đúng một thông điệp.
+For instance, a client sends two short messages back-to-back. The server may receive both in a single `recv` or receive each message across multiple `recv` calls. Therefore, a program must never assume each `recv` returns exactly one message.
 
 ### SOCK_DGRAM
 
-SOCK_DGRAM cung cấp các datagram riêng biệt. Mỗi lần gửi tạo một đơn vị thông điệp; phía nhận lấy dữ liệu theo từng datagram thay vì một luồng byte liên tục.
+`SOCK_DGRAM` provides discrete datagrams. Each send creates a message unit; the receiver retrieves data one datagram at a time rather than as a continuous byte stream.
 
-Đặc điểm:
+Characteristics:
 
-- Không cần thiết lập kết nối theo cùng cách như stream, dù socket datagram có thể được connect để đặt peer mặc định.
-- Ranh giới datagram được giữ lại.
-- Kích thước thông điệp bị giới hạn bởi hệ thống.
-- Ứng dụng phải xử lý khả năng mất, trùng hoặc sai thứ tự nếu nền tảng không cung cấp bảo đảm cao hơn.
+- Does not require connection setup in the same way as stream sockets, though a datagram socket can call `connect` to set a default peer.
+- Datagram boundaries are preserved.
+- Message size is bounded by the system.
+- The application must handle potential loss, duplication, or reordering if the platform does not provide stronger guarantees.
 
-Unix domain datagram trong cùng máy có thể có đặc tính tin cậy khác UDP trên mạng; không nên suy rộng mọi đặc điểm mất gói của UDP Internet sang mọi triển khai datagram cục bộ. Dù vậy, ứng dụng vẫn cần xử lý lỗi gửi/nhận và giới hạn kích thước.
+Unix domain datagrams on the same machine may have different reliability characteristics than UDP over a network; one should not generalize all packet-loss characteristics of Internet UDP to every local datagram implementation. Even so, the application must still handle send/receive errors and size limits.
 
 ### SOCK_SEQPACKET
 
-SOCK_SEQPACKET cung cấp kết nối có thứ tự và giữ ranh giới từng gói thông điệp. Kiểu này có trên Unix domain socket ở nhiều hệ thống và trên một số họ socket khác. Nó kết hợp một số đặc điểm của stream và datagram: có kết nối, giữ thứ tự và giữ ranh giới thông điệp.
+`SOCK_SEQPACKET` provides ordered connections that preserve individual message packet boundaries. This type is available for Unix domain sockets on many systems and on some other socket families. It combines traits of streams and datagrams: connection-oriented, ordered, and boundary-preserving.
 
-Mức hỗ trợ và chi tiết triển khai phụ thuộc hệ điều hành. Nếu ứng dụng cần portable, cần kiểm tra kiểu socket có được nền tảng mục tiêu hỗ trợ hay không.
+Support and implementation details depend on the operating system. If an application must be portable, verify whether the target platforms support this socket type.
 
-## 5. Vòng đời client-server với Unix domain stream socket
+## 5. Client–Server Lifecycle with a Unix Domain Stream Socket
 
-Một dịch vụ cục bộ thường có một tiến trình server tạo socket, gắn địa chỉ và chờ client kết nối. Client tạo socket của mình rồi gọi connect đến địa chỉ server.
+A local service typically has a server process that creates a socket, binds an address, and waits for clients to connect. The client creates its own socket and calls `connect` to the server's address.
 
-Quy trình phía server:
+Server-side steps:
 
-1. Tạo socket với AF_UNIX và SOCK_STREAM.
-2. Gắn socket vào địa chỉ bằng bind.
-3. Gọi listen để đưa socket vào trạng thái chờ kết nối.
-4. Gọi accept để nhận một kết nối client.
-5. Dùng send/recv hoặc các API tương đương để trao đổi dữ liệu.
-6. Đóng socket kết nối sau khi hoàn tất; socket lắng nghe có thể tiếp tục nhận client khác.
+1. Create a socket with `AF_UNIX` and `SOCK_STREAM`.
+2. Attach the socket to an address using `bind`.
+3. Call `listen` to put the socket into the listening state.
+4. Call `accept` to accept a client connection.
+5. Use `send`/`recv` or equivalent APIs to exchange data.
+6. Close the connected socket when finished; the listening socket can continue accepting other clients.
 
-Quy trình phía client:
+Client-side steps:
 
-1. Tạo socket cùng họ địa chỉ và kiểu tương thích.
-2. Gọi connect đến địa chỉ server.
-3. Gửi yêu cầu theo giao thức ứng dụng.
-4. Đọc phản hồi và xử lý kết quả.
-5. Đóng socket khi không còn cần kết nối.
+1. Create a socket with a compatible address family and type.
+2. Call `connect` to the server's address.
+3. Send requests according to the application protocol.
+4. Read responses and process results.
+5. Close the socket when the connection is no longer needed.
 
     Client                         Kernel                         Server
       |                              |                               |
       |                              |<--------- socket/bind --------|
       |                              |<--------- listen -------------|
       |---------- socket ----------->|                               |
-      |---------- connect ---------->|---------- báo kết nối ------->|
+      |---------- connect ---------->|----- notify connection ------>|
       |                              |<----------- accept -----------|
-      |----------- send ------------>|---------- dữ liệu ----------->|
-      |<---------- recv -------------|<--------- phản hồi -----------|
+      |----------- send ------------>|----------- data ------------->|
+      |<---------- recv -------------|<--------- response -----------|
       |----------- close ----------->|---------- close -------------|
 
-Server có thể xử lý từng client tuần tự hoặc tạo luồng/tiến trình riêng cho mỗi kết nối, dùng thread pool hoặc mô hình I/O bất đồng bộ. Cách tổ chức này là quyết định của ứng dụng; socket không bắt buộc một kết nối phải có một luồng riêng.
+The server can handle clients sequentially or spawn a separate thread/process per connection, use a thread pool, or use an asynchronous I/O model. How concurrency is organized is an application decision; sockets do not mandate one thread per connection.
 
-## 6. Ví dụ Python: server và client qua Unix domain socket
+## 6. Python Example: Server and Client over a Unix Domain Socket
 
-Python cung cấp module socket. Trên nền tảng hỗ trợ Unix domain socket, hằng số AF_UNIX và SOCK_STREAM cho phép tạo server cục bộ.
+Python provides the `socket` module. On platforms supporting Unix domain sockets, the constants `AF_UNIX` and `SOCK_STREAM` allow creating a local server.
 
 ### Server
 
@@ -171,8 +171,8 @@ Python cung cấp module socket. Trên nền tảng hỗ trợ Unix domain socke
 
     SOCKET_PATH = "/tmp/demo-service.sock"
 
-    # Nếu đường dẫn đã tồn tại, hãy xác nhận không có server đang dùng
-    # nó trước khi xóa mục socket cũ.
+    # If the path already exists, confirm no active server is using
+    # it before deleting the old socket entry.
     try:
         os.unlink(SOCKET_PATH)
     except FileNotFoundError:
@@ -197,7 +197,7 @@ Python cung cấp module socket. Trên nền tảng hỗ trợ Unix domain socke
                 if data:
                     connection.sendall(b"received: " + bytes(data))
 
-Server xóa mục socket cũ trước khi bind. Đây chỉ là thao tác phù hợp cho ví dụ độc lập khi người vận hành đã chắc chắn không có server đang sử dụng đường dẫn đó. Trong dịch vụ thực, cần quản lý PID, quyền thư mục và vòng đời socket để tránh xóa nhầm địa chỉ của một server đang chạy.
+The server removes the old socket entry before calling `bind`. This is only appropriate for a standalone example when the operator is certain no running server is using that path. In a real service, PID management, directory permissions, and socket lifecycles must be managed to avoid accidentally removing the address of a running server.
 
 ### Client
 
@@ -218,113 +218,113 @@ Server xóa mục socket cũ trước khi bind. Đây chỉ là thao tác phù h
 
         print(response.decode("utf-8"))
 
-Trong ví dụ, ký tự xuống dòng được dùng làm dấu kết thúc thông điệp. Server và client đều đọc cho đến khi thấy dấu kết thúc, nên không phụ thuộc một lần recv trả về toàn bộ thông điệp. Đây là một giao thức dòng rất đơn giản; ứng dụng thực cần quy định cách xử lý thông điệp quá dài, dữ liệu sai định dạng và client ngắt kết nối giữa chừng.
+In this example, a newline character is used as the message terminator. Both server and client read until encountering the terminator, so they do not rely on a single `recv` returning the whole message. This is a very simple line-based protocol; real applications must specify how to handle oversized messages, malformed data, and mid-stream client disconnections.
 
-Khi dừng server, nên đóng socket và xóa mục pathname socket nếu ứng dụng sở hữu nó. Có thể dùng try/finally hoặc xử lý tín hiệu để thực hiện dọn dẹp có kiểm soát.
+When shutting down the server, close the socket and remove the pathname socket entry if the application owns it. `try/finally` or signal handlers can be used to perform controlled cleanup.
 
-## 7. Đóng khung thông điệp (message framing)
+## 7. Message Framing
 
-Với SOCK_STREAM, socket chỉ cung cấp một luồng byte. Nếu client gọi send hai lần, server không nhất thiết nhận được hai lần recv tương ứng. Dữ liệu có thể được gộp hoặc chia nhỏ tùy bộ đệm và thời điểm lập lịch.
+With `SOCK_STREAM`, a socket provides only a byte stream. If the client calls `send` twice, the server will not necessarily observe two corresponding `recv` calls. Data can be coalesced or split depending on buffering and scheduling timing.
 
-Vì vậy, giao thức ứng dụng phải xác định ranh giới thông điệp. Một số cách phổ biến:
+Therefore, the application protocol must define message boundaries. Several common approaches:
 
-### Dấu phân cách
+### Delimiters
 
-Mỗi thông điệp kết thúc bằng một dấu phân cách, chẳng hạn ký tự newline:
+Each message ends with a delimiter, such as a newline character:
 
     HELLO\n
     STATUS\n
     QUIT\n
 
-Ưu điểm là dễ đọc và triển khai. Hạn chế là dữ liệu không được chứa dấu phân cách theo cách không thể phân biệt; nếu có, cần cơ chế escape hoặc mã hóa.
+The advantage is readability and ease of implementation. The limitation is that data must not contain the delimiter in an ambiguous way; if it can, escaping or encoding is required.
 
-### Tiền tố độ dài
+### Length Prefixes
 
-Mỗi thông điệp bắt đầu bằng trường độ dài cố định, theo sau là đúng số byte payload:
+Each message starts with a fixed-length size field, followed by that exact number of payload bytes:
 
-    [4 byte độ dài][payload có độ dài tương ứng]
+    [4-byte length][payload of corresponding length]
 
-Ví dụ, bốn byte đầu có thể biểu diễn độ dài payload theo network byte order. Phía nhận đọc đủ trường độ dài, kiểm tra giới hạn, rồi đọc đủ số byte đã công bố. Cách này phù hợp với payload nhị phân và cho phép nội dung chứa bất kỳ byte nào.
+For example, the first four bytes can represent the payload length in network byte order. The receiver reads the full length field, validates bounds, and then reads the declared number of bytes. This approach suits binary payloads and allows the content to contain arbitrary bytes.
 
-### Kích thước cố định
+### Fixed Size
 
-Mọi thông điệp có cùng số byte. Cách này đơn giản khi dữ liệu có cấu trúc cố định, nhưng có thể lãng phí băng thông và không linh hoạt khi kích thước dữ liệu thay đổi.
+Every message has the exact same byte length. This is simple when data has a fixed structure, but can waste bandwidth and lacks flexibility when data sizes vary.
 
-Với SOCK_DGRAM hoặc SOCK_SEQPACKET, ranh giới thông điệp được giữ theo datagram hoặc packet. Tuy vậy, ứng dụng vẫn cần xác định định dạng payload, kiểm tra kích thước và xử lý trường hợp thông điệp lớn hơn bộ đệm nhận.
+With `SOCK_DGRAM` or `SOCK_SEQPACKET`, message boundaries are preserved per datagram or packet. Nevertheless, the application still needs to specify the payload format, validate sizes, and handle cases where a message exceeds the receive buffer.
 
-## 8. Quyền truy cập và nhận diện tiến trình ngang hàng
+## 8. Access Control and Peer Identification
 
-Socket cục bộ thường được dùng cho giao tiếp giữa các tiến trình có mức tin cậy khác nhau. Vì vậy, việc xác định ai được kết nối là một phần quan trọng của thiết kế.
+Local sockets are often used for communication between processes at different trust levels. Consequently, determining who is allowed to connect is an important part of the design.
 
-### Quyền của pathname socket
+### Pathname Socket Permissions
 
-Với Unix domain socket dạng pathname, mục socket nằm trong hệ thống tệp. Quyền của thư mục chứa socket và quyền của mục socket có thể giới hạn người dùng hoặc nhóm được phép truy cập. Ví dụ, server có thể đặt socket trong /run/my-service và cho phép chỉ nhóm service-client kết nối.
+With a pathname Unix domain socket, the socket entry lives in the filesystem. Permissions on the containing directory and on the socket entry itself can restrict which users or groups may access it. For example, a server can place its socket in `/run/my-service` and allow only the `service-client` group to connect.
 
-Quyền thư mục cũng quan trọng: để truy cập một đường dẫn, tiến trình thường cần quyền tìm kiếm/đi qua các thư mục cha. Chỉ đặt mode của socket mà bỏ qua quyền thư mục có thể không tạo ra kết quả mong muốn.
+Directory permissions matter too: to access a path, a process generally needs search/traverse permission on parent directories. Setting the socket's mode while ignoring directory permissions may not produce the intended result.
 
-Chi tiết kiểm tra quyền và ý nghĩa của mode có thể khác giữa hệ điều hành. Không nên coi quyền pathname là cơ chế xác thực đầy đủ cho mọi tình huống; dịch vụ nhạy cảm có thể cần kiểm tra danh tính peer và quyền nghiệp vụ ở tầng ứng dụng.
+Permission checks and mode semantics can differ across operating systems. Pathname permissions should not be treated as sufficient authentication for every scenario; sensitive services may need to verify peer identity and business permissions at the application layer.
 
-### Thông tin peer
+### Peer Credentials
 
-Một số hệ thống cho phép server lấy thông tin định danh của tiến trình kết nối:
+Some systems allow a server to retrieve identity information about the connecting process:
 
-- Trên Linux, SO_PEERCRED có thể cung cấp PID, UID và GID của peer trên Unix domain socket.
-- Một số hệ thống BSD/macOS cung cấp API như getpeereid để lấy UID/GID của peer.
-- Các cơ chế này không giống nhau trên mọi nền tảng; ứng dụng portable cần kiểm tra khả năng hỗ trợ.
+- On Linux, `SO_PEERCRED` can provide the peer's PID, UID, and GID on a Unix domain socket.
+- Some BSD/macOS systems provide APIs such as `getpeereid` to obtain the peer's UID/GID.
+- These mechanisms are not identical across all platforms; portable applications must check platform support.
 
-Thông tin peer giúp server quyết định có chấp nhận yêu cầu từ người dùng hoặc tiến trình đó hay không. Dù vậy, UID/GID chỉ là một phần của mô hình bảo mật; server vẫn cần kiểm tra quyền đối với từng thao tác.
+Peer credentials help the server decide whether to accept requests from that user or process. Even so, UID/GID is only one part of the security model; the server must still authorize each operation.
 
-### Truyền file descriptor
+### Passing File Descriptors
 
-Trên Unix domain socket, một số hệ thống hỗ trợ truyền file descriptor qua thông điệp điều khiển phụ trợ, chẳng hạn SCM_RIGHTS trên Linux/Unix. Nhờ đó, tiến trình A có thể mở một tệp hoặc socket rồi chuyển quyền sở hữu một tham chiếu đang mở cho tiến trình B mà không cần gửi tên đường dẫn để B tự mở lại.
+On Unix domain sockets, some systems support passing file descriptors via ancillary control messages, such as `SCM_RIGHTS` on Linux/Unix. This allows process A to open a file or socket and transfer an open reference to process B without sending a pathname for B to open itself.
 
-Kỹ thuật này hữu ích cho thiết kế broker, tiến trình đặc quyền và worker ít quyền. Ví dụ, tiến trình quản lý có thể mở tệp sau khi kiểm tra quyền, rồi chuyển descriptor đã mở cho worker. Worker thao tác qua descriptor mà không cần tự tìm đường dẫn hoặc có quyền mở toàn bộ thư mục.
+This technique is useful for broker designs, privileged processes, and least-privilege workers. For example, a manager process can open a file after checking permissions, then pass the open descriptor to a worker. The worker operates on the descriptor without needing to resolve the path or hold permissions on the entire directory.
 
-File descriptor được truyền là một tham chiếu đến đối tượng kernel đang mở; nó không phải bản sao nội dung tệp. Người nhận vẫn cần áp dụng chính sách sử dụng phù hợp và đóng descriptor khi hoàn tất.
+A passed file descriptor is a reference to an open kernel object; it is not a copy of the file's contents. The recipient must still apply appropriate usage policies and close the descriptor when finished.
 
-## 9. Vòng đời, lỗi và dọn dẹp socket
+## 9. Socket Lifecycle, Errors, and Cleanup
 
-Socket cục bộ có vòng đời gắn với tiến trình và tài nguyên kernel, nhưng pathname socket có thể tồn tại trên hệ thống tệp sau khi server kết thúc bất thường. Vì vậy cần phân biệt:
+A local socket has a lifecycle tied to processes and kernel resources, yet a pathname socket can remain on the filesystem after an abnormal server termination. It is therefore necessary to distinguish:
 
-- **Socket đang mở:** đối tượng socket được tiến trình giữ qua file descriptor.
-- **Địa chỉ pathname:** mục trong hệ thống tệp mà client dùng để tìm server.
-- **Kết nối đã thiết lập:** hai đầu socket có trạng thái giao tiếp riêng.
+- **Open socket:** the socket object held by a process via a file descriptor.
+- **Pathname address:** the filesystem entry that clients use to locate the server.
+- **Established connection:** the two socket endpoints holding separate communication state.
 
-Các lỗi thường gặp:
+Common errors:
 
-| Lỗi | Nguyên nhân có thể | Cách kiểm tra |
+| Error | Possible Cause | How to Check |
 |---|---|---|
-| Address already in use | Một server khác đang bind hoặc còn mục socket cũ | Xác định tiến trình sở hữu socket; chỉ dọn mục cũ khi chắc chắn an toàn |
-| No such file or directory | Server chưa tạo socket, sai đường dẫn hoặc thư mục cha chưa tồn tại | Kiểm tra thứ tự khởi động và đường dẫn |
-| Permission denied | Người dùng không có quyền truy cập thư mục hoặc socket | Kiểm tra owner, group và mode |
-| Connection refused | Không có server đang listen tại địa chỉ hoặc server đã dừng | Kiểm tra trạng thái tiến trình và socket |
-| Broken pipe / reset | Peer đóng kết nối hoặc kết nối bị lỗi trong khi gửi/nhận | Xử lý lỗi và vòng đời kết nối |
-| Message truncated | Bộ đệm nhận nhỏ hơn datagram hoặc packet | Thiết kế giới hạn kích thước và phát hiện cắt cụt |
+| Address already in use | Another server is bound or a stale socket entry remains | Identify the process owning the socket; clean up stale entry only when certain it is safe |
+| No such file or directory | Server has not created the socket, wrong path, or parent directory does not exist | Check startup ordering and paths |
+| Permission denied | User lacks permission on the directory or socket | Check owner, group, and mode |
+| Connection refused | No server is listening at the address or the server has stopped | Check process and socket status |
+| Broken pipe / reset | Peer closed the connection or connection failed during send/receive | Handle errors and connection lifecycle |
+| Message truncated | Receive buffer is smaller than the datagram or packet | Design size limits and truncation detection |
 
-Đường dẫn socket nên nằm trong thư mục dành riêng cho dịch vụ, có quyền phù hợp và được tạo sau khi thư mục đó tồn tại. Tránh đặt socket nhạy cảm trong thư mục dùng chung có quyền ghi rộng, vì người dùng khác có thể thay thế hoặc thao túng mục đường dẫn.
+Socket paths should reside in a service-dedicated directory with appropriate permissions and be created after that directory exists. Avoid placing sensitive sockets in shared world-writable directories, where other users might replace or tamper with the path entry.
 
-Server cần xử lý client ngắt kết nối, dữ liệu không hợp lệ, timeout và giới hạn số kết nối. Nếu server xử lý từng client tuần tự, một client chậm có thể làm các client khác phải đợi. Với nhiều client, có thể dùng thread pool, tiến trình worker hoặc I/O bất đồng bộ, nhưng cần giới hạn tài nguyên và bảo vệ dữ liệu dùng chung.
+Servers must handle client disconnections, invalid data, timeouts, and connection limits. If a server processes clients sequentially, one slow client can stall all others. For multiple clients, a thread pool, worker processes, or asynchronous I/O can be used, while bounding resources and protecting shared data.
 
-## 10. Chọn Unix domain socket hay loopback TCP?
+## 10. Choosing Unix Domain Sockets vs. Loopback TCP
 
-Có thể dùng các tiêu chí sau:
+Use the following criteria:
 
-| Nhu cầu | Lựa chọn thường phù hợp |
+| Requirement | Usually Suitable Choice |
 |---|---|
-| Chỉ giao tiếp giữa tiến trình cùng máy trên Unix-like OS | Unix domain socket |
-| Cần dùng địa chỉ pathname và quyền hệ thống tệp để giới hạn kết nối | Unix domain socket dạng pathname |
-| Cần truyền file descriptor hoặc lấy credential peer theo cơ chế hệ điều hành | Unix domain socket trên nền tảng hỗ trợ |
-| Muốn dùng cùng giao thức TCP cho truy cập cục bộ và từ xa | TCP trên loopback, sau đó cấu hình địa chỉ mạng khi cần |
-| Cần tương thích với công cụ và thư viện mạng sẵn có | TCP loopback thường thuận tiện |
-| Chạy trên nền tảng không hỗ trợ Unix domain socket theo yêu cầu | TCP loopback hoặc IPC native như named pipe |
+| Communicating only between processes on the same machine on a Unix-like OS | Unix domain socket |
+| Using pathname addresses and filesystem permissions to restrict connections | Pathname Unix domain socket |
+| Passing file descriptors or reading OS-level peer credentials | Unix domain socket on supported platforms |
+| Using the same TCP protocol for local and remote access | TCP on loopback, then configuring network addresses when needed |
+| Compatibility with existing network tools and libraries | Loopback TCP is often convenient |
+| Running on a platform without required Unix domain socket support | Loopback TCP or native IPC such as named pipes |
 
-Unix domain socket thường là lựa chọn tự nhiên cho daemon cục bộ trên Linux và Unix. TCP loopback hữu ích khi dịch vụ cần cùng một giao thức cho client cục bộ và client từ xa hoặc cần công cụ mạng quen thuộc.
+Unix domain sockets are usually the natural choice for local daemons on Linux and Unix. Loopback TCP is useful when a service needs the same protocol for local and remote clients or relies on familiar network tooling.
 
-Trên Windows, ngoài socket loopback, **Named Pipes** là một cơ chế IPC cục bộ phổ biến. Windows hiện đại cũng hỗ trợ Unix domain socket trong một số môi trường, nhưng khả năng và chi tiết cấu hình phụ thuộc phiên bản. Khi phát triển đa nền tảng, nên chọn abstraction của thư viện hoặc cung cấp backend IPC riêng cho từng hệ điều hành.
+On Windows, besides loopback sockets, **Named Pipes** are a common local IPC mechanism. Modern Windows also supports Unix domain sockets in some environments, though capabilities and configuration details depend on the version. When developing cross-platform software, choose library abstractions or provide OS-specific IPC backends.
 
-## 11. Ví dụ TCP loopback để so sánh
+## 11. Loopback TCP Example for Comparison
 
-Với TCP loopback, server bind vào địa chỉ loopback và một cổng:
+With loopback TCP, the server binds to a loopback address and a port:
 
     import socket
 
@@ -340,7 +340,7 @@ Với TCP loopback, server bind vào địa chỉ loopback và một cổng:
             data = connection.recv(1024)
             connection.sendall(b"received: " + data)
 
-Client kết nối đến cùng địa chỉ:
+The client connects to the same address:
 
     import socket
 
@@ -349,28 +349,28 @@ Client kết nối đến cùng địa chỉ:
         client.sendall(b"hello")
         print(client.recv(1024))
 
-Ví dụ này cố ý ngắn để thể hiện khác biệt ở phần tạo địa chỉ: AF_INET và cặp địa chỉ/cổng thay cho AF_UNIX và pathname. Nó không phải giao thức sản xuất hoàn chỉnh; một ứng dụng thực vẫn cần framing, kiểm tra dữ liệu, timeout và xử lý việc recv có thể trả về ít byte hơn dự kiến.
+This example is intentionally brief to highlight the difference in address creation: `AF_INET` and an address/port pair instead of `AF_UNIX` and a pathname. It is not a complete production protocol; a real application still needs framing, data validation, timeouts, and handling the fact that `recv` can return fewer bytes than expected.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-- **Unix domain socket không phải TCP trên localhost.** Cả hai dùng API socket nhưng có họ địa chỉ, cách định danh và một số khả năng khác nhau.
-- **Một lần send không tương ứng một lần recv với SOCK_STREAM.** Ứng dụng phải định nghĩa framing.
-- **Pathname socket không phải tệp dữ liệu thông thường.** Nó là mục định danh socket trong hệ thống tệp.
-- **Xóa pathname không nhất thiết đóng socket server.** Tiến trình có thể vẫn giữ descriptor đang mở, nhưng client mới không thể tìm địa chỉ qua đường dẫn đã xóa.
-- **Loopback không đồng nghĩa chỉ một tiến trình được truy cập.** Các tiến trình khác trên máy có thể kết nối đến cổng đang lắng nghe.
-- **Heartbeat hoặc kết nối thành công không thay thế xác thực nghiệp vụ.** Server vẫn cần kiểm tra danh tính và quyền thực hiện từng thao tác.
-- **Socket cục bộ không tự động mã hóa dữ liệu.** Nếu mô hình đe dọa yêu cầu bảo mật nội dung, cần cơ chế phù hợp ở tầng ứng dụng hoặc hệ điều hành.
+- **A Unix domain socket is not TCP over localhost.** Both use the socket API, but they have different address families, naming schemes, and capabilities.
+- **One `send` does not equal one `recv` with `SOCK_STREAM`.** The application must define framing.
+- **A pathname socket is not a regular data file.** It is a socket identifier entry in the filesystem.
+- **Deleting a pathname does not necessarily close the server socket.** The process may still hold the open descriptor, though new clients cannot locate the address via the deleted path.
+- **Loopback does not mean only one process can access it.** Other processes on the machine can connect to the listening port.
+- **A heartbeat or successful connection does not replace business authentication.** The server still must verify identity and authorization for each operation.
+- **Local sockets do not automatically encrypt data.** If the threat model requires content confidentiality, appropriate application-layer or OS-layer mechanisms are needed.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-1. Socket cung cấp điểm cuối giao tiếp cho tiến trình như thế nào?
-2. Unix domain socket khác TCP trên loopback ở họ địa chỉ và cách định danh ra sao?
-3. Vì sao SOCK_STREAM cần cơ chế đóng khung thông điệp?
-4. SOCK_DGRAM và SOCK_SEQPACKET giữ ranh giới thông điệp khác SOCK_STREAM như thế nào?
-5. Trong vòng đời server, bind, listen và accept có vai trò gì?
-6. Quyền thư mục và quyền pathname socket ảnh hưởng khả năng kết nối như thế nào?
-7. SO_PEERCRED hoặc getpeereid có thể giúp server kiểm soát truy cập ra sao?
-8. Vì sao xóa nhầm pathname socket khi server còn chạy có thể gây lỗi?
-9. Khi nào nên chọn Unix domain socket, TCP loopback hoặc named pipe?
+1. How does a socket provide a communication endpoint for a process?
+2. How does a Unix domain socket differ from loopback TCP in address family and naming?
+3. Why does `SOCK_STREAM` require a message framing mechanism?
+4. How do `SOCK_DGRAM` and `SOCK_SEQPACKET` preserve message boundaries differently from `SOCK_STREAM`?
+5. In the server lifecycle, what are the roles of `bind`, `listen`, and `accept`?
+6. How do directory permissions and pathname socket permissions affect connection capability?
+7. How can `SO_PEERCRED` or `getpeereid` help a server enforce access control?
+8. Why can accidentally deleting a pathname socket while the server is running cause errors?
+9. When should you choose a Unix domain socket, loopback TCP, or a named pipe?
 
-Khi trả lời được các câu hỏi này, người học có thể giải thích cách các tiến trình cùng máy trao đổi dữ liệu qua socket, chọn đúng họ địa chỉ và kiểu socket, thiết kế framing cho luồng byte, kiểm soát quyền truy cập và xử lý vòng đời kết nối an toàn.
+By answering these questions, learners can explain how processes on the same machine exchange data via sockets, select the right address family and socket type, design framing for byte streams, enforce access control, and manage connection lifecycles safely.

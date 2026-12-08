@@ -1,931 +1,931 @@
-# Lan tỏa hiểu biết mà vẫn tôn trọng khác biệt bối cảnh
+# Spreading Knowledge While Respecting Contextual Differences
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao **lan tỏa hiểu biết** là một phần của cải tiến liên tục Agile và vì sao sao chép nguyên một thực hành từ đội khác thường không bảo đảm kết quả tương tự.
-2. Phân biệt **nguyên tắc, cơ chế tác động, thực hành cụ thể, điều kiện áp dụng, bằng chứng và giả định** trong một câu chuyện cải tiến.
-3. Xác định những yếu tố bối cảnh như loại công việc, khả năng kiểm soát phụ thuộc, kỹ năng, quy mô, độ trưởng thành kỹ thuật, quy định và văn hóa ảnh hưởng tới hiệu quả thực hành.
-4. Thiết kế hoạt động chia sẻ tri thức qua **Retrospective, cộng đồng thực hành, pairing, workshop, tài liệu quyết định, báo cáo sự cố và thử nghiệm liên đội**, với cách thu nhận phản hồi tôn trọng.
-5. Chuyển một bài học từ đội A thành **giả thuyết có thể kiểm chứng của đội B**, chọn điều chỉnh nhỏ, giữ guardrail chất lượng và đánh giá bằng dữ liệu định lượng lẫn định tính.
-6. Tổ chức lan tỏa theo hướng **tự chủ có trách nhiệm**: giữ những tiêu chuẩn bắt buộc chung nhưng để đội chọn cách làm phù hợp với thực tế và chủ động báo lại điều học được.
+1. Explain why **spreading knowledge** is part of Agile continuous improvement and why copying a practice verbatim from another team rarely guarantees similar results.
+2. Distinguish **principles, causal mechanisms, concrete practices, applicability conditions, evidence, and assumptions** inside an improvement story.
+3. Identify contextual factors—work type, dependency control, skills, scale, technical maturity, regulations, and culture—that shape practice effectiveness.
+4. Design knowledge-sharing activities via **Retrospectives, Communities of Practice, pairing, workshops, decision records, incident reports, and cross-team trials**, with respectful feedback loops.
+5. Translate a lesson from Team A into **a testable hypothesis for Team B**, picking small adjustments, protecting quality guardrails, and evaluating with quantitative and qualitative data.
+6. Organize sharing around **responsible autonomy**: upholding shared mandatory standards while letting teams choose practices fitting reality and feed back what they learn.
 
-## 1. Một thành công có thể gây hại nếu được sao chép sai
+## 1. One Team's Success Can Cause Harm If Copied Wrongly
 
-Một đội xây tính năng mới cho nền tảng học trực tuyến thường xuyên bị tắc ở bước code review. Họ thử giới hạn số user story đang làm, dành thời gian hỗ trợ review và ưu tiên hoàn tất trước khi bắt đầu thêm. Sau vài tuần, những item chờ lâu giảm và việc hoàn thành trở nên ổn định hơn.
+A team building new features for an online learning platform repeatedly clogs at code review. They trial capping in-progress user stories, setting aside time to assist reviews, and prioritizing finishing before starting more. Within weeks, long-waiting items shrink and completion stabilizes.
 
-Đội khác chuyên xử lý sự cố production nghe báo cáo rồi áp dụng **cùng số WIP limit, cùng lịch họp và cùng cách ưu tiên**. Kết quả, các sự cố nghiêm trọng bị xếp vào hàng chờ như story thông thường; người trực vận hành mất khả năng phản ứng cần thiết. Cùng một công thức tổ chức công việc đã tạo **hai kết quả khác nhau**.
+Another team handling production incidents hears the report and adopts **the exact same WIP limit, meeting schedule, and priority rule**. Soon, severe incidents queue behind routine tickets; on-call responders lose the agility needed to act. The same organizational formula produced **two opposite results**.
 
-Vấn đề không phải đội thứ nhất chia sẻ sai hay đội thứ hai “thiếu Agile”. Điều được truyền đi chỉ là **hình thức thực hành**, trong khi những điều làm nó có tác dụng đã bị bỏ sót:
+The problem was neither that Team A shared poorly nor that Team B "lacked Agile." Only **the surface form of the practice** transferred, while everything making it work got left behind:
 
-- Đội A có nhu cầu phát triển sản phẩm tương đối dự báo được; đội B nhận sự cố không thể chờ.
-- Đội A có vài người có thể giúp review; đội B có trực sự cố và nghĩa vụ phản ứng.
-- Đội A có một Sprint Goal cụ thể; đội B cần bảo vệ chất lượng dịch vụ liên tục.
-- Giới hạn WIP là **giả thuyết cải tiến** trong bối cảnh đội A, không phải con số chuẩn cho mọi đội.
+- Team A has relatively predictable product feature demand; Team B handles incidents that cannot wait.
+- Team A has multiple peers able to help review; Team B runs on-call shifts with response SLAs.
+- Team A targets a single Sprint Goal; Team B protects continuous service quality.
+- The WIP limit was **an improvement hypothesis** in Team A's context, not a universal law.
 
-> **Nguyên tắc trung tâm:** Lan tỏa **lý do, cơ chế, điều kiện và bằng chứng** của một cải tiến; để người nhận **hiểu và thử nghiệm** cách áp dụng trong bối cảnh riêng, thay vì buộc họ sao chép kết quả nhìn thấy ở bề mặt.
+> **Central principle:** Share **the rationale, mechanism, conditions, and evidence** of an improvement; let recipients **understand and experiment** in their own context instead of forcing them to copy surface results.
 
-Trong module **AGILE_DEVELOPMENT**, những giá trị Agile như cộng tác, phản hồi sớm, giao sản phẩm tăng dần và thích nghi không chỉ áp dụng cho sản phẩm. Chúng còn áp dụng cho **cách đội học hỏi lẫn nhau và cải tiến hệ thống làm việc**.
+In the **AGILE_DEVELOPMENT** module, Agile values like collaboration, early feedback, incremental delivery, and adaptation apply beyond the product. They govern **how teams learn from each other and improve their working systems**.
 
-## 2. Vì sao chia sẻ kiến thức là một phần của cải tiến liên tục?
+## 2. Why Is Knowledge Sharing Part of Continuous Improvement?
 
-Một đội có thể cải thiện cách viết acceptance criteria, giảm thời gian chờ review hoặc rút ra bài học từ một sự cố. Nếu kiến thức chỉ ở trong trí nhớ của vài người, các đội khác có thể **lặp lại cùng lỗi**, hoặc người đến sau không biết tại sao một chính sách được chọn.
+One team might improve acceptance-criteria writing, slash review waiting, or extract lessons from an incident. If that knowledge stays in a few heads, other teams may **repeat the exact same mistakes**, or newcomers will never know why a policy exists.
 
-Tuy nhiên, lập một kho “best practices” khổng lồ cũng chưa chắc giải quyết vấn đề nếu mọi người **không tìm được, không hiểu hoặc không thấy nó phù hợp**.
+Still, building a giant "best practices" wiki fails if people **cannot find it, understand it, or see how it fits**.
 
-### Chu trình học hỏi có hai vòng
+### Two-Loop Learning Cycle
 
-| Vòng | Câu hỏi | Kết quả mong muốn |
-| --- | --- | --- |
-| **Trong đội** | Cách làm nào đang cản việc giao giá trị? Có thể thử thay đổi gì? | Thử nghiệm và học hỏi trong bối cảnh đang diễn ra |
-| **Giữa các đội** | Điều học được có thể giúp ai, với điều kiện gì? Đội khác cần điều chỉnh ra sao? | Kiến thức có thể tái sử dụng mà không đánh mất tính phù hợp |
+| Loop | Question | Desired Outcome |
+|---|---|---|
+| **Within a team** | Which practice blocks value delivery? What tweak can we try? | Experimentation and learning inside live context |
+| **Across teams** | Whom else can these lessons help, and under what conditions? How must recipients adapt? | Reusable knowledge without losing contextual fit |
 
-Hai vòng hỗ trợ nhau: đội phát hiện vấn đề đưa ra **bằng chứng và bài học**; đội tiếp nhận thử cách khác, sau đó báo lại **giới hạn và điều kiện mới**. Từ đó kiến thức chung trưởng thành dần, thay vì được ghi như một mệnh lệnh bất biến.
+Both loops reinforce each other: the originating team shares **evidence and lessons**; receiving teams trial variants and feed back **new limits and conditions**. Shared knowledge matures gradually instead of hardening into rigid mandates.
 
-### Phân biệt các mục tiêu
+### Distinguishing Goals
 
-- **Chia sẻ thông tin:** Người khác biết đã có một thay đổi.
-- **Truyền hiểu biết:** Người khác giải thích được vì sao thay đổi đó phù hợp.
-- **Truyền kỹ năng:** Người khác có thể thực hành và kiểm chứng trong công việc.
-- **Chuyển giao có thích nghi:** Người khác áp dụng một nguyên tắc vào bối cảnh của mình và học từ kết quả.
-- **Cải tiến ở cấp tổ chức:** Nhiều đội giảm được trở ngại thực tế trong khi vẫn giữ giá trị, chất lượng và trách nhiệm rõ.
+- **Information sharing:** others know a change occurred.
+- **Sharing understanding:** others can explain why that change fit.
+- **Skill transfer:** others can practice and verify it in real work.
+- **Adaptive transfer:** others apply a principle to their context and learn from results.
+- **Org-level improvement:** multiple teams cut real friction while preserving value, quality, and clear accountability.
 
-Một buổi trình bày được nhiều người tham dự chỉ chứng minh **mức tiếp cận**, chưa chứng minh **hiểu, áp dụng hoặc cải thiện**.
+A well-attended talk proves **reach**, not **understanding, adoption, or improvement**.
 
-## 3. Phân biệt nguyên tắc, cơ chế và hình thức thực hành
+## 3. Distinguishing Principles, Mechanisms, and Surface Practices
 
-Khi nghe một lời khuyên, hãy tách nó thành các lớp trước khi quyết định áp dụng.
+When hearing advice, unpack it into layers before adopting.
 
-| Lớp | Ý nghĩa | Ví dụ về review |
-| --- | --- | --- |
-| **Mục tiêu** | Kết quả muốn cải thiện | Giao thay đổi đạt chất lượng sớm hơn |
-| **Nguyên tắc** | Ý tưởng có giá trị trong nhiều bối cảnh | Minh bạch dòng việc; giảm bắt đầu quá nhiều; phản hồi sớm |
-| **Cơ chế** | Vì sao một can thiệp có thể tạo kết quả | Dành năng lực review giúp giảm thời gian item nằm chờ |
-| **Thực hành cụ thể** | Đội đang làm gì | WIP limit Review = 2, review chung 30 phút mỗi ngày |
-| **Điều kiện áp dụng** | Điều gì phải đúng để thực hành có ích | Có reviewer dự phòng, item chia đủ nhỏ, không có ngoại lệ chưa quản lý |
-| **Bằng chứng** | Đã quan sát điều gì, bằng cách đo nào | Age ở Review và lỗi sau merge thay đổi trong một kỳ |
-| **Giới hạn** | Điều chưa biết, rủi ro hoặc đánh đổi | Mẫu ít, cùng kỳ CI được cải thiện, chưa đo tác động lâu dài |
+| Layer | Meaning | Review Example |
+|---|---|---|
+| **Goal** | Outcome we want better | Deliver quality changes sooner |
+| **Principle** | Idea valid across many contexts | Visualize flow; limit starting too much; early feedback |
+| **Mechanism** | Why an intervention creates effect | Reserving review capacity shrinks item queue time |
+| **Concrete practice** | What the team actually does | Review WIP limit = 2; 30-min shared review daily |
+| **Applicability conditions** | What must hold for practice to help | Backup reviewers exist, small slices, no unmanaged expedites |
+| **Evidence** | What was observed, measured how | Review age and post-merge bugs shifted over one period |
+| **Limitations** | Unknowns, risks, or trade-offs | Small sample; CI improved simultaneously; unmeasured long-term effect |
 
-### Câu hỏi giúp nghe đúng một câu chuyện thành công
+### Questions for Listening Well to a Success Story
 
-Thay vì hỏi:
+Instead of asking:
 
-> “Đội bạn đặt WIP limit là bao nhiêu để chúng tôi đặt theo?”
+> "What WIP limit did your team set so we can set the same?"
 
-Hãy hỏi:
+Ask:
 
-> “Vấn đề ban đầu là gì? Vì sao các bạn nghĩ giảm WIP sẽ hữu ích? Khi cột đầy, đội làm gì khác đi? Nhờ điều kiện nào mà cách đó khả thi? Các bạn đo hiệu quả bằng gì và khi nào thấy nó không phù hợp?”
+> "What was the initial problem? Why did you think lowering WIP would help? When a column fills, what do you do differently? What conditions made that viable? How did you measure impact, and when did it stop fitting?"
 
-**Có thể học nguyên tắc mà không sao chép con số.** Đội B có thể học cách **hoàn tất trước khi bắt đầu thêm**, nhưng thử một chính sách khác để dành năng lực cho sự cố khẩn.
+**You can adopt the principle without copying the number.** Team B can adopt **finishing before starting more**, yet trial a different policy reserving capacity for urgent incidents.
 
-## 4. Những yếu tố bối cảnh làm thay đổi kết quả
+## 4. Contextual Factors That Change Outcomes
 
-**Bối cảnh** không phải lời bào chữa để bỏ qua cải tiến. Nó là tập điều kiện cần hiểu để chọn đúng cách thử.
+**Context** is never an excuse to dodge improvement. It is the set of conditions you must grasp to choose the right trial.
 
-### Bản đồ bối cảnh
+### Context Map
 
-| Chiều | Câu hỏi cần hỏi | Tác động tới lựa chọn thực hành |
-| --- | --- | --- |
-| **Loại giá trị** | Đội tạo tính năng mới, duy trì dịch vụ, nghiên cứu hay tích hợp? | Nhịp ưu tiên, cách chia lát cắt và đo outcome khác nhau |
-| **Độ bất định nhu cầu** | Yêu cầu đã rõ hay cần khám phá thường xuyên? | Cần thêm refinement, spike hoặc vòng phản hồi người dùng |
-| **Dòng yêu cầu** | Việc đến theo kế hoạch hay liên tục, có mức khẩn? | Sprint/flow-first, replenishment và chính sách expedite |
-| **Phụ thuộc** | Đội tự quyết định được hay phải chờ đối tác/phê duyệt? | Contract test, quản lý blocked, phối hợp liên đội |
-| **Rủi ro chất lượng** | Có dữ liệu nhạy cảm, giao dịch hay nghĩa vụ an toàn? | DoD, review, kiểm thử và quyền phê duyệt bắt buộc |
-| **Công nghệ** | CI/test ổn định không, code dễ thay đổi không? | Cần XP/TDD/refactoring trước khi tăng tốc phát hành |
-| **Năng lực và tri thức** | Có chuyên gia duy nhất hay thành viên mới? | Pairing, mentoring, review chéo, runbook |
-| **Quy mô và phân tán** | Một nhóm cùng giờ hay nhiều múi giờ? | Cách họp, tài liệu bất đồng bộ và phối hợp quyết định |
-| **Trách nhiệm** | Ai quản lý giá trị, kỹ thuật, rủi ro và phát hành? | Không thể chỉ sao chép vai trò hay board |
-| **Văn hóa phản hồi** | Thành viên có thể nêu trở ngại mà không sợ bị phạt? | Độ tin cậy của dữ liệu blocked/rework và Retrospective |
-| **Giai đoạn sản phẩm** | Thử nghiệm ý tưởng hay vận hành sản phẩm đã có nhiều người dùng? | Trọng tâm learning, reliability, migration và rủi ro khác |
+| Dimension | Questions to Ask | Effect on Practice Choice |
+|---|---|---|
+| **Value type** | Building features, operating services, researching, or integrating? | Cadence, slicing, and outcome metrics differ |
+| **Demand uncertainty** | Are requirements clear or constantly explored? | Needs more refinement, spikes, or user-feedback loops |
+| **Request flow** | Planned batches or continuous arrivals with urgency? | Sprint vs. flow-first, replenishment, expedite policy |
+| **Dependencies** | Team decides independently or awaits partners/approvals? | Contract tests, blocked handling, cross-team alignment |
+| **Quality risk** | Sensitive data, transactions, or safety obligations? | Mandatory DoD, reviews, tests, and approval gates |
+| **Technology** | Stable CI/tests, modifiable code? | Needs XP/TDD/refactoring before speeding up releases |
+| **Skills & knowledge** | Single-point specialists or newcomers? | Pairing, mentoring, cross-reviews, runbooks |
+| **Scale & distribution** | Co-located hours or spread across time zones? | Sync style, async docs, decision coordination |
+| **Accountability** | Who owns value, engineering, risk, and releases? | Cannot blindly copy roles or boards |
+| **Feedback culture** | Can members raise blockers without fear? | Reliability of blocked/rework data and Retrospectives |
+| **Product stage** | Testing an idea vs. operating at large user scale? | Focus shifts across learning, reliability, migrations, risk |
 
-### Ví dụ cùng nguyên tắc, khác cách áp dụng
+### Same Principle, Different Application Example
 
-**Nguyên tắc:** Nhận phản hồi sớm để giảm hiểu sai.
+**Principle:** Get early feedback to reduce misunderstandings.
 
-- Đội sản phẩm có thể thử **prototype, usability test và Sprint Review** với người dùng.
-- Đội tích hợp API có thể thử **contract examples, contract test và trao đổi với đối tác**.
-- Đội vận hành có thể thử **cảnh báo, diễn tập khôi phục, phân tích sự cố và phản hồi hỗ trợ**.
+- A product team trials **prototypes, usability tests, and Sprint Reviews** with users.
+- An API integration team trials **contract examples, contract tests, and partner syncs**.
+- An operations team trials **alerts, recovery drills, postmortems, and support feedback**.
 
-Không nên kết luận một đội “ít Agile hơn” vì họ không tổ chức đúng workshop hoặc cadence của đội khác.
+Never call a team "less Agile" because they skip another team's workshops or cadences.
 
-## 5. Bài học nào có thể tái sử dụng trực tiếp, bài học nào cần thích nghi?
+## 5. Which Lessons Transfer Directly, Which Require Adaptation?
 
-Không phải mọi kiến thức đều có cùng tính chuyển giao.
+Not all knowledge transfers identically.
 
-### Ba nhóm cần phân biệt
+### Three Categories to Separate
 
-1. **Nguyên tắc nền và điều kiện chất lượng bắt buộc:** Có tính phổ quát cao hơn trong phạm vi áp dụng, ví dụ minh bạch thông tin, phân quyền đúng, bảo vệ dữ liệu, không giả mạo trạng thái Done.
-2. **Thực hành có thể thích nghi:** WIP limit, thời lượng pairing, tần suất review, mẫu user story, cách tổ chức retrospective và kỹ thuật ước lượng.
-3. **Quyết định riêng của bối cảnh:** Cấu trúc API, lịch trực sự cố, ngưỡng SLO, ngân sách kiểm thử, công nghệ hoặc quy định hợp đồng của từng sản phẩm.
+1. **Foundational principles and mandatory quality standards:** broader universality within scope—e.g., transparency, proper authorization, data protection, never faking Done.
+2. **Adaptable practices:** WIP limits, pairing duration, review frequency, story templates, retrospective formats, estimation techniques.
+3. **Context-specific decisions:** API structure, on-call rotations, SLO thresholds, testing budgets, tech stacks, or product contract rules.
 
-### Bảng phân loại ví dụ
+### Example Classification Table
 
-| Điều được chia sẻ | Có thể giữ nguyên không? | Hành động của đội nhận |
-| --- | --- | --- |
-| Không tiết lộ tiến độ tài khoản A cho B | **Phải giữ nghĩa vụ bảo vệ** trong phạm vi sản phẩm tương ứng | Xác định cơ chế kiểm tra quyền và test phù hợp hệ thống |
-| Trong Scrum, Increment phải đạt Definition of Done | Nếu đội đang sử dụng Scrum thì **không được tự hạ DoD** để làm đẹp Sprint | Làm rõ DoD chung của sản phẩm và nghĩa vụ tổ chức |
-| WIP limit Review = 2 | **Không mặc định** | Xem số reviewer, loại item, hiện trạng queue và thử mức riêng |
-| Pair 60 phút mỗi buổi | Không mặc định | Chọn nhịp phù hợp tập trung, múi giờ, độ khó và mục tiêu học |
-| Contract test cho tích hợp API | Cơ chế có thể hữu ích nhưng **cách triển khai phụ thuộc contract** | Xác định các trường hợp thực của API và môi trường kiểm chứng |
-| Mục tiêu “P85 cycle time trong 8 ngày” | Không sao chép ngưỡng | Đo workflow, loại item và dữ liệu lịch sử của đội nhận |
-| Quy trình trực sự cố và quyền phê duyệt | Phải phù hợp trách nhiệm và nghĩa vụ đang áp dụng | Xác nhận chủ sở hữu dịch vụ, quyền và cơ chế khẩn |
+| Shared Item | Keep Verbatim? | Receiving Team Action |
+|---|---|---|
+| Never expose account A's progress to B | **Must uphold protection obligation** within relevant products | Identify proper authz checks and tests for own system |
+| In Scrum, Increments must meet Definition of Done | If using Scrum, **never lower DoD** to beautify Sprint | Clarify shared product DoD and org obligations |
+| Review WIP limit = 2 | **Never default blindly** | Check reviewer count, item types, queue state; trial own cap |
+| Pair 60 minutes per session | Do not default | Pick cadence fitting focus, time zones, difficulty, and learning goal |
+| Contract tests for API integration | Mechanism helps, yet **implementation depends on contract** | Identify real API scenarios and verification environments |
+| Goal "P85 cycle time under 8 days" | Never copy target threshold | Measure own workflow, work types, and historical baseline |
+| On-call incident process & approvals | Must fit active duties and obligations | Confirm service owners, permissions, and emergency paths |
 
-**Tôn trọng bối cảnh không có nghĩa “đội nào thích làm gì cũng được”.** Khi có yêu cầu pháp lý, bảo mật, hợp đồng hoặc tiêu chuẩn tổ chức bắt buộc, đội cần đáp ứng. Sự linh hoạt nằm ở **cách triển khai an toàn trong phạm vi được cho phép**.
+**Respecting context does not mean "anything goes."** Legal, security, contractual, and organizational obligations still bind teams. Flexibility lies in **implementing safely within permitted bounds**.
 
-## 6. Từ “best practice” sang “thực hành đã có hiệu quả trong điều kiện cụ thể”
+## 6. From "Best Practice" to "Practice That Worked Under Specific Conditions"
 
-Một bản tổng kết viết:
+A summary reads:
 
-> “Best practice: tất cả đội phải pair programming 100% thời gian.”
+> "Best practice: all teams must pair program 100% of the time."
 
-Phát biểu này thiếu bối cảnh, chưa nêu tác động và có thể bỏ qua chi phí phối hợp. Đội nên truyền đạt một cách có điều kiện hơn:
+This lacks context, omits impact, and ignores coordination cost. Communicate conditionally instead:
 
-> “Ở các story phân quyền phức tạp, chúng tôi thử pairing developer hiểu API với người hiểu bảo mật, viết test trước và đổi vai. Trong những item được quan sát, lỗi review về quyền giảm và người thứ hai có thể tự sửa một phần module. Kết quả cần được kiểm tra tiếp vì cỡ mẫu nhỏ và cùng kỳ đã cải thiện CI.”
+> "On complex authorization stories, we paired an API-savvy developer with a security-savvy peer, wrote tests first, and swapped driver/navigator roles. Across observed items, authorization review defects dropped and the second engineer can now edit parts of the module independently. Results need continued verification given small sample size and simultaneous CI upgrades."
 
-Thông điệp thứ hai cho phép đội khác:
+The second message enables other teams to:
 
-- Hiểu **vấn đề gốc** và **vì sao pairing có thể tác động**.
-- Chọn **loại việc rủi ro cao** thay vì pairing mọi task.
-- Nhận ra bằng chứng có giới hạn và các yếu tố khác cùng thay đổi.
-- Thử rồi so sánh trên bối cảnh của mình.
+- Understand **the underlying problem** and **why pairing helped**.
+- Pick **high-risk work** instead of pairing every task.
+- Recognize evidence limits and concurrent changes.
+- Trial and compare within their own context.
 
-### Một câu chuyện cải tiến nên chứa gì?
+### What Belongs in an Improvement Story?
 
-> **Bối cảnh → Vấn đề → Giả thuyết → Can thiệp → Bằng chứng → Phản hồi trái chiều → Điều kiện áp dụng → Điều chưa biết → Lời mời thử nghiệm.**
+> **Context → Problem → Hypothesis → Intervention → Evidence → Counter-feedback → Applicability conditions → Unknowns → Invitation to experiment.**
 
-Đây là cấu trúc hữu ích hơn bảng xếp hạng “đội xuất sắc nhất có bao nhiêu story point”.
+That beats a leaderboard of "best team by story points."
 
-## 7. Tri thức tường minh và tri thức ngầm
+## 7. Explicit Knowledge and Tacit Knowledge
 
-Kiến thức không chỉ là văn bản. Một người có thể đọc tài liệu về cách xử lý sự cố nhưng vẫn không biết cách suy luận từ log và lựa chọn bước khôi phục an toàn.
+Knowledge is more than text. Someone can read an incident guide yet still not know how to reason from logs and pick a safe recovery step.
 
-| Loại hiểu biết | Ví dụ | Hình thức truyền phù hợp |
-| --- | --- | --- |
-| **Tri thức tường minh** | Hợp đồng API, Definition of Done, quy tắc version, cách khởi động test | Test, tài liệu ngắn, ADR, runbook, ví dụ kiểm chứng |
-| **Tri thức ngầm** | Cách gỡ bug khó, nhìn dấu hiệu dữ liệu sai, trao đổi trong review | Pairing, shadowing, diễn tập, người học driver |
-| **Hiểu biết về quyết định** | Vì sao chọn kiến trúc hoặc chính sách WIP này, đã bỏ phương án nào? | Decision record có bối cảnh, đánh đổi và thời điểm xem lại |
-| **Hiểu biết về phối hợp** | Ai có quyền ưu tiên sự cố, cách liên hệ đối tác và gỡ phụ thuộc | Bản đồ trách nhiệm, runbook và thực hành liên đội |
-| **Hiểu biết từ người dùng** | Người học đang vấp ở đâu và kỳ vọng gì? | Quan sát tác vụ, phỏng vấn, câu chuyện có ngữ cảnh và dữ liệu sử dụng |
+| Knowledge Type | Examples | Fitting Transfer Format |
+|---|---|---|
+| **Explicit knowledge** | API contracts, Definition of Done, versioning rules, how to boot tests | Tests, concise docs, ADRs, runbooks, verifiable examples |
+| **Tacit knowledge** | Debugging tricky bugs, spotting bad-data signs, review judgment | Pairing, shadowing, game-day drills, learner drives keyboard |
+| **Decision rationale** | Why this architecture or WIP policy was picked over alternatives | Decision records capturing context, trade-offs, and revisit date |
+| **Coordination knowledge** | Who prioritizes incidents, how to reach partners and clear dependencies | Responsibility maps, runbooks, cross-team exercises |
+| **User understanding** | Where learners stumble and what they expect | Task observation, interviews, contextual stories, usage telemetry |
 
-### Không nhầm “đã đăng tài liệu” với “đã chuyển giao”
+### Never Confuse "Published a Doc" with "Transferred Knowledge"
 
-Một tài liệu được xem 100 lần chưa chứng minh người xem **áp dụng được**. Với tri thức quan trọng, nên kiểm tra:
+A wiki page with 100 views does not prove readers **can apply it**. For critical knowledge, check:
 
-- Người tiếp nhận có **giải thích được cơ chế** không?
-- Có thể **chạy test, thực hiện thay đổi nhỏ và nhận ra rủi ro** không?
-- Có thể hướng dẫn người khác mà không cần luôn nhờ chuyên gia gốc không?
-- Tài liệu đã được cập nhật khi hệ thống hoặc chính sách thay đổi chưa?
+- Can recipients **explain the mechanism**?
+- Can they **run tests, make a small edit, and spot risks**?
+- Can they guide someone else without constantly pinging the original specialist?
+- Is documentation updated when systems or policies change?
 
-Không cần mọi người thành chuyên gia mọi lĩnh vực. Mục tiêu là **giảm phụ thuộc nguy hiểm và tăng năng lực cộng tác ở nơi quan trọng**.
+Not everyone needs to become an expert in everything. Aim to **reduce dangerous bottlenecks and raise collaborative capability where it counts**.
 
-## 8. Chu trình lan tỏa hiểu biết có kiểm chứng
+## 8. Verified Knowledge-Spreading Loop
 
-Một chu trình đơn giản:
+A straightforward loop:
 
 ~~~mermaid
 flowchart TD
-    A["Đội nguồn nhận diện vấn đề thực"] --> B["Thử cải tiến và giữ bằng chứng"]
-    B --> C["Ghi bối cảnh, cơ chế, kết quả, giới hạn"]
-    C --> D["Chia sẻ có đối thoại giữa các đội"]
-    D --> E["Đội nhận so sánh với bối cảnh của mình"]
-    E --> F{"Có nhu cầu và điều kiện thử an toàn?"}
-    F -- "Chưa" --> G["Ghi lý do không áp dụng hoặc cần khám phá"]
-    F -- "Có" --> H["Chọn biến thể nhỏ và giả thuyết"]
-    H --> I["Thử theo thời hạn, theo dõi chất lượng"]
-    I --> J["Giữ / sửa / bỏ và phản hồi cho đội nguồn"]
+    A["Originating team spots real problem"] --> B["Trials improvement and keeps evidence"]
+    B --> C["Records context, mechanism, results, limits"]
+    C --> D["Shares through cross-team dialogue"]
+    D --> E["Receiving team compares against own context"]
+    E --> F{"Need & safe trial conditions exist?"}
+    F -- "Not yet" --> G["Log why inapplicable or needs discovery"]
+    F -- "Yes" --> H["Pick small variant and hypothesis"]
+    H --> I["Trial with timebox, monitor quality"]
+    I --> J["Keep / adapt / drop and feed back to source"]
     J --> C
     G --> C
 ~~~
 
-Điểm quan trọng là **vòng ngược trở lại đội nguồn**. Nếu đội B thử một phương án khác và phát hiện điều kiện mới, bài học chung cần được cập nhật. Kiến thức không nên đóng băng ở phiên bản do một đội viết trong một Sprint.
+Crucially, **the loop returns to the originating team**. If Team B trials a variant and uncovers a new boundary condition, shared knowledge updates. Understanding should never freeze at one team's single-Sprint write-up.
 
-### Ba câu hỏi ở mỗi vòng
+### Three Questions Every Loop
 
-1. **Đã biết gì?** Tách quan sát và kết quả kiểm chứng khỏi giả định.
-2. **Tưởng rằng vì sao?** Nêu cơ chế và những yếu tố có thể gây nhiễu.
-3. **Sẽ thử gì tiếp?** Chọn cách có thể kiểm tra mà không đánh đổi tiêu chuẩn an toàn.
+1. **What do we know?** Separate verified observations from assumptions.
+2. **Why do we think it worked?** State mechanisms and confounders.
+3. **What will we test next?** Pick testable steps without trading safety standards.
 
-Chu trình này phù hợp với tinh thần **transparency – inspection – adaptation** trong Scrum và **cải tiến tiến hóa** trong Kanban, nhưng không bắt buộc mọi đội phải dùng cùng tên các cuộc họp.
+This fits Scrum's **transparency – inspection – adaptation** and Kanban's **evolutionary change**, without forcing every team to adopt identical meeting names.
 
-## 9. Retrospective tạo bài học như thế nào?
+## 9. How Retrospectives Generate Shareable Lessons
 
-**Sprint Retrospective** trong Scrum là cơ hội Scrum Team kiểm tra và lên kế hoạch tăng chất lượng, hiệu quả. Một đội không dùng Scrum đầy đủ có thể tổ chức các vòng cải tiến tương đương.
+In Scrum, the **Sprint Retrospective** lets the Scrum Team inspect and plan quality/effectiveness gains. Non-Scrum teams can run equivalent improvement loops.
 
-### Một buổi nhìn lại hữu ích
+### A Useful Retrospective Flow
 
-1. **Tập hợp sự kiện:** Việc nào Done, item nào bị blocked, vòng rework ở đâu, có phản hồi người dùng gì?
-2. **Nghe nhiều góc nhìn:** Developer, tester, Product Owner, vận hành hoặc người có liên quan phù hợp.
-3. **Phân biệt quan sát với giả thuyết:** “PR chờ 5 ngày” khác với “reviewer không quan tâm”.
-4. **Chọn một vấn đề có ảnh hưởng:** Không biến tất cả bất tiện thành 20 hành động rời rạc.
-5. **Chốt thử nghiệm nhỏ:** Thay đổi gì, ai phối hợp, khi nào xem lại, cần bằng chứng gì?
-6. **Ghi bài học và điều kiện áp dụng:** Khi thử xong, điều nào đáng lan tỏa cho đội khác?
+1. **Gather events:** what finished Done, what blocked, where rework hit, what users reported?
+2. **Hear multiple views:** Developer, tester, Product Owner, operations, or relevant stakeholders.
+3. **Separate observations from hypotheses:** "PR waited 5 days" vs. "reviewers don't care."
+4. **Pick one high-impact problem:** avoid turning every annoyance into 20 disconnected actions.
+5. **Lock a small trial:** what changes, collaborators, when to review, what evidence?
+6. **Record lesson and conditions:** once tested, what deserves sharing with other teams?
 
-### Ví dụ câu hỏi không quy lỗi
+### Blameless Prompt Example
 
-> “Ba item bị trả về do thiếu test quyền truy cập. Tại thời điểm làm rõ yêu cầu, có điều kiện nào chúng ta chưa nhìn thấy? Thực hành nào giúp phát hiện sớm hơn?”
+> "Three items bounced back due to missing access-control tests. During requirement clarification, which condition did we miss? What practice helps catch this earlier?"
 
-Tránh biến Retrospective thành:
+Avoid turning Retrospective into:
 
-> “Ai gây nhiều rework nhất? Người đó phải có ít lỗi hơn Sprint sau.”
+> "Who caused the most rework? That person must have fewer bugs next Sprint."
 
-Nếu thành viên sợ bị chấm điểm, họ có thể **không ghi blocker hoặc không báo lỗi sớm**, làm dữ liệu và khả năng cải tiến xấu đi.
+If members fear grading, they will **hide blockers or delay flagging bugs**, poisoning data and improvement capability.
 
-### Một hành động có thể kiểm tra
+### An Actionable Experiment
 
-Không nên chỉ ghi: “Tăng phối hợp”.
+Avoid writing only: "Collaborate more."
 
-Nên ghi:
+Write instead:
 
-> “Trong ba story tiếp theo có dữ liệu tiến độ nhạy cảm, Product Owner, Developers và tester sẽ làm rõ ví dụ phân quyền trước khi bắt đầu, đồng thời bổ sung integration test chéo tài khoản. Đội sẽ xem lỗi phát hiện muộn và thời gian chờ làm rõ ở Retrospective kế tiếp.”
+> "For the next three stories touching sensitive progress data, the Product Owner, Developers, and tester will align on authorization examples before starting, adding cross-account integration tests. We will inspect late-caught bugs and clarification waits at next Retrospective."
 
-Hành động nhỏ, có phạm vi, người tham gia, bằng chứng và thời điểm xem lại có cơ hội tạo học hỏi hơn khẩu hiệu.
+Small actions with scope, participants, evidence, and review milestones generate far more learning than slogans.
 
-## 10. Mẫu “thẻ bối cảnh và bài học” để đội khác dùng được
+## 10. "Context & Lesson Card" Template Other Teams Can Actually Use
 
-Đội nguồn không cần viết báo cáo dài cho mọi chỉnh sửa. Một **thẻ ngắn** có thể lưu được những gì đội nhận cần biết.
+Originating teams need not write long reports for every tweak. A **short card** captures what receiving teams need.
 
 ~~~text
-TÊN BÀI HỌC:
-  Hoàn tất review trước khi bắt đầu thêm story
+LESSON TITLE:
+  Finish reviews before starting additional stories
 
-BỐI CẢNH ĐỘI NGUỒN:
-  Loại việc: tính năng sản phẩm theo mục tiêu
-  Nhịp: Sprint hai tuần
-  Điểm nghẽn: PR chờ review lâu, ít Increment đạt DoD
-  Phụ thuộc: chủ yếu nội bộ; có reviewer dự phòng
+SOURCE TEAM CONTEXT:
+  Work type: goal-driven product features
+  Cadence: two-week Sprints
+  Bottleneck: PRs waiting long for review; few Increments meeting DoD
+  Dependencies: mostly internal; backup reviewers available
 
-VẤN ĐỀ / DỮ LIỆU BAN ĐẦU:
-  Work item age và hàng chờ Review đang tăng
-  Định nghĩa start/finish, loại item và kỳ đo: ...
+PROBLEM / INITIAL DATA:
+  Work item age and Review queue climbing
+  Start/finish rules, item type, and measurement window: ...
 
-GIẢ THUYẾT:
-  Nếu ưu tiên review và giới hạn WIP, thời gian chờ có thể giảm
+HYPOTHESIS:
+  Prioritizing reviews and capping WIP will reduce wait times
 
-THỬ NGHIỆM:
-  Thời hạn: bốn tuần
-  Chính sách: hạn chế kéo thêm khi Review đầy; swarm giúp hoàn tất
-  Guardrail: không hạ DoD, không tăng lỗi production, không ép overtime
+EXPERIMENT:
+  Duration: four weeks
+  Policy: pause pulling when Review full; swarm to finish
+  Guardrails: keep DoD intact, no production defect spike, no forced overtime
 
-BẰNG CHỨNG:
-  Điều quan sát được:
-  Điều chưa chắc hoặc yếu tố cùng thay đổi:
-  Phản hồi trái chiều:
+EVIDENCE:
+  What was observed:
+  Uncertainties or concurrent changes:
+  Counter-feedback:
 
-ĐIỀU KIỆN CÓ THỂ ÁP DỤNG:
-  Có quyền và năng lực giúp review
-  Item được chia đủ rõ; workflow có start/finish nhất quán
+APPLICABILITY CONDITIONS:
+  Authority and skill capacity to assist reviews
+  Clearly sliced items; consistent start/finish workflow
 
-ĐIỀU KHÔNG NÊN SAO CHÉP MÁY MÓC:
-  Con số WIP limit; lịch họp; thứ tự ưu tiên sự cố
+DO NOT COPY BLINDLY:
+  Specific WIP number; meeting cadence; incident priority rules
 
-LỜI MỜI:
-  Đội khác có vấn đề tương tự có thể thử biến thể nhỏ
-  Người trao đổi / ngày xem lại:
+INVITATION:
+  Teams facing similar issues can trial a small variant
+  Contact / revisit date:
 ~~~
 
-**Không bịa số liệu nền** để làm bài học có vẻ thuyết phục. Nếu chưa đo đủ, ghi rõ “thiếu baseline” và xem đây là một giả thuyết cần kiểm chứng.
+**Never fabricate baseline numbers** to make a lesson sound convincing. If baseline data was missing, state "no baseline" openly and frame it as a hypothesis to test.
 
-### Bài học không thành công cũng đáng lưu
+### Failed Lessons Are Worth Saving Too
 
-Một đội thử pair 100% thời gian và thấy mệt mỏi, giảm khả năng làm việc độc lập, nhưng pairing ở phần tích hợp rủi ro cao lại hữu ích. **Bài học thất bại có điều kiện** có thể có giá trị lớn hơn một câu chuyện thành công đã được tô đẹp.
+A team trialed 100% pairing and found fatigue plus weaker solo independence, yet discovered pairing on high-risk integration slices paid off richly. **Conditional failure lessons** often carry more value than polished success stories.
 
-## 11. Các hình thức lan tỏa và cách chọn
+## 11. Sharing Formats and How to Choose
 
-| Hình thức | Phù hợp nhất khi | Bằng chứng đã chuyển giao | Rủi ro |
-| --- | --- | --- | --- |
-| **Lightning talk / demo ngắn** | Muốn nhiều người biết một vấn đề và lời giải | Người nghe hiểu vấn đề, biết nơi tìm bài học | Chỉ tăng nhận biết, chưa tạo kỹ năng |
-| **Workshop theo tình huống** | Cần thảo luận cách áp dụng với các điều kiện khác nhau | Mỗi đội có bản giả thuyết và điều chỉnh riêng | Dễ biến thành áp đặt một công thức |
-| **Pairing / shadowing chéo đội** | Tri thức ngầm hoặc module rủi ro cao | Người nhận tự chạy test, giải thích và sửa một việc nhỏ | Nếu chỉ xem người giỏi làm, phụ thuộc vẫn còn |
-| **Community of Practice (CoP)** | Có vấn đề lặp lại ở nhiều đội, cần học hỏi dài hạn | Nhiều đội thử, so sánh, cập nhật hướng dẫn có điều kiện | Dễ thành nhóm ban hành tiêu chuẩn không có quyền |
-| **Decision record / ADR** | Có quyết định kiến trúc và đánh đổi quan trọng | Hiểu lý do, bối cảnh và hệ quả cần xem lại | Tài liệu lỗi thời nếu không được bảo trì |
-| **Runbook / diễn tập** | Cần xử lý sự cố hoặc khôi phục | Người dự phòng thực hiện quy trình an toàn | Sao chép runbook sai hệ thống có thể nguy hiểm |
-| **Retrospective liên đội** | Một phụ thuộc hoặc sự cố đi qua nhiều ranh giới | Thấy cơ chế chờ/handoff và cam kết cải tiến | Quy lỗi cho đội khác thay vì sửa hệ thống |
-| **Thư viện ví dụ / test** | Có quy tắc hay hợp đồng cần kiểm chứng | Ví dụ có thể chạy hoặc điều chỉnh đúng nghĩa | Copy test không hiểu dữ liệu khiến “xanh giả” |
-| **Bản tin cải tiến ngắn** | Cần thông báo những thử nghiệm có kết quả mới | Người đọc biết kết luận, giới hạn và liên hệ | Dễ thành thông tin một chiều quá tải |
+| Format | Best Fit When | Evidence of Transfer | Risk |
+|---|---|---|---|
+| **Lightning talk / short demo** | Raising awareness of a problem and solution | Listeners grasp problem and know where lessons live | Builds awareness only, not skill |
+| **Scenario-based workshop** | Exploring how practices adapt across conditions | Each team drafts its own hypothesis and variant | Easily slides into mandating one recipe |
+| **Cross-team pairing / shadowing** | Tacit skills or high-risk modules | Recipient runs tests, explains, and fixes a small task | Passive watching leaves dependencies intact |
+| **Community of Practice (CoP)** | Recurring multi-team issues needing long-term learning | Teams trial, compare, and refine conditional guides | Risks acting as an unauthorized standard-mandating committee |
+| **Decision record / ADR** | Key architectural choices and trade-offs | Understands rationale, context, and revisit triggers | Goes stale if unmaintained |
+| **Runbook / game-day drill** | Incident handling and recovery | Backup responders execute recovery safely | Copying runbooks to mismatched systems can harm |
+| **Cross-team retrospective** | Dependencies or incidents crossing boundaries | Exposes wait/handoff mechanics and aligns commitments | Devolving into blaming the other team |
+| **Example / test library** | Shared business rules or contract checks | Runnable examples adapted with real comprehension | Blindly copying tests creates "false green" |
+| **Brief improvement digest** | Announcing fresh trial outcomes | Readers know conclusions, limits, and contacts | Turns into noisy one-way broadcast |
 
-Không nhất thiết dùng đủ các hình thức. Chọn theo **loại tri thức, người nhận, mức rủi ro và hành động cần có sau chia sẻ**.
+You do not need every format. Pick by **knowledge type, audience, risk, and desired post-share action**.
 
-## 12. Cộng đồng thực hành (Community of Practice) không phải phòng kiểm soát
+## 12. Communities of Practice Are Not Control Boards
 
-Một **Community of Practice (CoP)** có thể tập hợp những người quan tâm cùng một năng lực: kiểm thử API, trải nghiệm học viên, CI/CD, Kanban flow, bảo mật ứng dụng hoặc thực hành XP.
+A **Community of Practice (CoP)** brings together people caring about a shared craft: API testing, learner UX, CI/CD, Kanban flow, app security, or XP practices.
 
-### Mục đích có ích
+### Useful Purposes
 
-- Kết nối những người giải quyết vấn đề tương tự giữa các đội.
-- Trao đổi **bối cảnh và bằng chứng** thay vì chỉ trình bày quy tắc.
-- Thử nghiệm cách làm ở nhiều điều kiện khác nhau.
-- Xây dựng ví dụ, hướng dẫn và công cụ dùng chung khi thực sự có nhu cầu.
-- Phát hiện điểm nghẽn mang tính hệ thống mà một đội không tự xử lý được.
+- Connect people solving similar problems across teams.
+- Trade **context and evidence** rather than presenting rigid rules.
+- Trial practices under diverse conditions.
+- Build shared examples, guides, and tooling when genuine demand exists.
+- Spot systemic bottlenecks no single team can fix alone.
 
-### Một buổi CoP có giá trị
+### A Valuable CoP Session
 
-Chủ đề: **“Vì sao review chậm ở các loại công việc khác nhau?”**
+Topic: **"Why are reviews slow across different work types?"**
 
-1. Đội A trình bày bối cảnh phát triển sản phẩm và thực hành WIP đã thử.
-2. Đội B nêu ngoại lệ sự cố khẩn và lịch trực vận hành.
-3. Đội C mô tả phụ thuộc phê duyệt bảo mật từ bên ngoài.
-4. Cả nhóm tìm **nguyên tắc chung**: minh bạch việc chờ, giảm phụ thuộc chuyên gia, phản hồi sớm.
-5. Mỗi đội chọn **biến thể riêng** và guardrail cần bảo vệ.
-6. Lần sau đối chiếu kết quả, ghi điều kiện nào tạo khác biệt.
+1. Team A shares product-feature context and its WIP trial.
+2. Team B raises urgent incident exceptions and on-call rotations.
+3. Team C describes external security-approval waits.
+4. Together they extract **shared principles**: expose waiting, cut single-expert bottlenecks, seek early feedback.
+5. Each team chooses **its own variant** and guardrails.
+6. Next session compares results and logs which conditions mattered.
 
-### Ranh giới quyền hạn
+### Authority Boundaries
 
-CoP không tự động có quyền:
+A CoP does not automatically hold authority to:
 
-- Bỏ các trách nhiệm Scrum hoặc áp đặt một framework lên mọi đội.
-- Thay đổi chính sách bảo mật, quyền truy cập hay tiêu chuẩn chất lượng bắt buộc.
-- Phê duyệt release ngoài cơ chế quản trị hiện có.
-- Dùng dữ liệu flow để xếp hạng người hoặc đội.
+- Override Scrum accountabilities or impose one framework on every team.
+- Alter security policies, access permissions, or mandatory quality standards.
+- Approve releases outside existing governance.
+- Use flow metrics to rank people or teams.
 
-Khi cần một tiêu chuẩn toàn tổ chức, CoP có thể **đề xuất bằng chứng**, còn người có thẩm quyền thực sự phải xem xét và quyết định theo chính sách.
+When an org-wide standard seems needed, a CoP can **propose evidence**, while real decision authorities review and decide under policy.
 
-## 13. Chuẩn hóa cần thiết và quyền tự chủ địa phương
+## 13. Necessary Standardization vs. Local Autonomy
 
-Tôn trọng bối cảnh không đồng nghĩa mỗi đội tự phát minh mọi quy tắc, khiến người dùng hoặc các đội liên quan không thể hợp tác.
+Respecting context does not mean each team invents every rule, breaking interoperability for users or partner teams.
 
-### Một mô hình hai tầng
+### A Two-Tier Model
 
-| Tầng | Nên nhất quán ở đâu? | Ví dụ |
-| --- | --- | --- |
-| **Ranh giới bắt buộc** | An toàn dữ liệu, hợp đồng liên hệ thống, nghĩa vụ, tiêu chuẩn chất lượng áp dụng, định nghĩa quyền quyết định | API phải phân quyền đúng; Increment Scrum đạt DoD; schema tương thích theo contract |
-| **Không gian lựa chọn của đội** | Nhịp trao đổi, WIP limit thử, cách chia story, pairing, công cụ trực quan, cách cải tiến | Đội A dùng Daily Scrum và WIP; đội B flow-first có replenishment; đội C tập trung contract test |
+| Tier | Where Consistency Is Needed? | Examples |
+|---|---|---|
+| **Mandatory boundaries** | Data safety, inter-system contracts, compliance, applicable quality standards, decision rights | APIs enforce authz; Scrum Increments meet DoD; schemas stay contract-compatible |
+| **Team choice space** | Sync cadence, trial WIP limits, story slicing, pairing, visual tools, improvement methods | Team A uses Daily Scrum + WIP; Team B runs flow-first replenishment; Team C focuses contract tests |
 
-Một tiêu chuẩn chung tốt giải thích:
+A good shared standard explains:
 
-1. **Rủi ro hoặc nhu cầu nào** khiến cần nhất quán.
-2. **Điều bắt buộc** phải đạt, không chỉ một bộ thao tác hình thức.
-3. **Bằng chứng kiểm tra** và trách nhiệm ra quyết định.
-4. **Không gian có thể tùy biến** theo sản phẩm/đội.
-5. **Cơ chế đề xuất ngoại lệ hoặc cải tiến tiêu chuẩn** khi điều kiện thay đổi.
+1. **Which risk or need** justifies consistency.
+2. **Mandatory outcome** to satisfy, not mere surface steps.
+3. **Verification evidence** and decision accountability.
+4. **Where teams may customize** by product/context.
+5. **How to propose exceptions or updates** when conditions shift.
 
-### Ví dụ về Definition of Done
+### Definition of Done Example
 
-Nếu một tổ chức yêu cầu kiểm thử phân quyền cho sản phẩm có dữ liệu học viên, một đội không thể bỏ chỉ vì theo Kanban thay vì Scrum. Nhưng đội có thể chọn **kỹ thuật và cấu trúc test phù hợp** với API của mình, miễn đạt tiêu chuẩn và nghĩa vụ liên quan.
+If organizational policy mandates authorization testing for learner-data products, a team cannot skip it simply because they use Kanban instead of Scrum. Still, the team chooses **fitting test techniques and structure** for its APIs while meeting the standard and obligations.
 
-### Một cảnh báo về “tự chủ giả”
+### Warning Against "Fake Autonomy"
 
-Nếu quản lý nói “Các đội tự chọn phương pháp”, nhưng bắt mọi đội giữ cùng WIP limit, số story point và số buổi họp do người khác quy định, tự chủ chỉ còn ở tên gọi. Ngược lại, nếu không ai chịu trách nhiệm cho contract và dữ liệu dùng chung, sự linh hoạt có thể tạo lỗi tích hợp nghiêm trọng.
+If management says "Teams pick their own methods," yet mandates identical WIP limits, story-point targets, and meeting schedules for everyone, autonomy exists in name only. Conversely, if nobody owns shared contracts and data integrity, flexibility creates severe integration failures.
 
-## 14. Khi nào một kinh nghiệm từ đội khác đáng thử?
+## 14. When Is Another Team's Lesson Worth Trialing?
 
-Đội nhận không nên đánh giá chỉ theo uy tín của người kể. Hãy so sánh **vấn đề, cơ chế, điều kiện và chi phí thử**.
+Receiving teams should not judge solely by the presenter's prestige. Compare **problem, mechanism, conditions, and trial cost**.
 
-### Ma trận phù hợp
+### Fit Matrix
 
-| Câu hỏi | Dấu hiệu thuận lợi | Tín hiệu cần thận trọng |
-| --- | --- | --- |
-| Vấn đề có giống nhau? | Cùng loại thời gian chờ/thiếu phản hồi | Đội A bị review nghẽn, đội B chủ yếu chờ pháp lý |
-| Cơ chế có thể tác động ở đội mình? | Có thể bố trí năng lực review hoặc test sớm | Không có quyền điều chỉnh nguồn gây nghẽn |
-| Rủi ro kỹ thuật tương tự? | Dữ liệu, API và DoD có ranh giới hiểu được | Dịch vụ nhạy cảm hoặc phụ thuộc khác hoàn toàn |
-| Có thể thử nhỏ và đảo ngược? | Chính sách WIP, cách refinement, nhịp pairing | Migration dữ liệu hoặc contract công khai khó đổi |
-| Có baseline hoặc bằng chứng đầu vào? | Có lịch sử age, blocked, rework, lỗi | Chỉ có cảm giác hoặc dashboard thiếu định nghĩa |
-| Có người phối hợp và quyền quyết định? | Đội nhận thực sự có quyền và năng lực thực hiện | Thử nghiệm bị áp đặt, thiếu người gỡ blocker |
-| Guardrail có rõ? | DoD, chất lượng, sự cố và bền vững được bảo vệ | Muốn bỏ test/phê duyệt bắt buộc để tăng throughput |
+| Question | Favorable Sign | Caution Signal |
+|---|---|---|
+| Is the problem similar? | Same wait/feedback gap | Team A clogged in reviews; Team B mostly waits on legal |
+| Can the mechanism operate here? | Can shift review/test capacity | No authority over bottleneck source |
+| Are technical risks comparable? | Data, API, DoD boundaries understood | Sensitive service or totally different dependencies |
+| Can it be trialed small and reversed? | WIP rule, refinement habit, pairing cadence | Data migration or public contracts hard to undo |
+| Do we have baseline/entry evidence? | History of age, blocked, rework, bugs | Only gut feel or undefined dashboards |
+| Are collaborators and decision rights ready? | Receiving team holds authority and capacity | Trial imposed top-down without unblocking help |
+| Are guardrails clear? | DoD, quality, incidents, pace protected | Temptation to skip mandatory tests/approvals to raise throughput |
 
-### Ba lựa chọn đều có thể hợp lý
+### All Three Choices Can Be Sound
 
-- **Thử ngay với phạm vi nhỏ** nếu có vấn đề phù hợp, rủi ro thấp, đo được và dễ đảo ngược.
-- **Khám phá trước** nếu thiếu hiểu biết về phụ thuộc, API, dữ liệu hoặc quyền ra quyết định.
-- **Không áp dụng lúc này** nếu không có vấn đề tương tự hoặc chi phí/rủi ro vượt lợi ích có căn cứ.
+- **Trial small now** if the problem matches, risk is low, measurable, and reversible.
+- **Explore first** if lacking clarity on dependencies, APIs, data, or decision rights.
+- **Skip for now** if no matching problem exists or cost/risk outweighs grounded benefit.
 
-**Không thử** cũng là quyết định có trách nhiệm khi nêu rõ lý do và điều kiện để xem lại; đó không phải mặc định là chống đổi mới.
+**Choosing not to adopt** is responsible when backed by clear rationale and revisit triggers—it is not automatically anti-innovation.
 
-## 15. Thiết kế thử nghiệm cải tiến ở bối cảnh mới
+## 15. Designing an Improvement Experiment in a New Context
 
-Một thử nghiệm tốt không bắt đầu bằng câu “Chúng ta sẽ làm giống đội A”. Nó bắt đầu bằng **vấn đề và giả thuyết của đội B**.
+A good experiment never starts with "We will copy Team A." It starts with **Team B's own problem and hypothesis**.
 
-### Mẫu thử nghiệm
+### Experiment Template
 
 ~~~text
-ĐỘI NHẬN / BỐI CẢNH:
-  Sản phẩm, loại công việc, nhịp, phụ thuộc và ràng buộc chính
+RECEIVING TEAM / CONTEXT:
+  Product, work type, cadence, dependencies, key constraints
 
-VẤN ĐỀ HIỆN TẠI:
-  Ví dụ: 40% item chờ review quá thời gian tham chiếu
-  Định nghĩa đo, loại item và kỳ dữ liệu:
+CURRENT PROBLEM:
+  Example: 40% of items wait in review past reference threshold
+  Metric definition, item type, data window:
 
-BÀI HỌC THAM KHẢO:
-  Đội nguồn và điều kiện thành công
-  Cơ chế được cho là tạo tác động:
-  Điều không thể sao chép nguyên trạng:
+REFERENCE LESSON:
+  Originating team and success conditions
+  Suspected mechanism creating impact:
+  What cannot be copied verbatim:
 
-GIẢ THUYẾT CỦA ĐỘI NHẬN:
-  Nếu [thay đổi nhỏ], chúng ta kỳ vọng [kết quả] vì [cơ chế]
+RECEIVING TEAM HYPOTHESIS:
+  If [small change], we expect [outcome] because [mechanism]
 
-CAN THIỆP:
-  Chính sách mới và những việc không thay đổi
-  Ai tham gia / quyền quyết định:
-  Thời hạn và điểm xem lại:
+INTERVENTION:
+  New policy and what stays unchanged
+  Participants / decision authority:
+  Duration and review milestone:
 
-BẰNG CHỨNG:
-  Chỉ số flow/chất lượng/outcome cần theo dõi
-  Phản hồi định tính cần thu
-  Dữ liệu trước thử và giới hạn:
+EVIDENCE:
+  Flow/quality/outcome metrics to watch
+  Qualitative feedback to gather
+  Baseline data and limitations:
 
-GUARDRAIL:
-  Không hạ DoD, không tăng rủi ro dữ liệu
-  Không kéo dài overtime; giữ xử lý sự cố khẩn
+GUARDRAILS:
+  Do not lower DoD; do not raise data risk
+  No extended overtime; preserve urgent incident response
 
-QUYẾT ĐỊNH:
-  Giữ / điều chỉnh / bỏ / cần thêm thông tin
-  Phản hồi để cập nhật bài học dùng chung:
+DECISION:
+  Keep / adjust / drop / gather more info
+  Feedback sent back to update shared knowledge:
 ~~~
 
-### Phân biệt giả thuyết với cam kết thành tích
+### Hypothesis vs. Performance Promise
 
-> “Chúng tôi thử một WIP limit thấp hơn để xem có giảm chờ review hay không.”
+> "We are trialing a lower WIP limit to see whether review waits shrink."
 
-khác với:
+differs from:
 
-> “Áp dụng WIP = 2 chắc chắn giảm cycle time 30%.”
+> "Setting WIP = 2 will definitely cut cycle time 30%."
 
-Câu sau tạo kỳ vọng nhân quả và độ chính xác chưa có bằng chứng. Trong Agile, **thử nghiệm dùng để học**, không nhằm chứng minh cấp trên đã đúng từ trước.
+The latter asserts unproven causation and precision. In Agile, **experiments exist to learn**, not to prove management right in advance.
 
-## 16. Đo tác động mà không bắt đội giống nhau
+## 16. Measuring Impact Without Forcing Teams to Look Identical
 
-Các đội có thể chia sẻ **khái niệm đo lường** nhưng không nhất thiết dùng **cùng ngưỡng hoặc cùng mục tiêu**.
+Teams can share **measurement concepts** without enforcing **identical thresholds or targets**.
 
-### Những loại bằng chứng cần cân bằng
+### Evidence Categories to Balance
 
-| Nhóm | Ví dụ | Cách diễn giải |
-| --- | --- | --- |
-| **Dòng công việc** | Work item age, throughput, cycle time, blocked time, WIP | Đánh giá khả năng hoàn tất và điểm nghẽn với start/finish rõ |
-| **Làm lại/chất lượng** | Rework do hiểu sai, lỗi tích hợp, reopened, sự cố production | Xem loại lỗi, mức nghiêm trọng và khả năng phát hiện |
-| **Năng lực học hỏi** | Người khác có thể tự review/sửa module; số bài học có thử nghiệm thực | Không chỉ đếm lượt xem tài liệu hoặc số buổi workshop |
-| **Kết quả sản phẩm** | Task success, lỗi người dùng gặp, tỷ lệ quay lại hoặc thời gian tìm bài | Cần xét cohort, thay đổi tracking và yếu tố gây nhiễu |
-| **Cộng tác và tin cậy** | Có thể nêu blocker, trao đổi chéo đội, phản hồi về khả năng áp dụng | Dựa trên nhận định có ngữ cảnh; tránh quy kết cá nhân |
-| **Sự bền vững** | Overtime, mức gián đoạn, mất tập trung, kiệt sức | Cải tiến không có giá trị nếu chỉ đạt nhờ làm thêm kéo dài |
+| Group | Examples | How to Interpret |
+|---|---|---|
+| **Workflow** | Work item age, throughput, cycle time, blocked time, WIP | Gauge completion capability and bottlenecks with clear start/finish |
+| **Rework / quality** | Misunderstanding rework, integration bugs, reopened items, production incidents | Watch bug class, severity, and detection capability |
+| **Learning capability** | Peers can review/fix modules solo; lessons tested in practice | Go beyond doc views or workshop attendance |
+| **Product outcomes** | Task success, user-facing errors, return rate, time to find lessons | Account for cohorts, tracking edits, and confounders |
+| **Collaboration & trust** | Safe blocker reporting, cross-team alignment, usability feedback | Grounded in context; never judge individuals |
+| **Sustainability** | Overtime, interruption rate, focus loss, burnout | Gains achieved via sustained overtime are worthless |
 
-### Ví dụ cùng tín hiệu, khác ngữ cảnh
+### Same Signal, Different Context Example
 
-Đội A và B đều đo **cycle time** nhưng:
+Both Teams A and B measure **cycle time**, yet:
 
-- A đếm story phát triển tính năng từ bắt đầu đến Increment đạt DoD.
-- B đếm yêu cầu hỗ trợ từ bắt đầu xử lý đến khi phục hồi dịch vụ/đóng yêu cầu theo chính sách.
+- A measures product stories from start to Increment meeting DoD.
+- B measures support requests from triage start to service restoration/closure per policy.
 
-Hai số trung bình **không phải một bảng xếp hạng năng suất**. Khác loại item, ranh giới, tác động và độ khẩn làm so sánh trực tiếp thiếu cơ sở.
+Comparing their averages is **not a productivity ranking**. Different item types, boundaries, impacts, and urgencies make direct comparisons baseless.
 
-### Giới hạn so sánh trước/sau
+### Limits of Before/After Comparison
 
-Nếu sau khi học từ đội khác, cycle time giảm, cần hỏi:
+If cycle time falls after learning from another team, ask:
 
-1. Có đổi cách chia item hay định nghĩa Done không?
-2. Có thay nhân sự, CI, phụ thuộc hoặc loại công việc không?
-3. Có một vài item già chưa Done bị loại khỏi mẫu không?
-4. Có thay đổi quy tắc ghi blocker/rework khiến số “đẹp” hơn không?
-5. Chất lượng hoặc outcome người dùng có đổi theo hướng không mong muốn?
+1. Did item splitting or Done definitions change?
+2. Did staffing, CI, dependencies, or work mix shift?
+3. Were several old open items excluded from the sample?
+4. Did blocker/rework logging change to beautify charts?
+5. Did quality or user outcomes degrade unexpectedly?
 
-Một kết quả thuận lợi trong mẫu nhỏ **gợi ý tiếp tục điều tra**, chưa tự chứng minh toàn bộ tác động do thực hành mới gây ra.
+A positive result in a small sample **suggests continuing investigation**, rather than proving the new practice alone drove everything.
 
-## 17. Lan tỏa qua dữ liệu định tính và câu chuyện có ngữ cảnh
+## 17. Spreading Knowledge via Qualitative Data and Contextual Stories
 
-Số liệu giúp thấy xu hướng nhưng nhiều tri thức chuyển giao nằm ở **quyết định và khó khăn đã gặp**.
+Metrics spot trends, yet much transferable wisdom lives in **decisions made and hurdles faced**.
 
-### Ví dụ thảo luận sau một thử nghiệm pairing
+### Example Discussion After a Pairing Trial
 
-> **Đội nguồn:** “Chúng tôi pair ở phần phân quyền. Hai người cùng xem test, giảm câu hỏi review lặp.”
+> **Source team:** "We paired on authorization. Reviewing tests together cut repeated review back-and-forth."
 >
-> **Đội nhận:** “Chúng tôi ở hai múi giờ, không thể pair cả buổi. Phần rủi ro cao nào nhất cần thời gian đồng bộ?”
+> **Receiving team:** "We span two time zones and can't pair all day. Which high-risk part most needs synchronous alignment?"
 >
-> **Đội nguồn:** “Quy tắc kiểm tra quyền trước khi trả dữ liệu là phần dễ hiểu sai. Hãy thử đồng bộ ngắn để chốt ví dụ, sau đó review bất đồng bộ và chạy integration test.”
+> **Source team:** "Permission checks right before returning data are easiest to misread. Try a short sync to lock examples, then review asynchronously and run integration tests."
 >
-> **Đội nhận:** “Chúng tôi sẽ thử trên hai user story đầu và xem lỗi phát hiện muộn, thời gian chờ và khả năng người thứ hai tự sửa.”
+> **Receiving team:** "We'll trial that on our next two stories and watch late defects, wait times, and whether a second engineer can edit solo."
 
-Điều được truyền là **cơ chế phản hồi sớm và chia sẻ hiểu biết**, không phải yêu cầu phải ngồi cùng nhau tám giờ.
+What transferred was **the mechanism of early feedback and shared comprehension**, not a mandate to sit together eight hours a day.
 
-### Cân bằng lời kể và dữ liệu
+### Balancing Narrative and Data
 
-Trong báo cáo chia sẻ, nên có:
+A shared report should contain:
 
-- Một ví dụ thật về **trạng thái trước, sau và điều gì đã thay đổi**.
-- Số liệu hoặc quan sát định tính có **nguồn và giới hạn**.
-- Những phản hồi không đồng thuận hoặc trường hợp thất bại.
-- Điều kiện kỹ thuật, tổ chức và quy định ảnh hưởng kết quả.
-- Câu hỏi mở để đội khác kiểm chứng.
+- One real example of **before, after, and what shifted**.
+- Quantitative or qualitative evidence with **sources and limits**.
+- Dissenting views or failed cases.
+- Technical, organizational, and regulatory conditions shaping outcomes.
+- Open questions for other teams to test.
 
-Không cần công khai thông tin cá nhân, mã nguồn nhạy cảm hoặc ticket khách hàng ngoài phạm vi được phép chỉ để câu chuyện có vẻ thuyết phục.
+Never expose PII, sensitive code, or unauthorized customer tickets just to make a story persuasive.
 
-## 18. Tình huống xuyên suốt: ba đội học cách giảm thời gian chờ
+## 18. End-to-End Case: Three Teams Learning to Cut Wait Times
 
-### 18.1. Bối cảnh
+### 18.1. Context
 
-Một tổ chức phát triển nền tảng học trực tuyến có ba đội:
+An online learning platform has three teams:
 
-- **Đội A – Sản phẩm học tập:** Phát triển tính năng theo Product Goal, dùng Scrum với Sprint hai tuần; thường có nhiều story chờ review.
-- **Đội B – Vận hành và hỗ trợ API:** Nhận yêu cầu liên tục và sự cố production; dùng Kanban flow-first với chính sách expedite.
-- **Đội C – Tích hợp doanh nghiệp:** Phụ thuộc API đối tác và quyết định về dữ liệu; ưu tiên hợp đồng tích hợp và kiểm thử.
+- **Team A – Learning Product:** builds goal-driven features in two-week Scrum Sprints; stories often queue for review.
+- **Team B – Ops & API Support:** handles continuous requests and production incidents; runs flow-first Kanban with expedite policies.
+- **Team C – Enterprise Integrations:** depends on partner APIs and data rulings; prioritizes integration contracts and testing.
 
-Các đội cùng muốn **giao thay đổi đáng tin cậy hơn**, nhưng không có cùng loại việc, rủi ro và quyền quyết định.
+All three want **more reliable change delivery**, yet differ in work types, risks, and authority.
 
-### 18.2. Đội A thử và nhận kết quả
+### 18.2. Team A Trials and Sees Results
 
-Trong bốn tuần đầu, dữ liệu **giả định** của A cho thấy:
+Over four initial weeks, Team A's **hypothetical** data shows:
 
-| Tín hiệu | Trước thử | Sau thử WIP/review | Giới hạn kết luận |
-| --- | --- | --- | --- |
-| Throughput / 4 tuần | 16 item | 19 item | Loại item có thể khác |
-| WIP trung bình | 11 | 8 | Có giảm lượng việc cùng lúc |
-| Cycle time trung vị | 10 ngày | 8 ngày | Cần xem phân bố đuôi dài |
-| Median blocked time của item từng blocked | 4 ngày | 2 ngày | Phụ thuộc cách ghi blocker |
-| Lỗi nghiêm trọng phát hiện sau release | 1 | 1 | Mẫu quá ít để kết luận an toàn hơn |
+| Signal | Pre-Trial | Post WIP/Review Trial | Conclusion Limits |
+|---|---:|---:|---|
+| Throughput / 4 weeks | 16 items | 19 items | Work mix may differ |
+| Average WIP | 11 | 8 | Less concurrent work |
+| Median cycle time | 10 days | 8 days | Check long-tail spread |
+| Median blocked time (of blocked items) | 4 days | 2 days | Depends on blocker hygiene |
+| Severe post-release defects | 1 | 1 | Sample too tiny for safety claims |
 
-Đội A mô tả can thiệp:
+Team A describes its intervention:
 
-1. Chia story thành lát cắt nhỏ hơn khi phù hợp.
-2. Dùng WIP limit thử nghiệm tại Đang làm/Review.
-3. Khi Review đầy, ưu tiên hỗ trợ review và test trước khi kéo thêm.
-4. Dùng Daily Scrum để kiểm tra Sprint Goal và những item già/blocked.
-5. Giữ Definition of Done và kiểm tra chất lượng.
+1. Split stories into smaller slices where sensible.
+2. Trial WIP limits on In Progress / Review.
+3. When Review fills, help review and test before pulling more.
+4. Use Daily Scrum to check Sprint Goal and aging/blocked items.
+5. Keep Definition of Done and quality checks intact.
 
-Đội A không khẳng định WIP limit là nguyên nhân duy nhất vì cùng kỳ có thể đã thay đổi năng lực reviewer hoặc CI.
+Team A avoids claiming WIP alone caused everything because reviewer availability or CI may also have shifted.
 
-### 18.3. Đội B nghe và điều chỉnh khác
+### 18.3. Team B Listens and Adapts Differently
 
-Đội B đang chịu trách nhiệm xử lý sự cố có thể gây mất tiến độ học. Họ không thể dùng nguyên **WIP limit và chính sách ưu tiên** của A vì:
+Team B handles incidents risking lost learning progress. It cannot copy Team A's **WIP limit and priority rules** verbatim because:
 
-- Có sự cố nghiêm trọng cần phản ứng ngay.
-- Có lịch trực và năng lực hỗ trợ không cố định.
-- Chất lượng dịch vụ và thời gian khôi phục quan trọng hơn số story Done.
+- Severe incidents require immediate response.
+- On-call rotations make support capacity variable.
+- Service quality and recovery time outrank story counts Done.
 
-B học **nguyên tắc hoàn tất trước khi bắt đầu thêm**, nhưng thử:
+Team B adopts **finishing before starting more**, yet trials:
 
-- Một hàng **expedite** có tiêu chí nghiêm trọng và quyền quyết định rõ.
-- WIP limit riêng cho loại yêu cầu thường, không chặn xử lý sự cố theo chính sách.
-- Buổi flow review ngắn tập trung item đang blocked và work item age.
-- Chính sách dành năng lực hỗ trợ review/kiểm chứng khôi phục.
-- Tín hiệu: blocked time, cycle time theo loại yêu cầu, lỗi lặp và thời gian khôi phục.
+- An **expedite** lane with strict severity criteria and decision authority.
+- A WIP cap dedicated to standard requests, never blocking policy-compliant incident response.
+- Brief flow reviews targeting blocked items and work item age.
+- Reserved capacity for reviewing/verifying fixes.
+- Signals: blocked time, cycle time by request class, recurring bugs, and recovery time.
 
-B **không cần tự nhận đang dùng Scrum** chỉ vì học một hoạt động từ đội Scrum. Điều quan trọng là hoạt động giải quyết vấn đề của B.
+Team B **does not need to call itself Scrum** just because it learned from a Scrum team. What matters is solving Team B's bottleneck.
 
-### 18.4. Đội C lại học một bài khác
+### 18.4. Team C Learns a Different Lesson
 
-Đội C không bị review nghẽn là chính; họ phải **làm lại nhiều vòng vì hợp đồng API chưa rõ**.
+Team C's main bottleneck is not reviews—it suffers **rework cycles from unclear API contracts**.
 
-C không ưu tiên hạ WIP ngay mà thử:
+Instead of cutting WIP first, Team C trials:
 
-1. Làm rõ các ví dụ nghiệp vụ với đối tác trước khi kéo một việc tích hợp lớn.
-2. Viết contract test cho response, lỗi và version.
-3. Pair developer hiểu API với tester hiểu dữ liệu biên.
-4. Tích hợp sớm qua CI thay vì đợi cuối Sprint.
-5. Theo dõi blocker do quyết định/đối tác và rework do hợp đồng.
+1. Clarifying business examples with partners before pulling large integrations.
+2. Writing contract tests for responses, errors, and versioning.
+3. Pairing an API-fluent developer with an edge-case-fluent tester.
+4. Integrating early via CI instead of waiting until Sprint end.
+5. Tracking partner/decision blockers and contract rework.
 
-Nguyên tắc chung mà ba đội học được là **giảm chờ và phát hiện sai lệch sớm**, nhưng **đòn bẩy phù hợp khác nhau**.
+The shared principle across all three teams is **cutting waits and catching mismatches early**, yet **their effective levers differ**.
 
-### 18.5. Buổi chia sẻ sau bốn tuần
+### 18.5. Cross-Team Sharing After Four Weeks
 
-Đội A, B và C trình bày theo cùng cấu trúc:
+Teams A, B, and C present using a shared structure:
 
-| Câu hỏi | A – Sản phẩm | B – Vận hành | C – Tích hợp |
-| --- | --- | --- | --- |
-| Vấn đề chính? | PR chờ review | Sự cố và việc thường tranh năng lực | Phụ thuộc hợp đồng API |
-| Thực hành thử? | WIP + swarm review | Expedite + quản lý aging/blocked | Ví dụ hợp đồng + contract test |
-| Điều giữ chung? | Minh bạch flow, DoD và chất lượng | Minh bạch flow, chất lượng dịch vụ | Minh bạch rủi ro, test và chất lượng |
-| Điều không sao chép? | Giới hạn WIP của B | Nhịp Sprint của A | Chính sách trực sự cố của B |
-| Bằng chứng cần so? | Age/cycle time, lỗi | Thời gian khôi phục, blocked, lỗi | Rework tích hợp, blocked, CI |
+| Question | A – Product | B – Operations | C – Integration |
+|---|---|---|---|
+| Main problem? | PR review queues | Incidents & routine tasks competing for capacity | API contract dependencies |
+| Trialed practice? | WIP + review swarming | Expedite + aging/blocked management | Contract examples + contract tests |
+| Shared non-negotiables? | Flow visibility, DoD, quality | Flow visibility, service quality | Risk visibility, tests, quality |
+| Not copied? | Same WIP cap & Sprint framing | Scrum Sprint boundaries | Review-only tactics |
+| Evidence compared? | Age/cycle time, bugs | Recovery time, blocked, bugs | Integration rework, blocked, CI |
 
-Nhóm đưa bài học chung vào thư viện nội bộ theo **cơ chế và điều kiện**, không ban hành một “quy trình Agile thống nhất” gồm tất cả thực hành cho cả ba đội.
+The teams publish shared lessons into an internal library organized by **mechanisms and conditions**, rather than decreeing one "unified Agile process" across all three.
 
-### 18.6. Điều gì thật sự chứng minh lan tỏa?
+### 18.6. What Proves Knowledge Truly Spread?
 
-Không phải số người nghe buổi chia sẻ, mà là:
+Not talk attendance, but:
 
-- B chọn được chính sách không gây cản trở xử lý khẩn.
-- C phát hiện quy tắc API thiếu sớm hơn trước.
-- A nhận ra khi nào WIP limit quá chặt và cần điều chỉnh.
-- Ba đội có thể giải thích **vì sao** mình chọn cách làm và đánh giá kết quả bằng dữ liệu phù hợp.
-- Những bài học trái chiều được đưa trở lại nội dung dùng chung.
+- B built a policy that never blocks urgent incidents.
+- C caught missing API rules sooner than before.
+- A learned when WIP limits grow too tight and require tuning.
+- All three teams can explain **why** they chose their practices and evaluate via fitting data.
+- Counter-lessons fed back into shared guidance.
 
-## 19. Tình huống thứ hai: chia sẻ sau sự cố dữ liệu
+## 19. Second Scenario: Sharing Lessons After a Data Incident
 
-### 19.1. Sự cố giả định
+### 19.1. Hypothetical Incident
 
-Một đội phát hiện ứng dụng có lúc hiển thị tiến độ của tài khoản A sau khi B đăng nhập trên cùng thiết bị. Đây là sự cố có thể ảnh hưởng **quyền riêng tư**, cần được xử lý theo chính sách bảo mật và mức nghiêm trọng thực tế.
+A team discovers the app occasionally shows Account A's progress after Account B logs in on the same device. This threatens **privacy** and requires handling per security policy and real severity.
 
-Điều không nên làm là chỉ gửi thông báo:
+What never to do is blast out:
 
-> “Từ nay mọi đội phải xóa cache khi đăng xuất.”
+> "From now on every team must clear cache on logout."
 
-Vì các đội có thể dùng token, session, cache, API và cơ chế đa thiết bị khác nhau. Xóa cache ở một vị trí có thể chưa xử lý **response cũ đến muộn** hoặc truy vấn API không phân quyền.
+Teams may use different tokens, sessions, caches, APIs, and multi-device flows. Clearing one cache leaves **late-arriving stale async responses** or unauthorized API queries exposed.
 
-### 19.2. Chia sẻ ở mức cơ chế
+### 19.2. Sharing at the Mechanism Level
 
-Đội nguồn nên truyền đạt:
+The source team should share:
 
-- **Kịch bản lỗi:** A đăng xuất, B đăng nhập, response bất đồng bộ của A đến trễ và dữ liệu sai phiên được hiển thị.
-- **Tài sản cần bảo vệ:** Tiến độ riêng của mỗi tài khoản.
-- **Cơ chế có thể gây lỗi:** Cache/session không phân vùng đúng hoặc không kiểm tra tính hợp lệ của response khi trạng thái phiên đổi.
-- **Kiểm soát cần có:** Phân quyền ở ranh giới server; cách quản lý cache/phiên phù hợp; kiểm tra response đến muộn; không tin danh tính tùy ý từ client.
-- **Bằng chứng:** Test tái hiện, test hồi quy, kết quả review và giám sát theo quy định.
-- **Giới hạn:** Hệ thống khác có thể dùng kiến trúc/điều kiện đồng bộ khác.
+- **Failure scenario:** A logs out, B logs in, A's async response arrives late, rendering wrong-session data.
+- **Asset to protect:** per-account private learning progress.
+- **Likely failure mechanisms:** unpartitioned cache/session or missing response validity checks when session state changes.
+- **Required controls:** server-side authorization; proper cache/session scoping; late-response validation; never trusting arbitrary client identity.
+- **Evidence:** reproduction tests, regression tests, review records, compliant monitoring.
+- **Limitations:** other systems may differ in architecture and concurrency models.
 
-### 19.3. Phần phải thống nhất, phần được tùy biến
+### 19.3. What Must Be Uniform vs. Customizable
 
-**Phải bảo vệ thống nhất:** Không cho tài khoản B đọc/hiển thị dữ liệu riêng của A; kiểm thử quyền theo chính sách và nghĩa vụ áp dụng.
+**Must protect uniformly:** never let Account B read/display Account A's private data; test permissions per policy and obligations.
 
-**Có thể khác cách thực hiện:** Cấu trúc cache key, session boundary, version check, kiến trúc backend và cách test tích hợp theo hệ thống.
+**Implementation can differ:** cache keys, session boundaries, version checks, backend architecture, and integration test style per system.
 
-### 19.4. Chia sẻ không đồng nghĩa mở rộng dữ liệu nhạy cảm
+### 19.4. Sharing Never Means Exposing Sensitive Data
 
-Báo cáo dùng **mẫu dữ liệu giả định hoặc đã xử lý an toàn**, chỉ cung cấp chi tiết kỹ thuật cho người cần biết. Không đăng token, định danh học viên thật, request chứa dữ liệu cá nhân hay log nhạy cảm vào diễn đàn chung.
+Reports use **synthetic or safely sanitized examples**, restricting deep technical details to need-to-know audiences. Never paste tokens, real learner IDs, PII-laden requests, or sensitive logs into open channels.
 
-Một cuộc post-incident review có tinh thần học hỏi **không loại bỏ nghĩa vụ báo cáo, kiểm toán hoặc trách nhiệm xử lý sự cố** khi chúng áp dụng.
+A learning-focused post-incident review **never waives reporting, audit, or incident-handling obligations** where applicable.
 
-## 20. Cải tiến liên đội: khi nguyên nhân nằm ở ranh giới tổ chức
+## 20. Cross-Team Improvement: When Causes Live at Organizational Boundaries
 
-Nhiều vấn đề không thuộc riêng một đội:
+Many issues belong to no single team:
 
-- Đội UI đợi API backend nhưng hai bên không thống nhất version.
-- Developer đợi môi trường test do nhóm nền tảng quản lý.
-- Product Owner đợi quyền quyết định từ đối tác ngoài.
-- Tester chỉ được tham gia ở cuối luồng nên phát hiện sai yêu cầu muộn.
-- Nhiều đội dùng một quy tắc dữ liệu nhưng có ba phiên bản khác nhau.
+- UI waits on backend APIs without aligned versioning.
+- Developers wait on test environments owned by a platform team.
+- Product Owner awaits decisions from external partners.
+- Testers join at the end and spot misunderstood requirements late.
+- Multiple teams share one data rule implemented three inconsistent ways.
 
-Trong các tình huống này, một retrospective chỉ trong một đội có thể **không có đủ quyền sửa nguyên nhân**.
+In such cases, single-team retrospectives often **lack authority to fix the root**.
 
-### Cách tổ chức một cuộc trao đổi liên đội
+### Organizing a Cross-Team Exchange
 
-1. **Dùng timeline chung** từ yêu cầu đến Done; ghi các mốc chờ và quyết định có bằng chứng.
-2. **Mời đúng các vai trò**: bên yêu cầu, bên cung cấp, người quyết định về chất lượng và phụ thuộc liên quan.
-3. **Tìm cơ chế khiến thời gian chờ xuất hiện**, không tìm đội “có lỗi”.
-4. **Xác định ranh giới quyết định:** Ai có quyền thay contract, ai chốt ví dụ, ai sửa pipeline?
-5. **Thử một thay đổi có phạm vi:** Contract test, lịch trao đổi rủi ro, quyền tự phục vụ môi trường hoặc handoff rõ.
-6. **Theo dõi blocked time và chất lượng**, rồi chia sẻ kết quả.
+1. **Build one shared timeline** from request to Done; log evidenced waits and decisions.
+2. **Invite the right roles:** requesters, providers, quality decision makers, dependency owners.
+3. **Locate mechanisms creating waits**, never hunting which team is "at fault."
+4. **Clarify decision boundaries:** who owns contract changes, examples, pipeline fixes?
+5. **Trial one bounded change:** contract tests, risk-sync cadence, self-service environments, crisp handoffs.
+6. **Track blocked time and quality**, then share outcomes.
 
-### Sửa hệ thống, không chỉ nhắc “giao tiếp tốt hơn”
+### Fix the System, Not Just "Communicate Better"
 
-Nếu ba đội đều chờ một chuyên gia hạ tầng duy nhất, mở thêm workshop giao tiếp không giải quyết năng lực review. Có thể cần **chia sẻ tri thức qua pairing, runbook, quyền truy cập theo chính sách và reviewer dự phòng**.
+If three teams wait on one infrastructure specialist, running communication workshops will not increase review bandwidth. You may need **knowledge sharing via pairing, runbooks, policy-compliant access, and backup reviewers**.
 
-Nếu nguồn nghẽn là một hợp đồng pháp lý bắt buộc, “tự chủ” không cho phép đội bỏ phê duyệt. Cần **làm việc sớm hơn với bên có thẩm quyền và lên kế hoạch rủi ro phù hợp**.
+If the bottleneck is a mandatory legal contract, "autonomy" never allows skipping sign-off. Instead, **engage authorities earlier and plan around the risk**.
 
-## 21. Giữ an toàn tâm lý và tôn trọng khác biệt chuyên môn
+## 21. Protecting Psychological Safety and Respecting Domain Differences
 
-Lan tỏa hiểu biết đòi hỏi người tham gia **dám nói điều chưa biết, thất bại hoặc không phù hợp**. Nếu buổi chia sẻ biến thành cuộc thi đội nào tốt nhất, mọi người sẽ chỉ mang những ví dụ thành công lên sân khấu.
+Spreading knowledge requires participants **willing to admit unknowns, failures, and mismatches**. If sharing sessions turn into a contest over who looks best, people bring only sanitized wins to the stage.
 
-### Những nguyên tắc đối thoại
+### Dialogue Principles
 
-- **Hỏi về hệ thống và bối cảnh, không gán nhãn con người:** “Điều gì khiến API chờ ba ngày?” thay vì “Sao đội bạn làm chậm?”.
-- **Phân biệt quan sát và nhận định:** “WIP trung bình là 11” khác với “đội chưa có kỷ luật”.
-- **Cho quyền nêu giới hạn:** Người chia sẻ được nói “chúng tôi chưa biết nguyên nhân”.
-- **Đón nhận phản ví dụ:** Một đội áp dụng khác và thất bại là thông tin cần học.
-- **Không hạ thấp ngành nghề khác:** Đội vận hành không “ít Agile” vì cần xử lý sự cố liên tục.
-- **Giữ quyền phản biện:** Người nhận có thể nói “điều này không phù hợp vì…” và cùng kiểm chứng.
-- **Bảo vệ thông tin:** Không đổ lỗi cá nhân, không chia sẻ bí mật hay dữ liệu nhạy cảm trái quyền.
+- **Ask about systems and context, never label people:** "What made the API wait three days?" instead of "Why is your team slow?".
+- **Separate observation from judgment:** "Average WIP is 11" differs from "team lacks discipline."
+- **Allow stating limits:** presenters can say "we don't know the cause yet."
+- **Welcome counter-examples:** another team trying differently and failing yields vital learning.
+- **Never belittle other disciplines:** ops teams are not "less Agile" because they handle continuous incidents.
+- **Preserve constructive dissent:** recipients can say "that won't fit here because…" and test together.
+- **Protect information:** no personal blame, no sharing secrets or unauthorized sensitive data.
 
-### Vai trò người điều phối
+### Facilitator Role
 
-Người điều phối không cần là “chuyên gia phương pháp” có đáp án sẵn. Họ nên:
+Facilitators need not be "methodology gurus" holding every answer. They should:
 
-1. Mở đầu bằng **mục đích học hỏi và giới hạn chủ đề**.
-2. Mời cả góc nhìn ít được phát biểu, không chỉ người có chức danh cao.
-3. Hỏi thêm bằng chứng khi có kết luận quá mạnh.
-4. Ghi chỗ các đội **đồng ý về nguyên tắc nhưng khác cách thực hiện**.
-5. Chốt hành động thử và nơi nhận phản hồi.
+1. Open with **learning goals and topic scope**.
+2. Invite quieter voices, not just senior titles.
+3. Probe for evidence when claims sound sweeping.
+4. Highlight where teams **agree on principles yet differ on execution**.
+5. Confirm trial actions and where feedback returns.
 
-Không nên dùng “an toàn tâm lý” làm lý do để tránh thảo luận về lỗi nghiêm trọng. Mục tiêu là **nhìn thẳng vào thực tế mà không tạo sợ hãi vô ích**.
+Never abuse "psychological safety" to avoid discussing serious errors. Aim to **face reality squarely without needless fear**.
 
-## 22. Lan tỏa trong đội phân tán và nhiều múi giờ
+## 22. Spreading Knowledge Across Distributed Teams and Time Zones
 
-Không phải đội nào cũng có thể tham gia cùng một buổi workshop. Một phương án bất đồng bộ tốt có thể giúp tri thức đến được người cần, nhưng cần **ngữ cảnh và cơ chế phản hồi**.
+Not every team can join one live workshop. Good async sharing carries knowledge where needed, provided it supplies **context and feedback loops**.
 
-### Một bộ tài liệu tối thiểu
+### Minimum Document Kit
 
-| Thành phần | Nội dung |
-| --- | --- |
-| **Tóm tắt ngắn** | Vấn đề, cơ chế, kết quả và mức chắc chắn |
-| **Thẻ bối cảnh** | Điều kiện áp dụng, khác biệt về loại việc, dữ liệu và rủi ro |
-| **Bằng chứng** | Dashboard có định nghĩa, test, ví dụ hoặc link quyết định phù hợp quyền |
-| **Hướng dẫn thử** | Can thiệp nhỏ, guardrail, dữ liệu cần thu và điểm xem lại |
-| **Phản ví dụ** | Điều đã thử không có tác dụng hoặc tác dụng phụ |
-| **Kênh trao đổi** | Ai trả lời câu hỏi, nơi cập nhật kết quả đội nhận |
+| Component | Content |
+|---|---|
+| **Short summary** | Problem, mechanism, results, confidence level |
+| **Context card** | Applicability conditions; differences in work mix, data, risk |
+| **Evidence** | Defined dashboards, tests, examples, or authorized decision links |
+| **Trial guide** | Small intervention, guardrails, data to collect, revisit point |
+| **Counter-examples** | What was tried that failed or caused side effects |
+| **Feedback channel** | Who answers questions; where recipients post trial outcomes |
 
-### Cách dùng bất đồng bộ
+### Async Workflow
 
-1. Người chia sẻ viết thẻ ngắn, không cần một slide deck dài.
-2. Đội nhận đọc trước và ghi câu hỏi về phần bối cảnh khác.
-3. Nếu cần kỹ năng ngầm, sắp xếp một phiên pairing có mục tiêu thay vì chỉ gửi video.
-4. Sau thử nghiệm, đội nhận **bổ sung kết quả vào cùng nguồn kiến thức** hoặc liên kết rõ ràng.
-5. Có người giữ tài liệu cập nhật và đánh dấu chính sách/phiên bản đã lỗi thời.
+1. Sharers write a concise card—skip long slide decks.
+2. Recipients read beforehand and log questions on context gaps.
+3. Where tacit skills matter, schedule targeted pairing rather than just sending recordings.
+4. Post-trial, recipients **append outcomes to the shared source** or link cleanly.
+5. Someone keeps docs current and marks outdated policies/versions.
 
-**Lượt xem, lượt thả cảm xúc hoặc số bài đăng** chỉ phản ánh phần nào mức tiếp cận. Để biết tri thức được dùng, cần hỏi các đội **đã thử gì và học được gì**.
+**Views, emoji reactions, or post counts** measure only surface reach. To know whether knowledge helped, ask teams **what they tried and learned**.
 
-## 23. Những sai lầm phổ biến
+## 23. Common Mistakes
 
-| Sai lầm | Tác hại | Cách cải thiện |
-| --- | --- | --- |
-| **Sao chép nguyên WIP limit của đội khác** | Không khớp loại việc/năng lực, có thể cản sự cố | Học cơ chế pull, thử mức riêng có guardrail |
-| **Gọi một kết quả ngắn hạn là best practice phổ quát** | Tạo niềm tin quá mức, che biến động tự nhiên | Nêu bối cảnh, thời gian, cỡ mẫu và giới hạn |
-| **Chỉ chia sẻ chuyện thành công** | Tổ chức lặp lại cùng thử nghiệm thất bại | Ghi cả điều không hiệu quả và vì sao |
-| **Dùng câu chuyện cải tiến để xếp hạng đội** | Đội có động cơ che blocker/rework và số liệu | Đánh giá hệ thống, không dùng throughput để thi đua |
-| **Ép mọi đội cùng lịch họp và công cụ** | Nghi thức tăng, không giảm trở ngại thực | Thống nhất mục đích/ranh giới, cho phép biến thể |
-| **Nói “bối cảnh khác” để từ chối mọi phản hồi** | Bỏ lỡ cơ hội học hỏi | So sánh vấn đề và cơ chế, thử nhỏ khi an toàn |
-| **Cộng đồng thực hành trở thành hội đồng ra lệnh** | Xâm phạm quyền quyết định, gây chống đối | Làm rõ vai trò đề xuất và quyền phê duyệt |
-| **Tài liệu rất dài nhưng thiếu ví dụ** | Người nhận không hiểu áp dụng thế nào | Ghi tình huống, test, bối cảnh và giới hạn |
-| **Chỉ đo số người tham dự workshop** | Không biết tri thức thành kỹ năng hay cải tiến chưa | Theo dõi thử nghiệm và năng lực thực hành |
-| **So cycle time các đội khác loại công việc** | Kết luận sai về năng suất | Định nghĩa start/finish, loại item và rủi ro |
-| **Khẳng định can thiệp là nguyên nhân từ so sánh trước/sau** | Bỏ qua yếu tố cùng thay đổi | Ghi confounders, phản ví dụ và độ bất định |
-| **Bỏ tiêu chuẩn DoD để “linh hoạt”** | Giao phần mềm chưa đạt chất lượng | Giữ chất lượng, thay đổi phạm vi/cách làm |
-| **Chia sẻ ví dụ sự cố có dữ liệu thật nhạy cảm** | Rò rỉ thông tin và vi phạm quyền | Dùng dữ liệu đã xử lý an toàn, giới hạn truy cập |
-| **Bắt người mới chỉ ngồi xem chuyên gia** | Không chuyển tri thức ngầm thành năng lực | Cho thực hành với review, test và quyền phù hợp |
-| **Không có người duy trì bài học** | Tài liệu cũ tiếp tục bị sao chép sai | Ghi người phụ trách, phiên bản và thời điểm xem lại |
-| **Thử quá nhiều thay đổi cùng lúc** | Khó biết tác động thực của từng can thiệp | Giới hạn phạm vi, ghi biến số và kiểm chứng |
-| **Không trả kết quả về đội nguồn** | Kiến thức chung không tiến hóa | Đóng vòng phản hồi liên đội |
-| **Duy trì thử nghiệm dù tác dụng phụ rõ** | Tăng lỗi, quá tải hoặc chờ kéo dài | Dùng guardrail và quyết định giữ/sửa/bỏ |
+| Mistake | Harm | Fix |
+|---|---|---|
+| **Copying another team's WIP limit verbatim** | Mismatches work/capacity; may block incidents | Learn pull principle; trial own limits with guardrails |
+| **Calling short-term results a universal best practice** | Breeds overconfidence; hides natural variance | State context, duration, sample size, and limits |
+| **Sharing only wins** | Org repeats the exact same failed trials | Share what failed and why |
+| **Using improvement stories to rank teams** | Teams hide blockers/rework and game numbers | Evaluate systems; never race on throughput |
+| **Forcing identical meeting schedules and tools** | Ceremony grows while real blockers stay | Align on goals/boundaries; allow local variants |
+| **Saying "different context" to reject all feedback** | Misses learning chances | Compare problems/mechanisms; run safe small probes |
+| **CoP turning into a decree council** | Violates decision rights; sparks pushback | Separate proposing evidence from approval authority |
+| **Huge docs lacking concrete examples** | Recipients cannot tell how to apply | Supply cases, tests, context, and limits |
+| **Measuring only workshop attendance** | Unclear if knowledge became skill or gain | Track real trials and practical capability |
+| **Comparing cycle time across mismatched work** | False productivity conclusions | Align start/finish, item types, and risk |
+| **Claiming causation from before/after alone** | Ignores concurrent shifts | Log confounders, counter-examples, uncertainty |
+| **Dropping DoD to stay "flexible"** | Ships sub-standard software | Keep quality intact; adjust scope/execution |
+| **Sharing incidents with real sensitive PII** | Data leaks and policy breaches | Use safely sanitized examples; restrict access |
+| **Making newcomers just watch experts** | Fails to transfer tacit skill | Let them drive with reviews, tests, proper access |
+| **No maintainer for shared lessons** | Stale guides keep getting copied wrongly | Assign owner, version, and review schedule |
+| **Changing many things at once** | Impossible to isolate individual effects | Bound scope, log variables, verify |
+| **Never feeding outcomes back to source** | Shared knowledge stagnates | Close the cross-team feedback loop |
+| **Keeping trials despite clear side effects** | Raises bugs, burnout, or waits | Enforce guardrails and keep/adapt/drop choices |
 
-## 24. Một chương trình học hỏi liên đội trong bốn tuần
+## 24. A Four-Week Cross-Team Learning Program
 
-Đây là **mẫu lịch thử nghiệm**, không phải cadence chuẩn Agile hay yêu cầu mọi đội phải có một “Agile transformation program”.
+This is a **sample trial schedule**, not a standard Agile cadence or mandate that every team run an "Agile transformation program."
 
-### Tuần 1 — Chọn vấn đề và so bối cảnh
+### Week 1 — Pick a Problem and Compare Context
 
-- Mỗi đội nêu **một trở ngại thực**: review chậm, API bị chặn, rework hoặc phản hồi người dùng đến muộn.
-- Ghi mục tiêu, loại việc, trách nhiệm, start/finish, guardrail và mức biết/chưa biết.
-- Chọn một bài học đội khác có **cơ chế có thể liên quan**.
-- Không ép đội nhận cam kết áp dụng khi chưa kiểm tra điều kiện.
+- Each team names **one real impediment**: slow reviews, blocked APIs, rework, or late user feedback.
+- Record goal, work type, accountabilities, start/finish, guardrails, and knowns/unknowns.
+- Pick a lesson from another team with a **potentially relevant mechanism**.
+- Never force adoption commitments before checking conditions.
 
-**Đầu ra:** Một thẻ bối cảnh và một câu hỏi học hỏi của mỗi đội.
+**Output:** one context card and one learning question per team.
 
-### Tuần 2 — Thiết kế và bắt đầu thử nghiệm nhỏ
+### Week 2 — Design and Launch a Small Trial
 
-- Đội nhận chọn một **biến thể phù hợp**, có phạm vi nhỏ và khả năng đảo ngược.
-- Xác nhận quyền quyết định của người liên quan và nghĩa vụ chất lượng.
-- Ghi baseline hoặc minh bạch thiếu dữ liệu; xác định chỉ số/feedback sẽ xem.
-- Tạo cơ hội pairing/workshop nếu cần chuyển tri thức ngầm.
+- Receiving team selects a **fitting variant**, small in scope and reversible.
+- Confirm decision rights and quality obligations.
+- Record baseline or note missing data honestly; pick signals/feedback to watch.
+- Schedule pairing/workshops if tacit skill transfer is needed.
 
-**Đầu ra:** Giả thuyết, can thiệp, guardrail, người phối hợp và mốc xem lại.
+**Output:** hypothesis, intervention, guardrails, collaborators, and review date.
 
-### Tuần 3 — Quan sát và điều chỉnh
+### Week 3 — Observe and Adjust
 
-- Xem work item age, blocked, rework, chất lượng hoặc phản hồi người dùng theo câu hỏi đã chọn.
-- Nghe ý kiến người thực hiện và người nhận kết quả; ghi cả tác dụng phụ.
-- Không sửa cách đo chỉ để kết quả tốt hơn; nếu phải đổi quy ước, ghi rõ.
-- Điều chỉnh hoặc dừng sớm nếu xuất hiện rủi ro không chấp nhận.
+- Inspect work item age, blocked items, rework, quality, or user feedback per the question.
+- Listen to executors and recipients; log side effects too.
+- Never alter metrics mid-trial just to look better; log any unavoidable rule change.
+- Adjust or stop early if unacceptable risks emerge.
 
-**Đầu ra:** Nhật ký quan sát, chỗ chưa chắc và quyết định điều chỉnh có căn cứ.
+**Output:** observation log, uncertainties, and reasoned adjustment decisions.
 
-### Tuần 4 — Chia sẻ kết quả và đóng vòng học hỏi
+### Week 4 — Share Outcomes and Close the Loop
 
-- Đội nhận trình bày **đã thử gì**, không chỉ “áp dụng được bao nhiêu phần trăm”.
-- So sánh bối cảnh đội nguồn với đội nhận, nêu điểm chung và khác.
-- Đánh giá cả flow, chất lượng, outcome và bền vững.
-- Cập nhật bài học có điều kiện; chọn giữ, sửa, bỏ hoặc quan sát thêm.
-- Chọn bước tiếp theo chỉ khi có vấn đề thật cần giải quyết.
+- Receiving team presents **what was tried**, not merely "% adopted."
+- Compare source vs. receiving contexts, highlighting similarities and gaps.
+- Review flow, quality, outcomes, and sustainability together.
+- Update conditional lessons; decide keep, adapt, drop, or observe longer.
+- Pick a follow-up step only if a real problem warrants it.
 
-**Đầu ra:** Thẻ bài học đã được làm giàu bằng một bối cảnh thứ hai.
+**Output:** lesson card enriched by a second context.
 
-### Một bộ chỉ số tối thiểu
+### A Minimal Signal Set
 
-Không cần hơn một vài tín hiệu có ích:
+A few useful signals beat sprawling metrics:
 
-| Mục tiêu cải tiến | Tín hiệu chính | Guardrail |
-| --- | --- | --- |
-| Giảm chờ review | Work item age ở Review và blocked duration | Lỗi bỏ sót sau review, overtime |
-| Giảm hiểu sai API | Rework do contract, lỗi tích hợp, cycle time | Tính đúng dữ liệu và tương thích |
-| Chuyển kỹ năng vận hành | Người dự phòng tự chạy diễn tập/test, thời gian hỗ trợ | Bảo mật, quyền và an toàn triển khai |
-| Nhận phản hồi sản phẩm sớm | Thời gian từ Increment đến feedback có ích | DoD, quyền riêng tư và lỗi người dùng |
+| Improvement Goal | Primary Signal | Guardrail |
+|---|---|---|
+| Cut review waits | Work item age in Review and blocked duration | Post-review escaped bugs, overtime |
+| Cut API misunderstandings | Contract rework, integration bugs, cycle time | Data accuracy and compatibility |
+| Transfer ops skills | Backup runs drills/tests solo; support duration | Security, permissions, deploy safety |
+| Earlier product feedback | Time from Increment to useful feedback | DoD, privacy, user errors |
 
-Đo ít nhưng **đủ quyết định** tốt hơn đo mọi thứ rồi không biết hành động gì.
+Measuring less yet **enough to decide** beats measuring everything while acting on nothing.
 
-## 25. Bài tập thực hành
+## 25. Practice Exercises
 
-### Bài tập 1 — Tách nguyên tắc khỏi hình thức
+### Exercise 1 — Separating Principles from Surface Forms
 
-Đội A nói: “Sau khi đặt WIP limit Review = 2 và họp 15 phút mỗi sáng, cycle time giảm.”
+Team A says: "After setting Review WIP limit = 2 and holding a 15-minute morning sync, cycle time dropped."
 
-**Yêu cầu:** Xác định mục tiêu, nguyên tắc, cơ chế, thực hành, điều kiện cần và ít nhất ba yếu tố chưa biết. Viết lại lời khuyên để đội khác có thể thử mà không sao chép máy móc.
+**Task:** identify goal, principle, mechanism, practice, prerequisites, and at least three unknowns. Rewrite the advice so another team can trial it without blind copying.
 
-**Gợi ý:** Giới hạn WIP và nhịp họp là **cách làm của A**, không phải định luật.
+**Hint:** the WIP limit and meeting cadence are **Team A's local choices**, not universal laws.
 
-### Bài tập 2 — Bản đồ bối cảnh
+### Exercise 2 — Context Mapping
 
-So sánh hai đội:
+Compare two teams:
 
-- **X:** Phát triển tính năng học trực tuyến theo Product Goal với Sprint hai tuần.
-- **Y:** Trực sự cố nền tảng với yêu cầu đến liên tục và cam kết ứng phó theo chính sách.
+- **X:** builds e-learning product features toward a Product Goal in two-week Sprints.
+- **Y:** runs platform incident response with continuous arrivals and policy SLAs.
 
-**Yêu cầu:** Lập bảng sáu chiều bối cảnh khác nhau; chọn một nguyên tắc chung có thể truyền, hai thực hành cần thay đổi và một guardrail không được bỏ.
+**Task:** build a six-dimension context comparison; choose one transferable shared principle, two practices that must differ, and one non-negotiable guardrail.
 
-### Bài tập 3 — Phân loại tri thức
+### Exercise 3 — Classifying Knowledge
 
-Cho các nội dung:
+Classify these items:
 
-1. Hợp đồng API tiến độ và các mã lỗi.
-2. Kinh nghiệm nhận biết race condition khi đổi tài khoản.
-3. Lý do kiến trúc chọn cache theo phiên.
-4. Cách phối hợp với đối tác khi hệ thống chậm.
-5. Bài học từ một usability test.
+1. Progress API contract and error codes.
+2. Instinct for spotting race conditions during account switches.
+3. Architectural rationale behind session-scoped caching.
+4. How to coordinate with partners when systems slow down.
+5. Takeaways from a usability test.
 
-**Yêu cầu:** Phân loại tri thức tường minh, ngầm, quyết định và phối hợp; đề xuất cách chia sẻ phù hợp nhất cho từng nội dung.
+**Task:** classify into explicit, tacit, decision, and coordination knowledge; suggest the best sharing method for each.
 
-### Bài tập 4 — Viết thẻ bài học có điều kiện
+### Exercise 4 — Writing a Conditional Lesson Card
 
-Một đội giảm được thời gian chờ review sau khi giới hạn WIP, nhưng cùng kỳ bổ sung hai reviewer và cải thiện CI.
+A team cut review waits after capping WIP, yet also added two reviewers and upgraded CI in the same period.
 
-**Yêu cầu:** Viết thẻ bài học ngắn gồm bối cảnh, vấn đề, can thiệp, quan sát, **confounders**, rủi ro và điều kiện để đội khác thử.
+**Task:** write a concise lesson card covering context, problem, intervention, observations, **confounders**, risks, and prerequisites for other teams to try.
 
-**Gợi ý:** Không được khẳng định WIP là nguyên nhân duy nhất.
+**Hint:** never claim WIP was the sole cause.
 
-### Bài tập 5 — Thiết kế một buổi Community of Practice
+### Exercise 5 — Designing a Community of Practice Session
 
-Ba đội đang có rework vì API tích hợp nhưng mỗi đội dùng công nghệ khác nhau.
+Three teams suffer integration API rework while using different tech stacks.
 
-**Yêu cầu:** Viết agenda 45 phút gồm một câu chuyện có dữ liệu, một phản ví dụ, trao đổi cơ chế chung, lựa chọn thử nghiệm địa phương và cách phản hồi. Chỉ rõ CoP không có quyền quyết định điều gì.
+**Task:** draft a 45-minute agenda including one evidenced story, one counter-example, shared mechanism discussion, local trial selection, and feedback return. Clarify what the CoP lacks authority to decide.
 
-### Bài tập 6 — Khi nào cần chuẩn hóa?
+### Exercise 6 — When to Standardize?
 
-Đội A muốn có một quy định chung: tất cả PR phải dùng cùng mẫu mô tả, mọi đội có WIP = 3, mọi API phải kiểm tra quyền phía server và mọi đội dùng Sprint hai tuần.
+Team A proposes one company rule: every PR uses identical templates, every team sets WIP = 3, every API checks permissions server-side, and every team runs two-week Sprints.
 
-**Yêu cầu:** Phân loại bốn đề xuất thành **tiêu chuẩn bắt buộc có lý do**, **quy ước có thể chia sẻ**, **thực hành cần tùy biến** hoặc **đề xuất cần đánh giá thêm**. Giải thích bằng bối cảnh và rủi ro.
+**Task:** sort the four proposals into **justified mandatory standard**, **shareable convention**, **must-customize practice**, or **proposal needing evaluation**. Explain via context and risk.
 
-### Bài tập 7 — Mô phỏng phản hồi tôn trọng
+### Exercise 7 — Modeling Respectful Feedback
 
-Trong buổi chia sẻ, một trưởng nhóm nói: “Đội chúng tôi tốt hơn vì cycle time chỉ năm ngày, đội kia mười ngày.”
+At a sharing session, one lead says: "Our team is better because our cycle time is 5 days while theirs is 10."
 
-**Yêu cầu:** Đặt năm câu hỏi làm rõ về loại item, start/finish, DoD, mức rủi ro, sự cố và điều kiện làm việc; viết một cách phản hồi không công kích mà vẫn chỉ ra so sánh chưa đủ cơ sở.
+**Task:** ask five clarifying questions on item types, start/finish, DoD, risk levels, incidents, and working conditions; draft a non-combative response showing the comparison lacks basis.
 
-### Bài tập 8 — Thiết kế thử nghiệm thích nghi
+### Exercise 8 — Designing an Adaptive Trial
 
-Đội B xử lý sự cố liên tục muốn học cơ chế ưu tiên hoàn tất từ đội A nhưng không được chặn expedite.
+Team B (continuous incidents) wants to learn Team A's finish-first habit without blocking expedites.
 
-**Yêu cầu:** Viết giả thuyết, can thiệp WIP riêng cho việc thường, chính sách khẩn, metric và guardrail. Giải thích khi nào cần dừng hoặc điều chỉnh.
+**Task:** write hypothesis, separate WIP policy for standard work, expedite rule, metrics, and guardrails. Explain when to stop or tune.
 
-### Bài tập 9 — Học từ một thử nghiệm không hiệu quả
+### Exercise 9 — Learning from an Ineffective Trial
 
-Đội thử pairing mọi task trong hai tuần. Thành viên mệt mỏi, thời gian chờ không giảm, nhưng các task phân quyền khó lại ít vòng sửa hơn.
+A team trialed pairing every task for two weeks. Fatigue grew and waits stayed flat, yet tricky authz tasks saw fewer rework rounds.
 
-**Yêu cầu:** Viết kết luận có trách nhiệm, phân biệt tác dụng tích cực theo loại việc và tác dụng phụ, đề xuất biến thể pairing theo rủi ro.
+**Task:** write a balanced conclusion separating positive effects by task class from side effects, proposing a risk-based pairing variant.
 
-### Bài tập 10 — Chia sẻ bài học sự cố an toàn
+### Exercise 10 — Safe Incident-Lesson Sharing
 
-Một lỗi có thể khiến thông tin tiến độ tài khoản A hiển thị cho B trên thiết bị dùng chung.
+A bug risked leaking Account A's progress to B on shared devices.
 
-**Yêu cầu:** Viết thẻ bài học cho các đội khác, gồm kịch bản, cơ chế, điều kiện an toàn **phải giữ**, những quyết định được phép thay đổi theo kiến trúc, test cần có và cách bảo vệ dữ liệu nhạy cảm.
+**Task:** write a lesson card for other teams covering scenario, mechanism, **mandatory** safety conditions, choices flexible by architecture, required tests, and how sensitive data stays protected.
 
-### Bài tập 11 — Chẩn đoán vấn đề liên đội
+### Exercise 11 — Diagnosing a Cross-Team Bottleneck
 
-Story tích hợp API thường bị blocked bốn ngày vì chờ đối tác trả lời quy tắc dữ liệu. Đội phát triển muốn “họp giao tiếp tốt hơn”.
+API integration stories regularly block four days awaiting partner data rules. Developers propose "more alignment meetings."
 
-**Yêu cầu:** Xác định ai có quyền quyết định, nguồn chờ thực, cơ chế phối hợp cần thay và thử nghiệm có thể kiểm chứng; không chỉ tăng số buổi họp.
+**Task:** identify who holds decision rights, the real queue source, which collaboration mechanics must shift, and a testable trial—without merely adding meetings.
 
-### Bài tập 12 — Đánh giá hiệu quả lan tỏa
+### Exercise 12 — Evaluating Knowledge-Sharing Impact
 
-Một chương trình có 10 buổi chia sẻ, 150 lượt tham dự và 2.000 lượt xem tài liệu. Chưa có dữ liệu đội nào thử thực hành hay giảm được trở ngại.
+A program ran 10 talks, 150 attendees, and 2,000 doc views. Yet zero data shows teams trialing practices or shrinking blockers.
 
-**Yêu cầu:** Giải thích điều đã chứng minh và chưa chứng minh; đề xuất ba tín hiệu học hỏi/thực hành và hai guardrail cho giai đoạn tiếp theo.
+**Task:** explain what is proven vs. unproven; propose three learning/practice signals and two guardrails for the next phase.
 
-### Bài tập 13 — Viết nhận định từ số liệu khác bối cảnh
+### Exercise 13 — Interpreting Metrics Across Different Contexts
 
-Đội A có cycle time trung vị 8 ngày với story sản phẩm; B có 3 ngày với yêu cầu hỗ trợ; C có 12 ngày với tích hợp nhiều đối tác.
+Team A has 8-day median cycle time on product stories; B has 3 days on support requests; C has 12 days on multi-partner integrations.
 
-**Yêu cầu:** Giải thích vì sao không thể xếp hạng năng lực theo ba con số. Đề xuất cách từng đội tự theo dõi cải tiến theo rủi ro và loại việc tương đồng.
+**Task:** explain why these three numbers cannot rank team capability. Propose how each tracks self-improvement across comparable risks and work types.
 
-### Bài tập 14 — Thiết kế vòng học hỏi hoàn chỉnh
+### Exercise 14 — Designing a Complete Learning Loop
 
-Chọn một vấn đề thật hoặc giả định trong dự án Agile của bạn: bug phân quyền, review chậm, thiếu feedback, nhiều rework hoặc một điểm nghẽn Kanban.
+Pick a real or hypothetical Agile issue: authz bugs, slow reviews, missing feedback, high rework, or a Kanban clog.
 
-**Yêu cầu:** Vẽ hành trình từ Retrospective → thẻ bối cảnh → chia sẻ CoP/pairing → một đội khác điều chỉnh → thử nghiệm theo thời hạn → phản hồi lại nguồn tri thức. Nêu điều kiện bắt buộc, chỗ được tùy biến và cách biết thử nghiệm có tác dụng.
+**Task:** trace the journey from Retrospective → context card → CoP/pairing share → another team adapting → timeboxed trial → feedback returning to source knowledge. State mandatory constraints, customizable parts, and how effectiveness is verified.
 
-## 26. Checklist lan tỏa hiểu biết có trách nhiệm
+## 26. Checklist for Responsible Knowledge Sharing
 
-Trước khi phát hành một hướng dẫn nội bộ hoặc sao chép thực hành từ đội khác:
+Before publishing an internal guide or copying another team's practice:
 
-- [ ] Bài học xuất phát từ **vấn đề và kết quả mong muốn** rõ, không chỉ từ tên phương pháp?
-- [ ] Đã phân biệt **mục tiêu, nguyên tắc, cơ chế, thực hành, bối cảnh và bằng chứng**?
-- [ ] Điều kiện về sản phẩm, loại việc, phụ thuộc và rủi ro của đội nguồn đã được ghi?
-- [ ] Những điều đội nguồn **chưa biết hoặc không đo được** đã được nói thẳng?
-- [ ] Có phản ví dụ, tác dụng phụ hoặc trường hợp thử không hiệu quả?
-- [ ] Có tách **giá trị có thể học chung** khỏi **con số/cadence/công cụ riêng**?
-- [ ] Đội nhận đã kiểm tra bối cảnh của mình trước khi chọn thực hành?
-- [ ] Có lý do rõ khi quyết định thử, điều chỉnh hoặc chưa áp dụng?
-- [ ] Có phân biệt tiêu chuẩn **bắt buộc** với quyền tự chọn cách thực hiện?
-- [ ] Những yêu cầu về DoD, dữ liệu, bảo mật, hợp đồng và chất lượng vẫn được bảo vệ?
-- [ ] Vai trò, quyền ra quyết định và người phối hợp cho thử nghiệm đã rõ?
-- [ ] Thử nghiệm có phạm vi nhỏ, thời hạn, cơ chế, dữ liệu và guardrail?
-- [ ] Số liệu start/finish, loại item, mẫu số và kỳ đo được định nghĩa nhất quán?
-- [ ] Đã tránh so sánh throughput/cycle time giữa các đội khác bối cảnh như bảng xếp hạng?
-- [ ] Có thu phản hồi **định tính** về cách áp dụng bên cạnh tín hiệu định lượng?
-- [ ] Có xem confounders, độ bất định và tác dụng phụ của thử nghiệm?
-- [ ] Có giữ chỗ cho tri thức ngầm được chuyển qua pairing, thực hành hoặc diễn tập?
-- [ ] Tài liệu, test, ADR/runbook được cập nhật đúng mức, không chỉ thêm slide?
-- [ ] Người tiếp nhận có thể giải thích hoặc thực hành chứ không chỉ “đã tham dự”?
-- [ ] Cộng đồng thực hành được dùng để **kết nối và học**, không áp quyền ngoài thẩm quyền?
-- [ ] Có không gian an toàn để báo blocker, lỗi và thử nghiệm không hiệu quả?
-- [ ] Dữ liệu người dùng, khách hàng và bí mật kỹ thuật được bảo vệ khi chia sẻ?
-- [ ] Kết quả từ đội nhận được **trả lại đội nguồn** để cập nhật hiểu biết?
-- [ ] Các hướng dẫn đã lỗi thời có người chịu trách nhiệm rà soát và ghi rõ giới hạn?
-- [ ] Sau cùng, có bằng chứng rằng việc chia sẻ đã giúp **giao giá trị an toàn và bền vững hơn**?
+- [ ] Lesson starts from a clear **problem and desired outcome**, not just a method name?
+- [ ] Separated **goal, principle, mechanism, practice, context, and evidence**?
+- [ ] Recorded source team's product, work type, dependencies, and risk conditions?
+- [ ] Stated honestly what the source team **still does not know or could not measure**?
+- [ ] Included counter-examples, side effects, or ineffective attempts?
+- [ ] Separated **broadly transferable principles** from **local numbers/cadences/tools**?
+- [ ] Receiving team inspected its own context before selecting practices?
+- [ ] Documented clear rationale whether to trial, adapt, or defer?
+- [ ] Separated **mandatory standards** from local execution choices?
+- [ ] Preserved DoD, data, security, contract, and quality obligations?
+- [ ] Clarified roles, decision rights, and collaborators for the trial?
+- [ ] Trial defines small scope, timeframe, mechanism, data, and guardrails?
+- [ ] Defined start/finish, item types, denominators, and windows consistently?
+- [ ] Avoided comparing throughput/cycle time across mismatched contexts as rankings?
+- [ ] Collected **qualitative feedback** alongside quantitative signals?
+- [ ] Checked confounders, uncertainty, and side effects?
+- [ ] Enabled tacit knowledge transfer via pairing, hands-on practice, or drills?
+- [ ] Updated docs, tests, ADRs/runbooks proportionately—not just slides?
+- [ ] Recipients can explain or practice it rather than merely "attended"?
+- [ ] CoPs used to **connect and learn**, never overstepping authority?
+- [ ] Safe space exists to report blockers, errors, and failed trials?
+- [ ] User data, customer info, and technical secrets protected while sharing?
+- [ ] Receiving team outcomes **returned to the source team** to update knowledge?
+- [ ] Outdated guides have clear reviewers and stated limits?
+- [ ] Overall, evidence shows sharing helped **deliver value more safely and sustainably**?
 
-Checklist dùng để **mở đối thoại và làm rõ quyết định**, không phải chấm điểm mức độ “Agile” của từng đội. Với thay đổi nhỏ, một cuộc trao đổi ngắn có thể đủ; với phụ thuộc dữ liệu hoặc rủi ro cao, cần bằng chứng và trách nhiệm rõ hơn.
+Use this checklist to **spark dialogue and clarify decisions**, never to grade how "Agile" teams are. Small tweaks need a brief conversation; high-risk or data-dependent changes demand stronger evidence and accountability.
 
-## 27. Tổng kết
+## 27. Summary
 
-- **Lan tỏa hiểu biết** là đưa điều học được từ một bối cảnh thành cơ hội cải tiến ở bối cảnh khác. Nó không phải sao chép toàn bộ quy trình, con số WIP, lịch họp hay công cụ.
-- **Nguyên tắc và cơ chế thường có thể truyền rộng hơn hình thức thực hành**. Một đội học cách giảm chờ review; đội khác có thể dùng nguyên tắc phản hồi sớm để cải thiện contract test hoặc xử lý sự cố.
-- **Bối cảnh phải được mô tả và so sánh**: loại công việc, phụ thuộc, trách nhiệm, rủi ro, kỹ thuật, năng lực, người dùng và văn hóa đều ảnh hưởng kết quả.
-- **Bằng chứng có giới hạn cần được nói thật**. Một con số cải thiện trước/sau không tự chứng minh nguyên nhân, nhất là khi cùng kỳ có thay đổi nhân sự, CI, phạm vi hay cách đo.
-- **Retrospective, CoP, pairing, ADR, runbook và workshop** là những công cụ chia sẻ có ích khi phục vụ câu hỏi học hỏi, chuyển thành kỹ năng và có vòng phản hồi.
-- **Tôn trọng khác biệt không có nghĩa bỏ tiêu chuẩn an toàn**. DoD, bảo mật, quyền riêng tư và nghĩa vụ áp dụng được giữ; cách tổ chức công việc và kỹ thuật có thể tùy biến trong phạm vi được phép.
-- **Cải tiến liên tục cần một vòng học hỏi đóng kín**: phát hiện → thử → ghi bối cảnh → chia sẻ → đội nhận thích nghi → kiểm chứng → phản hồi lại tri thức chung.
-- **Thành công là năng lực tốt lên**, không phải số buổi chia sẻ hoặc số “best practices” được ban hành. Đội cần có thể giải thích lý do, tự thực hành, giảm trở ngại và giao Increment có giá trị với chất lượng bền vững.
+- **Spreading knowledge** turns insights from one context into improvement opportunities elsewhere. It never means copying whole processes, WIP caps, meeting calendars, or tools verbatim.
+- **Principles and mechanisms travel further than surface practices.** One team cuts review waits; another applies early feedback to tighten contract tests or incident response.
+- **Context must be described and compared:** work types, dependencies, accountabilities, risks, engineering health, skills, users, and culture all shape outcomes.
+- **Evidence limits must be stated honestly.** One improved before/after number proves no causation when staffing, CI, scope, or measurement rules also changed.
+- **Retrospectives, CoPs, pairing, ADRs, runbooks, and workshops** work when they serve learning questions, build practical skills, and close feedback loops.
+- **Respecting differences never excuses dropping safety standards.** DoD, security, privacy, and compliance stay intact; workflows and engineering details adapt within permitted bounds.
+- **Continuous improvement needs a closed learning loop:** spot → trial → capture context → share → recipient adapts → verify → feed back into shared knowledge.
+- **Success is stronger capability**, not talk counts or published "best practices." Teams should explain why they chose practices, execute confidently, reduce friction, and ship valuable Increments with sustainable quality.
 
-Khi nghe một đội khác nói **“Chúng tôi đã tìm ra cách làm tốt nhất”**, hãy hỏi: **“Cách đó đã giải quyết vấn đề gì, trong những điều kiện nào, bằng cơ chế và bằng chứng gì? Nếu điều kiện của chúng tôi khác, phần nào cần giữ, phần nào cần thử lại?”**
+Whenever another team claims **"We found the best way to work,"** ask: **"Which problem did it solve, under what conditions, through which mechanism, and with what evidence? Since our context differs, what must stay, and what must we test anew?"**

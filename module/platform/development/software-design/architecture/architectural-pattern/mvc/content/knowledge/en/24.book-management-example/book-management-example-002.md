@@ -1,139 +1,139 @@
-# Xác định Model và quy tắc nghiệp vụ
+# Identifying the Model and Business Rules
 
-Khi xây dựng một ứng dụng quản lý sách theo MVC, bước đầu tiên không phải là tạo một lớp cho mỗi bảng cơ sở dữ liệu. Trước hết cần hiểu ứng dụng quản lý điều gì, người dùng được phép làm gì và những điều kiện nào phải luôn đúng. Từ đó mới xác định các đối tượng, trạng thái, quan hệ và hành vi cần có trong Model.
+When building a book management application with MVC, the first step is not to create one class per database table. First, you need to understand what the application manages, what users are allowed to do, and what conditions must always hold true. From there, you identify the objects, states, relationships, and behaviors needed in the Model.
 
-Một lỗi thường gặp là tạo một lớp Book chỉ chứa ISBN, tiêu đề, tác giả, giá và số lượng, sau đó để Controller hoặc Service tự sửa các trường. Cách này có thể đáp ứng CRUD ban đầu, nhưng quy tắc như ISBN phải duy nhất, số lượng không được âm, sách đã ngừng kinh doanh không được nhập kho hoặc không thể thay đổi giá theo một số trạng thái sẽ bị phân tán.
+A common mistake is creating a Book class that only holds ISBN, title, author, price, and quantity, and then letting the Controller or Service mutate fields directly. This may cover basic CRUD initially, but rules—such as ISBN must be unique, quantity cannot be negative, discontinued books cannot receive stock, or prices cannot change in certain states—end up scattered.
 
-Bài học này dùng một ví dụ quản lý danh mục sách và số lượng tồn kho. Phạm vi minh họa tập trung vào đăng ký đầu sách, cập nhật thông tin, thay đổi giá, nhập/xuất kho và lưu trữ đầu sách. Chức năng mượn/trả sách của thư viện là một nghiệp vụ khác; nếu có, nên mô hình hóa thêm Member, Loan và các quy tắc thời hạn thay vì nhồi toàn bộ vòng đời mượn trả vào Book.
+This lesson uses a book catalog and stock quantity management example. The illustrated scope focuses on registering book titles, updating information, changing prices, receiving/removing stock, and archiving titles. Library borrowing/returning is a separate domain; if present, Member, Loan, and due-date rules should be modeled separately rather than cramming the entire circulation lifecycle into Book.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân tích yêu cầu quản lý sách thành các khái niệm và hành động nghiệp vụ.
-- Phân biệt đầu sách với từng bản sao vật lý hoặc số lượng tồn kho.
-- Xác định Entity, Value Object, trạng thái và Aggregate Root.
-- Viết các bất biến như ISBN hợp lệ, giá không âm và tồn kho không âm.
-- Phân biệt quy tắc nằm trong Domain Model với quy tắc cần Repository hoặc Application Service.
-- Thiết kế các use case tạo sách, cập nhật thông tin, nhập kho, xuất kho và lưu trữ.
-- Tách Request DTO, Domain Model, Persistence Entity và View Model.
-- Kết nối Model với Controller, Application Service và Repository trong MVC.
-- Kiểm thử quy tắc nghiệp vụ độc lập với HTTP và database.
+- Analyze book management requirements into business concepts and actions.
+- Distinguish a book title from physical copies or stock quantities.
+- Identify Entities, Value Objects, states, and Aggregate Roots.
+- Write invariants such as valid ISBN, non-negative price, and non-negative stock.
+- Distinguish rules that belong in the Domain Model from rules that require a Repository or Application Service.
+- Design use cases for registering a book, updating information, receiving stock, removing stock, and archiving.
+- Separate Request DTOs, Domain Models, Persistence Entities, and View Models.
+- Connect the Model with the Controller, Application Service, and Repository in MVC.
+- Test business rules independently of HTTP and the database.
 
-## 2. Xác định phạm vi và ngôn ngữ nghiệp vụ
+## 2. Defining Scope and Domain Language
 
-Trước khi viết code, hãy thống nhất ứng dụng đang quản lý loại đối tượng nào.
+Before writing code, agree on what kinds of objects the application manages.
 
-Trong ví dụ này:
+In this example:
 
-- **Đầu sách (Book):** một ấn bản được nhận diện bằng ISBN, có tiêu đề, tác giả, nhà xuất bản và năm xuất bản.
-- **Tồn kho (Stock):** số lượng bản của đầu sách hiện có trong kho.
-- **Giá bán (Price):** giá hiện hành dùng cho nghiệp vụ bán hàng trong ví dụ.
-- **Trạng thái (Status):** đầu sách đang kinh doanh hay đã lưu trữ.
-- **Nhập kho (Receive Stock):** tăng số lượng có sẵn.
-- **Xuất kho (Remove Stock):** giảm số lượng có sẵn sau một thao tác nghiệp vụ hợp lệ.
-- **Lưu trữ (Archive):** ngừng kinh doanh đầu sách nhưng vẫn giữ lịch sử.
+- **Book:** an edition identified by ISBN, with a title, author, publisher, and publication year.
+- **Stock:** the number of copies of a book title currently available in inventory.
+- **Price:** the current selling price used for sales operations in this example.
+- **Status:** whether the book title is active or archived.
+- **Receive Stock:** increase the available quantity.
+- **Remove Stock:** decrease the available quantity after a valid business operation.
+- **Archive:** discontinue a book title while preserving its history.
 
-Ở đây, Book đại diện cho đầu sách và một số lượng tồn kho tổng hợp. Nếu cần quản lý từng cuốn sách với mã vạch, vị trí kệ, tình trạng vật lý hoặc lịch sử mượn, cần bổ sung một mô hình Copy/BookCopy riêng. Không nên dùng một trường quantity để giả lập định danh của từng bản sao khi nghiệp vụ cần theo dõi từng cuốn.
+Here, Book represents a title and an aggregated stock quantity. If you need to manage individual books with barcodes, shelf locations, physical condition, or borrowing history, add a separate Copy/BookCopy model. Do not use a quantity field to simulate individual copy identity when the business needs to track each physical item.
 
-### 2.1. Tác nhân và mục tiêu
+### 2.1. Actors and Goals
 
-| Tác nhân | Mục tiêu | Hành động điển hình |
+| Actor | Goal | Typical Actions |
 |---|---|---|
-| Nhân viên danh mục | Quản lý thông tin đầu sách | Tạo, sửa tiêu đề, tác giả, nhà xuất bản |
-| Nhân viên kho | Theo dõi số lượng | Nhập kho, xuất kho, kiểm kê |
-| Quản lý | Kiểm soát hoạt động kinh doanh | Đổi giá, lưu trữ, khôi phục đầu sách |
-| Người xem | Tra cứu danh mục | Tìm theo ISBN, tiêu đề, tác giả |
+| Catalog staff | Manage book title information | Create, edit title, author, publisher |
+| Warehouse staff | Track quantities | Receive stock, remove stock, inventory count |
+| Manager | Control business operations | Change price, archive, restore book titles |
+| Viewer | Look up the catalog | Search by ISBN, title, author |
 
-Vai trò ở bảng trên mô tả nghiệp vụ. Quyền thực tế của từng người cần được kiểm tra ở application/security layer. Không nên để Domain Model phụ thuộc trực tiếp vào session hoặc Spring Security.
+The roles in the table above describe business responsibilities. Actual permissions of each user must be verified in the application/security layer. Do not let the Domain Model depend directly on sessions or Spring Security.
 
-### 2.2. Liệt kê use case trước khi thiết kế lớp
+### 2.2. Listing Use Cases Before Designing Classes
 
-Các use case chính của ví dụ:
+The main use cases in this example:
 
-1. Đăng ký một đầu sách mới.
-2. Cập nhật metadata của đầu sách.
-3. Thay đổi giá bán.
-4. Nhập thêm số lượng vào kho.
-5. Xuất một số lượng khỏi kho.
-6. Lưu trữ đầu sách.
-7. Khôi phục đầu sách đã lưu trữ.
-8. Tra cứu và xem danh sách đầu sách.
+1. Register a new book title.
+2. Update book metadata.
+3. Change selling price.
+4. Receive additional quantity into stock.
+5. Remove a quantity from stock.
+6. Archive a book title.
+7. Restore an archived book title.
+8. Search and view the list of book titles.
 
-Việc liệt kê hành động giúp tìm ra hành vi cần có trong Model. Nếu chỉ nhìn vào danh sách cột, ta dễ tạo ra một lớp dữ liệu thụ động mà không nhận ra các quy tắc chuyển trạng thái.
+Listing actions helps uncover the behaviors required in the Model. If you only look at a list of columns, it is easy to create a passive data class and miss state transition rules.
 
-## 3. Chuyển yêu cầu thành quy tắc nghiệp vụ
+## 3. Turning Requirements into Business Rules
 
-Một yêu cầu như “quản lý sách” còn quá rộng. Cần chuyển nó thành các điều kiện có thể kiểm tra.
+A requirement like "manage books" is too broad. It must be translated into testable conditions.
 
-### 3.1. Quy tắc dữ liệu đầu sách
+### 3.1. Book Metadata Rules
 
-- ISBN phải có định dạng hợp lệ.
-- ISBN không được trùng với đầu sách khác.
-- Tiêu đề không được để trống.
-- Phải có ít nhất một tác giả.
-- Năm xuất bản phải nằm trong phạm vi hợp lý.
-- Nhà xuất bản phải có giá trị nếu nghiệp vụ yêu cầu.
-- Giá bán không được âm.
-- Tiền tệ của giá phải được xác định rõ.
+- ISBN must have a valid format.
+- ISBN must not duplicate another book title.
+- Title must not be blank.
+- There must be at least one author.
+- Publication year must fall within a reasonable range.
+- Publisher must have a value if required by the business.
+- Selling price must not be negative.
+- The price currency must be explicitly defined.
 
-### 3.2. Quy tắc tồn kho
+### 3.2. Stock Rules
 
-- Số lượng tồn kho không được âm.
-- Số lượng nhập kho phải lớn hơn 0.
-- Số lượng xuất kho phải lớn hơn 0.
-- Không được xuất nhiều hơn số lượng hiện có.
-- Không được nhập hoặc xuất kho cho đầu sách đã lưu trữ.
-- Phép cộng số lượng phải phát hiện tràn số nguyên.
+- Stock quantity must not be negative.
+- Received stock quantity must be greater than 0.
+- Removed stock quantity must be greater than 0.
+- Cannot remove more than the currently available quantity.
+- Cannot receive or remove stock for an archived book title.
+- Quantity addition must detect integer overflow.
 
-### 3.3. Quy tắc trạng thái
+### 3.3. State Rules
 
-Ví dụ chính sách:
+Example policy:
 
-- Đầu sách mới được đăng ký ở trạng thái ACTIVE.
-- Chỉ đầu sách ACTIVE mới được đổi giá hoặc thay đổi tồn kho.
-- Chỉ đầu sách có tồn kho bằng 0 mới được lưu trữ.
-- Đầu sách ARCHIVED không được bán hoặc nhập kho.
-- Đầu sách ARCHIVED có thể được khôi phục bằng thao tác có quyền.
+- Newly registered book titles start in the ACTIVE state.
+- Only ACTIVE book titles can have their price or stock changed.
+- Only book titles with zero stock can be archived.
+- ARCHIVED book titles cannot be sold or receive stock.
+- ARCHIVED book titles can be restored via an authorized operation.
 
-Đây là lựa chọn nghiệp vụ của ví dụ, không phải quy tắc bắt buộc cho mọi ứng dụng. Một hệ thống có thể cho phép lưu trữ khi còn tồn kho nếu có quy trình thanh lý riêng. Điều quan trọng là phải thống nhất chính sách và mã hóa nó thành hành vi rõ ràng.
+This is a business choice for the example, not a mandatory rule for every application. A system might allow archiving while stock remains if there is a separate liquidation workflow. What matters is agreeing on the policy and encoding it as explicit behavior.
 
-### 3.4. Quy tắc cần kiểm tra ngoài một Book
+### 3.4. Rules Requiring Context Outside a Single Book
 
-Một số quy tắc không thể được quyết định chỉ bằng trạng thái của một đối tượng:
+Some rules cannot be decided solely from the state of a single object:
 
-- ISBN có duy nhất trong toàn bộ danh mục hay không?
-- Người dùng hiện tại có quyền đổi giá không?
-- Kho nào được phép nhập/xuất đầu sách?
-- Một lệnh xuất kho có đang được gửi lặp không?
-- Dữ liệu có bị thay đổi bởi request khác trong lúc xử lý không?
+- Is the ISBN unique across the entire catalog?
+- Does the current user have permission to change the price?
+- Which warehouse is allowed to receive/remove the book?
+- Is a stock removal command being submitted repeatedly?
+- Was the data modified by another request during processing?
 
-Các điều kiện này cần Repository, Application Service, authorization policy hoặc database constraint. Không ép mọi quy tắc vào một phương thức của Book.
+These conditions require a Repository, Application Service, authorization policy, or database constraint. Do not force every rule into a method on Book.
 
-## 4. Chọn Model từ khái niệm nghiệp vụ
+## 4. Choosing the Model from Business Concepts
 
-Với phạm vi hiện tại, mô hình cốt lõi có thể gồm:
+Within the current scope, the core model can include:
 
-| Thành phần | Vai trò | Vì sao cần |
+| Component | Role | Why Needed |
 |---|---|---|
-| Book | Entity/Aggregate Root | Có định danh và quản lý trạng thái đầu sách |
-| BookId | Value Object | Định danh đầu sách có kiểu rõ ràng |
-| Isbn13 | Value Object | Chuẩn hóa và xác thực ISBN |
-| AuthorName | Value Object | Biểu diễn tên tác giả đã được kiểm tra |
-| Money | Value Object | Giá trị tiền tệ và quy tắc so sánh |
-| BookStatus | Enum | Trạng thái được phép |
-| BookRepository | Port | Tìm và lưu aggregate |
-| BookQueries | Query service | Đọc danh sách/chi tiết theo nhu cầu giao diện |
+| Book | Entity/Aggregate Root | Has identity and manages book title state |
+| BookId | Value Object | Strongly typed book identifier |
+| Isbn13 | Value Object | Normalizes and validates ISBN |
+| AuthorName | Value Object | Represents a validated author name |
+| Money | Value Object | Monetary value and comparison rules |
+| BookStatus | Enum | Allowed states |
+| BookRepository | Port | Finds and persists the aggregate |
+| BookQueries | Query service | Reads list/details per UI needs |
 
-Không nhất thiết tạo Entity riêng cho Author nếu ứng dụng chỉ lưu tên tác giả như một thuộc tính của đầu sách. Nếu tác giả có hồ sơ độc lập, bút danh, tiểu sử, quan hệ nhiều đầu sách và quy trình quản lý riêng, lúc đó có thể tạo Author aggregate và tham chiếu bằng AuthorId.
+It is not necessary to create a separate Entity for Author if the application only stores author names as an attribute of a book title. If authors have independent profiles, pen names, biographies, many-to-many book relationships, and separate management workflows, then create an Author aggregate and reference it by AuthorId.
 
-Tương tự, nhà xuất bản có thể chỉ là một tên trong mô hình nhỏ. Khi cần quản lý hợp đồng, địa chỉ, người liên hệ hoặc trạng thái nhà xuất bản, nó có thể trở thành một khái niệm có vòng đời riêng.
+Similarly, publisher can simply be a name in a small model. When you need to manage contracts, addresses, contacts, or publisher status, it can become a concept with its own lifecycle.
 
-## 5. Phân biệt Entity và Value Object
+## 5. Distinguishing Entity and Value Object
 
-Book là Entity vì mỗi đầu sách có một BookId ổn định. Hai đầu sách có cùng tiêu đề và tác giả vẫn có thể là hai bản ghi khác nhau nếu ISBN hoặc định danh khác nhau.
+Book is an Entity because each book title has a stable BookId. Two books with the same title and author can still be two distinct records if their ISBNs or identifiers differ.
 
-ISBN, tên tác giả và tiền là những giá trị có thể được mô hình hóa thành Value Object. Chúng không cần identity riêng trong phạm vi ví dụ; ý nghĩa nằm ở giá trị và các quy tắc của giá trị đó.
+ISBN, author name, and money are values that can be modeled as Value Objects. They do not need separate identity within this example's scope; their meaning lies in their values and the rules governing those values.
 
 ### 5.1. BookId
 
@@ -149,11 +149,11 @@ public record BookId(UUID value) {
 }
 ~~~
 
-Dùng BookId thay vì truyền UUID khắp nơi giúp compiler phân biệt ID của sách với ID của người dùng hoặc nhà xuất bản.
+Using BookId instead of passing raw UUIDs everywhere helps the compiler distinguish a book ID from a user ID or publisher ID.
 
 ### 5.2. Isbn13
 
-Ví dụ này chọn ISBN-13 để minh họa. Value Object chuẩn hóa dấu cách/gạch nối và kiểm tra chữ số kiểm tra:
+This example chooses ISBN-13 for illustration. The Value Object normalizes spaces/hyphens and verifies the check digit:
 
 ~~~java
 public record Isbn13(String value) {
@@ -189,7 +189,7 @@ public record Isbn13(String value) {
 }
 ~~~
 
-Kiểm tra checksum giúp phát hiện nhiều lỗi nhập liệu, nhưng không chứng minh ISBN đã được cấp hợp lệ hoặc thuộc đúng đầu sách. Nếu hệ thống cần xác minh dữ liệu thư mục, cần nguồn dữ liệu hoặc quy trình nghiệp vụ riêng.
+Checking the checksum catches many data-entry typos, but it does not prove the ISBN was officially issued or belongs to the right book. If the system needs to verify bibliographic data, a dedicated data source or business process is required.
 
 ### 5.3. AuthorName
 
@@ -214,11 +214,11 @@ public record AuthorName(String value) {
 }
 ~~~
 
-Value Object giữ quy tắc chuẩn hóa ở một nơi. Nếu nhiều đầu sách dùng cùng tác giả nhưng cần quản lý danh tính tác giả, không nên xem AuthorName là thay thế cho Author aggregate.
+Value Objects keep normalization rules in one place. If multiple books share an author and author identity must be managed, do not treat AuthorName as a substitute for an Author aggregate.
 
 ### 5.4. Money
 
-Không dùng double cho tiền vì biểu diễn nhị phân có thể gây sai số. Dùng BigDecimal và Currency:
+Do not use double for money because binary representation can introduce rounding errors. Use BigDecimal and Currency:
 
 ~~~java
 public record Money(BigDecimal amount, Currency currency)
@@ -254,11 +254,11 @@ public record Money(BigDecimal amount, Currency currency)
 }
 ~~~
 
-Ví dụ dùng quy tắc làm tròn minh họa. Chính sách tiền tệ thực tế phải được thống nhất với nghiệp vụ và hệ thống kế toán. Không nên giả định mọi loại tiền đều có cùng scale hoặc mọi phép tính đều được làm tròn ở cùng một thời điểm.
+The example uses an illustrative rounding rule. Actual monetary policy must be agreed upon with the business and accounting systems. Do not assume all currencies have the same scale or that every calculation is rounded at the same stage.
 
-## 6. Xác định trạng thái của Book
+## 6. Defining Book Status
 
-Trạng thái biểu diễn giai đoạn vòng đời mà một đầu sách đang ở. Dùng enum giúp giới hạn tập giá trị:
+Status represents the lifecycle stage a book title is currently in. Using an enum restricts the set of valid values:
 
 ~~~java
 public enum BookStatus {
@@ -267,11 +267,11 @@ public enum BookStatus {
 }
 ~~~
 
-Không nên lưu trạng thái tùy ý dưới dạng String rồi so sánh rải rác. Enum và hành vi domain làm rõ những chuyển đổi được phép. Nếu quy trình sau này có thêm trạng thái như PENDING_REVIEW hoặc DISCONTINUED, cần xác định ý nghĩa và các cạnh chuyển trạng thái trước khi thêm vào enum.
+Do not store arbitrary statuses as Strings and compare them in scattered places. An enum and domain behaviors make allowed transitions explicit. If the workflow later adds statuses such as PENDING_REVIEW or DISCONTINUED, define their meaning and valid transitions before adding them to the enum.
 
-### 6.1. State transition
+### 6.1. State Transitions
 
-Trong ví dụ:
+In the example:
 
 ~~~mermaid
 stateDiagram-v2
@@ -280,11 +280,11 @@ stateDiagram-v2
     ARCHIVED --> ACTIVE: restore
 ~~~
 
-Một đầu sách không được chuyển thẳng từ trạng thái bất kỳ sang trạng thái khác chỉ vì request gửi lên một giá trị enum. Client gửi hành động như archive hoặc restore; Domain Model quyết định trạng thái mới.
+A book title must not transition directly from an arbitrary state to another simply because a request submitted an enum value. Clients send actions such as archive or restore; the Domain Model decides the new state.
 
-## 7. Book là Aggregate Root
+## 7. Book as Aggregate Root
 
-Book quản lý thông tin đầu sách, giá, tồn kho và trạng thái. Bên ngoài không được tùy ý sửa các trường này; thay đổi phải đi qua các phương thức có tên nghiệp vụ.
+Book manages title metadata, price, stock, and status. External code must not arbitrarily mutate these fields; changes must go through domain-named methods.
 
 ~~~java
 public final class Book {
@@ -520,9 +520,9 @@ public final class Book {
 }
 ~~~
 
-Ví dụ giả định các import và exception phụ trợ đã được khai báo. ISBN được giữ bất biến sau khi đăng ký; nếu cần sửa ISBN do nhập sai, hãy thiết kế một use case hiệu chỉnh có kiểm tra trùng và audit rõ ràng thay vì mở setter công khai.
+The example assumes imports and auxiliary exceptions have been declared. ISBN is kept immutable after registration; if an ISBN needs correction due to a typo, design a dedicated correction use case with duplicate checking and clear auditing rather than exposing a public setter.
 
-Exception dùng để biểu diễn vi phạm quy tắc của ví dụ:
+Exception used to represent rule violations in the example:
 
 ~~~java
 public final class BookRuleViolation extends RuntimeException {
@@ -532,33 +532,33 @@ public final class BookRuleViolation extends RuntimeException {
 }
 ~~~
 
-Các bước chuẩn hóa trong changeMetadata được thực hiện vào biến cục bộ trước khi gán vào Book. Nếu một trường không hợp lệ, aggregate giữ nguyên trạng thái cũ thay vì bị cập nhật một phần.
+Normalization steps in changeMetadata are performed into local variables before assigning to Book. If any field is invalid, the aggregate preserves its previous state instead of being partially updated.
 
-### 7.1. Những bất biến được bảo vệ
+### 7.1. Protected Invariants
 
-| Bất biến | Nơi bảo vệ | Lý do |
+| Invariant | Enforced Where | Reason |
 |---|---|---|
-| ISBN có cấu trúc hợp lệ | Isbn13 | Quy tắc của giá trị ISBN |
-| Tiêu đề không rỗng | Book | Metadata bắt buộc của đầu sách |
-| Có ít nhất một tác giả | Book | Quy tắc đăng ký trong ví dụ |
-| Giá không âm | Money | Quy tắc giá trị tiền |
-| Tiền tệ của giá không đổi sau đăng ký | Book | Tránh trộn giá của cùng đầu sách giữa các tiền tệ |
-| Tồn kho không âm | Book | Quy tắc trạng thái aggregate |
-| Chỉ nhập/xuất khi ACTIVE | Book | Quy tắc vòng đời |
-| Không xuất quá tồn kho | Book | Bảo vệ số lượng |
-| Chỉ lưu trữ khi tồn kho bằng 0 | Book | Quy tắc chuyển trạng thái |
+| ISBN has valid structure | Isbn13 | Rule of the ISBN value |
+| Title is non-blank | Book | Required metadata of a book title |
+| At least one author | Book | Registration rule in the example |
+| Non-negative price | Money | Monetary value rule |
+| Price currency immutable after registration | Book | Prevent mixing prices of the same book across currencies |
+| Non-negative stock | Book | Aggregate state rule |
+| Receive/remove stock only when ACTIVE | Book | Lifecycle rule |
+| Cannot remove more than available stock | Book | Quantity protection |
+| Archive only when stock is 0 | Book | State transition rule |
 
-### 7.2. Vì sao không cung cấp setter?
+### 7.2. Why Not Provide Setters?
 
-Nếu có setStockQuantity(-5) hoặc setStatus(ARCHIVED), bất kỳ Controller hay Service nào cũng có thể bỏ qua quy tắc. Các phương thức receiveStock, removeStock và archive diễn đạt ý định nghiệp vụ, đồng thời bảo vệ điều kiện cần thiết.
+If setStockQuantity(-5) or setStatus(ARCHIVED) existed, any Controller or Service could bypass the rules. Methods like receiveStock, removeStock, and archive express business intent while enforcing the required preconditions.
 
-Các getter trả về bản sao bất biến của danh sách tác giả để bên ngoài không thể sửa collection nội bộ mà không qua changeMetadata.
+Getters return an immutable copy of the author list so external code cannot mutate the internal collection without going through changeMetadata.
 
-## 8. Quy tắc duy nhất của ISBN thuộc nhiều đối tượng
+## 8. ISBN Uniqueness Across Multiple Objects
 
-Book có thể xác thực định dạng ISBN nhưng không thể tự biết ISBN đó đã được một Book khác sử dụng hay chưa. Quy tắc duy nhất cần truy vấn Repository và được bảo vệ cuối cùng bởi database.
+Book can validate the ISBN format, but it cannot know on its own whether that ISBN is already used by another Book. The uniqueness rule requires querying the Repository and is ultimately enforced by the database.
 
-Hợp đồng Repository:
+Repository contract:
 
 ~~~java
 public interface BookRepository {
@@ -568,7 +568,7 @@ public interface BookRepository {
 }
 ~~~
 
-Use case đăng ký sách kiểm tra trước khi lưu:
+The book registration use case checks before saving:
 
 ~~~java
 public record RegisterBookCommand(
@@ -628,70 +628,70 @@ public class RegisterBookService {
 }
 ~~~
 
-Kiểm tra existsByIsbn trước khi lưu cải thiện thông báo cho người dùng, nhưng không loại bỏ race condition: hai request có thể cùng kiểm tra “chưa tồn tại” rồi cùng insert. Database cần unique constraint trên ISBN; adapter phải chuyển lỗi unique violation thành DuplicateIsbnException hoặc lỗi ứng dụng tương ứng.
+Checking existsByIsbn before saving improves user error messages, but it does not eliminate race conditions: two requests can both see "not found" and then both insert. The database needs a unique constraint on ISBN; the adapter must translate unique violation errors into DuplicateIsbnException or the corresponding application error.
 
-Đây là ví dụ minh họa. Annotation @Transactional được đặt ở application boundary để việc kiểm tra và lưu nằm trong một transaction; unique constraint của database vẫn cần thiết vì transaction thông thường không tự loại bỏ mọi race condition. Không để Domain Model gọi trực tiếp database chỉ để kiểm tra uniqueness.
+This is an illustrative example. The @Transactional annotation is placed at the application boundary so the check and save occur within one transaction; the database unique constraint is still necessary because standard transactions do not automatically prevent all race conditions. Do not let the Domain Model call the database directly just to check uniqueness.
 
-## 9. Tách quy tắc Domain và quy tắc Application
+## 9. Separating Domain Rules and Application Rules
 
-Không phải mọi điều kiện đều thuộc Book.
+Not every condition belongs in Book.
 
-| Quy tắc | Nơi phù hợp | Giải thích |
+| Rule | Appropriate Location | Explanation |
 |---|---|---|
-| ISBN-13 có checksum hợp lệ | Isbn13 | Chỉ phụ thuộc giá trị ISBN |
-| Giá không âm | Money | Quy tắc giá trị |
-| Tồn kho không âm | Book | Bất biến của một đầu sách |
-| Không xuất quá tồn kho | Book | Hành vi trên trạng thái hiện tại |
-| ISBN không trùng toàn danh mục | Application + Repository + DB | Cần biết các Book khác |
-| Người dùng có quyền đổi giá | Authorization policy | Phụ thuộc actor |
-| Kho nào được phép nhập/xuất | Application policy | Phụ thuộc ngữ cảnh và quyền |
-| Ghi lịch sử điều chỉnh kho | Application/domain event/audit | Cần phối hợp lưu trữ |
-| Chuyển kho giữa hai địa điểm | Application/domain service | Liên quan nhiều aggregate/kho |
+| ISBN-13 has a valid checksum | Isbn13 | Depends only on the ISBN value |
+| Non-negative price | Money | Value rule |
+| Non-negative stock | Book | Invariant of a single book title |
+| Cannot remove more than available stock | Book | Behavior on current state |
+| ISBN unique across entire catalog | Application + Repository + DB | Needs knowledge of other Books |
+| User has permission to change price | Authorization policy | Depends on the actor |
+| Which warehouse can receive/remove stock | Application policy | Depends on context and permissions |
+| Record stock adjustment history | Application/domain event/audit | Requires coordinating persistence |
+| Transfer stock between two locations | Application/domain service | Involves multiple aggregates/warehouses |
 
-Application Service điều phối các bước, nhưng không nên tự thực hiện các phép gán trạng thái. Domain Model sở hữu quy tắc của đối tượng; Repository cung cấp dữ liệu cần thiết để application quyết định.
+The Application Service orchestrates steps, but it should not perform raw state assignments itself. The Domain Model owns the rules of the object; the Repository provides the data needed for the application to decide.
 
-## 10. Luồng MVC khi đăng ký một đầu sách
+## 10. MVC Flow When Registering a Book Title
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Nhân viên
-    participant Browser as Trình duyệt
+    actor User as Staff
+    participant Browser as Browser
     participant Controller as BookController
     participant App as RegisterBookService
     participant Repo as BookRepository
     participant Domain as Book
     participant DB as Database
 
-    User->>Browser: Nhập thông tin sách
+    User->>Browser: Enter book information
     Browser->>Controller: POST /books
-    Controller->>Controller: Bind và validate Request DTO
+    Controller->>Controller: Bind and validate Request DTO
     Controller->>App: RegisterBookCommand
     App->>Repo: existsByIsbn
-    Repo->>DB: Kiểm tra ISBN
-    DB-->>Repo: Chưa tồn tại
+    Repo->>DB: Check ISBN
+    DB-->>Repo: Does not exist
     App->>Domain: Book.register
-    Domain-->>App: Book hợp lệ
+    Domain-->>App: Valid Book
     App->>Repo: save(Book)
     Repo->>DB: INSERT
     DB-->>Repo: Commit
     App-->>Controller: BookId
-    Controller-->>Browser: Redirect đến trang chi tiết
+    Controller-->>Browser: Redirect to detail page
 ~~~
 
-Trách nhiệm của từng tầng:
+Responsibilities of each layer:
 
-- Controller nhận request, binding và chọn response.
-- Request DTO xác định dữ liệu client được phép gửi.
-- Application Service kiểm tra điều kiện cần truy vấn, điều phối và quản lý transaction.
-- Domain Model xác thực bất biến và thực hiện hành vi.
-- Repository tải/lưu aggregate.
-- Persistence adapter ánh xạ Domain Model với ORM Entity.
+- Controller receives requests, performs binding, and selects the response.
+- Request DTO defines the data the client is permitted to submit.
+- Application Service checks conditions requiring queries, orchestrates the flow, and manages transactions.
+- Domain Model validates invariants and executes behavior.
+- Repository loads and saves aggregates.
+- Persistence adapter maps between the Domain Model and ORM Entities.
 
-Không để Controller tự tính giá, tự kiểm tra số lượng tồn kho rồi cập nhật từng cột. Cũng không để Book phụ thuộc vào HttpServletRequest hoặc annotation của Spring MVC.
+Do not let the Controller calculate prices or check stock quantities and update columns directly. Likewise, do not let Book depend on HttpServletRequest or Spring MVC annotations.
 
-## 11. Request DTO và validation ở Controller
+## 11. Request DTO and Controller Validation
 
-Request DTO là hợp đồng đầu vào, không phải Entity. Nó chỉ chứa các trường người dùng được phép cung cấp.
+The Request DTO is an input contract, not an Entity. It contains only the fields users are allowed to provide.
 
 ~~~java
 public record RegisterBookRequest(
@@ -751,28 +751,28 @@ public class BookController {
 }
 ~~~
 
-Ví dụ giả định Spring MVC đã cấu hình Bean Validation và có template tương ứng. Nếu dùng REST API, Controller có thể nhận @RequestBody và trả ResponseEntity; quy tắc Domain và Application vẫn giữ nguyên.
+The example assumes Spring MVC is configured with Bean Validation and has the corresponding template. If using a REST API, the Controller can accept @RequestBody and return ResponseEntity; the Domain and Application rules remain unchanged.
 
-Validation ở DTO giúp phát hiện lỗi cấu trúc/định dạng sớm. Domain vẫn phải kiểm tra lại các bất biến quan trọng vì use case cũng có thể được gọi từ job, message consumer hoặc test không đi qua Controller.
+Validation on the DTO catches structural/formatting errors early. The Domain must still re-check critical invariants because use cases can also be invoked from jobs, message consumers, or tests that bypass the Controller.
 
-### 11.1. Không nhận các trường do server quyết định
+### 11.1. Do Not Accept Server-Determined Fields
 
-RegisterBookRequest không chứa:
+RegisterBookRequest does not contain:
 
-- BookId do server sinh.
-- Status do quy trình đăng ký quyết định.
-- CreatedAt hoặc UpdatedAt.
-- Version của database.
+- BookId generated by the server.
+- Status decided by the registration workflow.
+- CreatedAt or UpdatedAt.
+- Database version.
 - Audit actor.
-- Các cờ nội bộ.
+- Internal flags.
 
-Không dùng hidden field để truyền dữ liệu được coi là đáng tin cậy. Client có thể sửa mọi giá trị gửi lên.
+Do not use hidden fields to pass data assumed to be trustworthy. Clients can modify any submitted value.
 
-## 12. Các use case thay đổi Model
+## 12. Use Cases That Mutate the Model
 
-### 12.1. Cập nhật metadata
+### 12.1. Updating Metadata
 
-Application tải Book rồi gọi hành vi:
+The application loads the Book and invokes its behavior:
 
 ~~~java
 public class UpdateBookMetadataService {
@@ -805,9 +805,9 @@ public class UpdateBookMetadataService {
 }
 ~~~
 
-Nếu ISBN được coi là định danh thư mục bất biến sau khi đăng ký, không cho phép cập nhật nó qua form chỉnh sửa thông thường. Nếu nghiệp vụ cho phép sửa, cần kiểm tra uniqueness và audit riêng.
+If ISBN is treated as an immutable bibliographic identifier after registration, do not allow updating it through a normal edit form. If the business allows editing it, check uniqueness and maintain a separate audit trail.
 
-### 12.2. Nhập kho
+### 12.2. Receiving Stock
 
 ~~~java
 public class ReceiveBookStockService {
@@ -827,9 +827,9 @@ public class ReceiveBookStockService {
 }
 ~~~
 
-Domain Model kiểm tra quantity dương, trạng thái ACTIVE và overflow. Application Service có thể ghi nhận người thực hiện, mã phiếu nhập và phát audit/domain event.
+The Domain Model checks positive quantity, ACTIVE status, and overflow. The Application Service can record the actor, receipt code, and emit an audit/domain event.
 
-### 12.3. Xuất kho
+### 12.3. Removing Stock
 
 ~~~java
 public class RemoveBookStockService {
@@ -849,9 +849,9 @@ public class RemoveBookStockService {
 }
 ~~~
 
-Nếu xuất kho để hoàn tất đơn bán, use case bán hàng còn cần kiểm tra quyền, đơn hàng và các quy tắc liên quan. Không nên để một endpoint công khai gọi removeStock mà không có ngữ cảnh nghiệp vụ.
+If stock is removed to fulfill a sales order, the sales use case also needs to verify permissions, the order, and related rules. Do not expose a public endpoint calling removeStock without business context.
 
-### 12.4. Lưu trữ đầu sách
+### 12.4. Archiving a Book Title
 
 ~~~java
 public class ArchiveBookService {
@@ -871,47 +871,47 @@ public class ArchiveBookService {
 }
 ~~~
 
-Lưu trữ giữ lịch sử và các tham chiếu tới đầu sách. Xóa vật lý chỉ nên được cân nhắc khi không còn ràng buộc lịch sử, đơn hàng, báo cáo hoặc yêu cầu lưu trữ dữ liệu.
+Archiving preserves history and references to the book title. Physical deletion should only be considered when there are no remaining historical constraints, orders, reports, or data retention requirements.
 
-## 13. Quy tắc nghiệp vụ cần thêm khi hệ thống phát triển
+## 13. Business Rules to Add as the System Grows
 
-Model ban đầu không nên dự đoán mọi tính năng tương lai. Tuy nhiên, cần biết khi nào một quy tắc mới yêu cầu khái niệm hoặc aggregate mới.
+The initial Model should not try to predict every future feature. However, you need to know when a new rule requires a new concept or aggregate.
 
-### 13.1. Quản lý từng bản sao vật lý
+### 13.1. Managing Individual Physical Copies
 
-Nếu mỗi cuốn sách có mã vạch và vị trí riêng, thêm BookCopy:
+If each book has its own barcode and location, add BookCopy:
 
-- Book là thông tin đầu sách.
-- BookCopy là một bản vật lý có định danh.
-- BookCopy có tình trạng như AVAILABLE, DAMAGED hoặc LOST.
-- Stock có thể được suy ra từ các bản sao ở trạng thái phù hợp.
+- Book is the title information.
+- BookCopy is an identifiable physical copy.
+- BookCopy has conditions such as AVAILABLE, DAMAGED, or LOST.
+- Stock can be derived from copies in eligible states.
 
-Khi đó, một trường stockQuantity trên Book có thể không đủ để trả lời vị trí hoặc tình trạng của từng bản.
+In that case, a single stockQuantity field on Book cannot answer the location or condition of individual copies.
 
-### 13.2. Mượn/trả thư viện
+### 13.2. Library Borrowing/Returning
 
-Nếu hệ thống là thư viện, cần thêm:
+If the system is a library, you need to add:
 
-- Member: người mượn.
-- Loan: lượt mượn.
-- DueDate: hạn trả.
-- LoanStatus: trạng thái lượt mượn.
-- Quy tắc số sách được mượn tối đa.
-- Quy tắc gia hạn, quá hạn và tiền phạt.
+- Member: the borrower.
+- Loan: a borrowing transaction.
+- DueDate: the return deadline.
+- LoanStatus: the status of the loan.
+- Rules for maximum borrowed books.
+- Rules for renewals, overdue status, and fines.
 
-Loan thường là một aggregate riêng vì có vòng đời và quy tắc độc lập. Không nên thêm borrowerId, dueDate, returnedAt vào Book nếu một đầu sách có nhiều bản và nhiều lượt mượn theo thời gian.
+Loan is typically a separate aggregate because it has an independent lifecycle and rules. Do not add borrowerId, dueDate, and returnedAt to Book when a title has multiple copies and multiple loans over time.
 
-### 13.3. Nhiều kho
+### 13.3. Multiple Warehouses
 
-Nếu có nhiều địa điểm, tồn kho cần gắn với Warehouse hoặc StockItem theo cặp BookId/WarehouseId. Chuyển kho liên quan giảm số lượng ở kho nguồn và tăng ở kho đích; cần transaction hoặc quy trình nhất quán phù hợp.
+If there are multiple locations, stock must be tied to a Warehouse or StockItem by the BookId/WarehouseId pair. Stock transfers involve decreasing quantity at the source warehouse and increasing it at the destination warehouse; an appropriate transaction or consistency workflow is required.
 
-### 13.4. Lịch sử giá và nhập xuất
+### 13.4. Price and Stock Movement History
 
-Nếu cần truy vết, thêm PriceChange hoặc StockMovement dưới dạng bản ghi lịch sử/audit. Không nên chỉ ghi đè giá hoặc quantity nếu nghiệp vụ yêu cầu biết ai thay đổi, lúc nào và vì lý do gì.
+If traceability is required, add PriceChange or StockMovement as history/audit records. Do not simply overwrite price or quantity if the business requires knowing who changed it, when, and why.
 
-## 14. Persistence Model và mapping
+## 14. Persistence Model and Mapping
 
-Domain Model không nhất thiết có cùng cấu trúc với bảng. Ví dụ JPA Entity:
+The Domain Model does not necessarily have the same structure as database tables. Example JPA Entity:
 
 ~~~java
 @Entity
@@ -957,9 +957,9 @@ public class BookJpaEntity {
 }
 ~~~
 
-Adapter có thể triển khai Repository port và map dữ liệu. Ví dụ rút gọn:
+The adapter can implement the Repository port and map data. Condensed example:
 
-Trong ví dụ JPA này, danh sách AuthorName được lưu như collection các giá trị trong bảng book_authors. Adapter chuyển mỗi AuthorName thành String khi ghi và tái tạo Value Object khi đọc. Nếu Author là aggregate độc lập, hãy lưu AuthorId tham chiếu thay vì dùng element collection.
+In this JPA example, the AuthorName list is stored as a collection of values in the book_authors table. The adapter converts each AuthorName to a String on write and reconstructs the Value Object on read. If Author is an independent aggregate, store an AuthorId reference instead of using an element collection.
 
 ~~~java
 public interface SpringDataBookRepository
@@ -968,7 +968,7 @@ public interface SpringDataBookRepository
 }
 ~~~
 
-Port của ứng dụng nhận Isbn13, còn adapter chuyển nó sang chuỗi lưu trong database:
+The application port accepts Isbn13, and the adapter converts it to the string stored in the database:
 
 ~~~java
 @Override
@@ -977,15 +977,15 @@ public boolean existsByIsbn(Isbn13 isbn) {
 }
 ~~~
 
-Unique constraint ở database là lớp bảo vệ cuối cùng cho ISBN. @Version giúp phát hiện cập nhật đồng thời; khi xảy ra optimistic locking conflict, adapter/application cần chuyển lỗi thành kết quả có thể xử lý. Các use case đọc rồi cập nhật như nhập/xuất kho và cập nhật metadata cũng cần transaction phù hợp để thao tác trên aggregate nhất quán.
+The database unique constraint is the final safeguard for ISBN. @Version helps detect concurrent updates; when an optimistic locking conflict occurs, the adapter/application needs to turn the error into a handleable result. Read-then-update use cases such as receiving/removing stock and updating metadata also require proper transactions so aggregate operations remain consistent.
 
-Khi đọc một bản ghi, adapter dùng factory reconstitute để tái tạo cả trạng thái ACTIVE/ARCHIVED và kiểm tra lại bất biến của aggregate. Khi lưu, adapter phải giữ version persistence đã đọc để optimistic locking phát hiện xung đột; không được tạo một JPA entity mới với version mặc định cho mỗi lần cập nhật.
+When reading a record, the adapter uses the reconstitute factory to reconstruct both ACTIVE/ARCHIVED states and re-verify aggregate invariants. When saving, the adapter must preserve the persistence version that was read so optimistic locking can detect conflicts; it must not construct a fresh JPA entity with the default version on every update.
 
-Không nên để Controller trả BookJpaEntity trực tiếp. Dùng View Model hoặc Response DTO để giữ hợp đồng giao diện độc lập với schema.
+Do not let the Controller return BookJpaEntity directly. Use a View Model or Response DTO to keep the UI contract independent of the schema.
 
-## 15. View Model cho danh sách và chi tiết
+## 15. View Models for List and Details
 
-Màn hình danh sách thường cần dữ liệu khác với aggregate đầy đủ:
+The list screen usually requires different data from the full aggregate:
 
 ~~~java
 public record BookListItem(
@@ -999,7 +999,7 @@ public record BookListItem(
 ) {}
 ~~~
 
-Màn hình chi tiết có thể cần thêm nhà xuất bản và năm xuất bản:
+The detail screen may also require publisher and publication year:
 
 ~~~java
 public record BookDetailView(
@@ -1015,47 +1015,47 @@ public record BookDetailView(
 ) {}
 ~~~
 
-Query service có thể trả projection từ database thay vì tải toàn bộ aggregate cho từng dòng danh sách. Với thao tác ghi, Application vẫn tải Book aggregate qua BookRepository để bảo vệ hành vi.
+The query service can return projections from the database rather than loading the full aggregate for every list row. For write operations, the Application still loads the Book aggregate via BookRepository to protect behavior.
 
-Một View Model có thể chứa canEditPrice hoặc canArchive để ẩn/hiện nút. Đây chỉ là hỗ trợ trải nghiệm; server vẫn phải kiểm tra quyền khi nhận command.
+A View Model may contain canEditPrice or canArchive to show/hide buttons. This is purely a UX aid; the server must still verify permissions when receiving commands.
 
-## 16. Ánh xạ lỗi nghiệp vụ
+## 16. Mapping Business Errors
 
-Khi quy tắc bị vi phạm, application/web adapter cần chuyển kết quả thành phản hồi phù hợp.
+When a rule is violated, the application/web adapter needs to translate the result into an appropriate response.
 
-| Lỗi | Ví dụ | HTTP thường dùng |
+| Error | Example | Typical HTTP Status |
 |---|---|---|
-| Request không hợp lệ | ISBN thiếu hoặc quantity không phải số | 400 Bad Request |
-| Không tìm thấy | BookId không tồn tại | 404 Not Found |
-| Trùng dữ liệu | ISBN đã được đăng ký | 409 Conflict |
-| Sai trạng thái | Không thể nhập kho khi ARCHIVED | 409 Conflict |
-| Không đủ tồn kho | Xuất nhiều hơn số lượng hiện có | 409 Conflict |
-| Không có quyền | Nhân viên không được đổi giá | 403 Forbidden |
+| Invalid request | Missing ISBN or non-numeric quantity | 400 Bad Request |
+| Not found | BookId does not exist | 404 Not Found |
+| Duplicate data | ISBN already registered | 409 Conflict |
+| Invalid state | Cannot receive stock when ARCHIVED | 409 Conflict |
+| Insufficient stock | Removing more than available quantity | 409 Conflict |
+| Unauthorized | Staff member cannot change price | 403 Forbidden |
 
-Với giao diện HTML, có thể trả lại form kèm lỗi field hoặc redirect kèm flash message. Với REST API, trả error code ổn định và nội dung không tiết lộ dữ liệu nội bộ.
+For HTML UIs, you can return the form with field errors or redirect with a flash message. For REST APIs, return a stable error code and content that does not leak internal data.
 
-Không trả stack trace cho người dùng. Log kỹ thuật và thông báo nghiệp vụ là hai mục đích khác nhau.
+Do not return stack traces to users. Technical logs and business messages serve two different purposes.
 
-## 17. Transaction và cập nhật đồng thời
+## 17. Transactions and Concurrent Updates
 
-Hai nhân viên có thể cùng xuất kho từ một đầu sách. Nếu cả hai cùng đọc stockQuantity = 5 và mỗi người xuất 4, một cách triển khai không có kiểm soát đồng thời có thể làm mất cập nhật hoặc tạo số lượng sai.
+Two staff members can remove stock from the same book simultaneously. If both read stockQuantity = 5 and each removes 4, an implementation without concurrency control can cause lost updates or invalid quantities.
 
-Các lựa chọn thường gặp:
+Common options:
 
-- Optimistic locking với @Version và retry có giới hạn.
-- Pessimistic locking cho thao tác cần khóa hàng trong thời gian ngắn.
-- Câu lệnh cập nhật nguyên tử có điều kiện như stock_quantity >= requested_quantity.
-- Ghi nhận StockMovement để truy vết từng lần thay đổi.
+- Optimistic locking with @Version and bounded retries.
+- Pessimistic locking for operations that need short-lived row locks.
+- Conditional atomic update statements such as stock_quantity >= requested_quantity.
+- Recording StockMovement to trace each change.
 
-Transaction giúp một lần cập nhật được commit/rollback nhất quán, nhưng không tự giải quyết mọi race condition. Cần kiểm tra conflict và không retry vô hạn.
+Transactions ensure an update commits or rolls back atomically, but they do not automatically solve all race conditions. Conflicts must be checked and retries must not be infinite.
 
-Nếu cần audit nhập/xuất, ghi StockMovement cùng transaction với thay đổi tồn kho hoặc dùng outbox khi phát sự kiện ra hệ thống khác. Không coi một dòng log là sổ cái tồn kho.
+If stock movement auditing is needed, record StockMovement in the same transaction as the stock change, or use an outbox when publishing events to external systems. Do not treat a log line as an inventory ledger.
 
-## 18. Kiểm thử Model và quy tắc nghiệp vụ
+## 18. Testing the Model and Business Rules
 
-Domain Model nên có thể được kiểm thử mà không cần khởi động Spring hoặc database.
+The Domain Model should be testable without starting Spring or a database.
 
-### 18.1. Test Value Object
+### 18.1. Testing Value Objects
 
 ~~~java
 @Test
@@ -1067,9 +1067,9 @@ void isbn13RejectsInvalidCheckDigit() {
 }
 ~~~
 
-Dùng một ISBN mẫu có checksum hợp lệ cho trường hợp thành công và một giá trị sai checksum cho trường hợp bị từ chối.
+Use a sample ISBN with a valid checksum for the success case and a value with an invalid checksum for the rejected case.
 
-### 18.2. Test bất biến tồn kho
+### 18.2. Testing Stock Invariants
 
 ~~~java
 @Test
@@ -1085,7 +1085,7 @@ void cannotRemoveMoreStockThanAvailable() {
 }
 ~~~
 
-### 18.3. Test nhập kho
+### 18.3. Testing Receiving Stock
 
 ~~~java
 @Test
@@ -1098,7 +1098,7 @@ void receivingStockIncreasesQuantity() {
 }
 ~~~
 
-### 18.4. Test lưu trữ
+### 18.4. Testing Archiving
 
 ~~~java
 @Test
@@ -1112,98 +1112,97 @@ void cannotArchiveBookWithRemainingStock() {
 }
 ~~~
 
-### 18.5. Test Application Service
+### 18.5. Testing the Application Service
 
-Dùng fake BookRepository để kiểm tra:
+Use a fake BookRepository to verify:
 
-- ISBN trùng bị từ chối.
-- Book được tạo với trạng thái ACTIVE.
-- Clock được dùng để xác định năm hiện tại.
-- Repository save chỉ được gọi khi Model hợp lệ.
-- Không lưu khi quy tắc Domain từ chối.
-- Xử lý unique constraint conflict nếu hai request đăng ký cùng ISBN.
+- Duplicate ISBNs are rejected.
+- Book is created with ACTIVE status.
+- Clock is used to determine the current year.
+- Repository save is called only when the Model is valid.
+- Nothing is saved when Domain rules reject the operation.
+- Handling unique constraint conflicts if two requests register the same ISBN.
 
-### 18.6. Test MVC và persistence
+### 18.6. Testing MVC and Persistence
 
-- MVC test kiểm tra DTO binding, Bean Validation, redirect và lỗi.
-- Repository integration test kiểm tra unique ISBN, mapping và optimistic locking.
-- End-to-end test kiểm tra luồng đăng ký hoặc nhập/xuất kho qua các tầng.
+- MVC tests verify DTO binding, Bean Validation, redirects, and errors.
+- Repository integration tests verify unique ISBN, mapping, and optimistic locking.
+- End-to-end tests verify registration or stock receipt/removal flows across layers.
 
-Không cần database cho test ISBN checksum hoặc số lượng không thể âm. Ngược lại, unit test không chứng minh unique constraint của database hoạt động.
+No database is needed to test ISBN checksums or non-negative quantities. Conversely, unit tests do not prove that the database unique constraint works.
 
-## 19. Những lỗi thiết kế thường gặp
+## 19. Common Design Mistakes
 
-### Tạo Book chỉ để khớp bảng
+### Creating Book Just to Match a Table
 
-Một lớp có field và setter không bảo vệ quy tắc. Hãy xác định hành vi như receiveStock, removeStock, archive và changePrice.
+A class with fields and setters does not protect rules. Define behaviors such as receiveStock, removeStock, archive, and changePrice.
 
-### Trộn đầu sách với từng bản sao vật lý
+### Mixing Book Titles with Individual Physical Copies
 
-Một đầu sách có thể có nhiều bản. Nếu cần barcode và tình trạng từng cuốn, tạo BookCopy thay vì nhồi tất cả vào Book.
+A book title can have many copies. If barcodes and per-copy conditions are needed, create BookCopy instead of stuffing everything into Book.
 
-### Cho phép Controller tự sửa status và quantity
+### Allowing the Controller to Mutate Status and Quantity Directly
 
-Controller chỉ nhận tương tác. Chuyển trạng thái và thay đổi số lượng phải đi qua hành vi Domain.
+The Controller only receives interactions. State transitions and quantity changes must go through Domain behaviors.
 
-### Tin ISBN duy nhất chỉ vì đã kiểm tra trước khi lưu
+### Trusting ISBN Uniqueness Just Because It Was Checked Before Saving
 
-Hai request đồng thời có thể cùng vượt qua existsByIsbn. Database unique constraint vẫn cần thiết.
+Two concurrent requests can both pass existsByIsbn. A database unique constraint is still necessary.
 
-### Dùng double cho giá
+### Using double for Prices
 
-Dùng BigDecimal và quy tắc currency/rounding rõ ràng.
+Use BigDecimal and explicit currency/rounding rules.
 
-### Bind thẳng JPA Entity vào form
+### Binding a JPA Entity Directly to a Form
 
-Client có thể gửi trường nội bộ như status, stockQuantity hoặc version. Dùng Request DTO theo allowlist.
+Clients can submit internal fields such as status, stockQuantity, or version. Use an allowlisted Request DTO.
 
-### Serialize trực tiếp entity
+### Serializing Entities Directly
 
-Có thể lộ trường nội bộ, tạo vòng lặp quan hệ và lazy-loading query. Trả DTO/View Model.
+This can expose internal fields, cause circular relationships, and trigger lazy-loading queries. Return DTOs/View Models.
 
-### Đưa quyền người dùng vào Book
+### Putting User Permissions Inside Book
 
-Book không cần biết HTTP session hoặc role của Spring Security. Kiểm tra quyền ở application policy; Book bảo vệ bất biến của chính nó.
+Book does not need to know about HTTP sessions or Spring Security roles. Check permissions in application policies; Book protects its own invariants.
 
-### Lưu trữ bằng cách xóa vật lý
+### Archiving via Physical Deletion
 
-Xóa có thể làm mất lịch sử và phá tham chiếu. Ưu tiên trạng thái ARCHIVED khi nghiệp vụ cần giữ dữ liệu.
+Deletion can lose history and break references. Prefer ARCHIVED status when the business needs to retain data.
 
-### Gom toàn bộ nghiệp vụ tương lai vào Model ban đầu
+### Cramming All Future Business Logic into the Initial Model
 
-Mượn/trả, nhiều kho, từng bản sao và lịch sử giá có thể cần aggregate riêng. Chỉ thêm khái niệm khi yêu cầu xuất hiện và có quy tắc cụ thể.
+Borrowing/returning, multiple warehouses, individual copies, and price history may need separate aggregates. Add concepts only when requirements emerge with concrete rules.
 
-## 20. Quy trình xác định Model cho một chức năng quản lý sách
+## 20. Process for Identifying a Model for a Book Management Feature
 
-Khi nhận yêu cầu mới, hãy làm theo trình tự:
+When receiving a new requirement, follow this sequence:
 
-1. **Làm rõ phạm vi.** Quản lý đầu sách, từng bản sao, tồn kho hay mượn/trả?
-2. **Xác định tác nhân.** Ai được tạo, sửa, nhập/xuất và lưu trữ?
-3. **Liệt kê hành động.** Dùng động từ nghiệp vụ thay vì bắt đầu từ danh sách cột.
-4. **Viết bất biến.** Điều kiện nào phải luôn đúng trước và sau hành động?
-5. **Chọn Entity và Value Object.** Xác định identity và giá trị có quy tắc.
-6. **Xác định aggregate root.** Đối tượng nào sở hữu trạng thái và bảo vệ thay đổi?
-7. **Tách quy tắc nhiều đối tượng.** Dùng Repository, Application Service hoặc policy khi cần.
-8. **Thiết kế DTO và View Model.** Chỉ nhận/trả dữ liệu theo hợp đồng giao diện.
-9. **Đặt persistence constraint.** Unique, version và transaction bảo vệ dữ liệu ở database.
-10. **Viết test trước cho bất biến.** Bao phủ cả trường hợp hợp lệ và bị từ chối.
+1. **Clarify scope.** Managing book titles, individual copies, stock, or borrowing/returning?
+2. **Identify actors.** Who can create, edit, receive/remove stock, and archive?
+3. **List actions.** Use business verbs rather than starting from a list of columns.
+4. **Write invariants.** What conditions must always hold true before and after an action?
+5. **Choose Entities and Value Objects.** Identify identities and rule-bound values.
+6. **Determine the aggregate root.** Which object owns the state and protects changes?
+7. **Separate multi-object rules.** Use a Repository, Application Service, or policy when needed.
+8. **Design DTOs and View Models.** Accept/return only data required by the UI contract.
+9. **Add persistence constraints.** Unique constraints, versioning, and transactions protect data in the database.
+10. **Write tests for invariants first.** Cover both valid and rejected cases.
 
-Trước khi hoàn thành, hãy tự hỏi:
+Before finishing, ask yourself:
 
-- Book đang đại diện đầu sách hay một bản sao vật lý?
-- ISBN được chuẩn hóa và kiểm tra ở đâu?
-- Quy tắc duy nhất được bảo vệ thế nào khi có request đồng thời?
-- Có thể tạo tồn kho âm qua bất kỳ hành vi nào không?
-- Đầu sách ARCHIVED còn được nhập hoặc xuất kho không?
-- Controller có đang tự gán trạng thái hoặc giá không?
-- Client có thể gửi trường do server quyết định không?
-- View có đang serialize trực tiếp JPA Entity không?
-- Nếu thêm mượn/trả, có cần Loan aggregate riêng không?
-- Các bất biến có unit test độc lập với database không?
+- Does Book represent a title or a physical copy?
+- Where is ISBN normalized and validated?
+- How is uniqueness protected under concurrent requests?
+- Can negative stock be created through any behavior?
+- Can an ARCHIVED book still receive or remove stock?
+- Is the Controller assigning status or price directly?
+- Can clients submit server-determined fields?
+- Is the View serializing JPA Entities directly?
+- If borrowing/returning is added, is a separate Loan aggregate needed?
+- Do invariants have unit tests independent of the database?
 
-## 21. Kết luận
+## 21. Conclusion
 
-Xác định Model cho ứng dụng quản lý sách bắt đầu từ phạm vi và quy tắc nghiệp vụ, không phải từ cấu trúc bảng. Trong ví dụ này, Book là Aggregate Root đại diện một đầu sách và số lượng tồn kho; BookId, Isbn13, AuthorName và Money là các kiểu giá trị có quy tắc riêng. Book bảo vệ trạng thái, giá và tồn kho qua những hành vi có tên nghiệp vụ.
+Identifying the Model for a book management application starts with scope and business rules, not table structure. In this example, Book is the Aggregate Root representing a book title and its stock quantity; BookId, Isbn13, AuthorName, and Money are value types with their own rules. Book protects its status, price, and stock through domain-named behaviors.
 
-Application Service điều phối use case, kiểm tra ISBN duy nhất qua Repository và quản lý transaction; Controller xử lý HTTP và DTO; persistence adapter lưu aggregate; View Model cung cấp dữ liệu phù hợp cho màn hình. Khi phân biệt rõ những trách nhiệm này, ứng dụng có thể dùng chung quy tắc giữa nhiều giao diện, kiểm thử dễ dàng và mở rộng sang quản lý bản sao, nhiều kho hoặc mượn/trả mà không làm Model ban đầu trở nên mơ hồ.
-
+The Application Service orchestrates use cases, checks ISBN uniqueness via the Repository, and manages transactions; the Controller handles HTTP and DTOs; the persistence adapter saves aggregates; and View Models provide appropriate data for screens. By clearly separating these responsibilities, the application can share rules across multiple interfaces, be tested easily, and extend to physical copy tracking, multiple warehouses, or borrowing/returning without making the initial Model ambiguous.

@@ -1,116 +1,116 @@
-# Đánh giá hiệu năng và khả năng chẩn đoán
+# Evaluating Performance and Diagnosability
 
-Một thiết kế MVC tốt cần đáp ứng hai câu hỏi: ứng dụng có xử lý khối lượng công việc dự kiến trong thời gian chấp nhận được không, và khi một request chậm hoặc thất bại, nhóm có đủ bằng chứng để tìm ra nguyên nhân không? Hai câu hỏi này liên quan chặt chẽ. Một endpoint có thể trả kết quả đúng trong môi trường phát triển nhưng chậm khi dữ liệu lớn; một hệ thống có thể có log và dashboard nhưng thiếu trace hoặc chỉ số phù hợp để phân biệt nghẽn database với nghẽn thread pool.
+A sound MVC design must answer two questions: can the application handle the expected workload within acceptable latency, and when a request is slow or fails, does the team have enough evidence to pinpoint the root cause? These two questions are tightly linked. An endpoint may return correct results in development yet crawl on large datasets; a system may have logs and dashboards yet lack the traces or metrics needed to distinguish a database bottleneck from thread-pool saturation.
 
-Đánh giá hiệu năng và khả năng chẩn đoán không phải là bước tối ưu hóa ở cuối dự án. Đây là một phần của review kiến trúc và thiết kế use case. Reviewer cần hiểu đường đi của request, workload thực tế, các phụ thuộc đồng bộ, cách truy vấn dữ liệu, cách quản lý tài nguyên và những tín hiệu vận hành được phát ra ở từng ranh giới.
+Evaluating performance and diagnosability is not an optimization phase tacked onto the end of a project. It is an integral part of architecture and use-case design review. Reviewers must understand the request path, realistic workloads, synchronous dependencies, query patterns, resource management, and operational signals emitted at each boundary.
 
-Bài học này dùng một ứng dụng MVC quản lý sách làm ví dụ. Một trang tìm kiếm sách có thể phải đọc dữ liệu từ database, áp dụng bộ lọc, phân trang, ánh xạ sang View Model và render HTML. Khi trang chậm, nguyên nhân có thể nằm ở câu SQL, số lượng truy vấn, tải quan hệ ORM, template, kích thước response hoặc hàng đợi request. Mục tiêu của review là xác định được nguyên nhân bằng dữ liệu đo lường và chọn thay đổi phù hợp.
+This lesson uses a book management MVC application as its example. A book search page may need to read from the database, apply filters, paginate, map into a View Model, and render HTML. When the page slows down, the culprit could be SQL, query count, ORM relation loading, template rendering, response size, or request queueing. The goal of review is to identify causes through measured evidence and pick targeted fixes.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao hiệu năng và khả năng chẩn đoán là thuộc tính của toàn bộ request path.
-- Xác định workload, latency budget và SLO phù hợp cho một use case MVC.
-- Đọc các chỉ số latency percentile, throughput, error rate và saturation.
-- Review truy vấn database, N+1, index, pagination, transaction và connection pool.
-- Đánh giá cache, payload, rendering, executor và lời gọi dịch vụ bên ngoài.
-- Phân biệt logs, metrics, traces và health checks.
-- Thiết kế instrumentation có cardinality kiểm soát được.
-- Xây dựng quy trình chẩn đoán từ triệu chứng đến nguyên nhân.
-- Review hiệu năng bằng load test, profiling và dữ liệu production an toàn.
-- Đưa ra nhận xét thiết kế có bằng chứng, mức độ ảnh hưởng và hướng sửa cụ thể.
+- Explain why performance and diagnosability are properties of the entire request path.
+- Define workloads, latency budgets, and SLOs suitable for an MVC use case.
+- Interpret latency percentiles, throughput, error rate, and saturation metrics.
+- Review database queries, N+1, indexes, pagination, transactions, and connection pools.
+- Evaluate caching, payloads, rendering, executors, and external service calls.
+- Distinguish logs, metrics, traces, and health checks.
+- Design instrumentation with bounded cardinality.
+- Build a diagnostic workflow from symptoms to root cause.
+- Review performance using safe load testing, profiling, and production telemetry.
+- Deliver design feedback backed by evidence, impact, and concrete fixes.
 
-## 2. Hiệu năng và khả năng chẩn đoán là yêu cầu thiết kế
+## 2. Performance and diagnosability are design requirements
 
-Hiệu năng không chỉ là tốc độ của một câu lệnh hoặc một lớp Java. Người dùng trải nghiệm thời gian từ lúc gửi request đến khi nhận được response. Trong khoảng đó, ứng dụng có thể phải đi qua nhiều thành phần:
+Performance is not just the speed of one statement or one Java class. Users experience the total time from sending a request to receiving the response. Along that path, requests may pass through many components:
 
-- Network, reverse proxy và load balancer.
-- TLS, authentication và authorization filters.
-- DispatcherServlet và quá trình binding/validation.
-- Controller và Application Service.
-- Domain Model và Repository.
-- Database, cache hoặc dịch vụ bên ngoài.
-- Ánh xạ DTO/View Model.
-- Template rendering hoặc JSON serialization.
-- Network trả response về client.
+- Network, reverse proxy, and load balancer.
+- TLS, authentication, and authorization filters.
+- DispatcherServlet and binding/validation.
+- Controller and Application Service.
+- Domain Model and Repository.
+- Database, cache, or external services.
+- DTO/View Model mapping.
+- Template rendering or JSON serialization.
+- Network delivery of the response back to the client.
 
-Một tầng có thể nhanh khi chạy riêng nhưng toàn bộ luồng vẫn chậm do chờ một phụ thuộc, xếp hàng hoặc tải quá nhiều dữ liệu.
+Every individual layer can look fast in isolation while the overall flow stalls waiting on a dependency, queuing, or transferring excessive data.
 
-Khả năng chẩn đoán (diagnosability) là mức độ dễ dàng xác định điều gì đã xảy ra, ở đâu, với request nào, trong điều kiện nào và vì sao. Hệ thống dễ chẩn đoán thường có:
+Diagnosability is how easily you can determine what happened, where, for which request, under what conditions, and why. Diagnosable systems usually feature:
 
-- Tên sự kiện và field log ổn định.
-- Metrics mô tả latency, throughput, lỗi và mức sử dụng tài nguyên.
-- Trace liên kết các span qua các thành phần.
-- Request/trace ID để nối dữ liệu.
-- Error code và thông báo có ngữ nghĩa.
-- Health/readiness status phản ánh đúng khả năng phục vụ.
-- Dashboard và quy trình điều tra có thể lặp lại.
+- Stable event names and log fields.
+- Metrics capturing latency, throughput, errors, and resource utilization.
+- Traces linking spans across components.
+- Request/trace IDs correlating telemetry.
+- Meaningful error codes and messages.
+- Health/readiness statuses accurately reflecting serving ability.
+- Repeatable dashboards and investigation workflows.
 
-Nếu thiếu các tín hiệu này, nhóm thường phải tái hiện lỗi bằng phỏng đoán, bật log quá chi tiết hoặc truy cập trực tiếp production để tìm hiểu. Điều đó làm kéo dài thời gian khắc phục và tăng rủi ro vận hành.
+Without these signals, teams often resort to guessing reproductions, turning on verbose logging, or inspecting production directly. That lengthens recovery times and increases operational risk.
 
-## 3. Bắt đầu review từ workload và hành trình người dùng
+## 3. Starting reviews from workloads and user journeys
 
-Không thể đánh giá một endpoint là nhanh hay chậm nếu chưa biết nó được sử dụng thế nào. Trước khi đề xuất cache, index hoặc tăng số thread, hãy mô tả workload.
+You cannot judge whether an endpoint is fast or slow without knowing how it is used. Before suggesting caches, indexes, or more threads, describe the workload.
 
-Với ứng dụng quản lý sách, các hành trình có thể gồm:
+For a book management app, journeys may include:
 
-| Hành trình | Đặc điểm | Điều cần quan sát |
+| Journey | Characteristics | What to observe |
 |---|---|---|
-| Tìm kiếm danh sách sách | Đọc thường xuyên, có filter và pagination | p95 latency, query count, rows scanned |
-| Xem chi tiết một sách | Đọc một aggregate và dữ liệu liên quan | DB round trips, response size |
-| Nhập kho | Ghi dữ liệu, cần kiểm tra trạng thái và tồn kho | transaction duration, lock conflict |
-| Cập nhật metadata | Ghi ít dữ liệu nhưng có thể có validation | error rate, commit latency |
-| Xuất báo cáo | Đọc nhiều dữ liệu, có thể chạy lâu | queue time, memory, timeout |
+| Search book list | Frequent reads with filters and pagination | p95 latency, query count, rows scanned |
+| View book details | Read one aggregate and related data | DB round trips, response size |
+| Intake stock | Writes requiring state and stock checks | transaction duration, lock conflicts |
+| Update metadata | Small writes, possibly with validation | error rate, commit latency |
+| Export report | Heavy reads, potentially long-running | queue time, memory, timeouts |
 
-Cần biết tần suất, số người dùng đồng thời, kích thước dữ liệu, thời điểm cao điểm và phân bố request. Một trang được mở 10 lần mỗi giờ có thể không cần tối ưu giống một endpoint được gọi hàng nghìn lần mỗi phút.
+You need to know frequencies, concurrent users, data sizes, peak periods, and request distributions. A page opened 10 times an hour does not need the same optimization as an endpoint called thousands of times a minute.
 
-### 3.1. Mô tả workload bằng số liệu
+### 3.1. Describing workloads quantitatively
 
-Một workload profile nên ghi rõ:
+A workload profile should record:
 
-- Request rate trung bình và lúc cao điểm.
-- Số request đồng thời.
-- Tỷ lệ đọc/ghi.
-- Số bản ghi và tốc độ tăng dữ liệu.
-- Kích thước request/response.
-- Tỷ lệ cache hit dự kiến nếu có cache.
-- Tỷ lệ lỗi và retry từ phụ thuộc.
-- Các tác vụ nền chạy đồng thời.
-- Mức tăng tải theo mùa hoặc theo chiến dịch.
+- Average and peak request rates.
+- Concurrent request counts.
+- Read/write ratio.
+- Record counts and data growth rate.
+- Request/response payload sizes.
+- Expected cache hit rate, if caching is used.
+- Dependency error and retry rates.
+- Concurrent background jobs.
+- Seasonal or campaign traffic spikes.
 
-Không nên lấy một con số request/giây duy nhất làm đại diện cho toàn hệ thống. Endpoint tìm kiếm, đăng nhập và nhập kho có chi phí cũng như giới hạn khác nhau.
+Never use a single requests-per-second figure to represent the whole system. Search, login, and stock-intake endpoints have different costs and limits.
 
-### 3.2. Xác định SLO và latency budget
+### 3.2. Defining SLOs and latency budgets
 
-SLO (Service Level Objective) mô tả mục tiêu chất lượng dịch vụ trong một khoảng thời gian. Ví dụ minh họa:
+An SLO (Service Level Objective) defines service quality targets over a time window. Illustrative example:
 
-| Chỉ số | Mục tiêu giả định |
+| Metric | Hypothetical target |
 |---|---|
-| Tìm kiếm sách | p95 dưới 500 ms |
-| Xem chi tiết | p95 dưới 300 ms |
-| Nhập kho | p95 dưới 700 ms |
-| Tỷ lệ lỗi server | Dưới 0,1% |
-| Availability của API đọc | 99,9% theo cửa sổ tháng |
+| Book search | p95 under 500 ms |
+| View details | p95 under 300 ms |
+| Stock intake | p95 under 700 ms |
+| Server error rate | Under 0.1% |
+| Read API availability | 99.9% over a monthly window |
 
-Các con số này chỉ là ví dụ. Mục tiêu thật cần dựa trên kỳ vọng người dùng, chi phí hạ tầng, workload và cam kết sản phẩm.
+These numbers are examples only. Real targets must come from user expectations, infrastructure cost, workloads, and product commitments.
 
-Latency budget chia thời gian cho các phần của request. Nếu mục tiêu p95 của trang tìm kiếm là 500 ms, nhóm có thể dành ngân sách cho network/edge, xử lý ứng dụng, database và rendering. Không nên cộng các p95 của từng thành phần để suy ra p95 toàn request vì percentile của các phân bố không cộng tuyến tính. Dùng trace và đo end-to-end để xác nhận.
+Latency budgets allocate time across segments of a request. If the search page's p95 target is 500 ms, the team can budget time for network/edge, application processing, database, and rendering. Never sum individual component p95s to derive an end-to-end p95 because distribution percentiles do not add linearly. Use traces and end-to-end measurements to verify.
 
-### 3.3. Đừng dùng average để che giấu đuôi chậm
+### 3.3. Never use averages to hide slow tails
 
-Average có thể trông tốt dù một tỷ lệ người dùng phải chờ lâu. Hãy xem:
+Averages can look healthy even while a fraction of users wait a long time. Inspect:
 
-- p50: trải nghiệm của request ở giữa phân bố.
-- p90/p95: nhóm request chậm hơn phần lớn traffic.
-- p99: đuôi chậm, hữu ích khi có spike hoặc contention.
-- Max: có thể giúp tìm outlier nhưng rất nhạy với một mẫu đơn lẻ.
+- p50: experience of requests at the median of the distribution.
+- p90/p95: slower than the vast majority of traffic.
+- p99: tail latency, useful for spotting spikes or contention.
+- Max: helps spot outliers, though sensitive to single samples.
 
-Khi review dashboard, cần biết metric được tổng hợp bằng histogram hay cách khác. Không tính percentile bằng cách lấy trung bình percentile từ nhiều instance nếu không có dữ liệu phân phối phù hợp.
+When reviewing dashboards, check whether metrics are aggregated via histograms or another method. Never compute overall percentiles by averaging per-instance percentiles without proper distribution data.
 
-## 4. Lần theo toàn bộ request path của MVC
+## 4. Tracing the entire MVC request path
 
-Một request tìm kiếm sách có thể đi qua các bước:
+A book search request can travel through these stages:
 
 ~~~mermaid
 flowchart TD
@@ -132,39 +132,39 @@ flowchart TD
     Response --> Client
 ~~~
 
-Khi trang chậm, reviewer nên xác định thời gian ở mỗi đoạn thay vì nhìn một tổng thời gian duy nhất.
+When a page is slow, reviewers should break down duration per segment instead of looking at a single total duration.
 
-Một cách phân rã khái niệm:
+A conceptual decomposition:
 
-- **Queue time:** request chờ được xử lý.
-- **Application time:** binding, validation, mapping và logic.
-- **Dependency time:** chờ database, cache, HTTP service hoặc message system.
-- **Rendering/serialization time:** tạo HTML/JSON.
-- **Network time:** truyền dữ liệu giữa các thành phần.
+- **Queue time:** request waiting to be picked up.
+- **Application time:** binding, validation, mapping, and logic.
+- **Dependency time:** waiting on databases, caches, HTTP services, or messaging.
+- **Rendering/serialization time:** generating HTML/JSON.
+- **Network time:** transferring data between components.
 
-Các khoảng thời gian có thể chồng lấp nếu ứng dụng có xử lý bất đồng bộ. Phân rã phải dựa trên instrumentation thực tế, không suy ra bằng cách trừ các số liệu không cùng phạm vi.
+Intervals can overlap if the application uses asynchronous processing. Breakdowns must rest on actual instrumentation rather than subtracting numbers from mismatched scopes.
 
-### 4.1. Đo ở ranh giới có ý nghĩa
+### 4.1. Measuring at meaningful boundaries
 
-Nên có phép đo end-to-end cho request và các span hoặc timer ở các phụ thuộc quan trọng. Không cần instrument từng getter hoặc mọi dòng code. Đo quá chi tiết làm tăng chi phí và tạo lượng dữ liệu khó sử dụng.
+Measure end-to-end request duration plus spans or timers around key dependencies. Do not instrument every getter or line of code. Overly fine-grained instrumentation adds overhead and noise.
 
-Các điểm đo hữu ích:
+Useful measurement points:
 
 - HTTP server request duration.
 - Application use case duration.
-- Database query duration và số query.
+- Database query duration and query count.
 - External dependency duration.
 - Cache hit/miss.
-- Template rendering duration nếu có vấn đề.
-- Queue wait và executor active/queued tasks.
+- Template rendering duration if bottlenecks appear.
+- Queue wait time and executor active/queued tasks.
 
-Tên operation cần ổn định. Dùng route template như /books/{bookId}, không dùng URL chứa ID thực làm nhãn metric.
+Operation names must be stable. Use route templates like /books/{bookId}, not raw URLs containing concrete IDs as metric labels.
 
-## 5. Review Controller và Application Service
+## 5. Reviewing Controllers and Application Services
 
-Controller nên xử lý giao thức: binding, validation, gọi use case và chọn response. Một Controller vừa phân tích request, truy vấn nhiều repository, gọi nhiều dịch vụ, tính toán báo cáo và dựng HTML sẽ khó đo và khó tối ưu.
+Controllers should handle protocol tasks: binding, validation, calling use cases, and selecting responses. A Controller that parses requests, queries multiple repositories, calls external services, computes reports, and builds HTML is difficult to measure and optimize.
 
-Ví dụ một Controller có quá nhiều trách nhiệm:
+Example of an overloaded Controller:
 
 ~~~java
 @GetMapping("/books")
@@ -187,9 +187,9 @@ public String search(
 }
 ~~~
 
-Đoạn code có thể tạo một truy vấn lấy danh sách và thêm một truy vấn cho mỗi sách để lấy tác giả. Controller cũng đang biết chi tiết JPA Entity và cách tải quan hệ.
+This snippet issues one query for the list plus one query per book to fetch authors. The Controller also knows JPA Entity details and relationship loading mechanics.
 
-Một thiết kế rõ hơn:
+A clearer design:
 
 ~~~java
 @GetMapping("/books")
@@ -210,51 +210,51 @@ public String search(
 }
 ~~~
 
-Query service chịu trách nhiệm tải dữ liệu cần hiển thị bằng một projection hoặc số truy vấn có kiểm soát. Controller không cần biết cách tối ưu SQL.
+The query service takes responsibility for fetching display data via a projection or controlled query count. The Controller does not need to know how SQL is optimized.
 
-BookSearchRequest, BookSearchQuery và BookSearchView là các kiểu hợp đồng minh họa; phần khai báo được lược bỏ để tập trung vào ranh giới giữa Controller và use case.
+BookSearchRequest, BookSearchQuery, and BookSearchView are illustrative contract types; their declarations are omitted to focus on the Controller–use case boundary.
 
-### 5.1. Tránh làm việc nặng trong request thread
+### 5.1. Avoid heavy work on request threads
 
-Các tác vụ như xuất báo cáo lớn, xử lý tệp hoặc đồng bộ hàng nghìn bản ghi có thể giữ request thread quá lâu. Hãy xem xét job nền và trả job ID để client tra cứu trạng thái khi nghiệp vụ cho phép.
+Tasks like exporting large reports, file processing, or syncing thousands of records can tie up request threads too long. Consider background jobs returning a job ID for status polling when business requirements permit.
 
-Không chuyển mọi thao tác sang async chỉ vì muốn endpoint phản hồi nhanh. Async vẫn tiêu thụ CPU, memory, connection và executor capacity; nó chỉ thay đổi cách giữ request/thread. Cần có timeout, giới hạn queue, xử lý lỗi và cơ chế quan sát job.
+Do not offload everything to async just to make endpoints respond quickly. Async still consumes CPU, memory, connections, and executor capacity; it only shifts how request threads are held. Timeouts, queue bounds, error handling, and job observability are still required.
 
-## 6. Review truy vấn database
+## 6. Reviewing database queries
 
-Database thường là một trong những nguồn latency chính của ứng dụng MVC. Reviewer nên kiểm tra query count, query plan, index, số dòng đọc, lock và thời gian giữ connection.
+The database is often a primary latency source in MVC apps. Reviewers should inspect query counts, query plans, indexes, rows scanned, locks, and connection hold times.
 
-### 6.1. Phát hiện N+1 query
+### 6.1. Detecting N+1 queries
 
-N+1 xảy ra khi ứng dụng tải một danh sách bằng một query rồi phát sinh thêm một query cho mỗi phần tử khi đọc quan hệ lazy.
+N+1 occurs when an application fetches a list with one query and then emits one extra query per item when reading lazy relations.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<BookJpaEntity> books = repository.findAll(pageable);
 
 for (BookJpaEntity book : books) {
     String publisherName = book.getPublisher().getName();
-    // render hoặc map dữ liệu
+    // render or map data
 }
 ~~~
 
-Nếu có 50 sách và mỗi sách tải publisher bằng một query riêng, request có thể phát ra 51 query. Nếu còn tải authors, categories hoặc stock movements, số query có thể tăng nhanh hơn.
+If there are 50 books and each fetches its publisher separately, the request can emit 51 queries. If it also loads authors, categories, or stock movements, query counts escalate faster.
 
-Cách xử lý phụ thuộc use case:
+Solutions depend on the use case:
 
-- Projection chỉ lấy các cột cần thiết.
-- Fetch join có giới hạn và phù hợp với phân trang.
-- Entity graph cho quan hệ cần thiết.
-- Batch fetching khi phù hợp.
-- Query riêng lấy dữ liệu liên quan theo tập ID.
-- Tách query model khỏi aggregate khi màn hình chỉ cần dữ liệu đọc.
+- Projections fetching only required columns.
+- Bounded fetch joins compatible with pagination.
+- Entity graphs for needed associations.
+- Batch fetching where appropriate.
+- Separate batch queries fetching related data by ID set.
+- Separating a read/query model from write aggregates when screens only display data.
 
-Không thêm fetch join tất cả quan hệ vào mọi query. Fetch nhiều collection có thể tạo Cartesian product, trùng dòng, tăng memory và làm pagination sai hoặc tốn kém.
+Do not blindly add fetch joins for all relationships on every query. Joining multiple collections can produce Cartesian products, duplicate rows, bloated memory, and broken or expensive pagination.
 
-### 6.2. Lấy đúng dữ liệu bằng projection
+### 6.2. Fetching exact data with projections
 
-Ví dụ interface projection của Spring Data:
+Spring Data interface projection example:
 
 ~~~java
 public interface BookListProjection {
@@ -289,28 +289,28 @@ public interface SpringDataBookRepository
 }
 ~~~
 
-Projection giúp tránh tải cả aggregate và các quan hệ không cần cho trang danh sách. Query minh họa giả định publisher là quan hệ nhiều-một và JPQL hỗ trợ text block theo phiên bản Java đang dùng; alias của select phải khớp getter projection. Nếu mapping khác, điều chỉnh join hoặc dùng native query/query service riêng.
+Projections avoid loading full aggregates and unneeded relations for list views. The illustrative query assumes publisher is a many-to-one relation and JPQL supports text blocks in the target Java version; select aliases must match projection getters. If mappings differ, adjust joins or use native queries/dedicated query services.
 
-### 6.3. Index phải theo query thực tế
+### 6.3. Indexes must match real queries
 
-Một index hữu ích phụ thuộc vào điều kiện lọc, thứ tự sắp xếp, selectivity và workload. Ví dụ trang tìm kiếm thường lọc theo status và sắp xếp theo title hoặc createdAt. Có thể cần index kết hợp phù hợp, nhưng index không phải miễn phí: nó tăng chi phí ghi và dung lượng.
+Whether an index helps depends on filter predicates, sort order, selectivity, and workload. For example, a search page often filters by status and sorts by title or createdAt. A composite index may help, though indexes are not free: they increase write cost and storage.
 
-Review nên hỏi:
+Reviews should ask:
 
-- Query có dùng index hay full table scan?
-- Index có phù hợp với thứ tự cột trong predicate và order by không?
-- Có quá nhiều index trùng lặp không?
-- Query plan có thay đổi khi bảng lớn lên không?
-- Statistics của database có đủ mới không?
-- Tìm kiếm chứa wildcard đầu chuỗi có làm index B-tree không còn hiệu quả không?
+- Does the query use an index or a full table scan?
+- Does the index column order match predicates and ORDER BY clauses?
+- Are there redundant duplicate indexes?
+- Does the query plan degrade as the table grows?
+- Are database statistics up to date?
+- Does leading-wildcard search negate B-tree index usage?
 
-Không tạo index chỉ vì một cột xuất hiện trong WHERE. Dùng EXPLAIN/EXPLAIN ANALYZE trên dữ liệu đại diện và đánh giá tác động trên workload ghi.
+Never add an index simply because a column appears in a WHERE clause. Run EXPLAIN/EXPLAIN ANALYZE against representative data and assess write-workload impact.
 
-### 6.4. Phân trang là một phần của hợp đồng hiệu năng
+### 6.4. Pagination is part of the performance contract
 
-Không nên trả toàn bộ danh mục sách trong một response. Pagination giới hạn số dòng, payload và chi phí render.
+Never return an entire book catalog in one response. Pagination bounds row counts, payloads, and rendering cost.
 
-Offset pagination đơn giản:
+Simple offset pagination:
 
 ~~~sql
 SELECT id, isbn, title, stock_quantity
@@ -320,9 +320,9 @@ ORDER BY title, id
 LIMIT :page_size OFFSET :offset;
 ~~~
 
-Khi offset lớn, database có thể phải đi qua nhiều dòng trước khi trả kết quả. Thứ tự sắp xếp cần ổn định và có tie-breaker, ví dụ id, để tránh kết quả nhảy giữa các trang.
+At large offsets, the database may scan and discard many rows before returning results. Sort order must be deterministic with a tie-breaker such as id to avoid rows jumping across pages.
 
-Keyset pagination phù hợp với danh sách lớn hoặc cuộn liên tục:
+Keyset pagination fits large lists or infinite scrolling:
 
 ~~~sql
 SELECT id, isbn, title, stock_quantity
@@ -333,13 +333,13 @@ ORDER BY title, id
 LIMIT :page_size;
 ~~~
 
-Cú pháp so sánh tuple phụ thuộc database. Keyset pagination cần cursor dựa trên đúng thứ tự sắp xếp và xử lý trường hợp giá trị null nhất quán. Nó không thuận tiện cho việc nhảy trực tiếp tới một trang số bất kỳ.
+Tuple comparison syntax depends on the database. Keyset pagination requires cursors aligned with sort order and consistent handling of null values. It does not easily support jumping directly to arbitrary page numbers.
 
-### 6.5. Tránh giữ transaction lâu
+### 6.5. Avoid holding transactions open too long
 
-Transaction nên bao quanh phần đọc/ghi cần tính nhất quán. Không giữ transaction database trong lúc chờ người dùng, gửi email hoặc gọi một API chậm nếu không có lý do rõ ràng.
+Transactions should wrap the read/write work needing consistency. Never hold database transactions open while waiting for user input, sending emails, or calling slow external APIs without clear justification.
 
-Một luồng không tốt:
+A problematic flow:
 
 ~~~java
 @Transactional
@@ -351,38 +351,38 @@ public void confirmOrder(OrderId id) {
 }
 ~~~
 
-Nếu payment service chậm, transaction và connection database có thể bị giữ trong thời gian dài. Cách tổ chức phù hợp phụ thuộc nghiệp vụ thanh toán: có thể tạo trạng thái chờ, gọi phụ thuộc ngoài transaction, rồi xác nhận kết quả trong transaction riêng với idempotency và cơ chế xử lý thất bại. Không thể chỉ bỏ annotation transaction mà không xem lại tính nhất quán.
+If the payment service stalls, the transaction and database connection stay pinned for a long time. Proper structuring depends on payment semantics: for example, recording a pending state, calling the dependency outside the transaction, and confirming inside a separate transaction with idempotency and failure handling. Never remove transaction annotations without re-evaluating consistency.
 
-### 6.6. Lock và contention
+### 6.6. Locks and contention
 
-Một query nhanh khi chạy đơn lẻ vẫn có thể chậm dưới tải vì nhiều transaction cùng khóa một hàng hoặc một tập dữ liệu.
+A query that is fast in isolation can stall under load when multiple transactions contend for the same row or dataset.
 
-Theo dõi:
+Monitor:
 
 - Lock wait time.
 - Deadlock count.
-- Optimistic locking conflict.
+- Optimistic locking conflicts.
 - Transaction duration.
-- Số connection đang active và chờ.
-- Các hàng nóng được cập nhật thường xuyên.
+- Active and pending connection counts.
+- Hot rows updated frequently.
 
-Nếu một cuốn sách có tồn kho được nhiều request xuất đồng thời, cần cơ chế bảo vệ cập nhật. Có thể dùng optimistic locking, pessimistic locking hoặc câu lệnh update có điều kiện. Chọn theo contention và yêu cầu nghiệp vụ, sau đó kiểm thử ở mức concurrency thực tế.
+If a book's stock is decremented concurrently by many requests, protect updates with optimistic locking, pessimistic locking, or conditional updates. Choose according to contention and business rules, then test under realistic concurrency.
 
-## 7. Review cache
+## 7. Reviewing caching
 
-Cache có thể giảm latency và tải database, nhưng cache chỉ đúng khi key, phạm vi dữ liệu, thời gian sống và invalidation được thiết kế rõ.
+Caching reduces latency and database load, but works correctly only when keys, data scope, TTL, and invalidation are cleanly designed.
 
-### 7.1. Cache dữ liệu ổn định và có tần suất đọc cao
+### 7.1. Cache stable, read-heavy data
 
-Danh mục thể loại hoặc metadata ít thay đổi có thể phù hợp với cache. Tồn kho thay đổi liên tục hoặc dữ liệu cần độ mới cao phải có chính sách khác.
+Category catalogs or infrequently changing metadata can be good cache candidates. Rapidly changing stock counts or strict-freshness data require different policies.
 
-Trước khi thêm cache, hãy xác nhận bằng metrics rằng database hoặc phụ thuộc đang là nút thắt. Cache không sửa được query sai, N+1 hoặc thiếu index một cách bền vững.
+Before adding a cache, confirm via metrics that the database or dependency is actually the bottleneck. Caching does not durably fix broken queries, N+1 issues, or missing indexes.
 
-### 7.2. Cache key phải chứa đủ ngữ cảnh
+### 7.2. Cache keys must capture full context
 
-Nếu dữ liệu phụ thuộc tenant, locale, quyền hoặc filter, cache key phải bao gồm các yếu tố ảnh hưởng đến kết quả. Dùng một key chung có thể trả dữ liệu của tenant này cho tenant khác.
+If data varies by tenant, locale, permissions, or filters, cache keys must include every factor affecting output. Using a shared key can leak one tenant's data to another.
 
-Ví dụ minh họa với Spring Cache:
+Illustrative Spring Cache example:
 
 ~~~java
 @Cacheable(
@@ -396,143 +396,143 @@ public BookDetailView getBook(
 }
 ~~~
 
-Nếu kết quả phụ thuộc quyền truy cập theo từng actor, chỉ tenant ID có thể vẫn chưa đủ. Cần xác định chính xác những thuộc tính nào làm thay đổi kết quả và tránh cache dữ liệu cá nhân nhạy cảm ngoài chính sách.
+If results depend on per-actor permissions, tenant ID alone may still be insufficient. Identify every attribute that alters output and avoid caching sensitive personal data outside policy.
 
-### 7.3. Invalidation và dữ liệu cũ
+### 7.3. Invalidation and stale data
 
-Khi cập nhật sách, cache chi tiết có thể cần eviction hoặc refresh. Một TTL dài giảm tải nhưng tăng thời gian dữ liệu cũ; TTL ngắn tăng lượt truy vấn.
+When updating a book, detail caches may require eviction or refresh. Long TTLs reduce load but extend staleness; short TTLs increase origin queries.
 
-Các câu hỏi review:
+Review questions:
 
-- Cache được làm mới khi nào?
-- Có chấp nhận stale data không và trong bao lâu?
-- Nếu write thành công nhưng eviction thất bại thì sao?
-- Có cache stampede khi nhiều request cùng miss không?
-- Có giới hạn kích thước và eviction policy không?
-- Cache có được tách theo tenant và môi trường không?
+- When is the cache refreshed?
+- Is stale data acceptable, and for how long?
+- What happens if a write succeeds but eviction fails?
+- Can cache stampedes occur when many requests miss simultaneously?
+- Are size limits and eviction policies configured?
+- Are caches isolated by tenant and environment?
 
-Cache-aside là một chiến lược phổ biến: đọc cache trước, miss thì tải từ nguồn chính rồi ghi cache. Khi ghi, ứng dụng cập nhật database và invalidates cache theo một thứ tự có chủ đích. Với hệ thống nhiều instance, cần hiểu phạm vi cache và cách đồng bộ invalidation.
+Cache-aside is common: check cache first, load from origin on miss and populate cache. On writes, update the database and invalidate caches in an intentional order. In multi-instance deployments, understand cache scope and invalidation synchronization.
 
-### 7.4. Không cache mọi thứ
+### 7.4. Do not cache everything
 
-Cache làm tăng độ phức tạp, thêm trạng thái và khả năng stale. Đừng cache một truy vấn rẻ chỉ vì annotation dễ thêm. Đo hit rate, miss latency, eviction và tác động tới database trước và sau khi thay đổi.
+Caching adds complexity, state, and staleness risks. Do not cache cheap queries just because an annotation is easy to attach. Measure hit rates, miss latency, evictions, and database impact before and after changes.
 
-## 8. Review payload và serialization
+## 8. Reviewing payloads and serialization
 
-Một response lớn tiêu tốn thời gian serialize, bộ nhớ, băng thông và thời gian parse ở client.
+Large responses consume serialization time, memory, bandwidth, and client parsing time.
 
-Kiểm tra:
+Check:
 
-- Có trả cả object graph ORM không?
-- Có trường nào client không dùng không?
-- Có thể phân trang hoặc giới hạn số phần tử không?
-- Có dữ liệu lặp lại giữa các dòng không?
-- Có thể dùng projection hoặc DTO gọn hơn không?
-- Có cần nén response không?
-- Có tải nội dung tệp lớn đồng bộ qua Controller không?
+- Is an entire ORM object graph returned?
+- Are unused fields included for the client?
+- Can results be paginated or element counts capped?
+- Is data duplicated across rows?
+- Can a slimmer projection or DTO be used?
+- Is response compression needed?
+- Are large files streamed synchronously through Controllers?
 
-DTO không chỉ là ranh giới bảo mật; nó còn giúp kiểm soát payload. Với API danh sách, chỉ trả các field cần cho danh sách. Trang chi tiết có thể gọi endpoint riêng để tải dữ liệu mở rộng.
+DTOs are not solely security boundaries; they also control payload size. For list APIs, return only list-relevant fields. Detail screens can call a dedicated endpoint for extended fields.
 
-Nén gzip hoặc Brotli có thể giảm băng thông nhưng tốn CPU và phụ thuộc cấu hình proxy/server/client. Đo kích thước trước và sau nén, đặc biệt với response đã được nén hoặc dữ liệu khó nén.
+Gzip or Brotli compression saves bandwidth at the cost of CPU and depends on proxy/server/client settings. Measure pre- and post-compression sizes, especially for already-compressed or incompressible payloads.
 
-## 9. Review template rendering và View
+## 9. Reviewing template rendering and Views
 
-Trong MVC server-side, thời gian render template là một phần của request. Một template lặp qua hàng nghìn dòng, thực hiện truy cập dữ liệu qua getter hoặc gọi helper có I/O có thể tạo chi phí đáng kể.
+In server-side MVC, template rendering time is part of request latency. A template looping over thousands of rows, traversing entity getters, or calling helpers performing I/O can incur major overhead.
 
-Reviewer nên kiểm tra:
+Reviewers should check:
 
-- View nhận DTO đã chuẩn bị sẵn hay entity graph?
-- Template có vòng lặp lớn hoặc lồng nhiều vòng không?
-- Helper có truy cập database hoặc network không?
-- Có lặp lại phép định dạng nặng trên từng phần tử không?
-- Có render quá nhiều nội dung mà người dùng không nhìn thấy không?
-- Có thể phân trang, lazy-load phần giao diện hoặc giảm nội dung không?
+- Does the View receive prepared DTOs or entity graphs?
+- Does the template have large or deeply nested loops?
+- Do helpers hit the database or network?
+- Are heavy formatting operations repeated per element?
+- Is too much unseen content rendered?
+- Can UI sections be paginated, lazy-loaded, or trimmed?
 
-Không đặt truy vấn database trong template. View nên trình bày dữ liệu đã được chuẩn bị bởi application/query layer.
+Never put database queries inside templates. Views should present data already prepared by the application/query layer.
 
-Với REST MVC, JSON serialization cũng có chi phí tương tự. Đo serialization time và response size nếu trace cho thấy phần controller/application đã nhanh nhưng response vẫn chậm.
+In REST MVC, JSON serialization carries similar costs. Measure serialization time and payload size when traces show Controller/application steps are fast yet responses remain slow.
 
-## 10. Review thread, executor và connection pool
+## 10. Reviewing threads, executors, and connection pools
 
-Spring MVC thường xử lý request đồng bộ trên servlet thread. Mỗi request đang chờ I/O vẫn chiếm một thread trong thời gian xử lý. Nếu traffic tăng và phụ thuộc chậm, request có thể xếp hàng, làm latency tăng ngay cả khi CPU chưa đầy.
+Spring MVC typically handles requests synchronously on servlet threads. Each request waiting on I/O occupies a thread for its duration. When traffic climbs and dependencies slow down, requests queue up, increasing latency even when CPU is not saturated.
 
-### 10.1. Thread pool không phải giải pháp vô hạn
+### 10.1. Thread pools are not an infinite fix
 
-Tăng Tomcat max threads có thể cho phép nhiều request cùng chạy, nhưng cũng có thể làm tăng số truy vấn đồng thời và gây áp lực lên database. Thread pool, connection pool và năng lực phụ thuộc cần được cân bằng.
+Raising Tomcat max threads allows more concurrent requests, but can also increase concurrent database queries and overwhelm downstream dependencies. Thread pools, connection pools, and dependency capacity must be balanced.
 
-Theo dõi:
+Monitor:
 
 - Busy/active servlet threads.
-- Request queue hoặc số request đang chờ.
-- Executor active count và queue depth.
-- Database connections active/idle/pending.
-- CPU, heap, garbage collection và thread count.
-- Timeout và rejected task.
+- Request queues or waiting request counts.
+- Executor active counts and queue depth.
+- Active/idle/pending database connections.
+- CPU, heap, garbage collection, and thread counts.
+- Timeouts and rejected tasks.
 
-Nếu servlet có 200 thread nhưng database chỉ có 20 connection, nhiều request có thể chờ connection. Tăng thread có thể làm queue dài hơn thay vì tăng throughput.
+If the servlet container has 200 threads while the database pool has only 20 connections, threads pile up waiting on connections. Adding more threads simply lengthens the queue instead of increasing throughput.
 
-### 10.2. Đặt timeout ở mọi ranh giới I/O
+### 10.2. Set timeouts at every I/O boundary
 
-HTTP client, database, cache và message client cần timeout phù hợp. Một lời gọi không timeout có thể giữ request thread hoặc worker vô thời hạn.
+HTTP clients, databases, caches, and message clients need proper timeouts. An untimed call can pin a request thread or worker indefinitely.
 
-Timeout nên dựa trên latency budget và khả năng retry. Không đặt timeout của một dependency dài hơn toàn bộ SLO của request nếu request không còn đủ thời gian xử lý các bước còn lại.
+Base timeouts on latency budgets and retry room. Never configure a single dependency timeout longer than the request's overall SLO when downstream steps still need time to finish.
 
-### 10.3. Retry có giới hạn và có chủ đích
+### 10.3. Bounded and intentional retries
 
-Retry có thể giúp vượt qua lỗi tạm thời, nhưng retry đồng loạt làm tăng tải khi hệ thống đang quá tải. Dùng số lần thử giới hạn, backoff có jitter và chỉ retry thao tác có thể lặp an toàn.
+Retries help survive transient faults, but synchronized retry storms amplify load on overloaded systems. Use capped attempt counts, backoff with jitter, and retry only safe-to-repeat operations.
 
-Với thao tác ghi như nhập kho hoặc thanh toán, cần idempotency key hoặc cơ chế phát hiện lệnh trùng. Không retry một POST không idempotent chỉ vì client chưa nhận response.
+For writes such as stock intake or payments, use idempotency keys or duplicate detection. Never retry a non-idempotent POST blindly just because the client timed out waiting for a response.
 
-### 10.4. Bulkhead và backpressure
+### 10.4. Bulkheads and backpressure
 
-Tách executor cho công việc nền hoặc dependency có thể ngăn một nhóm tác vụ chiếm toàn bộ tài nguyên. Queue cần có giới hạn. Khi queue đầy, hệ thống phải từ chối hoặc điều tiết công việc theo chính sách rõ ràng thay vì nhận vô hạn và hết bộ nhớ.
+Isolating executors for background tasks or specific dependencies prevents one slow area from exhausting all threads. Queues must be bounded. When full, the system must reject or shed load per an explicit policy instead of queueing infinitely until out-of-memory.
 
-Backpressure không chỉ dành cho reactive system. Mọi hệ thống có queue đều cần giới hạn khả năng nhận việc so với năng lực xử lý.
+Backpressure is not exclusive to reactive systems. Every queued system needs admission limits aligned with processing capacity.
 
-## 11. Đánh giá xử lý bất đồng bộ
+## 11. Evaluating asynchronous processing
 
-Async MVC có thể giải phóng servlet thread trong khi tác vụ tiếp tục xử lý, nhưng không làm công việc biến mất. Tác vụ vẫn tiêu thụ executor thread, memory, connection và có thể tiếp tục sau khi client đã timeout.
+Async MVC frees servlet threads while tasks continue executing, but does not eliminate the work. Tasks still consume executor threads, memory, connections, and may keep running after clients time out.
 
-Khi review async:
+When reviewing async flows:
 
-- Executor có giới hạn thread và queue không?
-- Context xác thực, request ID và trace context có được truyền đúng không?
-- Timeout của async request được xử lý thế nào?
-- Client disconnect có hủy được công việc hay không?
-- Exception từ worker được ánh xạ về response ra sao?
-- Có nguy cơ gửi response hai lần hoặc ghi dữ liệu sau khi client đã bỏ request không?
-- Công việc có nên trở thành background job bền vững thay vì task trong memory không?
+- Do executors cap threads and queue sizes?
+- Are authentication context, request IDs, and trace context propagated properly?
+- How are async request timeouts handled?
+- Does client disconnection cancel work or not?
+- How do worker exceptions map to responses?
+- Is there any risk of double responses or writing after client abandonment?
+- Should the work be a durable background job rather than an in-memory task?
 
-Nếu công việc cần tiếp tục sau restart hoặc cần retry/audit, dùng job/message bền vững. Không coi Callable hoặc CompletableFuture là hàng đợi công việc có durability.
+If work must survive restarts or needs retries/auditing, use durable jobs/messages. Never treat Callable or CompletableFuture as a durable job queue.
 
-## 12. Khả năng chẩn đoán: chọn đúng tín hiệu
+## 12. Diagnosability: choosing the right signals
 
-Logs, metrics và traces bổ sung cho nhau:
+Logs, metrics, and traces complement each other:
 
-| Tín hiệu | Trả lời câu hỏi | Ví dụ |
+| Signal | Question answered | Example |
 |---|---|---|
-| Logs | Điều gì đã xảy ra trong một sự kiện cụ thể? | ISBN bị từ chối, payment timeout |
-| Metrics | Vấn đề xảy ra bao nhiêu lần và xu hướng thế nào? | p95 tăng, error rate tăng |
-| Traces | Một request đi qua đâu và mất thời gian ở span nào? | Chờ database 420 ms |
-| Health checks | Instance có thể sống và nhận traffic không? | Liveness, readiness |
+| Logs | What happened during a specific event? | ISBN rejected, payment timeout |
+| Metrics | How often is it happening and what is the trend? | p95 rising, error rate climbing |
+| Traces | Where did a request go and which span took time? | Waiting on database 420 ms |
+| Health checks | Is the instance alive and ready for traffic? | Liveness, readiness |
 
-Không có một tín hiệu nào thay thế được tất cả. Log chứa chi tiết nhưng không lý tưởng để tính latency percentile; metric tổng hợp tốt nhưng không chứa toàn bộ ngữ cảnh của một request; trace giúp theo dõi đường đi nhưng có thể được sampling.
+No single signal replaces the others. Logs hold rich detail but are awkward for latency percentiles; metrics aggregate trends well but lack single-request context; traces follow paths across spans but may be sampled.
 
-### 12.1. Logs có cấu trúc
+### 12.1. Structured logs
 
-Log nên chứa event name, severity, service, timestamp và các field liên quan. Với request MVC, những field hữu ích gồm:
+Logs should include event name, severity, service, timestamp, and relevant fields. Useful fields for MVC requests include:
 
-- request.id hoặc trace.id.
-- http.request.method và route template.
+- request.id or trace.id.
+- http.request.method and route template.
 - status code.
 - duration.
-- use case hoặc event name.
-- error code/type khi có lỗi.
-- business ID cần thiết và đã được phép ghi.
+- use case or event name.
+- error code/type on failure.
+- necessary business IDs permitted for logging.
 
-Không ghi password, token, cookie, authorization header hoặc toàn bộ request body. Tránh đưa ID biến thiên vào metric label; trong log có thể ghi ID theo chính sách bảo vệ dữ liệu.
+Never log passwords, tokens, cookies, authorization headers, or full request bodies. Keep high-cardinality IDs out of metric labels; logs may record approved IDs per data privacy policies.
 
-Ví dụ một sự kiện request hoàn tất:
+Example completed-request log event:
 
 ~~~json
 {
@@ -548,26 +548,26 @@ Ví dụ một sự kiện request hoàn tất:
 }
 ~~~
 
-Route là template, không phải URL đầy đủ có query string hoặc giá trị nhạy cảm.
+Routes should be templates, not full URLs with query strings or sensitive values.
 
-### 12.2. Metrics có cardinality thấp
+### 12.2. Low-cardinality metrics
 
-Các metric quan trọng cho MVC:
+Key metrics for MVC:
 
-- Request count theo route template, method và status class.
-- Request duration histogram.
-- Error rate theo loại lỗi.
-- Database query duration và connection pool utilization.
+- Request count by route template, method, and status class.
+- Request duration histograms.
+- Error rate by error category.
+- Database query duration and connection pool utilization.
 - Cache hit/miss ratio.
-- Executor active threads và queue depth.
-- JVM CPU, heap, GC pause và thread count.
-- External dependency duration/error rate.
+- Executor active threads and queue depth.
+- JVM CPU, heap, GC pauses, and thread count.
+- External dependency duration/error rates.
 
-Label nên có tập giá trị hữu hạn như route template, method, status class hoặc dependency name. Không dùng user ID, ISBN, book ID, order ID hay raw URL làm label vì số lượng chuỗi duy nhất có thể tăng không giới hạn và làm hệ thống metrics quá tải.
+Labels should have bounded sets of values such as route template, method, status class, or dependency name. Never use user IDs, ISBNs, book IDs, order IDs, or raw URLs as metric labels because unbounded unique strings can overload the metrics backend.
 
-Một dashboard hữu ích thường hiển thị latency percentile, throughput, error rate và saturation cạnh nhau. Khi p95 tăng đồng thời DB pool pending tăng, hướng điều tra khác với trường hợp p95 tăng nhưng database bình thường và CPU rendering cao.
+A helpful dashboard places latency percentiles, throughput, error rate, and saturation side by side. When p95 spikes alongside rising DB pool pending counts, investigation differs from when p95 spikes while the database is idle and rendering CPU is pegged.
 
-Với use case cần đo riêng, Micrometer Timer có thể ghi thời lượng và kết quả bằng các tag có tập giá trị giới hạn:
+For measuring a specific use case, a Micrometer Timer can record duration and outcome using bounded tags:
 
 ~~~java
 public class SearchBooksService {
@@ -602,13 +602,13 @@ public class SearchBooksService {
 }
 ~~~
 
-Ví dụ giả định MeterRegistry, Timer và các kiểu query/view đã được cấu hình trong ứng dụng. Tag usecase và outcome có số giá trị hữu hạn; không thêm keyword tìm kiếm, book ID hoặc user ID làm tag. Nếu Spring Boot đã tự động ghi HTTP server metrics, timer này bổ sung thời lượng của use case ở một ranh giới khác, không thay thế hoặc nhân đôi metric HTTP.
+This example assumes MeterRegistry, Timer, and query/view types are configured in the application. The usecase and outcome tags have finite values; do not attach search keywords, book IDs, or user IDs as tags. When Spring Boot already records HTTP server metrics automatically, this timer adds use-case timing at a distinct boundary rather than replacing or duplicating HTTP metrics.
 
-Timer ghi count và tổng thời gian; để truy vấn percentile hoặc histogram ở backend, cần cấu hình phân phối phù hợp trong Micrometer registry/exporter. Không lấy trung bình các percentile cục bộ từ từng instance để đại diện cho percentile toàn hệ thống.
+Timers track count and total time; querying percentiles or histograms in the backend requires configuring appropriate distribution settings in the Micrometer registry/exporter. Never average per-instance local percentiles to represent fleet-wide percentiles.
 
 ### 12.3. Distributed tracing
 
-Trace mô tả một request qua nhiều span. Một trace của trang tìm kiếm có thể gồm:
+Traces model a request across spans. A trace for the search page might contain:
 
 ~~~mermaid
 flowchart LR
@@ -623,45 +623,45 @@ flowchart LR
     USECASE --> MAP --> RENDER
 ~~~
 
-Trace context nên được truyền theo chuẩn như W3C Trace Context. Nếu có gateway hoặc dịch vụ bên ngoài, các span cần cùng trace hoặc được liên kết theo đúng ngữ nghĩa.
+Propagate trace context using standards like W3C Trace Context. Across gateways or external services, spans should share or semantically link to the same trace.
 
-Không tự tạo trace ID độc lập với tracing SDK. Khi sampling không giữ lại mọi trace, metrics và request ID vẫn cần đủ để phát hiện và khoanh vùng vấn đề.
+Do not invent custom trace IDs separate from your tracing SDK. When sampling drops traces, metrics and request IDs must still suffice to detect and narrow down issues.
 
-### 12.4. Error code có ngữ nghĩa
+### 12.4. Semantic error codes
 
-Không gom mọi lỗi thành một thông báo Internal Server Error trong log và response. Phân biệt:
+Avoid collapsing all failures into one generic Internal Server Error in logs and responses. Distinguish:
 
-- Validation error: dữ liệu request sai.
-- Business rule violation: hành động không hợp lệ trong trạng thái hiện tại.
-- Not found: tài nguyên không tồn tại hoặc không hiển thị trong phạm vi quyền.
-- Conflict: dữ liệu đã thay đổi hoặc vi phạm uniqueness/concurrency.
-- Dependency failure: database hoặc dịch vụ bên ngoài lỗi.
-- Unexpected failure: lỗi chưa dự kiến cần điều tra.
+- Validation errors: malformed request data.
+- Business rule violations: action invalid in current state.
+- Not found: resource missing or invisible within permission scope.
+- Conflicts: data modified concurrently or uniqueness violated.
+- Dependency failures: database or external service errors.
+- Unexpected failures: unanticipated bugs requiring investigation.
 
-Error code ổn định giúp dashboard, client và support phân loại sự cố. Không đưa stack trace hoặc thông tin nội bộ vào response công khai.
+Stable error codes let dashboards, clients, and support classify incidents. Never include stack traces or internal details in public responses.
 
-## 13. Health check và readiness
+## 13. Health checks and readiness
 
-Health check giúp nền tảng vận hành quyết định instance có đang sống và có thể nhận traffic không. Hai khái niệm thường gặp:
+Health checks let the orchestration platform decide whether an instance is alive and ready for traffic. Two common concepts:
 
-- **Liveness:** process còn hoạt động; nếu thất bại liên tục, nền tảng có thể khởi động lại instance.
-- **Readiness:** instance đã sẵn sàng phục vụ request; nếu thất bại, nền tảng có thể tạm ngừng gửi traffic tới instance đó.
+- **Liveness:** process is functioning; repeated failures trigger instance restarts.
+- **Readiness:** instance is ready to serve requests; failures pause routing traffic to that instance.
 
-Không đưa mọi dependency vào liveness. Nếu database tạm thời mất kết nối và liveness thất bại, orchestrator có thể liên tục restart toàn bộ instance mà không giải quyết được nguyên nhân. Readiness có thể phản ánh dependency thiết yếu theo chính sách của hệ thống.
+Do not wire every dependency into liveness. If the database drops briefly and liveness fails, the orchestrator may continuously restart all instances without resolving the outage. Readiness can reflect critical dependencies per system policy.
 
-Health endpoint nên trả thông tin vừa đủ cho nền tảng vận hành. Không công khai hostname nội bộ, credentials, connection string hoặc chi tiết cấu hình nhạy cảm cho người dùng Internet.
+Health endpoints should expose just enough status for operations. Never expose internal hostnames, credentials, connection strings, or sensitive config details to public Internet users.
 
-Trong Spring Boot, Actuator có thể cung cấp health và metrics endpoint. Cần cấu hình quyền truy cập, exposure và probes phù hợp với môi trường triển khai; không expose mọi actuator endpoint công khai theo mặc định.
+In Spring Boot, Actuator provides health and metrics endpoints. Configure access controls, exposure settings, and probes appropriately for the deployment environment; never expose all actuator endpoints publicly by default.
 
-## 14. Thiết kế lỗi để dễ điều tra
+## 14. Designing errors for easy investigation
 
-Một lỗi tốt cho vận hành có ba lớp thông tin:
+An operationally sound error carries three layers of information:
 
-1. **Thông báo người dùng:** ngắn gọn, có thể hành động và không lộ chi tiết nội bộ.
-2. **Error code:** ổn định để client/support phân loại.
-3. **Diagnostic context:** request/trace ID, event, exception và dependency liên quan trong hệ thống nội bộ.
+1. **User message:** brief, actionable, and free of internal details.
+2. **Error code:** stable for client/support categorization.
+3. **Diagnostic context:** request/trace ID, event, exception, and involved dependency recorded internally.
 
-Ví dụ:
+Example:
 
 ~~~java
 @RestControllerAdvice
@@ -673,7 +673,7 @@ public class ApiExceptionHandler {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
             .body(new ApiError(
                 "BOOK_NOT_FOUND",
-                "Không tìm thấy đầu sách được yêu cầu"
+                "Requested book could not be found"
             ));
     }
 
@@ -691,11 +691,11 @@ public class ApiExceptionHandler {
 public record ApiError(String code, String message) {}
 ~~~
 
-Ví dụ cần được điều chỉnh theo chính sách API. Với lỗi validation, có thể trả 400 và danh sách field error. Với lỗi nghiệp vụ, message chỉ nên chứa nội dung đã được phép công khai. Exception handler không nên log stack trace lặp lại nếu lỗi đã được ghi ở một tầng sở hữu rõ ràng.
+This example should be tailored to API policy. For validation errors, return 400 with field-level errors. For business errors, exception messages should contain only approved public text. Exception handlers should avoid logging duplicate stack traces if errors are already logged at a clearly designated owner boundary.
 
-### 14.1. Giữ nguyên nguyên nhân gốc
+### 14.1. Preserving root causes
 
-Khi chuyển exception kỹ thuật thành application exception, giữ cause để điều tra:
+When wrapping technical exceptions into application exceptions, preserve the cause for investigation:
 
 ~~~java
 try {
@@ -708,235 +708,235 @@ try {
 }
 ~~~
 
-Không làm mất exception gốc bằng cách chỉ tạo một RuntimeException mới với message. Cũng không ghi cùng stack trace ở mọi tầng. Chọn boundary có đủ ngữ cảnh để ghi một lần.
+Never discard the original exception by constructing a new RuntimeException with only a message. Also avoid logging the same stack trace at every layer. Pick one boundary with enough context to log once.
 
-## 15. Quy trình chẩn đoán một request chậm
+## 15. Workflow for diagnosing a slow request
 
-Giả sử nhân viên phản ánh trang tìm kiếm sách mất 3 giây, trong khi trước đây chỉ mất vài trăm mili giây.
+Suppose staff report the book search page takes 3 seconds, whereas previously it took a few hundred milliseconds.
 
-Một quy trình có thể lặp lại:
+A repeatable investigation workflow:
 
-### Bước 1: Xác định phạm vi
+### Step 1: Scope the symptom
 
-- Chỉ một route hay toàn hệ thống?
-- Chỉ một tenant hoặc một nhóm người dùng?
-- Chỉ khi tìm kiếm từ khóa dài hay cả khi mở trang mặc định?
-- Bắt đầu từ thời điểm nào?
-- Có deploy, thay đổi dữ liệu hoặc tăng traffic cùng thời điểm không?
+- One route or the entire system?
+- One tenant or user segment?
+- Only long-keyword searches or also the default landing page?
+- When did it start?
+- Were there deployments, data changes, or traffic spikes around then?
 
-Dùng timestamp, route template và request ID để chọn mẫu request phù hợp.
+Use timestamps, route templates, and request IDs to pick representative samples.
 
-### Bước 2: Kiểm tra dashboard tổng quan
+### Step 2: Check overview dashboards
 
-Xem p50/p95/p99, throughput, error rate, CPU, heap, GC, thread pool và DB connection pool. Xác định latency tăng cùng saturation nào.
+Inspect p50/p95/p99, throughput, error rate, CPU, heap, GC, thread pools, and DB connection pools. Identify which saturation correlates with rising latency.
 
-### Bước 3: Mở trace đại diện
+### Step 3: Open representative traces
 
-Tìm span chiếm nhiều thời gian nhất. Nếu database span chiếm 2,4 giây, tập trung query plan và lock. Nếu database chỉ 80 ms nhưng template rendering mất 1,8 giây, kiểm tra số dòng và logic View.
+Find the slowest span. If the database span takes 2.4 seconds, focus on query plans and locks. If the database takes 80 ms while template rendering takes 1.8 seconds, check row counts and View logic.
 
-### Bước 4: Kiểm tra log cùng request/trace ID
+### Step 4: Check logs by request/trace ID
 
-Xem filter, validation, dependency timeout, retry, exception và kết quả. Không cần đọc log toàn hệ thống nếu đã khoanh vùng được một request.
+Inspect filters, validation, dependency timeouts, retries, exceptions, and outcomes. You do not need to scan system-wide logs once you isolate a specific request.
 
-### Bước 5: Kiểm tra dữ liệu và query plan
+### Step 5: Inspect data and query plans
 
-Tái hiện bằng dữ liệu có kích thước tương tự. Đếm số query, số rows scanned, index được dùng, lock wait và thời gian lấy connection. Không dùng dataset nhỏ trong môi trường phát triển để kết luận query sẽ nhanh ở production.
+Reproduce against realistically sized data. Measure query counts, rows scanned, index usage, lock waits, and connection acquisition time. Never use a tiny dev dataset to conclude a query will stay fast in production.
 
-### Bước 6: Đề xuất thay đổi có giả thuyết
+### Step 6: Propose a hypothesis-driven change
 
-Ví dụ: “Trang danh sách tải 1 query sách và 50 query tác giả do lazy loading. Dùng projection lấy title và author names theo một query có join phù hợp sẽ giảm round trips.”
+Example: "The list page emits 1 book query plus 50 author queries due to lazy loading. Using a projection fetching title and author names via an appropriate joined query will cut round trips."
 
-Một nhận xét tốt nêu rõ bằng chứng, tác động và cách xác minh sau sửa.
+A good review finding states evidence, impact, and how to verify post-fix.
 
-### Bước 7: Đo lại
+### Step 7: Re-measure
 
-Chạy lại cùng workload, cùng dữ liệu và cùng điều kiện tải. So sánh p95/p99, query count, CPU, DB load và response size. Xác nhận thay đổi không làm chậm thao tác ghi hoặc tăng memory quá mức.
+Re-run the same workload, dataset, and concurrency conditions. Compare p95/p99, query counts, CPU, DB load, and response sizes. Confirm the fix does not regress write latency or spike memory.
 
-## 16. Ví dụ review: trang tìm kiếm sách
+## 16. Review example: book search page
 
-Giả sử dashboard ghi nhận:
+Suppose the dashboard reports:
 
-| Chỉ số | Trước điều tra |
+| Metric | Before investigation |
 |---|---:|
-| Request rate | 35 request/giây |
+| Request rate | 35 requests/sec |
 | p50 latency | 220 ms |
 | p95 latency | 2.8 s |
 | p99 latency | 4.1 s |
 | Error rate | 0.2% |
-| DB pool active | Gần giới hạn |
-| DB pool pending | Tăng vào giờ cao điểm |
+| DB pool active | Near limit |
+| DB pool pending | Climbing during peak hours |
 
-Trace cho thấy request đọc danh sách sách trong 120 ms, sau đó phát sinh nhiều query tải tác giả và nhà xuất bản. Template render cũng duyệt toàn bộ 500 dòng vì endpoint không giới hạn page size.
+Traces show the request fetches the book list in 120 ms, then emits dozens of queries loading authors and publishers. Template rendering also iterates over all 500 rows because the endpoint does not cap page size.
 
-Các vấn đề thiết kế:
+Design issues:
 
-1. Query model trả entity graph thay vì dữ liệu cần cho danh sách.
-2. Quan hệ lazy tạo N+1 query.
-3. Page size không bị giới hạn.
-4. View render quá nhiều dòng.
-5. DB connection bị giữ lâu hơn cần thiết.
+1. Query model returns entity graphs instead of list-ready data.
+2. Lazy relations trigger N+1 queries.
+3. Page size is unbounded.
+4. View renders too many rows.
+5. DB connections are held longer than necessary.
 
-Thay đổi đề xuất:
+Proposed changes:
 
-- Giới hạn page size và dùng pagination ổn định.
-- Tạo projection cho danh sách gồm ID, title, authors text, publisher name và stock.
-- Dùng một query phù hợp để tải dữ liệu liên quan.
-- Giữ aggregate đầy đủ cho use case ghi, không dùng projection để thay đổi trạng thái.
-- Đo lại query count và p95 dưới workload tương tự.
+- Cap page size and use deterministic pagination.
+- Build a list projection with ID, title, authors text, publisher name, and stock.
+- Use an appropriate query to load related display data cleanly.
+- Keep full aggregates for write use cases; do not mutate state using projections.
+- Re-measure query count and p95 under matching workload.
 
-Ví dụ kết quả sau thay đổi (giả định):
+Illustrative post-change results (hypothetical):
 
-| Chỉ số | Trước | Sau |
+| Metric | Before | After |
 |---|---:|---:|
 | p50 latency | 220 ms | 95 ms |
 | p95 latency | 2.8 s | 310 ms |
 | Query count/request | 52 | 2 |
-| DB pool pending | Tăng giờ cao điểm | Gần 0 trong test |
-| Rows render/request | 500 | 25 |
+| DB pool pending | Climbing at peak | Near 0 in test |
+| Rows rendered/request | 500 | 25 |
 
-Đây là số liệu minh họa để giải thích cách trình bày bằng chứng, không phải cam kết hiệu năng của một implementation cụ thể. Khi đo thật, phải ghi lại môi trường, dataset, concurrency, cache state và thời gian chạy.
+These figures illustrate how to present evidence, not guaranteed performance for any specific implementation. Real benchmarks must record environment, dataset, concurrency, cache state, and run duration.
 
-## 17. Kiểm thử và đo hiệu năng
+## 17. Testing and measuring performance
 
-### 17.1. Unit test không thay thế load test
+### 17.1. Unit tests do not replace load tests
 
-Unit test xác nhận logic và bất biến. Nó không cho biết hệ thống xử lý được bao nhiêu request đồng thời hoặc DB pool có bị nghẽn không.
+Unit tests verify logic and invariants. They do not tell you how many concurrent requests the system handles or whether the DB pool saturates.
 
-Các loại kiểm thử:
+Testing types:
 
-| Loại test | Mục tiêu |
+| Test type | Objective |
 |---|---|
-| Unit test | Logic thuần và bất biến |
-| Integration test | Mapping, query, transaction và dependency |
-| Load test | Hiệu năng ở tải dự kiến |
-| Stress test | Tìm điểm hệ thống bắt đầu suy giảm |
-| Spike test | Phản ứng với tăng tải đột ngột |
-| Soak test | Rò rỉ memory, queue hoặc suy giảm theo thời gian |
-| Profiling | Tìm CPU hot path, allocation và lock contention |
+| Unit test | Pure logic and invariants |
+| Integration test | Mapping, queries, transactions, and dependencies |
+| Load test | Performance at expected traffic |
+| Stress test | Find the breaking point where degradation starts |
+| Spike test | Reaction to sudden traffic surges |
+| Soak test | Memory leaks, queue growth, or degradation over time |
+| Profiling | Locate CPU hot paths, allocations, and lock contention |
 
-### 17.2. Thiết kế load test có ý nghĩa
+### 17.2. Designing meaningful load tests
 
-Load test nên mô phỏng:
+Load tests should simulate:
 
-- Tỷ lệ đọc/ghi gần thực tế.
-- Dữ liệu có kích thước đại diện.
-- Request có filter và page size đa dạng.
-- Người dùng đồng thời và ramp-up.
-- Cache warm/cold theo tình huống.
-- Tác vụ nền chạy cùng lúc.
-- Thời gian warm-up và thời gian đo ổn định.
+- Realistic read/write ratios.
+- Representative dataset sizes.
+- Varied filters and page sizes.
+- Concurrent users and ramp-up.
+- Warm/cold cache scenarios as appropriate.
+- Concurrent background tasks.
+- Warm-up intervals and steady-state measurement windows.
 
-Không dùng một request duy nhất chạy lặp trong khi cache đã warm để đại diện cho mọi traffic. Không chạy test phá tải trên production nếu chưa có kế hoạch và giới hạn rõ.
+Never loop a single request against a warm cache to represent all traffic. Never run destructive load tests against production without explicit planning and safeguards.
 
-### 17.3. Profiling trước khi tối ưu
+### 17.3. Profiling before optimizing
 
-Profiler có thể cho biết CPU tiêu tốn ở đâu, allocation nào gây GC, thread nào đang block và lock nào gây contention. Dùng flame graph hoặc sampling profiler để tìm hot path trước khi viết lại code.
+Profilers show where CPU goes, which allocations drive GC, which threads block, and which locks contend. Use flame graphs or sampling profilers to locate hot paths before rewriting code.
 
-Tránh tối ưu dựa trên cảm giác. Một vòng lặp nhỏ có thể không đáng kể nếu 90% thời gian chờ database. Ngược lại, một mapper tạo hàng triệu object có thể gây GC pause khi xử lý báo cáo lớn.
+Avoid intuition-driven optimization. Tuning a tiny loop barely matters if 90% of time is spent waiting on the database. Conversely, a mapper allocating millions of objects can trigger GC pauses during large report runs.
 
-### 17.4. Đặt regression guard
+### 17.4. Setting regression guards
 
-Sau khi có baseline, có thể đặt ngưỡng kiểm tra trong pipeline hoặc môi trường performance test:
+Once baselines exist, add checks in pipelines or performance test environments:
 
-- p95 không vượt ngưỡng đã thống nhất.
-- Query count cho use case quan trọng không tăng bất thường.
-- Response size không vượt giới hạn.
-- Không xuất hiện N+1.
-- Error rate và timeout không tăng.
-- Bộ nhớ và CPU nằm trong giới hạn dự kiến.
+- p95 stays below agreed thresholds.
+- Query counts for critical use cases do not regress unexpectedly.
+- Response sizes stay within limits.
+- No N+1 regressions appear.
+- Error rates and timeouts do not climb.
+- Memory and CPU stay within expected bounds.
 
-Không nên làm build thất bại vì một con số benchmark nhiễu. Dùng môi trường ổn định, nhiều lần chạy và ngưỡng có biên độ phù hợp.
+Do not fail builds over noisy single-run microbenchmarks. Use stable environments, multiple runs, and threshold margins.
 
-## 18. Checklist review hiệu năng
+## 18. Performance review checklist
 
-Khi review một use case MVC, hãy kiểm tra:
+When reviewing an MVC use case, check:
 
-- Workload và mục tiêu p95/p99 đã được xác định chưa?
-- Đã đo end-to-end hay chỉ benchmark một method?
-- Có biết request chờ ở tầng nào không?
-- Query có dùng index phù hợp không?
-- Có N+1 hoặc tải entity graph thừa không?
-- Có pagination và giới hạn page size không?
-- Transaction có giữ connection trong lúc gọi dịch vụ ngoài không?
-- Có cache thật sự cần thiết và có invalidation rõ không?
-- Response có quá lớn hoặc serialize entity graph không?
-- Template có vòng lặp lớn hoặc logic truy cập dữ liệu không?
-- Thread pool, executor và DB pool có cân bằng không?
-- Timeout, retry, queue limit và backpressure có được định nghĩa không?
-- Load test dùng dữ liệu và workload đại diện chưa?
-- Có baseline để so sánh trước/sau không?
+- Have workload and p95/p99 targets been defined?
+- Was measurement end-to-end rather than a single method benchmark?
+- Is it clear which layer requests wait in?
+- Do queries use appropriate indexes?
+- Are there N+1 queries or unnecessary entity graphs?
+- Are pagination and bounded page sizes enforced?
+- Do transactions hold connections during external service calls?
+- Is caching genuinely needed, with clear invalidation?
+- Are responses oversized or serializing entity graphs?
+- Do templates contain large loops or data-fetching logic?
+- Are thread pools, executors, and DB pools balanced?
+- Are timeouts, retries, queue limits, and backpressure defined?
+- Do load tests use representative data and workloads?
+- Is there a baseline for before/after comparison?
 
-## 19. Checklist review khả năng chẩn đoán
+## 19. Diagnosability review checklist
 
-- Request có request ID/trace ID xuyên suốt không?
-- Log có event name và field ổn định không?
-- Có route template và status code không?
-- Metrics có request rate, latency percentile, error rate và saturation không?
-- Metric labels có cardinality thấp không?
-- Trace có span cho database và dependency quan trọng không?
-- Error code có ổn định và phân biệt lỗi nghiệp vụ/kỹ thuật không?
-- Stack trace có được ghi ở một boundary phù hợp không?
-- Health và readiness phản ánh đúng khả năng phục vụ không?
-- Log có tránh token, PII và request body nhạy cảm không?
-- Có dashboard và alert cho SLO quan trọng không?
-- Có quy trình từ symptom đến trace, log, query plan và xác minh sau sửa không?
+- Do requests carry a request ID/trace ID end-to-end?
+- Do logs have stable event names and fields?
+- Are route templates and status codes captured?
+- Do metrics include request rates, latency percentiles, error rates, and saturation?
+- Are metric labels kept low-cardinality?
+- Do traces capture spans for database and critical dependencies?
+- Are error codes stable, distinguishing business from technical failures?
+- Are stack traces logged at one appropriate boundary?
+- Do health and readiness accurately reflect serving capability?
+- Do logs avoid tokens, PII, and sensitive request bodies?
+- Are dashboards and alerts set up for key SLOs?
+- Is there a repeatable path from symptoms to traces, logs, query plans, and post-fix verification?
 
-## 20. Những sai lầm thường gặp
+## 20. Common mistakes
 
-### Chỉ đo thời gian ở Controller
+### Measuring duration only at the Controller
 
-Timer tổng không cho biết phần nào chậm. Thêm trace/span hoặc timer ở dependency quan trọng để phân rã latency.
+Total timers do not reveal which segment is slow. Add trace spans or timers around key dependencies to decompose latency.
 
-### Chỉ xem average latency
+### Looking only at average latency
 
-Average che giấu tail latency. Theo dõi histogram và percentile với đúng cách tổng hợp.
+Averages hide tail latency. Track histograms and percentiles with accurate aggregation.
 
-### Tăng thread pool để xử lý mọi vấn đề
+### Raising thread pools to fix every problem
 
-Tăng thread có thể làm tăng số request cạnh tranh DB connection và gây quá tải phụ thuộc. Đo queue và saturation trước khi thay cấu hình.
+More threads can increase DB connection contention and overload dependencies. Measure queues and saturation before tuning pool sizes.
 
-### Thêm cache trước khi đo
+### Adding caches before measuring
 
-Cache có thể che query kém trong một thời gian nhưng thêm stale data, invalidation và cache stampede. Xác định bottleneck rồi mới chọn chiến lược.
+Caches can mask bad queries temporarily while introducing stale data, invalidation bugs, and cache stampedes. Locate bottlenecks first, then choose strategies.
 
-### Tối ưu một query mà không xem transaction
+### Optimizing a query without inspecting transactions
 
-Query nhanh vẫn có thể bị lock hoặc connection pool chờ. Đánh giá transaction duration, lock và concurrency.
+Fast queries can still block on locks or wait on connection pools. Evaluate transaction duration, locking, and concurrency.
 
-### Đo trên dữ liệu nhỏ
+### Benchmarking on tiny datasets
 
-Index, pagination và query plan có thể khác hoàn toàn khi bảng có hàng triệu dòng. Dùng dataset đại diện.
+Indexes, pagination, and query plans behave completely differently on millions of rows. Use representative datasets.
 
-### Ghi quá nhiều log thay cho metrics/traces
+### Logging excessively instead of using metrics/traces
 
-Log mỗi query hoặc mỗi vòng lặp tạo log storm và chi phí cao. Dùng metrics cho xu hướng, trace cho đường đi, log cho sự kiện cụ thể.
+Logging every query or loop iteration creates log storms and high costs. Use metrics for trends, traces for paths, and logs for discrete events.
 
-### Dùng ID biến thiên làm metric label
+### Using unbounded IDs as metric labels
 
-User ID, book ID và raw URL làm cardinality tăng không giới hạn. Đưa ID vào log/trace khi phù hợp; metric dùng route template và nhóm giá trị hữu hạn.
+User IDs, book IDs, and raw URLs explode metric cardinality. Put IDs in logs/traces where appropriate; keep metric labels to route templates and bounded enums.
 
-### Bật liveness phụ thuộc tất cả dịch vụ
+### Tying liveness to every dependency
 
-Một dependency tạm lỗi có thể làm instance bị restart liên tục. Phân biệt liveness với readiness và chọn dependency thiết yếu.
+A brief downstream outage can cause continuous instance restarts. Separate liveness from readiness and choose critical dependencies carefully.
 
-### Retry không giới hạn
+### Unbounded retries
 
-Retry khuếch đại tải và có thể lặp side effect. Dùng timeout, giới hạn retry, backoff/jitter và idempotency.
+Retries amplify load and can duplicate side effects. Use timeouts, retry caps, backoff/jitter, and idempotency.
 
-### Chỉ kiểm thử tải ở cuối dự án
+### Load testing only at the end of a project
 
-Thiết kế pool, query và payload sai có thể phải sửa sâu khi phát hiện muộn. Xây baseline cho use case quan trọng sớm trong vòng đời phát triển.
+Flawed pool, query, and payload designs require invasive changes when caught late. Establish baselines for key use cases early in development.
 
-## 21. Mẫu nhận xét trong một design review
+## 21. Review comment template
 
-Một nhận xét có thể hành động nên có bốn phần:
+Actionable feedback should have four parts:
 
-1. **Quan sát:** điều gì trong thiết kế hoặc số liệu gây lo ngại?
-2. **Tác động:** người dùng hoặc hệ thống sẽ bị ảnh hưởng thế nào?
-3. **Bằng chứng:** trace, query count, metric, code path hoặc workload nào xác nhận?
-4. **Đề xuất và xác minh:** thay đổi nào nên thực hiện và đo lại bằng cách nào?
+1. **Observation:** what in the design or telemetry raises concern?
+2. **Impact:** how will users or systems be affected?
+3. **Evidence:** which traces, query counts, metrics, code paths, or workloads confirm it?
+4. **Recommendation and verification:** what changes to make and how to re-measure?
 
-Ví dụ:
+Example:
 
 ~~~text
 Finding: High - Search endpoint has an unbounded page size and loads
@@ -956,23 +956,22 @@ Verification: Run the same load profile and compare p95/p99,
 query count, DB pool pending and response size.
 ~~~
 
-Mức độ ưu tiên nên dựa trên xác suất, tác động, mức độ phơi nhiễm và khả năng khắc phục. Một vấn đề bảo mật hoặc nguy cơ mất dữ liệu có thể cần ưu tiên cao hơn một cải thiện latency nhỏ.
+Priority should weigh probability, impact, exposure, and remediation effort. A security flaw or data-loss risk may take precedence over minor latency gains.
 
-## 22. Quy trình đánh giá từ thiết kế đến production
+## 22. Evaluation workflow from design to production
 
-1. **Trước khi triển khai:** xác định workload, use case quan trọng, SLO và latency budget.
-2. **Trong design review:** lần theo request path, query, transaction, cache, pool và error boundary.
-3. **Trong implementation:** thêm instrumentation ở ranh giới có ý nghĩa; giữ metric labels có cardinality thấp.
-4. **Trong test:** kiểm tra query count, integration, load và stress với dữ liệu đại diện.
-5. **Trước phát hành:** xác nhận dashboard, alert, health/readiness, timeout và rollback plan.
-6. **Sau phát hành:** so sánh baseline, theo dõi SLO và kiểm tra các trace/log đại diện.
-7. **Sau sự cố:** ghi nhận nguyên nhân gốc, tín hiệu đã thiếu và thay đổi giúp lần sau chẩn đoán nhanh hơn.
+1. **Before implementation:** define workloads, key use cases, SLOs, and latency budgets.
+2. **During design review:** trace the request path, queries, transactions, caching, pools, and error boundaries.
+3. **During implementation:** add instrumentation at meaningful boundaries; keep metric labels low-cardinality.
+4. **During testing:** test query counts, integrations, load, and stress on representative datasets.
+5. **Before release:** confirm dashboards, alerts, health/readiness, timeouts, and rollback plans.
+6. **After release:** compare against baselines, track SLOs, and inspect representative traces/logs.
+7. **Post-incident:** document root causes, missing signals, and improvements to speed up future diagnosis.
 
-Hiệu năng và khả năng chẩn đoán cần được xem xét lại khi workload, schema, dependency hoặc cách triển khai thay đổi. Một thiết kế từng phù hợp có thể không còn phù hợp khi số lượng dữ liệu hoặc traffic tăng lên.
+Performance and diagnosability must be revisited whenever workloads, schemas, dependencies, or deployment topologies change. A design that fit earlier scale may outgrow itself as data volume and traffic increase.
 
-## 23. Kết luận
+## 23. Conclusion
 
-Đánh giá hiệu năng và khả năng chẩn đoán trong MVC phải bao phủ toàn bộ request path: từ filter, Controller, Application Service, Domain và Repository đến database, dependency, mapping và rendering. Reviewer cần bắt đầu từ workload và SLO, đo latency percentile, throughput, error rate và saturation, sau đó kiểm tra query, transaction, cache, payload, thread pool và các giới hạn tài nguyên.
+Evaluating performance and diagnosability in MVC must span the full request path: from filters, Controller, Application Service, Domain, and Repository to databases, dependencies, mapping, and rendering. Reviewers must start from workloads and SLOs, measure latency percentiles, throughput, error rates, and saturation, then examine queries, transactions, caching, payloads, thread pools, and resource bounds.
 
-Khả năng chẩn đoán cần logs, metrics, traces, error code và health checks có ngữ nghĩa rõ. Khi một request chậm, nhóm phải có thể lần từ triệu chứng đến span, query, resource hoặc tầng xử lý gây nghẽn, rồi xác minh cải thiện bằng cùng workload. Một design review tốt không chỉ nói “cần tối ưu” mà đưa ra bằng chứng, tác động, đề xuất và cách đo lại để thay đổi có thể được kiểm chứng.
-
+Diagnosability relies on clear semantic logs, metrics, traces, error codes, and health checks. When a request slows down, the team must be able to trace from symptoms to the bottlenecking span, query, resource, or layer, and verify improvements under matching workloads. A quality design review does not merely say "needs optimization"—it delivers evidence, impact, recommendations, and verification criteria so changes can be proven.

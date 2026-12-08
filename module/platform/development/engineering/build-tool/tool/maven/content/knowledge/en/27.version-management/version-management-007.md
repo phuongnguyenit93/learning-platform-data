@@ -1,11 +1,11 @@
-# Phiên bản nội suy và yêu cầu của POM đem xuất bản trong Maven
+# Interpolated Versions and Published POM Requirements in Maven
 
-> **Build Tool Maven · Quản lý phiên bản**  
-> Trọng tâm: **CI-friendly versions** trong **Maven 3.x** (`${revision}`, `${sha1}`, `${changelist}`), khác biệt giữa **POM nguồn**, **effective POM**, **flattened POM** và **POM đã `install`/`deploy`**, cùng yêu cầu để một người dùng độc lập có thể tải và giải quyết dependency. Ví dụ dùng **Java 17**, **Maven Flatten Plugin 1.8.0** và một reactor ba module.
+> **Build Tool Maven · Version Management**  
+> Focus: **CI-friendly versions** in **Maven 3.x** (`${revision}`, `${sha1}`, `${changelist}`), differences between **source POM**, **effective POM**, **flattened POM**, and **installed/deployed POM**, along with the requirements for an independent consumer to download and resolve a dependency. Examples use **Java 17**, **Maven Flatten Plugin 1.8.0**, and a three-module reactor.
 
-## 1. Tình huống: project build được nhưng người khác không dùng được JAR đã phát hành
+## 1. Scenario: The Project Builds Locally, Yet Others Cannot Use the Published JAR
 
-Giả sử một project có POM nguồn:
+Suppose a project has a source POM:
 
 ```xml
 <groupId>org.example.versioning</groupId>
@@ -16,51 +16,51 @@ Giả sử một project có POM nguồn:
 </properties>
 ```
 
-Khi chạy trong checkout chứa POM, Maven 3 phiên bản hỗ trợ **CI-friendly versions** có thể hiểu phiên bản hiệu lực là:
+When run inside the checkout containing the POM, a Maven 3 version supporting **CI-friendly versions** resolves the effective version as:
 
 ```text
 org.example.versioning:api:1.2.0-SNAPSHOT
 ```
 
-và tạo JAR:
+and builds the JAR:
 
 ```text
 api-1.2.0-SNAPSHOT.jar
 ```
 
-Tuy nhiên, **một JAR có tên đúng không chứng minh POM đã phát hành đúng**. Khi `install` vào local repository hoặc `deploy` lên remote repository, Maven còn cung cấp một **POM artifact** để các project tiêu thụ biết cách resolve parent, dependencies, transitive dependencies và metadata cần thiết.
+However, **a properly named JAR does not prove the published POM is valid**. When running `install` to a local repository or `deploy` to a remote repository, Maven also publishes a **POM artifact** so consuming projects know how to resolve parents, dependencies, transitive dependencies, and required metadata.
 
-Nếu POM được công bố giữ nguyên:
+If the published POM still literally contains:
 
 ```xml
 <version>${revision}</version>
 ```
 
-nhưng người dùng khác **không có giá trị `revision`** từ checkout gốc, Maven của họ có thể không dựng được dependency model như mong đợi. Trong multi-module, tình huống còn phức tạp vì các `parent` references và dependencies giữa modules cũng chứa các biểu thức phiên bản.
+while another user **lacks the `revision` value** from the original checkout, their Maven build may fail to construct the expected dependency model. In multi-module builds, things get even trickier because `parent` references and inter-module dependencies also contain version expressions.
 
-**Bài học quan trọng:**
+**Key takeaways:**
 
-- **Phiên bản hiệu lực trong quá trình build** khác với **chuỗi literal nằm trong POM đã lưu ở repository**.
-- **`mvn package` thành công** khác với **`mvn install`/`mvn deploy` đã xuất bản một POM người khác tiêu thụ được**.
-- **`help:effective-pom` có nội suy thành công** không tự bảo đảm remote/local published `.pom` cũng đã được viết lại.
-- Với **Maven 3 CI-friendly versions**, tài liệu Apache Maven khuyến nghị dùng **Flatten Maven Plugin** để POM được cài đặt/phát hành có các version expressions cần thiết đã được giải quyết.
+- **The effective version during a build** differs from **the literal string stored inside the POM in a repository**.
+- **A passing `mvn package`** differs from **`mvn install`/`mvn deploy` having published a consumer-usable POM**.
+- **`help:effective-pom` interpolating cleanly** does not automatically guarantee the remote/local published `.pom` was rewritten.
+- For **Maven 3 CI-friendly versions**, Apache Maven documentation recommends using **Flatten Maven Plugin** so installed/published POMs have critical version expressions resolved.
 
-### 1.1. Bốn loại POM cần phân biệt
+### 1.1. Four POM Forms to Distinguish
 
-| Loại | Ở đâu | Đặc điểm | Mục đích |
+| Form | Where | Characteristics | Purpose |
 | --- | --- | --- | --- |
-| **Source `pom.xml`** | Repository code | Có thể chứa `${revision}` và cấu hình build | Developer sửa, Maven đọc để xây project |
-| **Effective POM** | Model hiệu lực trong Maven; có thể xuất bằng Help Plugin | Đã kết hợp inheritance, profiles, plugin management và nhiều giá trị nội suy | Debug Maven nhìn thấy gì khi build |
-| **`.flattened-pom.xml`** | Thường ở thư mục module, do Flatten Plugin tạo | Có thể giải quyết các CI-friendly expressions, tùy `flattenMode` | Là POM được plugin chỉ định cho quá trình install/deploy |
-| **Published `.pom`** | Local `~/.m2/repository` hoặc remote repository | **Artifact descriptor mà người tiêu thụ thật sự tải** | Resolve dependency graph, parent, versions |
+| **Source `pom.xml`** | Code repository | May contain `${revision}` and build config | Edited by developers, read by Maven to build the project |
+| **Effective POM** | In-memory effective model in Maven; exportable via Help Plugin | Merges inheritance, profiles, plugin management, and interpolated values | Debug what Maven sees during a build |
+| **`.flattened-pom.xml`** | Usually in module directory, generated by Flatten Plugin | Resolves CI-friendly expressions depending on `flattenMode` | Selected by the plugin as the POM for install/deploy |
+| **Published `.pom`** | Local `~/.m2/repository` or remote repository | **Artifact descriptor actually downloaded by consumers** | Resolves dependency graph, parents, versions |
 
-**Nguồn xác thực cuối cùng cho khả năng tiêu thụ là published POM**, không phải chỉ source POM hay effective POM của nhà phát triển.
+**The final source of truth for consumability is the published POM**, not merely the source POM or the developer's effective POM.
 
-## 2. Maven cho phép nội suy version như thế nào?
+## 2. How Does Maven Allow Version Interpolation?
 
-### 2.1. Vì sao Maven 3 không khuyến khích property tùy ý trong `<version>`?
+### 2.1. Why Does Maven 3 Discourage Arbitrary Properties in `<version>`?
 
-Một cách viết tưởng như tiện:
+A seemingly convenient style:
 
 ```xml
 <version>${appVersion}</version>
@@ -69,9 +69,9 @@ Một cách viết tưởng như tiện:
 </properties>
 ```
 
-không phải kiểu CI-friendly project version được Maven 3 thiết kế hỗ trợ. Model builder cần tọa độ version ở những thời điểm quan trọng như parent resolution và reactor collection; dùng property tùy ý ở `<project><version>` hoặc `<parent><version>` có thể dẫn đến cảnh báo hoặc hành vi resolution khó dự đoán.
+is not the CI-friendly project version style Maven 3 was designed to support. The model builder needs version coordinates at critical moments such as parent resolution and reactor collection; using an arbitrary property in `<project><version>` or `<parent><version>` can trigger warnings or unpredictable resolution behavior.
 
-Theo hướng dẫn Apache Maven, với **Maven 3.5.0-beta-1 trở lên** các **placeholder đặc biệt** được hỗ trợ trong vị trí CI-friendly version là:
+Per Apache Maven guidance, from **Maven 3.5.0-beta-1 onward**, the **special placeholders** supported in CI-friendly version positions are:
 
 ```text
 ${revision}
@@ -79,17 +79,17 @@ ${sha1}
 ${changelist}
 ```
 
-Chúng **không phải** cơ chế cấp phép dùng mọi tên property trong project version.
+They are **not** a blanket license to use any property name inside a project version.
 
-### 2.2. Ý nghĩa của ba placeholder
+### 2.2. Meaning of the Three Placeholders
 
-| Placeholder | Công dụng thường thấy | Ghi chú |
+| Placeholder | Typical Use | Notes |
 | --- | --- | --- |
-| `${revision}` | Phần version chính, ví dụ `1.2.0` | Thường đặt ở POM hoặc `-Drevision=...` |
-| `${sha1}` | Phần hậu tố do CI cung cấp, có thể trống | **Không tự đọc Git commit** chỉ vì tên là `sha1` |
-| `${changelist}` | Hậu tố như `-SNAPSHOT`, hoặc trống khi release | Không tự xóa `-SNAPSHOT` nếu người dùng chưa đặt giá trị phù hợp |
+| `${revision}` | Main version part, e.g., `1.2.0` | Usually set in POM or `-Drevision=...` |
+| `${sha1}` | Optional CI-supplied suffix, may be empty | **Does not auto-read Git commits** just because it is named `sha1` |
+| `${changelist}` | Suffix like `-SNAPSHOT`, or empty on release | Does not auto-strip `-SNAPSHOT` unless the user passes a suitable value |
 
-Ví dụ:
+Example:
 
 ```xml
 <version>${revision}${sha1}${changelist}</version>
@@ -100,53 +100,53 @@ Ví dụ:
 </properties>
 ```
 
-**Version hiệu lực của cấu hình này:**
+**Effective version of this configuration:**
 
 ```text
 1.2.0-SNAPSHOT
 ```
 
-Chạy lệnh:
+Running:
 
 ```bash
 mvn -Drevision=1.3.0 clean package
 ```
 
-trong cùng mô hình ấy sẽ tạo version `1.3.0-SNAPSHOT`, vì `changelist` vẫn là `-SNAPSHOT`.
+under that same model yields version `1.3.0-SNAPSHOT`, because `changelist` remains `-SNAPSHOT`.
 
-Còn:
+Whereas:
 
 ```bash
 mvn -Drevision=1.3.0 -Dchangelist= clean package
 ```
 
-cho phiên bản hiệu lực:
+produces effective version:
 
 ```text
 1.3.0
 ```
 
-nếu không có `sha1` và các overrides khác. **Không đồng nghĩa với việc release an toàn chỉ nhờ bỏ hậu tố**: cần kiểm thử, kiểm tra version uniqueness, chữ ký/artifacts và chính sách repository.
+assuming no `sha1` or other overrides are set. **Dropping the suffix alone does not mean a safe release**: testing, version uniqueness checks, signatures/artifacts, and repository policies are still required.
 
-### 2.3. `${sha1}` không tự sinh commit hash
+### 2.3. `${sha1}` Does Not Auto-Generate a Commit Hash
 
-Tên `sha1` dễ gây ngộ nhận. Maven **không tự chạy Git** để tính SHA-1 của commit mỗi khi thấy `${sha1}`. Nếu muốn dùng Git identifier làm phần version, pipeline phải cung cấp giá trị:
+The name `sha1` can be misleading. Maven **does not automatically run Git** to compute the commit's SHA-1 whenever it sees `${sha1}`. To include a Git identifier in the version, the pipeline must supply the value:
 
 ```bash
 mvn -Drevision=1.2.0 -Dsha1=-gabc123 -Dchangelist=-SNAPSHOT clean package
 ```
 
-Ví dụ sinh:
+Example output:
 
 ```text
 1.2.0-gabc123-SNAPSHOT
 ```
 
-Đây chỉ là **version string minh họa**, không phải bằng chứng mã nguồn thật của artifact đã được xác minh. Cần cân nhắc chính sách Maven version, snapshot repository và reproducibility trước khi nhúng commit identifier vào tọa độ.
+This is merely an **illustrative version string**, not verified proof of the artifact's true source. Consider Maven version policies, snapshot repositories, and reproducibility before embedding commit identifiers into coordinates.
 
-### 2.4. Không lồng property tùy ý để tính CI-friendly version
+### 2.4. Do Not Nest Arbitrary Properties to Compute a CI-Friendly Version
 
-Ví dụ phản mẫu:
+Anti-pattern example:
 
 ```xml
 <properties>
@@ -155,15 +155,15 @@ Ví dụ phản mẫu:
 <version>${revision}</version>
 ```
 
-Apache Maven CI Friendly Versions Guide cảnh báo cách **lồng placeholder ngoài ba tên được hỗ trợ** vào phần CI-friendly version này không hoạt động như người viết kỳ vọng. Nên đặt **giá trị revision cuối cùng** trực tiếp từ CLI/CI hoặc cấu hình rõ bằng ba placeholder được hỗ trợ.
+The Apache Maven CI Friendly Versions Guide warns that **nesting placeholders outside the three supported names** inside this CI-friendly version slot does not behave as the author might expect. Supply the **final `revision` value** directly from CLI/CI or configure clearly using the three supported placeholders.
 
-Không xem việc POM hiện tại tình cờ build được là hợp đồng tương thích lâu dài với Maven 3 consumers.
+Do not treat the fact that the current POM happens to build locally as a long-term compatibility contract for Maven 3 consumers.
 
-## 3. Đặt giá trị CI-friendly version ở đâu?
+## 3. Where Should CI-Friendly Version Values Be Placed?
 
-### 3.1. Khai báo property trong root POM
+### 3.1. Declare the Property in the Root POM
 
-Cách dễ học nhất:
+The easiest approach to learn:
 
 ```xml
 <version>${revision}</version>
@@ -172,45 +172,45 @@ Cách dễ học nhất:
 </properties>
 ```
 
-Mọi lần `mvn clean package` trong checkout sẽ có default version từ POM.
+Every `mvn clean package` inside the checkout gets the default version from the POM.
 
-### 3.2. Ghi đè bằng CLI `-D`
+### 3.2. Override via CLI `-D`
 
 ```bash
 mvn -Drevision=1.2.0-SNAPSHOT clean package
 mvn -Drevision=1.2.0 clean package
 ```
 
-User property `-Drevision=...` được áp dụng cho invocation; không cần chỉnh sửa source POM mỗi lần build. Dùng giá trị **nhất quán trong toàn reactor** để parent/children/dependencies cùng phiên bản.
+User property `-Drevision=...` applies to that invocation without editing the source POM on every build. Use a **consistent value across the entire reactor** so parent/children/dependencies share the same version.
 
-### 3.3. Đặt trong `.mvn/maven.config`
+### 3.3. Configure in `.mvn/maven.config`
 
-File có thể chứa dòng:
+The file can contain:
 
 ```text
 -Drevision=1.2.0-SNAPSHOT
 ```
 
-Đây là **file cấu hình Maven CLI**, không phải POM published artifact. Với Maven 3.9.x, tùy chọn được ghi mỗi dòng trong `.mvn/maven.config` theo conventions của Maven version đó; kiểm tra version thật khi dùng cú pháp nhiều flags.
+This is a **Maven CLI configuration file**, not a POM published artifact. In Maven 3.9.x, options are written one per line in `.mvn/maven.config` per that Maven version's conventions; verify your exact Maven version when passing multiple flags.
 
-**Không nghĩ rằng người tiêu thụ dependency sẽ nhận `.mvn/maven.config` của nhà phát triển.** Khi một project khác tải `api` từ repository, nó chỉ có các artifacts và metadata đã phát hành, không tự copy file `.mvn` của project nguồn.
+**Never assume a dependency consumer will receive the developer's `.mvn/maven.config`.** When another project downloads `api` from a repository, it receives only published artifacts and metadata—never the source project's `.mvn` directory.
 
-### 3.4. Biến môi trường trong CI không tự thành Maven property
+### 3.4. CI Environment Variables Do Not Automatically Become Maven Properties
 
-CI có thể có `RELEASE_VERSION=1.2.0`. Nếu muốn Maven dùng phiên bản đó, pipeline cần chuyển nó thành user property, ví dụ:
+CI might have `RELEASE_VERSION=1.2.0`. If you want Maven to use that version, the pipeline must pass it explicitly as a user property, e.g.:
 
 ```bash
 mvn -Drevision=1.2.0 clean verify
 ```
 
-hoặc tùy shell/pipeline triển khai giá trị biến môi trường một cách có kiểm soát. Không dựa vào việc tên biến `REVISION` ở shell tự được Maven map thành `${revision}`.
+or have the shell/pipeline expand the environment variable in a controlled way. Do not rely on a shell variable named `REVISION` automatically mapping to `${revision}` in Maven.
 
-## 4. POM nguồn, effective POM và POM được phát hành khác nhau ở đâu?
+## 4. How Do Source POM, Effective POM, and Published POM Differ?
 
-Hãy hình dung luồng:
+Visualize the pipeline:
 
 ```text
-pom.xml (source, có version ${revision})
+pom.xml (source, with version ${revision})
         |
         | Maven model building / interpolation
         v
@@ -222,34 +222,34 @@ target/api-1.2.0-SNAPSHOT.jar
         |
         | Flatten Maven Plugin: flatten
         v
-.flattened-pom.xml (version được giải quyết)
+.flattened-pom.xml (resolved version)
         |
-        | Install/Deploy dùng POM được plugin chỉ định
+        | Install/Deploy uses POM selected by plugin
         v
 Maven repository: api-1.2.0-SNAPSHOT.pom
         |
-        | Consumer resolve artifact descriptor
+        | Consumer resolves artifact descriptor
         v
-Dependency graph hợp lệ ở project độc lập
+Valid dependency graph in standalone project
 ```
 
-Mũi tên **flatten → install/deploy** chỉ đúng nếu plugin được bind vào lifecycle trước `install`/`deploy` và `updatePomFile`/cấu hình thích hợp có hiệu lực. Chỉ thêm một plugin trong `<pluginManagement>` mà không có execution không bảo đảm POM published được thay thế.
+The **flatten → install/deploy** arrow holds true only if the plugin is bound to the lifecycle before `install`/`deploy` and `updatePomFile`/appropriate config is active. Merely placing a plugin inside `<pluginManagement>` without an execution does not replace the published POM.
 
-### 4.1. `effective-pom` giúp debug nhưng không phải published artifact
+### 4.1. `effective-pom` Aids Debugging, Not Published Artifacts
 
-Lệnh:
+The command:
 
 ```bash
 mvn help:effective-pom -Doutput=effective-pom.xml
 ```
 
-xuất model hiệu lực của Maven tại thời điểm chạy. Nó hữu ích để xem project version, parent, dependencies và active profiles sau nội suy. Nhưng **không tự cài đặt `effective-pom.xml` vào repository thay cho `pom.xml` nguồn**.
+exports Maven's effective model at runtime. It helps inspect project version, parent, dependencies, and active profiles after interpolation. However, **it does not automatically install `effective-pom.xml` into a repository in place of source `pom.xml`**.
 
-Để biết artifact descriptor đã phát hành đúng hay chưa, cần xem **file `.pom` thực sự trong repository** và thử một **consumer độc lập**.
+To confirm the published artifact descriptor is valid, inspect the **actual `.pom` file in the repository** and test an **independent consumer**.
 
-### 4.2. `install` và `deploy` phát hành cả POM
+### 4.2. `install` and `deploy` Also Publish the POM
 
-Theo Maven repository layout, một Maven artifact dạng JAR thông thường có:
+In a standard Maven repository layout, a JAR-packaged Maven artifact includes:
 
 ```text
 org/example/versioning/api/1.2.0-SNAPSHOT/
@@ -257,9 +257,9 @@ org/example/versioning/api/1.2.0-SNAPSHOT/
     api-1.2.0-SNAPSHOT.pom
 ```
 
-`install` đưa các artifacts vào **local repository** của người build. `deploy` đưa artifacts/metadata lên **remote repository** theo cấu hình và quyền truy cập.
+`install` places artifacts into the builder's **local repository**. `deploy` uploads artifacts/metadata to a **remote repository** per configuration and permissions.
 
-Khi một project khác dùng:
+When another project declares:
 
 ```xml
 <dependency>
@@ -269,43 +269,43 @@ Khi một project khác dùng:
 </dependency>
 ```
 
-Maven không chỉ cần bytes của JAR. Nó cần đọc **POM** để biết parent, dependencies, transitives và các quy tắc resolution. Một `.pom` không thể đánh giá được có thể gây lỗi `Failed to read artifact descriptor`, `Non-resolvable parent POM`, hay biểu thức version không giải quyết được.
+Maven needs more than the JAR's bytes. It must read the **POM** to discover parent, dependencies, transitives, and resolution rules. An unevaluable `.pom` triggers errors like `Failed to read artifact descriptor`, `Non-resolvable parent POM`, or unresolved version expressions.
 
-**Đừng xem việc `jar tf` thành công là chứng cứ về dependency resolution của consumers.**
+**Do not treat a successful `jar tf` as proof of consumer dependency resolution.**
 
-## 5. Flatten Maven Plugin: giải quyết CI-friendly versions khi xuất bản
+## 5. Flatten Maven Plugin: Resolving CI-Friendly Versions on Publication
 
-### 5.1. Plugin làm gì?
+### 5.1. What Does the Plugin Do?
 
-**`org.codehaus.mojo:flatten-maven-plugin`** tạo một POM **dẫn xuất từ source POM**. Nó có nhiều modes với mức độ giữ/bỏ model elements khác nhau.
+**`org.codehaus.mojo:flatten-maven-plugin`** generates a POM **derived from the source POM**. It offers several modes varying in which model elements they retain or strip.
 
-Dùng cho Maven 3 CI-friendly versions:
+For Maven 3 CI-friendly versions:
 
 ```xml
 <flattenMode>resolveCiFriendliesOnly</flattenMode>
 ```
 
-Theo tài liệu MojoHaus, mode này **chỉ giải quyết các CI-friendly version variables** (`revision`, `sha1`, `changelist`) và **giữ các phần POM khác**. Nó khác `defaults`, `clean`, `oss` hay `bom`, vốn có quy tắc giữ/bỏ dependency/build/parent metadata khác nhau.
+Per MojoHaus documentation, this mode **resolves only the CI-friendly version variables** (`revision`, `sha1`, `changelist`) and **preserves the rest of the POM**. It differs from `defaults`, `clean`, `oss`, or `bom`, which have different rules for keeping or stripping dependency/build/parent metadata.
 
-Đặc biệt, `resolveCiFriendliesOnly` phù hợp khi bạn **chỉ cần POM publish có tọa độ version đã giải quyết**, còn cấu trúc model cho consumers (parent, dependencies, dependencyManagement) vẫn phải được giữ.
+Specifically, `resolveCiFriendliesOnly` fits when you **only need the published POM to contain resolved version coordinates**, while preserving the model structure for consumers (parent, dependencies, `dependencyManagement`).
 
-### 5.2. `updatePomFile` là phần quan trọng
+### 5.2. `updatePomFile` Is Key
 
-Cấu hình:
+Configuration:
 
 ```xml
 <updatePomFile>true</updatePomFile>
 ```
 
-yêu cầu Flatten Plugin đặt **generated POM** làm POM file của `MavenProject` hiện tại, để các goals sau như `install`/`deploy` có thể dùng nó làm artifact descriptor thay vì source POM.
+instructs Flatten Plugin to set the **generated POM** as the current `MavenProject`'s POM file so subsequent goals like `install`/`deploy` publish it as the artifact descriptor instead of the source POM.
 
-Điểm khó: theo tài liệu plugin, **mặc định** việc chuyển project POM file sang flattened POM thường xảy ra cho packaging **khác `pom`**. Với parent/aggregator/BOM có `<packaging>pom</packaging>`, bạn cần đặc biệt xem xét `updatePomFile=true` để **parent POM xuất bản cũng được chuẩn hóa**.
+Subtlety: per plugin documentation, switching the project POM file to the flattened POM **by default** typically happens for packaging **other than `pom`**. For a parent/aggregator/BOM with `<packaging>pom</packaging>`, carefully verify `<updatePomFile>true</updatePomFile>` so the **published parent POM is also normalized**.
 
-**Không** đặt `updatePomFile=false` rồi nghĩ rằng chỉ cần tạo `.flattened-pom.xml` là đủ. File được sinh ra nhưng install/deploy có thể vẫn dùng POM nguồn.
+**Do not** set `updatePomFile=false` thinking merely generating `.flattened-pom.xml` is enough. The file gets generated, yet install/deploy may still publish the source POM.
 
-### 5.3. Bind plugin vào lifecycle đúng thứ tự
+### 5.3. Bind the Plugin to the Lifecycle in the Right Order
 
-Một cách cấu hình:
+One configuration approach:
 
 ```xml
 <plugin>
@@ -335,30 +335,30 @@ Một cách cấu hình:
 </plugin>
 ```
 
-Đây là **fragment**, đặt bên trong `<build><plugins>` của parent/root POM nếu muốn plugin **được kế thừa và chạy tại từng child module**. Không chỉ đặt trong `<pluginManagement>` rồi tưởng execution tự được bind.
+This is a **fragment** placed inside `<build><plugins>` of the parent/root POM when you want the plugin **inherited and executed in each child module**. Do not place it solely in `<pluginManagement>` assuming executions bind automatically.
 
-- `flatten:flatten` tại `process-resources` chạy **trước** các phases `package`, `install`, `deploy`.
-- `flatten:clean` tại lifecycle `clean` giúp xóa flattened outputs của lần trước.
-- `updatePomFile=true` bảo đảm cả packaging `pom` module (như root parent) cũng trỏ tới generated POM khi lifecycle gọi `install`/`deploy`.
-- Generated file mặc định thường là **`.flattened-pom.xml` trong thư mục module**, không ghi đè source `pom.xml`.
+- `flatten:flatten` at `process-resources` runs **before** `package`, `install`, and `deploy`.
+- `flatten:clean` on the `clean` lifecycle deletes prior flattened outputs.
+- `updatePomFile=true` ensures `pom`-packaged modules (like root parent) also point to the generated POM when the lifecycle invokes `install`/`deploy`.
+- The default generated file is **`.flattened-pom.xml` in the module directory**, leaving source `pom.xml` untouched.
 
-**Không sửa source POM chỉ để xóa `${revision}` mỗi lần phát hành.** Source POM vẫn giữ expression để CI có thể tái sử dụng; generated/published POM mới cần chuẩn hóa cho consumers.
+**Do not edit the source POM just to strip `${revision}` on every release.** The source POM keeps the expression so CI can reuse it; the generated/published POM is what gets normalized for consumers.
 
-### 5.4. `flattenMode` cần chọn theo artifact
+### 5.4. Choosing `flattenMode` per Artifact
 
-| Mode | Ý nghĩa tóm tắt | Cảnh báo |
+| Mode | Brief Meaning | Warning |
 | --- | --- | --- |
-| `resolveCiFriendliesOnly` | Chỉ giải quyết CI-friendly expressions, giữ phần khác | Tốt cho parent và child POMs dùng `${revision}` |
-| `defaults` | Tạo consumer-oriented flattened POM theo mặc định plugin | Có thể bỏ build/parent/profiles/metadata mà project phát hành cần |
-| `oss` | Giữ nhiều thông tin dự án open source | Vẫn cần xem chính xác model được giữ |
-| `bom` | Phù hợp POM Bill of Materials | Giữ dependencyManagement/properties theo semantics BOM |
-| `fatjar` | Mode dành cho artifact đã gộp dependencies | Không dùng cho library thin JAR cần công bố transitive dependencies |
+| `resolveCiFriendliesOnly` | Resolves only CI-friendly expressions, preserves the rest | Good for parent and child POMs using `${revision}` |
+| `defaults` | Generates consumer-oriented flattened POM per plugin defaults | May strip build/parent/profiles/metadata needed by a published project |
+| `oss` | Retains additional open-source project metadata | Still inspect the exact preserved model |
+| `bom` | Suited for Bill of Materials POMs | Retains dependencyManagement/properties per BOM semantics |
+| `fatjar` | Mode for artifacts with bundled dependencies | Do not use for thin library JARs needing published transitive dependencies |
 
-Trong ví dụ chính dùng `resolveCiFriendliesOnly`. Với **BOM** hoặc parent POM đặc biệt, phải kiểm tra consumer import/inheritance sau flatten thay vì tự suy từ tên mode.
+The main example uses `resolveCiFriendliesOnly`. For **BOMs** or special parent POMs, verify downstream consumer import/inheritance after flattening rather than guessing from the mode name.
 
-## 6. Ví dụ thực hành đầy đủ: reactor Java 17 có `parent`, `api` và `app`
+## 6. Complete Hands-On Example: Java 17 Reactor with `parent`, `api`, and `app`
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory Structure
 
 ```text
 ci-version-demo/
@@ -371,9 +371,9 @@ ci-version-demo/
     └── src/main/java/org/example/app/Main.java
 ```
 
-Root vừa là **aggregator** (có `<modules>`) vừa là **parent** (các child có `<parent>`). `api` có một utility method; `app` phụ thuộc trực tiếp `api`. Không cần third-party Java runtime library hay kết nối mạng khi chạy app; Maven vẫn có thể cần network lúc đầu để tải plugins.
+Root is both **aggregator** (with `<modules>`) and **parent** (children declare `<parent>`). `api` provides a utility method; `app` depends directly on `api`. No third-party Java runtime library or network access is needed at app runtime; Maven may still need network access initially to download plugins.
 
-Ba module Maven projects được xử lý:
+Three Maven project modules are processed:
 
 ```text
 org.example.versioning:versioning-parent:pom:1.2.0-SNAPSHOT
@@ -381,9 +381,9 @@ org.example.versioning:api:jar:1.2.0-SNAPSHOT
 org.example.versioning:app:jar:1.2.0-SNAPSHOT
 ```
 
-Đây là **tọa độ sau nội suy**; source POM dùng `${revision}`.
+These are **post-interpolation coordinates**; source POMs use `${revision}`.
 
-### 6.2. `ci-version-demo/pom.xml` — hoàn chỉnh
+### 6.2. `ci-version-demo/pom.xml` — Complete
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -457,18 +457,18 @@ org.example.versioning:app:jar:1.2.0-SNAPSHOT
 </project>
 ```
 
-**Vì sao cấu hình này quan trọng?**
+**Why does this configuration matter?**
 
-1. `version=${revision}` là CI-friendly project version cho root.
-2. `revision=1.2.0-SNAPSHOT` cung cấp version mặc định ngay trong checkout.
-3. `<modules>` thu thập `api`, `app`; không phải danh sách artifactIds bất kỳ.
-4. `pluginManagement` ghim Compiler/JAR Plugin versions để Java 17 build nhất quán.
-5. Flatten Plugin đặt trong `<build><plugins>` thay vì chỉ `<pluginManagement>` để execution chạy cho parent và children.
-6. `flattenMode=resolveCiFriendliesOnly` giải quyết các CI-friendly version values trong flattened POM.
-7. `updatePomFile=true` đặc biệt quan trọng do **parent có packaging `pom`**.
-8. `project.build.outputTimestamp` hỗ trợ timestamps ổn định cho các packaging plugins hỗ trợ; nó **không tự bảo đảm mọi artifact có byte-identical output**.
+1. `version=${revision}` is the CI-friendly project version for root.
+2. `revision=1.2.0-SNAPSHOT` supplies the default version right inside the checkout.
+3. `<modules>` collects `api`, `app`; not arbitrary artifactIds.
+4. `pluginManagement` pins Compiler/JAR Plugin versions for consistent Java 17 builds.
+5. Flatten Plugin is placed in `<build><plugins>` rather than only `<pluginManagement>` so executions run for parent and children.
+6. `flattenMode=resolveCiFriendliesOnly` resolves CI-friendly version values in the flattened POM.
+7. `updatePomFile=true` is crucial because **parent uses `pom` packaging**.
+8. `project.build.outputTimestamp` enables deterministic timestamps for supporting packaging plugins; it **does not by itself guarantee byte-identical output for every artifact**.
 
-### 6.3. `api/pom.xml` — hoàn chỉnh
+### 6.3. `api/pom.xml` — Complete
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -490,9 +490,9 @@ org.example.versioning:app:jar:1.2.0-SNAPSHOT
 </project>
 ```
 
-Child không tự khai báo `<version>`, nên **kế thừa** project version từ parent. Trong quá trình build Maven 3 có hỗ trợ CI-friendly, parent reference `<version>${revision}</version>` được giải quyết cùng tập properties.
+The child does not declare its own `<version>`, so it **inherits** project version from the parent. During a Maven 3 build supporting CI-friendly versions, `<version>${revision}</version>` in `<parent>` resolves using the same property set.
 
-Nếu child nằm ở `api/`, `relativePath=../pom.xml` trỏ về parent POM gốc. `relativePath` hỗ trợ **build trong checkout**, không thay thế một published parent POM hợp lệ cho consumer ở repository.
+Since the child lives in `api/`, `relativePath=../pom.xml` points to the root parent POM. `relativePath` helps **building within a checkout**, without replacing a valid published parent POM for repository consumers.
 
 ### 6.4. `api/src/main/java/org/example/api/Message.java`
 
@@ -509,9 +509,9 @@ public final class Message {
 }
 ```
 
-Class này chỉ dùng Java standard library; không cần framework hoặc config riêng.
+This class uses only the Java standard library; no framework or special config is required.
 
-### 6.5. `app/pom.xml` — hoàn chỉnh
+### 6.5. `app/pom.xml` — Complete
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -541,15 +541,15 @@ Class này chỉ dùng Java standard library; không cần framework hoặc conf
 </project>
 ```
 
-**Chú ý điểm cực quan trọng của Maven 3:**
+**Pay close attention to a crucial Maven 3 detail:**
 
-- Parent `<version>${revision}</version>` là cách CI-friendly được hỗ trợ.
-- Dependency **giữa modules** dùng `<version>${project.version}</version>`, **không** thay bằng `${revision}`.
-- Tài liệu chính thức Apache Maven CI Friendly Versions đặc biệt nhấn mạnh điều này và cảnh báo việc dùng `${revision}` cho inter-module dependency version trong thiết lập ấy có thể làm build thất bại.
+- Parent `<version>${revision}</version>` is the supported CI-friendly pattern.
+- **Inter-module** dependencies use `<version>${project.version}</version>`, **not** `${revision}`.
+- Official Apache Maven CI Friendly Versions documentation specifically stresses this and warns that using `${revision}` for an inter-module dependency version in this setup can fail the build.
 
-Đây không phải hai biểu thức tương đương về cơ chế build. `${project.version}` trỏ tới **version hiệu lực của project hiện tại**, sau khi Maven đã xây model. Trong demo parent/children đồng bộ version, nên dependency từ app tới api có đúng `1.2.0-SNAPSHOT`.
+These two expressions are not equivalent in build mechanics. `${project.version}` points to **the effective version of the current project** after Maven builds the model. In this lockstep parent/children demo, the dependency from `app` to `api` accurately gets `1.2.0-SNAPSHOT`.
 
-Nếu một project có nhiều modules với **version khác nhau**, không tự dùng `${project.version}` cho mọi dependency: khi ấy dependency đến module có version riêng cần được quản lý rõ bằng tọa độ tương ứng.
+If a project has modules with **different versions**, do not blindly use `${project.version}` for every dependency: dependencies on modules with separate versions must be explicitly managed with their corresponding coordinates.
 
 ### 6.6. `app/src/main/java/org/example/app/Main.java`
 
@@ -568,11 +568,11 @@ public final class Main {
 }
 ```
 
-`Message` được lấy từ module `api` qua dependency khai báo trong `app/pom.xml`.
+`Message` comes from the `api` module via the dependency declared in `app/pom.xml`.
 
-## 7. Build Java 17 và kiểm chứng Maven version hiệu lực
+## 7. Build with Java 17 and Verify Effective Maven Version
 
-Từ thư mục root `ci-version-demo/`:
+From root directory `ci-version-demo/`:
 
 ```bash
 java -version
@@ -581,24 +581,24 @@ mvn -version
 mvn -B clean package
 ```
 
-**Kỳ vọng:**
+**Expected:**
 
-- Parent POM project được xây trước child projects.
-- `api` biên dịch `Message.class` và tạo JAR.
-- `app` biên dịch `Main.class`, resolve dependency api cùng reactor và tạo JAR.
-- Flatten Plugin tạo `.flattened-pom.xml` cho các modules khi đi tới `process-resources`.
-- Artifact version của root, api và app được nội suy từ `revision` mặc định.
+- Parent POM project is built before child projects.
+- `api` compiles `Message.class` and produces a JAR.
+- `app` compiles `Main.class`, resolves the `api` dependency within the reactor, and produces a JAR.
+- Flatten Plugin generates `.flattened-pom.xml` for modules upon reaching `process-resources`.
+- Artifact versions of root, `api`, and `app` interpolate from default `revision`.
 
-Các JAR outputs:
+JAR outputs:
 
 ```text
 api/target/api-1.2.0-SNAPSHOT.jar
 app/target/app-1.2.0-SNAPSHOT.jar
 ```
 
-**Đây là hai JAR mỏng**, chưa có `Main-Class` do bài không cấu hình executable JAR manifest. Vì thế **không** dùng `java -jar app/target/app-1.2.0-SNAPSHOT.jar` để chứng minh app runnable.
+**These are two thin JARs** with no `Main-Class`, as the lesson does not configure an executable JAR manifest. Therefore, do **not** run `java -jar app/target/app-1.2.0-SNAPSHOT.jar` to demonstrate that the app is runnable.
 
-Chạy trực tiếp từ các compiled classes với đủ classpath:
+Run directly from compiled classes with the full classpath:
 
 **Linux/macOS:**
 
@@ -612,53 +612,53 @@ java -cp "app/target/classes:api/target/classes" org.example.app.Main
 java -cp "app/target/classes;api/target/classes" org.example.app.Main
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 POM publish OK
 ```
 
-Đây là stdout của `Main`, không phải toàn bộ Maven logs. Nó xác nhận dependency nội bộ được compile và load, nhưng **chưa xác nhận published POM**. Kiểm chứng POM thuộc mục tiếp theo.
+This is `Main`'s stdout, not full Maven logs. It confirms the internal dependency compiles and loads, yet **does not verify the published POM**. POM verification follows in the next section.
 
-### 7.1. Kiểm tra root project version
+### 7.1. Check Root Project Version
 
-Trong root:
+At root:
 
 ```bash
 mvn -N help:evaluate -Dexpression=project.version -q -DforceStdout
 ```
 
-Khi Maven Help Plugin thực thi và `revision` có giá trị mặc định, version trả về:
+When Maven Help Plugin runs with default `revision`, it returns:
 
 ```text
 1.2.0-SNAPSHOT
 ```
 
-Đây là **giá trị cần đối chiếu**, không đảm bảo chỉ có đúng một dòng stdout trên mọi Maven/Help Plugin version nếu có plugin logs hoặc thông điệp bổ sung. `-N` tránh recurse vào children để xem root version.
+This is the **target value to check**, not a guarantee of a single-line stdout across every Maven/Help Plugin version if extra plugin logs or notices appear. `-N` avoids recursing into children to inspect the root version.
 
-Ghi đè:
+Override:
 
 ```bash
 mvn -N -Drevision=1.2.0 help:evaluate -Dexpression=project.version -q -DforceStdout
 ```
 
-sẽ trả version hiệu lực:
+returns effective version:
 
 ```text
 1.2.0
 ```
 
-**Kết quả đọc version hiệu lực không phải bằng chứng rằng POM đã cài trong repository được normalized.** Tiếp tục bước cài đặt.
+**Reading the effective version is not proof that the POM installed in a repository is normalized.** Proceed to the install verification step.
 
-## 8. Kiểm chứng `.flattened-pom.xml` trước khi phát hành
+## 8. Verify `.flattened-pom.xml` Before Publishing
 
-Sau:
+After:
 
 ```bash
 mvn -B clean package
 ```
 
-các files thường có:
+the files typically exist at:
 
 ```text
 ci-version-demo/.flattened-pom.xml
@@ -666,13 +666,13 @@ ci-version-demo/api/.flattened-pom.xml
 ci-version-demo/app/.flattened-pom.xml
 ```
 
-Mỗi file nằm trong thư mục module tương ứng. `.flattened-pom.xml` được plugin sinh ra, khác `target/...jar`; nó là một **POM XML file**. Không chỉnh tay, commit hoặc dùng file này thay source POM trong normal development workflow trừ khi có quy trình riêng.
+Each file resides in its respective module directory. `.flattened-pom.xml` is generated by the plugin, distinct from `target/...jar`; it is a **POM XML file**. Do not hand-edit, commit, or substitute this file for source POMs in normal development workflows unless a dedicated process requires it.
 
-### 8.1. Điều gì cần kiểm tra?
+### 8.1. What Should You Check?
 
-Với `flattenMode=resolveCiFriendliesOnly`, các vùng version quan trọng dự kiến có:
+With `flattenMode=resolveCiFriendliesOnly`, key version sections should show:
 
-**Root flattened POM — đoạn chính:**
+**Root flattened POM — main snippet:**
 
 ```xml
 <groupId>org.example.versioning</groupId>
@@ -691,37 +691,37 @@ Với `flattenMode=resolveCiFriendliesOnly`, các vùng version quan trọng d�
 </parent>
 ```
 
-Phần dependencies có thể vẫn giữ:
+Dependencies may retain:
 
 ```xml
 <version>${project.version}</version>
 ```
 
-đối với `api`, bởi vì `resolveCiFriendliesOnly` chủ đích **chỉ** giải quyết ba CI-friendly placeholders; `${project.version}` là **biểu thức Maven model chuẩn** có thể được giải quyết trong ngữ cảnh POM của consumer.
+for `api`, because `resolveCiFriendliesOnly` intentionally resolves **only** the three CI-friendly placeholders; `${project.version}` is a **standard Maven model expression** resolvable in the consumer's POM context.
 
-**Không đặt tiêu chí sai là “không được có bất kỳ `${...}` nào trong flattened POM”.** Điều kiện quan trọng hơn là **các tọa độ version phải tiêu thụ được**, và các CI-friendly expressions không còn nằm ở những vị trí mà người tiêu thụ không thể nội suy.
+**Do not set a flawed criterion like “no `${...}` may appear anywhere in the flattened POM”.** The real requirement is that **version coordinates are consumable**, and CI-friendly expressions no longer remain in places consumers cannot interpolate.
 
-### 8.2. `resolveCiFriendliesOnly` không phải mode “xóa mọi property”
+### 8.2. `resolveCiFriendliesOnly` Is Not a “Strip All Properties” Mode
 
-Mode này được thiết kế giữ lại phần lớn model: parent, dependencies, build, plugin config... Nó không bảo đảm loại sạch mọi build-time-only content, cũng không phải SBOM generator hoặc tool quét secrets.
+This mode is designed to retain most of the model: parent, dependencies, build, plugin config, etc. It does not guarantee stripping all build-time-only content, nor is it an SBOM generator or secret scanner.
 
-Nếu POM vẫn chứa sensitive repository credentials, URLs riêng, hoặc plugins có version/property expressions chỉ tồn tại ở CI, cần có kiểm soát phù hợp **trước khi publish**. Không lấy flattened POM làm bằng chứng rằng mọi nội dung đã an toàn để chia sẻ công khai.
+If a POM still contains sensitive repository credentials, private URLs, or plugins with version/property expressions existing only in CI, apply appropriate controls **before publishing**. Never treat a flattened POM as proof that all contents are safe to share publicly.
 
-### 8.3. Vì sao `updatePomFile=true` phải hoạt động ở root?
+### 8.3. Why Must `updatePomFile=true` Work at Root?
 
-Root là `<packaging>pom</packaging>`, đồng thời là published parent của `api` và `app`. Nếu flatten chỉ tạo file ở root nhưng **không khiến install/deploy sử dụng nó**, repository có thể chứa parent POM vẫn có `<version>${revision}</version>`. Child published POM trỏ parent version literal nhưng repository descriptor của parent lại sai — consumer có thể gặp lỗi parent resolution.
+Root uses `<packaging>pom</packaging>` and is also the published parent of `api` and `app`. If flatten only generates a file at root without **making install/deploy use it**, the repository may receive a parent POM still having `<version>${revision}</version>`. Published child POMs point to a literal parent version while the parent's repository descriptor is broken—consumers can hit parent resolution failures.
 
-Cách đúng là kiểm chứng **cả root parent POM và hai JAR module POMs** trong repository.
+The right check is inspecting **both the root parent POM and both JAR module POMs** in the repository.
 
-## 9. `mvn install`: đây mới là phép thử published POM trên local repository
+## 9. `mvn install`: The Real Published-POM Test on the Local Repository
 
-Chạy từ root:
+Run from root:
 
 ```bash
 mvn -B clean install
 ```
 
-Nếu build và flatten thành công, Maven cài JARs **và** POM artifacts trong local Maven repository. Với default local repository là `~/.m2/repository` trên Linux/macOS, các đường dẫn dự kiến:
+When build and flatten succeed, Maven installs JARs **and** POM artifacts into the local Maven repository. With the default local repository `~/.m2/repository` on Linux/macOS, expected paths are:
 
 ```text
 ~/.m2/repository/org/example/versioning/
@@ -735,68 +735,68 @@ Nếu build và flatten thành công, Maven cài JARs **và** POM artifacts tron
     └── app-1.2.0-SNAPSHOT.pom
 ```
 
-Có thể có file metadata/checksum/tracking bổ sung, và local repository có thể bị đổi bằng cấu hình `settings.xml`/`maven.repo.local`. Vì vậy đây là **layout minh họa theo default**, không phải đường dẫn cố định cho mọi máy.
+Additional metadata/checksum/tracking files may appear, and the local repository path can be overridden via `settings.xml`/`maven.repo.local`. Thus, this is an **illustrative default layout**, not a fixed path for every machine.
 
-**Quan trọng:** đọc `.pom` tại repository **sau install**. Đừng chỉ nhìn `ci-version-demo/pom.xml`, vì source POM đúng chủ đích vẫn có `${revision}`.
+**Important:** read the `.pom` in the repository **after install**. Do not inspect only `ci-version-demo/pom.xml`, because the source POM intentionally keeps `${revision}`.
 
-### 9.1. Các kiểm tra ở published parent POM
+### 9.1. Checks on the Published Parent POM
 
-Mở POM đã cài:
+Open the installed POM:
 
 ```text
 versioning-parent-1.2.0-SNAPSHOT.pom
 ```
 
-Kiểm tra:
+Verify:
 
 - `<groupId>org.example.versioning</groupId>`.
 - `<artifactId>versioning-parent</artifactId>`.
-- `<version>1.2.0-SNAPSHOT</version>`, không còn `${revision}` ở project version.
+- `<version>1.2.0-SNAPSHOT</version>`, with no `${revision}` left in project version.
 - `<packaging>pom</packaging>`.
-- Nếu child published POM giữ `<parent>`, parent POM thật sự được cài tại đúng GAV.
+- If published child POMs retain `<parent>`, the parent POM is genuinely installed at that exact GAV.
 
-Có thể dùng XML parser để kiểm chứng thay vì `grep` theo string thuần, vì POM có thể có whitespace, namespaces và XML comments khác nhau.
+Prefer an XML parser for verification rather than plain-string `grep`, because POMs can vary in whitespace, namespaces, and XML comments.
 
-### 9.2. Các kiểm tra ở published child POM
+### 9.2. Checks on Published Child POMs
 
-Với `api-1.2.0-SNAPSHOT.pom` và `app-1.2.0-SNAPSHOT.pom`, kiểm tra:
+For `api-1.2.0-SNAPSHOT.pom` and `app-1.2.0-SNAPSHOT.pom`, verify:
 
-- Parent `<version>` đã thành literal `1.2.0-SNAPSHOT`.
-- Artifact ID đúng: `api` hoặc `app`.
-- Version hiệu lực khớp artifact path trong repository.
-- App dependency tới `org.example.versioning:api` với version có thể resolve được (`${project.version}` là hợp lệ trong ngữ cảnh version đồng bộ).
-- Không còn `revision`, `sha1`, `changelist` chưa được giải quyết ở các **critical coordinates**.
+- Parent `<version>` became literal `1.2.0-SNAPSHOT`.
+- Artifact ID is right: `api` or `app`.
+- Effective version matches the repository artifact path.
+- `app`'s dependency on `org.example.versioning:api` has a resolvable version (`${project.version}` is valid in a lockstep-versioned context).
+- No unresolved `revision`, `sha1`, or `changelist` remain in **critical coordinates**.
 
-**Không đòi hỏi child POM phải chứa một `<version>` riêng** nếu nó kế thừa parent version. Parent reference literal và published parent artifact phải đủ để consumer resolve model.
+**Do not require child POMs to contain a separate `<version>`** if they inherit parent version. A literal parent reference plus the published parent artifact are enough for consumers to resolve the model.
 
-### 9.3. Nếu bỏ Flatten Plugin thì sao?
+### 9.3. What If Flatten Plugin Is Omitted?
 
-Trong Maven 3 CI-friendly setups, Apache Maven Guide cảnh báo nếu install/deploy mà **không flatten**, repository có thể nhận source POM với CI-friendly placeholders chưa giải quyết, khiến người dùng khác **không tiêu thụ được**.
+In Maven 3 CI-friendly setups, the Apache Maven Guide warns that installing/deploying **without flattening** can leave the repository with source POMs containing unresolved CI-friendly placeholders, making them **unconsumable by other users**.
 
-Đây là một lỗi **publication metadata**, không phải bug của Java compiler. Maven có thể compile/running code hoàn toàn bình thường trong checkout, vì tại đó revision property có sẵn.
+This is a **publication metadata** failure, not a Java compiler bug. Maven can compile and run code perfectly fine inside the checkout because the revision property is present there.
 
-**Khắc phục**: sửa quy trình publication để xuất bản normalized POM, không sửa từng JAR hoặc hướng dẫn consumers tự truyền `-Drevision` bằng tay.
+**Fix:** fix the publication pipeline to publish normalized POMs—do not patch individual JARs or tell consumers to pass `-Drevision` manually.
 
-## 10. Kiểm chứng với consumer nằm ngoài reactor — bằng chứng thuyết phục nhất
+## 10. Verifying with an External Consumer Outside the Reactor — The Strongest Proof
 
-Chỉ test trong chính reactor có thể che vấn đề, vì source parent POM và user properties vẫn hiện diện. Nên tạo một **project khác** ngoài `ci-version-demo/`, không kế thừa source parent của demo.
+Testing only inside the reactor itself can mask issues, since source parent POMs and user properties are still present. Create **another project** outside `ci-version-demo/` that does not inherit from the demo's source parent.
 
-Bố cục:
+Layout:
 
 ```text
 workspace/
-├── ci-version-demo/           # reactor nhà cung cấp
+├── ci-version-demo/           # supplier reactor
 └── pom-consumer-check/
-    └── pom.xml                # độc lập, không là module của supplier
+    └── pom.xml                # standalone, not a supplier module
 ```
 
-Sau khi supplier chạy thành công:
+After the supplier successfully runs:
 
 ```bash
 mvn -B clean install
 ```
 
-tạo **`pom-consumer-check/pom.xml` đầy đủ**:
+create the **complete `pom-consumer-check/pom.xml`**:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -820,13 +820,13 @@ tạo **`pom-consumer-check/pom.xml` đầy đủ**:
 </project>
 ```
 
-Trong `pom-consumer-check/`, chạy:
+Inside `pom-consumer-check/`, run:
 
 ```bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ```
 
-**Phần dependency tree cần thấy** (định dạng tiền tố/bản plugin có thể khác):
+**Expected dependency tree excerpt** (prefix formatting/plugin versions may vary):
 
 ```text
 org.example.consumer:pom-consumer-check:jar:1.0.0
@@ -834,41 +834,41 @@ org.example.consumer:pom-consumer-check:jar:1.0.0
    \- org.example.versioning:api:jar:1.2.0-SNAPSHOT:compile
 ```
 
-Điều này kiểm tra một **consumer độc lập** có thể resolve published app POM và nhìn thấy `api` là transitive dependency. Nó không tự kiểm chứng runtime Java hoặc mọi nghĩa vụ publish lên remote repository, nhưng là bằng chứng mạnh cho **POM consumability**.
+This confirms an **independent consumer** can resolve the published `app` POM and see `api` as a transitive dependency. It does not by itself verify Java runtime or all remote-repository publication requirements, yet provides strong proof of **POM consumability**.
 
-### 10.1. Vì sao không đặt consumer dưới `<modules>` của supplier?
+### 10.1. Why Not Place the Consumer Under the Supplier's `<modules>`?
 
-Nếu consumer trở thành một module trong cùng reactor, Maven có thể dùng **reactor workspace** thay vì thông tin đã publish, khiến lỗi POM artifact ở repository bị che đi. Đặt consumer **ngoài reactor**, không chia sẻ parent source POM, không truyền `-Drevision` của supplier.
+If the consumer becomes a module inside the same reactor, Maven can resolve against the **reactor workspace** instead of published repository metadata, hiding broken POM artifacts in the repository. Keep the consumer **outside the reactor**, sharing no source parent POM and passing no supplier `-Drevision`.
 
-### 10.2. Cẩn thận cache của local repository
+### 10.2. Beware Local Repository Cache
 
-Đôi khi consumer resolution thành công do đã có POM/artifact **từ lần install cũ**. Khi QA publication, có thể dùng **local repository cách ly** cho phép thử, hoặc kiểm tra timestamps/hashes của `.pom` đã cài. Nhưng đừng xóa toàn bộ `~/.m2/repository` của người khác để làm sạch.
+Sometimes consumer resolution succeeds because an **older POM/artifact from a previous install** was already cached. When QA-ing publication, use an **isolated local repository** for the test, or verify timestamps/hashes of installed `.pom` files. Never delete someone else's entire `~/.m2/repository` just to clean up.
 
-Một lựa chọn an toàn ở CI là tạo Maven local repository tạm cho job và chạy supplier `install` rồi consumer `dependency:tree` **trong cùng local repository tạm**. Khi đó không phụ thuộc artifact version cũ trong cache thường ngày.
+A safe CI technique is creating a temporary Maven local repository for the job and running supplier `install` followed by consumer `dependency:tree` **using that same temporary local repository**. That eliminates reliance on stale artifacts in a shared cache.
 
-### 10.3. Remote deploy còn phải kiểm tra thêm gì?
+### 10.3. What Else Must Be Checked for Remote Deploy?
 
-Một `install` thành công chứng minh các artifacts được cài vào local repository, **chưa chứng minh** deploy lên remote thành công. Với remote repository:
+A successful `install` proves artifacts were installed into the local repository, **not** that remote deployment succeeded. For remote repositories:
 
-- Kiểm tra POM/JAR uploads và metadata thực tế.
-- Parent POM được publish trước/đúng version để child POM resolve.
-- Repository có khả năng truy cập với credential/chính sách phù hợp.
-- Release version không bị ghi đè tùy tiện, SNAPSHOT phù hợp repository snapshots.
-- Kiểm tra checksum/signature theo yêu cầu.
-- Dùng một consumer không có supplier checkout để resolve **từ remote**.
-- Tránh coi `BUILD SUCCESS` của job build nội bộ là bằng chứng đã publish đủ artifacts.
+- Verify POM/JAR uploads and actual metadata.
+- Ensure the parent POM is published first/at the right version so child POMs resolve.
+- Verify repository accessibility with proper credentials/policies.
+- Ensure release versions are not arbitrarily overwritten and SNAPSHOTs go to the snapshots repository.
+- Verify required checksums/signatures.
+- Run a consumer without the supplier checkout to resolve **from remote**.
+- Avoid treating an internal build job's `BUILD SUCCESS` as proof all artifacts were properly published.
 
-## 11. CI-friendly version trong multi-module: các quy tắc cần giữ
+## 11. CI-Friendly Versions in Multi-Module Builds: Rules to Keep
 
-### 11.1. Root project version
+### 11.1. Root Project Version
 
 ```xml
 <version>${revision}</version>
 ```
 
-Được Maven 3 hỗ trợ khi đặt `revision` hợp lệ.
+Supported by Maven 3 when a valid `revision` is supplied.
 
-### 11.2. Child parent version
+### 11.2. Child Parent Version
 
 ```xml
 <parent>
@@ -878,9 +878,9 @@ Một `install` thành công chứng minh các artifacts được cài vào loca
 </parent>
 ```
 
-Đây là pattern được Apache Maven minh họa cho Maven 3 CI-friendly multi-module. Sau flatten, published child POM cần tham chiếu **parent version có thể resolve**.
+This is the pattern documented by Apache Maven for Maven 3 CI-friendly multi-module builds. After flattening, the published child POM must reference a **resolvable parent version**.
 
-### 11.3. Inter-module dependency version
+### 11.3. Inter-Module Dependency Version
 
 ```xml
 <dependency>
@@ -890,19 +890,19 @@ Một `install` thành công chứng minh các artifacts được cài vào loca
 </dependency>
 ```
 
-Đây là cách đúng được Maven Guide khuyến nghị cho dependencies giữa modules cùng version. **Không tự thay** bằng:
+This is the correct approach recommended by the Maven Guide for dependencies between modules sharing a version. **Do not swap it** for:
 
 ```xml
 <version>${revision}</version>
 ```
 
-vì ở mô hình Maven 3 multi-module CI-friendly, `${revision}` ở **dependency version** không được Maven xử lý như `${project.version}` và có thể khiến reactor dependency resolution thất bại.
+because in Maven 3 multi-module CI-friendly setups, `${revision}` in a **dependency version** is not handled like `${project.version}` and can cause reactor dependency resolution to fail.
 
-**Không dùng `${project.parent.version}` khi app có version riêng khác parent** nếu muốn phụ thuộc API có version không trùng parent mà chưa xác định mô hình versioning. Chọn chính xác version của artifact được tiêu thụ.
+**Do not use `${project.parent.version}` when `app` has its own version distinct from parent** if you intend to depend on an API whose version does not match parent without an established versioning model. Specify the exact version of the consumed artifact.
 
-### 11.4. Parent/aggregator phải được xuất bản khi child references phụ thuộc nó
+### 11.4. Parent/Aggregator Must Be Published When Child References Depend on It
 
-Nếu published child POM còn:
+If a published child POM keeps:
 
 ```xml
 <parent>
@@ -912,25 +912,25 @@ Nếu published child POM còn:
 </parent>
 ```
 
-thì Maven consumer cần **resolve parent POM** theo GAV đó. Flatten `resolveCiFriendliesOnly` **giữ parent relation**, không biến child thành POM hoàn toàn độc lập.
+then Maven consumers must **resolve the parent POM** at that GAV. Flattening with `resolveCiFriendliesOnly` **preserves the parent relationship** rather than making the child completely standalone.
 
-Nếu muốn phát hành artifact mà không yêu cầu consumer tải internal parent, cần một **publication-specific flattening strategy** khác có kiểm tra kỹ dependencyManagement, properties, licenses, BOM imports và scopes. Đừng đơn giản xóa `<parent>` khỏi POM đã publish mà không giữ những thông tin cần cho transitive resolution.
+If you want to publish an artifact without requiring consumers to download an internal parent, you need another **publication-specific flattening strategy** with careful checks on `dependencyManagement`, properties, licenses, BOM imports, and scopes. Never blindly strip `<parent>` from a published POM without retaining information needed for transitive resolution.
 
-### 11.5. DependencyManagement/BOM có requirements riêng
+### 11.5. DependencyManagement/BOM Have Distinct Requirements
 
-Đối với thư viện/BOM:
+For libraries/BOMs:
 
-- POM publish cần lưu chính xác dependency versions được consumers dùng.
-- Import-scoped BOM phải tham chiếu BOM có GAV resolve được.
-- Nếu BOM sử dụng CI-friendly placeholder ở `<version>`, nó cũng phải được normalized phù hợp trước deploy.
-- Các flatten modes như `bom` có quy tắc giữ dependencyManagement khác `resolveCiFriendliesOnly`; phải thử consumer **import BOM** từ repository độc lập.
-- Đừng dựa vào project properties **chỉ nằm trong môi trường CI nhà cung cấp** mà consumer không có.
+- Published POMs must preserve exact dependency versions needed by consumers.
+- Import-scoped BOMs must reference a BOM with a resolvable GAV.
+- If a BOM uses CI-friendly placeholders in `<version>`, it must also be properly normalized before deploy.
+- Flatten modes like `bom` retain `dependencyManagement` differently from `resolveCiFriendliesOnly`; test a consumer **importing the BOM** from an independent repository.
+- Never rely on project properties **existing only in the supplier's CI environment** that consumers lack.
 
-POM publish là **hợp đồng của dependency graph**, không chỉ manifest nói phiên bản của JAR.
+A published POM is a **dependency-graph contract**, not just a manifest stating the JAR's version.
 
-## 12. Release version: đổi `SNAPSHOT` thành phiên bản phát hành
+## 12. Release Versions: Switching from `SNAPSHOT` to a Release Version
 
-Với root demo:
+In the root demo:
 
 ```xml
 <properties>
@@ -938,19 +938,19 @@ Với root demo:
 </properties>
 ```
 
-build release-like invocation:
+a release-like invocation:
 
 ```bash
 mvn -B -Drevision=1.2.0 clean verify
 ```
 
-Các tọa độ trong invocation này sẽ là `1.2.0` (không có `-SNAPSHOT`). Nếu cần `install` để kiểm tra POM:
+gives coordinates `1.2.0` (without `-SNAPSHOT`). If running `install` to inspect POMs:
 
 ```bash
 mvn -B -Drevision=1.2.0 clean install
 ```
 
-Kiểm tra:
+Verify:
 
 ```text
 versioning-parent/1.2.0/versioning-parent-1.2.0.pom
@@ -958,11 +958,11 @@ api/1.2.0/api-1.2.0.pom
 app/1.2.0/app-1.2.0.pom
 ```
 
-**Đừng chỉ đổi tên JAR từ `-SNAPSHOT.jar` thành `.jar`**. Consumer sẽ tìm artifacts theo Maven GAV và repository metadata; phiên bản POM, JAR, local/remote paths và dependency references đều phải nhất quán.
+**Never just rename a JAR from `-SNAPSHOT.jar` to `.jar`.** Consumers locate artifacts via Maven GAV and repository metadata; POM versions, JARs, local/remote paths, and dependency references must all match.
 
-### 12.1. Với `${revision}${sha1}${changelist}`
+### 12.1. With `${revision}${sha1}${changelist}`
 
-Nếu dùng:
+If using:
 
 ```xml
 <version>${revision}${sha1}${changelist}</version>
@@ -973,36 +973,36 @@ Nếu dùng:
 </properties>
 ```
 
-để tạo release `1.2.0`, invocation có thể đặt:
+to produce release `1.2.0`, the invocation can pass:
 
 ```bash
 mvn -Dchangelist= clean verify
 ```
 
-Nếu cần release version khác:
+To build another release version:
 
 ```bash
 mvn -Drevision=1.3.0 -Dchangelist= clean verify
 ```
 
-Ở một pipeline production, **pin revision từ một nguồn duy nhất**, đừng cho hai jobs tự suy ra versions khác nhau. Nếu `sha1` có giá trị không rỗng, version string vẫn chứa phần ấy; cần đặt rõ theo chính sách.
+In a production pipeline, **pin `revision` from a single source of truth**—do not let two jobs derive different versions. If `sha1` is non-empty, the version string still includes it; configure explicitly per policy.
 
-### 12.2. Version không chỉ là marketing label
+### 12.2. Versions Are Not Just Marketing Labels
 
-Snapshot và release có ý nghĩa khác nhau với Maven repository:
+Snapshots and releases mean different things to Maven repositories:
 
-- `1.2.0-SNAPSHOT` có thể được cập nhật theo metadata snapshot của repository.
-- `1.2.0` là release version; nhiều repositories có chính sách không cho overwrite release.
-- Artifact coordinates dùng trong dependencies và parent POM phải khớp đúng version đã publish.
-- Khi phát hành version mới, consumer phải chọn version hợp lệ; Maven không tự biến `SNAPSHOT` thành release.
+- `1.2.0-SNAPSHOT` can be updated via repository snapshot metadata.
+- `1.2.0` is a release version; most repositories disallow overwriting releases.
+- Artifact coordinates used in dependencies and parent POMs must match the published version.
+- When releasing a new version, consumers must pick a valid version; Maven does not automatically convert `SNAPSHOT` to a release.
 
-Đừng cho CI deploy release vào snapshot repository hoặc ngược lại chỉ vì profile settings tình cờ cho phép.
+Never let CI deploy a release into a snapshot repository or vice versa just because profile settings happen to permit it.
 
-## 13. Không nhầm `${project.version}` với CI-friendly placeholder
+## 13. Do Not Confuse `${project.version}` with CI-Friendly Placeholders
 
-### 13.1. `${project.version}` là biểu thức Maven model
+### 13.1. `${project.version}` Is a Maven Model Expression
 
-`project.version` là thuộc tính sau khi Maven model đã được xác định. Nó hợp lý trong các phần như:
+`project.version` is a property available once the Maven model is determined. It makes sense in places like:
 
 ```xml
 <dependencies>
@@ -1014,244 +1014,244 @@ Snapshot và release có ý nghĩa khác nhau với Maven repository:
 </dependencies>
 ```
 
-đối với modules có cùng version.
+for modules sharing the same version.
 
-### 13.2. `${revision}` dành cho những vị trí được Maven CI-friendly versioning hỗ trợ
+### 13.2. `${revision}` Is Meant for Maven CI-Friendly Versioning Slots
 
-Dùng trong project/parent version như Maven Guide. Không suy ra nó là alias của `project.version` ở **mọi ngữ cảnh**. Tài liệu chính thức còn cảnh báo cụ thể rằng dùng `${revision}` cho dependency giữa modules trong multi-module Maven 3 setup có thể fail.
+Use it in project/parent versions as documented in the Maven Guide. Do not treat it as an alias for `project.version` in **every context**. Official documentation specifically warns that using `${revision}` for inter-module dependencies in Maven 3 multi-module setups can fail.
 
-### 13.3. `${project.parent.version}` có thể khác `${project.version}`
+### 13.3. `${project.parent.version}` Can Differ from `${project.version}`
 
-Nếu child tự có version `2.0.0` còn parent `1.2.0`, thì hai properties khác nhau. `api` và `app` trong demo có cùng inherited version nên dùng `${project.version}` hợp lý. Đừng dùng một mẫu dependency version chung cho toàn repository nếu các modules có lịch phát hành riêng.
+If a child declares its own version `2.0.0` while the parent is `1.2.0`, the two properties differ. `api` and `app` in the demo share the same inherited version, so `${project.version}` is appropriate. Do not apply a single shared dependency version pattern across a repository whose modules release independently.
 
-### 13.4. `${pom.version}` không phải bản sao của mọi biểu thức mới
+### 13.4. `${pom.version}` Is Not an Alias for Every Modern Expression
 
-Trong Maven hiện đại, codebase nên ưu tiên các expressions được tài liệu chính thức cho Maven version của mình hỗ trợ. Không xây chiến lược phát hành dựa trên những alias hoặc dynamic property interpolation cũ nếu chưa kiểm tra compatibility. Với bài này, **cặp quy tắc cần nhớ là CI-friendly `${revision}` cho version của project/parent và `${project.version}` cho inter-module dependencies**.
+In modern Maven, codebases should prefer expressions officially documented and supported for their Maven version. Do not build release strategies around legacy aliases or dynamic property interpolation without checking compatibility. In this lesson, **the key rule pair is CI-friendly `${revision}` for project/parent versions and `${project.version}` for inter-module dependencies**.
 
-## 14. Các lỗi thường gặp và cách sửa
+## 14. Common Errors and Fixes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| `mvn package` thành công nhưng consumer không resolve artifact | Published `.pom` còn `${revision}` hoặc parent POM không có | Cấu hình Flatten Plugin, xem installed/deployed `.pom` |
-| Source POM vẫn có `${revision}` sau `install` | Đúng mục đích CI-friendly source | Đọc `.flattened-pom.xml` và published `.pom`, không sửa source tùy tiện |
-| `.flattened-pom.xml` có nhưng repository `.pom` chưa normalized | Chưa có `updatePomFile` hiệu lực hoặc goal chạy sau install | Bind `flatten` trước `install`, dùng `updatePomFile=true` |
-| Child published POM không resolve parent | Parent POM không publish hoặc parent version còn expression | Normalize và publish parent đúng GAV |
-| CLI `-Drevision` thay output nhưng POM từ repository vẫn sai | Build-time interpolation khác publication | Kiểm tra `flatten`/`install`/`deploy` lifecycle |
-| Maven cảnh báo expression trong `<version>` | Dùng `${myVersion}` tùy ý hoặc Maven cũ | Dùng đúng CI-friendly placeholders và version được hỗ trợ |
-| Reactor dependency không resolve dù child version đúng | Dùng `${revision}` trong dependency version thay `${project.version}` | Theo Apache Maven Maven3 guide, dùng `${project.version}` |
-| Published POM còn `${project.version}` trong dependency | Không nhất thiết lỗi với resolveCiFriendliesOnly | Test độc lập để xác nhận Maven consumer resolve đúng |
-| Consumer `dependency:tree` không thấy `api` | App dependency bị xóa/sai scope/sai version khi flatten | Kiểm tra published app POM và dependency graph |
-| Dùng `flattenMode=defaults` mất thông tin cần thiết | Chọn mode không hợp mục tiêu publish | Dùng `resolveCiFriendliesOnly` hoặc mode phù hợp, verify |
-| Root packaging `pom` không publish flattened POM | `updatePomFile` mặc định chưa bật cho packaging `pom` | Đặt `<updatePomFile>true</updatePomFile>` |
-| Plugin đặt trong `pluginManagement` nhưng không chạy | Chưa có execution thực sự | Đặt trong `<build><plugins>`/execution phù hợp |
-| Test consumer thành công do bản cũ trong `.m2` | Local cache chứa version cũ | Dùng test repository riêng hoặc xác minh POM timestamps/hashes |
-| CI release mang `-SNAPSHOT` ngoài ý muốn | `changelist` còn `-SNAPSHOT` hoặc `revision` sai | Ghim tham số CI và đọc version hiệu lực |
-| Build release `1.2.0` nhưng dependency vẫn `1.2.0-SNAPSHOT` | POM dùng version hardcoded hoặc property riêng | Dùng version model đúng và kiểm tra published descriptor |
-| `-Dsha1` không được tạo tự động | Maven không tự lấy Git hash | CI tự cung cấp giá trị có kiểm soát |
-| Import BOM thất bại | BOM POM không normalized hoặc mode flatten bỏ dependencyManagement | Chọn BOM mode phù hợp và thử consumer import |
-| `help:effective-pom` đúng nhưng deploy lỗi | Effective model không phải remote artifact descriptor | Kiểm tra published remote POM và logs |
-| Consumer thiếu dependencyManagement từ parent | Parent chưa publish/không resolve hoặc flatten mode bỏ metadata | Kiểm tra parent/BOM chain và consumability |
-| Plugin build được nhưng `deploy` nhận HTTP 401/403 | Credential/quyền repository khác lỗi nội suy | Sửa repository auth và không sửa mù source version |
-| POM published chứa secret/token | Build POM giữ thông tin nhạy cảm | Xóa secrets khỏi POM/publication, rotate nếu đã lộ |
-| Maven 4 behavior khác Maven 3 | Model 4.1.0 có automatic version resolution | Dùng docs đúng major version; không copy hướng dẫn Maven 3 máy móc |
+| `mvn package` passes, yet consumer cannot resolve artifact | Published `.pom` still has `${revision}` or parent POM missing | Configure Flatten Plugin, inspect installed/deployed `.pom` |
+| Source POM still has `${revision}` after `install` | Expected behavior for CI-friendly source | Check `.flattened-pom.xml` and published `.pom`; do not edit source carelessly |
+| `.flattened-pom.xml` exists, yet repository `.pom` is unnormalized | `updatePomFile` not active or goal runs after install | Bind `flatten` before `install`, set `updatePomFile=true` |
+| Published child POM fails to resolve parent | Parent POM unpublished or parent version still an expression | Normalize and publish parent at matching GAV |
+| CLI `-Drevision` updates output, yet repository POM is wrong | Build-time interpolation vs. publication | Check `flatten`/`install`/`deploy` lifecycle |
+| Maven warns about expression in `<version>` | Used arbitrary `${myVersion}` or older Maven | Use proper CI-friendly placeholders and supported Maven version |
+| Reactor dependency fails to resolve despite matching child version | Used `${revision}` in dependency version instead of `${project.version}` | Per Apache Maven 3 guide, use `${project.version}` |
+| Published POM retains `${project.version}` in dependency | Not necessarily an error under `resolveCiFriendliesOnly` | Test independently to confirm consumer resolution |
+| Consumer `dependency:tree` omits `api` | App dependency stripped/wrong scope/wrong version during flatten | Inspect published app POM and dependency graph |
+| `flattenMode=defaults` stripped needed metadata | Mode unsuitable for publication target | Switch to `resolveCiFriendliesOnly` or appropriate mode and verify |
+| Root `packaging=pom` does not publish flattened POM | `updatePomFile` defaults off for `pom` packaging | Set `<updatePomFile>true</updatePomFile>` |
+| Plugin placed in `pluginManagement` never runs | Missing execution binding | Configure in `<build><plugins>`/execution |
+| Consumer test passes due to stale `.m2` entry | Local cache holds old version | Use an isolated test repository or verify POM timestamps/hashes |
+| CI release unexpectedly carries `-SNAPSHOT` | `changelist` still `-SNAPSHOT` or wrong `revision` | Pin CI parameters and check effective version |
+| Release build `1.2.0` still depends on `1.2.0-SNAPSHOT` | POM used hardcoded version or separate property | Fix version model and inspect published descriptor |
+| `-Dsha1` is not populated automatically | Maven does not fetch Git hashes | Supply a controlled value from CI |
+| BOM import fails | BOM POM unnormalized or flatten mode stripped `dependencyManagement` | Choose BOM mode and test consumer import |
+| `help:effective-pom` looks fine, yet deploy fails | Effective model is not the remote artifact descriptor | Inspect published remote POM and logs |
+| Consumer lacks parent `dependencyManagement` | Parent unpublished/unresolvable or flatten mode stripped metadata | Inspect parent/BOM chain and consumability |
+| Plugin builds cleanly, yet `deploy` gets HTTP 401/403 | Repository credentials/permissions issue, not interpolation | Fix repository auth; do not blindly tweak source versions |
+| Published POM contains secret/token | Build POM retained sensitive values | Remove secrets from POM/publication, rotate if exposed |
+| Maven 4 behaves differently from Maven 3 | Model 4.1.0 has automatic version resolution | Consult docs for exact major version; do not blindly copy Maven 3 recipes |
 
-### 14.1. Quy trình chẩn đoán chuẩn
+### 14.1. Standard Diagnostic Workflow
 
-1. Xem Maven version:
+1. Check Maven version:
 
    ```bash
    mvn -version
    ```
 
-2. Xác nhận root project version hiệu lực:
+2. Confirm effective root project version:
 
    ```bash
    mvn -N help:evaluate -Dexpression=project.version -q -DforceStdout
    ```
 
-3. Chạy build sạch và flatten:
+3. Run clean build and flatten:
 
    ```bash
    mvn -B clean package
    ```
 
-4. Mở `.flattened-pom.xml` của parent và children, kiểm tra critical version expressions.
+4. Open `.flattened-pom.xml` for parent and children, checking critical version expressions.
 
-5. Cài vào repository:
+5. Install into repository:
 
    ```bash
    mvn -B clean install
    ```
 
-6. Mở **published `.pom` trong local repository**, không chỉ xem source POM.
+6. Open the **published `.pom` inside the local repository**, not just the source POM.
 
-7. Tạo consumer độc lập, chạy `dependency:tree`, kiểm tra cả parent và transitives.
+7. Create an independent consumer, run `dependency:tree`, and verify both parent and transitives.
 
-8. Khi deploy, kiểm tra remote POM/JAR metadata và chạy consumer với remote repository.
+8. On deploy, inspect remote POM/JAR metadata and run a consumer against the remote repository.
 
-9. Nếu lỗi phụ thuộc nội bộ, kiểm tra `${project.version}` ở inter-module dependencies, parent version và module inclusion.
+9. If internal dependencies fail, check `${project.version}` in inter-module dependencies, parent versions, and module inclusion.
 
-10. Đừng ghi `QA PASS` cho khả năng publication chỉ vì JAR có tên version đúng.
+10. Never mark publication `QA PASS` solely because the JAR filename shows the right version.
 
-### 14.2. Có thể làm gì khi `flatten` không chạy?
+### 14.2. What If `flatten` Does Not Run?
 
-Kiểm tra:
+Check:
 
 ```bash
 mvn -X clean install
 ```
 
-Tìm execution `flatten:flatten` trong logs, phase `process-resources`, generated POM path và install plugin POM source được chọn. Nếu chỉ có plugin declaration trong `pluginManagement`, hoặc invocation dừng ở `validate`, flatten goal sẽ chưa được kích hoạt.
+Look for the `flatten:flatten` execution in logs, the `process-resources` phase, the generated POM path, and the POM source selected by Install Plugin. If the plugin is declared only in `pluginManagement`, or the invocation stopped at `validate`, the flatten goal will not have run.
 
-**Cẩn thận với logs `-X`:** chúng có thể chứa repository URLs, đường dẫn cá nhân và build configuration nhạy cảm. Kiểm tra trước khi đăng công khai.
+**Be careful with `-X` logs:** they may contain repository URLs, local paths, and sensitive build configuration. Review before sharing publicly.
 
-## 15. Trách nhiệm của POM đối với người tiêu thụ
+## 15. Responsibility of a POM Toward Consumers
 
-POM đã xuất bản là một phần của **API packaging** đối với các Maven consumers. Nó không chỉ ghi GAV của artifact chính.
+A published POM is part of the **packaging API** for Maven consumers. It does more than list the main artifact's GAV.
 
-### 15.1. Các nhóm thông tin cần giữ đúng
+### 15.1. Information Categories That Must Stay Accurate
 
-- **Tọa độ artifact**: `groupId`, `artifactId`, `version`, `packaging`.
-- **Parent POM**: nếu published POM còn `<parent>`, artifact parent phải resolve được ở version đúng.
-- **Dependencies**: GAV, scope, optional, classifier/type, exclusions theo semantics sản phẩm.
-- **dependencyManagement / BOM imports**: version policies cần thiết cho graph phải tồn tại ở published model hoặc parent/BOM resolvable.
-- **Metadata giấy phép/SCM** theo quy định repository và tổ chức.
-- **Repositories/credentials**: không leak secrets hay phụ thuộc internal endpoints không dành cho consumer.
-- **Version consistency**: JAR filename, POM path, parent version và dependency references không mâu thuẫn.
+- **Artifact coordinates**: `groupId`, `artifactId`, `version`, `packaging`.
+- **Parent POM**: if the published POM retains `<parent>`, that parent artifact must resolve at the right version.
+- **Dependencies**: GAV, scope, optional, classifier/type, and exclusions per product semantics.
+- **`dependencyManagement` / BOM imports**: version policies required by the graph must exist in the published model or a resolvable parent/BOM.
+- **License/SCM metadata** per repository and organizational rules.
+- **Repositories/credentials**: never leak secrets or depend on internal endpoints inaccessible to consumers.
+- **Version consistency**: JAR filename, POM path, parent version, and dependency references must never conflict.
 
-### 15.2. Những điều không chứng minh consumability
+### 15.2. Things That Do NOT Prove Consumability
 
-- Chỉ `mvn validate` chạy được trong supplier checkout.
-- Chỉ `mvn package` tạo JAR đúng.
-- Chỉ `java -cp` chạy ứng dụng đúng.
-- Chỉ `help:effective-pom` hiển thị version resolved.
-- Chỉ thấy `.flattened-pom.xml` được sinh ra, nhưng chưa biết install/deploy có dùng nó không.
-- Chỉ `mvn install` trả BUILD SUCCESS nhưng không đọc POM đã cài hoặc thử consumer.
-- Chỉ scan file `.pom` không còn `${revision}`, nhưng `parent` hoặc dependencies khác không resolve.
+- `mvn validate` alone passing inside the supplier checkout.
+- `mvn package` alone building the right JAR.
+- `java -cp` alone running the app.
+- `help:effective-pom` alone showing the resolved version.
+- Seeing `.flattened-pom.xml` generated without knowing whether install/deploy used it.
+- `mvn install` returning `BUILD SUCCESS` without inspecting the installed POM or testing a consumer.
+- Grepping the `.pom` for absence of `${revision}` when `<parent>` or other dependencies fail to resolve.
 
-**Kiểm tra tiêu thụ độc lập mới cho tín hiệu end-to-end**.
+**Testing with an independent consumer gives true end-to-end signal.**
 
-### 15.3. Không biến Flatten Plugin thành phép chữa mọi lỗi publish
+### 15.3. Do Not Treat Flatten Plugin as a Cure-All for Publishing Bugs
 
-Flatten Plugin giúp quản lý nội dung POM được công bố, nhưng không sửa:
+Flatten Plugin manages published POM contents, yet does not fix:
 
-- API binary compatibility giữa versions.
-- Dependency thiếu class/resource ở runtime.
-- Thư viện dùng internal repositories không truy cập được.
-- Release artifacts thiếu checksum/signature theo policy.
-- Publish sai snapshot/release repository.
-- Maven consumer dùng version khác với artifact đã được install/deploy.
-- Build không reproducible do dynamic/generated files hoặc unpinned plugins.
+- Binary API incompatibilities between versions.
+- Missing runtime classes/resources in dependencies.
+- Libraries referencing unreachable internal repositories.
+- Release artifacts missing required checksums/signatures.
+- Publishing to the wrong snapshot/release repository.
+- Maven consumers resolving a different version than the installed/deployed artifact.
+- Non-reproducible builds from dynamic/generated files or unpinned plugins.
 
-Vì vậy hoàn tất publication QA cần cả model validation, dependency resolution và runtime tests phù hợp.
+Therefore, complete publication QA requires model validation, dependency resolution checks, and appropriate runtime tests.
 
-## 16. Maven 3 và Maven 4: đọc đúng tài liệu phiên bản
+## 16. Maven 3 vs. Maven 4: Read Docs for the Right Version
 
-Bài này **ưu tiên Maven 3.x**, vốn cần đặc biệt lưu ý CI-friendly placeholders và flattened published POM trong hướng dẫn chính thức.
+This lesson **focuses on Maven 3.x**, where CI-friendly placeholders and flattened published POMs require special care per official guidance.
 
-Apache Maven nêu: với **Maven 4 + model version 4.1.0**, có hỗ trợ **automatic version resolution** cho parent/subproject và dependency cùng reactor trong một số ngữ cảnh mới, và có thể **không cần Flatten Maven Plugin** theo workflow Maven 3.
+Apache Maven notes that with **Maven 4 + model version 4.1.0**, **automatic version resolution** is supported for parents/subprojects and intra-reactor dependencies in newer contexts, potentially **eliminating the need for Flatten Maven Plugin** compared to the Maven 3 workflow.
 
-Tuy nhiên:
+However:
 
-- Không suy rằng một project Maven 3 POM model `4.0.0` tự có mọi Maven 4 behavior.
-- Không thay toàn bộ published POM strategy sang Maven 4 chỉ vì máy developer cài Maven 4.
-- Plugin versions và consumer Maven versions cũng phải tương thích với artifacts/POM model được publish.
-- Khi nâng cấp, làm consumer test từ repository riêng thay vì chỉ build trong reactor.
+- Do not assume a Maven 3 POM using model `4.0.0` automatically gains all Maven 4 behavior.
+- Do not overhaul the published POM strategy to Maven 4 just because a developer installed Maven 4 locally.
+- Plugin versions and consumer Maven versions must also be compatible with published artifacts/POM models.
+- When upgrading, test an external consumer from a separate repository instead of only building inside the reactor.
 
-**Đừng trộn Maven 3 và Maven 4 recipes trong cùng pipeline mà không kiểm tra POM model/version compatibility.**
+**Do not mix Maven 3 and Maven 4 recipes in the same pipeline without verifying POM model/version compatibility.**
 
-## 17. Tự kiểm tra kiến thức
+## 17. Knowledge Self-Check
 
-**Câu 1.** Trong Maven 3, ba CI-friendly version placeholders được hỗ trợ là gì?  
-**Đáp án:** `${revision}`, `${sha1}`, `${changelist}`.
+**Q1.** In Maven 3, what are the three supported CI-friendly version placeholders?  
+**A:** `${revision}`, `${sha1}`, `${changelist}`.
 
-**Câu 2.** `${sha1}` có tự lấy Git SHA của commit hiện tại không?  
-**Đáp án:** Không. CI hoặc property configuration phải cung cấp giá trị.
+**Q2.** Does `${sha1}` automatically fetch the Git SHA of the current commit?  
+**A:** No. CI or property configuration must supply the value.
 
-**Câu 3.** `${revision}` trong source POM đã bị “quên nội suy” chỉ vì source POM vẫn giữ expression sau build?  
-**Đáp án:** Không. Source POM chủ đích dùng placeholder; phải xem flattened/published POM.
+**Q3.** Does `${revision}` remaining in the source POM after a build mean interpolation was “forgotten”?  
+**A:** No. The source POM intentionally keeps the placeholder; inspect the flattened/published POM.
 
-**Câu 4.** Vì sao `mvn package` không đủ để khẳng định published POM tốt?  
-**Đáp án:** Vì package tạo JAR nhưng không chứng minh POM install/deploy có metadata consumable.
+**Q4.** Why is `mvn package` insufficient to confirm a valid published POM?  
+**A:** Because `package` builds the JAR without proving the installed/deployed POM has consumable metadata.
 
-**Câu 5.** Plugin nào được Apache Maven Guide dùng để normalized POM trước `install`/`deploy`?  
-**Đáp án:** Flatten Maven Plugin.
+**Q5.** Which plugin does the Apache Maven Guide recommend to normalize POMs before `install`/`deploy`?  
+**A:** Flatten Maven Plugin.
 
-**Câu 6.** Vì sao `updatePomFile=true` quan trọng cho root packaging `pom`?  
-**Đáp án:** Nó khiến generated flattened POM được sử dụng như project POM khi install/deploy, thay vì có nguy cơ dùng source POM.
+**Q6.** Why is `updatePomFile=true` critical for root `packaging=pom`?  
+**A:** It causes the generated flattened POM to be used as the project POM on install/deploy instead of risking using the source POM.
 
-**Câu 7.** Mode nào thích hợp nếu chỉ muốn xử lý CI-friendly version expressions?  
-**Đáp án:** `resolveCiFriendliesOnly`.
+**Q7.** Which mode is appropriate if you only want to resolve CI-friendly version expressions?  
+**A:** `resolveCiFriendliesOnly`.
 
-**Câu 8.** Trong demo, `<parent><version>${revision}</version>` có chủ đích gì?  
-**Đáp án:** Child tham chiếu cùng CI-friendly parent version trong reactor.
+**Q8.** In the demo, what is the purpose of `<parent><version>${revision}</version>`?  
+**A:** Children reference the same CI-friendly parent version across the reactor.
 
-**Câu 9.** Tại sao dependency app → api dùng `${project.version}` thay vì `${revision}`?  
-**Đáp án:** Đây là pattern Maven 3 multi-module chính thức khuyến nghị cho inter-module dependency resolution.
+**Q9.** Why does the `app` → `api` dependency use `${project.version}` instead of `${revision}`?  
+**A:** That is the official recommended Maven 3 multi-module pattern for inter-module dependency resolution.
 
-**Câu 10.** Published POM còn `${project.version}` có nhất thiết sai không?  
-**Đáp án:** Không; trong model có đủ project version, đây là expression chuẩn, tùy flatten mode có thể được giữ.
+**Q10.** Is a published POM containing `${project.version}` necessarily wrong?  
+**A:** No; within a model that defines the project version, it is a standard expression that may be retained depending on the flatten mode.
 
-**Câu 11.** POM child đã normalized version nhưng parent POM không publish thì sao?  
-**Đáp án:** Consumer có thể không resolve được parent; cần publish parent đúng GAV hoặc chiến lược POM độc lập thích hợp.
+**Q11.** What happens if a child POM has a normalized version while the parent POM is unpublished?  
+**A:** Consumers may fail to resolve the parent; publish the parent at its matching GAV or use an appropriate standalone POM strategy.
 
-**Câu 12.** `mvn help:effective-pom` có tự cài effective POM thành artifact descriptor không?  
-**Đáp án:** Không. Nó chỉ tạo view model hiệu lực.
+**Q12.** Does `mvn help:effective-pom` install the effective POM as the artifact descriptor?  
+**A:** No. It only renders the effective model view.
 
-**Câu 13.** Làm sao phát hiện POM installed thiếu dependency transitive?  
-**Đáp án:** Tạo consumer ngoài reactor và chạy `dependency:tree` với artifact installed.
+**Q13.** How do you detect if an installed POM is missing a transitive dependency?  
+**A:** Create a consumer outside the reactor and run `dependency:tree` against the installed artifact.
 
-**Câu 14.** Có nên đặt consumer test trong chính reactor supplier không?  
-**Đáp án:** Không nếu mục tiêu là test published metadata; reactor có thể che lỗi bằng source project references.
+**Q14.** Should the consumer test live inside the supplier's own reactor?  
+**A:** Not if testing published metadata; the reactor can mask errors via source project references.
 
-**Câu 15.** `-Drevision=1.2.0` có tự đảm bảo release lên đúng repository không?  
-**Đáp án:** Không; deploy configuration, credentials, repository policy và QA cần kiểm tra riêng.
+**Q15.** Does `-Drevision=1.2.0` automatically ensure deployment to the right repository?  
+**A:** No; deploy configuration, credentials, repository policy, and QA must be checked separately.
 
-**Câu 16.** Nếu `revision` là `1.2.0`, `changelist` là `-SNAPSHOT`, version `${revision}${changelist}` bằng gì?  
-**Đáp án:** `1.2.0-SNAPSHOT`.
+**Q16.** If `revision` is `1.2.0` and `changelist` is `-SNAPSHOT`, what does `${revision}${changelist}` evaluate to?  
+**A:** `1.2.0-SNAPSHOT`.
 
-**Câu 17.** Muốn version `1.2.0` với `changelist=-SNAPSHOT` mặc định, có thể ghi đè thế nào?  
-**Đáp án:** `-Dchangelist=` (nếu version POM có dùng `${changelist}`).
+**Q17.** To produce `1.2.0` when default `changelist=-SNAPSHOT`, how can you override it?  
+**A:** `-Dchangelist=` (assuming the POM version uses `${changelist}`).
 
-**Câu 18.** Vì sao Flatten Plugin không được dùng như một bộ lọc secrets tự động?  
-**Đáp án:** Vì flatten mode và POM element selection chủ yếu phục vụ build/publish metadata; không bảo đảm phát hiện thông tin nhạy cảm.
+**Q18.** Why must Flatten Plugin not be used as an automated secret filter?  
+**A:** Because flatten modes and POM element selection primarily target build/publish metadata; they do not guarantee detecting sensitive data.
 
-## 18. Checklist trước khi `install` hoặc `deploy`
+## 18. Checklist Before `install` or `deploy`
 
-- [ ] Maven major version đúng với chiến lược version interpolation.
-- [ ] Dùng các CI-friendly placeholders hỗ trợ cho project/parent version ở Maven 3.
-- [ ] Giá trị `revision`, `sha1`, `changelist` (nếu có) được xác định trước build.
-- [ ] Không tự lồng arbitrary property vào CI-friendly version string.
-- [ ] Dùng `${project.version}` cho inter-module dependencies cùng version theo Maven 3 guide.
-- [ ] Parent và child version nhất quán qua toàn reactor.
-- [ ] Flatten Plugin phiên bản được ghim.
-- [ ] `<flattenMode>resolveCiFriendliesOnly</flattenMode>` hoặc mode khác có lý do rõ.
-- [ ] `<updatePomFile>true</updatePomFile>` khi cần publish flattened parent packaging `pom`.
-- [ ] Flatten goal chạy đủ sớm trước install/deploy.
-- [ ] Không đặt plugin chỉ trong pluginManagement rồi quên execution.
-- [ ] Các `.flattened-pom.xml` thực sự được sinh.
-- [ ] Đã kiểm tra published `.pom` trong local/remote repository, không chỉ source `pom.xml`.
-- [ ] Các GAV, parent references và dependency versions có thể resolve.
-- [ ] Nếu child còn parent reference, parent POM đã được publish với version tương ứng.
-- [ ] Các BOM/dependencyManagement references cần cho consumer còn đầy đủ.
-- [ ] Không leak tokens, passwords hoặc thông tin CI riêng vào published POM.
-- [ ] Đã chạy một consumer độc lập ngoài reactor để resolve artifact và transitives.
-- [ ] Phân biệt rõ SNAPSHOT và release repository policies.
-- [ ] Đã chạy tests thích hợp; `package`/`install` xanh không thay thế test/report QA.
-- [ ] Chỉ `deploy` sau khi kiểm chứng Maven artifact metadata và release constraints.
+- [ ] Maven major version aligns with the version interpolation strategy.
+- [ ] Supported CI-friendly placeholders are used for project/parent versions in Maven 3.
+- [ ] Values for `revision`, `sha1`, `changelist` (if used) are determined before building.
+- [ ] No arbitrary properties nested inside CI-friendly version strings.
+- [ ] `${project.version}` used for same-version inter-module dependencies per Maven 3 guide.
+- [ ] Parent and child versions stay consistent across the reactor.
+- [ ] Flatten Plugin version is pinned.
+- [ ] `<flattenMode>resolveCiFriendliesOnly</flattenMode>` or another mode is explicitly justified.
+- [ ] `<updatePomFile>true</updatePomFile>` set when publishing flattened `pom`-packaged parents.
+- [ ] Flatten goal runs early enough before install/deploy.
+- [ ] Plugin is not placed solely in `pluginManagement` with a missing execution.
+- [ ] `.flattened-pom.xml` files are actually generated.
+- [ ] Inspected the published `.pom` in the local/remote repository, not just source `pom.xml`.
+- [ ] GAVs, parent references, and dependency versions are resolvable.
+- [ ] If children keep a parent reference, the parent POM is published at the corresponding version.
+- [ ] BOM/`dependencyManagement` references needed by consumers remain intact.
+- [ ] No tokens, passwords, or private CI details leaked into published POMs.
+- [ ] Ran an independent consumer outside the reactor to resolve the artifact and transitives.
+- [ ] Clear separation between SNAPSHOT and release repository policies.
+- [ ] Appropriate tests ran; green `package`/`install` does not replace test/QA reports.
+- [ ] `deploy` executed only after verifying Maven artifact metadata and release constraints.
 
-## 19. Nguồn tham khảo chính thức
+## 19. Official References
 
-1. [Apache Maven — Maven CI Friendly Versions](https://maven.apache.org/guides/mini/guide-maven-ci-friendly.html) — ba placeholder hợp lệ, multi-module parent, `${project.version}` cho dependencies, yêu cầu flatten khi `install`/`deploy`.
-2. [MojoHaus Flatten Maven Plugin — Usage](https://www.mojohaus.org/flatten-maven-plugin/usage.html) — bind goals, `updatePomFile` và `resolveCiFriendliesOnly`.
-3. [MojoHaus Flatten Maven Plugin — flatten:flatten parameters](https://www.mojohaus.org/flatten-maven-plugin/flatten-mojo.html) — flatten modes, generated POM file và package `pom` behavior.
-4. [MojoHaus Flatten Maven Plugin — flatten:clean](https://www.mojohaus.org/flatten-maven-plugin/clean-mojo.html) — cleanup generated flattened POM.
-5. [Apache Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html) — parent, modules, dependencies và project model.
-6. [Apache Maven — POM Reference](https://maven.apache.org/pom.html) — các trường `groupId`, `artifactId`, `version`, `parent`, dependencyManagement.
-7. [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html) — dependency scopes và transitive resolution.
-8. [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html) — reactor vs external artifact resolution.
+1. [Apache Maven — Maven CI Friendly Versions](https://maven.apache.org/guides/mini/guide-maven-ci-friendly.html) — the three valid placeholders, multi-module parents, `${project.version}` for dependencies, flatten requirement for `install`/`deploy`.
+2. [MojoHaus Flatten Maven Plugin — Usage](https://www.mojohaus.org/flatten-maven-plugin/usage.html) — binding goals, `updatePomFile`, and `resolveCiFriendliesOnly`.
+3. [MojoHaus Flatten Maven Plugin — flatten:flatten parameters](https://www.mojohaus.org/flatten-maven-plugin/flatten-mojo.html) — flatten modes, generated POM files, and `pom` packaging behavior.
+4. [MojoHaus Flatten Maven Plugin — flatten:clean](https://www.mojohaus.org/flatten-maven-plugin/clean-mojo.html) — cleaning up generated flattened POMs.
+5. [Apache Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html) — parent, modules, dependencies, and project model.
+6. [Apache Maven — POM Reference](https://maven.apache.org/pom.html) — `groupId`, `artifactId`, `version`, `parent`, and `dependencyManagement`.
+7. [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html) — dependency scopes and transitive resolution.
+8. [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html) — reactor vs. external artifact resolution.
 9. [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html) — `package`, `verify`, `install`, `deploy`.
-10. [Apache Maven — Guide to Configuring Maven](https://maven.apache.org/guides/mini/guide-configuring-maven.html) — `.mvn/maven.config` và Maven config.
-11. [Apache Maven — Maven 4 Multi-Subproject Guide](https://maven.apache.org/guides/mini/guide-multiple-subprojects-4.html) — những khác biệt khi dùng model version `4.1.0`.
+10. [Apache Maven — Guide to Configuring Maven](https://maven.apache.org/guides/mini/guide-configuring-maven.html) — `.mvn/maven.config` and Maven configuration.
+11. [Apache Maven — Maven 4 Multi-Subproject Guide](https://maven.apache.org/guides/mini/guide-multiple-subprojects-4.html) — differences when using model version `4.1.0`.
 
-**Kết luận:** Với Maven 3, dùng **CI-friendly placeholders đúng vị trí**, giữ dependency giữa modules bằng **`${project.version}`**, và tạo **published POM đã giải quyết các critical version references** thông qua Flatten Maven Plugin trước `install`/`deploy`. Một build **trong checkout** thành công chưa đủ; hãy mở **POM thực tế ở repository** và thử một **Maven consumer độc lập** để chứng minh artifact thực sự dùng được.
+**Conclusion:** In Maven 3, use **CI-friendly placeholders in the right slots**, keep inter-module dependencies using **`${project.version}`**, and generate **published POMs with critical version references resolved** via Flatten Maven Plugin prior to `install`/`deploy`. A successful build **inside a checkout** is not enough; inspect the **actual POM in the repository** and test an **independent Maven consumer** to prove the artifact is truly usable.

@@ -1,10 +1,10 @@
-# Bản địa hóa thông báo
+# Message Localization
 
-Trong một ngôn ngữ chuyên biệt cho lĩnh vực (Domain-Specific Language — DSL), parser, bộ kiểm tra ngữ nghĩa và runtime thường phát hiện nhiều loại vấn đề: token không hợp lệ, thiếu dấu phân cách, tên chưa được khai báo, sai kiểu dữ liệu, vi phạm ràng buộc hoặc thao tác không được phép. Người dùng cần hiểu vấn đề, tìm được vị trí xảy ra và biết cách sửa. **Bản địa hóa thông báo (localization of diagnostics/messages)** là quá trình trình bày những chẩn đoán đó bằng ngôn ngữ và quy ước phù hợp với locale của người dùng.
+In a Domain-Specific Language (DSL), the parser, semantic checker, and runtime routinely detect many kinds of issues: invalid tokens, missing delimiters, undeclared names, type mismatches, constraint violations, or disallowed actions. Users need to understand the issue, locate where it happened, and know how to fix it. **Message localization (localization of diagnostics/messages)** is the process of presenting those diagnostics in the language and conventions appropriate to the user's locale.
 
-Bản địa hóa thông báo không chỉ là dịch một câu tiếng Anh sang tiếng Việt. Một hệ thống tốt cần tách dữ liệu chẩn đoán khỏi câu chữ hiển thị, quản lý mã lỗi ổn định, truyền tham số có kiểu, xử lý số ít và số nhiều, định dạng ngày giờ và số theo locale, hỗ trợ thông báo trong CLI và editor, đồng thời giữ thông tin đủ rõ cho công cụ tự động.
+Message localization goes beyond translating an English sentence into Vietnamese. A well-designed system separates diagnostic data from display wording, manages stable error codes, passes typed arguments, handles singular and plural forms, formats dates, times, and numbers per locale, supports CLI and editor presentation, and preserves clear data for automated tools.
 
-Ví dụ, cùng một lỗi có thể được hiển thị bằng hai ngôn ngữ:
+For example, the exact same error can be displayed in two languages:
 
 ~~~text
 English:
@@ -14,28 +14,28 @@ Tiếng Việt:
 Token ')' không được mong đợi; cần một biểu thức.
 ~~~
 
-Hai câu có thể khác nhau về trật tự từ và cách diễn đạt, nhưng đều xuất phát từ cùng một chẩn đoán: parser gặp token đóng ngoặc tại vị trí cần một biểu thức. Hệ thống không nên tạo hai loại lỗi riêng chỉ vì có hai ngôn ngữ hiển thị.
+The two sentences differ in word order and phrasing, yet originate from the exact same diagnostic: the parser encountered a closing parenthesis where an expression was expected. The system must never invent two distinct error kinds solely because there are two display languages.
 
-Bài học này trình bày cách thiết kế chẩn đoán có thể bản địa hóa trong DSL, từ mô hình dữ liệu, message catalog và lựa chọn locale đến pluralization, định dạng, tích hợp editor, kiểm thử và quản lý bản dịch.
+This lesson explains how to design localizable diagnostics in a DSL, covering data models, message catalogs, locale selection, pluralization, formatting, editor integration, testing, and translation management.
 
-## 1. Bản địa hóa thông báo trong chẩn đoán lỗi là gì?
+## 1. What is message localization in error diagnostics?
 
-**Chẩn đoán (diagnostic)** là một bản ghi có cấu trúc mô tả một vấn đề hoặc một thông tin mà hệ thống phát hiện khi phân tích hay thực thi DSL. Diagnostic có thể là:
+A **diagnostic** is a structured record describing an issue or informational note detected while analyzing or executing a DSL. Diagnostics can include:
 
-- Lỗi cú pháp (syntax error): token hoặc cấu trúc không phù hợp grammar.
-- Lỗi ngữ nghĩa (semantic error): tên không tồn tại, sai loại ký hiệu hoặc tham chiếu không hợp lệ.
-- Lỗi kiểu (type error): giá trị hoặc biểu thức không tương thích kiểu.
-- Cảnh báo (warning): cấu trúc có thể hợp lệ nhưng đáng chú ý, chẳng hạn dùng cú pháp đã deprecated.
-- Thông tin (information): gợi ý hoặc thông tin hỗ trợ người dùng.
-- Lỗi runtime: dữ liệu hoặc trạng thái thực thi không đáp ứng điều kiện đã định nghĩa.
+- Syntax errors: tokens or structures violating the grammar.
+- Semantic errors: missing names, wrong symbol kinds, or invalid references.
+- Type errors: incompatible value or expression types.
+- Warnings: constructs that may be valid yet warrant attention, such as deprecated syntax.
+- Information: hints or helpful guidance for users.
+- Runtime errors: live data or execution state failing defined conditions.
 
-Bản địa hóa là bước chuyển diagnostic thành nội dung hướng đến người dùng theo locale được chọn. Nó có thể ảnh hưởng đến ngôn ngữ, định dạng số, ngày giờ, dấu phân cách, thứ tự tham số và cách diễn đạt số lượng.
+Localization is the step that turns a diagnostic into user-facing prose tailored to the chosen locale. It can affect language, number/date formatting, separators, parameter order, and quantity phrasing.
 
-### 1.1. Phân biệt diagnostic với message
+### 1.1. Distinguishing diagnostics from messages
 
-Một diagnostic nên lưu **ý nghĩa của vấn đề** dưới dạng dữ liệu. Message là cách diễn đạt ý nghĩa đó cho một người đọc cụ thể.
+A diagnostic should store the **meaning of the issue** as structured data. A message is the phrasing of that meaning for a specific reader.
 
-Ví dụ dữ liệu:
+Example data:
 
 ~~~json
 {
@@ -49,62 +49,62 @@ Ví dụ dữ liệu:
 }
 ~~~
 
-Message tiếng Anh:
+English message:
 
 ~~~text
 Unexpected token ')'; expected an expression.
 ~~~
 
-Message tiếng Việt:
+Vietnamese message:
 
 ~~~text
 Token ')' không được mong đợi; cần một biểu thức.
 ~~~
 
-Diagnostic giữ mã lỗi và dữ liệu giống nhau. Chỉ lớp trình bày chọn message tương ứng với locale.
+The diagnostic retains identical error codes and data. Only the presentation layer selects the message matching the locale.
 
-### 1.2. Localization và internationalization
+### 1.2. Localization vs. internationalization
 
-Hai khái niệm thường đi cùng nhau:
+Two concepts commonly work together:
 
-- **Internationalization (i18n):** thiết kế hệ thống để có thể hỗ trợ nhiều ngôn ngữ và quy ước vùng miền mà không phải viết lại logic cốt lõi.
-- **Localization (l10n):** cung cấp nội dung và quy tắc cụ thể cho một locale, chẳng hạn tiếng Việt tại Việt Nam hoặc tiếng Anh tại Hoa Kỳ.
+- **Internationalization (i18n):** designing the system so it can support multiple languages and regional conventions without rewriting core logic.
+- **Localization (l10n):** supplying content and rules specific to a locale, such as Vietnamese in Vietnam or English in the United States.
 
-Một DSL muốn hỗ trợ nhiều ngôn ngữ cần chuẩn bị kiến trúc i18n trước, rồi bổ sung bản dịch và quy tắc locale trong quá trình l10n. Nếu parser gắn trực tiếp câu tiếng Anh vào mọi nhánh xử lý lỗi, việc bổ sung ngôn ngữ mới sẽ khó và dễ tạo ra nội dung không nhất quán.
+A DSL aiming to support multiple languages needs an i18n architecture first, followed by adding translations and locale rules during l10n. If the parser hardcodes English sentences in every error branch, adding new languages later becomes difficult and prone to inconsistency.
 
-## 2. Vì sao thông báo lỗi cần được bản địa hóa?
+## 2. Why should error messages be localized?
 
-Thông báo lỗi là một phần của giao diện DSL. Người viết DSL thường cần hiểu lỗi ngay tại nơi họ soạn cấu hình, mô hình hoặc quy trình. Nếu thông báo chỉ dùng một ngôn ngữ mà người dùng không quen, thời gian tìm hiểu và sửa lỗi có thể tăng lên.
+Error messages are part of the DSL user interface. Authors need to understand errors right where they write configurations, models, or workflows. If messages only appear in a language the user is unfamiliar with, investigating and fixing errors takes longer.
 
-Bản địa hóa có một số lợi ích:
+Localization provides several benefits:
 
-- **Dễ hiểu:** người dùng đọc thông báo bằng ngôn ngữ quen thuộc.
-- **Giảm thời gian sửa lỗi:** mô tả nguyên nhân và gợi ý rõ hơn.
-- **Hỗ trợ đào tạo:** tài liệu, editor và thông báo sử dụng cùng thuật ngữ.
-- **Phù hợp môi trường địa phương:** ngày, giờ, số thập phân và cách trình bày có thể theo quy ước địa phương.
-- **Tăng khả năng tiếp cận:** người dùng ở nhiều quốc gia có thể sử dụng cùng DSL.
+- **Clarity:** users read messages in their familiar language.
+- **Faster debugging:** causes and fix hints are clearer.
+- **Training alignment:** docs, editors, and messages share consistent terminology.
+- **Regional fit:** dates, times, decimals, and layouts match local conventions.
+- **Accessibility:** users across countries can adopt the same DSL.
 
-Tuy nhiên, dịch thuật không được làm thay đổi ý nghĩa kỹ thuật. Một thông báo tiếng Việt có thể dùng câu tự nhiên hơn tiếng Anh, nhưng mã lỗi, vị trí nguồn, loại token và các dữ liệu máy cần đọc phải giữ ổn định.
+However, translation must never alter technical meaning. A Vietnamese sentence may phrase things more naturally than English, yet error codes, source locations, token kinds, and machine-readable fields must stay invariant.
 
-### 2.1. Người đọc khác nhau cần cách trình bày khác nhau
+### 2.1. Different readers require different presentations
 
-Một diagnostic có thể được sử dụng bởi nhiều đối tượng:
+A diagnostic may be consumed by several audiences:
 
-| Đối tượng | Thông tin cần ưu tiên |
+| Audience | Priority information |
 | --- | --- |
-| Người viết DSL | Nguyên nhân dễ hiểu, vị trí lỗi, cách sửa |
-| Người phát triển DSL | Mã lỗi, loại lỗi, dữ liệu nội bộ có thể tái hiện |
-| Editor hoặc Language Server | Mã, severity, source range, related information |
-| CI/CD và công cụ tự động | Mã ổn định, đường dẫn, vị trí, dữ liệu có cấu trúc |
-| Nhóm dịch thuật | Message key, ngữ cảnh, placeholder và quy tắc hiển thị |
+| DSL author | Clear cause, error location, remediation |
+| DSL developer | Error code, error kind, reproducible internal data |
+| Editor or Language Server | Code, severity, source range, related information |
+| CI/CD and automation | Stable code, path, location, structured data |
+| Translation team | Message key, context, placeholders, display rules |
 
-Một câu thông báo duy nhất không thể đáp ứng hoàn hảo tất cả nhu cầu. Nên giữ diagnostic có cấu trúc, sau đó tạo các cách trình bày phù hợp.
+A single plain sentence cannot satisfy all needs equally. Keep diagnostics structured, then render tailored presentations.
 
-## 3. Nguyên tắc cốt lõi: tách logic khỏi câu chữ
+## 3. Core principle: separating logic from wording
 
-Parser và semantic analyzer nên phát ra diagnostic theo mã và tham số, thay vì tự ghép câu thông báo.
+The parser and semantic analyzer should emit diagnostics via codes and arguments rather than constructing message sentences themselves.
 
-Thiết kế dễ mở rộng:
+Extensible design:
 
 ~~~text
 Parser / Semantic Analyzer
@@ -127,21 +127,21 @@ Localized Message
 CLI / IDE / API / Log Renderer
 ~~~
 
-Với cách tổ chức này, parser không cần biết người dùng đang chọn tiếng Việt hay tiếng Anh. Lớp localization chịu trách nhiệm tìm message phù hợp.
+With this architecture, the parser does not care whether the user selected Vietnamese or English. The localization layer resolves the appropriate message.
 
-### 3.1. Không dùng câu thông báo làm mã lỗi
+### 3.1. Do not use message sentences as error codes
 
-Không nên dùng chính câu tiếng Anh làm định danh lỗi. Nếu câu này thay đổi do sửa ngữ pháp hoặc dịch sang tiếng Việt, các hệ thống khác có thể không nhận ra đây vẫn là cùng một lỗi.
+Never use the English sentence itself as an error identifier. If grammar fixes change the phrasing or it is translated into Vietnamese, downstream systems may fail to recognize it as the same error.
 
-Hãy dùng mã ổn định, ví dụ **DSL-PARSE-001**, và khóa thông báo, ví dụ **parser.unexpected-token**.
+Use stable codes such as **DSL-PARSE-001** and message keys such as **parser.unexpected-token**.
 
-Mã lỗi dùng để phân loại và liên kết tài liệu; message key dùng để tìm bản dịch. Hai giá trị có thể có quan hệ một-một, nhưng không nhất thiết phải giống nhau.
+Error codes categorize issues and link to documentation; message keys look up translations. They may map one-to-one, though they do not have to be identical.
 
-### 3.2. Không phân tích ngược câu đã hiển thị
+### 3.2. Do not reverse-parse displayed sentences
 
-Một lỗi thiết kế là tạo câu tiếng Anh trong parser rồi để lớp khác tìm chuỗi con hoặc biểu thức chính quy nhằm suy ra tham số. Cách này dễ hỏng khi đổi câu hoặc dịch.
+An anti-pattern is building an English sentence in the parser and having another layer run substring searches or regexes to extract arguments. That breaks easily when wording changes or is translated.
 
-Thay vào đó, parser truyền trực tiếp dữ liệu:
+Instead, the parser passes data directly:
 
 ~~~text
 code = DSL-PARSE-001
@@ -150,15 +150,15 @@ expectedCategory = EXPRESSION
 sourceRange = line 8, column 14..15
 ~~~
 
-Renderer mới quyết định cách diễn đạt các trường này.
+The renderer decides how to express these fields.
 
-### 3.3. Giữ thông tin máy đọc được
+### 3.3. Keep machine-readable metadata
 
-Dù message đã được dịch, diagnostic vẫn cần dữ liệu ổn định để IDE, CI và công cụ phân tích sử dụng. Không nên yêu cầu công cụ tự trích mã lỗi hoặc vị trí từ câu văn bản đã bản địa hóa.
+Even when messages are localized, diagnostics must preserve stable data for IDEs, CI, and analysis tools. Never force tools to scrape error codes or locations out of localized prose.
 
-## 4. Mô hình dữ liệu diagnostic
+## 4. Diagnostic data model
 
-Một mô hình diagnostic có thể chứa các trường sau:
+A diagnostic model can include these fields:
 
 ~~~text
 Diagnostic
@@ -173,25 +173,25 @@ Diagnostic
   fixes: List<CodeAction>
 ~~~
 
-Ý nghĩa:
+Field meanings:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| code | Mã lỗi hoặc cảnh báo ổn định |
-| severity | Error, warning, information hoặc hint |
-| source | Thành phần phát hiện lỗi, ví dụ parser hoặc type checker |
-| messageKey | Khóa tra cứu nội dung bản địa hóa |
-| arguments | Giá trị được chèn hoặc định dạng trong message |
-| primaryLocation | Vị trí chính của vấn đề |
-| relatedLocations | Vị trí liên quan, chẳng hạn nơi khai báo ban đầu |
-| tags | Nhãn như deprecated hoặc unnecessary |
-| fixes | Các hành động sửa có thể áp dụng |
+| `code` | Stable error or warning code |
+| `severity` | Error, warning, information, or hint |
+| `source` | Component detecting the issue, e.g., parser or type checker |
+| `messageKey` | Lookup key for localized content |
+| `arguments` | Values inserted or formatted in the message |
+| `primaryLocation` | Primary location of the issue |
+| `relatedLocations` | Related positions, such as original declaration |
+| `tags` | Labels such as deprecated or unnecessary |
+| `fixes` | Applicable repair actions |
 
-Không phải mọi diagnostic đều cần tất cả trường. Ví dụ, một thông tin tổng quát về tệp có thể không có source range; một lỗi cú pháp thường cần vị trí nguồn.
+Not every diagnostic needs every field. A file-level notice might lack a source range, whereas a syntax error typically requires a source location.
 
-### 4.1. Severity độc lập với ngôn ngữ
+### 4.1. Language-independent severity
 
-Severity nên được biểu diễn bằng enum hoặc giá trị máy đọc được:
+Severity should be stored as an enum or machine-readable constant:
 
 ~~~text
 ERROR
@@ -200,11 +200,11 @@ INFORMATION
 HINT
 ~~~
 
-Renderer có thể dịch nhãn hiển thị, nhưng công cụ tự động phải nhận diện severity bằng giá trị chuẩn. Không nên xác định lỗi nghiêm trọng bằng cách tìm từ “Error” trong message.
+The renderer may translate display labels, yet automated tools must inspect severity via standard values. Never detect serious errors by scanning for the word "Error" in messages.
 
-### 4.2. Source location độc lập với cách hiển thị
+### 4.2. Presentation-independent source locations
 
-Vị trí nguồn nên lưu bằng cấu trúc có quy ước rõ:
+Source locations should follow clear structural conventions:
 
 ~~~text
 SourceLocation
@@ -215,15 +215,15 @@ SourceLocation
   endColumn
 ~~~
 
-Cần thống nhất chỉ số dòng và cột bắt đầu từ 0 hay 1, cột tính theo byte, code point hay UTF-16 code unit, và range có bao gồm ký tự cuối hay không. Đây là chi tiết kỹ thuật của giao thức; bản địa hóa không nên thay đổi giá trị gốc.
+Define whether lines and columns are 0-based or 1-based, whether columns count bytes, code points, or UTF-16 code units, and whether ranges are inclusive or exclusive of the end character. These are protocol details; localization must never alter raw coordinates.
 
-Renderer có thể trình bày vị trí theo dạng file.dsl:8:14 hoặc theo cách thân thiện hơn, nhưng API vẫn giữ range chuẩn.
+The renderer may format locations as `file.dsl:8:14` or in friendlier prose, while the API preserves canonical ranges.
 
-## 5. Message key và message catalog
+## 5. Message keys and message catalogs
 
-**Message catalog** là tập hợp các bản dịch được tổ chức theo khóa. Mỗi locale có thể có một catalog riêng.
+A **message catalog** is a collection of translations organized by key. Each locale can have its own catalog.
 
-Ví dụ cấu trúc:
+Example layout:
 
 ~~~text
 messages/
@@ -235,7 +235,7 @@ messages/
     diagnostics.properties
 ~~~
 
-Một catalog tiếng Anh:
+English catalog:
 
 ~~~properties
 parser.unexpected-token=Unexpected token {actual}; expected {expected}.
@@ -244,7 +244,7 @@ semantic.unknown-name=Unknown name {name}.
 type.mismatch=Expected a value of type {expected}, but found {actual}.
 ~~~
 
-Catalog tiếng Việt:
+Vietnamese catalog:
 
 ~~~properties
 parser.unexpected-token=Token {actual} không được mong đợi; cần {expected}.
@@ -253,32 +253,32 @@ semantic.unknown-name=Không tìm thấy tên {name}.
 type.mismatch=Cần giá trị có kiểu {expected}, nhưng nhận được {actual}.
 ~~~
 
-Các message key phải ổn định và có ý nghĩa. Không nên dùng câu dịch làm key vì khi sửa bản dịch sẽ phải sửa mọi nơi tham chiếu.
+Message keys must be stable and meaningful. Never use translated sentences as keys because editing translations would force updating every reference site.
 
-### 5.1. Quy tắc đặt message key
+### 5.1. Message key naming conventions
 
-Nên đặt key theo nhóm chức năng và loại lỗi:
+Name keys by functional group and error kind:
 
-- lexer.invalid-character
-- parser.unexpected-token
-- parser.missing-token
-- semantic.unknown-name
-- semantic.duplicate-declaration
-- type.mismatch
-- constraint.out-of-range
-- runtime.action-not-available
+- `lexer.invalid-character`
+- `parser.unexpected-token`
+- `parser.missing-token`
+- `semantic.unknown-name`
+- `semantic.duplicate-declaration`
+- `type.mismatch`
+- `constraint.out-of-range`
+- `runtime.action-not-available`
 
-Tên key nên ngắn, có cấu trúc và không phụ thuộc ngôn ngữ. Tránh key quá chung như error1 hoặc key chứa nguyên câu thông báo.
+Keys should be short, structured, and language-agnostic. Avoid overly generic keys like `error1` or keys containing entire message sentences.
 
-### 5.2. Một key có thể có nhiều biến thể theo ngữ cảnh
+### 5.2. Distinct keys for distinct contexts
 
-Không nên tái sử dụng một key nếu cùng từ ngữ nhưng ý nghĩa hoặc ngữ cảnh khác nhau khiến bản dịch cần cách diễn đạt khác.
+Do not reuse one key when the same word has different meanings or contexts requiring different wording in another language.
 
-Ví dụ, từ “type” có thể chỉ kiểu dữ liệu hoặc loại một đối tượng. Nếu ngữ cảnh khác nhau, dùng key và mô tả riêng để người dịch chọn thuật ngữ đúng.
+For instance, "type" might mean data type or category of object. When contexts differ, use separate keys and descriptions so translators pick accurate terms.
 
-### 5.3. Ghi chú cho người dịch
+### 5.3. Context notes for translators
 
-Catalog nên có tài liệu ngữ cảnh cho từng key:
+Catalogs should document context for each key:
 
 ~~~text
 Key: type.mismatch
@@ -290,60 +290,60 @@ Context: Shown next to the expression in the DSL editor.
 English example: Expected Integer, but found String.
 ~~~
 
-Ghi chú giúp người dịch hiểu message nói về kiểu dữ liệu, không phải loại sự vật thông thường. Nó cũng làm rõ placeholder, giới hạn độ dài và vị trí hiển thị.
+Notes help translators understand that "type" refers to a data type, not a generic kind. They also clarify placeholders, length constraints, and display context.
 
-## 6. Placeholder và tham số có kiểu
+## 6. Placeholders and typed arguments
 
-Thông báo thường cần chèn tên, kiểu dữ liệu, token, số lượng hoặc giá trị. Những phần này được biểu diễn bằng placeholder.
+Messages routinely insert names, data types, tokens, counts, or values. These slots are represented by placeholders.
 
-Ví dụ:
+Example:
 
 ~~~text
 semantic.unknown-name=Unknown name {name}.
 ~~~
 
-Khi phát diagnostic:
+When emitting the diagnostic:
 
 ~~~text
 messageKey = semantic.unknown-name
 arguments.name = customerAdress
 ~~~
 
-Renderer có thể tạo:
+The renderer produces:
 
 ~~~text
 Unknown name customerAdress.
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 Không tìm thấy tên customerAdress.
 ~~~
 
-### 6.1. Dùng tên placeholder thay vì vị trí khi có thể
+### 6.1. Prefer named placeholders over positional ones
 
-Placeholder có tên như {expected} và {actual} giúp dễ đọc và ít phụ thuộc thứ tự tham số.
+Named placeholders like `{expected}` and `{actual}` improve readability and reduce coupling to parameter order.
 
-Nếu dùng placeholder đánh số {0}, {1}, người dịch có thể cần đảo thứ tự trong câu nhưng phải nhớ vị trí nào đại diện cho giá trị nào. Một số thư viện cho phép tham số có tên; nếu thư viện không hỗ trợ, có thể dùng một lớp định dạng riêng.
+With positional placeholders `{0}`, `{1}`, translators who need to reorder arguments in a sentence must remember which index holds which value. Some libraries support named arguments directly; if not, wrap them in a formatting layer.
 
-### 6.2. Tham số phải có kiểu và ý nghĩa rõ
+### 6.2. Arguments must carry clear types and roles
 
-Không nên truyền mọi thứ dưới dạng chuỗi tùy ý. Một argument có thể là:
+Avoid passing everything as untyped arbitrary strings. Arguments can be:
 
-- Identifier: tên do người dùng khai báo.
-- TokenDisplay: cách trình bày token trong message.
-- TypeDisplay: tên kiểu đã định dạng.
-- Integer hoặc Decimal: số lượng hoặc giới hạn.
-- DateTime: thời điểm cần định dạng theo locale.
-- Path: đường dẫn tệp.
-- List: danh sách giá trị cần pluralize hoặc liệt kê.
+- `Identifier`: user-declared name.
+- `TokenDisplay`: human-friendly token label.
+- `TypeDisplay`: formatted type name.
+- `Integer` or `Decimal`: count or limit.
+- `DateTime`: timestamp formatted per locale.
+- `Path`: file path.
+- `List`: collection requiring pluralization or list formatting.
 
-Thông tin kiểu cho phép renderer chọn cách định dạng phù hợp và tránh lỗi như định dạng số theo locale sai hoặc dịch nhầm tên identifier.
+Type metadata enables the renderer to format appropriately and avoids mistakes like misformatting numbers or translating user identifiers.
 
-### 6.3. Không dịch tên do người dùng đặt
+### 6.3. Do not translate user-defined names
 
-Nếu người dùng khai báo:
+Suppose a user declares:
 
 ~~~text
 entity CustomerOrder {
@@ -351,50 +351,50 @@ entity CustomerOrder {
 }
 ~~~
 
-Tên CustomerOrder và deliveryDate phải được giữ nguyên khi xuất hiện trong thông báo. Chúng là identifier trong mã nguồn, không phải nội dung ngôn ngữ tự nhiên cần dịch.
+Names `CustomerOrder` and `deliveryDate` must remain verbatim in messages. They are source identifiers, not natural language to translate.
 
-Có thể thêm mô tả bản địa hóa xung quanh identifier:
+Localized phrasing wraps around those identifiers:
 
 ~~~text
 Không tìm thấy thuộc tính deliveryDate trong thực thể CustomerOrder.
 ~~~
 
-Không nên đổi tên thành ĐơnHàngKháchHàng trong thông báo nếu đó không phải tên thực tế trong DSL.
+Never rename `CustomerOrder` into `ĐơnHàngKháchHàng` inside messages when that name does not exist in the DSL.
 
-## 7. Pluralization và thông báo có số lượng
+## 7. Pluralization and count-based messages
 
-Một câu có số lượng thường không thể dịch bằng cách nối số với một từ cố định. Ngôn ngữ khác nhau có quy tắc số ít, số nhiều và các nhóm số lượng khác nhau.
+Sentences containing counts cannot be localized simply by appending a number to a static word. Different languages have distinct rules for singular, plural, and other count categories.
 
-Ví dụ, một thông báo tổng hợp:
+For example, a summary message:
 
 ~~~text
 Found 1 error.
 Found 4 errors.
 ~~~
 
-Tiếng Việt thường không biến đổi danh từ theo số lượng như tiếng Anh:
+Vietnamese generally does not inflect nouns for plurality like English:
 
 ~~~text
 Tìm thấy 1 lỗi.
 Tìm thấy 4 lỗi.
 ~~~
 
-Nếu dùng một mẫu câu chung trong mọi ngôn ngữ, cần bảo đảm cấu trúc tự nhiên và hỗ trợ các quy tắc plural category của locale.
+Using a shared template across languages requires natural phrasing and support for locale plural categories.
 
-### 7.1. Plural category
+### 7.1. Plural categories
 
-Một số hệ thống định dạng hỗ trợ các nhóm như:
+Formatting systems commonly support categories such as:
 
-- zero
-- one
-- two
-- few
-- many
-- other
+- `zero`
+- `one`
+- `two`
+- `few`
+- `many`
+- `other`
 
-Không phải locale nào cũng dùng tất cả nhóm. Renderer nên dựa vào thư viện quốc tế hóa có hỗ trợ quy tắc plural của locale thay vì tự viết điều kiện kiểu count == 1.
+Not every locale uses every category. Renderers should rely on i18n libraries supporting locale plural rules rather than hardcoding `count == 1` checks.
 
-Ví dụ theo cú pháp minh họa kiểu ICU MessageFormat:
+Illustrative ICU MessageFormat example:
 
 ~~~text
 {count, plural,
@@ -404,7 +404,7 @@ Ví dụ theo cú pháp minh họa kiểu ICU MessageFormat:
 }
 ~~~
 
-Bản dịch tiếng Việt có thể là:
+Vietnamese translation:
 
 ~~~text
 {count, plural,
@@ -412,222 +412,222 @@ Bản dịch tiếng Việt có thể là:
 }
 ~~~
 
-Ví dụ này cho thấy một locale có thể dùng cùng cách diễn đạt cho nhiều giá trị. Cú pháp chính xác phụ thuộc thư viện định dạng được chọn.
+This illustrates how one locale uses a single phrasing across counts. Exact syntax depends on the chosen formatting library.
 
-### 7.2. Tránh nối chuỗi để tạo câu
+### 7.2. Avoid string concatenation to build sentences
 
-Cách sau dễ tạo câu sai trong ngôn ngữ khác:
+The following easily breaks grammar in other languages:
 
 ~~~java
 "Found " + count + " error" + (count == 1 ? "" : "s")
 ~~~
 
-Nó gắn quy tắc ngữ pháp tiếng Anh vào code. Hãy để message catalog và thư viện pluralization quyết định toàn bộ mẫu câu.
+It bakes English grammar rules into code. Let the message catalog and pluralization library govern the entire sentence template.
 
-### 7.3. Danh sách và số lượng nhiều loại lỗi
+### 7.3. Lists and counts across multiple error types
 
-Nếu diagnostic summary cần hiển thị nhiều nhóm, nên dùng một mẫu cho từng loại hoặc một message tổng hợp có pluralization phù hợp. Không nên ghép nhiều mảnh câu được dịch độc lập nếu thứ tự và biến đổi ngữ pháp có thể khác nhau giữa các ngôn ngữ.
+If a diagnostic summary reports multiple categories, use one template per category or one composite message with proper pluralization. Never glue independently translated sentence fragments together if word order and inflection vary across languages.
 
-## 8. Định dạng số, ngày giờ và đơn vị theo locale
+## 8. Locale-specific formatting of numbers, dates, and units
 
-Locale ảnh hưởng cách người dùng đọc số, ngày, giờ, tiền tệ và một số đơn vị. Diagnostic nên định dạng dữ liệu theo locale được chọn, nhưng giá trị nội bộ phải giữ kiểu và độ chính xác ban đầu.
+Locale affects how users read numbers, dates, times, currencies, and certain units. Diagnostics should format display values per the chosen locale, while internal values retain original types and precision.
 
-### 8.1. Số thập phân và phân cách hàng nghìn
+### 8.1. Decimals and thousands separators
 
-Ví dụ cùng một giá trị số có thể hiển thị:
+The same numeric value can display differently:
 
-| Locale | Cách hiển thị minh họa |
+| Locale | Illustrative formatting |
 | --- | --- |
-| en-US | 1,234.56 |
-| de-DE | 1.234,56 |
-| vi-VN | 1.234,56 |
+| `en-US` | `1,234.56` |
+| `de-DE` | `1.234,56` |
+| `vi-VN` | `1.234,56` |
 
-Không nên tự thay dấu chấm và dấu phẩy bằng các phép thay chuỗi đơn giản. Hãy dùng formatter theo locale vì quy tắc còn phụ thuộc số chữ số, dấu âm và cách nhóm.
+Never swap periods and commas via naive string replacement. Use locale-aware formatters because rules also govern digit count, negative signs, and grouping.
 
-### 8.2. Ngày và giờ
+### 8.2. Dates and times
 
-Cùng một thời điểm có thể được hiển thị theo nhiều định dạng. Ví dụ:
+The same instant can be formatted differently. Examples:
 
-- en-US: 11/15/2026
-- vi-VN: 15/11/2026
+- `en-US`: `11/15/2026`
+- `vi-VN`: `15/11/2026`
 
-Định dạng ngày không làm thay đổi instant hoặc timestamp lưu trong diagnostic. Cần xác định múi giờ được dùng: múi giờ của máy, dự án, người dùng hay UTC. Với lỗi liên quan đến thời điểm thực thi, hiển thị múi giờ có thể cần thiết để tránh hiểu nhầm.
+Date formatting does not alter the underlying instant or timestamp stored in the diagnostic. Define which time zone applies: machine, project, user, or UTC. For execution-time errors, displaying the time zone may be vital to avoid confusion.
 
-### 8.3. Đơn vị và độ chính xác
+### 8.3. Units and precision
 
-Thông báo có thể chứa thời lượng, kích thước, phần trăm hoặc tiền tệ:
+Messages can contain durations, sizes, percentages, or currencies:
 
 ~~~text
 Timeout must be at least 250 ms.
 ~~~
 
-Bản địa hóa có thể thay đổi dấu thập phân hoặc cách đặt khoảng trắng, nhưng đơn vị phải rõ. Không được tự chuyển đơn vị nếu việc chuyển đổi làm mất độ chính xác hoặc thay đổi ý nghĩa của giới hạn.
+Localization may change decimal marks or spacing, yet units must stay explicit. Never silently convert units if conversion loses precision or shifts the meaning of a threshold.
 
-Với tiền tệ, cần biết mã tiền tệ thay vì chỉ có số. Giá trị 100 không đủ để biết là 100 VND, USD hay EUR.
+For currency, include the currency code rather than a bare number. `100` alone does not indicate `100 VND`, `USD`, or `EUR`.
 
-### 8.4. Định dạng ngày giờ có thể tái lập
+### 8.4. Reproducible date formats
 
-Log và báo cáo CI thường cần định dạng nhất quán để so sánh giữa máy. Có thể giữ timestamp ISO 8601 trong dữ liệu máy đọc được và chỉ bản địa hóa ở giao diện người dùng.
+Logs and CI reports often need consistent formatting for machine comparison. Keep ISO 8601 timestamps in machine-readable payloads and localize only in user interfaces.
 
-## 9. Locale và cách chọn ngôn ngữ hiển thị
+## 9. Locales and display language selection
 
-**Locale** là cấu hình ngôn ngữ và vùng miền, thường được biểu diễn bằng language tag theo BCP 47, chẳng hạn vi-VN, en-US hoặc ja-JP.
+A **locale** is a language and region configuration, commonly expressed as a BCP 47 tag such as `vi-VN`, `en-US`, or `ja-JP`.
 
-Hệ thống cần xác định locale nào được dùng khi hiển thị diagnostic.
+The system must decide which locale applies when displaying diagnostics.
 
-Một thứ tự ưu tiên minh họa:
+Illustrative precedence order:
 
-1. Locale được truyền trực tiếp trong yêu cầu hoặc cấu hình của editor.
-2. Locale được khai báo trong cấu hình dự án.
-3. Biến môi trường hoặc thiết lập của tiến trình.
-4. Locale hệ điều hành hoặc người dùng.
-5. Locale mặc định của ứng dụng, chẳng hạn en.
+1. Locale passed explicitly in the request or editor setting.
+2. Locale declared in project configuration.
+3. Environment variable or process setting.
+4. OS or user locale.
+5. Application default locale, e.g., `en`.
 
-Thứ tự cụ thể phải được tài liệu hóa. Một CLI chạy trong CI có thể ưu tiên cấu hình tường minh để log luôn ổn định; editor có thể ưu tiên locale giao diện người dùng.
+Document the exact precedence. A CLI running in CI may prefer explicit project config for consistent logs; an editor may prioritize UI locale.
 
-### 9.1. Locale không chỉ là ngôn ngữ
+### 9.1. Locale is more than just language
 
-en-US và en-GB đều là tiếng Anh nhưng có thể khác cách viết ngày, số và một số thuật ngữ. pt-BR và pt-PT có thể cần bản dịch riêng.
+`en-US` and `en-GB` are both English yet differ in dates, numbers, and some terminology. `pt-BR` and `pt-PT` may require separate translations.
 
-Nếu chỉ có catalog theo ngôn ngữ, ứng dụng có thể dùng fallback theo ngôn ngữ chung. Nếu có catalog vùng miền, cần chọn đúng mức cụ thể nhất.
+If only language-level catalogs exist, the application can fall back to the base language. When regional catalogs exist, pick the most specific match.
 
-### 9.2. Fallback khi thiếu bản dịch
+### 9.2. Fallback when translations are missing
 
-Một chiến lược phổ biến:
+A common fallback chain:
 
 ~~~text
 vi-VN
   |
-  | không có key
+  | missing key
   v
 vi
   |
-  | không có key
+  | missing key
   v
 en
   |
-  | không có key
+  | missing key
   v
-message key hoặc thông báo dự phòng
+message key or fallback notice
 ~~~
 
-Fallback cần được xác định ở cả cấp catalog và cấp key. Một catalog vi-VN có thể chỉ chứa một phần bản dịch; các key còn thiếu được lấy từ vi hoặc en.
+Fallback must apply at both catalog level and key level. A `vi-VN` catalog may hold partial overrides while missing keys resolve from `vi` or `en`.
 
-Trong môi trường phát triển, thiếu key nên tạo cảnh báo để nhóm biết cần bổ sung bản dịch. Trong môi trường người dùng cuối, có thể hiển thị message dự phòng bằng ngôn ngữ mặc định cùng mã diagnostic.
+In development builds, missing keys should emit a warning so maintainers know translations are incomplete. For end users, render the default-language message alongside the diagnostic code.
 
-### 9.3. Locale không hợp lệ
+### 9.3. Invalid locales
 
-Nếu người dùng cấu hình locale không được hỗ trợ, hệ thống nên chọn fallback ổn định và có thể thông báo rằng locale không khả dụng. Không nên làm parser thất bại chỉ vì không tải được catalog.
+If the user configures an unsupported locale, pick a deterministic fallback and optionally warn that the locale is unavailable. Never fail parsing simply because a message catalog could not load.
 
-### 9.4. Locale của máy và locale của dự án
+### 9.4. Machine locale vs. project locale
 
-Một nhóm có thể muốn cùng một tệp DSL tạo ra log CI nhất quán bất kể máy chạy ở quốc gia nào. Khi đó, cấu hình dự án hoặc CI có thể đặt locale cố định. Trong editor, người dùng vẫn có thể chọn locale riêng để đọc diagnostics.
+A team may want identical DSL files to yield consistent CI logs regardless of which country's build server runs them. Project or CI config can pin a fixed locale. Meanwhile, inside an editor, each user can choose their own locale for reading diagnostics.
 
-Cần phân biệt locale dùng cho nội dung hiển thị với locale ảnh hưởng đến cách đọc dữ liệu. Cú pháp DSL thường nên có quy tắc literal độc lập với locale, ví dụ dấu chấm thập phân trong số nguồn không tự thay đổi theo thiết lập máy nếu grammar quy định như vậy.
+Distinguish display locale from data-parsing locale. DSL literal syntax should remain locale-independent—for example, decimal points in source numbers must not switch to commas based on OS settings unless the grammar specifies otherwise.
 
-## 10. Dịch thông báo cú pháp mà vẫn giữ nguyên ngôn ngữ DSL
+## 10. Translating syntax messages while preserving DSL syntax
 
-Thông báo parser có một điểm đặc biệt: nó nói về cú pháp của một ngôn ngữ lập trình hoặc DSL. Một số phần là thuật ngữ có thể dịch; một số phần phải giữ nguyên để người dùng tìm thấy đúng văn bản trong mã nguồn.
+Parser messages have a special trait: they describe the syntax of a programming language or DSL. Some words are translatable terms; others must stay intact so users can match them to source text.
 
-Ví dụ:
+Example:
 
 ~~~text
 Unexpected token '}'.
 Expected one of: IDENTIFIER, STRING, NUMBER.
 ~~~
 
-Có thể bản địa hóa phần giải thích:
+The explanation can be localized:
 
 ~~~text
 Token '}' không được mong đợi.
 Cần một trong các loại token: tên định danh, chuỗi hoặc số.
 ~~~
 
-Tên token nội bộ như IDENTIFIER có thể được ánh xạ sang nhãn hiển thị, nhưng parser vẫn giữ token kind chuẩn.
+Internal token names like `IDENTIFIER` can map to display labels, while the parser retains canonical token kinds.
 
-### 10.1. Tên token nội bộ và nhãn người dùng
+### 10.1. Internal token names vs. user labels
 
-Có thể định nghĩa một bảng nhãn:
+A label table can be defined:
 
-| Token kind | Nhãn tiếng Anh | Nhãn tiếng Việt |
+| Token kind | English label | Vietnamese label |
 | --- | --- | --- |
-| IDENTIFIER | identifier | tên định danh |
-| STRING | string literal | chuỗi ký tự |
-| NUMBER | number literal | giá trị số |
-| RIGHT_BRACE | closing brace | dấu ngoặc nhọn đóng |
-| SEMICOLON | semicolon | dấu chấm phẩy |
-| EOF | end of file | cuối tệp |
+| `IDENTIFIER` | identifier | tên định danh |
+| `STRING` | string literal | chuỗi ký tự |
+| `NUMBER` | number literal | giá trị số |
+| `RIGHT_BRACE` | closing brace | dấu ngoặc nhọn đóng |
+| `SEMICOLON` | semicolon | dấu chấm phẩy |
+| `EOF` | end of file | cuối tệp |
 
-Không nên dịch tên token trong log máy hoặc API nếu công cụ bên ngoài cần dùng giá trị chuẩn. Nhãn bản địa hóa chỉ dành cho message renderer.
+Never translate token kinds in machine logs or APIs if external tools expect canonical values. Localized labels belong strictly in the message renderer.
 
-### 10.2. Giữ nguyên lexeme và identifier
+### 10.2. Preserve lexemes and identifiers
 
-Nếu parser gặp token custmerName do người dùng viết sai, thông báo có thể hiển thị nguyên lexeme:
+If the parser hits a misspelled token `custmerName`, the message can display the raw lexeme:
 
 ~~~text
 Không tìm thấy tên custmerName.
 Có phải bạn muốn dùng customerName không?
 ~~~
 
-Không dịch hoặc chuẩn hóa tên thành một từ khác. Nếu có gợi ý sửa tên, candidate phải trỏ đến symbol thực tế và không tự động áp dụng nếu chưa có xác nhận.
+Do not translate or normalize the name into another word. If suggesting a name fix, the candidate must refer to an actual symbol and never be auto-applied without confirmation.
 
-### 10.3. Không dịch cú pháp trong ví dụ sửa
+### 10.3. Do not translate syntax in fix examples
 
-Một gợi ý có thể chứa đoạn DSL:
+A suggestion may include a DSL snippet:
 
 ~~~text
 Expected:
 property name: String
 ~~~
 
-Từ khóa property, dấu hai chấm và tên kiểu là cú pháp DSL. Nếu DSL chỉ có một cú pháp, đoạn mã nên giữ nguyên giữa các locale. Phần giải thích xung quanh có thể được dịch.
+Keywords `property`, the colon, and type names are DSL syntax. If the DSL has one fixed syntax, snippets remain identical across locales while surrounding prose is translated.
 
-## 11. Bản địa hóa expected-token và danh sách lựa chọn
+## 11. Localizing expected tokens and choice lists
 
-Parser thường có thể liệt kê nhiều token được chấp nhận ở vị trí hiện tại. Danh sách này cần được trình bày tự nhiên.
+Parsers often list multiple valid tokens at a position. Lists must read naturally.
 
-Dữ liệu nội bộ:
+Internal data:
 
 ~~~text
 expected = [IDENTIFIER, STRING, NUMBER]
 ~~~
 
-Một renderer có thể tạo:
+An English renderer produces:
 
 ~~~text
 Expected one of: identifier, string literal, or number.
 ~~~
 
-Tiếng Việt:
+Vietnamese:
 
 ~~~text
 Cần một trong các loại sau: tên định danh, chuỗi ký tự hoặc số.
 ~~~
 
-Không nên tự nối danh sách bằng dấu phẩy theo một quy tắc cứng. Ngôn ngữ có thể cần từ nối, dấu câu hoặc cách nhóm khác nhau. Hãy dùng formatter danh sách theo locale nếu thư viện hỗ trợ.
+Do not join lists with hardcoded commas and conjunctions. Languages differ in conjunctions, punctuation, and grouping. Use locale-aware list formatters when supported by the library.
 
-### 11.1. Tránh liệt kê quá nhiều token
+### 11.1. Avoid listing too many tokens
 
-Một lỗi parser có thể có hàng chục token hợp lệ tiếp theo. Hiển thị tất cả sẽ khiến thông báo dài và khó hiểu.
+A parse error might have dozens of valid next tokens. Listing all makes the message long and hard to read.
 
-Có thể nhóm token theo khái niệm người dùng:
+Group tokens into user concepts:
 
-- Giá trị: chuỗi, số, boolean.
-- Tên: identifier.
-- Cấu trúc: dấu ngoặc mở, dấu ngoặc đóng.
-- Từ khóa: if, else, from.
+- Values: strings, numbers, booleans.
+- Names: identifiers.
+- Structure: opening brace, closing brace.
+- Keywords: `if`, `else`, `from`.
 
-Nếu danh sách dài, hiển thị một số lựa chọn phổ biến và phần “cùng các lựa chọn khác”, nhưng dữ liệu diagnostic đầy đủ vẫn nên giữ nguyên để editor hoặc công cụ có thể sử dụng.
+When lists are long, show common choices plus "and other options", while retaining full diagnostic metadata for editors and tools.
 
-### 11.2. Expected token không phải lúc nào cũng là gợi ý sửa
+### 11.2. Expected tokens are not always fix suggestions
 
-Thông báo “Expected )” mô tả điều parser cần để tiếp tục. Nó không nhất thiết có nghĩa người dùng chỉ cần chèn ) tại vị trí hiện tại; có thể lỗi thực sự nằm ở một biểu thức trước đó. Nên phân biệt mô tả cú pháp mong đợi với code action có thể áp dụng.
+"Expected `)`" describes what the parser needs to proceed. It does not necessarily mean the user should blindly insert `)` right there; the real bug may be earlier in the expression. Distinguish expected syntax from actionable code fixes.
 
-## 12. Bản địa hóa thông báo ngữ nghĩa và kiểu dữ liệu
+## 12. Localizing semantic and type messages
 
-Thông báo ngữ nghĩa thường có tên miền, kiểu, quan hệ và các khái niệm riêng. Bản dịch cần nhất quán về thuật ngữ và giữ nguyên identifier.
+Semantic messages frequently reference domain names, types, relations, and specialized concepts. Translations must keep terminology consistent and identifiers untouched.
 
-Ví dụ dữ liệu:
+Example data:
 
 ~~~text
 code = DSL-SEM-004
@@ -637,62 +637,62 @@ arguments:
   entity = Order
 ~~~
 
-Tiếng Anh:
+English:
 
 ~~~text
 Property deliveryDate does not exist on entity Order.
 ~~~
 
-Tiếng Việt:
+Vietnamese:
 
 ~~~text
 Thực thể Order không có thuộc tính deliveryDate.
 ~~~
 
-### 12.1. Thuật ngữ kiểu dữ liệu
+### 12.1. Type terminology
 
-Có thể chọn dịch hoặc giữ một số thuật ngữ:
+Choose whether to translate or retain certain terms:
 
-| Thuật ngữ | Cách dùng có thể chọn |
+| Term | Possible options |
 | --- | --- |
-| Integer | số nguyên |
-| Decimal | số thập phân |
-| Boolean | kiểu Boolean hoặc kiểu logic |
-| String | chuỗi |
-| Nullable | cho phép null |
-| Collection | tập hợp hoặc collection |
-| Type mismatch | không tương thích kiểu |
+| `Integer` | `số nguyên` |
+| `Decimal` | `số thập phân` |
+| `Boolean` | `kiểu Boolean` or `kiểu logic` |
+| `String` | `chuỗi` |
+| `Nullable` | `cho phép null` |
+| `Collection` | `tập hợp` or `collection` |
+| `Type mismatch` | `không tương thích kiểu` |
 
-Điều quan trọng là dùng nhất quán trong tài liệu, editor và thông báo. Nếu một thuật ngữ được giữ bằng tiếng Anh trong tài liệu kỹ thuật, có thể giữ nguyên trong message hoặc cung cấp cách diễn đạt song ngữ.
+Consistency across docs, editors, and messages is essential. If an English term is standard in technical docs, either keep it verbatim or provide bilingual phrasing.
 
-### 12.2. Bản địa hóa thông báo có nhiều tên
+### 12.2. Localizing messages with multiple names
 
-Một diagnostic có thể chứa tên kiểu, tên property, giá trị thực tế và giá trị mong đợi. Cần biết tham số nào là identifier và tham số nào là nhãn hiển thị.
+A diagnostic may include type names, property names, actual values, and expected values. Track which arguments are identifiers and which are display labels.
 
-Ví dụ:
+Example:
 
 ~~~text
 Expected value of type Decimal for property total, but found String.
 ~~~
 
-Bản dịch cần thay đổi trật tự câu nếu tự nhiên hơn, nhưng phải giữ nguyên total, Decimal và String nếu đó là tên trong DSL hoặc kiểu dựng sẵn được công bố.
+Translations can reorder clauses for natural flow while preserving `total`, `Decimal`, and `String` verbatim if they are documented DSL or built-in type names.
 
-### 12.3. Gợi ý dựa trên tên gần giống
+### 12.3. Near-match name suggestions
 
-Nếu hệ thống tìm được tên tương tự, nên đưa gợi ý như một tham số có cấu trúc:
+If the system finds a similar name, supply the suggestion as a structured argument:
 
 ~~~text
 unknownName = custmerName
 suggestion = customerName
 ~~~
 
-Renderer dịch câu dẫn, còn hai identifier giữ nguyên. Không nên nhúng sẵn câu “Did you mean…” trong thuật toán phân giải tên.
+The renderer translates the framing sentence while keeping both identifiers untouched. Never embed "Did you mean…" prose directly inside the name-resolution algorithm.
 
-## 13. Thông báo nhiều dòng và related information
+## 13. Multiline messages and related information
 
-Một diagnostic có thể cần giải thích nhiều vị trí liên quan.
+A diagnostic may need to explain multiple related positions.
 
-Ví dụ, khai báo trùng:
+For example, duplicate declarations:
 
 ~~~text
 entity Customer {
@@ -701,51 +701,51 @@ entity Customer {
 }
 ~~~
 
-Diagnostic chính có thể chỉ vị trí khai báo thứ hai. Related information trỏ đến khai báo đầu tiên.
+The primary diagnostic can point to the second declaration while related info points to the first.
 
-Tiếng Việt:
+Vietnamese:
 
 ~~~text
 Thuộc tính id đã được khai báo trong thực thể Customer.
 Khai báo đầu tiên nằm tại dòng 2.
 ~~~
 
-Dữ liệu nên tách thành:
+Data should be separated into:
 
-- Message chính.
+- Primary message.
 - Related location.
-- Message cho related location.
-- Source range của từng vị trí.
+- Message for the related location.
+- Source range of each location.
 
-Không nên gộp tất cả thành một chuỗi nhiều dòng duy nhất nếu editor cần tô sáng từng vị trí hoặc điều hướng đến khai báo ban đầu.
+Do not merge everything into a single multiline string when the editor needs to highlight each site individually or jump to the original declaration.
 
-### 13.1. Thứ tự thông tin
+### 13.1. Ordering of information
 
-Ngôn ngữ khác nhau có thể cần trật tự câu khác nhau. Hãy để mỗi bản dịch kiểm soát toàn bộ mẫu thông báo, không ghép các đoạn dịch nhỏ theo thứ tự cố định trong code.
+Different languages prefer different clause orders. Let each translation control the entire message template instead of concatenating small translated chunks in fixed code order.
 
-### 13.2. Thông báo dài và trợ giúp chi tiết
+### 13.2. Long messages and detailed help
 
-Một diagnostic nên có message ngắn tại vị trí lỗi. Giải thích dài hơn có thể đặt trong phần documentation, help hoặc related information.
+Keep the diagnostic message concise at the error site. Longer explanations belong in documentation, help text, or related info.
 
-Ví dụ:
+Example:
 
-- Message: Không tìm thấy tên customerAdress.
-- Detail: Tên này không được khai báo trong phạm vi truy vấn hiện tại.
-- Suggestion: Có phải bạn muốn dùng customerAddress?
+- Message: `Unknown name customerAdress.`
+- Detail: `This name is not declared in the current query scope.`
+- Suggestion: `Did you mean customerAddress?`
 
-Tách lớp nội dung giúp editor có thể hiển thị một dòng ngắn và mở rộng khi người dùng yêu cầu.
+Separating content tiers lets editors show a one-line message inline and expand details on demand.
 
-## 14. API và cách triển khai localization
+## 14. APIs and localization implementation
 
-Một kiến trúc thường gồm ba thành phần:
+An architecture typically comprises three components:
 
-1. Diagnostic producer tạo diagnostic có cấu trúc.
-2. Message catalog cung cấp mẫu thông báo theo locale.
-3. Renderer định dạng tham số và tạo nội dung hiển thị.
+1. Diagnostic producer creating structured diagnostics.
+2. Message catalog providing per-locale message templates.
+3. Renderer formatting arguments and generating output.
 
 ### 14.1. Diagnostic producer
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~java
 Diagnostic diagnostic = Diagnostic.builder()
@@ -758,11 +758,11 @@ Diagnostic diagnostic = Diagnostic.builder()
     .build();
 ~~~
 
-Parser không chọn tiếng Việt hay tiếng Anh. Nó chỉ ghi nhận loại lỗi và dữ liệu cần thiết.
+The parser picks neither Vietnamese nor English; it records the error kind and required data.
 
 ### 14.2. Message resolver
 
-Một interface có thể có dạng:
+An interface might look like:
 
 ~~~java
 interface MessageResolver {
@@ -774,21 +774,21 @@ interface MessageResolver {
 }
 ~~~
 
-Triển khai sẽ:
+The implementation will:
 
-- Tìm catalog theo locale.
-- Tìm message key.
-- Chọn fallback nếu thiếu key.
-- Định dạng placeholder theo kiểu.
-- Trả về chuỗi đã bản địa hóa.
+- Locate the catalog for the locale.
+- Look up the message key.
+- Select a fallback if the key is missing.
+- Format typed placeholders.
+- Return the localized string.
 
-Nếu định dạng thất bại do thiếu placeholder hoặc sai kiểu, hệ thống cần fallback an toàn và ghi nhận lỗi catalog cho nhóm phát triển. Không nên làm mất diagnostic gốc chỉ vì message template có lỗi.
+If formatting fails due to missing placeholders or wrong types, fall back safely and log a catalog bug for maintainers. Never drop the original diagnostic simply because a template had a formatting bug.
 
-### 14.3. Ví dụ với Java ResourceBundle và MessageFormat
+### 14.3. Example using Java ResourceBundle and MessageFormat
 
-Java có thể dùng ResourceBundle để nạp catalog theo locale và MessageFormat để định dạng placeholder đánh số.
+Java can use `ResourceBundle` to load per-locale catalogs and `MessageFormat` for positional placeholders.
 
-Catalog:
+Catalogs:
 
 ~~~properties
 # messages_en.properties
@@ -802,7 +802,7 @@ parser.unexpected-token=Token {0} không được mong đợi; cần {1}.
 semantic.unknown-name=Không tìm thấy tên {0}.
 ~~~
 
-Code minh họa:
+Illustrative code:
 
 ~~~java
 Locale locale = Locale.forLanguageTag("vi-VN");
@@ -819,19 +819,19 @@ String message = formatter.format(
 );
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Token ) không được mong đợi; cần một biểu thức.
 ~~~
 
-Đây là ví dụ đơn giản. MessageFormat dùng placeholder theo vị trí; khi cần placeholder có tên hoặc plural/select phức tạp, có thể xây lớp định dạng riêng hoặc dùng thư viện hỗ trợ ICU MessageFormat.
+This is a simple example. `MessageFormat` uses positional placeholders; for named placeholders or complex plural/select rules, build a custom formatter or use a library supporting ICU MessageFormat.
 
-### 14.4. Dùng ICU MessageFormat khi cần quy tắc phức tạp
+### 14.4. Using ICU MessageFormat for complex rules
 
-Các thông báo có plural, select hoặc lựa chọn theo giới tính/ngữ cảnh cần thư viện biết quy tắc locale. ICU MessageFormat là một lựa chọn phổ biến cho các mẫu này.
+Messages with plural, select, or gender/context branches need a library aware of locale grammar rules. ICU MessageFormat is a common choice for these templates.
 
-Ví dụ:
+Example:
 
 ~~~text
 {count, plural,
@@ -840,47 +840,47 @@ Ví dụ:
 }
 ~~~
 
-Mỗi locale có thể có các plural category khác nhau. Không nên tự cài đặt quy tắc số ít/số nhiều bằng điều kiện rải rác trong code.
+Each locale has distinct plural categories. Never scatter manual singular/plural conditionals through application code.
 
-## 15. Bản địa hóa trong CLI, IDE và API
+## 15. Localization in CLI, IDE, and API
 
-Một DSL có thể được dùng qua nhiều giao diện. Mỗi giao diện có cách trình bày khác nhau nhưng nên dùng chung diagnostic model.
+A DSL may run across multiple interfaces. Each interface presents differently while sharing the same diagnostic model.
 
 ### 15.1. CLI
 
-CLI thường hiển thị:
+CLIs commonly output:
 
 ~~~text
 config.dsl:8:14: error DSL-PARSE-001
 Token ')' không được mong đợi; cần một biểu thức.
 ~~~
 
-CLI có thể có tùy chọn locale:
+The CLI can offer a locale option:
 
 ~~~text
 dsl check --locale vi-VN config.dsl
 ~~~
 
-Cần định nghĩa thứ tự ưu tiên giữa tùy chọn CLI, biến môi trường và cấu hình dự án. Với CI, có thể cố định locale để log nhất quán.
+Define precedence among CLI flags, environment variables, and project configs. In CI, pin a fixed locale for consistent logs.
 
-### 15.2. IDE và Language Server
+### 15.2. IDE and Language Server
 
-Editor có thể hiển thị:
+Editors can display:
 
-- Message ngắn cạnh đoạn mã.
-- Severity bằng biểu tượng hoặc màu.
-- Hover với giải thích chi tiết.
-- Related information trỏ đến khai báo liên quan.
-- Quick fix hoặc code action.
-- Tên lỗi và tài liệu theo locale.
+- Short inline message next to code.
+- Severity via icons or colors.
+- Detailed explanation on hover.
+- Related information linking to declarations.
+- Quick fixes or code actions.
+- Localized error names and docs.
 
-Nếu dùng Language Server Protocol, diagnostic được gửi dưới dạng cấu trúc gồm range, severity, code, source, message và related information. Message có thể đã được bản địa hóa, nhưng code và range vẫn giữ định dạng chuẩn.
+Under the Language Server Protocol, diagnostics carry range, severity, code, source, message, and related info. The message may be localized, while code and range keep canonical formatting.
 
-Một số editor có thể muốn tự chọn locale. Vì vậy, Language Server nên có cơ chế nhận locale từ client hoặc cấu hình rõ ràng thay vì luôn dùng locale của máy chủ.
+Some editors let users pick their UI language. Language Servers should accept client-supplied locales or explicit configuration rather than blindly inheriting server host locale.
 
-### 15.3. API và định dạng máy đọc được
+### 15.3. APIs and machine-readable formats
 
-API có thể trả về dữ liệu:
+An API might return:
 
 ~~~json
 {
@@ -901,143 +901,143 @@ API có thể trả về dữ liệu:
 }
 ~~~
 
-Trường message có thể được bản địa hóa theo yêu cầu, còn code, messageKey, arguments và range giữ dạng có cấu trúc.
+`message` can be localized on demand, while `code`, `messageKey`, `arguments`, and `range` stay structured.
 
-Nếu API cần hỗ trợ nhiều client, có thể cho phép client gửi locale trong header hoặc tham số yêu cầu. Không nên yêu cầu client phân tích message để biết loại lỗi.
+For multi-client APIs, accept locale headers or query parameters. Never expect clients to parse `message` to determine error categories.
 
-### 15.4. Log và telemetry
+### 15.4. Logs and telemetry
 
-Log phục vụ vận hành có thể cần thông điệp ổn định để tìm kiếm và tổng hợp. Có thể lưu:
+Operational logs often require invariant messages for searching and aggregation. Log:
 
 - Diagnostic code.
 - Message key.
 - Locale.
-- Arguments đã được lọc dữ liệu nhạy cảm.
+- Sanitized arguments.
 - Source location.
-- Message hiển thị nếu cần.
+- Rendered message if needed.
 
-Không nên chỉ lưu câu đã dịch vì câu có thể thay đổi giữa phiên bản catalog. Mã lỗi và key giúp nhóm phân tích xu hướng qua nhiều locale.
+Never log only translated text, as phrasing can shift across catalog versions. Codes and keys enable cross-locale trend analysis.
 
-## 16. Hỗ trợ hướng chữ và khả năng tiếp cận
+## 16. Text directionality and accessibility
 
-Một số ngôn ngữ được viết từ phải sang trái (RTL), chẳng hạn tiếng Ả Rập và tiếng Hebrew. Khi message chứa identifier, đường dẫn hoặc đoạn DSL theo hướng trái sang phải, giao diện cần xử lý hỗn hợp hướng chữ (bidirectional text).
+Some languages read right-to-left (RTL), such as Arabic and Hebrew. When messages embed left-to-right identifiers, paths, or DSL snippets, interfaces must handle bidirectional text cleanly.
 
-Ví dụ một câu RTL có chứa:
+For example, an RTL sentence embedding:
 
 ~~~text
 Unknown property customerId in Order.dsl
 ~~~
 
-Nếu không có biện pháp định hướng phù hợp, thứ tự hiển thị của dấu ngoặc, dấu hai chấm hoặc đường dẫn có thể gây nhầm lẫn.
+Without proper directional isolation, punctuation like parentheses, colons, or paths can render in confusing visual order.
 
-Các giao diện nên:
+Interfaces should:
 
-- Dùng thuộc tính hoặc cơ chế bidi phù hợp của nền tảng.
-- Đánh dấu đoạn identifier, path và code theo hướng hiển thị thích hợp.
-- Không tự đảo chuỗi nguồn.
-- Giữ source range theo dữ liệu gốc.
+- Apply platform bidi controls or attributes properly.
+- Isolate identifier, path, and code spans with appropriate directionality.
+- Never reorder raw source strings.
+- Keep source ranges aligned with original text.
 
-### 16.1. Độ dài bản dịch
+### 16.1. Translation length
 
-Bản dịch có thể dài hơn hoặc ngắn hơn nguồn. Không nên giả định mọi message vừa một dòng hoặc có cùng chiều dài giữa các locale.
+Translations may be noticeably longer or shorter than source strings. Never assume every message fits on one line or shares the same width across locales.
 
-Editor cần cho phép wrap, mở rộng tooltip và hiển thị nội dung nhiều dòng. CLI cần tránh cắt message giữa placeholder hoặc mã lỗi.
+Editors should wrap text, expand tooltips, and allow multiline messages. CLIs should avoid truncating messages mid-placeholder or mid-code.
 
-### 16.2. Khả năng đọc bằng công nghệ hỗ trợ
+### 16.2. Assistive technology readability
 
-Thông báo nên có câu chữ rõ ràng, không phụ thuộc hoàn toàn vào màu sắc. Severity cần có nhãn hoặc văn bản để screen reader nhận biết. Vị trí lỗi và gợi ý sửa nên được đọc theo thứ tự hợp lý.
+Messages must read clearly without relying solely on color. Severities need text labels or ARIA semantics for screen readers. Locations and suggestions should follow a logical reading order.
 
-## 17. Bảo mật và quyền riêng tư trong thông báo bản địa hóa
+## 17. Security and privacy in localized messages
 
-Thông báo lỗi có thể chứa dữ liệu do người dùng cung cấp, đường dẫn nội bộ, tên tài khoản, truy vấn hoặc thông tin nhạy cảm. Localization không được làm lộ dữ liệu ngoài ý muốn.
+Error messages can include user input, internal paths, account names, queries, or sensitive values. Localization must not accidentally expose sensitive data.
 
-### 17.1. Không ghép chuỗi không an toàn
+### 17.1. Avoid unsafe string concatenation
 
-Không đưa trực tiếp nội dung không tin cậy vào HTML hoặc giao diện mà không escape theo ngữ cảnh. Một identifier có thể chứa ký tự đặc biệt được cho phép bởi DSL; khi hiển thị trên web, nó vẫn cần được escape phù hợp.
+Never inject untrusted values into HTML or rich UIs without contextual escaping. A DSL identifier might contain characters allowed by the language that require escaping in web views.
 
-### 17.2. Không đưa bí mật vào message
+### 17.2. Keep secrets out of messages
 
-Không hiển thị password, access token, khóa API hoặc giá trị cấu hình bí mật trong diagnostic. Có thể hiển thị tên trường hoặc một phần giá trị đã che nếu cần hỗ trợ người dùng.
+Never print passwords, access tokens, API keys, or confidential config values inside diagnostics. Show field names or masked excerpts when needed to guide users.
 
-### 17.3. Tách nội dung người dùng khỏi mẫu dịch
+### 17.3. Separate user input from message templates
 
-Message template nên được quản lý bởi ứng dụng. Giá trị do người dùng nhập chỉ là argument. Không coi giá trị đầu vào như một mẫu thông báo có thể thực thi placeholder hoặc format string.
+Message templates belong strictly to the application. User-supplied text is passed only as arguments. Never evaluate user input as a message pattern capable of triggering placeholders or format specifiers.
 
-### 17.4. Giữ log an toàn
+### 17.4. Keep logs safe
 
-Nếu log được gửi đến dịch vụ tập trung, cần lọc arguments có thể chứa dữ liệu cá nhân hoặc bí mật. Có thể lưu mã lỗi và loại dữ liệu thay vì lưu nguyên giá trị.
+When shipping logs to central collectors, scrub arguments that might carry PII or secrets. Log error codes and data types rather than raw secret values.
 
-## 18. Quản lý catalog và quy trình dịch thuật
+## 18. Catalog management and translation workflow
 
-Bản địa hóa là một phần của vòng đời phát triển DSL. Khi thêm diagnostic mới, cần thêm message key, nội dung mặc định và metadata cho người dịch.
+Localization is part of the DSL development lifecycle. Every new diagnostic requires a message key, default text, and translator metadata.
 
-Một quy trình có thể gồm:
+A workflow might look like:
 
-1. Nhà phát triển tạo diagnostic code và message key.
-2. Catalog mặc định được cập nhật.
-3. Tài liệu ngữ cảnh và danh sách placeholder được bổ sung.
-4. Người dịch tạo hoặc cập nhật bản dịch.
-5. Công cụ kiểm tra key còn thiếu, placeholder không khớp và cú pháp catalog.
-6. Bản dịch được đóng gói cùng phiên bản DSL.
-7. Runtime chọn locale và dùng fallback nếu catalog chưa đầy đủ.
+1. Developer defines diagnostic code and message key.
+2. Default catalog is updated.
+3. Context notes and placeholder definitions are added.
+4. Translators supply or update translations.
+5. Build checks validate missing keys, mismatched placeholders, and catalog syntax.
+6. Translations ship alongside the DSL release.
+7. Runtime selects locale and falls back if a catalog is incomplete.
 
-### 18.1. Quản lý trạng thái bản dịch
+### 18.1. Tracking translation status
 
-Có thể theo dõi các trạng thái:
+Track statuses such as:
 
-- New: key mới, chưa dịch.
-- Translated: đã có bản dịch.
-- Reviewed: đã được người có chuyên môn rà soát.
-- Deprecated: không còn dùng nhưng vẫn cần hỗ trợ trong thời gian chuyển tiếp.
+- `New`: new key, untranslated.
+- `Translated`: translation provided.
+- `Reviewed`: verified by a domain reviewer.
+- `Deprecated`: no longer emitted, yet retained during transition.
 
-Trạng thái này có thể được lưu trong công cụ quản lý bản dịch hoặc metadata riêng. Không nên nhúng trạng thái vào nội dung message.
+Store statuses in translation management tools or external metadata—never inside message prose.
 
-### 18.2. Placeholder phải khớp giữa các locale
+### 18.2. Placeholders must match across locales
 
-Nếu bản nguồn dùng {expected} và {actual}, bản dịch phải tham chiếu đúng các argument đó. Công cụ build có thể phát hiện placeholder bị thiếu, sai chính tả hoặc dùng tham số không tồn tại.
+If the source pattern uses `{expected}` and `{actual}`, translations must reference those exact arguments. Build checks can flag missing placeholders, typos, or non-existent argument names.
 
-### 18.3. Thay đổi message key
+### 18.3. Renaming message keys
 
-Khi đổi key, cần cập nhật mọi nơi phát diagnostic và catalog. Nếu code hoặc plugin bên ngoài phụ thuộc key, có thể cần giữ alias hoặc deprecation period.
+When renaming a key, update all producer sites and catalogs. If external plugins or tools rely on keys, consider aliases or a deprecation period.
 
-Message key và diagnostic code là giao diện có thể được công cụ khác sử dụng. Thay đổi chúng cần được quản lý như thay đổi API.
+Message keys and diagnostic codes form an interface consumed by external tooling; treat changes to them as API changes.
 
-### 18.4. Không ghép các mảnh câu quá nhỏ
+### 18.4. Avoid splitting sentences into tiny fragments
 
-Tách một câu thành nhiều mảnh như “Expected”, tên kiểu, “but found” và kiểu thực tế rồi ghép trong code có thể làm bản dịch sai ngữ pháp. Mỗi message nên là một mẫu câu hoàn chỉnh với placeholder rõ ràng, để người dịch kiểm soát trật tự và dấu câu.
+Splitting one sentence into fragments like `"Expected"`, type name, `"but found"`, and actual type assembled in code causes broken grammar in other languages. Each message must be a complete sentence template with clear placeholders so translators control word order and punctuation.
 
-## 19. Kiểm thử bản địa hóa thông báo
+## 19. Testing localized diagnostics
 
-Kiểm thử localization không chỉ kiểm tra rằng catalog có tồn tại. Cần bảo đảm message có thể được định dạng, placeholder đúng và diagnostic vẫn giữ nguyên dữ liệu kỹ thuật.
+Testing localization requires more than verifying catalogs exist. Verify formatting, placeholder alignment, and invariant technical metadata.
 
-### 19.1. Kiểm thử catalog
+### 19.1. Catalog checks
 
-Kiểm tra:
+Verify:
 
-- Mọi message key đang được sử dụng có bản dịch mặc định.
-- Placeholder trong bản dịch khớp với placeholder được khai báo.
-- Không có key trùng hoặc key không hợp lệ.
-- Mẫu plural/select có cú pháp hợp lệ.
-- Catalog được nạp đúng theo locale.
-- Fallback hoạt động khi thiếu locale hoặc key.
+- Every referenced message key exists in the default catalog.
+- Placeholders in translations match declared placeholders.
+- No duplicate or malformed keys.
+- Valid plural/select syntax.
+- Catalogs load cleanly per locale.
+- Fallbacks work when a locale or key is absent.
 
-### 19.2. Kiểm thử định dạng
+### 19.2. Formatting checks
 
-Dùng dữ liệu đại diện:
+Test representative data:
 
-- Identifier có dấu gạch dưới hoặc Unicode.
-- Tên kiểu dài.
-- Số âm và số thập phân.
-- Số lượng 0, 1, 2 và nhiều hơn.
-- Ngày giờ gần ranh giới ngày hoặc múi giờ.
-- Danh sách token dài.
-- Đường dẫn có dấu cách hoặc ký tự Unicode.
+- Identifiers with underscores or Unicode.
+- Long type names.
+- Negative numbers and decimals.
+- Counts of 0, 1, 2, and many.
+- Dates/times near day or time-zone boundaries.
+- Long token lists.
+- Paths with spaces or Unicode characters.
 
-Kiểm tra message không bị lỗi placeholder, không làm mất ký tự và vẫn dễ đọc.
+Verify messages suffer no broken placeholders, dropped characters, or readability issues.
 
-### 19.3. Kiểm thử theo locale
+### 19.3. Per-locale tests
 
-Cùng một diagnostic nên được kiểm tra trên các locale được hỗ trợ:
+Test the same diagnostic across supported locales:
 
 ~~~text
 Diagnostic:
@@ -1052,87 +1052,87 @@ Locale vi:
   Token ')' không được mong đợi; cần một biểu thức.
 ~~~
 
-Điều cần bảo đảm là code, severity và source range không đổi giữa các locale.
+Verify that code, severity, and source range stay identical across locales.
 
-### 19.4. Snapshot test
+### 19.4. Snapshot tests
 
-Snapshot test có thể lưu kết quả hiển thị theo locale để phát hiện thay đổi ngoài dự kiến. Khi bản dịch được cập nhật có chủ ý, snapshot cần được cập nhật cùng thay đổi.
+Snapshot tests capture rendered output per locale to detect unintended regressions. When translations are intentionally refined, update snapshots alongside the change.
 
-Không nên chỉ dùng snapshot thay cho kiểm tra cấu trúc. Một message có thể giống về văn bản nhưng range hoặc mã lỗi bị sai; cần kiểm tra các trường diagnostic riêng.
+Never rely on snapshots alone in place of structural assertions. Text might look fine while ranges or error codes broke; assert diagnostic fields explicitly.
 
-### 19.5. Kiểm thử fallback và catalog thiếu
+### 19.5. Fallback and incomplete catalog tests
 
-Mô phỏng trường hợp vi-VN thiếu một key nhưng vi hoặc en có key. Kiểm tra ứng dụng chọn fallback đúng và ghi nhận thiếu bản dịch theo cách phù hợp.
+Simulate `vi-VN` missing a key present in `vi` or `en`. Verify the app picks the right fallback and logs missing translations appropriately.
 
-## 20. Những lỗi thiết kế thường gặp
+## 20. Common design mistakes
 
-**Dịch câu lỗi ngay trong parser.** Điều này làm logic cú pháp phụ thuộc ngôn ngữ và khó mở rộng. Hãy phát diagnostic có cấu trúc rồi bản địa hóa ở lớp trình bày.
+**Translating error prose inside the parser.** Couples syntax logic to human language and hinders extensibility. Emit structured diagnostics and localize at presentation.
 
-**Dùng message làm mã lỗi.** Câu chữ có thể thay đổi theo locale hoặc phiên bản. Hãy dùng diagnostic code ổn định.
+**Using message prose as error codes.** Wording changes across locales and releases. Use stable diagnostic codes.
 
-**Nối chuỗi để tạo câu.** Trật tự từ và quy tắc số nhiều khác nhau giữa các ngôn ngữ. Hãy dùng message template hoàn chỉnh và formatter theo locale.
+**Concatenating strings to form sentences.** Word order and plural rules differ across languages. Use complete message templates and locale-aware formatters.
 
-**Dịch identifier hoặc token nguồn.** Người dùng cần tìm đúng tên trong DSL. Giữ nguyên lexeme và chỉ dịch phần giải thích.
+**Translating identifiers or source tokens.** Users need exact DSL names to locate mistakes. Keep lexemes intact and translate only surrounding explanation.
 
-**Dùng một quy tắc plural cho mọi ngôn ngữ.** Các locale có plural category khác nhau. Dùng thư viện hỗ trợ CLDR/ICU.
+**Applying one plural rule to every language.** Locales have distinct plural categories. Use CLDR/ICU-capable libraries.
 
-**Để parser tự định dạng số và ngày theo locale máy.** Cú pháp nguồn cần có quy tắc ổn định. Locale chủ yếu ảnh hưởng phần hiển thị, trừ khi DSL đặc tả rõ quy tắc khác.
+**Letting the parser format numbers/dates using host locale.** Source syntax needs stable rules. Locale governs presentation unless the DSL explicitly specifies otherwise.
 
-**Không có fallback.** Một key thiếu có thể khiến diagnostic biến mất hoặc làm quá trình phân tích thất bại. Cần catalog mặc định và fallback xác định.
+**Omitting fallbacks.** A single missing key can blank out diagnostics or crash analysis. Provide a default catalog and deterministic fallback chain.
 
-**Không lưu source range.** Một câu dịch đúng nhưng không chỉ vị trí khiến người dùng khó sửa lỗi. Hãy lưu range độc lập với message.
+**Dropping source ranges.** Well-translated prose without a source pointer still frustrates debugging. Store ranges independently of messages.
 
-**Chỉ kiểm thử một ngôn ngữ.** Placeholder hoặc câu plural có thể hỏng ở locale khác. Cần kiểm thử catalog và formatter trên tất cả locale được hỗ trợ.
+**Testing only one language.** Placeholders or plurals can break in other locales. Test catalogs and formatters across every supported locale.
 
-**Để bản dịch làm thay đổi dữ liệu máy đọc được.** Code, severity, token kind và range phải ổn định để công cụ không phụ thuộc câu chữ.
+**Letting translations alter machine-readable data.** Codes, severities, token kinds, and ranges must remain invariant so tooling never relies on prose.
 
-## 21. Quy trình thiết kế thông báo có thể bản địa hóa
+## 21. Workflow for designing localizable messages
 
-Khi thêm một diagnostic mới cho DSL, có thể thực hiện theo các bước:
+When introducing a new DSL diagnostic, follow these steps:
 
-### Bước 1: Xác định sự kiện và loại lỗi
+### Step 1: Identify the event and error kind
 
-Ghi rõ thành phần phát hiện lỗi, điều kiện xảy ra và vị trí nguồn liên quan. Phân biệt lỗi cú pháp, lỗi ngữ nghĩa, lỗi kiểu, cảnh báo và lỗi runtime.
+Record the detecting component, trigger condition, and source locations. Distinguish syntax, semantic, type, warning, and runtime errors.
 
-### Bước 2: Định nghĩa diagnostic code ổn định
+### Step 2: Define a stable diagnostic code
 
-Chọn mã không phụ thuộc câu chữ hoặc locale. Ghi rõ mã được dùng trong tài liệu, CLI, IDE và API như thế nào.
+Pick a code independent of prose and locale. Document how docs, CLI, IDE, and API expose it.
 
-### Bước 3: Thiết kế arguments có kiểu
+### Step 3: Design typed arguments
 
-Xác định các dữ liệu cần để giải thích lỗi. Phân biệt identifier, token display, type display, số lượng, thời gian và đường dẫn.
+Identify data needed to explain the error. Distinguish identifiers, token displays, type displays, numbers, timestamps, and paths.
 
-### Bước 4: Viết message key và mẫu nguồn
+### Step 4: Write the message key and source template
 
-Tạo một mẫu câu hoàn chỉnh, ngắn gọn, có ngữ cảnh. Tránh nối các mảnh câu trong code.
+Author a complete, concise, contextual template. Avoid assembling fragments in code.
 
-### Bước 5: Cung cấp ghi chú dịch thuật
+### Step 5: Add translator notes
 
-Giải thích ý nghĩa kỹ thuật, placeholder, đối tượng đọc, giới hạn hiển thị và thuật ngữ nên giữ nguyên.
+Explain technical meaning, placeholders, audience, display limits, and terms to keep untranslated.
 
-### Bước 6: Bổ sung catalog theo locale
+### Step 6: Populate locale catalogs
 
-Dịch message theo ngữ pháp tự nhiên của từng ngôn ngữ. Dùng formatter hỗ trợ plural, select và định dạng số/ngày giờ.
+Translate messages into natural grammar for each language. Use formatters supporting plural, select, and locale-aware numbers/dates.
 
-### Bước 7: Chọn locale và fallback
+### Step 7: Configure locale selection and fallback
 
-Xác định nguồn locale, thứ tự ưu tiên, quy tắc chuẩn hóa language tag và hành vi khi thiếu catalog hoặc key.
+Define locale sources, precedence, language-tag normalization, and behavior when catalogs or keys are missing.
 
-### Bước 8: Tạo renderer cho từng giao diện
+### Step 8: Build renderers per interface
 
-CLI, editor, API và log có thể trình bày khác nhau nhưng dùng chung diagnostic model. Giữ code và source range ở dạng máy đọc được.
+CLI, editor, API, and logs present differently yet share one diagnostic model. Preserve codes and source ranges in machine-readable form.
 
-### Bước 9: Kiểm thử bản dịch và dữ liệu
+### Step 9: Test translations and metadata
 
-Kiểm tra placeholder, plural, locale fallback, Unicode, identifier, source range và tính ổn định của diagnostic code.
+Verify placeholders, plurals, locale fallbacks, Unicode, identifiers, source ranges, and code stability.
 
-### Bước 10: Quản lý thay đổi theo phiên bản
+### Step 10: Version changes carefully
 
-Khi thêm hoặc sửa message key, cập nhật catalog, tài liệu và các client liên quan. Đánh giá ảnh hưởng nếu diagnostic code hoặc schema arguments thay đổi.
+When adding or editing message keys, update catalogs, docs, and dependent clients. Assess compatibility impact if codes or argument schemas change.
 
-## 22. Ví dụ tổng hợp: bản địa hóa lỗi trong DSL mô hình đơn hàng
+## 22. Comprehensive example: localizing errors in an order-model DSL
 
-Giả sử DSL có khai báo:
+Suppose a DSL declares:
 
 ~~~text
 entity Order {
@@ -1146,9 +1146,9 @@ query expensiveOrders {
 }
 ~~~
 
-Parser có thể phân tích cú pháp thành công. Bước kiểm tra kiểu phát hiện total có kiểu Decimal nhưng literal "100" có kiểu String.
+The parser parses syntax cleanly. Type checking finds `total` is `Decimal` while literal `"100"` is `String`.
 
-Diagnostic có cấu trúc:
+Structured diagnostic:
 
 ~~~json
 {
@@ -1169,45 +1169,44 @@ Diagnostic có cấu trúc:
 }
 ~~~
 
-Catalog tiếng Anh:
+English catalog:
 
 ~~~properties
 type.incompatible-operands=Operator {operator} cannot compare {leftType} with {rightType}.
 ~~~
 
-Catalog tiếng Việt:
+Vietnamese catalog:
 
 ~~~properties
 type.incompatible-operands=Toán tử {operator} không thể so sánh kiểu {leftType} với kiểu {rightType}.
 ~~~
 
-Thông báo tiếng Anh:
+English message:
 
 ~~~text
 Operator > cannot compare Decimal with String.
 ~~~
 
-Thông báo tiếng Việt:
+Vietnamese message:
 
 ~~~text
 Toán tử > không thể so sánh kiểu Decimal với kiểu String.
 ~~~
 
-Editor có thể hiển thị message cạnh biểu thức "100", trong khi API vẫn trả về DSL-TYPE-012, arguments và source range. Người dùng có thể sửa literal thành số:
+The editor displays the message next to `"100"`, while the API still emits `DSL-TYPE-012`, `arguments`, and the source range. The user fixes the literal to a number:
 
 ~~~text
 where total > 100
 ~~~
 
-Diagnostic biến mất sau khi phân tích lại. Nếu locale thay đổi từ en-US sang vi-VN, cùng một lỗi trước khi sửa sẽ được diễn đạt bằng ngôn ngữ mới, nhưng mã lỗi và vị trí vẫn như cũ.
+The diagnostic clears upon re-analysis. Switching locale from `en-US` to `vi-VN` before fixing re-renders the exact same issue in the new language, with code and location unchanged.
 
-Ví dụ này thể hiện ranh giới giữa phân tích cú pháp, kiểm tra kiểu, dữ liệu diagnostic và lớp localization.
+This example illustrates the boundary between parsing, type checking, diagnostic data, and the localization layer.
 
-## 23. Kết luận
+## 23. Conclusion
 
-Bản địa hóa thông báo trong DSL là quá trình chuyển diagnostic có cấu trúc thành nội dung dễ hiểu theo locale của người dùng. Diagnostic nên giữ mã lỗi, severity, message key, arguments có kiểu và source range độc lập với câu chữ. Parser và semantic analyzer chỉ phát hiện vấn đề và cung cấp dữ liệu; message resolver chọn catalog, áp dụng fallback và định dạng nội dung cho CLI, IDE, API hoặc log.
+Message localization in a DSL transforms structured diagnostics into clear prose tailored to the user's locale. Diagnostics should preserve error codes, severity, message keys, typed arguments, and source ranges independently of wording. Parsers and semantic analyzers detect issues and emit structured data; message resolvers pick catalogs, apply fallbacks, and format messages for CLIs, IDEs, APIs, or logs.
 
-Khi thiết kế, cần dùng message key ổn định, không dịch identifier hoặc cú pháp nguồn, không ghép câu theo quy tắc của một ngôn ngữ, đồng thời hỗ trợ pluralization, định dạng số/ngày giờ, locale fallback và nội dung nhiều dòng. Catalog cần có ghi chú ngữ cảnh, kiểm tra placeholder và quy trình quản lý bản dịch theo phiên bản.
+In design, use stable message keys, leave source identifiers and syntax untranslated, avoid concatenating phrases under single-language rules, and support pluralization, date/number formatting, locale fallback, and multiline related info. Catalogs require context notes, placeholder validation, and versioned translation governance.
 
-Một hệ thống chẩn đoán được bản địa hóa tốt giúp người dùng hiểu và sửa lỗi bằng ngôn ngữ quen thuộc mà vẫn giữ được dữ liệu kỹ thuật nhất quán cho parser, editor, CI và các công cụ tự động.
-
+A well-localized diagnostic system helps users understand and resolve mistakes in their preferred language while preserving consistent technical metadata for parsers, editors, CI, and automation tools.

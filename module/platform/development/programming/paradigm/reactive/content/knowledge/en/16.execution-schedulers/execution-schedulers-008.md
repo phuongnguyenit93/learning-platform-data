@@ -1,19 +1,19 @@
-# Xử lý đồng thời khác với chia dữ liệu để chạy song song
+# Concurrency Differs from Splitting Data for Parallelism
 
-## Hai khái niệm thường bị gọi nhầm tên
+## Two concepts often called by the wrong name
 
-Trong ứng dụng Java, một pipeline có thể xử lý nhiều công việc đang chờ cùng lúc mà không thực hiện các phép tính trên nhiều CPU core cùng một thời điểm. Ngược lại, một phép tính có thể được chia thành nhiều phần và chạy thật sự đồng thời trên nhiều core. Hai cách tổ chức này giải quyết các vấn đề khác nhau:
+In a Java application, a pipeline can handle many waiting tasks at once without performing computations on multiple CPU cores at the exact same instant. Conversely, a computation can be split into multiple parts and executed genuinely simultaneously across multiple cores. These two organizational approaches solve different problems:
 
-- **Xử lý đồng thời (concurrency)** là tổ chức nhiều công việc có khoảng thời gian thực thi chồng lấn. Hệ thống có thể chuyển qua lại giữa các công việc, hoặc để nhiều công việc tiến triển độc lập. Chúng không bắt buộc chạy cùng một thời điểm.
-- **Xử lý song song (parallelism)** là thực thi nhiều phần công việc tại cùng một thời điểm, thường trên nhiều core hoặc bộ xử lý. Muốn có parallelism thực sự, hệ thống cần có tài nguyên thực thi đồng thời và công việc phải được phân chia phù hợp.
+- **Concurrency** is structuring multiple tasks with overlapping execution lifetimes. The system can switch between tasks or let multiple tasks make progress independently. They do not have to execute at the exact same instant.
+- **Parallelism** is executing multiple parts of work at the exact same instant, typically across multiple cores or processors. To achieve true parallelism, the system needs simultaneous execution resources and the work must be partitioned appropriately.
 
-Concurrency nói về cách quản lý nhiều công việc đang hoạt động; parallelism nói về việc nhiều công việc có thực sự chạy cùng lúc hay không. Một hệ thống có thể hỗ trợ concurrency cao trên một event loop duy nhất nhờ I/O không chặn. Một phép tính CPU có thể được chia thành nhiều phần để tận dụng nhiều core, nhưng việc chia nhỏ cũng có chi phí điều phối và kết hợp kết quả.
+Concurrency is about managing many active tasks; parallelism is about whether multiple tasks actually execute at the same instant. A system can support high concurrency on a single event loop thanks to non-blocking I/O. A CPU computation can be split into multiple parts to utilize multiple cores, though splitting also incurs coordination and result-merging overhead.
 
-Trong Reactive Programming với Java, cần phân biệt hai khái niệm này khi sử dụng `flatMap`, `ParallelFlux`, `Schedulers.parallel()`, `publishOn` và `subscribeOn`. Các toán tử có thể tạo nhiều tác vụ đang chờ, đổi luồng thực thi hoặc chia dữ liệu thành nhiều rail; những hành vi đó không tương đương nhau.
+In Reactive Programming with Java, you must distinguish these two concepts when using `flatMap`, `ParallelFlux`, `Schedulers.parallel()`, `publishOn`, and `subscribeOn`. Operators can create multiple pending tasks, switch execution threads, or split data into rails; those behaviors are not equivalent.
 
-## Concurrency: nhiều công việc cùng tiến triển
+## Concurrency: multiple tasks making progress together
 
-Giả sử một API cần tải thông tin từ ba dịch vụ: hồ sơ, địa chỉ và lịch sử đơn hàng. Mỗi lời gọi chủ yếu chờ phản hồi mạng. Nếu thực hiện tuần tự, lời gọi thứ hai chỉ bắt đầu sau khi lời gọi thứ nhất hoàn tất, rồi mới đến lời gọi thứ ba. Nếu các client hỗ trợ I/O bất đồng bộ, có thể khởi chạy cả ba và chờ chúng hoàn tất:
+Suppose an API needs to load information from three services: profile, address, and order history. Each call mainly waits for a network response. If executed sequentially, the second call only starts after the first completes, followed by the third. If the clients support asynchronous I/O, all three can be started and awaited together:
 
 ```java
 import java.util.List;
@@ -27,63 +27,63 @@ Mono<UserOverview> overview = Mono.zip(profile, address, orders)
     .map(tuple -> new UserOverview(tuple.getT1(), tuple.getT2(), tuple.getT3()));
 ```
 
-Ba publisher có thể cùng có request đang chờ. Trong thời gian một request đợi mạng, runtime có thể xử lý tín hiệu hoặc công việc khác. Điều này làm giảm thời gian chờ tổng so với cách gọi tuần tự, nhưng không có nghĩa ba phép tính CPU đang chạy song song trên ba core. Phần lớn thời gian của ví dụ là chờ I/O.
+All three publishers can have requests pending simultaneously. While one request waits on the network, the runtime can process signals or other work. This reduces total wait time compared to sequential calls, but does not mean three CPU computations are running in parallel on three cores. Most of the time in this example is spent waiting on I/O.
 
-Concurrency đặc biệt hữu ích cho I/O-bound work: gọi HTTP, truy vấn reactive database, nhận message hoặc chờ sự kiện. Trong một client non-blocking, nhiều request có thể cùng đang in-flight mà không cần một thread riêng bị giữ cho từng request. Event loop có thể xử lý callback khi dữ liệu sẵn sàng.
+Concurrency is especially useful for I/O-bound work: HTTP calls, reactive database queries, receiving messages, or waiting on events. In a non-blocking client, many requests can be in-flight simultaneously without dedicating a held thread per request. The event loop can process callbacks when data becomes ready.
 
-### Concurrency không bắt buộc có nhiều thread
+### Concurrency does not require multiple threads
 
-Một event loop duy nhất có thể luân phiên xử lý callback của hàng nghìn kết nối. Tại một thời điểm, event loop chỉ chạy một đoạn mã trên một thread, nhưng nhiều thao tác I/O vẫn đang chờ bên ngoài và có thể hoàn tất độc lập. Đây là concurrency mà không cần parallelism trên CPU.
+A single event loop can interleave callbacks for thousands of connections. At any instant, the event loop runs only one piece of code on one thread, yet many I/O operations are still waiting externally and can complete independently. This is concurrency without CPU parallelism.
 
-Mô hình thời gian khái quát:
+Conceptual timeline model:
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu request A"] --> B["Gửi I/O A và tiếp tục"]
-    B --> C["Bắt đầu request B"]
-    C --> D["Gửi I/O B và tiếp tục"]
-    D --> E["Xử lý callback khi A sẵn sàng"]
-    E --> F["Xử lý callback khi B sẵn sàng"]
+    A["Start request A"] --> B["Send I/O A and continue"]
+    B --> C["Start request B"]
+    C --> D["Send I/O B and continue"]
+    D --> E["Handle callback when A is ready"]
+    E --> F["Handle callback when B is ready"]
 ```
 
-Các bước xử lý callback được thực hiện trên event loop theo từng đoạn ngắn; trong khi đó, thao tác I/O của A và B có thể cùng chờ bên ngoài. Khi một callback hoàn tất, event loop quay lại xử lý công việc tiếp theo. Vì vậy, không nên đánh giá concurrency chỉ bằng số thread.
+Callback steps execute on the event loop in short bursts; meanwhile, I/O operations for A and B can wait externally at the same time. When one callback finishes, the event loop returns to handle the next piece of work. Therefore, you should not judge concurrency merely by thread count.
 
-## Parallelism: chia công việc để chạy trên nhiều core
+## Parallelism: splitting work to run across multiple cores
 
-Parallelism phù hợp khi công việc chủ yếu tiêu thụ CPU và có thể chia thành các phần tương đối độc lập: tính toán thống kê trên tập dữ liệu lớn, biến đổi ảnh, tính điểm nhiều đối tượng hoặc xử lý từng bản ghi với hàm CPU-bound.
+Parallelism fits when work is primarily CPU-intensive and can be divided into relatively independent parts: statistical calculations over large datasets, image transformations, scoring many objects, or processing each record with a CPU-bound function.
 
-Nếu chạy một phép tính nặng trên một thread, core đó thực hiện các bước tính lần lượt. Khi chia dữ liệu thành nhiều phần và chạy các phần trên nhiều worker, nhiều core có thể thực thi cùng lúc. Kết quả cuối thường cần được ghép lại sau khi các phần hoàn tất.
+If a heavy calculation runs on a single thread, that core executes the steps one after another. When data is divided into parts and run across multiple workers, multiple cores can execute at the same time. Final results usually need to be merged after the parts complete.
 
 ```mermaid
 flowchart TD
-    A["Tập dữ liệu đầu vào"] --> B["Chia thành các phần"]
-    B --> C["Phần 1 trên worker 1"]
-    B --> D["Phần 2 trên worker 2"]
-    B --> E["Phần 3 trên worker 3"]
-    C --> F["Ghép kết quả"]
+    A["Input dataset"] --> B["Split into parts"]
+    B --> C["Part 1 on worker 1"]
+    B --> D["Part 2 on worker 2"]
+    B --> E["Part 3 on worker 3"]
+    C --> F["Merge results"]
     D --> F
     E --> F
 ```
 
-Chia dữ liệu không tự bảo đảm tốc độ tăng tuyến tính. Nếu các phần quá nhỏ, chi phí lập lịch và ghép kết quả có thể lớn hơn lợi ích. Nếu các phần chia sẻ trạng thái mutable, cần đồng bộ hóa hoặc thiết kế lại để tránh race condition. Nếu một phần mất nhiều thời gian hơn phần khác, các worker còn lại có thể phải chờ phần chậm nhất trước khi có kết quả cuối.
+Splitting data does not guarantee linear speedup. If parts are too small, scheduling and result-merging costs can outweigh the benefit. If parts share mutable state, synchronization or redesign is needed to avoid race conditions. If one part takes much longer than others, remaining workers may have to wait for the slowest part before producing the final result.
 
-## Phân biệt bằng tình huống thực tế
+## Distinguishing through practical scenarios
 
-| Tình huống | Nhu cầu chính | Lý do |
+| Scenario | Primary need | Reason |
 |---|---|---|
-| Gửi đồng thời nhiều request HTTP non-blocking | Concurrency | Nhiều request đang chờ và hoàn tất độc lập |
-| Nhận sự kiện từ nhiều kết nối trên event loop | Concurrency | Một thread điều phối nhiều nguồn I/O |
-| Tính checksum cho các khối file độc lập | Parallelism | Có thể chia phép tính CPU thành nhiều phần |
-| Tính tổng dữ liệu lớn bằng nhiều worker | Parallelism | Nhiều phần dữ liệu được xử lý cùng lúc rồi ghép kết quả |
-| Gọi một API blocking trên `boundedElastic` | Concurrency được cô lập bằng pool thread | Thread bị giữ khi chờ, pool cho phép các tác vụ khác tiến triển trên worker khác |
-| Dùng `flatMap` để gọi nhiều dịch vụ reactive | Concurrency | Nhiều publisher con có thể đang hoạt động cùng lúc |
-| Dùng `ParallelFlux.runOn` để biến đổi phần tử CPU-bound | Parallelism | Dữ liệu được chia thành các rail và chạy trên nhiều worker |
+| Sending many non-blocking HTTP requests concurrently | Concurrency | Many requests waiting and completing independently |
+| Receiving events from many connections on an event loop | Concurrency | One thread multiplexes multiple I/O sources |
+| Computing checksums for independent file chunks | Parallelism | CPU computation can be split into parts |
+| Summing large datasets across multiple workers | Parallelism | Multiple data chunks processed simultaneously then merged |
+| Calling a blocking API on `boundedElastic` | Concurrency isolated via a thread pool | Thread is held while waiting; pool lets other tasks progress on other workers |
+| Using `flatMap` to call multiple reactive services | Concurrency | Multiple inner publishers can be active at once |
+| Using `ParallelFlux.runOn` to transform CPU-bound elements | Parallelism | Data is split into rails and run across multiple workers |
 
-Một ứng dụng thực tế thường cần cả hai. Ví dụ, hệ thống có thể nhận nhiều request đồng thời, rồi với mỗi request lại chia một phép tính CPU lớn thành nhiều phần chạy song song. Cần giới hạn cả số request in-flight lẫn số tác vụ CPU đang chạy để tránh quá tải.
+A real application often needs both. For instance, a system may accept many concurrent requests, and for each request split a large CPU calculation into parallel parts. Both the number of in-flight requests and active CPU tasks must be bounded to prevent overload.
 
-## flatMap tạo concurrency, không tự động chia CPU
+## flatMap creates concurrency, not automatic CPU splitting
 
-`flatMap` nhận mỗi phần tử từ nguồn chính, tạo một publisher con và hợp nhất tín hiệu từ các publisher con đó. Có thể giới hạn số publisher con hoạt động đồng thời bằng tham số `concurrency`:
+`flatMap` takes each element from the main source, creates an inner publisher, and merges signals from those inner publishers. You can limit the number of concurrently active inner publishers with the `concurrency` parameter:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -95,36 +95,36 @@ Flux<Profile> profiles = userIds.flatMap(
 );
 ```
 
-Với `concurrency = 32`, Reactor cho phép tối đa 32 publisher con được subscribe đồng thời theo cơ chế của toán tử. Nếu `profileClient` là client reactive non-blocking, nhiều request có thể cùng chờ phản hồi. Đây là concurrency hữu ích cho I/O-bound work. Thứ tự kết quả có thể khác thứ tự `userIds`, vì kết quả được phát khi các publisher con hoàn tất.
+With `concurrency = 32`, Reactor allows up to 32 inner publishers to be subscribed concurrently according to the operator's mechanics. If `profileClient` is a non-blocking reactive client, many requests can wait for responses together. This is useful concurrency for I/O-bound work. Result order may differ from `userIds` order, because results are emitted as inner publishers complete.
 
-`flatMap` không tự động chuyển mỗi hàm ánh xạ sang một core khác. Nếu publisher con thực hiện phép tính đồng bộ trên thread hiện tại, việc tăng `concurrency` không đồng nghĩa phép tính đó chạy song song. Ví dụ:
+`flatMap` does not automatically move each mapping function to a different core. If the inner publisher performs a synchronous calculation on the current thread, increasing `concurrency` does not mean that calculation runs in parallel. Example:
 
 ```java
 Flux<Integer> calculated = Flux.range(1, 100)
     .flatMap(number -> Mono.just(expensiveCpuCalculation(number)), 8);
 ```
 
-`Mono.just(...)` nhận đối số đã được Java tính ngay khi biểu thức được đánh giá. Phép tính `expensiveCpuCalculation` vì thế chạy đồng bộ trong luồng đang phát phần tử; chỉ thêm `flatMap(..., 8)` không chuyển phép tính đó sang tám worker. Đây là lỗi phổ biến khi nhầm concurrency của publisher con với parallelism của phép tính.
+`Mono.just(...)` receives an argument already evaluated by Java when the expression runs. `expensiveCpuCalculation` therefore runs synchronously on the thread emitting elements; merely adding `flatMap(..., 8)` does not distribute that calculation across eight workers. This is a common mistake when confusing inner-publisher concurrency with computational parallelism.
 
-Nếu mỗi publisher con đại diện cho một thao tác I/O non-blocking, `flatMap` có thể giúp các thao tác cùng tiến triển. Nếu mỗi phần tử cần một phép tính CPU độc lập, hãy dùng cơ chế chia rail hoặc chuyển phép tính sang scheduler CPU phù hợp.
+If each inner publisher represents a non-blocking I/O operation, `flatMap` lets operations progress together. If each element requires an independent CPU calculation, use rail splitting or move the calculation to an appropriate CPU scheduler.
 
-### Giới hạn concurrency là giới hạn tải, không phải số core
+### Concurrency limit is a load limit, not a core count
 
-Tham số concurrency của `flatMap` thường dùng để giới hạn số publisher con đang hoạt động. Nó có thể lớn hơn hoặc nhỏ hơn số CPU core. Với dịch vụ HTTP, giới hạn nên dựa vào connection pool, rate limit, khả năng của dịch vụ đích và bộ nhớ. Với công việc CPU-bound, tăng số publisher con mà không có scheduler song song không tạo thêm năng lực CPU.
+The concurrency parameter of `flatMap` is typically used to limit active inner publishers. It can be larger or smaller than the CPU core count. For HTTP services, the limit should be based on connection pools, rate limits, target service capacity, and memory. For CPU-bound work, raising inner-publisher count without a parallel scheduler adds no CPU capacity.
 
-Ví dụ, nếu một dịch vụ chỉ cho phép tối đa 20 request đồng thời, `flatMap(..., 20)` giúp giới hạn số nhánh gọi dịch vụ. Nếu tăng lên 200, ứng dụng có thể tạo thêm hàng đợi và tải lên dịch vụ đích mà không cải thiện thông lượng thực tế.
+For example, if a service only allows up to 20 concurrent requests, `flatMap(..., 20)` limits the branches calling the service. Raising it to 200 can add queueing and load to the target service without improving actual throughput.
 
-## flatMap, flatMapSequential và concatMap
+## flatMap, flatMapSequential, and concatMap
 
-Ba toán tử thường được dùng để kết hợp publisher con, nhưng khác nhau về concurrency và thứ tự:
+Three operators are commonly used to compose inner publishers, differing in concurrency and ordering:
 
-| Toán tử | Xử lý publisher con | Thứ tự đầu ra | Khi phù hợp |
+| Operator | Inner publisher handling | Output order | When suitable |
 |---|---|---|---|
-| `flatMap` | Có thể subscribe nhiều publisher con cùng lúc | Theo thời điểm phát kết quả | Các tác vụ độc lập, ưu tiên thông lượng |
-| `flatMapSequential` | Có thể subscribe đồng thời nhưng giữ thứ tự nguồn khi phát | Theo thứ tự đầu vào | Cần concurrency nhưng đầu ra phải có thứ tự |
-| `concatMap` | Xử lý publisher con tuần tự | Theo thứ tự đầu vào | Tác vụ phụ thuộc thứ tự hoặc cần giới hạn một nhánh tại một thời điểm |
+| `flatMap` | Can subscribe to multiple inner publishers at once | By completion/emission time | Independent tasks prioritizing throughput |
+| `flatMapSequential` | Can subscribe concurrently but preserves source order when emitting | Input order | Concurrency needed yet output must be ordered |
+| `concatMap` | Processes inner publishers sequentially | Input order | Order-dependent tasks or limiting to one branch at a time |
 
-Ví dụ dùng `flatMapSequential` để tải nhiều hồ sơ đồng thời nhưng giữ thứ tự ID đầu vào:
+Example using `flatMapSequential` to load multiple profiles concurrently while preserving input ID order:
 
 ```java
 Flux<Profile> orderedProfiles = userIds.flatMapSequential(
@@ -134,9 +134,9 @@ Flux<Profile> orderedProfiles = userIds.flatMapSequential(
 );
 ```
 
-Publisher con có thể hoàn tất không theo thứ tự, nhưng kết quả được phát theo thứ tự của `userIds`. Điều này có thể cần bộ đệm nếu một publisher con đầu luồng chậm hơn các publisher phía sau. Giữ thứ tự thường đánh đổi thêm bộ nhớ và độ trễ.
+Inner publishers can complete out of order, yet results are emitted in `userIds` order. This can require buffering if an earlier inner publisher is slower than later ones. Preserving order usually trades off additional memory and latency.
 
-Nếu chỉ cần một request phụ hoạt động tại một thời điểm, `concatMap` diễn đạt rõ hơn:
+If only one sub-request should be active at a time, `concatMap` expresses that more clearly:
 
 ```java
 Flux<Receipt> receipts = paymentCommands.concatMap(
@@ -144,11 +144,11 @@ Flux<Receipt> receipts = paymentCommands.concatMap(
 );
 ```
 
-Trong ví dụ, lệnh thanh toán tiếp theo chỉ được xử lý sau khi publisher của lệnh hiện tại hoàn tất. Điều này giúp giới hạn concurrency xuống một ở nhánh đó; nó không phải cách tận dụng parallelism.
+In this example, the next payment command is only processed after the current command's publisher completes. This caps concurrency at one in that branch; it is not a way to leverage parallelism.
 
-## ParallelFlux: chia dữ liệu thành các rail
+## ParallelFlux: splitting data into rails
 
-Reactor cung cấp `parallel()` để chia một `Flux` thành nhiều rail (nhánh xử lý song song). Tuy nhiên, gọi `parallel()` đơn thuần mới tạo cấu trúc phân chia; cần gọi `runOn(scheduler)` để chỉ định nơi các rail thực thi.
+Reactor provides `parallel()` to divide a `Flux` into multiple rails (parallel processing lanes). However, calling `parallel()` alone only creates the partitioning structure; `runOn(scheduler)` must be called to specify where the rails execute.
 
 ```java
 import reactor.core.publisher.Flux;
@@ -161,19 +161,19 @@ Flux<Integer> results = Flux.range(1, 1_000)
     .sequential();
 ```
 
-`parallel(4)` chia nguồn thành bốn rail. `runOn(Schedulers.parallel())` sắp lịch xử lý các rail trên scheduler dành cho công việc CPU. `map` chạy trong các rail đó; `sequential()` hợp nhất kết quả trở lại thành một `Flux` để các toán tử downstream tiếp tục xử lý theo một luồng tín hiệu.
+`parallel(4)` splits the source into four rails. `runOn(Schedulers.parallel())` schedules processing of the rails on the scheduler meant for CPU work. `map` runs within those rails; `sequential()` merges the results back into a single `Flux` so downstream operators can continue processing as one signal stream.
 
-`sequential()` không khôi phục thứ tự ban đầu của nguồn. Các rail có thể xử lý và phát kết quả theo tiến độ khác nhau; khi hợp nhất, thứ tự tổng thể có thể khác thứ tự đầu vào. Nếu nghiệp vụ yêu cầu thứ tự, cần gắn chỉ số rồi sắp xếp sau khi hoàn tất, hoặc chọn chiến lược khác có giữ thứ tự. Việc sắp xếp toàn bộ lại cần giữ dữ liệu trong bộ nhớ và có chi phí riêng.
+`sequential()` does not restore the source's original ordering. Rails can process and emit results at different speeds; when merged, the overall order may differ from input order. If business rules require ordering, attach indices and sort after completion, or choose another order-preserving strategy. Sorting everything again requires holding data in memory and has its own cost.
 
-### parallelism và số rail
+### parallelism and rail count
 
-Không nhất thiết phải chọn số rail bằng số CPU core trong mọi trường hợp. `Schedulers.parallel()` được thiết kế cho tác vụ tính toán ngắn và có số worker mặc định dựa trên số processor có thể sử dụng. Số rail quyết định mức phân chia dữ liệu; số worker và khả năng scheduler quyết định mức thực thi thực tế. Nếu tạo nhiều rail hơn worker, một số rail phải chờ được lập lịch.
+The number of rails does not always have to equal the CPU core count. `Schedulers.parallel()` is designed for short computational tasks and has a default worker count based on available processors. The rail count determines how data is partitioned; worker count and scheduler capacity determine actual execution. If you create more rails than workers, some rails must wait to be scheduled.
 
-Nên bắt đầu với parallelism gần số core khả dụng cho phép tính CPU-bound, sau đó đo throughput, độ trễ, CPU utilization và chi phí bộ nhớ. Không tăng số rail chỉ để làm con số concurrency lớn hơn.
+Start with parallelism close to available cores for CPU-bound computations, then measure throughput, latency, CPU utilization, and memory cost. Do not increase rail counts just to make concurrency numbers look bigger.
 
-## publishOn không đồng nghĩa với parallel
+## publishOn is not synonymous with parallel
 
-`publishOn(scheduler)` chuyển việc xử lý các tín hiệu ở phía downstream sang worker của scheduler. Với một subscription thông thường, các tín hiệu downstream được xử lý tuần tự trên worker đó. `publishOn` tạo ranh giới thực thi và có thể dùng hàng đợi prefetch, nhưng không tự chia một phần tử thành nhiều phần hoặc chạy toán tử downstream trên nhiều core cùng lúc.
+`publishOn(scheduler)` shifts processing of downstream signals onto a scheduler worker. For a normal subscription, downstream signals are processed sequentially on that worker. `publishOn` creates an execution boundary and may use a prefetch queue, but does not automatically split an element into parts or run downstream operators across multiple cores simultaneously.
 
 ```java
 import reactor.core.publisher.Flux;
@@ -185,13 +185,13 @@ Flux<Integer> values = Flux.range(1, 10)
     .map(this::expensiveCpuCalculation);
 ```
 
-Trong ví dụ này, bước đầu có thể chạy trên thread thực hiện subscription; các bước sau `publishOn` chạy trên worker được chọn. Tuy tên scheduler là `parallel`, một pipeline đơn với một `publishOn` vẫn chỉ chuyển tín hiệu của subscription đó qua một worker tại một thời điểm. Nó không tự chia mười phần tử thành nhiều rail.
+In this example, the first step may run on the thread performing subscription; steps after `publishOn` run on the selected worker. Even though the scheduler is named `parallel`, a single pipeline with one `publishOn` still passes that subscription's signals through one worker at a time. It does not automatically split the ten elements into multiple rails.
 
-Để chạy các phần tử trên nhiều rail, dùng `parallel().runOn(...)`. Để chỉ chuyển một đoạn pipeline sang worker khác, dùng `publishOn`. Hai công cụ giải quyết hai nhu cầu khác nhau.
+To run elements across multiple rails, use `parallel().runOn(...)`. To merely move a pipeline segment onto another worker, use `publishOn`. The two tools solve two different needs.
 
-## subscribeOn và vị trí thực thi nguồn
+## subscribeOn and where the source executes
 
-`subscribeOn(scheduler)` điều phối quá trình subscription và việc thực thi nguồn upstream trên scheduler được chỉ định. Nó thường được dùng khi nguồn bắt đầu bằng một lời gọi đồng bộ hoặc blocking cần chạy khỏi thread gọi:
+`subscribeOn(scheduler)` schedules the subscription process and upstream source execution on the specified scheduler. It is commonly used when a source starts with a synchronous or blocking call that needs to run off the calling thread:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -201,42 +201,42 @@ Mono<Record> record = Mono.fromCallable(() -> legacyRepository.load(recordId))
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-`fromCallable` trì hoãn lời gọi `legacyRepository.load` đến lúc có subscription. `subscribeOn(boundedElastic())` chuyển việc thực thi lời gọi đó sang scheduler phù hợp để cô lập tác vụ blocking. Nó không làm API repository trở thành non-blocking; thread worker vẫn bị giữ trong khi phương thức chờ I/O.
+`fromCallable` defers calling `legacyRepository.load` until subscription. `subscribeOn(boundedElastic())` moves execution of that call onto an appropriate scheduler to isolate the blocking task. It does not make the repository API non-blocking; the worker thread remains held while the method waits for I/O.
 
-Nếu nguồn đã là client reactive non-blocking, không cần đưa nó sang `boundedElastic` chỉ vì nó thực hiện I/O. Hãy để client sử dụng cơ chế event loop hoặc scheduler mà thư viện thiết kế. Dùng `boundedElastic` cho blocking API là một biện pháp cô lập khi chưa thể dùng driver non-blocking.
+If the source is already a non-blocking reactive client, there is no need to move it to `boundedElastic` just because it performs I/O. Let the client use the event loop or scheduler designed by the library. Using `boundedElastic` for blocking APIs is an isolation measure when non-blocking drivers cannot yet be used.
 
-## Chọn scheduler theo loại công việc
+## Choosing a scheduler by workload type
 
-Reactor có các scheduler phục vụ các mô hình thực thi khác nhau:
+Reactor has schedulers serving different execution models:
 
-| Scheduler | Mục đích thường dùng | Điều cần tránh |
+| Scheduler | Common purpose | What to avoid |
 |---|---|---|
-| `Schedulers.parallel()` | Công việc CPU-bound ngắn, không chặn | I/O blocking hoặc tác vụ chờ lâu trên worker |
-| `Schedulers.boundedElastic()` | Cô lập tác vụ blocking, như API JDBC hoặc thư viện legacy | Dùng thay thế cho client reactive non-blocking; tạo quá nhiều tác vụ không giới hạn |
-| `Schedulers.single()` | Công việc cần thực thi tuần tự trên một worker | Đặt tác vụ blocking dài làm nghẽn mọi công việc dùng scheduler đó |
-| `Schedulers.immediate()` | Thực thi ngay trên thread hiện tại | Mong đợi chuyển thread hoặc tạo concurrency |
+| `Schedulers.parallel()` | Short, non-blocking CPU-bound work | Blocking I/O or long-waiting tasks on workers |
+| `Schedulers.boundedElastic()` | Isolating blocking tasks, such as JDBC APIs or legacy libraries | Replacing non-blocking reactive clients; spawning unbounded tasks |
+| `Schedulers.single()` | Work requiring sequential execution on one worker | Putting long blocking tasks that stall all work on that scheduler |
+| `Schedulers.immediate()` | Immediate execution on the current thread | Expecting thread switching or creating concurrency |
 
-Scheduler quyết định nơi tác vụ được thực thi; nó không tự quyết định dữ liệu được chia thành bao nhiêu phần. `parallel` là pool worker dành cho CPU, nhưng một pipeline dùng `publishOn(parallel())` vẫn không tự động thành nhiều rail. `boundedElastic` có thể chạy nhiều tác vụ blocking trên các worker khác nhau, tạo concurrency, nhưng không phải lựa chọn tối ưu để chia một phép tính CPU thành nhiều phần.
+A scheduler determines where a task executes; it does not automatically decide into how many parts data is split. `parallel` is a CPU worker pool, yet a pipeline using `publishOn(parallel())` still does not automatically become multi-rail. `boundedElastic` can run multiple blocking tasks across different workers, creating concurrency, yet is not the optimal choice for splitting a CPU calculation into multiple parts.
 
-## I/O-bound và CPU-bound cần chiến lược khác nhau
+## I/O-bound and CPU-bound need different strategies
 
-**I/O-bound** là công việc thường dành phần lớn thời gian chờ hệ thống bên ngoài: mạng, đĩa, cơ sở dữ liệu hoặc message broker. Mục tiêu thường là có nhiều request đang hoạt động mà không giữ một thread cho mỗi lần chờ. Ưu tiên API reactive non-blocking và điều chỉnh concurrency theo giới hạn dịch vụ, connection pool và backpressure.
+**I/O-bound** work usually spends most of its time waiting on external systems: network, disk, database, or message broker. The goal is typically having many active requests without holding a thread per wait. Prefer non-blocking reactive APIs and tune concurrency to service limits, connection pools, and backpressure.
 
-**CPU-bound** là công việc dành phần lớn thời gian tính toán: mã hóa, nén, biến đổi ảnh, tính thống kê hoặc thuật toán. Mục tiêu là sử dụng hiệu quả số core khả dụng. Chia dữ liệu thành rail với `ParallelFlux` hoặc dùng một cơ chế executor song song có giới hạn có thể phù hợp.
+**CPU-bound** work spends most of its time computing: encryption, compression, image transformation, statistics, or algorithms. The goal is efficiently utilizing available cores. Splitting data into rails with `ParallelFlux` or using a bounded parallel executor mechanism can be appropriate.
 
-| Đặc điểm | I/O-bound | CPU-bound |
+| Characteristic | I/O-bound | CPU-bound |
 |---|---|---|
-| Nút thắt | Thời gian chờ mạng, đĩa hoặc dịch vụ | Năng lực tính toán của CPU |
-| Cách tăng khả năng phục vụ | Nhiều thao tác non-blocking in-flight | Chia công việc trên nhiều core |
-| Công cụ Reactor thường dùng | Client reactive, `flatMap` với concurrency giới hạn | `parallel().runOn(Schedulers.parallel())` |
-| Cấu hình quan trọng | Timeout, connection pool, concurrency, demand | Số rail, số worker, kích thước phần việc |
-| Rủi ro | Quá tải dịch vụ đích, hàng đợi request tăng | Oversubscription, contention, chi phí ghép kết quả |
+| Bottleneck | Network, disk, or service wait time | CPU compute capacity |
+| How to scale serving capacity | Many in-flight non-blocking operations | Splitting work across multiple cores |
+| Common Reactor tools | Reactive clients, `flatMap` with bounded concurrency | `parallel().runOn(Schedulers.parallel())` |
+| Key configuration | Timeouts, connection pools, concurrency, demand | Rail count, worker count, chunk size |
+| Risk | Overloading target services, growing request queues | Oversubscription, contention, result-merging overhead |
 
-Một pipeline có thể gồm cả hai loại. Ví dụ, tải tài liệu qua HTTP là I/O-bound; giải nén và tính checksum sau khi tải là CPU-bound. Có thể dùng client non-blocking cho bước tải, sau đó chuyển dữ liệu sang một đoạn xử lý CPU có giới hạn. Cần kiểm soát số tài liệu tải cùng lúc để không tạo một lượng lớn tác vụ CPU chờ phía sau.
+One pipeline can include both types. For example, downloading documents over HTTP is I/O-bound; decompressing and computing checksums after download is CPU-bound. You can use a non-blocking client for the download step, then move data to a bounded CPU-processing segment. Control how many documents are downloaded concurrently so a huge backlog of pending CPU tasks does not pile up behind it.
 
-## Ví dụ kết hợp concurrency và parallelism
+## Example combining concurrency and parallelism
 
-Giả sử ứng dụng cần tải nhiều tệp và tính checksum cho mỗi tệp. Tải tệp là I/O-bound, còn checksum là CPU-bound. Có thể giới hạn số request tải đồng thời và đưa phần tính toán sang scheduler CPU:
+Suppose an application needs to download multiple files and compute a checksum for each file. Downloading files is I/O-bound, while checksumming is CPU-bound. You can limit concurrent downloads and move calculation to a CPU scheduler:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -251,40 +251,40 @@ Flux<ChecksumResult> checksums = fileIds.flatMap(
 );
 ```
 
-`flatMap(..., 12)` giới hạn tối đa 12 nhánh tải/xử lý đang hoạt động theo publisher con. `fileClient.download` được giả định là client reactive non-blocking. `publishOn(Schedulers.parallel())` chuyển phần xử lý phía sau sang worker CPU; tuy nhiên, trong ví dụ này mỗi nhánh publisher con vẫn xử lý tuần tự trên worker được cấp, chứ không chia nội dung của một tệp thành nhiều rail. Nhiều nhánh có thể được thực thi trên các worker khác nhau, nhưng giới hạn concurrency và scheduler vẫn cần được đo lường.
+`flatMap(..., 12)` limits up to 12 active download/processing branches per inner publisher. `fileClient.download` is assumed to be a non-blocking reactive client. `publishOn(Schedulers.parallel())` moves subsequent processing to a CPU worker; however, in this example each inner-publisher branch still processes sequentially on its assigned worker rather than splitting a single file's content across multiple rails. Multiple branches may execute across different workers, yet concurrency limits and schedulers still need measurement.
 
-Nếu checksum của từng tệp đủ lớn và có thể chia thành các khối độc lập, có thể thiết kế thêm một tầng chia dữ liệu song song riêng. Không nên áp dụng `parallel()` chỉ vì muốn chạy nhiều request HTTP; request non-blocking thường cần concurrency, còn parallelism nên dành cho phần tính toán thực sự.
+If each file's checksum is large enough and can be divided into independent blocks, a separate parallel data-splitting layer can be designed. Do not apply `parallel()` simply to run many HTTP requests; non-blocking requests typically need concurrency, whereas parallelism should be reserved for actual computation.
 
-## Những đánh đổi khi tăng concurrency hoặc parallelism
+## Trade-offs when increasing concurrency or parallelism
 
-Tăng concurrency có thể tăng số request in-flight và giúp che thời gian chờ I/O. Nhưng nếu tăng quá cao, ứng dụng có thể giữ nhiều buffer, tạo nhiều request hơn giới hạn của dịch vụ, tăng áp lực lên connection pool hoặc làm tăng độ trễ do hàng đợi.
+Increasing concurrency can raise in-flight requests and help hide I/O wait times. Yet if raised too high, the application may hold large buffers, issue more requests than a service's limit, increase pressure on connection pools, or raise queueing latency.
 
-Tăng parallelism có thể tận dụng nhiều core cho công việc CPU-bound. Nhưng nếu tạo quá nhiều worker hoặc rail, các thread sẽ cạnh tranh CPU, context switching tăng và hiệu suất có thể giảm. Với công việc nhỏ, chi phí chia dữ liệu, lập lịch và ghép kết quả có thể lớn hơn lợi ích.
+Increasing parallelism can utilize more cores for CPU-bound work. Yet if too many workers or rails are created, threads compete for CPU, context switching rises, and performance can degrade. For small tasks, splitting, scheduling, and merging costs can exceed the benefit.
 
-Khi tối ưu, hãy đo ít nhất:
+When tuning, measure at least:
 
-- Số tác vụ I/O đang in-flight và số publisher con đang hoạt động.
-- Độ trễ trung bình, percentile cao và thời gian chờ ở hàng đợi.
-- CPU utilization, số worker bận và thời gian chờ lập lịch.
-- Kích thước buffer, số phần tử prefetch và lượng dữ liệu giữ trong bộ nhớ.
-- Tỷ lệ lỗi, timeout, cancellation và giới hạn tốc độ từ dịch vụ đích.
+- Number of in-flight I/O operations and active inner publishers.
+- Average latency, high percentiles, and queue wait times.
+- CPU utilization, busy worker counts, and scheduling wait times.
+- Buffer sizes, prefetched elements, and memory retained.
+- Error rates, timeouts, cancellations, and rate limits from target services.
 
-Không nên chọn concurrency và parallelism chỉ từ một con số cấu hình mặc định. Hãy bắt đầu với giới hạn bảo thủ, đo trong điều kiện tải gần thực tế và điều chỉnh theo nút thắt quan sát được.
+Do not pick concurrency and parallelism solely from a default number. Start with conservative bounds, measure under realistic load conditions, and adjust according to observed bottlenecks.
 
-## Các ngộ nhận thường gặp
+## Common misconceptions
 
-- **Concurrency đồng nghĩa với parallelism:** nhiều công việc cùng tiến triển không có nghĩa chúng chạy cùng một thời điểm trên nhiều core.
-- **`flatMap` tự chia công việc CPU trên nhiều thread:** `flatMap` kết hợp publisher con; nó không tự đưa hàm đồng bộ sang scheduler song song.
-- **`Schedulers.parallel()` làm toàn bộ pipeline chạy song song:** scheduler cung cấp worker; `publishOn` chuyển một subscription sang worker, còn `parallel().runOn(...)` mới chia dữ liệu thành các rail.
-- **Tăng `flatMap` concurrency là tăng số core:** concurrency giới hạn số publisher con hoạt động, có thể lớn hơn số core khi các nhánh chủ yếu chờ I/O.
-- **`boundedElastic` biến blocking thành non-blocking:** nó cô lập thread bị chặn trong pool có giới hạn; bản chất API vẫn blocking.
-- **Parallelism luôn nhanh hơn:** chi phí lập lịch, contention, đồng bộ và ghép kết quả có thể làm chậm công việc nhỏ hoặc khó chia đều.
-- **`sequential()` khôi phục thứ tự đầu vào:** nó hợp nhất các rail thành một `Flux`, nhưng không bảo đảm thứ tự ban đầu.
+- **Concurrency means parallelism:** multiple tasks making progress together does not mean they execute at the exact same instant across multiple cores.
+- **`flatMap` automatically splits CPU work across threads:** `flatMap` composes inner publishers; it does not automatically move synchronous functions to a parallel scheduler.
+- **`Schedulers.parallel()` makes the whole pipeline run in parallel:** the scheduler provides workers; `publishOn` moves one subscription to a worker, whereas `parallel().runOn(...)` splits data into rails.
+- **Increasing `flatMap` concurrency increases core count:** concurrency bounds active inner publishers, which can exceed core count when branches mainly wait on I/O.
+- **`boundedElastic` turns blocking into non-blocking:** it isolates blocked threads in a bounded pool; the underlying API remains blocking.
+- **Parallelism is always faster:** scheduling, contention, synchronization, and merging costs can slow down small or unevenly divisible work.
+- **`sequential()` restores input order:** it merges rails into a `Flux`, but does not guarantee original order.
 
-## Quy trình lựa chọn mô hình thực thi
+## Process for choosing an execution model
 
-Khi thiết kế một pipeline Reactor, hãy xác định trước công việc chủ yếu chờ I/O hay tiêu thụ CPU. Với I/O non-blocking, dùng publisher reactive và giới hạn số nhánh `flatMap` theo khả năng của hệ thống đích. Với API blocking chưa thể thay thế, cô lập nó bằng `fromCallable` kết hợp `subscribeOn(Schedulers.boundedElastic())` và đặt timeout phù hợp.
+When designing a Reactor pipeline, first determine whether the work primarily waits on I/O or consumes CPU. For non-blocking I/O, use reactive publishers and bound `flatMap` branches to match the target system's capacity. For blocking APIs that cannot yet be replaced, isolate them with `fromCallable` combined with `subscribeOn(Schedulers.boundedElastic())` and set appropriate timeouts.
 
-Với phép tính CPU có thể chia độc lập, cân nhắc `parallel().runOn(Schedulers.parallel())`, chọn số rail hợp lý và quyết định cách hợp nhất kết quả. Dùng `publishOn` khi chỉ cần đổi worker cho phần downstream; không xem nó là cơ chế chia dữ liệu. Cuối cùng, kiểm tra thứ tự, demand, prefetch, cancellation và lượng dữ liệu chờ để bảo đảm mô hình thực thi phù hợp với yêu cầu nghiệp vụ.
+For CPU computations that can be partitioned independently, consider `parallel().runOn(Schedulers.parallel())`, choose a sensible rail count, and decide how to merge results. Use `publishOn` when only switching the worker for downstream; do not treat it as a data-splitting mechanism. Finally, check ordering, demand, prefetch, cancellation, and pending data volume to ensure the execution model fits business requirements.
 
-Concurrency giúp nhiều công việc cùng tiến triển và tận dụng thời gian chờ; parallelism chia công việc để nhiều bộ xử lý thực thi thật sự cùng lúc. Phân biệt đúng hai mục tiêu này giúp chọn toán tử và scheduler phù hợp, tránh tạo thread không cần thiết và kiểm soát được tải của pipeline reactive trong ứng dụng Java.
+Concurrency enables multiple tasks to progress together and utilize wait time; parallelism splits work so multiple processors truly execute at once. Distinguishing these two goals helps select the right operators and schedulers, avoid unnecessary threads, and control reactive pipeline load in Java applications.

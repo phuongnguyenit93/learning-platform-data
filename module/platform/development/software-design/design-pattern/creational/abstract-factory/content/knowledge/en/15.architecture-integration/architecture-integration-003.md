@@ -1,84 +1,84 @@
-# Phân biệt factory nghiệp vụ với chức năng khởi tạo và quản lý bean của container
+# Distinguishing a Business Factory from Container Bean Instantiation and Management
 
-## 1. Vì sao dễ nhầm hai loại “factory”?
+## 1. Why Are the Two Kinds of "Factory" Easily Confused?
 
-Khi học **Abstract Factory** trong nhóm *Creational Design Patterns*, chúng ta thường gặp các interface như `GUIFactory`, `PaymentFactory` hoặc `ShippingFactory`. Trong ứng dụng Java dùng Spring, ta lại gặp `BeanFactory`, `FactoryBean`, phương thức `@Bean` và các cơ chế tự động khởi tạo đối tượng. Vì cùng có chức năng tạo hoặc cung cấp đối tượng, những thành phần này dễ bị hiểu là cùng một mẫu thiết kế.
+When learning **Abstract Factory** in *Creational Design Patterns*, we often encounter interfaces like `GUIFactory`, `PaymentFactory`, or `ShippingFactory`. In Java applications using Spring, we also encounter `BeanFactory`, `FactoryBean`, `@Bean` methods, and automatic object instantiation mechanisms. Because they all create or supply objects, these components are easily mistaken for the same design pattern.
 
-Thực tế, chúng giải quyết các bài toán ở **hai cấp độ khác nhau**:
+In reality, they solve problems at **two different levels**:
 
-- **Factory nghiệp vụ (business/application factory)** trả lời câu hỏi: *Đối với một yêu cầu nghiệp vụ cụ thể, phải tạo những đối tượng nào để chúng tương thích và tuân thủ quy tắc nghiệp vụ?* Trong Abstract Factory, factory thường cung cấp **nhiều loại sản phẩm thuộc cùng một họ**.
-- **DI container** trả lời câu hỏi: *Khi lắp ghép ứng dụng, những đối tượng nào được đăng ký, khởi tạo, tiêm phụ thuộc và quản lý vòng đời như bean?*
+- **A business/application factory** answers the question: *For a specific business request, which objects must be created so they are compatible and follow business rules?* In Abstract Factory, the factory typically provides **multiple product types belonging to the same family**.
+- **A DI container** answers the question: *When assembling the application, which objects are registered, instantiated, dependency-injected, and lifecycle-managed as beans?*
 
-Một factory nghiệp vụ **có thể đồng thời là một bean do container quản lý**. Điều đó không biến factory thành chính container; trách nhiệm của nó vẫn là cung cấp các sản phẩm nghiệp vụ đúng hợp đồng.
+A business factory **can simultaneously be a container-managed bean**. That does not turn the factory into the container itself; its responsibility remains supplying business products in accordance with its contract.
 
-**Mục tiêu bài học:** đọc một thiết kế Java/Spring và chỉ ra được đâu là quy tắc tạo sản phẩm nghiệp vụ, đâu là hạ tầng tạo/tiêm bean, khi nào chúng phối hợp, và khi nào không nên đưa việc chọn sản phẩm vào container.
+**Lesson goal:** read a Java/Spring design and identify what is a business product-creation rule, what is bean-creation/injection infrastructure, when they cooperate, and when product selection should not be pushed into the container.
 
-## 2. So sánh trách nhiệm và vòng đời
+## 2. Comparing Responsibilities and Lifecycles
 
-| Tiêu chí | Factory nghiệp vụ theo Abstract Factory | DI container |
+| Criterion | Business factory per Abstract Factory | DI container |
 | --- | --- | --- |
-| Mục đích | Cung cấp **họ sản phẩm liên quan** phù hợp với yêu cầu nghiệp vụ. | Lắp ghép các đối tượng thành ứng dụng và quản lý các bean. |
-| Hợp đồng | Các phương thức như `createQuoteCalculator()`, `createShippingLabel()`. | Đăng ký bean, giải quyết phụ thuộc, chọn implementation, quản lý scope/lifecycle. |
-| Thời điểm tạo | Có thể ở lúc xử lý từng đơn hàng, phiên làm việc hoặc tác vụ. | Thường thiết lập phần lớn singleton khi khởi động; các scope khác có thể tạo theo nhu cầu. |
-| Tiêu chí chọn | Họ sản phẩm theo thông tin nghiệp vụ: đơn hàng dùng hãng vận chuyển nào? | Cấu hình container: kiểu bean, qualifier, profile, scope và điều kiện khai báo. |
-| Tính nhất quán | Ràng buộc các loại sản phẩm trong một họ: tính cước và tạo nhãn phải theo cùng hãng. | Không tự hiểu quy tắc nghiệp vụ “cùng một hãng” chỉ từ các kiểu bean. |
-| Vòng đời sản phẩm | Tùy cách factory hiện thực: `new`, cache, pool hoặc yêu cầu container cung cấp. | Quản lý vòng đời **bean mà container tạo** theo scope và cơ chế tương ứng. |
-| Phụ thuộc vào framework | Có thể viết bằng Java thuần, không cần Spring. | Gắn với API/cấu hình của framework DI cụ thể. |
-| Kiểm thử | Có thể dựng factory thật hoặc fake bằng Java thuần. | Có thể dùng integration test để kiểm tra context và cấu hình bean. |
+| Purpose | Supplies a **family of related products** matching business requirements. | Wires objects into an application and manages beans. |
+| Contract | Methods such as `createQuoteCalculator()`, `createShippingLabel()`. | Bean registration, dependency resolution, implementation selection, scope/lifecycle management. |
+| Creation timing | Can happen when handling each order, session, or task. | Usually sets up most singletons at startup; other scopes can be created on demand. |
+| Selection criterion | Product family based on business data: which carrier does the order use? | Container configuration: bean type, qualifier, profile, scope, and declaration conditions. |
+| Consistency | Constrains product types within one family: rate calculation and label generation must match the same carrier. | Does not inherently understand the "same carrier" business rule from bean types alone. |
+| Product lifecycle | Depends on how the factory is implemented: `new`, cache, pool, or requesting from the container. | Manages the lifecycle of **beans created by the container** according to their scope and corresponding mechanism. |
+| Framework dependency | Can be written in plain Java without Spring. | Tied to the API/configuration of a specific DI framework. |
+| Testing | Can build real or fake factories in plain Java. | Can use integration tests to verify context and bean configuration. |
 
-Một interface có tên `Factory` chưa chắc là **Abstract Factory** theo GoF. Để phân tích đúng, hãy xem nó có cung cấp **nhiều loại sản phẩm liên quan** và các concrete factory có thể thay thế nhau để tạo **những họ sản phẩm tương thích** hay không.
+An interface named `Factory` is not necessarily a GoF **Abstract Factory**. To analyze it properly, check whether it provides **multiple related product types** and whether concrete factories can be swapped to produce **compatible product families**.
 
-### 2.1. Thuật ngữ Spring không đồng nghĩa với Abstract Factory
+### 2.1. Spring Terminology Does Not Mean Abstract Factory
 
-- **`BeanFactory`** là một giao diện nền tảng của Spring container dùng để truy cập và quản lý bean. Tên có chữ *Factory* nhưng mục đích là quản lý đối tượng của container, không mặc nhiên thể hiện một họ sản phẩm nghiệp vụ.
-- **`FactoryBean<T>`** là cơ chế mở rộng của Spring cho phép một bean chuyên tạo hoặc cung cấp một loại đối tượng `T` theo cách riêng; nó không mặc nhiên là Abstract Factory tạo nhiều loại sản phẩm liên quan.
-- **`@Bean`** đánh dấu phương thức cấu hình trả về một đối tượng được đăng ký với container. Một phương thức `@Bean` trả về `ShippingFactory` có thể tạo **bean factory nghiệp vụ**, nhưng việc đăng ký bean và việc factory cấp product là hai giai đoạn riêng.
-- **`ObjectProvider<T>`** cho phép lấy bean từ container theo nhu cầu. Nó hữu ích khi product cũng cần được Spring quản lý, nhưng bản thân provider không diễn đạt quy tắc một họ nghiệp vụ.
+- **`BeanFactory`** is a foundational Spring container interface for accessing and managing beans. Its name includes *Factory*, but its purpose is container object management, not inherently representing a business product family.
+- **`FactoryBean<T>`** is a Spring extension mechanism allowing a bean to specialize in creating or providing a single type of object `T` in a custom way; it is not inherently an Abstract Factory creating multiple related product types.
+- **`@Bean`** marks a configuration method that returns an object registered with the container. A `@Bean` method returning `ShippingFactory` can create a **business factory bean**, but registering the bean and having the factory supply products are two distinct phases.
+- **`ObjectProvider<T>`** retrieves beans from the container on demand. It is useful when products also need Spring management, though the provider itself does not express a business family rule.
 
-Trong ví dụ dưới đây, **Spring là nơi lắp ghép**, **`ShippingFamilyFactory` là factory nghiệp vụ**, và **`ShippingService` là client**.
+In the example below, **Spring is the assembly layer**, **`ShippingFamilyFactory` is the business factory**, and **`ShippingService` is the client**.
 
-## 3. Bài toán thực tế: tạo bộ xử lý vận chuyển theo hãng
+## 3. Practical Problem: Creating Carrier-Specific Shipping Processors
 
-Một hệ thống bán hàng hỗ trợ hai hãng giao hàng:
+An e-commerce system supports two shipping carriers:
 
-| Hãng | Bộ tính cước | Bộ tạo nhãn |
+| Carrier | Rate calculator | Label generator |
 | --- | --- | --- |
 | `FAST` | `FastQuoteCalculator` | `FastShippingLabel` |
 | `ECONOMY` | `EconomyQuoteCalculator` | `EconomyShippingLabel` |
 
-Mỗi đơn hàng có mã hãng vận chuyển do nghiệp vụ lựa chọn. Để chuẩn bị giao hàng, hệ thống cần **hai loại sản phẩm liên quan**:
+Each order carries a carrier code chosen by business logic. To prepare a shipment, the system needs **two related product types**:
 
-1. `QuoteCalculator` tính phí giao hàng.
-2. `ShippingLabel` tạo mã nhãn giao hàng.
+1. `QuoteCalculator` calculates the shipping fee.
+2. `ShippingLabel` generates the shipping label code.
 
-Nếu dùng bộ tính cước của `FAST` nhưng nhãn của `ECONOMY`, hệ thống tạo bộ chứng từ không nhất quán. Vì vậy, `ShippingFamilyFactory` phải cung cấp **cả hai sản phẩm thuộc cùng một hãng**.
+If the system uses `FAST`'s rate calculator with `ECONOMY`'s label, it produces inconsistent shipping documents. Therefore, `ShippingFamilyFactory` must supply **both products belonging to the same carrier**.
 
-Khác với việc chọn profile khi khởi động, hai đơn hàng liên tiếp trong **cùng một lần chạy ứng dụng** có thể chọn hai hãng khác nhau. Container có thể đăng ký **cả hai factory bean** ngay từ đầu, còn yêu cầu nghiệp vụ sẽ quyết định dùng factory nào ở thời điểm xử lý từng đơn hàng.
+Unlike selecting a profile at startup, two consecutive orders in **the same application run** may select two different carriers. The container can register **both factory beans** upfront, while the business request decides which factory to use when processing each order.
 
 ```mermaid
 flowchart TD
-    Spring["Spring DI container"] -->|"tạo bean"| Fast["FastShippingFactory"]
-    Spring -->|"tạo bean"| Economy["EconomyShippingFactory"]
-    Spring -->|"tiêm danh sách factories"| Registry["ShippingFactoryRegistry"]
-    Spring -->|"tiêm registry"| Service["ShippingService (client)"]
-    Order["Đơn hàng: FAST hoặc ECONOMY"] --> Service
-    Service -->|"chọn factory theo mã hãng"| Registry
-    Registry -->|"trả factory phù hợp"| Service
+    Spring["Spring DI container"] -->|"creates bean"| Fast["FastShippingFactory"]
+    Spring -->|"creates bean"| Economy["EconomyShippingFactory"]
+    Spring -->|"injects list of factories"| Registry["ShippingFactoryRegistry"]
+    Spring -->|"injects registry"| Service["ShippingService (client)"]
+    Order["Order: FAST or ECONOMY"] --> Service
+    Service -->|"selects factory by carrier code"| Registry
+    Registry -->|"returns matching factory"| Service
     Service -->|"createQuoteCalculator()"| Quote["QuoteCalculator"]
     Service -->|"createShippingLabel()"| Label["ShippingLabel"]
-    Fast -.->|"cấp cặp sản phẩm FAST"| Quote
-    Fast -.->|"cấp cặp sản phẩm FAST"| Label
-    Economy -.->|"cấp cặp sản phẩm ECONOMY"| Quote
-    Economy -.->|"cấp cặp sản phẩm ECONOMY"| Label
+    Fast -.->|"supplies FAST product pair"| Quote
+    Fast -.->|"supplies FAST product pair"| Label
+    Economy -.->|"supplies ECONOMY product pair"| Quote
+    Economy -.->|"supplies ECONOMY product pair"| Label
 ```
 
-**Chú ý:** Registry ở đây là lớp lựa chọn factory theo **mã hãng của đơn hàng**, không phải lớp truy cập `ApplicationContext`. Nó có thể nhận các factory bằng constructor và hoạt động mà không có Spring. Vai trò này nằm ở lớp ứng dụng, còn container chỉ cung cấp các phụ thuộc đã cấu hình.
+**Attention:** Here, the Registry is a class that selects a factory by the **order's carrier code**, not a class accessing `ApplicationContext`. It can receive the factories via constructor and operate without Spring. This role belongs to the application layer, while the container only supplies the configured dependencies.
 
-## 4. Ví dụ Java/Spring Boot đầy đủ
+## 4. Complete Java/Spring Boot Example
 
-Ví dụ sau dùng Java 17+ với Spring Boot 3 và `spring-boot-starter`. Nó tính cước theo công thức minh họa và trả về nhãn chuỗi, **không tích hợp API của hãng vận chuyển thật**. Mọi lớp được đặt trong một tệp để có thể quan sát toàn bộ thiết kế. Trong dự án thực tế, nên tách các loại theo package phù hợp.
+The following example uses Java 17+ with Spring Boot 3 and `spring-boot-starter`. It calculates rates with an illustrative formula and returns string labels, **without integrating any real carrier API**. All classes are placed in one file so the full design can be seen together. In a real project, types should be split into appropriate packages.
 
-Lưu vào `src/main/java/demo/shipping/DemoApplication.java`:
+Save to `src/main/java/demo/shipping/DemoApplication.java`:
 
 ```java
 package demo.shipping;
@@ -93,7 +93,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-// Abstract Products: mỗi loại sản phẩm có hợp đồng riêng.
+// Abstract Products: each product type has its own contract.
 interface QuoteCalculator {
     long calculate(int weightKg);
 }
@@ -102,17 +102,17 @@ interface ShippingLabel {
     String create(String orderId);
 }
 
-// Abstract Factory: cấp cả hai loại sản phẩm cùng một họ.
+// Abstract Factory: supplies both product types of the same family.
 interface ShippingFamilyFactory {
     String carrierCode();
     QuoteCalculator createQuoteCalculator();
     ShippingLabel createShippingLabel();
 }
 
-// Cấu hình dùng chung do container tạo và tiêm vào factories.
+// Shared configuration created and injected into factories by the container.
 record ShippingPrices(long fastBase, long economyBase) {}
 
-// Concrete Products của hãng FAST.
+// Concrete Products for carrier FAST.
 final class FastQuoteCalculator implements QuoteCalculator {
     private final ShippingPrices prices;
 
@@ -133,7 +133,7 @@ final class FastShippingLabel implements ShippingLabel {
     }
 }
 
-// Concrete Products của hãng ECONOMY.
+// Concrete Products for carrier ECONOMY.
 final class EconomyQuoteCalculator implements QuoteCalculator {
     private final ShippingPrices prices;
 
@@ -154,7 +154,7 @@ final class EconomyShippingLabel implements ShippingLabel {
     }
 }
 
-// Concrete Factories: tạo trọn bộ product của một hãng.
+// Concrete Factories: create the complete set of products for one carrier.
 final class FastShippingFactory implements ShippingFamilyFactory {
     private final ShippingPrices prices;
 
@@ -201,7 +201,7 @@ final class EconomyShippingFactory implements ShippingFamilyFactory {
     }
 }
 
-// Registry: chọn factory theo mã hãng từ đơn hàng.
+// Registry: selects the factory by the carrier code from the order.
 final class ShippingFactoryRegistry {
     private final Map<String, ShippingFamilyFactory> factories;
 
@@ -232,7 +232,7 @@ final class ShippingFactoryRegistry {
     }
 }
 
-// Client ứng dụng: không phụ thuộc vào tên concrete product.
+// Application client: does not depend on concrete product names.
 final class ShippingService {
     private final ShippingFactoryRegistry registry;
 
@@ -255,7 +255,7 @@ final class ShippingService {
     }
 }
 
-// Hạ tầng Spring: đăng ký và nối các bean.
+// Spring infrastructure: registers and wires the beans.
 @Configuration(proxyBeanMethods = false)
 class ShippingConfiguration {
     @Bean
@@ -303,51 +303,51 @@ public class DemoApplication {
 }
 ```
 
-### 4.1. Khởi động và kết quả
+### 4.1. Startup and Output
 
-Đặt ví dụ vào dự án Spring Boot 3 đã có JDK 17+ và Spring Boot Maven plugin. Nếu dự án có Maven Wrapper, có thể chạy:
+Place the example in a Spring Boot 3 project with JDK 17+ and the Spring Boot Maven plugin. If the project has Maven Wrapper, you can run:
 
 ```bash
 ./mvnw spring-boot:run
 ```
 
-Trên Windows, dùng `mvnw.cmd`. Ngoài các dòng log của Spring, chương trình in:
+On Windows, use `mvnw.cmd`. Aside from Spring log lines, the program prints:
 
 ```text
 DH-001 | FAST | 30000 VND | FAST/DH-001
 DH-002 | ECONOMY | 14000 VND | ECONOMY/DH-002
 ```
 
-Công thức giả định:
+Illustrative formula:
 
-- `FAST`: phí gốc 20.000 VND + 5.000 VND/kg → 2 kg thành 30.000 VND.
-- `ECONOMY`: phí gốc 10.000 VND + 2.000 VND/kg → 2 kg thành 14.000 VND.
+- `FAST`: base fee 20,000 VND + 5,000 VND/kg → 2 kg becomes 30,000 VND.
+- `ECONOMY`: base fee 10,000 VND + 2,000 VND/kg → 2 kg becomes 14,000 VND.
 
-Đây chỉ là dữ liệu mô phỏng để minh họa **cùng một client xử lý nhiều họ sản phẩm trong một lần chạy**.
+This is just simulated data to illustrate **a single client handling multiple product families in one run**.
 
-## 5. Phân tích chính xác đối tượng nào được tạo ở đâu
+## 5. Analyzing Exactly Which Object Is Created Where
 
-### 5.1. Container tạo và quản lý những bean nào?
+### 5.1. Which Beans Does the Container Create and Manage?
 
-Trong `ShippingConfiguration`, các phương thức `@Bean` đăng ký:
+In `ShippingConfiguration`, the `@Bean` methods register:
 
-1. Một bean `ShippingPrices` chứa cấu hình tính cước dùng chung.
-2. Hai bean `ShippingFamilyFactory`: `FastShippingFactory` và `EconomyShippingFactory`.
-3. Một bean `ShippingFactoryRegistry`, nhận danh sách **cả hai** factory do Spring tiêm.
-4. Một bean `ShippingService`, nhận registry do container cung cấp.
+1. One `ShippingPrices` bean holding shared pricing configuration.
+2. Two `ShippingFamilyFactory` beans: `FastShippingFactory` and `EconomyShippingFactory`.
+3. One `ShippingFactoryRegistry` bean, receiving a list of **both** factories injected by Spring.
+4. One `ShippingService` bean, receiving the registry supplied by the container.
 
-Tất cả là singleton theo mặc định của Spring trong ví dụ này. Khi tạo bean factory, container cũng cung cấp bean `ShippingPrices` cho constructor của từng factory. Container làm được việc này vì nó biết khai báo `@Bean` và kiểu tham số, **không phải vì hiểu quy tắc nghiệp vụ của hãng FAST/ECONOMY**.
+All are singletons by Spring default in this example. When creating the factory beans, the container also supplies the `ShippingPrices` bean to each factory's constructor. The container can do this because it knows the `@Bean` declarations and parameter types, **not because it understands the FAST/ECONOMY carrier business rules**.
 
-### 5.2. Factory nghiệp vụ tạo những product nào?
+### 5.2. Which Products Does the Business Factory Create?
 
-Khi xử lý `prepareShipment("FAST", "DH-001", 2)`:
+When processing `prepareShipment("FAST", "DH-001", 2)`:
 
-1. `ShippingService` gọi `registry.forCarrier("FAST")`; registry trả về bean `FastShippingFactory` đã được tiêm từ trước.
-2. `ShippingService` gọi `createQuoteCalculator()` và `createShippingLabel()` trên **cùng một factory**.
-3. `FastShippingFactory` dùng `new` để tạo `FastQuoteCalculator` và `FastShippingLabel`.
-4. `ShippingService` chỉ sử dụng các interface `QuoteCalculator` và `ShippingLabel` để tính phí và tạo nhãn.
+1. `ShippingService` calls `registry.forCarrier("FAST")`; the registry returns the `FastShippingFactory` bean that was already injected.
+2. `ShippingService` calls `createQuoteCalculator()` and `createShippingLabel()` on **the same factory**.
+3. `FastShippingFactory` uses `new` to instantiate `FastQuoteCalculator` and `FastShippingLabel`.
+4. `ShippingService` only uses the `QuoteCalculator` and `ShippingLabel` interfaces to calculate the fee and create the label.
 
-**Hai product ở bước 3 không phải Spring bean.** Chúng là các đối tượng Java được factory tạo trực tiếp, mặc dù factory và cấu hình `ShippingPrices` đã được Spring quản lý. Thực tế này là ranh giới quan trọng nhất giữa **tạo product nghiệp vụ** và **quản lý bean**.
+**The two products in step 3 are not Spring beans.** They are plain Java objects created directly by the factory, even though the factory and the `ShippingPrices` configuration are managed by Spring. This fact is the most important boundary between **creating business products** and **managing beans**.
 
 ```mermaid
 sequenceDiagram
@@ -378,30 +378,30 @@ sequenceDiagram
     Service->>Label: create("DH-001")
 ```
 
-Trong sequence diagram, khâu lắp ghép của Spring xảy ra **trước** lần xử lý đơn hàng; sản phẩm do business factory tạo chỉ xuất hiện khi client gọi phương thức tạo. Việc một factory bean có scope singleton **không bắt buộc** mọi product của nó cũng là singleton.
+In the sequence diagram, Spring's wiring step occurs **before** order processing; products created by the business factory appear only when the client calls the creation methods. Having a factory bean with singleton scope **does not require** all of its products to be singletons as well.
 
-## 6. Khác biệt giữa chọn bean theo cấu hình và chọn factory theo nghiệp vụ
+## 6. Difference Between Selecting Beans by Configuration and Selecting Factories by Business Data
 
-Có hai kiểu lựa chọn dễ bị trộn lẫn:
+Two types of selection are easily mixed up:
 
-| Kiểu lựa chọn | Ví dụ | Thời điểm | Thành phần phù hợp |
+| Selection type | Example | Timing | Suitable component |
 | --- | --- | --- | --- |
-| **Theo cấu hình môi trường** | Một bản triển khai chỉ dùng một gateway thử nghiệm hoặc một cơ chế gửi mail. | Thường khi tạo application context. | `@Profile`, `@Conditional...`, qualifier hoặc cấu hình DI. |
-| **Theo dữ liệu nghiệp vụ từng lần gọi** | Đơn DH-001 dùng `FAST`, đơn DH-002 dùng `ECONOMY`. | Khi xử lý từng request/đơn hàng. | Registry/strategy/factory lựa chọn theo dữ liệu nghiệp vụ. |
+| **By environment configuration** | One deployment uses only a sandbox gateway or one email-sending mechanism. | Usually when creating the application context. | `@Profile`, `@Conditional...`, qualifiers, or DI configuration. |
+| **By per-call business data** | Order DH-001 uses `FAST`, order DH-002 uses `ECONOMY`. | When handling each request/order. | Registry/strategy/factory selecting by business data. |
 
-Ở ví dụ vận chuyển, đăng ký **cả hai** factory bằng Spring là có chủ ý. Nếu cố chọn duy nhất một factory bằng `@Profile("fast")`, ứng dụng sẽ khó xử lý hai hãng trong cùng một application context. Ngược lại, nếu mỗi đơn hàng tự truy cập `ApplicationContext.getBean("...")`, mã nghiệp vụ bị gắn chặt vào Spring và tên bean.
+In the shipping example, registering **both** factories with Spring is intentional. Trying to pick only one factory via `@Profile("fast")` would make it hard for the application to handle both carriers within one application context. Conversely, if every order accessed `ApplicationContext.getBean("...")`, business code would be tightly coupled to Spring and bean names.
 
-Cách trình bày rành mạch hơn là **Spring tiêm danh sách factory vào registry lúc lắp ghép**, còn **registry dùng mã hãng từ đơn hàng để chọn factory khi chạy**. `ShippingService` không cần biết tên bean, profile hay phương thức khởi tạo của container.
+A cleaner design is: **Spring injects the list of factories into the registry at assembly time**, while **the registry uses the order's carrier code to pick the factory at runtime**. `ShippingService` does not need to know bean names, profiles, or how the container instantiated them.
 
-Trong ứng dụng có nhiều hãng, registry có thể bổ sung chính sách kiểm tra mã hãng, phát hiện trùng mã và báo lỗi hãng chưa hỗ trợ. Nó không nên trở thành nơi nhân bản toàn bộ logic tính cước hoặc tạo nhãn đã được giao cho các product.
+In an application with many carriers, the registry can add carrier-code validation policies, duplicate detection, and clear unsupported-carrier errors. It should not become a place that duplicates the rate-calculation or label-generation logic already delegated to the products.
 
-## 7. Vòng đời product: factory có thể dùng container mà vẫn giữ vai trò nghiệp vụ
+## 7. Product Lifecycle: A Factory Can Use the Container While Keeping Its Business Role
 
-Trong ví dụ đầy đủ, các factory tự `new` product. Cách này phù hợp nếu product là đối tượng nhỏ, ít phụ thuộc và không cần Spring quản lý.
+In the full example, the factories instantiate products with `new`. This works well when products are small objects with few dependencies and do not need Spring management.
 
-Khi product cần injection của service hạ tầng, proxy hoặc scope do Spring quản lý, có thể **ủy quyền việc tạo product cho container** mà vẫn giữ giao diện `ShippingFamilyFactory` ở lớp nghiệp vụ.
+When products need infrastructure service injection, proxies, or Spring-managed scopes, you can **delegate product instantiation to the container** while keeping the `ShippingFamilyFactory` interface in the business layer.
 
-Ví dụ phương án **thay thế** cho cách tạo product FAST; đoạn trích không phải chương trình độc lập, mà minh họa cấu hình bổ sung cho các interface/kiểu đã có ở mục 4:
+Here is an **alternative** way to create FAST products; this snippet is not a standalone program, but illustrates additional configuration for the interfaces/types already defined in Section 4:
 
 ```java
 import org.springframework.beans.factory.ObjectProvider;
@@ -448,23 +448,23 @@ class FastProductBeans {
 }
 ```
 
-**Cách dùng đoạn trích:** thay phương thức bean `fastShippingFactory(ShippingPrices prices)` ở cấu hình cũ bằng cấu hình provider này; **không** đồng thời đăng ký hai bean có cùng vai trò và mã hãng `FAST`, vì registry sẽ phát hiện mã trùng.
+**How to use this snippet:** replace the `fastShippingFactory(ShippingPrices prices)` bean method in the old configuration with this provider configuration; do **not** register two beans with the same role and carrier code `FAST` at the same time, because the registry will detect a duplicate code.
 
-Với phương án này:
+With this approach:
 
-- Factory nghiệp vụ vẫn cấp một bộ product `FAST` qua interface `ShippingFamilyFactory`.
-- Container cung cấp product theo scope `prototype` khi factory gọi `getObject()`; việc khởi tạo product và xử lý phụ thuộc xảy ra qua Spring.
-- Product prototype được tạo mới khi yêu cầu, nhưng Spring **không tự thực hiện toàn bộ bước hủy vòng đời của prototype sau khi trả về cho client**. Nếu product sở hữu kết nối, tệp hay tài nguyên cần đóng, client hoặc cơ chế khác phải đảm nhận việc dọn dẹp.
-- `ObjectProvider<T>` là cầu nối kỹ thuật từ factory tới container. Nó không thay thế quy tắc chọn đúng họ sản phẩm.
+- The business factory still supplies a set of `FAST` products via the `ShippingFamilyFactory` interface.
+- The container provides products with `prototype` scope when the factory calls `getObject()`; product instantiation and dependency resolution go through Spring.
+- Prototype products are newly created upon request, but Spring **does not automatically perform full lifecycle destruction for prototypes after returning them to the client**. If a product owns connections, files, or closeable resources, the client or another mechanism must handle cleanup.
+- `ObjectProvider<T>` is a technical bridge from the factory to the container. It does not replace the rule of selecting the right product family.
 
-Hãy tránh hiểu nhầm: một singleton factory nhận trực tiếp một bean prototype qua constructor **chỉ nhận instance được tạo lúc injection**. Muốn mỗi lần gọi factory có product mới, cần cơ chế truy xuất theo nhu cầu như `ObjectProvider`, không chỉ gắn `@Scope("prototype")` vào lớp sản phẩm.
+Avoid a common misconception: a singleton factory that directly receives a prototype bean via constructor **only receives the single instance created at injection time**. To get a new product on every factory call, you need an on-demand retrieval mechanism like `ObjectProvider`, not just annotating the product class with `@Scope("prototype")`.
 
-## 8. Ba thiết kế có vấn đề và cách sửa
+## 8. Three Problematic Designs and How to Fix Them
 
-### 8.1. Đặt lựa chọn nghiệp vụ vào tên bean
+### 8.1. Encoding Business Selection in Bean Names
 
 ```java
-// Trích đoạn minh họa thiết kế gây phụ thuộc vào Spring.
+// Snippet illustrating a design that creates coupling to Spring.
 class BadShippingService {
     private final org.springframework.context.ApplicationContext context;
 
@@ -480,44 +480,44 @@ class BadShippingService {
 }
 ```
 
-Client này biết container và quy tắc đặt tên bean. Đổi tên bean hoặc thay framework có thể buộc sửa logic nghiệp vụ. Thay bằng constructor injection của `ShippingFactoryRegistry` hoặc danh sách factory thông qua một lớp adapter lắp ghép độc lập với Spring.
+This client knows about the container and bean-naming conventions. Renaming a bean or switching frameworks can force changes to business logic. Replace this with constructor injection of `ShippingFactoryRegistry` or a list of factories via a framework-independent assembly adapter.
 
-### 8.2. Factory tạo hai product thuộc hai họ
+### 8.2. Factory Creating Two Products from Different Families
 
 ```java
-// Lỗi logic hợp đồng, dù kiểu Java vẫn hợp lệ.
+// Contract logic bug, even though Java types remain valid.
 final class BrokenFastFactory implements ShippingFamilyFactory {
     public String carrierCode() { return "FAST"; }
     public QuoteCalculator createQuoteCalculator() {
         return new FastQuoteCalculator(new ShippingPrices(20_000L, 10_000L));
     }
     public ShippingLabel createShippingLabel() {
-        return new EconomyShippingLabel(); // Sai họ.
+        return new EconomyShippingLabel(); // Wrong family.
     }
 }
 ```
 
-Spring không thể tự phát hiện “nhãn ECONOMY không đi với cước FAST” chỉ từ kiểu `ShippingLabel`. Đây là **bất biến nghiệp vụ** của Abstract Factory, phải được duy trì qua thiết kế và kiểm tra hợp đồng factory.
+Spring cannot automatically detect that "an ECONOMY label does not go with FAST rates" from the `ShippingLabel` type alone. This is a **business invariant** of Abstract Factory, which must be upheld through design and factory contract tests.
 
-### 8.3. Coi mọi product đều là bean singleton
+### 8.3. Treating Every Product as a Singleton Bean
 
-Nếu một product lưu dữ liệu biến đổi theo từng đơn hàng nhưng được đăng ký singleton và dùng lại trên nhiều request, dữ liệu có thể bị chia sẻ nhầm. Ngược lại, không phải product nào cũng cần prototype: đối tượng bất biến và không giữ trạng thái theo request có thể được tái sử dụng an toàn.
+If a product stores mutable per-order data yet is registered as a singleton and reused across multiple requests, data can be accidentally shared. Conversely, not every product needs to be a prototype: immutable objects holding no per-request state can be reused safely.
 
-**Cách sửa:** thiết kế product để nhận dữ liệu của từng đơn hàng qua phương thức, như `calculate(weightKg)` và `create(orderId)`; chọn scope theo nhu cầu trạng thái thực tế. Nếu cần instance riêng, factory có thể tự `new` hoặc yêu cầu provider cấp product mới.
+**How to fix:** design products to accept per-order data via method parameters, such as `calculate(weightKg)` and `create(orderId)`; choose scopes based on actual state requirements. If separate instances are needed, the factory can use `new` or ask a provider for a fresh product.
 
-## 9. Kiểm thử đúng trách nhiệm
+## 9. Testing the Right Responsibilities
 
-Khi cần chứng minh thiết kế hoạt động, nên đặt các câu hỏi độc lập cho từng lớp trách nhiệm:
+When proving that the design works, ask independent questions for each layer of responsibility:
 
-| Phạm vi kiểm tra | Kiểm tra gì? | Có cần Spring context? |
+| Test scope | What is verified? | Spring context needed? |
 | --- | --- | --- |
-| Product | `FastQuoteCalculator` tính đúng theo cấu hình, `FastShippingLabel` tạo đúng mã nhãn. | Không. |
-| Concrete Factory | Factory `FAST` luôn cấp calculator và label cùng họ `FAST`. | Không nếu factory dùng constructor thông thường. |
-| Registry | Mã `FAST`/`ECONOMY` được phân giải đúng; trùng mã và mã không hỗ trợ báo lỗi rõ ràng. | Không. |
-| Client | `ShippingService` dùng các interface đúng thứ tự, chấp nhận factory giả lập. | Không. |
-| Cấu hình DI | Spring tạo đủ bean factory, tiêm danh sách vào registry và lắp ghép service đúng. | Có; đây là integration test. |
+| Product | `FastQuoteCalculator` computes properly per configuration; `FastShippingLabel` creates the right label code. | No. |
+| Concrete Factory | The `FAST` factory always supplies both a calculator and a label of the `FAST` family. | No, if the factory uses a regular constructor. |
+| Registry | `FAST`/`ECONOMY` codes resolve properly; duplicate and unsupported codes fail clearly. | No. |
+| Client | `ShippingService` uses the interfaces in the right order and accepts a fake factory. | No. |
+| DI Configuration | Spring creates all factory beans, injects the list into the registry, and wires the service properly. | Yes; this is an integration test. |
 
-Ví dụ test ý tưởng với Java thuần (không cần khởi động container):
+Conceptual test example in plain Java (no need to boot the container):
 
 ```java
 ShippingPrices prices = new ShippingPrices(20_000L, 10_000L);
@@ -533,25 +533,25 @@ if (!result.equals("DH-001 | FAST | 30000 VND | FAST/DH-001")) {
 }
 ```
 
-Đoạn này sử dụng các lớp đã khai báo trong mục 4, cho thấy **business factory, registry và client không bắt buộc phụ thuộc vào container**. Spring chỉ là một cách thiết lập các đối tượng đó. Khi chuyển framework hoặc chuyển sang Java thuần, có thể giữ phần lớn logic nghiệp vụ và thay lớp cấu hình lắp ghép.
+This snippet uses the classes declared in Section 4, showing that **the business factory, registry, and client do not have to depend on the container**. Spring is just one way to wire those objects. When switching frameworks or moving to plain Java, most business logic can be kept intact while replacing only the assembly configuration.
 
-## 10. Khi nào chọn cách nào?
+## 10. When to Choose Which Approach?
 
-**Chỉ dùng DI container** thường đủ nếu hệ thống chỉ có một service cần được chọn theo cấu hình, chẳng hạn một implementation của `EmailSender` cho môi trường test và một implementation khác cho production. Không có yêu cầu tạo một họ gồm nhiều loại product liên quan thì Abstract Factory có thể chỉ làm tăng độ phức tạp.
+**Using only a DI container** is usually enough if the system only has a single service to select by configuration, such as one `EmailSender` implementation for test environments and another for production. Without a requirement to create a family of multiple related product types, Abstract Factory may only add unnecessary complexity.
 
-**Dùng Abstract Factory độc lập** phù hợp nếu ứng dụng không dùng container, hoặc nếu quy tắc tạo họ product đủ nhỏ để khởi tạo bằng constructor trực tiếp.
+**Using Abstract Factory standalone** fits when an application does not use a container, or when product-family creation rules are small enough to wire directly via constructors.
 
-**Kết hợp cả hai** phù hợp khi ứng dụng đã dùng container để quản lý phụ thuộc, trong khi nghiệp vụ cần tạo một bộ các product liên quan. Hãy để container tiêm factory và các phụ thuộc dùng chung; factory chịu trách nhiệm cấp đúng product theo họ, trực tiếp hoặc qua provider; client tập trung vào xử lý tác vụ.
+**Combining both** fits when the application already uses a container to manage dependencies while the business domain needs to create a suite of related products. Let the container inject the factory and shared dependencies; the factory takes responsibility for supplying the right products per family, directly or via a provider; and the client focuses on executing the task.
 
-### Checklist đánh giá thiết kế
+### Design Evaluation Checklist
 
-1. Có ít nhất hai loại sản phẩm cần liên kết **theo cùng một họ** hay không?
-2. Ai chọn họ ở mỗi yêu cầu nghiệp vụ: cấu hình khởi động, registry, hay domain service?
-3. Container đăng ký những bean nào và thực tế **đối tượng nào do factory tự tạo**?
-4. Client có biết tên bean, `ApplicationContext` hoặc concrete product không? Nếu có, phụ thuộc đó có thực sự cần thiết?
-5. Hợp đồng của mỗi concrete factory có ngăn việc trộn các họ về mặt thiết kế và được kiểm tra không?
-6. Product có cần DI, scope, proxy hoặc callback vòng đời của container không?
-7. Có nguy cơ giữ product có trạng thái theo request trong singleton hay không?
-8. Có thể kiểm thử factory, registry và client bằng Java thuần, đồng thời kiểm thử cấu hình Spring riêng không?
+1. Are there at least two product types that must be tied together **within the same family**?
+2. Who selects the family per business request: startup configuration, a registry, or a domain service?
+3. Which beans does the container register, and which **objects are actually instantiated by the factory itself**?
+4. Does the client know bean names, `ApplicationContext`, or concrete products? If so, is that dependency truly necessary?
+5. Does each concrete factory's contract prevent mixing families by design, and is it tested?
+6. Do products need DI, scoping, proxies, or container lifecycle callbacks?
+7. Is there any risk of holding per-request stateful products inside a singleton?
+8. Can the factory, registry, and client be tested in plain Java while testing Spring configuration separately?
 
-Điều cần nhớ là **“có tạo đối tượng” không đồng nghĩa “cùng một trách nhiệm thiết kế”**. DI container quản lý việc lắp ghép bean và vòng đời; factory nghiệp vụ biểu diễn quy tắc cung cấp **các loại sản phẩm phối hợp thành một họ**. Khi phân biệt rõ hai cấp độ, ta tránh biến container thành service locator trong mã nghiệp vụ và vẫn tận dụng được Spring cho những đối tượng thật sự cần được container quản lý.
+The key takeaway is that **"creates objects" does not mean "same design responsibility."** A DI container manages bean wiring and lifecycles; a business factory expresses the rule for supplying **product types that coordinate as a family**. By keeping these two levels distinct, we avoid turning the container into a service locator inside business code while still leveraging Spring for objects that genuinely need container management.

@@ -1,14 +1,14 @@
-# Thực thể (Entity): danh tính liên tục qua các lần thay đổi
+# Entity: Continuous Identity Across Changes
 
-Trong Domain-Driven Design (DDD), **Entity (thực thể)** là đối tượng miền được nhận diện bằng danh tính riêng và duy trì danh tính đó trong suốt vòng đời, dù các thuộc tính của nó có thể thay đổi. Một khách hàng vẫn là cùng một khách hàng khi đổi tên hoặc địa chỉ; một đơn hàng vẫn là cùng một đơn hàng khi thêm dòng hàng, đổi địa chỉ giao hoặc chuyển từ nháp sang đã xác nhận.
+In Domain-Driven Design (DDD), an **Entity** is a domain object identified by its own identity and maintaining that identity throughout its lifecycle, even though its attributes may change. A customer remains the same customer when changing their name or address; an order remains the same order when adding line items, changing the delivery address, or transitioning from draft to confirmed.
 
-Điểm quan trọng của Entity không nằm ở việc nó có bao nhiêu thuộc tính hay được lưu trong bảng nào. Điều làm nó trở thành Entity là nghiệp vụ cần theo dõi chính đối tượng đó qua thời gian. Vì vậy, mô hình cần có định danh ổn định, hành vi phù hợp với vòng đời và các quy tắc bảo vệ trạng thái của đối tượng.
+The key point of an Entity does not lie in how many attributes it has or which table it is stored in. What makes it an Entity is that the business needs to track that exact object over time. Therefore, the model needs a stable identifier, behavior suited to its lifecycle, and rules protecting the object's state.
 
-## 1. Vì sao cần Entity?
+## 1. Why Do We Need Entities?
 
-Trong nghiệp vụ, nhiều đối tượng tiếp tục tồn tại dù thông tin mô tả chúng thay đổi. Nếu hệ thống xem đối tượng chỉ là tập hợp thuộc tính, nó có thể nhầm một đối tượng đã thay đổi với một đối tượng hoàn toàn mới.
+In a business domain, many objects continue to exist even as the information describing them changes. If the system treats an object merely as a collection of attributes, it may mistake a changed object for a completely new one.
 
-Ví dụ, một khách hàng có các thông tin:
+For example, a customer has the following information:
 
 ```text
 Customer
@@ -19,37 +19,37 @@ Customer
 - address: Ho Chi Minh City
 ```
 
-Sau đó khách hàng đổi email và địa chỉ. Hệ thống vẫn cần biết đây là khách hàng `C-1042`, giữ nguyên lịch sử đơn hàng, hạn mức tín dụng, trao đổi hỗ trợ và các quan hệ nghiệp vụ trước đó. Nếu dùng email làm danh tính, việc đổi email có thể khiến hệ thống xem người này là một khách hàng mới hoặc làm đứt các liên kết cũ.
+Later, the customer changes their email and address. The system still needs to recognize this as customer `C-1042`, preserving their order history, credit limit, support conversations, and previous business relationships. If email were used as the identity, changing the email could cause the system to treat this person as a new customer or break old links.
 
-Entity giải quyết nhu cầu theo dõi liên tục đó bằng một định danh ổn định. Các thuộc tính mô tả có thể thay đổi; danh tính vẫn được giữ nguyên.
+Entities solve that continuous tracking need with a stable identifier. Descriptive attributes may change; the identity remains intact.
 
-## 2. Danh tính khác với các thuộc tính
+## 2. Identity Differs from Attributes
 
-Danh tính (identity) trả lời câu hỏi: “Đây là đối tượng nào?”. Thuộc tính trả lời câu hỏi: “Đối tượng này hiện có những đặc điểm gì?”. Hai Entity có thể có thuộc tính giống nhau nhưng vẫn là hai đối tượng khác nhau.
+Identity answers the question: "Which object is this?". Attributes answer the question: "What characteristics does this object currently have?". Two Entities can have identical attributes and still be two different objects.
 
-Ví dụ, hai khách hàng cùng tên, cùng địa chỉ và cùng số điện thoại không nhất thiết là một người. Ngược lại, một khách hàng đổi tên sau khi cập nhật giấy tờ vẫn là cùng một Entity nếu nghiệp vụ xác định danh tính của họ không thay đổi.
+For example, two customers with the same name, same address, and same phone number are not necessarily the same person. Conversely, a customer who changes their name after updating official documents is still the same Entity if the business determines their identity has not changed.
 
-| Tiêu chí | Danh tính (Identity) | Thuộc tính (Attribute) |
+| Criterion | Identity | Attribute |
 | --- | --- | --- |
-| Trả lời | Đối tượng nào? | Đối tượng có đặc điểm gì? |
-| Thay đổi theo thời gian | Thường ổn định trong vòng đời | Có thể thay đổi theo nghiệp vụ |
-| Dùng để | Nhận diện và tham chiếu cùng một đối tượng | Mô tả, tính toán và áp dụng quy tắc |
-| Ví dụ | `CustomerId`, `OrderId` | Tên, email, địa chỉ, trạng thái |
+| Answers | Which object? | What characteristics does the object have? |
+| Changes over time | Usually stable over the lifecycle | May change according to business rules |
+| Used for | Identifying and referencing the same object | Describing, computing, and applying rules |
+| Examples | `CustomerId`, `OrderId` | Name, email, address, status |
 
-Một số thuộc tính có thể rất quan trọng, thậm chí được dùng để tìm kiếm hoặc đối chiếu, nhưng không vì thế mà trở thành danh tính. Email, số điện thoại, tên công ty hoặc địa chỉ có thể thay đổi, được dùng lại hoặc không duy nhất trong mọi tình huống. Chỉ dùng một thuộc tính làm định danh nghiệp vụ khi chuyên gia xác nhận nó ổn định, duy nhất và có quy tắc quản lý rõ ràng.
+Some attributes may be very important, even used for searching or matching, yet that does not make them an identity. Email, phone number, company name, or address can change, be reused, or not be unique in all situations. Only use an attribute as a business identifier when domain experts confirm it is stable, unique, and has clear management rules.
 
-## 3. Định danh của Entity cần ổn định trong phạm vi nghiệp vụ
+## 3. An Entity's Identifier Needs to Be Stable Within the Business Scope
 
-Định danh (identifier) là giá trị dùng để nhận ra một Entity cụ thể. Nó thường được biểu diễn bằng một kiểu riêng như `CustomerId`, `OrderId` hoặc `InvoiceId` thay vì dùng một chuỗi chung chung ở mọi nơi.
+An identifier is a value used to recognize a specific Entity. It is often represented by a dedicated type such as `CustomerId`, `OrderId`, or `InvoiceId` instead of using a generic string everywhere.
 
-Một định danh tốt nên:
+A good identifier should:
 
-- Phân biệt được đối tượng cần nhận diện trong phạm vi đã xác định.
-- Không thay đổi chỉ vì tên, địa chỉ, trạng thái hoặc dữ liệu mô tả thay đổi.
-- Có quy tắc tạo, lưu trữ và truyền qua các thành phần rõ ràng.
-- Có kiểu dữ liệu thể hiện đúng ý nghĩa để tránh truyền nhầm ID giữa các loại Entity.
+- Distinguish the object to be identified within the defined scope.
+- Not change merely because the name, address, status, or descriptive data changes.
+- Have clear rules for generation, storage, and passing across components.
+- Have a data type that expresses the right meaning to avoid accidentally passing IDs between different Entity types.
 
-Ví dụ, `OrderId` và `CustomerId` đều có thể được biểu diễn bằng UUID, nhưng chúng không nên bị xem là có thể thay thế cho nhau. Kiểu riêng giúp trình biên dịch phát hiện một số lỗi truyền nhầm định danh.
+For example, `OrderId` and `CustomerId` might both be represented by a UUID, yet they should not be treated as interchangeable. Dedicated types help the compiler catch certain identifier-mismatch errors.
 
 ```java
 public record OrderId(UUID value) {
@@ -65,31 +65,31 @@ public record CustomerId(UUID value) {
 }
 ```
 
-Định danh có thể là mã nghiệp vụ tự nhiên nếu nó thực sự ổn định và duy nhất, hoặc là mã opaque được tạo riêng. Không nên mặc định khóa chính của cơ sở dữ liệu chính là danh tính nghiệp vụ. Khóa cơ sở dữ liệu là chi tiết lưu trữ; định danh Entity thuộc mô hình miền và cần được lựa chọn theo quy tắc nghiệp vụ.
+An identifier can be a natural business code if it is genuinely stable and unique, or an opaque code generated specifically for it. You should not assume a database primary key is automatically the business identity. A database key is a storage detail; an Entity identifier belongs to the domain model and needs to be chosen according to business rules.
 
-Danh tính cũng có phạm vi. `CustomerId` trong bounded context CRM không tự động là cùng một khái niệm với `CustomerId` trong context Billing. Hai context có thể cần mapping hoặc một định danh liên kết được thống nhất. Không nên suy ra hai Entity giống nhau chỉ vì chúng dùng cùng tên trường hoặc cùng định dạng UUID.
+Identity also has scope. `CustomerId` in the CRM bounded context is not automatically the same concept as `CustomerId` in the Billing context. The two contexts may need mapping or an agreed-upon linking identifier. You should not infer that two Entities are the same merely because they share the same field name or UUID format.
 
-## 4. Entity khác Value Object như thế nào?
+## 4. How Does an Entity Differ from a Value Object?
 
-Entity được nhận diện bằng danh tính. Value Object được nhận diện bằng giá trị của các thuộc tính cấu thành nó. Hai Value Object có cùng giá trị trong cùng ngữ cảnh thường được xem là tương đương; hai Entity có thuộc tính giống nhau vẫn có thể là hai đối tượng khác nhau.
+An Entity is identified by its identity. A Value Object is identified by the values of the attributes that compose it. Two Value Objects with the same values in the same context are generally considered equivalent; two Entities with identical attributes can still be two different objects.
 
-| Tiêu chí | Entity | Value Object |
+| Criterion | Entity | Value Object |
 | --- | --- | --- |
-| Cách nhận diện | Định danh ổn định | Giá trị thuộc tính |
-| So sánh | Cùng identity | Cùng giá trị cấu thành |
-| Thay đổi | Có thể thay đổi qua hành vi trong vòng đời | Thường bất biến; thay đổi bằng cách tạo giá trị mới |
-| Vòng đời | Có thể được theo dõi độc lập | Thường tồn tại như một phần của Entity hoặc Aggregate |
-| Ví dụ | `Customer`, `Order`, `Invoice` | `Money`, `Address`, `DateRange` |
+| Means of identification | Stable identifier | Attribute values |
+| Comparison | Same identity | Same constituent values |
+| Mutability | Can change through lifecycle behavior | Usually immutable; changes by creating a new value |
+| Lifecycle | Can be tracked independently | Usually exists as part of an Entity or Aggregate |
+| Examples | `Customer`, `Order`, `Invoice` | `Money`, `Address`, `DateRange` |
 
-Ví dụ, hai địa chỉ có cùng số nhà, đường, thành phố và mã bưu chính có thể được xem là cùng một giá trị `Address`. Nhưng hai khách hàng sống tại cùng địa chỉ vẫn là hai Entity khác nhau. Khi địa chỉ của khách hàng thay đổi, ta thường thay Value Object `Address` cũ bằng một giá trị mới bên trong Entity `Customer`.
+For example, two addresses with the same house number, street, city, and postal code can be considered the same `Address` value. Yet two customers living at the same address are still two different Entities. When a customer's address changes, we typically replace the old `Address` Value Object with a new value inside the `Customer` Entity.
 
-Không nên chọn Entity hay Value Object chỉ dựa vào việc đối tượng có ID trong cơ sở dữ liệu. Hãy hỏi nghiệp vụ có cần theo dõi danh tính và vòng đời của nó hay chỉ cần quan tâm đến giá trị hiện tại.
+You should not choose between Entity and Value Object solely based on whether the object has an ID in the database. Ask whether the business needs to track its identity and lifecycle or only cares about the current value.
 
-## 5. Entity có dữ liệu và hành vi
+## 5. Entities Have Both Data and Behavior
 
-Một Entity không nên chỉ là một túi dữ liệu có getter và setter cho mọi trường. Nó nên cung cấp các hành vi thể hiện điều nghiệp vụ cho phép thực hiện, đồng thời bảo vệ những quy tắc liên quan đến trạng thái của nó.
+An Entity should not just be a bag of data with getters and setters for every field. It should expose behaviors that express what the business allows to be performed, while protecting the rules related to its state.
 
-Ví dụ, đơn hàng có thể cho phép thay địa chỉ giao khi còn là bản nháp, nhưng từ chối thay đổi sau khi đã xác nhận:
+For example, an order may allow changing the shipping address while it is still a draft, but reject changes after it has been confirmed:
 
 ```java
 public final class Order {
@@ -142,39 +142,39 @@ public final class Order {
 }
 ```
 
-Đây là ví dụ rút gọn; các kiểu `ShippingAddress`, `OrderStatus` và `OrderId` cần được định nghĩa riêng. `id` là bất biến sau khi tạo; địa chỉ và trạng thái thay đổi thông qua các phương thức nghiệp vụ. Việc so sánh hai `Order` dựa trên `OrderId`, không dựa trên địa chỉ hoặc trạng thái hiện tại.
+This is a simplified example; the types `ShippingAddress`, `OrderStatus`, and `OrderId` need to be defined separately. `id` is immutable after creation; the address and status change through business methods. Comparing two `Order` objects is based on `OrderId`, not on the current address or status.
 
-Trong hệ thống thực tế, quy tắc xác nhận đơn thường còn kiểm tra dòng hàng, báo giá, thanh toán và giữ hàng. Những điều kiện đó cần được đặt trong mô hình và quy trình sở hữu chúng. Ví dụ chỉ minh họa cách Entity kiểm soát hành vi và bảo vệ trạng thái của chính nó.
+In a real system, order confirmation rules typically also check line items, quotes, payment, and inventory reservation. Those conditions need to be placed in the models and workflows that own them. The example only illustrates how an Entity controls behavior and protects its own state.
 
-## 6. So sánh Entity theo danh tính
+## 6. Comparing Entities by Identity
 
-Hai object trong bộ nhớ có thể là hai instance khác nhau nhưng đại diện cho cùng một Entity được lưu trữ. Nếu cả hai có cùng định danh trong cùng loại Entity và cùng bounded context, chúng thường được xem là cùng một đối tượng miền.
+Two objects in memory may be two distinct instances yet represent the same stored Entity. If both share the same identifier within the same Entity type and the same bounded context, they are generally considered the same domain object.
 
 ```java
 Order first = orderRepository.findById(orderId).orElseThrow();
 Order second = orderRepository.findById(orderId).orElseThrow();
 
-// first và second có thể là hai instance khác nhau,
-// nhưng đại diện cho cùng một Order theo OrderId.
+// first and second may be two different instances,
+// yet represent the same Order by OrderId.
 boolean sameOrder = first.equals(second);
 ```
 
-Ngược lại, hai đơn hàng có cùng khách hàng, địa chỉ và danh sách hàng vẫn là hai Entity khác nhau nếu `OrderId` khác nhau.
+Conversely, two orders with the same customer, address, and item list are still two different Entities if their `OrderId` values differ.
 
-Khi cài đặt `equals()` và `hashCode()` trong Java, cần chú ý:
+When implementing `equals()` and `hashCode()` in Java, pay attention to the following:
 
-- Chỉ dùng định danh ổn định để so sánh Entity; không đưa thuộc tính có thể thay đổi vào `equals()` hoặc `hashCode()`.
-- Hai phương thức phải nhất quán: nếu hai Entity bằng nhau thì hash code phải bằng nhau.
-- Nếu Entity là `final`, dùng `getClass()` để bảo đảm chỉ so sánh cùng loại. Với hệ thống có kế thừa hoặc proxy ORM, cần chọn chiến lược phù hợp và nhất quán với framework.
-- Không để định danh thay đổi sau khi Entity đã được dùng làm khóa trong `HashSet` hoặc `HashMap`.
+- Only use the stable identifier to compare Entities; do not include mutable attributes in `equals()` or `hashCode()`.
+- The two methods must be consistent: if two Entities are equal, their hash codes must be equal.
+- If the Entity is `final`, use `getClass()` to ensure only objects of the exact same type are compared. In systems with inheritance or ORM proxies, choose an appropriate strategy consistent with the framework.
+- Do not allow the identifier to change after the Entity has been used as a key in a `HashSet` or `HashMap`.
 
-Một cách an toàn là tạo domain ID ngay khi Entity được khởi tạo, thay vì chờ cơ sở dữ liệu cấp ID sau lần lưu đầu tiên. Nếu buộc phải dùng ID do persistence cấp, cần thiết kế equality cho đối tượng chưa được lưu một cách cẩn thận; hai Entity chưa có ID không được xem là bằng nhau chỉ vì cả hai cùng có `null`.
+A safe approach is to generate the domain ID as soon as the Entity is instantiated, rather than waiting for the database to assign an ID on the first save. If you must use a persistence-assigned ID, design equality for unsaved objects carefully; two Entities without IDs must not be considered equal merely because both have `null`.
 
-## 7. Entity và Aggregate có quan hệ thế nào?
+## 7. How Do Entities and Aggregates Relate?
 
-Entity có thể tồn tại độc lập hoặc là một thành phần bên trong Aggregate. **Aggregate** là ranh giới nhất quán của một nhóm đối tượng miền; Aggregate Root là Entity được phép truy cập từ bên ngoài để điều phối thay đổi và bảo vệ bất biến của cả cụm.
+An Entity can exist standalone or as a member inside an Aggregate. An **Aggregate** is the consistency boundary of a group of domain objects; the Aggregate Root is the Entity allowed to be accessed from the outside to coordinate changes and protect the invariants of the entire cluster.
 
-Ví dụ, `Order` có thể là Aggregate Root và `OrderLine` là Entity bên trong:
+For example, `Order` can be the Aggregate Root and `OrderLine` an internal Entity:
 
 ```mermaid
 classDiagram
@@ -194,92 +194,92 @@ classDiagram
     Order "1" *-- "1..*" OrderLine
 ```
 
-`OrderLine` có thể có định danh riêng vì nghiệp vụ cần theo dõi từng dòng, ví dụ khi thay số lượng hoặc xử lý một dòng bị từ chối. Tuy nhiên, bên ngoài Aggregate nên thao tác thông qua `Order`, không tải và sửa `OrderLine` độc lập nếu điều đó có thể phá vỡ quy tắc của đơn hàng.
+`OrderLine` may have its own identifier because the business needs to track individual lines, for example when changing quantity or handling a rejected line. However, code outside the Aggregate should operate through `Order`, rather than loading and modifying `OrderLine` independently if doing so could break order rules.
 
-Không phải Entity nào cũng là Aggregate Root. Nếu một đối tượng chỉ có ý nghĩa trong vòng đời của đối tượng cha và các bất biến cần được bảo vệ cùng nhau, nó thường phù hợp làm thành phần bên trong Aggregate. Ngược lại, nếu nó cần vòng đời, quyền truy cập và ranh giới nhất quán riêng, có thể cần Aggregate riêng.
+Not every Entity is an Aggregate Root. If an object only has meaning within the lifecycle of a parent object and their invariants need to be protected together, it usually fits as an internal member of an Aggregate. Conversely, if it needs its own lifecycle, access boundary, and consistency boundary, a separate Aggregate may be needed.
 
-## 8. Tham chiếu Entity trong và ngoài Aggregate
+## 8. Referencing Entities Inside and Outside an Aggregate
 
-Trong một Aggregate, có thể giữ tham chiếu trực tiếp đến các Entity con vì chúng cùng thuộc một ranh giới nhất quán. Giữa các Aggregate, thông thường nên tham chiếu bằng định danh thay vì giữ toàn bộ object graph.
+Within an Aggregate, you can hold direct references to child Entities because they belong to the same consistency boundary. Across Aggregates, it is generally best to reference by identifier instead of holding the entire object graph.
 
-Ví dụ, `Order` có thể lưu `CustomerId` thay vì giữ một object `Customer` có thể thay đổi độc lập. Khi cần thông tin khách hàng, application service hoặc một policy có thể lấy dữ liệu qua hợp đồng phù hợp.
+For example, `Order` can store `CustomerId` instead of holding a `Customer` object that can change independently. When customer information is needed, an application service or a policy can fetch the data through an appropriate contract.
 
-Giữa các bounded context, nguyên tắc này càng quan trọng. Context Order không nên giữ và thay đổi trực tiếp Entity `Customer` do CRM sở hữu. Nó có thể lưu `CustomerId` theo hợp đồng đã thống nhất hoặc duy trì một bản dữ liệu cần thiết cho mục đích riêng. Mỗi context vẫn kiểm soát mô hình và vòng đời nội bộ của mình.
+Across bounded contexts, this principle is even more important. The Order context should not hold and directly mutate a `Customer` Entity owned by CRM. It can store `CustomerId` according to an agreed contract or maintain a local copy of data needed for its own purposes. Each context retains control over its own internal model and lifecycle.
 
-## 9. Entity không đồng nghĩa với bản ghi cơ sở dữ liệu
+## 9. An Entity Is Not Synonymous with a Database Record
 
-Một hàng trong bảng có thể được dùng để lưu Entity, nhưng không phải mọi hàng dữ liệu đều là Entity trong mô hình miền. Một số dữ liệu chỉ là cấu hình, bản ghi tra cứu hoặc dữ liệu phục vụ báo cáo. Ngược lại, một Entity có thể được lưu qua nhiều bảng hoặc được tái tạo từ nhiều nguồn dữ liệu.
+A row in a table can be used to store an Entity, yet not every data row is an Entity in the domain model. Some data is merely configuration, lookup records, or reporting data. Conversely, an Entity can be stored across multiple tables or reconstructed from multiple data sources.
 
-| Góc nhìn | Câu hỏi chính |
+| Perspective | Key Question |
 | --- | --- |
-| Entity trong mô hình miền | Đối tượng nào cần danh tính và hành vi xuyên suốt vòng đời? |
-| Bản ghi cơ sở dữ liệu | Dữ liệu được tổ chức và lưu trữ ra sao? |
-| DTO / API model | Dữ liệu nào cần truyền qua ranh giới giao tiếp? |
-| Read model | Dữ liệu nào cần được tối ưu để truy vấn và hiển thị? |
+| Entity in the domain model | Which object needs identity and behavior across its lifecycle? |
+| Database record | How is the data organized and stored? |
+| DTO / API model | What data needs to be transferred across communication boundaries? |
+| Read model | What data needs to be optimized for querying and display? |
 
-Một ORM có thể gọi lớp ánh xạ bảng là `Entity`, nhưng đó là cách dùng thuật ngữ trong persistence. Trong DDD, câu hỏi quan trọng hơn là lớp đó có phản ánh một khái niệm miền với danh tính, hành vi và quy tắc hay không. Không nên biến mọi bảng thành một Entity giàu hành vi chỉ để phù hợp với một quy ước kỹ thuật.
+An ORM may call a table-mapped class an `Entity`, yet that is persistence terminology. In DDD, the more important question is whether that class reflects a domain concept with identity, behavior, and rules. You should not turn every table into a behavior-rich Entity merely to fit a technical convention.
 
-## 10. Khi nào nên dùng Entity?
+## 10. When Should You Use an Entity?
 
-Một khái niệm thường phù hợp làm Entity khi có một hoặc nhiều dấu hiệu:
+A concept is usually suitable as an Entity when it exhibits one or more of the following signs:
 
-- Nghiệp vụ cần nhận diện cùng một đối tượng qua nhiều lần thay đổi.
-- Đối tượng có vòng đời riêng, gồm tạo mới, cập nhật, chuyển trạng thái hoặc kết thúc.
-- Những đối tượng có cùng thuộc tính vẫn cần được phân biệt.
-- Các đối tượng khác cần tham chiếu đến nó bằng một định danh ổn định.
-- Có quy tắc hoặc hành vi cần được thực hiện trên chính đối tượng đó.
+- The business needs to recognize the same object across multiple changes.
+- The object has its own lifecycle, including creation, updates, state transitions, or termination.
+- Objects with identical attributes still need to be distinguished from one another.
+- Other objects need to reference it using a stable identifier.
+- There are rules or behaviors that need to be executed on the object itself.
 
-Ví dụ thường gặp là `Customer`, `Order`, `Invoice`, `Shipment`, `Subscription` hoặc `Employee`, tùy miền nghiệp vụ.
+Common examples include `Customer`, `Order`, `Invoice`, `Shipment`, `Subscription`, or `Employee`, depending on the business domain.
 
-Một khái niệm có thể không cần Entity nếu chỉ được nhận diện bằng giá trị và không có vòng đời riêng. Ví dụ, địa chỉ giao hàng trong một đơn có thể là `ShippingAddress` dạng Value Object. Một dòng địa chỉ không nhất thiết cần định danh độc lập nếu nghiệp vụ chỉ quan tâm đến nội dung của nó.
+A concept may not need to be an Entity if it is identified solely by its value and has no independent lifecycle. For example, the shipping address on an order can be a `ShippingAddress` Value Object. An address record does not necessarily need an independent identifier if the business only cares about its content.
 
-## 11. Những lỗi thường gặp khi thiết kế Entity
+## 11. Common Mistakes When Designing Entities
 
-**Dùng thuộc tính thay đổi được làm danh tính.** Email, tên hoặc số điện thoại có thể thay đổi hay được dùng lại. Hãy xác định định danh theo quy tắc miền.
+**Using a mutable attribute as identity.** Email, name, or phone number can change or be reused. Define the identifier according to domain rules.
 
-**Đồng nhất Entity với bảng dữ liệu.** Cách làm này tạo ra nhiều lớp không có hành vi miền và khiến mô hình phụ thuộc vào cấu trúc lưu trữ.
+**Equating an Entity with a data table.** This approach produces classes devoid of domain behavior and couples the model to the storage structure.
 
-**Đưa mọi dữ liệu vào một Entity lớn.** Một lớp `Customer` có thể bị nhồi thông tin bán hàng, hóa đơn, tín dụng, hỗ trợ và vận chuyển dù các lĩnh vực có quy tắc riêng. Hãy xem xét bounded context và Aggregate để xác định ranh giới.
+**Putting all data into one giant Entity.** A `Customer` class can get stuffed with sales, billing, credit, support, and shipping information even though each area has its own rules. Consider bounded contexts and Aggregates to define boundaries.
 
-**Cho phép sửa mọi thuộc tính bằng setter công khai.** Các thành phần bên ngoài có thể bỏ qua quy tắc và tạo trạng thái không hợp lệ. Hãy cung cấp hành vi theo ngôn ngữ nghiệp vụ.
+**Allowing every attribute to be modified via public setters.** External components can bypass rules and create invalid states. Expose behaviors expressed in the business language.
 
-**So sánh Entity theo toàn bộ thuộc tính.** Khi một thuộc tính thay đổi, hai instance của cùng đối tượng có thể bị xem là khác nhau. Equality của Entity cần dựa trên identity.
+**Comparing Entities by all attributes.** When a single attribute changes, two instances of the same object may be treated as different. Entity equality needs to be based on identity.
 
-**Dùng ID chưa ổn định trong `hashCode()`.** Khi ID thay đổi sau khi object được thêm vào `HashSet`, việc tìm kiếm hoặc xóa phần tử có thể không còn hoạt động đúng. Hãy xác định chiến lược ID ngay từ lúc tạo Entity.
+**Using an unstable ID in `hashCode()`.** When an ID changes after an object is added to a `HashSet`, lookups or removals may stop working properly. Establish the ID strategy right from Entity creation.
 
-**Chia sẻ Entity giữa các bounded context.** Hai context có thể có cách nhìn khác nhau về cùng một đối tượng trong thế giới thực. Hãy trao đổi qua định danh và hợp đồng, hoặc dùng mapping khi cần.
+**Sharing Entities across bounded contexts.** Two contexts may have different perspectives on the same real-world object. Communicate via identifiers and contracts, or use mapping when needed.
 
-## 12. Quy trình xác định và mô hình hóa Entity
+## 12. Process for Identifying and Modeling Entities
 
-Có thể dùng các bước sau khi khám phá một khái niệm nghiệp vụ:
+You can use the following steps when exploring a business concept:
 
-1. **Xác định đối tượng:** hỏi nghiệp vụ có cần theo dõi đối tượng này qua thời gian không.
-2. **Tìm danh tính:** xác định điều gì làm nó khác với những đối tượng khác và định danh có ổn định không.
-3. **Phân biệt thuộc tính:** ghi rõ dữ liệu nào mô tả đối tượng và dữ liệu nào thực sự xác định identity.
-4. **Xác định vòng đời:** tìm các trạng thái, hành động, sự kiện tạo mới, cập nhật và kết thúc.
-5. **Đặt hành vi trong mô hình:** chọn các phương thức phản ánh hành động nghiệp vụ và bảo vệ bất biến.
-6. **Xác định Aggregate:** xem Entity có phải root hay thuộc một Aggregate khác; làm rõ ranh giới nhất quán.
-7. **Xác định tham chiếu:** quyết định nơi dùng object reference và nơi chỉ lưu định danh.
-8. **Chọn cách lưu trữ:** ánh xạ Entity sang cơ sở dữ liệu mà không để chi tiết persistence quyết định ý nghĩa miền.
-9. **Kiểm thử identity:** kiểm tra cùng ID, khác ID, thay đổi thuộc tính và vòng đời của đối tượng.
+1. **Identify the object:** ask whether the business needs to track this object over time.
+2. **Find the identity:** determine what distinguishes it from other objects and whether the identifier is stable.
+3. **Separate attributes:** clearly note which data describes the object and which data truly defines its identity.
+4. **Define the lifecycle:** identify states, actions, and events for creation, updates, and termination.
+5. **Place behavior in the model:** choose methods that reflect business actions and protect invariants.
+6. **Define the Aggregate:** determine whether the Entity is a root or belongs to another Aggregate; clarify the consistency boundary.
+7. **Define references:** decide where to use object references and where to store only identifiers.
+8. **Choose persistence:** map the Entity to the database without letting persistence details dictate domain meaning.
+9. **Test identity:** verify same ID, different ID, attribute changes, and the object's lifecycle.
 
-## 13. Kiểm thử danh tính và vòng đời
+## 13. Testing Identity and Lifecycle
 
-Kiểm thử Entity cần xác nhận cả danh tính lẫn hành vi:
+Entity tests need to verify both identity and behavior:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Hai instance cùng `OrderId` | Được xem là cùng một Entity theo quy tắc equality đã chọn |
-| Hai đơn có `OrderId` khác nhau nhưng thuộc tính giống nhau | Là hai Entity khác nhau |
-| Đổi địa chỉ giao của đơn nháp | Identity không đổi; địa chỉ được cập nhật |
-| Đổi địa chỉ giao của đơn đã xác nhận | Bị từ chối nếu quy tắc miền không cho phép |
-| Thay đổi trạng thái đơn | `OrderId` không thay đổi |
-| Tạo hai Entity chưa có ID | Không được mặc định xem là bằng nhau vì cùng thiếu ID |
+| Two instances with the same `OrderId` | Considered the same Entity under the chosen equality rules |
+| Two orders with different `OrderId` values but identical attributes | Treated as two different Entities |
+| Changing shipping address of a draft order | Identity remains unchanged; address is updated |
+| Changing shipping address of a confirmed order | Rejected if domain rules do not allow it |
+| Changing order status | `OrderId` remains unchanged |
+| Creating two Entities without an ID | Must not be assumed equal merely because both lack an ID |
 
-Ngoài unit test, cần kiểm tra quá trình nạp Entity từ repository: một ID phải luôn ánh xạ đến đúng đối tượng trong phạm vi context, và thao tác cập nhật không được vô tình tạo bản ghi mới khi mục tiêu là thay đổi Entity hiện tại.
+Beyond unit tests, you need to test loading Entities from a repository: an ID must always map to the right object within the context scope, and an update operation must not accidentally create a new record when the goal is to modify an existing Entity.
 
-## 14. Nguyên tắc cần ghi nhớ
+## 14. Principles to Remember
 
-Entity là đối tượng có danh tính liên tục qua các lần thay đổi. Định danh cho biết đó là đối tượng nào; thuộc tính mô tả tình trạng hiện tại; hành vi kiểm soát cách đối tượng được thay đổi theo quy tắc nghiệp vụ.
+An Entity is an object with continuous identity across changes. The identifier tells us which object it is; attributes describe its current condition; behavior controls how the object is changed according to business rules.
 
-Hãy phân biệt Entity với Value Object và bản ghi cơ sở dữ liệu, chọn định danh ổn định trong đúng bounded context, bảo vệ vòng đời bằng hành vi thay vì setter tùy ý và xác định rõ Entity thuộc Aggregate nào. Khi mô hình giữ được danh tính xuyên suốt thay đổi, hệ thống có thể duy trì lịch sử, quan hệ và quy tắc nghiệp vụ một cách đáng tin cậy.
+Distinguish Entities from Value Objects and database records, choose a stable identifier within the right bounded context, protect the lifecycle with behaviors instead of arbitrary setters, and clearly determine which Aggregate the Entity belongs to. When the model preserves identity across changes, the system can reliably maintain history, relationships, and business rules.

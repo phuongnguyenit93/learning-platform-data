@@ -1,76 +1,76 @@
-# Thư viện dùng chung và nguy cơ ghép chặt phiên bản
+# Shared Libraries and the Risk of Version Coupling
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices → Nền tảng và quản trị.  
-> **Mục tiêu:** nhận biết lợi ích và rủi ro của shared libraries trong hệ microservices, đặc biệt là **coupling tại thời điểm build, dependency và release**; thiết kế cách chia sẻ các năng lực dùng chung mà vẫn bảo toàn quyền sở hữu domain, khả năng triển khai độc lập, tương thích ngược, bảo mật chuỗi cung ứng và quy trình quản trị phiên bản.
+> **Topic:** Software Design Architecture → System Architecture → Microservices → Platform and Governance.  
+> **Objective:** Recognize the benefits and risks of shared libraries in microservices systems—especially **build-time, dependency, and release coupling**; design ways to share common capabilities while preserving domain ownership, independent deployability, backward compatibility, supply-chain security, and version governance.
 
-## 1. Bài toán: chia sẻ code giúp nhanh lúc đầu nhưng gây phát hành đồng loạt
+## 1. The Problem: Code Sharing Speeds Up Early Work but Causes Lockstep Releases
 
-Một tổ chức có 25 microservice viết bằng Java/Spring Boot: Order, Payment, Inventory, Catalog, Shipping, Notification và các dịch vụ hỗ trợ. Để tránh lặp code, nhóm nền tảng tạo thư viện **company-common** chứa:
+An organization runs 25 Java/Spring Boot microservices: Order, Payment, Inventory, Catalog, Shipping, Notification, and supporting services. To avoid code duplication, the platform team builds a **company-common** library containing:
 
-- HTTP client, timeout, retry và tracing.
+- HTTP client, timeouts, retries, and tracing.
 - Authentication/authorization helpers.
-- Java classes cho Order, Payment, Inventory và các DTO dùng giữa service.
-- Exception handling và cấu trúc error response.
-- Database entities, JPA repositories và các migration tiện dụng.
-- Feature flag client, JSON configuration, logging và validation.
-- Các dependency version được đưa vào cùng một BOM.
+- Java classes for Order, Payment, Inventory, and inter-service DTOs.
+- Exception handling and error response structures.
+- Database entities, JPA repositories, and convenience migrations.
+- Feature flag client, JSON configuration, logging, and validation.
+- Dependency versions bundled into a single BOM.
 
-Ban đầu, mọi nhóm chỉ import một JAR và tiến nhanh. Vài tháng sau:
+Initially, every team just imports one JAR and moves fast. A few months later:
 
-1. Payment cần sửa một lỗi serialization và nâng **company-common v4.2**.
-2. Bản mới thay một method công khai và nâng Jackson, Spring Security.
-3. Order cần nâng để nhận bản vá bảo mật, nhưng v4.2 kéo theo thay đổi JPA model không tương thích Order.
-4. Inventory vẫn ở runtime framework cũ; shared JAR mới không tải được một số class.
-5. CI yêu cầu tất cả 25 dịch vụ lên cùng version trước khi một thay đổi được phát hành.
-6. Một chức năng mới của Payment bị giữ lại vì những service không liên quan chưa nâng xong.
+1. Payment needs to fix a serialization bug and upgrades to **company-common v4.2**.
+2. The new release changes a public method and upgrades Jackson and Spring Security.
+3. Order needs to upgrade for a security patch, yet v4.2 drags in JPA model changes incompatible with Order.
+4. Inventory still runs an older framework runtime; the new shared JAR fails to load certain classes.
+5. CI requires all 25 services to move to the same version before a change can ship.
+6. A new Payment feature is blocked because unrelated services haven't finished upgrading.
 
-Hệ thống vẫn có 25 deployment, nhưng **khả năng phát hành độc lập đã giảm**. Đây là một dạng **distributed monolith do ghép chặt mã nguồn và dependency**.
+The system still has 25 deployments, yet **independent releasability is gone**. This is a form of **distributed monolith caused by source and dependency coupling**.
 
-**Bài học trung tâm:** tái sử dụng code là mục tiêu tốt, nhưng trong microservices không nên đổi quyền phát triển và triển khai độc lập lấy một JAR chung chứa quá nhiều kiến thức domain.
+**Core takeaway:** code reuse is a worthy goal, but in microservices you must not trade independent development and deployment for a single shared JAR packed with domain knowledge.
 
-## 2. Shared library là gì và những thứ nào thường được chia sẻ?
+## 2. What Is a Shared Library and What Gets Shared?
 
-**Shared library** là artifact code được nhiều chương trình sử dụng, chẳng hạn Maven JAR, npm package hoặc thư viện Python. Với Java, một service khai báo dependency tới tọa độ artifact gồm **groupId, artifactId, version**; build tool tìm bản phát hành cụ thể và đưa vào classpath/module path theo cấu hình.
+A **shared library** is a code artifact consumed by multiple programs, such as a Maven JAR, npm package, or Python package. In Java, a service declares a dependency using coordinates—**groupId, artifactId, version**; the build tool fetches the specific release and places it on the classpath/module path per configuration.
 
-Các kiểu chia sẻ:
+Types of sharing:
 
-| Loại | Ví dụ | Có phù hợp dùng chung? | Rủi ro chính |
+| Category | Examples | Suitable to share? | Primary risks |
 | --- | --- | --- | --- |
-| **Pure utility** | Xử lý ngày/giờ, encoding, kiểm tra định dạng không gắn domain | Thường có | API/behavior breaking change |
-| **Cross-cutting infrastructure** | Logging, tracing, metrics, HTTP policy | Thường có, nếu modular | Kéo theo framework/transitive dependencies |
-| **Client SDK** | InventoryClient, PaymentClient | Có điều kiện | Coupling với provider protocol/version |
-| **Contract/schema** | OpenAPI, Protobuf, Avro, JSON Schema | Có, nếu version hóa | Breaking schema và generated-code changes |
-| **Domain entities** | OrderEntity, PaymentStatus, InventoryRecord | Thường nên tránh dùng chung trực tiếp giữa bounded contexts | Shared domain ownership và lockstep releases |
-| **Database repositories** | Shared JPA Repository hoặc chung migration | Nên tránh xuyên service | Coupling schema/storage, phá data ownership |
-| **Security policy** | Tenant authorization rules hoặc quyền domain | Không nên áp một policy chung tùy tiện | Thay đổi bảo mật ảnh hưởng diện rộng |
-| **Framework starter** | Auto-config cho telemetry, HTTP client | Có ích nếu opt-in và pin được | Ẩn cấu hình, version collisions |
-| **Build conventions** | Compiler settings, test plugins, code quality | Nên chia theo tool/version | Buộc tất cả service nâng đồng loạt |
-| **Infrastructure chart/template** | Helm chart base, deployment policy | Có thể, nhưng version riêng | Configuration rollout lockstep |
+| **Pure utilities** | Date/time helpers, encoding, domain-free format checks | Usually yes | Breaking API/behavior changes |
+| **Cross-cutting infrastructure** | Logging, tracing, metrics, HTTP policies | Usually yes, if modular | Pulling in frameworks/transitive dependencies |
+| **Client SDKs** | `InventoryClient`, `PaymentClient` | Conditionally | Coupling to provider protocols/versions |
+| **Contracts/schemas** | OpenAPI, Protobuf, Avro, JSON Schema | Yes, if versioned | Breaking schemas and generated-code churn |
+| **Domain entities** | `OrderEntity`, `PaymentStatus`, `InventoryRecord` | Usually avoid sharing across bounded contexts | Shared domain ownership and lockstep releases |
+| **Database repositories** | Shared JPA Repositories or shared migrations | Avoid across services | Schema/storage coupling, broken data ownership |
+| **Security policies** | Tenant authorization rules or domain permissions | Avoid forcing one blanket policy | Wide blast radius on security changes |
+| **Framework starters** | Auto-config for telemetry, HTTP clients | Helpful if opt-in and pinnable | Hidden configuration, version collisions |
+| **Build conventions** | Compiler settings, test plugins, code quality | Share at tool/version level | Forcing fleet-wide simultaneous upgrades |
+| **Infrastructure charts/templates** | Base Helm charts, deployment policies | Yes, if separately versioned | Configuration rollout lockstep |
 
-Không phải mọi sự chia sẻ đều xấu. Câu hỏi là: **chúng ta đang chia sẻ một khả năng ổn định hay đang chia sẻ quyết định nghiệp vụ, lifecycle và công nghệ nội bộ của một service?**
+Not all sharing is bad. The real question is: **are we sharing a stable technical capability, or sharing business decisions, lifecycles, and internal technologies of a specific service?**
 
-## 3. Các chiều coupling cần phân biệt
+## 3. Dimensions of Coupling to Distinguish
 
-Trong microservices, coupling không chỉ nằm ở lời gọi HTTP.
+In microservices, coupling extends far beyond HTTP calls.
 
-1. **Compile-time coupling:** service phải dùng public API và kiểu dữ liệu do library định nghĩa.
-2. **Binary coupling:** JVM bytecode mong đợi method, class hoặc ABI cụ thể khi chạy.
-3. **Transitive dependency coupling:** library kéo nhiều dependencies và version vào classpath.
-4. **Framework coupling:** phụ thuộc cấu hình, annotations hoặc lifecycle của Spring, Jakarta, Hibernate.
-5. **Domain/semantic coupling:** dùng chung một khái niệm nghiệp vụ có nghĩa khác nhau ở các bounded contexts.
-6. **Release coupling:** một thay đổi library buộc nhiều service build, test hoặc deploy cùng lúc.
-7. **Operational coupling:** lỗi mặc định timeout, retry hoặc tracing của library ảnh hưởng toàn hệ thống.
-8. **Organizational coupling:** đội sửa library bị lệ thuộc phê duyệt của nhiều đội khác.
-9. **Security coupling:** một CVE hoặc secret-handling bug ảnh hưởng mọi consumer của JAR.
-10. **Data coupling:** nhiều service cùng import entity/repository và thao tác chung schema.
+1. **Compile-time coupling:** a service depends on public APIs and types defined by the library.
+2. **Binary coupling:** JVM bytecode expects exact methods, classes, or ABIs at runtime.
+3. **Transitive dependency coupling:** a library pulls extra dependencies and versions onto the classpath.
+4. **Framework coupling:** reliance on Spring, Jakarta, or Hibernate configs, annotations, or lifecycles.
+5. **Domain/semantic coupling:** sharing a business concept whose meaning diverges across bounded contexts.
+6. **Release coupling:** a library change forces multiple services to build, test, or deploy together.
+7. **Operational coupling:** bad library defaults for timeouts, retries, or tracing affect the entire system.
+8. **Organizational coupling:** the team editing the library needs sign-off from many other teams.
+9. **Security coupling:** a CVE or secret-handling flaw impacts every consumer of the JAR.
+10. **Data coupling:** multiple services import the same entities/repositories and operate on shared schemas.
 
-**Tách microservice thành nhiều repository và nhiều container không tự xóa coupling.** Nếu mọi nhóm phải phát hành cùng nhau để một type dùng chung thay đổi, ranh giới triển khai chưa thực sự độc lập.
+**Splitting a monolith into separate repositories and containers does not erase coupling.** If every team must release together whenever a shared type changes, deployment boundaries are not truly independent.
 
-## 4. Ghép chặt phiên bản là gì?
+## 4. What Is Version Coupling?
 
-**Version coupling** xảy ra khi một service không thể tự chọn nhịp nâng cấp dependency hoặc khi sự thay đổi của một package buộc nhiều service tiến theo một chuỗi version cố định.
+**Version coupling** occurs when a service cannot choose its own dependency upgrade pace, or when changing one package forces multiple services to advance in lockstep along a fixed version sequence.
 
-Ví dụ:
+Example:
 
 ~~~text
 Order 1.7 ----\
@@ -78,9 +78,9 @@ Payment 3.2 ---+--> company-common 4.2
 Inventory 2.1 /
 ~~~
 
-Nếu version 4.2 chứa toàn bộ logging, auth, domain DTO và persistence, Order chỉ muốn nâng phần logging cũng bị kéo theo API Payment và JPA changes.
+If version 4.2 bundles logging, auth, domain DTOs, and persistence, Order cannot upgrade logging without dragging in Payment API and JPA changes.
 
-Một thiết kế modular hơn:
+A more modular design:
 
 ~~~text
 Order --> company-observability 2.x
@@ -96,67 +96,67 @@ Inventory --> company-http-client 2.x
           --> inventory-domain (internal)
 ~~~
 
-Ở đây mỗi module có version/lifecycle riêng và các phần domain được sở hữu nội bộ. Tuy nhiên **nhiều artifact nhỏ không tự bảo đảm ít coupling** nếu tất cả luôn release dưới một version tập trung, có rất nhiều dependency chéo hoặc cần nâng cùng lúc.
+Here each module owns its own version/lifecycle and domain code remains internal. Still, **many small artifacts do not guarantee loose coupling** if they always release under one central version, cross-depend heavily, or must upgrade together.
 
-### 4.1. Cảnh báo lockstep
+### 4.1. Lockstep Warning Signs
 
-Các dấu hiệu:
+Symptoms:
 
-- Service A nâng một library nhưng phải chờ Service B merge pull request.
-- Parent POM bắt buộc mọi module sản xuất dùng cùng version của mọi thứ.
-- Một bug ở package logging làm tất cả service phải migrate schema trong cùng release.
-- Library cung cấp một enum chung và khi thêm giá trị phải deploy đồng thời mọi consumer.
-- Một nhóm thay API công khai mà không có migration guide hoặc compatibility window.
-- CI của một service xanh nhưng release bị chặn vì dịch vụ không liên quan chưa deploy.
-- Nâng shared library kéo theo thay đổi Java/Spring runtime mà đội app chưa sẵn sàng.
+- Service A upgrades a library but has to wait for Service B to merge a PR.
+- A Parent POM forces every production module onto identical versions of everything.
+- A bug in a logging package forces all services to migrate schemas in the same release.
+- A library exposes a shared enum, and adding a value requires deploying all consumers simultaneously.
+- A team breaks a public API without a migration guide or compatibility window.
+- A service's CI is green, yet its release is blocked because an unrelated service hasn't deployed.
+- Upgrading a shared library forces a Java/Spring runtime bump that app teams aren't ready for.
 
-Đó là tín hiệu xem lại **granularity, ownership, API boundaries và release governance**.
+These signal a need to revisit **granularity, ownership, API boundaries, and release governance**.
 
-## 5. Lợi ích thật sự của shared libraries
+## 5. Genuine Benefits of Shared Libraries
 
-Không nên phản ứng bằng cách cấm chia sẻ code. Thư viện phù hợp giúp:
+Do not overreact by banning code sharing. Well-designed libraries:
 
-- Giảm duplication của logic kỹ thuật ổn định.
-- Chuẩn hóa telemetry, context propagation và error handling cơ sở.
-- Phát hành bản vá bảo mật cho nhiều dịch vụ qua đường dependency rõ ràng.
-- Cung cấp client API có timeout/serialization conventions đáng tin.
-- Giảm lỗi do mỗi nhóm tự triển khai lại cryptography hoặc protocol details.
-- Tăng năng suất onboarding và discoverability.
-- Cung cấp API tốt hơn cho những thành phần nền tảng phức tạp.
+- Cut duplication of stable technical logic.
+- Standardize telemetry, context propagation, and baseline error handling.
+- Deliver security patches across services through explicit dependency paths.
+- Provide client APIs with reliable timeout and serialization conventions.
+- Reduce bugs from teams re-implementing cryptography or protocol details.
+- Speed up onboarding and discoverability.
+- Offer cleaner APIs over complex platform primitives.
 
-Tuy nhiên lợi ích chỉ bền vững khi thư viện có **hợp đồng rõ, ít dependency, tương thích, tài liệu, test và vòng đời riêng**.
+However, those benefits last only when the library maintains **clear contracts, minimal dependencies, compatibility, documentation, tests, and an independent lifecycle**.
 
-Một nguyên tắc: **chia sẻ cái ổn định và lặp lại nhiều; giữ logic thay đổi theo nghiệp vụ tại service sở hữu domain.**
+Rule of thumb: **share what is stable and widely repeated; keep domain-driven business logic inside the owning service.**
 
-## 6. DDD: bounded context và nguy cơ shared domain model
+## 6. DDD: Bounded Contexts and the Risk of Shared Domain Models
 
-Order, Payment và Inventory cùng dùng khái niệm “trạng thái” nhưng không nhất thiết có cùng mô hình.
+Order, Payment, and Inventory all use the word "status", yet model it differently:
 
-- Order có **CREATED, CONFIRMED, CANCELLED**.
-- Payment có **PENDING, AUTHORIZED, CAPTURED, REFUNDED**.
-- Inventory có **AVAILABLE, RESERVED, SHIPPED**.
+- Order has **CREATED, CONFIRMED, CANCELLED**.
+- Payment has **PENDING, AUTHORIZED, CAPTURED, REFUNDED**.
+- Inventory has **AVAILABLE, RESERVED, SHIPPED**.
 
-Nếu đặt các enum này trong một package **common-domain**, mọi nhóm phụ thuộc vào cách mô hình của nhóm khác phát triển. Một service có thể phải cập nhật vì một giá trị enum mà nó không sử dụng.
+Putting all of these enums into a **common-domain** package couples every team to how other teams' models evolve. A service may be forced to update because of an enum value it never touches.
 
-### 6.1. Shared kernel không phải default
+### 6.1. Shared Kernel Is Not the Default
 
-Trong Domain-Driven Design, **Shared Kernel** là một kiểu quan hệ khi hai bounded contexts chủ động chia sẻ một phần mô hình, nhưng cần governance và phối hợp chặt. Nó hữu ích trong phạm vi nhỏ, ổn định và các đội chấp nhận ownership chung.
+In Domain-Driven Design, a **Shared Kernel** is a relationship where two bounded contexts intentionally share a slice of a model, backed by tight governance and coordination. It works when the shared slice is small, stable, and both teams accept joint ownership.
 
-Đừng dùng tên “Shared Kernel” để hợp lý hóa một thư viện domain chứa tất cả entity/DTO và gọi đó là kiến trúc microservices.
+Do not slap the label "Shared Kernel" onto a giant domain library holding every entity/DTO and call it a microservices architecture.
 
-### 6.2. Giữ domain model nội bộ
+### 6.2. Keep Domain Models Internal
 
-Mỗi service sở hữu:
+Each service owns its:
 
 - Entities, aggregates, repositories.
-- Validation nghiệp vụ và state machine.
-- Database schema/migrations.
-- Ý nghĩa của trạng thái và bất biến.
-- Quyết định phân quyền theo domain.
+- Business validation and state machines.
+- Database schemas/migrations.
+- State semantics and invariants.
+- Domain authorization decisions.
 
-Những thứ trao đổi qua ranh giới service là **public contract**, không phải object model nội bộ.
+What crosses a service boundary is a **public contract**, not an internal object model.
 
-Ví dụ Order có thể nhận response:
+For instance, Order may receive this response:
 
 ~~~json
 {
@@ -167,18 +167,18 @@ Ví dụ Order có thể nhận response:
 }
 ~~~
 
-Order dùng thông tin này để cập nhật saga trạng thái đơn hàng, nhưng không cần import **PaymentJpaEntity**, repository hoặc internal domain aggregate của Payment.
+Order uses this payload to advance its order saga, without importing `PaymentJpaEntity`, repositories, or Payment's internal domain aggregates.
 
-## 7. Chia sẻ hợp đồng API khác chia sẻ class triển khai
+## 7. Sharing API Contracts vs. Sharing Implementation Classes
 
-Một sai lầm phổ biến: vì hai service giao tiếp bằng JSON nên cả hai import cùng một class Java để serialization/deserialization. Điều này đơn giản lúc đầu nhưng tạo build-time coupling tới chi tiết của provider.
+A common mistake: because two services talk JSON, both import the exact same Java class for serialization/deserialization. This feels simple initially, yet creates build-time coupling to provider internals.
 
-### 7.1. Không nên chia sẻ internal entity
+### 7.1. Never Share Internal Entities
 
-Ví dụ không phù hợp:
+Unsuitable example:
 
 ~~~java
-// Trong JAR common-domain
+// Inside JAR common-domain
 @Entity
 public class PaymentEntity {
     @Id
@@ -189,13 +189,13 @@ public class PaymentEntity {
 }
 ~~~
 
-Nếu cả Order và Payment import class này, một thay đổi database hoặc ORM của Payment có thể bắt Order nâng dependency dù HTTP contract không đổi.
+If both Order and Payment import this class, a database or ORM tweak in Payment forces Order to bump dependencies even when the HTTP contract didn't change.
 
-Đồng thời một **JPA entity không phải DTO public**; chú thích persistence, lazy relations và internal fields có thể vô tình rò sang network.
+Moreover, **a JPA entity is not a public DTO**; persistence annotations, lazy relations, and internal fields can inadvertently leak across the wire.
 
-### 7.2. Sử dụng boundary DTO cục bộ
+### 7.2. Use Local Boundary DTOs
 
-Trong Order:
+Inside Order:
 
 ~~~java
 public record PaymentReceipt(
@@ -215,13 +215,13 @@ public interface PaymentGateway {
 }
 ~~~
 
-Đây là port của Order. Adapter outbound chịu trách nhiệm mapping dữ liệu HTTP/gRPC từ Payment sang model mà Order cần.
+This is Order's port. The outbound adapter maps HTTP/gRPC data from Payment into the model Order expects.
 
-Khi Payment mở rộng response thêm trường **riskScore**, Order thường không phải đổi code nếu hợp đồng và deserializer cho phép bỏ qua trường không dùng.
+When Payment adds an optional `riskScore` field to its response, Order usually needs no code changes as long as the contract and deserializer ignore unknown fields.
 
 ### 7.3. Anti-Corruption Layer
 
-Một **Anti-Corruption Layer (ACL)** có thể chuyển đổi:
+An **Anti-Corruption Layer (ACL)** translates across boundaries:
 
 ~~~text
 Payment public contract
@@ -233,23 +233,23 @@ Payment API adapter (Order)
 Order domain concept
 ~~~
 
-ACL giúp chống việc domain của Payment chi phối naming/state machine của Order. Việc mapping có chút duplication nhưng mang lại quyền thay đổi độc lập; không phải mọi dòng mã giống nhau đều cần gom vào shared library.
+An ACL prevents Payment's domain terms and state machines from leaking into Order. That mapping adds slight duplication in exchange for independent evolution; not every two similar lines of code belong in a shared library.
 
-## 8. Contract/schema là nguồn sự thật, không phải shared runtime internals
+## 8. Contracts/Schemas as the Source of Truth, Not Shared Runtime Internals
 
-Một lựa chọn tốt hơn cho giao tiếp service:
+Better options for inter-service communication:
 
-- **REST:** OpenAPI mô tả endpoint, headers, request/response schemas và errors.
-- **gRPC:** Protobuf schema cho service/method và messages.
-- **Events:** Avro/Protobuf/JSON Schema và versioning policy.
-- **GraphQL:** schema/operations và compatibility policy.
-- **Consumer-driven contracts:** Pact hoặc công cụ tương đương kiểm tra interaction thực tế.
+- **REST:** OpenAPI describing endpoints, headers, request/response schemas, and errors.
+- **gRPC:** Protobuf schemas for services/methods and messages.
+- **Events:** Avro/Protobuf/JSON Schema plus versioning policies.
+- **GraphQL:** schemas/operations and compatibility rules.
+- **Consumer-driven contracts:** Pact or equivalent tools testing real interactions.
 
-Generated client có thể được phát hành riêng. Nhưng **client generator cũng có version** và code sinh ra vẫn có dependency; không được nhầm rằng codegen loại bỏ mọi coupling.
+Generated clients can be published separately. Still, **client generators have versions** and generated code carries dependencies; do not assume codegen eliminates all coupling.
 
-### 8.1. Ví dụ thay đổi an toàn
+### 8.1. Example of a Safe Change
 
-Payment thêm một trường optional:
+Payment adds an optional field:
 
 ~~~json
 {
@@ -261,28 +261,28 @@ Payment thêm một trường optional:
 }
 ~~~
 
-Nếu Order chỉ cần bốn trường đầu, response mới thường tương thích với Order cũ khi parser chấp nhận unknown fields. Cần test behavior thật chứ không chỉ dựa trên giả định “thêm trường luôn an toàn”.
+If Order only reads the first four fields, the new response remains compatible with old Order binaries when parsers ignore unknown fields. Test actual runtime behavior rather than assuming "adding a field is always safe".
 
-### 8.2. Ví dụ thay đổi không tương thích
+### 8.2. Example of an Incompatible Change
 
-Payment đổi:
+Payment changes:
 
 ~~~text
 Old: amountMinor (long)
 New: amount (string, major unit)
 ~~~
 
-Order có thể đọc sai tiền hoặc không deserialize được. Đây là API/semantic breaking change dù hai đội có cùng library Java mới. Giải pháp thường là **expand–migrate–contract**: thêm trường mới, tiếp tục hỗ trợ cũ, chuyển consumer, sau đó deprecate và gỡ.
+Order will misread monetary amounts or fail deserialization. This is an API/semantic breaking change even if both teams upgrade to the same Java library. The standard fix is **expand–migrate–contract**: add the new field, keep supporting the old one, migrate consumers, then deprecate and remove.
 
-## 9. Phân biệt source compatibility, binary compatibility và behavioral compatibility
+## 9. Distinguishing Source, Binary, and Behavioral Compatibility
 
-**Source compatibility:** code consumer có thể compile khi nâng library hay không.
+**Source compatibility:** whether consumer code compiles against the upgraded library.
 
-**Binary compatibility:** bytecode đã biên dịch với version cũ có thể link/chạy với version mới hay không.
+**Binary compatibility:** whether bytecode compiled against the old version links and runs against the new version.
 
-**Behavioral/semantic compatibility:** chương trình có giữ hành vi mà consumer phụ thuộc hay không.
+**Behavioral/semantic compatibility:** whether the program preserves the behavior consumers rely upon.
 
-Ví dụ:
+Example:
 
 ~~~java
 // V1
@@ -290,45 +290,45 @@ public interface MoneyFormatter {
     String format(long minorUnits, String currency);
 }
 
-// V2 - thay method cũ bằng signature khác
+// V2 - replaces old method with a different signature
 public interface MoneyFormatter {
     String format(BigDecimal majorUnits, Currency currency);
 }
 ~~~
 
-Consumer cũ sẽ không compile nếu build lại với V2. Nếu một service chạy binary cũ nhưng classpath có V2, có thể gặp **NoSuchMethodError** khi gọi method không còn tồn tại.
+Old consumers fail to compile if rebuilt against V2. If a service runs an old binary with V2 on the classpath, it throws `NoSuchMethodError` when invoking the missing method.
 
-Một thay đổi khác giữ nguyên signature nhưng đổi behavior:
+Another change keeps the signature identical while changing behavior:
 
 ~~~java
 public long toMinorUnits(BigDecimal value) {
-    // V1 giả định nhân với 100;
-    // V2 bất ngờ tự suy diễn scale từ currency chưa truyền vào.
+    // V1 assumed multiplying by 100;
+    // V2 suddenly infers scale from an unpassed currency.
     ...
 }
 ~~~
 
-Code có thể compile và link bình thường nhưng nghiệp vụ sai khi xử lý JPY/VND hoặc làm tròn tiền. Compatibility phải được đánh giá ở **cả API và semantics**.
+Code compiles and links cleanly yet breaks business logic for JPY/VND or rounding rules. Compatibility must be evaluated on **both API and semantics**.
 
-## 10. Lỗi JVM thường gặp khi phụ thuộc không tương thích
+## 10. Common JVM Errors from Incompatible Dependencies
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng điều tra |
+| Symptom | Likely cause | Investigation path |
 | --- | --- | --- |
-| **NoSuchMethodError** | Runtime class khác binary mà consumer compile against | Xem dependency tree, jar versions, API change |
-| **NoClassDefFoundError** | Class bị thiếu hoặc không tải được lúc runtime | Packaging, scope, classloader, transitive dependency |
-| **ClassNotFoundException** | Runtime tìm class không thấy | Dependency inclusion, reflection/classpath |
-| **IncompatibleClassChangeError** | Binary API thay đổi không phù hợp | API diff, jar signature, compile/runtime versions |
-| **UnsupportedClassVersionError** | Bytecode compile cho Java mới hơn JVM chạy | Java toolchain, target/release, runtime image |
-| **NoSuchFieldError** | Field binary không còn đúng | Mixed versions và API changes |
-| **LinkageError** | Class loading/linking không tương thích | Jar conflicts, shaded classes, classloaders |
-| **Serialization errors** | DTO/schema hoặc Jackson configuration thay đổi | JSON contracts, naming, nullability, enum |
-| **Unexpected method behavior** | Semantics thay đổi nhưng signature không đổi | Behavior tests và migration notes |
+| **NoSuchMethodError** | Runtime class differs from binary consumer compiled against | Check dependency tree, JAR versions, API diff |
+| **NoClassDefFoundError** | Class missing or failed to load at runtime | Packaging, scope, classloader, transitive dependency |
+| **ClassNotFoundException** | Runtime lookup cannot locate class | Dependency inclusion, reflection/classpath |
+| **IncompatibleClassChangeError** | Incompatible binary API modification | API diff, JAR signatures, compile/runtime versions |
+| **UnsupportedClassVersionError** | Bytecode compiled for newer Java than runtime JVM | Java toolchain, target/release flags, runtime image |
+| **NoSuchFieldError** | Binary field no longer matches | Mixed versions and API changes |
+| **LinkageError** | Incompatible class loading/linking | JAR conflicts, shaded classes, classloaders |
+| **Serialization errors** | Changed DTO/schema or Jackson settings | JSON contracts, naming, nullability, enums |
+| **Unexpected method behavior** | Semantics changed while signature stayed the same | Behavioral tests and migration notes |
 
-Khi lỗi xuất hiện chỉ ở production, không vội sửa bằng cách thêm JAR ngẫu nhiên. Cần so sánh **resolved dependency graph** giữa build và artifact đã triển khai.
+When an error appears only in production, do not blindly add random JARs. Compare the **resolved dependency graph** between the build and the deployed artifact.
 
-## 11. Transitive dependencies: thay library có thể đổi cả dependency graph
+## 11. Transitive Dependencies: Swapping a Library Can Alter the Entire Graph
 
-Giả sử:
+Suppose:
 
 ~~~text
 order-service
@@ -339,18 +339,18 @@ order-service
        -> jackson-databind:2.y
 ~~~
 
-Tùy Maven dependency mediation/dependencyManagement, version Jackson thực dùng có thể không đúng bản người viết library kỳ vọng. Một dependency mới có thể thay classpath mà không cần sửa source của Order.
+Depending on Maven dependency mediation/`dependencyManagement`, the resolved Jackson version may not match what the library author expected. A dependency bump can alter the classpath without touching a single line of Order source code.
 
-Những rủi ro:
+Risks:
 
-- Conflict phiên bản với Spring Boot managed dependencies.
-- Transitive vulnerability không ai để ý.
-- Library tải logging provider thứ hai và gây duplicate bindings.
-- Một starter tự kích hoạt auto-configuration ngoài dự kiến.
-- License hoặc artifact repository policy khác nhau.
-- Dependency graph thay đổi trong khi source code hầu như không đổi.
+- Version conflicts with Spring Boot managed dependencies.
+- Unnoticed transitive vulnerabilities.
+- A library pulling a second logging provider, causing duplicate bindings.
+- A starter unexpectedly triggering auto-configuration.
+- Divergent licenses or artifact repository policies.
+- Shifting dependency graphs while app source code stays untouched.
 
-### 11.1. Cách xem Maven dependency tree
+### 11.1. Inspecting the Maven Dependency Tree
 
 ~~~bash
 mvn dependency:tree
@@ -358,17 +358,17 @@ mvn dependency:tree -Dincludes=com.fasterxml.jackson.core
 mvn help:effective-pom
 ~~~
 
-Các lệnh là ví dụ: chạy tại module thực, dùng Maven/plugin version mà dự án hỗ trợ. Cần kiểm tra packaging thực tế và scope của dependencies. Báo cáo resolved tree từ chính build release quan trọng hơn việc nhìn POM một cách thủ công.
+These commands are examples: run them in the actual module with project-supported Maven/plugin versions. Verify real packaging and dependency scopes. Inspecting the resolved tree from the actual release build matters more than reading POMs manually.
 
-### 11.2. Không khai báo mọi dependency là api
+### 11.2. Do Not Expose Every Dependency as `api`
 
-Với thư viện Java, phân biệt API surface và implementation details. Một library HTTP client không nên làm các class transport cụ thể thành kiểu trả về công khai nếu consumer không cần biết.
+In Java libraries, separate API surface from implementation details. An HTTP client library should not return vendor-specific transport classes publicly if consumers do not need them.
 
-Thiết kế dependency nhỏ giúp giảm conflict và tạo sự linh hoạt đổi implementation; việc gói một class lớn với hàng loạt dependencies vì “tiện dùng” có chi phí lâu dài.
+Keeping dependency trees small minimizes conflicts and preserves freedom to swap implementations; bundling huge dependency trees for "convenience" carries long-term cost.
 
-## 12. Maven: mỗi service phải pin version được chọn
+## 12. Maven: Every Service Must Pin Its Chosen Versions
 
-Ví dụ Order Service khai báo dependency rõ:
+Example of Order Service explicitly declaring a dependency:
 
 ~~~xml
 <dependencies>
@@ -380,11 +380,11 @@ Ví dụ Order Service khai báo dependency rõ:
 </dependencies>
 ~~~
 
-Service có thể quyết định khi nào nâng từ 2.4.1 lên 2.4.2 sau kiểm thử và canary. Không thay đổi artifact đã publish tại cùng version.
+The service chooses when to move from 2.4.1 to 2.4.2 after testing and canarying. Never overwrite a previously published artifact at the same version.
 
-### 12.1. Maven BOM
+### 12.1. Maven BOMs
 
-**Bill of Materials (BOM)** giúp quản lý version phối hợp của các dependencies:
+A **Bill of Materials (BOM)** coordinates versions across related dependencies:
 
 ~~~xml
 <dependencyManagement>
@@ -400,7 +400,7 @@ Service có thể quyết định khi nào nâng từ 2.4.1 lên 2.4.2 sau kiể
 </dependencyManagement>
 ~~~
 
-Sau đó service chọn module thực sự cần:
+Then the service picks only the modules it needs:
 
 ~~~xml
 <dependencies>
@@ -411,19 +411,19 @@ Sau đó service chọn module thực sự cần:
 </dependencies>
 ~~~
 
-**BOM quản lý version, không tự thêm dependency**, và không chứng minh các version tương thích ở runtime. Thứ tự/chiến lược hòa giải với Spring Boot BOM và parent POM cần được kiểm tra qua effective POM/dependency tree.
+**A BOM manages versions; it does not add dependencies**, nor does it prove runtime compatibility. Check reconciliation order with the Spring Boot BOM and parent POMs via effective POM and dependency trees.
 
-BOM là công cụ tốt khi một **nhóm module có compatibility policy chung**, nhưng không được dùng nó để ép mọi service nâng cùng lúc.
+A BOM works well when a **set of modules shares a compatibility policy**, but must never be used to force all services onto lockstep upgrades.
 
-### 12.2. Immutable artifacts
+### 12.2. Immutable Artifacts
 
-Đừng overwrite **company-common:4.2.0** bằng bytes mới rồi để các build cùng version nhận artifact khác nhau. Dùng immutable repository, checksum, provenance và version mới.
+Never overwrite `company-common:4.2.0` with new bytes so two builds at the same version fetch different JARs. Use immutable repositories, checksums, provenance, and fresh version numbers.
 
-Nếu cần sửa bản 4.2.0, phát hành 4.2.1 hoặc version phù hợp và cập nhật consumers theo pipeline. Reproducible builds và artifact retention giúp điều tra incident.
+If 4.2.0 needs a fix, release 4.2.1 (or another new version) and upgrade consumers via pipelines. Reproducible builds and artifact retention are vital during incident investigations.
 
-## 13. Gradle và version catalogs
+## 13. Gradle and Version Catalogs
 
-Gradle version catalogs có thể cung cấp aliases và version conventions cho dependency:
+Gradle version catalogs offer dependency aliases and centralized version conventions:
 
 ~~~toml
 [versions]
@@ -441,70 +441,70 @@ company-http-client = {
 }
 ~~~
 
-Đoạn TOML là ví dụ cấu trúc. Một version catalog quản lý nơi định nghĩa version cho build, **không tự bảo đảm một version duy nhất được dùng trong toàn dependency graph** và không thay compatibility testing.
+This TOML snippet illustrates structure. A version catalog organizes declared build versions, yet **does not guarantee a single version across the entire dependency graph** and does not replace compatibility testing.
 
-Nếu tất cả 25 service import một catalog version chung bắt buộc và chỉ cập nhật đồng loạt, catalog có thể trở thành coupling mechanism. Cân nhắc policy **baseline được khuyến nghị** và quyền pin/nâng theo lịch của service.
+If all 25 services import one mandatory shared catalog version and only bump together, the catalog becomes a coupling vector. Prefer a **recommended baseline** policy letting each service pin and upgrade on its own schedule.
 
-## 14. Semantic Versioning giúp gì, giới hạn ở đâu?
+## 14. What Semantic Versioning Helps With, and Where It Stops
 
-Trong **SemVer**, version dạng MAJOR.MINOR.PATCH thường có ý nghĩa:
+In **SemVer**, `MAJOR.MINOR.PATCH` conventionally signals:
 
-- **MAJOR:** thay đổi public API không tương thích.
-- **MINOR:** bổ sung API tương thích ngược.
-- **PATCH:** sửa lỗi tương thích ngược.
+- **MAJOR:** incompatible public API changes.
+- **MINOR:** backward-compatible API additions.
+- **PATCH:** backward-compatible bug fixes.
 
-Đây là một **cam kết của maintainer** về public API được định nghĩa, không phải bộ máy tự động chứng minh an toàn.
+This is a **maintainer commitment** regarding the defined public API, not an automated proof of safety.
 
-Một patch có thể làm behavior khác đi nếu sửa bug mà consumer đang vô tình phụ thuộc; một minor có thể thêm enum constant khiến consumer switch exhaustive hoặc serializer strict bị lỗi.
+A patch can alter behavior if it fixes a bug a consumer accidentally relied on; a minor release adding an enum constant can break exhaustive `switch` statements or strict serializers in consumers.
 
-Nên định nghĩa:
+Define:
 
-1. Public API gồm những package/class nào.
-2. Những behavior nào được bảo đảm.
-3. Thay đổi binary/source compatibility được test ra sao.
-4. Deprecation window và migration path.
-5. Runtime/framework/Java minimum versions.
-6. Những config mặc định là compatibility surface.
-7. Các version nào đã hết hỗ trợ.
+1. Which packages/classes constitute the public API.
+2. Which behaviors are guaranteed.
+3. How binary/source compatibility is tested.
+4. Deprecation windows and migration paths.
+5. Minimum supported runtime/framework/Java versions.
+6. Which default configurations are part of the compatibility surface.
+7. Which versions are end-of-life.
 
-Với pre-1.0 libraries, cần một policy riêng nếu API thay đổi thường xuyên. Đừng dựa vào số version một mình để quyết định deploy.
+Pre-1.0 libraries need an explicit policy if APIs churn frequently. Never rely on version numbers alone to greenlight a deploy.
 
-## 15. Phá vỡ tương thích do đổi framework
+## 15. Breaking Compatibility via Framework Upgrades
 
-Một tình huống thực tế trong Java ecosystem là chuyển từ thư viện dùng **javax.*** sang các API **jakarta.*** ở thế hệ framework mới. Thay đổi package namespace có thể ảnh hưởng source code, annotations, reflection, serializers, validation và dependency tree.
+A real-world situation in the Java ecosystem is migrating from `javax.*` libraries to `jakarta.*` APIs in newer framework generations. Namespace changes impact source code, annotations, reflection, serializers, validation, and dependency trees.
 
-Các rủi ro thường gặp:
+Common risks:
 
-- Library compile bằng Java 21 nhưng service runtime Java 17.
-- Library dùng Spring/Spring Security major version không tương thích với stack service.
-- Auto-configuration chỉ tương thích phiên bản Boot mới.
-- Thay đổi Jackson modules ảnh hưởng record/enum/date handling.
-- Nâng Hibernate/JPA làm thay behavior lazy loading hoặc persistence.
-- Một starter kéo servlet/reactive dependencies không mong đợi.
+- Library compiled for Java 21 while services run Java 17.
+- Library targeting an incompatible Spring/Spring Security major version.
+- Auto-configuration compatible only with newer Spring Boot versions.
+- Jackson module updates changing record/enum/date serialization.
+- Hibernate/JPA upgrades altering lazy loading or persistence behavior.
+- A starter pulling unexpected servlet or reactive dependencies.
 
-Không để một thư viện nhỏ như **company-error-model** buộc hàng loạt services nâng major runtime nếu tính năng của nó không cần framework mới. Tách **pure core** khỏi adapter framework-specific.
+Never let a small library like `company-error-model` force dozens of services onto a major runtime upgrade when its core logic doesn't need the new framework. Separate a **pure core** from framework-specific adapters.
 
-Ví dụ:
+Example:
 
 ~~~text
-company-error-core           (Java, không phụ thuộc Spring)
-company-error-spring-boot-3  (adapter Boot 3)
-company-error-spring-boot-4  (adapter riêng nếu được hỗ trợ)
+company-error-core           (Java, no Spring dependency)
+company-error-spring-boot-3  (Boot 3 adapter)
+company-error-spring-boot-4  (separate adapter if supported)
 ~~~
 
-Tên version/module chỉ minh họa. Chỉ phát hành adapter khi có kiểm thử tương thích với runtime thật.
+Version/module names are illustrative. Release adapters only when compatibility-tested against the actual target runtime.
 
-## 16. Thiết kế thư viện nhỏ, cohesion cao
+## 16. Designing Small, High-Cohesion Libraries
 
-Một package tốt nên có **lý do thay đổi thống nhất**. Ví dụ:
+A good package has a **single cohesive reason to change**. Examples:
 
 - **company-observability:** trace context, metric conventions, log correlation.
-- **company-http-client:** timeout/retry helpers với chính sách có thể tùy chỉnh.
-- **company-security-base:** thành phần xác thực/token parsing dùng chung.
-- **company-event-envelope:** schema envelope tối thiểu nếu thật sự chia sẻ.
-- **company-build-conventions:** compiler/lint/testing plugins riêng với runtime JAR.
+- **company-http-client:** timeout/retry helpers with configurable policies.
+- **company-security-base:** shared authentication/token parsing components.
+- **company-event-envelope:** minimal event envelope schema if truly shared.
+- **company-build-conventions:** compiler/lint/test plugins separated from runtime JARs.
 
-Một package kém thường gồm:
+A poorly designed package often looks like:
 
 ~~~text
 common.jar
@@ -523,27 +523,27 @@ common.jar
   UserAuthorizationRules
 ~~~
 
-Với mọi lần sửa một trong các thành phần trên, tất cả consumers được thúc ép nâng một artifact. Thư viện lớn cũng che ranh giới ownership và làm transitive graph phức tạp.
+Whenever any one of those pieces changes, every consumer is pressured to bump the same artifact. Oversized libraries also blur ownership boundaries and bloat transitive dependency graphs.
 
-**Tách module có chi phí** như release automation và versioning, nên không cần một JAR cho mỗi method. Mục tiêu là những **cụm thay đổi có vòng đời và dependency hợp lý**.
+**Splitting modules has overhead**—release automation, versioning—so don't create one JAR per method. Aim for **cohesive clusters sharing a natural lifecycle and dependency footprint**.
 
-## 17. API surface tối thiểu: nguyên tắc dùng cái cần thiết
+## 17. Minimal API Surface: Expose Only What Is Needed
 
-Một thư viện nên:
+A library should:
 
-- Công khai càng ít class/type càng tốt.
-- Giữ internal package không bị consumer phụ thuộc.
-- Tránh trả thẳng class của vendor nếu không cần.
-- Tránh static global state và cấu hình ẩn.
-- Dùng interfaces/abstractions ổn định ở boundary.
-- Có behavioral contract, compatibility tests và documentation.
-- Cho consumer cấu hình timeout, policy, retry trong phạm vi cho phép.
-- Không tự ý truy cập database, network hoặc secret trong class initialization.
-- Có dependency tree nhỏ và exclusions được giải thích.
+- Export as few public classes/types as possible.
+- Prevent consumers from depending on `internal` packages.
+- Avoid leaking vendor-specific classes in public return types unnecessarily.
+- Avoid static global state and hidden configuration.
+- Use stable interfaces/abstractions at boundaries.
+- Maintain behavioral contracts, compatibility tests, and documentation.
+- Let consumers configure timeouts, policies, and retries within safe bounds.
+- Never open database connections, network calls, or secrets inside class initializers.
+- Keep dependency trees small, with documented exclusions.
 
-Java có thể dùng package access, module system (JPMS) hoặc quy tắc API bằng tooling. Tên package **internal** chỉ là quy ước nếu class vẫn public và compiler vẫn cho phép import; có thể cần API compatibility checker hoặc architecture tests để quản lý thật.
+Java offers package-private visibility, the Java Platform Module System (JPMS), or tooling-enforced API rules. Naming a package `internal` is merely a convention if classes remain `public` and the compiler lets anyone import them; use API compatibility checkers or architecture tests to enforce it.
 
-### 17.1. Ví dụ thư viện utility thuần
+### 17.1. Example Pure Utility Library
 
 ~~~java
 public final class CorrelationIds {
@@ -559,46 +559,46 @@ public final class CorrelationIds {
 }
 ~~~
 
-Đoạn code chỉ minh họa utility kỹ thuật và giới hạn đầu vào; không giải quyết đầy đủ trace context security. Nếu cần chuẩn trace ID, nên dùng SDK/standard phù hợp, không tự tạo nhiều format bất nhất giữa services.
+This snippet illustrates a pure technical utility and input validation; it does not cover full trace-context security. For standard trace IDs, use an established SDK/specification rather than inventing inconsistent custom formats across services.
 
-## 18. Shared security library: dùng chung nền tảng, không dùng chung mọi quyền
+## 18. Shared Security Libraries: Share Infrastructure, Not Every Permission
 
-Các nhóm thường muốn dùng chung JWT validation, OAuth/OIDC resource-server setup, authentication filters và audit context.
+Teams frequently want to share JWT validation, OAuth/OIDC resource-server setup, authentication filters, and audit context.
 
-Phần có thể chuẩn hóa:
+What can be standardized:
 
-- Kiểm tra chữ ký, issuer, audience, expiry bằng library uy tín.
-- Mapping identity context vào request.
-- Cấu hình TLS/mTLS và secure defaults.
-- Bảo vệ secret, correlation và structured audit logging.
-- Error format ở mức protocol.
+- Signature, issuer, audience, and expiry verification using reputable libraries.
+- Mapping identity context onto requests.
+- TLS/mTLS configuration and secure defaults.
+- Secret protection, correlation, and structured audit logging.
+- Protocol-level error formatting.
 
-Nhưng **domain authorization** thường thuộc service sở hữu nghiệp vụ:
+Yet **domain authorization** belongs to the business-owning service:
 
-- Order quyết định ai xem/sửa đơn hàng.
-- Payment xác minh merchant/transaction ownership.
-- Inventory xác minh warehouse và tenant permissions.
+- Order decides who can view/modify an order.
+- Payment verifies merchant/transaction ownership.
+- Inventory verifies warehouse and tenant permissions.
 
-Không nên tạo một **GlobalAuthorizationHelper.canAccessAnyResource()** rồi suy luận mọi service có cùng quy tắc.
+Never build a `GlobalAuthorizationHelper.canAccessAnyResource()` assuming every service shares identical rules.
 
-Nếu shared-security library có CVE, ảnh hưởng có thể lan rất rộng. Cần inventory consumers, SBOM, patch release, migration path và rollout theo mức độ rủi ro. Không update tất cả ở production đồng thời chỉ vì version mới đã có trên Maven registry.
+If a shared-security library gets a CVE, its blast radius can span the organization. Maintain a consumer inventory, SBOMs, patch releases, migration paths, and risk-prioritized rollouts. Never push updates to all of production simultaneously just because a new JAR landed in Maven.
 
-## 19. Default behavior của shared library là API ngầm
+## 19. Default Behavior in a Shared Library Is an Implicit API
 
-Một số thay đổi không đổi method signature nhưng vẫn phá production:
+Changes that leave method signatures untouched can still break production:
 
-- HTTP client mặc định retry POST ba lần.
-- Timeout tăng từ 500 ms lên 30 giây, giữ thread lâu.
-- Circuit breaker đổi threshold và mở trên toàn hệ thống.
-- JSON mapper chuyển unknown-enum handling từ tolerant sang fail.
-- Logger vô tình ghi authorization header.
-- Trace instrumentation làm tăng cardinality/PII.
-- Date parser đổi timezone default.
-- Money formatter đổi quy tắc rounding.
+- An HTTP client starts retrying `POST` three times by default.
+- Default timeout jumps from 500 ms to 30 seconds, tying up threads.
+- A circuit breaker changes thresholds and trips fleet-wide.
+- A JSON mapper flips unknown-enum handling from tolerant to fail.
+- A logger accidentally prints the `Authorization` header.
+- Trace instrumentation spikes metric cardinality or leaks PII.
+- A date parser changes its default timezone.
+- A money formatter changes rounding behavior.
 
-Đó là **behavioral coupling**. Hợp đồng library phải mô tả những defaults quan trọng và cơ chế **opt-in/opt-out**.
+This is **behavioral coupling**. Library contracts must document key defaults and provide **opt-in/opt-out** controls.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record HttpCallPolicy(
@@ -620,35 +620,35 @@ public record HttpCallPolicy(
 }
 ~~~
 
-**HttpCallPolicy** là kiểu minh họa. Một production policy cần thêm retryable errors, jitter, deadline propagation, idempotency, queue timeout và limits. Mục tiêu ví dụ là biến các lựa chọn dễ gây hậu quả thành cấu hình tường minh thay vì default ẩn.
+`HttpCallPolicy` is an illustrative type. A production policy also covers retryable error classes, jitter, deadline propagation, idempotency, queue timeouts, and limits. The point of the example is making consequential choices explicit configuration instead of hidden defaults.
 
-## 20. Client SDK: hữu ích nhưng phải giữ quyền tự chủ của consumer
+## 20. Client SDKs: Useful, Provided Consumer Autonomy Is Preserved
 
-Một SDK có thể giúp Order gọi Payment với endpoint, token handling, serialization và error mapping nhất quán. Tuy nhiên nếu SDK chứa toàn bộ Payment domain model hoặc bắt buộc bản provider mới nhất, consumer có thể bị ghép chặt.
+An SDK can help Order call Payment with consistent endpoints, token handling, serialization, and error mapping. Yet if the SDK embeds Payment's entire domain model or mandates the latest provider version, consumers become tightly coupled.
 
-Thiết kế tốt:
+Sound design:
 
-- SDK chỉ mô tả **public contract**.
-- Có version độc lập.
-- Hỗ trợ server versions được công bố.
-- Có test compatibility với provider.
-- Dependency footprint nhỏ.
-- Tránh yêu cầu Spring context nếu chỉ cần một HTTP client.
-- Hỗ trợ timeout, cancellation, idempotency và tracing.
-- Không biến DTO public thành internal JPA entities.
-- Có changelog và deprecation policy.
+- SDK reflects only the **public contract**.
+- Independently versioned.
+- Supports documented server versions.
+- Compatibility-tested against the provider.
+- Small dependency footprint.
+- Avoids requiring a Spring context just to make HTTP calls.
+- Supports timeouts, cancellation, idempotency, and tracing.
+- Never turns public DTOs into internal JPA entities.
+- Includes changelogs and deprecation policies.
 
-Một service có thể dùng OpenAPI-generated client nhưng vẫn đặt **adapter riêng** để domain code không phụ thuộc generated classes ở mọi nơi.
+A service using an OpenAPI-generated client can still wrap it in a **local adapter** so generated classes don't leak throughout domain code.
 
-### 20.1. Port–adapter trong Order
+### 20.1. Port–Adapter in Order
 
 ~~~java
-// Port nội bộ của Order.
+// Order's internal port.
 public interface PaymentPort {
     PaymentOutcome capture(OrderPaymentIntent intent);
 }
 
-// Adapter triển khai port qua SDK HTTP đã pin version.
+// Adapter implementing the port using a version-pinned HTTP SDK.
 public final class PaymentApiAdapter implements PaymentPort {
     private final PaymentSdkClient client;
 
@@ -669,105 +669,105 @@ public final class PaymentApiAdapter implements PaymentPort {
 }
 ~~~
 
-Các class **PaymentSdkClient**, **OrderPaymentIntent**, **PaymentApiResponse**, **PaymentOutcome**, **PaymentOutcomeMapper** là abstractions minh họa. Domain service chỉ thấy PaymentPort/PaymentOutcome của mình; nếu SDK thay format, sửa adapter thay vì lan thay đổi khắp codebase.
+`PaymentSdkClient`, `OrderPaymentIntent`, `PaymentApiResponse`, `PaymentOutcome`, and `PaymentOutcomeMapper` are illustrative abstractions. The domain service interacts solely with its own `PaymentPort`/`PaymentOutcome`; if the SDK format changes, only the adapter updates rather than scattering changes across the codebase.
 
-## 21. Compatibility matrix giữa library và service
+## 21. Compatibility Matrix Between Libraries and Services
 
-Không đủ biết version mới nhất của library pass test của chính nó. Cần biết service đang chạy có tương thích không.
+Knowing a library's latest version passes its own unit tests is not enough. You must know whether running services are compatible.
 
-Ví dụ:
+Example:
 
 | Service | Java | Framework | company-http-client | company-observability |
 | --- | --- | --- | --- | --- |
 | Order v12 | 17 | Boot 3.x | 2.8 | 2.4 |
 | Payment v9 | 21 | Boot 3.x | 3.1 | 2.4 |
 | Inventory v7 | 17 | Boot 3.x | 2.8 | 2.3 |
-| Notification v4 | 21 | Framework adapter riêng | 3.0 | 2.4 |
+| Notification v4 | 21 | Custom framework adapter | 3.0 | 2.4 |
 
-**Ví dụ giả định** để thấy mỗi service có nhịp nâng khác nhau. Không cần ép tất cả dùng một version vào cùng thời điểm nếu các version trong support window vẫn an toàn.
+**Hypothetical example** showing services upgrading at different cadences. There is no need to force every service onto one version simultaneously while older versions within the support window remain secure.
 
-Một thư viện có thể công bố hỗ trợ:
+A library can publish its support commitments:
 
 ~~~text
 company-http-client 3.x:
   Java minimum: 17
   Tested with: Spring Boot 3.x adapters
-  Public API compatibility: theo SemVer policy
-  Server protocol: Payment API v1/v2 theo contract tests
-  Runtime dependency constraints: mô tả trong BOM/POM
+  Public API compatibility: per SemVer policy
+  Server protocol: Payment API v1/v2 per contract tests
+  Runtime dependency constraints: documented in BOM/POM
 ~~~
 
-Đây là mẫu documentation, không phải tuyên bố về sản phẩm đang tồn tại. Support matrix cần được tạo từ CI thật và điều kiện đã test, không ghi “mọi version đều supported” thiếu bằng chứng.
+This is a documentation template, not a claim about any existing product. Support matrices must come from real CI runs and tested conditions, never "all versions supported" without proof.
 
-## 22. Quy trình nâng dependency an toàn
+## 22. Safe Dependency Upgrade Workflow
 
-Một nâng cấp library nên đi qua các bước:
+Upgrading a library should follow these steps:
 
-1. **Đọc release notes và API diff:** có breaking source/binary/behavior change không?
-2. **Kiểm tra dependency tree:** version conflict, exclusions, scope, platform BOM.
-3. **Xác định security impact:** CVE, license, secret handling, cryptography changes.
-4. **Nâng trong branch của service** chứ không sửa version của mọi service một lượt.
-5. **Compile + unit tests:** bắt source errors và behavior tests.
-6. **Component/integration tests:** khởi động Spring context, DB, serialization, HTTP clients.
-7. **Contract tests:** kiểm tra API consumed/provided.
-8. **Performance/resilience tests:** khi library ảnh hưởng timeout, retry, thread, cache, tracing.
-9. **Build immutable artifact:** lưu dependency graph, checksum và version.
-10. **Canary hoặc progressive rollout:** quan sát lỗi theo service/version.
-11. **Ghi nhận dependency inventory:** service đã nâng lên version nào.
-12. **Rollback/roll forward:** biết đường khôi phục khi behavior mới gây lỗi.
+1. **Read release notes and API diffs:** any breaking source, binary, or behavioral changes?
+2. **Inspect the dependency tree:** version conflicts, exclusions, scopes, platform BOM.
+3. **Assess security impact:** CVEs, licenses, secret handling, cryptography changes.
+4. **Upgrade on the service's branch** rather than bumping every service at once.
+5. **Compile + unit tests:** catch source errors and behavioral regressions.
+6. **Component/integration tests:** boot Spring context, DB, serialization, HTTP clients.
+7. **Contract tests:** verify consumed and provided APIs.
+8. **Performance/resilience tests:** when the library touches timeouts, retries, threads, caches, or tracing.
+9. **Build an immutable artifact:** record dependency graph, checksum, and version.
+10. **Canary or progressive rollout:** watch errors per service and version.
+11. **Update dependency inventory:** track which version each service runs.
+12. **Rollback/roll-forward:** keep a recovery path if new behavior misbehaves.
 
-Đừng thay tất cả version trong 25 service chỉ vì có một PR Dependabot chung và coi CI compile xanh là đủ. Ngược lại, nếu có lỗ hổng critical đang bị khai thác, policy cần ưu tiên thời gian vá và giảm blast radius, không dùng “triển khai độc lập” làm lý do trì hoãn vô thời hạn.
+Do not mass-merge Dependabot PRs across 25 services assuming a green compile means safety. Conversely, when a critical actively exploited vulnerability hits, policy must prioritize patch timelines and blast-radius reduction rather than letting "independent deployment" justify indefinite delays.
 
-## 23. Phát hành thư viện nội bộ thế nào?
+## 23. How to Release Internal Libraries
 
-Một thư viện nên có pipeline riêng:
+A library needs its own release pipeline:
 
 ~~~text
 Source commit
   -> Unit tests + API/ABI compatibility tests
   -> Dependency/security/license checks
   -> Build artifact + checksum/provenance
-  -> Publish candidate/prerelease nếu cần
-  -> Compatibility tests trên consumer mẫu
+  -> Publish candidate/prerelease if needed
+  -> Compatibility tests against sample consumers
   -> Publish immutable version
   -> Changelog + migration guide
-  -> Dependency update PRs cho consumer
+  -> Dependency update PRs to consumers
   -> Monitor adoption / end-of-support
 ~~~
 
-Nếu thay đổi behavior mặc định nguy hiểm, cần thử với một số consumer đại diện trước khi khuyến nghị toàn tổ chức. Không được cho library pipeline tự deploy mọi service mà không qua kiểm soát release của từng service.
+When changing risky default behaviors, test against representative consumers before recommending org-wide upgrades. Never let a library pipeline auto-deploy every service bypassing per-service release controls.
 
-### 23.1. Artifact version policy
+### 23.1. Artifact Version Policy
 
-- Dùng version bất biến.
-- Có changelog cho API và behavior changes.
-- Công bố Java minimum/framework compatibility.
-- Tránh **SNAPSHOT** trong production releases nếu tổ chức cần reproducibility.
-- Có policy về prerelease và stable channels.
-- Giữ artifact version cũ đủ lâu để rollback.
-- Dùng registry nội bộ với access control, audit và checksum.
+- Use immutable versions.
+- Provide changelogs covering API and behavioral changes.
+- Publish minimum Java/framework compatibility.
+- Avoid **SNAPSHOT** artifacts in production releases when reproducibility is required.
+- Define policies for prerelease vs. stable channels.
+- Retain older artifact versions long enough to support rollbacks.
+- Use internal registries with access controls, auditing, and checksums.
 
 ### 23.2. Ownership
 
-Mỗi library nên có owner và maintainer được xác định. Chỉ đặt thư viện “common” mà không ai chịu trách nhiệm security, API lifecycle hoặc support sẽ tích lũy nợ kỹ thuật.
+Every library needs designated owners and maintainers. Dumping a "common" library with nobody accountable for security, API lifecycles, or support quickly accumulates technical debt.
 
-## 24. API/ABI compatibility testing
+## 24. API/ABI Compatibility Testing
 
-Thư viện Java có thể dùng:
+Java libraries can employ:
 
-- Unit tests cho behavior contract.
-- API difference tooling như **japicmp** hoặc **Revapi**.
-- Consumer fixture tests biên dịch với version mới.
-- Contract tests nếu library chứa SDK network.
-- Integration tests với các JVM/framework versions được tuyên bố hỗ trợ.
+- Unit tests for behavioral contracts.
+- API diff tooling such as **japicmp** or **Revapi**.
+- Consumer fixture tests compiled against the new version.
+- Contract tests if the library wraps a network SDK.
+- Integration tests across declared supported JVM/framework versions.
 - Serialization compatibility tests.
-- Load/regression tests cho thư viện liên quan hiệu năng.
+- Load/regression tests for performance-sensitive libraries.
 
-API diff test có thể phát hiện method bị xóa hoặc signature đổi. Nhưng nó không chứng minh behavior mới đúng; ví dụ **same method signature** nhưng timeout default khác hoặc làm tròn tiền sai vẫn cần behavioral tests.
+API diff tools catch removed methods or altered signatures. They cannot verify behavioral correctness—for example, an **identical method signature** with a changed default timeout or rounding bug still requires behavioral tests.
 
-### 24.1. Ví dụ thử tương thích
+### 24.1. Compatibility Example
 
-Nếu V1 cung cấp:
+If V1 provides:
 
 ~~~java
 public final class ResultParser {
@@ -778,7 +778,7 @@ public final class ResultParser {
 }
 ~~~
 
-V2 muốn đổi parse để nhận byte array, nên giữ API cũ và thêm overload trong support window nếu có thể:
+And V2 wants `parse` to accept a byte array, keep the old API and add an overload during the support window where possible:
 
 ~~~java
 public final class ResultParser {
@@ -788,51 +788,51 @@ public final class ResultParser {
     }
 
     public PaymentResult parse(byte[] payload) {
-        // Implementation thực cần validate và parse an toàn.
+        // Real implementation must validate and parse safely.
         return null;
     }
 }
 ~~~
 
-**Đây là skeleton minh họa**, không phải parser sử dụng được: return null không phải implementation production. Mục đích là trình bày pattern mở rộng API trước khi loại bỏ API cũ. Thư viện thực cần contract, test và error behavior rõ.
+**This is an illustrative skeleton**, not a usable parser: returning `null` is not production code. It illustrates expanding an API before retiring the legacy signature. Real libraries need explicit contracts, tests, and error behavior.
 
-## 25. Hạn chế major upgrade đồng loạt
+## 25. Avoiding Simultaneous Major Upgrades
 
-Nếu library lớn kết hợp security, JSON, logging, client SDK và domain model, mỗi major upgrade gây áp lực toàn hệ thống. Các cách giảm:
+If a monolithic library bundles security, JSON, logging, client SDKs, and domain models, every major bump pressures the entire fleet. Ways to mitigate:
 
-1. Tách library thành các module có cohesion cao.
-2. Giữ public API tối thiểu, giảm breaking changes.
-3. Cung cấp adapter tương thích giữa các framework generations.
-4. Sử dụng deprecation window có thời hạn.
-5. Có automated migration/codemod cho thay đổi lặp lại.
-6. Viết dual-compatible APIs trong giai đoạn chuyển tiếp khi hợp lý.
-7. Không gắn migration database vào version bump utility.
-8. Pin dependency và nâng từng service qua PR riêng.
-9. Duy trì support policy cho 1–2 major versions khi năng lực cho phép.
-10. Theo dõi adoption để dọn version cũ theo bằng chứng, không chỉ theo cảm tính.
+1. Split libraries into high-cohesion modules.
+2. Keep public APIs minimal to reduce breaking changes.
+3. Offer compatibility adapters across framework generations.
+4. Enforce time-bound deprecation windows.
+5. Provide automated migrations/codemods for repetitive updates.
+6. Support dual-compatible APIs during transitions where sensible.
+7. Never couple database migrations to utility version bumps.
+8. Pin dependencies and upgrade services via individual PRs.
+9. Maintain 1–2 major versions in parallel when capacity allows.
+10. Track adoption to retire old versions on evidence, not guesswork.
 
-**Independent deployment không có nghĩa bỏ qua sự tương thích.** Nó có nghĩa mỗi service có thể chọn thời điểm nâng trong một cửa sổ compatibility được thiết kế.
+**Independent deployment does not mean ignoring compatibility.** It means each service chooses when to upgrade within a designed compatibility window.
 
-## 26. Strategy: expand–migrate–contract cho shared API
+## 26. Strategy: Expand–Migrate–Contract for Shared APIs
 
-Giả sử company-money V1 có:
+Suppose `company-money` V1 exposes:
 
 ~~~java
 public static long toMinorUnits(BigDecimal majorValue);
 ~~~
 
-Nhóm phát hiện hàm thiếu currency nên không thể xử lý mọi đồng tiền đúng.
+The team discovers missing currency awareness prevents handling all currencies accurately.
 
-Không nên bất ngờ thay signature trong cùng version hoặc đổi semantics của method cũ mà không thông báo.
+Never silently change the signature in-place or mutate the behavior of the existing method unannounced.
 
-Một lộ trình:
+A clean path:
 
-1. **Expand:** phát hành V2 thêm API mới nhận currency, giữ method cũ với behavior được document.
-2. **Migrate:** các consumer nâng version và chuyển sang API mới theo test case currency của mình.
-3. **Measure:** theo dõi consumers chưa migrate; cung cấp migration guide.
-4. **Contract:** chỉ gỡ API cũ ở major version tiếp theo và sau support window.
+1. **Expand:** release V2 adding the currency-aware API while preserving the old method with documented behavior.
+2. **Migrate:** consumers upgrade and move to the new API with currency-specific test cases.
+3. **Measure:** track unmigrated consumers and publish migration guides.
+4. **Contract:** remove the legacy API only in the next major release after the support window closes.
 
-Ví dụ API mới:
+Example new API:
 
 ~~~java
 public interface MoneyScale {
@@ -840,26 +840,26 @@ public interface MoneyScale {
 }
 ~~~
 
-Implementation cần xác định rounding, scale, overflow và zero-decimal currencies, không mặc định nhân 100. Nếu thư viện chứa logic tài chính domain quan trọng, cần owner nghiệp vụ và test sâu; có trường hợp nên giữ logic tính tiền tại Payment thay vì chia sẻ bừa.
+Implementations must define rounding, scale, overflow, and zero-decimal currencies rather than multiplying blindly by 100. If a library holds critical financial domain logic, assign a business owner and deep tests—or keep monetary calculations inside Payment rather than over-sharing.
 
-## 27. Consumer-driven contracts khi dùng shared SDK
+## 27. Consumer-Driven Contracts When Using Shared SDKs
 
-Một SDK có thể compile tốt nhưng API provider đã thay đổi. Ngược lại provider có thể tuân OpenAPI mới nhưng consumer cũ không được hỗ trợ nữa.
+An SDK can compile cleanly even after the provider API has changed. Conversely, a provider may follow a new OpenAPI spec while older consumers remain unsupported.
 
-Với Order gọi Payment:
+When Order calls Payment:
 
-- **Consumer tests:** Order kiểm tra nó gửi request và xử lý response theo contract thực.
-- **Provider verification:** Payment chứng minh implementation đáp ứng các interaction consumer cần.
-- **Deployment compatibility:** xét version Order/Payment đang chạy ở environment thật.
-- **SDK compatibility:** test adapter với version SDK đã pin.
+- **Consumer tests:** Order verifies the requests it sends and responses it handles per the actual contract.
+- **Provider verification:** Payment proves its implementation satisfies required consumer interactions.
+- **Deployment compatibility:** check actual Order/Payment versions live in target environments.
+- **SDK compatibility:** test the adapter against the pinned SDK version.
 
-Nếu shared SDK sinh từ một schema mới, **không được ép tất cả consumer nâng ngay** nếu provider vẫn có thể hỗ trợ contract cũ. Cần versioning và compatibility strategy ở network boundary.
+If a shared SDK is regenerated from a new schema, **do not force all consumers to upgrade immediately** if the provider can still support the older contract. Apply versioning and compatibility strategies at the network boundary.
 
-Đừng thay contract testing bằng “cả hai dùng chung class Java nên chắc chắn tương thích”. Shared DTO có thể giống nhau tại compile time nhưng khác serializer, HTTP status, business semantics hoặc runtime versions.
+Never replace contract testing with "both services share the same Java class so they must be compatible." Shared DTOs can match at compile time yet diverge on serializers, HTTP statuses, business semantics, or runtime versions.
 
-## 28. Event schema và nguy cơ shared model
+## 28. Event Schemas and Shared Model Risks
 
-Trong event-driven systems, các service có thể trao đổi sự kiện:
+In event-driven systems, services exchange events:
 
 ~~~json
 {
@@ -871,84 +871,84 @@ Trong event-driven systems, các service có thể trao đổi sự kiện:
 }
 ~~~
 
-Một JAR chứa toàn bộ **OrderEntity** không nên được coi là schema event. Event contract là giao diện public có version, ownership và compatibility policy.
+A JAR holding an entire `OrderEntity` is not an event schema. Event contracts are versioned public interfaces with explicit ownership and compatibility policies.
 
-Lợi ích của schema registry hoặc source schema versioned:
+Benefits of a schema registry or versioned schema repo:
 
-- Producer/consumer có cùng định nghĩa dữ liệu ở boundary.
-- Kiểm tra backward/forward compatibility theo khả năng công cụ.
-- Generated serializers có thể dùng types rõ ràng.
-- Có khả năng tìm consumer đang sử dụng version nào.
+- Producers and consumers share exact boundary data definitions.
+- Tooling-enforced backward/forward compatibility checks.
+- Generated serializers use explicit types.
+- Visibility into which consumers use which versions.
 
-Giới hạn:
+Limits:
 
-- Schema compatible chưa chứng minh semantics đúng.
-- Consumer vẫn cần xử lý duplicate events, ordering và idempotency.
-- Một event mới có thể đến queue cũ; consumer rollback phải hiểu dữ liệu còn tồn.
-- Registry không thay domain ownership.
+- Schema compatibility does not prove semantic correctness.
+- Consumers must still handle duplicate events, ordering, and idempotency.
+- Newer events may land on older queues; rolled-back consumers must handle leftover payloads.
+- A registry does not replace domain ownership.
 
-## 29. Build-time coupling so với runtime coupling
+## 29. Build-Time Coupling vs. Runtime Coupling
 
-Một service dù không import shared JAR vẫn có runtime coupling qua HTTP API, database hoặc broker. Ngược lại dùng JAR không nhất thiết làm runtime coupling nếu thư viện là pure function.
+Even without importing a shared JAR, a service has runtime coupling over HTTP APIs, databases, or brokers. Conversely, importing a pure-function JAR introduces little runtime coupling.
 
-So sánh:
+Comparison:
 
-| Tình huống | Build-time coupling | Runtime coupling | Quyết định thiết kế |
+| Scenario | Build-time coupling | Runtime coupling | Design decision |
 | --- | --- | --- | --- |
-| Dùng common date utility | Có | Không đáng kể | Thường chấp nhận |
-| Dùng PaymentClient SDK | Có | Có, qua Payment API | Cần version/contract tests |
-| Import Payment JPA entity | Cao | Gián tiếp tới schema | Nên tránh xuyên bounded context |
-| Dùng OpenAPI schema và codegen | Có ở build | Có qua API | Thường rõ ranh giới hơn |
-| Dùng common logging adapter | Có | Có thể qua backend telemetry | Pin version và fallback |
-| Shared database repository | Cao | Cao, qua DB | Vi phạm data ownership nếu xuyên service |
-| Dùng event schema versioned | Có hoặc contract-level | Có qua broker | Quản lý schema và consumer lag |
+| Common date utility | Yes | Negligible | Usually acceptable |
+| `PaymentClient` SDK | Yes | Yes, via Payment API | Needs version/contract tests |
+| Importing Payment JPA entity | High | Indirectly to schema | Avoid across bounded contexts |
+| OpenAPI schema + codegen | At build time | Via API | Usually cleaner boundaries |
+| Common logging adapter | Yes | Possibly via telemetry backend | Pin version and provide fallback |
+| Shared database repository | High | High, via DB | Violates data ownership across services |
+| Versioned event schema | Build or contract-level | Via broker | Manage schemas and consumer lag |
 
-Mục tiêu không phải loại bỏ coupling bằng mọi giá, mà là **chọn coupling có mục đích, ít bị ảnh hưởng bởi thay đổi không liên quan và có chi phí nâng cấp kiểm soát được**.
+The goal is not zero coupling at all costs, but **choosing purposeful coupling insulated from unrelated changes with manageable upgrade costs**.
 
-## 30. Dependency governance trong tổ chức
+## 30. Organizational Dependency Governance
 
-Nền tảng nên tạo **paved road**, không phải một con đường duy nhất bắt mọi người chờ nhau.
+The platform should offer a **paved road**, not a single narrow lane where everyone waits on everyone else.
 
-Ví dụ governance hợp lý:
+Reasonable governance includes:
 
-- Baseline version security/observability được khuyến nghị.
-- Danh sách versions hiện còn hỗ trợ.
-- Trợ giúp nâng cấp tự động qua pull requests.
-- BOM cho những module cần phối hợp version.
-- Compatibility matrix với Java/Spring versions.
-- SBOM và vulnerability scanning theo từng service artifact.
-- Policy về deprecation và ngày EOL.
-- Chủ sở hữu, contact và SLA phản hồi của mỗi library.
-- Cơ chế exception rõ, có giới hạn thời gian và lý do.
+- Recommended baseline versions for security/observability.
+- Published list of currently supported versions.
+- Automated upgrade assistance via pull requests.
+- BOMs for modules whose versions genuinely need coordination.
+- Compatibility matrix against Java/Spring versions.
+- Per-service SBOMs and vulnerability scans.
+- Deprecation and EOL policies.
+- Explicit owner, contact, and response SLA per library.
+- Clear exception processes with expiration dates and justifications.
 
-Một policy kém: “mọi service phải dùng company-common latest cùng ngày, kể cả khi chưa test”. Một policy khác cũng kém: “mỗi service dùng library version tùy ý mãi mãi, không ai biết lỗ hổng”.
+A bad policy: "every service must adopt `company-common` latest on release day, tested or not." An equally bad policy: "every service uses whatever library version forever with zero vulnerability visibility."
 
-**Sự cân bằng:** cho phép service phát hành độc lập trong giới hạn bảo mật, khả năng hỗ trợ và contract đã được kiểm chứng.
+**The balance:** let services release independently within verified security, supportability, and contract bounds.
 
-## 31. Dependency inventory, SBOM và supply-chain risk
+## 31. Dependency Inventory, SBOMs, and Supply-Chain Risk
 
-Một lỗi trong shared library có thể lan ra nhiều service, hoặc một dependency transitive có CVE mà app developer không nhìn thấy trong source.
+A flaw in a shared library can affect dozens of services, or a transitive dependency may harbor a CVE invisible in app source code.
 
-Cần:
+Necessary practices:
 
-1. Biết service nào dùng version library nào.
-2. Biết dependency graph cuối cùng của mỗi artifact build.
-3. Tạo **Software Bill of Materials (SBOM)** theo chuẩn phù hợp.
-4. Scan vulnerabilities và licenses, phân biệt direct/transitive.
-5. Xác minh provenance, checksum, chữ ký nếu quy trình dùng.
-6. Dùng registry/permissions hạn chế dependency confusion hoặc tampered artifacts.
-7. Có cách phát hành patch và nâng nhiều service có điều phối.
-8. Không để artifact snapshot mutable trong release production.
-9. Ghi lại runtime version thực, không chỉ POM ở main branch.
-10. Thu hồi phiên bản có lỗi nghiêm trọng theo policy, không bỏ qua consumers chưa nâng.
+1. Know which services run which library versions.
+2. Capture the final resolved dependency graph of every build artifact.
+3. Generate a **Software Bill of Materials (SBOM)** in a standard format.
+4. Scan vulnerabilities and licenses, distinguishing direct vs. transitive.
+5. Verify provenance, checksums, and signatures per process.
+6. Harden registries and permissions to curb dependency confusion and artifact tampering.
+7. Maintain coordinated patch release and multi-service upgrade workflows.
+8. Prohibit mutable snapshot artifacts in production releases.
+9. Track actual deployed runtime versions, not just POMs on `main`.
+10. Retire critically flawed versions per policy rather than ignoring un-upgraded consumers.
 
-Một hệ thống có 25 service cùng import library bị lỗi không thể được vá chỉ bằng việc publish JAR mới. **Mỗi service phải build/deploy artifact chứa bản đã cập nhật**, hoặc có cơ chế runtime update được thiết kế riêng. Cần kiểm tra đã triển khai version nào ở production.
+25 services importing a vulnerable library are not patched merely by publishing a fixed JAR. **Each service must rebuild and deploy an artifact containing the update**, unless a specialized runtime update mechanism exists. Verify which versions actually run in production.
 
-## 32. Maven Enforcer và dependency convergence
+## 32. Maven Enforcer and Dependency Convergence
 
-Các plugin như Maven Enforcer có thể giúp phát hiện điều kiện build không mong muốn, ví dụ Java version không hỗ trợ hoặc một số dependency conflicts.
+Plugins like Maven Enforcer catch undesirable build states, such as unsupported Java versions or conflicting dependency trees.
 
-Ví dụ cấu hình khái niệm:
+Conceptual configuration example:
 
 ~~~xml
 <plugin>
@@ -974,88 +974,88 @@ Ví dụ cấu hình khái niệm:
 </plugin>
 ~~~
 
-**Đây là cấu hình minh họa**, không phải file POM hoàn chỉnh. Rule dependencyConvergence có thể đánh dấu các graph không hội tụ theo cách tổ chức cần cân nhắc; hãy giải quyết/xem xét có chủ đích thay vì thêm exclusions bừa. Kết hợp với Maven Dependency Plugin, effective POM và integration tests.
+**This is an illustrative snippet**, not a complete POM file. `dependencyConvergence` may flag divergent graphs needing deliberate org decisions; resolve intentionally rather than sprinkling random exclusions. Pair with Maven Dependency Plugin, effective POMs, and integration tests.
 
-Enforcer không chứng minh logic của library đúng, không thay API compatibility checker và không ngăn mọi runtime classloader conflict.
+Enforcer does not prove library logic correctness, replace API compatibility checkers, or prevent all runtime classloader conflicts.
 
-## 33. Anti-pattern: common utility kết nối database từ class initializer
+## 33. Anti-Pattern: Common Utility Connecting to a Database in a Class Initializer
 
-Một thư viện có thể gây side effect ẩn:
+A library can hide dangerous side effects:
 
 ~~~java
 public final class CommonConfig {
     static {
-        // Phản ví dụ: tự kết nối DB hoặc đọc secret toàn cục
-        // ngay khi class được load.
+        // Anti-pattern: connecting to a DB or reading global secrets
+        // as soon as the class is loaded.
         // GlobalDatabase.connect();
     }
 }
 ~~~
 
-Các vấn đề:
+Problems:
 
-- Khởi tạo service thất bại nếu DB không sẵn sàng.
-- Unit tests khó cô lập.
-- Version bump có thể đổi network behavior của mọi service.
-- Không kiểm soát tốt timeout, retries, credentials hoặc dependency lifecycle.
-- Library bị gắn chặt với deployment config.
+- Service initialization fails if the DB is unreachable.
+- Unit tests are hard to isolate.
+- Version bumps silently alter network behavior across services.
+- Poor control over timeouts, retries, credentials, and dependency lifecycles.
+- Library becomes tightly coupled to deployment configs.
 
-Thiết kế tốt hơn: thư viện cung cấp factory/configuration rõ ràng, constructor injection và lifecycle do application kiểm soát. Network client nên là dependency có owner, giới hạn tài nguyên và observability.
+Better design: expose explicit factories/configurations, constructor injection, and application-controlled lifecycles. Network clients must be explicit dependencies with owners, resource limits, and observability.
 
-## 34. Anti-pattern: dùng chung một schema database
+## 34. Anti-Pattern: Sharing One Database Schema
 
-Nếu Order và Payment cùng import **company-db-model** chứa entity và repository, cả hai có thể đọc/ghi vào cùng bảng. Khi Payment đổi schema, Order phải đổi theo; ai chịu trách nhiệm migration cũng không rõ.
+If Order and Payment both import `company-db-model` holding entities and repositories, both read/write the same tables. When Payment alters the schema, Order must adapt; ownership of migrations blurs.
 
-Hệ quả:
+Consequences:
 
 - Database migration lockstep.
-- Không rõ source of truth.
-- Hai service có thể cùng ghi vi phạm invariant.
-- Rollback một service nguy hiểm vì schema đã thay.
-- Thay ORM hoặc database engine khó.
-- Security/tenant ownership bị loãng.
+- Unclear source of truth.
+- Two services writing concurrently can violate invariants.
+- Rolling back one service becomes hazardous after schema changes.
+- Changing ORMs or database engines becomes hard.
+- Security/tenant ownership dilutes.
 
-Hướng thay thế: mỗi service sở hữu storage và public interface. Dùng API/events hoặc data products/projections rõ ownership để chia sẻ thông tin; tránh truy cập trực tiếp bảng nội bộ service khác.
+Alternative: each service owns its storage and public interface. Use APIs, events, or clear-ownership data products/projections to share data; avoid direct access to another service's internal tables.
 
-Một số hệ có data warehouse/read-only integration riêng; cần data contracts và governance khác, không coi đó là lý do để mọi application service cùng thao tác transactional tables.
+Systems with dedicated data warehouses or read-only integrations need separate data contracts and governance—not an excuse for application services to share transactional tables.
 
-## 35. Anti-pattern: common JAR luôn lấy latest
+## 35. Anti-Pattern: Common JAR Always Pulling `latest`
 
-Nếu build được cấu hình tự nhận một version thay đổi bất định, hai build cùng commit có thể lấy dependency graph khác nhau. Điều đó gây khó tái hiện incident và kiểm chứng tương thích.
+If builds dynamically resolve a moving version, two builds from the exact same commit can produce different dependency graphs. This makes incidents hard to reproduce and compatibility hard to certify.
 
-Nên:
+Best practices:
 
-- Pin artifact version trong POM/catalog/lock.
-- Dùng release repository immutable.
-- Có checksum/provenance theo policy.
-- Ghi dependency inventory của artifact đã deploy.
-- Tạo PR nâng version có test và review.
-- Không dùng version range tùy tiện cho production nếu thiếu kiểm soát.
-- Giữ lại artifact cũ để rollback.
+- Pin artifact versions in POMs/catalogs/lockfiles.
+- Use immutable release repositories.
+- Enforce checksums/provenance per policy.
+- Record dependency inventories for deployed artifacts.
+- Open tested, reviewed PRs for version bumps.
+- Avoid unconstrained version ranges in production.
+- Keep older artifacts available for rollbacks.
 
-**Tính tái lập của build là điều kiện vận hành**, không chỉ chuyện developer convenience.
+**Build reproducibility is an operational requirement**, not mere developer convenience.
 
-## 36. Trường hợp thư viện chung làm giảm độ tin cậy
+## 36. Case Where a Shared Library Degraded Reliability
 
-Một shared HTTP client đổi retry mặc định từ 1 sang 3 attempt. Mỗi Order request gọi Payment, Inventory và Promotion. Khi Inventory chậm, thêm retry làm tăng traffic đúng thời điểm queue bão hòa, có thể tạo cascading failure.
+A shared HTTP client changed its default retry count from 1 to 3 attempts. Each Order request calls Payment, Inventory, and Promotion. When Inventory slowed down, extra retries multiplied traffic right as queues saturated, triggering a cascading failure.
 
-Mặc dù Java API không đổi, library có **behavior breaking change** ảnh hưởng SLO.
+Even though the Java API didn't change, the library introduced a **behavioral breaking change** impacting SLOs.
 
-Quy trình khắc phục:
+Recovery steps:
 
-1. Phát hiện bằng metrics retries/attempts, queue wait, p99 và downstream QPS.
-2. Dừng rollout library mới trong service bị ảnh hưởng.
-3. Revert library version hoặc tắt tính năng nếu đường cũ an toàn.
-4. Phát hành patch với mặc định cũ, hoặc chuyển retry policy thành opt-in.
-5. Viết load/fault tests để tránh lặp lại.
-6. Xác định consumers đã nâng và giám sát ở từng service.
-7. Ghi release note/changelog và sửa tài liệu defaults.
+1. Detect via retry/attempt metrics, queue wait times, p99 latency, and downstream QPS.
+2. Halt rolling out the new library version across affected services.
+3. Revert the library version or disable the feature if the old path is safe.
+4. Release a patch restoring the prior default, or make the retry policy opt-in.
+5. Add load/fault tests to prevent recurrence.
+6. Identify upgraded consumers and monitor each service.
+7. Publish release notes/changelogs and update default documentation.
 
-Đừng giải quyết bằng cách tăng timeout vô hạn hoặc retry mọi lỗi ở nhiều tầng.
+Never "fix" this by setting infinite timeouts or retrying every error at multiple layers.
 
-## 37. Ví dụ thực hành: tách common.jar thành module ổn định
+## 37. Practical Example: Splitting `common.jar` into Stable Modules
 
-### Trước
+### Before
 
 ~~~text
 company-common:4.0
@@ -1069,9 +1069,9 @@ company-common:4.0
   -> JPARepositories
 ~~~
 
-Mọi service dùng một artifact dù nhu cầu khác nhau.
+Every service pulls one artifact despite differing needs.
 
-### Sau
+### After
 
 ~~~text
 company-telemetry-core:1.0
@@ -1096,159 +1096,159 @@ Inventory Service:
   company-http-core
 ~~~
 
-Các version chỉ minh họa. Để chuyển đổi an toàn:
+Versions are illustrative. To migrate safely:
 
-1. Kiểm kê usage thật của từng class trong common.jar.
-2. Xác định các public APIs cần giữ trong support window.
-3. Tách module theo cohesion, dependency direction và ownership.
-4. Giữ bridge/adapter tạm thời nếu consumer chưa migrate.
-5. Migrate lần lượt theo service, không buộc big-bang.
-6. Test API/ABI và runtime behavior.
-7. Deprecate old common.jar có lộ trình.
-8. Chỉ xóa sau khi không còn consumer được hỗ trợ.
+1. Inventory actual usage of every class inside `common.jar`.
+2. Identify public APIs to preserve during the support window.
+3. Split modules by cohesion, dependency direction, and ownership.
+4. Keep temporary bridges/adapters while consumers migrate.
+5. Migrate services incrementally rather than forcing a big bang.
+6. Test API/ABI and runtime behavior.
+7. Deprecate the legacy `common.jar` on a published schedule.
+8. Remove it only once zero supported consumers remain.
 
-Đừng thay thư viện lớn bằng vài chục library luôn phải cùng version, vì coupling sẽ chuyển hình thức mà không biến mất.
+Do not replace one giant library with dozens of tiny libraries that still must release at identical versions—coupling merely changes shape without disappearing.
 
-## 38. Mẫu đánh giá trước khi tạo shared library mới
+## 38. Evaluation Checklist Before Creating a New Shared Library
 
-Trước khi publish một package, trả lời:
+Before publishing a package, answer:
 
-1. Có ít nhất hai consumer thật hay mới chỉ dự đoán sẽ được dùng?
-2. Logic có **ổn định** và cùng semantics giữa consumer?
-3. Có một owner và release lifecycle rõ?
-4. Public API nhỏ, dễ test và version hóa?
-5. Có transitive/framework dependencies nặng không?
-6. Consumer có thể pin version khác nhau?
-7. Chúng có thể nâng độc lập mà không deploy cùng nhau?
-8. Có migration/deprecation policy?
-9. Có yêu cầu security/SBOM/license?
-10. Có lựa chọn **copy small utility** hoặc **schema/contract** phù hợp hơn?
-11. Dùng chung có vô tình chia sẻ DB/entity/domain ownership không?
-12. Nếu library lỗi, blast radius ảnh hưởng bao nhiêu service?
-13. Library có tự động bật behavior khi được import không?
-14. Có test phản ánh cả binary và semantic compatibility?
-15. Dùng platform starter có là lựa chọn opt-in hay ép buộc?
+1. Are there at least two real consumers today, rather than speculative future reuse?
+2. Is the logic **stable** with identical semantics across consumers?
+3. Is there a clear owner and release lifecycle?
+4. Is the public API small, easily testable, and versionable?
+5. Does it avoid heavy transitive/framework dependencies?
+6. Can consumers pin different versions?
+7. Can they upgrade independently without deploying together?
+8. Is there a migration/deprecation policy?
+9. Are security/SBOM/license requirements addressed?
+10. Would **copying a small utility** or defining a **schema/contract** fit better?
+11. Does sharing accidentally share DB/entity/domain ownership?
+12. If the library has a bug, how many services are in the blast radius?
+13. Does importing the library silently activate runtime behavior?
+14. Do tests cover both binary and semantic compatibility?
+15. Is using the platform starter opt-in rather than mandatory?
 
-**Không có số lượng dòng code tối thiểu để buộc tạo library.** Một utility 10 dòng ổn định được nhiều nơi dùng có thể xứng đáng chia sẻ; một model 5.000 dòng biến đổi theo nhiều domain có thể không.
+**There is no minimum line-of-code threshold forcing library creation.** A stable 10-line utility used widely can be worth sharing; a 5,000-line model mutating across domains probably isn't.
 
-## 39. Quy trình nâng cấp minh họa: vá CVE trong shared JSON dependency
+## 39. Illustrative Upgrade Process: Patching a CVE in a Shared JSON Dependency
 
-Giả định một lỗ hổng trong dependency transitive của **company-http-client 3.1** ảnh hưởng Order, Payment và Inventory.
+Suppose a vulnerability in a transitive dependency of `company-http-client 3.1` affects Order, Payment, and Inventory.
 
-### Bước 1 — Xác định phạm vi
+### Step 1 — Scope Assessment
 
-Lấy inventory/SBOM để biết:
+Check inventories/SBOMs to identify:
 
-- Service nào đang chạy version bị ảnh hưởng.
-- Artifact nào đã deploy ở production, không chỉ source main branch.
-- Exploitability theo cách từng service sử dụng dependency.
-- Có phiên bản fixed, mitigation hoặc vendor advisory không.
+- Which services run affected versions.
+- Which artifacts are actually live in production, not just `main`.
+- Exploitability given how each service uses the dependency.
+- Available fixed versions, mitigations, or vendor advisories.
 
-### Bước 2 — Phát hành patch thư viện
+### Step 2 — Release Library Patch
 
-Nhóm platform:
+The platform team:
 
-- Nâng dependency tới version được hỗ trợ.
-- Kiểm tra API/ABI, unit và integration tests.
-- Xác minh Jackson serialization/deserialization contract.
-- Phát hành **company-http-client 3.1.1** bất biến với release notes.
-- Cập nhật BOM khuyến nghị, nếu cần.
+- Upgrades the dependency to a supported version.
+- Runs API/ABI, unit, and integration tests.
+- Verifies Jackson serialization/deserialization contracts.
+- Publishes an immutable `company-http-client 3.1.1` with release notes.
+- Updates the recommended BOM, if applicable.
 
-### Bước 3 — Nâng từng service
+### Step 3 — Upgrade Services Individually
 
-Tạo PR cho từng service. CI chạy compile, dependency convergence, contract tests, boot/integration tests, security checks. Service có thể nâng và deploy theo lịch ưu tiên rủi ro; không cần chờ mọi service cùng build xong nếu contract tương thích.
+Open a PR per service. CI runs compile, dependency convergence, contract tests, boot/integration tests, and security checks. Services upgrade and deploy on a risk-prioritized schedule—no waiting for every service to build simultaneously if contracts remain compatible.
 
-### Bước 4 — Quan sát kết quả
+### Step 4 — Observe Outcomes
 
-Canary/rollout theo service, theo dõi 5xx, serialization errors, p95/p99, retries và authorization outcomes. Cập nhật inventory để biết service nào còn version bị ảnh hưởng.
+Canary/roll out per service, watching 5xx rates, serialization errors, p95/p99 latency, retries, and authorization results. Update inventory to track remaining vulnerable deployments.
 
-### Bước 5 — Đóng remediation
+### Step 5 — Close Remediation
 
-Khi không còn artifact chạy bản yếu trong phạm vi yêu cầu, ghi lại bằng chứng. Nếu consumer cần exception, phải có owner, hạn xử lý và mitigation — không coi là đã vá.
+Once no production artifacts run the vulnerable version within required scope, record evidence. If a consumer requires an exception, require an owner, deadline, and mitigation—never mark it patched.
 
-**Lưu ý:** version 3.1.1 ở đây là ví dụ; một advisory thật phải được xử lý theo phiên bản và hướng dẫn chính thức.
+**Note:** version `3.1.1` here is illustrative; real advisories must follow official patched versions and guidance.
 
-## 40. Checklist triển khai và vận hành
+## 40. Implementation and Operations Checklist
 
-### Thiết kế thư viện
+### Library Design
 
-- [ ] Chỉ chia sẻ logic có semantics ổn định, dùng được ở nhiều consumer.
-- [ ] Không công khai internal entity/repository giữa bounded contexts.
-- [ ] Public API nhỏ, dependencies nhẹ, không có initialization side effects.
-- [ ] Tách pure core khỏi framework-specific adapter.
-- [ ] Có module owner, changelog, migration guide và support window.
-- [ ] Có behavioral/ABI compatibility policy.
-- [ ] Không ép mọi service cùng nâng một version.
+- [ ] Share only logic with stable semantics needed by multiple consumers.
+- [ ] Never expose internal entities/repositories across bounded contexts.
+- [ ] Small public API, lightweight dependencies, no initialization side effects.
+- [ ] Separate pure core from framework-specific adapters.
+- [ ] Module owner, changelog, migration guide, and support window defined.
+- [ ] Behavioral/ABI compatibility policy defined.
+- [ ] Never force all services onto the same version at once.
 
-### Dependency và build
+### Dependencies and Builds
 
-- [ ] Pin version immutable; tránh mutable/latest trong production.
-- [ ] Kiểm tra Maven dependency tree/effective POM hoặc Gradle resolved dependencies.
-- [ ] BOM/catalog dùng để quản lý baseline, không thay kiểm thử.
-- [ ] Có dependency convergence/security/license checks.
-- [ ] Có SBOM, provenance và inventory theo artifact production.
-- [ ] Có Java/framework version compatibility matrix.
-- [ ] Giữ artifact cũ đủ lâu để rollback.
+- [ ] Pin immutable versions; avoid mutable/`latest` in production.
+- [ ] Inspect Maven dependency tree/effective POM or Gradle resolved dependencies.
+- [ ] Use BOMs/catalogs to manage baselines, never to skip testing.
+- [ ] Enforce dependency convergence, security, and license checks.
+- [ ] Generate SBOMs, provenance, and production artifact inventories.
+- [ ] Maintain a Java/framework compatibility matrix.
+- [ ] Retain older artifacts long enough to support rollbacks.
 
-### Release và kiến trúc microservices
+### Microservices Releases and Architecture
 
-- [ ] Consumer/provider contracts được test độc lập.
-- [ ] SDK và generated client không tràn vào domain logic.
-- [ ] Changes additive trước breaking changes; có deprecation window.
-- [ ] CI của library không tự yêu cầu mọi service deploy đồng thời.
-- [ ] Nâng qua PR riêng, canary từng service.
-- [ ] Có metric theo version, trace, error rate và downstream behavior.
-- [ ] Có rollback/roll-forward policy khi shared default gây sự cố.
-- [ ] Định kỳ rà soát các package common ngày càng phình to.
+- [ ] Consumer/provider contracts tested independently.
+- [ ] SDKs and generated clients kept out of core domain logic.
+- [ ] Additive changes precede breaking changes; deprecation windows honored.
+- [ ] Library CI never forces all services to deploy together.
+- [ ] Upgrade via individual PRs and per-service canaries.
+- [ ] Track metrics by version, traces, error rates, and downstream behavior.
+- [ ] Rollback/roll-forward policy ready when shared defaults misbehave.
+- [ ] Periodically audit growing `common` packages.
 
-## 41. Câu hỏi tự kiểm tra
+## 41. Self-Check Questions
 
-**1. Shared library có phải anti-pattern trong microservices?**  
-Không. Library nhỏ, ổn định và quản lý tốt giúp giảm duplication. Anti-pattern là một library chung tạo coupling domain/framework/release không cần thiết.
+**1. Is a shared library an anti-pattern in microservices?**  
+No. Small, stable, well-governed libraries cut duplication. The anti-pattern is a shared library introducing needless domain, framework, or release coupling.
 
-**2. Vì sao dùng chung PaymentEntity giữa Order và Payment là nguy hiểm?**  
-Vì entity là internal persistence/domain model. Order bị buộc đổi theo schema/ORM và business decisions của Payment.
+**2. Why is sharing `PaymentEntity` between Order and Payment dangerous?**  
+Because an entity is an internal persistence/domain model. Order gets forced to change alongside Payment's schema/ORM and business decisions.
 
-**3. Shared DTO có bảo đảm hai service tương thích HTTP không?**  
-Không. Cần kiểm tra status, headers, serializer, runtime versions, schema/semantics và tương tác thực bằng contract/integration tests.
+**3. Does a shared DTO guarantee two services are HTTP-compatible?**  
+No. Statuses, headers, serializers, runtime versions, schema/semantics, and real interactions still need contract and integration tests.
 
-**4. BOM có tự thêm dependencies không?**  
-Không. BOM chỉ quản lý các version dependency được chọn theo cấu hình build.
+**4. Does a BOM add dependencies automatically?**  
+No. A BOM only manages versions for dependencies explicitly selected in the build config.
 
-**5. Có thể dùng SemVer như bằng chứng patch hoàn toàn an toàn?**  
-Không. Version là cam kết; behavior, transitives và runtime compatibility vẫn cần kiểm thử.
+**5. Can SemVer serve as proof a patch is completely safe?**  
+No. Version numbers are commitments; behavior, transitives, and runtime compatibility still require testing.
 
-**6. NoSuchMethodError gợi ý điều gì?**  
-Có thể compiled consumer mong đợi method không có trong runtime class được nạp, thường do binary incompatibility/version conflict.
+**6. What does `NoSuchMethodError` suggest?**  
+Compiled consumer bytecode expects a method missing from the loaded runtime class, usually due to binary incompatibility or version conflicts.
 
-**7. Vì sao thư viện logging có thể gây lỗi ở Payment dù Payment không sửa code?**  
-Version mới có thể đổi transitive dependencies, classpath, auto-config hoặc behavior mặc định.
+**7. Why can a logging library break Payment even when Payment changed no code?**  
+A new version can alter transitive dependencies, classpath, auto-config, or default behavior.
 
-**8. Cách nào giúp Order không phụ thuộc generated Payment SDK ở toàn domain?**  
-Đặt PaymentPort nội bộ và adapter mapping từ SDK response sang Order domain model.
+**8. How do you stop Order from depending on a generated Payment SDK across its entire domain?**  
+Define an internal `PaymentPort` and an adapter mapping SDK responses to Order's domain model.
 
-**9. Cùng một library có thể chạy trên Java 17 và Java 21 không?**  
-Tùy bytecode target, API được sử dụng và test runtime; không suy ra từ source code một mình.
+**9. Can the same library run on Java 17 and Java 21?**  
+Depends on bytecode target, APIs used, and runtime testing—never infer solely from source code.
 
-**10. Tại sao cần support window cho thư viện?**  
-Để services nâng độc lập nhưng vẫn có giới hạn bảo mật/maintenance và đường migration.
+**10. Why do libraries need support windows?**  
+So services can upgrade independently while maintaining security/maintenance boundaries and clear migration paths.
 
-**11. Khi library có CVE, chỉ publish patch JAR đã sửa là đủ chưa?**  
-Chưa. Cần biết các consumer đã build/deploy bản mới ở production và kiểm tra remediation.
+**11. When a library has a CVE, is publishing a patched JAR enough?**  
+No. Consumers must rebuild and deploy updated artifacts to production, verified against inventory.
 
-**12. Tại sao không nên dùng lastest dependency tự động trong mọi build?**  
-Làm mất tính tái lập và có thể lấy artifact/graph khác nhau ở cùng một commit.
+**12. Why shouldn't builds automatically resolve `latest` dependencies?**  
+It breaks reproducibility and can pull different artifacts/graphs for the same commit.
 
-**13. Thay default retry từ 1 sang 3 có thể là breaking change không?**  
-Có. Behavior thay đổi gây traffic amplification và cascading failure dù method signatures không đổi.
+**13. Can changing default retries from 1 to 3 be a breaking change?**  
+Yes. Behavioral shifts can cause traffic amplification and cascading failures without changing method signatures.
 
-**14. Khi nào Shared Kernel của DDD phù hợp?**  
-Khi nhiều bounded contexts thực sự đồng sở hữu một phần model nhỏ và có governance chấp nhận phối hợp, không phải mặc định cho toàn doanh nghiệp.
+**14. When is DDD's Shared Kernel appropriate?**  
+When multiple bounded contexts genuinely co-own a small slice of a model with tight coordination governance—never as an org-wide default.
 
-**15. Đo dấu hiệu ghép chặt version bằng gì?**  
-Nâng version cần bao nhiêu service đổi theo, số breaking migrations, thời gian adoption, lỗi dependency, CI coordination và khả năng release từng service độc lập.
+**15. How do you measure signs of version coupling?**  
+How many services must change per library bump, count of breaking migrations, adoption lag, dependency errors, CI coordination overhead, and ability to release services independently.
 
-## 42. Tài liệu tham khảo
+## 42. References
 
 - Semantic Versioning 2.0.0: https://semver.org/
 - Maven — Introduction to the Dependency Mechanism: https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html
@@ -1267,4 +1267,4 @@ Nâng version cần bao nhiêu service đổi theo, số breaking migrations, th
 - Revapi — API Analysis: https://revapi.org/
 - japicmp — Java API comparison: https://github.com/siom79/japicmp
 
-**Ghi nhớ:** Thư viện dùng chung là công cụ tái sử dụng, không phải cách trộn các bounded contexts vào một mô hình chung. **Chia sẻ contract ổn định, thu nhỏ API và dependency footprint, pin version, kiểm thử compatibility, phát hành artifact bất biến và cho từng service nâng cấp độc lập** là cách giảm nguy cơ ghép chặt phiên bản mà vẫn tận dụng được năng lực nền tảng.
+**Remember:** A shared library is a reuse tool, not a way to mash bounded contexts into one shared model. **Sharing stable contracts, minimizing API and dependency footprints, pinning versions, testing compatibility, publishing immutable artifacts, and letting each service upgrade independently** is how you curb version coupling while still benefiting from platform capabilities.

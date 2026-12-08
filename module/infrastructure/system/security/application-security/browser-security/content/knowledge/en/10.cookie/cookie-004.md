@@ -1,111 +1,111 @@
-# Cookie Path attribute
+# Cookie Path Attribute
 
-Thuộc tính **Path** của cookie xác định những đường dẫn URL mà browser có thể đính kèm cookie vào request gửi tới host phù hợp. Ví dụ cookie có `Path=/app` thường được gửi tới `/app`, `/app/profile` và `/app/orders`, nhưng không được gửi tới `/application` hoặc `/admin`.
+The **Path** attribute of a cookie specifies the URL paths for which the browser may attach the cookie to requests sent to a matching host. For example, a cookie with `Path=/app` is typically sent to `/app`, `/app/profile`, and `/app/orders`, but not to `/application` or `/admin`.
 
-Path giúp giới hạn phạm vi gửi cookie theo đường dẫn, giảm việc gửi cookie tới các endpoint không cần dùng nó. Tuy nhiên, **Path không phải ranh giới bảo mật để cách ly các ứng dụng cùng origin**. Các ứng dụng cùng scheme, host và port vẫn thuộc cùng origin; mã cùng origin có thể tương tác với nhau theo SOP, và server có thể thiết lập cookie cho path khác. Muốn cách ly ứng dụng có mức tin cậy khác nhau, cần thiết kế origin/host riêng và kiểm soát quyền ở server.
+Path helps limit cookie-sending scope by path, reducing transmission of cookies to endpoints that do not need them. However, **Path is not a security boundary for isolating applications on the same origin**. Applications sharing the same scheme, host, and port still belong to the same origin; same-origin code can interact under SOP, and the server can set cookies for other paths. To isolate applications with different trust levels, separate origins/hosts and server-side access controls are required.
 
-Bài học thuộc chương **Cookie** trong module **Browser Security** (`SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`). Nội dung phân tích ranh giới giữa browser, origin, cookie và ứng dụng web; liên hệ Path với Domain, Secure, HttpOnly, SameSite, SOP, CORS và phòng vệ CSRF/XSS.
+This lesson belongs to the **Cookie** chapter in the **Browser Security** module (`SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`). It analyzes boundaries between the browser, origin, cookie, and web application, relating Path to Domain, Secure, HttpOnly, SameSite, SOP, CORS, and CSRF/XSS defenses.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích Path điều khiển việc browser gửi cookie theo URL path như thế nào.
-2. Áp dụng quy tắc **path-match** và xác định cookie có được gửi cho một request cụ thể không.
-3. Tính **default-path** khi server không khai báo Path hoặc khai báo giá trị không hợp lệ.
-4. Phân biệt Path với Domain, host-only cookie, Secure, HttpOnly và SameSite.
-5. Giải thích vì sao Path không phải ranh giới bảo mật giữa các ứng dụng cùng origin.
-6. Xử lý cookie trùng tên ở nhiều Path và xóa cookie đúng phạm vi.
-7. Dùng Node.js và DevTools để quan sát cookie được gửi ở các đường dẫn khác nhau.
+1. Explain how Path controls browser cookie transmission based on URL path.
+2. Apply **path-match** rules and determine whether a cookie is sent for a specific request.
+3. Compute **default-path** when the server omits Path or specifies an invalid value.
+4. Distinguish Path from Domain, host-only cookies, Secure, HttpOnly, and SameSite.
+5. Explain why Path is not a security boundary between same-origin applications.
+6. Handle duplicate-name cookies across multiple Paths and delete cookies with matching scope.
+7. Use Node.js and DevTools to observe cookies sent across different paths.
 
-## 2. Path làm gì trong mô hình cookie?
+## 2. What does Path do in the cookie model?
 
-Server tạo cookie qua response header **Set-Cookie**. Browser lưu cookie cùng các thuộc tính như host/domain, path, thời hạn và chính sách bảo mật. Khi gửi một HTTP request, browser tự quyết định cookie nào phù hợp với URL và ngữ cảnh request.
+The server creates a cookie via the **Set-Cookie** response header. The browser stores the cookie along with attributes such as host/domain, path, lifetime, and security policies. When sending an HTTP request, the browser automatically decides which cookies match the URL and request context.
 
-Ví dụ:
+Example:
 
 ```http
 Set-Cookie: app_session=opaque-value; Path=/app; Secure; HttpOnly; SameSite=Lax
 ```
 
-Cookie trên có:
+The cookie above has:
 
-- Tên: `app_session`.
-- Giá trị: `opaque-value` (ví dụ minh họa; session thực tế phải khó đoán và được quản lý phía server).
+- Name: `app_session`.
+- Value: `opaque-value` (illustrative example; real sessions must be unpredictable and managed server-side).
 - Path: `/app`.
-- Secure: chỉ gửi trên kết nối an toàn theo quy tắc browser.
-- HttpOnly: JavaScript không đọc trực tiếp cookie bằng `document.cookie`.
-- SameSite=Lax: áp dụng quy tắc gửi cookie theo ngữ cảnh site.
+- Secure: sent only over secure connections per browser rules.
+- HttpOnly: JavaScript cannot directly read the cookie using `document.cookie`.
+- SameSite=Lax: applies cookie-sending rules based on site context.
 
-Khi request tới URL có path khớp `/app`, browser có thể đính kèm cookie nếu các điều kiện khác cũng thỏa mãn. Request tới path không khớp sẽ không nhận cookie này.
+When a request goes to a URL whose path matches `/app`, the browser can attach the cookie if all other conditions are also satisfied. Requests to non-matching paths will not receive this cookie.
 
-### Path chỉ là một trong nhiều điều kiện gửi cookie
+### Path is only one of several conditions for sending a cookie
 
-| Thuộc tính | Browser dùng để quyết định | Ví dụ |
+| Attribute | Used by the browser to decide | Example |
 | --- | --- | --- |
-| **Domain / host-only** | Host nào được nhận cookie | Cookie host-only của `api.example.com` không gửi tới `app.example.com` |
-| **Path** | Đường dẫn request nào khớp cookie | `Path=/app` khớp `/app/orders` |
-| **Secure** | Kết nối có đủ điều kiện an toàn không | Cookie Secure chỉ gửi qua HTTPS, với ngoại lệ phát triển localhost theo quy tắc browser |
-| **HttpOnly** | Script có được truy cập cookie qua API như `document.cookie` không | HttpOnly ngăn JavaScript đọc trực tiếp |
-| **SameSite** | Ngữ cảnh request có same-site/cross-site phù hợp không | Lax, Strict, None |
-| **Expires / Max-Age** | Cookie còn hạn hay đã hết hạn | Max-Age=3600 tồn tại tối đa khoảng một giờ |
+| **Domain / host-only** | Which hosts can receive the cookie | A host-only cookie for `api.example.com` is not sent to `app.example.com` |
+| **Path** | Which request paths match the cookie | `Path=/app` matches `/app/orders` |
+| **Secure** | Whether the connection satisfies secure requirements | Secure cookies are sent only over HTTPS, with localhost development exceptions per browser rules |
+| **HttpOnly** | Whether scripts can access the cookie via APIs like `document.cookie` | HttpOnly prevents direct JavaScript reading |
+| **SameSite** | Whether the request context satisfies same-site/cross-site rules | Lax, Strict, None |
+| **Expires / Max-Age** | Whether the cookie is still valid or expired | `Max-Age=3600` lasts at most roughly one hour |
 
-Các thuộc tính kết hợp với nhau. `Path=/app` không buộc browser gửi cookie nếu host không khớp, cookie hết hạn, request không có credentials phù hợp hoặc chính sách SameSite/third-party cookie không cho phép.
+Attributes work together. `Path=/app` does not force the browser to send a cookie if the host does not match, the cookie has expired, the request lacks appropriate credentials, or SameSite/third-party cookie policies disallow it.
 
-## 3. Quy tắc Path matching
+## 3. Path-matching rules
 
-Browser so sánh **cookie-path** với **request-path** theo quy tắc path-match. Cookie Path khớp request path khi một trong ba điều kiện sau đúng:
+The browser compares **cookie-path** against **request-path** using path-matching rules. A cookie Path matches a request path when one of the following three conditions holds:
 
-1. Cookie path và request path giống hệt nhau.
-2. Cookie path là tiền tố của request path và cookie path kết thúc bằng dấu gạch chéo `/`.
-3. Cookie path là tiền tố của request path và ký tự ngay sau tiền tố trong request path là dấu `/`.
+1. The cookie path and request path are identical.
+2. The cookie path is a prefix of the request path and the cookie path ends with a forward slash `/`.
+3. The cookie path is a prefix of the request path and the character immediately following the prefix in the request path is `/`.
 
-Ví dụ cookie có `Path=/app`:
+Example cookie with `Path=/app`:
 
-| Request path | Khớp? | Lý do |
+| Request path | Matches? | Reason |
 | --- | :---: | --- |
-| `/app` | Có | Trùng chính xác |
-| `/app/` | Có | Ký tự tiếp theo sau `/app` là `/` |
-| `/app/profile` | Có | `/app` là tiền tố, ký tự tiếp theo là `/` |
-| `/app/orders/42` | Có | Nằm dưới nhánh `/app` |
-| `/application` | Không | Ký tự tiếp theo là `l`, không phải `/` |
-| `/app-old` | Không | Ký tự tiếp theo là `-` |
-| `/APP/profile` | Không | Path matching phân biệt chữ hoa/chữ thường |
-| `/admin` | Không | Không có tiền tố `/app` |
+| `/app` | Yes | Exact match |
+| `/app/` | Yes | Character immediately after `/app` is `/` |
+| `/app/profile` | Yes | `/app` is a prefix, next character is `/` |
+| `/app/orders/42` | Yes | Located under the `/app` branch |
+| `/application` | No | Next character is `l`, not `/` |
+| `/app-old` | No | Next character is `-` |
+| `/APP/profile` | No | Path matching is case-sensitive |
+| `/admin` | No | Lacks the `/app` prefix |
 
-### 3.1. Dấu gạch chéo cuối có ý nghĩa
+### 3.1. A trailing slash is significant
 
-Hai cookie Path sau không hoàn toàn giống nhau:
+The following two cookie Paths are not completely identical:
 
 ```http
 Set-Cookie: a=1; Path=/app
 Set-Cookie: b=1; Path=/app/
 ```
 
-- `Path=/app` khớp cả request path `/app` và các nhánh con như `/app/profile`.
-- `Path=/app/` khớp `/app/` và các nhánh con, nhưng không khớp đường dẫn chính xác `/app`.
-- Cả hai đều không khớp `/application`.
+- `Path=/app` matches both the `/app` request path and subpaths like `/app/profile`.
+- `Path=/app/` matches `/app/` and subpaths, but does not match the exact `/app` path.
+- Neither matches `/application`.
 
-Nên chọn một quy ước path nhất quán cho ứng dụng, đặc biệt khi route có hoặc không có dấu gạch chéo cuối.
+A consistent path convention should be chosen for the application, especially when routes may or may not have a trailing slash.
 
-### 3.2. Query string và fragment không quyết định Path
+### 3.2. Query strings and fragments do not determine Path
 
-Path matching xét **đường dẫn của URL request**, không xét query string hoặc fragment:
+Path matching evaluates **the path of the request URL**, not the query string or fragment:
 
 | URL | Request path | Cookie `Path=/app` |
 | --- | --- | :---: |
-| `https://example.com/app?tab=orders` | `/app` | Có |
-| `https://example.com/app/orders?id=42` | `/app/orders` | Có |
-| `https://example.com/admin?next=/app` | `/admin` | Không |
-| `https://example.com/app#profile` | `/app` | Có |
+| `https://example.com/app?tab=orders` | `/app` | Yes |
+| `https://example.com/app/orders?id=42` | `/app/orders` | Yes |
+| `https://example.com/admin?next=/app` | `/admin` | No |
+| `https://example.com/app#profile` | `/app` | Yes |
 
-Fragment (phần sau `#`) không được gửi trong HTTP request. Chuỗi `/app` nằm trong query hoặc fragment không làm một request tới `/admin` trở thành path khớp.
+The fragment (the part after `#`) is not sent in HTTP requests. The string `/app` inside a query or fragment does not make a request to `/admin` a matching path.
 
-### 3.3. Path không phụ thuộc HTTP method
+### 3.3. Path does not depend on HTTP method
 
-Nếu URL path khớp, Path không phân biệt GET, POST, PATCH hay DELETE. Browser vẫn xét các điều kiện khác, nhưng không có thuộc tính Path riêng cho từng method.
+If the URL path matches, Path does not distinguish between GET, POST, PATCH, or DELETE. The browser still checks other conditions, but there is no per-method Path attribute.
 
-Ví dụ cookie `Path=/api` có thể được gửi tới cả:
+For example, a cookie with `Path=/api` can be sent to all of:
 
 ```text
 GET    /api/profile
@@ -114,22 +114,22 @@ PATCH  /api/profile
 DELETE /api/sessions/current
 ```
 
-Nếu ứng dụng chỉ muốn cookie xuất hiện ở một số hành động hoặc API nhất định, cần thiết kế host/endpoint/session phù hợp và kiểm tra quyền ở server; Path không thay thế authorization.
+If an application wants cookies to appear only for specific actions or APIs, appropriate host/endpoint/session design and server-side permission checks are needed; Path does not replace authorization.
 
-## 4. Default Path: khi không khai báo Path
+## 4. Default Path: when Path is omitted
 
-Nếu response Set-Cookie không có Path, hoặc thuộc tính Path có giá trị rỗng/không bắt đầu bằng `/`, browser sử dụng **default-path** được suy ra từ request path đã nhận cookie.
+If a Set-Cookie response omits Path, or has an empty Path value or one not starting with `/`, the browser uses a **default-path** derived from the request path that received the cookie.
 
-Quy tắc khái quát:
+General rules:
 
-1. Nếu request path rỗng hoặc không bắt đầu bằng `/`, default path là `/`.
-2. Nếu request path chỉ có một dấu `/`, default path là `/`.
-3. Nếu dấu `/` cuối cùng là dấu đầu tiên của request path, default path là `/`.
-4. Trường hợp còn lại, default path là phần từ đầu request path đến ngay trước dấu `/` cuối cùng.
+1. If the request path is empty or does not start with `/`, the default path is `/`.
+2. If the request path contains only a single `/`, the default path is `/`.
+3. If the last `/` is the first character of the request path, the default path is `/`.
+4. Otherwise, the default path is the substring from the start of the request path up to right before the last `/`.
 
-Ví dụ:
+Examples:
 
-| URL tạo response Set-Cookie | Request path | Default Path |
+| URL generating Set-Cookie response | Request path | Default Path |
 | --- | --- | --- |
 | `https://example.com/` | `/` | `/` |
 | `https://example.com/login` | `/login` | `/` |
@@ -137,38 +137,38 @@ Ví dụ:
 | `https://example.com/app/orders/new` | `/app/orders/new` | `/app/orders` |
 | `https://example.com/app/` | `/app/` | `/app` |
 
-Ví dụ response từ `/app/login`:
+Example response from `/app/login`:
 
 ```http
 HTTP/1.1 200 OK
 Set-Cookie: login_hint=1; HttpOnly; SameSite=Lax
 ```
 
-Cookie sẽ có default Path là `/app`, không phải mặc định luôn là `/`. Nếu muốn phạm vi rõ ràng, hãy khai báo Path tường minh.
+The cookie will have a default Path of `/app`, not always `/` by default. If you want an explicit scope, declare Path explicitly.
 
-### Giá trị Path không hợp lệ
+### Invalid Path values
 
-Nếu giá trị Path rỗng hoặc không bắt đầu bằng `/`, browser bỏ qua giá trị đó và dùng default-path:
+If the Path value is empty or does not begin with `/`, the browser ignores that value and falls back to default-path:
 
 ```http
 Set-Cookie: example=1; Path=app
 ```
 
-Ở đây `Path=app` không phải path hợp lệ theo quy tắc cookie; browser không tự hiểu thành `/app`. Hãy viết:
+Here `Path=app` is not a valid path per cookie rules; the browser does not automatically interpret it as `/app`. Write:
 
 ```http
 Set-Cookie: example=1; Path=/app
 ```
 
-## 5. Browser gửi Path cookie trong request như thế nào?
+## 5. How does the browser send Path cookies in requests?
 
-Giả sử server đã đặt:
+Suppose the server has set:
 
 ```http
 Set-Cookie: app_session=abc123; Path=/app; HttpOnly; SameSite=Lax
 ```
 
-Khi browser gửi request tới `/app/orders`, request có thể chứa:
+When the browser sends a request to `/app/orders`, the request can contain:
 
 ```http
 GET /app/orders HTTP/1.1
@@ -176,187 +176,187 @@ Host: example.com
 Cookie: app_session=abc123
 ```
 
-Khi request tới `/admin`, cookie này không được đính kèm:
+When requesting `/admin`, this cookie is not attached:
 
 ```http
 GET /admin HTTP/1.1
 Host: example.com
 ```
 
-**Path không được gửi lại trong Cookie request header.** Server chỉ nhận các cặp tên/giá trị cookie; nó không thể nhìn vào header Cookie rồi biết mỗi cookie được tạo với Path hay Domain nào. Thuộc tính Path được browser dùng để lọc cookie trước khi gửi.
+**Path is not sent back in the Cookie request header.** The server receives only cookie name/value pairs; it cannot look at the Cookie header and know which Path or Domain each cookie was created with. The Path attribute is used by the browser to filter cookies before sending.
 
-Browser áp dụng path matching cho request tài nguyên cùng host, không chỉ điều hướng trang chính. Ví dụ request fetch, ảnh, script hoặc stylesheet tới một URL có path khớp có thể nhận cookie, nếu credentials và các chính sách khác cho phép.
+Browsers apply path matching to same-host resource requests, not only main page navigations. For instance, fetch, image, script, or stylesheet requests to a URL with a matching path can receive cookies if credentials and other policies allow.
 
-### Path và fetch credentials
+### Path and fetch credentials
 
-Đối với Fetch API, chế độ credentials quyết định browser có đưa credential phù hợp vào request hay không; Path tiếp tục là một điều kiện lọc cookie:
+For the Fetch API, the credentials mode decides whether the browser includes matching credentials in a request; Path continues to act as a cookie-filtering condition:
 
 ```js
-// Nếu cookie Path=/app, request này có thể nhận cookie.
+// If cookie Path=/app, this request can receive the cookie.
 await fetch('/app/profile');
 
-// Cùng origin nhưng path không khớp, cookie Path=/app không được gửi.
+// Same origin but path does not match; the Path=/app cookie is not sent.
 await fetch('/admin/profile');
 ```
 
-Hai request trên cùng origin. Path không thay thế SOP, CORS hay SameSite; nó chỉ tác động đến cookie được đính kèm cho từng URL.
+Both requests are same-origin. Path does not replace SOP, CORS, or SameSite; it affects only which cookies are attached to each URL.
 
-## 6. Path khác Domain, host-only và origin
+## 6. Path differs from Domain, host-only, and origin
 
-Cookie không được phân vùng giống hệt các Web API theo origin. Đặc biệt, cookie **không được phân tách theo port**.
+Cookies are not partitioned identically to origin-based Web APIs. In particular, cookies **are not separated by port**.
 
-| Thành phần URL / ranh giới | Có ảnh hưởng đến cookie? | Giải thích |
+| URL component / boundary | Affects cookies? | Explanation |
 | --- | :---: | --- |
-| Host | Có | Host-only cookie chỉ gửi tới host tạo nó |
-| Domain attribute | Có | Có thể mở rộng cookie tới subdomain phù hợp |
-| Path | Có | Lọc theo request path |
-| Port | Không | Hai port trên cùng hostname có thể nhận cùng cookie nếu các điều kiện khác phù hợp |
-| Scheme | Có điều kiện | Secure cookie chỉ gửi qua kết nối an toàn theo quy tắc browser |
-| Origin | Không phải thuộc tính cookie trực tiếp | Origin gồm scheme/host/port; cookie scope không tương đương origin |
-| Site | Có qua SameSite | Cookie policy phân loại request theo ngữ cảnh site |
+| Host | Yes | Host-only cookies are sent only to the host that created them |
+| Domain attribute | Yes | Can expand cookies to matching subdomains |
+| Path | Yes | Filters by request path |
+| Port | No | Two ports on the same hostname can receive the same cookie if other conditions match |
+| Scheme | Conditionally | Secure cookies are sent only over secure connections per browser rules |
+| Origin | Not a direct cookie attribute | Origin consists of scheme/host/port; cookie scope is not equivalent to origin |
+| Site | Yes via SameSite | Cookie policy classifies requests by site context |
 
-Ví dụ:
+Example:
 
 ```http
 Set-Cookie: session=abc; Path=/app; HttpOnly; SameSite=Lax
 ```
 
-Nếu không có Domain, cookie là host-only. Cookie có thể được gửi tới các request path khớp trên cùng hostname, bất kể request dùng port nào. Nếu server muốn giới hạn theo subdomain, cần hiểu Domain/host-only; Path không thể thay thế.
+Without Domain, the cookie is host-only. It can be sent to matching request paths on the same hostname regardless of which port the request uses. If the server wants to restrict by subdomain, Domain/host-only must be understood; Path cannot substitute.
 
-### Path=/ không có nghĩa cookie gửi tới mọi website
+### Path=/ does not mean the cookie is sent to every website
 
-`Path=/` chỉ có nghĩa cookie khớp mọi path **trên host/domain phù hợp**. Nó không mở rộng cookie sang domain bất kỳ. Domain, Secure, SameSite, thời hạn và credentials vẫn được xét.
+`Path=/` simply means the cookie matches every path **on the matching host/domain**. It does not extend the cookie to arbitrary domains. Domain, Secure, SameSite, lifetime, and credentials are still evaluated.
 
-## 7. Path không phải ranh giới bảo mật
+## 7. Path is not a security boundary
 
-Path hữu ích để giảm việc gửi cookie tới những route không cần dùng, nhưng không nên dùng nó để cách ly hai ứng dụng có mức tin cậy khác nhau trên cùng origin.
+Path is useful for reducing cookie transmission to routes that do not need it, but it should not be used to isolate two applications with different trust levels on the same origin.
 
-### 7.1. SOP không coi Path là origin
+### 7.1. SOP does not treat Path as an origin
 
-Hai URL:
+Two URLs:
 
 ```text
 https://example.com/app/
 https://example.com/admin/
 ```
 
-có cùng scheme, host và port nên **cùng origin**. JavaScript chạy trong `/app/` và `/admin/` không bị SOP cách ly chỉ vì path khác nhau. Các cơ chế same-origin cho DOM và storage không tạo biên giới mới theo Path.
+share the same scheme, host, and port, so they are **same-origin**. JavaScript running in `/app/` and `/admin/` is not isolated by SOP merely because their paths differ. Same-origin mechanisms for the DOM and storage do not create new boundaries based on Path.
 
-### 7.2. Script cùng origin có thể tương tác với cookie Path khác
+### 7.2. Same-origin scripts can interact with cookies on other Paths
 
-Path không phải cơ chế bảo mật vì các ứng dụng cùng host có thể thiết lập cookie cho path khác thông qua response Set-Cookie hoặc script không bị HttpOnly. Một trang cùng origin cũng có thể tạo iframe tới URL có path khớp cookie rồi tương tác với tài liệu đó theo quyền same-origin; Path không ngăn việc đọc dữ liệu qua ranh giới tài liệu cùng origin.
+Path is not a security mechanism because applications on the same host can set cookies for other paths via `Set-Cookie` responses or non-HttpOnly scripts. A same-origin page can also create an iframe pointing to a URL whose path matches the cookie and then interact with that document under same-origin privileges; Path does not prevent reading data across same-origin document boundaries.
 
-Ví dụ, nếu `/app/` và `/admin/` cùng origin, không nên giả định cookie `Path=/admin` là bí mật trước mã JavaScript độc hại chạy trong `/app/`. Nếu cookie là HttpOnly, JavaScript không thể đọc trực tiếp giá trị đó, nhưng vẫn có thể gửi request trong phiên mà browser cho phép; server phải kiểm tra quyền.
+For example, if `/app/` and `/admin/` are same-origin, do not assume a `Path=/admin` cookie is secret from malicious JavaScript running in `/app/`. If the cookie is HttpOnly, JavaScript cannot read its value directly, yet it can still send requests within the session permitted by the browser; the server must enforce authorization.
 
-### 7.3. Path không thay thế phân quyền endpoint
+### 7.3. Path does not replace endpoint authorization
 
-Một server không nên cho phép hành động chỉ vì request có cookie với một Path cụ thể. Cookie chứng minh browser đã gửi một giá trị phiên; server cần xác thực phiên, kiểm tra người dùng có quyền với route và tài nguyên, kiểm tra CSRF nếu phù hợp.
+A server should not authorize an action merely because a request contains a cookie with a specific Path. A cookie proves the browser sent a session value; the server needs to authenticate the session, verify the user's permissions for the route and resource, and check CSRF where appropriate.
 
-Nếu cần cách ly mạnh giữa app người dùng, admin và nội dung không tin cậy:
+If strong isolation is needed between user apps, admin panels, and untrusted content:
 
-- Dùng hostname/origin riêng theo ranh giới tin cậy.
-- Dùng cookie host-only, tránh Domain cookie rộng nếu không cần.
-- Giữ session riêng và xác thực/phân quyền ở server.
-- Cấu hình CSP, frame-ancestors, Trusted Types và security headers theo từng ứng dụng.
-- Không phục vụ HTML/JavaScript tùy ý do người dùng tải lên từ origin đang giữ session nhạy cảm.
+- Use separate hostnames/origins along trust boundaries.
+- Use host-only cookies, avoiding broad Domain cookies if unnecessary.
+- Maintain separate sessions and server-side authentication/authorization.
+- Configure CSP, `frame-ancestors`, Trusted Types, and security headers per application.
+- Do not serve arbitrary user-uploaded HTML/JavaScript from an origin holding sensitive sessions.
 
-## 8. Cookie trùng tên ở nhiều Path
+## 8. Duplicate-name cookies across multiple Paths
 
-Browser có thể lưu nhiều cookie cùng tên nếu Path khác nhau (hoặc Domain khác nhau). Ví dụ:
+Browsers can store multiple cookies with the same name if their Paths differ (or their Domains differ). For example:
 
 ```http
 Set-Cookie: session=app-value; Path=/app; HttpOnly
 Set-Cookie: session=root-value; Path=/; HttpOnly
 ```
 
-Khi request tới `/app/profile`, cả hai cookie đều có thể khớp. Request header có thể chứa:
+When requesting `/app/profile`, both cookies can match. The request header may contain:
 
 ```http
 Cookie: session=app-value; session=root-value
 ```
 
-**Cookie request header không mang thuộc tính Path**, nên server không thể xác định trực tiếp giá trị nào thuộc `/app` hay `/`. User agent thường sắp xếp cookie có Path dài hơn trước, nhưng server không nên dựa vào thứ tự này để quyết định danh tính hoặc quyền truy cập.
+**The Cookie request header does not carry the Path attribute**, so the server cannot directly tell which value came from `/app` or `/`. User agents typically sort cookies with longer Paths first, but the server should not rely on this ordering to determine identity or access rights.
 
-Rủi ro:
+Risks:
 
-- Framework hoặc middleware có thể chọn cookie đầu tiên, cookie cuối cùng hoặc từ chối cookie trùng tên theo cách khác nhau.
-- Reverse proxy và backend có thể phân tích header khác nhau, gây sai lệch session hoặc cookie tossing.
-- Việc đổi Path của cookie trong một lần deploy có thể khiến cookie cũ và mới cùng tồn tại.
+- Frameworks or middleware may pick the first cookie, the last cookie, or reject duplicate names differently.
+- Reverse proxies and backends may parse headers differently, causing session mismatches or cookie tossing.
+- Changing a cookie's Path during a deployment can leave old and new cookies coexisting.
 
-**Khuyến nghị:** dùng tên cookie duy nhất cho mỗi mục đích và host, tránh cùng tên ở nhiều Path/Domain. Nếu cần đổi scope, chủ động xóa cookie cũ đúng Path/Domain, kiểm thử parser và xoay vòng session khi cần.
+**Recommendation:** use a unique cookie name per purpose and host, avoiding the same name across multiple Paths/Domains. If scope must change, actively delete the old cookie with its exact Path/Domain, test your parser, and rotate sessions when needed.
 
-## 9. Xóa cookie phải khớp Path và Domain
+## 9. Deleting cookies must match Path and Domain
 
-Để xóa cookie, server gửi lại cookie cùng tên với thời hạn đã hết. Path và Domain phải khớp phạm vi cookie cần xóa.
+To delete a cookie, the server resends a cookie with the same name and an expired lifetime. Path and Domain must match the scope of the cookie being deleted.
 
-Cookie ban đầu:
+Original cookie:
 
 ```http
 Set-Cookie: app_session=abc123; Path=/app; HttpOnly; SameSite=Lax
 ```
 
-Xóa đúng phạm vi:
+Deleting with matching scope:
 
 ```http
 Set-Cookie: app_session=; Path=/app; Max-Age=0; HttpOnly; SameSite=Lax
 ```
 
-Nếu server chỉ gửi:
+If the server only sends:
 
 ```http
 Set-Cookie: app_session=; Max-Age=0
 ```
 
-thì browser tính default-path từ URL response. Nếu default-path không phải `/app`, cookie ban đầu có thể vẫn tồn tại. Tương tự, cookie ban đầu có Domain attribute thì lệnh xóa cần khớp Domain; cookie host-only phải được xử lý đúng host-only scope.
+then the browser computes default-path from the response URL. If default-path is not `/app`, the original cookie may remain. Similarly, if the original cookie had a Domain attribute, the deletion command must match that Domain; host-only cookies must be handled with host-only scope.
 
-Khi logout, nên xác định đầy đủ cookie name, host/domain, Path và thuộc tính liên quan; gửi lệnh xóa đúng scope và thu hồi session ở server. Xóa cookie ở browser **không thay thế** việc vô hiệu hóa session/token phía server.
+On logout, accurately identify the cookie name, host/domain, Path, and related attributes; send deletion commands with matching scope and revoke the session on the server. Deleting cookies in the browser **does not replace** invalidating sessions/tokens on the server side.
 
-## 10. Kết hợp Path với các thuộc tính bảo mật khác
+## 10. Combining Path with other security attributes
 
-### 10.1. Session cookie cho toàn host
+### 10.1. Host-wide session cookie
 
-Một cấu hình thường dùng cho session nhạy cảm:
+A commonly used configuration for sensitive sessions:
 
 ```http
 Set-Cookie: __Host-session=<opaque-session-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Tiền tố `__Host-` được browser hỗ trợ áp dụng yêu cầu: cookie phải có Secure, Path=/ và không có Domain. Cách này tạo host-only cookie, giảm nguy cơ cookie bị mở rộng sang subdomain và phù hợp khi session cần dùng trên nhiều route của cùng host.
+The `__Host-` prefix enforces requirements in supporting browsers: the cookie must have `Secure`, `Path=/`, and no `Domain`. This creates a host-only cookie, reducing the risk of the cookie being widened to subdomains, and is suitable when the session is needed across multiple routes on the same host.
 
-Nếu ứng dụng đặt dưới `/portal` và muốn Path giới hạn ở `/portal`, không thể dùng tiền tố `__Host-` vì tiền tố này yêu cầu Path=/.
+If an application is mounted under `/portal` and wants Path restricted to `/portal`, the `__Host-` prefix cannot be used because that prefix requires `Path=/`.
 
-### 10.2. Path hẹp hơn cho cookie không nhạy cảm
+### 10.2. Narrower Path for non-sensitive cookies
 
-Ví dụ cookie giao diện chỉ dùng trong khu vực app:
+Example of a UI preference cookie used only within the app area:
 
 ```http
 Set-Cookie: app_theme=dark; Path=/app; SameSite=Lax
 ```
 
-Path hẹp giúp browser không gửi cookie tới `/public` hoặc `/admin` nếu path không khớp. Tuy nhiên, nếu cookie chứa dữ liệu nhạy cảm hoặc quyền truy cập, cần dùng cơ chế bảo vệ tương ứng; Path không làm cookie trở nên bí mật.
+A narrow Path prevents the browser from sending the cookie to `/public` or `/admin` if the path does not match. However, if the cookie contains sensitive data or access credentials, corresponding protections are required; Path does not make a cookie confidential.
 
-### 10.3. HttpOnly và XSS
+### 10.3. HttpOnly and XSS
 
-`HttpOnly` ngăn JavaScript đọc trực tiếp cookie qua `document.cookie`, nhưng browser vẫn gửi cookie trong request khớp Path và các điều kiện khác. Nếu XSS chạy trong ứng dụng, script độc hại có thể gọi API cùng phiên và đọc dữ liệu mà ứng dụng cho phép.
+`HttpOnly` prevents JavaScript from reading the cookie directly via `document.cookie`, yet the browser still sends the cookie in requests matching Path and other conditions. If XSS executes within the application, malicious scripts can call APIs within the same session and read data permitted by the application.
 
-Do đó, phòng XSS vẫn cần:
+Therefore, XSS defense still requires:
 
-- Tránh đưa dữ liệu không tin cậy vào `innerHTML`; dùng `textContent` khi chỉ hiển thị văn bản.
-- Encode đầu ra theo ngữ cảnh và sanitize HTML nếu thật sự cần.
-- Cấu hình CSP phù hợp, ưu tiên nonce/hash thay vì cho phép script inline tùy tiện.
-- Cân nhắc Trusted Types để hạn chế một số DOM sink nguy hiểm ở browser hỗ trợ.
+- Avoiding passing untrusted data into `innerHTML`; use `textContent` when only displaying text.
+- Context-aware output encoding and HTML sanitization when truly necessary.
+- Appropriate CSP configuration, preferring nonces/hashes over allowing arbitrary inline scripts.
+- Considering Trusted Types to restrict certain dangerous DOM sinks in supporting browsers.
 
-### 10.4. SameSite và CSRF
+### 10.4. SameSite and CSRF
 
-`SameSite` phân loại ngữ cảnh site; Path chỉ phân loại đường dẫn. Cookie `SameSite=Lax; Path=/app` cần cả hai điều kiện phù hợp: request cùng path và ngữ cảnh site được phép gửi. Path không thể thay thế CSRF token hoặc kiểm tra Origin/Fetch Metadata cho endpoint nhạy cảm.
+`SameSite` classifies site context; Path classifies only the path. A cookie with `SameSite=Lax; Path=/app` requires both conditions to match: the request shares the path and the site context is allowed to send it. Path cannot replace CSRF tokens or Origin/Fetch Metadata checks for sensitive endpoints.
 
-Không nên dùng `GET` để thay đổi trạng thái. Với request dựa trên cookie session, server cần kiểm tra CSRF token hoặc cơ chế tương đương, xác thực và phân quyền.
+`GET` should not be used to change state. For requests relying on cookie sessions, the server needs to verify CSRF tokens or an equivalent mechanism, plus authenticate and authorize.
 
-## 11. Thực hành: quan sát cookie Path trên các URL
+## 11. Practice: observing cookie Path across URLs
 
-Bài thực hành dùng **Node.js 18 trở lên**, không cần cài package. Chạy trên một host và một port để tập trung vào Path.
+This exercise uses **Node.js 18 or newer** with no external packages required. It runs on a single host and a single port to focus on Path.
 
-Các URL sẽ được so sánh:
+The URLs to be compared:
 
 ```text
 http://localhost:3000/app/check
@@ -365,22 +365,22 @@ http://localhost:3000/application/check
 http://localhost:3000/admin/check
 ```
 
-### 11.1. Tạo server
+### 11.1. Create the server
 
-Tạo file `path-demo.mjs` trong một thư mục thực hành riêng:
+Create `path-demo.mjs` in a dedicated practice directory:
 
 ```js
 import { createServer } from 'node:http';
 
 const html = `<!doctype html>
-<html lang="vi">
+<html lang="en">
 <head><meta charset="utf-8"><title>Cookie Path demo</title></head>
 <body>
   <h1>Cookie Path matching</h1>
-  <button id="set">Đặt cookie Path=/app</button>
-  <button id="set-default">Đặt cookie không khai báo Path tại /app</button>
-  <button id="checks">Kiểm tra 4 đường dẫn</button>
-  <button id="clear">Xóa cookie demo</button>
+  <button id="set">Set Path=/app cookie</button>
+  <button id="set-default">Set cookie without Path at /app</button>
+  <button id="checks">Check 4 paths</button>
+  <button id="clear">Clear demo cookies</button>
   <pre id="result"></pre>
   <script>
     const output = document.querySelector('#result');
@@ -433,16 +433,16 @@ createServer((req, res) => {
     res.setHeader('Set-Cookie',
       'path_demo=scope-app; Path=/app; HttpOnly; SameSite=Lax; Max-Age=3600');
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Da dat path_demo voi Path=/app');
+    res.end('Set path_demo with Path=/app');
     return;
   }
 
   if (path === '/app/set-default') {
-    // Response URL là /app/set-default; default-path được suy ra là /app.
+    // Response URL is /app/set-default; default-path is derived as /app.
     res.setHeader('Set-Cookie',
       'default_demo=scope-default; HttpOnly; SameSite=Lax; Max-Age=3600');
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Da dat default_demo; Path mac dinh la /app');
+    res.end('Set default_demo; default Path is /app');
     return;
   }
 
@@ -452,7 +452,7 @@ createServer((req, res) => {
       'default_demo=; Path=/app; HttpOnly; SameSite=Lax; Max-Age=0',
     ]);
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Da xoa hai cookie demo voi Path=/app');
+    res.end('Cleared both demo cookies with Path=/app');
     return;
   }
 
@@ -482,107 +482,107 @@ createServer((req, res) => {
 });
 ```
 
-### 11.2. Chạy và quan sát
+### 11.2. Run and observe
 
-Chạy:
+Run:
 
 ```bash
 node path-demo.mjs
 ```
 
-Mở `http://localhost:3000/demo`, sau đó:
+Open `http://localhost:3000/demo`, then:
 
-1. Nhấn **Đặt cookie Path=/app** và **Đặt cookie không khai báo Path**.
-2. Mở **DevTools → Network**, bật Preserve log nếu cần.
-3. Nhấn **Kiểm tra 4 đường dẫn**.
-4. Quan sát JSON trên trang và log trong terminal.
+1. Click **Set Path=/app cookie** and **Set cookie without Path at /app**.
+2. Open **DevTools → Network**, enabling Preserve log if needed.
+3. Click **Check 4 paths**.
+4. Observe the JSON on the page and the logs in the terminal.
 
-Kết quả dự kiến:
+Expected results:
 
 | Request path | `path_demo` Path=/app | `default_demo` default-path=/app |
 | --- | :---: | :---: |
-| `/app/check` | Có | Có |
-| `/app/sub/check` | Có | Có |
-| `/application/check` | Không | Không |
-| `/admin/check` | Không | Không |
+| `/app/check` | Yes | Yes |
+| `/app/sub/check` | Yes | Yes |
+| `/application/check` | No | No |
+| `/admin/check` | No | No |
 
-Cookie được đặt với HttpOnly nên JavaScript không đọc được qua `document.cookie`; server mới là nơi quan sát Cookie request header. Nhấn **Xóa cookie demo** để kiểm tra lệnh xóa với đúng Path.
+Because the cookies are set with HttpOnly, JavaScript cannot read them via `document.cookie`; the server is where the Cookie request header is observed. Click **Clear demo cookies** to verify deletion with the matching Path.
 
-### 11.3. Kiểm tra default-path
+### 11.3. Checking default-path
 
-Cookie `default_demo` được tạo từ response URL `/app/set-default` và không có thuộc tính Path. Theo default-path algorithm, browser đặt Path là `/app`. Do đó kết quả giống cookie `path_demo` đã khai báo tường minh `Path=/app`.
+The `default_demo` cookie is created from response URL `/app/set-default` and has no Path attribute. Under the default-path algorithm, the browser sets Path to `/app`. Thus, the result matches `path_demo`, which explicitly declared `Path=/app`.
 
-Thử sửa endpoint `/app/set-default` thành một endpoint response tại `/login` nhưng vẫn bỏ Path. Default-path khi đó sẽ là `/`; cookie sẽ khớp cả `/admin/check`. Đây là lý do không nên đoán rằng cookie không có Path luôn mặc định thành `/`.
+Try changing the `/app/set-default` endpoint to a response endpoint at `/login` while still omitting Path. The default-path will then be `/`; the cookie will match `/admin/check` as well. This is why you should not guess that a cookie without Path always defaults to `/`.
 
-### 11.4. Kiểm tra Path không phải origin boundary
+### 11.4. Verifying Path is not an origin boundary
 
-Mở hai tab:
+Open two tabs:
 
 ```text
 http://localhost:3000/app/
 http://localhost:3000/admin/
 ```
 
-Hai URL cùng scheme, host và port nên cùng origin, dù Path khác nhau. SOP không tạo một vùng cách ly riêng cho `/app/` và `/admin/`. Cookie Path chỉ lọc request gửi cookie; nó không biến hai route thành hai origin độc lập.
+Both URLs share the same scheme, host, and port, so they are same-origin despite having different Paths. SOP does not create a separate isolation zone for `/app/` and `/admin/`. Cookie Path only filters which requests send cookies; it does not turn two routes into two independent origins.
 
-**Lưu ý môi trường:** demo dùng HTTP localhost và không đặt Secure để đơn giản hóa. Trong production, session cookie cần HTTPS và cấu hình Secure, HttpOnly, SameSite phù hợp. Không tái sử dụng giá trị cookie demo cho dữ liệu thật.
+**Environment note:** the demo uses HTTP localhost and omits Secure for simplicity. In production, session cookies require HTTPS and appropriate Secure, HttpOnly, and SameSite settings. Do not reuse demo cookie values for real data.
 
-## 12. Checklist thiết kế Path cho ứng dụng thật
+## 12. Path design checklist for real applications
 
-1. **Xác định host và route:** Path chỉ có ý nghĩa sau khi xác định host/domain cookie phù hợp.
-2. **Chọn Path rõ ràng:** khai báo tường minh, thường là `/` cho session dùng trên toàn host hoặc path ứng dụng nếu chỉ cần gửi trong một nhánh.
-3. **Không dùng Path để phân quyền:** endpoint phải xác thực, authorization và kiểm tra quyền sở hữu tài nguyên.
-4. **Không dùng Path để cách ly ứng dụng:** nếu app/admin hoặc nội dung không tin cậy có mức trust khác nhau, cân nhắc host/origin riêng.
-5. **Tránh cookie trùng tên:** dùng tên khác nhau cho session, preference và token; không dựa vào thứ tự cookie header.
-6. **Xóa đúng scope:** khi logout hoặc đổi cấu hình, gửi cookie hết hạn với cùng Path và Domain/host-only scope.
-7. **Kiểm tra thuộc tính bảo mật:** Secure, HttpOnly, SameSite, Expires/Max-Age và tiền tố cookie phù hợp.
-8. **Kiểm thử redirect và reverse proxy:** cookie được lọc theo URL browser gửi; route rewrite ở proxy không làm Path trở thành ranh giới bảo mật.
-9. **Phòng XSS/CSRF:** HttpOnly không ngăn mọi hành động qua XSS; Path không thay thế CSRF token hoặc kiểm tra Origin.
-10. **Quan sát request thực tế:** dùng Network và server log để kiểm tra cookie có được gửi đúng URL hay không.
+1. **Identify host and routes:** Path only matters after determining the appropriate host/domain for the cookie.
+2. **Choose an explicit Path:** declare explicitly—typically `/` for host-wide sessions or the application path if sending is needed only within one branch.
+3. **Do not use Path for authorization:** endpoints must authenticate, authorize, and verify resource ownership.
+4. **Do not use Path to isolate applications:** if app/admin or untrusted content have different trust levels, consider separate hosts/origins.
+5. **Avoid duplicate cookie names:** use distinct names for sessions, preferences, and tokens; do not rely on Cookie header order.
+6. **Delete with matching scope:** upon logout or configuration changes, send expired cookies with the same Path and Domain/host-only scope.
+7. **Verify security attributes:** `Secure`, `HttpOnly`, `SameSite`, `Expires/Max-Age`, and appropriate cookie prefixes.
+8. **Test redirects and reverse proxies:** cookies are filtered by the URL the browser sends; route rewrites at a proxy do not make Path a security boundary.
+9. **Defend against XSS/CSRF:** HttpOnly does not prevent all actions via XSS; Path does not replace CSRF tokens or Origin checks.
+10. **Inspect actual requests:** use Network and server logs to verify cookies are sent to the intended URLs.
 
-## 13. Những nhầm lẫn cần tránh
+## 13. Common misconceptions to avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Path=/app chỉ cho JavaScript trong /app đọc cookie.” | Path chủ yếu điều khiển việc gửi cookie; không tạo ranh giới SOP. Mã cùng origin có thể tương tác qua tài liệu cùng origin. |
-| “Không khai báo Path thì cookie luôn có Path=/.” | Browser tính default-path từ request path đã nhận Set-Cookie. |
-| “Path=/app khớp /application.” | Không; ký tự sau tiền tố phải thỏa quy tắc path-match, thường là dấu `/` hoặc path phải trùng chính xác. |
-| “Path có phân biệt chữ hoa/chữ thường không quan trọng.” | Path matching phân biệt chữ hoa/chữ thường. |
-| “Cookie được phân vùng theo port.” | Cookie không có thuộc tính Port; cùng hostname trên port khác có thể nhận cùng cookie nếu điều kiện khác phù hợp. |
-| “Path=/ giới hạn cookie ở một ứng dụng.” | Path=/ khớp mọi path trên host/domain phù hợp. |
-| “HttpOnly nghĩa là XSS không thể dùng phiên.” | Script không đọc trực tiếp cookie, nhưng vẫn có thể gọi hành động trong phiên nếu ứng dụng cho phép. |
-| “Xóa cookie cùng tên là đủ.” | Cần xóa đúng Path và Domain/host-only scope; session phía server cũng cần thu hồi. |
-| “Path cookie quyết định endpoint nào được phép.” | Server routing và authorization quyết định endpoint; Path chỉ lọc cookie browser gửi. |
+| "Path=/app only allows JavaScript in /app to read the cookie." | Path mainly controls cookie sending; it does not create an SOP boundary. Same-origin code can interact via same-origin documents. |
+| "Omitting Path always gives the cookie Path=/." | Browsers compute default-path from the request path that received Set-Cookie. |
+| "Path=/app matches /application." | No; the character after the prefix must satisfy path-matching rules, typically `/` or an exact path match. |
+| "Path case-sensitivity does not matter." | Path matching is case-sensitive. |
+| "Cookies are partitioned by port." | Cookies have no Port attribute; different ports on the same hostname can receive the same cookie if other conditions match. |
+| "Path=/ restricts a cookie to one application." | `Path=/` matches all paths on the matching host/domain. |
+| "HttpOnly means XSS cannot use the session." | Scripts cannot read the cookie directly, yet can still invoke actions within the session if the application permits. |
+| "Deleting a cookie with the same name is enough." | Matching Path and Domain/host-only scope are required; the server-side session must also be revoked. |
+| "Cookie Path determines which endpoints are permitted." | Server routing and authorization determine endpoints; Path only filters cookies sent by the browser. |
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-assessment questions
 
-**Câu 1.** Cookie có `Path=/shop`. Nó có được gửi tới `/shop/cart`, `/shopping` và `/admin` không?
+**Question 1.** A cookie has `Path=/shop`. Will it be sent to `/shop/cart`, `/shopping`, and `/admin`?
 
-**Gợi ý trả lời:** Có tới `/shop/cart`; không tới `/shopping` vì ký tự tiếp theo không phải dấu `/`; không tới `/admin`.
+**Suggested answer:** Yes to `/shop/cart`; no to `/shopping` because the next character is not `/`; no to `/admin`.
 
-**Câu 2.** Server trả Set-Cookie từ URL `/account/login` nhưng không khai báo Path. Default-path là gì?
+**Question 2.** A server returns Set-Cookie from URL `/account/login` without declaring Path. What is the default-path?
 
-**Gợi ý trả lời:** `/account`, tức phần trước dấu gạch chéo cuối cùng của request path.
+**Suggested answer:** `/account`, i.e., the portion before the last forward slash of the request path.
 
-**Câu 3.** `/app` và `/admin` có cùng host, scheme và port. Path có ngăn JavaScript ở app tương tác với DOM admin theo SOP không?
+**Question 3.** `/app` and `/admin` share the same host, scheme, and port. Does Path prevent JavaScript in `/app` from interacting with the admin DOM under SOP?
 
-**Gợi ý trả lời:** Không. Hai URL cùng origin; Path không tạo origin mới hay biên giới SOP.
+**Suggested answer:** No. Both URLs are same-origin; Path does not create a new origin or SOP boundary.
 
-**Câu 4.** Hai cookie cùng tên có Path=/ và Path=/app. Server có thể biết Path nào từ Cookie request header không?
+**Question 4.** Two cookies with the same name have `Path=/` and `Path=/app`. Can the server tell which Path each came from using the Cookie request header?
 
-**Gợi ý trả lời:** Không. Cookie request header chỉ mang cặp tên/giá trị, không gửi lại thuộc tính Path. Tránh trùng tên và không dựa vào thứ tự.
+**Suggested answer:** No. The Cookie request header carries only name/value pairs and does not send back Path attributes. Avoid duplicate names and do not rely on ordering.
 
-**Câu 5.** Cookie Path=/app không được gửi tới /admin. Điều đó có chứng minh endpoint /admin không thể thực hiện hành động bằng phiên người dùng không?
+**Question 5.** A cookie with `Path=/app` is not sent to `/admin`. Does that prove the `/admin` endpoint cannot perform actions using the user's session?
 
-**Gợi ý trả lời:** Không thể kết luận như vậy. Có thể tồn tại cookie khác hoặc cơ chế xác thực khác; server phải tự kiểm tra phiên và quyền. Path không phải authorization.
+**Suggested answer:** That cannot be concluded. Another cookie or authentication mechanism may exist; the server must verify sessions and permissions itself. Path is not authorization.
 
-**Câu 6.** Vì sao xóa cookie Path=/app bằng Set-Cookie không có Path có thể thất bại?
+**Question 6.** Why can deleting a `Path=/app` cookie with a Set-Cookie that omits Path fail?
 
-**Gợi ý trả lời:** Browser tính default-path từ URL response; nếu không phải /app, lệnh xóa có thể nhắm tới cookie scope khác. Phải dùng đúng Path và Domain/host-only scope.
+**Suggested answer:** The browser computes default-path from the response URL; if it is not `/app`, the deletion command may target a different cookie scope. The exact Path and Domain/host-only scope must be used.
 
-## Tài liệu tham khảo
+## References
 
-- RFC 6265 — [HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265), đặc biệt các mục về cookie storage, default-path, path-match và cookie header.
+- RFC 6265 — [HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265), especially the sections on cookie storage, default-path, path-match, and the Cookie header.
 - MDN — [Set-Cookie header](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie), [Using HTTP cookies](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies).
 - MDN — [Document.cookie](https://developer.mozilla.org/en-US/docs/Web/API/Document/cookie), [Cookie prefixes](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies#cookie_prefixes).
 - WHATWG — [Fetch Standard: credentials and HTTP network or cache fetch](https://fetch.spec.whatwg.org/).

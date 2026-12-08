@@ -1,34 +1,34 @@
-# Tạo môi trường tái lập và lưu bằng chứng cấu hình
+# Creating Reproducible Environments and Saving Configuration Evidence
 
-Khi một bài kiểm thử Tomcat thất bại, kết quả chỉ hữu ích nếu nhóm có thể dựng lại môi trường đã tạo ra kết quả đó. Một dòng log như “ứng dụng trả về HTTP 500” chưa đủ để xác định nguyên nhân: lỗi có thể phụ thuộc vào bản JDK, bản vá Tomcat, cấu hình Connector, biến môi trường, dữ liệu cơ sở dữ liệu, múi giờ hoặc cách ứng dụng được đóng gói.
+When a Tomcat test fails, the result is only useful if the team can rebuild the exact environment that produced it. A log line like "application returned HTTP 500" is not enough to identify the root cause: the failure may depend on the JDK build, Tomcat patch, Connector settings, environment variables, database state, timezone, or how the application was packaged.
 
-Môi trường tái lập là môi trường mà các thành phần ảnh hưởng đến hành vi đã được xác định, khóa phiên bản và khởi tạo theo một quy trình có thể lặp lại. Bằng chứng cấu hình là tập hợp tệp và kết quả ghi nhận những thành phần thực sự được dùng trong một lần chạy kiểm thử. Hai việc này bổ trợ cho nhau: cấu hình tạo ra điều kiện chạy; bằng chứng cho phép người khác xác minh điều kiện ấy.
+A reproducible environment is one where every component affecting behavior has been identified, version-pinned, and initialized through a repeatable procedure. Configuration evidence is the collection of files and records capturing what was actually used during a test run. These two practices reinforce each other: configuration establishes the test conditions; evidence enables others to verify those conditions.
 
-Bài học này hướng dẫn xây dựng môi trường kiểm thử Apache Tomcat có thể tái tạo, ghi nhận cấu hình và lưu bằng chứng đủ để điều tra lỗi hoặc so sánh kết quả giữa các lần chạy.
+This lesson guides you through building reproducible Apache Tomcat test environments, recording configuration, and saving sufficient evidence to investigate failures or compare results across runs.
 
-## 1. Xác định những yếu tố cần cố định
+## 1. Identify Factors That Must Be Pinned
 
-Không phải mọi thông tin của máy đều ảnh hưởng đến kết quả. Hãy bắt đầu bằng cách liệt kê những yếu tố có thể làm thay đổi hành vi của ứng dụng.
+Not every detail of a machine affects test outcomes. Start by listing the factors capable of changing application behavior.
 
-| Nhóm | Thông tin cần ghi nhận | Vì sao quan trọng |
+| Category | Information to Record | Why It Matters |
 |---|---|---|
-| Hệ điều hành và kiến trúc | Bản phân phối, phiên bản, kiến trúc CPU, image hệ điều hành | Ảnh hưởng thư viện native, đường dẫn, quyền truy cập và hành vi hệ thống |
-| Java | Nhà cung cấp JDK, phiên bản đầy đủ, bản build, tùy chọn JVM | Ảnh hưởng bytecode, TLS, garbage collection, charset và tương thích |
-| Tomcat | Phiên bản đầy đủ, bản phân phối, các thư viện được nạp | Ảnh hưởng Servlet API, Jakarta namespace, Connector và cách triển khai ứng dụng |
-| Ứng dụng | Git commit, lệnh build, phiên bản dependency, checksum của WAR | Xác định chính xác mã nguồn và artifact được kiểm thử |
-| Cấu hình Tomcat | server.xml, context.xml, web.xml, logging.properties, setenv.sh hoặc setenv.bat | Các giá trị này quyết định cổng, thread pool, classloader, logging và tài nguyên ứng dụng |
-| Dịch vụ phụ thuộc | Cơ sở dữ liệu, cache, message broker, dịch vụ giả lập, phiên bản và cấu hình | Lỗi tích hợp thường phụ thuộc vào trạng thái và phiên bản dịch vụ |
-| Dữ liệu kiểm thử | Schema, migration, dữ liệu seed, mã định danh và thứ tự khởi tạo | Giúp kết quả không phụ thuộc vào dữ liệu còn sót từ lần chạy trước |
-| Ngữ cảnh chạy | Biến môi trường, múi giờ, locale, charset, DNS, proxy và cổng | Tránh khác biệt giữa máy phát triển, CI và môi trường kiểm thử |
-| Quy trình kiểm thử | Lệnh chạy, bộ test, tham số, seed ngẫu nhiên, thời điểm bắt đầu | Cho phép lặp lại cùng một thao tác và đối chiếu kết quả |
+| OS and architecture | Distribution, version, CPU architecture, OS image | Affects native libraries, file paths, permissions, and system behavior |
+| Java | JDK vendor, full version, build number, JVM options | Affects bytecode, TLS, garbage collection, charset, and compatibility |
+| Tomcat | Full version, distribution, loaded libraries | Affects Servlet API, Jakarta namespace, Connector, and deployment behavior |
+| Application | Git commit, build command, dependency versions, WAR checksum | Identifies the exact source code and artifact under test |
+| Tomcat configuration | server.xml, context.xml, web.xml, logging.properties, setenv.sh or setenv.bat | These values govern ports, thread pools, classloaders, logging, and app resources |
+| Dependent services | Database, cache, message broker, mock services, versions and configs | Integration errors often depend on service versions and state |
+| Test data | Schema, migrations, seed data, identifiers, initialization order | Prevents results from depending on leftover data from previous runs |
+| Runtime context | Environment variables, timezone, locale, charset, DNS, proxy, and ports | Eliminates differences between dev machines, CI, and test environments |
+| Test execution | Command run, test suite, parameters, random seed, start timestamp | Enables repeating the exact operation and comparing outcomes |
 
-Với Tomcat, cần ghi nhận cả phiên bản Java và phiên bản Tomcat. Ví dụ, Tomcat 9 sử dụng không gian tên Java EE với các API như javax.servlet, trong khi Tomcat 10 trở lên chuyển sang Jakarta EE với jakarta.servlet. Một ứng dụng biên dịch cho một thế hệ API có thể không chạy trực tiếp trên thế hệ còn lại.
+For Tomcat, record both the Java version and Tomcat version. For example, Tomcat 9 uses the Java EE namespace with APIs like `javax.servlet`, whereas Tomcat 10 and later move to Jakarta EE with `jakarta.servlet`. An application compiled for one API generation may not run directly on the other.
 
-Hãy ghi nhận phiên bản đầy đủ thay vì chỉ ghi “Java 21” hoặc “Tomcat 10”. Bản cập nhật nhỏ, nhà cung cấp JDK và bản build vẫn có thể làm thay đổi TLS, chứng chỉ tin cậy, lỗi JVM hoặc hành vi runtime.
+Record full versions rather than just "Java 21" or "Tomcat 10." Minor patch updates, JDK vendors, and build numbers can still change TLS behavior, trust certificates, JVM bugs, or runtime behavior.
 
-## 2. Tổ chức thư mục môi trường và bằng chứng
+## 2. Organize Environment and Evidence Directories
 
-Nên tách cấu hình có thể kiểm soát phiên bản khỏi dữ liệu sinh ra trong từng lần chạy. Cấu trúc tham khảo:
+Separate version-controlled configuration from per-run generated artifacts. Reference layout:
 
 ~~~text
 tomcat-test/
@@ -60,19 +60,19 @@ tomcat-test/
         └── test-results/
 ~~~
 
-Các tệp cấu hình mẫu, script khởi tạo và dữ liệu kiểm thử tổng hợp nên được quản lý trong Git. Thư mục evidence được tạo riêng cho từng lần chạy; có thể lưu trong hệ thống CI hoặc kho artifact có thời hạn lưu trữ phù hợp.
+Template config files, setup scripts, and synthetic test data should be managed in Git. The `evidence` directory is created per run; it can be stored in CI or an artifact repository with an appropriate retention policy.
 
-Không đưa mật khẩu, token, private key, cookie phiên, dữ liệu cá nhân hoặc thông tin xác thực vào Git hay gói bằng chứng. Đặt bí mật trong secret store hoặc tệp môi trường được bảo vệ và loại trừ khỏi Git. Tệp .env.example chỉ chứa tên biến và giá trị giả lập. Khi cần lưu cấu hình đã phân giải, hãy tạo bản đã loại bỏ bí mật trước khi chia sẻ.
+Never put passwords, tokens, private keys, session cookies, personal data, or credentials into Git or evidence bundles. Place secrets in a secret store or protected environment file excluded from Git. `.env.example` should contain only variable names and placeholder values. When saving resolved configurations, produce a sanitized version with secrets stripped before sharing.
 
-Một lần chạy nên có mã định danh riêng, chẳng hạn thời điểm UTC kết hợp với mã build. Không ghi nhiều lần chạy vào cùng một thư mục vì log và checksum cũ có thể bị nhầm với kết quả mới.
+Each run should have a unique identifier, such as a UTC timestamp combined with the build ID. Never write multiple runs into the same directory because old logs and checksums can be confused with new results.
 
-## 3. Khóa runtime và tạo Tomcat instance riêng
+## 3. Pin Runtime Versions and Create Isolated Tomcat Instances
 
-### 3.1. Khóa phiên bản
+### 3.1. Pin Versions
 
-Trong môi trường container, hãy chọn image có phiên bản Tomcat và JDK cụ thể. Sau khi tải image, ghi nhận digest của image và sử dụng tham chiếu digest trong lần chạy tái lập. Tag có thể được cập nhật theo thời gian; digest xác định nội dung image cụ thể.
+In container environments, select an image with specific Tomcat and JDK versions. After pulling the image, record its digest and reference that digest for reproducible runs. Tags can be updated over time; a digest uniquely identifies the exact image contents.
 
-Ví dụ khai báo trong Compose dưới đây dùng biến TOMCAT_IMAGE. Tệp .env cục bộ cần cung cấp tham chiếu image đã khóa phiên bản và digest trước khi chạy:
+The Compose example below uses the `TOMCAT_IMAGE` variable. A local `.env` file must supply the version- and digest-pinned image reference before running:
 
 ~~~yaml
 services:
@@ -89,20 +89,20 @@ services:
     restart: "no"
 ~~~
 
-Đây là khung cấu hình. Đường dẫn trong container cần điều chỉnh theo image Tomcat đã chọn. Hãy khóa image bằng một tham chiếu dạng registry/repository:tag@sha256:digest thực tế; không dùng latest hoặc tag trôi nổi làm căn cứ tái lập. Ví dụ mount WAR riêng ở chế độ chỉ đọc yêu cầu cấu hình Host phù hợp: nếu unpackWARs đang bật, Tomcat có thể cần ghi thư mục ứng dụng đã giải nén. Hãy đặt unpackWARs="false" để chạy trực tiếp từ WAR, hoặc sao chép WAR vào vùng webapps có quyền ghi trong bước khởi tạo rồi kiểm tra log triển khai.
+This is a structural template. Container paths must be adjusted for your chosen Tomcat image. Pin the image using a real `registry/repository:tag@sha256:digest` reference; never use `latest` or floating tags as a reproducibility baseline. For example, mounting a WAR read-only requires compatible Host settings: if `unpackWARs` is enabled, Tomcat may need write access to unpack the application directory. Set `unpackWARs="false"` to run directly from the WAR, or copy the WAR into a writable `webapps` area during initialization and inspect deployment logs.
 
-Ví dụ tệp .env.example:
+Example `.env.example` file:
 
 ~~~dotenv
-# Thay bằng image Tomcat/JDK đã chọn và digest lấy từ registry.
+# Replace with the chosen Tomcat/JDK image and digest from the registry.
 TOMCAT_IMAGE=registry.example/tomcat-test:10.1.x-jdk21@sha256:replace-with-real-digest
 ~~~
 
-Không đưa giá trị ví dụ này vào môi trường chạy thật. Hãy thay bằng image đã được phê duyệt, kiểm tra digest và lưu tham chiếu cuối cùng trong manifest của lần chạy.
+Do not use this placeholder value in real runs. Replace it with an approved image, verify the digest, and record the final reference in the run manifest.
 
-Nếu chạy Tomcat trực tiếp trên máy thay vì container, hãy cố định thư mục cài đặt và tạo một CATALINA_BASE riêng cho mỗi môi trường. CATALINA_HOME trỏ đến bản cài đặt Tomcat; CATALINA_BASE chứa cấu hình, log, ứng dụng, thư mục tạm và dữ liệu riêng của instance. Cách tách này giúp nhiều môi trường kiểm thử dùng chung bộ cài đặt nhưng không ghi đè cấu hình hoặc log của nhau.
+If running Tomcat directly on a host instead of in a container, pin the installation directory and create a separate `CATALINA_BASE` per environment. `CATALINA_HOME` points to the Tomcat installation; `CATALINA_BASE` holds the instance's own configuration, logs, applications, temp directory, and work data. This separation allows multiple test environments to share one installation without overwriting each other's config or logs.
 
-Ví dụ trên Linux:
+Linux example:
 
 ~~~bash
 export JAVA_HOME=/opt/jdk-21
@@ -117,49 +117,49 @@ cp sample-app.war "$CATALINA_BASE/webapps/ROOT.war"
 "$CATALINA_HOME/bin/catalina.sh" run
 ~~~
 
-Thay đường dẫn và phiên bản bằng giá trị đã khóa trong dự án. Không chỉnh trực tiếp bộ cài đặt dùng chung giữa các lần chạy. Mỗi lần chạy nên khởi tạo CATALINA_BASE từ cấu hình chuẩn đã quản lý phiên bản, sau đó mới nạp ứng dụng và dữ liệu kiểm thử.
+Substitute paths and versions pinned for your project. Never modify the shared installation directly between runs. Each run should initialize `CATALINA_BASE` from version-controlled standard configuration before loading the application and test data.
 
-### 3.2. Khóa cấu hình Tomcat
+### 3.2. Pin Tomcat Configuration
 
-Lưu các tệp cấu hình có ảnh hưởng đến bài kiểm thử, tối thiểu gồm những tệp đang được sử dụng:
+Save all configuration files that influence the test, at minimum those actively used:
 
-- server.xml: Connector, cổng, giao thức, TLS, Engine, Host và các thiết lập liên quan.
-- context.xml hoặc tệp Context riêng của ứng dụng: session, resource, reloadable và các thuộc tính context.
-- web.xml: cấu hình mặc định của ứng dụng web và khai báo liên quan đến Servlet.
-- logging.properties: mức log, handler, formatter và vị trí log.
-- setenv.sh hoặc setenv.bat: JVM options và CATALINA_OPTS nếu dự án sử dụng.
-- Tệp trong conf/Catalina/localhost: cấu hình triển khai riêng theo context path.
-- Tệp cấu hình ứng dụng: URL dịch vụ, pool kết nối, JNDI name và feature flag.
+- `server.xml`: Connectors, ports, protocols, TLS, Engine, Host, and related settings.
+- `context.xml` or application-specific Context files: sessions, resources, `reloadable`, and context attributes.
+- `web.xml`: Default web application settings and Servlet-related declarations.
+- `logging.properties`: Log levels, handlers, formatters, and log locations.
+- `setenv.sh` or `setenv.bat`: JVM options and `CATALINA_OPTS` if used by the project.
+- Files in `conf/Catalina/localhost`: Per-context-path deployment configurations.
+- Application config files: Service URLs, connection pools, JNDI names, and feature flags.
 
-Không sao chép một server.xml từ môi trường khác rồi giả định rằng nó phù hợp. Hãy kiểm tra các giá trị gắn với máy như đường dẫn keystore, cổng, địa chỉ bind, tên host và vị trí log. Với TLS, lưu cấu hình Connector, phiên bản giao thức và fingerprint của chứng chỉ công khai; không lưu private key trong bằng chứng thông thường.
+Do not copy a `server.xml` from another environment and assume it fits. Check host-specific values such as keystore paths, ports, bind addresses, hostnames, and log paths. For TLS, save Connector settings, protocol versions, and public certificate fingerprints; do not save private keys in routine evidence.
 
-Đối với kiểm thử hiệu năng, cần cố định thêm các thông số như maxThreads, acceptCount, maxConnections, connectionTimeout, giới hạn heap và garbage collector. Với kiểm thử chức năng, vẫn cần lưu những thiết lập có thể ảnh hưởng đến kết quả, nhưng không nên thay đổi hàng loạt thông số hiệu năng khi chưa có giả thuyết cụ thể.
+For performance tests, also pin settings such as `maxThreads`, `acceptCount`, `maxConnections`, `connectionTimeout`, heap limits, and the garbage collector. For functional tests, still record settings that can affect outcomes, but avoid changing batches of performance parameters without a specific hypothesis.
 
-### 3.3. Khóa dịch vụ và dữ liệu phụ thuộc
+### 3.3. Pin Dependent Services and Data
 
-Nếu ứng dụng dùng cơ sở dữ liệu, hãy cố định phiên bản image hoặc phiên bản server, schema, migration và dữ liệu seed. Mỗi lần chạy nên tạo database hoặc schema mới, nạp dữ liệu từ bộ seed xác định rồi chạy test. Tránh dùng chung database phát triển có dữ liệu thay đổi liên tục.
+If the application uses a database, pin the image or server version, schema, migrations, and seed data. Each run should create a fresh database or schema, load deterministic seed data, and then run tests. Avoid sharing a development database whose data changes constantly.
 
-Với dịch vụ bên ngoài, ưu tiên stub hoặc mock có phản hồi xác định. Nếu cần kết nối đến dịch vụ thật, hãy ghi endpoint theo môi trường, phiên bản API, cấu hình proxy, timeout và trạng thái phụ thuộc tại thời điểm chạy. Không lưu token hoặc header xác thực trong evidence.
+For external services, prefer stubs or mocks with deterministic responses. If connecting to a real service is necessary, record the environment endpoint, API version, proxy configuration, timeouts, and dependency state at runtime. Never save tokens or authorization headers in evidence.
 
-## 4. Khởi tạo và xác minh môi trường
+## 4. Initialize and Verify the Environment
 
-Trước khi chạy test, thực hiện theo một thứ tự cố định:
+Before running tests, follow a fixed sequence:
 
-1. Lấy đúng Git commit và xác nhận trạng thái working tree. Nếu có thay đổi chưa commit, phải ghi lại patch cần thiết trong nơi lưu trữ được bảo vệ để người khác có thể tái tạo mã nguồn.
-2. Dựng image và dịch vụ phụ thuộc theo phiên bản đã khóa.
-3. Tạo dữ liệu kiểm thử từ schema và seed đã quản lý phiên bản.
-4. Khởi động Tomcat với cấu hình đã chọn.
-5. Kiểm tra cấu hình, phiên bản runtime và trạng thái ứng dụng.
-6. Chạy cùng một lệnh test, cùng tham số và cùng bộ dữ liệu.
-7. Thu thập log, kết quả test, checksum và manifest trước khi dừng môi trường.
+1. Check out the exact Git commit and verify working tree state. If uncommitted changes exist, save the required patch in protected storage so others can reproduce the source.
+2. Start the pinned image and dependent services.
+3. Create test data from version-controlled schema and seeds.
+4. Start Tomcat with the selected configuration.
+5. Verify configuration, runtime versions, and application status.
+6. Execute the exact test command, parameters, and dataset.
+7. Collect logs, test results, checksums, and manifest before tearing down the environment.
 
-Với Tomcat cài trực tiếp, lệnh configtest giúp kiểm tra khả năng đọc cấu hình trước khi khởi động:
+With a direct Tomcat installation, `configtest` checks configuration readability before startup:
 
 ~~~bash
 "$CATALINA_HOME/bin/catalina.sh" configtest
 ~~~
 
-Trong container, có thể chạy lệnh tương ứng qua Compose:
+In containers, run equivalent commands through Compose:
 
 ~~~bash
 docker compose config --quiet
@@ -169,36 +169,36 @@ docker compose exec -T tomcat /usr/local/tomcat/bin/catalina.sh version
 docker compose ps
 ~~~
 
-Tên service tomcat trong các lệnh trên phải khớp với compose.yaml. Nếu image không có công cụ hoặc script mong đợi, hãy dùng lệnh tương đương được cung cấp bởi image đã chọn và ghi rõ lệnh đó trong manifest.
+The service name `tomcat` in these commands must match `compose.yaml`. If the image lacks the expected tools or scripts, use the equivalent commands provided by that image and document them in the manifest.
 
-Sau khi Tomcat khởi động, kiểm tra endpoint health của ứng dụng. Ví dụ, nếu ứng dụng cung cấp endpoint /health:
+After Tomcat starts, check the application's health endpoint. For example, if the app exposes `/health`:
 
 ~~~bash
 curl -fsS http://127.0.0.1:18080/health
 ~~~
 
-Thay endpoint bằng đường dẫn thật của ứng dụng. Một phản hồi HTTP 200 chỉ chứng minh endpoint đó đang trả lời; nó không thay thế kiểm thử tích hợp với database, JNDI, session hoặc dịch vụ bên ngoài.
+Replace the endpoint with your application's real path. An HTTP 200 response only proves that endpoint is responding; it does not replace integration tests for databases, JNDI, sessions, or external services.
 
-Khi kiểm thử qua reverse proxy hoặc load balancer, hãy kiểm tra cả đường truy cập trực tiếp đến Tomcat và đường truy cập qua proxy nếu mục tiêu kiểm thử yêu cầu. Ghi lại header chuyển tiếp, scheme, host và context path vì cấu hình proxy có thể làm thay đổi redirect, cookie Secure hoặc URL mà ứng dụng tạo ra.
+When testing through a reverse proxy or load balancer, test both direct access to Tomcat and access through the proxy if required by test goals. Record forwarded headers, scheme, host, and context path because proxy configuration can alter redirects, `Secure` cookies, or URLs generated by the application.
 
-## 5. Thu thập bằng chứng cấu hình
+## 5. Collect Configuration Evidence
 
-Bằng chứng phải trả lời được ba câu hỏi: lần chạy dùng thành phần nào, thành phần đó được cấu hình ra sao, và test tạo ra kết quả gì.
+Evidence must answer three questions: which components were used in the run, how they were configured, and what results the tests produced.
 
-Một bộ bằng chứng tối thiểu nên có:
+A minimal evidence bundle should include:
 
-| Bằng chứng | Nội dung cần lưu | Lưu ý |
+| Evidence | Contents to Save | Notes |
 |---|---|---|
-| Manifest | Run ID, thời điểm UTC, Git commit, JDK, Tomcat, image digest, artifact checksum và lệnh test | Không ghi bí mật |
-| Cấu hình Tomcat | Các tệp cấu hình đã dùng và checksum tương ứng | Giữ nguyên bản gốc đã kiểm thử |
-| Cấu hình container | Compose đã phân giải hoặc bản đã làm sạch, image digest và thông tin service | Loại bỏ password, token và biến môi trường nhạy cảm |
-| Phiên bản runtime | Kết quả java -version và catalina.sh version | Ghi cả nhà cung cấp JDK |
-| Log | Log khởi động, log ứng dụng, access log và log dịch vụ phụ thuộc | Giữ timestamp và múi giờ |
-| Kết quả test | Lệnh chạy, test report, exit code, seed và thời lượng | Lưu cả test thất bại |
-| Checksum | SHA-256 của WAR và các tệp cấu hình quan trọng | Dùng để phát hiện artifact hoặc config bị thay đổi |
-| Môi trường dữ liệu | Phiên bản schema, migration và định danh bộ seed | Chỉ dùng dữ liệu tổng hợp hoặc đã ẩn danh |
+| Manifest | Run ID, UTC timestamp, Git commit, JDK, Tomcat, image digest, artifact checksum, and test command | Exclude secrets |
+| Tomcat configuration | Configuration files used and their checksums | Keep exact tested originals |
+| Container configuration | Resolved or sanitized Compose config, image digest, and service info | Strip passwords, tokens, and sensitive env vars |
+| Runtime versions | Output of `java -version` and `catalina.sh version` | Include JDK vendor |
+| Logs | Startup logs, application logs, access logs, and dependency logs | Preserve timestamps and timezones |
+| Test results | Command run, test reports, exit code, seed, and duration | Save failed tests as well |
+| Checksums | SHA-256 of the WAR and key config files | Used to detect altered artifacts or configs |
+| Data environment | Schema version, migrations, and seed set identifier | Use synthetic or anonymized data only |
 
-Ví dụ tạo thư mục bằng chứng và thu thập một số thông tin trên Linux:
+Example creating an evidence directory and collecting basic artifacts on Linux:
 
 ~~~bash
 set -eu
@@ -220,20 +220,20 @@ docker compose logs --no-color --timestamps > "$EVIDENCE_DIR/startup-and-runtime
 sha256sum app/*.war conf/server.xml conf/context.xml > "$EVIDENCE_DIR/checksums.txt"
 ~~~
 
-Lệnh trên tạo bản Compose thô. Trước khi lưu hoặc chia sẻ tệp đó, hãy rà soát và loại bỏ mọi giá trị bí mật. Tốt hơn, thiết kế cấu hình để bí mật được cấp qua secret store và không xuất hiện trong nội dung Compose đã phân giải. Nếu lệnh checksum có tệp không tồn tại, điều chỉnh danh sách theo các tệp thực tế đã dùng; không bỏ qua lỗi một cách âm thầm.
+The command above writes the raw Compose config. Before saving or sharing that file, review and strip any secret values. Better yet, design configuration so secrets are supplied via a secret store and never appear in the resolved Compose output. If the checksum command lists files that do not exist, adjust the list to match actual files used; do not silently ignore errors.
 
-Trên Windows PowerShell, có thể lấy checksum bằng:
+On Windows PowerShell, you can compute checksums with:
 
 ~~~powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath "./app/sample-app.war"
 Get-FileHash -Algorithm SHA256 -LiteralPath "./conf/server.xml"
 ~~~
 
-Có thể ghi kết quả phiên bản Java bằng lệnh java -version và phiên bản Tomcat bằng catalina.bat version. Khi thu thập log, hãy giữ nguyên thời điểm và mã lỗi của tiến trình; không chỉ sao chép một vài dòng cuối khiến mất ngữ cảnh khởi động.
+You can record Java version output with `java -version` and Tomcat version with `catalina.bat version`. When collecting logs, preserve full timestamps and process exit codes; do not copy only the last few lines and lose startup context.
 
-### 5.1. Ghi manifest cho mỗi lần chạy
+### 5.1. Write a Manifest for Every Run
 
-Manifest là bản kê ngắn, có cấu trúc và được lưu cùng evidence. Ví dụ:
+The manifest is a concise, structured summary stored alongside evidence. Example:
 
 ~~~yaml
 run:
@@ -277,107 +277,106 @@ test:
   report: "test-results/"
 ~~~
 
-Các giá trị replace-with... là chỗ cần điền từ lần chạy thật. Manifest không nên chứa mật khẩu, token, private key, cookie, chuỗi kết nối có thông tin xác thực hoặc dữ liệu cá nhân. Nếu test dùng dữ liệu ngẫu nhiên, phải ghi seed và cách khởi tạo để có thể tạo lại cùng dữ liệu.
+The `replace-with...` placeholders must be populated from the actual run. The manifest should not contain passwords, tokens, private keys, cookies, connection strings with credentials, or personal data. If tests use random data, record the seed and initialization method so the same dataset can be regenerated.
 
-Nếu môi trường có thay đổi trong lúc chạy, chẳng hạn một service được nâng cấp hoặc cấu hình bị sửa, hãy ghi thời điểm và thay đổi đó. Không chỉnh sửa manifest cũ để làm cho kết quả có vẻ nhất quán; hãy tạo evidence mới cho lần chạy mới.
+If the environment changes mid-run—for example, a service is upgraded or configuration is edited—record the timestamp and change. Never edit an old manifest to make results appear consistent; create new evidence for a new run.
 
-### 5.2. Giữ liên hệ giữa log và kết quả test
+### 5.2. Link Logs and Test Results
 
-Log cần có timestamp và múi giờ rõ ràng. Nên dùng UTC cho thời điểm thu thập để so sánh log giữa nhiều máy. Nếu ứng dụng hỗ trợ correlation ID hoặc request ID, hãy lưu ID tương ứng trong test report để truy ngược request qua access log, log ứng dụng và log dịch vụ phụ thuộc.
+Logs must have clear timestamps and timezones. Use UTC for collection timestamps to compare logs across machines. If the application supports correlation IDs or request IDs, record the corresponding IDs in the test report to trace requests across access logs, application logs, and dependency logs.
 
-Khi test thất bại, lưu:
+When a test fails, save:
 
-- Tên test, đầu vào và bước thất bại.
-- HTTP status, response cần thiết và thời gian phản hồi.
-- Stack trace đầy đủ cùng các dòng log trước và sau lỗi.
-- Access log của request liên quan.
-- Trạng thái Tomcat và dịch vụ phụ thuộc tại thời điểm lỗi.
-- Exit code của lệnh test và thời điểm kết thúc.
+- Test name, inputs, and failing step.
+- HTTP status, relevant response details, and response time.
+- Full stack trace along with log lines before and after the error.
+- Access log entries for the related request.
+- State of Tomcat and dependent services at the time of failure.
+- Exit code of the test command and completion timestamp.
 
-Không chỉ lưu log khi thất bại. Log của lần chạy thành công là mốc so sánh hữu ích để phát hiện cấu hình hoặc hành vi đã thay đổi.
+Do not save logs only on failure. Logs from passing runs serve as a valuable baseline to detect configuration or behavioral drift.
 
-## 6. Tái tạo một lần chạy
+## 6. Reproduce a Run
 
-Một quy trình tái tạo tốt phải bắt đầu từ trạng thái sạch và dùng lại đúng đầu vào đã ghi trong manifest.
+A good reproduction procedure starts from a clean state and reuses the exact inputs recorded in the manifest.
 
-Ví dụ quy trình cho môi trường container:
+Example container workflow:
 
 ~~~bash
-# 1. Lấy đúng mã nguồn.
+# 1. Check out the exact source code.
 git checkout <recorded-commit>
 
-# 2. Xác minh image đã khóa.
+# 2. Verify the pinned image.
 docker pull "$TOMCAT_IMAGE"
 
-# 3. Kiểm tra cấu hình trước khi chạy.
+# 3. Validate configuration before starting.
 docker compose config --quiet
 
-# 4. Khởi tạo dịch vụ và Tomcat.
+# 4. Start dependent services and Tomcat.
 docker compose up -d
 
-# 5. Xác minh runtime.
+# 5. Verify runtime.
 docker compose exec -T tomcat /usr/local/tomcat/bin/catalina.sh version
 
-# 6. Nạp schema và seed theo quy trình của dự án.
-# Chạy migration/seed bằng script đã được quản lý phiên bản.
+# 6. Load schema and seed according to project procedure.
+# Run version-controlled migration/seed scripts.
 
-# 7. Chạy đúng lệnh test ghi trong manifest.
+# 7. Run the exact test command recorded in the manifest.
 ./mvnw verify
 
-# 8. Thu thập evidence cho lần chạy mới.
+# 8. Collect evidence for the new run.
 docker compose logs --no-color --timestamps
 ~~~
 
-Thay <recorded-commit> bằng commit thực tế và dùng đúng lệnh migration, seed, test của dự án. Nếu manifest ghi working_tree_clean là false, cần có patch đã lưu an toàn để khôi phục chính xác phần thay đổi chưa commit.
+Replace `<recorded-commit>` with the actual commit and use the project's migration, seed, and test commands. If the manifest notes `working_tree_clean: false`, a securely stored patch is required to restore the exact uncommitted changes.
 
-Sau khi tái tạo, so sánh manifest và checksum với lần chạy gốc. Nếu checksum WAR khác, cần xác định khác biệt đến từ mã nguồn, dependency, JDK hay quy trình build. Nếu checksum cấu hình khác, kiểm tra xem cấu hình nào đã thay đổi. Nếu mọi checksum giống nhau nhưng kết quả vẫn khác, tiếp tục so sánh dữ liệu, thời điểm, dịch vụ phụ thuộc, DNS, proxy và tải hệ thống.
+After reproducing, compare the new manifest and checksums against the original run. If the WAR checksum differs, determine whether the difference comes from source code, dependencies, JDK, or build process. If configuration checksums differ, check which config changed. If all checksums match yet results still differ, compare data, timing, dependent services, DNS, proxy, and system load.
 
-Kết quả tái tạo không nhất thiết phải giống tuyệt đối về thời lượng hoặc thứ tự log. Điều cần so sánh là các đầu vào có ảnh hưởng và hành vi quan sát được: trạng thái HTTP, kết quả test, lỗi, số liệu hiệu năng và các điều kiện đã định nghĩa trước.
+Reproduced runs do not need identical durations or log line ordering. What matters is comparing influential inputs and observable behavior: HTTP status codes, test outcomes, errors, performance figures, and predefined conditions.
 
-## 7. Các lỗi thường làm môi trường mất tính tái lập
+## 7. Common Causes of Non-Reproducible Environments
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| Máy này chạy, máy khác lỗi | JDK hoặc Tomcat khác bản vá; khác Jakarta/Javax API | Đối chiếu phiên bản đầy đủ và checksum artifact |
-| Lỗi chỉ xuất hiện sau vài lần chạy | Dữ liệu cũ, session còn sót, thư mục work/temp hoặc database không được làm sạch | Tạo CATALINA_BASE và database mới cho mỗi lần chạy |
-| Ứng dụng đọc sai cấu hình | Nhầm CATALINA_HOME với CATALINA_BASE hoặc mount nhầm đường dẫn | Ghi đường dẫn runtime và kiểm tra các tệp cấu hình thực tế |
-| Redirect hoặc cookie sai khi qua proxy | Sai scheme, host, proxy header hoặc cấu hình proxyName/proxyPort | So sánh truy cập trực tiếp và qua proxy; kiểm tra header chuyển tiếp |
-| Lỗi TLS không ổn định giữa máy | Khác truststore, JDK, chứng chỉ hoặc thời gian hệ thống | Ghi JDK, truststore source, fingerprint chứng chỉ và thời gian UTC |
-| Test tích hợp lúc đạt lúc trượt | Dịch vụ phụ thuộc chưa sẵn sàng hoặc dữ liệu dùng chung bị thay đổi | Chờ readiness, tạo dữ liệu riêng và ghi trạng thái dependency |
-| Log không đủ để điều tra | Log rotation, thiếu access log, timestamp không đồng bộ hoặc chỉ lưu phần cuối | Kiểm tra logging.properties, thời gian hệ thống và phạm vi thu thập |
-| Kết quả build khác nhau | Dependency không khóa phiên bản, repository thay đổi hoặc build dùng môi trường khác | Khóa dependency, ghi build tool và checksum WAR |
+| Passes on one machine, fails on another | Different JDK or Tomcat patch; Jakarta/Javax API mismatch | Compare full versions and artifact checksums |
+| Fails only after several runs | Stale data, leftover sessions, uncleaned `work`/`temp` dirs, or dirty database | Create fresh `CATALINA_BASE` and database per run |
+| Application reads wrong configuration | Confusing `CATALINA_HOME` and `CATALINA_BASE` or wrong mount path | Record runtime paths and inspect actual loaded config files |
+| Incorrect redirects or cookies behind proxy | Wrong scheme, host, proxy headers, or `proxyName`/`proxyPort` config | Compare direct vs. proxied access; inspect forwarded headers |
+| Intermittent TLS errors across hosts | Different truststores, JDKs, certificates, or system clocks | Record JDK, truststore source, cert fingerprints, and UTC time |
+| Flaky integration tests | Dependent services not ready or shared test data mutated | Wait for readiness, isolate data, and record dependency state |
+| Insufficient logs for investigation | Log rotation, missing access logs, unsynchronized clocks, or tail-only capture | Check `logging.properties`, system time, and capture scope |
+| Different build outputs | Unpinned dependencies, mutable repositories, or different build environments | Pin dependencies, record build tool and WAR checksum |
 
-Một số điểm cần chú ý riêng với Tomcat:
+Tomcat-specific points to watch:
 
-- Cấu hình Connector có thể khiến lỗi chỉ xuất hiện khi tải đồng thời, timeout hoặc kết nối bị giữ lâu. Hãy ghi lại các giới hạn thread và connection có liên quan.
-- Cấu hình Context, JNDI và Resource có thể làm ứng dụng kết nối nhầm database hoặc dùng pool khác nhau. Lưu tên resource và cấu hình đã làm sạch.
-- Classloader và thư viện đặt trong lib của Tomcat có thể làm thay đổi phiên bản thư viện mà ứng dụng thực sự sử dụng. Ghi nhận các thư viện bổ sung được cài ngoài WAR.
-- Session persistence có thể khiến dữ liệu từ lần chạy trước ảnh hưởng lần chạy sau. Xác định rõ có dùng persistent session hay không và xóa trạng thái theo quy trình kiểm thử.
-- TLS phụ thuộc vào JDK, truststore, keystore và cấu hình Connector. Chỉ ghi fingerprint và thông tin công khai cần thiết; bảo vệ private key.
+- Connector configuration can cause failures that appear only under concurrent load, timeouts, or long-lived connections. Record relevant thread and connection limits.
+- Context, JNDI, and Resource configs can point the application to the wrong database or different pool settings. Save resource names and sanitized configuration.
+- Classloaders and JARs placed in Tomcat's `lib` directory can override library versions used by the application. Record extra libraries installed outside the WAR.
+- Session persistence can let state from a previous run affect the next run. Explicitly determine whether persistent sessions are enabled and clear state according to test procedures.
+- TLS depends on the JDK, truststore, keystore, and Connector config. Record only fingerprints and necessary public metadata; protect private keys.
 
-## 8. Quản lý và chia sẻ bằng chứng an toàn
+## 8. Managing and Sharing Evidence Safely
 
-Bằng chứng kiểm thử thường chứa nhiều thông tin hơn dự kiến. Log HTTP có thể chứa query string, cookie, địa chỉ email hoặc dữ liệu người dùng. File cấu hình có thể chứa password; dump tiến trình có thể chứa giá trị biến môi trường. Trước khi chia sẻ:
+Test evidence often contains more sensitive information than expected. HTTP logs can contain query strings, cookies, email addresses, or user data. Config files can contain passwords; process dumps can expose environment variable values. Before sharing:
 
-1. Rà soát log và cấu hình để loại bỏ credential, token, cookie, private key và dữ liệu cá nhân.
-2. Giữ lại tên biến, cấu trúc cấu hình, phiên bản và checksum cần thiết cho việc tái lập.
-3. Dùng tài khoản, chứng chỉ và dữ liệu tổng hợp dành riêng cho kiểm thử.
-4. Giới hạn quyền đọc evidence và thời gian lưu theo chính sách của dự án.
-5. Ghi rõ tệp nào đã được làm sạch và nội dung nào bị lược bỏ để người nhận hiểu giới hạn của bằng chứng.
+1. Review logs and configs to strip credentials, tokens, cookies, private keys, and personal data.
+2. Retain variable names, config structure, versions, and checksums needed for reproduction.
+3. Use dedicated synthetic accounts, certificates, and test data.
+4. Restrict read permissions and retention windows on evidence per project policy.
+5. Note which files were sanitized and what content was redacted so recipients understand the evidence's scope.
 
-Nếu cần chia sẻ bằng chứng nhạy cảm để điều tra, hãy dùng kho lưu trữ được kiểm soát quyền truy cập và gửi tham chiếu đến đúng run ID. Không đính kèm bí mật trực tiếp vào ticket hoặc cuộc trò chuyện công khai.
+If sensitive evidence must be shared for investigation, use an access-controlled store and share a reference to the run ID. Never attach secrets directly to tickets or public chats.
 
-## 9. Tiêu chí hoàn thành
+## 9. Completion Criteria
 
-Một môi trường kiểm thử Tomcat có thể xem là tái lập được khi nhóm có thể thực hiện các việc sau:
+A Tomcat test environment can be considered reproducible when the team can perform all of the following:
 
-- [ ] Xác định chính xác JDK, Tomcat, hệ điều hành hoặc container image đã dùng.
-- [ ] Lấy lại đúng mã nguồn và artifact ứng dụng bằng commit và SHA-256.
-- [ ] Khôi phục được các tệp cấu hình Tomcat và cấu hình ứng dụng có ảnh hưởng.
-- [ ] Khởi tạo được dịch vụ phụ thuộc, schema và dữ liệu seed từ trạng thái sạch.
-- [ ] Chạy lại đúng lệnh test với cùng tham số và seed.
-- [ ] Đối chiếu được log, test report, exit code và thời điểm chạy.
-- [ ] Chia sẻ evidence mà không làm lộ bí mật hoặc dữ liệu cá nhân.
+- [ ] Identify the exact JDK, Tomcat, OS, or container image used.
+- [ ] Retrieve the exact source code and application artifact by commit and SHA-256.
+- [ ] Restore the influencing Tomcat and application configuration files.
+- [ ] Initialize dependent services, schemas, and seed data from a clean state.
+- [ ] Rerun the exact test command with the same parameters and seed.
+- [ ] Correlate logs, test reports, exit codes, and execution timestamps.
+- [ ] Share evidence without exposing secrets or personal data.
 
-Trong quy trình CI, nên tự động tạo manifest, checksum và log cho mỗi build/test run. Khi có lỗi, đính kèm run ID và đường dẫn evidence vào báo cáo kiểm thử. Cách làm này giúp nhóm chuyển từ mô tả lỗi chung chung sang một lần chạy có thể kiểm chứng, tái tạo và so sánh, đồng thời giảm thời gian tìm nguyên nhân do khác biệt môi trường.
-
+In CI pipelines, automatically generate a manifest, checksums, and logs for every build/test run. On failure, attach the run ID and evidence path to the test report. This practice shifts teams from vague bug descriptions to verifiable, reproducible, and comparable runs while reducing time spent chasing environment drift.

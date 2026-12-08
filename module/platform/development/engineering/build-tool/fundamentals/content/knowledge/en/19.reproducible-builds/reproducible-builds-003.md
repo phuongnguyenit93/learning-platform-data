@@ -1,98 +1,98 @@
-# Cố định công cụ build, JDK, plugin và phiên bản thư viện
+# Pinning Build Tools, JDK, Plugins, and Library Versions
 
-Một dự án Java có thể build thành công trên máy của người này nhưng thất bại trên máy của người khác, dù cả hai cùng lấy một commit. Nguyên nhân thường nằm ở những đầu vào chưa được kiểm soát: phiên bản Maven hoặc Gradle, JDK, plugin, thư viện bắc cầu, repository, hệ điều hành hoặc cấu hình môi trường.
+A Java project can build successfully on one person's machine and fail on another's, even though both checked out the same commit. The cause usually lies in uncontrolled inputs: Maven or Gradle version, JDK, plugins, transitive libraries, repositories, operating system, or environment configuration.
 
-Muốn build có thể tái lập, nhóm cần xác định rõ các đầu vào ảnh hưởng đến kết quả và quản lý chúng cùng với mã nguồn hoặc trong môi trường CI có phiên bản cố định. Việc chỉ cố định dependency trực tiếp là chưa đủ. Build tool, JDK, plugin và dependency bắc cầu cũng có thể làm thay đổi kết quả.
+For a build to be repeatable, the team must clearly identify inputs that affect the outcome and manage them alongside source code or in a version-pinned CI environment. Pinning only direct dependencies is not enough. Build tools, the JDK, plugins, and transitive dependencies can also change the result.
 
-Bài học này giải thích những thành phần cần cố định, cách cấu hình Maven và Gradle, cách quản lý phiên bản thư viện, cách kiểm tra môi trường và cách nâng cấp các công cụ có kiểm soát.
+This lesson explains which components must be pinned, how to configure Maven and Gradle, how to manage library versions, how to verify the environment, and how to upgrade tools in a controlled way.
 
-## 1. Build có thể tái lập là gì?
+## 1. What Is a Repeatable Build?
 
-Một build có thể tái lập là build mà khi sử dụng cùng mã nguồn và cùng tập đầu vào đã kiểm soát, nhóm có thể tạo lại kết quả tương đương một cách đáng tin cậy.
+A repeatable build is a build where, using the same source code and the same set of controlled inputs, the team can reliably recreate an equivalent result.
 
-Tập đầu vào của build không chỉ gồm file Java. Nó có thể bao gồm:
+The input set of a build does not consist only of Java files. It can include:
 
-- Commit hoặc source archive được build.
-- Phiên bản Maven hoặc Gradle.
-- JDK chạy build và JDK dùng để biên dịch.
-- Phiên bản plugin và extension.
-- Dependency trực tiếp và bắc cầu.
-- Repository cung cấp artifact.
-- Cấu hình, biến môi trường và tham số build.
-- Hệ điều hành, kiến trúc CPU và công cụ hệ thống.
-- Các file được sinh ra hoặc tải về trong quá trình build.
+- The commit or source archive being built.
+- The Maven or Gradle version.
+- The JDK running the build and the JDK used for compilation.
+- Plugin and extension versions.
+- Direct and transitive dependencies.
+- Repositories providing artifacts.
+- Configuration, environment variables, and build parameters.
+- Operating system, CPU architecture, and system tools.
+- Files generated or downloaded during the build.
 
-Có thể hình dung:
+This can be visualized as:
 
 ```mermaid
 flowchart TD
     A["Source commit"] --> F["Build process"]
     B["Build tool version"] --> F
-    C["JDK và toolchain"] --> F
-    D["Plugin và dependency graph"] --> F
-    E["Environment và cấu hình"] --> F
+    C["JDK and toolchain"] --> F
+    D["Plugins and dependency graph"] --> F
+    E["Environment and configuration"] --> F
     F --> G["Artifact"]
 ```
 
-Nếu một trong các đầu vào thay đổi mà không được ghi nhận, artifact có thể khác dù source commit không đổi.
+If one of the inputs changes without being recorded, the artifact can differ even though the source commit has not changed.
 
-### 1.1. Tái lập không luôn có nghĩa là byte-for-byte giống hệt
+### 1.1. Repeatable Does Not Always Mean Byte-for-Byte Identical
 
-Có hai mức thường được nhắc đến:
+Two levels are commonly referenced:
 
-- **Repeatable build:** cùng đầu vào được kiểm soát tạo ra kết quả có hành vi hoặc nội dung tương đương theo tiêu chí của dự án.
-- **Reproducible build theo nghĩa nghiêm ngặt:** các lần build độc lập có thể tạo ra artifact giống từng byte.
+- **Repeatable build:** the same controlled inputs produce results with equivalent behavior or content according to project criteria.
+- **Reproducible build in the strict sense:** independent builds can produce byte-for-byte identical artifacts.
 
-Một JAR có thể chạy giống nhau nhưng hash khác nhau do timestamp, thứ tự file trong archive hoặc metadata được ghi vào artifact. Vì vậy, nếu yêu cầu là byte-for-byte reproducibility, nhóm còn phải chuẩn hóa cách tạo archive và loại bỏ các nguồn không xác định.
+A JAR can behave identically while having a different hash due to timestamps, file ordering in the archive, or metadata written into the artifact. Therefore, if byte-for-byte reproducibility is required, the team must also normalize archive creation and eliminate non-deterministic sources.
 
-### 1.2. Tái lập khác với hermetic build
+### 1.2. Repeatable vs. Hermetic Build
 
-Hermetic build là build chỉ sử dụng những đầu vào được khai báo và kiểm soát, không âm thầm lấy dữ liệu từ trạng thái bên ngoài không xác định.
+A hermetic build is a build that uses only declared and controlled inputs, never silently pulling data from unspecified external state.
 
-Một build có thể chạy offline nhưng vẫn không hermetic nếu task đọc file ngoài repository hoặc phụ thuộc vào biến môi trường tùy máy. Ngược lại, kiểm soát đầy đủ đầu vào và môi trường giúp tiến gần hơn đến cả hai mục tiêu: build tái lập và build hermetic.
+A build can run offline and still not be hermetic if a task reads files outside the repository or depends on machine-specific environment variables. Conversely, fully controlling inputs and environment brings you closer to both goals: a repeatable build and a hermetic build.
 
-## 2. Những phiên bản cần cố định
+## 2. Which Versions Need to Be Pinned?
 
-Khi nói đến việc cố định môi trường build Java, cần xem xét ít nhất bốn nhóm phiên bản chính.
+When pinning a Java build environment, consider at least four main version groups.
 
-| Thành phần | Cần kiểm soát điều gì? | Cách thường dùng |
+| Component | What to Control? | Common Approach |
 |---|---|---|
-| Build tool | Phiên bản Maven hoặc Gradle | Maven Wrapper hoặc Gradle Wrapper |
-| JDK | JVM chạy build và JDK compiler/toolchain | CI image, JAVA_HOME, Java toolchain, Maven Toolchains |
-| Plugin | Plugin biên dịch, test, đóng gói, kiểm tra và plugin bên ngoài | Khai báo version tường minh |
-| Thư viện | Dependency trực tiếp và bắc cầu | Version cố định, BOM/platform, constraints, lockfile |
+| Build tool | Maven or Gradle version | Maven Wrapper or Gradle Wrapper |
+| JDK | JVM running the build and compiler/toolchain JDK | CI image, JAVA_HOME, Java toolchain, Maven Toolchains |
+| Plugins | Compilation, testing, packaging, verification, and external plugins | Explicit version declarations |
+| Libraries | Direct and transitive dependencies | Explicit versions, BOM/platform, constraints, lockfiles |
 
-Ngoài ra, nhóm cần kiểm soát repository, hệ điều hành, biến môi trường, file cấu hình và các công cụ phụ trợ.
+In addition, the team must control repositories, operating system, environment variables, configuration files, and auxiliary tools.
 
-Một quy tắc thực hành hữu ích là: nếu thay đổi một thành phần có thể làm thay đổi dependency graph, bytecode, nội dung artifact hoặc kết quả test, hãy xác định cách ghi nhận phiên bản của nó.
+A useful practical rule is: if changing a component can change the dependency graph, bytecode, artifact content, or test results, define how its version is recorded.
 
-## 3. Cố định phiên bản build tool bằng Wrapper
+## 3. Pinning the Build Tool Version with a Wrapper
 
-### 3.1. Vì sao cần Wrapper?
+### 3.1. Why Is a Wrapper Needed?
 
-Nếu mỗi lập trình viên cài một phiên bản Gradle hoặc Maven khác nhau, build có thể dùng plugin API, mặc định hoặc quy tắc xử lý dependency khác nhau.
+If every developer installs a different version of Gradle or Maven, builds may use different plugin APIs, defaults, or dependency resolution rules.
 
-Wrapper đặt script khởi chạy và cấu hình phiên bản build tool trong repository. Mọi người dùng cùng wrapper để khởi chạy phiên bản được dự án chỉ định.
+A Wrapper places launch scripts and build tool version configuration inside the repository. Everyone uses the same wrapper to launch the version specified by the project.
 
-Ví dụ:
+Examples:
 
 ```bash
 ./gradlew clean build
 ./mvnw clean verify
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\gradlew.bat clean build
 .\mvnw.cmd clean verify
 ```
 
-Không nên hướng dẫn thành viên nhóm dùng lệnh toàn cục nếu dự án đã cung cấp wrapper.
+Team members should not be instructed to run global commands if the project provides a wrapper.
 
 ### 3.2. Gradle Wrapper
 
-Các tệp wrapper thường được commit:
+Wrapper files typically committed:
 
 ```text
 gradlew
@@ -101,40 +101,40 @@ gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
 ```
 
-Tệp gradle-wrapper.properties chứa URL của bản phân phối Gradle:
+The `gradle-wrapper.properties` file contains the URL of the Gradle distribution:
 
 ```properties
 distributionUrl=https\://services.gradle.org/distributions/gradle-8.14.3-bin.zip
-distributionSha256Sum=<sha256-cua-distribution-tuong-ung>
+distributionSha256Sum=<sha256-of-corresponding-distribution>
 ```
 
-Trong ví dụ, phiên bản Gradle được chọn là 8.14.3. Giá trị checksum chỉ là placeholder; cấu hình thật cần dùng checksum chính thức của đúng file distribution.
+In this example, the selected Gradle version is 8.14.3. The checksum value is a placeholder; an actual configuration must use the official checksum of that exact distribution file.
 
-Các nguyên tắc:
+Principles:
 
-- Commit script, wrapper JAR và properties do Gradle tạo.
-- Dùng URL distribution rõ ràng, trỏ đến nguồn tin cậy.
-- Có thể cấu hình checksum để xác minh distribution.
-- Không commit Gradle User Home hoặc cache distribution.
-- Xem diff wrapper khi nâng phiên bản.
+- Commit the scripts, wrapper JAR, and properties generated by Gradle.
+- Use an explicit distribution URL pointing to a trusted source.
+- Optionally configure a checksum to verify the distribution.
+- Do not commit Gradle User Home or distribution caches.
+- Inspect the wrapper diff when upgrading versions.
 
-Kiểm tra phiên bản wrapper:
+Check the wrapper version:
 
 ```bash
 ./gradlew --version
 ```
 
-Nâng wrapper bằng task wrapper:
+Upgrade the wrapper using the `wrapper` task:
 
 ```bash
 ./gradlew wrapper --gradle-version 8.14.3 --distribution-type bin
 ```
 
-Sau đó xem các file thay đổi và chạy lại build. Tùy trạng thái wrapper hiện tại, có thể cần chạy task wrapper thêm lần nữa để cập nhật đầy đủ các thành phần wrapper. Hãy kiểm tra diff thực tế.
+Then inspect changed files and re-run the build. Depending on the current wrapper state, you may need to run the `wrapper` task once more to fully update all wrapper components. Check the actual diff.
 
 ### 3.3. Maven Wrapper
 
-Các tệp thường gặp:
+Commonly seen files:
 
 ```text
 mvnw
@@ -143,50 +143,50 @@ mvnw.cmd
 .mvn/wrapper/maven-wrapper.jar
 ```
 
-Tệp maven-wrapper.properties xác định Maven distribution, thường qua thuộc tính distributionUrl:
+The `maven-wrapper.properties` file specifies the Maven distribution, typically via the `distributionUrl` property:
 
 ```properties
 distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.zip
 ```
 
-Chạy wrapper:
+Run the wrapper:
 
 ```bash
 ./mvnw -v
 ./mvnw clean verify
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\mvnw.cmd -v
 .\mvnw.cmd clean verify
 ```
 
-Maven Wrapper có thể được tạo bằng Maven Wrapper Plugin. Khi cập nhật, dùng phiên bản plugin và cách tạo wrapper phù hợp với dự án, sau đó commit các file wrapper được tạo.
+The Maven Wrapper can be generated using the Maven Wrapper Plugin. When updating, use the plugin version and generation method appropriate for the project, then commit the generated wrapper files.
 
-### 3.4. Wrapper không cố định mọi thứ
+### 3.4. A Wrapper Does Not Pin Everything
 
-Wrapper cố định phiên bản Maven hoặc Gradle mà script khởi chạy. Nó không tự cố định:
+The Wrapper pins the Maven or Gradle version launched by the script. It does not automatically pin:
 
-- JDK dùng để chạy build tool.
-- JDK dùng để biên dịch nếu toolchain được cấu hình riêng.
-- Phiên bản plugin.
-- Phiên bản thư viện.
-- Hệ điều hành hoặc kiến trúc CPU.
-- Biến môi trường và dịch vụ bên ngoài.
+- The JDK used to run the build tool.
+- The JDK used to compile if a toolchain is configured separately.
+- Plugin versions.
+- Library versions.
+- Operating system or CPU architecture.
+- Environment variables and external services.
 
-Do đó, Wrapper là lớp đầu tiên của môi trường tái lập, không phải toàn bộ giải pháp.
+Therefore, the Wrapper is the first layer of a repeatable environment, not the complete solution.
 
-## 4. Cố định JDK chạy build và JDK biên dịch
+## 4. Pinning the Build Runtime JDK and Compiler JDK
 
-Một dự án Java có thể sử dụng nhiều khái niệm JDK khác nhau. Cần phân biệt chúng để tránh cấu hình sai.
+A Java project can involve multiple JDK concepts. Distinguish them to avoid misconfiguration.
 
-### 4.1. JVM chạy build tool
+### 4.1. JVM Running the Build Tool
 
-Maven và Gradle đều cần JVM để khởi động. Phiên bản JDK này phải đáp ứng yêu cầu của phiên bản build tool đang dùng.
+Both Maven and Gradle need a JVM to start. This JDK version must meet the requirements of the build tool version in use.
 
-Có thể kiểm tra Java runtime mà công cụ sử dụng:
+Check the Java runtime used by the tools:
 
 ```bash
 java -version
@@ -194,46 +194,46 @@ java -version
 ./mvnw -version
 ```
 
-Gradle có thể dùng một JVM để chạy Gradle daemon, còn Java toolchain chọn một JDK khác để biên dịch mã nguồn.
+Gradle can use one JVM to run the Gradle daemon while the Java toolchain selects a different JDK to compile source code.
 
-### 4.2. JDK/toolchain dùng để biên dịch
+### 4.2. JDK/Toolchain Used for Compilation
 
-Toolchain xác định JDK dùng cho các task Java như compile hoặc test theo cấu hình của build.
+The toolchain determines the JDK used for Java tasks such as compile or test according to the build configuration.
 
-Ví dụ, nhóm có thể chạy Gradle bằng JDK 21 nhưng dùng JDK 17 làm compiler toolchain. Việc chọn toolchain giúp giảm phụ thuộc vào JDK mặc định trên từng máy.
+For example, a team can run Gradle with JDK 21 while using JDK 17 as the compiler toolchain. Selecting a toolchain reduces reliance on the default JDK on each machine.
 
-### 4.3. Java release đích
+### 4.3. Target Java Release
 
-Java release đích xác định mức ngôn ngữ, bytecode và API Java SE mà mã nguồn được phép sử dụng.
+The target Java release defines the language level, bytecode, and Java SE APIs that source code is allowed to use.
 
-Với compiler hiện đại, nên dùng --release để giới hạn cả ba yếu tố:
+With modern compilers, use `--release` to constrain all three:
 
 ```bash
 javac --release 17 -d out src/main/java/com/example/Main.java
 ```
 
-Trong Maven có thể dùng maven.compiler.release; trong Gradle có thể dùng options.release.
+In Maven you can use `maven.compiler.release`; in Gradle you can use `options.release`.
 
-Không nên nhầm Java toolchain 21 với release đích 17. Toolchain chọn JDK compiler, còn release xác định mức tương thích đầu ra.
+Do not confuse a Java 21 toolchain with a target release of 17. The toolchain selects the compiler JDK, while `release` defines the output compatibility level.
 
-### 4.4. Cố định JDK trong CI
+### 4.4. Pinning the JDK in CI
 
-Một cách phổ biến là chọn CI image có JDK version rõ ràng và kiểm tra phiên bản trước khi build.
+A common approach is to choose a CI image with a clear JDK version and verify the version before building.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```bash
 java -version
 ./gradlew clean build
 ```
 
-Không nên dùng image tag trôi nổi như latest nếu cần tái lập nghiêm ngặt. Có thể dùng tag version cụ thể hoặc digest bất biến của container image theo chính sách của nền tảng CI.
+Do not use floating image tags like `latest` if strict reproducibility is required. Use an explicit version tag or an immutable container image digest according to your CI platform's policy.
 
-Nếu dùng JDK tự cài, hãy ghi rõ vendor, release, patch level và kiến trúc cần thiết. Chỉ đặt languageVersion trong Gradle toolchain thường xác định major Java release; nó không nhất thiết cố định patch build hoặc mọi chi tiết của vendor. Khi yêu cầu nghiêm ngặt, hãy kiểm soát JDK distribution trong CI hoặc công cụ provision được nhóm quản lý.
+If using a manually installed JDK, document the required vendor, release, patch level, and architecture. Setting only `languageVersion` in a Gradle toolchain usually determines the major Java release; it does not necessarily pin patch builds or all vendor details. When requirements are strict, control the JDK distribution in CI or via a team-managed provisioning tool.
 
-## 5. Cấu hình Java toolchain trong Gradle
+## 5. Configuring the Java Toolchain in Gradle
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ```groovy
 plugins {
@@ -251,7 +251,7 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ```kotlin
 plugins {
@@ -269,11 +269,11 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Cấu hình trên yêu cầu toolchain Java 17 và compile theo release 17. Nếu muốn compiler JDK mới hơn nhưng output vẫn tương thích Java 17, có thể chọn toolchain 21 và giữ options.release ở 17, với điều kiện compiler hỗ trợ release đó.
+The configuration above requests a Java 17 toolchain and compiles targeting release 17. If you want a newer JDK compiler while keeping output compatible with Java 17, you can select toolchain 21 and keep `options.release` at 17, provided the compiler supports that release.
 
-Gradle có thể tìm JDK đã cài hoặc sử dụng cơ chế provisioning nếu được cấu hình. Để build ngoại tuyến hoặc tái lập, hãy chuẩn bị đúng JDK và không để việc tự tải toolchain trở thành một đầu vào không kiểm soát.
+Gradle can locate installed JDKs or use a provisioning mechanism if configured. For offline or repeatable builds, prepare the exact JDK and avoid letting automatic toolchain downloads become an uncontrolled input.
 
-Có thể cấu hình vendor khi cần:
+You can specify a vendor when needed:
 
 ```groovy
 java {
@@ -284,13 +284,13 @@ java {
 }
 ```
 
-Vendor constraint giúp chọn đúng nhóm JDK, nhưng nếu cần cố định cả patch build, hãy kiểm soát distribution cụ thể trong CI.
+A vendor constraint selects the right JDK family, though if you need to pin the exact patch build as well, control the specific distribution in CI.
 
-## 6. Cố định JDK compiler trong Maven
+## 6. Pinning the Compiler JDK in Maven
 
-Maven thường chạy bằng JDK được chọn qua JAVA_HOME hoặc môi trường khởi chạy. Maven Compiler Plugin có thể sử dụng compiler của JDK đó.
+Maven typically runs using the JDK selected via `JAVA_HOME` or the launch environment. The Maven Compiler Plugin can use that JDK's compiler.
 
-Đặt Java release trong POM:
+Set the Java release in the POM:
 
 ```xml
 <properties>
@@ -299,7 +299,7 @@ Maven thường chạy bằng JDK được chọn qua JAVA_HOME hoặc môi trư
 </properties>
 ```
 
-Khai báo phiên bản Maven Compiler Plugin rõ ràng:
+Declare the Maven Compiler Plugin version explicitly:
 
 ```xml
 <build>
@@ -313,9 +313,9 @@ Khai báo phiên bản Maven Compiler Plugin rõ ràng:
 </build>
 ```
 
-Nếu cần dùng JDK compiler khác với JDK chạy Maven, có thể cấu hình Maven Toolchains. Toolchain cho phép project yêu cầu một JDK phù hợp mà không phụ thuộc hoàn toàn vào JAVA_HOME hiện tại.
+If you need a compiler JDK different from the JDK running Maven, you can configure Maven Toolchains. Toolchains allow a project to request an appropriate JDK without relying entirely on the current `JAVA_HOME`.
 
-Ví dụ phần yêu cầu toolchain trong POM:
+Example toolchain requirement snippet in the POM:
 
 ```xml
 <plugin>
@@ -339,20 +339,20 @@ Ví dụ phần yêu cầu toolchain trong POM:
 </plugin>
 ```
 
-Máy phát triển hoặc CI cần có toolchains.xml khai báo JDK tương ứng. File này thường nằm trong Maven user settings area và có thể chứa đường dẫn cài đặt cục bộ; không nên commit đường dẫn riêng của một máy vào project.
+Developer machines or CI must have a `toolchains.xml` declaring the corresponding JDK. This file usually lives in the Maven user settings area and may contain local installation paths; do not commit machine-specific paths into the project.
 
-Cần kiểm tra cả hai phiên bản:
+Check both versions:
 
-- JDK chạy Maven.
-- JDK được Maven Toolchains chọn cho compiler hoặc plugin hỗ trợ toolchain.
+- The JDK running Maven.
+- The JDK selected by Maven Toolchains for the compiler or toolchain-aware plugins.
 
-## 7. Cố định phiên bản plugin
+## 7. Pinning Plugin Versions
 
-Plugin là một phần của build logic. Plugin mới có thể thay đổi cách biên dịch, chạy test, xử lý resource, tạo JAR hoặc phân tích mã nguồn. Vì vậy, plugin cũng cần được quản lý phiên bản rõ ràng.
+Plugins are part of the build logic. A new plugin can change how code is compiled, tests are run, resources are processed, JARs are created, or source is analyzed. Therefore, plugins also need explicit version management.
 
-### 7.1. Plugin trong Gradle
+### 7.1. Plugins in Gradle
 
-Với plugin bên ngoài, khai báo version tường minh:
+For external plugins, declare explicit versions:
 
 ```groovy
 plugins {
@@ -361,9 +361,9 @@ plugins {
 }
 ```
 
-Plugin core như java được cung cấp bởi Gradle nên không cần version riêng trong block plugins. Plugin bên ngoài cần được quản lý rõ.
+Core plugins like `java` are supplied by Gradle and do not need a separate version in the `plugins` block. External plugins must be managed explicitly.
 
-Có thể tập trung plugin version trong settings.gradle:
+You can centralize plugin versions in `settings.gradle`:
 
 ```groovy
 pluginManagement {
@@ -378,7 +378,7 @@ pluginManagement {
 }
 ```
 
-Các module có thể áp dụng plugin theo cấu hình đã quản lý:
+Modules can then apply the plugin using the managed configuration:
 
 ```groovy
 plugins {
@@ -386,11 +386,11 @@ plugins {
 }
 ```
 
-Với cách dùng buildscript classpath cũ hoặc convention plugin trong build-logic, cũng cần cố định version của plugin dependency. Đừng chỉ kiểm soát plugin được khai báo trong module chính mà quên buildSrc hoặc included build.
+With legacy `buildscript` classpath usage or convention plugins in `build-logic`, you also need to pin versions of plugin dependencies. Do not control only plugins declared in the main module while forgetting `buildSrc` or included builds.
 
-### 7.2. Plugin trong Maven
+### 7.2. Plugins in Maven
 
-Khai báo version tường minh trong build/plugins:
+Declare explicit versions in `build/plugins`:
 
 ```xml
 <build>
@@ -409,7 +409,7 @@ Khai báo version tường minh trong build/plugins:
 </build>
 ```
 
-Với dự án multi-module, parent POM có thể dùng pluginManagement để quản lý phiên bản và cấu hình chung:
+In multi-module projects, the parent POM can use `pluginManagement` to manage default versions and shared configuration:
 
 ```xml
 <build>
@@ -425,32 +425,32 @@ Với dự án multi-module, parent POM có thể dùng pluginManagement để q
 </build>
 ```
 
-pluginManagement quản lý version/configuration mặc định cho plugin khi plugin được khai báo hoặc được kích hoạt trong module. Nó không có nghĩa mọi plugin được khai báo trong pluginManagement đều tự động chạy.
+`pluginManagement` manages default versions/configuration for plugins when they are declared or activated in a module. It does not mean every plugin listed in `pluginManagement` runs automatically.
 
-Maven có các plugin gắn với lifecycle mặc định qua cấu hình Maven và packaging type. Nếu cần build tái lập nghiêm ngặt, hãy xem xét khai báo version rõ ràng cho các plugin quan trọng của lifecycle thay vì phụ thuộc vào mặc định có thể thay đổi theo môi trường hoặc phiên bản Maven.
+Maven binds default lifecycle plugins based on Maven configuration and packaging type. If strict build repeatability is needed, consider explicitly declaring versions for key lifecycle plugins rather than relying on defaults that can change with the environment or Maven version.
 
-### 7.3. Không bỏ quên plugin phụ trợ
+### 7.3. Do Not Overlook Auxiliary Plugins
 
-Các plugin thường bị bỏ sót:
+Commonly overlooked plugins:
 
-- Compiler plugin.
-- Test plugin.
-- Resource plugin.
-- JAR/WAR plugin.
-- Code generation plugin.
-- Static analysis và formatting plugin.
-- Coverage plugin.
-- Packaging hoặc shading plugin.
-- Plugin triển khai hoặc tạo release.
-- Plugin được dùng trong CI nhưng không xuất hiện ở task build thông thường.
+- Compiler plugins.
+- Test plugins.
+- Resource plugins.
+- JAR/WAR plugins.
+- Code generation plugins.
+- Static analysis and formatting plugins.
+- Coverage plugins.
+- Packaging or shading plugins.
+- Deployment or release plugins.
+- Plugins used in CI that do not appear in ordinary build tasks.
 
-Một build chỉ cố định compiler plugin nhưng để test hoặc packaging plugin thay đổi vẫn có thể tạo kết quả khác.
+A build that pins only the compiler plugin while letting test or packaging plugins drift can still yield different results.
 
-## 8. Cố định phiên bản thư viện trực tiếp
+## 8. Pinning Direct Library Versions
 
-Thư viện được khai báo trực tiếp nên dùng version rõ ràng hoặc được quản lý bởi một cơ chế version tập trung.
+Directly declared libraries should use explicit versions or be managed by a centralized version mechanism.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```groovy
 dependencies {
@@ -459,7 +459,7 @@ dependencies {
 }
 ```
 
-Ví dụ Maven:
+Maven example:
 
 ```xml
 <dependencies>
@@ -477,22 +477,22 @@ Ví dụ Maven:
 </dependencies>
 ```
 
-Tránh khai báo version linh hoạt cho build phát hành, chẳng hạn:
+Avoid flexible version declarations for release builds, such as:
 
-- 2.+
-- latest.release
-- Version range.
-- SNAPSHOT có thể thay đổi nội dung.
+- `2.+`
+- `latest.release`
+- Version ranges.
+- `SNAPSHOT`s whose content can change.
 
-Các dạng này có thể hữu ích trong một số quy trình phát triển, nhưng khiến kết quả resolution thay đổi theo thời gian hoặc metadata repository.
+These forms can be useful in certain development workflows, but they allow resolution results to change with time or repository metadata.
 
-## 9. Quản lý phiên bản bằng BOM, platform và version catalog
+## 9. Managing Versions with BOMs, Platforms, and Version Catalogs
 
-Khi dự án dùng nhiều thư viện thuộc cùng hệ sinh thái, khai báo version riêng từng module dễ tạo ra lệch phiên bản.
+When a project uses multiple libraries from the same ecosystem, declaring separate versions per module easily leads to version skew.
 
 ### 9.1. Maven BOM
 
-Maven BOM quản lý một tập version trong dependencyManagement.
+A Maven BOM manages a set of versions in `dependencyManagement`.
 
 ```xml
 <dependencyManagement>
@@ -508,7 +508,7 @@ Maven BOM quản lý một tập version trong dependencyManagement.
 </dependencyManagement>
 ```
 
-Sau đó module khai báo dependency mà không cần lặp version:
+Modules then declare dependencies without repeating versions:
 
 ```xml
 <dependency>
@@ -517,11 +517,11 @@ Sau đó module khai báo dependency mà không cần lặp version:
 </dependency>
 ```
 
-BOM giúp các thành phần liên quan dùng version tương thích theo chính sách của nhà phát hành. Khi nâng BOM, cần kiểm tra tất cả module sử dụng các thư viện thuộc BOM vì nhiều version có thể thay đổi cùng lúc.
+A BOM ensures related components use compatible versions per the publisher's policy. When upgrading a BOM, test all modules using libraries from the BOM because many versions can change at once.
 
-### 9.2. Gradle platform
+### 9.2. Gradle Platform
 
-Gradle có thể dùng Maven BOM như platform:
+Gradle can consume a Maven BOM as a platform:
 
 ```groovy
 dependencies {
@@ -530,11 +530,11 @@ dependencies {
 }
 ```
 
-Platform cung cấp constraints cho các dependency thuộc hệ sinh thái tương ứng.
+A platform provides constraints for dependencies belonging to the corresponding ecosystem.
 
 ### 9.3. Gradle Version Catalog
 
-File gradle/libs.versions.toml:
+File `gradle/libs.versions.toml`:
 
 ```toml
 [versions]
@@ -546,7 +546,7 @@ jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind", ver
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit" }
 ```
 
-Dùng trong build.gradle.kts:
+Used in `build.gradle.kts`:
 
 ```kotlin
 dependencies {
@@ -555,15 +555,15 @@ dependencies {
 }
 ```
 
-Version catalog giúp tập trung version và alias. Nó không tự khóa toàn bộ dependency graph và không thay thế dependency locking.
+Version catalogs centralize versions and aliases. They do not automatically lock the entire dependency graph and do not replace dependency locking.
 
-## 10. Kiểm soát dependency bắc cầu
+## 10. Controlling Transitive Dependencies
 
-Pin version direct dependency chưa đủ để bảo đảm dependency graph luôn giống nhau. Một thư viện trực tiếp có thể kéo theo nhiều dependency bắc cầu, và những dependency đó có thể thay đổi theo phiên bản của thư viện cha.
+Pinning direct dependency versions is not enough to guarantee the dependency graph stays identical. A direct library can pull in many transitive dependencies, and those dependencies can change with the parent library's version.
 
-### 10.1. Gradle dependency locking
+### 10.1. Gradle Dependency Locking
 
-Bật locking cho các configuration cần quản lý:
+Enable locking for configurations that need management:
 
 ```groovy
 dependencyLocking {
@@ -571,43 +571,43 @@ dependencyLocking {
 }
 ```
 
-Tạo hoặc cập nhật lock state:
+Generate or update lock state:
 
 ```bash
 ./gradlew build --write-locks
 ```
 
-Cập nhật có chọn lọc một module:
+Selectively update a single module:
 
 ```bash
 ./gradlew build --update-locks org.slf4j:slf4j-api
 ```
 
-Lockfile thường là gradle.lockfile. Commit lockfile cùng build configuration và review diff mỗi khi cập nhật.
+The lockfile is typically `gradle.lockfile`. Commit lockfiles alongside build configuration and review the diff on every update.
 
-Locking ghi lại phiên bản đã được chọn cho configuration được khóa. Nó không chứa nội dung JAR và không thay thế việc xác minh artifact.
+Locking records the selected versions for locked configurations. It does not store JAR contents and does not replace artifact verification.
 
-### 10.2. Kiểm tra dependency resolution trong Gradle
+### 10.2. Inspecting Dependency Resolution in Gradle
 
-Xem runtime classpath:
+View the runtime classpath:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Xem lý do một version được chọn:
+See why a version was selected:
 
 ```bash
 ./gradlew dependencyInsight --dependency jackson-databind --configuration runtimeClasspath
 ```
 
-Các lệnh này giúp phát hiện dependency bắc cầu, conflict resolution và constraint đang tác động đến phiên bản cuối cùng.
+These commands uncover transitive dependencies, conflict resolution, and constraints affecting the final version.
 
-### 10.3. Maven dependencyManagement và Enforcer
+### 10.3. Maven `dependencyManagement` and Enforcer
 
-Maven thường quản lý dependency version qua dependencyManagement hoặc BOM. Để phát hiện các nhánh yêu cầu nhiều phiên bản khác nhau, có thể dùng Maven Enforcer Plugin với rule dependencyConvergence.
+Maven typically manages dependency versions via `dependencyManagement` or BOMs. To detect branches requesting differing versions, use the Maven Enforcer Plugin with the `dependencyConvergence` rule.
 
-Ví dụ:
+Example:
 
 ```xml
 <plugin>
@@ -630,31 +630,31 @@ Ví dụ:
 </plugin>
 ```
 
-Xem dependency tree:
+View the dependency tree:
 
 ```bash
 ./mvnw dependency:tree
 ```
 
-Maven dependencyManagement, BOM và Enforcer giúp kiểm soát version và phát hiện conflict. Chúng không phải là lockfile tự động tương đương Gradle dependency locking. Vì vậy, cần quản lý version cố định và kiểm tra dependency tree theo quy trình của nhóm.
+Maven `dependencyManagement`, BOMs, and Enforcer help control versions and catch conflicts. They are not automatic lockfiles equivalent to Gradle dependency locking. Therefore, manage explicit versions and inspect the dependency tree according to team workflow.
 
-## 11. Cố định repository và nguồn artifact
+## 11. Pinning Repositories and Artifact Sources
 
-Cùng một tọa độ dependency có thể được tìm thấy qua nhiều repository. Repository metadata, mirror, thứ tự repository và artifact có thể thay đổi theo thời gian.
+The same dependency coordinates can be found across multiple repositories. Repository metadata, mirrors, repository order, and artifacts can change over time.
 
-Để giảm bất định:
+To reduce uncertainty:
 
-- Khai báo repository tin cậy.
-- Dùng repository nội bộ hoặc mirror được nhóm quản lý khi phù hợp.
-- Tránh repository không rõ nguồn gốc.
-- Tránh dùng SNAPSHOT hoặc artifact mutable trong build phát hành.
-- Không để cùng một tọa độ release bị ghi đè bằng nội dung khác.
-- Kiểm soát credentials qua settings hoặc secret store.
-- Kiểm tra checksum hoặc chữ ký artifact khi quy trình yêu cầu.
+- Declare trusted repositories.
+- Use internal repositories or team-managed mirrors when appropriate.
+- Avoid repositories of unknown origin.
+- Avoid `SNAPSHOT`s or mutable artifacts in release builds.
+- Do not allow the same release coordinates to be overwritten with different content.
+- Control credentials via settings or a secret store.
+- Verify artifact checksums or signatures when required by the workflow.
 
-### 11.1. Gradle repository configuration
+### 11.1. Gradle Repository Configuration
 
-Ví dụ:
+Example:
 
 ```groovy
 repositories {
@@ -662,7 +662,7 @@ repositories {
 }
 ```
 
-Trong dự án multi-project, có thể tập trung repository ở settings.gradle để tránh mỗi module khai báo một nguồn khác nhau:
+In multi-project builds, centralize repositories in `settings.gradle` to avoid each module declaring different sources:
 
 ```groovy
 dependencyResolutionManagement {
@@ -672,11 +672,11 @@ dependencyResolutionManagement {
 }
 ```
 
-Cách cấu hình tập trung cần phù hợp với repositoriesMode của dự án. Nếu project cho phép module tự thêm repository, cần kiểm soát để tránh dependency được resolve từ nguồn ngoài dự kiến.
+Centralized configuration should match the project's `repositoriesMode`. If a project allows modules to add repositories individually, control them to prevent dependencies from resolving from unintended sources.
 
-### 11.2. Maven mirror
+### 11.2. Maven Mirrors
 
-Maven có thể khai báo mirror trong settings.xml để chuyển yêu cầu tới repository nội bộ:
+Maven can declare mirrors in `settings.xml` to route requests to an internal repository:
 
 ```xml
 <settings>
@@ -690,52 +690,52 @@ Maven có thể khai báo mirror trong settings.xml để chuyển yêu cầu t�
 </settings>
 ```
 
-URL chỉ là ví dụ. Cấu hình thật cần dùng địa chỉ repository được tổ chức quản lý. Không commit password hoặc token vào settings mẫu.
+The URL is only an example. Actual configuration must use an organization-managed repository address. Do not commit passwords or tokens into sample settings.
 
-## 12. Xác minh tính toàn vẹn của artifact
+## 12. Verifying Artifact Integrity
 
-Cố định version cho biết build tool chọn artifact nào, nhưng chưa tự chứng minh file tải về có nội dung đúng.
+Pinning a version states which artifact the build tool selects, but does not by itself prove the downloaded file has the right content.
 
-Gradle dependency verification hỗ trợ kiểm tra checksum hoặc chữ ký. Có thể khởi tạo metadata checksum:
+Gradle dependency verification supports checking checksums or signatures. You can initialize checksum metadata:
 
 ```bash
 ./gradlew --write-verification-metadata sha256 help
 ```
 
-Gradle tạo hoặc cập nhật file gradle/verification-metadata.xml. Hãy review nguồn và checksum trước khi commit. Không nên chấp nhận một checksum mới chỉ vì build báo thiếu metadata.
+Gradle creates or updates `gradle/verification-metadata.xml`. Review sources and checksums before committing. Do not accept a new checksum simply because the build reports missing metadata.
 
-Với Maven, cần sử dụng repository tin cậy và chính sách kiểm tra checksum/chữ ký phù hợp với hạ tầng. Nếu tổ chức có repository manager, có thể áp dụng kiểm tra và lưu trữ artifact ở một nơi tập trung.
+With Maven, use trusted repositories and checksum/signature verification policies suitable for your infrastructure. If the organization operates a repository manager, verification and artifact storage can be enforced centrally.
 
-Ba lớp kiểm soát cần phân biệt:
+Three layers of control to distinguish:
 
-| Cơ chế | Câu hỏi được trả lời |
+| Mechanism | Question Answered |
 |---|---|
-| Version declaration/lockfile | Phiên bản nào được chọn? |
-| Repository policy | Artifact được lấy từ nguồn nào? |
-| Checksum/signature verification | Artifact tải về có khớp nội dung hoặc chữ ký mong đợi không? |
+| Version declaration/lockfile | Which version is selected? |
+| Repository policy | From which source is the artifact fetched? |
+| Checksum/signature verification | Does the downloaded artifact match the expected content or signature? |
 
-## 13. Cố định môi trường CI
+## 13. Pinning the CI Environment
 
-Dù build file đã cố định dependency và plugin, CI vẫn có thể tạo kết quả khác nếu môi trường chạy thay đổi.
+Even when build files pin dependencies and plugins, CI can still produce different results if the runner environment changes.
 
-Các thành phần nên kiểm soát:
+Components to control:
 
-- Runner image hoặc container image.
-- JDK vendor, release và patch level theo yêu cầu.
-- Hệ điều hành và kiến trúc.
-- Locale và timezone.
-- Encoding mặc định.
+- Runner image or container image.
+- Required JDK vendor, release, and patch level.
+- Operating system and architecture.
+- Locale and timezone.
+- Default encoding.
 - Environment variables.
 - Working directory.
-- Công cụ hệ thống như zip, shell, native compiler hoặc Docker.
-- Cấu hình mạng và repository.
-- Commit chính xác được checkout.
+- System tools such as `zip`, shell, native compilers, or Docker.
+- Network and repository configuration.
+- Exact commit checked out.
 
-### 13.1. Dùng image có phiên bản rõ ràng
+### 13.1. Using Explicitly Versioned Images
 
-Trong CI, nên chọn image có version cụ thể hoặc digest bất biến thay vì latest. Nếu dùng image tag, cần hiểu chính sách cập nhật tag của registry.
+In CI, choose images with explicit versions or immutable digests instead of `latest`. If using image tags, understand the registry's tag-update policy.
 
-Ví dụ lệnh kiểm tra trước build:
+Example pre-build verification commands:
 
 ```bash
 java -version
@@ -743,50 +743,50 @@ java -version
 git rev-parse HEAD
 ```
 
-Có thể ghi các thông tin này vào build log hoặc build metadata để truy vết artifact được tạo từ commit và môi trường nào.
+Record this information in build logs or build metadata to trace which commit and environment produced an artifact.
 
-### 13.2. Kiểm soát biến môi trường
+### 13.2. Controlling Environment Variables
 
-Không để build phụ thuộc ngầm vào biến môi trường cá nhân. Những giá trị ảnh hưởng đến build nên được khai báo rõ hoặc đặt trong CI configuration.
+Do not let builds implicitly depend on personal environment variables. Values affecting the build should be explicitly declared or placed in CI configuration.
 
-Ví dụ:
+Examples:
 
-- TZ để thống nhất timezone.
-- LANG hoặc encoding phù hợp.
-- JAVA_HOME hoặc toolchain.
+- `TZ` to standardize timezone.
+- `LANG` or appropriate encoding.
+- `JAVA_HOME` or toolchain.
 - Build profile.
-- Feature flags ảnh hưởng đến việc sinh artifact.
+- Feature flags affecting artifact generation.
 
-Secret cần được inject an toàn, không ghi vào artifact hoặc log.
+Secrets must be injected securely and not written to artifacts or logs.
 
-### 13.3. Tránh task tự tải dữ liệu không được kiểm soát
+### 13.3. Avoiding Tasks That Download Uncontrolled Data
 
-Custom task có thể tải schema, code generator, frontend bundle hoặc file cấu hình từ URL. Nếu URL trỏ đến nội dung thay đổi theo thời gian, build có thể tạo kết quả khác.
+Custom tasks may download schemas, code generators, frontend bundles, or configuration files from URLs. If a URL points to content that changes over time, the build can yield different results.
 
-Nên:
+You should:
 
-- Cố định version hoặc commit của dữ liệu được tải.
-- Xác minh checksum.
-- Lưu artifact trong repository được quản lý.
-- Khai báo đầu vào và đầu ra của task.
-- Không phụ thuộc vào nội dung từ URL mutable.
+- Pin the version or commit of downloaded data.
+- Verify checksums.
+- Store artifacts in a managed repository.
+- Declare task inputs and outputs.
+- Avoid depending on content from mutable URLs.
 
-## 14. Chuẩn hóa nội dung artifact
+## 14. Normalizing Artifact Content
 
-Ngay cả khi source, JDK, plugin và dependency đã được cố định, artifact vẫn có thể khác byte-for-byte do metadata không xác định.
+Even when source, JDK, plugins, and dependencies are pinned, artifacts can still differ byte-for-byte due to non-deterministic metadata.
 
-Ví dụ:
+Examples:
 
-- Timestamp của file trong ZIP/JAR.
-- Thứ tự file trong archive.
-- Build timestamp được ghi vào manifest.
-- Đường dẫn tuyệt đối của máy build.
-- Nội dung generated file có chứa thời gian hiện tại.
-- Locale hoặc timezone ảnh hưởng đến định dạng output.
+- File timestamps inside ZIP/JAR.
+- File ordering inside the archive.
+- Build timestamps written into the manifest.
+- Absolute paths from the build machine.
+- Generated file contents containing the current time.
+- Locale or timezone affecting output formatting.
 
-### 14.1. Gradle archive tasks
+### 14.1. Gradle Archive Tasks
 
-Gradle archive task có thể cấu hình thứ tự file và timestamp:
+Gradle archive tasks can configure file ordering and timestamps:
 
 ```groovy
 tasks.withType(AbstractArchiveTask).configureEach {
@@ -795,11 +795,11 @@ tasks.withType(AbstractArchiveTask).configureEach {
 }
 ```
 
-Cấu hình này giúp giảm khác biệt do timestamp và thứ tự entry trong archive. Tuy nhiên, task khác hoặc nội dung file được tạo ra vẫn có thể chứa dữ liệu không xác định.
+This configuration reduces differences caused by timestamps and entry order in archives. However, other tasks or generated file contents may still contain non-deterministic data.
 
-### 14.2. Maven output timestamp
+### 14.2. Maven Output Timestamp
 
-Một số Maven archive plugin hỗ trợ thuộc tính outputTimestamp. Có thể khai báo một timestamp cố định trong POM:
+Some Maven archive plugins support the `outputTimestamp` property. You can declare a fixed timestamp in the POM:
 
 ```xml
 <properties>
@@ -807,100 +807,100 @@ Một số Maven archive plugin hỗ trợ thuộc tính outputTimestamp. Có th
 </properties>
 ```
 
-Các plugin đóng gói cần hỗ trợ thuộc tính này và phải được quản lý phiên bản phù hợp. Không phải mọi plugin đều tự động sử dụng thuộc tính chỉ vì nó có trong POM.
+Packaging plugins must support this property and have appropriate versions managed. Not every plugin automatically uses the property merely because it is present in the POM.
 
-### 14.3. Không ghi đường dẫn máy vào artifact
+### 14.3. Do Not Write Machine Paths into Artifacts
 
-Tránh tạo resource hoặc manifest chứa đường dẫn như:
+Avoid generating resources or manifests containing paths such as:
 
 ```text
 C:\Users\developer\workspace\project
 /home/alice/work/project
 ```
 
-Nếu cần metadata build, ưu tiên ghi commit ID, version và thông tin có ý nghĩa chung thay vì đường dẫn cá nhân.
+If build metadata is needed, prefer recording commit ID, version, and general metadata rather than personal machine paths.
 
-## 15. Kiểm tra khả năng tái lập bằng hai lần build
+## 15. Verifying Repeatability with Two Builds
 
-Một cách thực tế để xác nhận là tạo artifact từ cùng commit trong hai môi trường sạch hoặc hai lần build độc lập với đầu vào được kiểm soát.
+A practical way to confirm is to produce the artifact from the same commit in two clean environments or two independent builds with controlled inputs.
 
-Quy trình:
+Workflow:
 
-1. Checkout đúng commit.
-2. Dùng cùng wrapper, JDK, plugin và dependency state.
-3. Build sạch.
-4. Lưu artifact và tính checksum.
-5. Xóa workspace hoặc dùng môi trường sạch thứ hai.
-6. Lặp lại build.
-7. So sánh checksum và điều tra khác biệt nếu có.
+1. Check out the exact commit.
+2. Use the same wrapper, JDK, plugins, and dependency state.
+3. Run a clean build.
+4. Save the artifact and compute its checksum.
+5. Delete the workspace or use a second clean environment.
+6. Repeat the build.
+7. Compare checksums and investigate differences if any.
 
-Ví dụ:
+Example:
 
 ```bash
 sha256sum build/libs/my-app.jar
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Get-FileHash build/libs/my-app.jar -Algorithm SHA256
 ```
 
-Nếu hash giống nhau, hai file giống từng byte theo thuật toán hash được dùng, với xác suất va chạm cực nhỏ. Nếu hash khác nhau, không nên kết luận ngay rằng build sai; hãy kiểm tra nội dung archive, timestamp, metadata và file generated để tìm nguồn khác biệt.
+If the hashes match, the two files are byte-for-byte identical according to the hash algorithm used, with negligible collision probability. If the hashes differ, do not immediately conclude the build is broken; inspect archive contents, timestamps, metadata, and generated files to locate the source of divergence.
 
-Một build chỉ được xác nhận tái lập trong phạm vi các đầu vào và môi trường đã kiểm tra. Nó không tự chứng minh mọi máy, mọi hệ điều hành hoặc mọi lần build tương lai đều cho kết quả giống nhau.
+A build is only confirmed repeatable within the scope of the tested inputs and environments. It does not automatically prove every machine, operating system, or future build will yield identical results.
 
-## 16. Quy trình thay đổi phiên bản có kiểm soát
+## 16. Controlled Version Change Process
 
-Không nên cố định phiên bản rồi không bao giờ cập nhật. Công cụ và thư viện cần được nâng cấp để nhận bản vá bảo mật, sửa lỗi và hỗ trợ nền tảng mới.
+You should not pin versions and never update them. Tools and libraries must be upgraded to receive security patches, bug fixes, and new platform support.
 
-Điều quan trọng là cập nhật có chủ đích:
+What matters is upgrading intentionally:
 
 ```mermaid
 flowchart TD
-    A["Chọn thành phần cần nâng cấp"] --> B["Đọc release notes và yêu cầu tương thích"]
-    B --> C["Tạo thay đổi version riêng"]
-    C --> D["Cập nhật wrapper, toolchain, plugin hoặc dependency"]
-    D --> E["Cập nhật lock state/verification metadata nếu cần"]
-    E --> F["Review dependency graph và diff"]
-    F --> G["Chạy compile, test và package"]
-    G --> H{"Kết quả đạt?"}
-    H -->|Không| I["Điều tra hoặc rollback"]
-    H -->|Đạt| J["Commit và ghi nhận môi trường mới"]
+    A["Select component to upgrade"] --> B["Read release notes and compatibility requirements"]
+    B --> C["Create a dedicated version change"]
+    C --> D["Update wrapper, toolchain, plugin, or dependency"]
+    D --> E["Update lock state/verification metadata if needed"]
+    E --> F["Review dependency graph and diff"]
+    F --> G["Run compile, tests, and package"]
+    G --> H{"Result acceptable?"}
+    H -->|No| I["Investigate or roll back"]
+    H -->|Yes| J["Commit and record new environment"]
 ```
 
-Khi cập nhật, nên ghi:
+When updating, record:
 
-- Phiên bản cũ và mới.
-- Lý do nâng cấp.
-- Release notes hoặc advisory liên quan.
-- Thay đổi dependency bắc cầu.
-- Thay đổi JDK/toolchain.
-- Kết quả test và build.
-- Những rủi ro còn lại.
+- Old and new versions.
+- Reason for upgrade.
+- Relevant release notes or advisories.
+- Transitive dependency changes.
+- JDK/toolchain changes.
+- Test and build results.
+- Remaining risks.
 
-Không nên trộn nhiều thay đổi lớn không liên quan vào một commit. Nếu build thất bại, phạm vi thay đổi nhỏ giúp tìm nguyên nhân dễ hơn.
+Do not mix multiple large unrelated changes into one commit. If the build fails, a smaller change scope makes finding the root cause easier.
 
-## 17. Những lỗi thường gặp
+## 17. Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Máy lập trình viên build được nhưng CI lỗi | Dùng JDK hoặc build tool khác | Dùng wrapper và cố định JDK/toolchain |
-| Cùng commit nhưng dependency khác phiên bản | Dynamic version, SNAPSHOT hoặc dependency graph chưa khóa | Dùng version rõ ràng, BOM/constraints và lockfile |
-| Plugin chạy khác giữa các máy | Plugin version không được khai báo rõ | Pin plugin version trong Gradle hoặc Maven |
-| Wrapper giống nhau nhưng build vẫn khác | JDK, OS, environment hoặc repository khác | Ghi nhận và kiểm soát các đầu vào còn lại |
-| Dependency version đã pin nhưng JAR vẫn thay đổi | Dependency bắc cầu hoặc artifact mutable thay đổi | Kiểm tra graph, locking và verification |
-| Toolchain tự tải JDK khi offline | JDK yêu cầu chưa được provision | Cài sẵn đúng JDK hoặc chuẩn bị toolchain cache |
-| Artifact hash khác dù test đều pass | Timestamp, file order hoặc generated metadata khác | Chuẩn hóa archive và đầu vào sinh file |
-| Maven module dùng plugin version khác nhau | Parent POM không quản lý plugin tập trung | Dùng pluginManagement và khai báo plugin cần chạy |
-| Gradle subproject dùng repository riêng | Repository được khai báo rải rác | Tập trung repository policy ở settings khi phù hợp |
-| Build cần mạng dù bật offline | Custom task hoặc chương trình con tự truy cập mạng | Kiểm soát task và cung cấp dữ liệu local |
+| Developer machine builds, CI fails | Different JDK or build tool used | Use wrapper and pin JDK/toolchain |
+| Same commit, different dependency versions | Dynamic versions, SNAPSHOTs, or unlocked graph | Use explicit versions, BOM/constraints, and lockfiles |
+| Plugins behave differently across machines | Plugin versions not explicitly declared | Pin plugin versions in Gradle or Maven |
+| Same wrapper, build still differs | Different JDK, OS, environment, or repositories | Record and control remaining inputs |
+| Dependency version pinned, JAR still changes | Transitive dependencies or mutable artifacts changed | Inspect graph, locking, and verification |
+| Toolchain auto-downloads JDK offline | Required JDK not provisioned | Pre-install the right JDK or prepare toolchain cache |
+| Artifact hash differs though tests pass | Timestamps, file order, or generated metadata differ | Normalize archives and generation inputs |
+| Maven modules use different plugin versions | Parent POM does not manage plugins centrally | Use `pluginManagement` and declare plugins to run |
+| Gradle subprojects use separate repositories | Repositories declared across modules | Centralize repository policy in settings when appropriate |
+| Build requires network even in offline mode | Custom task or subprocess accesses network directly | Control tasks and supply data locally |
 
-## 18. Một cấu hình mẫu cho dự án Gradle
+## 18. Sample Configuration for a Gradle Project
 
-Ví dụ rút gọn minh họa cách kết hợp wrapper, toolchain, release, plugin, dependency và locking.
+A concise example illustrating how wrapper, toolchain, release, plugins, dependencies, and locking fit together.
 
-File build.gradle:
+File `build.gradle`:
 
 ```groovy
 plugins {
@@ -948,20 +948,20 @@ tasks.withType(AbstractArchiveTask).configureEach {
 }
 ```
 
-Các phần cần được quản lý cùng repository:
+Items to manage alongside the repository:
 
-- Gradle Wrapper scripts và distribution URL.
-- Build script.
-- Version catalog nếu sử dụng.
-- gradle.lockfile sau khi tạo lock state.
-- gradle/verification-metadata.xml nếu bật dependency verification.
-- CI configuration và yêu cầu JDK.
+- Gradle Wrapper scripts and distribution URL.
+- Build scripts.
+- Version catalog if used.
+- `gradle.lockfile` after generating lock state.
+- `gradle/verification-metadata.xml` if dependency verification is enabled.
+- CI configuration and JDK requirements.
 
-Ví dụ trên không cố định mọi chi tiết của hệ điều hành hoặc JDK patch. CI vẫn cần chọn JDK distribution và môi trường runner theo chính sách dự án.
+The example above does not pin every detail of the OS or JDK patch level. CI must still select the JDK distribution and runner environment according to project policy.
 
-## 19. Một cấu hình mẫu cho dự án Maven
+## 19. Sample Configuration for a Maven Project
 
-Ví dụ POM rút gọn:
+Minimal POM example:
 
 ```xml
 <project>
@@ -1007,59 +1007,58 @@ Ví dụ POM rút gọn:
 </project>
 ```
 
-Cấu hình này minh họa việc cố định Java release, dependency trực tiếp, plugin và timestamp cho archive plugin hỗ trợ thuộc tính. Dự án thực tế còn cần Maven Wrapper, parent POM/BOM, repository policy, JDK provisioning và các plugin khác mà lifecycle sử dụng.
+This configuration demonstrates pinning Java release, direct dependencies, plugins, and timestamps for archive plugins supporting the property. Real projects also need the Maven Wrapper, parent POM/BOM, repository policies, JDK provisioning, and other lifecycle plugins used.
 
-## 20. Checklist cho một build có thể tái lập
+## 20. Checklist for a Repeatable Build
 
-Trước khi tuyên bố môi trường build đã được cố định, nhóm có thể xem xét:
+Before declaring a build environment pinned, the team can review:
 
-- [ ] Repository có Maven Wrapper hoặc Gradle Wrapper.
-- [ ] Wrapper distribution URL trỏ đến phiên bản cụ thể.
-- [ ] Wrapper scripts và cấu hình đã được commit.
-- [ ] JDK chạy build được ghi rõ.
-- [ ] JDK/toolchain dùng để biên dịch được cấu hình.
-- [ ] Java release đích được xác định.
-- [ ] Plugin quan trọng có version tường minh.
-- [ ] Dependency trực tiếp có version hoặc version policy rõ ràng.
-- [ ] Dependency bắc cầu được kiểm soát bằng BOM, constraints hoặc locking phù hợp.
-- [ ] Không dùng dynamic version hoặc SNAPSHOT trong artifact phát hành nếu không có lý do.
-- [ ] Repository và mirror được kiểm soát.
-- [ ] Checksum hoặc chữ ký artifact được xác minh khi cần.
-- [ ] CI runner/image và biến môi trường được quản lý.
-- [ ] Custom task không phụ thuộc dữ liệu ngoài không xác định.
-- [ ] Archive được chuẩn hóa nếu cần byte-for-byte reproducibility.
-- [ ] Có thể build lại từ commit sạch và so sánh artifact.
+- [ ] Repository has a Maven Wrapper or Gradle Wrapper.
+- [ ] Wrapper distribution URL points to a specific version.
+- [ ] Wrapper scripts and configuration are committed.
+- [ ] Build runtime JDK is documented.
+- [ ] Compiler JDK/toolchain is configured.
+- [ ] Target Java release is defined.
+- [ ] Key plugins have explicit versions.
+- [ ] Direct dependencies have explicit versions or a clear version policy.
+- [ ] Transitive dependencies are controlled via BOM, constraints, or appropriate locking.
+- [ ] Dynamic versions or SNAPSHOTs are not used in release artifacts without justification.
+- [ ] Repositories and mirrors are controlled.
+- [ ] Artifact checksums or signatures are verified when needed.
+- [ ] CI runner/image and environment variables are managed.
+- [ ] Custom tasks do not depend on unspecified external data.
+- [ ] Archives are normalized if byte-for-byte reproducibility is needed.
+- [ ] Build can be re-run from a clean commit and artifacts compared.
 
-Checklist giúp xác định các đầu vào còn thiếu. Một dự án chỉ nên tuyên bố mức tái lập phù hợp với những môi trường và điều kiện đã thực sự kiểm chứng.
+This checklist helps spot missing inputs. A project should only claim the level of repeatability matching the environments and conditions actually verified.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-- Build có thể tái lập cần kiểm soát source, build tool, JDK, plugin, dependency và môi trường.
-- Maven Wrapper và Gradle Wrapper cố định phiên bản build tool, không tự cố định JDK.
-- JDK chạy build và JDK/toolchain dùng để compile có thể khác nhau.
-- Java toolchain chọn JDK; release đích kiểm soát ngôn ngữ, bytecode và API Java SE.
-- Plugin là một phần của build logic và cần version rõ ràng.
-- Dependency trực tiếp cần version hoặc version policy rõ; dependency bắc cầu cần được kiểm soát bằng BOM, constraints hoặc lock state phù hợp.
-- Gradle dependency locking ghi lại phiên bản đã resolve; Maven thường dùng BOM, dependencyManagement, Enforcer và dependency tree.
-- Repository, artifact checksum và nguồn phân phối cũng ảnh hưởng độ tin cậy của build.
-- CI cần kiểm soát JDK, runner image, OS, locale, timezone và biến môi trường.
-- Byte-for-byte reproducibility còn cần chuẩn hóa timestamp, thứ tự archive và dữ liệu generated.
-- Cố định phiên bản không có nghĩa ngừng nâng cấp; hãy nâng cấp có kiểm soát và kiểm thử lại.
+- Repeatable builds require controlling source, build tool, JDK, plugins, dependencies, and environment.
+- Maven Wrapper and Gradle Wrapper pin the build tool version, not automatically the JDK.
+- The JDK running the build and the JDK/toolchain used for compilation can differ.
+- Java toolchain selects the JDK; target release controls language level, bytecode, and Java SE APIs.
+- Plugins are part of build logic and need explicit versions.
+- Direct dependencies need explicit versions or clear policies; transitive dependencies must be controlled via BOM, constraints, or appropriate lock state.
+- Gradle dependency locking records resolved versions; Maven commonly uses BOMs, `dependencyManagement`, Enforcer, and dependency trees.
+- Repositories, artifact checksums, and distribution sources also affect build reliability.
+- CI must control JDK, runner image, OS, locale, timezone, and environment variables.
+- Byte-for-byte reproducibility additionally requires normalizing timestamps, archive order, and generated data.
+- Pinning versions does not mean stopping upgrades; upgrade in a controlled manner and re-test.
 
-## 22. Tự kiểm tra
+## 22. Self-Check
 
-1. Build có thể tái lập là gì?
-2. Repeatable build khác byte-for-byte reproducible build như thế nào?
-3. Vì sao wrapper không đủ để cố định toàn bộ môi trường build?
-4. JDK chạy Gradle/Maven khác Java toolchain ở điểm nào?
-5. Vì sao nên dùng javac --release hoặc cấu hình release tương ứng?
-6. Plugin version có thể ảnh hưởng đến kết quả build ra sao?
-7. BOM và version catalog giúp quản lý phiên bản thư viện như thế nào?
-8. Dependency locking kiểm soát phần nào của dependency graph?
-9. Vì sao repository và checksum artifact cũng cần được kiểm soát?
-10. Những đầu vào môi trường nào có thể làm artifact khác nhau dù source commit không đổi?
-11. Tại sao build offline không tự chứng minh build là hermetic?
-12. Làm thế nào để so sánh hai artifact được tạo từ cùng một commit?
+1. What is a repeatable build?
+2. How does a repeatable build differ from a byte-for-byte reproducible build?
+3. Why is a wrapper not enough to pin the entire build environment?
+4. How does the JDK running Gradle/Maven differ from the Java toolchain?
+5. Why should `javac --release` or the corresponding release setting be used?
+6. How can plugin versions affect build results?
+7. How do BOMs and version catalogs help manage library versions?
+8. Which part of the dependency graph does dependency locking control?
+9. Why must repositories and artifact checksums also be controlled?
+10. Which environmental inputs can cause artifacts to differ even when the source commit does not change?
+11. Why does an offline build not by itself prove a build is hermetic?
+12. How do you compare two artifacts produced from the same commit?
 
-Khi có thể cố định build tool, JDK, plugin, dependency và môi trường, đồng thời kiểm tra artifact được tạo lại từ cùng đầu vào, bạn đã nắm được nền tảng để xây dựng quy trình build Java có thể tái lập.
-
+When you can pin the build tool, JDK, plugins, dependencies, and environment, and verify artifacts recreated from the same inputs, you have the foundation for building a repeatable Java build process.

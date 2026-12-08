@@ -1,76 +1,76 @@
-# Dịch vụ ứng dụng điều phối một mục tiêu cụ thể của người dùng
+# Application Services Coordinate a Specific User Goal
 
-Trong Domain-Driven Design (DDD), một ứng dụng cung cấp các khả năng để người dùng hoặc hệ thống khác hoàn thành mục tiêu nghiệp vụ. Ví dụ: đặt hàng, xác nhận đơn, đăng ký thuê bao, ghi nhận thanh toán hoặc yêu cầu hoàn tiền. Mỗi mục tiêu như vậy được mô tả thành một **use case (ca sử dụng)**.
+In Domain-Driven Design (DDD), an application provides capabilities for users or other systems to accomplish business goals. For example: placing an order, confirming an order, registering a subscription, recording a payment, or requesting a refund. Each such goal is described as a **use case**.
 
-**Application Service (dịch vụ ứng dụng)** điều phối một use case. Nó nhận yêu cầu, tải các aggregate cần thiết, gọi hành vi miền, phối hợp các port và quản lý ranh giới transaction. Nó biết trình tự cần thực hiện để hoàn thành mục tiêu, nhưng không nên thay thế domain model bằng một tập hợp điều kiện nghiệp vụ rải rác.
+An **Application Service** coordinates a use case. It receives a request, loads the necessary aggregates, invokes domain behavior, coordinates ports, and manages the transaction boundary. It knows the sequence required to accomplish the goal, but should not replace the domain model with a scattered collection of business conditions.
 
-Ví dụ, use case xác nhận đơn có thể tải `Order`, kiểm tra người gọi có quyền thao tác, gọi `order.confirm()`, lưu aggregate và ghi sự kiện cần công bố. `Order` tự bảo vệ các điều kiện như trạng thái nào được phép xác nhận và đơn có dòng hàng hợp lệ hay không. Application Service điều phối các bước; Domain Model quyết định hành vi nào hợp lệ theo nghiệp vụ.
+For example, the confirm-order use case might load `Order`, verify that the caller has permission to act, call `order.confirm()`, save the aggregate, and record the event to be published. `Order` protects conditions such as which statuses are allowed to confirm and whether the order has valid line items. The Application Service coordinates the steps; the Domain Model decides which behavior is valid according to business rules.
 
-## Sau bài học này
+## After This Lesson
 
-Bạn có thể:
+You will be able to:
 
-- Giải thích use case và vai trò của Application Service trong kiến trúc DDD.
-- Phân biệt Application Service với controller, Domain Service và Infrastructure Service.
-- Thiết kế đầu vào, đầu ra và luồng xử lý cho một mục tiêu cụ thể.
-- Điều phối aggregate, repository, domain service và các port.
-- Đặt kiểm tra đầu vào, phân quyền và quy tắc miền ở đúng ranh giới.
-- Xác định transaction boundary và xử lý event sau khi commit.
-- Phân biệt command use case với query use case.
-- Xử lý lỗi, idempotency, quy trình bất đồng bộ và kiểm thử Application Service.
+- Explain a use case and the role of an Application Service in DDD architecture.
+- Distinguish an Application Service from a controller, a Domain Service, and an Infrastructure Service.
+- Design the input, output, and processing flow for a specific goal.
+- Coordinate aggregates, repositories, domain services, and ports.
+- Place input validation, authorization, and domain rules at the right boundaries.
+- Define transaction boundaries and handle events after commit.
+- Distinguish command use cases from query use cases.
+- Handle errors, idempotency, asynchronous workflows, and testing of Application Services.
 
-## 1. Use case là mục tiêu mà hệ thống cần hỗ trợ
+## 1. A Use Case Is a Goal the System Must Support
 
-Use case mô tả một mục tiêu có ý nghĩa đối với actor (người dùng hoặc hệ thống gọi). Nó không chỉ là một endpoint, một nút trên giao diện hay một câu lệnh SQL.
+A use case describes a meaningful goal for an actor (a user or calling system). It is not merely an endpoint, a UI button, or an SQL statement.
 
-Ví dụ trong hệ thống bán hàng:
+For example, in a sales system:
 
-| Actor | Mục tiêu | Use case có thể có |
+| Actor | Goal | Possible use case |
 | --- | --- | --- |
-| Khách hàng | Gửi yêu cầu mua hàng | `PlaceOrder` |
-| Nhân viên bán hàng | Xác nhận đơn đủ điều kiện | `ConfirmOrder` |
-| Nhân viên vận hành | Hủy đơn theo chính sách | `CancelOrder` |
-| Hệ thống thanh toán | Ghi nhận khoản tiền đã thu | `RecordPaymentCapture` |
-| Nhân viên hỗ trợ | Tra cứu tình trạng đơn | `GetOrderDetails` |
+| Customer | Submit a purchase request | `PlaceOrder` |
+| Sales representative | Confirm an eligible order | `ConfirmOrder` |
+| Operations staff | Cancel an order according to policy | `CancelOrder` |
+| Payment system | Record captured funds | `RecordPaymentCapture` |
+| Support staff | Look up order status | `GetOrderDetails` |
 
-Một use case cần làm rõ:
+A use case needs to clarify:
 
-- Ai hoặc hệ thống nào khởi tạo?
-- Mục tiêu cần đạt là gì?
-- Dữ liệu đầu vào nào cần thiết?
-- Điều kiện nào phải thỏa mãn?
-- Những aggregate hoặc khả năng nào cần phối hợp?
-- Kết quả thành công và các kết quả thất bại có thể có là gì?
-- Có tác động phụ hoặc sự kiện nào cần phát sinh không?
+- Who or which system initiates it?
+- What goal needs to be achieved?
+- What input data is required?
+- What conditions must be satisfied?
+- Which aggregates or capabilities need to be coordinated?
+- What are the success outcome and possible failure outcomes?
+- Are there any side effects or events that need to be emitted?
 
-Khi mục tiêu và trách nhiệm rõ, Application Service có thể cung cấp một điểm điều phối dễ gọi và dễ kiểm thử.
+When the goal and responsibilities are clear, an Application Service can provide an orchestration point that is easy to invoke and easy to test.
 
-### Use case không đồng nghĩa với một endpoint
+### A Use Case Is Not Synonymous with an Endpoint
 
-Một use case có thể được gọi qua REST API, giao diện dòng lệnh, message consumer, job nền hoặc một giao diện quản trị. Ví dụ `ConfirmOrder` có thể được khởi tạo từ nút xác nhận của nhân viên hoặc từ một quy trình tự động. Cả hai adapter có thể gọi cùng application handler.
+A use case can be invoked via a REST API, a command-line interface, a message consumer, a background job, or an admin interface. For example, `ConfirmOrder` might be initiated from an employee's confirm button or from an automated workflow. Both adapters can invoke the same application handler.
 
-Ngược lại, một endpoint đôi khi phục vụ nhiều use case tùy theo hành động được yêu cầu. Vì vậy, không nên suy ra ranh giới use case chỉ từ URL hoặc tên controller.
+Conversely, a single endpoint sometimes serves multiple use cases depending on the requested action. Therefore, you should not infer use case boundaries solely from URLs or controller names.
 
-## 2. Application Service là gì?
+## 2. What Is an Application Service?
 
-Application Service là thành phần thể hiện và điều phối một khả năng của ứng dụng. Nó nằm trong application layer, giữa adapter giao tiếp và domain model.
+An Application Service is the component that exposes and coordinates an application capability. It resides in the application layer, between the communication adapters and the domain model.
 
-Một Application Service thường thực hiện các trách nhiệm sau:
+An Application Service typically performs the following responsibilities:
 
-1. Nhận command hoặc tham số của use case.
-2. Xác định ngữ cảnh người gọi và kiểm tra quyền ở mức ứng dụng khi cần.
-3. Tải aggregate hoặc dữ liệu cần thiết qua repository/query port.
-4. Gọi hành vi trên aggregate, entity, value object hoặc Domain Service.
-5. Phối hợp nhiều thành phần theo đúng trình tự nghiệp vụ.
-6. Quản lý transaction boundary và lưu các thay đổi.
-7. Ghi nhận event/outbox hoặc khởi động bước tiếp theo.
-8. Trả kết quả của use case cho caller.
+1. Receives a command or use case parameters.
+2. Identifies the caller context and checks application-level permissions when needed.
+3. Loads the required aggregate or data via a repository/query port.
+4. Invokes behavior on an aggregate, entity, value object, or Domain Service.
+5. Coordinates multiple components in the proper business sequence.
+6. Manages the transaction boundary and persists changes.
+7. Records events/outbox entries or initiates the next step.
+8. Returns the use case result to the caller.
 
-Application Service mô tả *cách ứng dụng hoàn thành mục tiêu*. Nó không nên tự sở hữu mọi quy tắc về trạng thái, giá, số lượng, hạn mức hoặc điều kiện nghiệp vụ nếu những quy tắc đó thuộc domain model.
+An Application Service describes *how the application accomplishes a goal*. It should not own all rules about state, pricing, quantities, limits, or business conditions if those rules belong in the domain model.
 
-### Application Service không phải controller
+### An Application Service Is Not a Controller
 
-Controller là adapter giao tiếp. Nó hiểu HTTP, JSON, route, status code và cách chuyển dữ liệu giao thức. Application Service hiểu command và mục tiêu use case.
+A controller is a communication adapter. It understands HTTP, JSON, routes, status codes, and how to translate protocol data. An Application Service understands commands and use case goals.
 
 ```java
 @RestController
@@ -98,28 +98,28 @@ public class OrderController {
 }
 ```
 
-Controller chuyển request thành command và kết quả use case thành response. Nó không tự tải `Order`, sửa trạng thái hoặc gửi message. Nếu sau này thêm message consumer hoặc CLI, các adapter đó có thể gọi `ConfirmOrderHandler` mà không phải sao chép quy trình.
+The controller translates the request into a command and the use case result into a response. It does not load `Order` itself, mutate state, or send messages. If a message consumer or CLI is added later, those adapters can invoke `ConfirmOrderHandler` without duplicating the workflow.
 
-### Application Service không phải Domain Service
+### An Application Service Is Not a Domain Service
 
-Domain Service chứa một quy tắc nghiệp vụ có ý nghĩa nhưng không thuộc tự nhiên về một entity hoặc value object cụ thể. Application Service điều phối use case và gọi Domain Service khi cần.
+A Domain Service contains a meaningful business rule that does not naturally belong to a specific entity or value object. An Application Service coordinates the use case and calls the Domain Service when needed.
 
-Ví dụ, `PricingPolicy` có thể tính mức chiết khấu theo quy tắc miền; `PlaceOrderHandler` tải thông tin cần thiết, gọi `PricingPolicy`, tạo `Order` và lưu kết quả. `PricingPolicy` không cần biết use case được gọi từ REST hay message.
+For example, `PricingPolicy` may calculate a discount rate based on domain rules; `PlaceOrderHandler` loads the required information, calls `PricingPolicy`, creates `Order`, and saves the result. `PricingPolicy` does not need to know whether the use case was invoked from REST or a message.
 
-### Application Service không phải Infrastructure Service
+### An Application Service Is Not an Infrastructure Service
 
-Infrastructure Service/Adapter thực hiện chi tiết kỹ thuật như gọi HTTP, truy vấn SQL, gửi email, lưu file hoặc publish message. Application Service có thể gọi các port mà nó cần; infrastructure cung cấp adapter triển khai các port đó.
+An Infrastructure Service/Adapter implements technical details such as making HTTP calls, running SQL queries, sending emails, storing files, or publishing messages. An Application Service can invoke the ports it needs; infrastructure provides adapters that implement those ports.
 
-## 3. Phân chia trách nhiệm giữa các layer
+## 3. Dividing Responsibilities Across Layers
 
-Một use case thường đi qua các vùng trách nhiệm sau:
+A use case typically traverses the following areas of responsibility:
 
-| Layer | Trách nhiệm | Ví dụ xác nhận đơn |
+| Layer | Responsibility | Order confirmation example |
 | --- | --- | --- |
-| Presentation | Nhận yêu cầu, xác thực giao thức, parse dữ liệu và trả response | REST controller đọc `orderId`. |
-| Application | Điều phối mục tiêu, phân quyền use case, tải aggregate, transaction và kết quả | `ConfirmOrderHandler` tải đơn và gọi `confirm()`. |
-| Domain | Bảo vệ invariant, hành vi và quy tắc nghiệp vụ | `Order.confirm()` kiểm tra trạng thái và dòng hàng. |
-| Infrastructure | Triển khai lưu trữ, message, HTTP và framework | JPA repository, outbox publisher, HTTP adapter. |
+| Presentation | Receives requests, validates protocol, parses data, and returns responses | REST controller reads `orderId`. |
+| Application | Coordinates goal, use case authorization, loads aggregate, transaction, and result | `ConfirmOrderHandler` loads order and calls `confirm()`. |
+| Domain | Protects invariants, behavior, and business rules | `Order.confirm()` checks status and order lines. |
+| Infrastructure | Implements persistence, messaging, HTTP, and framework details | JPA repository, outbox publisher, HTTP adapter. |
 
 ```mermaid
 flowchart TD
@@ -135,13 +135,13 @@ flowchart TD
     I -.implements.-> R
 ```
 
-Sơ đồ thể hiện hướng phụ thuộc logic. Application gọi abstraction mà nó cần; infrastructure triển khai abstraction đó. Domain model không cần biết adapter dùng Spring, JPA, Kafka hay một nhà cung cấp cụ thể.
+The diagram illustrates the logical direction of dependencies. Application invokes the abstractions it needs; infrastructure implements those abstractions. The domain model does not need to know whether the adapters use Spring, JPA, Kafka, or a specific provider.
 
-## 4. Thiết kế hợp đồng của một use case
+## 4. Designing a Use Case Contract
 
-Một use case dễ hiểu thường có đầu vào và đầu ra rõ ràng. Command thể hiện yêu cầu thay đổi hoặc thực hiện hành động; kết quả mô tả điều caller cần biết sau khi xử lý.
+An easy-to-understand use case usually has clear inputs and outputs. A command represents a request to change state or perform an action; a result describes what the caller needs to know after processing.
 
-Ví dụ:
+For example:
 
 ```java
 public record ConfirmOrder(
@@ -156,30 +156,30 @@ public record ConfirmOrderResult(
 ) {}
 ```
 
-`ConfirmOrder` diễn đạt ý định. `ConfirmOrderResult` thể hiện kết quả use case. Không nên truyền nguyên HTTP request, `HttpServletRequest`, JPA entity hoặc object của SDK vào Application Service.
+`ConfirmOrder` expresses intent. `ConfirmOrderResult` represents the outcome of the use case. You should not pass raw HTTP requests, `HttpServletRequest`, JPA entities, or SDK objects into an Application Service.
 
-### Đầu vào nên là kiểu có ý nghĩa
+### Inputs Should Use Meaningful Types
 
-Nếu một tham số có ý nghĩa miền rõ, dùng value object như `OrderId`, `CustomerId`, `Money`, `Quantity` hoặc `DateRange`. Điều này giúp tránh truyền nhầm kiểu và đặt validation ở đúng nơi.
+If a parameter has clear domain meaning, use value objects such as `OrderId`, `CustomerId`, `Money`, `Quantity`, or `DateRange`. This helps prevent passing the wrong type by mistake and places validation in the right spot.
 
-Ví dụ, `OrderId` nên kiểm tra giá trị không null; `Quantity` có thể bảo vệ điều kiện số lượng hợp lệ. Application Service vẫn kiểm tra cấu trúc command và các điều kiện của use case, còn domain object bảo vệ invariant của nó.
+For example, `OrderId` should verify that its value is non-null; `Quantity` can enforce valid quantity constraints. The Application Service still validates command structure and use case preconditions, while domain objects protect their own invariants.
 
-### Đầu ra không nhất thiết là aggregate
+### Outputs Do Not Have to Be Aggregates
 
-Application Service thường trả kết quả hoặc DTO phù hợp với caller thay vì trả aggregate domain trực tiếp. Điều này ngăn adapter giao tiếp phụ thuộc vào cấu trúc nội bộ của aggregate và tránh vô tình sửa object sau khi use case kết thúc.
+An Application Service typically returns a result or DTO tailored to the caller rather than returning a domain aggregate directly. This prevents communication adapters from depending on the internal structure of the aggregate and avoids accidental modifications to the object after the use case finishes.
 
-Ví dụ, trả `ConfirmOrderResult` hoặc `OrderSummary` thay vì trả `Order` đầy đủ. Nếu caller cần đọc chi tiết, một query use case riêng có thể trả read model phù hợp.
+For example, return `ConfirmOrderResult` or `OrderSummary` instead of returning the full `Order`. If the caller needs to read details, a separate query use case can return an appropriate read model.
 
-### Command và Query là hai mục tiêu khác nhau
+### Commands and Queries Are Two Different Goals
 
-- **Command use case** yêu cầu thay đổi trạng thái hoặc tạo tác động nghiệp vụ: `ConfirmOrder`, `CancelOrder`, `CapturePayment`.
-- **Query use case** lấy thông tin để hiển thị hoặc hỗ trợ quyết định: `GetOrderDetails`, `SearchOrders`.
+- **Command use case** requests a state change or creates a business effect: `ConfirmOrder`, `CancelOrder`, `CapturePayment`.
+- **Query use case** retrieves information for display or decision support: `GetOrderDetails`, `SearchOrders`.
 
-Query thường không cần tải aggregate để thay đổi. Nó có thể dùng query service/read model trả DTO hoặc projection. Command cần tải aggregate root và gọi hành vi miền để bảo vệ invariant.
+A query typically does not need to load an aggregate for mutation. It can use a query service/read model that returns a DTO or projection. A command needs to load the aggregate root and invoke domain behavior to protect invariants.
 
-## 5. Điều phối use case mà không sao chép quy tắc miền
+## 5. Orchestrating a Use Case Without Duplicating Domain Rules
 
-Giả sử đơn hàng chỉ được xác nhận khi đang ở trạng thái `ACCEPTED` và có ít nhất một dòng hàng. Application Service cần gọi hành vi miền, còn `Order` chịu trách nhiệm kiểm tra điều kiện đó.
+Suppose an order can only be confirmed when it is in the `ACCEPTED` status and has at least one order line. The Application Service should invoke domain behavior, while `Order` is responsible for checking those conditions.
 
 ```java
 public final class Order {
@@ -210,9 +210,9 @@ public final class Order {
 }
 ```
 
-`Order` không biết ai đang gọi hoặc yêu cầu đến từ HTTP hay message. Nó chỉ bảo vệ quy tắc xác nhận đơn và ghi nhận sự kiện sau khi hành vi thành công.
+`Order` does not know who is calling or whether the request arrived via HTTP or a message. It only protects the order confirmation rules and records the event after the behavior succeeds.
 
-Application Service tải aggregate và gọi phương thức:
+The Application Service loads the aggregate and invokes the method:
 
 ```java
 public final class ConfirmOrderHandler {
@@ -242,36 +242,36 @@ public final class ConfirmOrderHandler {
 }
 ```
 
-Ví dụ đã lược giản constructor, kiểu phụ trợ và cách triển khai transaction/outbox. `OrderAccessPolicy` thể hiện chính sách quyền ở mức use case; nếu có một quy tắc phân quyền mang tính nghiệp vụ riêng, nó có thể được mô hình hóa bằng domain policy. `Order.confirm()` vẫn là nơi bảo vệ invariant của aggregate.
+This example omits constructors, supporting types, and transaction/outbox implementations for brevity. `OrderAccessPolicy` represents a use-case-level authorization policy; if there is an authorization rule with specific business semantics, it can be modeled as a domain policy. `Order.confirm()` remains the place that protects the aggregate's invariants.
 
-### Vì sao không viết mọi điều kiện trong handler?
+### Why Not Write All Conditions in the Handler?
 
-Nếu handler tự kiểm tra trạng thái, dòng hàng và điều kiện xác nhận, một use case khác như xác nhận tự động có thể quên một điều kiện. Quy tắc bị lặp và khó biết nơi nào có thẩm quyền.
+If the handler itself checks the status, order lines, and confirmation conditions, another use case such as automatic confirmation might forget one of those conditions. The rules become duplicated, and it becomes unclear where the authoritative logic lives.
 
-Handler nên quyết định *khi nào* gọi `order.confirm()`. Aggregate quyết định *có được phép* xác nhận hay không theo trạng thái và invariant của nó.
+The handler should decide *when* to call `order.confirm()`. The aggregate decides *whether confirmation is allowed* based on its state and invariants.
 
-## 6. Phân quyền và validation trong use case
+## 6. Authorization and Validation in a Use Case
 
-Application Service là ranh giới phù hợp để bảo đảm một use case chỉ được thực hiện bởi actor có quyền. Tuy nhiên, cần phân biệt authentication, authorization và invariant miền.
+An Application Service is an appropriate boundary to ensure that a use case is executed only by an authorized actor. However, you must distinguish authentication, authorization, and domain invariants.
 
-- **Authentication:** xác định caller là ai; thường do adapter/framework bảo mật xử lý.
-- **Authorization:** caller có được phép thực hiện use case hoặc thao tác trên tài nguyên cụ thể không; application layer có thể gọi access policy/authorization port.
-- **Domain invariant:** trạng thái có hợp lệ theo nghiệp vụ không; aggregate/domain service chịu trách nhiệm.
-- **Input validation:** cấu trúc và kiểu dữ liệu đầu vào có hợp lệ không; adapter hoặc command/value object kiểm tra ở mức phù hợp.
+- **Authentication:** determines who the caller is; usually handled by the security adapter/framework.
+- **Authorization:** determines whether the caller is allowed to execute the use case or operate on a specific resource; the application layer can call an access policy/authorization port.
+- **Domain invariant:** determines whether the state is valid according to business rules; the aggregate/domain service is responsible.
+- **Input validation:** determines whether the input structure and data types are valid; the adapter or command/value object checks this at the appropriate level.
 
-Ví dụ, nhân viên có thể có quyền `CONFIRM_ORDER`, nhưng đơn vẫn không thể xác nhận nếu đã bị hủy. Quyền của người gọi không thay thế invariant của `Order`.
+For example, an employee may have the `CONFIRM_ORDER` permission, yet an order still cannot be confirmed if it has already been cancelled. The caller's permission does not override `Order`'s invariants.
 
-### Tránh tin vào actor ID do client tự khai
+### Avoid Trusting a Self-Declared Client Actor ID
 
-Không nên cho phép client gửi `actorId` tùy ý rồi tin đó là danh tính đã xác thực. Adapter nên lấy danh tính từ security context đã được xác thực và truyền vào command hoặc execution context. Application Service có thể dùng identity đó để kiểm tra quyền.
+You should not allow clients to send an arbitrary `actorId` and trust it as an authenticated identity. The adapter should extract the identity from the authenticated security context and pass it into the command or execution context. The Application Service can then use that identity to check permissions.
 
-### Quyền truy cập dữ liệu cũng cần rõ
+### Data Access Permissions Must Also Be Clear
 
-Biết `OrderId` không có nghĩa người gọi được phép xem hoặc sửa đơn. Use case phải kiểm tra quyền trên aggregate được tải, tránh lộ dữ liệu qua khác biệt phản hồi nếu chính sách bảo mật yêu cầu che giấu sự tồn tại của tài nguyên.
+Knowing an `OrderId` does not mean the caller is allowed to view or modify the order. The use case must check permissions against the loaded aggregate and avoid leaking data through response differences if security policy requires hiding the existence of a resource.
 
-## 7. Repository, port và phụ thuộc bên ngoài
+## 7. Repositories, Ports, and External Dependencies
 
-Application Service không nên tự viết SQL hoặc gọi SDK trực tiếp. Nó dùng port để yêu cầu khả năng cần thiết:
+An Application Service should not write SQL or call SDKs directly. It uses ports to request the capabilities it needs:
 
 ```java
 public interface OrderRepository {
@@ -292,25 +292,25 @@ public interface TransactionRunner {
 }
 ```
 
-Infrastructure triển khai repository bằng JPA/JDBC, outbox bằng database và transaction runner bằng cơ chế transaction của framework. Application Service phụ thuộc vào hợp đồng, không phụ thuộc chi tiết adapter.
+Infrastructure implements the repository using JPA/JDBC, the outbox using a database, and the transaction runner using the framework's transaction mechanism. The Application Service depends on the contracts, not the adapter details.
 
-### Port nên thuộc phía cần khả năng
+### Ports Should Belong to the Side That Needs the Capability
 
-Nếu use case cần tải/lưu aggregate, `OrderRepository` có thể được khai báo trong application hoặc domain tùy cách tổ chức và quyền sở hữu hợp đồng. Nếu domain policy cần một khả năng mang ngữ nghĩa miền, abstraction có thể thuộc domain. Điều quan trọng là interface không làm lộ SQL, HTTP hoặc kiểu ORM.
+If a use case needs to load/save an aggregate, `OrderRepository` can be declared in the application or domain layer depending on code organization and contract ownership. If a domain policy requires a capability with domain semantics, the abstraction can belong to the domain. What matters is that the interface does not expose SQL, HTTP, or ORM types.
 
-### Không để Application Service gọi trực tiếp hệ thống ngoài trong transaction dài
+### Do Not Let an Application Service Call External Systems Directly Inside a Long Transaction
 
-Một lời gọi HTTP có thể chậm hoặc timeout. Nếu transaction database đang mở trong lúc chờ, hệ thống có thể giữ lock lâu. Thường nên lấy dữ liệu ngoài trước transaction ghi nếu nghiệp vụ cho phép, hoặc chuyển quy trình thành các bước bất đồng bộ.
+An HTTP call can be slow or time out. If a database transaction remains open while waiting, the system can hold locks for too long. Typically, external data should be fetched before a write transaction if business rules allow, or the workflow should be split into asynchronous steps.
 
-Nếu dữ liệu ngoài có thể thay đổi giữa lúc đọc và lúc commit, cần xác định snapshot, thời điểm hiệu lực, version hoặc cơ chế xác nhận lại. Không được giả định kết quả lấy trước transaction luôn đúng.
+If external data can change between the time of reading and the time of commit, you need to determine snapshot semantics, validity windows, versioning, or re-verification mechanisms. Never assume that a value fetched before the transaction will always remain valid.
 
-## 8. Transaction boundary thuộc về use case
+## 8. The Transaction Boundary Belongs to the Use Case
 
-Application Service thường xác định thao tác nào cần được thực hiện trong cùng transaction cục bộ. Ví dụ xác nhận đơn có thể gồm tải đơn, gọi `order.confirm()`, lưu aggregate và ghi outbox trong một transaction.
+An Application Service typically defines which operations need to execute within the same local transaction. For example, confirming an order might include loading the order, calling `order.confirm()`, saving the aggregate, and writing to the outbox in a single transaction.
 
 ```mermaid
 sequenceDiagram
-    actor User as Nhân viên
+    actor User as Staff
     participant API as Controller
     participant App as ConfirmOrderHandler
     participant DB as Database
@@ -329,40 +329,40 @@ sequenceDiagram
     API-->>User: Success
 ```
 
-Việc lưu aggregate và ghi outbox trong cùng transactional resource giúp tránh trường hợp đơn đã commit nhưng thông điệp cần phát bị mất. Publisher gửi thông điệp sau commit.
+Saving the aggregate and writing to the outbox within the same transactional resource prevents the scenario where the order is committed but the message to be published is lost. A publisher dispatches the message after commit.
 
-### Transaction không nên bao trùm toàn bộ quy trình phân tán
+### A Transaction Should Not Span an Entire Distributed Process
 
-Nếu use case cần giữ hàng, gọi cổng thanh toán và tạo shipment ở các hệ thống khác nhau, không nên giữ một transaction database mở trong suốt thời gian chờ tất cả hệ thống phản hồi.
+If a use case needs to reserve inventory, call a payment gateway, and create a shipment across different systems, you should not keep a database transaction open while waiting for all systems to respond.
 
-Thay vào đó, Application Service có thể khởi động một quy trình kéo dài. Mỗi bước cập nhật aggregate trong transaction cục bộ, phát event và chờ kết quả tiếp theo. Process Manager/Saga theo dõi tiến trình, timeout và hành động bù.
+Instead, the Application Service can initiate a long-running process. Each step updates its aggregate in a local transaction, emits events, and awaits the next outcome. A Process Manager/Saga tracks progress, timeouts, and compensating actions.
 
-### Optimistic locking và cập nhật đồng thời
+### Optimistic Locking and Concurrent Updates
 
-Hai request có thể cùng tải một aggregate rồi cùng xác nhận hoặc hủy. Repository/persistence cần cơ chế phát hiện xung đột như version column hoặc optimistic locking. Aggregate vẫn bảo vệ invariant; application xử lý xung đột theo chính sách, có thể tải lại và thử lại nếu thao tác còn hợp lệ.
+Two requests might load the same aggregate simultaneously and both try to confirm or cancel it. The repository/persistence layer needs a conflict-detection mechanism such as a version column or optimistic locking. The aggregate still protects its invariants; the application handles conflicts according to policy, potentially reloading and retrying if the operation remains valid.
 
-## 9. Domain Event và tác động sau use case
+## 9. Domain Events and Post-Use-Case Side Effects
 
-Khi một hành vi miền thành công, aggregate có thể ghi nhận Domain Event. Application Service lấy các event này và quyết định cách xử lý:
+When a domain behavior succeeds, the aggregate can record Domain Events. The Application Service retrieves these events and decides how to handle them:
 
-- Gọi handler nội bộ trong cùng bounded context.
-- Chuyển một số event thành Integration Event.
-- Ghi Integration Event vào outbox cùng transaction.
-- Khởi động process manager hoặc một bước bất đồng bộ.
+- Invoke internal handlers within the same bounded context.
+- Translate certain events into Integration Events.
+- Write Integration Events to the outbox in the same transaction.
+- Trigger a process manager or an asynchronous step.
 
-Không phải mọi Domain Event đều cần công bố ra ngoài. Application Service chọn sự kiện phù hợp với hợp đồng tích hợp.
+Not every Domain Event needs to be published externally. The Application Service selects the events that match the integration contract.
 
-### Không gửi message trước khi commit
+### Do Not Send Messages Before Commit
 
-Nếu gửi message trước khi database commit, consumer có thể nhận một sự thật mà transaction sau đó rollback. Nếu commit database trước rồi gửi message trực tiếp, broker lỗi có thể làm mất thông báo. Transactional Outbox giải quyết dual write bằng cách ghi message cần phát trong cùng transaction với dữ liệu nghiệp vụ.
+If a message is sent before the database commits, consumers may act on a fact whose transaction later rolls back. If the database commits first and the message is sent directly afterward, a broker failure can cause the notification to be lost. The Transactional Outbox pattern solves this dual-write problem by writing the outgoing message in the same transaction as the business data.
 
-Outbox thường giao message theo kiểu at-least-once, nên consumer cần idempotent. Application Service có thể tạo event ID/correlation ID hoặc yêu cầu cơ chế outbox cung cấp metadata phù hợp.
+An outbox typically delivers messages with at-least-once semantics, so consumers must be idempotent. The Application Service can generate an event ID/correlation ID or require the outbox mechanism to supply appropriate metadata.
 
-## 10. Idempotency và xử lý yêu cầu lặp
+## 10. Idempotency and Handling Duplicate Requests
 
-Client có thể gửi lại cùng request khi timeout hoặc mất response. Message consumer cũng có thể nhận lại command. Với use case tạo tác động không nên lặp như đặt đơn, thu tiền hoặc tạo đăng ký, cần cân nhắc idempotency.
+A client may resend the same request upon timeout or a lost response. A message consumer may also receive a redelivered command. For use cases that produce side effects that must not be repeated—such as placing an order, capturing payment, or creating a subscription—idempotency should be considered.
 
-Một command có thể chứa `requestId` hoặc idempotency key. Application Service lưu kết quả đã xử lý theo key trong phạm vi phù hợp. Nếu nhận lại cùng key với cùng nội dung, nó trả kết quả đã có thay vì thực hiện tác động lần nữa.
+A command can include a `requestId` or idempotency key. The Application Service stores the processed result by key within an appropriate scope. If it receives the same key with the same payload again, it returns the existing result instead of executing the side effect again.
 
 ```java
 public record PlaceOrder(
@@ -372,34 +372,34 @@ public record PlaceOrder(
 ) {}
 ```
 
-Idempotency key cần có phạm vi và thời hạn rõ ràng. Nếu cùng key nhưng payload khác, hệ thống nên từ chối hoặc báo xung đột thay vì tùy tiện trả kết quả cũ.
+An idempotency key needs a clear scope and expiration window. If the same key arrives with a different payload, the system should reject it or report a conflict rather than arbitrarily returning the old result.
 
-Idempotency không thay thế invariant của aggregate hoặc unique constraint ở persistence. Nó bảo vệ việc một yêu cầu được tiếp nhận lặp; aggregate vẫn phải bảo vệ trạng thái hợp lệ dưới cập nhật đồng thời.
+Idempotency does not replace aggregate invariants or persistence unique constraints. It protects against repeated receipt of a request; the aggregate must still protect valid state under concurrent updates.
 
-## 11. Xử lý kết quả và lỗi của use case
+## 11. Handling Use Case Outcomes and Errors
 
-Application Service nên phân biệt lỗi nghiệp vụ, lỗi đầu vào, lỗi quyền và lỗi hạ tầng. Presentation adapter có thể chuyển chúng thành HTTP status hoặc định dạng lỗi phù hợp.
+An Application Service should distinguish business errors, input errors, authorization errors, and infrastructure failures. Presentation adapters can then map them into appropriate HTTP status codes or error formats.
 
-| Tình huống | Ví dụ | Cách xử lý ở mức use case |
+| Situation | Example | Handling at the use case level |
 | --- | --- | --- |
-| Không tìm thấy | Không có `Order` theo ID | Trả lỗi `OrderNotFound` hoặc kết quả không có tùy mục tiêu. |
-| Vi phạm nghiệp vụ | Đơn đã hủy nên không thể xác nhận | Giữ lý do miền, chuyển thành lỗi use case phù hợp. |
-| Không đủ quyền | Nhân viên không được xác nhận đơn này | Từ chối trước khi thực hiện thay đổi. |
-| Xung đột đồng thời | Version của đơn đã thay đổi | Retry có kiểm soát hoặc trả conflict để caller làm mới. |
-| Lỗi hạ tầng | Database timeout | Báo lỗi tạm thời, retry theo chính sách nếu an toàn. |
-| Nguồn ngoài chưa phản hồi | Chờ đánh giá tín dụng | Trả trạng thái pending hoặc khởi động quy trình bất đồng bộ. |
+| Not found | No `Order` for ID | Return an `OrderNotFound` error or absent result depending on goal. |
+| Business rule violation | Order is already cancelled and cannot be confirmed | Preserve the domain reason and map to an appropriate use case error. |
+| Insufficient permissions | Staff member is not allowed to confirm this order | Reject before making any state changes. |
+| Concurrency conflict | Order version has changed | Controlled retry or return conflict so caller can refresh. |
+| Infrastructure failure | Database timeout | Report transient error and retry per policy if safe. |
+| External source has not responded | Waiting for credit assessment | Return pending status or start an asynchronous workflow. |
 
-Không nên để domain model phụ thuộc HTTP status code, Spring exception hoặc kiểu lỗi của SDK. Application Service có thể chuyển kết quả domain thành lỗi use case; controller ánh xạ tiếp thành HTTP response.
+Do not let the domain model depend on HTTP status codes, Spring exceptions, or SDK error types. The Application Service can translate domain outcomes into use case errors; the controller maps them further into HTTP responses.
 
-### Exception hay Result?
+### Exceptions or Result Types?
 
-Với lỗi không thể tiếp tục như aggregate không tồn tại hoặc invariant bị vi phạm, exception có kiểu rõ có thể phù hợp. Với kết quả nghiệp vụ dự kiến như “không đủ điều kiện” hoặc “đang chờ phê duyệt”, một kiểu `Result`/`Decision` có thể diễn đạt rõ hơn exception.
+For unrecoverable errors such as a missing aggregate or an invariant violation, strongly typed exceptions can be appropriate. For expected business outcomes such as "not eligible" or "pending approval," a `Result`/`Decision` type can express the outcome more clearly than an exception.
 
-Điều quan trọng là caller biết đây là kết quả nghiệp vụ bình thường hay lỗi kỹ thuật cần retry/điều tra.
+What matters is that the caller knows whether the outcome is a normal business result or a technical failure requiring a retry or investigation.
 
-## 12. Use case đọc và use case ghi
+## 12. Read Use Cases and Write Use Cases
 
-Application layer có thể tổ chức command handler và query handler riêng:
+The application layer can organize command handlers and query handlers separately:
 
 ```java
 public interface OrderQueries {
@@ -416,30 +416,30 @@ public record OrderDetailsView(
 ) {}
 ```
 
-Query handler không cần tải aggregate nếu chỉ cần projection để hiển thị. Nó có thể đọc từ SQL projection hoặc read model. Command handler cần tải aggregate root để gọi hành vi miền.
+A query handler does not need to load an aggregate if it only needs a projection for display. It can read from an SQL projection or read model. A command handler needs to load the aggregate root to invoke domain behavior.
 
-Đây là tách biệt read/write ở mức use case. Nó không bắt buộc phải dùng CQRS đầy đủ, hai database hoặc Event Sourcing. Hãy chọn mức độ tách phù hợp với độ phức tạp và nhu cầu thực tế.
+This is read/write separation at the use case level. It does not require full CQRS, two separate databases, or Event Sourcing. Choose the level of separation appropriate to the actual complexity and needs.
 
-## 13. Use case có nhiều aggregate
+## 13. Use Cases Involving Multiple Aggregates
 
-Một mục tiêu có thể cần nhiều aggregate. Application Service điều phối từng root qua repository, nhưng mỗi aggregate tự bảo vệ invariant của mình.
+A single goal may involve multiple aggregates. The Application Service coordinates each root through its repository, while each aggregate protects its own invariants.
 
-Ví dụ, use case đặt hàng có thể cần `Order`, `InventoryItem` và `Payment`. Nếu chúng nằm trong cùng bounded context, cùng database và yêu cầu cập nhật nguyên tử trong một thao tác ngắn, application có thể dùng một transaction cục bộ trên các aggregate liên quan.
+For example, the place-order use case might involve `Order`, `InventoryItem`, and `Payment`. If they reside in the same bounded context, share the same database, and require atomic updates in a short operation, the application can use a local transaction across the involved aggregates.
 
-Nếu quy trình đi qua các context hoặc dịch vụ ngoài, cần cân nhắc eventual consistency và process manager/saga. Các bước có thể là:
+If the process spans multiple contexts or external services, consider eventual consistency and a process manager/saga. The steps might be:
 
-1. Tạo đơn ở trạng thái `PENDING_ALLOCATION`.
-2. Phát `OrderPlaced` sau commit.
-3. Yêu cầu Tồn kho giữ hàng.
-4. Khi nhận `StockReserved`, yêu cầu Thanh toán cấp phép.
-5. Khi nhận `PaymentAuthorized`, xác nhận đơn.
-6. Nếu một bước thất bại, thực hiện hành động bù như giải phóng hàng hoặc hủy ủy quyền.
+1. Create the order in `PENDING_ALLOCATION` status.
+2. Publish `OrderPlaced` after commit.
+3. Request Inventory to reserve stock.
+4. Upon receiving `StockReserved`, request Payment authorization.
+5. Upon receiving `PaymentAuthorized`, confirm the order.
+6. If a step fails, execute compensating actions such as releasing stock or voiding authorization.
 
-Application Service điều phối mục tiêu ban đầu; process manager quản lý tiến trình kéo dài. Không nên biến một handler đồng bộ thành một transaction khổng lồ chỉ để tránh trạng thái chờ.
+The Application Service coordinates the initial goal; the process manager manages the long-running progress. Do not turn a synchronous handler into a giant transaction just to avoid waiting states.
 
-## 14. Tổ chức Application Service trong codebase
+## 14. Organizing Application Services in the Codebase
 
-Có nhiều cách tổ chức phù hợp:
+There are several suitable ways to organize code:
 
 ```text
 orders/
@@ -462,94 +462,94 @@ orders/
     JpaOutbox.java
 ```
 
-Một handler cho mỗi use case có thể làm luồng xử lý rõ, nhưng không phải quy tắc bắt buộc. Một class application service có thể nhóm vài thao tác liên quan nếu chúng có cùng trách nhiệm và vẫn dễ hiểu. Tránh tạo một `OrderService` khổng lồ chứa mọi use case, truy vấn, quy tắc và giao tiếp ngoài.
+Having one handler per use case can make processing flows clear, though it is not a mandatory rule. An application service class can group several related operations if they share the same responsibility and remain easy to understand. Avoid creating a giant `OrderService` that holds every use case, query, rule, and external integration.
 
-### Đặt tên theo mục tiêu
+### Naming After Goals
 
-Tên như `ConfirmOrderHandler`, `CancelOrderHandler` hoặc `RegisterCustomerHandler` thể hiện mục tiêu. Các tên chung như `process()`, `executeAction()` hoặc `handleRequest()` không cho biết khả năng ứng dụng.
+Names like `ConfirmOrderHandler`, `CancelOrderHandler`, or `RegisterCustomerHandler` express intent and goals. Generic names such as `process()`, `executeAction()`, or `handleRequest()` do not reveal the application capability.
 
-### Tránh trộn use case của nhiều bounded context
+### Avoid Mixing Use Cases Across Bounded Contexts
 
-Application Service nên điều phối trong phạm vi bounded context của nó. Khi cần phối hợp nhiều context, dùng hợp đồng tích hợp hoặc process manager ở nơi sở hữu quy trình liên context. Không để một application service truy cập trực tiếp database nội bộ của mọi context.
+An Application Service should coordinate within its own bounded context. When coordination across multiple contexts is needed, use integration contracts or a process manager owned by whoever owns the cross-context workflow. Do not let one application service directly access the internal databases of every context.
 
-## 15. Kiểm thử Application Service
+## 15. Testing Application Services
 
-Application Service thường được kiểm thử bằng cách thay các port bằng fake hoặc mock, sau đó xác nhận use case điều phối đúng.
+Application Services are typically tested by replacing ports with fakes or mocks, and then verifying that the use case coordinates steps properly.
 
-Các trường hợp nên kiểm tra:
+Cases worth testing:
 
-- Tải đúng aggregate theo ID.
-- Kiểm tra quyền trước khi thay đổi trạng thái.
-- Gọi đúng hành vi miền với dữ liệu và thời điểm phù hợp.
-- Lưu aggregate sau khi hành vi thành công.
-- Không lưu hoặc phát event khi domain từ chối hành vi.
-- Ghi outbox cùng transaction khi có event cần công bố.
-- Trả đúng kết quả use case.
-- Xử lý không tìm thấy, không đủ quyền, lỗi hạ tầng và xung đột đồng thời.
-- Xử lý request lặp theo idempotency policy.
+- Loading the correct aggregate by ID.
+- Checking permissions before mutating state.
+- Calling the right domain behavior with the appropriate data and timestamp.
+- Saving the aggregate after the behavior succeeds.
+- Not saving or publishing events when the domain rejects the behavior.
+- Writing to the outbox in the same transaction when events must be published.
+- Returning the expected use case result.
+- Handling not found, insufficient permissions, infrastructure failures, and concurrency conflicts.
+- Handling duplicate requests according to the idempotency policy.
 
-Ví dụ test có thể xác nhận rằng khi `order.confirm()` ném `OrderCannotBeConfirmedException`, repository không được lưu và outbox không được append. Đây là kiểm thử điều phối; invariant cụ thể của `Order` nên có unit test riêng trong domain layer.
+For example, a test can verify that when `order.confirm()` throws `OrderCannotBeConfirmedException`, the repository is not saved and the outbox is not appended to. This is orchestration testing; the specific invariants of `Order` should have their own unit tests in the domain layer.
 
-### Các lớp kiểm thử khác nhau
+### Different Testing Layers
 
-- **Domain unit test:** kiểm tra quy tắc và invariant độc lập.
-- **Application test:** kiểm tra thứ tự điều phối, quyền, transaction contract và kết quả.
-- **Infrastructure integration test:** kiểm tra repository, transaction, outbox, broker và adapter.
-- **Presentation/contract test:** kiểm tra request/response, xác thực và hợp đồng API/message.
+- **Domain unit tests:** verify rules and invariants independently.
+- **Application tests:** verify orchestration order, permissions, transaction contracts, and outcomes.
+- **Infrastructure integration tests:** verify repositories, transactions, outbox, brokers, and adapters.
+- **Presentation/contract tests:** verify request/response handling, validation, and API/message contracts.
 
-Không cần khởi động toàn bộ Spring context cho mọi unit test application nếu có thể kiểm tra handler bằng các port giả lập. Dùng integration test ở nơi cần xác nhận hành vi thực của adapter và transaction.
+There is no need to boot the entire Spring context for every application unit test if the handler can be tested with simulated ports. Use integration tests where real adapter and transaction behavior must be verified.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-- **Fat Controller:** controller thực hiện cả truy vấn, quy tắc nghiệp vụ, lưu dữ liệu và gửi message.
-- **God Application Service:** một service chứa tất cả use case, logic miền và tích hợp của cả bounded context.
-- **Application Service chứa invariant:** các điều kiện miền bị lặp và có thể bị bỏ qua bởi use case khác.
-- **Domain Model chỉ còn getter/setter:** hành vi bị chuyển hết vào application service.
-- **Application Service trả aggregate trực tiếp cho giao diện:** adapter phụ thuộc vào cấu trúc miền và có thể làm lộ object graph.
-- **Gọi hệ thống ngoài trong transaction dài:** tăng lock, timeout và coupling vận hành.
-- **Một endpoint bằng một use case theo mặc định:** bỏ qua các adapter khác có thể gọi cùng khả năng.
-- **Dùng command cho thao tác đọc:** làm query bị trộn với thay đổi trạng thái.
-- **Không kiểm tra quyền trên tài nguyên:** người gọi có ID có thể thao tác dữ liệu không thuộc quyền.
-- **Phát message trước commit:** consumer có thể xử lý một sự thật chưa được lưu.
-- **Không xử lý request lặp:** đặt đơn hoặc thu tiền hai lần khi client retry.
-- **Dùng transaction phân tán cho quy trình kéo dài:** giữ tài nguyên quá lâu và khó phục hồi khi một hệ thống ngoài lỗi.
-- **Kiểm thử handler thay cho kiểm thử domain:** xác nhận orchestration nhưng bỏ sót invariant thực sự.
+- **Fat Controller:** the controller executes queries, business rules, data persistence, and message publishing.
+- **God Application Service:** a single service contains all use cases, domain logic, and integrations of an entire bounded context.
+- **Application Service containing invariants:** domain conditions are duplicated and can be bypassed by another use case.
+- **Domain Model reduced to getters/setters:** behavior is completely moved into the application service.
+- **Application Service returning aggregates directly to the UI:** adapters depend on the domain structure and may expose the object graph.
+- **Calling external systems inside long transactions:** increases locks, timeouts, and operational coupling.
+- **Assuming one endpoint equals one use case by default:** ignores other adapters that may invoke the same capability.
+- **Using commands for read operations:** mixes queries with state mutation.
+- **Not checking resource-level permissions:** a caller with an ID can manipulate data they do not own.
+- **Publishing messages before commit:** consumers may process a fact that was never persisted.
+- **Not handling duplicate requests:** placing an order or charging a payment twice when a client retries.
+- **Using distributed transactions for long-running processes:** holds resources too long and makes recovery difficult when an external system fails.
+- **Testing handlers instead of testing the domain:** verifies orchestration while missing actual invariants.
 
-## 17. Quy trình thiết kế một Application Service
+## 17. Workflow for Designing an Application Service
 
-Khi xây dựng một use case mới, hãy thực hiện theo trình tự:
+When building a new use case, follow this sequence:
 
-1. **Mô tả mục tiêu:** viết một câu thể hiện kết quả actor muốn đạt.
-2. **Xác định actor và quyền:** ai gọi, danh tính lấy từ đâu và cần quyền nào?
-3. **Thiết kế command/query:** chọn dữ liệu đầu vào, kiểu miền và kết quả trả về.
-4. **Xác định aggregate và port:** cần tải root nào, gọi provider nào và đọc projection nào?
-5. **Đặt quy tắc vào domain:** entity, value object hoặc domain service bảo vệ điều kiện nào?
-6. **Viết trình tự điều phối:** mô tả bước tải, kiểm tra, gọi hành vi, lưu và trả kết quả.
-7. **Xác định transaction boundary:** thao tác nào cần commit nguyên tử trong một transactional resource?
-8. **Thiết kế event và tác động phụ:** domain event nào phát sinh, event nào cần chuyển thành integration event?
-9. **Thiết kế lỗi và idempotency:** không tìm thấy, từ chối nghiệp vụ, timeout, request lặp và xung đột được xử lý ra sao?
-10. **Xác định quy trình kéo dài:** nếu có bước bất đồng bộ, ai theo dõi trạng thái và hành động bù?
-11. **Viết test theo layer:** domain, application, infrastructure và presentation.
-12. **Rà soát ngôn ngữ:** tên use case, command và kết quả có thể hiểu được bởi chuyên gia nghiệp vụ không?
+1. **Describe the goal:** write a single sentence stating the outcome the actor wants to achieve.
+2. **Identify the actor and permissions:** who calls it, where does identity come from, and what permissions are needed?
+3. **Design the command/query:** choose input data, domain types, and the returned result.
+4. **Identify aggregates and ports:** which roots must be loaded, which providers called, and which projections read?
+5. **Place rules in the domain:** which entity, value object, or domain service protects each condition?
+6. **Write the orchestration sequence:** describe the steps to load, check, invoke behavior, save, and return the result.
+7. **Define the transaction boundary:** which operations must commit atomically within a transactional resource?
+8. **Design events and side effects:** which domain events are emitted, and which need to be translated into integration events?
+9. **Design errors and idempotency:** how are not found, business rejection, timeout, duplicate requests, and conflicts handled?
+10. **Identify long-running processes:** if there are asynchronous steps, what tracks state and compensating actions?
+11. **Write tests by layer:** domain, application, infrastructure, and presentation.
+12. **Review the language:** are the use case, command, and result names understandable by domain experts?
 
-## Checklist rà soát
+## Review Checklist
 
-- [ ] Use case mô tả một mục tiêu cụ thể của actor.
-- [ ] Application Service có tên và hợp đồng đầu vào/đầu ra rõ.
-- [ ] Controller chỉ xử lý giao thức và chuyển tiếp use case.
-- [ ] Application điều phối, không sao chép invariant của domain.
-- [ ] Aggregate root được tải qua repository và thay đổi bằng hành vi miền.
-- [ ] Domain Service chỉ chứa quy tắc không thuộc tự nhiên về một entity/value object.
-- [ ] Quyền truy cập được kiểm tra ở ranh giới phù hợp.
-- [ ] Query và command được phân biệt theo tác động.
-- [ ] Transaction boundary có phạm vi hợp lý.
-- [ ] Event được ghi nhận sau hành vi miền và công bố sau commit qua cơ chế an toàn.
-- [ ] Request có tác động quan trọng được xem xét idempotency.
-- [ ] Quy trình liên context có trạng thái, timeout và compensation khi cần.
-- [ ] Lỗi nghiệp vụ, lỗi quyền và lỗi hạ tầng được phân biệt.
-- [ ] Kết quả trả về không làm lộ aggregate/persistence model không cần thiết.
-- [ ] Có test cho domain rule và orchestration ở đúng layer.
+- [ ] The use case describes a specific actor goal.
+- [ ] The Application Service has a clear name and input/output contract.
+- [ ] The controller only handles protocol concerns and delegates to the use case.
+- [ ] The application layer orchestrates without duplicating domain invariants.
+- [ ] Aggregate roots are loaded via repositories and mutated through domain behavior.
+- [ ] Domain Services only contain rules that do not naturally belong to a single entity/value object.
+- [ ] Access permissions are verified at the appropriate boundary.
+- [ ] Queries and commands are separated by effect.
+- [ ] The transaction boundary has a reasonable scope.
+- [ ] Events are recorded after domain behavior and published after commit via a safe mechanism.
+- [ ] Idempotency is considered for requests with significant side effects.
+- [ ] Cross-context processes have state, timeouts, and compensation when needed.
+- [ ] Business errors, authorization errors, and infrastructure failures are distinguished.
+- [ ] Returned results do not unnecessarily expose aggregates or persistence models.
+- [ ] Tests cover domain rules and orchestration at the appropriate layers.
 
-## Kết luận
+## Conclusion
 
-Application Service điều phối một mục tiêu cụ thể của người dùng hoặc hệ thống. Nó nhận command/query, kiểm tra quyền ở mức ứng dụng, tải dữ liệu qua port, gọi hành vi miền, quản lý transaction và trả kết quả. Domain model vẫn chịu trách nhiệm bảo vệ invariant; infrastructure thực hiện chi tiết lưu trữ và giao tiếp; presentation chuyển đổi giao thức. Khi ranh giới này rõ ràng, use case dễ hiểu, dễ kiểm thử và có thể được gọi từ nhiều adapter mà không phải sao chép quy trình hay làm mô hình miền phụ thuộc công nghệ.
+An Application Service coordinates a specific goal of a user or system. It receives commands/queries, checks application-level permissions, loads data via ports, invokes domain behavior, manages transactions, and returns results. The domain model remains responsible for protecting invariants; infrastructure implements persistence and communication details; presentation handles protocol translation. When these boundaries are clear, use cases are easy to understand, easy to test, and can be invoked from multiple adapters without duplicating workflows or coupling the domain model to technology.

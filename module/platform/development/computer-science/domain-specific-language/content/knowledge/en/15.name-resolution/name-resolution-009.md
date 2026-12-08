@@ -1,25 +1,25 @@
-# Phân giải nhiều tệp
+# Cross-File Name Resolution
 
-Một DSL nhỏ có thể được viết trong một tệp duy nhất. Khi mô hình miền lớn dần, người dùng thường tách khai báo entity, kiểu dữ liệu, quy tắc, truy vấn và workflow thành nhiều tệp để dễ tổ chức và tái sử dụng. Khi đó, một tên được sử dụng trong tệp này có thể được khai báo ở tệp khác. Hệ thống phải xác định chính xác tên đó tham chiếu đến khai báo nào. Quá trình này được gọi là **phân giải tên nhiều tệp (cross-file name resolution)**.
+A small DSL can be written in a single file. As the domain model grows, users often split declarations of entities, data types, rules, queries, and workflows into multiple files for easier organization and reuse. Then, a name used in one file may be declared in another file. The system must determine precisely which declaration that name refers to. This process is called **cross-file name resolution**.
 
-Phân giải tên nhiều tệp mở rộng việc tra cứu tên trong một phạm vi đơn lẻ thành việc tra cứu qua các module hoặc đơn vị biên dịch. Nó cần biết tệp nào thuộc module nào, khai báo nào được xuất, tệp nào được phép import, tên nào được nhìn thấy, và phải xử lý thế nào khi có tên trùng, tham chiếu vòng hoặc phụ thuộc chưa được nạp.
+Cross-file name resolution extends name lookup in a single scope to lookup across modules or compilation units. It must know which files belong to which module, which declarations are exported, which files are allowed to import, which names are visible, and how to handle duplicate names, circular references, or unloaded dependencies.
 
-Đây là một phần quan trọng của thiết kế DSL có khả năng mở rộng. Nếu quy tắc import và phân giải không rõ ràng, cùng một tên có thể được hiểu khác nhau tùy thứ tự đọc tệp hoặc cách công cụ chạy. Một hệ thống tốt cần tạo kết quả xác định, báo lỗi có vị trí nguồn và hỗ trợ biên dịch lại khi chỉ một phần dự án thay đổi.
+This is an important part of designing scalable DSLs. If import and resolution rules are unclear, the same name can be interpreted differently depending on file reading order or how tools are invoked. A good system should produce deterministic results, report errors with source locations, and support recompilation when only part of a project changes.
 
-## 1. Phân giải tên nhiều tệp là gì?
+## 1. What Is Cross-File Name Resolution?
 
-Phân giải tên (name resolution) là quá trình liên kết một tên được sử dụng trong chương trình với khai báo tương ứng. Ví dụ, khi biểu thức dùng `Order`, hệ thống tìm khai báo kiểu `Order` trong các phạm vi được phép truy cập.
+Name resolution is the process of binding a name used in a program to its corresponding declaration. For example, when an expression uses `Order`, the system looks up the `Order` type declaration in accessible scopes.
 
-Trong một tệp, việc tìm tên có thể chỉ cần xét scope cục bộ, module hiện tại và các khai báo đã biết. Với nhiều tệp, hệ thống còn phải xét quan hệ giữa các đơn vị nguồn:
+In a single file, finding a name may only require examining local scope, the current module, and known declarations. With multiple files, the system must also consider relationships between source units:
 
-- Tệp nào thuộc cùng một module hoặc package?
-- Tệp nào cung cấp khai báo ra bên ngoài?
-- Tệp nào import module hoặc tên cụ thể?
-- Tên được tham chiếu có phải là tên công khai không?
-- Có nhiều khai báo cùng tên trong các module được import không?
-- Một tệp có thể tham chiếu khai báo ở tệp chưa được phân tích hay chưa?
+- Which files belong to the same module or package?
+- Which files expose declarations externally?
+- Which files import specific modules or names?
+- Is the referenced name public?
+- Are there multiple declarations with the same name across imported modules?
+- Can a file reference a declaration in a file that has not yet been parsed?
 
-Ví dụ, dự án có cấu trúc:
+For example, a project has the structure:
 
 ```text
 project/
@@ -31,23 +31,23 @@ project/
 └── main.dsl
 ```
 
-`order.dsl` có thể khai báo `Order`; `shipping.dsl` sử dụng `Order`; `main.dsl` kết hợp các quy tắc. Khi phân tích `shipping.dsl`, compiler cần tìm được `Order` trong module hoặc tệp mà nó import, dù khai báo nằm ở một tệp khác.
+`order.dsl` may declare `Order`; `shipping.dsl` uses `Order`; `main.dsl` combines rules. When analyzing `shipping.dsl`, the compiler must find `Order` in the module or file it imports, even though the declaration resides in another file.
 
-## 2. Phân biệt tệp, module và đơn vị biên dịch
+## 2. Distinguishing Files, Modules, and Compilation Units
 
-Phân giải nhiều tệp cần một mô hình rõ về cách các tệp được nhóm và biên dịch. Ba khái niệm sau có liên quan nhưng không nhất thiết đồng nhất.
+Cross-file resolution needs a clear model of how files are grouped and compiled. The following three concepts are related but not necessarily identical.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Tệp nguồn | Một đơn vị lưu trữ văn bản DSL trên hệ thống tệp hoặc nguồn ảo |
-| Module/package | Đơn vị tổ chức tên, quyền truy cập và tái sử dụng các khai báo |
-| Đơn vị biên dịch | Phạm vi mà compiler phân tích và xử lý như một đầu vào biên dịch; có thể là một tệp, một module hoặc nhiều tệp |
+| Source file | A storage unit of DSL text on a filesystem or virtual source |
+| Module/package | A unit organizing names, access permissions, and reuse of declarations |
+| Compilation unit | The scope that the compiler analyzes and processes as one compilation input; may be one file, one module, or multiple files |
 
-Một module có thể gồm nhiều tệp. Ngược lại, một tệp có thể chứa nhiều namespace hoặc module con nếu DSL cho phép. Compiler không nên mặc định rằng tên tệp chính là tên module trừ khi đặc tả quy định điều đó.
+A module can consist of multiple files. Conversely, a single file can contain multiple namespaces or submodules if the DSL permits. The compiler should not assume a filename is the module name unless the specification mandates it.
 
-### 2.1. Tệp là nơi lưu trữ, module là ranh giới ngôn ngữ
+### 2.1. Files Are Storage, Modules Are Language Boundaries
 
-Ví dụ, `customer.dsl` và `order.dsl` có thể cùng thuộc module `sales`. Khi đó, chúng có thể chia sẻ một namespace hoặc nhìn thấy các khai báo nội bộ theo chính sách của module.
+For example, `customer.dsl` and `order.dsl` can both belong to the `sales` module. Then they can share a namespace or see internal declarations according to the module's policy.
 
 ```text
 module sales
@@ -65,19 +65,19 @@ entity Order {
 }
 ```
 
-Nếu module `sales` gom cả hai tệp, `Order` có thể tham chiếu `Customer` theo quy tắc nội bộ của module mà không cần import riêng từng khai báo. Đây chỉ là một mô hình; DSL khác có thể yêu cầu import tường minh giữa các tệp.
+If the `sales` module groups both files, `Order` can reference `Customer` according to module-internal rules without needing separate per-declaration imports. This is just one model; other DSLs may require explicit imports between files.
 
-### 2.2. Đơn vị biên dịch ảnh hưởng đến khả năng tham chiếu trước
+### 2.2. Compilation Units Affect Forward Referencing
 
-Nếu compiler xử lý từng tệp độc lập theo thứ tự tuần tự, khai báo ở tệp chưa được đọc có thể chưa tồn tại trong symbol table. Để hỗ trợ tham chiếu trước (forward reference), compiler thường cần tách bước thu thập khai báo khỏi bước kiểm tra và xử lý thân khai báo.
+If the compiler processes each file independently in sequential order, declarations in unread files may not yet exist in the symbol table. To support forward references, the compiler typically needs to separate declaration collection from checking and processing declaration bodies.
 
-## 3. Khai báo, export và import
+## 3. Declarations, Exports, and Imports
 
-Để tên có thể được dùng từ tệp khác, DSL cần quy định cách một khai báo được công khai và cách tệp sử dụng nó.
+For a name to be usable from another file, the DSL must define how a declaration is made public and how files use it.
 
-### 3.1. Export khai báo
+### 3.1. Exporting Declarations
 
-Khai báo có thể mặc định là nội bộ hoặc công khai. Ví dụ:
+Declarations may be internal or public by default. For example:
 
 ```text
 module sales
@@ -92,13 +92,13 @@ entity InternalDraft {
 }
 ```
 
-Trong ví dụ này, `Customer` được export và có thể được module khác tham chiếu; `InternalDraft` chỉ được dùng trong phạm vi mà đặc tả cho phép. Một DSL có thể dùng từ khóa `public`, `export`, modifier hoặc file manifest để mô tả quyền truy cập.
+In this example, `Customer` is exported and can be referenced by other modules; `InternalDraft` can only be used within the scope allowed by the specification. A DSL may use keywords like `public`, `export`, modifiers, or a manifest file to describe access permissions.
 
-Điểm quan trọng là export phải có semantics rõ: nó công khai tên, kiểu, schema hay cả các thành phần con? Một entity công khai có tự động công khai các thuộc tính của nó không? Một hàm công khai có thể dùng kiểu nội bộ trong chữ ký không? Những quy tắc này cần được xác định.
+Importantly, export must have clear semantics: does it expose the name, type, schema, or also child components? Does a public entity automatically expose its properties? Can a public function use an internal type in its signature? These rules must be defined.
 
-### 3.2. Import module
+### 3.2. Importing a Module
 
-Một tệp có thể import toàn bộ module:
+A file can import an entire module:
 
 ```text
 import sales
@@ -109,44 +109,44 @@ rule notifyNewCustomer {
 }
 ```
 
-Cú pháp trên chỉ minh họa. DSL cần xác định import module có đưa toàn bộ tên công khai vào scope hiện tại hay chỉ cho phép truy cập qua tên module.
+The syntax above is illustrative only. The DSL needs to determine whether importing a module brings all public names into the current scope or only allows access via the module name.
 
-### 3.3. Import tên cụ thể
+### 3.3. Importing Specific Names
 
-Để giảm việc đưa quá nhiều tên vào scope, DSL có thể cho phép import chọn lọc:
+To avoid bringing too many names into scope, a DSL may allow selective imports:
 
 ```text
 from sales import Customer, Order
 ```
 
-Khi đó, chỉ các tên được liệt kê được đưa vào phạm vi tên cục bộ. Compiler cần kiểm tra từng tên tồn tại và được export.
+Then only the listed names are brought into the local name scope. The compiler must verify that each name exists and is exported.
 
-### 3.4. Import alias
+### 3.4. Import Aliases
 
-Alias cho phép đổi tên module hoặc khai báo khi sử dụng:
+Aliases allow renaming a module or declaration when using it:
 
 ```text
 import sales as s
 from sales import Customer as Buyer
 ```
 
-Alias hữu ích khi tên module dài hoặc khi hai module có các tên phổ biến giống nhau. Tuy nhiên, quy tắc alias phải nhất quán và không được làm mất khả năng truy vết về tên gốc trong diagnostic.
+Aliases are useful when module names are long or when two modules have similar common names. However, alias rules must be consistent and must not lose traceability back to the original name in diagnostics.
 
-### 3.5. Import wildcard
+### 3.5. Wildcard Imports
 
-Một số ngôn ngữ cho phép import tất cả tên công khai:
+Some languages allow importing all public names:
 
 ```text
 import sales.*
 ```
 
-Cách này ngắn nhưng có thể gây xung đột tên và làm phụ thuộc của tệp khó nhìn thấy. Nếu DSL hỗ trợ wildcard import, nên quy định rõ cách xử lý tên trùng, thứ tự tìm kiếm và cách công cụ hiển thị nguồn gốc của tên.
+This form is concise, yet it can cause name conflicts and obscure file dependencies. If the DSL supports wildcard imports, it should clearly define how duplicate names are handled, lookup order, and how tooling displays the origin of names.
 
-## 4. Namespace và tên đủ điều kiện
+## 4. Namespaces and Qualified Names
 
-Namespace giúp phân biệt các khai báo có cùng tên nhưng thuộc những miền hoặc module khác nhau.
+Namespaces distinguish declarations that share the same name yet belong to different domains or modules.
 
-Ví dụ, hai module có thể cùng định nghĩa `Status`: một cho đơn hàng và một cho thanh toán.
+For example, two modules might both define `Status`: one for orders and one for payments.
 
 ```text
 module sales.orders
@@ -156,60 +156,60 @@ module billing.payments
 enum Status { PENDING, SETTLED, FAILED }
 ```
 
-Khi cả hai module được import, tham chiếu `Status` có thể trở nên mơ hồ. Tên đủ điều kiện (qualified name) giải quyết bằng cách nêu rõ namespace:
+When both modules are imported, the reference `Status` can become ambiguous. Qualified names solve this by explicitly stating the namespace:
 
 ```text
 sales.orders.Status
 billing.payments.Status
 ```
 
-### 4.1. Quy tắc phân giải tên không đủ điều kiện
+### 4.1. Unqualified Name Resolution Rules
 
-Với tên ngắn như `Status`, DSL cần quy định thứ tự tìm kiếm. Một chính sách có thể là:
+For short names like `Status`, the DSL must define a lookup order. A possible policy is:
 
-1. Scope cục bộ của biểu thức hoặc khai báo.
-2. Scope bao quanh, từ gần đến xa.
-3. Khai báo trong module hiện tại.
-4. Các tên được import tường minh.
-5. Namespace hoặc thư viện mặc định được DSL công bố.
+1. Local scope of the expression or declaration.
+2. Enclosing scopes, from nearest to farthest.
+3. Declarations in the current module.
+4. Explicitly imported names.
+5. Default namespace or library published by the DSL.
 
-Thứ tự này chỉ là ví dụ. Một DSL có thể chọn không cho phép nhập tên trần khi có nhiều nguồn phù hợp, và yêu cầu người viết dùng qualified name.
+This order is only an example. A DSL can choose not to allow bare names when multiple sources match, requiring authors to use qualified names.
 
-Không nên để kết quả phụ thuộc thứ tự tệp được nạp hoặc thứ tự phần tử trong một map. Nếu có nhiều ứng viên cùng mức ưu tiên, compiler nên báo lỗi mơ hồ.
+Results should not depend on the order in which files are loaded or the order of elements in a map. If there are multiple candidates at the same priority level, the compiler should report an ambiguity error.
 
-### 4.2. Shadowing và xung đột tên
+### 4.2. Shadowing and Name Conflicts
 
-Shadowing xảy ra khi một tên ở scope gần hơn che khuất tên cùng tên ở scope ngoài. Ví dụ, biến cục bộ `Order` có thể che khuất kiểu `Order` được import. DSL phải quy định có cho phép shadowing hay không, và nếu có thì tên được phân giải theo thứ tự nào.
+Shadowing occurs when a name in a closer scope hides the same name in an outer scope. For example, a local variable `Order` might shadow an imported `Order` type. The DSL must specify whether shadowing is allowed, and if so, in what order names are resolved.
 
-Với tên module, kiểu và hàm, một số DSL chọn namespace riêng để giảm xung đột. Ví dụ, `type.Order` và `module.Order` có thể được phân biệt theo loại tên. Nếu dùng chung một không gian tên, cần có quy tắc rõ cho khai báo trùng.
+For module, type, and function names, some DSLs choose separate namespaces to reduce conflicts. For example, `type.Order` and `module.Order` can be distinguished by name kind. If a single shared namespace is used, clear rules for duplicate declarations are required.
 
-## 5. Symbol table toàn dự án
+## 5. Project-Wide Symbol Table
 
-**Symbol table** là cấu trúc dữ liệu lưu thông tin về các tên đã khai báo và cho phép tra cứu chúng. Trong một DSL nhiều tệp, compiler thường cần symbol table theo nhiều cấp:
+A **symbol table** is a data structure storing information about declared names and enabling lookup. In a multi-file DSL, the compiler usually needs a multi-level symbol table:
 
-- Scope cục bộ của block hoặc biểu thức.
-- Scope của khai báo như entity, rule hoặc workflow.
-- Scope của module.
-- Không gian tên công khai giữa các module.
-- Registry hoặc package index của thư viện phụ thuộc.
+- Local scope of a block or expression.
+- Scope of declarations such as entities, rules, or workflows.
+- Module scope.
+- Public namespace across modules.
+- Registry or package index of dependent libraries.
 
-Một symbol có thể lưu:
+A symbol can store:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Tên gốc | Tên được khai báo trong nguồn |
-| Qualified name | Tên đầy đủ kèm namespace/module |
-| Loại symbol | Entity, type, function, rule, constant... |
-| Tệp nguồn | Vị trí khai báo |
-| Source span | Dòng, cột hoặc offset của khai báo |
-| Visibility | Private, module, public hoặc mức truy cập khác |
-| Chữ ký/kiểu | Kiểu thuộc tính, tham số, kiểu trả về hoặc metadata liên quan |
-| Module sở hữu | Module chứa khai báo |
-| Export state | Có được phép tham chiếu từ module khác không |
+| Original name | Name declared in source |
+| Qualified name | Full name with namespace/module |
+| Symbol kind | Entity, type, function, rule, constant... |
+| Source file | Declaration file location |
+| Source span | Line, column, or offset of the declaration |
+| Visibility | Private, module, public, or another access level |
+| Signature/type | Property type, parameters, return type, or related metadata |
+| Owning module | Module containing the declaration |
+| Export state | Whether it is permitted to be referenced from other modules |
 
-### 5.1. Tách bảng tên theo module
+### 5.1. Separating Name Tables by Module
 
-Ví dụ cấu trúc khái quát:
+Example high-level structure:
 
 ```text
 ProjectSymbolIndex
@@ -222,11 +222,11 @@ ProjectSymbolIndex
     └── Shipment -> shipment.dsl:1
 ```
 
-Khi `shipping` tham chiếu `sales.Order`, resolver tra cứu module `sales`, kiểm tra `Order` có được export và trả về symbol cùng source location.
+When `shipping` references `sales.Order`, the resolver looks up the `sales` module, checks whether `Order` is exported, and returns the symbol along with its source location.
 
-### 5.2. Khai báo trùng
+### 5.2. Duplicate Declarations
 
-Nếu hai tệp trong cùng module khai báo cùng một tên mà DSL yêu cầu tên duy nhất, compiler cần phát hiện duplicate declaration. Diagnostic nên chỉ cả vị trí khai báo đầu tiên và vị trí khai báo trùng:
+If two files in the same module declare the same name where the DSL requires unique names, the compiler must detect the duplicate declaration. The diagnostic should point to both the first declaration location and the duplicate declaration location:
 
 ```text
 Duplicate declaration: Customer
@@ -234,11 +234,11 @@ First declared at model/customer.dsl:4
 Declared again at model/customer_extra.dsl:2
 ```
 
-Không nên âm thầm để khai báo sau ghi đè khai báo trước trừ khi DSL chủ đích hỗ trợ cơ chế override với quy tắc rõ ràng.
+Do not silently let a later declaration overwrite an earlier one unless the DSL intentionally supports an override mechanism with clear rules.
 
-### 5.3. Tên chưa được phân giải
+### 5.3. Unresolved Names
 
-Khi không tìm thấy tên, lỗi nên chỉ ra tên được yêu cầu, phạm vi đang tìm và các gợi ý phù hợp nếu có. Ví dụ:
+When a name is not found, the error should indicate the requested name, the searched scope, and appropriate suggestions if available. For example:
 
 ```text
 Unknown type: CustomerAdress
@@ -246,49 +246,49 @@ Did you mean: CustomerAddress?
 The current module imports: sales, shipping
 ```
 
-Gợi ý tên gần giống chỉ nên hỗ trợ người dùng; nó không được tự động thay thế tham chiếu trong chương trình.
+Similar-name suggestions should only assist the user; they must never automatically replace references in the program.
 
-## 6. Quy trình phân giải tên nhiều tệp
+## 6. Cross-File Name Resolution Process
 
-Một compiler có thể dùng quy trình nhiều pha để không phụ thuộc thứ tự tệp.
+A compiler can use a multi-phase workflow to remain independent of file order.
 
 ```text
-Danh sách tệp đầu vào / project manifest
+Input file list / project manifest
                 |
                 v
-       Xác định module và package
+   Identify modules and packages
                 |
                 v
-       Đọc import và dependency
+   Read imports and dependencies
                 |
                 v
-       Thu thập mọi khai báo
+    Collect all declarations
                 |
                 v
-       Xây dựng symbol index
+      Build symbol index
                 |
                 v
-       Kiểm tra export / visibility
+   Check exports / visibility
                 |
                 v
-       Phân giải import và qualified names
+ Resolve imports and qualified names
                 |
                 v
-       Phân giải tham chiếu trong AST
+   Resolve references in AST
                 |
                 v
-       Kiểm tra kiểu và ngữ nghĩa
+  Type checking and semantics
 ```
 
-### 6.1. Pha 1: xác định tập tệp và module
+### 6.1. Phase 1: Determine File Set and Modules
 
-Compiler cần biết những tệp nào thuộc dự án hoặc đơn vị biên dịch. Tập tệp có thể đến từ manifest, cấu hình build, đường dẫn nguồn hoặc một lệnh compile nhận nhiều đầu vào.
+The compiler needs to know which files belong to the project or compilation unit. The file set can come from a manifest, build configuration, source paths, or a compile command accepting multiple inputs.
 
-Không nên tự động quét mọi tệp trong thư mục nếu điều đó không nằm trong đặc tả. Tập tệp đầu vào cần xác định ổn định để cùng một lệnh compile luôn xử lý cùng phạm vi.
+Do not automatically scan every file in a directory if that is not in the specification. The input file set must be deterministically defined so the same compile command always processes the same scope.
 
-### 6.2. Pha 2: đọc import và tạo dependency graph
+### 6.2. Phase 2: Read Imports and Build Dependency Graph
 
-Với mỗi module, compiler ghi nhận module mà nó phụ thuộc. Ví dụ:
+For each module, the compiler records which modules it depends on. For example:
 
 ```text
 shipping -> sales
@@ -297,31 +297,31 @@ sales -> common
 inventory -> common
 ```
 
-Đồ thị này cho biết `shipping` cần thông tin công khai từ `sales` và `inventory`; cả hai lại phụ thuộc `common`.
+This graph indicates that `shipping` needs public information from `sales` and `inventory`; both in turn depend on `common`.
 
-### 6.3. Pha 3: thu thập khai báo trước khi phân giải thân
+### 6.3. Phase 3: Collect Declarations Before Resolving Bodies
 
-Compiler đọc phần khai báo cấp cao nhất của tất cả tệp và tạo symbol table. Bước này cho phép một tệp tham chiếu tên được khai báo ở tệp khác, kể cả khi tệp khai báo chưa được xử lý thân trước.
+The compiler reads the top-level declarations of all files and builds the symbol table. This step allows one file to reference names declared in another file, even if the declaring file has not had its body processed first.
 
-Ví dụ, `order.dsl` dùng `Customer` trong khi `customer.dsl` khai báo `Customer`. Sau khi thu thập khai báo, resolver đã biết symbol `Customer` tồn tại; bước kiểm tra kiểu có thể tiếp tục khi định nghĩa cần thiết đã sẵn sàng.
+For example, `order.dsl` uses `Customer` while `customer.dsl` declares `Customer`. After collecting declarations, the resolver knows the `Customer` symbol exists; type checking can proceed once needed definitions are ready.
 
-### 6.4. Pha 4: phân giải import và visibility
+### 6.4. Phase 4: Resolve Imports and Visibility
 
-Compiler kiểm tra module được import tồn tại, tên được import đã export và alias không xung đột. Nếu một module không công khai symbol, module khác không thể tham chiếu nó chỉ bằng cách biết tên.
+The compiler checks that imported modules exist, imported names are exported, and aliases do not conflict. If a module does not expose a symbol publicly, another module cannot reference it merely by knowing its name.
 
-### 6.5. Pha 5: phân giải tham chiếu trong AST
+### 6.5. Phase 5: Resolve References in the AST
 
-Mỗi identifier trong AST được liên kết với symbol tương ứng. Sau bước này, node tham chiếu không chỉ giữ chuỗi tên mà còn có thể giữ symbol ID hoặc con trỏ đến định nghĩa.
+Each identifier in the AST is bound to its corresponding symbol. After this step, reference nodes do not merely hold name strings, but can also hold symbol IDs or pointers to definitions.
 
-### 6.6. Pha 6: kiểm tra kiểu và ngữ nghĩa
+### 6.6. Phase 6: Type and Semantic Checking
 
-Khi tên đã được phân giải, compiler mới có đủ thông tin để kiểm tra kiểu của thuộc tính, chữ ký hàm, quan hệ giữa entity và các quy tắc miền. Một tên không được phân giải không nên bị đoán kiểu dựa trên tên gần giống.
+Once names are resolved, the compiler has enough information to check property types, function signatures, relationships between entities, and domain rules. An unresolved name should not have its type guessed from a similar-looking name.
 
-## 7. Forward reference và khai báo ở tệp khác
+## 7. Forward References and Declarations in Other Files
 
-**Forward reference** là việc tham chiếu đến một khai báo xuất hiện sau vị trí sử dụng hoặc nằm trong một tệp được xử lý sau.
+A **forward reference** is referencing a declaration that appears after the usage site or resides in a file processed later.
 
-Ví dụ:
+For example:
 
 ```text
 // order.dsl
@@ -335,20 +335,20 @@ entity Customer {
 }
 ```
 
-Nếu `Order` được phân tích trước `Customer`, compiler vẫn có thể xử lý bằng hai pha: thu thập tên và chữ ký khai báo trước, sau đó phân tích chi tiết kiểu và thân khai báo.
+If `Order` is parsed before `Customer`, the compiler can still handle it in two passes: collect declaration names and signatures first, then analyze detailed types and declaration bodies.
 
-### 7.1. Declaration pass và definition pass
+### 7.1. Declaration Pass and Definition Pass
 
-Một cách triển khai phổ biến:
+A common implementation:
 
-1. **Declaration pass:** đọc tên, loại khai báo, visibility và chữ ký đủ để tạo symbol.
-2. **Definition pass:** phân tích thuộc tính, biểu thức, thân rule hoặc hàm và kiểm tra các tham chiếu.
+1. **Declaration pass:** read names, declaration kinds, visibility, and signatures sufficient to create symbols.
+2. **Definition pass:** parse properties, expressions, rule or function bodies, and check references.
 
-Với kiểu đệ quy hoặc quan hệ entity vòng, compiler có thể tạo symbol chưa hoàn chỉnh ở pha đầu rồi hoàn thiện ở pha sau.
+For recursive types or cyclic entity relationships, the compiler can create incomplete symbols in the first pass and complete them in the later pass.
 
-### 7.2. Chữ ký trước, thân sau
+### 7.2. Signatures First, Bodies Later
 
-Với hàm, có thể thu thập tên, tham số và kiểu trả về trước khi kiểm tra thân hàm. Nhờ vậy, hai hàm có thể gọi lẫn nhau nếu DSL cho phép và các chữ ký đã biết.
+For functions, names, parameters, and return types can be collected before checking function bodies. Thus, two functions can call each other if the DSL permits and signatures are known.
 
 ```text
 // module a
@@ -362,17 +362,17 @@ function calculateB(x: Number): Number {
 }
 ```
 
-Khả năng gọi qua lại còn phụ thuộc quy tắc import và chu trình module. Việc có thể biết chữ ký không tự động có nghĩa mọi phụ thuộc vòng đều được phép.
+Mutual calling capability also depends on import and module-cycle rules. Knowing signatures does not automatically mean all circular dependencies are allowed.
 
-## 8. Đồ thị phụ thuộc và thứ tự xử lý
+## 8. Dependency Graphs and Processing Order
 
-Các module tạo thành một dependency graph. Mỗi node là module hoặc đơn vị biên dịch; cạnh `A -> B` biểu thị A phụ thuộc vào B.
+Modules form a dependency graph. Each node is a module or compilation unit; an edge `A -> B` indicates that A depends on B.
 
-### 8.1. Đồ thị không chu trình (DAG)
+### 8.1. Directed Acyclic Graph (DAG)
 
-Nếu đồ thị không có chu trình, compiler có thể xử lý theo thứ tự topo (topological order), thường là module phụ thuộc được xử lý trước module sử dụng nó.
+If the graph has no cycles, the compiler can process in topological order, typically processing depended-upon modules before modules that use them.
 
-Ví dụ:
+For example:
 
 ```text
         common
@@ -384,11 +384,11 @@ Ví dụ:
         shipping
 ```
 
-Một thứ tự hợp lệ là `common`, sau đó `sales` và `inventory`, cuối cùng `shipping`. Nếu hai module không phụ thuộc nhau, thứ tự giữa chúng có thể thay đổi mà không ảnh hưởng kết quả, miễn compiler không tạo ra phụ thuộc ngầm vào thứ tự xử lý.
+A valid order is `common`, then `sales` and `inventory`, and finally `shipping`. If two modules do not depend on each other, the order between them can vary without affecting results, provided the compiler introduces no implicit dependence on processing order.
 
-### 8.2. Phát hiện chu trình
+### 8.2. Cycle Detection
 
-Ví dụ chu trình:
+Example cycle:
 
 ```text
 A -> B
@@ -396,9 +396,9 @@ B -> C
 C -> A
 ```
 
-Compiler cần xác định chu trình có hợp lệ hay không. Có DSL cấm mọi import cycle để đơn giản hóa module initialization. Có DSL cho phép chu trình ở mức khai báo kiểu nhưng cấm chu trình khi thực thi hoặc khởi tạo giá trị.
+The compiler needs to determine whether the cycle is valid. Some DSLs forbid all import cycles to simplify module initialization. Some DSLs allow cycles at the type-declaration level yet forbid cycles during execution or value initialization.
 
-Không nên chỉ báo “có circular dependency”. Diagnostic hữu ích nên chỉ ra đường đi tạo chu trình:
+Do not simply report "circular dependency exists". A helpful diagnostic should show the path creating the cycle:
 
 ```text
 Circular module dependency:
@@ -407,29 +407,29 @@ B imports C
 C imports A
 ```
 
-### 8.3. Strongly connected components
+### 8.3. Strongly Connected Components
 
-Nếu DSL cho phép một số chu trình, compiler có thể tìm các thành phần liên thông mạnh (strongly connected components — SCC). Mỗi SCC được xử lý như một nhóm phụ thuộc chặt chẽ. Compiler có thể:
+If the DSL permits certain cycles, the compiler can find strongly connected components (SCCs). Each SCC is processed as a tightly coupled dependency group. The compiler can:
 
-- Cho phép SCC chỉ chứa khai báo kiểu hoặc chữ ký.
-- Yêu cầu mọi chữ ký trong nhóm được thu thập trước khi kiểm tra thân.
-- Từ chối khởi tạo giá trị phụ thuộc vòng.
-- Báo lỗi nếu chu trình chứa loại khai báo không được phép.
+- Allow SCCs containing only type or signature declarations.
+- Require all signatures in the group to be collected before checking bodies.
+- Reject cyclic value initializers.
+- Report errors if the cycle contains disallowed declaration kinds.
 
-Quy tắc phải được định nghĩa theo semantics của DSL. Thuật toán SCC chỉ giúp phát hiện và nhóm chu trình; nó không tự quyết định chu trình nào hợp lệ.
+Rules must be defined according to the DSL's semantics. The SCC algorithm only detects and groups cycles; it does not itself decide which cycles are valid.
 
-## 9. Visibility và quyền truy cập xuyên tệp
+## 9. Cross-File Visibility and Access Permissions
 
-Không phải khai báo nào cũng nên được truy cập từ mọi tệp. DSL có thể có nhiều mức visibility:
+Not every declaration should be accessible from every file. A DSL can have multiple visibility levels:
 
-| Mức truy cập | Phạm vi tham khảo |
+| Access Level | Reference Scope |
 |---|---|
-| Private/file-local | Chỉ trong tệp khai báo |
-| Module/internal | Các tệp thuộc cùng module |
-| Package | Các module hoặc namespace thuộc package được phép |
-| Public/exported | Có thể được module khác import theo hợp đồng công khai |
+| Private/file-local | Only within the declaring file |
+| Module/internal | Files belonging to the same module |
+| Package | Permitted modules or namespaces in the package |
+| Public/exported | Can be imported by other modules under public contract |
 
-Ví dụ:
+For example:
 
 ```text
 module sales
@@ -444,15 +444,15 @@ export entity Customer {
 }
 ```
 
-Module khác có thể dùng `Customer` nếu import đúng, nhưng không thể gọi `normalizeAddress` nếu hàm đó chỉ private. Việc ẩn chi tiết nội bộ giúp module thay đổi implementation mà không buộc mọi consumer phải cập nhật.
+Other modules can use `Customer` if properly imported, yet cannot call `normalizeAddress` if that function is private. Hiding internal details allows a module to change implementations without forcing every consumer to update.
 
-### 9.1. Public API và implementation detail
+### 9.1. Public API and Implementation Details
 
-Khai báo export là hợp đồng mà module cung cấp. Compiler nên kiểm tra chữ ký công khai không phụ thuộc vào kiểu private không thể truy cập từ bên ngoài, trừ khi DSL có cơ chế opaque type hoặc type abstraction để cho phép điều đó.
+Exported declarations form the contract a module provides. The compiler should check that public signatures do not depend on private types inaccessible from outside, unless the DSL has an opaque type or type abstraction mechanism permitting it.
 
-### 9.2. Re-export
+### 9.2. Re-Exports
 
-Một module có thể xuất lại tên từ module khác:
+A module can re-export names from another module:
 
 ```text
 module commerce
@@ -460,11 +460,11 @@ import sales.Customer
 export Customer
 ```
 
-Re-export hữu ích để tạo API tổng hợp, nhưng cần quy định nguồn gốc symbol, quyền truy cập và cách xử lý khi hai module được re-export cùng một tên.
+Re-exports are useful for creating aggregate APIs, but symbol origin, access permissions, and handling when two modules re-export the same name must be specified.
 
-## 10. Xử lý tên mơ hồ và xung đột import
+## 10. Handling Ambiguous Names and Import Conflicts
 
-Giả sử một tệp import hai module đều export `Status`:
+Suppose a file imports two modules that both export `Status`:
 
 ```text
 import sales.orders
@@ -473,14 +473,14 @@ import billing.payments
 let current: Status
 ```
 
-Compiler không thể tự chọn một tên nếu hai ứng viên có cùng mức ưu tiên. Có thể giải quyết bằng qualified name:
+The compiler cannot pick one name automatically if two candidates have the same priority level. This can be resolved using qualified names:
 
 ```text
 let orderStatus: sales.orders.Status
 let paymentStatus: billing.payments.Status
 ```
 
-Hoặc import alias:
+Or import aliases:
 
 ```text
 import sales.orders as Orders
@@ -489,27 +489,27 @@ import billing.payments as Payments
 let current: Orders.Status
 ```
 
-### 10.1. Quy tắc ưu tiên import
+### 10.1. Import Precedence Rules
 
-Nếu DSL cho phép import tên trần, nên quy định rõ:
+If the DSL allows bare-name imports, clearly specify:
 
-- Import tường minh có ưu tiên hơn wildcard import không?
-- Tên trong module hiện tại có che khuất tên import không?
-- Alias có thể trùng với tên khai báo cục bộ không?
-- Hai wildcard import cùng chứa một tên được xử lý thế nào?
-- Re-export có tạo thêm một ứng viên hay giữ nguyên định danh nguồn?
+- Do explicit imports take precedence over wildcard imports?
+- Do names in the current module shadow imported names?
+- Can an alias collide with a locally declared name?
+- How are two wildcard imports containing the same name handled?
+- Does re-exporting create an additional candidate or preserve the original identifier?
 
-Một lựa chọn an toàn là từ chối tên mơ hồ và yêu cầu người viết dùng qualified name hoặc alias. Cách này khiến nguồn gốc tham chiếu rõ ràng trong mã.
+A safe option is rejecting ambiguous names and requiring authors to use qualified names or aliases. This makes reference origins explicit in code.
 
-### 10.2. Không phụ thuộc thứ tự đọc tệp
+### 10.2. Independence from File Reading Order
 
-Kết quả phân giải không nên thay đổi chỉ vì hệ điều hành liệt kê tệp theo thứ tự khác hoặc người dùng truyền danh sách đầu vào theo thứ tự khác. Nếu có quy tắc ưu tiên, nó phải dựa trên semantics của scope/import, không dựa trên thứ tự xử lý tình cờ.
+Resolution results should not change merely because the operating system lists files in a different order or the user passes input lists in a different order. If there are precedence rules, they must be based on scope/import semantics, not on accidental processing order.
 
-## 11. Import path và tìm kiếm module
+## 11. Import Paths and Module Resolution
 
-Compiler cần xác định import trỏ đến module nào. Một DSL có thể dùng tên module logic, đường dẫn tương đối hoặc package identifier.
+The compiler needs to determine which module an import points to. A DSL can use logical module names, relative paths, or package identifiers.
 
-Ví dụ:
+For example:
 
 ```text
 import sales.orders
@@ -517,29 +517,29 @@ import "../shared/money.dsl"
 import package("company/common", version = "2.1")
 ```
 
-Các hình thức trên có đặc tính khác nhau:
+These forms have different characteristics:
 
-- **Tên module logic:** ổn định với cấu trúc thư mục, cần module resolver hoặc manifest.
-- **Đường dẫn tương đối:** dễ hiểu trong dự án nhỏ nhưng có thể nhạy với vị trí tệp và cách tổ chức thư mục.
-- **Package có phiên bản:** hỗ trợ tái sử dụng thư viện, nhưng cần quản lý dependency và version resolution.
+- **Logical module names:** stable with respect to directory layout, require a module resolver or manifest.
+- **Relative paths:** easy to understand in small projects but sensitive to file location and directory organization.
+- **Versioned packages:** support library reuse, yet require dependency management and version resolution.
 
-### 11.1. Search path
+### 11.1. Search Paths
 
-Nếu compiler tìm module trong nhiều thư mục, thứ tự search path phải được quy định. Hai thư mục có cùng module name không nên dẫn đến lựa chọn ngẫu nhiên. Có thể báo lỗi trùng module hoặc yêu cầu cấu hình ưu tiên rõ ràng.
+If the compiler searches for modules in multiple directories, search path order must be specified. Two directories having the same module name should not result in arbitrary selection. Duplicate modules can produce an error or require explicit precedence configuration.
 
-### 11.2. Canonical path và cùng một tệp được nạp nhiều lần
+### 11.2. Canonical Paths and Loading the Same File Multiple Times
 
-Một tệp có thể được tham chiếu qua nhiều đường dẫn tương đối hoặc symlink. Compiler cần có cách xác định danh tính nguồn để tránh phân tích và khai báo cùng một module hai lần ngoài ý muốn.
+A single file may be referenced through multiple relative paths or symlinks. The compiler needs a way to determine source identity to avoid parsing and declaring the same module twice unintentionally.
 
-Có thể dùng canonical path, module identifier hoặc package identity. Với build từ xa và môi trường sandbox, danh tính module nên độc lập với đường dẫn máy cá nhân nếu cần kết quả tái lập.
+Canonical paths, module identifiers, or package identities can be used. For remote builds and sandboxed environments, module identity should be independent of personal machine paths if reproducible results are required.
 
-### 11.3. Phiên bản phụ thuộc
+### 11.3. Dependency Versions
 
-Khi import package ngoài, compiler cần xác định phiên bản được dùng. Nếu hai module yêu cầu hai phiên bản không tương thích của cùng package, hệ thống phải có chính sách giải quyết xung đột, cô lập phiên bản hoặc báo lỗi.
+When importing external packages, the compiler needs to determine the version used. If two modules require incompatible versions of the same package, the system must have a policy to resolve conflicts, isolate versions, or report errors.
 
-## 12. Phân giải tên đệ quy và phụ thuộc vòng ở cấp khai báo
+## 12. Recursive Name Resolution and Declaration-Level Circular Dependencies
 
-Không phải mọi tham chiếu vòng đều là lỗi. Hai entity có thể tham chiếu lẫn nhau:
+Not every circular reference is an error. Two entities can reference each other:
 
 ```text
 // customer.dsl
@@ -553,23 +553,23 @@ entity Order {
 }
 ```
 
-Đây có thể là mô hình hợp lệ nếu các tham chiếu là liên kết kiểu chứ không phải yêu cầu khởi tạo hai đối tượng ngay lập tức.
+This can be a valid model if the references are type links rather than requiring immediate instantiation of both objects.
 
-Compiler có thể xử lý bằng cách tạo symbol cho cả `Customer` và `Order` trước, sau đó hoàn thiện kiểu thuộc tính. Nếu kiểu cần kích thước hoặc giá trị khởi tạo phụ thuộc trực tiếp vào nhau, cần quy tắc riêng để phát hiện vòng lặp không thể giải quyết.
+The compiler can handle this by creating symbols for both `Customer` and `Order` first, then finalizing property types. If types need sizes or initial values that depend directly on each other, separate rules are needed to detect unresolvable cycles.
 
-### 12.1. Tham chiếu kiểu và khởi tạo giá trị khác nhau
+### 12.1. Type References Differ from Value Initialization
 
-`Customer` chứa danh sách `Order` là một quan hệ kiểu. Nhưng nếu khai báo hằng số `A = B` và `B = A`, giá trị của chúng có thể không bao giờ được xác định. DSL cần phân biệt vòng tham chiếu kiểu được phép với vòng khởi tạo giá trị không hợp lệ.
+`Customer` containing a list of `Order` is a type relationship. However, if constants `A = B` and `B = A` are declared, their values can never be determined. The DSL needs to distinguish permitted type-reference cycles from invalid value-initialization cycles.
 
-### 12.2. Lazy resolution
+### 12.2. Lazy Resolution
 
-Một số hệ thống trì hoãn phân giải hoặc khởi tạo đến khi tên thực sự được sử dụng. Cách này có thể hỗ trợ một số chu trình, nhưng cũng khiến lỗi xuất hiện muộn hơn. Cần xác định rõ thời điểm phát hiện và bảo đảm kết quả không phụ thuộc đường đi thực thi không mong muốn.
+Some systems defer resolution or initialization until a name is actually used. This can support certain cycles, yet it also causes errors to surface later. Detection timing must be clearly defined, and results must be guaranteed not to depend on unintended execution paths.
 
-## 13. Chẩn đoán lỗi xuyên nhiều tệp
+## 13. Cross-File Error Diagnostics
 
-Khi phân giải tên thất bại, thông tin hữu ích thường nằm ở nhiều tệp: nơi tham chiếu, nơi khai báo ứng viên và nơi import. Diagnostic nên kết nối được các vị trí này.
+When name resolution fails, useful information often spans multiple files: the reference site, candidate declaration sites, and import sites. Diagnostics should connect these locations.
 
-Ví dụ tên không được export:
+Example of a non-exported name:
 
 ```text
 Access error: sales.InternalDraft is not exported
@@ -577,7 +577,7 @@ Referenced from: shipping/rules.dsl:12:18
 Declared at: sales/model.dsl:27:1
 ```
 
-Ví dụ import không tìm thấy module:
+Example of an import unable to find a module:
 
 ```text
 Cannot resolve module: inventory.stock
@@ -587,80 +587,80 @@ Search locations checked:
   - dependencies/company-common
 ```
 
-Một diagnostic tốt nên có:
+A good diagnostic should include:
 
-- Vị trí tham chiếu trong tệp đang phân tích.
-- Tên đầy đủ đang được tìm.
-- Module hoặc scope được tìm kiếm.
-- Lý do thất bại: không tồn tại, không export, sai visibility hay mơ hồ.
-- Vị trí các khai báo ứng viên nếu có.
-- Gợi ý sửa như import, alias hoặc qualified name.
+- The reference location in the file being analyzed.
+- The qualified name being searched.
+- The modules or scopes searched.
+- The reason for failure: non-existent, not exported, wrong visibility, or ambiguous.
+- Locations of candidate declarations if available.
+- Fix suggestions such as imports, aliases, or qualified names.
 
-Không nên chỉ báo “undefined name” nếu nguyên nhân thực tế là tên tồn tại nhưng không được export. Phân biệt nguyên nhân giúp người dùng sửa đúng vấn đề.
+Do not merely report "undefined name" if the actual cause is that the name exists yet is not exported. Distinguishing causes helps users fix the actual issue.
 
-## 14. Biên dịch tăng dần và cache phân giải tên
+## 14. Incremental Compilation and Name Resolution Caching
 
-Trong dự án lớn, thay đổi một tệp không nên buộc compiler phân tích lại mọi tệp nếu không cần. Incremental compilation sử dụng quan hệ phụ thuộc và kết quả phân tích đã lưu để chỉ xử lý phần bị ảnh hưởng.
+In large projects, changing one file should not force the compiler to re-analyze every file unnecessarily. Incremental compilation uses dependency relationships and stored analysis results to process only affected parts.
 
-### 14.1. Dependency graph
+### 14.1. Dependency Graph
 
-Compiler có thể lưu cạnh phụ thuộc giữa module hoặc giữa symbol được sử dụng và symbol được khai báo. Khi một module thay đổi, hệ thống xác định những consumer cần được kiểm tra lại.
+The compiler can store dependency edges between modules or between used symbols and declared symbols. When a module changes, the system determines which consumers need re-checking.
 
-Ví dụ, `shipping` import `sales.Order`. Nếu chỉ thay đổi phần thân một rule nội bộ của `sales` mà không đổi API công khai, có thể không cần biên dịch lại tất cả consumer. Nếu thay đổi kiểu hoặc tên công khai của `Order`, những module tham chiếu đến nó có thể phải được kiểm tra lại.
+For example, `shipping` imports `sales.Order`. If only the body of an internal rule in `sales` changes without changing the public API, recompiling all consumers may not be needed. If the public type or name of `Order` changes, modules referencing it may need to be re-checked.
 
-### 14.2. API fingerprint hoặc module interface
+### 14.2. API Fingerprint or Module Interface
 
-Để xác định thay đổi có ảnh hưởng consumer không, compiler có thể tạo fingerprint từ API công khai:
+To determine whether a change affects consumers, the compiler can compute a fingerprint from the public API:
 
-- Tên và qualified name của khai báo export.
-- Chữ ký kiểu và tham số.
-- Visibility và modifier.
-- Các kiểu miền được công khai.
-- Metadata ảnh hưởng đến semantics.
+- Names and qualified names of exported declarations.
+- Type and parameter signatures.
+- Visibility and modifiers.
+- Publicly exposed domain types.
+- Metadata affecting semantics.
 
-Nếu fingerprint không đổi, một số bước phân giải hoặc kiểm tra của consumer có thể được tái sử dụng. Fingerprint phải bao gồm mọi thông tin công khai có ảnh hưởng đến kết quả.
+If the fingerprint has not changed, some resolution or checking steps of consumers can be reused. The fingerprint must include all public information that affects results.
 
-### 14.3. Cache phải gắn với đầu vào và phiên bản
+### 14.3. Caches Must Be Tied to Inputs and Versions
 
-Kết quả phân giải tên phụ thuộc vào nội dung tệp, danh sách import, search path, phiên bản package, compiler và quy tắc ngôn ngữ. Cache cần được vô hiệu hóa khi một trong các yếu tố liên quan thay đổi.
+Name resolution results depend on file contents, import lists, search paths, package versions, the compiler, and language rules. Caches must be invalidated whenever any relevant factor changes.
 
-Không nên cache chỉ theo tên tệp hoặc thời gian sửa đổi nếu hệ thống cần độ tin cậy cao. Hash nội dung và fingerprint dependency thường tạo căn cứ ổn định hơn.
+Do not cache solely by filename or modification timestamp if high reliability is required. Content hashes and dependency fingerprints usually provide a more stable foundation.
 
-### 14.4. Build xác định và tái lập
+### 14.4. Deterministic and Reproducible Builds
 
-Cùng một tập nguồn, dependency và cấu hình nên tạo cùng kết quả phân giải. Search path, thứ tự ưu tiên và version resolution cần được kiểm soát để build trên máy khác hoặc CI không chọn module khác nhau.
+The same set of sources, dependencies, and configurations should produce identical resolution results. Search paths, precedence order, and version resolution must be controlled so builds on different machines or CI do not select different modules.
 
-## 15. Phân giải tên trong DSL nội bộ và DSL bên ngoài
+## 15. Name Resolution in Internal and External DSLs
 
-Phân giải nhiều tệp xuất hiện ở cả hai loại DSL, nhưng cách tích hợp có thể khác.
+Cross-file resolution appears in both types of DSLs, though integration differs.
 
-- Với **DSL bên ngoài**, parser thường tạo AST cho từng tệp, sau đó module resolver kết hợp các AST hoặc symbol index thành một project model.
-- Với **DSL nội bộ**, compiler của ngôn ngữ chủ thường xử lý import và module trước; thư viện DSL có thể xây dựng symbol model hoặc AST miền dựa trên các kiểu và API đã được liên kết.
+- In **external DSLs**, the parser usually builds an AST per file, then a module resolver combines ASTs or symbol indices into a project model.
+- In **internal DSLs**, the host language compiler typically handles imports and modules first; the DSL library can construct a domain symbol model or AST based on already bound types and APIs.
 
-Ví dụ, một DSL truy vấn nhúng trong Kotlin có thể tham chiếu kiểu `Order` được import từ package Kotlin. Việc tìm class hoặc symbol thuộc về compiler Kotlin; thư viện DSL có thể thực hiện thêm phân giải tên cho các field, alias hoặc schema động trong query model.
+For example, a query DSL embedded in Kotlin can reference an `Order` type imported from a Kotlin package. Finding the class or symbol belongs to the Kotlin compiler; the DSL library can perform additional name resolution for fields, aliases, or dynamic schemas in the query model.
 
-Vì vậy, cần xác định ranh giới: tên nào do host language resolver quản lý, tên nào thuộc DSL resolver. Nếu cả hai cùng xử lý một tên mà không có quy tắc phối hợp, diagnostic và visibility có thể trở nên khó hiểu.
+Therefore, boundaries must be defined: which names are managed by the host language resolver, and which belong to the DSL resolver. If both process a name without coordination rules, diagnostics and visibility can become confusing.
 
-## 16. Thiết kế import và module cho DSL
+## 16. Designing Imports and Modules for a DSL
 
-Khi thiết kế hệ thống nhiều tệp, có thể bắt đầu từ một tập quy tắc nhỏ và rõ:
+When designing a multi-file system, one can start from a small, clear set of rules:
 
-1. Mỗi tệp hoặc nhóm tệp thuộc một module xác định.
-2. Module có namespace duy nhất trong project hoặc package.
-3. Khai báo phải được export mới có thể truy cập từ module khác.
-4. Import có thể theo module hoặc theo tên cụ thể; alias được hỗ trợ để tránh xung đột.
-5. Qualified name luôn cung cấp cách tham chiếu không mơ hồ.
-6. Khai báo cấp cao nhất được thu thập trước khi phân giải thân để hỗ trợ forward reference.
-7. Chu trình module được phát hiện; chỉ cho phép loại chu trình đã được đặc tả.
-8. Thứ tự tìm kiếm và search path được xác định, không phụ thuộc thứ tự liệt kê tệp.
-9. Mọi lỗi import hoặc name resolution có source location và thông tin nguồn gốc.
-10. Dependency và API fingerprint được dùng để hỗ trợ incremental compilation nếu quy mô dự án cần.
+1. Each file or group of files belongs to a defined module.
+2. Modules have unique namespaces within a project or package.
+3. Declarations must be exported to be accessible from other modules.
+4. Imports can be by module or by specific name; aliases are supported to avoid conflicts.
+5. Qualified names always provide an unambiguous way to reference.
+6. Top-level declarations are collected before resolving bodies to support forward references.
+7. Module cycles are detected; only specified cycle kinds are allowed.
+8. Lookup order and search paths are defined, independent of file listing order.
+9. All import or name resolution errors carry source locations and origin information.
+10. Dependencies and API fingerprints are used to support incremental compilation if project scale demands it.
 
-Không phải DSL nào cũng cần package manager hoặc cơ chế dependency phức tạp. Một DSL cấu hình nhỏ có thể chỉ cần module name và import tương đối. Hãy chọn cơ chế phù hợp với quy mô, nhưng giữ semantics ổn định khi dự án mở rộng.
+Not every DSL needs a package manager or complex dependency mechanism. A small configuration DSL may need only module names and relative imports. Choose mechanisms suited to the scale, while keeping semantics stable as the project expands.
 
-## 17. Ví dụ tổng hợp: phân giải tên giữa ba module
+## 17. Comprehensive Example: Name Resolution Across Three Modules
 
-Giả sử dự án có ba module:
+Suppose a project has three modules:
 
 ```text
 common
@@ -674,7 +674,7 @@ shipping
   └── shipping-rule.dsl
 ```
 
-Module `common` khai báo kiểu tiền:
+Module `common` declares the money type:
 
 ```text
 module common
@@ -685,7 +685,7 @@ export type Money {
 }
 ```
 
-Module `sales` dùng `Money` và export `Order`:
+Module `sales` uses `Money` and exports `Order`:
 
 ```text
 module sales
@@ -698,7 +698,7 @@ export entity Order {
 }
 ```
 
-Module `shipping` import `Order` và định nghĩa rule:
+Module `shipping` imports `Order` and defines a rule:
 
 ```text
 module shipping
@@ -710,56 +710,56 @@ rule freeShipping {
 }
 ```
 
-Quy trình resolver:
+Resolver workflow:
 
-1. Đọc ba module và ghi nhận dependency `sales -> common`, `shipping -> sales`.
-2. Thu thập symbol export: `common.Money`, `sales.Order`.
-3. Kiểm tra `sales` được phép import `common.Money` và `shipping` được phép import `sales.Order`.
-4. Phân giải `Order` trong `shipping` thành symbol `sales.Order`.
-5. Phân giải `order.total` thành thuộc tính `total` của `sales.Order`, kiểu `common.Money`.
-6. Phân giải `amount` và `currency` theo định nghĩa `common.Money`.
-7. Kiểm tra kiểu của điều kiện và biểu thức tạo phí vận chuyển.
+1. Read the three modules and record dependencies `sales -> common`, `shipping -> sales`.
+2. Collect exported symbols: `common.Money`, `sales.Order`.
+3. Verify that `sales` is allowed to import `common.Money` and `shipping` is allowed to import `sales.Order`.
+4. Resolve `Order` in `shipping` to the symbol `sales.Order`.
+5. Resolve `order.total` to the `total` property of `sales.Order`, of type `common.Money`.
+6. Resolve `amount` and `currency` according to the `common.Money` definition.
+7. Check types of the condition and shipping-fee creation expression.
 
-Nếu `Money` không được export, lỗi phải chỉ ra `sales.Order.total` phụ thuộc vào kiểu không thể truy cập. Nếu `Order` không được export, lỗi phải chỉ ra tham chiếu từ `shipping-rule.dsl` đến `sales.Order` bị từ chối. Nếu có hai module export `Order`, người viết phải dùng qualified name hoặc alias theo chính sách của DSL.
+If `Money` is not exported, the error must indicate that `sales.Order.total` depends on an inaccessible type. If `Order` is not exported, the error must indicate that the reference from `shipping-rule.dsl` to `sales.Order` is rejected. If two modules export `Order`, the author must use a qualified name or alias per the DSL's policy.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Xử lý tệp theo thứ tự liệt kê | Tham chiếu hợp lệ có thể lỗi khi thứ tự đầu vào đổi | Thu thập khai báo trước và dùng dependency graph |
-| Đồng nhất tệp với module | Không tổ chức được module nhiều tệp hoặc nhiều namespace | Định nghĩa riêng file, module và compilation unit |
-| Import tự động mọi tên | Tăng xung đột và khó biết nguồn gốc tên | Dùng export/import rõ ràng và qualified name |
-| Không phân biệt public và private | Module bên ngoài truy cập implementation detail | Định nghĩa visibility và kiểm tra export |
-| Chọn tên trùng theo thứ tự import | Kết quả không ổn định và khó dự đoán | Báo ambiguity hoặc yêu cầu alias |
-| Không phát hiện dependency cycle | Compiler có thể lặp vô hạn hoặc khởi tạo sai | Phân tích graph và quy định loại cycle được phép |
-| Chỉ báo tên không tồn tại | Người dùng không biết tên bị ẩn hay import sai | Phân biệt unknown, not exported, inaccessible và ambiguous |
-| Cache không gắn với API dependency | Dùng symbol hoặc kiểu đã lỗi thời | Cache theo nội dung, phiên bản và fingerprint |
-| Resolver và type checker dùng hai nguồn tên khác nhau | Một tên được nhận ở bước này nhưng bị từ chối ở bước khác | Chia sẻ symbol model hoặc hợp đồng phân giải thống nhất |
+| Processing files in listing order | Valid references may fail when input order changes | Collect declarations first and use a dependency graph |
+| Equating files with modules | Unable to organize multi-file modules or multiple namespaces | Define files, modules, and compilation units separately |
+| Automatically importing all names | Increases conflicts and obscures name origins | Use explicit exports/imports and qualified names |
+| Failing to distinguish public and private | External modules access implementation details | Define visibility and check exports |
+| Picking duplicate names by import order | Unstable and unpredictable results | Report ambiguity or require aliases |
+| Failing to detect dependency cycles | Compiler may loop infinitely or initialize wrongly | Analyze the graph and specify allowed cycle kinds |
+| Reporting only "name does not exist" | Users cannot tell if a name is hidden or wrongly imported | Distinguish unknown, not exported, inaccessible, and ambiguous |
+| Cache not tied to API dependencies | Uses stale symbols or types | Cache by content, version, and fingerprint |
+| Resolver and type checker using two different name sources | A name accepted in one step is rejected in another | Share symbol model or unified resolution contract |
 
-## 19. Kiểm thử phân giải tên nhiều tệp
+## 19. Testing Cross-File Name Resolution
 
-Kiểm thử cần bao gồm các tình huống bình thường và lỗi ở cấp dự án:
+Testing should cover normal and error scenarios at the project level:
 
-- Một tệp import khai báo public từ module khác.
-- Forward reference đến khai báo ở tệp được xử lý sau.
-- Import tên cụ thể và import alias.
-- Qualified name khi hai module có tên trùng.
-- Tên private được tham chiếu từ module ngoài.
-- Khai báo trùng trong cùng module.
-- Hai wildcard import tạo tên mơ hồ.
-- Module không tồn tại hoặc package không đúng phiên bản.
-- Chu trình import được phép và chu trình bị cấm.
-- Hai entity tham chiếu kiểu lẫn nhau.
-- Thay đổi API công khai làm invalidation đúng consumer.
-- Thay đổi phần thân nội bộ không làm rebuild quá mức.
-- Thứ tự tệp đầu vào khác nhau vẫn cho cùng kết quả.
+- A file importing a public declaration from another module.
+- Forward references to declarations in files processed later.
+- Specific-name imports and aliased imports.
+- Qualified names when two modules have colliding names.
+- Private names referenced from external modules.
+- Duplicate declarations within the same module.
+- Two wildcard imports creating an ambiguous name.
+- Non-existent modules or packages with wrong versions.
+- Allowed import cycles and forbidden cycles.
+- Two entities mutually referencing each other's types.
+- Public API changes invalidating the right consumers.
+- Internal body changes not causing excessive rebuilds.
+- Different input file orders still yielding identical results.
 
-Với compiler có nhiều pha, nên kiểm tra cả symbol table và diagnostic. Có thể dùng project fixture gồm nhiều tệp nhỏ để xác nhận resolver trả đúng symbol và source location.
+For multi-pass compilers, both symbol tables and diagnostics should be tested. Small multi-file project fixtures can be used to verify that the resolver returns the exact symbols and source locations.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Phân giải nhiều tệp là quá trình liên kết tên được tham chiếu trong một tệp với khai báo nằm ở tệp hoặc module khác. Để thực hiện chính xác, DSL cần mô hình module và namespace, quy tắc export/import, visibility, alias, qualified name, symbol table và cách xử lý dependency.
+Cross-file resolution is the process of binding a name referenced in one file to a declaration residing in another file or module. To carry this out accurately, a DSL needs a module and namespace model, export/import rules, visibility, aliases, qualified names, symbol tables, and dependency handling.
 
-Một pipeline nhiều pha — xác định tập tệp, đọc dependency, thu thập khai báo, xây dựng symbol index, phân giải import, liên kết tham chiếu rồi kiểm tra kiểu — giúp hỗ trợ forward reference mà không phụ thuộc thứ tự đọc tệp. Dependency graph cho phép phát hiện chu trình, xác định thứ tự xử lý và hỗ trợ biên dịch tăng dần.
+A multi-phase pipeline — identifying the file set, reading dependencies, collecting declarations, building the symbol index, resolving imports, binding references, and then type checking — supports forward references without depending on file reading order. Dependency graphs enable detecting cycles, determining processing order, and supporting incremental compilation.
 
-Khi thiết kế DSL, hãy làm cho nguồn gốc của mỗi tên có thể dự đoán và truy vết. Tên mơ hồ, khai báo không được export, module không tìm thấy và dependency cycle cần có diagnostic rõ ràng. Những quy tắc nhất quán này giúp dự án DSL phát triển từ một tệp đơn lẻ thành nhiều module mà vẫn dễ hiểu, dễ bảo trì và có kết quả biên dịch ổn định.
+When designing a DSL, make the origin of each name predictable and traceable. Ambiguous names, unexported declarations, missing modules, and dependency cycles need clear diagnostics. These consistent rules allow a DSL project to grow from a single file into multiple modules while remaining readable, maintainable, and producing deterministic compilation results.

@@ -1,54 +1,54 @@
-# Chạy compile, test, package và quan sát đầu ra của dự án Maven đầu tiên
+# Running compile, test, package and Observing the Outputs of Your First Maven Project
 
-## 1. Mục tiêu thực hành
+## 1. Practice Objectives
 
-Trong một dự án Java dùng Apache Maven, ba lệnh `mvn compile`, `mvn test` và `mvn package` không phải ba bước độc lập bất kỳ. Chúng yêu cầu Maven thực thi đến ba **phase** khác nhau của cùng **default lifecycle**. Khi chạy phase sau, Maven cũng thực thi những phase cần thiết đứng trước phase đó trong lifecycle.
+In a Java project using Apache Maven, the three commands `mvn compile`, `mvn test`, and `mvn package` are not three unrelated standalone steps. They ask Maven to execute up to three different **phases** of the same **default lifecycle**. When running a later phase, Maven also executes the required phases preceding it in that lifecycle.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Tự tạo dự án Java thuần dùng Maven và JDK 17, có mã ứng dụng và JUnit test.
-2. Chạy `compile`, `test`, `package` từ terminal và đọc được `BUILD SUCCESS` hoặc `BUILD FAILURE`.
-3. Quan sát chính xác vị trí file `.class`, test report và `.jar` trong thư mục `target/`.
-4. Giải thích vì sao `mvn package` bình thường chạy cả test, vì sao một test hỏng có thể chặn JAR và vì sao `mvn compile` chưa tạo JAR.
-5. Chạy chương trình đã biên dịch hoặc đã đóng gói, phân biệt JAR thông thường với executable/fat JAR.
+1. Create a plain Java project using Maven and JDK 17 from scratch, complete with application code and JUnit tests.
+2. Run `compile`, `test`, and `package` from the terminal and read `BUILD SUCCESS` or `BUILD FAILURE`.
+3. Observe the exact locations of `.class` files, test reports, and the `.jar` file inside the `target/` directory.
+4. Explain why `mvn package` normally runs tests too, why a failing test blocks JAR creation, and why `mvn compile` does not produce a JAR yet.
+5. Run the compiled or packaged program, and distinguish a plain JAR from an executable/fat JAR.
 
-Ví dụ dùng **Maven 3.9.x**, **JDK 17 trở lên** và **JUnit 5**. Mục tiêu là quan sát quá trình build của một dự án nhỏ; không cần Spring Boot, máy chủ ứng dụng hoặc cơ sở dữ liệu. Các bước kiểm tra file được thực hiện sau mỗi lệnh nên bạn có thể tự đối chiếu kết quả trên máy.
+The example uses **Maven 3.9.x**, **JDK 17 or newer**, and **JUnit 5**. The goal is to observe the build process of a small project; no Spring Boot, application server, or database is needed. File inspection steps are performed after each command so you can verify the results on your own machine.
 
-## 2. Hiểu luồng build trước khi gõ lệnh
+## 2. Understanding the Build Flow Before Typing Commands
 
-Với dự án có `<packaging>jar</packaging>`, các mốc chính của default lifecycle có thể hình dung như sau:
+For a project with `<packaging>jar</packaging>`, the major milestones of the default lifecycle can be pictured as follows:
 
 ~~~text
 validate
    |
    v
-compile            --> biên dịch src/main/java --> target/classes
+compile            --> compile src/main/java --> target/classes
    |
    v
-test-compile       --> biên dịch src/test/java --> target/test-classes
+test-compile       --> compile src/test/java --> target/test-classes
    |
    v
-test               --> chạy unit test --> target/surefire-reports
+test               --> run unit tests --> target/surefire-reports
    |
    v
-package            --> tạo JAR --> target/<artifactId>-<version>.jar
+package            --> create JAR --> target/<artifactId>-<version>.jar
 ~~~
 
-Đây là sơ đồ **rút gọn**: Maven còn nhiều phase trung gian, ví dụ xử lý resources. Khi chạy `mvn package`, Maven đi qua các phase trước đó (bao gồm `compile` và `test`) trong default lifecycle; Maven không chỉ “đóng gói những thứ đã tình cờ có sẵn”.
+This is a **simplified** diagram: Maven has many intermediate phases, such as resource processing. When running `mvn package`, Maven walks through the preceding phases (including `compile` and `test`) in the default lifecycle; Maven does not simply "package whatever happens to be lying around."
 
-Phân biệt ba khái niệm:
+Distinguish three concepts:
 
-- **Lifecycle:** chuỗi công đoạn Maven quy định, chẳng hạn `default` và `clean`.
-- **Phase:** một mốc như `compile`, `test`, `package`. Lệnh `mvn test` yêu cầu chạy lifecycle đến phase `test`.
-- **Plugin goal:** công việc cụ thể được gắn với phase, chẳng hạn goal `compiler:compile` biên dịch mã chính, `surefire:test` chạy unit test, `jar:jar` tạo JAR. Với `packaging=jar`, Maven đã có các binding tiêu chuẩn; trong POM có thể cấu hình và ghim phiên bản plugin.
+- **Lifecycle:** a sequence of stages defined by Maven, such as `default` and `clean`.
+- **Phase:** a milestone such as `compile`, `test`, or `package`. Running `mvn test` asks Maven to run the lifecycle up to the `test` phase.
+- **Plugin goal:** a concrete task bound to a phase, such as `compiler:compile` compiling main code, `surefire:test` running unit tests, and `jar:jar` creating the JAR. With `packaging=jar`, Maven already provides standard bindings; in the POM, you can configure and pin plugin versions.
 
-`clean` thuộc lifecycle **khác** default lifecycle. Vì vậy `mvn clean package` có nghĩa là làm sạch kết quả cũ rồi chạy default lifecycle đến `package`.
+`clean` belongs to a **different** lifecycle from the default lifecycle. Thus `mvn clean package` means cleaning previous outputs first and then running the default lifecycle up to `package`.
 
-## 3. Chuẩn bị và dựng cấu trúc dự án
+## 3. Preparing and Setting Up the Project Structure
 
-### 3.1. Xác nhận JDK và Maven
+### 3.1. Verifying JDK and Maven
 
-Chạy trong Terminal, PowerShell hoặc CMD:
+Run in Terminal, PowerShell, or CMD:
 
 ~~~bash
 java -version
@@ -56,13 +56,13 @@ javac -version
 mvn -version
 ~~~
 
-Cần có JDK, không chỉ môi trường chạy Java: Maven Compiler Plugin dùng trình biên dịch của JDK. Hãy nhìn cả dòng `Java version` và `Java home` của `mvn -version`. Nếu `java -version` là 17 nhưng Maven dùng JDK thấp hơn, biên dịch với release 17 có thể thất bại; sửa cấu hình `JAVA_HOME` và `PATH` trước khi tiếp tục.
+A JDK is required, not just a Java runtime environment: the Maven Compiler Plugin uses the JDK's compiler. Look at both the `Java version` and `Java home` lines in `mvn -version`. If `java -version` is 17 but Maven is using an older JDK, compiling with release 17 may fail; fix `JAVA_HOME` and `PATH` before continuing.
 
-Trong lần build đầu, Maven có thể tải plugin và thư viện từ repository qua Internet. Việc tải dependency thường khiến lần chạy đầu lâu hơn lần sau; đó chưa phải dấu hiệu chương trình có lỗi.
+On the first build, Maven may download plugins and libraries from repositories over the Internet. Downloading dependencies often makes the first run slower than subsequent ones; that is not an error in your program.
 
-### 3.2. Tạo các file đúng đường dẫn
+### 3.2. Creating Files at the Exact Paths
 
-Tạo một thư mục tên `maven-first`, sau đó tạo bốn file:
+Create a directory named `maven-first`, then create four files:
 
 ~~~text
 maven-first/
@@ -83,11 +83,11 @@ maven-first/
                         └── CalculatorTest.java
 ~~~
 
-Maven mặc định tìm mã chính trong `src/main/java` và test trong `src/test/java`. Thư mục `vn/example/mavenfirst` khớp với khai báo `package vn.example.mavenfirst;` trong các file Java.
+Maven looks for main source code in `src/main/java` and tests in `src/test/java` by default. The `vn/example/mavenfirst` directory matches the `package vn.example.mavenfirst;` declaration in the Java files.
 
-### 3.3. Viết `pom.xml` hoàn chỉnh
+### 3.3. Writing the Complete `pom.xml`
 
-Nội dung file `maven-first/pom.xml`:
+Contents of `maven-first/pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -136,15 +136,15 @@ Nội dung file `maven-first/pom.xml`:
 </project>
 ~~~
 
-Trong POM này:
+In this POM:
 
-- `groupId`, `artifactId` và `version` xác định artifact `vn.example:maven-first:1.0.0`. Với `packaging=jar`, tên JAR mặc định là `maven-first-1.0.0.jar`.
-- `maven.compiler.release=17` yêu cầu biên dịch tương thích API/bytecode Java 17. Nó không tự cài JDK cho bạn.
-- Dependency `junit-jupiter` với `scope=test` chỉ phục vụ mã kiểm thử, không đi vào classpath runtime của ứng dụng.
-- Compiler Plugin, Surefire Plugin và JAR Plugin lần lượt xử lý biên dịch, kiểm thử và đóng gói. Ghim phiên bản giúp kết quả ít phụ thuộc vào phiên bản plugin mặc định của Maven.
-- Không có plugin nào tạo fat JAR. JAR này chỉ chứa lớp/tài nguyên sản phẩm của dự án, không nhúng JUnit hoặc các thư viện bên ngoài.
+- `groupId`, `artifactId`, and `version` identify the artifact `vn.example:maven-first:1.0.0`. With `packaging=jar`, the default JAR name is `maven-first-1.0.0.jar`.
+- `maven.compiler.release=17` requests compilation compatible with Java 17 APIs and bytecode. It does not install a JDK for you.
+- The `junit-jupiter` dependency with `scope=test` serves only test code and does not enter the application's runtime classpath.
+- Compiler Plugin, Surefire Plugin, and JAR Plugin handle compilation, testing, and packaging, respectively. Pinning versions makes results less dependent on Maven's default plugin versions.
+- No plugin builds a fat JAR. This JAR contains only the project's own classes and resources, without embedding JUnit or external libraries.
 
-### 3.4. Viết mã chính
+### 3.4. Writing Main Source Code
 
 File `src/main/java/vn/example/mavenfirst/Calculator.java`:
 
@@ -161,7 +161,7 @@ public final class Calculator {
 }
 ~~~
 
-`Math.addExact` trả tổng của hai số nguyên `int` hoặc ném `ArithmeticException` khi phép cộng tràn số. Dùng phương thức này để test có một tình huống lỗi rõ ràng, thay vì chỉ kiểm tra phép cộng dễ đoán.
+`Math.addExact` returns the sum of two `int` integers or throws `ArithmeticException` on integer overflow. Using this method gives tests a clear failure scenario rather than testing only trivial addition.
 
 File `src/main/java/vn/example/mavenfirst/App.java`:
 
@@ -178,13 +178,13 @@ public final class App {
 }
 ~~~
 
-Cả hai lớp chỉ dùng Java chuẩn. Khi chạy thành công, chương trình in đúng một dòng:
+Both classes use only standard Java. When run successfully, the program prints a single line:
 
 ~~~text
 2 + 3 = 5
 ~~~
 
-### 3.5. Viết hai unit test
+### 3.5. Writing Two Unit Tests
 
 File `src/test/java/vn/example/mavenfirst/CalculatorTest.java`:
 
@@ -210,27 +210,27 @@ class CalculatorTest {
 }
 ~~~
 
-Test thứ nhất kiểm tra kết quả đúng; test thứ hai xác nhận `Math.addExact` xử lý tràn số bằng ngoại lệ. Surefire phiên bản đã khai báo phát hiện class có tên kết thúc bằng `Test` và chạy JUnit Jupiter test thông qua JUnit Platform.
+The first test checks the expected result; the second confirms that `Math.addExact` handles overflow by throwing an exception. The declared Surefire version detects classes whose names end in `Test` and runs JUnit Jupiter tests via the JUnit Platform.
 
-**Điểm cần quan sát:** `CalculatorTest.java` nằm trong `src/test/java`. Nó được biên dịch vào `target/test-classes` và không được đóng gói vào JAR sản phẩm trong cấu hình mặc định này.
+**Point to observe:** `CalculatorTest.java` resides in `src/test/java`. It is compiled into `target/test-classes` and is not packaged into the product JAR under this default configuration.
 
-## 4. Thí nghiệm A — Chỉ chạy `compile`
+## 4. Experiment A — Running Only `compile`
 
-Từ thư mục chứa `pom.xml`, chạy:
+From the directory containing `pom.xml`, run:
 
 ~~~bash
 mvn clean compile
 ~~~
 
-Quan sát log: Maven thực thi quá trình làm sạch trước, sau đó xử lý mã chính và biên dịch. Khi mọi thứ hợp lệ, cuối log có dòng:
+Observe the log: Maven runs the clean step first, then processes main sources and compiles. When everything is valid, the end of the log contains:
 
 ~~~text
 BUILD SUCCESS
 ~~~
 
-Các thông báo plugin, thời gian thực thi và số file biên dịch có thể thay đổi giữa máy hoặc giữa các lần chạy; chỉ dùng các dấu mốc trên làm tiêu chí thay vì chép nguyên một đoạn log mẫu.
+Plugin messages, execution duration, and compiled file counts can vary across machines or runs; use the milestones above as criteria rather than expecting an exact line-for-line copy of a sample log.
 
-Sau `mvn clean compile`, các tệp quan trọng sẽ xuất hiện:
+After `mvn clean compile`, the key files appear:
 
 ~~~text
 target/
@@ -242,47 +242,47 @@ target/
                 └── Calculator.class
 ~~~
 
-Maven có thể tạo thêm thư mục metadata dưới `target/`. Bảng trên chỉ nêu các file cần tìm, không phải cam kết toàn bộ `target/` chỉ chứa hai file.
+Maven may create additional metadata folders under `target/`. The tree above lists only the key files to look for, not a guarantee that `target/` contains only two files.
 
-Hãy thử chạy trực tiếp **các file class** vừa biên dịch:
+Try running the newly compiled **class files** directly:
 
 ~~~bash
 java -cp target/classes vn.example.mavenfirst.App
 ~~~
 
-Đầu ra của ứng dụng:
+Application output:
 
 ~~~text
 2 + 3 = 5
 ~~~
 
-Ở thời điểm này, do trước đó đã chạy `clean` và chỉ yêu cầu `compile`:
+At this point, because we ran `clean` first and only requested `compile`:
 
-- `target/classes` có mã Java chính đã biên dịch.
-- `target/test-classes` **chưa có** từ lần build sạch này.
-- `target/surefire-reports` **chưa có** test report từ lần build sạch này.
-- `target/maven-first-1.0.0.jar` **chưa có**, vì phase `package` chưa chạy.
+- `target/classes` contains the compiled main Java classes.
+- `target/test-classes` **does not exist** yet from this clean build.
+- `target/surefire-reports` **does not exist** yet from this clean build.
+- `target/maven-first-1.0.0.jar` **does not exist** yet, because the `package` phase has not run.
 
-Câu hỏi kiểm tra: nếu người khác đưa cho bạn một thư mục `target/classes` có các file `.class` mà không có JAR, có thể kết luận build đã chạy đến `package` chưa? **Chưa thể; chỉ riêng các file class không chứng minh đã đóng gói.**
+Check question: if someone hands you a `target/classes` directory containing `.class` files without a JAR, can you conclude that the build ran up to `package`? **No; `.class` files alone do not prove packaging ran.**
 
-## 5. Thí nghiệm B — Chạy `test` và đọc báo cáo
+## 5. Experiment B — Running `test` and Reading Reports
 
-Từ thư mục gốc, chạy:
+From the root directory, run:
 
 ~~~bash
 mvn clean test
 ~~~
 
-Sau `clean`, Maven bắt đầu lại từ trạng thái sạch; quá trình này đi qua biên dịch mã chính, biên dịch mã test rồi chạy unit test. Nếu cả hai test đã viết đều thành công, trong log thường có thông tin tương tự:
+After `clean`, Maven starts again from a clean state; this run goes through compiling main code, compiling test code, and running unit tests. If both tests pass, the log typically contains information like:
 
 ~~~text
 Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ~~~
 
-Dòng `Tests run: ...` là phần thông tin về test; những dòng xung quanh, định dạng và thứ tự log có thể khác tùy plugin và cấu hình. Điều bạn cần xác nhận là **2 test đã được chạy** và **không có test fail/error**. `BUILD SUCCESS` một mình chưa chứng minh rằng dự án thực sự có test được chạy.
+The `Tests run: ...` line reports test execution summary; surrounding lines, formatting, and log order can differ by plugin and configuration. What you need to verify is that **2 tests ran** and **there were no failures or errors**. `BUILD SUCCESS` alone does not prove that the project actually ran any tests.
 
-Các dấu mốc có thể kiểm tra:
+Milestones you can verify:
 
 ~~~text
 target/
@@ -298,186 +298,186 @@ target/
     └── TEST-vn.example.mavenfirst.CalculatorTest.xml
 ~~~
 
-`target/surefire-reports` chứa báo cáo Surefire ở dạng văn bản và XML. Các đường dẫn trên phản ánh mặc định của cấu hình đã cho; nếu dự án thay đổi cấu hình báo cáo, đường dẫn/tên file có thể khác.
+`target/surefire-reports` holds Surefire reports in plain text and XML formats. Those paths reflect the defaults of this configuration; if a project overrides report settings, paths or filenames may differ.
 
-File `.txt` thường tóm tắt số test, lỗi và thời gian; XML còn có thông tin từng testcase. Bạn có thể mở báo cáo để xác minh:
+The `.txt` file usually summarizes test counts, failures, and elapsed time; the XML file also includes per-test-case details. You can open the reports to verify:
 
-- `addsTwoNumbers` và `rejectsOverflow` đều được thực thi.
-- Tổng số test là 2, thất bại 0, lỗi 0 và bỏ qua 0.
-- Nếu test thất bại, báo cáo chứa tên test và thông tin lỗi để truy tìm.
+- Both `addsTwoNumbers` and `rejectsOverflow` executed.
+- Total tests is 2, failures 0, errors 0, and skipped 0.
+- If a test fails, the report includes the test name and failure details for debugging.
 
-**Lưu ý:** `mvn clean test` không chạy đến `package`, vì vậy lần build sạch này chưa tạo file `target/maven-first-1.0.0.jar`.
+**Note:** `mvn clean test` does not run up to `package`, so this clean build has not created `target/maven-first-1.0.0.jar` yet.
 
-## 6. Thí nghiệm C — Chạy `package`, mở JAR và chạy chương trình
+## 6. Experiment C — Running `package`, Inspecting the JAR, and Running the Program
 
-Bây giờ chạy:
+Now run:
 
 ~~~bash
 mvn clean package
 ~~~
 
-Bạn sẽ thấy Maven đi qua những công việc đã quan sát ở hai thí nghiệm trước: biên dịch mã chính, biên dịch/chạy hai test, rồi mới tạo JAR. Nếu thành công, log kết thúc bằng:
+You will see Maven go through the steps observed in the previous two experiments: compiling main code, compiling/running both tests, and only then creating the JAR. If successful, the log ends with:
 
 ~~~text
 BUILD SUCCESS
 ~~~
 
-Lần này `target/` có thêm file:
+This time `target/` includes:
 
 ~~~text
 target/maven-first-1.0.0.jar
 ~~~
 
-Tên file lấy từ `artifactId=maven-first` và `version=1.0.0` trong POM. Vì chúng ta bắt đầu bằng `clean`, JAR này là kết quả của lần build hiện tại.
+The filename comes from `artifactId=maven-first` and `version=1.0.0` in the POM. Because we started with `clean`, this JAR is the result of the current build.
 
-### 6.1. Kiểm tra JAR thực sự có gì
+### 6.1. Checking What Is Actually Inside the JAR
 
-Dùng tiện ích `jar` đi kèm JDK:
+Use the `jar` utility included with the JDK:
 
 ~~~bash
 jar tf target/maven-first-1.0.0.jar
 ~~~
 
-Danh sách có thể có manifest và metadata Maven; quan trọng là bạn sẽ thấy các entry sau (thứ tự có thể khác):
+The listing may include the manifest and Maven metadata; importantly, you will see these entries (order may vary):
 
 ~~~text
 vn/example/mavenfirst/App.class
 vn/example/mavenfirst/Calculator.class
 ~~~
 
-Bạn **không** nên thấy `vn/example/mavenfirst/CalculatorTest.class` trong JAR chính. Lớp test và JUnit dependency phục vụ quá trình kiểm thử, không phải nội dung của JAR ứng dụng trong ví dụ này.
+You should **not** see `vn/example/mavenfirst/CalculatorTest.class` in the main JAR. Test classes and the JUnit dependency serve testing, not the contents of the application JAR in this example.
 
-### 6.2. Chạy ứng dụng từ JAR
+### 6.2. Running the Application from the JAR
 
-Vì chương trình chỉ dùng Java chuẩn, một JAR đã đóng gói là đủ trên classpath:
+Because the program uses only standard Java, the packaged JAR alone is sufficient on the classpath:
 
 ~~~bash
 java -cp target/maven-first-1.0.0.jar vn.example.mavenfirst.App
 ~~~
 
-Đầu ra **chính xác**:
+**Exact** output:
 
 ~~~text
 2 + 3 = 5
 ~~~
 
-Không mặc định dùng `java -jar target/maven-first-1.0.0.jar` cho POM này: JAR Plugin chưa được cấu hình `Main-Class` trong manifest. `java -jar` cần manifest có điểm vào thích hợp; còn `java -cp ... <tên-lớp>` nhận trực tiếp tên lớp có phương thức `main`. Dự án có dependency runtime bên ngoài còn phải đặt chúng vào classpath hoặc cấu hình cách đóng gói/phân phối khác.
+Do not assume `java -jar target/maven-first-1.0.0.jar` works with this POM: the JAR Plugin has not been configured with `Main-Class` in the manifest. `java -jar` requires a suitable entry point in the manifest, whereas `java -cp ... <class-name>` takes the class containing `main` directly. Projects with external runtime dependencies must also place them on the classpath or use another packaging/distribution approach.
 
-### 6.3. Kết luận từ ba lần chạy sạch
+### 6.3. Conclusions from the Three Clean Runs
 
-| Lệnh xuất phát từ thư mục gốc | `target/classes` | `target/test-classes` | `target/surefire-reports` | JAR chính |
+| Command run from project root | `target/classes` | `target/test-classes` | `target/surefire-reports` | Main JAR |
 | --- | --- | --- | --- | --- |
-| `mvn clean compile` | Có | Chưa có | Chưa có | Chưa có |
-| `mvn clean test` | Có | Có | Có | Chưa có |
-| `mvn clean package` | Có | Có | Có | Có |
+| `mvn clean compile` | Present | Absent | Absent | Absent |
+| `mvn clean test` | Present | Present | Present | Absent |
+| `mvn clean package` | Present | Present | Present | Present |
 
-Bảng dựa trên chính dự án này, với hai test được phát hiện và không có cấu hình plugin bất thường. Nếu bạn chạy `mvn compile` **không clean** sau một lần `package` trước đó, JAR cũ có thể còn nằm trong `target/`; sự tồn tại của file cũ không chứng minh rằng lệnh `compile` vừa tạo nó.
+This table is based on this specific project, with two detected tests and no unusual plugin overrides. If you run `mvn compile` **without clean** after an earlier `package`, the old JAR may still sit in `target/`; the presence of a stale file does not prove the `compile` command created it.
 
-## 7. Thí nghiệm D — Chủ động làm test thất bại để thấy Maven dừng
+## 7. Experiment D — Intentionally Failing a Test to Watch Maven Stop
 
-Một cách học hữu ích là tạo lỗi có kiểm soát rồi quan sát phase nào thất bại.
+A useful learning technique is introducing a controlled error and watching which phase fails.
 
-Tạm thời sửa **chỉ một dòng** trong `CalculatorTest.java`:
+Temporarily edit **just one line** in `CalculatorTest.java`:
 
 ~~~java
 assertEquals(99, Calculator.add(2, 3));
 ~~~
 
-Vì `Calculator.add(2, 3)` thực tế trả 5, test `addsTwoNumbers` sẽ thất bại. Chạy:
+Since `Calculator.add(2, 3)` actually returns 5, `addsTwoNumbers` will fail. Run:
 
 ~~~bash
 mvn clean package
 ~~~
 
-Bạn cần thấy `BUILD FAILURE`, kèm tên test bị lỗi và thông tin kiểu “expected 99, actual 5” (cách hiển thị có thể khác). Do phase `test` thất bại, Maven mặc định **không tiếp tục đến `package`**. Với `clean` ở đầu, JAR cũ bị dọn trước nên lần chạy này không tạo được `target/maven-first-1.0.0.jar`.
+You should see `BUILD FAILURE`, along with the failing test name and details such as "expected 99, actual 5" (exact formatting may vary). Because the `test` phase failed, Maven by default **does not proceed to `package`**. With `clean` at the start, any old JAR was deleted beforehand, so this run does not produce `target/maven-first-1.0.0.jar`.
 
-Mở `target/surefire-reports`: lỗi được ghi vào report, là bằng chứng đáng tin hơn việc chỉ đọc dòng `BUILD FAILURE` ở cuối terminal.
+Open `target/surefire-reports`: the failure is recorded in the report, which is more reliable evidence than reading only the `BUILD FAILURE` line at the bottom of the terminal.
 
-Khôi phục đúng dòng ban đầu:
+Restore the original line:
 
 ~~~java
 assertEquals(5, Calculator.add(2, 3));
 ~~~
 
-Sau đó chạy lại:
+Then rerun:
 
 ~~~bash
 mvn clean package
 ~~~
 
-Kết quả trở về hai test PASS, có JAR và `BUILD SUCCESS`. **Đừng để dòng kỳ vọng 99 trong mã sau bài thực hành.**
+The result returns to two passing tests, a generated JAR, and `BUILD SUCCESS`. **Do not leave the expected value of 99 in your code after the exercise.**
 
-Ngoài ra, nếu cố tình làm hỏng cú pháp `App.java` (ví dụ thiếu dấu chấm phẩy), build sẽ dừng **sớm hơn**, ở phase `compile`. Khi đó test chưa thể chạy. Hai kiểu lỗi khác nhau giúp bạn tìm đúng vị trí hỏng trong pipeline.
+Additionally, if you intentionally break syntax in `App.java` (e.g., omit a semicolon), the build stops **earlier**, at the `compile` phase. In that case, tests never run. These two kinds of errors help you pinpoint exactly where a pipeline breaks.
 
-## 8. Đọc kết quả build một cách có hệ thống
+## 8. Reading Build Results Systematically
 
-Một câu trả lời đủ tốt cho “lệnh Maven vừa làm gì?” nên dựa trên **ba nguồn bằng chứng**:
+A solid answer to "what did that Maven command just do?" should rely on **three sources of evidence**:
 
-1. **Lệnh bạn đã gọi:** `compile`, `test` hay `package`, có kèm `clean` hay không.
-2. **Log của Maven:** plugin goal nào đã chạy, test có thực sự chạy và reactor/build kết thúc thành công hay thất bại. Đừng coi thời gian, số dòng log hoặc thứ tự in thông báo phụ là kết quả bất biến.
-3. **Artifact sau build:** `target/classes`, `target/test-classes`, `target/surefire-reports` và `target/*.jar`. Sau lệnh có `clean`, các file này phản ánh lần chạy hiện tại rõ hơn.
+1. **The command you invoked:** `compile`, `test`, or `package`, and whether `clean` was included.
+2. **Maven's log:** which plugin goals executed, whether tests actually ran, and whether the reactor/build ended in success or failure. Do not treat elapsed time, line counts, or secondary log ordering as fixed outcomes.
+3. **Post-build artifacts:** `target/classes`, `target/test-classes`, `target/surefire-reports`, and `target/*.jar`. After a command with `clean`, these files more clearly reflect the current run.
 
-Các câu hỏi nên tự trả lời khi quan sát:
+Questions to answer when observing:
 
-- `BUILD SUCCESS` xuất hiện ở thí nghiệm A có đồng nghĩa test đã chạy chưa? **Không**; A chỉ tới `compile`.
-- `mvn test` có tạo JAR không? **Không** với POM này, vì chưa tới `package`.
-- `mvn package` có chạy test không? **Có** trong cấu hình mặc định, vì nó đi qua phase `test`.
-- Test sai làm `mvn package` dừng ở đâu? **Ở phase `test`**, trước khi tạo JAR.
-- File `App.class` và `CalculatorTest.class` có nằm cùng thư mục không? **Không**; lần lượt ở `classes` và `test-classes`.
-- Có thể chạy JAR bằng `java -jar` mặc định không? **Chưa**; cần manifest/cách đóng gói thích hợp.
+- Does `BUILD SUCCESS` in Experiment A mean tests ran? **No**; A only reached `compile`.
+- Does `mvn test` create a JAR? **No** with this POM, because it stops before `package`.
+- Does `mvn package` run tests? **Yes** under default configuration, because it passes through the `test` phase.
+- Where does a failing test stop `mvn package`? **At the `test` phase**, before JAR creation.
+- Are `App.class` and `CalculatorTest.class` in the same directory? **No**; they are in `classes` and `test-classes`, respectively.
+- Can the JAR be run with default `java -jar`? **Not yet**; it needs a manifest or an appropriate packaging configuration.
 
-## 9. Sai lầm thường gặp và cách xử lý
+## 9. Common Mistakes and How to Handle Them
 
-| Hiện tượng | Nguyên nhân thường gặp và bước xác minh |
+| Symptom | Common Cause and Verification Step |
 | --- | --- |
-| `mvn: command not found` hoặc `mvn is not recognized` | Maven chưa cài/không nằm trong `PATH`; chạy lại `mvn -version` sau khi cấu hình |
-| `invalid target release: 17` hoặc `release version 17 not supported` | Maven đang chạy bằng JDK quá cũ; kiểm tra `mvn -version` và `JAVA_HOME` |
-| `package vn.example.mavenfirst does not exist`, `cannot find symbol` | Tên `package`, thư mục hoặc lớp không khớp; kiểm tra file đúng đường dẫn và chữ hoa/thường |
-| `Tests run: 0` hoặc không có file report test | Test không được phát hiện, đặt sai thư mục/tên, annotation sai hoặc cấu hình Surefire/JUnit sai; kiểm tra `CalculatorTest` và phiên bản plugin |
-| Test chạy nhưng báo `Failures: 1` | So sánh giá trị kỳ vọng/thực tế, đọc stack trace và file `surefire-reports` của test đó |
-| `BUILD FAILURE` trước cả khi test chạy | Xem plugin/phase đầu tiên gặp lỗi, thường là cấu hình POM, dependency download hoặc compile |
-| Không tìm thấy JAR sau `compile` hoặc `test` | Hai phase này chưa đóng gói; chạy `mvn package` sau khi sửa hết lỗi |
-| JAR còn sau `mvn compile` | Có thể là file từ một lần `package` cũ; dùng `mvn clean compile` để so sánh chính xác |
-| `no main manifest attribute` khi `java -jar` | Chưa khai báo `Main-Class` cho JAR thông thường; dùng `java -cp ... vn.example.mavenfirst.App` theo ví dụ |
-| `ClassNotFoundException` khi chạy `java -cp` | Classpath hoặc tên đầy đủ `vn.example.mavenfirst.App` sai; dùng `jar tf` kiểm tra entry |
-| Lần chạy đầu tải rất nhiều file | Plugin/dependency chưa có trong local repository; kiểm tra kết nối và cấu hình repository nếu có lỗi tải |
+| `mvn: command not found` or `mvn is not recognized` | Maven is not installed or missing from `PATH`; rerun `mvn -version` after configuring |
+| `invalid target release: 17` or `release version 17 not supported` | Maven is running on too old a JDK; check `mvn -version` and `JAVA_HOME` |
+| `package vn.example.mavenfirst does not exist`, `cannot find symbol` | Package name, directory, or class name mismatch; verify file paths and case sensitivity |
+| `Tests run: 0` or no test report files | Tests not discovered, wrong directory/name, wrong annotation, or misconfigured Surefire/JUnit; check `CalculatorTest` and plugin versions |
+| Tests run but report `Failures: 1` | Compare expected vs. actual values, inspect the stack trace and `surefire-reports` for that test |
+| `BUILD FAILURE` before tests even run | Check the first plugin/phase that errored — usually POM syntax, dependency download, or compilation |
+| No JAR found after `compile` or `test` | Those phases do not package; run `mvn package` after fixing all errors |
+| JAR still present after `mvn compile` | Likely a leftover file from an earlier `package`; use `mvn clean compile` to compare accurately |
+| `no main manifest attribute` on `java -jar` | No `Main-Class` declared in plain JAR; run `java -cp ... vn.example.mavenfirst.App` as shown |
+| `ClassNotFoundException` on `java -cp` | Wrong classpath or fully qualified name `vn.example.mavenfirst.App`; inspect entries with `jar tf` |
+| First run downloads many files | Plugins/dependencies not yet in local repository; check network and repository config if downloads fail |
 
-Phân biệt các cách “bỏ qua test” để tránh hiểu nhầm:
+Distinguish the ways to "skip tests" to avoid misunderstandings:
 
-- `mvn -DskipTests package` thường vẫn biên dịch test nhưng bỏ **chạy** test.
-- `mvn -Dmaven.test.skip=true package` có thể bỏ cả **biên dịch lẫn thực thi** test (được Compiler/Surefire hỗ trợ).
+- `mvn -DskipTests package` normally still compiles tests while skipping test **execution**.
+- `mvn -Dmaven.test.skip=true package` can skip both test **compilation and execution** (supported by Compiler/Surefire).
 
-Hai lựa chọn này có thể cần trong tình huống đặc biệt, nhưng **không dùng để che lỗi** trong bài học: nếu bỏ chạy test, `BUILD SUCCESS` không chứng minh unit test đúng. Không xóa file báo cáo rồi kết luận test đã pass.
+Both options may be needed in special cases, but **never use them to hide failures** in exercises: when tests are skipped, `BUILD SUCCESS` does not prove unit tests are passing. Never delete report files and assume tests passed.
 
-## 10. Bài tập thực hành và tiêu chí hoàn thành
+## 10. Practice Exercises and Completion Criteria
 
-### Bài tập 1 — Đọc kết quả từng phase
+### Exercise 1 — Reading Outputs per Phase
 
-Lần lượt chạy `mvn clean compile`, `mvn clean test` và `mvn clean package`. Sau **mỗi lần**, tự điền bảng kiểm gồm: có `App.class` chưa, có `CalculatorTest.class` chưa, có test report chưa và có JAR chưa. Sau cùng so với bảng ở mục 6.3.
+Run `mvn clean compile`, `mvn clean test`, and `mvn clean package` in order. After **each run**, fill in a checklist table noting: whether `App.class` exists, whether `CalculatorTest.class` exists, whether test reports exist, and whether the JAR exists. Afterward, compare against the table in section 6.3.
 
-### Bài tập 2 — Phân biệt biên dịch và chạy chương trình
+### Exercise 2 — Distinguishing Compilation from Program Execution
 
-Sau `mvn clean compile`, chạy:
+After `mvn clean compile`, run:
 
 ~~~bash
 java -cp target/classes vn.example.mavenfirst.App
 ~~~
 
-Sau `mvn clean package`, chạy:
+After `mvn clean package`, run:
 
 ~~~bash
 java -cp target/maven-first-1.0.0.jar vn.example.mavenfirst.App
 ~~~
 
-Cả hai phải in `2 + 3 = 5`. Giải thích: lệnh đầu lấy bytecode trong thư mục class; lệnh sau lấy bytecode từ file JAR. Cả hai dùng cùng tên lớp có `main`.
+Both must print `2 + 3 = 5`. Explanation: the first reads bytecode from the classes directory; the second reads bytecode from the JAR file. Both specify the same class containing `main`.
 
-### Bài tập 3 — Kiểm tra giá trị của unit test
+### Exercise 3 — Verifying the Value of Unit Tests
 
-Cố tình thay `assertEquals(5, ...)` thành `assertEquals(99, ...)` và chạy `mvn clean package`. Ghi lại phase thất bại và file report chứa lý do. Khôi phục test, build lại, đối chiếu có JAR và hai test PASS.
+Intentionally change `assertEquals(5, ...)` to `assertEquals(99, ...)` and run `mvn clean package`. Note which phase fails and which report file contains the reason. Restore the test, rebuild, and confirm the JAR exists and both tests PASS.
 
-### Bài tập 4 — Thêm chức năng nhỏ
+### Exercise 4 — Adding a Small Feature
 
-Thêm phương thức sau vào `Calculator`:
+Add the following method to `Calculator`:
 
 ~~~java
 public static int multiply(int left, int right) {
@@ -485,12 +485,12 @@ public static int multiply(int left, int right) {
 }
 ~~~
 
-Đây là **đoạn thêm vào trong thân lớp `Calculator`**, không phải một chương trình Java độc lập. Viết thêm test `assertEquals(12, Calculator.multiply(3, 4));` vào lớp `CalculatorTest`, chạy `mvn clean test` và xác nhận số test tăng từ 2 lên 3. Chạy tiếp `mvn package` và kiểm tra JAR vẫn chứa `Calculator.class`.
+This is **a snippet added inside the `Calculator` class body**, not a standalone Java program. Add the test `assertEquals(12, Calculator.multiply(3, 4));` to `CalculatorTest`, run `mvn clean test`, and confirm the test count increases from 2 to 3. Then run `mvn package` and verify the JAR still contains `Calculator.class`.
 
-### Tự đánh giá
+### Self-Assessment
 
-Bạn hoàn thành bài khi có thể tự dựng lại cấu trúc `maven-first` từ đầu, chạy đúng ba lệnh, chỉ ra các file sinh ra, đọc báo cáo Surefire, mô tả một build bị chặn do test fail, và giải thích bằng lời của mình rằng:
+You have completed this lesson when you can rebuild the `maven-first` structure from scratch, run all three commands properly, point out the generated files, read Surefire reports, describe a build halted by a failing test, and explain in your own words:
 
-> `compile` tạo bytecode ứng dụng; `test` biên dịch/chạy test; `package` đi qua các phase cần thiết để đóng gói artifact. `clean` giúp loại kết quả cũ để quan sát lần build hiện tại rõ ràng.
+> `compile` produces application bytecode; `test` compiles and runs tests; `package` runs the required preceding phases to package the artifact. `clean` removes old outputs so the current build can be observed clearly.
 
-Nếu đã thực hiện được các bước đó, bạn có nền tảng thực tế để học tiếp về Maven dependency, plugin, lifecycle nâng cao và các dự án nhiều mô-đun.
+Once you have completed these steps, you have a practical foundation for learning Maven dependencies, plugins, advanced lifecycles, and multi-module projects.

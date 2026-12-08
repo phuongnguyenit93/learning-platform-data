@@ -1,16 +1,16 @@
-# Tạo, cập nhật và kiểm tra dependency lockfile trong Gradle
+# Creating, Updating, and Verifying Dependency Lockfiles in Gradle
 
-Trong một dự án Java, cùng một dòng dependency có thể cho ra những phiên bản khác nhau theo thời gian. Chẳng hạn, `implementation("org.apache.commons:commons-lang3:3.+")` yêu cầu **một phiên bản phù hợp thuộc nhánh 3.x**, không chỉ định một phiên bản cố định. Khi Maven repository xuất bản phiên bản mới, build ở máy khác hoặc trên CI có thể phân giải ra module version khác, kể cả khi source code và build script không đổi.
+In a Java project, the same dependency line can produce different versions over time. For example, `implementation("org.apache.commons:commons-lang3:3.+")` requests **a compatible version from the 3.x branch**, without specifying a fixed version. When a Maven repository publishes a new version, a build on another machine or on CI can resolve a different module version, even when source code and build scripts have not changed.
 
-**Dependency locking** là cơ chế của Gradle lưu lại **các phiên bản đã thực sự được phân giải** thành tệp `gradle.lockfile` và dùng trạng thái đó để kiểm tra, ràng buộc những lượt phân giải tiếp theo. Nhờ vậy, bạn có thể giữ dependency graph ổn định trong công việc hằng ngày, đồng thời **cập nhật có chủ đích** khi muốn nâng phiên bản.
+**Dependency locking** is Gradle's mechanism for saving **the versions actually resolved** into a `gradle.lockfile` file and using that state to check and constrain subsequent resolutions. This lets you keep the dependency graph stable in daily work while **updating intentionally** when you want to upgrade versions.
 
-Bài học này thuộc phần **Khóa và xác minh** của Build Tool Gradle. Nội dung hướng dẫn từ nguyên lý đến thực hành: bật khóa, tạo lockfile, đọc nội dung, cập nhật toàn bộ hay chọn lọc, xác minh trạng thái, tổ chức lockfiles trong multi-project, dùng `DEFAULT`/`STRICT`/`LENIENT`, phân biệt khóa phiên bản và xác minh checksum, xử lý lỗi thường gặp và đưa quy trình kiểm tra vào Git/CI.
+This lesson belongs to the **Locking and Verification** section of Gradle Build Tool. It guides you from principles to practice: enabling locking, creating lockfiles, reading their contents, updating all or selectively, verifying state, organizing lockfiles in multi-project builds, using `DEFAULT`/`STRICT`/`LENIENT`, distinguishing version locking from checksum verification, handling common errors, and integrating checks into Git/CI.
 
-> **Nguyên tắc cốt lõi:** Lockfile ghi **phiên bản dependency sau khi Gradle resolution**, không ghi byte hash của JAR, không thay thế khai báo dependency và không bảo đảm artifact cùng tọa độ là an toàn. Muốn kiểm tra tính toàn vẹn artifact, cần thêm **dependency verification**.
+> **Core principle:** A lockfile records **dependency versions after Gradle resolution**; it does not record JAR byte hashes, does not replace dependency declarations, and does not guarantee an artifact at the same coordinates is safe. To verify artifact integrity, you also need **dependency verification**.
 
-## 1. Dependency locking giải quyết vấn đề gì?
+## 1. What problem does dependency locking solve?
 
-Giả sử `build.gradle.kts` có:
+Suppose `build.gradle.kts` has:
 
 ```kotlin
 dependencies {
@@ -18,50 +18,50 @@ dependencies {
 }
 ```
 
-Đây là **notation minh họa**, không yêu cầu artifact `com.example:client` tồn tại. Nếu hai thời điểm resolution nhìn thấy các phiên bản khác nhau:
+This is **illustrative notation**, not requiring the `com.example:client` artifact to exist. If two resolution times see different versions:
 
 ```text
-Ngày A:
+Day A:
   requested: com.example:client:1.+
   resolved:  com.example:client:1.4
 
-Ngày B:
+Day B:
   requested: com.example:client:1.+
   resolved:  com.example:client:1.5
 ```
 
-Build có thể hành xử khác dù bạn không sửa source. Không chỉ dependency trực tiếp thay đổi: **transitive dependencies** cũng có thể bị nâng cấp bởi conflict resolution, platform constraints hoặc việc nhà phát hành cập nhật metadata.
+The build can behave differently even without source edits. Not only direct dependencies change: **transitive dependencies** can also be upgraded by conflict resolution, platform constraints, or publishers updating metadata.
 
-Khi locking đã được kích hoạt và trạng thái phù hợp được tạo, Gradle ghi phiên bản **đã chọn** vào lockfile. Ở lần resolution sau, phiên bản đó được ràng buộc, không tự trôi theo một release mới chỉ vì nó phù hợp với version selector động.
+Once locking is activated and proper state is created, Gradle writes the **selected** version to the lockfile. In later resolutions, that version is constrained and will not drift to a new release merely because it matches a dynamic version selector.
 
-### Có khóa nghĩa là đã “đóng băng” toàn bộ build chưa?
+### Does locking mean the entire build is "frozen"?
 
-Không. Lockfile không tự cố định:
+No. A lockfile does not automatically fix:
 
-- JDK/toolchain, Gradle Wrapper version, OS, compiler flags và môi trường build.
-- Nội dung của một artifact bị **thay đổi nhưng giữ nguyên version** (đặc biệt là các dependency dạng changing hoặc `-SNAPSHOT`).
-- File do project khác build, local file dependencies hoặc source dependencies được xử lý theo cơ chế riêng.
-- Gradle plugins và buildscript classpath **nếu chưa khóa riêng các configurations liên quan**.
-- Những configurations chưa được bật locking hoặc chưa từng được resolve trong lúc ghi lock.
+- JDK/toolchain, Gradle Wrapper version, OS, compiler flags, and build environment.
+- Contents of an artifact that **changes while keeping the same version** (especially changing or `-SNAPSHOT` dependencies).
+- Files built by another project, local file dependencies, or source dependencies handled by separate mechanisms.
+- Gradle plugins and the buildscript classpath **if the relevant configurations have not been locked separately**.
+- Configurations that do not have locking enabled or were never resolved when writing locks.
 
-Vì vậy cần kết hợp lockfile với Gradle Wrapper, source control, dependency verification, các phiên bản toolchain phù hợp và CI tests khi cần tính tái lập cao.
+Therefore, combine lockfiles with the Gradle Wrapper, source control, dependency verification, appropriate toolchain versions, and CI tests when high reproducibility is required.
 
-## 2. Phân biệt declared version, resolved version và locked version
+## 2. Distinguishing declared version, resolved version, and locked version
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| **Declared/requested** | `3.+`, `[3.16,4.0)`, `3.16.0` | Ràng buộc mà build author yêu cầu trong DSL/metadata |
-| **Resolved/selected** | `3.17.0` | Phiên bản Gradle thực sự chọn cho một configuration |
-| **Locked** | `org.apache.commons:commons-lang3:3.17.0` | Phiên bản đã được lưu trong lock state và dùng để kiểm tra resolution sau này |
-| **Artifact checksum** | SHA-256 của JAR | Dấu vân tay **nội dung bytes**, do dependency verification quản lý, không phải dependency locking |
+| **Declared/requested** | `3.+`, `[3.16,4.0)`, `3.16.0` | Constraint requested by the build author in DSL/metadata |
+| **Resolved/selected** | `3.17.0` | Version Gradle actually selected for a configuration |
+| **Locked** | `org.apache.commons:commons-lang3:3.17.0` | Version saved in lock state and used to check later resolutions |
+| **Artifact checksum** | SHA-256 of the JAR | **Byte-content** fingerprint, managed by dependency verification, not dependency locking |
 
-Một tuyên bố `implementation("g:a:1.0")` **không chắc làm resolved version luôn bằng 1.0**; các dependency khác hoặc constraints có thể khiến Gradle chọn 1.2.0 nếu các rules cho phép. Lockfile ghi bản **đã chọn**, không đơn giản copy số version ở build script.
+Declaring `implementation("g:a:1.0")` **does not guarantee the resolved version is always 1.0**; other dependencies or constraints can cause Gradle to pick 1.2.0 if rules allow. A lockfile records the **selected** version, rather than blindly copying the version number in the build script.
 
-Gradle dùng trạng thái khóa như một **strict version constraint** khi resolve: nếu build khai báo version mới không tương thích với phiên bản đã khóa, resolution thất bại và yêu cầu cập nhật lock state có chủ đích.
+Gradle uses lock state as a **strict version constraint** during resolution: if the build declares a new version incompatible with the locked version, resolution fails and requires an intentional lock-state update.
 
-### `version catalog` khác `gradle.lockfile`
+### `version catalog` differs from `gradle.lockfile`
 
-Trong `gradle/libs.versions.toml`, bạn có thể ghi:
+In `gradle/libs.versions.toml`, you might write:
 
 ```toml
 [versions]
@@ -71,17 +71,17 @@ commonsLang = "3.16.0"
 commons-lang3 = { module = "org.apache.commons:commons-lang3", version.ref = "commonsLang" }
 ```
 
-Version Catalog giúp **quản lý khai báo version tập trung**, nhưng không lưu toàn bộ các transitive modules đã được Gradle chọn cho mỗi resolved configuration. Lockfile mới là trạng thái khóa **sau resolution**. Hai cơ chế bổ sung nhau, không thay thế nhau.
+A Version Catalog helps **centralize version declarations**, but does not store every transitive module chosen by Gradle for each resolved configuration. The lockfile is the **post-resolution** lock state. The two mechanisms complement rather than replace each other.
 
-Tương tự, BOM/platform hoặc dependency constraints có thể giới hạn hay điều phối versions; chúng không tự tạo một lockfile trừ khi bạn bật locking và ghi lock state.
+Similarly, a BOM/platform or dependency constraints can bound or align versions; they do not automatically create a lockfile unless you enable locking and write lock state.
 
-## 3. Bật dependency locking đúng chỗ
+## 3. Enabling dependency locking in the right place
 
-Gradle bật locking theo **configuration**, bởi mỗi configuration là một dependency graph có thể resolve riêng. Với Java project, bạn thường quan tâm `compileClasspath`, `runtimeClasspath`, `testCompileClasspath`, `testRuntimeClasspath`, `annotationProcessor`, `testAnnotationProcessor`, v.v.
+Gradle enables locking per **configuration**, because each configuration is a dependency graph that can be resolved independently. For a Java project, you typically care about `compileClasspath`, `runtimeClasspath`, `testCompileClasspath`, `testRuntimeClasspath`, `annotationProcessor`, `testAnnotationProcessor`, etc.
 
-### Cách A: bật cho tất cả project configurations
+### Approach A: enable for all project configurations
 
-Trong `build.gradle.kts`:
+In `build.gradle.kts`:
 
 ```kotlin
 dependencyLocking {
@@ -89,13 +89,13 @@ dependencyLocking {
 }
 ```
 
-Đây là cách gọn cho project cần lưu trạng thái dependencies của các configurations **có thể resolve**. Khi một configuration chỉ là dependency bucket dùng để khai báo và không thể resolve, việc kích hoạt locking trên nó không tạo ra một lock state thực sự.
+This is concise for a project needing to save dependency state for **resolvable** configurations. When a configuration is merely a declarable dependency bucket and cannot be resolved, activating locking on it produces no actual lock state.
 
-**Lưu ý quan trọng:** `lockAllConfigurations()` trên project **không tự khóa `buildscript` configurations**. Đây cũng **không phải một lệnh tự phân giải mọi configuration**: lockfile chỉ ghi những configuration được giải quyết trong execution cụ thể.
+**Important note:** `lockAllConfigurations()` on a project **does not automatically lock `buildscript` configurations**. Nor is it **a command that automatically resolves every configuration**: the lockfile only records configurations resolved during a specific execution.
 
-### Cách B: chỉ khóa những configurations có chủ đích
+### Approach B: lock only targeted configurations
 
-Ví dụ với project đã áp dụng Java plugin:
+Example for a project with the Java plugin applied:
 
 ```kotlin
 configurations.named("compileClasspath") {
@@ -107,11 +107,11 @@ configurations.named("runtimeClasspath") {
 }
 ```
 
-Nếu chỉ bật hai configuration này, bạn không được giả định test classpaths hay annotation processor dependencies cũng đã bị khóa. Cách chọn lọc hữu ích khi bạn hiểu rõ quy trình CI nào resolve configuration nào, và muốn giảm phạm vi thay đổi.
+If you only enable these two configurations, do not assume test classpaths or annotation processor dependencies are locked as well. Selective locking is useful when you clearly know which CI workflows resolve which configurations and want to narrow the scope of change.
 
-### Tắt locking cho một configuration
+### Disabling locking for one configuration
 
-Khi build đã bật lock rộng nhưng một configuration không cần khóa:
+When a build has enabled broad locking yet one configuration does not need locking:
 
 ```kotlin
 configurations.named("someResolvableConfiguration") {
@@ -119,13 +119,13 @@ configurations.named("someResolvableConfiguration") {
 }
 ```
 
-Đoạn này là **mảnh ghép**, chỉ dùng khi configuration có tên đó đã được tạo và bạn có lý do hợp lệ để bỏ locking. Tránh vô hiệu hóa production runtimeClasspath chỉ để build đang lỗi có thể chạy: điều đó giấu đi sai lệch cần kiểm tra.
+This is a **fragment**, used only when a configuration with that name has already been created and you have a valid reason to skip locking. Avoid disabling production `runtimeClasspath` just so a failing build can run: that hides drift that needs inspection.
 
-## 4. Ví dụ chạy được: ứng dụng Java 17 với lockfile
+## 4. Runnable example: Java 17 application with a lockfile
 
-Để thấy trọn vòng đời **tạo → kiểm tra → cập nhật**, dùng một project Java độc lập, một external dependency đã có trên Maven Central và Gradle Wrapper. Ví dụ dùng **version cố định ban đầu**; locking vẫn hữu ích vì nó lưu graph được phân giải và giúp kiểm soát thay đổi. Phần sau sẽ bàn về dynamic version selectors.
+To see the full **create -> verify -> update** lifecycle, use a standalone Java project, an external dependency available on Maven Central, and the Gradle Wrapper. The example uses a **fixed initial version**; locking is still useful because it records the resolved graph and helps control changes. Dynamic version selectors are discussed later.
 
-### 4.1. Cấu trúc thư mục
+### 4.1. Directory structure
 
 ```text
 dependency-locking-demo/
@@ -142,15 +142,15 @@ dependency-locking-demo/
                 └── Main.java
 ```
 
-Cần Gradle Wrapper hợp lệ, JDK tương thích với Gradle version đang sử dụng và Java 17 toolchain sẵn có hoặc có thể được provision theo cấu hình môi trường. Cần internet hoặc Gradle cache phù hợp để tải Commons Lang từ Maven Central.
+A valid Gradle Wrapper, a JDK compatible with the Gradle version in use, and an available Java 17 toolchain (or environment-configured provisioning) are required. Internet access or an appropriate Gradle cache is needed to download Commons Lang from Maven Central.
 
-### 4.2. Tệp `settings.gradle.kts`
+### 4.2. The `settings.gradle.kts` file
 
 ```kotlin
 rootProject.name = "dependency-locking-demo"
 ```
 
-### 4.3. Tệp `build.gradle.kts` — đầy đủ
+### 4.3. Complete `build.gradle.kts` file
 
 ```kotlin
 plugins {
@@ -180,16 +180,16 @@ dependencyLocking {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `application` áp dụng Java plugin, thêm task `run` và các configurations cần thiết.
-- `mavenCentral()` là nơi Gradle tra dependencies ngoài.
-- Java toolchain chọn JDK dùng cho các task Java theo cấu hình build.
-- `implementation(...)` đưa Commons Lang vào compile/runtime classpaths phù hợp.
-- `lockAllConfigurations()` kích hoạt locking trên các project configurations, **không tự resolve chúng**.
-- Chưa có `gradle.lockfile` thì phải thực hiện bước tạo lock state; ở chế độ mặc định, việc thiếu state mới không tự tạo lock nếu không có thao tác ghi.
+- `application` applies the Java plugin, adding the `run` task and required configurations.
+- `mavenCentral()` is where Gradle looks up external dependencies.
+- Java toolchain selects the JDK used for Java tasks per the build configuration.
+- `implementation(...)` places Commons Lang on the appropriate compile/runtime classpaths.
+- `lockAllConfigurations()` activates locking on project configurations, **without resolving them by itself**.
+- Without `gradle.lockfile`, you must perform the lock-creation step; in default mode, missing state does not automatically create a lock without a write operation.
 
-### 4.4. Tệp `src/main/java/demo/Main.java`
+### 4.4. The `src/main/java/demo/Main.java` file
 
 ```java
 package demo;
@@ -204,9 +204,9 @@ public final class Main {
 }
 ```
 
-`StringUtils.capitalize("gradle")` trả `"Gradle"`. Chương trình không cần `test` dependency hay annotation processor nên ví dụ tập trung vào một module bên ngoài.
+`StringUtils.capitalize("gradle")` returns `"Gradle"`. The program needs no `test` dependency or annotation processor, so the example focuses on a single external module.
 
-### 4.5. Lệnh kiểm tra ban đầu
+### 4.5. Initial verification commands
 
 Linux/macOS:
 
@@ -222,33 +222,33 @@ PowerShell:
 .\gradlew.bat run --quiet
 ```
 
-Khi build hợp lệ, **stdout do Java Main tạo ra** là:
+When the build is valid, **stdout produced by Java Main** is:
 
 ```text
 Hello Gradle
 ```
 
-`run` đang dùng dependencies đã resolve cho application runtime. Có thể có console output riêng từ Gradle hoặc cảnh báo của môi trường; hai từ `Hello Gradle` là kết quả cần xác minh từ Java source.
+`run` uses the dependencies resolved for the application runtime. There may be separate Gradle console output or environment warnings; the two words `Hello Gradle` are the result to verify from the Java source.
 
-Chạy `run` lần đầu khi **chưa có lockfile** trong `DEFAULT` mode không có nghĩa khóa đã được viết. Phải dùng bước `--write-locks` để sinh state.
+Running `run` the first time when **no lockfile exists yet** in `DEFAULT` mode does not mean locks were written. You must use the `--write-locks` step to generate state.
 
-## 5. Tạo `gradle.lockfile` lần đầu bằng `--write-locks`
+## 5. Creating `gradle.lockfile` for the first time with `--write-locks`
 
-Từ root project ví dụ:
+From the example project root:
 
 ```bash
 ./gradlew dependencies --write-locks --console=plain
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\gradlew.bat dependencies --write-locks --console=plain
 ```
 
-Task `dependencies` là **báo cáo dependency graph**, không phải task compile; khi kết hợp `--write-locks` nó buộc resolve các configurations phù hợp và cho Gradle ghi trạng thái khóa của những configuration được resolve.
+The `dependencies` task is a **dependency graph report**, not a compile task; combined with `--write-locks`, it forces resolution of eligible configurations and lets Gradle write the lock state of the resolved configurations.
 
-Sau khi lệnh thành công, kỳ vọng có tệp:
+After the command succeeds, expect the file:
 
 ```text
 dependency-locking-demo/
@@ -258,7 +258,7 @@ dependency-locking-demo/
 └── src/...
 ```
 
-Trong ví dụ chỉ có một external module, một **đoạn minh họa** của `gradle.lockfile` có thể giống:
+In an example with only one external module, an **illustrative snippet** of `gradle.lockfile` might look like:
 
 ```properties
 # This is a Gradle generated file for dependency locking.
@@ -268,165 +268,165 @@ org.apache.commons:commons-lang3:3.16.0=compileClasspath,runtimeClasspath,testCo
 empty=annotationProcessor,testAnnotationProcessor
 ```
 
-**Không coi khối này là bản lockfile đảm bảo đúng từng dòng** cho mọi version Gradle/Java plugin. Danh sách configurations được ghi và dòng `empty` phụ thuộc configurations thực sự được giải quyết và có bật locking; thứ tự các entries/configurations được Gradle sắp xếp để dễ diff. Hãy đọc **file thật được Gradle tạo** trong project.
+**Do not treat this block as a line-for-line guaranteed lockfile** for every Gradle/Java plugin version. The list of recorded configurations and the `empty` line depend on the configurations actually resolved and enabled for locking; entry/configuration ordering is sorted by Gradle for clean diffs. Read **the actual file generated by Gradle** in your project.
 
-### Cách đọc từng dòng
+### How to read each line
 
-Một dòng dạng:
+A line of the form:
 
 ```text
 group:artifact:version=configuration1,configuration2
 ```
 
-nghĩa là artifact `group:artifact:version` có trong **resolved graph** của các configurations được liệt kê. Một dòng `empty=annotationProcessor,testAnnotationProcessor` nói các configurations ấy được ghi nhận là **không có external modules** trong resolution đó.
+means artifact `group:artifact:version` is present in the **resolved graph** of the listed configurations. A line `empty=annotationProcessor,testAnnotationProcessor` states those configurations were recorded as **having no external modules** in that resolution.
 
-Không nên sửa `empty=` bằng tay để cố làm configuration “hợp lệ”, cũng không nên tự gõ module version trong lockfile. **Gradle là nơi sinh và cập nhật trạng thái khóa.**
+Do not manually edit `empty=` to force a configuration to look "valid," nor manually type module versions into the lockfile. **Gradle is what generates and updates lock state.**
 
-### Chưa thấy lockfile thì kiểm tra gì?
+### What to check if no lockfile appears?
 
-- `dependencyLocking { lockAllConfigurations() }` đã được áp dụng đúng **project** chưa?
-- Task vừa chạy có thực sự resolve một configuration **có khóa** hay không?
-- Bạn đang ở root project nào? Với multi-project, lockfile có thể nằm ở **thư mục của subproject**.
-- Lệnh có thất bại trong quá trình resolution không? Gradle **không ghi lock state nếu build thất bại**.
-- Dùng `dependencies --configuration runtimeClasspath --write-locks` để kiểm tra riêng một configuration khi cần, nhưng nhớ cách đó **không khóa luôn tất cả configurations khác**.
+- Was `dependencyLocking { lockAllConfigurations() }` applied to the right **project**?
+- Did the task you ran actually resolve a **locked** configuration?
+- Which project root are you in? In a multi-project build, the lockfile may be in a **subproject directory**.
+- Did the command fail during resolution? Gradle **does not write lock state if the build fails**.
+- Use `dependencies --configuration runtimeClasspath --write-locks` to inspect a single configuration when needed, but remember that **does not lock all other configurations**.
 
-**Điều không nên làm:** tạo một file `gradle.lockfile` rỗng bằng tay rồi coi như đã khóa. File có định dạng và semantics cụ thể, phải được tạo qua quá trình resolution.
+**What not to do:** create an empty `gradle.lockfile` manually and treat it as locked. The file has specific format and semantics and must be produced through resolution.
 
-## 6. `--write-locks` chỉ lưu những configurations đã được resolve
+## 6. `--write-locks` only saves configurations that were resolved
 
-Đây là một bẫy rất thường gặp. `--write-locks` **không biến mọi dependency declaration thành entry** nếu configuration không được resolve trong lượt chạy.
+This is a very common trap. `--write-locks` **does not turn every dependency declaration into an entry** if the configuration was not resolved during that run.
 
-Ví dụ:
+For example:
 
 ```bash
 ./gradlew compileJava --write-locks
 ```
 
-Lệnh này có thể ghi lock state cho **compileClasspath** và các configurations khác được Gradle thực sự yêu cầu, nhưng **không bảo đảm runtimeClasspath, testRuntimeClasspath hoặc annotationProcessor của các source sets khác đều được resolve**.
+This command may write lock state for **`compileClasspath`** and other configurations Gradle actually needed, yet **does not guarantee `runtimeClasspath`, `testRuntimeClasspath`, or `annotationProcessor` of other source sets were resolved**.
 
-Tương tự:
+Similarly:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath --write-locks
 ```
 
-chỉ chủ động xem/resolve runtimeClasspath; nếu sau đó bật `STRICT` cho test configurations mà chưa tạo state tương ứng, build có thể fail khi test cần resolve một cấu hình chưa có khóa.
+only proactively inspects/resolves `runtimeClasspath`; if you later enable `STRICT` for test configurations without generating their corresponding state, the build can fail when tests need to resolve an unlocked configuration.
 
-### Cách khuyến nghị cho một Java project
+### Recommended approach for a Java project
 
 ```bash
 ./gradlew dependencies --write-locks
 ```
 
-Khi dùng Java plugin/Gradle CLI bình thường, task `dependencies` xem nhiều **resolvable configurations** trong project đó. Nhưng đừng suy từ tên task rằng **mọi** custom configuration/variant được plugin nội bộ tạo ra cũng luôn được giải. Với những configuration đặc biệt, hãy chỉ định:
+When using the Java plugin and normal Gradle CLI, the `dependencies` task inspects many **resolvable configurations** in that project. However, do not infer from the task name that **every** custom configuration/variant created by internal plugins is always resolved. For special configurations, specify them explicitly:
 
 ```bash
 ./gradlew dependencies --configuration someConfiguration --write-locks
 ```
 
-**Lưu ý:** tên `someConfiguration` chỉ là placeholder; thay bằng một resolvable configuration tồn tại thật.
+**Note:** `someConfiguration` is only a placeholder; replace it with an actual resolvable configuration.
 
-### Tránh resolve tất cả configurations tùy tiện
+### Avoid blindly resolving every configuration
 
-Một số ecosystems có configurations chỉ hợp lệ trên một hệ điều hành, một kiến trúc CPU hoặc môi trường có toolchain nhất định. Việc ép resolve mọi configuration có thể dẫn đến lỗi không liên quan. Hãy chọn các configurations **thực sự dùng trong build/CI** và thiết kế quy trình khóa phù hợp.
+Some ecosystems have configurations valid only on a particular OS, CPU architecture, or environment with specific toolchains. Forcing resolution of every configuration can trigger unrelated errors. Pick the configurations **actually used in build/CI** and design an appropriate locking workflow.
 
-Nếu cần custom task để resolve nhiều configurations, tài liệu Gradle có ví dụ `resolveAndLockAll`; phải cân nhắc Configuration Cache vì truy cập `configurations` trực tiếp từ task action không tương thích với mô hình isolated task actions. Trong phần lớn Java project, báo cáo `dependencies` và các task thực tế đã đủ.
+If a custom task is needed to resolve multiple configurations, Gradle documentation shows a `resolveAndLockAll` example; consider Configuration Cache compatibility since accessing `configurations` directly from a task action is incompatible with the isolated task actions model. In most Java projects, the `dependencies` report and real tasks suffice.
 
-## 7. Kiểm tra `gradle.lockfile` bằng Git ngay sau khi tạo
+## 7. Checking `gradle.lockfile` with Git right after creation
 
-Với repository Git:
+With a Git repository:
 
 ```bash
 git status --short
 git diff -- gradle.lockfile
 ```
 
-Khi file **chưa được Git track**, `git diff -- gradle.lockfile` có thể **không hiển thị nội dung** dù file đã có. `git status --short` sẽ cho bạn biết đó là file mới `?? gradle.lockfile`. Sau khi kiểm tra nội dung và quyết định commit:
+When the file is **not yet tracked by Git**, `git diff -- gradle.lockfile` may **display no content** even though the file exists. `git status --short` shows it as a new file `?? gradle.lockfile`. After inspecting its content and deciding to commit:
 
 ```bash
 git add gradle.lockfile
 git diff --cached -- gradle.lockfile
 ```
 
-Thực hiện `git commit` theo quy trình của nhóm; đây là hướng dẫn, bài học không tự commit.
+Run `git commit` according to your team's workflow; this is guidance, and the lesson does not auto-commit.
 
-**Lockfile nên được commit vào source control.** Nếu chỉ có ở máy developer mà không có trên CI, bạn không có cùng baseline để kiểm tra các dependencies. Đừng thêm `gradle.lockfile` vào `.gitignore` theo thói quen bỏ qua mọi file chứa chữ “lock”.
+**The lockfile should be committed to source control.** If it only exists on a developer's machine and not on CI, you lack a shared baseline to validate dependencies. Do not add `gradle.lockfile` to `.gitignore` out of a habit of ignoring anything containing the word "lock."
 
-Không nên commit những tệp khác chỉ vì `git add .` khi repository có secrets hoặc artifacts chưa được kiểm tra. Với bài demo, `git add gradle.lockfile` là lựa chọn rõ phạm vi.
+Do not commit unrelated files via `git add .` when a repository contains secrets or unreviewed artifacts. For the demo, `git add gradle.lockfile` is clearly scoped.
 
-## 8. Chạy build với lock state đã có: điều gì được kiểm tra?
+## 8. Running a build with existing lock state: what is checked?
 
-Sau khi tạo lockfile, chạy:
+After creating the lockfile, run:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew clean run
 ```
 
-Trong `DEFAULT` lock mode, khi Gradle resolve một configuration **đã có lock state**, nó áp dụng phiên bản khóa và kiểm tra sự nhất quán:
+In `DEFAULT` lock mode, when Gradle resolves a configuration **that already has lock state**, it applies the locked versions and checks consistency:
 
-1. Các module/version đã khóa phải khớp với resolved graph tương ứng.
-2. Một locked module bị thiếu hoặc version không phù hợp sẽ dẫn đến lỗi resolution.
-3. Resolved graph không được có thêm external dependencies ngoài lock state tương ứng.
-4. Nếu khai báo trực tiếp phiên bản **không tương thích** với locked version, dependency constraints có thể xung đột.
+1. Locked modules/versions must match the corresponding resolved graph.
+2. A missing locked module or incompatible version causes a resolution error.
+3. The resolved graph must not contain extra external dependencies outside the corresponding lock state.
+4. If a declared version is **incompatible** with the locked version, dependency constraints can conflict.
 
-Bởi thế, build thành công ở một configuration đã khóa chứng tỏ **resolution của configuration đó tuân theo lock state**. Nó **không chứng minh** những configuration chưa được resolve trong lượt build cũng đã được kiểm tra.
+Thus, a build succeeding for a locked configuration proves **that configuration's resolution complied with the lock state**. It **does not prove** that configurations not resolved during that build were checked.
 
-### Ví dụ đối chiếu declared và locked version
+### Example comparing declared and locked version
 
-Giả sử lockfile giữ:
+Suppose the lockfile holds:
 
 ```text
 org.apache.commons:commons-lang3:3.16.0=...
 ```
 
-Bạn sửa trong DSL thành:
+You change the DSL to:
 
 ```kotlin
 implementation("org.apache.commons:commons-lang3:3.17.0")
 ```
 
-Nhưng **chưa cập nhật lockfile**. Trong Gradle locking mặc định, locked `3.16.0` hoạt động như strict constraint; khai báo trực tiếp `3.17.0` yêu cầu một bản mới hơn, dẫn đến xung đột resolution. Đó là **cơ chế bảo vệ**, không phải Gradle “quên tải bản mới”.
+Without **updating the lockfile**. Under default Gradle locking, locked `3.16.0` acts as a strict constraint; directly declaring `3.17.0` requests a newer version, causing a resolution conflict. That is a **protective mechanism**, not Gradle "forgetting to download the new version."
 
-Sửa đúng bằng thao tác cập nhật khóa đã được review, không xóa lockfile hoặc tắt locking để vượt lỗi.
+Fix it properly with a reviewed lock update, not by deleting the lockfile or disabling locking to bypass the error.
 
-Một tình huống ngược lại đáng nhớ: nếu khai báo trực tiếp yêu cầu bản `3.16.0` nhưng lockfile chứa `3.17.0`, Gradle có thể giữ bản `3.17.0` do constraint của lockfile vẫn thỏa yêu cầu phiên bản thấp hơn. Đây là lý do phải kiểm tra **resolved version**, không chỉ nhìn `implementation("...")`.
+An opposite case worth remembering: if the direct declaration asks for `3.16.0` while the lockfile contains `3.17.0`, Gradle may keep `3.17.0` because the lockfile's constraint still satisfies the lower version request. This is why you must check the **resolved version**, not just glance at `implementation("...")`.
 
-## 9. Cập nhật toàn bộ lock state bằng `--write-locks`
+## 9. Updating the entire lock state with `--write-locks`
 
-Khi bạn chủ động muốn giải resolution theo các rules hiện tại (ví dụ mới đổi dependency declarations, nâng constraints hoặc muốn chọn bản mới cho dynamic selector), dùng:
+When you intentionally want to solve resolution according to current rules (e.g., after changing dependency declarations, raising constraints, or wanting to select a newer version for a dynamic selector), use:
 
 ```bash
 ./gradlew dependencies --write-locks
 ```
 
-**Tác dụng:** những configurations thực sự được resolve sẽ ghi lại lock state mới. Với các configurations được resolve, trạng thái khóa cũ có thể bị cập nhật/thay thế.
+**Effect:** configurations actually resolved write their new lock state. For those resolved configurations, old lock state may be updated/replaced.
 
-**Không nhầm với lệnh chỉ kiểm tra.** `--write-locks` là thao tác **có thể ghi file trong repository**. Nếu chỉ cần kiểm tra build/CI, không truyền flag này.
+**Do not confuse with a read-only check command.** `--write-locks` is an operation **that can write repository files**. If you only need to verify build/CI, do not pass this flag.
 
-Đối với thay đổi lớn, quy trình nên là:
+For major changes, the workflow should be:
 
-1. Sửa `build.gradle.kts` hoặc `libs.versions.toml`/dependency constraints theo mục tiêu.
-2. Chạy `./gradlew dependencies --write-locks` ở project liên quan.
-3. So `git diff` và kiểm tra version nào đổi, dependency transitive nào thêm/bỏ.
-4. Chạy compile, test, runtime smoke tests và kiểm tra security/licensing nếu cần.
-5. Commit **cả thay đổi declaration lẫn lockfile** trong một pull request có lý do nâng cấp.
+1. Edit `build.gradle.kts` or `libs.versions.toml`/dependency constraints as intended.
+2. Run `./gradlew dependencies --write-locks` on the relevant project.
+3. Inspect `git diff` to see which versions changed and which transitive dependencies were added/removed.
+4. Run compile, tests, runtime smoke tests, and security/licensing checks if required.
+5. Commit **both the declaration change and the lockfile** in a pull request explaining the upgrade.
 
-**Đừng chạy `--write-locks` theo thói quen mỗi lần CI build.** Việc đó có thể ghi đè baseline thay vì kiểm tra drift và làm một dependency update không được duyệt thành “kết quả mới được chấp nhận”.
+**Do not run `--write-locks` routinely on every CI build.** Doing so can overwrite the baseline instead of checking for drift and turn an unapproved dependency update into the "newly accepted result."
 
-## 10. Cập nhật **có chọn lọc** bằng `--update-locks`
+## 10. **Selective** updates with `--update-locks`
 
-Gradle có CLI flag:
+Gradle has a CLI flag:
 
 ```bash
 ./gradlew dependencies --update-locks org.apache.commons:commons-lang3
 ```
 
-`--update-locks` nhận danh sách **`group:name`**, không nhận `group:name:version`; có thể phân cách nhiều modules bằng dấu phẩy. Nó **ngầm bao gồm việc ghi lock state** như `--write-locks`, nhưng dùng khóa hiện có để **giữ những module khác** ở version đã khóa, ngoại trừ các module được phép update và thay đổi bắt buộc bởi các resolution rules.
+`--update-locks` takes a list of **`group:name`**, not `group:name:version`; multiple modules can be separated by commas. It **implicitly includes writing lock state** like `--write-locks`, while using existing locks to **hold other modules** at their locked versions, except for modules permitted to update and changes forced by resolution rules.
 
-Ví dụ nâng Commons Lang trong demo:
+Example upgrading Commons Lang in the demo:
 
-**Bước A — sửa khai báo:**
+**Step A — edit the declaration:**
 
 ```kotlin
 dependencies {
@@ -434,13 +434,13 @@ dependencies {
 }
 ```
 
-**Bước B — chỉ định update module:**
+**Step B — target the module update:**
 
 ```bash
 ./gradlew dependencies --update-locks org.apache.commons:commons-lang3
 ```
 
-**Bước C — kiểm tra:**
+**Step C — verify:**
 
 ```bash
 ./gradlew dependencies --configuration compileClasspath
@@ -448,21 +448,21 @@ dependencies {
 ./gradlew clean run
 ```
 
-**Bước D — review lockfile:**
+**Step D — review the lockfile:**
 
 ```bash
 git diff -- build.gradle.kts gradle.lockfile
 ```
 
-Trong ví dụ, lock entry của Commons Lang phải chuyển từ `3.16.0` sang `3.17.0` ở những configurations đã được resolve/cập nhật tương ứng. Với dependencies khác, Gradle cố giữ khóa cũ nhưng **các transitive modules vẫn có thể bị ảnh hưởng** nếu resolution constraints bắt buộc — không hứa rằng chỉ đúng một dòng thay đổi trong mọi graph.
+In the example, the lock entry for Commons Lang should move from `3.16.0` to `3.17.0` in the correspondingly resolved/updated configurations. For other dependencies, Gradle tries to preserve old locks, though **transitive modules can still be affected** if resolution constraints require it — there is no promise that strictly one line will change in every graph.
 
-### Nhiều modules trong một lệnh
+### Multiple modules in one command
 
 ```bash
 ./gradlew dependencies --update-locks org.slf4j:slf4j-api,org.apache.commons:commons-lang3
 ```
 
-Các pattern wildcard Gradle cho phép khi cập nhật:
+Wildcard patterns Gradle allows when updating:
 
 ```text
 org.apache.commons:*
@@ -470,53 +470,53 @@ org.apache.commons:*
 org.springframework.spring*:spring*
 ```
 
-Dùng wildcard khi thực sự muốn một **nhóm** modules được phép update; với PR bảo trì nhỏ, chọn group:name cụ thể thường làm diff dễ review hơn.
+Use wildcards when you genuinely want a **group** of modules allowed to update; for small maintenance PRs, picking specific `group:name` makes diffs easier to review.
 
-### Tại sao `--update-locks` vẫn có thể lỗi?
+### Why can `--update-locks` still fail?
 
-- Module được target không xuất hiện trong graph của configuration đang resolve; lệnh không có gì để nâng cho configuration đó.
-- Build khai báo hoặc constraints **không cho phép** version mới.
-- Repository không có artifact/metadata tương ứng.
-- Một capability conflict, variant mismatch hoặc dependency verification failure vẫn tồn tại.
-- Một module liên quan bị khóa ở version không tương thích và các resolution rules không thể đáp ứng tất cả constraints.
+- The targeted module does not appear in the graph of the resolving configuration; the command has nothing to upgrade for that configuration.
+- Build declarations or constraints **do not permit** the new version.
+- The repository lacks the corresponding artifact/metadata.
+- A capability conflict, variant mismatch, or dependency verification failure still exists.
+- A related module is locked at an incompatible version and resolution rules cannot satisfy all constraints.
 
-Vì thế, selective update **không phải lệnh ép mọi dependency thành phiên bản bất kỳ**. Nó chỉ cho phép Gradle giải lại theo các rules hiện có trong phạm vi update.
+Therefore, selective update **is not a command to force any dependency to an arbitrary version**. It only permits Gradle to re-solve under current rules within the update scope.
 
-## 11. Quy trình demo “khóa cũ gây lỗi, sau update thì pass”
+## 11. Demo workflow: "old lock causes failure, passes after update"
 
-Sau khi đã có `gradle.lockfile` lưu `3.16.0`:
+Once `gradle.lockfile` stores `3.16.0`:
 
-1. Đổi version trong `build.gradle.kts` từ `3.16.0` thành `3.17.0`.
-2. Chạy `./gradlew dependencies --configuration runtimeClasspath` **không có** `--write-locks`/`--update-locks`. Kỳ vọng Gradle báo conflict giữa version mới và lock cũ ở configuration đang được kiểm tra.
-3. Chạy `./gradlew dependencies --update-locks org.apache.commons:commons-lang3`. Vì task `dependencies` có thể resolve nhiều configurations trong **project hiện tại**, Gradle cập nhật các lock entries tương ứng.
-4. Chạy lại `./gradlew dependencies --configuration compileClasspath` và `--configuration runtimeClasspath` không có update flags.
-5. Chạy `./gradlew clean run --quiet`, chương trình vẫn in `Hello Gradle`.
-6. Review `git diff -- build.gradle.kts gradle.lockfile` và commit hai thay đổi cùng nhau.
+1. Change the version in `build.gradle.kts` from `3.16.0` to `3.17.0`.
+2. Run `./gradlew dependencies --configuration runtimeClasspath` **without** `--write-locks`/`--update-locks`. Expect Gradle to report a conflict between the new version and the old lock in the inspected configuration.
+3. Run `./gradlew dependencies --update-locks org.apache.commons:commons-lang3`. Because the `dependencies` task can resolve multiple configurations in **the current project**, Gradle updates the corresponding lock entries.
+4. Re-run `./gradlew dependencies --configuration compileClasspath` and `--configuration runtimeClasspath` without update flags.
+5. Run `./gradlew clean run --quiet`; the program still prints `Hello Gradle`.
+6. Review `git diff -- build.gradle.kts gradle.lockfile` and commit both changes together.
 
-Điều kiểm chứng được là: **trước update, build bị chặn khi declared version không còn tương thích với lock; sau update hợp lệ, resolved version và lock state khớp nhau**. Không cần phụ thuộc vào một text lỗi chính xác vì thông báo chi tiết có thể khác theo Gradle version.
+What is verified: **before updating, the build is blocked when the declared version is no longer compatible with the lock; after a valid update, the resolved version and lock state match**. Do not rely on exact error text since detailed messages can vary across Gradle versions.
 
-Không nên cố test xung đột bằng một module vô danh/tọa độ chưa từng tồn tại trên repository, vì lúc đó lỗi có thể là **artifact not found**, không phải locking conflict.
+Do not test conflicts with a nonexistent module/coordinates not published in repositories, as the error could be **artifact not found** rather than a locking conflict.
 
-## 12. Chế độ `DEFAULT`, `STRICT` và `LENIENT`
+## 12. `DEFAULT`, `STRICT`, and `LENIENT` modes
 
-Gradle cung cấp `LockMode`. Các mode này khác nhau về cách xử lý lock state thiếu hoặc dependency graph thay đổi.
+Gradle provides `LockMode`. These modes differ in how they handle missing lock state or dependency graph changes.
 
-| LockMode | Khi đã có lock state | Khi configuration bật locking nhưng chưa có state | Phù hợp |
+| LockMode | When lock state exists | When a locked configuration has no state | Suitable for |
 | --- | --- | --- | --- |
-| `DEFAULT` | Pin versions và kiểm tra graph phải khớp lock state | Không yêu cầu phải tồn tại state cho mọi configuration | Workflow thông thường sau khi đã tạo lockfile |
-| `STRICT` | Giữ kiểm tra như DEFAULT | **Fail resolution** nếu configuration locked không có state | CI/repository yêu cầu mọi locked configuration phải có baseline |
-| `LENIENT` | Giữ dynamic versions trong phạm vi lock nhưng cho phép thay đổi graph linh hoạt hơn | Không có cùng mức enforcement với STRICT | Thử nghiệm/nightly có chủ đích, không nên làm mặc định cho release |
+| `DEFAULT` | Pins versions and checks graph matches lock state | Does not require state to exist for every configuration | Normal workflow after creating the lockfile |
+| `STRICT` | Keeps checks like DEFAULT | **Fails resolution** if a locked configuration lacks state | CI/repositories requiring every locked configuration to have a baseline |
+| `LENIENT` | Keeps dynamic versions within lock scope while allowing more flexible graph changes | Does not have the same enforcement level as STRICT | Intentional experiments/nightlies; should not be the default for releases |
 
-Theo tài liệu Gradle, `LENIENT` có thể cho phép **thêm/bớt dependencies** và thay đổi transitive versions trong những tình huống mà DEFAULT sẽ fail; nó **không** mang lại độ nghiêm ngặt của STRICT.
+Per Gradle documentation, `LENIENT` can allow **adding/removing dependencies** and changing transitive versions in situations where `DEFAULT` would fail; it **does not** provide the strictness of `STRICT`.
 
-### Khai báo mode trong Kotlin DSL
+### Declaring the mode in Kotlin DSL
 
-Ví dụ bổ sung vào `build.gradle.kts`:
+Example addition to `build.gradle.kts`:
 
 ```kotlin
 import org.gradle.api.artifacts.dsl.LockMode
 
-// ... plugins/repositories/dependencies ở phần còn lại của file.
+// ... plugins/repositories/dependencies in the rest of the file.
 
 dependencyLocking {
     lockAllConfigurations()
@@ -524,36 +524,36 @@ dependencyLocking {
 }
 ```
 
-`LockMode` thuộc `org.gradle.api.artifacts.dsl`. Khi dùng nguyên đoạn trong file, đặt `import` ở **đầu file**, trước `plugins`. Kotlin DSL hiện đại có thể dùng cú pháp assignment `lockMode = LockMode.STRICT` cho Gradle `Property`; cách `.set(...)` là rõ ràng về kiểu.
+`LockMode` belongs to `org.gradle.api.artifacts.dsl`. When using the snippet in a file, place `import` at the **top of the file**, before `plugins`. Modern Kotlin DSL can use assignment syntax `lockMode = LockMode.STRICT` for Gradle `Property`; `.set(...)` is explicit about types.
 
-**Thứ tự triển khai an toàn:** bật locking, **tạo đủ lock state**, commit file rồi mới dùng STRICT để enforce trên mọi configuration cần kiểm tra. Nếu bật STRICT ngay nhưng chạy `dependencies` không resolve được một configuration cần khóa hoặc file bị thiếu, lần resolution liên quan sẽ fail — đúng với mục tiêu STRICT.
+**Safe rollout order:** enable locking, **generate complete lock state**, commit the file, and only then use `STRICT` to enforce across every configuration needing verification. If you enable `STRICT` immediately yet running `dependencies` fails to resolve a configuration needing locking or the file is missing, that resolution will fail — as `STRICT` intends.
 
-### Không nên dùng `LENIENT` để “sửa lỗi”
+### Do not use `LENIENT` to "fix errors"
 
-Nếu một nâng cấp dependency làm DEFAULT fail, giải pháp bình thường là **review thay đổi và cập nhật lockfile**. Đổi `lockMode` sang LENIENT có thể cho phép drift mà bạn định khóa ngay từ đầu.
+If a dependency upgrade makes `DEFAULT` fail, the normal fix is **reviewing the change and updating the lockfile**. Switching `lockMode` to `LENIENT` can permit the very drift you intended to lock against.
 
-Tương tự, STRICT không làm các configurations được lock **tự động resolve**. Nó chỉ yêu cầu lock state tồn tại **khi một configuration đã bật locking được resolve**.
+Similarly, `STRICT` does not make locked configurations **automatically resolve**. It only requires lock state to exist **when a configuration with locking enabled is resolved**.
 
-## 13. Multi-project: mỗi project có lockfile riêng
+## 13. Multi-project: each module has its own lockfile
 
-Xét:
+Consider:
 
 ```text
 repo/
 ├── settings.gradle.kts
 ├── build.gradle.kts
-├── gradle.lockfile              # Nếu root có locked/resolved dependencies
+├── gradle.lockfile              # If root has locked/resolved dependencies
 ├── api/
 │   ├── build.gradle.kts
-│   └── gradle.lockfile          # Trạng thái của :api
+│   └── gradle.lockfile          # State of :api
 └── app/
     ├── build.gradle.kts
-    └── gradle.lockfile          # Trạng thái của :app
+    └── gradle.lockfile          # State of :app
 ```
 
-Gradle mặc định dùng **một `gradle.lockfile` cho mỗi project/subproject**, chứ không phải một file cho toàn repository. Nếu `:app` phụ thuộc `:api`, mỗi project có thể có những resolvable configurations và external transitive dependencies khác nhau, vì vậy trạng thái khóa cũng khác.
+Gradle defaults to **one `gradle.lockfile` per project/subproject**, rather than a single file for the entire repository. If `:app` depends on `:api`, each project can have different resolvable configurations and external transitive dependencies, so their lock states differ too.
 
-Một `build.gradle.kts` của subproject:
+A subproject `build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -569,46 +569,46 @@ dependencyLocking {
 }
 ```
 
-Đây là **mảnh ghép minh họa**; không bắt buộc các subprojects đều dùng `java-library`. Điểm quan trọng là locking được áp dụng **đúng project** có configurations cần khóa.
+This is an **illustrative fragment**; subprojects are not required to use `java-library`. The key point is applying locking to **the right project** whose configurations need locking.
 
-### Cảnh báo: root `dependencies` không bao trùm mọi subproject
+### Warning: root `dependencies` does not cover every subproject
 
 ```bash
 ./gradlew dependencies --write-locks
 ```
 
-thường chạy task `dependencies` của **root project**, không tự chạy báo cáo cho toàn bộ subprojects. Trong repository nhiều module, muốn tạo/cập nhật lock state cho cả `:api` và `:app`, yêu cầu rõ:
+typically runs the `dependencies` task of the **root project**, and does not automatically run reports for all subprojects. In a multi-module repository, to create/update lock state for both `:api` and `:app`, request them explicitly:
 
 ```bash
 ./gradlew :api:dependencies :app:dependencies --write-locks
 ```
 
-Hoặc chạy lần lượt:
+Or run them sequentially:
 
 ```bash
 ./gradlew :api:dependencies --write-locks
 ./gradlew :app:dependencies --write-locks
 ```
 
-Dùng đường dẫn tuyệt đối `:api:dependencies` thay vì phụ thuộc vào cơ chế task selector từ thư mục làm việc.
+Use absolute paths `:api:dependencies` rather than relying on working-directory task selector behavior.
 
-Khi chỉ nâng một dependency ở `:app`, có thể chọn:
+When upgrading a dependency only in `:app`, you can choose:
 
 ```bash
 ./gradlew :app:dependencies --update-locks org.apache.commons:commons-lang3
 ```
 
-Nhưng nếu `:api` cũng resolve dependency đó và cần update lock state, phải giải/ghi lại `:api` có chủ đích. Một file lock trong `:app` không tự sửa file lock của `:api`.
+However, if `:api` also resolves that dependency and needs its lock state updated, you must intentionally resolve/write `:api`. A lockfile in `:app` does not modify `:api`'s lockfile.
 
-### Included builds, `buildSrc` và build logic
+### Included builds, `buildSrc`, and build logic
 
-Composite builds/included builds và `buildSrc` có thể có **cấu trúc project/configuration riêng**. Không được nghĩ lockfile của root build tự quản lý mọi external dependency của build logic; hãy xác định build nào thực sự resolve classpath nào và áp dụng locking phù hợp trong build tương ứng.
+Composite builds/included builds and `buildSrc` can have their **own project/configuration structures**. Do not assume the root build's lockfile automatically manages every external dependency of build logic; identify which build actually resolves which classpath and apply locking appropriately within that build.
 
-Đặc biệt, `plugins { ... }` và buildscript classpaths có cơ chế resolution riêng so với main source set dependencies. Nếu mục tiêu là khóa plugin/build logic, phải đọc đúng phần Gradle plugin management và buildscript locking thay vì chỉ bật `lockAllConfigurations()` ở `:app`.
+In particular, `plugins { ... }` and buildscript classpaths have separate resolution mechanisms from main source set dependencies. If the goal is locking plugins/build logic, consult Gradle's plugin management and buildscript locking sections rather than only enabling `lockAllConfigurations()` on `:app`.
 
-## 14. Khóa riêng buildscript classpath
+## 14. Locking the buildscript classpath separately
 
-Một số legacy/convention build scripts dùng:
+Some legacy/convention build scripts use:
 
 ```kotlin
 buildscript {
@@ -626,27 +626,27 @@ buildscript {
 }
 ```
 
-Đây là **mảnh ghép minh họa**: `com.example:legacy-build-plugin:1.0` không phải artifact được xác nhận tồn tại; chỉ dùng với plugin thực tế tương thích. Ý nghĩa là: `buildscript.configurations.classpath` cần được bật locking **riêng** nếu muốn khóa classpath của chính build script.
+This is an **illustrative fragment**: `com.example:legacy-build-plugin:1.0` is not a verified existing artifact; use only with compatible real plugins. The point is that `buildscript.configurations.classpath` needs locking enabled **separately** if you want to lock the classpath of the build script itself.
 
-File lock tương ứng thường có tên:
+The corresponding lockfile is normally named:
 
 ```text
 buildscript-gradle.lockfile
 ```
 
-Khác với project dependency state thông thường:
+Distinct from normal project dependency state:
 
 ```text
 gradle.lockfile
 ```
 
-Khi muốn ghi buildscript lock state, phải kích hoạt giải buildscript configuration với `--write-locks`; một lệnh dành cho source dependencies không nhất thiết giải/ghi đủ mọi plugin-resolution route.
+When writing buildscript lock state, you must trigger resolution of the buildscript configuration with `--write-locks`; a command targeting source dependencies will not necessarily resolve/write all plugin-resolution routes.
 
-**Giới hạn:** locking project configurations không đồng nghĩa toàn bộ plugin versions trong `plugins { }` đã được khóa giống main dependency graph. Hãy cố định plugin versions trong `settings.gradle.kts`/version catalog và kiểm tra cơ chế plugin verification/metadata thích hợp.
+**Limitation:** locking project configurations does not mean all plugin versions in `plugins { }` are locked like the main dependency graph. Pin plugin versions in `settings.gradle.kts`/version catalogs and check appropriate plugin verification/metadata mechanisms.
 
-## 15. File format: mỗi entry nói điều gì?
+## 15. File format: what does each entry say?
 
-Một lockfile Gradle hiện đại có dạng:
+A modern Gradle lockfile looks like:
 
 ```text
 # This is a Gradle generated file for dependency locking.
@@ -657,28 +657,28 @@ org.apache.commons:commons-lang3:3.17.0=compileClasspath,runtimeClasspath
 empty=annotationProcessor
 ```
 
-Đây là **ví dụ format**, không phải output của project demo vì demo không dùng Guava. Các dòng không phải câu lệnh Gradle DSL; đó là **dữ liệu khóa**:
+This is a **format example**, not output from the demo project since the demo does not use Guava. The lines are not Gradle DSL statements; they are **lock data**:
 
-- `com.google.guava:guava:33.2.1-jre`: module và phiên bản đã được chọn.
-- `=compileClasspath,runtimeClasspath`: các configurations chứa module đó trong lock state.
-- `empty=annotationProcessor`: một configuration được ghi nhận là không có external modules.
-- Header ghi chú đây là file Gradle tạo và cần đưa vào source control.
+- `com.google.guava:guava:33.2.1-jre`: module and selected version.
+- `=compileClasspath,runtimeClasspath`: configurations containing that module in lock state.
+- `empty=annotationProcessor`: a configuration recorded as having no external modules.
+- The header notes this file is Gradle-generated and expected in source control.
 
-Lockfile thường sắp xếp các dependencies và configurations theo thứ tự để diff dễ review. **Không tự đổi format, xóa dòng `empty` hoặc sửa version bằng tay**. Một thao tác manual edit có thể khiến lockfile không khớp resolution graph và gây lỗi khó đoán.
+The lockfile generally sorts dependencies and configurations alphabetically so diffs are easy to review. **Do not manually change the format, delete `empty` lines, or edit versions by hand.** Manual edits can cause the lockfile to mismatch the resolution graph and produce unpredictable errors.
 
-### Legacy lockfiles cần lưu ý khi nâng Gradle
+### Legacy lockfiles to watch for when upgrading Gradle
 
-Các Gradle rất cũ từng lưu **mỗi locked configuration một file** ở `gradle/dependency-locks/`. Gradle 6.4+ dùng định dạng **một lockfile mỗi project**, nhưng vẫn hỗ trợ đọc dạng cũ trong giai đoạn chuyển tiếp.
+Very old Gradle versions stored **one file per locked configuration** under `gradle/dependency-locks/`. Gradle 6.4+ uses the **one lockfile per project** format, while still supporting reading the old format during transition.
 
-Theo hướng dẫn nâng cấp Gradle 9.x, việc đọc **legacy dependency lock files** đã bị deprecate và **Gradle 10 sẽ không đọc chúng**. Khi bảo trì repository cũ, dùng `--write-locks`/`--update-locks` để chuyển dần sang định dạng mới; phải resolve **đủ các configurations** cần migrate, không chỉ một task tình cờ.
+According to Gradle 9.x upgrade guides, reading **legacy dependency lock files** is deprecated and **Gradle 10 will not read them**. When maintaining older repositories, use `--write-locks`/`--update-locks` to migrate gradually to the new format; make sure to resolve **all configurations** needing migration, not just one incidental task.
 
-Không tự xóa các lockfiles cũ trước khi đã tạo được và xác minh file mới cho tất cả configurations quan trọng.
+Do not delete old lockfiles before generating and verifying the new file for all important configurations.
 
-## 16. Lockfile tùy biến vị trí: khi nào mới nên làm?
+## 16. Custom lockfile locations: when should you actually do it?
 
-Mặc định `gradle.lockfile` ở root **của từng project** giúp người khác dễ biết phải tìm ở đâu. Gradle cho phép cấu hình vị trí lockfile khi có lý do hợp lệ, ví dụ build có nhiều Scala binary versions cần các bộ dependencies khác nhau.
+Defaulting to `gradle.lockfile` at the root **of each project** makes it obvious where to look. Gradle lets you configure the lockfile location when there is a valid reason, such as builds with multiple Scala binary versions needing distinct dependency sets.
 
-Đoạn bổ sung minh họa:
+Illustrative additional snippet:
 
 ```kotlin
 val binaryFlavor = "standard"
@@ -688,13 +688,13 @@ dependencyLocking {
 }
 ```
 
-Khi dùng thật, mỗi project/buildscript cần lockfile riêng để tránh ghi đè state của nhau. Đừng thay đường dẫn theo timestamp hay dữ liệu ngẫu nhiên: làm vậy phá tính ổn định và khiến CI khó biết file nào phải được commit.
+In real usage, each project/buildscript needs its own lockfile to avoid overwriting each other's state. Do not vary the path by timestamp or random data: that breaks stability and makes it hard for CI to know which file should be committed.
 
-Các build profiles có lock states riêng cần được định nghĩa thật rõ. Một `gradle.lockfile` đơn nhất chỉ đại diện cho những configurations và resolution inputs đã được ghi; nếu cùng project thay đổi dependencies theo `-Penv=prod`/OS/feature flags, cần thiết kế locking để không ghi đè vô tình giữa các môi trường không tương thích.
+Build profiles with separate lock states must be defined clearly. A single `gradle.lockfile` only represents the recorded configurations and resolution inputs; if the same project changes dependencies based on `-Penv=prod`/OS/feature flags, design locking so incompatible environments do not accidentally overwrite one another.
 
-## 17. `ignoredDependencies`: linh hoạt nhưng ảnh hưởng tính tái lập
+## 17. `ignoredDependencies`: flexible, yet affects reproducibility
 
-Gradle cho phép bỏ một số dependency khỏi lock state:
+Gradle lets you exclude certain dependencies from lock state:
 
 ```kotlin
 dependencyLocking {
@@ -703,51 +703,51 @@ dependencyLocking {
 }
 ```
 
-Đây là **ví dụ chính sách giả định**. Các module khớp pattern này sẽ không được ghi/kiểm tra theo lock state, dù dependencies transitive của chúng vẫn có thể được ghi nếu không bị ignore riêng.
+This is a **hypothetical policy example**. Modules matching this pattern are not recorded/checked in lock state, although their transitive dependencies may still be recorded unless ignored separately.
 
-Điều cần hiểu:
+Things to understand:
 
-- Pattern dùng `group:name`; wildcard có thể ở cuối group/name.
-- `*:* ` không phải cú pháp được chấp nhận để bỏ khóa toàn bộ.
-- Các ignored dependencies được áp dụng theo project scope đến các configurations đã bật khóa.
-- Bỏ qua một dependency không có nghĩa bỏ qua transitive dependencies của nó.
-- Tính reproducibility giảm nếu một dependency không được khóa có version động.
+- Patterns use `group:name`; wildcards can appear at the end of group/name.
+- `*:*` is not an accepted syntax to disable all locking.
+- Ignored dependencies apply within the project scope to configurations with locking enabled.
+- Ignoring a dependency does not mean ignoring its transitive dependencies.
+- Reproducibility decreases if an unlocked dependency has a dynamic version.
 
-Nếu mục tiêu của bạn là các builds nhất quán để phát hành, **tránh ignore cho dependency cốt lõi**. Đừng dùng `ignoredDependencies` như cách nhanh để làm mất một dòng đang gây conflict; cần giải thích tác động và xin review.
+If your goal is consistent release builds, **avoid ignoring core dependencies**. Do not use `ignoredDependencies` as a quick hack to make a conflicting line disappear; explain the impact and request review.
 
-## 18. Dependency locking khác Dependency Verification
+## 18. Dependency locking differs from Dependency Verification
 
-Hai khái niệm này thường cùng xuất hiện nhưng **đảm nhiệm câu hỏi khác nhau**:
+These two concepts often appear together, yet **answer different questions**:
 
-| Cơ chế | Câu hỏi trả lời | File thường gặp |
+| Mechanism | Question answered | Common file |
 | --- | --- | --- |
-| Dependency locking | **Những phiên bản module nào được phép resolve?** | `gradle.lockfile` trong từng project |
-| Dependency verification | **Artifact/metadata tải được có đúng checksum/chữ ký đã tin cậy không?** | `gradle/verification-metadata.xml` |
-| Version catalog | **Nhóm khai báo version/alias như thế nào?** | `gradle/libs.versions.toml` |
-| Gradle Wrapper | **Dùng Gradle distribution/version nào?** | `gradle/wrapper/gradle-wrapper.properties` |
-| Dependency cache | **Đã tải artifact/metadata nào ở máy này?** | Gradle user home cache, không thay thế lockfile |
+| Dependency locking | **Which module versions are permitted to resolve?** | `gradle.lockfile` in each project |
+| Dependency verification | **Do downloaded artifacts/metadata match trusted checksums/signatures?** | `gradle/verification-metadata.xml` |
+| Version catalog | **How are version declarations/aliases grouped?** | `gradle/libs.versions.toml` |
+| Gradle Wrapper | **Which Gradle distribution/version is run?** | `gradle/wrapper/gradle-wrapper.properties` |
+| Dependency cache | **Which artifacts/metadata have been downloaded on this machine?** | Gradle user home cache, does not replace lockfile |
 
-Giả sử module bị xuất bản lại với **cùng tọa độ và version nhưng bytes khác**. Dependency locking có thể vẫn hài lòng vì module version không đổi. **Dependency verification** mới là lớp bảo vệ checksum/signature nếu được cấu hình đúng.
+Suppose a module is republished with **the same coordinates and version, yet different bytes**. Dependency locking can still be satisfied because the module version has not changed. **Dependency verification** is the layer protecting checksums/signatures when properly configured.
 
-Để khởi tạo dependency verification metadata, Gradle có lệnh như:
+To bootstrap dependency verification metadata, Gradle provides a command like:
 
 ```bash
 ./gradlew --write-verification-metadata sha256 dependencies
 ```
 
-Nó tạo/cập nhật `gradle/verification-metadata.xml` khi các artifacts/metadata được resolve qua Gradle. **Kiểm tra kỹ file đó trước khi commit:** việc bootstrap checksum ban đầu **tin vào những artifact đang có ở repository**, nên nếu đã bị thay bằng phiên bản độc hại thì ghi checksum tự động không làm artifact trở nên đáng tin.
+It creates/updates `gradle/verification-metadata.xml` when artifacts/metadata are resolved through Gradle. **Inspect that file carefully before committing:** initial checksum bootstrapping **trusts the artifacts currently in the repository**, so if an artifact was already replaced with a malicious version, auto-recording checksums does not make it trustworthy.
 
-**Không nhầm CLI:**
+**Do not confuse CLI flags:**
 
-- `--write-locks`: cập nhật phiên bản module đã resolve vào `gradle.lockfile`.
-- `--update-locks g:a`: cập nhật có chọn lọc một số module trong khóa.
-- `--write-verification-metadata sha256`: ghi checksum artifact/metadata để phục vụ verification.
+- `--write-locks`: writes resolved module versions into `gradle.lockfile`.
+- `--update-locks g:a`: selectively updates specific modules in locks.
+- `--write-verification-metadata sha256`: writes artifact/metadata checksums for verification.
 
-Một repository có thể dùng **cả khóa và xác minh** để bảo vệ tốt hơn; hai file phải được review theo quy trình phù hợp.
+A repository can use **both locking and verification** for stronger protection; both files must be reviewed through an appropriate process.
 
-## 19. Dynamic versions và changing dependencies: cảnh báo quan trọng
+## 19. Dynamic versions and changing dependencies: an important warning
 
-Ví dụ dynamic selector:
+Dynamic selector example:
 
 ```kotlin
 dependencies {
@@ -755,21 +755,21 @@ dependencies {
 }
 ```
 
-Sau khi có lockfile, dynamic selector này được ràng buộc vào selected version theo lock state trong các configurations đã khóa. Để nâng version có chủ đích, chạy `--update-locks org.apache.commons:commons-lang3` hoặc toàn bộ `--write-locks`, rồi review.
+Once a lockfile exists, this dynamic selector is bound to the selected version in the lock state within locked configurations. To upgrade intentionally, run `--update-locks org.apache.commons:commons-lang3` or full `--write-locks`, then review.
 
-Với một dependency `1.0-SNAPSHOT` hoặc dependency được đánh dấu `changing`, nhà phát hành có thể thay **artifact content** nhưng giữ group/name/version. Lockfile chỉ khóa **tọa độ/version**, không khóa nội dung bytes của changing module. Gradle docs cảnh báo khi ghi lock state chứa changing dependencies vì tính tái lập không được đảm bảo.
+For a `1.0-SNAPSHOT` dependency or one marked `changing`, a publisher can alter **artifact content** while keeping group/name/version. A lockfile only locks **coordinates/version**, not the byte contents of a changing module. Gradle docs warn when writing lock state containing changing dependencies because reproducibility is not guaranteed.
 
-**Khuyến nghị:**
+**Recommendations:**
 
-1. Với production releases, ưu tiên versions rõ ràng và tránh changing modules trừ khi thật sự cần.
-2. Nếu cần dynamic versions cho thử nghiệm, khóa lại trong CI/release workflow và cập nhật theo PR riêng.
-3. Dùng dependency verification và repository policies khi cần tính toàn vẹn/supply-chain safety.
-4. Không suy rằng `--refresh-dependencies` tự cập nhật lockfile. Flag này **refresh trạng thái dependency metadata/cache**, không phải lệnh viết khóa; khi khóa hợp lệ vẫn ràng buộc version selection.
-5. `--offline` không biến một artifact chưa có trong local Gradle cache thành available; khóa phiên bản và cache tải artifact là hai vấn đề khác nhau.
+1. For production releases, prefer explicit versions and avoid changing modules unless truly necessary.
+2. If dynamic versions are needed for experiments, lock them in CI/release workflows and update via separate PRs.
+3. Use dependency verification and repository policies when integrity/supply-chain safety is needed.
+4. Do not assume `--refresh-dependencies` automatically updates the lockfile. This flag **refreshes dependency metadata/cache state**, not write locks; when a lock is valid, it still constrains version selection.
+5. `--offline` does not make an artifact missing from the local Gradle cache available; locking versions and caching downloaded artifacts are two separate matters.
 
-## 20. Cách xác minh lockfile trong CI
+## 20. How to verify lockfiles in CI
 
-Mục tiêu CI là **phát hiện lệch**, không âm thầm tạo khóa mới. Một pipeline Java đơn giản có thể chạy:
+CI's goal is to **detect drift**, not silently generate new locks. A simple Java pipeline can run:
 
 ```bash
 ./gradlew dependencies --console=plain
@@ -777,9 +777,9 @@ Mục tiêu CI là **phát hiện lệch**, không âm thầm tạo khóa mới.
 ./gradlew run --quiet
 ```
 
-Các lệnh giả định project demo dùng Application plugin và `Main` có sẵn. `dependencies` chủ động kiểm tra dependency graphs của project hiện tại; compile/test/run kiểm tra hành vi thực. **Không thêm `--write-locks` vào các bước này**, vì như vậy CI có thể cho phép lock state bị viết lại và che đi sai lệch.
+These commands assume the demo project uses the Application plugin and has `Main`. `dependencies` proactively checks the dependency graphs of the current project; compile/test/run check actual behavior. **Do not add `--write-locks` to these steps**, as doing so allows CI to overwrite lock state and mask drift.
 
-Nếu muốn chặt chẽ hơn, sau khi khóa đầy đủ các configurations cần thiết và đưa file vào Git, bật:
+To be stricter, after locking all needed configurations and putting the file into Git, enable:
 
 ```kotlin
 import org.gradle.api.artifacts.dsl.LockMode
@@ -790,189 +790,189 @@ dependencyLocking {
 }
 ```
 
-Nhớ đặt `import` ở đầu file, không chèn giữa plugins. STRICT giúp CI fail khi một configuration có locking nhưng thiếu lock state.
+Remember to place `import` at the top of the file, not between plugins. `STRICT` helps CI fail when a configuration with locking enabled lacks lock state.
 
-### Kiểm tra Git có file khóa trong repo
+### Checking Git tracks the lockfile in the repo
 
 ```bash
 git status --short
 git ls-files gradle.lockfile
 ```
 
-Trong multi-project, các lockfiles con có thể được liệt kê bằng các pattern hoặc lệnh liệt kê file của Git tùy cấu trúc repository. Điều cần xác nhận là **đúng lockfiles đã được commit**, không chỉ tồn tại trong workspace local.
+In a multi-project build, subproject lockfiles can be listed using Git file-listing patterns or commands depending on repository structure. What needs confirmation is that **the right lockfiles are committed**, not merely present in the local workspace.
 
-`git diff --exit-code -- gradle.lockfile` có thể hữu ích để chắc rằng một bước **không được phép ghi file** đã không sửa một file tracked. Nhưng nó **không thay thế verification dependency graph**, và không phát hiện mọi file mới untracked. Lệnh đúng để kiểm tra compliance là **Gradle resolution khi bật locking**, chứ không phải chỉ xem Git diff.
+`git diff --exit-code -- gradle.lockfile` can be useful to verify that a step **not permitted to write files** did not modify a tracked file. However, it **does not replace dependency graph verification**, and does not catch newly untracked files. The proper check for compliance is **Gradle resolution with locking enabled**, not just inspecting Git diffs.
 
 ### Multi-project CI
 
-Thay vì chỉ chạy root:
+Instead of running only root:
 
 ```bash
 ./gradlew :api:dependencies :app:dependencies --console=plain
 ./gradlew :api:build :app:build --console=plain
 ```
 
-Chỉ ví dụ nếu các subprojects `:api`, `:app` tồn tại và có các tasks đó. Với repository nhiều plugins/custom source sets, lựa chọn task giúp resolve toàn bộ các configurations release/test quan trọng. Nếu CI không bao giờ resolve một configuration, nó không thể kiểm tra lock state của configuration đó bằng cách tình cờ chạy task khác.
+Only an example if subprojects `:api` and `:app` exist and have those tasks. For repositories with many plugins/custom source sets, select tasks that resolve all important release/test configurations. If CI never resolves a configuration, it cannot verify that configuration's lock state by incidentally running other tasks.
 
-## 21. Quy trình review PR nâng dependency chuẩn
+## 21. Standard PR review workflow for dependency upgrades
 
-Một pull request nâng dependencies tốt nên có các phần:
+A good dependency-upgrade pull request should cover:
 
-1. **Lý do cập nhật:** lỗi bảo mật, bug fix, compatibility hoặc chủ đích nâng tính năng.
-2. **Thay đổi DSL/catalog:** những phiên bản trực tiếp được khai báo mới.
-3. **Lệnh update dùng:** `--update-locks g:a` khi chọn lọc hoặc `--write-locks` khi cập nhật có phạm vi rộng.
-4. **Lockfile diff:** module nào thay version, xuất hiện hoặc biến mất, có transitive modules nào thay đổi bất ngờ không?
-5. **Phạm vi projects/configurations:** root, `:app`, `:lib`, test, annotationProcessor, buildscript nếu liên quan.
-6. **Tương thích:** compile/test/runtime checks trên JDK và Gradle Wrapper phù hợp.
-7. **An toàn:** dependency verification, nguồn artifact, licensing/vulnerability review khi chính sách yêu cầu.
-8. **Không có thay đổi ngoài phạm vi:** lockfile khác không bị sửa tình cờ, source/artifacts/secrets không lẫn vào commit.
+1. **Reason for update:** security fix, bug fix, compatibility, or intentional feature upgrade.
+2. **DSL/catalog changes:** new direct versions declared.
+3. **Update command used:** `--update-locks g:a` when selective or `--write-locks` for broad updates.
+4. **Lockfile diff:** which modules changed versions, appeared, or disappeared; did any transitive modules change unexpectedly?
+5. **Project/configuration scope:** root, `:app`, `:lib`, test, `annotationProcessor`, buildscript if relevant.
+6. **Compatibility:** compile/test/runtime checks on the target JDK and Gradle Wrapper.
+7. **Safety:** dependency verification, artifact origin, licensing/vulnerability review when policy requires.
+8. **No out-of-scope changes:** other lockfiles not modified accidentally; no unreviewed sources/artifacts/secrets in the commit.
 
-Lập luận quan trọng: **“Lockfile đổi vì tôi chạy build” không phải lý do đủ để chấp nhận dependency upgrade.** Cần giải thích tại sao các versions được chọn mới là chủ đích.
+Important principle: **"The lockfile changed because I ran a build" is not a sufficient reason to accept a dependency upgrade.** You must explain why the new selected versions are intentional.
 
-Một cách tổ chức bảo trì dễ review là **mỗi PR một nhóm nâng cấp nhỏ**, tránh trộn nâng Gradle Wrapper/JDK/plugin/JUnit và hàng chục transitive versions khi không có nhu cầu. Với cập nhật bảo mật khẩn cấp, selective update cùng test phù hợp có thể giảm nguy cơ.
+An easy-to-review maintenance habit is **one small upgrade group per PR**, avoiding mixing Gradle Wrapper/JDK/plugin/JUnit upgrades and dozens of transitive versions when unnecessary. For urgent security updates, selective updates with proper tests can reduce risk.
 
-## 22. Những thông báo lỗi thường gặp
+## 22. Common error messages
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra và khắc phục |
+| Symptom | Possible cause | How to inspect and resolve |
 | --- | --- | --- |
-| `Cannot find a version of ...` sau khi đổi declared version | Lock state vẫn ràng buộc version cũ không tương thích | Kiểm tra `dependencyInsight`, rồi cập nhật khóa có chủ đích |
-| Báo lock state thiếu trong `STRICT` mode | Configuration đang được resolve chưa có lock state | Chạy `dependencies --write-locks`/task liên quan để tạo state, review và commit |
-| Resolved graph chứa dependency mới ngoài lock | Build script/plugin/metadata thêm dependency, lockfile chưa update | Xác định nguồn mới, cập nhật có review thay vì tắt locking |
-| Lockfile còn module mà resolution không có | Dependency bị gỡ/loại hoặc graph thay đổi | Chạy update lock với scope đúng và xem diff, không xóa tay |
-| `--write-locks` không tạo file | Không có resolvable configuration locked được resolve, hoặc lệnh fail | Kiểm tra plugin, configuration, command scope và errors |
-| `--write-locks` ghi root nhưng không ghi subproject | Chỉ chạy root `dependencies` | Chạy `:subproject:dependencies --write-locks` cụ thể |
-| Sau selective update vẫn có version khác đổi | Transitive constraints/version conflict buộc thay đổi liên quan | So `dependencyInsight` và diff, kiểm tra compatibility |
-| `--update-locks g:a` không đổi gì | Version declaration/constraints không cho phép bản mới hoặc configuration không chứa module | Kiểm tra module và resolved graph, chọn đúng configuration |
-| `--refresh-dependencies` không nâng bản đã khóa | Refresh cache không thay lock state | Dùng `--update-locks`/`--write-locks` nếu muốn nâng |
-| CI pass dù thiếu lockfile ở một cấu hình | DEFAULT không fail nếu configuration chưa có state, hoặc CI chưa resolve config | Dùng STRICT sau khi tạo khóa đầy đủ và test đúng configurations |
-| SNAPSHOT có nội dung khác dù version không đổi | Locking không khóa bytes | Tránh changing deps cho release; dùng verification |
-| Dependency verification fail nhưng lockfile vẫn đúng | Artifact checksum/signature không khớp metadata | Điều tra nguồn artifact, không tắt verification tùy tiện |
-| Build chạy offline không tải được dependency khóa | Artifact chưa có local cache | Cấp cache hoặc online resolution đúng repository |
-| Legacy `gradle/dependency-locks/` gây cảnh báo khi nâng Gradle 9 | Định dạng lock cũ đang bị deprecate | Migrate sang per-project `gradle.lockfile`, resolve đầy đủ |
-| `implementation` được khóa nhưng buildscript plugin vẫn thay version | Project locking không bao phủ buildscript/plugin management mặc định | Khóa/điều phối plugin versions riêng theo đúng Gradle mechanism |
-| Project dependency không có dòng GAV trong lock như external module | Locking mô hình hóa resolved external modules theo configuration | Xem Gradle project dependencies và các external transitives thật sự resolve |
-| Version Catalog đổi nhưng lockfile chưa khác | Configuration chưa resolve hoặc locked version vẫn thỏa constraint | Xem selected versions và nhiệm vụ đang chạy |
-| `empty=...` bị xem là rác | Đây là lock state cho configuration không có module | Không xóa tay; để Gradle quản lý |
+| `Cannot find a version of ...` after changing declared version | Lock state still constrains an incompatible old version | Check `dependencyInsight`, then intentionally update locks |
+| Missing lock state reported in `STRICT` mode | Resolving configuration lacks lock state | Run `dependencies --write-locks`/relevant task to create state, review, and commit |
+| Resolved graph contains new dependency outside lock | Build script/plugin/metadata added a dependency; lockfile not updated | Identify new source, update with review rather than disabling locking |
+| Lockfile still has module absent from resolution | Dependency removed/excluded or graph changed | Run lock update with proper scope and review diff; do not hand-delete |
+| `--write-locks` creates no file | No locked resolvable configuration was resolved, or command failed | Check plugins, configurations, command scope, and errors |
+| `--write-locks` writes root but not subproject | Only ran root `dependencies` | Run specific `:subproject:dependencies --write-locks` |
+| After selective update, other versions also changed | Transitive constraints/version conflicts forced related changes | Check `dependencyInsight` and diff; test compatibility |
+| `--update-locks g:a` changed nothing | Version declaration/constraints disallow new version, or configuration lacks module | Check module and resolved graph; pick the right configuration |
+| `--refresh-dependencies` does not upgrade locked version | Cache refresh does not change lock state | Use `--update-locks`/`--write-locks` if you want to upgrade |
+| CI passes despite missing lockfile for one config | `DEFAULT` does not fail if config lacks state, or CI never resolved config | Use `STRICT` after creating complete locks and test right configurations |
+| SNAPSHOT has different bytes despite unchanged version | Locking does not lock bytes | Avoid changing deps for releases; use verification |
+| Dependency verification fails while lockfile still matches | Artifact checksum/signature mismatches metadata | Investigate artifact source; do not disable verification lightly |
+| Offline build cannot fetch locked dependency | Artifact missing from local cache | Populate cache or resolve online against valid repository |
+| Legacy `gradle/dependency-locks/` warns when upgrading to Gradle 9 | Old lock format is deprecated | Migrate to per-project `gradle.lockfile`, resolving completely |
+| `implementation` locked, yet buildscript plugin changes version | Project locking does not cover buildscript/plugin management by default | Lock/pin plugin versions separately via proper Gradle mechanisms |
+| Project dependency has no GAV line in lock like external module | Locking models resolved external modules per configuration | Inspect Gradle project dependencies and actually resolved external transitives |
+| Version Catalog changed, yet lockfile did not | Configuration not resolved or locked version still satisfies constraint | Inspect selected versions and tasks executed |
+| `empty=...` mistaken for junk | This is lock state for a configuration with no modules | Do not delete manually; let Gradle manage it |
 
-**Đừng đoán nguyên nhân chỉ từ một câu lỗi rút gọn.** Dùng `dependencies --configuration ...`, `dependencyInsight`, log `--info` hoặc `--stacktrace` khi cần. Khi lỗi liên quan verification, xem báo cáo verification riêng.
+**Do not guess the cause from a single truncated error line.** Use `dependencies --configuration ...`, `dependencyInsight`, `--info` logs, or `--stacktrace` when needed. When errors involve verification, consult the separate verification report.
 
-## 23. Cách phân biệt các lệnh thường bị dùng sai
+## 23. Distinguishing commonly misused commands
 
-| Lệnh | Việc thực hiện | Có chủ động ghi lockfile? |
+| Command | What it does | Actively writes lockfile? |
 | --- | --- | --- |
-| `./gradlew dependencies` | Hiển thị graphs và kiểm tra khóa hiện có cho configurations được resolve | **Không**, nếu không kèm write flags |
-| `./gradlew dependencies --write-locks` | Resolve rồi tạo/cập nhật trạng thái khóa | **Có** |
-| `./gradlew dependencies --update-locks g:a` | Cho phép cập nhật một module được chọn, ghi trạng thái mới | **Có**, ngầm write locks |
-| `./gradlew compileJava` | Biên dịch Java source, resolve compile dependencies cần thiết | **Không** nếu không kèm write flags |
-| `./gradlew test` | Biên dịch/chạy test và resolve dependencies liên quan | **Không** nếu không kèm write flags |
-| `./gradlew dependencies --refresh-dependencies` | Refresh resolution/cache metadata khi cần | **Không** cập nhật lock state |
-| `./gradlew dependencies --offline` | Dùng metadata/artifacts cache hiện có | **Không**, và có thể fail nếu cache thiếu |
-| `./gradlew dependencies --write-verification-metadata sha256` | Sinh checksum metadata để xác minh artifact | **Không phải** viết dependency lockfile |
+| `./gradlew dependencies` | Displays graphs and checks existing locks for resolved configurations | **No**, without write flags |
+| `./gradlew dependencies --write-locks` | Resolves and creates/updates lock state | **Yes** |
+| `./gradlew dependencies --update-locks g:a` | Allows updating selected modules, writing new state | **Yes**, implies write locks |
+| `./gradlew compileJava` | Compiles Java source, resolving needed compile dependencies | **No**, without write flags |
+| `./gradlew test` | Compiles/runs tests and resolves related dependencies | **No**, without write flags |
+| `./gradlew dependencies --refresh-dependencies` | Refreshes resolution/cache metadata when needed | **No**, does not update lock state |
+| `./gradlew dependencies --offline` | Uses existing cache metadata/artifacts | **No**, and can fail if cache is missing items |
+| `./gradlew dependencies --write-verification-metadata sha256` | Generates checksum metadata to verify artifacts | **Not** writing dependency lockfile |
 
-Lưu ý: `--write-locks` và `--update-locks` là **các Gradle CLI options**, không phải tên của Gradle tasks. Đừng cố viết `tasks.register("writeLocks")` chỉ để có một lệnh giống đó; bản thân CLI đã có cơ chế chính thức.
+Note: `--write-locks` and `--update-locks` are **Gradle CLI options**, not Gradle task names. Do not try writing `tasks.register("writeLocks")` just to have a command like that; the CLI itself already provides the official mechanism.
 
-## 24. Bài tập thực hành
+## 24. Practice exercises
 
-### Bài tập 1: Đoán file khóa
+### Exercise 1: Predicting the lockfile
 
-Trong project Java có `implementation("org.apache.commons:commons-lang3:3.16.0")`, kích hoạt `lockAllConfigurations()` rồi chạy:
+In a Java project with `implementation("org.apache.commons:commons-lang3:3.16.0")`, activate `lockAllConfigurations()` and run:
 
 ```bash
 ./gradlew dependencies --write-locks
 ```
 
-**Hỏi:** Tệp nào nên xuất hiện và được commit?
+**Question:** Which file should appear and be committed?
 
-**Đáp:** `gradle.lockfile` tại thư mục **project hiện tại**. Nó liệt kê phiên bản Commons Lang đã resolve và các configurations tương ứng; có thể có `empty=...` cho cấu hình rỗng.
+**Answer:** `gradle.lockfile` in the **current project** directory. It lists the resolved Commons Lang version and corresponding configurations; it may contain `empty=...` for empty configurations.
 
-### Bài tập 2: Tăng declared version nhưng không update lock
+### Exercise 2: Raising declared version without updating lock
 
-Giữ lock Commons Lang 3.16.0, đổi declaration thành 3.17.0 rồi chạy:
+Keeping Commons Lang 3.16.0 locked, change the declaration to 3.17.0 and run:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-**Đáp:** Khi declared version mới không tương thích với locked constraint, Gradle sẽ báo resolution conflict. Đó là hành vi mong muốn giúp phát hiện upgrade chưa được duyệt.
+**Answer:** When the new declared version is incompatible with the locked constraint, Gradle reports a resolution conflict. This is expected behavior helping catch unapproved upgrades.
 
-### Bài tập 3: Update chọn lọc
+### Exercise 3: Selective update
 
-Lệnh nào cho phép Commons Lang được nâng nhưng vẫn giữ các modules khác trong lock state nếu resolution rules cho phép?
+Which command allows Commons Lang to upgrade while keeping other modules in lock state if resolution rules allow?
 
 ```bash
 ./gradlew dependencies --update-locks org.apache.commons:commons-lang3
 ```
 
-**Đáp:** Lệnh trên dùng group:name và ngầm ghi trạng thái khóa mới. Vẫn phải review transitive changes và kiểm tra đủ configurations của project.
+**Answer:** The command above uses `group:name` and implicitly writes the new lock state. You must still review transitive changes and verify all relevant project configurations.
 
-### Bài tập 4: Root và subproject
+### Exercise 4: Root and subprojects
 
-Có `:api` và `:app` đã bật locking. Chạy `./gradlew dependencies --write-locks` tại root có bảo đảm tạo hai subproject lockfiles không?
+`:api` and `:app` have locking enabled. Does running `./gradlew dependencies --write-locks` at the root guarantee creating both subproject lockfiles?
 
-**Đáp:** Không. Phải yêu cầu các task của subprojects, ví dụ:
+**Answer:** No. You must request the subproject tasks, for example:
 
 ```bash
 ./gradlew :api:dependencies :app:dependencies --write-locks
 ```
 
-### Bài tập 5: STRICT khác DEFAULT
+### Exercise 5: STRICT vs DEFAULT
 
-Một configuration đã bật locking nhưng chưa có lock state. Khi được resolve, mode nào được thiết kế để fail vì thiếu state?
+A configuration has locking enabled yet lacks lock state. When resolved, which mode is designed to fail for missing state?
 
-**Đáp:** `LockMode.STRICT`. DEFAULT không tự yêu cầu mọi locked configuration có state, nhưng vẫn dùng/kiểm tra state khi nó đã có.
+**Answer:** `LockMode.STRICT`. `DEFAULT` does not require every locked configuration to have state, yet still uses/checks state once present.
 
-### Bài tập 6: Thư viện bị republish cùng version
+### Exercise 6: Library republished at the same version
 
-Một JAR đổi bytes nhưng group/name/version không đổi. Lockfile có tự báo lỗi checksum không?
+A JAR changes bytes while group/name/version remain unchanged. Does the lockfile automatically report a checksum error?
 
-**Đáp:** Không. Locking tập trung vào module versions, còn checksum/signature thuộc **Dependency Verification**.
+**Answer:** No. Locking focuses on module versions, whereas checksums/signatures belong to **Dependency Verification**.
 
-### Bài tập 7: Tại sao không ghi lại lock trên CI mỗi lần?
+### Exercise 7: Why not rewrite locks on CI every time?
 
-**Đáp:** Vì CI nên kiểm tra **baseline đã commit**. Nếu chạy `--write-locks` tự động ở mỗi build, nó có thể âm thầm chấp nhận graph mới thay vì fail và yêu cầu review.
+**Answer:** Because CI should validate the **committed baseline**. Running `--write-locks` automatically on every build could silently accept a new graph instead of failing and requiring review.
 
-### Bài tập 8: Đọc dòng `empty=`
+### Exercise 8: Reading `empty=` lines
 
-Dòng `empty=annotationProcessor` có nghĩa annotation processing bị tắt không?
+Does `empty=annotationProcessor` mean annotation processing is disabled?
 
-**Đáp:** Không. Nó nói configuration đó **được resolve khi ghi lock và không có module dependencies**. Compiler/task annotation processing có thể còn bị ảnh hưởng bởi nhiều yếu tố khác; dòng `empty` không phải option tắt compiler feature.
+**Answer:** No. It states that configuration **was resolved when writing locks and had no module dependencies**. Compiler/task annotation processing can still be affected by other factors; `empty` is not an option disabling a compiler feature.
 
-### Bài tập 9: Dynamic version nhưng có lock
+### Exercise 9: Dynamic version with a lock
 
-Build script khai báo `3.+`, khóa đã chọn `3.17.0`. Repository phát hành `3.18.0`. Gradle có tự nâng trong build bình thường không?
+Build script declares `3.+`, lock selected `3.17.0`. Repository publishes `3.18.0`. Does Gradle automatically upgrade in a normal build?
 
-**Đáp:** Không đối với configuration đã khóa hợp lệ: lock state ràng buộc resolved version. Muốn nâng phải update lock có chủ đích.
+**Answer:** Not for a validly locked configuration: lock state constrains the resolved version. To upgrade, you must intentionally update the lock.
 
-### Bài tập 10: Bản lock ở một configuration
+### Exercise 10: Lock on one configuration
 
-`runtimeClasspath` đã khóa, `testRuntimeClasspath` chưa được resolve. Chạy `./gradlew run` rồi thấy PASS. Có thể khẳng định tests cũng dùng lock state hợp lệ không?
+`runtimeClasspath` is locked; `testRuntimeClasspath` was never resolved. Running `./gradlew run` passes. Can you assert tests also use valid lock state?
 
-**Đáp:** Không. Cần resolve/test đúng test configurations, và dùng STRICT nếu muốn bắt buộc state cho từng locked configuration.
+**Answer:** No. You must resolve/test the test configurations themselves, and use `STRICT` if you want to enforce state for every locked configuration.
 
-## 25. Checklist cuối cùng
+## 25. Final checklist
 
-- [ ] Biết rõ project/configurations nào cần locking.
-- [ ] Đã bật `lockAllConfigurations()` hoặc `activateDependencyLocking()` ở đúng project.
-- [ ] Đã tạo lock state bằng `--write-locks` cùng các task/configurations thực sự cần resolve.
-- [ ] Đã kiểm tra `gradle.lockfile` trong thư mục project/subproject đúng.
-- [ ] Đã review nội dung các module versions, `empty=` và transitive changes.
-- [ ] Đã commit lockfiles cùng source declarations được dùng để tạo chúng.
-- [ ] CI chạy Gradle **không có write flags** để phát hiện drift.
-- [ ] Đã cân nhắc `LockMode.STRICT` sau khi có đủ baseline.
-- [ ] Khi upgrade có dùng `--update-locks group:name` hoặc `--write-locks` với review rõ.
-- [ ] Không tự chỉnh lockfile bằng tay, không coi refresh cache là update.
-- [ ] Không dùng locking để giả vờ xác minh bytes hoặc tính an toàn của dependency.
-- [ ] Nếu dùng multi-project/buildscript/included build, đã rà **cả những lockfiles/configurations riêng**.
-- [ ] Đã kiểm tra compile, test và runtime behavior sau nâng dependency.
-- [ ] Nếu nâng Gradle 9.x/10, đã xem trạng thái **legacy lockfiles** và kế hoạch migrate.
+- [ ] Clearly identify which projects/configurations need locking.
+- [ ] Enabled `lockAllConfigurations()` or `activateDependencyLocking()` in the right projects.
+- [ ] Generated lock state with `--write-locks` alongside the tasks/configurations actually needing resolution.
+- [ ] Verified `gradle.lockfile` in the right project/subproject directories.
+- [ ] Reviewed contents: module versions, `empty=`, and transitive changes.
+- [ ] Committed lockfiles together with the source declarations used to produce them.
+- [ ] CI runs Gradle **without write flags** to detect drift.
+- [ ] Considered `LockMode.STRICT` after establishing a full baseline.
+- [ ] Upgrades use `--update-locks group:name` or `--write-locks` with clear review.
+- [ ] No manual lockfile edits, and cache refresh is not treated as an update.
+- [ ] Locking is not used to pretend dependency bytes or safety are verified.
+- [ ] If using multi-project/buildscript/included builds, also audited **those separate lockfiles/configurations**.
+- [ ] Verified compile, test, and runtime behavior after dependency upgrades.
+- [ ] If upgrading to Gradle 9.x/10, reviewed the status of **legacy lockfiles** and migration plans.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [Gradle — Locking Versions / Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): bật locking, tạo/cập nhật `gradle.lockfile`, lock modes, update chọn lọc, giới hạn.
+- [Gradle — Locking Versions / Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): enabling locking, creating/updating `gradle.lockfile`, lock modes, selective updates, limitations.
 - [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): `--write-locks`, `--update-locks`, `--refresh-dependencies`, `--offline`.
-- [Gradle — Dependency Configurations](https://docs.gradle.org/current/userguide/dependency_configurations.html): vai trò declarable/resolvable/consumable và nguồn các configurations.
+- [Gradle — Dependency Configurations](https://docs.gradle.org/current/userguide/dependency_configurations.html): declarable/resolvable/consumable roles and configuration origins.
 - [Gradle — Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): `dependencies`, `dependencyInsight`, selected versions.
-- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): checksums, signatures, `gradle/verification-metadata.xml` và nguy cơ bootstrap từ nguồn chưa tin cậy.
-- [Gradle — Dependency Caching](https://docs.gradle.org/current/userguide/dependency_caching.html): dynamic/changing dependencies, caching và refresh.
-- [Gradle — Upgrading Within Gradle 9.x](https://docs.gradle.org/current/userguide/upgrading_version_9.html): trạng thái deprecation của legacy dependency lock files.
+- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): checksums, signatures, `gradle/verification-metadata.xml`, and risks of bootstrapping from untrusted sources.
+- [Gradle — Dependency Caching](https://docs.gradle.org/current/userguide/dependency_caching.html): dynamic/changing dependencies, caching, and refresh.
+- [Gradle — Upgrading Within Gradle 9.x](https://docs.gradle.org/current/userguide/upgrading_version_9.html): deprecation status of legacy dependency lock files.
 - [Gradle — LockMode API](https://docs.gradle.org/current/javadoc/org/gradle/api/artifacts/dsl/LockMode.html): `DEFAULT`, `STRICT`, `LENIENT`.

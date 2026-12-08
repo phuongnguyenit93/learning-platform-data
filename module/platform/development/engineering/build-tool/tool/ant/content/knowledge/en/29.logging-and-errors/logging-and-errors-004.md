@@ -1,12 +1,12 @@
-# Đọc lỗi XML, tên task, đường dẫn buildfile và số dòng trong Apache Ant
+# Reading XML Errors, Task Names, Buildfile Paths, and Line Numbers in Apache Ant
 
-Khi chạy **Apache Ant**, thông báo lỗi thường chứa nhiều tầng thông tin: file XML đang được nạp, target đang chạy, task phát sinh lỗi, vị trí trong `build.xml` và đôi khi cả vị trí trong file nguồn Java hoặc một buildfile khác. Biết cách đọc từng tầng giúp xác định **nên mở file nào, đến dòng nào và sửa điều gì trước**, thay vì thử sửa ngẫu nhiên.
+When running **Apache Ant**, error messages often contain multiple layers of information: the XML file being loaded, the currently executing target, the failing task, the location in `build.xml`, and sometimes even a location in a Java source file or another buildfile. Knowing how to read each layer helps determine **which file to open, which line to jump to, and what to fix first**, instead of making random edits.
 
-Bài học này tập trung vào cách diễn giải nhật ký và lỗi của Ant, đặc biệt là lỗi cú pháp XML, lỗi task, đường dẫn buildfile và số dòng. Các đường dẫn và số dòng trong ví dụ chỉ nhằm minh họa; kết quả thực tế phụ thuộc vào cấu trúc dự án, phiên bản Ant và task đang chạy.
+This lesson focuses on interpreting Ant logs and errors, specifically XML syntax errors, task errors, buildfile paths, and line numbers. The paths and line numbers in the examples are for illustration only; actual results depend on your project structure, Ant version, and active tasks.
 
-## 1. Ant thực thi `build.xml` như thế nào?
+## 1. How Does Ant Execute `build.xml`?
 
-Ant đọc một file cấu hình XML, thường tên là `build.xml`. Phần tử gốc `<project>` khai báo dự án; mỗi `<target>` gom một số công việc; bên trong target là các **task** như `<mkdir>`, `<javac>`, `<copy>` hoặc `<jar>`.
+Ant reads an XML configuration file, typically named `build.xml`. The root `<project>` element declares the project; each `<target>` groups a set of operations; inside a target are **tasks** such as `<mkdir>`, `<javac>`, `<copy>`, or `<jar>`.
 
 ```xml
 <project name="ant-demo" default="package" basedir=".">
@@ -30,17 +30,17 @@ Ant đọc một file cấu hình XML, thường tên là `build.xml`. Phần t�
 </project>
 ```
 
-Chạy target `package`:
+Run the `package` target:
 
 ```bash
 ant -f build.xml package
 ```
 
-Ant giải quyết quan hệ `depends`: chạy `prepare`, tiếp đến `compile`, sau đó mới `package`. Vì thế, **lệnh yêu cầu `package` nhưng lỗi có thể nằm trong target `compile` hoặc `prepare`**. Khi phân tích nhật ký, hãy tìm task thực sự thất bại thay vì chỉ nhìn tên target được truyền trên dòng lệnh.
+Ant resolves `depends` relationships: running `prepare`, then `compile`, and only then `package`. Because of this, **the command requests `package`, but an error may originate inside `compile` or `prepare`**. When analyzing logs, locate the task that actually failed rather than looking only at the target name passed on the command line.
 
-## 2. Nhận diện cấu trúc của một nhật ký lỗi
+## 2. Recognizing the Structure of an Error Log
 
-Ví dụ minh họa một lần biên dịch Java không thành công:
+Illustrative example of a failed Java compilation:
 
 ```text
 Buildfile: /workspace/ant-demo/build.xml
@@ -61,42 +61,42 @@ BUILD FAILED
 Total time: 1 second
 ```
 
-| Thành phần | Ý nghĩa | Cần làm gì? |
+| Component | Meaning | What to do? |
 |---|---|---|
-| `Buildfile: /workspace/ant-demo/build.xml` | File XML mà Ant dùng để thực hiện build | Xác nhận đúng dự án và đúng buildfile |
-| `prepare:`, `compile:` | Các target Ant đang thực hiện | Xác định giai đoạn thất bại |
-| `[mkdir]`, `[javac]` | Nhãn log của task phát sinh thông điệp; thường cũng là tên task | Tìm cấu hình hoặc thao tác liên quan |
-| `src/App.java:14: error: ...` | Lỗi do trình biên dịch Java phát hiện ở dòng 14 của **file nguồn Java** | Mở `App.java`, không mở dòng 14 của `build.xml` |
-| `BUILD FAILED` | Kết quả chung: quá trình build thất bại | Đọc phần nguyên nhân ngay trước/sau dòng này |
-| `build.xml:10: Compile failed...` | Vị trí task hoặc cấu hình Ant liên quan đến thất bại | Mở `build.xml` tại dòng 10 để xem task `<javac>` |
-| `Total time: ...` | Thời gian chạy | Không phải nguyên nhân lỗi |
+| `Buildfile: /workspace/ant-demo/build.xml` | The XML file Ant used to run the build | Confirm the right project and right buildfile |
+| `prepare:`, `compile:` | The Ant targets being executed | Identify the failing phase |
+| `[mkdir]`, `[javac]` | Log label of the task emitting the message; usually also the task name | Find the related configuration or operation |
+| `src/App.java:14: error: ...` | Error detected by the Java compiler at line 14 of the **Java source file** | Open `App.java`, not line 14 of `build.xml` |
+| `BUILD FAILED` | Overall outcome: the build failed | Read the cause lines immediately before/after this line |
+| `build.xml:10: Compile failed...` | Location of the Ant task or configuration tied to the failure | Open `build.xml` at line 10 to inspect the `<javac>` task |
+| `Total time: ...` | Elapsed time | Not the cause of the error |
 
-Trong ví dụ, dòng `build.xml:10` chỉ dẫn tới **task gọi trình biên dịch**; nguyên nhân cần sửa là biến `message` trong `App.java:14`. Một lần build có thể hiển thị hai hoặc nhiều bộ `đường dẫn:số dòng` ở các tầng khác nhau.
+In the example, `build.xml:10` points to the **task invoking the compiler**; the cause to fix is the `message` variable in `App.java:14`. A single build can display two or more `path:line` pairs across different layers.
 
-### Đọc log theo hai chiều
+### Reading Logs in Two Directions
 
-1. **Từ đầu xuống:** xác nhận `Buildfile`, target và task đang chạy; hữu ích khi dự án có nhiều buildfile hoặc nhiều target phụ thuộc.
-2. **Từ cuối lên:** tìm `BUILD FAILED`, vị trí `build.xml:line`, sau đó lần ngược các dòng lỗi cụ thể hoặc `Caused by`. Đây thường là cách nhanh nhất để tìm tín hiệu chính trong log dài.
-3. **Ghép hai đầu:** xác định task nào gặp vấn đề, task được khai báo ở đâu và thông báo bên dưới task đó cho biết nguyên nhân gì.
+1. **Top-down:** confirm `Buildfile`, targets, and running tasks; useful when a project has multiple buildfiles or dependent targets.
+2. **Bottom-up:** find `BUILD FAILED`, the `build.xml:line` location, then trace backward through specific error lines or `Caused by`. This is usually the fastest way to find the primary signal in a long log.
+3. **Meet in the middle:** identify which task ran into trouble, where that task is declared, and what the messages underneath that task say about the cause.
 
-Đừng mặc định dòng gần `BUILD FAILED` nhất luôn là dòng cần sửa. Nó có thể chỉ là nơi Ant *gọi* một task, còn lỗi thật nằm trong mã Java, file XML được import, file cấu hình đầu vào hoặc một lệnh bên ngoài.
+Do not assume the line closest to `BUILD FAILED` is always the line you need to edit. It may simply be where Ant *invokes* a task, while the real bug lies in Java code, an imported XML file, an input configuration file, or an external command.
 
-## 3. Phân biệt lỗi cú pháp XML và lỗi khi thực thi task
+## 3. Distinguishing XML Syntax Errors from Task Execution Errors
 
-Ant sử dụng XML làm ngôn ngữ khai báo. Điều này tạo ra hai nhóm lỗi khác nhau về thời điểm và cách khắc phục.
+Ant uses XML as its declarative language. This creates two distinct categories of errors in terms of timing and how to fix them.
 
-### 3.1. Lỗi XML: tài liệu không hợp lệ về cú pháp
+### 3.1. XML Errors: Syntactically Invalid Document
 
-Xét nội dung `build.xml` sau, với số dòng được đánh dấu ở bên trái để dễ theo dõi:
+Consider the following `build.xml` content, with line numbers marked on the left for clarity:
 
 ```text
 1  <project name="demo" default="hello">
 2      <target name="hello">
-3          <echo message="Xin chào"/>
+3          <echo message="Hello"/>
 4  </project>
 ```
 
-Phần tử `<target>` chưa có `</target>`. Ant có thể báo:
+The `<target>` element lacks `</target>`. Ant may report:
 
 ```text
 BUILD FAILED
@@ -104,57 +104,57 @@ BUILD FAILED
 terminated by the matching end-tag "</target>".
 ```
 
-**Cách đọc:** file lỗi là `/workspace/demo/build.xml`, trình phân tích XML phát hiện sự không khớp khi đến dòng 4 và yêu cầu đóng phần tử `target`. Lỗi thực tế bắt đầu từ phần tử mở ở dòng 2. **Số dòng của lỗi XML thường chỉ nơi trình phân tích nhận ra cấu trúc sai, không nhất thiết là nơi người viết tạo ra lỗi.**
+**How to read it:** the file with the error is `/workspace/demo/build.xml`; the XML parser detected the mismatch upon reaching line 4 and asked for the `target` element to be closed. The actual mistake starts at the opening tag on line 2. **An XML error line number usually points to where the parser noticed the invalid structure, not necessarily where the author introduced the mistake.**
 
-Sửa thành:
+Fix it to:
 
 ```xml
 <project name="demo" default="hello">
     <target name="hello">
-        <echo message="Xin chào"/>
+        <echo message="Hello"/>
     </target>
 </project>
 ```
 
-Một số lỗi XML thường gặp:
+Some common XML errors:
 
-| Mẫu thông báo | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Message pattern | Common cause | What to check |
 |---|---|---|
-| `The element type "..." must be terminated ...` | Thiếu thẻ đóng hoặc đóng sai thứ tự | So cặp thẻ mở/đóng ở dòng báo lỗi và vài dòng phía trước |
-| `The markup in the document following the root element must be well-formed` | Có phần tử hoặc nội dung thừa sau thẻ gốc `</project>` | Kiểm tra cuối file, đảm bảo chỉ một phần tử gốc |
-| `The entity name must immediately follow the '&' ...` | Ký tự `&` được viết trực tiếp trong XML | Đổi `&` thành `&amp;` trong văn bản hoặc thuộc tính |
-| `Element type ... must be followed by either attribute specifications, '>' or '/>'` | Cú pháp thẻ/thuộc tính hỏng | Kiểm tra dấu `=`, dấu nháy, `>` và `/>` |
-| `The value of attribute ... must not contain the '<' character` | Dùng trực tiếp `<` trong giá trị thuộc tính | Viết `&lt;` nếu muốn biểu diễn ký tự `<` |
+| `The element type "..." must be terminated ...` | Missing closing tag or tags closed in wrong order | Match opening/closing tag pairs at the reported line and a few lines above |
+| `The markup in the document following the root element must be well-formed` | Extra elements or content after the root `</project>` tag | Check the end of the file to ensure only one root element exists |
+| `The entity name must immediately follow the '&' ...` | Literal `&` character written directly in XML | Change `&` to `&amp;` in text or attribute values |
+| `Element type ... must be followed by either attribute specifications, '>' or '/>'` | Broken tag/attribute syntax | Check `=`, quotation marks, `>`, and `/>` |
+| `The value of attribute ... must not contain the '<' character` | Literal `<` used inside an attribute value | Write `&lt;` to represent the `<` character |
 
-Ví dụ, giá trị thuộc tính dưới đây **không phải XML hợp lệ**:
+For example, the attribute value below **is not valid XML**:
 
 ```xml
 <echo message="A & B"/>
 ```
 
-Phải viết:
+Must be written as:
 
 ```xml
 <echo message="A &amp; B"/>
 ```
 
-Các tham chiếu property của Ant như `${build.dir}` không gây lỗi XML vì bản thân dấu `$`, `{` và `}` được phép xuất hiện trong giá trị thuộc tính.
+Ant property references such as `${build.dir}` do not cause XML errors because `$`, `{`, and `}` are valid characters inside attribute values.
 
-**Dấu hiệu quan trọng:** lỗi XML có thể xuất hiện **trước khi bất kỳ target nào chạy**. Vì parser chưa tạo được cấu trúc dự án hợp lệ, sửa mã Java hoặc đổi tên target thường không giải quyết được lỗi này.
+**Key indicator:** XML errors can appear **before any target runs**. Since the parser could not build a valid project structure, editing Java code or renaming targets usually will not resolve these errors.
 
-### 3.2. XML hợp lệ nhưng tên task không được Ant nhận diện
+### 3.2. Valid XML but Unrecognized Ant Task Name
 
-Ví dụ sau là XML đúng cú pháp, nhưng `ecoh` là tên task viết nhầm:
+The following example is syntactically valid XML, but `ecoh` is a misspelled task name:
 
 ```xml
 <project name="demo" default="hello">
     <target name="hello">
-        <ecoh message="Xin chào"/>
+        <ecoh message="Hello"/>
     </target>
 </project>
 ```
 
-Đoạn thông báo minh họa:
+Illustrative message:
 
 ```text
 hello:
@@ -164,15 +164,15 @@ BUILD FAILED
 Cause: The name is undefined.
 ```
 
-Đây là **lỗi cấu hình task**, không phải lỗi cú pháp XML. Ant đọc được file, đã chọn target `hello`, nhưng không tìm thấy task có tên `ecoh`. Cách sửa là đổi `<ecoh>` thành `<echo>`.
+This is a **task configuration error**, not an XML syntax error. Ant parsed the file, selected the `hello` target, and then could not find a task named `ecoh`. The fix is to change `<ecoh>` to `<echo>`.
 
-Nếu đó là task do thư viện ngoài cung cấp, hãy kiểm tra thêm khai báo `<taskdef>`, namespace, file JAR và classpath mà Ant dùng để nạp task. Một thông báo `failed to create task or type` có thể do viết sai tên **hoặc** do task mở rộng chưa được đăng ký.
+If it is a task provided by an external library, also check the `<taskdef>` declaration, namespace, JAR file, and classpath Ant uses to load the task. A `failed to create task or type` message can result from a typo **or** an unregistered custom task.
 
-### 3.3. Task hợp lệ nhưng thất bại khi chạy
+### 3.3. Valid Task That Fails at Runtime
 
-Các task như `<copy>`, `<javac>`, `<jar>`, `<exec>` có thể đã được Ant nhận ra nhưng vẫn thất bại vì thiếu file, sai đường dẫn, thiếu quyền, thiếu dependency hoặc chương trình bên ngoài trả về mã lỗi.
+Tasks like `<copy>`, `<javac>`, `<jar>`, and `<exec>` may be recognized by Ant yet still fail due to missing files, wrong paths, insufficient permissions, missing dependencies, or an external program returning a non-zero exit code.
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="copy-config">
@@ -181,56 +181,56 @@ Ví dụ:
 </target>
 ```
 
-Nếu không tìm thấy file nguồn, Ant có thể báo lỗi ở dòng của `<copy>` và nêu file bị thiếu. Lúc này cú pháp XML và tên task đều hợp lệ; cần kiểm tra file đầu vào và cách phân giải đường dẫn của dự án.
+If the source file is not found, Ant may report an error at the `<copy>` line and name the missing file. At that point both XML syntax and the task name are valid; you need to check input files and how the project resolves paths.
 
-## 4. Hiểu chính xác `buildfile:line`
+## 4. Reading `buildfile:line` Accurately
 
-Một vị trí trong log thường có dạng:
-
-```text
-/home/dev/project/build.xml:18: <thông báo lỗi>
-```
-
-hoặc trên Windows:
+A location in the log typically takes the form:
 
 ```text
-C:\work\project\build.xml:18: <thông báo lỗi>
+/home/dev/project/build.xml:18: <error message>
 ```
 
-Cần tách ba phần:
+or on Windows:
 
-- **Đường dẫn buildfile:** `/home/dev/project/build.xml` hoặc `C:\work\project\build.xml`.
-- **Số dòng:** `18` — vị trí Ant gắn với lỗi trong file XML đó.
-- **Thông báo:** phần văn bản phía sau dấu `:` tiếp theo, cho biết điều gì thất bại.
+```text
+C:\work\project\build.xml:18: <error message>
+```
 
-Trong đường dẫn Windows, `C:` là tên ổ đĩa; đừng nhầm dấu hai chấm sau `C` với dấu phân cách số dòng. Hãy tìm mẫu `tên-file.xml:<số nguyên>:` ở cuối phần đường dẫn.
+Separate it into three parts:
 
-### Số dòng chỉ tới phần nào?
+- **Buildfile path:** `/home/dev/project/build.xml` or `C:\work\project\build.xml`.
+- **Line number:** `18` — the position Ant associates with the error in that XML file.
+- **Message:** the text following the next `:`, explaining what failed.
 
-Tùy loại lỗi, `build.xml:18` có thể chỉ tới:
+In Windows paths, `C:` is the drive letter; do not confuse the colon after `C` with the line-number delimiter. Look for the `filename.xml:<integer>:` pattern at the end of the path segment.
 
-- Thẻ task đang thực hiện, ví dụ `<javac>` hoặc `<copy>`.
-- Thẻ khai báo task sai tên hoặc sai thuộc tính.
-- Dòng mà parser XML phát hiện cấu trúc không hợp lệ.
-- Dòng gọi sang một target, macro hoặc buildfile khác; nguyên nhân sâu hơn có thể được báo ở vị trí kế tiếp.
+### What Does the Line Number Point To?
 
-**Không phải mọi log đều có số cột.** Lỗi của parser XML hoặc công cụ khác có thể hiển thị `line` và `column`; nhiều lỗi của Ant chỉ đưa `đường dẫn:số dòng`. Nếu vị trí không hiện rõ, bật chế độ log chi tiết và tìm thông báo của task phát sinh lỗi.
+Depending on the error type, `build.xml:18` may point to:
 
-### Mở đúng file, không chỉ đúng số dòng
+- The executing task tag, such as `<javac>` or `<copy>`.
+- A tag declaring an invalid task name or attribute.
+- The line where the XML parser detected invalid structure.
+- A line calling into another target, macro, or buildfile; the deeper cause may appear at the next location listed.
 
-Dự án có thể chứa `build.xml`, `build-common.xml`, `subproject/build.xml` hoặc buildfile được chọn riêng bằng `-f`. Dòng 18 ở hai file khác nhau hoàn toàn không tương đương. Hãy dùng **cả đường dẫn lẫn số dòng** trong thông báo.
+**Not all logs include column numbers.** XML parser or external tool errors may display both `line` and `column`; many Ant errors only provide `path:line`. If the location is unclear, enable verbose logging and inspect the messages from the failing task.
 
-Ví dụ:
+### Open the Right File, Not Just the Right Line Number
+
+A project can contain `build.xml`, `build-common.xml`, `subproject/build.xml`, or a buildfile explicitly selected with `-f`. Line 18 in two different files is completely unrelated. Use **both the path and the line number** from the message.
+
+Example:
 
 ```bash
 ant -f tools/build.xml compile
 ```
 
-Nếu log ghi `Buildfile: /workspace/demo/tools/build.xml`, cần mở file trong `tools/`, không mặc định mở `build.xml` ở thư mục gốc. Đường dẫn tương đối mà task sử dụng còn phụ thuộc vào `basedir` của project; mặc định nó thường dựa trên thư mục chứa buildfile, trừ khi dự án quy định khác.
+If the log prints `Buildfile: /workspace/demo/tools/build.xml`, open the file in `tools/`, rather than assuming `build.xml` in the root directory. Relative paths used by tasks also depend on the project's `basedir`; by default it is typically based on the directory containing the buildfile unless specified otherwise.
 
-## 5. Xác định task và target liên quan
+## 5. Identifying the Related Task and Target
 
-Ant thường in tiêu đề target dưới dạng `target-name:` và in thông điệp từ task với nhãn dạng `[task-name]`.
+Ant usually prints target headers as `target-name:` and task messages with a `[task-name]` label.
 
 ```text
 clean:
@@ -247,32 +247,32 @@ BUILD FAILED
 /workspace/demo/build.xml:24: Compile failed; see the compiler error output for details.
 ```
 
-Từ đoạn log này có thể kết luận:
+From this log excerpt we can conclude:
 
-1. `clean` và `prepare` đã hoàn thành những thao tác được ghi lại; chưa có dấu hiệu lỗi ở đó.
-2. Target có log lỗi là `compile`.
-3. `[javac]` là nhãn của task đang chạy và thông báo `';' expected` do trình biên dịch Java phát ra.
-4. `Main.java:8` là vị trí mã Java cần sửa; `build.xml:24` là vị trí cấu hình task biên dịch.
+1. `clean` and `prepare` completed their recorded operations; there is no sign of error there.
+2. The target containing the error log is `compile`.
+3. `[javac]` is the label of the running task, and `';' expected` was emitted by the Java compiler.
+4. `Main.java:8` is the Java code location to fix; `build.xml:24` is the location of the compiler task configuration.
 
-Lưu ý nhãn trong dấu `[...]` **thường phản ánh task**, nhưng một task có thể tự ghi nhiều dòng, gọi công cụ ngoài hoặc hiển thị thông điệp từ các lớp bên dưới. Vì vậy, dùng nhãn task để định hướng, rồi dùng nội dung thông báo để xác định nguyên nhân.
+Note that the `[...]` label **usually reflects the task**, though a task can output multiple lines, invoke external tools, or display messages from underlying classes. Therefore, use the task label for orientation, then use the message body to determine the root cause.
 
-Một số task thường gặp và kiểu lỗi cần tìm:
+Common tasks and what to inspect when they fail:
 
-| Task | Dữ liệu cần kiểm tra khi lỗi |
+| Task | Data to check on failure |
 |---|---|
-| `<javac>` | File `.java`, số dòng Java, `classpath`, phiên bản JDK, thư mục source/output |
-| `<copy>` / `<move>` | Đường dẫn nguồn/đích, sự tồn tại của file, quyền đọc/ghi |
-| `<mkdir>` / `<delete>` | Quyền hệ thống file, đường dẫn đích, file đang bị khóa |
-| `<jar>` / `<zip>` | Thư mục đầu vào, đường dẫn archive đầu ra, file bị thiếu |
-| `<exec>` | Đường dẫn chương trình, đối số, thư mục làm việc và mã thoát của chương trình con |
-| `<java>` | Main class, classpath, tham số và ngoại lệ của chương trình Java |
-| `<taskdef>` | Tên class, file JAR, classpath và khả năng nạp task tùy biến |
+| `<javac>` | `.java` file, Java line number, `classpath`, JDK version, source/output directories |
+| `<copy>` / `<move>` | Source/destination paths, file existence, read/write permissions |
+| `<mkdir>` / `<delete>` | Filesystem permissions, target path, locked files |
+| `<jar>` / `<zip>` | Input directory, output archive path, missing files |
+| `<exec>` | Program path, arguments, working directory, and child process exit code |
+| `<java>` | Main class, classpath, arguments, and Java program exceptions |
+| `<taskdef>` | Class name, JAR file, classpath, and custom task loading capability |
 
-Đối với `<exec>`, thông báo lỗi của một công cụ bên ngoài có thể có định dạng riêng. Nếu log chỉ ra `error code` hoặc `exit code`, cần phân biệt lỗi chương trình con với lỗi parser hoặc cú pháp task của Ant.
+For `<exec>`, an external tool's error message may have its own format. If the log reports `error code` or `exit code`, distinguish child process failures from Ant parser or task syntax errors.
 
-## 6. Khi lỗi dẫn qua nhiều buildfile hoặc nhiều tầng gọi
+## 6. When Errors Span Multiple Buildfiles or Call Layers
 
-Trong dự án lớn, một `build.xml` có thể gọi một buildfile khác, import các target chung hoặc dùng macro. Vì thế, log đôi khi chứa **chuỗi vị trí lỗi**:
+In large projects, one `build.xml` may invoke another buildfile, import shared targets, or use macros. Consequently, logs sometimes contain a **chain of error locations**:
 
 ```text
 BUILD FAILED
@@ -280,90 +280,90 @@ BUILD FAILED
 /workspace/root/modules/service/build.xml:27: src/main/resources/app.properties doesn't exist
 ```
 
-Diễn giải:
+Interpretation:
 
-- `root/build.xml:12` là nơi một lệnh/tác vụ ở build cha dẫn đến thao tác thất bại.
-- `modules/service/build.xml:27` là vị trí cụ thể hơn trong build con.
-- Thông báo file `app.properties` không tồn tại là nguyên nhân cần kiểm tra đầu tiên.
+- `root/build.xml:12` is where a command/task in the parent build led to the failing operation.
+- `modules/service/build.xml:27` is the more specific location in the child build.
+- The message stating that `app.properties` does not exist is the first cause to inspect.
 
-Tương tự, lỗi trong `<macrodef>`, `<antcall>` hoặc `<import>` có thể được trình bày thành nhiều dòng `The following error occurred while executing this line:`. Đọc từ tầng ngoài vào tầng trong, **ưu tiên thông báo cụ thể nhất có liên quan đến thao tác thất bại**. Không xóa hay thay đổi lệnh gọi ở build cha chỉ vì dòng đầu tiên của chuỗi trỏ tới nó.
+Similarly, errors inside `<macrodef>`, `<antcall>`, or `<import>` may be presented as multiple `The following error occurred while executing this line:` lines. Read from outer layers to inner layers, **prioritizing the most specific message tied to the failing operation**. Do not delete or change the parent build's invocation just because the first line in the chain points to it.
 
-Nếu vị trí trỏ đến file đã được import, hãy mở file đó đúng đường dẫn. Nếu lỗi báo tên task chưa tồn tại, xác định task được định nghĩa trong buildfile nào và đã được import/đăng ký đúng chưa.
+If the location points to an imported file, open that file at the exact path. If the error reports an undefined task name, check which buildfile defines the task and whether it was properly imported/registered.
 
-## 7. Tăng mức chi tiết của nhật ký khi thông báo chưa đủ rõ
+## 7. Increasing Log Detail When Messages Are Unclear
 
-Ant hỗ trợ các mức log để khảo sát một lỗi khó tái hiện hoặc khó định vị:
+Ant supports log levels for investigating hard-to-reproduce or hard-to-locate errors:
 
 ```bash
-# Chạy target cụ thể với log thông thường
+# Run a specific target with normal logging
 ant -f build.xml compile
 
-# Hiển thị chi tiết hơn về task, classpath, thao tác và thuộc tính
+# Show more details about tasks, classpath, operations, and properties
 ant -f build.xml -verbose compile
 
-# Hiển thị thông tin gỡ lỗi nội bộ nhiều hơn
+# Show more internal debugging information
 ant -f build.xml -debug compile
 
-# Ghi log vào file để có thể tìm và chia sẻ đoạn cần thiết
+# Save logs to a file to search and share relevant excerpts
 ant -f build.xml -verbose -logfile ant-build.log compile
 ```
 
-`-verbose` (có thể viết `-v`) thường là bước tiếp theo thích hợp khi output mặc định chưa cho thấy đường dẫn hoặc cấu hình đã được phân giải. `-debug` (có thể viết `-d`) tạo log lớn hơn và hữu ích khi cần hiểu sâu chuyện nạp task, classpath hoặc cấu hình của Ant. Dùng `-logfile` (hay `-l`) để lưu nhật ký thành file.
+`-verbose` (can be written `-v`) is usually the right next step when default output does not reveal resolved paths or configurations. `-debug` (can be written `-d`) generates larger logs and is useful when deep insight into task loading, classpath, or Ant configuration is required. Use `-logfile` (or `-l`) to save the log to a file.
 
-Khi log dài, tìm theo thứ tự: `BUILD FAILED`, `build.xml:`, `The following error occurred`, `Caused by`, `[task]`, rồi đọc phần target nằm phía trên. Đừng chỉ tìm chuỗi `error` vì công cụ bên ngoài có thể dùng từ này cho thông điệp không khiến build thất bại.
+When logs are long, search in this order: `BUILD FAILED`, `build.xml:`, `The following error occurred`, `Caused by`, `[task]`, and then read the target section above it. Do not search solely for the word `error`, because external tools can use that word in messages that do not fail the build.
 
-Với lỗi môi trường như sai phiên bản Java hoặc task mở rộng không được nạp, lệnh sau có thể cung cấp thông tin thêm về môi trường Ant:
+For environment issues such as the wrong Java version or an extension task failing to load, the following command can provide extra details about the Ant environment:
 
 ```bash
 ant -diagnostics
 ```
 
-Log `-debug` và `-diagnostics` có thể dài và chứa đường dẫn hệ thống, tên tài khoản hoặc giá trị cấu hình. Khi gửi log cho người khác, chỉ trích phần liên quan và kiểm tra dữ liệu nhạy cảm trước khi chia sẻ.
+`-debug` and `-diagnostics` logs can be lengthy and contain system paths, usernames, or configuration values. When sending logs to others, extract only the relevant portion and check for sensitive data before sharing.
 
-## 8. Quy trình xử lý một lần `BUILD FAILED`
+## 8. Workflow for Handling a `BUILD FAILED`
 
-Áp dụng các bước sau cho hầu hết lỗi Ant:
+Apply the following steps to most Ant errors:
 
-1. **Ghi lại lệnh vừa chạy.** Xác định `-f` trỏ đến buildfile nào và target nào được gọi.
-2. **Tìm `BUILD FAILED`.** Đọc toàn bộ thông báo phía sau và các dòng log lỗi trước đó, không dừng ở tiêu đề thất bại.
-3. **Nhận diện loại lỗi.** Parser XML, task không tồn tại/cấu hình sai, task chạy thất bại, trình biên dịch Java báo lỗi hay chương trình con thất bại?
-4. **Lấy vị trí chính xác.** Ghi đủ `đường dẫn buildfile:số dòng`; nếu có `src/...java:line`, ghi thêm vị trí file nguồn.
-5. **Đối chiếu target và task.** Tìm tiêu đề target gần đó và nhãn `[task]` hoặc thẻ task ở dòng XML được chỉ ra.
-6. **Lần theo nguyên nhân sâu hơn.** Nếu có nhiều buildfile, `The following error occurred...` hay `Caused by`, đọc đến thông báo cụ thể nhất.
-7. **Sửa đúng lớp nguyên nhân.** Đóng/mở thẻ XML cho đúng, sửa tên task, sửa đường dẫn hoặc cấu hình, hay sửa mã Java ở dòng được trình biên dịch chỉ ra.
-8. **Chạy lại cùng lệnh.** Nếu lỗi vẫn chưa rõ, thêm `-verbose` rồi cân nhắc `-debug`; theo dõi thông báo mới thay vì dựa vào log cũ.
+1. **Record the command just run.** Identify which buildfile `-f` points to and which targets were invoked.
+2. **Find `BUILD FAILED`.** Read the entire message following it and the error log lines preceding it; do not stop at the failure header.
+3. **Identify the error type.** XML parser error, missing/misconfigured task, task runtime failure, Java compiler error, or child program failure?
+4. **Extract the exact location.** Record the full `buildfile-path:line-number`; if `src/...java:line` is present, record the source file location too.
+5. **Cross-reference target and task.** Find the nearby target header and `[task]` label or the XML task tag at the indicated line.
+6. **Trace to the deeper cause.** If there are multiple buildfiles, `The following error occurred...`, or `Caused by`, read down to the most specific message.
+7. **Fix the right layer of cause.** Fix XML opening/closing tags, fix task names, fix paths or configurations, or fix Java code at the line indicated by the compiler.
+8. **Re-run the same command.** If the error remains unclear, add `-verbose` and then consider `-debug`; inspect the fresh output rather than relying on old logs.
 
-Có thể hình dung quá trình quyết định như sau:
+You can visualize the decision process as follows:
 
 ```mermaid
 flowchart TD
-    A[Ant báo BUILD FAILED] --> B{Parser XML báo lỗi?}
-    B -->|Có| C[Mở đúng file XML và kiểm tra thẻ, thuộc tính, ký tự đặc biệt]
-    B -->|Không| D{Task không tồn tại hoặc không nạp được?}
-    D -->|Có| E[Kiểm tra tên task, taskdef, namespace và classpath]
-    D -->|Không| F[Đọc target, nhãn task và nguyên nhân chi tiết]
-    F --> G{Có vị trí file nguồn hoặc buildfile con?}
-    G -->|Có| H[Đi tới vị trí cụ thể nhất được báo]
-    G -->|Không| I[Kiểm tra đường dẫn, thuộc tính, môi trường hoặc mã thoát]
-    C --> J[Sửa và chạy lại cùng lệnh]
+    A[Ant reports BUILD FAILED] --> B{XML parser error?}
+    B -->|Yes| C[Open the right XML file and check tags, attributes, special characters]
+    B -->|No| D{Task missing or failed to load?}
+    D -->|Yes| E[Check task name, taskdef, namespace, and classpath]
+    D -->|No| F[Read target, task label, and detailed cause]
+    F --> G{Source file or child buildfile location present?}
+    G -->|Yes| H[Go to the most specific reported location]
+    G -->|No| I[Check paths, properties, environment, or exit code]
+    C --> J[Fix and re-run the same command]
     E --> J
     H --> J
     I --> J
 ```
 
-### Bảng tự phân loại nhanh
+### Quick Triage Table
 
-| Nhìn thấy trong log | Mở ở đâu trước? | Sửa gì trước? |
+| Seen in the log | Where to open first? | What to fix first? |
 |---|---|---|
-| `build.xml:4: The element type ...` | `build.xml`, quanh dòng 4 và thẻ mở liên quan | Cấu trúc XML |
-| `build.xml:7: failed to create task or type ...` | `build.xml`, dòng 7; phần `taskdef` nếu có | Tên task/đăng ký task |
-| `[javac] src/Foo.java:23: error: ...` | `src/Foo.java`, dòng 23 | Mã Java hoặc dependency theo nội dung lỗi |
-| `build.xml:15: ... file not found` | Task ở `build.xml:15`, đường dẫn file trong thông báo | Đường dẫn nguồn, `basedir`, sự tồn tại của file |
-| `parent/build.xml:12: ...` rồi `child/build.xml:27: ...` | `child/build.xml:27` và thông báo sâu nhất | Nguyên nhân trong build con, sau đó mới kiểm tra chỗ gọi |
+| `build.xml:4: The element type ...` | `build.xml`, around line 4 and the related opening tag | XML structure |
+| `build.xml:7: failed to create task or type ...` | `build.xml`, line 7; `taskdef` section if any | Task name/task registration |
+| `[javac] src/Foo.java:23: error: ...` | `src/Foo.java`, line 23 | Java code or dependencies per the error message |
+| `build.xml:15: ... file not found` | Task at `build.xml:15`, file path in message | Source path, `basedir`, file existence |
+| `parent/build.xml:12: ...` then `child/build.xml:27: ...` | `child/build.xml:27` and the deepest message | Cause in child build, then check the call site |
 
-## 9. Bài tập đọc log
+## 9. Log-Reading Exercises
 
-### Tình huống A — XML chưa đóng thẻ
+### Case A — Unclosed XML Tag
 
 ```text
 BUILD FAILED
@@ -371,9 +371,9 @@ BUILD FAILED
 by the matching end-tag "</target>".
 ```
 
-**Phân tích:** lỗi ở giai đoạn đọc XML. Mở `/work/app/build.xml` quanh dòng 9, tìm `<target>` đã mở mà chưa đóng đúng thứ tự. Có thể cần xem các dòng trước dòng 9 vì parser phát hiện lỗi muộn hơn nơi thiếu thẻ.
+**Analysis:** error during XML parsing. Open `/work/app/build.xml` around line 9, locate an opened `<target>` that was not closed in proper order. You may need to inspect lines preceding line 9 because the parser detects the error later than where the tag was omitted.
 
-### Tình huống B — Gõ sai tên task
+### Case B — Misspelled Task Name
 
 ```text
 build:
@@ -383,9 +383,9 @@ BUILD FAILED
 Cause: The name is undefined.
 ```
 
-**Phân tích:** XML đủ hợp lệ để chạy target `build`. Ant không nhận ra `copuy` tại dòng 16; nếu định dùng task sao chép file có sẵn của Ant, sửa thành `<copy>`. Không cần sửa cú pháp file nguồn Java.
+**Analysis:** XML was valid enough to run the `build` target. Ant did not recognize `copuy` at line 16; if you intended to use Ant's built-in file copy task, fix it to `<copy>`. There is no need to modify Java source file syntax.
 
-### Tình huống C — Có hai loại số dòng
+### Case C — Two Types of Line Numbers
 
 ```text
 compile:
@@ -395,9 +395,9 @@ BUILD FAILED
 /work/app/build.xml:22: Compile failed; see the compiler error output for details.
 ```
 
-**Phân tích:** `build.xml:22` xác định vị trí `<javac>`; `Order.java:31` là nơi trình biên dịch nhận ra lỗi kiểu dữ liệu. Mở `Order.java` dòng 31, xem khai báo và biểu thức liên quan. Chỉ chỉnh `<javac>` nếu thông báo thực sự chỉ ra vấn đề ở thiết lập trình biên dịch, classpath hoặc phiên bản Java.
+**Analysis:** `build.xml:22` identifies the location of `<javac>`; `Order.java:31` is where the compiler detected a data type mismatch. Open `Order.java` line 31 and examine the relevant declarations and expressions. Only modify `<javac>` if the message actually points to an issue with compiler settings, classpath, or Java version.
 
-### Tình huống D — Lỗi từ buildfile con
+### Case D — Error from a Child Buildfile
 
 ```text
 BUILD FAILED
@@ -405,23 +405,23 @@ BUILD FAILED
 /work/app/tools/build-release.xml:38: Unable to create directory /restricted/output
 ```
 
-**Phân tích:** file `build.xml` dòng 11 gọi đến một thao tác khác. Vị trí chi tiết là `tools/build-release.xml:38`, liên quan đến thao tác tạo thư mục. Kiểm tra đường dẫn đích và quyền truy cập trước; không vội xóa lệnh gọi ở dòng 11.
+**Analysis:** `build.xml` line 11 invokes another operation. The detailed location is `tools/build-release.xml:38`, involving a directory creation operation. Check the destination path and access permissions first; do not rush to delete the call at line 11.
 
-## 10. Ghi nhận lỗi để dễ trao đổi và tái hiện
+## 10. Recording Errors for Easy Sharing and Reproduction
 
-Một báo cáo lỗi Ant ngắn nhưng đủ thông tin nên có:
+A brief yet informative Ant error report should include:
 
 ```text
-Lệnh chạy: ant -f tools/build.xml compile
+Command run: ant -f tools/build.xml compile
 Buildfile: /workspace/demo/tools/build.xml
 Target: compile
 Task: javac
-Vị trí cấu hình Ant: /workspace/demo/tools/build.xml:22
-Vị trí nguồn (nếu có): /workspace/demo/src/Order.java:31
-Thông báo gốc: incompatible types
-Hành động kiểm tra: mở Order.java dòng 31, đối chiếu kiểu dữ liệu
+Ant config location: /workspace/demo/tools/build.xml:22
+Source location (if any): /workspace/demo/src/Order.java:31
+Original message: incompatible types
+Inspection action: open Order.java line 31, check data types
 ```
 
-Ghi cả **lệnh**, **file**, **số dòng**, **task** và **thông báo nguyên nhân** giúp người khác tái hiện đúng bối cảnh. Nếu cần đính kèm log, dùng một đoạn đủ chứa target, lỗi cụ thể và khối `BUILD FAILED`.
+Recording the **command**, **file**, **line number**, **task**, and **root message** helps others reproduce the exact context. If attaching a log, include a snippet containing the target, specific error, and `BUILD FAILED` block.
 
-Điểm cốt lõi khi đọc lỗi Ant: `Buildfile:` cho biết file XML được sử dụng; `target:` cho biết giai đoạn; `[task]` cho biết hoạt động đang phát log; `build.xml:line` định vị cấu hình Ant; còn `File.java:line` hoặc vị trí buildfile con có thể chỉ đến **nguyên nhân thực sự**. Luôn đọc các vị trí cùng nội dung thông báo trước khi quyết định sửa file nào.
+Key takeaway when reading Ant errors: `Buildfile:` tells you which XML file is used; `target:` tells you the phase; `[task]` tells you which operation emitted the log; `build.xml:line` locates the Ant configuration; and `File.java:line` or a child buildfile location may point to the **actual cause**. Always read both the locations and message content before deciding which file to edit.

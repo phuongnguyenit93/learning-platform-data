@@ -1,123 +1,123 @@
-# Diễn tập khôi phục Redis trên môi trường tách biệt
+# Isolated Redis Restore Drill
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Redis có thể phục vụ cache, session, khóa phân tán, trạng thái nghiệp vụ, hàng đợi dựa trên Streams hoặc dữ liệu cần độ trễ thấp. Sự tồn tại của `dump.rdb` hay thư mục AOF trong kho lưu trữ mới chứng minh rằng đã có một bản sao; nó **chưa chứng minh** Redis sẽ khởi động được từ bản sao ấy, các khóa cần thiết còn sử dụng được, hoặc dịch vụ sẽ phục hồi đúng thời hạn.
+Redis can serve caches, sessions, distributed locks, business state, Streams-based queues, or low-latency data. The mere existence of `dump.rdb` or an AOF directory in backup storage only proves a copy was made; it **does not prove** Redis can start from that copy, required keys are still usable, or the service will recover on time.
 
-**Diễn tập khôi phục trên môi trường tách biệt** (isolated restore drill) là việc lấy một bản sao lưu đã tạo, dựng Redis trong môi trường không thể liên lạc với production, nạp dữ liệu, kiểm chứng tính đúng đắn và đo thời gian phục hồi. Đây là kiểm thử có bằng chứng đối với quy trình khôi phục thảm họa (disaster recovery, DR).
+An **isolated restore drill** means taking an existing backup, standing up Redis in an environment unreachable from production, loading the data, verifying correctness, and measuring recovery time. This serves as evidence-based testing for disaster recovery (DR) procedures.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định bản sao cần kiểm tra, cấu hình Redis và phụ thuộc phải phục hồi cùng dữ liệu.
-2. Thiết kế vùng diễn tập tách biệt về mạng, quyền truy cập, dữ liệu và điều khiển.
-3. Phục hồi từ RDB hoặc AOF bằng cấu hình tương ứng, xử lý trường hợp Redis 7 trở lên dùng AOF nhiều phần.
-4. Kiểm tra trạng thái nạp dữ liệu, cấu trúc khóa, TTL, Streams và hành vi ứng dụng mà không ghi vào production.
-5. Tính RTO, ước lượng hoặc đo RPO từ bằng chứng, lập biên bản `PASS/FAIL` và đưa ra hành động khắc phục.
+1. Identify the backup to test along with the Redis configuration and dependencies that must be restored alongside the data.
+2. Design a drill zone isolated across network, access control, data, and control planes.
+3. Restore from RDB or AOF using matching configuration, including Redis 7+ multi-part AOF.
+4. Verify data loading status, key structures, TTLs, Streams, and application behavior without writing to production.
+5. Calculate RTO, estimate or measure RPO from evidence, produce a `PASS/FAIL` report, and define remediation actions.
 
-Phạm vi thực hành chính là Redis Open Source ở chế độ **standalone**. Phần cuối nêu cách mở rộng sang replica, Sentinel và Redis Cluster. Với dịch vụ managed Redis, sử dụng cơ chế khôi phục được nhà cung cấp hỗ trợ nhưng vẫn giữ nguyên yêu cầu cô lập, kiểm chứng và lưu bằng chứng.
+The primary lab scope is Redis Open Source in **standalone** mode. The final section covers extending to replicas, Sentinel, and Redis Cluster. For managed Redis services, use provider-supported restore mechanisms while maintaining the same isolation, verification, and evidence standards.
 
-## 2. Phân biệt backup, restore và recovery
+## 2. Distinguishing Backup, Restore, and Recovery
 
-| Khái niệm | Câu hỏi phải trả lời | Bằng chứng phù hợp |
+| Concept | Question to answer | Suitable evidence |
 |---|---|---|
-| Backup | Có bản sao dữ liệu hoàn chỉnh tại thời điểm nào? | Mã backup, thời điểm, kích thước, checksum, trạng thái job |
-| Restore | Redis có thể đọc bản sao ấy và nạp dữ liệu thành công? | Log khởi động, `PING`, `INFO persistence`, `INFO keyspace` |
-| Data validation | Giá trị, kiểu dữ liệu, hạn hết hiệu lực và quan hệ nghiệp vụ có đúng? | Mẫu khóa/giá trị đã chuẩn hóa, hash, thống kê, truy vấn ứng dụng |
-| Service recovery | Ứng dụng có sử dụng được phiên Redis vừa khôi phục? | Smoke test và lỗi/độ trễ ở môi trường diễn tập |
-| Disaster recovery | Có thể khôi phục mức dịch vụ được cam kết trong giới hạn mất dữ liệu? | RTO/RPO đo được, quyết định và mốc thời gian được ghi lại |
+| Backup | At what point in time do we have a complete data copy? | Backup ID, timestamp, size, checksum, job status |
+| Restore | Can Redis read that copy and load the data successfully? | Startup logs, `PING`, `INFO persistence`, `INFO keyspace` |
+| Data validation | Are values, data types, expirations, and business relationships correct? | Standardized key/value samples, hashes, statistics, app queries |
+| Service recovery | Can the application use the newly restored Redis instance? | Drill-environment smoke tests and error/latency metrics |
+| Disaster recovery | Can the committed service level be restored within data-loss limits? | Measured RTO/RPO, decisions, and recorded timeline |
 
-Hai chỉ tiêu cần xác định **trước** khi chạy:
+Two metrics must be defined **before** running the drill:
 
-- **RTO (Recovery Time Objective)**: thời gian gián đoạn tối đa chấp nhận được. Để đo một lần diễn tập toàn quy trình, lấy thời điểm phát hiện hoặc công bố sự cố giả định làm mốc bắt đầu, lấy thời điểm ứng dụng được xác nhận phục vụ trở lại làm mốc kết thúc. Nếu chỉ đo thời gian nạp RDB/AOF, phải ghi rõ đó là một thành phần của RTO.
-- **RPO (Recovery Point Objective)**: khoảng dữ liệu tối đa được phép mất nếu sự cố xảy ra. Khoảng này phụ thuộc thời điểm dữ liệu cuối cùng thực sự được giữ trong bản khôi phục, không chỉ phụ thuộc thời điểm tên tệp backup được tạo.
+- **RTO (Recovery Time Objective)**: maximum acceptable disruption time. To measure a full-process drill, use the simulated incident detection or declaration time as the start mark, and the time when the application is confirmed operational as the end mark. If measuring only RDB/AOF load time, explicitly label it as one component of RTO.
+- **RPO (Recovery Point Objective)**: maximum allowable data loss if an incident occurs. This depends on the timestamp of the last data actually retained in the restored copy, not merely the timestamp in the backup filename.
 
-Ví dụ: giả sử sự cố được đặt tại 10:30, bản sao khôi phục có thay đổi cuối cùng lúc 10:25 và dịch vụ kiểm tra xong lúc 10:48. Khi ấy **RPO thực đo là khoảng 5 phút** nếu dấu mốc 10:25 phản ánh thay đổi bền vững cuối cùng; **RTO thực đo là 18 phút** nếu bắt đầu đo ở 10:30 và kết thúc đúng lúc ứng dụng đã sẵn sàng. Không thể tính RPO chính xác chỉ bằng `DBSIZE` hoặc thời gian sửa đổi file.
+Example: suppose the incident is set at 10:30, the restored copy holds its last change at 10:25, and service validation finishes at 10:48. Then **measured RPO is about 5 minutes** if the 10:25 marker reflects the last durable change; **measured RTO is 18 minutes** if measurement starts at 10:30 and ends once the application is ready. You cannot compute RPO accurately from `DBSIZE` or file modification times alone.
 
 ```mermaid
 flowchart TD
-    A["Redis production"] --> B["Quy trình tạo backup nhất quán"]
-    B --> C["Kho backup có định danh, checksum, thời điểm"]
-    C --> D["Sao chép bản được chọn vào vùng diễn tập"]
-    D --> E["Redis cô lập: chỉ dùng bản sao"]
-    E --> F["Kiểm tra nạp dữ liệu và tính đúng đắn"]
-    F --> G["Smoke test ứng dụng và đo RTO/RPO"]
-    G --> H["Biên bản, bằng chứng, khắc phục và diễn tập lại"]
+    A["Production Redis"] --> B["Consistent backup workflow"]
+    B --> C["Backup storage with ID, checksum, timestamp"]
+    C --> D["Copy selected backup into drill zone"]
+    D --> E["Isolated Redis: use copy only"]
+    E --> F["Verify data load and correctness"]
+    F --> G["App smoke test and measure RTO/RPO"]
+    G --> H["Report, evidence, remediate, and re-drill"]
 ```
 
-Mũi tên đầu tiên mô tả quy trình backup đã có. **Trong thời gian restore drill, Redis diễn tập không được kết nối ngược đến Redis production.**
+The first arrow depicts the existing backup pipeline. **During a restore drill, the drill Redis must never connect back to production Redis.**
 
-## 3. Điều kiện đầu vào và tiêu chí cô lập
+## 3. Input Requirements and Isolation Criteria
 
-### 3.1. Hồ sơ của bản sao lưu
+### 3.1. Backup Profile
 
-Trước khi phục hồi, lưu tối thiểu các thông tin sau:
+Before restoring, record at minimum:
 
-| Nhóm | Thông tin cần có | Vì sao cần |
+| Group | Required info | Why needed |
 |---|---|---|
-| Định danh | `backup_id`, hệ thống nguồn, môi trường, thời điểm chụp/niêm phong, người tạo | Truy vết đúng bản sao |
-| Loại | RDB, AOF một tệp, AOF nhiều phần hoặc backup của dịch vụ managed | Chọn đúng đường nạp dữ liệu |
-| Phiên bản | Phiên bản Redis nguồn, phiên bản dự kiến khôi phục, module và định dạng dữ liệu | Tránh thử hạ cấp/thiếu module không được hỗ trợ |
-| Cấu hình | `dir`, `dbfilename`, `appendonly`, `appenddirname`, `appendfilename`, số DB, chế độ cluster, `maxmemory`, policy | Phục hồi cùng ngữ nghĩa |
-| Tính toàn vẹn | Danh sách file, kích thước, SHA-256 hoặc checksum tin cậy, trạng thái job | Phát hiện thiếu hoặc thay đổi file |
-| Phụ thuộc | TLS, ACL/`aclfile`, key mã hóa, custom modules, cấu hình ứng dụng, sơ đồ shard | Snapshot dữ liệu không tự mang theo toàn bộ hạ tầng |
-| Mốc dữ liệu | Thời điểm thay đổi được xác nhận cuối cùng hoặc canary/sequence nghiệp vụ | Đối chiếu RPO |
+| Identity | `backup_id`, source system, environment, capture/seal time, creator | Trace the exact copy |
+| Type | RDB, single-file AOF, multi-part AOF, or managed service backup | Choose the right loading path |
+| Version | Source Redis version, target restore version, modules, data format | Avoid unsupported downgrades or missing modules |
+| Config | `dir`, `dbfilename`, `appendonly`, `appenddirname`, `appendfilename`, DB count, cluster mode, `maxmemory`, policy | Restore with matching semantics |
+| Integrity | File list, sizes, SHA-256 or trusted checksum, job status | Detect missing or altered files |
+| Dependencies | TLS, ACL/`aclfile`, encryption keys, custom modules, app config, shard map | Data snapshots do not automatically carry full infrastructure |
+| Data checkpoint | Last confirmed change timestamp or business canary/sequence | Evaluate against RPO |
 
-Đối với RDB, chỉ lấy **file snapshot đã hoàn tất**; Redis tạo file tạm rồi đổi tên khi snapshot thành công. Với AOF nhiều phần (Redis 7+), cần một bộ **base + các incremental file + manifest** nhất quán. Sao chép riêng `*.base.rdb` hoặc chỉ `*.incr.aof` sẽ không tạo thành bản khôi phục hợp lệ. Nếu thu thập AOF trong lúc rewrite, phải áp dụng cơ chế backup nhất quán của phiên bản đang dùng; một bản sao thư mục chụp tùy tiện có thể thiếu hoặc không khớp manifest.
+For RDB, take only a **completed snapshot file**; Redis writes to a temporary file and renames it upon snapshot success. For multi-part AOF (Redis 7+), you need a consistent set of **base + incremental files + manifest**. Copying only `*.base.rdb` or only `*.incr.aof` will not form a valid recovery set. If collecting AOF during a rewrite, use a consistent backup mechanism supported by your version; an arbitrary directory copy may miss files or mismatch the manifest.
 
-Một số phiên bản Redis hoặc sản phẩm cung cấp cơ chế backup riêng. Không suy diễn rằng các lệnh backup của phiên bản mới tồn tại trên mọi bản Redis cũ. Kiểm tra tài liệu và cấu hình thực tế trước khi chọn cách lấy bản sao.
+Some Redis versions or products provide dedicated backup commands. Do not assume newer backup commands exist on all older Redis releases. Check documentation and actual configuration before selecting a collection method.
 
-### 3.2. Hàng rào bảo vệ môi trường diễn tập
+### 3.2. Guardrails for the Drill Environment
 
-Một môi trường được coi là tách biệt khi đáp ứng cả bốn lớp dưới đây:
+An environment is considered isolated when it satisfies all four layers below:
 
-1. **Mạng:** không có route đến Redis production, Sentinel production, cluster bus, mạng ứng dụng production hay hệ thống điều khiển có thể thay đổi chúng. Không mở cổng Redis ra Internet; với bài standalone có thể dùng Docker `--network none` và `docker exec` để truy vấn bên trong.
-2. **Danh tính/quyền:** dùng tài khoản, secret và vai trò dành cho diễn tập; chỉ cho phép đọc từ kho backup và ghi vào thư mục sandbox. Không tái sử dụng quyền ghi hoặc chức năng tự động failover của production.
-3. **Dữ liệu/lưu trữ:** backup gốc ở chế độ chỉ đọc; chỉ bản **sao chép** được mount vào Redis khôi phục để Redis có thể tạo file tạm và cập nhật AOF. Dữ liệu thật vẫn phải được mã hóa, hạn chế người truy cập và có hạn lưu giữ.
-4. **Điều khiển/ứng dụng:** tắt lịch tác vụ có side effect (consumer, email, thanh toán, webhook, job scheduler) và chỉ kết nối ứng dụng thử nghiệm đến endpoint nội bộ của diễn tập.
+1. **Network:** no routes to production Redis, production Sentinel, cluster bus, production app network, or control planes that could alter them. Never expose Redis ports to the Internet; for standalone drills, Docker `--network none` with `docker exec` for internal queries can be used.
+2. **Identity/permissions:** use drill-specific accounts, secrets, and roles; allow only reading from backup storage and writing to the sandbox directory. Do not reuse production write credentials or automatic failover hooks.
+3. **Data/storage:** original backups are read-only; mount only a **copy** into the restore Redis so Redis can write temp files and update AOF. Real data must remain encrypted, access-restricted, and subject to retention limits.
+4. **Control/application:** disable scheduled jobs with side effects (consumers, emails, payments, webhooks, job schedulers) and point test applications exclusively to the internal drill endpoint.
 
-Một namespace hay tên container khác **không đủ** để chứng minh cô lập nếu vẫn truy cập được production. Với môi trường cần kết nối giữa nhiều node Redis Cluster, dùng một mạng riêng cho các node diễn tập, kèm chính sách chặn toàn bộ đường ra production; `--network none` chỉ phù hợp với kiểm tra một instance độc lập.
+A separate namespace or container name is **not enough** to prove isolation if production remains reachable. When multi-node connectivity is required for Redis Cluster drills, use a private network dedicated to drill nodes with policies blocking all egress to production; `--network none` is only suitable for single-instance tests.
 
-**Điều kiện dừng ngay:** phát hiện cấu hình `replicaof`, Sentinel, endpoint ứng dụng hoặc credential đang trỏ tới production; route mạng có thể đi từ môi trường diễn tập sang production; hoặc backup chứa dữ liệu nhạy cảm nhưng không có biện pháp bảo vệ được phê duyệt. Phải sửa môi trường rồi kiểm tra lại ranh giới trước khi nạp dữ liệu.
+**Immediate stop conditions:** detecting `replicaof`, Sentinel, app endpoints, or credentials pointing to production; network routes reachable from drill to production; or backups containing sensitive data without approved safeguards. Fix the environment and re-verify boundaries before loading data.
 
-## 4. Kịch bản và tiêu chí chấp nhận
+## 4. Scenarios and Acceptance Criteria
 
-Không chỉ diễn tập theo kịch bản “mọi thứ đều đúng”. Nên có ít nhất một trường hợp lỗi có kiểm soát để chứng minh quy trình dừng an toàn.
+Do not drill only the "happy path". Include at least one controlled failure case to prove the procedure halts safely.
 
-| Kịch bản | Mục đích | Dấu hiệu PASS |
+| Scenario | Purpose | PASS indicator |
 |---|---|---|
-| RDB hợp lệ | Thử đường phục hồi snapshot | Redis tải RDB, mẫu dữ liệu đúng, ứng dụng đọc được |
-| AOF hợp lệ | Thử replay log ghi và manifest (nếu dùng) | Dữ liệu cuối cùng khớp mốc AOF, không thiếu thành phần |
-| Backup cũ | Kiểm tra RPO thực tế | Mức dữ liệu thiếu được đo, nằm trong giới hạn hoặc ghi rõ FAIL |
-| Key hết TTL | Kiểm tra hành vi hết hạn sau restore | Khóa đã hết hạn không bị báo nhầm là lỗi khôi phục |
-| Thiếu file AOF/manifest | Kiểm tra xử lý lỗi | Restore thất bại rõ ràng, không báo thành công giả |
-| Sai phiên bản/module | Kiểm tra khả năng tương thích | Phát hiện sai khác, dừng hoặc dùng phiên bản hợp lệ |
-| Redis Cluster | Kiểm tra toàn bộ shard và slot | Tất cả master cần thiết được phục hồi; slot và key phân bố đúng |
-| Phục hồi ứng dụng | Kiểm tra đường truy cập thực tế | Smoke test đọc/ghi trong sandbox đúng, không có tác vụ ngoài môi trường |
+| Valid RDB | Test snapshot restore path | Redis loads RDB, sample data is correct, app can read |
+| Valid AOF | Test write-log replay and manifest (if used) | Final data matches AOF checkpoint, no missing components |
+| Stale backup | Check actual RPO | Data gap is measured, within limits or clearly marked FAIL |
+| Expired TTL keys | Check post-restore expiration behavior | Naturally expired keys are not misreported as restore errors |
+| Missing AOF/manifest file | Test error handling | Restore fails clearly rather than reporting a false success |
+| Mismatched version/module | Test compatibility | Discrepancy is detected, halted or switched to a valid version |
+| Redis Cluster | Test all shards and slots | All required masters restored; slots and keys distributed properly |
+| Application recovery | Test real access path | Read/write smoke tests pass in sandbox with no external side effects |
 
-Các điều kiện chấp nhận phải định lượng được: ví dụ RTO ≤ 20 phút, RPO ≤ 5 phút, 100% kiểm tra dữ liệu trọng yếu PASS, không có traffic chạm production, SHA-256 khớp và không có lỗi nạp dữ liệu. Đây chỉ là **ví dụ chỉ tiêu**; mỗi hệ thống phải xác định mục tiêu từ yêu cầu nghiệp vụ của mình.
+Acceptance conditions must be quantitative: e.g., RTO ≤ 20 minutes, RPO ≤ 5 minutes, 100% of critical data checks PASS, zero traffic touching production, matching SHA-256, and zero data-load errors. These are **example targets**; each system must define objectives from its own business requirements.
 
-## 5. Runbook thực hành: khôi phục RDB trên một Redis độc lập
+## 5. Practical Runbook: Restoring RDB on a Standalone Redis
 
-Ví dụ sau sử dụng Docker trên máy diễn tập Linux. Giả định bản sao lưu đã được xuất hợp lệ tại `/mnt/backup-set-01/dump.rdb` và Redis nguồn dùng một phiên bản tương thích với ảnh `redis:7.2`. Trong dự án thật, **chọn đúng phiên bản/ảnh đã kiểm định và nên khóa image digest**, không mặc định Redis 7.2 tương thích với mọi backup. Các đường dẫn chỉ là ví dụ; đổi theo máy diễn tập của bạn.
+The example below uses Docker on a Linux drill host. Assume a valid backup has been exported to `/mnt/backup-set-01/dump.rdb` and the source Redis used a version compatible with the `redis:7.2` image. In real projects, **pick the exact validated version/image and pin the image digest**—never assume Redis 7.2 is compatible with every backup. Paths are illustrative; adjust for your drill machine.
 
-### Bước 1: tạo bản staging và kiểm tra file
+### Step 1: Create Staging Copy and Verify File
 
 ```bash
-# Chạy trên máy diễn tập, không chạy trên host production.
+# Run on the drill machine, never on a production host.
 DRILL_DIR=/srv/redis-drills/run-001
 mkdir -p "$DRILL_DIR"
 
-# Chỉ sao chép từ nguồn backup đã được duyệt.
+# Copy only from an approved backup source.
 cp -- /mnt/backup-set-01/dump.rdb "$DRILL_DIR/dump.rdb"
 
-# Ghi lại kết quả và so sánh checksum với manifest backup.
+# Record output and compare checksum with the backup manifest.
 sha256sum /mnt/backup-set-01/dump.rdb "$DRILL_DIR/dump.rdb"
 ls -lh "$DRILL_DIR/dump.rdb"
 ```
 
-Hai mã SHA-256 phải giống nhau; nếu manifest có checksum do hệ thống backup tạo, đối chiếu thêm với giá trị đó. Mã hash khớp chứng minh bản staging giống nguồn đã chọn, **chưa** chứng minh nguồn là snapshot đúng thời điểm hoặc Redis đọc được.
+Both SHA-256 hashes must match; if the manifest includes a checksum recorded by the backup system, verify against that value too. Matching hashes prove the staging copy matches the selected source, **not** that the source is from the right point in time or readable by Redis.
 
-Kiểm tra cấu trúc RDB bằng công cụ cùng dòng phiên bản Redis:
+Validate RDB structure with the tool from the matching Redis version family:
 
 ```bash
 docker run --rm --network none \
@@ -125,9 +125,9 @@ docker run --rm --network none \
   redis:7.2 redis-check-rdb /data/dump.rdb
 ```
 
-Công cụ kiểm tra định dạng giúp phát hiện một số hư hỏng, nhưng kiểm tra cuối cùng vẫn phải là **khởi động Redis và kiểm tra dữ liệu**.
+Format-checking tools help catch some corruption, but the final check must still be **starting Redis and inspecting the data**.
 
-### Bước 2: khởi động Redis chỉ với bản staging
+### Step 2: Start Redis Using Only the Staging Copy
 
 ```bash
 docker run -d --name redis-drill-rdb --network none \
@@ -137,17 +137,17 @@ docker run -d --name redis-drill-rdb --network none \
   --appendonly no --save "" --protected-mode yes
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `--network none` không cho container kết nối mạng; không có `-p` hay `--publish`.
-- `--dir /data --dbfilename dump.rdb` chỉ rõ snapshot cần nạp.
-- `--appendonly no` đảm bảo kiểm thử **đường RDB**, tránh để AOF hiện diện làm thay đổi nguồn nạp.
-- `--save ""` tắt lịch snapshot tự động trong lần diễn tập; không dùng dữ liệu staging làm backup mới.
-- Volume staging có thể ghi được để Redis xử lý file tạm; **không mount trực tiếp nơi giữ bản backup gốc**.
+- `--network none` blocks container networking; there is no `-p` or `--publish`.
+- `--dir /data --dbfilename dump.rdb` specifies the snapshot to load.
+- `--appendonly no` ensures the **RDB path** is tested without an existing AOF altering the load source.
+- `--save ""` disables automatic snapshot scheduling during the drill; do not treat staging data as a new backup.
+- The staging volume is writable so Redis can handle temp files; **never mount the original backup repository directly**.
 
-Cần bảo đảm UID chạy Redis có quyền đọc/ghi thư mục staging. Không khắc phục lỗi phân quyền bằng cách mở quyền toàn bộ kho backup.
+Ensure the UID running Redis has read/write permissions on the staging directory. Never work around permission errors by loosening permissions on the entire backup repository.
 
-### Bước 3: xác nhận Redis đã nạp dữ liệu
+### Step 3: Confirm Redis Loaded the Data
 
 ```bash
 docker logs redis-drill-rdb
@@ -158,29 +158,29 @@ docker exec redis-drill-rdb redis-cli INFO keyspace
 docker exec redis-drill-rdb redis-cli -n 0 DBSIZE
 ```
 
-Kỳ vọng `PING` trả `PONG` và log thể hiện đã đọc snapshot thành công. Xem `loading`, `rdb_last_load_keys_loaded`, `rdb_last_load_keys_expired` (nếu phiên bản cung cấp) trong `INFO persistence`; xem các `dbN:keys=...,expires=...` trong `INFO keyspace`. `DBSIZE` chỉ tính một database được chọn bằng `-n`, không phải tổng của tất cả DB.
+Expect `PING` to return `PONG` and logs to confirm snapshot loading succeeded. Check `loading`, `rdb_last_load_keys_loaded`, and `rdb_last_load_keys_expired` (if provided by the version) in `INFO persistence`; inspect `dbN:keys=...,expires=...` in `INFO keyspace`. `DBSIZE` counts only the single database selected via `-n`, not the sum across all DBs.
 
-**Không coi `PING` hay `DBSIZE > 0` là đủ để PASS.** Một Redis trống cũng trả lời `PING`; tổng số khóa đúng vẫn có thể che giấu sai giá trị hoặc sai thời điểm backup.
+**Do not treat `PING` or `DBSIZE > 0` as sufficient to PASS.** An empty Redis also answers `PING`; a matching total key count can still hide wrong values or an outdated backup timestamp.
 
-Nếu Redis không lên, thu thập log và trạng thái container để phân tích. Không chạy `FLUSHALL`, `CONFIG SET replicaof`, `REPLICAOF` hoặc bất kỳ lệnh xử lý sự cố nào trên production.
+If Redis fails to start, collect logs and container state for analysis. Never run `FLUSHALL`, `CONFIG SET replicaof`, `REPLICAOF`, or any troubleshooting commands on production.
 
-## 6. Nhánh khôi phục AOF: cấu hình phải khớp định dạng
+## 6. AOF Recovery Branch: Config Must Match Format
 
-Redis có hai nhóm định dạng cần phân biệt:
+Distinguish two AOF format generations:
 
-- **AOF một tệp ở các thế hệ cũ:** ví dụ `appendonly.aof`; cách bố trí tùy phiên bản và cấu hình.
-- **AOF nhiều phần từ Redis 7.0:** có file base, một hoặc nhiều incremental file và manifest trong thư mục cấu hình bằng `appenddirname`. Trên một số bản base có thể ở định dạng RDB nhưng vẫn là **một phần của bộ AOF**, không phải bản RDB đơn lẻ để phục hồi tùy ý.
+- **Single-file AOF in older generations:** e.g., `appendonly.aof`; layout depends on version and config.
+- **Multi-part AOF from Redis 7.0:** includes a base file, one or more incremental files, and a manifest inside the directory configured by `appenddirname`. In some setups, the base may be in RDB format, yet it remains **part of the AOF set**, not a standalone RDB to restore arbitrarily.
 
-Không dùng ví dụ RDB với `--appendonly no` để kết luận về AOF. Ví dụ dưới đây chỉ áp dụng cho **bộ AOF nhiều phần** có `appenddirname=appendonlydir`, `appendfilename=appendonly.aof` và đã được sao chép nhất quán từ Redis phiên bản phù hợp.
+Do not use an RDB example with `--appendonly no` to draw conclusions about AOF. The example below applies only to a **multi-part AOF set** with `appenddirname=appendonlydir`, `appendfilename=appendonly.aof`, copied consistently from a compatible Redis version.
 
 ```bash
 AOF_DRILL_DIR=/srv/redis-drills/run-002
 mkdir -p "$AOF_DRILL_DIR"
 
-# Sao chép toàn bộ thư mục đã được backup theo điểm nhất quán.
+# Copy the entire directory backed up at a consistent checkpoint.
 cp -a -- /mnt/backup-set-02/appendonlydir "$AOF_DRILL_DIR/"
 
-# Đối chiếu tất cả file với manifest/checksum của hệ thống backup.
+# Reconcile all files against the backup system's manifest/checksums.
 find "$AOF_DRILL_DIR/appendonlydir" -maxdepth 1 -type f -print
 
 docker run -d --name redis-drill-aof --network none \
@@ -195,26 +195,26 @@ docker exec redis-drill-aof redis-cli INFO persistence
 docker exec redis-drill-aof redis-cli INFO keyspace
 ```
 
-`--aof-load-truncated no` ở đây giúp lần kiểm thử phát hiện bản AOF bị cắt phần cuối thay vì tự chấp nhận bỏ phần lệnh không hoàn chỉnh. Điều này có thể khiến Redis từ chối khởi động; đó là kết quả **FAIL có giá trị chẩn đoán**, không nên lặng lẽ nới lỏng tiêu chí để có `PONG`.
+Here, `--aof-load-truncated no` helps the test detect an AOF truncated at the tail rather than silently accepting and discarding incomplete commands. This may cause Redis to refuse to start; that is a **diagnostically valuable FAIL**, and you should not quietly relax the flag just to get `PONG`.
 
-Khi `appendonly yes`, Redis dùng AOF để dựng lại dữ liệu nếu cả RDB và AOF hiện diện. Một cấu hình AOF sai hoặc bộ AOF rỗng có thể dẫn đến tập dữ liệu khác mong đợi dù `dump.rdb` hợp lệ vẫn nằm trên ổ. Vì vậy phải ghi rõ **đường phục hồi nào** đang được thử và kiểm tra log cho nguồn nạp thực sự.
+When `appendonly yes` is set, Redis uses AOF to reconstruct data even if both RDB and AOF are present. A misconfigured AOF or an empty AOF set can result in an unexpected dataset even while a valid `dump.rdb` sits on disk. Therefore, document **which recovery path** is being tested and check logs for the actual load source.
 
-Với AOF một tệp, dùng quy trình riêng khớp phiên bản, tên file và cấu hình gốc. Không đổi cấu trúc file sang kiểu nhiều phần bằng cách đổi tên. Nếu cần kiểm tra/sửa AOF bằng `redis-check-aof`, thực hiện trên **bản sao thứ cấp**, xác nhận cú pháp của phiên bản đang dùng và đánh giá khả năng mất dữ liệu khi sửa. Đặc biệt, không tự chạy `redis-check-aof --fix` lên backup gốc để “làm xanh” kết quả.
+For single-file AOF, use a dedicated procedure matching the original version, filename, and config. Never convert file layouts to multi-part by renaming files. If you must inspect/repair an AOF with `redis-check-aof`, work on a **secondary copy**, verify syntax for your exact version, and assess potential data loss from repairing. Specifically, never run `redis-check-aof --fix` on the original backup just to "turn the test green."
 
-## 7. Kiểm chứng dữ liệu và chức năng
+## 7. Data and Functional Verification
 
-### 7.1. Kiểm tra nhiều lớp
+### 7.1. Multi-Layer Checks
 
-Nên dùng ít nhất bốn lớp kiểm tra, từ rẻ đến đắt:
+Use at least four verification layers, ordered from cheapest to most thorough:
 
-| Lớp | Ví dụ | Điều kiện kiểm tra |
+| Layer | Examples | Verification condition |
 |---|---|---|
-| Hạ tầng | Log nạp RDB/AOF, `INFO server`, `INFO persistence` | Đúng Redis version, đúng tệp được nạp, không lỗi |
-| Thống kê | `INFO keyspace`, `DBSIZE` từng DB, kích thước/tỷ lệ TTL | Sai lệch được giải thích theo mốc backup và thời gian |
-| Dữ liệu | Mẫu key được chỉ định trước, `TYPE`, `HLEN`, `SCARD`, `ZCARD`, `XLEN`, checksum đã chuẩn hóa | Khớp schema/giá trị/nhóm dữ liệu trọng yếu |
-| Hành vi | Ứng dụng thử nghiệm dùng Java client tương ứng, đọc session, truy vấn bảng xếp hạng, đọc Streams | Chạy được với endpoint sandbox, không tạo side effect bên ngoài |
+| Infrastructure | RDB/AOF load logs, `INFO server`, `INFO persistence` | Correct Redis version, right files loaded, zero errors |
+| Statistics | `INFO keyspace`, per-DB `DBSIZE`, TTL counts/ratios | Discrepancies explained by backup timestamp and elapsed time |
+| Data | Pre-designated sample keys, `TYPE`, `HLEN`, `SCARD`, `ZCARD`, `XLEN`, normalized checksums | Matches schema, values, and critical data groups |
+| Behavior | Test app using the matching Java client, reading sessions, querying leaderboards, reading Streams | Works against sandbox endpoint with no external side effects |
 
-Ví dụ các lệnh read-only, cần thay tên key bằng mẫu đã xác nhận tồn tại trong bộ backup:
+Example read-only commands—replace key names with samples confirmed to exist in the backup set:
 
 ```bash
 docker exec redis-drill-rdb redis-cli -n 0 TYPE 'user:{42}:profile'
@@ -226,67 +226,67 @@ docker exec redis-drill-rdb redis-cli -n 0 XINFO STREAM 'events:orders'
 docker exec redis-drill-rdb redis-cli -n 0 XINFO GROUPS 'events:orders'
 ```
 
-Đây là các **mẫu minh họa**, không phải dữ liệu chắc chắn có trong backup. Nếu key chứa thông tin nhạy cảm, ưu tiên số lượng, loại, checksum/HMAC của giá trị đã chuẩn hóa và phép kiểm tra nghiệp vụ. Không chép trực tiếp dữ liệu cá nhân, access token hay nội dung session vào biên bản diễn tập.
+These are **illustrative patterns**, not guaranteed to exist in your backup. If keys contain sensitive data, prefer counts, types, checksums/HMACs of normalized values, and business checks. Never copy personal data, access tokens, or session contents directly into drill reports.
 
-Đối với dataset lớn, không chạy `KEYS *` trên môi trường vận hành. Có thể dùng `SCAN` hoặc `redis-cli --scan` trên chính Redis diễn tập, giới hạn tốc độ lấy mẫu và kiểm tra theo loại khóa. `SCAN` có thể trả trùng khóa trong quá trình quét, nên nếu muốn tính số lượng chính xác cần xử lý trùng và trạng thái dữ liệu thay đổi.
+For large datasets, never run `KEYS *` in operational environments. You can use `SCAN` or `redis-cli --scan` on the drill Redis itself, throttling scan rate and inspecting by key type. `SCAN` can return duplicate keys during iteration, so getting exact counts requires deduplication and accounting for changing data.
 
-### 7.2. TTL: lý do số khóa thay đổi sau restore
+### 7.2. TTL: Why Key Counts Change After Restore
 
-Redis lưu thời điểm hết hạn dưới dạng thời điểm tuyệt đối. Nếu backup được chụp trước đây, các key đã hết hạn tính đến lúc khôi phục có thể bị loại bỏ khi nạp hoặc ở lần truy cập sau. Điều đó **không tự động có nghĩa restore lỗi**.
+Redis stores expirations as absolute timestamps. If a backup was taken earlier, keys already expired by restore time may be dropped on load or upon subsequent access. That **does not automatically mean the restore failed**.
 
-Ví dụ, một session được ghi trong backup lúc 09:00 và hết hạn lúc 09:30. Nếu diễn tập khôi phục lúc 11:00 thì session không còn là dữ liệu cần hiện diện. So sánh tổng `DBSIZE` ở 09:00 với số khóa tại 11:00 mà không xét TTL sẽ tạo cảnh báo sai.
+For example, a session written in a backup at 09:00 expires at 09:30. If a restore drill runs at 11:00, that session should no longer be present. Comparing `DBSIZE` at 09:00 against key count at 11:00 without accounting for TTL produces false alarms.
 
-Với Redis 7.0 trở lên, `PEXPIRETIME` trả mốc Unix tính bằng mili giây, giúp so sánh thời điểm hết hạn có kiểm soát:
+On Redis 7.0 and later, `PEXPIRETIME` returns the Unix timestamp in milliseconds, enabling controlled expiration comparisons:
 
 ```bash
 docker exec redis-drill-rdb redis-cli -n 0 PEXPIRETIME 'session:{abc}'
 docker exec redis-drill-rdb redis-cli -n 0 PTTL 'session:{abc}'
 ```
 
-- `PEXPIRETIME` trả `-1` khi key tồn tại nhưng không có hạn, `-2` khi key không tồn tại.
-- `PTTL` cho biết khoảng sống còn lại và sẽ giảm theo thời gian; so sánh hai `PTTL` ở hai thời điểm khác nhau theo phép bằng tuyệt đối là sai.
-- Với Redis cũ không hỗ trợ `PEXPIRETIME`, dùng `TTL`/`PTTL` kết hợp thời điểm đo, hoặc đối chiếu metadata hết hạn từ bản xuất trước đó.
+- `PEXPIRETIME` returns `-1` if the key exists without expiration, `-2` if the key does not exist.
+- `PTTL` shows remaining lifetime and decreases over time; comparing two `PTTL` values at different times for exact equality is wrong.
+- On older Redis versions without `PEXPIRETIME`, use `TTL`/`PTTL` combined with measurement timestamps, or compare against expiration metadata exported earlier.
 
-Với dữ liệu **phải tồn tại lâu dài**, thiếu key là lỗi nghiêm trọng. Với dữ liệu cache hoặc session hết hạn đúng quy tắc, thiếu key có thể được chấp nhận nếu đã có bằng chứng và tiêu chí từ trước.
+For data that **must persist long-term**, missing keys are a critical failure. For cache or session data that expired per rules, missing keys may be acceptable if backed by prior evidence and criteria.
 
-### 7.3. Streams và trạng thái nghiệp vụ
+### 7.3. Streams and Business State
 
-Đối với Streams, cần kiểm tra thêm `XINFO STREAM`, `XINFO GROUPS` và khi phù hợp `XPENDING`. Số phần tử stream đúng nhưng consumer group, pending entries hoặc mốc xử lý không phù hợp vẫn có thể gây xử lý lặp hay bỏ sót khi ứng dụng khởi động lại.
+For Streams, also inspect `XINFO STREAM`, `XINFO GROUPS`, and when applicable `XPENDING`. Having the right stream entry count while consumer groups, pending entries, or processing offsets are misaligned can still cause duplicate or skipped processing when the application restarts.
 
-Diễn tập nên có smoke test theo luồng nghiệp vụ, ví dụ: truy vấn hồ sơ trong Hash, đọc Set phân quyền, lấy top-N từ Sorted Set và đọc Stream ở chế độ phù hợp. Không kích hoạt worker xử lý đơn hàng/thanh toán thật; nếu cần thử đọc/ghi, sử dụng ứng dụng sandbox và khóa thử nghiệm được tách rõ khỏi dữ liệu phục hồi ban đầu.
+Drills should include business-flow smoke tests, such as querying a profile Hash, reading an authorization Set, fetching top-N from a Sorted Set, and reading a Stream in an appropriate mode. Never activate real order/payment workers; if read/write testing is required, use a sandbox app and test keys clearly separated from the initially restored data.
 
-### 7.4. Những phần snapshot không giải quyết một mình
+### 7.4. What Snapshots Alone Do Not Solve
 
-Một tệp RDB/AOF **không thay thế** toàn bộ kế hoạch phục hồi hạ tầng. Cần phục hồi hoặc tái tạo độc lập các thành phần theo kiến trúc:
+An RDB/AOF file **does not replace** a full infrastructure recovery plan. You must independently restore or recreate architectural components:
 
-- Cấu hình `redis.conf`, chính sách `maxmemory` / eviction và số logical database.
-- ACL, người dùng, secret, TLS certificate và đường mạng của ứng dụng; các thành phần này không nên mặc nhiên coi là đã nằm trong snapshot dữ liệu.
-- Redis Modules, phiên bản module và dữ liệu module tương ứng. Thiếu module có thể khiến Redis không nạp được dữ liệu hoặc ứng dụng không hiểu kiểu dữ liệu.
-- Replica/Sentinel/Cluster topology và service discovery; client Java phải kết nối đến endpoint mới đúng mode.
-- Các tác vụ nền, cấu hình kết nối và quy trình đưa ứng dụng trở lại phục vụ.
+- `redis.conf`, `maxmemory` / eviction policies, and logical database counts.
+- ACLs, users, secrets, TLS certificates, and application network paths; never assume these reside inside data snapshots.
+- Redis Modules, module versions, and corresponding module data. Missing modules can prevent Redis from loading data or prevent the app from understanding data types.
+- Replica/Sentinel/Cluster topology and service discovery; Java clients must connect to the new endpoints in the right mode.
+- Background jobs, connection configs, and application cutover procedures.
 
-## 8. Đo RTO/RPO và bảo toàn bằng chứng
+## 8. Measuring RTO/RPO and Preserving Evidence
 
-Ghi timestamp từ cùng một nguồn đồng hồ đã đồng bộ (ví dụ UTC với ISO 8601). Khuyến nghị tối thiểu:
+Record timestamps from a single synchronized clock source (e.g., UTC in ISO 8601). Minimum recommended milestones:
 
-| Mốc | Tên | Nội dung |
+| Milestone | Name | Description |
 |---|---|---|
-| `T0` | Detect/declare | Bắt đầu sự cố giả định hoặc kích hoạt runbook |
-| `T1` | Select | Chọn xong backup đủ điều kiện |
-| `T2` | Provision | Môi trường tách biệt sẵn sàng |
-| `T3` | Load | Redis khởi động và nạp xong dữ liệu |
-| `T4` | Validate | Kiểm tra dữ liệu và ứng dụng PASS |
-| `T5` | Service ready | Điểm kết thúc mô phỏng khôi phục dịch vụ |
+| `T0` | Detect/declare | Start of simulated incident or runbook activation |
+| `T1` | Select | Eligible backup selected |
+| `T2` | Provision | Isolated environment ready |
+| `T3` | Load | Redis started and data finished loading |
+| `T4` | Validate | Data and application checks PASS |
+| `T5` | Service ready | End mark of simulated service recovery |
 
-Tính `RTO_measured = T5 - T0`. Có thể báo cáo thêm `load_duration = T3 - thời điểm bắt đầu nạp` để chẩn đoán. Không lấy mỗi thời gian `PING` thành RTO nếu còn bỏ qua cấp hạ tầng, xác nhận ứng dụng hoặc thao tác cutover.
+Calculate `RTO_measured = T5 - T0`. You can also report `load_duration = T3 - load start time` for diagnostics. Do not count `PING` time alone as RTO while omitting infrastructure provisioning, app verification, or cutover tasks.
 
-RPO nên dựa trên dữ liệu có dấu mốc, ví dụ một sequence id hoặc sự kiện nghiệp vụ đã ghi thành công và được biết thời điểm. Nếu sự cố giả định xảy ra tại `T_failure`, bản khôi phục có thay đổi cuối cùng tại `T_last_recovered` thì `RPO_measured = T_failure - T_last_recovered`. Cần phân biệt thời điểm ứng dụng **phát lệnh ghi** với thời điểm dữ liệu được lưu bền theo chính sách persistence; AOF `appendfsync everysec` có giới hạn mất dữ liệu khác snapshot RDB theo chu kỳ.
+RPO should be anchored to timestamped data, such as a sequence ID or confirmed business event with a known write time. If the simulated failure occurs at `T_failure` and the restored copy holds its latest change at `T_last_recovered`, then `RPO_measured = T_failure - T_last_recovered`. Distinguish when the application **issued the write** from when persistence durably saved it; AOF `appendfsync everysec` has different loss bounds than periodic RDB snapshots.
 
-Nếu chỉ có thời điểm backup, hãy ghi `RPO_estimated` với cách tính và giới hạn, không gắn nhãn “thực đo”. AOF thường giúp giảm cửa sổ mất dữ liệu nhưng bản AOF đơn thuần không mặc nhiên cung cấp phục hồi chính xác đến **mọi timestamp tùy chọn**; khả năng point-in-time recovery cần một thiết kế và bằng chứng riêng.
+If only the backup timestamp is available, record `RPO_estimated` along with the formula and caveats—never label it "measured." AOF generally narrows the data-loss window, but a plain AOF set does not inherently provide recovery to **any arbitrary timestamp**; true point-in-time recovery requires a dedicated design and evidence.
 
-Để bài diễn tập có giá trị audit, lưu bằng chứng ít nhất gồm: phiên bản ảnh Redis, `backup_id`, manifest và checksum (không để lộ secret), lệnh/cấu hình restore đã làm sạch thông tin nhạy cảm, log nạp dữ liệu, kết quả kiểm tra, RTO/RPO, lỗi và người phê duyệt.
+For a drill to hold audit value, retain evidence including at least: Redis image version, `backup_id`, manifest and checksums (redacted of secrets), sanitized restore commands/configs, data load logs, test results, RTO/RPO, defects, and approver.
 
-Ví dụ một bản tóm tắt kết quả trong biên bản (giá trị minh họa):
+Example summary in a drill report (illustrative values):
 
 ```yaml
 drill_id: redis-restore-2026-11-29-001
@@ -307,88 +307,88 @@ result: PASS
 evidence_location: "restricted://drills/redis/2026-11-29-001"
 ```
 
-Trong thực tế, chỉ ghi `PASS` khi **tất cả** cổng kiểm tra bắt buộc đạt. Nếu 17/18 kiểm tra dữ liệu trọng yếu thành công, không nên dùng tỷ lệ thành công cao để bỏ qua lỗi còn lại. Biên bản phải chỉ rõ hạng mục FAIL, chủ sở hữu, thời hạn khắc phục và lần diễn tập lại.
+In practice, mark `PASS` only when **all** mandatory verification gates succeed. If 17/18 critical data checks pass, do not use a high pass rate to overlook the remaining failure. The report must specify the FAILED item, owner, remediation deadline, and re-drill date.
 
-## 9. Các lỗi thường gặp và cách phân tích
+## 9. Common Failures and Troubleshooting
 
-| Biểu hiện | Nguyên nhân có thể | Cách xác minh/xử lý trong sandbox |
+| Symptom | Possible cause | Verification/handling in sandbox |
 |---|---|---|
-| Redis trả `PONG` nhưng không có dữ liệu | Chỉ nạp AOF trống, sai `dir`/`dbfilename` hoặc chọn sai DB | Đọc log startup, cấu hình persistence, `INFO keyspace` và `SELECT`/`-n` |
-| Redis không nạp được AOF | Thiếu manifest/incremental, bộ file chụp trong lúc rewrite, log bị cắt | Đối chiếu danh sách file và checksum, thử bản backup nhất quán khác; giữ nguyên mẫu lỗi |
-| Redis không nạp được RDB | File lỗi, không phù hợp phiên bản hoặc thiếu module | Chạy `redis-check-rdb` trên bản sao, xem log và phiên bản/module |
-| Thiếu key có TTL | Key hết hạn hợp lệ tính tới thời điểm restore | So sánh thời gian hết hạn tuyệt đối và timestamp backup |
-| Số lượng key đúng nhưng ứng dụng lỗi | Sai schema, namespace, ACL, module, encoding hoặc endpoint | Kiểm tra mẫu theo kiểu dữ liệu và chạy smoke test ứng dụng |
-| Redis mất kết quả restore sau khi chạy | Replica tự đồng bộ lại từ upstream; script/job thử nghiệm ghi đè | Kiểm tra vai trò `ROLE`, cấu hình `replicaof`, kết nối ứng dụng và cô lập mạng |
-| Restore rất chậm/OOM | RAM/disk thiếu, file AOF dài, tải module lớn | Đo RAM, I/O, thời gian load; phân biệt thời gian cấp máy với nạp dữ liệu |
-| Cluster lên nhưng key thiếu | Chỉ sao lưu một shard hoặc sơ đồ slot không phù hợp | Đối chiếu đủ backup từng master, slot map và kiểm tra từng shard |
+| Redis returns `PONG` but has no data | Loaded an empty AOF, wrong `dir`/`dbfilename`, or queried wrong DB | Check startup logs, persistence config, `INFO keyspace`, and `SELECT`/`-n` |
+| Redis fails to load AOF | Missing manifest/incremental, file set captured mid-rewrite, truncated log | Compare file list and checksums, test another consistent backup; preserve faulty sample |
+| Redis fails to load RDB | Corrupted file, incompatible version, or missing module | Run `redis-check-rdb` on a copy, inspect logs and version/module list |
+| TTL keys missing | Keys legitimately expired by restore time | Compare absolute expiration times against backup timestamp |
+| Key count matches, but app fails | Wrong schema, namespace, ACL, module, encoding, or endpoint | Inspect samples per data type and run app smoke tests |
+| Redis loses restored data while running | Replica auto-resynced from upstream; test scripts overwrote it | Check `ROLE`, `replicaof` config, app connections, and network isolation |
+| Restore very slow / OOM | Insufficient RAM/disk, huge AOF, heavy module load | Measure RAM, I/O, load time; separate provisioning time from data load time |
+| Cluster starts but keys are missing | Only one shard backed up or invalid slot map | Verify backups for every master, slot map, and inspect each shard |
 
-Đặc biệt nguy hiểm là kiểu xử lý “cho Redis lên bằng mọi giá”: xóa file AOF hỏng, bật tùy chọn bỏ qua lỗi nạp hoặc tắt xác thực mà không ghi nhận mất dữ liệu. Trong diễn tập, lỗi cần được giữ lại thành **bằng chứng**, sau đó mới thử phương án khắc phục trên **bản sao mới** để lượng hóa phần dữ liệu mất.
+Especially dangerous is the "get Redis up at any cost" mindset: deleting a corrupted AOF, enabling flags to ignore load errors, or disabling auth without recording data loss. During a drill, errors must be preserved as **evidence** before testing fixes on a **fresh copy** to quantify lost data.
 
-## 10. Khi dùng replication, Sentinel hoặc Redis Cluster
+## 10. With Replication, Sentinel, or Redis Cluster
 
-### Replication và Sentinel
+### Replication and Sentinel
 
-Một replica có thể có bản copy dữ liệu nhưng không được phép tự động quay lại đồng bộ từ primary production trong diễn tập: quá trình sync sẽ thay đổi dữ liệu vừa restore. Khởi động node phục hồi với cấu hình độc lập, loại bỏ tuyến replication và Sentinel production trong sandbox. Nếu mục tiêu là diễn tập failover, hãy dựng **cả** primary, replica và Sentinel cô lập, dùng endpoint nội bộ, sau đó xác minh promotion, độ trễ sao chép và hành vi reconnect của client.
+A replica may hold a data copy, but must never be allowed to automatically resync from the production primary during a drill: syncing will alter the newly restored data. Boot the restored node in standalone config, removing production replication and Sentinel routes inside the sandbox. If the goal is a failover drill, provision **the full set** of isolated primary, replica, and Sentinels using internal endpoints, then verify promotion, replication lag, and client reconnection behavior.
 
 ### Redis Cluster
 
-Redis Cluster chia **16.384 hash slot** cho nhiều master. Backup của một master chỉ phản ánh các key trên shard đó; không đủ để chứng minh khả năng phục hồi **toàn cluster**.
+Redis Cluster divides **16,384 hash slots** across multiple masters. A backup of one master reflects only keys on that shard; it is insufficient to prove **cluster-wide** recoverability.
 
-Quy trình mở rộng cần:
+The extended procedure requires:
 
-1. Lập danh sách backup phù hợp **cho từng master shard** tại một điểm khôi phục chấp nhận được, kèm metadata topology/slot và thông tin nhất quán giữa các shard.
-2. Dựng các node trên mạng riêng không kết nối production, cấp đủ RAM/disk và các module cần thiết.
-3. Phục hồi đúng dữ liệu cho từng shard, tạo hoặc tái lập cluster configuration chỉ trong sandbox; không sử dụng mù quáng `nodes.conf` hay địa chỉ node còn trỏ về production.
-4. Kiểm tra `CLUSTER INFO`, `CLUSTER SLOTS`/`CLUSTER SHARDS` và công cụ `redis-cli --cluster check` tại endpoint nội bộ; xác nhận mọi slot cần thiết được phục vụ và key mẫu trên từng master có mặt.
-5. Chạy thử một **cluster-aware Java client** (ví dụ Lettuce hoặc Jedis đã cấu hình Cluster), đo chuyển hướng `MOVED`/`ASK` và kiểm tra reconnect nếu kịch bản có failover.
+1. Collecting matching backups **for every master shard** at an acceptable recovery point, along with topology/slot metadata and cross-shard consistency notes.
+2. Provisioning nodes on a private network isolated from production, with sufficient RAM/disk and required modules.
+3. Restoring the right data to each shard and building or re-establishing cluster config strictly inside the sandbox; never blindly reuse `nodes.conf` or node addresses still pointing to production.
+4. Checking `CLUSTER INFO`, `CLUSTER SLOTS`/`CLUSTER SHARDS`, and `redis-cli --cluster check` against internal endpoints; confirming all required slots are served and sample keys on each master exist.
+5. Testing a **cluster-aware Java client** (e.g., Lettuce or Jedis configured for Cluster), measuring `MOVED`/`ASK` redirects, and checking reconnects if the scenario includes failover.
 
-Cần làm rõ giới hạn: snapshot các shard ở các thời điểm khác nhau có thể không đại diện cho một transaction nhất quán trên toàn cluster. Đối với nghiệp vụ yêu cầu nhất quán xuyên shard, bổ sung quy tắc kiểm tra ở tầng ứng dụng và cơ chế tạo backup đáp ứng yêu cầu đó.
+Make the limitation explicit: shard snapshots taken at different timestamps may not represent a globally consistent cluster transaction. For workloads needing cross-shard consistency, add application-level verification rules and backup mechanisms built to satisfy that requirement.
 
-## 11. Lịch diễn tập và các cổng đánh giá
+## 11. Drill Schedule and Evaluation Gates
 
-Có thể tổ chức diễn tập định kỳ theo mức độ quan trọng dữ liệu: chẳng hạn hàng tháng cho hệ thống trọng yếu, sau lần thay đổi lớn về Redis version, AOF/RDB, topology, backup job, Redis client hoặc kiến trúc lưu trữ; và trước đợt chuyển đổi có rủi ro cao. Tần suất thực tế phụ thuộc RTO/RPO, quy mô thay đổi và yêu cầu quản trị.
+Drills can be scheduled periodically based on data criticality: for instance, monthly for critical systems, after major changes to Redis version, AOF/RDB, topology, backup jobs, Redis clients, or storage architecture, and before high-risk migrations. Actual cadence depends on RTO/RPO, change velocity, and governance requirements.
 
-Đề xuất các cổng `GO/NO-GO` trong runbook:
+Suggested `GO/NO-GO` gates in the runbook:
 
-- **G0 — Backup có thể kiểm chứng:** có manifest, mốc thời gian, phiên bản và checksum; thiếu là NO-GO.
-- **G1 — Cô lập đã xác nhận:** không có kết nối production, backup gốc chỉ đọc; không đạt là NO-GO.
-- **G2 — Redis nạp dữ liệu:** quá trình restore hoàn tất và không có lỗi bắt buộc; không đạt là FAIL.
-- **G3 — Dữ liệu/chức năng đúng:** tất cả phép kiểm trọng yếu và smoke test ứng dụng đạt; không đạt là FAIL.
-- **G4 — Mục tiêu DR đạt:** RTO/RPO trong ngưỡng và có bằng chứng; nếu không đạt, ghi FAIL với chênh lệch cụ thể.
-- **G5 — Kết thúc an toàn:** dừng container, thu hồi quyền tạm, lưu bằng chứng có kiểm soát và xóa staging đúng chính sách giữ dữ liệu.
+- **G0 — Verifiable backup:** manifest, timestamps, versions, and checksums present; missing means NO-GO.
+- **G1 — Isolation confirmed:** zero production connectivity, original backup read-only; failure means NO-GO.
+- **G2 — Redis loads data:** restore completes with zero mandatory load errors; failure means FAIL.
+- **G3 — Data/function accurate:** all critical checks and app smoke tests pass; failure means FAIL.
+- **G4 — DR targets met:** RTO/RPO within thresholds with evidence; otherwise mark FAIL with exact variance.
+- **G5 — Safe teardown:** stop containers, revoke temporary credentials, archive evidence under access control, and wipe staging per data retention policy.
 
-Ví dụ dọn container sau khi đã thu thập log và xác nhận không còn cần chạy lại:
+Example container cleanup after logs are collected and no further re-runs are needed:
 
 ```bash
 docker rm -f redis-drill-rdb
 docker rm -f redis-drill-aof
 ```
 
-Các lệnh trên chỉ dành cho **container của diễn tập** và chỉ chạy nếu chúng thực sự được tạo. Việc hủy staging/khóa mã hóa/bản ghi tạm phải theo chính sách lưu giữ bằng chứng; đừng xóa bản gốc trong kho backup.
+These commands apply only to **drill containers** and should run only if they were actually created. Destroying staging/encryption keys/temp records must follow evidence retention policies; never delete the original copy in backup storage.
 
-## 12. Bài tập thực hành và câu hỏi tự kiểm tra
+## 12. Hands-On Exercises and Self-Check Questions
 
-**Bài tập 1 — RDB có TTL.** Chuẩn bị một Redis sandbox chứa String, Hash, Set, Sorted Set và Stream; tạo một key session có hạn 2 phút. Tạo snapshot, đợi hơn 2 phút rồi khôi phục sang Redis sandbox thứ hai. Ghi lại kết quả `INFO keyspace`, `TYPE`, `DBSIZE`, `PTTL` và giải thích lý do key session không còn.
+**Exercise 1 — RDB with TTL.** Prepare a sandbox Redis containing String, Hash, Set, Sorted Set, and Stream data; create a session key with a 2-minute expiration. Take a snapshot, wait more than 2 minutes, then restore into a second sandbox Redis. Record `INFO keyspace`, `TYPE`, `DBSIZE`, and `PTTL` results and explain why the session key is gone.
 
-**Bài tập 2 — AOF không đầy đủ.** Dùng một **bản sao thử nghiệm** của backup AOF nhiều phần, cố ý bỏ đi một incremental file hoặc manifest. Khởi động Redis với chế độ kiểm tra nghiêm ngặt, ghi log lỗi và xác minh runbook báo FAIL. Khôi phục lại bản AOF đầy đủ, chạy cùng bộ kiểm tra và ghi kết quả.
+**Exercise 2 — Incomplete AOF.** Using a **test copy** of a multi-part AOF backup, intentionally remove an incremental file or the manifest. Start Redis with strict validation enabled, capture error logs, and verify the runbook reports FAIL. Restore the complete AOF copy, run the same checks, and record results.
 
-**Bài tập 3 — Đo RTO/RPO.** Đặt RTO mục tiêu 15 phút, RPO mục tiêu 3 phút; chọn mốc sự cố, mốc dữ liệu phục hồi và các mốc T0–T5 từ log. Tính kết quả, xác định PASS/FAIL và đề xuất cách rút ngắn bước có thời gian dài nhất.
+**Exercise 3 — Measuring RTO/RPO.** Set target RTO to 15 minutes and target RPO to 3 minutes; identify the incident time, recovered data point, and milestones T0–T5 from logs. Calculate results, determine PASS/FAIL, and propose how to shorten the longest step.
 
-Câu hỏi để tự kiểm tra:
+Self-check questions:
 
-1. Vì sao không thể kết luận backup thành công chỉ từ việc file `dump.rdb` tồn tại?
-2. Trong Redis 7+, vì sao phải giữ cả manifest và các thành phần AOF?
-3. Vì sao khi bật AOF, file RDB có thể không phải nguồn Redis dùng khi khởi động?
-4. Tại sao `PING`, `DBSIZE` và checksum là ba phép kiểm khác nhau nhưng vẫn chưa đủ để xác nhận dữ liệu nghiệp vụ?
-5. Tại sao RPO không thể được xác nhận chính xác chỉ bằng timestamp trên tên file backup?
-6. Một Redis Cluster ba master cần ít nhất những bằng chứng gì để chứng minh toàn bộ keyspace có thể phục hồi?
-7. Tại sao `--network none` phù hợp với thử một instance nhưng không đủ cho một cluster diễn tập nhiều node?
+1. Why can you not conclude a backup succeeded solely from `dump.rdb` existing?
+2. In Redis 7+, why must you preserve both the manifest and the AOF component files?
+3. Why might an RDB file not be the source Redis uses on startup when AOF is enabled?
+4. Why are `PING`, `DBSIZE`, and checksums three distinct checks that still do not fully validate business data?
+5. Why can RPO not be accurately confirmed just from the timestamp in a backup filename?
+6. For a three-master Redis Cluster, what minimum evidence is needed to prove the entire keyspace can be recovered?
+7. Why is `--network none` suitable for testing a single instance but insufficient for a multi-node cluster drill?
 
-## Tài liệu tham khảo
+## References
 
 - Redis documentation, *Redis persistence*: https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/
 - Redis documentation, *INFO command*: https://redis.io/docs/latest/commands/info/
 - Redis documentation, *PEXPIRETIME command*: https://redis.io/docs/latest/commands/pexpiretime/
 - Redis documentation, *Redis Cluster*: https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/
 
-> **Điểm cần nhớ:** Diễn tập đạt yêu cầu khi một bản backup xác định có thể được phục hồi **trong môi trường tách biệt**, vượt qua kiểm tra dữ liệu và ứng dụng, đạt RTO/RPO đã đặt và để lại bằng chứng có thể kiểm tra lại.
+> **Key takeaway:** A drill passes only when a specific backup can be restored **in an isolated environment**, passes data and application checks, meets the defined RTO/RPO, and leaves auditable evidence.

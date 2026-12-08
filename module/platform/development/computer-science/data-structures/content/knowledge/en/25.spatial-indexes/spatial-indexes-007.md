@@ -1,45 +1,45 @@
-# R-tree và nhóm các hộp bao có thể chồng lấn
+# R-Trees and Grouping Potentially Overlapping Bounding Boxes
 
-**R-tree** là cấu trúc dữ liệu dùng để lập chỉ mục các đối tượng có phạm vi hình học, chẳng hạn hình chữ nhật, vùng địa lý, bản đồ, ảnh, vùng nhớ hoặc hộp bao của vật thể 3D. Thay vì sắp xếp đối tượng theo một khóa vô hướng, R-tree nhóm các đối tượng gần nhau vào những nút và lưu **hộp bao tối thiểu** (*minimum bounding rectangle — MBR*) cho mỗi nhóm.
+An **R-tree** is a data structure for indexing objects with geometric extent, such as rectangles, geographic regions, maps, images, memory regions, or bounding boxes of 3D objects. Rather than sorting objects by a scalar key, an R-tree groups nearby objects into nodes and stores a **minimum bounding rectangle (MBR)** for each group.
 
-Một truy vấn vùng chỉ cần đi vào những nhánh có MBR giao với vùng truy vấn. Các nhánh có MBR không giao được loại bỏ ngay. Tuy nhiên, MBR của các nhóm khác nhau có thể chồng lấn; khi đó một truy vấn có thể phải đi vào nhiều nhánh. Chất lượng cách nhóm vì thế ảnh hưởng trực tiếp tới số nút phải đọc.
+A range query only needs to descend into branches whose MBR intersects the query region. Branches whose MBRs do not intersect are eliminated immediately. However, MBRs of different groups can overlap; when they do, a single query may have to descend multiple branches. Grouping quality therefore directly impacts how many nodes must be read.
 
-Bài học trình bày R-tree động, cách chọn nhóm khi chèn, cách tách nút khi đầy, truy vấn vùng và tác động của các MBR chồng lấn. Ta cũng sẽ phân biệt việc hai hộp bao giao nhau với việc hai hình học thực sự giao nhau, vì đây là nguồn tạo ra nhiều kết quả ứng viên dư thừa.
+This lesson covers dynamic R-trees, choosing a group on insertion, splitting full nodes, range queries, and the effects of overlapping MBRs. We will also distinguish intersection of two bounding boxes from true geometric intersection, as this is a primary source of redundant candidate results.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích MBR và cấu trúc phân cấp của R-tree.
-2. Hiểu vì sao các MBR ở cùng một mức có thể chồng lấn.
-3. Chọn cây con để chèn dựa trên mức tăng diện tích bao.
-4. Mô tả cách split một nút đầy và duy trì MBR của tổ tiên.
-5. Thực hiện truy vấn giao nhau bằng cách cắt tỉa các nhánh không liên quan.
-6. Phân biệt kết quả MBR với kiểm tra hình học chính xác.
-7. Phân tích ảnh hưởng của overlap, fanout và heuristic tới hiệu năng.
-8. Nhận biết khi nào nên dùng R-tree, R*-tree hoặc cấu trúc không gian khác.
+1. Explain MBRs and the hierarchical structure of an R-tree.
+2. Understand why MBRs at the same level can overlap.
+3. Choose a subtree for insertion based on bounding-area enlargement.
+4. Describe how to split a full node and maintain ancestor MBRs.
+5. Execute intersection queries by pruning irrelevant branches.
+6. Distinguish MBR results from exact geometric checks.
+7. Analyze the impact of overlap, fanout, and heuristics on performance.
+8. Recognize when to use an R-tree, R*-tree, or another spatial structure.
 
-## 1. Từ đối tượng không gian tới hộp bao
+## 1. From Spatial Objects to Bounding Boxes
 
-Một đối tượng không gian có thể là điểm, đường, đa giác hoặc hình học nhiều chiều. R-tree thường không lưu toàn bộ hình học phức tạp trong mọi nút. Thay vào đó, nó lưu một hộp chữ nhật trục song song bao phủ đối tượng.
+A spatial object can be a point, line, polygon, or multi-dimensional geometry. An R-tree typically does not store full complex geometry in every node. Instead, it stores an axis-aligned rectangle enclosing the object.
 
-Trong không gian 2D, MBR được biểu diễn:
+In 2D space, an MBR is represented as:
 
 \[
 B=[x_{\min},y_{\min},x_{\max},y_{\max}].
 \]
 
-Hộp phải thỏa:
+The box must satisfy:
 
 \[
 x_{\min}\le x_{\max},\qquad y_{\min}\le y_{\max}.
 \]
 
-Ví dụ một đa giác có nhiều cạnh có thể được bao bởi hình chữ nhật có cạnh song song với trục x và y:
+For example, a multi-sided polygon can be enclosed by a rectangle whose edges are parallel to the x and y axes:
 
 ~~~text
        y
        ^
   10   |       +----------------+
-       |       |   đa giác      |
+       |       |   polygon      |
        |       |    /\          |
        |       |   /  \___      |
    4   |       |  /       \     |
@@ -47,13 +47,13 @@ Ví dụ một đa giác có nhiều cạnh có thể được bao bởi hình c
        +----------------------------> x
 ~~~
 
-MBR thường rẻ để lưu, so sánh và kết hợp. Nó có thể chứa nhiều vùng trống không thuộc đối tượng gốc; vì vậy nó là bộ lọc không gian nhanh, không nhất thiết là mô tả chính xác hình học.
+An MBR is cheap to store, compare, and combine. It may contain large amounts of empty space not belonging to the original object; hence it is a fast spatial filter, not necessarily an exact geometric description.
 
-### MBR của một nhóm
+### MBR of a Group
 
-Nếu một nút chứa nhiều hộp bao B1, B2, ..., Bm, MBR của nút là hộp nhỏ nhất chứa tất cả các hộp đó.
+If a node holds multiple bounding boxes B1, B2, ..., Bm, the node's MBR is the smallest box containing all of those boxes.
 
-Trong 2D:
+In 2D:
 
 \[
 x_{\min}=\min_i x_{\min}^{(i)},\quad
@@ -65,18 +65,18 @@ x_{\max}=\max_i x_{\max}^{(i)},\quad
 y_{\max}=\max_i y_{\max}^{(i)}.
 \]
 
-Nút cha lưu MBR của từng nút con. Nhờ vậy, truy vấn có thể loại bỏ cả một nhóm đối tượng mà không cần đọc từng đối tượng bên trong.
+A parent node stores the MBR of each child node. As a result, a query can discard an entire group of objects without reading every object inside.
 
-## 2. Cấu trúc phân cấp của R-tree
+## 2. Hierarchical Structure of an R-Tree
 
-R-tree là cây nhiều nhánh. Mỗi nút có tối đa M mục; MBR trong mỗi mục bao phủ một đối tượng hoặc một nút con.
+An R-tree is a multi-way tree. Each node holds at most M entries; the MBR in each entry covers either an object or a child node.
 
-- **Nút lá:** mỗi mục lưu MBR của một đối tượng và ID hoặc con trỏ tới đối tượng đó.
-- **Nút trong:** mỗi mục lưu MBR của một nút con và con trỏ tới nút con.
-- **Gốc:** điểm bắt đầu truy vấn; có quy tắc occupancy riêng khi cây chỉ có một nút.
-- **Các lá:** mọi nút lá nằm ở cùng một độ sâu, nên cây được cân bằng theo số mức.
+- **Leaf node:** each entry stores the MBR of an object and an ID or pointer to that object.
+- **Internal node:** each entry stores the MBR of a child node and a pointer to that child node.
+- **Root:** starting point of queries; has special occupancy rules when the tree consists of a single node.
+- **Leaves:** all leaf nodes sit at the same depth, so the tree is height-balanced.
 
-Ví dụ:
+Example:
 
 ~~~text
                          ROOT
@@ -88,30 +88,30 @@ Ví dụ:
            obj obj obj obj    obj obj  obj obj
 ~~~
 
-Trong hình, MBR A bao phủ toàn bộ Leaf 1 và Leaf 2; MBR B bao phủ Leaf 3 và Leaf 4. Mỗi leaf lại chứa MBR của các đối tượng dữ liệu.
+In the diagram, MBR A covers all of Leaf 1 and Leaf 2; MBR B covers Leaf 3 and Leaf 4. Each leaf in turn holds the MBRs of data objects.
 
-### Giới hạn số mục trong một nút
+### Entry Limits in a Node
 
-Gọi:
+Let:
 
-- M: số mục tối đa trong một nút.
-- m: số mục tối thiểu trong một nút không phải gốc.
+- M: maximum number of entries in a node.
+- m: minimum number of entries in a non-root node.
 
-Thông thường:
+Typically:
 
 \[
 2\le m\le \left\lfloor\frac{M+1}{2}\right\rfloor.
 \]
 
-Mỗi nút không phải gốc phải có từ m đến M mục. Gốc có thể có ít hơn m mục; nếu gốc chỉ có một con thì thường được rút gọn xuống nút con đó. Quy tắc occupancy giúp cây không tạo ra các nút quá thưa sau nhiều lần cập nhật.
+Every non-root node must contain between m and M entries. The root may have fewer than m entries; if the root has only one child, it is typically collapsed down to that child. Occupancy rules prevent the tree from accumulating overly sparse nodes after many updates.
 
-### R-tree không phải BST
+### An R-Tree Is Not a BST
 
-BST có tối đa hai cây con và thường sắp xếp theo một khóa. R-tree có thể có nhiều mục trong mỗi nút; mỗi mục đại diện cho một vùng không gian. Thứ tự các mục không tạo ra một thứ tự toàn phần giống khóa số, mà dựa trên heuristic nhóm các vùng gần nhau và hạn chế overlap.
+A BST has at most two subtrees and usually orders by a single key. An R-tree can hold many entries per node, with each entry representing a spatial region. Entry ordering does not form a total order like numeric keys, instead relying on heuristics that group nearby regions and limit overlap.
 
-## 3. Hai hộp bao có giao nhau không?
+## 3. Do Two Bounding Boxes Intersect?
 
-Với hai hình chữ nhật đóng trong 2D:
+Given two closed rectangles in 2D:
 
 \[
 A=[a_x^-,a_y^-,a_x^+,a_y^+]
@@ -121,22 +121,22 @@ A=[a_x^-,a_y^-,a_x^+,a_y^+]
 B=[b_x^-,b_y^-,b_x^+,b_y^+],
 \]
 
-chúng giao nhau nếu các khoảng chiếu trên cả hai trục đều giao:
+they intersect if their projected intervals intersect along both axes:
 
 \[
 a_x^-\le b_x^+,\quad b_x^-\le a_x^+
 \]
 
-và:
+and:
 
 \[
 a_y^-\le b_y^+,\quad b_y^-\le a_y^+.
 \]
 
-Tương đương, chúng không giao nhau nếu có ít nhất một trục mà hộp A nằm hoàn toàn trước hoặc sau hộp B.
+Equivalently, they do not intersect if there is at least one axis along which box A lies completely before or after box B.
 
 ~~~text
-Hai hộp giao nhau:
+Two intersecting boxes:
 
       +-------------+
       |      A      |
@@ -145,200 +145,200 @@ Hai hộp giao nhau:
            |      B      |
            +-------------+
 
-Hai hộp không giao:
+Two disjoint boxes:
 
       +------+        +------+
       |  A   |        |  B   |
       +------+        +------+
 ~~~
 
-Trong bài này, tiếp xúc ở biên hoặc góc được tính là giao nhau. Nếu ứng dụng dùng hình học nửa mở, cần đổi các phép so sánh tương ứng và dùng nhất quán trong cả index lẫn truy vấn.
+In this lesson, touching at a boundary or corner counts as intersecting. If an application uses half-open geometry, adjust the comparisons accordingly and apply them consistently in both the index and queries.
 
-### Mở rộng lên d chiều
+### Extending to d Dimensions
 
-Một hộp trong d chiều có cặp cận thấp/cao cho mỗi trục. Hai hộp giao nhau khi các khoảng trên **mọi** trục đều giao. Chi phí kiểm tra hai MBR là O(d), với d là số chiều.
+A box in d dimensions has a lower/upper bound pair per axis. Two boxes intersect when their intervals intersect along **every** axis. Checking two MBRs costs O(d), where d is the number of dimensions.
 
-## 4. Vì sao MBR của các nhóm có thể chồng lấn?
+## 4. Why Can Group MBRs Overlap?
 
-R-tree không bắt buộc MBR của các nút anh em phải rời nhau. Các đối tượng thuộc hai nhóm khác nhau có thể nằm gần nhau hoặc đan xen trong không gian. Khi tạo MBR cho từng nhóm, hai hộp bao có thể phủ lên cùng một vùng.
+An R-tree does not require sibling node MBRs to be disjoint. Objects belonging to different groups may lie close together or interleave in space. When MBRs are formed for each group, two bounding boxes can cover the same region.
 
-Ví dụ:
+Example:
 
 ~~~text
-             MBR của nhóm A
+             MBR of group A
         +----------------------+
         |   +------------------|------+
-        |   | vùng overlap     |      |
+        |   | overlap region   |      |
         +---|------------------+      |
-            |      MBR nhóm B         |
+            |      MBR of group B     |
             +------------------------+
 ~~~
 
-Một truy vấn nằm trong vùng overlap có thể giao cả MBR A và MBR B. R-tree phải đi vào cả hai nhánh vì chưa thể biết nhánh nào chứa đối tượng phù hợp.
+A query inside the overlap region can intersect both MBR A and MBR B. The R-tree must descend into both branches because it cannot yet know which branch contains matching objects.
 
-### Overlap gây tốn kém như thế nào?
+### How Is Overlap Costly?
 
-- Một truy vấn có thể mở rộng sang nhiều nút anh em.
-- Cùng một truy vấn có thể đọc nhiều nhánh dù kết quả cuối chỉ có ít đối tượng.
-- MBR lớn hoặc nhiều vùng trống làm tăng false positives.
-- Overlap ở tầng gần gốc có tác động lớn vì nó nhân số nhánh phải duyệt ở các tầng dưới.
+- A query can fan out across multiple sibling nodes.
+- A single query may read many branches even when the final result has few objects.
+- Large MBRs or lots of empty space increase false positives.
+- Overlap near the root has a large impact because it multiplies the branches traversed at lower levels.
 
-Vì vậy, mục tiêu thiết kế không chỉ là giữ cây thấp. Cần nhóm đối tượng sao cho các MBR gọn, diện tích nhỏ và ít chồng lấn.
+Therefore, the design goal is not merely keeping the tree shallow. Objects should be grouped so MBRs stay compact, small in area, and minimally overlapping.
 
-### Overlap giữa MBR không có nghĩa đối tượng thật giao nhau
+### Overlap Between MBRs Does Not Mean True Objects Intersect
 
-Hai đa giác có thể nằm trong hai MBR giao nhau nhưng bản thân hai đa giác lại tách rời. R-tree dùng MBR để lọc ứng viên; ứng dụng thường phải kiểm tra hình học chính xác sau đó.
+Two polygons can lie inside two intersecting MBRs while the polygons themselves are disjoint. An R-tree uses MBRs to filter candidates; applications typically must run exact geometric checks afterward.
 
-## 5. Chèn đối tượng: chọn cây con
+## 5. Inserting Objects: Choosing a Subtree
 
-Khi chèn một đối tượng mới có MBR B, R-tree phải chọn một nhánh từ gốc xuống một nút lá.
+When inserting a new object with MBR B, the R-tree must pick a path from the root down to a leaf node.
 
-Heuristic cơ bản chọn mục có MBR cần **tăng diện tích ít nhất** để bao thêm B.
+The basic heuristic chooses the entry whose MBR requires the **least area enlargement** to include B.
 
-Với MBR hiện tại R:
+Given current MBR R:
 
 \[
 enlargement(R,B)=area(MBR(R\cup B))-area(R).
 \]
 
-Trong 2D:
+In 2D:
 
 \[
 area(R)=(x_{\max}-x_{\min})(y_{\max}-y_{\min}).
 \]
 
-Các bước:
+Steps:
 
-1. Bắt đầu ở gốc.
-2. Với mỗi mục con, tính mức tăng diện tích nếu MBR của nó bao thêm B.
-3. Chọn mục có enlargement nhỏ nhất.
-4. Nếu hòa, chọn MBR hiện tại có diện tích nhỏ hơn; có thể dùng số mục của nút con làm tiêu chí phụ.
-5. Lặp lại tới nút lá.
-6. Chèn mục dữ liệu vào lá.
+1. Start at the root.
+2. For each child entry, compute the area enlargement if its MBR expands to include B.
+3. Choose the entry with the smallest enlargement.
+4. On ties, choose the current MBR with the smaller area; child entry count can serve as a secondary tie-breaker.
+5. Repeat until reaching a leaf.
+6. Insert the data entry into the leaf.
 
-### Ví dụ
+### Example
 
-Một nút trong có hai nhóm:
+An internal node has two groups:
 
-- Nhóm A có diện tích 20; thêm B làm diện tích thành 27, enlargement = 7.
-- Nhóm C có diện tích 35; thêm B làm diện tích thành 38, enlargement = 3.
+- Group A has area 20; adding B makes the area 27, enlargement = 7.
+- Group C has area 35; adding B makes the area 38, enlargement = 3.
 
-Chọn nhóm C vì mức tăng chỉ là 3, dù MBR hiện tại của C lớn hơn. Mục tiêu là giảm phần diện tích phải mở rộng do lần chèn này.
+Choose Group C because the enlargement is only 3, even though C's current MBR is larger. The goal is to minimize the extra area added by this insertion.
 
-### Vì sao không luôn chọn MBR nhỏ nhất?
+### Why Not Always Pick the Smallest MBR?
 
-MBR nhỏ hiện tại chưa chắc cần mở rộng ít nhất để bao B. Enlargement đo chi phí thay đổi do đối tượng mới, còn area là tiêu chí phá hòa hoặc tiêu chí phụ. Hai đại lượng trả lời hai câu hỏi khác nhau.
+A currently small MBR may require substantial expansion to cover B. Enlargement measures the expansion cost caused by the new object, whereas area serves as a tie-breaker or secondary criterion. The two quantities answer different questions.
 
-## 6. Nút đầy và thao tác split
+## 6. Full Nodes and the Split Operation
 
-Nếu nút có M mục và chèn thêm một mục, nó có M+1 mục, vượt giới hạn. R-tree phải chia các mục thành hai nhóm để tạo hai nút hợp lệ.
+If a node holds M entries and another entry is inserted, it has M+1 entries, exceeding the limit. The R-tree must split the entries into two groups to form two valid nodes.
 
-Mục tiêu split thường là:
+Split goals typically include:
 
-- Mỗi nhóm có ít nhất m mục.
-- Mỗi nhóm có không quá M mục.
-- MBR của mỗi nhóm nhỏ.
-- Diện tích giao nhau giữa hai MBR nhỏ.
-- Tổng chu vi hoặc margin nhỏ nếu heuristic xét tiêu chí này.
+- Each group has at least m entries.
+- Each group has at most M entries.
+- Each group's MBR is small.
+- The intersection area between the two MBRs is small.
+- Total perimeter or margin is small if the heuristic considers that criterion.
 
-Sau split:
+After splitting:
 
-1. Nút cũ giữ một nhóm.
-2. Tạo nút anh em mới chứa nhóm còn lại.
-3. Cập nhật MBR của hai nút trong mục ở cha.
-4. Nếu cha bị đầy, tiếp tục split lên trên.
-5. Nếu gốc bị split, tạo gốc mới chứa hai nút vừa tách.
+1. The old node retains one group.
+2. Create a new sibling node holding the remaining group.
+3. Update the MBRs of both nodes in the parent's entries.
+4. If the parent becomes full, continue splitting upward.
+5. If the root splits, create a new root containing the two resulting nodes.
 
-Chiều cao cây chỉ tăng khi gốc bị split.
+Tree height grows only when the root splits.
 
-### Minh họa
+### Illustration
 
 ~~~text
-Trước split:
+Before split:
 
              [ A B C D E ]
 
-Sau split:
+After split:
 
               Parent
               /    \
           [A B C] [D E]
 ~~~
 
-Hình chỉ minh họa việc phân nhóm; split thực tế chọn nhóm dựa trên vị trí và kích thước MBR, không nhất thiết chia theo thứ tự danh sách.
+The diagram only illustrates partitioning; an actual split groups entries based on MBR positions and sizes rather than simply splitting by list order.
 
-## 7. Quadratic split: chọn hai seed
+## 7. Quadratic Split: Choosing Two Seeds
 
-Quadratic split là một heuristic kinh điển để chọn hai mục khởi đầu cho hai nhóm. Ý tưởng là tìm cặp MBR nếu bị gộp chung sẽ tạo ra nhiều vùng trống nhất.
+Quadratic split is a classic heuristic for picking two initial entries for the two groups. The idea is to find the pair of MBRs that would create the most wasted empty space if merged together.
 
-Với hai hộp A và B:
+For two boxes A and B:
 
 \[
 waste(A,B)=area(MBR(A\cup B))-area(A)-area(B).
 \]
 
-Chọn cặp có waste lớn nhất làm hai seed. Hai seed mở đầu hai nhóm khác nhau.
+Pick the pair with the largest waste as the two seeds. The two seeds initiate the two distinct groups.
 
-Sau đó lặp:
+Then repeat:
 
-1. Với mỗi mục còn lại, tính enlargement nếu đưa vào nhóm 1 và nhóm 2.
-2. Chọn mục có độ chênh tuyệt đối giữa hai enlargement lớn nhất.
-3. Gán mục đó vào nhóm làm enlargement nhỏ hơn.
-4. Nếu hòa, ưu tiên nhóm có diện tích nhỏ hơn; nếu vẫn hòa, ưu tiên nhóm ít mục hơn.
-5. Nếu một nhóm còn đúng số mục tối thiểu khi gán hết các mục còn lại, bắt buộc đưa toàn bộ mục còn lại vào nhóm đó.
+1. For each remaining entry, compute the enlargement if added to group 1 and to group 2.
+2. Pick the entry with the largest absolute difference between the two enlargements.
+3. Assign that entry to the group requiring smaller enlargement.
+4. On ties, prefer the group with smaller area; if still tied, prefer the group with fewer entries.
+5. If assigning all remaining entries to one group is needed just to reach the minimum entry count, assign all remaining entries to that group immediately.
 
-### Ví dụ trực giác
+### Intuitive Example
 
-Giả sử một mục X:
+Suppose an entry X:
 
-- Làm MBR nhóm A tăng thêm 2 đơn vị diện tích.
-- Làm MBR nhóm B tăng thêm 30 đơn vị diện tích.
+- Increases group A's MBR area by 2 units.
+- Increases group B's MBR area by 30 units.
 
-Đưa X vào nhóm A sẽ ít làm hộp bao phình ra hơn. Mục có chênh lệch lớn như X được xét sớm vì quyết định của nó có ảnh hưởng rõ ràng.
+Putting X in group A bloats the bounding box much less. An entry with a large difference like X is assigned early because its preference is clear.
 
-### Chi phí và giới hạn
+### Cost and Limitations
 
-Quadratic split cần xem xét các cặp seed, nên chi phí chọn seed là O(M²). Việc phân phối các mục còn lại cũng tốn thời gian theo số mục trong nút. M thường là hằng số nhỏ do kích thước page, nhưng split heuristic vẫn ảnh hưởng thời gian ghi.
+Quadratic split examines pairs of seeds, so seed selection costs O(M²). Distributing remaining entries also scales with the node's entry count. M is typically a small constant tied to page size, yet the split heuristic still affects write latency.
 
-Quadratic split thường tạo nhóm tốt hơn cách chia đơn giản, nhưng không bảo đảm overlap toàn cục nhỏ nhất.
+Quadratic split generally forms better groups than naive splitting, though it does not guarantee globally minimal overlap.
 
-## 8. Linear split và R*-tree
+## 8. Linear Split and R*-Tree
 
-R-tree có nhiều biến thể split và tiêu chí nhóm.
+R-trees have several split variants and grouping criteria.
 
-### Linear split
+### Linear Split
 
-Linear split chọn seed bằng cách tìm các mục tách biệt theo một trục, thường dựa trên khoảng cách chuẩn hóa giữa các biên. Nó nhanh và dễ triển khai, nhưng chất lượng nhóm có thể kém hơn khi dữ liệu phân bố phức tạp.
+Linear split picks seeds by finding entries separated along an axis, typically based on normalized distances between bounds. It is fast and easy to implement, though group quality can suffer on complex data distributions.
 
-### Quadratic split
+### Quadratic Split
 
-Quadratic split tìm cặp seed có dead space lớn nhất nếu gộp. Nó xét nhiều cặp hơn và thường tốn CPU hơn linear split.
+Quadratic split finds the seed pair with the largest dead space if combined. It inspects more pairs and usually uses more CPU than linear split.
 
-### R*-tree
+### R*-Tree
 
-R*-tree cải thiện chất lượng bằng cách xem xét nhiều tiêu chí:
+The R*-tree improves quality by considering multiple criteria:
 
-- **Margin:** tổng độ dài biên của MBR.
-- **Overlap:** diện tích giao giữa các MBR anh em.
-- **Area:** diện tích của MBR.
+- **Margin:** total perimeter length of the MBR.
+- **Overlap:** intersection area among sibling MBRs.
+- **Area:** area of the MBR.
 
-Khi chọn cây con gần lá, R*-tree có thể ưu tiên mức tăng overlap trước, vì overlap làm truy vấn phải đi vào nhiều nhánh. Khi split, thuật toán đánh giá các cách phân phối theo margin, overlap và area.
+When choosing a subtree near leaves, an R*-tree may prioritize overlap enlargement first, because overlap forces queries down multiple branches. When splitting, the algorithm evaluates distributions by margin, overlap, and area.
 
-R*-tree còn có chiến lược **forced reinsertion**: trong một số lần overflow ở tầng không phải gốc, loại một số mục xa tâm nút ra khỏi nút rồi chèn lại từ gốc. Việc này có thể cải thiện cách nhóm toàn cục mà không phải split ngay.
+An R*-tree also uses **forced reinsertion**: on certain non-root overflows, it removes some entries farthest from the node center and reinserts them from the root. This can improve global grouping without splitting immediately.
 
-R*-tree thường giảm số nút truy vấn phải thăm, đổi lại chèn và split có thể tốn nhiều công việc hơn. Không có heuristic nào tối ưu cho mọi phân bố dữ liệu.
+R*-trees usually reduce the number of nodes queries must visit, at the cost of extra work during insertion and splitting. No heuristic is optimal for every data distribution.
 
-## 9. Truy vấn vùng (range query)
+## 9. Range Queries
 
-Cho vùng truy vấn Q. Bắt đầu từ gốc:
+Given query region Q. Start at the root:
 
-1. Kiểm tra MBR của từng mục.
-2. Nếu MBR không giao Q, bỏ qua mục đó.
-3. Nếu mục là nút con và MBR giao Q, đi xuống nút con.
-4. Nếu mục là dữ liệu ở lá và MBR giao Q, đưa đối tượng vào danh sách ứng viên.
-5. Nếu cần hình học chính xác, kiểm tra lại từng ứng viên bằng geometry predicate.
+1. Check each entry's MBR.
+2. If the MBR does not intersect Q, skip that entry.
+3. If the entry points to a child node and its MBR intersects Q, descend into the child node.
+4. If the entry is leaf data and its MBR intersects Q, add the object to the candidate list.
+5. If exact geometry is required, verify each candidate using the geometry predicate.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 search(node, Q):
@@ -355,9 +355,9 @@ search(node, Q):
     return results
 ~~~
 
-### Ví dụ
+### Example
 
-Một truy vấn Q chỉ nằm trong vùng bên trái:
+A query Q lies only in the left region:
 
 ~~~text
              ROOT
@@ -366,135 +366,135 @@ Một truy vấn Q chỉ nằm trong vùng bên trái:
         / \        / \
        ... ...   ... ...
 
-Q giao MBR A nhưng không giao MBR B
-=> chỉ duyệt nhánh A
+Q intersects MBR A but not MBR B
+=> traverse only branch A
 ~~~
 
-Nếu Q giao cả MBR A và MBR B, phải duyệt cả hai. Đây là lý do overlap giữa các MBR anh em quan trọng.
+If Q intersects both MBR A and MBR B, both must be traversed. That is why overlap between sibling MBRs matters.
 
-### Point query
+### Point Query
 
-Truy vấn điểm p có thể được biểu diễn bằng hộp suy biến:
+A point query p can be represented as a degenerate box:
 
 \[
 Q=[x,y,x,y].
 \]
 
-Ta duyệt các MBR chứa điểm đó. Nếu đối tượng gốc là đa giác, sau bước MBR vẫn cần kiểm tra điểm có thực sự nằm trong đa giác hay không.
+Traverse MBRs containing that point. If the underlying object is a polygon, checking whether the point truly lies inside the polygon is still required after the MBR step.
 
-## 10. MBR filter và kiểm tra hình học chính xác
+## 10. MBR Filtering and Exact Geometric Checks
 
-R-tree thường thực hiện hai giai đoạn:
+R-trees typically run in two phases:
 
-1. **Filter:** dùng MBR để nhanh chóng loại các đối tượng chắc chắn không liên quan.
-2. **Refine:** kiểm tra hình học thật trên những ứng viên còn lại.
+1. **Filter:** use MBRs to rapidly discard objects guaranteed to be irrelevant.
+2. **Refine:** check true geometry on the remaining candidates.
 
-Ví dụ, hai đường cong có thể có MBR giao nhau nhưng đường cong thực tế không chạm nhau. Truy vấn MBR trả về ứng viên; phép kiểm tra chính xác mới xác định quan hệ hình học.
+For instance, two curves may have intersecting MBRs while the actual curves do not touch. An MBR query returns candidates; exact checks determine the geometric relationship.
 
-### False positive
+### False Positive
 
-Một đối tượng là false positive nếu MBR của nó giao Q nhưng hình học thật không giao Q.
+An object is a false positive if its MBR intersects Q while its true geometry does not intersect Q.
 
-False positive không làm mất kết quả đúng, nhưng làm tăng số lần kiểm tra refine.
+False positives do not lose valid results, but they increase the number of refine checks.
 
-### False negative
+### False Negative
 
-Nếu MBR thực sự bao phủ toàn bộ đối tượng và phép kiểm tra giao MBR đúng, bước filter không được bỏ sót đối tượng thật giao Q. False negative thường chỉ xuất hiện khi MBR được tính sai, dùng hệ tọa độ không nhất quán hoặc áp dụng sai quy tắc đầu mút.
+If MBRs truly enclose entire objects and MBR intersection checks are correct, the filter step must never miss an object that truly intersects Q. False negatives typically arise only when MBRs are miscomputed, coordinate systems are inconsistent, or endpoint rules are misapplied.
 
-### Đo chất lượng chỉ mục
+### Measuring Index Quality
 
-Một số đại lượng thực tế:
+Practical metrics include:
 
-- Số nút được thăm cho mỗi truy vấn.
-- Số MBR được kiểm tra.
-- Số ứng viên ở lá.
-- Số kết quả hình học chính xác.
-- Tỷ lệ false positive.
-- Số page đọc từ đĩa hoặc cache miss.
+- Number of nodes visited per query.
+- Number of MBRs checked.
+- Number of candidates at leaves.
+- Number of exact geometric results.
+- False positive rate.
+- Number of disk page reads or cache misses.
 
-Chỉ nhìn chiều cao cây không đủ đánh giá chất lượng R-tree.
+Tree height alone is insufficient to evaluate R-tree quality.
 
-## 11. Xóa và cập nhật đối tượng
+## 11. Deleting and Updating Objects
 
-Xóa một đối tượng thường gồm:
+Deleting an object typically involves:
 
-1. Tìm mục dữ liệu bằng ID hoặc MBR.
-2. Xóa mục khỏi nút lá.
-3. Nếu nút không phải gốc có ít hơn m mục, loại nút đó khỏi cha.
-4. Thu thập các mục còn lại của nút bị loại để chèn lại từ gốc.
-5. Cập nhật MBR của các tổ tiên còn lại.
-6. Nếu gốc chỉ còn một nút con, có thể thay gốc bằng nút con đó.
+1. Locate the data entry by ID or MBR.
+2. Remove the entry from the leaf node.
+3. If a non-root node drops below m entries, remove that node from its parent.
+4. Collect remaining entries of removed nodes to reinsert from the root.
+5. Update MBRs of remaining ancestors.
+6. If the root has only one child left, replace the root with that child.
 
-Quy trình loại các nút thiếu mục và chèn lại các mục được gọi là **condense tree**.
+Removing underfull nodes and reinserting their entries is called **condense tree**.
 
-### Cập nhật hình học
+### Updating Geometry
 
-Nếu hình học thay đổi vị trí hoặc kích thước, MBR cũ không còn chính xác. Cách đơn giản và an toàn là xóa mục cũ rồi chèn MBR mới. Một số hệ thống có thể tối ưu cập nhật tại chỗ nếu MBR mới vẫn nằm trong MBR cũ, nhưng phải bảo đảm mọi bất biến của cây.
+If a geometry changes position or size, its old MBR is no longer accurate. A simple and safe approach is to delete the old entry and insert the new MBR. Some systems optimize in-place updates if the new MBR stays within the old MBR, while ensuring all tree invariants hold.
 
-### Vì sao không chỉ sửa MBR ở lá?
+### Why Not Update Only the Leaf MBR?
 
-MBR của các nút cha là hợp của MBR con. Nếu một đối tượng mở rộng ra ngoài hộp cha hiện tại, tất cả tổ tiên cần được mở rộng. Nếu đối tượng co lại hoặc bị xóa, MBR cha có thể cần tính lại để thu nhỏ; nếu chỉ giữ hộp cũ, truy vấn vẫn đúng nhưng false positive tăng.
+A parent node's MBR is the union of its children's MBRs. If an object expands beyond its current parent box, all ancestors must be expanded. If an object shrinks or is deleted, parent MBRs may need recomputation to shrink; keeping stale wider boxes preserves correctness yet increases false positives.
 
-## 12. Chi phí thời gian và bộ nhớ
+## 12. Time and Space Complexity
 
-Gọi:
+Let:
 
-- n là số đối tượng.
-- M là số mục tối đa mỗi nút.
-- m là số mục tối thiểu mỗi nút không phải gốc.
-- h là chiều cao cây.
-- v là số nút thực sự được thăm trong một truy vấn.
-- k là số ứng viên hoặc kết quả được trả về.
+- n be the number of objects.
+- M be the maximum entries per node.
+- m be the minimum entries per non-root node.
+- h be tree height.
+- v be the number of nodes actually visited in a query.
+- k be the number of candidates or returned results.
 
-Do cây cân bằng và mỗi nút không phải gốc có ít nhất m mục, chiều cao có bậc:
+Because the tree is height-balanced and each non-root node has at least m entries, height scales as:
 
 \[
 h=O(\log_m n).
 \]
 
-### Chi phí điển hình
+### Typical Costs
 
-| Thao tác | Chi phí |
+| Operation | Cost |
 | --- | --- |
-| Tìm vùng / point query | Phụ thuộc số nút giao truy vấn; thường gần O(log n + k) trên dữ liệu phân bố tốt |
-| Chèn | Đi theo một đường xuống và có thể split trên đường lên; thường gần O(log n) với M cố định |
-| Xóa | Tìm mục, condense tree và có thể chèn lại; thường gần O(log n) cho đường tìm cộng chi phí xử lý mục bị loại |
-| Duyệt mọi đối tượng | O(n) |
-| Bộ nhớ | O(n) mục dữ liệu và mục nút con |
+| Range / point query | Depends on number of nodes intersecting query; often near O(log n + k) on well-distributed data |
+| Insert | Follows one path down and may split upward; often near O(log n) for fixed M |
+| Delete | Locate entry, condense tree, and possibly reinsert; often near O(log n) for search path plus cost of handling evicted entries |
+| Traverse all objects | O(n) |
+| Space | O(n) data entries and child entries |
 
-Các cận “thường” ở trên phụ thuộc phân bố dữ liệu và chất lượng nhóm, không phải bảo đảm worst-case cho truy vấn không gian.
+The "typical" bounds above depend on data distribution and grouping quality, not a worst-case guarantee for spatial queries.
 
-### Worst-case của truy vấn
+### Query Worst-Case
 
-Nếu MBR của nhiều nút chồng lấn rộng, một truy vấn nhỏ vẫn có thể giao với rất nhiều MBR. Khi đó cây phải duyệt nhiều nhánh, thậm chí gần như toàn bộ cây:
+If MBRs of many nodes overlap widely, even a small query may intersect very many MBRs. Then the tree must traverse many branches, or even nearly the entire tree:
 
 \[
 T_{\text{query}}=O(n)
 \]
 
-trong worst-case, chưa kể chi phí kiểm tra hình học chính xác.
+in the worst case, excluding exact geometric check cost.
 
-R-tree bảo đảm cây có chiều cao cân bằng, nhưng không bảo đảm các MBR anh em không chồng lấn. Vì thế nó không có worst-case logarithmic cho mọi truy vấn vùng.
+An R-tree guarantees balanced tree height, but does not guarantee disjoint sibling MBRs. Thus it has no worst-case logarithmic guarantee for arbitrary range queries.
 
-### Fanout M ảnh hưởng ra sao?
+### How Does Fanout M Affect Performance?
 
-- M lớn: ít tầng hơn, nhưng mỗi nút có nhiều MBR cần kiểm tra và split có thể tốn hơn.
-- M nhỏ: nhiều tầng hơn và nhiều lần truy cập nút, nhưng mỗi nút ít mục.
-- M thường được chọn theo kích thước page/cache và kích thước một mục (MBR + pointer/ID).
+- Large M: fewer levels, but more MBRs to check per node and potentially costlier splits.
+- Small M: more levels and more node accesses, but fewer entries per node.
+- M is typically chosen according to page/cache size and entry size (MBR + pointer/ID).
 
-Trong cơ sở dữ liệu, một nút thường được thiết kế để vừa một page đĩa hoặc một khối bộ nhớ có kích thước phù hợp.
+In databases, a node is usually sized to fit a disk page or an appropriately sized memory block.
 
-## 13. Cài đặt Python minh họa: R-tree 2D
+## 13. Illustrative Python Implementation: 2D R-Tree
 
-Ví dụ dưới đây triển khai một R-tree nhỏ cho hình chữ nhật 2D:
+The example below implements a small R-tree for 2D rectangles:
 
-- Nút có tối đa M mục.
-- Chọn cây con bằng mức tăng diện tích nhỏ nhất.
-- Khi overflow, dùng quadratic split.
-- Hỗ trợ insert và range search trên MBR.
-- Mỗi mục lá trả về object ID.
+- Nodes hold at most M entries.
+- Subtrees are chosen by minimal area enlargement.
+- On overflow, quadratic split is used.
+- Supports insert and range search over MBRs.
+- Each leaf entry returns an object ID.
 
-Đây là bản học tập để thấy cơ chế nhóm và overlap; nó chưa triển khai xóa, condense tree, R*-reinsertion, lưu đĩa hay tối ưu page layout.
+This is an educational version illustrating grouping and overlap; it omits deletion, condense tree, R*-reinsertion, disk persistence, and page-layout optimization.
 
 ~~~python
 from dataclasses import dataclass, field
@@ -519,7 +519,7 @@ def union(a: Box, b: Box) -> Box:
 
 
 def intersects(a: Box, b: Box) -> bool:
-    # Hộp đóng: tiếp xúc cạnh/góc cũng được tính là giao.
+    # Closed boxes: touching edges/corners count as intersecting.
     return (
         a[0] <= b[2] and b[0] <= a[2]
         and a[1] <= b[3] and b[1] <= a[3]
@@ -545,14 +545,14 @@ class Node:
 class RTree:
     def __init__(self, max_entries=4, min_fill=0.4):
         if max_entries < 3:
-            raise ValueError("max_entries phải >= 3")
+            raise ValueError("max_entries must be >= 3")
         if not 0 < min_fill <= 0.5:
-            raise ValueError("min_fill phải nằm trong (0, 0.5]")
+            raise ValueError("min_fill must lie in (0, 0.5]")
 
         self.max_entries = max_entries
         self.min_entries = max(2, ceil(max_entries * min_fill))
         if 2 * self.min_entries > max_entries + 1:
-            raise ValueError("min_fill làm split không thể chia hợp lệ")
+            raise ValueError("min_fill prevents valid split partitioning")
 
         self.root = Node(leaf=True)
         self.size = 0
@@ -560,7 +560,7 @@ class RTree:
     @staticmethod
     def _mbr(entries):
         if not entries:
-            raise ValueError("không thể tính MBR của nhóm rỗng")
+            raise ValueError("cannot compute MBR of an empty group")
         result = entries[0].box
         for entry in entries[1:]:
             result = union(result, entry.box)
@@ -570,10 +570,10 @@ class RTree:
     def _validate_box(box):
         xmin, ymin, xmax, ymax = box
         if xmin > xmax or ymin > ymax:
-            raise ValueError("tọa độ min phải <= tọa độ max")
+            raise ValueError("min coordinate must be <= max coordinate")
 
     def _choose_child(self, node, box):
-        # Chọn ít enlargement nhất; phá hòa bằng area rồi số mục.
+        # Pick smallest enlargement; break ties by area then entry count.
         return min(
             range(len(node.entries)),
             key=lambda i: (
@@ -618,7 +618,7 @@ class RTree:
             box_a = self._mbr(group_a)
             box_b = self._mbr(group_b)
 
-            # Chọn mục có chênh lệch enlargement lớn nhất.
+            # Pick entry with largest enlargement difference.
             selected_index = max(
                 range(len(remaining)),
                 key=lambda index: abs(
@@ -709,113 +709,113 @@ assert set(index.search((19, 19, 21, 21))) == {"F"}
 assert index.size == 6
 ~~~
 
-### Đọc các phần quan trọng
+### Reading Key Parts
 
-- union() tạo MBR nhỏ nhất bao phủ hai hộp.
-- enlargement() đo diện tích phải tăng nếu thêm một hộp vào nhóm.
-- _choose_child() chọn nhánh có mức tăng nhỏ nhất.
-- _quadratic_split() chọn hai seed có dead space lớn, rồi phân phối các mục còn lại.
-- _insert() đi xuống một nhánh, cập nhật MBR của cha và truyền sibling lên khi split.
-- search() chỉ đi vào những mục có MBR giao query.
+- `union()` forms the smallest MBR enclosing two boxes.
+- `enlargement()` measures the area increase required to add a box to a group.
+- `_choose_child()` selects the branch with the smallest enlargement.
+- `_quadratic_split()` selects two seeds with high dead space, then distributes remaining entries.
+- `_insert()` descends one branch, updates parent MBRs, and propagates sibling splits upward.
+- `search()` descends only into entries whose MBRs intersect the query.
 
-Mã dùng min_fill để xác định occupancy tối thiểu và kiểm tra điều kiện chia được M+1 mục thành hai nhóm. Ví dụ này dùng M=4 để minh họa; hệ thống thực tế thường chọn M dựa trên kích thước page và kích thước mỗi mục.
+The code uses `min_fill` to determine minimum occupancy and verifies that M+1 entries can be split into two groups. This example uses M=4 for illustration; production systems usually pick M based on page size and entry size.
 
-## 14. Lỗi thường gặp và cách cải thiện
+## 14. Common Mistakes and Improvements
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Nghĩ các MBR anh em luôn rời nhau | Bỏ sót nhánh cần truy vấn hoặc đánh giá thấp chi phí | Cho phép và kiểm tra mọi nhánh có MBR giao query |
-| Nhầm MBR giao nhau với hình học thật giao nhau | Trả về kết quả sai ở tầng ứng dụng | Dùng MBR để lọc, sau đó refine bằng hình học thật |
-| Chỉ tối thiểu area mà bỏ qua overlap | Range query có thể phải thăm nhiều nhánh | Đánh giá overlap, margin và area; cân nhắc R*-tree |
-| Split không bảo đảm min occupancy | Nút quá thưa, cây kém hiệu quả hoặc sai invariant | Ép nhóm đạt m mục trước khi phân phối tự do |
-| Chèn nhưng không cập nhật MBR tổ tiên | Query có thể bỏ sót đối tượng mới | Cập nhật MBR từ lá lên gốc |
-| Split nút nhưng không cập nhật cha | Cấu trúc cây và MBR không khớp | Thêm mục cho sibling và xử lý split lan truyền |
-| Xóa nhưng không condense cây | Nút thiếu mục và MBR cũ tồn tại lâu | Loại nút underflow, chèn lại mục và rút gọn gốc |
-| Dùng tọa độ hoặc đơn vị không thống nhất | MBR và query không so sánh được | Chuẩn hóa hệ tọa độ, đơn vị và quy tắc biên |
-| Chỉ đo chiều cao cây | Không thấy chi phí do overlap | Đo số nút thăm, ứng viên và false positive |
-| Dùng R-tree cho số chiều rất cao mà không đo | MBR overlap nhiều, pruning yếu | Đánh giá dimensionality; cân nhắc index chuyên biệt |
+| Assuming sibling MBRs are always disjoint | Missing branches to query or underestimating cost | Allow and check every branch whose MBR intersects query |
+| Confusing intersecting MBRs with intersecting true geometry | Wrong application-level results | Use MBRs to filter, then refine with true geometry |
+| Minimizing area while ignoring overlap | Range queries may have to visit many branches | Evaluate overlap, margin, and area; consider R*-tree |
+| Splitting without enforcing min occupancy | Overly sparse nodes, poor tree efficiency, or broken invariants | Force groups to reach m entries before free assignment |
+| Inserting without updating ancestor MBRs | Queries may miss new objects | Update MBRs from leaf up to root |
+| Splitting a node without updating parent | Tree structure and MBRs diverge | Add entry for sibling and propagate split |
+| Deleting without condensing the tree | Underfull nodes and stale MBRs linger | Evict underflow nodes, reinsert entries, and shrink root |
+| Using inconsistent coordinates or units | MBRs and queries are incomparable | Normalize coordinate system, units, and boundary rules |
+| Measuring only tree height | Hides cost caused by overlap | Measure visited nodes, candidates, and false positives |
+| Using R-trees for very high dimensions without measuring | Heavy MBR overlap, weak pruning | Evaluate dimensionality; consider specialized indexes |
 
-### Một số hướng cải thiện
+### Directions for Improvement
 
-- **Bulk loading:** nếu dữ liệu ban đầu đã có sẵn, sắp xếp và nhóm theo không gian rồi xây cây theo từng tầng có thể tạo cấu trúc tốt hơn chèn từng đối tượng.
-- **STR (Sort-Tile-Recursive):** chia dữ liệu thành các lát theo một hoặc nhiều trục rồi đóng gói vào các nút có occupancy tốt; thường dùng khi xây R-tree tĩnh.
-- **R*-tree:** tối ưu overlap và margin tốt hơn một số heuristic cơ bản, đổi lại chi phí ghi cao hơn.
-- **Theo dõi workload:** dùng tập truy vấn đại diện để đo số nút thăm và false positive trước khi thay heuristic.
+- **Bulk loading:** if initial data is already available, sorting and grouping spatially then building level by level can yield a better structure than inserting one by one.
+- **STR (Sort-Tile-Recursive):** partitions data into slices along one or more axes and packs nodes with high occupancy; commonly used when building static R-trees.
+- **R*-tree:** optimizes overlap and margin better than basic heuristics, at higher write cost.
+- **Workload monitoring:** use a representative query set to measure visited nodes and false positives before changing heuristics.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Bài 1 — MBR
+### Exercise 1 — MBR
 
-Ba hộp có tọa độ x lần lượt [1,3], [2,6], [5,8] và y lần lượt [0,2], [1,4], [3,7]. MBR bao cả ba hộp là gì?
+Three boxes have x intervals [1,3], [2,6], [5,8] and y intervals [0,2], [1,4], [3,7]. What is the MBR enclosing all three boxes?
 
-**Đáp án:** [1,0,8,7], vì lấy min của các cận dưới và max của các cận trên theo từng trục.
+**Answer:** [1,0,8,7], taking the min of lower bounds and max of upper bounds along each axis.
 
-### Bài 2 — Kiểm tra giao nhau
+### Exercise 2 — Intersection Check
 
-Hai hộp đóng A=[0,0,4,4] và B=[4,2,7,5] có giao nhau không?
+Do two closed boxes A=[0,0,4,4] and B=[4,2,7,5] intersect?
 
-**Đáp án:** Có, chúng tiếp xúc tại đoạn biên x=4, y thuộc [2,4].
+**Answer:** Yes, they touch along boundary segment x=4, y in [2,4].
 
-### Bài 3 — Chọn cây con
+### Exercise 3 — Choosing a Subtree
 
-Nhóm A cần tăng diện tích 8 để chứa hộp mới; nhóm B cần tăng 3. Theo heuristic enlargement cơ bản, chọn nhóm nào?
+Group A requires an area increase of 8 to enclose a new box; group B requires an increase of 3. Under the basic enlargement heuristic, which group is chosen?
 
-**Đáp án:** Nhóm B vì mức tăng diện tích nhỏ hơn.
+**Answer:** Group B because its area enlargement is smaller.
 
-### Bài 4 — Mục tiêu split
+### Exercise 4 — Split Objective
 
-Một nút có M=5 mục tối đa và vừa nhận thêm mục thứ sáu. Tại sao cần split?
+A node has M=5 maximum entries and just received a sixth entry. Why is a split needed?
 
-**Đáp án:** Nút có 6 mục, vượt capacity 5. Phải chia thành hai nút và bảo đảm mỗi nút đạt min occupancy.
+**Answer:** The node has 6 entries, exceeding capacity 5. It must be split into two nodes while ensuring each meets minimum occupancy.
 
-### Bài 5 — Quadratic seeds
+### Exercise 5 — Quadratic Seeds
 
-Trong quadratic split, vì sao chọn cặp seed có waste lớn nhất?
+In quadratic split, why pick the seed pair with the largest waste?
 
-**Đáp án:** Nếu gộp cặp đó vào một nhóm, MBR chung tạo nhiều vùng trống; tách chúng làm hai seed giúp tránh nhóm có hộp bao phình lớn.
+**Answer:** Merging that pair into one group creates lots of empty space; separating them into two seeds avoids groups with bloated bounding boxes.
 
-### Bài 6 — Overlap ở nút trong
+### Exercise 6 — Overlap in Internal Nodes
 
-Truy vấn Q giao MBR của hai nút con A và B. R-tree có thể bỏ qua một trong hai nhánh không?
+Query Q intersects the MBRs of two child nodes A and B. Can the R-tree skip either branch?
 
-**Đáp án:** Không thể loại nhánh chỉ dựa trên MBR; phải duyệt cả hai vì mỗi nhánh có thể chứa đối tượng phù hợp.
+**Answer:** Neither branch can be discarded based on MBR alone; both must be searched because each may contain matching objects.
 
-### Bài 7 — False positive
+### Exercise 7 — False Positive
 
-MBR của một đa giác giao truy vấn nhưng đa giác thật không giao. Đây là loại kết quả nào?
+A polygon's MBR intersects the query while the true polygon does not. What kind of result is this?
 
-**Đáp án:** False positive ở bước filter. Cần refine bằng phép kiểm tra hình học chính xác.
+**Answer:** A false positive in the filter phase. Refinement via an exact geometric check is needed.
 
-### Bài 8 — Chiều cao
+### Exercise 8 — Height
 
-Nếu mỗi nút có tối thiểu m mục và có n đối tượng, chiều cao R-tree tăng theo bậc nào?
+If every node has at least m entries and there are n objects, how does R-tree height scale?
 
-**Đáp án:** O(log_m n), do cây cân bằng và mỗi nút không phải gốc có occupancy tối thiểu m.
+**Answer:** O(log_m n), because the tree is height-balanced and every non-root node has minimum occupancy m.
 
-### Bài 9 — Worst-case
+### Exercise 9 — Worst-Case
 
-Vì sao truy vấn vùng trên R-tree vẫn có thể tốn O(n)?
+Why can a range query on an R-tree still cost O(n)?
 
-**Đáp án:** Nhiều MBR anh em có thể chồng lấn với query, buộc thuật toán thăm gần như mọi nhánh dù cây có chiều cao logarit.
+**Answer:** Many sibling MBRs may overlap with the query, forcing the algorithm to visit nearly every branch despite logarithmic tree height.
 
-### Bài 10 — Xóa
+### Exercise 10 — Deletion
 
-Khi xóa làm một nút không phải gốc còn ít hơn m mục, thao tác condense tree làm gì?
+When deletion leaves a non-root node with fewer than m entries, what does condense tree do?
 
-**Đáp án:** Loại nút underfull khỏi cha, thu thập các mục còn lại để chèn lại từ gốc, cập nhật MBR và có thể rút gọn gốc.
+**Answer:** Removes the underfull node from its parent, collects its remaining entries to reinsert from the root, updates MBRs, and possibly shrinks the root.
 
-### Bài 11 — R-tree và R*-tree
+### Exercise 11 — R-Tree and R*-Tree
 
-R*-tree thường tối ưu thêm những tiêu chí nào ngoài mức tăng diện tích?
+Besides area enlargement, what additional criteria does an R*-tree typically optimize?
 
-**Đáp án:** Overlap, margin và area; một số thao tác còn dùng forced reinsertion để cải thiện nhóm.
+**Answer:** Overlap, margin, and area; some operations also use forced reinsertion to improve grouping.
 
-### Bài 12 — Chọn cấu trúc
+### Exercise 12 — Choosing a Structure
 
-Một bản đồ có hàng triệu đa giác, cần truy vấn vùng thường xuyên và dữ liệu thay đổi theo thời gian. Vì sao R-tree là lựa chọn hợp lý, và bước nào còn cần sau khi truy vấn?
+A map has millions of polygons, requires frequent range queries, and data changes over time. Why is an R-tree a reasonable choice, and what step is still needed after querying?
 
-**Đáp án:** R-tree nhóm các MBR để cắt tỉa vùng không liên quan và hỗ trợ cập nhật động. Sau khi lấy ứng viên có MBR giao query, cần kiểm tra giao nhau chính xác trên hình học gốc để loại false positive.
+**Answer:** An R-tree groups MBRs to prune irrelevant regions and supports dynamic updates. After collecting candidates whose MBRs intersect the query, an exact intersection check on original geometries is needed to eliminate false positives.
 
 ---
 
-**Ghi nhớ:** R-tree nhóm đối tượng không gian bằng MBR và tổ chức các nhóm thành cây nhiều nhánh cân bằng. Khi chèn, chọn nhánh có mức tăng diện tích nhỏ; khi nút đầy, split thành hai nhóm và cập nhật MBR lên cha. Truy vấn chỉ đi vào các nhánh có MBR giao vùng tìm kiếm, nhưng MBR anh em có thể chồng lấn nên một truy vấn phải duyệt nhiều nhánh; worst-case vẫn có thể O(n). MBR là bộ lọc ứng viên, không thay thế phép kiểm tra hình học chính xác. Chất lượng nhóm, overlap, margin, fanout và workload quyết định hiệu năng thực tế.
+**Key Takeaways:** An R-tree groups spatial objects using MBRs and organizes those groups into a height-balanced multi-way tree. On insertion, pick the branch with small area enlargement; when a node fills, split into two groups and update parent MBRs. Queries descend only into branches whose MBRs intersect the search region, yet sibling MBRs can overlap so a query may visit multiple branches; the worst case can still be O(n). MBRs are a candidate filter, not a replacement for exact geometric checks. Grouping quality, overlap, margin, fanout, and workload determine real-world performance.

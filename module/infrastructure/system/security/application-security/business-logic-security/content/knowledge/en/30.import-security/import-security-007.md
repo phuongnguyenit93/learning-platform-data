@@ -1,148 +1,148 @@
 # Import result reporting
 
-## 1. Báo cáo kết quả import là một phần của bảo mật nghiệp vụ
+## 1. Import result reporting is part of business security
 
-Một tiến trình import không kết thúc ở việc đọc được CSV hoặc chạy xong vòng lặp xử lý. Người sử dụng còn cần biết bản ghi nào đã được áp dụng, bản ghi nào bị từ chối, dữ liệu nào chưa được xử lý và bước tiếp theo có an toàn hay không.
+An import process does not end when a CSV is read or a processing loop finishes. Users also need to know which records were applied, which were rejected, which data remains unprocessed, and whether the next step is safe.
 
-Nếu báo cáo nói “thất bại” trong khi một phần dữ liệu đã commit, người dùng có thể tải lại tệp và gây tạo đơn trùng, cộng tồn kho hai lần hoặc lặp một khoản thanh toán. Nếu báo cáo nói “thành công” trước khi transaction commit, người dùng có thể phê duyệt bước tiếp theo trên dữ liệu thực tế chưa tồn tại. Nếu thông báo lỗi trả về thông tin của tenant khác, chính báo cáo trở thành một kênh rò rỉ dữ liệu.
+If a report says “failed” while part of the data committed, users may re-upload the file and cause duplicate orders, double inventory credits, or repeated payments. If a report says “success” before the transaction commits, users may approve downstream steps on data that does not actually exist. If error messages return information from another tenant, the report itself becomes a data leakage channel.
 
-**Import result reporting** là cơ chế công bố kết quả đã được xác nhận của một import, ở mức toàn job và từng bản ghi, theo đúng quyền truy cập và ngữ nghĩa transaction của nghiệp vụ.
+**Import result reporting** is the mechanism for publishing confirmed outcomes of an import, at both the job level and per-record level, in accordance with access controls and business transaction semantics.
 
-Trong phạm vi bảo vệ logic nghiệp vụ, một báo cáo tốt cần bảo đảm ba điều:
+Within business logic security, a good report must guarantee three things:
 
-- Kết quả phản ánh tác dụng nghiệp vụ đã được xác nhận, phân biệt với validation, dự đoán và trạng thái đang xử lý.
-- Retry, xử lý song song và lỗi giữa chừng không làm kết quả bị đếm trùng hoặc che mất những thay đổi đã commit.
-- Người xem chỉ nhận được thông tin được phép biết, dưới dạng không tạo thêm lỗ hổng ở giao diện hoặc tệp kết quả.
+- Outcomes reflect confirmed business effects, distinct from validation, projections, and in-progress states.
+- Retries, parallel processing, and mid-run failures do not double-count results or hide committed changes.
+- Viewers receive only authorized information, in a format that introduces no new vulnerabilities in the UI or exported files.
 
-Các trạng thái, mã lỗi và schema trong bài là một thiết kế minh họa. Hệ thống thực tế cần chọn một hợp đồng nhất quán, công bố rõ ngữ nghĩa và thực thi nó ở cả backend lẫn giao diện.
+Statuses, error codes, and schemas in this lesson represent an illustrative design. Production systems must choose a consistent contract, publish its semantics clearly, and enforce it in both backend and UI.
 
-## 2. Chốt chế độ áp dụng trước khi thiết kế thông báo
+## 2. Finalize the apply mode before designing notifications
 
-Giả sử một hệ thống quản lý kho cho phép import điều chỉnh tồn kho theo tenant và kho hàng. Mỗi bản ghi gồm mã sản phẩm, kho đích, số lượng điều chỉnh và mã tham chiếu. Một số mức điều chỉnh cần phê duyệt; người dùng không được tự sửa tồn của kho ngoài phạm vi mình quản lý.
+Suppose an inventory management system allows importing stock adjustments per tenant and warehouse. Each record contains product code, target warehouse, adjustment quantity, and reference code. Certain adjustment levels require approval; users may not adjust stock in warehouses outside their managed scope.
 
-Chức năng này có thể có nhiều chế độ xử lý:
+This feature can support multiple processing modes:
 
-| Chế độ | Cam kết nghiệp vụ | Điều phải nói rõ trong báo cáo |
+| Mode | Business commitment | What the report must state clearly |
 |---|---|---|
-| `VALIDATE_ONLY` | Chỉ kiểm tra, không áp dụng thay đổi nghiệp vụ | Bao nhiêu bản ghi đạt kiểm tra; không gọi đó là số bản ghi đã nhập |
-| `ALL_OR_NOTHING` | Toàn bộ tập dữ liệu nghiệp vụ thuộc cam kết cùng thành công hoặc cùng rollback | Có commit toàn bộ hay không; các bản ghi hợp lệ có thể vẫn chưa được áp dụng |
-| `PARTIAL` | Từng đơn vị xử lý có transaction độc lập | Bản ghi nào đã commit, bị từ chối, chưa xử lý hoặc chưa xác định được |
-| `CHUNKED` | Mỗi nhóm bản ghi là một đơn vị transaction | Nhóm nào commit, nhóm nào rollback; không ngầm coi đây là nguyên tử toàn tệp |
+| `VALIDATE_ONLY` | Validate only, apply no business changes | How many records passed checks; never call this imported count |
+| `ALL_OR_NOTHING` | Entire promised business dataset succeeds or rolls back together | Whether the whole set committed; valid records may still remain unapplied |
+| `PARTIAL` | Each processing unit has an independent transaction | Which records committed, were rejected, remain unprocessed, or are undetermined |
+| `CHUNKED` | Each group of records is one transaction unit | Which groups committed, which rolled back; never imply whole-file atomicity |
 
-Một import theo từng chunk không thể được mô tả là `ALL_OR_NOTHING` nếu các chunk trước đã commit và hệ thống chưa có cơ chế nghiệp vụ bảo đảm hoàn tác toàn bộ. Bù trừ cũng là một quy trình có thể thất bại, cần trạng thái riêng; nó không biến các transaction độc lập thành một transaction duy nhất.
+A chunked import cannot be described as `ALL_OR_NOTHING` if earlier chunks already committed and the system lacks a business mechanism guaranteeing complete rollback. Compensation is itself a process that can fail and requires its own state; it does not turn independent transactions into a single transaction.
 
-Cam kết “tất cả hoặc không có gì” phải xác định phạm vi. Nó có thể chỉ bao phủ các bảng trong một database, không tự bao phủ email đã gửi, file đã ghi hay lệnh đã chuyển sang dịch vụ thanh toán. Nếu import phát sinh tác dụng bên ngoài, báo cáo phải phân biệt việc đã ghi nhận lệnh nghiệp vụ với việc tác dụng bên ngoài đã hoàn tất.
+An “all-or-nothing” commitment must specify its scope. It may cover only tables in one database, without covering sent emails, written files, or commands dispatched to a payment service. If an import triggers external side effects, reports must distinguish recording the business command from completing the external effect.
 
-Chế độ xử lý phải do server kiểm tra và lưu vào job. Không cho client đổi chế độ sau khi đã phê duyệt, hoặc đổi từ “chỉ kiểm tra” sang “áp dụng” chỉ bằng việc sửa trạng thái trong request lấy báo cáo.
+Processing mode must be validated and stored on the job by the server. Never let clients alter the mode after approval, or switch from “validate only” to “apply” merely by changing a status parameter in a report-fetch request.
 
-## 3. Xây dựng bất biến cho dữ liệu và kết quả
+## 3. Establish invariants for data and outcomes
 
-Với ví dụ điều chỉnh tồn kho, các bất biến quan trọng gồm:
+For the stock adjustment example, critical invariants include:
 
-| Bất biến | Biện pháp thực thi | Kết quả báo cáo tương ứng |
+| Invariant | Enforcement measure | Corresponding report outcome |
 |---|---|---|
-| Chỉ tác động tenant và kho được phép | Quyền theo đối tượng tại điểm áp dụng | Từ chối an toàn khi đối tượng không được phép sử dụng |
-| Không bỏ qua phê duyệt bắt buộc | State machine và approval gắn phiên bản nội dung | `AWAITING_APPROVAL` chưa được mô tả là dữ liệu đã áp dụng |
-| Mỗi thao tác điều chỉnh logic chỉ thực hiện một lần trong phạm vi cam kết | Idempotency và ràng buộc nghiệp vụ | Retry trả lại kết quả gốc, không cộng lại số lượng |
-| Tác dụng nghiệp vụ và kết quả bền vững phải khớp nhau | Cùng transaction khi dùng cùng database | Chỉ ghi `APPLIED` khi thay đổi tương ứng có thể commit cùng kết quả |
-| Không công bố hoàn tất khi còn thao tác chưa rõ kết cục | Finalizer, checkpoint và đối soát | Có trạng thái đang xác minh thay vì đoán thất bại |
-| Thống kê là phép phân hoạch theo bản ghi, không theo số attempt | Sổ kết quả có khóa duy nhất cho bản ghi | Retry không làm số thành công vượt số bản ghi |
-| Báo cáo không vượt quyền của người đọc hiện tại | Phân quyền khi đọc summary, chi tiết và tải file | Chủ sở hữu job không mặc nhiên giữ quyền đọc mãi mãi |
+| Affect only authorized tenant and warehouse | Object-level authorization at apply time | Safe rejection when object usage is unauthorized |
+| Never bypass required approval | State machine and approval bound to content version | `AWAITING_APPROVAL` never described as applied data |
+| Each logical adjustment executes once within promised scope | Idempotency and business constraints | Retry returns original result without re-adding quantity |
+| Business effect and durable outcome must match | Same transaction when sharing database | Record `APPLIED` only when the change commits alongside the outcome |
+| Never declare completion while operations remain uncertain | Finalizer, checkpoints, and reconciliation | Expose a verifying state instead of guessing failure |
+| Statistics partition records, not attempts | Outcome ledger with unique key per record | Retries never push success count above record count |
+| Reports never exceed the current reader's permissions | Authorization on summary, details, and file downloads | Job owner does not automatically retain read rights forever |
 
-Một bản ghi vượt hạn mức không nên chỉ bị đánh dấu lỗi ở báo cáo trong khi thay đổi đã được áp dụng. Kết quả phải là hệ quả của kiểm soát nghiệp vụ, không phải một nhãn trang trí được gán sau khi đã ghi dữ liệu.
+A record exceeding a quota should never merely be flagged as an error in the report while the change was still applied. Outcomes must be the consequence of business controls, not decorative labels attached after writing data.
 
-## 4. Thiết kế trạng thái toàn job và kết quả từng bản ghi
+## 4. Design job-wide states and per-record outcomes
 
-### 4.1. Trạng thái job phản ánh mức độ xác nhận
+### 4.1. Job state reflects degree of confirmation
 
-Một state machine rút gọn cho import có thể như sau:
+A simplified state machine for imports might look like:
 
 ```mermaid
 stateDiagram-v2
     [*] --> RECEIVED
     RECEIVED --> VALIDATING
-    VALIDATING --> AWAITING_APPROVAL: cần phê duyệt
-    VALIDATING --> PROCESSING: được phép áp dụng
-    VALIDATING --> VALIDATED: chế độ chỉ kiểm tra
-    VALIDATING --> REJECTED: yêu cầu không đủ điều kiện
-    AWAITING_APPROVAL --> PROCESSING: duyệt đúng phiên bản
-    AWAITING_APPROVAL --> REJECTED: bác yêu cầu
-    PROCESSING --> RECONCILING: chưa xác định kết cục thao tác
-    RECONCILING --> PROCESSING: xác minh xong và được tiếp tục
-    PROCESSING --> COMPLETED: mọi bản ghi đã được giải quyết
-    PROCESSING --> STOPPED: lỗi hoặc hủy sau khi xác nhận phần đã chạy
-    RECONCILING --> STOPPED: đã đối soát và dừng
+    VALIDATING --> AWAITING_APPROVAL: approval required
+    VALIDATING --> PROCESSING: permitted to apply
+    VALIDATING --> VALIDATED: validate-only mode
+    VALIDATING --> REJECTED: request ineligible
+    AWAITING_APPROVAL --> PROCESSING: exact version approved
+    AWAITING_APPROVAL --> REJECTED: request denied
+    PROCESSING --> RECONCILING: operation outcome uncertain
+    RECONCILING --> PROCESSING: verified and permitted to continue
+    PROCESSING --> COMPLETED: all records resolved
+    PROCESSING --> STOPPED: error or cancel after confirming processed part
+    RECONCILING --> STOPPED: reconciled and stopped
 ```
 
-Trong mô hình này, `COMPLETED` nghĩa là đã xử lý và giải quyết xong tập đầu vào thuộc hợp đồng; nó vẫn cần một `completionOutcome` để phân biệt tất cả được áp dụng với có bản ghi bị từ chối. `STOPPED` cần nêu lý do, phần đã commit và phần chưa được xử lý. Không dùng màu xanh hoặc chữ “thành công toàn bộ” chỉ vì worker không còn chạy.
+In this model, `COMPLETED` means the input set within the contract has been processed and resolved; it still needs a `completionOutcome` to distinguish all-applied from having rejected records. `STOPPED` must state the reason, committed portions, and unprocessed portions. Never display green checkmarks or “100% succeeded” merely because the worker stopped running.
 
-Các trạng thái chờ duyệt và validation không phải trạng thái dữ liệu đã được áp dụng. Nếu giao diện có nút “Tiếp tục”, endpoint tương ứng vẫn phải kiểm tra quyền và trạng thái hiện hành; đọc một báo cáo không phải là hành vi phê duyệt.
+Awaiting-approval and validation states are not applied-data states. If the UI offers a “Resume” button, the corresponding endpoint must still check current permissions and state; viewing a report does not constitute approval.
 
-### 4.2. Kết quả từng bản ghi phải phân biệt được tác dụng
+### 4.2. Per-record outcomes must distinguish effects
 
-Một bộ kết quả minh họa:
+An illustrative set of outcomes:
 
-| Kết quả | Ngữ nghĩa |
+| Outcome | Semantics |
 |---|---|
-| `APPLIED` | Thay đổi nghiệp vụ của bản ghi đã commit theo hợp đồng áp dụng |
-| `REJECTED` | Bản ghi bị từ chối bởi validation hoặc quy tắc nghiệp vụ, không có thay đổi của bản ghi đó được commit |
-| `SKIPPED` | Chủ động không áp dụng theo quy tắc đã công bố, ví dụ dữ liệu không đổi và nghiệp vụ cho phép bỏ qua |
-| `NOT_APPLIED` | Không được áp dụng do dừng, hủy hoặc rollback ở cấp nhóm/toàn job, không đồng nghĩa bản ghi có lỗi dữ liệu |
-| `PENDING` | Đã nhận diện bản ghi nhưng chưa bắt đầu xử lý |
-| `IN_FLIGHT` | Một attempt đang xử lý, chưa có kết quả cuối cùng |
-| `UNRESOLVED` | Chưa xác định chắc chắn tác dụng đã commit hay chưa; cần đối soát |
+| `APPLIED` | The record's business change committed per the apply contract |
+| `REJECTED` | Record rejected by validation or business rules; no change from that record committed |
+| `SKIPPED` | Intentionally not applied per published rules, e.g., unchanged data when business rules permit skipping |
+| `NOT_APPLIED` | Not applied due to halt, cancellation, or group/job-level rollback; does not imply record data is invalid |
+| `PENDING` | Record identified but processing not yet started |
+| `IN_FLIGHT` | An attempt is currently processing, no final outcome yet |
+| `UNRESOLVED` | Not yet confirmed whether the effect committed; reconciliation required |
 
-Không gọi một bản ghi là `REJECTED` chỉ vì worker timeout. Timeout ở phía gọi không chứng minh transaction phía database chưa commit. Tương tự, bản ghi đã validate hợp lệ nhưng bị rollback cùng toàn tệp phải là `NOT_APPLIED` hoặc một trạng thái tương đương, không phải `APPLIED`.
+Never label a record `REJECTED` merely due to a worker timeout. A caller-side timeout does not prove the database transaction did not commit. Likewise, a record that passed validation but rolled back with the whole file must be `NOT_APPLIED` or equivalent, not `APPLIED`.
 
-`SKIPPED` cần reason code rõ ràng. Một bản ghi không đủ quyền phải bị từ chối theo chính sách, không được giấu dưới nhãn “bỏ qua thành công”. Retry của cùng một bản ghi đã áp dụng cần trả lại kết quả `APPLIED` gốc; không biến kết quả đó thành `SKIPPED` làm mất thông tin tác dụng thực tế.
+`SKIPPED` requires an explicit reason code. An unauthorized record must be rejected per policy, never hidden under a “skipped successfully” label. Retrying an already-applied record should return the original `APPLIED` outcome; do not turn it into `SKIPPED` and obscure actual business effects.
 
-### 4.3. Đếm theo một snapshot nhất quán
+### 4.3. Count against a consistent snapshot
 
-Gọi `D` là số bản ghi dữ liệu đã được nhận diện. Nếu mỗi bản ghi nằm đúng một nhóm kết quả tại một phiên bản báo cáo, cần giữ bất biến:
+Let `D` be the number of identified data records. If every record falls into exactly one outcome bucket at a given report version, maintain the invariant:
 
 ```text
 D = applied + rejected + skipped + notApplied
     + pending + inFlight + unresolved
 ```
 
-Khi job được công bố đã giải quyết xong, các nhóm `pending`, `inFlight` và `unresolved` phải bằng 0. Nếu parser chưa đọc hết tệp, `D` mới là số đã nhận diện, chưa phải tổng số bản ghi cuối cùng.
+When a job is announced as fully resolved, `pending`, `inFlight`, and `unresolved` must equal 0. If the parser has not finished reading the file, `D` is only the identified count so far, not the final total record count.
 
-Quy ước đếm cần nói rõ có tính header, dòng trống, bản ghi nhiều dòng hoặc dữ liệu lỗi cú pháp hay không. Với CSV, số bản ghi logic không luôn bằng số dòng vật lý vì một ô có thể chứa xuống dòng. Nếu parser không thể xác định ranh giới bản ghi sau một lỗi nghiêm trọng, báo cáo lỗi cấp file và để tổng chưa biết, thay vì bịa ra số dòng còn lại.
+Counting conventions must specify whether headers, blank lines, multi-line records, or syntax errors are counted. For CSV, logical record count does not always equal physical line count because a cell can contain newlines. If the parser cannot determine record boundaries after a severe syntax error, report a file-level error and leave the total unknown rather than inventing a remaining row count.
 
-Các bộ đếm cần được tạo từ cùng snapshot hoặc cùng phiên bản tổng hợp. Đọc `applied` trước một batch, rồi đọc `pending` sau batch đó có thể làm tổng không khớp dù từng truy vấn riêng lẻ đều đúng.
+Counters must be computed from the same snapshot or aggregation version. Reading `applied` before a batch and `pending` after that batch can cause sums to mismatch even when each individual query is accurate.
 
-## 5. Xác định bản ghi ổn định và chống đếm trùng
+## 5. Identify records stably and prevent double counting
 
-### 5.1. Tách file, job, bản ghi và attempt
+### 5.1. Separate file, job, record, and attempt
 
-Một mô hình định danh hữu ích gồm:
+A useful identification model includes:
 
-- `importJobId`: một yêu cầu import đã được server chấp nhận.
-- `sourceVersion`: phiên bản nguồn đã chốt, gắn với file hoặc staging không cho sửa tùy ý.
-- `sourceRecordId`: định danh ổn định của bản ghi sau parse, trong đúng phiên bản nguồn.
-- `businessOperationKey`: khóa thao tác nghiệp vụ nếu cần chống lặp vượt qua phạm vi một job.
-- `attemptId`: một lần thử xử lý; nhiều attempt có thể cùng quy về một kết quả bản ghi.
-- `resultVersion`: phiên bản công bố của kết quả, giúp summary, trang chi tiết và file báo cáo khớp nhau.
+- `importJobId`: a server-accepted import request.
+- `sourceVersion`: frozen source version bound to an immutable file or staging snapshot.
+- `sourceRecordId`: stable post-parse record identifier within that exact source version.
+- `businessOperationKey`: business operation key if deduplication must span beyond a single job.
+- `attemptId`: one processing attempt; multiple attempts may resolve to one record outcome.
+- `resultVersion`: published result version, keeping summaries, detail pages, and report files aligned.
 
-Có thể dùng một khóa duy nhất cho sổ kết quả như `(tenantId, importJobId, sourceVersion, sourceRecordId)`. Số thứ tự bản ghi chỉ phù hợp khi parser và nội dung đầu vào đã cố định. Khi người dùng sửa tệp, đó phải là phiên bản mới hoặc job mới với quan hệ được khai báo rõ.
+A unique key for the outcome ledger could be `(tenantId, importJobId, sourceVersion, sourceRecordId)`. Record sequence numbers are suitable only when the parser and input content are frozen. When a user edits a file, it must be a new version or a new job with a clearly declared relationship.
 
-Checksum file giúp nhận diện byte của nguồn, nhưng không tự xác nhận quyền import hoặc quyết định hai yêu cầu có cùng ý nghĩa nghiệp vụ. Cùng file có thể được sử dụng với cách mapping, tenant, chế độ và thời điểm khác nhau. Không dùng riêng hash file làm khóa idempotency toàn hệ thống.
+File checksums identify source bytes, but they do not authenticate import permissions or prove two requests share the same business intent. The same file can be used with different mappings, tenants, modes, and timestamps. Never use file hashes alone as a system-wide idempotency key.
 
-### 5.2. Phân biệt trùng trong một job với trùng nghiệp vụ
+### 5.2. Distinguish in-job duplicates from business duplicates
 
-Giả sử bản ghi số 12 và số 28 đều điều chỉnh cùng sản phẩm. Hai bản ghi này có thể là hai thao tác hợp lệ, hoặc là dữ liệu trùng cần từ chối, tùy hợp đồng. Không tự gộp chúng chỉ vì có cùng mã sản phẩm hoặc payload giống nhau.
+Suppose records 12 and 28 adjust the same product. They may be two valid operations or duplicate data to reject, depending on the contract. Never silently merge them solely because they share a product code or similar payload.
 
-Ngược lại, khi người dùng tải lại cả tệp sau lỗi mạng và tạo job mới, unique constraint theo `importJobId` không ngăn tác dụng nghiệp vụ lặp. Nếu nghiệp vụ yêu cầu mỗi mã điều chỉnh chỉ áp dụng một lần, cần `businessOperationKey` trong đúng phạm vi tenant/nghiệp vụ và có ràng buộc bền vững tương ứng.
+Conversely, when a user re-uploads the whole file after a network error and creates a new job, a unique constraint by `importJobId` does not stop duplicate business effects. If business rules dictate each adjustment code applies only once, enforce a `businessOperationKey` in the right tenant/business scope with durable constraints.
 
-Ở mức request, idempotency key cần gắn với tenant, chủ thể hoặc miền ủy quyền phù hợp, loại thao tác và fingerprint nội dung đã chuẩn hóa. Gửi lại cùng khóa với nội dung khác phải nhận conflict; không sửa ngầm file, mapping hoặc chế độ của job đã có.
+At the request level, idempotency keys must bind to tenant, principal or suitable authorization domain, operation type, and normalized content fingerprint. Resending the same key with different content must return a conflict; never silently alter the file, mapping, or mode of an existing job.
 
-Khi đọc lại kết quả bằng khóa idempotency, hệ thống vẫn phải kiểm tra quyền hiện tại. Khóa chống gửi trùng không phải capability cho phép đọc báo cáo của người khác.
+When reading prior results via an idempotency key, the system must still verify current permissions. An anti-duplicate key is not a capability permitting someone to read another person's report.
 
-## 6. Một hợp đồng API báo cáo kết quả
+## 6. A result reporting API contract
 
-### 6.1. Summary không che mất phần bị từ chối
+### 6.1. Summary does not hide rejected portions
 
-Ví dụ dưới đây mô tả một job `PARTIAL` đã xử lý xong 1.000 bản ghi dữ liệu:
+The example below describes a `PARTIAL` job that finished processing 1,000 data records:
 
 ```json
 {
@@ -180,7 +180,7 @@ Ví dụ dưới đây mô tả một job `PARTIAL` đã xử lý xong 1.000 b�
         "outcome": "REJECTED",
         "errorCode": "QUANTITY_OUT_OF_ALLOWED_RANGE",
         "field": "adjustmentQuantity",
-        "message": "Số lượng điều chỉnh nằm ngoài giới hạn được phép.",
+        "message": "Adjustment quantity is outside the allowed range.",
         "retryAdvice": "CORRECT_AND_RESUBMIT"
       },
       {
@@ -189,7 +189,7 @@ Ví dụ dưới đây mô tả một job `PARTIAL` đã xử lý xong 1.000 b�
         "outcome": "REJECTED",
         "errorCode": "REFERENCE_NOT_USABLE",
         "field": "warehouseCode",
-        "message": "Không thể sử dụng kho đã cung cấp cho thao tác này.",
+        "message": "The provided warehouse cannot be used for this operation.",
         "retryAdvice": "REVIEW_REFERENCE_OR_PERMISSION"
       }
     ]
@@ -197,37 +197,37 @@ Ví dụ dưới đây mô tả một job `PARTIAL` đã xử lý xong 1.000 b�
 }
 ```
 
-Thông điệp phù hợp cho người dùng là: “Đã xử lý xong: 950 bản ghi đã áp dụng, 40 bị từ chối, 10 được bỏ qua theo quy tắc. Tệp chi tiết đang được tạo.” Không hiển thị “Nhập thành công 1.000 bản ghi”.
+An appropriate user message is: “Finished processing: 950 records applied, 40 rejected, 10 skipped per rules. Detail file is being generated.” Never display “Successfully imported 1,000 records.”
 
-`reportArtifact.state` độc lập với trạng thái xử lý nghiệp vụ. Renderer tạo file báo cáo bị lỗi không làm 950 thay đổi đã commit trở thành thất bại. Cần retry phần tạo báo cáo, không mặc nhiên chạy lại import.
+`reportArtifact.state` is independent of business processing state. A report renderer failing to build a file does not turn 950 committed changes into failures. Retry report generation, not the import itself.
 
-`recordNumber` trong ví dụ là thứ tự bản ghi dữ liệu không tính header, không mặc định là số dòng trên trình soạn thảo văn bản. Nếu cần hỗ trợ người dùng tìm vị trí, có thể bổ sung sheet và dòng bắt đầu theo đúng parser, kèm giới hạn thông tin phù hợp.
+`recordNumber` in the example is the zero-header-excluded data record index, not necessarily the line number in a text editor. To help users locate rows, optionally include sheet name and starting line per the parser, subject to appropriate disclosure limits.
 
-### 6.2. Dùng mã lỗi ổn định và lời khuyên có phạm vi
+### 6.2. Use stable error codes and scoped advice
 
-`errorCode` phục vụ xử lý bằng máy, tài liệu và dịch thông điệp. `message` dành cho người dùng; nội dung có thể thay đổi theo ngôn ngữ nên không được dùng làm điều kiện điều khiển retry.
+`errorCode` serves machine handling, documentation, and message localization. `message` is for humans; its text can vary by language and must not be parsed to drive retry logic.
 
-Một số nhóm lỗi thường gặp:
+Common error categories:
 
-| Nhóm | Ví dụ mã | Hành động phù hợp |
+| Category | Example codes | Appropriate action |
 |---|---|---|
-| Cấu trúc đầu vào | `MISSING_REQUIRED_COLUMN`, `INVALID_VALUE_FORMAT` | Sửa dữ liệu hoặc mapping, tạo phiên bản/job mới theo hợp đồng |
-| Quy tắc nghiệp vụ | `APPROVAL_REQUIRED`, `QUANTITY_OUT_OF_ALLOWED_RANGE` | Hoàn tất điều kiện nghiệp vụ hoặc sửa yêu cầu |
-| Quyền/đối tượng | `REFERENCE_NOT_USABLE`, `ACTION_NOT_ALLOWED` | Kiểm tra phạm vi được cấp, không tự retry để dò đối tượng |
-| Trùng thao tác | `BUSINESS_OPERATION_ALREADY_APPLIED` | Tra cứu kết quả đã được phép xem, không áp dụng lại |
-| Xung đột cập nhật | `TARGET_VERSION_CONFLICT` | Đọc lại dữ liệu và đánh giá lại ý định thao tác |
-| Hạ tầng tạm thời | `PROCESSING_TEMPORARILY_UNAVAILABLE` | Retry có kiểm soát khi đã xác định không làm lặp tác dụng |
-| Kết cục chưa rõ | `OUTCOME_RECONCILIATION_REQUIRED` | Chờ hoặc yêu cầu đối soát bằng định danh gốc |
+| Input structure | `MISSING_REQUIRED_COLUMN`, `INVALID_VALUE_FORMAT` | Fix data or mapping; create new version/job per contract |
+| Business rules | `APPROVAL_REQUIRED`, `QUANTITY_OUT_OF_ALLOWED_RANGE` | Satisfy business precondition or adjust request |
+| Permissions/object | `REFERENCE_NOT_USABLE`, `ACTION_NOT_ALLOWED` | Check granted scope; do not auto-retry to probe objects |
+| Duplicate operation | `BUSINESS_OPERATION_ALREADY_APPLIED` | Look up authorized existing outcome; do not reapply |
+| Update conflict | `TARGET_VERSION_CONFLICT` | Re-read data and re-evaluate operation intent |
+| Transient infrastructure | `PROCESSING_TEMPORARILY_UNAVAILABLE` | Controlled retry after confirming no duplicate effect |
+| Uncertain outcome | `OUTCOME_RECONCILIATION_REQUIRED` | Wait or trigger reconciliation by original identifier |
 
-Tránh chỉ có `retryable: true` mà không nói retry ở mức nào. Poll lại trạng thái, retry một attempt nội bộ, sửa rồi gửi bản ghi lỗi và gửi lại cả tệp là những thao tác khác nhau. Backend quyết định điều kiện áp dụng; lời khuyên trong báo cáo không phải quyền bỏ qua kiểm tra.
+Avoid exposing only `retryable: true` without stating the retry level. Polling status, retrying an internal attempt, fixing and resubmitting failed records, and re-uploading the entire file are completely different actions. The backend enforces apply conditions; advice in a report is never permission to skip checks.
 
-## 7. Commit thay đổi và kết quả cùng nhau
+## 7. Commit changes and outcomes together
 
-### 7.1. Mẫu xử lý từng bản ghi
+### 7.1. Per-record processing pattern
 
-Trong chế độ `PARTIAL` với dữ liệu nghiệp vụ và sổ kết quả cùng database, transaction của một bản ghi nên bao gồm việc xác định quyền xử lý, áp dụng thay đổi, lưu kết quả và ghi sự kiện outbox nếu cần.
+In `PARTIAL` mode where business data and the outcome ledger share a database, a single record's transaction should encompass verifying processing authority, applying the change, saving the outcome, and writing outbox events if needed.
 
-Mã giả Java sau minh họa ranh giới đó. Các phương thức là hợp đồng thiết kế, không phải một thư viện có sẵn:
+The following Java pseudocode illustrates that boundary. Methods are design contracts, not a ready-made library:
 
 ```java
 public RowResult processRow(
@@ -268,74 +268,74 @@ public RowResult processRow(
 }
 ```
 
-Để mẫu này có ý nghĩa, cần đáp ứng các điều kiện sau:
+For this pattern to be sound, satisfy these conditions:
 
-- `lockAndVerifyProcessingLease` xác thực worker, tenant, trạng thái job và quyền của attempt hiện tại. Worker cũ không được tiếp tục commit sau khi lease bị thay thế hoặc việc hủy đã có hiệu lực theo hợp đồng.
-- `lockOrCreate` xử lý được cạnh tranh khi bản ghi ledger chưa tồn tại, có unique constraint đúng phạm vi. Kiểm tra trong bộ nhớ hoặc truy vấn “chưa thấy” đơn thuần không đủ.
-- Staging không được sửa sau khi duyệt; mapping và phiên bản chính sách cần thiết được gắn với job. Mã kho trong file không thể thay tenant tin cậy của job.
-- `rules.evaluate` kiểm tra cả quyền theo đối tượng, điều kiện phê duyệt và các bất biến nghiệp vụ; không chỉ kiểm tra định dạng số.
-- Các điều kiện có thể thay đổi giữa kiểm tra và ghi cần khóa, version check hoặc thao tác database có điều kiện. Một lời gọi kiểm tra quyền không tự tạo tính nguyên tử với dịch vụ ngoài database.
-- `domain.applyAllowed`, kết quả ledger và outbox cùng transaction. Nếu bất kỳ phần bắt buộc nào không thể commit thì không được công bố `APPLIED`.
-- Mọi tác dụng bên ngoài phải có cơ chế riêng như outbox và idempotency tại đích. Không gửi email hoặc gọi thanh toán trực tiếp rồi giả định database rollback sẽ thu hồi tác dụng đó.
+- `lockAndVerifyProcessingLease` authenticates the worker, tenant, job state, and current attempt's authority. Stale workers must not continue committing after a lease is superseded or cancellation takes effect per contract.
+- `lockOrCreate` handles races when the ledger row does not yet exist, backed by an appropriately scoped unique constraint. In-memory checks or simple “not found” queries are insufficient.
+- Staging must remain immutable after approval; required mappings and policy versions bind to the job. A warehouse code in the file cannot override the job's trusted tenant.
+- `rules.evaluate` verifies object-level permissions, approval conditions, and business invariants—not just numeric formatting.
+- Conditions that can mutate between check and write need locks, version checks, or conditional database writes. An authorization check call does not automatically create atomicity with external services outside the database.
+- `domain.applyAllowed`, ledger outcome, and outbox share the same transaction. If any mandatory part cannot commit, `APPLIED` must never be announced.
+- All external side effects need separate mechanisms such as outbox and target idempotency. Never send emails or call payment gateways directly assuming database rollback will undo them.
 
-Khóa job trong mã giả giúp diễn giải đơn giản nhưng có thể tuần tự hóa việc xử lý từng job. Hệ thống cần song song cao có thể dùng thiết kế lease/fencing khác, miễn vẫn bảo đảm việc dừng job và commit bản ghi có một quy tắc cạnh tranh xác định.
+Locking the job in the pseudocode simplifies exposition but may serialize per-job processing. High-concurrency systems can use alternative lease/fencing designs, provided stopping the job and committing records follow deterministic contention rules.
 
-### 7.2. Không bắt mọi exception rồi ghi “dòng lỗi”
+### 7.2. Do not catch all exceptions and record “failed row”
 
-Mẫu nguy hiểm là:
+A dangerous pattern is:
 
 ```text
 try:
-    ghi thay đổi nghiệp vụ
-    tăng bộ đếm thành công
-catch mọi lỗi:
-    ghi bản ghi thất bại
-tiếp tục
+    write business change
+    increment success counter
+catch any error:
+    write failed record
+continue
 ```
 
-Một lỗi SQL có thể làm transaction không còn khả năng commit; thay đổi có thể đã rollback hoặc kết cục commit chưa rõ nếu mất kết nối. Không thể chỉ catch exception rồi tiếp tục lưu một kết quả tin cậy trong cùng transaction đã hỏng.
+An SQL error can put the transaction into an uncommittable state; changes may have rolled back, or the commit outcome may be unknown on connection loss. You cannot simply catch the exception and keep writing reliable outcomes inside the broken transaction.
 
-Các lỗi nghiệp vụ dự đoán được nên được biểu diễn bằng quyết định trước tác dụng, hoặc xử lý bằng transaction/savepoint có ngữ nghĩa rõ ràng. Lỗi hạ tầng cần đi qua đường điều phối riêng. Không tăng bộ đếm thành công trước commit và không lấy số vòng lặp đã chạy làm số thay đổi đã áp dụng.
+Predictable business rejections should be modeled as pre-effect decisions, or handled with transactions/savepoints having clear semantics. Infrastructure errors must flow through dedicated orchestration paths. Never increment success counters prior to commit, and never equate loop iterations executed with changes applied.
 
-### 7.3. Trường hợp mất xác nhận commit
+### 7.3. Handling lost commit acknowledgments
 
-Giả sử database đã commit thay đổi cùng ledger nhưng kết nối rơi trước khi worker nhận ACK. Nếu worker lập tức đánh dấu thất bại rồi retry bằng một khóa mới, tồn kho có thể bị điều chỉnh lần nữa.
+Suppose the database commits both the change and ledger entry, but the connection drops before the worker receives the ACK. If the worker immediately marks failure and retries under a new key, stock could be adjusted again.
 
-Cách xử lý là giữ định danh gốc, đối soát ledger hoặc khóa thao tác nghiệp vụ bằng nguồn đọc có tính nhất quán phù hợp, rồi trả lại kết quả đã xác nhận. Khi chưa thể phân biệt, dùng trạng thái điều phối `RECONCILING`; không ghi đè một kết quả cuối cùng có thể đã commit bằng phỏng đoán `REJECTED`.
+The solution is preserving the original identifier, reconciling against the ledger or business operation key via a suitably consistent read source, and returning the confirmed outcome. When uncertain, use an orchestration state like `RECONCILING`; never overwrite a potentially committed final outcome with a speculative `REJECTED`.
 
-Nếu truy vấn đối soát đi vào replica trễ, “chưa thấy kết quả” không đủ để kết luận chưa commit. Việc retry phải tuân thủ cùng cơ chế idempotency và kiểm soát cạnh tranh, kể cả sau một lần đối soát chưa tìm thấy dữ liệu.
+If a reconciliation query hits a lagging replica, “not found” is insufficient to conclude uncommitted. Retries must obey the same idempotency and concurrency controls even after a reconciliation read finds nothing.
 
-## 8. Tạo kết quả cuối cùng và quản lý phiên bản báo cáo
+## 8. Finalizing results and managing report versions
 
-### 8.1. Finalizer phải chờ tác dụng được giải quyết
+### 8.1. Finalizers must wait for effects to resolve
 
-Với job xử lý song song, finalizer cần xác nhận:
+For parallel jobs, the finalizer must verify:
 
-1. Việc đọc và phân loại nguồn đã hoàn tất, hoặc đã dừng có chủ đích với phạm vi chưa đọc được nêu rõ.
-2. Không còn attempt hợp lệ có thể commit thêm ngoài tập kết quả được tổng hợp.
-3. Các thao tác chưa rõ kết cục đã được đối soát; nếu còn, job vẫn chưa được công bố là đã giải quyết xong.
-4. Summary được dựng từ sổ kết quả bền vững, mỗi bản ghi tính một lần và các bộ đếm thỏa bất biến.
-5. Phiên bản summary cùng trạng thái hoàn tất được lưu nhất quán; sự kiện kết thúc được ghi bền vững theo cam kết audit.
+1. Source discovery and classification finished, or stopped intentionally with unread scope stated clearly.
+2. No valid attempts remain capable of committing outside the aggregated result set.
+3. Uncertain operations have been reconciled; if any remain, the job is not yet declared resolved.
+4. The summary is built from the durable outcome ledger, counting each record once and satisfying count invariants.
+5. Summary version and completion status are persisted consistently; completion events are durably recorded per audit commitments.
 
-Khi người dùng bấm hủy, không lập tức chuyển mọi bản ghi đang chạy thành `NOT_APPLIED`. Cần ngăn nhận việc mới, xác định các attempt còn quyền commit và chờ hoặc đối soát phần đang chạy. Những bản ghi đã commit vẫn phải giữ kết quả đã áp dụng, trừ khi có một quy trình bù trừ riêng đã hoàn tất và được báo cáo rõ.
+When a user clicks cancel, do not immediately mark all running records as `NOT_APPLIED`. Block new work acquisition, identify attempts still holding commit authority, and wait for or reconcile running portions. Committed records must keep their applied outcomes unless a separate compensation workflow completes and is clearly reported.
 
-### 8.2. Báo cáo tải xuống là sản phẩm dẫn xuất
+### 8.2. Downloadable reports are derived products
 
-Một renderer có thể đọc snapshot kết quả đã chốt rồi tạo CSV, JSON hoặc bảng xem trên giao diện. File báo cáo cần gắn `importJobId`, `resultVersion`, bộ lọc, schema và thời điểm tạo. Nếu file chỉ chứa dòng lỗi, cần công bố rõ đó là báo cáo lỗi, không phải toàn bộ dữ liệu đầu vào.
+A renderer reads a finalized outcome snapshot to produce CSV, JSON, or UI tables. Report files should carry `importJobId`, `resultVersion`, filters, schema, and generation timestamp. If a file contains only error rows, label it clearly as an error report, not the full input dataset.
 
-Nếu summary có phiên bản 8 nhưng CSV lấy từ dữ liệu đang thay đổi của phiên bản 7, người dùng có thể sửa hoặc gửi lại sai bản ghi. Chọn một phiên bản nhất quán cho cả summary, phân trang và artifact; nếu không thể giữ snapshot, hãy yêu cầu làm mới thay vì âm thầm trộn phiên bản.
+If the summary is version 8 while the CSV pulls mutable data from version 7, users may fix or resubmit the wrong records. Pin one consistent version across summary, pagination, and artifacts; if a snapshot cannot be retained, prompt for refresh rather than silently mixing versions.
 
-Cursor phân trang cần được bảo vệ khỏi sửa tùy ý và gắn với job, phiên bản, bộ lọc cần thiết. Dù cursor hợp lệ, mỗi request vẫn phải kiểm tra quyền hiện tại; chữ ký cursor không thay thế authorization.
+Pagination cursors must be tamper-protected and bound to the job, version, and active filters. Even with a valid cursor, every request must check current permissions; cursor signatures do not replace authorization.
 
-Giới hạn số lỗi trả về là cần thiết để tránh payload quá lớn. Tuy nhiên phải có `truncated`, tổng số bản ghi bị từ chối và cách xem phần còn lại. Một báo cáo chỉ trả 100 lỗi đầu tiên không được khiến giao diện kết luận chỉ có 100 lỗi. Số lỗi theo trường cũng không đồng nghĩa số bản ghi lỗi: một bản ghi có thể có nhiều lỗi.
+Capping returned error rows is necessary to avoid oversized payloads. However, include `truncated`, total rejected record count, and how to view the rest. A report returning only the first 100 errors must not lead the UI to claim only 100 errors exist. Field-level errors also do not equal rejected record count: one record may have multiple errors.
 
-Nếu không tạo được file do dữ liệu quá lớn hoặc lỗi renderer, phải giữ kết quả nghiệp vụ đã xác nhận và báo trạng thái file riêng. Renderer có thể retry theo cùng phiên bản, không tạo lại các thay đổi nghiệp vụ.
+If file generation fails due to size or renderer errors, preserve confirmed business outcomes and report artifact status separately. The renderer can retry on the same version without re-executing business changes.
 
-## 9. Bảo vệ quyền đọc và ngăn rò rỉ qua thông báo lỗi
+## 9. Protecting read access and preventing leaks via error messages
 
-### 9.1. Phân quyền cho mọi đường lấy kết quả
+### 9.1. Authorize every result-retrieval path
 
-Các endpoint như sau đều cần kiểm tra quyền theo job, tenant và chính sách chia sẻ hiện hành:
+Endpoints such as the following all require checks against the job, tenant, and active sharing policies:
 
 ```text
 GET /imports/{jobId}
@@ -344,158 +344,158 @@ GET /imports/{jobId}/error-report
 GET /imports/{jobId}/report-download
 ```
 
-Không chỉ bảo vệ trang chính rồi để file báo cáo ở một URL public. Quyền upload tệp, quyền áp dụng thay đổi và quyền đọc lỗi chi tiết có thể khác nhau. Người từng tạo job nhưng đã chuyển bộ phận hoặc bị thu hồi quyền không mặc nhiên tiếp tục được đọc báo cáo.
+Do not protect only the main page while leaving report files at public URLs. Upload permissions, apply permissions, and detailed error-read permissions may differ. Someone who created a job but transferred departments or had permissions revoked does not automatically retain report-read access.
 
-Trả summary, chi tiết, tìm kiếm, phân trang và tải artifact phải dùng cùng một chính sách phù hợp. Các count, tên file và thời gian cũng có thể tiết lộ hoạt động của tenant khác dù không có nội dung từng bản ghi.
+Summaries, details, searches, pagination, and artifact downloads must enforce matching policies. Counts, filenames, and timestamps can also leak another tenant's activity even without individual record contents.
 
-Nếu ứng dụng cấp URL có chữ ký, cần hiểu rằng URL đó là capability truy cập trong thời hạn hiệu lực. Thu hồi quyền trong ứng dụng không nhất thiết vô hiệu hóa ngay URL đã cấp. Với yêu cầu kiểm tra quyền tức thời, cần đường tải có kiểm tra online hoặc cơ chế thu hồi thực sự được tầng phục vụ hỗ trợ.
+If the application issues signed URLs, recognize that such URLs are bearer capabilities for their validity window. Revoking permissions in the application does not necessarily invalidate already-issued URLs immediately. Where immediate permission enforcement is required, use online-checked download endpoints or real revocation supported by the serving tier.
 
-Với báo cáo nhạy cảm, có thể sử dụng chính sách cache như `Cache-Control: no-store` ở phản hồi phù hợp, đồng thời cấu hình proxy/CDN nhất quán. Header cache không thay thế quyền truy cập hay xóa được các bản sao mà người đã được phép tải đã lưu.
+For sensitive reports, apply cache policies like `Cache-Control: no-store` on appropriate responses alongside consistent proxy/CDN configuration. Cache headers do not replace access control or delete copies already saved by an authorized downloader.
 
-### 9.2. Không biến lỗi import thành bộ dò đối tượng
+### 9.2. Do not turn import errors into object enumeration oracles
 
-Giả sử người dùng tenant A nhập mã kho của tenant B. Thông báo “Kho này tồn tại trong tenant B và do nhân viên X quản lý” tiết lộ thông tin không được cấp. Phản hồi công khai có thể dùng `REFERENCE_NOT_USABLE`; chi tiết chẩn đoán chỉ nằm ở kênh nội bộ được phân quyền.
+Suppose a tenant A user enters a warehouse code belonging to tenant B. A message like “This warehouse exists in tenant B and is managed by employee X” leaks unauthorized information. Public responses can return `REFERENCE_NOT_USABLE`; diagnostic details stay in permission-restricted internal channels.
 
-Không phải mọi lỗi đều cần làm mơ hồ. Một người có quyền với kho của mình có thể cần biết một trường bắt buộc bị thiếu hoặc số lượng vượt giới hạn đã công bố. Mức chi tiết nên dựa trên quyền đọc và loại lỗi, không đơn thuần dựa vào việc người gọi đã đăng nhập.
+Not all errors need obfuscation. Someone authorized for their own warehouse may need to know a required field is missing or quantity exceeded a published limit. Detail levels should depend on read permissions and error category, not merely whether the caller is authenticated.
 
-Với lỗi bất ngờ, trả thông điệp an toàn và mã tham chiếu điều tra; không trả stack trace, SQL, tên bảng nội bộ, đường dẫn server hoặc thông báo driver. Nguyên tắc tách phản hồi người dùng khỏi chẩn đoán nội bộ được trình bày trong [OWASP Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html).
+For unexpected errors, return a safe message and investigation reference ID; never return stack traces, SQL, internal table names, server paths, or driver messages. Separating user responses from internal diagnostics is covered in [OWASP Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html).
 
-Kênh nội bộ cũng cần giảm dữ liệu: không ghi toàn bộ hàng nhập, token, thông tin thanh toán hoặc request body chỉ vì lỗi cần điều tra. `supportReference` phải là mã tham chiếu, không phải khóa cho phép ai biết mã cũng đọc được chẩn đoán.
+Internal channels also need data minimization: do not log entire input rows, tokens, payment info, or request bodies merely because an error needs investigation. `supportReference` must be a reference ID, not a key granting anyone who knows it access to diagnostics.
 
-## 10. Báo cáo lỗi là một đầu ra không tin cậy
+## 10. Error reports are untrusted output
 
-### 10.1. Không phản chiếu nguyên tệp đầu vào
+### 10.1. Do not echo raw input files verbatim
 
-Người nhập thường muốn tải file “các dòng lỗi” rồi sửa để gửi lại. Tuy nhiên, file đó có thể lặp lại dữ liệu cá nhân, công thức bảng tính hoặc nội dung HTML do người khác cung cấp. Cần quyết định rõ trường nào thật sự cần đưa vào báo cáo.
+Importers often want to download an “error rows” file, fix it, and resubmit. However, that file can repeat personal data, spreadsheet formulas, or HTML supplied by others. Decide explicitly which fields truly belong in the report.
 
-Một thiết kế giảm rủi ro có thể chỉ bao gồm:
+A risk-reducing design might include only:
 
-- Định danh bản ghi và vị trí nguồn đã được quy ước.
-- Mã lỗi, tên trường trong allowlist và mô tả an toàn.
-- Khóa tham chiếu đã được phép xem hoặc giá trị đã che khi cần phân biệt.
-- Chỉ dẫn sửa dữ liệu, phiên bản nguồn và phiên bản kết quả.
+- Record identifier and canonical source position.
+- Error code, allowlisted field name, and safe description.
+- Authorized reference key or masked value when disambiguation is needed.
+- Remediation instructions, source version, and result version.
 
-Không đưa toàn bộ giá trị gốc vào `message`. Một trường “ghi chú” dài hàng megabyte có thể làm báo cáo phình to; một trường có dữ liệu bí mật có thể bị sao chép sang log, APM hoặc email hỗ trợ nếu không giới hạn ngay từ đầu.
+Never embed full raw values inside `message`. A multi-megabyte “notes” field can bloat reports; a field holding secrets can be copied into logs, APM, or support emails if unbounded from the outset.
 
-### 10.2. CSV injection và nội dung HTML
+### 10.2. CSV injection and HTML content
 
-Một ô có nội dung như `=1+1` là ví dụ vô hại cho thấy phần mềm bảng tính có thể diễn giải dữ liệu thành công thức. Dữ liệu không tin cậy được chép vào file lỗi có thể gây formula injection khi người hỗ trợ hoặc quản trị viên mở file.
+A cell containing `=1+1` is a benign example showing how spreadsheet software can interpret data as formulas. Untrusted data copied into error files can cause formula injection when support staff or administrators open the file.
 
-Quoting đúng quy tắc CSV bảo vệ ranh giới ô, nhưng không tự biến công thức thành văn bản. Việc xử lý còn phụ thuộc ứng dụng, locale và thao tác lưu/mở lại. OWASP lưu ý các biến thể ký tự mở đầu và khả năng một số cách escape không còn an toàn sau khi file được lưu lại. [OWASP CSV Injection](https://owasp.org/www-community/attacks/CSV_Injection)
+Proper CSV quoting protects cell boundaries, but does not automatically render formulas as plain text. Behavior depends on the application, locale, and save/reopen cycles. OWASP notes leading-character variants and that certain escaping approaches become unsafe once files are re-saved. [OWASP CSV Injection](https://owasp.org/www-community/attacks/CSV_Injection)
 
-Vì vậy, cần chọn định dạng và hợp đồng người đọc cụ thể. Nếu tạo workbook có kiểu ô, các trường văn bản không tin cậy phải được ghi dưới kiểu văn bản, không qua API công thức. Với CSV, áp dụng chính sách trung hòa phù hợp với các client được hỗ trợ, dùng serializer đúng định dạng và kiểm tra cả vòng lưu/mở lại. Không tuyên bố chỉ thêm dấu nháy kép là đã giải quyết mọi trường hợp.
+Therefore, choose explicit formats and reader contracts. When generating typed workbooks, untrusted text fields must be written as text cell types, not via formula APIs. For CSV, apply neutralization policies suited to supported clients, use proper serializers, and test save/reopen round-trips. Never claim adding double quotes alone solves every case.
 
-Nếu không thể bảo đảm an toàn cho việc mở bằng bảng tính, có thể cung cấp báo cáo JSON có cấu trúc hoặc giao diện xem an toàn cho trường văn bản không tin cậy. Định dạng thay thế vẫn cần phân quyền và encoding đúng khi hiển thị.
+If spreadsheet safety cannot be guaranteed, offer structured JSON reports or a safe viewer UI for untrusted text fields. Alternative formats still require authorization and proper output encoding.
 
-Ở giao diện web, render thông điệp và giá trị bằng cơ chế text/escaping của framework, không ghép vào HTML. Tên file tải xuống cũng phải được server tạo hoặc chuẩn hóa theo allowlist, không sử dụng nguyên tên upload để ghép đường dẫn hay header.
+In web UIs, render messages and values via the framework's text/escaping mechanisms rather than concatenating HTML. Download filenames must also be server-generated or sanitized against an allowlist; never use raw upload names in paths or headers.
 
-### 10.3. Không coi file lỗi đã chỉnh là dữ liệu được tin cậy
+### 10.3. Never treat edited error files as trusted data
 
-Một file lỗi có thêm cột `approved=true` hoặc `originalRowStatus=REJECTED` không được phép điều khiển kết quả lần import sau. Khi người dùng sửa và gửi lại, đó vẫn là đầu vào không tin cậy: kiểm tra lại schema, quyền, phạm vi, phê duyệt, version conflict và idempotency.
+An error file containing added columns like `approved=true` or `originalRowStatus=REJECTED` must never control outcomes of a subsequent import. When a user edits and resubmits, it remains untrusted input: re-validate schema, permissions, scope, approvals, version conflicts, and idempotency.
 
-Nếu cho phép “retry bản ghi bị từ chối”, server phải xác định tập bản ghi được retry từ sổ kết quả của mình. Không tin danh sách do client tự gắn nhãn, không retry các bản ghi đã áp dụng chỉ vì chúng xuất hiện trong tệp mới.
+If supporting “retry rejected records,” the server must determine the retryable set from its own outcome ledger. Never trust client-tagged lists, and never retry already-applied records merely because they appear in a new file.
 
-## 11. Cách diễn giải những tình huống dễ nhầm
+## 11. Interpreting commonly confused scenarios
 
-### 11.1. Toàn tệp rollback
+### 11.1. Whole-file rollback
 
-Một tệp có 100 bản ghi, 97 bản ghi đạt validation và 3 bản ghi vi phạm. Với `ALL_OR_NOTHING`, nếu không áp dụng thay đổi nào, báo cáo phù hợp là:
-
-```text
-Chế độ: ALL_OR_NOTHING
-Kết quả: Không áp dụng thay đổi nghiệp vụ
-Đã áp dụng: 0
-Bị từ chối do lỗi dữ liệu: 3
-Chưa áp dụng vì toàn bộ yêu cầu không đủ điều kiện: 97
-```
-
-Có thể cung cấp thêm `validationPassedCount=97`, nhưng không hiển thị đó là số đã nhập thành công. Nếu lỗi xảy ra ở cấp hệ thống sau validation, phải dùng mã và kết quả phù hợp, không tự gán ba bản ghi lỗi như ví dụ này.
-
-### 11.2. Import một phần rồi worker dừng
-
-Với 1.000 bản ghi đã nhận diện, 400 đã commit, 20 bị từ chối và 580 chưa xử lý, hệ thống không được báo “import thất bại, vui lòng tải lại toàn bộ”. Sau khi đã ngăn các attempt còn lại commit và xác nhận kết quả, có thể báo:
+A file has 100 records: 97 pass validation and 3 violate rules. Under `ALL_OR_NOTHING`, if zero changes are applied, an accurate report is:
 
 ```text
-Tiến trình đã dừng; các thay đổi đã commit được giữ lại.
-Đã áp dụng: 400
-Bị từ chối: 20
-Chưa áp dụng do tiến trình dừng: 580
-Hành động tiếp theo: tiếp tục theo job gốc hoặc gửi lại tập được server cho phép.
+Mode: ALL_OR_NOTHING
+Result: No business changes applied
+Applied: 0
+Rejected due to data errors: 3
+Not applied because the overall request was ineligible: 97
 ```
 
-Nếu vẫn còn bản ghi chưa rõ kết cục thì chưa được đưa tất cả vào 580 bản ghi `NOT_APPLIED`. Cần giữ nhóm `UNRESOLVED` và trạng thái đối soát cho đến khi có kết luận.
+You may additionally provide `validationPassedCount=97`, but never display it as successfully imported count. If a system-level error occurs after validation, use appropriate codes and outcomes rather than misattributing errors to three rows as in this example.
 
-### 11.3. Validation thành công nhưng dữ liệu thay đổi trước khi áp dụng
+### 11.2. Partial import followed by worker halt
 
-Dry run xác nhận một sản phẩm đang ở phiên bản 8 và kho còn hạn mức. Khi import thật chạy, sản phẩm có thể đã ở phiên bản 9 hoặc quyền quản lý kho đã bị thu hồi. Kết quả dry run chỉ mô tả điều kiện được kiểm tra tại thời điểm đó, không tự giữ khóa hoặc cấp quyền dài hạn.
+With 1,000 identified records—400 committed, 20 rejected, and 580 unprocessed—the system must not say “import failed, please re-upload everything.” After blocking remaining attempts from committing and confirming outcomes, it can report:
 
-Nếu cần bảo đảm một phê duyệt áp dụng đúng tập dữ liệu, phải gắn approval với nguồn, mapping, phạm vi và phiên bản yêu cầu. Khi thực thi, vẫn kiểm tra các điều kiện hiện hành mà nghiệp vụ yêu cầu; báo `TARGET_VERSION_CONFLICT` hoặc lý do phù hợp thay vì dùng báo cáo validation cũ để bỏ qua.
+```text
+Processing stopped; committed changes were retained.
+Applied: 400
+Rejected: 20
+Not applied due to processing halt: 580
+Next action: resume the original job or resubmit the server-permitted subset.
+```
 
-### 11.4. Dữ liệu đã commit nhưng phát thông báo còn chờ
+If records with uncertain outcomes remain, do not lump them all into the 580 `NOT_APPLIED` records. Keep the `UNRESOLVED` bucket and reconciling status until resolved.
 
-Một thay đổi tồn kho đã commit cùng lệnh outbox gửi thông báo. Nếu hợp đồng import chỉ cam kết ghi nhận thay đổi tồn kho, bản ghi có thể là `APPLIED` với trạng thái thông báo `PENDING_DELIVERY` ở phần riêng. Không biến nó thành lỗi nhập dữ liệu và yêu cầu chạy lại thay đổi tồn kho vì email chưa gửi.
+### 11.3. Validation succeeds but data changes before apply
 
-Nếu hợp đồng nghiệp vụ yêu cầu tác dụng ở dịch vụ đích hoàn tất mới coi là xong, cần theo dõi trạng thái workflow và xác nhận tại đích. Tên `APPLIED` phải được định nghĩa tương ứng; không nâng cam kết bằng câu chữ trong báo cáo.
+A dry run confirms a product is at version 8 and the warehouse has quota remaining. When the real import runs, the product may be at version 9 or warehouse permissions may have been revoked. Dry-run outcomes describe conditions at check time only; they do not hold locks or grant long-lived permissions.
 
-## 12. Quan sát, đối soát và thời gian lưu
+To ensure an approval applies to the exact dataset, bind approval to source, mapping, scope, and requested version. At execution time, still verify current required conditions; report `TARGET_VERSION_CONFLICT` or an appropriate reason instead of using an old validation report to bypass checks.
 
-Kết quả người dùng và audit có mục đích khác nhau. Kết quả giúp sửa dữ liệu và hiểu tác dụng; audit giải thích ai tạo yêu cầu, ai duyệt, ai thực thi, theo phạm vi nào và ai đọc/tải báo cáo. Không trả toàn bộ audit nội bộ làm báo cáo người dùng.
+### 11.4. Data committed while notifications remain pending
 
-Các tín hiệu vận hành hữu ích gồm:
+A stock adjustment commits alongside an outbox command to send notifications. If the import contract commits only to recording stock changes, the record may be `APPLIED` with a separate notification status of `PENDING_DELIVERY`. Do not turn this into a data import failure and tell users to rerun the stock adjustment because an email was not sent.
 
-| Tín hiệu | Điều cần kiểm tra |
+If the business contract requires the target service's effect to complete before considering it done, track workflow states and target confirmation. The term `APPLIED` must be defined accordingly; never inflate guarantees through wording in reports.
+
+## 12. Observability, reconciliation, and retention
+
+User results and audit logs serve different purposes. Results help fix data and understand effects; audits explain who initiated, who approved, who executed, under what scope, and who viewed/downloaded reports. Never return raw internal audit logs as user reports.
+
+Useful operational signals include:
+
+| Signal | What to investigate |
 |---|---|
-| `applied` lớn hơn số bản ghi đã nhận diện | Đếm theo attempt, trùng ledger hoặc tổng hợp sai |
-| Job hoàn tất nhưng còn `IN_FLIGHT`/`UNRESOLVED` | Finalizer chạy sớm hoặc mất kiểm soát lease |
-| Tác dụng nghiệp vụ có nhưng không có kết quả tương ứng | Thiếu transaction chung hoặc đường ghi bỏ qua ledger |
-| Summary không khớp file chi tiết | Trộn snapshot, sai `resultVersion` hoặc renderer lấy sai bộ lọc |
-| Nhiều lượt tra cứu job khác tenant | Có thể có dò đối tượng; điều tra cùng lỗi client và hoạt động hợp lệ |
-| Nhiều retry tạo job mới sau lỗi mạng | Hợp đồng idempotency hoặc thông điệp hướng dẫn chưa đúng |
-| Artifact báo cáo lỗi lâu hơn thời gian cam kết | Lỗi riêng của renderer/kho lưu, không mặc nhiên lỗi nghiệp vụ import |
+| `applied` exceeds identified record count | Counting by attempts, duplicate ledger entries, or broken aggregation |
+| Job completed with `IN_FLIGHT`/`UNRESOLVED` remaining | Finalizer ran early or lost lease control |
+| Business effect exists without matching outcome | Missing shared transaction or write path bypassing ledger |
+| Summary mismatches detail file | Mixed snapshots, wrong `resultVersion`, or renderer using wrong filters |
+| Frequent cross-tenant job lookups | Possible object probing; investigate alongside client errors and legitimate activity |
+| Frequent retries creating new jobs after network errors | Flawed idempotency contract or misleading user guidance |
+| Error report artifact takes longer than SLA | Isolated renderer/storage issue, not necessarily import business logic failure |
 
-Đối soát số lượng không đủ để chứng minh mọi dữ liệu đúng: 400 thay đổi sai kho vẫn có thể khớp với 400 kết quả `APPLIED`. Cần liên kết từng tác dụng với định danh bản ghi và tham chiếu nghiệp vụ đáng tin cậy, đồng thời kiểm tra bất biến tenant/phạm vi tại điểm ghi.
+Count reconciliation alone does not prove data correctness: 400 changes to the wrong warehouse can still match 400 `APPLIED` outcomes. Link each effect to record identifiers and trusted business references, and enforce tenant/scope invariants at write time.
 
-Thời hạn lưu nguồn upload, staging, ledger, file báo cáo và audit có thể khác nhau. Xóa file gốc không nên làm mất khả năng trả kết quả trong cửa sổ retry đã cam kết. Xóa khóa chống trùng quá sớm cũng có thể cho phép tác dụng lặp; thời gian giữ phải phù hợp miền idempotency và quy tắc nghiệp vụ.
+Retention periods for uploaded sources, staging, ledgers, report files, and audit logs may differ. Deleting original files must not break the ability to return outcomes within the promised retry window. Deleting deduplication keys too early can permit duplicate effects; retention must fit the idempotency domain and business rules.
 
-Ngược lại, không giữ nguyên dữ liệu nhạy cảm trong file lỗi vô thời hạn. Cần giới hạn thời gian lưu, phân quyền đọc, quản lý bản sao và làm rõ những gì còn có thể truy xuất sau khi artifact hết hạn. Kết quả hết thời gian cung cấp phải được báo là hết hạn theo chính sách, không giả làm một import chưa từng xảy ra.
+Conversely, do not keep sensitive data inside error files indefinitely. Limit retention, enforce read authorization, manage copies, and clarify what remains retrievable after artifacts expire. Expired downloadable results should be reported as expired per policy rather than pretending an import never happened.
 
-## 13. Các tình huống cần kiểm thử khi triển khai
+## 13. Scenarios to test during implementation
 
-Những tình huống sau mô tả cam kết cần kiểm chứng trong một hệ thống thực tế; chúng không phải kết quả chạy kiểm thử của bài học này.
+The following scenarios describe guarantees to verify in a real system; they are not test results from this lesson.
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 |---|---|
-| Hai worker nhận cùng bản ghi | Một tác dụng nghiệp vụ và một kết quả logic, không đếm hai lần |
-| Cùng request key nhưng khác file hoặc mapping | Trả conflict, không thay nội dung job cũ |
-| Commit thành công nhưng worker mất ACK | Đối soát định danh gốc, không áp dụng lại và không báo từ chối giả |
-| Database rollback sau khi đã dựng kết quả trong bộ nhớ | Không có `APPLIED` bền vững hoặc summary thành công giả |
-| `ALL_OR_NOTHING` có một bản ghi không hợp lệ | Tổng `applied` bằng 0 trong phạm vi cam kết |
-| `PARTIAL` dừng sau vài bản ghi đã commit | Báo đúng phần giữ lại và phần chưa áp dụng; không gợi ý replay toàn tệp thiếu bảo vệ |
-| Người dùng hủy khi worker đang commit | Kết quả tuân theo quy tắc cạnh tranh đã định, không giấu tác dụng đã commit |
-| Dry run xong rồi quyền hoặc dữ liệu thay đổi | Thực thi kiểm tra lại; báo xung đột hoặc từ chối phù hợp |
-| Đọc job hoặc artifact của tenant khác | Không lộ chi tiết, count, tên tệp hay nội dung |
-| Tra cứu một mã đối tượng ngoài quyền | Thông báo không làm lộ sự tồn tại hoặc chủ sở hữu ngoài phạm vi |
-| Report chứa HTML hoặc nội dung giống công thức | Hiển thị dưới dạng dữ liệu và không tạo công thức ngoài ý muốn trên client được hỗ trợ |
-| Có hàng trăm nghìn lỗi | Payload và artifact có giới hạn; truncation và tổng số được công bố đúng |
-| Một bản ghi có ba lỗi theo trường | Không tăng số bản ghi bị từ chối thành ba |
-| Parser dừng giữa bản ghi nhiều dòng | Không tự tạo tổng số bản ghi hoặc vị trí nguồn giả |
-| Người dùng sửa cursor hoặc đổi quyền giữa hai trang | Không đọc được dữ liệu ngoài phạm vi; phiên bản báo cáo không bị trộn |
-| Renderer thất bại sau khi import commit | Retry tạo báo cáo độc lập, không chạy lại thay đổi nghiệp vụ |
-| Gửi lại file lỗi có thêm cột phê duyệt giả | Server bỏ qua hoặc từ chối trường không hợp lệ, thực hiện lại kiểm soát cần thiết |
+| Two workers pick up the same record | One business effect and one logical outcome, not double-counted |
+| Same request key with different file or mapping | Returns conflict; does not alter old job content |
+| Commit succeeds but worker loses ACK | Reconciles original identifier; neither reapplies nor reports false rejection |
+| Database rolls back after building in-memory results | Zero durable `APPLIED` rows or fake success summary |
+| `ALL_OR_NOTHING` has one invalid record | Total `applied` equals 0 within promised scope |
+| `PARTIAL` stops after several committed records | Accurately reports retained and unapplied portions; never suggests unguarded whole-file replay |
+| User cancels while worker is committing | Outcome obeys defined contention rules without hiding committed effects |
+| Dry run completes, then permissions or data change | Execution re-checks; reports conflict or rejection appropriately |
+| Accessing another tenant's job or artifact | Leaks no details, counts, filenames, or content |
+| Looking up an unauthorized object code | Message leaks neither existence nor out-of-scope owner |
+| Report contains HTML or formula-like content | Rendered as data without unintended formula execution on supported clients |
+| Hundreds of thousands of errors | Payloads and artifacts are bounded; truncation and totals reported accurately |
+| One record has three field-level errors | Does not inflate rejected record count to three |
+| Parser stops mid-way through a multi-line record | Does not fabricate record totals or source positions |
+| User alters cursor or loses permission between pages | Cannot read out-of-scope data; report versions never mixed |
+| Renderer fails after import commits | Report generation retries independently without re-running business changes |
+| Resubmitting error file with fake approval column | Server ignores or rejects invalid field and re-enforces required controls |
 
-Kiểm tra transaction, unique constraint, mất ACK và lease cần môi trường tích hợp tương ứng. Một unit test chỉ xác nhận gọi `setStatus("SUCCESS")` không chứng minh kết quả khớp commit. Khi kiểm thử lỗi, cần quan sát đồng thời dữ liệu nghiệp vụ, ledger, summary và artifact thay vì chỉ nhìn HTTP response.
+Testing transactions, unique constraints, lost ACKs, and leases requires suitable integration environments. A unit test verifying `setStatus("SUCCESS")` was called does not prove outcomes match commits. When testing failures, inspect business data, ledger, summary, and artifacts simultaneously rather than checking only the HTTP response.
 
-## 14. Những quyết định phải rõ trước khi công bố báo cáo
+## 14. Decisions to clarify before publishing reports
 
-Trước khi đưa chức năng vào sử dụng, cần trả lời được:
+Before releasing the feature, ensure you can answer:
 
-1. “Đã áp dụng” bao phủ transaction hoặc tác dụng nghiệp vụ nào; khác validation và tác dụng bên ngoài ra sao?
-2. Khi import dừng giữa chừng, hệ thống xác định phần đã commit và phần chưa rõ bằng nguồn nào?
-3. Bản ghi, attempt và thao tác nghiệp vụ được nhận diện thế nào để retry không đếm hoặc ghi trùng?
-4. Approval gắn với phiên bản nguồn, mapping và phạm vi nào; thay đổi điều kiện sau dry run được xử lý thế nào?
-5. Summary, phân trang và file tải xuống có cùng `resultVersion` không?
-6. Ai được xem summary, dữ liệu gốc và chẩn đoán; quyền có được kiểm tra lại khi tải báo cáo không?
-7. Mã lỗi nào được công khai, mã nào chỉ dùng nội bộ, và lời khuyên retry áp dụng ở cấp nào?
-8. Khi file kết quả bị cắt bớt, hết hạn hoặc chưa tạo được, người dùng được thông báo chính xác ra sao?
+1. Which transactions or business effects does “applied” cover, and how does it differ from validation and external effects?
+2. When an import stops mid-way, which authoritative source determines committed vs. uncertain portions?
+3. How are records, attempts, and business operations identified so retries neither double-count nor double-write?
+4. Which source version, mapping, and scope does an approval bind to; how are post-dry-run changes handled?
+5. Do summaries, pagination, and downloadable files share the exact same `resultVersion`?
+6. Who is permitted to view summaries, raw data, and diagnostics; are permissions re-checked on report download?
+7. Which error codes are public, which are internal-only, and at what level does retry advice apply?
+8. When a result file is truncated, expired, or not yet generated, how is the user accurately informed?
 
-Báo cáo kết quả import đáng tin cậy giúp người dùng hành động tiếp mà không làm lặp hoặc bỏ sót tác dụng nghiệp vụ. Muốn vậy, kết quả phải được xây từ bằng chứng commit, gắn với đúng phạm vi và phiên bản, đồng thời được bảo vệ như chính dữ liệu mà import đang thay đổi.
+Trustworthy import result reporting enables users to take next steps without duplicating or omitting business effects. To achieve this, outcomes must be built from commit evidence, bound to the exact scope and version, and protected with the same rigor as the data the import modifies.

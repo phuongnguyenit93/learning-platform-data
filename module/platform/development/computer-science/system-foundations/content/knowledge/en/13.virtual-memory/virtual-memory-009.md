@@ -1,27 +1,27 @@
-# Ánh xạ tệp vào bộ nhớ và ánh xạ ẩn danh
+# File-Backed Memory Mapping and Anonymous Mapping
 
-Ánh xạ bộ nhớ (memory mapping) cho phép một tiến trình dùng các địa chỉ ảo để truy cập một vùng dữ liệu do kernel quản lý. Với ánh xạ tệp, vùng địa chỉ ảo được liên kết với nội dung của một tệp. Với ánh xạ ẩn danh (anonymous mapping), vùng nhớ không gắn với một tệp thông thường; nó thường được dùng cho heap riêng, buffer lớn, vùng nhớ chia sẻ giữa tiến trình hoặc cấu trúc dữ liệu cần cấp phát theo trang.
+Memory mapping allows a process to use virtual addresses to access a region of data managed by the kernel. With a file-backed mapping, the virtual address region is associated with the contents of a file. With an anonymous mapping, the memory region is not backed by an ordinary file; it is typically used for private heaps, large buffers, inter-process shared memory, or data structures allocated at page granularity.
 
-Trên Unix-like systems, lời gọi mmap() tạo ánh xạ trong không gian địa chỉ của tiến trình. Kernel thường nạp trang theo nhu cầu khi chương trình truy cập, thay vì phải đọc toàn bộ tệp ngay tại thời điểm gọi. Cơ chế này kết nối trực tiếp bộ nhớ ảo, page table, page cache, page fault và hệ thống tệp.
+On Unix-like systems, the `mmap()` call creates a mapping in a process's address space. The kernel usually loads pages on demand when the program accesses them, rather than reading the entire file at the time of the call. This mechanism directly connects virtual memory, page tables, the page cache, page faults, and the filesystem.
 
-Hai cờ quan trọng nhất là MAP_SHARED và MAP_PRIVATE. Ánh xạ shared cho phép thay đổi được chia sẻ qua các ánh xạ liên quan và có thể ghi lại vào tệp. Ánh xạ private cung cấp ngữ nghĩa copy-on-write: thay đổi của tiến trình không làm thay đổi nội dung tệp hoặc các ánh xạ private khác.
+The two most important flags are `MAP_SHARED` and `MAP_PRIVATE`. A shared mapping allows modifications to be shared across related mappings and potentially written back to the file. A private mapping provides copy-on-write semantics: modifications by the process do not alter the file's contents or other private mappings.
 
-Bài học này giải thích cách tạo, bảo vệ, đồng bộ và giải phóng ánh xạ; phân biệt file-backed mapping với anonymous mapping; phân tích page fault, page cache và copy-on-write; đồng thời trình bày các trường hợp lỗi như truy cập vùng vượt cuối tệp. Người học sẽ thực hành bằng C trên Linux/POSIX và biết khi nào memory mapping phù hợp hơn read()/write().
+This lesson explains how to create, protect, synchronize, and release mappings; distinguishes file-backed mappings from anonymous mappings; analyzes page faults, the page cache, and copy-on-write; and presents error cases such as accessing regions past the end of a file. Learners will practice in C on Linux/POSIX and learn when memory mapping is more suitable than `read()`/`write()`.
 
-## 1. Ánh xạ bộ nhớ trong không gian địa chỉ ảo
+## 1. Memory mappings in the virtual address space
 
-Mỗi tiến trình nhìn thấy một không gian địa chỉ ảo riêng. Một vùng địa chỉ ảo có thể được kernel liên kết với:
+Each process sees its own virtual address space. A virtual address region can be associated by the kernel with:
 
-- Trang bộ nhớ vật lý đang có trong RAM.
-- Trang file-backed được lấy từ page cache.
-- Trang anonymous được cấp phát khi cần.
-- Vùng chưa có trang vật lý nhưng đã được thiết lập quyền và metadata ánh xạ.
+- Physical memory pages currently in RAM.
+- File-backed pages obtained from the page cache.
+- Anonymous pages allocated when needed.
+- A region without physical pages yet, but with permissions and mapping metadata configured.
 
-Page table mô tả cách địa chỉ ảo được dịch sang địa chỉ vật lý và những quyền truy cập được phép. Khi chương trình truy cập một trang chưa được nạp hoặc vi phạm quyền, CPU phát sinh page fault để kernel xử lý.
+Page tables describe how virtual addresses translate to physical addresses and which access permissions are allowed. When the program accesses an unloaded page or violates permissions, the CPU raises a page fault for the kernel to handle.
 
-    Tiến trình
+    Process
     +--------------------------------------+
-    | Không gian địa chỉ ảo                |
+    | Virtual address space                |
     |                                      |
     | 0x7000...  +----------------------+  |
     |            | File mapping         |------> File / page cache
@@ -38,31 +38,31 @@ Page table mô tả cách địa chỉ ảo được dịch sang địa chỉ v�
                          v
                     RAM / storage
 
-Sơ đồ chỉ mô tả quan hệ khái niệm. Kernel có thể ánh xạ nhiều địa chỉ ảo đến cùng một trang vật lý, thay đổi mapping theo thời gian hoặc chưa cấp trang vật lý cho đến khi có truy cập.
+This diagram only illustrates conceptual relationships. The kernel can map multiple virtual addresses to the same physical page, change mappings over time, or defer allocating physical pages until an access occurs.
 
-### 1.1. Mapping là metadata cộng với quyền truy cập
+### 1.1. A mapping is metadata plus access permissions
 
-Gọi mmap() không có nghĩa toàn bộ dữ liệu lập tức được đọc vào RAM. Kernel tạo một vùng mapping với thông tin như:
+Calling `mmap()` does not mean all data is immediately read into RAM. The kernel creates a mapping region with information such as:
 
-- Khoảng địa chỉ ảo.
-- File hoặc loại backing store.
-- Offset bắt đầu trong file.
-- Độ dài mapping.
-- Quyền đọc, ghi, thực thi.
-- Ngữ nghĩa shared hoặc private.
-- Thông tin cần thiết để xử lý page fault.
+- Virtual address range.
+- Backing file or backing store type.
+- Starting offset in the file.
+- Mapping length.
+- Read, write, and execute permissions.
+- Shared or private semantics.
+- Information needed to handle page faults.
 
-Khi chương trình truy cập từng trang, kernel mới có thể nạp trang từ file, cấp trang zero-filled hoặc tạo bản sao copy-on-write.
+Only when the program accesses individual pages does the kernel load pages from the file, allocate zero-filled pages, or create copy-on-write copies.
 
-### 1.2. Mapping không phải địa chỉ vật lý
+### 1.2. A mapping is not a physical address
 
-Con trỏ trả về từ mmap() là địa chỉ ảo trong tiến trình gọi. Không được dùng nó như địa chỉ vật lý hoặc giả định tiến trình khác có cùng địa chỉ ảo.
+The pointer returned by `mmap()` is a virtual address in the calling process. Do not treat it as a physical address or assume another process has the same virtual address.
 
-Hai tiến trình có thể map cùng một file offset tại hai địa chỉ ảo khác nhau nhưng vẫn chia sẻ cùng các trang vật lý khi dùng MAP_SHARED.
+Two processes can map the same file offset at two different virtual addresses while still sharing the same physical pages when using `MAP_SHARED`.
 
-## 2. Lời gọi mmap()
+## 2. The mmap() call
 
-Trên POSIX, prototype thường có dạng:
+On POSIX, the prototype typically looks like:
 
 ~~~c
 #include <sys/mman.h>
@@ -71,112 +71,111 @@ void *mmap(void *addr, size_t length, int prot,
            int flags, int fd, off_t offset);
 ~~~
 
-Các tham số:
+Parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| addr | Địa chỉ gợi ý để đặt mapping; thường truyền NULL để kernel chọn |
-| length | Kích thước vùng địa chỉ ảo cần ánh xạ |
-| prot | Quyền truy cập như PROT_READ, PROT_WRITE, PROT_EXEC |
-| flags | Ngữ nghĩa như MAP_SHARED, MAP_PRIVATE, MAP_ANONYMOUS |
-| fd | File descriptor của tệp được ánh xạ; bị bỏ qua với anonymous mapping trên các hệ hỗ trợ |
-| offset | Offset byte bắt đầu trong tệp, phải thỏa yêu cầu căn chỉnh |
+| `addr` | Suggested address to place the mapping; typically pass `NULL` so the kernel chooses |
+| `length` | Size of the virtual address region to map |
+| `prot` | Access permissions such as `PROT_READ`, `PROT_WRITE`, `PROT_EXEC` |
+| `flags` | Semantics such as `MAP_SHARED`, `MAP_PRIVATE`, `MAP_ANONYMOUS` |
+| `fd` | File descriptor of the mapped file; ignored for anonymous mappings on supporting systems |
+| `offset` | Starting byte offset in the file, which must satisfy alignment requirements |
 
-Nếu thành công, mmap() trả về địa chỉ bắt đầu mapping. Nếu thất bại, nó trả MAP_FAILED và đặt errno.
+On success, `mmap()` returns the starting address of the mapping. On failure, it returns `MAP_FAILED` and sets `errno`.
 
-Không kiểm tra lỗi bằng cách so sánh con trỏ với NULL; NULL không phải giá trị lỗi chuẩn của mmap().
+Do not check for errors by comparing the pointer against `NULL`; `NULL` is not the standard error return value of `mmap()`.
 
-### 2.1. Độ dài và căn chỉnh offset
+### 2.1. Length and offset alignment
 
-length là số byte mà ứng dụng muốn map. offset trong file thường phải là bội số của page size. Có thể lấy page size bằng sysconf(_SC_PAGE_SIZE) trên POSIX.
+`length` is the number of bytes the application wants to map. `offset` in the file generally must be a multiple of the page size. You can obtain the page size using `sysconf(_SC_PAGE_SIZE)` on POSIX.
 
-Nếu dữ liệu cần truy cập bắt đầu ở offset không căn trang, ứng dụng có thể:
+If the data to access begins at a non-page-aligned offset, the application can:
 
-1. Làm tròn offset xuống bội số page size.
-2. Tính phần lệch từ đầu mapping đến dữ liệu cần dùng.
-3. Map length + delta byte.
-4. Dùng con trỏ mapping + delta để truy cập dữ liệu.
-5. Khi giải phóng, truyền đúng địa chỉ mapping ban đầu và độ dài phù hợp cho munmap().
+1. Round the offset down to a multiple of the page size.
+2. Compute the delta from the start of the mapping to the needed data.
+3. Map `length + delta` bytes.
+4. Use `mapping_pointer + delta` to access the data.
+5. When releasing, pass the original mapping start address and the appropriate length to `munmap()`.
 
-Ví dụ: cần truy cập từ offset 5000, page size 4096. Offset map có thể là 4096 và delta là 904 byte.
+Example: need to access from offset 5000 with page size 4096. The mapped offset can be 4096 and delta is 904 bytes.
 
-Trước khi map, cần kiểm tra file descriptor, kích thước file và phép tính offset + length. Với dữ liệu không tin cậy, kiểm tra tràn số trước khi tính delta + length; bảo đảm vùng cần truy cập nằm trong file và xử lý trường hợp file có thể bị truncate đồng thời.
+Before mapping, check the file descriptor, file size, and the `offset + length` calculation. With untrusted input, check for integer overflow before computing `delta + length`; ensure the accessed range lies within the file and handle the possibility of concurrent file truncation.
 
+### 2.2. Address hint
 
-### 2.2. Địa chỉ gợi ý
+Usually pass `NULL` so the kernel selects a suitable free address range. Passing a specific address does not guarantee the kernel will always place the mapping at that exact address.
 
-Thông thường nên truyền NULL để kernel chọn vùng địa chỉ trống phù hợp. Truyền một địa chỉ cụ thể không có nghĩa kernel luôn đặt mapping chính xác tại đó.
+`MAP_FIXED` forces placing the mapping at the exact address and may replace existing mappings in that range on supporting systems. Misuse can overwrite other mappings or corrupt process state. Use it only when actively managing the address range.
 
-MAP_FIXED yêu cầu đặt mapping đúng địa chỉ và có thể thay thế mapping hiện có trong vùng đó trên các hệ hỗ trợ. Dùng sai có thể làm mất mapping khác hoặc phá hỏng trạng thái tiến trình. Chỉ dùng khi đã chủ động quản lý vùng địa chỉ.
+## 3. Protection permissions with prot
 
-## 3. Quyền bảo vệ với prot
+`prot` specifies the types of access permitted on the mapping:
 
-prot xác định loại truy cập được phép trên mapping:
-
-| Cờ | Ý nghĩa |
+| Flag | Meaning |
 |---|---|
-| PROT_NONE | Không cho phép đọc, ghi hoặc thực thi |
-| PROT_READ | Cho phép đọc |
-| PROT_WRITE | Cho phép ghi |
-| PROT_EXEC | Cho phép thực thi lệnh |
+| `PROT_NONE` | Disallow reading, writing, and executing |
+| `PROT_READ` | Allow reading |
+| `PROT_WRITE` | Allow writing |
+| `PROT_EXEC` | Allow executing instructions |
 
-Có thể kết hợp quyền, ví dụ PROT_READ | PROT_WRITE.
+Permissions can be combined, such as `PROT_READ | PROT_WRITE`.
 
-Quyền mapping phải tương thích với loại mapping, file descriptor và chính sách của hệ điều hành. Chẳng hạn, mapping shared có quyền ghi thường yêu cầu file descriptor được mở với quyền ghi.
+Mapping permissions must be compatible with the mapping type, file descriptor, and operating system policies. For example, a writable shared mapping usually requires the file descriptor to be opened with write permission.
 
-### 3.1. Quyền mapping không thay thế quyền file
+### 3.1. Mapping permissions do not replace file permissions
 
-Quyền truy cập tệp được kiểm tra khi mở file và tạo mapping theo quy tắc hệ điều hành. Sau đó, page protection điều khiển truy cập qua vùng địa chỉ ảo.
+File access permissions are checked when opening the file and creating the mapping according to operating system rules. Afterward, page protection controls access through the virtual address range.
 
-Không nên xem PROT_READ là cơ chế xác thực nội dung hoặc PROT_WRITE là quyền ghi bền vững. Đây là quyền truy cập bộ nhớ; semantics lưu trữ còn phụ thuộc MAP_SHARED, filesystem và đồng bộ.
+Do not treat `PROT_READ` as content authentication or `PROT_WRITE` as durable write permission. These are memory access permissions; storage semantics also depend on `MAP_SHARED`, the filesystem, and synchronization.
 
-### 3.2. Nguyên tắc W^X
+### 3.2. The W^X principle
 
-Nhiều hệ thống áp dụng chính sách Write XOR Execute (W^X): một vùng nhớ không nên đồng thời writable và executable. Điều này giảm nguy cơ dữ liệu bị ghi rồi thực thi như mã.
+Many systems enforce the Write XOR Execute (W^X) policy: a memory region should not be simultaneously writable and executable. This reduces the risk of data being written and then executed as code.
 
-Không tạo mapping PROT_WRITE | PROT_EXEC nếu không có yêu cầu đặc biệt và kiểm soát bảo mật phù hợp. Khi cần tạo mã động, runtime thường dùng các bước cấp quyền ghi, hoàn tất nội dung rồi chuyển sang quyền thực thi theo chính sách nền tảng.
+Do not create `PROT_WRITE | PROT_EXEC` mappings without a special requirement and appropriate security controls. When dynamic code generation is needed, runtimes typically allocate writable memory, write the contents, and then switch to execute permission per platform policy.
 
-## 4. File-backed mapping
+## 4. File-backed mappings
 
-File-backed mapping liên kết một vùng địa chỉ ảo với một đoạn của tệp. Khi chương trình đọc địa chỉ trong mapping, kernel có thể lấy trang tương ứng từ page cache hoặc đọc dữ liệu từ thiết bị vào RAM.
+A file-backed mapping associates a virtual address range with a portion of a file. When the program reads an address in the mapping, the kernel can retrieve the corresponding page from the page cache or read data from the device into RAM.
 
-Ví dụ, map một tệp có nội dung:
+For example, mapping a file with contents:
 
     offset 0       +-----------------------+
                    | Header                |
-    offset 4096   +-----------------------+
+    offset 4096    +-----------------------+
                    | Record 0              |
                    | Record 1              |
                    | Record 2              |
                    | ...                   |
                    +-----------------------+
 
-Ứng dụng có thể truy cập các byte như một vùng nhớ liên tục, nhưng dữ liệu vẫn được backing bởi tệp theo offset và ngữ nghĩa mapping.
+The application can access bytes like a contiguous memory buffer, while the data remains backed by the file according to offset and mapping semantics.
 
-### 4.1. Dùng mapping để đọc tệp
+### 4.1. Using a mapping to read a file
 
-Một chương trình có thể:
+A program can:
 
-1. open() tệp ở chế độ đọc.
-2. Dùng fstat() lấy kích thước.
-3. Kiểm tra kích thước có phù hợp và không bằng 0 nếu muốn map.
-4. Gọi mmap() với PROT_READ và MAP_PRIVATE.
-5. Truy cập các byte qua con trỏ.
-6. Gọi munmap() và close().
+1. `open()` the file in read mode.
+2. Use `fstat()` to obtain its size.
+3. Check that the size is suitable and nonzero before mapping.
+4. Call `mmap()` with `PROT_READ` and `MAP_PRIVATE`.
+5. Access bytes through the pointer.
+6. Call `munmap()` and `close()`.
 
-Nếu mapping bắt đầu tại địa chỉ ảo A và tương ứng với file offset O, địa chỉ A + d tương ứng với file offset O + d, miễn là d nằm trong phạm vi mapping. Quan hệ này giúp ứng dụng truy cập record theo offset; khi offset yêu cầu không căn trang, cần dùng mapping base cùng delta như phần căn chỉnh ở trên.
+If the mapping starts at virtual address `A` and corresponds to file offset `O`, address `A + d` corresponds to file offset `O + d`, provided `d` lies within the mapping bounds. This relationship lets applications access records by offset; when the required offset is not page-aligned, use the mapping base plus delta as explained in the alignment section above.
 
-File descriptor có thể được đóng sau khi mapping thành công; mapping vẫn tồn tại theo semantics của hệ thống. Tuy vậy, giữ descriptor mở trong suốt thao tác có thể giúp quản lý vòng đời và đồng bộ file rõ ràng hơn.
+The file descriptor can be closed after the mapping succeeds; the mapping persists according to system semantics. Still, keeping the descriptor open throughout operations can make lifecycle management and file synchronization clearer.
 
-### 4.2. Mapping không bảo đảm toàn bộ file còn nguyên
+### 4.2. A mapping does not guarantee the entire file remains intact
 
-Một tiến trình khác có thể thay đổi hoặc truncate file trong lúc mapping đang được sử dụng. Nếu ứng dụng cần snapshot ổn định, cần thiết kế cơ chế khóa, versioning, copy hoặc giao thức cập nhật phù hợp.
+Another process can modify or truncate the file while the mapping is in use. If an application needs a stable snapshot, it must design locking, versioning, copying, or an appropriate update protocol.
 
-Mapping chỉ tạo cách truy cập dữ liệu qua bộ nhớ; nó không tự tạo transaction hay snapshot bất biến.
+A mapping only provides a memory-based access view of data; it does not automatically create a transaction or immutable snapshot.
 
 ## 5. MAP_SHARED
 
-MAP_SHARED tạo mapping mà các thay đổi được chia sẻ qua các mapping tương thích khác của cùng vùng file, và các thay đổi có thể được ghi lại vào file theo cơ chế writeback.
+`MAP_SHARED` creates a mapping where changes are shared across other compatible mappings of the same file region, and changes can be written back to the file via writeback mechanisms.
 
     Process A                         Process B
     MAP_SHARED                        MAP_SHARED
@@ -192,27 +191,27 @@ MAP_SHARED tạo mapping mà các thay đổi được chia sẻ qua các mappin
                         v
                       File
 
-### 5.1. Quan sát thay đổi từ tiến trình khác
+### 5.1. Observing changes from another process
 
-Nếu hai tiến trình map cùng file region bằng MAP_SHARED, một tiến trình ghi vào vùng shared có thể được tiến trình còn lại quan sát thông qua mapping của nó.
+If two processes map the same file region with `MAP_SHARED`, writes by one process to the shared region can be observed by the other process through its mapping.
 
-Không nên hiểu điều này là mọi lần đọc ở mọi CPU đều lập tức nhìn thấy dữ liệu theo một thứ tự nghiệp vụ mong muốn. Khi có nhiều writer, cần synchronization và memory ordering thích hợp.
+Do not interpret this as meaning every read on every CPU immediately sees data in a desired application order. When multiple writers exist, proper synchronization and memory ordering are needed.
 
-### 5.2. Ghi thay đổi vào file
+### 5.2. Writing changes to the file
 
-Thay đổi qua shared mapping được đánh dấu dirty và kernel có thể ghi lại xuống file sau. Việc ghi có thể diễn ra bất đồng bộ theo writeback policy.
+Modifications through a shared mapping mark pages dirty, and the kernel can write them back to the file later. Writing may occur asynchronously under writeback policies.
 
-Nếu ứng dụng cần chờ đồng bộ vùng mapping, có thể dùng msync() với MS_SYNC. Để bảo đảm yêu cầu durability của ứng dụng, cần hiểu thêm filesystem, metadata, write cache của thiết bị và khi cần thì dùng fsync() trên file descriptor.
+If an application needs to wait for the mapped region to flush, it can use `msync()` with `MS_SYNC`. To satisfy application durability requirements, you must also account for filesystem metadata, device write caches, and call `fsync()` on the file descriptor when needed.
 
-### 5.3. MAP_SHARED không phải transaction
+### 5.3. MAP_SHARED is not a transaction
 
-Nếu ứng dụng cập nhật nhiều trường trong một cấu trúc, tiến trình khác có thể quan sát trạng thái trung gian nếu không có giao thức đồng bộ. MAP_SHARED không tự bảo đảm atomicity cho một nhóm phép ghi.
+If an application updates multiple fields in a structure, another process can observe intermediate states without a synchronization protocol. `MAP_SHARED` does not guarantee atomicity across a group of writes.
 
-Hãy dùng mutex process-shared, semaphore hoặc cơ chế đồng bộ phù hợp khi nhiều tiến trình cùng truy cập cấu trúc dữ liệu.
+Use process-shared mutexes, semaphores, or suitable synchronization primitives when multiple processes access shared data structures concurrently.
 
-## 6. MAP_PRIVATE và copy-on-write
+## 6. MAP_PRIVATE and copy-on-write
 
-MAP_PRIVATE tạo mapping với thay đổi riêng cho tiến trình. Ban đầu, trang có thể được đọc từ cùng file-backed page cache. Khi tiến trình ghi vào trang, kernel tạo bản sao riêng theo cơ chế copy-on-write (COW).
+`MAP_PRIVATE` creates a mapping whose modifications are private to the process. Initially, pages can be read from the shared file-backed page cache. When the process writes to a page, the kernel creates a private copy using copy-on-write (COW).
 
     File / page cache
           |
@@ -229,31 +228,31 @@ MAP_PRIVATE tạo mapping với thay đổi riêng cho tiến trình. Ban đầu
           v
        private copy
 
-Sau khi COW xảy ra, thay đổi trong mapping private không được ghi ngược vào file và không được chia sẻ như thay đổi của MAP_SHARED.
+Once COW occurs, modifications in the private mapping are not written back to the file and are not shared like `MAP_SHARED` changes.
 
-### 6.1. Khi nào COW xảy ra?
+### 6.1. When does COW happen?
 
-Mapping private thường có thể dùng chung trang read-only ban đầu. Khi tiến trình ghi vào trang, page fault xảy ra do trang chưa writable theo cách ánh xạ hiện tại. Kernel cấp một trang riêng, sao chép nội dung cần thiết, cập nhật page table và tiếp tục lệnh ghi.
+Private mappings can initially share read-only pages. When the process writes to a page, a page fault occurs because the page is not writable under the current mapping. The kernel allocates a private page, copies the needed contents, updates the page table, and resumes the write instruction.
 
-Không nhất thiết toàn bộ mapping được sao chép ngay khi gọi mmap(). COW xảy ra theo từng trang khi có ghi.
+The entire mapping is not copied when `mmap()` is called. COW happens page by page upon writes.
 
-### 6.2. MAP_PRIVATE không phải bản sao đầy đủ ngay lập tức
+### 6.2. MAP_PRIVATE is not an immediate full copy
 
-Nếu chỉ đọc mapping private, các trang có thể tiếp tục dùng chung dữ liệu từ page cache. Chi phí bộ nhớ riêng chỉ phát sinh cho những trang bị ghi hoặc các tình huống cần trang riêng.
+If you only read a private mapping, pages can continue sharing data from the page cache. Private memory cost is incurred only for written pages or cases requiring private pages.
 
-Điều này hữu ích khi đọc dữ liệu tệp rồi sửa tạm trong bộ nhớ mà không làm thay đổi file gốc.
+This is useful when reading file data and making temporary in-memory edits without altering the original file.
 
-### 6.3. Thay đổi đồng thời ở file gốc
+### 6.3. Concurrent changes to the underlying file
 
-Nếu một tiến trình khác sửa file trong khi tiến trình đang dùng MAP_PRIVATE, cách quan sát thay đổi đối với các vùng chưa bị COW có thể phụ thuộc hệ điều hành và thời điểm. POSIX không cung cấp snapshot bất biến chỉ nhờ MAP_PRIVATE.
+If another process modifies the file while a process holds a `MAP_PRIVATE` mapping, whether those changes are visible in regions not yet touched by COW can depend on the operating system and timing. POSIX does not provide an immutable snapshot merely from `MAP_PRIVATE`.
 
-Không dùng MAP_PRIVATE như cơ chế snapshot nhất quán cho file đang được cập nhật đồng thời. Cần khóa, versioned file, copy hoặc cơ chế snapshot ở filesystem nếu nghiệp vụ yêu cầu.
+Do not use `MAP_PRIVATE` as a consistent snapshot mechanism for a file being updated concurrently. Use locking, versioned files, copying, or filesystem snapshots if required by the workload.
 
-## 7. Anonymous mapping
+## 7. Anonymous mappings
 
-Anonymous mapping là vùng địa chỉ ảo không được backing bởi một file thông thường. Trên Linux/POSIX, có thể tạo bằng MAP_ANONYMOUS (một số hệ thống cũ dùng tên MAP_ANON).
+An anonymous mapping is a virtual address region not backed by an ordinary file. On Linux/POSIX, it can be created using `MAP_ANONYMOUS` (some older systems use `MAP_ANON`).
 
-Ví dụ:
+Example:
 
 ~~~c
 #include <sys/mman.h>
@@ -283,28 +282,27 @@ int main(void) {
 }
 ~~~
 
-Với anonymous mapping, fd thường truyền -1 và offset là 0; các giá trị này bị bỏ qua theo semantics của nền tảng. Vùng nhớ mới có nội dung zero-filled khi được cấp phát theo các quy tắc của hệ điều hành.
+With anonymous mappings, `fd` is typically `-1` and `offset` is `0`; these values are ignored per platform semantics. Newly allocated memory contains zero-filled contents under operating system rules.
 
-### 7.1. Anonymous private mapping
+### 7.1. Anonymous private mappings
 
-MAP_PRIVATE | MAP_ANONYMOUS tạo vùng nhớ riêng của tiến trình. Nó phù hợp với:
+`MAP_PRIVATE | MAP_ANONYMOUS` creates a process-private memory region. It suits:
 
-- Buffer lớn có vòng đời rõ ràng.
-- Vùng nhớ cần căn theo page.
-- Arena hoặc allocator riêng.
-- Vùng nhớ tạm cho thuật toán xử lý dữ liệu.
-- Guard page hoặc vùng reserve kết hợp mprotect().
+- Large buffers with clear lifecycles.
+- Memory regions needing page alignment.
+- Arenas or custom allocators.
+- Temporary memory for data processing algorithms.
+- Guard pages or reserved regions combined with `mprotect()`.
 
-Nó không tự động chia sẻ dữ liệu với tiến trình khác.
+It does not automatically share data with other processes.
 
-Nếu muốn quan sát demand allocation, có thể ghi vào từng trang bằng memset() thay vì chỉ tạo mapping. Chạm vào toàn bộ vùng làm nhiều trang trở thành resident; chỉ tạo mapping mà không truy cập mọi trang thường chưa buộc kernel cấp trang vật lý riêng cho toàn bộ vùng.
+To observe demand allocation, you can write to each page using `memset()` instead of merely creating the mapping. Touching the whole region forces pages to become resident; creating a mapping without accessing every page usually does not force the kernel to allocate private physical pages for the whole range.
 
+### 7.2. Anonymous shared mappings
 
-### 7.2. Anonymous shared mapping
+`MAP_SHARED | MAP_ANONYMOUS` creates a memory region without file backing that can be shared across related mappings, such as a child process after `fork()`.
 
-MAP_SHARED | MAP_ANONYMOUS tạo vùng nhớ không có file backing nhưng có thể chia sẻ giữa các tiến trình có mapping liên quan, chẳng hạn tiến trình con sau fork().
-
-Mô hình:
+Model:
 
     Parent
       |
@@ -316,71 +314,71 @@ Mô hình:
       |
     Child
 
-Sau fork(), parent và child có thể truy cập cùng vùng shared anonymous. Cần synchronization nếu nhiều tiến trình đọc/ghi đồng thời.
+After `fork()`, parent and child can access the same shared anonymous region. Synchronization is needed if multiple processes read/write concurrently.
 
-### 7.3. Anonymous mapping và heap
+### 7.3. Anonymous mappings and the heap
 
-Vùng heap truyền thống thường được quản lý qua allocator của runtime; trên Linux, allocator có thể dùng brk() hoặc mmap() tùy kích thước và chiến lược. Không phải mọi malloc() đều tạo một mmap riêng.
+The traditional heap is managed by the runtime's allocator; on Linux, the allocator may use `brk()` or `mmap()` depending on size and strategy. Not every `malloc()` creates a separate `mmap`.
 
-Gọi mmap() trực tiếp hữu ích khi ứng dụng cần kiểm soát vùng nhớ theo page, protection, sharing hoặc vòng đời độc lập. Nhưng nó không thay thế allocator tổng quát cho các object nhỏ.
+Calling `mmap()` directly is useful when an application needs page-level control over regions, protection, sharing, or independent lifetimes. However, it does not replace a general-purpose allocator for small objects.
 
-## 8. So sánh file-backed và anonymous mapping
+## 8. Comparing file-backed and anonymous mappings
 
-| Tiêu chí | File-backed mapping | Anonymous mapping |
+| Criterion | File-backed mapping | Anonymous mapping |
 |---|---|---|
-| Backing | File và page cache/filesystem | Không gắn với file thông thường |
-| Khởi tạo nội dung | Đọc từ file theo offset | Trang mới có nội dung zero-filled khi được cấp |
-| Persistence | MAP_SHARED có thể ghi thay đổi về file | Không tự lưu bền vững vào file |
-| Chia sẻ | MAP_SHARED hoặc file được map ở nhiều process | MAP_SHARED có thể chia sẻ qua mapping liên quan |
-| Copy-on-write | MAP_PRIVATE | MAP_PRIVATE và fork() cũng có thể dùng COW |
-| Use case | Index, file lớn, database, parser | Buffer, IPC, allocator, scratch space |
-| Đồng bộ bền vững | msync()/fsync() theo yêu cầu | Cần cơ chế lưu trữ riêng nếu muốn persistence |
+| Backing | File and page cache/filesystem | Not attached to an ordinary file |
+| Initial content | Read from file by offset | New pages are zero-filled when allocated |
+| Persistence | `MAP_SHARED` can write changes back to file | Not automatically persisted to a file |
+| Sharing | `MAP_SHARED` or mapping the file across processes | `MAP_SHARED` can share across related mappings |
+| Copy-on-write | `MAP_PRIVATE` | `MAP_PRIVATE` and `fork()` can also use COW |
+| Use cases | Indexes, large files, databases, parsers | Buffers, IPC, allocators, scratch space |
+| Durability sync | `msync()`/`fsync()` as required | Requires separate storage mechanism if persistence is needed |
 
-### 8.1. Chọn loại mapping
+### 8.1. Choosing a mapping type
 
-Chọn file-backed mapping khi dữ liệu đã tồn tại trong file và ứng dụng cần truy cập theo offset hoặc chia sẻ dữ liệu qua page cache.
+Choose a file-backed mapping when data already exists in a file and the application needs offset-based access or sharing via the page cache.
 
-Chọn anonymous mapping khi ứng dụng cần vùng nhớ mới không gắn với file, muốn kiểm soát page protection hoặc muốn chia sẻ vùng nhớ giữa các tiến trình liên quan mà không tạo file tạm.
+Choose an anonymous mapping when the application needs fresh memory not tied to a file, wants page protection control, or wants to share memory among related processes without creating temporary files.
 
-Nếu dữ liệu cần lưu bền vững, anonymous mapping tự nó không đáp ứng yêu cầu đó. Ứng dụng phải ghi dữ liệu ra file hoặc dùng một cơ chế persistent memory phù hợp.
+If data must be persisted, an anonymous mapping alone does not fulfill that requirement. The application must write data out to a file or use an appropriate persistent memory mechanism.
 
-## 9. Demand paging và page fault
+## 9. Demand paging and page faults
 
-Memory mapping thường dùng demand paging: kernel chỉ thiết lập hoặc nạp trang khi chương trình thực sự truy cập. Lần truy cập đầu tiên vào một trang có thể phát sinh page fault.
+Memory mappings commonly use demand paging: the kernel only sets up or loads pages when the program actually accesses them. The first access to a page can trigger a page fault.
 
 ### 9.1. Minor page fault
 
-Minor fault được xử lý mà không cần đọc trang từ storage. Ví dụ:
+A minor fault is handled without reading the page from storage. Examples:
 
-- Trang đã có trong page cache nhưng chưa được map vào page table của tiến trình.
-- Trang zero page hoặc anonymous page có thể được xử lý bằng cách cập nhật mapping/cấp trang.
-- Cần cập nhật quyền hoặc trạng thái mapping.
+- The page is already in the page cache but not yet mapped into the process's page table.
+- A zero page or anonymous page can be satisfied by updating mappings/allocating a page.
+- Permission or mapping state needs updating.
 
-Minor fault vẫn tốn CPU và thời gian xử lý kernel, nhưng thường rẻ hơn việc đọc dữ liệu từ thiết bị.
+Minor faults still consume CPU and kernel handling time, though they are generally much cheaper than reading data from a device.
 
 ### 9.2. Major page fault
 
-Major fault cần I/O để lấy dữ liệu từ backing storage hoặc chờ I/O tương ứng hoàn tất. Với file mapping, nếu trang chưa có trong page cache, kernel có thể phải đọc trang từ thiết bị.
+A major fault requires I/O to retrieve data from backing storage or wait for corresponding I/O to finish. With file mappings, if a page is absent from the page cache, the kernel may have to read the page from the device.
 
-Major fault thường có latency cao hơn nhiều so với minor fault, nhưng cách phân loại counter phụ thuộc hệ điều hành và công cụ.
+Major faults typically have much higher latency than minor faults, though exact counter classification depends on the operating system and tools.
 
-### 9.3. Page fault không luôn là lỗi chương trình
+### 9.3. A page fault is not always a program bug
 
-Page fault là cơ chế bình thường để triển khai demand paging và copy-on-write. Chỉ khi kernel không thể xử lý truy cập hợp lệ, chẳng hạn địa chỉ không thuộc mapping hoặc quyền không cho phép, tiến trình mới có thể nhận signal như SIGSEGV.
+Page faults are a normal mechanism for implementing demand paging and copy-on-write. Only when the kernel cannot resolve a valid access—such as an unmapped address or disallowed permissions—does the process receive a signal like `SIGSEGV`.
 
-Với file mapping bị truncate, truy cập một số trang có thể phát sinh SIGBUS.
+With truncated file mappings, accessing certain pages can raise `SIGBUS`.
 
-### 9.4. Fault theo từng trang
+### 9.4. Page-by-page faulting
 
-Nếu chương trình quét tuần tự một tệp lớn, các trang có thể được nạp dần. Nếu truy cập ngẫu nhiên, page fault có thể phân tán và làm locality kém.
+If a program sequentially scans a large file, pages are loaded gradually. If accesses are random, page faults can scatter and hurt locality.
 
-Kích thước trang cơ bản, huge page, read-ahead và cache state đều ảnh hưởng số fault và chi phí thực tế.
+Base page size, huge pages, read-ahead, and cache state all affect fault counts and actual cost.
 
-## 10. Page cache và file mapping
+## 10. The page cache and file mappings
 
-Page cache là cache của kernel dành cho nội dung file. File-backed mapping thường truy cập các trang được quản lý trong page cache; read()/write() buffered cũng thường sử dụng cùng cache.
+The page cache is the kernel's cache for file contents. File-backed mappings typically access pages managed in the page cache; buffered `read()`/`write()` also commonly use the same cache.
 
-    File trên storage
+    File on storage
           |
           v
        Page cache
@@ -393,59 +391,59 @@ Page cache là cache của kernel dành cho nội dung file. File-backed mapping
           v                  v
        Application        Application
 
-Điều này giúp nhiều cách truy cập file có thể dùng chung dữ liệu đã cache. Tuy nhiên, ứng dụng vẫn phải hiểu semantics của filesystem, direct I/O, concurrent writes và synchronization.
+This allows multiple file access methods to share cached data. Still, applications must understand filesystem semantics, direct I/O, concurrent writes, and synchronization.
 
-### 10.1. mmap() không đồng nghĩa zero-copy tuyệt đối
+### 10.1. mmap() does not mean absolute zero-copy
 
-Mapping có thể tránh một lần copy tường minh từ kernel buffer sang user buffer như đường read() buffered thông thường. Nhưng dữ liệu vẫn có thể cần được đọc từ storage, ánh xạ page table, xử lý fault và đi qua cache hierarchy.
+Mappings can avoid an explicit copy from a kernel buffer to a user buffer as in standard buffered `read()`. However, data may still need to be read from storage, mapped into page tables, trigger page faults, and traverse the cache hierarchy.
 
-Ứng dụng có thể tạo thêm copy khi parse, transform hoặc serialize dữ liệu. Do đó không nên khẳng định mmap() luôn nhanh hơn read().
+Applications may also create extra copies while parsing, transforming, or serializing data. Therefore, do not assert that `mmap()` is always faster than `read()`.
 
-### 10.2. Buffered read và mmap có thể dùng cùng page cache
+### 10.2. Buffered read and mmap can share the page cache
 
-Nếu một tiến trình đọc file bằng read() và tiến trình khác map file, page cache có thể phục vụ cả hai. Lợi ích chính phụ thuộc access pattern, chi phí system call, copy, page fault, parser và memory pressure.
+If one process reads a file with `read()` and another maps the file, the page cache can serve both. Net benefit depends on access patterns, system call overhead, copying, page faults, parsers, and memory pressure.
 
-### 10.3. Direct I/O là đường đi khác
+### 10.3. Direct I/O is a different path
 
-O_DIRECT cố gắng giảm hoặc bỏ qua page cache cho I/O file theo các ràng buộc của hệ thống. Nó có yêu cầu alignment và semantics riêng. Không nên trộn direct I/O với mapping cùng vùng file mà không hiểu quy tắc coherence và đồng bộ của nền tảng.
+`O_DIRECT` attempts to minimize or bypass the page cache for file I/O subject to system constraints. It imposes its own alignment requirements and semantics. Do not mix direct I/O with mappings on the same file region without understanding the platform's coherence and synchronization rules.
 
-## 11. Copy-on-write và fork()
+## 11. Copy-on-write and fork()
 
-fork() tạo tiến trình con với không gian địa chỉ ban đầu giống tiến trình cha. Kernel thường dùng copy-on-write để tránh sao chép ngay toàn bộ trang vật lý.
+`fork()` creates a child process whose initial address space matches the parent process. The kernel usually uses copy-on-write to avoid immediately copying all physical pages.
 
-    Trước fork:
+    Before fork:
        Parent page table ---> Physical page A
 
-    Sau fork:
+    After fork:
        Parent page table ---> Physical page A
        Child page table  ---> Physical page A
                               (read-only/COW)
 
-    Khi Child ghi:
+    When Child writes:
        Parent page table ---> Physical page A
        Child page table  ---> Physical page B
 
-Với private anonymous pages và MAP_PRIVATE file mappings, COW cho phép parent và child ban đầu chia sẻ trang read-only; khi một bên ghi, kernel tạo bản riêng.
+For private anonymous pages and `MAP_PRIVATE` file mappings, COW lets parent and child initially share read-only pages; when either writes, the kernel creates a private copy.
 
-### 11.1. Chi phí COW
+### 11.1. Cost of COW
 
-COW giảm chi phí fork khi child sớm gọi exec() hoặc chỉ đọc dữ liệu. Nhưng nếu nhiều trang bị ghi sau fork:
+COW reduces `fork` cost when the child soon calls `exec()` or only reads data. However, if many pages are written after `fork`:
 
-- Kernel phải cấp trang mới.
-- Nội dung trang có thể phải được copy.
-- Page table và TLB có thể cần cập nhật.
-- RSS của các tiến trình có thể tăng.
-- Page fault và memory bandwidth tăng.
+- The kernel must allocate new pages.
+- Page contents may need copying.
+- Page tables and TLBs may require updating.
+- Process RSS can grow.
+- Page faults and memory bandwidth usage rise.
 
-Vì vậy, fork() trên tiến trình có address space lớn vẫn có thể có chi phí đáng kể dù chưa sao chép mọi trang ngay lập tức.
+Thus, `fork()` on a process with a large address space can still incur significant cost even though pages are not copied upfront.
 
-### 11.2. Shared mapping qua fork()
+### 11.2. Shared mappings across fork()
 
-Các mapping MAP_SHARED vẫn có ngữ nghĩa shared sau fork(): parent và child có thể nhìn thấy thay đổi trên cùng vùng shared. Mapping MAP_PRIVATE giữ ngữ nghĩa private và dùng COW khi ghi.
+`MAP_SHARED` mappings retain shared semantics across `fork()`: parent and child can observe modifications on the same shared region. `MAP_PRIVATE` mappings retain private semantics and use COW on write.
 
-## 12. Chia sẻ anonymous mapping giữa các tiến trình
+## 12. Sharing anonymous mappings between processes
 
-Ví dụ sau tạo một số nguyên trong shared anonymous mapping, sau đó fork() để child cập nhật và parent đọc kết quả sau waitpid().
+The following example creates an integer in a shared anonymous mapping, then calls `fork()` so the child updates it and the parent reads the result after `waitpid()`.
 
 ~~~c
 #include <sys/mman.h>
@@ -489,9 +487,9 @@ int main(void) {
 }
 ~~~
 
-Parent đọc được 42 sau khi child kết thúc. waitpid() tạo điểm đồng bộ vòng đời tiến trình trong ví dụ này. Nếu parent và child cùng truy cập vùng shared đồng thời, cần primitive đồng bộ process-shared; chỉ dùng MAP_SHARED không bảo đảm an toàn race.
+The parent reads 42 after the child exits. `waitpid()` provides a process lifecycle synchronization point in this example. If parent and child access the shared region concurrently, process-shared synchronization primitives are required; `MAP_SHARED` alone does not guarantee race freedom.
 
-## 13. Giải phóng mapping bằng munmap()
+## 13. Releasing a mapping with munmap()
 
 Prototype:
 
@@ -501,34 +499,34 @@ Prototype:
 int munmap(void *addr, size_t length);
 ~~~
 
-munmap() hủy mapping trong khoảng địa chỉ được chỉ định. Sau khi unmap, chương trình không được tiếp tục dereference con trỏ cũ.
+`munmap()` tears down mappings in the specified address range. After unmapping, the program must not dereference the old pointer.
 
-### 13.1. Quản lý đúng địa chỉ gốc
+### 13.1. Managing the original base address properly
 
-Nếu ứng dụng map từ offset đã làm tròn rồi cộng delta để lấy con trỏ dữ liệu, khi gọi munmap() phải dùng địa chỉ bắt đầu mapping ban đầu, không phải con trỏ đã cộng delta.
+If an application maps starting from a rounded offset and adds `delta` to obtain the data pointer, it must pass the original mapping base address to `munmap()`, not the pointer with `delta` added.
 
     mapping_base = mmap(...)
     data_pointer = mapping_base + delta
 
     munmap(mapping_base, mapped_length)
 
-Không dùng:
+Do not use:
 
     munmap(data_pointer, mapped_length)
 
-trừ khi data_pointer đúng là địa chỉ mapping ban đầu.
+unless `data_pointer` happens to be the original mapping start address.
 
-### 13.2. Unmap một phần
+### 13.2. Partial unmapping
 
-POSIX cho phép unmap một vùng địa chỉ đã map theo các điều kiện căn chỉnh trang. Vùng còn lại có thể tiếp tục được map. Điều này hữu ích với mapping lớn nhưng làm quản lý pointer và range phức tạp hơn.
+POSIX permits unmapping a portion of a mapped address range subject to page-alignment conditions. The remaining region stays mapped. This is useful for large mappings, though it makes pointer and range management more complex.
 
-### 13.3. Đóng file descriptor
+### 13.3. Closing the file descriptor
 
-Sau khi mmap() thành công, có thể close() file descriptor mà mapping vẫn tồn tại. Mapping giữ tham chiếu đến đối tượng backing theo semantics của kernel. Tuy nhiên, nếu cần gọi fsync() hoặc thực hiện thao tác file khác, ứng dụng cần giữ hoặc mở descriptor phù hợp.
+After `mmap()` succeeds, you can `close()` the file descriptor and the mapping remains valid. The mapping retains a reference to the backing object per kernel semantics. However, if you need to call `fsync()` or perform other file operations, the application should keep or open an appropriate descriptor.
 
-## 14. Thay đổi quyền với mprotect()
+## 14. Changing permissions with mprotect()
 
-mprotect() thay đổi quyền truy cập của một vùng trang đã map:
+`mprotect()` alters access permissions for a range of mapped pages:
 
 ~~~c
 #include <sys/mman.h>
@@ -536,28 +534,28 @@ mprotect() thay đổi quyền truy cập của một vùng trang đã map:
 int mprotect(void *addr, size_t length, int prot);
 ~~~
 
-Địa chỉ bắt đầu thường phải căn theo page boundary. Vùng được thay đổi quyền phải nằm trong mapping hợp lệ và tuân thủ giới hạn của hệ điều hành.
+The starting address usually must align to a page boundary. The modified region must fall within valid mappings and obey operating system constraints.
 
-### 14.1. Guard page
+### 14.1. Guard pages
 
-Một kỹ thuật phổ biến là đặt một trang PROT_NONE cạnh vùng buffer hoặc stack để phát hiện truy cập vượt biên:
+A common technique is placing a `PROT_NONE` page next to a buffer or stack to detect out-of-bounds accesses:
 
     +-------------------------+
-    | Guard page: PROT_NONE   |  <-- truy cập gây fault
+    | Guard page: PROT_NONE   |  <-- access triggers fault
     +-------------------------+
     | Usable memory           |
     |                         |
     +-------------------------+
 
-Nếu chương trình vượt khỏi vùng usable vào guard page, CPU phát sinh fault và kernel thường gửi SIGSEGV. Đây là cách phát hiện lỗi truy cập, không phải cơ chế xử lý lỗi nghiệp vụ.
+If the program steps past usable memory into the guard page, the CPU raises a fault and the kernel usually delivers `SIGSEGV`. This is an access-bug detection technique, not a business error-handling mechanism.
 
-### 14.2. Chuyển quyền sau khi ghi
+### 14.2. Switching permissions after writing
 
-Runtime tạo mã động có thể map vùng nhớ writable, ghi nội dung, sau đó đổi sang executable và loại bỏ quyền write. Cách này hỗ trợ nguyên tắc W^X.
+A dynamic code-generation runtime can map writable memory, write the code, then switch permissions to executable and remove write permission. This supports the W^X principle.
 
-Không nên thay đổi quyền tùy tiện trên vùng nhớ chứa dữ liệu dùng chung hoặc khi thread khác vẫn đang truy cập. Việc thay đổi page protection ảnh hưởng đến mọi truy cập trong vùng mapping tương ứng của tiến trình.
+Do not arbitrarily change permissions on shared data regions or while other threads are still accessing them. Changing page protection affects all accesses to that mapped region within the process.
 
-## 15. Đồng bộ dữ liệu shared mapping với file bằng msync()
+## 15. Synchronizing shared mappings to files with msync()
 
 Prototype:
 
@@ -567,79 +565,79 @@ Prototype:
 int msync(void *addr, size_t length, int flags);
 ~~~
 
-msync() yêu cầu đồng bộ các thay đổi của vùng mapped file theo flags:
+`msync()` requests synchronizing modifications in a mapped file region according to `flags`:
 
-- MS_SYNC: chờ việc đồng bộ hoàn tất trước khi trả về.
-- MS_ASYNC: yêu cầu đồng bộ bất đồng bộ theo hỗ trợ của hệ thống.
-- MS_INVALIDATE: yêu cầu làm mất hiệu lực các bản cache phù hợp theo semantics nền tảng.
+- `MS_SYNC`: wait for synchronization to complete before returning.
+- `MS_ASYNC`: request asynchronous synchronization as supported by the system.
+- `MS_INVALIDATE`: request invalidating cached copies as appropriate under platform semantics.
 
-### 15.1. msync() áp dụng cho file-backed mapping
+### 15.1. msync() applies to file-backed mappings
 
-msync() được dùng với vùng mapping phù hợp, đặc biệt là shared file mapping. Nó không biến thay đổi trong MAP_PRIVATE thành thay đổi của file gốc.
+`msync()` is used with appropriate mappings, particularly shared file mappings. It does not turn `MAP_PRIVATE` changes into changes in the underlying file.
 
-Địa chỉ bắt đầu cần thỏa yêu cầu căn chỉnh của hệ thống; length xác định phạm vi đồng bộ. Khi cần đồng bộ cả file, ứng dụng phải tính đúng vùng mapping hoặc dùng các thao tác file thích hợp.
+The starting address must satisfy system alignment requirements; `length` defines the range to sync. When syncing an entire file, the application must compute the exact mapped range or use appropriate file operations.
 
-### 15.2. MS_SYNC và durability
+### 15.2. MS_SYNC and durability
 
-MS_SYNC chờ kernel hoàn tất đồng bộ vùng mapping theo semantics filesystem. Nếu ứng dụng cần durability sau mất điện, cần xem xét cả metadata và write cache của thiết bị. Một quy trình thường gặp là msync(MS_SYNC) trên vùng dữ liệu rồi fsync() file descriptor khi yêu cầu durability cần được bảo đảm ở cấp file.
+`MS_SYNC` waits for the kernel to finish syncing the mapped region per filesystem semantics. If an application needs durability across power loss, it must also consider metadata and device write caches. A common sequence is `msync(MS_SYNC)` on the data region followed by `fsync()` on the file descriptor when file-level durability guarantees are required.
 
-Không được suy luận rằng một lần ghi vào con trỏ MAP_SHARED đồng nghĩa dữ liệu đã nằm bền vững trên media.
+Do not assume that writing through a `MAP_SHARED` pointer guarantees the data is already durable on storage media.
 
-### 15.3. msync() không phải transaction
+### 15.3. msync() is not a transaction
 
-msync() không cung cấp atomic commit cho nhiều vùng hoặc nhiều trường dữ liệu. Nếu tiến trình khác đọc đồng thời, nó vẫn có thể nhìn thấy trạng thái cập nhật từng phần. Cần protocol đồng bộ riêng nếu phải duy trì invariant.
+`msync()` does not provide atomic commits across multiple regions or multiple data fields. If another process reads concurrently, it may still observe partially updated state. A separate synchronization protocol is needed to maintain invariants.
 
-### 15.4. Anonymous mapping
+### 15.4. Anonymous mappings
 
-Anonymous mapping không có file thông thường để msync() ghi lại. Nếu cần lưu nội dung, ứng dụng phải serialize hoặc copy dữ liệu sang một backing store phù hợp.
+Anonymous mappings have no ordinary file for `msync()` to flush to. To persist contents, the application must serialize or copy data to an appropriate backing store.
 
-## 16. Truncate file và SIGBUS
+## 16. File truncation and SIGBUS
 
-Một rủi ro quan trọng của file-backed mapping là file có thể bị truncate sau khi mapping được tạo.
+A significant hazard with file-backed mappings is that the file can be truncated after the mapping is created.
 
-Giả sử:
+Suppose:
 
-1. Process A map 1 MiB của file.
-2. Process B truncate file xuống 4 KiB.
-3. Process A truy cập một trang nằm hoàn toàn sau EOF mới.
+1. Process A maps 1 MiB of a file.
+2. Process B truncates the file down to 4 KiB.
+3. Process A accesses a page lying entirely past the new EOF.
 
-Trên Linux, truy cập vào các trang mapping tương ứng với vùng file đã bị cắt có thể gây SIGBUS. Đây là signal khác với SIGSEGV và thường chỉ ra truy cập không thể được hỗ trợ bởi backing object.
+On Linux, accessing mapped pages corresponding to the truncated file portion can trigger `SIGBUS`. This signal differs from `SIGSEGV` and usually indicates an access that cannot be satisfied by the backing object.
 
-### 16.1. Trang cuối không đầy đủ
+### 16.1. Partial final page
 
-Nếu kích thước file không phải bội số page size, phần còn lại của trang cuối sau EOF được đọc như các byte zero theo semantics Linux; thay đổi ở phần ngoài EOF của trang cuối không được ghi vào file.
+If the file size is not a multiple of the page size, the remainder of the last page past EOF is read as zero bytes under Linux semantics; changes written past EOF in that partial last page are not written to the file.
 
-Truy cập một trang đầy đủ nằm ngoài cuối file có thể gây SIGBUS. Không nên dùng hành vi zero-fill của phần cuối trang để suy luận rằng mọi địa chỉ vượt EOF đều an toàn.
+Accessing a whole page lying beyond the end of the file can raise `SIGBUS`. Do not rely on tail zero-fill behavior to assume any address past EOF is safe.
 
-### 16.2. Tránh truncate khi còn mapping đang dùng
+### 16.2. Avoid truncating files while mappings are active
 
-Nếu một tiến trình có thể truncate hoặc thay thế file, các tiến trình đang map cần một giao thức phối hợp:
+If one process might truncate or replace a file, mapping processes need a coordination protocol:
 
-- Giữ khóa hoặc reference protocol trong thời gian mapping được sử dụng.
-- Dùng file mới và atomic rename theo thiết kế versioned file.
-- Dùng header version/length có đồng bộ.
-- Không truy cập vùng có thể bị thu nhỏ khi mapping còn hoạt động.
-- Bắt và xử lý SIGBUS nếu ứng dụng có yêu cầu phục hồi phù hợp.
+- Hold locks or a reference protocol while mappings are in use.
+- Use a new file and atomic rename under a versioned-file design.
+- Use a synchronized version/length header.
+- Do not access regions that may shrink while mappings are active.
+- Catch and handle `SIGBUS` if the application has suitable recovery logic.
 
-Signal handler không thể biến một mapping đã mất backing thành dữ liệu hợp lệ. Phòng ngừa bằng protocol file lifecycle thường an toàn hơn.
+A signal handler cannot turn an unbacked mapping back into valid data. Prevention via a file lifecycle protocol is generally safer.
 
-### 16.3. File tăng kích thước
+### 16.3. File growth
 
-Nếu file được mở rộng sau khi mapping tạo, vùng địa chỉ đã map có thể chỉ bao phủ một phần kích thước mới. Muốn truy cập vùng lớn hơn, ứng dụng thường cần tạo mapping có length phù hợp; không được truy cập ngoài phạm vi mapping chỉ vì file đã lớn lên.
+If a file grows after a mapping is created, the existing mapped range may cover only part of the new size. To access the extended region, the application generally must create a mapping with an appropriate `length`; never access beyond the mapped bounds merely because the file grew.
 
-## 17. Đồng bộ giữa các tiến trình dùng MAP_SHARED
+## 17. Synchronizing across processes using MAP_SHARED
 
-MAP_SHARED chia sẻ byte, không tự cung cấp mutual exclusion hay atomic transaction.
+`MAP_SHARED` shares bytes; it does not provide mutual exclusion or atomic transactions.
 
-Nếu hai process cùng tăng một counter:
+If two processes both increment a counter:
 
     counter = counter + 1
 
-Phép toán này có thể gồm load, cộng và store. Hai tiến trình có thể cùng đọc giá trị cũ rồi ghi cùng kết quả, làm mất một lần cập nhật.
+This operation can consist of a load, an add, and a store. Two processes can read the old value together and write back the same result, losing an update.
 
-### 17.1. Process-shared mutex
+### 17.1. Process-shared mutexes
 
-POSIX pthread mutex có thể được cấu hình dùng chung giữa tiến trình nếu mutex nằm trong vùng nhớ shared và được khởi tạo với PTHREAD_PROCESS_SHARED.
+POSIX pthread mutexes can be configured for inter-process sharing if the mutex resides in shared memory and is initialized with `PTHREAD_PROCESS_SHARED`.
 
 ~~~c
 #include <pthread.h>
@@ -673,7 +671,7 @@ int main(void) {
     pthread_mutexattr_destroy(&attr);
     state->counter = 0;
 
-    /* Các tiến trình cùng mapping sẽ lock mutex trước khi cập nhật. */
+    /* Processes sharing the mapping lock the mutex before updating. */
     pthread_mutex_lock(&state->mutex);
     state->counter++;
     pthread_mutex_unlock(&state->mutex);
@@ -684,21 +682,21 @@ int main(void) {
 }
 ~~~
 
-Đoạn code minh họa cách khởi tạo mutex process-shared trong shared mapping. Trong ứng dụng thật, không được destroy mutex khi vẫn có tiến trình khác đang sử dụng; cần protocol khởi tạo, shutdown và xử lý lỗi đầy đủ. Một số nền tảng không hỗ trợ mọi loại mutex attribute.
+This snippet illustrates how to initialize a process-shared mutex inside a shared mapping. In real applications, do not destroy the mutex while another process is still using it; implement complete initialization, shutdown, and error-handling protocols. Some platforms do not support all mutex attributes.
 
-### 17.2. Semaphore process-shared
+### 17.2. Process-shared semaphores
 
-POSIX semaphore không tên có thể được khởi tạo trong shared mapping với pshared khác 0 trên hệ thống hỗ trợ. Nó có thể dùng để báo hiệu producer/consumer giữa các tiến trình.
+Unnamed POSIX semaphores can be initialized inside a shared mapping with nonzero `pshared` on supporting systems. They can be used for producer/consumer signaling between processes.
 
-### 17.3. Atomic và memory ordering
+### 17.3. Atomics and memory ordering
 
-Atomic operation có thể hữu ích cho counter hoặc trạng thái đơn giản, nhưng cần xác minh ABI, alignment, tính lock-free và semantics liên tiến trình của nền tảng. Không nên giả định mọi atomic object trong mọi runtime đều an toàn để chia sẻ giữa process chỉ vì nó an toàn giữa thread.
+Atomic operations can be helpful for simple counters or states, though you must verify ABI, alignment, lock-free guarantees, and inter-process semantics on the target platform. Do not assume every atomic object in every runtime is safe to share across processes merely because it is safe across threads.
 
-Từ khóa volatile không thay thế mutex, semaphore hoặc atomic synchronization.
+The `volatile` keyword does not replace mutexes, semaphores, or atomic synchronization.
 
-## 18. Ví dụ đọc file bằng MAP_PRIVATE
+## 18. Example: reading a file with MAP_PRIVATE
 
-Ví dụ sau map một file ở chế độ chỉ đọc. Chương trình kiểm tra file size trước khi map để tránh trường hợp length bằng 0.
+The following example maps a file read-only. The program checks the file size before mapping to avoid a `length` of 0.
 
 ~~~c
 #define _FILE_OFFSET_BITS 64
@@ -749,7 +747,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    /* Ví dụ: đếm byte newline. */
+    /* Example: count newline bytes. */
     size_t lines = 0;
     for (size_t i = 0; i < length; ++i) {
         if (data[i] == '\n') {
@@ -768,17 +766,17 @@ int main(int argc, char **argv) {
 }
 ~~~
 
-### 18.1. Điều kiện file không bị thay đổi
+### 18.1. Assuming the file is not modified
 
-Ví dụ lấy kích thước bằng fstat() rồi map. Nếu một tiến trình khác truncate file sau bước này, việc truy cập vùng bị cắt có thể gây SIGBUS. Trong môi trường nhiều writer, cần khóa hoặc giao thức bảo vệ vòng đời file.
+The example retrieves the size via `fstat()` and then maps it. If another process truncates the file after this step, accessing the cut region can raise `SIGBUS`. In multi-writer environments, use locking or a file-lifecycle protection protocol.
 
-### 18.2. File rỗng
+### 18.2. Empty files
 
-Không thể tạo mapping có length bằng 0 theo cách thông thường; mmap() sẽ thất bại. Chương trình cần xử lý file rỗng trước khi gọi mmap().
+You cannot ordinarily create a mapping with `length` equal to 0; `mmap()` will fail. Programs must handle empty files before calling `mmap()`.
 
-## 19. Ví dụ ghi file bằng MAP_SHARED
+## 19. Example: writing a file with MAP_SHARED
 
-Ví dụ này tạo file tạm, mở rộng file đến một trang, map shared, ghi một thông điệp rồi đồng bộ vùng mapping.
+This example creates a temporary file, extends it to one page, maps it shared, writes a message, and synchronizes the mapped region.
 
 ~~~c
 #define _POSIX_C_SOURCE 200809L
@@ -841,11 +839,11 @@ int main(void) {
 }
 ~~~
 
-Đây là ví dụ về đường đồng bộ dữ liệu. Việc gọi msync(MS_SYNC) và fsync() không biến nhiều thao tác ghi thành transaction nguyên tử; nếu cần crash consistency, ứng dụng phải thiết kế format, thứ tự ghi và recovery protocol.
+This demonstrates the data synchronization path. Calling `msync(MS_SYNC)` and `fsync()` does not turn multiple writes into an atomic transaction; if crash consistency is required, the application must design an on-disk format, write ordering, and recovery protocol.
 
-## 20. Ví dụ copy-on-write với MAP_PRIVATE
+## 20. Example: copy-on-write with MAP_PRIVATE
 
-Ví dụ tạo anonymous private mapping trước fork(). Child ghi giá trị mới; parent vẫn nhìn thấy giá trị ban đầu sau khi child kết thúc.
+This example creates an anonymous private mapping before `fork()`. The child writes a new value; the parent still sees the original value after the child exits.
 
 ~~~c
 #include <sys/mman.h>
@@ -873,7 +871,7 @@ int main(void) {
     }
 
     if (pid == 0) {
-        *value = 42; /* kích hoạt COW trong child */
+        *value = 42; /* triggers COW in child */
         dprintf(STDOUT_FILENO, "child value = %d\n", *value);
         _exit(0);
     }
@@ -890,59 +888,58 @@ int main(void) {
 }
 ~~~
 
-Kết quả mong đợi là child in 42 còn parent in 10. Mỗi tiến trình có thay đổi riêng sau COW. Ví dụ dùng dprintf() trong child để tránh vấn đề buffer stdout được nhân đôi qua fork().
+The expected output is child printing 42 and parent printing 10. Each process gets its own changes after COW. The example uses `dprintf()` in the child to avoid duplicating buffered `stdout` across `fork()`.
 
-## 21. mmap() so với read()/write()
+## 21. mmap() vs. read()/write()
 
-Không có API nào luôn nhanh hơn. Cần chọn theo access pattern, kích thước dữ liệu, vòng đời và yêu cầu đồng bộ.
+Neither API is universally faster. Choose based on access patterns, data size, lifecycle, and synchronization requirements.
 
-| Tiêu chí | mmap() | read()/write() |
+| Criterion | `mmap()` | `read()`/`write()` |
 |---|---|---|
-| Mô hình truy cập | Dùng con trỏ như vùng nhớ | Gọi system call với buffer |
-| Nạp dữ liệu | Thường demand paging | read() yêu cầu kernel đưa byte vào buffer |
-| Copy | Có thể tránh copy tường minh sang user buffer trong một số đường đi | Buffered read thường copy dữ liệu vào user buffer |
-| Random access | Dễ truy cập offset qua pointer | Thường dùng pread() hoặc seek |
-| Vòng đời | Phải quản lý mapping và fault | Quản lý buffer và số byte đọc/ghi |
-| Lỗi khi file thay đổi | Có thể gặp SIGBUS sau truncate | read() có thể trả EOF/error theo thời điểm |
-| Đồng bộ ghi | msync() và file sync theo yêu cầu | write(), fdatasync()/fsync() |
-| Khả năng portable | POSIX và khác biệt nền tảng | POSIX và khác biệt nền tảng |
+| Access model | Use pointers like a memory buffer | Issue system calls with buffers |
+| Data loading | Typically demand paging | `read()` asks kernel to copy bytes into buffer |
+| Copying | Can avoid explicit copy to user buffer on some paths | Buffered `read` typically copies data into user buffer |
+| Random access | Easy offset access via pointers | Usually uses `pread()` or seeks |
+| Lifecycle | Must manage mappings and faults | Manage buffers and byte counts read/written |
+| Errors on file change | Can encounter `SIGBUS` after truncation | `read()` can return EOF/error depending on timing |
+| Write sync | `msync()` and file sync as needed | `write()`, `fdatasync()`/`fsync()` |
+| Portability | POSIX with platform differences | POSIX with platform differences |
 
-### 21.1. mmap() phù hợp khi
+### 21.1. mmap() fits when
 
-- Dữ liệu lớn, truy cập theo offset hoặc cấu trúc.
-- Có nhiều lần truy cập lại cùng vùng file.
-- Cần chia sẻ file-backed pages giữa tiến trình.
-- Cần COW để tạo bản sửa riêng trong bộ nhớ.
-- Parser hoặc database cần thao tác trên vùng dữ liệu được map.
+- Data is large and accessed by offset or structured layout.
+- The same file regions are accessed repeatedly.
+- File-backed pages need to be shared across processes.
+- COW is useful to create private in-memory modifications.
+- A parser or database operates directly on mapped data regions.
 
-### 21.2. read()/write() phù hợp khi
+### 21.2. read()/write() fits when
 
-- Luồng dữ liệu tuần tự đơn giản.
-- Cần kiểm soát chính xác số byte mỗi lần xử lý.
-- Dữ liệu đến từ pipe, socket hoặc file stream.
-- Cần dễ dàng áp dụng timeout, cancellation hoặc backpressure ở tầng ứng dụng.
-- Kích thước dữ liệu nhỏ hoặc vòng đời buffer ngắn.
+- Data streams are simple and sequential.
+- Exact byte counts per step must be controlled.
+- Data comes from pipes, sockets, or streams.
+- Timeouts, cancellation, or application-level backpressure are needed easily.
+- Data sizes are small or buffer lifetimes are short.
 
-### 21.3. mmap() không miễn phí
+### 21.3. mmap() is not free
 
-Mapping có thể tạo page fault, page table entry, TLB pressure và memory pressure. Với truy cập ngẫu nhiên trên working set lớn, page fault và storage latency có thể làm ứng dụng chậm.
+Mappings can incur page faults, page table entries, TLB pressure, and memory pressure. With random accesses over a large working set, page faults and storage latency can slow the application down.
 
-Không nên chuyển read() sang mmap() chỉ vì nghe rằng mapping nhanh hơn. Hãy benchmark workload thực tế và đo CPU, page fault, RSS, latency cùng throughput.
+Do not switch from `read()` to `mmap()` merely because you heard mappings are faster. Benchmark the real workload and measure CPU, page faults, RSS, latency, and throughput.
 
-### 21.4. TLB, page table và huge pages
+### 21.4. TLB, page tables, and huge pages
 
-Mapping một vùng file rất lớn có thể cần nhiều page table entry. TLB cache các bản dịch địa chỉ; khi working set lớn hơn khả năng chứa của TLB, TLB miss và page walk có thể làm tăng chi phí truy cập.
+Mapping a very large file region can require many page table entries. The TLB caches translations; when the working set exceeds TLB capacity, TLB misses and page walks can add access overhead.
 
-Huge pages có thể giảm số lượng translation entry và cải thiện TLB reach trong một số workload. Đổi lại, chúng có thể làm tăng internal fragmentation, khó cấp phát vùng liên tục, tăng áp lực memory compaction và không phù hợp với mọi access pattern. Huge pages cũng có thể làm chi phí copy-on-write hoặc quản lý trang lớn khác đi. Chỉ dùng khi số liệu TLB/page-walk và memory footprint cho thấy lợi ích.
+Huge pages can cut translation entry counts and improve TLB reach in some workloads. In return, they can increase internal fragmentation, complicate contiguous allocation, raise memory compaction pressure, and may not suit every access pattern. Huge pages can also alter copy-on-write or page management costs. Use them only when TLB/page-walk metrics and memory footprint show a clear benefit.
 
+## 22. Hints and prefetching
 
-## 22. Hints và prefetch
-
-Ứng dụng có thể cung cấp gợi ý access pattern để kernel tối ưu cache hoặc read-ahead.
+Applications can provide access pattern hints so the kernel can optimize caching or read-ahead.
 
 ### 22.1. madvise()
 
-Trên Linux/POSIX, madvise() áp dụng lời khuyên cho một vùng virtual memory:
+On Linux/POSIX, `madvise()` applies advice to a virtual memory region:
 
 ~~~c
 #include <sys/mman.h>
@@ -950,51 +947,51 @@ Trên Linux/POSIX, madvise() áp dụng lời khuyên cho một vùng virtual me
 int madvise(void *addr, size_t length, int advice);
 ~~~
 
-Một số advice thường gặp trên Linux:
+Common advice values on Linux:
 
-- MADV_NORMAL: hành vi mặc định.
-- MADV_RANDOM: truy cập ngẫu nhiên, giảm giả định read-ahead tuần tự.
-- MADV_SEQUENTIAL: truy cập tuần tự, có thể tăng read-ahead.
-- MADV_WILLNEED: báo trước vùng sắp được truy cập.
-- MADV_DONTNEED: báo rằng nội dung hiện tại không còn cần thiết theo semantics hệ thống.
+- `MADV_NORMAL`: default behavior.
+- `MADV_RANDOM`: random access, reducing sequential read-ahead assumptions.
+- `MADV_SEQUENTIAL`: sequential access, potentially increasing read-ahead.
+- `MADV_WILLNEED`: signals that the region will soon be accessed.
+- `MADV_DONTNEED`: signals that current contents are no longer needed per system semantics.
 
-Advice chỉ là gợi ý. Hiệu quả và semantics chi tiết phụ thuộc kernel; không được dùng madvise() như primitive đồng bộ hoặc bảo đảm dữ liệu đã được nạp.
+Advice is only a hint. Effectiveness and exact semantics depend on the kernel; never use `madvise()` as a synchronization primitive or a guarantee that data is loaded.
 
 ### 22.2. posix_fadvise()
 
-posix_fadvise() cung cấp gợi ý access pattern cho file descriptor và một vùng offset. Nó có thể hữu ích với ứng dụng read/write truyền thống.
+`posix_fadvise()` supplies access pattern hints for a file descriptor and offset range. It can be helpful with traditional `read`/`write` applications.
 
-Không nhầm madvise() (vùng địa chỉ mapping) với posix_fadvise() (file descriptor và vùng file).
+Do not confuse `madvise()` (mapped address range) with `posix_fadvise()` (file descriptor and file range).
 
-### 22.3. Prefault và MAP_POPULATE
+### 22.3. Prefaulting and MAP_POPULATE
 
-Một số hệ hỗ trợ tùy chọn như MAP_POPULATE trên Linux để yêu cầu chuẩn bị page table hoặc nạp trang trước trong phạm vi hỗ trợ. Nó có thể làm chi phí chuyển sang thời điểm tạo mapping và không bảo đảm mọi trang sẽ luôn resident.
+Some systems support options like `MAP_POPULATE` on Linux to request preparing page tables or preloading pages within supported bounds. It can shift cost to mapping creation time and does not guarantee every page remains resident.
 
-Prefaulting có thể giảm fault trong critical path nhưng làm tăng thời gian khởi tạo và áp lực RAM. Chỉ dùng khi latency mục tiêu và memory budget cho phép.
+Prefaulting can reduce faults on critical paths, yet increases startup time and RAM pressure. Use only when latency targets and memory budgets permit.
 
-## 23. Bộ nhớ, RSS, PSS và virtual size
+## 23. Memory, RSS, PSS, and virtual size
 
-Memory mapping có thể làm virtual size tăng ngay cả khi các trang chưa được chạm. Vì vậy, virtual size không đồng nghĩa lượng RAM thực đang dùng.
+Memory mappings can grow virtual size even when pages remain untouched. Therefore, virtual size does not equal actual RAM in use.
 
-- **Virtual size (VSZ):** tổng không gian địa chỉ ảo mà tiến trình có mapping.
-- **RSS:** số trang đang resident được tính cho tiến trình theo cách công cụ báo cáo.
-- **PSS:** chia tỷ lệ trang shared cho các tiến trình cùng map trang đó.
-- **Anonymous memory:** trang không backing bởi file thông thường.
-- **File-backed resident pages:** trang file mapping hiện có trong RAM.
+- **Virtual size (VSZ):** total virtual address space mapped by the process.
+- **RSS:** resident pages accounted to the process per tool reporting.
+- **PSS:** divides shared pages proportionally across processes mapping them.
+- **Anonymous memory:** pages not backed by an ordinary file.
+- **File-backed resident pages:** file-mapped pages currently in RAM.
 
-### 23.1. Shared pages và RSS
+### 23.1. Shared pages and RSS
 
-Nếu nhiều tiến trình cùng map một file, một trang vật lý có thể được tính vào RSS của từng tiến trình. Cộng RSS của mọi process có thể đếm trùng trang shared.
+If multiple processes map the same file, a physical page may be counted in each process's RSS. Summing RSS across all processes can double-count shared pages.
 
-PSS phân bổ một phần của trang shared cho từng process theo số mapping, giúp ước lượng tổng footprint công bằng hơn trong một số trường hợp.
+PSS assigns a fraction of each shared page to each process based on mapping count, providing a fairer footprint estimate in many cases.
 
-### 23.2. COW và memory usage
+### 23.2. COW and memory usage
 
-Trước khi ghi, nhiều tiến trình có thể cùng map một trang. Sau COW, mỗi tiến trình ghi có thể có bản trang riêng. RSS hoặc anonymous memory có thể tăng dù virtual size không đổi.
+Before writes, multiple processes can map the same page. After COW, each writing process can have its own page copy. RSS or anonymous memory can grow even while virtual size stays unchanged.
 
-### 23.3. Quan sát trên Linux
+### 23.3. Observing on Linux
 
-Một số công cụ:
+Useful commands:
 
 ~~~sh
 cat /proc/<PID>/maps
@@ -1002,157 +999,157 @@ cat /proc/<PID>/smaps
 pmap -x <PID>
 ~~~
 
-maps cho biết các vùng địa chỉ, quyền và backing file. smaps cung cấp thông tin chi tiết hơn về RSS, PSS, anonymous/file pages và một số thuộc tính khác. Cấu trúc trường phụ thuộc kernel.
+`maps` shows address ranges, permissions, and backing files. `smaps` gives deeper detail on RSS, PSS, anonymous/file pages, and other attributes. Exact fields depend on the kernel.
 
-## 24. Vòng đời nâng cao: mremap(), fork() và exec()
+## 24. Advanced lifecycle: mremap(), fork(), and exec()
 
-### 24.1. Thay đổi kích thước với mremap()
+### 24.1. Resizing with mremap()
 
-Linux cung cấp mremap() để thay đổi kích thước mapping và, trong một số trường hợp, di chuyển mapping sang địa chỉ ảo khác. Đây là API riêng của Linux, không phải POSIX portable.
+Linux provides `mremap()` to resize a mapping and, in certain cases, move it to a different virtual address. This is a Linux-specific API, not portable POSIX.
 
-Nếu mapping được di chuyển, con trỏ cũ không còn hợp lệ. Ứng dụng phải cập nhật mọi tham chiếu tới vùng nhớ và không được giữ pointer cũ trong cấu trúc khác. Việc tăng kích thước mapping file cũng không tự mở rộng file backing; ứng dụng phải điều chỉnh file bằng cơ chế thích hợp trước khi truy cập phần mới.
+If a mapping is moved, old pointers become invalid. The application must update all references to the memory region and must not keep stale pointers in other structures. Growing a file mapping also does not automatically grow the backing file; the application must adjust file size appropriately before accessing the new region.
 
-### 24.2. Mapping qua fork()
+### 24.2. Mappings across fork()
 
-fork() tạo tiến trình con với mapping được kế thừa theo semantics của từng mapping:
-- MAP_SHARED tiếp tục tham chiếu vùng shared, nên hai tiến trình có thể quan sát thay đổi chung.
-- MAP_PRIVATE tiếp tục dùng ngữ nghĩa copy-on-write; thay đổi của mỗi bên sau fork được tách riêng khi ghi.
+`fork()` creates a child process inheriting mappings according to each mapping's semantics:
+- `MAP_SHARED` continues referencing the shared region, so both processes can observe shared modifications.
+- `MAP_PRIVATE` continues using copy-on-write semantics; edits by either side after `fork` are separated on write.
 
-Kernel thường chia sẻ trang ban đầu và chỉ tạo bản sao khi cần. Điều này giảm chi phí sao chép ngay lúc fork nhưng không loại bỏ chi phí nếu cả hai tiến trình sửa nhiều trang.
+The kernel typically shares initial pages and creates copies only when needed. This cuts immediate copying cost at `fork`, though it does not eliminate cost if both processes modify many pages.
 
-### 24.3. Mapping qua exec()
+### 24.3. Mappings across exec()
 
-exec() thay thế image của tiến trình bằng chương trình mới. Các mapping thông thường của image cũ bị loại bỏ khi không gian địa chỉ được thay thế; chương trình mới tạo mapping của riêng nó. Không giả định pointer hoặc mapping từ trước exec vẫn dùng được sau exec.
+`exec()` replaces the process image with a new program. Ordinary mappings of the old image are discarded when the address space is replaced; the new program creates its own mappings. Never assume pointers or mappings from before `exec` remain usable after `exec`.
 
-## 25. Cập nhật file, rename và durability của metadata
+## 25. File updates, renaming, and metadata durability
 
-### 25.1. Mapping gắn với đối tượng file
+### 25.1. Mappings bind to open file objects
 
-Trên nhiều hệ thống POSIX, mapping gắn với đối tượng file đã được mở, không đơn giản gắn với tên pathname. Nếu một tiến trình tạo file mới rồi rename đè lên pathname cũ, mapping hiện tại thường tiếp tục tham chiếu đối tượng file cũ; một lần open() mới theo pathname sẽ thấy đối tượng file mới.
+On many POSIX systems, a mapping binds to the open file object, not simply to a pathname string. If a process creates a new file and renames it over an old pathname, existing mappings typically continue referencing the old file object; a new `open()` by pathname sees the new file object.
 
-Điều này cho phép một số mô hình cập nhật file theo phiên bản: writer tạo file mới, ghi nội dung hoàn chỉnh rồi rename để chuyển pathname sang phiên bản mới. Reader đang map file cũ có thể tiếp tục dùng đối tượng cũ trong khi reader mới mở file mới. Chi tiết phụ thuộc filesystem và hệ điều hành.
+This enables versioned file update patterns: a writer creates a new file, writes full contents, and renames it to switch the pathname to the new version. Readers mapping the old file can continue using the old object while new readers open the new file. Details depend on the filesystem and operating system.
 
-### 25.2. Đồng bộ rename
+### 25.2. Synchronizing renames
 
-Nếu ứng dụng cần crash consistency khi tạo file mới rồi rename:
-1. Tạo file tạm trong filesystem đích.
-2. Ghi nội dung và metadata cần thiết.
-3. Dùng fsync() trên file theo yêu cầu durability.
-4. Rename file tạm sang pathname chính.
-5. Khi cần bảo đảm thay đổi tên thư mục bền vững, fsync() file descriptor của thư mục cha theo semantics nền tảng.
+If an application needs crash consistency when creating a new file and renaming:
+1. Create a temporary file in the target filesystem.
+2. Write contents and necessary metadata.
+3. Call `fsync()` on the file per durability requirements.
+4. Rename the temporary file to the main pathname.
+5. When directory entry durability is required, `fsync()` the parent directory's file descriptor per platform semantics.
 
-msync() đồng bộ vùng mapping; fsync(file) đồng bộ nội dung/metadata file theo hợp đồng hệ thống; fsync(directory) liên quan đến tính bền vững của thay đổi directory entry. Chúng giải quyết các phần khác nhau của quy trình.
+`msync()` syncs the mapped region; `fsync(file)` syncs file contents/metadata per system contract; `fsync(directory)` relates to the durability of directory entry updates. They address different parts of the workflow.
 
-### 25.3. Không truncate file đang được map nếu thiếu phối hợp
+### 25.3. Do not truncate mapped files without coordination
 
-Truncate có thể làm mapping hiện hữu mất backing và gây SIGBUS khi truy cập. Nếu cần thay thế nội dung, versioned file cùng rename có thể an toàn hơn việc sửa kích thước file đang được nhiều reader map, nhưng vẫn cần quản lý vòng đời, quyền truy cập và durability.
+Truncation can strip backing from active mappings and trigger `SIGBUS` on access. When replacing contents, versioned files with rename can be safer than resizing a file actively mapped by multiple readers, though lifecycle, permissions, and durability still need management.
 
-## 26. Ứng dụng thực tế của hai loại mapping
+## 26. Practical applications of both mapping types
 
-### 26.1. File-backed mapping
+### 26.1. File-backed mappings
 
-- Database index hoặc cấu trúc dữ liệu lớn được truy cập theo offset.
-- Parser, search engine và công cụ phân tích cần random access trên file lớn.
-- Executable và shared library: loader có thể map các segment; trang code read-only có thể được chia sẻ vật lý giữa nhiều tiến trình.
-- Nhiều tiến trình cần truy cập cùng vùng dữ liệu file bằng MAP_SHARED.
-- MAP_PRIVATE có thể cung cấp bản làm việc copy-on-write khi chương trình cần chỉnh sửa dữ liệu trong RAM mà không ghi vào file gốc.
+- Database indexes or large data structures accessed by offset.
+- Parsers, search engines, and analysis tools needing random access over large files.
+- Executables and shared libraries: the loader can map segments; read-only code pages can be shared physically across processes.
+- Multiple processes needing shared access to the same file data region via `MAP_SHARED`.
+- `MAP_PRIVATE` providing a copy-on-write working view when modifying data in RAM without altering the source file.
 
-### 26.2. Anonymous mapping
+### 26.2. Anonymous mappings
 
-- Buffer lớn cho xử lý ảnh, video, khoa học hoặc tính toán.
-- Arena và allocation lớn do runtime/allocator quản lý.
-- Scratch space có vòng đời độc lập.
-- Guard page kết hợp mprotect() để phát hiện truy cập vượt vùng.
-- Shared anonymous mapping giữa tiến trình có quan hệ, thường được tạo trước fork().
-- Vùng private được hưởng lợi từ COW khi fork() rồi child chỉ đọc hoặc sớm exec().
+- Large buffers for image, video, scientific, or numerical processing.
+- Arenas and large allocations managed by runtimes/allocators.
+- Scratch space with an independent lifecycle.
+- Guard pages combined with `mprotect()` to catch out-of-bounds accesses.
+- Shared anonymous mappings between related processes, typically created before `fork()`.
+- Private regions benefiting from COW when `fork()`ing and the child only reads or quickly `exec()`s.
 
-Với các tiến trình độc lập không có quan hệ fork, có thể dùng POSIX shared memory object hoặc file-backed shared mapping để cùng mở một đối tượng. Anonymous mapping riêng lẻ không tự cung cấp tên để tiến trình bất kỳ tìm và mở.
+For independent processes without a `fork` relationship, POSIX shared memory objects or file-backed shared mappings allow opening the same object. An anonymous mapping alone does not provide a name for arbitrary processes to look up and open.
 
-## 27. Bảo mật và an toàn khi dùng memory mapping
+## 27. Security and safety when using memory mappings
 
-### 27.1. Least privilege và W^X
+### 27.1. Least privilege and W^X
 
-Chỉ yêu cầu quyền cần thiết:
-- PROT_READ nếu chỉ đọc.
-- PROT_WRITE khi thực sự cần sửa.
-- Tránh PROT_EXEC cho dữ liệu thông thường.
-- Tránh kết hợp PROT_WRITE và PROT_EXEC nếu không có yêu cầu đặc biệt được kiểm soát.
-- Chọn MAP_PRIVATE nếu không muốn ghi thay đổi vào file nguồn.
+Request only needed permissions:
+- `PROT_READ` if read-only.
+- `PROT_WRITE` when modifications are genuinely needed.
+- Avoid `PROT_EXEC` for ordinary data.
+- Avoid combining `PROT_WRITE` and `PROT_EXEC` unless specially required and controlled.
+- Choose `MAP_PRIVATE` if changes should not be written back to the source file.
 
-Quyền mapping không thay thế quyền truy cập file, xác thực hoặc authorization của ứng dụng.
+Mapping permissions do not replace file permissions, authentication, or application authorization.
 
-### 27.2. Kiểm tra bounds và arithmetic
+### 27.2. Bounds and arithmetic checks
 
-Trước khi map hoặc parse:
-- Kiểm tra open(), fstat() và mmap() thành công.
-- Xác minh loại file và kích thước phù hợp.
-- Kiểm tra offset không âm và căn theo page size.
-- Kiểm tra offset + length, delta + length và mọi phép nhân kích thước không overflow.
-- Không đọc vượt length mapping hoặc kích thước file hợp lệ.
-- Kiểm tra magic, version, record length, offset, encoding và cấu trúc của file không tin cậy.
+Before mapping or parsing:
+- Check that `open()`, `fstat()`, and `mmap()` succeeded.
+- Verify file type and appropriate size.
+- Verify `offset` is non-negative and page-aligned.
+- Verify `offset + length`, `delta + length`, and all size multiplications do not overflow.
+- Never read past mapping `length` or valid file size.
+- Validate magic numbers, versions, record lengths, offsets, encodings, and structures in untrusted files.
 
-### 27.3. File thay đổi đồng thời
+### 27.3. Concurrent file modifications
 
-Quyền đọc file tại thời điểm open không bảo đảm nội dung hoặc kích thước sẽ không thay đổi trong suốt vòng đời mapping. Cần kiểm soát writer bằng lock, versioning hoặc giao thức cập nhật; xử lý khả năng SIGBUS nếu backing bị truncate.
+Read permission at `open` time does not guarantee contents or size will stay constant throughout the mapping's lifetime. Control writers with locks, versioning, or update protocols; handle potential `SIGBUS` if backing may be truncated.
 
-### 27.4. Dữ liệu nhạy cảm và COW
+### 27.4. Sensitive data and COW
 
-MAP_PRIVATE chỉ tách các thay đổi của mapping; nó không phải cơ chế xóa an toàn. Nội dung gốc có thể còn trong file, page cache, swap, snapshot hoặc backup. Nếu xử lý secret trong anonymous memory, ứng dụng cần chính sách riêng về thời gian lưu giữ, quyền truy cập, dump core và swap theo yêu cầu bảo mật.
+`MAP_PRIVATE` only isolates mapping modifications; it is not a secure erasure mechanism. Original contents may remain in the file, page cache, swap, snapshots, or backups. When handling secrets in anonymous memory, applications need dedicated policies for retention duration, permissions, core dumps, and swap per security requirements.
 
-## 28. Nguyên tắc thiết kế và vận hành
+## 28. Design and operational principles
 
-Khi thiết kế mapping, lần lượt xác định:
-1. Dữ liệu có backing bởi file hay cần vùng anonymous?
-2. Ai cần nhìn thấy thay đổi: một tiến trình, các thread, tiến trình con hay nhiều tiến trình độc lập?
-3. Dùng MAP_SHARED hay MAP_PRIVATE, và vì sao?
-4. Ai sở hữu file descriptor, mapping base và vòng đời munmap()?
-5. Offset, length, page alignment và giới hạn file được kiểm tra ở đâu?
-6. File có thể bị truncate, mở rộng hoặc rename trong khi mapping còn hoạt động không?
-7. Cần mutex, semaphore hoặc atomic primitive nào để bảo vệ invariant?
-8. Khi nào cần msync(), fsync() hoặc đồng bộ directory entry?
-9. Access pattern là sequential hay random; có cần madvise(), readahead hoặc huge pages không?
-10. Sẽ theo dõi page fault, RSS/PSS, TLB, latency và memory pressure bằng cách nào?
+When designing a mapping, determine step by step:
+1. Is data backed by a file, or is an anonymous region needed?
+2. Who needs to see changes: one process, threads, child processes, or independent processes?
+3. Should `MAP_SHARED` or `MAP_PRIVATE` be used, and why?
+4. Who owns the file descriptor, mapping base, and `munmap()` lifecycle?
+5. Where are `offset`, `length`, page alignment, and file bounds checked?
+6. Can the file be truncated, extended, or renamed while the mapping is active?
+7. Which mutexes, semaphores, or atomic primitives are needed to protect invariants?
+8. When are `msync()`, `fsync()`, or directory sync needed?
+9. Is the access pattern sequential or random; are `madvise()`, read-ahead, or huge pages needed?
+10. How will page faults, RSS/PSS, TLB, latency, and memory pressure be monitored?
 
-## 29. Những nhầm lẫn thường gặp
+## 29. Common misconceptions
 
-- **mmap() đọc toàn bộ file ngay lập tức:** không; trang thường được nạp theo demand paging.
-- **Anonymous mapping là file tạm:** không; nó không có backing file thông thường để mở lại.
-- **MAP_PRIVATE là snapshot bất biến:** không; thay đổi đồng thời ở file gốc có thể có semantics phụ thuộc nền tảng và thời điểm.
-- **MAP_SHARED tự bảo đảm transaction:** không; nó chia sẻ dữ liệu nhưng không tạo atomicity hoặc mutual exclusion.
-- **Một thay đổi được process khác nhìn thấy là đã durable:** không; visibility, writeback và durability là ba khái niệm khác nhau.
-- **Page fault luôn là lỗi nghiêm trọng:** không; minor/major fault có thể là một phần bình thường của demand paging.
-- **close() file descriptor làm mapping biến mất:** không; sau mmap() thành công, mapping thường tiếp tục tồn tại; munmap() mới bỏ mapping.
-- **mmap() luôn nhanh hơn read()/write():** không; phải xét page fault, TLB, cache, access pattern và chi phí quản lý.
-- **MAP_PRIVATE xóa dữ liệu nhạy cảm khỏi file:** không; nó chỉ tách thay đổi trong bộ nhớ.
-- **File truncate tự điều chỉnh mapping an toàn:** không; truy cập vùng không còn backing có thể gây SIGBUS.
-- **Anonymous MAP_SHARED tự cho mọi tiến trình khả năng tìm vùng nhớ:** không; các tiến trình cần có cách nhận cùng backing object, chẳng hạn quan hệ fork hoặc POSIX shared memory.
+- **`mmap()` reads the whole file immediately:** no; pages are usually loaded via demand paging.
+- **Anonymous mappings are temporary files:** no; they have no ordinary backing file to reopen.
+- **`MAP_PRIVATE` is an immutable snapshot:** no; concurrent changes to the source file can have platform- and timing-dependent semantics.
+- **`MAP_SHARED` automatically guarantees transactions:** no; it shares data without providing atomicity or mutual exclusion.
+- **A change visible to another process is already durable:** no; visibility, writeback, and durability are three distinct concepts.
+- **A page fault is always a fatal bug:** no; minor/major faults can be normal parts of demand paging.
+- **Closing the file descriptor makes the mapping vanish:** no; after `mmap()` succeeds, the mapping normally persists; `munmap()` tears down the mapping.
+- **`mmap()` is always faster than `read()`/`write()`:** no; page faults, TLB, caches, access patterns, and management costs must be weighed.
+- **`MAP_PRIVATE` erases sensitive data from the file:** no; it only isolates in-memory modifications.
+- **File truncation safely adjusts mappings automatically:** no; accessing unbacked regions can cause `SIGBUS`.
+- **Anonymous `MAP_SHARED` lets any process find the memory region:** no; processes need a way to receive the same backing object, such as `fork` inheritance or POSIX shared memory.
 
-## 30. Kết nối kiến thức và tự kiểm tra
+## 30. Connecting concepts and self-check
 
-Memory mapping kết nối trực tiếp nhiều cơ chế trong hệ thống máy tính:
-- Bộ nhớ ảo, MMU và page table quyết định translation và protection.
-- Page fault, demand paging, TLB và page cache quyết định chi phí truy cập.
-- Filesystem, block I/O, writeback, flush và durability quyết định khi nào dữ liệu tồn tại bền vững.
-- fork(), exec(), address space và COW quyết định mapping được kế thừa hoặc thay đổi ra sao.
-- Mutex, semaphore và atomic operation điều phối truy cập đồng thời.
-- Quyền file, page protection, bounds checking và W^X bảo vệ dữ liệu và mã.
+Memory mapping directly ties together multiple computer system mechanisms:
+- Virtual memory, the MMU, and page tables govern translation and protection.
+- Page faults, demand paging, the TLB, and the page cache govern access cost.
+- Filesystems, block I/O, writeback, flushes, and durability govern when data persists safely.
+- `fork()`, `exec()`, address spaces, and COW govern how mappings are inherited or replaced.
+- Mutexes, semaphores, and atomic operations coordinate concurrent accesses.
+- File permissions, page protection, bounds checking, and W^X protect data and code.
 
-Câu hỏi tự kiểm tra:
-1. File-backed mapping và anonymous mapping khác nhau ở backing store và persistence như thế nào?
-2. Vì sao mmap() không nhất thiết đọc toàn bộ file ngay khi gọi?
-3. Offset của mmap() cần căn chỉnh ra sao và vì sao phải kiểm tra overflow?
-4. MAP_SHARED khác MAP_PRIVATE ở visibility và writeback như thế nào?
-5. Copy-on-write xảy ra khi nào và vì sao nó giảm chi phí fork?
-6. Minor page fault và major page fault khác nhau ra sao?
-7. Page cache liên hệ thế nào với mmap() và buffered read()?
-8. Vì sao close() file descriptor không làm mapping biến mất?
-9. munmap(), mprotect() và mremap() có vai trò gì?
-10. msync(), fsync(file) và fsync(directory) giải quyết những yêu cầu nào?
-11. Vì sao truncate file đang được map có thể gây SIGBUS?
-12. Rename file mới ảnh hưởng thế nào đến mapping đang tham chiếu file cũ?
-13. MAP_SHARED cần synchronization nào khi nhiều tiến trình cùng cập nhật?
-14. Huge pages có thể giảm TLB pressure nhưng tạo trade-off gì?
-15. Khi nào nên chọn mmap() thay cho read()/write()?
-16. Cần kiểm tra gì khi map và parse file không tin cậy?
+Self-check questions:
+1. How do file-backed mappings and anonymous mappings differ in backing store and persistence?
+2. Why does `mmap()` not necessarily read the entire file when called?
+3. How must `mmap()` offsets be aligned, and why must overflow be checked?
+4. How do `MAP_SHARED` and `MAP_PRIVATE` differ in visibility and writeback?
+5. When does copy-on-write occur, and why does it reduce `fork` overhead?
+6. How do minor page faults and major page faults differ?
+7. How does the page cache relate to `mmap()` and buffered `read()`?
+8. Why does `close()`ing a file descriptor not destroy the mapping?
+9. What are the roles of `munmap()`, `mprotect()`, and `mremap()`?
+10. What requirements do `msync()`, `fsync(file)`, and `fsync(directory)` address?
+11. Why can truncating a mapped file trigger `SIGBUS`?
+12. How does renaming a new file affect mappings referencing the old file?
+13. What synchronization does `MAP_SHARED` need when multiple processes update concurrently?
+14. Huge pages can reduce TLB pressure, yet what trade-offs do they create?
+15. When should `mmap()` be chosen over `read()`/`write()`?
+16. What checks are required when mapping and parsing untrusted files?
 
-Khi hoàn thành bài học, người học có thể chọn đúng loại mapping, thiết lập quyền và offset an toàn, giải thích COW/page fault/page cache, đồng bộ thay đổi shared, quản lý vòng đời file và mapping, đồng thời đánh giá hiệu năng cùng rủi ro vận hành trong một hệ thống đa tiến trình.
+Upon completing this lesson, learners can select the right mapping type, configure permissions and offsets safely, explain COW/page faults/page cache, synchronize shared updates, manage file and mapping lifecycles, and evaluate performance and operational risks in a multi-process system.

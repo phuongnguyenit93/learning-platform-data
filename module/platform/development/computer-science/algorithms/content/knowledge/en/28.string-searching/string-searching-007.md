@@ -1,84 +1,84 @@
-# Boyer–Moore và các quy tắc dịch mẫu
+# Boyer–Moore and Its Shift Rules
 
-**Boyer–Moore** là một thuật toán **tìm kiếm chuỗi con**: cho văn bản T dài n và mẫu P dài m, tìm những vị trí trong T mà đoạn liên tiếp bắt đầu ở đó bằng đúng P. Điểm khác biệt với so khớp ngây thơ là thuật toán thường **so mẫu từ phải sang trái**, rồi sau khi phát hiện khác biệt sẽ **dịch mẫu nhiều hơn một vị trí** nhờ thông tin đã tiền xử lý. Hai thành phần nổi tiếng nhất là **quy tắc ký tự xấu (bad-character rule)** và **quy tắc hậu tố tốt (good-suffix rule)**.
+**Boyer–Moore** is a **substring-searching** algorithm: given a text `T` of length `n` and a pattern `P` of length `m`, find the positions in `T` where the contiguous segment starting there equals `P`. Unlike naive matching, the algorithm **compares the pattern from right to left**, and upon detecting a mismatch **shifts the pattern by more than one position** using precomputed information. Its two best-known components are the **bad-character rule** and the **good-suffix rule**.
 
-Bài thuộc nhóm **Tìm kiếm chuỗi** trong Computer Science Algorithms, tập trung trực tiếp vào **“Boyer–Moore và các quy tắc dịch mẫu”**. Nội dung phân biệt sự dịch mẫu sau mismatch và sau full match, xây bảng last occurrence, giải thích hậu tố đã khớp và tiền xử lý **strong good suffix**, chứng minh tại sao không bỏ qua vị trí khớp thật, xử lý các kết quả chồng lấn, đánh giá chi phí, và so sánh với KMP, Rabin–Karp, Horspool. Mã Java 17+ thực thi cả hai quy tắc, dùng chỉ số UTF-16 như String của Java, và đã so kết quả với phép đối chứng ngây thơ trên **129.921 cặp text/pattern vét cạn** cùng **3.000 cặp sinh ngẫu nhiên có seed**.
+This lesson belongs to **String Searching** in Computer Science Algorithms and focuses directly on **“Boyer–Moore and Its Shift Rules”**. It distinguishes shifts after a mismatch vs. after a full match, constructs the last-occurrence table, explains matched suffixes and **strong good-suffix** preprocessing, proves why no valid match is skipped, handles overlapping results, analyzes cost, and compares with KMP, Rabin–Karp, and Horspool. The Java 17+ implementation runs both rules, uses Java `String` UTF-16 indices, and cross-checks against a naive oracle over **129,921 exhaustive text/pattern pairs** plus **3,000 seeded random pairs**.
 
-## 1. Phát biểu bài toán và ký hiệu
+## 1. Problem Statement and Notation
 
-Văn bản T có n ký tự theo đơn vị được chọn, mẫu P có m ký tự. Ta cần tìm tất cả vị trí s thỏa:
+Text `T` has `n` characters in the chosen unit; pattern `P` has `m` characters. We need all positions `s` satisfying:
 
 ~~~text
 0 <= s <= n-m
-T[s + j] == P[j] với mọi j = 0..m-1.
+T[s + j] == P[j] for all j = 0..m-1.
 ~~~
 
-Giả sử đánh số vị trí từ **0**. Nếu không có kết quả, trả danh sách rỗng. Nếu có nhiều kết quả, có thể trả **tất cả vị trí**, kể cả các kết quả **chồng lấn**.
+Assume **0-based** indexing. If there are no matches, return an empty list. If multiple occurrences exist, return **all positions**, including **overlapping** ones.
 
-Ví dụ:
+Example:
 
 ~~~text
 T = "ABABA"
 P = "ABA"
 m = 3
 
-Vị trí khớp:
+Match positions:
 s=0: T[0..3) = "ABA"
 s=2: T[2..5) = "ABA"
 
-Kết quả: [0,2].
+Result: [0,2].
 ~~~
 
-Chương trình cuối bài dùng **độ dài và chỉ số String của Java**, tức số đơn vị UTF-16, không phải số grapheme người đọc nhìn thấy. Vì vậy khi mẫu chứa emoji gồm hai đơn vị UTF-16, chỉ số khớp cũng là **offset UTF-16**, đúng với cách String.indexOf báo vị trí.
+The program at the end uses **Java `String` lengths and indices**, i.e., UTF-16 code units, not user-perceived graphemes. Thus when a pattern contains a two-unit UTF-16 emoji, returned indices are **UTF-16 offsets**, consistent with `String.indexOf`.
 
-## 2. Vì sao cách so khớp ngây thơ có thể chậm?
+## 2. Why Can Naive Matching Be Slow?
 
-Thuật toán ngây thơ thử mọi vị trí bắt đầu s từ 0 tới n−m, so các ký tự của mẫu với đoạn văn bản tương ứng. Nếu mismatch, thường dịch s thêm đúng 1.
+The naive algorithm tries every starting position `s` from `0` to `n−m`, comparing pattern characters with the corresponding text slice. On mismatch, it always shifts `s` by 1.
 
 ~~~text
 for s = 0..n-m:
-    kiểm tra T[s..s+m) có bằng P không
-    nếu đúng: ghi s
+    check if T[s..s+m) equals P
+    if true: record s
 ~~~
 
-Trong trường hợp xấu, mỗi vị trí thử có thể so gần m ký tự trước khi phát hiện mismatch, khiến tổng số phép so sánh tới **O(nm)**.
+In the worst case, each alignment can compare nearly `m` characters before hitting a mismatch, yielding up to **O(nm)** comparisons.
 
-Một ví dụ dễ gây lặp:
+A repetition-heavy example:
 
 ~~~text
 T = "AAAAAAAAAAAAAB"
 P = "AAAAAB"
 ~~~
 
-Ở nhiều vị trí, hàng loạt ký tự A khớp rồi mới gặp khác biệt gần cuối. Nếu không tận dụng thông tin “vừa so được gì” hoặc “mẫu có cấu trúc nào”, ta so lặp nhiều đoạn ký tự giống nhau.
+At many positions, runs of `A` match before failing near the end. Without exploiting “what was just compared” or “how the pattern is structured,” we repeatedly re-compare identical slices.
 
-Boyer–Moore không nhất thiết thắng ở mọi văn bản ngắn, nhưng thường có lợi khi mẫu đủ dài, bảng tiền xử lý được tái sử dụng, và các mismatch cho phép **bỏ qua nhiều vị trí bắt đầu không thể khớp**.
+Boyer–Moore does not automatically win on tiny texts, yet often excels when the pattern is moderately long, preprocessing tables can be reused, and mismatches allow **skipping many impossible starting positions**.
 
-## 3. Cửa sổ căn chỉnh và so từ phải sang trái
+## 3. Alignment Window and Right-to-Left Comparison
 
-Boyer–Moore đặt P bên dưới một đoạn dài m của T, ở vị trí căn chỉnh s. Sau đó so:
+Boyer–Moore aligns `P` beneath a length-`m` slice of `T` at position `s`, and then compares:
 
 ~~~text
-P[m-1] với T[s+m-1],
-P[m-2] với T[s+m-2],
+P[m-1] with T[s+m-1],
+P[m-2] with T[s+m-2],
 ...
-P[0]   với T[s].
+P[0]   with T[s].
 ~~~
 
-Nếu toàn bộ m ký tự bằng nhau, ta tìm được một occurrence tại s. Nếu mismatch tại chỉ số mẫu j, ta biết:
+If all `m` characters match, we have an occurrence at `s`. If a mismatch occurs at pattern index `j`, we know:
 
 ~~~text
 P[j] != T[s+j]
 
-và các ký tự ở bên phải đã khớp:
+and the characters to the right matched:
 P[j+1..m) == T[s+j+1..s+m).
 ~~~
 
-Thông tin **ký tự vừa gây mismatch** phục vụ quy tắc bad-character; thông tin **hậu tố mẫu đã khớp** phục vụ good-suffix. Hai quy tắc có thể đề xuất hai khoảng dịch khác nhau. Bản cài đặt sẽ chọn khoảng dịch **lớn hơn**, nhưng không nhỏ hơn 1, vì mỗi quy tắc được thiết kế để không bỏ qua một vị trí khớp hợp lệ.
+The **mismatching text character** feeds the bad-character rule; the **matched pattern suffix** feeds the good-suffix rule. The two rules may suggest different shift distances. Our implementation takes the **larger** shift, clamped at least to 1, because each rule is designed never to skip a valid match.
 
-## 4. Quy tắc ký tự xấu: tìm lần xuất hiện cuối
+## 4. Bad-Character Rule: Last Occurrence
 
-Tạo bảng **last[c]** là vị trí **cuối cùng (bên phải nhất)** mà ký tự c xuất hiện trong P, hoặc −1 nếu c không có trong P.
+Build **`last[c]`** as the **last (rightmost)** index where character `c` appears in `P`, or `−1` if `c` does not occur in `P`.
 
 ~~~text
 P = "EXAMPLE"
@@ -94,20 +94,20 @@ last['L'] = 5
 last['Z'] = -1
 ~~~
 
-Khi đang căn mẫu ở s và mismatch tại P[j] đối với ký tự văn bản c=T[s+j], ứng viên khoảng dịch là:
+When aligned at `s` and mismatching `P[j]` against text character `c=T[s+j]`, the candidate shift is:
 
 ~~~text
 badShift = j - last[c]
 badShift = max(1, badShift).
 ~~~
 
-Ý tưởng: nếu c có thể xuất hiện trong một lần khớp kế tiếp và còn vị trí tương ứng về bên trái mismatch, ta có thể căn c với một lần xuất hiện phù hợp ở mẫu. Nếu c **không có trong mẫu**, cần dịch đủ xa để c không còn nằm trong vị trí vừa mismatch của mẫu.
+Idea: if `c` can appear in a later match and has an occurrence to the left of the mismatch, align `c` with a suitable occurrence in the pattern. If `c` **does not appear in the pattern**, shift far enough so `c` no longer sits under the mismatching pattern region.
 
-Bản cài dùng **vị trí cuối cùng trên toàn mẫu**, không phải chỉ tìm ở tiền tố P[0..j). Nếu last[c]>j, biểu thức có thể âm; ta chặn dưới bằng 1. Điều này có thể kém mạnh hơn bảng last phụ thuộc j nhưng vẫn **an toàn** và rất dễ tiền xử lý.
+This implementation uses the **rightmost occurrence in the entire pattern**, rather than searching only prefix `P[0..j)`. If `last[c]>j`, the difference can be negative, so we clamp below at `1`. That is weaker than a `j`-dependent last-occurrence table, yet still **safe** and very simple to preprocess.
 
-## 5. Bad-character: ví dụ nhảy ba vị trí
+## 5. Bad-Character: Example Jumping Three Positions
 
-Xét:
+Consider:
 
 ~~~text
 T = "ZZZABC"
@@ -116,10 +116,10 @@ P = "ABC"
 s=0:
 text:    Z Z Z A B C
 pattern: A B C
-             ^ mismatch ngay tại j=2
+             ^ immediate mismatch at j=2
 ~~~
 
-Tại j=2, P[2]='C' khác T[2]='Z'. Z không xuất hiện trong P nên last['Z']=−1.
+At `j=2`, `P[2]='C'` differs from `T[2]='Z'`. `Z` does not occur in `P`, so `last['Z']=−1`.
 
 ~~~text
 badShift = j - last['Z']
@@ -127,112 +127,112 @@ badShift = j - last['Z']
          = 3.
 ~~~
 
-Vì vậy dịch mẫu từ **s=0 sang s=3**, thay vì thử s=1 và s=2. Tại s=3, P khớp trọn đoạn "ABC".
+Hence we shift from **`s=0` to `s=3`**, skipping `s=1` and `s=2`. At `s=3`, `P` matches `"ABC"` completely.
 
 ~~~text
-Vị trí tìm được: [3].
-Số lần căn chỉnh thực sự kiểm tra: 2.
+Found positions: [3].
+Alignments actually checked: 2.
 ~~~
 
-Ví dụ này làm rõ lợi ích chủ yếu của Boyer–Moore: **không cần đọc/so những cửa sổ đã được chứng minh không thể khớp**. Tuy nhiên nếu văn bản có nhiều ký tự xuất hiện thường xuyên gần cuối mẫu, bad-character có thể chỉ gợi ý dịch 1.
+This illustrates Boyer–Moore's main benefit: **windows proven impossible are never inspected**. Conversely, if the text consists of characters appearing frequently near the end of the pattern, bad-character may only suggest shifting by 1.
 
-## 6. Cách xây last occurrence trong Java
+## 6. Building Last Occurrence in Java
 
-Một vòng lặp trên P từ trái sang phải đủ để ghi lại vị trí cuối cùng:
+One left-to-right pass over `P` records the rightmost index:
 
 ~~~text
-last = map từ ký tự -> chỉ số.
+last = map from character -> index.
 
 for i = 0..m-1:
     last[P[i]] = i.
 ~~~
 
-Mỗi lần gán ghi đè vị trí trước đó, nên sau vòng lặp last[c] là chỉ số lớn nhất có P[index]=c.
+Each assignment overwrites earlier positions, so after the loop `last[c]` holds the largest index where `P[index]=c`.
 
-Bản Java dùng **HashMap<Character,Integer>** để không cấp phát một bảng lớn cho toàn bộ 65.536 đơn vị UTF-16 nếu mẫu chỉ chứa vài ký tự. Khi gặp ký tự c chưa xuất hiện trong mẫu:
+The Java version uses **`HashMap<Character,Integer>`** so we do not allocate a table for all 65,536 UTF-16 units when the pattern has only a few characters. For any character `c` absent from the pattern:
 
 ~~~text
 last.getOrDefault(c,-1) = -1.
 ~~~
 
-Trong mô hình HashMap thông thường, tiền xử lý cần thời gian và bộ nhớ kỳ vọng **O(m)**. Nếu bảng chữ cái nhỏ và đã biết, có thể dùng mảng last[Σ] được khởi tạo −1, chi phí **O(m+Σ)** thời gian và O(Σ) bộ nhớ.
+Under standard HashMap assumptions, preprocessing takes expected **O(m)** time and space. For a small known alphabet, an array `last[Σ]` initialized to `−1` costs **O(m+Σ)** time and O(Σ) space.
 
-## 7. Quy tắc hậu tố tốt: dùng phần đã khớp
+## 7. Good-Suffix Rule: Exploiting the Matched Portion
 
-Giả sử quá trình so từ phải sang trái đã khớp một hậu tố không rỗng:
+Suppose right-to-left comparison matched a non-empty suffix:
 
 ~~~text
-P[j+1..m) đã bằng T[s+j+1..s+m),
-nhưng P[j] khác T[s+j].
+P[j+1..m) equals T[s+j+1..s+m),
+but P[j] differs from T[s+j].
 ~~~
 
-Gọi S=P[j+1..m) là **good suffix**. Ta không muốn căn mẫu mới ở những vị trí khiến S không thể khớp với đoạn văn bản vừa biết là S. Có hai khả năng hữu ích:
+Call `S=P[j+1..m)` the **good suffix**. We do not want to shift the pattern to any position where `S` cannot align with the text segment just verified to be `S`. Two cases apply:
 
-1. Trong P có một **lần xuất hiện khác của S về phía trái**. Ta thử căn lần xuất hiện ấy tới đoạn văn bản đã khớp. Trong phiên bản **strong good suffix**, còn xét ký tự đứng trước lần xuất hiện đó để không chọn một căn chỉnh mà ký tự vừa gây mismatch chắc chắn lại không khớp.
-2. Nếu không có lần xuất hiện nguyên S phù hợp, căn **hậu tố dài nhất của S** đồng thời là **tiền tố của P** tới cuối đoạn văn bản đã khớp; phần S còn lại nằm ngoài cửa sổ mẫu mới.
+1. Another **occurrence of `S` exists farther left in `P`**. Shift to align that occurrence with the matched text slice. In the **strong good-suffix** variant, also check the character preceding that occurrence so we do not pick an alignment where the already-known mismatching character is bound to fail again.
+2. If no suitable copy of full `S` exists, align the **longest suffix of `S`** that is also a **prefix of `P`** with the end of the matched text slice; the rest of `S` falls past the left of the new pattern window.
 
-Như vậy quy tắc good-suffix tận dụng **cấu trúc tự lặp của mẫu**, thay vì chỉ dùng ký tự văn bản tại mismatch. Nó có ích ngay cả khi ký tự gây mismatch vốn xuất hiện ở nhiều nơi trong P.
+Thus the good-suffix rule leverages **self-repetition inside the pattern**, rather than only the mismatching text character. It remains helpful even when the mismatching character occurs everywhere in `P`.
 
-## 8. Border, prefix và suffix là gì?
+## 8. What Are Borders, Prefixes, and Suffixes?
 
-Một **prefix** của chuỗi là đoạn bắt đầu ở vị trí 0; **suffix** là đoạn kết thúc ở vị trí m−1. **Border** là một chuỗi vừa là prefix vừa là suffix; khi nói **proper border**, border không được bằng toàn bộ chuỗi.
+A **prefix** of a string starts at index `0`; a **suffix** ends at index `m−1`. A **border** is a string that is both a prefix and a suffix; a **proper border** cannot equal the entire string.
 
-Ví dụ:
+Example:
 
 ~~~text
 P = "ABAB"
 
-Các proper border:
-"A..."?  "A" không phải suffix của "ABAB".
-"AB" là prefix và cũng là suffix.
+Proper borders:
+"A..."?  "A" is not a suffix of "ABAB".
+"AB" is both a prefix and a suffix.
 
-Longest proper border = "AB", độ dài 2.
+Longest proper border = "AB", length 2.
 ~~~
 
-Khi vừa tìm được một full match của P="ABAB", ta có thể dịch mẫu **m−2=2** vị trí để suffix "AB" của lần khớp cũ thẳng hàng với prefix "AB" của lần kế. Điều này giữ lại cơ hội xuất hiện trùng phần:
+Right after finding a full match of `P="ABAB"`, we can shift the pattern by **`m−2=2`** positions so the old match's suffix `"AB"` aligns with the next alignment's prefix `"AB"`. This preserves overlapping occurrences:
 
 ~~~text
 T = "ABABAB"
 P = "ABAB"
 
-Khớp tại s=0 và s=2.
+Matches at s=0 and s=2.
 ~~~
 
-Nếu sau full match luôn dịch đúng m=4, ta **bỏ lỡ** occurrence tại s=2. Ngược lại, nếu mẫu không có proper border, dịch đủ m sau full match vẫn an toàn vì không có cách chồng lấn thành một full match mới.
+Always shifting by `m=4` after a full match would **miss** the occurrence at `s=2`. Conversely, if a pattern has no non-empty proper border, shifting by `m` after a full match is safe because no overlapping match is possible.
 
-## 9. Quy tắc good-suffix mạnh (strong good suffix)
+## 9. Strong Good-Suffix Rule
 
-Khi mismatch tại j, ta biết phần S=P[j+1..m) khớp. Nếu tìm thấy một bản sao của S nằm trước vị trí j+1 trong mẫu, ứng viên dịch có thể mang phần S ấy trùng với văn bản đã khớp.
+On a mismatch at `j`, `S=P[j+1..m)` matched. If a copy of `S` occurs before index `j+1` in the pattern, a candidate shift can align that `S` with the matched text.
 
-Nhưng nếu **ký tự đứng trước bản sao S ấy bằng P[j]**, thì lần căn chỉnh mới sẽ đối chiếu cùng một ký tự mẫu với ký tự văn bản đã biết khác P[j]. Căn chỉnh đó cũng chắc chắn mismatch ngay và có thể **bỏ qua**.
+However, if the **character immediately preceding that copy of `S` equals `P[j]`**, the new alignment would compare that same pattern character against the text character already known to differ from `P[j]`. That alignment is guaranteed to fail immediately and can be **skipped**.
 
-Đây là khác biệt trực giác giữa bản **strong** và bản good-suffix “yếu”: phiên bản mạnh tránh một số căn chỉnh thừa bằng cách xét ký tự đứng trước occurrence của suffix.
+That is the intuition separating the **strong** rule from the “weak” good-suffix rule: the strong rule avoids doomed shifts by checking the character preceding the suffix copy.
 
-Nếu không có bản sao phù hợp, lựa chọn an toàn là căn **một suffix của S trùng prefix của P**. Các giá trị dịch có thể được tiền xử lý thành bảng **shift[0..m]** để lúc tìm kiếm truy cập O(1).
+If no valid copy exists, the safe choice aligns **a suffix of `S` with a prefix of `P`**. All shift distances can be precomputed into **`shift[0..m]`** for O(1) lookup during search:
 
 ~~~text
-Mismatch tại chỉ số j:
+Mismatch at index j:
     goodShift = shift[j+1].
 
-Khớp toàn bộ mẫu:
+Full pattern match:
     fullMatchShift = shift[0].
 ~~~
 
-Chỉ số **j+1** là rất quan trọng: hậu tố đã khớp bắt đầu tại vị trí j+1, không phải j. Truy cập shift[j] thay cho shift[j+1] là một lỗi off-by-one dễ làm bỏ qua occurrence.
+Index **`j+1`** is critical: the matched suffix begins at `j+1`, not `j`. Accessing `shift[j]` instead of `shift[j+1]` is an off-by-one bug that can easily skip valid occurrences.
 
-## 10. Tiền xử lý good-suffix bằng border positions
+## 10. Good-Suffix Preprocessing via Border Positions
 
-Bản Java dùng một kỹ thuật phổ biến của **strong good-suffix preprocessing**, gồm hai mảng:
+The Java implementation uses a standard **strong good-suffix preprocessing** technique with two arrays:
 
 ~~~text
-border[i] : vị trí bắt đầu border kế tiếp phù hợp
-            với suffix bắt đầu tại i, hoặc sentinel m+1.
+border[i] : starting index of the next suitable border
+            for the suffix starting at i, or sentinel m+1.
 
-shift[i]  : khoảng dịch an toàn đã tính cho
-            trường hợp hậu tố bắt đầu ở i.
+shift[i]  : safe shift distance computed when the
+            matched suffix starts at i.
 ~~~
 
-**Pha 1:** đi từ phải sang trái, xây liên kết border, và khi một border không thể tiếp tục mở rộng vì ký tự không khớp, gán khoảng dịch strong good-suffix vào shift[j] nếu ô đó chưa có giá trị.
+**Phase 1:** moving right to left, build border links; whenever a border cannot extend because characters differ, record the strong good-suffix shift in `shift[j]` if unset.
 
 ~~~text
 i = m; j = m+1
@@ -248,7 +248,7 @@ while i > 0:
     border[i] = j
 ~~~
 
-**Pha 2:** các giá trị shift còn bằng 0 được lấp bằng dịch chuyển theo **proper border** thích hợp, tức khớp suffix của văn bản đã xác nhận với prefix của P.
+**Phase 2:** fill any remaining `0` entries in `shift` using the appropriate **proper border**, aligning a suffix of the verified text with a prefix of `P`.
 
 ~~~text
 j = border[0]
@@ -260,11 +260,11 @@ for k = 0..m:
         j = border[j]
 ~~~
 
-Pha 1 tìm cơ hội phù hợp khi có bản sao good suffix khác ở bên trái; pha 2 xử lý trường hợp còn lại và full match. Với m>0, mọi shift[k] cuối cùng là **số nguyên dương**, không có bước dịch 0. Hai pha sử dụng border-chain để tránh so đi so lại suffix từ đầu; tiền xử lý **O(m)** theo phân tích amortized tiêu chuẩn.
+Phase 1 handles cases where another copy of the good suffix lies to the left; Phase 2 fills remaining entries and the full-match shift. For `m>0`, every `shift[k]` ends up strictly **positive**, never zero. Both phases follow border chains to avoid re-comparing suffixes from scratch; preprocessing runs in **O(m)** by standard amortized analysis.
 
-## 11. Kết hợp hai quy tắc dịch mẫu
+## 11. Combining Both Shift Rules
 
-Khi mismatch tại j, sau khi đã so khớp phần P[j+1..m), ta tính:
+On a mismatch at `j` after matching `P[j+1..m)`, compute:
 
 ~~~text
 badShift  = j - last[T[s+j]].
@@ -275,128 +275,128 @@ nextShift = max(1, badShift, goodShift).
 s = s + nextShift.
 ~~~
 
-Nếu ký tự T[s+j] chưa xuất hiện trong mẫu, last=-1. Nếu đã khớp toàn bộ P thì **không còn mismatch j** và phải dùng nhánh riêng:
+If `T[s+j]` does not occur in the pattern, `last=-1`. If the entire `P` matched, there is **no mismatch `j`** and the full-match branch applies:
 
 ~~~text
-Ghi nhận vị trí s.
+Record position s.
 s = s + shift[0].
 ~~~
 
-Một lưu ý tinh tế: **badShift và goodShift đều là khoảng dịch an toàn theo điều kiện riêng của chúng**; khi một quy tắc chứng minh không thể có full match ở các vị trí trước bước dịch của nó, chọn bước lớn hơn sẽ không bỏ qua match hợp lệ. Bản Java thêm max với 1 để tránh lặp vô hạn do badShift≤0.
+Subtle point: **both `badShift` and `goodShift` are safe shifts under their own conditions**; whenever a rule proves no full match can exist prior to its shift distance, picking the larger shift skips no valid match. The Java code clamps with `max(1, ...)` to prevent infinite loops when `badShift≤0`.
 
-Đừng cộng badShift và goodShift. Cộng hai khoảng dịch **không được chứng minh an toàn** và có thể nhảy qua một occurrence thật. Cũng không được dùng chỉ goodShift khi full match mà mặc định bằng m, vì mẫu tự chồng lấn như "ABA" cần bước dịch ngắn hơn.
+Never add `badShift` and `goodShift`. Their sum **is not proven safe** and can jump right over a true occurrence. Also do not replace the full-match shift with `m` by default, since self-overlapping patterns like `"ABA"` require a shorter shift.
 
-## 12. So sánh hành vi với các ví dụ
+## 12. Behavior Across Examples
 
-| Văn bản T | Mẫu P | Vị trí khớp | Lý do đáng chú ý |
+| Text `T` | Pattern `P` | Match Positions | Notable Reason |
 | --- | --- | --- | --- |
-| HERE IS A SIMPLE EXAMPLE | EXAMPLE | [17] | Trường hợp tìm chuỗi kinh điển |
-| ABABA | ABA | [0,2] | Hai occurrence chồng lấn |
-| AAAAAA | AAA | [0,1,2,3] | Border dài, dịch 1 sau full match |
-| ZZZABC | ABC | [3] | Bad-character cho bước nhảy 3 |
-| BANANANA | ANA | [1,3,5] | Nhiều kết quả chồng lấn |
-| Chuỗi rỗng | A | [] | Mẫu dài hơn văn bản |
-| ab | Mẫu rỗng | [0,1,2] | Quy ước mỗi ranh giới là một kết quả |
+| HERE IS A SIMPLE EXAMPLE | EXAMPLE | [17] | Classic string-search example |
+| ABABA | ABA | [0,2] | Two overlapping occurrences |
+| AAAAAA | AAA | [0,1,2,3] | Long border, shifts by 1 after full match |
+| ZZZABC | ABC | [3] | Bad-character yields jump of 3 |
+| BANANANA | ANA | [1,3,5] | Multiple overlapping matches |
+| Empty string | A | [] | Pattern longer than text |
+| ab | Empty string | [0,1,2] | Convention: every boundary is a match |
 
-Các vị trí là **0-based UTF-16 offsets**. Chương trình in trực tiếp một số ví dụ và kiểm tra những ví dụ còn lại bằng oracle ngây thơ.
+Positions are **0-based UTF-16 offsets**. The program prints several examples directly and checks the rest against a naive oracle.
 
-**Đặc biệt với mẫu toàn ký tự trùng nhau:** mẫu "AAA" có proper border "AA", nên shift[0]=1. Nếu dùng dịch 3 sau mỗi lần khớp, ta sẽ bỏ sót các match tại s=1,2,3.
+**Note on single-character repeated patterns:** `"AAA"` has proper border `"AA"`, so `shift[0]=1`. Shifting by 3 after each match would miss `s=1,2,3`.
 
-## 13. Chứng minh trực giác của bad-character shift
+## 13. Intuitive Proof of the Bad-Character Shift
 
-Giả sử tại căn chỉnh s, ký tự văn bản c=T[s+j] khác P[j]. Muốn có một lần khớp hoàn toàn ở căn chỉnh mới s+d, với d>0, nếu vị trí văn bản s+j vẫn nằm trong cửa sổ mẫu mới (tức d≤j), ký tự c phải được mẫu mới đặt vào vị trí j−d.
+Suppose at alignment `s`, text character `c=T[s+j]` differs from `P[j]`. For a complete match at a shifted alignment `s+d` (`d>0`), if text position `s+j` still falls inside the new pattern window (i.e., `d≤j`), character `c` must align with `P[j−d]`.
 
-Vậy nếu P không có c ở bất kỳ vị trí nào phía **trái j** đủ gần, các dịch d nhỏ sẽ không thể đem lại full match. Việc đặt d≥j−last[c] là an toàn với bảng last occurrence toàn mẫu; nếu last[c]>j thì bước biểu thức không dương và ta chỉ dịch 1.
+Thus if `P` has no `c` anywhere to the **left of `j`** close enough, smaller shifts `d` cannot yield a full match. Setting `d≥j−last[c]` is safe with the full-pattern last-occurrence table; if `last[c]>j`, the expression is non-positive and we simply shift by `1`.
 
-Ví dụ last[c]=−1: với mọi 1≤d≤j, ký tự c vẫn nằm bên dưới một ký tự nào đó của P, nhưng P không có c ở đâu cả; không thể khớp. Vì vậy có thể dịch j+1.
+For example, when `last[c]=−1`: for all `1≤d≤j`, character `c` still sits under some character of `P`, yet `P` contains no `c` anywhere; no match is possible. Hence we can safely shift by `j+1`.
 
-Cơ chế chứng minh không dựa vào việc “ký tự xấu nên nhảy xa” như một mẹo thuộc lòng, mà dựa vào **loại bỏ mọi căn chỉnh không thể thỏa ký tự đã biết**. Các bước lớn hơn cũng không bỏ qua nghiệm vì chúng chỉ vượt qua những điểm bắt đầu vừa được loại trừ.
+The proof does not rely on “bad character means jump far” as a magic trick, but on **ruling out every alignment incompatible with the known character**. Taking a larger shift from the other rule skips no match either because it only jumps past alignments already ruled out.
 
-## 14. Chứng minh trực giác của strong good-suffix shift
+## 14. Intuitive Proof of the Strong Good-Suffix Shift
 
-Giả sử P[j+1..m) đã khớp với đoạn văn bản bên phải, nhưng tại j có mismatch. Bất cứ căn chỉnh nào dịch ít hơn khoảng do good-suffix chọn mà vẫn định tạo full match sẽ phải **căn một phần của hậu tố vừa biết** với các vị trí trong P.
+Suppose `P[j+1..m)` matched the text slice on the right, and a mismatch occurred at `j`. Any alignment shifting by less than the good-suffix distance that hopes to match completely must **align part of the known suffix** with positions inside `P`.
 
-Nếu căn đủ cả S, phần trùng mẫu cần là một occurrence khác của S ở phía trái. Trong **strong rule**, bản sao có ký tự đứng trước giống P[j] cũng bị loại vì ký tự văn bản tại mismatch đã khác P[j]. Nếu không còn bản sao đầy đủ phù hợp, chỉ có thể giữ một **suffix của S** làm prefix của P tại căn chỉnh mới. Border-chain giúp tìm phần suffix/prefix dài nhất có thể.
+If all of `S` stays inside the window, the aligned portion of `P` must be another occurrence of `S` to the left. Under the **strong rule**, any copy preceded by a character equal to `P[j]` is also ruled out because the text character at the mismatch differs from `P[j]`. If no valid full copy remains, only a **suffix of `S`** can serve as a prefix of `P` in the new alignment. The border chain locates the longest such suffix/prefix pair.
 
-Do đó các vị trí căn chỉnh nhỏ hơn goodShift đều mâu thuẫn với **nội dung đã khớp hoặc ký tự mismatch**. Không có match thật nào bị bỏ qua. Sau full match, cùng lập luận dùng **longest proper border** để cho phép các match chồng lấn.
+Therefore every alignment smaller than `goodShift` contradicts **either the matched suffix or the mismatching character**. No true match is missed. After a full match, the same reasoning uses the **longest proper border** to preserve overlapping matches.
 
-Lưu ý đây là giải thích cấu trúc của quy tắc; **tính đúng của bảng shift** dựa trên bất biến của quá trình tiền xử lý border và strong shift, và được kiểm thử độc lập nhiều trường hợp trong mã. Không nên tự hoán đổi công thức shift của hai biến thể good-suffix khác nhau khi chưa kiểm chứng lại các bất biến.
+Note this is a structural explanation of the rule; **exactness of the `shift` table** rests on the invariants of border and strong-shift preprocessing and is verified independently in the test suite. Never swap shift formulas between different good-suffix variants without re-verifying all invariants.
 
-## 15. Tại sao dùng cả bad-character và good-suffix?
+## 15. Why Combine Both Bad-Character and Good-Suffix?
 
-Hai quy tắc sử dụng **hai loại chứng cứ khác nhau**:
+The two rules exploit **two different pieces of evidence**:
 
-- Bad-character biết **ký tự c tại vị trí mismatch** có ở đâu trong mẫu.
-- Good-suffix biết **một đoạn dài ở cuối mẫu đã khớp** và mẫu có những border/occurrence nào.
+- Bad-character uses **where mismatching text character `c`** appears in the pattern.
+- Good-suffix uses **the matched suffix at the end of the pattern** and the pattern's borders/occurrences.
 
-Có trường hợp c hoàn toàn không nằm trong P nên badShift lớn; có trường hợp c xuất hiện nhiều nơi nên badShift nhỏ nhưng goodShift lại lớn nhờ cấu trúc hậu tố. Ngược lại, goodShift đôi khi chỉ là 1 còn bad-character giúp bỏ qua một đoạn lớn.
+Sometimes `c` is completely absent from `P`, giving a large `badShift`; sometimes `c` appears everywhere so `badShift` is tiny while `goodShift` is large from suffix structure. Conversely, `goodShift` can be 1 while bad-character skips a large chunk.
 
-Kết hợp max của hai dịch chuyển tận dụng quy tắc mạnh hơn tại từng mismatch. **Không có bảo đảm mỗi bước sẽ dịch nhiều hơn 1**: với mẫu tự lặp hoặc chuỗi chứa ký tự rất thường xuyên, có thể dịch 1 nhiều lần.
+Taking the `max` of both shifts exploits whichever evidence is stronger at each mismatch. **There is no guarantee every step shifts by more than 1**: on self-repeating patterns or texts dominated by frequent characters, shifts of 1 can occur repeatedly.
 
-Cần phân biệt **tổng số phép so ký tự**, **số lần căn chỉnh cửa sổ** và **chi phí tiền xử lý**. Boyer–Moore có thể có rất ít alignments nhưng tại mỗi alignment vẫn phải so nhiều ký tự từ phải sang trái.
+Distinguish **total character comparisons**, **window alignment count**, and **preprocessing cost**. Boyer–Moore may visit very few alignments yet still compare many characters right-to-left at each alignment.
 
-## 16. Độ phức tạp: điều gì được bảo đảm?
+## 16. Complexity: What Is Actually Guaranteed?
 
-Gọi n=độ dài văn bản, m=độ dài mẫu, k=số occurrence được trả.
+Let `n` = text length, `m` = pattern length, `k` = number of returned occurrences.
 
-**Tiền xử lý:**
+**Preprocessing:**
 
 ~~~text
-last occurrence với HashMap:
-  thời gian kỳ vọng O(m), bộ nhớ O(m).
+last occurrence with HashMap:
+  expected O(m) time, O(m) space.
 
 Strong good-suffix preprocessing:
-  thời gian O(m), bộ nhớ O(m).
+  O(m) time, O(m) space.
 ~~~
 
-**Tìm kiếm:** mỗi bước tăng start ít nhất 1, nên số alignments nhiều nhất n−m+1 khi 1≤m≤n. Tại mỗi alignment, có thể phải so tối đa m ký tự, dẫn tới **cận trên dễ chứng minh O(nm)** cho bản cài đặt đơn giản này; cộng thêm O(k) để lưu k vị trí kết quả. Trên dữ liệu thuận lợi, mỗi mismatch xảy ra ngay ký tự cuối và khoảng dịch có thể lớn gần m, số lần căn chỉnh ít, thường **sublinear theo n** về số ký tự thật sự đem so.
+**Searching:** each step advances `start` by at least 1, so there are at most `n−m+1` alignments when `1≤m≤n`. Each alignment can inspect up to `m` characters, giving a **straightforward proven upper bound of O(nm)** for this basic implementation, plus O(k) to store `k` positions. On favorable inputs where mismatches occur immediately at the right end and shifts are nearly `m`, alignment counts are small, often yielding **sublinear** character inspections relative to `n`.
 
-Tổng bộ nhớ của matcher (không kể văn bản đầu vào) là O(m) cho bảng bad-character, border và shift, cộng O(k) cho kết quả. Bộ đếm alignments và comparisons là long.
+Total matcher space (excluding input text) is O(m) for the bad-character map, `border`, and `shift` tables, plus O(k) for results. Both `alignments` and `comparisons` counters use `long`.
 
-Có những phân tích cận chặt hơn cho các biến thể Boyer–Moore hoàn chỉnh, bao gồm xử lý khi mẫu tự lặp và kỹ thuật **Galil** để tránh so lại đoạn đã biết. Vì bản Java ở đây **không** cài Galil rule, ta chỉ sử dụng **cận trên O(nm) an toàn** thay vì khẳng định vô điều kiện rằng mọi cài Boyer–Moore đều đạt O(n+m) trên mọi input.
+Tighter bounds exist for complete Boyer–Moore variants, including handling periodic patterns via the **Galil rule** to avoid re-comparing known slices. Because the Java code here **does not** implement the Galil rule, we state the **safe O(nm) upper bound** instead of claiming unconditionally that every Boyer–Moore implementation runs in O(n+m) on all inputs.
 
-## 17. Boyer–Moore so với KMP, Horspool và Rabin–Karp
+## 17. Boyer–Moore vs. KMP, Horspool, and Rabin–Karp
 
-| Thuật toán | Ý tưởng chính | Ưu điểm / điều cần biết |
+| Algorithm | Main Idea | Strengths / Caveats |
 | --- | --- | --- |
-| Naive | Thử mọi s, so trực tiếp mẫu | Cài dễ, không tiền xử lý, O(nm) worst-case |
-| KMP | Prefix-function/failure links giữ tiến bộ so khớp | O(n+m) worst-case, đọc văn bản tiến từng ký tự |
-| Boyer–Moore đầy đủ | So từ phải sang trái, dùng bad-character và good-suffix | Thường bỏ qua nhiều alignments, có tiền xử lý và code phức tạp hơn |
-| Boyer–Moore–Horspool | Chủ yếu dùng dịch dựa trên ký tự ở cuối cửa sổ | Đơn giản, thực tế phổ biến, không phải cùng bảng strong good-suffix |
-| Rabin–Karp | Hash các cửa sổ và so lại khi hash bằng | Hữu ích cho nhiều mẫu/cửa sổ, cần xử lý collision |
-| Aho–Corasick | Automaton trie với failure links | Phù hợp tìm nhiều mẫu đồng thời, khác bài một mẫu |
+| Naive | Try every `s`, compare pattern directly | Easy to code, no preprocessing, O(nm) worst-case |
+| KMP | Prefix-function/failure links retain progress | O(n+m) worst-case, scans text one character forward |
+| Full Boyer–Moore | Right-to-left scan, bad-character & good-suffix | Often skips many alignments; heavier preprocessing/code |
+| Boyer–Moore–Horspool | Shifts primarily from window's last text char | Simpler, practically popular; not the strong good-suffix table |
+| Rabin–Karp | Hash windows and verify on equality | Useful for multiple patterns/windows; must handle collisions |
+| Aho–Corasick | Trie automaton with failure links | Suited for simultaneous multi-pattern search |
 
-KMP có bảo đảm tuyến tính đơn giản hơn để trình bày, còn Boyer–Moore thường có hiệu quả tốt khi mẫu dài và bảng chữ cái đa dạng. Nếu chỉ tìm **một lần** trong Java, phương thức String.indexOf có thể được tối ưu sâu bởi JDK và đáng dùng thay vì tự viết, trừ khi bài tập yêu cầu chính thuật toán Boyer–Moore hoặc cần các thống kê/cơ chế riêng.
+KMP has a simpler linear-time guarantee to prove, whereas Boyer–Moore often shines with longer patterns and diverse alphabets. For a **single lookup** in Java, `String.indexOf` is heavily optimized by the JDK and worth using unless Boyer–Moore itself or custom instrumentation is required.
 
-Đừng nhầm **Horspool** với việc “cài Boyer–Moore nhưng bỏ hẳn good-suffix” mà vẫn giữ nguyên mọi công thức; Horspool có quy tắc dịch và chỉ số xét ký tự văn bản **cụ thể** của nó.
+Do not confuse **Horspool** with “Boyer–Moore minus good-suffix” while keeping all formulas unchanged; Horspool has its own **specific** shift rule and inspected text position.
 
-## 18. Các trường hợp biên cần quyết định từ đầu
+## 18. Edge Cases to Decide Upfront
 
-**Mẫu rỗng:** về mặt chuỗi, mẫu rỗng xuất hiện tại mọi **ranh giới** từ 0 đến n; bản Java quy định trả [0,1,...,n]. Vì số kết quả là n+1, có thể rất lớn khi văn bản dài; một API production có thể chọn chỉ trả số lượng hoặc streaming kết quả.
+**Empty pattern:** formally, an empty pattern occurs at every **boundary** from `0` to `n`; our Java implementation returns `[0,1,...,n]`. Since `n+1` results can be large on huge texts, a production API may opt to return only a count or stream matches.
 
-**Văn bản rỗng, mẫu khác rỗng:** không có cửa sổ s hợp lệ, trả []. Mẫu dài hơn văn bản cũng trả [] mà không cần đọc text.
+**Empty text, non-empty pattern:** no valid window `s`, return `[]`. A pattern longer than the text also returns `[]` without reading text characters.
 
-**Mẫu có dấu hoặc chữ hoa/thường:** so khớp **chính xác từng đơn vị UTF-16**; 'A' khác 'a', 'é' khác 'e', và dạng Unicode tổ hợp có thể khác dạng dựng sẵn ngay cả khi nhìn giống nhau. Nếu nghiệp vụ cần không phân biệt hoa/thường hoặc chuẩn hóa Unicode, hãy chuẩn hóa **cả text và pattern** và hiểu rằng việc chuẩn hóa có thể làm thay đổi offset cần báo về chuỗi gốc.
+**Accented or cased patterns:** matching compares **exact UTF-16 code units**; `'A'` differs from `'a'`, `'é'` differs from `'e'`, and decomposed Unicode differs from precomposed forms even when visually identical. If business logic requires case-insensitivity or Unicode normalization, normalize **both text and pattern** and remember normalization can shift offsets relative to the original string.
 
-**Emoji và surrogate pair:** Java String.length đếm đơn vị UTF-16; emoji như 😊 thường chiếm hai char. Trong ví dụ "A😊B😊", hai occurrence của mẫu "😊" có offset **[1,4]** theo UTF-16. Nếu cần trả số lượng Unicode code points hoặc grapheme clusters, phải thay đổi mô hình ký tự/đánh chỉ số, không đơn giản diễn giải offset char thành offset code point.
+**Emoji and surrogate pairs:** Java `String.length` counts UTF-16 units; an emoji like `😊` typically takes two `char`s. In `"A😊B😊"`, the two occurrences of `"😊"` have UTF-16 offsets **[1,4]**. If code-point or grapheme-cluster counts are required, change the character/indexing model rather than interpreting `char` offsets as code-point offsets.
 
-**Overlaps:** "ABABA"/"ABA" trả [0,2], không chỉ [0]. **Mẫu toàn một ký tự:** "AAAAAA"/"AAA" trả [0,1,2,3]. Hai bài này phát hiện lỗi full-match shift hay xảy ra.
+**Overlaps:** `"ABABA"`/`"ABA"` returns `[0,2]`, not just `[0]`. **All-identical-character patterns:** `"AAAAAA"`/`"AAA"` returns `[0,1,2,3]`. These two cases catch common full-match shift bugs.
 
-## 19. Mã Java 17+ có thể chạy độc lập
+## 19. Standalone Java 17+ Implementation
 
-Chương trình **BoyerMooreShifts.java** bao gồm:
+Program **`BoyerMooreShifts.java`** includes:
 
-- Constructor nhận mẫu String không null, tạo bảng **last occurrence** và hai mảng **border/shift** của strong good-suffix.
-- **preprocessStrongGoodSuffix** với hai pha xây border và bù các dịch chuyển còn trống.
-- **search(text)**: duyệt cửa sổ căn chỉnh; so từ cuối mẫu, chọn max(1,badShift,goodShift) khi mismatch; dùng shift[0] sau full match.
-- **SearchResult**: danh sách vị trí và hai bộ đếm **alignments / comparisons**, đều được ghi từ quá trình tìm kiếm, giúp phân biệt số cửa sổ và số phép so.
-- **naive**: oracle hoàn toàn độc lập, thử từng vị trí bằng String.regionMatches thay vì dùng bảng dịch.
-- **verify**: vét cạn cặp text/pattern trên bảng chữ cái nhị phân, random seed, Unicode, overlaps, input rỗng và null.
-- **Bảo vệ tràn chỉ số start:** trước khi cộng một khoảng dịch vào start, so với số vị trí cửa sổ còn lại; nếu bước nhảy vượt maxStart thì dừng. Do đó không cộng start quá giới hạn int trong phép dịch.
+- Constructor taking a non-null `String` pattern, building the **last occurrence** map and **`border`/`shift`** tables for strong good-suffix.
+- **`preprocessStrongGoodSuffix`** with two phases building borders and filling remaining shifts.
+- **`search(text)`**: scans alignment windows; compares from the pattern end, takes `max(1,badShift,goodShift)` on mismatch, and uses `shift[0]` after a full match.
+- **`SearchResult`**: position list plus **`alignments` / `comparisons`** counters recorded during search to distinguish window count from comparison count.
+- **`naive`**: completely independent oracle testing every position with `String.regionMatches` instead of shift tables.
+- **`verify`**: exhaustive binary text/pattern pairs, seeded random tests, Unicode, overlaps, empty inputs, and `null` rejections.
+- **`start` overflow guard:** before adding a shift distance to `start`, compares against remaining window distance; breaks if the jump exceeds `maxStart`. This prevents `int` overflow on shift addition.
 
-**Hợp đồng:** so khớp phân biệt chữ hoa/thường, chính xác các đơn vị UTF-16; vị trí trả 0-based; kết quả gồm toàn bộ occurrences có thể chồng lấn; null bị từ chối bằng IllegalArgumentException. Kết quả trả danh sách bất biến qua List.copyOf. Constructor và search có thể được gọi với mẫu rỗng, khi ấy trả mọi biên 0..n theo quy ước đã chốt.
+**Contract:** case-sensitive, exact UTF-16 code-unit matching; 0-based positions; all overlapping occurrences returned; `null` rejected with `IllegalArgumentException`. Returned position lists are immutable via `List.copyOf`. Both constructor and `search` accept empty patterns, returning all boundaries `0..n` per the convention.
 
-Mã **không** dùng regex, không cài đặt Aho–Corasick hay chỉ gọi String.indexOf để lấy đáp án; hai quy tắc Boyer–Moore được hiện thực trực tiếp.
+The code does **not** use regex, Aho–Corasick, or delegate to `String.indexOf`; both Boyer–Moore rules are implemented directly.
 
 ~~~java
 import java.util.*;
@@ -633,14 +633,14 @@ public final class BoyerMooreShifts {
 }
 ~~~
 
-Lưu mã trên thành tệp **BoyerMooreShifts.java**, sau đó chạy bằng Java 17 hoặc mới hơn:
+Save the code above as **`BoyerMooreShifts.java`**, then run with Java 17 or newer:
 
 ~~~bash
 javac BoyerMooreShifts.java
 java BoyerMooreShifts
 ~~~
 
-**Stdout chính xác quan sát được khi chương trình chạy thành công:**
+**Exact stdout observed when the program succeeds:**
 
 ~~~text
 EXAMPLE: [17]
@@ -654,121 +654,121 @@ Seeded UTF-16 text/pattern pairs: 3000 PASS
 Overlaps, Unicode, empty and invalid cases: PASS
 ~~~
 
-Dòng "Bad-character jump" cho thấy chỉ có **hai lần căn chỉnh** ở s=0 và s=3 trong T="ZZZABC" với P="ABC". Các dòng PASS được in sau khi toàn bộ so sánh với oracle ngây thơ đã hoàn tất.
+The `"Bad-character jump"` line shows only **two alignments** at `s=0` and `s=3` for `T="ZZZABC"` and `P="ABC"`. The `PASS` lines print after all comparisons against the naive oracle finish.
 
-## 20. Kiểm thử vét cạn 129.921 cặp text/pattern
+## 20. Exhaustive Testing of 129,921 Text/Pattern Pairs
 
-Tạo mọi chuỗi nhị phân gồm các ký tự 'A' và 'B', với:
+Generate every binary string over `'A'` and `'B'`, with:
 
 ~~~text
-Độ dài text n = 0..9:
-  số text = 2^0 + ... + 2^9
-          = 2^10 - 1
-          = 1023.
+Text length n = 0..9:
+  text count = 2^0 + ... + 2^9
+             = 2^10 - 1
+             = 1023.
 
-Độ dài pattern m = 0..6:
-  số pattern = 2^0 + ... + 2^6
-             = 2^7 - 1
-             = 127.
+Pattern length m = 0..6:
+  pattern count = 2^0 + ... + 2^6
+                = 2^7 - 1
+                = 127.
 
-Số cặp test = 1023 * 127 = 129921.
+Test pairs = 1023 * 127 = 129921.
 ~~~
 
-Mọi cặp được chạy bằng:
+Every pair is executed by both:
 
-1. **BoyerMooreShifts** dùng cả bảng last và strong good-suffix.
-2. **Oracle naive** duyệt tất cả vị trí, kiểm tra chính xác bằng String.regionMatches.
+1. **`BoyerMooreShifts`** using both the `last` table and strong good-suffix.
+2. **Naive oracle** scanning every position and checking exactness via `String.regionMatches`.
 
-Hai danh sách kết quả phải **bằng nhau hoàn toàn**, gồm số lượng, thứ tự và các vị trí overlap. Nhờ có cả pattern rỗng và text rỗng, phép vét cạn kiểm tra phần lớn tình huống biên của mô hình chỉ số UTF-16. Nhiều chuỗi lặp như "AAAAAA" cũng nằm trong tập test.
+Both result lists must **match completely**, including count, order, and overlapping positions. Because empty patterns and empty texts are included, exhaustive testing covers most edge cases of the UTF-16 index model. Highly repetitive strings like `"AAAAAA"` are included as well.
 
-Thử vét cạn nhỏ **không phải chứng minh toán học** cho mọi mẫu dài vô hạn, nhưng là một công cụ QA tốt vì phát hiện các lỗi dịch quá xa, border sai hoặc xử lý full match thiếu overlap mà vài ví dụ đơn lẻ dễ bỏ qua.
+Small exhaustive tests **are not a mathematical proof** for arbitrarily long patterns, yet serve as strong QA because they catch over-shifting, broken borders, or missing overlaps after full matches that isolated examples miss.
 
-## 21. Kiểm thử 3.000 cặp ngẫu nhiên và trường hợp Unicode
+## 21. Testing 3,000 Random Pairs and Unicode Cases
 
-Chương trình dùng **Random(3722026L)** tạo 3.000 cặp:
+The program uses **`Random(3722026L)`** to generate 3,000 pairs:
 
 ~~~text
-text length ngẫu nhiên 0..60;
-pattern length ngẫu nhiên 0..18;
+random text length 0..60;
+random pattern length 0..18;
 alphabet = {'a','b','Z','é','0'}.
 ~~~
 
-Cách sinh này kiểm tra:
+This generator tests:
 
-- Văn bản dài/ngắn khác nhau, kể cả text ngắn hơn pattern.
-- Chữ hoa và chữ thường, chữ có dấu.
-- Ký tự lặp nhiều, các border xuất hiện ngẫu nhiên.
-- Mẫu không nằm trong text hoặc xuất hiện nhiều lần.
-- Overlaps và bad-character trùng/không trùng mẫu.
+- Long and short texts, including texts shorter than patterns.
+- Uppercase, lowercase, and accented characters.
+- Repeated characters and randomly occurring borders.
+- Patterns absent from the text or appearing multiple times.
+- Overlaps and bad characters both inside and outside the pattern.
 
-Ngoài ra các ca biên được thử trực tiếp: emoji với UTF-16 surrogate pair, chuỗi "café café", pattern có chữ hoa phân biệt, "BANANANA"/"ANA", "AAAAAA"/"AAA", "ABABABAB"/"ABAB", text rỗng, pattern rỗng, mẫu dài hơn text và đối số null.
+Additional explicit edge cases test: emoji with UTF-16 surrogate pairs, `"café café"`, case-sensitive patterns, `"BANANANA"`/`"ANA"`, `"AAAAAA"`/`"AAA"`, `"ABABABAB"`/`"ABAB"`, empty text, empty pattern, pattern longer than text, and `null` arguments.
 
-Mỗi test so danh sách vị trí của Boyer–Moore với **oracle naive**, đồng thời dùng String.startsWith ở các kết quả oracle để xác nhận mỗi vị trí thực sự tạo một occurrence. Bộ đếm alignments/comparisons phải không âm.
+Every test compares Boyer–Moore's position list with the **naive oracle**, and also checks `String.startsWith` on oracle positions to confirm each position truly yields an occurrence. `alignments`/`comparisons` counters must be non-negative.
 
-## 22. Chứng minh tính đúng toàn thuật toán
+## 22. Full Algorithm Correctness Proof
 
-Bất biến tại đầu mỗi vòng lặp: **mọi vị trí bắt đầu nhỏ hơn start đã được xét hoặc loại trừ bằng một quy tắc dịch an toàn**; mọi kết quả khớp ở các vị trí đó đã được ghi.
+Invariant at the start of each loop iteration: **every start position smaller than `start` has been checked or safely eliminated by a valid shift rule**; all matches at those positions have been recorded.
 
-- Nếu so hết m ký tự, đoạn T[start..start+m) khớp P nên ghi start. shift[0] dựa trên proper border ngăn bỏ lỡ các occurrence chồng lấn.
-- Nếu mismatch tại j, bad-character và strong good-suffix đều dựa trên chứng cứ đã biết (ký tự mismatch và hậu tố đã khớp) để loại các vị trí tiếp theo không thể là full match. Chọn khoảng dịch an toàn lớn hơn và ít nhất 1 bảo toàn bất biến.
-- Mỗi vòng tăng start ít nhất 1, nên quá trình kết thúc sau hữu hạn alignments (với m>0, tối đa n−m+1 căn chỉnh).
-- Khi start vượt n−m, không còn vị trí bắt đầu hợp lệ chưa xử lý; các vị trí đã ghi chính xác là mọi occurrence của P trong T.
+- If all `m` characters match, `T[start..start+m)` equals `P`, so `start` is recorded. `shift[0]` based on the proper border prevents missing overlapping occurrences.
+- On mismatch at `j`, both bad-character and strong good-suffix rely on known evidence (mismatching character and matched suffix) to rule out intermediate positions that cannot form a full match. Picking the larger safe shift clamped at `1` preserves the invariant.
+- Each iteration increases `start` by at least `1`, so termination is guaranteed in finitely many alignments (for `m>0`, at most `n−m+1` alignments).
+- Once `start` exceeds `n−m`, no valid unexamined start positions remain; recorded positions are exact occurrences of `P` in `T`.
 
-Trường hợp m=0 được xử lý riêng theo quy ước match mọi ranh giới 0..n, nên thuật toán không truy cập P[m−1] với m=0. Trường hợp m>n bỏ qua vòng lặp và trả [].
+The `m=0` case is handled separately per the all-boundaries `0..n` convention, so `P[m−1]` is never accessed when `m=0`. The `m>n` case skips the loop and returns `[]`.
 
-**Phần cần chứng minh kỹ nhất** khi tự cài biến thể mới chính là an toàn của bảng good-suffix. Nếu thay công thức tiền xử lý, nhất thiết phải kiểm tra bất biến border và những vị trí được bỏ qua; không nên suy luận rằng “chọn dịch lớn nhất” luôn đúng với **mọi bảng dịch tùy ý**.
+**The trickiest part to prove carefully** when writing a custom variant is the safety of the good-suffix table. Changing preprocessing formulas requires re-verifying the border invariants and skipped shifts; never assume “picking the max shift” holds for **arbitrary unverified shift tables**.
 
-## 23. Lỗi phổ biến khi viết Boyer–Moore
+## 23. Common Mistakes When Writing Boyer–Moore
 
-1. **So từ trái qua phải** nhưng lại áp dụng công thức dịch của bản so phải qua trái, khiến lập luận chứng minh không còn đúng.
-2. **Dùng nhầm last[c] là lần xuất hiện đầu** chứ không phải cuối.
-3. **Dùng last[c]=0 cho ký tự không tồn tại**, khiến bad-character dịch ít hơn và dễ rối với ký tự ở index 0.
-4. **Tính badShift từ vị trí trong text** s+j thay vì chỉ số mẫu j.
-5. **Không chặn dưới 1** khi last[c]>j, khiến bước dịch âm hoặc 0 và lặp vô hạn.
-6. **Tính goodShift=shift[j]** thay vì shift[j+1] tại mismatch.
-7. **Cộng badShift và goodShift** thay vì lấy max của hai khoảng dịch đã được chứng minh an toàn.
-8. **Không phân biệt hậu tố đã khớp với hậu tố còn chưa so**, làm bảng good-suffix mất ý nghĩa.
-9. **Không xét ký tự đứng trước occurrence của suffix trong strong rule**, tạo bảng dịch yếu hơn hoặc xử lý sai khi ghép công thức.
-10. **Không lấp các ô shift=0** ở pha border thứ hai.
-11. **Sau full match luôn dịch m**, bỏ sót occurrences chồng lấn.
-12. **Sau full match luôn dịch 1**, đúng về kết quả nhưng bỏ phí dữ liệu border và làm yếu hiệu quả.
-13. **Không xét pattern rỗng**, gây charAt(-1) hoặc vòng lặp vô hạn.
-14. **Không xét pattern dài hơn text**, gây index out of bounds.
-15. **Mặc định một char là một code point Unicode**, khiến offset emoji bị diễn giải sai.
-16. **Nhầm chữ hoa/thường và Unicode normalization**, tạo kết quả không đúng yêu cầu sản phẩm.
-17. **Coi hash map last là luôn O(1) worst-case tuyệt đối**, bỏ qua giả thiết amortized/trung bình.
-18. **Khẳng định mọi biến thể Boyer–Moore luôn O(n+m)** mà không nêu thuật toán cụ thể, quy tắc phụ và điều kiện.
-19. **Chỉ thử mẫu không lặp**, không phát hiện bug của border/overlap.
-20. **Kiểm tra chỉ ví dụ có một match**, bỏ qua nhiều match và no match.
-21. **Lấy String.indexOf làm phần lõi rồi tuyên bố đã cài Boyer–Moore**, dù không hề áp dụng các quy tắc dịch.
-22. **Không kiểm chứng bằng oracle độc lập**, khiến một lỗi trong bảng dịch có thể im lặng bỏ qua kết quả.
-23. **Không giữ nguyên mẫu dùng lại cho nhiều văn bản**, khiến tốn tiền xử lý lặp nếu mẫu cố định trong một hệ thống tìm kiếm.
-24. **Không phân biệt match position và alignment count**, hiểu sai tối ưu hiệu năng từ vài kết quả in ra.
+1. **Comparing left to right** while applying shift formulas meant for right-to-left comparison, invalidating the proof.
+2. **Storing the first occurrence in `last[c]`** instead of the last occurrence.
+3. **Initializing missing characters to `last[c]=0`**, making bad-character shifts smaller and confusing them with index 0.
+4. **Computing `badShift` from text index `s+j`** rather than pattern index `j`.
+5. **Forgetting to clamp below at `1`** when `last[c]>j`, yielding non-positive shifts and infinite loops.
+6. **Setting `goodShift=shift[j]`** instead of `shift[j+1]` on mismatch.
+7. **Adding `badShift` and `goodShift`** instead of taking the `max` of two individually safe shifts.
+8. **Failing to distinguish the matched suffix from the uncompared prefix**, invalidating the good-suffix table.
+9. **Ignoring the character preceding a suffix copy in the strong rule**, producing a weaker or broken shift table.
+10. **Failing to fill remaining `shift=0` entries** in the second border phase.
+11. **Always shifting by `m` after a full match**, missing overlapping occurrences.
+12. **Always shifting by `1` after a full match**, producing correct results while wasting border info and reducing efficiency.
+13. **Not handling empty patterns**, causing `charAt(-1)` or infinite loops.
+14. **Not handling patterns longer than the text**, causing index-out-of-bounds errors.
+15. **Assuming one `char` is one Unicode code point**, misinterpreting emoji offsets.
+16. **Mishandling case sensitivity and Unicode normalization**, breaking product requirements.
+17. **Assuming `HashMap` `last` lookup is strict worst-case O(1)**, ignoring expected/amortized assumptions.
+18. **Claiming all Boyer–Moore variants are always O(n+m)** without specifying the exact variant, auxiliary rules, and conditions.
+19. **Testing only non-repeating patterns**, missing border/overlap bugs.
+20. **Testing only single-match examples**, omitting multi-match and zero-match cases.
+21. **Delegating to `String.indexOf` and claiming it is Boyer–Moore**, without implementing any shift rules.
+22. **Failing to cross-check against an independent oracle**, allowing shift-table bugs to drop results silently.
+23. **Rebuilding pattern tables for every text** instead of reusing the preprocessed matcher across texts.
+24. **Conflating match positions with alignment counts**, misreading performance gains from printed output.
 
-## 24. Bài tập thực hành và mở rộng
+## 24. Practice and Extension Exercises
 
-**Bài 1 — Last occurrence:** với mẫu "EXAMPLE", lập bảng last cho tất cả ký tự của mẫu và ký tự Z không có trong mẫu. Xác định badShift khi mismatch tại j=5 đối với X và đối với Z.
+**Exercise 1 — Last occurrence:** for pattern `"EXAMPLE"`, build the `last` table for all characters in the pattern plus `'Z'` absent from it. Determine `badShift` on mismatch at `j=5` for `'X'` and for `'Z'`.
 
-**Bài 2 — Nhảy bad-character:** chạy tay "ZZZABC"/"ABC": ghi từng lần căn chỉnh, mismatch tại j và độ dịch. Vì sao vị trí 1 và 2 chắc chắn không phải match?
+**Exercise 2 — Bad-character jump:** trace `"ZZZABC"`/`"ABC"` by hand: record each alignment, mismatch `j`, and shift distance. Why can positions 1 and 2 never match?
 
-**Bài 3 — Overlap:** với "ABABA"/"ABA", giải thích longest proper border của mẫu và vì sao fullMatchShift=2. Với "AAAAAA"/"AAA", giải thích fullMatchShift=1.
+**Exercise 3 — Overlaps:** for `"ABABA"`/`"ABA"`, explain the pattern's longest proper border and why `fullMatchShift=2`. For `"AAAAAA"`/`"AAA"`, explain why `fullMatchShift=1`.
 
-**Bài 4 — Good suffix:** thử một mẫu có lặp hậu tố như "ABAB". Liệt kê các proper border; giải thích trường hợp sau full match và một mismatch xảy ra sau khi đã khớp suffix.
+**Exercise 4 — Good suffix:** try a pattern with repeating suffixes such as `"ABAB"`. List its proper borders; explain both the full-match case and a mismatch occurring after matching a suffix.
 
-**Bài 5 — Strong vs weak:** tạo một mẫu mà suffix S có nhiều occurrence về trái nhưng ký tự đứng trước một occurrence giống ký tự P[j] vừa mismatch. Vì sao strong rule có thể loại căn chỉnh ấy?
+**Exercise 5 — Strong vs. weak:** construct a pattern where suffix `S` has multiple occurrences to the left, yet one occurrence is preceded by a character equal to mismatching `P[j]`. Why can the strong rule skip that alignment?
 
-**Bài 6 — Cài độc lập:** tự viết last occurrence bằng int[65536] chứa −1, so với HashMap<Character,Integer>. Ghi rõ thời gian khởi tạo và bộ nhớ; kiểm thử cặp chuỗi nhiều dấu tiếng Việt.
+**Exercise 6 — Independent implementation:** replace `HashMap<Character,Integer>` with `int[65536]` filled with `−1`. Compare initialization time and memory; test string pairs with Vietnamese diacritics.
 
-**Bài 7 — Oracle:** sinh mọi text n≤9 và mẫu m≤6 trên bảng chữ cái {A,B}; đối chiếu danh sách match của Boyer–Moore với brute force. Tính chính xác số cặp test.
+**Exercise 7 — Oracle:** generate all texts `n≤9` and patterns `m≤6` over `{A,B}`; cross-check Boyer–Moore matches against brute force. Compute the exact number of test pairs.
 
-**Bài 8 — Chỉ một kết quả:** sửa search trả vị trí đầu tiên thay vì danh sách; so với String.indexOf của Java. Giải thích tại sao một API trả “tất cả match” có thể cần bộ nhớ O(k).
+**Exercise 8 — First match only:** modify `search` to return the first position instead of a list; compare with Java's `String.indexOf`. Explain why an API returning “all matches” can require O(k) space.
 
-**Bài 9 — Unicode:** tìm emoji "😊" trong "A😊B😊", nêu rõ offset UTF-16 [1,4] và cách đổi sang chỉ số code point nếu ứng dụng yêu cầu; kiểm tra các dấu Unicode dạng tổ hợp.
+**Exercise 9 — Unicode:** search for emoji `"😊"` in `"A😊B😊"`, state the UTF-16 offsets `[1,4]` and how to convert to code-point indices if required; test combining Unicode marks.
 
-**Bài 10 — So sánh hiệu năng:** đo alignments và comparisons trên văn bản ngẫu nhiên với bảng chữ cái lớn và văn bản rất nhiều A. So với naive và KMP, thử nhiều n,m/seed thay vì kết luận từ một mẫu.
+**Exercise 10 — Performance comparison:** measure alignments and comparisons on random text with a large alphabet vs. text with many `A`s. Compare against naive and KMP across multiple `n,m`/seeds rather than concluding from one input.
 
-**Bài 11 — Horspool:** cài riêng bản Boyer–Moore–Horspool với bảng shift thích hợp và giải thích sự khác biệt so với strong good-suffix. Tránh lấy nguyên bảng shift[j+1] từ chương trình này để thay vào Horspool.
+**Exercise 11 — Horspool:** implement Boyer–Moore–Horspool separately with its own shift table and explain how it differs from strong good-suffix. Do not reuse `shift[j+1]` from this program unchanged inside Horspool.
 
-**Bài 12 — Galil:** tìm hiểu ý tưởng ghi nhớ phần đoạn văn bản đã chứng minh khớp khi mẫu tự lặp. Giải thích vì sao có thể tránh so lại một số ký tự sau những bước dịch liên tiếp.
+**Exercise 12 — Galil:** study the idea of remembering previously verified text slices on periodic patterns. Explain how re-comparing already-verified characters can be avoided across consecutive shifts.
 
-**Kết luận:** Boyer–Moore tìm kiếm mẫu bằng cách so **từ phải sang trái**, dùng **bad-character** để tận dụng ký tự gây mismatch và **good-suffix** để tận dụng phần cuối mẫu đã khớp. Hai khoảng dịch an toàn được kết hợp bằng **max**, còn sau full match phải dùng **shift[0]** thay vì luôn nhảy m để không bỏ sót overlap. Tính đúng dựa trên chứng minh không thể có occurrence ở các vị trí bị loại; hiệu năng phụ thuộc mẫu và văn bản. Khi triển khai Java cần nhất quán **UTF-16 offsets**, xử lý chuỗi rỗng và kiểm thử trên nhiều mẫu có border, chồng lấn, ký tự lặp và Unicode.
+**Conclusion:** Boyer–Moore searches for patterns by comparing **right to left**, using **bad-character** to exploit the mismatching text character and **good-suffix** to exploit the matched pattern suffix. Both safe shifts combine via **`max`**, while after a full match **`shift[0]`** must be used instead of jumping `m` to preserve overlaps. Correctness rests on proving no occurrence can exist at eliminated positions; performance depends on pattern and text structure. In Java implementations, maintain consistent **UTF-16 offsets**, handle empty strings, and test thoroughly across patterns with borders, overlaps, repeated characters, and Unicode.

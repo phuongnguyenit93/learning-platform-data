@@ -1,45 +1,45 @@
-# Điều kiện NX, XX, GT và LT khi đặt thời hạn
+# NX, XX, GT, and LT Conditions When Setting Expiration
 
-## 1. Đặt TTL có điều kiện giải quyết vấn đề gì?
+## 1. What Problem Does Conditional TTL Solve?
 
-Redis là hệ thống dữ liệu khóa–giá trị được dùng cho cache, phiên đăng nhập, bộ đếm, hàng đợi và nhiều trạng thái có vòng đời ngắn. Với các cấu trúc String, Hash, Set, Sorted Set và Streams, Redis cho phép gắn **thời điểm hết hạn** với một khóa. Khi thời điểm đó đã qua, khóa không còn được xem là hợp lệ và Redis có thể xóa khóa thông qua cơ chế hết hạn thụ động hoặc chủ động.
+Redis is a key–value data store used for caches, login sessions, counters, queues, and many short-lived states. Across String, Hash, Set, Sorted Set, and Streams structures, Redis allows attaching an **expiration timestamp** to a key. Once that timestamp has passed, the key is no longer considered valid and Redis can remove it via passive or active expiration.
 
-Đặt TTL đơn giản bằng `EXPIRE key seconds` dễ hiểu, nhưng có tình huống ứng dụng **chỉ muốn đặt TTL nếu chưa có**, **chỉ muốn thay TTL hiện có**, **chỉ gia hạn** hoặc **chỉ rút ngắn**. Nếu bỏ qua điều kiện, một lệnh đến muộn có thể vô tình thay đổi chính sách vòng đời của khóa.
+Setting a simple TTL with `EXPIRE key seconds` is easy to understand, but there are cases where an application **only wants to set a TTL if none exists**, **only wants to update an existing TTL**, **only wants to extend**, or **only wants to shorten**. Without conditions, a late-arriving command can accidentally override the key's lifecycle policy.
 
-Ví dụ: hai service cùng xử lý một phiên đăng nhập. Service A muốn tăng thời hạn hoạt động còn 20 phút; service B nhận tín hiệu khóa phiên và muốn rút thời hạn xuống 30 giây. Nếu cả hai chỉ gọi `EXPIRE` vô điều kiện, kết quả có thể phụ thuộc lệnh nào đến sau. Redis cung cấp các tùy chọn điều kiện để ứng dụng diễn đạt đúng quy tắc cập nhật thời hạn ngay trong **một lệnh nguyên tử trên server**.
+For example: two services process the same login session. Service A wants to extend active lifetime to 20 minutes; Service B receives a session-lock signal and wants to shorten the lifetime to 30 seconds. If both simply call unconditional `EXPIRE`, the outcome can depend on whichever command arrives last. Redis provides conditional options so applications can express exact expiration-update rules inside **one atomic command on the server**.
 
-Các tùy chọn trọng tâm:
+Core options:
 
-| Tùy chọn | Ý nghĩa ngắn gọn | Câu hỏi cần trả lời |
+| Option | Brief meaning | Question to answer |
 |---|---|---|
-| `NX` | Chỉ đặt thời hạn nếu khóa **chưa có thời hạn hết hạn** | Khóa đang tồn tại mà chưa có TTL phải không? |
-| `XX` | Chỉ đặt thời hạn nếu khóa **đã có thời hạn hết hạn** | Khóa hiện có expiry phải không? |
-| `GT` | Chỉ đặt nếu thời điểm hết hạn mới **muộn hơn** thời điểm hiện tại | Có thực sự gia hạn không? |
-| `LT` | Chỉ đặt nếu thời điểm hết hạn mới **sớm hơn** thời điểm hiện tại | Có thực sự rút ngắn không? |
+| `NX` | Set expiration only if the key **has no expiration yet** | Does the key exist without a TTL? |
+| `XX` | Set expiration only if the key **already has an expiration** | Does the key currently have an expiry? |
+| `GT` | Set only if the new expiration is **later than** the current time | Does it genuinely extend the lifetime? |
+| `LT` | Set only if the new expiration is **earlier than** the current time | Does it genuinely shorten the lifetime? |
 
-**Điểm dễ nhầm:** `NX` của `EXPIRE` **không** có nghĩa “chỉ khi khóa chưa tồn tại”. Nó có nghĩa “chỉ khi khóa **đã tồn tại nhưng chưa có expiry**”. Đây là sự khác biệt với `NX` của lệnh `SET`.
+**Common confusion:** `NX` on `EXPIRE` does **not** mean "only if the key does not exist". It means "only if the key **already exists and has no expiry**". This differs from `NX` on `SET`.
 
-Bài này tập trung vào ngữ nghĩa và cách dùng bốn điều kiện khi đặt thời hạn. Những vấn đề liên quan như tính nguyên tử, đặt TTL lúc tạo khóa, Java client, replication và Redis Cluster được đề cập tại những nơi ảnh hưởng trực tiếp đến lựa chọn điều kiện.
+This lesson focuses on the semantics and usage of the four expiration conditions. Related topics such as atomicity, setting TTL at key creation, Java clients, replication, and Redis Cluster are covered where they directly affect condition choice.
 
-## 2. Trạng thái TTL cần biết trước khi dùng NX, XX, GT, LT
+## 2. TTL States You Need to Know Before Using NX, XX, GT, LT
 
-Trên Redis, trạng thái thời hạn của một khóa có thể chia thành ba trường hợp:
+In Redis, a key's expiration state falls into three cases:
 
 ~~~text
-                 Khóa đang được tra cứu
+                 Key being looked up
                          |
                 +--------+--------+
                 |                 |
-           Không tồn tại       Đang tồn tại
+          Does not exist       Exists
                 |                 |
              TTL = -2       +-----+-----+
                             |           |
-                        Có expiry   Không expiry
+                       Has expiry    No expiry
                             |           |
                         TTL >= 0     TTL = -1
 ~~~
 
-Sử dụng các lệnh:
+Using commands:
 
 ~~~redis
 EXISTS key
@@ -47,17 +47,17 @@ TTL key
 PTTL key
 ~~~
 
-- `EXISTS` cho biết khóa có tồn tại tại thời điểm kiểm tra không.
-- `TTL` trả thời gian còn lại tính bằng giây.
-- `PTTL` trả thời gian còn lại tính bằng mili giây.
-- `TTL`/`PTTL` trả `-1` nếu khóa tồn tại nhưng không có expiry.
-- `TTL`/`PTTL` trả `-2` nếu khóa không tồn tại.
+- `EXISTS` indicates whether the key exists at check time.
+- `TTL` returns remaining time in seconds.
+- `PTTL` returns remaining time in milliseconds.
+- `TTL`/`PTTL` returns `-1` if the key exists without an expiry.
+- `TTL`/`PTTL` returns `-2` if the key does not exist.
 
-Khi Redis lưu TTL, về bản chất nó quản lý **mốc thời gian hết hạn tuyệt đối**, với độ phân giải mili giây trên các phiên bản hiện đại. `EXPIRE key 60` nghĩa là đặt một mốc hết hạn xấp xỉ 60 giây sau thời điểm Redis thực thi lệnh, không phải tạo một bộ đếm riêng ở ứng dụng.
+When Redis stores a TTL, it fundamentally manages an **absolute expiration timestamp**, at millisecond resolution on modern versions. `EXPIRE key 60` means setting an expiration timestamp roughly 60 seconds after Redis executes the command, not running a separate timer in the application.
 
-### Tạo ba trạng thái trong redis-cli
+### Creating All Three States in redis-cli
 
-Các ví dụ sau dành cho Redis thử nghiệm:
+The following examples are for a test Redis instance:
 
 ~~~redis
 SET lab:expiry:persistent "A"
@@ -67,17 +67,17 @@ TTL lab:expiry:persistent
 # (integer) -1
 
 TTL lab:expiry:volatile
-# Một số giây còn lại, gần 120
+# Remaining seconds, close to 120
 
 TTL lab:expiry:missing
-# (integer) -2 nếu khóa chưa được tạo
+# (integer) -2 if the key has not been created
 ~~~
 
-Một số kết quả TTL thay đổi ngay khi chạy vì thời gian trôi qua. Khi cần so sánh chính xác theo mili giây, dùng `PTTL` và tránh kỳ vọng thời hạn luôn giữ nguyên giữa hai phép đo.
+Some TTL results change immediately as you run them because time passes. When millisecond-accurate comparisons are needed, use `PTTL` and avoid expecting the expiration to stay identical across two measurements.
 
-## 3. Cú pháp và phạm vi hỗ trợ phiên bản
+## 3. Syntax and Version Support Scope
 
-Từ Redis **7.0**, các lệnh đặt thời hạn thông dụng hỗ trợ tùy chọn điều kiện:
+Starting in Redis **7.0**, common expiration commands support conditional options:
 
 ~~~text
 EXPIRE key seconds [NX | XX | GT | LT]
@@ -86,36 +86,36 @@ EXPIREAT key unix-time-seconds [NX | XX | GT | LT]
 PEXPIREAT key unix-time-milliseconds [NX | XX | GT | LT]
 ~~~
 
-Trong đó:
+Where:
 
-- `EXPIRE` và `PEXPIRE` đặt thời hạn tương đối tính từ lúc lệnh được xử lý.
-- `EXPIREAT` và `PEXPIREAT` đặt thời điểm hết hạn tuyệt đối theo Unix timestamp.
-- `NX`, `XX`, `GT`, `LT` kiểm tra điều kiện trên **trạng thái expiry hiện có** trước khi thay đổi.
-- Giá trị trả về thường là `1` nếu thao tác đặt thời hạn được thực hiện, `0` nếu không thực hiện được vì khóa không tồn tại hoặc không thỏa điều kiện.
+- `EXPIRE` and `PEXPIRE` set a relative expiration from when the command is processed.
+- `EXPIREAT` and `PEXPIREAT` set an absolute expiration timestamp as a Unix timestamp.
+- `NX`, `XX`, `GT`, `LT` evaluate the condition against the **existing expiry state** before modifying it.
+- The return value is typically `1` if the expiration was updated, or `0` if it was not applied because the key does not exist or did not meet the condition.
 
-Ví dụ:
+Examples:
 
 ~~~redis
 EXPIRE lab:expiry:persistent 300 NX
 PEXPIRE lab:expiry:volatile 120000 GT
 ~~~
 
-Đối với Redis trước 7.0, các tùy chọn này không có sẵn dưới cùng cú pháp. Cần xác nhận phiên bản server; nếu nghiệp vụ thực sự cần cập nhật TTL có điều kiện trên phiên bản cũ, có thể dùng Lua script để kiểm tra và cập nhật trên server trong cùng một lần thực thi.
+On Redis versions prior to 7.0, these options are unavailable under this syntax. Verify the server version; if business logic truly requires conditional TTL updates on an older version, a Lua script can check and update on the server in a single execution.
 
-### Những tổ hợp tùy chọn hợp lệ
+### Valid Option Combinations
 
-Trong Redis hỗ trợ các tùy chọn này, `NX` không kết hợp với `GT` hoặc `LT`; `GT` và `LT` cũng đối nghịch nhau nên không dùng chung. `XX` có thể kết hợp với `GT` hoặc `LT` khi muốn yêu cầu khóa **đã có expiry** trước khi so sánh mốc thời gian, ví dụ:
+In Redis versions supporting these options, `NX` cannot be combined with `GT` or `LT`; `GT` and `LT` also oppose each other and cannot be used together. `XX` can be combined with `GT` or `LT` when you want to require that the key **already has an expiry** before comparing timestamps, for example:
 
 ~~~redis
 EXPIRE key 300 XX GT
 EXPIRE key 30 XX LT
 ~~~
 
-Không nên truyền đồng thời những điều kiện mâu thuẫn rồi hy vọng Redis tự chọn một ý nghĩa. Cú pháp và khả năng hỗ trợ của thư viện Java cũng phải khớp phiên bản Redis đang chạy.
+Do not pass conflicting conditions simultaneously and expect Redis to pick one interpretation. Your Java library's syntax and support must also match the running Redis version.
 
-## 4. NX: chỉ đặt thời hạn cho khóa chưa có expiry
+## 4. NX: Set Expiration Only for Keys Without an Expiry
 
-**`EXPIRE key seconds NX`** thành công khi khóa **đã tồn tại và chưa có thời gian hết hạn**. Nếu khóa đã có TTL, nó giữ nguyên expiry cũ. Nếu khóa không tồn tại, Redis không tạo khóa mới.
+**`EXPIRE key seconds NX`** succeeds when the key **already exists and has no expiration time**. If the key already has a TTL, it preserves the old expiry. If the key does not exist, Redis does not create a new key.
 
 ~~~redis
 SET lab:nx:profile "user-42"
@@ -126,16 +126,16 @@ EXPIRE lab:nx:profile 600 NX
 # (integer) 1
 
 TTL lab:nx:profile
-# Gần 600
+# Close to 600
 
 EXPIRE lab:nx:profile 60 NX
 # (integer) 0
 
 TTL lab:nx:profile
-# Vẫn gần thời hạn trước; không bị đổi về 60
+# Still near the previous expiration; not reset to 60
 ~~~
 
-Thử với khóa không tồn tại:
+Testing with a non-existent key:
 
 ~~~redis
 EXPIRE lab:nx:missing 600 NX
@@ -145,42 +145,42 @@ EXISTS lab:nx:missing
 # (integer) 0
 ~~~
 
-Tình huống sử dụng: một khóa ban đầu được tạo qua lệnh khác, sau đó ứng dụng muốn **gắn TTL một lần** mà không vô tình kéo dài thời gian sống ở các lần xử lý tiếp theo.
+Use case: a key was initially created by another command, and the application wants to **attach a TTL once** without accidentally extending lifetime on subsequent operations.
 
-### NX của EXPIRE khác NX của SET
+### EXPIRE NX Differs from SET NX
 
-| Lệnh | “NX” kiểm tra điều gì? | Khi nào dùng? |
+| Command | What does "NX" check? | When to use? |
 |---|---|---|
-| `SET key value NX EX 60` | **Khóa chưa tồn tại** | Chỉ tạo khóa mới và đặt TTL cùng lúc |
-| `EXPIRE key 60 NX` | **Khóa tồn tại nhưng chưa có expiry** | Gắn TTL cho khóa hiện hữu chưa có hạn |
+| `SET key value NX EX 60` | **Key does not exist yet** | Create a new key and set TTL atomically together |
+| `EXPIRE key 60 NX` | **Key exists but has no expiry** | Attach a TTL to an existing key that has no expiration |
 
-Ví dụ:
+Example:
 
 ~~~redis
 SET lab:nx:job "pending" NX EX 60
 ~~~
 
-Nếu khóa chưa tồn tại, thao tác tạo giá trị **và** đặt TTL là một lệnh nguyên tử. Với bài toán “chỉ tạo khi chưa có”, dùng một lệnh `SET ... NX EX` phù hợp hơn chuỗi `EXISTS`, `SET`, `EXPIRE NX`.
+If the key does not exist yet, creating the value **and** setting the TTL is a single atomic command. For "create only if absent", a single `SET ... NX EX` command is better than a sequence of `EXISTS`, `SET`, `EXPIRE NX`.
 
-**Không dùng `EXPIRE NX` để bảo vệ việc tạo khóa**: nó không làm cho lệnh tạo giá trị trước đó trở nên nguyên tử cùng thao tác TTL.
+**Do not use `EXPIRE NX` to guard key creation**: it does not make a prior value-creation command atomic with the TTL operation.
 
-## 5. XX: chỉ thay thời hạn nếu khóa đã có expiry
+## 5. XX: Change Expiration Only If the Key Already Has an Expiry
 
-**`EXPIRE key seconds XX`** thành công khi khóa tồn tại và **đã có thời hạn hết hạn**. Điều kiện này không so sánh hạn mới dài hơn hay ngắn hơn; nếu khóa đã có expiry, hạn mới có thể kéo dài hoặc rút ngắn.
+**`EXPIRE key seconds XX`** succeeds when the key exists and **already has an expiration time**. This condition does not check whether the new expiration is longer or shorter; as long as the key has an expiry, the new expiration can extend or shorten it.
 
 ~~~redis
 SET lab:xx:session "active" EX 300
 
 EXPIRE lab:xx:session 600 XX
 # (integer) 1
-# Phiên có thời hạn gần 600 giây kể từ lần gọi này
+# Session now expires roughly 600 seconds from this call
 
 EXPIRE lab:xx:session 30 XX
 # (integer) 1
-# Phiên bị rút xuống gần 30 giây
+# Session shortened to roughly 30 seconds
 ~~~
 
-Với khóa đang tồn tại nhưng không có TTL:
+With an existing key that has no TTL:
 
 ~~~redis
 SET lab:xx:persistent "data"
@@ -194,29 +194,29 @@ TTL lab:xx:persistent
 # (integer) -1
 ~~~
 
-`XX` phù hợp khi ứng dụng chỉ muốn cập nhật các khóa đã thuộc chế độ “có hạn”, tránh vô tình đặt TTL cho dữ liệu được thiết kế tồn tại không giới hạn.
+`XX` fits when an application only wants to update keys already in "expiring" mode, avoiding accidentally adding a TTL to data designed to exist indefinitely.
 
-Tuy nhiên, `XX` **không bảo đảm chỉ gia hạn**. Hai tiến trình đều gọi `EXPIRE ... XX` với các thời lượng khác nhau vẫn có thể ghi đè thời hạn của nhau. Nếu chính sách yêu cầu “chỉ kéo dài”, phải dùng thêm điều kiện `GT` phù hợp.
+However, `XX` **does not guarantee extension-only updates**. Two processes both calling `EXPIRE ... XX` with different durations can still overwrite each other's expiration. If policy requires "extend only", combine with `GT` as appropriate.
 
-## 6. GT: chỉ chấp nhận thời điểm hết hạn muộn hơn
+## 6. GT: Accept Only a Later Expiration Timestamp
 
-**`EXPIRE key seconds GT`** cập nhật expiry khi mốc hết hạn mới **lớn hơn** mốc đang có. Mục tiêu là tránh lệnh đặt thời hạn ngắn làm rút ngắn một hạn dài hơn đã được thiết lập.
+**`EXPIRE key seconds GT`** updates the expiry when the new expiration timestamp is **greater than** the current one. The goal is to prevent a command with a short duration from shortening a longer expiration that was already set.
 
 ~~~redis
 SET lab:gt:cache "value" EX 60
 
 EXPIRE lab:gt:cache 180 GT
 # (integer) 1
-# Hạn mới muộn hơn hạn gần 60 giây trước đó
+# New expiration is later than the previous ~60-second expiration
 
 EXPIRE lab:gt:cache 30 GT
 # (integer) 0
-# Không được rút ngắn hạn về 30 giây
+# Not shortened to 30 seconds
 ~~~
 
-### Trường hợp đặc biệt: khóa không có expiry
+### Special Case: Key Without an Expiry
 
-Redis coi khóa **không có thời hạn hết hạn** như có thời hạn **vô hạn** khi xét `GT` và `LT`:
+Redis treats a key **without an expiration time** as having an **infinite** expiration when evaluating `GT` and `LT`:
 
 ~~~redis
 SET lab:gt:persistent "value"
@@ -230,42 +230,42 @@ TTL lab:gt:persistent
 # (integer) -1
 ~~~
 
-Vì một hạn hữu hạn không thể **muộn hơn vô hạn**, `GT` không thể đặt TTL lần đầu cho khóa đang không có expiry. Đây là lỗi thiết kế thường gặp khi code giả định “GT sẽ đặt thời hạn nếu khóa mới chưa có TTL”.
+Because a finite expiration cannot be **later than infinity**, `GT` cannot set a TTL for the first time on a key with no expiry. This is a common design mistake when code assumes "`GT` will set a TTL if the key has none yet".
 
-Nếu mong muốn “chỉ gia hạn khi khóa đang có hạn”, có thể viết rõ ý định bằng `EXPIRE key seconds XX GT` trên phiên bản hỗ trợ. `GT` riêng đã không gia hạn được khóa có expiry vô hạn; kết hợp `XX` có tác dụng làm rõ chính sách cho người đọc.
+If the intent is "extend only when the key already has an expiration", you can state it explicitly with `EXPIRE key seconds XX GT` on supported versions. `GT` alone already fails to update keys with infinite expiry; adding `XX` makes the policy clearer to readers.
 
-### So sánh thời điểm tuyệt đối, không chỉ so hai con số seconds
+### Comparing Absolute Timestamps, Not Just the Seconds Arguments
 
-Ví dụ hai lệnh được thực thi ở hai thời điểm khác nhau:
+Example of two commands executed at different times:
 
 ~~~text
-10:00:00   EXPIRE key 120  -> hạn khoảng 10:02:00
-10:01:00   EXPIRE key 90 GT -> hạn khoảng 10:02:30; được chấp nhận
+10:00:00   EXPIRE key 120  -> expires around 10:02:00
+10:01:00   EXPIRE key 90 GT -> expires around 10:02:30; accepted
 ~~~
 
-Mặc dù `90` nhỏ hơn `120`, **mốc hết hạn mới** vẫn muộn hơn vì lệnh sau được gọi trễ hơn một phút. Vì vậy, không được mô tả `GT` đơn giản là “seconds mới phải lớn hơn seconds từng truyền trước đó”.
+Even though `90` is smaller than `120`, the **new expiration timestamp** is still later because the second command ran one minute later. Therefore, never describe `GT` simply as "the new seconds value must be larger than the previous seconds value".
 
-Nếu nghiệp vụ có deadline tuyệt đối, dùng `EXPIREAT`/`PEXPIREAT` có thể làm quy tắc so sánh dễ diễn đạt và tránh việc mỗi client tự tính khoảng thời gian còn lại bằng đồng hồ riêng.
+If business rules have an absolute deadline, using `EXPIREAT`/`PEXPIREAT` can make comparison rules clearer and avoid having each client compute remaining durations using its own clock.
 
-## 7. LT: chỉ chấp nhận thời điểm hết hạn sớm hơn
+## 7. LT: Accept Only an Earlier Expiration Timestamp
 
-**`EXPIRE key seconds LT`** cập nhật expiry nếu mốc hết hạn mới **nhỏ hơn** mốc hiện có. Nó hữu ích khi muốn giảm thời gian giữ dữ liệu, ví dụ hạ hạn sống của một phiên có dấu hiệu rủi ro.
+**`EXPIRE key seconds LT`** updates the expiry if the new expiration timestamp is **less than** the existing one. It is useful when reducing data retention, such as lowering the lifetime of a session showing signs of risk.
 
 ~~~redis
 SET lab:lt:session "active" EX 600
 
 EXPIRE lab:lt:session 60 LT
 # (integer) 1
-# Rút ngắn thời hạn
+# Expiration shortened
 
 EXPIRE lab:lt:session 300 LT
 # (integer) 0
-# Không được gia hạn trở lại 300 giây
+# Not extended back to 300 seconds
 ~~~
 
-### LT trên khóa không có expiry
+### LT on a Key Without an Expiry
 
-Vì khóa không có expiry được coi là có hạn **vô hạn**, một hạn hữu hạn là **sớm hơn**:
+Because a key with no expiry is treated as having **infinite** expiration, any finite expiration is **earlier**:
 
 ~~~redis
 SET lab:lt:persistent "value"
@@ -276,60 +276,60 @@ EXPIRE lab:lt:persistent 90 LT
 # (integer) 1
 
 TTL lab:lt:persistent
-# Gần 90
+# Close to 90
 ~~~
 
-Đây là khác biệt quan trọng với `XX`. Nếu quy tắc nghiệp vụ là **“chỉ rút ngắn TTL của khóa vốn đã có expiry; tuyệt đối không biến dữ liệu lâu dài thành dữ liệu sắp hết hạn”**, dùng:
+This is an important difference from `XX`. If the business rule is **"only shorten the TTL of keys that already have an expiry; never turn long-lived data into expiring data"**, use:
 
 ~~~redis
 EXPIRE lab:lt:persistent 30 XX LT
 ~~~
 
-Lệnh này chỉ hợp lệ khi khóa đã có expiry; vì thế sau khi thử `SET` lại khóa không có TTL, nó sẽ trả `0`.
+This command is only eligible when the key already has an expiry; thus after recreating the key via `SET` without a TTL, it will return `0`.
 
-`LT` cũng phải so sánh theo **mốc thời gian hết hạn**, không phải đơn thuần “seconds mới có nhỏ hơn số giây đã truyền trước đó hay không”.
+`LT` must also be evaluated by **expiration timestamp**, not simply "whether the new seconds argument is smaller than the previously passed seconds".
 
-## 8. Ma trận kết quả: lựa chọn nào tác động lên trạng thái nào?
+## 8. Outcome Matrix: Which Option Affects Which State?
 
-Giả sử muốn đặt một **hạn mới hữu hạn** và mốc đó hợp lệ. Các trường hợp điển hình:
+Assume we want to set a valid **new finite expiration**. Typical cases:
 
-| Trạng thái khóa trước lệnh | NX | XX | GT | LT |
+| Key state before command | NX | XX | GT | LT |
 |---|---:|---:|---:|---:|
-| Không tồn tại | 0 | 0 | 0 | 0 |
-| Tồn tại, **không có expiry** | 1 | 0 | 0 | 1 |
-| Có expiry, hạn mới **muộn hơn** | 0 | 1 | 1 | 0 |
-| Có expiry, hạn mới **sớm hơn** | 0 | 1 | 0 | 1 |
-| Có expiry, hạn mới **bằng** hạn cũ | 0 | 1 | 0 | 0 |
+| Does not exist | 0 | 0 | 0 | 0 |
+| Exists, **no expiry** | 1 | 0 | 0 | 1 |
+| Has expiry, new deadline **later** | 0 | 1 | 1 | 0 |
+| Has expiry, new deadline **earlier** | 0 | 1 | 0 | 1 |
+| Has expiry, new deadline **equal** to old | 0 | 1 | 0 | 0 |
 
-`1` nghĩa là Redis chấp nhận áp dụng expiry; `0` là không áp dụng. Dòng “bằng” chủ yếu minh họa ngữ nghĩa so sánh nghiêm ngặt của `GT` và `LT`. Với `EXPIRE` tương đối, hai lệnh được gọi ở thời điểm khác nhau nên không thể dễ dàng tạo ra cùng một timestamp chính xác; `EXPIREAT` phù hợp hơn để thử trường hợp này.
+`1` means Redis applies the expiry; `0` means it does not. The "equal" row mainly illustrates the strict comparison semantics of `GT` and `LT`. With relative `EXPIRE`, two commands called at different times cannot easily produce the exact same timestamp; `EXPIREAT` is better suited for testing this case.
 
-Ba quy tắc cần nhớ:
+Three rules to remember:
 
-1. **NX/XX** so sánh **có expiry hay không**.
-2. **GT/LT** so sánh **mốc expiry mới với mốc expiry cũ**.
-3. **Không có expiry được xem là vô hạn** khi xét GT/LT; do đó GT thất bại, LT có thể thành công trên khóa persistent.
+1. **NX/XX** check **whether an expiry exists**.
+2. **GT/LT** compare the **new expiry timestamp against the old expiry timestamp**.
+3. **No expiry is treated as infinite** for GT/LT; hence GT fails while LT can succeed on persistent keys.
 
-### Cây quyết định ngắn
+### Short Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A["Khóa tồn tại?"] -->|Không| X["Không cập nhật: 0"]
-    A -->|Có| B{"Đang có expiry?"}
-    B -->|Không| C["NX: 1 • XX: 0 • GT: 0 • LT: 1"]
-    B -->|Có| D{"So deadline mới với cũ"}
-    D -->|Muộn hơn| E["GT: 1 • LT: 0"]
-    D -->|Sớm hơn| F["GT: 0 • LT: 1"]
-    D -->|Bằng nhau| G["GT: 0 • LT: 0"]
+    A["Key exists?"] -->|No| X["No update: 0"]
+    A -->|Yes| B{"Currently has expiry?"}
+    B -->|No| C["NX: 1 • XX: 0 • GT: 0 • LT: 1"]
+    B -->|Yes| D{"Compare new deadline vs old"}
+    D -->|Later| E["GT: 1 • LT: 0"]
+    D -->|Earlier| F["GT: 0 • LT: 1"]
+    D -->|Equal| G["GT: 0 • LT: 0"]
     D --> H["XX: 1 • NX: 0"]
 ~~~
 
-Mọi kết quả trong sơ đồ giả định tham số hợp lệ, Redis hỗ trợ option, và không có lệnh khác can thiệp **trong chính một lệnh đặt expiry**. Giữa hai lần kiểm tra độc lập, trạng thái vẫn có thể thay đổi.
+All outcomes in the diagram assume valid arguments, a Redis version supporting the options, and no interfering commands **within the single expiry command itself**. Between two independent checks, state can still change.
 
-## 9. Thực hành kiểm tra từng điều kiện một cách có thể lặp lại
+## 9. Repeatable Practice Testing Each Condition
 
-Nên dùng khóa riêng và khởi tạo lại ở đầu mỗi trường hợp, tránh thứ tự chạy các ví dụ làm thay đổi kết quả ngoài ý muốn.
+Use separate keys and reset state at the beginning of each case so execution order does not unintentionally alter results.
 
-### A. NX chỉ gắn TTL lần đầu
+### A. NX Sets TTL Only the First Time
 
 ~~~redis
 DEL lab:rule:nx
@@ -339,10 +339,10 @@ EXPIRE lab:rule:nx 300 NX
 EXPIRE lab:rule:nx 30 NX
 # (integer) 0
 TTL lab:rule:nx
-# Số giây còn lại gần 300, không phải gần 30
+# Remaining seconds near 300, not near 30
 ~~~
 
-### B. XX chỉ áp dụng khi đã có expiry
+### B. XX Applies Only When an Expiry Already Exists
 
 ~~~redis
 DEL lab:rule:xx
@@ -355,7 +355,7 @@ EXPIRE lab:rule:xx 300 XX
 # (integer) 1
 ~~~
 
-### C. GT chỉ gia hạn
+### C. GT Only Extends
 
 ~~~redis
 DEL lab:rule:gt
@@ -366,7 +366,7 @@ EXPIRE lab:rule:gt 10 GT
 # (integer) 0
 ~~~
 
-### D. LT chỉ rút ngắn
+### D. LT Only Shortens
 
 ~~~redis
 DEL lab:rule:lt
@@ -377,9 +377,9 @@ EXPIRE lab:rule:lt 180 LT
 # (integer) 0
 ~~~
 
-### E. So sánh với mốc tuyệt đối
+### E. Comparing Against Absolute Timestamps
 
-Một mốc Unix timestamp **trong tương lai** được truyền vào `EXPIREAT`:
+A **future** Unix timestamp passed to `EXPIREAT`:
 
 ~~~text
 EXPIREAT lab:rule:deadline <deadline-A>
@@ -387,57 +387,57 @@ EXPIREAT lab:rule:deadline <deadline-B> GT
 EXPIREAT lab:rule:deadline <deadline-C> LT
 ~~~
 
-Trong đó:
+Where:
 
-- `deadline-B` phải muộn hơn `deadline-A` để `GT` chấp nhận.
-- `deadline-C` phải sớm hơn hạn hiện có tại thời điểm gọi để `LT` chấp nhận.
-- Không nên dùng timestamp mẫu đã nằm trong quá khứ, vì Redis có thể xóa khóa ngay.
+- `deadline-B` must be later than `deadline-A` for `GT` to accept.
+- `deadline-C` must be earlier than the current expiration at call time for `LT` to accept.
+- Do not use sample timestamps that are already in the past, as Redis can delete the key immediately.
 
-Khi kiểm thử tự động, lấy thời gian từ nguồn đáng tin cậy hoặc dùng lệnh `TIME` trên server làm tham chiếu, rồi tính deadline tương lai. Nếu cần xác minh hai deadline **bằng nhau**, dùng cùng timestamp tương lai với `EXPIREAT`; `GT` và `LT` đều phải từ chối.
+In automated tests, read time from a reliable source or use the server's `TIME` command as reference, then compute future deadlines. To verify two **equal** deadlines, pass the exact same future timestamp to `EXPIREAT`; both `GT` and `LT` must reject it.
 
-## 10. Ứng dụng thực tế: chính sách gia hạn phiên
+## 10. Real-World Application: Session Extension Policy
 
-Một phiên người dùng có thể được lưu dưới dạng String JSON hoặc Hash trong Redis:
+A user session may be stored as a JSON String or Hash in Redis:
 
 ~~~redis
 SET session:user:42 "active" EX 900
 ~~~
 
-Giả sử hoạt động hợp lệ của người dùng được phép kéo dài thời hạn, nhưng tuyệt đối không làm thời hạn **ngắn đi** do một request sử dụng cấu hình cũ. Khi đã có TTL, có thể dùng:
+Suppose valid user activity is allowed to extend lifetime, but must never make the lifetime **shorter** due to a request using an older configuration. Once a TTL exists, you can use:
 
 ~~~redis
 EXPIRE session:user:42 900 XX GT
 ~~~
 
-Nếu thời hạn hiện có ngắn hơn mốc “900 giây kể từ hiện tại”, Redis sẽ gia hạn; nếu hạn hiện tại muộn hơn, Redis từ chối rút ngắn. Kết quả trả về có thể là `0` khi hạn được bảo toàn; **`0` không nhất thiết là lỗi**.
+If the current expiration is earlier than "900 seconds from now", Redis extends it; if the current expiration is later, Redis refuses to shorten it. The return value can be `0` when the existing expiration is preserved; **`0` is not necessarily an error**.
 
-Tuy nhiên, chính sách này **không tự giới hạn tuổi thọ tuyệt đối** của phiên. Mỗi hoạt động có thể gia hạn tiếp. Với nghiệp vụ yêu cầu “tối đa 24 giờ kể từ lúc đăng nhập”, cần lưu **absolute deadline** và không cho gia hạn vượt deadline đó. Có thể tính mốc giới hạn ở phía server hoặc triển khai logic kiểm tra và cập nhật nguyên tử trong Lua/Redis Function.
+However, this policy **does not cap the session's absolute lifetime**. Each activity can keep extending it. For rules requiring "at most 24 hours from login", store an **absolute deadline** and refuse extensions beyond that deadline. You can compute the capped deadline server-side or implement atomic check-and-update logic in Lua/Redis Functions.
 
-Ngoài ra, một lệnh `EXPIRE ... GT` không kiểm tra danh tính người dùng hay token phiên. Nếu một phiên đã bị khóa vì lý do bảo mật, chính sách gia hạn không được dựa chỉ vào TTL; ứng dụng phải xác thực điều kiện nghiệp vụ tại cùng thời điểm cập nhật.
+Additionally, an `EXPIRE ... GT` command does not verify user identity or session tokens. If a session has been locked for security reasons, renewal policy must not rely on TTL alone; the application must validate business conditions at the same time as updating.
 
-### Trường hợp thu hồi hoặc giới hạn phiên
+### Revocation or Session Restriction Case
 
-Giả sử đội bảo mật muốn hạ hạn sống phiên từ 15 phút xuống tối đa 30 giây:
+Suppose the security team wants to cut a session's lifetime from 15 minutes down to at most 30 seconds:
 
 ~~~redis
 EXPIRE session:user:42 30 XX LT
 ~~~
 
-`XX LT` chỉ rút ngắn khi khóa đang có expiry. Nhưng một request khác có thể tiếp tục dùng `GT` và gia hạn lại sau đó. Nếu mục tiêu là **thu hồi chắc chắn**, cần đặt trạng thái revoked hoặc xóa khóa bằng cơ chế nghiệp vụ phù hợp, đồng thời ngăn những request khác tái tạo/gia hạn phiên. Chỉ dùng `LT` chưa phải cơ chế revoke hoàn chỉnh.
+`XX LT` only shortens when the key already has an expiry. Yet another request could still use `GT` and extend it again afterward. If the goal is **guaranteed revocation**, set a revoked state or delete the key via an appropriate business mechanism while preventing other requests from recreating or extending the session. Using `LT` alone is not a complete revocation mechanism.
 
-## 11. Ứng dụng thực tế: cache, TTL cố định và TTL trượt
+## 11. Real-World Application: Caches, Fixed TTL, and Sliding TTL
 
-Chọn quy tắc TTL dựa vào mục tiêu của cache:
+Choose TTL rules based on the cache's objective:
 
-| Mô hình | Kỳ vọng vòng đời | Cách đặt thời hạn |
+| Pattern | Lifecycle expectation | How to set expiration |
 |---|---|---|
-| Cache cố định từ lúc tạo | TTL không kéo dài khi có lần đọc mới | `SET key value EX seconds` khi tạo; hạn chế ghi đè TTL |
-| Cache có gia hạn hoạt động | Truy cập/cập nhật hợp lệ có thể kéo dài | `EXPIRE ... GT` hoặc `XX GT` nếu khóa đang có expiry |
-| Cache có thời hạn tối đa | Không vượt mốc tuyệt đối | Lưu deadline và giới hạn khi cập nhật, không chỉ dựa vào `GT` |
-| Cache cần rút ngắn để làm mới sớm | Deadline mới phải sớm hơn | `EXPIRE ... LT` hoặc `XX LT` |
-| Dữ liệu có thể cần xóa TTL | Tồn tại cho đến khi xóa chủ động | `PERSIST key`, sau khi kiểm tra quyền và mục tiêu nghiệp vụ |
+| Fixed cache from creation | TTL does not extend on new reads | `SET key value EX seconds` on creation; avoid overwriting TTL |
+| Activity-extended cache | Valid access/updates may extend | `EXPIRE ... GT`, or `XX GT` if key already has an expiry |
+| Cache with maximum lifetime | Never exceed an absolute timestamp | Store deadline and cap updates, not just `GT` |
+| Cache needing early refresh | New deadline must be earlier | `EXPIRE ... LT` or `XX LT` |
+| Data needing TTL removal | Survives until actively deleted | `PERSIST key`, after checking permissions and business intent |
 
-### Không dùng GT/LT để sửa vấn đề mất TTL do SET
+### Do Not Use GT/LT to Fix TTL Loss Caused by SET
 
 ~~~redis
 SET cache:product:42 "{\"price\":15000}" EX 300
@@ -445,42 +445,42 @@ SET cache:product:42 "{\"price\":16000}"
 TTL cache:product:42
 # (integer) -1
 EXPIRE cache:product:42 300 GT
-# (integer) 0 vì khóa không có expiry được coi là vô hạn
+# (integer) 0 because key with no expiry is treated as infinite
 ~~~
 
-Mặc định `SET` ghi đè làm mất expiry trước đó. Nếu muốn giữ TTL cũ trên phiên bản Redis hỗ trợ, cân nhắc:
+By default, an overwriting `SET` drops the previous expiry. To keep the old TTL on supported Redis versions, consider:
 
 ~~~redis
 SET cache:product:42 "{\"price\":16000}" KEEPTTL
 ~~~
 
-Hoặc đặt thời hạn mới trực tiếp bằng `SET ... EX/PX` nếu đó là chính sách cache. `HSET`, `HINCRBY` và các thao tác thay đổi cấu trúc dữ liệu tại chỗ thường giữ expiry hiện có, trong khi một số lệnh thay thế giá trị có ngữ nghĩa khác. Cần hiểu lệnh ghi đang dùng trước khi trông cậy vào GT/LT.
+Or set a new expiration directly with `SET ... EX/PX` if that matches cache policy. `HSET`, `HINCRBY`, and in-place data-structure edits usually keep the existing expiry, whereas value-replacing commands have different semantics. Understand the write command in use before relying on `GT`/`LT`.
 
-### Một TTL cho cả key, không phải từng field
+### One TTL for the Whole Key, Not Each Field
 
-Với Hash chứa một giỏ hàng:
+With a Hash storing a shopping cart:
 
 ~~~redis
 HSET cart:user:42 sku:1 2 sku:2 3
 EXPIRE cart:user:42 1800 NX
 ~~~
 
-Ở ví dụ này, expiry áp dụng cho **toàn bộ khóa Hash**, không tự đặt TTL riêng cho từng field `sku:1` và `sku:2`. Các kiểu Set, Sorted Set và Streams cũng có vòng đời cấp khóa tương tự; chính sách retention bên trong Stream (trim/delete entry) là một vấn đề khác với TTL của cả Stream.
+In this example, the expiry applies to the **entire Hash key**, not as separate TTLs on `sku:1` and `sku:2`. Set, Sorted Set, and Streams also share key-level lifecycles; retention policies inside a Stream (trim/delete entries) are separate from the TTL of the entire Stream.
 
-## 12. Ứng dụng thực tế: rate limiting và chỉ đặt TTL khi tạo cửa sổ
+## 12. Real-World Application: Rate Limiting and Setting TTL Only on Window Creation
 
-Một bộ đếm yêu cầu đơn giản dùng Redis:
+A simple request counter using Redis:
 
 ~~~redis
 INCR rate:user:42
 EXPIRE rate:user:42 60 NX
 ~~~
 
-Mục tiêu là giữ thời điểm hết hạn đầu tiên trong một cửa sổ cố định: những request sau tăng bộ đếm nhưng `EXPIRE ... NX` sẽ không kéo dài hạn đã có.
+The goal is to preserve the first expiration timestamp within a fixed window: subsequent requests increment the counter, while `EXPIRE ... NX` will not extend the existing expiration.
 
-**Ranh giới quan trọng:** hai lệnh trên vẫn là **hai lệnh riêng biệt**. Nếu tiến trình chết sau `INCR` nhưng trước `EXPIRE ... NX`, khóa có thể bị bỏ lại không có TTL. `NX` bảo đảm có điều kiện **riêng thao tác đặt TTL**, không làm nguyên tử hóa cả cặp lệnh.
+**Important boundary:** the two commands above are still **two separate commands**. If the process crashes after `INCR` but before `EXPIRE ... NX`, the key can be left without a TTL. `NX` makes **only the expiration command conditional**; it does not make the pair atomic.
 
-Với nghiệp vụ đòi hỏi bộ đếm và expiry được cập nhật trong một thao tác, có thể chạy Lua trên một Redis server:
+When business logic requires updating the counter and expiry in one operation, you can run Lua on a Redis server:
 
 ~~~redis
 EVAL "
@@ -490,29 +490,29 @@ return count
 " 1 rate:user:42 60
 ~~~
 
-Script minh họa cho **Redis 7+**. Redis xử lý các lệnh trong Lua script liên tiếp mà không cho client khác xen vào giữa. Trên phiên bản cũ, có thể thay phần đặt expiry có điều kiện bằng logic phù hợp với phiên bản server.
+This script illustrates **Redis 7+**. Redis executes commands inside a Lua script consecutively without allowing other clients to interleave. On older versions, replace the conditional expiry step with logic compatible with your server version.
 
-Script này chỉ mô phỏng việc tăng bộ đếm và đặt TTL một lần. Một bộ rate limiter hoàn chỉnh còn cần kiểm tra ngưỡng, trả trạng thái cho request, xử lý burst, đồng hồ thời gian và số lần thử phù hợp. Với Redis Cluster, thao tác trong một script phải tuân theo giới hạn slot của những khóa được truy cập.
+This script only demonstrates incrementing a counter and setting TTL once. A complete rate limiter also needs threshold checks, returning status to requests, burst handling, clock handling, and proper retry logic. With Redis Cluster, operations inside a script must obey slot constraints across accessed keys.
 
-## 13. Tính nguyên tử: EXPIRE có điều kiện bảo đảm điều gì?
+## 13. Atomicity: What Does Conditional EXPIRE Guarantee?
 
-Mỗi lệnh `EXPIRE key seconds NX/XX/GT/LT` được Redis đánh giá và áp dụng trên server như một **đơn vị nguyên tử**. Nếu hai client cùng cập nhật expiry của một khóa, Redis xử lý từng lệnh theo thứ tự thực tế trên server; mỗi lệnh nhìn thấy trạng thái sau những lệnh đã chạy trước.
+Each `EXPIRE key seconds NX/XX/GT/LT` command is evaluated and applied by Redis on the server as an **atomic unit**. If two clients concurrently update a key's expiry, Redis processes each command in actual server execution order; each command sees the state left by commands that ran before it.
 
-Ví dụ:
+Example:
 
 ~~~text
-Ban đầu: key có TTL khoảng 30 giây
+Initially: key has a TTL of ~30 seconds
 
 Client A: EXPIRE key 120 GT
 Client B: EXPIRE key 60 GT
 
-Nếu A trước: A gia hạn lên 120; B không được rút xuống 60.
-Nếu B trước: B gia hạn lên 60; A tiếp tục gia hạn lên 120.
+If A runs first: A extends to 120; B cannot shorten it to 60.
+If B runs first: B extends to 60; A extends further to 120.
 ~~~
 
-Các lệnh `GT` đơn thuần làm deadline chỉ đi theo chiều **muộn hơn**, nếu không có tác nhân khác ghi đè/xóa khóa. Tương tự, `LT` chỉ thay deadline theo chiều **sớm hơn**. Điều này hữu ích trong hệ thống nhiều instance Java cùng cập nhật một khóa.
+Pure `GT` commands move the deadline only **later**, assuming no other actor overwrites/deletes the key. Likewise, `LT` moves the deadline only **earlier**. This helps when multiple Java instances update the same key concurrently.
 
-Tuy nhiên, điều kiện TTL **không tạo giao dịch nhiều lệnh**. Ví dụ:
+However, TTL conditions **do not create multi-command transactions**. For example:
 
 ~~~text
 Client A: GET session:user:42  -> "active"
@@ -521,9 +521,9 @@ Client C: SET session:user:42 "revoked" EX 60
 Client A: EXPIRE session:user:42 900 GT
 ~~~
 
-Client A có thể cập nhật TTL của **khóa đã được tái tạo** sau khi nó đọc trạng thái cũ. `GT` không kiểm tra giá trị hay người sở hữu khóa. Nếu cần “chỉ gia hạn khi giá trị vẫn là phiên hợp lệ với token X”, phải đặt so sánh giá trị cùng việc thay đổi TTL trong **một script hoặc thao tác nguyên tử phù hợp**.
+Client A can end up updating the TTL of **a recreated key** after reading stale state. `GT` does not verify the value or owner of the key. If you need "extend only when the value is still a valid session with token X", place the value comparison and TTL update inside **one script or appropriate atomic operation**.
 
-### Cách gia hạn có kiểm tra token bằng Lua
+### Token-Checked Extension with Lua
 
 ~~~redis
 EVAL "
@@ -535,24 +535,24 @@ return redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]), 'GT')
 " 1 session:token:abc "expected-token" 900
 ~~~
 
-Đoạn này giả định khóa là String và Redis 7+; trong ứng dụng thật, token phải đến từ logic xác thực đáng tin cậy. Script còn cần giới hạn deadline nghiệp vụ và xử lý trường hợp khóa hết hạn hoặc đã bị thay kiểu. Lua không tự rollback những thay đổi đã được thực hiện trước khi xảy ra lỗi runtime; hãy xác thực dữ liệu đầu vào trước các thao tác có thể thất bại.
+This snippet assumes the key is a String and Redis 7+; in production, the token must come from reliable authentication logic. The script should also cap business deadlines and handle cases where the key expired or changed type. Lua does not automatically roll back changes executed before a runtime error; validate inputs before operations that could fail.
 
-## 14. Phân biệt với EXISTS, SET NX và PERSIST
+## 14. Distinguishing from EXISTS, SET NX, and PERSIST
 
-Những tên tùy chọn giống nhau rất dễ gây hiểu nhầm:
+Similar option names are a frequent source of confusion:
 
-| Công cụ | Câu hỏi/Thao tác | Có thay đổi giá trị? |
+| Tool | Question / Action | Modifies value? |
 |---|---|---|
-| `EXISTS key` | Khóa có tồn tại ngay lúc kiểm tra không? | Không |
-| `TTL key` / `PTTL key` | Khóa còn bao lâu hoặc có expiry không? | Không |
-| `EXPIRE key 60 NX` | Khóa có tồn tại **và chưa có expiry** để đặt hạn lần đầu không? | Không thay giá trị; có thể thay expiry |
-| `EXPIRE key 60 XX` | Khóa đã có expiry để thay hạn không? | Không thay giá trị; có thể thay expiry |
-| `EXPIRE key 60 GT` | Deadline mới có muộn hơn hạn hiện có không? | Không thay giá trị; có thể thay expiry |
-| `EXPIRE key 60 LT` | Deadline mới có sớm hơn hạn hiện có không? | Không thay giá trị; có thể thay expiry |
-| `SET key value NX EX 60` | Có thể tạo **khóa mới** cùng TTL không? | Có, nếu chưa tồn tại |
-| `PERSIST key` | Có thể xóa expiry của khóa đang có hạn không? | Giữ giá trị, bỏ expiry |
+| `EXISTS key` | Does the key exist right now? | No |
+| `TTL key` / `PTTL key` | How much time remains, or does it have an expiry? | No |
+| `EXPIRE key 60 NX` | Does the key exist **and lack an expiry** so we can set it initially? | Value unchanged; may set expiry |
+| `EXPIRE key 60 XX` | Does the key already have an expiry to replace? | Value unchanged; may set expiry |
+| `EXPIRE key 60 GT` | Is the new deadline later than the existing expiry? | Value unchanged; may set expiry |
+| `EXPIRE key 60 LT` | Is the new deadline earlier than the existing expiry? | Value unchanged; may set expiry |
+| `SET key value NX EX 60` | Can we create a **new key** with a TTL? | Yes, if absent |
+| `PERSIST key` | Can we remove the expiry from a key that has one? | Keeps value, removes expiry |
 
-Ví dụ sử dụng `PERSIST`:
+Example using `PERSIST`:
 
 ~~~redis
 SET lab:persist "v" EX 120
@@ -562,30 +562,30 @@ TTL lab:persist
 # (integer) -1
 
 PERSIST lab:persist
-# (integer) 0 vì không còn expiry để xóa
+# (integer) 0 because no expiry remains to remove
 ~~~
 
-`PERSIST` cũng là một thay đổi vòng đời khóa. Trên dữ liệu quan trọng, bỏ expiry có thể khiến dữ liệu tồn tại dài hơn chính sách cho phép; không nên đưa lệnh này vào luồng tự sửa lỗi TTL mà không biết mục đích nghiệp vụ.
+`PERSIST` is also a key lifecycle change. On important data, removing expiry can cause data to live longer than policy permits; do not put it into automatic TTL-recovery flows without understanding the business intent.
 
-## 15. Kết quả 0 không đủ để biết chính xác lý do
+## 15. Returning 0 Is Not Enough to Know the Exact Reason
 
-Một lệnh như:
+A command like:
 
 ~~~redis
 EXPIRE cache:item:42 300 GT
 # (integer) 0
 ~~~
 
-có nhiều nguyên nhân hợp lệ:
+has several valid causes:
 
-- Khóa không tồn tại.
-- Khóa tồn tại nhưng không có expiry; Redis xem hạn hiện tại là vô hạn.
-- Khóa đã có một deadline muộn hơn hoặc bằng deadline mới.
-- Có thao tác khác đổi trạng thái khóa trước khi lệnh này được xử lý.
+- The key does not exist.
+- The key exists without an expiry; Redis treats the current expiration as infinite.
+- The key already has a deadline later than or equal to the new deadline.
+- Another operation changed the key's state before this command was processed.
 
-Đối với `XX`, `0` có thể nghĩa là khóa không tồn tại **hoặc** khóa đang persistent. Đối với `NX`, `0` có thể là khóa đã có expiry **hoặc** khóa không tồn tại. `EXPIRE` không trả kèm một mã lý do chi tiết.
+For `XX`, `0` can mean either the key does not exist **or** the key is persistent. For `NX`, `0` can mean the key already has an expiry **or** the key does not exist. `EXPIRE` does not return a detailed reason code.
 
-Để chẩn đoán:
+To diagnose:
 
 ~~~redis
 TYPE cache:item:42
@@ -593,47 +593,47 @@ EXISTS cache:item:42
 PTTL cache:item:42
 ~~~
 
-Nhưng lưu ý ba lệnh kiểm tra là **ba thời điểm khác nhau**, nên kết quả có thể thay đổi giữa các lệnh khi nhiều client cùng sửa khóa. Không dùng kết quả chẩn đoán đó thay cho một bước điều kiện nguyên tử trong luồng cập nhật quan trọng.
+Note that these three inspection commands execute at **three different points in time**, so state can change between them when multiple clients modify the key. Do not use diagnostic readouts as a substitute for an atomic conditional step in critical update flows.
 
-## 16. Deadline tuyệt đối với EXPIREAT và PEXPIREAT
+## 16. Absolute Deadlines with EXPIREAT and PEXPIREAT
 
-Khi nghiệp vụ nói “phiên hết hạn đúng vào 23:59:59 UTC” hoặc “không bao giờ vượt quá thời điểm đóng chiến dịch”, một timestamp tuyệt đối thường trực quan hơn TTL tương đối.
+When business rules say "session expires at exactly 23:59:59 UTC" or "never exceed campaign closing time", an absolute timestamp is often clearer than a relative TTL.
 
 ~~~redis
 EXPIREAT key <unix-seconds> GT
 PEXPIREAT key <unix-milliseconds> LT
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
-Chiến dịch đóng tại deadline D.
-  - Service ghi nhận sự kiện mới muốn gia hạn đến E:
+Campaign closes at deadline D.
+  - Service recording new event wants to extend to E:
       EXPIREAT campaign:42 E GT
-  - Bộ phận quản trị cần rút hạn về D nếu sớm hơn:
+  - Admin wants to pull deadline back to D if earlier:
       EXPIREAT campaign:42 D LT
 ~~~
 
-Tương tự `EXPIRE`, điều kiện GT/LT ở đây so **mốc hết hạn tuyệt đối**. Với thời gian tuyệt đối, cần kiểm soát giá trị Unix timestamp và múi giờ ở tầng ứng dụng: Redis nhận mốc Unix time, không nhận một chuỗi ngày giờ ở múi giờ địa phương trong đối số lệnh.
+Like `EXPIRE`, `GT`/`LT` here compare **absolute expiration timestamps**. With absolute times, control Unix timestamps and time zones in the application layer: Redis accepts Unix time numbers, not local date-time strings, in command arguments.
 
-### Cẩn trọng với mốc thời gian trong quá khứ
+### Watch Out for Timestamps in the Past
 
-Gán expiry về thời điểm đã qua hoặc thời lượng không dương có thể khiến Redis xóa khóa ngay. Việc này khác với chờ TTL đếm dần đến 0.
+Setting an expiry to a past timestamp or a non-positive duration can cause Redis to delete the key immediately. This differs from letting a TTL count down to 0.
 
-Do đó, trước khi gửi lệnh:
+Therefore, before sending commands:
 
-1. Xác thực deadline được tính đúng đơn vị **giây hoặc mili giây**.
-2. Kiểm tra deadline thuộc tương lai nếu mục tiêu là giữ khóa đến lúc đó.
-3. Không lấy timestamp ví dụ cố định từ một tài liệu cũ rồi sử dụng thẳng trong môi trường thực.
-4. Nếu có điều kiện nghiệp vụ quan trọng, thực hiện kiểm tra cùng thao tác cập nhật trong cơ chế nguyên tử.
+1. Verify the deadline is computed in the correct unit (**seconds or milliseconds**).
+2. Verify the deadline is in the future if the goal is to keep the key until then.
+3. Do not copy fixed sample timestamps from old documentation straight into live environments.
+4. When business conditions are critical, bundle checks and updates in an atomic mechanism.
 
-**GT/LT không tự thay thế việc kiểm tra deadline hợp lệ.** Redis chỉ so sánh các mốc thời gian theo quy tắc được giao.
+**GT/LT do not validate whether a deadline makes business sense.** Redis strictly compares timestamps according to the requested rule.
 
-## 17. Java client: diễn đạt chính sách TTL rõ ràng
+## 17. Java Clients: Expressing TTL Policy Clearly
 
-Một ứng dụng Java có thể dùng Lettuce để làm việc với Redis. Với Redis 7+, nếu thư viện client hỗ trợ các tùy chọn expiry, ưu tiên API được thư viện cung cấp để diễn đạt `NX`/`XX`/`GT`/`LT`. Tên lớp/phương thức tùy phiên bản Lettuce; nên kiểm tra dependency thật sự của dự án.
+A Java application can use Lettuce to interact with Redis. On Redis 7+, if your client library supports expiry options, prefer the library's native API to express `NX`/`XX`/`GT`/`LT`. Exact class/method names depend on the Lettuce version; check your project's actual dependency.
 
-Để minh họa việc gửi một lệnh kiểm tra TTL có điều kiện mà không phụ thuộc tên builder của từng phiên bản, có thể sử dụng Lua script chạy phía server:
+To illustrate sending a conditional TTL check without depending on version-specific builder names, you can execute a server-side Lua script:
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -648,7 +648,7 @@ public class ConditionalExpiryDemo {
             RedisCommands<String, String> redis = connection.sync();
             String key = "lab:java:session";
 
-            // Khởi tạo khóa có TTL cho bài thử Redis 7+.
+            // Initialize a key with TTL for Redis 7+ testing.
             redis.setex(key, 60, "active");
 
             String script =
@@ -670,9 +670,9 @@ public class ConditionalExpiryDemo {
 }
 ~~~
 
-Ví dụ giả định Redis lab cục bộ, không yêu cầu xác thực. Trong production, cần cấu hình ACL, TLS, chọn đúng Redis standalone/Cluster và quản lý vòng đời client. Với Redis Cluster, script chỉ được thao tác những khóa đáp ứng ràng buộc slot của cluster.
+This example assumes a local lab Redis without authentication. In production, configure ACLs, TLS, standalone vs. Cluster mode, and client lifecycle management. With Redis Cluster, scripts may only touch keys satisfying cluster slot constraints.
 
-**Điểm quan trọng:** Java không nên triển khai quy tắc “đọc TTL rồi so sánh, sau đó đặt TTL” thành những lời gọi độc lập khi nhiều instance cùng sửa khóa:
+**Important point:** Java code must not implement "read TTL, compare, then set TTL" as independent calls when multiple instances update the key:
 
 ~~~text
 PTTL key
@@ -680,51 +680,51 @@ if requestedTtl > oldTtl:
     PEXPIRE key requestedTtl
 ~~~
 
-Một client khác có thể thay TTL ở khoảng giữa. Dùng `PEXPIRE key requestedTtl GT` (Redis 7+) hoặc Lua tương thích để Redis đánh giá điều kiện và cập nhật cùng một lượt.
+Another client can change the TTL in between. Use `PEXPIRE key requestedTtl GT` (Redis 7+) or compatible Lua so Redis evaluates the condition and updates in a single step.
 
-## 18. Cấu hình, hoạt động hệ thống và giới hạn của TTL
+## 18. Configuration, System Behavior, and TTL Limits
 
-### TTL khác eviction
+### TTL Differs from Eviction
 
-TTL làm khóa hết hạn theo thời gian. **Eviction** có thể loại bỏ khóa do áp lực bộ nhớ tùy chính sách `maxmemory-policy`, kể cả khi TTL chưa hết. Khi khóa biến mất, không thể chỉ nhìn `TTL -2` rồi kết luận “đã hết hạn tự nhiên”.
+TTL expires keys based on time. **Eviction** can remove keys due to memory pressure according to `maxmemory-policy`, even before TTL expires. When a key vanishes, you cannot look only at `TTL -2` and conclude "it expired naturally".
 
-### Thời điểm xóa và keyspace notification
+### Deletion Timing and Keyspace Notifications
 
-Redis có thể phát sự kiện về khóa hết hạn nếu cấu hình keyspace notifications. Nhưng event expired được phát khi Redis **xóa khóa đã hết hạn**, không có bảo đảm phát đúng mili giây khi deadline vừa tới. Keyspace notifications dùng Pub/Sub nên subscriber có thể bỏ lỡ sự kiện khi offline. Đừng dùng sự kiện hết hạn làm nguồn duy nhất kích hoạt một công việc không được phép mất.
+Redis can emit events about expired keys if keyspace notifications are enabled. However, `expired` events are emitted when Redis **deletes the expired key**, with no guarantee of firing at the exact millisecond the deadline arrives. Keyspace notifications rely on Pub/Sub, so offline subscribers miss events. Never rely on expiration events as the sole trigger for work that must not be lost.
 
-### Persistence, replication và failover
+### Persistence, Replication, and Failover
 
-Expiry metadata gắn với dữ liệu Redis và được xử lý theo các cơ chế persistence/replication tương ứng. Tuy nhiên, kết quả trả về `1` của `EXPIRE` chỉ xác nhận server xử lý lệnh, **không** bảo đảm mọi replica đã nhận thay đổi hay dữ liệu đã fsync xuống đĩa. Sau crash/failover, trạng thái có thể phụ thuộc thời điểm ghi được đồng bộ và chính sách lưu bền.
+Expiry metadata is attached to Redis data and handled according to the configured persistence/replication mechanisms. However, `EXPIRE` returning `1` only confirms the server processed the command; it **does not** guarantee every replica has received the change or that data is fsynced to disk. After a crash/failover, state depends on replication lag and persistence settings.
 
-### Redis Cluster và một khóa
+### Redis Cluster and Single-Key Commands
 
-Lệnh đặt expiry cho một khóa không cần nhóm nhiều slot; client Cluster cần gửi đến node sở hữu slot của khóa. Nếu một Lua script phối hợp expiry với nhiều khóa, phải tuân theo giới hạn multi-key/slot. Dùng nhiều logical database để tách TTL theo ứng dụng cũng không phù hợp với Redis Cluster, vì Cluster chỉ hỗ trợ DB `0`.
+Setting an expiry on a single key does not require grouping multiple slots; a Cluster client simply routes to the node owning the key's slot. If a Lua script coordinates expiry across multiple keys, it must respect multi-key/slot constraints. Using multiple logical databases to isolate TTLs per application is also incompatible with Redis Cluster, as Cluster only supports DB `0`.
 
-### Chính sách nghiệp vụ không được suy từ TTL đơn thuần
+### Business Policy Cannot Be Inferred from TTL Alone
 
-TTL hữu ích cho cache và các tài nguyên có thời hạn, nhưng không được dùng như toàn bộ cơ chế xác thực, thu hồi token, khóa phân tán hay lịch xử lý đáng tin cậy. Các bài toán này còn cần kiểm tra quyền, trạng thái nghiệp vụ, idempotency, retry, đồng bộ với nguồn dữ liệu chính hoặc scheduler phù hợp.
+TTL is useful for caches and time-bounded resources, but must not serve as the entire mechanism for authentication, token revocation, distributed locking, or reliable job scheduling. Those problems require permission checks, business state, idempotency, retries, synchronization with a primary data store, or dedicated schedulers.
 
-## 19. Các lỗi thường gặp và cách khắc phục
+## 19. Common Mistakes and Fixes
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `EXPIRE ... NX` trả `0` dù khóa tồn tại | Khóa **đã có expiry** | Kiểm tra `TTL`; nếu muốn cập nhật hạn hiện có, chọn `XX`/`GT`/`LT` phù hợp |
-| `EXPIRE ... NX` không tạo được khóa | NX của EXPIRE không dùng để tạo khóa | Dùng `SET ... NX EX` khi muốn tạo khóa mới cùng hạn |
-| `EXPIRE ... GT` trả `0` trên khóa persistent | Hạn không có expiry được coi là vô hạn | Dùng `NX` hoặc `EXPIRE` không điều kiện để đặt TTL lần đầu, nếu nghiệp vụ cho phép |
-| `EXPIRE ... LT` bất ngờ đặt TTL cho dữ liệu lâu dài | Với GT/LT, hạn vô hạn lớn hơn mọi hạn hữu hạn | Dùng `XX LT` để chỉ rút ngắn khóa đã có expiry |
-| `EXPIRE ... XX` có thể rút ngắn hạn | XX kiểm tra **có expiry**, không kiểm tra chiều thay đổi | Chọn `XX GT` nếu chỉ cho gia hạn |
-| `EXPIRE ... GT` bị từ chối dù số seconds mới lớn hơn lần cũ | Hai lệnh chạy ở thời điểm khác nhau; deadline đang có thể đã muộn hơn | So sánh mốc hết hạn và thời gian gọi, dùng `EXPIREAT` khi cần deadline tuyệt đối |
-| Lệnh với NX/XX/GT/LT báo sai cú pháp | Redis server trước 7.0 hoặc client không tương thích | Kiểm tra `INFO server`, dùng phiên bản phù hợp hoặc Lua |
-| Khóa cache mất TTL sau cập nhật | `SET` mặc định xóa expiry cũ | Dùng `SET ... EX` hoặc `KEEPTTL` khi phù hợp |
-| Đặt TTL thành công nhưng khóa vẫn biến mất sớm | Bị `DEL`, eviction, ghi đè, restart/failover hoặc rút hạn bởi client khác | Xem log ứng dụng, `INFO stats`, cấu hình persistence, luồng ghi/xóa |
-| Khóa phiên vẫn được gia hạn sau khi “thu hồi” | Một client còn quyền thực thi `GT` hoặc tái tạo phiên | Dùng trạng thái revoke/token và thao tác kiểm tra nguyên tử, không chỉ rút TTL |
-| Đọc TTL rồi đặt lại bằng Java vẫn có race | Hai lệnh không nguyên tử cùng nhau | Dùng `EXPIRE ... GT/LT` hoặc script phía server |
+| `EXPIRE ... NX` returns `0` even though key exists | Key **already has an expiry** | Check `TTL`; to update an existing expiration, pick `XX`/`GT`/`LT` appropriately |
+| `EXPIRE ... NX` fails to create the key | `EXPIRE`'s `NX` does not create keys | Use `SET ... NX EX` when creating a new key with a TTL |
+| `EXPIRE ... GT` returns `0` on a persistent key | Lack of expiry is treated as infinite | Use `NX` or unconditional `EXPIRE` to set initial TTL if business rules allow |
+| `EXPIRE ... LT` unexpectedly attaches TTL to long-lived data | Under `GT`/`LT`, infinite is greater than any finite limit | Use `XX LT` to shorten only keys that already have an expiry |
+| `EXPIRE ... XX` can shorten an expiration | `XX` checks **presence of expiry**, not direction | Choose `XX GT` to allow extensions only |
+| `EXPIRE ... GT` rejected even though new seconds > old seconds | Commands ran at different times; existing deadline may already be later | Compare expiration timestamps and call times; use `EXPIREAT` for absolute deadlines |
+| Commands with NX/XX/GT/LT raise syntax error | Redis server older than 7.0 or incompatible client | Check `INFO server`, upgrade or use Lua |
+| Cache key loses TTL after update | Plain `SET` clears old expiry by default | Use `SET ... EX` or `KEEPTTL` as appropriate |
+| TTL set successfully yet key disappears early | Deleted by `DEL`, evicted, overwritten, restart/failover, or shortened by another client | Check app logs, `INFO stats`, persistence config, write/delete paths |
+| Session key still extended after "revocation" | Another client can still run `GT` or recreate session | Use revoke status/tokens and atomic checks, not just shortening TTL |
+| Reading TTL then resetting in Java still races | Two commands are not atomic together | Use `EXPIRE ... GT/LT` or a server-side script |
 
-## 20. Bài tập áp dụng và câu hỏi tự kiểm tra
+## 20. Applied Exercises and Self-Check Questions
 
-### Bài 1 — Điền kết quả
+### Exercise 1 — Fill in the Output
 
-Giả sử Redis 7+, không có client khác cùng sửa các khóa thử:
+Assume Redis 7+, with no other clients modifying the test keys:
 
 ~~~redis
 SET lab:quiz:a "a"
@@ -733,11 +733,11 @@ EXPIRE lab:quiz:a 100 LT
 TTL lab:quiz:a
 ~~~
 
-**Hỏi:** hai lệnh `EXPIRE` trả gì, TTL cuối như thế nào?
+**Question:** What do the two `EXPIRE` commands return, and what is the final TTL?
 
-**Đáp án:** `GT` trả `0` vì khóa chưa có expiry và được xem có hạn vô hạn; `LT` trả `1` vì một hạn hữu hạn sớm hơn vô hạn. TTL cuối gần 100 giây.
+**Answer:** `GT` returns `0` because the key has no expiry and is treated as infinite; `LT` returns `1` because a finite expiration is earlier than infinity. Final TTL is close to 100 seconds.
 
-### Bài 2 — Chỉ gia hạn, không rút ngắn
+### Exercise 2 — Extend Only, Never Shorten
 
 ~~~redis
 SET lab:quiz:b "b" EX 180
@@ -745,38 +745,38 @@ EXPIRE lab:quiz:b 60 GT
 EXPIRE lab:quiz:b 300 GT
 ~~~
 
-**Đáp án:** lệnh đặt 60 giây trả `0`; lệnh đặt 300 giây trả `1`. Cần hiểu kết quả theo deadline tại thời điểm thực thi; trong trường hợp thử ngay như trên, hạn 300 giây chắc chắn muộn hơn hạn gần 180 giây.
+**Answer:** The 60-second command returns `0`; the 300-second command returns `1`. Outcomes follow deadlines at execution time; when run immediately as above, a 300-second deadline is certainly later than ~180 seconds.
 
-### Bài 3 — Tránh biến khóa persistent thành volatile
+### Exercise 3 — Avoid Turning Persistent Keys into Volatile Keys
 
-Yêu cầu: “Chỉ giảm TTL của những khóa đang có expiry. Với khóa không có expiry, không thay đổi”.
+Requirement: "Only reduce the TTL of keys that already have an expiry. Leave keys without an expiry unchanged."
 
-**Chọn lệnh:**
+**Choose the command:**
 
 ~~~redis
 EXPIRE lab:quiz:c 30 XX LT
 ~~~
 
-Vì sao `LT` một mình chưa đủ? Vì khóa persistent được xem có deadline vô hạn và có thể bị gán 30 giây.
+Why is `LT` alone insufficient? Because a persistent key is treated as having an infinite deadline and could get assigned a 30-second TTL.
 
-### Bài 4 — Xử lý khi phiên đang được hai service gia hạn
+### Exercise 4 — Handling Two Services Extending a Session
 
-Service A muốn 300 giây, service B muốn 600 giây; mọi thao tác hợp lệ phải **không làm giảm** hạn đã có.
+Service A wants 300 seconds, Service B wants 600 seconds; valid operations must **never decrease** the existing expiration.
 
-**Gợi ý:** sử dụng `EXPIRE key 300 GT` và `EXPIRE key 600 GT` hoặc phối hợp `XX GT` khi policy yêu cầu khóa đã có expiry. Giải thích vì sao điều kiện trên server an toàn hơn hai bước đọc `TTL` rồi gửi `EXPIRE` từ Java.
+**Hint:** Use `EXPIRE key 300 GT` and `EXPIRE key 600 GT`, or combine with `XX GT` when policy requires the key to already have an expiry. Explain why server-side conditions are safer than reading `TTL` and then sending `EXPIRE` from Java.
 
-### Bài 5 — Phát hiện lỗi rate limiting
+### Exercise 5 — Spotting a Rate-Limiting Bug
 
 ~~~redis
 INCR rate:user:42
 EXPIRE rate:user:42 60 NX
 ~~~
 
-**Hỏi:** tại sao vẫn có thể tồn tại khóa không có TTL nếu client chết? Cách khắc phục là gì?
+**Question:** Why can a key still end up without a TTL if the client crashes? What is the fix?
 
-**Đáp án:** `INCR` và `EXPIRE` là hai lệnh độc lập. Client có thể dừng trước khi đặt expiry. Dùng Lua script/Redis Function để kết hợp cập nhật và đặt TTL trong một lần thực thi trên server.
+**Answer:** `INCR` and `EXPIRE` are two independent commands. The client can crash before setting the expiry. Use a Lua script/Redis Function to combine the update and TTL assignment in a single server execution.
 
-### Bài 6 — Phân biệt EXPIRE với SET
+### Exercise 6 — Distinguishing EXPIRE from SET
 
 ~~~redis
 SET lab:quiz:f "A" EX 60
@@ -785,23 +785,23 @@ EXPIRE lab:quiz:f 300 GT
 TTL lab:quiz:f
 ~~~
 
-**Kỳ vọng:** `SET` thứ hai làm mất TTL; `GT` trả `0`; `TTL` trả `-1`. Điều cần sửa là cách ghi cập nhật String hoặc cách khởi tạo expiry, không phải thay giá trị seconds của `GT`.
+**Expected:** The second `SET` strips the TTL; `GT` returns `0`; `TTL` returns `-1`. Fix how the String update is written or how expiry is initialized, rather than changing the `GT` seconds argument.
 
-## 21. Checklist thiết kế trước khi đặt expiry có điều kiện
+## 21. Design Checklist Before Using Conditional Expiry
 
-- [ ] Đã xác định Redis server và client có hỗ trợ các tùy chọn từ Redis 7.0 chưa?
-- [ ] Khóa đang **không tồn tại**, **persistent** hay **volatile**? Logic có chấp nhận cả ba trường hợp không?
-- [ ] Mục tiêu là đặt TTL lần đầu (`NX`), chỉ sửa TTL có sẵn (`XX`), chỉ gia hạn (`GT`) hay chỉ rút ngắn (`LT`)?
-- [ ] Với `GT`/`LT`, đã xét đúng quy tắc **không có expiry = vô hạn** chưa?
-- [ ] Có cần `XX LT` để tránh vô tình thêm TTL cho dữ liệu lâu dài không?
-- [ ] Các service cùng sửa khóa có tuân thủ cùng một chính sách không?
-- [ ] Có thao tác `SET`/`RENAME`/`DEL`, TTL khác hoặc eviction làm thay đổi vòng đời khóa ngoài luồng đang xét không?
-- [ ] Nếu có điều kiện theo giá trị (token, phiên bản, người sở hữu), đã đặt điều kiện cùng thao tác cập nhật vào một đơn vị nguyên tử chưa?
-- [ ] Nếu client chết giữa hai lệnh, khóa còn trạng thái hợp lệ không? Có cần Lua/Redis Function không?
-- [ ] Nếu Redis restart/failover, yêu cầu về độ bền TTL và dữ liệu đã được xác định chưa?
+- [ ] Verified whether both Redis server and client support the Redis 7.0+ options?
+- [ ] Is the key **non-existent**, **persistent**, or **volatile**? Does your logic handle all three cases?
+- [ ] Is the goal setting TTL for the first time (`NX`), updating only existing TTL (`XX`), extending only (`GT`), or shortening only (`LT`)?
+- [ ] For `GT`/`LT`, did you account for the rule **no expiry = infinite**?
+- [ ] Do you need `XX LT` to avoid accidentally adding TTL to long-lived data?
+- [ ] Do all services modifying the key follow the same policy?
+- [ ] Could `SET`/`RENAME`/`DEL`, other TTL updates, or eviction alter the key's lifecycle outside the current flow?
+- [ ] If there are value-based conditions (token, version, owner), are the condition and update placed in a single atomic unit?
+- [ ] If the client crashes between two commands, does the key remain in a valid state? Is a Lua script/Redis Function needed?
+- [ ] Across Redis restart/failover, have TTL durability and data retention requirements been defined?
 
-## 22. Tổng kết
+## 22. Summary
 
-Các tùy chọn **`NX`, `XX`, `GT` và `LT`** giúp Redis kiểm tra điều kiện ngay khi đặt thời hạn cho một khóa: `NX` chỉ thêm expiry lần đầu, `XX` chỉ sửa khi expiry đã tồn tại, `GT` chỉ chuyển hạn sang thời điểm muộn hơn, còn `LT` chỉ chuyển hạn sang thời điểm sớm hơn. Quy tắc tinh tế nhất là **khóa không có expiry được xem có hạn vô hạn trong phép so sánh GT/LT**.
+The **`NX`, `XX`, `GT`, and `LT`** options let Redis evaluate conditions atomically when setting a key's expiration: `NX` adds an expiry only initially, `XX` updates only when an expiry already exists, `GT` moves the expiration only later, and `LT` moves it only earlier. The subtlest rule is that **a key without an expiry is treated as having an infinite expiration in GT/LT comparisons**.
 
-Khi thiết kế TTL cho cache, phiên đăng nhập, bộ đếm, rate limiter hoặc trạng thái dùng trong Java, cần xác định rõ dữ liệu được tạo khi nào, hạn có thể đổi theo chiều nào, ai được phép thay đổi và cách hệ thống phản ứng nếu khóa mất hoặc bị tái tạo. Điều kiện expiry trong **một lệnh** giúp giảm race condition khi nhiều client cùng cập nhật thời hạn, nhưng không tự thay thế giao dịch đa lệnh, kiểm tra quyền, lưu bền, replication hay các ràng buộc nghiệp vụ phức tạp.
+When designing TTLs for caches, login sessions, counters, rate limiters, or state used in Java, clearly define when data is created, in which direction expirations may move, who may modify them, and how the system reacts if a key is lost or recreated. Conditional expiry in a **single command** reduces race conditions when multiple clients update expirations concurrently, though it does not replace multi-command transactions, authorization checks, persistence, replication, or complex business constraints.

@@ -1,36 +1,36 @@
-# Quản lý drift giữa cấu hình khai báo và tài nguyên thực tế trên Alibaba Cloud
+# Managing Drift Between Declared Configurations and Live Resources on Alibaba Cloud
 
-## 1. Mục tiêu và bối cảnh vận hành
+## 1. Objectives and operational context
 
-Trong module `CLOUD_PROVIDERS_ALIBABA`, hạ tầng được triển khai qua tài khoản **RAM**, mạng **VPC**, máy chủ **ECS**, kho đối tượng **OSS**, cơ sở dữ liệu, container **ACK**, serverless và các dịch vụ tích hợp sự kiện. Khi vận hành, ngoài pipeline triển khai chính thức, quản trị viên còn có thể thay đổi tài nguyên qua Alibaba Cloud Console/API, script, bộ tự động mở rộng, Kubernetes controller hoặc quy trình xử lý sự cố. Kết quả là **cấu hình khai báo** và **trạng thái đang chạy** có thể không còn khớp nhau.
+In the `CLOUD_PROVIDERS_ALIBABA` module, infrastructure is provisioned across **RAM** accounts, **VPC** networks, **ECS** compute, **OSS** object storage, databases, **ACK** containers, serverless, and event services. During operations, beyond official deployment pipelines, administrators may also modify resources through the Alibaba Cloud Console/API, scripts, autoscalers, Kubernetes controllers, or incident response workflows. As a result, **declared configuration** and **live running state** can diverge.
 
-**Configuration drift** là sự sai lệch giữa trạng thái tài nguyên thực tế với cấu hình mong muốn do hệ thống có thẩm quyền quản lý. Việc phát hiện drift chỉ là bước đầu. **Quản lý drift** đòi hỏi xác định ai sở hữu cấu hình, thay đổi có hợp lệ không, mức độ rủi ro, cách khắc phục, người phê duyệt và bằng chứng xác minh.
+**Configuration drift** is a mismatch between a resource's actual live state and the desired configuration managed by an authoritative system. Detecting drift is only step one. **Drift management** requires identifying configuration ownership, assessing whether changes are valid, sizing risk, choosing remediation, securing approval, and preserving verification evidence.
 
-Bài học thuộc chương **Vận hành và quản lý thay đổi**, nên trọng tâm là **quy trình vận hành liên tục** chứ không chỉ hướng dẫn lệnh import Terraform. Sau bài học, người học có thể:
+Because this lesson belongs to **Operations and Change Management**, the focus is an **ongoing operational process** rather than merely running `terraform import`. After this lesson, learners can:
 
-1. Phân biệt **desired state**, **observed state**, **state cache**, **compliance policy** và **event audit**.
-2. Xây **owner map** theo field/resource để tránh Terraform, ROS, GitOps, HPA và script cùng ghi một thuộc tính.
-3. Phát hiện drift bằng **Terraform plan**, **ROS drift detection**, **Argo CD** và **Alibaba Cloud Config**, tìm lịch thao tác qua **ActionTrail**.
-4. Phân loại drift thành thay đổi nguy hiểm, thay đổi khẩn cấp có phê duyệt, thay đổi hợp lệ của controller và nhiễu do công cụ.
-5. Chọn giữa **đưa tài nguyên về Git/IaC**, **cập nhật cấu hình khai báo theo hiện trạng**, hoặc **chuyển giao quyền quản lý**, có kế hoạch kiểm tra và rollback.
-6. Thiết lập lịch kiểm tra, cảnh báo, ticket, SLA, bảo mật quyền và theo dõi chi phí cho nhiều account/region.
+1. Distinguish **desired state**, **observed state**, **state cache**, **compliance policy**, and **event audit**.
+2. Build a per-field/per-resource **owner map** to prevent Terraform, ROS, GitOps, HPA, and scripts from overwriting the same attributes.
+3. Detect drift using **Terraform plan**, **ROS drift detection**, **Argo CD**, and **Alibaba Cloud Config**, tracing actor history via **ActionTrail**.
+4. Classify drift into risky unauthorized edits, approved emergency changes, expected controller adjustments, and tool noise.
+5. Choose among **reverting live resources to Git/IaC**, **updating declared configs to match live state**, or **transferring ownership**, backed by test and rollback plans.
+6. Establish scan schedules, alerts, tickets, SLAs, least-privilege access, and cost tracking across multiple accounts/regions.
 
-**Tình huống xuyên suốt:** hệ thống `order-api` chạy trên ECS/ACK trong VPC, dùng OSS và RDS. Cấu hình network và cloud resources do Terraform/ROS quản lý; manifests Kubernetes do Argo CD lấy từ Git. Một sự cố khiến nhóm vận hành tạm sửa rule của Security Group qua console, trong khi HPA liên tục thay số replicas Deployment. Cả hai đều tạo sai khác khi so với file khai báo, nhưng **không nên xử lý bằng cùng một quy tắc tự động**.
+**End-to-end scenario:** `order-api` runs on ECS/ACK inside a VPC, using OSS and RDS. Network and cloud resources are managed by Terraform/ROS; Kubernetes manifests are synced by Argo CD from Git. During an incident, operations temporarily edited a Security Group rule in the console while HPA continuously scales Deployment replicas. Both differ from declared files, yet **must not be handled by the same automated rule**.
 
-> Các account ID, địa chỉ IP, tên stack, resource ID, ngưỡng và lịch trong bài là **ví dụ minh họa**. Không thực thi thao tác thay đổi production nếu chưa có quyền và quy trình phê duyệt. Các lệnh phát hiện được đánh dấu read-only; những thao tác apply/correct/auto-remediation phải chạy riêng sau review.
+> Account IDs, IP addresses, stack names, resource IDs, thresholds, and schedules here are **illustrative examples**. Never execute production changes without proper authorization and approvals. Detection commands are marked read-only; apply/correct/auto-remediation actions must run separately after review.
 
-## 2. Drift là gì? Không phải mọi sai khác đều là drift nguy hiểm
+## 2. What is drift? Not every discrepancy is dangerous drift
 
-### 2.1. Bốn lớp trạng thái
+### 2.1. Four state layers
 
-| Lớp | Chứa thông tin nào? | Ví dụ | Câu hỏi |
+| Layer | What it holds | Example | Question |
 | --- | --- | --- | --- |
-| **Desired configuration** | Mã được phê duyệt trong Git/ROS template/policy | Security Group chỉ mở cổng 443 từ nguồn được phép | *Đáng lẽ phải như thế nào?* |
-| **Observed resource** | Cấu hình thực tế do API cloud/Kubernetes trả | Security Group hiện có thêm rule 22/TCP | *Đang như thế nào?* |
-| **IaC state/stack state** | Ánh xạ logical ID và thuộc tính đã ghi nhận | `alicloud_security_group.*` trong Terraform state | *Công cụ quản lý biết điều gì?* |
-| **Compliance baseline** | Quy tắc an toàn/quản trị áp lên tài sản | OSS bucket không cho public write, RDS bật backup | *Có tuân thủ chính sách không?* |
+| **Desired configuration** | Approved code in Git/ROS templates/policies | Security Group opens port 443 only from approved sources | *How should it look?* |
+| **Observed resource** | Live config returned by cloud/Kubernetes APIs | Security Group currently has an extra 22/TCP rule | *How does it look now?* |
+| **IaC state/stack state** | Logical ID mappings and recorded attributes | `alicloud_security_group.*` in Terraform state | *What does the management tool know?* |
+| **Compliance baseline** | Security/governance rules applied to assets | OSS bucket blocks public write; RDS enables backups | *Does it comply with policy?* |
 
-**ActionTrail** lại là lớp **audit sự kiện API** trả lời *ai/identity nào gọi thao tác nào, vào lúc nào*; nó không thay API đọc cấu hình đang tồn tại. **Cloud Config** ghi lịch biến đổi tài nguyên và đánh giá compliance; nó không tự biết nội dung HCL hoặc Git của mọi đội nếu chưa cấu hình rule tương ứng.
+**ActionTrail** forms the **API event audit** layer answering *which identity called which operation and when*; it does not replace reading live resource states. **Cloud Config** records resource configuration timelines and evaluates compliance rules; it does not automatically know every team's HCL or Git contents unless matching rules are configured.
 
 ```mermaid
 flowchart LR
@@ -38,7 +38,7 @@ flowchart LR
     API["Alibaba Cloud API / Kubernetes API"] --> A["Observed state"]
     S["Terraform state / ROS stack / Argo cache"] --> D["Recorded state"]
     P["Cloud Config compliance rules"] --> R["Policy state"]
-    C --> COMP["So sánh và phân loại drift"]
+    C --> COMP["Compare and classify drift"]
     A --> COMP
     D --> COMP
     R --> COMP
@@ -46,135 +46,135 @@ flowchart LR
     TRAIL["ActionTrail / Git PR / controller logs"] --> T
 ```
 
-### 2.2. Phân biệt sai lệch theo nguyên nhân
+### 2.2. Classifying discrepancies by cause
 
-| Tình huống | Có phải drift không? | Xử lý phù hợp |
+| Scenario | Is it drift? | Appropriate handling |
 | --- | --- | --- |
-| Admin mở SSH từ Internet qua console, HCL không khai báo | **Drift cấu hình có rủi ro** | Điều tra, cô lập phơi lộ theo policy, reconcile có phê duyệt |
-| CI sửa Git image digest nhưng chưa deploy production manual-sync | **Pending desired change**, không nhất thiết là out-of-band drift | Chờ approval/sync theo release process |
-| HPA thay `Deployment.spec.replicas` theo CPU | **Drift dự kiến từ controller** nếu field ownership chưa được tách | Phân định owner, giới hạn ignore trên đúng field |
-| ROS stack đang update qua change set được duyệt | **Thay đổi trong quy trình** | Đợi update hoàn thành; không kích hoạt rollback song song |
-| Terraform provider đổi giá trị computed sau update | Có thể là **noise/schema normalization** | Kiểm tra provider version và rule compare |
-| OSS bucket chuyển thành PublicReadWrite trái policy | **Compliance violation** và có thể đồng thời là IaC drift | Ưu tiên containment, audit, review chính sách |
-| ECS bị thay qua Auto Scaling Group | Có thể là hành vi **theo controller** | Quản lý ESS/Launch Template, không import từng ECS ephemeral |
-| Resource bị xóa ngoài stack hoặc state | **Drift nghiêm trọng** | Xác minh người xóa, backup/DR, kế hoạch tái tạo |
+| Admin opens SSH from Internet via console, absent in HCL | **High-risk config drift** | Investigate, contain exposure per policy, reconcile with approval |
+| CI updates Git image digest awaiting manual production sync | **Pending desired change**, not necessarily out-of-band drift | Await approval/sync under release workflow |
+| HPA adjusts `Deployment.spec.replicas` on CPU load | **Expected controller behavior** if field ownership is unseparated | Clarify ownership and scope ignore rules to that field |
+| ROS stack actively updating via approved change set | **In-flight managed change** | Wait for update completion; do not trigger parallel rollback |
+| Terraform provider normalizes a computed attribute | Likely **noise/schema normalization** | Verify provider version and comparison rules |
+| OSS bucket flipped to PublicReadWrite violating policy | **Compliance violation** and potentially IaC drift | Prioritize containment, audit, and policy review |
+| ECS instance replaced by Auto Scaling Group | Expected **controller behavior** | Manage ESS/Launch Template; do not import ephemeral ECS instances |
+| Resource deleted outside stack or state | **Critical drift** | Identify actor, check backups/DR, plan recreation |
 
-Một hệ thống có thể **không có Terraform diff** nhưng vẫn **không tuân thủ Cloud Config**. Ví dụ HCL đang khai báo một OSS bucket public; Terraform thấy đúng desired code nên plan trống, trong khi compliance rule đánh giá bucket không phù hợp. Cần **cả hai phép đo**.
+A system can show **zero Terraform diff** yet still **violate Cloud Config**. For example, if HCL declares a public OSS bucket, Terraform sees no diff against desired code while Cloud Config flags a compliance violation. You need **both checks**.
 
-### 2.3. Mô hình ranh giới ownership
+### 2.3. Ownership boundary model
 
-Một physical resource hoặc một field có thể được nhiều controller *đọc*, nhưng nên chỉ có **một owner được phép ghi** trong trạng thái bình thường:
+Multiple controllers may *read* a physical resource or field, yet normally only **one owner should have write authority**:
 
 ```text
-VPC / vSwitch / Security Group / ECS templates  -> Terraform hoặc ROS
+VPC / vSwitch / Security Group / ECS templates  -> Terraform or ROS
 ACK Deployment image, probes, resources          -> GitOps/Argo CD
-ACK Deployment replicas khi có HPA               -> HPA controller
-Ứng dụng / business config secrets               -> Secrets Manager + controller chuyên trách
-RDS/OSS data lifecycle                           -> Dịch vụ dữ liệu + policy riêng
-Cloud Config / ActionTrail                        -> Quan sát, audit, compliance
-Break-glass operator                              -> Ngoại lệ ngắn hạn, có ticket + thời hạn
+ACK Deployment replicas with HPA enabled         -> HPA controller
+Application / business config secrets            -> Secrets Manager + dedicated controller
+RDS/OSS data lifecycle                           -> Data service + dedicated policies
+Cloud Config / ActionTrail                       -> Observation, auditing, compliance
+Break-glass operator                             -> Time-boxed exception with ticket + expiry
 ```
 
-**Không bắt hai controller liên tục sửa cùng một thuộc tính**. Hiện tượng “thay xong bị đổi lại” có thể là xung đột ownership, không phải controller lỗi.
+**Never pit two controllers against each other writing the same attribute.** Flip-flopping configurations usually signal an ownership conflict rather than a buggy controller.
 
-## 3. Thiết kế mô hình quản trị drift theo tài sản
+## 3. Designing an asset-centric drift governance model
 
-### 3.1. Inventory trước, detector sau
+### 3.1. Inventory first, detectors second
 
-Nếu chỉ chạy `terraform plan` trong một workspace, bạn bỏ sót tài nguyên tạo ngoài state. Trước tiên lập danh mục tài sản từ ECS/OSS/RDS/VPC/ACK và Alibaba Cloud Config; map vào IaC owner.
+Running `terraform plan` inside one workspace misses resources created outside state. First build an asset inventory across ECS/OSS/RDS/VPC/ACK and Alibaba Cloud Config, then map each asset to an IaC owner.
 
-| Trường | Ví dụ | Công dụng |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| `asset_id` | `sg-example123` | Khóa đối chiếu physical resource |
-| `resource_type` | `ALIYUN::ECS::SecurityGroup` | Xác định công cụ hỗ trợ |
-| `account/region` | `prod / ap-southeast-1` | Không nhầm tài nguyên trùng tên |
-| `environment` | `production` | Chọn SLA và approval |
-| `business_owner` | `order-platform` | Chịu trách nhiệm tác động nghiệp vụ |
-| `config_owner` | `network-iac` | Nơi lưu desired config |
-| `controller` | Terraform workspace `network-prod` | Nguồn quản lý trạng thái |
-| `desired_revision` | Git SHA / ROS stack version | Tái tạo desired state |
-| `managed_fields` | SG inbound rules, tags | Phạm vi so sánh thực sự |
-| `criticality` | high | Ưu tiên xử lý |
-| `approved_exception` | `CHG-2026-042`, hết hạn 2 giờ | Tránh cảnh báo giả trong incident |
-| `last_verified_at` | UTC timestamp | Đánh giá mức độ mới của bằng chứng |
+| `asset_id` | `sg-example123` | Physical resource reconciliation key |
+| `resource_type` | `ALIYUN::ECS::SecurityGroup` | Identifies supported tools |
+| `account/region` | `prod / ap-southeast-1` | Prevents name collisions |
+| `environment` | `production` | Drives SLAs and approvals |
+| `business_owner` | `order-platform` | Accountable for business impact |
+| `config_owner` | `network-iac` | Holds desired configuration |
+| `controller` | Terraform workspace `network-prod` | Authoritative state manager |
+| `desired_revision` | Git SHA / ROS stack version | Reconstructs desired state |
+| `managed_fields` | SG inbound rules, tags | Actual comparison scope |
+| `criticality` | high | Prioritizes triage |
+| `approved_exception` | `CHG-2026-042`, expires 2h | Suppresses false alerts during active incidents |
+| `last_verified_at` | UTC timestamp | Indicates freshness of evidence |
 
-Hãy tính tỷ lệ **coverage** theo tất cả tài nguyên quan trọng đang tồn tại, không chỉ theo số tài nguyên được công cụ IaC quản lý. Một tài nguyên không có owner cần được đưa vào **unmanaged inventory**, không được coi là “không drift”.
+Compute **coverage** against all existing critical assets, not merely those inside IaC state. Any asset lacking an owner belongs in an **unmanaged inventory** rather than being treated as "drift-free".
 
-### 3.2. Tách theo phạm vi quản lý
+### 3.2. Separating management domains
 
-- **Cloud infrastructure:** VPC, Security Group, ECS launch/config, SLB/ALB, OSS policy, RDS instance, RAM permissions.
+- **Cloud infrastructure:** VPC, Security Groups, ECS launch/configs, SLB/ALB, OSS policies, RDS instances, RAM permissions.
 - **Cluster infrastructure:** ACK add-ons, node pools, CRDs, namespaces, network policies.
-- **Workload GitOps:** Deployments, Services, Ingress, ConfigMaps, HPA, rollout policy.
-- **Data and runtime:** dữ liệu RDS, object OSS, OS packages, application flags và phiên bản schema; không phải mọi thứ được Terraform/ROS/Argo CD đọc ra.
-- **Compliance:** Internet exposure, encryption/backup, logging, IAM MFA, public access và những quy tắc do Cloud Config/CSPM đánh giá.
+- **Workload GitOps:** Deployments, Services, Ingress, ConfigMaps, HPA, rollout policies.
+- **Data and runtime:** RDS data, OSS objects, OS packages, application flags, schema versions—not fully visible to Terraform/ROS/Argo CD.
+- **Compliance:** Internet exposure, encryption/backups, logging, IAM MFA, public access, and rules evaluated by Cloud Config/CSPM.
 
-Không áp một thuật toán diff JSON vào mọi loại tài nguyên; cần **schema-aware comparison** và nguồn bằng chứng riêng cho thuộc tính runtime.
+Never apply one generic JSON diff across all resource types; use **schema-aware comparison** and dedicated evidence sources for runtime attributes.
 
-### 3.3. Gán mức độ rủi ro
+### 3.3. Assigning risk severity
 
-Đề xuất phân loại trước khi xây tự động hóa:
+Suggested classification before automating anything:
 
-| Severity nội bộ | Ví dụ | Nguyên tắc phản ứng |
+| Internal severity | Examples | Response principle |
 | --- | --- | --- |
-| **Critical** | OSS public write, RAM AdministratorAccess cấp sai, SG mở cổng quản trị public trên host nhạy cảm | Triage tức thời, containment có thẩm quyền, mở incident |
-| **High** | RDS backup/encryption bị tắt, SG network rule mở rộng trái chuẩn | Ưu tiên trong ngày theo SLO tổ chức, đánh giá blast radius |
-| **Medium** | ECS instance type/tag owner thay không qua PR, giảm số replica cố định | Ticket + review theo change window |
-| **Low/noise** | Tag không bảo mật do hệ thống tự sinh, property provider normalize | Ghi nhận, cải thiện detector/owner mapping |
+| **Critical** | OSS public write, wrongful RAM `AdministratorAccess`, SG exposing admin ports publicly on sensitive hosts | Immediate triage, authorized containment, open incident |
+| **High** | RDS backup/encryption disabled, SG ingress rule broadened past standard | Same-day triage per organizational SLO; assess blast radius |
+| **Medium** | ECS instance type or owner tag edited outside PR, fixed replica count reduced | Ticket + review within change window |
+| **Low/noise** | Auto-generated non-security tags, provider schema normalizations | Log and refine detector/owner mappings |
 
-Mức trên là **gợi ý quản trị**, không phải chuẩn scoring chính thức của Alibaba Cloud. Trong thực tế phải xét dữ liệu nhạy cảm, exploitability, exposure, business criticality, kiểm soát bù và khả năng rollback.
+These tiers are **governance suggestions**, not official Alibaba Cloud scores. Always factor in data sensitivity, exploitability, exposure, business criticality, compensating controls, and rollback feasibility.
 
-## 4. Bốn công cụ chính và giới hạn phát hiện
+## 4. Four primary tools and detection limits
 
-| Công cụ | So sánh gì? | Dùng tốt cho | Điểm mù |
+| Tool | Compares what? | Best for | Blind spots |
 | --- | --- | --- | --- |
-| **Terraform plan** | HCL desired với remote state sau refresh theo provider schema | VPC/ECS/OSS/RDS/RAM được Terraform quản lý | Tài nguyên chưa import; field provider không quản lý hoặc `ignore_changes` |
-| **ROS DetectStackDrift** | Template/stack với thuộc tính thực tế được hỗ trợ | ROS stacks và resource/stack group drift | Chỉ một số resource types/properties/states hỗ trợ |
-| **Argo CD diff/health** | Manifest Git render với Kubernetes live objects | ACK manifests, image, config, resource presence | Runtime/state, field ignore, data, CRDs/controller khác |
-| **Alibaba Cloud Config** | Snapshot tài nguyên, lịch cấu hình và quy tắc compliance | Quét nhiều account/region và policy baseline | Không đại diện cho toàn bộ IaC desired; scope resource hỗ trợ |
-| **ActionTrail** | API control-plane events và identity | Tìm actor/operation, timeline root cause | Không thay trạng thái live; coverage/retention phụ thuộc cấu hình |
-| **SLS, CloudMonitor, ARMS** | Logs, metrics và traces tác động hệ thống | Xác minh health và SLO sau remediation | Không quyết định config nào đúng về mặt policy |
+| **Terraform plan** | Desired HCL vs. refreshed remote state per provider schema | Terraform-managed VPC/ECS/OSS/RDS/RAM | Unimported resources; unmanaged fields or `ignore_changes` |
+| **ROS DetectStackDrift** | Stack template vs. live supported properties | ROS stacks and stack groups | Only supported resource types, properties, and stack states |
+| **Argo CD diff/health** | Rendered Git manifests vs. live Kubernetes objects | ACK manifests, images, configs, resource presence | Runtime/state, ignored fields, data, other CRDs/controllers |
+| **Alibaba Cloud Config** | Resource snapshots, history, and compliance rules | Cross-account/region sweeps and policy baselines | Does not capture every team's IaC desired config; scoped to supported types |
+| **ActionTrail** | Control-plane API events and identities | Identifying actor/operation and root-cause timelines | Does not show live state; coverage/retention depend on trail config |
+| **SLS, CloudMonitor, ARMS** | System impact logs, metrics, and traces | Verifying health and SLOs post-remediation | Cannot judge policy correctness of configs |
 
-Điểm mạnh đến từ **kết hợp bằng chứng**: IaC nói nên như thế nào, API nói đang thế nào, Config nói có tuân thủ không, ActionTrail nói ai đã thao tác và observability nói thay đổi ảnh hưởng dịch vụ ra sao.
+Strength comes from **correlating evidence**: IaC states how it should look, APIs show how it looks now, Cloud Config checks compliance, ActionTrail shows who touched it, and observability shows service impact.
 
-## 5. Terraform: phát hiện drift an toàn
+## 5. Terraform: safe drift detection
 
-### 5.1. `plan` thường và `plan -refresh-only`
+### 5.1. Standard `plan` vs. `plan -refresh-only`
 
-Với workspace đã quản lý resource:
+In a workspace managing resources:
 
-- `terraform plan` mặc định làm mới remote objects, sau đó lập kế hoạch đưa cloud về **HCL desired**. Khi HCL thay đổi chưa apply, plan có thể có diff dù không có out-of-band drift.
-- `terraform plan -refresh-only` cho biết **state sẽ được cập nhật thế nào** nếu đồng bộ với remote objects; chế độ này **không thực hiện thay đổi remote** và **không ghi state mới** khi chỉ chạy plan.
-- `terraform apply -refresh-only` sẽ thay đổi **state** theo observed resource (và outputs liên quan), **không sửa remote resource** bằng chế độ đó; chỉ thực hiện sau khi đã review và chấp nhận hệ quả đối với state.
-- `terraform refresh` là lệnh cũ tự cập nhật state, hiện đã deprecated; không dùng thay `plan -refresh-only` trong job detection.
-- `-refresh=false` có thể bỏ qua remote changes; không phù hợp cho bài toán phát hiện drift.
+- `terraform plan` refreshes remote objects and plans changes to force cloud state back to **desired HCL**. When HCL edits are queued unapplied, `plan` shows diffs even without out-of-band drift.
+- `terraform plan -refresh-only` previews **how state would update** to match remote objects; it **modifies neither remote resources nor state**.
+- `terraform apply -refresh-only` updates **state** to match observed resources (and outputs) **without mutating remote resources**; execute only after reviewing state implications.
+- `terraform refresh` directly mutates state automatically and is deprecated; do not use it in detection jobs in place of `plan -refresh-only`.
+- `-refresh=false` skips remote reads and is unsuitable for drift detection.
 
-**Các lệnh chỉ quan sát:**
+**Read-only observation commands:**
 
 ```bash
-# Chạy trong đúng workspace, với backend state đã cấu hình an toàn.
+# Run in the target workspace with a secured state backend.
 terraform init -input=false
 terraform validate
 
-# So sánh remote với state đang ghi nhận (read-only plan).
+# Compare live remote objects against recorded state (read-only plan).
 terraform plan -refresh-only -input=false -no-color
 
-# So sánh actual với HCL desired (read-only plan).
+# Compare live state against desired HCL (read-only plan).
 terraform plan -input=false -no-color
 ```
 
-`plan` có thể làm lộ thông tin nhạy cảm trong stdout/artifact. Không đưa plan/state vào log CI public. IAM cho job detection cần đọc provider resources, đọc state và khóa state nếu backend yêu cầu; không mặc định có quyền `Delete*` hoặc `Update*` đối với tài nguyên cloud.
+`plan` output can leak sensitive attributes to stdout or artifacts. Never expose plans/state in public CI logs. Detection IAM roles need read access to provider resources, state, and state locking where required—never default to `Delete*` or `Update*` cloud permissions.
 
-### 5.2. `-detailed-exitcode` trong CI
+### 5.2. `-detailed-exitcode` in CI
 
-Terraform trả mã:
+Terraform exit codes:
 
-| Exit | Ý nghĩa | Cách xử lý |
+| Exit | Meaning | Handling |
 | --- | --- | --- |
-| `0` | Plan thành công, không có diff | Ghi trạng thái kiểm tra |
-| `1` | Plan lỗi; **không có kết luận** về drift | Alert pipeline/detection failure |
-| `2` | Plan thành công, **có diff** | Tạo finding để phân loại; không tự apply |
+| `0` | Plan succeeded, zero diff | Record clean check status |
+| `1` | Plan errored; **inconclusive** on drift | Alert on pipeline/detection failure |
+| `2` | Plan succeeded, **diff found** | Create finding for triage; do not auto-apply |
 
-Bash mẫu chỉ xuất **summary**, giữ report ở nơi có quyền:
+Sample Bash wrapper printing only a **summary** while storing full output securely:
 
 ```bash
 set +e
@@ -201,11 +201,11 @@ case "$rc" in
 esac
 ```
 
-**Exit 2 không đồng nghĩa cấu hình có lỗi bảo mật**. Có thể do provider chuẩn hóa thuộc tính, tag do controller tạo, resource bị xóa, HCL thay đổi chưa apply hoặc dữ liệu stale. Với detection của production, lưu hash/revision và **review toàn bộ plan** trước bất kỳ remediation nào.
+**Exit 2 does not automatically indicate a security incident.** It may reflect provider normalization, controller tags, deleted objects, unapplied HCL commits, or stale data. For production checks, store hashes/revisions and **review the full plan** before any remediation.
 
-### 5.3. Ví dụ SG rule mở sai nguồn
+### 5.3. Example: Security Group rule opened too broadly
 
-Định nghĩa mong muốn (mang tính minh họa theo provider đã pin):
+Desired definition (illustrative for a pinned provider version):
 
 ```hcl
 resource "alicloud_security_group_rule" "admin_ssh" {
@@ -218,37 +218,37 @@ resource "alicloud_security_group_rule" "admin_ssh" {
 }
 ```
 
-`var.approved_admin_cidr` phải là **dải IP quản trị được phê duyệt**, không phải `0.0.0.0/0`. Nếu ai đó đổi rule ngoài IaC thành một nguồn rộng hơn, Terraform plan có thể hiển thị update/replace tùy schema. Nếu rule được thêm hoàn toàn **ngoài các resource Terraform quản lý**, plan có thể **không thấy rule mới** khi provider không sở hữu toàn bộ collection; cần kiểm tra Cloud Config/ActionTrail và security group API đầy đủ.
+`var.approved_admin_cidr` must point to an **approved management IP range**, never `0.0.0.0/0`. If someone widens that rule out-of-band, `terraform plan` flags an update/replace per schema. However, if someone adds a brand-new rule **outside Terraform's managed resources**, `plan` may **miss the new rule completely** unless the provider manages the full rule set; cross-check Cloud Config, ActionTrail, and full Security Group APIs.
 
-**Không kết luận:** “Terraform plan báo No changes nên không có cổng mới mở.” Đó là lỗi phổ biến khi quên phạm vi **cái gì được quản lý**.
+**Never conclude:** "Terraform plan says No changes, so no new ports were opened." That is a classic blind spot when forgetting **what is actually under management**.
 
-### 5.4. Trạng thái và locking
+### 5.4. State and locking
 
-State backend (ví dụ **OSS** kết hợp **Tablestore locking** khi cấu hình hỗ trợ) phải bảo vệ quyền đọc/ghi, có versioning và kiểm soát đồng thời. Không dùng `-lock=false` để vượt lock đang được người khác nắm giữ. Không gọi `terraform state rm` để làm drift “biến mất”, vì điều đó chỉ bỏ quản lý tài nguyên ra khỏi state và có thể khiến nó bị bỏ mặc.
+Protect the state backend (e.g., **OSS** with **Tablestore locking** where configured) with strict read/write ACLs, versioning, and concurrency locks. Never pass `-lock=false` to bypass someone else's active lock. Never run `terraform state rm` to make drift "vanish", as that simply orphans the resource from governance.
 
-## 6. ROS: drift của Stack và Resource
+## 6. ROS: Stack and Resource drift
 
-### 6.1. Khả năng và điều kiện
+### 6.1. Capabilities and prerequisites
 
-**Alibaba Cloud Resource Orchestration Service (ROS)** dùng template YAML/JSON để quản lý stack. ROS cho phép:
+**Alibaba Cloud Resource Orchestration Service (ROS)** manages stacks via YAML/JSON templates. ROS supports:
 
-- **DetectStackDrift:** so sánh stack với cấu hình thực tế.
-- **DetectStackResourceDrift:** kiểm tra resource cụ thể theo điều kiện đã thực hiện stack-level detection.
-- **Detect drift on a stack group:** đánh giá các stack thành viên khi resource type được hỗ trợ.
-- **View drift details:** expected/actual properties cho các resource được kiểm tra.
+- **DetectStackDrift:** compares a stack against live configuration.
+- **DetectStackResourceDrift:** checks a specific resource after stack-level detection prerequisites are met.
+- **Detect drift on a stack group:** evaluates member stacks across supported resource types.
+- **View drift details:** shows expected vs. actual properties for inspected resources.
 
-Theo tài liệu ROS hiện hành, drift detection chỉ hỗ trợ **một số trạng thái stack** như `CREATE_COMPLETE`, `UPDATE_COMPLETE`, `UPDATE_FAILED`, `ROLLBACK_COMPLETE` và các trạng thái khác được công bố; **không phải mọi resource type/property** đều hỗ trợ. Xem giới hạn trước khi đặt kỳ vọng cho hệ thống.
+Per current ROS docs, drift detection applies only to **specific stack statuses** such as `CREATE_COMPLETE`, `UPDATE_COMPLETE`, `UPDATE_FAILED`, `ROLLBACK_COMPLETE`, and other documented states; **not every resource type or property** is supported. Review limits before relying on it blindly.
 
-### 6.2. Quy trình read-only trên console
+### 6.2. Read-only console workflow
 
-1. Vào **ROS → Stacks**, chọn đúng tài khoản/region.
-2. Mở stack, chọn tab **Drift** và **Detect Stack Drift**.
-3. Đợi quá trình phát hiện hoàn tất; lời gọi khởi chạy thành công chưa đồng nghĩa kiểm tra thành công.
-4. Xem **Stack Drift Status**, các **Resource Drift Status** và **View Drift Details**.
-5. Đối chiếu logical ID, physical resource ID, thuộc tính expected và actual.
-6. Ghi kết quả vào ticket với stack version, owner, UTC time và link chứng cứ.
+1. Open **ROS → Stacks** and select the right account and region.
+2. Open the stack, go to the **Drift** tab, and click **Detect Stack Drift**.
+3. Wait for detection to complete; triggering the job does not guarantee detection succeeded.
+4. Inspect **Stack Drift Status**, individual **Resource Drift Status**, and **View Drift Details**.
+5. Match logical IDs, physical resource IDs, expected values, and actual values.
+6. Log findings in a ticket with stack version, owner, UTC timestamp, and evidence links.
 
-Ví dụ lệnh khởi chạy (cần Alibaba Cloud CLI đã đăng nhập bằng identity được ủy quyền):
+CLI trigger example (requires Alibaba Cloud CLI authenticated with an authorized identity):
 
 ```bash
 aliyun ros DetectStackDrift \
@@ -256,58 +256,58 @@ aliyun ros DetectStackDrift \
   --StackId "<actual-stack-id>"
 ```
 
-Đây là **lệnh khởi tạo tác vụ kiểm tra**, không phải lệnh sửa stack. Tra tiếp **GetStackDriftDetectionStatus** và **ListStackResourceDrifts** (hoặc các màn hình tương đương) để lấy kết quả; đừng báo `IN_SYNC` từ mã HTTP thành công.
+This **starts an asynchronous detection job**, not a stack repair. Poll **GetStackDriftDetectionStatus** and **ListStackResourceDrifts** (or equivalent console views) for outcomes; never report `IN_SYNC` from the initial HTTP success code.
 
-### 6.3. Diễn giải drift statuses
+### 6.3. Interpreting drift statuses
 
-| Trạng thái | Ý nghĩa | Gợi ý |
+| Status | Meaning | Guidance |
 | --- | --- | --- |
-| `IN_SYNC` | Thuộc tính hỗ trợ kiểm tra khớp template | Không bao gồm thuộc tính ngoài scope |
-| `MODIFIED` | Có thuộc tính hiện tại khác expected | Xem before/after và nguồn thay đổi |
-| `DELETED` | Resource vật lý bị xóa ngoài ROS | Đánh giá khôi phục và phụ thuộc |
-| `NOT_CHECKED` | Resource chưa được kiểm tra | Không tính là compliant |
-| `DETECTION_IN_PROGRESS` | Tác vụ đang chạy | Chờ kết quả |
-| `DETECTION_FAILED` | Tác vụ hoặc một số resource gặp lỗi | Mở finding “blind spot”, không coi là sạch drift |
+| `IN_SYNC` | Supported properties match template | Excludes unsupported properties |
+| `MODIFIED` | Live property differs from expected | Inspect before/after values and source of change |
+| `DELETED` | Physical resource deleted outside ROS | Evaluate recovery and dependencies |
+| `NOT_CHECKED` | Resource was not evaluated | Do not count as compliant |
+| `DETECTION_IN_PROGRESS` | Scan still running | Wait for completion |
+| `DETECTION_FAILED` | Job or resource check errored | File a "blind spot" finding; do not treat as clean |
 
-Với stack group, cần phân biệt **drift do thao tác ngoài ROS** với **stack member được cập nhật qua ROS**. Template của stack member khác template nhóm không nhất thiết được báo giống một external drift, nên phải theo dõi cả cấu hình quản lý stack group.
+In stack groups, separate **out-of-band external drift** from **member stacks updated via ROS**. A member stack template differing from the stack group template is not always reported identically to external drift, so monitor stack-group management configs as well.
 
-### 6.4. Sửa drift trong ROS
+### 6.4. Remediating drift in ROS
 
-- **Actual → template:** update stack/change set để đưa resource về template mong muốn, review dependency và downtime.
-- **Template → actual:** khi thay đổi live là hợp lệ, dùng cơ chế cập nhật template hoặc `UpdateStackTemplateByResources` cho trường hợp được hỗ trợ; chạy drift detection trước và review template mới sau đó.
-- **Ngoài scope:** nếu resource không hỗ trợ drift, dùng Cloud Config/API/health checks và ghi rõ coverage gap.
+- **Actual → template:** update the stack/change set to bring live resources back to the template after reviewing dependencies and downtime.
+- **Template → actual:** when a live change is valid, update the template or use `UpdateStackTemplateByResources` where supported; run drift detection first and peer-review the updated template afterward.
+- **Out of scope:** if a resource lacks drift support, rely on Cloud Config/APIs/health checks and document the coverage gap.
 
-Không dùng **Correct template** để hợp thức hóa security violation mà chưa qua người quản lý policy. Một stack có trạng thái `IN_SYNC` cũng có thể đang mô tả cấu hình **không an toàn**, nếu template gốc vốn sai.
+Never run **Correct template** to rubber-stamp a security violation without policy-owner approval. An `IN_SYNC` stack can still describe an **insecure** configuration if the template itself is flawed.
 
-## 7. ACK GitOps: drift trong Kubernetes
+## 7. ACK GitOps: drift in Kubernetes
 
-### 7.1. Hai trạng thái không được đánh đồng
+### 7.1. Two statuses that must stay distinct
 
-Với **Argo CD** trên ACK hoặc **ACK One GitOps**, ứng dụng có:
+In **Argo CD** on ACK or **ACK One GitOps**, applications report:
 
-- **Sync status:** `Synced` hay `OutOfSync` khi live manifests khác cấu hình render từ Git.
-- **Health status:** `Healthy`, `Progressing`, `Degraded`, `Missing` hoặc `Unknown` tùy resource/health assessment.
+- **Sync status:** `Synced` or `OutOfSync` when live manifests diverge from rendered Git configs.
+- **Health status:** `Healthy`, `Progressing`, `Degraded`, `Missing`, or `Unknown` per resource health checks.
 
-Một ứng dụng **Synced + Degraded** có manifest đúng nhưng Pod `CrashLoopBackOff`, pull image thất bại hoặc probe lỗi. Một ứng dụng **OutOfSync + Healthy** có thể là thay đổi image hợp lệ chưa sync hoặc drift live. Cần cả hai góc nhìn.
+A **Synced + Degraded** app matches Git manifests yet has Pods in `CrashLoopBackOff`, image pull failures, or failing probes. An **OutOfSync + Healthy** app may reflect a valid un-synced release or live manual drift. Track both dimensions.
 
-Kiểm tra trong phiên Argo CD đã xác thực:
+Inspection in an authenticated Argo CD session:
 
 ```bash
-# Read-only đối với ứng dụng do Argo CD quản lý.
+# Read-only inspection for an Argo CD-managed app.
 argocd app get order-api-production
 argocd app diff order-api-production
 
-# Quan sát workload thật trên ACK.
+# Observe live workload on ACK.
 kubectl get deployment order-api -n order-production
 kubectl describe deployment order-api -n order-production
 ```
 
-**ACK One GitOps** có thể quản lý Argo CD tại Fleet/control plane, nên lệnh truy cập và location Application CR khác cài đặt Argo CD tự quản trên cluster; lấy context/kubeconfig đúng nơi.
+**ACK One GitOps** may host Argo CD on a Fleet/control plane, meaning access commands and Application CR locations differ from self-managed in-cluster Argo CD; select the appropriate kubeconfig/context.
 
-### 7.2. `selfHeal`, `prune` và rủi ro tự sửa
+### 7.2. `selfHeal`, `prune`, and self-healing risks
 
 ```yaml
-# Chỉ là ví dụ một phần Argo CD Application.
+# Partial illustrative Argo CD Application spec.
 spec:
   syncPolicy:
     automated:
@@ -316,19 +316,19 @@ spec:
       prune: false
 ```
 
-- `enabled` cho phép auto sync.
-- `selfHeal` cho phép controller sửa live drift về Git trong phạm vi quản lý và điều kiện sync.
-- `prune: false` không tự xóa resource biến mất khỏi Git; an toàn hơn cho giai đoạn adoption.
-- `prune: true` có thể xóa resource khỏi ACK khi không còn trong Git; cực kỳ thận trọng với PVC/CRD và resource stateful.
-- `ignoreDifferences` giúp bỏ qua các field do controller khác sở hữu, nhưng dùng quá rộng sẽ che rủi ro.
+- `enabled` turns on automated syncing.
+- `selfHeal` lets the controller revert live drift back toward Git within managed scope and sync rules.
+- `prune: false` prevents auto-deleting cluster resources removed from Git; safer during adoption.
+- `prune: true` deletes resources from ACK once absent in Git; exercise extreme caution around PVCs, CRDs, and stateful resources.
+- `ignoreDifferences` skips fields owned by other controllers, yet overly broad ignores mask real drift.
 
-**Break-glass trên ACK:** nếu SRE tạm sửa Deployment để cứu dịch vụ, một ứng dụng bật `selfHeal` có thể ghi đè thay đổi đó rất nhanh. Phải có quy trình khóa/điều chỉnh auto-sync tạm thời theo nguồn Application/ApplicationSet, ticket, thời hạn và PR đưa desired state về thực tế. Với ApplicationSet, sửa trực tiếp child Application có thể bị ApplicationSet controller ghi lại.
+**Break-glass on ACK:** if an SRE manually hot-patches a Deployment to save production, `selfHeal` can overwrite that fix within seconds. Maintain a process to temporarily pause/adjust auto-sync at the Application/ApplicationSet source with a ticket, expiry, and follow-up PR reconciling Git. For ApplicationSets, editing child Applications directly may be overwritten by the ApplicationSet controller.
 
-### 7.3. HPA không phải drift phải “sửa” mỗi phút
+### 7.3. HPA is not drift to "fix" every minute
 
-Nếu `HorizontalPodAutoscaler` sở hữu `Deployment.spec.replicas`, không để GitOps liên tục đặt lại replicas. Một lựa chọn là không khai báo replicas cố định trên resource do HPA quản lý hoặc chỉ ignore đúng field đó.
+When a `HorizontalPodAutoscaler` owns `Deployment.spec.replicas`, stop GitOps from resetting replicas continuously. Either omit static replica counts on HPA-managed Deployments or ignore solely that specific field.
 
-Ví dụ giới hạn ignore ở **một Deployment**:
+Example ignoring only one field on **a single Deployment**:
 
 ```yaml
 spec:
@@ -344,130 +344,130 @@ spec:
       - RespectIgnoreDifferences=true
 ```
 
-Chỉ áp dụng sau khi xác minh đúng resource owner và version Argo CD. `ignoreDifferences` ảnh hưởng phép so sánh; `RespectIgnoreDifferences=true` giúp sync tôn trọng field được ignore theo điều kiện hỗ trợ. Không ignore toàn bộ `spec` vì image, quyền, networking hoặc security context có thể bị thay đổi trái phép mà không báo drift.
+Apply only after verifying exact resource ownership and Argo CD version behavior. `ignoreDifferences` governs diff comparison; `RespectIgnoreDifferences=true` instructs sync to honor ignored fields where supported. Never ignore the entire `spec`, which would hide unauthorized changes to images, permissions, networking, or security contexts.
 
-## 8. Alibaba Cloud Config: theo dõi thay đổi và tuân thủ
+## 8. Alibaba Cloud Config: change tracking and compliance
 
-### 8.1. Cloud Config bổ sung gì cho IaC?
+### 8.1. What does Cloud Config add to IaC?
 
-**Alibaba Cloud Config** giám sát **resource configurations** được hỗ trợ, ghi lịch thay đổi/quan hệ và đánh giá compliance qua rules. Công cụ này rất hữu ích để phát hiện vấn đề **ngoài phạm vi Terraform/ROS/Argo CD**, ví dụ bucket OSS do ai đó tạo mới hoặc Security Group không thuộc một workspace quản lý.
+**Alibaba Cloud Config** monitors supported **resource configurations**, captures configuration/relationship timelines, and evaluates compliance rules. It excels at catching issues **outside Terraform/ROS/Argo CD**, such as a newly created ad-hoc OSS bucket or an unmanaged Security Group.
 
-Các chức năng quan trọng:
+Key capabilities:
 
-- **Global Resources:** tìm tài nguyên theo ID, region, type và account group.
-- **Historical Configuration Changes:** xem before/after của core configuration, thay đổi quan hệ và Operation Log liên quan ActionTrail.
-- **Compliance Timeline:** lịch kết quả đánh giá của rule sau các lần kích hoạt.
-- **Rule Evaluation:** kiểm tra một chuẩn cụ thể như bucket không public write, RAM policy và RDS backup.
-- **Remediation:** một số rule có template remediation qua **Operation Orchestration Service (OOS)** hoặc custom remediation qua **Function Compute (FC)** khi cấu hình và quyền cho phép.
+- **Global Resources:** search assets by ID, region, type, and account group.
+- **Historical Configuration Changes:** inspect before/after core configurations, relationship diffs, and linked ActionTrail Operation Logs.
+- **Compliance Timeline:** chronological rule evaluation pass/fail records.
+- **Rule Evaluation:** enforce standards like no public-write OSS buckets, safe RAM policies, and RDS backups.
+- **Remediation:** certain rules offer remediation templates via **Operation Orchestration Service (OOS)** or custom remediation via **Function Compute (FC)** when configured and permitted.
 
-**Quan trọng:** Cloud Config **chỉ giám sát các resource types đang nằm trong monitoring scope**. Nếu loại tài nguyên bị bỏ khỏi phạm vi hoặc chưa được hỗ trợ, không có lịch thay đổi mới cho loại đó.
+**Important:** Cloud Config **tracks only resource types inside its active monitoring scope**. Unselected or unsupported types generate no change history.
 
-### 8.2. Giới hạn thời gian và bằng chứng
+### 8.2. Timing limits and evidence
 
-Theo hướng dẫn Cloud Config tháng 6/2026, cấu hình và quan hệ được kiểm tra theo **chu kỳ khoảng 10 phút**. Một cấu hình bị sửa rồi hoàn tác **trong cùng khoảng kiểm tra** có thể không tạo node lịch sử. Đừng coi Cloud Config là công cụ phát hiện từng sự kiện realtime tuyệt đối; bổ sung **ActionTrail**, alert sự kiện, security controls và audit khi cần.
+Per June 2026 Cloud Config docs, configuration and relationship checks run on roughly a **10-minute polling cycle**. A configuration altered and reverted **within a single check interval** may produce no history node. Never treat Cloud Config as strictly real-time event capture; pair it with **ActionTrail**, event alerts, preventive controls, and audits.
 
-Phân biệt:
+Distinguish:
 
-1. **Configuration history** trả lời tài nguyên **đã được quan sát khác nhau ở những thời điểm nào**.
-2. **Compliance history** trả lời rule **đã đánh giá pass/fail khi nào**, không phải mọi attribute diff.
-3. **ActionTrail** trả lời thao tác API và danh tính liên quan, có thể cho bằng chứng khi Config không ghi node do thay đổi quá ngắn.
-4. **Terraform/ROS/GitOps** trả lời chênh lệch với desired khai báo riêng của từng owner.
+1. **Configuration history** shows how a resource was **observed differently at specific snapshots**.
+2. **Compliance history** shows **when rules evaluated pass/fail**, not every attribute diff.
+3. **ActionTrail** records API calls and identities, capturing evidence even when Config misses rapid flip-flops.
+4. **Terraform/ROS/GitOps** measure divergence against each owner's declared desired state.
 
-### 8.3. Quy trình điều tra từ Cloud Config
+### 8.3. Investigation workflow from Cloud Config
 
-1. Mở **Cloud Config → Resources → Global Resources**, chọn account group/region đúng.
-2. Tìm physical ID, kiểm tra **Monitoring** và các thuộc tính hiện tại.
-3. Mở **Historical Configuration Changes**, xem thay đổi core config/relationship và thời điểm UTC.
-4. Mở **Operation Log** hoặc ActionTrail event gắn với node thay đổi nếu có.
-5. Xem **Compliance Timeline** và rule violation tương ứng.
-6. Mở HCL/template/Git revision của owner để xác định desired state tại thời điểm đó.
-7. Tạo finding có chứng cứ: physical ID, property, expected/actual, actor, ticket/change window, thời điểm và risk level.
-8. Nếu không có node Config nhưng ActionTrail ghi API call, kiểm tra giới hạn chu kỳ, monitoring scope và thao tác rollback nhanh.
+1. Open **Cloud Config → Resources → Global Resources** and choose the right account group/region.
+2. Locate the physical ID and check **Monitoring** status and current attributes.
+3. Open **Historical Configuration Changes** to inspect core config/relationship changes and UTC timestamps.
+4. Open **Operation Log** or linked ActionTrail events attached to the change node if present.
+5. Inspect the **Compliance Timeline** and violating rules.
+6. Check the owner's HCL/template/Git revision to establish desired state at that point in time.
+7. File a finding with full evidence: physical ID, property, expected/actual values, actor, ticket/change window, timestamps, and risk tier.
+8. If Config missed a history node while ActionTrail logged an API call, verify polling-window limits, monitoring scope, and quick manual reverts.
 
-### 8.4. Auto-remediation có thể gây gián đoạn
+### 8.4. Auto-remediation can cause outages
 
-Cloud Config hỗ trợ template remediation qua **OOS** và custom remediation qua **Function Compute**, nhưng việc bật tự sửa không phải lựa chọn mặc định cho mọi rule.
+Cloud Config supports OOS template remediation and Function Compute custom remediation, yet enabling automatic fixes should never be the universal default.
 
-Ví dụ nếu một bucket OSS cần public access cho một kịch bản được phê duyệt, rule tự sửa **Bucket ACL thành Private** có thể làm gián đoạn client. Cần review cách **khóa truy cập sai** mà vẫn giữ dịch vụ hợp lệ; với drift mạng/identity/stateful resource, thường chọn **manual remediation** trước.
+For example, if an OSS bucket legitimately serves public assets under an approved exception, auto-remediating **Bucket ACL to Private** breaks live clients. Prioritize reviewing how to **block unauthorized exposure** while preserving approved traffic; for networking, identity, and stateful drift, favor **manual remediation** first.
 
-**Đề xuất:** chỉ cân nhắc tự sửa rule đơn giản, có phạm vi hẹp, hành động idempotent, có test/rollback và owner duyệt. Với rule có nguy cơ `destroy`, thay SG/RAM hàng loạt, restart ECS/RDS, **không bật auto-remediation** chỉ để tăng compliance percentage.
+**Recommendation:** limit auto-remediation to simple, narrow-scope, idempotent rules with testing, rollback paths, and owner sign-off. For rules capable of `destroy`, bulk SG/RAM edits, or ECS/RDS restarts, **never enable auto-remediation** merely to boost compliance percentages.
 
-## 9. ActionTrail và truy vết nguyên nhân
+## 9. ActionTrail and root-cause attribution
 
-**ActionTrail** là nguồn audit các API control-plane trong Alibaba Cloud. Khi phát hiện drift, truy:
+**ActionTrail** audits control-plane API calls in Alibaba Cloud. Upon detecting drift, query:
 
-- `eventTime` / thời điểm UTC.
-- `eventName` / thao tác API liên quan.
+- `eventTime` / UTC timestamp.
+- `eventName` / relevant API action.
 - `userIdentity` (RAM user/role/service identity).
-- Resource ID, account, region, source IP, error code và request ID nếu được cung cấp.
-- Có sự kiện `UpdateSecurityGroupRule`, thay ACL, sửa RAM policy, sửa RDS backup settings, hoặc thay đổi được công cụ ghi nhận không?
-- Liên hệ với `Git PR`, deployment pipeline run, ROS stack events, Terraform apply audit và incident ticket.
+- Resource ID, account, region, source IP, error code, and request ID where available.
+- Events such as `UpdateSecurityGroupRule`, ACL edits, RAM policy updates, RDS backup edits, or tool-driven changes.
+- Correlate with `Git PR`, deployment pipeline runs, ROS stack events, Terraform apply audits, and incident tickets.
 
-**Lưu ý** API event tên cụ thể thay đổi theo sản phẩm; đừng chỉ tìm một tên `Modify*` duy nhất mà bỏ qua các API tạo/xóa rule hoặc batch actions. Một RAM role có thể được nhiều workload dùng: phải kết hợp session/CI identity và thời gian để quy trách nhiệm chính xác, không suy người thật chỉ từ tên role.
+**Note:** exact API event names vary by product; do not filter solely on `Modify*` while overlooking creation, deletion, or batch APIs. One RAM role may be shared across multiple workloads: cross-reference session/CI identities and timestamps to attribute actions accurately instead of guessing an individual from a role name alone.
 
-Ví dụ dòng thời gian điều tra:
+Illustrative investigation timeline:
 
 ```text
-09:01 UTC   CHG-471 được phê duyệt cho rollback order-api
-09:04 UTC   ActionTrail ghi API thay Security Group
-09:06 UTC   CloudMonitor ghi traffic qua gateway thay đổi
-09:10 UTC   Cloud Config ghi node khác cấu hình mong muốn
-09:12 UTC   Terraform scheduled plan báo diff
-09:15 UTC   SRE xác nhận thay đổi liên quan CHG-471; hết hạn 10:00
-09:35 UTC   PR sửa IaC hoặc kế hoạch revert được review
-10:05 UTC   Kiểm tra Config/plan và smoke test pass
+09:01 UTC   CHG-471 approved for order-api rollback
+09:04 UTC   ActionTrail logs Security Group update API
+09:06 UTC   CloudMonitor records gateway traffic shift
+09:10 UTC   Cloud Config captures node diverging from desired state
+09:12 UTC   Scheduled Terraform plan reports diff
+09:15 UTC   SRE confirms edit ties to CHG-471; expires at 10:00
+09:35 UTC   IaC update PR or revert plan reviewed
+10:05 UTC   Config/plan re-check and smoke tests pass
 ```
 
-Các mốc là **dữ liệu mô phỏng**; trong thực tế sự kiện có thể trễ và clock lệch. Không tin một nguồn duy nhất khi xây timeline.
+Timestamps are **simulated data**; real-world events experience delivery lag and clock skew. Never rely on a single source when reconstructing timelines.
 
-## 10. Vòng đời xử lý drift có kiểm toán
+## 10. Auditable drift remediation lifecycle
 
-### 10.1. Luồng chuẩn
+### 10.1. Standard workflow
 
 ```mermaid
 flowchart TD
-    A["Detection: plan / ROS / Argo / Config"] --> B["Tạo finding + deduplicate"]
-    B --> C["Xác minh asset, owner, expected/actual, evidence"]
-    C --> D["Tìm change/incident và ActionTrail"]
-    D --> E{"Là thay đổi hợp lệ?"}
-    E -->|Không| F["Đánh giá severity, containment nếu nguy hiểm"]
-    E -->|Có| G{"Có trở thành chuẩn mới?"}
-    E -->|Noise/controller-owned| H["Sửa detector/owner mapping"]
-    G -->|Có| I["PR cập nhật desired state"]
-    G -->|Không| J["Lập kế hoạch revert khi hết exception"]
-    F --> K["Review plan/change set + backup"]
+    A["Detection: plan / ROS / Argo / Config"] --> B["Create finding + deduplicate"]
+    B --> C["Verify asset, owner, expected/actual, evidence"]
+    C --> D["Cross-check change/incident and ActionTrail"]
+    D --> E{"Valid authorized change?"}
+    E -->|No| F["Assess severity, contain if dangerous"]
+    E -->|Yes| G{"Should become new standard?"}
+    E -->|Noise/controller-owned| H["Fix detector/owner mapping"]
+    G -->|Yes| I["PR to update desired state"]
+    G -->|No| J["Plan revert when exception expires"]
+    F --> K["Review plan/change set + backups"]
     J --> K
     I --> L["Review Git + policy + approvals"]
-    K --> M["Apply/sync có kiểm soát"]
+    K --> M["Controlled apply/sync"]
     L --> M
     M --> N["Verify config + health + drift rescan"]
     H --> N
-    N --> O["Đóng finding, audit, cập nhật playbook"]
+    N --> O["Close finding, audit, update playbook"]
 ```
 
-Định nghĩa trạng thái nội bộ cho mỗi finding:
+Internal finding state machine:
 
 ```text
 NEW -> TRIAGED -> ACKNOWLEDGED -> PLAN_APPROVED
     -> IN_REMEDIATION -> VERIFYING -> RESOLVED
 
-Ngoại lệ: FALSE_POSITIVE / ACCEPTED_RISK_WITH_EXPIRY / BLOCKED
-Nếu verify fail: REOPEN -> TRIAGED
+Exceptions: FALSE_POSITIVE / ACCEPTED_RISK_WITH_EXPIRY / BLOCKED
+If verification fails: REOPEN -> TRIAGED
 ```
 
-**Không tự đóng finding khi người vận hành nhấn Ignore, Correct Template hay plan trống**. Phải có bằng chứng rằng phần cấu hình được quản lý đã khớp hoặc exception được phê duyệt còn hiệu lực.
+**Never auto-close a finding simply because someone clicked Ignore, Correct Template, or observed an empty plan.** Require verification proof that managed configuration matches or a valid approved exception remains active.
 
-### 10.2. Ba hướng reconcile
+### 10.2. Three reconciliation paths
 
-| Hướng | Ý nghĩa | Khi chọn | Kiểm soát |
+| Path | Meaning | When to choose | Controls |
 | --- | --- | --- | --- |
-| **Actual → desired** | Dùng Terraform apply, ROS change set hoặc Argo sync để đưa live về cấu hình đã duyệt | Thay đổi trái policy, break-glass đã hết hạn | Blast radius, backup/rollback, approval, health check |
-| **Desired → actual** | Tạo PR cập nhật HCL/ROS template/Kustomize theo thay đổi live đã được phê duyệt | Thay đổi incident hữu ích và sẽ giữ lâu dài | Security review; không hợp thức hóa sai phạm |
-| **Thay ownership** | Bỏ quản lý property/resource trong một controller và giao cho owner khác | ASG/HPA/controller mới tiếp quản | Bàn giao rõ, không để orphan resource |
+| **Actual → desired** | Run Terraform apply, ROS change set, or Argo sync to restore live resources to approved config | Unauthorized edits, expired break-glass | Blast radius, backups/rollback, approval, health checks |
+| **Desired → actual** | Open a PR updating HCL/ROS/Kustomize to match an approved live state | Beneficial incident fix kept permanently | Security review; never legalize policy violations |
+| **Transfer ownership** | Remove attribute/resource management from one controller and assign to another | New ASG/HPA/controller takes over | Explicit handoff; prevent orphaned resources |
 
-Chọn hướng xử lý bằng **nguồn có thẩm quyền và quyết định risk owner**, không chỉ bằng lệnh có thể làm cho dashboard xanh nhanh nhất.
+Choose remediation based on **authoritative source and risk-owner sign-off**, not whichever button turns a dashboard green fastest.
 
-### 10.3. Mẫu ticket drift
+### 10.3. Drift ticket template
 
 ```yaml
 finding_id: DRIFT-2026-0042
@@ -494,327 +494,326 @@ verification:
   - application-smoke-test
 ```
 
-Mẫu này minh họa schema; không đưa full state, secrets, AccessKey hay dữ liệu nhạy cảm vào ticket phổ thông. Nếu cần đính kèm plan/state, dùng kho bảo mật có RAM quyền hạn.
+This illustrates a schema; keep full state files, secrets, AccessKeys, and sensitive data out of general tickets. Store plan/state attachments in RAM-restricted repositories.
 
-## 11. Break-glass và thay đổi khẩn cấp
+## 11. Break-glass and emergency changes
 
-Không phải sự cố nào cũng cho phép chờ một pipeline đầy đủ. Ví dụ tấn công vào cổng quản trị đang diễn ra, nhóm bảo mật có thể phải chặn traffic ngay qua console theo **emergency change procedure** đã được chấp thuận.
+Not every incident allows waiting for a full CI/CD pipeline. During an active attack on an administrative port, security responders may need to block traffic immediately via console under an **approved emergency change procedure**.
 
-Một quy trình break-glass tối thiểu:
+Minimum break-glass workflow:
 
-1. **Kích hoạt:** ghi incident ID, người chỉ huy, tài nguyên, lý do và mức nguy hiểm.
-2. **Quyền:** dùng RAM role khẩn cấp có MFA/just-in-time access, session ghi audit, không chia sẻ root credentials.
-3. **Thời hạn:** quy định `exception_until` và ai chịu trách nhiệm khôi phục/cập nhật IaC.
-4. **Giới hạn:** chỉ đổi đúng thuộc tính cần containment, không sửa rộng vì thuận tiện.
-5. **Thông báo:** báo chủ sở hữu IaC/Argo CD trước nếu hành động có thể bị `selfHeal` hoặc pipeline ghi đè.
-6. **Bảo toàn chứng cứ:** ActionTrail, screenshot/metadata tối thiểu, event IDs, CloudMonitor/SLS metrics.
-7. **Hậu kiểm:** trong cửa sổ hậu sự cố, PR cập nhật desired state hoặc revert live về chuẩn; peer review và drift rescan.
-8. **Thu hồi:** gỡ quyền break-glass khi hết hạn, đóng exception và tổ chức postmortem khi cần.
+1. **Activate:** record incident ID, commander, target resources, rationale, and risk level.
+2. **Permissions:** use an emergency RAM role with MFA/just-in-time elevation and audited sessions; never share root credentials.
+3. **Expiry:** define `exception_until` and who owns restoring or reconciling IaC afterward.
+4. **Scope:** modify strictly the attribute needed for containment—no opportunistic edits.
+5. **Notify:** alert IaC/Argo CD owners beforehand if `selfHeal` or pipelines could overwrite the emergency fix.
+6. **Preserve evidence:** ActionTrail logs, minimal metadata/screenshots, event IDs, CloudMonitor/SLS metrics.
+7. **Post-incident:** within the post-incident window, merge a PR updating desired state or revert live back to standard; peer-review and re-scan drift.
+8. **Revoke:** strip temporary break-glass access on expiry, close the exception, and hold a postmortem as needed.
 
-**Nguy cơ đặc biệt:** nếu auto-heal của Config/OOS, Argo CD hoặc Terraform automation vẫn chạy, nó có thể hoàn tác thao tác cứu sự cố ngay lập tức. Cần cơ chế **pause có thời hạn, owner và audit** trước khi cho phép sửa live. Không “tắt toàn bộ monitoring” hay xóa detector để tránh cảnh báo.
+**Special hazard:** if Config/OOS auto-heal, Argo CD, or Terraform automation stays active, it may immediately undo an emergency fix. Provide a **time-bounded, owner-tracked, audited pause** before live edits. Never "turn off all monitoring" or delete detectors simply to quiet alerts.
 
-## 12. Tự động hóa detection nhưng tách remediation
+## 12. Automating detection while separating remediation
 
-### 12.1. Kiến trúc job định kỳ
+### 12.1. Periodic job architecture
 
 ```mermaid
 flowchart LR
-    SCH["Scheduler / CI schedule"] --> ENUM["Inventory theo account, region, owner"]
+    SCH["Scheduler / CI schedule"] --> ENUM["Inventory by account, region, owner"]
     ENUM --> READ["Read-only Terraform/ROS/Argo/Config"]
     READ --> NORM["Normalize & deduplicate"]
     NORM --> RISK["Severity + policy + exception check"]
     RISK --> TICKET["Ticket, alert, dashboard"]
     TICKET --> APPROVE["Change review"]
-    APPROVE --> APPLY["IaC/GitOps remediation pipeline riêng"]
+    APPROVE --> APPLY["Separate IaC/GitOps remediation pipeline"]
     APPLY --> CHECK["Verify + rescan + business SLO"]
     CHECK --> TICKET
 ```
 
-Giữa hai pipeline:
+Between the two pipelines:
 
-- **Detection identity:** quyền đọc Cloud API/Kubernetes, Git state/ROS drift và cấu hình; không có quyền sửa resource.
-- **Remediation identity:** chỉ quyền cần thay đổi trong phạm vi đã phê duyệt, kích hoạt có điều kiện và ghi ActionTrail/Git/CI audit.
-- **Scheduler:** theo mức quan trọng; ví dụ production critical kiểm tra thường xuyên hơn staging, có jitter để tránh gọi API burst.
-- **Alert routing:** security drift gửi security on-call, availability/cost drift gửi SRE và application owner.
-- **Data storage:** lưu finding summary trong SLS/DB hoặc hệ thống ticket có retention và quyền phù hợp; không ghi binary Terraform state vào log công khai.
+- **Detection identity:** read-only access to Cloud APIs/Kubernetes, Git state/ROS drift, and configs; zero mutation rights.
+- **Remediation identity:** scoped mutation rights triggered conditionally under approval, logged to ActionTrail/Git/CI audit.
+- **Scheduler:** tiered by criticality (e.g., critical prod checked more often than staging), using jitter to prevent API bursts.
+- **Alert routing:** security drift pages security on-call; availability/cost drift routes to SRE and app owners.
+- **Data storage:** store finding summaries in SLS/DB or ticketing with proper retention and ACLs; never write binary Terraform state to open logs.
 
-### 12.2. Tránh race condition
+### 12.2. Avoiding race conditions
 
-Nếu chạy kiểm tra ngay khi Terraform apply/ROS stack update/Argo rollout đang diễn ra, bạn có thể thấy diff tạm thời và tạo false positive. Thiết kế:
+Scanning while a Terraform apply, ROS stack update, or Argo rollout is mid-flight catches transient diffs and generates false positives. Safeguards:
 
-1. Tôn trọng Terraform remote **state lock** và tránh can thiệp khi có apply.
-2. Với ROS, đợi stack về trạng thái ổn định trước `DetectStackDrift`.
-3. Với ACK GitOps, đọc operation/sync status, tránh khởi tạo rollback khi rollout chưa kết thúc.
-4. Có debounce/“pending verification” cho drift ít nghiêm trọng, nhưng **không trì hoãn** cảnh báo Critical exposure.
-5. Ghi rõ detection time và consistency window; không xóa bằng chứng của transient drift.
+1. Honor Terraform remote **state locks** and avoid interfering with active applies.
+2. For ROS, wait until stacks settle into stable states before `DetectStackDrift`.
+3. For ACK GitOps, inspect operation/sync status before triggering rollbacks mid-rollout.
+4. Add debounce/"pending verification" for low-severity drift, while **never delaying** Critical exposure alerts.
+5. Record scan timestamps and consistency windows; do not erase evidence of transient drift.
 
-**Đừng chỉ dùng một global timer** cho mọi API. Rate limits, tính năng và vùng hỗ trợ khác nhau, nên hãy chia batch và retry có backoff giới hạn.
+**Never use one global timer** for every API. Rate limits, features, and regional capabilities differ—batch calls and apply bounded exponential backoff.
 
-### 12.3. Tại sao không tự động `terraform apply` từ exit code 2?
+### 12.3. Why not auto-run `terraform apply` on exit code 2?
 
-Exit code 2 chỉ nói **có diff**; trong diff có thể có:
+Exit code 2 only says **a diff exists**; that diff might involve:
 
-- ECS `instance_type` cần replacement.
-- Security Group rule mở cổng để phục vụ một incident hợp lệ.
-- RDS/OSS property có nguy cơ downtime hoặc data loss.
-- HCL vừa được review nhưng chưa đến lịch triển khai.
-- Thay đổi chỉ do provider normalize.
+- Replacing an ECS `instance_type`.
+- A Security Group port opened intentionally for a live approved incident.
+- An RDS/OSS property change carrying downtime or data-loss risk.
+- Reviewed HCL waiting for its scheduled rollout window.
+- Provider schema normalization noise.
 
-Một job auto-apply sẽ biến drift detector thành hệ thống thay đổi production không qua review. Nên giữ human approval cho các resource quan trọng và chỉ auto-remediate hành động đã được kiểm chứng **an toàn, idempotent, dễ rollback** trong scope hẹp.
+An auto-apply loop turns a drift detector into an unreviewed production mutation engine. Require human approval on critical resources and restrict auto-remediation strictly to **safe, idempotent, easily reversible** actions in narrow scope.
 
-## 13. Runbook: ba tình huống cụ thể
+## 13. Runbooks: three concrete scenarios
 
-### 13.1. Security Group bị mở SSH rộng
+### 13.1. Security Group leaves SSH open broadly
 
-**Dấu hiệu:** Cloud Config rule báo public administration exposure; Terraform plan báo inbound CIDR thay đổi, ActionTrail có API thay rule.
+**Symptoms:** Cloud Config flags public administration exposure; Terraform plan shows altered inbound CIDR; ActionTrail shows a rule-update API call.
 
-**Các bước:**
+**Steps:**
 
-1. Xác định physical SG ID, các ECS đang gắn, region, business owner và thời điểm thay đổi.
-2. Kiểm tra cổng có thực sự reachable từ Internet dựa trên network topology, SG/NACL, EIP/ALB/bastion, **không suy chỉ từ một rule**.
-3. Nếu trái policy và nguy hiểm, kích hoạt security incident/containment theo thẩm quyền; hạn chế nguồn SSH về dải quản trị đã được duyệt.
-4. Đọc ActionTrail để tìm actor và ticket, kiểm tra có break-glass hợp lệ không.
-5. So sánh toàn bộ SG rules và HCL owner; phân biệt rule được thêm mới ngoài state với rule được Terraform quản lý.
-6. Review plan/change set, đảm bảo không xóa rule hợp lệ hoặc thay resource gây mất kết nối ứng dụng.
-7. Thực hiện sửa qua IaC hoặc emergency path, kiểm tra SSH bastion vẫn truy cập, traffic API và CloudMonitor.
-8. Chạy lại Terraform plan/Cloud Config rule; cập nhật owner, ticket và policy chống tái diễn.
+1. Identify physical SG ID, attached ECS instances, region, business owner, and change timestamp.
+2. Check whether the port is genuinely reachable from the Internet via network topology, SG/NACL rules, and EIP/ALB/bastion—**never infer solely from one rule**.
+3. If unauthorized and dangerous, declare a security incident/containment under authority; restrict SSH ingress to approved management CIDRs.
+4. Query ActionTrail for actor and ticket; check for valid break-glass authorization.
+5. Compare all SG rules against owning HCL; distinguish newly added out-of-band rules from Terraform-managed rules.
+6. Review the plan/change set to avoid deleting valid rules or replacing resources that drop app connectivity.
+7. Apply fix via IaC or emergency path; verify bastion SSH still works alongside API traffic and CloudMonitor.
+8. Re-run Terraform plan and Cloud Config rules; update owner, ticket, and preventive policies.
 
-**Không làm:** chạy `terraform destroy`, mở tất cả inbound để “test”, hoặc cập nhật HCL thành `0.0.0.0/0` chỉ để hết diff.
+**Do not:** run `terraform destroy`, open all inbound ports to "test", or edit HCL to `0.0.0.0/0` just to clear the diff.
 
-### 13.2. ACK Deployment liên tục báo `OutOfSync`
+### 13.2. ACK Deployment repeatedly reports `OutOfSync`
 
-**Dấu hiệu:** Argo CD báo `OutOfSync` mỗi vài phút; workload vẫn `Healthy`.
+**Symptoms:** Argo CD flags `OutOfSync` every few minutes while the workload remains `Healthy`.
 
-**Các bước:**
+**Steps:**
 
-1. Xem `argocd app diff`, tìm đúng JSON pointer/field chênh lệch.
-2. Nếu là `/spec/replicas` và có HPA sở hữu, xác nhận desired policy của HPA và tách field ownership.
-3. Nếu là `image`, `securityContext`, `serviceAccountName` hoặc `NetworkPolicy`, coi đó là drift cần review, **không ignore**.
-4. Đối chiếu Git SHA, Argo sync history, Kubernetes audit/events và người thao tác `kubectl`.
-5. Chọn sửa Git, sync cluster hay sửa phạm vi ignore một cách tối thiểu; kiểm tra ApplicationSet nếu có.
-6. Chạy health/smoke test, xác minh `Synced` sau thời gian ổn định và `Healthy` đúng nghĩa.
+1. Run `argocd app diff` to pinpoint exact differing JSON pointers/fields.
+2. If `/spec/replicas` differs with HPA active, confirm HPA desired policy and separate field ownership.
+3. If `image`, `securityContext`, `serviceAccountName`, or `NetworkPolicy` differs, treat as drift requiring review—**never ignore**.
+4. Correlate Git SHA, Argo sync history, Kubernetes audit/events, and `kubectl` operators.
+5. Fix via Git PR, cluster sync, or minimal scoped ignore config; inspect ApplicationSets if used.
+6. Run health/smoke tests; confirm sustained `Synced` and genuine `Healthy` state.
 
-**Không làm:** đặt `ignoreDifferences` cho toàn bộ `spec` hoặc tắt auto sync mãi mãi vì một field do HPA điều chỉnh.
+**Do not:** set `ignoreDifferences` over all of `spec` or permanently disable auto-sync over a single HPA-managed field.
 
-### 13.3. OSS bucket public do thay đổi ngoài IaC
+### 13.3. OSS bucket exposed publicly outside IaC
 
-**Dấu hiệu:** Cloud Config đánh giá bucket `NON_COMPLIANT`, Terraform plan không có diff.
+**Symptoms:** Cloud Config marks bucket `NON_COMPLIANT` while Terraform plan reports zero diff.
 
-**Các bước:**
+**Steps:**
 
-1. Xác định bucket/account/region, quyền public theo **ACL, bucket policy** và các cơ chế khác; không chỉ xem một flag.
-2. Kiểm tra tính hợp lệ của public access theo nghiệp vụ và classification dữ liệu.
-3. Dùng Cloud Config lịch cấu hình và ActionTrail để xác định API/identity liên quan.
-4. Điều tra Terraform scope: bucket không thuộc state, hoặc provider không quản lý field tương ứng, hoặc policy do nguồn khác sở hữu.
-5. Nếu là vi phạm, chặn public access theo policy/incident plan, kiểm tra ứng dụng có yêu cầu public read thật không để tránh sự cố lan rộng.
-6. Cập nhật HCL/ROS/cloud policy để desired state mô tả **đủ** bucket ACL/policy/public-access controls; thêm compliance test ngăn tái diễn.
-7. Verify bucket private/authorized read hoạt động, SLS/CloudMonitor không có lỗi mới, Cloud Config re-evaluation pass.
+1. Identify bucket/account/region and inspect public access across **ACLs, bucket policies**, and related settings—never check just one flag.
+2. Confirm whether public access is business-approved under data classification.
+3. Inspect Cloud Config history and ActionTrail to identify the API call and identity.
+4. Check Terraform scope: is the bucket unimported, does the provider omit that field, or is policy managed elsewhere?
+5. If unauthorized, block public access per policy/incident plan while checking if apps legitimately need read access to avoid breaking production.
+6. Update HCL/ROS/cloud policies so desired state **fully** governs bucket ACL/policy/public-access controls; add compliance tests.
+7. Verify private/authorized bucket reads work, SLS/CloudMonitor stay clean, and Cloud Config re-evaluation passes.
 
-**Không làm:** chỉ chạy `terraform plan -refresh-only` rồi thông báo “đã an toàn”. Plan trống và compliance pass là hai phép kiểm tra độc lập.
+**Do not:** run `terraform plan -refresh-only` alone and declare "safe". Empty plans and passing compliance are independent checks.
 
-## 14. Drift và rủi ro dữ liệu/stateful services
+## 14. Drift and risks to data/stateful services
 
-Không mọi cấu hình có thể rollback bằng cách áp manifest cũ. Ví dụ:
+Not every setting can be rolled back simply by reapplying an old manifest. Examples:
 
-- **RDS:** thay encryption/backup/instance family có thể cần thao tác migration, restart, backup và khả năng tương thích.
-- **OSS:** thay ACL/policy có thể cắt quyền ứng dụng; xóa bucket hoặc lifecycle rule có thể làm mất object không khôi phục được.
-- **ECS:** thay instance type, disk, networking có thể làm reboot/replace, ảnh hưởng IP và volume.
-- **ACK:** prune PVC/CRD/operator có thể phá vỡ lưu trữ hoặc workload; Git revert không khôi phục dữ liệu đã mất.
-- **RAM/KMS:** thay quyền hoặc disable key có thể khiến ứng dụng mất khả năng đọc secret/dữ liệu mã hóa.
+- **RDS:** changing encryption, backups, or instance families may require migrations, restarts, backups, and compatibility checks.
+- **OSS:** altering ACLs/policies can cut application access; deleting buckets or lifecycle rules can cause irreversible object loss.
+- **ECS:** changing instance types, disks, or networking can trigger reboots/replacements impacting IPs and volumes.
+- **ACK:** pruning PVCs, CRDs, or operators can destroy storage or workloads; `git revert` cannot resurrect deleted data.
+- **RAM/KMS:** revoking permissions or disabling keys can lock apps out of secrets and encrypted data.
 
-Đánh giá **blast radius** trước khi sửa:
+Assess **blast radius** before modifying:
 
-| Nhóm thay đổi | Cần backup/check gì? | Cách xác minh |
+| Change group | Required backups/checks | Verification method |
 | --- | --- | --- |
-| SG/VPC routing | Route/allowlist, bastion, health checks | Network reachability và 5xx/latency |
-| ECS node/instance | Snapshot/AMI/backup, health SLB, ASG capacity | Instance status, traffic, data persistence |
-| OSS policy/lifecycle | Bucket versioning/backup theo policy và quyền đọc | Object access, ứng dụng, compliance |
-| RDS config | Snapshot, recovery point, replica/migration plan | DB health, query latency, ứng dụng |
-| ACK Deployment | Manifest revision, image digest, readiness probe | Rollout, `Healthy`, business smoke test |
-| RAM/KMS | Key/policy recovery path và danh tính dự phòng | Authorized flow & audit, không lộ dữ liệu |
+| SG/VPC routing | Routes/allowlists, bastion, health checks | Network reachability and 5xx/latency |
+| ECS node/instance | Snapshots/AMIs/backups, SLB health, ASG capacity | Instance state, traffic, data persistence |
+| OSS policy/lifecycle | Bucket versioning/backups per policy and read rights | Object access, app behavior, compliance |
+| RDS config | Snapshots, recovery points, replica/migration plan | DB health, query latency, app stability |
+| ACK Deployment | Manifest revision, image digest, readiness probes | Rollout, `Healthy`, business smoke test |
+| RAM/KMS | Key/policy recovery path and backup identities | Authorized flow & audit, zero data leaks |
 
-Một thao tác **correct template** có thể hết drift nhưng vẫn để lại hệ thống trong trạng thái không tuân thủ. Ngược lại, một thao tác **apply** đưa về Git có thể phá production khi Git chưa cập nhật sau incident. Quy trình chính là xác định đúng nguồn chuẩn, đánh giá phụ thuộc và thử rollback.
+Running **correct template** can clear drift while leaving the system non-compliant. Conversely, running **apply** back to Git can break production if Git has not yet absorbed an incident hotfix. Always identify the true source of truth, evaluate dependencies, and test rollback first.
 
-## 15. Quyền truy cập và an toàn của hệ thống quản trị drift
+## 15. Access control and security of the drift governance system
 
-- **RAM:** detection role chỉ có quyền `Describe/Get/List` tương ứng, scope theo resource/account khi hỗ trợ; quyền remediation tách riêng và có approval.
-- **Kubernetes RBAC:** Argo/Flux service account chỉ có quyền cập nhật namespace/kind cần quản lý; developer không mặc định là cluster-admin.
-- **Git:** branch protection, CODEOWNERS, PR checks, audit; “cập nhật desired” là thay đổi production tiềm ẩn dù chưa apply.
-- **Terraform state:** OSS backend/private, encryption, versioning, locking, credential ngắn hạn; state và plan có thể chứa secrets.
-- **ROS:** giới hạn quyền update/delete stack, tách người detect và người execute change set.
-- **Cloud Config remediation:** OOS/FC có quyền tác động thật; quản lý service-linked role và scope correction.
-- **ActionTrail/SLS:** giới hạn quyền xem events chứa IP/identity, kiểm tra retention và tamper resistance.
-- **Secret/KMS:** không đưa AccessKey, DB password hoặc plaintext Secret vào HCL/YAML/plan report.
-- **Cross-account:** dùng Resource Directory/account groups và delegated roles theo policy, tránh dùng một credential quản trị tập trung không giới hạn.
+- **RAM:** grant detection roles strictly `Describe/Get/List` scoped by resource/account where supported; isolate remediation roles behind approval gates.
+- **Kubernetes RBAC:** limit Argo/Flux service accounts to managed namespaces/kinds; never default developers to `cluster-admin`.
+- **Git:** enforce branch protection, CODEOWNERS, PR checks, and audits; updating desired state is a latent production change even prior to apply.
+- **Terraform state:** keep OSS backends private with encryption, versioning, locking, and short-lived credentials; state and plans can contain secrets.
+- **ROS:** restrict stack update/delete permissions; separate drift detectors from change-set executors.
+- **Cloud Config remediation:** OOS/FC wield live mutation power; govern service-linked roles and remediation scope tightly.
+- **ActionTrail/SLS:** restrict access to events holding IPs/identities; verify retention and tamper resistance.
+- **Secrets/KMS:** keep AccessKeys, DB passwords, and plaintext Secrets out of HCL/YAML/plan outputs.
+- **Cross-account:** use Resource Directory/account groups and scoped delegated roles rather than one omnipotent central admin credential.
 
-Một hệ thống detection bị mất quyền đọc hoặc backend state lỗi phải báo **DETECTION_FAILED** và đưa vào dashboard như rủi ro mất giám sát, không mặc định trả `No drift`.
+If a detector loses read permissions or hits state errors, it must report **`DETECTION_FAILED`** and alert on lost observability—never default to `No drift`.
 
-## 16. Các KPI và SLO quan trọng
+## 16. Key KPIs and SLOs
 
-### 16.1. Đo coverage đúng mẫu số
+### 16.1. Measure coverage using the right denominator
 
-Giả sử có **200 tài nguyên production quan trọng**, trong đó:
+Suppose there are **200 critical production resources**:
 
-- 150 tài nguyên nằm trong Terraform/ROS/GitOps và có detector chạy thành công.
-- 20 tài nguyên được Cloud Config rule kiểm tra nhưng không nằm trong IaC.
-- 15 tài nguyên có owner nhưng detector lỗi/không hỗ trợ.
-- 15 tài nguyên chưa có owner rõ ràng.
+- 150 reside in Terraform/ROS/GitOps with healthy detectors.
+- 20 are checked by Cloud Config rules outside IaC.
+- 15 have owners, yet detectors fail or lack support.
+- 15 lack clear ownership.
 
 ```text
-Detected coverage theo mục tiêu nội bộ:
+Detected coverage per internal goal:
   = (150 + 20) / 200 = 85%
 
 Detection gap:
   = (15 + 15) / 200 = 15%
 
-Không được kết luận "100% drift-free" từ
-150 tài nguyên mà công cụ IaC đã nhìn thấy.
+Never claim "100% drift-free" from the
+150 resources visible to IaC tools alone.
 ```
 
-**Ví dụ định nghĩa khác nhau:** “IaC managed coverage” là `150/200 = 75%`, còn “baseline monitored coverage” có thể gồm thêm Cloud Config. Cần công bố rõ định nghĩa và không cộng trùng asset được hai detector kiểm tra.
+**Examples of distinct definitions:** "IaC-managed coverage" equals `150/200 = 75%`, whereas "baseline-monitored coverage" includes Cloud Config. Publish explicit definitions and avoid double-counting assets scanned by two tools.
 
-### 16.2. KPI vận hành
+### 16.2. Operational KPIs
 
-| KPI | Công thức/ý nghĩa | Dùng để |
+| KPI | Formula/meaning | Used to |
 | --- | --- | --- |
-| **Asset detection coverage** | Tài nguyên được kiểm tra thành công / tài nguyên thuộc scope | Thấy blind spot |
-| **Critical drift open count** | Số drift Critical chưa có kết luận | Ưu tiên security incidents |
-| **Mean time to detect (MTTD)** | Phát hiện lần đầu – thời điểm thay đổi ước tính | Đo latency monitoring |
-| **Mean time to acknowledge (MTTA)** | Owner xác nhận – thời điểm alert | Đo phản ứng vận hành |
-| **Mean/median time to remediate (MTTR)** | Verify resolved – detection | Đo tốc độ sửa |
-| **SLA compliance** | Finding giải quyết trong hạn / tổng finding đến hạn | Kiểm soát quy trình |
-| **Recurring drift rate** | Số finding cùng root cause tái xuất hiện | Tìm controller conflict/process gap |
-| **Unauthorized changes** | Số thay đổi ngoài IaC không có ticket | Đo hygiene/break-glass |
-| **Detection failure ratio** | Lần kiểm tra lỗi / tổng job chạy | Đo độ tin cậy detector |
-| **Exception expiry violation** | Exception đã hết hạn nhưng chưa reconcile | Tránh ngoại lệ vĩnh viễn |
-| **Remediation incident rate** | Incident do remediation gây ra / số lần sửa | Cân bằng compliance và availability |
+| **Asset detection coverage** | Successfully checked resources / total in-scope resources | Expose blind spots |
+| **Critical drift open count** | Open unresolved Critical drift findings | Prioritize security response |
+| **Mean time to detect (MTTD)** | First detection time − estimated change time | Measure monitoring latency |
+| **Mean time to acknowledge (MTTA)** | Owner ack time − alert time | Measure operational responsiveness |
+| **Mean/median time to remediate (MTTR)** | Verified resolution − detection | Measure remediation speed |
+| **SLA compliance** | Findings resolved on time / total due findings | Track process discipline |
+| **Recurring drift rate** | Findings repeating from the same root cause | Expose controller conflicts/process gaps |
+| **Unauthorized changes** | Out-of-IaC edits lacking tickets | Track hygiene/break-glass discipline |
+| **Detection failure ratio** | Failed scans / total scheduled detector runs | Measure detector reliability |
+| **Exception expiry violation** | Expired exceptions still unreconciled | Prevent permanent exceptions |
+| **Remediation incident rate** | Incidents caused by remediation / total fixes | Balance compliance and availability |
 
-Đề xuất SLO học tập: **Critical internet exposure** được xác nhận và điều phối sớm theo playbook, finding mức Medium được review trong một chu kỳ làm việc, exception tự hết hạn và có người chịu trách nhiệm. **Không áp ngưỡng chung cho mọi đội**; mức phản ứng phải phù hợp risk appetite và khả năng 24/7 của tổ chức.
+Illustrative learning SLOs: confirm and triage **Critical internet exposure** rapidly via playbook, review Medium findings within one business cycle, and enforce auto-expiring exceptions with named owners. **Never impose one rigid threshold across every team**; align SLAs with risk appetite and 24/7 staffing.
 
-### 16.3. Chi phí drift management
+### 16.3. Cost of drift management
 
-Chi phí không chỉ ở công cụ:
+Costs extend beyond licensing:
 
-- API read/quota và job runner CPU khi chạy nhiều Terraform/ROS/Config scans.
-- Cloud Config rule evaluations/remediation, ActionTrail/SLS archive, CloudMonitor/ARMS metrics theo tính năng.
-- GitOps controller reconciliation và Kubernetes API requests.
-- Backup/snapshot/DR trước remediation, staging/canary environment.
-- Thời gian kỹ sư xử lý false positives và incident do auto-fix sai.
+- Read API quotas and CI runner CPU for frequent Terraform/ROS/Config scans.
+- Cloud Config rule evaluations/remediation, ActionTrail/SLS retention, and CloudMonitor/ARMS metrics where metered.
+- GitOps controller reconciliation and Kubernetes API request volume.
+- Pre-remediation backups/snapshots/DR and staging/canary environments.
+- Engineering hours spent on false positives and outages from faulty auto-fixes.
 
-Tối ưu bằng cách **phân mức kiểm tra**, deduplicate findings, tránh đánh giá lại liên tục các field đã được controller quản lý, lưu summary thay vì full state và theo dõi chi phí per account. Không giảm tần suất kiểm tra các tài nguyên bảo mật Critical chỉ để tiết kiệm quota mà không có kiểm soát thay thế.
+Optimize by **tiering check frequencies**, deduplicating findings, avoiding needless churn on controller-owned fields, storing summaries instead of full state snapshots, and tracking spend per account. Never slash scan frequency on Critical security assets just to save API calls without compensating controls.
 
-## 17. Thiết kế lịch vận hành định kỳ
+## 17. Designing recurring operational schedules
 
-Ví dụ bảng lịch (các mức chỉ mang tính tham khảo):
+Example schedule (intervals are illustrative only):
 
-| Hoạt động | Tần suất gợi ý | Người chịu trách nhiệm | Đầu ra |
+| Activity | Suggested cadence | Accountable role | Output |
 | --- | --- | --- | --- |
-| Cloud Config compliance checks | Theo rule/triggers được hỗ trợ | Security | Vi phạm và historical timeline |
-| Terraform read-only drift plan | Hằng ngày hoặc thường xuyên hơn cho critical stacks | Platform/IaC owner | Plan summary, detection status |
-| ROS stack drift detection | Theo thay đổi/hằng ngày hoặc tuần tùy risk | ROS stack owner | Drift status và details |
-| Argo CD sync/health check | Controller liên tục, alert theo SLO | Application SRE | OutOfSync/Degraded |
-| Review Critical findings | Ngay khi phát hiện theo on-call | Security + service owner | Ticket/incident action |
-| Review exceptions/break-glass | Mỗi ngày cho các ngoại lệ đang mở | Change manager | Expiry và plan reconcile |
-| Review unmanaged assets | Hằng tuần | Cloud governance | Owner mapping và gap backlog |
-| Drill drift & rollback staging | Hằng tháng/quý | Platform + SRE | Evidence, cải thiện runbook |
+| Cloud Config compliance checks | Per supported rule/trigger | Security | Violations and historical timeline |
+| Terraform read-only drift plan | Daily or higher frequency for critical stacks | Platform/IaC owner | Plan summary, detection status |
+| ROS stack drift detection | Post-change / daily or weekly by risk | ROS stack owner | Drift status and details |
+| Argo CD sync/health check | Continuous controller; alert per SLO | Application SRE | OutOfSync/Degraded alerts |
+| Review Critical findings | Immediately on alert via on-call | Security + service owner | Ticket/incident action |
+| Review exceptions/break-glass | Daily for open exceptions | Change manager | Expiry tracking and reconcile plan |
+| Review unmanaged assets | Weekly | Cloud governance | Owner mapping and gap backlog |
+| Drift & rollback staging drill | Monthly/quarterly | Platform + SRE | Evidence and runbook updates |
 
-**Điều phối thời gian:** tránh chạy drift scan đồng thời với maintenance đang apply, trừ khi cần phát hiện sự cố Critical. Dùng state lock, check operation status và API backoff để giảm false positives/throttling.
+**Schedule coordination:** avoid running drift scans during active maintenance applies unless checking for Critical incidents. Use state locks, operation status checks, and API backoff to prevent false positives and throttling.
 
-## 18. Thực hành: phát hiện và xử lý drift end-to-end
+## 18. Hands-on exercise: end-to-end drift detection and remediation
 
-**Mục tiêu lab:** tạo môi trường staging có VPC, Security Group, một ECS hoặc OSS bucket, có thể có ACK workload. Các thay đổi chỉ thực hiện trong sandbox/tài nguyên được phép. Nếu không có quyền tài khoản, dùng JSON fixture/snapshot giả lập và ghi rõ đây là **mô phỏng**, không khẳng định đã thử thật với Alibaba Cloud.
+**Lab goal:** build a staging environment containing a VPC, Security Group, one ECS or OSS bucket, and optionally an ACK workload. Make changes strictly inside sandbox/authorized resources. If cloud access is unavailable, use simulated JSON fixtures/snapshots and explicitly mark the lab as **simulated** without claiming live Alibaba Cloud execution.
 
-### Phần A — dựng inventory và ownership
+### Part A — Build inventory and ownership
 
-1. Chọn tối thiểu **5 tài nguyên**, ghi account/region/physical ID/owner/desired revision.
-2. Xác định đâu là Terraform/ROS, đâu là GitOps, đâu là controller như HPA và đâu là unmanaged.
-3. Xây bảng field owner, ví dụ SG ingress do network-team, Deployment image do GitOps và replicas do HPA.
-4. Xác định 3 compliance rules cần có (OSS private, cổng quản trị không public, backup RDS) và ghi công cụ đo.
+1. Pick at least **5 resources** and record account/region/physical ID/owner/desired revision.
+2. Label which belong to Terraform/ROS, GitOps, controllers like HPA, or unmanaged inventory.
+3. Build a field-owner table—e.g., SG ingress owned by `network-team`, Deployment image by GitOps, replicas by HPA.
+4. Define 3 compliance rules (private OSS, non-public admin ports, RDS backups) and list measurement tools.
 
-### Phần B — Terraform drift
+### Part B — Terraform drift
 
-1. Dùng workspace đã quản lý **một resource staging**, remote state bảo vệ và credentials chỉ đọc.
-2. Chạy `terraform plan -refresh-only` và `terraform plan`, ghi timestamp và Git SHA.
-3. Sửa **một tag không nhạy cảm** của tài nguyên lab bằng console (không thử mở cổng nguy hiểm).
-4. Chạy lại hai lệnh, ghi diff và ý nghĩa theo state/desired.
-5. Đưa actual về desired bằng change đã review, hoặc sửa HCL thành trạng thái mới khi được duyệt.
-6. Xác minh plan trống và ứng dụng không bị ảnh hưởng.
+1. Use a workspace managing **one staging resource** with secured remote state and read-only credentials.
+2. Run `terraform plan -refresh-only` and `terraform plan`, recording timestamp and Git SHA.
+3. Modify **one non-sensitive tag** on the lab resource via console (never test opening dangerous ports).
+4. Re-run both commands and document the diff and its state vs. desired meaning.
+5. Reconcile actual back to desired via a reviewed change, or update HCL to the new state if approved.
+6. Verify a clean plan and zero application impact.
 
-### Phần C — ROS và Cloud Config
+### Part C — ROS and Cloud Config
 
-1. Chọn một ROS stack staging có resource type được hỗ trợ.
-2. Chạy **DetectStackDrift**, đợi task hoàn thành, lưu expected/actual property.
-3. Xem cùng resource trong **Cloud Config Historical Configuration Changes** và compliance rule; so sánh hai nguồn.
-4. Nếu có thay đổi console hợp lệ, chọn **Correct template** hay **Update stack** sau review; giải thích vì sao.
-5. Ghi một trường hợp Cloud Config giám sát nhưng ROS không hỗ trợ để thấy coverage gap.
+1. Select a staging ROS stack with a supported resource type.
+2. Run **DetectStackDrift**, wait for completion, and save expected/actual properties.
+3. Inspect the same resource in **Cloud Config Historical Configuration Changes** and compliance rules; compare both sources.
+4. For a valid console edit, choose between **Correct template** and **Update stack** after review and justify why.
+5. Document one resource monitored by Cloud Config yet unsupported by ROS drift detection to highlight coverage gaps.
 
-### Phần D — GitOps ACK
+### Part D — ACK GitOps
 
-1. Trên ACK staging có Argo CD/ACK One GitOps, chọn Deployment có image do Git quản lý.
-2. Kiểm tra `argocd app get/diff` và Kubernetes health.
-3. Mô phỏng thay đổi một annotation không nhạy cảm qua API được phép; quan sát `OutOfSync` và self-heal policy.
-4. Với HPA, thử thay replica load hợp lệ; so sánh hành vi khi controller owner đã được khai báo đúng với khi tranh ownership.
-5. Giải quyết bằng PR/sync hoặc ownership config, không ignore mọi field.
+1. On staging ACK with Argo CD/ACK One GitOps, choose a Git-managed Deployment.
+2. Inspect `argocd app get/diff` and Kubernetes health.
+3. Simulate editing a non-sensitive annotation via authorized API; observe `OutOfSync` and self-heal policy behavior.
+4. With HPA enabled, simulate load-driven replica scaling; compare proper controller ownership declarations against ownership conflicts.
+5. Resolve via PR/sync or scoped ownership config without blindly ignoring all fields.
 
-### Phần E — quy trình change management
+### Part E — Change management workflow
 
-1. Tạo một **finding ticket** như mục 10.3, gắn actor, change ID, source evidence, severity, owner, deadline.
-2. Chọn một hướng xử lý: actual → desired, desired → actual hoặc ownership handoff; lập backup/rollback/checklist verification.
-3. Giả lập break-glass có hạn 30 phút, xác minh exception không còn hiệu lực sau hạn và không bị bỏ quên.
-4. Ghi KPI: detector coverage, thời gian detect/triage/reconcile và số lần detector lỗi.
-5. Viết báo cáo sự cố ngắn nêu **root cause** và biện pháp ngăn tái diễn (RAM least privilege, PR gate, policy-as-code, quy trình release).
+1. Open a **finding ticket** modeled on Section 10.3 with actor, change ID, evidence, severity, owner, and deadline.
+2. Pick one reconciliation path (actual → desired, desired → actual, or ownership handoff) and draft backups/rollback/verification checklists.
+3. Simulate a 30-minute break-glass exception and verify expiry enforcement so exceptions never linger open.
+4. Measure KPIs: detector coverage, detect/triage/reconcile times, and detector failure count.
+5. Write a short incident report stating **root cause** and preventive controls (RAM least privilege, PR gates, policy-as-code, release workflow).
 
-**Tiêu chí đạt:** người học biết chứng minh **drift là gì và không là gì**, phát hiện bằng công cụ phù hợp, truy nguồn actor từ ActionTrail/Git/ROS events, không trộn trạng thái policy với IaC plan, có change approval/rollback, xác minh tài nguyên và ứng dụng sau sửa, đồng thời chỉ ra rõ **phạm vi chưa được detector bao phủ**.
+**Pass criteria:** learners demonstrate **what drift is and is not**, detect it using right-fit tools, trace actors via ActionTrail/Git/ROS events, separate policy compliance from IaC plans, enforce change approvals/rollbacks, verify post-fix health, and explicitly document **detector blind spots**.
 
-## 19. Checklist triển khai vào vận hành
+## 19. Operational rollout checklist
 
-- [ ] Inventory đầy đủ theo account/region/resource type và có owner.
-- [ ] Mỗi resource/field có một writer chính thức; tránh Terraform/ROS/GitOps/ASG/HPA tranh quyền.
-- [ ] Mọi desired config có Git revision/ROS stack version có thể truy xuất.
-- [ ] Detection jobs tách quyền với remediation, không dùng static root AccessKey.
-- [ ] Terraform state/plan bảo vệ bằng OSS backend, encryption/locking/permission phù hợp.
-- [ ] ROS drift check chỉ báo `IN_SYNC` cho các loại resource/field được hỗ trợ.
-- [ ] Argo CD phân biệt `Synced` với `Healthy` và hiểu rủi ro `selfHeal`/`prune`.
-- [ ] Cloud Config monitoring scope/compliance rules được kiểm tra, biết chu kỳ và điểm mù.
-- [ ] ActionTrail và logs có thời hạn lưu và quyền truy cập phù hợp để truy vết.
-- [ ] Drift Critical được ưu tiên; exception có owner, ticket và expiry.
-- [ ] Không auto-apply plan có replace/destroy hoặc đổi network/data/identity quan trọng.
-- [ ] Mỗi remediation có review, backup/rollback, smoke test và drift rescan.
-- [ ] Có cảnh báo khi detector lỗi hoặc tài nguyên chưa có owner.
-- [ ] Đo coverage, MTTD, MTTR, recurrence và chi phí xử lý drift.
-- [ ] Tập diễn tập break-glass và khôi phục trên staging định kỳ.
+- [ ] Inventory complete across account/region/resource type with assigned owners.
+- [ ] Every resource/field has one authoritative writer; Terraform/ROS/GitOps/ASG/HPA never fight over properties.
+- [ ] Every desired config links to a traceable Git revision or ROS stack version.
+- [ ] Detection roles are separated from remediation roles, with zero static root AccessKeys.
+- [ ] Terraform state/plans protected via OSS backend with encryption, locking, and scoped permissions.
+- [ ] ROS drift checks treat `IN_SYNC` as valid only for supported resource types/fields.
+- [ ] Argo CD separates `Synced` from `Healthy` and governs `selfHeal`/`prune` risks.
+- [ ] Cloud Config monitoring scope and compliance rules verified, with polling intervals and blind spots documented.
+- [ ] ActionTrail and logs have adequate retention and access controls for forensics.
+- [ ] Critical drift is prioritized; exceptions require owner, ticket, and expiry.
+- [ ] Auto-apply disabled for plans containing replace/destroy or major network/data/identity changes.
+- [ ] Every remediation includes peer review, backup/rollback, smoke tests, and drift rescan.
+- [ ] Alerts fire on detector failures or unowned resources.
+- [ ] Coverage, MTTD, MTTR, recurrence, and drift-management costs tracked.
+- [ ] Break-glass and recovery drills practiced periodically in staging.
 
-## 20. Câu hỏi ôn tập
+## 20. Review questions
 
-1. Tại sao một kết quả `terraform plan: No changes` không đảm bảo OSS bucket đang tuân thủ policy?
-2. `terraform plan -refresh-only` khác `terraform apply -refresh-only` ở chỗ nào?
-3. ROS stack `IN_SYNC` có chứng minh mọi thuộc tính ECS/VPC đều an toàn không?
-4. Vì sao Cloud Config có thể không thấy một thay đổi bị sửa rồi hoàn tác trong vài phút?
-5. Khi Argo CD OutOfSync vì HPA đổi replicas, nên chỉnh desired ownership hay lập tức sync lại?
-6. Điều gì xảy ra nếu auto-remediation từ Config và Terraform cùng quản lý một SG rule?
-7. Tại sao cần ActionTrail cùng với Cloud Config timeline để điều tra sự cố?
-8. Nếu một thay đổi production qua console là break-glass hợp lệ, nên revert resource hay cập nhật Git?
-9. Vì sao PR chỉnh ROS template thành actual có thể nguy hiểm ngay cả khi drift status sau đó xanh?
-10. Tại sao việc xóa resource khỏi Terraform state không được xem là khắc phục configuration drift?
-11. Làm thế nào phân biệt detection failure với "không có drift" trong báo cáo quản trị?
-12. KPI nào phản ánh **blind spot** của hệ thống drift monitoring tốt hơn số lượng finding đã đóng?
+1. Why does `terraform plan: No changes` fail to guarantee an OSS bucket complies with policy?
+2. How does `terraform plan -refresh-only` differ from `terraform apply -refresh-only`?
+3. Does an `IN_SYNC` ROS stack prove all ECS/VPC properties are secure?
+4. Why might Cloud Config miss a configuration edit that was made and reverted within a few minutes?
+5. When Argo CD goes `OutOfSync` because HPA scaled replicas, should you fix desired ownership or immediately sync?
+6. What happens if Cloud Config auto-remediation and Terraform manage the same Security Group rule?
+7. Why is ActionTrail needed alongside the Cloud Config timeline when investigating incidents?
+8. If a production console change was a valid break-glass action, should you revert the resource or update Git?
+9. Why can a PR aligning an ROS template to live state be dangerous even if drift turns green afterward?
+10. Why is removing a resource from Terraform state not a valid fix for configuration drift?
+11. How do you distinguish a detection failure from "no drift" in governance reporting?
+12. Which KPI exposes **blind spots** in drift monitoring better than closed-finding counts?
 
-## Tài liệu tham khảo chính thức
+## Official documentation references
 
-- [HashiCorp Terraform — `terraform plan`](https://developer.hashicorp.com/terraform/cli/commands/plan): refresh-only, detailed exitcode và phân biệt các chế độ lập kế hoạch.
-- [HashiCorp Terraform — `terraform refresh`](https://developer.hashicorp.com/terraform/cli/commands/refresh): vì sao lệnh cũ bị deprecated và rủi ro cập nhật state tự động.
-- [Alibaba Cloud ROS — Detect drift on a stack](https://www.alibabacloud.com/help/en/ros/user-guide/detect-drift-on-a-stack): trạng thái stack, điều kiện và thao tác drift.
-- [Alibaba Cloud ROS — Detect drift on a resource](https://www.alibabacloud.com/help/en/ros/user-guide/detect-drift-on-a-resource): điều kiện, logical resource và giới hạn.
-- [Alibaba Cloud ROS — Detect drift on a stack group](https://www.alibabacloud.com/help/en/ros/user-guide/detect-drift-on-a-stack-group): đánh giá trên nhóm stack.
-- [Alibaba Cloud ROS — `UpdateStackTemplateByResources`](https://www.alibabacloud.com/help/en/ros/developer-reference/api-ros-2019-09-10-updatestacktemplatebyresources): sửa template theo resource actual sau drift detection.
-- [Alibaba Cloud Config — Overview](https://www.alibabacloud.com/help/en/cloud-config/latest/what-is-cloud-config): giám sát cloud resource, change history và compliance.
-- [Alibaba Cloud Config — Monitoring scope](https://www.alibabacloud.com/help/en/cloud-config/latest/monitoring-scope-overview): tài nguyên được/không được giám sát.
-- [Alibaba Cloud Config — Configuration change history](https://www.alibabacloud.com/help/en/cloud-config/latest/view-the-configuration-timeline-of-a-resource): các node thay đổi, chu kỳ quan sát và liên hệ ActionTrail.
-- [Alibaba Cloud Config — Compliance timeline](https://www.alibabacloud.com/help/en/cloud-config/latest/global-resources-view-the-compliance-timeline-of-a-resource): rule evaluations và trạng thái compliance.
-- [Alibaba Cloud Config — Remediation overview](https://www.alibabacloud.com/help/en/cloud-config/latest/remediation-settings-overview): OOS/Function Compute remediation và tác động nghiệp vụ.
-- [Alibaba Cloud ActionTrail — Query events](https://www.alibabacloud.com/help/en/actiontrail/user-guide/query-events-in-the-alibaba-cloud-management-console): audit API change trong ECS/Cloud Config.
-- [Argo CD — Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/): `selfHeal`, `prune` và điều kiện auto sync.
-- [Argo CD — Diff Customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/): ignore differences theo field và ownership.
+- [HashiCorp Terraform — `terraform plan`](https://developer.hashicorp.com/terraform/cli/commands/plan): refresh-only, detailed exit codes, and planning modes.
+- [HashiCorp Terraform — `terraform refresh`](https://developer.hashicorp.com/terraform/cli/commands/refresh): why the legacy command is deprecated and state-overwrite risks.
+- [Alibaba Cloud ROS — Detect drift on a stack](https://www.alibabacloud.com/help/en/ros/user-guide/detect-drift-on-a-stack): stack states, prerequisites, and drift operations.
+- [Alibaba Cloud ROS — Detect drift on a resource](https://www.alibabacloud.com/help/en/ros/user-guide/detect-drift-on-a-resource): prerequisites, logical resources, and limits.
+- [Alibaba Cloud ROS — Detect drift on a stack group](https://www.alibabacloud.com/help/en/ros/user-guide/detect-drift-on-a-stack-group): evaluating drift across stack groups.
+- [Alibaba Cloud ROS — `UpdateStackTemplateByResources`](https://www.alibabacloud.com/help/en/ros/developer-reference/api-ros-2019-09-10-updatestacktemplatebyresources): aligning templates with live resources after drift detection.
+- [Alibaba Cloud Config — Overview](https://www.alibabacloud.com/help/en/cloud-config/latest/what-is-cloud-config): monitoring cloud resources, change history, and compliance.
+- [Alibaba Cloud Config — Monitoring scope](https://www.alibabacloud.com/help/en/cloud-config/latest/monitoring-scope-overview): monitored vs. unmonitored resource types.
+- [Alibaba Cloud Config — Configuration change history](https://www.alibabacloud.com/help/en/cloud-config/latest/view-the-configuration-timeline-of-a-resource): change nodes, polling intervals, and ActionTrail links.
+- [Alibaba Cloud Config — Compliance timeline](https://www.alibabacloud.com/help/en/cloud-config/latest/global-resources-view-the-compliance-timeline-of-a-resource): rule evaluations and compliance status.
+- [Alibaba Cloud Config — Remediation overview](https://www.alibabacloud.com/help/en/cloud-config/latest/remediation-settings-overview): OOS/Function Compute remediation and business impact.
+- [Alibaba Cloud ActionTrail — Query events](https://www.alibabacloud.com/help/en/actiontrail/user-guide/query-events-in-the-alibaba-cloud-management-console): auditing API changes across ECS/Cloud Config.
+- [Argo CD — Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/): `selfHeal`, `prune`, and auto-sync conditions.
+- [Argo CD — Diff Customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/): field-level diff ignores and ownership.
 
-*Tài liệu được biên soạn cho bài học của module `CLOUD_PROVIDERS_ALIBABA`, tham khảo tài liệu cập nhật đến **29/11/2026**. Các tên API, feature flags, billing, region/edition và resource types được hỗ trợ có thể thay đổi; cần đối chiếu console/tài liệu ứng với môi trường trước khi vận hành production. Bài này hoàn thành bước viết nội dung; vòng Content QA chuyên môn là bước riêng của quy trình học liệu.*
-
+*Prepared for the `CLOUD_PROVIDERS_ALIBABA` module referencing documentation current as of **2026-11-29**. Supported API names, feature flags, billing, regions/editions, and resource types are subject to change; verify against live consoles and docs for your environment before production operations. This completes content authoring; technical Content QA is a separate step in the curriculum workflow.*

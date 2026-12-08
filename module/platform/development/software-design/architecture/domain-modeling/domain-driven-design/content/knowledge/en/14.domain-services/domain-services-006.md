@@ -1,24 +1,24 @@
-# Chính sách nghiệp vụ được tiêm qua giao diện khi cần thay đổi cách tính
+# Business Policies Injected Through Interfaces When Calculation Rules Vary
 
-Trong Domain-Driven Design (DDD), có những phép tính hoặc quyết định nghiệp vụ không thuộc tự nhiên về một Entity hay Value Object cụ thể. Khi quy tắc đó cần phối hợp dữ liệu từ nhiều đối tượng, ta có thể đặt nó trong **Domain Service**. Nếu cách tính có nhiều biến thể theo hợp đồng, phân khúc khách hàng, thị trường hoặc thời điểm, Domain Service có thể phụ thuộc vào một **giao diện chính sách nghiệp vụ (Policy interface)** và nhận implementation phù hợp thông qua dependency injection.
+In Domain-Driven Design (DDD), some calculations or business decisions do not naturally belong to a specific Entity or Value Object. When such a rule needs to coordinate data from multiple objects, we can place it in a **Domain Service**. If the calculation has multiple variants by contract, customer segment, market, or time period, the Domain Service can depend on a **business policy interface (Policy interface)** and receive the appropriate implementation via dependency injection.
 
-Cách thiết kế này giúp mô hình diễn đạt rõ điều cần tính, trong khi từng chính sách cung cấp cách tính cụ thể. Ví dụ, cùng một yêu cầu tính chiết khấu có thể áp dụng chính sách theo sản lượng, theo hạng khách hàng hoặc theo hợp đồng. Domain Service sử dụng hợp đồng `DiscountPolicy`; implementation có thể thay đổi theo ngữ cảnh mà không phải viết lại toàn bộ quy trình định giá.
+This design lets the model clearly express what needs to be calculated while each policy supplies how it is calculated. For instance, the same discount calculation request might apply a volume-based policy, a customer-tier policy, or a contract-based policy. The Domain Service uses the `DiscountPolicy` contract; the implementation can vary by context without rewriting the entire pricing workflow.
 
-Không phải phép tính nào cũng cần interface hay Domain Service. Nếu quy tắc đơn giản, ổn định và thuộc rõ về một Entity hoặc Value Object, hãy đặt hành vi ngay tại đó. Chỉ tách policy khi có sự thay đổi thực sự trong quy tắc hoặc khi việc tách giúp mô hình rõ trách nhiệm hơn.
+Not every calculation needs an interface or a Domain Service. If a rule is simple, stable, and clearly belongs to an Entity or Value Object, place the behavior directly there. Extract a policy only when there is genuine variation in rules or when separating it clarifies responsibilities in the model.
 
-## 1. Vì sao chính sách nghiệp vụ có thể cần thay đổi?
+## 1. Why Might a Business Policy Need to Vary?
 
-Một doanh nghiệp có thể áp dụng nhiều cách tính cho cùng một loại quyết định:
+A business may apply different calculation rules for the same type of decision:
 
-- Khách hàng mua theo hợp đồng được hưởng mức chiết khấu riêng.
-- Khách hàng mua số lượng lớn được giảm giá theo bậc.
-- Thị trường khác nhau có cách tính phí vận chuyển khác nhau.
-- Một chương trình khuyến mại chỉ có hiệu lực trong một khoảng thời gian.
-- Hạn mức tín dụng được đánh giá theo chính sách khác nhau cho từng nhóm khách hàng.
+- Contract customers receive custom discount rates.
+- Bulk buyers receive tiered volume discounts.
+- Different markets have different shipping fee formulas.
+- A promotional campaign is valid only within a certain time window.
+- Credit limits are evaluated under different policies for each customer group.
 
-Nếu viết tất cả điều kiện vào một phương thức lớn, mã nguồn có thể dần trở thành chuỗi `if/else` dựa trên loại khách hàng, mã thị trường, ngày áp dụng và loại hợp đồng. Mỗi thay đổi chính sách buộc nhóm phải sửa cùng một đoạn mã, làm tăng nguy cơ ảnh hưởng nhầm đến những trường hợp khác.
+Putting all conditions into one large method can gradually turn source code into a chain of `if/else` branches based on customer type, market code, effective date, and contract type. Every policy change forces the team to edit the same block of code, raising the risk of accidentally breaking other cases.
 
-Ví dụ, một phương thức định giá có thể bắt đầu như sau:
+For example, a pricing method might start like this:
 
 ```java
 if (customer.isEnterprise()) {
@@ -30,48 +30,48 @@ if (customer.isEnterprise()) {
 }
 ```
 
-Đoạn mã nhỏ này chưa thể hiện thứ tự ưu tiên, khả năng kết hợp chính sách, thời hạn hợp đồng hoặc trường hợp một khách hàng vừa thuộc nhóm doanh nghiệp vừa đủ điều kiện mua số lượng lớn. Khi số lượng quy tắc tăng lên, trách nhiệm tính giá và trách nhiệm chọn chính sách dễ bị trộn lẫn.
+This small snippet does not yet express priority order, policy stacking, contract periods, or the case where a customer is both enterprise and qualifies for bulk purchasing. As the number of rules grows, the responsibility of calculating prices and the responsibility of selecting policies easily become entangled.
 
-Tách chính sách qua giao diện giúp biểu diễn rõ hai câu hỏi khác nhau:
+Separating policies behind an interface makes two distinct questions explicit:
 
-1. **Cần tính điều gì?** Ví dụ, tính số tiền chiết khấu hợp lệ cho đơn hàng.
-2. **Dùng quy tắc nào để tính?** Ví dụ, chính sách theo sản lượng hay chính sách theo hợp đồng.
+1. **What needs to be calculated?** For example, calculating the valid discount amount for an order.
+2. **Which rule is used to calculate it?** For example, a volume-based policy or a contract-based policy.
 
-## 2. Policy là khái niệm nghiệp vụ, không chỉ là một mẫu thiết kế
+## 2. Policy Is a Business Concept, Not Just a Design Pattern
 
-Policy mô tả một quy tắc hoặc cách ra quyết định trong miền nghiệp vụ. Nó có thể quyết định một hành động được phép hay không, chọn phương án nào hoặc tính ra một giá trị.
+A Policy describes a rule or decision-making approach in the business domain. It can decide whether an action is allowed, select an option, or compute a value.
 
-Ví dụ:
+Examples:
 
-| Policy | Đầu vào | Kết quả |
+| Policy | Inputs | Output |
 | --- | --- | --- |
-| `DiscountPolicy` | Tổng tiền, số lượng, thông tin hợp đồng | Mức chiết khấu |
-| `ShippingFeePolicy` | Khối lượng, khu vực giao, phương thức vận chuyển | Phí vận chuyển |
-| `CreditApprovalPolicy` | Hạn mức, dư nợ, số tiền yêu cầu | Chấp thuận hoặc từ chối |
-| `ReturnEligibilityPolicy` | Ngày mua, trạng thái giao, loại sản phẩm | Có đủ điều kiện trả hàng hay không |
+| `DiscountPolicy` | Subtotal, quantity, contract details | Discount amount |
+| `ShippingFeePolicy` | Weight, delivery zone, shipping method | Shipping fee |
+| `CreditApprovalPolicy` | Credit limit, current balance, requested amount | Approved or rejected |
+| `ReturnEligibilityPolicy` | Purchase date, delivery status, product category | Eligible for return or not |
 
-Giao diện policy nên dùng ngôn ngữ nghiệp vụ và mô tả rõ hợp đồng đầu vào/đầu ra. `DiscountPolicy` có ý nghĩa hơn một interface kỹ thuật chung như `Calculator` hoặc `Strategy`, vì người đọc hiểu ngay chính sách nào đang được áp dụng.
+A policy interface should use business language and clearly define its input/output contract. `DiscountPolicy` is far more meaningful than a generic technical interface such as `Calculator` or `Strategy`, because readers immediately understand which business rule is being applied.
 
-Policy có thể được hiện thực bằng một lớp, một hàm thuần hoặc một thành phần cấu hình. Điều quan trọng là trách nhiệm và quy tắc của nó được xác định rõ. Không nên tạo interface chỉ để đổi tên một phép toán đơn giản mà không có khả năng biến thể hoặc nhu cầu thay thế.
+A policy can be implemented as a class, a pure function, or a configured component. What matters is that its responsibility and rules are clearly defined. Do not create an interface merely to rename a simple operation when there is no likelihood of variants or replacement.
 
-## 3. Khi nào nên tách Domain Service và Policy?
+## 3. When to Separate Domain Service and Policy?
 
-Một hành vi phù hợp với Entity khi nó chủ yếu thay đổi hoặc bảo vệ trạng thái của chính Entity đó. Một phép toán phù hợp với Value Object khi nó thuộc ý nghĩa của giá trị, như cộng hai `Money` cùng loại tiền hoặc kiểm tra hai `DateRange` có giao nhau không.
+A behavior fits an Entity when it primarily mutates or protects the state of that Entity itself. An operation fits a Value Object when it belongs to the meaning of the value, such as adding two `Money` values of the same currency or checking whether two `DateRange`s overlap.
 
-Domain Service phù hợp khi quy tắc nghiệp vụ:
+A Domain Service fits when a business rule:
 
-- Phối hợp nhiều Entity hoặc Value Object.
-- Không có một đối tượng nào tự nhiên sở hữu toàn bộ hành vi.
-- Cần diễn đạt một quyết định hoặc phép tính ở cấp miền.
-- Có thể giữ trạng thái không cần thiết ở mức tối thiểu, thường là stateless.
+- Coordinates multiple Entities or Value Objects.
+- Has no single object naturally owning the entire behavior.
+- Needs to express a domain-level decision or calculation.
+- Can keep unnecessary state to a minimum, typically remaining stateless.
 
-Policy interface hữu ích khi phần quy tắc cụ thể có thể thay đổi độc lập với Domain Service. Ví dụ, `OrderPricingService` điều phối việc tính tổng tiền, còn `DiscountPolicy` xác định khoản giảm giá theo chính sách đang áp dụng.
+A Policy interface is useful when the specific rule portion can vary independently of the Domain Service. For example, `OrderPricingService` coordinates calculating the total amount, while `DiscountPolicy` determines the discount amount under the active policy.
 
-Không nên đưa mọi logic vào Domain Service. Nếu `Order` có quy tắc “không thể thêm dòng hàng sau khi xác nhận”, đó là hành vi của `Order`, không cần một `OrderPolicyService` chỉ để gọi lại một điều kiện đơn giản.
+Do not put all logic into Domain Services. If `Order` has the rule “cannot add line items after confirmation,” that is a behavior of `Order`; there is no need for an `OrderPolicyService` just to wrap a simple condition.
 
-## 4. Thiết kế giao diện Policy bằng ngôn ngữ miền
+## 4. Designing a Policy Interface in Domain Language
 
-Giả sử hệ thống cần tính chiết khấu cho một đơn hàng. Ta xác định rõ dữ liệu cần thiết để áp dụng chính sách:
+Suppose the system needs to calculate a discount for an order. We explicitly define the facts required to apply the policy:
 
 ```java
 public record PricingFacts(
@@ -91,7 +91,7 @@ public record PricingFacts(
 }
 ```
 
-`PricingFacts` là dữ kiện miền được chuẩn bị từ đơn hàng và thông tin khách hàng. Giao diện policy có thể được định nghĩa như sau:
+`PricingFacts` represents domain facts prepared from the order and customer information. The policy interface can be defined as follows:
 
 ```java
 public interface DiscountPolicy {
@@ -99,24 +99,24 @@ public interface DiscountPolicy {
 }
 ```
 
-Giao diện thể hiện một hợp đồng đơn giản: nhận dữ kiện định giá và trả về khoản chiết khấu. Các implementation cần tuân thủ cùng quy tắc về loại tiền, miền giá trị và cách làm tròn đã thống nhất.
+The interface expresses a simple contract: accept pricing facts and return the discount amount. Implementations must adhere to the agreed rules on currency, value range, and rounding.
 
-Một hợp đồng tốt cần trả lời:
+A good contract should answer:
 
-- Đầu vào nào bắt buộc và được hiểu theo đơn vị nào?
-- Kết quả có thể âm hoặc lớn hơn tổng tiền không?
-- Nếu không đủ điều kiện, trả về 0 hay từ chối phép tính?
-- Loại tiền tệ của kết quả được xác định thế nào?
-- Ngày áp dụng là ngày tạo đơn, ngày xác nhận hay ngày giao dịch?
-- Có cần biết phiên bản chính sách để giải thích kết quả về sau không?
+- Which inputs are required and in what units are they interpreted?
+- Can the result be negative or exceed the subtotal?
+- If ineligible, return zero or reject the calculation?
+- How is the result's currency determined?
+- Is the effective date the order creation date, confirmation date, or transaction date?
+- Is it necessary to record the policy version to explain the result later?
 
-Các câu hỏi này là một phần của thiết kế nghiệp vụ. Nếu hợp đồng mơ hồ, các implementation có thể trả về kết quả khác nhau dù cùng triển khai một interface.
+These questions are part of business design. If the contract is ambiguous, implementations may return inconsistent results despite implementing the same interface.
 
-## 5. Các implementation cho cùng một Policy
+## 5. Multiple Implementations for the Same Policy
 
-Ta có thể tạo nhiều chính sách chiết khấu với cùng hợp đồng.
+We can create multiple discount policies under the same contract.
 
-**Chính sách theo sản lượng:**
+**Volume-based policy:**
 
 ```java
 public final class VolumeDiscountPolicy implements DiscountPolicy {
@@ -144,7 +144,7 @@ public final class VolumeDiscountPolicy implements DiscountPolicy {
 }
 ```
 
-**Chính sách theo hạng khách hàng:**
+**Customer-tier policy:**
 
 ```java
 public final class CustomerTierDiscountPolicy implements DiscountPolicy {
@@ -161,13 +161,13 @@ public final class CustomerTierDiscountPolicy implements DiscountPolicy {
 }
 ```
 
-Hai implementation cùng nhận `PricingFacts` và trả về `Money`, nhưng cách tính khác nhau. Các con số trong ví dụ chỉ minh họa; mức giảm thực tế phải lấy từ chính sách doanh nghiệp đã được xác nhận.
+Both implementations accept `PricingFacts` and return `Money`, yet calculate differently. Numbers in the examples are illustrative only; actual rates must come from confirmed business policies.
 
-Các lớp trên nên giữ tính bất biến: tham số chính sách được truyền vào constructor và không thay đổi trong lúc tính. Nếu mức chiết khấu có thể thay đổi theo thời gian, cần xác định chính sách nào có hiệu lực cho giao dịch và lưu thông tin cần thiết để giải thích hoặc tái hiện kết quả.
+These classes should remain immutable: policy parameters are passed to the constructor and do not change during calculation. If discount rates can change over time, determine which policy is effective for the transaction and store the information needed to explain or reproduce the outcome.
 
-## 6. Tiêm Policy vào Domain Service
+## 6. Injecting a Policy into a Domain Service
 
-Domain Service có thể nhận interface policy qua constructor. Nó phối hợp dữ kiện và kiểm tra kết quả theo hợp đồng miền:
+A Domain Service can accept the policy interface via its constructor. It coordinates the facts and validates the result against the domain contract:
 
 ```java
 public record PricingResult(
@@ -199,15 +199,15 @@ public final class OrderPricingService {
 }
 ```
 
-Trong ví dụ, `Money` là Value Object đã có các phép toán và so sánh phù hợp. `OrderPricingService` không cần biết công thức cụ thể của từng loại chiết khấu. Nó chỉ phụ thuộc vào hợp đồng `DiscountPolicy` và bảo đảm kết quả phù hợp với tổng tiền của đơn.
+In this example, `Money` is a Value Object with appropriate arithmetic and comparison operations. `OrderPricingService` does not need to know the specific formula of each discount type. It depends only on the `DiscountPolicy` contract and guarantees that the result stays consistent with the order subtotal.
 
-Việc kiểm tra kết quả tại Domain Service là cần thiết nếu giới hạn “chiết khấu phải nằm trong khoảng từ 0 đến tổng tiền” là bất biến chung cho mọi policy. Nếu một implementation trả kết quả sai, dịch vụ có thể từ chối trước khi kết quả được sử dụng.
+Result validation in the Domain Service is necessary if the constraint “discount must be between 0 and subtotal” is a universal invariant for all policies. If an implementation returns an invalid result, the service can reject it before it is used.
 
-## 7. Dependency Injection và nơi cấu hình implementation
+## 7. Dependency Injection and Where Implementations Are Configured
 
-Dependency Injection (DI) cung cấp implementation cụ thể cho nơi cần dùng interface. Domain Service không tự tạo implementation bằng `new` và không phụ thuộc trực tiếp vào một lớp cụ thể.
+Dependency Injection (DI) supplies the concrete implementation wherever the interface is needed. The Domain Service does not instantiate implementations with `new` and does not depend directly on a concrete class.
 
-Ví dụ với Spring:
+Example with Spring:
 
 ```java
 @Configuration
@@ -227,9 +227,9 @@ public class PricingConfiguration {
 }
 ```
 
-Khi doanh nghiệp thay đổi cách tính mặc định, composition root có thể cung cấp implementation khác hoặc tham số cấu hình mới. Domain Service vẫn giữ nguyên hợp đồng và luồng tính toán.
+When the business changes the default calculation, the composition root can supply a different implementation or updated configuration parameters. The Domain Service keeps its contract and calculation flow unchanged.
 
-DI không bắt buộc phải dùng Spring. Có thể tạo object graph thủ công ở composition root:
+DI does not require Spring. The object graph can be wired manually at the composition root:
 
 ```java
 DiscountPolicy policy = new VolumeDiscountPolicy(
@@ -239,18 +239,18 @@ DiscountPolicy policy = new VolumeDiscountPolicy(
 OrderPricingService pricingService = new OrderPricingService(policy);
 ```
 
-Điểm cốt lõi là dependency được cung cấp từ bên ngoài và được khai báo rõ qua constructor. Không nên để Entity hoặc Value Object tự gọi Spring container để lấy bean; cách đó làm mô hình miền phụ thuộc vào framework và che giấu các dependency.
+The core principle is that dependencies are supplied from outside and declared explicitly through the constructor. Do not let Entities or Value Objects look up beans from a Spring container; doing so couples the domain model to a framework and hides dependencies.
 
-## 8. Khi policy thay đổi theo từng giao dịch
+## 8. When Policies Vary per Transaction
 
-Tiêm một implementation trực tiếp vào Domain Service phù hợp khi một ứng dụng, một tenant hoặc một phạm vi triển khai sử dụng một chính sách trong một khoảng thời gian. Nhưng có trường hợp mỗi đơn hàng cần một policy khác nhau theo hợp đồng, thị trường hoặc ngày áp dụng.
+Injecting a single implementation directly into a Domain Service works well when one application, tenant, or deployment scope uses one policy over a period of time. However, sometimes each order needs a different policy depending on contract, market, or effective date.
 
-Khi đó, cần tách hai quyết định:
+In that case, separate two decisions:
 
-1. **Chọn policy nào cho giao dịch?** Dựa trên hợp đồng, phân khúc, thị trường và thời hạn hiệu lực.
-2. **Policy đó tính ra kết quả gì?** Áp dụng thuật toán cụ thể lên dữ kiện định giá.
+1. **Which policy applies to this transaction?** Based on contract, segment, market, and validity period.
+2. **What result does that policy compute?** Applying the specific algorithm to the pricing facts.
 
-Có thể định nghĩa một cổng lựa chọn policy:
+You can define a policy selection port:
 
 ```java
 public interface DiscountPolicyResolver {
@@ -258,7 +258,7 @@ public interface DiscountPolicyResolver {
 }
 ```
 
-Domain Service có thể nhận resolver thay vì một policy cố định:
+The Domain Service can accept the resolver instead of a fixed policy:
 
 ```java
 public final class OrderPricingService {
@@ -271,51 +271,51 @@ public final class OrderPricingService {
     public PricingResult calculate(PricingFacts facts) {
         DiscountPolicy policy = policyResolver.resolve(facts);
         Money discount = policy.calculateDiscount(facts);
-        // Kiểm tra kết quả chung và tính tổng tiền như ví dụ trước.
+        // Validate general bounds and calculate total as in the previous example.
         return buildResult(facts.subtotal(), discount);
     }
 }
 ```
 
-`DiscountPolicyResolver` là một hợp đồng miền nếu việc lựa chọn policy là một quyết định nghiệp vụ. Implementation có thể sử dụng cấu hình hoặc dữ liệu đã được nạp để xác định policy. Nếu việc chọn chỉ là wiring kỹ thuật cho từng môi trường, có thể thực hiện tại composition root hoặc application layer mà không cần thêm một abstraction miền.
+`DiscountPolicyResolver` is a domain contract if selecting the policy is a business decision. Its implementation can use configuration or preloaded data to determine the policy. If selection is merely technical wiring per environment, it can be performed at the composition root or application layer without adding a domain abstraction.
 
-Tránh để resolver trở thành một service locator tổng quát. Nó nên có một trách nhiệm rõ: chọn chính sách chiết khấu có hiệu lực cho dữ kiện định giá cụ thể. Nếu cần truy cập repository, nên tách phần nạp dữ liệu khỏi phần tính toán để các quy tắc miền vẫn dễ kiểm thử.
+Avoid letting a resolver become a general-purpose service locator. It should have one clear responsibility: selecting the effective discount policy for specific pricing facts. If repository access is needed, separate data loading from calculation so domain rules remain easy to test.
 
-## 9. Chính sách có hiệu lực theo thời gian
+## 9. Time-Effective Policies
 
-Một chính sách có thể thay đổi nhưng kết quả của giao dịch cũ vẫn cần giải thích được. Ví dụ, đơn tạo ngày 10 tháng 3 được áp dụng chiết khấu 8%; đến ngày 1 tháng 4 doanh nghiệp thay đổi mức giảm thành 6%. Nếu hệ thống chỉ lưu tổng tiền mà không lưu chính sách hoặc phiên bản đã áp dụng, việc đối soát có thể khó khăn.
+A policy may change while results from past transactions must still remain explainable. For instance, an order created on March 10 received an 8% discount; on April 1, the business changed the rate to 6%. If the system stores only the total amount without storing the applied policy or version, reconciliation becomes difficult.
 
-Khi policy có hiệu lực theo thời gian, cần xác định:
+When a policy is effective over time, determine:
 
-- Ngày nào quyết định hiệu lực: ngày báo giá, ngày đặt hàng, ngày xác nhận hay ngày thanh toán?
-- Khoảng hiệu lực có bao gồm ngày bắt đầu và ngày kết thúc không?
-- Khi hợp đồng thay đổi giữa quy trình, giao dịch đang xử lý có giữ policy cũ không?
-- Có cần lưu `policyId`, phiên bản, mức áp dụng hoặc kết quả chi tiết không?
-- Giao dịch đã xác nhận có được tính lại theo chính sách mới không?
+- Which date governs effectiveness: quote date, order date, confirmation date, or payment date?
+- Is the effective range inclusive of start and end dates?
+- When a contract changes mid-workflow, does an in-flight transaction keep the old policy?
+- Do we need to store `policyId`, version, applied rate, or breakdown details?
+- Are confirmed transactions recalculated under the new policy?
 
-Đây là quy tắc nghiệp vụ, không chỉ là chi tiết cấu hình. Policy cần nhận ngày áp dụng rõ ràng thay vì tự gọi đồng hồ hệ thống ở nhiều nơi. Truyền `pricingDate` vào `PricingFacts` giúp phép tính xác định và có thể kiểm thử.
+These are business rules, not mere configuration details. Policies should accept an explicit effective date rather than calling the system clock in multiple places. Passing `pricingDate` in `PricingFacts` keeps calculations deterministic and testable.
 
-Nếu cần tái hiện kết quả cũ, có thể lưu snapshot các dữ kiện và phiên bản policy đã dùng. Không nên chỉ lưu tên lớp Java vì tên implementation có thể thay đổi khi refactor hoặc triển khai phiên bản mới.
+If historical results must be reproducible, store a snapshot of the facts and policy version used. Do not store only a Java class name, as implementation names can change during refactoring or new version deployments.
 
-## 10. Giữ Policy độc lập với hạ tầng
+## 10. Keeping Policies Independent of Infrastructure
 
-Implementation của policy thường là logic miền thuần túy: nhận dữ kiện và trả quyết định hoặc giá trị. Nó không nên tự mở kết nối database, gọi HTTP, đọc biến môi trường hay lấy thời gian hiện tại nếu những dependency đó có thể được truyền vào một cách rõ ràng.
+Policy implementations are typically pure domain logic: they take facts and return a decision or value. They should not open database connections, make HTTP calls, read environment variables, or fetch the current time when those dependencies can be passed in explicitly.
 
-Ví dụ, nếu chính sách chiết khấu cần tỷ giá, application service hoặc một domain service phù hợp có thể lấy `ExchangeRate` từ cổng tỷ giá rồi đưa vào dữ kiện. Policy tính toán dựa trên tỷ giá đã xác định. Như vậy, cùng một đầu vào tạo ra cùng một kết quả và kiểm thử không cần phụ thuộc mạng.
+For example, if a discount policy needs an exchange rate, an application service or an appropriate domain service can fetch `ExchangeRate` from a rate port and include it in the facts. The policy calculates using the resolved rate. This way, identical inputs produce identical outputs, and tests need no network access.
 
-Nếu chính sách cần một quyết định từ bên ngoài như kết quả thẩm định tín dụng của đối tác, hãy phân biệt:
+If a policy requires an external decision such as a partner's credit assessment result, distinguish:
 
-- Quy tắc nghiệp vụ nội bộ do Domain Service hoặc Policy thực hiện.
-- Giao tiếp với đối tác do adapter/hạ tầng thực hiện.
-- Quyết định hoặc dữ kiện nhận được được chuyển thành kiểu miền trước khi tiếp tục xử lý.
+- Internal business rules executed by the Domain Service or Policy.
+- Partner communication executed by adapters/infrastructure.
+- Decisions or facts received being translated into domain types before further processing.
 
-Không để một lớp policy vừa tính chiết khấu, vừa truy vấn khách hàng, vừa gọi dịch vụ vận chuyển và vừa ghi database. Điều đó làm khó xác định trách nhiệm và khó kiểm thử từng quy tắc.
+Do not let a single policy class calculate discounts, query customers, call a shipping service, and write to the database. That obscures responsibilities and makes individual rules hard to test.
 
-## 11. Kiểm thử Policy và Domain Service
+## 11. Testing Policies and Domain Services
 
-Vì policy được tách qua interface, có thể kiểm thử từng implementation độc lập và kiểm thử Domain Service bằng một policy giả (stub hoặc fake).
+Because policies are separated via an interface, each implementation can be tested independently, and the Domain Service can be tested using a fake policy (stub or fake).
 
-Ví dụ kiểm thử chính sách theo sản lượng:
+Example testing the volume policy:
 
 ```java
 class VolumeDiscountPolicyTest {
@@ -354,84 +354,84 @@ class VolumeDiscountPolicyTest {
 }
 ```
 
-Ví dụ giả định `Money.usd()` là factory method của Value Object `Money`. Trong dự án thực tế, hãy dùng API tạo tiền đang có và thống nhất scale/rounding trong equality.
+The example assumes `Money.usd()` is a factory method on the `Money` Value Object. In a real project, use your existing currency factory API and standardize scale/rounding in equality assertions.
 
-Đối với `OrderPricingService`, có thể dùng một fake policy để xác nhận dịch vụ sử dụng đúng kết quả và từ chối khoản chiết khấu sai loại tiền hoặc vượt tổng tiền. Với resolver, kiểm thử các trường hợp chọn policy theo hạng khách hàng, hợp đồng và ngày hiệu lực.
+For `OrderPricingService`, you can use a fake policy to verify that the service uses the returned result properly and rejects discounts with mismatched currency or amounts exceeding the subtotal. For a resolver, test selecting policies by customer tier, contract, and effective date.
 
-Nên kiểm thử cả ranh giới:
+Boundary conditions should also be tested:
 
-- Ngay dưới, đúng tại và ngay trên ngưỡng sản lượng.
-- Ngày bắt đầu và kết thúc hiệu lực.
-- Khách hàng thuộc nhiều điều kiện cùng lúc và thứ tự ưu tiên.
-- Chiết khấu bằng 0 hoặc bằng toàn bộ tổng tiền nếu nghiệp vụ cho phép.
-- Policy trả về loại tiền không phù hợp.
-- Không tìm thấy policy áp dụng cho giao dịch.
-- Hai phiên bản policy không làm thay đổi kết quả của giao dịch đã được chốt.
+- Immediately below, equal to, and immediately above quantity thresholds.
+- Effective start and end dates.
+- Customers qualifying for multiple conditions simultaneously and priority ordering.
+- Zero discount or discount equal to the entire subtotal if permitted by business rules.
+- Policy returning an incompatible currency.
+- No applicable policy found for a transaction.
+- Two policy versions not altering results of already finalized transactions.
 
-## 12. Những lỗi thường gặp khi tiêm Policy
+## 12. Common Mistakes When Injecting Policies
 
-**Tạo interface cho mọi phép tính.** Một công thức ổn định và đơn giản có thể nằm trực tiếp trong Value Object hoặc Domain Service. Abstraction không có lợi ích rõ ràng sẽ làm tăng số lớp và điểm điều hướng.
+**Creating an interface for every calculation.** A stable, simple formula can live directly inside a Value Object or Domain Service. Abstractions without clear benefit add extra classes and indirection.
 
-**Để Domain Service phụ thuộc implementation cụ thể.** Khi gọi `new VolumeDiscountPolicy()` bên trong service, việc thay đổi hoặc kiểm thử policy trở nên khó hơn. Hãy nhận interface qua constructor khi cần biến thể.
+**Letting a Domain Service depend on a concrete implementation.** Calling `new VolumeDiscountPolicy()` inside the service makes swapping or testing policies harder. Accept the interface via the constructor when variants are needed.
 
-**Dùng tên kỹ thuật thay cho ngôn ngữ miền.** `CalculatorStrategy` không cho biết quy tắc nào đang được áp dụng. Hãy đặt tên như `DiscountPolicy`, `CreditApprovalPolicy` hoặc `ShippingFeePolicy`.
+**Using technical names instead of business language.** `CalculatorStrategy` does not state which rule is applied. Name it `DiscountPolicy`, `CreditApprovalPolicy`, or `ShippingFeePolicy`.
 
-**Đưa quá nhiều nhánh vào một implementation.** Nếu một policy lại chứa nhiều điều kiện không liên quan, việc tách interface chưa giải quyết được sự phức tạp. Hãy xác định các quy tắc thực sự độc lập và cách chúng kết hợp.
+**Putting too many branches into one implementation.** If one policy ends up holding multiple unrelated conditions, extracting an interface has not solved the complexity. Identify truly independent rules and how they compose.
 
-**Để policy tự truy cập hạ tầng.** Repository, HTTP client hoặc đồng hồ hệ thống ẩn bên trong policy làm cho phép tính khó lặp lại. Hãy truyền dữ kiện cần thiết hoặc tách cổng tích hợp.
+**Letting a policy access infrastructure directly.** Hidden repositories, HTTP clients, or system clocks inside a policy make calculations non-repeatable. Pass the necessary facts in or isolate integration ports.
 
-**Chọn policy ở sai tầng.** Nếu lựa chọn policy là quy tắc nghiệp vụ, đừng giấu nó trong cấu hình Spring hoặc controller. Nếu lựa chọn chỉ là cấu hình triển khai, không cần biến nó thành một Domain Service phức tạp.
+**Selecting the policy in the wrong layer.** If policy selection is a business rule, do not hide it inside Spring configuration or a controller. If selection is merely deployment configuration, do not turn it into a complex Domain Service.
 
-**Không xác định phiên bản và thời điểm hiệu lực.** Kết quả định giá có thể không tái hiện được sau khi chính sách thay đổi. Hãy lưu thông tin cần thiết theo yêu cầu nghiệp vụ và kiểm toán.
+**Failing to define version and effective time.** Pricing outcomes may become unreproducible after policies change. Persist required details per business and audit requirements.
 
-**Cho policy thay đổi trạng thái của Entity.** Một policy tính toán hoặc ra quyết định nên trả kết quả rõ ràng. Việc cập nhật Aggregate nên được thực hiện qua hành vi của Root hoặc quy trình ứng dụng phù hợp.
+**Allowing a policy to mutate Entity state.** A calculation or decision policy should return an explicit result. Updating Aggregates should happen through Root behavior or the appropriate application workflow.
 
-## 13. Khi nào nên dùng, khi nào chưa cần?
+## 13. When Is It Needed, and When Is It Not?
 
-| Tình huống | Cách tiếp cận phù hợp |
+| Situation | Appropriate Approach |
 | --- | --- |
-| Công thức ổn định, thuộc một Value Object | Đặt phép toán trong Value Object |
-| Quy tắc chỉ liên quan đến trạng thái của một Entity | Đặt hành vi trong Entity/Aggregate Root |
-| Phép tính phối hợp nhiều đối tượng, không có chủ sở hữu tự nhiên | Dùng Domain Service |
-| Cùng một quyết định có nhiều cách tính thay thế | Tách Policy interface và inject implementation |
-| Policy thay đổi theo hợp đồng, thị trường hoặc thời gian | Dùng resolver/provider nếu việc lựa chọn là quy tắc nghiệp vụ |
-| Khác biệt chỉ là tham số như tỷ lệ hoặc ngưỡng | Có thể dùng cấu hình có kiểu và phiên bản thay vì tạo nhiều class |
-| Logic chỉ là định dạng hoặc chuyển đổi kỹ thuật | Đặt ở adapter/application/infrastructure phù hợp |
+| Stable formula belonging to a Value Object | Place the operation in the Value Object |
+| Rule relating only to one Entity's state | Place behavior in the Entity/Aggregate Root |
+| Calculation coordinating multiple objects with no natural owner | Use a Domain Service |
+| Same decision has multiple interchangeable calculation rules | Extract a Policy interface and inject implementations |
+| Policy varies by contract, market, or time | Use a resolver/provider if selection is a business rule |
+| Variation is only parameters such as rates or thresholds | Typed, versioned configuration may suffice instead of many classes |
+| Logic is solely formatting or technical conversion | Place in the appropriate adapter/application/infrastructure layer |
 
-Một tiêu chí thực tế là khả năng thay đổi độc lập. Nếu thay đổi cách tính thường xuyên nhưng luồng điều phối vẫn ổn định, policy interface có thể tạo ranh giới tốt. Nếu cả quy tắc lẫn luồng luôn thay đổi cùng nhau, việc tách riêng có thể không đem lại nhiều lợi ích.
+A practical criterion is independent rate of change. If calculation rules change frequently while the orchestration flow stays stable, a policy interface establishes a good boundary. If both rule and flow always change together, separating them may bring little benefit.
 
-## 14. Quy trình áp dụng Policy qua giao diện
+## 14. Process for Applying Policies Through Interfaces
 
-Có thể triển khai theo các bước:
+You can implement this approach in the following steps:
 
-1. **Khám phá quyết định nghiệp vụ:** hỏi chuyên gia quy tắc nào đang được dùng và những trường hợp nào có cách tính khác.
-2. **Xác định phần ổn định:** tìm đầu vào, đầu ra và trách nhiệm chung của mọi biến thể.
-3. **Đặt tên theo miền:** chọn tên interface thể hiện chính sách như `DiscountPolicy`.
-4. **Thiết kế dữ kiện đầu vào:** dùng Entity/Value Object có kiểu rõ ràng; đưa thời điểm và đơn vị vào hợp đồng khi cần.
-5. **Tạo implementation:** mỗi implementation thực hiện một quy tắc có ý nghĩa, có thể kiểm thử độc lập.
-6. **Tiêm dependency:** cung cấp implementation qua constructor hoặc composition root; không để mô hình miền tự tìm bean.
-7. **Xác định cách chọn:** nếu policy thay đổi theo từng giao dịch, định nghĩa cơ chế resolver có trách nhiệm rõ ràng.
-8. **Kiểm tra kết quả chung:** bảo vệ các giới hạn áp dụng cho mọi policy tại Domain Service hoặc Value Object thích hợp.
-9. **Quản lý hiệu lực:** xác định ngày áp dụng, phiên bản và dữ kiện cần lưu để giải thích kết quả.
-10. **Kiểm thử các biến thể:** kiểm tra ngưỡng, ngoại lệ, ưu tiên, kết quả không hợp lệ và trường hợp không có policy.
+1. **Discover the business decision:** ask domain experts which rules are used and which cases have different calculations.
+2. **Identify the stable part:** find the shared inputs, outputs, and responsibilities across all variants.
+3. **Name in domain language:** pick an interface name expressing the policy, such as `DiscountPolicy`.
+4. **Design input facts:** use strongly typed Entities/Value Objects; include timestamps and units in the contract when needed.
+5. **Create implementations:** each implementation executes one meaningful rule and can be tested independently.
+6. **Inject dependencies:** supply implementations via constructor or composition root; do not let the domain model look up beans itself.
+7. **Determine selection mechanism:** if policies vary per transaction, define a resolver with clear responsibility.
+8. **Validate common bounds:** protect invariants universal to all policies at the appropriate Domain Service or Value Object.
+9. **Manage effectiveness:** define effective dates, versions, and facts to store for explaining results.
+10. **Test all variants:** test thresholds, exceptions, priorities, invalid outputs, and missing-policy cases.
 
-## 15. Checklist thiết kế
+## 15. Design Checklist
 
-Trước khi đưa policy vào mô hình, hãy tự hỏi:
+Before introducing a policy into the model, ask yourself:
 
-- Đây có phải là một quy tắc nghiệp vụ mà chuyên gia có thể gọi tên không?
-- Có thực sự nhiều cách tính hoặc khả năng thay đổi độc lập không?
-- Hành vi có thuộc tự nhiên về Entity hay Value Object nào không?
-- Domain Service có đang phối hợp các khái niệm mà không có chủ sở hữu tự nhiên không?
-- Interface có đầu vào, đầu ra và đơn vị rõ ràng không?
-- Implementation có thể tính từ dữ kiện được truyền vào mà không truy cập hạ tầng ẩn không?
-- Policy được chọn ở đâu và việc chọn đó là quyết định nghiệp vụ hay cấu hình triển khai?
-- Có xác định ngày hiệu lực và phiên bản khi quy tắc thay đổi không?
-- Domain Service có kiểm tra những bất biến chung của kết quả không?
-- Các implementation và trường hợp biên đã có kiểm thử chưa?
+- Is this a business rule that domain experts can name?
+- Are there genuinely multiple calculation variants or an independent axis of change?
+- Does the behavior naturally belong to an Entity or Value Object?
+- Is the Domain Service coordinating concepts that lack a natural owner?
+- Does the interface have clear inputs, outputs, and units?
+- Can implementations compute from passed-in facts without hidden infrastructure access?
+- Where is the policy selected, and is that selection a business decision or deployment configuration?
+- Are effective dates and versions defined when rules change?
+- Does the Domain Service validate universal invariants on the result?
+- Are implementations and boundary cases covered by tests?
 
-## 16. Nguyên tắc cần ghi nhớ
+## 16. Principles to Remember
 
-Khi một phép tính nghiệp vụ có nhiều biến thể, hãy mô tả phần hợp đồng ổn định bằng một Policy interface dùng ngôn ngữ miền. Domain Service có thể nhận implementation qua constructor để điều phối phép tính mà không phụ thuộc vào công thức cụ thể. Nếu policy được chọn theo từng giao dịch, cần một cơ chế lựa chọn rõ ràng dựa trên hợp đồng, khách hàng, thị trường hoặc thời điểm áp dụng.
+When a business calculation has multiple variants, describe the stable contract with a Policy interface written in domain language. A Domain Service can accept an implementation via its constructor to coordinate the calculation without depending on a specific formula. If policies are chosen per transaction, use an explicit selection mechanism based on contract, customer, market, or effective time.
 
-Giữ quy tắc trong mô hình miền, truyền dữ kiện cần thiết một cách tường minh và để dependency injection thực hiện việc kết nối implementation. Chỉ tạo abstraction khi có biến thể hoặc nhu cầu thay thế thực sự; cách làm này giúp chính sách thay đổi có kiểm soát, dễ kiểm thử và không làm luồng nghiệp vụ phụ thuộc vào framework hay hạ tầng.
+Keep rules inside the domain model, pass required facts explicitly, and let dependency injection wire the implementation. Create abstractions only when genuine variation or replacement exists; this keeps policy changes controlled and testable without coupling business workflows to frameworks or infrastructure.

@@ -1,31 +1,31 @@
-# Data Management Service và quản lý quyền thao tác dữ liệu
+# Data Management Service and Managing Data Operation Permissions
 
-Một kỹ sư được giao kiểm tra 20 đơn hàng bị lỗi trên **ApsaraDB RDS for MySQL**. Để điều tra, người đó cần **đọc một số trường** trong bảng `orders`, nhưng không cần quyền `UPDATE`, không nên tải toàn bộ dữ liệu khách hàng ra máy cá nhân và chắc chắn không cần root database. Nếu chỉ chia sẻ tên tài khoản cùng mật khẩu DB cho cả nhóm, doanh nghiệp khó trả lời các câu hỏi: *Ai đã đọc dữ liệu? Ai đã xuất file? Ai phê duyệt UPDATE? Quyền có tự hết hạn? Có cột nào chứa thông tin nhạy cảm phải che?*
+An engineer is assigned to inspect 20 failed orders on **ApsaraDB RDS for MySQL**. To investigate, they need **read access to a few columns** in `orders`, without needing `UPDATE` privileges, without downloading full customer tables onto a laptop, and certainly without database root. If a team simply shares one DB account and password, the organization cannot answer: *Who read the data? Who exported a file? Who approved the `UPDATE`? Do grants expire automatically? Which columns hold sensitive data that must be masked?*
 
-**Alibaba Cloud Data Management (DMS)** là dịch vụ quản lý tập trung database, hỗ trợ người dùng truy cập, tra cứu, thay đổi schema/dữ liệu, xuất dữ liệu và kiểm toán theo quy trình. Trên cùng một hệ thống DMS, người quản trị có thể **phân quyền theo instance, database, table, row hoặc sensitive column**, gắn **người sở hữu dữ liệu**, phân biệt **Query / Change / Export**, thiết lập **ticket và approval flow**, cấu hình **security rules** để ngăn SQL nguy hiểm và điều tra **operation logs**. Tuy nhiên, phạm vi kiểm soát thay đổi theo **DMS control mode**, **Security Hosting**, **database engine** và các tính năng được bật.
+**Alibaba Cloud Data Management (DMS)** is a centralized database management service enabling users to connect, query, modify schemas/data, export data, and audit operations under controlled workflows. Inside a single DMS tenant, administrators can **grant permissions by instance, database, table, row, or sensitive column**, assign **data owners**, separate **Query / Change / Export**, enforce **ticket and approval flows**, apply **security rules** to block dangerous SQL, and inspect **operation logs**. However, exact control boundaries depend on **DMS control mode**, **Security Hosting**, **database engine**, and enabled features.
 
-Bài thuộc chương **Quản trị và di chuyển dữ liệu** của module **CLOUD_PROVIDERS_ALIBABA**. Module giúp người học xây dựng/vận hành ứng dụng Alibaba Cloud từ tài khoản, RAM, VPC, ECS, OSS và cơ sở dữ liệu tới container, serverless và tích hợp sự kiện, với yêu cầu an toàn, mở rộng, giám sát và kiểm soát chi phí. Các tình huống sẽ bám sát hệ thống **đơn hàng Spring Boot chạy trên ECS/SAE/ACK, backend RDS/PolarDB**, cùng đội phát triển, DBA, Data Owner, bảo mật, SRE và kiểm toán.
+This lesson belongs to the **Data Governance and Migration** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. The module teaches building and operating Alibaba Cloud systems from accounts, RAM, VPC, ECS, OSS, and databases through containers, serverless, and event integration—with strong security, scalability, monitoring, and cost control. Scenarios center on a **Spring Boot order system on ECS/SAE/ACK backed by RDS/PolarDB**, involving developers, DBAs, Data Owners, Security, SREs, and auditors.
 
-> **Mốc tham chiếu:** tài liệu DMS 5.0 chính thức cập nhật tới **29/11/2026**. Giao diện Compact/Normal, feature names, quota, edition và chính sách tính phí có thể khác theo tenant, region và product release. Các tài khoản, database names, SQL và ticket IDs trong bài đều **minh họa**. Không tự bật Security Hosting, đổi control mode, cấp/revoke quyền, thay security rules, chạy SQL ghi/xóa, xuất dữ liệu nhạy cảm hoặc chỉnh production chỉ để thực hành; các bước này cần quyền quản trị và change approval.
+> **Reference baseline:** official DMS 5.0 documentation verified through **2026-11-29**. Compact/Normal UIs, feature names, quotas, editions, and pricing vary by tenant, region, and product release. Account names, database names, SQL, and ticket IDs here are **illustrative**. Never enable Security Hosting, switch control modes, grant/revoke permissions, alter security rules, run write/delete SQL, export sensitive data, or edit production merely to practice; those actions require admin privileges and change approvals.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích DMS là gì, khác **RAM**, **native database privileges**, **VPC/whitelist**, **DTS** và **DBS** như thế nào.
-2. Phân biệt ba **control modes**: Flexible Management, Stable Change và Security Collaboration.
-3. Hiểu **Security Hosting** là một năng lực riêng, cho phép password-free access và quản lý quyền chi tiết; không mặc định đồng nghĩa Security Collaboration.
-4. Nêu vai trò **DMS Administrator, Security Administrator, DBA, Regular User, resource owner** và cách ủy quyền đúng phạm vi.
-5. Mô tả phạm vi instance/database/table/row/sensitive column, đồng thời phân biệt **Query / Change / Export** và metadata visibility.
-6. Thiết kế access request ticket có **lý do, phạm vi, thời hạn, approver, least privilege và expiration**.
-7. Giải thích quy trình **SQLConsole, security rules, SQL review, precheck, approval, data change ticket, execution, rollback và audit**.
-8. Áp dụng **classification, masking, data export controls, watermark, operation audit, SQL audit** và retention theo mode.
-9. Nhận diện rủi ro **RAM permission fallback, shared DB credentials, bypass DMS qua kết nối trực tiếp** và direct SQL result-set export.
-10. Xây ma trận phân quyền cho dev/test/prod, on-call, auditor và external vendor.
-11. Theo dõi **quyền sắp hết hạn, tickets quá hạn, lượng xuất dữ liệu, high-risk SQL và phí DMS control mode**.
-12. Hoàn thành hai bài lab tabletop/Console read-only, không thay đổi production.
+1. Explain what DMS is and how it differs from **RAM**, **native database privileges**, **VPC/whitelists**, **DTS**, and **DBS**.
+2. Distinguish the three **control modes**: Flexible Management, Stable Change, and Security Collaboration.
+3. Understand **Security Hosting** as a distinct capability enabling password-free access and granular permissions—never equating it by default with Security Collaboration.
+4. Describe the roles **DMS Administrator, Security Administrator, DBA, Regular User, and resource owner**, and delegate scoped authority cleanly.
+5. Describe scopes from instance → database → table → row → sensitive column while separating **Query / Change / Export** and metadata visibility.
+6. Design an access request ticket capturing **justification, scope, duration, approver, least privilege, and expiration**.
+7. Explain the flow of **SQLConsole, security rules, SQL review, precheck, approval, data change tickets, execution, rollback, and audit**.
+8. Apply **classification, masking, export controls, watermarks, operation audits, SQL audits**, and retention per mode.
+9. Spot risks like **RAM permission fallback, shared DB credentials, bypassing DMS via direct connections**, and direct SQL result-set exports.
+10. Build a permission matrix across dev/test/prod, on-call, auditors, and external vendors.
+11. Monitor **expiring grants, overdue tickets, export volumes, high-risk SQL, and DMS control-mode costs**.
+12. Complete two tabletop / read-only Console labs without mutating production.
 
-## 2. DMS nằm ở đâu trong kiến trúc dữ liệu?
+## 2. Where Does DMS Sit in the Data Architecture?
 
 ~~~mermaid
 flowchart TB
@@ -44,79 +44,79 @@ flowchart TB
   AUD --> COMPL["Audit evidence, monitoring, incident response"]
 ~~~
 
-**Một ranh giới quan trọng:** kết nối của ứng dụng Spring Boot bằng JDBC tới RDS **không nhất thiết đi qua DMS**. Chính sách DMS áp dụng cho đường truy cập được DMS/secure proxy kiểm soát; một user vẫn có thể đi qua **direct DB endpoint** bằng credential có quyền nếu network và database cho phép. Muốn cưỡng chế toàn hệ, phải quản lý đồng thời **RAM, DMS, DB native GRANTs, VPC/security groups, TLS, secrets và audit của database**.
+**Critical boundary:** Spring Boot JDBC connections to RDS **do not necessarily traverse DMS**. DMS policies apply to paths routed through DMS or its secure proxy; a user can still connect to the **direct DB endpoint** using valid DB credentials if networking and DB grants allow it. Enforcing holistic governance requires managing **RAM, DMS, native DB GRANTs, VPC/security groups, TLS, secrets, and DB auditing** together.
 
-### 2.1. Phân biệt DMS, DTS, DBS, DAS và RAM
+### 2.1. Distinguishing DMS, DTS, DBS, DAS, and RAM
 
-| Thành phần | Chức năng | Không nên hiểu nhầm |
+| Component | Function | Common Misconception |
 |---|---|---|
-| **DMS (Data Management)** | Database access, permissions, SQLConsole, changes, tickets, audit, sensitive data | Không phải database engine hay hệ replication mặc định |
-| **DTS (Data Transmission Service)** | Full/incremental migration, data sync/subscription theo sản phẩm | Không thay DMS trong request/approval/audit quy trình |
-| **DBS / RDS Backup** | Backup, restore, disaster recovery theo engine | DMS rollback ticket không thay backup/PITR |
-| **DAS** | Database diagnosis, slow SQL và performance/autonomy | Không tự cấp quyền Change trong DMS |
-| **RAM** | Cloud identity, roles, API permissions, SSO integration | RAM policy không tự đồng nghĩa native SQL GRANT |
-| **RDS/PolarDB** | Engine, SQL transactions, native permissions và durability | DMS cấp Query/Export không thay mọi database-level bảo vệ |
-| **VPC/SG/whitelist** | Network reachability | Cho phép TCP không có nghĩa có permission trên dữ liệu |
-| **ActionTrail** | Cloud control-plane operation history khi events được hỗ trợ | Không mặc định là log từng SELECT trên database |
-| **SLS/CloudMonitor** | Logs/metrics/alerts theo integration | Không tự mang đủ DMS permission audit khi chưa cấu hình |
+| **DMS (Data Management)** | Database access, permissions, SQLConsole, changes, tickets, audit, sensitive data | Not a database engine or default replication tool |
+| **DTS (Data Transmission Service)** | Full/incremental migration, sync/subscription per product | Does not replace DMS request/approval/audit workflows |
+| **DBS / RDS Backup** | Backup, restore, disaster recovery per engine | DMS rollback tickets do not replace backup/PITR |
+| **DAS** | Database diagnostics, slow SQL, performance/autonomy | Does not grant DMS Change permissions |
+| **RAM** | Cloud identities, roles, API permissions, SSO integration | RAM policies do not automatically grant native SQL `GRANT`s |
+| **RDS/PolarDB** | Engine, SQL transactions, native grants, durability | DMS Query/Export grants do not replace DB-level controls |
+| **VPC/SG/whitelist** | Network reachability | Permitting TCP does not imply data authorization |
+| **ActionTrail** | Cloud control-plane API history for supported events | Does not log individual SQL `SELECT`s inside DBs by default |
+| **SLS/CloudMonitor** | Logs/metrics/alerts per integration | Does not capture DMS permission audits unless configured |
 
-### 2.2. Đường quản lý tương ứng với trách nhiệm
+### 2.2. Governance Roles Mapped to Accountability
 
-- **Platform team:** tạo RDS/PolarDB, VPC, KMS, backup và IAM boundaries.
-- **DMS administrator:** đăng ký instances, quản lý DMS tenant/users/roles, phối hợp rule sets và control modes.
-- **DBA:** giám sát engine health, grants, schema/data changes, backup/restore và một số approval nodes.
-- **Data Owner:** xác định ai có thể đọc/ghi/xuất một database hoặc table thuộc nghiệp vụ.
-- **Security Officer:** phân loại PII, masking, risk policies, audit và kiểm soát ngoại lệ.
-- **Developer:** xin Query trên bảng cần dùng, mở tickets thay đổi khi đủ quyền.
-- **Auditor:** đọc bằng chứng, không có lý do mặc định để sở hữu quyền Change/Export.
+- **Platform team:** provisions RDS/PolarDB, VPCs, KMS, backups, and IAM boundaries.
+- **DMS administrator:** registers instances, manages DMS tenants/users/roles, coordinates rule sets and control modes.
+- **DBA:** oversees engine health, grants, schema/data changes, backups/restores, and technical approval nodes.
+- **Data Owner:** decides who can read/write/export a business database or table.
+- **Security Officer:** governs PII classification, masking, risk policies, audits, and exception controls.
+- **Developer:** requests scoped `Query` access and opens change tickets when authorized.
+- **Auditor:** inspects evidence; holds no default reason to possess `Change` or `Export` rights.
 
-Một quy trình tốt định danh **cá nhân thực hiện**, **resource liên quan**, **lý do nghiệp vụ**, **thời hạn** và **approver** cho mỗi thao tác đặc quyền.
+Sound governance ties every privileged action to **an identified individual, exact resource, business justification, expiration, and approver**.
 
-## 3. Năm lớp cần qua để một thao tác SQL được phép
+## 3. Five Layers a SQL Operation Must Clear
 
 ~~~mermaid
 flowchart TD
-  A["Người dùng muốn query/change/export"] --> B{"Cloud login / RAM / SSO được phép?"}
-  B -->|"Không"| DENY["Deny + audit"]
-  B -->|"Có"| C{"DMS user role + resource permission hợp lệ?"}
-  C -->|"Không"| REQ["Request/grant ticket"]
-  C -->|"Có"| D{"Security rules / approval / sensitive policy OK?"}
-  D -->|"Không"| BLOCK["Block or route through approval"]
-  D -->|"Có"| E{"Network + database native privileges đủ?"}
-  E -->|"Không"| ERR["Connection/permission denied"]
-  E -->|"Có"| F["Execute via controlled access path"]
+  A["User wants to query/change/export"] --> B{"Cloud login / RAM / SSO allowed?"}
+  B -->|"No"| DENY["Deny + audit"]
+  B -->|"Yes"| C{"Valid DMS user role + resource permission?"}
+  C -->|"No"| REQ["Request/grant ticket"]
+  C -->|"Yes"| D{"Security rules / approval / sensitive policy OK?"}
+  D -->|"No"| BLOCK["Block or route through approval"]
+  D -->|"Yes"| E{"Network + native DB privileges sufficient?"}
+  E -->|"No"| ERR["Connection/permission denied"]
+  E -->|"Yes"| F["Execute via controlled access path"]
   F --> AUD["Collect DMS + database evidence"]
 ~~~
 
-Đây là **mô hình defense-in-depth**, không phải thứ tự nội bộ duy nhất của mọi phiên bản DMS. Tài liệu quyền DMS tháng 09/2026 ghi nhận DMS có thể **kiểm tra fine-grained permissions rồi tới RAM permissions** theo cấu hình; tổ chức phải hiểu **RAM permission verification fallback** để không nhầm đây là “deny-by-default” tuyệt đối.
+This is a **defense-in-depth mental model**, not the sole internal evaluation order across all DMS versions. September 2026 DMS permission docs note DMS may **check fine-grained permissions first and fall back to RAM permissions** depending on settings; understand **RAM permission verification fallback** rather than assuming absolute deny-by-default.
 
-### 3.1. Ví dụ phân tách các lớp
+### 3.1. Layer-Separation Example
 
-Một developer có RAM policy đăng nhập DMS, nhưng:
+A developer holds a RAM policy to log into DMS, yet:
 
-- Chưa được thêm làm user trong tenant → không có resource permission DMS.
-- Có DMS `Query` trên table `orders` → được query trong SQLConsole theo chính sách.
-- Không có `Change` → không được sử dụng nó như quyền UPDATE trực tiếp.
-- Có `Change` nhưng security rule yêu cầu ticket → phải được precheck/approved.
-- Dữ liệu `customer_phone` được xếp sensitive → cần thêm column permission đúng masking policy.
-- Mất VPC whitelist/DB account grant → vẫn có thể gặp connection/permission denied.
-- Dùng direct DB account có quyền quá rộng ngoài DMS → có thể **bypass luồng DMS**, phải khóa đường đó bằng network/credential controls.
+- Not added as a user in the DMS tenant → zero DMS resource permissions.
+- Holds DMS `Query` on `orders` → can query in SQLConsole per policy.
+- Lacks `Change` → cannot run direct `UPDATE`s.
+- Holds `Change` yet security rules require a ticket → must pass precheck/approval.
+- `customer_phone` is classified sensitive → needs explicit column permission matching masking policy.
+- Missing VPC whitelist or backend DB grant → still hits connection/permission denied.
+- Using an overly broad direct DB account outside DMS → **bypasses DMS completely**; must close via network/credential controls.
 
-**Từ chối ở một lớp không phải bằng chứng lớp khác đã an toàn.** Cấu hình mỗi lớp phải được kiểm tra riêng.
+**Denial at one layer never proves other layers are secure.** Audit each layer independently.
 
-## 4. Ba control modes của DMS
+## 4. Three DMS Control Modes
 
-Tài liệu DMS **Control modes (28/03/2026)** mô tả ba chế độ cho instance:
+DMS **Control modes (2026-03-28)** defines three instance modes:
 
-| Control mode | Trường hợp | Tính năng governance nổi bật | Billing tổng quan |
+| Control Mode | Use Case | Key Governance Features | Billing Overview |
 |---|---|---|---|
-| **Flexible Management** | Cá nhân/dev đơn giản | SQLConsole, data/schema management cơ bản, có hạn mức tính năng | Miễn phí control mode |
-| **Stable Change** | Đội cần thay đổi ổn định | Lock-free operations, SQL review, một số audit/operation capabilities | Trả phí theo SKU/time |
-| **Security Collaboration** | Nhiều đội, production/compliance | Fine-grained controls, metadata access, customizable security rules/ticket approvals, DevOps workflows | Trả phí theo SKU/time |
+| **Flexible Management** | Individual / simple dev | Basic SQLConsole, basic data/schema management, feature caps | Free control mode |
+| **Stable Change** | Teams needing stable changes | Lock-free operations, SQL review, expanded audit/ops features | Billed per SKU/duration |
+| **Security Collaboration** | Multi-team, production/compliance | Fine-grained controls, metadata access, customizable security rules/approvals, DevOps flows | Billed per SKU/duration |
 
-**Feature matrix** quan trọng hơn “gói nào cao nhất”: một số tính năng như **row-level metadata access control, custom approval templates và security rules** chỉ hỗ trợ trong Security Collaboration, còn **Security Hosting** có thể được bật ở các mode khác và cấp fine-grained permissions theo điều kiện. Không gộp hai khái niệm thành một.
+**Feature matrices matter more than picking the “highest tier”:** capabilities like **row-level metadata access control, custom approval templates, and custom security rules** require Security Collaboration, whereas **Security Hosting** can be enabled in other modes to unlock conditional fine-grained permissions. Never conflate the two concepts.
 
-### 4.1. Sơ đồ khả năng
+### 4.1. Capability Diagram
 
 ~~~mermaid
 flowchart LR
@@ -125,97 +125,97 @@ flowchart LR
   F --> FEAT["Basic SQL/data management"]
   S --> SAFE["Stable SQL changes/SQL review"]
   C --> SEC["Custom rules + approvals + metadata/row controls"]
-  H["Security Hosting (tính năng riêng)"] --> PW["Password-free logon + resource permissions"]
-  PW -. "Không tự bật" .-> SEC
+  H["Security Hosting (separate feature)"] --> PW["Password-free logon + resource permissions"]
+  PW -. "Does not auto-enable" .-> SEC
 ~~~
 
-### 4.2. Tại sao không nâng mode theo cảm tính?
+### 4.2. Why Not Upgrade Modes Impulsively?
 
-Chuyển sang Stable Change/Security Collaboration có thể phát sinh phí và thay đổi behavior. Trước khi upgrade control mode cần:
+Switching to Stable Change or Security Collaboration incurs charges and changes runtime behavior. Before upgrading control modes:
 
-1. Xác minh quyền quản trị, budget và instance quota.
-2. Đọc feature matrix của đúng mode hiện tại/đích.
-3. Thử trên nonproduction nếu đổi behavior connection/security rules.
-4. Lập kế hoạch security rules/ticket owners để không bị kẹt approvals.
-5. Kiểm tra audit retention và governance requirements.
-6. Theo dõi DMS Order Management/Billing sau thay đổi.
+1. Verify admin authority, budgets, and instance quotas.
+2. Check the feature matrix for both current and target modes.
+3. Test in non-production if connection or security-rule behavior shifts.
+4. Assign security rule / ticket owners so approvals don't bottleneck.
+5. Verify audit retention and compliance requirements.
+6. Monitor DMS Order Management / Billing post-change.
 
-## 5. Security Hosting khác Security Collaboration thế nào?
+## 5. How Security Hosting Differs from Security Collaboration
 
 ### 5.1. Security Hosting
 
-Theo **Security Hosting FAQ (24/07/2026)**, tính năng này cho phép DMS quản lý truy cập tập trung và **password-free database logon** đối với người dùng đã được DMS cấp đúng quyền, tránh việc mỗi người tự giữ tài khoản/mật khẩu DB. Khi **tắt Hosting**, permission requests trên instance thường chỉ ở mức **Instance-Login**; khi **bật**, DMS có thể quản lý instance/database/table/row/sensitive-column permissions theo điều kiện.
+Per **Security Hosting FAQ (2026-07-24)**, this feature enables DMS to centrally manage access and provide **password-free database logon** for authorized DMS users, avoiding sharing raw DB usernames/passwords. With **Hosting disabled**, instance permission requests generally stay at **Instance-Login** level; when **enabled**, DMS can manage instance/database/table/row/sensitive-column grants conditionally.
 
-**Security Hosting không có nghĩa DB không cần tài khoản kỹ thuật ở phía DMS.** DMS vẫn phải có database credentials/connection setup đủ quyền được quản trị trong quá trình đăng ký/hosting. “Password-free” nói về **trải nghiệm người dùng cuối truy cập qua DMS**, không phải SQL engine tự bỏ xác thực.
+**Security Hosting does not eliminate technical DB credentials on the DMS backend.** DMS still stores/uses an administrative DB credential configured during registration/hosting. “Password-free” describes the **end-user experience inside DMS**, not disabling SQL authentication on the database engine.
 
 ### 5.2. Security Collaboration
 
-Là **control mode**, cung cấp:
+This is a **control mode** providing:
 
 - Custom **security rules** (DSL/checkpoints).
-- Quy trình phê duyệt tùy chỉnh.
+- Custom approval workflows.
 - Schema design and standardized changes.
-- SQL review dựa security rules và ngưỡng risk.
-- Metadata access control và row-level governance theo feature matrix.
-- Operation audit retention dài hơn theo tài liệu so sánh.
+- Rule-driven SQL review with risk thresholds.
+- Metadata access control and row-level governance per feature matrix.
+- Longer operation audit retention per comparison docs.
 
-### 5.3. Khác biệt điển hình
+### 5.3. Key Differences
 
-| Năng lực | Security Hosting (không nhất thiết Collaboration) | Security Collaboration |
+| Capability | Security Hosting (without Collaboration) | Security Collaboration |
 |---|---|---|
-| Password-free logon | Có | Có |
-| Resource-level permissions | Có khi hosting và sản phẩm hỗ trợ | Có |
-| Table schema design workflow | Không tự có chỉ nhờ Hosting | Có theo tính năng |
-| Custom security rules/DSL | Không chỉ từ Hosting | Có |
-| Custom approval process | Không chỉ từ Hosting | Có |
-| Metadata access control | Phụ thuộc control mode | Có theo matrix |
-| Sensitive column control | Cần **Sensitive Data Protection** riêng | Cần feature/entitlement phù hợp |
-| SQL review | Có thể đưa gợi ý tùy mode | Rule-based mandatory fixes có thể enforce |
-| Audit retention | Phụ thuộc control mode | Matrix 2026 ghi đến ba năm cho operation logs |
+| Password-free logon | Yes | Yes |
+| Resource-level permissions | Yes where hosting & product support | Yes |
+| Table schema design workflow | Not granted by Hosting alone | Yes per feature |
+| Custom security rules/DSL | Not from Hosting alone | Yes |
+| Custom approval process | Not from Hosting alone | Yes |
+| Metadata access control | Depends on control mode | Yes per matrix |
+| Sensitive column control | Requires separate **Sensitive Data Protection** | Requires matching feature/entitlement |
+| SQL review | Advisory depending on mode | Can enforce rule-based mandatory fixes |
+| Audit retention | Depends on control mode | 2026 matrix notes up to 3 years for operation logs |
 
-**Không tuyên bố “bật hosting là có 3 năm audit hoặc custom approval”.** Nếu yêu cầu compliance dài hạn, đối chiếu đúng mode/entitlement và record retention.
+**Never claim “enabling Hosting gives 3-year audits or custom approvals.”** For long-term compliance, verify the exact control mode, entitlements, and retention table.
 
-## 6. DMS tenant, system role và resource role
+## 6. DMS Tenants, System Roles, and Resource Roles
 
-DMS quản lý users trong một **tenant**; account AliCloud/RAM/SSO là **identity đầu vào**, còn DMS user/role quyết định quyền trong DMS. Tài liệu **Manage Users (07/08/2026)** cho biết cần giữ ít nhất **một administrator đang hoạt động** trong tenant; đừng revoke người cuối cùng.
+DMS organizes users inside a **tenant**; AliCloud/RAM/SSO accounts supply **entry identities**, while DMS users/roles govern permissions inside DMS. **Manage Users (2026-08-07)** specifies keeping at least **one active administrator** in the tenant—never revoke the last admin.
 
-### 6.1. System roles
+### 6.1. System Roles
 
-| System role | Nhiệm vụ điển hình |
+| System Role | Typical Duties |
 |---|---|
-| **Administrator** | Quản lý DMS tenant, users/roles, instance registration và global settings |
-| **DBA** | Quản lý instances/databases và hỗ trợ approvals, grants theo ownership |
-| **Security Administrator** | Sensitive data policies, audit/security controls theo điều kiện |
-| **Regular User** | Xin quyền, SQLConsole và tickets theo permissions đã được duyệt |
-| **Schema Read-only** | Đọc metadata theo scope được hỗ trợ, không tự có Query/Change/Export trên data |
+| **Administrator** | Manages DMS tenant, users/roles, instance registration, and global settings |
+| **DBA** | Manages instances/DBs and handles technical approvals and ownership-scoped grants |
+| **Security Administrator** | Manages sensitive data policies and audit/security controls conditionally |
+| **Regular User** | Requests permissions, uses SQLConsole, and submits tickets within approved grants |
+| **Schema Read-only** | Views metadata within supported scope; lacks `Query`/`Change`/`Export` on data |
 
-**Không coi RAM AdministratorAccess là mô hình DMS least privilege.** Tài liệu DMS users mô tả cơ chế khởi tạo vai trò Admin trong một số lần đăng nhập đầu tiên với RAM user có AdministratorAccess; đây là lý do nên **kiểm toán admin role assignments** và không cấp cloud-wide admin chỉ để truy cập database.
+**Never treat RAM `AdministratorAccess` as a DMS least-privilege model.** DMS user docs note an auto-initialization behavior awarding Admin on early logins for RAM users holding `AdministratorAccess`; always **audit admin role assignments** and never grant cloud-wide admin solely for DB access.
 
-### 6.2. Resource roles
+### 6.2. Resource Roles
 
-| Resource role | Scope | Khả năng đáng chú ý |
+| Resource Role | Scope | Notable Authority |
 |---|---|---|
-| **DBA của instance** | Instance | Quản lý database/table permissions, truy cập data trừ sensitive field được kiểm soát, tham gia approval |
-| **Instance Owner** | Một instance | Quản lý quyền instance trong phạm vi ownership |
-| **Database Owner** | Một database | Grant/revoke trên database và bảng thuộc database, tham gia owner approval |
-| **Table Owner** | Một table | Grant/revoke table permissions và quản trị sở hữu bảng theo điều kiện |
+| **Instance DBA** | Instance | Manages DB/table grants, views data except restricted sensitive columns, joins approvals |
+| **Instance Owner** | Single instance | Manages instance permissions within ownership scope |
+| **Database Owner** | Single database | Grants/revokes on that database and its tables; joins owner approvals |
+| **Table Owner** | Single table | Grants/revokes table permissions and manages table ownership conditionally |
 
-**DBA, instance owner, database owner, table owner** là resource roles được DMS định nghĩa. Theo tài liệu 03/2026, **một instance có một DBA** và **một table có tối đa ba owners** trong mô hình tài nguyên tương ứng. Tránh cài đặt “mọi developer là DBA” để giảm thời gian xin quyền.
+**DBA, instance owner, database owner, and table owner** are DMS-defined resource roles. Per 03/2026 docs, **an instance has one DBA** and **a table can have up to three owners** in that resource model. Never make “every developer a DBA” merely to skip permission tickets.
 
-### 6.3. Ownership không tự cho xem mọi PII
+### 6.3. Ownership Does Not Unlock All PII
 
-Một owner có thể được phép query dữ liệu thuộc phạm vi sở hữu, nhưng **sensitive columns/rows được đặt access controls** vẫn cần chính sách/permission thích hợp. Nên phân vai:
+An owner may query owned tables, yet **access-controlled sensitive columns/rows** still enforce dedicated policies/permissions. Separate duties across roles:
 
-- **Resource owner:** business purpose và người được phép đọc bảng.
-- **Security owner:** phê duyệt truy cập cleartext PII theo classification.
-- **DBA:** rủi ro SQL/locks/schema/durability.
-- **Auditor:** kiểm tra evidence, tránh can thiệp dữ liệu.
+- **Resource owner:** validates business purpose and who needs table access.
+- **Security owner:** approves cleartext PII access by classification.
+- **DBA:** evaluates SQL/lock/schema/durability risks.
+- **Auditor:** inspects evidence without altering data.
 
-Đó là **separation of duties**, không phải một vai trò sở hữu toàn bộ dữ liệu.
+That is **separation of duties**, rather than one role holding unchecked control over all data.
 
-## 7. Phạm vi phân quyền: instance → database → table → row/column
+## 7. Permission Scope: Instance → Database → Table → Row/Column
 
-### 7.1. Các lớp resource scope
+### 7.1. Resource Scope Hierarchy
 
 ~~~mermaid
 flowchart TB
@@ -229,123 +229,123 @@ flowchart TB
   T2 --> OBJ["Programmable objects / routines"]
 ~~~
 
-Tài liệu DMS **Permissions (02/09/2026)** nêu:
+DMS **Permissions (2026-09-02)** lists:
 
-| Resource category | Scope và ví dụ |
+| Resource Category | Scope and Example |
 |---|---|
-| **Instance Login** | Login vào instance khi Security Hosting chưa bật |
-| **Instance Performance** | Xem chỉ số hiệu năng instance |
-| **Instance Data** | Query/Export/Change trong instance trừ sensitive rows/columns có restriction |
-| **Database Data** | Các thao tác đối với database `orders` |
-| **Table Data** | Chỉ bảng `orders.order_items` thay vì mọi bảng |
-| **Row Permission** | Hạn chế rows theo điều kiện và feature hỗ trợ; yêu cầu parent permissions |
-| **Sensitive Column** | Kiểm soát Query/Export/Change với các trường như `customer_phone` |
-| **Programmable Objects** | Access stored routines/functions/procedures theo loại engine |
-| **Resource Owner** | Có thể cấp/revoke quyền cho những người khác trong scope sở hữu |
-| **Metadata Visibility** | Người không có quyền có thể không nhìn thấy resource khi access control bật |
+| **Instance Login** | Instance login when Security Hosting is disabled |
+| **Instance Performance** | View instance performance metrics |
+| **Instance Data** | Query/Export/Change across instance excluding restricted sensitive rows/columns |
+| **Database Data** | Operations scoped to database `orders` |
+| **Table Data** | Scoped strictly to `orders.order_items` instead of all tables |
+| **Row Permission** | Restricts rows per condition and supported feature; requires parent permissions |
+| **Sensitive Column** | Controls Query/Export/Change on columns like `customer_phone` |
+| **Programmable Objects** | Access stored routines/functions/procedures per engine |
+| **Resource Owner** | Can grant/revoke permissions to others within owned scope |
+| **Metadata Visibility** | Unauthorized users cannot even see protected resources when access control is active |
 
-**Row/column permissions chỉ hoạt động khi feature, database engine và hosting/mode hỗ trợ.** Không lấy table-level permission của một instance với security hosting disabled rồi giả định có row filtering toàn diện.
+**Row/column permissions work only when supported by the feature, DB engine, and hosting/mode.** Never grant table-level permissions on an instance with Security Hosting disabled and assume comprehensive row filtering applies.
 
-### 7.2. Ví dụ ma trận tài nguyên
+### 7.2. Sample Resource Matrix
 
-| User | Resource | Query | Change | Export | Thời hạn |
+| User | Resource | Query | Change | Export | Duration |
 |---|---|---|---|---|---|
-| `order-qa` | Test `orders.order_items` | Có | Không | Không | 14 ngày |
-| `order-dev` | Prod `orders.order_status` | Có | Không | Không | 2 giờ incident |
-| `order-deploy` | Prod schema migration | Không dùng Query thường | Ticket + approval | Không | Theo change window |
-| `finance-analyst` | Prod masked billing view | Có (masked) | Không | Ticket có approval | 30 ngày |
-| `security-auditor` | Operation audit | Theo log scope | Không | Theo policy audit | 7 ngày |
-| `platform-admin` | DMS tenant configuration | Không cần SELECT PII | Admin config theo thay đổi | Không mặc định | Standing privilege tối thiểu |
+| `order-qa` | Test `orders.order_items` | Yes | No | No | 14 days |
+| `order-dev` | Prod `orders.order_status` | Yes | No | No | 2 hours (incident) |
+| `order-deploy` | Prod schema migration | No casual Query | Ticket + approval | No | Change window only |
+| `finance-analyst` | Prod masked billing view | Yes (masked) | No | Ticket + approval | 30 days |
+| `security-auditor` | Operation audits | Log scope | No | Per audit policy | 7 days |
+| `platform-admin` | DMS tenant config | No PII `SELECT` needed | Admin config per change | Not by default | Minimal standing access |
 
-**Least privilege:** cấp đúng bảng/cột, đúng động từ, đúng thời hạn, đúng context. Không cấp Query ở entire instance khi thực tế chỉ cần 20 order IDs trong bảng nhỏ.
+**Least privilege:** grant the exact table/column, exact verb, exact duration, and exact context. Never grant instance-wide `Query` when investigating 20 order IDs in one small table.
 
-## 8. Query, Change và Export: ba quyền rất khác nhau
+## 8. Query, Change, and Export: Three Very Different Permissions
 
 ### 8.1. Query
 
-**Query permission** cho phép chạy SQL queries trong **SQLConsole** trên resource phù hợp. Nó không tự cấp khả năng UPDATE hay xuất nguyên database. Tuy nhiên một query có thể trả về PII nếu sensitive feature chưa bật hoặc fields chưa được phân loại, và **result set export** có một ngoại lệ quan trọng.
+**Query permission** allows running SQL queries inside **SQLConsole** on authorized resources. It does not grant `UPDATE` rights or full database exports. However, queries can still return PII if sensitive features are disabled or columns remain unclassified, and **result-set exports** carry a major caveat.
 
 ### 8.2. Change
 
-**Change permission** cho phép chạy change statements trên SQLConsole theo **các rule có hiệu lực**, cũng như submit data change/schema synchronization tickets. **Có Change không đồng nghĩa được bypass approval**: security rules có thể chặn DELETE hoặc yêu cầu precheck/ticket cho DML/DDL.
+**Change permission** allows running mutating statements in SQLConsole subject to **active rules**, as well as submitting data change / schema synchronization tickets. **Holding `Change` never bypasses approval**: security rules can still block `DELETE` or require prechecks/tickets for DML/DDL.
 
 ### 8.3. Export
 
-**Export permission** là quyền **submit data export ticket**. Theo tài liệu Permissions 09/2026, **Export permission không bắt buộc cho thao tác xuất SQL result set từ SQLConsole**; đây là một ngoại lệ phải hiểu và quản trị riêng.
+**Export permission** governs submitting **data export tickets**. Per 09/2026 Permissions docs, **Export permission is not required to export a SQL result set directly from SQLConsole**—a critical exception to understand and control separately.
 
-**Hệ quả bảo mật:** nếu chính sách chỉ từ chối Export mà cho phép Query, tổ chức **không nên suy ra mọi cách lấy dữ liệu ra ngoài đã bị chặn**. Trong Security Collaboration, cấu hình **SQLConsole security rule cho phép/cấm result-set export**, giới hạn rows, sensitivity masking, audit, network/DLP; nên thử dưới tài khoản nonadmin.
+**Security implication:** denying Export while allowing Query **does not block all data exfiltration**. Under Security Collaboration, configure **SQLConsole security rules controlling result-set export**, enforce row caps, sensitive masking, auditing, and network/DLP controls; always test with a non-admin account.
 
-| Mục đích | Permission chính | Bảo vệ bổ sung |
+| Purpose | Primary Permission | Additional Guardrail |
 |---|---|---|
 | `SELECT id,status FROM orders` | Query | Column/row permissions, result limits |
-| UPDATE đơn lỗi | Change | Ticket + SQL review + backup + DBA approval |
-| Xuất CSV cho kiểm toán | Export ticket theo workflow | Masking, watermark, file retention, data owner approval |
-| Tải result set 3.000 rows từ SQLConsole | Query + SQLConsole policy | Không dựa vào Export permission là chốt duy nhất |
-| Xem RDS CPU/locks | Instance Performance | Không cần cấp Query data |
-| Xem tên bảng/schemas | Metadata visibility | Không nên đồng nghĩa có SELECT rows |
+| Fix broken order via `UPDATE` | Change | Ticket + SQL review + backup + DBA approval |
+| Export CSV for audit | Export ticket workflow | Masking, watermark, file retention, data owner approval |
+| Download 3,000-row SQLConsole result set | Query + SQLConsole policy | Never rely solely on Export permission |
+| View RDS CPU/locks | Instance Performance | Do not grant data `Query` |
+| List table/schema names | Metadata visibility | Must not imply row `SELECT` |
 
-### 8.4. Table Query + Column sensitive restriction
+### 8.4. Table Query + Sensitive Column Restriction
 
-Một người có `Query` trên `orders` nhưng **không có quyền đọc nguyên bản `customer_phone`** phải nhìn thấy dữ liệu che/được từ chối theo chính sách Sensitive Data Protection; không vì Query table mà có quyền cleartext sensitive column. **Masking policy** có thể khác giữa SQLConsole và direct JDBC, vì vậy kiểm tra từng đường truy cập.
+Someone holding `Query` on `orders` yet **lacking plaintext permission on `customer_phone`** must see masked/denied values per Sensitive Data Protection; table `Query` must never expose cleartext sensitive columns. **Masking policies** can differ between SQLConsole and direct JDBC, so verify every access path.
 
-## 9. Metadata access control: ngăn lộ sự tồn tại của tài nguyên
+## 9. Metadata Access Control: Hiding Resource Existence
 
-Một người không có quyền truy cập bảng `executive_payroll` đôi khi **không nên thấy tên bảng**, dù không đọc rows. DMS Metadata Access Control có thể hạn chế:
+Users lacking access to `executive_payroll` often **should not even see the table name**, let alone query rows. DMS Metadata Access Control restricts:
 
-- **Instance access control:** user không được phép có thể không tìm thấy/không request instance.
-- **Database access control:** chỉ users có quyền mới tra cứu DB; user không đủ quyền có thể không gửi request xin DB bị kiểm soát.
-- **User access control:** user bị giới hạn chỉ nhìn thấy các resources đã được cấp, không tự request thêm.
+- **Instance access control:** unauthorized users cannot discover or request the instance.
+- **Database access control:** only authorized users browse the DB; unauthorized users cannot request access to controlled DBs.
+- **User access control:** restricted users see only explicitly granted resources and cannot request additional ones.
 
-Tài liệu Permissions 2026 nêu cần **Security Collaboration** và lựa chọn cấu hình access control phù hợp. Điều này đặc biệt quan trọng ở tenant có tài nguyên HR/finance và production tách biệt.
+2026 Permissions docs note this requires **Security Collaboration** and proper access-control configuration—essential in multi-team tenants mixing HR/finance with production.
 
-**Không nhầm “không nhìn thấy tên bảng” với mã hóa data**. Nếu DB credentials/direct network vẫn mở, metadata restriction ở DMS không thay thế native database privilege và bảo vệ network.
+**Never confuse “hidden table names” with data encryption.** If direct DB credentials or open network paths persist, DMS metadata hiding never replaces native DB grants or network security.
 
-### 9.1. Rủi ro RAM permission verification
+### 9.1. Risk of RAM Permission Verification
 
-DMS mô tả một đường kiểm tra **fine-grained DMS permissions trước rồi tới RAM user permissions**. Nếu tổ chức có RAM users với quyền rộng, có thể phát sinh hành vi ngoài dự tính của ma trận DMS.
+DMS evaluates **fine-grained DMS permissions first, then RAM user permissions** depending on settings. Broad RAM policies on users can therefore produce unexpected access beyond the intended DMS matrix.
 
-Để cưỡng chế quản trị qua DMS, tài liệu 09/2026 mô tả tùy chọn **tắt RAM permission verification trong DMS** và bật **metadata access control** đối với instance Security Collaboration. Đây là **thay đổi cấu hình bảo mật cấp tenant**, không phải thao tác developer tự bật/tắt. Cần Security/DBA phê duyệt, đối chiếu tác động tới existing users/automation và kiểm thử negative cases trước rollout.
+To enforce strict DMS governance, 09/2026 docs describe **disabling RAM permission verification in DMS** and enabling **metadata access control** on Security Collaboration instances. This is a **tenant-level security configuration change**, not a developer toggle—obtain Security/DBA approval, assess impact on existing users/automation, and run negative tests before rollout.
 
-## 10. Đăng ký một instance RDS vào DMS
+## 10. Registering an RDS Instance in DMS
 
-DMS phải biết instance, engine, endpoint và credentials cần thiết trước khi quản lý. Tài liệu **Register a cloud database instance (27/08/2026)** yêu cầu:
+DMS must know the instance, engine, endpoint, and credentials before managing it. **Register a cloud database instance (2026-08-27)** requires:
 
-- Engine/type được DMS hỗ trợ.
-- Người đăng ký có DMS system role **Administrator hoặc DBA**.
-- **Không dùng public endpoint để đăng ký cloud database instance Alibaba Cloud** theo hướng dẫn dành cho nguồn cloud.
-- Dùng **dedicated database account cho DMS**, tránh reuse account của app/người khác.
-- Database account phải đủ quyền để thực hiện **những chức năng thực sự dùng**, không tự tạo shared SUPER credential cho mọi môi trường.
-- IP whitelist hoặc network path phải cho phép **DMS service** kết nối instance; một số flow Console có thể hỗ trợ thêm IP tự động.
-- Chọn **control mode**, kết nối, tag, business environment, DBA/owner và **Security Hosting** theo policy.
+- Supported engine/type.
+- Registering user holds DMS system role **Administrator or DBA**.
+- **Never use a public endpoint when registering an Alibaba Cloud database instance** per cloud-source guidance.
+- Use a **dedicated database account for DMS**, never reusing app or personal accounts.
+- Grant the DMS backend DB account only privileges needed for **actual enabled features**, avoiding shared `SUPER` credentials across environments.
+- IP whitelists or network paths must allow the **DMS service** to reach the instance; some Console flows auto-add DMS IPs.
+- Configure **control mode**, connection, tags, business environment, DBA/owner, and **Security Hosting** per policy.
 
-### 10.1. Quy trình registration (operator có quyền, không thực thi trong bài)
+### 10.1. Registration Workflow (Authorized Operators Only; Not Executed Here)
 
-1. Xác nhận đúng Alibaba Cloud account, region, instance ID, engine và environment.
-2. Trên **DMS 5.0 → Data Assets → Instances → New**, chọn cloud instance tương ứng.
-3. Kiểm tra endpoint private/region, VPC/whitelist, TLS và account scope.
-4. Chọn control mode **theo yêu cầu governance**; không chọn Security Collaboration chỉ vì tên “secure”.
-5. Gắn DBA, instance owner, business environment, resource group/team.
-6. Chọn Security Hosting khi đã có policy password-free/centralized access.
-7. Test connection bằng console và kiểm tra khả năng đọc metadata.
-8. Xem DMS user/permission assignments mặc định trước khi phổ biến.
-9. Ghi asset inventory, responsible owner, connection/role/secret rotation runbook.
+1. Confirm Alibaba Cloud account, region, instance ID, engine, and environment.
+2. In **DMS 5.0 → Data Assets → Instances → New**, pick the cloud instance.
+3. Verify private/regional endpoint, VPC/whitelist, TLS, and account scope.
+4. Select control mode **by governance need**—never pick Security Collaboration blindly for its name.
+5. Assign DBA, instance owner, business environment, and resource group/team.
+6. Enable Security Hosting when aligned with password-free/centralized access policies.
+7. Run Test Connection in the Console and verify metadata discovery.
+8. Audit default DMS user/permission assignments before onboarding teams.
+9. Document asset inventory, owner, and connection/role/secret rotation runbooks.
 
-**Không dán mật khẩu DB vào ticket/chat.** Nếu Console yêu cầu credentials trong connection setup, chỉ operator có quyền nhập theo cơ chế bảo mật chính thức. Không nên tạo account `root`/`admin` dùng chung giữa DMS và Spring Boot app.
+**Never paste DB passwords into tickets or chat.** When the Console prompts for credentials, only authorized operators enter them securely. Never share one `root`/`admin` account between DMS and Spring Boot apps.
 
-### 10.2. Cross-account/hybrid
+### 10.2. Cross-Account / Hybrid Registration
 
-DMS có thể đăng ký instances ở tài khoản khác hoặc nguồn tự quản theo **cross-account permissions/network/gateway** được hỗ trợ; không mặc định chỉ có RDS trong account hiện tại. Với on-premise/third-party databases, **Database Gateway** có thể tránh phơi public endpoint và hỗ trợ SSL theo tài liệu.
+DMS can register instances in external accounts or self-managed environments via supported **cross-account permissions, networks, or gateways**—it is not restricted to single-account RDS. For on-premises/third-party DBs, **Database Gateway** avoids public endpoints and supports SSL per docs.
 
-Dù được đăng ký tập trung, mỗi nguồn vẫn cần **database-native credentials/grants, network, compliance, data residency và audit** theo chính sách của chủ sở hữu.
+Even when centrally registered, each source still requires **native DB credentials/grants, network controls, compliance, data residency, and auditing** per owner policies.
 
-## 11. Vòng đời một yêu cầu xin quyền
+## 11. Lifecycle of an Access Request
 
 ~~~mermaid
 sequenceDiagram
     participant Dev as Developer
     participant DMS as DMS Permission Center
     participant Owner as Resource Owner / DBA
-    participant Sec as Security Officer (nếu cần)
+    participant Sec as Security Officer (if needed)
     participant DB as Managed database
     Dev->>DMS: Apply Query on orders.order_items for 2 hours
     DMS->>DMS: Validate resource, validity, policy
@@ -363,25 +363,25 @@ sequenceDiagram
     Note over DMS: Expire/revoke access when time is up
 ~~~
 
-### 11.1. Người dùng Regular User làm gì?
+### 11.1. What Does a Regular User Do?
 
-Theo **Manage Permissions (22/07/2026)**:
+Per **Manage Permissions (2026-07-22)**:
 
-1. Đăng nhập DMS 5.0 bằng account/RAM/SSO được phép.
-2. Vào **Permission Center → Permission Tickets** hoặc mục **Permissions** tùy Compact/Normal UI.
-3. Chọn **Access apply** và đúng loại permission: instance, database, table, row hoặc sensitive column tùy Security Hosting.
-4. Tìm resource đúng scope. Wildcard search có thể dùng `%` theo hướng dẫn, nhưng user bị metadata access control có thể không thấy resource.
-5. Chọn **Query / Export / Change**, thời hạn hiệu lực và lý do nghiệp vụ.
-6. Submit ticket; chờ owner/DBA hoặc approval template của Security Collaboration.
-7. Chỉ sau trạng thái **Approved/Granted** mới truy cập trong scope hợp lệ.
-8. Hết nhiệm vụ, **Release permission** sớm hoặc chờ expiry; không mặc định giữ standing access.
+1. Log into DMS 5.0 via authorized account/RAM/SSO.
+2. Open **Permission Center → Permission Tickets** or **Permissions** depending on Compact/Normal UI.
+3. Click **Access apply** and choose the scope: instance, database, table, row, or sensitive column (subject to Security Hosting).
+4. Search for the resource. Wildcard `%` searches work per docs, though metadata access control may hide restricted resources.
+5. Choose **Query / Export / Change**, validity duration, and business reason.
+6. Submit the ticket; wait for owner/DBA or Security Collaboration approval templates.
+7. Access the scoped resource only after status reaches **Approved/Granted**.
+8. Upon finishing, **Release permission** early or let it expire; never hold standing privileges unnecessarily.
 
-Nếu user có **User Access Control** ngăn tự request quyền mới, cần owner/admin theo quy trình; không workaround bằng RAM admin role hay DB shared account.
+If **User Access Control** blocks self-service requests, coordinate with the owner/admin—never work around via RAM admin roles or shared DB accounts.
 
-### 11.2. Mẫu nội dung ticket (học tập)
+### 11.2. Sample Ticket Content (Educational)
 
 ~~~yaml
-# Ví dụ logic dành cho review; KHÔNG phải schema API của DMS.
+# Logical review example; NOT a DMS OpenAPI schema.
 request_id: "DEMO-ACCESS-2026-1129"
 requester: "dev-orders-oncall"
 environment: "production"
@@ -391,94 +391,94 @@ resource:
   table: "order_items"
 requested_operation: "QUERY"
 sensitive_columns: []
-reason: "Điều tra trạng thái 20 order IDs bị timeout"
+reason: "Investigate status of 20 timed-out order IDs"
 time_window_utc:
   start: "2026-11-29T09:00:00Z"
   end: "2026-11-29T11:00:00Z"
 approver_roles: ["DatabaseOwner", "DBA"]
 evidence: "INC-DEMO-4242"
-data_handling: "Không export; không xem PII"
+data_handling: "No export; no PII access"
 ~~~
 
-**Đây không phải payload OpenAPI DMS chính thức.** Mục đích là buộc ticket thể hiện **who/what/why/how long** để reviewer đánh giá, không phải dạy cách tự động cấp quyền qua một API chưa kiểm chứng.
+**This is not an official DMS OpenAPI payload.** It enforces documenting **who/what/why/how long** for reviewers rather than automating grants through unverified APIs.
 
-### 11.3. Default approvers khác nhau theo mode
+### 11.3. Default Approvers Vary by Mode
 
-- **Security Collaboration:** approval flow theo **security rules và approval templates** đã cấu hình.
-- **Non-Security Collaboration + Hosting disabled:** theo tài liệu, default approver có thể là **DBA** instance cho login permission.
-- **Non-Security Collaboration + Hosting enabled:** default thường là **resource owner**; nếu chưa có owner thì **DBA**.
+- **Security Collaboration:** follows configured **security rules and approval templates**.
+- **Non-Security Collaboration + Hosting disabled:** docs state the default approver for login permissions is typically the instance **DBA**.
+- **Non-Security Collaboration + Hosting enabled:** default is typically the **resource owner**, falling back to **DBA** if unassigned.
 
-Không tự đoán “mọi Query request luôn do DBA duyệt” khi doanh nghiệp đã gắn owner hay custom approval chain.
+Never assume “DBAs always approve every Query request” when custom owners or approval chains exist.
 
-## 12. Grant, revoke, expire và ownership
+## 12. Grant, Revoke, Expire, and Ownership
 
-Quản trị quyền không dừng ở nút **Approve**. Cần có đầy đủ vòng đời:
+Access governance does not end at clicking **Approve**. Manage the full lifecycle:
 
-| Giai đoạn | Yêu cầu | Bằng chứng |
+| Stage | Requirement | Evidence |
 |---|---|---|
 | Request | Resource, operation, reason, validity | Ticket ID |
-| Approval | Owner/DBA/Security theo risk | Approval history |
-| Grant | DMS cấp đúng scope | Permission entry và expiry |
-| Use | SQLConsole/changes trong thời hạn | Operation audit |
-| Review | Kiểm tra có dùng quá phạm vi không | Audit review |
-| Revoke | Chủ động thu hồi khi hoàn tất | Revoke record |
-| Expire | Auto-revoke nếu thời hạn kết thúc theo mode | Expiry/status |
-| Offboarding | User nghỉ/đổi team | User disabled, tất cả grants reviewed |
+| Approval | Owner/DBA/Security per risk tier | Approval history |
+| Grant | DMS applies exact scope | Permission entry and expiry |
+| Use | SQLConsole/changes inside validity window | Operation audit |
+| Review | Audit for out-of-scope usage | Audit review |
+| Revoke | Proactive revocation on task completion | Revocation record |
+| Expire | Auto-revocation at expiry per mode | Expiry/status |
+| Offboarding | User leaves/switches teams | User disabled; all grants reviewed |
 
-### 12.1. Đừng chỉ disable user rồi bỏ quên tickets
+### 12.1. Never Disable a User and Forget Orphaned Tickets
 
-Một user rời đội có thể còn:
+A departing team member may still retain:
 
 - DMS resource ownership/permissions.
 - Pending access/change/export tickets.
-- Database native account riêng và saved credentials.
-- RAM policies, API AccessKeys hoặc SSO group assignments.
-- Notebook/BI/DTS workflows đang sử dụng credential của user.
+- Personal native DB accounts and saved passwords.
+- RAM policies, API AccessKeys, or SSO group memberships.
+- Notebooks, BI tools, or DTS workflows running under their credentials.
 
-Offboarding cần phối hợp **HR/IdP, RAM, DMS admin, DBAs và app owners**, đồng thời chuyển **resource ownership** để approval chain không bị tắc.
+Offboarding must coordinate **HR/IdP, RAM, DMS admins, DBAs, and app owners**, while transferring **resource ownership** so approval chains never stall.
 
-### 12.2. Break-glass access
+### 12.2. Break-Glass Access
 
-Khi production incident nghiêm trọng:
+During severe production outages:
 
-- Tài khoản khẩn cấp phải **mang danh tính người dùng**, có MFA/SSO và audit.
-- Quyền rộng chỉ cấp **trong khoảng thời gian rất ngắn**, với incident ticket và người xác nhận.
-- Sau xử lý, revoke, rotate relevant secrets nếu cần và review toàn bộ commands.
-- **Không xóa audit logs** hoặc mượn shared root DB account để né ticket.
-- Cần thử quy trình trong diễn tập, không tạo quyền khẩn cấp lần đầu lúc outage.
+- Emergency accounts must remain **individually attributable**, protected by MFA/SSO and audited.
+- Broad privileges stay **strictly time-bounded**, tied to an incident ticket and reviewer.
+- Post-incident, revoke access, rotate exposed secrets if needed, and review every executed command.
+- **Never delete audit logs** or borrow shared root DB accounts to skip tickets.
+- Rehearse emergency access beforehand rather than inventing it mid-outage.
 
-## 13. Thiết kế policy matrix: quyền theo vai trò và môi trường
+## 13. Policy Matrix Design: Permissions by Role and Environment
 
 | Persona | DEV | STAGING | PROD |
 |---|---|---|---|
-| Developer thường | Query/Change data giả theo policy | Query masked; Change ticket | Query bảng cụ thể JIT; Change qua ticket |
-| Developer on-call | Được debug có lịch sử | Query + precheck | Query 1–2 giờ theo incident, không Export |
-| DBA | Quản trị instance, schema và backup | Change theo change control | DBA role + high-risk approvals/backup gates |
-| Security Officer | Xem classification/masking | Review PII pipeline | Approve sensitive/export, operation audit |
-| Data Analyst | Mocked/aggregated data | Masked analytics | Masked view Query; export qua ticket |
-| External vendor | Dữ liệu giả, expiry | Quyền tối thiểu, tài khoản tách biệt | Mặc định không truy cập; ngoại lệ duyệt nhiều tầng |
-| Auditor | Read-only compliance artifacts | Read-only logs | Audit reports, không UPDATE/DELETE |
-| CI/CD service | Deploy schema theo pipeline nonprod | Managed migrations | Least-privilege change automation và signed release approvals |
+| Regular Developer | Query/Change synthetic data per policy | Masked Query; Change via ticket | JIT table-scoped Query; Change via ticket |
+| On-Call Developer | Audited debugging | Query + precheck | 1–2h incident Query, no Export |
+| DBA | Manage instances, schemas, backups | Changes per change control | DBA role + high-risk approvals/backup gates |
+| Security Officer | Inspect classification/masking | Audit PII pipelines | Approve sensitive/export; operation audits |
+| Data Analyst | Mocked/aggregated data | Masked analytics | Masked view Query; export via ticket |
+| External Vendor | Synthetic data with expiry | Minimal scope, separate accounts | Denied by default; multi-tier exception approval |
+| Auditor | Read-only compliance artifacts | Read-only logs | Audit reports, zero `UPDATE`/`DELETE` |
+| CI/CD Service | Deploy nonprod schemas | Managed migrations | Least-privilege automation + signed release approvals |
 
-### 13.1. Một ví dụ quyết định cụ thể
+### 13.1. Concrete Policy Decisions
 
-- **`order-dev`** cần điều tra một bug: Query `orders.order_status` trong 2 giờ, không cấp table `payments`.
-- **`dba-prod`** cần chạy migration `ALTER TABLE`: Change ticket phải có backup/lock plan và approval.
-- **`finance-analyst`** cần báo cáo: chỉ Query masked/aggregated view, nếu xuất file phải Data Export ticket riêng.
-- **`security-auditor`** cần điều tra ai đọc PII: được xem DMS sensitive data audit, không cấp SELECT cleartext trên bảng khách hàng.
+- **`order-dev`** investigating a bug: 2-hour `Query` on `orders.order_status` only—no access to `payments`.
+- **`dba-prod`** running an `ALTER TABLE` migration: `Change` ticket with backup/lock plans and approvals.
+- **`finance-analyst`** building reports: `Query` masked/aggregated views only; file downloads require a dedicated Data Export ticket.
+- **`security-auditor`** investigating PII access: reads DMS sensitive data audits without receiving cleartext `SELECT` on customer tables.
 
-Khi role matrix có những ngoại lệ, phải viết **lý do, duration, data classification và compensating controls**, không biến ngoại lệ thành quyền đứng vĩnh viễn.
+Any exception in the matrix must document **reason, duration, data classification, and compensating controls**, never hardening into permanent standing access.
 
-## 14. SQLConsole: truy vấn an toàn không chỉ là có quyền Query
+## 14. SQLConsole: Safe Querying Goes Beyond Having Query Permission
 
-### 14.1. Lệnh read-only trong database lab
+### 14.1. Read-Only Commands in a Lab Database
 
 ~~~sql
--- MySQL trên orders_lab. Chỉ dùng dữ liệu giả, không phải production.
+-- MySQL on orders_lab. Synthetic data ONLY, never production.
 SELECT VERSION() AS engine_version;
 SELECT DATABASE() AS current_db;
 
--- Đường query minh họa. Bảng orders_lab.order_status phải có trong LAB.
+-- Illustrative query path. Table orders_lab.order_status must exist in LAB.
 SELECT order_id, status, updated_at
 FROM orders_lab.order_status
 WHERE order_id IN (1001, 1002, 1003)
@@ -486,40 +486,40 @@ ORDER BY order_id
 LIMIT 20;
 ~~~
 
-**Chỉ dùng lệnh SELECT/EXPLAIN đơn giản trên bảng lab khi có quyền.** Nếu bảng thật chứa PII và `SELECT *`, việc DMS cấp Query không có nghĩa operator được phép tải/ghi hình result set. Không bật `SELECT INTO OUTFILE` hoặc dùng stored function có side effect trong bài read-only.
+**Run only simple `SELECT`/`EXPLAIN` statements on authorized lab tables.** If real tables hold PII and someone runs `SELECT *`, holding `Query` never authorizes capturing or screenshotting raw PII. Never use `SELECT INTO OUTFILE` or side-effecting stored functions during read-only work.
 
-### 14.2. Query có thể gây sự cố dù không sửa dữ liệu
+### 14.2. Read-Only Queries Can Still Cause Incidents
 
-- Full table scans trên bảng hàng tỷ rows có thể gây CPU/IO pressure.
-- Một JOIN thiếu điều kiện gây Cartesian product và out-of-memory.
-- `SELECT ... FOR UPDATE` có thể **giữ locks** nếu thực thi trong transaction.
-- View/udf/stored procedure có thể thực hiện logic khác SELECT thông thường.
-- Query xuất nhiều rows có thể tiêu hao network và lộ PII.
-- Một DMS user nhìn masked result không có nghĩa service account đọc cùng bảng trực tiếp cũng bị mask.
+- Full scans across billion-row tables spike CPU and I/O.
+- Missing `JOIN` predicates cause Cartesian products and OOMs.
+- `SELECT ... FOR UPDATE` **acquires row locks** inside transactions.
+- Views/UDFs/stored procedures can trigger hidden side effects beyond plain `SELECT`.
+- Huge result sets saturate networks and exfiltrate PII.
+- Masked output for a DMS user does not mean a direct service account querying the same table sees masked data.
 
-**Best practice:** dùng predicates theo indexed columns, LIMIT phù hợp, EXPLAIN (không ANALYZE trên production khi không được phép), timeouts và query guardrails. Trên SQLConsole cần cấu hình security rules **loại SQL được phép**, row count limits và result-set export controls theo mode.
+**Best practice:** filter on indexed columns, enforce `LIMIT`, use `EXPLAIN` (avoid `EXPLAIN ANALYZE` in production without approval), enforce timeouts, and set query guardrails. In SQLConsole, configure security rules restricting **permitted SQL types**, row caps, and result-set export per mode.
 
-### 14.3. Đối chiếu quyền hiệu lực
+### 14.3. Diagnosing Denied Queries Across Layers
 
-Khi một SQL `SELECT` bị từ chối, cần tách lỗi:
+When a `SELECT` fails, isolate the layer:
 
-1. **DMS permission:** Query resource chưa được cấp/hết hạn.
-2. **Metadata access:** không tìm thấy instance/table.
-3. **Sensitive column:** bảng có quyền nhưng column vẫn masked/denied.
-4. **Native DB grant:** account backend không có SELECT.
-5. **Network/TLS:** kết nối DMS→RDS thất bại.
-6. **Security rule:** SQLConsole block do policy.
-7. **SQL syntax/engine:** query sai schema, phiên bản hoặc hạn mức.
+1. **DMS permission:** `Query` resource grant missing or expired.
+2. **Metadata access:** instance/table hidden.
+3. **Sensitive column:** table permitted yet column masked/denied.
+4. **Native DB grant:** backend DB account lacks `SELECT`.
+5. **Network/TLS:** DMS → RDS connectivity failure.
+6. **Security rule:** SQLConsole policy blocked the statement.
+7. **SQL syntax/engine:** wrong schema, version syntax, or resource limit.
 
-Không xử lý mọi `Access denied` bằng cách cấp root DB hay RAM AdministratorAccess.
+Never “solve” `Access denied` by granting root DB accounts or RAM `AdministratorAccess`.
 
-## 15. Security rules, approval nodes và templates
+## 15. Security Rules, Approval Nodes, and Templates
 
-Trong **Security Collaboration mode**, DMS dùng **security rule sets** và **DSL/checkpoints** để quy định operations trực tiếp, phải duyệt hoặc cấm. Theo **Security Rules 2026**, có ba tầng:
+Under **Security Collaboration mode**, DMS uses **security rule sets** and **DSL/checkpoints** to govern which operations run directly, require approval, or get blocked. Per **Security Rules 2026**, there are three tiers:
 
-- **Approval node:** ai duyệt — DBA, Owner, Admin hoặc custom approvers.
-- **Approval template:** thứ tự duyệt — ví dụ `Owner → DBA → Admin`.
-- **Security rule:** một điều kiện (SQL type, environment, risk, row count, export size...) chọn hành động và template.
+- **Approval node:** who approves—DBA, Owner, Admin, or custom approvers.
+- **Approval template:** approval chain order, e.g., `Owner → DBA → Admin`.
+- **Security rule:** condition (SQL type, environment, risk, row count, export size, etc.) selecting the action and template.
 
 ~~~mermaid
 flowchart TD
@@ -535,27 +535,27 @@ flowchart TD
   DENY --> AUD
 ~~~
 
-### 15.1. Rule sets ở đâu?
+### 15.1. Where Are Rule Sets Configured?
 
-DMS 5.0 thường có đường **Security and Specifications / Security and disaster recovery (DBS) → Security Rules**, với giao diện Compact/Normal khác nhau. Người quản trị chọn **rule set phù hợp engine và môi trường**, sau đó gắn vào instance. Theo tài liệu, **một instance gắn một security rule set** trong một số workflow; hãy xác nhận scope vì không thể mặc định một bộ approval riêng cho từng database trong cùng instance.
+DMS 5.0 typically exposes **Security and Specifications / Security and disaster recovery (DBS) → Security Rules**, varying slightly between Compact and Normal UIs. Administrators choose a **rule set matching engine and environment**, then bind it to instances. Per docs, **one instance binds to one security rule set** in standard workflows; verify scope rather than assuming distinct rule sets per database inside one instance.
 
-### 15.2. Các control points đáng dùng
+### 15.2. High-Value Control Points
 
-| Checkpoint | Ví dụ policy |
+| Checkpoint | Example Policy |
 |---|---|
-| SQLConsole Query | LIMIT/row threshold, result export, SQL types |
-| SQLConsole DML | Không cho trực tiếp UPDATE/DELETE trên production |
-| Schema design/DDL | Không DROP TABLE hoặc ALTER bảng lớn thiếu change ticket |
-| Data change | Risk tier theo SQL, affected rows, transaction và rollback |
-| Export | Approval khác nhau theo số rows và sensitivity |
-| Permission request | Database/Table/PII approvals theo owner, security |
-| Sensitive field | Masking, column-level permission, hạn chế plaintext |
-| Environment | DEV cho phép thao tác lab; PROD bắt buộc approval |
+| SQLConsole Query | `LIMIT`/row cap, result export restrictions, allowed SQL types |
+| SQLConsole DML | Block direct `UPDATE`/`DELETE` in production |
+| Schema design / DDL | Block `DROP TABLE` or large-table `ALTER` without change tickets |
+| Data change | Risk tiers by SQL, affected rows, transaction safety, rollback |
+| Export | Tiered approvals by row count and sensitivity |
+| Permission request | DB/Table/PII approvals via Owner and Security |
+| Sensitive field | Masking, column-level permissions, plaintext restrictions |
+| Environment | DEV permits lab testing; PROD mandates approvals |
 
-### 15.3. Chính sách mẫu dạng bảng (không phải DSL chạy thật)
+### 15.3. Policy Design Sketch (Not Executable DSL)
 
 ~~~yaml
-# Policy minh họa cho review; KHÔNG phải cú pháp DMS Security Rule DSL.
+# Illustrative review policy; NOT DMS Security Rule DSL syntax.
 environment: production
 sqlconsole:
   allow_query: true
@@ -579,40 +579,40 @@ access:
   resource_scope: "table / specified columns"
 ~~~
 
-**Không copy YAML này vào DSL editor.** DMS security rules có cú pháp/hành động DSL riêng và rule mới có thể **Disabled theo mặc định** cho đến khi administrator bật. Muốn enforce, dùng editor/precheck chính thức trên test instance và xác minh rule thực thi; **rule tồn tại nhưng chưa Enable không bảo vệ hệ thống**.
+**Never paste this YAML into the DSL editor.** DMS security rules use native DSL syntax/actions, and newly added rules may start **Disabled by default** until explicitly enabled by an administrator. Build and verify rules in the official editor/precheck on a test instance; **a disabled rule provides zero protection**.
 
-## 16. SQL Review: phát hiện rủi ro trước khi thành sự cố
+## 16. SQL Review: Catching Risks Before They Become Incidents
 
-DMS **SQL Review** hỗ trợ engine/control modes được công bố và so statement với quy định SQL của rule set. Tài liệu **SQL Review 2026** mô tả các mức kết quả như **Must Improve**; loại SQL/engine và rule mode có thể thay đổi.
+DMS **SQL Review** supports published engines and control modes, validating statements against rule-set guidelines. **SQL Review 2026** docs describe severities like **Must Improve**; supported SQL/engines and rule modes vary.
 
-### 16.1. Các lỗi đáng chặn
+### 16.1. Mistakes Worth Blocking
 
-- `DELETE FROM orders` thiếu `WHERE` trong production.
-- `UPDATE payments SET status='PAID'` không có điều kiện.
-- `ALTER TABLE` trên bảng lớn thiếu kiểm soát lock và rollback.
-- SQL dùng `SELECT *` vào bảng chứa PII không đúng scope.
-- Index mới trùng/lãng phí, primary key thiếu nếu schema policy bắt buộc.
-- SQL có implicit cast làm index không được dùng.
-- DML ảnh hưởng nhiều rows hơn giới hạn ticket cho phép.
-- Query dùng wildcard trên bảng chứa dữ liệu tài chính mà không có business justification.
+- `DELETE FROM orders` without a `WHERE` clause in production.
+- Unconditional `UPDATE payments SET status='PAID'`.
+- `ALTER TABLE` on massive tables without lock and rollback controls.
+- `SELECT *` hitting PII tables outside authorized scope.
+- Redundant indexes or missing primary keys where schema standards mandate PKs.
+- Implicit type casts preventing index usage.
+- DML affecting more rows than the ticket ceiling permits.
+- Wildcard queries on financial tables lacking business justification.
 
-### 16.2. SQL review không chứng minh an toàn hoàn toàn
+### 16.2. SQL Review Does Not Prove Complete Safety
 
-Precheck có thể xác minh **syntax, SQL type, estimated affected rows và security rules** nhưng không thay:
+Prechecks validate **syntax, SQL type, estimated affected rows, and security rules**, yet cannot replace:
 
-- **DB transaction correctness** hay business constraints.
-- Review về **data masking/PII**.
-- Query plan trên dataset production.
-- Lock/replication lag trong thời điểm thực thi.
-- Backup restore khả dụng.
-- Idempotent retries nếu operation timeout.
-- Change window và on-call readiness.
+- **DB transaction correctness** or business constraints.
+- **Data masking / PII** reviews.
+- Live production query plans.
+- Real-time lock contention or replication lag at execution time.
+- Backup/restore readiness.
+- Idempotent retries if operations time out.
+- Change window and on-call readiness.
 
-Một statement đã được approval vẫn có thể sai nếu `WHERE` target nhầm tenant hoặc data đang thay đổi; cần người chịu trách nhiệm kiểm chứng ảnh hưởng.
+Even an approved statement can corrupt data if `WHERE` targets the wrong tenant or rows change mid-window; accountable engineers must validate real impact.
 
-## 17. Data Change Ticket: thay đổi có thể đảo ngược khi được chuẩn bị
+## 17. Data Change Tickets: Making Edits Reversible When Prepared
 
-Theo tài liệu **Standard Data Change (23/09/2026)**, DMS hỗ trợ ticket để chạy `INSERT`, `UPDATE`, `DELETE` hoặc `TRUNCATE` theo điều kiện, có thể thực thi ngay hoặc đặt lịch; precheck/approval tùy mode/rule. Với một số `UPDATE/DELETE`, DMS có thể tạo backup/rollback statements.
+Per **Standard Data Change (2026-09-23)**, DMS supports tickets for executing `INSERT`, `UPDATE`, `DELETE`, or `TRUNCATE` conditionally, immediately or scheduled, with prechecks/approvals per mode/rule. For certain `UPDATE`/`DELETE` operations, DMS can generate backup/rollback statements.
 
 ~~~mermaid
 sequenceDiagram
@@ -632,74 +632,74 @@ sequenceDiagram
   DMS-->>Dev: Ticket execution result + audit
 ~~~
 
-### 17.1. Một ví dụ chuẩn bị thay đổi (chỉ đọc SQL)
+### 17.1. Sample Change Preparation (Read-Only SQL)
 
-Giả sử cần sửa một order trong lab. Trước khi submit DML, người vận hành chạy câu SELECT **để nhìn scope**:
+Suppose an order in the lab needs fixing. Before submitting DML, inspect scope with `SELECT`:
 
 ~~~sql
--- Read-only precheck cho bảng ORDERS_LAB được phép đọc.
+-- Read-only precheck on authorized ORDERS_LAB table.
 SELECT order_id, status, version
 FROM orders_lab.order_status
 WHERE order_id = 1001
   AND status = 'PENDING'
 LIMIT 2;
 
--- Không chạy UPDATE ở đây. Statement ghi phải nằm trong ticket được duyệt.
+-- Do NOT run UPDATE here. Writes must go through an approved ticket.
 ~~~
 
-Mẫu change ticket nên chứa:
+Change tickets should capture:
 
-- Incident/business case, environment/InstanceId/table.
-- Idempotency & exact business key, expected affected rows (ví dụ **1**).
-- Precheck SELECT và plan statement (không gửi secret/PII).
-- Backup/PITR/rollback SQL **được xác minh ở staging**.
-- Lock contention, connection behavior và downstream replication impact.
-- Approval chain, thực thi lúc nào, ai giám sát.
-- Sau khi chạy: affected rows, audit ID, business checks, error budget.
-- Khi sai: cách dừng, rollback/roll-forward và post-mortem.
+- Incident/business case, environment, InstanceId, and table.
+- Idempotency & exact business key, expected affected rows (e.g., **1**).
+- Precheck `SELECT` and planned SQL (containing no secrets/PII).
+- Backup/PITR and **staging-verified rollback SQL**.
+- Lock contention, connection impact, and downstream replication effects.
+- Approval chain, execution window, and on-call monitor.
+- Post-execution checks: affected rows, audit ID, business invariants, error budget.
+- Abort, rollback/roll-forward, and postmortem procedures.
 
-**“DMS tự sinh rollback” không có nghĩa rollback luôn an toàn.** `TRUNCATE` hoặc destructive DDL có thể không đảo được bằng một SQL; và ngay cả với `UPDATE/DELETE`, dữ liệu khác đã thay đổi sau ticket có thể khiến rollback cũ ghi đè trạng thái hợp lệ. Phải kiểm tra transaction isolation, concurrent writers và giá trị nghiệp vụ trước restore.
+**“DMS auto-generated rollback” does not guarantee safe recovery.** `TRUNCATE` or destructive DDL cannot be undone with single SQL statements; even with `UPDATE`/`DELETE`, concurrent mutations after the ticket can make an old rollback script overwrite newer valid state. Inspect isolation, concurrent writers, and business values before restoring.
 
-### 17.2. DMS Data Tracking không phải backup
+### 17.2. DMS Data Tracking Is Not a Backup
 
-Với **MySQL có binlog**, DMS Data Tracking có thể truy vết DML trong phạm vi retention của binary logs và tạo SQL hỗ trợ rebuild/rollback theo mode. Tài liệu **Data Tracking (27/08/2026)** nhấn mạnh:
+For **binlog-enabled MySQL**, DMS Data Tracking traces DML within binary log retention and builds undo/rebuild SQL per mode. **Data Tracking (2026-08-27)** emphasizes:
 
-- Cần **MySQL 5.6+ và binlog bật** theo engine được hỗ trợ.
-- Không track **DDL** như DML.
-- Truy vết phụ thuộc **binlog retention**; ngoài window thì không thể tìm.
-- Flexible Management bị giới hạn, Stable Change/Security Collaboration có khả năng rộng hơn.
-- Không thay RDS/DBS **backup/PITR** và restore rehearsal.
+- Requires **MySQL 5.6+ with binlog enabled** on supported engines.
+- Does not track **DDL** like DML.
+- Tracking depends strictly on **binlog retention**; history vanishes once logs purge.
+- Flexible Management is restricted; Stable Change / Security Collaboration offer broader capabilities.
+- Never replaces RDS/DBS **backup/PITR** or restore drills.
 
-Nếu database transaction làm sai hàng triệu rows, chỉ có ticket backup text nhưng không có snapshot/PITR/restore plan thì rủi ro vẫn lớn.
+If a faulty transaction corrupts millions of rows, text backup scripts without snapshots/PITR/restore plans leave severe exposure.
 
-## 18. Data Export: kiểm soát dữ liệu ra khỏi hệ thống
+## 18. Data Export: Governing Data Leaving the System
 
-Xuất dữ liệu là điểm giao nhau giữa **quyền truy cập**, **mục đích sử dụng**, **data sensitivity**, **retention**, **audit** và **khả năng gửi ra bên ngoài**. Một user chỉ cần kiểm tra 20 đơn lỗi không nên có quyền tải toàn bộ bảng 50 triệu customers.
+Data exports sit at the intersection of **access rights**, **purpose**, **sensitivity**, **retention**, **audits**, and **external leakage**. An engineer checking 20 failed orders must never hold permissions to dump 50 million customer rows.
 
-### 18.1. Phân biệt ba hành vi export
+### 18.1. Three Export Mechanisms
 
-| Hoạt động | Đường đi | Điều cần kiểm soát |
+| Activity | Path | What Must Be Controlled |
 |---|---|---|
-| **SQLConsole result-set export** | Query kết quả trong SQLConsole rồi xuất | **DMS Export permission không phải điều kiện bắt buộc** theo docs; cần SQLConsole rule riêng |
-| **SQL result-set export ticket** | Submit ticket để xuất tập kết quả SQL | Approval/risk/row limit/sensitivity tùy control mode |
-| **Database/table export ticket** | Xuất toàn bảng, database hoặc schema | Export permission, approval template, dữ liệu PII, format, retention |
+| **SQLConsole result-set export** | Query in SQLConsole then export result | **DMS Export permission is not mandatory** per docs; enforce dedicated SQLConsole rules |
+| **SQL result-set export ticket** | Submit ticket to export a SQL result set | Approval/risk/row limits/sensitivity per control mode |
+| **Database/table export ticket** | Export whole tables, DBs, or schemas | Export permission, approval template, PII rules, format, retention |
 
-Theo tài liệu **Export Data 2026**, SQLConsole có giới hạn số rows hiển thị/xuất ở một số giao diện; nếu cần dữ liệu lớn phải dùng **SQL result set export ticket**. Không tự suy ra một giá trị row limit áp cho mọi edition/version. Cần thử đúng SQLConsole mode và cấu hình rule.
+Per **Export Data 2026**, SQLConsole caps displayed/exported rows in certain UIs; larger datasets require **SQL result-set export tickets**. Never guess one universal row limit across editions/versions—verify your exact SQLConsole mode and rules.
 
-### 18.2. Export policy cần gồm gì?
+### 18.2. Essential Export Policy Elements
 
-- **Purpose limitation:** chỉ xuất dữ liệu phục vụ một case được phê duyệt.
-- **Data minimization:** lọc rows/cột, không `SELECT *` vì nhanh.
-- **Classification:** PII, tài chính, nội bộ, công khai được phân loại rõ.
-- **Masking:** mặc định xuất dạng masked với cột sensitive.
-- **Approval chain:** Data Owner + Security khi vượt ngưỡng hoặc cleartext.
-- **Watermark:** watermark khi khả dụng nhằm truy dấu nguồn dữ liệu rò rỉ.
-- **File encryption:** mã hóa khi lưu/tải/trao đổi file.
-- **Retention and deletion:** thời gian tồn tại file, vị trí lưu, chủ sở hữu.
-- **Audit:** ticket ID, file name, operator, số rows/bytes, thời điểm.
-- **Transfer boundary:** không tải dữ liệu thật lên notebook cá nhân, chat, repo công khai.
+- **Purpose limitation:** export solely for an approved case.
+- **Data minimization:** filter rows/columns; forbid lazy `SELECT *`.
+- **Classification:** explicitly tag PII, financial, internal, and public fields.
+- **Masking:** export sensitive columns masked by default.
+- **Approval chain:** Data Owner + Security when thresholds or cleartext apply.
+- **Watermark:** embed traceable watermarks where supported to deter leaks.
+- **File encryption:** encrypt stored, downloaded, and exchanged files.
+- **Retention and deletion:** explicit file TTL, storage location, and owner.
+- **Audit:** log ticket ID, filename, operator, row/byte counts, and timestamp.
+- **Transfer boundary:** forbid copying real data to personal laptops, chats, or public repos.
 
-### 18.3. Luồng export có approval
+### 18.3. Approved Export Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -722,126 +722,126 @@ sequenceDiagram
   D->>D: Record ticket/operator/action
 ~~~
 
-**Không mặc định mọi Data Export Ticket luôn cần đúng hai approvers.** Approval template do Security Collaboration rule set định nghĩa, trong mode khác có defaults; nếu sai cấu hình, quy trình có thể tự bỏ qua bước duyệt.
+**Never assume every Data Export Ticket automatically requires two approvers.** Approval templates come from Security Collaboration rule sets while other modes use defaults; misconfiguration can skip reviews.
 
-### 18.4. Watermark khác masking
+### 18.4. Watermarking vs. Masking
 
-- **Masking:** che dữ liệu (ví dụ điện thoại `09****123`) để người dùng không biết giá trị đầy đủ.
-- **Data watermark:** gắn thông tin truy dấu vào dữ liệu theo cơ chế hỗ trợ; phù hợp khi cần điều tra nguồn rò rỉ.
-- **File watermark:** nhãn nhìn thấy trên file, không đảm bảo làm dữ liệu vô danh.
-- **Encryption:** bảo vệ data at rest/in transit khi có đúng keys/permissions, không thay quyền cho xem cleartext.
+- **Masking:** obscures values (e.g., phone `09****123`) so recipients cannot read raw data.
+- **Data watermark:** embeds traceable identifiers inside data where supported for leak forensics.
+- **File watermark:** visible document labels; does not anonymize contents.
+- **Encryption:** secures data at rest/in transit under key policies; does not block authorized readers from viewing cleartext.
 
-Một export có watermark **vẫn có thể làm lộ PII** nếu người nhận không được phép. Dùng đồng thời **masking + approval + encryption + retention + logging** thay vì chọn một biện pháp duy nhất.
+A watermarked export **still leaks PII** if sent to unauthorized recipients. Combine **masking + approval + encryption + retention + logging** instead of relying on any single control.
 
-## 19. Sensitive Data Protection: phân loại và masking cột nhạy cảm
+## 19. Sensitive Data Protection: Classifying and Masking Sensitive Columns
 
-Theo DMS **Field Sensitivity Level (28/03/2026)** và **Manage Sensitive Data (28/08/2026)**, DMS hỗ trợ các mức:
+Per DMS **Field Sensitivity Level (2026-03-28)** and **Manage Sensitive Data (2026-08-28)**, DMS defines:
 
-| Security level | Ý nghĩa thông dụng | Hiển thị khi thiếu quyền phù hợp |
+| Security Level | Typical Meaning | Display Without Sufficient Grant |
 |---|---|---|
-| **Low** | Dữ liệu nội bộ ít nhạy cảm | Thường plaintext theo policy |
-| **Medium** | Dữ liệu nhạy cảm | Masked/ciphertext theo rule |
-| **High** | Dữ liệu mật/PII rủi ro cao | Masked/ciphertext, cần explicit permission |
+| **Low** | Low-sensitivity internal data | Usually plaintext per policy |
+| **Medium** | Sensitive data | Masked/ciphertext per rule |
+| **High** | Confidential / high-risk PII | Masked/ciphertext; requires explicit permission |
 
-Ví dụ cho hệ orders:
+Example for an order system:
 
-| Field | Phân loại đề xuất của doanh nghiệp | Truy cập |
+| Field | Proposed Enterprise Classification | Access |
 |---|---|---|
-| `order_id` | Low/Internal | Query theo scope |
-| `order_status` | Low/Internal | Query theo scope |
-| `customer_name` | Medium | Mask hoặc dùng test data |
-| `customer_phone` | High | Không cleartext nếu không có approval riêng |
-| `delivery_address` | High | Chỉ process fulfillment cần xem |
-| `payment_token` | High / Restricted | Không xuất; chỉ service identity xử lý |
-| `card_number` | Không nên lưu dạng plaintext | Tuân thủ PCI/security architecture, tokenization |
+| `order_id` | Low/Internal | Scoped Query |
+| `order_status` | Low/Internal | Scoped Query |
+| `customer_name` | Medium | Mask or use test data |
+| `customer_phone` | High | No cleartext without dedicated approval |
+| `delivery_address` | High | Fulfillment workflow only |
+| `payment_token` | High / Restricted | Never exported; service identities only |
+| `card_number` | Never store plaintext | PCI/security compliance, tokenization |
 
-Đây là **classification policy đề xuất**, không phải DMS tự gắn mức High cho mọi cột có tên như trên. Tài liệu cho thấy Security Collaboration có thể mặc định gán **Low** cho field chưa phân loại; do đó phải **scan/đánh dấu cột nhạy cảm** trước khi tin rằng masking đã bật.
+This is a **proposed classification policy**—DMS does not automatically tag those column names as High. Docs note Security Collaboration may default unclassified columns to **Low**; therefore **scan and classify sensitive columns** before trusting masking is active.
 
-### 19.1. Điều kiện bật masking
+### 19.1. Prerequisites for Effective Masking
 
-1. DMS instance có tính năng **Sensitive Data Protection** được bật và entitlement phù hợp.
-2. Field đã được scan/nhận diện hoặc classify theo rule.
-3. Cấp quyền Query/Export/Change trên **parent database/table** theo scope.
-4. Cấp **sensitive column permission** nếu người dùng cần truy cập, kèm kiểu hiển thị.
-5. Chọn **masked/semi-masked/plaintext** theo nghiệp vụ, thời hạn và approver.
-6. Kiểm tra actual result trong SQLConsole bằng test user không phải Admin.
-7. Kiểm tra direct JDBC/BI/secure proxy path riêng; DMS masking **không tự áp lên kết nối không qua DMS**.
+1. DMS instance has **Sensitive Data Protection** enabled with proper entitlements.
+2. Fields are scanned/detected or classified per policy.
+3. Grant scoped Query/Export/Change on the **parent database/table**.
+4. Grant **sensitive column permissions** when access is needed, specifying display format.
+5. Choose **masked/semi-masked/plaintext** per business need, duration, and approver.
+6. Verify output in SQLConsole using a non-Admin test user.
+7. Audit direct JDBC/BI/proxy paths separately; DMS masking **does not cover connections bypassing DMS**.
 
-### 19.2. Semi-masking và plaintext
+### 19.2. Semi-Masking vs. Plaintext
 
-Ví dụ giá trị số điện thoại `0901234567`:
+Example for phone `0901234567`:
 
 ~~~text
-Source of truth (trong bảng DB):    0901234567
+Source of truth (in DB table):      0901234567
 SQLConsole for allowed support:     090****567
 SQLConsole for unauthorized role:   **********
 Approved restricted workflow:       0901234567
 ~~~
 
-Đây là **đầu ra giả lập**, format masking thực tế do thuật toán và policy cấu hình. Chỉ người có nhu cầu được xét duyệt mới nhận plaintext; Data Owner/DBA không có quyền mặc định bỏ qua mọi sensitive restrictions.
+These are **illustrative outputs**; actual masking depends on configured algorithms and policies. Only justified, approved roles view plaintext; neither Data Owners nor DBAs should bypass sensitive restrictions automatically.
 
-### 19.3. Masking không thay data encryption và DLP
+### 19.3. Masking Does Not Replace Encryption or DLP
 
-DMS data masking algorithms có thể có hiệu lực khi **query trên SQLConsole, xuất dữ liệu qua ticket hoặc qua secure access proxy** theo điều kiện sản phẩm. Nhưng:
+DMS masking algorithms apply across **SQLConsole queries, ticket exports, or secure access proxies** as supported by the product. However:
 
-- Ứng dụng Spring Boot truy cập trực tiếp RDS qua JDBC không nhất thiết bị DMS masking.
-- User dùng native DB credential ngoài DMS có thể lấy raw value nếu native GRANT cho phép.
-- Backup/CDC/DTS pipeline có thể đưa raw PII sang downstream nếu không có data governance ở nơi nhận.
-- Logs và exports đã tải về không tự xóa khi revoke DMS permission.
-- Khóa mã hóa KMS không thể thay row/column authorization cho người đã decrypt hợp lệ.
+- Spring Boot apps connecting directly to RDS via JDBC bypass DMS masking.
+- Users holding native DB credentials outside DMS read raw values if native `GRANT`s allow.
+- Backup/CDC/DTS pipelines can move raw PII downstream unless governed at the destination.
+- Downloaded logs and exports do not self-destruct when DMS grants expire.
+- KMS encryption keys cannot prevent authorized decryptors from reading rows/columns.
 
-Vì vậy phải bảo vệ **native DB access, VPC/security group, secrets, TLS, key management, classification, DLP và retention** cùng lúc.
+Secure **native DB access, VPC/security groups, secrets, TLS, key management, classification, DLP, and retention** together.
 
-## 20. Row-level permissions và bảo vệ dữ liệu đa tenant
+## 20. Row-Level Permissions and Multi-Tenant Data Isolation
 
-Giả sử ứng dụng SaaS có bảng `orders` chứa dữ liệu của nhiều doanh nghiệp. Một nhân viên hỗ trợ tenant A chỉ nên xem các rows thuộc `tenant_id='A'`, không phải toàn bảng.
+Suppose a SaaS `orders` table stores multiple merchants. Support staff for Tenant A must see only `tenant_id='A'` rows, never the full table.
 
-### 20.1. Scope của row permissions
+### 20.1. Scope of Row Permissions
 
-DMS mô tả row-level permission management với **Security Hosting + mode/tính năng phù hợp**, và user cần quyền parent database/table trước khi xin quyền row. Nhưng **cú pháp biểu thức row-level và engine support** không phổ quát; phải tra tài liệu và test với đúng RDS/PolarDB/engine.
+DMS offers row-level permission management under **Security Hosting + eligible mode/feature**, requiring parent DB/table grants first. However, **row-expression syntax and engine support** are not universal; check docs and test on your exact RDS/PolarDB engine.
 
-**Không coi DMS row permissions là chính sách row-level security bắt buộc của mọi ứng dụng.** Với multi-tenant SaaS, app phải có **authorization riêng**, và có thể dùng native **PostgreSQL Row-Level Security** hoặc schema isolation theo thiết kế.
+**Never treat DMS row permissions as the sole row-level security boundary for live apps.** Multi-tenant SaaS apps must enforce **application authorization**, and optionally **native PostgreSQL Row-Level Security** or schema isolation by design.
 
-### 20.2. Ma trận an toàn cho tenant A/B
+### 20.2. Tenant A/B Safety Matrix
 
-| User/Service | DMS scope | Application/native controls |
+| User / Service | DMS Scope | Application / Native Controls |
 |---|---|---|
-| Support A | Query bảng orders, giới hạn rows tenant A nếu feature hỗ trợ | App authorization/role, native DB rules |
-| Support B | Query tenant B | Không dùng account của A |
-| BI finance | Aggregated/masked views | Data minimization, export tickets |
-| Orders service | DB role đủ CRUD theo domain | Tenant scoping enforced by app/data layer |
-| Data migration bot | Temporary Change ticket | Transaction/backup/validation |
+| Support A | Query `orders` restricted to Tenant A where supported | App authorization/roles, native DB rules |
+| Support B | Query Tenant B | Never share Tenant A accounts |
+| Finance BI | Aggregated/masked views | Data minimization, export tickets |
+| Orders service | Domain-scoped CRUD DB role | App/data-layer tenant scoping |
+| Migration bot | Temporary Change ticket | Transactions, backups, validation |
 
-**Một SQL query thiếu WHERE tenant** không được phép trở thành đường rò rỉ cross-tenant chỉ vì người phát triển “đã quen filter”. Ràng buộc cần nằm ở tầng không dễ bị bỏ qua, có negative tests và audit.
+**A missing `WHERE tenant_id = ?` clause** must never cause cross-tenant leaks due to developer habit. Enforce tenant boundaries at layers that cannot be accidentally skipped, verified by negative tests and audits.
 
-## 21. Database native privileges và trách nhiệm kết nối ngoài DMS
+## 21. Native Database Privileges and Paths Outside DMS
 
-DMS có quyền quản trị riêng, nhưng SQL engine vẫn dùng **database users/roles/grants**. Các thành phần này không thể thay thế nhau.
+DMS maintains its own governance layer, while the SQL engine still enforces **database users/roles/grants**. Neither replaces the other.
 
-### 21.1. Ba tài khoản khác nhau
+### 21.1. Three Distinct Accounts
 
-| Identity | Ví dụ | Phạm vi |
+| Identity | Example | Scope |
 |---|---|---|
-| **DMS user** | RAM/SSO user `dev-hoa` | Truy cập DMS, role và permission tickets |
-| **DMS backend DB account** | Account chuyên dụng do DBA quản lý để DMS đăng ký instance | Native database privileges cho thao tác DMS được phép |
-| **Application DB account** | Spring Boot `orders_service` | CRUD nghiệp vụ qua JDBC từ ECS/SAE/ACK |
+| **DMS user** | RAM/SSO user `dev-hoa` | DMS login, roles, and permission tickets |
+| **DMS backend DB account** | Dedicated DBA-managed account used to register the instance | Native DB privileges for authorized DMS actions |
+| **Application DB account** | Spring Boot `orders_service` | Business CRUD via JDBC from ECS/SAE/ACK |
 
-**Đừng dùng chung một high-privilege DB account cho cả DMS, ứng dụng và automation.** Nếu tất cả dùng chung, native SQL audit chỉ nhìn thấy account chung, khó xác định đúng operator và tăng blast radius khi credential lộ.
+**Never share one high-privilege DB account across DMS, applications, and automation.** Sharing obscures who executed native SQL, breaks audit attribution, and widens blast radius on credential leaks.
 
-### 21.2. MySQL kiểm toán grants (môi trường lab)
+### 21.2. Auditing MySQL Grants (Lab Environment)
 
 ~~~sql
--- MySQL: chỉ dùng trên database LAB được cho phép đọc metadata.
+-- MySQL: run ONLY on an authorized LAB DB for read-only metadata checks.
 SELECT CURRENT_USER() AS authenticated_account;
 SELECT USER() AS connection_identity;
 SHOW GRANTS FOR CURRENT_USER();
 
--- Không dùng GRANT, REVOKE hoặc CREATE USER trong bài read-only.
+-- Do not run GRANT, REVOKE, or CREATE USER in read-only labs.
 ~~~
 
-Tài liệu DMS có thể hỗ trợ **Manage database accounts** cho MySQL, PostgreSQL, MongoDB và một số managed engines theo compatibility matrix, nhưng đây là **tính năng khác** với DMS Query/Change/Export permissions. Quản trị native database accounts cũng cần DBA review, không cho regular users tự tạo SQL users trên production.
+DMS supports **Manage database accounts** across MySQL, PostgreSQL, MongoDB, and certain managed engines per compatibility matrices—a **separate feature** from DMS Query/Change/Export permissions. Native DB account management still requires DBA review rather than letting regular users create SQL logins in production.
 
-### 21.3. Direct DB connectivity là một đường bypass
+### 21.3. Direct DB Connectivity Is a Governance Bypass
 
 ~~~mermaid
 flowchart TB
@@ -854,230 +854,230 @@ flowchart TB
   NATIVE --> DBSITE["DB engine / network security telemetry"]
 ~~~
 
-**Thiết kế bảo vệ:** giới hạn DB public access, chỉ whitelist VPC/bastion/proxy được phép, tách DB accounts có quyền tối thiểu, tránh AccessKey/DB password dài hạn, bật engine-level audit theo chính sách, rotation secrets và monitoring bất thường. Không tuyên bố DMS operation audit ghi được mọi SQL gửi qua mọi client ngoài DMS.
+**Defense design:** disable unnecessary public DB access, whitelist strictly approved VPCs/bastions/proxies, isolate least-privilege DB accounts, eliminate long-lived AccessKeys/DB passwords, enable engine-level auditing per policy, rotate secrets, and monitor anomalies. Never claim DMS operation logs capture SQL sent directly via external clients bypassing DMS.
 
-## 22. DMS audit: biết ai truy cập cái gì, trong bao lâu
+## 22. DMS Audit: Knowing Who Accessed What and for How Long
 
-### 22.1. Operation logs và audit scope
+### 22.1. Operation Logs and Audit Scope
 
-Theo tài liệu DMS 2026, Operation Audit có thể lưu:
+Per 2026 DMS docs, Operation Audit records:
 
 - Permission apply/grant/release/revoke events.
-- SQLConsole operations theo phạm vi audit mode.
-- Data change/export tickets, execution statuses và actor.
-- Nhận diện thao tác liên quan sensitive fields qua Sensitive Data Audit nếu feature bật.
-- Approval history, source IP, feature, target database và ticket/task number theo loại event.
+- SQLConsole activity per audit mode scope.
+- Data change/export tickets, execution statuses, and actors.
+- Sensitive field access via Sensitive Data Audit where enabled.
+- Approval history, source IP, feature, target DB, and ticket/task IDs per event type.
 
-**Không giả định mọi thao tác đều được lưu**: tài liệu Manage Permissions nêu một ngoại lệ cho **metadata access control changes** trong một số operation logs. Ngoài ra, thao tác trực tiếp ngoài DMS cần **DB-native audit** hoặc log nguồn tương ứng.
+**Never assume every single action is logged**: Manage Permissions docs note exceptions such as **metadata access control changes** in certain operation logs. Direct non-DMS connections require **DB-native audits** or source logs.
 
-### 22.2. Retention phụ thuộc control mode
+### 22.2. Retention Depends on Control Mode
 
-Theo **Control Modes** và **Security Hosting FAQ 2026**:
+Per **Control Modes** and **Security Hosting FAQ 2026**:
 
-| Mode/context | Thời hạn operation audit được mô tả |
+| Mode / Context | Documented Operation Audit Retention |
 |---|---|
-| **Flexible Management (basic)** | Xem log trong **24 giờ gần nhất** theo tài liệu |
-| **Stable Change** | Tài liệu feature matrix ghi **tối đa 3 năm** |
-| **Security Collaboration** | Tài liệu feature matrix ghi **tối đa 3 năm** |
-| **Sensitive Data Audit** | Tùy feature/entitlement và loại event; đối chiếu riêng |
-| **ActionTrail / DB engine logs** | Theo service và policy retention riêng |
+| **Flexible Management (basic)** | View logs for the **past 24 hours** per docs |
+| **Stable Change** | Feature matrix states **up to 3 years** |
+| **Security Collaboration** | Feature matrix states **up to 3 years** |
+| **Sensitive Data Audit** | Varies by feature/entitlement and event type; verify separately |
+| **ActionTrail / DB engine logs** | Governed by respective service and retention policies |
 
-**Ba năm trong bảng là phạm vi DMS operation audit do tài liệu 2026 mô tả**, không có nghĩa mọi RDS slow query log, binlog, OS log hay ActionTrail event tự lưu ba năm. Để đáp ứng audit 7 năm, cần xác minh export/archival theo giải pháp tuân thủ được phép; không giả định Console cung cấp tự động.
+**Three years in the table reflects DMS operation audit retention in 2026 docs**, not automatic 3-year retention for RDS slow logs, binlogs, OS logs, or ActionTrail events. For 7-year compliance archives, verify approved log exports/archival pipelines rather than assuming Console retention covers it.
 
-### 22.3. Truy vết sự kiện nghi ngờ
+### 22.3. Tracing a Suspicious Event
 
-Giả sử database chứa PII bị export lúc 10:42. Tìm trong DMS theo:
+Suppose a PII table was exported at 10:42. Search DMS across:
 
-1. **Time window UTC + timezone** và account/instance.
-2. **User identity** (DMS account/RAM/SSO), role, source IP.
-3. **Ticket ID**, approval nodes, request reason và SQL/operation type.
-4. **Data categories** và sensitive fields/rows được query/export.
-5. **Result set/export file size**, watermark và nơi download (nếu log ghi).
-6. **Permission grant/expiry** đang hiệu lực tại thời điểm đó.
-7. **Cross-check native DB/audit/VPC logs** nếu nghi direct access.
-8. **Escalate incident**, không tự xóa/đổi log hay tải dữ liệu mẫu vượt quyền.
+1. **UTC time window + timezone**, account, and instance.
+2. **User identity** (DMS account/RAM/SSO), role, and source IP.
+3. **Ticket ID**, approval nodes, business justification, and SQL/operation type.
+4. **Data categories** and sensitive columns/rows queried or exported.
+5. **Result set / export file size**, watermark, and download source (if logged).
+6. **Active permission grant/expiry** at the time of the event.
+7. **Cross-check native DB/audit/VPC logs** if direct access is suspected.
+8. **Escalate as an incident**—never alter/delete logs or pull unauthorized raw samples.
 
 ### 22.4. Sensitive Data Audit
 
-Tài liệu **Sensitive Data Audit (28/03/2026)** mô tả log entries liên quan các thao tác:
+**Sensitive Data Audit (2026-03-28)** covers events involving:
 
-- SQLConsole query hoặc data change trên sensitive data.
-- SQL result set export.
-- Database export.
-- Regular data change.
+- SQLConsole queries or data edits on sensitive fields.
+- SQL result-set exports.
+- Database exports.
+- Regular data changes.
 
-Log có thể mang operator, feature, event time, database, IP và ticket/task. Không lấy “Sensitive Data Audit không có hit” làm bằng chứng không ai truy cập PII nếu **sensitive classification chưa được cấu hình**, data path nằm ngoài DMS hoặc log retention/feature không hỗ trợ.
+Logs capture operator, feature, event time, database, IP, and ticket/task. Never cite “zero hits in Sensitive Data Audit” as proof nobody viewed PII if **sensitive classification was never configured**, access bypassed DMS, or retention/entitlements were missing.
 
-## 23. Approval workflow chống xung đột trách nhiệm
+## 23. Approval Workflows Preventing Conflicts of Interest
 
-Một quy trình hiệu quả không phải bắt 6 người duyệt mọi SELECT; cần **phân tầng risk theo thao tác và dữ liệu**.
+Effective governance does not force 6 people to approve every `SELECT`; it uses **risk-tiered approvals matching action and data sensitivity**.
 
-| Risk tier | Ví dụ | Approval mẫu |
+| Risk Tier | Example | Sample Approval |
 |---|---|---|
-| **Low** | Query một bảng lab không PII | Owner hoặc auto theo policy |
-| **Medium** | Query masked prod trong hai giờ | Data Owner |
-| **High** | Export cột PII số lượng lớn | Owner → Security → DBA |
-| **Critical** | Delete data prod hoặc DROP table quan trọng | DBA + Owner + change board, backup/restore plan |
-| **Emergency** | Break-glass khi sự cố nghiêm trọng | Incident commander + retrospective review |
+| **Low** | Query a non-PII lab table | Owner or policy auto-approve |
+| **Medium** | 2-hour masked prod Query | Data Owner |
+| **High** | Bulk export of PII columns | Owner → Security → DBA |
+| **Critical** | Delete prod rows or `DROP` critical table | DBA + Owner + change board, backup/restore plan |
+| **Emergency** | Break-glass during major outage | Incident commander + retrospective review |
 
-Đây là **mô hình đề xuất**, không phải approval default của mọi tenant DMS. Trong Security Collaboration, có thể cấu hình approvers bằng **approval nodes/templates**. Default approver theo mode/owner phải kiểm chứng trên instance cụ thể.
+This is a **recommended model**, not default behavior on every DMS tenant. In Security Collaboration, configure approvers via **approval nodes/templates**, and verify default approvers on your exact instance.
 
-### 23.1. Mẫu Owner → DBA
+### 23.1. Owner → DBA Pattern
 
-- **Owner:** thao tác có hợp lý về nghiệp vụ? Dữ liệu đúng scope/PII classification chưa?
-- **DBA:** query plan, locks, replication lag, affected rows, rollback, backup readiness?
-- **Security:** raw data export, cross-region transfer, DLP, retention có được phép?
-- **Requester:** sau approve chỉ chạy đúng SQL/parameters được duyệt trong change window.
-- **Auditor:** kiểm tra bằng chứng và ngoại lệ sau triển khai.
+- **Owner:** Is this action business-justified? Are data scope and PII classification accurate?
+- **DBA:** Are query plans, locks, replication lag, affected rows, rollback, and backups ready?
+- **Security:** Are raw exports, cross-region transfers, DLP, and retention compliant?
+- **Requester:** Post-approval, executes solely the approved SQL/parameters inside the change window.
+- **Auditor:** Audits evidence and exceptions post-execution.
 
-### 23.2. Không tự duyệt change của chính mình
+### 23.2. Never Self-Approve Your Own High-Risk Change
 
-Trong production nên tránh một user vừa:
+In production, prevent a single user from simultaneously:
 
-1. Xin Change trên bảng sensitive.
-2. Là Data Owner tự duyệt.
-3. Là DBA thực thi.
-4. Có quyền xóa audit.
+1. Requesting `Change` on sensitive tables.
+2. Acting as Data Owner to self-approve.
+3. Acting as DBA to execute.
+4. Holding permission to purge audit logs.
 
-Cần separation-of-duties theo quy định công ty, unique identities và audit. DMS có thể cấu hình approval chain; hệ thống quản trị doanh nghiệp cần thiết kế tránh việc một người nắm mọi quyền.
+Enforce separation of duties via company policy, distinct identities, and audit trails. Configure DMS approval chains alongside enterprise governance so no individual accumulates unchecked control.
 
-### 23.3. Thay đổi do CI/CD
+### 23.3. CI/CD-Driven Changes
 
-Schema migrations từ CI/CD có thể chạy qua DMS tickets/automation **nếu sản phẩm và tổ chức hỗ trợ**, hoặc qua pipeline có change approval và DB service role. Không tự kết luận mọi script Flyway/Liquibase đều đi qua DMS; nếu app trực tiếp kết nối RDS thì vẫn cần native DB grants, controlled secrets, approvals, provenance và audit.
+Schema migrations from CI/CD can flow through DMS tickets/automation **where supported by product and org policy**, or through change-approved pipelines using scoped DB service roles. Never assume every Flyway/Liquibase script automatically passes through DMS; direct RDS connections still need native DB grants, managed secrets, approvals, provenance, and auditing.
 
-## 24. JIT access, time-bounded grants và giảm standing privileges
+## 24. JIT Access, Time-Bounded Grants, and Shrinking Standing Privileges
 
-### 24.1. Vì sao quyền đứng vĩnh viễn nguy hiểm?
+### 24.1. Why Permanent Standing Privileges Are Dangerous
 
-Một nhân viên on-call mỗi tháng chỉ điều tra ba incident nhưng được Query toàn bộ production 365 ngày có thể trở thành nguồn rủi ro nếu account bị chiếm. DMS cho phép **validity period** và expiry với những loại permission/hosting/mode được hỗ trợ; quyền có thể tự bị thu hồi sau mốc hết hạn.
+An on-call engineer handling three incidents a month yet holding permanent `Query` across all production tables for 365 days exposes massive blast radius if compromised. DMS supports **validity periods** and automatic expiration across supported permissions/hosting/modes.
 
-**Just-in-time (JIT) access**:
+**Just-in-Time (JIT) access:**
 
-1. Không có standing production data rights khi không làm nhiệm vụ.
-2. Mở ticket xin scope tối thiểu theo incident/change.
-3. Owner/DBA duyệt trong đúng thời hạn.
-4. DMS grant cho phép query/ticket.
-5. Sau nhiệm vụ, revoke sớm, đối chiếu audit và đóng ticket.
+1. Zero standing production data access off-duty.
+2. Open a minimal-scope ticket tied to an incident/change.
+3. Owner/DBA approves strictly for the needed duration.
+4. DMS grants scoped query/ticket access.
+5. Once resolved, revoke early, verify audits, and close the ticket.
 
-### 24.2. Giới hạn time window không thay query scope
+### 24.2. Time Windows Do Not Replace Scope Limits
 
-Một quyền `Change` toàn instance 15 phút vẫn có thể phá rất nhiều dữ liệu. Cần kết hợp **scope bảng/cột, SQL rules, row thresholds, approval, backup và query review**; expiry chỉ giảm **thời gian phơi bày**, không thay các kiểm soát khác.
+A 15-minute instance-wide `Change` grant can still wipe critical tables. Combine **table/column scoping, SQL rules, row caps, approvals, backups, and query reviews**; expiration limits **exposure duration**, never substituting for narrow scope.
 
-### 24.3. Permission review cadence
+### 24.3. Permission Review Cadence
 
-| Tần suất | Kiểm tra |
+| Frequency | Check |
 |---|---|
-| Mỗi ngày | Expired access chưa revoke, orphaned tickets, high-risk SQL executions |
-| Mỗi tuần | Standing prod Query/Change/Export grants và unusual export |
-| Mỗi tháng | Users chuyển team, unused permissions, Owner/DBA assignments |
-| Mỗi quý | SSO/RAM/DMS parity, native DB accounts, masking và metadata visibility |
-| Sau sự cố | Temporary escalation grants, all related audit events và restore plans |
+| Daily | Unrevoked expired grants, orphaned tickets, high-risk SQL runs |
+| Weekly | Standing prod Query/Change/Export grants and anomalous exports |
+| Monthly | Team transfers, unused grants, Owner/DBA assignments |
+| Quarterly | SSO/RAM/DMS parity, native DB accounts, masking, metadata visibility |
+| Post-incident | Temporary escalation grants, related audits, restore readiness |
 
-Không đặt automation tự động **thu hồi quyền ứng dụng đang dùng** mà không xác minh dependency; xác định rõ user permissions và machine identities để tránh outage.
+Never deploy automation that blindly **revokes live application service accounts** without dependency checks; separate human user permissions from machine identities to prevent outages.
 
-## 25. Giải quyết xung đột quyền RAM và DMS
+## 25. Resolving RAM and DMS Permission Conflicts
 
-### 25.1. “Tôi có RAM AdministratorAccess mà vẫn không sửa được bảng”
+### 25.1. “I Have RAM `AdministratorAccess` Yet Cannot Edit a Table”
 
-Nguyên nhân có thể là:
+Possible causes:
 
-- RAM permission xác thực tài khoản/cho gọi cloud API, nhưng DMS **system role/resource permission** vẫn thiếu.
-- Security Hosting chưa bật hoặc instance đã bật metadata access control.
-- DMS security rule yêu cầu Change ticket/approval.
-- Native DB account thiếu UPDATE/ALTER.
-- Sensitive row/column permission thiếu.
-- Instance network/whitelist và password-free setup không khớp.
+- RAM authorizes cloud APIs, yet DMS **system roles or resource permissions** are missing.
+- Security Hosting is off, or metadata access control hides the instance.
+- A DMS security rule requires a Change ticket/approval.
+- The native DB backend account lacks `UPDATE`/`ALTER`.
+- Sensitive row/column permission is missing.
+- Instance network/whitelists or password-free config mismatches.
 
-**Không dùng thử bằng cách mở public IP và tạo root DB account.** Nhờ admin/DBA điều tra từng lớp.
+**Never debug by opening public IPs or creating root DB accounts.** Have admins/DBAs isolate the exact layer.
 
-### 25.2. “DMS nói không có Query, nhưng RAM user vẫn làm được”
+### 25.2. “DMS Denies `Query` Yet the RAM User Still Gets Through”
 
-Tài liệu **Permissions (02/09/2026)** ghi nhận DMS kiểm tra fine-grained permissions rồi RAM verification theo cấu hình. Nếu user có RAM permissions rộng, hành vi có thể lệch ma trận DMS mong muốn. Hướng xử lý:
+**Permissions (2026-09-02)** notes DMS checks fine-grained permissions then falls back to RAM verification depending on settings. Overly broad RAM policies can therefore break intended DMS boundaries. Steps:
 
-1. Xác minh đường truy cập là **DMS SQLConsole/secure proxy** hay JDBC trực tiếp.
-2. Kiểm tra DMS control mode, security hosting, metadata access và permission entries.
-3. Kiểm tra RAM policy của user, tránh wildcard admin.
-4. Security team đánh giá **RAM permission verification** setting theo tài liệu.
-5. Test positive/negative cases với **hai tài khoản khác nhau** trên lab.
-6. Thu hẹp permissions ở RAM và DMS; không chỉnh global setting production chưa duyệt.
+1. Identify whether the path is **DMS SQLConsole/secure proxy** or direct JDBC.
+2. Inspect DMS control mode, Security Hosting, metadata access, and permission entries.
+3. Audit the user’s RAM policies and eliminate wildcard admin grants.
+4. Security team evaluates the **RAM permission verification** setting per docs.
+5. Verify positive/negative cases using **two separate test accounts** in a lab.
+6. Tighten both RAM and DMS permissions—never flip global prod settings without approval.
 
-### 25.3. “Tôi không tìm thấy database để xin quyền”
+### 25.3. “I Cannot Find the Database to Request Access”
 
-Có thể:
+Possible causes:
 
-- Metadata access control ẩn instance/database.
-- User Access Control chặn submit permission request.
-- Database chưa được register/sync dictionary.
-- User ở sai DMS tenant/account/region.
-- Search scope/instance status bị filter.
-- User bị disable hoặc expired.
+- Metadata access control hides the instance/database.
+- User Access Control blocks submitting new permission requests.
+- Database wasn't registered or dictionary metadata wasn't synced.
+- User logged into the wrong DMS tenant/account/region.
+- Search filters or instance status hide it.
+- User account is disabled or expired.
 
-Mở ticket cho **resource owner/DMS Admin**, không mượn tài khoản khác để tra tên resource bị bảo vệ.
+Open a ticket with the **resource owner/DMS Admin**—never borrow someone else’s account to search protected resource names.
 
-## 26. Sự cố thực tế và quy trình phản ứng
+## 26. Real-World Incidents and Response Procedures
 
-### 26.1. Tình huống A — Query production trả cột PII dưới dạng cleartext
+### 26.1. Incident A — Production Query Returns Cleartext PII
 
-1. Dừng chia sẻ kết quả, không copy PII vào chat/ticket.
-2. Ghi nhận identity, time, instance, SQL operation ID và scope.
-3. Kiểm tra Sensitive Data Protection có bật không, cột được classify mức nào, masking algorithm hiệu lực trên đường này.
-4. Kiểm tra column-level permissions và TTL của user.
-5. Kiểm tra Query path là DMS SQLConsole hay direct JDBC.
-6. Security Owner đánh giá data exposure và yêu cầu remediation.
-7. Sửa classification/masking/permissions theo **change approval**, test với user không quyền.
-8. Lưu audit evidence an toàn và thực hiện incident report theo compliance.
+1. Stop sharing results; never paste PII into chat or tickets.
+2. Record user identity, timestamp, instance, SQL operation ID, and scope.
+3. Check if Sensitive Data Protection is enabled, column classification level, and active masking algorithms on that path.
+4. Inspect column-level grants and TTL.
+5. Confirm whether the query ran via DMS SQLConsole or direct JDBC.
+6. Security Owner assesses exposure and directs remediation.
+7. Fix classification/masking/grants under **change approval** and test with an unprivileged account.
+8. Securely archive audit evidence and file compliance incident reports.
 
-### 26.2. Tình huống B — Developer đã được Query nhưng export 1 triệu rows
+### 26.2. Incident B — Developer Holding `Query` Exports 1 Million Rows
 
-Nếu export qua **SQLConsole result set**, DMS **Export permission có thể không phải cổng chặn**. Điều tra SQLConsole export rules, row limits, sensitive policies, data audit; nếu export qua ticket, kiểm tra approval template và data watermark. Không chỉ thu hồi Export permission rồi coi sự cố được giải quyết.
+If exported via **SQLConsole result set**, DMS **Export permission may not block it**. Audit SQLConsole export rules, row limits, sensitive policies, and data audits; if exported via ticket, inspect approval templates and watermarks. Never assume revoking Export permission alone fixes the gap.
 
-### 26.3. Tình huống C — UPDATE bị duyệt nhưng ảnh hưởng 200.000 rows
+### 26.3. Incident C — Approved `UPDATE` Affects 200,000 Rows
 
-- Nếu phát hiện trong precheck: **No-Go**, sửa WHERE, benchmark plan và scope, review lại.
-- Nếu đã execute: freeze dependent writes nếu cần, lập incident ticket và DBA kiểm tra backup/rollback evidence.
-- DMS rollback ticket có thể hữu ích khi SQL/data state phù hợp, nhưng transaction khác có thể đã thay đổi rows sau đó.
-- Cần **RDS PITR/restore drill** cho những trường hợp rollback SQL không khôi phục được trạng thái đúng.
-- Không thực thi mass UPDATE “đảo lại” trên production dựa vào phỏng đoán.
+- Caught in precheck: **No-Go**, tighten `WHERE`, benchmark plans/scope, re-review.
+- Already executed: freeze dependent writes if needed, raise an incident, and inspect backups/rollback evidence with DBAs.
+- DMS rollback tickets help where SQL/data state permits, yet concurrent transactions may have modified rows since.
+- Run **RDS PITR/restore drills** when undo SQL cannot cleanly restore consistency.
+- Never run ad-hoc mass “undo `UPDATE`s” on production based on guesswork.
 
-### 26.4. Tình huống D — DMS ticket Approved nhưng operation vẫn bị deny
+### 26.4. Incident D — DMS Ticket Approved Yet Operation Still Denied
 
-Những nguyên nhân thường gặp:
+Common causes:
 
-- Ticket chỉ cho **Query**, user đang submit **Change**.
-- Scope instance/database/table không khớp target.
-- Validity window đã hết.
-- Một sensitive column/row yêu cầu quyền riêng.
-- Security rule SQLConsole khác rule ticket.
-- DB backend account hoặc network không đủ quyền.
-- Ticket được duyệt nhưng execution stage còn scheduled/pending.
-- SQL/engine không hỗ trợ statement hoặc bị lock/time out.
+- Ticket granted **`Query`** while user attempts **`Change`**.
+- Instance/database/table scope mismatches the target.
+- Validity window already expired.
+- A sensitive column/row requires separate authorization.
+- SQLConsole security rules differ from ticket rules.
+- Backend DB account or network lacks privileges.
+- Ticket is approved yet still awaiting its scheduled execution window.
+- Statement unsupported by engine or hit locks/timeouts.
 
-Điều tra audit và error details; không chỉnh lại approval rule để “bỏ qua kiểm soát” khi chưa rõ nguyên nhân.
+Inspect audit logs and exact errors rather than loosening approval rules blindly.
 
-## 27. Observability và báo cáo quản trị quyền
+## 27. Observability and Permission Governance Reporting
 
-### 27.1. Dashboard governance cần những chỉ số gì?
+### 27.1. Key Governance Dashboard KPIs
 
-| KPI | Ý nghĩa | Cách dùng |
+| KPI | Meaning | Actionable Use |
 |---|---|---|
-| **Active standing prod grants** | Quyền dài hạn có nguy cơ lớn | Giảm theo owner và environment |
-| **Expiring grants within 7 days** | Lên kế hoạch thu hồi/gia hạn | Không gia hạn tự động vô thời hạn |
-| **JIT permission usage ratio** | Bao nhiêu access theo thời hạn | Phân biệt incident và thường xuyên |
-| **Permission tickets: pending SLA** | Approval bottlenecks | Owner/DBA coverage và escalation |
-| **High-risk SQL attempts blocked** | Control effectiveness | Test rule, điều tra intent |
-| **High-risk SQL executed** | Những thao tác thực sự đã chạy | Change review và postcheck |
-| **Sensitive plaintext views** | Nhu cầu hoặc rò rỉ PII | Alert theo unusual users/times |
-| **Data export size/rows/user** | Data exfiltration indicator | Review watermark/retention |
-| **Failed native logons** | Credential/network drift hoặc dò quyền | Kiểm tra DMS whitelist/TLS |
-| **Operations without ticket correlation** | Bypass/rogue changes | Native DB audit cross-check |
+| **Active standing prod grants** | Long-lived high-risk access | Drive down by owner and environment |
+| **Grants expiring within 7 days** | Upcoming revocations/renewals | Prevent automatic indefinite extensions |
+| **JIT permission ratio** | Share of time-bounded grants | Distinguish incident access from standing roles |
+| **Pending permission ticket SLA** | Approval bottlenecks | Fix Owner/DBA coverage and escalations |
+| **Blocked high-risk SQL** | Rule enforcement effectiveness | Tune rules and investigate intent |
+| **Executed high-risk SQL** | High-impact mutations actually run | Post-change review and verification |
+| **Sensitive plaintext views** | Legitimate need vs. PII exposure | Alert on unusual users/hours |
+| **Export volume / rows / user** | Exfiltration indicator | Audit watermarks and retention |
+| **Failed native logons** | Credential/network drift or probing | Check DMS whitelists and TLS |
+| **Unticketed DB operations** | Bypass / rogue changes | Cross-check native DB audits |
 | **Unused owners/permissions** | Access creep | Quarterly recertification |
-| **Cost per DMS control mode** | FinOps | Xác định idle billable instances |
+| **Cost per DMS control mode** | FinOps | Identify idle billable instances |
 
-**Một số KPI không được DMS cung cấp sẵn** như dashboard mặc định; cần tổng hợp logs/reports qua các API/exports có quyền, theo khả năng và retention của tenant. Không bịa có một API cung cấp tất cả counters.
+**Not all KPIs are built-in DMS dashboard counters**; aggregate logs/reports via authorized APIs/exports within tenant retention and capabilities. Never invent non-existent API metrics.
 
-### 27.2. Cách chuẩn hóa audit event
+### 27.2. Standardizing Audit Events
 
-Một bản ghi audit nội bộ có thể chuẩn hóa:
+An internal normalized audit record might look like:
 
 ~~~json
 {
@@ -1096,39 +1096,39 @@ Một bản ghi audit nội bộ có thể chuẩn hóa:
 }
 ~~~
 
-**Đây là JSON minh họa**, không phải schema log chuẩn hoặc kết quả thực từ DMS. Khi trích xuất audit thật, dùng các fields có sẵn và bảo vệ IP/username/database names theo nội quy; **không log SQL raw nếu có literal secrets/PII**.
+**Illustrative JSON only**, not an official DMS log schema or live output. When extracting real logs, mask IPs/usernames/DB names per policy and **never log raw SQL carrying literal secrets or PII**.
 
-### 27.3. Alert workflow
+### 27.3. Alert Triage
 
-- **P0:** Export PII không được phép, role admin tăng đột ngột, thao tác trên payroll không có ticket.
-- **P1:** High-risk DML bị chặn nhiều lần, abnormal large exports.
-- **P2:** Permission expiry không đúng kỳ vọng, audit feed thiếu, masking regression.
-- **P3:** Stale owner, orphaned users và invoice anomaly.
+- **P0:** Unauthorized PII export, sudden admin role escalation, unticketed queries on payroll tables.
+- **P1:** Repeatedly blocked high-risk DML, abnormally large exports.
+- **P2:** Grants failing to expire on schedule, missing audit feeds, masking regressions.
+- **P3:** Stale owners, orphaned users, billing anomalies.
 
-Alert có thể đến hệ giám sát/SLS/CloudMonitor/IM theo kiến trúc, nhưng phải phân tích **false positives** và quyền người nhận để không lộ dữ liệu nhạy cảm trong thông báo.
+Route alerts via SLS/CloudMonitor/IM as architected while tuning **false positives** and restricting alert-recipient permissions so notifications never leak sensitive payloads.
 
-## 28. Chi phí DMS và FinOps
+## 28. DMS Cost and FinOps
 
-DMS **không chỉ có một SKU**; phí có thể tách **control mode**, **Sensitive Data Protection**, Data+AI và tính năng khác. Theo tài liệu **Billable Items (24/08/2026)**:
+DMS **is not a single flat SKU**; pricing splits across **control modes**, **Sensitive Data Protection**, Data+AI, and add-ons. Per **Billable Items (2026-08-24)**:
 
-| Product/mode | Đơn giá tham khảo 2026 | Ghi chú |
+| Product / Mode | 2026 Reference Unit Rate | Notes |
 |---|---:|---|
-| **Flexible Management** | Miễn phí control mode | Giới hạn tính năng/audit |
-| **Stable Change pay-as-you-go** | **USD 1/instance/day** | Theo số instances và duration đã mua |
-| **Security Collaboration pay-as-you-go** | **USD 2/instance/day** | Custom governance/audit |
-| **Sensitive Data Protection pay-as-you-go** | **USD 1,56/instance/day** | SKU riêng, có thể dùng với các modes khác |
-| **Security Hosting** | Miễn phí theo FAQ 2026 | Không thay phí control mode/feature khác |
-| **Subscription** | Bảng giá theo quota gói | Không dùng trực tiếp đơn giá paygo cho subscription |
+| **Flexible Management** | Free control mode | Feature and audit caps apply |
+| **Stable Change pay-as-you-go** | **USD 1/instance/day** | By instance count and duration |
+| **Security Collaboration pay-as-you-go** | **USD 2/instance/day** | Custom governance and audit |
+| **Sensitive Data Protection pay-as-you-go** | **USD 1.56/instance/day** | Separate SKU, usable alongside modes |
+| **Security Hosting** | Free per 2026 FAQ | Does not waive control-mode/feature fees |
+| **Subscription** | Tiered package quotas | Do not apply paygo unit prices directly to subscriptions |
 
-**Các giá trên là snapshot công bố, không phải báo giá cho account**, chưa gồm taxes, credits, backend RDS/PolarDB, SLS hoặc các tài nguyên liên quan. DMS tài liệu 2026 mô tả pay-as-you-go/subscription **không hoán đổi deduction trực tiếp** giữa products có billing methods khác nhau; khi muốn đổi cần đọc unsubscription/re-purchase policy.
+**Published prices are reference snapshots, not live account quotes**, excluding taxes, credits, backend RDS/PolarDB, SLS, and related services. 2026 DMS docs note pay-as-you-go and subscription **cannot swap credits directly across billing methods**; review unsubscription/repurchase rules before switching.
 
-### 28.1. Ví dụ dự toán đơn giản
+### 28.1. Simple Estimation Example
 
-Doanh nghiệp quản lý:
+Suppose an enterprise manages:
 
-- **8 instances** dùng Security Collaboration trong **30 ngày**.
-- **3 instances** trong số đó cần thêm Sensitive Data Protection.
-- Giả định tất cả dùng **pay-as-you-go**, không có discount/credit/tax.
+- **8 instances** under Security Collaboration for **30 days**.
+- **3 of those instances** also enable Sensitive Data Protection.
+- Assume **pay-as-you-go**, ignoring discounts/credits/taxes.
 
 \[
 C_{\mathrm{collab}}=8\times30\times2=480\ \mathrm{USD}
@@ -1142,81 +1142,81 @@ C_{\mathrm{sensitive}}=3\times30\times1.56=140.40\ \mathrm{USD}
 C_{\mathrm{DMS\ estimate}}=\boxed{620.40\ \mathrm{USD}}
 \]
 
-Đây chỉ là **giá DMS features theo mô hình giả định**; còn RDS instance compute/storage, backup/PITR, query network, data export storage/log retention, staffing và các sản phẩm khác. Với số lượng instances lớn hoặc usage dài hạn, so với **subscription plans/quota tiers** sẽ có kết quả khác.
+This covers **hypothetical DMS feature fees only**; add RDS compute/storage, backups/PITR, networking, export storage/log retention, staffing, and supporting tools. At large fleet sizes or multi-year terms, **subscription plans/quota tiers** yield different math.
 
-### 28.2. Kiểm soát bill sau migration/onboarding
+### 28.2. Controlling Bills Post-Onboarding
 
-- Xem **DMS Order Management** theo control mode, instance count, period, product.
-- Kiểm tra instance đã **Disabled/Abnormal** nhưng vẫn nằm trong quota tính tiền theo tài liệu pricing.
-- Khi xóa DMS record, xác nhận **Delete** thực sự và consequences đối với audit/ownership.
-- Đừng vì tối ưu phí mà hạ production từ Security Collaboration về Flexible nếu mất compliance controls.
-- Tag instances/team, xác định chargeback cost center, kiểm tra paid Sensitive Data Protection còn cần trên những instances nào.
-- So giá subscription/paygo theo **cùng horizon**, cộng nhân lực/ops và rủi ro dữ liệu.
+- Audit **DMS Order Management** by control mode, instance count, period, and SKU.
+- Check instances marked **Disabled/Abnormal** that still consume billable quotas per pricing rules.
+- When removing DMS entries, verify true **Delete** behavior and impact on audits/ownership.
+- Never downgrade production from Security Collaboration to Flexible solely to save a few dollars if compliance controls vanish.
+- Tag instances/teams, track cost-center chargebacks, and confirm which instances genuinely need paid Sensitive Data Protection.
+- Compare subscription vs. paygo over **identical horizons**, factoring ops labor and breach risk.
 
-### 28.3. TCO của quản trị dữ liệu
+### 28.3. Data Governance TCO
 
-**Total Cost of Ownership (TCO)** không chỉ là khoản DMS trên hóa đơn: 
+**Total Cost of Ownership (TCO)** extends beyond the DMS invoice:
 
 \[
 TCO_{\mathrm{data\ governance}}=C_{\mathrm{DMS\ licensing}}+C_{\mathrm{DB\ native\ resources}}+C_{\mathrm{audit\ storage}}+C_{\mathrm{operations}}+C_{\mathrm{risk\ remediation}}
 \]
 
-Một policy không có audit/approval có thể rẻ hơn lúc mua, nhưng sự cố xuất dữ liệu trái phép hoặc UPDATE sai có thể khiến **chi phí điều tra và khôi phục** lớn hơn nhiều. Ngược lại, gắn Security Collaboration cho mọi sandbox không có nhu cầu thực cũng gây lãng phí. Tối ưu theo **risk classification, scope hệ thống, thời hạn và evidence phải lưu**, rồi so cùng một mức bảo vệ để không lấy phương án thiếu kiểm soát làm chuẩn giá.
+Skipping audits and approvals looks cheap upfront until one unauthorized data dump or bad `UPDATE` triggers **far higher forensic and recovery costs**. Conversely, enabling Security Collaboration on disposable sandboxes wastes money. Optimize by **risk classification, scope, duration, and audit obligations** across equal security baselines.
 
-## 29. Lab 1 — Thiết kế quyền DMS cho hệ thống đơn hàng
+## 29. Lab 1 — Designing DMS Permissions for an Orders Platform
 
-**Mục tiêu:** thiết kế permission matrix, approval path và time limits. Đây là bài **tabletop**, không tạo users hoặc cấp quyền thật.
+**Objective:** design a permission matrix, approval chain, and time bounds. This is a **tabletop** exercise—do not create live users or grants.
 
-### Bối cảnh
+### Context
 
-- `rds-orders-prod` có database `orders` và các bảng `orders`, `order_items`, `payments`, `customers`.
-- `rds-orders-test` chứa test data không PII.
-- Team có developer, support on-call, DBA, Security, finance analyst, auditor.
-- Production yêu cầu 2 người duyệt mọi Change; cột `phone`, `address`, `payment_token` nhạy cảm.
-- On-call cần điều tra 20 order IDs trong 2 giờ.
-- Finance cần doanh thu aggregate theo ngày, không cần danh sách khách hàng.
+- `rds-orders-prod` holds database `orders` with `orders`, `order_items`, `payments`, and `customers`.
+- `rds-orders-test` holds non-PII test data.
+- Roles: developer, on-call support, DBA, Security, finance analyst, auditor.
+- Production mandates two approvers for every Change; `phone`, `address`, and `payment_token` are sensitive.
+- On-call needs to investigate 20 order IDs for 2 hours.
+- Finance needs daily revenue aggregates without customer lists.
 
-### Phần A — Điền ma trận
+### Part A — Complete the Matrix
 
-| Persona | Resource | Quyền yêu cầu | Sensitive columns | Thời hạn | Approver |
+| Persona | Resource | Requested Right | Sensitive Columns | Duration | Approver |
 |---|---|---|---|---|---|
-| Developer | TEST `orders.order_items` | Query/Change | Không chứa PII | 7 ngày | Test Owner |
-| Support on-call | PROD `orders.order_status` | Query | Masked | 2 giờ | Owner/DBA theo policy |
-| Finance | PROD masked aggregate view | Query | Không cleartext | 30 ngày | Data Owner |
-| DBA migration | PROD schema | Change qua ticket | N/A | Change window | Owner/DBA + change board |
-| External vendor | TEST masked data | Query có thời hạn | Masked | 1 ngày | Security + Owner |
-| Auditor | DMS audit reports | Audit view | Không raw PII | 7 ngày | Security |
+| Developer | TEST `orders.order_items` | Query/Change | Zero PII | 7 days | Test Owner |
+| Support on-call | PROD `orders.order_status` | Query | Masked | 2 hours | Owner/DBA per policy |
+| Finance | PROD masked aggregate view | Query | No cleartext | 30 days | Data Owner |
+| DBA migration | PROD schema | Change via ticket | N/A | Change window | Owner/DBA + change board |
+| External vendor | TEST masked data | Time-bound Query | Masked | 1 day | Security + Owner |
+| Auditor | DMS audit reports | Audit view | No raw PII | 7 days | Security |
 
-Nhiệm vụ: chỉ ra tại sao **Instance-level Query** không phù hợp với on-call; tại sao **Export** không nên gắn cho finance nếu chỉ dashboard; khi nào cần explicit sensitive-column permission.
+Task: explain why **instance-level Query** fails least privilege for on-call; why **Export** should be withheld from finance for dashboard-only work; and when explicit sensitive-column permissions apply.
 
-### Phần B — Trường hợp đặc biệt
+### Part B — Edge Cases
 
-1. Developer có `Query` nhưng tải được SQL result set: kiểm soát nào còn thiếu?
-2. User có RAM Admin mà DMS Query denied: phải kiểm tra những lớp nào?
-3. Finance analyst thấy bảng `payments` trên search dù không có quyền: metadata access control có giải quyết không?
-4. Support đã hết hạn ticket 2 giờ nhưng native DB credential vẫn hoạt động: xử lý offboarding/secret/network thế nào?
-5. Owner bị nghỉ việc, các ticket pending không ai duyệt: cần chuyển ownership ra sao?
+1. A developer holding `Query` exports a SQL result set: which control is missing?
+2. A user holds RAM Admin yet DMS Query fails: which layers need checking?
+3. A finance analyst sees `payments` in search despite having no permission: does metadata access control fix this?
+4. Support’s 2-hour ticket expired yet native DB credentials still work: how do offboarding/secrets/network fix it?
+5. An Owner left the company leaving pending tickets unapproved: how do you transfer ownership?
 
-### Tiêu chí đạt
+### Pass Criteria
 
-- Chỉ rõ **DMS permission + DB native grant + network**.
-- Không bỏ quên **query result set export loophole**.
-- Thể hiện **Sensitive Data Protection và masking** đúng scope.
-- Có expiry, revocation, owner và audit plan.
-- Không yêu cầu RAM AdministratorAccess hoặc shared DB root để thao tác.
+- Explicitly addresses **DMS permissions + native DB grants + networking**.
+- Covers the **SQLConsole result-set export loophole**.
+- Applies **Sensitive Data Protection and masking** accurately.
+- Includes expiry, revocation, owners, and audit trails.
+- Never requires RAM `AdministratorAccess` or shared DB root.
 
-## 30. Lab 2 — Tabletop duyệt thay đổi SQL nguy cơ cao
+## 30. Lab 2 — Tabletop Review of a High-Risk SQL Change
 
-**Mục tiêu:** thiết kế một Data Change ticket có đầy đủ điều kiện phòng lỗi, không thực thi DML.
+**Objective:** design a fail-safe Data Change ticket without executing DML.
 
-### Bối cảnh
+### Context
 
-Một đơn hàng `order_id=1001` đang ở `PENDING` nhưng đã hoàn tất thanh toán. Cần sửa trạng thái sang `PAID` sau khi Payment Service và ledger xác minh. DBA đề xuất SQL Update.
+Order `order_id=1001` sits in `PENDING` despite completed payment. After Payment Service and ledger verification, status must become `PAID`. A DBA proposes an `UPDATE`.
 
-### 30.1. Câu SELECT precheck an toàn
+### 30.1. Safe Precheck `SELECT`
 
 ~~~sql
--- Chỉ được chạy trên môi trường LAB có bảng giả và quyền Query.
+-- Run ONLY in a LAB environment with synthetic tables and Query grants.
 SELECT order_id, status, version, updated_at
 FROM orders_lab.order_status
 WHERE order_id = 1001
@@ -1224,14 +1224,14 @@ WHERE order_id = 1001
 LIMIT 2;
 ~~~
 
-**Không thực hiện UPDATE từ bài học**. Với production, update còn cần xác minh liên kết payment transaction, lịch sử order events, concurrency/version và idempotency; một lệnh đổi status không thể thay quyết định nghiệp vụ đã được phê duyệt.
+**Do not execute `UPDATE` from this guide.** Production edits require verifying payment transaction links, order event history, optimistic concurrency/versions, and idempotency—one status flip never substitutes for an approved business reconciliation.
 
-### 30.2. Mẫu change request
+### 30.2. Sample Change Request
 
 ~~~yaml
-# Mẫu review, KHÔNG phải payload API hay DMS security DSL chính thức.
+# Review template; NOT an official API payload or DMS security DSL.
 ticket_type: "DATA_CHANGE"
-business_case: "Sửa trạng thái order demo sau xác nhận payment"
+business_case: "Update demo order status after payment confirmation"
 target:
   environment: "STAGING"
   database: "orders_lab"
@@ -1254,23 +1254,23 @@ postcheck:
   - "API p95/error rate within SLO"
 ~~~
 
-### 30.3. Điều kiện Go/No-Go
+### 30.3. Go/No-Go Criteria
 
-| Check | Go nếu | No-Go nếu |
+| Check | Go If | No-Go If |
 |---|---|---|
-| Business validation | Ledger và order state khớp | Chưa biết payment thực sự thành công |
-| SQL scope | Target đúng 1 order/tenant | WHERE thiếu/affected rows sai |
-| Approval | Owner và DBA đã duyệt | Requester tự bypass approval |
-| Backup/rollback | Phục hồi tested trên staging | Không có backup/PITR hoặc transaction rủi ro |
-| Change window | Đúng giờ, on-call/monitoring ready | Đang có incident hoặc deployment xung đột |
-| Post-check | DB + app invariants đúng | HTTP 500/error budget vượt |
-| Audit | Ticket, actor, SQL fingerprint, evidence đủ | Không có traceability |
+| Business validation | Ledger and order state align | Payment confirmation unverified |
+| SQL scope | Targets exact 1 order/tenant | Missing `WHERE` / wrong affected count |
+| Approval | Owner and DBA signed off | Requester bypassed approvals |
+| Backup/rollback | Recovery tested on staging | No backup/PITR or risky tx |
+| Change window | Inside window, on-call/monitoring ready | Active outage or conflicting deploy |
+| Post-check | DB + app invariants pass | HTTP 500s / error budget breached |
+| Audit | Ticket, actor, SQL fingerprint, evidence complete | Missing traceability |
 
-Nếu SQL UPDATE thực tế trả **affected_rows=0** (người khác đã sửa hoặc row không còn `PENDING`), không tự chạy lại với WHERE rộng hơn; dừng và đối chiếu business state.
+If the `UPDATE` returns **`affected_rows=0`** (someone already changed it or status left `PENDING`), never widen `WHERE` and retry blindly—stop and reconcile business state.
 
-## 31. Lab 3 — Điều tra quyền và audit theo giả lập
+## 31. Lab 3 — Simulated Permission and Audit Investigation
 
-Một kiểm toán viên nhận thông tin:
+An auditor receives an alert:
 
 ~~~json
 {
@@ -1291,155 +1291,155 @@ Một kiểm toán viên nhận thông tin:
 }
 ~~~
 
-Đây là **dữ liệu giả**, không phải DMS log chính thức. Hãy lập danh sách kiểm tra:
+This is **synthetic data**, not a real DMS log. Build an investigation checklist:
 
-1. Query permission có hiệu lực tại thời điểm event?
-2. Vì sao không có Export permission nhưng result set vẫn được tải?
-3. SQLConsole security rule có cho result-set export không?
-4. Cột PII được classify/mask chưa? Có sensitive-column grant không?
-5. Có watermark hoặc download artifact audit không?
-6. Ai duyệt access, là Owner hay DBA?
-7. Có direct DB access ngoài DMS không?
-8. Có cần revoke quyền, reset password, khóa endpoint hoặc gửi security incident?
-9. Operation audit retention mode có đủ chứa mốc cần điều tra?
-10. Có cách ngăn tái diễn mà không làm hỏng luồng support hợp lệ?
+1. Was `Query` active at the event timestamp?
+2. Why could a result set be exported without `Export` permission?
+3. Did SQLConsole security rules permit result-set exports?
+4. Were PII columns classified/masked? Did the user hold sensitive-column grants?
+5. Do watermarks or download artifact audits exist?
+6. Who approved access—Owner or DBA?
+7. Does direct non-DMS DB access exist?
+8. Should permissions be revoked, passwords rotated, endpoints blocked, or a security incident opened?
+9. Does the tenant's operation audit retention cover the investigation window?
+10. How do we prevent recurrence without breaking legitimate support workflows?
 
-**Kết quả mong đợi:** timeline chính xác, nguyên nhân có bằng chứng, containment và remediation, không tự kết luận “DMS bị bypass” chỉ vì thiếu Export permission.
+**Expected output:** accurate timeline, evidence-backed root cause, containment, and remediation—never jumping to “DMS was hacked” simply because `Export` permission was absent.
 
-## 32. Troubleshooting theo triệu chứng
+## 32. Troubleshooting by Symptom
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Không đăng nhập DMS | RAM/SSO tenant mismatch hoặc user chưa register | Account, tenant, SSO, role |
-| Không thấy instance | Metadata access control, tenant, instance chưa register | Owner/Admin và instance list |
-| Không xin được quyền mới | User Access Control ngăn request | Permission policy và owner workflow |
-| Chỉ có Instance-Login | Security Hosting disabled | Hosting status/control mode |
-| Đã bật Hosting nhưng vẫn hỏi password | Hosting/connection chưa đúng hoặc user chưa có quyền | Connection status, dedicated DB account |
-| Query permission granted nhưng SELECT denied | Sensitive column, native DB grant, expired TTL, rules | Ticket, role, DB error, SQL type |
-| Change ticket approved nhưng không execute | Scheduled window, precheck fail, runtime/native SQL error | Ticket stage và execution logs |
-| SQLConsole SELECT bị block | Security rules, row limit hoặc query risk | Rule checkpoint và explain |
-| Export permission denied nhưng user tải result CSV | SQLConsole result set export khác Export ticket | SQLConsole export rule |
-| DBA không thấy sensitive plaintext | Cột được xếp Medium/High và cần explicit privilege | Classification/column permissions |
-| DMS masking đúng nhưng JDBC app đọc raw | App kết nối native DB ngoài DMS | Endpoint, native grants, app security |
-| Row restrictions không hoạt động | Mode/hosting/engine không hỗ trợ | Feature matrix và permission scope |
-| Permission quá hạn vẫn có thao tác | Native DB account ngoài DMS; credential cache; audit delay | Path, grants, host roles |
-| RAM user thao tác ngoài kỳ vọng DMS | RAM verification fallback hoặc direct RDS access | RAM policies/DMS settings/network |
-| Approval chờ vô hạn | Owner nghỉ/không gán; template sai | Owners, approver nodes, SLA |
-| DMS SQL Review không có mandatory fix | Control mode/rule set chưa đúng hoặc rule Disabled | Review feature và rule enable |
-| Data export file có raw PII | Masking feature không bật, wrong algorithm, approved plaintext | Ticket, field controls, watermarks |
-| Operation logs chỉ thấy một ngày | Flexible Management/basic mode | Control mode/retention matrix |
-| Missing SQL audit event | Đường thao tác ngoài DMS, event type unsupported, retention | Native DB audit, DMS logs |
-| DMS không kết nối RDS | VPC/whitelist/SSL/DB account hoặc endpoint | DMS IP ranges, TLS, native grants |
-| Billing DMS tăng sau onboarding | Stable/Security Collaboration instances + Sensitive Protection | DMS Order Management |
-| Không có rollback cho DDL | Data Tracking chỉ track DML/feature constraints | RDS backup/PITR và restore drill |
+| Cannot log into DMS | RAM/SSO tenant mismatch or unregistered user | Account, tenant, SSO, role |
+| Cannot see instance | Metadata access control, tenant, unregistered instance | Owner/Admin and instance list |
+| Cannot submit permission request | User Access Control blocks self-service | Permission policy and owner workflow |
+| Only Instance-Login available | Security Hosting disabled | Hosting status / control mode |
+| Hosting on yet still asks password | Broken hosting/connection or user lacks grant | Connection status, dedicated DB account |
+| `Query` granted yet `SELECT` denied | Sensitive column, native DB grant, expired TTL, rules | Ticket, role, DB error, SQL type |
+| `Change` ticket approved yet doesn’t run | Scheduled window, failed precheck, runtime/native SQL error | Ticket stage and execution logs |
+| SQLConsole `SELECT` blocked | Security rules, row limit, or query risk | Rule checkpoint and `EXPLAIN` |
+| `Export` denied yet user downloads CSV | SQLConsole result-set export differs from Export ticket | SQLConsole export rule |
+| DBA cannot see sensitive plaintext | Column classified Medium/High requiring explicit grant | Classification / column permissions |
+| DMS masks cleanly yet JDBC app sees raw | App connects directly to DB outside DMS | Endpoint, native grants, app security |
+| Row restrictions fail to apply | Mode/hosting/engine unsupported | Feature matrix and permission scope |
+| Expired permission still allows access | Direct native DB account, cached creds, audit lag | Access path, grants, host roles |
+| RAM user bypasses DMS matrix | RAM verification fallback or direct RDS access | RAM policies / DMS settings / network |
+| Approval stuck indefinitely | Owner away/unassigned; misconfigured template | Owners, approver nodes, SLAs |
+| DMS SQL Review lacks mandatory fixes | Wrong control mode/rule set or Disabled rule | Review feature and enabled rules |
+| Exported file leaks raw PII | Masking disabled, wrong algorithm, approved plaintext | Ticket, field controls, watermarks |
+| Operation logs show 1 day only | Flexible Management / basic mode | Control mode / retention matrix |
+| Missing SQL audit events | Non-DMS path, unsupported event type, retention expired | Native DB audit, DMS logs |
+| DMS cannot reach RDS | VPC/whitelist/SSL/DB account or endpoint | DMS IP ranges, TLS, native grants |
+| DMS bill jumps after onboarding | Stable/Security Collaboration + Sensitive Protection | DMS Order Management |
+| No DDL rollback available | Data Tracking covers DML/feature limits only | RDS backup/PITR and restore drills |
 
-**Luồng điều tra nhanh:** (1) identity & tenant → (2) instance/hosting/mode → (3) resource scope/TTL → (4) sensitive columns/metadata → (5) security rule & ticket state → (6) native DB permission/network → (7) audit/billing. Đừng sửa policy tenant-wide khi chưa biết điểm chặn thật.
+**Fast triage flow:** (1) identity & tenant → (2) instance/hosting/mode → (3) resource scope/TTL → (4) sensitive columns/metadata → (5) security rule & ticket state → (6) native DB grants/network → (7) audit/billing. Never change tenant-wide policies until you isolate the exact blocking layer.
 
-## 33. Những ngộ nhận phổ biến
+## 33. Common Misconceptions
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 |---|---|
-| “Có RAM AdministratorAccess thì DMS Query/Change chắc chắn không bị kiểm soát.” | RAM, DMS roles, rules và DB native privileges là các lớp khác nhau. |
-| “Security Hosting giống Security Collaboration.” | Hosting là tính năng đăng nhập/quản lý quyền; Collaboration là control mode có rules/approvals. |
-| “Bật Hosting là DMS không cần DB account kỹ thuật.” | Password-free cho end users, backend connection vẫn cần quản lý. |
-| “Flexible Management mặc định có row-level enterprise controls.” | Phụ thuộc mode/hosting/feature matrix. |
-| “Owner của database luôn xem được mọi PII.” | Sensitive field restrictions có thể yêu cầu quyền riêng. |
-| “Query permission cho phép UPDATE.” | Query/Change là quyền khác nhau. |
-| “Có Change permission thì không cần phê duyệt.” | Security rules có thể bắt ticket/approval hoặc block. |
-| “Export permission bị deny nghĩa không thể xuất dữ liệu từ SQLConsole.” | Result-set export có ngoại lệ, cần rule riêng. |
-| “Masked trong DMS nghĩa JDBC direct cũng bị mask.” | Masking áp qua những access paths được hỗ trợ, không mặc định toàn DB. |
-| “Metadata access control thay DB-level GRANT.” | Nó kiểm soát khả năng thấy/search resources trong DMS, không thay native grants. |
-| “Approved ticket bảo đảm SQL luôn đúng.” | Cần precheck, business tests, affected rows và rollback. |
-| “DMS rollback ticket thay backup.” | Không bảo vệ mọi DDL/truncation/corruption; cần PITR/restore. |
-| “Data Tracking có lịch sử mọi SQL mãi mãi.” | Giới hạn DML, engine, binlog retention và mode. |
-| “Mọi role admin trong RAM tự động là DMS admin vĩnh viễn.” | Cần kiểm tra tenant roles/auto-initialization và quản trị cụ thể. |
-| “Audit log của DMS luôn ghi mọi JDBC statement.” | Direct DB clients thường cần native audit. |
-| “DMS logs mặc định giữ ba năm mọi mode.” | Flexible khác paid modes, event types/retention riêng. |
-| “Data watermark làm file xuất ra không chứa PII.” | Watermark truy dấu; masking/encryption khác nhau. |
-| “Bật security rule mới là nó tự enforce.” | Rule có thể mặc định Disabled; phải kiểm tra enabled và precheck. |
-| “Phân quyền table đã đủ cho multi-tenant SaaS.” | Cần row/tenant scoping trong app/native rules và negative tests. |
-| “Tắt user trong DMS cũng vô hiệu mọi DB credentials khác.” | Native DB accounts và API keys cần offboarding riêng. |
-| “Cho on-call Change toàn instance 15 phút là least privilege.” | Thời gian ngắn không thay giới hạn scope/SQL rules. |
-| “DMS free vì Security Hosting free.” | Control mode và Sensitive Data Protection có SKU tính phí. |
-| “Mất quyền Query sau khi ticket expire thì file CSV đã tải tự bị xóa.” | Revoke không thu hồi bản sao ngoài DMS; cần data lifecycle controls. |
-| “Có 2 approvals nghĩa thay đổi không thể gây sự cố.” | Approval giảm rủi ro nhưng không thay business correctness và monitoring. |
+| “RAM `AdministratorAccess` bypasses all DMS Query/Change controls.” | RAM, DMS roles, rules, and native DB privileges are separate layers. |
+| “Security Hosting equals Security Collaboration.” | Hosting handles password-free login/resource grants; Collaboration is a mode adding rules/approvals. |
+| “Enabling Hosting removes all backend DB credentials from DMS.” | Password-free is for end users; backend connections still use managed DB credentials. |
+| “Flexible Management includes enterprise row-level controls by default.” | Depends on mode, hosting, and the feature matrix. |
+| “Database owners always see all PII.” | Sensitive column restrictions can require separate explicit grants. |
+| “`Query` permission allows `UPDATE`.” | `Query` and `Change` are distinct permissions. |
+| “Holding `Change` skips approvals.” | Security rules can mandate tickets/approvals or block statements. |
+| “Denying `Export` prevents downloading anything from SQLConsole.” | Result-set export is a separate exception requiring its own rule. |
+| “DMS masking automatically masks direct JDBC connections.” | Masking applies through supported DMS/proxy paths, not raw DB drivers. |
+| “Metadata access control replaces DB-level `GRANT`s.” | It hides resource visibility inside DMS; it never replaces native DB grants. |
+| “An approved ticket guarantees the SQL is harmless.” | Still requires prechecks, business tests, affected-row bounds, and rollback plans. |
+| “DMS rollback tickets replace backups.” | They cannot undo arbitrary DDL/truncation/corruption; PITR/restore is still required. |
+| “Data Tracking stores every SQL forever.” | Scoped to DML, supported engines, binlog retention, and control modes. |
+| “Every RAM admin is automatically a permanent DMS admin.” | Audit tenant roles, auto-initialization behavior, and explicit assignments. |
+| “DMS audit logs capture every JDBC statement.” | Direct DB clients require native DB auditing. |
+| “DMS retains logs 3 years across all modes by default.” | Flexible differs from paid modes, and event types/retentions vary. |
+| “Data watermarks strip PII from exports.” | Watermarks aid leak tracing; masking/encryption serve different roles. |
+| “Creating a new security rule enforces it immediately.” | New rules may default to Disabled; confirm enabled status and prechecks. |
+| “Table-level permissions suffice for multi-tenant SaaS.” | Enforce row/tenant scoping in app/native rules plus negative tests. |
+| “Disabling a DMS user revokes all other DB credentials.” | Native DB accounts and API keys need separate offboarding. |
+| “15-minute instance-wide `Change` for on-call is least privilege.” | Short TTLs do not replace table/column scoping and SQL rules. |
+| “DMS is free because Security Hosting is free.” | Control modes and Sensitive Data Protection carry separate paid SKUs. |
+| “Expiring `Query` deletes previously downloaded CSVs.” | Revocation never erases external files; enforce full data lifecycle controls. |
+| “Two approvals guarantee zero outages.” | Approvals lower risk yet never replace business correctness and monitoring. |
 
-## 34. Câu hỏi tự đánh giá
+## 34. Self-Assessment Questions
 
-1. Data Management (DMS) làm gì, khác DTS, DBS và DAS ở điểm nào?
-2. Vì sao DMS Query không thay database-native SELECT GRANT và VPC whitelist?
-3. Ba control modes của DMS là gì? Khi nào chọn Security Collaboration?
-4. Security Hosting khác Security Collaboration ra sao?
-5. Khi Security Hosting tắt, quyền thao tác được xin thường chỉ ở mức nào?
-6. Vì sao password-free logon trong DMS không nghĩa database engine bỏ authentication?
-7. DMS Administrator khác DBA và Data Owner như thế nào?
-8. Instance Owner, Database Owner và Table Owner có thể grant/revoke những gì?
-9. Vì sao resource ownership không tự cho phép xem plaintext mọi sensitive column?
-10. Query, Change, Export có semantics khác nhau thế nào?
-11. Vì sao user không có Export permission vẫn có thể xuất SQL result set từ SQLConsole?
-12. Metadata access control bảo vệ điều gì và áp dụng theo mode nào?
-13. Khi quyền DMS bị từ chối nhưng RAM user vẫn có hành vi ngoài dự kiến, kiểm tra lớp nào?
-14. Cần các thông tin nào trong một permission ticket chuẩn JIT?
-15. Approval default ở Security Collaboration khác non-Security Collaboration ra sao?
-16. Vì sao phải gắn resource owners trước khi áp approval template Owner→DBA?
-17. Cách dùng time-limited permission để điều tra một production incident?
-18. Tại sao Query SQL chỉ đọc cũng có thể ảnh hưởng performance/bảo mật?
-19. SQL Review và security rules khác nhau trong mục đích nào?
-20. Một rule mới đã tạo nhưng Disabled thì liệu có chặn SQL?
-21. Data Change Ticket đi qua những giai đoạn nào trước khi thực thi?
-22. Những trường hợp nào không thể dựa vào DMS rollback SQL để phục hồi?
-23. Data Tracking phụ thuộc MySQL binlog retention như thế nào?
-24. Có thể dùng Sensitive Data Protection khi chưa bật hoặc chưa classify column không?
-25. Phân biệt Low/Medium/High classification và mức hiển thị masked/plaintext.
-26. DMS masking có tự áp lên ứng dụng Spring Boot JDBC direct không?
-27. Row permissions có đủ để bảo vệ multi-tenant SaaS khi app có native credential rộng không?
-28. Vì sao cần tách DMS backend DB account và application DB account?
-29. So sánh Operation Audit retention Flexible với Security Collaboration theo docs 2026.
-30. Sensitive Data Audit có thể cho biết những metadata nào về export?
-31. Data watermark và encryption giải quyết những nguy cơ gì khác nhau?
-32. Với một UPDATE dự kiến 1 row nhưng precheck ra 200.000, Go hay No-Go?
-33. User chuyển nhóm nhưng còn DMS owner và native DB grants: cần offboarding thế nào?
-34. Nếu một company cần 8 instances Collaboration + 3 Sensitive Protection trong 30 ngày theo giá giả định, phí DMS feature ước tính bao nhiêu?
-35. Vì sao cần security/FinOps review trước thay control mode production?
-36. Khi nào DMS access request bị chặn dù user biết tên database?
-37. Audit thấy 2.500 rows PII bị tải qua SQLConsole: cần kiểm tra những đường kiểm soát nào?
-38. Làm sao chứng minh một policy đã được enforce bằng positive và negative tests?
-39. Khi 3 năm retention DMS chưa đủ compliance, phải kiểm tra giải pháp archival nào?
-40. Một proposal ghi “mọi developer có Query/Change production để tiện làm việc” có đáp ứng least privilege không?
+1. What does Data Management (DMS) do, and how does it differ from DTS, DBS, and DAS?
+2. Why doesn’t DMS `Query` replace native DB `SELECT GRANT`s and VPC whitelists?
+3. What are DMS’s three control modes, and when should you select Security Collaboration?
+4. How does Security Hosting differ from Security Collaboration?
+5. When Security Hosting is disabled, at what level are permissions normally requested?
+6. Why does DMS password-free logon not mean the database engine skips authentication?
+7. How does a DMS Administrator differ from a DBA and a Data Owner?
+8. What can an Instance Owner, Database Owner, and Table Owner grant/revoke?
+9. Why does resource ownership not automatically grant plaintext access to sensitive columns?
+10. How do `Query`, `Change`, and `Export` differ semantically?
+11. Why can a user lacking `Export` permission still download a SQL result set from SQLConsole?
+12. What does Metadata Access Control protect, and which mode enables it?
+13. If DMS denies access yet a RAM user performs unexpected actions, which layers should you inspect?
+14. Which fields belong in a standard JIT permission ticket?
+15. How do default approvers differ between Security Collaboration and non-Security Collaboration?
+16. Why assign resource owners before enabling an `Owner → DBA` approval template?
+17. How do you use time-limited permissions to investigate a production incident?
+18. Why can read-only `Query` SQL still harm performance or security?
+19. How do SQL Review and security rules differ in purpose?
+20. Will a newly created yet Disabled rule block dangerous SQL?
+21. Which stages does a Data Change Ticket pass through before execution?
+22. When can you not rely on DMS rollback SQL for recovery?
+23. How does Data Tracking depend on MySQL binlog retention?
+24. Can Sensitive Data Protection mask columns that remain unclassified or disabled?
+25. Distinguish Low/Medium/High classifications and masked vs. plaintext display.
+26. Does DMS masking automatically apply to direct Spring Boot JDBC queries?
+27. Do DMS row permissions alone protect multi-tenant SaaS if apps use broad native credentials?
+28. Why separate the DMS backend DB account from the application DB account?
+29. Compare Operation Audit retention between Flexible Management and Security Collaboration per 2026 docs.
+30. Which metadata fields can Sensitive Data Audit record on exports?
+31. Which distinct risks do data watermarks and encryption mitigate?
+32. For an `UPDATE` expecting 1 row where precheck reports 200,000, is it Go or No-Go?
+33. A user transfers teams while still holding DMS ownership and native DB grants: how do you offboard them?
+34. If a company needs 8 Collaboration instances + 3 Sensitive Protection for 30 days at the illustrative rates, what is the estimated DMS feature bill?
+35. Why require security/FinOps review before changing production control modes?
+36. When can a DMS access request be blocked even if the user knows the database name?
+37. Audits reveal 2,500 PII rows downloaded via SQLConsole: which control paths must be checked?
+38. How do you prove a policy is enforced using positive and negative tests?
+39. When 3-year DMS retention falls short of compliance mandates, what archival paths must you check?
+40. Does a proposal giving “all developers production `Query`/`Change` for convenience” satisfy least privilege?
 
-## 35. Tài liệu Alibaba Cloud chính thức
+## 35. Official Alibaba Cloud Documentation
 
-Các nguồn dưới đây đã được đối chiếu từ tài liệu DMS 5.0 được công bố/cập nhật trong **năm 2026**. Trước production, kiểm tra **region, tenant, instance mode, Security Hosting, edition, feature availability và giao diện Console hiện hành**; bảng trong bài không phải giấy phép triển khai cấu hình.
+The sources below reflect DMS 5.0 documentation published/updated in **2026**. Before production changes, verify **region, tenant, instance mode, Security Hosting, edition, feature availability, and current Console UI**; tables here are educational guidance, not deployment authorization.
 
-1. [DMS — Control modes](https://www.alibabacloud.com/help/en/dms/product-overview/control-modes): Flexible Management, Stable Change, Security Collaboration và feature/billing matrix.
-2. [DMS — Permissions](https://www.alibabacloud.com/help/en/dms/permissions/): resource-level Query/Change/Export, row/sensitive/metadata và RAM verification, 02/09/2026.
-3. [DMS — Manage permissions](https://www.alibabacloud.com/help/en/dms/manage-permissions): ticket requests, validity, owner/DBA approvals, 22/07/2026.
+1. [DMS — Control modes](https://www.alibabacloud.com/help/en/dms/product-overview/control-modes): Flexible Management, Stable Change, Security Collaboration, and feature/billing matrix.
+2. [DMS — Permissions](https://www.alibabacloud.com/help/en/dms/permissions/): resource-level Query/Change/Export, row/sensitive/metadata, and RAM verification, 2026-09-02.
+3. [DMS — Manage permissions](https://www.alibabacloud.com/help/en/dms/manage-permissions): ticket requests, validity, owner/DBA approvals, 2026-07-22.
 4. [DMS — Manage permissions (getting started)](https://www.alibabacloud.com/help/en/dms/getting-started/manage-permissions-2): operation/owner/metadata permission categories.
-5. [DMS — Security Hosting FAQ](https://www.alibabacloud.com/help/en/dms/support/security-hosting-faq): hosting vs Security Collaboration, password-free, expiration, 24/07/2026.
-6. [DMS — DMS administrator](https://www.alibabacloud.com/help/en/dms/product-overview/dms-administrator): tenant admin responsibilities, 22/09/2026.
-7. [DMS — User management](https://www.alibabacloud.com/help/en/dms/manage-users): users, role assignments, admin account minimum, 07/08/2026.
+5. [DMS — Security Hosting FAQ](https://www.alibabacloud.com/help/en/dms/support/security-hosting-faq): hosting vs. Security Collaboration, password-free, expiration, 2026-07-24.
+6. [DMS — DMS administrator](https://www.alibabacloud.com/help/en/dms/product-overview/dms-administrator): tenant admin duties, 2026-09-22.
+7. [DMS — User management](https://www.alibabacloud.com/help/en/dms/manage-users): users, role assignments, minimum admin account rule, 2026-08-07.
 8. [DMS — Resource roles](https://www.alibabacloud.com/help/en/dms/product-overview/resource-roles): DBA, Instance/Database/Table Owner.
-9. [DMS — Data Owner](https://www.alibabacloud.com/help/en/dms/product-overview/data-owner): grant/revoke và approval nodes.
-10. [DMS — Metadata access control](https://www.alibabacloud.com/help/en/dms/getting-started/access-control): ngăn xem resource không có quyền.
-11. [DMS — Register cloud database instance](https://www.alibabacloud.com/help/en/dms/getting-started/register-an-apsaradb-instance): supported types, private endpoint, dedicated DB account, 27/08/2026.
-12. [DMS — Manage database accounts](https://www.alibabacloud.com/help/en/dms/manage-user-permissions-on-mysql-databases): native MySQL/PostgreSQL/MongoDB grants, 02/09/2026.
-13. [DMS — Security rules management](https://www.alibabacloud.com/help/en/dms/manage-security-rules): rule sets, checkpoints, DSL, enablement, 02/06/2026.
-14. [DMS — Security rules and approvals](https://www.alibabacloud.com/help/en/dms/product-overview/security-rules): nodes/templates, SQLConsole, export/change rules, 28/03/2026.
-15. [DMS — SQL Review](https://www.alibabacloud.com/help/en/dms/sql-review): SQL risk and mandatory improvements.
+9. [DMS — Data Owner](https://www.alibabacloud.com/help/en/dms/product-overview/data-owner): grants/revocations and approval nodes.
+10. [DMS — Metadata access control](https://www.alibabacloud.com/help/en/dms/getting-started/access-control): hiding unauthorized resources.
+11. [DMS — Register cloud database instance](https://www.alibabacloud.com/help/en/dms/getting-started/register-an-apsaradb-instance): supported types, private endpoints, dedicated DB account, 2026-08-27.
+12. [DMS — Manage database accounts](https://www.alibabacloud.com/help/en/dms/manage-user-permissions-on-mysql-databases): native MySQL/PostgreSQL/MongoDB grants, 2026-09-02.
+13. [DMS — Security rules management](https://www.alibabacloud.com/help/en/dms/manage-security-rules): rule sets, checkpoints, DSL, enablement, 2026-06-02.
+14. [DMS — Security rules and approvals](https://www.alibabacloud.com/help/en/dms/product-overview/security-rules): nodes/templates, SQLConsole, export/change rules, 2026-03-28.
+15. [DMS — SQL Review](https://www.alibabacloud.com/help/en/dms/sql-review): SQL risks and mandatory improvements.
 16. [DMS — Regular data change](https://www.alibabacloud.com/help/en/dms/getting-started/change-data): precheck, approval, execution, rollback principles.
-17. [DMS — Standard data change](https://www.alibabacloud.com/help/en/dms/change-regular-data): data change tickets, approval and rollback, 23/09/2026.
-18. [DMS — Data Tracking](https://www.alibabacloud.com/help/en/dms/data-tracking): binlog-based MySQL DML analysis and retention, 27/08/2026.
-19. [DMS — Data export security rules](https://www.alibabacloud.com/help/en/dms/data-export-1): risk/row/sensitive approvals, 20/06/2026.
-20. [DMS — Export data](https://www.alibabacloud.com/help/en/dms/export-data-1): database and SQL result set ticket flows, watermark, formats.
+17. [DMS — Standard data change](https://www.alibabacloud.com/help/en/dms/change-regular-data): data change tickets, approvals, and rollback, 2026-09-23.
+18. [DMS — Data Tracking](https://www.alibabacloud.com/help/en/dms/data-tracking): binlog-based MySQL DML analysis and retention, 2026-08-27.
+19. [DMS — Data export security rules](https://www.alibabacloud.com/help/en/dms/data-export-1): risk/row/sensitive approvals, 2026-06-20.
+20. [DMS — Export data](https://www.alibabacloud.com/help/en/dms/export-data-1): database and SQL result-set ticket flows, watermarks, formats.
 21. [DMS — Field sensitivity levels](https://www.alibabacloud.com/help/en/dms/product-overview/field-security-level): Low/Medium/High, masked fields.
-22. [DMS — Manage sensitive data](https://www.alibabacloud.com/help/en/dms/manage-sensitive-data): column classification/permissions/masking, 28/08/2026.
+22. [DMS — Manage sensitive data](https://www.alibabacloud.com/help/en/dms/manage-sensitive-data): column classification/permissions/masking, 2026-08-28.
 23. [DMS — Masking algorithms](https://www.alibabacloud.com/help/en/dms/create-a-data-masking-algorithm): masking via DMS SQLConsole/export/secure proxy.
 24. [DMS — Sensitive data audit](https://www.alibabacloud.com/help/en/dms/audit-sensitive-data): operator/operation/task auditing.
 25. [DMS — Ticket management](https://www.alibabacloud.com/help/en/dms/ticket-management-1): create/view/close requests.
-26. [DMS — Global configuration](https://www.alibabacloud.com/help/en/dms/configuration-management): SQL/data change policy, forced rollback statements and configuration.
-27. [DMS — Billable items & pricing](https://www.alibabacloud.com/help/en/dms/product-overview/pricing): control modes, Sensitive Data Protection, quota/subscription/paygo; 24/08/2026.
-28. [DMS — Log on to a database](https://www.alibabacloud.com/help/en/dms/log-on-to-a-database-instance): authentication, security hosting, network/SSL troubleshooting.
-29. [DMS — DMS policies](https://www.alibabacloud.com/help/en/dms/permission-policy): policy và permission templates (canary trong 2026), không giả định GA ở mọi account.
+26. [DMS — Global configuration](https://www.alibabacloud.com/help/en/dms/configuration-management): SQL/data change policies, forced rollback statements, and settings.
+27. [DMS — Billable items & pricing](https://www.alibabacloud.com/help/en/dms/product-overview/pricing): control modes, Sensitive Data Protection, quotas/subscriptions/paygo; 2026-08-24.
+28. [DMS — Log on to a database](https://www.alibabacloud.com/help/en/dms/log-on-to-a-database-instance): authentication, Security Hosting, network/SSL troubleshooting.
+29. [DMS — DMS policies](https://www.alibabacloud.com/help/en/dms/permission-policy): policy and permission templates (canary in 2026); do not assume GA across all accounts.
 30. [DMS — Register cross-account instance](https://www.alibabacloud.com/help/en/dms/register-a-database-instance-that-is-owned-by-another-alibaba-cloud-account): centralized cross-account management.
 
-**Kết luận:** **DMS không thay RAM, database GRANTs hay mạng**; nó bổ sung lớp **quản trị truy cập và thao tác dữ liệu tập trung**. Muốn vận hành an toàn phải phân biệt **Security Hosting vs Security Collaboration**, phân quyền đúng **resource + động từ Query/Change/Export + thời hạn**, dùng **owner/DBA/security approval**, bật **masking/row/metadata controls** khi thực sự hỗ trợ, ngăn **SQLConsole result-set export ngoài chính sách**, và kiểm tra **DMS audit lẫn native database audit**. Kết quả cuối cùng phải là hệ mà mỗi query, export hoặc thay đổi production đều có **người chịu trách nhiệm, mục đích, phạm vi, evidence và phương án ứng phó**, không chỉ là một danh sách tài khoản có quyền.
+**Conclusion:** **DMS does not replace RAM, native DB `GRANT`s, or networking**; it adds a **centralized data access and operation governance layer**. Safe operations require distinguishing **Security Hosting vs. Security Collaboration**, granting exact **resource + `Query`/`Change`/`Export` verb + duration**, enforcing **Owner/DBA/Security approvals**, enabling **masking/row/metadata controls** where genuinely supported, closing the **SQLConsole result-set export loophole**, and auditing **both DMS logs and native database logs**. The end state is a system where every production query, export, or mutation has an **owner, justification, scope, evidence trail, and recovery plan**, rather than an unmanaged list of privileged accounts.

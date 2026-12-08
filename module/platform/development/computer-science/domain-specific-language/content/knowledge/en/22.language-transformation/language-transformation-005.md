@@ -1,18 +1,18 @@
-# Chuyển đổi phiên bản
+# Version Migration
 
-Trong quá trình phát triển ngôn ngữ chuyên biệt miền (Domain-Specific Language, DSL), cú pháp, mô hình dữ liệu, kiểu, quy tắc và cách diễn giải chương trình có thể thay đổi. Một phiên bản mới có thể đổi tên thuộc tính, thay cấu trúc khai báo, bổ sung kiểu dữ liệu, loại bỏ cú pháp cũ hoặc điều chỉnh ý nghĩa của một quy tắc. Khi đó, các chương trình DSL được viết theo phiên bản trước cần được xử lý để tiếp tục sử dụng được với toolchain mới.
+During the evolution of a Domain-Specific Language (DSL), syntax, data models, types, rules, and program interpretation can change. A new version may rename properties, alter declaration structures, add data types, deprecate old syntax, or adjust the meaning of a rule. When that happens, DSL programs written for an earlier version must be processed so they continue working with the new toolchain.
 
-**Chuyển đổi phiên bản (version migration hoặc version conversion)** là quá trình biến đổi một chương trình, mô hình hoặc dữ liệu DSL từ phiên bản ngôn ngữ hay schema này sang phiên bản khác. Mục tiêu thường là đưa nội dung cũ về dạng mới mà vẫn giữ nguyên ý nghĩa nghiệp vụ, hoặc chỉ thay đổi ý nghĩa khi có quyết định rõ ràng và được ghi nhận.
+**Version migration (or version conversion)** is the process of transforming a DSL program, model, or data from one language or schema version to another. The goal is typically to bring legacy content to the new form while preserving business meaning, or to alter meaning only through explicit, documented decisions.
 
-Ví dụ, phiên bản 1 của DSL có thể dùng thuộc tính `timeout`, còn phiên bản 2 tách thành `connect_timeout` và `response_timeout`. Một chương trình cũ chỉ có `timeout = 30s` không thể được đổi tên máy móc nếu hai giá trị mới có ý nghĩa khác nhau. Công cụ migration cần biết quy tắc ánh xạ: có thể gán cả hai bằng 30 giây, hoặc yêu cầu người dùng chọn chính sách phù hợp.
+For example, version 1 of a DSL might use a `timeout` property, whereas version 2 splits it into `connect_timeout` and `response_timeout`. A legacy program containing only `timeout = 30s` cannot be mechanically renamed if the two new values carry different semantics. The migration tool needs a mapping rule: it might assign 30 seconds to both, or prompt the user to choose an appropriate policy.
 
-Chuyển đổi phiên bản không chỉ là thay chuỗi trong file. Nó có thể liên quan đến grammar, AST, metamodel, kiểu, ràng buộc, thư viện, runtime, dữ liệu lưu trữ và các artifact được sinh ra. Vì vậy, một quy trình migration tốt cần nhận diện phiên bản nguồn, xác định phiên bản đích, áp dụng các bước biến đổi có kiểm soát, báo rõ những trường hợp không thể tự quyết định và xác minh kết quả sau chuyển đổi.
+Version migration is more than string replacement in files. It can involve grammars, ASTs, metamodels, types, constraints, libraries, runtimes, stored data, and generated artifacts. Therefore, a sound migration process must detect the source version, identify the target version, apply controlled transformations, clearly report cases that cannot be decided automatically, and verify the post-conversion output.
 
-## 1. Chuyển đổi phiên bản là gì?
+## 1. What Is Version Migration?
 
-Một DSL có vòng đời. Phiên bản đầu có thể chỉ hỗ trợ một nhóm khái niệm cơ bản; các phiên bản sau mở rộng mô hình, cải thiện cách diễn đạt hoặc sửa các điểm chưa hợp lý. Khi cấu trúc thay đổi, nội dung đã viết theo phiên bản cũ cần được đọc và chuyển đổi theo quy tắc tương ứng.
+A DSL has a lifecycle. An initial version may support only a basic set of concepts; later versions expand the model, improve expressiveness, or fix design flaws. When structure changes, content written under an older version must be read and converted according to corresponding rules.
 
-Ví dụ DSL phiên bản 1:
+Example DSL version 1:
 
 ```text
 languageVersion = "1.0"
@@ -23,7 +23,7 @@ service DonHang {
 }
 ```
 
-Giả sử phiên bản 2 chuẩn hóa tên thuộc tính và tách timeout:
+Suppose version 2 standardizes property names and splits `timeout`:
 
 ```text
 languageVersion = "2.0"
@@ -35,123 +35,123 @@ service DonHang {
 }
 ```
 
-Migration từ 1.0 sang 2.0 cần thực hiện ít nhất hai biến đổi: đổi `retry` thành `retry_count` và ánh xạ `timeout` sang hai thuộc tính mới. Biến đổi thứ hai cần quy tắc ngữ nghĩa, không chỉ thao tác đổi tên.
+Migrating from 1.0 to 2.0 requires at least two transformations: renaming `retry` to `retry_count` and mapping `timeout` to two new properties. The second transformation requires a semantic rule, not just a rename operation.
 
-### 1.1. Đối tượng được chuyển đổi
+### 1.1. Targets of Migration
 
-Tùy kiến trúc DSL, đối tượng migration có thể là:
+Depending on DSL architecture, migration targets may include:
 
-- **Văn bản nguồn:** File DSL mà người dùng trực tiếp chỉnh sửa.
-- **AST hoặc CST:** Cây cú pháp đã parse, có thể giữ hoặc không giữ trivia.
-- **Metamodel/domain model:** Mô hình lớp, thuộc tính, quan hệ và ràng buộc.
-- **Dữ liệu instance:** Các bản ghi hoặc đối tượng được tạo theo schema DSL.
-- **Cấu hình runtime:** Tham số điều khiển cách interpreter hoặc engine hoạt động.
-- **Artifact sinh ra:** Mã nguồn, schema, manifest hoặc cấu hình được tạo từ DSL.
+- **Source text:** DSL files directly edited by users.
+- **AST or CST:** parsed syntax trees, with or without trivia.
+- **Metamodel/domain model:** models of classes, properties, relationships, and constraints.
+- **Instance data:** records or objects created under a DSL schema.
+- **Runtime configuration:** parameters controlling how an interpreter or engine runs.
+- **Generated artifacts:** source code, schemas, manifests, or configs produced from the DSL.
 
-Các đối tượng này có quan hệ nhưng không đồng nhất. Chuyển đổi file nguồn không tự động cập nhật dữ liệu đang lưu trong database; đổi metamodel không tự động sửa API client đã sinh.
+These artifacts are related but not identical. Migrating source files does not automatically update data stored in a database; updating a metamodel does not automatically fix already generated API clients.
 
-### 1.2. Phiên bản nguồn và phiên bản đích
+### 1.2. Source Version and Target Version
 
-Migration luôn có một phiên bản nguồn (source version) và một phiên bản đích (target version). Công cụ cần biết cả hai để chọn đúng chuỗi biến đổi.
+Migration always has a source version and a target version. The tool needs both to select the right sequence of transformations.
 
-Ví dụ:
+For example:
 
 ```text
 sourceVersion = 1.4
 targetVersion = 2.1
 ```
 
-Nếu chỉ có một phiên bản mà không xác định nguồn, toolchain có thể parse chương trình bằng grammar sai hoặc áp dụng migration không phù hợp.
+If only one version is known without identifying the source, the toolchain may parse the program with the wrong grammar or apply an inappropriate migration.
 
-### 1.3. Chuyển đổi khác với biên dịch
+### 1.3. Migration Differs from Compilation
 
-Biên dịch thường chuyển chương trình từ DSL sang một target language hoặc representation khác để thực thi. Migration chuyển chương trình giữa các phiên bản của cùng một DSL hoặc schema. Hai quá trình có thể dùng chung AST và transformation framework, nhưng mục tiêu khác nhau.
+Compilation normally translates a program from a DSL into another target language or representation for execution. Migration translates programs between versions of the same DSL or schema. Both processes may share ASTs and transformation frameworks, but their goals differ.
 
-### 1.4. Chuyển đổi khác với nâng cấp runtime
+### 1.4. Migration Differs from Runtime Upgrades
 
-Nâng cấp runtime thay đổi interpreter, engine hoặc thư viện thực thi. Một runtime mới có thể vẫn đọc được file DSL cũ, hoặc có thể yêu cầu file phải được migration trước. Cần quy định riêng khả năng tương thích giữa định dạng nguồn và runtime.
+A runtime upgrade changes the interpreter, engine, or execution library. A new runtime might still read legacy DSL files, or it might require files to be migrated beforehand. Compatibility between source formats and runtimes must be specified separately.
 
-## 2. Vì sao DSL cần quản lý phiên bản?
+## 2. Why Do DSLs Need Version Management?
 
-Một DSL được dùng trong dự án lâu dài thường phải thay đổi để đáp ứng yêu cầu mới. Nếu không có chiến lược phiên bản và migration, mỗi thay đổi nhỏ đều có thể buộc người dùng viết lại thủ công nhiều file.
+A DSL used in a long-lived project often evolves to meet new requirements. Without a versioning and migration strategy, every small change could force users to manually rewrite many files.
 
-### 2.1. Cải thiện thiết kế ngôn ngữ
+### 2.1. Improving Language Design
 
-Tên thuộc tính, cấu trúc khối hoặc cách khai báo ban đầu có thể gây nhầm lẫn. Phiên bản mới có thể làm cú pháp nhất quán hơn, bỏ cấu trúc dư thừa hoặc thay cách biểu diễn khó mở rộng.
+Initial property names, block structures, or declaration styles may prove confusing. New versions can make syntax more consistent, eliminate redundant constructs, or replace hard-to-extend representations.
 
-### 2.2. Mở rộng khả năng miền
+### 2.2. Expanding Domain Capabilities
 
-Một DSL logistics có thể bổ sung loại phương tiện, vùng giao hàng hoặc cách tính phí. Một DSL hạ tầng có thể thêm loại tài nguyên hoặc chính sách bảo mật. Mô hình mới cần được tích hợp mà không làm mất các cấu hình hiện có.
+A logistics DSL may add vehicle types, delivery zones, or fee calculations. An infrastructure DSL may add resource kinds or security policies. New models must integrate without breaking existing configurations.
 
-### 2.3. Sửa lỗi ngữ nghĩa
+### 2.3. Fixing Semantic Bugs
 
-Phiên bản mới có thể sửa một quy tắc đã diễn giải sai, ví dụ thay cách tính timeout hoặc thay thứ tự ưu tiên giữa các rule. Đây là thay đổi nhạy cảm vì cùng văn bản có thể tạo hành vi khác.
+A new version may fix a previously misinterpreted rule—such as changing how a timeout is calculated or adjusting rule priority order. This is a sensitive change because identical text may produce different behavior.
 
-### 2.4. Chuẩn hóa kiểu và mô hình
+### 2.4. Standardizing Types and Models
 
-DSL có thể chuyển từ kiểu chuỗi chung sang kiểu miền cụ thể, chẳng hạn `String` thành `OrderId`, hoặc tách `Number` thành `Money`, `Duration` và `Percentage`. Chuyển đổi giúp dữ liệu cũ phù hợp với mô hình kiểu mới.
+A DSL may shift from generic strings to explicit domain types, such as `String` to `OrderId`, or split `Number` into `Money`, `Duration`, and `Percentage`. Migration brings legacy data into conformance with the new type model.
 
-### 2.5. Tương thích với hệ sinh thái
+### 2.5. Ecosystem Compatibility
 
-Generator, IDE, plugin, schema, API và runtime có thể phát triển độc lập. Quản lý phiên bản giúp các thành phần biết chúng có tương thích với nhau hay cần adapter hoặc migration.
+Generators, IDEs, plugins, schemas, APIs, and runtimes can evolve independently. Versioning lets components determine whether they are compatible or require adapters or migrations.
 
-### 2.6. Giảm chi phí nâng cấp
+### 2.6. Reducing Upgrade Costs
 
-Khi có migration tự động, người dùng có thể chuyển hàng trăm file theo cùng một quy tắc, xem báo cáo và xử lý những trường hợp ngoại lệ. Điều này giảm thao tác lặp và giúp kết quả nhất quán.
+With automated migration, users can transform hundreds of files under uniform rules, review a report, and address edge cases. This cuts repetitive work and keeps output consistent.
 
-## 3. Phân biệt các loại phiên bản
+## 3. Distinguishing Types of Versions
 
-Một hệ thống DSL có thể có nhiều loại phiên bản cùng lúc. Không nên dùng một trường `version` chung cho mọi thứ nếu chúng có vòng đời khác nhau.
+A DSL system can involve several types of versions simultaneously. Do not overload a single `version` field for everything when components have independent lifecycles.
 
-| Loại phiên bản | Mô tả | Ví dụ |
+| Version type | Description | Example |
 |---|---|---|
-| Language version | Phiên bản cú pháp và ngữ nghĩa DSL | DSL 2.0 |
-| Schema/metamodel version | Phiên bản cấu trúc dữ liệu hoặc metamodel | Model schema 4 |
-| Runtime version | Phiên bản interpreter hoặc execution engine | Runtime 3.2 |
-| Generator version | Phiên bản bộ sinh mã và template | Generator 5.1 |
-| Target version | Phiên bản ngôn ngữ hoặc nền tảng đầu ra | Java 21, SQL dialect |
-| Data version | Phiên bản dữ liệu instance được lưu | Record schema 7 |
-| Plugin/API version | Phiên bản hợp đồng tích hợp | Plugin API 2 |
+| Language version | DSL syntax and semantics version | DSL 2.0 |
+| Schema/metamodel version | Data structure or metamodel version | Model schema 4 |
+| Runtime version | Interpreter or execution engine version | Runtime 3.2 |
+| Generator version | Code generator and template version | Generator 5.1 |
+| Target version | Output language or platform version | Java 21, SQL dialect |
+| Data version | Stored instance data version | Record schema 7 |
+| Plugin/API version | Integration contract version | Plugin API 2 |
 
-Ví dụ, một file có thể dùng DSL language version 2.0, metamodel version 3, được xử lý bởi runtime 4.1 và sinh mã Java 21. Mỗi phiên bản trả lời một câu hỏi khác nhau.
+For example, a file might use DSL language version 2.0, metamodel version 3, be processed by runtime 4.1, and generate Java 21 code. Each version answers a different question.
 
-### 3.1. Language version
+### 3.1. Language Version
 
-Language version quy định grammar, từ khóa, kiểu và quy tắc ngữ nghĩa mà parser và semantic analyzer cần áp dụng.
+The language version dictates the grammar, keywords, types, and semantic rules that the parser and semantic analyzer must apply.
 
-### 3.2. Metamodel version
+### 3.2. Metamodel Version
 
-Metamodel version quy định cấu trúc mô hình: lớp, thuộc tính, quan hệ, bội số, kiểu và constraint. Nó có thể thay đổi ngay cả khi cú pháp văn bản gần như không đổi.
+The metamodel version governs model structure: classes, properties, relationships, multiplicities, types, and constraints. It can change even when textual syntax barely changes.
 
-### 3.3. Runtime version
+### 3.3. Runtime Version
 
-Runtime version quy định khả năng thực thi, API, thư viện và hành vi của engine. Runtime mới có thể hỗ trợ nhiều language version hoặc chỉ hỗ trợ một tập phiên bản nhất định.
+The runtime version governs execution capabilities, APIs, libraries, and engine behavior. A new runtime may support multiple language versions or only a specific subset.
 
-### 3.4. Generator và target version
+### 3.4. Generator and Target Versions
 
-Generator có thể đổi template hoặc cách ánh xạ kiểu mà không thay đổi DSL. Target version quyết định cấu trúc output được phép sinh, ví dụ Java 17 và Java 21 có thể hỗ trợ các cấu trúc ngôn ngữ khác nhau.
+A generator may change templates or type mappings without altering the DSL. The target version determines which output constructs are allowed—for example, Java 17 and Java 21 support different language features.
 
-### 3.5. Ma trận tương thích
+### 3.5. Compatibility Matrix
 
-Với sản phẩm có nhiều thành phần, nên công bố ma trận tương thích. Ví dụ runtime 4.x có thể đọc language 1.5 đến 2.2; generator 5.x có thể nhận metamodel 3.x. Ma trận giúp tránh giả định rằng thành phần mới nhất luôn đọc được mọi định dạng cũ.
+For multi-component products, publish a compatibility matrix. For example, runtime 4.x may read language 1.5 through 2.2; generator 5.x may accept metamodel 3.x. Matrices prevent assuming the latest component always reads every legacy format.
 
-## 4. Quy tắc đặt số phiên bản
+## 4. Versioning Conventions
 
-Phiên bản cần có định dạng và ý nghĩa nhất quán để toolchain xác định mức độ thay đổi.
+Versions need consistent formatting and meaning so the toolchain can gauge the magnitude of changes.
 
 ### 4.1. Semantic Versioning
 
-Một cách đặt phiên bản phổ biến là `MAJOR.MINOR.PATCH`:
+A common convention is `MAJOR.MINOR.PATCH`:
 
-- **MAJOR:** Thay đổi không tương thích, có thể yêu cầu migration hoặc sửa chương trình.
-- **MINOR:** Bổ sung tính năng theo cách tương thích trong phạm vi hợp đồng đã công bố.
-- **PATCH:** Sửa lỗi hoặc cải thiện không chủ đích làm thay đổi hợp đồng tương thích.
+- **MAJOR:** Incompatible changes that may require migration or program edits.
+- **MINOR:** Feature additions compatible within the published contract.
+- **PATCH:** Bug fixes or improvements not intended to break compatibility contracts.
 
-Ví dụ `2.4.1` có major là 2, minor là 4 và patch là 1. Quy tắc SemVer ban đầu thường áp dụng cho API hoặc sản phẩm; khi dùng cho DSL, nhóm phát triển cần định nghĩa rõ điều gì được coi là breaking change của ngôn ngữ.
+For example, `2.4.1` has major 2, minor 4, and patch 1. Original SemVer rules apply to APIs or products; when applied to a DSL, the team must clearly define what constitutes a breaking language change.
 
-### 4.2. Version của file DSL
+### 4.2. DSL File Version
 
-File có thể khai báo phiên bản rõ ràng:
+Files can declare their version explicitly:
 
 ```text
 language "shipping-policy" version "2.0"
@@ -161,97 +161,97 @@ policy giao_hang {
 }
 ```
 
-Hoặc dùng metadata ở đầu file:
+Or use header metadata:
 
 ```yaml
 language: shipping-policy
 languageVersion: 2.0
 ```
 
-Đây là các dạng minh họa. Cần chọn một cách biểu diễn duy nhất hoặc xác định rõ thứ tự ưu tiên nếu dự án hỗ trợ cả metadata và khai báo trong nội dung.
+These are illustrative forms. Pick a single canonical representation or define explicit precedence if the project supports both metadata and in-body declarations.
 
-### 4.3. Version range
+### 4.3. Version Ranges
 
-Một project có thể yêu cầu một khoảng phiên bản:
+A project may specify a version range:
 
 ```text
 requires language >= 2.0, < 3.0
 ```
 
-Version range hữu ích khi một ứng dụng hỗ trợ nhiều minor release nhưng chưa tương thích với major tiếp theo.
+Version ranges help when an application supports multiple minor releases while remaining incompatible with the next major release.
 
-### 4.4. Phiên bản chưa phát hành
+### 4.4. Pre-Release Versions
 
-Các nhãn như `2.0.0-alpha.1`, `2.0.0-beta.2` hoặc `2.0.0-rc.1` có thể biểu diễn bản thử nghiệm. Không nên dùng file production phụ thuộc vào cú pháp thử nghiệm nếu runtime và migration chưa cam kết ổn định.
+Tags like `2.0.0-alpha.1`, `2.0.0-beta.2`, or `2.0.0-rc.1` represent experimental releases. Production files should not depend on experimental syntax if runtime and migration stability are not yet guaranteed.
 
-## 5. Tương thích ngược và tương thích xuôi
+## 5. Backward Compatibility and Forward Compatibility
 
-Tương thích là khái niệm quan trọng khi thiết kế thay đổi phiên bản.
+Compatibility is critical when designing version changes.
 
-### 5.1. Backward compatibility
+### 5.1. Backward Compatibility
 
-Tương thích ngược thường có nghĩa phiên bản mới của công cụ vẫn đọc hoặc xử lý được nội dung được tạo theo phiên bản cũ. Ví dụ runtime 2.x vẫn chấp nhận file DSL 1.x.
+Backward compatibility generally means a newer version of a tool can still read or process content created under an older version. For instance, runtime 2.x still accepts DSL 1.x files.
 
-Tương thích ngược có thể được thực hiện bằng parser nhiều phiên bản, adapter hoặc migration ngầm. Cần phân biệt “đọc được” với “giữ nguyên hành vi”: parser có thể chấp nhận file cũ nhưng semantics mới vẫn làm kết quả thay đổi.
+Backward compatibility can be achieved via multi-version parsers, adapters, or implicit migrations. Distinguish "readable" from "identical behavior": a parser may accept an old file while new semantics still alter its output.
 
-### 5.2. Forward compatibility
+### 5.2. Forward Compatibility
 
-Tương thích xuôi thường có nghĩa công cụ cũ có thể bỏ qua hoặc xử lý an toàn một số nội dung được tạo bởi phiên bản mới hơn. Điều này khó bảo đảm nếu phiên bản mới bổ sung cú pháp hoặc ý nghĩa mà công cụ cũ không hiểu.
+Forward compatibility generally means an older tool can safely ignore or process some content created by a newer version. This is hard to guarantee if the new version introduces syntax or meaning unknown to the old tool.
 
-Một định dạng có extension point hoặc metadata không ảnh hưởng đến phần cũ có thể hỗ trợ forward compatibility tốt hơn.
+Formats with extension points or non-intrusive metadata support forward compatibility better.
 
-### 5.3. Source compatibility
+### 5.3. Source Compatibility
 
-Source compatibility xem xét chương trình nguồn cũ có còn được chấp nhận bởi compiler/parser mới hay không. Đổi tên từ khóa hoặc bỏ một production có thể phá source compatibility.
+Source compatibility concerns whether old source programs are still accepted by the new compiler/parser. Renaming keywords or dropping productions can break source compatibility.
 
-### 5.4. Binary/API compatibility
+### 5.4. Binary/API Compatibility
 
-Nếu DSL sinh bytecode, class hoặc API, thay đổi schema nguồn có thể ảnh hưởng binary compatibility hoặc hợp đồng của consumer. Đây là vấn đề ở artifact được sinh, không chỉ ở file DSL.
+If a DSL generates bytecode, classes, or APIs, source schema changes can affect binary compatibility or consumer contracts. This is an issue in generated artifacts, not just DSL files.
 
-### 5.5. Semantic compatibility
+### 5.5. Semantic Compatibility
 
-Hai phiên bản có thể parse cùng văn bản nhưng diễn giải khác nhau. Ví dụ, `timeout = 30s` trước đây áp dụng cho toàn bộ request, còn phiên bản mới chỉ áp dụng cho kết nối. Đây là thay đổi ngữ nghĩa và cần được xem là breaking nếu làm thay đổi hành vi quan sát được.
+Two versions may parse the same text yet interpret it differently. For example, `timeout = 30s` previously applied to the entire request, whereas the new version applies it only to connection setup. This is a semantic change and must be treated as breaking if it alters observable behavior.
 
-### 5.6. Data compatibility
+### 5.6. Data Compatibility
 
-Dữ liệu instance được lưu theo schema cũ có thể cần chuyển đổi để phù hợp schema mới. Tương thích của file khai báo không tự bảo đảm dữ liệu lưu trữ đã tương thích.
+Instance data stored under an old schema may require conversion to fit a new schema. Compatibility of declaration files does not automatically guarantee compatibility of stored data.
 
-## 6. Phân loại thay đổi phiên bản
+## 6. Classifying Version Changes
 
-Trước khi viết migration, cần phân loại thay đổi để biết loại biến đổi nào cần thực hiện.
+Before writing a migration, classify changes to understand which transformations are needed.
 
-| Loại thay đổi | Ví dụ | Hướng xử lý thường gặp |
+| Change type | Example | Common handling approach |
 |---|---|---|
-| Rename | `retry` thành `retry_count` | Đổi tên node/thuộc tính |
-| Add optional field | Thêm `description` tùy chọn | Bổ sung giá trị mặc định hoặc bỏ trống |
-| Add required field | Thêm `region` bắt buộc | Suy ra, hỏi người dùng hoặc báo lỗi |
-| Remove field | Bỏ `legacy_mode` | Xóa nếu không còn ý nghĩa, hoặc chuyển sang thay thế |
-| Split field | `timeout` thành hai timeout | Ánh xạ theo quy tắc hoặc cần quyết định |
-| Merge fields | `host` và `port` thành `endpoint` | Kết hợp giá trị theo cú pháp mới |
-| Change type | `String` thành `Duration` | Parse và validate dữ liệu |
-| Change cardinality | Một endpoint thành danh sách endpoint | Bọc giá trị đơn thành collection |
-| Change semantics | Đổi thứ tự ưu tiên rule | Phân tích tác động và yêu cầu xác nhận |
-| Change grammar | Đổi dấu phân cách hoặc cấu trúc block | Rewrite cú pháp hoặc render lại source |
+| Rename | `retry` to `retry_count` | Rename node/property |
+| Add optional field | Add optional `description` | Populate default or leave blank |
+| Add required field | Add required `region` | Infer, prompt user, or report error |
+| Remove field | Drop `legacy_mode` | Delete if obsolete, or migrate to replacement |
+| Split field | `timeout` into two timeouts | Map via rule or require decision |
+| Merge fields | `host` and `port` into `endpoint` | Combine values per new syntax |
+| Change type | `String` to `Duration` | Parse and validate data |
+| Change cardinality | Single endpoint to list of endpoints | Wrap single value into collection |
+| Change semantics | Change rule precedence order | Analyze impact and require confirmation |
+| Change grammar | Change delimiters or block syntax | Rewrite syntax or re-render source |
 
-### 6.1. Thay đổi cú pháp
+### 6.1. Syntax Changes
 
-Thay đổi cú pháp ảnh hưởng đến lexer/parser. Migration thường parse nguồn cũ bằng grammar tương ứng, sau đó render lại theo grammar mới.
+Syntax changes affect the lexer/parser. Migration typically parses old source using the corresponding grammar, then re-renders under the new grammar.
 
-### 6.2. Thay đổi mô hình
+### 6.2. Model Changes
 
-Metamodel có thể đổi tên class, thuộc tính, quan hệ hoặc bội số. Nếu model trung gian có biểu diễn ổn định, migration có thể biến đổi model rồi dùng serializer mới.
+The metamodel may rename classes, properties, relationships, or multiplicities. If an intermediate model has a stable representation, migration can transform the model and apply the new serializer.
 
-### 6.3. Thay đổi kiểu
+### 6.3. Type Changes
 
-Chuyển `String` sang `Date`, `Money` hoặc `Duration` đòi hỏi parse giá trị và xác định đơn vị. Không nên chỉ đổi tên kiểu trong văn bản nếu dữ liệu bên trong có thể không hợp lệ.
+Converting `String` to `Date`, `Money`, or `Duration` requires parsing values and determining units. Never simply rename the type in text if underlying values could be invalid.
 
-### 6.4. Thay đổi ngữ nghĩa
+### 6.4. Semantic Changes
 
-Thay đổi ngữ nghĩa cần phân tích ảnh hưởng. Một phép đổi cú pháp có thể giữ nguyên nghĩa; một thay đổi rất nhỏ trong tên thuộc tính lại có thể đổi phạm vi áp dụng của chính sách.
+Semantic changes require impact analysis. A syntactic change may preserve meaning, whereas a tiny change to a property name might alter policy scope.
 
-## 7. Kiến trúc pipeline chuyển đổi phiên bản
+## 7. Version Migration Pipeline Architecture
 
-Một pipeline migration nên tách nhận diện phiên bản, đọc nguồn, biến đổi và ghi kết quả.
+A migration pipeline should separate version detection, source reading, transformation, and output writing.
 
 ```mermaid
 flowchart TD
@@ -268,41 +268,41 @@ flowchart TD
     K --> L[Write or preview result]
 ```
 
-### 7.1. Nhận diện phiên bản nguồn
+### 7.1. Detecting the Source Version
 
-Toolchain đọc version marker, metadata hoặc cấu hình project. Nếu không có marker, cần quy tắc rõ ràng: giả định một phiên bản mặc định, yêu cầu người dùng chọn hoặc thử nhận diện bằng parser. Không nên âm thầm đoán khi nhiều grammar có thể nhận cùng văn bản.
+The toolchain reads version markers, metadata, or project configuration. If no marker exists, apply an explicit rule: assume a documented default version, ask the user, or attempt unambiguous parser detection. Never silently guess when multiple grammars accept the same text.
 
-### 7.2. Nạp grammar hoặc schema nguồn
+### 7.2. Loading the Source Grammar or Schema
 
-Để hiểu đúng chương trình cũ, parser cần biết grammar và semantics của phiên bản nguồn. Parse một file cũ bằng grammar mới có thể thất bại hoặc tạo cách hiểu khác.
+To interpret an old program accurately, the parser needs the grammar and semantics of the source version. Parsing an old file with the new grammar may fail or yield a different interpretation.
 
-### 7.3. Xác thực nguồn
+### 7.3. Validating the Source
 
-Kiểm tra file có hợp lệ theo phiên bản nguồn không. Nếu nguồn đã có lỗi, migration có thể vẫn hỗ trợ một số trường hợp, nhưng cần giữ lỗi gốc và phân biệt lỗi trước chuyển đổi với lỗi do transformation.
+Check whether the file is valid under the source version. If the source already has errors, migration may still handle some cases, though original errors must be preserved and distinguished from transformation errors.
 
-### 7.4. Tạo mô hình trung gian
+### 7.4. Building an Intermediate Model
 
-Có thể dùng AST theo phiên bản, metamodel chuẩn hóa hoặc intermediate representation (IR). IR giúp tách grammar từng phiên bản khỏi transformation và target renderer.
+A versioned AST, normalized metamodel, or intermediate representation (IR) can be used. IR decouples version-specific grammars from transformations and target renderers.
 
-### 7.5. Chọn migration path
+### 7.5. Selecting a Migration Path
 
-Nếu hỗ trợ nhiều phiên bản, công cụ cần tìm chuỗi biến đổi từ nguồn đến đích. Ví dụ 1.0 → 1.1 → 2.0 → 2.2. Mỗi bước cần khai báo đầu vào, đầu ra và điều kiện áp dụng.
+When multiple versions are supported, the tool needs a transformation chain from source to target—for example, `1.0 -> 1.1 -> 2.0 -> 2.2`. Each step declares its input, output, and applicability conditions.
 
-### 7.6. Validate target
+### 7.6. Validating the Target
 
-Sau khi biến đổi, kiểm tra model theo schema và quy tắc phiên bản đích. Việc transformation chạy xong không có nghĩa model đích hợp lệ.
+After transformation, validate the model against the target schema and rules. Completing the transformation algorithm does not guarantee the target model is valid.
 
-### 7.7. Render và ghi kết quả
+### 7.7. Rendering and Writing Output
 
-Có thể render thành văn bản mới, hiển thị diff hoặc ghi vào file đích. Nên hỗ trợ preview và backup trước khi thay thế nguồn.
+Output can be rendered as new text, displayed as a diff, or written to target files. Support preview and backup before overwriting sources.
 
-## 8. Nhận diện và khai báo phiên bản trong DSL
+## 8. Detecting and Declaring Versions in a DSL
 
-Nhận diện phiên bản đúng là bước đầu tiên để chọn parser và migration phù hợp.
+Accurate version detection is the first step in choosing the right parser and migration.
 
-### 8.1. Version marker trong file
+### 8.1. Version Markers in Files
 
-Một cách là đặt marker ở đầu file:
+One approach places a marker at the top of the file:
 
 ```text
 // DSL-Version: 1.3
@@ -311,11 +311,11 @@ policy giao_hang {
 }
 ```
 
-Marker cần có cú pháp dễ nhận diện trước khi parser đầy đủ chạy. Có thể đặt nó trong header hoặc metadata ngoài file.
+Markers need easily recognizable syntax before the full parser runs. They can reside in a header or external metadata.
 
-### 8.2. Version trong project manifest
+### 8.2. Versions in a Project Manifest
 
-Một project nhiều file có thể khai báo phiên bản ở manifest chung:
+A multi-file project can declare its version in a shared manifest:
 
 ```yaml
 project: shipping-config
@@ -323,34 +323,34 @@ language: shipping-policy
 languageVersion: 2.1
 ```
 
-Các file con kế thừa phiên bản project trừ khi DSL cho phép override. Nếu có nhiều nguồn khai báo version, cần quy định ưu tiên và báo lỗi khi chúng mâu thuẫn.
+Child files inherit the project version unless the DSL allows overrides. If multiple sources declare a version, define precedence and report an error on conflict.
 
-### 8.3. Version theo namespace hoặc schema identifier
+### 8.3. Versions by Namespace or Schema Identifier
 
-Một model dạng XML/JSON có thể dùng namespace hoặc schema URI mang phiên bản. Cách này hữu ích khi công cụ có thể xác định schema trước khi đọc nội dung.
+XML/JSON models can use versioned namespaces or schema URIs. This helps when tooling determines the schema before reading content.
 
-### 8.4. Không có version marker
+### 8.4. Missing Version Markers
 
-Với file cũ chưa từng ghi version, công cụ có thể:
+For legacy files lacking a version marker, tools can:
 
-- Dùng phiên bản mặc định đã công bố cho các file legacy.
-- Dựa trên phiên bản project hoặc metadata bên ngoài.
-- Phân tích thử bằng grammar cũ nếu kết quả không mơ hồ.
-- Yêu cầu người dùng chọn phiên bản nguồn.
+- Use a documented default version for legacy files.
+- Rely on project version or external metadata.
+- Trial-parse with older grammars if unambiguous.
+- Ask the user to specify the source version.
 
-Kết quả nhận diện nên được ghi vào migration report để có thể kiểm tra lại.
+Detection results should be recorded in the migration report for auditability.
 
-### 8.5. Version không hợp lệ hoặc không hỗ trợ
+### 8.5. Invalid or Unsupported Versions
 
-Nếu file khai báo phiên bản cao hơn toolchain hỗ trợ, không nên parse như phiên bản gần nhất một cách âm thầm. Hãy báo rõ phiên bản yêu cầu, phiên bản tối đa được hỗ trợ và lựa chọn nâng cấp toolchain.
+If a file declares a version newer than the toolchain supports, never silently parse it as the closest version. Report the requested version, the maximum supported version, and the option to upgrade the toolchain.
 
-## 9. Chiến lược chuyển đổi trực tiếp và nhiều bước
+## 9. Direct vs. Multi-Step Migration Strategies
 
-Có hai cách tổ chức migration phổ biến.
+Two common ways exist to organize migrations.
 
-### 9.1. Chuyển đổi trực tiếp
+### 9.1. Direct Migration
 
-Mỗi phiên bản nguồn có một migration trực tiếp đến phiên bản đích:
+Each source version has a direct migration to the target version:
 
 ```text
 1.0 -> 2.0
@@ -358,21 +358,21 @@ Mỗi phiên bản nguồn có một migration trực tiếp đến phiên bản
 1.2 -> 2.0
 ```
 
-Ưu điểm là có thể tối ưu riêng cho từng nguồn. Hạn chế là số lượng đường chuyển đổi tăng nhanh khi số phiên bản tăng.
+Pros: can be optimized specifically for each source. Cons: the number of migration paths grows quickly as versions accumulate.
 
-### 9.2. Chuyển đổi theo từng bước
+### 9.2. Step-by-Step Migration
 
-Migration được chia thành các bước nhỏ:
+Migration is broken into small incremental steps:
 
 ```text
 1.0 -> 1.1 -> 1.2 -> 2.0
 ```
 
-Mỗi bước chỉ xử lý một thay đổi hoặc nhóm thay đổi liên quan. Cách này tái sử dụng transformation và dễ kiểm thử từng giai đoạn.
+Each step handles a single change or group of related changes. This reuses transformations and makes each stage easier to test.
 
-### 9.3. Đồ thị migration
+### 9.3. Migration Graph
 
-Có thể mô hình hóa các phiên bản thành node và transformation thành cạnh có hướng. Migration planner tìm đường đi hợp lệ từ source đến target.
+Versions can be modeled as nodes and transformations as directed edges. A migration planner searches for a valid path from source to target.
 
 ```mermaid
 flowchart LR
@@ -383,23 +383,23 @@ flowchart LR
     V20 --> V21[2.1]
 ```
 
-Nếu có nhiều đường đi, cần chọn theo chính sách: số bước ít nhất, đường đã được kiểm thử, hoặc đường được nhà phát triển khuyến nghị. Không nên chọn đường tùy ý vì các migration có thể không giao hoán.
+If multiple paths exist, choose according to policy: fewest steps, tested paths, or developer-recommended routes. Never choose arbitrarily, because migrations may not commute.
 
-### 9.4. Khi nào dùng migration trực tiếp?
+### 9.4. When to Use Direct Migration
 
-Migration trực tiếp phù hợp khi có ít phiên bản được hỗ trợ hoặc một thay đổi lớn cần chuyển đổi đặc biệt. Migration nhiều bước phù hợp khi có nhiều bản phát hành và mỗi bước có thể tái sử dụng.
+Direct migration fits when few versions are supported or a major overhaul needs specialized conversion. Multi-step migration fits when many releases exist and steps can be reused.
 
-### 9.5. Không bắt buộc hỗ trợ mọi đường đi
+### 9.5. Supporting All Paths Is Not Mandatory
 
-Một sản phẩm có thể chỉ hỗ trợ nâng cấp từ một tập phiên bản nguồn. Những phiên bản quá cũ có thể phải nâng qua công cụ trung gian hoặc xuất sang định dạng trung lập trước.
+A product may support direct upgrades only from a recent window of source versions. Very old versions may require upgrading through an intermediate tool or exporting to a neutral format first.
 
-## 10. Biến đổi cú pháp và AST
+## 10. Syntax and AST Transformations
 
-Một phương pháp mạnh là parse văn bản cũ thành AST, biến đổi node rồi serialize theo grammar mới.
+A robust approach parses legacy text into an AST, transforms nodes, and serializes under the new grammar.
 
-### 10.1. Đổi tên node hoặc thuộc tính
+### 10.1. Renaming Nodes or Properties
 
-Ví dụ AST cũ:
+Example old AST:
 
 ```text
 Service
@@ -409,7 +409,7 @@ Service
     value: 3
 ```
 
-AST mới:
+New AST:
 
 ```text
 Service
@@ -419,191 +419,191 @@ Service
     value: 3
 ```
 
-Transformation đổi tên thuộc tính trong model thay vì tìm và thay chuỗi trong file.
+The transformation renames the property in the model rather than doing blind text search-and-replace in files.
 
-### 10.2. Thêm node mới
+### 10.2. Adding New Nodes
 
-Nếu phiên bản mới yêu cầu một thuộc tính tùy chọn, migration có thể thêm node với giá trị mặc định:
+If the new version requires or introduces an optional property, migration can add a node with a default value:
 
 ```text
 cache_enabled = false
 ```
 
-Giá trị mặc định phải đến từ hợp đồng ngôn ngữ hoặc cấu hình migration đã được xác định. Không nên tự chọn giá trị tùy tiện.
+Default values must come from the language contract or defined migration config, not arbitrary guesses.
 
-### 10.3. Xóa node cũ
+### 10.3. Removing Old Nodes
 
-Nếu một thuộc tính đã bị loại bỏ và không còn ý nghĩa, transformation có thể xóa node. Nếu thuộc tính chứa dữ liệu người dùng có giá trị, cần cảnh báo hoặc lưu nội dung vào metadata/extension field trước khi xóa.
+If a property has been removed and holds no meaning, the transformation can delete the node. If it holds valuable user data, warn or preserve its content in metadata/extension fields before removal.
 
-### 10.4. Tách node
+### 10.4. Splitting Nodes
 
-Một thuộc tính có thể được tách thành nhiều thuộc tính mới. Ví dụ `timeout` thành `connect_timeout` và `response_timeout`. Nếu không có cách suy ra duy nhất, migration cần tạo hai giá trị theo chính sách được công bố hoặc yêu cầu quyết định thủ công.
+A property can split into multiple new properties—for instance, `timeout` into `connect_timeout` and `response_timeout`. Without a unique derivation, migration generates values per published policy or requests manual decisions.
 
-### 10.5. Gộp node
+### 10.5. Merging Nodes
 
-Hai trường `host` và `port` có thể được gộp thành `endpoint`. Transformation cần xử lý định dạng, giá trị mặc định và trường hợp thiếu một trong hai.
+Two fields `host` and `port` can merge into `endpoint`. The transformation must handle formatting, defaults, and cases where one of the two is missing.
 
-### 10.6. Bảo toàn comment và formatting
+### 10.6. Preserving Comments and Formatting
 
-AST thông thường có thể bỏ comment, khoảng trắng và cách viết ban đầu. Nếu cần giữ các chi tiết này, hãy dùng CST, token trivia hoặc source-preserving rewrite. Nếu không, serializer có thể định dạng lại toàn bộ file theo chuẩn mới.
+Standard ASTs often drop comments, whitespace, and original layout. To retain these details, use a CST, token trivia, or source-preserving rewrites. Otherwise, the serializer can reformat the entire file under the new standard.
 
-## 11. Biến đổi metamodel và domain model
+## 11. Metamodel and Domain Model Transformations
 
-Khi cấu trúc mô hình thay đổi, migration có thể hoạt động trên metamodel thay vì văn bản.
+When model structure changes, migration can operate on the metamodel rather than raw text.
 
-### 11.1. Rename class hoặc property
+### 11.1. Renaming Classes or Properties
 
-Ví dụ lớp `DeliveryOrder` được đổi thành `ShipmentOrder`. Transformation cần cập nhật định nghĩa, tham chiếu, association, constraint và metadata liên quan.
+Suppose class `DeliveryOrder` is renamed to `ShipmentOrder`. The transformation must update definitions, references, associations, constraints, and related metadata.
 
-### 11.2. Thay đổi kiểu thuộc tính
+### 11.2. Changing Property Types
 
-Một thuộc tính `duration: String` có thể đổi thành `duration: Duration`. Migration cần parse các chuỗi như `"30s"`, kiểm tra đơn vị và chuyển thành representation mới.
+A property `duration: String` may change to `duration: Duration`. Migration must parse strings like `"30s"`, check units, and convert to the new representation.
 
-### 11.3. Thay đổi multiplicity
+### 11.3. Changing Multiplicity
 
-Một quan hệ đơn `customer: Customer` có thể đổi thành `customers: List<Customer>`. Migration cần bọc tham chiếu cũ thành danh sách một phần tử, hoặc xác định giá trị rỗng nếu thuộc tính cũ có thể thiếu.
+A single relation `customer: Customer` may change to `customers: List<Customer>`. Migration wraps the old reference in a single-element list, or assigns an empty list if the old property was absent.
 
-### 11.4. Thay đổi kế thừa và composition
+### 11.4. Changing Inheritance and Composition
 
-Một mô hình có thể chuyển thuộc tính chung từ nhiều lớp sang lớp cha. Migration cần di chuyển thuộc tính và cập nhật đường dẫn truy cập, đồng thời bảo toàn giá trị của từng instance.
+A model may pull common properties from several classes up into a superclass. Migration moves properties and updates access paths while preserving instance values.
 
-### 11.5. Thay đổi constraint
+### 11.5. Changing Constraints
 
-Constraint có thể được đổi tên, tách hoặc bổ sung điều kiện. Nếu điều kiện mới chặt hơn, một số model cũ có thể không hợp lệ. Migration cần báo những instance vi phạm thay vì tự sửa dữ liệu mà không có chính sách.
+Constraints may be renamed, split, or tightened. If new conditions are stricter, some legacy models may become invalid. Migration should report violating instances rather than altering data without a policy.
 
-### 11.6. Giữ định danh ổn định
+### 11.6. Keeping Stable Identifiers
 
-Nếu có thể, model element nên có ID ổn định không phụ thuộc tên hiển thị. Khi đổi tên, ID giúp giữ liên kết với tài liệu, mapping, plugin hoặc dữ liệu ngoài.
+Whenever possible, model elements should have stable IDs independent of display names. During renames, IDs preserve links to documentation, mappings, plugins, or external data.
 
-## 12. Chuyển đổi kiểu và giá trị
+## 12. Type and Value Conversions
 
-Đổi kiểu thường là phần dễ gây mất dữ liệu nhất.
+Type changes are often the most error-prone source of data loss.
 
-### 12.1. Chuyển chuỗi sang kiểu miền
+### 12.1. Converting Strings to Domain Types
 
-Ví dụ:
+For example:
 
 ```text
 timeout = "30s"
 ```
 
-được chuyển thành:
+is converted to:
 
 ```text
 timeout = 30s
 ```
 
-Migration cần parse số và đơn vị, xử lý khoảng trắng, ký hiệu viết tắt và định dạng cũ. Giá trị không parse được cần diagnostic và giữ lại dữ liệu gốc trong báo cáo.
+Migration must parse numbers and units, handle whitespace, abbreviations, and legacy formats. Unparseable values require diagnostics and preserving the original value in the report.
 
-### 12.2. Chuyển số sang đơn vị có kiểu
+### 12.2. Converting Numbers to Typed Units
 
-Một trường `retry_delay = 5000` có thể được hiểu là millisecond trong phiên bản cũ. Phiên bản mới yêu cầu `Duration`. Transformation cần biết đơn vị cũ từ đặc tả, không thể suy ra chỉ từ số 5000.
+A field `retry_delay = 5000` might mean milliseconds in an older version. The new version requires `Duration`. The transformation needs the legacy unit from the specification—it cannot infer it from the number `5000` alone.
 
-### 12.3. Chuyển enum
+### 12.3. Converting Enums
 
-Enum có thể đổi tên giá trị hoặc tách một giá trị thành nhiều giá trị. Mapping có thể là:
+Enums may rename values or split one value into multiple. A mapping table might look like:
 
-| Giá trị cũ | Giá trị mới | Ghi chú |
+| Old value | New value | Notes |
 |---|---|---|
-| `LOCAL` | `NOI_THANH` | Ánh xạ trực tiếp theo quy tắc miền |
-| `REMOTE` | `NGOAI_THANH` | Ánh xạ trực tiếp theo quy tắc miền |
-| `SPECIAL` | Không xác định | Cần người dùng chọn giá trị mới |
+| `LOCAL` | `NOI_THANH` | Direct mapping per domain rule |
+| `REMOTE` | `NGOAI_THANH` | Direct mapping per domain rule |
+| `SPECIAL` | Undetermined | User must pick the new value |
 
-### 12.4. Chuyển tiền tệ
+### 12.4. Converting Currencies
 
-Nếu dữ liệu cũ chỉ lưu số tiền mà không lưu mã tiền tệ, migration cần lấy currency từ cấu hình hoặc yêu cầu người dùng cung cấp. Không nên tự suy ra mã tiền tệ từ locale máy chạy.
+If legacy data stores only a numeric amount without a currency code, migration needs the currency from configuration or user input. Never infer currency from the host machine's locale.
 
-### 12.5. Làm tròn và mất độ chính xác
+### 12.5. Rounding and Precision Loss
 
-Chuyển Decimal sang Integer hoặc giảm scale của số thập phân có thể làm mất thông tin. Chính sách làm tròn phải được công bố và báo cáo; trường hợp không thể bảo toàn chính xác có thể cần xác nhận.
+Converting `Decimal` to `Integer` or reducing decimal scale can lose information. Rounding policies must be published and reported; cases that cannot preserve exactness may require confirmation.
 
-### 12.6. Ngày giờ và timezone
+### 12.6. Date/Time and Timezones
 
-Nếu phiên bản cũ lưu thời gian không có timezone, migration không thể luôn biết thời điểm tuyệt đối. Cần xác định timezone nguồn từ cấu hình hoặc đánh dấu giá trị chưa xác định để người dùng xử lý.
+If an older version stored timestamps without timezones, migration cannot always determine an absolute instant. Determine the source timezone from configuration or flag undetermined values for user review.
 
-## 13. Thay đổi ngữ nghĩa và bảo toàn hành vi
+## 13. Semantic Changes and Preserving Behavior
 
-Mục tiêu quan trọng của migration thường là giữ nguyên hành vi quan sát được, ngay cả khi cú pháp mới khác.
+A major goal of migration is often preserving observable behavior even when new syntax differs.
 
-### 13.1. Behavioral equivalence
+### 13.1. Behavioral Equivalence
 
-Hai chương trình tương đương hành vi nếu với cùng đầu vào và môi trường được quy định, chúng tạo kết quả hoặc tác động quan sát được tương đương theo hợp đồng DSL.
+Two programs are behaviorally equivalent if, given the same specified inputs and environment, they produce equivalent outputs or observable effects under the DSL contract.
 
-Không phải lúc nào cũng chứng minh được tương đương hoàn toàn. Tuy vậy, migration có thể bảo toàn những thuộc tính quan trọng như điều kiện kích hoạt, thứ tự ưu tiên, timeout, quyền và kết quả tính toán.
+Full equivalence cannot always be proven. Still, migration can preserve critical properties such as trigger conditions, priority order, timeouts, permissions, and calculation results.
 
-### 13.2. Thay đổi default
+### 13.2. Changing Defaults
 
-Nếu giá trị mặc định thay đổi giữa phiên bản, file cũ bỏ qua thuộc tính có thể có hành vi khác khi chạy trên runtime mới. Migration có thể ghi rõ giá trị mặc định cũ vào file mới để giữ hành vi.
+If default values change across versions, legacy files that omit a property may behave differently on a new runtime. Migration can explicitly emit the old default value into the new file to preserve behavior.
 
-Ví dụ, v1 mặc định `retry = 3`, v2 mặc định `retry_count = 5`. Để bảo toàn hành vi, migration nên sinh `retry_count = 3` thay vì bỏ thuộc tính và để v2 dùng mặc định 5.
+For example, v1 defaults `retry = 3`, v2 defaults `retry_count = 5`. To preserve behavior, migration should emit `retry_count = 3` rather than omitting the property and letting v2 use default `5`.
 
-### 13.3. Thay đổi thứ tự ưu tiên
+### 13.3. Changing Priority Order
 
-Nếu rule được đánh giá theo thứ tự khai báo ở v1 nhưng theo priority ở v2, migration cần chuyển thứ tự khai báo thành giá trị priority tương ứng. Nếu hai rule có thứ tự không rõ hoặc phụ thuộc runtime, cần báo trường hợp không xác định.
+If rules are evaluated in declaration order in v1 but by explicit `priority` in v2, migration must translate declaration order into corresponding `priority` values. If two rules have unclear ordering or runtime-dependent order, flag the undetermined case.
 
-### 13.4. Thay đổi đơn vị hoặc phạm vi
+### 13.4. Changing Units or Scope
 
-Một timeout trước đây tính bằng millisecond nhưng phiên bản mới dùng second có thể tạo sai lệch lớn nếu chỉ giữ con số. Một thuộc tính trước đây áp dụng toàn hệ thống nhưng phiên bản mới áp dụng theo service cũng có thể đổi hành vi.
+A timeout previously measured in milliseconds but measured in seconds in the new version causes huge discrepancies if the raw number is kept. A property previously applied globally but now scoped per-service also alters behavior.
 
-### 13.5. Migration có chủ đích thay đổi hành vi
+### 13.5. Migrations Intentionally Altering Behavior
 
-Có những migration nhằm sửa lỗi hoặc loại bỏ hành vi không an toàn. Khi đó không thể yêu cầu giữ nguyên mọi hành vi cũ. Cần ghi rõ thay đổi có chủ đích, nêu tác động và cung cấp lựa chọn nếu cần.
+Some migrations fix bugs or remove unsafe behaviors. In those cases, preserving all legacy behavior is impossible. Document intentional changes clearly, describe their impact, and offer options if needed.
 
-## 14. Deprecation và giai đoạn chuyển tiếp
+## 14. Deprecation and Transition Periods
 
-Không phải thay đổi nào cũng cần loại bỏ ngay. **Deprecation** là quá trình đánh dấu một cú pháp, thuộc tính hoặc API cũ không còn được khuyến nghị và sẽ bị loại bỏ trong tương lai.
+Not every change must remove old syntax immediately. **Deprecation** marks legacy syntax, properties, or APIs as no longer recommended and scheduled for future removal.
 
-### 14.1. Đánh dấu deprecated
+### 14.1. Marking as Deprecated
 
-Compiler có thể chấp nhận cú pháp cũ nhưng phát warning:
+The compiler can accept old syntax while emitting warnings:
 
 ```text
 retry = 3  // deprecated; use retry_count
 ```
 
-Thông báo nên nêu phần thay thế và phiên bản dự kiến loại bỏ nếu đã xác định.
+Messages should name the replacement and planned removal version if decided.
 
-### 14.2. Giai đoạn tương thích
+### 14.2. Compatibility Timeline
 
-Một lộ trình có thể gồm:
+A rollout roadmap might consist of:
 
-1. Phiên bản A giới thiệu cú pháp mới và vẫn chấp nhận cú pháp cũ.
-2. Phiên bản B phát warning khi gặp cú pháp cũ.
-3. Phiên bản C cung cấp migration tool và yêu cầu chuyển đổi.
-4. Phiên bản D loại bỏ cú pháp cũ.
+1. Version A introduces the new syntax while still accepting the old syntax.
+2. Version B emits warnings upon encountering the old syntax.
+3. Version C ships a migration tool and requires conversion.
+4. Version D removes the old syntax.
 
-Lộ trình cụ thể phụ thuộc mức độ rủi ro và chính sách phát hành.
+The exact schedule depends on risk tolerance and release policy.
 
-### 14.3. Alias tạm thời
+### 14.3. Temporary Aliases
 
-Parser có thể chấp nhận cả tên cũ và mới trong một thời gian. Semantic model chuẩn hóa chúng thành cùng một thuộc tính nội bộ. Cần phát warning cho tên cũ để người dùng biết nên migration.
+The parser can accept both old and new names temporarily, while the semantic model normalizes them to the same internal property. Emit warnings for the old name so users know to migrate.
 
-### 14.4. Không kéo dài alias vô hạn
+### 14.4. Do Not Extend Aliases Indefinitely
 
-Alias cũ làm tăng độ phức tạp grammar, tài liệu và test. Cần có mốc loại bỏ hoặc quyết định rõ rằng alias sẽ được hỗ trợ lâu dài.
+Legacy aliases increase grammar, documentation, and testing complexity. Set a removal milestone or explicitly commit to long-term support.
 
-### 14.5. Tương thích theo phạm vi
+### 14.5. Scoped Compatibility
 
-Một phiên bản có thể chấp nhận cú pháp cũ trong file legacy nhưng từ chối trong file mới. Điều này có thể được điều khiển bởi version marker hoặc compatibility mode.
+A release may accept legacy syntax in legacy-versioned files while rejecting it in new files. This can be controlled via version markers or compatibility mode.
 
-## 15. Viết transformation rule
+## 15. Writing Transformation Rules
 
-Migration nên được chia thành những quy tắc nhỏ, có tên và điều kiện áp dụng rõ ràng.
+Migration should be decomposed into small, named rules with explicit applicability conditions.
 
-### 15.1. Cấu trúc một transformation
+### 15.1. Structure of a Transformation
 
-Một transformation có thể mô tả:
+A transformation can specify:
 
-- ID hoặc tên quy tắc.
-- Phiên bản nguồn và phiên bản đích.
-- Node hoặc cấu trúc được áp dụng.
-- Điều kiện trước (precondition).
-- Phép biến đổi.
-- Điều kiện sau (postcondition).
-- Diagnostic hoặc cảnh báo.
-- Thông tin có thể đảo ngược hay không.
+- Rule ID or name.
+- Source version and target version.
+- Target node or construct.
+- Preconditions.
+- Transformation logic.
+- Postconditions.
+- Diagnostics or warnings.
+- Whether it is reversible.
 
-### 15.2. Ví dụ đổi tên thuộc tính
+### 15.2. Example: Renaming a Property
 
 Pseudocode:
 
@@ -615,9 +615,9 @@ void migrateRetry(PropertyNode property) {
 }
 ```
 
-Quy tắc này đơn giản nếu `retry` chỉ có một ý nghĩa trong phiên bản cũ. Nếu cùng tên xuất hiện ở nhiều loại model với ý nghĩa khác nhau, cần kiểm tra loại node và ngữ cảnh trước khi đổi.
+This rule is simple if `retry` had only one meaning in the old version. If the same name appeared across multiple model kinds with different meanings, check node type and context before renaming.
 
-### 15.3. Ví dụ chuyển chuỗi thành Duration
+### 15.3. Example: Converting a String to Duration
 
 ```java
 Duration migrateDuration(String oldValue) {
@@ -625,259 +625,259 @@ Duration migrateDuration(String oldValue) {
 }
 ```
 
-`parseLegacyDuration` cần xác định rõ các định dạng được hỗ trợ như `"30s"`, `"500ms"` hoặc `"2m"`. Nếu giá trị không hợp lệ, migration phải trả lỗi có vị trí thay vì chọn giá trị mặc định tùy tiện.
+`parseLegacyDuration` must clearly define supported formats like `"30s"`, `"500ms"`, or `"2m"`. If a value is invalid, migration must return a located error rather than picking an arbitrary default.
 
-### 15.4. Precondition và postcondition
+### 15.4. Preconditions and Postconditions
 
-Precondition có thể yêu cầu node cũ có đúng kiểu và chưa được chuyển đổi. Postcondition có thể yêu cầu tên cũ không còn tồn tại và thuộc tính mới có giá trị tương đương.
+Preconditions may require that the old node has the expected type and has not yet been converted. Postconditions may verify that the old name no longer exists and the new property holds an equivalent value.
 
-### 15.5. Transformation có điều kiện
+### 15.5. Conditional Transformations
 
-Một rule có thể chỉ áp dụng khi version nguồn nằm trong khoảng nhất định hoặc khi metadata có cờ cụ thể. Điều kiện phải được ghi rõ để không áp dụng nhầm lên model đã migration.
+A rule may apply only when the source version falls within a range or when metadata carries a specific flag. Conditions must be explicit so rules do not mistakenly apply to already migrated models.
 
-## 16. Thứ tự và khả năng kết hợp transformation
+## 16. Ordering and Composability of Transformations
 
-Nhiều transformation có thể cùng áp dụng lên một model. Thứ tự của chúng có thể ảnh hưởng kết quả.
+Multiple transformations can apply to one model. Their order can affect the final result.
 
-### 16.1. Dependency giữa các bước
+### 16.1. Dependencies Between Steps
 
-Ví dụ, trước khi đổi `timeout` thành hai thuộc tính mới, cần chuẩn hóa kiểu chuỗi thành `Duration`. Vì vậy, transformation parse duration phải chạy trước transformation tách trường.
+For instance, before splitting `timeout` into two new properties, its string type must be normalized to `Duration`. Therefore, the duration-parsing transformation must run before the field-splitting transformation.
 
-### 16.2. Transformation không giao hoán
+### 16.2. Non-Commutative Transformations
 
-Hai phép biến đổi A và B không giao hoán nếu `A(B(model))` khác `B(A(model))`. Khi đó, migration planner cần quy định thứ tự.
+Two transformations `A` and `B` do not commute if `A(B(model))` differs from `B(A(model))`. In that case, the migration planner must enforce an ordering.
 
-### 16.3. Dependency graph
+### 16.3. Dependency Graph
 
-Có thể biểu diễn phụ thuộc giữa các bước thành đồ thị có hướng không chu trình. Topological sort tạo thứ tự chạy hợp lệ. Nếu có chu trình phụ thuộc, cần xem lại cách chia transformation.
+Step dependencies can be modeled as a directed acyclic graph (DAG). Topological sort yields a valid execution order. If a dependency cycle occurs, reconsider how transformations are split.
 
-### 16.4. Tránh áp dụng lặp ngoài ý muốn
+### 16.4. Preventing Unintended Re-Application
 
-Một rule nên biết model đã được chuyển đổi chưa, thông qua version marker, metadata hoặc dạng node đích. Chạy lặp cùng migration không nên đổi dữ liệu thêm lần nữa.
+A rule should know whether a model has already been migrated—via version markers, metadata, or target node shapes. Re-running the same migration must not modify data a second time.
 
-### 16.5. Gộp bước có liên quan
+### 16.5. Merging Coupled Steps
 
-Nếu hai transformation chỉ có ý nghĩa khi thực hiện cùng nhau, có thể gộp thành một migration step để tránh trạng thái trung gian không hợp lệ.
+If two transformations make sense only together, merge them into a single migration step to avoid invalid intermediate states.
 
-## 17. Tính idempotent, reversible và an toàn dữ liệu
+## 17. Idempotence, Reversibility, and Data Safety
 
-Migration có thể chạy lại do lỗi tiến trình, retry hoặc pipeline tự động. Cần hiểu đặc tính của từng phép biến đổi.
+Migrations can be re-run due to process crashes, retries, or automated pipelines. Understand each transformation's properties.
 
 ### 17.1. Idempotence
 
-Một migration idempotent khi chạy nhiều lần với cùng đầu vào đã chuyển đổi không làm thay đổi kết quả sau lần đầu. Ví dụ đổi tên `retry` thành `retry_count` cần bỏ qua node đã có tên mới.
+A migration is idempotent when running it multiple times on already converted input causes no further changes after the first run. For instance, renaming `retry` to `retry_count` must skip nodes already carrying the new name.
 
-Idempotence hữu ích cho hệ thống có retry, nhưng không phải transformation nào cũng tự nhiên idempotent. Tạo ID mới hoặc cộng thêm giá trị mỗi lần chạy cần cơ chế chống lặp.
+Idempotence helps systems with retries, though not all transformations are naturally idempotent. Generating fresh IDs or incrementing values on every run requires deduplication guards.
 
 ### 17.2. Reversibility
 
-Migration reversible nếu có thể chuyển đổi ngược để khôi phục thông tin ban đầu. Đổi tên trường thường có thể đảo ngược nếu không có xung đột. Chuyển nhiều giá trị thành một giá trị hoặc làm tròn số có thể mất thông tin và không thể đảo ngược hoàn toàn.
+A migration is reversible if an inverse conversion can restore original data. Renaming fields is typically reversible absent name collisions. Collapsing multiple values into one or rounding numbers loses data and cannot be fully reversed.
 
-### 17.3. Backup và snapshot
+### 17.3. Backups and Snapshots
 
-Trước khi migration hàng loạt, nên tạo bản sao lưu hoặc snapshot. Nếu chuyển đổi dữ liệu instance, cần có kế hoạch khôi phục khi một phần migration thất bại.
+Before bulk migration, create backups or snapshots. When migrating instance data, prepare a recovery plan if part of the migration fails.
 
-### 17.4. Transactional migration
+### 17.4. Transactional Migration
 
-Với một file, có thể ghi kết quả vào file tạm rồi thay thế nguyên tử. Với nhiều file hoặc database, cần transaction hoặc cơ chế staging/commit phù hợp để tránh trạng thái nửa cũ nửa mới.
+For a single file, write output to a temporary file and atomically replace. For multiple files or databases, use transactions or appropriate staging/commit mechanisms to avoid half-old, half-new states.
 
-### 17.5. Lossy migration
+### 17.5. Lossy Migrations
 
-Nếu chuyển đổi làm mất thông tin, cần nêu rõ trường nào bị mất và vì sao. Có thể lưu giá trị cũ trong extension metadata hoặc migration log nếu cần truy vết.
+If conversion discards data, explicitly report which fields were lost and why. Old values can be saved in extension metadata or a migration log if traceability is needed.
 
-### 17.6. Không xóa nguồn trước khi xác minh đích
+### 17.6. Do Not Delete Sources Before Validating Targets
 
-Giữ bản gốc đến khi output được parse và validate thành công. Với migration dữ liệu lớn, nên có checkpoint và quy trình rollback.
+Keep originals until output parses and validates cleanly. For large data migrations, maintain checkpoints and rollback procedures.
 
-## 18. Chuyển đổi nhiều file và dependency
+## 18. Multi-File Migration and Dependencies
 
-Một DSL project có thể gồm nhiều file tham chiếu lẫn nhau. Migration một file riêng lẻ có thể làm hỏng liên kết giữa các file.
+A DSL project may consist of multiple mutually referencing files. Migrating a single file in isolation can break cross-file links.
 
-### 18.1. Project-level migration
+### 18.1. Project-Level Migration
 
-Project migration cần nạp toàn bộ manifest và dependency graph, sau đó chuyển đổi các module theo thứ tự phù hợp.
+Project migration must load the full manifest and dependency graph, then transform modules in an appropriate order.
 
-### 18.2. Rename symbol xuyên file
+### 18.2. Cross-File Symbol Renaming
 
-Khi đổi tên một class hoặc property, cần cập nhật định nghĩa và mọi tham chiếu. Tìm/thay chuỗi toàn văn có thể sửa nhầm comment hoặc literal; symbol-aware refactoring dựa trên name resolution an toàn hơn.
+When renaming a class or property, update its definition and every reference. Global text search-and-replace may mistakenly alter comments or string literals; symbol-aware refactoring based on name resolution is safer.
 
-### 18.3. Dependency order
+### 18.3. Dependency Order
 
-Nếu module B phụ thuộc module A, có thể cần migration schema của A trước để kiểm tra B. Tuy nhiên, việc ghi file nên được thực hiện sau khi toàn bộ project đã qua validation.
+If module B depends on module A, A's schema may need to migrate first to validate B. However, file writes should happen only after the entire project passes validation.
 
-### 18.4. Circular dependencies
+### 18.4. Circular Dependencies
 
-Project có dependency vòng cần xử lý theo nhóm strongly connected components hoặc một mô hình migration cho phép cập nhật đồng thời. Không nên giả định luôn tồn tại thứ tự tuyến tính.
+Projects with circular dependencies must be handled by strongly connected components or a migration model permitting simultaneous updates. Do not assume a strict linear order always exists.
 
-### 18.5. Cross-file reference
+### 18.5. Cross-File References
 
-Sau migration, kiểm tra mọi tham chiếu có thể phân giải đến phần tử đích. Một file có thể parse riêng nhưng project vẫn không hợp lệ vì tham chiếu chéo đã lỗi thời.
+After migration, verify all references resolve to target elements. Individual files may parse cleanly while the project remains broken due to stale cross-file references.
 
-## 19. Migration dữ liệu và schema
+## 19. Data and Schema Migration
 
-Khi DSL mô tả dữ liệu lưu trữ, chuyển đổi phiên bản có thể phải cập nhật cả schema và dữ liệu đã tồn tại.
+When a DSL describes stored data, version migration may need to update both schemas and existing data.
 
-### 19.1. Schema migration
+### 19.1. Schema Migration
 
-Schema migration thay đổi cấu trúc bảng, collection hoặc object store: thêm cột, đổi kiểu, tách bảng, gộp trường hoặc thay constraint.
+Schema migration alters table, collection, or object-store structures: adding columns, changing types, splitting tables, merging fields, or updating constraints.
 
-### 19.2. Data migration
+### 19.2. Data Migration
 
-Data migration chuyển giá trị hiện có theo schema mới. Ví dụ cột `timeout_ms` có thể được đổi thành `timeout_duration` với kiểu interval.
+Data migration converts existing values to the new schema. For example, column `timeout_ms` might become `timeout_duration` with an interval type.
 
-### 19.3. Expand-and-contract
+### 19.3. Expand-and-Contract
 
-Một chiến lược phổ biến cho hệ thống đang chạy là:
+A common strategy for live systems is:
 
-1. **Expand:** Thêm trường hoặc cấu trúc mới nhưng vẫn giữ trường cũ.
-2. **Dual read/write:** Ứng dụng tạm thời hỗ trợ cả hai dạng nếu cần.
-3. **Backfill:** Chuyển dữ liệu cũ sang trường mới.
-4. **Switch:** Chuyển consumer sang đọc dạng mới.
-5. **Contract:** Xóa trường cũ sau khi mọi consumer đã nâng cấp.
+1. **Expand:** add new fields or structures while retaining old ones.
+2. **Dual read/write:** the application temporarily supports both forms if needed.
+3. **Backfill:** migrate legacy data to the new fields.
+4. **Switch:** transition consumers to read the new form.
+5. **Contract:** drop old fields once all consumers have upgraded.
 
-Chiến lược này giảm downtime nhưng cần quản lý trạng thái hai dạng dữ liệu trong giai đoạn chuyển tiếp.
+This minimizes downtime but requires managing dual data state during transition.
 
-### 19.4. Data validation
+### 19.4. Data Validation
 
-Sau backfill, cần kiểm tra số lượng bản ghi, giá trị null, uniqueness, referential integrity và invariant miền. Chỉ hoàn thành migration khi các điều kiện sau chuyển đổi được đáp ứng.
+After backfill, verify row counts, null values, uniqueness, referential integrity, and domain invariants. Mark migration complete only once post-conversion checks pass.
 
-### 19.5. Dữ liệu lớn và checkpoint
+### 19.5. Large Datasets and Checkpoints
 
-Với dữ liệu lớn, migration có thể chạy theo batch và lưu checkpoint. Mỗi batch cần có cơ chế retry an toàn và theo dõi số bản ghi thành công/thất bại.
+For large datasets, run migration in batches and save checkpoints. Each batch needs safe retry handling and tracking of succeeded/failed records.
 
-## 20. Diagnostic và báo cáo migration
+## 20. Migration Diagnostics and Reporting
 
-Không phải mọi trường hợp đều có thể tự chuyển đổi. Migration tool cần cung cấp báo cáo rõ ràng để người dùng biết phần nào đã hoàn tất và phần nào cần quyết định.
+Not every case can be converted automatically. The migration tool must provide clear reports showing what completed and what requires decisions.
 
-### 20.1. Các loại kết quả
+### 20.1. Result Categories
 
-Một migration run có thể ghi nhận:
+A migration run can record:
 
-- **Migrated:** Đã chuyển đổi tự động.
-- **Unchanged:** Không cần thay đổi.
-- **Skipped:** Không áp dụng do cấu hình hoặc phạm vi.
-- **Needs review:** Có nhiều cách chuyển đổi hoặc có nguy cơ đổi ý nghĩa.
-- **Failed:** Không thể thực hiện do dữ liệu không hợp lệ hoặc lỗi kỹ thuật.
+- **Migrated:** converted automatically.
+- **Unchanged:** no changes needed.
+- **Skipped:** not applicable due to configuration or scope.
+- **Needs review:** multiple conversion options exist or risk of altering meaning.
+- **Failed:** could not run due to invalid data or technical errors.
 
-Các trạng thái này thuộc báo cáo migration; không nên nhầm với status của file công việc hoặc trạng thái runtime.
+These statuses belong to the migration report; do not confuse them with job status or runtime status.
 
-### 20.2. Diagnostic có vị trí
+### 20.2. Located Diagnostics
 
-Một thông báo nên chỉ ra file, dòng, node, thuộc tính cũ và quy tắc migration liên quan.
+A message should identify the file, line, node, legacy property, and relevant migration rule.
 
-Ví dụ:
+For example:
 
 ```text
-MIG-204: Không thể tự tách 'timeout' thành hai giá trị.
+MIG-204: Cannot automatically split 'timeout' into two values.
 File: services/shipping.dsl
 Node: service DonHang
-Giá trị cũ: 30s
-Đề xuất: Chọn connect_timeout và response_timeout riêng.
+Old value: 30s
+Suggestion: Choose connect_timeout and response_timeout separately.
 ```
 
-### 20.3. Migration summary
+### 20.3. Migration Summary
 
-Báo cáo tổng kết có thể gồm số file đã đọc, số file đã thay đổi, số transformation áp dụng, số warning, số trường hợp cần review và số lỗi.
+A summary report can include files read, files modified, transformations applied, warnings, cases needing review, and errors.
 
-### 20.4. Diff preview
+### 20.4. Diff Preview
 
-Trước khi ghi, công cụ nên hiển thị diff giữa nguồn và đích. Người dùng có thể xem những thay đổi cú pháp, giá trị bị xóa hoặc những quyết định ảnh hưởng hành vi.
+Before writing, tools should display a diff between source and target. Users can inspect syntactic changes, removed values, or decisions affecting behavior.
 
-### 20.5. Audit trail
+### 20.5. Audit Trail
 
-Với môi trường quản trị, nên lưu phiên bản nguồn/đích, tool version, timestamp, người khởi tạo, transformation ID và kết quả. Audit trail giúp tái hiện hoặc điều tra migration.
+In governed environments, record source/target versions, tool version, timestamp, initiator, transformation IDs, and outcomes. An audit trail supports reproducing or investigating migrations.
 
-## 21. Migration tự động và migration cần người dùng quyết định
+## 21. Automated Migration vs. User-Decision Migration
 
-Tự động hóa nên dựa trên mức độ chắc chắn của ánh xạ.
+Automation should reflect mapping certainty.
 
-### 21.1. Có thể tự động
+### 21.1. Can Be Automated
 
-Những thay đổi có ánh xạ một-một và giữ nguyên ý nghĩa thường phù hợp tự động, ví dụ đổi tên thuộc tính không mơ hồ hoặc thêm metadata có default đã được đặc tả.
+Changes with unambiguous one-to-one mappings that preserve meaning—such as unambiguous property renames or adding metadata with specified defaults—are suited for automation.
 
-### 21.2. Cần review
+### 21.2. Needs Review
 
-Những thay đổi có thể làm đổi hành vi, mất dữ liệu hoặc có nhiều cách ánh xạ cần được đánh dấu. Ví dụ tách một timeout tổng thành hai timeout độc lập.
+Changes that may alter behavior, lose data, or have multiple valid mappings must be flagged—for example, splitting one overall timeout into two independent timeouts.
 
-### 21.3. Cần thông tin bổ sung
+### 21.3. Needs Additional Information
 
-Nếu giá trị cũ thiếu đơn vị hoặc timezone, migration có thể cần cấu hình do người dùng cung cấp. Thông tin này nên được truyền tường minh và lưu trong report.
+If legacy values lack units or timezones, migration may need user-supplied configuration. Pass this information explicitly and record it in the report.
 
-### 21.4. Không thể migration an toàn
+### 21.4. Cannot Migrate Safely
 
-Nếu dữ liệu không đủ để xác định một giá trị đích hợp lệ, công cụ nên dừng ở node đó và yêu cầu sửa thủ công. Tự chọn giá trị mặc định có thể tạo cấu hình hợp lệ về cú pháp nhưng sai nghiệp vụ.
+If data is insufficient to determine a valid target value, the tool should stop at that node and require manual edits. Picking an arbitrary default might produce syntactically valid yet business-wrong configurations.
 
-### 21.5. Chính sách tương tác
+### 21.5. Interactive Policy
 
-CLI có thể hỏi người dùng trong chế độ interactive; CI thường không thể hỏi nên cần cấu hình mapping hoặc fail với báo cáo rõ ràng. Không nên dùng giá trị ngầm định khác nhau giữa local và CI.
+A CLI can prompt users in interactive mode; CI cannot prompt interactively and therefore needs explicit mapping configs or clear failure reports. Never use different implicit defaults between local runs and CI.
 
-## 22. Quy trình phát hành và rollout phiên bản
+## 22. Release Process and Version Rollout
 
-Migration là một phần của chiến lược phát hành DSL, không chỉ là tiện ích sau khi có thay đổi.
+Migration is part of the DSL release strategy, not an afterthought once breaking changes ship.
 
-### 22.1. Công bố thay đổi
+### 22.1. Communicating Changes
 
-Release note nên liệt kê cú pháp mới, cú pháp deprecated, breaking changes, default mới, thay đổi semantics và migration path.
+Release notes should list new syntax, deprecated syntax, breaking changes, new defaults, semantic changes, and migration paths.
 
-### 22.2. Cung cấp công cụ migration trước khi loại bỏ
+### 22.2. Providing Migration Tools Before Removal
 
-Nếu có thể, phát hành migration tool trước hoặc cùng phiên bản bỏ cú pháp cũ. Người dùng cần thời gian thử nghiệm trên bản sao project.
+Whenever possible, release the migration tool before or alongside the version removing old syntax. Users need time to test on a copy of their project.
 
-### 22.3. Chạy dry run
+### 22.3. Running Dry Runs
 
-Dry run phân tích và tạo báo cáo/diff mà không ghi file. Nó giúp nhóm đánh giá phạm vi thay đổi và các trường hợp cần review.
+Dry runs analyze and generate reports/diffs without writing files. They help teams gauge change scope and review items.
 
-### 22.4. Thử trên một phần project
+### 22.4. Piloting on Part of a Project
 
-Với project lớn, có thể migration một module hoặc tập file đại diện trước. Sau khi xác minh, mới chạy trên toàn bộ project.
+For large projects, migrate one module or representative subset of files first. After verification, roll out to the entire project.
 
-### 22.5. Rollout theo giai đoạn
+### 22.5. Phased Rollout
 
-Một số hệ thống có thể cần nâng cấp runtime, schema và file DSL theo nhiều bước. Cần xác định khoảng thời gian mà phiên bản cũ và mới cùng tồn tại, cùng với khả năng đọc/ghi giữa chúng.
+Some systems must upgrade runtimes, schemas, and DSL files in multiple stages. Define the window during which old and new versions coexist, along with read/write compatibility between them.
 
 ### 22.6. Rollback
 
-Nếu migration thất bại, cần biết có thể quay về snapshot cũ hay phải chạy migration ngược. Với phép biến đổi mất thông tin, backup thường là cách khôi phục đáng tin cậy hơn một reverse transformation tự suy đoán.
+If migration fails, know whether to revert to an old snapshot or run a reverse migration. For lossy transformations, backups are typically more reliable than guessed reverse transformations.
 
-## 23. Kiểm thử chuyển đổi phiên bản
+## 23. Testing Version Migration
 
-Migration cần được kiểm thử bằng fixture của các phiên bản nguồn và xác minh theo schema/grammar đích.
+Migration must be tested against fixtures of source versions and verified against target schemas/grammars.
 
-### 23.1. Fixture theo phiên bản
+### 23.1. Versioned Fixtures
 
-Lưu các file mẫu đại diện cho từng phiên bản được hỗ trợ. Mỗi fixture nên có đầu ra mong đợi hoặc các thuộc tính cần được bảo toàn.
+Store sample files representing each supported version. Each fixture should have expected outputs or properties that must be preserved.
 
-### 23.2. Kiểm thử transformation đơn lẻ
+### 23.2. Unit Testing Individual Transformations
 
-Với mỗi rule, kiểm tra precondition, output, postcondition và trường hợp không áp dụng. Test cần bao gồm giá trị biên và dữ liệu sai định dạng.
+For each rule, verify preconditions, output, postconditions, and non-matching cases. Tests should cover boundary values and malformed inputs.
 
-### 23.3. Kiểm thử end-to-end
+### 23.3. End-to-End Testing
 
-Đọc file cũ, nhận diện version, parse, migrate, render và parse lại bằng grammar mới. Xác minh diagnostics và migration report.
+Read an old file, detect version, parse, migrate, render, and re-parse with the new grammar. Verify diagnostics and the migration report.
 
-### 23.4. Kiểm thử tương đương hành vi
+### 23.4. Behavioral Equivalence Testing
 
-Nếu mục tiêu là giữ hành vi, chạy chương trình cũ và mới trên cùng tập input hoặc mô hình kiểm thử, rồi so sánh kết quả và tác động quan sát được.
+If the goal is preserving behavior, run old and new programs on the same inputs or test models, then compare outputs and observable effects.
 
-### 23.5. Kiểm thử idempotence
+### 23.5. Idempotence Testing
 
-Chạy migration hai lần và xác nhận lần thứ hai không tạo thay đổi ngoài dự kiến. Nếu tool từ chối file đã ở phiên bản đích, cần kiểm tra thông báo và exit status.
+Run migration twice and verify the second run makes no unintended changes. If the tool rejects files already at the target version, verify the message and exit status.
 
-### 23.6. Kiểm thử dữ liệu mất mát
+### 23.6. Lossy Data Testing
 
-Với transformation có thể mất thông tin, kiểm tra dữ liệu gốc được backup hoặc report ghi nhận đầy đủ. Không chỉ so sánh cấu trúc đích.
+For potentially lossy transformations, verify original data is backed up or thoroughly logged in the report. Do not compare only target structures.
 
-### 23.7. Kiểm thử nhiều file
+### 23.7. Multi-File Testing
 
-Kiểm tra tham chiếu xuyên file, dependency order, tên file, import và project manifest sau migration.
+Check cross-file references, dependency order, filenames, imports, and project manifests after migration.
 
-### 23.8. Kiểm thử phiên bản không hỗ trợ
+### 23.8. Unsupported Version Testing
 
-Đầu vào quá cũ, quá mới hoặc không có version marker cần tạo kết quả rõ ràng. Không được parse bằng grammar sai mà không cảnh báo.
+Inputs that are too old, too new, or lack version markers must yield clear results. Never parse with the wrong grammar without warning.
 
-## 24. Ví dụ tổng hợp: nâng cấp DSL dịch vụ từ 1.x lên 2.x
+## 24. End-to-End Example: Upgrading a Service DSL from 1.x to 2.x
 
-Giả sử DSL 1.x có dạng:
+Suppose DSL 1.x looks like:
 
 ```text
 language "service-config" version "1.4"
@@ -889,7 +889,7 @@ service DonHang {
 }
 ```
 
-DSL 2.x chuẩn hóa kiểu và tên:
+DSL 2.x standardizes types and names:
 
 ```text
 language "service-config" version "2.0"
@@ -902,34 +902,34 @@ service DonHang {
 }
 ```
 
-### 24.1. Xác định mapping
+### 24.1. Defining Mappings
 
-| Trường 1.x | Trường 2.x | Quy tắc |
+| 1.x Field | 2.x Field | Rule |
 |---|---|---|
-| `retry` | `retry_count` | Đổi tên trực tiếp |
-| `timeout` | `connect_timeout` | Parse Duration và gán theo chính sách |
-| `timeout` | `response_timeout` | Gán cùng giá trị cũ nếu giữ hành vi cũ yêu cầu |
-| `endpoint` | `endpoint: Uri` | Parse chuỗi thành URI và validate scheme |
+| `retry` | `retry_count` | Direct rename |
+| `timeout` | `connect_timeout` | Parse `Duration` and assign per policy |
+| `timeout` | `response_timeout` | Assign same old value if preserving legacy behavior requires it |
+| `endpoint` | `endpoint: Uri` | Parse string to URI and validate scheme |
 
-Quy tắc gán cùng timeout cho hai trường là một quyết định migration của ví dụ. Một hệ thống khác có thể yêu cầu người dùng chọn hai giá trị riêng.
+Assigning the same timeout to both fields is a migration decision in this example. Another system might require users to choose two separate values.
 
-### 24.2. Parse giá trị cũ
+### 24.2. Parsing Legacy Values
 
-`"30s"` được parse thành `Duration.ofSeconds(30)`. Nếu giá trị là `"soon"`, migration không thể chuyển an toàn và cần báo lỗi tại literal đó.
+`"30s"` is parsed into `Duration.ofSeconds(30)`. If the value is `"soon"`, migration cannot convert safely and must report an error at that literal.
 
-### 24.3. Biến đổi model
+### 24.3. Transforming the Model
 
-Transformation đổi tên `retry`, tách `timeout` thành hai node và đổi kiểu `endpoint` từ String sang Uri. Các node cũ được đánh dấu đã xử lý để không áp dụng lại.
+The transformation renames `retry`, splits `timeout` into two nodes, and changes `endpoint`'s type from `String` to `Uri`. Processed legacy nodes are marked so they are not re-applied.
 
-### 24.4. Validate đích
+### 24.4. Validating the Target
 
-Kiểm tra hai timeout có giá trị hợp lệ, `retry_count` không âm, URI có scheme được hỗ trợ và service có đủ thuộc tính bắt buộc.
+Verify both timeouts hold valid values, `retry_count` is non-negative, `URI` uses a supported scheme, and `service` has all required properties.
 
-### 24.5. Render và kiểm tra
+### 24.5. Rendering and Verification
 
-Renderer ghi version 2.0 và serialize các kiểu mới. Parser 2.0 đọc lại output để xác nhận cú pháp. Semantic validator xác minh model đích.
+The renderer writes version `2.0` and serializes the new types. Parser 2.0 re-reads the output to confirm syntax. The semantic validator verifies the target model.
 
-### 24.6. Báo cáo
+### 24.6. Report
 
 ```text
 Source version: 1.4
@@ -942,113 +942,113 @@ Errors: 0
 Warnings: 2
 ```
 
-Các số liệu chỉ minh họa dạng báo cáo. Trong thực tế, migration report nên liệt kê từng file và transformation đã áp dụng.
+These numbers illustrate a report format. In practice, a migration report should list every file and transformation applied.
 
-## 25. Những sai lầm thường gặp
+## 25. Common Mistakes
 
-### 25.1. Thay chuỗi trực tiếp trên file
+### 25.1. Direct String Replacement on Files
 
-Tìm/thay toàn văn có thể đổi nhầm comment, string literal hoặc tên không liên quan. Với thay đổi cấu trúc, nên parse và biến đổi AST/model có nhận biết ngữ cảnh.
+Full-text search-and-replace can mistakenly edit comments, string literals, or unrelated identifiers. For structural changes, parse and transform context-aware ASTs/models.
 
-### 25.2. Không nhận diện version nguồn
+### 25.2. Failing to Detect Source Version
 
-Dùng grammar mới cho file cũ có thể làm parser hiểu sai. Cần xác định phiên bản nguồn trước khi chọn parser hoặc migration.
+Applying a new grammar to an old file causes parser misinterpretations. Always identify the source version before selecting a parser or migration.
 
-### 25.3. Gộp mọi loại version thành một
+### 25.3. Collapsing All Version Types into One
 
-Language, schema, runtime và generator có vòng đời khác nhau. Dùng một số version duy nhất có thể khiến toolchain chọn nhầm quy tắc.
+Language, schema, runtime, and generator have independent lifecycles. Using a single version number can cause the toolchain to select wrong rules.
 
-### 25.4. Chỉ đổi cú pháp mà bỏ qua semantics
+### 25.4. Changing Syntax While Ignoring Semantics
 
-Một file có thể parse thành công sau migration nhưng tạo hành vi khác do default, đơn vị hoặc thứ tự ưu tiên thay đổi. Cần xác minh những thuộc tính hành vi quan trọng.
+A file may parse cleanly after migration yet behave differently due to changed defaults, units, or priority orders. Verify key behavioral properties.
 
-### 25.5. Tự đoán dữ liệu thiếu
+### 25.5. Guessing Missing Data
 
-Nếu không biết timezone, currency hoặc ý nghĩa trường cũ, chọn mặc định tùy tiện có thể làm hỏng dữ liệu. Hãy yêu cầu cấu hình hoặc đánh dấu cần review.
+Without knowing timezone, currency, or legacy field meaning, picking arbitrary defaults can corrupt data. Require configuration or flag for review.
 
-### 25.6. Không kiểm tra tham chiếu xuyên file
+### 25.6. Neglecting Cross-File References
 
-Đổi tên một model mà chỉ sửa file định nghĩa có thể để lại reference cũ ở module khác. Project-level migration cần phân giải và cập nhật symbol.
+Renaming a model in its definition file alone leaves stale references in other modules. Project-level migration must resolve and update symbols.
 
-### 25.7. Migration không idempotent
+### 25.7. Non-Idempotent Migrations
 
-Chạy lại có thể thêm trường lặp, nhân đôi giá trị hoặc tiếp tục thay đổi dữ liệu. Cần đánh dấu phiên bản và trạng thái transformation.
+Re-running may add duplicate fields, double values, or keep mutating data. Mark version and transformation state.
 
-### 25.8. Không có backup hoặc diff
+### 25.8. Lacking Backups or Diffs
 
-Ghi đè trực tiếp khiến khó khôi phục khi mapping sai. Hãy hỗ trợ dry run, diff và backup trước khi thay thế.
+Overwriting files in place makes recovery hard when a mapping is wrong. Support dry runs, diffs, and backups before replacing.
 
-### 25.9. Không kiểm tra output bằng grammar đích
+### 25.9. Skipping Target Grammar Verification
 
-Transformation có thể tạo văn bản sai cú pháp. Cần parse lại bằng parser đích và validate model sau chuyển đổi.
+Transformations can emit syntactically invalid text. Re-parse with the target parser and validate the model after conversion.
 
-### 25.10. Bỏ qua version compatibility của plugin
+### 25.10. Ignoring Plugin Version Compatibility
 
-Plugin có thể phụ thuộc API hoặc metamodel cũ. Nâng DSL mà không kiểm tra plugin có thể làm hỏng toàn bộ toolchain dù file nguồn đã migration thành công.
+Plugins may depend on old APIs or metamodels. Upgrading a DSL without checking plugins can break the toolchain even when source files migrated cleanly.
 
-## 26. Nguyên tắc thiết kế hệ thống migration
+## 26. Principles for Designing a Migration System
 
-Một hệ thống chuyển đổi phiên bản đáng tin cậy cần có hợp đồng rõ ràng và khả năng quan sát kết quả.
+A reliable migration system needs clear contracts and observable results.
 
-### 26.1. Version marker rõ ràng
+### 26.1. Clear Version Markers
 
-Mỗi file hoặc project cần có cách xác định phiên bản không mơ hồ. Quy tắc mặc định cho file legacy phải được công bố.
+Every file or project needs an unambiguous way to identify its version. Default rules for legacy files must be documented.
 
-### 26.2. Transformation nhỏ và có tên
+### 26.2. Small, Named Transformations
 
-Mỗi migration rule nên xử lý một thay đổi rõ ràng, có ID, precondition, postcondition và test tương ứng.
+Each migration rule should handle one clear change, with an ID, preconditions, postconditions, and corresponding tests.
 
-### 26.3. Giữ ngữ nghĩa khi có thể
+### 26.3. Preserve Semantics Whenever Possible
 
-Đổi cú pháp không nên tự ý đổi hành vi. Nếu thay đổi ngữ nghĩa là chủ đích, cần báo rõ và cung cấp hướng dẫn xử lý.
+Syntax changes should not silently alter behavior. If a semantic change is intentional, clearly report it and provide remediation guidance.
 
-### 26.4. Phân biệt tự động và cần quyết định
+### 26.4. Separate Automated from Decision-Required Cases
 
-Chỉ tự động hóa khi ánh xạ có căn cứ. Trường hợp mơ hồ hoặc mất dữ liệu cần dừng ở phạm vi liên quan và yêu cầu review.
+Automate only when mappings are well-founded. Ambiguous or lossy cases should pause at the affected scope and request review.
 
-### 26.5. Hỗ trợ dry run và diff
+### 26.5. Support Dry Runs and Diffs
 
-Người dùng cần xem trước thay đổi trước khi ghi file hoặc dữ liệu. Dry run cũng giúp CI đánh giá phạm vi migration.
+Users must be able to preview changes before writing files or data. Dry runs also help CI assess migration scope.
 
-### 26.6. Bảo vệ dữ liệu gốc
+### 26.6. Protect Original Data
 
-Backup, staging, transaction và audit trail giúp khôi phục khi migration thất bại.
+Backups, staging, transactions, and audit trails enable recovery when migration fails.
 
-### 26.7. Kiểm tra phiên bản đích
+### 26.7. Verify the Target Version
 
-Parse lại, validate metamodel và kiểm tra tham chiếu sau migration. Với thay đổi ngữ nghĩa, cần thêm test hành vi.
+Re-parse, validate the metamodel, and check references post-migration. For semantic changes, add behavioral tests.
 
-### 26.8. Quản lý compatibility có thời hạn
+### 26.8. Time-Bounded Compatibility
 
-Deprecation, alias và compatibility mode cần lộ trình. Hỗ trợ cú pháp cũ vô thời hạn làm tăng chi phí duy trì và khó loại bỏ lỗi thiết kế cũ.
+Deprecations, aliases, and compatibility modes need a sunset schedule. Supporting legacy syntax indefinitely increases maintenance cost and hampers removing old design flaws.
 
-### 26.9. Ghi nhận provenance
+### 26.9. Record Provenance
 
-Lưu phiên bản nguồn/đích, công cụ, rule và cấu hình để có thể giải thích cách kết quả được tạo.
+Store source/target versions, tools, rules, and configs so how outputs were produced can always be explained.
 
-## 27. Thuật ngữ cần nhớ
+## 27. Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Version Migration | Chuyển chương trình hoặc model từ phiên bản này sang phiên bản khác |
-| Source Version | Phiên bản của dữ liệu hoặc chương trình đầu vào |
-| Target Version | Phiên bản mà kết quả cần đạt tới |
-| Language Version | Phiên bản cú pháp và ngữ nghĩa của DSL |
-| Metamodel Version | Phiên bản cấu trúc mô hình DSL |
-| Runtime Version | Phiên bản engine thực thi DSL |
-| Backward Compatibility | Khả năng phiên bản mới xử lý nội dung cũ theo hợp đồng tương thích |
-| Forward Compatibility | Khả năng phiên bản cũ xử lý an toàn một phần nội dung mới |
-| Semantic Compatibility | Khả năng giữ nguyên ý nghĩa và hành vi quan sát được |
-| Migration Path | Chuỗi transformation từ source version đến target version |
-| Transformation Rule | Quy tắc biến đổi một cấu trúc hoặc giá trị |
-| Intermediate Representation (IR) | Mô hình trung gian dùng để tách các phiên bản nguồn và đích |
-| Deprecation | Đánh dấu thành phần cũ không còn được khuyến nghị và sẽ bị loại bỏ |
-| Idempotence | Tính chất chạy lặp lại không làm thay đổi thêm kết quả đã ổn định |
-| Reversible Migration | Migration có thể đảo ngược để khôi phục thông tin ban đầu |
-| Lossy Migration | Migration làm mất một phần thông tin hoặc độ chính xác |
-| Dry Run | Chạy thử để tạo báo cáo mà không ghi thay đổi thật |
-| Expand-and-Contract | Chiến lược thay đổi schema theo giai đoạn để duy trì tương thích |
-| Migration Report | Báo cáo các file, node và transformation đã xử lý |
-| Source Map | Ánh xạ giữa phần tử sau biến đổi và vị trí nguồn ban đầu |
+| Version Migration | Converting a program or model from one version to another |
+| Source Version | Version of the input data or program |
+| Target Version | Version the output must reach |
+| Language Version | Version of DSL syntax and semantics |
+| Metamodel Version | Version of the DSL model structure |
+| Runtime Version | Version of the DSL execution engine |
+| Backward Compatibility | Ability of a newer version to process legacy content under a compatibility contract |
+| Forward Compatibility | Ability of an older version to safely handle partial newer content |
+| Semantic Compatibility | Ability to preserve meaning and observable behavior |
+| Migration Path | Chain of transformations from source version to target version |
+| Transformation Rule | Rule converting a construct or value |
+| Intermediate Representation (IR) | Intermediate model decoupling source and target versions |
+| Deprecation | Marking legacy elements as discouraged and scheduled for removal |
+| Idempotence | Property where re-running leaves already stabilized results unchanged |
+| Reversible Migration | Migration that can be inverted to restore original information |
+| Lossy Migration | Migration that loses part of the information or precision |
+| Dry Run | Trial run generating a report without writing actual changes |
+| Expand-and-Contract | Phased schema change strategy to maintain compatibility |
+| Migration Report | Summary of processed files, nodes, and transformations |
+| Source Map | Mapping between post-transformation elements and original source locations |
 
-Chuyển đổi phiên bản giúp DSL phát triển mà vẫn bảo vệ các chương trình, mô hình và dữ liệu đã được tạo từ trước. Một migration đáng tin cậy cần biết chính xác phiên bản nguồn, áp dụng transformation theo thứ tự, bảo toàn hành vi khi đó là mục tiêu, công khai những trường hợp mất thông tin hoặc cần quyết định, rồi xác minh kết quả theo hợp đồng phiên bản đích. Khi versioning, deprecation, compatibility và migration được thiết kế cùng nhau, thay đổi ngôn ngữ trở thành một quy trình có thể dự đoán, kiểm thử và kiểm soát thay vì một lần sửa hàng loạt đầy rủi ro.
+Version migration enables a DSL to evolve while safeguarding previously created programs, models, and data. A reliable migration knows the exact source version, applies transformations in order, preserves behavior when intended, surfaces lossy or decision-required cases, and validates output against the target version contract. When versioning, deprecation, compatibility, and migration are designed together, language evolution becomes a predictable, testable, and controllable process rather than a risky mass edit.

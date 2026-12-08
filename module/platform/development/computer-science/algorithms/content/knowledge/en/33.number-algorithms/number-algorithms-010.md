@@ -1,36 +1,36 @@
-# Hạ gradient cho bài toán tối ưu khả vi
+# Gradient Descent for Differentiable Optimization
 
-**Hạ gradient (gradient descent)** là kỹ thuật giải bài toán tối ưu khả vi bằng cách lặp lại phép cập nhật các biến theo **hướng ngược gradient** của hàm mục tiêu. Đối với hàm đủ trơn, bước đi nhỏ theo hướng này làm giảm giá trị hàm; tuy nhiên muốn có bảo đảm hội tụ phải xét **độ lớn bước, tính trơn, tính lồi và điều kiện dừng**. Trong lập trình Java, việc kiểm tra gradient, xử lý số thực không hữu hạn và xác minh kết quả bằng nghiệm giải tích cũng quan trọng như chính vòng lặp tối ưu.
+**Gradient descent** is a technique for solving differentiable optimization problems by repeatedly updating variables in the **direction opposite the gradient** of the objective function. For sufficiently smooth functions, taking a small step in this direction decreases the objective value; however, guaranteeing convergence requires analyzing **step size, smoothness, convexity, and stopping criteria**. In Java programming, verifying gradients, handling non-finite floating-point numbers, and validating results against analytical solutions are just as important as the optimization loop itself.
 
-Bài thuộc nhóm **Thuật toán số** của Computer Science Algorithms. Nội dung trình bày bài toán tối ưu nhiều biến, đạo hàm riêng và gradient, descent lemma và điều kiện learning rate, bước cố định và **Armijo backtracking**, hội tụ trong bài lồi/lồi mạnh/không lồi, hồi quy ridge, kiểm tra gradient bằng sai phân hữu hạn, quy tắc dừng, mã **Java 17+** tự chạy cùng phép kiểm thử độc lập, tình huống sai và bài tập có lời giải.
+This lesson belongs to the **Numerical Algorithms** group of Computer Science Algorithms. Contents cover multivariable optimization, partial derivatives and gradients, the descent lemma and learning rate conditions, fixed steps and **Armijo backtracking**, convergence in convex/strongly convex/non-convex settings, ridge regression, finite-difference gradient checking, stopping rules, standalone **Java 17+** code with independent verification tests, failure modes, and exercises with solutions.
 
-## 1. Mô hình bài toán và gradient
+## 1. Problem Model and Gradient
 
-Cho một hàm thực:
+Given a real-valued function:
 
 `f: R^d → R`.
 
-Mục tiêu tối ưu không ràng buộc là tìm:
+The unconstrained optimization goal is to find:
 
 `x* ∈ argmin_(x∈R^d) f(x)`.
 
-Vectơ biến `x=(x₁,…,x_d)` có d tọa độ; `f(x)` là một số thực. Nếu f khả vi, gradient tại x là vectơ đạo hàm riêng:
+The variable vector `x=(x₁,…,x_d)` has d coordinates; `f(x)` is a real scalar. If f is differentiable, the gradient at x is the vector of partial derivatives:
 
 `∇f(x)=[∂f/∂x₁,…,∂f/∂x_d]ᵀ`.
 
-Với một hướng v có chuẩn Euclid bằng 1, đạo hàm theo hướng:
+For a direction v with Euclidean norm 1, the directional derivative is:
 
 `D_v f(x)=∇f(x)ᵀv`.
 
-Theo Cauchy–Schwarz, hướng làm đạo hàm theo hướng nhỏ nhất là:
+By Cauchy–Schwarz, the direction minimizing the directional derivative is:
 
 `v=−∇f(x)/||∇f(x)||₂`,
 
-khi gradient khác 0. Vì thế **−gradient** là hướng giảm dốc nhất **cục bộ theo chuẩn Euclid**. Kết luận này không nói rằng đi một bước dài tùy ý theo hướng đó sẽ luôn làm f giảm.
+when the gradient is nonzero. Therefore **−gradient** is the **locally steepest descent direction in the Euclidean norm**. This conclusion does not mean taking an arbitrarily long step in that direction will always decrease f.
 
-**Ví dụ một biến.** Cho `f(x)=(x−3)²`. Ta có `f'(x)=2(x−3)`. Tại x=0, f'(0)=−6 nên một bước theo `−f'(0)` sẽ tăng x, tiến về nghiệm tối ưu x*=3.
+**Single-variable example.** Given `f(x)=(x−3)²`. We have `f'(x)=2(x−3)`. At x=0, f'(0)=−6 so stepping along `−f'(0)` increases x, moving toward the optimum x*=3.
 
-**Ví dụ hai biến.** Cho:
+**Two-variable example.** Given:
 
 `f(x,y)=(x−3)²+2(y+2)²`.
 
@@ -38,49 +38,49 @@ Gradient:
 
 `∇f(x,y)=[2(x−3),4(y+2)]ᵀ`.
 
-Điểm tối ưu toàn cục là (3,−2) với f*=0. Hai biến có độ cong khác nhau, nên một bước học an toàn cần tính đến hướng cong hơn.
+The global minimum is (3,−2) with f*=0. The two variables have different curvatures, so a safe learning step must account for the steeper curvature direction.
 
-### Định nghĩa hai thuật ngữ
+### Definitions of Two Terms
 
-- **Điểm dừng (stationary point):** `∇f(x)=0`. Trong bài không lồi, điểm dừng có thể là cực tiểu, cực đại hoặc yên ngựa.
-- **Nghiệm tối ưu toàn cục:** điểm x* sao cho `f(x*)≤f(x)` với mọi x thuộc miền. Không được đồng nhất hai khái niệm.
+- **Stationary point:** `∇f(x)=0`. In non-convex problems, a stationary point can be a minimum, maximum, or saddle point.
+- **Global optimum:** a point x* such that `f(x*)≤f(x)` for all x in the domain. Do not equate the two concepts.
 
-## 2. Công thức hạ gradient và ý nghĩa learning rate
+## 2. Gradient Descent Formula and Meaning of Learning Rate
 
-Tại vòng thứ k:
+At iteration k:
 
 `g_k=∇f(x_k)`,
 
 `x_(k+1)=x_k−η_k g_k`,
 
-với `η_k>0` là **learning rate / step size**. Dấu **trừ** là quan trọng; viết dấu cộng sẽ thành gradient ascent, tức đi theo hướng tăng f ở lân cận.
+where `η_k>0` is the **learning rate / step size**. The **minus** sign is crucial; writing a plus sign turns it into gradient ascent, moving in the direction of locally increasing f.
 
-Một lần cập nhật yêu cầu:
+One update requires:
 
-1. Tính gradient tại **x hiện tại**.
-2. Chọn learning rate.
-3. Tính toàn bộ tọa độ của x mới **đồng thời** từ x cũ.
-4. Đánh giá tiêu chí dừng hoặc tiếp tục.
+1. Compute the gradient at the **current x**.
+2. Choose the learning rate.
+3. Compute all coordinates of the new x **simultaneously** from the old x.
+4. Evaluate stopping criteria or continue.
 
-**Không được cập nhật x[0] rồi dùng x[0] mới để tính gradient cho x[1]** nếu công thức đang yêu cầu một gradient đồng bộ tại x_k. Hãy tính gradient vào mảng riêng trước khi thay x.
+**Never update x[0] and then use the new x[0] to compute the gradient for x[1]** when the formula requires a synchronous gradient at x_k. Compute the gradient into a separate array before mutating x.
 
-### Ví dụ tính tay với η=0.25
+### Hand-Calculation Example with η=0.25
 
-Tại (0,0), gradient là (−6,8). Do đó:
+At (0,0), the gradient is (−6,8). Thus:
 
 `(x₁,y₁)=(0,0)−0.25(−6,8)=(1.5,−2)`.
 
-Giá trị mục tiêu giảm từ:
+Objective value decreases from:
 
 `f(0,0)=9+8=17`
 
-xuống:
+down to:
 
 `f(1.5,−2)=2.25`.
 
-Các bước tiếp theo:
+Subsequent steps:
 
-| Bước k | x_k | y_k | f(x_k,y_k) |
+| Step k | x_k | y_k | f(x_k,y_k) |
 | ---: | ---: | ---: | ---: |
 | 0 | 0 | 0 | 17 |
 | 1 | 1.5 | −2 | 2.25 |
@@ -89,27 +89,27 @@ Các bước tiếp theo:
 | 4 | 2.8125 | −2 | 0.03515625 |
 | 5 | 2.90625 | −2 | 0.0087890625 |
 
-Từ bước 1, y=−2 giữ nguyên. Tọa độ x thỏa `x_(k+1)=0.5x_k+1.5`, nên:
+From step 1 onward, y=−2 stays fixed. Coordinate x satisfies `x_(k+1)=0.5x_k+1.5`, so:
 
 `x_k=3−3·(1/2)^k`.
 
-Dãy tiến gần 3 nhưng không chạm đúng 3 sau hữu hạn bước trong trường hợp đang xét.
+The sequence approaches 3 without reaching exact 3 in finitely many steps in this setting.
 
-### Bước quá lớn có thể làm tăng loss
+### Too Large a Step Can Increase Loss
 
-Nếu từ (0,0) dùng `η=1`:
+If from (0,0) we use `η=1`:
 
 `(x₁,y₁)=(6,−8)`,
 
 `f(6,−8)=9+72=81>17`.
 
-Hướng vẫn là −gradient, nhưng bước quá xa vượt qua điểm tối ưu. Vì vậy **hướng đúng không thay thế được lựa chọn độ dài bước phù hợp**.
+The direction is still −gradient, yet the step overshoots the optimum. Thus **the right direction does not substitute for choosing an appropriate step size**.
 
-## 3. Cách tính gradient đúng
+## 3. Computing Gradients Correctly
 
-Gradient là đạo hàm của **hàm mục tiêu cụ thể**, không phải chính giá trị f(x), cũng không phải một đạo hàm tùy ý.
+The gradient is the derivative of the **specific objective function**, not the value f(x) itself, and not an arbitrary derivative.
 
-Các quy tắc cần nhớ:
+Rules to remember:
 
 - `d(x²)/dx=2x`.
 - `d((x−a)²)/dx=2(x−a)`.
@@ -117,134 +117,134 @@ Các quy tắc cần nhớ:
 - `d(exp x)/dx=exp x`.
 - `d(log x)/dx=1/x`, x>0.
 - `d(sin x)/dx=cos x`.
-- `d[g(h(x))]/dx=g'(h(x))h'(x)` (quy tắc chuỗi).
+- `d[g(h(x))]/dx=g'(h(x))h'(x)` (chain rule).
 - `∇(f₁+f₂)=∇f₁+∇f₂`.
 - `∇[(1/2)||Ax−b||₂²]=Aᵀ(Ax−b)`.
 
-**Ví dụ đạo hàm hàm hợp:**
+**Chain rule example:**
 
 `f(x,y)=(x²+3y−4)²`.
 
-Đặt `u=x²+3y−4`, ta có:
+Let `u=x²+3y−4`, giving:
 
 `∂f/∂x=2u·2x=4x(x²+3y−4)`,
 
 `∂f/∂y=2u·3=6(x²+3y−4)`.
 
-Bỏ hệ số từ quy tắc chuỗi sẽ khiến thuật toán tối ưu **một hướng sai**. Trên bài toán dữ liệu lớn, lỗi gradient có thể rất khó nhận ra nếu chỉ nhìn loss cuối cùng; vì thế cần kiểm tra bằng sai phân hữu hạn trước khi chạy tối ưu.
+Omitting a chain-rule factor makes the algorithm optimize in the **wrong direction**. On large-data problems, gradient bugs can be very hard to spot from final loss alone; always verify with finite differences before optimizing.
 
-## 4. Tính trơn L-smooth và điều kiện bảo đảm giảm hàm
+## 4. L-Smoothness and Sufficient Descent Conditions
 
-Giả sử gradient của f **L-Lipschitz** trong miền liên quan:
+Suppose the gradient of f is **L-Lipschitz** in the relevant region:
 
 `||∇f(u)−∇f(v)||₂≤L||u−v||₂`,
 
-với `L>0`. Khi đó f được gọi là **L-smooth**. Ta có bất đẳng thức **descent lemma**:
+with `L>0`. Then f is called **L-smooth**. We have the **descent lemma**:
 
 `f(y)≤f(x)+∇f(x)ᵀ(y−x)+(L/2)||y−x||₂²`.
 
-Đặt `g=∇f(x)` và `y=x−ηg`. Thế vào:
+Set `g=∇f(x)` and `y=x−ηg`. Substituting gives:
 
 `f(x−ηg)≤f(x)−η(1−Lη/2)||g||₂²`.
 
-Đây là cơ sở toán học của việc chọn learning rate.
+This is the mathematical foundation for choosing learning rates.
 
-- Với `0<η<2/L`, hệ số trước `||g||²` dương; nếu g≠0, f **giảm nghiêm ngặt** theo mô hình số thực chính xác.
-- Với `0<η≤1/L`, ta có:
+- For `0<η<2/L`, the coefficient before `||g||²` is positive; if g≠0, f **strictly decreases** in exact real arithmetic.
+- For `0<η≤1/L`, we have:
 
 `f(x−ηg)≤f(x)−(η/2)||g||₂²`.
 
-Bước `η=1/L` thường là lựa chọn đơn giản có bảo đảm. Tuy nhiên **f khả vi không tự động có một hằng số L hữu hạn áp dụng toàn R^d**. Khi miền lớn, độ cong biến thiên hoặc không biết L, nên dùng một chiến lược dò bước phù hợp.
+Step `η=1/L` is a common simple choice with guarantees. However, **differentiable f does not automatically possess a finite global L across all of R^d**. When the domain is large, curvature varies, or L is unknown, use an adaptive step-search strategy.
 
-### Trường hợp bậc hai
+### Quadratic Case
 
-Với:
+For:
 
 `f(x,y)=(x−3)²+2(y+2)²`,
 
-Hessian `H=diag(2,4)`, nên L=4. Vì vậy `0<η<0.5` là miền an toàn theo descent lemma. Bước 0.25 thỏa, bước 1 không thỏa.
+Hessian `H=diag(2,4)`, so L=4. Hence `0<η<0.5` is the safe range per the descent lemma. Step 0.25 satisfies it, step 1 does not.
 
-### Cận bước cho hàm bậc hai một biến
+### Step Bound for a 1D Quadratic
 
-Xét:
+Consider:
 
-`f(x)=(λ/2)(x−x*)²` với λ>0.
+`f(x)=(λ/2)(x−x*)²` with λ>0.
 
-Ta có:
+We have:
 
 `x_new−x*=(1−ηλ)(x−x*)`.
 
-Đặt `e_k=x_k−x*`:
+Let `e_k=x_k−x*`:
 
 `e_(k+1)=(1−ηλ)e_k`.
 
-Dãy hội tụ nếu `|1−ηλ|<1`, tương đương `0<η<2/λ`. Khi η quá lớn, sai số có thể đổi dấu và tăng dần, dẫn đến phân kỳ.
+The sequence converges if `|1−ηλ|<1`, equivalent to `0<η<2/λ`. When η is too large, error alternates sign and grows, causing divergence.
 
-## 5. Lồi, lồi mạnh và không lồi
+## 5. Convex, Strongly Convex, and Non-Convex
 
-**Hàm lồi** thỏa:
+A **convex function** satisfies:
 
 `f(tx+(1−t)y)≤tf(x)+(1−t)f(y)`,
 
-với mọi x,y và t∈[0,1]. Nếu f khả vi và lồi trên toàn miền không ràng buộc, một điểm `∇f(x)=0` là tối ưu toàn cục.
+for all x,y and t∈[0,1]. If f is differentiable and convex on an unconstrained domain, any point with `∇f(x)=0` is a global optimum.
 
-**Hàm μ-strongly convex** với μ>0 thỏa:
+A **μ-strongly convex** function with μ>0 satisfies:
 
 `f(y)≥f(x)+∇f(x)ᵀ(y−x)+(μ/2)||y−x||₂²`.
 
-Nếu bài toán lồi mạnh có nghiệm tối ưu, nghiệm đó duy nhất. Với f vừa μ-strongly convex vừa L-smooth, gradient descent bước `1/L` hội tụ **tuyến tính** theo gap giá trị hàm, có dạng:
+If a strongly convex problem has a minimum, that minimum is unique. For f both μ-strongly convex and L-smooth, gradient descent with step `1/L` converges **linearly** in function value gap:
 
 `f(x_k)−f*≤(1−μ/L)^k(f(x₀)−f*)`.
 
-Tỉ số `κ=L/μ` được gọi là **condition number**. Nếu κ lớn, tốc độ có thể chậm do các hướng có độ cong khác nhau. Chuẩn hóa biến hoặc preconditioning có thể cải thiện điều kiện tối ưu.
+The ratio `κ=L/μ` is called the **condition number**. If κ is large, convergence can be slow due to directions with disparate curvatures. Feature scaling or preconditioning can improve optimization conditioning.
 
-**Hàm không lồi** có thể có nhiều điểm dừng không tối ưu. Ví dụ:
+**Non-convex functions** can have many non-optimal stationary points. Example:
 
 `f(x,y)=x²−y²`.
 
-Gradient `[2x,−2y]` bằng 0 tại (0,0), nhưng f(0,1)=−1<0=f(0,0). Vậy (0,0) là **điểm yên ngựa**. Thuật toán kiểm tra gradient nhỏ sẽ dừng tại đó và hoàn toàn **không chứng minh điểm ấy là cực tiểu**.
+Gradient `[2x,−2y]` equals 0 at (0,0), yet f(0,1)=−1<0=f(0,0). Thus (0,0) is a **saddle point**. An algorithm stopping on a small gradient will stop there and **by no means proves that point is a minimum**.
 
-Phải phân biệt:
+Distinguish:
 
-- **Giảm f qua mỗi bước:** tính chất có thể chứng minh bằng L-smooth hoặc Armijo.
-- **Tiến tới điểm dừng:** có thể có với giả thiết phù hợp về độ trơn, cận dưới và learning rate.
-- **Tối ưu toàn cục:** cần cấu trúc mạnh hơn, chẳng hạn tính lồi và điều kiện tối ưu.
+- **Decreasing f per step:** provable via L-smoothness or Armijo.
+- **Approaching a stationary point:** achievable under suitable smoothness, lower-bound, and learning-rate assumptions.
+- **Global optimality:** requires stronger structure, such as convexity and optimality conditions.
 
-## 6. Chọn learning rate và điều chỉnh thang biến
+## 6. Choosing Learning Rate and Variable Scaling
 
-Learning rate η có thể:
+Learning rate η can be:
 
-- **Quá nhỏ:** mỗi lượt tiến rất ít, tốc độ chậm, dễ hết giới hạn vòng.
-- **Phù hợp:** giảm ổn định.
-- **Quá lớn:** vượt nghiệm, tăng f, dao động hoặc phân kỳ.
-- **Âm:** thay hướng hạ thành hướng tăng, không hợp hợp đồng thuật toán.
+- **Too small:** tiny progress per step, slow speed, easily hits iteration limit.
+- **Appropriate:** steady decrease.
+- **Too large:** overshoots minimum, increases f, oscillates or diverges.
+- **Negative:** turns descent into ascent, violating the algorithm's contract.
 
-Khi các biến có thang đo quá khác nhau, gradient ở từng chiều rất chênh lệch. Ví dụ một biến đo bằng mét, biến khác đo micromet: cùng η có thể nhỏ với một chiều nhưng quá lớn với chiều kia. Các biện pháp:
+When variables have vastly different scales, gradient magnitudes across dimensions diverge sharply. For instance, one variable in meters and another in micrometers: the same η may be tiny for one coordinate and huge for the other. Remedies:
 
-1. Chuẩn hóa đặc trưng trước hồi quy.
-2. Scale/đổi biến sao cho các trục có độ cong tương tự.
-3. Nếu bài có cấu trúc phù hợp, dùng **preconditioned gradient** thay vì bước vô hướng cho mọi chiều.
-4. Dùng **backtracking line search** để giảm bớt việc đoán một η cố định.
+1. Standardize features before regression.
+2. Scale/reparameterize variables so axes have comparable curvature.
+3. Where problem structure permits, use a **preconditioned gradient** instead of a single scalar step for all coordinates.
+4. Use **backtracking line search** to reduce reliance on guessing a fixed η.
 
-Đừng thay η chỉ để làm loss đầu tiên giảm nếu việc đo gradient hay scale dữ liệu còn sai.
+Do not tweak η just to make initial loss drop if gradient computation or data scaling is wrong.
 
-## 7. Armijo backtracking: dò bước bảo đảm giảm
+## 7. Armijo Backtracking: Line Search Guaranteeing Descent
 
-Một cách chọn η thích nghi là **Armijo line search**. Cho `g=∇f(x)`, hai tham số:
+An adaptive way to pick η is **Armijo line search**. Given `g=∇f(x)` and two parameters:
 
-`c∈(0,1)` và `β∈(0,1)`.
+`c∈(0,1)` and `β∈(0,1)`.
 
-Bắt đầu với `η=η₀`, thử:
+Start with `η=η₀`, test:
 
 `candidate=x−ηg`.
 
-Chỉ nhận điểm mới khi:
+Accept the new point only when:
 
 `f(candidate)≤f(x)−cη||g||₂²`.
 
-Nếu không, cập nhật `η←βη` rồi thử lại.
+Otherwise, update `η←βη` and retry.
 
-Giả mã:
+Pseudocode:
 
 ~~~text
 BACKTRACKING_GRADIENT_DESCENT(f, gradient, x):
@@ -264,64 +264,64 @@ BACKTRACKING_GRADIENT_DESCENT(f, gradient, x):
     report LINE_SEARCH_FAILED
 ~~~
 
-**Tại sao hợp lý?** Khi g≠0, đạo hàm theo hướng `−g` bằng `−||g||²<0`. Với f khả vi trong lân cận và c∈(0,1), những bước đủ nhỏ sẽ thỏa Armijo trong số học lý tưởng. Tuy nhiên trên máy tính, candidate có thể trùng x vì độ phân giải double hoặc f mới bị làm tròn bằng f cũ. Cài đặt Java yêu cầu **candidate thực sự thay đổi** và f mới **nhỏ hơn f cũ** để không nhận một bước giả.
+**Why is this sound?** When g≠0, the directional derivative along `−g` is `−||g||²<0`. For f differentiable in a neighborhood and c∈(0,1), sufficiently small steps satisfy Armijo in ideal real arithmetic. On a computer, however, candidate can coincide with x due to double resolution or new f can round to old f. The Java implementation requires **candidate to actually move** and new f to be **strictly smaller than old f** to reject spurious steps.
 
-### Ví dụ Armijo hai biến
+### Two-Variable Armijo Example
 
-Với f(x,y) ở mục 2, tại (0,0):
+With f(x,y) from Section 2, at (0,0):
 
-- Thử η=1: candidate=(6,−8), f=81, **từ chối**.
-- Thu nhỏ η=0.5: candidate=(3,−4), f=8, **nhận**.
+- Try η=1: candidate=(6,−8), f=81, **rejected**.
+- Shrink η=0.5: candidate=(3,−4), f=8, **accepted**.
 
-Tại (3,−4), gradient=(0,−8):
+At (3,−4), gradient=(0,−8):
 
-- η=1: candidate=(3,4), f=72, từ chối.
-- η=0.5: candidate=(3,0), f=8, không giảm, từ chối.
-- η=0.25: candidate=(3,−2), f=0, nhận.
+- η=1: candidate=(3,4), f=72, rejected.
+- η=0.5: candidate=(3,0), f=8, no decrease, rejected.
+- η=0.25: candidate=(3,−2), f=0, accepted.
 
-Sau **hai bước được nhận**, đã ở đúng nghiệm với gradient 0.
+After **two accepted steps**, we are at the exact optimum with zero gradient.
 
-### Khi line search thất bại
+### When Line Search Fails
 
-Nếu đặt `minStep=1`, bước η=1 không đạt Armijo và không được thử η=0.5. Thuật toán phải trả `LINE_SEARCH_FAILED`, giữ điểm cũ, chứ không âm thầm cập nhật bằng bước không bảo đảm.
+If `minStep=1`, step η=1 fails Armijo and η=0.5 cannot be tried. The algorithm must return `LINE_SEARCH_FAILED` and retain the old point, rather than silently updating with an unverified step.
 
-Armijo không tự đảm bảo tối ưu toàn cục của hàm không lồi, và việc thử nhiều η có chi phí đánh giá f cao hơn một bước cố định.
+Armijo does not guarantee global optimality on non-convex functions, and trying multiple η incurs higher f evaluation cost than a fixed step.
 
-## 8. Tiêu chí dừng và ý nghĩa trạng thái
+## 8. Stopping Criteria and Status Meanings
 
-Một chương trình số học phải phân biệt **đã đạt điều kiện** và **không thể hoặc không nên tiếp tục**.
+A numerical program must distinguish **condition satisfied** from **cannot or should not continue**.
 
-**GRADIENT_SMALL:** `||∇f(x)||₂≤ε_g`. Đây là kiểm tra một điều kiện dừng, **không** tự bảo đảm minimum trong bài không lồi hoặc tại saddle.
+**GRADIENT_SMALL:** `||∇f(x)||₂≤ε_g`. This checks a stopping condition; it **does not** guarantee a minimum in non-convex problems or at saddle points.
 
-**MAX_ITERATIONS:** đã hết giới hạn vòng khi gradient còn lớn hơn ngưỡng. Chương trình vẫn trả điểm tốt nhất có thể theo thuật toán đã chạy, nhưng không được gọi là hội tụ đạt yêu cầu.
+**MAX_ITERATIONS:** iteration limit reached while gradient still exceeds threshold. The program returns the best point reached so far, without claiming desired convergence.
 
-**LINE_SEARCH_FAILED:** với giới hạn `minStep`, không tìm được bước thỏa điều kiện; hoặc cập nhật bị giới hạn bởi số thực hữu hạn. Trả về điểm trước khi thất bại.
+**LINE_SEARCH_FAILED:** within `minStep` limits, no valid step met the condition; or updates hit finite precision limits. Returns the point prior to failure.
 
-### Tại sao không chỉ kiểm tra |f_new−f_old|?
+### Why Not Check Only |f_new−f_old|?
 
-Nếu η cực nhỏ, f thay đổi rất ít dù gradient còn lớn. Vì vậy dừng do thay đổi loss nhỏ **không phải** bằng chứng đã gần nghiệm. Có thể phối hợp với gradient norm và kiểm tra bước, nhưng luôn cần diễn giải theo điều kiện của bài.
+If η is tiny, f changes very little even while the gradient is still large. Stopping on small loss change is therefore **not** proof of proximity to an optimum. It can be combined with gradient norm and step checks, always interpreted per problem conditions.
 
-### Tại sao không chỉ dựa vào f nhỏ?
+### Why Not Rely Only on Small f?
 
-Thêm một hằng số C vào f không đổi gradient hay vị trí cực tiểu, nhưng thay đổi mọi giá trị f. Một f nhỏ về trị số không có nghĩa gần tối ưu nếu không biết f*.
+Adding a constant C to f leaves gradients and minimizer locations unchanged, while shifting every f value. A numerically small f does not imply near-optimality when f* is unknown.
 
-### Khác với thuật toán chia đôi nghiệm
+### Difference from Root-Finding Bisection
 
-Chia đôi khoảng theo dấu giữ một **bracket chứa nghiệm** và có thể bảo đảm sai số vị trí bằng nửa độ rộng. Gradient descent thông thường **không duy trì một bracket**. Để suy ra khoảng cách tới nghiệm từ gradient hoặc giá trị f, cần giả thiết bổ sung như lồi mạnh.
+Sign-based bisection maintains a **root-enclosing bracket** and can bound position error by half the width. Standard gradient descent **does not maintain a bracket**. Inferring distance to the optimum from gradient or f value requires extra assumptions like strong convexity.
 
-## 9. Ví dụ thực tế: hồi quy tuyến tính ridge
+## 9. Practical Example: Ridge Linear Regression
 
-Giả sử ta muốn khớp mô hình:
+Suppose we want to fit the model:
 
 `ŷ_i=w t_i+b`
 
-từ n cặp dữ liệu `(t_i,y_i)`.
+to n data pairs `(t_i,y_i)`.
 
-Hàm mục tiêu:
+Objective function:
 
 `J(w,b)= (1/(2n)) Σ_i (w t_i+b−y_i)² + (λ/2)w²`,
 
-với `λ≥0`. Đặt residual `e_i=w t_i+b−y_i`.
+with `λ≥0`. Let residual `e_i=w t_i+b−y_i`.
 
 Gradient:
 
@@ -329,11 +329,11 @@ Gradient:
 
 `∂J/∂b = (1/n)Σ_i e_i`.
 
-**Quan trọng:** regularization chỉ áp lên w, không áp lên b. Việc cộng nhầm λb trong gradient của b sẽ làm chương trình tối ưu **một bài toán khác**.
+**Important:** regularization applies only to w, not to b. Erroneously adding λb to the gradient of b makes the program optimize **a different problem**.
 
-### Ví dụ có nghiệm giải tích độc lập
+### Example with an Independent Analytical Solution
 
-Lấy:
+Take:
 
 ~~~text
 t = [-2, -1, 0, 1, 2]
@@ -341,83 +341,83 @@ y = [-3, -1, 1, 3, 5]
 lambda = 0.2
 ~~~
 
-Các mẫu nằm trên đường `y=2t+1`. Vì trung bình t=0 và trung bình t²=2:
+Samples lie on the line `y=2t+1`. Because mean t=0 and mean t²=2:
 
 `∂J/∂w=(2+0.2)w−4=2.2w−4`,
 
 `∂J/∂b=b−1`.
 
-Nghiệm tối ưu:
+Optimal solution:
 
 `w*=4/2.2=20/11≈1.818181818`,
 
 `b*=1`.
 
-Giá trị hàm mục tiêu ở nghiệm:
+Objective value at the optimum:
 
 `J(w*,b*)=4/11≈0.3636363636`.
 
-Gradient descent với η=0.4 và tolerance gradient `10^(−10)` sẽ hội tụ tới các hệ số này. Đây là **đối chiếu độc lập**, vì công thức nghiệm lấy từ việc giải hệ đạo hàm bằng 0, không lấy từ vòng cập nhật gradient.
+Gradient descent with η=0.4 and gradient tolerance `10^(−10)` converges to these coefficients. This is an **independent cross-check**, because the solution formula comes from setting derivatives to 0, not from running gradient updates.
 
-### Vì sao nghiệm slope không bằng 2?
+### Why Is the Optimal Slope Not 2?
 
-Nếu λ=0 và mô hình khớp hoàn hảo, w=2. Khi λ=0.2, regularization kéo w về gần 0 để giảm độ lớn tham số, đánh đổi một phần sai số khớp dữ liệu. Vì thế giá trị loss tối ưu **không bằng 0**.
+When λ=0 and the model fits perfectly, w=2. With λ=0.2, regularization shrinks w toward 0 to reduce parameter magnitude, trading off data-fit error. Consequently the optimal loss is **nonzero**.
 
-## 10. Batch, mini-batch và stochastic gradient
+## 10. Batch, Mini-Batch, and Stochastic Gradient
 
-**Batch GD:** mỗi lần cập nhật dùng gradient tính từ **toàn bộ dữ liệu**. Trong ridge, vòng lặp lấy trung bình residual và các tích residual×t trên tất cả n mẫu.
+**Batch GD:** each update uses the gradient computed over the **entire dataset**. In ridge regression, the loop averages residuals and residual×t products over all n samples.
 
-**Stochastic GD (SGD):** mỗi bước dùng một mẫu hoặc một ước lượng gradient ngẫu nhiên. Có thể rẻ hơn mỗi bước nhưng tạo nhiễu, cần giả thiết về sampling và thường dùng lịch learning rate khác.
+**Stochastic GD (SGD):** each step uses one sample or a random gradient estimate. Cheaper per step yet introduces noise, needing sampling assumptions and typically different learning-rate schedules.
 
-**Mini-batch GD:** dùng một nhóm mẫu để cân bằng chi phí tính và độ nhiễu.
+**Mini-batch GD:** uses a batch of samples to balance computation cost and noise.
 
-Mã Java bên dưới là **batch gradient descent**, không phải SGD. Không được gọi một thuật toán là “stochastic” chỉ vì có mảng mẫu hoặc có `Random` trong bộ kiểm thử.
+The Java code below is **batch gradient descent**, not SGD. Do not call an algorithm “stochastic” merely because it uses sample arrays or `Random` in tests.
 
-## 11. Kiểm tra gradient bằng sai phân hữu hạn
+## 11. Checking Gradients via Central Finite Differences
 
-Nếu một gradient được viết bằng đạo hàm tay hoặc backpropagation, nên kiểm tra độc lập bằng **central finite difference**:
+If a gradient is written via hand differentiation or backpropagation, verify it independently using **central finite differences**:
 
 `∂f/∂x_i ≈ [f(x+h e_i)−f(x−h e_i)]/(2h)`,
 
-trong đó e_i là vectơ đơn vị thứ i.
+where e_i is the i-th standard unit vector.
 
-Với double và hàm đủ trơn có thang vừa phải, lựa chọn thử:
+For double and moderately scaled smooth functions, try:
 
 `h=10^(−6)·max(1,|x_i|)`.
 
-Sau đó đối chiếu:
+Then compare:
 
 `|g_i−g_numeric| ≤ 10^(−5)·max(1,|g_i|)`.
 
-**Không chọn h càng nhỏ càng tốt:** phép trừ hai giá trị gần nhau gây sai số làm tròn, nhất là khi f có giá trị lớn so với chênh lệch.
+**Do not make h as tiny as possible:** subtracting two nearly equal values causes rounding errors, especially when f is large relative to the difference.
 
-Finite difference dùng làm **oracle QA**, không dùng làm gradient chính mỗi vòng vì cần tới 2d phép đánh giá f cho một gradient d chiều. Với hàm không khả vi, miền có biên hoặc dữ liệu nhiễu, phép kiểm còn phải được điều chỉnh phù hợp.
+Finite difference serves as a **QA oracle**, not the primary gradient per step, because a d-dimensional gradient requires 2d f evaluations. For non-differentiable functions, bounded domains, or noisy evaluations, the check must be adapted accordingly.
 
-## 12. Các lưu ý số thực và API
+## 12. Floating-Point and API Considerations
 
-- Tất cả tọa độ ban đầu phải hữu hạn; không tiếp tục tính với NaN/Infinity.
-- Giá trị objective tại điểm đang xét và gradient phải hữu hạn.
-- Tổng bình phương gradient `Σg_i²` có thể overflow ngay cả khi từng g_i hữu hạn; demo kiểm tra kết quả này.
-- Candidate sau cập nhật có thể chứa Infinity, hoặc **bằng hệt x** do double không còn đủ độ phân giải. Trong trường hợp đó, không nhận bước giả.
-- Các thành phần gradient phải được tính từ **cùng một x**. Mã dùng mảng gradient riêng và nạp NaN trước mỗi lần tính để bắt trường hợp cài đặt hàm gradient quên gán một phần tử.
-- Hàm mục tiêu và gradient phải dùng **cùng quy ước** như hệ số 1/2, việc lấy trung bình n mẫu, cách regularize b.
-- Kết quả trả vectơ được **sao chép phòng thủ**, tránh để mã ngoài vô tình sửa kết quả đã ghi.
+- All initial coordinates must be finite; never compute with NaN/Infinity.
+- Objective value at the current point and gradient must be finite.
+- Sum of squared gradient entries `Σg_i²` can overflow even when every g_i is finite; the demo checks this.
+- Updated candidate can contain Infinity, or **equal x identically** when double lacks resolution. In that case, reject the spurious step.
+- All gradient components must be computed from the **same x**. The code uses a dedicated gradient array prefilled with NaN before each call to catch gradient implementations that forget to assign a component.
+- Objective value and gradient must follow the **exact same conventions** such as 1/2 factors, averaging over n samples, and how b is regularized.
+- Returned vectors are **defensively copied**, preventing external code from mutating stored results.
 
-Đây là cài đặt giáo dục với dữ liệu có độ lớn vừa phải. Để tối ưu số cực lớn hoặc điều kiện rất xấu, có thể cần tính norm ổn định hơn, phân phối thang dữ liệu và phương pháp preconditioning.
+This is an educational implementation for moderate-scale data. For massive numerical optimization or severe ill-conditioning, more stable norm computations, data scaling, and preconditioning methods may be needed.
 
-## 13. Java 17+: tối ưu nhiều biến, bước cố định và Armijo
+## 13. Java 17+: Multivariable Optimization, Fixed Step, and Armijo
 
-Lưu thành **`GradientDescentDemo.java`**, không cần thư viện ngoài JDK. Lớp gồm:
+Save as **`GradientDescentDemo.java`**, requiring no libraries outside the JDK. Classes included:
 
-- `Objective`: giao diện hàm khả vi nhiều chiều.
-- `Settings`: learning rate, gradient tolerance, max iterations, lựa chọn Armijo, shrink, hệ số Armijo và bước tối thiểu.
-- `Result`: tọa độ, loss, số bước, trạng thái và bước cuối.
-- `DiagonalQuadratic`: bài toán lồi mạnh với Hessian chéo, có nghiệm giải tích.
-- `RidgeObjective`: hồi quy tuyến tính ridge hai biến.
-- `checkGradient`: sai phân trung tâm độc lập.
-- `randomCheck`: 200 bài bậc hai, 100 bài ridge, 150 bài Armijo và 300 lần so gradient.
+- `Objective`: interface for multivariable differentiable functions.
+- `Settings`: learning rate, gradient tolerance, max iterations, Armijo flag, shrink factor, Armijo constant, and minimum step.
+- `Result`: coordinates, loss, step count, status, and last step size.
+- `DiagonalQuadratic`: strongly convex problem with diagonal Hessian and analytical solution.
+- `RidgeObjective`: two-variable ridge linear regression.
+- `checkGradient`: independent central difference checker.
+- `randomCheck`: 200 quadratics, 100 ridge problems, 150 Armijo problems, and 300 gradient checks.
 
-### Chương trình hoàn chỉnh
+### Complete Program
 
 ~~~java
 import java.util.Arrays;
@@ -836,14 +836,14 @@ public class GradientDescentDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and Run
 
 ~~~bash
 javac -encoding UTF-8 GradientDescentDemo.java
 java GradientDescentDemo
 ~~~
 
-**Đầu ra dự kiến:**
+**Expected output:**
 
 ~~~text
 fixedFive x=[2.906250, -2.000000] f=0.008789063 steps=5 stop=MAX_ITERATIONS
@@ -861,205 +861,205 @@ armijoRandom=PASS (150 cases)
 gradientCheck=PASS (300 points)
 ~~~
 
-### Phân tích các dòng đầu ra
+### Analyzing the Output Lines
 
-**fixedFive:** năm lượt η=0.25 cho (2.90625,−2), f=0.0087890625; đã hết số vòng nhưng gradient còn khác 0 nên `MAX_ITERATIONS` là chính xác.
+**fixedFive:** five turns at η=0.25 give (2.90625,−2), f=0.0087890625; iteration limit reached while gradient is still nonzero, so `MAX_ITERATIONS` is accurate.
 
-**backtracking:** bước thử η=1 tăng f nên bị từ chối; Armijo giảm η còn 0.5, rồi ở lượt sau còn 0.25, đến đúng (3,−2) sau hai lần cập nhật; gradient bằng 0.
+**backtracking:** trial step η=1 increases f so it is rejected; Armijo shrinks η to 0.5, then on the next iteration to 0.25, reaching exact (3,−2) in two updates; gradient equals 0.
 
-**ridge:** tối ưu loss gồm bình phương sai số và regularization, xấp xỉ nghiệm giải tích w=20/11, b=1. Tolerance gradient đạt sau 46 lượt theo ví dụ này. Giá trị f tối ưu khác 0 vì còn chi phí regularization.
+**ridge:** optimizes loss consisting of squared error plus regularization, approximating analytical solution w=20/11, b=1. Gradient tolerance is met after 46 iterations in this example. Optimal f is nonzero due to the regularization penalty.
 
-**tooLarge:** η=1 từ (0,0) cho (6,−8), làm f tăng từ 17 lên 81. Nhánh bước cố định không tự thực hiện kiểm tra Armijo, nhằm minh họa rằng learning rate không phù hợp có thể làm mất tính giảm hàm.
+**tooLarge:** η=1 from (0,0) gives (6,−8), raising f from 17 to 81. The fixed-step branch intentionally omits Armijo checks to illustrate how an improper learning rate can break function decrease.
 
-**lineSearchFailure:** giới hạn minStep=1 ngăn bước 0.5 sau khi bước 1 bị từ chối; thuật toán báo `LINE_SEARCH_FAILED` và giữ nguyên điểm cũ.
+**lineSearchFailure:** minStep=1 blocks trying 0.5 after step 1 is rejected; the algorithm reports `LINE_SEARCH_FAILED` and keeps the original point.
 
-**saddleStop:** gradient ở (0,0) của f=x²−y² bằng 0, nên thuật toán đạt `GRADIENT_SMALL`. Nhưng f(0,1)<f(0,0), vì vậy đó **không phải cực tiểu**.
+**saddleStop:** gradient at (0,0) of f=x²−y² equals 0, so the algorithm hits `GRADIENT_SMALL`. Yet f(0,1)<f(0,0), so it is **not a minimum**.
 
-**emptyVector:** bài toán hai biến từ chối vectơ khởi tạo có chiều dài bằng 0.
+**emptyVector:** two-variable problem rejects a length-0 initial vector.
 
-**quadraticRandom:** trên 200 hàm bậc hai chéo có độ cong dương, kết quả được so với **nghiệm giải tích là vectơ center**, không lấy từ thuật toán cần kiểm chứng.
+**quadraticRandom:** across 200 diagonal quadratics with positive curvature, results are compared against the **analytical solution (the center vector)**, not computed by the algorithm under test.
 
-**ridgeRandom:** trên 100 bộ dữ liệu tuyến tính đối xứng quanh t=0, nghiệm ridge giải tích là `w=2w_true/2.2`, `b=b_true`. Thuật toán phải đưa ra các hệ số tương ứng.
+**ridgeRandom:** across 100 linear datasets symmetric around t=0, analytical ridge solution is `w=2w_true/2.2`, `b=b_true`. The algorithm must recover the corresponding coefficients.
 
-**armijoRandom:** 150 hàm bậc hai kiểm tra backtracking với các tâm, độ cong và điểm đầu khác nhau; yêu cầu nghiệm về gần tâm.
+**armijoRandom:** 150 quadratic tests verifying backtracking across varied centers, curvatures, and starting points; requires converging near the center.
 
-**gradientCheck:** tổng 300 lần đối chiếu gradient giải tích của quadratic và ridge bằng central finite difference, với ngưỡng sai số phù hợp cho dữ liệu thử.
+**gradientCheck:** total of 300 checks verifying analytical gradients of quadratic and ridge against central finite differences within an appropriate tolerance.
 
-Các test cung cấp bằng chứng thực nghiệm **trong miền đã thử**, không chứng minh gradient descent luôn hội tụ trên mọi hàm khả vi hoặc luôn tìm nghiệm toàn cục khi f không lồi.
+Tests provide empirical evidence **within the tested domain**, not a proof that gradient descent always converges on every differentiable function or finds global optima when f is non-convex.
 
-## 14. Vì sao thuật toán đúng trong phạm vi giả thiết?
+## 14. Why Is the Algorithm Sound Within Its Assumptions?
 
-**Bước cố định.** Nếu f L-smooth, chọn η∈(0,2/L) và g≠0 thì descent lemma bảo đảm f giảm theo số học chính xác. Nếu η≤1/L, lượng giảm có cận dưới `(η/2)||g||²`. Mã cố ý cho phép bước cố định lớn hơn miền này để người học quan sát trường hợp phân kỳ; API không tự chứng nhận mọi η.
+**Fixed step.** If f is L-smooth, choosing η∈(0,2/L) with g≠0 guarantees f decreases by the descent lemma in exact arithmetic. If η≤1/L, the decrease is bounded below by `(η/2)||g||²`. The code intentionally permits fixed steps outside this range so learners can observe divergence; the API does not automatically certify every η.
 
-**Armijo.** Nhánh backtracking chỉ nhận một candidate hữu hạn, khác điểm cũ, thỏa f mới < f cũ và `f_new≤f_old−cη||g||²`. Mỗi bước được chấp nhận thực sự giảm f trong số học máy. Nếu không có bước hợp lệ trong miền `η≥minStep`, mã trả thất bại và không làm đổi điểm hiện tại.
+**Armijo.** The backtracking branch accepts only a finite candidate, distinct from the current point, satisfying new f < old f and `f_new≤f_old−cη||g||²`. Each accepted step genuinely decreases f in machine arithmetic. If no valid step exists in `η≥minStep`, the code returns failure and leaves the current point untouched.
 
-**Trạng thái dừng.** Mỗi vòng tính lại gradient của **x hiện tại**. Nếu chuẩn gradient nhỏ thì trả `GRADIENT_SMALL`; nếu hết lượt thì `MAX_ITERATIONS`; nếu không có bước hợp lệ thì `LINE_SEARCH_FAILED`. Thứ tự kiểm tra gradient trước giới hạn vòng giúp trường hợp vừa chạm nghiệm ở bước cuối được nhận diện đúng.
+**Stopping status.** Each iteration recomputes the gradient at the **current x**. If gradient norm is small it returns `GRADIENT_SMALL`; if budget is exhausted it returns `MAX_ITERATIONS`; if no valid step exists it returns `LINE_SEARCH_FAILED`. Checking the gradient before the iteration limit ensures reaching an optimum on the final step is classified properly.
 
-**Tối ưu toàn cục.** Với f lồi khả vi, gradient bằng 0 là điều kiện đủ cho tối ưu toàn cục. Với f không lồi, cùng điều kiện chỉ là stationary và không chứng nhận cực tiểu.
+**Global optimality.** For differentiable convex f, zero gradient is sufficient for global optimality. For non-convex f, the same condition only marks stationarity and does not certify a minimum.
 
-## 15. Mở rộng: dữ liệu lớn, ràng buộc và không khả vi
+## 15. Extensions: Big Data, Constraints, and Non-Differentiability
 
-**Dữ liệu lớn:** nếu mỗi gradient phải duyệt hàng triệu mẫu, batch GD có thể đắt. Mini-batch và SGD dùng ước lượng gradient với chi phí thấp hơn mỗi lượt nhưng độ nhiễu lớn hơn. Lịch giảm learning rate, kỹ thuật đánh giá trên tập validation và các giả thiết thống kê trở nên quan trọng.
+**Big data:** if each gradient scans millions of samples, batch GD can be slow. Mini-batch and SGD use gradient estimates at lower cost per iteration at the expense of higher variance. Learning-rate schedules, validation evaluation, and statistical assumptions become essential.
 
-**Ràng buộc:** nếu x phải thuộc tập C, bước `x−η∇f(x)` có thể rời C. Với tập lồi đóng và phép chiếu khả thi, **projected gradient descent** dùng:
+**Constraints:** if x must stay in a set C, step `x−η∇f(x)` can exit C. For closed convex sets with feasible projection, **projected gradient descent** uses:
 
 `x_new=Π_C(x−η∇f(x))`.
 
-Đây là thuật toán có điều kiện dừng và bảo đảm riêng, không phải cứ chạy mã không ràng buộc rồi bỏ qua tính hợp lệ của x.
+This is an algorithm with its own stopping conditions and guarantees, not merely running unconstrained code and ignoring feasibility of x.
 
-**Hàm không khả vi:** với `f(x)=|x|` tại x=0, đạo hàm cổ điển không tồn tại. Có thể dùng subgradient hoặc proximal methods tùy cấu trúc, nhưng không được áp dụng công thức gradient cổ điển tại mọi điểm mà không có quy ước.
+**Non-differentiable functions:** for `f(x)=|x|` at x=0, classical derivatives do not exist. Subgradient or proximal methods can be used depending on structure, never applying classical gradient formulas everywhere indiscriminately.
 
-**Hàm không có cực tiểu hữu hạn:** `f(x)=−x` có thể giảm vô hạn khi x→+∞. Không có learning rate nào biến một bài toán không có minimizer thành bài có nghiệm; phải xác định mô hình trước khi chọn thuật toán.
+**Functions without finite minima:** `f(x)=−x` decreases without bound as x→+∞. No learning rate can turn an unbounded problem into one with a minimizer; formulate the model properly before picking an optimizer.
 
-**Độ cong kém điều kiện:** nếu Hessian có trị riêng chênh lệch lớn, một bước η đủ an toàn cho hướng dốc lại quá nhỏ cho hướng phẳng. Có thể dùng chuẩn hóa, preconditioning, conjugate gradient trên các hệ thích hợp hoặc thuật toán bậc hai.
+**Ill-conditioned curvature:** if the Hessian has widely disparate eigenvalues, a safe η for steep directions is tiny for flat directions. Standardization, preconditioning, conjugate gradient on suitable systems, or second-order methods can be used.
 
-## 16. So sánh với các phương pháp liên quan
+## 16. Comparison with Related Methods
 
-| Phương pháp | Cơ chế | Điểm mạnh | Giới hạn |
+| Method | Mechanism | Strengths | Limitations |
 | --- | --- | --- | --- |
-| Gradient descent bước cố định | `x←x−η∇f(x)` | Đơn giản, ít phép đánh giá f | Phải chọn η |
-| Armijo backtracking | Thử η và giảm tới khi f đủ giảm | Bước thích nghi, không nhất thiết biết L | Tốn nhiều lần tính f |
-| SGD / mini-batch | Gradient từ một phần dữ liệu | Thích hợp dữ liệu lớn | Nhiễu, cần lịch bước |
-| Momentum / Nesterov | Kết hợp trạng thái vận tốc | Có thể tăng tốc một số bài toán | Cần thêm tham số |
-| Newton | Dùng Hessian để hiệu chỉnh bước | Có thể hội tụ nhanh gần nghiệm tốt | Hessian đắt/không xác định dương |
-| Projected gradient | Cập nhật và chiếu vào tập khả thi | Xử lý một số ràng buộc | Phụ thuộc phép chiếu và tính lồi |
-| Coordinate descent | Chọn một số tọa độ mỗi lượt | Có ích với hàm phân tách | Có thể chậm khi tương quan mạnh |
+| Fixed-step gradient descent | `x←x−η∇f(x)` | Simple, few f evaluations | Must pick η |
+| Armijo backtracking | Try η and shrink until sufficient decrease | Adaptive step, no need to know L | More f evaluations |
+| SGD / mini-batch | Gradient from subset of data | Suited for large datasets | Noisy, needs step schedule |
+| Momentum / Nesterov | Incorporates velocity state | Can accelerate some problems | Extra hyperparameters |
+| Newton | Uses Hessian to adjust step | Rapid convergence near good optima | Hessian costly / may be indefinite |
+| Projected gradient | Update and project onto feasible set | Handles some constraints | Depends on projection and convexity |
+| Coordinate descent | Updates selected coordinates per turn | Useful for separable functions | Can be slow with strong correlation |
 
-Không có thuật toán thắng mọi bài toán. Cần xét điều kiện lồi/trơn, số chiều, cách tính gradient, chi phí đánh giá f, giới hạn bộ nhớ và độ chính xác mong muốn.
+No single algorithm wins every problem. Consider convexity/smoothness, dimension, gradient cost, objective evaluation cost, memory limits, and desired accuracy.
 
-## 17. Sai lầm phổ biến
+## 17. Common Mistakes
 
-1. Viết dấu cộng thay dấu trừ khi muốn tối thiểu hóa.
-2. Dùng giá trị f(x) thay cho gradient.
-3. Bỏ một thành phần đạo hàm riêng hoặc quy tắc chuỗi.
-4. Tính gradient bằng tham số đã cập nhật một phần, không đồng bộ.
-5. Dùng quá lớn learning rate và kỳ vọng f luôn giảm.
-6. Dùng quá nhỏ learning rate rồi kết luận đã hội tụ vì f đổi ít.
-7. Nhầm khả vi với lồi.
-8. Nhầm gradient=0 với tối ưu toàn cục trên hàm không lồi.
-9. Không kiểm tra saddle khi diễn giải GRADIENT_SMALL.
-10. Dùng lý thuyết L-smooth khi không có điều kiện đó.
-11. Áp công thức hội tụ của hàm lồi mạnh cho mọi hàm.
-12. Không chuẩn hóa biến có thang quá khác nhau.
-13. Không kiểm tra gradient bằng finite difference.
-14. Chọn h quá bé làm sai phân bị sai số làm tròn.
-15. Bỏ chia số mẫu n trong mean squared error.
-16. Regularize nhầm intercept khi loss chỉ phạt slope.
-17. Không tính gradient từ cùng một objective với value(x).
-18. Không kiểm tra giá trị NaN/Infinity trong f và g.
-19. Để chuẩn gradient bình phương overflow mà không phát hiện.
-20. Không kiểm tra candidate trùng x do số thực hữu hạn.
-21. Chấp nhận bước Armijo khi f tăng vì đảo dấu bất đẳng thức.
-22. Chọn shrink≥1 nên không thực sự giảm bước thử.
-23. Đặt minStep quá lớn khiến không có bước nào được phép nhận.
-24. Không có giới hạn vòng hoặc nhầm hết vòng với hội tụ.
-25. Tuyên bố cực tiểu chỉ vì giá trị f nhỏ trên một thang đo tùy ý.
-26. Gọi batch GD là SGD dù mỗi lượt dùng toàn bộ mẫu.
-27. Dùng thuật toán không ràng buộc trên bài có ràng buộc.
-28. Gọi gradient tại điểm không khả vi mà không xác định subgradient.
-29. Không test trên hàm có nghiệm giải tích trước dữ liệu phức tạp.
-30. Không thử trường hợp bước quá lớn làm loss tăng.
-31. Không thử lỗi line search hoặc giới hạn precision.
-32. Không so gradient giải tích với một phương pháp độc lập.
-33. Dùng một mảng điểm đầu vào và sửa trực tiếp ngoài ý muốn.
-34. Dùng kết quả gradient nhỏ như chứng nhận không còn nghiệm tốt hơn.
-35. Coi phép thử ngẫu nhiên là bằng chứng đầy đủ cho hội tụ toán học.
+1. Writing a plus sign instead of minus when minimizing.
+2. Using value f(x) instead of gradient.
+3. Dropping a partial derivative component or chain-rule factor.
+4. Computing gradient using partially updated parameters instead of synchronously.
+5. Using too large a learning rate and expecting f to always decrease.
+6. Using too small a learning rate and declaring convergence because f barely changed.
+7. Confusing differentiability with convexity.
+8. Mistaking gradient=0 for global optimum on non-convex functions.
+9. Failing to check for saddle points when interpreting GRADIENT_SMALL.
+10. Applying L-smoothness theory without that condition holding.
+11. Applying strongly convex convergence rates to arbitrary functions.
+12. Failing to scale variables with vastly different magnitudes.
+13. Not checking gradients via finite differences.
+14. Picking h too small, ruining finite differences with rounding error.
+15. Forgetting to divide by sample count n in mean squared error.
+16. Accidentally regularizing the intercept when loss penalizes slope only.
+17. Computing gradient from a different objective than value(x).
+18. Failing to check NaN/Infinity in f and g.
+19. Letting squared gradient norm overflow undetected.
+20. Failing to check candidate coincides with x due to finite floating-point precision.
+21. Accepting an Armijo step when f increases due to flipped inequality.
+22. Picking shrink≥1 so trial steps fail to shrink.
+23. Setting minStep too large so no valid step can be accepted.
+24. Lacking an iteration cap or confusing iteration exhaustion with convergence.
+25. Claiming a minimum solely because f is small on an arbitrary scale.
+26. Calling batch GD “SGD” even though every pass uses all samples.
+27. Using unconstrained optimization on a constrained problem.
+28. Evaluating gradient at a non-differentiable point without defining subgradients.
+29. Failing to test on analytically solvable functions before complex data.
+30. Failing to test oversized steps that increase loss.
+31. Failing to test line search failure and precision limits.
+32. Failing to check analytical gradients against an independent method.
+33. Mutating an input array in-place unexpectedly.
+34. Treating small gradient as proof no better solution exists.
+35. Treating randomized tests as sufficient proof of mathematical convergence.
 
-## 18. Bài tập có lời giải
+## 18. Exercises with Solutions
 
-**Bài 1.** Với `f(x)=(x−3)²`, gradient là gì? **Đáp án:** `2(x−3)`.
+**Exercise 1.** For `f(x)=(x−3)²`, what is the gradient? **Answer:** `2(x−3)`.
 
-**Bài 2.** Tại x=0, η=0.25, bước mới? **Đáp án:** `x=1.5`.
+**Exercise 2.** At x=0, η=0.25, what is the new step? **Answer:** `x=1.5`.
 
-**Bài 3.** Với `f(x,y)=(x−3)²+2(y+2)²`, gradient? **Đáp án:** `[2(x−3),4(y+2)]`.
+**Exercise 3.** For `f(x,y)=(x−3)²+2(y+2)²`, gradient? **Answer:** `[2(x−3),4(y+2)]`.
 
-**Bài 4.** Gradient tại (0,0) của bài 3? **Đáp án:** `(−6,8)`.
+**Exercise 4.** Gradient at (0,0) in Exercise 3? **Answer:** `(−6,8)`.
 
-**Bài 5.** Bước η=0.25 từ (0,0) cho điểm gì? **Đáp án:** (1.5,−2).
+**Exercise 5.** Step η=0.25 from (0,0) gives what point? **Answer:** (1.5,−2).
 
-**Bài 6.** f giảm từ giá trị nào xuống giá trị nào ở bước 5? **Đáp án:** 17 xuống 2.25.
+**Exercise 6.** f drops from what value to what value in Exercise 5? **Answer:** 17 down to 2.25.
 
-**Bài 7.** Sau năm bước η=0.25 từ (0,0), điểm? **Đáp án:** (2.90625,−2).
+**Exercise 7.** After five steps of η=0.25 from (0,0), point? **Answer:** (2.90625,−2).
 
-**Bài 8.** Giá trị f tại điểm bài 7? **Đáp án:** 0.0087890625.
+**Exercise 8.** Value of f at the point in Exercise 7? **Answer:** 0.0087890625.
 
-**Bài 9.** Bước η=1 từ (0,0) ra sao? **Đáp án:** tới (6,−8), f tăng lên 81.
+**Exercise 9.** What happens with η=1 from (0,0)? **Answer:** goes to (6,−8), f increases to 81.
 
-**Bài 10.** Hướng giảm dốc nhất theo chuẩn Euclid khi g≠0? **Đáp án:** `−g/||g||₂` nếu yêu cầu hướng đơn vị.
+**Exercise 10.** Steepest descent direction in Euclidean norm when g≠0? **Answer:** `−g/||g||₂` if unit direction is requested.
 
-**Bài 11.** Descent lemma cho bước gradient có dạng nào? **Đáp án:** `f(x−ηg)≤f(x)−η(1−Lη/2)||g||²`.
+**Exercise 11.** What form does the descent lemma take for a gradient step? **Answer:** `f(x−ηg)≤f(x)−η(1−Lη/2)||g||²`.
 
-**Bài 12.** Với L=4, miền bước có bảo đảm giảm khi g≠0? **Đáp án:** `0<η<0.5`.
+**Exercise 12.** With L=4, step range guaranteeing decrease when g≠0? **Answer:** `0<η<0.5`.
 
-**Bài 13.** Chọn η=1/L với L=4? **Đáp án:** 0.25.
+**Exercise 13.** Choose η=1/L with L=4? **Answer:** 0.25.
 
-**Bài 14.** Với Hessian diag(2,4), μ và L? **Đáp án:** μ=2, L=4.
+**Exercise 14.** With Hessian diag(2,4), μ and L? **Answer:** μ=2, L=4.
 
-**Bài 15.** Condition number bằng gì? **Đáp án:** κ=L/μ=2.
+**Exercise 15.** What is the condition number? **Answer:** κ=L/μ=2.
 
-**Bài 16.** Hàm lồi khả vi có gradient=0 tại x, kết luận? **Đáp án:** x là tối ưu toàn cục trên miền không ràng buộc.
+**Exercise 16.** Differentiable convex function with gradient=0 at x, conclusion? **Answer:** x is a global optimum on the unconstrained domain.
 
-**Bài 17.** Hàm x²−y² tại (0,0) có minimum không? **Đáp án:** không; đây là saddle vì f(0,1)<f(0,0).
+**Exercise 17.** Does x²−y² at (0,0) have a minimum? **Answer:** no; it is a saddle point since f(0,1)<f(0,0).
 
-**Bài 18.** Điều kiện Armijo? **Đáp án:** `f(x−ηg)≤f(x)−cη||g||²`.
+**Exercise 18.** Armijo condition? **Answer:** `f(x−ηg)≤f(x)−cη||g||²`.
 
-**Bài 19.** Với β=0.5, bước η=1 thất bại thì thử bước nào? **Đáp án:** 0.5.
+**Exercise 19.** With β=0.5, if step η=1 fails, which step is tried next? **Answer:** 0.5.
 
-**Bài 20.** Bước backtracking đầu từ (0,0) trên quadratic tới đâu? **Đáp án:** (3,−4) với η=0.5.
+**Exercise 20.** First backtracking step from (0,0) on quadratic goes where? **Answer:** (3,−4) with η=0.5.
 
-**Bài 21.** Lượt kế từ (3,−4) được η=0.25 tới đâu? **Đáp án:** (3,−2).
+**Exercise 21.** Next turn from (3,−4) takes η=0.25 to where? **Answer:** (3,−2).
 
-**Bài 22.** Khi không có bước ≥minStep thỏa Armijo, trạng thái? **Đáp án:** LINE_SEARCH_FAILED.
+**Exercise 22.** When no step ≥minStep satisfies Armijo, status? **Answer:** LINE_SEARCH_FAILED.
 
-**Bài 23.** Khi chuẩn gradient≤tolerance, trạng thái? **Đáp án:** GRADIENT_SMALL.
+**Exercise 23.** When gradient norm≤tolerance, status? **Answer:** GRADIENT_SMALL.
 
-**Bài 24.** Khi hết lượt nhưng gradient chưa đủ nhỏ, trạng thái? **Đáp án:** MAX_ITERATIONS.
+**Exercise 24.** When iterations run out while gradient is still not small enough, status? **Answer:** MAX_ITERATIONS.
 
-**Bài 25.** Tại sao f thay đổi nhỏ chưa đủ chứng minh hội tụ? **Đáp án:** learning rate quá nhỏ hoặc sai số làm tròn cũng làm thay đổi rất ít.
+**Exercise 25.** Why is small f change not enough to prove convergence? **Answer:** a tiny learning rate or rounding error can also cause tiny changes.
 
-**Bài 26.** Gradient ridge theo w? **Đáp án:** `(1/n)Σeᵢtᵢ+λw`.
+**Exercise 26.** Ridge gradient w.r.t. w? **Answer:** `(1/n)Σeᵢtᵢ+λw`.
 
-**Bài 27.** Gradient ridge theo b khi không regularize bias? **Đáp án:** `(1/n)Σeᵢ`.
+**Exercise 27.** Ridge gradient w.r.t. b when bias is unregularized? **Answer:** `(1/n)Σeᵢ`.
 
-**Bài 28.** Với t=[−2,−1,0,1,2], y=2t+1 và λ=0.2, nghiệm ridge? **Đáp án:** w=20/11, b=1.
+**Exercise 28.** With t=[−2,−1,0,1,2], y=2t+1, and λ=0.2, ridge solution? **Answer:** w=20/11, b=1.
 
-**Bài 29.** Giá trị J tối ưu của bài 28? **Đáp án:** 4/11.
+**Exercise 29.** Optimal J value in Exercise 28? **Answer:** 4/11.
 
-**Bài 30.** Công thức sai phân trung tâm kiểm tra thành phần gradient thứ i? **Đáp án:** `[f(x+h eᵢ)−f(x−h eᵢ)]/(2h)`.
+**Exercise 30.** Central difference formula checking the i-th gradient component? **Answer:** `[f(x+h eᵢ)−f(x−h eᵢ)]/(2h)`.
 
-**Bài 31.** Đạo hàm theo x của `(x²+3y−4)²`? **Đáp án:** `4x(x²+3y−4)`.
+**Exercise 31.** Partial derivative w.r.t. x of `(x²+3y−4)²`? **Answer:** `4x(x²+3y−4)`.
 
-**Bài 32.** Đạo hàm theo y của cùng hàm? **Đáp án:** `6(x²+3y−4)`.
+**Exercise 32.** Partial derivative w.r.t. y of the same function? **Answer:** `6(x²+3y−4)`.
 
-**Bài 33.** SGD khác batch GD ở đâu? **Đáp án:** SGD dùng một mẫu/ước lượng ngẫu nhiên, batch dùng toàn bộ dữ liệu.
+**Exercise 33.** How does SGD differ from batch GD? **Answer:** SGD uses one sample / random estimate, batch uses the entire dataset.
 
-**Bài 34.** Khi x phải thuộc tập khả thi C, biến thể nào thường dùng? **Đáp án:** projected gradient với phép chiếu `Π_C` nếu phù hợp.
+**Exercise 34.** When x must lie in feasible set C, which variant is commonly used? **Answer:** projected gradient with projection `Π_C` if suitable.
 
-**Bài 35.** Với f(x)=|x| tại 0, có thể dùng gradient cổ điển không? **Đáp án:** không, vì đạo hàm không tồn tại tại 0; cần phương pháp không trơn.
+**Exercise 35.** For f(x)=|x| at 0, can classical gradient be used? **Answer:** no, derivative does not exist at 0; non-smooth methods are required.
 
-## 19. Checklist triển khai
+## 19. Implementation Checklist
 
-1. Đã xác định chính xác f(x) và miền hợp lệ của biến chưa?
-2. f có khả vi tại các điểm thuật toán sẽ duyệt không?
-3. Gradient từng thành phần có đúng đạo hàm riêng, quy tắc chuỗi và dấu không?
-4. Value(x) và gradient(x) có mô tả cùng một hàm mục tiêu không?
-5. Đã kiểm tra gradient bằng sai phân hữu hạn tại các điểm đại diện chưa?
-6. Đã phân biệt tối ưu không ràng buộc với bài có ràng buộc chưa?
-7. Learning rate có dương, hữu hạn và phù hợp với độ cong không?
-8. Nếu dùng bước cố định, có giả thiết L-smooth và cận bước hoặc bằng chứng kiểm thử phù hợp không?
-9. Nếu dùng Armijo, có c∈(0,1), β∈(0,1), minStep và cách báo thất bại không?
-10. Có đánh giá gradient từ cùng một điểm x, trước khi cập nhật mọi tọa độ không?
-11. Có từ chối NaN/Infinity trong tham số, gradient và objective không?
-12. Có phát hiện bước không thay đổi x do độ phân giải double không?
-13. Có báo GRADIENT_SMALL, MAX_ITERATIONS, LINE_SEARCH_FAILED tách biệt không?
-14. Có hiểu gradient nhỏ không chứng nhận tối ưu toàn cục khi f không lồi không?
-15. Có chuẩn hóa dữ liệu/biến nếu condition number quá lớn không?
-16. Với ridge, đã chia n, đặt hệ số 1/2 và regularize đúng tham số chưa?
-17. Đã phân biệt batch, mini-batch và SGD chưa?
-18. Có kiểm tra trên bài bậc hai và ridge với nghiệm giải tích không?
-19. Có thử learning rate quá lớn khiến f tăng không?
-20. Có thử line search thất bại và trạng thái không cập nhật x không?
-21. Có kiểm tra mảng đầu vào không bị sửa bất ngờ không?
-22. Có viết rõ điều kiện hội tụ giả định, thay vì khẳng định mọi hàm khả vi luôn hội tụ không?
+1. Precisely defined f(x) and valid variable domain?
+2. Is f differentiable at the points the algorithm will visit?
+3. Does each gradient component have the right partial derivative, chain rule, and sign?
+4. Do value(x) and gradient(x) describe the exact same objective?
+5. Verified gradients with finite differences at representative points?
+6. Distinguished unconstrained optimization from constrained problems?
+7. Is the learning rate positive, finite, and suitable for curvature?
+8. If using a fixed step, supported by L-smoothness and step bounds or appropriate testing?
+9. If using Armijo, set c∈(0,1), β∈(0,1), minStep, and failure reporting?
+10. Evaluated the gradient from the same point x before updating any coordinate?
+11. Rejected NaN/Infinity in parameters, gradients, and objective?
+12. Detected steps that fail to change x due to double resolution?
+13. Reported GRADIENT_SMALL, MAX_ITERATIONS, LINE_SEARCH_FAILED distinctly?
+14. Understood small gradient does not certify global optimality when f is non-convex?
+15. Standardized data/variables if the condition number is too large?
+16. For ridge, divided by n, included factor 1/2, and regularized the right parameter?
+17. Distinguished batch, mini-batch, and SGD?
+18. Tested on quadratic and ridge problems with analytical solutions?
+19. Tested an oversized learning rate causing f to increase?
+20. Tested line search failure and verified x remains unchanged?
+21. Verified input arrays are not mutated unexpectedly?
+22. Clearly stated assumed convergence conditions rather than claiming all differentiable functions converge?
 
-**Ghi nhớ:** hạ gradient có công thức ngắn gọn `x←x−η∇f(x)` nhưng độ tin cậy dựa trên **gradient đúng, bước học phù hợp, tính trơn/lồi và tiêu chí dừng trung thực**. Bước cố định nhỏ theo L-smooth bảo đảm giảm, còn **Armijo backtracking** dò bước khi không biết trước độ cong. Với hàm không lồi, chuẩn gradient nhỏ chỉ xác nhận **stationary theo ngưỡng**, không chứng nhận cực tiểu toàn cục. Khi áp dụng vào Java, hãy kiểm soát giá trị không hữu hạn, cập nhật đồng bộ, kiểm tra bằng nghiệm giải tích và phân biệt trạng thái thành công/thất bại.
+**Remember:** gradient descent has a concise formula `x←x−η∇f(x)`, yet reliability rests on **correct gradients, proper step sizes, smoothness/convexity, and honest stopping criteria**. A small fixed step under L-smoothness guarantees decrease, while **Armijo backtracking** searches for steps when curvature is unknown. For non-convex functions, small gradient norm only confirms **stationarity within tolerance**, not a global minimum. In Java, guard against non-finite values, update synchronously, verify against analytical solutions, and clearly separate success/failure statuses.

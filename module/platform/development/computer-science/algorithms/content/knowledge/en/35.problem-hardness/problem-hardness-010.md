@@ -1,148 +1,148 @@
-# Lựa chọn giữa chính xác, xấp xỉ và kinh nghiệm khi tài nguyên hạn chế
+# Choosing Among Exact, Approximation, and Heuristic Methods Under Constrained Resources
 
-**Chủ đề:** Computer Science Algorithms · Độ khó bài toán
+**Topic:** Computer Science Algorithms · Problem Hardness
 
-## 1. Bài toán ra quyết định, không chỉ bài toán lập trình
+## 1. A decision problem, not just a coding problem
 
-Khi giải một bài tối ưu hóa, cách hỏi “có thuật toán nào tìm được đáp án?” vẫn chưa đủ. Trong môi trường có hạn mức **thời gian, RAM, năng lượng, chi phí hạ tầng hoặc thời hạn phản hồi**, cần chọn giữa ba chiến lược:
+When solving an optimization problem, asking “is there any algorithm that finds the answer?” is not enough. Under constrained **time, RAM, energy, infrastructure cost, or latency deadlines**, one must choose among three strategies:
 
-1. **Chính xác (exact):** tìm một lời giải tối ưu và có lập luận/chứng nhận rằng không tồn tại lời giải tốt hơn.
-2. **Xấp xỉ có bảo đảm (approximation):** tìm một lời giải hợp lệ kèm cận chất lượng đã chứng minh so với tối ưu.
-3. **Kinh nghiệm/heuristic:** dùng một quy tắc có khả năng cho nghiệm tốt trong thực tế, nhưng thường **không có bảo đảm chất lượng xấu nhất**.
+1. **Exact:** find an optimal solution along with an argument/certificate proving no better solution exists.
+2. **Guaranteed approximation:** find a valid solution accompanied by a proven quality bound relative to the optimum.
+3. **Heuristic:** apply a rule likely to produce good solutions in practice, yet typically **without a worst-case quality guarantee**.
 
-Ngoài ba nhóm, **thuật toán anytime** có thể trả một nghiệm hợp lệ sớm, rồi cải thiện khi có thêm tài nguyên. Nếu chưa chạy hết, phải ghi rõ trạng thái **PARTIAL**; một nghiệm tốt không tự trở thành nghiệm đã chứng minh tối ưu.
+Beyond these three, an **anytime algorithm** can return a valid solution early and improve it as more resources arrive. If it does not finish running, it must explicitly report **PARTIAL** status; a good solution does not automatically become a proven optimum.
 
-Không nên gộp các thuật ngữ sau:
-- **Đúng/khả thi:** lời giải tuân thủ tất cả ràng buộc.
-- **Tối ưu:** lời giải khả thi có giá trị mục tiêu tốt nhất có thể.
-- **Xấp xỉ:** lời giải khả thi có cận so với OPT được chứng minh theo mô hình bài toán.
-- **Heuristic:** có quy tắc tạo lời giải, có thể hiệu quả, nhưng không có cận tổng quát được bảo đảm.
-- **Ngẫu nhiên hóa:** dùng lựa chọn ngẫu nhiên; có thể xuất hiện ở cả phương pháp chính xác, xấp xỉ hoặc heuristic.
-- **Deadline:** giới hạn thực tế của một lần chạy, không phải tự thân là chứng minh chất lượng.
+Do not conflate these terms:
+- **Valid / feasible:** a solution satisfying all constraints.
+- **Optimal:** a feasible solution with the best possible objective value.
+- **Approximation:** a feasible solution with a bound relative to OPT proven under the problem model.
+- **Heuristic:** a rule producing solutions, potentially effective, yet lacking a general guaranteed bound.
+- **Randomized:** uses random choices; can appear in exact, approximation, or heuristic methods.
+- **Deadline:** an operational limit of a run, not by itself a quality proof.
 
-Ví dụ xuyên suốt là **ba lô 0/1 (0/1 Knapsack)**: chọn các vật có trọng lượng và giá trị không âm sao cho tổng trọng lượng không vượt W, tổng giá trị tối đa. Bài này giúp thấy rõ khi nào nên dùng **DP chính xác O(nW)**, **heuristic tham lam theo mật độ**, **xấp xỉ 1/2 có chứng minh**, hoặc **tìm kiếm chính xác bị giới hạn số nút**.
+The running example is **0/1 Knapsack**: pick items with positive weights and nonnegative values so total weight does not exceed W, maximizing total value. This problem illustrates when to use **exact O(nW) DP**, a **greedy-by-density heuristic**, a **provable 1/2-approximation**, or **node-budgeted exact search**.
 
-## 2. Định nghĩa mục tiêu trước khi chọn thuật toán
+## 2. Defining the objective before choosing an algorithm
 
-Với một bài tối đa hóa, gọi F là tập lời giải khả thi, f(x) là giá trị mục tiêu và:
+For a maximization problem, let F be the set of feasible solutions, f(x) the objective value, and:
 
 \[
 OPT=\max_{x\in F}f(x).
 \]
 
-Với một bài tối thiểu hóa:
+For a minimization problem:
 
 \[
 OPT=\min_{x\in F}f(x).
 \]
 
-Phân biệt rõ:
+Distinguish clearly:
 
-| Loại lời giải | Bài tối đa hóa | Bài tối thiểu hóa |
+| Solution type | Maximization | Minimization |
 |---|---|---|
-| Chính xác | f(x)=OPT | f(x)=OPT |
-| Xấp xỉ nhân \(\alpha\) | f(x)≥\(\alpha OPT\), 0<\(\alpha\)≤1 | f(x)≤\(\rho OPT\), \(\rho\)≥1 |
-| Heuristic chưa có cận | f(x) có thể cách OPT rất xa | f(x) có thể lớn hơn OPT rất nhiều |
+| Exact | f(x)=OPT | f(x)=OPT |
+| Multiplicative \(\alpha\)-approx | f(x)≥\(\alpha OPT\), 0<\(\alpha\)≤1 | f(x)≤\(\rho OPT\), \(\rho\)≥1 |
+| Unbounded heuristic | f(x) can be far below OPT | f(x) can be far above OPT |
 
-Trong bài tối đa hóa, một phương án khả thi có giá trị L là **cận dưới** của OPT:
+In maximization, a feasible plan of value L is a **lower bound** on OPT:
 
 \[
 L\le OPT.
 \]
 
-Một cận trên U được chứng minh hợp lệ phải thỏa:
+A valid proven upper bound U must satisfy:
 
 \[
 OPT\le U.
 \]
 
-Vậy:
+Thus:
 
 \[
 \boxed{L\le OPT\le U}.
 \]
 
-Nếu L=U (so sánh **chính xác**), phương án đạt L được **chứng minh tối ưu**. Nếu 0<L≤U, tỷ lệ L/U là một **cận tỷ lệ chất lượng theo instance**: do OPT≤U, ta có L/OPT≥L/U. Nếu L=0 hoặc U=0, phải xem xét riêng trường hợp tối ưu bằng 0 và không chia cho 0.
+If L=U (using **exact** comparison), the plan achieving L is **proven optimal**. If 0<L≤U, the ratio L/U is an **instance-specific quality ratio bound**: since OPT≤U, we have L/OPT≥L/U. If L=0 or U=0, handle the zero-optimum case separately and avoid division by zero.
 
-**Cực kỳ quan trọng:** cận trên U cần có **chứng minh**, không thể tự gán bằng giá trị tìm được lớn nhất rồi tuyên bố “đã tìm được optimality gap”.
+**Critically:** an upper bound U requires a **proof**; one cannot simply assign the highest found value and claim “we found the optimality gap.”
 
-### 2.1. Khả thi trước, tối ưu sau
+### 2.1. Feasibility first, optimality second
 
-Một heuristic có thể trả giá trị mục tiêu rất lớn nhưng **vi phạm sức chứa**, lịch trình hoặc điều kiện pháp lý. Đó không phải một nghiệm hợp lệ. Trong bài ba lô, một phương án có tổng trọng lượng >W **không được dùng làm cận dưới L**, dù tổng giá trị cao.
+A heuristic can return a very high objective value while **violating capacity**, schedules, or legal constraints. That is not a valid solution. In knapsack, a plan with total weight >W **must not be used as a lower bound L**, no matter how high its total value.
 
-Một quy trình sản xuất an toàn:
-1. Xác thực đầu vào và hợp đồng bài toán.
-2. Sinh phương án ứng viên.
-3. Kiểm tra độc lập **tính khả thi** của ứng viên.
-4. Chỉ ghi nhận ứng viên khả thi làm incumbent.
-5. Nếu cần, tính hoặc cập nhật cận chất lượng.
-6. Gắn nhãn rõ **OPTIMAL / APPROX_GUARANTEED / HEURISTIC / PARTIAL / UNKNOWN**.
+A safe production pipeline:
+1. Validate inputs and the problem contract.
+2. Generate candidate solutions.
+3. Independently verify **feasibility** of candidates.
+4. Record only feasible candidates as the incumbent.
+5. Where needed, compute or update quality bounds.
+6. Label clearly **OPTIMAL / APPROX_GUARANTEED / HEURISTIC / PARTIAL / UNKNOWN**.
 
-Không được gắn nhãn OPTIMAL chỉ vì thuật toán đã hết thời gian hoặc kết quả trông hợp lý.
+Never label OPTIMAL merely because the algorithm ran out of time or the result looks reasonable.
 
-## 3. Ba chiến lược và lời hứa thật sự của mỗi chiến lược
+## 3. Three strategies and what each actually promises
 
-### 3.1. Exact: câu trả lời tối ưu và chứng nhận
+### 3.1. Exact: optimal answer and certificate
 
-Một thuật toán chính xác có thể dựa trên:
-- Quy hoạch động và các bất biến trạng thái.
-- Chia để trị có chứng minh.
-- Tìm kiếm toàn bộ không gian khả thi.
-- Nhánh và cận với **cận hợp lệ**, cắt nhánh an toàn.
-- Solver tối ưu hóa nguyên/constraint programming trả trạng thái tối ưu khi hoàn tất chứng minh.
+An exact algorithm can rely on:
+- Dynamic programming and state invariants.
+- Provable divide-and-conquer.
+- Exhaustive search of the feasible space.
+- Branch-and-bound with **valid bounds** and safe pruning.
+- Integer optimization / constraint programming solvers reporting optimal status upon finishing a proof.
 
-Ví dụ 0/1 Knapsack DP theo sức chứa có thể tìm optimum trong O(nW) thời gian. Nhưng W là **giá trị số**, không phải độ dài bit mã hóa W; đó là một thuật toán **giả đa thức**. Khi W rất lớn, exact DP có thể vượt giới hạn RAM dù n nhỏ.
+For instance, capacity-based 0/1 Knapsack DP finds the optimum in O(nW) time. Yet W is a **numeric value**, not the bit length encoding W; it is a **pseudo-polynomial** algorithm. When W is huge, exact DP can exceed RAM limits even for small n.
 
-Exact không đồng nghĩa với “luôn nhanh”: nhiều bài NP-hard có cận trường hợp xấu nhất hàm mũ đối với các thuật toán exact thông dụng.
+Exact does not mean “always fast”: many NP-hard problems have exponential worst-case bounds for common exact algorithms.
 
-### 3.2. Approximation: đổi độ chính xác lấy tài nguyên, có định lý đi kèm
+### 3.2. Approximation: trading accuracy for resources, with a theorem
 
-Một thuật toán \(\alpha\)-approximation cho bài tối đa hóa phải:
-1. Trả nghiệm khả thi trên mọi đầu vào trong miền đã công bố.
-2. Bảo đảm giá trị ít nhất \(\alpha OPT\).
-3. Có phân tích thời gian, bộ nhớ và giả thiết.
+An \(\alpha\)-approximation algorithm for maximization must:
+1. Return a feasible solution on every input in the declared domain.
+2. Guarantee value at least \(\alpha OPT\).
+3. Provide runtime, space, and assumption analysis.
 
-Chất lượng cam kết \(\alpha=1/2\) **không có nghĩa** mọi instance đều chỉ đạt 50% tối ưu. Có instance giải pháp xấp xỉ đạt đúng OPT; đảm bảo 1/2 chỉ là **cận tệ nhất đã chứng minh**.
+A guaranteed quality \(\alpha=1/2\) **does not mean** every instance achieves only 50% of optimal. On some instances the approximation hits exact OPT; 1/2 is only the **proven worst-case bound**.
 
-Một **FPTAS** mạnh hơn: cho tham số sai số \(\epsilon\in(0,1)\), tìm nghiệm ít nhất \((1-\epsilon)OPT\) cho tối đa hóa, với thời gian đa thức theo **kích thước biểu diễn đầu vào và 1/\(\epsilon\)**. Không phải bài NP-hard nào cũng có FPTAS.
+An **FPTAS** is stronger: given error parameter \(\epsilon\in(0,1)\), it finds a solution of value at least \((1-\epsilon)OPT\) for maximization, in time polynomial in **input representation size and 1/\(\epsilon\)**. Not every NP-hard problem has an FPTAS.
 
-### 3.3. Heuristic: hành vi thực nghiệm, chưa có cận tổng quát
+### 3.3. Heuristic: empirical behavior, no general bound
 
-Heuristic có thể rất hữu ích:
-- Tham lam theo tỷ lệ lợi ích/chi phí.
-- Local search đổi một vài quyết định.
-- Random restart hoặc simulated annealing.
-- Tìm kiếm chùm (beam search) hoặc cách xếp hạng miền thử.
+Heuristics can be very useful:
+- Greedy by benefit/cost ratio.
+- Local search swapping a few decisions.
+- Random restarts or simulated annealing.
+- Beam search or trial ranking rules.
 
-Nhưng nếu chưa chứng minh cận, đừng gọi nó là “thuật toán xấp xỉ 90%” chỉ vì trung bình bộ benchmark đạt 90% phương án tốt nhất đã biết. Một tập thử hữu hạn không cung cấp cận xấu nhất cho mọi đầu vào.
+Yet without a proven bound, do not call it a “90% approximation algorithm” merely because a benchmark suite averages 90% of best known solutions. A finite test suite does not provide a worst-case bound for all inputs.
 
-Một heuristic **vẫn có thể kết hợp với cận trên** để báo khoảng nghiệm cụ thể: ví dụ trả một phương án hợp lệ có L=160, đồng thời chứng minh OPT≤240. Khi đó có chứng nhận **L/OPT≥2/3 trên riêng instance ấy**, dù thuật toán sinh ứng viên ban đầu chỉ là heuristic.
+A heuristic **can still be paired with an upper bound** to report an instance-specific interval: e.g., returning a valid plan with L=160 while proving OPT≤240. Then we have a certified **L/OPT≥2/3 on that specific instance**, even though the candidate generator was merely a heuristic.
 
-## 4. Các câu hỏi cần chốt trước khi chọn
+## 4. Questions to settle before choosing
 
-1. **Bắt buộc tối ưu hay chấp nhận kém tối ưu?** Nếu sai khác nhỏ là không thể chấp nhận, cần exact hoặc một quá trình chỉ xuất kết quả sau khi chứng minh.
-2. **Bắt buộc có đáp án đúng hạn hay có thể trả UNKNOWN?** Một timeout trả phương án khả thi khác với một timeout không trả gì.
-3. **Giới hạn tài nguyên nào cứng?** RAM, CPU, thời gian phản hồi, số lượt API, năng lượng hay chi phí?
-4. **Đầu vào có cấu trúc đặc biệt?** W nhỏ, số vật n nhỏ, giá trị nguyên bị chặn, đồ thị thưa, dữ liệu có tính lồi?
-5. **Yêu cầu bảo đảm nào?** Tối ưu, \((1-\epsilon)\)-approximation, bound theo từng instance, hoặc chỉ một nghiệm hợp lệ?
-6. **Chi phí đánh giá một nghiệm là bao nhiêu?** Một heuristic có ít bước nhưng mỗi bước gọi solver/ML model đắt có thể chậm hơn DP.
-7. **Phân phối đầu vào có thay đổi không?** Heuristic tốt trong benchmark cũ có thể suy giảm khi dữ liệu thật đổi dạng.
-8. **Có đối thủ tạo input không?** Một thuật toán dễ bị kích hoạt worst-case có thể không phù hợp với đầu vào không tin cậy.
+1. **Is optimality mandatory, or is suboptimality acceptable?** If small deviations are unacceptable, an exact method or one outputting only after proof is required.
+2. **Is a timely answer mandatory, or can UNKNOWN be returned?** A timeout returning a feasible plan differs from a timeout returning nothing.
+3. **Which resource limit is hard?** RAM, CPU, response latency, API calls, energy, or monetary cost?
+4. **Does the input have special structure?** Small W, small item count n, bounded integers, sparse graphs, convexity?
+5. **What guarantee is required?** Optimal, \((1-\epsilon)\)-approximation, per-instance bound, or simply a valid solution?
+6. **What is the cost of evaluating one solution?** A heuristic taking few steps where each step calls an expensive solver/ML model can be slower than DP.
+7. **Can input distributions shift?** A heuristic tuned on old benchmarks can degrade when real data changes shape.
+8. **Are inputs adversarial?** An algorithm whose worst-case is easily triggered may be unsuitable for untrusted inputs.
 
-Các câu trả lời này quyết định **hợp đồng sản phẩm**, không chỉ công thức Big-O.
+These answers determine the **product contract**, not just Big-O formulas.
 
-## 5. Ví dụ 0/1 Knapsack và một bẫy tham lam
+## 5. 0/1 Knapsack example and a greedy trap
 
-Có n vật, vật i có trọng lượng nguyên dương w[i] và giá trị nguyên không âm v[i]. Mỗi vật có thể lấy **tối đa một lần**, tổng trọng lượng không vượt W.
+There are n items; item i has positive integer weight w[i] and nonnegative integer value v[i]. Each item can be taken **at most once**, with total weight not exceeding W.
 
 \[
 \max\sum_i v_i x_i
-\quad\text{với}\quad
+\quad\text{with}\quad
 \sum_i w_i x_i\le W,\;
 x_i\in\{0,1\}.
 \]
 
-Ví dụ kinh điển:
+Classic example:
 
 ~~~text
 W = 50
@@ -152,37 +152,37 @@ value:  60  100  120
 density:6    5    4
 ~~~
 
-**Tham lam theo mật độ** v/w chọn vật 0 trước, rồi vật 1: tổng trọng lượng 30, giá trị **160**. Vật 2 còn 30 đơn vị nên không thêm được vì sức chứa chỉ còn 20.
+**Greedy by density** v/w picks item 0 first, then item 1: total weight 30, value **160**. Item 2 weighs 30 so it cannot fit in the remaining 20 capacity.
 
-**Tối ưu** là chọn vật 1 và 2: trọng lượng 20+30=50, giá trị **220**.
+**Optimum** picks items 1 and 2: weight 20+30=50, value **220**.
 
-Vậy:
-- Heuristic tham lam: **160**.
+Thus:
+- Greedy heuristic: **160**.
 - Exact DP: **220**.
-- Cận trên từ nới lỏng ba lô phân số: **240**, vì lấy vật 0,1 và 20/30 vật 2 được 60+100+80=240.
-- Khi chưa biết nghiệm 220, ta vẫn có chứng nhận **160≤OPT≤240**.
+- Upper bound from fractional knapsack relaxation: **240**, taking items 0, 1 and 20/30 of item 2 for 60+100+80=240.
+- Before knowing 220, we still have the certificate **160≤OPT≤240**.
 
-### 5.1. Tham lam thuần túy có thể rất tệ
+### 5.1. Pure greedy can be arbitrarily bad
 
-Cho W=1000 và hai vật:
-- Vật 0: w=1, v=2, mật độ 2.
-- Vật 1: w=1000, v=1000, mật độ 1.
+Let W=1000 and two items:
+- Item 0: w=1, v=2, density 2.
+- Item 1: w=1000, v=1000, density 1.
 
-Tham lam theo mật độ lấy vật 0 trước; phần trống còn 999 không đủ cho vật 1. Nó trả **2**, trong khi optimum là **1000**.
+Greedy by density picks item 0 first; remaining space 999 cannot fit item 1. It returns **2**, whereas the optimum is **1000**.
 
-Tỷ lệ heuristic/OPT là 2/1000=0,002, dù không có lỗi mã. Khi W tăng, có thể làm tỷ lệ ấy tiến sát 0. Đây là **phản ví dụ toán học** bác bỏ việc tự gán cận chất lượng không có chứng minh cho tham lam thuần túy.
+The heuristic/OPT ratio is 2/1000=0.002, with zero code bugs. As W grows, that ratio can approach 0. This is a **mathematical counterexample** refuting unproven quality claims for pure greedy.
 
-Sửa nhẹ bằng **chọn tốt hơn giữa một prefix tham lam và vật đơn lẻ tốt nhất** tạo được thuật toán xấp xỉ có bảo đảm **1/2** trong hợp đồng trọng lượng dương, giá trị không âm.
+A small fix—**taking the better of a greedy prefix and the best single item**—produces a provable **1/2**-approximation algorithm under the positive-weight, nonnegative-value contract.
 
-## 6. Exact DP: đúng tuyệt đối nhưng phụ thuộc W
+## 6. Exact DP: absolutely accurate yet dependent on W
 
-Đặt:
+Let:
 
 \[
-dp[i][c]=\text{giá trị tối ưu dùng i vật đầu tiên, tổng trọng lượng}\le c.
+dp[i][c]=\text{optimal value using the first i items with total weight}\le c.
 \]
 
-Khởi tạo dp[0][c]=0. Với vật i−1 có trọng lượng w và giá trị v:
+Initialize dp[0][c]=0. For item i−1 with weight w and value v:
 
 \[
 dp[i][c]=\max(
@@ -191,351 +191,351 @@ dp[i-1][c-w]+v
 )
 \]
 
-nếu c≥w; còn c<w chỉ giữ dp[i−1][c].
+if c≥w; for c<w keep dp[i−1][c].
 
-**Chứng minh:** mọi lời giải trên i vật hoặc không chứa vật i, hoặc có chứa vật i. Hai trường hợp là đầy đủ và loại trừ nhau. Trạng thái không lấy dùng i−1 vật và c; trạng thái lấy dùng i−1 vật với sức chứa c−w, cộng v. Lấy max cho đúng optimum sau i vật.
+**Proof:** every solution over i items either omits item i or includes item i. The two cases are exhaustive and mutually exclusive. Omitting uses i−1 items and capacity c; including uses i−1 items with capacity c−w, plus v. Taking max yields the exact optimum after i items.
 
-Độ phức tạp:
-- Thời gian **O(nW)**.
-- Bộ nhớ **O(nW)** nếu lưu cả bảng và thông tin truy vết để trả danh sách vật.
-- Có thể nén bộ nhớ **O(W)** nếu chỉ cần giá trị tối ưu, duyệt c **giảm dần** để không dùng vật lặp.
+Complexity:
+- Time **O(nW)**.
+- Space **O(nW)** if storing the full table and reconstruction choices to return item lists.
+- Can compress space to **O(W)** if only optimal value is needed, iterating c **descending** to avoid reusing items.
 
-### 6.1. Vì sao đây là giả đa thức?
+### 6.1. Why is this pseudo-polynomial?
 
-Nếu W được biểu diễn nhị phân bằng b bit thì W có thể xấp xỉ \(2^b\). Do đó O(nW) có thể là O(n2ᵇ) theo độ dài biểu diễn b.
+If W is represented in binary using b bits, W can be roughly \(2^b\). Thus O(nW) can be O(n2ᵇ) in representation length b.
 
-W=1.000.000 chỉ cần 20 bit, nhưng bảng DP theo dung lượng vẫn có khoảng một triệu cột. Việc xuất hiện phép nhân nW không biến thuật toán thành đa thức theo **số bit của đầu vào**.
+W=1,000,000 needs only 20 bits, yet the capacity DP table still has roughly one million columns. Seeing the product nW does not make the algorithm polynomial in **input bit count**.
 
-### 6.2. Truy vết phương án, không chỉ giá trị
+### 6.2. Reconstructing the plan, not just the value
 
-Một lời giải tối ưu thực tế phải trả những **vật được chọn**, không phải chỉ số điểm tối ưu. Code Java dùng bảng hai chiều và mảng take[i][c] để truy vết. Nếu tại trạng thái (i,c) lấy vật i−1 thì:
-- Ghi index i−1.
-- Giảm c đi w[i−1].
-- Tiếp tục với i−1.
+A real optimization solution must return the **selected items**, not just the optimal score. The Java code keeps a 2D table and `take[i][c]` array for reconstruction. If at state (i,c) item i−1 was taken:
+- Record index i−1.
+- Decrease c by w[i−1].
+- Continue with i−1.
 
-Phương án sau truy vết phải có tổng trọng lượng ≤W, và tổng giá trị đúng dp[n][W]. Kiểm tra tính khả thi là một bước độc lập.
+The reconstructed plan must have total weight ≤W and total value equal to dp[n][W]. Checking feasibility is an independent step.
 
-### 6.3. Giới hạn bộ nhớ demo
+### 6.3. Demo memory limits
 
-Để không vô tình cấp phát hàng trăm triệu ô, Java demo chỉ cho:
-- W≤100.000.
-- (n+1)(W+1)≤2.000.000 ô.
+To avoid accidentally allocating hundreds of millions of slots, the Java demo enforces:
+- W≤100,000.
+- (n+1)(W+1)≤2,000,000 cells.
 
-Đây là **hạn mức minh họa**, không phải ràng buộc toán học. Nếu vượt hạn mức, hàm exact DP từ chối trước khi cấp phát thay vì làm ứng dụng mất RAM. Với W rất lớn và n nhỏ, có thể chọn thuật toán exact kiểu meet-in-the-middle hoặc tìm kiếm, không nhất thiết dùng DP theo W.
+These are **illustrative quotas**, not mathematical constraints. If exceeded, exact DP refuses before allocating rather than exhausting RAM. For huge W and small n, exact meet-in-the-middle or search can be chosen rather than W-indexed DP.
 
-## 7. Thuật toán xấp xỉ 1/2 bằng prefix và vật tốt nhất
+## 7. 1/2-approximation algorithm via prefix and best singleton
 
-Đối với 0/1 Knapsack có w[i]>0, v[i]≥0 và W≥0:
+For 0/1 Knapsack with w[i]>0, v[i]≥0, and W≥0:
 
-1. **Bỏ các vật có w[i]>W** vì chúng không thể tham gia bất kỳ nghiệm khả thi nào.
-2. Sắp vật còn lại theo **mật độ v[i]/w[i] giảm dần**. Khi so hai mật độ, dùng nhân chéo bằng số nguyên lớn, tránh double và overflow.
-3. Lấy **prefix liên tiếp** trong thứ tự này cho tới khi gặp vật đầu tiên không thể nhét vừa phần trống. **Dừng tại đó** cho riêng phương án prefix.
-4. Đồng thời tìm **vật đơn lẻ có giá trị lớn nhất** trong số vật hợp lệ.
-5. Trả phương án có giá trị lớn hơn giữa **prefix** và **vật tốt nhất**.
+1. **Drop items with w[i]>W** since they cannot appear in any feasible solution.
+2. Sort remaining items by **descending density v[i]/w[i]**. When comparing two densities, cross-multiply using big integers to avoid `double` rounding and overflow.
+3. Take a **contiguous prefix** in this order until hitting the first item that does not fit in remaining space. **Stop there** for the prefix candidate.
+4. Also find the **single item of maximum value** among valid items.
+5. Return whichever plan has greater value between **prefix** and **best singleton**.
 
-Khác biệt quan trọng: heuristic tham lam thuần túy có thể **bỏ qua vật không vừa rồi xét vật tiếp theo**, còn thuật toán chứng minh 1/2 dùng **prefix trước vật đầu tiên không vừa**. Đừng thay đổi quy tắc rồi bê nguyên chứng minh nếu chưa phân tích lại.
+Key difference: pure density greedy may **skip items that do not fit and consider later items**, whereas the proven 1/2-approximation uses the **prefix before the first item that fails to fit**. Do not change the rule and reuse the same proof without re-analyzing.
 
-### 7.1. Chứng minh hệ số 1/2
+### 7.1. Proof of the 1/2 ratio
 
-Xét bài toán **ba lô phân số (fractional knapsack)**: cho phép lấy một phần vật. Sắp theo mật độ giảm dần rồi điền đầy từ trái sang phải là tối ưu cho bản phân số.
+Consider **fractional knapsack**: fractions of items may be taken. Sorting by descending density and filling greedily from left to right is optimal for the fractional problem.
 
-Nếu mọi vật hợp lệ đều vừa, prefix lấy hết nên đã tối ưu 0/1.
+If all valid items fit, the prefix takes everything and is already 0/1 optimal.
 
-Nếu có vật đầu tiên k không vừa sau prefix P, lời giải phân số tối ưu gồm:
-- Toàn bộ các vật trong prefix, tổng giá trị P.
-- Một phần của vật k, với giá trị không vượt **v[k]**.
+If there is a first item k that does not fit after prefix P, the optimal fractional solution consists of:
+- All items in prefix P, total value P.
+- A fraction of item k, with value not exceeding **v[k]**.
 
-Gọi F là optimum phân số, ta có:
+Let F be the fractional optimum; we have:
 
 \[
 OPT_{\rm 0/1}\le F\le P+v[k].
 \]
 
-Do k là vật hợp lệ riêng lẻ (đã lọc w[k]≤W), giá trị vật tốt nhất S thỏa S≥v[k]. Thuật toán trả:
+Since k is an individually valid item (already filtered w[k]≤W), best singleton value S satisfies S≥v[k]. The algorithm returns:
 
 \[
 ALG=\max(P,S).
 \]
 
-Vậy:
+Hence:
 
 \[
 2ALG\ge P+S\ge P+v[k]\ge OPT_{\rm 0/1}.
 \]
 
-Suy ra:
+Therefore:
 
 \[
 \boxed{ALG\ge \frac12 OPT}.
 \]
 
-Đây là bảo đảm **cho mọi đầu vào thỏa giả thiết**, không dựa vào dữ liệu huấn luyện, random seed hay benchmark. Cần xử lý trường hợp OPT=0 riêng nếu muốn phát biểu tỷ lệ ALG/OPT.
+This guarantee holds **for every input satisfying the assumptions**, independent of training data, random seeds, or benchmarks. Handle OPT=0 separately when phrasing the ratio ALG/OPT.
 
-### 7.2. Trường hợp phản ví dụ được cứu
+### 7.2. Counterexample rescued
 
-Với W=1000, vật nhỏ (1,2) và vật lớn (1000,1000):
-- Prefix lấy vật nhỏ, P=2.
-- Vật đơn lẻ tốt nhất S=1000.
-- Thuật toán xấp xỉ chọn vật lớn, trả **1000**, cũng là optimum.
+With W=1000, small item (1,2) and large item (1000,1000):
+- Prefix takes small item, P=2.
+- Best singleton S=1000.
+- The approximation picks the large item, returning **1000**, which is also optimal.
 
-Trong ví dụ W=50:
-- Prefix có P=160.
-- Vật tốt nhất S=120.
-- Thuật toán trả 160, chưa tối ưu 220 nhưng được bảo đảm ít nhất 110.
+In the W=50 example:
+- Prefix gives P=160.
+- Best singleton gives S=120.
+- The approximation returns 160, below optimum 220 yet guaranteed at least 110.
 
-**Không nhầm 1/2-guarantee với cận thực tế của instance:** sau khi biết một cận trên U=240, có thể chứng minh 160/OPT≥160/240=2/3 trên riêng instance W=50.
+**Do not confuse the 1/2 guarantee with an instance's tighter bound:** once upper bound U=240 is known, we can prove 160/OPT≥160/240=2/3 on the W=50 instance specifically.
 
-### 7.3. Độ phức tạp
+### 7.3. Complexity
 
-- Lọc vật khả thi: O(n).
-- Sắp theo mật độ: O(n log n) phép so mật độ.
-- Quét prefix và tìm singleton: O(n).
-- Bộ nhớ phụ: O(n) chỉ số được sắp.
+- Filtering feasible items: O(n).
+- Sorting by density: O(n log n) density comparisons.
+- Prefix scan and singleton search: O(n).
+- Auxiliary memory: O(n) sorted indices.
 
-Với giá trị long, phép so chéo v_i w_j dùng BigInteger để **không overflow**. Nếu dùng double tỷ lệ v/w, các giá trị gần nhau có thể bị sắp sai do làm tròn, khiến giả thiết của chứng minh không còn khớp thực thi.
+For `long` values, cross-multiplication v_i w_j uses BigInteger to **prevent overflow**. Using `double` ratios v/w can misorder nearly equal values due to rounding, invalidating the proof's assumptions during execution.
 
-## 8. Chứng nhận cận trên từ ba lô phân số
+## 8. Certifying an upper bound from fractional knapsack
 
-Nới lỏng điều kiện x_i∈{0,1} thành:
+Relax condition x_i∈{0,1} to:
 
 \[
 0\le x_i\le1.
 \]
 
-Không gian nghiệm lớn hơn nên:
+The larger solution space ensures:
 
 \[
 OPT_{\rm integer}\le OPT_{\rm fractional}=U.
 \]
 
-Với bài ba lô phân số có trọng lượng dương, sắp vật theo v/w giảm dần và lấy lần lượt:
-- Nếu vật vừa, lấy nguyên.
-- Với vật đầu tiên không vừa, lấy tỷ lệ \(\text{remaining}/w\) rồi dừng.
+For fractional knapsack with positive weights, sort items by descending v/w and fill sequentially:
+- If the item fits, take it whole.
+- On the first item not fitting, take fraction \(\text{remaining}/w\) and stop.
 
-Trong ví dụ W=50:
-- Lấy (10,60), còn 40.
-- Lấy (20,100), còn 20.
-- Lấy 20/30 vật (30,120), thêm giá trị 80.
+In the W=50 example:
+- Take (10,60), remaining 40.
+- Take (20,100), remaining 20.
+- Take 20/30 of (30,120), adding value 80.
 - F=U=240.
 
-Khi thuật toán tìm một nghiệm 160, bản báo cáo có thể ghi:
+When an algorithm finds solution 160, the report can state:
 
 \[
 \boxed{160\le OPT\le240}.
 \]
 
-Và, vì 160/240=2/3:
+And since 160/240=2/3:
 
 \[
 ALG/OPT\ge2/3.
 \]
 
-Nếu sau đó tìm nghiệm 220 nhưng chưa chứng minh tối ưu, vẫn có 220≤OPT≤240; cận chất lượng theo instance trở thành **11/12**. Nếu tìm kiếm exact hoàn tất, có thể nâng chứng nhận lên **220=OPT**.
+If later a 220 solution is found without yet finishing the optimality proof, we still have 220≤OPT≤240; the instance quality bound improves to **11/12**. Once exact search finishes, the certificate upgrades to **220=OPT**.
 
-### 8.1. Tại sao cận phải tính chính xác?
+### 8.1. Why must bounds be computed exactly?
 
-Nếu F=160+120×20/30, biểu diễn bằng double có thể làm sai một bit khi so U và L. Để cấp chứng nhận nghiêm ngặt:
-- Dùng số hữu tỉ **BigInteger tử/mẫu**.
-- Chuẩn hóa mẫu dương, rút gọn gcd.
-- Cộng phần nguyên và phần phân số bằng số học chính xác.
-- So cận bằng nhân chéo, không round xuống làm mất tính “upper”.
+If F=160+120×20/30, `double` arithmetic can introduce an off-by-one-ulp error when comparing U and L. For rigorous certification:
+- Use exact rational **BigInteger numerator/denominator**.
+- Normalize positive denominator and reduce by gcd.
+- Add whole and fractional parts using exact arithmetic.
+- Compare bounds via cross-multiplication, never rounding down and losing the “upper” property.
 
-Mã Java chứa record Fraction và biểu diễn chính xác. Trong ví dụ, Fraction(7200,30) rút thành **240**, còn W=1000 trong phản ví dụ cho cận trên **1001**.
+The Java code includes a `Fraction` record and exact representation. In the example, Fraction(7200,30) reduces to **240**, while W=1000 in the trap example yields upper bound **1001**.
 
-### 8.2. Tại sao lọc vật quá nặng không làm sai cận?
+### 8.2. Why filtering overweight items keeps the bound sound
 
-Vật có w[i]>W **không khả thi ngay cả khi đứng riêng**. Lọc chúng không thay đổi optimum nguyên. Ta có thể xây bài toán phân số **chỉ trên những vật còn khả thi nguyên**, vẫn là một nới lỏng của bài toán nguyên sau lọc. Kết quả fractional này là cận trên hợp lệ và thường chặt hơn so với để các vật quá nặng tham gia phân số.
+Items with w[i]>W **are infeasible even alone**. Filtering them does not change the integer optimum. We can construct the fractional problem **only over integer-feasible items**, which remains a valid relaxation of the filtered integer problem. This fractional result is a valid upper bound and is often tighter than letting overweight items participate fractionally.
 
-## 9. Anytime: có nghiệm sớm, cải thiện nếu còn ngân sách
+## 9. Anytime: early solution, improved if budget remains
 
-Một tiến trình có deadline không nhất thiết phải hoàn thành search để tạo giá trị. Có thể bắt đầu bằng **incumbent**: phương án khả thi đã chứng minh được, ví dụ 1/2-approx ở trên.
+A process with a deadline does not have to finish searching to deliver value. It can start with an **incumbent**: a proven feasible plan, such as the 1/2-approximation above.
 
-Sau đó duyệt DFS các quyết định lấy/không lấy vật:
-- Mỗi nút đại diện cho một tiền tố quyết định.
-- Nhánh có tổng trọng lượng >W bị loại ngay, vì trọng lượng dương nên không thể trở nên khả thi bằng cách thêm vật.
-- Ở lá khả thi, nếu tìm được giá trị tốt hơn incumbent thì cập nhật.
-- Nếu duyệt hết cây, đã kiểm tra toàn bộ tập con khả thi: đáp án **OPTIMAL**.
-- Nếu dừng trước khi duyệt hết, báo **PARTIAL**, kèm nghiệm khả thi tốt nhất đã có và cận trên toàn cục đã chứng minh.
+Then DFS explores include/exclude item decisions:
+- Each node represents a decision prefix.
+- Branches with total weight >W are pruned immediately, since positive weights prevent becoming feasible by adding more items.
+- At feasible leaves, if a value exceeds the incumbent, update it.
+- If the entire tree is explored, all feasible subsets were checked: answer **OPTIMAL**.
+- If stopped before finishing, report **PARTIAL**, with the best feasible plan found and the proven global upper bound.
 
-Để có demo **tái lập**, chương trình giới hạn **số nút DFS** thay vì dùng thời gian đồng hồ. Trong hệ thống thật, giới hạn số nút chỉ là một proxy: một nút có thể tốn thời gian khác nhau; hard deadline cần đo thời gian và xử lý huỷ/timeout cẩn thận.
+For a **reproducible** demo, the program caps **DFS node count** instead of wall-clock time. In real systems, node count is only a proxy: nodes can take varying time; hard deadlines require measuring time and handling cancellation/timeouts carefully.
 
-### 9.1. Vì sao PARTIAL không được gắn nhãn OPTIMAL?
+### 9.1. Why can PARTIAL not be labeled OPTIMAL?
 
-Một DFS đã thấy nghiệm 160 sau năm nút **chưa xét hết** những tập con còn lại. Trên ví dụ W=50, tập {vật 1, vật 2} có giá trị 220 nằm ở nhánh khác.
+A DFS that has seen 160 after five nodes **has not examined** the remaining subsets. On the W=50 example, `{item 1, item 2}` with value 220 lies in another branch.
 
-Vì vậy sau khi tiêu hết budget, phải trả:
+Thus upon exhausting budget, it must return:
 
 ~~~text
 Budget 5: best=160, status=PARTIAL, nodes=5, upper=240
 ~~~
 
-Chỉ khi đã duyệt hết (kể cả các nhánh có thể loại an toàn) mới đổi trạng thái:
+Only once fully explored (modulo safely pruned branches) does status change:
 
 ~~~text
 Budget 50: best=220, status=OPTIMAL, nodes=15, upper=220
 ~~~
 
-Ở đây budget=50 là **số nút tối đa cho phép**, nhưng cây thực tế của n=3 vật có 15 nút; chương trình dừng sau 15 nút và xác nhận complete.
+Here budget=50 is the **maximum allowed node count**, while the actual tree for n=3 items has 15 nodes; the program finishes after 15 nodes and confirms completeness.
 
-### 9.2. Cận dưới luôn là phương án khả thi
+### 9.2. Lower bound is always a feasible plan
 
-Incumbent khởi tạo bằng 1/2-approx có một tập chỉ số vật cụ thể. Khi DFS thấy nghiệm mới, nó chỉ thay thế incumbent sau khi đã kiểm tra tổng trọng lượng≤W.
+The incumbent initialized from 1/2-approx holds a concrete list of item indices. Whenever DFS finds a new solution, it replaces the incumbent only after verifying total weight ≤W.
 
-Nhờ đó, kể cả khi dừng sớm:
-- Có thể trả danh sách vật **hợp lệ**.
-- Giá trị L không giảm theo thời gian chạy.
-- Cận trên U từ fractional relaxation vẫn hợp lệ.
-- Hệ số 1/2 của incumbent đầu cũng vẫn được bảo toàn hoặc cải thiện.
+As a result, even on early termination:
+- A **valid** item list can be returned.
+- Value L never decreases over runtime.
+- Upper bound U from fractional relaxation stays valid.
+- The initial 1/2 ratio is preserved or improved.
 
-Nếu không có vật khả thi, nghiệm rỗng giá trị 0 luôn có sẵn với bài có giá trị không âm và cho phép không chọn vật.
+If no feasible items exist, the empty plan of value 0 is always available when values are nonnegative and picking nothing is allowed.
 
-### 9.3. Có phải branch-and-bound?
+### 9.3. Is this branch-and-bound?
 
-Bản demo là **budgeted exhaustive DFS**, có loại nhánh vượt sức chứa và incumbent, nhưng **không có cận nút để cắt mọi nhánh không còn khả năng cải thiện**. Nó không nên được quảng cáo là một solver branch-and-bound tối ưu hiệu năng.
+The demo is **budgeted exhaustive DFS** with overweight pruning and an incumbent, yet **lacks per-node bounds to prune all branches unable to improve the incumbent**. It should not be advertised as a performance-tuned branch-and-bound solver.
 
-Một branch-and-bound đầy đủ có thể tính cận trên riêng cho từng nút rồi cắt nếu \(UB(node)\le L\). Việc cắt chỉ đúng khi UB(node) thực sự là **cận trên hợp lệ** của toàn bộ nghiệm mở rộng từ nút ấy. Cận sai có thể làm bỏ qua nghiệm tối ưu mà không báo lỗi.
+Full branch-and-bound computes a node-specific upper bound and prunes if \(UB(node)\le L\). Pruning is sound only when UB(node) is truly a **valid upper bound** over all extensions of that node. An invalid bound can silently discard the optimal solution.
 
-Mã dùng một cận fractional **toàn cục** khi chưa complete. Nó có thể lỏng, nhưng vẫn có giá trị chứng nhận; khi complete, cận trên được thay bằng chính giá trị optimum đã chứng minh.
+The code uses one **global** fractional bound while incomplete. It may be loose, yet remains valid as a certificate; upon completion, the upper bound tightens to the proven optimum itself.
 
-## 10. Xấp xỉ tinh chỉnh bằng tham số epsilon và FPTAS
+## 10. Epsilon-tunable approximation and FPTAS
 
-Giải pháp 1/2-guarantee nhanh và đơn giản nhưng có thể chưa đạt chất lượng cần thiết. Đối với **0/1 Knapsack tối đa hóa** với trọng lượng dương và giá trị không âm, tồn tại **FPTAS** cho phép chọn epsilon.
+The 1/2-guarantee is fast and simple yet may lack required precision. For **maximization 0/1 Knapsack** with positive weights and nonnegative values, an **FPTAS** exists letting epsilon be chosen.
 
-Bảo đảm:
+Guarantee:
 
 \[
 ALG\ge(1-\epsilon)OPT
 \]
 
-với thời gian đa thức theo **kích thước đầu vào và 1/\(\epsilon\)**.
+in time polynomial in **input size and 1/\(\epsilon\)**.
 
-Một ý tưởng kinh điển dùng **co giãn giá trị**:
-1. Loại vật quá nặng không thể chọn riêng.
-2. Nếu không có vật có giá trị dương khả thi, trả nghiệm rỗng giá trị 0.
-3. Gọi m là số vật còn lại và \(V_{\max}\) là giá trị lớn nhất của một vật khả thi.
-4. Chọn \(K=\epsilon V_{\max}/m\) (với m>0).
-5. Thay giá trị v_i bằng \(v'_i=\lfloor v_i/K\rfloor\).
-6. DP theo **giá trị đã co giãn**, lưu trọng lượng nhỏ nhất để đạt mỗi mức giá trị.
-7. Chọn mức giá trị co giãn cao nhất có trọng lượng≤W, truy vết vật.
+A classic idea uses **value scaling**:
+1. Remove items too heavy to pick individually.
+2. If no feasible item has positive value, return empty plan of value 0.
+3. Let m be remaining items and \(V_{\max}\) the largest value of a feasible item.
+4. Choose \(K=\epsilon V_{\max}/m\) (for m>0).
+5. Replace v_i with \(v'_i=\lfloor v_i/K\rfloor\).
+6. Run DP by **scaled value**, storing minimum weight to reach each value level.
+7. Pick the highest scaled value with weight ≤W and reconstruct items.
 
-Vì mỗi vật mất ít hơn K khi làm tròn, tổng mất <mK=epsilon Vmax≤epsilon OPT. Vì thế:
+Because each item loses less than K when floored, total loss <mK=epsilon Vmax≤epsilon OPT. Hence:
 
 \[
 ALG\ge OPT-\epsilon OPT=(1-\epsilon)OPT.
 \]
 
-Hơn nữa:
+Moreover:
 
 \[
 \sum_i v'_i\le mV_{\max}/K=m^2/\epsilon.
 \]
 
-Một DP đơn giản theo giá trị co giãn có thể đạt cỡ O(m³/\(\epsilon\)) phép cập nhật, cùng chi phí mã hóa/so số nguyên phù hợp. Đây là giải thích ý tưởng FPTAS, **không phải mã FPTAS đã triển khai trong demo**.
+A simple DP by scaled value runs in roughly O(m³/\(\epsilon\)) updates, plus suitable integer encoding/comparison costs. This explains the FPTAS idea; **it is not implemented in the demo code**.
 
-### 10.1. PTAS khác FPTAS
+### 10.1. PTAS vs FPTAS
 
-- **PTAS:** với epsilon cố định, thời gian đa thức theo kích thước đầu vào; bậc đa thức có thể phụ thuộc mạnh vào 1/epsilon.
-- **FPTAS:** thời gian đa thức **đồng thời** theo kích thước đầu vào và 1/epsilon.
+- **PTAS:** for fixed epsilon, runtime is polynomial in input size; the polynomial degree can depend heavily on 1/epsilon.
+- **FPTAS:** runtime is polynomial **simultaneously** in input size and 1/epsilon.
 
-Không được gọi một heuristic “gần 100% trong benchmark” là FPTAS nếu chưa có chứng minh cả tỷ lệ xấp xỉ và cận thời gian.
+Never call a heuristic “nearly 100% in benchmarks” an FPTAS without proving both approximation ratio and runtime bound.
 
-### 10.2. Chọn epsilon theo tài nguyên
+### 10.2. Choosing epsilon according to resources
 
-Epsilon càng nhỏ thì bảo đảm chất lượng càng sát OPT, nhưng trạng thái/thời gian của FPTAS thường lớn hơn.
+Smaller epsilon gives tighter quality guarantees closer to OPT, yet FPTAS states/runtime typically grow.
 
-Ví dụ:
-- epsilon=0,2 bảo đảm ≥0,8 OPT.
-- epsilon=0,1 bảo đảm ≥0,9 OPT.
-- epsilon=0,01 bảo đảm ≥0,99 OPT.
+Examples:
+- epsilon=0.2 guarantees ≥0.8 OPT.
+- epsilon=0.1 guarantees ≥0.9 OPT.
+- epsilon=0.01 guarantees ≥0.99 OPT.
 
-Nếu ngân sách RAM không đủ cho epsilon quá nhỏ, cần chọn epsilon phù hợp, dùng một thuật toán khác hoặc ghi rõ không đáp ứng được hợp đồng. Đừng tự hạ độ chính xác mà không báo cho người dùng.
+If RAM cannot fit a tiny epsilon, pick a feasible epsilon, switch algorithms, or report inability to meet the contract. Never silently lower accuracy without informing the caller.
 
-## 11. Không phải bài toán nào cũng có tỷ lệ xấp xỉ giống nhau
+## 11. Not every problem shares the same approximation ratios
 
-Chất lượng 1/2 ở mục 7 là **định lý riêng cho 0/1 Knapsack với cách xây thuật toán và giả thiết đã nêu**. Không thể bê tỷ lệ đó sang mọi bài tối ưu hóa NP-hard.
+The 1/2 ratio in section 7 is a **theorem specific to 0/1 Knapsack under the stated algorithm and assumptions**. That ratio cannot be transplanted to arbitrary NP-hard optimization problems.
 
-Ví dụ:
-- **TSP có bất đẳng thức tam giác:** có thể khai thác tính chất metric để xây các thuật toán xấp xỉ có bảo đảm; với TSP tổng quát không thỏa tam giác, không thể khẳng định cùng cận.
-- **Set Cover:** một greedy theo số phần tử mới được bao phủ trên một đơn vị chi phí có thể phân tích bằng hệ số log, không phải mặc nhiên là 1/2.
-- **Maximum Coverage:** greedy chọn tập mang lại lợi ích biên lớn nhất với số lượt k cố định có bảo đảm gần 1−1/e dưới các giả thiết chuẩn.
-- **Tối ưu hóa có ràng buộc đặc biệt:** một cận có thể phụ thuộc tính lồi, đơn điệu, submodularity, metric hoặc điều kiện xếp lịch.
+Examples:
+- **TSP with triangle inequality:** metric structure enables guaranteed approximation algorithms; for general TSP lacking triangle inequality, the same bounds cannot be claimed.
+- **Set Cover:** greedy by newly covered items per unit cost has a logarithmic ratio analysis, not automatically 1/2.
+- **Maximum Coverage:** greedy picking the set with largest marginal gain for fixed k steps has a guarantee near 1−1/e under standard assumptions.
+- **Constrained optimization:** bounds may depend on convexity, monotonicity, submodularity, metrics, or scheduling conditions.
 
-Khi thay bài toán, phải bắt đầu từ **định nghĩa nghiệm khả thi, mục tiêu và giả thiết**, rồi mới lựa chọn thuật toán. Tính chất “heuristic thường tốt” trên một miền khác không tạo ra cận lý thuyết mới.
+When changing problems, start from **feasible solution definitions, objectives, and assumptions**, then pick an algorithm. “Heuristic works well” on another domain creates no new theoretical bound.
 
-## 12. Lập kế hoạch tài nguyên đúng cách
+## 12. Proper resource planning
 
-### 12.1. RAM trước khi CPU
+### 12.1. RAM before CPU
 
-Một DP có O(nW) thời gian và bộ nhớ đôi khi dừng do không thể cấp phát mảng, không phải do thiếu CPU. Ước lượng:
-- Số trạng thái thật sự.
-- Kích thước mỗi trạng thái.
-- Bảng truy vết, mảng phụ và overhead cấu trúc Java.
-- Peak memory khi chạy song song nhiều yêu cầu.
-- Bộ nhớ JVM và giới hạn container.
+A DP taking O(nW) time and memory often fails from inability to allocate arrays rather than lack of CPU. Estimate:
+- Actual number of states.
+- Size per state.
+- Traceback tables, auxiliary arrays, and Java object/array overhead.
+- Peak memory across concurrent requests.
+- JVM heap and container limits.
 
-Nếu chỉ cần **giá trị tối ưu**, DP một chiều giảm bộ nhớ xuống O(W). Nếu phải trả **danh sách vật**, cần cơ chế truy vết; bản Java demo giữ bảng O(nW) để minh bạch và giới hạn số ô.
+If only **optimal value** is needed, 1D DP reduces memory to O(W). If **item lists** must be returned, reconstruction is needed; the Java demo retains the O(nW) table for clarity and caps cell count.
 
-### 12.2. Deadline cứng và đo lường
+### 12.2. Hard deadlines and measurement
 
-Không nên dùng mỗi *average runtime*. Phải quan tâm p95/p99/tail latency, warm-up JIT, GC, tải đồng thời và trường hợp đầu vào xấu nhất.
+Do not rely solely on *average runtime*. Account for p95/p99 tail latency, JIT warm-up, GC, concurrent load, and worst-case inputs.
 
-- Với deadline cứng, nên có thuật toán trả nghiệm khả thi **trước**, sau đó cải thiện.
-- Đối với tiến trình exact, cần phân biệt **đã chứng minh OPTIMAL** và **đã dừng vì timeout**.
-- Nếu một bước không thể ngắt ngay, giới hạn số nút chưa chắc giới hạn thời gian thật.
-- Nếu cần kiểm toán, lưu cả lower/upper bounds, thời điểm, tham số epsilon/budget và trạng thái chứng minh.
+- Under hard deadlines, use an algorithm that produces a feasible solution **first**, then improves it.
+- For exact solvers, distinguish **proven OPTIMAL** from **stopped on timeout**.
+- If a step cannot be interrupted immediately, node counts may not bound wall-clock time strictly.
+- For auditing, log lower/upper bounds, timestamps, epsilon/budget parameters, and proof status.
 
-### 12.3. Độ lớn số và tràn số
+### 12.3. Numeric magnitudes and overflow
 
-Nếu giá trị đầu vào là long:
-- Tổng nhiều giá trị có thể vượt long.
-- Tích chéo v_i w_j dùng để so mật độ có thể vượt long.
-- Upper bound fractional có thể là số hữu tỉ không nguyên.
-- Không được tính bằng double rồi làm tròn xuống cận trên; làm thế có thể làm **U<OPT** và gây chứng nhận sai.
+When input values are `long`:
+- Summing multiple values can overflow `long`.
+- Cross-products v_i w_j for density comparison can overflow `long`.
+- Fractional upper bounds can be non-integer rationals.
+- Never compute in `double` and round down an upper bound; doing so can yield **U<OPT** and invalid certificates.
 
-Mã dùng BigInteger để so mật độ và tính cận trên phân số; nó cũng xác nhận tổng giá trị toàn bộ vật **vừa long** cho phần mô tả nghiệm. Nếu không vừa, ném ArithmeticException rõ ràng; một hệ thống lớn có thể thay luôn trường giá trị nghiệm bằng BigInteger.
+The code uses BigInteger for density comparisons and fractional upper bounds; it also verifies total value across all items **fits in `long`** for plan representation. If it does not fit, it throws an explicit ArithmeticException; larger systems can upgrade plan value fields to BigInteger.
 
-### 12.4. Mốc kiểm tra chất lượng
+### 12.4. Quality verification baselines
 
-Một baseline hợp lý:
-- **Feasibility:** phương án chọn không lặp index, tổng trọng lượng≤W, tổng giá trị đúng số liệu.
-- **Exact oracle (bài nhỏ):** kết quả DP và DFS vét cạn bằng nhau.
-- **Approximation guarantee:** \(2ALG\ge OPT\) với thuật toán 1/2.
-- **Upper-bound soundness:** \(OPT\le U\), kiểm thử bằng vét cạn trên n nhỏ.
-- **Anytime safety:** best không giảm khi ngân sách tăng, PARTIAL không bị gọi OPTIMAL, OPTIMAL chỉ khi cây đã duyệt xong.
-- **Stress/resource:** kiểm tra giới hạn RAM và số nút, số nguyên cực trị, trường hợp tất cả vật quá nặng.
+A sound testing baseline:
+- **Feasibility:** plans have no duplicate indices, total weight ≤W, total value matches data.
+- **Exact oracle (small cases):** DP and brute-force DFS match.
+- **Approximation guarantee:** \(2ALG\ge OPT\) for the 1/2-algorithm.
+- **Upper-bound soundness:** \(OPT\le U\), verified against brute force on small n.
+- **Anytime safety:** best never drops as budget rises, PARTIAL is never labeled OPTIMAL, OPTIMAL only when full tree finished.
+- **Stress/resources:** test RAM/node limits, extreme integers, and all-overweight cases.
 
-## 13. Bảng lựa chọn thực tế
+## 13. Practical selection table
 
-| Tình huống | Hướng ưu tiên | Cần ghi rõ |
+| Scenario | Preferred direction | What to specify |
 |---|---|---|
-| W nhỏ, n vừa, bắt buộc tối ưu | Exact DP theo W | O(nW), RAM và trạng thái |
-| n rất nhỏ, W khổng lồ | Vét cạn/meet-in-the-middle exact | Hàm mũ theo n, giới hạn n |
-| Cần phản hồi rất nhanh và có bảo đảm | Thuật toán xấp xỉ chứng minh được | Tỷ lệ, giả thiết, độ phức tạp |
-| Chấp nhận 1−epsilon OPT và có đủ RAM | FPTAS khi bài toán hỗ trợ | epsilon, bảo đảm và tài nguyên |
-| Không có thuật toán xấp xỉ tốt phù hợp | Heuristic + feasibility checker | Không quảng cáo cận chưa chứng minh |
-| Deadline cứng, có thể tiếp tục cải thiện | Anytime: nghiệm sớm + bounded search | PARTIAL/OPTIMAL, L/U, deadline |
-| Cần kiểm toán lời giải | Cận trên hợp lệ và certificate | Cách tính bound, không làm tròn sai |
-| Heuristic hiệu quả trên dữ liệu thực | Benchmark nhiều lớp đầu vào | p95/p99, worst-case, regression |
-| Bài có đầu vào đối kháng | Ưu tiên bảo đảm hoặc kiểm soát xấu nhất | Không dựa duy nhất trung bình |
-| Tài nguyên thiếu và không thể thỏa chất lượng | Trả giới hạn/UNKNOWN có cấu trúc | Không tự khẳng định kết quả tối ưu |
+| Small W, moderate n, optimal required | Exact DP by W | O(nW), RAM and states |
+| Tiny n, huge W | Exact brute force / meet-in-the-middle | Exponential in n, n cap |
+| Fast response needed with guarantee | Provable approximation algorithm | Ratio, assumptions, complexity |
+| 1−epsilon OPT acceptable with sufficient RAM | FPTAS if supported by problem | epsilon, guarantee, resources |
+| No good suitable approximation algorithm | Heuristic + feasibility checker | Do not claim unproven bounds |
+| Hard deadline, incremental improvement possible | Anytime: early solution + bounded search | PARTIAL/OPTIMAL, L/U, deadline |
+| Solution auditing required | Valid upper bound and certificate | Bound calculation, no bad rounding |
+| Heuristic works well on real data | Benchmark across input classes | p95/p99, worst-case, regressions |
+| Adversarial inputs | Prioritize guarantees or worst-case control | Do not rely solely on averages |
+| Insufficient resources to meet quality | Return structured limit/UNKNOWN | Never claim optimal unverified |
 
-## 14. Chương trình Java 17 tự chạy
+## 14. Runnable Java 17 program
 
-Lưu tệp **ResourceTradeoffDemo.java**. Code minh họa:
-- **densityGreedy:** heuristic tham lam theo tỷ lệ, có thể rất tệ.
-- **halfApprox:** phương án xấp xỉ có bảo đảm **ít nhất 1/2 OPT**, trả danh sách vật.
-- **fractionalUpper:** cận trên chính xác bằng phân số BigInteger.
-- **exactDp:** DP theo sức chứa, trả nghiệm tối ưu và danh sách vật, chỉ trong budget RAM demo.
-- **budgetedSearch:** DFS không gian tập con, có incumbent khả thi từ halfApprox, giới hạn **số nút**, trả PARTIAL hoặc OPTIMAL với cận trên hợp lệ.
-- **validPlan:** kiểm tra độc lập index, tổng trọng lượng và tổng giá trị.
+Save file **ResourceTradeoffDemo.java**. The code demonstrates:
+- **densityGreedy:** ratio-greedy heuristic, can perform very poorly.
+- **halfApprox:** approximation guaranteed **at least 1/2 OPT**, returns item list.
+- **fractionalUpper:** exact upper bound via BigInteger fraction.
+- **exactDp:** capacity DP returning optimal plan and item list, within demo RAM budget.
+- **budgetedSearch:** DFS over subset space, initialized with halfApprox incumbent, capped by **node count**, returning PARTIAL or OPTIMAL with valid upper bound.
+- **validPlan:** independently verifies indices, total weight, and total value.
 
-Hợp đồng:
-- Mọi trọng lượng là số nguyên **dương**.
-- Mọi giá trị là long **không âm**.
-- Sức chứa không âm.
-- Tổng tất cả giá trị phải vừa long (hệ thống lớn có thể mở rộng sang BigInteger).
-- Mảng vật phải hợp lệ và không chứa null.
-- DP có giới hạn số ô; exhaustive demo có giới hạn n≤20.
+Contract:
+- All weights are **positive** integers.
+- All values are **nonnegative** `long`s.
+- Capacity is nonnegative.
+- Sum of all item values must fit in `long` (larger systems can extend to BigInteger).
+- Item array must be valid and contain no nulls.
+- DP has cell caps; exhaustive demo caps n≤20.
 
 ~~~java
 import java.math.BigInteger;
@@ -617,17 +617,17 @@ public final class ResourceTradeoffDemo {
                 throw new IllegalArgumentException(
                         "Weight must be positive; value nonnegative");
             }
-            // Demo chỉ hỗ trợ tổng giá trị vừa trong long.
+            // Demo only supports total values fitting in long.
             totalValue = Math.addExact(totalValue, item.value());
         }
     }
 
-    // Thứ tự mật độ giảm dần, so tỉ lệ bằng phép nhân chéo.
+    // Descending density order, comparing ratios via cross-multiplication.
     private static List<Integer> densityOrder(
             Item[] items, int capacity) {
         List<Integer> order = new ArrayList<>();
         for (int i = 0; i < items.length; i++) {
-            // Vật quá nặng không khả thi dù đứng một mình.
+            // Overweight items are infeasible even alone.
             if (items[i].weight() <= capacity) {
                 order.add(i);
             }
@@ -650,8 +650,8 @@ public final class ResourceTradeoffDemo {
         return new Plan(0, 0, List.of());
     }
 
-    // HEURISTIC: bỏ qua vật không vừa rồi xét vật tiếp theo.
-    // Không có tỷ lệ bảo đảm tổng quát cho quy tắc này.
+    // HEURISTIC: skip items that don't fit and check subsequent items.
+    // No general ratio guarantee for this rule.
     public static Plan densityGreedy(
             Item[] items, int capacity) {
         validate(items, capacity);
@@ -671,8 +671,8 @@ public final class ResourceTradeoffDemo {
         return new Plan(value, weight, selected);
     }
 
-    // PROVED APPROXIMATION: max(prefix, best singleton).
-    // Trả >= OPT/2 với weight>0 và value>=0.
+    // PROVEN APPROXIMATION: max(prefix, best singleton).
+    // Returns >= OPT/2 with weight>0 and value>=0.
     public static Plan halfApprox(
             Item[] items, int capacity) {
         validate(items, capacity);
@@ -694,7 +694,7 @@ public final class ResourceTradeoffDemo {
         for (int index : densityOrder(items, capacity)) {
             Item item = items[index];
 
-            // DỪNG ở vật đầu tiên không vừa prefix.
+            // STOP at the first item that does not fit in prefix.
             if (prefixWeight + item.weight() > capacity) {
                 break;
             }
@@ -717,8 +717,8 @@ public final class ResourceTradeoffDemo {
         return new Plan(prefixValue, prefixWeight, selected);
     }
 
-    // Chứng nhận upper bound: optimum của fractional relaxation.
-    // Không làm tròn xuống và không dùng double.
+    // Certified upper bound: optimum of fractional relaxation.
+    // Never round down and never use double.
     public static Fraction fractionalUpper(
             Item[] items, int capacity) {
         validate(items, capacity);
@@ -831,7 +831,7 @@ public final class ResourceTradeoffDemo {
         }
     }
 
-    // DFS với ngân sách node; true iff entire subtree explored.
+    // Node-budgeted DFS; true iff entire subtree explored.
     private static boolean explore(
             Item[] items, int index,
             long usedWeight, long value,
@@ -843,7 +843,7 @@ public final class ResourceTradeoffDemo {
         state.visited++;
 
         if (usedWeight > capacity) {
-            // Trọng lượng dương nên thêm vật không cứu được.
+            // Positive weights mean adding items cannot save this branch.
             return true;
         }
 
@@ -994,16 +994,16 @@ public final class ResourceTradeoffDemo {
 }
 ~~~
 
-### 14.1. Biên dịch và chạy
+### 14.1. Compiling and running
 
-Yêu cầu **JDK 17+**, không cần thư viện ngoài:
+Requires **JDK 17+**, no external libraries:
 
 ~~~bash
 javac -encoding UTF-8 ResourceTradeoffDemo.java
 java ResourceTradeoffDemo
 ~~~
 
-**Stdout dự kiến:**
+**Expected stdout:**
 
 ~~~text
 Classic exact value: 220
@@ -1027,214 +1027,214 @@ Reject zero weight: true
 Reject zero node budget: true
 ~~~
 
-### 14.2. Giải thích kết quả ví dụ
+### 14.2. Explaining example results
 
-**Classic exact value 220:** DP chọn vật có index 1 và 2, tổng trọng lượng 50, tổng giá trị 220. Hàm trả danh sách [1,2], không chỉ giá trị.
+**Classic exact value 220:** DP picks items at indices 1 and 2, total weight 50, total value 220. Returns index list `[1,2]`, not just the score.
 
-**Classic greedy value 160:** tham lam chọn vật index 0 và 1 do mật độ 6 và 5 cao hơn 4. Khi đã lấy trọng lượng 30, vật index 2 có trọng lượng 30 không vừa 20 còn lại.
+**Classic greedy value 160:** greedy picks items 0 and 1 due to densities 6 and 5 exceeding 4. Once weight 30 is taken, item 2 of weight 30 does not fit into the remaining 20.
 
-**Classic half value 160:** prefix là [0,1] giá trị 160; vật đơn lẻ tốt nhất index 2 giá trị 120. Thuật toán xấp xỉ 1/2 chọn prefix.
+**Classic half value 160:** prefix is `[0,1]` with value 160; best singleton is index 2 with value 120. The 1/2-approximation picks the prefix.
 
-**Classic fractional upper 240:** nới lỏng thành cho lấy một phần vật cuối: 160+120×20/30=240. Đây là **cận trên của optimum nguyên**, không phải phương án 0/1 khả thi.
+**Classic fractional upper 240:** relaxing to allow fractional item: 160+120×20/30=240. This is an **upper bound on the integer optimum**, not a feasible 0/1 plan.
 
-**Budget 5:** DFS mới ghé năm nút trong cây quyết định, chưa duyệt mọi nhánh; incumbent từ halfApprox vẫn có giá trị 160. Trả PARTIAL và cận trên 240, không mạo nhận tối ưu.
+**Budget 5:** DFS has visited only five nodes in the decision tree, not yet checking all branches; incumbent from halfApprox remains 160. Returns PARTIAL with upper bound 240, without falsely claiming optimality.
 
-**Budget 50:** n=3 tạo cây đầy đủ 2^(3+1)−1=15 nút trong trường hợp này, đã xét hết và tìm giá trị 220. Trạng thái OPTIMAL, cận trên được cập nhật thành 220 chính xác.
+**Budget 50:** n=3 forms a full tree of 2^(3+1)−1=15 nodes here, finishes exploring, and finds 220. Status becomes OPTIMAL and upper bound updates to exact 220.
 
-**Trap greedy value 2:** vật nhỏ mật độ 2 cao hơn mật độ 1 của vật lớn, khiến tham lam thuần túy chọn phương án tệ. Thuật toán xấp xỉ chọn vật đơn lẻ tốt nhất giá trị 1000 và đạt đúng optimum. Fractional relaxation có cận 1001, không phải 1000, vì được phép lấy 999/1000 của vật lớn sau vật nhỏ.
+**Trap greedy value 2:** small item of density 2 beats large item of density 1, causing pure greedy to choose poorly. The approximation picks the best singleton of value 1000 and achieves the exact optimum. Fractional relaxation gives bound 1001, not 1000, because it can take 999/1000 of the large item after the small one.
 
-**Hạn mức demo:** W>100.000 hoặc bảng quá 2.000.000 ô bị từ chối để không làm máy hết RAM. Search với nodeBudget≤0 bị từ chối; việc nhập vật trọng lượng 0 cũng bị từ chối theo hợp đồng, thay vì gây sai lệch thuật toán chia mật độ.
+**Demo quotas:** W>100,000 or tables exceeding 2,000,000 cells are rejected to avoid exhausting RAM. Search with nodeBudget≤0 is rejected; zero-weight items are also rejected per contract rather than corrupting density division.
 
-### 14.3. Độ phức tạp các hàm Java
+### 14.3. Complexity of the Java methods
 
-| Hàm | Thời gian | Bộ nhớ thêm | Bảo đảm |
+| Method | Time | Extra space | Guarantee |
 |---|---|---|---|
-| densityGreedy | O(n log n) phép so | O(n) | Nghiệm khả thi, **không cận tổng quát** |
-| halfApprox | O(n log n) phép so | O(n) | Nghiệm khả thi, ≥1/2 OPT |
-| fractionalUpper | O(n log n) phép so | O(n) | **Upper bound** hợp lệ, không phải nghiệm nguyên |
-| exactDp | O(nW) | O(nW) | OPTIMAL nếu chạy xong |
-| budgetedSearch | O(min(B,2ⁿ)) nút + thời gian khởi tạo cận | O(n) stack + sắp index | PARTIAL hoặc OPTIMAL, nghiệm khả thi và upper bound |
+| densityGreedy | O(n log n) comparisons | O(n) | Feasible plan, **no general bound** |
+| halfApprox | O(n log n) comparisons | O(n) | Feasible plan, ≥1/2 OPT |
+| fractionalUpper | O(n log n) comparisons | O(n) | Valid **upper bound**, not an integer plan |
+| exactDp | O(nW) | O(nW) | OPTIMAL if completed |
+| budgetedSearch | O(min(B,2ⁿ)) nodes + bound setup time | O(n) stack + index sorting | PARTIAL or OPTIMAL, feasible plan and upper bound |
 
-Với budgetedSearch, B là số nút tối đa; việc dựng incumbent và cận fractional tốn thêm O(n log n) phép so. Duyệt DFS thô có worst-case O(2ⁿ), và cận O(min(B,2ⁿ)) ở đây ẩn hằng số do số nút của cây tối đa cỡ 2^(n+1). Việc sao chép danh sách index khi tìm nghiệm mới cũng tốn O(n) ở những lần cải thiện; không nên coi mọi lần ghi incumbent là O(1) nếu phân tích toàn bộ chi phí chính xác.
+For budgetedSearch, B is the node cap; building the incumbent and fractional bound adds O(n log n) comparisons. Naive DFS has O(2ⁿ) worst case, and O(min(B,2ⁿ)) hides constant factors since tree nodes can reach 2^(n+1). Copying index lists on incumbent improvements also takes O(n) per improvement; do not treat every incumbent update as O(1) in exact cost accounting.
 
-Mọi công thức trên đếm **số thao tác số học**. Với BigInteger, chi phí nhân chéo và rút gcd phụ thuộc số bit. Mảng DP lưu long và demo giới hạn tổng giá trị không tràn long.
+All formulas above count **arithmetic operations**. With BigInteger, cross-multiplication and gcd reduction depend on bit count. The DP table stores `long` and the demo restricts total value from overflowing `long`.
 
-## 15. Kiểm thử có phương pháp
+## 15. Methodical testing
 
-### 15.1. Oracle nhỏ để kiểm tra tối ưu
+### 15.1. Small oracle for checking optimality
 
-Với n nhỏ (ví dụ 0..10), liệt kê mọi tập con 2ⁿ:
-1. Tính tổng trọng lượng và tổng giá trị bằng số học chính xác.
-2. Chỉ xét tập có tổng trọng lượng≤W.
-3. Lấy giá trị lớn nhất làm oracle OPT.
-4. So kết quả exactDp với oracle.
-5. Kiểm tra các index của phương án exactDp không trùng, tổng trọng lượng không vượt W và giá trị khớp.
+For small n (e.g., 0..10), enumerate all 2ⁿ subsets:
+1. Compute total weight and value using exact arithmetic.
+2. Keep only subsets with total weight ≤W.
+3. Take the maximum value as oracle OPT.
+4. Compare exactDp result against the oracle.
+5. Verify exactDp plan indices are distinct, total weight ≤W, and total value matches.
 
-Nếu exact DP trả giá trị khác oracle trên một input hợp lệ, đây là lỗi cần sửa, không phải sai số được phép.
+If exact DP returns a value different from the oracle on any valid input, that is a bug to fix, not tolerable error.
 
-### 15.2. Kiểm tra chứng minh 1/2
+### 15.2. Checking the 1/2 proof
 
-Với mỗi input nhỏ:
-- Tính exact OPT bằng oracle vét cạn.
-- Tính ALG từ halfApprox.
-- Kiểm tra \(2ALG\ge OPT\).
-- Kiểm tra phương án halfApprox **khả thi**.
+For each small input:
+- Compute exact OPT via brute-force oracle.
+- Compute ALG from halfApprox.
+- Verify \(2ALG\ge OPT\).
+- Verify the halfApprox plan is **feasible**.
 
-Không cần biết lời giải chính xác trong triển khai production, nhưng oracle nhỏ đặc biệt hữu ích để bắt lỗi comparator, lựa chọn singleton hoặc xử lý vật quá nặng.
+Production code does not need the exact solution, yet a small oracle is especially effective at catching comparator, singleton-selection, or overweight-filtering bugs.
 
-### 15.3. Kiểm tra fractional upper
+### 15.3. Checking fractional upper bound
 
-Với mỗi instance nhỏ:
-- Tính U bằng fractionalUpper dưới dạng phân số BigInteger.
-- So bằng nhân chéo: \(U_{\rm numerator}\ge OPT\times U_{\rm denominator}\).
-- Không chuyển U sang double rồi round xuống để so.
-- Thử W=0, mảng rỗng, vật quá nặng, nhiều giá trị 0, trọng lượng bằng nhau, mật độ bằng nhau.
+For each small instance:
+- Compute U via fractionalUpper as a BigInteger fraction.
+- Compare by cross-multiplication: \(U_{\rm numerator}\ge OPT\times U_{\rm denominator}\).
+- Do not convert U to `double` and round down when comparing.
+- Test W=0, empty array, overweight items, many zero values, equal weights, equal densities.
 
-Nếu U<OPT, lỗi có thể nằm ở so mật độ, phép chia phân số hoặc lọc vật.
+If U<OPT, the bug may lie in density comparison, fractional arithmetic, or item filtering.
 
-### 15.4. Kiểm tra anytime và budget
+### 15.4. Checking anytime and budget behavior
 
-Với một instance cố định:
-- Khi B nhỏ, phương án phải khả thi.
-- Tăng B, giá trị incumbent không được giảm.
-- Nếu complete=false, nhãn phải là PARTIAL.
-- Nếu complete=true, best phải bằng oracle OPT.
-- Khi complete=true, upperBound phải bằng best chính xác.
-- Khi PARTIAL, upperBound phải ≥oracle OPT.
-- Với B=0, chương trình phải từ chối vì không có lượt duyệt nào; không âm thầm đặt “đã tìm kiếm đầy đủ”.
-- Với n vượt giới hạn demo, từ chối rõ ràng thay vì vô tình chạy cây hàm mũ rất lớn.
+For a fixed instance:
+- For small B, the returned plan must be feasible.
+- As B increases, incumbent value must never decrease.
+- If complete=false, label must be PARTIAL.
+- If complete=true, best must equal oracle OPT.
+- When complete=true, upperBound must equal best exactly.
+- When PARTIAL, upperBound must be ≥ oracle OPT.
+- For B=0, the program must reject since zero visits are allowed; never silently mark “search complete.”
+- For n exceeding the demo limit, reject explicitly rather than accidentally launching a huge exponential tree.
 
-Kiểm thử toàn bộ các quan hệ này mạnh hơn việc chỉ xem stdout của một input đẹp.
+Testing all these invariants is far stronger than inspecting stdout on one nice input.
 
-### 15.5. Stress, tính ổn định và chất lượng thật
+### 15.5. Stress, stability, and true quality
 
-Bổ sung benchmark:
-- Số vật n tăng, W giữ nhỏ.
-- W tăng, n giữ nhỏ.
-- Các vật nhiều giá trị/trọng lượng trùng nhau.
-- Một vật cực tốt nhưng bị greedy chọn muộn.
-- Toàn bộ vật quá nặng.
-- Toàn bộ vật có giá trị 0.
-- Các giá trị lớn sát Long.MAX_VALUE và tình huống tổng giá trị vượt long.
-- Nhiều request song song trong cùng giới hạn RAM.
+Additional benchmarks:
+- Growing n with small W.
+- Growing W with small n.
+- Items with many duplicate values/weights.
+- One stellar item picked late by greedy.
+- All items overweight.
+- All items of value 0.
+- Large values near Long.MAX_VALUE and cases where total value exceeds `long`.
+- Concurrent requests under the same RAM cap.
 
-Ghi **thời gian wall-clock, peak memory, p95/p99** và kiểm tra các đường từ chối hợp lệ. Không dùng các phép đo runtime để thay chứng minh cận xấp xỉ.
+Record **wall-clock time, peak memory, p95/p99**, and test rejection paths. Never use runtime measurements as substitutes for approximation-bound proofs.
 
-## 16. Các lỗi thường gặp
+## 16. Common mistakes
 
-1. **Gọi heuristic là approximation mà không có chứng minh tỷ lệ xấu nhất.**
-2. **Gọi một nghiệm tốt nhất đã thấy là OPTIMAL** dù chưa chứng minh không còn nghiệm tốt hơn.
-3. **Dùng một nghiệm vi phạm ràng buộc làm cận dưới** của tối ưu.
-4. **Tự đặt cận trên U bằng giá trị ước lượng** mà không chứng minh U≥OPT.
-5. **Đọc sai hướng cận**: với tối đa hóa, incumbent khả thi là lower bound; fractional relaxation là upper bound.
-6. **Dùng tỷ lệ U/L thay cho L/U** khi giải thích bảo đảm tối đa hóa.
-7. **Chia cho 0 trong gap ratio** khi OPT hoặc upper bound bằng 0.
-8. **Cho rằng greedy theo mật độ ba lô 0/1 luôn tối ưu**, nhầm với fractional knapsack.
-9. **Bỏ vật quá nặng sai cách** rồi vẫn dùng vật ấy làm singleton khả thi.
-10. **Bỏ qua vật đầu tiên không vừa nhưng tiếp tục prefix** rồi dùng nguyên chứng minh 1/2 mà không kiểm tra lại.
-11. **Không lấy best singleton** trong thuật toán xấp xỉ, dẫn đến tỷ lệ có thể tiến sát 0.
-12. **Dùng double để so v/w với số lớn**, tạo tie/đổi thứ tự không chính xác.
-13. **Nhân chéo long có overflow** rồi tin kết quả comparator.
-14. **Tính fractional upper bound bằng round xuống**, có thể làm cận trên không còn hợp lệ.
-15. **Coi fractional optimum là nghiệm 0/1 khả thi**, dù nó có thể lấy một phần vật.
-16. **Dùng DP O(nW) mà không xét mã hóa nhị phân của W**, gọi sai thành đa thức theo bit.
-17. **Chỉ đo CPU mà quên RAM O(nW)** của bảng truy vết.
-18. **Nén DP còn O(W) nhưng không giữ thông tin truy vết**, rồi vẫn hứa trả được tập vật chính xác.
-19. **Duyệt DP c tăng cho 0/1 Knapsack**, khiến vật bị dùng nhiều lần.
-20. **Coi timeout là nghiệm tối ưu**, không phân biệt PARTIAL và OPTIMAL.
-21. **Không khởi tạo incumbent hợp lệ trước khi bị timeout**, có thể không có đáp án trả ra.
-22. **Dùng số nút duyệt như một hard deadline thời gian**, dù chi phí mỗi nút không hằng.
-23. **Cắt nhánh bởi một upper bound không hợp lệ**, làm exact solver bỏ mất nghiệm tối ưu.
-24. **Không giữ danh sách vật khi trả giá trị mục tiêu**, không thể kiểm chứng tính khả thi.
-25. **Không xử lý các vật có giá trị 0 hoặc W=0**, sinh chia cho 0 hay đáp án sai.
-26. **Không kiểm tra số nguyên tràn khi cộng giá trị**, khiến cận và nghiệm sai.
-27. **Nhầm FPTAS với PTAS**, bỏ phụ thuộc đa thức theo 1/epsilon.
-28. **Tự gọi heuristic có “bảo đảm 99%” vì benchmark trung bình cao**, thiếu chứng minh.
-29. **Chọn epsilon quá nhỏ nhưng không dự trù trạng thái và RAM**, dẫn tới runtime thất bại.
-30. **Chỉ benchmark dữ liệu ngẫu nhiên, bỏ đối kháng và trường hợp biên**.
-31. **Không lưu trạng thái proof/upper bound của solver**, khó giải thích kết quả cho người dùng.
-32. **Không ghi phiên bản đầu vào, tham số và thời hạn**, khiến kết quả không tái lập được.
+1. **Calling a heuristic an approximation without a worst-case ratio proof.**
+2. **Calling the best solution seen so far OPTIMAL** when no proof rules out better solutions.
+3. **Using a constraint-violating solution as a lower bound** on the optimum.
+4. **Setting upper bound U to an estimated score** without proving U≥OPT.
+5. **Misreading bound direction**: for maximization, a feasible incumbent is a lower bound; fractional relaxation is an upper bound.
+6. **Using U/L instead of L/U** when expressing maximization quality guarantees.
+7. **Dividing by 0 in gap ratios** when OPT or upper bound is 0.
+8. **Assuming density-greedy solves 0/1 knapsack optimally**, confusing it with fractional knapsack.
+9. **Dropping overweight items wrongly** yet keeping them as feasible singletons.
+10. **Skipping the first non-fitting item and continuing the prefix** while reusing the 1/2 proof unchecked.
+11. **Omitting the best singleton** in the approximation, allowing the ratio to collapse toward 0.
+12. **Using `double` to compare v/w for large numbers**, introducing tie/order errors.
+13. **Cross-multiplying `long`s with overflow** and trusting the comparator.
+14. **Computing the fractional upper bound by rounding down**, potentially making the upper bound invalid.
+15. **Treating the fractional optimum as a feasible 0/1 plan**, even though it may split an item.
+16. **Using O(nW) DP without accounting for binary encoding of W**, falsely calling it polynomial in bits.
+17. **Measuring only CPU while forgetting O(nW) RAM** of the traceback table.
+18. **Compressing DP to O(W) without keeping traceback info**, yet still promising exact item lists.
+19. **Iterating DP c ascending for 0/1 Knapsack**, reusing items multiple times.
+20. **Treating timeout as optimal**, failing to separate PARTIAL and OPTIMAL.
+21. **Failing to initialize a valid incumbent before timeout**, potentially returning no answer.
+22. **Treating visited node count as a hard wall-clock deadline**, even though per-node cost varies.
+23. **Pruning branches with an invalid upper bound**, causing an exact solver to miss the optimum.
+24. **Omitting the item list when returning an objective value**, making feasibility unverifiable.
+25. **Failing to handle zero-value items or W=0**, causing division by zero or wrong answers.
+26. **Failing to check integer overflow when summing values**, corrupting bounds and solutions.
+27. **Confusing FPTAS with PTAS**, omitting polynomial dependence on 1/epsilon.
+28. **Claiming a heuristic has a “99% guarantee” from high benchmark averages**, lacking proof.
+29. **Picking epsilon too small without estimating states and RAM**, causing runtime failure.
+30. **Benchmarking only random data, skipping adversarial and boundary cases**.
+31. **Omitting solver proof/upper-bound status**, making results hard to explain to users.
+32. **Failing to log input version, parameters, and deadlines**, making runs irreproducible.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-**Câu 1.** Khi nào một thuật toán được gọi là exact?
+**Q1.** When is an algorithm called exact?
 
-**Đáp án:** Khi nó tìm và chứng minh một nghiệm có giá trị đúng OPT trong miền đầu vào/hợp đồng đã nêu.
+**A:** When it finds and proves a solution whose value equals OPT under the stated input domain/contract.
 
-**Câu 2.** Khác biệt chính giữa approximation và heuristic?
+**Q2.** What is the primary difference between an approximation and a heuristic?
 
-**Đáp án:** Approximation có cận chất lượng xấu nhất được chứng minh; heuristic nói chung không.
+**A:** An approximation has a proven worst-case quality bound; a heuristic generally does not.
 
-**Câu 3.** Với bài tối đa hóa, nghiệm khả thi giá trị L là cận gì?
+**Q3.** For a maximization problem, a feasible solution of value L is what kind of bound?
 
-**Đáp án:** Cận dưới, L≤OPT.
+**A:** Lower bound, L≤OPT.
 
-**Câu 4.** Với tối đa hóa và fractional relaxation, optimum fractional F có thể dùng làm gì?
+**Q4.** For maximization and fractional relaxation, what can fractional optimum F be used as?
 
-**Đáp án:** Cận trên U=F≥OPT nguyên.
+**A:** Upper bound U=F≥ integer OPT.
 
-**Câu 5.** Nếu L=160,U=240, có thể chứng minh tỷ lệ chất lượng nào?
+**Q5.** If L=160, U=240, what quality ratio can be proven?
 
-**Đáp án:** L/OPT≥L/U=2/3 khi OPT>0.
+**A:** L/OPT≥L/U=2/3 when OPT>0.
 
-**Câu 6.** Trong ví dụ ba lô W=50, greedy và OPT bằng bao nhiêu?
+**Q6.** In the W=50 knapsack example, what are greedy and OPT?
 
-**Đáp án:** Greedy 160 (vật 0,1), OPT 220 (vật 1,2).
+**A:** Greedy 160 (items 0,1), OPT 220 (items 1,2).
 
-**Câu 7.** Vì sao greedy thuần có thể kém tối ưu rất nhiều?
+**Q7.** Why can pure greedy be far below optimal?
 
-**Đáp án:** Vật nhỏ mật độ cao có thể chặn một vật lớn giá trị vượt trội; ví dụ W=1000 trả 2 thay vì 1000.
+**A:** A small high-density item can block a much more valuable large item; e.g., W=1000 returns 2 instead of 1000.
 
-**Câu 8.** Thuật toán chọn max(prefix,best singleton) bảo đảm gì?
+**Q8.** What does the algorithm taking max(prefix, best singleton) guarantee?
 
-**Đáp án:** Đạt ít nhất 1/2 OPT với trọng lượng dương, giá trị không âm và vật quá nặng đã lọc.
+**A:** At least 1/2 OPT given positive weights, nonnegative values, and overweight items filtered.
 
-**Câu 9.** Bước nào quan trọng trong chứng minh 1/2?
+**Q9.** What is the key step in the 1/2 proof?
 
-**Đáp án:** Fractional optimum không vượt prefix P cộng giá trị vật đầu tiên không vừa, và best singleton có giá trị ít nhất giá trị vật ấy.
+**A:** The fractional optimum does not exceed prefix P plus the first non-fitting item's value, and best singleton is at least that item's value.
 
-**Câu 10.** Tại sao cần so mật độ bằng BigInteger?
+**Q10.** Why compare densities using BigInteger?
 
-**Đáp án:** Tránh sai số double và overflow khi nhân chéo các giá trị long.
+**A:** Avoids `double` precision errors and overflow when cross-multiplying `long` values.
 
-**Câu 11.** DP 0/1 Knapsack theo W có thời gian và bộ nhớ bao nhiêu?
+**Q11.** What are the time and space complexities of capacity-based 0/1 Knapsack DP?
 
-**Đáp án:** O(nW) thời gian; O(nW) nếu giữ bảng để truy vết, có thể O(W) nếu chỉ cần giá trị.
+**A:** O(nW) time; O(nW) space if keeping the traceback table, or O(W) if only the value is needed.
 
-**Câu 12.** Vì sao O(nW) được gọi là giả đa thức?
+**Q12.** Why is O(nW) called pseudo-polynomial?
 
-**Đáp án:** Vì W là giá trị số học; số bit biểu diễn W chỉ cỡ log W.
+**A:** Because W is a numeric value; the bit count representing W is only about log W.
 
-**Câu 13.** Anytime PARTIAL khác OPTIMAL thế nào?
+**Q13.** How does anytime PARTIAL differ from OPTIMAL?
 
-**Đáp án:** PARTIAL chưa kiểm tra hết không gian cần thiết, OPTIMAL đã có chứng minh không còn nghiệm tốt hơn.
+**A:** PARTIAL has not finished checking the required space; OPTIMAL has proof that no better solution exists.
 
-**Câu 14.** Kết quả Budget 5 và Budget 50 trong ví dụ?
+**Q14.** What were the results for Budget 5 and Budget 50 in the example?
 
-**Đáp án:** Budget 5: best160, PARTIAL, upper240; Budget 50: best220, OPTIMAL, upper220.
+**A:** Budget 5: best 160, PARTIAL, upper 240; Budget 50: best 220, OPTIMAL, upper 220.
 
-**Câu 15.** FPTAS bảo đảm điều gì?
+**Q15.** What does an FPTAS guarantee?
 
-**Đáp án:** Chất lượng 1−epsilon đối với bài tối đa hóa phù hợp, thời gian đa thức theo kích thước input và 1/epsilon.
+**A:** Quality 1−epsilon for suitable maximization problems, in time polynomial in input size and 1/epsilon.
 
-**Câu 16.** Có nên gọi một thuật toán chạy rất nhanh nhưng không chứng minh cận là FPTAS?
+**Q16.** Should a very fast algorithm with no proven bound be called an FPTAS?
 
-**Đáp án:** Không; tốc độ thực nghiệm không thay thế chứng minh chất lượng xấp xỉ.
+**A:** No; empirical speed does not replace an approximation quality proof.
 
-**Câu 17.** Vì sao số nút duyệt không phải giới hạn thời gian cứng?
+**Q17.** Why is visited node count not a hard wall-clock time limit?
 
-**Đáp án:** Mỗi nút có thể dùng thời gian khác nhau do phép tính, bộ nhớ, GC và môi trường chạy.
+**A:** Each node can take different amounts of time due to operations, memory, GC, and execution environment.
 
-**Câu 18.** Làm sao bảo đảm một incumbent vẫn hợp lệ khi bị ngắt?
+**Q18.** How do we ensure an incumbent remains valid upon interruption?
 
-**Đáp án:** Khởi tạo từ nghiệm đã kiểm chứng và chỉ cập nhật bằng nghiệm mới đã xác minh toàn bộ ràng buộc.
+**A:** Initialize from a verified solution and update only with new plans verified against all constraints.
 
-**Câu 19.** Khi U=OPT và có nghiệm khả thi L=U, ta kết luận gì?
+**Q19.** When U=OPT and a feasible solution has L=U, what is concluded?
 
-**Đáp án:** Nghiệm ấy là OPTIMAL, vì L≤OPT≤U=L.
+**A:** That solution is OPTIMAL, since L≤OPT≤U=L.
 
-**Câu 20.** Với W=0 và trọng lượng vật đều dương, đáp án đúng là gì?
+**Q20.** With W=0 and all item weights positive, what is the right answer?
 
-**Đáp án:** Nghiệm rỗng có tổng trọng lượng 0 và tổng giá trị 0.
+**A:** The empty plan with total weight 0 and total value 0.
 
-**Ghi nhớ:** Khi tài nguyên hạn chế, câu hỏi quan trọng không phải “exact, approximate hay heuristic cái nào tốt nhất nói chung?”, mà là **hợp đồng chất lượng, thời hạn và ngân sách tài nguyên cụ thể**. Hãy ưu tiên tính khả thi, dùng **exact** khi có thể chứng minh tối ưu trong hạn mức, dùng **approximation** khi cần cận chất lượng, và dùng **heuristic** khi chấp nhận rủi ro chất lượng nhưng vẫn kiểm tra nghiệm. Với anytime, luôn báo rõ **PARTIAL/OPTIMAL, lower/upper bounds**, không để một deadline biến nghiệm chưa chứng minh thành “tối ưu”.
+**Takeaway:** Under constrained resources, the key question is not “which of exact, approximation, or heuristic is best in general?”, but rather **what are the concrete quality contract, deadline, and resource budget**. Prioritize feasibility, use **exact** when optimality can be proved within limits, use **approximation** when guaranteed bounds are required, and use **heuristics** when quality risk is acceptable while still validating solutions. With anytime methods, always clearly report **PARTIAL/OPTIMAL and lower/upper bounds**, never letting a deadline turn an unproven solution into “optimal.”

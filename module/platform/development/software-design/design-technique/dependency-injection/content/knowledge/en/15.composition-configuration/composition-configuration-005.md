@@ -1,31 +1,31 @@
-# Giá trị mặc định, độ ưu tiên nguồn cấu hình và khả năng truy vết
+# Default Values, Configuration Source Precedence, and Traceability
 
-Một chương trình có thể áp dụng **Dependency Injection (DI)** đúng kỹ thuật — service nhận các interface qua constructor, composition root tạo và nối các adapter — nhưng vẫn vận hành sai nếu **cấu hình lắp ghép** thiếu quy tắc. Chẳng hạn, cùng một ứng dụng có giá trị timeout trong tệp cấu hình, biến môi trường và tham số dòng lệnh: giá trị nào được dùng để tạo HTTP client? Khi chạy production, làm sao biết cổng thanh toán đang dùng adapter nào, ai đã ghi đè cấu hình và vì sao?
+A program can apply **Dependency Injection (DI)** cleanly in code—services accept interfaces via constructors, and the composition root creates and wires adapters—yet still misbehave if **composition configuration** lacks rules. For instance, the same application might have a timeout value in a configuration file, an environment variable, and a command-line argument: which value is used to construct the HTTP client? In production, how do you tell which adapter the payment gateway is using, who overrode the configuration, and why?
 
-**Cấu hình lắp ghép (composition configuration)** là tập hợp các quyết định và giá trị được sử dụng **tại ranh giới khởi động** để chọn implementation, tạo dependency, áp dụng scope/vòng đời và xây dựng object graph. Bài học này tập trung vào ba yếu tố thiết yếu:
+**Composition configuration** is the set of decisions and values used **at the startup boundary** to select implementations, construct dependencies, apply scopes/lifecycles, and build the object graph. This lesson focuses on three essential factors:
 
-1. **Giá trị mặc định (defaults)**: ứng dụng có thể hoạt động với những lựa chọn an toàn, có chủ đích khi chưa có cấu hình bên ngoài.
-2. **Độ ưu tiên nguồn cấu hình (precedence)**: khi nhiều nguồn khai báo cùng một khóa, phải có quy tắc rõ ràng để quyết định giá trị hiệu lực.
-3. **Khả năng truy vết (provenance/traceability)**: phải biết giá trị hiệu lực xuất phát từ nguồn nào, đã ghi đè những nguồn nào, trong khi **không để lộ thông tin bí mật**.
+1. **Defaults:** the application can operate with safe, intentional choices when external configuration is absent.
+2. **Configuration source precedence:** when multiple sources declare the same key, there must be a clear rule deciding the effective value.
+3. **Provenance/traceability:** you must know which source produced the effective value and which sources it overrode, while **not leaking secrets**.
 
-Trong module **Dependency Injection và Inversion of Control (IoC)**, các quyết định này thuộc về **composition root** hoặc thành phần cấu hình được bootstrap sử dụng. Service nghiệp vụ nên nhận **dependency đã được cấu hình** hoặc một **typed config** cần thiết qua constructor; không nên tự đi đọc `System.getenv()`, tệp cấu hình hay tham số CLI ở nhiều nơi khác nhau.
+Within the **Dependency Injection and Inversion of Control (IoC)** module, these decisions belong to the **composition root** or a configuration component used by bootstrap. Business services should receive **configured dependencies** or a necessary **typed config** through constructors; they should not reach out for `System.getenv()`, config files, or CLI arguments in scattered places.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác lập thứ tự ưu tiên nguồn cấu hình một cách tường minh và có thể kiểm chứng.
-- Phân biệt cấu hình **thiếu**, **rỗng**, **không hợp lệ** và **được ghi đè hợp lệ**.
-- Thiết kế mặc định không vô tình làm ứng dụng chạy với adapter hoặc bí mật không phù hợp.
-- Chuyển cấu hình dạng chuỗi thành kiểu Java bất biến, kiểm tra trước khi tạo object graph.
-- Lưu **nguồn thắng**, lịch sử nguồn đóng góp và thông tin chẩn đoán an toàn.
-- Thực hành resolution bằng Java 17 thuần, constructor injection và kiểm thử thứ tự ưu tiên.
-- Hiểu giới hạn của DI container: nó có thể hỗ trợ binding và property resolution nhưng vẫn cần chính sách cấu hình do ứng dụng xác định.
+- Establish an explicit, verifiable precedence order for configuration sources.
+- Distinguish configuration that is **missing**, **blank**, **invalid**, or **validly overridden**.
+- Design defaults that do not inadvertently run the application with an inappropriate adapter or secret.
+- Convert string configuration into immutable Java types, validated before creating the object graph.
+- Record the **winning source**, contributor source history, and safe diagnostic information.
+- Practice resolution in plain Java 17, constructor injection, and precedence testing.
+- Understand the limits of a DI container: it can assist with binding and property resolution, yet still requires an application-defined configuration policy.
 
-## 1. Vì sao cấu hình là một phần của composition root?
+## 1. Why Is Configuration Part of the Composition Root?
 
-Xem hai cách tạo một service thanh toán:
+Look at two ways to build a payment service:
 
 ~~~java
-// Cách 1: logic chọn adapter bị đưa vào nghiệp vụ.
+// Approach 1: adapter selection logic leaks into business code.
 final class CheckoutService {
     private final PaymentGateway gateway;
 
@@ -38,10 +38,10 @@ final class CheckoutService {
 }
 ~~~
 
-Trong cách này, service biết tên biến môi trường, biết hai triển khai cụ thể và **tự chọn/cấp dependency**. Thay cấu hình khi test có thể đòi thay môi trường tiến trình; khi có nguồn cấu hình khác, logic có xu hướng bị phân tán.
+In this approach, the service knows the environment variable name, knows two concrete implementations, and **selects/provides its own dependency**. Changing config in tests may require changing the process environment; adding another config source tends to scatter logic further.
 
 ~~~java
-// Cách 2: phần nghiệp vụ chỉ nhận hợp đồng.
+// Approach 2: business logic receives only the contract.
 final class CheckoutService {
     private final PaymentGateway gateway;
 
@@ -51,10 +51,10 @@ final class CheckoutService {
 }
 ~~~
 
-Ở cách hai, composition root đưa ra quyết định:
+In the second approach, the composition root makes the decision:
 
 ~~~java
-// Mã minh họa: config đã được resolve và validate trước đó.
+// Illustrative code: config was already resolved and validated beforehand.
 PaymentGateway gateway = switch (config.mode()) {
     case DEMO -> new DemoPaymentGateway();
     case SANDBOX -> new SandboxPaymentGateway(config.timeoutMs());
@@ -63,28 +63,28 @@ PaymentGateway gateway = switch (config.mode()) {
 CheckoutService checkout = new CheckoutService(gateway);
 ~~~
 
-**Cấu hình không biến mất**; nó được chuyển vào đúng nơi chịu trách nhiệm tạo và nối dependency. Đây là ranh giới giữa:
+**Configuration does not disappear**; it moves to the right place responsible for creating and wiring dependencies. This marks the boundary between:
 
-- **Chính sách nghiệp vụ**: checkout phải làm gì với một PaymentGateway?
-- **Chính sách lắp ghép**: PaymentGateway nào được sử dụng trong môi trường hiện tại, với timeout và tài nguyên gì?
-- **Chính sách vận hành**: lấy cấu hình ở đâu, nguồn nào ưu tiên hơn, kiểm tra và truy vết ra sao?
+- **Business policy:** what should checkout do with a `PaymentGateway`?
+- **Composition policy:** which `PaymentGateway` is used in the current environment, with what timeout and resources?
+- **Operational policy:** where does configuration come from, which source takes precedence, and how is it validated and traced?
 
-DI đưa dependency vào service; **Dependency Inversion Principle (DIP)** giúp service phụ thuộc vào abstraction thay vì adapter cụ thể. Một DI container có thể tự động hóa bước cấp dependency, nhưng không thay ứng dụng quyết định thứ tự nguồn cấu hình hoặc ý nghĩa của từng khóa.
+DI passes dependencies into the service; the **Dependency Inversion Principle (DIP)** makes the service depend on an abstraction rather than a concrete adapter. A DI container can automate supplying dependencies, but it does not decide source precedence or key semantics for your application.
 
-## 2. Nguồn cấu hình thường gặp và một chính sách ưu tiên rõ ràng
+## 2. Common Configuration Sources and an Explicit Precedence Policy
 
-Một hệ thống Java có thể nhận cấu hình từ nhiều nguồn: giá trị mặc định trong mã, tệp `.properties` hoặc YAML, biến môi trường, system properties, tham số CLI, secret store hoặc dịch vụ cấu hình tập trung.
+A Java system can receive configuration from multiple sources: in-code defaults, `.properties` or YAML files, environment variables, system properties, CLI arguments, secret stores, or centralized config services.
 
-Không có một **thứ tự ưu tiên duy nhất đúng cho mọi framework và ứng dụng**. Bài này chủ động chọn chính sách minh họa sau, **từ ưu tiên thấp đến cao**:
+There is no **single precedence order that applies universally to every framework and application**. This lesson intentionally chooses the following illustrative policy, **from lowest to highest priority**:
 
-| Mức ưu tiên | Nguồn | Vai trò | Ví dụ |
+| Priority Level | Source | Role | Example |
 | --- | --- | --- | --- |
-| 1 — thấp nhất | **Defaults** được định nghĩa trong ứng dụng | Giá trị an toàn khi không có override | `payment.timeout-ms=1500` |
-| 2 | **Tệp cấu hình** của môi trường | Cấu hình triển khai có thể quản lý bằng version | `payment.timeout-ms=2500` |
-| 3 | **Biến môi trường** | Điều chỉnh theo deployment/process | `APP_PAYMENT_TIMEOUT_MS=3500` |
-| 4 — cao nhất | **Tham số CLI** | Override có chủ đích cho lần chạy cụ thể | `--payment.timeout-ms=5000` |
+| 1 — lowest | **Defaults** defined in the application | Safe values when no override exists | `payment.timeout-ms=1500` |
+| 2 | Environment **config file** | Deployment config manageable via version control | `payment.timeout-ms=2500` |
+| 3 | **Environment variables** | Per-deployment/process tuning | `APP_PAYMENT_TIMEOUT_MS=3500` |
+| 4 — highest | **CLI arguments** | Intentional override for a specific run | `--payment.timeout-ms=5000` |
 
-Với chính sách **nguồn sau ghi đè nguồn trước**, nếu cả bốn nơi cung cấp timeout thì giá trị hiệu lực là `5000`.
+Under a **later source overrides earlier source** policy, if all four provide a timeout, the effective value is `5000`.
 
 ~~~mermaid
 flowchart LR
@@ -94,92 +94,92 @@ flowchart LR
     C --> R["Resolved timeout: 5000"]
 ~~~
 
-Đây là **quy ước do ứng dụng lựa chọn**, không phải lời khẳng định mọi DI container đều áp dụng chính thứ tự này. Ví dụ, một framework có thể có nhiều loại profile, system properties hoặc property sources với thứ tự riêng. Khi dùng framework, cần kiểm tra cấu hình thực tế và tránh đặt thêm một bộ resolver với quy tắc mâu thuẫn.
+This is **a convention chosen by the application**, not a claim that every DI container uses this exact order. For example, a framework may have multiple profile layers, system properties, or property sources with their own order. When using a framework, verify the actual configuration behavior and avoid adding a second resolver with conflicting rules.
 
-### Ví dụ tổng hợp theo từng khóa
+### Per-Key Resolution Example
 
-Giả sử có ba khóa cấu hình:
+Suppose there are three configuration keys:
 
-| Khóa chuẩn | Default | File | Environment | CLI | Hiệu lực |
+| Canonical Key | Default | File | Environment | CLI | Effective Value |
 | --- | --- | --- | --- | --- | --- |
 | `payment.mode` | `demo` | — | `sandbox` | — | **sandbox** (environment) |
 | `payment.timeout-ms` | `1500` | `2500` | `3500` | `5000` | **5000** (CLI) |
 | `receipt.prefix` | `DEFAULT` | `FILE` | — | — | **FILE** (file) |
 
-Dấu “—” nghĩa là **nguồn không cung cấp khóa**, không phải cố ý đặt khóa thành chuỗi rỗng. Mỗi khóa được giải quyết độc lập: CLI chỉ ghi đè timeout, không làm mất giá trị mode từ environment hay prefix từ file.
+A dash "—" means **the source did not supply the key**, not that it intentionally set the key to an empty string. Each key is resolved independently: CLI overrides only the timeout, leaving mode from environment and prefix from file intact.
 
-### Tên khóa thống nhất giữa các nguồn
+### Unified Key Names Across Sources
 
-Một ứng dụng nên xác định **tên khóa nội bộ chuẩn** (*canonical keys*) rồi chuyển đổi định dạng từ bên ngoài trước khi merge:
+An application should define internal **canonical keys** and convert external formats before merging:
 
 ~~~text
-Tệp:      payment.timeout-ms=2500
+File:     payment.timeout-ms=2500
 Env:      APP_PAYMENT_TIMEOUT_MS=3500
 CLI:      --payment.timeout-ms=5000
 
-             chuẩn hóa về
+             normalized to
 
-Khóa nội bộ: payment.timeout-ms
+Canonical key: payment.timeout-ms
 ~~~
 
-Java chuẩn không tự chuyển `APP_PAYMENT_TIMEOUT_MS` thành `payment.timeout-ms`. Phép chuẩn hóa đó do mã bootstrap hoặc thư viện cấu hình đảm nhiệm. Nếu quy tắc ánh xạ thiếu nhất quán, các giá trị có thể bị xem như các khóa khác nhau và **không ghi đè nhau**.
+Standard Java does not automatically convert `APP_PAYMENT_TIMEOUT_MS` into `payment.timeout-ms`. That normalization is handled by bootstrap code or a configuration library. If mapping rules are inconsistent, values may be treated as separate keys and **fail to override one another**.
 
-Đặc biệt, khi hai biến môi trường khác nhau cùng được chuẩn hóa thành một khóa, ứng dụng nên **phát hiện xung đột** thay vì phụ thuộc vào thứ tự duyệt không rõ ràng.
+In particular, when two different environment variables normalize to the same key, the application should **detect the conflict** rather than relying on an unclear iteration order.
 
-## 3. Defaults: tiện lợi nhưng phải có giới hạn an toàn
+## 3. Defaults: Convenient, Yet Requiring Safe Boundaries
 
-Default phù hợp với những giá trị có ý nghĩa rõ ràng và không gây bất ngờ: một timeout hợp lý, kích thước batch, tên prefix dùng cho demo, hoặc chính sách retry mặc định được phê duyệt.
+Defaults fit values with clear meaning that cause no surprises: a sensible timeout, batch size, a prefix used for demos, or an approved default retry policy.
 
-Tuy nhiên, **không phải giá trị nào cũng nên có default**:
+However, **not every value should have a default**:
 
-| Loại giá trị | Gợi ý thiết kế | Nguy cơ khi mặc định không đúng |
+| Value Kind | Design Guidance | Risk of an Improper Default |
 | --- | --- | --- |
-| Timeout và giới hạn kích thước | Có thể có default được kiểm tra giới hạn | Timeout quá lớn khiến request treo; quá nhỏ gây lỗi giả |
-| Cờ tính năng thử nghiệm | Có thể mặc định theo trạng thái an toàn | Tính năng không mong muốn được bật |
-| Adapter demo/sandbox | Chỉ mặc định khi ngữ cảnh cho phép; production nên chọn rõ | Production vô tình chạy adapter giả hoặc bỏ qua thao tác thật |
-| Endpoint bên ngoài | Có thể bắt buộc trong deployment thật | Gọi nhầm server hoặc môi trường khác |
-| Token, password, private key | **Không** lưu secret thật như một default trong mã hoặc repo | Rò bí mật và khó rotation |
-| Tenant ID, khóa vùng dữ liệu | Thường cần nhập tường minh nếu gắn với bảo mật/cách ly | Ghi nhầm dữ liệu giữa các tenant |
+| Timeouts and size limits | Can have bounded defaults | Too large hangs requests; too small causes spurious failures |
+| Experimental feature flags | Can default to a safe state | Unwanted features become enabled |
+| Demo/sandbox adapters | Default only where context permits; production should choose explicitly | Production accidentally runs a fake adapter or skips real actions |
+| External endpoints | Often mandatory in real deployments | Calls the wrong server or wrong environment |
+| Tokens, passwords, private keys | **Never** store real secrets as defaults in code or repos | Secret leakage and difficult rotation |
+| Tenant IDs, data-region keys | Usually require explicit input when tied to security/isolation | Misrouted data across tenants |
 
-Ví dụ, chính sách trong bài cho phép `payment.mode=demo` vì đây là chương trình giáo dục; **không nên mặc định chế độ demo cho một hệ thống thanh toán production** nếu điều đó có thể khiến giao dịch không được thực hiện. Một ứng dụng thật có thể chọn **không có default cho mode**, bắt buộc deployment khai báo giá trị hợp lệ và từ chối khởi động khi thiếu.
+For example, this lesson's policy permits `payment.mode=demo` because it is an educational program; **you should not default to demo mode in a production payment system** if that could result in transactions not being executed. A real application may choose **no default for mode**, requiring deployments to declare a valid value and refusing to start when missing.
 
-Một nguyên tắc thực dụng:
+A pragmatic rule:
 
-> **Default chỉ nên tồn tại nếu giá trị ấy an toàn và có thể giải thích trong đúng ngữ cảnh triển khai.** Thiếu cấu hình bắt buộc nên gây lỗi rõ ràng, không âm thầm chọn một phương án tưởng như tiện.
+> **A default should exist only if that value is safe and defensible in the target deployment context.** Missing mandatory configuration should produce a clear error rather than silently picking a seemingly convenient fallback.
 
-## 4. Phân biệt thiếu, rỗng, không hợp lệ và ghi đè
+## 4. Distinguishing Missing, Blank, Invalid, and Overridden
 
-Không nên viết resolver chỉ bằng phép `getOrDefault(key, defaultValue)` rồi coi mọi tình huống khác nhau như “thiếu”.
+Do not write a resolver solely with `getOrDefault(key, defaultValue)` and treat all different situations as "missing."
 
-| Tình huống | Ví dụ | Cách xử lý nên xác định rõ |
+| Situation | Example | Handling to Define Clearly |
 | --- | --- | --- |
-| **Không tồn tại khóa** | Env không có `APP_PAYMENT_TIMEOUT_MS` | Giữ giá trị từ nguồn ưu tiên thấp hơn |
-| **Chuỗi rỗng** | `APP_PAYMENT_TIMEOUT_MS=` | Lỗi cấu hình hoặc cơ chế xóa có chủ đích nếu được đặc tả |
-| **Toàn khoảng trắng** | `APP_PAYMENT_TIMEOUT_MS="   "` | Thông thường từ chối; không coi là vắng mặt |
-| **Không đúng kiểu** | `payment.timeout-ms=fast` | Báo lỗi parse, không tự đổi sang default |
-| **Ngoài miền hợp lệ** | `payment.timeout-ms=-1` | Báo lỗi validate, dù parse số thành công |
-| **Override hợp lệ** | CLI `5000` ghi đè env `3500` | Dùng `5000`, lưu nguồn thắng và chuỗi nguồn |
-| **Khóa không biết** | `payment.tiemout-ms` | Phát hiện typo theo chính sách chặt, thay vì lặng lẽ bỏ qua |
+| **Key absent** | Env lacks `APP_PAYMENT_TIMEOUT_MS` | Keep value from lower-priority source |
+| **Empty string** | `APP_PAYMENT_TIMEOUT_MS=` | Configuration error or intentional unset mechanism if specified |
+| **Whitespace only** | `APP_PAYMENT_TIMEOUT_MS="   "` | Normally rejected; do not treat as absent |
+| **Wrong type** | `payment.timeout-ms=fast` | Report parse error, do not fall back to default |
+| **Out of valid range** | `payment.timeout-ms=-1` | Report validation error, even though number parsed |
+| **Valid override** | CLI `5000` overrides env `3500` | Use `5000`, record winning source and source chain |
+| **Unknown key** | `payment.tiemout-ms` | Catch typos via strict policy instead of silently ignoring |
 
-Đối với **giá trị không hợp lệ ở nguồn ưu tiên cao**, một chính sách thường an toàn là **fail fast** với thông báo có tên khóa và nguồn, thay vì âm thầm lùi về giá trị thấp hơn. Nếu không, người vận hành có thể tin rằng `payment.timeout-ms=5000` đã áp dụng, trong khi thực tế ứng dụng chạy với default `1500`.
+For **invalid values in a higher-priority source**, a generally safe policy is to **fail fast** with an error naming the key and source, rather than silently falling back to a lower-priority value. Otherwise, an operator may believe `payment.timeout-ms=5000` took effect while the application actually runs with default `1500`.
 
-Bài này chọn chính sách **strict**: mọi giá trị có mặt trong các nguồn đều phải không rỗng, mọi khóa đều phải được nhận diện, và **giá trị hiệu lực cuối cùng** phải vượt qua bước parse/validate kiểu. Với cách chọn này, chuỗi rỗng hoặc khóa sai **ở cả nguồn bị ghi đè** cũng gây lỗi để không che mất một cấu hình hỏng. Các ứng dụng khác có thể chọn mức kiểm tra khác, nhưng phải ghi lại rõ quy tắc; không nên thay đổi âm thầm giữa môi trường test và production.
+This lesson adopts a **strict** policy: any value present in any source must be non-blank, all keys must be recognized, and the **final effective value** must pass type parsing and validation. Under this choice, blank strings or invalid keys **even in overridden sources** fail so a broken configuration is not masked. Other applications may choose different strictness levels, but they must document the rules clearly; do not silently change behavior between test and production.
 
-### Trường hợp “muốn xóa một cấu hình cũ”
+### The "Wanting to Clear an Old Setting" Case
 
-Nếu hệ thống cần hỗ trợ *unset* hay *remove* một khóa từ nguồn ưu tiên cao, đừng lấy chuỗi rỗng làm tín hiệu ngầm mà không có tài liệu. Có thể dùng biểu diễn riêng như thao tác `REMOVE` hoặc kiểu kết quả phân biệt **absent / present / removed**; sau đó quy định cách resolver áp dụng. Ví dụ của bài **không hỗ trợ xóa khóa**: có mặt mà rỗng là lỗi.
+If a system needs to support *unsetting* or *removing* a key from a higher-priority source, do not use an empty string as an undocumented implicit signal. Use an explicit representation such as a `REMOVE` operation or a result type distinguishing **absent / present / removed**, and define how the resolver applies it. This lesson's example **does not support key removal**: present and blank is an error.
 
-## 5. Truy vết cấu hình: biết “tại sao object graph được lắp như vậy”
+## 5. Configuration Traceability: Knowing "Why the Object Graph Was Wired This Way"
 
-Sau khi một deployment khởi động, chỉ biết giá trị cuối cùng chưa đủ. Cần trả lời được:
+Once a deployment starts, knowing only the final value is not enough. You need to answer:
 
-1. **Khóa nào** được dùng để chọn adapter hoặc đặt timeout?
-2. **Nguồn nào thắng** khi nhiều nguồn cùng cung cấp một khóa?
-3. **Những nguồn nào đã đóng góp** cho khóa ấy theo thứ tự ưu tiên?
-4. **Phiên bản cấu hình / môi trường / lần khởi động nào** đã tạo ra object graph hiện tại?
-5. Thông tin truy vết có làm lộ password, token, endpoint riêng tư hoặc dữ liệu cá nhân hay không?
+1. **Which key** determined the selected adapter or timeout?
+2. **Which source won** when multiple sources provided the same key?
+3. **Which sources contributed** to that key in precedence order?
+4. **Which configuration version / environment / startup run** produced the current object graph?
+5. Does the trace leak passwords, tokens, private endpoints, or personal data?
 
-Một bản ghi truy vết có thể có dạng:
+A traceability record might look like:
 
 ~~~text
 payment.mode       = sandbox | winner = env:APP_*         | sources = defaults -> env:APP_*
@@ -187,11 +187,11 @@ payment.timeout-ms = 5000    | winner = cli               | sources = defaults -
 receipt.prefix     = FILE    | winner = file:app.properties | sources = defaults -> file
 ~~~
 
-Các giá trị trong ví dụ đều **không nhạy cảm**. Với secret, nên chỉ ghi tên khóa và nguồn hoặc ghi giá trị đã che như `<redacted>`; thậm chí **tên nguồn/đường dẫn** cũng cần được xem xét nếu chứa thông tin nhạy cảm.
+The values in the example are all **non-sensitive**. For secrets, log only the key name and source or a masked value such as `<redacted>`; even **source names/paths** should be reviewed if they contain sensitive information.
 
-### Provenance khác log toàn bộ cấu hình
+### Provenance Differs from Dumping Full Configuration
 
-**Provenance** là metadata mô tả *nguồn gốc và quá trình chọn* giá trị, không nhất thiết chứa toàn bộ nội dung thô. Ví dụ một bản ghi có thể giữ:
+**Provenance** is metadata describing the *origin and selection history* of a value, without necessarily containing all raw contents. For example, a record might hold:
 
 ~~~text
 key: payment.api-token
@@ -200,53 +200,53 @@ overriddenSources: [defaults, env]
 value: <redacted>
 ~~~
 
-Nếu muốn truy nguyên chính xác một lần triển khai, còn có thể ghi **mã phiên bản cấu hình**, **thời điểm khởi động** và **dấu định danh triển khai** do hệ thống vận hành cấp. Không nên đưa bí mật thực vào thông báo lỗi, metric label hay exception stack trace chỉ để “debug cho dễ”.
+To trace an exact deployment, you can also record a **configuration revision ID**, **startup timestamp**, and **deployment identifier** provided by the operations platform. Never place real secrets into error messages, metric labels, or exception stack traces just to "make debugging easier."
 
-Khi triển khai cơ chế log chung, cách an toàn là **mặc định không log giá trị**; chỉ bật hiển thị giá trị cho danh sách khóa không nhạy cảm đã được cho phép (*allowlist*). Tránh cơ chế dựa thuần vào việc tên khóa có chứa `password` hay `secret`, vì khóa nhạy cảm có thể mang tên khác.
+When building a generic logging mechanism, a safe approach is **not logging values by default**; enable value display only for an approved **allowlist** of non-sensitive keys. Avoid relying purely on whether a key name contains `password` or `secret`, because sensitive keys can have other names.
 
-## 6. Thứ tự xử lý đúng: từ nguồn thô đến typed config và object graph
+## 6. The Right Processing Order: From Raw Sources to Typed Config and Object Graph
 
-Thay vì để từng service tự đọc cấu hình tại thời điểm cần dùng, hãy áp dụng pipeline nhất quán:
+Instead of letting each service read configuration at usage time, apply a consistent pipeline:
 
 ~~~mermaid
 flowchart TD
-    Sources["Defaults / File / Environment / CLI"] --> Normalize["Chuẩn hóa tên khóa"]
-    Normalize --> Merge["Merge theo thứ tự ưu tiên"]
-    Merge --> Origin["Ghi nhận nguồn thắng và lịch sử nguồn"]
-    Origin --> Parse["Parse kiểu, kiểm tra miền giá trị"]
-    Parse --> Typed["Typed AppConfig bất biến"]
-    Typed --> Root["Composition root chọn adapter và scope"]
-    Root --> Graph["Object graph đã lắp ghép"]
-    Root --> Safe["Trace an toàn, không lộ secret"]
+    Sources["Defaults / File / Environment / CLI"] --> Normalize["Normalize key names"]
+    Normalize --> Merge["Merge in precedence order"]
+    Merge --> Origin["Record winning source and source history"]
+    Origin --> Parse["Parse types, validate value bounds"]
+    Parse --> Typed["Immutable Typed AppConfig"]
+    Typed --> Root["Composition root selects adapter and scope"]
+    Root --> Graph["Assembled object graph"]
+    Root --> Safe["Safe trace without leaking secrets"]
 ~~~
 
-Với mô hình này, **một snapshot cấu hình có hiệu lực** được xác nhận trước khi các dependency quan trọng được tạo. Việc lựa chọn `DemoPaymentGateway` hay `SandboxPaymentGateway` diễn ra ở composition root, không phải trong `CheckoutService`.
+With this model, **an effective configuration snapshot** is verified before critical dependencies are constructed. Choosing `DemoPaymentGateway` or `SandboxPaymentGateway` happens at the composition root, not inside `CheckoutService`.
 
-Khi `AppConfig` bất biến và được truyền qua constructor, những service đang chạy sử dụng cấu hình nhất quán với graph được tạo tại bootstrap. Nếu muốn **reload động** mà không restart, cần thiết kế riêng cách cập nhật cấu hình và tái tạo/switch adapter an toàn. Đổi một nguồn cấu hình sau khi graph được tạo **không tự làm constructor đã chạy cập nhật lại dependency**.
+When `AppConfig` is immutable and passed via constructor, running services use configuration consistent with the graph built at bootstrap. If **dynamic reload** without restarting is needed, design a dedicated way to update configuration and safely rebuild/switch adapters. Modifying a configuration source after the graph is built **does not automatically make already-executed constructors update their dependencies**.
 
-### Parse và validate nên tách trách nhiệm
+### Separate Parsing and Validation Responsibilities
 
-- **Chuẩn hóa:** chuyển nguồn ngoài thành các canonical keys, phát hiện khóa trùng sau chuẩn hóa.
-- **Merge:** giải quyết giá trị theo thứ tự ưu tiên, giữ nguồn thắng và lịch sử.
-- **Parse:** chuyển `"5000"` thành `int`, `"sandbox"` thành enum.
-- **Validate:** timeout phải nằm trong khoảng cho phép; prefix không được rỗng; mode phải thuộc tập đã định nghĩa.
-- **Compose:** chọn implementation cụ thể và tạo các adapter theo typed config.
+- **Normalization:** convert external sources into canonical keys, detecting duplicate keys after normalization.
+- **Merging:** resolve values in precedence order, retaining the winning source and contributor history.
+- **Parsing:** convert `"5000"` into `int`, `"sandbox"` into an enum.
+- **Validation:** timeout must fall within allowed bounds; prefix must be non-blank; mode must belong to the defined set.
+- **Composition:** select concrete implementations and construct adapters from the typed config.
 
-Tránh kết hợp tất cả vào một constructor của service nghiệp vụ: cách đó làm mã khó kiểm thử và khiến việc truy vết nguyên nhân cấu hình sai trở nên mơ hồ.
+Avoid bundling all of this into a business service's constructor: that makes code hard to test and obscures why a configuration error occurred.
 
-## 7. Thực hành Java 17: resolver có ưu tiên và nguồn gốc
+## 7. Java 17 Practice: A Resolver with Precedence and Provenance
 
-Ví dụ dưới đây chạy bằng **Java 17 thuần**, không cần thư viện ngoài, không đọc biến môi trường thật để **kết quả có thể tái lập ở mọi máy**. Các `ConfigSource` mô phỏng defaults, tệp cấu hình, environment và CLI; chúng đã được chuẩn hóa về cùng bộ khóa. Trong ứng dụng thực, mã bootstrap sẽ đọc những nguồn tương ứng rồi tạo `ConfigSource`.
+The example below runs in **plain Java 17**, requires no external libraries, and does not read real environment variables so **results are reproducible on any machine**. The `ConfigSource` entries simulate defaults, a config file, environment, and CLI; they are already normalized to the same key set. In a real application, bootstrap code reads the respective sources and constructs `ConfigSource` instances.
 
-Ứng dụng có ba khóa không nhạy cảm:
+The application has three non-sensitive keys:
 
-- `payment.mode`: `demo` hoặc `sandbox`.
-- `payment.timeout-ms`: số nguyên từ `100` đến `30000`.
-- `receipt.prefix`: tiền tố biên nhận không rỗng.
+- `payment.mode`: `demo` or `sandbox`.
+- `payment.timeout-ms`: integer from `100` to `30000`.
+- `receipt.prefix`: non-blank receipt prefix.
 
-Resolver chủ động áp dụng **nguồn sau ghi đè nguồn trước**, từ chối khóa lạ hoặc giá trị rỗng, rồi tạo một `CheckoutConfig` bất biến. Trace chỉ in **ba khóa đã xác định là không nhạy cảm**.
+The resolver explicitly applies **later source overrides earlier source**, rejects unknown keys or blank values, and produces an immutable `CheckoutConfig`. The trace prints **only the three keys known to be non-sensitive**.
 
-Lưu toàn bộ mã sau vào `Main.java`:
+Save all the code below into `Main.java`:
 
 ~~~java
 import java.util.ArrayList;
@@ -257,7 +257,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-// Nguồn đã chuẩn hóa tên khóa. Không chứa logic đọc file/env.
+// Source with already-normalized key names. Contains no file/env reading logic.
 record ConfigSource(String name, Map<String, String> values) {
     ConfigSource {
         if (name == null || name.isBlank()) {
@@ -267,10 +267,10 @@ record ConfigSource(String name, Map<String, String> values) {
     }
 }
 
-// Giá trị được chọn cùng nguồn đã cung cấp nó.
+// Selected value along with the source that supplied it.
 record SelectedValue(String raw, String source) {}
 
-// Cấu hình có kiểu, đã được kiểm tra trước khi tạo dependency.
+// Typed configuration, validated before creating dependencies.
 enum PaymentMode { DEMO, SANDBOX }
 
 record CheckoutConfig(
@@ -308,7 +308,7 @@ final class ConfigResolver {
         Map<String, SelectedValue> selected = new HashMap<>();
         Map<String, List<String>> history = new HashMap<>();
 
-        // Cấu hình ở phía sau có độ ưu tiên cao hơn.
+        // Sources appearing later have higher priority.
         for (ConfigSource source : lowToHigh) {
             for (Map.Entry<String, String> e : source.values().entrySet()) {
                 String key = e.getKey();
@@ -404,13 +404,13 @@ final class SandboxPaymentGateway implements PaymentGateway {
 
     @Override
     public Receipt charge(Order order) {
-        // Mô phỏng adapter sandbox, không có HTTP/thanh toán thật.
+        // Simulates sandbox adapter, no real HTTP/payment.
         return new Receipt(
                 "SANDBOX-" + order.id() + "-t" + timeoutMs);
     }
 }
 
-// Nghiệp vụ chỉ nhận gateway đã được chọn và cấu hình.
+// Business logic receives only the selected and configured gateway.
 final class CheckoutService {
     private final PaymentGateway gateway;
     private final String receiptPrefix;
@@ -429,7 +429,7 @@ final class CheckoutService {
 }
 
 public class Main {
-    // Danh sách cố ý đặt theo độ ưu tiên tăng dần.
+    // List intentionally ordered in ascending priority.
     static List<ConfigSource> sources() {
         return List.of(
                 new ConfigSource("defaults", Map.of(
@@ -454,7 +454,7 @@ public class Main {
         };
     }
 
-    // CHỈ in các khóa đã biết là không nhạy cảm.
+    // ONLY print keys known to be non-sensitive.
     static void printSafeTrace(Resolution resolution) {
         for (String key : List.of(
                 ConfigResolver.MODE,
@@ -470,7 +470,7 @@ public class Main {
         }
     }
 
-    // Composition root: resolve cấu hình trước, sau đó lắp object graph.
+    // Composition root: resolve config first, then wire object graph.
     public static void main(String[] args) {
         Resolution resolution = ConfigResolver.resolve(sources());
         CheckoutConfig config = resolution.config();
@@ -486,14 +486,14 @@ public class Main {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac Main.java
 java Main
 ~~~
 
-Đầu ra dự kiến:
+Expected output:
 
 ~~~text
 payment.mode=sandbox [from=env:APP_*; sources=defaults -> env:APP_*]
@@ -502,24 +502,24 @@ receipt.prefix=FILE [from=file:app.properties; sources=defaults -> file:app.prop
 Checkout=FILE:SANDBOX-ORD-7-t5000
 ~~~
 
-Trong chương trình minh họa, `env:APP_*` và `cli` chỉ là **tên nguồn mô phỏng**, không phải chương trình đang truy vấn environment hay phân tích `args` thật. Điều này bảo đảm kết quả kiểm thử không phụ thuộc máy đang chạy.
+In the demo program, `env:APP_*` and `cli` are just **simulated source names**; the program is not querying the real environment or parsing real `args`. This ensures test results do not depend on the machine running them.
 
-### Đọc rõ cơ chế resolve
+### Understanding the Resolution Mechanism Clearly
 
-1. `ConfigSource` lưu một nguồn cấu hình và giữ bản sao các khóa/giá trị. Các nguồn đã dùng **canonical keys**.
-2. `ConfigResolver.resolve` duyệt nguồn từ thấp đến cao; khi khóa đã tồn tại, `selected.put` cập nhật giá trị và nguồn thắng.
-3. `history` ghi **tên nguồn đóng góp** theo đúng thứ tự, không giữ trong trace các giá trị bị ghi đè. Đây là cơ sở để giải thích tại sao CLI thắng trên timeout.
-4. Sau merge, resolver kiểm tra đủ ba khóa, parse mode thành enum, timeout thành `int` và tạo `CheckoutConfig` có kiểm tra miền giá trị.
-5. `Main.createGateway` chọn adapter dựa trên typed config. `CheckoutService` chỉ biết interface `PaymentGateway`; việc tạo adapter không nằm trong nghiệp vụ.
-6. `printSafeTrace` dùng **allowlist ba khóa không nhạy cảm** và in nguồn thắng/lịch sử, thay vì duyệt một cách mù quáng toàn bộ cấu hình.
+1. `ConfigSource` stores one configuration source and holds a copy of its keys/values. Sources already use **canonical keys**.
+2. `ConfigResolver.resolve` iterates sources from lowest to highest; when a key already exists, `selected.put` updates the value and winning source.
+3. `history` records **contributing source names** in exact order, without keeping overridden values in the trace. This explains why CLI won for timeout.
+4. After merging, the resolver checks that all three keys exist, parses mode into an enum and timeout into `int`, and creates a `CheckoutConfig` with range validation.
+5. `Main.createGateway` selects the adapter based on typed config. `CheckoutService` knows only the `PaymentGateway` interface; adapter construction does not live in business logic.
+6. `printSafeTrace` uses an **allowlist of three non-sensitive keys** and prints winning source/history, rather than blindly iterating over all configuration.
 
-Đây là một **resolver giáo dục**, chưa xử lý mọi trường hợp như nested config, chuẩn hóa environment tự động, file parser, nguồn từ xa, mã hóa secret, reload động, qualifier hay transactional bootstrap. Những phần đó phụ thuộc công nghệ và yêu cầu triển khai.
+This is an **educational resolver**; it does not cover every case such as nested config, automatic environment normalization, file parsers, remote sources, secret encryption, dynamic reload, qualifiers, or transactional bootstrap. Those depend on your technology stack and deployment requirements.
 
-## 8. Kiểm thử: độ ưu tiên, source trace và fail fast
+## 8. Testing: Precedence, Source Trace, and Fail Fast
 
-Chỉ test rằng ứng dụng tạo được `CheckoutService` là chưa đủ. Để đảm bảo cấu hình đúng, ta cần xác minh **giá trị hiệu lực**, **nguồn thắng**, **lịch sử nguồn** và **hành vi khi cấu hình hỏng**.
+Testing merely that the application creates `CheckoutService` is not enough. To ensure configuration is correct, you need to verify **the effective value**, **the winning source**, **source history**, and **behavior when configuration is broken**.
 
-Lưu đoạn sau vào `ConfigurationTest.java` cùng thư mục với `Main.java`:
+Save the following into `ConfigurationTest.java` in the same directory as `Main.java`:
 
 ~~~java
 import java.util.List;
@@ -564,7 +564,7 @@ public class ConfigurationTest {
                             "cli")),
                 "Source precedence chain must be preserved");
 
-        // Override mới ở độ ưu tiên cao nhất phải thắng.
+        // A new override at the highest priority must win.
         Resolution overridden = ConfigResolver.resolve(List.of(
                 new ConfigSource("defaults", Map.of(
                         "payment.mode", "demo",
@@ -575,8 +575,8 @@ public class ConfigurationTest {
         check(overridden.config().timeoutMs() == 7_000,
                 "Last provided value must win");
 
-        // Giá trị sai ở nguồn ưu tiên cao KHÔNG được âm thầm
-        // rơi về default.
+        // Invalid value in a high-priority source MUST NOT silently
+        // fall back to default.
         expectInvalid(() -> ConfigResolver.resolve(List.of(
                 Main.sources().get(0),
                 new ConfigSource("bad-cli", Map.of(
@@ -595,13 +595,13 @@ public class ConfigurationTest {
                         "payment.tiemout-ms", "5000")))),
                 "Unknown key/typo");
 
-        // Thiếu khóa bắt buộc, không có default: báo lỗi.
+        // Missing required key with no default: report error.
         expectInvalid(() -> ConfigResolver.resolve(List.of(
                 new ConfigSource("partial", Map.of(
                         "payment.mode", "demo")))),
                 "Missing required keys");
 
-        // Object graph được lắp theo mode đã resolve.
+        // Object graph is wired according to resolved mode.
         CheckoutService service = new CheckoutService(
                 Main.createGateway(result.config()),
                 result.config().receiptPrefix());
@@ -615,36 +615,36 @@ public class ConfigurationTest {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac Main.java ConfigurationTest.java
 java ConfigurationTest
 ~~~
 
-Đầu ra dự kiến: `PASS`.
+Expected output: `PASS`.
 
-Bài kiểm thử không cần file thật, environment thật hay container. Ta kiểm tra chính sách cấu hình như một **hàm chuyển đổi dữ liệu đầu vào thành typed config**, rồi lắp graph riêng. Điều này giảm tính bất định và cho phép tái hiện lỗi cấu hình mà không phải thay đổi môi trường của cả tiến trình.
+The test needs no real files, real environment, or container. We test configuration policy as a **pure function transforming input data into typed config**, and then assemble the graph separately. This reduces nondeterminism and allows reproducing configuration errors without mutating the entire process environment.
 
-**Lưu ý:** Đây là kiểm thử bằng cách đọc/đối chiếu logic của ví dụ, không phải bảo đảm rằng Java đã được biên dịch trong quy trình viết tài liệu này. Khi dùng bài thực hành, hãy chạy các lệnh `javac` và `java` trong môi trường Java 17+.
+**Note:** This verification is based on reading/reviewing the example logic, not a guarantee that the Java code was compiled during the writing of this document. When doing the practice exercise, run the `javac` and `java` commands in a Java 17+ environment.
 
-## 9. Cấu hình có tính bảo mật: không đánh đổi khả năng truy vết lấy bí mật
+## 9. Secure Configuration: Do Not Trade Secrets for Traceability
 
-Trong production, một khóa có thể mang token, mật khẩu database, API key hoặc thông tin nhạy cảm. Chính sách truy vết nên thiết kế **trước khi** bật log cấu hình:
+In production, a key may hold a token, database password, API key, or sensitive information. A traceability policy should be designed **before** enabling configuration logging:
 
-- **Không in giá trị nhạy cảm**, kể cả giá trị bị ghi đè. Ghi khóa và tên nguồn là đủ cho nhiều trường hợp.
-- **Mặc định redact**, chỉ xuất giá trị với allowlist khóa an toàn. Trong ví dụ, cả ba khóa đều được xác định trước là không nhạy cảm.
-- **Không mã hóa secret vào default, mẫu log, stack trace hoặc URL query** chỉ để tiện gỡ lỗi.
-- **Tránh log toàn bộ `System.getenv()` hoặc `Map<String,String>`**, vì có thể lộ secret không được dự đoán trước.
-- **Giới hạn quyền đọc và vòng đời của secret**; nếu dùng secret store, phép lấy secret và cơ chế rotation phải có owner/lifecycle rõ.
-- **Xem xét metadata nguồn**: tên tệp, tenant hoặc đường dẫn secret store đôi khi cũng cần được che.
-- **Không nhầm “không log” với “không giữ trong bộ nhớ”**: resolver thực tế vẫn phải truyền giá trị bí mật tới adapter cần nó, nhưng nên giới hạn phạm vi và thời gian nắm giữ.
+- **Never print sensitive values**, including overridden ones. Logging the key and source name suffices in many cases.
+- **Redact by default**, outputting values only for an allowlist of safe keys. In the example, all three keys are predefined as non-sensitive.
+- **Never hardcode secrets into defaults, log templates, stack traces, or URL queries** just for debugging convenience.
+- **Avoid logging all of `System.getenv()` or `Map<String,String>`**, as this can expose unexpected secrets.
+- **Restrict read access and lifecycle of secrets**; if using a secret store, retrieval and rotation mechanisms must have clear owners/lifecycles.
+- **Consider source metadata**: file names, tenants, or secret store paths sometimes also need redaction.
+- **Do not confuse "not logging" with "not holding in memory"**: a real resolver still has to pass the secret value to the adapter that needs it, though scope and retention time should be minimized.
 
-Nếu cần ghi dấu cấu hình phục vụ điều tra sự cố, có thể ghi ID revision hoặc hash của **bản cấu hình đã được chuẩn hóa và xử lý bí mật phù hợp**. Tránh dùng một hash đơn giản của secret có entropy thấp như bằng chứng công khai, vì nó có thể cho phép đoán secret qua đối chiếu. Cách tạo dấu vết cần được thiết kế theo yêu cầu an ninh cụ thể.
+If you need a configuration fingerprint for incident investigation, you can log a revision ID or hash of **the normalized, secret-sanitized configuration**. Avoid using a simple hash of a low-entropy secret as a public marker, as it may allow guessing the secret via comparison. Trace fingerprinting should be designed according to concrete security requirements.
 
-## 10. Cấu hình theo môi trường và profile: tránh “hai nguồn chân lý”
+## 10. Environment and Profile Configuration: Avoid "Two Sources of Truth"
 
-Ví dụ thường gặp là:
+A common example is:
 
 ~~~text
 defaults
@@ -654,85 +654,85 @@ defaults
    -> CLI
 ~~~
 
-Nếu ứng dụng hỗ trợ profile, hãy ghi rõ **khi nào profile được chọn** và **profile được đưa vào thứ tự merge ở vị trí nào**. Profile không nên được chọn muộn bên trong một service đã được tạo, vì khi đó hai service có thể vô tình sử dụng hai bộ cấu hình khác nhau.
+If an application supports profiles, clearly document **when a profile is selected** and **where in the merge order the profile sits**. A profile should not be selected late inside an already-created service, because two services might accidentally observe two different configuration sets.
 
-Cũng cần tránh:
+Also avoid:
 
-- Một module tự đọc `application.properties`, module khác tự đọc environment với precedence ngược.
-- Một adapter đọc cấu hình động trong mỗi request, nhưng adapter khác giữ snapshot khi bootstrap, không có chính sách đồng bộ.
-- Thay đổi tên khóa ở một nơi mà không sửa quy tắc chuẩn hóa ở nơi khác.
-- Có nhiều `AppConfig` mutable toàn cục khiến các phần của object graph được tạo ở thời điểm khác nhau nhìn những phiên bản cấu hình khác nhau.
+- One module reading `application.properties` while another reads the environment with reversed precedence.
+- One adapter reading dynamic configuration on every request while another retains a bootstrap snapshot with no synchronization policy.
+- Renaming a key in one place without updating normalization rules elsewhere.
+- Having multiple mutable global `AppConfig` objects so parts of the object graph created at different times observe different configuration versions.
 
-Giải pháp thường là **một pipeline resolution có tài liệu**, cung cấp typed config bất biến cho composition root và một cơ chế báo nguồn gốc được kiểm soát. Nếu cần nhiều cấu hình con, có thể tạo `PaymentConfig`, `StorageConfig`, `NotificationConfig` thay vì một object khổng lồ truyền vào mọi service.
+The typical solution is **a single documented resolution pipeline**, supplying immutable typed config to the composition root and a controlled provenance reporting mechanism. If multiple sub-configurations are needed, create `PaymentConfig`, `StorageConfig`, and `NotificationConfig` instead of passing one giant object into every service.
 
-### Reload động có cần thiết không?
+### Is Dynamic Reload Needed?
 
-Không phải mọi giá trị đều nên reload mà không restart. Có thể phân loại:
+Not every value should be reloaded without restarting. You can categorize them:
 
-| Loại cấu hình | Cách quản lý thường đơn giản hơn |
+| Configuration Type | Simpler Management Approach |
 | --- | --- |
-| Chọn adapter hoặc scope | Resolve tại bootstrap; thay đổi cần dựng lại graph hoặc restart có kiểm soát |
-| Timeout của client sống lâu | Có thể cần tạo client mới hoặc API cập nhật cấu hình an toàn |
-| Cờ tính năng chỉ đọc | Có thể có nguồn cập nhật động, nhưng phải nêu rõ tính nhất quán phiên bản |
-| Secret cần rotation | Cần cơ chế refresh/rotation và quyền sở hữu tài nguyên cụ thể |
-| Giá trị gắn với request | Truyền như dữ liệu request, không biến thành mutable config toàn cục |
+| Adapter selection or scope | Resolve at bootstrap; changes require rebuilding the graph or a controlled restart |
+| Timeout of a long-lived client | May require creating a new client or a safe config update API |
+| Read-only feature flags | May have a dynamic update source, but must specify version consistency |
+| Secrets needing rotation | Requires refresh/rotation mechanisms and concrete resource ownership |
+| Per-request values | Pass as request data instead of turning into global mutable config |
 
-Một DI container không mặc định làm những đối tượng đã được constructor inject tự cấu hình lại khi nguồn bên ngoài thay đổi. Nếu sử dụng dynamic configuration, phải xác định **thời điểm phát hành snapshot**, khả năng rollback, và liệu những instance đang chạy có thể dùng phiên bản cũ an toàn hay không.
+A DI container does not by default make constructor-injected objects reconfigure themselves when external sources change. If using dynamic configuration, you must define **snapshot publication timing**, rollback capability, and whether running instances can safely use the older version.
 
-## 11. Các lỗi cấu hình lắp ghép thường gặp
+## 11. Common Composition Configuration Mistakes
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách phòng tránh |
+| Symptom | Common Cause | Prevention |
 | --- | --- | --- |
-| Timeout runtime không như giá trị trong file | Env/CLI đang ghi đè file | In provenance của khóa an toàn và tài liệu precedence |
-| Sửa env nhưng service không đổi | Graph đã được tạo và giữ snapshot | Restart hoặc áp dụng cơ chế reload được thiết kế |
-| CLI ghi giá trị sai, ứng dụng dùng default không báo | Resolver im lặng fallback khi parse lỗi | Fail fast cho cấu hình không hợp lệ |
-| Một môi trường chạy adapter demo ngoài ý muốn | Default mode không phù hợp với deployment | Bắt buộc chọn mode/adapter trong production |
-| Log khởi động lộ token | In toàn bộ cấu hình thô | Redact theo mặc định, dùng allowlist khóa an toàn |
-| Hai nguồn có cách viết tên khác nhau không ghi đè | Không chuẩn hóa canonical keys | Chuẩn hóa và kiểm tra xung đột trước merge |
-| Cấu hình “trống” bị coi như “vắng mặt” | Dùng `isEmpty` hoặc `getOrDefault` thiếu chính sách | Định nghĩa rõ absent, blank, invalid, removed |
-| Lỗi chỉ xuất hiện khi request hiếm gọi tới adapter | Validation/khởi tạo bị trì hoãn | Kiểm tra typed config và wiring sớm; test entry service |
-| Scope của dependency thay đổi ngoài ý muốn | Quyết định scope rải rác theo module | Quản lý binding/scope tại composition root |
-| Lỗi cấu hình khó tái hiện | Không ghi version nguồn hoặc nguồn thắng | Giữ metadata provenance an toàn cho từng lần khởi động |
+| Runtime timeout differs from value in file | Env/CLI is overriding the file | Print safe-key provenance and document precedence |
+| Edited env but service behavior did not change | Graph was already constructed and holds a snapshot | Restart or apply a designed reload mechanism |
+| CLI specifies invalid value, app silently uses default | Resolver silently falls back on parse failure | Fail fast on invalid configuration |
+| An environment unexpectedly runs the demo adapter | Default mode is unsafe for deployment | Require explicit mode/adapter selection in production |
+| Startup logs leak tokens | Dumping raw configuration | Redact by default, use an allowlist of safe keys |
+| Two sources naming the same setting differently fail to override | Canonical keys not normalized | Normalize and check conflicts before merging |
+| "Blank" config treated as "absent" | Using `isEmpty` or `getOrDefault` without policy | Clearly define absent, blank, invalid, and removed |
+| Error appears only when a rare request hits an adapter | Validation/initialization delayed | Validate typed config and wiring early; test entry services |
+| Dependency scope changes unexpectedly | Scope decisions scattered across modules | Manage bindings/scope at the composition root |
+| Configuration bugs are hard to reproduce | Source versions or winning sources not recorded | Keep safe provenance metadata per startup |
 
-Các lỗi ở bảng trên không tự biến mất khi chuyển từ DI thủ công sang Spring, Guice hay một container khác. Công cụ có thể cung cấp cơ chế đọc property và validation, nhưng **chính sách ưu tiên, hợp đồng khóa và yêu cầu bảo mật** vẫn cần được xác định cho ứng dụng cụ thể.
+The mistakes in the table above do not vanish automatically when switching from manual DI to Spring, Guice, or another container. Tools can provide property-reading and validation mechanisms, yet **precedence policy, key contracts, and security requirements** still must be defined for the specific application.
 
-## 12. Checklist áp dụng cấu hình có thể truy vết
+## 12. Checklist for Adopting Traceable Configuration
 
-1. **Liệt kê canonical keys** và đơn vị đo: ví dụ `timeout-ms` phải dùng mili-giây, tránh nhập nhằng giây và mili-giây.
-2. **Phân loại bắt buộc/tùy chọn**: đâu là default an toàn, đâu là secret hoặc lựa chọn môi trường phải khai báo tường minh?
-3. **Định nghĩa danh sách nguồn có thứ tự**: viết một sơ đồ hoặc bảng low-to-high, không lệ thuộc vào thứ tự map không rõ.
-4. **Chuẩn hóa tên khóa** trước khi merge; phát hiện alias xung đột hoặc typo.
-5. **Phân biệt absent và blank**; từ chối giá trị không hợp lệ theo chính sách rõ ràng.
-6. **Merge theo từng khóa**, lưu giá trị hiệu lực, nguồn thắng và lịch sử nguồn đóng góp.
-7. **Parse thành kiểu Java phù hợp**, kiểm tra miền giá trị, tương quan giữa các khóa và ràng buộc môi trường.
-8. **Tạo typed config bất biến** rồi mới chọn adapter, factory, scope và lifecycle tại composition root.
-9. **Ghi trace an toàn**: metadata nguồn và revision; redact secret, chỉ log giá trị thuộc allowlist.
-10. **Kiểm thử độ ưu tiên và trường hợp lỗi**: các nguồn ghi đè nhau, thiếu khóa bắt buộc, blank, typo, parse sai, value ngoài miền.
-11. **Tách unit test và wiring/integration test**: unit test resolver không cần môi trường thật; integration test xác minh adapter thật nhận config đúng.
-12. **Ghi nhận chính sách thay đổi cấu hình**: restart, reload, rotation và trách nhiệm đóng/tạo lại tài nguyên.
+1. **List canonical keys** and units: e.g., `timeout-ms` must be milliseconds, avoiding ambiguity between seconds and milliseconds.
+2. **Classify required vs. optional:** which defaults are safe, and which secrets or environment choices must be declared explicitly?
+3. **Define an ordered list of sources:** write a low-to-high diagram or table rather than relying on unclear map iteration order.
+4. **Normalize key names** before merging; detect conflicting aliases or typos.
+5. **Distinguish absent from blank**; reject invalid values according to an explicit policy.
+6. **Merge per key**, storing the effective value, winning source, and contributor history.
+7. **Parse into appropriate Java types**, checking value bounds, cross-key relationships, and environment constraints.
+8. **Create immutable typed config** before selecting adapters, factories, scope, and lifecycle at the composition root.
+9. **Record safe traces**: source metadata and revisions; redact secrets, logging values only on the allowlist.
+10. **Test precedence and error cases**: overriding sources, missing required keys, blanks, typos, parse failures, out-of-range values.
+11. **Separate unit tests and wiring/integration tests**: unit tests for the resolver need no real environment; integration tests verify real adapters receive proper config.
+12. **Document configuration change policy**: restarts, reloads, rotation, and responsibility for closing/recreating resources.
 
-### Tự kiểm tra
+### Self-Check
 
-**Tình huống A:** Defaults đặt timeout `1500`, file đặt `2500`, env đặt `3500`, CLI đặt `5000`. Chính sách của bài này dùng timeout nào?
+**Scenario A:** Defaults set timeout to `1500`, file sets `2500`, env sets `3500`, CLI sets `5000`. Which timeout does this lesson's policy use?
 
-**`5000`**, vì CLI là nguồn cao nhất và cấu hình được merge từ thấp lên cao. Trace cần cho biết CLI là nguồn thắng và các nguồn thấp hơn đã đóng góp.
+**`5000`**, because CLI is the highest source and configuration is merged from lowest to highest. The trace should show CLI as the winning source along with the lower-priority contributors.
 
-**Tình huống B:** Env có `APP_PAYMENT_TIMEOUT_MS=" "`, file đặt `2500`. Có nên âm thầm dùng `2500` không?
+**Scenario B:** Env has `APP_PAYMENT_TIMEOUT_MS=" "`, and file sets `2500`. Should it silently use `2500`?
 
-**Không theo chính sách strict của bài.** Khóa có mặt với giá trị trắng là cấu hình không hợp lệ; resolver từ chối để người vận hành sửa đúng nguồn, không coi nó như không tồn tại.
+**Not under this lesson's strict policy.** A key present with a blank value is invalid configuration; the resolver rejects it so the operator fixes the offending source rather than treating it as nonexistent.
 
-**Tình huống C:** Application chạy `demo` do default nhưng thực tế là môi trường production. Đã áp dụng DI đúng nên có thể chấp nhận chứ?
+**Scenario C:** The application runs `demo` via default even though it is actually the production environment. Since DI was applied properly, is this acceptable?
 
-**Không.** DI chỉ đảm nhận việc cấp dependency. Mặc định có an toàn hay không thuộc chính sách deployment; production có thể cần bắt buộc cấu hình mode rõ ràng và từ chối khởi động khi thiếu.
+**No.** DI handles supplying dependencies. Whether a default is safe is a deployment policy concern; production may require explicit mode configuration and refuse to start when missing.
 
-**Tình huống D:** Một service tự gọi `System.getenv()` ở mỗi request, service khác dùng typed config inject khi bootstrap. Hệ thống có đang dùng một cấu hình nhất quán không?
+**Scenario D:** One service calls `System.getenv()` on every request, while another uses typed config injected at bootstrap. Is the system using a consistent configuration?
 
-**Không được bảo đảm.** Hai service có mô hình thời điểm đọc khác nhau; cần thống nhất snapshot hoặc thiết kế refresh có version và lifecycle rõ ràng.
+**Not guaranteed.** The two services have different read-timing models; you must unify around snapshots or design versioned refreshes with clear lifecycles.
 
-**Tình huống E:** Muốn biết vì sao một secret nhận giá trị từ secret store thay vì env. Có nên in cả hai giá trị vào log không?
+**Scenario E:** You want to know why a secret received its value from the secret store instead of env. Should you log both values?
 
-**Không.** Chỉ cần ghi tên khóa, nguồn thắng, chuỗi nguồn và revision được phép công bố; giá trị secret phải được che theo chính sách bảo mật.
+**No.** Record only the key name, winning source, source chain, and publishable revision; secret values must be masked per security policy.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Giá trị mặc định** phải an toàn và được lựa chọn có chủ đích. **Độ ưu tiên nguồn cấu hình** phải tường minh, ổn định và kiểm thử được. **Khả năng truy vết** phải trả lời được “giá trị hiệu lực đến từ đâu và vì sao” mà không tiết lộ bí mật. Khi cấu hình được chuẩn hóa, resolve, parse và validate trước khi lắp object graph, **composition root** có thể chọn đúng adapter và scope; các service vẫn nhận dependency qua **constructor injection** và không phải biết nguồn cấu hình. DI container có thể tự động hóa nhiều thao tác, nhưng tính đúng và tính an toàn của chính sách cấu hình vẫn là trách nhiệm của thiết kế ứng dụng.
+**Defaults** must be safe and intentionally chosen. **Configuration source precedence** must be explicit, stable, and testable. **Traceability** must answer "where did the effective value come from and why" without revealing secrets. When configuration is normalized, resolved, parsed, and validated before assembling the object graph, the **composition root** can choose the right adapters and scopes; services continue to receive dependencies via **constructor injection** without needing to know configuration sources. A DI container can automate many mechanics, yet the correctness and safety of the configuration policy remain the responsibility of application design.

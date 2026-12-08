@@ -1,27 +1,27 @@
-# IDA* và đánh đổi giữa bộ nhớ với duyệt lặp
+# IDA* and the Memory-vs-Recomputation Trade-off
 
-**IDA* (Iterative Deepening A*)** là một thuật toán tìm kiếm trạng thái dùng **DFS có giới hạn f=g+h** rồi lặp lại với những giới hạn lớn dần. Nó kết hợp **đánh giá heuristic của A*** với **bộ nhớ thấp của iterative deepening**. Thay vì lưu một hàng đợi ưu tiên và một tập trạng thái đã khám phá lớn, IDA* chủ yếu giữ **đường DFS đang xét**, đổi lại có thể duyệt lại nhiều trạng thái ở những vòng sau.
+**IDA* (Iterative Deepening A*)** is a state-space search algorithm that runs **DFS bounded by f=g+h** and repeats with successively larger limits. It combines **A*'s heuristic evaluation** with **iterative deepening's low memory footprint**. Rather than storing a priority queue and a large set of explored states, IDA* mainly keeps the **current DFS path**, at the trade-off of potentially re-exploring many states across later passes.
 
-Đây là một chủ đề quan trọng trong nhóm **Tìm kiếm trạng thái**. IDA* đặc biệt hữu ích cho các bài toán như 8-puzzle, 15-puzzle hoặc không gian trạng thái tổ hợp, khi một heuristic đủ tốt đã có sẵn nhưng RAM không đủ chứa frontier của A*.
+This is an important topic in **State-Space Search**. IDA* is particularly useful for problems like the 8-puzzle, 15-puzzle, or combinatorial state spaces where a strong heuristic is available yet RAM cannot hold A*'s frontier.
 
-Nội dung bài gồm định nghĩa g/h/f, cơ chế contour, cập nhật ngưỡng, tính tối ưu, xử lý chu trình, lựa chọn heuristic và chi phí bộ nhớ, ví dụ 8-puzzle, chương trình **Java 17+ độc lập**, kiểm thử BFS và các biến thể cần chú ý.
+This lesson covers definitions of g/h/f, the contour mechanism, threshold updates, optimality, cycle handling, heuristic selection and memory cost, an 8-puzzle walkthrough, a standalone **Java 17+ program**, BFS cross-testing, and notable variants.
 
-**Câu ghi nhớ:** A* thường trả giá bằng RAM để tránh mở lại trạng thái; IDA* thường trả giá bằng việc **tính lại nhiều lần** để tiết kiệm RAM.
+**Takeaway:** A* typically pays with RAM to avoid re-expanding states; IDA* typically pays with **repeated recomputation** to save RAM.
 
-## 1. Bài toán tìm kiếm trạng thái
+## 1. The state-space search problem
 
-Một bài toán tìm kiếm trạng thái xác định:
+A deterministic state-space search problem specifies:
 
-- **Trạng thái xuất phát** s.
-- **Điều kiện đích** isGoal(state).
-- **Các hành động hợp lệ** sinh ra những trạng thái kế tiếp.
-- **Chi phí** c(state,action) của từng hành động.
-- **Mục tiêu tối ưu**, thường là tổng chi phí nhỏ nhất từ s tới bất kỳ đích nào.
+- **Start state** s.
+- **Goal predicate** `isGoal(state)`.
+- **Valid actions** generating successor states.
+- **Cost** `c(state,action)` of each action.
+- **Optimization objective**, typically minimum total cost from s to any goal.
 
-Ví dụ 8-puzzle: một bảng 3×3 có 8 quân số và ô trống số 0, mỗi bước di chuyển ô trống sang một ô kề theo bốn hướng hợp lệ. Mỗi bước có cost=1.
+8-puzzle example: a 3×3 board with 8 numbered tiles and a blank space 0; each step moves the blank to an adjacent cell in four valid directions. Every step has cost=1.
 
 ~~~text
-Start (minh hoa):
+Start (illustration):
 1 2 3
 4 5 6
 0 7 8
@@ -32,83 +32,83 @@ Goal:
 7 8 0
 ~~~
 
-Trạng thái start này cần hai bước R,R để đưa ô trống về đích.
+This start state needs two moves R, R to bring the blank to the goal.
 
-Nếu chỉ cần tìm **một lời giải bất kỳ**, DFS có thể đủ. Nhưng DFS bình thường có thể tìm đường rất dài trước khi tìm đường ngắn. Bài này hỏi đường giải **tối ưu**, nên thứ tự giới hạn và heuristic cần được sử dụng đúng.
+If only **any solution** is needed, plain DFS may suffice. Yet ordinary DFS can find a very long path before finding a short one. Here we ask for an **optimal** solution path, so bound ordering and heuristics must be used properly.
 
-## 2. Ba đại lượng g, h và f
+## 2. The three quantities g, h, and f
 
-Tại nút tìm kiếm n:
+At search node n:
 
-- **g(n)**: chi phí từ s tới n theo đường hiện tại.
-- **h(n)**: ước lượng chi phí tối thiểu còn lại từ n tới một trạng thái đích.
-- **f(n)=g(n)+h(n)**: cận dưới của tổng chi phí một lời giải đi qua n, **nếu h admissible**.
+- **g(n)**: cost from s to n along the current path.
+- **h(n)**: estimated minimum remaining cost from n to a goal state.
+- **f(n)=g(n)+h(n)**: lower bound on the total cost of any solution passing through n, **assuming h is admissible**.
 
-Một heuristic **admissible** khi nó **không bao giờ đánh giá cao hơn chi phí tối ưu còn lại**:
+A heuristic is **admissible** when it **never overestimates the optimal remaining cost**:
 
-**0 ≤ h(n) ≤ h*(n)**, với h*(n) là chi phí tối ưu thật sự từ n tới đích.
+**0 ≤ h(n) ≤ h*(n)**, where h*(n) is the true optimal cost from n to the goal.
 
-Thường yêu cầu h(goal)=0. Trên bài 8-puzzle, h là **tổng Manhattan distance của các quân 1..8**, không tính ô trống.
+Usually h(goal)=0 is required. In the 8-puzzle, h is the **sum of Manhattan distances of tiles 1..8**, excluding the blank.
 
-Ví dụ: đã đi g=5 bước và còn tối thiểu 7 bước theo Manhattan h=7, thì f=12. Nếu ngưỡng hiện tại bound=10, nhánh ấy **không thể** cho một lời giải có tổng cost≤10, nên có thể cắt.
+For example: after g=5 steps and with at least 7 steps remaining by Manhattan h=7, we have f=12. If the current limit bound=10, that branch **cannot** yield a solution of total cost≤10, so it can be pruned.
 
-### Consistency mạnh hơn admissibility
+### Consistency is stronger than admissibility
 
-Heuristic **consistent** nếu mọi phép chuyển n→n' có chi phí c≥0 thỏa:
+A heuristic is **consistent** if every transition n→n' of cost c≥0 satisfies:
 
 **h(n) ≤ c+h(n')**.
 
-Điều này làm **f không giảm dọc đường đi**, vì g tăng thêm c. Manhattan trên 8-puzzle có mỗi bước cost1 là consistent: khi trượt một quân đúng một ô, tổng Manhattan thay đổi nhiều nhất 1.
+This ensures **f never decreases along a path**, because g increases by c. Manhattan on the 8-puzzle with step cost 1 is consistent: sliding one tile by one cell changes total Manhattan by at most 1.
 
-IDA* với heuristic admissible có nền tảng tối ưu dạng tree search; consistency giúp phân tích cắt nhánh đơn giản hơn. Nếu h đánh giá quá cao thì không được khẳng định tìm lời giải tối ưu.
+IDA* with an admissible heuristic has tree-search-style optimality foundations; consistency simplifies pruning analysis. If h overestimates, optimal solutions can no longer be guaranteed.
 
-## 3. IDDFS, A* và IDA*: ba cách quản lý frontier
+## 3. IDDFS, A*, and IDA*: three ways to manage the frontier
 
-**BFS** trên graph không trọng số mở rộng theo số bước đã đi. Nó dễ đảm bảo lời giải ngắn nhất nhưng frontier có thể rất rộng.
+**BFS** on unweighted graphs expands by step count. It easily guarantees a shortest solution, yet the frontier can grow very wide.
 
-**IDDFS** lặp DFS theo độ sâu:
+**IDDFS** repeats DFS by depth:
 
 ~~~text
 depthLimit = 0, 1, 2, 3, ...
-DFS chi mo node neu depth <= depthLimit
+DFS only expands nodes if depth <= depthLimit
 ~~~
 
-IDDFS giữ stack tìm kiếm nhỏ, nhưng không có hướng dẫn heuristic nào để ưu tiên những nhánh gần đích.
+IDDFS keeps the search stack small, yet lacks heuristic guidance to prioritize branches closer to the goal.
 
-**A*** thường chọn nút có **f nhỏ nhất** từ priority queue (open set), dùng thêm dữ liệu bestG/closed để quản lý đường đi trùng nhau. Nó có thể nhanh nhờ tái sử dụng kết quả nhưng thường lưu rất nhiều trạng thái.
+**A\*** typically picks the node with the **smallest f** from a priority queue (open set), using bestG/closed data to manage duplicate paths. It can be fast by reusing results, yet often stores vast numbers of states.
 
-**IDA*** dùng cùng f=g+h nhưng không duy trì toàn bộ open set. Thay vào đó, ở một vòng chỉ duyệt các nút có **f≤bound** bằng DFS; sau đó bắt đầu lại với bound cao hơn.
+**IDA\*** uses the same f=g+h without maintaining the entire open set. Instead, each pass uses DFS to explore only nodes with **f≤bound**, then restarts with a higher bound.
 
-| Tiêu chí | A* | IDDFS | IDA* |
+| Criterion | A* | IDDFS | IDA* |
 | --- | --- | --- | --- |
-| Tiêu chí ưu tiên | f nhỏ nhất trong open set | Depth limit | f-bound |
-| Heuristic | Có | Không bắt buộc | Có |
+| Priority criterion | Smallest f in open set | Depth limit | f-bound |
+| Heuristic | Yes | Not required | Yes |
 | Frontier | Priority queue | DFS stack | DFS stack |
-| Lưu dữ liệu nhiều nút | Thường có | Ít | Ít, nếu không thêm transposition table |
-| Duyệt lặp từ đầu | Không theo contour | Có | Có |
-| Bộ nhớ tìm kiếm | Có thể rất lớn | O(d) | O(d) trong bản DFS/onPath |
-| Tối ưu | Nếu điều kiện A* được thỏa | Theo số bước, cost1 | Nếu heuristic/chi phí/pruning thỏa điều kiện |
+| Stores many nodes | Usually yes | Few | Few, without transposition table |
+| Re-searches from start | Not contour-based | Yes | Yes |
+| Search memory | Can be huge | O(d) | O(d) in DFS/onPath version |
+| Optimal | If A* conditions hold | By step count, cost 1 | If heuristic/cost/pruning conditions hold |
 
-**IDA* không đơn giản là A* chạy bằng DFS một lần.** Một DFS duy nhất có thể không tìm được lời giải trong contour đầu tiên; vòng lặp tăng bound là thành phần bắt buộc.
+**IDA* is not simply A* run as a single DFS pass.** One DFS pass may not find a solution in the first contour; the loop increasing the bound is an essential part.
 
-## 4. Một contour của IDA* hoạt động thế nào?
+## 4. How does one contour of IDA* work?
 
-Gọi **contour** là một lần DFS từ start với cùng một ngưỡng bound.
+Call a **contour** one DFS pass from start using a single threshold `bound`.
 
-Trong mỗi lời gọi DFS:
+Inside each DFS call:
 
-1. Tính f=g+h.
-2. Nếu **f>bound**, không mở rộng; **trả giá trị f** để góp phần tìm ngưỡng kế tiếp.
-3. Nếu state là đích và f≤bound, trả **FOUND**.
-4. Nếu chưa phải đích, thử các hành động hợp lệ và DFS sâu hơn.
-5. Quay lui sau mỗi nhánh thất bại.
-6. Trả về **giá trị f nhỏ nhất vượt bound** đã thấy từ tất cả các nhánh.
+1. Compute f=g+h.
+2. If **f>bound**, do not expand; **return f** to contribute to finding the next threshold.
+3. If state is a goal and f≤bound, return **FOUND**.
+4. Otherwise, try valid actions and recurse deeper.
+5. Backtrack after each failed branch.
+6. Return the **smallest f exceeding bound** seen across all branches.
 
-Vòng ngoài bắt đầu với:
+The outer loop starts with:
 
-**bound=h(start)**, vì g(start)=0.
+**bound=h(start)**, since g(start)=0.
 
-Nếu contour chưa tìm thấy đích, bound tiếp theo không phải một con số tùy ý; nó là **min f đã vượt giới hạn**.
+If a contour fails to find the goal, the next bound is not an arbitrary number; it is the **minimum f that exceeded the limit**.
 
 Pseudocode:
 
@@ -154,71 +154,71 @@ SEARCH(node, g, bound):
     return nextBound
 ~~~
 
-Đây là mô hình tổng quát; phiên bản Java phía dưới giải 8-puzzle với mỗi bước cost1.
+This is the general model; the Java version below solves the 8-puzzle with every step costing 1.
 
-## 5. Vì sao ngưỡng kế tiếp phải là min f bị cắt?
+## 5. Why must the next threshold be the minimum pruned f?
 
-Giả sử bound=10 và các nhánh DFS trả các f vượt ngưỡng là 13, 17, 12, 20, 15.
+Suppose bound=10 and DFS branches return exceeded f values 13, 17, 12, 20, 15.
 
-Ngưỡng mới nên là:
+The new threshold should be:
 
 **nextBound=min(13,17,12,20,15)=12**.
 
-Không cần thử bound=11 nếu không có nút bị cắt với f=11. Cũng không nên lấy max=20, vì nhảy quá xa có thể mở nhiều nhánh hơn cần thiết.
+There is no point trying bound=11 if no pruned node had f=11. Nor should we jump to max=20, as jumping too far can expand more branches than necessary.
 
-Với bài có trọng số hành động không đồng nhất hoặc chi phí số thực, cách **bound+1** có thể rất lãng phí, thậm chí không khớp các mốc chi phí hợp lệ.
+With non-uniform action weights or real-valued costs, stepping by **bound+1** can be very wasteful or even miss valid cost milestones.
 
-### Ngưỡng phải tăng thật sự
+### The threshold must strictly increase
 
-Một nút chỉ trả về giá trị f khi **f>bound**, nên nextBound hợp lệ nếu hữu hạn phải **lớn hơn bound**. Nếu code cập nhật ra nextBound≤bound, lỗi logic có thể khiến vòng ngoài chạy mãi.
+A node returns an f value only when **f>bound**, so a finite valid nextBound must be **strictly greater than bound**. If buggy code produces nextBound≤bound, the outer loop can spin forever.
 
-### Không phải lúc nào cũng tăng 1 hoặc 2
+### It does not always increase by 1 or 2
 
-Trong 8-puzzle dùng Manhattan, có cấu trúc chẵn lẻ khiến các ngưỡng thường tăng 2. Nhưng với bài khác, các ngưỡng có thể 4,5,9,12.5,... IDA* dựa trên **giá trị f thực tế**, không dựa trên một bước nhảy cố định.
+In the 8-puzzle with Manhattan, parity structure causes thresholds to typically increase by 2. Yet in other problems, thresholds can be 4, 5, 9, 12.5, ... IDA* follows **actual f values**, not a fixed increment.
 
-## 6. Ví dụ contour thực tế với 8-puzzle
+## 6. Concrete contour example with the 8-puzzle
 
-Xét trạng thái:
+Consider state:
 
 ~~~text
 1 6 2
 4 5 3
 7 8 0
 
-Ma hoa: 162453780
-Goal:   123456780
+Encoding: 162453780
+Goal:     123456780
 ~~~
 
-Manhattan ban đầu **h(start)=4**, nhưng đường giải tối ưu cần **8 bước**.
+Initial Manhattan is **h(start)=4**, yet the optimal solution requires **8 steps**.
 
-Kết quả IDA*:
+IDA* trace:
 
 ~~~text
-Contour 1: bound=4, khong tim duoc goal
-Contour 2: bound=6, khong tim duoc goal
-Contour 3: bound=8, tim duoc goal
+Contour 1: bound=4, goal not found
+Contour 2: bound=6, goal not found
+Contour 3: bound=8, goal found
 
-Moves cua o trong: L U U R D L D R
+Blank moves: L U U R D L D R
 ~~~
 
-Chuỗi liền **LUURDLDR** đưa đúng trạng thái đầu đến goal và dài 8 bước.
+The compact sequence **LUURDLDR** transforms the start state into the goal in 8 steps.
 
-Dòng output minh họa:
+Illustrative output line:
 
 ~~~text
 Iterative contours: steps=8, path=LUURDLDR, bounds=[4, 6, 8]
 ~~~
 
-Dù phải duyệt lại các nhánh ở bound=6 và bound=8, thuật toán không giữ toàn bộ những trạng thái đã mở ở bound=4 trong bộ nhớ.
+Even though branches are re-explored at bound=6 and bound=8, the algorithm does not keep all states expanded at bound=4 in memory.
 
-Đây chính là **đánh đổi giữa RAM và thời gian**: duyệt lặp nhiều hơn để không cần frontier rộng của A*.
+This is the **RAM-vs-time trade-off**: more re-traversal in exchange for avoiding A*'s wide frontier.
 
-## 7. Manhattan distance cho 8-puzzle
+## 7. Manhattan distance for the 8-puzzle
 
-Biểu diễn board bằng chuỗi dài 9, ký tự '0' là ô trống. Goal là:
+Represent the board as a 9-character string, with `'0'` as the blank. The goal is:
 
 ~~~text
-Vi tri chi so 0-based:
+0-based indices:
 0 1 2
 3 4 5
 6 7 8
@@ -229,165 +229,165 @@ Goal:
 7 8 0
 ~~~
 
-Mỗi quân số t trong 1..8 có vị trí đích **target=t−1**.
+Each numbered tile t in 1..8 has target position **target=t−1**.
 
-Nếu quân đang ở chỉ số i:
+If the tile is at index i:
 
-- Hàng hiện tại: i/3.
-- Cột hiện tại: i%3.
-- Hàng đích: (t−1)/3.
-- Cột đích: (t−1)%3.
+- Current row: i/3.
+- Current column: i%3.
+- Target row: (t−1)/3.
+- Target column: (t−1)%3.
 
-Khoảng cách quân t:
+Distance of tile t:
 
-**|i/3−(t−1)/3| + |i%3−(t−1)%3|**, dùng chia nguyên ở các hàng/cột.
+**|i/3−(t−1)/3| + |i%3−(t−1)%3|**, using integer division for row/col.
 
-Heuristic của board:
+Board heuristic:
 
-**h(board)=Σ Manhattan(t)**, cộng trên t=1..8.
+**h(board)=Σ Manhattan(t)**, summed over t=1..8.
 
-### Chứng minh admissible
+### Proof of admissibility
 
-Mỗi thao tác di chuyển ô trống chỉ dịch **một quân số đúng một ô**. Để mọi quân về vị trí đích, số bước thực tế không thể ít hơn tổng số bước cần dịch từng quân theo Manhattan. Vì thế:
+Each blank move shifts **a single numbered tile by one cell**. For every tile to reach its target position, the actual step count cannot be less than the sum of Manhattan shifts across tiles. Hence:
 
-**h(board)≤số bước tối ưu còn lại**.
+**h(board)≤optimal remaining steps**.
 
-### Chứng minh consistent
+### Proof of consistency
 
-Một thao tác cost1 chỉ thay đổi vị trí một quân số một ô; Manhattan của quân ấy thay đổi đúng 1, các quân khác không đổi.
+A cost-1 move changes the position of only one numbered tile by one cell; that tile's Manhattan distance changes by exactly 1, and all other tiles are unchanged.
 
-Vậy h(current)≤1+h(next). Điều này giúp f không giảm dọc đường.
+Thus h(current)≤1+h(next). This keeps f non-decreasing along paths.
 
-### Tại sao không tính quân 0?
+### Why exclude tile 0?
 
-Mỗi thao tác đồng thời đổi vị trí 0 và một quân số. Nếu cộng cả Manhattan của 0, có thể đếm chồng cùng một thao tác và đánh giá quá cao số bước còn lại. Công thức chuẩn cho 8-puzzle **không tính ô trống**.
+Every move simultaneously swaps 0 and a numbered tile. Including 0's Manhattan distance could double-count the same move and overestimate remaining steps. The standard 8-puzzle formula **excludes the blank**.
 
-## 8. Cắt chu trình và lưu đường đi hiện tại
+## 8. Cycle pruning and storing the current path
 
-Các thao tác R,L và D,U là những cặp đối nghịch. Đi R rồi L khi hợp lệ thường quay lại đúng board ban đầu, mất thêm 2 bước mà không có ích.
+Moves R, L and D, U are inverse pairs. Doing R then L when valid returns to the exact same board, wasting 2 steps.
 
-IDA* có thể cắt:
+IDA* can prune:
 
-- **Bước đi ngược ngay lập tức**: nếu vừa R thì không thử L; vừa D thì không thử U.
-- **Bất kỳ trạng thái đã xuất hiện trên đường DFS hiện tại**: lưu bằng HashSet **onPath**.
+- **Immediate inverse moves**: if the last move was R, skip L; if D, skip U.
+- **Any state already present on the current DFS path**: tracked via a HashSet **onPath**.
 
-Vì tất cả thao tác trong 8-puzzle có cost dương, một đường đi tối ưu không cần lặp trạng thái. Bỏ vòng lặp trở lại cùng board là an toàn.
+Because all actions in the 8-puzzle have positive cost, an optimal path never needs to repeat a state. Eliminating loops back to the same board is safe.
 
-### Phân biệt onPath với visited toàn cục
+### Distinguishing onPath from global visited
 
-**onPath** chỉ chứa trạng thái từ gốc tới nút hiện tại. Khi một nhánh kết thúc, phải xóa state khỏi onPath để những nhánh khác có thể thử lại.
+**onPath** holds only states from the root to the current node. When a branch finishes, its state must be removed from onPath so other branches can still visit it.
 
-Một **visited global** giữ mọi state qua các contour rồi chặn chúng vô điều kiện là sai: contour mới cho phép những phần cây bị cắt trong contour trước; cùng state có thể được tới bằng một đường ngắn hơn.
+A **global visited** retaining states across contours and blocking them unconditionally is wrong: new contours allow parts of the tree cut off in earlier contours, and the same state may be reached along a shorter path.
 
-Nếu muốn dùng bảng transposition để tiết kiệm thời gian, phải quản lý g tốt nhất, ngưỡng và điều kiện cắt nhánh một cách có chứng minh. Bản đơn giản chỉ dùng onPath, giữ đúng mục tiêu bộ nhớ thấp.
+If using a transposition table to save time, best g, thresholds, and pruning conditions must be managed with a proof. The simple version uses only `onPath`, preserving the low-memory goal.
 
-### Memory thực tế
+### Practical memory
 
-Bản DFS lưu:
+The DFS version stores:
 
-- Board hiện tại.
-- Stack đệ quy theo độ sâu d.
-- Chuỗi thao tác hiện tại.
-- onPath tối đa O(d) trạng thái.
-- Một ít mảng hướng và danh sách bound.
+- Current board.
+- Recursion stack up to depth d.
+- Current move sequence.
+- `onPath` with at most O(d) states.
+- A few direction arrays and the bound list.
 
-Vì board 8-puzzle có kích thước cố định, bộ nhớ tìm kiếm **O(d)** theo độ sâu, không phải O(số trạng thái đã từng mở).
+Because the 8-puzzle board has fixed size, search memory is **O(d)** in depth, not O(total expanded states).
 
-## 9. Khi nào IDA* cho lời giải tối ưu?
+## 9. When does IDA* yield an optimal solution?
 
-Giả sử:
+Assume:
 
-1. Không gian trạng thái hữu hạn hoặc có điều kiện kết thúc thích hợp.
-2. Chi phí hành động **dương**, hoặc các vòng cost0 được xử lý an toàn.
-3. Heuristic admissible và h(goal)=0.
-4. DFS xét mọi hành động hợp lệ không bị pruning sai.
-5. Bound được tăng từ h(start) theo **minimum f vượt ngưỡng**.
-6. Việc loại chu trình không xóa mất một đường tối ưu.
+1. Finite state space or appropriate termination condition.
+2. **Positive** action costs, or cost-0 cycles handled safely.
+3. Admissible heuristic and h(goal)=0.
+4. DFS explores all valid actions without invalid pruning.
+5. Bound increases from h(start) by the **minimum f exceeding the threshold**.
+6. Cycle elimination never discards an optimal path.
 
-Khi f(n)>bound, mọi lời giải qua n có cost ít nhất f(n)>bound; do đó cắt an toàn.
+When f(n)>bound, every solution through n costs at least f(n)>bound; hence pruning is safe.
 
-Gọi C* là chi phí tối ưu. Trên một đường tối ưu, tại mọi nút n, g(n)+h(n)≤C*. Vì vậy khi bound=C*, toàn bộ đường tối ưu được phép duyệt.
+Let C* be the optimal cost. On an optimal path, at every node n, g(n)+h(n)≤C*. Thus when bound=C*, the entire optimal path is permitted to be explored.
 
-Với bound<C*, không thể có một đích chi phí ≤bound, vì h(goal)=0. Tăng các ngưỡng đúng thứ tự không nhảy qua C*; contour đầu tìm được đích sẽ cho lời giải tối ưu.
+For bound<C*, no goal with cost ≤bound can exist, since h(goal)=0. Advancing thresholds in order never skips over C*; the first contour finding a goal returns an optimal solution.
 
-Trong 8-puzzle, mỗi bước cost1, Manhattan admissible/consistent và số trạng thái hữu hạn. Vì vậy code ví dụ trả **số bước tối thiểu** cho mọi board giải được.
+In the 8-puzzle, each step costs 1, Manhattan is admissible/consistent, and states are finite. Hence the sample code returns the **minimum step count** for every solvable board.
 
-### Những trường hợp không được khẳng định tương tự
+### Cases where the same cannot be claimed
 
-Nếu có chi phí âm và chu trình âm, tối ưu có thể không hữu hạn. Nếu heuristic overestimate, ta có thể cắt nhầm đường tốt nhất. Với graph vô hạn hoặc hành động cost0 tạo vòng, cần phân tích tính kết thúc riêng.
+With negative costs and negative cycles, the optimum may not be finite. If the heuristic overestimates, the best path may be pruned wrongly. With infinite graphs or cost-0 cycles, termination requires separate analysis.
 
-**IDA* không thay thế Bellman–Ford** cho bài đường đi ngắn nhất có chu trình âm.
+**IDA* does not replace Bellman–Ford** for shortest paths with negative cycles.
 
-## 10. Complexity: thời gian có thể tốn, RAM tương đối nhỏ
+## 10. Complexity: time can be high, RAM is relatively small
 
-Gọi b là hệ số phân nhánh hiệu dụng, d là độ sâu lời giải tối ưu với cost1.
+Let b be the effective branching factor and d be the optimal solution depth with cost 1.
 
-Trong một contour, DFS có thể xét nhiều nút ở các độ sâu lên tới d hoặc các độ sâu do bound cho phép. Với branching cao, số nút có thể **tăng theo cấp số mũ**.
+In one contour, DFS can examine many nodes at depths up to d or as permitted by the bound. With high branching, node counts can **grow exponentially**.
 
-Tổng thời gian IDA* là:
+Total IDA* time is:
 
 **T = Σ N(boundᵢ)**,
 
-trong đó N(boundᵢ) là số nút được xử lý ở contour thứ i.
+where N(boundᵢ) is the number of nodes processed in contour i.
 
-Không nên tuyên bố IDA* có thời gian O(d), chỉ vì bộ nhớ là O(d). Số contour và việc **xét lại cùng các nhánh** có thể khiến thời gian rất lớn nếu heuristic yếu.
+Never claim IDA* runs in O(d) time just because its memory is O(d). Multiple contours and **re-visiting the same branches** can make runtime very large when the heuristic is weak.
 
-### Bộ nhớ
+### Memory
 
-Một DFS không lưu global visited có bộ nhớ theo số trạng thái trên stack hiện tại: **O(d)** trạng thái, cộng chi phí lưu mỗi state và bảng heuristic cố định.
+DFS without global visited uses memory proportional to the current stack of states: **O(d)** states, plus per-state storage and fixed heuristic tables.
 
-A* với open/closed có thể cần giữ một số lượng trạng thái rất lớn, trong tình huống xấu tăng theo cấp số mũ. Đó là lý do IDA* hấp dẫn khi **RAM ít**.
+A* with open/closed may need to store vast numbers of states, growing exponentially in the worst case. That is why IDA* is attractive when **RAM is scarce**.
 
-### Java và kích thước object
+### Java and object overhead
 
-HashSet<String> tạo thêm đối tượng String và cấu trúc hash. O(d) không có nghĩa chính xác d byte. Với bài cực sâu, stack đệ quy có thể vượt giới hạn JVM. Demo 8-puzzle 3×3 phù hợp với recursion; trên bài lớn nên cân nhắc DFS stack tường minh.
+`HashSet<String>` allocates String objects and hash entries. O(d) does not mean literally d bytes. On extremely deep problems, the recursion stack can overflow the JVM limit. The 3×3 8-puzzle demo suits recursion; on large problems consider iterative DFS with an explicit stack.
 
-### Khi nào A* thực tế nhanh hơn?
+### When is A* faster in practice?
 
-Nếu RAM đủ, A* thường tận dụng bestG để tránh mở lại nhiều trạng thái, có thể nhanh hơn IDA*. Bài toán có rất nhiều nhánh nhưng heuristic yếu thường làm IDA* phải duyệt lặp nhiều contour.
+When RAM is sufficient, A* uses bestG to avoid re-expanding states and can outperform IDA*. Problems with high branching and weak heuristics often force IDA* through many repeated contours.
 
-Không có thuật toán thắng mọi đầu vào: **cấu trúc state space, heuristic, RAM và mục tiêu** quyết định cách chọn.
+No algorithm wins on all inputs: **state-space structure, heuristic, RAM, and objective** dictate the choice.
 
-## 11. Chọn heuristic mạnh hơn
+## 11. Choosing stronger heuristics
 
-Heuristic càng gần chi phí thật mà vẫn không overestimate thì càng có cơ hội cắt được nhiều nút.
+The closer a heuristic gets to true cost without overestimating, the more nodes it can prune.
 
 ### h=0
 
-IDA* với h=0 gần IDDFS theo g/depth trên bài cost1. Bộ nhớ thấp nhưng không hướng được DFS về đích.
+IDA* with h=0 behaves close to IDDFS by g/depth on cost-1 problems. Memory stays low, yet DFS gets no direction toward the goal.
 
 ### Misplaced tiles
 
-Đếm quân số 1..8 đang sai vị trí. Heuristic này admissible nhưng khá yếu: một quân cách vị trí đích 3 ô vẫn chỉ đóng góp 1.
+Counts tiles 1..8 out of place. Admissible yet fairly weak: a tile 3 cells from its target still contributes only 1.
 
 ### Manhattan
 
-Tổng dịch chuyển tối thiểu theo hàng/cột của các quân. Admissible, consistent và rẻ để tính. Thường hiệu quả hơn misplaced tiles.
+Sum of minimum row/column shifts across tiles. Admissible, consistent, and cheap to compute. Usually outperforms misplaced tiles.
 
-### Linear conflict và pattern database
+### Linear conflict and pattern databases
 
-Linear conflict xét xung đột vị trí tương đối của các quân trong cùng hàng/cột. Pattern database tiền xử lý khoảng cách cho các tập con quân để có heuristic mạnh hơn.
+Linear conflict accounts for relative position conflicts among tiles in the same row/column. Pattern databases precompute exact distances for tile subsets for stronger heuristics.
 
-Cần chú ý:
+Note:
 
-- **max(h1,h2)** của hai heuristic admissible vẫn admissible.
-- **h1+h2** không tự động admissible vì có thể đếm trùng chi phí.
-- Các pattern database có thể cộng khi cách chia pattern/cost bảo đảm không đếm trùng.
-- Heuristic lớn hơn có thể giảm số node duyệt nhưng **tốn thời gian tính** hoặc **tốn RAM cho bảng**.
+- **max(h1,h2)** of two admissible heuristics remains admissible.
+- **h1+h2** is not automatically admissible because costs may be double-counted.
+- Pattern databases can be summed when pattern/cost partitioning guarantees disjointness.
+- A larger heuristic can reduce expanded nodes yet **cost computation time** or **table RAM**.
 
-Một pattern database quá lớn có thể làm giảm ưu thế tiết kiệm bộ nhớ của IDA*.
+An overly large pattern database can erode IDA*'s memory advantage.
 
-## 12. Kiểm tra board 8-puzzle có giải được không?
+## 12. Checking whether an 8-puzzle board is solvable
 
-Không phải mọi hoán vị 0..8 trên bảng 3×3 đều có thể biến thành goal.
+Not every permutation of 0..8 on a 3×3 board can be transformed into the goal.
 
-Với **chiều rộng lẻ 3**, bỏ ô trống 0 ra khỏi dãy, đếm số **nghịch thế**:
+For **odd width 3**, omit the blank 0 from the sequence and count **inversions**:
 
-**inversions = số cặp i<j có tile[i]>tile[j], đều khác 0**.
+**inversions = number of pairs i<j with tile[i]>tile[j], both nonzero**.
 
-Board solvable tới goal 123456780 khi và chỉ khi **inversions chẵn**.
+A board is solvable to goal 123456780 if and only if **inversions is even**.
 
-Ví dụ:
+Example:
 
 ~~~text
 Goal:
@@ -403,31 +403,31 @@ Bad board:
 Inversions = 1, UNSOLVABLE.
 ~~~
 
-Board thứ hai mã hóa **123456870**. Không nên chạy IDA* mãi để chứng minh vô nghiệm khi đã có một bất biến parity đơn giản.
+The second board encodes **123456870**. Do not run IDA* indefinitely trying to prove unsolvability when a simple parity invariant already settles it.
 
-**Cảnh báo:** trên 15-puzzle 4×4, parity còn phụ thuộc vị trí **hàng của ô trống tính từ dưới**. Không sử dụng nguyên quy tắc “inversions chẵn” của 3×3 cho mọi kích thước bảng.
+**Warning:** on the 4×4 15-puzzle, parity also depends on the **blank's row from the bottom**. Do not apply the 3×3 "even inversions" rule unchanged to every board size.
 
-### Input hợp lệ khác với input solvable
+### Valid input vs. solvable input
 
-Một chuỗi có ký tự lặp, thiếu quân, độ dài khác 9 là **input không hợp lệ** và nên ném IllegalArgumentException. Một chuỗi đúng 9 quân nhưng parity lẻ là **trạng thái hợp lệ nhưng vô nghiệm**.
+A string with duplicate digits, missing tiles, or length ≠ 9 is **invalid input** and should throw IllegalArgumentException. A string with all 9 distinct tiles yet odd parity is a **valid but unsolvable state**.
 
-Hai trường hợp này không nên trả cùng một loại lỗi.
+These two cases should not produce the same error type.
 
-## 13. Java 17+ độc lập: IDA* giải 8-puzzle
+## 13. Standalone Java 17+: IDA* solving the 8-puzzle
 
-Chương trình nhận board dưới dạng chuỗi 9 ký tự '0'..'8', mỗi quân xuất hiện đúng một lần. Blank là số 0, goal cố định **123456780**.
+The program accepts a board as a 9-character string `'0'..'8'`, each tile appearing once. Blank is 0, fixed goal **123456780**.
 
-Nó sử dụng:
+It uses:
 
 - Manhattan distance.
-- Tìm kiếm DFS theo f-bound.
-- Ngưỡng kế tiếp bằng min f vượt bound.
-- Swap và swap ngược trên char[].
-- Bỏ move ngược ngay và onPath HashSet.
-- Chuỗi **R,D,L,U** biểu thị hướng **ô trống** di chuyển.
-- In dãy bounds của từng lượt, giúp quan sát duyệt lặp.
+- f-bounded DFS.
+- Next threshold as min f exceeding bound.
+- In-place swap and reverse swap on `char[]`.
+- Skipping immediate inverse move plus `onPath` HashSet.
+- String of **R,D,L,U** representing directions the **blank** moves.
+- Printing the sequence of bounds per pass to observe iterative deepening.
 
-**Lưu tên tệp: IdaStarEightPuzzleDemo.java**
+**Save as file: IdaStarEightPuzzleDemo.java**
 
 ~~~java
 import java.util.ArrayList;
@@ -607,14 +607,14 @@ public class IdaStarEightPuzzleDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac -encoding UTF-8 IdaStarEightPuzzleDemo.java
 java IdaStarEightPuzzleDemo
 ~~~
 
-**Đầu ra dự kiến chính xác:**
+**Exact expected output:**
 
 ~~~text
 Solved: steps=0, path=(empty), bounds=[0]
@@ -627,35 +627,35 @@ Another four: steps=4, path=LURD, bounds=[4]
 Parity impossible: UNSOLVABLE
 ~~~
 
-### Từng phần code làm gì?
+### What does each part of the code do?
 
-**Validation:** Kiểm tra độ dài và mỗi quân 0..8 xuất hiện đúng một lần. Tránh việc một board sai dữ liệu bị nhận là trạng thái vô nghiệm bình thường.
+**Validation:** checks length and that every digit 0..8 appears once. Prevents malformed boards from being misclassified as ordinary unsolvable states.
 
-**Manhattan:** Với tile=t, target=t−1; bỏ qua quân 0. Manhattan bằng 0 khi và chỉ khi board đúng goal.
+**Manhattan:** for tile=t, target=t−1; skips tile 0. Manhattan equals 0 if and only if the board matches the goal.
 
-**search:** Nếu f vượt bound, trả f. Nếu h=0, trả FOUND. Nếu không, duyệt tối đa bốn thao tác trượt hợp lệ, rồi tìm minimum f bị cắt.
+**search:** if f exceeds bound, returns f. If h=0, returns FOUND. Otherwise tries up to four valid slides and computes the minimum pruned f.
 
-**Swap và phục hồi:** Từ board hiện tại, swap blank với ô kề để mở rộng. Sau nhánh thất bại, swap ngược. Ngay cả khi tìm thấy lời giải, code cũng swap ngược trên quá trình trả về nhưng **giữ nguyên chuỗi moves thắng**.
+**Swap and restore:** from the current board, swaps blank with an adjacent cell to expand. After a failed branch, swaps back. Even when a solution is found, the code swaps back while unwinding **while preserving the winning moves string**.
 
-**onPath:** Nếu một successor đã nằm trên đường hiện tại, không gọi DFS cho nó. Khi quay lui phải remove state của nhánh vừa đi, nếu không các contour hoặc nhánh khác sẽ bị cấm sai.
+**onPath:** if a successor is already on the current path, skips recursing on it. On backtrack, must remove the branch's state, or other contours/branches will be wrongly blocked.
 
-**Không xóa moves khi FOUND:** Các ký tự đường thắng phải tồn tại trong StringBuilder sau khi các lời gọi quay lui kết thúc.
+**Do not erase moves on FOUND:** winning path characters must remain in `StringBuilder` after recursive calls unwind.
 
-**Threshold sequence:** solve bắt đầu bound=h(start), gọi search, thêm ngưỡng mới từ min f bị cắt nếu chưa thấy goal. Danh sách bounds được in chỉ để minh họa.
+**Threshold sequence:** `solve` starts bound=h(start), calls `search`, and sets the new threshold from the minimum pruned f if the goal was not found. The `bounds` list is printed purely for illustration.
 
-### Hạn chế của chương trình
+### Limitations of the program
 
-- Chỉ áp dụng cho **8-puzzle 3×3**, không tự mở rộng logic parity sang 15-puzzle.
-- Mỗi thao tác cost1.
-- DFS dùng recursion; với những bài có độ sâu rất lớn cần xem xét stack JVM.
-- onPath lưu String nên có overhead; biểu diễn state bằng mã số bit/long có thể nhanh hơn khi tối ưu.
-- Chương trình là demo thuật toán, không cung cấp giao diện stdin hoặc visualizer cho mọi input.
+- Applies only to the **3×3 8-puzzle**; does not generalize parity logic to the 15-puzzle.
+- Every move costs 1.
+- DFS uses recursion; for very deep problems consider JVM stack limits.
+- `onPath` stores Strings, incurring overhead; bit-packed/long state encodings can be faster when optimizing.
+- The program is an algorithmic demo and provides no stdin UI or visualizer for arbitrary inputs.
 
-## 14. Kiểm thử độc lập bằng BFS
+## 14. Independent testing with BFS
 
-Không nên chỉ chạy các ví dụ rồi kết luận IDA* tối ưu. Với 8-puzzle nhỏ, một **BFS từ goal** có thể làm oracle độc lập.
+Do not just run examples and conclude IDA* is optimal. For small 8-puzzle instances, **BFS from the goal** can act as an independent oracle.
 
-BFS xây khoảng cách theo số bước:
+BFS builds step-count distances:
 
 ~~~text
 queue = [GOAL]
@@ -669,198 +669,198 @@ while queue not empty:
             push_back(queue, nextState)
 ~~~
 
-Vì mọi hành động trượt có cost1 và các thao tác có thể đảo ngược, BFS từ goal cho **độ dài lời giải tối ưu** của các state đạt được.
+Because all slide actions cost 1 and are reversible, BFS from the goal gives the **optimal solution length** of reachable states.
 
-Có thể chỉ BFS tới độ sâu 14 để tạo **nhiều nghìn trạng thái** đủ kiểm chứng mà không cần liệt kê toàn bộ 9! cấu hình.
+Running BFS only up to depth 14 generates **several thousand states** sufficient for verification without enumerating all 9! configurations.
 
-Với mỗi state thử:
+For each tested state:
 
-1. Chạy IDA* và kiểm tra **solvable=true**.
-2. So **moves.length = dist_BFS(state)**.
-3. Áp dụng từng chữ R,D,L,U theo luật di chuyển ô trống, xác minh không có bước ra ngoài bảng.
-4. Xác minh board cuối **đúng goal**.
-5. Xác minh ngưỡng đầu bằng Manhattan start.
-6. Xác minh các ngưỡng **tăng nghiêm ngặt** và ngưỡng cuối bằng chi phí tối ưu.
-7. Với board parity lẻ, phải trả **UNSOLVABLE**.
+1. Run IDA* and verify **solvable=true**.
+2. Compare **moves.length = dist_BFS(state)**.
+3. Apply each letter R,D,L,U following blank movement rules, verifying no step leaves the board.
+4. Verify the final board **equals goal**.
+5. Verify the first threshold equals start's Manhattan distance.
+6. Verify thresholds **strictly increase** and the last threshold equals optimal cost.
+7. For odd-parity boards, must return **UNSOLVABLE**.
 
-### Vì sao BFS là oracle tốt?
+### Why is BFS a good oracle?
 
-BFS không dùng heuristic, không dùng f-bound và không cần tính next threshold. Nếu code IDA* có lỗi về swap, path, ngưỡng hoặc cắt nhánh, BFS có khả năng phát hiện qua độ dài lời giải hoặc trạng thái cuối.
+BFS uses no heuristic, no f-bound, and no next-threshold calculation. If IDA* code has bugs in swapping, path tracking, thresholds, or pruning, BFS can expose them via solution length or final board state.
 
-### Scramble không phải đáp án tối ưu
+### Scramble count is not the optimal answer
 
-Nếu từ goal thực hiện 20 bước trượt ngẫu nhiên, board tạo ra có thể chỉ cách goal 4 bước do nhiều thao tác quay lại. Không được lấy số bước scramble làm ground truth của đường ngắn nhất. Phải dùng BFS hoặc một thuật toán tham chiếu đúng.
+If 20 random slides are applied from the goal, the resulting board may be only 4 steps away due to backtracking moves. Never treat scramble length as ground truth for shortest path length. Use BFS or a proper reference algorithm.
 
-### Kiểm tra trạng thái chưa gặp trong BFS giới hạn
+### Checking unseen states in depth-limited BFS
 
-Nếu một state không nằm trong bảng BFS tới độ sâu 14, chỉ có thể kết luận **BFS giới hạn chưa biết khoảng cách**, không được coi đó là UNSOLVABLE. Cần BFS sâu hơn, thử oracle khác hoặc dùng invariant parity để chứng minh không giải được.
+If a state does not appear in the BFS table up to depth 14, one can only conclude **depth-limited BFS does not know the distance**, never that it is UNSOLVABLE. Run deeper BFS, use another oracle, or use the parity invariant to prove unsolvability.
 
-## 15. Những tối ưu có thể thêm
+## 15. Possible optimizations
 
 ### Move ordering
 
-Thử trước successor có h nhỏ hơn có thể giúp tìm goal sớm khi contour đủ lớn, nhất là trong bài có nhiều hướng đi. Nhưng việc tính h và sort các successor cũng có chi phí, nên cần benchmark.
+Trying successors with smaller h first can find the goal sooner once the contour is large enough, especially with high branching. Yet computing h and sorting successors also costs time, so benchmark it.
 
-**Thứ tự duyệt không thay đổi tập lời giải hợp lệ** nếu vẫn xét đầy đủ các hành động được phép và pruning vẫn an toàn. Đường thắng có thể khác khi có nhiều lời giải tối ưu cùng độ dài.
+**Traversal order does not change the valid solution set** as long as all allowed actions are checked and pruning remains safe. The winning path may differ when multiple optimal solutions tie in length.
 
 ### Incremental Manhattan
 
-Thay vì tính Manhattan từ đầu cho mọi trạng thái, cập nhật delta h khi chỉ một quân số trượt một ô:
+Instead of recomputing Manhattan from scratch for every state, update delta h when a single tile slides one cell:
 
 **h(next)=h(current)−oldDistance(tile)+newDistance(tile)**.
 
-Với 8-puzzle chỉ có 9 ô nên lợi ích nhỏ; ở puzzle lớn, cách cập nhật tăng/giảm có thể tiết kiệm nhiều phép toán.
+With only 9 cells in the 8-puzzle the gain is minor; in larger puzzles, incremental updates save substantial work.
 
-### Pattern database
+### Pattern databases
 
-Tiền xử lý khoảng cách tối ưu trên các nhóm quân số; kết hợp có chứng minh để tạo heuristic admissible mạnh hơn. Điều này có thể giảm số node duyệt đáng kể nhưng tốn RAM cho bảng.
+Precompute optimal distances for subsets of tiles; combine with proofs to form stronger admissible heuristics. This can sharply reduce expanded nodes at the expense of table RAM.
 
-### Transposition table có giới hạn
+### Bounded transposition table
 
-Một cache nhỏ có thể ghi các state đã xử lý theo g và thông tin bound, giúp giảm trùng lặp trong contour. Tuy nhiên, cần quy tắc đúng về **đường đi, ngưỡng và trạng thái**. Không được lưu visited vĩnh viễn rồi cấm mọi lần mở lại.
+A small cache can store processed states by g and bound info, reducing duplicates within a contour. However, proper rules on **paths, thresholds, and states** are required. Never store a permanent visited flag that blocks all future revisits.
 
-### Tránh recursion quá sâu
+### Avoiding deep recursion
 
-Dùng stack tường minh với trường state/blank/g/next-action và undo information khi lời giải có thể rất sâu. Stack tường minh vẫn có O(d) bộ nhớ nhưng tránh lỗi giới hạn recursion của Java.
+Use an explicit stack with state/blank/g/next-action fields and undo info when solutions can be very deep. An explicit stack still uses O(d) memory while avoiding Java recursion limits.
 
-## 16. Mở rộng sang chi phí không đồng nhất
+## 16. Extending to non-uniform costs
 
-IDA* tổng quát không chỉ áp dụng khi mỗi bước cost1.
+General IDA* is not restricted to cost-1 steps.
 
-Nếu cost giữa n và n' là c(n,n')≥0:
+If the cost between n and n' is c(n,n')≥0:
 
 **g(n')=g(n)+c(n,n')**.
 
-Heuristic h phải là cận dưới của **tổng cost còn lại**, không phải mặc định số hành động.
+Heuristic h must lower-bound **total remaining cost**, not merely action count by default.
 
-Ví dụ một robot di chuyển qua ô thường cost1 và ô khó cost4. Manhattan nhân chi phí di chuyển **thấp nhất hợp lệ** có thể là một heuristic admissible nếu mọi dịch chuyển cần trả ít nhất cost1. Nhưng các thao tác rẽ, trượt xa hoặc teleporter có thể làm công thức ấy không còn đúng; phải xét mô hình thật.
+For example, a robot crosses regular cells at cost 1 and rough cells at cost 4. Manhattan multiplied by the **minimum valid move cost** can be an admissible heuristic if every move pays at least cost 1. However, turning costs, long slides, or teleporters can invalidate that formula; check the actual model.
 
-Nếu cost là số thực, nextBound có thể mang giá trị không nguyên. Không dùng bound+1 tùy tiện.
+If costs are floating-point/real numbers, nextBound can take non-integer values. Never step blindly by `bound+1`.
 
-### Zero-cost cycle và negative-cost cycle
+### Zero-cost cycles and negative-cost cycles
 
-Vòng cost0 không tăng g, nên có thể gây lặp vô hạn nếu không có kiểm soát trạng thái. Với graph hữu hạn, onPath giúp bỏ những chu trình trên đường hiện tại, nhưng điều kiện completeness vẫn cần phân tích rõ.
+Cost-0 cycles do not increase g, so they can cause infinite loops without state control. On finite graphs, `onPath` eliminates cycles on the current path, though completeness still needs careful analysis.
 
-Chu trình âm có thể làm tổng cost giảm không có cận dưới; IDA* tiêu chuẩn với giả thiết cost không âm không phù hợp. Nếu bài có negative cycle ảnh hưởng tới goal, đôi khi không tồn tại lời giải tối ưu hữu hạn.
+Negative cycles can decrease total cost without lower bound; standard IDA* assuming non-negative costs is unsuitable. If negative cycles can reach a goal, sometimes no finite optimal solution exists.
 
-## 17. Khi nào nên chọn IDA* thay vì A*?
+## 17. When to choose IDA* over A*?
 
-**Nên cân nhắc IDA*** nếu:
+**Consider IDA\*** when:
 
-- RAM thiếu để giữ open/closed.
-- Không gian trạng thái có successor sinh nhanh.
-- Heuristic admissible và khá mạnh.
-- Độ sâu lời giải không vượt mức stack/bộ nhớ hiện tại.
-- Chấp nhận mở lại trạng thái qua nhiều contour.
+- RAM is too tight to hold open/closed.
+- Successors can be generated quickly in the state space.
+- The heuristic is admissible and fairly strong.
+- Solution depth fits within stack/memory limits.
+- Re-expanding states across contours is acceptable.
 
-**Nên cân nhắc A*** nếu:
+**Consider A\*** when:
 
-- Có đủ RAM và ưu tiên thời gian.
-- Nhiều đường tới cùng một state, lưu bestG giúp giảm trùng lặp.
-- Heuristic hiệu quả, frontier vẫn ở mức quản lý được.
+- Sufficient RAM is available and runtime speed is prioritized.
+- Many paths reach the same state, where storing bestG reduces duplication.
+- The heuristic is effective and the frontier stays manageable.
 
-**Nên cân nhắc BFS** khi trạng thái nhỏ và mọi hành động cost1. **Dijkstra** phù hợp graph cost không âm khi không có heuristic phù hợp. **IDDFS** phù hợp khi cần tối ưu số bước nhưng không có heuristic hữu ích.
+**Consider BFS** when states are small and all actions cost 1. **Dijkstra** fits non-negative graphs without a suitable heuristic. **IDDFS** fits when minimizing steps without a useful heuristic.
 
-### So sánh độ phức tạp đúng cách
+### Comparing complexity properly
 
-Bậc bộ nhớ O(d) của IDA* nói về **đường DFS và dữ liệu phụ**. Thời gian phụ thuộc tổng số nút đã xét qua tất cả contour. A* có thể cần bộ nhớ lớn tỉ lệ số state trong open/closed.
+IDA*'s O(d) space bound refers to the **DFS path and auxiliary data**. Time depends on total nodes examined across all contours. A* can require memory proportional to the number of states in open/closed.
 
-Không nên viết một bảng “IDA* luôn O(b^d) thời gian, A* luôn O(b^d) bộ nhớ” mà không nói rõ assumptions; chi phí thực phụ thuộc branching, heuristic, duplicate states, cách lưu dữ liệu và điều kiện dừng.
+Do not write a table claiming "IDA* is always O(b^d) time, A* is always O(b^d) space" without stating assumptions; real cost depends on branching, heuristic quality, duplicate states, data structures, and stopping criteria.
 
-## 18. Những lỗi phổ biến
+## 18. Common mistakes
 
-1. **Cắt theo g mà không xét h** nhưng vẫn gọi đó là IDA*.
-2. **Không lặp lại DFS** sau khi contour đầu không có lời giải.
-3. **Tăng bound tùy ý**, bỏ qua giá trị min f đã vượt.
-4. **Lấy max f thay min f** làm ngưỡng mới.
-5. **Không trả giá trị f khi bị cắt**, khiến không xác định được contour sau.
-6. **Dùng heuristic overestimate** nhưng vẫn khẳng định tối ưu.
-7. **Tính Manhattan của quân 0**, đếm chồng thao tác.
-8. **Dùng target index bằng tile thay vì tile−1** trong goal 123456780.
-9. **Không kiểm tra move ra ngoài biên**, tạo trạng thái không hợp lệ.
-10. **Không phục hồi board sau DFS thất bại**, làm nhánh tiếp theo bắt đầu sai trạng thái.
-11. **Không xóa ký tự moves khi backtrack**, dẫn tới chuỗi thắng thừa bước.
-12. **Xóa luôn moves của đường thắng**, làm mất lời giải.
-13. **Không xóa onPath key sau backtrack**, cấm nhầm nhánh khác.
-14. **Giữ visited toàn cục qua mọi contour**, ngăn duyệt lại vùng cần thiết.
-15. **Không kiểm tra parity 8-puzzle**, duyệt lâu dù board vô nghiệm.
-16. **Dùng parity 3×3 cho 4×4**, phân loại solvability sai.
-17. **Đếm số bước scramble thành đáp án tối ưu**, dù scramble có thể đi vòng.
-18. **Chỉ kiểm tra moves dẫn tới goal mà không so độ dài tối ưu**.
-19. **Khẳng định IDA* luôn nhanh hơn A*** vì ít RAM.
-20. **Không tính overhead của HashSet/String** khi đánh giá Java memory.
-21. **Dùng recursive DFS rất sâu mà không quan tâm stack**.
-22. **Cộng hai heuristic admissible không chứng minh**, có thể overestimate.
-23. **Dùng heuristic số bước cho bài tối ưu cost khác nhau**, khiến đơn vị g/h không khớp.
-24. **Áp dụng nguyên IDA* cho graph có chu trình âm**, có thể không có optimum.
-25. **Không phân biệt onPath và global closed set**, làm pruning sai.
-26. **Không xét trường hợp start đã là goal**, bỏ lời giải độ dài 0.
-27. **Coi board hợp lệ nhưng parity lẻ như input sai cú pháp**, nhầm hai tình huống.
-28. **Cho rằng mọi trạng thái không được BFS độ sâu 14 thăm là vô nghiệm**, nhầm chưa khám phá với không đạt được.
+1. **Pruning by g without h** while still calling it IDA*.
+2. **Not repeating DFS** after the first contour finds no solution.
+3. **Increasing bound arbitrarily**, ignoring the minimum exceeded f.
+4. **Taking max f instead of min f** as the new threshold.
+5. **Failing to return f when pruned**, making the next contour undeterminable.
+6. **Using an overestimating heuristic** while still claiming optimality.
+7. **Including tile 0 in Manhattan**, double-counting moves.
+8. **Using target index equal to tile instead of tile−1** for goal 123456780.
+9. **Failing to check out-of-bounds moves**, generating invalid states.
+10. **Failing to restore the board after a failed DFS branch**, corrupting subsequent branches' start state.
+11. **Forgetting to remove characters from moves on backtrack**, leaving extra steps in the winning string.
+12. **Erasing moves of the winning path**, losing the solution.
+13. **Forgetting to remove the onPath key on backtrack**, wrongly blocking other branches.
+14. **Keeping a global visited set across all contours**, preventing needed re-exploration.
+15. **Not checking 8-puzzle parity**, wasting time on unsolvable boards.
+16. **Applying 3×3 parity to 4×4**, misclassifying solvability.
+17. **Counting scramble moves as the optimal answer**, even though scrambles can backtrack.
+18. **Checking only that moves reach the goal without comparing optimal length**.
+19. **Claiming IDA* is always faster than A\*** due to lower RAM.
+20. **Ignoring HashSet/String overhead** when assessing Java memory.
+21. **Using very deep recursive DFS without considering stack limits**.
+22. **Adding two admissible heuristics without a proof**, risking overestimation.
+23. **Using a step-count heuristic when optimizing differing costs**, mismatching units of g and h.
+24. **Applying standard IDA* to graphs with negative cycles**, where no optimum may exist.
+25. **Confusing onPath with a global closed set**, causing wrong pruning.
+26. **Not handling start already equal to goal**, missing 0-length solutions.
+27. **Treating valid odd-parity boards as syntax errors**, conflating two conditions.
+28. **Assuming any state unvisited by depth-14 BFS is unsolvable**, confusing unexplored with unreachable.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-**Câu 1.** IDA* sử dụng f nào?  
-**Đáp án:** f(n)=g(n)+h(n), với g là cost đã đi và h là cận dưới chi phí còn lại.
+**Question 1.** Which f does IDA* use?  
+**Answer:** f(n)=g(n)+h(n), where g is spent cost and h is a lower bound on remaining cost.
 
-**Câu 2.** IDA* khác IDDFS ở giới hạn nào?  
-**Đáp án:** IDDFS theo độ sâu/g, còn IDA* theo ngưỡng f=g+h.
+**Question 2.** How does IDA*'s limit differ from IDDFS?  
+**Answer:** IDDFS bounds by depth/g, whereas IDA* bounds by f=g+h.
 
-**Câu 3.** Trong một contour bound=10, node có f=12 xử lý thế nào?  
-**Đáp án:** Cắt nhánh và trả 12 làm ứng viên ngưỡng mới.
+**Question 3.** Within a contour with bound=10, how is a node with f=12 handled?  
+**Answer:** Prune the branch and return 12 as a candidate for the next threshold.
 
-**Câu 4.** Các giá trị vượt bound là 14,11,17. Ngưỡng sau?  
-**Đáp án:** 11.
+**Question 4.** Values exceeding bound are 14, 11, 17. What is the next threshold?  
+**Answer:** 11.
 
-**Câu 5.** Heuristic admissible là gì?  
-**Đáp án:** Không overestimate chi phí tối ưu còn lại.
+**Question 5.** What is an admissible heuristic?  
+**Answer:** One that never overestimates optimal remaining cost.
 
-**Câu 6.** Vì sao Manhattan 8-puzzle admissible?  
-**Đáp án:** Mỗi bước di chuyển đúng một quân số một ô; tổng số dịch chuyển không thể nhỏ hơn tổng Manhattan của các quân.
+**Question 6.** Why is 8-puzzle Manhattan admissible?  
+**Answer:** Each move shifts one numbered tile by one cell; total shifts cannot be less than the sum of Manhattan distances across tiles.
 
-**Câu 7.** IDA* và A* đánh đổi bộ nhớ ra sao?  
-**Đáp án:** IDA* giữ chủ yếu đường DFS; A* thường giữ frontier/bestG lớn hơn nhưng giảm duyệt lặp.
+**Question 7.** How do IDA* and A* trade off memory?  
+**Answer:** IDA* keeps mainly the DFS path; A* usually holds a larger frontier/bestG to reduce re-traversal.
 
-**Câu 8.** OnPath được xóa vào lúc nào?  
-**Đáp án:** Khi quay lui từ nhánh thất bại; nhờ đó các nhánh khác có thể gặp state ấy hợp lệ.
+**Question 8.** When is onPath cleared?  
+**Answer:** When backtracking from a failed branch, allowing other branches to visit that state legitimately.
 
-**Câu 9.** Trạng thái 162453780 có h ban đầu và lời giải dài bao nhiêu?  
-**Đáp án:** h=4, lời giải tối ưu dài 8 bước, các bound 4,6,8.
+**Question 9.** For state 162453780, what is its initial h and optimal solution length?  
+**Answer:** h=4, optimal solution length 8 steps, bounds 4, 6, 8.
 
-**Câu 10.** Bỏ h và đặt h=0 thì IDA* gần thuật toán nào?  
-**Đáp án:** IDDFS khi mỗi bước cost1.
+**Question 10.** Setting h=0 makes IDA* resemble which algorithm?  
+**Answer:** IDDFS when every step costs 1.
 
-**Câu 11.** Board 123456870 có giải được không?  
-**Đáp án:** Không, số nghịch thế lẻ trên puzzle 3×3 goal cố định.
+**Question 11.** Is board 123456870 solvable?  
+**Answer:** No, odd inversion count on the 3×3 puzzle with fixed goal.
 
-**Câu 12.** Có được cộng tùy ý hai heuristic admissible không?  
-**Đáp án:** Không, có thể đếm trùng; max của hai heuristic admissible vẫn admissible.
+**Question 12.** Can two admissible heuristics be summed arbitrarily?  
+**Answer:** No, that can double-count; max of two admissible heuristics remains admissible.
 
-**Câu 13.** Vì sao BFS là oracle tốt trên 8-puzzle?  
-**Đáp án:** Mọi bước cost1; BFS cho số bước tối ưu độc lập h và contour.
+**Question 13.** Why is BFS a good oracle on the 8-puzzle?  
+**Answer:** Every step costs 1; BFS gives optimal step counts independent of h and contours.
 
-**Câu 14.** IDA* có thể xử lý các cost không bằng nhau không?  
-**Đáp án:** Có nếu g cộng đúng cost, heuristic phù hợp và next bound theo f, không đơn giản bound+1.
+**Question 14.** Can IDA* handle non-uniform costs?  
+**Answer:** Yes, if g sums true costs, the heuristic matches, and the next bound follows f rather than simply bound+1.
 
-**Câu 15.** Khi nào không nên dùng recursion trong IDA*?  
-**Đáp án:** Khi đường đi có thể rất sâu, vượt khả năng stack của JVM.
+**Question 15.** When should recursion be avoided in IDA*?  
+**Answer:** When paths can be very deep, exceeding the JVM stack capacity.
 
-## 20. Tổng kết
+## 20. Summary
 
-**IDA* = DFS lặp theo ngưỡng f=g+h, không phải DFS theo một depth limit duy nhất.**
+**IDA* = repeated DFS bounded by f=g+h, not DFS with a single depth limit.**
 
-Một triển khai đúng nên:
+A correct implementation should:
 
-1. Xác định trạng thái, goal, thao tác và cost.
-2. Chọn heuristic admissible, ưu tiên consistent.
-3. Khởi tạo bound=h(start) nếu g(start)=0.
-4. DFS và **cắt khi f>bound**.
-5. Tìm **min f vượt bound** để làm ngưỡng kế tiếp.
-6. Hoàn nguyên board/path chính xác khi backtrack.
-7. Chặn chu trình trên đường hiện tại, tránh visited global sai.
-8. Trả lời giải đầu tiên khi contour đủ điều kiện tối ưu.
-9. Với 8-puzzle, dùng Manhattan không tính blank và parity để phát hiện vô nghiệm.
-10. QA bằng BFS độc lập, kiểm tra cả **độ dài tối ưu và chuỗi thao tác**.
-11. Chọn IDA* khi **RAM quan trọng hơn việc duyệt lặp**; so với A* nếu RAM đủ.
+1. Define state, goal, operations, and costs.
+2. Choose an admissible heuristic, preferably consistent.
+3. Initialize bound=h(start) when g(start)=0.
+4. Run DFS and **prune when f>bound**.
+5. Find **min f exceeding bound** as the next threshold.
+6. Restore board/path accurately on backtrack.
+7. Block cycles on the current path, avoiding faulty global visited sets.
+8. Return the first solution when the contour meets optimality conditions.
+9. For the 8-puzzle, use Manhattan excluding blank and check parity to detect unsolvability.
+10. QA with an independent BFS oracle, checking both **optimal length and action sequence**.
+11. Choose IDA* when **RAM matters more than recomputation**; compare with A* if RAM is ample.
 
-**Thông điệp quan trọng:** IDA* tiết kiệm bộ nhớ bằng cách *không giữ frontier toàn cục*, nhưng phải *quay lại xét nhiều trạng thái* ở các ngưỡng f tăng dần. Heuristic tốt quyết định mức độ hiệu quả của sự đánh đổi đó.
+**Key takeaway:** IDA* saves memory by *not holding a global frontier*, yet must *revisit many states* across increasing f thresholds. A strong heuristic determines how effective that trade-off becomes.

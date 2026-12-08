@@ -1,89 +1,89 @@
-# Xác thực webhook bằng HMAC hoặc chữ ký
+# Webhook Authentication with HMAC or Signatures
 
-Webhook là cách một hệ thống gửi thông báo sự kiện tới endpoint của hệ thống khác. Ví dụ, payment provider gửi `payment.succeeded`, dịch vụ giao hàng gửi `shipment.updated`, hoặc một hệ thống SaaS gọi callback khi tác vụ hoàn tất. Vì endpoint webhook thường nhận request qua mạng và từ một hệ thống bên ngoài, receiver phải xác minh nguồn gửi và tính toàn vẹn của nội dung trước khi thực hiện nghiệp vụ.
+A webhook is a mechanism for one system to send event notifications to an endpoint on another system. For example, a payment provider sends `payment.succeeded`, a shipping service sends `shipment.updated`, or a SaaS system invokes a callback when a task completes. Because webhook endpoints typically receive requests over the network from external systems, the receiver must verify the sender's origin and payload integrity before executing business logic.
 
-Hai cách phổ biến để xác thực webhook là **HMAC với shared secret** và **chữ ký số bất đối xứng**. Với HMAC, sender và receiver cùng giữ một secret và tính mã xác thực trên dữ liệu được quy định. Với chữ ký bất đối xứng, sender ký bằng private key còn receiver xác minh bằng public key. Cả hai cách đều giúp phát hiện payload bị sửa và request không có chữ ký hợp lệ; chúng không tự mã hóa payload, không tự ngăn replay và không thay thế authorization theo tenant/object.
+Two common approaches to webhook authentication are **HMAC with a shared secret** and **asymmetric digital signatures**. With HMAC, the sender and receiver share a secret and compute a message authentication code over the specified data. With asymmetric signatures, the sender signs with a private key and the receiver verifies with a public key. Both approaches detect modified payloads and requests lacking a valid signature; they do not encrypt payloads on their own, do not prevent replay on their own, and do not replace tenant/object-level authorization.
 
-Trong API Security, webhook cần được xử lý như một API endpoint có trust boundary riêng. Server phải xác minh chữ ký trên đúng dữ liệu đã nhận, kiểm tra timestamp/delivery ID, ánh xạ key tới đúng integration, xác thực event type và tenant, rồi mới lưu hoặc thực hiện side effect. Không được coi một JSON payload có trường `source: "trusted-provider"` là bằng chứng nguồn gửi.
+In API Security, a webhook must be handled as an API endpoint with its own trust boundary. The server must verify the signature over the exact data received, check the timestamp/delivery ID, map the key to the right integration, validate the event type and tenant, and only then persist or perform side effects. A JSON payload containing a field such as `source: "trusted-provider"` must never be treated as proof of sender origin.
 
-## 1. Webhook inbound và outbound
+## 1. Inbound and outbound webhooks
 
-Webhook có hai chiều với trách nhiệm bảo mật khác nhau:
+Webhooks operate in two directions with different security responsibilities:
 
-| Luồng | Ai gửi? | Ai xác minh chữ ký? | Mục tiêu chính |
+| Flow | Who sends? | Who verifies the signature? | Primary goal |
 |---|---|---|---|
-| Inbound webhook | Provider/đối tác gọi API của hệ thống | Hệ thống nhận | Chứng minh request đến từ sender được cấu hình và payload không bị sửa |
-| Outbound webhook | Hệ thống gửi event tới URL subscriber | Hệ thống nhận ở phía đối tác | Cho phép receiver xác minh event do hệ thống phát hành |
+| Inbound webhook | Provider/partner calls the system's API | Receiving system | Prove the request came from the configured sender and the payload was not modified |
+| Outbound webhook | The system sends events to a subscriber URL | Receiving system on the partner side | Allow the receiver to verify events issued by the system |
 
-Ví dụ inbound: Payment Provider gửi event thanh toán. Payment API cần xác minh chữ ký provider trước khi đánh dấu invoice là đã thanh toán.
+Inbound example: A Payment Provider sends a payment event. The Payment API needs to verify the provider's signature before marking an invoice as paid.
 
-Ví dụ outbound: Order Service gửi `order.shipped` tới URL webhook do tenant đăng ký. Order Service cần ký payload bằng secret riêng của subscription để receiver xác minh nguồn và nội dung.
+Outbound example: The Order Service sends `order.shipped` to a webhook URL registered by a tenant. The Order Service needs to sign the payload with the subscription's dedicated secret so the receiver can verify the origin and content.
 
-Hai luồng có thể dùng cùng nguyên tắc mật mã nhưng key lifecycle, retry, URL validation và quyền sở hữu endpoint khác nhau. Tài liệu provider đã chọn luôn là nguồn chuẩn cho thuật toán, header, canonical payload và cách xoay key; không tự thay giao thức của provider bằng một biến thể riêng.
+Both flows may use the same cryptographic principles, but key lifecycle, retries, URL validation, and endpoint ownership differ. The chosen provider's documentation is always the authoritative source for algorithms, headers, canonical payloads, and key rotation; never replace a provider's protocol with a custom variant.
 
-## 2. HMAC và chữ ký bất đối xứng khác nhau thế nào?
+## 2. How do HMAC and asymmetric signatures differ?
 
-### HMAC với shared secret
+### HMAC with a shared secret
 
-HMAC (Hash-based Message Authentication Code) kết hợp một secret với hàm hash mật mã, thường là SHA-256. Sender và receiver cùng có secret nên có thể tính và xác minh cùng một MAC.
+HMAC (Hash-based Message Authentication Code) combines a secret with a cryptographic hash function, commonly SHA-256. Both the sender and receiver possess the secret and can therefore compute and verify the same MAC.
 
-Ưu điểm:
+Advantages:
 
-- Dễ triển khai và có hiệu năng tốt.
-- Phù hợp với webhook giữa hai hệ thống đã thiết lập quan hệ tin cậy và có thể trao đổi secret an toàn.
-- Receiver không cần lưu private/public key pair.
+- Easy to implement with good performance.
+- Well suited for webhooks between two systems that have an established trust relationship and can exchange secrets securely.
+- The receiver does not need to store a private/public key pair.
 
-Giới hạn:
+Limitations:
 
-- Cả sender và receiver đều có khả năng tạo chữ ký hợp lệ vì cùng giữ secret.
-- Nếu secret bị lộ ở một phía, attacker có thể giả mạo webhook.
-- Khó mở rộng khi nhiều receiver cần xác minh nhưng không nên được quyền ký event.
+- Both sender and receiver are capable of generating a valid signature because both hold the secret.
+- If the secret is exposed on either side, an attacker can forge webhooks.
+- Difficult to scale when many receivers need to verify events without being granted permission to sign events.
 
-HMAC chứng minh người gửi có khả năng sử dụng secret, không cung cấp non-repudiation (không thể phủ nhận) như mô hình chữ ký bất đối xứng trong các điều kiện phù hợp.
+HMAC proves that the sender has access to the secret; it does not provide non-repudiation like an asymmetric signature model under appropriate conditions.
 
-### Chữ ký số bất đối xứng
+### Asymmetric digital signatures
 
-Sender ký bằng private key. Receiver chỉ cần public key tương ứng để xác minh. Các thuật toán thường gặp tùy giao thức gồm Ed25519, ECDSA hoặc RSA-PSS.
+The sender signs with a private key. The receiver only needs the corresponding public key to verify. Common algorithms depending on the protocol include Ed25519, ECDSA, or RSA-PSS.
 
-Ưu điểm:
+Advantages:
 
-- Receiver không giữ private key và không thể tạo chữ ký thay sender.
-- Một public key có thể được phân phối tới nhiều receiver.
-- Phù hợp khi có nhiều consumer cần xác minh event do một publisher phát hành.
+- The receiver does not hold the private key and cannot create signatures on the sender's behalf.
+- A single public key can be distributed to many receivers.
+- Well suited when multiple consumers need to verify events issued by a single publisher.
 
-Giới hạn:
+Limitations:
 
-- Quản lý key pair, key ID, rotation và trust store phức tạp hơn.
-- Phải xác minh public key đến từ nguồn tin cậy, không lấy key tùy ý từ URL do request cung cấp.
-- Việc verify chữ ký vẫn không ngăn replay nếu không có timestamp/nonce/deduplication.
+- Managing key pairs, key IDs, rotation, and trust stores is more complex.
+- The public key must be verified as coming from a trusted source; never fetch an arbitrary key from a URL supplied by the request.
+- Signature verification still does not prevent replay without timestamps, nonces, or deduplication.
 
-| Tiêu chí | HMAC | Chữ ký bất đối xứng |
+| Criterion | HMAC | Asymmetric signature |
 |---|---|---|
-| Key dùng để ký | Shared secret | Private key |
-| Key dùng để xác minh | Cùng shared secret | Public key |
-| Receiver có thể tạo chữ ký hợp lệ? | Có | Không, nếu chỉ giữ public key |
-| Phân phối key | Phải giữ secret ở cả hai phía | Phân phối public key, bảo vệ private key ở sender |
-| Phù hợp | Tích hợp hai bên, số lượng receiver hạn chế | Publisher có nhiều receiver hoặc cần tách quyền ký và quyền xác minh |
-| Rủi ro chính | Secret bị lộ ở bất kỳ bên nào | Private key compromise hoặc public key trust bị giả mạo |
+| Key used to sign | Shared secret | Private key |
+| Key used to verify | Same shared secret | Public key |
+| Can the receiver generate a valid signature? | Yes | No, if it only holds the public key |
+| Key distribution | Secret must be protected on both sides | Distribute public key, protect private key at the sender |
+| Best suited for | Bilateral integrations, limited number of receivers | Publisher with many receivers or separation of signing and verification privileges |
+| Primary risk | Secret exposed on either side | Private key compromise or forged public key trust |
 
-Chọn thuật toán theo giao thức provider, năng lực key management và mô hình tin cậy. Không tự chọn thuật toán yếu hơn chỉ vì thư viện có sẵn; cũng không tự thay đổi thuật toán của đối tác.
+Choose the algorithm based on the provider's protocol, key management capabilities, and trust model. Never choose a weaker algorithm simply because a library is readily available, and never unilaterally change a partner's algorithm.
 
-## 3. Chữ ký bảo vệ gì và không bảo vệ gì?
+## 3. What signatures protect and what they do not protect
 
-Chữ ký hợp lệ có thể chứng minh rằng dữ liệu được ký không bị thay đổi sau khi ký và người tạo chữ ký có quyền sử dụng key tương ứng. Tuy nhiên, chữ ký không cung cấp tất cả thuộc tính bảo mật:
+A valid signature proves that the signed data was not altered after signing and that the signer had access to the corresponding key. However, a signature does not provide every security property:
 
-- **Không mã hóa:** người quan sát vẫn có thể đọc payload nếu dữ liệu không được bảo vệ bằng TLS hoặc cơ chế mã hóa riêng.
-- **Không tự chống replay:** một request hợp lệ bị ghi lại có thể được gửi lại.
-- **Không tự bảo đảm đúng tenant:** key hợp lệ phải được ánh xạ tới integration/tenant cụ thể và payload phải khớp phạm vi đó.
-- **Không chứng minh event đúng về nghiệp vụ:** provider có thể ký một event hợp lệ nhưng trạng thái local đã thay đổi hoặc event không còn được phép áp dụng.
-- **Không tự bảo vệ khỏi duplicate delivery:** sender có thể retry cùng event nhiều lần.
-- **Không thay thế authentication của transport hoặc authorization của API:** TLS, workload identity, function/object policy và audit vẫn cần thiết theo kiến trúc.
+- **No encryption:** an observer can still read the payload unless the data is protected by TLS or a separate encryption mechanism.
+- **No built-in replay protection:** a valid captured request can be replayed.
+- **No automatic tenant scoping:** a valid key must be mapped to a specific integration/tenant and the payload must match that scope.
+- **Does not prove business validity of the event:** a provider may sign a valid event, yet local state may have changed or the event may no longer be permitted to apply.
+- **No built-in protection against duplicate delivery:** the sender may retry the same event multiple times.
+- **Does not replace transport authentication or API authorization:** TLS, workload identity, function/object policies, and auditing are still required by the architecture.
 
-Vì vậy, quy trình đúng không dừng ở `verifySignature() == true`. Sau xác minh mật mã, receiver còn phải kiểm tra timestamp, delivery ID, integration state, event type, tenant, object reference và business state.
+Therefore, a proper workflow does not stop at `verifySignature() == true`. After cryptographic verification, the receiver must also check the timestamp, delivery ID, integration state, event type, tenant, object reference, and business state.
 
-## 4. Ký đúng raw request body
+## 4. Signing the exact raw request body
 
-Một trong những lỗi phổ biến nhất là receiver parse JSON rồi serialize lại trước khi tính HMAC. Cùng một JSON object có thể được biểu diễn bằng nhiều chuỗi bytes khác nhau:
+One of the most common mistakes is for the receiver to parse JSON and re-serialize it before computing the HMAC. The same JSON object can be represented by different byte sequences:
 
 ```json
 {"event":"invoice.paid","amount":1200}
@@ -96,22 +96,22 @@ Một trong những lỗi phổ biến nhất là receiver parse JSON rồi seri
 }
 ```
 
-Hai payload có thể mang cùng dữ liệu logic nhưng bytes khác nhau do thứ tự field và whitespace. Nếu sender ký raw bytes mà receiver ký JSON đã serialize lại, digest sẽ không khớp.
+Both payloads carry the same logical data, but their bytes differ due to field ordering and whitespace. If the sender signs the raw bytes while the receiver signs re-serialized JSON, the digests will not match.
 
-Nguyên tắc:
+Principles:
 
-- Sender ký chính xác bytes sẽ gửi qua HTTP.
-- Receiver lấy raw body bytes trước khi deserialize.
-- Hai bên thống nhất encoding, thứ tự thành phần, separator và signature version.
-- Không trim, đổi newline, đổi charset hoặc canonicalize theo cách riêng trước khi verify.
-- Gateway, proxy và middleware không được biến đổi body trước verifier, trừ khi giao thức định nghĩa canonicalization rõ ràng.
-- Giới hạn body size trước khi đọc toàn bộ payload vào memory.
+- The sender signs the exact bytes transmitted over HTTP.
+- The receiver captures the raw body bytes before deserialization.
+- Both sides agree on encoding, component ordering, separators, and signature version.
+- Do not trim, alter newlines, change charsets, or apply custom canonicalization before verification.
+- Gateways, proxies, and middleware must not mutate the body before the verifier unless the protocol explicitly defines canonicalization.
+- Limit body size before reading the entire payload into memory.
 
-Nếu provider quy định ký một canonical string gồm timestamp, method, path hoặc một số header, receiver phải tạo đúng chuỗi theo tài liệu của provider. Không giả định mọi webhook chỉ ký body.
+If a provider specifies signing a canonical string containing a timestamp, method, path, or specific headers, the receiver must construct that exact string according to the provider's documentation. Never assume all webhooks sign only the body.
 
-## 5. Ví dụ định dạng HMAC minh họa
+## 5. Illustrative HMAC format example
 
-Một giao thức tự thiết kế có thể quy định các header:
+A custom-designed protocol might define the following headers:
 
 ```http
 X-Webhook-Key-Id: whk_2026_02
@@ -121,19 +121,19 @@ X-Webhook-Signature: v1=4f9a...hex-digest...
 Content-Type: application/json
 ```
 
-Ví dụ này sử dụng chuỗi ký:
+This example uses the signing string:
 
 ```text
 v1:{timestamp}:{delivery_id}:{raw_body_bytes}
 ```
 
-và MAC:
+and the MAC:
 
 \[
 MAC = HMAC\text{-}SHA256(secret, signed\_payload)
 \]
 
-Sender minh họa bằng Python:
+Illustrative sender in Python:
 
 ```python
 import hashlib
@@ -152,13 +152,13 @@ digest = hmac.new(secret, signed_payload, hashlib.sha256).hexdigest()
 signature_header = "v1=" + digest
 ```
 
-Đây chỉ là giao thức minh họa để giải thích nguyên tắc. Sender và receiver phải thống nhất chính xác version, header name, encoding, thuật toán, cách biểu diễn digest và thành phần được ký. Khi tích hợp provider, dùng đúng thuật toán/header/canonical payload của provider.
+This is only an illustrative protocol to explain the principle. Sender and receiver must agree on the exact version, header names, encoding, algorithm, digest representation, and signed components. When integrating with a provider, use that provider's exact algorithm, headers, and canonical payload.
 
-`Key-Id` là selector để tìm key đã đăng ký; nó không phải bằng chứng xác thực. `Timestamp` giúp giới hạn tuổi request. `Delivery-Id` giúp nhận diện cùng một event qua nhiều lần retry. Trong ví dụ này, cả timestamp và delivery ID đều nằm trong chuỗi được ký. Nếu delivery ID chỉ là header không được ký, attacker có thể đổi ID để né deduplication dù body vẫn hợp lệ. Giao thức thật phải ký delivery ID hoặc dùng event ID nằm trong payload đã ký. Nếu cùng một key được dùng cho nhiều endpoint hoặc method, cân nhắc đưa method, path/endpoint ID và audience vào canonical payload để chữ ký không bị tái sử dụng ở route khác; chỉ làm theo format đã thống nhất với sender.
+`Key-Id` is a selector for looking up a registered key; it is not proof of authentication. `Timestamp` bounds the age of the request. `Delivery-Id` identifies the same event across multiple retries. In this example, both the timestamp and delivery ID are included in the signed string. If the delivery ID were only an unsigned header, an attacker could change the ID to bypass deduplication while keeping a valid body. A real protocol must sign the delivery ID or rely on an event ID inside the signed payload. If the same key is used across multiple endpoints or methods, consider including the method, path/endpoint ID, and audience in the canonical payload so signatures cannot be reused on another route; only do so according to the format agreed upon with the sender.
 
-## 6. Xác minh HMAC bằng Java
+## 6. Verifying HMAC in Java
 
-Ví dụ dưới đây sử dụng Java 17, HMAC-SHA256 và digest biểu diễn bằng hexadecimal. Secret phải được lấy từ secret manager theo integration/key ID đã được server ánh xạ; không lấy secret từ payload hoặc URL.
+The example below uses Java 17, HMAC-SHA256, and hexadecimal digest encoding. The secret must be retrieved from a secret manager based on the server-mapped integration/key ID; never take the secret from the payload or URL.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -249,23 +249,23 @@ final class WebhookHmacVerifier {
 }
 ```
 
-Đây là ví dụ nền tảng, cần điều chỉnh theo giao thức thật:
+This is a baseline example and must be adapted to the actual protocol:
 
-- `TOLERANCE_SECONDS` phải theo policy/provider và có giới hạn cấu hình.
-- `rawBody` cần được giới hạn ở gateway/server trước khi đọc vào memory.
-- `Key-Id` phải được xác minh và ánh xạ tới secret của đúng integration.
-- Timestamp và raw body phải được ký theo đúng canonical format của sender.
-- Secret cần có entropy đủ mạnh và được lưu trong secret manager.
-- Sau verify phải thực hiện delivery deduplication bền vững trước side effect.
-- Lỗi xác minh nên trả response chung; không tiết lộ key tồn tại hay chi tiết nội bộ.
+- `TOLERANCE_SECONDS` must follow policy/provider requirements and have a configurable upper bound.
+- `rawBody` should be size-limited at the gateway/server before being read into memory.
+- `Key-Id` must be verified and mapped to the secret of the right integration.
+- Timestamp and raw body must be signed using the sender's exact canonical format.
+- The secret must have sufficient entropy and be stored in a secret manager.
+- After verification, durable delivery deduplication must be performed before any side effect.
+- Verification failures should return a generic response; do not disclose key existence or internal details.
 
-Ví dụ dùng `MessageDigest.isEqual` để so sánh byte array, tránh so sánh chuỗi thông thường có thể dừng tại vị trí khác nhau. Không log secret, raw signature hoặc payload nhạy cảm.
+The example uses `MessageDigest.isEqual` to compare byte arrays, avoiding standard string comparisons that may short-circuit at different positions. Never log secrets, raw signatures, or sensitive payloads.
 
-## 7. Xác minh chữ ký bất đối xứng
+## 7. Verifying asymmetric signatures
 
-Với chữ ký số, sender tạo chữ ký bằng private key trên canonical payload. Receiver lấy public key đã tin cậy, xác minh chữ ký rồi mới xử lý event.
+With digital signatures, the sender creates a signature using its private key over the canonical payload. The receiver retrieves a trusted public key, verifies the signature, and only then processes the event.
 
-Ví dụ Ed25519 trong Java:
+Ed25519 example in Java:
 
 ```java
 import java.security.PublicKey;
@@ -286,34 +286,34 @@ boolean verifyEd25519(
 }
 ```
 
-Public key trong ví dụ phải đến từ trust store hoặc key registry được cấu hình an toàn. Không lấy URL public key tùy ý từ request body/header rồi tự động tải về để xác minh; attacker có thể thay key bằng key do họ kiểm soát.
+The public key in the example must come from a securely configured trust store or key registry. Never fetch an arbitrary public key URL from the request body/headers to verify with; an attacker can substitute a key they control.
 
-Nếu provider công bố JWKS hoặc endpoint key rotation, hãy dùng hostname/issuer đã cấu hình, kiểm tra TLS và cache key theo hướng dẫn chính thức. `kid` chỉ giúp chọn key trong tập key đã tin cậy. Không chấp nhận thuật toán do request tự chọn; verifier phải có allowlist thuật toán và key type tương ứng.
+If the provider publishes a JWKS or key rotation endpoint, use the configured hostname/issuer, verify TLS, and cache keys according to official guidance. `kid` only selects a key within an already trusted key set. Never accept an algorithm chosen by the request; the verifier must enforce an allowlist of algorithms and corresponding key types.
 
-Với RSA/ECDSA, cần khớp đúng padding/curve/hash và encoding chữ ký mà provider quy định. Ví dụ RSA-PSS và RSA PKCS#1 v1.5 là các scheme khác nhau; không tự đổi giữa chúng. Với ECDSA, chú ý định dạng chữ ký DER hay raw `r || s` theo contract.
+For RSA/ECDSA, match the exact padding/curve/hash and signature encoding specified by the provider. For example, RSA-PSS and RSA PKCS#1 v1.5 are different schemes; never interchange them. For ECDSA, pay attention to whether the signature format is DER or raw `r || s` per the contract.
 
-## 8. Chống replay bằng timestamp và delivery ID
+## 8. Preventing replay with timestamps and delivery IDs
 
-Một attacker có thể ghi lại webhook hợp lệ rồi gửi lại. Chữ ký vẫn đúng vì payload và signature không thay đổi. Hai lớp thường dùng để giảm rủi ro:
+An attacker can record a valid webhook and send it again. The signature remains valid because neither the payload nor the signature changed. Two layers are commonly used to mitigate this risk:
 
-1. **Timestamp tolerance:** chỉ chấp nhận chữ ký được tạo trong một cửa sổ thời gian hữu hạn.
-2. **Delivery ID/nonce deduplication:** không xử lý lại cùng một delivery đã được tiếp nhận.
+1. **Timestamp tolerance:** accept only signatures created within a bounded time window.
+2. **Delivery ID/nonce deduplication:** do not reprocess a delivery that has already been accepted.
 
-Ví dụ tolerance 5 phút:
+Example 5-minute tolerance:
 
 \[
 |now - timestamp| \leq 300\ seconds
 \]
 
-Con số 5 phút chỉ là minh họa. Chọn cửa sổ dựa trên clock drift, độ trễ mạng, provider retry schedule và thời hạn chữ ký. Đồng hồ sender/receiver cần đồng bộ.
+The 5-minute figure is illustrative only. Choose the window based on clock drift, network latency, provider retry schedule, and signature lifetime. Sender and receiver clocks must be synchronized.
 
-Timestamp phải nằm trong nội dung được ký. Nếu timestamp chỉ là header không được ký, attacker có thể thay nó để kéo dài thời gian replay. Timestamp cũng không đủ một mình: request cũ vẫn có thể được gửi lại trong cửa sổ còn hiệu lực.
+The timestamp must be included in the signed content. If the timestamp is merely an unsigned header, an attacker can alter it to extend the replay window. A timestamp alone is also insufficient: an old request can still be replayed within the active tolerance window.
 
-Delivery ID cần ổn định qua các lần retry của cùng một event. Nếu sender tạo ID mới cho mỗi lần retry, receiver sẽ không nhận ra đó là cùng event. Nếu provider có cả `event_id` và `delivery_id`, cần hiểu rõ ID nào ổn định qua retry và dùng đúng trường cho deduplication.
+The delivery ID must remain stable across retries of the same event. If the sender generates a new ID for every retry, the receiver will not recognize it as the same event. If the provider includes both `event_id` and `delivery_id`, clearly determine which ID remains stable across retries and use the appropriate field for deduplication.
 
-## 9. Lưu delivery ID một cách nguyên tử
+## 9. Storing delivery IDs atomically
 
-Có thể lưu webhook inbox với unique key theo integration và delivery ID:
+A webhook inbox can be stored with a unique key on integration and delivery ID:
 
 ```sql
 CREATE TABLE webhook_inbox (
@@ -328,73 +328,73 @@ CREATE TABLE webhook_inbox (
 );
 ```
 
-Sau khi chữ ký hợp lệ:
+Once the signature is valid:
 
-1. Tính hash payload để phát hiện trường hợp cùng ID nhưng body khác.
-2. Insert inbox record bằng transaction và unique constraint.
-3. Ghi event/outbox command cùng transaction nếu cần xử lý bất đồng bộ.
-4. Commit rồi mới trả acknowledgement thành công.
-5. Nếu ID đã tồn tại và hash giống nhau, coi là duplicate delivery; không chạy side effect lần nữa.
-6. Nếu ID đã tồn tại nhưng hash khác, không ghi đè; cách ly và phát cảnh báo.
+1. Compute a payload hash to detect cases where the same ID carries a different body.
+2. Insert the inbox record inside a transaction with a unique constraint.
+3. Write the event/outbox command in the same transaction if asynchronous processing is required.
+4. Commit before returning a success acknowledgement.
+5. If the ID already exists with the same hash, treat it as a duplicate delivery; do not run side effects again.
+6. If the ID already exists with a different hash, do not overwrite; quarantine and raise an alert.
 
-Không dùng mô hình `SELECT` kiểm tra trước rồi `INSERT` sau mà không có unique constraint. Hai request đồng thời có thể cùng thấy ID chưa tồn tại và cùng thực hiện nghiệp vụ. Unique constraint là lớp bảo vệ nguyên tử cuối cùng.
+Do not use a `SELECT`-then-`INSERT` check without a unique constraint. Two concurrent requests can both see that the ID does not exist yet and both execute the business logic. A unique constraint is the final atomic safeguard.
 
-Giữ deduplication record lâu hơn thời gian sender có thể retry và thời gian timestamp còn được chấp nhận. Cache có thể tăng tốc nhưng không nên là nguồn duy nhất nếu cache có thể mất dữ liệu hoặc evict record trước hạn.
+Retain deduplication records longer than the sender's maximum retry window and the timestamp acceptance window. A cache can improve speed, but it should not be the sole source of truth if it can lose data or evict records prematurely.
 
-## 10. Replay protection, duplicate delivery và idempotency
+## 10. Replay protection, duplicate delivery, and idempotency
 
-Ba khái niệm liên quan nhưng không đồng nghĩa:
+These three related concepts are not synonymous:
 
-- **Replay protection:** ngăn request cũ bị chấp nhận lại trong cửa sổ thời gian.
-- **Duplicate delivery handling:** nhận biết sender giao lại cùng event do retry hoặc không nhận được acknowledgement.
-- **Idempotency:** bảo đảm xử lý lặp không tạo thêm side effect hoặc kết quả khác ngoài dự kiến.
+- **Replay protection:** prevents old requests from being accepted again beyond or within the time window.
+- **Duplicate delivery handling:** recognizes when a sender redelivers the same event due to retries or missed acknowledgements.
+- **Idempotency:** ensures repeated processing does not create additional side effects or unexpected divergent outcomes.
 
-Webhook thường có semantics at-least-once. Sender có thể retry nếu receiver timeout sau khi đã lưu event. Worker cũng có thể crash sau khi gọi payment provider nhưng trước khi đánh dấu event đã xử lý. Vì vậy cần idempotency ở cả inbox và nghiệp vụ/downstream.
+Webhooks typically have at-least-once semantics. A sender may retry if the receiver times out after persisting the event. A worker may also crash after calling a payment provider but before marking the event as processed. Therefore, idempotency is needed at both the inbox and business/downstream layers.
 
-Ví dụ với `payment.succeeded`, không chỉ đánh dấu delivery ID đã xử lý. Hãy có unique constraint theo provider transaction ID hoặc idempotency key nghiệp vụ để không cộng tiền hoặc ghi sổ hai lần.
+For example, with `payment.succeeded`, do not only mark the delivery ID as processed. Enforce a unique constraint on the provider transaction ID or business idempotency key so funds are never credited or ledger entries recorded twice.
 
-Không tuyên bố exactly-once chỉ vì có chữ ký và delivery ID. Mạng, queue và worker có thể giao lặp; mục tiêu thực tế là xử lý at-least-once với side effect idempotent.
+Never claim exactly-once semantics solely because signatures and delivery IDs are used. Networks, queues, and workers can redeliver messages; the practical goal is at-least-once delivery with idempotent side effects.
 
-## 11. Ánh xạ key tới đúng integration và tenant
+## 11. Mapping keys to the right integration and tenant
 
-Mỗi secret/public key phải thuộc một integration hoặc sender đã đăng ký. Receiver cần có mapping server-side:
+Each secret/public key must belong to a registered integration or sender. The receiver needs a server-side mapping:
 
 ```text
 key_id -> provider/integration -> tenant_id -> allowed_event_types
 ```
 
-Không chọn tenant hoặc secret dựa trên `tenantId` trong JSON body. Payload có thể chứa tenant reference để đối chiếu, nhưng nguồn quyết định phải là integration đã xác minh.
+Do not select the tenant or secret based on a `tenantId` inside the JSON body. The payload may carry a tenant reference for cross-checking, but the authoritative source must be the verified integration.
 
-Sau khi verify:
+After verification:
 
-- Kiểm tra integration còn active và chưa bị revoke/offboard.
-- Kiểm tra event type nằm trong allowlist của integration.
-- Kiểm tra event schema/version được hỗ trợ.
-- Kiểm tra object reference thuộc đúng tenant.
-- Kiểm tra action/event phù hợp trạng thái nghiệp vụ.
-- Kiểm tra provider account, merchant, subscription hoặc customer reference khớp integration.
+- Verify that the integration is active and has not been revoked or offboarded.
+- Verify that the event type is in the integration's allowlist.
+- Verify that the event schema/version is supported.
+- Verify that object references belong to the right tenant.
+- Verify that the action/event is valid for the current business state.
+- Verify that the provider account, merchant, subscription, or customer reference matches the integration.
 
-Một key dùng cho `invoice.paid` không tự động được phép phát `tenant.deleted` hoặc `user.role_changed`. Có thể tách key theo endpoint hoặc event group để giới hạn phạm vi khi một secret bị lộ.
+A key used for `invoice.paid` must not automatically be permitted to emit `tenant.deleted` or `user.role_changed`. Keys can be separated by endpoint or event group to limit blast radius if a secret is compromised.
 
-## 12. Xoay vòng và thu hồi key
+## 12. Key rotation and revocation
 
-Webhook key có thể bị lộ qua cấu hình, log, ticket hỗ trợ hoặc máy chủ đối tác. Cần có quy trình rotate/revoke:
+Webhook keys can leak through configurations, logs, support tickets, or partner hosts. A rotation/revocation procedure is required:
 
-1. Tạo key mới bằng cryptographically secure random generator hoặc tạo key pair trong HSM/KMS.
-2. Lưu key mới trong secret manager/key registry và gắn `key_id` mới.
-3. Cấu hình sender ký bằng key mới; receiver có thể chấp nhận key cũ và mới trong khoảng overlap ngắn đã phê duyệt.
-4. Xác minh delivery test bằng key mới.
-5. Thu hồi key cũ sau khi migration hoàn tất hoặc ngay lập tức nếu key bị compromise.
-6. Xác minh request dùng key cũ bị từ chối.
-7. Ghi audit actor, integration, key ID, thời điểm và kết quả.
+1. Generate a new key using a cryptographically secure random generator or generate a key pair in an HSM/KMS.
+2. Store the new key in the secret manager/key registry and assign a new `key_id`.
+3. Configure the sender to sign with the new key; the receiver may accept both old and new keys during an approved short overlap window.
+4. Verify a test delivery using the new key.
+5. Revoke the old key after migration completes, or immediately if the key is compromised.
+6. Verify that requests using the old key are rejected.
+7. Audit the actor, integration, key ID, timestamp, and outcome.
 
-Với HMAC, raw secret không được lưu trong source code, file cấu hình công khai hoặc database plaintext. Chỉ lưu secret reference/hash phù hợp và truy cập giá trị qua secret manager. Với chữ ký bất đối xứng, private key chỉ ở sender; receiver quản lý public key và trust metadata.
+For HMAC, raw secrets must never be stored in source code, public configuration files, or plaintext databases. Store only an appropriate secret reference/hash and retrieve the secret value via a secret manager. For asymmetric signatures, the private key stays solely with the sender; the receiver manages public keys and trust metadata.
 
-Không thử mọi key trong hệ thống khi `key_id` không tồn tại. Key lookup phải giới hạn trong integration/endpoint đã xác định và không tạo oracle tiết lộ key nào đang active.
+Do not try every key in the system when `key_id` does not exist. Key lookup must be scoped to the identified integration/endpoint and must not create an oracle revealing which keys are active.
 
-## 13. Inbound webhook trong Spring: xác minh trước khi xử lý
+## 13. Inbound webhooks in Spring: verify before processing
 
-Controller cần nhận raw body bytes để verifier dùng đúng nội dung:
+The controller must receive raw body bytes so the verifier operates on the exact content:
 
 ```java
 @RestController
@@ -426,30 +426,30 @@ class ProviderWebhookController {
 }
 ```
 
-Đây là ví dụ khung; cần bổ sung import, exception mapping và cấu hình thực tế. `WebhookKeyResolver` phải giới hạn key ID theo endpoint/integration. `acceptOnce` cần insert inbox record với unique constraint và lưu event/outbox bền vững trong transaction. Không chỉ `SELECT` trước rồi `INSERT` sau.
+This is a skeleton example; add imports, exception mapping, and production configuration. `WebhookKeyResolver` must scope the key ID to the endpoint/integration. `acceptOnce` must insert the inbox record with a unique constraint and persist the event/outbox durably within a transaction. Never just `SELECT` then `INSERT`.
 
-Đặt giới hạn body size ở gateway và server trước khi đọc toàn bộ `byte[]`; nếu không, payload rất lớn có thể làm cạn memory ngay cả khi chữ ký sai. Cũng cần rate limit, timeout và concurrency limit cho endpoint.
+Enforce a body size limit at the gateway and server before reading the entire `byte[]`; otherwise, very large payloads can exhaust memory even when the signature is invalid. Rate limits, timeouts, and concurrency limits are also required on the endpoint.
 
-Sau khi event được lưu thành công, worker có thể parse JSON, validate schema, kiểm tra tenant/object và thực hiện nghiệp vụ. Nếu xử lý đồng bộ, mọi bước cần transaction/idempotency rõ ràng và không được tạo side effect trước signature verification.
+After the event is durably persisted, a worker can parse the JSON, validate the schema, verify tenant/object ownership, and execute business logic. If processing synchronously, every step needs clear transactionality/idempotency and must not cause side effects before signature verification.
 
-## 14. Xử lý response và acknowledgement
+## 14. Response handling and acknowledgement
 
-Webhook receiver thường cần trả response nhanh để sender không retry quá sớm. Inbox pattern giúp xác nhận sau khi event đã được lưu bền vững:
+Webhook receivers typically need to respond quickly so the sender does not retry prematurely. The inbox pattern enables acknowledging right after the event is durably stored:
 
-| Trường hợp | Hành vi gợi ý |
+| Case | Recommended behavior |
 |---|---|
-| Chữ ký hợp lệ, delivery ID mới, inbox commit thành công | Trả `2xx` |
-| Chữ ký hợp lệ, delivery ID đã có và payload hash giống | Không xử lý lại; trả `2xx` theo duplicate policy |
-| Cùng delivery ID nhưng payload hash khác | Không ghi đè; cách ly/cảnh báo và từ chối theo contract |
-| Chữ ký sai hoặc timestamp ngoài tolerance | Từ chối; không tạo inbox record hoặc side effect |
-| Database/inbox tạm thời không khả dụng | Trả lỗi retryable như `5xx`; không báo thành công khi chưa lưu bền vững |
-| Event type không hỗ trợ | Ghi nhận theo policy; không chạy nghiệp vụ và tránh retry vô hạn |
+| Valid signature, new delivery ID, inbox commit succeeds | Return `2xx` |
+| Valid signature, delivery ID already exists with matching payload hash | Do not reprocess; return `2xx` per duplicate policy |
+| Same delivery ID with different payload hash | Do not overwrite; quarantine/alert and reject per contract |
+| Invalid signature or timestamp outside tolerance | Reject; create no inbox record or side effect |
+| Database/inbox temporarily unavailable | Return a retryable error such as `5xx`; do not report success before durable storage |
+| Unsupported event type | Record per policy; do not execute business logic and avoid infinite retries |
 
-Không trả `2xx` trước khi event được lưu bền vững nếu hệ thống dựa vào sender retry để bảo đảm delivery. Ngược lại, không giữ HTTP request mở trong thời gian thực hiện báo cáo hoặc workflow dài. Trả acknowledgement sau commit rồi xử lý bất đồng bộ thường dễ kiểm soát hơn.
+Do not return `2xx` before the event is durably persisted if the system relies on sender retries to guarantee delivery. Conversely, do not keep an HTTP request open while generating long reports or workflows. Returning an acknowledgement after commit and processing asynchronously is generally easier to control.
 
-## 15. Outbound webhook: ký event trước khi gửi
+## 15. Outbound webhooks: sign events before sending
 
-Khi hệ thống gửi webhook cho subscriber, event nên được tạo cùng transaction nghiệp vụ qua outbox pattern:
+When the system sends webhooks to subscribers, events should be created within the same business transaction using the outbox pattern:
 
 ```text
 Business transaction:
@@ -466,138 +466,138 @@ Webhook dispatcher:
   record attempt and result
 ```
 
-Sender cần:
+The sender must:
 
-- Tạo event ID ổn định qua các lần retry.
-- Ký chính xác bytes sẽ gửi.
-- Gửi timestamp và signature version theo contract.
-- Dùng secret riêng theo subscription/tenant hoặc key pair được quản lý.
-- Xác minh TLS certificate và hostname của receiver.
-- Không gửi token nội bộ, cookie hoặc credential của service trong webhook header.
-- Chỉ gửi trường cần thiết, không đưa dữ liệu nhạy cảm dư thừa vào payload.
-- Ghi attempt, status và latency mà không log secret hoặc raw payload nhạy cảm.
+- Generate an event ID that remains stable across retries.
+- Sign the exact bytes being transmitted.
+- Include the timestamp and signature version per the contract.
+- Use a dedicated secret per subscription/tenant or a managed key pair.
+- Verify the receiver's TLS certificate and hostname.
+- Never send internal tokens, cookies, or service credentials in webhook headers.
+- Include only necessary fields; avoid putting excessive sensitive data into the payload.
+- Log attempts, status, and latency without logging secrets or sensitive raw payloads.
 
-Timestamp/signature có thể được tạo lại cho mỗi attempt nếu giao thức yêu cầu timestamp mới; event ID vẫn phải giữ nguyên để receiver deduplicate. Cách retry phải khớp chính xác giao thức của hai bên.
+Timestamps/signatures may be regenerated for each attempt if the protocol requires a fresh timestamp; the event ID must still remain unchanged so the receiver can deduplicate. Retry behavior must match the contract agreed between both parties.
 
-## 16. Bảo vệ URL callback khỏi SSRF
+## 16. Protecting callback URLs against SSRF
 
-Outbound webhook thường gửi tới URL do tenant hoặc đối tác cấu hình. Nếu server kết nối tới URL tùy ý, attacker có thể lợi dụng dispatcher để truy cập localhost, private network, cloud metadata hoặc management endpoint.
+Outbound webhooks are often sent to URLs configured by tenants or partners. If the server connects to arbitrary URLs, an attacker can abuse the dispatcher to reach localhost, private networks, cloud metadata, or management endpoints.
 
-Các kiểm soát cần có:
+Required controls:
 
-- Chỉ cho phép scheme cần thiết, thường là HTTPS; giới hạn port theo policy.
-- Xác minh quyền sở hữu/đăng ký endpoint theo quy trình của sản phẩm.
-- Resolve DNS và chặn loopback, private, link-local, multicast và dải metadata/hạ tầng không được phép.
-- Chống DNS rebinding bằng egress proxy hoặc ràng buộc IP đã kiểm tra với kết nối thực tế.
-- Tắt redirect mặc định; nếu cần redirect, revalidate scheme, host, IP và port ở từng hop.
-- Không chuyển signature secret hoặc header nhạy cảm sang origin khác.
-- Bật TLS hostname verification; không bỏ qua lỗi chứng thư.
-- Đặt connect/read timeout, response body limit và concurrency/egress budget.
-- Dùng network egress policy để dispatcher không thể truy cập control plane, database hoặc mạng quản trị.
+- Allow only required schemes, typically HTTPS; restrict ports per policy.
+- Verify endpoint ownership/registration according to the product's workflow.
+- Resolve DNS and block loopback, private, link-local, multicast, and disallowed metadata/infrastructure ranges.
+- Mitigate DNS rebinding via an egress proxy or by pinning the validated IP to the actual connection.
+- Disable redirects by default; if redirects are required, revalidate scheme, host, IP, and port on every hop.
+- Never forward signing secrets or sensitive headers to a different origin.
+- Enable TLS hostname verification; never ignore certificate errors.
+- Set connect/read timeouts, response body limits, and concurrency/egress budgets.
+- Enforce network egress policies so the dispatcher cannot reach the control plane, databases, or management networks.
 
-Không dùng `Origin` hoặc CORS để bảo vệ outbound callback. Đây là server-to-server traffic; CORS không ngăn dispatcher truy cập địa chỉ nội bộ.
+Do not use `Origin` or CORS to protect outbound callbacks. This is server-to-server traffic; CORS does not stop a dispatcher from connecting to internal addresses.
 
-## 17. Retry, backoff và giới hạn tài nguyên
+## 17. Retries, backoff, and resource limits
 
-Webhook delivery thường cần retry khi receiver tạm thời không sẵn sàng. Retry không giới hạn có thể tạo request storm và chi phí egress.
+Webhook delivery often requires retries when a receiver is temporarily unavailable. Unbounded retries can cause request storms and egress costs.
 
-- Retry timeout, lỗi mạng tạm thời, `408`, `429` và một số `5xx` theo hợp đồng.
-- Không retry vô hạn lỗi `4xx` cố định như endpoint không tồn tại hoặc payload không được hỗ trợ.
-- Dùng exponential backoff kèm jitter.
-- Giới hạn số attempt và tổng thời gian retry.
-- Tôn trọng `Retry-After` trong giới hạn policy.
-- Giới hạn delivery concurrency theo subscription và tenant.
-- Đặt queue depth, event age, payload size và egress budget.
-- Dùng circuit breaker hoặc pause subscription khi endpoint lỗi kéo dài.
-- Đưa event hết retry vào trạng thái failed/dead-letter để replay thủ công có kiểm soát.
+- Retry timeouts, transient network errors, `408`, `429`, and select `5xx` statuses per the contract.
+- Do not infinitely retry permanent `4xx` errors such as nonexistent endpoints or unsupported payloads.
+- Use exponential backoff with jitter.
+- Cap the number of attempts and total retry duration.
+- Honor `Retry-After` within policy limits.
+- Limit delivery concurrency per subscription and per tenant.
+- Enforce queue depth, event age, payload size, and egress budgets.
+- Use a circuit breaker or pause the subscription when an endpoint fails persistently.
+- Move exhausted events to a failed/dead-letter state for controlled manual replay.
 
-Mỗi retry giữ event ID ổn định. Không tạo event ID mới cho từng attempt vì receiver sẽ không thể nhận diện cùng một event. Retry chỉ là cơ chế delivery; receiver vẫn phải deduplicate và xử lý idempotently.
+Keep the event ID stable across retries. Never generate a new event ID per attempt because the receiver will be unable to identify the same event. Retries are solely a delivery mechanism; the receiver must still deduplicate and process idempotently.
 
-## 18. Validate event sau khi chữ ký hợp lệ
+## 18. Validating events after signature verification
 
-Chữ ký hợp lệ không có nghĩa mọi field trong payload đều đúng hoặc event được phép thực hiện. Sau verify, receiver cần:
+A valid signature does not mean every field in the payload is accurate or that the event is permitted to execute. After verification, the receiver must:
 
-- Validate `Content-Type`, schema version, event type, field length và JSON depth.
-- Kiểm tra event type nằm trong allowlist của integration.
-- Kiểm tra tenant/object reference khớp integration đã xác minh.
-- Kiểm tra trạng thái hiện tại và thứ tự event nếu nghiệp vụ yêu cầu.
-- Không tin `ownerId`, `tenantId`, `amount` hoặc status do sender gửi nếu nguồn authoritative ở hệ thống khác; cần đối soát.
-- Xác minh provider account/merchant/customer reference khớp integration.
-- Giới hạn array size, nested object và tổng payload để tránh resource abuse.
+- Validate `Content-Type`, schema version, event type, field lengths, and JSON depth.
+- Verify that the event type is in the integration's allowlist.
+- Verify that the tenant/object reference matches the verified integration.
+- Check current state and event ordering if required by business rules.
+- Never trust `ownerId`, `tenantId`, `amount`, or status sent by the sender if the authoritative source resides in another system; reconcile against the authoritative source.
+- Verify that the provider account/merchant/customer reference matches the integration.
+- Limit array sizes, nested objects, and total payload size to prevent resource abuse.
 
-Ví dụ, event `payment.succeeded` không nên tự động ghi nhận thanh toán chỉ vì payload có `status: "succeeded"`. Hệ thống cần xác minh transaction ID, merchant/account, số tiền, currency và trạng thái provider theo hợp đồng. Chữ ký xác minh nguồn gửi và integrity; nghiệp vụ vẫn cần validation.
+For example, a `payment.succeeded` event should not automatically mark a payment as settled just because the payload contains `status: "succeeded"`. The system must verify the transaction ID, merchant/account, amount, currency, and provider status per contract. The signature verifies sender origin and integrity; business logic still requires validation.
 
-## 19. Logging, monitoring và incident response
+## 19. Logging, monitoring, and incident response
 
-Webhook security cần telemetry cho cả inbound verification và outbound delivery. Có thể ghi:
+Webhook security requires telemetry for both inbound verification and outbound delivery. Record:
 
-- Integration ID, tenant reference, endpoint ID và key ID (không ghi secret).
-- Delivery/event ID, event type, schema version và correlation ID.
-- Signature verification result, timestamp skew và duplicate/replay result.
-- Inbox/outbox state, attempt count, response class và latency.
-- Queue age, dead-letter count, endpoint pause và retry exhaustion.
-- Destination reference và SSRF policy decision ở mức an toàn.
+- Integration ID, tenant reference, endpoint ID, and key ID (never secrets).
+- Delivery/event ID, event type, schema version, and correlation ID.
+- Signature verification result, timestamp skew, and duplicate/replay outcome.
+- Inbox/outbox state, attempt count, response class, and latency.
+- Queue age, dead-letter count, endpoint pauses, and retry exhaustion.
+- Safe destination references and SSRF policy decisions.
 
-Không log raw secret, private key, access token, full signature nếu không cần, raw payload chứa dữ liệu cá nhân hoặc response body không giới hạn. Nếu cần lưu payload để xử lý bất đồng bộ, mã hóa dữ liệu, giới hạn quyền đọc và retention.
+Never log raw secrets, private keys, access tokens, full signatures unless required, raw payloads containing personal data, or unbounded response bodies. If payloads must be stored for asynchronous processing, encrypt the data and restrict read access and retention.
 
-Alert khi:
+Alert when:
 
-- Signature failure tăng đột biến.
-- Timestamp drift bất thường.
-- Delivery ID trùng với payload hash khác.
-- Key đã revoke vẫn được sử dụng.
-- Một integration gửi event type ngoài allowlist.
-- Queue/dead-letter tăng nhanh hoặc retry kéo dài.
-- Outbound destination resolve tới IP bị cấm hoặc liên tục redirect.
-- Tenant bị offboard nhưng webhook vẫn được nhận/gửi.
+- Signature failures spike unexpectedly.
+- Timestamp drift becomes abnormal.
+- A duplicate delivery ID appears with a different payload hash.
+- A revoked key is still being used.
+- An integration sends an event type outside its allowlist.
+- Queue/dead-letter depth grows rapidly or retries persist.
+- An outbound destination resolves to a forbidden IP or repeatedly redirects.
+- A tenant is offboarded yet webhooks are still being received or sent.
 
-Nếu secret/private key bị compromise, thu hồi hoặc xoay key, tạm dừng integration khi cần, đánh giá event trong khoảng thời gian bị ảnh hưởng và phát hành credential mới qua kênh an toàn. Xóa một log chứa secret không làm credential mất hiệu lực; phải revoke key trước.
+If a secret/private key is compromised, revoke or rotate the key, pause the integration if needed, assess events within the affected window, and issue new credentials over a secure channel. Deleting logs that contain a secret does not invalidate the credential; revoke the key first.
 
-## 20. Kiểm thử webhook authentication
+## 20. Testing webhook authentication
 
-Kiểm thử cần bao gồm chữ ký hợp lệ, sai chữ ký, replay, concurrency, key lifecycle và outbound URL:
+Testing must cover valid signatures, invalid signatures, replays, concurrency, key lifecycle, and outbound URLs:
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Expected outcome to verify |
 |---|---|
-| Raw body và chữ ký hợp lệ | Event được lưu bền vững một lần |
-| Sửa một byte trong body | Verify thất bại; không có side effect |
-| Sửa timestamp nhưng giữ signature cũ | Verify thất bại hoặc timestamp bị từ chối |
-| Timestamp quá cũ/quá xa tương lai | Request bị từ chối |
-| Gửi lại cùng delivery ID và payload | Không chạy nghiệp vụ lần hai |
-| Cùng delivery ID nhưng payload khác | Không ghi đè; cách ly và cảnh báo |
-| Hai request cùng ID đến đồng thời | Unique constraint chỉ tạo một inbox record |
-| Signature sai encoding/độ dài | Từ chối an toàn; không lỗi 500 hoặc log secret |
-| Key ID không tồn tại/đã revoke | Từ chối; không fallback thử mọi key |
-| Key rotation overlap | Key mới được chấp nhận; key cũ bị từ chối sau hạn |
-| Payload có tenant khác integration | Từ chối và audit |
-| Event type ngoài allowlist | Không thực hiện nghiệp vụ |
-| Database inbox không khả dụng | Không trả success trước commit |
-| Outbound URL là localhost/private/link-local | Bị chặn trước khi kết nối |
-| DNS trả public rồi đổi sang private | Kết nối bị chặn theo destination thực tế |
-| Redirect sang IP/host bị cấm | Không follow hoặc bị chặn sau revalidation |
-| Receiver trả `429`/`5xx` | Retry theo backoff, giới hạn attempt và giữ event ID |
-| Tenant bị offboard | Key/grant/subscription bị revoke và event bị chặn theo lifecycle policy |
+| Valid raw body and signature | Event is durably persisted once |
+| Single byte modified in body | Verification fails; no side effect |
+| Timestamp modified while keeping old signature | Verification fails or timestamp is rejected |
+| Timestamp too old or too far in the future | Request is rejected |
+| Resending same delivery ID and payload | Business logic does not run a second time |
+| Same delivery ID with different payload | Not overwritten; quarantined and alerted |
+| Two concurrent requests with same ID | Unique constraint creates only one inbox record |
+| Malformed signature encoding/length | Safely rejected; no 500 error or secret logged |
+| Nonexistent or revoked key ID | Rejected; no fallback to trying all keys |
+| Key rotation overlap | New key accepted; old key rejected after cutoff |
+| Payload specifies a different tenant than integration | Rejected and audited |
+| Event type outside allowlist | Business logic not executed |
+| Inbox database unavailable | Success not returned before commit |
+| Outbound URL points to localhost/private/link-local | Blocked before connecting |
+| DNS returns public IP then flips to private | Connection blocked based on actual resolved destination |
+| Redirect to forbidden IP/host | Not followed or blocked upon revalidation |
+| Receiver returns `429`/`5xx` | Retried with backoff, attempt limit, and stable event ID |
+| Tenant offboarded | Key/grant/subscription revoked and events blocked per lifecycle policy |
 
-Integration test nên đi qua HTTP stack thực tế để xác minh raw body không bị middleware thay đổi, header được parse đúng, body size được giới hạn và deduplication có tính nguyên tử. Với outbound SSRF, dùng DNS/HTTP test server giả lập các loại địa chỉ và redirect; không thử bằng cách gọi metadata endpoint production.
+Integration tests should go through the real HTTP stack to verify that middleware does not mutate the raw body, headers are parsed properly, body size limits are enforced, and deduplication is atomic. For outbound SSRF, use mock DNS/HTTP test servers simulating address classes and redirects; never test by calling production metadata endpoints.
 
-## 21. Checklist triển khai
+## 21. Implementation checklist
 
-- [ ] Chọn HMAC hoặc chữ ký bất đối xứng theo trust model và giao thức provider.
-- [ ] Sender/receiver thống nhất thuật toán, signature version, canonical input và encoding.
-- [ ] Ký và verify đúng raw body bytes hoặc canonical payload theo contract.
-- [ ] Giới hạn body size, timeout, rate và concurrency trước khi xử lý payload lớn.
-- [ ] Chọn key bằng key ID đã đăng ký; không lấy key/secret từ request hoặc URL tùy ý.
-- [ ] So sánh HMAC an toàn; verify chữ ký số bằng public key đã tin cậy và thuật toán allowlist.
-- [ ] Timestamp nằm trong dữ liệu được ký và có tolerance hữu hạn.
-- [ ] Delivery ID ổn định qua retry và được deduplicate bằng unique constraint bền vững.
-- [ ] Side effect nghiệp vụ có idempotency; không tuyên bố exactly-once chỉ dựa vào webhook signature.
-- [ ] Key riêng theo integration/tenant, lưu trong secret manager và có rotation/revocation.
-- [ ] Kiểm tra integration state, tenant, event type, schema và business state sau verify.
-- [ ] Outbound callback có SSRF protection, TLS verification, redirect policy và egress controls.
-- [ ] Retry có backoff, jitter, attempt limit, deadline và dead-letter handling.
-- [ ] Log không chứa secret/private key/token/raw payload nhạy cảm; có metric và alert.
-- [ ] Có test body tampering, stale timestamp, replay, duplicate, concurrency, rotation và SSRF.
+- [ ] Choose HMAC or asymmetric signatures based on the trust model and provider protocol.
+- [ ] Sender and receiver agree on algorithm, signature version, canonical input, and encoding.
+- [ ] Sign and verify exact raw body bytes or canonical payload per contract.
+- [ ] Enforce body size, timeout, rate, and concurrency limits before processing large payloads.
+- [ ] Select keys via registered key IDs; never take keys/secrets from arbitrary request fields or URLs.
+- [ ] Compare HMACs in constant time; verify digital signatures with trusted public keys and allowlisted algorithms.
+- [ ] Include timestamp in signed data and enforce a bounded tolerance window.
+- [ ] Keep delivery ID stable across retries and deduplicate via a durable unique constraint.
+- [ ] Make business side effects idempotent; never claim exactly-once based solely on webhook signatures.
+- [ ] Scope keys per integration/tenant, store in a secret manager, and support rotation/revocation.
+- [ ] Validate integration state, tenant, event type, schema, and business state after verification.
+- [ ] Enforce SSRF protection, TLS verification, redirect policies, and egress controls on outbound callbacks.
+- [ ] Configure retries with backoff, jitter, attempt limits, deadlines, and dead-letter handling.
+- [ ] Keep secrets/private keys/tokens/sensitive raw payloads out of logs; set up metrics and alerts.
+- [ ] Include tests for body tampering, stale timestamps, replays, duplicates, concurrency, rotation, and SSRF.
 
-## Kết luận
+## Conclusion
 
-Xác thực webhook cần chứng minh nguồn gửi và tính toàn vẹn của dữ liệu trước khi receiver thực hiện nghiệp vụ. HMAC phù hợp khi hai bên chia sẻ secret; chữ ký bất đối xứng phù hợp khi sender giữ private key và nhiều receiver chỉ cần public key để verify. Dù chọn cách nào, receiver phải ký/verify đúng raw body hoặc canonical payload theo contract, giới hạn timestamp, deduplicate delivery ID và xử lý side effect idempotently. Key cần được quản lý theo integration với rotation/revocation rõ ràng. Sau verify vẫn phải kiểm tra tenant, event type, schema và business state; outbound webhook cần thêm SSRF protection và retry budget. Khi các lớp này được triển khai và kiểm thử cùng nhau, webhook trở thành một kênh tích hợp có thể xác minh và kiểm soát thay vì một endpoint tin mọi payload đến.
+Webhook authentication must prove sender origin and data integrity before the receiver executes business logic. HMAC suits bilateral scenarios sharing a secret; asymmetric signatures suit scenarios where the sender holds a private key and multiple receivers verify with a public key. Regardless of the choice, the receiver must sign/verify the exact raw body or canonical payload per contract, bound timestamps, deduplicate delivery IDs, and handle side effects idempotently. Keys must be managed per integration with clear rotation and revocation. After verification, tenant, event type, schema, and business state checks are still mandatory; outbound webhooks additionally require SSRF protection and retry budgets. When these layers are implemented and tested together, webhooks become a verifiable, controlled integration channel rather than an endpoint that trusts every incoming payload.

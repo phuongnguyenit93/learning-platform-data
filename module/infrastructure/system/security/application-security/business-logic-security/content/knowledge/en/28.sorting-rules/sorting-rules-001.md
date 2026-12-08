@@ -1,41 +1,41 @@
-# Allowed sort fields — Giới hạn trường sắp xếp được phép
+# Allowed sort fields — Restricting permitted sort fields
 
-## 1. Sort là một khả năng truy vấn, không chỉ là lựa chọn giao diện
+## 1. Sorting is a query capability, not just a UI choice
 
-Một API liệt kê đề nghị thanh toán có thể cho người dùng chọn sắp xếp theo thời điểm tạo hoặc số tiền. Nếu backend nhận nguyên tên thuộc tính, đường dẫn quan hệ hoặc biểu thức do client gửi, phạm vi truy vấn có thể rộng hơn rất nhiều so với một nút trên bảng.
+An API that lists payment requests may allow users to sort by creation time or amount. If the backend accepts raw property names, relationship paths, or expressions sent by the client, the query scope can become much broader than a button on a table.
 
-Những rủi ro có thể xuất hiện:
+Risks that may arise:
 
-- Input trở thành cú pháp `ORDER BY` không được kiểm soát.
-- Người dùng sắp xếp theo field nhạy cảm dù field đó không xuất hiện trong response.
-- Một property path làm ORM tạo join hoặc truy cập quan hệ ngoài hợp đồng.
-- Sort không ổn định khiến pagination lặp hoặc bỏ dòng.
-- Một sort tính toán tốn kém làm tăng tải của truy vấn được gọi thường xuyên.
-- Thứ tự hiển thị bị dùng như thứ tự thực thi, giúp client thay đổi ưu tiên nghiệp vụ ngoài thẩm quyền.
+- Input becomes uncontrolled `ORDER BY` syntax.
+- Users sort by sensitive fields even when those fields do not appear in the response.
+- A property path causes the ORM to create joins or access relationships outside the contract.
+- Unstable sorting causes pagination to duplicate or skip rows.
+- An expensive computed sort increases the load of a frequently called query.
+- Display order is used as execution order, allowing clients to alter business priority beyond their authority.
 
-**Allowed sort fields** là danh mục những khả năng sắp xếp mà server công nhận, gồm field công khai, chiều, điều kiện quyền, ngữ nghĩa dữ liệu và cách thực thi đã được kiểm soát.
+**Allowed sort fields** are a catalog of sorting capabilities recognized by the server, including public fields, directions, authorization conditions, data semantics, and controlled execution plans.
 
-Mục tiêu không chỉ là loại ký tự nguy hiểm. Một tên field hợp lệ về cú pháp vẫn có thể không được phép sử dụng hoặc không phù hợp với nghiệp vụ.
+The goal is not only to strip dangerous characters. A syntactically valid field name may still be unauthorized or inappropriate for the business logic.
 
-## 2. Phân biệt ba loại tên
+## 2. Distinguishing three types of names
 
-| Loại tên | Ví dụ | Ai quản lý? |
+| Name type | Example | Who manages it? |
 | --- | --- | --- |
-| Tên sort công khai | `createdAt`, `amount` | Hợp đồng API |
-| Thuộc tính hoặc cột nội bộ | `p.created_at`, `p.amount_minor` | Mô hình lưu trữ và query phía server |
-| Sort plan | `CREATED_DESC_V1`, `AMOUNT_ASC_V1` | Catalog thực thi đã được server kiểm soát |
+| Public sort name | `createdAt`, `amount` | API contract |
+| Internal property or column | `p.created_at`, `p.amount_minor` | Server-side storage model and query |
+| Sort plan | `CREATED_DESC_V1`, `AMOUNT_ASC_V1` | Server-controlled execution catalog |
 
-Client không cần biết tên cột để chọn một khả năng hợp lệ. Server ánh xạ lựa chọn công khai sang một plan được hỗ trợ.
+Clients do not need to know column names to choose a valid capability. The server maps the public choice to a supported plan.
 
-Một field mới trong entity hoặc index không nên tự trở thành field sort của endpoint cũ. Đặc biệt, không lấy toàn bộ property của entity làm danh sách công khai chỉ để giảm công sức cấu hình.
+A new field in an entity or index should not automatically become a sort field on an old endpoint. In particular, do not expose all entity properties as the public list just to reduce configuration effort.
 
-### 2.1. Permission đọc và permission sort không luôn giống nhau
+### 2.1. Read permission and sort permission are not always identical
 
-Một caller có thể được đọc một tập summary nhưng không được dùng mọi field để sắp xếp tập đó. Nếu quyền dữ liệu khác nhau theo dòng, cần xem sort có được phép trên toàn bộ tập tham gia không.
+A caller may be allowed to read a set of summaries without being allowed to use every field to sort that set. If data permissions vary by row, check whether sorting is permitted across the entire participating set.
 
-Ví dụ người dùng được xem số tiền ở A1 nhưng chỉ thấy summary hạn chế của một hồ sơ được chia sẻ tại A2. Một role tài chính chung không tự đủ để sort cả tập theo số tiền bị ẩn của A2.
+For example, a user may view amounts in A1 but only see a restricted summary of a shared record in A2. A general finance role is not automatically sufficient to sort the entire set by A2's hidden amount.
 
-## 3. Danh mục sort cần có những thông tin nào?
+## 3. What information does a sort catalog need?
 
 ```text
 AllowedSortEntry = {
@@ -55,27 +55,27 @@ AllowedSortEntry = {
 }
 ```
 
-Ví dụ cho endpoint đọc summary của đề nghị thanh toán:
+Example for an endpoint that reads payment request summaries:
 
-| Lựa chọn công khai | Điều kiện minh họa | Thực thi |
+| Public choice | Illustrative condition | Execution |
 | --- | --- | --- |
-| `createdAt` | Có quyền đọc summary trong scope | Sắp theo thời điểm tạo và ID phá hòa |
-| `amount` | Được dùng số tiền để sort trên tập kết quả, có một tiền tệ xác định | Sắp theo số tiền đơn vị nhỏ nhất và ID |
-| `internalRiskScore` | Không thuộc hợp đồng ví dụ | Từ chối |
-| `beneficiary.bankAccount` | Không thuộc hợp đồng ví dụ | Từ chối |
-| Biểu thức hoặc tên hàm tùy ý | Không thuộc hợp đồng | Từ chối |
+| `createdAt` | Authorized to read summaries within scope | Sort by creation time and tie-breaker ID |
+| `amount` | Authorized to use amount for sorting across the result set, with a single specified currency | Sort by amount in minor units and ID |
+| `internalRiskScore` | Not part of the example contract | Reject |
+| `beneficiary.bankAccount` | Not part of the example contract | Reject |
+| Arbitrary expressions or function names | Not part of the contract | Reject |
 
-Các điều kiện là lựa chọn chính sách của ví dụ. Một sản phẩm có thể có những khả năng khác, nhưng cần định nghĩa và kiểm tra chúng rõ ràng.
+These conditions are policy choices for the example. A product may have different capabilities, but they must be explicitly defined and checked.
 
-### 3.1. Tập được phép phụ thuộc endpoint
+### 3.1. The allowed set depends on the endpoint
 
-Một field được sort ở báo cáo kiểm toán không tự được sort ở màn hình khách hàng. Dùng cùng entity không có nghĩa hai endpoint có cùng quyền hoặc cùng ngân sách truy vấn.
+A field sortable in an audit report is not automatically sortable on a customer screen. Using the same entity does not mean two endpoints share the same permissions or query budget.
 
-Tenant admin cũng không mặc nhiên được mọi sort nhạy cảm. Quyền quản trị cấu hình hoặc thành viên khác với quyền đọc và suy ra dữ liệu nghiệp vụ.
+Nor is a tenant admin automatically granted every sensitive sort. Configuration or membership administration permissions differ from reading and inferring business data.
 
-## 4. SQL identifier không phải một giá trị bind thông thường
+## 4. A SQL identifier is not a regular bound value
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 String sql = baseQuery
@@ -83,33 +83,33 @@ String sql = baseQuery
         + " " + input.direction();
 ```
 
-Chuẩn bị statement sau khi đã nối chuỗi không làm phần cú pháp vừa chèn trở nên an toàn.
+Preparing the statement after concatenating strings does not make the injected syntax safe.
 
-Parameter marker dùng cho giá trị, không thay trực tiếp tên cột hoặc từ khóa chiều sort. OWASP khuyến nghị ánh xạ những lựa chọn cấu trúc này vào một tập giá trị cố định do ứng dụng quản lý. [OWASP SQL Injection Prevention](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html#allow-list-input-validation)
+Parameter markers are for values, not for directly substituting column names or sort direction keywords. OWASP recommends mapping these structural choices to a fixed set of application-managed values. [OWASP SQL Injection Prevention](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html#allow-list-input-validation)
 
-Một cách làm sai khác:
+Another incorrect approach:
 
 ```sql
 ORDER BY :columnName
 ```
 
-Bind một chuỗi ở vị trí đó không có nghĩa database sẽ chọn cột mà chuỗi đặt tên. Nó có thể là giá trị hằng hoặc bị xử lý không như tác giả mong muốn tùy query và driver.
+Binding a string in that position does not mean the database will select the column named by the string. It may be treated as a constant value or handled unexpectedly depending on the query and driver.
 
-### 4.1. Regex không thay thế danh mục thẩm quyền
+### 4.1. Regex does not replace an authorization catalog
 
-Một regex chỉ cho chữ, số, dấu gạch dưới hoặc dấu chấm có thể loại một số input sai cú pháp nhưng vẫn nhận những field hợp lệ mà caller không được dùng.
+A regex that only allows letters, digits, underscores, or dots may reject some malformed input while still accepting valid fields that the caller is not authorized to use.
 
-Ví dụ `internalRiskScore` hoặc `owner.privateStatus` có thể không chứa ký tự lạ. Vấn đề là chúng không thuộc khả năng được cấp, không chỉ là chuyện escape chuỗi.
+For instance, `internalRiskScore` or `owner.privateStatus` may contain no unusual characters. The issue is that they are not granted capabilities, not merely string escaping.
 
-### 4.2. Quote identifier cũng không tự cấp quyền
+### 4.2. Quoting identifiers does not grant authorization either
 
-Đóng một tên cột trong dấu quote đúng cú pháp có thể giải quyết một vấn đề biểu diễn. Nó không chứng minh cột đó được endpoint công bố, không nhạy cảm hoặc có chi phí phù hợp.
+Wrapping a column name in syntactically valid quotes may solve a representation issue. It does not prove the column is published by the endpoint, non-sensitive, or appropriately budgeted.
 
-Cần ánh xạ từ danh mục đóng, không chỉ làm sạch mọi tên client đề nghị rồi đưa vào query.
+You must map from a closed catalog, not merely sanitize any client-suggested name and insert it into the query.
 
-## 5. Hợp đồng request phải có mặc định và giới hạn rõ
+## 5. Request contracts must have clear defaults and limits
 
-Ví dụ API chỉ cho một field sort chính:
+Example API allowing only one primary sort field:
 
 ```json
 {
@@ -126,112 +126,112 @@ Ví dụ API chỉ cho một field sort chính:
 }
 ```
 
-Lựa chọn của ví dụ:
+Choices in the example:
 
-- Không gửi `sort`: dùng mặc định server `createdAt desc`.
-- Đã gửi sort nhưng thiếu field hoặc direction: lỗi theo hợp đồng, không đoán nhánh có lợi.
-- Chỉ nhận các tên công khai được đăng ký.
-- Direction được ánh xạ riêng từ các giá trị đã định nghĩa.
-- Không nhận raw SQL, tên hàm, alias nội bộ hoặc property path tự do.
-- Page size được giới hạn độc lập.
+- When `sort` is omitted: use server default `createdAt desc`.
+- When `sort` is sent but `field` or `direction` is missing: return a contract error, do not guess a favorable branch.
+- Accept only registered public names.
+- Map `direction` separately from defined values.
+- Do not accept raw SQL, function names, internal aliases, or free-form property paths.
+- Bound `pageSize` independently.
 
-Không biến một field không được hỗ trợ thành sort mặc định một cách âm thầm nếu client cần biết lựa chọn của họ chưa được áp dụng. Nếu sản phẩm có cơ chế tương thích riêng, phải mô tả rõ và không làm rộng quyền.
+Do not silently turn an unsupported field into the default sort if clients need to know their choice was not applied. If the product has a separate compatibility mechanism, document it clearly and do not widen permissions.
 
-### 5.1. Nhiều sort cần một hợp đồng khác
+### 5.1. Multiple sorts require a different contract
 
-Nếu cho nhiều field, cần giới hạn số lượng, tổ hợp được hỗ trợ, field lặp và chiều mâu thuẫn. Không nhận một danh sách không giới hạn rồi để ORM tự mở rộng mọi đường dẫn.
+If multiple fields are allowed, limit the count, supported combinations, duplicate fields, and conflicting directions. Do not accept an unbounded list and let the ORM expand arbitrary paths.
 
-Thứ tự các sort term có ý nghĩa, nên canonical hóa không được tự sắp lại chúng như một tập không có thứ tự.
+The order of sort terms is meaningful, so canonicalization must not reorder them as an unordered set.
 
-### 5.2. Tham số lặp không được tạo hai cách hiểu
+### 5.2. Repeated parameters must not create two interpretations
 
-Nếu cùng request có nhiều giá trị sort mà các lớp có thể lấy giá trị đầu hoặc cuối khác nhau, cần xử lý theo schema rõ ràng. Với endpoint chỉ nhận một sort, có thể từ chối biểu diễn mơ hồ thay vì validate một giá trị rồi thực thi giá trị khác.
+If the same request contains multiple sort values where different layers might take the first or last value differently, handle it according to a clear schema. For endpoints accepting a single sort, reject ambiguous representations rather than validating one value and executing another.
 
-## 6. Quyền sort có thể làm lộ giá trị không được trả về
+## 6. Sort permissions can leak unreturned values
 
-Giả sử response chỉ có ID và tên hồ sơ, không có điểm rủi ro. Nếu caller được sort tăng và giảm theo `internalRiskScore`, thứ tự có thể tiết lộ quan hệ tương đối giữa các giá trị bị ẩn.
+Suppose the response only contains record ID and name, without risk score. If the caller can sort ascending and descending by `internalRiskScore`, the ordering can reveal relative relationships between hidden values.
 
-Vấn đề vẫn tồn tại khi hoàn toàn không có SQL injection. Đây là ngữ nghĩa dữ liệu mà một khả năng sort cho phép suy ra.
+This problem exists even with zero SQL injection. It is data semantics that a sort capability allows inferring.
 
-Cần chọn rõ:
+Decide explicitly:
 
-- Field có được dùng cho sort với actor và tập dữ liệu này không?
-- Việc lộ thứ tự tương đối có được policy chấp nhận không?
-- Có được trả thêm sort value trong metadata hoặc cursor không?
-- Những field liên quan có quyền theo dòng khác nhau không?
+- Is the field allowed for sorting for this actor and dataset?
+- Is revealing relative ordering acceptable under policy?
+- Should sort values be returned in metadata or cursors?
+- Do related fields have row-level permission differences?
 
-### 6.1. Không mặc định mọi ranking đều bị cấm
+### 6.1. Do not assume all rankings are forbidden
 
-Một sản phẩm có thể chủ ý cho xếp hạng theo mức ưu tiên mà không trả công thức hoặc điểm thô. Khi đó thứ tự được công bố là một phần của hợp đồng và cần được cấp quyền tương ứng.
+A product may intentionally allow ranking by priority level without returning the raw formula or score. In that case, the disclosed order is part of the contract and must be authorized accordingly.
 
-Điều cần tránh là một field nội bộ tự trở thành kênh xếp hạng chỉ vì framework nhận property name tùy ý.
+What to avoid is an internal field unintentionally becoming a ranking channel just because the framework accepts arbitrary property names.
 
-### 6.2. Tập kết quả có quyền field không đồng đều
+### 6.2. Result sets with uneven field permissions
 
-Có thể từ chối một sort trên toàn query khi không bảo đảm field được phép dùng cho mọi đối tượng tham gia, hoặc thiết kế một chế độ thu hẹp tập kết quả có tên và ý nghĩa rõ ràng.
+You can reject a sort across the entire query when you cannot guarantee the field is permitted for every participating object, or design a mode that narrows the result set with a clear name and meaning.
 
-Không âm thầm bỏ những dòng khó cấp quyền sort rồi vẫn mô tả kết quả như toàn bộ tập hồ sơ caller được phép tìm.
+Do not silently drop rows that are hard to authorize for sorting while still describing the result as the full set of records the caller is allowed to search.
 
-## 7. Sort vẫn phải nằm sau phạm vi được cấp quyền
+## 7. Sorting must still follow the authorized scope
 
-Một luồng logic cần giữ:
+A logical flow to preserve:
 
 ```text
-tenant và predicate quyền
-  → filter nghiệp vụ
-  → sort plan được cấp
-  → điều kiện tiếp tục tương thích
-  → giới hạn trang
-  → projection được phép
+tenant and permission predicates
+  → business filters
+  → granted sort plan
+  → compatible continuation condition
+  → page limit
+  → allowed projection
 ```
 
-Đây là cách diễn đạt ngữ nghĩa query, không phải yêu cầu database thực thi từng thao tác theo một thứ tự vật lý cố định.
+This expresses query semantics, not a requirement that the database execute each step in a fixed physical order.
 
-Sort hợp lệ không cho phép bỏ tenant, join một tài nguyên khác sai phạm vi hoặc tính thứ tự từ dữ liệu ngoài quyền mà policy chưa chấp nhận.
+A valid sort must not drop the tenant, join another resource out of scope, or compute ordering from unauthorized data unless policy permits it.
 
-### 7.1. Quyền trên quan hệ được dùng để sort
+### 7.1. Permissions on relationships used for sorting
 
-Nếu sort theo thuộc tính nhà cung cấp, cần biết quan hệ join, tenant và thông tin dùng làm khóa đều đúng hợp đồng. Một path thuộc tính không phải một quyền truy cập quan hệ.
+If sorting by a supplier attribute, verify that the join relationship, tenant, and key data all match the contract. A property path is not a relationship access permission.
 
-Có thể cần một field denormalize hoặc một biểu diễn công khai khác thay vì mở trực tiếp cấu trúc entity nội bộ. Dữ liệu sao chép vẫn giữ yêu cầu bảo mật của nó.
+A denormalized field or another public representation may be needed instead of directly exposing internal entity structure. Copied data still retains its security requirements.
 
-### 7.2. Không tính thứ tự trên tập rộng rồi mới lọc sơ sài
+### 7.2. Do not compute ordering over a broad set and filter superficially afterward
 
-Nếu engine tạo ranking hoặc metadata dựa trên dữ liệu ngoài scope, cần đánh giá đúng mức công bố của thông tin đó. Chỉ bỏ ID cấm ở response cuối không tự giải quyết mọi suy đoán qua thứ tự, điểm số hoặc số lượng.
+If an engine computes rankings or metadata over out-of-scope data, accurately assess the disclosure of that information. Simply dropping forbidden IDs from the final response does not automatically prevent all inference through order, scores, or counts.
 
-Với API đơn giản, query trên tập đã được cấp quyền và sort theo các field công khai thường dễ giải thích và kiểm thử hơn.
+For simple APIs, querying over the authorized set and sorting by public fields is usually easier to explain and test.
 
-## 8. Thứ tự phải đủ xác định cho pagination
+## 8. Ordering must be deterministic enough for pagination
 
-Nhiều hồ sơ có thể cùng `created_at` hoặc cùng số tiền. Chỉ sort theo một giá trị không duy nhất dễ làm các trang không có vị trí tiếp tục rõ ràng.
+Many records may share the same `created_at` or amount. Sorting only by a non-unique value easily leaves pages without a clear continuation position.
 
-Ví dụ:
+Example:
 
 ```sql
 ORDER BY p.created_at DESC, p.id DESC
 ```
 
-ID đóng vai trò phá hòa trong tenant của truy vấn. PostgreSQL lưu ý LIMIT cần thứ tự đủ xác định nếu muốn nhận các tập con có thể dự đoán. [PostgreSQL: LIMIT and OFFSET](https://www.postgresql.org/docs/current/queries-limit.html)
+The ID acts as a tie-breaker within the query's tenant. PostgreSQL notes that `LIMIT` requires a deterministic ordering if predictable subsets are desired. [PostgreSQL: LIMIT and OFFSET](https://www.postgresql.org/docs/current/queries-limit.html)
 
-### 8.1. Chiều áp dụng cho từng term
+### 8.1. Direction applies per term
 
-Không suy chiều của field cuối áp dụng cho mọi field trước đó. Với nhiều term, cần chỉ rõ từng chiều theo plan. PostgreSQL cũng định nghĩa thứ tự và cách xử lý null trên từng biểu thức sort. [PostgreSQL: Sorting Rows](https://www.postgresql.org/docs/current/queries-order.html)
+Do not assume the direction of the final field applies to all preceding fields. With multiple terms, specify each direction according to the plan. PostgreSQL also defines ordering and null handling per sort expression. [PostgreSQL: Sorting Rows](https://www.postgresql.org/docs/current/queries-order.html)
 
-### 8.2. Null cần được thiết kế
+### 8.2. Nulls must be designed
 
-Nếu mở sort theo `dueAt` có thể null, cần định nghĩa null đứng đầu hay cuối và position được biểu diễn ra sao.
+If sorting by nullable `dueAt` is enabled, define whether nulls come first or last and how position is represented.
 
-Một phép so tuple chứa null không tự cho kết quả tiếp tục giống thứ tự mong muốn. Có thể cần một cờ nhóm null và các nhánh so sánh rõ ràng; không thay null bằng một sentinel tùy ý mà chưa kiểm tra va chạm và ngữ nghĩa.
+A tuple comparison containing null does not automatically yield continuation results matching the desired order. A null-group flag and explicit comparison branches may be needed; do not replace null with an arbitrary sentinel without checking collisions and semantics.
 
-### 8.3. String và collation
+### 8.3. Strings and collation
 
-Sort theo tên có thể phụ thuộc collation hoặc quy tắc chuẩn hóa. Nếu client được chọn locale, đó phải là lựa chọn có giới hạn và được ánh xạ vào plan đã kiểm soát.
+Sorting by name may depend on collation or normalization rules. If clients can choose a locale, it must be a bounded choice mapped to a controlled plan.
 
-Không nhận một chuỗi `COLLATE` tùy ý hoặc giả rằng Java comparator mặc định sẽ luôn cho cùng thứ tự với database.
+Do not accept an arbitrary `COLLATE` string or assume the default Java comparator always produces the same order as the database.
 
-## 9. Ví dụ Java: catalog sort plan đóng
+## 9. Java example: closed sort plan catalog
 
-Ví dụ sau hỗ trợ một field chính, hai chiều và các cột không null. ID là khóa phá hòa. Những sort tiền chỉ dùng khi policy cho phép và query có một tiền tệ xác định.
+The following example supports one primary field, two directions, and non-null columns. ID is the tie-breaker key. Money sorts are only used when policy allows and the query has a single specified currency.
 
 ```java
 public enum PaymentSortPlan {
@@ -271,11 +271,11 @@ public enum PaymentSortPlan {
 }
 ```
 
-Các enum và kiểu được tham chiếu cần được định nghĩa trong dự án. Những đoạn SQL này là hằng nội bộ, không phải chuỗi được deserialize vào enum từ JSON.
+Referenced enums and types need to be defined in the project. These SQL fragments are internal constants, not strings deserialized into the enum from JSON.
 
-Lấy giá trị từ một tập hằng đã được server chọn khác với nối thẳng `input.field()` hoặc `input.direction()`. Tuy nhiên, catalog vẫn cần được rà soát về quyền, chi phí và tính đúng, không chỉ an toàn cú pháp.
+Taking values from a fixed server-chosen set differs from directly concatenating `input.field()` or `input.direction()`. However, the catalog still needs review for authorization, cost, and correctness, not only syntactic safety.
 
-### 9.1. Resolver kiểm tra cả hợp đồng lẫn quyền
+### 9.1. Resolver checks both contract and authorization
 
 ```java
 public final class PaymentSortResolver {
@@ -323,19 +323,19 @@ public final class PaymentSortResolver {
 }
 ```
 
-Các kiểu và policy là thành phần cần triển khai; code minh họa thiết kế, không phải một endpoint chạy độc lập. `requireCompleteAndWithinBounds()` phải xử lý null, độ dài và biểu diễn theo hợp đồng trước khi switch.
+Types and policy are components to implement; the code illustrates the design, not a standalone runnable endpoint. `requireCompleteAndWithinBounds()` must handle nulls, length, and representation per contract before switching.
 
-`CurrentSearchScope` phải đến từ đường phân quyền được tin cậy, không từ body. Policy amount cần xét đúng tập đối tượng và mức quyền field của actor, không chỉ một boolean đọc từ client.
+`CurrentSearchScope` must come from a trusted authorization path, not from the request body. The amount policy must evaluate the actual object set and field-level permissions of the actor, not just a boolean read from the client.
 
-### 9.2. Mặc định cũng là một plan có chính sách
+### 9.2. The default is also a policy-governed plan
 
-Không cần bỏ kiểm tra chỉ vì caller không gửi sort. Plan mặc định phải có ngữ nghĩa, chi phí và điều kiện quyền phù hợp với endpoint.
+Do not skip checks simply because the caller omitted `sort`. The default plan must have semantics, cost, and authorization conditions appropriate for the endpoint.
 
-Mẫu chọn tên và direction khớp chính xác. API có thể hỗ trợ alias hoặc chuẩn hóa khác, nhưng chỉ sau khi định nghĩa rõ; không mở property path nội bộ như một fallback.
+The example matches names and directions strictly. An API may support aliases or other normalization, but only after explicit definition; do not expose internal property paths as a fallback.
 
-## 10. Tích hợp plan vào query mà không nhận cú pháp client
+## 10. Integrating the plan into the query without accepting client syntax
 
-Một repository có thể dựng câu SQL từ các thành phần thuộc quyền server:
+A repository can build the SQL query from server-owned components:
 
 ```java
 String sql = AUTHORIZED_QUERY_FOR_VALIDATED_FILTERS
@@ -345,9 +345,9 @@ String sql = AUTHORIZED_QUERY_FOR_VALIDATED_FILTERS
 return jdbc.query(sql, trustedBindings, summaryRowMapper);
 ```
 
-Đây là đoạn minh họa. Hằng query hoặc compiler được gọi phải giữ predicate quyền, còn `trustedBindings` chứa những giá trị đã được kiểm tra và bind đúng kiểu. Chữ “trusted” trong tên biến không tự tạo bảo đảm.
+This is an illustrative snippet. The referenced query constant or compiler must preserve authorization predicates, and `trustedBindings` holds validated, properly typed bound values. The word “trusted” in a variable name does not create a guarantee by itself.
 
-Ví dụ một query cho scope đơn vị, một trạng thái và một tiền tệ đã được chọn:
+Example query for a unit scope, one state, and one selected currency:
 
 ```sql
 SELECT p.id,
@@ -365,41 +365,41 @@ ORDER BY p.created_at DESC, p.id DESC
 LIMIT :fetchCount;
 ```
 
-Các dấu `:` là tham số bind của lớp truy cập dữ liệu, gồm mảng ID theo cơ chế hỗ trợ của driver hoặc thư viện. Đây chỉ là một mô hình scope và filter cụ thể, không thay toàn bộ policy ownership hoặc delegation của hệ thống khác.
+The `:` markers are bind parameters of the data-access layer, including ID arrays via mechanisms supported by the driver or library. This is only one concrete scope and filter model, not a replacement for full ownership or delegation policies of another system.
 
-Nếu filter tùy chọn, chọn những đoạn query cố định hoặc compiler có cấu trúc được kiểm soát. Không lấy một raw predicate hoặc sort expression từ input để thay chúng.
+If filters are optional, select fixed query fragments or use a controlled structured compiler. Do not take a raw predicate or sort expression from input to substitute for them.
 
-### 10.1. ORM cũng cần danh mục field công khai
+### 10.1. ORMs also need a public field catalog
 
-Một API của ORM có thể tạo câu lệnh an toàn khỏi một số kiểu injection nhưng vẫn cho caller truy cập property hoặc quan hệ không được công bố.
+An ORM API may generate statements safe from certain injection classes while still letting callers access unpublished properties or relationships.
 
-Không coi việc gọi một hàm `sortBy(propertyName)` là authorization. Cần resolver ánh xạ public field sang thuộc tính được phép và giữ quyền, scope cùng chi phí ở mức ứng dụng.
+Do not treat calling `sortBy(propertyName)` as authorization. A resolver is needed to map public fields to allowed properties and enforce permissions, scope, and cost at the application layer.
 
-### 10.2. Stored query hoặc read model không tự loại bỏ rủi ro
+### 10.2. Stored queries or read models do not automatically eliminate risk
 
-Nếu một procedure hay query engine tiếp tục dựng cú pháp động bên trong từ string input, vấn đề vẫn còn ở lớp đó. Hợp đồng cần đi đến nơi query thực sự được thực thi.
+If a stored procedure or query engine still builds dynamic syntax internally from string input, the issue remains at that layer. The contract must reach where the query is actually executed.
 
-## 11. Sort và cursor phải cùng mô tả một thứ tự
+## 11. Sort and cursor must describe the same ordering
 
-Với `created_at DESC, id DESC`, trang sau dùng vị trí tương thích:
+For `created_at DESC, id DESC`, the next page uses a compatible position predicate:
 
 ```sql
 AND (p.created_at, p.id) < (:lastCreatedAt, :lastId)
 ```
 
-Với chiều tăng của cùng hai cột không null, toán tử tiếp tục tương ứng phải thay đổi. Không tái sử dụng một position schema hoặc predicate cho mọi sort.
+For ascending order on the same two non-null columns, the corresponding continuation operator must change. Do not reuse a single position schema or predicate for every sort.
 
-Cursor cần được ràng buộc với sort plan ID, direction, query và scope theo hợp đồng. Client không được giữ cursor amount rồi đổi request sang createdAt để server diễn giải lại các giá trị khóa.
+Cursors must be bound to the sort plan ID, direction, query, and scope per contract. Clients must not keep an amount cursor and switch the request to `createdAt` so the server reinterprets the key values.
 
-### 11.1. Khóa hỗn hợp chiều cần logic riêng
+### 11.1. Mixed-direction keys require dedicated logic
 
-Nếu mở rộng catalog để hỗ trợ:
+If extending the catalog to support:
 
 ```text
 amount_minor DESC, created_at ASC, id ASC
 ```
 
-thì một điều kiện trang sau cho các cột không null có thể được viết theo dạng:
+then a next-page condition for non-null columns can be written in the form:
 
 ```sql
 AND (
@@ -412,206 +412,206 @@ AND (
 )
 ```
 
-Nhóm OR này vẫn phải nằm trong các predicate tenant, quyền và filter bắt buộc. Không mở một nhánh so sánh rồi làm mất scope cho phần sau.
+This `OR` group must still sit inside mandatory tenant, permission, and filter predicates. Do not open a comparison branch that drops scope for later clauses.
 
-Đây là ví dụ mở rộng, không phải plan đã có trong enum phía trên. Mỗi tổ hợp mới cần schema position và test phù hợp.
+This is an extension example, not a plan present in the enum above. Each new combination needs an appropriate position schema and tests.
 
-### 11.2. Quyền sort có thể đổi giữa hai trang
+### 11.2. Sort permissions can change between pages
 
-Caller có thể vẫn được đọc danh sách nhưng không còn được dùng field amount. Cursor cũ không tự giữ khả năng đó đến hết phiên.
+The caller may still be allowed to read the list but no longer allowed to use the `amount` field. An old cursor does not preserve that capability for the rest of a session.
 
-Kiểm tra lại quyền và những revision cần thiết. Nếu phải bắt đầu lại, phản hồi rõ ràng; không tự đổi sang sort mặc định rồi dùng position cũ trên thứ tự mới.
+Re-check permissions and necessary revisions. If restarting is required, respond clearly; do not silently switch to the default sort and apply the old position to the new ordering.
 
-### 11.3. Không làm tròn khóa qua client
+### 11.3. Do not round keys through the client
 
-Timestamp, số nguyên tiền và ID cần giữ đúng biểu diễn server sử dụng để so sánh. Không đưa số tiền hoặc timestamp độ chính xác cao qua một kiểu số làm mất dữ liệu rồi dùng nó làm cursor.
+Timestamps, integer monetary amounts, and IDs must retain the exact representation the server uses for comparison. Do not pass monetary amounts or high-precision timestamps through a lossy numeric type and use them as cursor keys.
 
-## 12. Sort theo số tiền cần đúng đơn vị nghiệp vụ
+## 12. Sorting by amount requires matching business units
 
-`amount_minor` của VND và một tiền tệ khác không tự có cùng ý nghĩa kinh tế. Sắp các con số nguyên với nhau có thể đúng theo máy nhưng sai với nhãn “giá trị tăng dần” mà sản phẩm công bố.
+`amount_minor` in VND and another currency do not automatically share the same economic meaning. Sorting raw integers together may be machine-correct but wrong relative to the “ascending value” label the product publishes.
 
-Ví dụ chọn yêu cầu đúng một tiền tệ khi sort amount. Một thiết kế khác có thể dùng giá trị quy đổi do server tính, nhưng cần xác định nguồn tỷ giá, thời điểm, cách làm tròn và quyền sử dụng kết quả đó.
+The example chooses to require a single currency when sorting by amount. Another design might use a server-computed converted value, but must specify the exchange-rate source, timestamp, rounding method, and permission to use that result.
 
-Không lấy tỷ giá hoặc một field `normalizedAmount` từ client để quyết định thứ tự có thẩm quyền.
+Do not take exchange rates or a `normalizedAmount` field from the client to determine authoritative ordering.
 
-### 12.1. Field dẫn xuất phải có ngữ nghĩa ổn định
+### 12.1. Derived fields must have stable semantics
 
-Nếu sort theo trạng thái ưu tiên, mức đến hạn hoặc điểm tổng hợp, cần xác định công thức hoặc phiên bản có liên quan đến hợp đồng.
+If sorting by priority status, due urgency, or composite score, identify the formula or version tied to the contract.
 
-Một thay đổi công thức có thể làm cursor cũ không còn diễn giải đúng. Có thể cần revision của plan hoặc bắt đầu lại lượt duyệt theo policy.
+A formula change can make old cursors no longer interpretable accurately. Plan revisions or restarting the traversal per policy may be required.
 
-### 12.2. Sort key mutable không tạo snapshot
+### 12.2. Mutable sort keys do not create a snapshot
 
-Số tiền, trạng thái hoặc due date có thể đổi giữa các trang. Cursor có tính toàn vẹn và thứ tự đủ xác định không tự làm tập dữ liệu bất biến.
+Amounts, statuses, or due dates may change between pages. An integrity-protected cursor and deterministic ordering do not automatically make the dataset immutable.
 
-API cần công bố LIVE hoặc một read view phù hợp khi cần kết quả cố định. Không hứa không bao giờ lặp hoặc bỏ sót qua mọi update nếu thiết kế không cung cấp bảo đảm đó.
+The API should declare `LIVE` or an appropriate read view when fixed results are needed. Do not promise zero duplicates or omissions across all updates if the design does not provide that guarantee.
 
-## 13. Giới hạn chi phí và bề mặt mở rộng truy vấn
+## 13. Cost limits and query expansion surface
 
-Một sort hợp lệ về quyền vẫn có thể rất tốn kém. Ví dụ sort theo một phép tính, một quan hệ nhiều dòng hoặc kết quả tổng hợp có thể khác nhiều so với sort theo cột đã được tối ưu cho scope phổ biến.
+A sort that is valid by authorization can still be very expensive. For example, sorting by a computation, a multi-row relationship, or an aggregate result can differ greatly from sorting by a column optimized for common scopes.
 
-Cần đánh giá:
+Evaluate:
 
-- Kiểu query và join mà plan tạo ra.
-- Số term và những tổ hợp được hỗ trợ.
-- Page size, độ sâu offset hoặc cách tiếp tục.
-- Khối lượng dữ liệu theo tenant và scope thực tế.
-- Timeout, mức song song và giới hạn chi phí theo policy.
-- Index hoặc read model phù hợp nếu cần.
+- The query pattern and joins produced by the plan.
+- The number of terms and supported combinations.
+- Page size, offset depth, or continuation method.
+- Data volume by actual tenant and scope.
+- Timeout, concurrency, and cost limits per policy.
+- Appropriate indexes or read models if needed.
 
-Không coi truy vấn chỉ đọc là không thể gây ảnh hưởng vận hành. Một request nhỏ vẫn có thể yêu cầu một phép sort lớn nếu đầu vào được mở quá rộng.
+Do not assume read-only queries cannot cause operational impact. A small request can still trigger a large sort if inputs are left too permissive.
 
-### 13.1. Giới hạn field không chỉ bằng cấm tên hàm
+### 13.1. Field limits are not only blocking function names
 
-Một property path thuần ký tự có thể tạo join đắt đỏ. Một field tính sẵn trong read model có thể rẻ hơn một field có tên trông đơn giản nhưng phải tính trên nhiều bảng.
+A pure-character property path can generate an expensive join. A precomputed field in a read model may be cheaper than a simple-looking field name that requires calculation across multiple tables.
 
-Danh mục cần biết cách thực thi và ngân sách, không chỉ tên công khai.
+The catalog needs to know execution behavior and budget, not just public names.
 
-### 13.2. Không nới scope để query chạy nhanh hơn
+### 13.2. Do not widen scope to make a query faster
 
-Không được bỏ predicate quyền hoặc dùng kết quả cache của tập rộng hơn chỉ vì sort trong scope nhỏ khó tối ưu. Cần tối ưu một query giữ đúng ngữ nghĩa hoặc thay đổi hợp đồng có chủ ý.
+Do not drop permission predicates or use cached results of a broader set just because sorting within a narrow scope is hard to optimize. Optimize a query that preserves exact semantics or make an intentional contract change.
 
-Một kế hoạch không hỗ trợ không nên fallback sang query toàn cục hoặc một biểu thức bỏ kiểm tra.
+An unsupported plan should not fall back to a global query or an unchecked expression.
 
-## 14. Thứ tự hiển thị khác với ưu tiên thực thi
+## 14. Display order differs from execution priority
 
-Một người được đổi cách xem danh sách không tự được thay scheduler, độ ưu tiên chuyển tiền hoặc thứ tự tiêu thụ quota chung.
+Being allowed to change how a list is viewed does not grant authority to alter schedulers, transfer priority, or shared quota consumption order.
 
-Ví dụ lỗi:
+Faulty example:
 
 ```text
-Client chọn sort theo một field tự khai.
-Server lấy trang đầu rồi mặc định thực thi các hồ sơ đó trước.
-Thứ tự hiển thị trở thành quyền ưu tiên dùng tài nguyên hiếm.
+Client chooses to sort by a self-declared field.
+Server takes the first page and executes those records first by default.
+Display order becomes priority access to a scarce resource.
 ```
 
-Nếu sản phẩm chủ ý cho người có thẩm quyền chọn thứ tự xử lý, đó là một khả năng nghiệp vụ cần rule riêng. Nó vẫn không cho bỏ kiểm tra action, số tiền hoặc approval của từng hồ sơ.
+If a product intentionally lets authorized users choose processing order, that is a business capability requiring its own rules. It still must not bypass per-record action, amount, or approval checks.
 
-### 14.1. “Xử lý những dòng đầu” phải xác định tập thực sự
+### 14.1. “Process top rows” must identify the actual set
 
-Một batch từ kết quả search cần biết những ID hoặc query snapshot nào được chọn, cùng những version cần thiết. Không cho một sort tùy ý thay đổi tập được nhận sau khi người dùng đã xác nhận một danh sách khác.
+A batch from search results must record which IDs or query snapshot were selected, along with necessary versions. Do not allow an arbitrary sort to change the accepted set after the user has confirmed a different list.
 
-Worker cũng không được lấy `sort` trong payload làm `priority` hoặc tín hiệu bỏ qua hàng đợi nếu chưa có hợp đồng cấp quyền đó.
+Workers must not treat `sort` in a payload as `priority` or a queue-skipping signal without an explicit contract granting that authority.
 
-### 14.2. Quyền đọc không trở thành quyền action
+### 14.2. Read permission does not become action permission
 
-Dù mọi dòng đã được tìm, lọc và sort đúng quyền đọc, bước duyệt, hủy, hoàn tiền hoặc thực thi vẫn phải có authorization và bất biến riêng.
+Even when all rows are searched, filtered, and sorted under proper read permissions, the approve, cancel, refund, or execute step must still enforce its own authorization and invariants.
 
-Idempotency của những action đó cũng không được thay bằng việc cursor đã từng đi qua dòng nào.
+Idempotency of those actions must not be replaced by whether a cursor previously traversed a row.
 
-## 15. Lỗi, cache và quản lý thay đổi
+## 15. Errors, caching, and change management
 
-### 15.1. Phân loại lỗi mà không lộ cấu trúc nội bộ
+### 15.1. Classify errors without exposing internal structure
 
-Có thể dùng mã như `SORT_NOT_AVAILABLE` hoặc những mã cụ thể theo hợp đồng. Không trả toàn bộ tên cột, property entity hoặc câu SQL để giải thích lựa chọn không được hỗ trợ.
+Codes such as `SORT_NOT_AVAILABLE` or contract-specific codes can be used. Do not return full column names, entity properties, or SQL statements to explain an unsupported choice.
 
-Input sai, thiếu quyền dùng field, cursor không khớp sort và sự cố query là những nguyên nhân khác nhau cần được quan sát nội bộ. Không đổi mọi lỗi database thành “field không hợp lệ” rồi che một lỗi hệ thống.
+Invalid input, missing field permission, cursor-sort mismatch, and query failure are distinct causes that need internal observability. Do not turn every database error into “invalid field” and mask a system fault.
 
-### 15.2. Cache cần đúng sort và scope
+### 15.2. Caching must match sort and scope
 
-Cache response không thể chỉ theo từ khóa và page size. Nó cần sort plan, query, tenant, chủ thể hoặc scope cùng những revision mà quyền và ngữ nghĩa phụ thuộc.
+Response caches cannot key only on keywords and page size. They need the sort plan, query, tenant, principal or scope, and revisions on which permissions and semantics depend.
 
-Nếu field permission bị thu hồi, token hoặc cache cũ không tự biết điều đó. Cơ chế dùng lại phải đáp ứng giới hạn thu hồi của hệ thống.
+If a field permission is revoked, stale tokens or caches do not automatically know. Reuse mechanisms must satisfy the system's revocation bounds.
 
-### 15.3. Thêm field sort là mở thêm một khả năng API
+### 15.3. Adding a sort field exposes a new API capability
 
-Mỗi plan mới cần được xem xét về thông tin suy ra, quyền trên scope, kiểu dữ liệu, null, collation, chi phí, cursor và các đường export hoặc batch dùng lại.
+Each new plan must be reviewed for information inference, scope permissions, data type, nulls, collation, cost, cursor, and export or batch paths that reuse it.
 
-Không tự mở sort cho field mới chỉ vì ORM nhận nó hoặc database vừa có một index. Khả năng thực thi và thẩm quyền công bố là hai quyết định khác nhau.
+Do not automatically enable sorting for a new field just because the ORM accepts it or the database gained an index. Execution feasibility and published authority are two separate decisions.
 
-Audit hoặc metric có thể giữ sort plan ID, action, scope revision, số term, kích thước trang và reason code. Không cần ghi dữ liệu nhạy cảm hoặc raw expression không kiểm soát để làm được điều đó.
+Audit logs or metrics can record sort plan ID, action, scope revision, term count, page size, and reason code. Sensitive data or uncontrolled raw expressions do not need to be logged to achieve this.
 
-## 16. Kiểm thử danh mục và truy vấn
+## 16. Testing the catalog and queries
 
-### 16.1. Đối chứng đúng và input ngoài hợp đồng
+### 16.1. Positive controls and out-of-contract inputs
 
-Chuẩn bị actor có quyền đọc, scope không rỗng và filter hợp lệ. Chứng minh một sort được phép trả đúng thứ tự trước khi kiểm tra các input bị từ chối.
+Prepare an actor with read permissions, a non-empty scope, and valid filters. Prove an allowed sort returns the expected order before testing rejected inputs.
 
-| Trường hợp | Kết quả cần chứng minh |
+| Case | Outcome to prove |
 | --- | --- |
-| Không có sort | Dùng đúng plan mặc định được cấp |
-| Field công khai hợp lệ và direction được hỗ trợ | Chọn đúng plan |
-| Tên cột nội bộ thay public field | Không tự mở thêm alias ngoài hợp đồng |
-| Tên field hợp lệ về cú pháp nhưng bị bảo vệ | Không được chấp nhận chỉ vì regex cho qua |
-| Biểu thức hoặc tên hàm | Không được đưa vào query cấu trúc |
-| Direction có nội dung ngoài tập cho phép | Bị từ chối, không nối nguyên chuỗi |
-| Field hoặc direction thiếu trong object đã gửi | Không dùng mặc định mơ hồ ngoài hợp đồng |
-| Nhiều tham số xung đột hoặc quá nhiều term | Hành vi rõ ràng, không validate một giá trị rồi dùng giá trị khác |
+| No sort provided | Uses the exact granted default plan |
+| Valid public field and supported direction | Selects the right plan |
+| Internal column name instead of public field | Does not silently expose extra out-of-contract aliases |
+| Syntactically valid but protected field name | Not accepted merely because regex passes |
+| Expression or function name | Not injected into structured query |
+| Direction outside allowed set | Rejected, raw string not concatenated |
+| Missing field or direction inside submitted object | No ambiguous out-of-contract default used |
+| Conflicting duplicate parameters or too many terms | Explicit behavior, does not validate one value and use another |
 
-Không dùng một actor đã bị chặn từ authentication để kết luận resolver sort an toàn. Những hàng rào đó cần test riêng.
+Do not use an actor blocked at authentication to conclude the sort resolver is safe. Those layers need separate tests.
 
-### 16.2. Quyền field và tenant
+### 16.2. Field and tenant permissions
 
-1. Caller đọc summary nhưng không được sort amount.
-2. Caller có quyền amount ở một phần scope nhưng không phải toàn tập.
-3. Caller giữ cursor amount sau khi quyền field bị thu hồi.
-4. Sort qua một quan hệ khác tenant hoặc field ngoài quyền.
-5. Mọi sort được phép vẫn không trả hàng ngoài scope.
-6. Quyền admin cục bộ không tự mở field nội bộ của nền tảng.
+1. Caller can read summaries but cannot sort by amount.
+2. Caller has amount permission in part of the scope but not the entire set.
+3. Caller holds an amount cursor after field permission is revoked.
+4. Sorting via a relationship belonging to another tenant or an unauthorized field.
+5. Every allowed sort still returns no rows outside scope.
+6. Local admin permission does not automatically unlock internal platform fields.
 
-Kiểm tra dữ liệu, metadata và cursor trả về, không chỉ tên plan được chọn.
+Inspect returned data, metadata, and cursors, not just the selected plan name.
 
-### 16.3. Thứ tự và tính đầy đủ trên dataset cố định
+### 16.3. Ordering and completeness on a fixed dataset
 
-Tạo nhiều dòng có cùng thời điểm, cùng số tiền và ID khác nhau. Duyệt hết mọi trang cho từng plan được phép, kiểm tra:
+Create multiple rows with the same timestamp, same amount, and different IDs. Traverse all pages for each allowed plan and verify:
 
 ```text
-thứ tự đúng theo plan
-không có dòng lặp trái hợp đồng
-không bỏ dòng được phép
-hợp toàn bộ trang bằng tập khớp được phép
+order matches the plan
+no out-of-contract duplicate rows
+no permitted rows skipped
+union of all pages equals the authorized matching set
 ```
 
-Thay sort có thể đổi thành phần trang đầu một cách hợp lệ, nên không yêu cầu các trang đầu phải có cùng ID ở mọi plan. Trên dataset cố định với cùng filter và quyền, tập đầy đủ sau khi duyệt hết mới là đối tượng so sánh phù hợp.
+Changing sort can legitimately change the contents of the first page, so do not require page one to contain the same IDs across all plans. On a fixed dataset with identical filters and permissions, the complete set after full traversal is the right comparison target.
 
-Với string hoặc kiểu dữ liệu có comparator riêng, expected result phải theo hợp đồng đã công bố, không mặc định dùng thứ tự chuỗi Java rồi cho rằng database sai.
+For strings or data types with custom comparators, expected results must follow the published contract rather than assuming Java string order and claiming the database is wrong.
 
-### 16.4. Null, tiền tệ và cursor
+### 16.4. Nulls, currency, and cursors
 
-- Field nullable đứng đúng nhóm và vị trí đã chọn.
-- Những dòng nằm ở ranh giới null không bị bỏ hoặc lặp.
-- Amount sort yêu cầu đúng điều kiện tiền tệ của plan.
-- Không có mất độ chính xác khi serialize position.
-- Cursor của plan khác bị xử lý rõ ràng, không đổi sort ngầm.
-- Plan nhiều chiều nếu được hỗ trợ có predicate tiếp tục đúng từng term.
-- Thay dữ liệu hoặc quyền giữa các trang tuân theo LIVE hoặc snapshot contract.
+- Nullable fields appear in the chosen group and position.
+- Rows at the null boundary are neither skipped nor duplicated.
+- Amount sort enforces the plan's currency condition.
+- No precision loss occurs when serializing positions.
+- Cursors from another plan are handled explicitly without silently changing sort.
+- Multi-direction plans, if supported, have correct per-term continuation predicates.
+- Data or permission changes between pages follow the `LIVE` or snapshot contract.
 
-### 16.5. Điểm vào và thay đổi model
+### 16.5. Entry points and model changes
 
-Kiểm tra endpoint web, export, report và worker nào có thể sử dụng cùng sort input. Một đường dùng allowlist không bảo vệ một đường khác truyền property trực tiếp vào ORM.
+Check which web endpoints, exports, reports, and workers can consume the same sort input. One path using an allowlist does not protect another path passing properties directly to the ORM.
 
-Khi thêm field entity hoặc index, xác nhận nó không tự được sort bởi API cũ. Những bảo đảm về query, kiểu dữ liệu, cursor và kế hoạch thực thi cần test ở tầng phù hợp; mock repository trả sẵn một danh sách đã sort không chứng minh database query được bảo vệ.
+When adding an entity field or index, verify it does not automatically become sortable on legacy APIs. Guarantees on queries, data types, cursors, and execution plans must be tested at the appropriate layer; a mocked repository returning a pre-sorted list does not prove database queries are protected.
 
-## 17. Các lỗi thiết kế cần tránh
+## 17. Design mistakes to avoid
 
-| Cách làm | Vì sao có vấn đề | Hướng thay thế |
+| Practice | Why it is problematic | Alternative |
 | --- | --- | --- |
-| Nối field và direction client vào SQL | Input trở thành cú pháp truy vấn | Catalog plan cố định và bind giá trị |
-| Dùng `ORDER BY ?` như tên cột động | Không có ngữ nghĩa chọn cột mong muốn | Ánh xạ public choice sang expression đã kiểm soát |
-| Regex đúng là coi được phép | Field hợp lệ cú pháp vẫn có thể nhạy cảm | Danh mục theo endpoint, action và scope |
-| Không trả field thì cho sort thoải mái | Thứ tự có thể tiết lộ thông tin tương đối | Quyền sử dụng field cho sort rõ ràng |
-| Role amount ở một đơn vị áp dụng cho toàn tập | Ghép quyền field với scope rộng hơn | Kiểm tra trên tập đối tượng thực sự tham gia |
-| ORM xử lý property là đủ | Có thể mở quan hệ hoặc query ngoài hợp đồng | Resolver trước lớp truy cập dữ liệu |
-| Mọi sort dùng cùng cursor predicate | Sai chiều hoặc kiểu khóa, dễ mất dòng | Plan ID và position schema tương thích |
-| Sort không phá hòa | Pagination không có thứ tự đủ xác định | Khóa phụ duy nhất trong scope |
-| Null hoặc collation theo mặc định không được mô tả | Các lớp có thể hiểu vị trí khác nhau | Ngữ nghĩa và test riêng |
-| Sort số tiền khác đơn vị như cùng nghĩa | Máy so đúng số nhưng sản phẩm diễn đạt sai | Một tiền tệ hoặc giá trị quy đổi có thẩm quyền |
-| Sort hiển thị quyết định ưu tiên thực thi ngầm | Mở một khả năng nghiệp vụ khác | Policy và command riêng cho thứ tự xử lý |
-| Field mới tự được mở theo entity | Schema change trở thành quyền mới | Catalog đóng và đánh giá thay đổi |
+| Concatenating client field and direction into SQL | Input becomes query syntax | Fixed plan catalog and bound values |
+| Using `ORDER BY ?` as a dynamic column name | Lacks intended column-selection semantics | Map public choice to controlled expression |
+| Treating regex match as authorized | Syntactically valid fields can still be sensitive | Catalog scoped by endpoint, action, and scope |
+| Allowing free sorting whenever field is unreturned | Ordering can leak relative information | Explicit permission to use field for sorting |
+| Applying amount role from one unit to entire set | Combines field permission with broader scope | Check over actual participating object set |
+| Assuming ORM property handling is enough | Can open out-of-contract joins or queries | Resolver before the data-access layer |
+| Sharing one cursor predicate across all sorts | Wrong direction or key type risks dropping rows | Compatible plan ID and position schema |
+| Sorting without a tie-breaker | Pagination lacks deterministic order | Unique secondary key within scope |
+| Leaving nulls or collation to undocumented defaults | Layers may interpret positions differently | Explicit semantics and dedicated tests |
+| Sorting amounts across units as equivalent | Machine compares numbers, product misstates meaning | Single currency or authoritative converted value |
+| Display sort implicitly dictating execution priority | Exposes a different business capability | Separate policy and command for processing order |
+| New fields automatically exposed via entity | Schema change becomes a new capability | Closed catalog and change review |
 
-## 18. Bài tập thiết kế
+## 18. Design exercise
 
-Thiết kế danh mục sort cho danh sách đề nghị thanh toán nhiều tenant. Mặc định sắp theo thời điểm tạo, có thể chọn tăng hoặc giảm; sort theo số tiền chỉ mở cho những scope đủ quyền và có tiền tệ xác định.
+Design a sort catalog for a multi-tenant payment request list. Default sorts by creation time, selectable ascending or descending; sorting by amount is open only to scopes with sufficient permissions and a specified currency.
 
-Hãy mô tả:
+Describe:
 
-1. Public field được ánh xạ vào những plan nội bộ nào?
-2. Vì sao bind tên cột hoặc chỉ dùng regex không đủ?
-3. Quyền sort amount được kiểm tra ra sao khi scope gồm nhiều nguồn quyền khác nhau?
-4. Null, khóa phá hòa, collation và độ chính xác được định nghĩa thế nào?
-5. Cursor ràng buộc plan, direction và position schema bằng cách nào?
-6. Những giới hạn chi phí và số term nào cần áp dụng theo query thực tế?
-7. Điều gì ngăn sort của màn hình trở thành quyền ưu tiên xử lý hoặc bỏ kiểm tra action?
-8. Những test nào chứng minh field nội bộ, property path và cursor cũ không mở thêm dữ liệu hoặc làm sai tập kết quả?
+1. Which internal plans do public fields map to?
+2. Why are column-name binding or regex alone insufficient?
+3. How is amount sort permission checked when the scope spans multiple permission sources?
+4. How are nulls, tie-breakers, collation, and precision defined?
+5. How do cursors bind the plan, direction, and position schema?
+6. What cost and term-count limits apply based on actual queries?
+7. What prevents display sorting from becoming processing priority or bypassing action checks?
+8. Which tests prove internal fields, property paths, and old cursors do not expose extra data or corrupt the result set?
 
-Một thiết kế đạt yêu cầu phải kiểm soát được cả cú pháp lẫn ý nghĩa của lựa chọn sắp xếp, giữ đúng phạm vi dữ liệu và không để một tùy chọn trình bày âm thầm trở thành quyền truy vấn hoặc điều khiển nghiệp vụ rộng hơn.
+A sound design controls both the syntax and semantics of the sort choice, preserves data scope, and prevents a presentation option from silently becoming broader query or business-control authority.

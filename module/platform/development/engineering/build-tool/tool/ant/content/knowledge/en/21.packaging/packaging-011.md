@@ -1,51 +1,51 @@
-# Ký JAR và kiểm tra chữ ký bằng `signjar` và `verifyjar`
+# Signing JARs and Verifying Signatures with `signjar` and `verifyjar`
 
-Một file JAR có thể chứa mã bytecode, tài nguyên và thư viện Java. Khi phát hành JAR cho người khác, cần có cách để người nhận kiểm tra nội dung có bị thay đổi sau khi nhà phát hành ký hay không và biết chứng thư nào đã ký artifact. Java cung cấp công cụ `jarsigner`; Apache Ant tích hợp công cụ này qua hai task `<signjar>` và `<verifyjar>`.
+A JAR file can contain bytecode, resources, and Java libraries. When distributing a JAR to others, recipients need a way to check whether contents were modified after the publisher signed it and to know which certificate signed the artifact. Java provides the `jarsigner` tool; Apache Ant integrates it via two tasks: `<signjar>` and `<verifyjar>`.
 
-Ký JAR tạo chữ ký số dựa trên nội dung archive và khóa riêng của người ký. Chữ ký cho phép kiểm tra tính toàn vẹn của các entry được ký và xác định chứng thư ký. Việc kiểm tra chữ ký không tự động chứng minh nhà phát hành đáng tin cậy: người nhận còn phải tin cậy chứng thư hoặc chuỗi chứng thư đó.
+Signing a JAR generates a digital signature based on the archive contents and the signer's private key. The signature enables checking the integrity of signed entries and identifying the signing certificate. Verifying a signature does not automatically prove the publisher is trustworthy: the recipient must also trust that certificate or certificate chain.
 
-Luồng phát hành thông thường:
+Typical release flow:
 
 ```text
-Compile và đóng gói JAR
+Compile and package JAR
           |
           v
-    JAR chưa ký
+     Unsigned JAR
           |
           v
       <signjar>
           |
           v
-       JAR đã ký
+      Signed JAR
           |
           v
      <verifyjar>
           |
           v
-  Đưa JAR đã xác minh vào gói phát hành
+  Include verified JAR in release bundle
 ```
 
-Điểm quan trọng là phải hoàn tất mọi thay đổi đối với JAR trước khi ký. Nếu thêm, xóa hoặc sửa entry sau khi ký, chữ ký có thể không còn hợp lệ.
+The key point is that all modifications to the JAR must be finished before signing. Adding, removing, or modifying entries after signing can invalidate the signature.
 
-## 1. Chữ ký số của JAR hoạt động như thế nào?
+## 1. How Does a JAR Digital Signature Work?
 
-JAR là archive theo định dạng ZIP. Khi ký, `jarsigner` tạo các file chữ ký trong thư mục `META-INF`, thường gồm:
+A JAR is a ZIP-formatted archive. When signing, `jarsigner` creates signature files inside the `META-INF` directory, typically including:
 
-| File | Vai trò |
+| File | Role |
 |---|---|
-| `META-INF/MANIFEST.MF` | Manifest chứa metadata và digest của các entry |
-| `META-INF/<SIG>.SF` | File chữ ký chứa digest của manifest hoặc các section trong manifest |
-| `META-INF/<SIG>.RSA`, `.DSA` hoặc `.EC` | Signature block chứa chữ ký số và thông tin chứng thư tương ứng |
+| `META-INF/MANIFEST.MF` | Manifest containing metadata and digests of entries |
+| `META-INF/<SIG>.SF` | Signature file containing digests of the manifest or manifest sections |
+| `META-INF/<SIG>.RSA`, `.DSA`, or `.EC` | Signature block containing the digital signature and corresponding certificate info |
 
-Tên `<SIG>` được tạo từ alias hoặc tên chữ ký đã cấu hình, thường được chuẩn hóa thành chữ hoa và bị giới hạn theo quy tắc của công cụ ký. Thuật toán digest tính giá trị băm của dữ liệu; thuật toán chữ ký dùng khóa riêng để ký dữ liệu digest. Khi xác minh, công cụ dùng khóa công khai trong chứng thư để kiểm tra chữ ký và tính lại digest của các entry.
+The `<SIG>` name is derived from the configured alias or signature filename, usually normalized to uppercase and constrained by signing tool rules. A digest algorithm hashes the data; a signature algorithm uses the private key to sign the digest data. During verification, the tool uses the public key from the certificate to validate the signature and recompute entry digests.
 
-Vì chữ ký gắn với nội dung, không nên chỉnh sửa JAR sau khi ký. Nếu cần thay đổi resource, manifest, class hoặc dependency được nhúng, hãy tạo lại JAR từ đầu rồi ký lại. Chỉ đổi tên file JAR ở bên ngoài archive không làm thay đổi các entry bên trong, nhưng việc đóng gói lại hoặc chỉnh sửa nội dung archive có thể làm chữ ký mất hiệu lực.
+Because signatures are bound to contents, do not edit a JAR after signing. If you need to change resources, manifest, classes, or embedded dependencies, rebuild the JAR from scratch and re-sign it. Renaming the JAR file externally does not alter internal entries, whereas repackaging or altering archive contents can invalidate the signature.
 
-## 2. Chuẩn bị keystore và key alias
+## 2. Preparing the Keystore and Key Alias
 
-`<signjar>` cần một private key để ký. Private key được lưu trong keystore dưới một alias. Keystore cũng chứa certificate tương ứng để người nhận có thể kiểm tra public key và danh tính được khai báo trong certificate.
+`<signjar>` requires a private key for signing. The private key is stored in a keystore under an alias. The keystore also holds the corresponding certificate so recipients can verify the public key and identity declared in the certificate.
 
-Với môi trường phát triển hoặc kiểm thử nội bộ, có thể tạo key pair tự ký bằng `keytool` của JDK:
+For development or internal testing environments, you can generate a self-signed key pair using the JDK's `keytool`:
 
 ```shell
 keytool -genkeypair \
@@ -59,22 +59,22 @@ keytool -genkeypair \
   -dname "CN=Example Engineering, OU=Release, O=Example, C=VN"
 ```
 
-`keytool` sẽ yêu cầu nhập mật khẩu keystore và mật khẩu private key nếu cần. Không đưa mật khẩu thật vào lệnh, source code, `build.xml`, file properties được commit hoặc log CI. File `release-signing.p12` chứa private key nên phải được bảo vệ như một secret. Không đặt nó trong thư mục `src`, `lib` hoặc thư mục staging sẽ được đóng gói vào distribution.
+`keytool` will prompt for the keystore password and private key password if needed. Never hardcode real passwords into commands, source code, `build.xml`, committed properties files, or CI logs. The `release-signing.p12` file holds the private key and must be protected as a secret. Do not place it in `src`, `lib`, or any staging directory packaged into the distribution.
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-- **Keystore:** file hoặc kho chứa private key và certificate của người ký.
-- **Alias:** tên entry chứa key pair mà task sẽ sử dụng, ví dụ `release-key`.
-- **Store password (`storepass`):** mật khẩu bảo vệ keystore.
-- **Key password (`keypass`):** mật khẩu bảo vệ private key entry; có thể khác store password.
-- **Certificate:** phần chứa public key và thông tin định danh của chủ thể ký.
-- **Truststore:** kho chứa các certificate hoặc CA mà bên xác minh tin cậy. Nó phục vụ quyết định trust, khác với keystore dùng để giữ private key.
+- **Keystore:** file or repository holding the signer's private keys and certificates.
+- **Alias:** entry name identifying the key pair the task will use, e.g., `release-key`.
+- **Store password (`storepass`):** password protecting the keystore.
+- **Key password (`keypass`):** password protecting the private key entry; may differ from the store password.
+- **Certificate:** component holding the public key and subject identity information.
+- **Truststore:** store holding certificates or CAs trusted by the verifier. It governs trust decisions, unlike a keystore holding private keys.
 
-Một certificate tự ký có thể dùng để kiểm thử quy trình ký và phát hiện nội dung bị thay đổi. Với bản phát hành cho người dùng bên ngoài, nên dùng certificate được cấp bởi CA hoặc cơ chế ký được tổ chức và khách hàng chấp nhận. Người nhận phải có cơ sở tin cậy đối với certificate; nếu không, họ có thể xác minh được chữ ký về mặt mật mã nhưng vẫn nhận cảnh báo rằng signer chưa được tin cậy.
+A self-signed certificate can be used to test the signing workflow and detect tampered contents. For external user releases, use a certificate issued by a CA or a signing mechanism accepted by your organization and customers. Recipients must have a basis to trust the certificate; otherwise, cryptographic verification may pass while still warning that the signer is untrusted.
 
-## 3. Ký một JAR bằng `<signjar>`
+## 3. Signing a JAR with `<signjar>`
 
-Task `<signjar>` gọi `jarsigner` của JDK để ký JAR. Thuộc tính `jar` chỉ định file nguồn; `alias` chọn key entry; `keystore` và `storetype` xác định nơi lưu key; `storepass` cung cấp mật khẩu keystore. Có thể chỉ định `signedjar` để ghi kết quả sang file khác và giữ nguyên JAR chưa ký.
+The `<signjar>` task invokes the JDK's `jarsigner` to sign a JAR. `jar` specifies the source file; `alias` picks the key entry; `keystore` and `storetype` specify where keys live; `storepass` supplies the keystore password. You can specify `signedjar` to write output to a separate file and leave the unsigned JAR intact.
 
 ```xml
 <project name="signed-application" default="sign">
@@ -88,7 +88,7 @@ Task `<signjar>` gọi `jarsigner` của JDK để ký JAR. Thuộc tính `jar` 
     <property name="signing.alias" value="release-key"/>
 
     <target name="sign" depends="jar">
-        <!-- Nạp biến môi trường của máy chạy Ant thành property env.*. -->
+        <!-- Load host environment variables as env.* properties. -->
         <property environment="env"/>
         <mkdir dir="${build.dir}/signed"/>
 
@@ -106,31 +106,31 @@ Task `<signjar>` gọi `jarsigner` của JDK để ký JAR. Thuộc tính `jar` 
 </project>
 ```
 
-Trong ví dụ, `RELEASE_STOREPASS` và `RELEASE_KEYPASS` phải được cung cấp bởi môi trường chạy build hoặc secret store của CI. `property environment="env"` nhập environment variable vào Ant dưới dạng `${env.TEN_BIEN}`. Nếu dùng key password giống store password, có thể bỏ `keypass` để `jarsigner` sử dụng cách xử lý mặc định phù hợp với keystore.
+In this example, `RELEASE_STOREPASS` and `RELEASE_KEYPASS` must be provided by the build runtime environment or CI secret store. `property environment="env"` imports environment variables into Ant as `${env.VAR_NAME}`. If the key password matches the store password, you can omit `keypass` so `jarsigner` applies default keystore handling.
 
-Các thuộc tính thường dùng:
+Common attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `jar` | JAR nguồn cần ký |
-| `signedjar` | Đường dẫn JAR đầu ra đã ký; chỉ dùng khi có `jar` |
-| `alias` | Alias của private key dùng để ký |
-| `keystore` | Đường dẫn keystore |
-| `storetype` | Loại keystore, ví dụ `PKCS12` hoặc `JKS` |
-| `storepass` | Mật khẩu keystore |
-| `keypass` | Mật khẩu private key nếu khác store password |
-| `sigfile` | Tên cơ sở cho file `.SF` và signature block |
-| `digestalg` | Thuật toán digest, ví dụ `SHA-256` |
-| `sigalg` | Thuật toán chữ ký, ví dụ `SHA256withRSA` |
-| `tsaurl` | URL của dịch vụ timestamp authority |
-| `verbose` | Hiển thị chi tiết quá trình ký |
-| `strict` | Bật kiểm tra nghiêm ngặt; có từ Ant 1.9.1 |
+| `jar` | Source JAR to sign |
+| `signedjar` | Output path for signed JAR; valid only when `jar` is set |
+| `alias` | Alias of private key used for signing |
+| `keystore` | Path to keystore |
+| `storetype` | Keystore type, e.g., `PKCS12` or `JKS` |
+| `storepass` | Keystore password |
+| `keypass` | Private key password if different from store password |
+| `sigfile` | Base name for `.SF` and signature block files |
+| `digestalg` | Digest algorithm, e.g., `SHA-256` |
+| `sigalg` | Signature algorithm, e.g., `SHA256withRSA` |
+| `tsaurl` | URL of the timestamp authority service |
+| `verbose` | Displays detailed signing output |
+| `strict` | Enables strict checking; available since Ant 1.9.1 |
 
-Nếu không chỉ định `signedjar` hoặc `destDir`, Ant ký trực tiếp file nguồn. Với release build, tạo một file đầu ra riêng thường dễ kiểm soát hơn: giữ lại JAR chưa ký để so sánh hoặc ký lại, đồng thời chỉ đưa JAR đã ký vào distribution.
+If `signedjar` or `destDir` is omitted, Ant signs the source file in place. For release builds, writing to a separate output file is easier to manage: you retain the unsigned JAR for comparison or re-signing and put only the signed JAR into the distribution.
 
-### Ký nhiều JAR
+### Signing Multiple JARs
 
-Có thể dùng fileset để ký một nhóm JAR. `destDir` ghi các JAR đã ký vào thư mục đích:
+A fileset can be used to sign a group of JARs. `destDir` writes signed JARs to a target directory:
 
 ```xml
 <signjar destDir="build/signed-libs"
@@ -149,19 +149,19 @@ Có thể dùng fileset để ký một nhóm JAR. `destDir` ghi các JAR đã k
 </signjar>
 ```
 
-Khi dùng `destDir` cùng nested path/fileset, có thể thêm mapper để quyết định tên file đích. Cần bảo đảm hai JAR nguồn khác nhau không bị map thành cùng một tên trong thư mục đích. Không đưa JAR nguồn chưa hoàn chỉnh hoặc artifact không thuộc phạm vi phát hành vào fileset ký.
+When using `destDir` with nested path/fileset elements, a mapper can determine target filenames. Ensure two distinct source JARs do not map to the same target filename. Exclude incomplete JARs or artifacts outside the release scope from the signing fileset.
 
-### Ký lại và thuộc tính `lazy`
+### Re-signing and the `lazy` Attribute
 
-Mặc định `lazy="false"`, nếu nguồn và đích là cùng một file, task sẽ thực hiện ký. Khi `lazy="true"` và file đích trùng file nguồn, Ant chỉ ký nếu chưa thấy chữ ký tương ứng với alias/sigfile. Cơ chế này giúp tránh ký lặp trong một số build lặp lại, nhưng không phải bằng chứng rằng nội dung hiện tại vẫn đúng với bản phát hành mong muốn.
+By default `lazy="false"`, so if source and destination are the same file, the task performs signing. When `lazy="true"` and source and destination are the same file, Ant signs only if it does not already detect a signature matching the alias/sigfile. This avoids redundant signing in repeated builds, though it does not prove current contents match the intended release.
 
-Khi dùng `signedjar` riêng, Ant có quy tắc kiểm tra ngày sửa đổi giữa file nguồn và file đích để quyết định có cần tạo lại chữ ký. Nếu build cần luôn ký lại bất kể trạng thái file đích, có thể dùng `force="true"`. Hãy chọn `lazy` hoặc `force` theo quy trình build; không dùng chúng để thay thế bước xác minh.
+When using a separate `signedjar`, Ant applies modification-date checks between source and destination files to decide whether re-signing is needed. If the build must always re-sign regardless of destination state, use `force="true"`. Choose `lazy` or `force` according to your build workflow; do not use them as a substitute for verification.
 
-## 4. Timestamp chữ ký
+## 4. Signature Timestamping
 
-Certificate có thời hạn hiệu lực. Timestamp từ một timestamp authority (TSA) đáng tin cậy ghi nhận thời điểm chữ ký được tạo. Khi timestamp hợp lệ, người xác minh có thể xác định chữ ký đã được tạo trong thời gian certificate còn hiệu lực, kể cả khi certificate hết hạn sau đó.
+Certificates have validity periods. A timestamp from a trusted timestamp authority (TSA) records when the signature was created. With a valid timestamp, verifiers can confirm the signature was created while the certificate was still valid, even after the certificate later expires.
 
-Có thể chỉ định TSA bằng `tsaurl`:
+Specify a TSA using `tsaurl`:
 
 ```xml
 <signjar jar="build/libs/application.jar"
@@ -175,11 +175,11 @@ Có thể chỉ định TSA bằng `tsaurl`:
          sigalg="SHA256withRSA"/>
 ```
 
-URL ở đây chỉ là ví dụ minh họa; phải dùng TSA endpoint do CA hoặc tổ chức phát hành cung cấp. Máy build cần kết nối được tới TSA và certificate của TSA phải được xác minh theo chính sách tin cậy. Nếu không có timestamp, người nhận chủ yếu đánh giá certificate theo thời điểm xác minh hiện tại; sau khi certificate hết hạn, khả năng xác minh tin cậy có thể bị ảnh hưởng.
+The URL here is illustrative; use a TSA endpoint provided by your CA or publishing organization. The build machine must be able to reach the TSA, and the TSA certificate must be verified according to trust policy. Without a timestamp, recipients primarily evaluate the certificate against the current verification time; once the certificate expires, trust verification can be affected.
 
-## 5. Kiểm tra chữ ký bằng `<verifyjar>`
+## 5. Verifying Signatures with `<verifyjar>`
 
-Sau khi ký, dùng `<verifyjar>` để yêu cầu `jarsigner` xác minh JAR. Task kiểm tra chữ ký trên nội dung archive và certificate chain; nó không chỉ tìm xem trong `META-INF` có file `.SF` hay `.RSA` hay không.
+After signing, use `<verifyjar>` to have `jarsigner` verify the JAR. The task validates signatures over archive contents and the certificate chain; it does not merely check whether `.SF` or `.RSA` files exist in `META-INF`.
 
 ```xml
 <target name="verify-signed-jar" depends="sign">
@@ -191,7 +191,7 @@ Sau khi ký, dùng `<verifyjar>` để yêu cầu `jarsigner` xác minh JAR. Tas
 </target>
 ```
 
-`alias` là thuộc tính bắt buộc của task. `certificates="true"` yêu cầu hiển thị thông tin certificate; `verbose="true"` hiển thị chi tiết từng entry khi xác minh. Có thể bật `strict="true"` để yêu cầu chế độ kiểm tra nghiêm ngặt (thuộc tính này có từ Ant 1.9.1):
+`alias` is a required attribute of the task. `certificates="true"` displays certificate details; `verbose="true"` prints per-entry verification details. You can enable `strict="true"` to enforce strict verification mode (available since Ant 1.9.1):
 
 ```xml
 <verifyjar jar="${signed.jar}"
@@ -202,44 +202,44 @@ Sau khi ký, dùng `<verifyjar>` để yêu cầu `jarsigner` xác minh JAR. Tas
            strict="true"/>
 ```
 
-Nếu xác minh thất bại, Ant ném `BuildException` và target dừng, trừ khi lỗi được xử lý bằng cấu trúc điều khiển khác. Đây là lý do nên đặt `verifyjar` trước target tạo ZIP hoặc upload artifact: JAR không đạt xác minh sẽ không đi tiếp vào gói phát hành.
+If verification fails, Ant throws a `BuildException` and the target halts unless handled otherwise. Place `verifyjar` before ZIP packaging or artifact upload targets: a JAR failing verification will not advance into the release bundle.
 
-### Kiểm tra từ command line
+### Checking from the Command Line
 
-Có thể dùng JDK `jarsigner` trực tiếp để quan sát kết quả độc lập với Ant:
+You can run JDK `jarsigner` directly to inspect output independently of Ant:
 
 ```shell
 jarsigner -verify -verbose -certs build/signed/application.jar
 ```
 
-Lệnh này giúp kiểm tra từng entry và hiển thị certificate chain. Trong quy trình Ant, `<verifyjar>` là cách đưa cùng bước kiểm tra vào dependency graph của build, để lỗi chữ ký làm release target thất bại.
+This checks every entry and prints the certificate chain. In an Ant workflow, `<verifyjar>` integrates the same verification step into the build dependency graph so signature errors fail the release target.
 
-`verifyjar` có thuộc tính `storepass` tùy chọn, nhưng tài liệu Ant lưu ý `jarsigner` không đọc mật khẩu từ stdin trong chế độ verify; mật khẩu phải được truyền qua command line và có thể hiển thị cho người dùng khác trên cùng hệ thống. Chỉ cung cấp khi thực sự cần và phải đánh giá rủi ro lộ secret. Nhiều trường hợp xác minh chữ ký chỉ cần certificate công khai đã được nhúng trong JAR cùng cấu hình trust phù hợp, không cần mật khẩu private key.
+`verifyjar` accepts an optional `storepass` attribute, but Ant documentation notes that `jarsigner` does not read passwords from stdin in verify mode; the password must be passed on the command line and can be visible to other users on the same host. Supply it only when genuinely necessary and assess secret exposure risks. In many cases, signature verification only requires the public certificate embedded in the JAR and proper truststore configuration, without needing private key passwords.
 
-## 6. Chữ ký hợp lệ và certificate đáng tin cậy
+## 6. Valid Signatures vs. Trusted Certificates
 
-Kết quả xác minh cần được hiểu theo hai câu hỏi riêng:
+Verification results must be interpreted across two separate questions:
 
-1. **Tính toàn vẹn:** nội dung được ký có còn khớp digest và chữ ký số hay không?
-2. **Danh tính và độ tin cậy:** certificate thuộc về ai, chuỗi certificate có dẫn tới CA mà bên nhận tin cậy không, và certificate có hợp lệ theo thời gian/chính sách không?
+1. **Integrity:** do the signed contents still match the digests and digital signature?
+2. **Identity and trust:** who does the certificate belong to, does the certificate chain lead to a CA trusted by the recipient, and is the certificate valid under time/policy constraints?
 
-Một JAR tự ký có thể vượt qua kiểm tra mật mã về tính toàn vẹn nhưng vẫn bị cảnh báo là certificate tự ký hoặc chưa được tin cậy. Điều đó không có nghĩa nội dung bị sửa; nó có nghĩa người nhận chưa có cơ sở tin cậy độc lập để gắn public key với danh tính nhà phát hành.
+A self-signed JAR can pass cryptographic integrity checks while still emitting warnings that the certificate is self-signed or untrusted. That does not mean contents were altered; it means the recipient lacks an independent trust anchor linking the public key to the publisher's identity.
 
-Với ứng dụng nội bộ, tổ chức có thể phân phối certificate hoặc CA nội bộ qua một kênh tin cậy và cấu hình truststore cho máy xác minh. Với sản phẩm công khai, dùng certificate và quy trình phát hành được khách hàng hoặc nền tảng mục tiêu chấp nhận. Không nên coi việc `verifyjar` chạy không lỗi là thay thế cho chính sách quản lý certificate và trust của tổ chức.
+For internal applications, an organization can distribute an internal certificate or CA over a trusted channel and configure truststores on verifying machines. For public products, use certificates and release practices accepted by customers or target platforms. Do not treat an error-free `verifyjar` run as a replacement for organizational certificate and trust management policies.
 
-Các cảnh báo thường gặp gồm:
+Common warnings include:
 
-- Certificate tự ký hoặc chuỗi certificate không dẫn tới CA tin cậy.
-- Certificate đã hết hạn hoặc chưa tới thời điểm hiệu lực.
-- Không có timestamp tin cậy để chứng minh chữ ký được tạo trong thời gian certificate còn hiệu lực.
-- Thuật toán chữ ký hoặc digest đã yếu/không còn được JDK cho phép.
-- Một số entry không được ký hoặc có nội dung thay đổi sau khi ký.
+- Self-signed certificate or certificate chain not anchored to a trusted CA.
+- Expired certificate or certificate not yet valid.
+- Missing trusted timestamp proving the signature was created during the certificate's validity window.
+- Weak signature or digest algorithms disabled by the JDK.
+- Some entries unsigned or altered after signing.
 
-`strict="true"` làm chế độ kiểm tra nghiêm ngặt hơn và có thể biến một số cảnh báo thành lỗi build. Vì vậy, hãy dùng certificate chain và timestamp phù hợp trước khi bật strict cho release pipeline. Với certificate tự ký trong bài tập, có thể cần quan sát cảnh báo và cấu hình trust riêng thay vì mặc định coi đó là một bản phát hành công khai đã được tin cậy.
+`strict="true"` enforces stricter checks and can turn certain warnings into build failures. Configure a proper certificate chain and timestamp before enabling strict mode in a release pipeline. With self-signed certificates in exercises, observe the warnings and configure trust separately rather than assuming it represents a publicly trusted release.
 
-## 7. Tích hợp ký và xác minh vào target phát hành
+## 7. Integrating Signing and Verification into the Release Target
 
-Một release target nên tạo JAR, ký JAR, xác minh JAR rồi mới đóng gói distribution. Ví dụ:
+A release target should build the JAR, sign it, verify it, and only then package the distribution. Example:
 
 ```xml
 <project name="release-build" default="release">
@@ -295,51 +295,51 @@ Một release target nên tạo JAR, ký JAR, xác minh JAR rồi mới đóng g
 </project>
 ```
 
-Trong ví dụ, target `release` phụ thuộc vào `verify`, vì vậy Ant chỉ tạo ZIP khi ký và xác minh đều hoàn tất thành công. `zipfileset` đưa đúng JAR đã ký vào archive. Không dùng lại `unsigned.jar` trong distribution và không chạy task chỉnh sửa nội dung JAR sau bước verify.
+In this example, `release` depends on `verify`, so Ant builds the ZIP only after signing and verification both succeed. `zipfileset` places the exact signed JAR into the archive. Do not reuse `unsigned.jar` in the distribution and do not run tasks that modify JAR contents after the `verify` step.
 
-Nếu phát hành nhiều JAR, có thể dùng fileset với `<signjar>` và `<verifyjar>`, hoặc lặp qua một path chung. Cần giữ nhất quán danh sách JAR được ký, danh sách được xác minh và danh sách được đóng gói; tránh trường hợp một JAR chưa ký lọt vào ZIP.
+If releasing multiple JARs, use a fileset with `<signjar>` and `<verifyjar>`, or iterate over a shared path. Keep the list of signed JARs, verified JARs, and packaged JARs consistent so no unsigned JAR slips into the ZIP.
 
-## 8. Bảo vệ private key và mật khẩu trong CI
+## 8. Protecting Private Keys and Passwords in CI
 
-Private key là căn cứ để người khác xác nhận artifact được ký bởi chủ thể nắm giữ key. Nếu private key bị lộ, kẻ khác có thể ký artifact giả mạo mang cùng danh tính. Vì vậy:
+A private key is the basis on which recipients verify that an artifact was signed by the key holder. If the private key leaks, others can forge signed artifacts bearing the same identity. Therefore:
 
-- Không commit keystore hoặc mật khẩu vào Git.
-- Lưu keystore trong secret storage hoặc signing service được giới hạn quyền truy cập.
-- Chỉ job phát hành đã được bảo vệ mới được đọc private key.
-- Dùng environment variables hoặc cơ chế secret injection của CI để cung cấp mật khẩu cho Ant; không echo giá trị ra log.
-- Giới hạn quyền đọc file keystore và xóa bản tạm sau khi ký nếu CI yêu cầu.
-- Tách certificate công khai dùng để xác minh khỏi private key dùng để ký.
-- Có kế hoạch xoay vòng, thu hồi và thay certificate khi key bị lộ hoặc certificate hết hạn.
+- Never commit keystores or passwords to Git.
+- Store keystores in restricted secret storage or a signing service.
+- Allow only protected release jobs to access the private key.
+- Use environment variables or CI secret injection to supply passwords to Ant; never echo them to logs.
+- Restrict read permissions on keystore files and clean temporary copies after signing if required by CI.
+- Separate public certificates used for verification from private keys used for signing.
+- Maintain a plan to rotate, revoke, and replace certificates if a key is compromised or a certificate expires.
 
-Ant `<signjar>` không đưa `storepass` vào đối số `-storepass` của command line mà gửi mật khẩu khi `jarsigner` yêu cầu. Tuy vậy, mật khẩu vẫn đi qua tiến trình build và property expansion; không nên coi `build.xml` hay log verbose là nơi lưu secret. Riêng `verifyjar`, nếu truyền `storepass`, tài liệu cảnh báo mật khẩu có thể xuất hiện trên command line và bị người dùng khác trên cùng máy quan sát. Hạn chế truyền password trong verify và tránh chạy release signing trên máy dùng chung không được bảo vệ.
+Ant's `<signjar>` does not pass `storepass` as a `-storepass` command-line argument; instead it supplies the password when `jarsigner` prompts. Even so, passwords pass through the build process and property expansion; never treat `build.xml` or verbose logs as places to store secrets. For `verifyjar`, if `storepass` is passed, documentation warns it may appear on the command line and be observable by other users on the same host. Avoid passing passwords during verification and avoid running release signing on shared, unprotected hosts.
 
-## 9. Những lỗi thường gặp
+## 9. Common Errors
 
-1. **Không tìm thấy alias.** Kiểm tra alias có tồn tại trong keystore và entry đó chứa private key, không chỉ là trusted certificate entry.
-2. **Sai mật khẩu keystore hoặc key.** Phân biệt `storepass` và `keypass`; nếu hai mật khẩu khác nhau, truyền đúng từng giá trị.
-3. **Không tìm thấy keystore.** Dùng đường dẫn chính xác, kiểm tra working directory của Ant và quyền đọc file.
-4. **Không tìm thấy `jarsigner`.** Ant sử dụng executable từ JDK đang chạy Ant theo mặc định. Kiểm tra `JAVA_HOME`, `PATH` và phiên bản JDK; có thể chỉ định `executable` nếu cần dùng binary cụ thể.
-5. **JAR đã ký nhưng verify báo digest mismatch.** Có thể archive bị chỉnh sửa sau khi ký, file bị hỏng khi truyền tải hoặc một công cụ đóng gói đã thay đổi entry. Tạo lại JAR từ nguồn rồi ký lại.
-6. **Certificate tự ký bị cảnh báo.** Kiểm tra certificate và truststore. Chữ ký có thể đúng về mặt mật mã nhưng signer chưa được bên xác minh tin cậy.
-7. **Strict verification thất bại vì warning.** Đọc đầy đủ output của `jarsigner`, xử lý certificate chain, timestamp hoặc thuật toán theo chính sách. Không tắt strict chỉ để làm build xanh nếu cảnh báo chưa được hiểu.
-8. **JAR không còn hợp lệ sau khi ký.** Di chuyển thao tác thêm manifest, nén lại hoặc sửa nội dung trước task `signjar`; sau đó chạy `verifyjar` trên đúng file sẽ phát hành.
-9. **Ký nhầm JAR trong thư mục.** Thu hẹp fileset bằng include/exclude và dùng `signedjar` hoặc `destDir` để phân biệt đầu vào/đầu ra.
-10. **Timestamp authority không truy cập được.** Kiểm tra URL TSA, mạng, proxy và certificate của TSA. Nếu release policy yêu cầu timestamp, coi lỗi timestamp là lỗi phát hành.
+1. **Alias not found.** Check that the alias exists in the keystore and holds a private key entry, not merely a trusted certificate entry.
+2. **Wrong keystore or key password.** Distinguish `storepass` and `keypass`; if they differ, pass each value accurately.
+3. **Keystore not found.** Use the exact path, check Ant's working directory, and check file read permissions.
+4. **`jarsigner` not found.** Ant uses the executable from the JDK running Ant by default. Check `JAVA_HOME`, `PATH`, and JDK version; specify `executable` if a specific binary is needed.
+5. **Signed JAR reports digest mismatch on verify.** The archive may have been modified after signing, corrupted in transit, or altered by a packaging tool. Rebuild the JAR from sources and re-sign.
+6. **Self-signed certificate warning.** Check the certificate and truststore. The signature may be cryptographically valid while the signer is not yet trusted by the verifier.
+7. **Strict verification fails on warnings.** Read the full `jarsigner` output and address the certificate chain, timestamp, or algorithm per policy. Do not disable strict mode just to turn the build green without understanding the warning.
+8. **JAR becomes invalid after signing.** Move manifest edits, recompression, or content updates before the `signjar` task; then run `verifyjar` on the exact file to be released.
+9. **Wrong JARs signed in a directory.** Narrow the fileset with includes/excludes and use `signedjar` or `destDir` to separate inputs from outputs.
+10. **Timestamp authority unreachable.** Check the TSA URL, network, proxy, and TSA certificate. If release policy mandates timestamping, treat TSA failures as release failures.
 
-## 10. Quy trình thực hành
+## 10. Practical Workflow
 
-1. Tạo hoặc nhận keystore chứa certificate và private key của signer.
-2. Kiểm tra alias, loại keystore và quyền truy cập trước khi chạy release build.
-3. Biên dịch và đóng gói JAR hoàn chỉnh, bao gồm manifest và mọi resource.
-4. Dùng `<signjar>` ký JAR; lưu kết quả vào đường dẫn riêng nếu cần giữ bản chưa ký.
-5. Dùng `<verifyjar>` xác minh chính xác file đầu ra sẽ phát hành.
-6. Kiểm tra certificate, timestamp và warning theo chính sách trust của người nhận.
-7. Chỉ sau khi verify thành công mới đưa JAR đã ký vào ZIP, repository hoặc hệ thống phân phối.
-8. Bảo vệ private key và lưu metadata phát hành đủ để truy xuất certificate, alias, version và build tương ứng.
+1. Create or obtain a keystore holding the signer's certificate and private key.
+2. Verify the alias, keystore type, and access permissions before running the release build.
+3. Compile and package the complete JAR, including the manifest and all resources.
+4. Use `<signjar>` to sign the JAR; write output to a separate path if retaining the unsigned copy.
+5. Use `<verifyjar>` to verify the exact output file to be released.
+6. Check certificates, timestamps, and warnings against recipient trust policy.
+7. Only after verification succeeds, place the signed JAR into the ZIP, repository, or distribution system.
+8. Protect the private key and retain release metadata sufficient to trace the certificate, alias, version, and build.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Ant Manual — SignJar Task](https://ant.apache.org/manual/Tasks/signjar.html): tham số ký JAR, keystore, alias, timestamp và chế độ ký nhiều file.
-- [Apache Ant Manual — VerifyJar Task](https://ant.apache.org/manual/Tasks/verifyjar.html): tham số xác minh JAR, certificate, strict mode và các lưu ý về mật khẩu.
-- [Oracle JDK — jarsigner Tool](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jarsigner.html): cách ký và xác minh JAR từ command line.
-- [Oracle JDK — keytool Tool](https://docs.oracle.com/en/java/javase/21/docs/specs/man/keytool.html): tạo và quản lý key pair, certificate và keystore.
+- [Apache Ant Manual — SignJar Task](https://ant.apache.org/manual/Tasks/signjar.html): parameters for JAR signing, keystore, alias, timestamping, and signing multiple files.
+- [Apache Ant Manual — VerifyJar Task](https://ant.apache.org/manual/Tasks/verifyjar.html): parameters for JAR verification, certificates, strict mode, and password considerations.
+- [Oracle JDK — jarsigner Tool](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jarsigner.html): how to sign and verify JARs from the command line.
+- [Oracle JDK — keytool Tool](https://docs.oracle.com/en/java/javase/21/docs/specs/man/keytool.html): creating and managing key pairs, certificates, and keystores.

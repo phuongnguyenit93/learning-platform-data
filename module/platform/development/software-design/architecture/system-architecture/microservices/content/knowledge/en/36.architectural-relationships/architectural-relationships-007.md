@@ -1,68 +1,68 @@
-# Serverless trong triển khai một số năng lực của hệ thống
+# Serverless for Deploying Selected System Capabilities
 
-## 1. Serverless là gì và giải quyết bài toán nào?
+## 1. What Is Serverless and What Problems Does It Solve?
 
-**Serverless** là mô hình triển khai trong đó đội phát triển tập trung vào logic ứng dụng và hợp đồng dịch vụ, còn nền tảng cloud quản lý phần lớn việc cấp phát, vận hành và mở rộng hạ tầng thực thi. “Không máy chủ” không có nghĩa ứng dụng không chạy trên server; nó có nghĩa nhóm phát triển không phải tự quản lý trực tiếp vòng đời máy chủ cho từng workload như mô hình truyền thống.
+**Serverless** is a deployment model where development teams focus on application logic and service contracts while the cloud platform manages most provisioning, operations, and scaling of execution infrastructure. "Serverless" does not mean applications run without servers; it means development teams do not directly manage server lifecycles for every workload as in traditional models.
 
-Serverless thường xuất hiện dưới hai nhóm dịch vụ:
-- **Function as a Service (FaaS):** chạy một function hoặc handler khi có HTTP request, message, event, lịch chạy hoặc trigger khác.
-- **Managed serverless services:** dịch vụ dữ liệu, messaging, API, workflow hoặc compute có khả năng tự cấp phát/mở rộng theo yêu cầu và giảm phần vận hành hạ tầng.
+Serverless commonly appears in two service categories:
+- **Function as a Service (FaaS):** executes a function or handler upon HTTP requests, messages, events, schedules, or other triggers.
+- **Managed serverless services:** data, messaging, API, workflow, or compute services that provision/scale automatically on demand and reduce infrastructure operations.
 
-Ví dụ trong một hệ thống thương mại điện tử:
-- API checkout và order cốt lõi có thể tiếp tục chạy trên Kubernetes hoặc container service vì cần kiểm soát latency, kết nối và runtime lâu dài.
-- Xử lý ảnh sản phẩm có thể chạy bằng function khi object được upload.
-- Gửi email xác nhận có thể được kích hoạt từ event OrderCreated.
-- Tạo báo cáo định kỳ có thể dùng scheduled function hoặc workflow.
-- Webhook từ đối tác có thể được xử lý bằng một endpoint serverless với xác thực, idempotency và hàng đợi bền vững.
+For example, in an e-commerce system:
+- Core checkout and order APIs may continue running on Kubernetes or container services because they require predictable latency, persistent connections, and long-lived runtimes.
+- Product image processing can run as a function triggered when an object is uploaded.
+- Confirmation emails can be triggered by the `OrderCreated` event.
+- Periodic report generation can use scheduled functions or workflows.
+- Partner webhooks can be handled by a serverless endpoint backed by authentication, idempotency, and a durable queue.
 
-Serverless có ích khi workload có tính sự kiện, lưu lượng thay đổi, tác vụ ngắn hoặc nhu cầu vận hành hạ tầng tối thiểu. Nó cũng tạo ra những ràng buộc riêng: cold start, timeout, giới hạn runtime, concurrency, quota, chi phí theo request/thời gian, quan sát phân tán và phụ thuộc nhà cung cấp.
+Serverless shines when workloads are event-driven, have variable traffic, involve short-lived tasks, or benefit from minimal infrastructure management. It also brings distinct constraints: cold starts, timeouts, runtime limits, concurrency caps, quotas, per-request/duration billing, distributed observability, and vendor lock-in.
 
-**Không có yêu cầu nào buộc toàn bộ hệ thống phải chuyển sang serverless.** Một kiến trúc có thể kết hợp container, Kubernetes, managed database, queue và FaaS theo đặc tính của từng năng lực. Câu hỏi thiết kế là: thành phần nào hưởng lợi từ mô hình event-driven/managed execution, và thành phần nào cần runtime ổn định, kết nối lâu dài, kiểm soát latency hoặc tài nguyên chuyên biệt?
+**Nothing requires migrating an entire system to serverless.** An architecture can combine containers, Kubernetes, managed databases, queues, and FaaS based on each capability's traits. The design question is: which components benefit from event-driven/managed execution, and which require stable runtimes, long-lived connections, tight latency control, or specialized resources?
 
-Sau bài học, người học có thể:
-1. Giải thích serverless, FaaS, BaaS và managed serverless service.
-2. So sánh serverless với VM, container và Kubernetes theo workload.
-3. Thiết kế function handler có trigger, contract, idempotency và giới hạn thời gian.
-4. Tích hợp serverless vào microservices qua API, event, queue và workflow.
-5. Quản lý cold start, concurrency, retries, dead-letter và duplicate delivery.
-6. Bảo vệ IAM, secret, network, input validation và dữ liệu.
-7. Đo latency, error, invocation, duration, concurrency và chi phí.
-8. Đưa ra tiêu chí chọn serverless cho từng capability thay vì chuyển đổi theo xu hướng.
+After this lesson, learners will be able to:
+1. Explain serverless, FaaS, BaaS, and managed serverless services.
+2. Compare serverless with VMs, containers, and Kubernetes by workload.
+3. Design function handlers with triggers, contracts, idempotency, and execution bounds.
+4. Integrate serverless into microservices via APIs, events, queues, and workflows.
+5. Manage cold starts, concurrency, retries, dead-letter queues, and duplicate delivery.
+6. Secure IAM, secrets, networking, input validation, and data.
+7. Measure latency, errors, invocations, duration, concurrency, and cost.
+8. Establish criteria for choosing serverless per capability rather than chasing trends.
 
-## 2. Các thành phần trong hệ sinh thái serverless
+## 2. Components in a Serverless Ecosystem
 
 ### 2.1. Function as a Service
 
-FaaS cho phép triển khai function hoặc handler mà nền tảng gọi khi có trigger. Người phát triển thường cung cấp code, runtime, cấu hình, permission và giới hạn tài nguyên; nền tảng chịu trách nhiệm khởi tạo execution environment, scale và thu hồi tài nguyên theo mô hình dịch vụ.
+FaaS deploys functions or handlers invoked by the platform upon triggers. Developers typically supply code, runtime, configuration, permissions, and resource limits; the platform initializes execution environments, scales, and reclaims resources as a managed service.
 
-Một function thường có:
-- **Trigger:** HTTP request, queue message, object event, schedule, stream record hoặc event bus.
-- **Handler:** điểm vào xử lý event.
-- **Runtime:** Java, Node.js, Python, .NET hoặc runtime được hỗ trợ.
-- **Configuration:** memory, CPU theo nền tảng, timeout, concurrency, environment variables.
-- **Identity/permissions:** quyền đọc secret, ghi object, publish event hoặc gọi API.
-- **Observability:** logs, metrics, traces, invocation ID.
-- **Deployment artifact:** package, container image hoặc bundle.
+A function typically includes:
+- **Trigger:** HTTP request, queue message, object event, schedule, stream record, or event bus.
+- **Handler:** entry point processing the event.
+- **Runtime:** Java, Node.js, Python, .NET, or supported runtimes.
+- **Configuration:** memory, platform-allocated CPU, timeout, concurrency, environment variables.
+- **Identity/permissions:** rights to read secrets, write objects, publish events, or call APIs.
+- **Observability:** logs, metrics, traces, invocation IDs.
+- **Deployment artifact:** package, container image, or bundle.
 
-### 2.2. Backend as a Service và managed services
+### 2.2. Backend as a Service and Managed Services
 
-BaaS cung cấp các năng lực backend có sẵn như authentication, object storage, database, push notification hoặc API. Managed serverless service có thể cung cấp database, queue, workflow, API gateway hoặc event bus mà không yêu cầu đội ứng dụng tự quản lý toàn bộ máy chủ.
+BaaS provides ready-made backend capabilities such as authentication, object storage, databases, push notifications, or APIs. Managed serverless services can deliver databases, queues, workflows, API gateways, or event buses without requiring application teams to manage full servers.
 
-Không phải mọi managed service đều là FaaS. Một managed database vẫn là database; một event bus vẫn là event bus. “Serverless” mô tả cách nền tảng cung cấp và tính phí/vận hành, không thay đổi trách nhiệm về schema, dữ liệu, quyền truy cập và consistency.
+Not every managed service is FaaS. A managed database is still a database; an event bus is still an event bus. "Serverless" describes how the platform provisions, bills, and operates the resource—it does not eliminate responsibility for schemas, data, access permissions, and consistency.
 
-### 2.3. Event source và event router
+### 2.3. Event Sources and Event Routers
 
-Event source tạo ra sự kiện; router/bus chọn đích dựa trên rule; function hoặc service consumer xử lý. Ví dụ:
-- Object storage phát event khi file mới được tạo.
-- Event bus nhận OrderCreated.
-- Rule lọc event theo loại và metadata.
-- Function gửi email hoặc cập nhật read model.
+Event sources emit events; routers/buses select targets via rules; functions or consumer services process them. Examples:
+- Object storage emits an event when a new file is created.
+- An event bus receives `OrderCreated`.
+- Rules filter events by type and metadata.
+- Functions send emails or update read models.
 
-Cần phân biệt **event notification** với **durable event log/queue**. Một thông báo object-created có thể chỉ báo “có file mới”; nếu consumer mất event và không có retry/replay, hệ thống cần reconciliation hoặc quét lại object state.
+Distinguish **event notifications** from **durable event logs/queues**. An object-created notification may merely signal "a new file exists"; if a consumer drops the event without retry/replay, the system needs reconciliation or object-state scanning.
 
-## 3. Serverless trong bức tranh kiến trúc tổng thể
+## 3. Serverless in the Overall Architecture
 
-Một hệ thống có thể kết hợp các loại runtime:
+A system can combine multiple runtime types:
 
 ~~~mermaid
 flowchart TD
@@ -80,112 +80,112 @@ flowchart TD
     R --> W[(Analytics store)]
 ~~~
 
-Sơ đồ là ví dụ khái niệm. Core service có thể chạy trên Kubernetes, container platform hoặc serverless container tùy nhu cầu. Serverless functions được dùng cho các tác vụ event-driven có ranh giới rõ. Database và event bus có thể là managed service nhưng vẫn cần ownership, backup, retention và DR.
+This diagram is conceptual. Core services can run on Kubernetes, container platforms, or serverless containers depending on needs. Serverless functions handle well-bounded event-driven tasks. Databases and event buses may be managed services while still requiring ownership, backups, retention, and DR.
 
-### 3.1. Serverless là lựa chọn ở cấp capability
+### 3.1. Serverless Is a Capability-Level Choice
 
-Một capability là một năng lực nghiệp vụ/kỹ thuật đủ rõ, ví dụ:
-- Chuyển đổi ảnh sau upload.
-- Gửi notification sau khi order confirmed.
-- Tính điểm loyalty khi có transaction event.
-- Nhận webhook từ đối tác.
-- Tổng hợp số liệu theo lịch.
-- Làm sạch file tạm theo lifecycle policy.
+A capability is a clearly bounded business or technical responsibility, such as:
+- Transforming images after upload.
+- Sending notifications after an order is confirmed.
+- Calculating loyalty points upon transaction events.
+- Receiving partner webhooks.
+- Aggregating metrics on a schedule.
+- Cleaning up temporary files per lifecycle policies.
 
-Không nhất thiết tách mỗi capability thành một function nhỏ. Chia quá vụn làm tăng số lượng deployment, IAM policies, traces, queues và hợp đồng event. Cần chọn ranh giới dựa trên ownership, thay đổi, scaling, timeout và blast radius.
+You do not need to split every small operation into a separate function. Fragmenting too finely multiplies deployments, IAM policies, traces, queues, and event contracts. Choose boundaries by ownership, change rate, scaling, timeouts, and blast radius.
 
-### 3.2. Phần nào vẫn nên là service chạy liên tục?
+### 3.2. What Should Remain a Continuously Running Service?
 
-Các workload sau có thể phù hợp container/service dài hạn:
-- HTTP API cần latency ổn định và lưu lượng đều cao.
-- Kết nối WebSocket hoặc streaming kéo dài.
-- Worker tiêu thụ stream liên tục với state local/connection pool lâu dài.
-- Tác vụ cần thư viện native, runtime tùy chỉnh hoặc thời gian xử lý vượt giới hạn FaaS.
-- Workload có chi phí serverless cao do chạy liên tục ở concurrency lớn.
-- Thành phần cần kiểm soát networking, kernel/runtime hoặc tài nguyên đặc biệt.
+The following workloads often fit long-lived containers/services:
+- HTTP APIs needing consistent latency under steady high traffic.
+- Long-lived WebSockets or streaming connections.
+- Continuous stream consumers holding local state or long-lived connection pools.
+- Tasks needing native libraries, custom runtimes, or durations exceeding FaaS limits.
+- Workloads where continuous high-concurrency serverless execution costs too much.
+- Components needing fine-grained networking, kernel/runtime control, or specialized hardware.
 
-Đây là xu hướng, không phải luật. Một serverless container hoặc managed service có thể đáp ứng nhiều trường hợp; cần đo trên nền tảng thực tế.
+These are tendencies, not rigid rules. Serverless containers or managed services can satisfy many cases; benchmark on your actual platform.
 
-## 4. So sánh serverless, VM, container và Kubernetes
+## 4. Comparing Serverless, VMs, Containers, and Kubernetes
 
-| Tiêu chí | VM | Container tự quản lý | Kubernetes | Serverless FaaS |
+| Criterion | VM | Self-Managed Container | Kubernetes | Serverless FaaS |
 | --- | --- | --- | --- | --- |
-| Đơn vị triển khai | Máy ảo/OS | Container | Pod/workload | Function/handler |
-| Quản lý host | Đội vận hành | Đội vận hành hoặc managed platform | Platform/SRE | Nhà cung cấp phần lớn |
-| Scale | VM/ASG | Replica/orchestrator | HPA/cluster autoscaler | Theo invocation/concurrency |
-| Thời gian chạy | Dài | Dài hoặc theo job | Dài hoặc job | Thường giới hạn theo invocation |
-| Networking | Kiểm soát rộng | Tùy nền tảng | Kiểm soát qua service/network policy | Theo tích hợp và giới hạn provider |
-| Connection reuse | Chủ động | Chủ động | Chủ động | Có thể reuse trong execution environment nhưng không bảo đảm lâu dài |
-| Cold start | Khởi động VM/app | Khởi động container | Scheduling/image/startup | Có thể xảy ra khi tạo execution environment |
-| Billing | Thường theo tài nguyên/thời gian | Theo node/container | Theo cluster/node/resource | Thường theo invocation, duration và tài nguyên |
-| Phù hợp | Workload đặc thù, legacy | Service đóng gói | Nền tảng nhiều workload | Event-driven, bursty, tác vụ ngắn |
+| Deployment unit | Virtual machine/OS | Container | Pod/workload | Function/handler |
+| Host management | Operations team | Operations or managed platform | Platform/SRE | Mostly managed by provider |
+| Scaling | VM/ASG | Replicas/orchestrator | HPA/cluster autoscaler | Per invocation/concurrency |
+| Execution duration | Long-running | Long-running or jobs | Long-running or jobs | Typically capped per invocation |
+| Networking | Broad control | Platform-dependent | Controlled via services/network policies | Subject to provider integrations and limits |
+| Connection reuse | Explicit | Explicit | Explicit | Possible within execution environment, not guaranteed long-term |
+| Cold start | VM/app boot | Container startup | Scheduling/image/startup | Occurs when initializing execution environments |
+| Billing | Typically per resource/time | Per node/container | Per cluster/node/resource | Typically per invocation, duration, and resources |
+| Best suited for | Specialized/legacy workloads | Packaged services | Multi-workload platforms | Event-driven, bursty, short tasks |
 
-Kubernetes có thể tự động scale pod nhưng vẫn yêu cầu quản lý cluster, node capacity, scheduling, upgrade và networking. FaaS giảm phần đó nhưng chuyển sang giới hạn execution, concurrency, package và provider integration.
+Kubernetes autoscales pods yet still requires managing clusters, node capacity, scheduling, upgrades, and networking. FaaS removes that burden while introducing execution limits, concurrency caps, packaging limits, and provider integrations.
 
-### 4.1. So sánh chi phí thực tế
+### 4.1. Realistic Cost Comparison
 
-Không nên so sánh “serverless trả tiền theo request” với “Kubernetes luôn phải trả tiền cả ngày” một cách đơn giản. Một workload serverless cần tính:
-- Invocation/request count.
-- Duration và memory/CPU allocation.
-- Concurrency provisioned/minimum instances nếu có.
-- API gateway, event bus, logs, traces và network egress.
-- Retry, duplicate và failed invocation.
-- Data store và connection overhead.
-- Cold start hoặc provisioned capacity.
+Do not compare "serverless pays per request" against "Kubernetes always pays all day" simplistically. A serverless workload must account for:
+- Invocation/request counts.
+- Execution duration and memory/CPU allocation.
+- Provisioned concurrency/minimum instances if used.
+- API gateways, event buses, logs, traces, and network egress.
+- Retries, duplicates, and failed invocations.
+- Data stores and connection overhead.
+- Cold starts or provisioned capacity.
 
-Container cần tính node idle capacity, autoscaling, license, control plane, operations, patching và SRE effort. Một workload chạy liên tục 80% capacity có thể rẻ hơn trên container; một job chỉ chạy vài giây mỗi giờ có thể phù hợp serverless hơn.
+Containers must account for idle node capacity, autoscaling buffers, licensing, control planes, operations, patching, and SRE effort. A workload running steadily at 80% capacity may be cheaper on containers; a job running a few seconds per hour may fit serverless better.
 
-Tính tổng chi phí sở hữu (TCO), không chỉ giá compute.
+Calculate total cost of ownership (TCO), not just raw compute pricing.
 
-## 5. Chọn capability phù hợp với serverless
+## 5. Selecting Capabilities Suitable for Serverless
 
-Một quyết định ban đầu có thể dùng các câu hỏi:
+An initial assessment can use these questions:
 
-| Câu hỏi | Nếu câu trả lời là “có” | Tác động tới lựa chọn |
+| Question | If Answer Is "Yes" | Impact on Choice |
 | --- | --- | --- |
-| Công việc được kích hoạt bởi event rõ ràng? | Có | FaaS thường phù hợp |
-| Thời gian xử lý nằm trong giới hạn nền tảng? | Có | FaaS khả thi |
-| Workload bursty hoặc không đều? | Có | Auto-scale có lợi |
-| Có thể xử lý duplicate/idempotent? | Có | Dễ vận hành event-driven |
-| Cần connection/session kéo dài? | Có | Cân nhắc container/service |
-| Cần latency rất ổn định, cold start thấp? | Có | Cân nhắc provisioned capacity hoặc container |
-| Cần runtime/kernel/library đặc biệt? | Có | Kiểm tra giới hạn FaaS hoặc dùng container |
-| Traffic cao, đều và liên tục? | Có | So sánh TCO với container |
-| Cần chạy lâu hơn giới hạn invocation? | Có | Dùng workflow/queue chia bước hoặc worker lâu dài |
-| Có thể chấp nhận phụ thuộc cloud provider? | Có | Đánh giá lock-in và portability |
+| Is the work triggered by an explicit event? | Yes | FaaS often fits well |
+| Is processing duration within platform limits? | Yes | FaaS is feasible |
+| Is the workload bursty or uneven? | Yes | Auto-scaling helps |
+| Can duplicates/idempotency be handled? | Yes | Easier to run event-driven |
+| Are long-lived connections/sessions required? | Yes | Consider containers/services |
+| Is very steady latency with low cold starts required? | Yes | Consider provisioned capacity or containers |
+| Are special runtimes/kernels/libraries needed? | Yes | Check FaaS limits or use containers |
+| Is traffic high, steady, and continuous? | Yes | Compare TCO against containers |
+| Does work run longer than invocation limits? | Yes | Break into workflow/queue steps or long-lived workers |
+| Is cloud provider dependency acceptable? | Yes | Evaluate lock-in and portability |
 
-Không có điểm số chung phù hợp mọi tổ chức. Hãy đánh giá theo latency, throughput, cost, operational burden, security và khả năng recovery.
+No single score fits every organization. Evaluate latency, throughput, cost, operational burden, security, and recoverability.
 
-### 5.1. Ma trận capability ví dụ
+### 5.1. Example Capability Matrix
 
-| Capability | Mô hình có thể phù hợp | Lý do và lưu ý |
+| Capability | Potential Fit | Rationale and Notes |
 | --- | --- | --- |
-| Image thumbnail sau upload | Function | Trigger rõ, workload độc lập; giới hạn kích thước và thời gian |
-| Gửi email sau OrderCreated | Function/queue worker | Bất đồng bộ, retry và DLQ; cần idempotency |
-| REST checkout API tải đều | Container hoặc serverless container | Cần latency và connection behavior dự đoán được |
-| WebSocket chat lâu dài | Container/managed realtime | Kết nối kéo dài không phù hợp invocation ngắn |
-| Báo cáo chạy hàng đêm | Scheduled function/workflow/batch | Cần checkpoint nếu thời gian dài |
-| Webhook đối tác | API gateway + function/queue | ACK nhanh, xử lý bền qua queue |
-| Stream processing liên tục | Managed stream processing/containers | State, ordering, throughput và checkpoint |
-| Cleanup file hết hạn | Scheduled function + object lifecycle | Nên ưu tiên lifecycle policy khi đủ khả năng |
-| Payment authorization | Core service/managed integration | Correctness, idempotency và audit rất quan trọng |
-| ML inference lớn | Managed inference/container | Model load, GPU, warm capacity và latency |
+| Image thumbnails after upload | Function | Clear trigger, isolated workload; watch size and duration limits |
+| Sending emails after `OrderCreated` | Function/queue worker | Asynchronous, retries and DLQ; requires idempotency |
+| Steady-traffic REST checkout API | Container or serverless container | Needs predictable latency and connection behavior |
+| Long-lived WebSocket chat | Container/managed realtime | Persistent connections mismatch short invocations |
+| Nightly batch reports | Scheduled function/workflow/batch | Needs checkpoints if long-running |
+| Partner webhooks | API gateway + function/queue | Fast ACK, durable processing via queue |
+| Continuous stream processing | Managed stream processing/containers | State, ordering, throughput, and checkpoints |
+| Cleaning expired files | Scheduled function + object lifecycle | Prefer built-in lifecycle policies when sufficient |
+| Payment authorization | Core service/managed integration | Correctness, idempotency, and auditing are critical |
+| Large ML inference | Managed inference/containers | Model loading, GPU, warm capacity, and latency |
 
-Bảng chỉ là gợi ý để bắt đầu đánh giá. Payment có thể dùng serverless trong một thiết kế phù hợp, nhưng yêu cầu transaction, timeout, reconciliation và bảo mật vẫn giữ nguyên.
+This table is a starting guide. Payment can run on serverless under a suitable design, yet transaction, timeout, reconciliation, and security requirements remain unchanged.
 
-## 6. Thiết kế function handler
+## 6. Designing Function Handlers
 
-Một handler tốt cần nhỏ về trách nhiệm nhưng đầy đủ về hợp đồng:
-1. Nhận event/request theo schema đã định.
-2. Xác minh nguồn và quyền.
-3. Kiểm tra version/schema.
-4. Validate payload và kích thước.
-5. Kiểm tra idempotency/deduplication.
-6. Thực hiện một bước nghiệp vụ có giới hạn.
-7. Ghi state hoặc phát event tiếp theo một cách bền vững.
-8. Trả kết quả/ACK theo semantics của trigger.
-9. Ghi log/metric/trace với correlation.
-10. Xử lý lỗi theo retryable/permanent classification.
+A good handler has a focused responsibility and a complete contract:
+1. Receive events/requests conforming to a defined schema.
+2. Verify source identity and permissions.
+3. Validate version/schema.
+4. Validate payload and size.
+5. Check idempotency/deduplication.
+6. Execute one bounded business step.
+7. Durably persist state or emit follow-up events.
+8. Return outcome/ACK matching trigger semantics.
+9. Emit logs/metrics/traces with correlation.
+10. Classify errors as retryable vs. permanent.
 
 Pseudocode:
 
@@ -204,85 +204,85 @@ handler(event, context):
     return success
 ~~~
 
-Đây là logic minh họa. Trong thực tế, deduplication và persist business state phải có transaction hoặc cơ chế atomic phù hợp. Không đánh dấu processed trước khi side effect bền vững; nếu process chết giữa hai bước, event có thể bị mất logic.
+This illustrates the logic. In practice, deduplication and business state persistence must share a transaction or atomic mechanism. Never mark an event processed before its side effect is durable; if the process dies between steps, the event's work can be lost.
 
-### 6.1. Function phải stateless về mặt execution environment
+### 6.1. Functions Must Be Stateless Across Execution Environments
 
-Execution environment có thể được reuse, nhưng provider có thể tạo mới hoặc thu hồi bất kỳ lúc nào. Không lưu trạng thái nghiệp vụ duy nhất trong biến global, local file hoặc memory giữa các invocation.
+Execution environments may be reused, yet providers can spin up new ones or reclaim existing ones at any time. Never store unique business state in global variables, local files, or memory across invocations.
 
-Có thể reuse:
-- HTTP client.
-- Database client/pool nếu platform và runtime hỗ trợ phù hợp.
+Safe to reuse:
+- HTTP clients.
+- Database clients/pools where supported properly by platform and runtime.
 - Immutable configuration.
-- Connection manager.
-- Compiled regex/serializer.
+- Connection managers.
+- Compiled regexes/serializers.
 
-Không được giả định:
-- Cùng một instance xử lý lần kế tiếp.
-- Global variable là durable store.
-- Temporary filesystem tồn tại vĩnh viễn.
-- Scheduled function chỉ chạy một lần.
-- Một event không bao giờ được gửi lại.
+Never assume:
+- The same instance will handle the next invocation.
+- Global variables act as durable storage.
+- Temporary filesystems persist indefinitely.
+- Scheduled functions execute strictly once.
+- An event will never be redelivered.
 
-## 7. Trigger và event sources
+## 7. Triggers and Event Sources
 
-### 7.1. HTTP/API trigger
+### 7.1. HTTP/API Triggers
 
-Function có thể được gọi qua API Gateway hoặc HTTP endpoint. Cần xác định:
+Functions can sit behind an API Gateway or HTTP endpoint. Specify:
 - Authentication/authorization.
-- Request size limit.
-- Rate limit/quota.
-- Timeout gateway và function.
-- CORS nếu browser truy cập.
-- Response contract.
+- Request size limits.
+- Rate limits/quotas.
+- Gateway and function timeouts.
+- CORS if accessed by browsers.
+- Response contracts.
 - Streaming support.
-- Retry behavior của caller/gateway.
+- Caller/gateway retry behavior.
 
-Với command dài, endpoint nên ghi job bền rồi trả 202 thay vì giữ HTTP connection tới hết công việc.
+For long commands, endpoints should persist a durable job and return `202` rather than holding HTTP connections open until completion.
 
-### 7.2. Queue trigger
+### 7.2. Queue Triggers
 
-Queue giúp tách producer khỏi consumer và hấp thụ burst. Cần cấu hình:
-- Visibility/ack timeout.
+Queues decouple producers from consumers and absorb bursts. Configure:
+- Visibility/ack timeouts.
 - Max receive/delivery attempts.
-- Retry/backoff.
-- Dead-letter queue.
-- Batch size và batch failure behavior.
-- Concurrency cap.
+- Retries/backoff.
+- Dead-letter queues.
+- Batch size and partial-batch failure behavior.
+- Concurrency caps.
 - Message retention.
-- Idempotency và ordering.
+- Idempotency and ordering.
 
-Nếu một batch có 10 message, 9 message thành công và 1 lỗi, behavior retry phụ thuộc nền tảng: có thể gửi lại cả batch hoặc chỉ item lỗi nếu partial batch response được bật. Consumer phải chịu duplicate.
+If a batch of 10 messages has 9 successes and 1 failure, retry behavior depends on the platform: it may replay the whole batch or only failed items if partial batch responses are enabled. Consumers must tolerate duplicates.
 
-### 7.3. Object storage trigger
+### 7.3. Object Storage Triggers
 
-Upload file có thể kích hoạt function:
-- Kiểm tra object key, tenant ownership và metadata.
-- Validate kích thước/content type thật.
-- Quét malware hoặc kiểm tra file format khi cần.
-- Xử lý version/object generation để không xử lý nhầm overwrite.
-- Ghi output vào prefix/bucket riêng và chống loop trigger.
-- Idempotent theo object version/event ID.
+File uploads can trigger functions:
+- Verify object keys, tenant ownership, and metadata.
+- Validate actual size and content type.
+- Scan for malware or verify file formats when needed.
+- Handle object versions/generations to avoid misprocessing overwrites.
+- Write outputs to a separate prefix/bucket and guard against trigger loops.
+- Ensure idempotency per object version/event ID.
 
-Không tin extension `.jpg` là file ảnh hợp lệ. Không cho function đọc URL tùy ý từ metadata mà không kiểm soát SSRF.
+Do not trust a `.jpg` extension as proof of a valid image. Never let a function fetch arbitrary URLs from metadata without SSRF controls.
 
-### 7.4. Schedule trigger
+### 7.4. Schedule Triggers
 
-Scheduled function phù hợp tác vụ định kỳ ngắn hoặc điều phối workflow. Scheduler có thể phát event trễ, duplicate hoặc retry theo semantics của provider. Cần:
-- Idempotency theo business date/window.
-- Timezone rõ ràng.
-- Xử lý daylight saving nếu lịch dùng local time.
-- Lock/lease hoặc unique constraint chống hai lần chạy đồng thời.
-- Catch-up policy khi hệ thống downtime.
-- Timeout và checkpoint nếu job dài.
+Scheduled functions suit short periodic tasks or workflow triggers. Schedulers can deliver events late, twice, or retry per provider semantics. Ensure:
+- Idempotency keyed by business date/window.
+- Explicit timezones.
+- Daylight-saving handling if schedules use local time.
+- Locks/leases or unique constraints to prevent concurrent runs.
+- Catch-up policies after downtime.
+- Timeouts and checkpoints for longer jobs.
 
-### 7.5. Stream trigger
+### 7.5. Stream Triggers
 
-Stream processor đọc record liên tục và cần hiểu partition, ordering, offset/checkpoint, retry và poison message. Một record lỗi có thể chặn partition hoặc làm lặp các record sau. Cần policy cô lập lỗi, DLQ/quarantine, checkpoint sau khi xử lý bền và kiểm soát concurrency.
+Stream processors read records continuously and must manage partitions, ordering, offsets/checkpoints, retries, and poison messages. One failing record can stall a partition or replay subsequent records. Establish error isolation policies, DLQs/quarantine, checkpointing after durable processing, and concurrency limits.
 
-## 8. Event envelope và schema compatibility
+## 8. Event Envelopes and Schema Compatibility
 
-Một event nên có envelope nhất quán:
+Events should share a consistent envelope:
 
 ~~~json
 {
@@ -303,37 +303,37 @@ Một event nên có envelope nhất quán:
 }
 ~~~
 
-Payload minh họa, không phải schema bắt buộc. Cần:
-- Event ID duy nhất.
-- Event type và schema version.
-- Producer identity đáng tin.
-- Tenant scope nếu dữ liệu multi-tenant.
-- Correlation/causation ID.
-- Aggregate ID/version nếu cần ordering.
-- Timestamp có nguồn và timezone rõ.
-- Payload tối thiểu cần cho consumer.
+This payload is illustrative, not a mandatory schema. Include:
+- Unique event ID.
+- Event type and schema version.
+- Trusted producer identity.
+- Tenant scope if multi-tenant.
+- Correlation/causation IDs.
+- Aggregate ID/version if ordering matters.
+- Timestamps with clear source and timezone.
+- Minimal payload needed by consumers.
 
-Schema compatibility nên ưu tiên additive changes và consumer chịu được field mới khi phù hợp. Không đổi meaning field mà giữ nguyên version. Schema registry có thể enforce compatibility, nhưng không tự xác minh logic nghiệp vụ.
+Prefer additive schema changes and tolerant consumers where appropriate. Never change a field's meaning under the same version. Schema registries can enforce compatibility, though they cannot validate business semantics on their own.
 
-## 9. At-least-once delivery và idempotency
+## 9. At-Least-Once Delivery and Idempotency
 
-Nhiều event source giao message theo at-least-once: cùng một event có thể được xử lý nhiều lần do timeout, crash hoặc ACK bị mất. FaaS không tự làm consumer exactly-once end-to-end.
+Most event sources provide at-least-once delivery: the same event can execute multiple times due to timeouts, crashes, or lost ACKs. FaaS does not automatically give consumers end-to-end exactly-once execution.
 
-Ví dụ OrderCreated được giao hai lần:
-- Nếu function gửi email trực tiếp hai lần, khách nhận hai email.
-- Nếu function cộng loyalty points hai lần, số điểm sai.
-- Nếu function tạo invoice hai lần, phát sinh nghiệp vụ trùng.
+For example, `OrderCreated` is delivered twice:
+- If the function sends email directly twice, the customer gets two emails.
+- If the function adds loyalty points twice, balances break.
+- If the function generates invoices twice, duplicate billing occurs.
 
-Cách xử lý:
-1. Chọn idempotency key như eventId hoặc business operation ID.
-2. Lưu trạng thái đã xử lý trong durable store.
-3. Ràng buộc unique key trong database để chống race.
-4. Thực hiện side effect và đánh dấu processed bằng transaction/outbox hoặc protocol phù hợp.
-5. Với external provider, truyền idempotency key nếu API hỗ trợ.
-6. Xác định retention của dedup record đủ dài theo retry/replay window.
-7. Có reconciliation khi không biết external side effect đã xảy ra chưa.
+Remedies:
+1. Choose an idempotency key such as `eventId` or a business operation ID.
+2. Persist processed status in a durable store.
+3. Enforce unique key constraints in the database against races.
+4. Perform side effects and mark processed via transactions/outboxes or appropriate protocols.
+5. Pass idempotency keys to external providers when supported.
+6. Retain deduplication records long enough to cover retry/replay windows.
+7. Reconcile when it is unknown whether external side effects executed.
 
-Ví dụ bảng:
+Example table:
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -344,159 +344,159 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Consumer có thể insert với conflict handling trong cùng transaction với cập nhật state. Nếu side effect nằm ngoài database, cần outbox/saga và trạng thái operation; một transaction local không thể atomically commit với email provider hay payment API.
+Consumers can insert with conflict handling inside the same transaction as state updates. If side effects happen outside the database, use outboxes/sagas and operation state tracking; a local transaction cannot commit atomically with an email provider or payment API.
 
-### 9.1. Idempotency theo business key
+### 9.1. Business-Key Idempotency
 
-Event ID giúp deduplicate một message. Nhưng hai event khác ID có thể đại diện cùng business intent. Ví dụ client gửi hai lệnh tạo order khác correlation ID do retry sai cách. Khi cần, dùng idempotency key ở API command, unique constraint theo tenant/operation và request fingerprint.
+Event IDs deduplicate individual messages. Yet two distinct event IDs can represent the same business intent—such as a client sending two order-creation commands with different correlation IDs due to broken retries. Where needed, enforce API command idempotency keys, unique constraints per tenant/operation, and request fingerprints.
 
-## 10. Retry, backoff và Dead-Letter Queue
+## 10. Retries, Backoff, and Dead-Letter Queues
 
-Một function lỗi tạm thời có thể được retry. Lỗi vĩnh viễn như payload sai schema hoặc quyền bị từ chối không nên retry mãi.
+Transient failures can be retried. Permanent errors such as invalid schemas or denied permissions must not retry indefinitely.
 
-Phân loại:
-- **Transient:** timeout mạng, rate limit, dependency tạm unavailable.
-- **Permanent:** schema invalid, business rule reject, unsupported event version.
-- **Unknown outcome:** request tới provider có thể đã thành công nhưng response mất.
-- **Poison message:** một message luôn gây crash/exception hoặc vượt resource limit.
+Classification:
+- **Transient:** network timeouts, rate limits, temporary dependency outages.
+- **Permanent:** invalid schemas, business rejections, unsupported event versions.
+- **Unknown outcome:** provider request may have succeeded while the response was lost.
+- **Poison message:** a record that consistently crashes/throws exceptions or exhausts resources.
 
-Retry policy cần:
-- Số lần tối đa hoặc thời gian retry.
-- Exponential backoff và jitter.
-- Retry budget.
-- Visibility/ack timeout đủ dài so với thời gian xử lý và buffer.
-- Phân biệt lỗi item-level và batch-level.
-- DLQ/quarantine sau ngưỡng.
-- Cảnh báo và công cụ redrive có kiểm soát.
+Retry policies need:
+- Max attempts or max retry window.
+- Exponential backoff and jitter.
+- Retry budgets.
+- Visibility/ack timeouts longer than processing time plus buffer.
+- Distinguishing item-level vs. batch-level errors.
+- DLQs/quarantine past thresholds.
+- Alerts and controlled redrive tooling.
 
-### 10.1. DLQ không phải thùng rác
+### 10.1. DLQs Are Not Trash Cans
 
-DLQ giữ message chưa xử lý thành công để điều tra và khôi phục. Cần:
-- Owner của queue và DLQ.
-- Metric depth/age.
-- Alert khi xuất hiện poison message hoặc backlog tăng.
-- Quy trình đọc lỗi, sửa nguyên nhân và redrive.
-- Kiểm tra idempotency trước replay.
-- Giới hạn batch redrive để tránh quá tải.
-- Retention và bảo vệ dữ liệu nhạy cảm.
+DLQs hold failed messages for investigation and recovery. Require:
+- Queue and DLQ ownership.
+- Depth and age metrics.
+- Alerts on poison messages or growing backlogs.
+- Procedures to inspect errors, fix root causes, and redrive.
+- Idempotency verification before replay.
+- Batch rate limits during redrive to avoid overloading consumers.
+- Retention and protection for sensitive data.
 
-Không redrive hàng triệu message vào một consumer đang yếu mà không rate limit. Không xóa DLQ chỉ để dashboard về zero.
+Never redrive millions of messages into an unhealthy consumer without rate limiting. Never purge a DLQ merely to zero out dashboards.
 
-## 11. Timeout, execution duration và deadline
+## 11. Timeouts, Execution Duration, and Deadlines
 
-FaaS thường có giới hạn thời gian invocation theo provider/runtime/plan. Phải kiểm tra giới hạn hiện hành và cấu hình timeout rõ ràng.
+FaaS imposes per-invocation time limits depending on provider, runtime, and tier. Verify current limits and configure explicit timeouts.
 
-Một function nên:
-- Có deadline tổng nhỏ hơn timeout nền tảng một khoảng an toàn.
-- Timeout từng dependency nhỏ hơn thời gian còn lại.
-- Dừng nhận công việc mới khi gần hết deadline.
-- Ghi checkpoint nếu công việc có thể chia bước.
-- Tránh giữ transaction mở khi chờ external HTTP.
-- Đưa tác vụ dài sang workflow/queue/batch worker.
-- Không giả định function timeout nghĩa side effect đã rollback.
+A function should:
+- Use an internal deadline shorter than the platform timeout with a safety margin.
+- Set per-dependency timeouts shorter than remaining time.
+- Stop accepting new work as deadlines approach.
+- Save checkpoints if work can be split into steps.
+- Avoid holding DB transactions open while waiting on external HTTP.
+- Offload long tasks to workflows, queues, or batch workers.
+- Never assume a function timeout rolled back external side effects.
 
-Ví dụ function có timeout 30 giây:
-- 2 giây cho khởi tạo/parse/validate.
-- 5 giây cho database.
-- 8 giây cho provider API.
-- 5 giây cho persist result/outbox.
-- Phần còn lại dành cho retry hợp lệ, cleanup và response.
+Example 30-second timeout budget:
+- 2 seconds for startup/parsing/validation.
+- 5 seconds for database work.
+- 8 seconds for provider API calls.
+- 5 seconds for persisting results/outbox.
+- Remaining margin for bounded retries, cleanup, and response.
 
-Các số chỉ minh họa. Nếu mỗi dependency có timeout 10 giây và function gọi tuần tự ba dependency, tổng có thể vượt 30 giây. Phải phân bổ deadline theo call graph.
+Numbers are illustrative. If three sequential dependencies each have a 10-second timeout, total time can exceed 30 seconds. Allocate deadlines along the call graph.
 
-### 11.1. API Gateway và function timeout
+### 11.1. API Gateway vs. Function Timeouts
 
-Gateway có thể có giới hạn integration timeout riêng. Nếu gateway dừng chờ trước function, function có thể vẫn tiếp tục chạy. Client retry có thể kích hoạt side effect trùng. Nên dùng idempotency và async operation resource cho tác vụ dài.
+Gateways often impose their own integration timeout limits. If the gateway times out before the function, the function may still finish running. Client retries can trigger duplicate side effects. Use idempotency and async operation resources for longer tasks.
 
-## 12. Cold start và warm execution environment
+## 12. Cold Starts and Warm Execution Environments
 
-**Cold start** xảy ra khi nền tảng phải chuẩn bị execution environment mới trước khi chạy handler. Thời gian có thể gồm:
-- Cấp phát compute/runtime.
-- Khởi tạo container hoặc sandbox.
-- Nạp code/package.
-- JVM startup hoặc class loading.
-- Dependency injection và configuration.
-- Thiết lập kết nối cần thiết.
-- Khởi tạo framework và JIT.
+A **cold start** happens when the platform prepares a fresh execution environment before invoking the handler. Time spent may include:
+- Provisioning compute/runtime.
+- Starting a container or sandbox.
+- Loading code/packages.
+- JVM startup or class loading.
+- Dependency injection and configuration.
+- Establishing initial connections.
+- Framework and JIT initialization.
 
-Cold start phụ thuộc runtime, package size, memory/CPU, network/VPC, provider và cấu hình. Java có thể cần thời gian startup/class loading; native image hoặc framework tối ưu startup có thể giảm nhưng có trade-off build, compatibility và debugging.
+Cold start duration depends on runtime, package size, memory/CPU, VPC/networking, provider, and configuration. Java can incur class-loading and startup overhead; native images or startup-optimized frameworks reduce it at the cost of build, compatibility, and debugging trade-offs.
 
-### 12.1. Cách giảm cold start
+### 12.1. Reducing Cold Starts
 
-- Giữ artifact/package nhỏ, tránh dependency không dùng.
-- Khởi tạo client một cách hợp lý và reuse trong execution environment.
-- Tối ưu startup path, tránh gọi nhiều dependency trong static initializer.
-- Chọn memory/CPU đủ cho startup nếu billing/runtime cho phép.
-- Dùng provisioned concurrency/minimum instances khi latency yêu cầu và chi phí chấp nhận được.
-- Xem xét runtime phù hợp, JVM tuning hoặc native compilation sau benchmark.
-- Đặt function gần event source/data store để giảm network latency.
+- Keep artifacts/packages small; prune unused dependencies.
+- Initialize clients sensibly and reuse them across invocations in the same environment.
+- Trim startup paths; avoid heavy dependency calls in static initializers.
+- Allocate adequate memory/CPU for startup where billing/runtime links them.
+- Use provisioned concurrency/minimum instances when latency requires it and budget allows.
+- Evaluate runtimes, JVM tuning, or native compilation via benchmarks.
+- Co-locate functions near event sources and datastores to lower network latency.
 
-Không khởi tạo kết nối database hoặc thực hiện side effect nghiệp vụ trong static initializer. Execution environment có thể khởi tạo lại và function có thể bị invoke đồng thời ở nhiều instance.
+Never open database connections or run business side effects in static initializers. Execution environments can re-initialize, and multiple instances can spin up concurrently.
 
-### 12.2. Warm instance không phải bảo đảm
+### 12.2. Warm Instances Are Not Guaranteed
 
-Một invocation trước đó có thể để lại environment ấm, nhưng platform có quyền scale down/recycle. Không dùng scheduled “ping” để giữ warm nếu provider policy hoặc chi phí không phù hợp. Nếu latency bắt buộc, dùng tính năng provisioned/minimum capacity có cam kết rõ.
+A prior invocation may leave an environment warm, yet the platform can scale down or recycle it anytime. Avoid scheduled "keep-warm pings" when provider policies or costs advise against them. If strict latency is mandatory, use provisioned/minimum capacity with explicit SLAs.
 
-## 13. Concurrency, scaling và backpressure
+## 13. Concurrency, Scaling, and Backpressure
 
-FaaS có thể tăng số execution environment nhanh khi event burst. Điều này thuận tiện nhưng có thể gây:
-- Database connection storm.
-- External API rate limit.
+FaaS can spin up execution environments rapidly during event bursts. While convenient, this can cause:
+- Database connection storms.
+- External API rate-limit errors.
 - Broker partition pressure.
-- Cache stampede.
-- Cost spike.
+- Cache stampedes.
+- Cost spikes.
 - Downstream overload.
 
-Ví dụ 1.000 message được queue giải phóng cùng lúc, platform tạo hàng trăm function instance. Nếu mỗi instance mở 10 database connections, database có thể nhận hàng nghìn connection mới.
+For instance, 1,000 messages released simultaneously from a queue can spawn hundreds of function instances. If each opens a pool of 10 DB connections, the database faces thousands of new connections.
 
-Cần:
-- Reserved/account concurrency hoặc per-function concurrency limit.
+Safeguards:
+- Account/reserved concurrency or per-function concurrency caps.
 - Queue-based buffering.
-- Maximum batch size và controlled parallelism.
-- Connection reuse và pool nhỏ theo execution environment.
-- Database proxy/pooler phù hợp.
-- Rate limit theo tenant và dependency.
-- Backpressure ở consumer.
-- Alarm về concurrent executions, throttles và downstream pool usage.
+- Maximum batch sizes and controlled parallelism.
+- Connection reuse with small pools per execution environment.
+- Database proxies/poolers.
+- Per-tenant and per-dependency rate limits.
+- Consumer backpressure.
+- Alarms on concurrent executions, throttles, and downstream pool utilization.
 
-**Scale nhanh không đồng nghĩa dependency scale nhanh.** Đặt concurrency limit dựa trên capacity của downstream, không chỉ dựa trên số function có thể chạy.
+**Fast compute scaling does not mean dependencies scale as fast.** Set concurrency limits based on downstream capacity, not peak function concurrency.
 
-### 13.1. Queue depth và oldest message age
+### 13.1. Queue Depth and Oldest Message Age
 
-Queue depth cho biết số message đang chờ; oldest message age cho biết thời gian message lâu nhất bị trì hoãn. Hai chỉ số cùng cần thiết. Một queue có 10.000 message nhưng consumer xử lý 20.000/s có thể phục hồi nhanh; một queue có 50 message nhưng mỗi message chờ 2 giờ có thể vi phạm SLA.
+Queue depth shows how many messages await processing; oldest message age shows how long the oldest item has been delayed. Both metrics are essential. A queue with 10,000 messages processed at 20,000/s recovers quickly; a queue with 50 messages waiting 2 hours may breach SLAs.
 
-## 14. Serverless và database connections
+## 14. Serverless and Database Connections
 
-Function scale-out tạo ra nhiều execution environment; nếu mỗi environment mở pool lớn, database dễ cạn connection. Một function được gọi 500 concurrency với pool tối đa 10 có thể tạo tiềm năng 5.000 connection.
+Function scale-out multiplies execution environments; large pools per environment quickly exhaust DB connections. 500 concurrent invocations each holding a max pool of 10 can open up to 5,000 connections.
 
-Giải pháp:
-- Giữ pool size nhỏ, phù hợp mỗi invocation/concurrency.
-- Reuse client/connection trong environment khi runtime hỗ trợ.
-- Dùng managed database proxy hoặc pooler tương thích.
-- Giới hạn function concurrency.
-- Dùng connection acquisition timeout.
-- Tránh transaction dài.
-- Cân nhắc database serverless/autoscaling nhưng vẫn kiểm tra max connections, warm-up và cost.
-- Theo dõi connection count, wait time, DB CPU và transaction age.
+Solutions:
+- Keep pool sizes small, matched to per-environment concurrency.
+- Reuse clients/connections within environments when supported.
+- Use compatible managed database proxies or connection poolers.
+- Cap function concurrency.
+- Configure connection acquisition timeouts.
+- Avoid long-running transactions.
+- Evaluate serverless/autoscaling databases while still checking max connections, warm-up, and cost.
+- Monitor connection counts, wait times, DB CPU, and transaction ages.
 
-Không giữ connection trong biến global với giả định environment tồn tại vô thời hạn. Khi connection stale, function cần reconnect an toàn. Không mở và đóng pool cho mọi invocation nếu chi phí handshake/latency quá lớn; chọn lifecycle phù hợp provider.
+Never store connections globally assuming environments live forever. Handle stale connections with safe reconnects. Avoid opening and tearing down pools on every single invocation if handshake overhead hurts latency; align lifecycle with provider behavior.
 
-## 15. Serverless Java: runtime và framework
+## 15. Serverless Java: Runtimes and Frameworks
 
-Java là lựa chọn tốt khi tổ chức đã có codebase JVM, thư viện và domain logic Java. Cần xem:
-- JDK/runtime version mà provider hỗ trợ.
-- Handler interface và event model.
-- Package format (JAR, ZIP, container image).
-- Startup/class loading.
-- Reflection/dynamic proxy nếu dùng native image.
-- Dependency injection framework.
-- JDBC driver và connection pooling.
-- Thread model và async API.
+Java works well when teams already have JVM codebases, libraries, and domain logic. Evaluate:
+- Supported JDK/runtime versions on the provider.
+- Handler interfaces and event models.
+- Packaging formats (JAR, ZIP, container image).
+- Startup and class loading.
+- Reflection/dynamic proxies if compiling native images.
+- Dependency injection frameworks.
+- JDBC drivers and connection pooling.
+- Threading models and async APIs.
 - Observability agent/instrumentation compatibility.
 
-### 15.1. Handler Java minh họa
+### 15.1. Illustrative Java Handler
 
-Ví dụ handler kiểu function:
+Function-style handler example:
 
 ~~~java
 public class OrderNotificationHandler
@@ -528,37 +528,37 @@ public class OrderNotificationHandler
 }
 ~~~
 
-Ví dụ minh họa theo một kiểu handler interface phổ biến, không phải code portable giữa mọi provider. Package/import, DTO serialization, dependency injection và result type phụ thuộc runtime adapter. Trong production, service không nên được tạo thủ công trong handler nếu cần test/DI phức tạp; có thể dùng constructor/factory phù hợp runtime, và notification cần idempotency.
+This illustrates a common handler interface style rather than portable code across all providers. Packages/imports, DTO serialization, dependency injection, and result types depend on the runtime adapter. In production, avoid instantiating complex services manually inside handlers if DI/testing is needed; use runtime-appropriate constructors/factories, and ensure notifications are idempotent.
 
-### 15.2. Reuse dependency và lifecycle
+### 15.2. Reusing Dependencies and Lifecycle
 
-Một số object có thể được tạo một lần mỗi execution environment:
-- JSON mapper immutable.
-- HTTP client.
-- SDK client.
-- Connection manager.
-- Configuration đã validate.
+Objects safe to initialize once per execution environment:
+- Immutable JSON mappers.
+- HTTP clients.
+- SDK clients.
+- Connection managers.
+- Validated configuration.
 
-Các object này phải thread-safe nếu environment xử lý concurrency trong cùng process. Không giữ request-specific mutable state ở field global. Nếu platform chỉ xử lý một invocation mỗi environment, vẫn không nên dựa vào điều đó như một bảo đảm lâu dài.
+These objects must be thread-safe if the environment executes concurrent invocations in one process. Never store request-specific mutable state in global fields. Even if a platform runs one invocation per environment today, do not rely on that as a permanent guarantee.
 
-### 15.3. JVM startup và memory
+### 15.3. JVM Startup and Memory
 
-Memory allocation cao hơn có thể cấp CPU nhiều hơn trên một số platform và giảm startup/duration; nhưng cũng tăng giá. Đo cold start, warm duration, memory max, GC, class loading và dependency initialization. Không tăng memory chỉ để giảm duration nếu workload bị network-bound.
+Higher memory allocations may grant more CPU on some platforms, speeding up startup and execution at a higher per-ms cost. Measure cold starts, warm duration, peak memory, GC, class loading, and dependency initialization. Do not raise memory purely to speed up execution if the workload is network-bound.
 
-## 16. Tích hợp serverless với Spring Boot
+## 16. Integrating Serverless with Spring Boot
 
-Spring Boot có thể chạy trong function runtime qua adapter hoặc đóng gói container, nhưng cần cân nhắc chi phí khởi tạo application context. Một ứng dụng Spring MVC lớn với nhiều bean, JPA, security và migration auto-run có thể có cold start đáng kể.
+Spring Boot can run inside function runtimes via adapters or containers, though application context startup costs require attention. A large Spring MVC app with many beans, JPA, security, and auto-migrations can suffer sizable cold starts.
 
-Cách tiếp cận:
-- Tách module/domain logic khỏi web container khi có thể.
-- Tạo handler mỏng gọi application service.
-- Không chạy schema migration khi mỗi execution environment khởi động.
-- Dùng configuration external và secret manager.
-- Tối ưu bean initialization, tránh startup call không cần thiết.
-- Kiểm tra compatibility của Spring Cloud Function hoặc adapter tương ứng với phiên bản Spring Boot.
-- Benchmark package/JVM/native options trên runtime thật.
+Approaches:
+- Separate module/domain logic from web containers where possible.
+- Build thin handlers delegating to application services.
+- Never run schema migrations on every execution environment startup.
+- Use externalized configuration and secret managers.
+- Trim bean initialization; avoid unnecessary startup calls.
+- Verify compatibility of Spring Cloud Function or adapters with your Spring Boot version.
+- Benchmark JAR/JVM/native options on the real runtime.
 
-### 16.1. Ví dụ function bean khái niệm
+### 16.1. Conceptual Function Bean Example
 
 ~~~java
 @Bean
@@ -567,39 +567,39 @@ Function<OrderCreatedEvent, NotificationResult> notifyOrder() {
 }
 ~~~
 
-Đây là ví dụ khái niệm, thiếu định nghĩa bean và cách wiring đầy đủ. Cú pháp/function discovery phụ thuộc Spring Cloud Function và deployment adapter. Không thể suy ra chỉ thêm bean Function là artifact đã tương thích mọi FaaS provider.
+This is conceptual and omits bean definitions and full wiring. Function discovery syntax depends on Spring Cloud Function and deployment adapters. Adding a `Function` bean alone does not guarantee portability across all FaaS providers.
 
-### 16.2. Tránh biến function thành một monolith mới
+### 16.2. Avoid Turning Functions into New Monoliths
 
-Nếu một function handler chứa logic cho 20 event type và 15 dependency, nó trở thành điểm thay đổi chung, khó scale và khó triển khai độc lập. Có thể tách theo capability hoặc event family khi có ranh giới rõ, nhưng không cần một function cho từng method nhỏ. Catalog/ownership, permission và observability phải theo dõi được các handler.
+If a single handler handles 20 event types and 15 dependencies, it becomes a shared bottleneck that is hard to scale and deploy independently. Split by capability or event family when boundaries are clear, without creating a separate function for every tiny method. Catalogs, ownership, permissions, and observability must track all handlers.
 
-## 17. Serverless và microservices: cách giao tiếp
+## 17. Serverless and Microservices: Communication Patterns
 
-Có ba cách tích hợp phổ biến:
+Three common integration patterns:
 
-**Synchronous HTTP:** API Gateway → function → service/database. Phù hợp thao tác ngắn cần response ngay. Cần timeout, authentication, rate limit và deadline.
+**Synchronous HTTP:** API Gateway → function → service/database. Fits short operations needing immediate responses. Requires timeouts, authentication, rate limits, and deadlines.
 
-**Asynchronous event/queue:** service publish event → bus/queue → function. Phù hợp công việc có thể xử lý sau, cần retry, DLQ, idempotency và quan sát lag.
+**Asynchronous event/queue:** service publishes event → bus/queue → function. Fits deferred work needing retries, DLQs, idempotency, and lag monitoring.
 
-**Workflow orchestration:** state machine điều phối nhiều bước, timeout, retry, branch, compensation và chờ callback. Phù hợp quy trình nhiều bước hơn một handler đơn lẻ.
+**Workflow orchestration:** state machines coordinate multi-step flows, timeouts, retries, branches, compensation, and callbacks. Fits processes larger than a single handler.
 
-Không gọi function qua HTTP chỉ vì dễ demo nếu message/event semantics tốt hơn. Cũng không biến mọi API thành event-driven khi client cần kết quả đồng bộ và nghiệp vụ cần validation ngay.
+Do not invoke functions over HTTP just because demos look simple when message/event semantics fit better. Conversely, do not make every API event-driven when clients need synchronous results and immediate validation.
 
-### 17.1. Contract giữa service và function
+### 17.1. Contracts Between Services and Functions
 
-Cần xác định:
-- Ai sở hữu event/API schema?
-- Function có được quyền thực hiện side effect nào?
-- Timeout và retry ở phía caller hay trigger platform?
-- Ai xử lý duplicate và out-of-order?
-- Có version compatibility?
-- Ai chịu trách nhiệm DLQ?
-- Làm sao trace từ request gốc tới function và consumer tiếp theo?
-- Data classification và tenant scope đi qua đâu?
+Define:
+- Who owns the event/API schema?
+- Which side effects is the function permitted to execute?
+- Are timeouts and retries managed by the caller or trigger platform?
+- Who handles duplicates and out-of-order events?
+- How is version compatibility maintained?
+- Who owns the DLQ?
+- How are traces linked from the originating request through the function and downstream?
+- Where do data classification and tenant scope apply?
 
-## 18. Workflow orchestration và saga
+## 18. Workflow Orchestration and Sagas
 
-Một function đơn lẻ phù hợp một bước bounded. Một workflow phù hợp điều phối nhiều bước:
+A single function fits one bounded step. A workflow fits multi-step coordination:
 
 ~~~mermaid
 flowchart TD
@@ -614,482 +614,482 @@ flowchart TD
     G --> J[Publish OrderConfirmed]
 ~~~
 
-Sơ đồ minh họa một saga đơn giản. Workflow service có thể quản lý state và retry, nhưng mỗi bước vẫn cần idempotency, timeout và compensation. Compensation không phải rollback vật lý của mọi side effect; ví dụ refund payment là một giao dịch mới, có thể thất bại và cần reconciliation.
+This diagram illustrates a simple saga. A workflow service can manage state and retries, yet each step still requires idempotency, timeouts, and compensation. Compensation is not a physical rollback of every side effect; for instance, refunding a payment is a new transaction that can fail and require reconciliation.
 
-### 18.1. Chọn orchestration hay choreography
+### 18.1. Choosing Orchestration vs. Choreography
 
-- **Orchestration:** một workflow/state machine điều phối thứ tự, timeout và nhánh. Dễ nhìn toàn bộ process nhưng có thêm orchestrator và state.
-- **Choreography:** các service phản ứng với event của nhau. Giảm central coordinator nhưng flow phân tán, khó theo dõi và dễ có vòng phụ thuộc.
+- **Orchestration:** a workflow/state machine coordinates ordering, timeouts, and branches. Easier end-to-end visibility, at the cost of an added orchestrator and state.
+- **Choreography:** services react to one another's events. Removes the central coordinator, yet distributes flows, complicates tracing, and risks dependency cycles.
 
-Có thể kết hợp: orchestration cho giao dịch dài/cốt lõi, event choreography cho notification và projection. Chọn theo độ phức tạp và yêu cầu audit.
+They can be combined: orchestration for core/long-running transactions, event choreography for notifications and projections. Choose by complexity and audit requirements.
 
-## 19. Security và least privilege cho function
+## 19. Security and Least Privilege for Functions
 
-Mỗi function nên có workload identity riêng hoặc role giới hạn theo đúng trách nhiệm:
-- Notification function chỉ đọc thông tin cần gửi và gọi provider tương ứng.
-- Image function chỉ đọc object input trong vùng cho phép và ghi output prefix.
-- Report function chỉ đọc dataset được cấp quyền và ghi file export có retention.
-- Không dùng một admin role chung cho toàn bộ function.
+Each function should have its own workload identity or role scoped strictly to its responsibilities:
+- Notification function reads only data needed to send and calls the notification provider.
+- Image function reads only from allowed input paths and writes to an output prefix.
+- Report function reads only authorized datasets and writes exports with retention.
+- Never share a single admin role across all functions.
 
-Cần:
-- IAM least privilege theo resource/action.
-- Secret manager, rotation và access audit.
-- TLS cho service-to-service.
-- Network egress control khi phù hợp.
-- Input validation và schema validation.
-- Chống SSRF và redirect abuse.
-- Không log secret, token, PII không cần thiết.
-- Phân tách dev/test/prod identity.
-- Bảo vệ event bus và function invocation permission.
-- Kiểm tra dependency/package và supply chain.
+Enforce:
+- Least-privilege IAM per resource/action.
+- Secret managers, rotation, and access audits.
+- TLS for service-to-service traffic.
+- Network egress controls where applicable.
+- Input and schema validation.
+- SSRF and redirect-abuse protections.
+- Never log secrets, tokens, or unnecessary PII.
+- Separate dev/test/prod identities.
+- Protect event buses and function invocation permissions.
+- Audit dependencies/packages and supply chains.
 
-### 19.1. Event source permission
+### 19.1. Event Source Permissions
 
-Không chỉ bảo vệ endpoint HTTP. Một function trigger từ queue/topic cần policy xác định producer nào có thể publish và function nào được subscribe. Nếu một principal tùy ý có thể gửi event giả `PaymentAuthorized`, consumer có thể thực hiện side effect sai.
+Do not protect only HTTP endpoints. A function triggered by a queue/topic needs policies specifying which principals may publish and subscribe. If an arbitrary principal can inject a forged `PaymentAuthorized` event, consumers may trigger fraudulent side effects.
 
-### 19.2. Tenant isolation
+### 19.2. Tenant Isolation
 
-Với SaaS multi-tenant:
-- Tenant ID phải đến từ identity/event producer đáng tin.
-- Query luôn scope đúng tenant.
-- Cache key và object path chứa scope thích hợp.
-- Function role không có quyền rộng hơn yêu cầu.
-- Logs/traces không làm lộ dữ liệu tenant.
-- DLQ và replay tool có access control.
-- Per-tenant concurrency/rate limit để chống noisy neighbor.
+In multi-tenant SaaS:
+- `tenantId` must originate from a trusted identity or event producer.
+- All queries must scope explicitly to the tenant.
+- Cache keys and object paths include appropriate tenant scopes.
+- Function roles carry no broader privileges than required.
+- Logs/traces never leak cross-tenant data.
+- DLQs and replay tools enforce access controls.
+- Per-tenant concurrency/rate limits mitigate noisy neighbors.
 
-Không dựa vào một trường tenantId trong JSON mà không xác minh nguồn phát.
+Never trust a raw `tenantId` field in JSON without verifying the sender's identity.
 
-## 20. Network và private dependencies
+## 20. Networking and Private Dependencies
 
-Function có thể chạy trong network public hoặc private/VPC tùy provider. Khi cần truy cập database/private API:
-- Thiết kế subnet/route/security group/network policy.
-- Xác định NAT/egress và chi phí.
-- Kiểm tra DNS và private endpoint.
-- Quản lý IP exhaustion khi scale.
-- Dùng connection proxy/pooler.
-- Tránh function có quyền truy cập toàn bộ private network.
-- Kiểm tra cold start và latency khi attach vào VPC/network interface theo nền tảng.
+Functions may run in public networks or private VPCs depending on the provider. When accessing private databases or APIs:
+- Plan subnets, routes, security groups, and network policies.
+- Account for NAT/egress mechanics and costs.
+- Verify DNS and private endpoints.
+- Manage IP exhaustion during scale-out.
+- Use connection proxies/poolers.
+- Avoid granting functions blanket access to the entire private network.
+- Measure cold-start and latency impact of VPC/network interface attachment on your platform.
 
-Đặt function trong private network không tự động bảo đảm an toàn. IAM, egress, secret và authorization ở tầng ứng dụng vẫn cần thiết.
+Placing a function inside a private network does not automatically make it secure. IAM, egress controls, secrets management, and application-layer authorization remain mandatory.
 
-## 21. Observability cho serverless
+## 21. Observability for Serverless
 
-Mỗi invocation cần có:
-- Function/service name và version.
+Each invocation should capture:
+- Function/service name and version.
 - Invocation/request ID.
 - Trigger/source.
 - Correlation/trace ID.
-- Duration, cold-start indicator nếu có.
+- Duration and cold-start indicator if available.
 - Outcome/error classification.
-- Retry attempt và delivery count.
-- Memory/CPU utilization nếu provider cung cấp.
-- Tenant ID ở dạng được phép và có kiểm soát.
+- Retry attempt and delivery count.
+- Memory/CPU utilization if provided by platform.
+- Tenant ID in controlled, permitted form.
 - Downstream dependency spans.
 
-### 21.1. Metrics cốt lõi
+### 21.1. Core Metrics
 
-| Metric | Câu hỏi |
+| Metric | Question Answered |
 | --- | --- |
-| Invocation count | Workload đang chạy bao nhiêu lần? |
-| Success/error/throttle count | Có lỗi hay bị giới hạn concurrency? |
-| Duration p50/p95/p99 | Function mất bao lâu? |
-| Cold start count/duration | Startup có ảnh hưởng latency? |
-| Concurrent executions | Có vượt capacity dependency? |
-| Queue depth/oldest age | Backlog có tăng? |
-| Retry/DLQ count | Event nào không xử lý được? |
-| Downstream latency | Chậm ở function hay dependency? |
-| Memory utilization | Có gần memory limit/OOM? |
-| Cost per invocation/business operation | Chi phí trên một đơn vị giá trị? |
+| Invocation count | How often is the workload running? |
+| Success/error/throttle count | Are errors or concurrency throttles occurring? |
+| Duration p50/p95/p99 | How long does the function take? |
+| Cold start count/duration | Is startup impacting latency? |
+| Concurrent executions | Are we nearing dependency capacity? |
+| Queue depth/oldest age | Is a backlog building up? |
+| Retry/DLQ count | Which events are failing processing? |
+| Downstream latency | Is slowness inside the function or a dependency? |
+| Memory utilization | Are invocations nearing memory limits/OOM? |
+| Cost per invocation/business operation | What is the unit cost per unit of value? |
 
-Đừng gắn eventId, orderId hoặc userId vào metric labels nếu cardinality lớn. Dùng logs/traces với access control và sampling để điều tra từng invocation.
+Do not attach high-cardinality fields like `eventId`, `orderId`, or `userId` to metric labels. Use access-controlled, sampled logs/traces to investigate individual invocations.
 
-### 21.2. Trace propagation
+### 21.2. Trace Propagation
 
-Trace context cần được truyền qua:
+Propagate trace context across:
 - API Gateway → function.
 - Producer service → event envelope.
 - Event bus → consumer function.
 - Function → downstream API.
-- Workflow step → function kế tiếp.
+- Workflow step → next function.
 
-Một event được replay có thể mang trace cũ; nên tạo span mới nhưng giữ correlation/causation ID để liên hệ với luồng gốc. Không coi message timestamp là thời gian xử lý.
+Replayed events may carry old trace IDs; start a fresh span while retaining `correlationId`/`causationId` to link back to the original flow. Never treat message timestamps as processing time.
 
-### 21.3. Business metrics
+### 21.3. Business Metrics
 
-Invocation success không đồng nghĩa nghiệp vụ thành công. Theo dõi:
-- Tỷ lệ order confirmation.
-- Tỷ lệ notification được gửi thành công.
-- Tỷ lệ file xử lý đúng và sẵn sàng.
-- Số operation ở trạng thái pending quá lâu.
-- Thời gian từ event phát đến business outcome.
-- Số giao dịch cần reconciliation.
+Invocation success does not guarantee business success. Track:
+- Order confirmation rate.
+- Notification delivery success rate.
+- Processed and ready file rate.
+- Operations stuck in pending states past deadlines.
+- Time from event emission to business outcome.
+- Transactions requiring reconciliation.
 
-## 22. Chi phí và cách tính TCO
+## 22. Costs and Calculating TCO
 
-Serverless billing thường có thành phần:
-- Số invocation.
-- Thời gian thực thi.
+Serverless billing typically comprises:
+- Invocation count.
+- Execution duration.
 - Memory/CPU allocation.
 - Provisioned/minimum concurrency.
 - API Gateway requests.
 - Event bus/queue operations.
-- Logs/traces ingestion và retention.
+- Log/trace ingestion and retention.
 - Network egress/NAT.
-- Data store connections và I/O.
-- Retry, failed invocation, DLQ/redrive.
-- KMS/secret access và các dịch vụ phụ.
+- Datastore connections and I/O.
+- Retries, failed invocations, DLQ/redrive.
+- KMS/secret access and auxiliary services.
 
-Ví dụ tính đơn giản:
-- 2 triệu invocation/tháng.
-- Mỗi invocation chạy 300 ms.
-- Memory allocation 512 MB.
-- Một phần request có cold start và retry.
-- Ngoài compute còn queue, logs, gateway và database.
+Simple example:
+- 2 million invocations/month.
+- 300 ms average duration per invocation.
+- 512 MB memory allocation.
+- Some invocations incur cold starts and retries.
+- Beyond compute: queues, logs, gateway, and databases.
 
-Không thể kết luận chi phí chỉ từ 2 triệu × 300 ms. Cần lấy bảng giá provider, region, free tier/discount, memory billing granularity, provisioned capacity và network charges hiện hành. Giá thay đổi theo nhà cung cấp và thời điểm; lập model bằng số liệu usage thật.
+You cannot determine total cost from `2 million × 300 ms` alone. Check current provider pricing, region rates, free tiers/discounts, memory billing granularity, provisioned capacity, and network charges. Pricing varies across providers and over time; model costs using real usage telemetry.
 
-### 22.1. Chi phí ẩn
+### 22.1. Hidden Costs
 
-- Log debug quá nhiều làm tăng ingestion/storage.
-- Retry làm invocation count tăng.
-- Function concurrency cao làm database cần nâng cấp.
-- NAT/egress và cross-region data transfer.
-- Provisioned concurrency để giảm cold start.
-- DLQ và replay sau sự cố.
-- Engineering effort cho provider-specific adapter.
-- Cost spike do event loop hoặc recursive trigger.
+- Excessive debug logging inflating ingestion/storage bills.
+- Retries multiplying invocation counts.
+- High function concurrency forcing database upgrades.
+- NAT/egress and cross-region data transfers.
+- Provisioned concurrency purchased to mitigate cold starts.
+- DLQs and post-incident replays.
+- Engineering effort building provider-specific adapters.
+- Cost spikes from event loops or recursive triggers.
 
-Nên có budget/alert theo function, service, environment và tenant tier. Nếu provider hỗ trợ cost allocation tags, dùng serviceId/team/environment và policy tagging chuẩn.
+Set budgets and alerts per function, service, environment, and tenant tier. Where providers support cost allocation tags, enforce standard tagging policies such as `serviceId`, `team`, and `environment`.
 
-## 23. Vendor lock-in và portability
+## 23. Vendor Lock-In and Portability
 
-Serverless thường gắn với event model, IAM, workflow, database API và deployment packaging của provider. Portability có nhiều mức:
-- **Code portability:** business logic Java/Python có thể tái sử dụng.
-- **Runtime portability:** handler/runtime chạy được trên nhiều nền tảng.
-- **Trigger portability:** event source, retry và acknowledgement semantics khác nhau.
-- **Infrastructure portability:** IAM, networking, monitoring, workflow và data service có thể rất khác.
-- **Operational portability:** runbook, cost model và failure behavior không giống nhau.
+Serverless often couples tightly to a provider's event models, IAM, workflows, database APIs, and deployment packaging. Portability has multiple levels:
+- **Code portability:** Java/Python business logic can be reused.
+- **Runtime portability:** handlers/runtimes can run on multiple platforms.
+- **Trigger portability:** event sources, retries, and ACK semantics vary.
+- **Infrastructure portability:** IAM, networking, monitoring, workflows, and data services differ substantially.
+- **Operational portability:** runbooks, cost models, and failure behaviors differ.
 
-Có thể giảm coupling:
-- Giữ domain logic độc lập với provider SDK khi hợp lý.
-- Chuẩn hóa event envelope/schema.
-- Dùng adapter cho cloud-specific trigger.
-- Định nghĩa interface cho clock, identity, storage và messaging.
-- Infrastructure as Code có module/contract rõ.
-- Export dữ liệu và kế hoạch thoát provider.
-- Không cố trừu tượng hóa mọi khác biệt đến mức mất khả năng dùng dịch vụ managed có giá trị.
+Ways to reduce coupling:
+- Keep domain logic independent of provider SDKs where practical.
+- Standardize event envelopes/schemas.
+- Wrap cloud-specific triggers in adapters.
+- Define interfaces for clocks, identity, storage, and messaging.
+- Structure Infrastructure as Code with clear modules/contracts.
+- Maintain data export and provider exit plans.
+- Avoid abstracting every difference away to the point of losing valuable managed capabilities.
 
-Portability có chi phí. Nếu tổ chức chỉ vận hành một provider và không có yêu cầu chuyển, có thể chấp nhận tích hợp native sau khi đánh giá rủi ro và có data export/DR strategy.
+Portability carries a cost. If an organization operates on a single provider with no migration plans, native integration may be acceptable after evaluating risks and ensuring data export/DR strategies.
 
-## 24. Local development và testing
+## 24. Local Development and Testing
 
-Function khó kiểm thử nếu logic bị gắn chặt với runtime event object. Nên tách:
+Functions are hard to test if logic is tightly coupled to runtime event objects. Separate:
 - Domain/application logic.
-- Event adapter.
-- Provider trigger adapter.
-- Persistence/messaging adapter.
+- Event adapters.
+- Provider trigger adapters.
+- Persistence/messaging adapters.
 - Configuration.
-- Observability wrapper.
+- Observability wrappers.
 
-### 24.1. Các lớp test
+### 24.1. Test Layers
 
-1. **Unit test:** business logic, validation, idempotency decision.
-2. **Handler test:** event mapping, status/ACK, error classification.
-3. **Contract test:** event schema/API compatibility.
-4. **Integration test:** database, queue, object storage hoặc emulator/container phù hợp.
-5. **Platform integration test:** permission, trigger, timeout, retry, DLQ và network.
-6. **Load test:** burst, concurrency, cold/warm duration, downstream capacity.
-7. **Failure test:** duplicate event, poison message, dependency timeout, function timeout, partial batch.
-8. **Security test:** forged event, cross-tenant access, SSRF, excessive IAM.
+1. **Unit tests:** business logic, validation, idempotency decisions.
+2. **Handler tests:** event mapping, status/ACK, error classification.
+3. **Contract tests:** event schema/API compatibility.
+4. **Integration tests:** databases, queues, object storage, or compatible emulators/containers.
+5. **Platform integration tests:** permissions, triggers, timeouts, retries, DLQs, and networking.
+6. **Load tests:** bursts, concurrency, cold/warm duration, downstream capacity.
+7. **Failure tests:** duplicate events, poison messages, dependency timeouts, function timeouts, partial batches.
+8. **Security tests:** forged events, cross-tenant access, SSRF, over-privileged IAM.
 
-Local emulator không nhất thiết tái hiện đầy đủ retry, concurrency, IAM hoặc cold start của cloud thật. Cần có kiểm thử integration ở môi trường cloud được kiểm soát cho các behavior quan trọng.
+Local emulators do not always reproduce real cloud retries, concurrency, IAM, or cold starts accurately. Run controlled cloud-environment integration tests for critical behaviors.
 
-### 24.2. Kiểm thử idempotency
+### 24.2. Testing Idempotency
 
-Test cùng eventId gửi hai lần và đồng thời từ nhiều worker. Chỉ một business effect được ghi nhận. Test crash sau khi gọi provider nhưng trước khi lưu kết quả; xác minh reconciliation hoặc provider idempotency key giải quyết trạng thái không rõ.
+Test delivering the same `eventId` twice and concurrently across multiple workers. Verify only one business effect is recorded. Test crashing after calling an external provider but before saving local results; verify reconciliation or provider idempotency keys resolve the indeterminate state.
 
-### 24.3. Test timeout và cancellation
+### 24.3. Testing Timeouts and Cancellation
 
-Mô phỏng dependency phản hồi chậm, body stream chậm, pool exhaustion và caller cancellation. Kiểm tra function dừng trong deadline, tài nguyên được giải phóng và event retry không tạo side effect trùng.
+Simulate slow dependencies, slow response streams, pool exhaustion, and caller cancellations. Verify the function halts within its deadline, releases resources, and retried events do not cause duplicate side effects.
 
-## 25. Deployment và versioning
+## 25. Deployment and Versioning
 
-Function deployment cần:
-- Artifact bất biến (digest/version).
+Function deployments require:
+- Immutable artifacts (digest/version).
 - Environment-specific configuration.
-- IAM permissions theo version/alias nếu nền tảng hỗ trợ.
+- Version/alias-scoped IAM permissions where supported.
 - Canary/traffic shifting.
-- Rollback strategy.
+- Rollback strategies.
 - Event schema compatibility.
-- Trigger mapping và permission.
-- Concurrency/reserved capacity.
+- Trigger mappings and permissions.
+- Concurrency/reserved capacity settings.
 - Logs/metrics/alarms.
-- IaC và audit.
+- IaC and auditing.
 
-### 25.1. Function version và alias
+### 25.1. Function Versions and Aliases
 
-Một số provider cho phép publish immutable version rồi dùng alias/stage để chuyển traffic. Có thể triển khai:
-1. Build và test version mới.
-2. Publish artifact/version.
-3. Cấu hình alias/canary.
-4. Chuyển một phần traffic.
-5. Theo dõi error/duration/cold start/business metrics.
-6. Tăng traffic hoặc rollback alias.
+Some providers let you publish immutable versions and shift traffic via aliases/stages. Rollout sequence:
+1. Build and test the new version.
+2. Publish the artifact/version.
+3. Configure alias/canary weights.
+4. Shift a fraction of traffic.
+5. Monitor errors, duration, cold starts, and business metrics.
+6. Ramp traffic up or roll back the alias.
 
-Với event source mapping, cần kiểm tra cách platform phân phối event trong thời gian rollout; không giả định canary HTTP áp dụng y hệt queue consumer.
+For event source mappings, verify how the platform routes events during rollouts; do not assume HTTP canary mechanics behave identically for queue consumers.
 
-### 25.2. Schema và code rollout
+### 25.2. Schema and Code Rollouts
 
-Producer có thể phát event version mới trong khi function cũ vẫn xử lý. Nên:
-- Deploy consumer tương thích trước.
-- Thêm field theo hướng additive.
-- Có default và validation phù hợp.
-- Chuyển producer sau khi consumer sẵn sàng.
-- Chỉ xóa field cũ sau khi hết consumer.
-- Theo dõi unknown event type/version và DLQ.
+Producers may emit new event versions while older functions are still running. Follow:
+- Deploy compatible consumers first.
+- Add fields additively.
+- Provide sensible defaults and validation.
+- Switch producers only after consumers are ready.
+- Remove old fields only after all old consumers retire.
+- Monitor unknown event types/versions and DLQs.
 
-## 26. Serverless failure modes và cách ứng phó
+## 26. Serverless Failure Modes and Responses
 
-| Sự cố | Nguyên nhân thường gặp | Hành vi/ứng phó |
+| Failure | Common Cause | Mitigation / Response |
 | --- | --- | --- |
-| Cold start tăng | Scale-out, package lớn, VPC startup | Đo cold start, tối ưu startup, provisioned capacity nếu cần |
-| Throttling | Vượt concurrency/account quota | Queue buffer, giới hạn producer, xin quota phù hợp |
-| DB connection exhaustion | Mỗi environment mở pool quá lớn | Giảm pool, proxy, concurrency cap |
-| Timeout | Dependency chậm hoặc workload quá lớn | Deadline, chia bước, async workflow |
-| Retry storm | Nhiều layer retry cùng lúc | Retry budget, backoff, jitter, breaker |
-| Duplicate side effect | At-least-once delivery | Durable idempotency và reconciliation |
-| Poison message | Payload/schema hoặc code lỗi | DLQ/quarantine và redrive có kiểm soát |
-| Event loop | Function kích hoạt chính nó hoặc vòng event | Filter, guard, idempotency, limit |
-| Cost spike | Burst, retry, log volume | Budget/alert, quota, sampling |
-| Secret unavailable | IAM/KMS/network lỗi | Runbook, fallback an toàn, kiểm tra permission |
-| Provider outage | Region/service control plane lỗi | Multi-region/DR hoặc degraded mode |
-| Data inconsistency | Out-of-order/partial side effect | Version, state machine, reconciliation |
+| Rising cold starts | Scale-out, large packages, VPC startup | Measure cold starts, trim startup, use provisioned capacity if needed |
+| Throttling | Exceeding concurrency/account quotas | Queue buffering, producer rate limits, quota increases |
+| DB connection exhaustion | Oversized pools per environment | Shrink pools, add proxies, cap concurrency |
+| Timeouts | Slow dependencies or oversized workloads | Set deadlines, split steps, use async workflows |
+| Retry storms | Multiple layers retrying simultaneously | Retry budgets, backoff, jitter, circuit breakers |
+| Duplicate side effects | At-least-once delivery | Durable idempotency and reconciliation |
+| Poison messages | Bad payloads/schemas or bugs | DLQ/quarantine and controlled redrive |
+| Event loops | Function triggers itself or cycles | Filters, guards, idempotency, recursion limits |
+| Cost spikes | Bursts, retries, log volume | Budgets/alerts, quotas, log sampling |
+| Unavailable secrets | IAM/KMS/network outages | Runbooks, safe fallbacks, permission audits |
+| Provider outages | Regional/control-plane issues | Multi-region/DR or degraded modes |
+| Data inconsistency | Out-of-order/partial side effects | Versions, state machines, reconciliation |
 
-### 26.1. Infinite event loop
+### 26.1. Infinite Event Loops
 
-Một function ghi object vào bucket mà chính bucket đó kích hoạt lại function có thể tạo vòng lặp vô hạn. Cần:
-- Prefix input/output tách biệt.
-- Event filter theo object type/path.
-- Metadata marker và event version.
+A function writing an object into the same bucket that triggers it can create an infinite loop. Prevent with:
+- Separate input and output prefixes.
+- Event filters on object type/path.
+- Metadata markers and event versions.
 - Idempotency.
-- Invocation/cost alarm.
-- Guard chống recursive trigger.
+- Invocation/cost alarms.
+- Recursive trigger guards.
 
-### 26.2. Function timeout sau side effect
+### 26.2. Function Timeout After Side Effects
 
-Nếu function charge payment thành công nhưng hết thời gian trước khi ghi trạng thái, event có thể retry và charge lần nữa. Cần idempotency provider, transaction state, operation ID và reconciliation. Không dựa vào function execution status để kết luận side effect.
+If a function successfully charges a payment and then times out before persisting state, retries can double-charge. Use provider idempotency, transaction state, operation IDs, and reconciliation. Never infer whether an external side effect occurred solely from function execution status.
 
-## 27. Disaster recovery và availability cho serverless
+## 27. Disaster Recovery and Availability for Serverless
 
-Serverless giảm vận hành compute nhưng không tự cung cấp DR cho toàn bộ hệ thống. Cần khảo sát:
-- Function source/artifact có thể deploy lại từ region khác?
-- IaC và configuration có bản lưu ngoài vùng?
-- Secret và encryption key có thể truy cập/khôi phục?
-- Event bus/queue có replication hoặc replay?
-- Database có backup/PITR và residency phù hợp?
-- DLQ có nằm cùng failure domain?
-- API gateway, custom domain, certificate, DNS có phương án?
-- Provider quota ở region dự phòng đủ không?
-- Dependencies ngoài cloud có hoạt động từ region mới?
-- Function URL, event source mapping và IAM permission đã được tạo lại?
+Serverless reduces compute operations yet does not automatically deliver full-system DR. Verify:
+- Can function source/artifacts deploy to another region?
+- Are IaC and configurations replicated out-of-region?
+- Can secrets and encryption keys be accessed/recovered?
+- Do event buses/queues support replication or replay?
+- Do databases have backups/PITR compliant with data residency?
+- Is the DLQ in the same failure domain?
+- Are API gateways, custom domains, certificates, and DNS planned?
+- Are provider quotas sufficient in the failover region?
+- Do external non-cloud dependencies accept traffic from the failover region?
+- Are function URLs, event source mappings, and IAM permissions recreated?
 
-### 27.1. RTO/RPO cho event-driven processing
+### 27.1. RTO/RPO for Event-Driven Processing
 
-RTO có thể tính tới lúc function nhận và xử lý event thành công theo SLO nghiệp vụ, không chỉ tới lúc deployment status Active. RPO phải xét event đã publish/ack, queue retention, stream checkpoint và database commit.
+RTO should measure until functions actively receive and process events per business SLOs—not merely when deployment status turns Active. RPO must account for published/acked events, queue retention, stream checkpoints, and database commits.
 
-Nếu event bus trong region bị mất, có thể mất message chưa được replicate. Nếu queue còn message nhưng consumer function chưa được deploy ở vùng dự phòng, hệ thống có thể giữ dữ liệu nhưng không xử lý kịp. Cần test toàn bộ luồng.
+If a regional event bus fails, unreplicated messages may be lost. If queues retain messages while consumer functions are not yet deployed in the backup region, data survives yet processing stalls. Test the entire flow end-to-end.
 
-### 27.2. Multi-region và data consistency
+### 27.2. Multi-Region and Data Consistency
 
-Multi-region function dễ triển khai compute hơn một số stateful system, nhưng database, queue, object storage và external side effects vẫn là bài toán. Cần:
-- Chọn authority cho write.
-- Tránh hai region cùng xử lý một business event mà không dedup.
-- Dùng idempotency key toàn cục phù hợp.
-- Phân vùng tenant/data nếu cần.
-- Kiểm tra replication lag và recovery point.
-- Cấu hình routing và event source failover.
-- Đảm bảo quota, secret, IAM và observability ở region dự phòng.
+Multi-region compute is simpler for functions than for stateful systems, yet databases, queues, object storage, and external side effects remain hard. Address:
+- Single write authority.
+- Preventing two regions from processing the same business event without deduplication.
+- Globally unique idempotency keys where needed.
+- Tenant/data partitioning if required.
+- Replication lag and recovery points.
+- Routing and event-source failover configuration.
+- Quotas, secrets, IAM, and observability in the backup region.
 
-## 28. Quản trị vòng đời và ownership
+## 28. Lifecycle Governance and Ownership
 
-Mỗi function vẫn là một thành phần có owner và trách nhiệm:
-- Business capability và service/domain owner.
-- Repository, artifact, deployment pipeline.
-- Trigger/source và producer.
-- Consumer/target và dependency.
-- IAM role và secret references.
-- Timeout, memory, concurrency.
-- Dashboard, alert, runbook.
-- Data classification, retention và region.
-- Cost budget và quota.
-- Lifecycle/deprecation.
+Every function remains an owned architectural component with clear accountability:
+- Business capability and service/domain owner.
+- Repository, artifact, and deployment pipeline.
+- Triggers/sources and producers.
+- Consumers/targets and dependencies.
+- IAM roles and secret references.
+- Timeouts, memory, and concurrency settings.
+- Dashboards, alerts, and runbooks.
+- Data classification, retention, and region.
+- Cost budgets and quotas.
+- Lifecycle/deprecation status.
 
-Không để hàng trăm function vô chủ chỉ vì chúng được tạo nhanh. Catalog cần liên kết function với service sở hữu capability, team on-call và resource phụ thuộc. Function có thể là component riêng trong catalog hoặc workload thuộc một service, tùy mức độc lập triển khai/vận hành.
+Do not allow hundreds of orphaned functions to accumulate merely because they are fast to create. Service catalogs must link functions to owning capability services, on-call rotations, and dependent resources. A function can be a catalog component or a workload under a service depending on deployment/operational independence.
 
-## 29. Ví dụ xuyên suốt: xử lý ảnh sản phẩm
+## 29. End-to-End Example: Product Image Processing
 
-Một hệ thống catalog chạy trên container nhận thông tin sản phẩm. Ảnh gốc được upload vào object storage. Sự kiện upload kích hoạt function Java:
-1. Kiểm tra event source và object ownership.
-2. Lấy object version và tenant scope.
-3. Validate MIME/content và kích thước.
-4. Đọc ảnh, tạo thumbnail và preview.
-5. Ghi output vào prefix dẫn xuất.
-6. Ghi metadata processing state.
-7. Phát ImageProcessed event.
-8. Catalog read model cập nhật URL thumbnail.
+A container-based catalog system accepts product details. Original images upload to object storage. Upload events trigger a Java function:
+1. Verify event source and object ownership.
+2. Read object version and tenant scope.
+3. Validate MIME/content type and size.
+4. Read the image and generate thumbnails/previews.
+5. Write outputs to a derived prefix.
+6. Record processing-state metadata.
+7. Emit `ImageProcessed`.
+8. Catalog read model updates thumbnail URLs.
 
-### 29.1. Thiết kế failure handling
+### 29.1. Failure Handling Design
 
-- Event duplicate: unique processing key theo object version.
-- File lỗi: ghi trạng thái REJECTED và chuyển thông tin an toàn tới DLQ/quarantine.
-- Storage timeout: retry có backoff.
-- Function gần timeout: không ghi output một phần như hoàn tất; output nên versioned/atomic theo khả năng storage.
-- Catalog update lỗi: outbox/retry event để consumer xử lý lại.
-- Object bị xóa trong lúc xử lý: xác minh version/ETag trước khi publish kết quả.
-- Tenant vượt quota: throttle hoặc từ chối có mã lỗi và audit.
+- Duplicate events: unique processing key per object version.
+- Corrupt files: record `REJECTED` status and safely route metadata to DLQ/quarantine.
+- Storage timeouts: retry with backoff.
+- Approaching function timeout: never mark partial outputs complete; keep outputs versioned/atomic per storage capabilities.
+- Catalog update failures: outbox/retry events so consumers reprocess.
+- Object deleted mid-processing: verify version/ETag before publishing results.
+- Tenant exceeds quota: throttle or reject with error codes and audit logs.
 
-### 29.2. Khi nào cần container worker?
+### 29.2. When Is a Container Worker Needed?
 
-Nếu ảnh/video rất lớn, thời gian encode dài hoặc cần GPU/library native, function có thể vượt giới hạn runtime/memory. Khi đó dùng queue để giao việc tới container worker hoặc managed media processing. Function vẫn có thể xử lý validation/dispatch ngắn.
+If images/videos are huge, encoding runs long, or GPUs/native libraries are required, functions may hit runtime/memory limits. Use a queue to dispatch jobs to container workers or managed media services. A function can still perform quick validation and dispatch.
 
-## 30. Ví dụ xuyên suốt: notification sau khi tạo đơn
+## 30. End-to-End Example: Post-Order Notification
 
-Order-service commit order và outbox event OrderConfirmed. Relay publish event. Notification function:
-- Kiểm tra schema và tenant.
-- Tra cứu template/config hợp lệ.
-- Kiểm tra notification idempotency.
-- Gọi email provider với timeout và provider idempotency nếu hỗ trợ.
-- Lưu delivery outcome.
-- Retry transient error theo policy.
-- Đưa permanent failure vào DLQ hoặc trạng thái cần xử lý.
-- Expose business metric delivery success và age.
+`order-service` commits an order and an `OrderConfirmed` outbox event. The relay publishes the event. The notification function:
+- Validates schema and tenant.
+- Looks up valid templates/configuration.
+- Checks notification idempotency.
+- Calls the email provider with timeouts and provider idempotency if supported.
+- Records delivery outcome.
+- Retries transient errors per policy.
+- Sends permanent failures to a DLQ or actionable error state.
+- Exposes business metrics for delivery success and age.
 
-Không gửi email trước khi order đã đạt trạng thái nghiệp vụ cho phép. Nếu provider trả timeout, kết quả có thể chưa rõ; cần query provider hoặc retry với idempotency key để tránh gửi trùng.
+Never send emails before the order reaches an eligible business state. If the provider times out, the outcome is unknown; query the provider or retry with an idempotency key to prevent duplicate emails.
 
-## 31. Ví dụ serverless REST webhook
+## 31. Example: Serverless REST Webhook
 
-Webhook endpoint nhận thông báo từ payment provider:
-1. API Gateway/HTTP adapter giới hạn request size và rate.
-2. Xác minh signature/timestamp theo provider.
-3. Kiểm tra replay protection và event ID.
-4. Ghi event bền vào database/queue.
-5. Trả 2xx sau khi durable acceptance thành công.
-6. Worker/function xử lý nghiệp vụ bất đồng bộ.
-7. Đối soát trạng thái payment nếu event đến trễ/sai thứ tự.
+A webhook endpoint receives notifications from a payment provider:
+1. API Gateway/HTTP adapter enforces request size and rate limits.
+2. Verify signature and timestamp per provider spec.
+3. Check replay protection and event ID.
+4. Durably persist the event to a database/queue.
+5. Return `2xx` after durable acceptance succeeds.
+6. Workers/functions process business logic asynchronously.
+7. Reconcile payment status if events arrive late or out of order.
 
-Không giữ HTTP webhook mở trong khi chạy toàn bộ order reconciliation nếu provider yêu cầu ACK nhanh. Nhưng không ACK trước khi event được lưu bền, nếu như vậy có thể mất thông báo khi function chết.
+Do not hold an HTTP webhook open across full order reconciliation when the provider expects fast ACKs. Conversely, never ACK before durably saving the event, or crashes will silently lose notifications.
 
-## 32. Checklist review trước production
+## 32. Pre-Production Review Checklist
 
-### Kiến trúc và trigger
-- [ ] Capability có ranh giới và owner rõ.
-- [ ] Chọn trigger phù hợp HTTP, queue, object, schedule hay stream.
-- [ ] Event/API schema và version compatibility.
-- [ ] Xác định sync/async behavior.
-- [ ] Xác định provider-specific dependency và lock-in.
+### Architecture and Triggers
+- [ ] Capability has clear boundaries and an owner.
+- [ ] Appropriate trigger selected: HTTP, queue, object, schedule, or stream.
+- [ ] Event/API schemas and version compatibility defined.
+- [ ] Sync/async behavior specified.
+- [ ] Provider-specific dependencies and lock-in assessed.
 
-### Runtime và giới hạn
-- [ ] Runtime/version và package được hỗ trợ.
-- [ ] Timeout/deadline và dependency timeouts.
-- [ ] Memory/CPU và maximum execution duration.
-- [ ] Concurrency/reserved capacity.
-- [ ] Cold start đã benchmark theo latency requirement.
-- [ ] DB connection/pool phù hợp scale-out.
-- [ ] Long-running work đã chia bước/workflow phù hợp.
+### Runtime and Limits
+- [ ] Supported runtime/version and packaging verified.
+- [ ] Function timeouts/deadlines and dependency timeouts configured.
+- [ ] Memory/CPU and maximum execution duration validated.
+- [ ] Concurrency limits/reserved capacity configured.
+- [ ] Cold starts benchmarked against latency requirements.
+- [ ] DB connections/pooling sized for scale-out.
+- [ ] Long-running work broken into workflows/steps.
 
-### Đúng đắn và độ bền
-- [ ] Handler idempotent.
-- [ ] Duplicate/out-of-order event được xử lý.
-- [ ] Retry/backoff/jitter và retry budget.
-- [ ] DLQ, alert và redrive runbook.
-- [ ] External side effects có reconciliation.
-- [ ] Durable state không phụ thuộc local memory/filesystem.
-- [ ] Cancellation/timeout không làm sai trạng thái transaction.
+### Correctness and Durability
+- [ ] Handler is idempotent.
+- [ ] Duplicate/out-of-order events handled.
+- [ ] Retries/backoff/jitter and retry budgets configured.
+- [ ] DLQ, alerts, and redrive runbook ready.
+- [ ] External side effects have reconciliation.
+- [ ] Durable state does not depend on local memory/filesystem.
+- [ ] Cancellations/timeouts do not corrupt transaction states.
 
 ### Security
-- [ ] IAM least privilege.
-- [ ] Event source permission được xác minh.
-- [ ] Secrets nằm trong secret manager.
-- [ ] Tenant scope và resource ownership được enforce.
-- [ ] Input/SSRF/redirect được kiểm soát.
-- [ ] Log/trace đã redaction.
-- [ ] Network egress/private access phù hợp.
+- [ ] Least-privilege IAM applied.
+- [ ] Event source permissions verified.
+- [ ] Secrets stored in a secret manager.
+- [ ] Tenant scope and resource ownership enforced.
+- [ ] Input/SSRF/redirect controls implemented.
+- [ ] Logs/traces redacted.
+- [ ] Network egress/private access configured properly.
 
-### Vận hành và chi phí
-- [ ] Dashboard/metrics/traces/alerts.
-- [ ] Cost budget và anomaly alert.
-- [ ] Capacity downstream và concurrency cap.
-- [ ] CI/CD, artifact digest và rollback.
-- [ ] DR/backup/replay strategy.
-- [ ] Runbook và owner/on-call.
-- [ ] Load, failure và platform integration tests.
+### Operations and Cost
+- [ ] Dashboards, metrics, traces, and alerts active.
+- [ ] Cost budgets and anomaly alerts configured.
+- [ ] Downstream capacity and concurrency caps aligned.
+- [ ] CI/CD, artifact digests, and rollbacks tested.
+- [ ] DR/backup/replay strategies documented.
+- [ ] Runbooks and owner/on-call rotation assigned.
+- [ ] Load, failure, and platform integration tests executed.
 
-## 33. Bài tập thực hành
+## 33. Practice Exercise
 
-Một hệ thống thương mại điện tử đang chạy các microservices Java trên Kubernetes. Nhóm muốn chuyển ba năng lực sang serverless:
-- Tạo thumbnail sau upload ảnh.
-- Gửi email khi order được xác nhận.
-- Tổng hợp báo cáo doanh thu mỗi đêm.
+An e-commerce system runs Java microservices on Kubernetes. The team wants to move three capabilities to serverless:
+- Generating thumbnails after image uploads.
+- Sending emails when orders are confirmed.
+- Aggregating daily revenue reports nightly.
 
-Hiện tại:
-- Các worker chạy liên tục dù phần lớn thời gian idle.
-- Một số event bị xử lý lặp.
-- Database giới hạn connection.
-- Email provider đôi khi timeout nhưng có thể đã gửi.
-- Báo cáo có lúc chạy hơn 20 phút.
-- Nhóm chưa có dashboard chi phí theo capability.
+Current issues:
+- Workers stay running continuously while mostly idle.
+- Some events are processed twice.
+- The database enforces connection limits.
+- The email provider occasionally times out even after sending.
+- Reports sometimes run longer than 20 minutes.
+- The team lacks per-capability cost dashboards.
 
-**Yêu cầu A — Chọn kiến trúc:** quyết định capability nào dùng FaaS, workflow, queue hoặc container worker. Giải thích dựa trên duration, burst, dependency và TCO.
+**Task A — Architecture Selection:** decide which capabilities fit FaaS, workflows, queues, or container workers. Explain using duration, burstiness, dependencies, and TCO.
 
-**Yêu cầu B — Event contract:** thiết kế envelope cho ImageUploaded, OrderConfirmed và ReportRequested gồm eventId, schemaVersion, tenantId, aggregate/version và correlation.
+**Task B — Event Contracts:** design envelopes for `ImageUploaded`, `OrderConfirmed`, and `ReportRequested` including `eventId`, `schemaVersion`, `tenantId`, aggregate/version, and correlation.
 
-**Yêu cầu C — Idempotency:** thiết kế durable deduplication cho từng event; xử lý email provider timeout sau side effect.
+**Task C — Idempotency:** design durable deduplication for each event; handle email provider timeouts after side effects.
 
-**Yêu cầu D — Timeout và concurrency:** đặt deadline từng function, giới hạn concurrency theo database và provider capacity, xử lý job báo cáo dài.
+**Task D — Timeouts and Concurrency:** set per-function deadlines, cap concurrency per database and provider limits, and handle the long-running report job.
 
-**Yêu cầu E — Failure handling:** phân loại transient/permanent/unknown, cấu hình retry, DLQ, redrive và reconciliation.
+**Task E — Failure Handling:** classify transient/permanent/unknown errors; configure retries, DLQs, redrive, and reconciliation.
 
-**Yêu cầu F — Security:** thiết kế IAM role, object path/tenant scope, event producer authorization và secret access.
+**Task F — Security:** design IAM roles, object paths/tenant scopes, event producer authorization, and secret access.
 
-**Yêu cầu G — Observability/cost:** chọn metric về duration, cold start, throttling, queue age, business success và cost per operation.
+**Task G — Observability/Cost:** pick metrics for duration, cold starts, throttling, queue age, business success, and cost per operation.
 
-**Yêu cầu H — DR:** mô tả cách phục hồi function, queue, database, secret, API routing và event replay khi region mất.
+**Task H — DR:** describe recovering functions, queues, databases, secrets, API routing, and event replay if a region goes down.
 
-Một lời giải tốt phải chứng minh serverless giảm gánh nặng vận hành hoặc chi phí cho từng capability, đồng thời không làm mất tính đúng đắn, khả năng quan sát và kiểm soát lỗi.
+A strong solution demonstrates how serverless lowers operational load or cost for each capability without sacrificing correctness, observability, or failure control.
 
-## 34. Câu hỏi tự kiểm tra
+## 34. Self-Check Questions
 
-1. Serverless có nghĩa là không còn server không?
-2. FaaS khác managed database hoặc event bus ở điểm nào?
-3. Vì sao không nên chuyển mọi microservice sang function?
-4. Những workload nào thường phù hợp FaaS?
-5. Cold start gồm những bước nào và phụ thuộc yếu tố gì?
-6. Vì sao warm execution environment không phải nơi lưu state bền?
-7. At-least-once delivery có thể tạo side effect trùng ra sao?
-8. Idempotency key cần lưu ở đâu và giữ bao lâu?
-9. Retry và DLQ khác nhau như thế nào?
-10. Tại sao function scale-out nhanh có thể làm database cạn connection?
-11. Concurrency limit cần dựa trên capacity của thành phần nào?
-12. Timeout function có chứng minh external provider chưa xử lý không?
-13. Khi nào nên dùng workflow thay vì một function dài?
-14. Serverless container có ưu/nhược gì so với FaaS?
-15. Làm sao truyền trace context qua event bus?
-16. Những metric nào phản ánh business outcome thay vì invocation success?
-17. Chi phí serverless có những thành phần nào ngoài compute?
-18. Vendor lock-in xuất hiện ở trigger, IAM, workflow và observability ra sao?
-19. Tại sao function cần owner, runbook và lifecycle trong service catalog?
-20. DR serverless phải khôi phục những thành phần nào ngoài function code?
+1. Does serverless mean there are no servers?
+2. How does FaaS differ from a managed database or event bus?
+3. Why shouldn't every microservice be converted into functions?
+4. Which workloads typically fit FaaS well?
+5. What steps make up a cold start, and what influences it?
+6. Why are warm execution environments unsuitable for durable state?
+7. How can at-least-once delivery cause duplicate side effects?
+8. Where should idempotency keys be stored, and for how long?
+9. How do retries and DLQs differ?
+10. Why can rapid function scale-out exhaust database connections?
+11. Which component's capacity should govern concurrency limits?
+12. Does a function timeout prove an external provider did not process a request?
+13. When should a workflow be used instead of one long function?
+14. What are the pros/cons of serverless containers vs. FaaS?
+15. How is trace context propagated across an event bus?
+16. Which metrics reflect business outcomes rather than invocation success?
+17. What cost components exist in serverless beyond compute?
+18. How does vendor lock-in appear across triggers, IAM, workflows, and observability?
+19. Why do functions need owners, runbooks, and lifecycles in a service catalog?
+20. Which components beyond function code must serverless DR recover?
 
-## 35. Ghi nhớ
+## 35. Key Takeaways
 
-- **Serverless là mô hình vận hành compute và dịch vụ managed**, không phải hệ thống không có máy chủ.
-- **FaaS phù hợp với các capability ngắn, event-driven hoặc bursty** khi runtime, concurrency và timeout đáp ứng được yêu cầu.
-- Một hệ thống có thể kết hợp Kubernetes/container, managed data services, queue, workflow và function; lựa chọn theo từng capability.
-- Function phải coi execution environment là tạm thời, không lưu state nghiệp vụ duy nhất trong memory hoặc filesystem.
-- **At-least-once delivery đòi hỏi idempotency**; retry, duplicate và unknown side effect phải được xử lý rõ.
-- Concurrency scale-out có thể gây quá tải database và provider; cần queue, rate limit, pool, backpressure và concurrency cap.
-- Cold start, execution duration, memory, timeout và cost phải được benchmark trên runtime thực.
-- Security dựa trên least privilege, xác minh event source, tenant scope, secret management và kiểm soát egress.
-- Observability cần đo cả invocation và business outcome, queue age, retry, DLQ, cold start và cost.
-- Serverless không tự giải quyết DR, data consistency hay vendor lock-in; những trách nhiệm này vẫn thuộc kiến trúc tổng thể và đội sở hữu capability.
+- **Serverless is an operational model for compute and managed services**, not a server-free system.
+- **FaaS fits short, event-driven, or bursty capabilities** when runtime, concurrency, and timeout constraints align.
+- A system can combine Kubernetes/containers, managed data services, queues, workflows, and functions—choose per capability.
+- Functions must treat execution environments as ephemeral, never storing sole business state in memory or local filesystems.
+- **At-least-once delivery demands idempotency**; retries, duplicates, and unknown side effects require explicit handling.
+- Rapid concurrency scale-out can overwhelm databases and providers; apply queues, rate limits, connection pools, backpressure, and concurrency caps.
+- Cold starts, execution duration, memory, timeouts, and costs must be benchmarked on the actual runtime.
+- Security relies on least privilege, event-source verification, tenant scoping, secrets management, and egress controls.
+- Observability must measure both invocations and business outcomes, queue age, retries, DLQs, cold starts, and cost.
+- Serverless does not automatically solve DR, data consistency, or vendor lock-in; those responsibilities stay with the overall architecture and capability owners.
